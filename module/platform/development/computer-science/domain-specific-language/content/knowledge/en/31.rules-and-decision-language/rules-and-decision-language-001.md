@@ -1,17 +1,17 @@
-# Luật điều kiện và hành động
+# Condition and Action Rules
 
-## 1. Luật điều kiện và hành động là gì?
+## 1. What Is a Condition and Action Rule?
 
-Trong một ngôn ngữ chuyên biệt miền (Domain-Specific Language — DSL) dùng cho luật và quyết định, **luật điều kiện và hành động (condition-action rule)** mô tả một hành động cần thực hiện khi một điều kiện được thỏa mãn.
+In a Domain-Specific Language (DSL) for rules and decisions, a **condition-action rule** describes an action to be performed when a condition is satisfied.
 
-Một luật thường có dạng:
+A rule typically takes the form:
 
 ~~~text
 WHEN condition
 THEN action
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 rule "Discount for large orders"
@@ -19,9 +19,9 @@ rule "Discount for large orders"
   then order.discount = 0.10
 ~~~
 
-Luật trên diễn đạt rằng khi tổng giá trị đơn hàng đạt ngưỡng quy định, hệ thống áp dụng mức giảm giá 10%.
+The rule above expresses that when the order total reaches the specified threshold, the system applies a 10% discount.
 
-Một hệ thống có thể chứa nhiều luật:
+A system can contain multiple rules:
 
 ~~~text
 rule "Free shipping"
@@ -33,65 +33,65 @@ rule "High value review"
   then order.requiresApproval = true
 ~~~
 
-Mỗi luật thể hiện một mối quan hệ giữa điều kiện và kết quả. Khi chạy, rule engine đánh giá điều kiện trên dữ liệu hiện tại, xác định luật nào được kích hoạt và thực hiện hành động theo chính sách điều phối đã định nghĩa.
+Each rule represents a relationship between a condition and an outcome. At runtime, the rule engine evaluates conditions against the current data, determines which rules are activated, and executes actions according to the defined orchestration policy.
 
-Một luật điều kiện và hành động thường có các thành phần:
+A condition-action rule typically has the following components:
 
-- **Tên hoặc ID:** định danh ổn định của luật.
-- **Điều kiện (condition):** biểu thức hoặc mẫu cần khớp.
-- **Hành động (action):** thao tác được thực hiện khi luật được chọn.
-- **Metadata:** mô tả, nhóm, chủ sở hữu, phiên bản hoặc nguồn.
-- **Thuộc tính thực thi:** độ ưu tiên, trạng thái enable/disable, giới hạn hoặc nhóm loại trừ.
+- **Name or ID:** a stable identifier for the rule.
+- **Condition:** an expression or pattern to match.
+- **Action:** an operation performed when the rule is selected.
+- **Metadata:** description, group, owner, version, or source.
+- **Execution attributes:** priority, enable/disable state, limits, or exclusion group.
 
-Không phải DSL nào cũng có đầy đủ các thuộc tính này. Tuy nhiên, việc phân biệt điều kiện, hành động và chính sách thực thi giúp mô hình luật dễ hiểu, kiểm thử và bảo trì.
+Not every DSL includes all of these attributes. However, separating conditions, actions, and execution policies makes the rule model easier to understand, test, and maintain.
 
-## 2. Luật điều kiện-hành động và câu lệnh if-then
+## 2. Condition-Action Rules and if-then Statements
 
-Một luật có thể trông giống câu lệnh if-then trong ngôn ngữ lập trình:
+A rule may look similar to an `if-then` statement in a programming language:
 
 ~~~text
 if order.total >= 2_000_000:
     order.discount = 0.10
 ~~~
 
-Nhưng hai khái niệm không nhất thiết giống nhau.
+However, the two concepts are not necessarily the same.
 
-| Đặc điểm | Câu lệnh if-then | Condition-action rule |
+| Characteristic | if-then statement | Condition-action rule |
 |---|---|---|
-| Vị trí | Nằm trong luồng điều khiển của chương trình | Được khai báo trong tập luật |
-| Điều phối | Thường theo thứ tự câu lệnh | Có thể do rule engine điều phối |
-| Kích hoạt | Khi luồng thực thi đi đến câu lệnh | Khi điều kiện khớp trong một lần đánh giá |
-| Nhiều luật | Thứ tự thường nằm trong code | Có thể dùng agenda, priority hoặc conflict policy |
-| Dữ liệu | Thường đọc biến trong scope hiện tại | Có thể khớp facts hoặc domain objects |
-| Quản lý | Thường thay đổi bằng sửa code | Có thể quản lý, bật/tắt hoặc version hóa tập luật |
+| Location | Inside the program's control flow | Declared in a rule set |
+| Orchestration | Usually follows statement order | Can be orchestrated by a rule engine |
+| Activation | When execution reaches the statement | When the condition matches during evaluation |
+| Multiple rules | Order is usually hardcoded | Can use agenda, priority, or conflict policy |
+| Data | Usually reads variables in the current scope | Can match facts or domain objects |
+| Management | Usually changed by editing code | Rule set can be managed, enabled/disabled, or versioned |
 
-Một DSL đơn giản có thể biên dịch mỗi rule thành một nhánh if. Một rule engine tổng quát hơn có thể tách việc xác định luật đủ điều kiện khỏi việc chọn và thực thi luật.
+A simple DSL may compile each rule into an `if` branch. A more general rule engine can separate identifying eligible rules from selecting and executing rules.
 
-### 2.1 Khi nào dùng if-then?
+### 2.1 When to Use if-then?
 
-If-then phù hợp khi:
+`if-then` is suitable when:
 
-- Luồng xử lý tuyến tính và nhỏ.
-- Thứ tự đánh giá đã rõ trong code.
-- Điều kiện ít thay đổi.
-- Không cần quản lý tập luật độc lập.
+- The processing flow is linear and small.
+- Evaluation order is already clear in code.
+- Conditions change infrequently.
+- Independent rule set management is not needed.
 
-### 2.2 Khi nào dùng rule?
+### 2.2 When to Use Rules?
 
-Condition-action rules phù hợp khi:
+Condition-action rules are suitable when:
 
-- Có nhiều quy tắc nghiệp vụ độc lập.
-- Người dùng miền cần đọc hoặc cấu hình luật.
-- Nhiều luật có thể cùng khớp.
-- Tập luật thay đổi thường xuyên.
-- Cần giải thích luật nào đã kích hoạt.
-- Cần quản lý phiên bản, ưu tiên hoặc nhóm luật.
+- There are many independent business rules.
+- Domain users need to read or configure rules.
+- Multiple rules may match simultaneously.
+- The rule set changes frequently.
+- It is necessary to explain which rules fired.
+- Versioning, priority, or rule groups need to be managed.
 
-Không nên đưa mọi điều kiện đơn giản vào một rule engine nếu câu lệnh thông thường đã đủ rõ. Một hệ thống luật có thêm chi phí về matching, conflict resolution, vòng đời facts và kiểm soát tác dụng phụ.
+Do not put every simple condition into a rule engine if ordinary statements are already clear enough. A rule system adds overhead for matching, conflict resolution, fact lifecycle, and side-effect control.
 
-## 3. Cấu trúc tổng quát của một rule
+## 3. General Structure of a Rule
 
-Một DSL có thể định nghĩa cú pháp:
+A DSL may define syntax such as:
 
 ~~~text
 rule "rule-id" {
@@ -107,61 +107,61 @@ rule "rule-id" {
 }
 ~~~
 
-Đây là cú pháp minh họa. Một DSL khác có thể dùng từ khóa when/then, if/do hoặc match/execute.
+This is illustrative syntax. Another DSL may use keywords such as `when`/`then`, `if`/`do`, or `match`/`execute`.
 
-### 3.1 Rule identity
+### 3.1 Rule Identity
 
-Tên hiển thị giúp người dùng đọc luật. ID ổn định giúp hệ thống theo dõi luật qua các lần đổi tên, version và triển khai.
+The display name helps users read the rule. A stable ID helps the system track the rule across renames, versions, and deployments.
 
-Ví dụ:
+Example:
 
 ~~~text
 id: pricing.large-order-discount
 name: "Large order discount"
 ~~~
 
-Không nên dùng tên hiển thị làm khóa duy nhất nếu người dùng có thể đổi tên hoặc dịch tên.
+Do not use the display name as a unique key if users can rename or translate it.
 
-### 3.2 Description và metadata
+### 3.2 Description and Metadata
 
-Description giải thích mục đích của luật. Metadata có thể gồm:
+The description explains the purpose of the rule. Metadata may include:
 
-- Nhóm nghiệp vụ.
-- Người sở hữu.
-- Ngày hiệu lực.
-- Ngày hết hạn.
-- Phiên bản.
-- Nguồn hoặc ticket.
-- Nhãn kiểm toán.
+- Business group.
+- Owner.
+- Effective date.
+- Expiration date.
+- Version.
+- Source or ticket.
+- Audit tags.
 
-Metadata giúp quản trị tập luật nhưng không nên làm thay đổi điều kiện hoặc hành động nếu không được định nghĩa rõ.
+Metadata assists in governing the rule set, but it should not alter the condition or action unless explicitly defined.
 
-### 3.3 Điều kiện
+### 3.3 Condition
 
-Điều kiện có thể là:
+A condition may be:
 
-- Biểu thức Boolean.
-- Một mẫu khớp với facts.
-- Nhiều điều kiện kết hợp AND/OR/NOT.
-- Điều kiện có ràng buộc kiểu.
-- Điều kiện trên dữ liệu từ nhiều đối tượng.
+- A Boolean expression.
+- A pattern matching facts.
+- Multiple conditions combined with AND/OR/NOT.
+- A condition with type constraints.
+- A condition over data from multiple objects.
 
-### 3.4 Hành động
+### 3.4 Action
 
-Hành động có thể:
+An action may:
 
-- Gán giá trị.
-- Tạo hoặc cập nhật fact.
-- Phát sinh kết quả quyết định.
-- Ghi diagnostic hoặc audit event.
-- Gửi thông điệp qua adapter.
-- Gọi một tác vụ đã được cấp quyền.
+- Assign a value.
+- Create or update a fact.
+- Emit a decision result.
+- Record a diagnostic or audit event.
+- Send a message via an adapter.
+- Invoke an authorized task.
 
-Nên giới hạn tập hành động mà DSL cho phép. Nếu cho phép thực thi mã tùy ý, luật có thể khó kiểm soát, khó kiểm thử và tạo rủi ro bảo mật.
+The set of actions allowed by the DSL should be restricted. Allowing arbitrary code execution makes rules difficult to control, hard to test, and creates security risks.
 
-## 4. Điều kiện và biểu thức Boolean
+## 4. Conditions and Boolean Expressions
 
-Điều kiện thường trả về true hoặc false:
+Conditions typically return `true` or `false`:
 
 ~~~text
 order.total >= 2_000_000
@@ -169,29 +169,29 @@ customer.tier == GOLD
 customer.active == true
 ~~~
 
-Rule được xem là đủ điều kiện khi biểu thức điều kiện thỏa mãn theo semantics của DSL.
+A rule is considered eligible when its condition expression is satisfied according to the DSL's semantics.
 
-### 4.1 So sánh
+### 4.1 Comparisons
 
-Các toán tử thường gặp:
+Common operators:
 
-| Toán tử | Ý nghĩa |
+| Operator | Meaning |
 |---|---|
-| == | Bằng |
-| != | Khác |
-| > | Lớn hơn |
-| >= | Lớn hơn hoặc bằng |
-| < | Nhỏ hơn |
-| <= | Nhỏ hơn hoặc bằng |
-| in | Thuộc tập hợp |
-| matches | Khớp mẫu |
-| is null | Giá trị null |
+| == | Equal |
+| != | Not equal |
+| > | Greater than |
+| >= | Greater than or equal |
+| < | Less than |
+| <= | Less than or equal |
+| in | Member of a set |
+| matches | Matches a pattern |
+| is null | Null value |
 
-Ngữ nghĩa cụ thể phải được định nghĩa theo kiểu dữ liệu. So sánh string có thể phân biệt hoa thường hoặc không; so sánh tiền tệ phải xét currency và scale.
+Exact semantics must be defined per data type. String comparisons may be case-sensitive or case-insensitive; monetary comparisons must account for currency and scale.
 
 ### 4.2 AND
 
-AND yêu cầu mọi điều kiện con đều đúng:
+AND requires all sub-conditions to be true:
 
 ~~~text
 when customer.active
@@ -201,7 +201,7 @@ when customer.active
 
 ### 4.3 OR
 
-OR yêu cầu ít nhất một điều kiện con đúng:
+OR requires at least one sub-condition to be true:
 
 ~~~text
 when customer.isEmployee
@@ -210,30 +210,30 @@ when customer.isEmployee
 
 ### 4.4 NOT
 
-NOT phủ định một điều kiện:
+NOT negates a condition:
 
 ~~~text
 when not customer.blocked
 ~~~
 
-Với dữ liệu nullable hoặc unknown, DSL cần định nghĩa rõ NOT unknown có kết quả gì.
+With nullable or unknown data, the DSL must clearly define what `NOT unknown` evaluates to.
 
-### 4.5 Nhóm điều kiện
+### 4.5 Grouping Conditions
 
-Ngoặc giúp thể hiện precedence:
+Parentheses express precedence:
 
 ~~~text
 when (customer.tier == GOLD or customer.tier == PLATINUM)
  and order.total >= 2_000_000
 ~~~
 
-Không nên dựa vào thứ tự đọc tự nhiên nếu grammar không quy định precedence rõ.
+Do not rely on natural reading order if the grammar does not define explicit precedence.
 
-## 5. Kiểu dữ liệu trong điều kiện
+## 5. Data Types in Conditions
 
-Điều kiện cần tuân thủ type system của DSL.
+Conditions must conform to the DSL's type system.
 
-Ví dụ hợp lệ:
+Valid examples:
 
 ~~~text
 order.total >= 2_000_000 VND
@@ -241,59 +241,59 @@ customer.age >= 18
 order.createdAt before today
 ~~~
 
-Ví dụ không hợp lệ nếu DSL kiểm tra kiểu nghiêm ngặt:
+Invalid examples if the DSL performs strict type checking:
 
 ~~~text
 order.total >= "large"
 customer.age >= "adult"
 ~~~
 
-### 5.1 Type checking
+### 5.1 Type Checking
 
-Compiler nên kiểm tra kiểu của toán hạng và kết quả điều kiện trước khi thực thi luật. Một condition thường phải có kiểu Boolean hoặc kiểu truth value được DSL định nghĩa.
+The compiler should check the types of operands and condition results before executing rules. A condition generally must have a Boolean type or a truth value type defined by the DSL.
 
-### 5.2 Null và missing
+### 5.2 Null and Missing
 
-Field có thể:
+A field may:
 
-- Không tồn tại.
-- Có giá trị null.
-- Có giá trị hợp lệ.
+- Not exist.
+- Have a `null` value.
+- Have a valid value.
 
-Nếu DSL phân biệt missing và null, condition cần giữ được sự khác biệt đó.
+If the DSL distinguishes between `missing` and `null`, conditions must preserve that distinction.
 
-Ví dụ:
+Example:
 
 ~~~text
 when customer.email is missing
 ~~~
 
-khác với:
+differs from:
 
 ~~~text
 when customer.email is null
 ~~~
 
-### 5.3 Logic ba giá trị
+### 5.3 Three-Valued Logic
 
-Nếu điều kiện có thể là true, false hoặc unknown, engine cần quy định cách xử lý. Một lựa chọn là chỉ kích hoạt rule khi kết quả true; false và unknown đều không kích hoạt nhưng có thể được phân biệt trong diagnostics.
+If a condition can be `true`, `false`, or `unknown`, the engine must define how to handle it. One option is to activate the rule only when the result is `true`; both `false` and `unknown` do not activate it, though they can be distinguished in diagnostics.
 
-### 5.4 Domain types
+### 5.4 Domain Types
 
-Các kiểu như Money, Duration, Date, Percentage và Identifier nên có semantics riêng. Không nên chuyển tất cả thành string hoặc double rồi so sánh tùy tiện.
+Types such as `Money`, `Duration`, `Date`, `Percentage`, and `Identifier` should have dedicated semantics. Do not convert everything into strings or doubles and compare them arbitrarily.
 
-Ví dụ, so sánh 100 USD với 100 EUR cần chính sách chuyển đổi tiền tệ; nếu chưa có tỷ giá, điều kiện có thể không hợp lệ.
+For example, comparing 100 USD with 100 EUR requires a currency conversion policy; if no exchange rate is available, the condition may be invalid.
 
-## 6. Điều kiện trên một đối tượng và nhiều đối tượng
+## 6. Single-Object and Multi-Object Conditions
 
-Một rule đơn giản có thể kiểm tra một object:
+A simple rule may inspect a single object:
 
 ~~~text
 when order.status == PENDING
 then order.requiresReview = true
 ~~~
 
-Rule khác có thể liên kết nhiều đối tượng:
+Another rule may correlate multiple objects:
 
 ~~~text
 when customer.id == order.customerId
@@ -302,11 +302,11 @@ when customer.id == order.customerId
 then order.requiresApproval = true
 ~~~
 
-Engine cần xác định customer nào được liên kết với order và có bao nhiêu tổ hợp object thỏa mãn điều kiện.
+The engine must determine which `customer` is linked to the `order` and how many object combinations satisfy the condition.
 
-### 6.1 Pattern matching
+### 6.1 Pattern Matching
 
-Trong rule engine dựa trên facts, điều kiện có thể khai báo mẫu:
+In a fact-based rule engine, conditions can declare patterns:
 
 ~~~text
 when
@@ -316,11 +316,11 @@ then
   applyGoldDiscount(Order)
 ~~~
 
-Mẫu cho biết các fact nào cần tìm và ràng buộc giữa chúng.
+Patterns specify which facts to look up and the constraints between them.
 
 ### 6.2 Binding
 
-Một điều kiện có thể bind object hoặc giá trị để action dùng lại:
+A condition can bind an object or value for reuse in the action:
 
 ~~~text
 when
@@ -330,28 +330,28 @@ then
   order.discount = calculateDiscount(customer, order)
 ~~~
 
-Binding phải có scope rõ và không được nhầm với biến toàn cục hoặc biến được khai báo trong action.
+Bindings must have clear scope and must not be confused with global variables or variables declared inside the action.
 
-### 6.3 Số lượng kết quả khớp
+### 6.3 Number of Matches
 
-Một điều kiện có thể khớp:
+A condition may match:
 
-- Không có object.
-- Một object.
-- Nhiều object.
-- Nhiều tổ hợp object.
+- No objects.
+- One object.
+- Multiple objects.
+- Multiple combinations of objects.
 
-Engine cần định nghĩa một activation được tạo cho mỗi object, mỗi tổ hợp hay mỗi nhóm kết quả.
+The engine must define whether an activation is created per object, per combination, or per result group.
 
-### 6.4 Duplicate activation
+### 6.4 Duplicate Activation
 
-Nếu cùng một tổ hợp facts được phát hiện lại, engine cần chính sách tránh tạo activation trùng ngoài ý muốn. Có thể dùng identity của fact và match tuple làm khóa.
+If the same combination of facts is detected again, the engine needs a policy to avoid creating unintended duplicate activations. Fact identities and match tuples can be used as keys.
 
-## 7. Hành động của rule
+## 7. Rule Actions
 
-Hành động là phần được thực hiện khi rule được kích hoạt và được chọn để chạy.
+The action is the part executed when a rule is activated and selected to run.
 
-Ví dụ:
+Example:
 
 ~~~text
 rule "Block suspended customer"
@@ -361,45 +361,45 @@ rule "Block suspended customer"
     decision.reason = "Customer is suspended"
 ~~~
 
-### 7.1 Gán giá trị
+### 7.1 Value Assignment
 
-Hành động có thể cập nhật field:
+An action can update a field:
 
 ~~~text
 then order.discount = 0.10
 ~~~
 
-Nên quy định field có mutable không, ai được phép ghi và kiểu giá trị phải phù hợp.
+It should be specified whether the field is mutable, who is allowed to write to it, and that the value type must match.
 
-### 7.2 Tạo fact
+### 7.2 Creating Facts
 
-Rule có thể tạo một fact mới:
+A rule can create a new fact:
 
 ~~~text
 then insert ApprovalRequired(order.id)
 ~~~
 
-Fact mới có thể làm điều kiện của luật khác trở thành đúng.
+The new fact can cause another rule's condition to become true.
 
-### 7.3 Cập nhật fact
+### 7.3 Updating Facts
 
-Nếu rule engine duy trì index cho facts, update cần đi qua API của engine để các điều kiện phụ thuộc được đánh giá lại.
+If the rule engine maintains indexes for facts, updates must go through the engine's API so dependent conditions are re-evaluated.
 
-Sửa trực tiếp object mà engine không biết có thể khiến index hoặc activation bị stale.
+Modifying an object directly without the engine's knowledge can leave indexes or activations stale.
 
-### 7.4 Xóa fact
+### 7.4 Retracting Facts
 
-Một action có thể retract hoặc xóa fact:
+An action can retract or delete a fact:
 
 ~~~text
 then retract temporaryOffer
 ~~~
 
-Engine cần cập nhật các match phụ thuộc vào fact bị xóa.
+The engine must update matches that depend on the deleted fact.
 
-### 7.5 Phát sinh quyết định
+### 7.5 Emitting Decisions
 
-Một rule có thể tạo kết quả thay vì sửa input:
+A rule can produce a result instead of mutating input:
 
 ~~~text
 then emit Decision(
@@ -408,22 +408,22 @@ then emit Decision(
 )
 ~~~
 
-Đây thường là cách dễ kiểm thử và audit hơn so với thay đổi nhiều object dùng chung.
+This is usually easier to test and audit than mutating multiple shared objects.
 
-### 7.6 Gọi dịch vụ bên ngoài
+### 7.6 Calling External Services
 
-Action có thể gửi email, gọi API hoặc ghi database, nhưng cần cân nhắc retry, timeout, transaction và idempotency. Các tác dụng phụ bên ngoài làm việc chạy lại rule trở nên phức tạp.
+An action may send an email, call an API, or write to a database, but retry, timeout, transaction, and idempotency must be considered. External side effects complicate rule re-execution.
 
-## 8. Condition matching và activation
+## 8. Condition Matching and Activation
 
-Trong một rule engine, cần phân biệt:
+In a rule engine, distinguish between:
 
-- **Rule:** định nghĩa điều kiện và hành động.
-- **Match:** một tập facts thỏa điều kiện.
-- **Activation:** một lần thực thi tiềm năng được tạo từ rule và match cụ thể.
-- **Firing:** việc thực thi action của activation.
+- **Rule:** the definition of condition and action.
+- **Match:** a set of facts satisfying the condition.
+- **Activation:** a potential execution instance created from a specific rule and match.
+- **Firing:** the execution of the activation's action.
 
-Ví dụ:
+Example:
 
 ~~~text
 Rule: "Gold customer discount"
@@ -434,36 +434,36 @@ Facts:
   Order(id=11, customerId=1, total=4000000)
 ~~~
 
-Nếu điều kiện khớp từng Order, engine có thể tạo hai activation:
+If the condition matches each Order, the engine may create two activations:
 
 ~~~text
 Activation A: rule + Customer(1) + Order(10)
 Activation B: rule + Customer(1) + Order(11)
 ~~~
 
-Hai activation có thể cùng chờ trong agenda.
+Both activations may wait together in the agenda.
 
 ### 8.1 Agenda
 
-Agenda là danh sách các activation đang chờ được thực thi. Rule engine dùng conflict resolution để chọn activation tiếp theo.
+The agenda is the list of activations waiting to be executed. The rule engine uses conflict resolution to choose the next activation.
 
-### 8.2 Match không đồng nghĩa action đã chạy
+### 8.2 Matching Does Not Mean the Action Has Run
 
-Một điều kiện có thể khớp nhưng activation chưa được chọn. Nó cũng có thể bị hủy trước khi firing nếu facts thay đổi hoặc policy loại bỏ activation.
+A condition may match while the activation has not yet been selected. It may also be cancelled before firing if facts change or a policy eliminates the activation.
 
 ### 8.3 Re-evaluation
 
-Khi facts thay đổi, engine cần cập nhật các match phụ thuộc. Có thể thêm activation mới, loại activation cũ hoặc giữ activation nếu match vẫn hợp lệ.
+When facts change, the engine must update dependent matches. It may add new activations, remove old ones, or keep activations if their matches remain valid.
 
-### 8.4 Snapshot và consistency
+### 8.4 Snapshot and Consistency
 
-Một activation cần biết nó được tạo từ trạng thái dữ liệu nào. Nếu dữ liệu thay đổi trước lúc firing, engine phải quyết định dùng snapshot cũ, kiểm tra lại điều kiện hoặc hủy activation.
+An activation needs to know which data state it was created from. If data changes before firing, the engine must decide whether to use the old snapshot, re-check the condition, or cancel the activation.
 
-## 9. Conflict resolution và thứ tự thực thi
+## 9. Conflict Resolution and Execution Order
 
-Nhiều luật có thể cùng khớp. Engine cần quy tắc chọn luật tiếp theo.
+Multiple rules may match simultaneously. The engine needs rules to select the next rule.
 
-Ví dụ:
+Example:
 
 ~~~text
 rule "Standard discount"
@@ -477,44 +477,44 @@ rule "Gold discount"
   then order.discount = 0.10
 ~~~
 
-Nếu cả hai luật cùng khớp, priority có thể quyết định luật nào được chạy trước. Nhưng chạy trước không tự động có nghĩa luật còn lại không được chạy.
+If both rules match, priority may determine which rule runs first. However, running first does not automatically mean the other rule will not run.
 
-### 9.1 Salience hoặc priority
+### 9.1 Salience or Priority
 
-Một số rule engine dùng salience/priority để xếp activation. Giá trị cao hơn có thể được ưu tiên, nhưng chiều ưu tiên phải được quy định rõ.
+Some rule engines use salience/priority to order activations. A higher value may be prioritized, but the priority direction must be explicitly specified.
 
-### 9.2 Tie-breaking
+### 9.2 Tie-Breaking
 
-Nếu hai activation cùng priority, engine có thể dùng:
+If two activations have the same priority, the engine may use:
 
-- Thứ tự khai báo.
-- Thứ tự tạo activation.
-- Độ mới của fact.
+- Declaration order.
+- Activation creation order.
+- Fact recency.
 - Rule group.
-- ID ổn định.
-- Chính sách deterministic riêng.
+- Stable ID.
+- A dedicated deterministic policy.
 
-Không nên để kết quả phụ thuộc thứ tự iteration không ổn định của HashMap hoặc cấu trúc tương tự.
+Results must not depend on the unstable iteration order of a `HashMap` or similar structure.
 
-### 9.3 Conflict policy
+### 9.3 Conflict Policy
 
-Các chính sách thường gặp:
+Common policies:
 
 - First match wins.
 - Highest priority wins.
 - Run all matching rules.
-- Exclusive group: chỉ một luật trong nhóm được chạy.
-- Ordered evaluation: chạy theo thứ tự được khai báo.
+- Exclusive group: only one rule in the group runs.
+- Ordered evaluation: runs in declaration order.
 
-Tên chính sách không đủ; cần định nghĩa cách xử lý khi action của luật trước làm điều kiện của luật sau thay đổi.
+Policy names alone are not enough; it is necessary to define how to handle cases where an earlier rule's action changes a later rule's condition.
 
-### 9.4 Priority không thay thế logic nghiệp vụ
+### 9.4 Priority Does Not Replace Business Logic
 
-Nếu hai luật mâu thuẫn, tăng priority chỉ che giấu vấn đề nếu không có lý do nghiệp vụ rõ. Có thể cần định nghĩa nhóm loại trừ hoặc điều kiện để các luật không cùng khớp.
+If two rules conflict, raising priority only hides the issue if there is no clear business reason. It may be necessary to define exclusion groups or conditions so that the rules do not match together.
 
-## 10. Firing và chu kỳ thực thi
+## 10. Firing and the Execution Cycle
 
-Một engine theo kiểu forward-chaining thường lặp:
+A forward-chaining engine typically loops:
 
 ~~~text
 Facts in working memory
@@ -537,39 +537,39 @@ Update facts
           +------> evaluate affected rules
 ~~~
 
-Chu kỳ tiếp tục cho đến khi không còn activation phù hợp, đạt giới hạn hoặc bị dừng.
+The cycle continues until no matching activations remain, a limit is reached, or execution is halted.
 
-### 10.1 Insert facts
+### 10.1 Insert Facts
 
-Đưa dữ liệu vào working memory để rule engine có thể sử dụng.
+Load data into working memory so the rule engine can use it.
 
 ### 10.2 Match
 
-Engine tìm các điều kiện thỏa mãn. Với hệ thống lớn, có thể dùng mạng matching được tối ưu để không phải đánh giá lại mọi luật từ đầu.
+The engine finds satisfied conditions. For large systems, an optimized matching network may be used to avoid re-evaluating every rule from scratch.
 
-### 10.3 Agenda selection
+### 10.3 Agenda Selection
 
-Engine chọn activation theo priority và conflict policy.
+The engine selects an activation based on priority and conflict policy.
 
 ### 10.4 Fire
 
-Engine thực hiện action của activation đã chọn.
+The engine executes the selected activation's action.
 
-### 10.5 Update và retract
+### 10.5 Update and Retract
 
-Action có thể làm thay đổi facts. Những thay đổi này có thể tạo hoặc hủy activation khác.
+An action may modify facts. These changes can create or cancel other activations.
 
 ### 10.6 Halt
 
-Quá trình kết thúc khi không còn activation cần chạy, khi gặp lệnh halt, khi đạt giới hạn hoặc khi có lỗi theo policy.
+The process ends when no activations remain to run, a halt command is encountered, a limit is reached, or an error occurs according to policy.
 
-## 11. Forward chaining và backward chaining
+## 11. Forward Chaining and Backward Chaining
 
-Condition-action rules thường được dùng trong forward chaining, nhưng DSL luật có thể hỗ trợ nhiều cách suy luận.
+Condition-action rules are commonly used in forward chaining, though a rule DSL can support multiple reasoning modes.
 
-### 11.1 Forward chaining
+### 11.1 Forward Chaining
 
-Forward chaining bắt đầu từ facts đã biết và tìm luật có điều kiện khớp. Action có thể tạo facts mới, từ đó kích hoạt luật tiếp theo.
+Forward chaining starts from known facts and finds rules whose conditions match. Actions can create new facts, thereby triggering subsequent rules.
 
 ~~~text
 Fact A
@@ -587,13 +587,13 @@ Rule 2: B -> C
 Fact C
 ~~~
 
-Phù hợp khi sự kiện hoặc dữ liệu mới đến và hệ thống cần suy ra các kết luận.
+Suitable when events or new data arrive and the system needs to infer conclusions.
 
-### 11.2 Backward chaining
+### 11.2 Backward Chaining
 
-Backward chaining bắt đầu từ mục tiêu hoặc câu hỏi, rồi tìm các luật có thể chứng minh mục tiêu đó.
+Backward chaining starts from a goal or query and finds rules that can prove that goal.
 
-Ví dụ:
+Example:
 
 ~~~text
 Goal: customerEligible
@@ -603,17 +603,17 @@ To prove customerEligible:
   check accountInGoodStanding
 ~~~
 
-Phù hợp với truy vấn kiểu "vì sao điều kiện này đúng?" hoặc "cần dữ liệu gì để chứng minh kết luận?".
+Suitable for queries like "why is this condition true?" or "what data is needed to prove the conclusion?".
 
-### 11.3 Kết hợp
+### 11.3 Hybrid
 
-Một hệ thống có thể dùng forward chaining để cập nhật kết luận và backward chaining để giải thích hoặc truy vấn mục tiêu. Cần xác định rõ semantics và giới hạn recursion.
+A system can use forward chaining to update conclusions and backward chaining to explain or query goals. Semantics and recursion limits must be clearly defined.
 
-## 12. Chaining và phụ thuộc giữa các luật
+## 12. Chaining and Dependencies Between Rules
 
-Chaining xảy ra khi action của luật này thay đổi dữ liệu khiến luật khác được kích hoạt.
+Chaining occurs when one rule's action changes data so that another rule is activated.
 
-Ví dụ:
+Example:
 
 ~~~text
 rule "Identify preferred customer"
@@ -625,43 +625,43 @@ rule "Offer premium support"
   then customer.supportLevel = PREMIUM
 ~~~
 
-Luật đầu tạo fact PreferredCustomer. Luật thứ hai khớp fact đó và cập nhật supportLevel.
+The first rule creates the `PreferredCustomer` fact. The second rule matches that fact and updates `supportLevel`.
 
-### 12.1 Positive chaining
+### 12.1 Positive Chaining
 
-Action tạo thêm facts hoặc điều kiện đúng, dẫn đến activation mới.
+An action creates additional facts or makes conditions true, leading to new activations.
 
-### 12.2 Negative condition
+### 12.2 Negative Condition
 
-Một luật có thể phụ thuộc vào việc không tồn tại fact:
+A rule may depend on the absence of a fact:
 
 ~~~text
 when not ApprovalRecord(order.id)
 then insert ApprovalRequired(order.id)
 ~~~
 
-Khi có fact mới, điều kiện phủ định có thể không còn đúng. Engine cần xử lý activation đã tạo từ điều kiện absence.
+When a new fact arrives, the negated condition may no longer be true. The engine must handle activations created from absence conditions.
 
-### 12.3 Dependency graph
+### 12.3 Dependency Graph
 
-Có thể biểu diễn quan hệ giữa rule:
+Relationships between rules can be represented as:
 
 ~~~text
 Rule A --creates CustomerRisk--> Rule B
 Rule B --creates ManualReview--> Rule C
 ~~~
 
-Dependency graph giúp phân tích thứ tự, vòng lặp và khả năng song song.
+A dependency graph helps analyze ordering, cycles, and parallelization potential.
 
-### 12.4 Không giả định thứ tự chỉ từ tên rule
+### 12.4 Do Not Assume Order from Rule Names Alone
 
-Tên hoặc vị trí trong file không tự tạo dependency. Nếu rule B cần kết quả của rule A, hãy thể hiện qua facts, phase hoặc dependency contract.
+A rule's name or position in a file does not automatically create a dependency. If rule B needs rule A's result, express it through facts, phases, or a dependency contract.
 
-## 13. Vòng lặp và điều kiện dừng
+## 13. Loops and Termination Conditions
 
-Một tập luật có thể tự kích hoạt vô hạn nếu action tạo điều kiện khiến chính luật đó hoặc luật khác chạy lại.
+A rule set can trigger itself infinitely if an action creates conditions that cause the same rule or another rule to run again.
 
-Ví dụ:
+Example:
 
 ~~~text
 rule "Increase score"
@@ -669,46 +669,46 @@ rule "Increase score"
   then customer.score = customer.score + 1
 ~~~
 
-Điều kiện vẫn đúng sau mỗi lần firing, nên luật có thể chạy mãi.
+The condition remains true after each firing, so the rule can run forever.
 
 ### 13.1 No-loop
 
-Một số engine có tùy chọn tránh activation mới của chính rule do action của nó tạo ra. Đây là một chính sách tiện ích nhưng không thay thế phân tích vòng lặp toàn hệ thống.
+Some engines offer an option to prevent new activations of a rule caused by its own action. This is a useful convenience policy, not a substitute for system-wide loop analysis.
 
-### 13.2 Activation groups
+### 13.2 Activation Groups
 
-Một activation group có thể quy định khi một rule trong nhóm fire thì các activation còn lại bị hủy. Điều này hữu ích cho các lựa chọn loại trừ nhau.
+An activation group can specify that when one rule in the group fires, the remaining activations are cancelled. This is useful for mutually exclusive choices.
 
-### 13.3 Rule firing limit
+### 13.3 Rule Firing Limit
 
-Engine có thể đặt giới hạn số lần firing hoặc số bước suy luận cho một lần chạy.
+The engine can enforce a maximum number of firings or inference steps for a single run.
 
-### 13.4 Time budget
+### 13.4 Time Budget
 
-Có thể giới hạn thời gian xử lý để tránh một tập luật chiếm tài nguyên vô hạn. Khi vượt giới hạn, engine cần trả trạng thái rõ ràng, không giả vờ đã đánh giá hết.
+Processing time can be bounded to prevent a rule set from consuming infinite resources. When the budget is exceeded, the engine must return a clear status rather than pretending full evaluation completed.
 
-### 13.5 Cycle detection
+### 13.5 Cycle Detection
 
-Có thể theo dõi trạng thái facts hoặc fingerprint để phát hiện một chu kỳ lặp. Việc so sánh state cần xét những dữ liệu có ý nghĩa với semantics, không chỉ object identity.
+Fact state or fingerprints can be tracked to detect a repeating cycle. State comparison must consider semantically meaningful data, not just object identity.
 
-### 13.6 Termination policy
+### 13.6 Termination Policy
 
-Một execution có thể kết thúc vì:
+An execution may terminate due to:
 
-- Không còn activation.
-- Gặp halt.
-- Đạt firing limit.
-- Hết time budget.
-- Bị cancellation.
-- Có lỗi không thể phục hồi.
+- No activations remaining.
+- Encountering `halt`.
+- Reaching the firing limit.
+- Exhausting the time budget.
+- Cancellation.
+- An unrecoverable error.
 
-Các kết quả này cần được phân biệt trong response và audit.
+These outcomes must be distinguished in the response and audit.
 
-## 14. Thứ tự hành động và tác dụng phụ
+## 14. Action Ordering and Side Effects
 
-Action có thể làm thay đổi state hoặc tương tác với hệ thống bên ngoài. Vì vậy, thứ tự thực thi thường có ý nghĩa.
+Actions can mutate state or interact with external systems. Therefore, execution order often matters.
 
-Ví dụ:
+Example:
 
 ~~~text
 rule "Reserve inventory"
@@ -720,83 +720,83 @@ rule "Charge payment"
   then charge(order.payment)
 ~~~
 
-Nếu charge chạy trước reserve, hành vi có thể sai.
+If `charge` runs before `reserve`, behavior may be incorrect.
 
-### 14.1 Pure action và effectful action
+### 14.1 Pure Actions and Effectful Actions
 
-Pure action chỉ tính kết quả mà không thay đổi trạng thái bên ngoài. Effectful action có thể ghi dữ liệu, gửi event hoặc gọi dịch vụ.
+Pure actions only compute results without mutating external state. Effectful actions may write data, emit events, or call services.
 
-Tách hai loại giúp:
+Separating the two types helps with:
 
-- Dễ kiểm thử.
-- Dễ retry.
-- Dễ chạy song song phần thuần.
-- Quản lý transaction và lỗi tốt hơn.
+- Easier testing.
+- Easier retries.
+- Easier parallel execution of pure parts.
+- Better transaction and error management.
 
-### 14.2 Action order
+### 14.2 Action Order
 
-DSL cần định nghĩa:
+The DSL must define:
 
-- Các statement trong một action chạy theo thứ tự nào?
-- Nếu statement đầu thành công nhưng statement sau thất bại thì sao?
-- Có rollback không?
-- Có tiếp tục với statement sau không?
+- In what order statements inside an action execute?
+- What happens if the first statement succeeds but a later statement fails?
+- Is there a rollback?
+- Does execution continue with subsequent statements?
 
-### 14.3 Transaction
+### 14.3 Transactions
 
-Nếu action cập nhật nhiều bản ghi cần tính nhất quán, có thể thực thi trong transaction. Transaction boundary nên được định nghĩa ở cấp rule, activation, batch hoặc decision session.
+If an action updates multiple records requiring consistency, it can execute within a transaction. The transaction boundary should be defined at the rule, activation, batch, or decision session level.
 
-### 14.4 External side effects
+### 14.4 External Side Effects
 
-Gửi email hoặc gọi API không tự động rollback khi rule thất bại. Nên cân nhắc outbox pattern, idempotency key hoặc workflow compensation.
+Sending an email or calling an API does not automatically roll back when a rule fails. Consider the outbox pattern, idempotency keys, or workflow compensation.
 
-### 14.5 Không thực hiện side effect trong condition
+### 14.5 Do Not Perform Side Effects in Conditions
 
-Condition có thể được đánh giá nhiều lần khi facts thay đổi. Nếu condition gửi email hoặc tăng counter, engine có thể lặp side effect ngoài ý muốn.
+Conditions may be evaluated multiple times as facts change. If a condition sends an email or increments a counter, the engine may repeat side effects unintentionally.
 
-Giữ condition thuần và đặt tác động vào action giúp semantics rõ hơn.
+Keeping conditions pure and placing effects in actions makes semantics clearer.
 
-## 15. Idempotency và retry
+## 15. Idempotency and Retry
 
-Rule engine có thể chạy lại một activation do retry, phục hồi session hoặc xử lý thông điệp ít nhất một lần.
+A rule engine may re-execute an activation due to retries, session recovery, or at-least-once message processing.
 
-Idempotent action là action mà thực hiện lặp lại không làm thay đổi kết quả ngoài lần đầu theo semantics đã định.
+An idempotent action is one whose repeated execution does not change the outcome beyond the first execution according to defined semantics.
 
-Ví dụ, thao tác đặt trạng thái order thành APPROVED thường dễ idempotent hơn thao tác cộng thêm một khoản tiền vào balance.
+For example, setting an order status to `APPROVED` is usually easier to make idempotent than adding an amount to a balance.
 
-### 15.1 Idempotency key
+### 15.1 Idempotency Key
 
-Có thể dùng khóa từ rule ID, fact identity và decision ID:
+A key can be formed from rule ID, fact identity, and decision ID:
 
 ~~~text
 idempotencyKey =
   ruleId + decisionId + factId
 ~~~
 
-Hệ thống nhận action có thể từ chối xử lý lại cùng khóa.
+The system receiving the action can reject reprocessing the same key.
 
-### 15.2 Retry policy
+### 15.2 Retry Policy
 
-Retry cần xác định:
+Retries must specify:
 
-- Loại lỗi được retry.
-- Số lần tối đa.
+- Which error types are retried.
+- Maximum attempts.
 - Backoff.
 - Timeout.
 - Idempotency.
-- Hành vi khi hết retry.
+- Behavior when retries are exhausted.
 
-Không retry mọi lỗi như lỗi validation hoặc lỗi quyền truy cập.
+Do not retry every error, such as validation errors or permission errors.
 
-### 15.3 At-least-once và exactly-once
+### 15.3 At-Least-Once and Exactly-Once
 
-Trong hệ thống phân tán, bảo đảm exactly-once end-to-end thường khó. Thực tế thường kết hợp at-least-once delivery với idempotent processing và deduplication.
+In distributed systems, guaranteeing end-to-end exactly-once is usually difficult. In practice, at-least-once delivery is combined with idempotent processing and deduplication.
 
-## 16. Kết quả quyết định và giải thích
+## 16. Decision Outcomes and Explanation
 
-Một rule system không chỉ cần thực thi; nó còn cần giải thích vì sao quyết định được đưa ra.
+A rule system must not only execute; it must also explain why a decision was made.
 
-Ví dụ:
+Example:
 
 ~~~text
 Decision: REVIEW_REQUIRED
@@ -810,21 +810,21 @@ Facts:
   - order.total = 12_000_000
 ~~~
 
-### 16.1 Activation trace
+### 16.1 Activation Trace
 
-Trace có thể ghi:
+A trace can record:
 
-- Rule nào được đánh giá.
-- Condition nào khớp.
-- Fact nào tham gia match.
-- Activation nào được tạo.
-- Priority và thứ tự firing.
-- Action nào đã chạy.
-- Fact nào thay đổi.
+- Which rules were evaluated.
+- Which conditions matched.
+- Which facts participated in the match.
+- Which activations were created.
+- Priority and firing order.
+- Which actions ran.
+- Which facts changed.
 
-### 16.2 Explanation tree
+### 16.2 Explanation Tree
 
-Với quyết định phức tạp, có thể hiển thị cây giải thích:
+For complex decisions, an explanation tree can be displayed:
 
 ~~~text
 REVIEW_REQUIRED
@@ -838,29 +838,29 @@ REVIEW_REQUIRED
           +-- total >= 10,000,000
 ~~~
 
-### 16.3 Vì sao một rule không chạy?
+### 16.3 Why Did a Rule Not Run?
 
-Hệ thống có thể giải thích:
+The system can explain:
 
-- Rule bị disable.
-- Condition false.
-- Condition unknown.
-- Không có fact phù hợp.
-- Activation bị loại bởi conflict policy.
-- Rule nằm ngoài effective date.
-- Rule bị giới hạn bởi execution mode.
+- The rule was disabled.
+- Condition evaluated to false.
+- Condition evaluated to unknown.
+- No matching facts existed.
+- Activation was eliminated by the conflict policy.
+- Rule was outside its effective date.
+- Rule was restricted by execution mode.
 
 ### 16.4 Audit
 
-Với quyết định quan trọng, cần lưu rule version, input snapshot hoặc reference, thời điểm, actor, kết quả và lý do. Không ghi dữ liệu cá nhân hoặc secret vượt quá yêu cầu audit.
+For critical decisions, store the rule version, input snapshot or reference, timestamp, actor, outcome, and reasons. Do not log personal data or secrets beyond audit requirements.
 
-## 17. Tập luật, nhóm và phạm vi áp dụng
+## 17. Rule Sets, Groups, and Scope of Application
 
-Một hệ thống thực tế có thể có hàng trăm hoặc hàng nghìn rule. Cần tổ chức chúng.
+A real-world system can have hundreds or thousands of rules. They need to be organized.
 
-### 17.1 Rule package
+### 17.1 Rule Package
 
-Package nhóm các rule theo miền hoặc chức năng:
+Packages group rules by domain or function:
 
 ~~~text
 pricing/
@@ -872,88 +872,88 @@ risk/
   transaction-risk.rules
 ~~~
 
-### 17.2 Rule group
+### 17.2 Rule Group
 
-Group có thể dùng để:
+Groups can be used to:
 
-- Chạy một tập luật theo phase.
-- Bật/tắt một nhóm.
-- Áp dụng priority riêng.
-- Quản lý phiên bản.
-- Giới hạn scope.
+- Run a rule set in phases.
+- Enable/disable a group.
+- Apply dedicated priority.
+- Manage versions.
+- Limit scope.
 
-### 17.3 Effective date
+### 17.3 Effective Date
 
-Rule có thể có ngày bắt đầu và kết thúc hiệu lực. Cần định nghĩa timezone, inclusive/exclusive boundary và hành vi khi clock không đáng tin cậy.
+A rule can have effective start and end dates. Define the timezone, inclusive/exclusive boundaries, and behavior when the clock is unreliable.
 
-### 17.4 Tenant hoặc organization scope
+### 17.4 Tenant or Organization Scope
 
-Trong hệ thống nhiều tổ chức, rule có thể áp dụng theo tenant. Engine phải bảo đảm facts của tenant này không bị dùng để kích hoạt luật của tenant khác.
+In multi-organization systems, rules can apply per tenant. The engine must ensure facts from one tenant are not used to activate rules of another tenant.
 
-### 17.5 Rule inheritance
+### 17.5 Rule Inheritance
 
-Một nhóm luật có thể kế thừa rule chung và override một số thuộc tính. Cần quy định rõ override condition/action có thay thế toàn bộ hay merge từng phần.
+A rule group can inherit common rules and override certain attributes. Specify clearly whether overriding a condition/action replaces it entirely or merges partially.
 
 ### 17.6 Enablement
 
-Bật/tắt rule nên có trạng thái rõ và provenance. Một rule bị disable không nên tạo activation dù condition đúng.
+Enabling/disabling a rule should have explicit status and provenance. A disabled rule must not create activations even if its condition is true.
 
-## 18. Decision table và condition-action rules
+## 18. Decision Tables and Condition-Action Rules
 
-Decision table là cách biểu diễn nhiều trường hợp điều kiện và kết quả dưới dạng bảng. Nó thường được biên dịch thành một tập rule hoặc decision logic.
+A decision table represents multiple condition cases and outcomes in tabular form. It is often compiled into a rule set or decision logic.
 
-Ví dụ:
+Example:
 
 | Customer tier | Order total | Discount |
 |---|---:|---:|
-| STANDARD | Dưới 1 triệu | 0% |
-| STANDARD | Từ 1 triệu | 5% |
-| GOLD | Dưới 1 triệu | 5% |
-| GOLD | Từ 1 triệu | 10% |
+| STANDARD | Under 1 million | 0% |
+| STANDARD | 1 million or more | 5% |
+| GOLD | Under 1 million | 5% |
+| GOLD | 1 million or more | 10% |
 
-### 18.1 Hit policy
+### 18.1 Hit Policy
 
-Nếu nhiều hàng cùng khớp, decision table cần hit policy:
+If multiple rows match simultaneously, a decision table needs a hit policy:
 
-- Unique: chỉ một hàng được khớp.
-- First: dùng hàng đầu tiên theo thứ tự.
-- Priority: chọn kết quả có priority cao nhất.
-- Any: nhiều hàng được phép khớp nếu output tương đương.
-- Collect: thu thập hoặc tổng hợp nhiều kết quả.
+- Unique: only one row may match.
+- First: use the first row in order.
+- Priority: select the outcome with the highest priority.
+- Any: multiple rows may match if outputs are equivalent.
+- Collect: gather or aggregate multiple outcomes.
 
-Tên và semantics cụ thể phụ thuộc chuẩn hoặc DSL được dùng.
+Exact names and semantics depend on the standard or DSL used.
 
-### 18.2 Chuyển bảng thành rule
+### 18.2 Converting Tables to Rules
 
-Mỗi hàng có thể thành một condition-action rule. Tuy nhiên, cần giữ hit policy khi compile; chỉ sinh các rule độc lập có thể làm thay đổi kết quả khi nhiều hàng cùng khớp.
+Each row can become a condition-action rule. However, the hit policy must be preserved during compilation; simply generating independent rules can alter results when multiple rows match.
 
-### 18.3 Khi nào dùng decision table?
+### 18.3 When to Use Decision Tables?
 
-Decision table phù hợp khi:
+Decision tables are suitable when:
 
-- Nhiều tổ hợp điều kiện đơn giản.
-- Người dùng cần nhìn toàn bộ trường hợp.
-- Cần phát hiện khoảng trống hoặc chồng lấn.
+- There are many simple condition combinations.
+- Users need to view all cases at once.
+- Gaps or overlaps need to be detected.
 
-Condition-action rules linh hoạt hơn khi hành động phức tạp, có chaining hoặc cần tương tác với facts.
+Condition-action rules are more flexible when actions are complex, chaining is involved, or interaction with facts is needed.
 
-## 19. Hiệu năng của rule matching
+## 19. Rule Matching Performance
 
-Khi số lượng rule và facts tăng, việc kiểm tra mọi condition trên mọi fact có thể rất tốn kém.
+As the number of rules and facts grows, checking every condition on every fact can become very expensive.
 
-### 19.1 Naive evaluation
+### 19.1 Naive Evaluation
 
-Một engine đơn giản có thể duyệt mọi rule và đánh giá condition mỗi lần dữ liệu thay đổi. Cách này dễ triển khai nhưng chi phí tăng theo số rule và số fact.
+A simple engine may iterate over every rule and evaluate conditions whenever data changes. This is easy to implement, but cost grows with the number of rules and facts.
 
 ### 19.2 Indexing
 
-Có thể index facts theo loại, field hoặc giá trị để nhanh chóng loại bỏ candidate không thể khớp.
+Facts can be indexed by type, field, or value to quickly eliminate candidates that cannot match.
 
-### 19.3 Rete-style network
+### 19.3 Rete-Style Network
 
-Một số rule engine dùng mạng matching kiểu Rete để chia sẻ kết quả kiểm tra giữa các rule và chỉ cập nhật phần bị ảnh hưởng khi facts thay đổi.
+Some rule engines use a Rete-style matching network to share test results across rules and update only affected parts when facts change.
 
-Mô hình khái quát:
+Conceptual model:
 
 ~~~text
 Facts
@@ -971,114 +971,114 @@ Partial matches
 Activations
 ~~~
 
-Rete là một chiến lược matching, không phải yêu cầu bắt buộc của mọi DSL rule engine.
+Rete is a matching strategy, not a mandatory requirement for every rule DSL engine.
 
-### 19.4 Incremental matching
+### 19.4 Incremental Matching
 
-Khi một fact được update, engine có thể chỉ đánh giá lại các node phụ thuộc vào loại fact và field bị thay đổi.
+When a fact is updated, the engine can re-evaluate only nodes that depend on the changed fact type and field.
 
 ### 19.5 Cardinality
 
-Join nhiều tập facts có thể tạo ra rất nhiều tổ hợp. Cần giới hạn hoặc tối ưu join, tránh tạo activation explosion.
+Joining multiple fact sets can produce a huge number of combinations. Joins must be bounded or optimized to avoid activation explosion.
 
 ### 19.6 Profiling
 
-Metrics hữu ích:
+Useful metrics:
 
-- Số condition evaluations.
-- Số partial matches.
-- Số activation tạo/hủy.
-- Thời gian firing theo rule.
-- Số lần update facts.
-- Số lần rule được đánh giá lại.
+- Number of condition evaluations.
+- Number of partial matches.
+- Number of activations created/cancelled.
+- Firing time per rule.
+- Number of fact updates.
+- Number of rule re-evaluations.
 
-## 20. Determinism và khả năng tái lập
+## 20. Determinism and Reproducibility
 
-Với cùng tập facts, cùng phiên bản rule và cùng configuration, engine nên tạo kết quả ổn định nếu hợp đồng yêu cầu deterministic execution.
+Given the same set of facts, the same rule version, and the same configuration, the engine should produce stable results if the contract requires deterministic execution.
 
-### 20.1 Các nguồn không xác định
+### 20.1 Sources of Non-Determinism
 
-- Thứ tự iteration collection.
-- Timestamp hiện tại.
-- Random number.
-- Dữ liệu remote thay đổi.
+- Collection iteration order.
+- Current timestamp.
+- Random numbers.
+- Changing remote data.
 - Parallel firing.
-- Priority tie không có tie-breaker.
-- Side effect phụ thuộc môi trường.
+- Priority ties without a tie-breaker.
+- Environment-dependent side effects.
 
-### 20.2 Stable ordering
+### 20.2 Stable Ordering
 
-Nếu cần thứ tự xác định, hãy dùng priority và tie-breaker ổn định như rule ID hoặc activation key.
+If deterministic ordering is required, use priority and a stable tie-breaker such as rule ID or activation key.
 
-### 20.3 Parallel execution
+### 20.3 Parallel Execution
 
-Chỉ chạy song song các activation khi có thể chứng minh chúng độc lập hoặc có cơ chế đồng bộ phù hợp. Hai action cùng ghi một fact có thể tạo race và kết quả không xác định.
+Only run activations in parallel when they can be proven independent or have appropriate synchronization. Two actions writing the same fact can cause a race and non-deterministic results.
 
-### 20.4 Execution record
+### 20.4 Execution Record
 
-Lưu:
+Store:
 
 - Rule set version.
 - Engine version.
 - Input/fact snapshot reference.
 - Configuration fingerprint.
-- Clock hoặc effective time.
+- Clock or effective time.
 - Execution policy.
 
-Nhờ đó có thể tái lập hoặc giải thích quyết định sau này.
+This enables reproducing or explaining the decision later.
 
-## 21. Kiểm thử condition-action rules
+## 21. Testing Condition-Action Rules
 
-Rule cần được kiểm thử ở nhiều cấp.
+Rules must be tested at multiple levels.
 
-### 21.1 Condition tests
+### 21.1 Condition Tests
 
-Kiểm tra condition:
+Test conditions for:
 
 - True.
 - False.
-- Null hoặc unknown.
+- Null or unknown.
 - Boundary values.
 - Type mismatch.
-- Thiếu fact.
+- Missing facts.
 
-### 21.2 Action tests
+### 21.2 Action Tests
 
-Kiểm tra action:
+Test actions for:
 
-- State sau thực thi.
-- Fact được insert/update/retract.
-- Diagnostic hoặc decision output.
+- Post-execution state.
+- Facts inserted/updated/retracted.
+- Diagnostics or decision outputs.
 - Error handling.
-- Idempotency khi chạy lại.
+- Idempotency on re-execution.
 
-### 21.3 Rule integration tests
+### 21.3 Rule Integration Tests
 
-Tạo facts, chạy engine và xác nhận:
+Create facts, run the engine, and verify:
 
-- Activation được tạo đúng.
-- Rule fire đúng số lần.
-- Conflict policy được tuân thủ.
-- Chaining tạo kết quả mong đợi.
-- Không có vòng lặp vô hạn.
+- Activations are created properly.
+- Rules fire the expected number of times.
+- Conflict policy is respected.
+- Chaining produces expected results.
+- No infinite loops occur.
 
-### 21.4 Negative tests
+### 21.4 Negative Tests
 
-Kiểm tra luật không được kích hoạt khi:
+Verify rules do not activate when:
 
-- Condition false.
-- Rule disabled.
-- Fact thuộc tenant khác.
-- Rule chưa đến ngày hiệu lực.
-- Required field thiếu.
+- Condition is false.
+- Rule is disabled.
+- Fact belongs to another tenant.
+- Rule has not reached its effective date.
+- A required field is missing.
 
-### 21.5 Conflict tests
+### 21.5 Conflict Tests
 
-Tạo nhiều luật cùng khớp và xác nhận thứ tự, exclusivity hoặc collect policy.
+Create scenarios where multiple rules match and verify ordering, exclusivity, or collect policy.
 
-### 21.6 Property-based tests
+### 21.6 Property-Based Tests
 
-Sinh nhiều input trong miền giá trị và kiểm tra invariant:
+Generate many inputs within the value domain and check invariants:
 
 ~~~text
 for every order:
@@ -1086,25 +1086,25 @@ for every order:
   discount <= configuredMaximum
 ~~~
 
-### 21.7 Regression tests
+### 21.7 Regression Tests
 
-Lưu các trường hợp quyết định quan trọng cùng rule version để phát hiện thay đổi hành vi ngoài ý muốn sau khi sửa rule hoặc engine.
+Save critical decision cases alongside the rule version to detect unintended behavioral changes after modifying rules or the engine.
 
-## 22. Diagnostics và lỗi trong rule
+## 22. Diagnostics and Errors in Rules
 
-Compiler nên phát hiện lỗi trước khi thực thi:
+The compiler should detect errors before execution:
 
-- Rule thiếu condition hoặc action.
-- Condition không trả Boolean/truth value hợp lệ.
-- Biến hoặc fact không được khai báo.
-- Kiểu so sánh không tương thích.
-- Action ghi vào field chỉ đọc.
-- Rule ID trùng.
-- Priority sai kiểu.
-- Dependency hoặc group không tồn tại.
-- Hành động không được phép.
+- Rule missing a condition or action.
+- Condition not returning a valid Boolean/truth value.
+- Undeclared variable or fact.
+- Incompatible comparison types.
+- Action writing to a read-only field.
+- Duplicate rule ID.
+- Wrong priority type.
+- Non-existent dependency or group.
+- Disallowed action.
 
-Ví dụ diagnostic:
+Diagnostic example:
 
 ~~~text
 Error: Condition must produce a Boolean value.
@@ -1112,49 +1112,49 @@ Rule: pricing.gold-discount
 Expression: order.total + customer.tier
 ~~~
 
-### 22.1 Runtime errors
+### 22.1 Runtime Errors
 
-Lỗi runtime có thể gồm:
+Runtime errors may include:
 
-- Fact đã bị xóa trước firing.
-- Dịch vụ bên ngoài không sẵn sàng.
-- Action vượt timeout.
-- Transaction thất bại.
-- Giá trị không còn thỏa invariant.
+- Fact deleted prior to firing.
+- External service unavailable.
+- Action timeout exceeded.
+- Transaction failure.
+- Value no longer satisfies an invariant.
 
-### 22.2 Rule-level error policy
+### 22.2 Rule-Level Error Policy
 
-Engine cần quy định lỗi của một action:
+The engine must specify how to handle an action error:
 
-- Dừng toàn bộ session.
-- Hủy activation hiện tại và tiếp tục.
-- Retry theo policy.
-- Đưa activation vào dead-letter hoặc error queue.
+- Halt the entire session.
+- Cancel the current activation and continue.
+- Retry according to policy.
+- Send the activation to a dead-letter or error queue.
 
-Không nên âm thầm bỏ qua lỗi của rule quan trọng.
+Errors from critical rules must not be silently ignored.
 
-### 22.3 Source location
+### 22.3 Source Location
 
-Mỗi rule và expression nên giữ source range để diagnostics chỉ đúng dòng, cột hoặc node gây lỗi.
+Each rule and expression should retain its source range so diagnostics point to the exact line, column, or node causing the error.
 
-## 23. Bảo mật và quyền thực thi action
+## 23. Security and Action Execution Permissions
 
-Condition-action rules có thể thực thi hành động quan trọng. Một rule độc hại hoặc cấu hình sai có thể làm thay đổi dữ liệu, gửi thông điệp hoặc gọi endpoint không mong muốn.
+Condition-action rules can execute critical actions. A malicious or misconfigured rule can modify data, send messages, or call unintended endpoints.
 
-Các nguyên tắc:
+Principles:
 
-- Chỉ cho phép action nằm trong allowlist.
-- Không thực thi mã tùy ý từ file rule không tin cậy.
-- Kiểm tra quyền của người tạo hoặc triển khai rule.
-- Giới hạn truy cập facts theo tenant và scope.
-- Giới hạn số lần firing và thời gian.
-- Validate dữ liệu trước action.
-- Audit rule version và action result.
-- Không ghi secret vào trace.
+- Only allow actions on an allowlist.
+- Do not execute arbitrary code from untrusted rule files.
+- Verify permissions of the rule author or deployer.
+- Restrict fact access by tenant and scope.
+- Limit firing counts and execution time.
+- Validate data before executing actions.
+- Audit rule versions and action results.
+- Do not write secrets into traces.
 
-### 23.1 Capability-based actions
+### 23.1 Capability-Based Actions
 
-Có thể chia action thành capability:
+Actions can be divided into capabilities:
 
 ~~~text
 read-order
@@ -1163,101 +1163,101 @@ publish-event
 send-notification
 ~~~
 
-Rule chỉ được dùng capability đã cấp. Một rule tính discount không nhất thiết cần quyền gửi email hoặc xóa dữ liệu.
+A rule may only use granted capabilities. A discount-calculation rule does not necessarily need permission to send emails or delete data.
 
 ### 23.2 Sandbox
 
-Nếu action có script, sandbox cần giới hạn file, network, reflection, thread và resource. Việc chạy script trong một interface hoặc class loader riêng không tự tạo sandbox an toàn.
+If actions contain scripts, the sandbox must restrict files, network, reflection, threads, and resources. Running a script in a separate interface or class loader does not automatically create a secure sandbox.
 
-### 23.3 Separation of duties
+### 23.3 Separation of Duties
 
-Người tạo rule, người phê duyệt và người triển khai có thể là các vai trò khác nhau đối với quyết định nhạy cảm.
+The rule author, approver, and deployer may be separate roles for sensitive decisions.
 
-## 24. Những sai lầm thường gặp
+## 24. Common Pitfalls
 
-### Condition có side effect
+### Conditions with Side Effects
 
-Condition được đánh giá nhiều lần và có thể gửi thông báo hoặc thay đổi state lặp lại.
+Conditions are evaluated multiple times and may repeatedly send notifications or mutate state.
 
-**Cách khắc phục:** giữ condition thuần; đặt side effect trong action.
+**Remedy:** Keep conditions pure; place side effects in actions.
 
-### Không xác định conflict policy
+### Unspecified Conflict Policy
 
-Nhiều rule cùng khớp và ghi đè kết quả theo thứ tự không rõ.
+Multiple rules match and overwrite results in an unclear order.
 
-**Cách khắc phục:** định nghĩa agenda, priority, tie-breaker và nhóm loại trừ.
+**Remedy:** Define agenda, priority, tie-breakers, and exclusion groups.
 
-### Coi priority là điều kiện loại trừ
+### Treating Priority as Mutual Exclusion
 
-Rule priority cao chạy trước nhưng rule thấp vẫn có thể chạy sau.
+A high-priority rule runs first, but a lower-priority rule can still run afterward.
 
-**Cách khắc phục:** dùng exclusive group hoặc first-match policy nếu chỉ cho phép một rule.
+**Remedy:** Use an exclusive group or a first-match policy if only one rule is allowed.
 
-### Action cập nhật fact ngoài engine
+### Actions Updating Facts Outside the Engine
 
-Engine không biết dữ liệu thay đổi nên match index bị stale.
+The engine does not know data changed, so match indexes become stale.
 
-**Cách khắc phục:** cập nhật qua working-memory API hoặc cơ chế invalidation.
+**Remedy:** Update through the working-memory API or an invalidation mechanism.
 
-### Không kiểm soát vòng lặp
+### Uncontrolled Loops
 
-Action tạo điều kiện kích hoạt lại cùng luật vô hạn.
+An action creates conditions that infinitely re-trigger the same rule.
 
-**Cách khắc phục:** phân tích dependency, no-loop, firing limit và cycle detection.
+**Remedy:** Perform dependency analysis, use no-loop, firing limits, and cycle detection.
 
-### Gọi dịch vụ ngoài trực tiếp trong action mà không có idempotency
+### Calling External Services Directly in Actions Without Idempotency
 
-Retry có thể gửi email hoặc trừ tiền nhiều lần.
+Retries can send emails or deduct money multiple times.
 
-**Cách khắc phục:** dùng idempotency key, outbox, transaction hoặc compensation.
+**Remedy:** Use idempotency keys, outbox, transactions, or compensation.
 
-### Không giữ rule version
+### Not Preserving Rule Versions
 
-Khó giải thích vì sao quyết định cũ khác quyết định hiện tại.
+Hard to explain why an old decision differs from a current decision.
 
-**Cách khắc phục:** lưu rule set version và execution metadata.
+**Remedy:** Store the rule set version and execution metadata.
 
-### Không phân biệt no-match với error
+### Confusing No-Match with Error
 
-Không có rule khớp có thể là kết quả hợp lệ; lỗi thực thi là trạng thái khác.
+No matching rule can be a valid result; an execution error is a different state.
 
-**Cách khắc phục:** định nghĩa result type và diagnostics riêng.
+**Remedy:** Define separate result types and diagnostics.
 
-### Chạy song song khi có shared state
+### Parallel Execution with Shared State
 
-Các action ghi cùng fact có thể race.
+Actions writing the same fact can race.
 
-**Cách khắc phục:** phân tích dependency và chỉ parallelize khi an toàn.
+**Remedy:** Analyze dependencies and parallelize only when safe.
 
-## 25. Quy trình thiết kế condition-action rules
+## 25. Workflow for Designing Condition-Action Rules
 
-Khi thiết kế một rule hoặc tập luật, có thể thực hiện:
+When designing a rule or rule set, follow these steps:
 
-1. **Xác định mục tiêu nghiệp vụ:** quyết định hoặc phản ứng nào cần mô tả?
-2. **Xác định facts:** dữ liệu nào là input, identity và scope của chúng?
-3. **Viết condition:** biểu thức, kiểu, null semantics và binding.
-4. **Viết action:** output hoặc thay đổi state cần thiết.
-5. **Xác định effects:** action thuần hay có side effect?
-6. **Đặt rule identity và metadata:** ID, description, owner và version.
-7. **Định nghĩa conflict policy:** priority, order, exclusivity hoặc collect.
-8. **Phân tích chaining:** action có tạo hoặc xóa facts kích hoạt luật khác không?
-9. **Kiểm soát termination:** firing limit, timeout và cycle policy.
-10. **Xác định transaction/idempotency:** retry và lỗi được xử lý ra sao?
-11. **Thiết kế explanation:** lưu match, firing và lý do quyết định.
-12. **Kiểm tra quyền:** action được phép truy cập những capability nào?
-13. **Viết test:** boundary, no-match, conflict, chaining và regression.
-14. **Version hóa và triển khai:** giữ snapshot rule set có thể tái lập.
+1. **Identify business objective:** Which decision or reaction needs to be described?
+2. **Identify facts:** What data serves as input, and what are their identities and scopes?
+3. **Write conditions:** Expressions, types, null semantics, and bindings.
+4. **Write actions:** Required outputs or state changes.
+5. **Identify effects:** Are actions pure or do they have side effects?
+6. **Assign rule identity and metadata:** ID, description, owner, and version.
+7. **Define conflict policy:** Priority, order, exclusivity, or collect.
+8. **Analyze chaining:** Do actions create or delete facts that trigger other rules?
+9. **Control termination:** Firing limits, timeouts, and cycle policies.
+10. **Define transaction/idempotency:** How are retries and errors handled?
+11. **Design explanation:** Record matches, firings, and decision reasons.
+12. **Check permissions:** Which capabilities are actions allowed to access?
+13. **Write tests:** Boundary, no-match, conflict, chaining, and regression tests.
+14. **Version and deploy:** Maintain reproducible rule set snapshots.
 
-## 26. Ví dụ tổng hợp: quyết định phê duyệt đơn hàng
+## 26. Comprehensive Example: Order Approval Decision
 
-Giả sử DSL nhận facts:
+Suppose a DSL receives facts:
 
 ~~~text
 Customer(id, tier, riskScore, active)
 Order(id, customerId, total, status)
 ~~~
 
-Tập luật:
+Rule set:
 
 ~~~text
 rule "Reject inactive customer"
@@ -1287,45 +1287,45 @@ rule "Approve standard order"
 
 ### 26.1 Matching
 
-Engine tìm Customer và Order có quan hệ customerId phù hợp, sau đó kiểm tra các điều kiện còn lại.
+The engine finds `Customer` and `Order` pairs with a matching `customerId` relationship, then evaluates the remaining conditions.
 
 ### 26.2 Conflict
 
-Nếu một khách hàng không active nhưng riskScore cũng cao, hai luật đầu có thể cùng khớp. Priority có thể khiến luật reject chạy trước, nhưng cần xác định rõ liệu luật review có còn được phép chạy.
+If a customer is inactive and also has a high `riskScore`, the first two rules may both match. Priority can make the reject rule run first, but it must be clearly specified whether the review rule is still permitted to run.
 
-Nếu chỉ một kết quả được phép tồn tại, có thể dùng exclusive group hoặc thiết kế điều kiện để các rule loại trừ nhau.
+If only one result is allowed to exist, use an exclusive group or design conditions so the rules are mutually exclusive.
 
 ### 26.3 Action
 
-Các luật phát sinh Decision thay vì ghi trực tiếp nhiều field lên Order. Decision có outcome và reason, giúp audit và kiểm thử.
+The rules emit a `Decision` instead of directly mutating multiple fields on `Order`. `Decision` has an outcome and reason, aiding auditing and testing.
 
-### 26.4 No match
+### 26.4 No Match
 
-Nếu không rule nào khớp, engine trả trạng thái NO_DECISION hoặc yêu cầu xử lý mặc định theo contract. Không nên tự coi no-match là APPROVE.
+If no rule matches, the engine returns a `NO_DECISION` status or applies a default handler per contract. Do not implicitly treat no-match as `APPROVE`.
 
 ### 26.5 Explanation
 
-Kết quả có thể kèm rule ID, version, facts đã khớp và condition evaluation để người vận hành hiểu vì sao đơn hàng bị reject, review hoặc approve.
+The result can include rule ID, version, matched facts, and condition evaluations so operators understand why the order was rejected, reviewed, or approved.
 
-## 27. Câu hỏi tự kiểm tra
+## 27. Self-Check Questions
 
-1. Luật điều kiện và hành động gồm những thành phần nào?
-2. Condition-action rule khác câu lệnh if-then trong code như thế nào?
-3. Điều kiện AND, OR và NOT được đánh giá ra sao?
-4. Vì sao cần type checking và null semantics cho condition?
-5. Phân biệt rule, match, activation và firing.
-6. Agenda và conflict resolution có vai trò gì?
-7. Priority có tự động ngăn các rule khác chạy không?
-8. Forward chaining và backward chaining khác nhau như thế nào?
-9. Action insert/update/retract facts ảnh hưởng activation ra sao?
-10. Vì sao condition nên thuần và side effect nên nằm trong action?
-11. Chaining có thể tạo vòng lặp vô hạn như thế nào?
-12. No-loop, activation group và firing limit giải quyết những vấn đề gì?
-13. Idempotency giúp xử lý retry ra sao?
-14. Decision table hit policy ảnh hưởng kết quả thế nào?
-15. Rete-style matching hỗ trợ hiệu năng ra sao?
-16. Những thông tin nào cần có trong execution trace để giải thích quyết định?
-17. Vì sao cần lưu rule set version và input snapshot?
-18. Những biện pháp nào hạn chế action nguy hiểm hoặc không được cấp quyền?
+1. What components does a condition-action rule consist of?
+2. How does a condition-action rule differ from an `if-then` statement in code?
+3. How are AND, OR, and NOT conditions evaluated?
+4. Why are type checking and null semantics necessary for conditions?
+5. Distinguish between rule, match, activation, and firing.
+6. What roles do the agenda and conflict resolution play?
+7. Does priority automatically prevent other rules from running?
+8. How do forward chaining and backward chaining differ?
+9. How do `insert`/`update`/`retract` fact actions affect activations?
+10. Why should conditions be pure and side effects placed in actions?
+11. How can chaining create an infinite loop?
+12. What problems do `no-loop`, activation groups, and firing limits solve?
+13. How does idempotency help handle retries?
+14. How do decision table hit policies affect outcomes?
+15. How does Rete-style matching improve performance?
+16. What information is needed in an execution trace to explain a decision?
+17. Why must the rule set version and input snapshot be stored?
+18. What measures restrict dangerous or unauthorized actions?
 
-Luật điều kiện và hành động tách mô tả nghiệp vụ khỏi cơ chế điều phối thực thi. Khi condition có kiểu và semantics rõ, action được kiểm soát, conflict policy được công bố và vòng đời activation được quản lý, một DSL có thể biểu diễn các quyết định phức tạp theo cách dễ giải thích, kiểm thử và vận hành.
+Condition-action rules separate business descriptions from execution orchestration mechanisms. When conditions have clear types and semantics, actions are controlled, conflict policies are published, and the activation lifecycle is managed, a DSL can express complex decisions in a way that is easy to explain, test, and operate.

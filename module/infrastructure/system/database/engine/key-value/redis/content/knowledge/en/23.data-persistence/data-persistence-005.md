@@ -1,68 +1,68 @@
-# Viết lại AOF và quản lý các tệp liên quan trong Redis
+# AOF Rewrite and Managing Related Files in Redis
 
-Redis chủ yếu phục vụ dữ liệu trong bộ nhớ. Nhưng khi tiến trình dừng, máy chủ khởi động lại hoặc gặp sự cố, những hệ thống quan trọng cần **khôi phục trạng thái**. **Append Only File (AOF)** là một cơ chế persistence: Redis ghi các thao tác thay đổi dữ liệu vào tệp để có thể tái dựng tập dữ liệu lúc khởi động.
+Redis primarily serves data in memory. However, when the process stops, the server restarts, or an outage occurs, critical systems need **state recovery**. **Append Only File (AOF)** is a persistence mechanism: Redis writes data-modifying operations to files so the dataset can be rebuilt on startup.
 
-Với workload có nhiều lệnh ghi đè, tăng counter hoặc xóa key, AOF có thể liên tục lớn lên dù dataset hiện tại không lớn. **AOF rewrite** tạo một biểu diễn gọn hơn của trạng thái dữ liệu còn tồn tại, giảm lịch sử lệnh dư thừa. Trong **Redis 7+**, cơ chế này được quản lý theo dạng **multi-part AOF**, gồm **base**, **incremental files** và **manifest**, không chỉ một tệp appendonly.aof như mô hình cũ.
+Under workloads with frequent overwrites, counter increments, or key deletions, AOF can grow continuously even when the current dataset is small. **AOF rewrite** creates a more compact representation of the surviving data state, eliminating redundant command history. In **Redis 7+**, this mechanism is managed as **multi-part AOF**, comprising **base**, **incremental files**, and a **manifest**, rather than just a single `appendonly.aof` file as in older models.
 
-Bài thuộc chương **Lưu trữ bền vững** trong module Redis. Nội dung kết hợp AOF rewrite, fork/copy-on-write, chính sách fsync, capacity disk/RAM, cấu trúc file, backup/restore, Redis Cluster và Java client. Trọng tâm là **hiểu chính xác những gì được đảm bảo** và **không thao tác nguy hiểm trên các tệp persistence khi Redis đang chạy**.
+This lesson belongs to the **Data Persistence** chapter of the Redis module. It combines AOF rewrites, fork/copy-on-write, fsync policies, disk/RAM capacity, file structure, backup/restore, Redis Cluster, and Java clients. The focus is on **understanding exactly what is guaranteed** and **avoiding dangerous operations on persistence files while Redis is running**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người đọc có thể:
+After this lesson, the reader will be able to:
 
-1. Phân biệt AOF, RDB, rewrite, fsync và backup.
-2. Giải thích vì sao AOF tăng kích thước sau nhiều write.
-3. Mô tả BGREWRITEAOF và chi phí fork/copy-on-write.
-4. Nhận diện base, incremental AOF và manifest trong Redis 7+.
-5. Giải thích vì sao Redis vẫn ghi dữ liệu trong lúc rewrite.
-6. Cấu hình auto-aof-rewrite-percentage và auto-aof-rewrite-min-size.
-7. So sánh appendfsync always/everysec/no và no-appendfsync-on-rewrite.
-8. Theo dõi INFO persistence để kiểm tra tiến trình và kết quả rewrite.
-9. Dự toán free disk, RAM headroom và I/O trước khi chạy.
-10. Xử lý lỗi disk full, corrupt/truncated AOF và restore có kiểm chứng.
-11. Hiểu AOF trên từng node Redis Cluster và giới hạn failover.
-12. Tích hợp quan sát an toàn trong Java và thực hành trên Redis test.
+1. Distinguish AOF, RDB, rewrite, fsync, and backups.
+2. Explain why AOF grows in size after many writes.
+3. Describe BGREWRITEAOF and fork/copy-on-write costs.
+4. Identify base, incremental AOF, and manifest files in Redis 7+.
+5. Explain why Redis continues recording writes during a rewrite.
+6. Configure `auto-aof-rewrite-percentage` and `auto-aof-rewrite-min-size`.
+7. Compare `appendfsync always/everysec/no` and `no-appendfsync-on-rewrite`.
+8. Monitor `INFO persistence` to check rewrite progress and outcomes.
+9. Budget free disk space, RAM headroom, and I/O before execution.
+10. Handle disk full errors, corrupt/truncated AOFs, and verified restores.
+11. Understand per-node AOF in Redis Cluster and failover limits.
+12. Integrate safe observability in Java and practice on a test Redis.
 
-## 2. AOF trong bức tranh persistence của Redis
+## 2. AOF in the Redis Persistence Landscape
 
 ~~~mermaid
 flowchart TD
-    A["Client SET/HSET/INCR/XADD"] --> B["Redis dataset trong RAM"]
+    A["Client SET/HSET/INCR/XADD"] --> B["Redis dataset in RAM"]
     B --> C["RDB snapshot"]
-    B --> D["AOF ghi các thay đổi"]
+    B --> D["AOF logs changes"]
     D --> E["AOF rewrite"]
     E --> F["Base + incremental + manifest (Redis 7+)"]
-    C --> G["Khôi phục Redis"]
+    C --> G["Recover Redis"]
     F --> G
 ~~~
 
-| Khía cạnh | RDB | AOF |
+| Aspect | RDB | AOF |
 | --- | --- | --- |
-| Dữ liệu ghi xuống đĩa | Snapshot tại một thời điểm | Thao tác làm thay đổi dataset, hoặc base tái cấu trúc |
-| File thông dụng | dump.rdb hoặc tên cấu hình | Bộ tệp AOF, đặc biệt multi-part ở Redis 7+ |
-| Khi nào ghi | Theo chính sách save/BGSAVE | Theo write workload và fsync policy |
-| Kích thước | Snapshot thường gọn | Có thể tăng vì nhiều thao tác cũ |
-| Tối ưu dung lượng | BGSAVE tạo snapshot mới | BGREWRITEAOF tạo AOF được viết gọn |
-| Khả năng mất dữ liệu | Từ snapshot cuối nếu chỉ dùng RDB | Phụ thuộc fsync, crash, replication và storage |
-| Thời gian khôi phục | Nạp snapshot | Nạp base và replay phần incremental |
+| Data written to disk | Point-in-time snapshot | Dataset-modifying operations, or restructured base |
+| Common files | `dump.rdb` or configured name | AOF file set, especially multi-part in Redis 7+ |
+| When written | Per `save`/BGSAVE policy | Per write workload and fsync policy |
+| Size | Snapshots are usually compact | Can grow due to many old operations |
+| Space optimization | BGSAVE creates a fresh snapshot | BGREWRITEAOF creates a compacted AOF |
+| Data loss risk | Since last snapshot if RDB-only | Depends on fsync, crashes, replication, and storage |
+| Recovery time | Load snapshot | Load base and replay incremental parts |
 
-Khi Redis bật cả RDB và AOF, lúc khởi động Redis thông thường ưu tiên AOF để khôi phục vì dữ liệu AOF kỳ vọng mới hơn. Tuy nhiên cách cụ thể phụ thuộc cấu hình và phiên bản.
+When Redis enables both RDB and AOF, Redis normally prioritizes AOF on startup because AOF is expected to hold newer data. Exact behavior depends on configuration and version.
 
-### 2.1. AOF không phải audit log
+### 2.1. AOF Is Not an Audit Log
 
-Một AOF sau rewrite không còn giữ nguyên mọi thao tác lịch sử. Vì thế không nên dùng AOF để truy cứu ai thanh toán, ai sửa tài khoản, hoặc coi nó là event log có business ID và retention policy.
+An AOF after rewrite no longer retains every historical operation. Therefore, do not use AOF to investigate who paid or edited an account, or treat it as an event log with business IDs and retention policies.
 
-Nếu cần audit và xử lý công việc bền vững, phải thiết kế database, outbox, Redis Streams hoặc hệ thống event log riêng phù hợp yêu cầu.
+If auditing and durable job processing are needed, design a database, outbox, Redis Streams, or dedicated event logging system meeting those requirements.
 
-### 2.2. Rewrite khác backup
+### 2.2. Rewrite Differs from Backup
 
-**Rewrite** tối ưu bộ persistence trên cùng hệ thống, không tạo bản sao ngoài failure domain. Nếu volume bị xóa hoặc hỏng, AOF và bản rewrite trên chính volume đó có thể cùng mất.
+**Rewrite** optimizes the persistence set on the same system; it does not create an off-failure-domain copy. If the volume is deleted or corrupted, both the AOF and its rewritten files on that volume can be lost together.
 
-**Backup** cần một bộ dữ liệu có thể khôi phục độc lập, lưu ở vị trí phù hợp và được kiểm thử restore.
+**Backup** requires an independently recoverable dataset stored in an appropriate location and restore-tested.
 
-## 3. Vì sao AOF lớn hơn trạng thái hiện tại?
+## 3. Why Does AOF Become Larger Than Current State?
 
-Giả sử ứng dụng thực hiện:
+Suppose an application executes:
 
 ~~~redis
 SET lab:aof:counter 0
@@ -72,42 +72,42 @@ INCR lab:aof:counter
 INCR lab:aof:counter
 ~~~
 
-Trạng thái cuối:
+Final state:
 
 ~~~text
 lab:aof:counter = 4
 ~~~
 
-Về mặt logic, tái tạo trạng thái ấy chỉ cần một biểu diễn gọn như:
+Logically, recreating that state needs only a compact representation like:
 
 ~~~redis
 SET lab:aof:counter 4
 ~~~
 
-**Đây chỉ là minh họa logic.** Redis có thể rewrite thành các lệnh dựng dữ liệu hoặc base dùng định dạng RDB, không nhất thiết sinh chính xác một SET.
+**This is purely a logical illustration.** Redis may rewrite into data-building commands or an RDB-formatted base, not necessarily emitting a literal `SET`.
 
-AOF phình to thường do:
+AOF bloat commonly arises from:
 
-- Ghi đè cùng một key liên tục.
-- INCR/DECR hoặc HSET cập nhật nhiều lần.
-- Thêm rồi xóa các phần tử không còn trong dataset.
-- TTL khiến dữ liệu hết hạn sau nhiều thao tác.
-- Xóa key cũ và tạo key mới theo workload.
-- Một phần đáng kể dữ liệu lịch sử không còn cần để khôi phục.
+- Repeatedly overwriting the same key.
+- Frequent `INCR`/`DECR` or `HSET` updates.
+- Adding then deleting elements no longer in the dataset.
+- TTL causing data to expire after numerous operations.
+- Deleting old keys and creating new keys per workload.
+- A large portion of historical commands no longer needed for recovery.
 
-### 3.1. Rewrite có thể loại bỏ thao tác dư thừa
+### 3.1. Rewrite Can Eliminate Redundant Operations
 
-Redis xây lại biểu diễn từ dataset đang còn sống theo snapshot logic. Những thao tác lịch sử đã bị ghi đè không còn cần được replay nguyên bản.
+Redis rebuilds a representation from the live dataset as a logical snapshot. Historical operations that were overwritten no longer need verbatim replay.
 
-Mục tiêu là **khôi phục trạng thái**, không giữ lại **toàn bộ hành trình hình thành trạng thái**.
+The goal is **state recovery**, not preserving **the entire journey of how state formed**.
 
-### 3.2. Không đảm bảo file nào cũng nhỏ đi rất nhiều
+### 3.2. No Guarantee Every File Shrinks Dramatically
 
-Nếu dataset chứa hàng triệu member/entries vẫn phải lưu đầy đủ, base vẫn lớn. Nếu phát sinh nhiều writes trong thời gian rewrite, incremental file mới cũng có thể lớn.
+If the dataset holds millions of live members/entries, the base remains large. If heavy writes arrive during the rewrite, the new incremental file can also grow large.
 
-Phải đo kết quả thực tế thay vì giả định “rewrite luôn giảm 90% disk”.
+Measure actual outcomes instead of assuming "rewrite always saves 90% disk".
 
-## 4. BGREWRITEAOF: rewrite trong nền
+## 4. BGREWRITEAOF: Rewriting in the Background
 
 Command:
 
@@ -115,85 +115,85 @@ Command:
 BGREWRITEAOF
 ~~~
 
-Trong Redis test có AOF enabled:
+On a test Redis with AOF enabled:
 
 ~~~bash
 redis-cli BGREWRITEAOF
 redis-cli INFO persistence
 ~~~
 
-Phản hồi của BGREWRITEAOF thường cho biết **yêu cầu khởi chạy hoặc lên lịch được chấp nhận**, không phải bằng chứng quá trình rewrite đã hoàn tất.
+The reply from BGREWRITEAOF indicates **the start or schedule request was accepted**, not proof the rewrite finished.
 
-### 4.1. Quy trình logic
+### 4.1. Logical Workflow
 
 ~~~mermaid
 flowchart TD
-    A["Redis đang append AOF"] --> B["BGREWRITEAOF / trigger tự động"]
-    B --> C["Fork tiến trình con"]
-    C --> D["Child dựng base từ dataset snapshot"]
-    C --> E["Parent tiếp tục phục vụ writes"]
-    E --> F["Incremental AOF giữ writes mới"]
-    D --> G{"Rewrite thành công?"}
+    A["Redis appending AOF"] --> B["BGREWRITEAOF / auto-trigger"]
+    B --> C["Fork child process"]
+    C --> D["Child builds base from dataset snapshot"]
+    C --> E["Parent continues serving writes"]
+    E --> F["Incremental AOF holds new writes"]
+    D --> G{"Rewrite succeeded?"}
     F --> G
-    G -->|Có| H["Chuyển bộ AOF hợp lệ qua manifest"]
-    H --> I["Dọn files cũ khi an toàn"]
-    G -->|Không| J["Giữ đường khôi phục cũ, báo lỗi"]
+    G -->|Yes| H["Switch active AOF set via manifest"]
+    H --> I["Clean up old files safely"]
+    G -->|No| J["Keep old recovery path, report error"]
 ~~~
 
-Hình mô tả mô hình Redis 7+ ở mức tổng quát. Redis trước 7 có cơ chế tệp khác, nên không nên áp dụng nguyên xi hướng dẫn quản lý file mới cho phiên bản cũ.
+The diagram illustrates the Redis 7+ model at a high level. Pre-7 Redis has a different file mechanism, so never apply new file-management instructions verbatim to older versions.
 
-### 4.2. Redis vẫn phục vụ request
+### 4.2. Redis Continues Serving Requests
 
-Redis dùng tác vụ background để giảm thời gian chặn hoạt động thông thường. Nhưng fork, CPU, RAM COW và I/O trong rewrite vẫn có thể gây tăng latency.
+Redis uses a background task to minimize blocking normal operations. Yet fork, CPU, COW RAM, and I/O during rewrite can still raise latency.
 
-**Background không có nghĩa “miễn phí”.** Hệ thống có SLA p99 thấp phải đo ảnh hưởng thực tế trước khi bật rewrite theo lịch trong giờ cao điểm.
+**Background does not mean "free".** Systems with tight p99 SLAs must measure actual impact before enabling scheduled rewrites during peak hours.
 
-### 4.3. Không gọi nhiều rewrite liên tiếp
+### 4.3. Do Not Invoke Multiple Rewrites Back-to-Back
 
-Nếu đã có rewrite hoặc background persistence xung đột, yêu cầu mới có thể bị từ chối hoặc được lên lịch theo phiên bản. Không cần một vòng lặp gửi BGREWRITEAOF liên tục để ép Redis dọn file.
+If a rewrite or conflicting background persistence task is already running, a new request may be rejected or scheduled depending on version. Never loop BGREWRITEAOF repeatedly to force Redis to shrink files.
 
-## 5. Fork và copy-on-write
+## 5. Fork and Copy-on-Write
 
-Khi Redis fork child, tiến trình con có góc nhìn về dataset ở thời điểm fork. Hệ điều hành có thể cho parent và child chia sẻ những trang nhớ chưa thay đổi qua **copy-on-write (COW)**.
+When Redis forks a child, the child sees a dataset view at fork time. The OS allows parent and child to share unmodified memory pages via **copy-on-write (COW)**.
 
 ~~~text
 T0:
-    Parent và child có nhiều memory pages chia sẻ.
+    Parent and child have many shared memory pages.
 
 T1:
-    Child đọc dataset snapshot để tạo base.
-    Parent tiếp tục SET/HSET/INCR.
-    Một trang bị parent ghi có thể được sao chép do COW.
+    Child reads snapshot dataset to create base.
+    Parent continues SET/HSET/INCR.
+    A page written by parent may be copied due to COW.
 
 T2:
-    Child hoàn thành base và báo kết quả.
-    Parent chuyển bộ AOF theo cơ chế phiên bản.
+    Child finishes base and reports result.
+    Parent switches AOF set per version mechanism.
 ~~~
 
-### 5.1. Vì sao peak RAM tăng?
+### 5.1. Why Does Peak RAM Rise?
 
-Nếu Redis cập nhật nhiều trang bộ nhớ lúc child chạy, COW làm RSS tăng. Nếu Redis đang dùng gần hết RAM vật lý hoặc container limit, fork/COW có thể dẫn đến memory pressure hoặc OOM.
+If Redis modifies many memory pages while the child runs, COW drives up RSS. If Redis is near physical RAM or container limits, fork/COW can trigger memory pressure or OOM.
 
-Cần theo dõi:
+Monitor:
 
-- used_memory và used_memory_rss.
+- `used_memory` and `used_memory_rss`.
 - Memory fragmentation.
-- Memory headroom của host và container.
-- COW metric được Redis version xuất ra.
-- Write rate trong thời gian rewrite.
-- Overcommit/fork policy của hệ điều hành.
+- Host and container memory headroom.
+- COW metrics exposed by the Redis version.
+- Write rate during rewrite.
+- OS overcommit/fork policies.
 
-Không dùng kích thước AOF trên đĩa để suy ra peak RAM của child.
+Do not use on-disk AOF size to estimate the child's peak RAM.
 
-### 5.2. Fork latency và I/O
+### 5.2. Fork Latency and I/O
 
-Fork có thể tạo một khoảng gián đoạn ngắn trên server, đặc biệt với dataset lớn. Child quét dataset và ghi base, trong khi parent vẫn append dữ liệu mới.
+Forking can create a brief stall on the server, especially with large datasets. The child scans the dataset and writes the base while the parent appends new data.
 
-Nếu storage đang phục vụ database khác hoặc RDB snapshot đồng thời, I/O contention có thể tăng mạnh.
+If storage also serves other databases or concurrent RDB snapshots, I/O contention can spike sharply.
 
-## 6. Multi-part AOF trong Redis 7+
+## 6. Multi-Part AOF in Redis 7+
 
-Redis 7+ sử dụng bộ tệp AOF được quản lý qua **manifest**. Một cấu trúc minh họa:
+Redis 7+ uses an AOF file set managed via a **manifest**. Illustrative layout:
 
 ~~~text
 <dir>/
@@ -203,103 +203,103 @@ Redis 7+ sử dụng bộ tệp AOF được quản lý qua **manifest**. Một 
     appendonly.aof.3.incr.aof
 ~~~
 
-Đây **không phải tên tệp cố định**: tên phụ thuộc appendfilename, sequence number, cấu hình, rewrite và số incremental files.
+These **are not fixed filenames**: names depend on `appendfilename`, sequence numbers, config, rewrites, and incremental file count.
 
-### 6.1. Base file
+### 6.1. Base File
 
-Base đại diện dataset tại một mốc. Khi **aof-use-rdb-preamble yes**, base thường ở dạng RDB, ví dụ:
+The base represents the dataset at a checkpoint. With **aof-use-rdb-preamble yes**, the base is usually in RDB format, e.g.:
 
 ~~~text
 appendonly.aof.3.base.rdb
 ~~~
 
-Phần đuôi .base.rdb không có nghĩa AOF đang tắt. Redis vẫn dùng nó như **base của bộ AOF**, rồi replay incremental files.
+The `.base.rdb` suffix does not mean AOF is off. Redis still treats it as the **base of the AOF set**, then replays incremental files.
 
-Nếu không dùng RDB preamble, base có thể chứa biểu diễn AOF theo khả năng phiên bản.
+Without RDB preamble, the base holds an AOF representation as supported by the version.
 
-### 6.2. Incremental AOF files
+### 6.2. Incremental AOF Files
 
-Incremental AOF chứa những thay đổi diễn ra sau trạng thái base. Trong lúc rewrite, Redis có thể tạo incremental file mới để lưu writes tiếp tục đến từ client.
+Incremental AOF holds changes occurring after the base state. During a rewrite, Redis can create a new incremental file to capture ongoing client writes.
 
-**Mất một incremental file được manifest tham chiếu có thể khiến bộ backup không thể khôi phục đầy đủ.**
+**Losing one incremental file referenced by the manifest can make the backup unable to recover fully.**
 
 ### 6.3. Manifest
 
-Manifest cho biết những file nào cấu thành bộ AOF hiện hành và thứ tự của chúng. Một ví dụ minh họa:
+The manifest lists which files compose the active AOF set and their order. Illustrative example:
 
 ~~~text
 file appendonly.aof.3.base.rdb seq 3 type b
 file appendonly.aof.3.incr.aof seq 3 type i
 ~~~
 
-- **type b** đại diện base.
-- **type i** đại diện incremental.
-- **seq** mô tả thứ tự.
-- Manifest có thể có **nhiều incremental entries**, không phải luôn một file.
+- **type b** denotes base.
+- **type i** denotes incremental.
+- **seq** describes ordering.
+- A manifest can list **multiple incremental entries**, not always just one file.
 
-Không tự chỉnh manifest, đổi tên file hoặc đổi seq để “sửa lỗi”. Redis quản lý tính nhất quán của manifest với các file data.
+Never hand-edit the manifest, rename files, or alter `seq` to "fix errors". Redis manages consistency between the manifest and data files.
 
-## 7. Rewrite trong Redis 7+ diễn ra thế nào?
+## 7. How Does Rewrite Proceed in Redis 7+?
 
-Một cách hình dung:
+Conceptual view:
 
 ~~~text
-Trước rewrite:
-  Manifest hiện tại -> base cũ + incremental cũ.
+Before rewrite:
+  Current manifest -> old base + old incrementals.
 
-Bắt đầu:
-  Parent chuẩn bị incremental file mới.
-  Child tạo base mới từ dataset tại fork.
-  Parent tiếp tục append những writes mới.
+Start:
+  Parent prepares new incremental file.
+  Child builds new base from dataset at fork.
+  Parent continues appending new writes.
 
-Khi hoàn tất:
-  Redis chuyển sang manifest hợp lệ cho base mới
-  cùng các incremental cần thiết.
-  Redis có thể dọn file cũ không còn được dùng.
+On completion:
+  Redis switches to valid manifest for new base
+  and needed incrementals.
+  Redis can clean up obsolete files.
 ~~~
 
-### 7.1. Vì sao không chỉ dùng base mới?
+### 7.1. Why Not Use Only the New Base?
 
-Base do child tạo phản ánh dữ liệu quanh thời điểm fork. Nếu parent nhận thêm những writes sau đó, base chưa chứa chúng. Incremental AOF lưu phần tiếp theo cần thiết.
+The base created by the child reflects data around fork time. Writes received by the parent afterward are absent from it. Incremental AOFs store the subsequent changes required.
 
-Khôi phục theo ý nghĩa logic:
+Logical recovery expression:
 
 \[
 \text{Recovered state} =
 \text{base state} + \text{replayed valid incremental writes}
 \]
 
-Đây là phép cộng **khái niệm**, không phải phép cộng hai con số. Redis phải đọc và áp đúng các thay đổi hợp lệ theo thứ tự manifest.
+This is **conceptual** addition, not summing two numbers. Redis must read and apply valid changes in manifest order.
 
-### 7.2. Vì sao chuyển manifest cần được quản lý chặt?
+### 7.2. Why Must Manifest Transitions Be Strictly Managed?
 
-Trong lúc child tạo file mới, bộ file cũ phải tiếp tục là một đường khôi phục hợp lệ. Nếu file mới thất bại, không thể mặc định thay bộ cũ bằng một base chưa hoàn tất.
+While the child creates new files, the old file set must remain a valid recovery path. If new files fail, you cannot replace the old set with an incomplete base.
 
-**Không chọn file có timestamp mới nhất rồi bỏ các file còn lại**. Timestamp của file không thay thế logic manifest.
+**Do not pick the file with the newest timestamp and discard the rest.** File timestamps do not substitute for manifest logic.
 
-### 7.3. Nếu child rewrite thất bại
+### 7.3. If the Rewrite Child Fails
 
-Server có thể vẫn sử dụng bộ persistence hợp lệ trước đó, nhưng rewrite lỗi cũng có thể tạo tệp trung gian và ảnh hưởng disk.
+The server can keep using the prior valid persistence set, though a failed rewrite may leave intermediate files and impact disk space.
 
-Không tự xóa mọi file có tên old hoặc temp. Cần xem log, trạng thái Redis, manifest, backup và quy trình dọn file phù hợp với đúng phiên bản.
+Do not delete every file named old or temp. Inspect logs, Redis status, manifest, backups, and version-specific cleanup procedures.
 
-## 8. Redis trước 7: tránh nhầm mô hình
+## 8. Pre-7 Redis: Avoid Confusing Models
 
-Trước multi-part AOF, Redis thường quản lý một tệp AOF chính và rewrite qua tệp tạm được thay thế sau khi kết hợp những thay đổi trong giai đoạn background.
+Before multi-part AOF, Redis typically managed one main AOF file and rewrote via a temporary file swapped after merging changes accumulated during background work.
 
-| Khía cạnh | Redis trước 7 | Redis 7+ |
+| Aspect | Pre-7 Redis | Redis 7+ |
 | --- | --- | --- |
-| Dạng AOF điển hình | Một file chính | Base, incremental và manifest |
-| Rewrite | Tạo tệp AOF mới rồi thay thế | Tạo base mới và chuyển bộ file qua manifest |
-| Backup | Phải sao lưu tệp đang dùng một cách nhất quán | Phải giữ manifest và các file được tham chiếu |
-| Restore | Nạp AOF phù hợp phiên bản | Nạp base rồi replay incremental hợp lệ |
-| Công cụ sửa | Phụ thuộc format tệp cũ | Phải hiểu multi-part và manifest |
+| Typical AOF shape | Single main file | Base, incremental, and manifest |
+| Rewrite | Writes new AOF file then replaces | Builds new base and switches file set via manifest |
+| Backup | Must back up active file consistently | Must preserve manifest and all referenced files |
+| Restore | Loads version-compatible AOF | Loads base then replays valid incrementals |
+| Repair tools | Depends on old file format | Must understand multi-part and manifest |
 
-Không áp dụng các lệnh/shell script xóa file của Redis cũ cho Redis 7+ mà không kiểm chứng.
+Do not apply old Redis file-cleanup shell scripts to Redis 7+ without verification.
 
-## 9. Cấu hình tên và đường dẫn AOF
+## 9. Configuring AOF Names and Paths
 
-Các cấu hình hữu ích:
+Useful commands:
 
 ~~~bash
 redis-cli CONFIG GET appendonly
@@ -309,7 +309,7 @@ redis-cli CONFIG GET dir
 redis-cli CONFIG GET aof-use-rdb-preamble
 ~~~
 
-Một cấu hình minh họa Redis 7+:
+Illustrative Redis 7+ config:
 
 ~~~conf
 appendonly yes
@@ -319,52 +319,52 @@ dir "/var/lib/redis"
 aof-use-rdb-preamble yes
 ~~~
 
-**appenddirname** là thư mục dành cho multi-part AOF trong phiên bản hỗ trợ; cần biết chính xác **dir**, Docker volume và quyền truy cập filesystem.
+**appenddirname** is the directory for multi-part AOF in supported versions; verify exact **dir**, Docker volumes, and filesystem permissions.
 
-### 9.1. Không hardcode tên file khi backup
+### 9.1. Do Not Hardcode Filenames in Backup Scripts
 
-Java app thường không cần biết tệp AOF. Backup tooling phải đọc cấu hình server và nhận diện đúng bộ file.
+Java apps generally do not need to know AOF filenames. Backup tooling should inspect server config and identify the exact file set.
 
-Ở managed Redis, provider có thể không cho truy cập appendonlydir hoặc CONFIG SET, nên sử dụng API/backup service mà provider cung cấp.
+On managed Redis, providers may restrict `appendonlydir` access or `CONFIG SET`, so use provider-supplied APIs/backup services.
 
-### 9.2. Không di chuyển file khi Redis đang append
+### 9.2. Do Not Move Files While Redis Is Appending
 
-Di chuyển, xóa hoặc copy đè các file đang được Redis mở có thể khiến dataset RAM không khớp với bộ persistence trên đĩa. Mọi storage migration cần có runbook, backup, giai đoạn dừng/chuyển và restore test.
+Moving, deleting, or overwriting files held open by Redis can desynchronize RAM state from on-disk persistence. Any storage migration requires a runbook, backups, controlled stop/cutover, and restore tests.
 
-### 9.3. Không coi file tạm là rác
+### 9.3. Do Not Treat Temporary Files as Trash
 
-Trong rewrite, những tệp cũ hoặc tệp có sequence khác có thể vẫn được dùng hoặc cần để khôi phục sau crash. Không quyết định cleanup dựa riêng vào tên hoặc ngày sửa file.
+During rewrites, older files or files with different sequences may still be active or needed for crash recovery. Never decide cleanup based purely on filenames or modification dates.
 
-## 10. Bật AOF và initial rewrite
+## 10. Enabling AOF and Initial Rewrite
 
-Cấu hình cơ bản:
+Basic configuration:
 
 ~~~conf
 appendonly yes
 ~~~
 
-Trên Redis local hoặc staging:
+On local or staging Redis:
 
 ~~~bash
 redis-cli CONFIG GET appendonly
 redis-cli INFO persistence
 ~~~
 
-Ở một số phiên bản, bật AOF khi Redis đã có dataset có thể kích hoạt quá trình tạo AOF ban đầu/rewrite để đưa dữ liệu sẵn có vào bộ persistence.
+In some versions, enabling AOF when Redis already holds a dataset can trigger an initial AOF creation/rewrite process to persist existing data.
 
-**Không dùng CONFIG SET appendonly yes trên production như một lệnh kiểm tra vô hại.** Việc bật AOF có thể làm tăng fork, CPU, I/O, dung lượng disk và yêu cầu thay đổi cấu hình bền vững sau restart.
+**Do not run CONFIG SET appendonly yes in production as a harmless check.** Enabling AOF can trigger forking, CPU, I/O, disk consumption, and require persistent post-restart config updates.
 
-### 10.1. AOF enabled chưa đồng nghĩa mọi write đã an toàn
+### 10.1. AOF Enabled Does Not Mean Every Write Is Safe
 
-Cần biết appendfsync, tình trạng storage, replication, hệ thống backup và RPO/RTO. Nếu Redis là cache tái tạo được thì yêu cầu khác với Redis đang giữ dữ liệu quan trọng mà không có nguồn sự thật bên ngoài.
+Know `appendfsync`, storage health, replication, backup systems, and RPO/RTO. A rebuildable cache Redis has different requirements from Redis holding critical data without an external source of truth.
 
-### 10.2. AOF không tự tạo giao dịch xuyên hệ thống
+### 10.2. AOF Does Not Create Cross-System Transactions
 
-Một write Redis và một COMMIT SQL không có tính nguyên tử chỉ vì Redis bật AOF. Với workflow nhiều hệ thống, cần transactional outbox, idempotency hoặc đối soát riêng.
+A Redis write and a SQL `COMMIT` are not atomic just because Redis enables AOF. Multi-system workflows need transactional outboxes, idempotency, or separate reconciliation.
 
-## 11. Auto rewrite: percentage và minimum size
+## 11. Auto Rewrite: Percentage and Minimum Size
 
-Redis có thể tự bắt đầu AOF rewrite khi file tăng đủ nhiều so với kích thước cơ sở và vượt ngưỡng tối thiểu.
+Redis can automatically trigger AOF rewrite when the file grows sufficiently above its base size and exceeds a minimum threshold.
 
 ~~~bash
 redis-cli CONFIG GET auto-aof-rewrite-percentage
@@ -372,24 +372,24 @@ redis-cli CONFIG GET auto-aof-rewrite-min-size
 redis-cli INFO persistence
 ~~~
 
-Ví dụ cấu hình phổ biến:
+Common example configuration:
 
 ~~~conf
 auto-aof-rewrite-percentage 100
 auto-aof-rewrite-min-size 64mb
 ~~~
 
-| Tham số | Tác dụng |
+| Parameter | Purpose |
 | --- | --- |
-| **auto-aof-rewrite-percentage** | Ngưỡng tăng trưởng AOF tương đối so với mốc base size |
-| **auto-aof-rewrite-min-size** | Kích thước tối thiểu tránh rewrite quá thường xuyên |
-| **aof_current_size** | Kích thước AOF hiện tại theo cách Redis đo |
-| **aof_base_size** | Mốc dùng để so phần trăm tăng |
-| **aof_rewrite_in_progress** | Trạng thái rewrite hiện tại |
+| **auto-aof-rewrite-percentage** | Relative AOF growth threshold compared to base size |
+| **auto-aof-rewrite-min-size** | Minimum size avoiding overly frequent rewrites |
+| **aof_current_size** | Current AOF size as measured by Redis |
+| **aof_base_size** | Baseline for computing percentage growth |
+| **aof_rewrite_in_progress** | Current rewrite execution state |
 
-### 11.1. Tính ngưỡng giả định
+### 11.1. Hypothetical Threshold Calculation
 
-Cho:
+Given:
 
 ~~~text
 aof_base_size = 100 MiB
@@ -397,142 +397,142 @@ auto-aof-rewrite-percentage = 100
 auto-aof-rewrite-min-size = 64 MiB
 ~~~
 
-Ước lượng kích thước kích hoạt:
+Estimated trigger size:
 
 \[
 100 \times (1+100/100) = 200\ \text{MiB}
 \]
 
-Khi AOF lớn khoảng 200 MiB và các điều kiện background persistence phù hợp, Redis có thể xét rewrite.
+When AOF reaches roughly 200 MiB and background persistence conditions permit, Redis may consider rewriting.
 
-**Đây là mô hình đơn giản**, không phải cam kết thời điểm chính xác. Trigger còn phụ thuộc Redis version, kích thước thực, rewrite hiện có và trạng thái server.
+**This is a simplified model**, not an exact timing promise. Triggers also depend on Redis version, actual size, existing rewrites, and server state.
 
-### 11.2. Tại sao cần min-size?
+### 11.2. Why Is min-size Needed?
 
-Với AOF chỉ 1 MiB, tăng 100% thành 2 MiB không đáng fork để tạo bộ file mới. Minimum size giảm rủi ro rewrite quá thường xuyên trên dataset nhỏ.
+With a 1 MiB AOF, growing 100% to 2 MiB is not worth forking to rebuild files. Minimum size prevents excessive rewrites on small datasets.
 
-### 11.3. Có nên tắt auto-rewrite?
+### 11.3. Should Auto-Rewrite Be Disabled?
 
-Percentage bằng **0** thường tắt trigger tự động nhưng không nhất thiết cấm BGREWRITEAOF thủ công. Nếu tắt, cần lịch operator và cảnh báo dung lượng; không nên để AOF tăng vô hạn.
+Percentage **0** normally disables automatic triggers without necessarily forbidding manual `BGREWRITEAOF`. If disabled, operator schedules and capacity alerts are mandatory; never let AOF grow without bounds.
 
-## 12. BGREWRITEAOF thủ công có kiểm soát
+## 12. Controlled Manual BGREWRITEAOF
 
-Khi AOF đã bật, operator có thể thực hiện:
+When AOF is enabled, operators can run:
 
 ~~~bash
 redis-cli BGREWRITEAOF
 ~~~
 
-Nhưng phải kiểm tra trước:
+Check beforehand:
 
-1. Node/role/phiên bản đang nhắm đến.
+1. Target node, role, and version.
 2. AOF enabled.
-3. Rewrite hoặc BGSAVE nào đang chạy.
-4. Dung lượng disk và I/O.
-5. Headroom RAM/copy-on-write.
-6. Thời điểm tải và SLA latency.
-7. Quy trình backup và khả năng khôi phục.
-8. Metric/alert để biết rewrite có thành công.
+3. Whether another rewrite or BGSAVE is running.
+4. Disk space and I/O capacity.
+5. RAM/copy-on-write headroom.
+6. Current traffic load and latency SLAs.
+7. Backup status and recoverability.
+8. Metrics/alerts to confirm rewrite success.
 
-### 12.1. Phản hồi command chưa phải kết quả cuối
+### 12.1. Command Reply Is Not Final Outcome
 
-BGREWRITEAOF có thể báo việc khởi chạy hoặc lên lịch. Khi còn background job khác, hoạt động có thể bị trì hoãn theo phiên bản.
+BGREWRITEAOF may report launch or scheduling. When another background job is active, execution may be deferred depending on version.
 
-**Chỉ kết luận hoàn thành sau khi kiểm tra INFO persistence và trạng thái tác vụ nền.**
+**Only conclude completion after checking INFO persistence and background task status.**
 
-### 12.2. Không chạy cron gọi rewrite liên tục
+### 12.2. Do Not Run a Cron Calling Rewrite Continuously
 
-Nếu rewrite chưa xong, gọi lặp lại không giúp file compact nhanh hơn. Cần dùng auto-rewrite thresholds hoặc lịch vận hành có giới hạn, không dùng một loop theo từng HTTP request.
+If a rewrite has not finished, repeating the call will not compact files faster. Use auto-rewrite thresholds or bounded operational schedules—never a loop triggered by HTTP requests.
 
 ## 13. appendfsync: always, everysec, no
 
-Redis có thể ghi AOF vào buffer của hệ điều hành trước khi dữ liệu được đồng bộ bền vững ra thiết bị lưu trữ.
+Redis can write AOF to OS buffers before data is durably synced to storage media.
 
 ~~~bash
 redis-cli CONFIG GET appendfsync
 ~~~
 
-| Giá trị | Ý tưởng | Đánh đổi |
+| Value | Idea | Trade-Off |
 | --- | --- | --- |
-| **always** | Fsync rất thường xuyên theo mỗi write policy | Durability tốt hơn nhưng tốn I/O/latency |
-| **everysec** | Thường fsync mỗi giây | Cân bằng hiệu năng và durability |
-| **no** | Để OS quyết định flush | Có thể nhanh hơn nhưng mất dữ liệu nhiều hơn khi crash |
+| **always** | Fsyncs very frequently per write policy | Better durability at higher I/O and latency cost |
+| **everysec** | Usually fsyncs every second | Balances performance and durability |
+| **no** | Lets OS decide flush timing | Potentially faster, higher data loss risk on crash |
 
-### 13.1. everysec không phải SLA mất tối đa đúng 1 giây
+### 13.1. everysec Is Not an Exact 1-Second Loss SLA
 
-Disk overload, fsync delay, crash OS, storage controller và failover có thể tạo kết quả xấu hơn trực giác từ tên everysec. Phải hiểu failure mode và đo RPO chứ không suy luận tuyệt đối.
+Disk overload, fsync delays, OS crashes, storage controllers, and failovers can yield worse outcomes than the name `everysec` intuitively suggests. Understand failure modes and measure RPO instead of making absolute assumptions.
 
-### 13.2. Rewrite khác fsync
+### 13.2. Rewrite Differs from fsync
 
-- **Rewrite** làm gọn biểu diễn dữ liệu còn sống.
-- **Fsync** yêu cầu đồng bộ các bytes ghi xuống storage.
-- **Backup** sao chép bộ dữ liệu ra nơi có thể phục hồi.
-- **Replication** truyền dữ liệu tới node khác.
+- **Rewrite** compacts the representation of live data.
+- **Fsync** asks the OS to sync written bytes to storage.
+- **Backup** copies the dataset to a recoverable location.
+- **Replication** transmits data to other nodes.
 
-Bốn cơ chế liên quan nhưng **không thay thế nhau**.
+These four mechanisms are related but **do not replace one another**.
 
-### 13.3. Không giải quyết exactly-once
+### 13.3. Does Not Solve Exactly-Once
 
-Nếu client gửi EXEC/INCRBY, server xử lý nhưng reply bị mất, appendfsync always không thể nói cho client rằng request đã chạy. Retry non-idempotent vẫn cần operation ID và đối soát.
+If a client sends EXEC/INCRBY, the server executes it, and the reply drops, `appendfsync always` cannot inform the client the request ran. Non-idempotent retries still require operation IDs and reconciliation.
 
 ## 14. no-appendfsync-on-rewrite
 
-Quan sát cấu hình:
+Inspect config:
 
 ~~~bash
 redis-cli CONFIG GET no-appendfsync-on-rewrite
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~conf
 no-appendfsync-on-rewrite no
 ~~~
 
-Trong những phiên bản phù hợp, lựa chọn này điều chỉnh fsync AOF khi background rewrite/save đang diễn ra.
+In applicable versions, this option adjusts AOF fsync behavior while background rewrite/save is active.
 
-### 14.1. Vì sao có tùy chọn này?
+### 14.1. Why Does This Option Exist?
 
-Trong lúc child ghi base lớn, parent đồng thời append/fsync có thể cạnh tranh I/O. Tránh fsync trong giai đoạn ấy có thể giảm latency do disk contention.
+While a child writes a large base, parent appends/fsyncs can contend for I/O. Skipping fsyncs during that window can reduce disk-contention latency.
 
-### 14.2. Đánh đổi durability
+### 14.2. Durability Trade-Off
 
-Giảm yêu cầu fsync có thể làm cửa sổ mất dữ liệu khi crash tăng. Không bật một cờ theo benchmark tốc độ mà chưa xét RPO.
+Reducing fsync calls widens the potential data loss window on crash. Do not toggle a flag for benchmark speed without evaluating RPO.
 
-### 14.3. Nếu disk chậm kéo dài
+### 14.3. If the Disk Is Chronically Slow
 
-Cần xem storage latency, queue depth, tốc độ ghi, snapshot trùng lịch và khả năng nâng cấp storage thay vì chỉ tạm giảm fsync.
+Examine storage latency, queue depth, write rate, overlapping snapshots, and storage upgrades instead of merely suppressing fsync.
 
-## 15. Dự toán dung lượng đĩa cho rewrite
+## 15. Estimating Disk Space for Rewrite
 
-Sai lầm phổ biến:
+Common mistake:
 
 ~~~text
 Old AOF set = 1 GiB
-New base dự kiến = 650 MiB
-=> Chỉ cần 650 MiB free
+Expected new base = 650 MiB
+=> Only need 650 MiB free
 ~~~
 
-Trong rewrite, Redis có thể giữ đồng thời:
+During a rewrite, Redis may simultaneously retain:
 
-- Bộ AOF cũ còn hợp lệ.
-- Base mới đang được tạo.
-- Incremental đang nhận writes.
-- Tệp tạm/manifest.
-- RDB snapshots, backups và file khác trên volume.
+- The valid old AOF set.
+- The new base being written.
+- The incremental receiving live writes.
+- Temporary/manifest files.
+- RDB snapshots, backups, and other files on the volume.
 
-### 15.1. Ví dụ tính headroom
+### 15.1. Headroom Calculation Example
 
 ~~~text
-Old AOF set:                  1,000 MiB
-New base:                       650 MiB
-Incremental trong rewrite:      180 MiB
-Reserve:                        chưa tính
+Old AOF set:                    1,000 MiB
+New base:                         650 MiB
+Incremental during rewrite:       180 MiB
+Reserve:                          not yet included
 ~~~
 
-Có giai đoạn cần giữ **cả old set lẫn new files**. Không thể chỉ nhìn dung lượng file mới sau compact.
+At some phase, **both old set and new files** must coexist. You cannot look solely at the post-compaction file size.
 
-Dự toán:
+Estimate:
 
 \[
 D_{\text{peak}}\approx
@@ -543,40 +543,40 @@ D_{\text{other}}+
 D_{\text{reserve}}
 \]
 
-Đây là mô hình capacity, không phải công thức Redis bảo đảm. Đặt margin theo tốc độ ghi, thời gian rewrite, hệ thống storage và file backup cùng volume.
+This is a capacity model, not a Redis-enforced formula. Size margins based on write rate, rewrite duration, storage characteristics, and co-located backups.
 
-### 15.2. Disk full giữa rewrite
+### 15.2. Disk Full Mid-Rewrite
 
-Hậu quả có thể gồm child không ghi xong base, parent AOF append/fsync gặp lỗi, write errors hoặc startup recovery khó khăn.
+Consequences can include the child failing to finish the base, parent AOF append/fsync errors, write rejections, or difficult startup recovery.
 
-**Không xóa manifest hoặc những incremental files đang được dùng** để lấy thêm chỗ trống. Ưu tiên tăng disk an toàn, kiểm tra dữ liệu đã backup và phục hồi theo runbook.
+**Never delete the manifest or active incremental files** to free space. Prioritize safely expanding disk, checking existing backups, and recovering via runbook.
 
-## 16. INFO persistence: đọc rewrite state
+## 16. INFO persistence: Reading Rewrite State
 
 ~~~bash
 redis-cli INFO persistence
 ~~~
 
-Các trường thường gặp tùy phiên bản:
+Common fields depending on version:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| **aof_enabled** | AOF có bật không |
-| **aof_rewrite_in_progress** | Có rewrite đang chạy |
-| **aof_rewrite_scheduled** | Có rewrite đang chờ |
-| **aof_last_bgrewrite_status** | Kết quả rewrite nền gần nhất |
-| **aof_current_size** | Kích thước AOF hiện tại |
-| **aof_base_size** | Mốc cho auto-rewrite |
-| **aof_last_write_status** | Trạng thái ghi AOF khi có |
-| **aof_delayed_fsync** | Tín hiệu fsync bị trễ |
-| **aof_last_cow_size** | COW của lần ghi nền gần nhất khi có |
-| **rdb_bgsave_in_progress** | Có RDB save đang chạy |
+| **aof_enabled** | Whether AOF is enabled |
+| **aof_rewrite_in_progress** | Rewrite currently running |
+| **aof_rewrite_scheduled** | Rewrite queued/scheduled |
+| **aof_last_bgrewrite_status** | Outcome of latest background rewrite |
+| **aof_current_size** | Current AOF size |
+| **aof_base_size** | Baseline for auto-rewrite |
+| **aof_last_write_status** | AOF write status where available |
+| **aof_delayed_fsync** | Signal of delayed fsyncs |
+| **aof_last_cow_size** | COW of latest background write where available |
+| **rdb_bgsave_in_progress** | RDB save currently running |
 
-Tên trường và mức độ hiện diện thay đổi theo Redis version.
+Field names and availability vary by Redis version.
 
-### 16.1. Không nhầm kết quả lần trước với tác vụ hiện tại
+### 16.1. Do Not Confuse Prior Outcome with Active Task
 
-Ví dụ giả định:
+Hypothetical example:
 
 ~~~text
 aof_enabled:1
@@ -586,72 +586,72 @@ aof_current_size:209715200
 aof_base_size:104857600
 ~~~
 
-**aof_last_bgrewrite_status:ok** có thể chỉ phản ánh lần rewrite trước, trong khi in_progress=1 cho biết lần mới vẫn đang chạy.
+**aof_last_bgrewrite_status:ok** may reflect only the prior rewrite, while `in_progress=1` shows a new run is still active.
 
-### 16.2. Tiêu chí xác minh cuối
+### 16.2. Final Verification Criteria
 
-- in_progress về 0.
-- last_bgrewrite_status phản ánh kết quả.
-- Redis logs không có fork/I/O errors.
-- Disk/RSS/latency trở lại mức hợp lý.
-- Key vẫn đọc đúng.
-- Backup/restore test còn hiệu lực.
+- `in_progress` returns to 0.
+- `last_bgrewrite_status` reflects final outcome.
+- Redis logs show no fork/I/O errors.
+- Disk/RSS/latency return to normal levels.
+- Keys remain readable with expected values.
+- Backup/restore tests remain valid.
 
-Chỉ thấy file nhỏ đi không chứng minh nó có thể được dùng để khôi phục.
+Merely seeing a smaller file does not prove it can recover data cleanly.
 
-## 17. Crash ở các giai đoạn rewrite
+## 17. Crashes at Different Rewrite Stages
 
-### 17.1. Trước rewrite
+### 17.1. Before Rewrite
 
-Redis có bộ persistence hiện hành. Những write đã được fsync/replicate tùy cấu hình là dữ liệu có cơ hội được khôi phục; không suy ra toàn bộ write gần nhất đều bền.
+Redis has the active persistence set. Writes fsynced/replicated per config have a chance of recovery; never assume all newest writes are durable.
 
-### 17.2. Child đang tạo base
+### 17.2. Child Creating Base
 
-Bộ AOF cũ phải còn là đường phục hồi hợp lệ, trong khi file base mới có thể chưa xong. Multi-part AOF được thiết kế để quản lý chuyển trạng thái.
+The old AOF set must remain a valid recovery path while the new base may be unfinished. Multi-part AOF is designed to manage state transitions.
 
-Dữ liệu chưa fsync vẫn có thể mất khi crash, đặc biệt nếu storage bị lỗi vật lý hoặc write traffic rất cao.
+Un-fsynced data can still be lost on crash, especially on physical storage failure or intense write traffic.
 
-### 17.3. Chuyển manifest
+### 17.3. Manifest Transition
 
-Redis quản lý manifest để chọn bộ file được dùng. Không tự chọn file có timestamp mới nhất hoặc tự đổi sequence khi server không khởi động.
+Redis manages the manifest to select the active file set. Never hand-pick files by newest timestamp or edit sequences if the server fails to start.
 
-Cần bảo toàn logs, file, manifest, chọn đúng phiên bản và chạy quy trình recovery đã kiểm chứng.
+Preserve logs, files, and manifest, select the matching version, and execute a verified recovery procedure.
 
-### 17.4. Sau rewrite
+### 17.4. After Rewrite
 
-Base mới và incremental hợp lệ tiếp tục phục vụ startup; những writes tiếp theo vẫn append vào AOF theo chính sách hiện tại. Rewrite không đóng băng trạng thái dataset.
+The new base and valid incrementals serve future startups; subsequent writes continue appending to AOF per active policy. Rewrites do not freeze dataset state.
 
-## 18. AOF bị cắt dở, corruption và kiểm tra
+## 18. Truncated AOF, Corruption, and Inspection
 
 ~~~bash
 redis-cli CONFIG GET aof-load-truncated
 ~~~
 
-Ở phiên bản hỗ trợ, tham số này có thể cho phép Redis xử lý một số tình huống **phần cuối AOF bị cắt dở** sau sự cố.
+In supported versions, this setting can allow Redis to handle certain cases of a **truncated AOF tail** after a crash.
 
-**Nó không sửa được mọi lỗi**: file base hỏng, manifest tham chiếu file thiếu, bytes sai ở giữa, format không tương thích hoặc lỗi dữ liệu nghiệp vụ.
+**It cannot fix every error**: corrupted base files, manifests referencing missing files, mid-file byte corruption, incompatible formats, or bad business data.
 
 ### 18.1. redis-check-aof
 
-Redis cung cấp công cụ **redis-check-aof** theo format/phiên bản để kiểm tra hoặc hỗ trợ sửa lỗi. Chạy chế độ sửa **--fix** có thể cắt bỏ dữ liệu.
+Redis provides **redis-check-aof** matching the format/version to inspect or help repair errors. Running repair mode **--fix** can truncate data.
 
-Không chạy --fix trực tiếp trên bộ AOF production đang live. Cần:
+Never run `--fix` directly on live production AOF sets. Instead:
 
-1. Cách ly instance và giữ bản gốc.
-2. Tạo bản sao nguyên vẹn của manifest và mọi file liên quan.
-3. Dùng đúng công cụ hỗ trợ phiên bản.
-4. Kiểm tra trước khi sửa.
-5. Đánh giá phần dữ liệu có thể mất.
-6. Chỉ sửa trên bản sao được chấp thuận.
-7. Restore trên test instance, rồi đối soát nghiệp vụ.
+1. Isolate the instance and preserve originals.
+2. Create an intact copy of the manifest and all related files.
+3. Use the exact matching version of the tool.
+4. Inspect before repairing.
+5. Assess data potentially lost.
+6. Repair only on an approved working copy.
+7. Restore onto a test instance and reconcile business data.
 
-### 18.2. Không nhầm permission error với corruption
+### 18.2. Do Not Mistake Permission Errors for Corruption
 
-Redis có thể không đọc/ghi AOF vì ownership, read-only filesystem, mount config, SELinux/AppArmor hoặc quota. Kiểm tra nguyên nhân trước khi sửa file; không mở quyền toàn bộ filesystem như giải pháp tạm.
+Redis may fail to read/write AOF due to ownership, read-only filesystems, mount options, SELinux/AppArmor, or quotas. Diagnose the root cause before altering files; never open permissions across the whole filesystem as a quick workaround.
 
-## 19. Backup multi-part AOF nhất quán
+## 19. Consistent Multi-Part AOF Backups
 
-Một bộ file minh họa:
+Illustrative file set:
 
 ~~~text
 appendonlydir/
@@ -661,105 +661,105 @@ appendonlydir/
   appendonly.aof.6.incr.aof
 ~~~
 
-Backup cần **manifest và tất cả files được tham chiếu**, cùng config/Redis version cần để restore.
+Backups must include **the manifest and all referenced files**, plus config/Redis version needed to restore.
 
-### 19.1. Copy từng file khi Redis đang ghi có rủi ro
+### 19.1. Copying File-by-File While Redis Writes Is Risky
 
 ~~~text
 T0: copy manifest
-T1: Redis rewrite thành công, đổi manifest
+T1: Redis completes rewrite, switches manifest
 T2: copy base
 T3: copy incremental
 ~~~
 
-Các file được lấy ở những thời điểm khác nhau có thể không thuộc cùng một bộ hợp lệ.
+Files captured at staggered moments may not belong to the same valid set.
 
-### 19.2. Chiến lược sao lưu
+### 19.2. Backup Strategies
 
-Tùy hạ tầng:
+Depending on infrastructure:
 
-- Filesystem/volume snapshot nhất quán phù hợp với Redis.
-- Backup tooling/provider APIs chuyên dụng.
-- Dừng server/dừng ghi có kiểm soát khi cần bản sao file tĩnh.
-- Tạo RDB snapshot hoàn chỉnh như một phương án backup riêng.
-- Lưu backup ngoài failure domain, kèm config/ACL metadata phù hợp.
-- Kiểm thử restore định kỳ.
+- Consistent filesystem/volume snapshots compatible with Redis.
+- Dedicated backup tooling/provider APIs.
+- Controlled server/write quiesce when a static file copy is needed.
+- Creating a complete RDB snapshot as a separate backup mechanism.
+- Storing backups outside the failure domain with matching config/ACL metadata.
+- Periodic restore testing.
 
-Snapshot Redis độc lập không tự tạo transaction nhất quán với SQL nếu workflow ghi cả hai hệ thống.
+An independent Redis snapshot does not create a consistent cross-database transaction with SQL if workflows write to both.
 
-## 20. Restore trên instance cô lập
+## 20. Restoring on an Isolated Instance
 
 ~~~text
-Chuẩn bị:
-  Redis version hỗ trợ format.
-  Volume sạch và đủ free disk.
-  Manifest cùng toàn bộ files được tham chiếu.
-  Cấu hình appendonly/appenddirname/dir tương ứng.
+Preparation:
+  Redis version supporting the format.
+  Clean volume with ample free disk.
+  Manifest plus all referenced files.
+  Matching appendonly/appenddirname/dir config.
 
-Thực hiện:
-  Dừng instance đích nếu đang chạy.
-  Đặt bộ backup vào đường dẫn hợp lệ.
-  Kiểm tra owner và file permissions.
-  Khởi động Redis để nạp base và incremental.
-  Đọc logs, INFO persistence.
-  Xác minh keys, types, TTL và dữ liệu mẫu.
-  Đối soát nghiệp vụ rồi mới mở traffic.
+Execution:
+  Stop target instance if running.
+  Place backup set into valid path.
+  Verify owner and file permissions.
+  Start Redis to load base and incrementals.
+  Inspect logs and INFO persistence.
+  Verify keys, types, TTLs, and sample data.
+  Reconcile business data before opening traffic.
 ~~~
 
-### 20.1. Không copy đè trên Redis đang chạy
+### 20.1. Do Not Overwrite Files on a Running Redis
 
-Redis có state RAM và file handles đang mở; copy đè AOF trực tiếp lên một primary đang phục vụ có thể khiến state và persistence không khớp.
+Redis holds RAM state and open file handles; overwriting AOF directly under a live primary can mismatch state and persistence.
 
-### 20.2. Không xóa incremental để rollback tùy tiện
+### 20.2. Do Not Arbitrarily Delete Incrementals to Roll Back
 
-Incremental có thể chứa writes mới sau base. Xóa chúng có thể khiến dữ liệu mất, không phải một thao tác compact an toàn.
+Incrementals may contain newer writes after the base. Deleting them can lose data—it is not a safe compaction operation.
 
-### 20.3. Lưu ý TTL khi restore
+### 20.3. TTL Considerations During Restore
 
-Một key có TTL còn sống lúc backup có thể đã hết hạn khi Redis startup sau downtime. Do đó số key sau restore có thể khác; cần xét timestamp, TTL và mục tiêu khôi phục.
+A key whose TTL was alive at backup time may have expired by startup after downtime. Thus post-restore key counts may differ; account for timestamps, TTLs, and recovery targets.
 
-## 21. Replication, failover và độ bền dữ liệu
+## 21. Replication, Failover, and Data Durability
 
-Redis replication thường bất đồng bộ. Khi client ghi trên primary:
+Redis replication is typically asynchronous. When a client writes to primary:
 
 ~~~mermaid
 flowchart LR
     A["Client"] --> B["Redis primary"]
-    B --> C["Dataset RAM"]
+    B --> C["RAM Dataset"]
     B --> D["AOF append/fsync"]
-    B --> E["Replica nhận write bất đồng bộ"]
-    D --> F["Disk local"]
+    B --> E["Replica receives writes asynchronously"]
+    D --> F["Local disk"]
 ~~~
 
-Một phản hồi write thành công từ primary **không nhất thiết** chứng minh:
+A successful write reply from the primary **does not necessarily** prove:
 
-- Replica đã nhận thay đổi.
-- Replica đã fsync thay đổi.
-- Local disk đã fsync theo mọi mức bảo đảm mong muốn.
-- Failover sẽ chọn một replica có đủ writes mới nhất.
+- Replicas received the change.
+- Replicas fsynced the change.
+- Local disk fsynced to every desired guarantee level.
+- Failover will promote a replica containing all newest writes.
 
-### 21.1. BGREWRITEAOF không tạo replication đồng bộ
+### 21.1. BGREWRITEAOF Does Not Create Synchronous Replication
 
-AOF rewrite chỉ làm gọn bộ persistence ở **node đang chạy rewrite**. Nó không gửi một snapshot consensus tới toàn bộ replica và không tạo giao dịch phân tán.
+AOF rewrite only compacts the persistence set on **the node running the rewrite**. It does not broadcast a consensus snapshot to all replicas or create distributed transactions.
 
-Các replica có cấu hình persistence và tiến trình background riêng. Không coi primary rewrite thành công là dấu hiệu mọi replica đều có AOF mới.
+Replicas maintain their own persistence configs and background tasks. Never treat a primary rewrite succeeding as proof every replica has a fresh AOF.
 
-### 21.2. WAIT và WAITAOF
+### 21.2. WAIT and WAITAOF
 
-Những lệnh có thể tăng mức xác nhận sau write trong các phiên bản phù hợp:
+Commands that can strengthen post-write acknowledgement in appropriate versions:
 
-- **WAIT**: chờ số replica xác nhận đã nhận những writes trước đó theo ngữ nghĩa Redis.
-- **WAITAOF**: ở các phiên bản hỗ trợ, chờ các điều kiện ghi AOF ở local/replica.
+- **WAIT**: waits for a count of replicas to acknowledge receiving prior writes per Redis semantics.
+- **WAITAOF**: in supported versions, waits for local/replica AOF write conditions.
 
-Chúng có thể nâng mức đảm bảo nhưng **không biến Redis thành hệ thống strong-consistency tuyệt đối** và không giải quyết mọi trường hợp mất dữ liệu qua failover.
+They raise assurance levels yet **do not turn Redis into an absolute strong-consistency system** and do not prevent every failover data loss case.
 
-### 21.3. Failover quanh rewrite
+### 21.3. Failover Around Rewrite
 
-Nếu primary thay đổi ngay lúc BGREWRITEAOF đang chạy, cần xác định role mới của từng node, trạng thái AOF riêng của chúng và cấu hình persistence. Không gửi lệnh vận hành theo danh sách primary cũ mà không cập nhật topology.
+If the primary changes mid-BGREWRITEAOF, identify each node's new role, its own AOF state, and persistence config. Never send admin commands using a stale primary list without refreshing topology.
 
-## 22. Redis Cluster: persistence theo node, không phải toàn cụm
+## 22. Redis Cluster: Per-Node Persistence, Not Cluster-Wide
 
-Redis Cluster chia key theo hash slot. **Mỗi Redis process có bộ file AOF và trạng thái rewrite riêng**.
+Redis Cluster partitions keys by hash slot. **Each Redis process has its own AOF file set and rewrite state.**
 
 ~~~text
 Primary A:
@@ -775,29 +775,29 @@ Primary C:
   aof_rewrite_in_progress C
 ~~~
 
-Hệ quả:
+Consequences:
 
-1. BGREWRITEAOF trên A không rewrite bộ file của B.
-2. Disk free trên A không đại diện disk free trên B.
-3. Backup một node không phải backup đầy đủ của Cluster.
-4. Rewrite đồng loạt trên nhiều node có thể gây peak fork/COW và I/O.
-5. Khi failover, phải kiểm tra cấu hình persistence trên primary mới.
+1. `BGREWRITEAOF` on A does not rewrite B's files.
+2. Free disk on A does not represent free disk on B.
+3. Backing up one node is not a complete Cluster backup.
+4. Simultaneous rewrites across many nodes can trigger fork/COW and I/O peaks.
+5. On failover, verify persistence settings on the new primary.
 
-### 22.1. Tránh đồng loạt rewrite trên cùng host/storage
+### 22.1. Avoid Simultaneous Rewrites on Shared Hosts/Storage
 
-Nếu ba primary dùng chung host hay disk backend, việc fork và ghi base cùng lúc có thể làm latency tăng, memory pressure hoặc I/O saturation.
+If three primaries share a host or storage backend, concurrent forking and base writing can spike latency, memory pressure, or I/O saturation.
 
-Điều phối tác vụ dựa trên tải và capacity; không chỉ kích BGREWRITEAOF đồng thời trên mọi node vì tiện thao tác.
+Stagger operations based on load and capacity; never blindly trigger BGREWRITEAOF across all nodes at once for convenience.
 
 ### 22.2. Managed Redis
 
-Provider có thể giới hạn CONFIG, BGREWRITEAOF và truy cập file AOF vật lý. Khi đó sử dụng API, backup feature và monitoring được hỗ trợ; không cố dùng shell script đụng vào appendonlydir không có quyền truy cập.
+Providers may restrict CONFIG, BGREWRITEAOF, and physical AOF file access. Use supported APIs, backup features, and monitoring; never try shell scripts touching inaccessible `appendonlydir` paths.
 
-## 23. Java/Lettuce: quan sát AOF an toàn
+## 23. Java/Lettuce: Safe AOF Observability
 
-Ứng dụng Java nghiệp vụ thông thường **không nên tự gọi BGREWRITEAOF**. Một công cụ theo dõi có thể dùng INFO persistence để hiển thị trạng thái và phát cảnh báo.
+Normal business Java apps **should not call BGREWRITEAOF**. An observability tool can query `INFO persistence` to display status and fire alerts.
 
-Ví dụ Lettuce trên Redis standalone local:
+Lettuce example on standalone local Redis:
 
 ~~~java
 import io.lettuce.core.RedisClient;
@@ -822,19 +822,19 @@ public final class PersistenceMonitor {
 }
 ~~~
 
-Ví dụ chỉ để minh họa, chưa có TLS/auth/Cluster setup. Trong production, RedisClient thường được tái sử dụng theo vòng đời ứng dụng, không tạo mới cho mỗi HTTP request.
+Illustrative only, omitting TLS/auth/Cluster setup. In production, `RedisClient` is typically reused across the application lifecycle rather than created per HTTP request.
 
-### 23.1. Parse INFO theo field name
+### 23.1. Parsing INFO by Field Name
 
-INFO trả text gồm các cặp tên–giá trị. Java nên:
+INFO returns text of name–value pairs. Java should:
 
-1. Bỏ qua dòng trống và dòng comment.
-2. Tách ở dấu hai chấm đầu tiên.
-3. Chuyển số với kiểm tra format/range.
-4. Cho phép field mới hoặc field thiếu theo version.
-5. Không kết luận rewrite thành công chỉ vì một trường status đang là ok.
+1. Skip empty lines and comment lines.
+2. Split on the first colon.
+3. Parse numbers with format/range checks.
+4. Tolerate new or missing fields across versions.
+5. Never conclude a rewrite succeeded solely because one status field says `ok`.
 
-### 23.2. Phân loại health
+### 23.2. Classifying Health
 
 Pseudo-code:
 
@@ -853,49 +853,49 @@ compare aof_current_size / aof_base_size
 join metrics for disk free and Redis RSS
 ~~~
 
-Host disk free thường cần node exporter/monitoring system ngoài INFO Redis.
+Host free disk typically requires node exporters/monitoring systems outside Redis `INFO`.
 
-### 23.3. Quyền vận hành
+### 23.3. Operational Permissions
 
-Nếu cần trang admin kích hoạt rewrite, phải có phân quyền mạnh, audit và rate limit, và nên cân nhắc để operator orchestration thay vì endpoint HTTP trong app nghiệp vụ.
+If an admin page needs to trigger rewrites, enforce strong authorization, auditing, and rate limits, and prefer orchestration operators over business app HTTP endpoints.
 
-Không để một request chưa xác thực gây fork/rewrite và làm nghẽn storage.
+Never allow an unauthenticated request to trigger fork/rewrite and choke storage.
 
-## 24. Metrics và cảnh báo
+## 24. Metrics and Alerting
 
-| Metric | Câu hỏi cần trả lời |
+| Metric | Question to Answer |
 | --- | --- |
-| **aof_enabled** | Node có bật AOF đúng chính sách? |
-| **aof_current_size** | AOF đang tăng nhanh không? |
-| **aof_base_size** | Rewrite trigger có gần không? |
-| **aof_rewrite_in_progress** | Có tác vụ đang chạy không? |
-| **aof_rewrite_scheduled** | Có tác vụ bị hoãn không? |
-| **aof_last_bgrewrite_status** | Rewrite gần nhất có thành công? |
-| **aof_delayed_fsync** | I/O có gây fsync delay? |
-| **aof_last_cow_size** | Fork/COW tốn memory bao nhiêu? |
-| **used_memory_rss** | Redis đang dùng bao nhiêu RSS? |
-| **disk_free_bytes** | Volume có đủ headroom? |
-| **disk_write_latency** | Storage có bị nghẽn? |
-| **restore_test_success** | Backup có thực sự restore được? |
+| **aof_enabled** | Does the node have AOF enabled per policy? |
+| **aof_current_size** | Is AOF growing rapidly? |
+| **aof_base_size** | Is the rewrite trigger approaching? |
+| **aof_rewrite_in_progress** | Is a rewrite currently active? |
+| **aof_rewrite_scheduled** | Is a rewrite deferred/waiting? |
+| **aof_last_bgrewrite_status** | Did the latest rewrite succeed? |
+| **aof_delayed_fsync** | Is I/O causing fsync delays? |
+| **aof_last_cow_size** | How much memory did fork/COW consume? |
+| **used_memory_rss** | How much RSS is Redis using? |
+| **disk_free_bytes** | Does the volume have enough headroom? |
+| **disk_write_latency** | Is storage congested? |
+| **restore_test_success** | Are backups genuinely restorable? |
 
-Các tên metric như disk_free_bytes và restore_test_success là **gợi ý cho hệ thống giám sát**, không nhất thiết là field Redis INFO.
+Names like `disk_free_bytes` and `restore_test_success` are **monitoring system suggestions**, not necessarily Redis `INFO` fields.
 
-### 24.1. Những cảnh báo nên có
+### 24.1. Alerts to Have
 
-- Rewrite lỗi lặp lại.
-- AOF tăng quá nhanh hoặc lâu không compact.
-- Disk free thấp hơn margin thực tế của rewrite.
-- aof_delayed_fsync tăng trong giờ tải.
-- Fork failed, COW cao, OOM hoặc Redis restart.
-- Rewrite chạy lâu bất thường.
-- Backup/restore test thất bại hoặc quá hạn.
-- p99 write latency tăng quanh thời điểm background persistence.
+- Repeated rewrite failures.
+- Rapid AOF growth or prolonged failure to compact.
+- Free disk dropping below actual rewrite peak margin.
+- `aof_delayed_fsync` rising during busy hours.
+- Fork failures, high COW, OOM, or Redis restarts.
+- Unusually long rewrite runs.
+- Failed or overdue backup/restore tests.
+- Write p99 latency spikes around background persistence.
 
-Không dùng một ngưỡng free disk như 10% cho mọi dataset; cần đo peak files và throughput của từng node.
+Never apply one flat free-disk threshold like 10% across all datasets; measure peak file footprints and throughput per node.
 
-## 25. Runbook trước, trong và sau BGREWRITEAOF
+## 25. Runbook: Before, During, and After BGREWRITEAOF
 
-### 25.1. Preflight chỉ đọc
+### 25.1. Read-Only Preflight
 
 ~~~bash
 redis-cli INFO server
@@ -909,17 +909,17 @@ redis-cli CONFIG GET auto-aof-rewrite-min-size
 redis-cli CONFIG GET aof-use-rdb-preamble
 ~~~
 
-Kết hợp metrics filesystem/host để biết disk free và COW headroom. Kiểm tra đúng Redis node/role/topology, không đang có rewrite khác và không có maintenance nặng trùng lịch.
+Correlate filesystem/host metrics for free disk and COW headroom. Confirm the right Redis node/role/topology, no active rewrite, and no overlapping heavy maintenance.
 
-### 25.2. Thực hiện khi đủ điều kiện
+### 25.2. Execute When Conditions Permit
 
 ~~~bash
 redis-cli BGREWRITEAOF
 ~~~
 
-Chỉ chạy trên instance được phép, có theo dõi đầy đủ và khả năng xử lý lỗi.
+Run only on authorized instances with full monitoring and error-handling capability.
 
-### 25.3. Quan sát
+### 25.3. Observe
 
 ~~~bash
 redis-cli INFO persistence
@@ -928,72 +928,72 @@ redis-cli LATENCY LATEST
 redis-cli SLOWLOG GET 10
 ~~~
 
-Chạy kiểm tra định kỳ theo công cụ giám sát, không polling dày đặc. SLOWLOG phản ánh một phần server execution chứ không đo toàn bộ latency end-to-end của Java.
+Run periodic checks via monitoring tools rather than tight polling. SLOWLOG reflects part of server execution, not end-to-end Java latency.
 
-### 25.4. Xác minh
+### 25.4. Verify
 
-- in_progress về 0.
-- last_bgrewrite_status phản ánh kết quả cuối.
-- Logs không có persistence/fork/I/O errors.
-- Disk và RAM không bất thường.
-- Những key test/nghiệp vụ vẫn có trạng thái đúng.
-- Backup process và restore test còn khả dụng.
+- `in_progress` back to 0.
+- `last_bgrewrite_status` reflects final outcome.
+- Logs show no persistence/fork/I/O errors.
+- Disk and RAM are normal.
+- Test/business keys hold expected states.
+- Backup pipelines and restore tests remain healthy.
 
-### 25.5. Khi rewrite thất bại
+### 25.5. When Rewrite Fails
 
-1. Giữ nguyên bộ AOF/manifest hiện tại.
-2. Thu thập log, INFO persistence, disk/memory metrics.
-3. Khắc phục nguyên nhân (disk, fork, permissions, storage).
-4. Không tự xóa những tệp đang được manifest dùng.
-5. Chỉ thử rewrite lại khi đủ headroom.
-6. Nếu khôi phục dữ liệu cần thiết, dùng backup và restore runbook trên môi trường cô lập.
+1. Preserve the current AOF/manifest set intact.
+2. Collect logs, `INFO persistence`, and disk/memory metrics.
+3. Fix the root cause (disk, fork, permissions, storage).
+4. Never delete files referenced by the manifest.
+5. Retry rewrite only with sufficient headroom.
+6. If data recovery is required, use backups and restore runbooks in an isolated environment.
 
-## 26. Case study: AOF 80 GiB, disk còn 16 GiB
+## 26. Case Study: 80 GiB AOF, 16 GiB Disk Remaining
 
-Một Redis primary có:
+A Redis primary has:
 
 ~~~text
-Dataset trong RAM:             25 GiB
-AOF hiện tại:                  80 GiB
-Base size sau rewrite trước:   30 GiB
-Dung lượng volume:            120 GiB
-Đã dùng:                      104 GiB
-Còn trống:                     16 GiB
+Dataset in RAM:                25 GiB
+Current AOF:                   80 GiB
+Base size after last rewrite:  30 GiB
+Volume capacity:              120 GiB
+Used:                         104 GiB
+Free:                          16 GiB
 Write rate:                    10 MiB/s
 ~~~
 
-Operator muốn chạy BGREWRITEAOF ngay để AOF nhỏ lại. Đây là một quyết định nhiều rủi ro.
+An operator wants to run BGREWRITEAOF immediately to shrink AOF. That is a high-risk decision.
 
-### 26.1. Vì sao chưa nên bắt đầu?
+### 26.1. Why Should You Not Start Yet?
 
-Trong rewrite có thể cần giữ bộ AOF cũ, ghi base mới và incremental mới cùng lúc. Với 16 GiB free, **disk có thể đầy trước khi Redis chuyển manifest thành công**.
+During rewrite, Redis may retain the old AOF set while writing a new base and new incrementals concurrently. With 16 GiB free, **disk can fill up before Redis successfully switches the manifest**.
 
-Dù base mới nhỏ hơn 80 GiB, điều đó không đủ chứng minh peak occupancy an toàn.
+Even though the new base is smaller than 80 GiB, that does not prove peak disk occupancy is safe.
 
-### 26.2. Kế hoạch hợp lý hơn
+### 26.2. Safer Plan
 
-1. Kiểm tra AOF current/base size, disk utilization, log và write latency.
-2. Ước lượng thời gian rewrite và số byte write phát sinh trong lúc đó.
-3. Kiểm tra RAM/COW headroom và container limit.
-4. Tăng dung lượng volume hoặc di chuyển storage theo một kế hoạch có thể rollback.
-5. Không xóa manifest/incremental để lấy chỗ.
-6. Khi đủ dung lượng, chọn thời điểm phù hợp và chạy rewrite.
-7. Theo dõi kết quả; chỉ cleanup qua cơ chế Redis/quy trình được xác nhận.
-8. Kiểm thử backup/restore độc lập.
+1. Inspect current/base AOF sizes, disk utilization, logs, and write latency.
+2. Estimate rewrite duration and incoming write bytes during that window.
+3. Check RAM/COW headroom and container limits.
+4. Expand volume capacity or migrate storage with a rollbackable plan.
+5. Never delete manifests/incrementals to reclaim space.
+6. Once space suffices, pick a quiet window and run rewrite.
+7. Monitor outcome; allow cleanup only via Redis mechanisms/verified procedures.
+8. Verify independent backup/restore.
 
-### 26.3. Những cách xử lý sai
+### 26.3. Wrong Approaches
 
-- Đổi appendfsync no chỉ để làm AOF nhỏ ngay.
-- Xóa những file tên cũ mà không biết manifest có dùng.
-- Copy đè một base mới lên Redis đang chạy.
-- Gửi BGREWRITEAOF liên tục khi lần trước lỗi ENOSPC.
-- Tin rằng bộ file có timestamp mới nhất chắc chắn đủ để restore.
+- Switching `appendfsync no` thinking it immediately shrinks AOF.
+- Deleting old-looking files without checking manifest usage.
+- Overwriting a new base onto a live Redis.
+- Sending BGREWRITEAOF repeatedly after `ENOSPC` errors.
+- Believing files with the latest timestamp are guaranteed sufficient for restore.
 
-## 27. Bài thực hành trên Redis local hoặc staging
+## 27. Hands-On Exercises on Local or Staging Redis
 
-Mọi thao tác chỉ dành cho Redis test, key prefix **lab:aof:**. Không thử trên production hoặc dữ liệu quan trọng.
+All operations are strictly for test Redis, key prefix **lab:aof:**. Never practice on production or critical data.
 
-### Bài 1 — Kiểm tra persistence
+### Exercise 1 — Inspect Persistence
 
 ~~~bash
 redis-cli CONFIG GET appendonly
@@ -1001,9 +1001,9 @@ redis-cli CONFIG GET appendfsync
 redis-cli INFO persistence
 ~~~
 
-Ghi lại AOF enabled, fsync policy và trạng thái rewrite.
+Record AOF enabled state, fsync policy, and rewrite status.
 
-### Bài 2 — Lịch sử lệnh và trạng thái cuối
+### Exercise 2 — Command History vs. Final State
 
 ~~~bash
 redis-cli SET lab:aof:counter 0
@@ -1013,11 +1013,11 @@ redis-cli INCRBY lab:aof:counter 30
 redis-cli GET lab:aof:counter
 ~~~
 
-Kết quả dự kiến **60**. Giải thích vì sao replay đủ toàn bộ lịch sử và tái tạo gọn trạng thái có thể khác nhau về kích thước.
+Expected result **60**. Explain why replaying full history versus compacting state can differ in size.
 
-### Bài 3 — Trigger BGREWRITEAOF
+### Exercise 3 — Trigger BGREWRITEAOF
 
-Trên Redis lab có AOF enabled:
+On a lab Redis with AOF enabled:
 
 ~~~bash
 redis-cli INFO persistence
@@ -1025,21 +1025,21 @@ redis-cli BGREWRITEAOF
 redis-cli INFO persistence
 ~~~
 
-Quan sát tới khi rewrite thực sự kết thúc, kiểm tra aof_last_bgrewrite_status và sự thay đổi current/base size.
+Wait until rewrite actually finishes, inspecting `aof_last_bgrewrite_status` and changes in current/base size.
 
-### Bài 4 — Nhận diện manifest
+### Exercise 4 — Identify Manifest
 
-Trên instance test có quyền quan sát volume, phân biệt manifest, base, incremental và file tạm trong appenddirname.
+On a test instance with volume inspection access, distinguish manifest, base, incremental, and temp files in `appenddirname`.
 
-**Chỉ quan sát; không sửa hoặc xóa bất cứ tệp nào khi Redis đang hoạt động.**
+**Observe only; never edit or delete any file while Redis is running.**
 
-### Bài 5 — Tính ngưỡng tự động
+### Exercise 5 — Calculate Auto-Trigger Threshold
 
-Giả sử base=100 MiB, percentage=100, min-size=64 MiB. Tính ngưỡng khoảng 200 MiB. Nếu percentage=50, ngưỡng theo mô hình là khoảng 150 MiB, khi các điều kiện khác được thỏa.
+Suppose `base=100 MiB`, `percentage=100`, `min-size=64 MiB`. Threshold is roughly `200 MiB`. If `percentage=50`, the model threshold is roughly `150 MiB` when other conditions hold.
 
-### Bài 6 — So sánh fsync policies
+### Exercise 6 — Compare fsync Policies
 
-Lập bảng ưu/nhược cho:
+Build a pros/cons table for:
 
 ~~~conf
 appendfsync always
@@ -1047,91 +1047,91 @@ appendfsync everysec
 appendfsync no
 ~~~
 
-Giải thích tác động tới latency, I/O và khả năng mất dữ liệu khi crash.
+Explain impacts on latency, I/O, and crash data loss exposure.
 
-### Bài 7 — Tính incremental growth
+### Exercise 7 — Calculate Incremental Growth
 
-Cho write rate 20 MiB/s, rewrite mất 120 giây:
+Given a write rate of 20 MiB/s and a 120-second rewrite:
 
 \[
 20\times120 = 2400\ \text{MiB}
 \]
 
-Ước lượng headroom cần thiết khi bộ AOF cũ 2 GiB, base mới dự kiến 1,3 GiB, chưa tính reserve/temporary files. Vì sao không chỉ dành 1,3 GiB free?
+Estimate required headroom if the old AOF set is 2 GiB and expected new base is 1.3 GiB, before reserve/temp files. Why isn't 1.3 GiB free enough?
 
-### Bài 8 — RDB preamble
+### Exercise 8 — RDB Preamble
 
-Quan sát aof-use-rdb-preamble. Giải thích vì sao base có đuôi .rdb vẫn là thành phần của AOF và incremental file vẫn cần cho các writes sau snapshot.
+Inspect `aof-use-rdb-preamble`. Explain why a base with `.rdb` extension is still an AOF component and why incremental files remain necessary for post-snapshot writes.
 
-### Bài 9 — Crash giữa rewrite
+### Exercise 9 — Crash Mid-Rewrite
 
-Vẽ ba thời điểm: trước fork, đang tạo base, sau chuyển manifest. Với mỗi thời điểm giải thích bộ persistence hợp lệ, rủi ro write chưa fsync và lý do không tự xóa file mới/cũ.
+Sketch three moments: pre-fork, mid-base-creation, post-manifest-switch. For each, explain the valid persistence set, un-fsynced write risk, and why old/new files must not be deleted manually.
 
-### Bài 10 — Restore test
+### Exercise 10 — Restore Test
 
-Tạo backup đúng cách bằng công cụ/volume snapshot test, phục hồi trên Redis instance khác:
+Create a proper backup using test tools/volume snapshots and restore onto another Redis instance:
 
-1. Dùng Redis version tương thích.
-2. Giữ manifest và mọi file tham chiếu.
-3. Cấu hình dir/appenddirname/appendonly chính xác.
-4. Khởi động và kiểm tra Redis logs.
-5. Đọc key lab:aof:counter, types, TTL.
-6. Ghi lại thời gian restore, lỗi và kết quả đối soát.
+1. Use a compatible Redis version.
+2. Keep the manifest and all referenced files.
+3. Configure `dir`/`appenddirname`/`appendonly` accurately.
+4. Start up and inspect Redis logs.
+5. Read `lab:aof:counter`, types, TTLs.
+6. Record restore time, errors, and reconciliation results.
 
-### Bài 11 — Java monitoring
+### Exercise 11 — Java Monitoring
 
-Dùng class PersistenceMonitor ở mục 23, parse các field INFO và lập điều kiện cảnh báo khi rewrite lỗi, quá lâu hoặc fsync delay tăng.
+Using `PersistenceMonitor` from Section 23, parse `INFO` fields and define alert rules for failed rewrites, excessive duration, or rising fsync delays.
 
-### Bài 12 — Thiết kế Cluster production
+### Exercise 12 — Production Cluster Design
 
-Một Cluster có sáu primary, mỗi node 20 GiB RAM, AOF everysec và ghi liên tục. Thiết kế cơ chế auto-rewrite, chính sách tránh fork đồng loạt, backup, RPO/RTO, disk alert, restore testing và phân công trách nhiệm vận hành.
+A Cluster has six primaries, 20 GiB RAM each, AOF `everysec`, continuous writes. Design auto-rewrite thresholds, stagger policy to avoid simultaneous forks, backups, RPO/RTO, disk alerts, restore testing, and operational ownership.
 
-## 28. Câu hỏi tự đánh giá
+## 28. Self-Assessment Questions
 
-1. AOF phục vụ khôi phục Redis ra sao?
-2. Vì sao AOF có thể lớn dù dataset hiện tại nhỏ?
-3. BGREWRITEAOF khác BGSAVE thế nào?
-4. Rewrite có giữ toàn bộ lịch sử request không?
-5. Vì sao child process cần fork và COW?
-6. Rewrite có thể làm tăng RSS như thế nào?
-7. Redis 7+ có các loại file nào trong multi-part AOF?
-8. Manifest xác định bộ file khôi phục như thế nào?
-9. Vì sao không nên sửa seq hoặc đổi tên tệp trong manifest?
-10. Base file .rdb có nghĩa AOF đã bị tắt không?
-11. Incremental files lưu những gì?
-12. Tại sao Redis cần giữ writes xảy ra trong lúc child tạo base?
-13. Vì sao không thể xóa file cũ chỉ dựa vào timestamp?
-14. auto-aof-rewrite-percentage tính trên mốc nào?
-15. auto-aof-rewrite-min-size có mục đích gì?
-16. BGREWRITEAOF trả phản hồi thì rewrite đã xong chưa?
-17. appendfsync everysec có bảo đảm tuyệt đối không mất quá một giây không?
-18. Rewrite khác fsync và backup thế nào?
-19. no-appendfsync-on-rewrite ảnh hưởng durability ra sao?
-20. Vì sao rewrite có thể làm đầy disk tạm thời?
-21. aof_rewrite_in_progress và aof_last_bgrewrite_status nên được đọc cùng nhau thế nào?
-22. Nếu child rewrite lỗi, có nên tự xóa manifest không?
-23. aof-load-truncated có chữa được mọi corruption không?
-24. redis-check-aof --fix có thể gây mất dữ liệu gì?
-25. Backup multi-part AOF phải giữ các file nào?
-26. Vì sao không copy các file AOF lần lượt trong lúc live write?
-27. Restore test cần kiểm tra điều gì ngoài startup thành công?
-28. TTL ảnh hưởng so sánh số key sau restore như thế nào?
-29. Mỗi Redis Cluster node có bộ persistence riêng không?
-30. BGREWRITEAOF trên primary A có ảnh hưởng trực tiếp AOF của B không?
-31. Replication/failover có được giải quyết bởi rewrite không?
-32. Vì sao Java business API không nên gọi BGREWRITEAOF mỗi request?
-33. Những metrics nào giúp phát hiện nguy cơ disk full trước rewrite?
-34. Vì sao AOF không phù hợp làm audit log nghiệp vụ?
-35. RPO, RTO, disk, COW memory và restore test liên hệ ra sao?
+1. How does AOF support Redis recovery?
+2. Why can AOF be large even when the current dataset is small?
+3. How does `BGREWRITEAOF` differ from `BGSAVE`?
+4. Does rewrite preserve complete request history?
+5. Why does the child process need `fork` and COW?
+6. How can rewrite drive up RSS?
+7. What file types exist in Redis 7+ multi-part AOF?
+8. How does the manifest determine the recovery file set?
+9. Why shouldn't you edit `seq` or rename files inside the manifest?
+10. Does a `.rdb` base file mean AOF is disabled?
+11. What do incremental files store?
+12. Why must Redis retain writes occurring while the child builds the base?
+13. Why can't old files be deleted purely by timestamp?
+14. What baseline does `auto-aof-rewrite-percentage` measure against?
+15. What is the purpose of `auto-aof-rewrite-min-size`?
+16. Once `BGREWRITEAOF` replies, is the rewrite done?
+17. Does `appendfsync everysec` strictly guarantee losing at most one second?
+18. How does rewrite differ from fsync and backup?
+19. How does `no-appendfsync-on-rewrite` affect durability?
+20. Why can rewrite temporarily fill up disk?
+21. How should `aof_rewrite_in_progress` and `aof_last_bgrewrite_status` be read together?
+22. If a rewrite child errors, should you delete the manifest manually?
+23. Does `aof-load-truncated` fix every form of corruption?
+24. What data loss can `redis-check-aof --fix` cause?
+25. Which files must a multi-part AOF backup retain?
+26. Why shouldn't you copy AOF files one-by-one during live writes?
+27. What should a restore test verify beyond clean startup?
+28. How does TTL affect comparing post-restore key counts?
+29. Does each Redis Cluster node maintain its own persistence set?
+30. Does `BGREWRITEAOF` on primary A directly affect B's AOF?
+31. Are replication/failover solved by rewrites?
+32. Why shouldn't a Java business API invoke `BGREWRITEAOF` on every request?
+33. Which metrics help spot disk-full risk before a rewrite?
+34. Why is AOF unsuitable as a business audit log?
+35. How do RPO, RTO, disk, COW memory, and restore tests relate?
 
-## 29. Tổng kết và quy tắc vận hành
+## 29. Summary and Operational Rules
 
-Để vận hành AOF an toàn, cần trả lời năm câu hỏi:
+To operate AOF safely, answer five questions:
 
-1. **Redis đang lưu dữ liệu bằng gì?** Biết appendonly, appendfsync, version và aof-use-rdb-preamble.
-2. **Khi nào rewrite?** Theo dõi auto-rewrite threshold, current/base size và trạng thái BGREWRITEAOF.
-3. **Bộ file nào hợp lệ?** Với Redis 7+, giữ manifest, base và toàn bộ incremental được tham chiếu.
-4. **Có đủ tài nguyên không?** Capacity plan cho disk peak, fork/COW RAM, CPU/I/O và write rate.
-5. **Khôi phục được không?** Có backup nhất quán ngoài failure domain, runbook và restore test định kỳ.
+1. **How is Redis persisting data?** Know `appendonly`, `appendfsync`, version, and `aof-use-rdb-preamble`.
+2. **When does it rewrite?** Monitor auto-rewrite thresholds, current/base size, and `BGREWRITEAOF` status.
+3. **Which file set is valid?** On Redis 7+, keep the manifest, base, and all referenced incrementals.
+4. **Are resources sufficient?** Capacity-plan for peak disk, fork/COW RAM, CPU/I/O, and write rate.
+5. **Can it recover?** Maintain consistent off-failure-domain backups, runbooks, and periodic restore tests.
 
-**Điểm cần nhớ:** **AOF rewrite tạo biểu diễn gọn hơn của trạng thái Redis đang tồn tại**, nhưng không phải backup, không thay thế fsync và không tự bảo đảm exactly-once. **Redis 7+ sử dụng manifest để quản lý bộ base/incremental files**, nên mọi thao tác xóa/đổi tên tệp thủ công trên Redis đang chạy đều có nguy cơ phá recovery. Hãy quan sát INFO persistence, giữ đủ headroom disk/RAM, hiểu fsync và failover, rồi kiểm thử restore trên instance độc lập trước khi tin rằng hệ thống đã có persistence đáng tin cậy.
+**Key takeaway:** **AOF rewrite produces a compact representation of surviving Redis state**, but it is not a backup, does not replace fsync, and does not guarantee exactly-once processing. **Redis 7+ uses a manifest to manage base/incremental file sets**, so manually deleting or renaming files on a running Redis risks breaking recovery. Monitor `INFO persistence`, keep ample disk/RAM headroom, understand fsync and failover, and test restoration on an isolated instance before trusting that your system has reliable persistence.

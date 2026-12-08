@@ -1,93 +1,93 @@
-# TTL, tiền tố khóa và cấu hình RedisCacheManager
+# TTL, Key Prefixes, and RedisCacheManager Configuration
 
-## 1. Chính sách cache gồm thời hạn, định danh và định dạng
+## 1. Cache Policy Covers Lifetime, Identity, and Format
 
-Một ứng dụng thêm `@Cacheable("products")` rồi thấy dữ liệu xuất hiện trong Redis. Điều đó chưa trả lời ba câu hỏi quan trọng:
+An application adds `@Cacheable("products")` and sees data appear in Redis. That alone leaves three critical questions unanswered:
 
-1. Entry được giữ bao lâu, và đọc có gia hạn thời gian sống không?
-2. Hai môi trường hoặc hai phương thức có đang ghi vào cùng key không?
-3. Ứng dụng có đọc được dữ liệu đã tồn tại sau khi đổi DTO hoặc serializer không?
+1. How long is an entry retained, and do reads extend its lifetime?
+2. Could two environments or two methods write to the same key?
+3. Can the application still read existing entries after changing a DTO or serializer?
 
-`RedisCacheManager` tạo các cache của Spring Cache có Redis làm nơi lưu. `RedisCacheConfiguration` mô tả chính sách của một cache; `RedisCacheWriter` thực hiện đường đọc, ghi và dọn dữ liệu theo cấu hình. Cần nhìn các thành phần này như một hợp đồng dữ liệu và vận hành, không chỉ một bean để annotation hết báo lỗi.
+`RedisCacheManager` creates Spring Cache instances backed by Redis. `RedisCacheConfiguration` defines the policy of a cache; `RedisCacheWriter` executes reads, writes, and cleanup according to configuration. Treat these components as a data and operational contract, not merely a bean to stop annotation errors.
 
-Bài này dùng Java 17 và các API theo nhánh Spring Data Redis 3.5.x làm mốc cho ví dụ, với Jackson 2.x. Khi dự án dùng Spring Data/Boot thế hệ khác, chọn API và serializer tương thích với bộ dependency của dự án. Không lấy tên thuộc tính hoặc đoạn mã của một thế hệ rồi mặc định nó còn nguyên ở mọi phiên bản.
+This lesson uses Java 17 and APIs from the Spring Data Redis 3.5.x branch as the example baseline, with Jackson 2.x. When a project uses another Spring Data/Boot generation, pick APIs and serializers compatible with that project's dependency set. Never copy property names or snippets from one generation and assume they remain unchanged across all versions.
 
-Sau bài này, người học có thể cấu hình TTL mặc định và theo cache, thiết kế prefix, chọn serializer, giới hạn tên cache, phân biệt TTL với TTI và kiểm tra chính sách trên Redis thực tế.
+After this lesson, you will be able to configure default and per-cache TTLs, design key prefixes, select serializers, restrict cache names, distinguish TTL from TTI, and verify policies against real Redis.
 
-## 2. Luồng một lời gọi qua Spring Cache
+## 2. Flow of a Call Through Spring Cache
 
 ```text
-Lời gọi qua proxy Spring
+Call via Spring proxy
     ↓
-@Cacheable: chọn CacheManager → chọn cacheName → tạo logical key
+@Cacheable: select CacheManager → select cacheName → compute logical key
     ↓
-RedisCache: chuyển key thành String, ghép prefix, serialize key/value
+RedisCache: convert key to String, prepend prefix, serialize key/value
     ↓
 RedisCacheWriter → connection factory → driver → Redis
 ```
 
-Khi cache hit, phương thức được cache có thể không chạy. Khi miss, phương thức chạy để tạo kết quả, sau đó kết quả được ghi theo chính sách cache nếu không bị điều kiện loại trừ.
+On a cache hit, the cached method may not execute. On a miss, the method runs to produce a result, which is then stored per cache policy unless excluded by a condition.
 
-`@Cacheable` không có một tham số TTL chuẩn để đặt trực tiếp cho từng annotation. TTL được giải quyết ở provider/configuration hoặc một chính sách TTL động phù hợp. Prefix cũng thuộc cách provider tạo key thực tế, không phải thuộc tính tự có của tên phương thức Java.
+`@Cacheable` has no standard parameter to specify per-annotation TTL directly. TTL is resolved by the provider/configuration or a suitable dynamic TTL policy. Prefixes likewise belong to how the provider builds physical keys, not to an inherent attribute of the Java method name.
 
-Annotation có tác dụng khi hạ tầng cache hoạt động và lời gọi đi qua đường interception tương ứng. Với proxy mode thông thường, gọi một phương thức cache từ chính bên trong cùng object không tự đi qua proxy. Các quy tắc tạo key và điều kiện cache được nêu trong [Spring Framework: caching annotations](https://docs.spring.io/spring-framework/reference/integration/cache/annotations.html).
+Annotations take effect when caching infrastructure is active and calls pass through the corresponding interception path. In standard proxy mode, calling a cached method from inside the same object bypasses the proxy. Key generation rules and cache conditions are covered in [Spring Framework: caching annotations](https://docs.spring.io/spring-framework/reference/integration/cache/annotations.html).
 
-Một cache có tên `productById` trong ví dụ không phải một Hash Redis tên `productById` chứa mọi sản phẩm. Mỗi entry thường là một key Redis String riêng do prefix và logical key tạo thành. Tên cache giúp Spring xác định nhóm chính sách và namespace.
+A cache named `productById` in these examples is not a Redis Hash named `productById` holding all products. Each entry is typically a separate Redis String key formed by prefix plus logical key. The cache name lets Spring identify the policy group and namespace.
 
-## 3. TTL trả lời “khi nào bằng chứng cache hết hiệu lực?”
+## 3. TTL Answers "When Does Cached Evidence Expire?"
 
-TTL là thời gian sống của entry sau một lần ghi có đặt thời hạn. Với TTL 5 phút:
+TTL is the lifetime of an entry following a write with an expiration. With a 5-minute TTL:
 
 ```text
-12:00:00 ghi entry → deadline khoảng 12:05:00
-12:02:00 đọc hit   → deadline không tự đổi trong chế độ TTL thông thường
-12:04:00 ghi lại   → có thể cấp deadline mới khoảng 12:09:00 theo chính sách ghi
+12:00:00 write entry → deadline around 12:05:00
+12:02:00 read hit    → deadline does not change in normal TTL mode
+12:04:00 rewrite     → may assign a new deadline around 12:09:00 per write policy
 ```
 
-Tác động quan trọng:
+Important implications:
 
-- Một lần đọc hit thông thường không kéo dài TTL.
-- Một lần ghi lại có thể làm mới thời hạn theo TTL cấu hình.
-- Xóa entry, eviction hoặc lỗi dữ liệu có thể khiến cache miss trước khi TTL dự kiến hết.
-- TTL không phải giới hạn tổng dung lượng Redis.
+- A normal cache read hit does not extend the TTL.
+- Rewriting an entry can refresh its expiration per configured TTL.
+- Explicit deletion, eviction, or data errors can cause a cache miss before the expected TTL elapses.
+- TTL is not a cap on total Redis memory usage.
 
-Đọc thời gian sống trong môi trường thử nghiệm:
+Inspecting remaining lifetime in a test environment:
 
 ```redis
 TTL local:catalog:v1:productById::42
 PTTL local:catalog:v1:productById::42
 ```
 
-`TTL` trả giây, `PTTL` trả mili giây. `-1` nghĩa key đang tồn tại nhưng không có hạn sống; `-2` nghĩa key không tồn tại tại lần đọc đó. Một TTL dương là thời gian còn lại, không phải luôn bằng con số cấu hình vì thời gian đã trôi qua. Xem [lệnh TTL](https://redis.io/docs/latest/commands/ttl/).
+`TTL` returns seconds; `PTTL` returns milliseconds. `-1` means the key exists with no expiration; `-2` means the key did not exist at the time of the check. A positive TTL is remaining time, not always equal to the configured value because time has elapsed. See the [TTL command](https://redis.io/docs/latest/commands/ttl/).
 
-### 3.1. Đừng dùng TTL để hứa hẹn nhất quán mạnh
+### 3.1. Do Not Use TTL to Promise Strong Consistency
 
-TTL 5 phút không có nghĩa mọi reader chắc chắn nhìn thấy thay đổi database trong tối đa 5 phút ở mọi điều kiện. Cache fill có thể đọc từ replica chậm, dùng snapshot cũ hoặc kết thúc sau một khoảng xử lý dài rồi mới ghi cache.
+A 5-minute TTL does not guarantee every reader sees database changes within 5 minutes under all conditions. A cache fill might read from a lagging replica, use a stale snapshot, or finish after a long processing delay and write stale data into cache.
 
-Thời gian dữ liệu cũ còn được dùng phụ thuộc cả thời điểm lấy dữ liệu nguồn, thời điểm ghi, thứ tự cập nhật/invalidation và đường đọc. TTL là một giới hạn của entry đã ghi theo mô hình đó; yêu cầu thấy dữ liệu mới ngay cần một giao thức invalidation/version hoặc đọc nguồn authoritative phù hợp.
+How long stale data can be served depends on when source data was read, when the write landed, update/invalidation ordering, and read routing. TTL bounds a written entry under that model; if immediate freshness is required, use an invalidation/version protocol or read from the authoritative source.
 
-### 3.2. Không có TTL và TTL bằng 0 cần được hiểu theo API
+### 3.2. No TTL vs. Zero TTL Must Be Understood per API
 
-Trong cấu hình Spring Data Redis 3.5.x, `Duration.ZERO` được dùng để biểu thị entry không tự hết hạn, không phải “bỏ qua cache” hoặc “xóa ngay”. TTL động trả thời lượng nhỏ hơn một mili giây cũng có thể đi vào hành vi persistent của writer. Không trả 0 khi ý định là từ chối cache một kết quả đã quá hạn. Quy tắc được mô tả trong [TtlFunction của RedisCacheWriter](https://raw.githubusercontent.com/spring-projects/spring-data-redis/3.5.x/src/main/java/org/springframework/data/redis/cache/RedisCacheWriter.java).
+In Spring Data Redis 3.5.x configuration, `Duration.ZERO` represents an entry that does not expire automatically—not "skip caching" or "delete immediately." A dynamic TTL returning a duration shorter than one millisecond can also trigger persistent-entry behavior in the writer. Never return zero when the intent is to decline caching an already-expired result. Rules are documented in [TtlFunction of RedisCacheWriter](https://raw.githubusercontent.com/spring-projects/spring-data-redis/3.5.x/src/main/java/org/springframework/data/redis/cache/RedisCacheWriter.java).
 
-Muốn không cache một kết quả, dùng điều kiện/chính sách không ghi. Muốn xóa, dùng eviction. Giữ ba ý định “không ghi”, “ghi không hết hạn” và “xóa” tách biệt.
+To skip caching a result, use a condition or exclusion policy. To delete, use eviction. Keep the three intents—"do not write," "write without expiration," and "delete"—strictly separate.
 
-## 4. Prefix và logical key cùng tạo nên key thật
+## 4. Prefix and Logical Key Together Form the Physical Key
 
-Một ví dụ:
+Example:
 
 ```text
-Namespace triển khai: local:catalog:v1:
+Deployment namespace: local:catalog:v1:
 Cache name:           productById
-Dấu phân cách:        ::
+Separator:            ::
 Logical key:          42
 
-Key Redis: local:catalog:v1:productById::42
+Redis key: local:catalog:v1:productById::42
 ```
 
-Prefix giúp tránh đụng nhau giữa cache và hỗ trợ giới hạn phạm vi dọn dữ liệu. Mặc định provider có cơ chế prefix theo tên cache với dấu `::`; có thể thêm namespace hoặc tự tính prefix. Xem [CacheKeyPrefix](https://raw.githubusercontent.com/spring-projects/spring-data-redis/3.5.x/src/main/java/org/springframework/data/redis/cache/CacheKeyPrefix.java).
+Prefixes prevent collisions across caches and help scope cleanup operations. By default, the provider prefixes with the cache name followed by `::`; you can prepend a namespace or compute custom prefixes. See [CacheKeyPrefix](https://raw.githubusercontent.com/spring-projects/spring-data-redis/3.5.x/src/main/java/org/springframework/data/redis/cache/CacheKeyPrefix.java).
 
-Một namespace thực tế thường chứa môi trường, dịch vụ và phiên bản hợp đồng, chẳng hạn:
+A real-world namespace often includes environment, service, and contract version, such as:
 
 ```text
 prod:catalog:v1:productById::42
@@ -95,39 +95,39 @@ staging:catalog:v1:productById::42
 prod:pricing:v1:productById::42
 ```
 
-Prefix không thay thế ACL, phân quyền tenant hoặc cô lập tài nguyên Redis. Một tài khoản Redis có quyền rộng vẫn có thể truy cập ngoài prefix. Hai môi trường cùng dùng một instance cũng vẫn chia sẻ bộ nhớ và năng lực xử lý dù key không trùng.
+Prefixes do not replace ACLs, tenant isolation, or Redis resource isolation. An over-privileged Redis account can still access keys outside its prefix. Two environments sharing one instance also share memory and CPU capacity even if their keys never collide.
 
-### 4.1. Giữ những tham số ảnh hưởng kết quả trong logical key
+### 4.1. Include All Parameters Affecting the Result in the Logical Key
 
-Nếu giá sản phẩm thay đổi theo tenant, tiền tệ hoặc locale, chỉ dùng `productId` có thể trả dữ liệu của ngữ cảnh khác. Key cần chứa đủ thông tin quyết định kết quả:
+If product prices vary by tenant, currency, or locale, using only `productId` can serve data from another context. Keys must encode every input determining the output:
 
 ```text
 productId=42, locale=vi-VN
 productId=42, locale=en-US
 ```
 
-Cần mã hóa/escape hoặc một key generator có quy tắc rõ; ghép các chuỗi tùy ý bằng `:` không tự bảo đảm không va chạm. Tránh dựa vào `toString()` của một object mutable làm hợp đồng key lâu dài.
+Encode/escape values or use a well-defined key generator; concatenating arbitrary strings with `:` does not guarantee collision-free keys. Avoid relying on a mutable object's `toString()` as a long-term key contract.
 
-Không tạo một cache name mới cho mọi user/query chỉ để chứa ngữ cảnh. Điều đó có thể tạo quá nhiều cache object và metric trong JVM. Thường giữ tập cache name hữu hạn, đặt định danh biến thiên trong logical key.
+Do not create a distinct cache name per user or per query just to hold context. That proliferates cache objects and metrics inside the JVM. Keep cache names finite and place variable identifiers in the logical key.
 
-### 4.2. Cẩn thận với prefix trong Cluster
+### 4.2. Beware of Prefixes in Redis Cluster
 
-Một prefix như `{catalog}:productById::...` có hash tag giống nhau cho mọi sản phẩm, có thể tập trung chúng vào cùng slot. Không thêm dấu ngoặc nhọn chỉ vì muốn key trông có cấu trúc.
+A prefix like `{catalog}:productById::...` places the same hash tag on every product, concentrating them all onto one slot. Never add curly braces merely to make keys look structured.
 
-Nếu có yêu cầu thao tác nhiều key cùng slot, thiết kế hash tag theo ranh giới dữ liệu đó. Cache entry độc lập không nhất thiết cần một tag chung toàn cache.
+If multi-key same-slot operations are required, design hash tags around those data boundaries. Independent cache entries rarely need one cluster-wide shared tag.
 
-## 5. Thiết kế ví dụ: hai cache cho cùng kiểu DTO
+## 5. Design Example: Two Caches for the Same DTO Type
 
-Giả sử ứng dụng có hai đường đọc cùng kiểu `ProductSummary`:
+Suppose an application has two read paths returning `ProductSummary`:
 
-| Cache | TTL | Null | Mục đích minh họa |
-| --- | --- | --- | --- |
-| `productById` | 5 phút | Không ghi null | Tóm tắt sản phẩm ít thay đổi |
-| `productBrief` | 30 giây | Không ghi null | Đường tóm tắt cần làm mới thường hơn |
+| Cache | TTL | Nulls | Illustrative Purpose |
+|---|---|---|---|
+| `productById` | 5 minutes | Do not cache nulls | Rarely changing product summary |
+| `productBrief` | 30 seconds | Do not cache nulls | Summary path needing fresher refreshes |
 
-Cả hai cache dùng cùng schema value và cùng prefix chính sách. Chúng có logical key khác nhau theo ID, nhưng cache name giúp chúng không ghi đè nhau.
+Both caches share the same value schema and policy prefix. They share logical IDs, while the cache name keeps them from overwriting each other.
 
-Một DTO đơn giản, đặt trong file Java riêng của ứng dụng:
+A simple DTO placed in its own Java file:
 
 ```java
 public record ProductSummary(
@@ -139,13 +139,13 @@ public record ProductSummary(
 ) {}
 ```
 
-`priceMinor` là số nguyên đơn vị nhỏ nhất theo hợp đồng tiền tệ của ví dụ. Không đưa entity có lazy relation hoặc toàn bộ object graph ORM vào cache chỉ vì serializer có thể thử xử lý nó.
+`priceMinor` is an integer in the smallest currency unit per the example's currency contract. Do not cache ORM entities with lazy relations or entire persistence object graphs simply because a serializer might attempt to traverse them.
 
-Các giá trị TTL trong bài là tham số minh họa. Cần chọn từ yêu cầu độ mới, chi phí nguồn, tần suất cập nhật, kích thước dữ liệu và tải miss thực tế.
+TTL values in this lesson are illustrative parameters. Choose them from freshness requirements, source cost, update frequency, payload size, and actual miss load.
 
-## 6. Cấu hình RedisCacheManager tường minh
+## 6. Explicit RedisCacheManager Configuration
 
-Ví dụ dùng Lettuce làm driver cho connection factory và chính sách dọn bằng scan. Bean `RedisConnectionFactory` được cấu hình ở hạ tầng ứng dụng; cấu hình này chỉ tạo cache manager, không tạo lại client cho từng request.
+This example uses Lettuce as the driver behind the connection factory and scan-based cleanup. The `RedisConnectionFactory` bean lives in infrastructure configuration; this class only creates the cache manager and never recreates clients per request.
 
 ```java
 import org.springframework.beans.factory.annotation.Value;
@@ -210,25 +210,25 @@ public class CatalogCacheConfiguration {
 }
 ```
 
-Những quyết định trong cấu hình:
+Key design choices in this configuration:
 
-- Đặt TTL, prefix và serializer vào một `base` dùng chung.
-- Tạo cấu hình `productBrief` từ `base` rồi thay TTL, giữ các chính sách còn lại.
-- Khai báo tên cache trước và tắt tạo cache không được khai báo.
-- Chọn writer không khóa và scan theo lô cho thao tác dọn.
-- Bật thống kê để có dữ liệu quan sát tại cache instance.
+- Put shared TTL, prefix, and serializers into a shared `base`.
+- Derive `productBrief` from `base` and override only its TTL, preserving all remaining policies.
+- Declare cache names upfront and disallow creating undeclared caches.
+- Select a non-locking writer and batched scan for clear operations.
+- Enable statistics for cache-instance observability.
 
-`RedisCacheConfiguration` là cấu hình bất biến theo API: lời gọi builder-like trả một cấu hình mới. Việc gọi `base.entryTtl(...)` không đổi biến `base` ở nơi khác. Chi tiết tùy chỉnh có thể đối chiếu trong [RedisCacheConfiguration 3.5.x](https://raw.githubusercontent.com/spring-projects/spring-data-redis/3.5.x/src/main/java/org/springframework/data/redis/cache/RedisCacheConfiguration.java).
+`RedisCacheConfiguration` is immutable per API design: builder-like methods return a new configuration instance. Calling `base.entryTtl(...)` does not mutate `base` elsewhere. Customization details can be checked in [RedisCacheConfiguration 3.5.x](https://raw.githubusercontent.com/spring-projects/spring-data-redis/3.5.x/src/main/java/org/springframework/data/redis/cache/RedisCacheConfiguration.java).
 
-Cấu hình này chuyên cho `ProductSummary`; không dùng cache mặc định đó để lưu tùy ý String, List hay DTO khác. Muốn nhiều kiểu, khai báo serializer/schema theo cache hoặc chọn một hợp đồng envelope phù hợp.
+This setup is dedicated to `ProductSummary`; do not reuse that default configuration to store arbitrary Strings, Lists, or other DTOs. To support multiple types, configure per-cache serializers/schemas or pick an appropriate envelope contract.
 
-## 7. Vì sao cần giới hạn tên cache và kế thừa cấu hình đúng?
+## 7. Why Restrict Cache Names and Inherit Configuration Properly?
 
-Mặc định một manager có thể cho tạo cache còn thiếu tại runtime. Nếu code viết nhầm `productsById` thay vì `productById`, manager có thể tạo một cache mới theo cấu hình mặc định thay vì phát hiện lỗi tên ngay theo kỳ vọng.
+By default, a manager may create missing caches dynamically at runtime. If code typos `productsById` instead of `productById`, the manager could silently create a new cache using default settings rather than catching the naming error right away.
 
-`disableCreateOnMissingCache()` làm manager không tạo cache chưa khai báo. Trong ví dụ, annotation trỏ tới tên sai sẽ không được đáp ứng bởi manager đó; cần sửa cấu hình/tên, không lặng lẽ tạo namespace khác. Các khả năng của builder được nêu trong [RedisCacheManager 3.5.x](https://raw.githubusercontent.com/spring-projects/spring-data-redis/3.5.x/src/main/java/org/springframework/data/redis/cache/RedisCacheManager.java).
+`disableCreateOnMissingCache()` stops the manager from creating undeclared caches. In the example, an annotation pointing to a misspelled name will fail to resolve on that manager, forcing a fix rather than silently spawning another namespace. Builder options are documented in [RedisCacheManager 3.5.x](https://raw.githubusercontent.com/spring-projects/spring-data-redis/3.5.x/src/main/java/org/springframework/data/redis/cache/RedisCacheManager.java).
 
-Một lỗi cấu hình khác:
+Another common configuration mistake:
 
 ```java
 Map.of("productBrief",
@@ -237,11 +237,11 @@ Map.of("productBrief",
 );
 ```
 
-Cấu hình riêng này không tự kế thừa prefix/serializer/null policy từ `cacheDefaults(base)` theo ý muốn. Nó là một cấu hình được xây từ default khác. Dùng `base.entryTtl(...)` nếu mục đích chỉ thay TTL.
+This standalone configuration does not automatically inherit prefix, serializer, or null policy from `cacheDefaults(base)`. It builds from the library's default configuration instead. Always derive via `base.entryTtl(...)` when the intent is only to change TTL.
 
-Tên cache được khởi tạo trong manager cũng không có nghĩa Redis xuất hiện ngay một key trống cho cả cache. Không thấy dữ liệu trước lần ghi đầu tiên là bình thường.
+Declaring a cache name in the manager also does not create an empty placeholder key in Redis. Seeing no keys before the first write is normal.
 
-## 8. Dùng cache manager đúng tại phương thức
+## 8. Specifying the Right Cache Manager on Methods
 
 ```java
 import org.springframework.cache.annotation.Cacheable;
@@ -277,54 +277,54 @@ public class ProductQueryService {
 }
 ```
 
-`ProductCatalog` là dependency truy vấn nguồn của ứng dụng, trả `ProductSummary` hoặc null theo hợp đồng ví dụ. Hai phương thức phải được gọi qua bean/proxy tương ứng để cache interception hoạt động.
+`ProductCatalog` is the application's source query dependency, returning `ProductSummary` or `null` per this example's contract. Both methods must be invoked through the Spring bean/proxy for cache interception to apply.
 
-`#root.args[0]` chọn đối số đầu tiên mà không phụ thuộc tên tham số được giữ trong bytecode. Định danh phải không null và đã có quy tắc hợp lệ ở lớp nhận yêu cầu.
+`#root.args[0]` selects the first argument without relying on parameter names retained in bytecode. Identifiers must be non-null and validated at the request boundary.
 
-Với namespace mặc định trong ví dụ, `findById("42")` ghi key:
+With the example's default namespace, `findById("42")` writes key:
 
 ```text
 local:catalog:v1:productById::42
 ```
 
-Khi có nhiều manager, chỉ rõ manager/resolver để tránh vô tình dùng cache local hoặc một manager khác. `cacheManager` và `cacheResolver` có vai trò khác nhau; không cấu hình cả hai trên cùng operation rồi mong chúng được hợp nhất.
+When multiple managers exist, specify `cacheManager` or `cacheResolver` explicitly to avoid accidentally hitting a local cache or another manager. `cacheManager` and `cacheResolver` serve different roles; do not configure both on the same operation expecting them to merge.
 
-## 9. Null policy: không cache null khác tự bỏ qua null
+## 9. Null Policy: Disallowing Nulls vs. Skipping Nulls
 
-`disableCachingNullValues()` đặt quy tắc cache không nhận null. Nó không thay annotation thành “nếu null thì tự bỏ qua mọi đường ghi”. Ví dụ dùng thêm `unless = "#result == null"` để kết quả null từ phương thức không được đưa vào cache.
+`disableCachingNullValues()` configures the cache to reject nulls. It does not turn annotations into "if null, silently skip all writes." That is why the example also adds `unless = "#result == null"` so null returns are never passed to the cache.
 
-Nếu gọi trực tiếp `cache.put(key, null)` với cache không hỗ trợ null, có thể nhận lỗi. Cần phân biệt:
+Calling `cache.put(key, null)` directly on a cache that disallows nulls can raise an error. Distinguish:
 
-- Không có cache entry.
-- Entry biểu diễn một kết quả “không tìm thấy”.
-- Lỗi Redis không đọc được kết quả.
-- Lỗi deserialize/schema.
+- No cache entry present.
+- Entry representing a "not found" result.
+- Redis error preventing reads.
+- Deserialization or schema failure.
 
-Khi muốn negative caching, thiết kế một kết quả có kiểu rõ, chẳng hạn `found=false`, với TTL ngắn thích hợp. Nó cần serializer đúng schema và quy tắc invalidation khi đối tượng mới được tạo. Không dùng null cho cả lỗi mạng, không tồn tại và quyền truy cập bị từ chối.
+When negative caching is desired, model an explicit typed result such as `found=false` with an appropriate short TTL. Ensure the serializer handles its schema and invalidate it when the object is later created. Never use `null` to represent network errors, missing items, and permission denials alike.
 
-Cũng không thể bật lại null policy trên một cache mà bỏ qua cách value serializer biểu diễn placeholder. Một generic serializer và một serializer chỉ đọc DTO cụ thể không nhất thiết có cùng hợp đồng cho mọi kiểu value.
+You also cannot simply re-enable null caching without checking how the value serializer represents placeholders. A generic serializer and a DTO-typed serializer do not necessarily share the same null-placeholder contract.
 
-## 10. Serializer quyết định dữ liệu đọc được sau lần triển khai tiếp theo
+## 10. Serializers Determine Readability Across the Next Deployment
 
-Cấu hình ví dụ dùng key UTF-8 và JSON typed `ProductSummary`. Jackson serializer có constructor nhận class mục tiêu trong nhánh API đã chọn; xem [Jackson2JsonRedisSerializer 3.5.x](https://raw.githubusercontent.com/spring-projects/spring-data-redis/3.5.x/src/main/java/org/springframework/data/redis/serializer/Jackson2JsonRedisSerializer.java).
+The example uses UTF-8 keys and typed `ProductSummary` JSON. In the selected API branch, the Jackson serializer provides a constructor accepting the target class; see [Jackson2JsonRedisSerializer 3.5.x](https://raw.githubusercontent.com/spring-projects/spring-data-redis/3.5.x/src/main/java/org/springframework/data/redis/serializer/Jackson2JsonRedisSerializer.java).
 
-Các lưu ý thực tế:
+Practical considerations:
 
-- Generic của `RedisTemplate` không điều khiển serializer của `RedisCacheManager` riêng.
-- Đổi serializer cache không tự biến đổi byte đã tồn tại.
-- Entity hoặc class nội bộ đổi package có thể làm một định dạng phụ thuộc class mất tương thích.
-- Với JSON typed, thêm/bớt/đổi kiểu field vẫn cần quy tắc schema.
-- Không bật chế độ cho payload chỉ định class tùy ý chỉ để đọc được nhiều loại dữ liệu.
+- Generic types on a `RedisTemplate` do not control a separate `RedisCacheManager`'s serializers.
+- Changing a cache serializer does not rewrite existing bytes in Redis.
+- Renaming packages or classes on entities/internal types can break class-coupled formats.
+- Even with typed JSON, adding, removing, or changing field types still requires schema compatibility rules.
+- Never allow arbitrary payload-specified class names just to read mixed types.
 
-Nếu đổi hợp đồng không tương thích, có thể dùng namespace `v2` và giữ cửa sổ rollout/rollback rõ. Đổi prefix làm cache mới chưa có dữ liệu, có thể tạo đợt miss lớn; cần tính năng lực database và kế hoạch làm ấm có giới hạn.
+For incompatible contract changes, introduce a `v2` namespace with clear rollout and rollback windows. Changing prefixes starts the new cache cold and can trigger a wave of misses; size database capacity and apply bounded warm-up plans.
 
-Key cũ không biến mất khi manager mới dùng prefix khác. Nếu key cũ có TTL, nó sẽ hết hạn theo deadline cũ; nếu không TTL, cần kế hoạch dọn đúng namespace và quyền sở hữu. Không dùng `FLUSHDB` như một bước migration cache thông thường khi database logic còn dữ liệu khác.
+Old keys do not vanish when a new manager adopts a new prefix. Keys with TTL expire on their old deadlines; keys without TTL require scoped cleanup under proper ownership. Never run `FLUSHDB` as a routine cache migration step if other data shares the logical database.
 
-## 11. TTL mặc định và TTL động
+## 11. Default TTL and Dynamic TTL
 
-Một cache có TTL cố định phù hợp khi mọi entry có cùng mức độ mới chấp nhận được. Từ Spring Data Redis 3.2, `RedisCacheWriter.TtlFunction` cho phép tính TTL theo logical key/value ở thời điểm writer cần chính sách.
+A fixed cache TTL works well when all entries share the same staleness tolerance. Starting in Spring Data Redis 3.2, `RedisCacheWriter.TtlFunction` lets you compute TTL per logical key/value when the writer resolves policy.
 
-Ví dụ phân tán thời điểm hết hạn trong khoảng 240–300 giây cho một cache chỉ dùng TTL, không bật TTI:
+Example spreading expiration between 240 and 300 seconds for a TTL-only cache without TTI:
 
 ```java
 import org.springframework.data.redis.cache.RedisCacheWriter;
@@ -341,19 +341,19 @@ enum ProductJitterTtl implements RedisCacheWriter.TtlFunction {
     }
 }
 
-// Biến thể cấu hình; thay TTL cố định của cache được chọn.
+// Configuration variant; replaces fixed TTL on the selected cache.
 RedisCacheConfiguration jittered = base.entryTtl(ProductJitterTtl.INSTANCE);
 ```
 
-Ví dụ đặt trần 300 giây thay vì cộng ngẫu nhiên vượt 5 phút khi chính sách yêu cầu trần đó. Jitter giúp một lô entry không cùng hết hạn một thời điểm, nhưng không tự bảo đảm mỗi key chỉ có một request tái tạo.
+This bounds the maximum at 300 seconds rather than adding jitter past 5 minutes when policy requires that ceiling. Jitter prevents batches of entries from expiring at the exact same instant, though it does not guarantee single-flight regeneration per key.
 
-TTL function phải nhanh, không gọi database/HTTP/Redis và không giữ trạng thái request không an toàn trong singleton. Tính tới `value` có thể thiếu trong một số đường đọc/load của provider; không viết hàm luôn ép kiểu value rồi cho rằng mọi lời gọi đều có DTO.
+TTL functions must be fast, never make database/HTTP/Redis calls, and hold no unsafe request state in singletons. Account for `value` potentially being missing on certain provider read/load paths; never unconditionally cast `value` assuming every call provides a DTO.
 
-Nếu TTL dựa vào deadline nghiệp vụ mà deadline đã qua, không trả `Duration.ZERO` để biểu thị “không còn cache”. Chặn ghi bằng một chính sách phù hợp hoặc dùng adapter riêng. Nếu cần deadline tuyệt đối không được kéo dài, cần kiểm chứng toàn bộ đường ghi và gia hạn, thay vì chỉ trừ hai timestamp rồi đưa kết quả có thể bằng 0 vào function.
+If TTL derives from a business deadline that has already passed, never return `Duration.ZERO` to mean "do not cache." Block caching with a proper condition or custom adapter instead. When a hard absolute deadline must never be extended, verify every write and renewal path rather than merely subtracting two timestamps and passing a potentially zero duration into the function.
 
-## 12. TTI: đọc có thể làm mới hạn sống
+## 12. TTI: Reads Can Refresh Lifetime
 
-TTI là chính sách hết hạn theo khoảng nhàn rỗi. Spring Data Redis có thể tạo hành vi tương tự bằng cách đọc kèm gia hạn TTL:
+TTI (Time-To-Idle) expires entries based on idle duration. Spring Data Redis supports similar behavior by reading and extending TTL together:
 
 ```java
 RedisCacheConfiguration idleBased = base
@@ -361,25 +361,25 @@ RedisCacheConfiguration idleBased = base
     .enableTimeToIdle();
 ```
 
-Ví dụ:
+Example:
 
 ```text
-12:00 ghi → hết hạn dự kiến 12:05
-12:04 đọc qua đường TTI → hết hạn dự kiến 12:09
-12:08 đọc qua đường TTI → hết hạn dự kiến 12:13
+12:00 write → expected expiry 12:05
+12:04 read via TTI path → expected expiry 12:09
+12:08 read via TTI path → expected expiry 12:13
 ```
 
-Đường đọc này dùng `GETEX`, cần Redis từ 6.2 và quyền thực hiện lệnh tương ứng. `GETEX` đọc value đồng thời thay đổi hạn sống nên được Redis phân loại là lệnh ghi; không đối xử nó như một `GET` chỉ đọc khi cấu hình quyền hoặc replica routing. Xem [GETEX](https://redis.io/docs/latest/commands/getex/).
+This read path uses `GETEX`, requiring Redis 6.2 or later and matching command ACLs. Because `GETEX` both reads the value and modifies its expiration, Redis classifies it as a write command; do not treat it like a read-only `GET` when configuring ACLs or replica routing. See [GETEX](https://redis.io/docs/latest/commands/getex/).
 
-TTI không bảo đảm dữ liệu sẽ được tải lại sau mỗi 5 phút. Một entry luôn có người đọc có thể được gia hạn liên tục và vẫn chứa nội dung cũ nếu không có invalidation hoặc quy tắc độ mới khác.
+TTI does not ensure data is reloaded every 5 minutes. An actively read entry can keep extending indefinitely and continue serving stale content unless invalidation or another freshness rule applies.
 
-Để hành vi nhàn rỗi nhất quán, các đường truy cập liên quan phải dùng cùng chính sách. Một `GET` trực tiếp qua StringRedisTemplate/CLI hoặc đường đọc khác không tự gia hạn; một lần ghi không TTL có thể làm thay đổi cả hợp đồng. Hướng dẫn TTL/TTI và giới hạn được trình bày trong [Spring Data Redis: Redis Cache](https://docs.spring.io/spring-data/redis/reference/3.5/redis/redis-cache.html).
+For consistent idle semantics, all access paths must share the same policy. A direct `GET` via `StringRedisTemplate` or CLI does not extend TTL, and a write without TTL can alter the entire contract. TTL/TTI behavior and limitations are documented in [Spring Data Redis: Redis Cache](https://docs.spring.io/spring-data/redis/reference/3.5/redis/redis-cache.html).
 
-Với TTL function phụ thuộc value, đọc TTI có thể gọi tính TTL khi chưa có value. Cần hàm có hành vi hợp lệ cho đường đó; không trả 0 vô ý khiến key trở thành không hết hạn. Có thể đối chiếu đường `lookup` và tính TTL trong [RedisCache 3.5.x](https://raw.githubusercontent.com/spring-projects/spring-data-redis/3.5.x/src/main/java/org/springframework/data/redis/cache/RedisCache.java).
+With a value-dependent TTL function, TTI reads may invoke TTL computation when the value is absent. Ensure your function behaves validly on that path rather than accidentally returning 0 and making the key persistent. Inspect `lookup` and TTL resolution in [RedisCache 3.5.x](https://raw.githubusercontent.com/spring-projects/spring-data-redis/3.5.x/src/main/java/org/springframework/data/redis/cache/RedisCache.java).
 
-## 13. Cấu hình Spring Boot và cấu hình manager thủ công
+## 13. Spring Boot Configuration vs. Manual Manager Configuration
 
-Nếu dùng manager được Boot auto-configure, có các thuộc tính dành cho Redis cache, ví dụ theo bộ cấu hình tương ứng:
+When using Boot's auto-configured manager, Redis cache properties can be set via configuration:
 
 ```yaml
 spring:
@@ -395,90 +395,90 @@ spring:
       key-prefix: "local:catalog:v1:"
 ```
 
-Đây là một hướng cấu hình thay thế cho phần chung, không phải lời hứa rằng YAML trên tự áp vào mọi manager tự tạo. TTL mặc định của các thuộc tính này cũng chưa biểu diễn đầy đủ TTL 30 giây riêng cho `productBrief` trong ví dụ.
+This is an alternative approach for common settings, not a promise that YAML automatically applies to manually constructed managers. These default properties also cannot express the separate 30-second TTL for `productBrief` on their own.
 
-Với manager do Boot tạo, có thể dùng một builder customizer tương thích phiên bản để bổ sung cấu hình từng cache. Với manager tự khai báo như bài, hãy đặt chính sách trực tiếp vào bean hoặc một nguồn cấu hình được bean đọc rõ ràng.
+With a Boot-created manager, a version-compatible builder customizer can add per-cache configurations. With a manually declared manager as shown in this lesson, bind configuration directly in the bean or read from an explicit config source.
 
-Khi đã có bean `CacheManager` của ứng dụng, điều kiện auto-configuration có thể thay đổi. Chỉ sửa `spring.cache.redis.time-to-live` rồi không thấy TTL đổi có thể do manager thực tế không dùng cấu hình đó. Tài liệu [Spring Boot 3.5: Caching](https://docs.spring.io/spring-boot/3.5/reference/io/caching.html) mô tả auto-configuration và các cách tùy chỉnh.
+Once an application declares its own `CacheManager` bean, auto-configuration conditions change. Editing `spring.cache.redis.time-to-live` without seeing TTLs change often means the active manager ignores those properties. [Spring Boot 3.5: Caching](https://docs.spring.io/spring-boot/3.5/reference/io/caching.html) explains auto-configuration and customization hooks.
 
-Các thuộc tính kết nối `spring.data.redis.*` phục vụ kết nối, còn `spring.cache.redis.*` phục vụ chính sách cache. Đúng endpoint không chứng minh đúng TTL/prefix và đúng TTL không chứng minh ứng dụng đang dùng Redis provider.
+`spring.data.redis.*` configures connectivity, whereas `spring.cache.redis.*` configures cache policy. Reaching the right Redis endpoint does not prove the right TTL or prefix is active, and setting cache properties does not prove the Redis provider is active.
 
-## 14. Đổi cấu hình không tự sửa entry cũ
+## 14. Configuration Changes Do Not Retroactively Fix Existing Entries
 
-Giả sử đang chạy TTL 30 phút rồi deploy TTL 5 phút. Các entry đã tồn tại có thể tiếp tục giữ deadline trước đó cho tới khi bị ghi lại, gia hạn, xóa hoặc hết hạn theo cơ chế hiện hành.
+Suppose the app ran with a 30-minute TTL and then deploys a 5-minute TTL. Existing entries can keep their prior deadlines until rewritten, refreshed, evicted, or expired under current mechanisms.
 
-Cần phân biệt:
+Distinguish:
 
-| Thay đổi | Tác động thường cần xem xét |
-| --- | --- |
-| Đổi TTL cho các lần ghi mới | Entry mới/ghi lại dùng chính sách mới |
-| Bật TTI | Đường đọc phù hợp có thể đặt lại hạn sống |
-| Đổi prefix | Đọc/ghi chuyển sang namespace khác |
-| Đổi value serializer | Reader mới có thể không giải mã được dữ liệu cũ |
-| Đổi cache name | Có thể tạo cache/namespace khác hoặc báo thiếu cache |
+| Change | Typical Impact to Consider |
+|---|---|
+| Changing TTL for new writes | New or rewritten entries adopt the new policy |
+| Enabling TTI | Matching read paths can reset remaining lifetime |
+| Changing prefix | Reads/writes move to a different namespace |
+| Changing value serializer | New readers may fail to decode old bytes |
+| Changing cache name | May create a different cache/namespace or fail if creation is disabled |
 
-Không tự quét toàn bộ và sửa TTL trong giờ cao điểm chỉ để làm mọi entry giống cấu hình mới. Nếu bắt buộc migration deadline, thiết kế theo lô, theo namespace, có giới hạn tải và giữ đúng ý nghĩa thời hạn.
+Do not blindly scan and rewrite TTLs across all keys during peak traffic just to align old entries with the new config. If deadline migration is mandatory, execute it in rate-limited, namespace-scoped batches while preserving true deadline semantics.
 
-Khi rollout nhiều instance cùng lúc, một số node có thể còn ghi TTL/prefix cũ. Chính sách phải tính giai đoạn cùng tồn tại, không coi deploy một instance là đã đổi toàn bộ dữ liệu.
+During rolling deployments, old instances may still write old TTLs or prefixes. Plan for the coexistence window instead of treating a single-instance deploy as an instant global data switch.
 
-## 15. Xóa một entry và dọn cả cache có chi phí khác nhau
+## 15. Deleting One Entry vs. Clearing an Entire Cache Have Different Costs
 
-Xóa một entry theo key biết trước thường rõ phạm vi hơn xóa mọi entry của cache. `@CacheEvict(allEntries=true)` yêu cầu provider tìm/dọn nhóm key tương ứng; prefix là ranh giới quan trọng để không đụng nhóm khác.
+Deleting a known key is narrowly scoped compared to clearing an entire cache. `@CacheEvict(allEntries=true)` requires the provider to discover and clear matching keys; prefixes act as the critical boundary keeping unrelated groups untouched.
 
-Writer trong ví dụ dùng `BatchStrategies.scan(1000)`. Con số là kích thước lô minh họa, không phải một trần tuyệt đối về thời gian hoặc số key của một lần scan. Cần kiểm tra hỗ trợ driver/topology; hướng dẫn 3.5 nêu khả năng scan của Lettuce và Jedis khác nhau theo chế độ triển khai.
+The example writer uses `BatchStrategies.scan(1000)`. That number is an illustrative batch size, not an absolute bound on duration or keys per scan cycle. Verify driver and topology support; the 3.5 guide notes differences in scan support between Lettuce and Jedis across deployment modes.
 
-Việc dọn bằng scan không tạo một snapshot hoặc một transaction xóa cả cache trong khi mọi writer khác dừng lại. Entry mới có thể xuất hiện trong lúc dọn. Writer không khóa giảm một số chi phí, nhưng không bảo đảm mọi operation nhiều bước hoặc load đồng thời đều nguyên tử; có thể xem cơ chế tại [DefaultRedisCacheWriter 3.5.x](https://raw.githubusercontent.com/spring-projects/spring-data-redis/3.5.x/src/main/java/org/springframework/data/redis/cache/DefaultRedisCacheWriter.java).
+Scan-based clearing does not execute an atomic snapshot or pause concurrent writers. New entries can appear mid-clear. A non-locking writer lowers overhead, yet does not make multi-step operations or concurrent loads atomic; inspect [DefaultRedisCacheWriter 3.5.x](https://raw.githubusercontent.com/spring-projects/spring-data-redis/3.5.x/src/main/java/org/springframework/data/redis/cache/DefaultRedisCacheWriter.java).
 
-Không tắt prefix trên một keyspace dùng chung mà chưa đánh giá đường clear. Một pattern dọn quá rộng có thể tác động dữ liệu ngoài cache dự kiến. Locking writer cũng không tự thay thế distributed single-flight theo từng key hoặc một giao dịch giữa Redis và database.
+Never disable prefixes on a shared keyspace without reviewing clear behavior. Overly broad clear patterns can wipe unrelated data. A locking writer likewise does not replace distributed single-flight loading per key or cross-system transactions.
 
-## 16. Cập nhật database, transaction-aware và invalidation
+## 16. Database Updates, Transaction-Aware Caching, and Invalidation
 
-Khi database là nguồn authoritative, cache nên phản ánh dữ liệu đã commit. `RedisCacheManager` có tùy chọn `transactionAware()` để phối hợp một số cache operation theo vòng đời transaction Spring.
+When the database is authoritative, the cache should reflect committed state. `RedisCacheManager` offers `transactionAware()` to coordinate supported cache operations with Spring transaction lifecycles.
 
-Nó khác `RedisTemplate.setEnableTransactionSupport(true)`. Nó cũng không tạo commit nguyên tử chung cho database và Redis. Sau khi database commit, thao tác cache vẫn có thể lỗi hoặc tiến trình có thể chết trước khi thực hiện.
+This differs from `RedisTemplate.setEnableTransactionSupport(true)`, and it still does not create an atomic commit spanning the database and Redis. After the database commits, the cache call can still fail or the JVM can crash before running it.
 
-Đối với invalidation quan trọng, cần xác định yêu cầu rõ:
+For critical invalidations, state requirements explicitly:
 
-- Chấp nhận stale trong một khoảng có điều kiện rồi tái tạo.
-- Ghi ý định invalidation/phát sự kiện bền bằng outbox hoặc cơ chế chuyển giao tương ứng.
-- Dùng revision để phát hiện bản cache cũ hoặc ngăn ghi đè bằng kết quả fill muộn.
-- Bảo vệ nguồn khi nhiều miss cùng xảy ra sau xóa/đổi prefix.
+- Accept bounded staleness and regenerate afterward.
+- Persist invalidation/event intent durably via an outbox or equivalent relay.
+- Use revisions to detect stale cached entries or reject late cache fills.
+- Protect backing stores from miss storms after clears or prefix swaps.
 
-TTL không sửa ngay cache đang sai, còn transaction-aware không tự chống mọi race. Chọn chính sách theo yêu cầu độ mới, thay vì bật mọi tùy chọn rồi suy rằng cache đã nhất quán mạnh.
+TTLs do not immediately repair corrupted cache entries, and `transactionAware()` does not eliminate all races. Choose policies based on freshness requirements rather than toggling every option and assuming strong consistency.
 
-## 17. Bộ nhớ, hit rate và số liệu thực tế
+## 17. Memory, Hit Rate, and Real Metrics
 
-TTL hữu hạn vẫn có thể dùng nhiều bộ nhớ nếu tốc độ tạo key mới cao. Với tốc độ ghi các key phân biệt `λ`, thời gian giữ trung bình `T` và kích thước trung bình `b`, một ước lượng dung lượng cần xét có dạng:
+Finite TTLs can still consume significant memory when distinct key creation rates are high. With a distinct key write rate $\lambda$, average retention time $T$, and average entry size $b$, a rough capacity estimate is:
 
 ```text
-số entry đang giữ ≈ λ × T
-bộ nhớ dữ liệu tương ứng ≈ λ × T × b
+retained entries ≈ λ × T
+approximate data memory ≈ λ × T × b
 ```
 
-Đây là mô hình sơ bộ khi tốc độ/phân bố ổn định; cần đo thêm overhead, buffer, retry, payload lớn và các key ngoài cache. TTL không giới hạn cardinality tức thời khi có burst lớn.
+This first-order model assumes steady rates and distribution; also account for metadata overhead, buffers, retries, large payloads, and non-cache keys. TTL does not cap instantaneous cardinality during traffic bursts.
 
-Những số đo nên theo dõi gồm hit/miss, lỗi đọc/ghi, latency, kích thước payload, số key/bộ nhớ theo namespace, eviction và tải tới database sau miss. Hit rate cao không chứng minh dữ liệu đúng; TTI hoặc TTL quá dài có thể tăng hit rate đồng thời tăng thời gian stale.
+Track hits/misses, read/write errors, latency, payload sizes, key counts/memory per namespace, evictions, and post-miss database load. A high hit rate does not prove data correctness; overly long TTLs or TTI can inflate hit rates while lengthening staleness.
 
-`enableStatistics()` cung cấp thống kê tại cache instance trong ứng dụng; không tự là tổng toàn cluster hoặc mọi JVM. Tổng hợp cần hiểu ranh giới đó và tránh dùng userId/key thật làm metric tag.
+`enableStatistics()` collects metrics per manager instance inside the application; it does not automatically aggregate across clusters or JVMs. Aggregate thoughtfully and avoid putting user IDs or full keys into metric tags.
 
-Khi Redis lỗi, không biến mọi exception thành miss mà không tính khả năng database chịu được tải fallback. Chính sách tiếp tục khi cache lỗi có thể phù hợp cho cache tái tạo, nhưng cần giới hạn tốc độ và thời gian chờ.
+When Redis fails, never blindly convert every exception into a miss without assessing whether the database can survive fallback traffic. Continuing without cache on errors may suit regenerable caches, provided you enforce rate limits and timeouts.
 
-## 18. Thực hành xác minh chính sách bằng dữ liệu thật
+## 18. Practice Verifying Policies Against Real Data
 
-Dùng môi trường thử nghiệm và TTL ngắn để quan sát nhanh; không thay đổi cấu hình sản xuất chỉ phục vụ bài tập.
+Use a dedicated test environment and short TTLs for quick observation; never alter production settings merely for exercises.
 
-1. Khởi động cấu hình manager và gọi phương thức qua bean Spring để tạo một entry.
-2. Gọi lại cùng ID, xác nhận nguồn không bị gọi lại trong trường hợp hit.
-3. Kiểm tra đúng key thực tế và TTL bằng CLI hoặc StringRedisTemplate.
-4. Đọc lại trong chế độ TTL thông thường, xác nhận thời hạn giảm thay vì tự được đặt lại.
-5. So sánh TTL hai cache với cùng logical ID.
-6. Trả null từ nguồn, xác nhận `unless` ngăn ghi và không tạo lỗi put null ngoài dự kiến.
-7. Viết nhầm tên cache trong bài thử để xác nhận chính sách không tạo cache chưa khai báo.
-8. Đổi namespace trong một cấu hình thử khác, quan sát cache miss và key cũ vẫn còn theo deadline cũ.
-9. Chuyển riêng một cache thử sang TTI trên server hỗ trợ, kiểm tra TTL sau một lần đọc qua cache và qua GET trực tiếp.
-10. Thử reader với payload sai schema, xác nhận lỗi được phân loại thay vì che thành dữ liệu hợp lệ.
+1. Start the configured manager and invoke the method via a Spring bean to populate an entry.
+2. Invoke the same ID again and confirm the backing source is not called on hit.
+3. Inspect the actual Redis key and TTL via CLI or `StringRedisTemplate`.
+4. Read again in standard TTL mode and confirm remaining TTL counts down rather than resetting.
+5. Compare TTLs across two caches sharing the same logical ID.
+6. Return `null` from the source and verify `unless` skips caching without raising a null-value error.
+7. Misspell a cache name in a test call and confirm the policy rejects undeclared caches.
+8. Switch the namespace in a separate test run, observing cache misses while old keys remain under prior deadlines.
+9. Switch a test cache to TTI on a supported server and compare TTL after reads via cache vs. direct `GET`.
+10. Feed a schema-mismatched payload to the reader and verify the error is classified rather than masked as valid data.
 
-Ví dụ các lệnh kiểm tra, thay key theo namespace đang dùng:
+Example inspection commands, adjusting the key to your namespace:
 
 ```redis
 TYPE local:catalog:v1:productById::42
@@ -486,34 +486,34 @@ GET local:catalog:v1:productById::42
 PTTL local:catalog:v1:productById::42
 ```
 
-Không dùng `GET` như bước xác nhận cuối rằng TTI gia hạn: GET trực tiếp không đi qua cache provider. Quan sát PTTL trước/sau đúng đường đọc muốn kiểm chứng.
+Never use direct `GET` as final proof of TTI renewal: direct `GET` bypasses the cache provider. Observe `PTTL` before and after via the actual read path under test.
 
-Một test TTL nên dùng deadline chờ có giới hạn và polling phù hợp, tránh assertion bắt buộc TTL bằng chính xác một số mili giây. Mock cache manager chỉ chứng minh luồng gọi, không chứng minh key byte, serializer và lệnh hết hạn thực sự hoạt động.
+TTL tests should use bounded polling deadlines rather than asserting exact millisecond equality. Mocking the cache manager verifies call flow, not key bytes, serializers, or actual server expiration.
 
-## 19. Bảng chẩn đoán nhanh
+## 19. Quick Diagnostic Reference
 
-| Hiện tượng | Hướng kiểm tra |
-| --- | --- |
-| TTL luôn `-1` | Cấu hình persistent/zero, manager khác hoặc đường ghi trực tiếp không TTL |
-| TTL ngắn hơn cấu hình | Thời gian đã trôi, chính sách riêng cache hoặc writer khác |
-| Đọc hit làm TTL tăng | TTI/GETEX hoặc đường đọc có gia hạn |
-| Đổi property nhưng key cũ không đổi TTL | Entry cũ chưa được ghi lại; manager tự tạo có thể không dùng property |
-| Cache name sai vẫn chạy | Runtime cache creation đang bật hoặc một manager khác được chọn |
-| Key có đúng ID nhưng không đọc được | Prefix, serializer, cache name, database/endpoint khác |
-| Deploy mới có decode error | DTO/serializer mới không tương thích byte cũ |
-| Xóa một cache ảnh hưởng nhóm khác | Prefix/pattern hoặc tên cache không được cô lập đúng |
-| Database tăng tải sau đổi prefix | Namespace mới còn lạnh, cần giới hạn rebuild |
-| Cache hit cao nhưng dữ liệu cũ | TTL/TTI và invalidation không đáp ứng yêu cầu độ mới |
+| Symptom | What to Check |
+|---|---|
+| TTL is always `-1` | Persistent/zero configuration, another manager, or direct writes without TTL |
+| TTL shorter than configured | Elapsed time, per-cache override, or another writer |
+| Read hits increase TTL | TTI/`GETEX` enabled or custom renewing read path |
+| Property changes leave old keys' TTLs unchanged | Existing entries were not rewritten; manual managers may ignore Boot properties |
+| Misspelled cache names still succeed | Runtime cache creation is enabled or another manager was selected |
+| Key has right ID but fails to read | Different prefix, serializer, cache name, logical database, or endpoint |
+| Decode errors after deploy | New DTO/serializer incompatible with existing bytes |
+| Clearing one cache affects another | Prefix/pattern or cache name lacks proper isolation |
+| Database load spikes after prefix change | New namespace started cold; bounded warm-up needed |
+| High cache hit rate yet stale data | TTL/TTI and invalidation do not meet freshness requirements |
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-1. `cacheDefaults(base)` có tự bổ sung prefix/serializer vào một cấu hình riêng được tạo từ default khác không?
-2. TTL 0 trong chính sách Spring Data Redis đã chọn có nghĩa là bỏ qua cache hay không hết hạn?
-3. Prefix và logical key đóng vai trò khác nhau như thế nào?
-4. Vì sao `disableCachingNullValues()` thường cần đi cùng điều kiện không ghi kết quả null ở annotation?
-5. Đổi TTL cấu hình có tự cập nhật mọi entry đã tồn tại không?
-6. TTI có bảo đảm dữ liệu luôn được tải lại từ database trong một khoảng cố định không?
-7. Vì sao cache name động theo từng user có thể làm tăng chi phí tại JVM dù Redis chịu được nhiều key?
-8. `transactionAware()` có làm database và Redis commit nguyên tử cùng nhau không?
+1. Does `cacheDefaults(base)` automatically inject its prefix and serializers into a per-cache configuration created from another default?
+2. In the Spring Data Redis policy covered here, does TTL 0 mean skip caching or never expire?
+3. What distinct roles do prefixes and logical keys play?
+4. Why does `disableCachingNullValues()` usually need to pair with an annotation condition excluding null results?
+5. Does changing configured TTL update all already-stored entries automatically?
+6. Does TTI guarantee data is refreshed from the database on a fixed interval?
+7. Why can dynamic per-user cache names increase JVM overhead even though Redis handles many keys easily?
+8. Does `transactionAware()` make the database and Redis commit atomically together?
 
-Một cấu hình RedisCacheManager đầy đủ nêu rõ thời hạn, cách tạo key, schema value và phạm vi lỗi mà ứng dụng chấp nhận. Khi các chính sách được khai báo theo cache và kiểm tra trên byte/key thực tế, TTL và prefix trở thành những giới hạn có thể quan sát, thay vì các giả định ẩn sau annotation.
+A complete `RedisCacheManager` configuration defines lifetimes, key construction, value schemas, and acceptable failure modes. When policies are declared per cache and verified against real keys and bytes, TTLs and prefixes become observable boundaries rather than hidden assumptions behind annotations.

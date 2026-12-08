@@ -1,314 +1,314 @@
-# Thống nhất tiêu chí chấp nhận trước khi phát triển
+# Agreeing on Acceptance Criteria Before Development
 
-Tiêu chí chấp nhận (acceptance criteria) mô tả những điều kiện mà một tính năng, thay đổi hoặc sản phẩm công việc phải đáp ứng để được xem là phù hợp với nhu cầu đã thống nhất. Chúng giúp chủ sản phẩm, người dùng đại diện, lập trình viên, QA và các bên liên quan hiểu cùng một kết quả cần đạt trước khi nhóm đầu tư công sức xây dựng.
+Acceptance criteria describe the conditions that a feature, change, or work product must meet to be considered suitable for agreed needs. They help product owners, user representatives, developers, QA, and stakeholders share the same understanding of the target outcome before the team invests effort in building it.
 
-Trong chiến lược kiểm thử xác thực (validation testing strategy), tiêu chí chấp nhận nối nhu cầu sử dụng với bằng chứng kiểm thử. Chúng trả lời câu hỏi: **Điều gì phải đúng để bên có thẩm quyền chấp nhận kết quả?** Nếu chỉ thống nhất tên tính năng hoặc mô tả ý tưởng chung, mỗi người có thể hiểu khác nhau về hành vi, trường hợp ngoại lệ và mức chất lượng cần đạt. Sự khác biệt thường chỉ lộ ra khi tính năng đã được triển khai, khiến việc sửa đổi tốn thời gian và làm tăng rủi ro.
+In a validation testing strategy, acceptance criteria connect user needs with testing evidence. They answer the question: **What must be true for the authorized party to accept the result?** If only a feature name or general idea description is agreed upon, each person may interpret behavior, exception cases, and required quality levels differently. Differences often surface only after the feature has been implemented, making rework time-consuming and increasing risk.
 
-Thống nhất tiêu chí trước khi phát triển giúp nhóm phát hiện điểm chưa rõ sớm, giới hạn phạm vi, thiết kế kiểm thử có mục tiêu và tránh tranh luận về kỳ vọng sau khi sản phẩm đã hoàn thành. Tiêu chí có thể được điều chỉnh khi hiểu biết thay đổi, nhưng mọi thay đổi cần được trao đổi và đánh giá tác động.
+Agreeing on criteria before development helps the team uncover ambiguities early, bound scope, design targeted tests, and avoid disputes over expectations after the product is built. Criteria can be adjusted as understanding evolves, provided every change is communicated and assessed for impact.
 
-## 1. Tiêu chí chấp nhận là gì?
+## 1. What Are Acceptance Criteria?
 
-Tiêu chí chấp nhận là tập hợp các điều kiện có thể quan sát hoặc xác minh để quyết định một yêu cầu, câu chuyện người dùng hay tính năng đáp ứng nhu cầu đã thống nhất hay chưa. Chúng tập trung vào kết quả và hành vi cần có trong bối cảnh sử dụng.
+Acceptance criteria are a set of observable or verifiable conditions used to decide whether a requirement, user story, or feature satisfies agreed needs. They focus on required outcomes and behaviors in the context of use.
 
-Ví dụ, câu “người dùng có thể đặt lại mật khẩu” chưa đủ rõ để phát triển và kiểm thử. Một nhóm cần thống nhất thêm:
+For example, the statement "users can reset their password" is not clear enough for development and testing. A team also needs to agree on:
 
-- Người dùng bắt đầu yêu cầu đặt lại mật khẩu bằng thông tin nào?
-- Hệ thống phản hồi thế nào khi tài khoản tồn tại hoặc không tồn tại?
-- Liên kết đặt lại có thời hạn bao lâu và chỉ sử dụng được mấy lần?
-- Điều gì xảy ra khi liên kết hết hạn hoặc đã được sử dụng?
-- Sau khi đặt lại thành công, phiên đăng nhập cũ được xử lý ra sao?
-- Người dùng nhận được xác nhận bằng cách nào?
+- What information does the user use to initiate a password reset request?
+- How does the system respond when the account exists or does not exist?
+- How long is the reset link valid, and how many times can it be used?
+- What happens when the link expires or has already been used?
+- After a successful reset, how are existing login sessions handled?
+- How does the user receive confirmation?
 
-Các câu trả lời tạo nên điều kiện chấp nhận cụ thể. Nhờ vậy, nhóm có thể xây dựng các tình huống kiểm thử tương ứng và đánh giá kết quả dựa trên kỳ vọng đã thống nhất.
+These answers form concrete acceptance conditions. As a result, the team can construct corresponding test scenarios and evaluate outcomes against agreed expectations.
 
-Tiêu chí chấp nhận nên mô tả:
+Acceptance criteria should describe:
 
-- **Kết quả người dùng cần đạt:** Tác vụ hoặc mục tiêu nghiệp vụ được hỗ trợ.
-- **Điều kiện áp dụng:** Vai trò, trạng thái ban đầu, dữ liệu và điều kiện liên quan.
-- **Hành vi mong đợi:** Hệ thống phải phản hồi hoặc thay đổi trạng thái như thế nào.
-- **Trường hợp ngoại lệ quan trọng:** Dữ liệu không hợp lệ, quyền không đủ, phụ thuộc lỗi hoặc thao tác lặp.
-- **Cách xác minh:** Bằng chứng hoặc quan sát đủ để kết luận đạt hay không đạt.
+- **Outcome the user needs to achieve:** The supported task or business objective.
+- **Applicable conditions:** Roles, initial state, data, and relevant context.
+- **Expected behavior:** How the system must respond or change state.
+- **Important exception cases:** Invalid data, insufficient permissions, dependency failures, or repeated actions.
+- **Verification method:** Evidence or observation sufficient to conclude pass or fail.
 
-Tiêu chí không cần mô tả mọi chi tiết triển khai nội bộ. Chúng cần đủ cụ thể để các bên thống nhất hành vi, đồng thời giữ không gian cho nhóm kỹ thuật lựa chọn giải pháp phù hợp.
+Criteria do not need to describe every internal implementation detail. They need to be specific enough for parties to agree on behavior while preserving space for the technical team to choose an appropriate solution.
 
-## 2. Vì sao phải thống nhất trước khi phát triển?
+## 2. Why Must Criteria Be Agreed Upon Before Development?
 
-Nếu kỳ vọng chỉ được làm rõ sau khi lập trình xong, nhóm có thể phát hiện rằng mình đã xây dựng đúng theo một cách hiểu nhưng sai với nhu cầu thực tế. Khi đó, thay đổi thường ảnh hưởng đến thiết kế, mã nguồn, dữ liệu, tài liệu, ca kiểm thử và lịch phát hành.
+If expectations are only clarified after coding is finished, the team may discover they built the right thing according to one interpretation, yet the wrong thing for actual needs. At that point, changes often affect design, source code, data, documentation, test cases, and release schedules.
 
-Thống nhất sớm đem lại các lợi ích sau:
+Early agreement brings the following benefits:
 
-1. **Tạo cách hiểu chung:** Chủ sản phẩm, người dùng đại diện, lập trình viên và QA có cùng định nghĩa về kết quả cần đạt.
-2. **Làm lộ điểm mơ hồ:** Các câu hỏi về quy tắc, dữ liệu, quyền hạn và trường hợp biên được đặt ra trước khi trở thành lỗi.
-3. **Hỗ trợ ước lượng và lập kế hoạch:** Nhóm hiểu rõ phạm vi và có thể nhận diện phụ thuộc hoặc công việc chưa được tính đến.
-4. **Định hướng thiết kế và kiểm thử:** Lập trình viên biết hành vi cần xây dựng; QA có thể chuẩn bị tình huống và dữ liệu kiểm thử.
-5. **Giảm thay đổi muộn:** Bất đồng về kỳ vọng được xử lý khi chi phí thay đổi còn thấp.
-6. **Tạo căn cứ nghiệm thu:** Kết quả được đánh giá theo điều kiện đã thống nhất, thay vì cảm nhận chủ quan hoặc kỳ vọng xuất hiện vào phút cuối.
+1. **Creates shared understanding:** Product owners, user representatives, developers, and QA share the same definition of the target outcome.
+2. **Exposes ambiguity:** Questions about rules, data, permissions, and edge cases are raised before they become defects.
+3. **Supports estimation and planning:** The team clearly understands scope and can identify dependencies or unaccounted-for work.
+4. **Guides design and testing:** Developers know the behavior to build; QA can prepare test scenarios and data.
+5. **Reduces late changes:** Disagreements over expectations are resolved when the cost of change is still low.
+6. **Establishes an acceptance baseline:** Results are evaluated against agreed conditions rather than subjective impressions or last-minute expectations.
 
-Ví dụ, nếu nhóm chỉ biết “áp dụng mã giảm giá”, họ có thể không tính đến việc mã đã hết hạn, không áp dụng cho một số sản phẩm, không được cộng dồn hoặc bị giới hạn theo khách hàng. Nếu các quy tắc này được thảo luận trước, nhóm có thể thiết kế dữ liệu, logic và kiểm thử ngay từ đầu.
+For example, if the team only knows "apply discount code," they might overlook expired codes, exclusions for certain products, non-stackability, or per-customer limits. If these rules are discussed upfront, the team can design data, logic, and tests from the start.
 
-## 3. Phân biệt tiêu chí chấp nhận với các khái niệm liên quan
+## 3. Distinguishing Acceptance Criteria from Related Concepts
 
-Tiêu chí chấp nhận thường được dùng cùng yêu cầu, câu chuyện người dùng, ca kiểm thử và Definition of Done, nhưng mỗi khái niệm có mục đích riêng.
+Acceptance criteria are often used alongside requirements, user stories, test cases, and Definition of Done, yet each concept serves a distinct purpose.
 
-| Khái niệm | Câu hỏi trả lời | Ví dụ |
+| Concept | Question Answered | Example |
 |---|---|---|
-| Yêu cầu (requirement) | Sản phẩm hoặc hệ thống cần cung cấp điều gì? | Khách hàng có thể hủy đơn trước khi đơn được bàn giao cho đơn vị vận chuyển |
-| Câu chuyện người dùng (user story) | Ai cần khả năng gì và vì sao? | Là khách hàng, tôi muốn hủy đơn đủ điều kiện để không phải nhận hàng không còn cần thiết |
-| Tiêu chí chấp nhận | Điều kiện cụ thể nào chứng minh yêu cầu/câu chuyện đáp ứng nhu cầu? | Đơn ở trạng thái chờ xác nhận có thể hủy; hệ thống cập nhật trạng thái và hiển thị xác nhận |
-| Ca kiểm thử (test case) | Thực hiện những bước nào với dữ liệu nào để kiểm tra tiêu chí? | Tạo đơn chờ xác nhận, chọn hủy, kiểm tra trạng thái và lịch sử đơn |
-| Definition of Done (DoD) | Công việc cần đáp ứng những chuẩn hoàn thành chung nào? | Code được review, kiểm thử tự động đạt, tài liệu được cập nhật và không còn lỗi nghiêm trọng chưa xử lý |
-| Tiêu chí kết thúc kiểm thử (test exit criteria) | Khi nào có đủ bằng chứng để kết thúc một giai đoạn kiểm thử? | Các kịch bản ưu tiên cao đã chạy và rủi ro còn lại được ghi nhận |
+| Requirement | What does the product or system need to provide? | Customers can cancel an order before it is handed over to the shipping carrier |
+| User story | Who needs what capability and why? | As a customer, I want to cancel an eligible order so I do not receive items I no longer need |
+| Acceptance criteria | What specific conditions prove the requirement/story meets the need? | An order in pending confirmation status can be canceled; the system updates status and displays confirmation |
+| Test case | What steps with what data are executed to check a criterion? | Create a pending confirmation order, select cancel, check order status and history |
+| Definition of Done (DoD) | What general completion standards must work meet? | Code is reviewed, automated tests pass, documentation is updated, and no critical unresolved defects remain |
+| Test exit criteria | When is there enough evidence to conclude a testing phase? | High-priority scenarios have been executed and residual risks are documented |
 
-Tiêu chí chấp nhận thường gắn với một tính năng hoặc yêu cầu cụ thể. Definition of Done áp dụng chung cho nhiều hạng mục công việc trong nhóm. Ca kiểm thử chuyển tiêu chí thành cách thực hiện và bằng chứng cụ thể. Kết quả kiểm thử có thể hỗ trợ quyết định chấp nhận, nhưng quyết định cuối cùng vẫn thuộc về người có thẩm quyền theo quy trình.
+Acceptance criteria typically attach to a specific feature or requirement. Definition of Done applies broadly across many work items in the team. Test cases turn criteria into execution steps and concrete evidence. Test results can support the acceptance decision, though the final decision still belongs to the authorized person per the process.
 
-## 4. Ai tham gia thống nhất tiêu chí?
+## 4. Who Participates in Agreeing on Criteria?
 
-Tiêu chí cần được xây dựng với sự tham gia của những người hiểu nhu cầu, quy tắc và khả năng thực hiện. Không nên giao toàn bộ việc viết tiêu chí cho một vai trò rồi yêu cầu các bên khác chỉ xác nhận vào cuối.
+Criteria must be built with the participation of those who understand needs, rules, and feasibility. Writing criteria should not be delegated entirely to one role while asking others to merely sign off at the end.
 
-| Vai trò | Đóng góp chính |
+| Role | Primary Contribution |
 |---|---|
-| Chủ sản phẩm hoặc đại diện nghiệp vụ | Giải thích mục tiêu, ưu tiên, quy tắc nghiệp vụ và quyết định chấp nhận |
-| Người dùng đại diện hoặc chuyên gia miền nghiệp vụ | Mô tả quy trình thực tế, khó khăn, ngoại lệ và kỳ vọng sử dụng |
-| QA/tester | Đặt câu hỏi về tính kiểm chứng, trường hợp biên, dữ liệu và rủi ro |
-| Lập trình viên | Đánh giá tính khả thi, phụ thuộc kỹ thuật, trạng thái hệ thống và tác động kiến trúc |
-| UX/UI hoặc chuyên gia khả năng truy cập | Làm rõ hành vi tương tác, nội dung hiển thị và nhu cầu tiếp cận |
-| Vận hành, bảo mật hoặc chuyên gia khác | Bổ sung điều kiện về độ tin cậy, quyền, dữ liệu, giám sát và tuân thủ khi liên quan |
+| Product owner or business representative | Explain goals, priorities, business rules, and acceptance decisions |
+| User representative or domain expert | Describe actual workflows, pain points, exceptions, and usage expectations |
+| QA/tester | Ask questions about testability, edge cases, data, and risks |
+| Developer | Assess feasibility, technical dependencies, system states, and architectural impact |
+| UX/UI or accessibility specialist | Clarify interaction behavior, displayed content, and accessibility needs |
+| Operations, security, or other specialists | Add conditions on reliability, permissions, data, monitoring, and compliance where relevant |
 
-Chủ sản phẩm hoặc người được ủy quyền chịu trách nhiệm làm rõ và chấp nhận quy tắc nghiệp vụ. QA giúp bảo đảm tiêu chí có thể kiểm tra và bao phủ rủi ro. Lập trình viên xác nhận cách hiểu có thể triển khai và nêu phụ thuộc. Người dùng đại diện giúp nhóm tránh xây dựng tiêu chí chỉ phản ánh góc nhìn nội bộ.
+The product owner or authorized delegate is accountable for clarifying and accepting business rules. QA helps ensure criteria are testable and cover risks. Developers confirm the understanding is implementable and highlight dependencies. User representatives help the team avoid crafting criteria that reflect only an internal perspective.
 
-Một nhóm nhỏ có thể để một người đảm nhiệm nhiều vai trò, nhưng cần ghi rõ ai có quyền quyết định khi có bất đồng. Nếu tiêu chí ảnh hưởng đến bảo mật, tài chính, an toàn hoặc tuân thủ, cần mời đúng chuyên gia và người có thẩm quyền tham gia.
+A small team may have one person wear multiple hats, but it must be documented who has decision authority when disagreements arise. If criteria affect security, finance, safety, or compliance, invite the appropriate specialists and authorities.
 
-## 5. Quy trình thống nhất tiêu chí trước khi phát triển
+## 5. Process for Agreeing on Criteria Before Development
 
-Một quy trình thực tế có thể được tổ chức thành các bước sau:
+A practical process can be organized into the following steps:
 
-1. **Xác định mục tiêu và người dùng:** Nêu vấn đề cần giải quyết, nhóm người dùng và kết quả nghiệp vụ mong muốn.
-2. **Rà soát yêu cầu và phạm vi:** Xác định tính năng liên quan, điều kiện áp dụng, phụ thuộc và phần chưa nằm trong phạm vi.
-3. **Phân tích luồng chính:** Mô tả hành trình thông thường từ trạng thái ban đầu đến kết quả mong muốn.
-4. **Khám phá ngoại lệ và rủi ro:** Xem xét dữ liệu sai, thiếu quyền, thao tác lặp, timeout, trạng thái bất thường và tương tác với hệ thống khác.
-5. **Viết tiêu chí có thể xác minh:** Dùng ngôn ngữ rõ ràng, có điều kiện và kết quả quan sát được.
-6. **Rà soát khả thi và tính đầy đủ:** QA, lập trình viên và chuyên gia liên quan kiểm tra xem tiêu chí có mâu thuẫn, thiếu thông tin hoặc không thể kiểm chứng không.
-7. **Thống nhất và ghi nhận:** Chủ sở hữu yêu cầu cùng các bên liên quan xác nhận phiên bản tiêu chí, giả định và điểm còn mở.
-8. **Liên kết với thiết kế và kiểm thử:** Chuyển từng tiêu chí thành tình huống kiểm thử, dữ liệu, bằng chứng và trách nhiệm.
-9. **Quản lý thay đổi:** Khi yêu cầu thay đổi, đánh giá tác động đến thiết kế, kiểm thử, lịch trình và các bên liên quan trước khi cập nhật tiêu chí.
+1. **Define goals and users:** State the problem to solve, user groups, and desired business outcome.
+2. **Review requirements and scope:** Identify related features, applicability conditions, dependencies, and out-of-scope parts.
+3. **Analyze the main flow:** Describe the normal journey from initial state to desired outcome.
+4. **Explore exceptions and risks:** Examine bad data, missing permissions, repeated actions, timeouts, abnormal states, and interactions with other systems.
+5. **Write verifiable criteria:** Use clear language with observable conditions and outcomes.
+6. **Review feasibility and completeness:** QA, developers, and relevant specialists check whether criteria have contradictions, missing info, or untestable parts.
+7. **Agree and record:** The requirement owner and stakeholders confirm the criteria version, assumptions, and open items.
+8. **Link to design and testing:** Translate each criterion into test scenarios, data, evidence, and responsibilities.
+9. **Manage changes:** When requirements change, assess impact on design, testing, schedule, and stakeholders before updating criteria.
 
-Không nhất thiết cần một cuộc họp dài cho mỗi yêu cầu. Nhóm có thể trao đổi trong buổi refinement, phiên làm việc liên chức năng hoặc review tài liệu. Điều quan trọng là những người cần quyết định đều có cơ hội nêu câu hỏi và kết quả thống nhất được ghi lại.
+A long meeting is not necessarily needed for every requirement. The team can collaborate during refinement, cross-functional working sessions, or document reviews. What matters is that those who need to decide have an opportunity to raise questions and the agreed outcome is recorded.
 
-## 6. Viết tiêu chí rõ ràng và có thể kiểm chứng
+## 6. Writing Clear and Verifiable Criteria
 
-Một tiêu chí tốt cho phép hai người độc lập đọc và hiểu gần như cùng một điều kiện đạt. Hãy tránh những từ mơ hồ như “nhanh”, “thân thiện”, “hợp lý”, “đầy đủ”, “dễ dùng” hoặc “hoạt động tốt” nếu không có cách đánh giá cụ thể.
+A good criterion allows two independent readers to read it and understand virtually the same pass condition. Avoid vague words like "fast," "friendly," "reasonable," "complete," "easy to use," or "works well" without a specific evaluation method.
 
-Ví dụ:
+Examples:
 
-| Diễn đạt mơ hồ | Diễn đạt có thể kiểm chứng |
+| Vague Phrasing | Verifiable Phrasing |
 |---|---|
-| Trang phải tải nhanh | Với điều kiện tải và môi trường đã thống nhất, thời gian phản hồi ở phân vị 95 không vượt quá ngưỡng được yêu cầu |
-| Người dùng nhận thông báo phù hợp | Sau khi hủy đơn thành công, giao diện hiển thị xác nhận và đơn xuất hiện với trạng thái “Đã hủy” |
-| Mã giảm giá phải hoạt động đúng | Mã còn hiệu lực, đủ điều kiện đơn hàng và chưa vượt giới hạn sử dụng được áp dụng đúng mức giảm đã công bố |
-| Hệ thống phải an toàn | Người dùng không có quyền sở hữu đơn hàng không thể xem hoặc thay đổi đơn đó qua giao diện hoặc API |
-| Báo lỗi dễ hiểu | Khi email không đúng định dạng, biểu mẫu nêu trường cần sửa và giữ lại các dữ liệu hợp lệ đã nhập |
+| The page must load fast | Under agreed load and environment conditions, 95th percentile response time does not exceed the required threshold |
+| Users receive appropriate notifications | After successful order cancellation, the UI displays confirmation and the order appears with status "Cancelled" |
+| Discount codes must work properly | Valid codes meeting order conditions and within usage limits apply the exact published discount |
+| The system must be secure | Users who do not own an order cannot view or modify it via UI or API |
+| Error messages are easy to understand | When an email format is invalid, the form highlights the field to fix and preserves valid inputs already entered |
 
-Đối với chỉ số định lượng, phải nêu đơn vị, điều kiện đo, dữ liệu và cách tính. “Thời gian phản hồi dưới hai giây” cần làm rõ đo từ đâu đến đâu, ở tải nào, trên môi trường nào và áp dụng cho bao nhiêu phần trăm request. Nếu thiếu bối cảnh, một con số có vẻ cụ thể vẫn có thể dẫn đến cách hiểu khác nhau.
+For quantitative metrics, state units, measurement conditions, data, and calculation methods. "Response time under two seconds" must clarify where measurement starts and ends, under what load, in which environment, and for what percentage of requests. Without context, a seemingly concrete number can still lead to different interpretations.
 
-### 6.1. Dùng cấu trúc Given–When–Then
+### 6.1. Using the Given–When–Then Structure
 
-Với hành vi có điều kiện, cấu trúc Given–When–Then (Cho trước – Khi – Thì) giúp diễn đạt rõ trạng thái ban đầu, hành động và kết quả mong đợi.
-
-```text
-Given: Đơn hàng đang ở trạng thái "Chờ xác nhận"
-       và khách hàng là chủ sở hữu đơn.
-When:  Khách hàng yêu cầu hủy đơn.
-Then:  Hệ thống chuyển đơn sang "Đã hủy",
-       ghi nhận thời điểm hủy và hiển thị xác nhận.
-```
-
-Mỗi phần có vai trò:
-
-- **Given:** Điều kiện, dữ liệu và trạng thái cần thiết trước hành động.
-- **When:** Hành động hoặc sự kiện kích hoạt.
-- **Then:** Kết quả có thể quan sát, bao gồm trạng thái, dữ liệu, phản hồi hoặc tác dụng phụ được phép.
-
-Cấu trúc này đặc biệt hữu ích với quy tắc nghiệp vụ có nhiều trạng thái. Không nên nhồi nhiều hành vi độc lập vào một tiêu chí; hãy tách thành các kịch bản riêng để dễ hiểu và kiểm thử.
-
-### 6.2. Viết theo kết quả, tránh áp đặt cách triển khai
-
-Tiêu chí nên mô tả điều người dùng hoặc hệ thống cần quan sát được. Ví dụ, “khách hàng nhận được email xác nhận trong vòng một phút sau khi thanh toán thành công” mô tả kết quả. “Phải dùng thư viện X và lưu thông báo vào bảng Y” thường là quyết định triển khai, trừ khi có ràng buộc kỹ thuật đã được phê duyệt.
-
-Tách kết quả mong muốn khỏi giải pháp giúp nhóm có thể lựa chọn thiết kế tốt hơn mà vẫn giữ nguyên kỳ vọng chất lượng. Nếu một công nghệ, giao thức hoặc cơ chế cụ thể là yêu cầu bắt buộc, hãy ghi nó thành ràng buộc kỹ thuật có căn cứ và liên kết với tiêu chí liên quan.
-
-## 7. Bao phủ luồng chính, ngoại lệ và ranh giới
-
-Tiêu chí chỉ mô tả luồng thành công thường chưa đủ. Nhóm cần xem xét cách hệ thống xử lý khi điều kiện thay đổi hoặc một bước không thể hoàn thành.
-
-Với mỗi tính năng, hãy cân nhắc:
-
-- **Luồng chính:** Người dùng thực hiện tác vụ trong điều kiện bình thường.
-- **Dữ liệu không hợp lệ:** Thiếu trường, sai định dạng, vượt giới hạn hoặc không thuộc miền giá trị cho phép.
-- **Giá trị biên:** Giá trị ngay dưới, tại và ngay trên giới hạn nghiệp vụ.
-- **Quyền hạn:** Người dùng có vai trò khác nhau hoặc không có quyền thực hiện thao tác.
-- **Trạng thái:** Hành động được thực hiện ở trạng thái hợp lệ và không hợp lệ.
-- **Thao tác lặp hoặc đồng thời:** Nhấn nhiều lần, gửi lại request hoặc nhiều người cập nhật cùng dữ liệu.
-- **Lỗi phụ thuộc:** Dịch vụ bên ngoài chậm, không sẵn sàng hoặc trả dữ liệu không mong đợi.
-- **Khả năng phục hồi:** Hệ thống giữ dữ liệu, hoàn tác hoặc cho phép thử lại như thế nào.
-- **Khả năng tiếp cận:** Người dùng có thể hoàn thành tác vụ bằng bàn phím, trình đọc màn hình hoặc phương thức tương tác được hỗ trợ không.
-
-Không phải mọi tính năng đều cần tiêu chí riêng cho mọi trường hợp. Hãy chọn theo rủi ro và hậu quả nếu hành vi sai. Các tình huống có tác động tài chính, dữ liệu hoặc quyền truy cập cao cần được làm rõ trước khi phát triển.
-
-## 8. Ví dụ: thống nhất tiêu chí cho chức năng hủy đơn
-
-Giả sử câu chuyện người dùng là:
-
-> Là khách hàng, tôi muốn hủy đơn hàng trước khi đơn được bàn giao cho đơn vị vận chuyển để không phải nhận hàng tôi không còn cần.
-
-Sau khi thảo luận với chủ sản phẩm, QA và lập trình viên, nhóm có thể thống nhất các tiêu chí sau:
-
-**AC-01 – Hủy đơn đủ điều kiện**
+For conditional behavior, the Given–When–Then structure helps clearly express initial state, action, and expected outcome.
 
 ```text
-Given: Đơn hàng thuộc về khách hàng hiện tại và đang ở trạng thái
-       "Chờ xác nhận".
-When:  Khách hàng chọn hủy đơn và xác nhận thao tác.
-Then:  Đơn chuyển sang trạng thái "Đã hủy" và giao diện hiển thị
-       kết quả hủy thành công.
+Given: The order is in "Pending confirmation" status
+       and the customer is the order owner.
+When:  The customer requests order cancellation.
+Then:  The system transitions the order to "Cancelled",
+       records the cancellation timestamp, and displays confirmation.
 ```
 
-**AC-02 – Không cho hủy đơn đã bàn giao**
+Each part has a role:
+
+- **Given:** Conditions, data, and state required before the action.
+- **When:** The triggering action or event.
+- **Then:** Observable outcomes, including state, data, feedback, or permitted side effects.
+
+This structure is especially useful for business rules with multiple states. Do not cram multiple independent behaviors into one criterion; split them into separate scenarios for readability and testability.
+
+### 6.2. Write by Outcome, Avoid Prescribing Implementation
+
+Criteria should describe what users or systems need to observe. For instance, "the customer receives a confirmation email within one minute after successful payment" describes an outcome. "Must use library X and insert the notification into table Y" is usually an implementation decision, unless it is an approved technical constraint.
+
+Separating desired outcomes from solutions lets the team choose a better design while preserving quality expectations. If a specific technology, protocol, or mechanism is mandatory, record it as a justified technical constraint and link it to related criteria.
+
+## 7. Covering Main Flows, Exceptions, and Boundaries
+
+Criteria describing only the happy path are usually insufficient. The team needs to consider how the system behaves when conditions change or a step cannot be completed.
+
+For each feature, consider:
+
+- **Main flow:** Users perform the task under normal conditions.
+- **Invalid data:** Missing fields, wrong format, out of bounds, or outside allowed value domains.
+- **Boundary values:** Values just below, at, and just above business limits.
+- **Permissions:** Users with different roles or without permission to perform the action.
+- **State:** Actions performed in valid and invalid states.
+- **Repeated or concurrent actions:** Multiple clicks, resubmitting requests, or multiple users updating the same data.
+- **Dependency failures:** External services are slow, unavailable, or return unexpected data.
+- **Recoverability:** How the system preserves data, rolls back, or allows retries.
+- **Accessibility:** Whether users can complete tasks using a keyboard, screen reader, or supported interaction methods.
+
+Not every feature needs separate criteria for every case. Select based on risk and consequences if behavior is wrong. Scenarios with high financial, data, or access-control impact must be clarified before development.
+
+## 8. Example: Agreeing on Criteria for an Order Cancellation Feature
+
+Suppose the user story is:
+
+> As a customer, I want to cancel an order before it is handed over to the shipping carrier so I do not receive goods I no longer need.
+
+After discussing with the product owner, QA, and developers, the team may agree on the following criteria:
+
+**AC-01 – Cancel an eligible order**
 
 ```text
-Given: Đơn hàng đã được bàn giao cho đơn vị vận chuyển.
-When:  Khách hàng gửi yêu cầu hủy.
-Then:  Hệ thống không thay đổi trạng thái đơn và thông báo
-       rằng đơn không còn đủ điều kiện hủy theo chính sách.
+Given: The order belongs to the current customer and is in
+       "Pending confirmation" status.
+When:  The customer selects cancel order and confirms the action.
+Then:  The order transitions to "Cancelled" status and the UI displays
+       a successful cancellation result.
 ```
 
-**AC-03 – Không cho người khác hủy đơn**
+**AC-02 – Prevent canceling a handed-over order**
 
 ```text
-Given: Người dùng đã đăng nhập nhưng không sở hữu đơn hàng.
-When:  Người dùng gửi yêu cầu hủy đơn đó qua giao diện hoặc API.
-Then:  Hệ thống từ chối yêu cầu, không thay đổi đơn hàng
-       và không tiết lộ thông tin nhạy cảm của chủ sở hữu.
+Given: The order has been handed over to the shipping carrier.
+When:  The customer submits a cancellation request.
+Then:  The system does not change the order status and informs the user
+       that the order is no longer eligible for cancellation per policy.
 ```
 
-**AC-04 – Ghi nhận lịch sử hủy**
+**AC-03 – Prevent others from canceling the order**
 
 ```text
-Given: Đơn hàng được hủy thành công.
-When:  Hệ thống hoàn tất xử lý yêu cầu hủy.
-Then:  Lịch sử đơn ghi nhận thời điểm, nguồn yêu cầu
-       và trạng thái mới theo chính sách lưu vết.
+Given: A logged-in user does not own the order.
+When:  The user submits a cancellation request for that order via UI or API.
+Then:  The system rejects the request, leaves the order unchanged,
+       and does not disclose sensitive owner information.
 ```
 
-Nhóm cũng cần làm rõ các câu hỏi trước khi bắt đầu: đơn đã thanh toán thì hoàn tiền tự động hay cần quy trình riêng? Nếu kho đã giữ hàng thì khi nào giải phóng tồn kho? Nếu hai yêu cầu hủy đến gần như đồng thời thì kết quả nào được coi là hợp lệ? Thông báo được gửi qua kênh nào? Các câu hỏi này có thể trở thành tiêu chí bổ sung nếu nằm trong phạm vi tính năng.
+**AC-04 – Record cancellation history**
 
-Từ tiêu chí trên, QA có thể tạo ca kiểm thử cho khách hàng đúng chủ sở hữu, người dùng khác, các trạng thái đơn, thao tác lặp và kết quả lưu vết. Lập trình viên có thể thiết kế chuyển trạng thái và kiểm soát quyền. Chủ sản phẩm có căn cứ để xác nhận tính năng đáp ứng chính sách.
+```text
+Given: An order is successfully canceled.
+When:  The system finishes processing the cancellation request.
+Then:  Order history records the timestamp, request source,
+       and new status per the audit policy.
+```
 
-## 9. Bao gồm yêu cầu phi chức năng trong tiêu chí chấp nhận
+The team also needs to clarify questions before starting: if the order is already paid, is the refund automatic or does it require a separate process? If the warehouse has reserved stock, when is inventory released? If two cancellation requests arrive nearly simultaneously, what result is valid? Which channels send notifications? These questions can become additional criteria if within feature scope.
 
-Tiêu chí chấp nhận không chỉ dành cho chức năng. Khi phù hợp, cần đưa các thuộc tính chất lượng quan trọng vào điều kiện nghiệm thu hoặc liên kết đến tiêu chuẩn chất lượng áp dụng chung.
+From the criteria above, QA can create test cases for the rightful owner, other users, order states, repeated actions, and audit results. Developers can design state transitions and permission checks. The product owner has a basis to confirm the feature meets policy.
 
-Các nhóm thường cần xem xét:
+## 9. Including Non-Functional Requirements in Acceptance Criteria
 
-| Thuộc tính | Ví dụ tiêu chí có thể xác minh |
+Acceptance criteria are not just for functionality. Where appropriate, include important quality attributes in acceptance conditions or link to broadly applicable quality standards.
+
+Groups commonly needing consideration:
+
+| Attribute | Example Verifiable Criterion |
 |---|---|
-| Hiệu năng | Với tải và cấu hình đã thống nhất, phân vị 95 của thời gian phản hồi không vượt ngưỡng yêu cầu |
-| Bảo mật | Người dùng không có quyền không thể truy cập dữ liệu ngoài phạm vi được cấp; các thao tác nhạy cảm được ghi nhận theo chính sách |
-| Khả năng truy cập | Các thao tác cốt lõi có thể thực hiện bằng bàn phím và thành phần giao diện có tên/nhãn phù hợp cho công nghệ hỗ trợ |
-| Tương thích | Luồng quan trọng hoạt động trên các trình duyệt và thiết bị thuộc danh sách hỗ trợ |
-| Độ tin cậy | Khi một phụ thuộc tạm thời không sẵn sàng, hệ thống phản hồi theo quy tắc lỗi và có thể phục hồi mà không tạo tác dụng phụ trùng lặp |
-| Khả năng quan sát | Lỗi của luồng nghiệp vụ có thể được truy vết bằng mã tương quan và metric cần thiết |
-| Quyền riêng tư | Dữ liệu cá nhân được xử lý, hiển thị và lưu trữ theo mục đích và chính sách đã thống nhất |
+| Performance | Under agreed load and configuration, 95th percentile response time does not exceed the required threshold |
+| Security | Unauthorized users cannot access data beyond their granted scope; sensitive actions are logged per policy |
+| Accessibility | Core operations can be performed via keyboard and UI components have appropriate names/labels for assistive technology |
+| Compatibility | Critical flows work on supported browsers and devices in the approved list |
+| Reliability | When a dependency is temporarily unavailable, the system responds per error rules and recovers without duplicate side effects |
+| Observability | Business flow errors can be traced via correlation IDs and required metrics |
+| Privacy | Personal data is processed, displayed, and stored per agreed purpose and policy |
 
-Với yêu cầu áp dụng chung cho nhiều tính năng, có thể tham chiếu một chuẩn chất lượng hoặc Definition of Done thay vì sao chép cùng một tiêu chí vào từng câu chuyện. Tuy nhiên, các rủi ro đặc thù của tính năng vẫn cần tiêu chí riêng.
+For requirements applying broadly across many features, reference a shared quality standard or Definition of Done rather than copying the same criterion into every story. However, feature-specific risks still require dedicated criteria.
 
-## 10. Kiểm tra chất lượng của tiêu chí chấp nhận
+## 10. Quality Check for Acceptance Criteria
 
-Trước khi thống nhất, nhóm nên tự kiểm tra tiêu chí bằng các câu hỏi:
+Before agreeing, the team should self-check criteria with these questions:
 
-- **Rõ ràng:** Người đọc có hiểu cùng một điều kiện và kết quả không?
-- **Có thể kiểm chứng:** Có thể xác định đạt hoặc không đạt bằng quan sát, dữ liệu hay bằng chứng không?
-- **Đầy đủ theo rủi ro:** Luồng chính và các ngoại lệ quan trọng đã được xem xét chưa?
-- **Nhất quán:** Các tiêu chí có mâu thuẫn với nhau, với yêu cầu khác hoặc với chính sách nghiệp vụ không?
-- **Khả thi:** Nhóm có thể xây dựng và kiểm tra trong phạm vi nguồn lực, môi trường và phụ thuộc hiện có không?
-- **Độc lập vừa đủ:** Mỗi tiêu chí có mô tả một kết quả có thể đánh giá riêng, không trộn nhiều hành vi không liên quan không?
-- **Có thể truy vết:** Tiêu chí liên kết được với nhu cầu, câu chuyện, rủi ro và ca kiểm thử tương ứng không?
-- **Có chủ sở hữu:** Ai giải thích và quyết định khi có cách hiểu khác nhau?
+- **Clear:** Do readers understand the same conditions and outcomes?
+- **Verifiable:** Can pass or fail be determined via observation, data, or evidence?
+- **Complete per risk:** Have the main flow and important exceptions been considered?
+- **Consistent:** Do criteria contradict one another, other requirements, or business policies?
+- **Feasible:** Can the team build and verify within available resources, environments, and dependencies?
+- **Sufficiently independent:** Does each criterion describe an individually assessable outcome without mixing unrelated behaviors?
+- **Traceable:** Can the criterion be linked to corresponding needs, stories, risks, and test cases?
+- **Owned:** Who interprets and decides if differing interpretations arise?
 
-Một tiêu chí không thể kiểm chứng cần được làm rõ trước khi phát triển hoặc được ghi nhận như một giả định/rủi ro có người chịu trách nhiệm. Không nên giữ lại câu mơ hồ chỉ để đánh dấu yêu cầu đã hoàn thành.
+An unverifiable criterion must be clarified before development or recorded as an assumption/risk with an owner. Do not keep vague statements merely to mark a requirement as complete.
 
-## 11. Liên kết tiêu chí với yêu cầu, rủi ro và kiểm thử
+## 11. Linking Criteria with Requirements, Risks, and Testing
 
-Tiêu chí chấp nhận tạo ra một điểm nối giữa mục tiêu sản phẩm và hoạt động xác minh. Nhóm có thể duy trì liên kết đơn giản như sau:
+Acceptance criteria create a bridge between product goals and verification activities. The team can maintain a simple linkage as follows:
 
-| Nhu cầu hoặc rủi ro | Tiêu chí | Bằng chứng/kiểm thử | Người xác nhận |
+| Need or Risk | Criterion | Evidence/Test | Verifier |
 |---|---|---|---|
-| Khách hàng hủy được đơn còn đủ điều kiện | AC-01 | Kiểm thử trạng thái hợp lệ và giao diện xác nhận | Chủ sản phẩm, QA |
-| Đơn đã bàn giao không bị hủy sai | AC-02 | Kiểm thử trạng thái biên và kiểm tra dữ liệu đơn | Chủ sản phẩm, QA |
-| Không thể hủy đơn của người khác | AC-03 | Kiểm thử phân quyền ở giao diện và API | QA, chuyên gia bảo mật |
-| Có thể truy vết việc hủy | AC-04 | Kiểm tra lịch sử và log theo chính sách | QA, vận hành/nghiệp vụ |
+| Customers can cancel eligible orders | AC-01 | Valid state testing and confirmation UI check | Product owner, QA |
+| Handed-over orders are not wrongly canceled | AC-02 | Boundary state testing and order data check | Product owner, QA |
+| Others' orders cannot be canceled | AC-03 | Authorization testing at UI and API | QA, security specialist |
+| Cancellations are traceable | AC-04 | History and log verification per policy | QA, operations/business |
 
-Liên kết giúp nhóm biết mỗi tiêu chí đã có bằng chứng hay chưa và tác động khi tiêu chí thay đổi. Nếu một yêu cầu có nhiều tiêu chí, cần bảo đảm mọi tiêu chí quan trọng được kiểm tra. Nếu một ca kiểm thử xác nhận nhiều tiêu chí, báo cáo cần thể hiện rõ kết quả cho từng điều kiện.
+Linkage helps the team know whether each criterion has evidence and the impact when criteria change. If a requirement has multiple criteria, ensure all important criteria are checked. If one test case verifies multiple criteria, reporting must clearly show the result for each condition.
 
-Không nên dùng số lượng ca kiểm thử làm đại diện duy nhất cho mức độ bao phủ. Điều quan trọng là mỗi tiêu chí và rủi ro quan trọng có bằng chứng phù hợp, trong điều kiện có thể giải thích và tái hiện.
+Do not use test case count as the sole proxy for coverage. What matters is that every important criterion and risk has appropriate evidence, under explainable and reproducible conditions.
 
-## 12. Quản lý thay đổi tiêu chí sau khi đã thống nhất
+## 12. Managing Criteria Changes After Agreement
 
-Yêu cầu có thể thay đổi do phản hồi người dùng, điều chỉnh chính sách, phát hiện rủi ro hoặc giới hạn kỹ thuật mới. Khi đó, tiêu chí chấp nhận cần được cập nhật có kiểm soát.
+Requirements may change due to user feedback, policy adjustments, newly discovered risks, or new technical constraints. When that happens, acceptance criteria must be updated in a controlled manner.
 
-Quy trình thay đổi nên gồm:
+The change process should include:
 
-1. Ghi nhận lý do và người đề xuất thay đổi.
-2. Xác định tiêu chí, yêu cầu và nhóm người dùng bị ảnh hưởng.
-3. Đánh giá tác động đến thiết kế, mã nguồn, dữ liệu, ca kiểm thử, ước lượng và lịch phát hành.
-4. Trao đổi với chủ sở hữu nghiệp vụ, QA, lập trình viên và các chuyên gia liên quan.
-5. Cập nhật phiên bản tiêu chí và thông báo cho những người đang thực hiện công việc.
-6. Xác nhận lại bằng chứng hoặc kế hoạch kiểm thử nếu phạm vi thay đổi.
+1. Recording the reason and proposer of the change.
+2. Identifying affected criteria, requirements, and user groups.
+3. Assessing impact on design, source code, data, test cases, estimates, and release schedule.
+4. Discussing with the business owner, QA, developers, and relevant specialists.
+5. Updating the criteria version and notifying those doing the work.
+6. Re-confirming evidence or test plans if scope changes.
 
-Không nên âm thầm thay đổi điều kiện nghiệm thu sau khi nhóm đã bắt đầu phát triển. Nếu tiêu chí mới làm tăng phạm vi hoặc thay đổi hành vi, nhóm cần điều chỉnh kế hoạch và thống nhất lại thứ tự ưu tiên.
+Do not silently alter acceptance conditions after the team has started development. If new criteria increase scope or alter behavior, the team must adjust plans and re-agree on priorities.
 
-Khi một tiêu chí được nới lỏng vì giới hạn thời gian, hãy ghi rõ phần rủi ro được chấp nhận, người chấp nhận và kế hoạch xử lý sau đó. Việc giảm tiêu chuẩn không được che giấu dưới dạng “đã đạt” nếu bằng chứng không còn đáp ứng kỳ vọng ban đầu.
+When a criterion is relaxed due to time constraints, clearly record the accepted risk, the acceptor, and the follow-up plan. Lowering standards must not be disguised as "passed" if evidence no longer meets original expectations.
 
-## 13. Điều kiện sẵn sàng để bắt đầu phát triển
+## 13. Readiness Conditions to Start Development
 
-Một nhóm có thể dùng tiêu chí chấp nhận như một phần của Definition of Ready hoặc checklist refinement. Trước khi đưa hạng mục vào phát triển, nên xác nhận:
+A team can use acceptance criteria as part of a Definition of Ready or refinement checklist. Before pulling an item into development, verify:
 
-- Mục tiêu và người dùng liên quan đã rõ.
-- Phạm vi và các phụ thuộc quan trọng đã được nhận diện.
-- Tiêu chí chấp nhận đã được viết và thống nhất với chủ sở hữu.
-- Các câu hỏi nghiệp vụ quan trọng đã được giải đáp hoặc có người chịu trách nhiệm và thời hạn.
-- Rủi ro chính và yêu cầu phi chức năng liên quan đã được xem xét.
-- Nhóm hiểu cách xác minh kết quả và có thể chuẩn bị dữ liệu/môi trường cần thiết.
-- Kích thước công việc đủ rõ để ước lượng và đưa vào kế hoạch.
+- Goals and relevant users are clear.
+- Scope and major dependencies have been identified.
+- Acceptance criteria are written and agreed upon with the owner.
+- Key business questions are answered or have an owner and deadline.
+- Major risks and relevant non-functional requirements have been considered.
+- The team understands how to verify outcomes and can prepare needed data/environments.
+- Work size is clear enough to estimate and plan.
 
-Definition of Ready là thực hành của nhóm, không phải quy tắc bắt buộc áp dụng giống nhau cho mọi phương pháp. Với công việc khám phá hoặc thử nghiệm ý tưởng, nhóm có thể chấp nhận một số điểm chưa rõ, miễn là mục tiêu học hỏi, giới hạn và điều kiện quyết định được ghi nhận.
+Definition of Ready is a team practice, not a mandatory rule applied identically across every methodology. For exploratory work or concept experiments, the team may accept some open unknowns, provided learning objectives, boundaries, and decision conditions are documented.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-- **Viết tiêu chí sau khi phát triển:** Nhóm mất cơ hội phát hiện khác biệt về kỳ vọng trước khi chi phí thay đổi tăng lên.
-- **Dùng câu chung chung:** “Hoạt động tốt” hoặc “dễ sử dụng” không cho biết bằng chứng nào là đủ.
-- **Chỉ mô tả luồng thành công:** Bỏ qua dữ liệu sai, quyền hạn, trạng thái bất thường và lỗi phụ thuộc.
-- **Để một vai trò tự quyết định:** Thiếu góc nhìn QA, kỹ thuật hoặc người dùng có thể tạo ra tiêu chí không đầy đủ.
-- **Mô tả giải pháp thay cho kết quả:** Ràng buộc triển khai quá sớm có thể làm giảm lựa chọn kỹ thuật mà không tăng giá trị nghiệm thu.
-- **Bỏ qua phi chức năng:** Tính đúng chức năng không bảo đảm sản phẩm đáp ứng hiệu năng, bảo mật, khả năng truy cập hoặc độ tin cậy.
-- **Trộn nhiều hành vi vào một tiêu chí:** Khó xác định phần nào đạt và phần nào không đạt.
-- **Không ghi chủ sở hữu và giả định:** Khi có bất đồng, nhóm không biết ai quyết định hoặc điều kiện nào cần xác minh.
-- **Thay đổi tiêu chí không thông báo:** QA và lập trình viên có thể tiếp tục làm theo phiên bản cũ.
-- **Coi tiêu chí đạt là bằng chứng chất lượng toàn diện:** Tiêu chí chỉ bao phủ những điều đã thống nhất; nhóm vẫn cần đánh giá rủi ro và phần chưa được kiểm thử.
+- **Writing criteria after development:** The team misses the chance to catch expectation differences before change costs rise.
+- **Using vague phrasing:** "Works well" or "easy to use" does not specify what evidence is sufficient.
+- **Describing only the happy path:** Overlooking bad data, permissions, abnormal states, and dependency failures.
+- **Letting one role decide alone:** Lacking QA, technical, or user perspectives can produce incomplete criteria.
+- **Describing solutions instead of outcomes:** Premature implementation constraints can reduce technical options without increasing acceptance value.
+- **Ignoring non-functional aspects:** Functional correctness does not guarantee the product meets performance, security, accessibility, or reliability needs.
+- **Mixing multiple behaviors into one criterion:** Makes it hard to tell which part passed and which failed.
+- **Not recording owners and assumptions:** When disagreements occur, the team does not know who decides or which conditions need verification.
+- **Changing criteria without notification:** QA and developers may continue working against an outdated version.
+- **Treating passed criteria as comprehensive quality proof:** Criteria cover only what was agreed; the team still needs to assess risks and untested areas.
 
-## 15. Checklist thống nhất tiêu chí trước khi phát triển
+## 15. Checklist for Agreeing on Criteria Before Development
 
-Trước khi chuyển một hạng mục sang phát triển, nhóm có thể sử dụng checklist sau:
+Before moving a work item into development, the team can use the following checklist:
 
-- [ ] Mục tiêu người dùng và kết quả nghiệp vụ được mô tả rõ.
-- [ ] Phạm vi, vai trò và điều kiện ban đầu đã được xác định.
-- [ ] Luồng chính và các trường hợp ngoại lệ quan trọng đã được xem xét.
-- [ ] Mỗi tiêu chí có kết quả quan sát được và cách xác minh.
-- [ ] Các ngưỡng định lượng có đơn vị, điều kiện đo và phạm vi áp dụng.
-- [ ] Yêu cầu phi chức năng và rủi ro đặc thù đã được xem xét.
-- [ ] QA và lập trình viên đã rà soát tính kiểm chứng và tính khả thi.
-- [ ] Chủ sản phẩm hoặc người có thẩm quyền đã xác nhận quy tắc nghiệp vụ.
-- [ ] Các giả định, phụ thuộc và câu hỏi còn mở có người phụ trách.
-- [ ] Tiêu chí được liên kết với yêu cầu, rủi ro và kế hoạch kiểm thử.
-- [ ] Quy trình cập nhật tiêu chí khi có thay đổi đã rõ.
+- [ ] User goals and business outcomes are clearly described.
+- [ ] Scope, roles, and initial conditions are defined.
+- [ ] Main flow and important exception cases have been considered.
+- [ ] Each criterion has observable outcomes and a verification method.
+- [ ] Quantitative thresholds specify units, measurement conditions, and applicable scope.
+- [ ] Non-functional requirements and specific risks have been considered.
+- [ ] QA and developers have reviewed testability and feasibility.
+- [ ] The product owner or authorized person has confirmed business rules.
+- [ ] Assumptions, dependencies, and open questions have assigned owners.
+- [ ] Criteria are linked to requirements, risks, and the test plan.
+- [ ] The process for updating criteria when changes occur is clear.
 
-Thống nhất tiêu chí chấp nhận trước khi phát triển giúp nhóm chuyển kỳ vọng thành điều kiện có thể kiểm chứng. Khi người dùng, chủ sản phẩm, QA và lập trình viên cùng làm rõ kết quả, ngoại lệ và bằng chứng cần có, nhóm giảm hiểu nhầm, thiết kế kiểm thử sớm và đưa ra quyết định chấp nhận dựa trên những điều đã được thống nhất.
+Agreeing on acceptance criteria before development helps the team turn expectations into verifiable conditions. When users, product owners, QA, and developers jointly clarify outcomes, exceptions, and required evidence, the team reduces misunderstandings, designs tests early, and makes acceptance decisions based on agreed terms.

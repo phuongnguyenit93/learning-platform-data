@@ -1,55 +1,55 @@
-# Lát cắt, khung nhìn và quan hệ với mảng gốc
+# Slices, Views, and Their Relationship to the Original Array
 
-Khi cần xử lý một đoạn trong mảng, ta thường viết thao tác **lát cắt** (*slice*): chọn các phần tử từ một vị trí đến vị trí khác. Nhưng biểu thức lấy lát cắt có thể tạo **mảng mới chứa các phần tử được sao chép** hoặc **khung nhìn (*view*) cùng sử dụng vùng lưu trữ của mảng gốc**. Hai kết quả có thể cho cùng giá trị khi đọc, song hành vi khi ghi, sử dụng bộ nhớ và vòng đời dữ liệu rất khác nhau.
+When processing a segment of an array, we often write a **slice** operation: selecting elements from one position to another. Yet a slicing expression may produce either a **new array holding copied elements** or a **view sharing the original array's storage**. Both results can return identical values when read, while behaving very differently on writes, memory usage, and data lifetime.
 
-Bài học thuộc chương **Mảng** của module **COMPUTER_SCIENCE_DATA_STRUCTURES**, tập trung vào cách biểu diễn dữ liệu, bất biến, thao tác và độ phức tạp về thời gian, bộ nhớ. Nắm rõ copy và view sẽ giúp tránh lỗi cập nhật ngoài ý muốn, chọn cách xử lý đoạn dữ liệu hiệu quả và hiểu quan hệ giữa mảng với các cấu trúc như stack, queue hoặc các bộ đệm dùng để cài đặt thuật toán.
+This lesson belongs to the **Arrays** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, focusing on data representation, invariants, operations, and time/space complexity. Understanding copies vs. views helps prevent unintended mutation bugs, process data segments efficiently, and understand how arrays relate to structures such as stacks, queues, or buffers used in algorithms.
 
-## 1. Ba khái niệm nền tảng
+## 1. Three Foundational Concepts
 
-- **Mảng gốc (*source/original array*)**: đối tượng hoặc vùng lưu trữ chứa các phần tử ban đầu.
-- **Lát cắt (*slice*)**: tập con có thứ tự của các phần tử được chọn theo khoảng vị trí, đôi khi có thêm bước nhảy (*step*). Từ “slice” có thể chỉ **thao tác chọn** hoặc **kết quả**, nên chưa cho biết dữ liệu có được sao chép hay không.
-- **Khung nhìn (*view*)**: đối tượng mô tả một vùng hoặc một cách truy cập dữ liệu đã tồn tại, thường chia sẻ **bộ nhớ nền (*backing storage*)** với mảng gốc, thay vì cấp phát bản sao toàn bộ các phần tử.
+- **Original/source array**: the object or storage region holding the initial elements.
+- **Slice**: an ordered subset of elements selected by a position range, sometimes with a **step**. The word "slice" can refer either to the **selection operation** or the **result**, so by itself it does not tell you whether data is copied.
+- **View**: an object describing a region or access pattern over existing data, usually sharing **backing storage** with the original array instead of allocating a full copy of the elements.
 
-Hình dung một mảng có năm phần tử:
+Picture an array of five elements:
 
 ~~~text
-Mảng gốc A:
-chỉ mục       0      1      2      3      4
+Original array A:
+index         0      1      2      3      4
            ┌──────┬──────┬──────┬──────┬──────┐
 A          │  10  │  20  │  30  │  40  │  50  │
            └──────┴──────┴──────┴──────┴──────┘
 
-Chọn đoạn A[1:4] = [20, 30, 40]
+Select segment A[1:4] = [20, 30, 40]
 
-Kết quả là bản sao:            Kết quả là khung nhìn:
+Result as a copy:               Result as a view:
 ┌──────┬──────┬──────┐          ┌────────────────────┐
 │  20  │  30  │  40  │          │ base=A, offset=1   │
 └──────┴──────┴──────┘          │ length=3, stride=1 │
-      bộ nhớ riêng              └─────────┬──────────┘
-                                        │
-                               A[1], A[2], A[3]
+   separate memory              └─────────┬──────────┘
+                                          │
+                                A[1], A[2], A[3]
 ~~~
 
-**Điểm cốt lõi:** “có cùng các giá trị” không có nghĩa là “cùng đối tượng”, cũng không có nghĩa là “cùng vùng nhớ”. Muốn biết điều gì xảy ra sau khi sửa một phía, phải xem **ngữ nghĩa cụ thể của API và kiểu dữ liệu**.
+**Core point:** "having the same values" does not mean "being the same object", nor does it mean "sharing the same memory". To know what happens when one side is modified, check the **exact semantics of the API and data type**.
 
-## 2. Xác định phần tử nào thuộc lát cắt
+## 2. Determining Which Elements Belong to a Slice
 
-Một quy ước phổ biến trong Python, JavaScript và nhiều API khác là khoảng **nửa mở**: bắt đầu tại **start**, kết thúc **trước stop**.
+A common convention in Python, JavaScript, and many other APIs is the **half-open** interval: starting at **start**, ending **before stop**.
 
 ~~~text
-Chỉ mục       0    1    2    3    4    5
-Giá trị      [A,   B,   C,   D,   E,   F]
+Index         0    1    2    3    4    5
+Value        [A,   B,   C,   D,   E,   F]
                   └──────────┘
                 [1:4] = [B, C, D]
 ~~~
 
-Với bước nhảy dương **step = 1**, đoạn **[start:stop]** gồm các vị trí:
+With positive **step = 1**, the segment **[start:stop]** consists of positions:
 
 \[
 start,\ start+1,\ \ldots,\ stop-1
 \]
 
-nếu các chỉ số hợp lệ và **start < stop**. Số phần tử là **stop - start** trong trường hợp đó. Nếu có **step > 1**, ta chỉ chọn một số vị trí:
+when indices are valid and **start < stop**. The number of elements is **stop - start** in that case. With **step > 1**, only certain positions are selected:
 
 ~~~python
 a = [10, 20, 30, 40, 50, 60]
@@ -62,19 +62,19 @@ assert a[2:2] == []
 assert a[::-1] == [60, 50, 40, 30, 20, 10]
 ~~~
 
-Các ví dụ trên mô tả **cú pháp slice của Python**. Python hỗ trợ chỉ mục âm và bước nhảy âm, đồng thời chuẩn hóa những ranh giới vượt biên theo quy tắc của slice; **step = 0** gây lỗi. API ở ngôn ngữ khác có thể không hỗ trợ step, xử lý ranh giới vượt biên khác hoặc dùng khoảng đóng. Không chuyển nguyên giả định chỉ mục từ một API sang API khác.
+These examples illustrate **Python slice syntax**. Python supports negative indices and negative steps, and normalizes out-of-bounds endpoints according to slice rules; **step = 0** raises an error. APIs in other languages may not support steps, may handle out-of-bounds endpoints differently, or may use closed intervals. Never transfer indexing assumptions blindly from one API to another.
 
-Với slice có bước nhảy khác 1, số phần tử không còn đơn giản là **stop - start**. Chẳng hạn **a[0:6:2]** có ba phần tử tại các chỉ mục 0, 2, 4; **a[::-1]** đảo thứ tự đọc. Cần phân biệt **vị trí logic trong lát cắt** với **vị trí thực trong mảng gốc**.
+With a step other than 1, element count is no longer simply **stop - start**. For example, **a[0:6:2]** has three elements at indices 0, 2, 4; **a[::-1]** reverses reading order. Distinguish the **logical position inside the slice** from the **actual position in the original array**.
 
-## 3. Cơ chế thứ nhất: tạo bản sao (*copy*)
+## 3. Mechanism One: Creating a Copy
 
-Khi thao tác slice trả về **một container mới**, container mới giữ chuỗi mục được chọn. Sửa **ô chứa phần tử** của bản sao thông thường không thay đổi ô tương ứng trong mảng gốc.
+When a slice operation returns **a new container**, the new container holds the selected items. Modifying an **element slot** of the copy normally does not alter the corresponding slot in the original array.
 
-Ví dụ với **Python list**:
+Example with a **Python list**:
 
 ~~~python
 original = [10, 20, 30, 40, 50]
-segment = original[1:4]    # Python list slicing tạo list mới.
+segment = original[1:4]    # Python list slicing creates a new list.
 
 assert segment == [20, 30, 40]
 assert segment is not original
@@ -88,9 +88,9 @@ assert original == [10, 20, -1, 40, 50]
 assert segment == [999, 30, 40]
 ~~~
 
-Với **k** phần tử được chọn, tạo bản sao bằng cách chép **k** phần tử/tham chiếu thường tốn **O(k) thời gian** và **O(k) bộ nhớ cho container mới**. Khi đã tạo xong, truy cập phần tử của bản sao bằng chỉ mục vẫn thường O(1).
+For **k** selected elements, creating a copy by copying **k** elements/references typically takes **O(k) time** and **O(k) space for the new container**. Once created, accessing an element of the copy by index remains typically O(1).
 
-**Không được suy ra rằng bản sao là bản sao sâu (*deep copy*)**. Với một danh sách các đối tượng thay đổi được, Python list slicing tạo **bản sao nông (*shallow copy*)**: danh sách mới được tạo, nhưng các phần tử là **tham chiếu tới cùng đối tượng bên trong**.
+**Do not infer that a copy is a deep copy**. Given a list of mutable objects, Python list slicing creates a **shallow copy**: a new list is created, yet its elements are **references to the same inner objects**.
 
 ~~~python
 rows = [
@@ -100,66 +100,66 @@ rows = [
 selected = rows[:1]
 
 assert selected is not rows
-assert selected[0] is rows[0]  # Đối tượng dict bên trong được chia sẻ.
+assert selected[0] is rows[0]  # Inner dict object is shared.
 
 selected[0]["tags"].append("hot")
 assert rows[0]["tags"] == ["new", "hot"]
 
 selected[0] = {"id": 99, "tags": []}
-assert rows[0]["id"] == 1     # Đổi một ô của list mới không đổi ô list gốc.
+assert rows[0]["id"] == 1     # Changing a slot of the new list leaves the original slot unchanged.
 ~~~
 
-Đây là hai mức chia sẻ khác nhau:
+These are two distinct levels of sharing:
 
-1. **Chia sẻ bộ nhớ nền của container**: hai tên truy cập cùng các ô/vị trí lưu trữ.
-2. **Chia sẻ đối tượng được tham chiếu**: hai container riêng vẫn có thể trỏ đến cùng một đối tượng con.
+1. **Sharing container backing storage**: two names access the same storage slots/positions.
+2. **Sharing referenced objects**: two separate containers can still point to the same inner object.
 
-Muốn có một **ảnh chụp dữ liệu hoàn toàn độc lập** khi bên trong chứa đối tượng thay đổi được, phải xem xét bản sao sâu hoặc thiết kế dữ liệu bất biến. *Shallow copy* chỉ tách các vị trí của container ngoài.
+To obtain a **completely independent data snapshot** when mutable objects are nested inside, consider a deep copy or immutable data design. A *shallow copy* only separates the outer container's slots.
 
-## 4. Cơ chế thứ hai: khung nhìn (*view*) dùng chung bộ nhớ
+## 4. Mechanism Two: A View Sharing Backing Memory
 
-Khung nhìn thường chỉ lưu một ít thông tin mô tả, chẳng hạn:
+A view typically stores just a small piece of descriptive metadata, such as:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| **base / buffer** | Nơi dữ liệu thực được lưu. |
-| **offset** | Vị trí phần tử đầu của view trong bộ nhớ nền. |
-| **length / shape** | Số phần tử hoặc kích thước từng chiều được view biểu diễn. |
-| **stride / step** | Khoảng dịch giữa hai phần tử liên tiếp theo thứ tự logic của view. |
-| **dtype / itemsize** | Kiểu và kích thước một phần tử khi hệ thống dùng bộ đệm nhị phân. |
-| **read-only flag** | View có được phép ghi vào vùng dữ liệu đang nhìn hay không. |
+| **base / buffer** | Where the actual data is stored. |
+| **offset** | Position of the view's first element in the backing memory. |
+| **length / shape** | Number of elements or dimension sizes represented by the view. |
+| **stride / step** | Spacing between two consecutive elements in the view's logical order. |
+| **dtype / itemsize** | Type and byte size of one element when the system uses binary buffers. |
+| **read-only flag** | Whether the view is allowed to write into the underlying data region. |
 
-Trong mô hình mảng một chiều với stride tính bằng **số phần tử**, vị trí logic **i** của view tương ứng với:
+In a 1D array model with stride measured in **elements**, logical position **i** of the view corresponds to:
 
 \[
 \text{index}_{\text{base}}(i)=offset+i\cdot stride,\quad 0\le i<length.
 \]
 
-Ở các API dùng **byte stride**, địa chỉ được tính bằng:
+In APIs using **byte stride**, the address is computed by:
 
 \[
 \text{address}(i)=\text{baseAddress}+\text{byteOffset}+i\cdot\text{byteStride}.
 \]
 
-Hai công thức là mô hình khái quát: cần chú ý stride đang đo bằng **phần tử hay byte**. Với mảng nhiều chiều, công thức tổng quát trở thành tổng các thành phần chỉ mục và stride theo từng chiều.
+Both formulas are general models: pay attention to whether stride is measured in **elements or bytes**. For multidimensional arrays, the general formula becomes the sum of index-times-stride terms across each dimension.
 
 ~~~text
 base:        [10][20][30][40][50][60]
 index:        0   1   2   3   4   5
 
 view: offset=1, length=3, stride=2
-logic i:      0       1       2
+logical i:    0       1       2
               │       │       │
               ▼       ▼       ▼
 base index:   1       3       5
 value:       20      40      60
 ~~~
 
-Vì không cần sao chép tất cả các phần tử, việc tạo view từ một đoạn mảng thường là **O(1) thời gian** và **O(1) bộ nhớ metadata** đối với mô hình có số chiều cố định. Đọc một phần tử theo chỉ mục của view thường O(1) nhờ phép tính địa chỉ. Tuy vậy, **duyệt toàn bộ k phần tử vẫn cần O(k)**; bước nhảy lớn có thể làm giảm hiệu quả cache so với đoạn liên tục.
+Because no elements need to be copied, creating a view of an array segment is typically **O(1) time** and **O(1) metadata space** in a fixed-dimension model. Reading one element by view index is typically O(1) via address calculation. Even so, **traversing all k elements still takes O(k)**; large strides can reduce cache efficiency compared to a contiguous segment.
 
-### Ví dụ view trên bộ đệm bằng Python memoryview
+### Buffer View Example Using Python `memoryview`
 
-**memoryview** có thể tạo view trên đối tượng hỗ trợ giao thức buffer như **bytearray**:
+**memoryview** can create a view over objects supporting the buffer protocol, such as **bytearray**:
 
 ~~~python
 buffer = bytearray([10, 20, 30, 40, 50])
@@ -172,64 +172,64 @@ assert list(buffer) == [10, 99, 30, 40, 50]
 buffer[2] = 77
 assert list(view) == [99, 77, 40]
 
-independent = bytes(view)  # Tạo bản sao bất biến của nội dung hiện tại.
+independent = bytes(view)  # Create an immutable copy of current contents.
 buffer[1] = 11
 assert independent == bytes([99, 77, 40])
 assert list(view) == [11, 77, 40]
 ~~~
 
-Ví dụ cho thấy hai chiều:
+The example demonstrates both directions:
 
-- **Ghi qua view** làm thay đổi phần tử tương ứng trong buffer gốc nếu buffer và view cho phép ghi.
-- **Ghi qua buffer** cũng hiển thị qua view khi chúng cùng tham chiếu đến vùng dữ liệu đó.
+- **Writing through the view** mutates the corresponding element in the original buffer if both buffer and view allow writes.
+- **Writing through the buffer** is also visible through the view while they reference that same data region.
 
-Khung nhìn trên bộ đệm **không nhất thiết có thể thay đổi độ dài**. Với Python, **memoryview** không hỗ trợ thao tác thêm/xóa làm thay đổi kích thước view. Trong khi một memoryview còn xuất vùng đệm của **bytearray**, các thao tác cần thay đổi kích thước bytearray có thể gây **BufferError**. Những chi tiết này là quy tắc cụ thể của Python, không phải thuộc tính chung của mọi API view.
+A buffer view **cannot necessarily change length**. In Python, **memoryview** does not support append/delete operations that resize the view. While a `memoryview` still exports the buffer of a **bytearray**, operations that would resize the `bytearray` can raise **BufferError**. These details are Python-specific rules, not universal properties of every view API.
 
-## 5. Khác nhau giữa bản sao và view khi sửa dữ liệu
+## 5. Differences Between Copies and Views When Mutating Data
 
-Giả sử ban đầu **A = [5, 10, 15, 20]** và ta chọn đoạn chỉ mục 1 đến trước 3.
+Suppose initially **A = [5, 10, 15, 20]** and we select indices 1 up to (not including) 3.
 
-| Tình huống | Bản sao của A[1:3] | View của A[1:3] |
+| Scenario | Copy of A[1:3] | View of A[1:3] |
 | --- | --- | --- |
-| Đọc ngay sau khi tạo | [10, 15] | [10, 15] |
-| Ghi phần tử đầu của kết quả thành 99 | A thường giữ [5, 10, 15, 20] | Nếu view ghi được, A thành [5, 99, 15, 20] |
-| Sau khi A[2] thành 77 | Bản sao vẫn giữ giá trị cũ ở ô tương ứng | View thấy 77 ở phần tử thứ hai |
-| Dung lượng tăng thêm để tạo kết quả dài k | O(k) cho container mới | Thường O(1) metadata |
-| Quyền sở hữu dữ liệu | Container mới sở hữu vùng chứa của mình | Phụ thuộc vùng nhớ/đối tượng nguồn |
-| Thời gian tạo | Thường O(k) | Thường O(1) |
-| Thời gian duyệt k phần tử | O(k) | O(k), có thể khác hiệu quả cache |
+| Read immediately after creation | [10, 15] | [10, 15] |
+| Write 99 to the first element of the result | A typically stays [5, 10, 15, 20] | If writable, A becomes [5, 99, 15, 20] |
+| After A[2] becomes 77 | Copy keeps the old value in its slot | View sees 77 at its second element |
+| Extra space to create length-k result | O(k) for the new container | Typically O(1) metadata |
+| Data ownership | New container owns its own slots | Depends on source memory/object |
+| Creation time | Typically O(k) | Typically O(1) |
+| Time to traverse k elements | O(k) | O(k), possibly different cache efficiency |
 
-Các dòng mô tả **cùng một mức ô dữ liệu**. Với bản sao nông chứa các tham chiếu đến đối tượng con, việc sửa **bên trong** đối tượng con vẫn có thể được quan sát từ cả hai phía.
+These rows describe **the same slot level**. For a shallow copy holding references to inner objects, mutating **inside** an inner object can still be observed from both sides.
 
-**View không mặc nhiên ghi được:** có view chỉ đọc, view trên dữ liệu bất biến hoặc view có quy tắc kiểm tra quyền ghi riêng. Đồng thời, một số API dùng **copy-on-write**: ban đầu chia sẻ dữ liệu nhưng tự tạo bản sao khi ghi. Vì vậy “view” trong tài liệu của thư viện cụ thể cần được kiểm tra về quyền ghi, thời điểm sao chép và hành vi khi nguồn thay đổi.
+**Views are not automatically writable:** there exist read-only views, views over immutable data, and views with specific write-permission checks. Meanwhile, some APIs use **copy-on-write**: initially sharing data but creating a copy when written. Therefore, "view" in a specific library's documentation must be checked for writability, copy timing, and behavior when the source mutates.
 
-## 6. Cùng tên “slice”, ngữ nghĩa phụ thuộc kiểu dữ liệu và thư viện
+## 6. Same Name "Slice", Semantics Depend on Type and Library
 
-Không nên học thuộc “slice luôn copy” hoặc “slice luôn view”. Một số API thông dụng:
+Do not memorize "slice always copies" or "slice is always a view". Several common APIs:
 
-| Ngôn ngữ/API | Biểu thức ví dụ | Kết quả |
+| Language / API | Example Expression | Result |
 | --- | --- | --- |
-| Python **list** | **a[1:4]** | List mới, **bản sao nông** của các phần tử được chọn. |
-| Python **tuple** | **t[1:4]** | Tuple biểu diễn đoạn được chọn; dữ liệu bất biến ở cấp tuple, không nên suy luận có thể ghi qua view. |
-| Python **bytearray** | **b[1:4]** | Bytearray mới có các byte được sao chép. |
-| Python **memoryview** | **memoryview(b)[1:4]** | View trên buffer chia sẻ dữ liệu, tùy khả năng ghi của nguồn. |
-| **NumPy ndarray** | **a[1:4]** (basic slicing) | Thường trả view chia sẻ dữ liệu; **advanced indexing** thường tạo bản sao. |
-| JavaScript **Array** | **a.slice(1, 4)** | Array mới chứa các giá trị/tham chiếu được sao chép nông. |
-| JavaScript **TypedArray** | **a.subarray(1, 4)** | View mới trên cùng **ArrayBuffer**. |
-| JavaScript **TypedArray** | **a.slice(1, 4)** | TypedArray mới chứa dữ liệu được sao chép. |
-| Java **Arrays.copyOfRange** | **Arrays.copyOfRange(a, 1, 4)** | Mảng mới chứa đoạn sao chép. |
-| C++ **std::span** | **std::span(a).subspan(1, 3)** | View mượn dữ liệu, không sở hữu vùng lưu trữ. |
-| Rust **slice** | **&a[1..4]** | Tham chiếu lát cắt, mượn vùng dữ liệu và được kiểm soát bằng hệ thống borrow/lifetime. |
+| Python **list** | **a[1:4]** | New list, **shallow copy** of selected elements. |
+| Python **tuple** | **t[1:4]** | Tuple representing selected segment; immutable at tuple level, do not infer view-based writes. |
+| Python **bytearray** | **b[1:4]** | New bytearray with copied bytes. |
+| Python **memoryview** | **memoryview(b)[1:4]** | View over buffer sharing data, depending on source writability. |
+| **NumPy ndarray** | **a[1:4]** (basic slicing) | Usually returns a view sharing data; **advanced indexing** usually creates a copy. |
+| JavaScript **Array** | **a.slice(1, 4)** | New Array containing shallow-copied values/references. |
+| JavaScript **TypedArray** | **a.subarray(1, 4)** | New view over the same **ArrayBuffer**. |
+| JavaScript **TypedArray** | **a.slice(1, 4)** | New TypedArray containing copied data. |
+| Java **Arrays.copyOfRange** | **Arrays.copyOfRange(a, 1, 4)** | New array containing copied segment. |
+| C++ **std::span** | **std::span(a).subspan(1, 3)** | Non-owning borrowing view over storage. |
+| Rust **slice** | **&a[1..4]** | Slice reference, borrowing storage controlled by the borrow/lifetime system. |
 
-**Chú ý:** hai loại “bản sao” trong bảng có thể khác nhau ở mức phần tử. Mảng số nguyên thường sao chép giá trị; mảng chứa đối tượng có thể sao chép **tham chiếu**. Các API cũng khác nhau ở hành vi nếu **start/stop** vượt giới hạn.
+**Note:** the two kinds of "copy" in the table can differ at the element level. Integer arrays usually copy values; object arrays may copy **references**. APIs also differ in how they handle out-of-bounds **start/stop** values.
 
-### JavaScript: Array.slice so với TypedArray.subarray
+### JavaScript: `Array.slice` vs. `TypedArray.subarray`
 
 ~~~javascript
 const list = [10, 20, 30, 40];
 const copied = list.slice(1, 3);
 copied[0] = 999;
-console.assert(list[1] === 20); // Array.slice: bản sao nông.
+console.assert(list[1] === 20); // Array.slice: shallow copy.
 
 const original = new Uint8Array([10, 20, 30, 40]);
 const viewed = original.subarray(1, 3);
@@ -244,19 +244,19 @@ console.assert(viewed[1] === 88);
 console.assert(detachedCopy[1] === 30);
 ~~~
 
-Ở đây **subarray** và **slice** đều mô tả cùng khoảng chỉ mục, nhưng một bên chia sẻ **ArrayBuffer**, một bên cấp phát bộ đệm riêng. Khi làm việc với buffer có khả năng **detach/resize**, phải đọc thêm hợp đồng của từng kiểu view vì tình trạng bộ đệm nguồn có thể ảnh hưởng tính hợp lệ hoặc độ dài view.
+Here **subarray** and **slice** describe the same index interval, yet one shares the **ArrayBuffer** while the other allocates its own buffer. When working with buffers that can **detach/resize**, check the specific view type's contract because source buffer state can affect view validity or length.
 
-### NumPy: basic slicing, advanced indexing và stride
+### NumPy: Basic Slicing, Advanced Indexing, and Strides
 
-Trong thư viện NumPy, cú pháp trông rất giống Python list nhưng cách chia sẻ bộ nhớ khác:
+In NumPy, syntax looks very much like Python lists, yet memory sharing behaves differently:
 
 ~~~python
-# Cần cài NumPy để chạy ví dụ này.
+# NumPy must be installed to run this example.
 import numpy as np
 
 a = np.array([10, 20, 30, 40, 50, 60])
-view = a[1:6:2]       # Basic slicing: view gồm a[1], a[3], a[5].
-copy = a[[1, 3, 5]]   # Advanced indexing: tạo bản sao.
+view = a[1:6:2]       # Basic slicing: view of a[1], a[3], a[5].
+copy = a[[1, 3, 5]]   # Advanced indexing: creates a copy.
 
 assert np.shares_memory(a, view)
 assert not np.shares_memory(a, copy)
@@ -269,67 +269,67 @@ isolated = a[1:4].copy()
 assert not np.shares_memory(a, isolated)
 ~~~
 
-Một view NumPy có thể **không liên tục trong bộ nhớ**, chẳng hạn khi dùng bước nhảy 2, đảo chiều hoặc lấy một cột từ ma trận lưu theo hàng. Truy cập từng phần tử vẫn thực hiện được nhờ stride; tuy nhiên thuật toán cần vùng liên tục đôi khi phải tạo bản sao. Cách kiểm tra thực tế nên dùng **np.shares_memory** hoặc cơ chế tương ứng; thuộc tính **.base** không nhất thiết trỏ trực tiếp tới biến mảng gốc ban đầu vì có thể tồn tại chuỗi nhiều view.
+A NumPy view can be **non-contiguous in memory**, such as when using step 2, reversing, or extracting a column from a row-major matrix. Element access still works via strides; however, algorithms needing a contiguous region sometimes must make a copy. To verify sharing in practice, use **np.shares_memory** or equivalent checks; the **.base** attribute does not necessarily point directly to the original variable because chains of views can exist.
 
-## 7. Slice assignment khác slice expression
+## 7. Slice Assignment Differs from Slice Expressions
 
-Trong Python, điều quan trọng là phân biệt **lấy lát cắt rồi ghi vào bản sao** với **gán trực tiếp vào lát cắt ở vế trái**.
+In Python, it is important to distinguish **taking a slice and mutating the copy** from **assigning directly to a slice on the left-hand side**.
 
 ~~~python
 a = [10, 20, 30, 40]
 
-part = a[1:3]        # Tạo list mới: [20, 30].
+part = a[1:3]        # Creates a new list: [20, 30].
 part[0] = 99
 assert a == [10, 20, 30, 40]
 
-a[1:3] = [70, 80]    # Thay trực tiếp đoạn trong a.
+a[1:3] = [70, 80]    # Replaces the segment directly inside a.
 assert a == [10, 70, 80, 40]
 
-a[1:3] = [5]         # Slice assignment có thể đổi độ dài list.
+a[1:3] = [5]         # Slice assignment can change list length.
 assert a == [10, 5, 40]
 ~~~
 
-Biểu thức **a[1:3]** ở vế phải của phép gán tạo **list mới**; cú pháp **a[1:3] = ...** ở vế trái yêu cầu **cập nhật chính list a**. Không thể dùng kết luận “list slicing tạo bản sao” để suy ra việc gán lát cắt ở vế trái không sửa mảng gốc.
+The expression **a[1:3]** on the right-hand side of an assignment creates a **new list**; the syntax **a[1:3] = ...** on the left-hand side requests **mutating `a` itself**. You cannot take "list slicing makes a copy" and infer that left-hand slice assignment leaves the original list untouched.
 
-Với lát cắt có bước nhảy khác 1, Python yêu cầu số phần tử gán vào **bằng đúng** số vị trí được chọn:
+With non-unit steps, Python requires the number of assigned elements to **equal** the number of selected positions:
 
 ~~~python
 a = [0, 1, 2, 3, 4, 5]
 a[::2] = [10, 20, 30]
 assert a == [10, 1, 20, 3, 30, 5]
 
-# a[::2] = [100, 200] -> ValueError: số phần tử không khớp.
+# a[::2] = [100, 200] -> ValueError: element count mismatch.
 ~~~
 
-Phép gán đoạn có thể làm dịch chuyển phần tử phía sau và thay đổi kích thước list, nên thường phải xét chi phí **O(n + k)** theo độ dài list và số mục thêm/thay; kết quả chi tiết phụ thuộc trường hợp và cài đặt. Với một view cố định độ dài như **memoryview**, không thể dùng kiểu gán này để tùy ý làm dài/ngắn buffer.
+Slice assignment can shift trailing elements and resize the list, so one must typically consider **O(n + k)** cost in list length and inserted/replaced count; exact cost depends on the case and implementation. For a fixed-length view like **memoryview**, this syntax cannot be used to arbitrarily lengthen or shrink the buffer.
 
-## 8. Lát cắt nhiều chiều và tính liên tục bộ nhớ
+## 8. Multidimensional Slices and Memory Contiguity
 
-Mảng hai chiều có thể được biểu diễn theo **hàng liên tục** hoặc **cột liên tục** trong bộ nhớ. Với mảng lưu theo hàng (*row-major*), phần tử tiếp theo trên **cùng hàng** thường sát nhau hơn phần tử tiếp theo trên **cùng cột**.
+A 2D array can be represented in **row-contiguous** or **column-contiguous** memory. With **row-major** storage, the next element in the **same row** is typically closer in memory than the next element in the **same column**.
 
 ~~~text
-Ma trận 3 × 4:
+3 × 4 Matrix:
              c0  c1  c2  c3
         r0  [ 1,  2,  3,  4 ]
         r1  [ 5,  6,  7,  8 ]
         r2  [ 9, 10, 11, 12 ]
 
-Lưu row-major dạng phẳng:
+Flat row-major storage:
 [1][2][3][4][5][6][7][8][9][10][11][12]
 
-Lấy cột c1: [2, 6, 10]
-  Các giá trị cách nhau 4 phần tử trong vùng lưu trữ.
+Column c1: [2, 6, 10]
+  Values are spaced 4 elements apart in storage.
 ~~~
 
-Một view của cột có thể giữ **offset** đến phần tử đầu và **stride = độ dài hàng**. Không cần sao chép dữ liệu chỉ để biểu diễn cột, nhưng việc duyệt cột có thể chạm nhiều dòng cache hơn việc duyệt một hàng liên tục.
+A column view can store an **offset** to its first element and **stride = row length**. No copy is needed merely to represent the column, yet traversing a column can touch more cache lines than traversing a contiguous row.
 
-Ví dụ NumPy:
+NumPy example:
 
 ~~~python
 import numpy as np
 
 matrix = np.arange(12).reshape(3, 4)
-column = matrix[:, 1]          # View chứa [1, 5, 9].
+column = matrix[:, 1]          # View containing [1, 5, 9].
 
 assert column.tolist() == [1, 5, 9]
 assert np.shares_memory(matrix, column)
@@ -337,46 +337,46 @@ assert np.shares_memory(matrix, column)
 column[0] = -1
 assert matrix[0, 1] == -1
 
-continuous = column.copy()    # Bản sao để xử lý riêng.
+continuous = column.copy()    # Copy for separate processing.
 continuous[0] = 777
 assert matrix[0, 1] == -1
 ~~~
 
-Trong một ndarray, địa chỉ phần tử hai chiều thường được tính theo:
+In an `ndarray`, a 2D element address is typically computed by:
 
 \[
 \text{address}(i,j)=\text{baseAddress}+\text{offset}+i\cdot s_0+j\cdot s_1,
 \]
 
-với **s₀**, **s₁** là stride theo **byte**. Một phép **chuyển vị (transpose)** thường có thể tạo view bằng cách hoán đổi shape và strides, nhưng không phải mọi phép biến đổi kích thước đều đảm bảo không sao chép. Việc **reshape** có thể tạo view hoặc copy tùy bố cục dữ liệu và điều kiện của API.
+where **s₀**, **s₁** are **byte** strides. A **transpose** can usually create a view by swapping shape and strides, though not every shape transformation guarantees zero-copy. **Reshape** may return a view or a copy depending on data layout and API conditions.
 
-Khi chọn giữa view và bản sao, cân nhắc hai chi phí: **thời gian sao chép ngay lúc tạo** và **chi phí truy cập nhiều lần sau đó**. Sao chép một lần sang vùng liên tục đôi khi có lợi nếu thuật toán duyệt lại rất nhiều lần trên đoạn không liên tục; với một lượt đọc ngắn, view thường tiết kiệm công hơn.
+When choosing between a view and a copy, weigh two costs: **immediate copy cost at creation** vs. **repeated access cost afterward**. Copying once to a contiguous region can pay off if an algorithm repeatedly traverses a non-contiguous slice; for a single short pass, a view typically saves work.
 
-## 9. Vòng đời mảng gốc, aliasing và tính hợp lệ của view
+## 9. Original Array Lifetime, Aliasing, and View Validity
 
-**Aliasing** xảy ra khi nhiều tên/đối tượng truy cập cùng một vùng dữ liệu. Đây là thuộc tính mạnh của view nhưng cũng là nguồn lỗi:
+**Aliasing** occurs when multiple names or objects access the same memory region. This is a strength of views, yet also a source of bugs:
 
 ~~~text
                ┌──────────────┐
- view_1 ───────►│              │
-               │  BUFFER GỐC  │
- view_2 ───────►│              │
+ view_1 ──────►│              │
+               │ ORIG BUFFER  │
+ view_2 ──────►│              │
                └──────────────┘
 
-Thay đổi qua view_1 có thể làm view_2 quan sát được dữ liệu mới.
+Mutating via view_1 can cause view_2 to observe new data.
 ~~~
 
-Khi dùng view, cần trả lời rõ:
+When using views, answer clearly:
 
-- **Ai sở hữu vùng nhớ?** View chỉ mượn bộ nhớ hay giữ tham chiếu mạnh để nguồn không bị thu hồi?
-- **Mảng gốc có thể đổi kích thước không?** Thêm phần tử làm cấp phát lại có khiến view trỏ vào vùng đã cũ?
-- **View có thể sửa dữ liệu không?** Nếu có, những thành phần nào khác sẽ quan sát sự thay đổi?
-- **Có nhiều luồng cùng đọc/ghi không?** View không tự đảm bảo đồng bộ hóa hoặc tránh *data race*.
-- **Có cần lưu kết quả lâu dài không?** Nếu dữ liệu gốc sẽ bị tái sử dụng hoặc bị giải phóng, bản sao có thể là lựa chọn an toàn hơn.
+- **Who owns the memory?** Does the view merely borrow memory, or hold a strong reference preventing reclamation of the source?
+- **Can the original array resize?** Could appending elements trigger reallocation and leave the view pointing to stale storage?
+- **Can the view mutate data?** If so, which other components will observe the changes?
+- **Do multiple threads read/write concurrently?** Views do not automatically provide synchronization or prevent *data races*.
+- **Does the result need long-term retention?** If the source will be reused or freed, a copy may be the safer choice.
 
-### Ví dụ về vòng đời trong C++ và Rust
+### Lifetime Examples in C++ and Rust
 
-**std::span** trong C++ là khung nhìn không sở hữu. Ví dụ sau hợp lệ khi vector không thay đổi dung lượng trong khoảng đang sử dụng span:
+**std::span** in C++ is a non-owning view. The example below is valid as long as the vector does not reallocate while the span is in use:
 
 ~~~cpp
 #include <span>
@@ -385,55 +385,55 @@ Khi dùng view, cần trả lời rõ:
 std::vector<int> values{10, 20, 30, 40};
 std::span<int> view(values.data() + 1, 2);
 
-view[0] = 99;          // values[1] trở thành 99.
-// Không gọi thao tác có thể làm vector cấp phát lại
-// trong khi vẫn truy cập view cũ.
+view[0] = 99;          // values[1] becomes 99.
+// Do not call operations that could reallocate the vector
+// while still accessing the old view.
 ~~~
 
-Nếu **std::vector** phải **cấp phát lại** sau thao tác như **push_back**, con trỏ/span trỏ vào vùng lưu trữ cũ bị vô hiệu; tiếp tục truy cập qua nó là hành vi không hợp lệ. Nếu vector chỉ bị gán các giá trị mới mà vùng lưu trữ và vị trí tương ứng còn hợp lệ, span vẫn nhìn thấy giá trị mới. **std::span** không quản lý vòng đời bộ nhớ thay cho người dùng.
+If **std::vector** **reallocates** after an operation like **push_back**, pointers/spans to the old storage become invalidated; continuing to access through them is undefined behavior. If the vector only gets new values assigned while storage and positions remain valid, the span still sees the new values. **std::span** does not manage memory lifetimes for the user.
 
-Trong Rust, một **slice** như **&a[1..3]** mượn dữ liệu, còn trình biên dịch kiểm soát quy tắc mượn và vòng đời trong mã Rust an toàn; các thao tác thay đổi kích thước container có thể bị cấm khi còn một phép mượn không tương thích. Điều này giúp ngăn một lớp lỗi con trỏ treo ngay ở thời điểm biên dịch, nhưng vẫn cần hiểu quy tắc sở hữu và những trường hợp dùng mã unsafe/FFI.
+In Rust, a **slice** such as **&a[1..3]** borrows data, and the compiler enforces borrow and lifetime rules in safe Rust; operations resizing the container are rejected while an incompatible borrow is active. This prevents a class of dangling-pointer bugs at compile time, though ownership rules and `unsafe`/FFI cases still require care.
 
-Python **memoryview** thường giữ nguồn buffer theo cơ chế giao thức buffer, đồng thời đối tượng cung cấp buffer có thể bị hạn chế thay đổi kích thước. Các cơ chế khác nhau này cùng nhằm xử lý câu hỏi **view còn hợp lệ khi dữ liệu nguồn thay đổi hay không**.
+Python's **memoryview** typically retains the buffer source via the buffer protocol, while the buffer-providing object may restrict resizing. These different mechanisms all address **whether a view remains valid when the source data changes**.
 
-### View nhỏ có thể giữ bộ đệm lớn tồn tại
+### Small Views Can Keep Large Buffers Alive
 
-Giả sử một bộ đệm lớn chứa hàng triệu byte, nhưng hệ thống chỉ cần giữ lại đoạn 16 byte. Nếu lưu một view tham chiếu về buffer, **toàn bộ vùng bộ nhớ nguồn có thể tiếp tục được giữ sống** dù chỉ dùng 16 byte. Sao chép 16 byte sang một vùng nhỏ riêng đôi khi **tiết kiệm bộ nhớ dài hạn** hơn giữ một view.
+Suppose a large buffer holds millions of bytes, yet the system only needs to keep a 16-byte segment. Storing a view referencing that buffer can **keep the entire source memory region alive** even though only 16 bytes are used. Copying 16 bytes into a small separate buffer sometimes **saves long-term memory** over keeping a view.
 
-Đây là một đánh đổi không hiển hiện nếu chỉ nhìn O(1) bộ nhớ phụ của view: **metadata nhỏ** không đồng nghĩa **tổng bộ nhớ đang bị giữ sống nhỏ**.
+This tradeoff is invisible if you only look at a view's O(1) auxiliary space: **small metadata** does not imply **small retained memory**.
 
-## 10. Lát cắt chồng lấn và thao tác cập nhật
+## 10. Overlapping Slices and Update Operations
 
-Hai view có thể trỏ đến các đoạn **chồng lấn** của cùng mảng gốc:
+Two views can point to **overlapping** segments of the same original array:
 
 ~~~text
 A       [ 0 ][ 1 ][ 2 ][ 3 ][ 4 ][ 5 ]
 view X       [ 1 ][ 2 ][ 3 ]
 view Y             [ 2 ][ 3 ][ 4 ]
                          ↑
-                X và Y cùng nhìn vị trí 2, 3
+                X and Y both view positions 2, 3
 ~~~
 
-Ghi vào phần giao nhau qua view X có thể đổi những gì view Y đọc được. Lỗi tinh vi xuất hiện nếu thuật toán **vừa đọc vùng nguồn, vừa ghi vùng đích chồng lấn** mà giả định dữ liệu nguồn không thay đổi.
+Writing to the intersection through view X changes what view Y reads. Subtle bugs appear when an algorithm **reads from a source region and writes to an overlapping destination** while assuming source data stays intact.
 
-Ví dụ, ý định “dịch phải một đoạn một vị trí”:
+For example, intending to "shift a segment right by one position":
 
 ~~~text
-Ban đầu:  [1, 2, 3, 4, 5]
-Mục tiêu: [1, 1, 2, 3, 5]
+Initial:  [1, 2, 3, 4, 5]
+Goal:     [1, 1, 2, 3, 5]
 
-Nếu đi từ trái qua phải và ghi đè trực tiếp:
+If iterating left-to-right and overwriting directly:
   A[2] = A[1]
-  A[3] = A[2]   <- A[2] đã bị thay!
-  kết quả có thể sai.
+  A[3] = A[2]   <- A[2] was already overwritten!
+  result can be wrong.
 
-Phải chọn thứ tự ghi phù hợp (từ phải qua trái),
-hoặc dùng vùng tạm / API có ngữ nghĩa xử lý overlap rõ ràng.
+Must choose the right write direction (right-to-left),
+or use a temporary buffer / API with explicit overlap-handling semantics.
 ~~~
 
-Trường hợp này liên quan đến **copying semantics**: các API như **memmove** trong C có ngữ nghĩa xử lý vùng nguồn/đích chồng lấn; **memcpy** yêu cầu vùng không chồng lấn theo hợp đồng của nó. Tương tự, NumPy hoặc các thư viện khác có thể tạo vùng tạm cho một số biểu thức gán, nhưng không nên suy ra mọi phép toán với view đều tự bảo vệ khỏi hiệu ứng chồng lấn.
+This ties directly to **copying semantics**: C APIs like **memmove** have overlap-handling semantics for overlapping source and destination; **memcpy** requires non-overlapping regions per its contract. Similarly, NumPy or other libraries may create temporaries for certain assignment expressions, yet you should never assume every view operation automatically protects against overlap effects.
 
-Trong Python list, thao tác **a[1:4] = a[0:3]** có vế phải tạo list mới trước khi thay đoạn, vì vậy có ảnh chụp tạm của ba ô ở cấp container:
+In Python lists, **a[1:4] = a[0:3]** evaluates the right-hand side into a new list before replacing the slice, thus taking a temporary snapshot of the three slots at the container level:
 
 ~~~python
 a = [1, 2, 3, 4, 5]
@@ -441,46 +441,46 @@ a[1:4] = a[0:3]
 assert a == [1, 1, 2, 3, 5]
 ~~~
 
-Khi chuyển thuật toán sang view chia sẻ vùng nhớ, phải kiểm tra lại thứ tự cập nhật và hợp đồng xử lý chồng lấn.
+When porting an algorithm to shared-memory views, re-verify update ordering and overlap contracts.
 
-## 11. Đánh giá độ phức tạp: chi phí tạo và chi phí sử dụng
+## 11. Complexity Evaluation: Creation Cost vs. Usage Cost
 
-Giả sử mảng gốc có **n** phần tử, đoạn được chọn có **k** phần tử và view có số chiều cố định.
+Suppose the original array has **n** elements, the selected segment has **k** elements, and views have a fixed number of dimensions.
 
-| Thao tác | Tạo bản sao đoạn k phần tử | Tạo view đoạn k phần tử |
+| Operation | Creating Copy of k-Element Segment | Creating View of k-Element Segment |
 | --- | --- | --- |
-| **Khởi tạo kết quả** | O(k) thời gian | Thường O(1) thời gian |
-| **Bộ nhớ tăng thêm lúc tạo** | O(k) cho phần tử/tham chiếu được sao chép | Thường O(1) metadata |
-| **Đọc một phần tử theo chỉ mục hợp lệ** | O(1) | Thường O(1) nếu biểu diễn bằng offset/stride |
-| **Ghi một phần tử** | O(1) vào bản sao, nếu ghi được | Thường O(1) vào vùng chung, nếu ghi được |
-| **Duyệt tất cả k phần tử** | O(k) | O(k) |
-| **Tách hẳn dữ liệu khỏi nguồn** | Container đã tách ở mức ô lưu trữ, nhưng có thể còn chia sẻ đối tượng con | Cần tạo bản sao thực sự để tách vùng dữ liệu |
-| **Truy cập theo stride lớn** | Có thể liên tục sau khi sao chép | Có thể kém cục bộ cache dù Big-O không đổi |
+| **Result initialization** | O(k) time | Typically O(1) time |
+| **Extra space at creation** | O(k) for copied elements/references | Typically O(1) metadata |
+| **Read one element at valid index** | O(1) | Typically O(1) when represented with offset/stride |
+| **Write one element** | O(1) into copy, if writable | Typically O(1) into shared region, if writable |
+| **Traverse all k elements** | O(k) | O(k) |
+| **Detach data completely from source** | Container is detached at slot level, though inner objects may still be shared | Must create an actual copy to separate storage |
+| **Access with large stride** | Can be contiguous after copying | May have poorer cache locality even with same Big-O |
 
-**Giả định quan trọng:** bảng mô tả các API slice/view thông dụng. Không phải view bất kỳ nào cũng có truy cập O(1): một khung nhìn được định nghĩa bằng thuật toán lọc/biến đổi tùy ý có thể có chi phí khác. Việc sao chép phần tử phức tạp cũng có thể đắt hơn một thao tác gán cố định. Khi phân tích, cần nêu rõ kiểu dữ liệu và mô hình chi phí.
+**Important assumption:** the table describes standard slice/view APIs. Not every arbitrary view has O(1) access: a view defined via an arbitrary filter or transformation can have different costs. Copying complex objects can also cost more than a fixed assignment. When analyzing, state the data type and cost model explicitly.
 
-### Ví dụ quyết định theo số lượt dùng
+### Decision Example by Usage Count
 
-Giả sử cần lấy một cột gồm **k = 100.000** số từ ma trận và xử lý:
+Suppose you need a column of **k = 100,000** numbers from a matrix and process it:
 
-- **Một lần duyệt**: view tránh một lần sao chép O(k); có thể thích hợp nếu truy cập đủ nhanh.
-- **Một nghìn lần duyệt**: nếu cột cách nhau nhiều byte, bản sao liên tục có thể cải thiện tính cục bộ của nhiều lần duyệt, đủ để bù chi phí sao chép ban đầu.
-- **Cần sửa cột của ma trận gốc**: view ghi được phù hợp với ý định; bản sao đòi hỏi bước ghi ngược lại.
-- **Cần giữ kết quả sau khi giải phóng/đổi buffer nguồn**: bản sao độc lập giúp quản lý vòng đời dễ hơn.
+- **Single pass**: a view avoids an O(k) copy; suitable if access is fast enough.
+- **One thousand passes**: if column elements are spaced far apart in bytes, a contiguous copy can improve cache locality across a thousand passes enough to outweigh the initial copy cost.
+- **Need to mutate the original matrix column**: a writable view matches intent; a copy would require writing results back.
+- **Need to retain results after freeing/reusing source buffer**: an independent copy simplifies lifetime management.
 
-Không thể kết luận phương án nào nhanh hơn chỉ dựa vào Big-O: cả một nghìn lượt duyệt đều là O(1000k), trong khi hằng số phụ thuộc stride, cache, kích thước kiểu dữ liệu và cách thư viện tối ưu. **Đo với tải thật** là bước tiếp theo sau phân tích.
+You cannot determine which is faster from Big-O alone: both a thousand passes are O(1000k), whereas constant factors depend on stride, cache, data type size, and library optimizations. **Benchmarking on real workloads** is the follow-up step after analysis.
 
-## 12. Ứng dụng thực tế trong thuật toán và cấu trúc dữ liệu
+## 12. Practical Applications in Algorithms and Data Structures
 
-### 12.1. Chia để trị trên mảng
+### 12.1. Divide and Conquer on Arrays
 
-Trong một thuật toán xử lý đoạn, có thể đệ quy trên nửa trái và nửa phải. Nếu ở mỗi tầng lại **sao chép** lát cắt, tổng thời gian và số lần cấp phát có thể cao hơn cách chỉ **truyền cặp chỉ mục (lo, hi)**.
+In a segment-processing algorithm, you may recurse on the left and right halves. If each recursion level **copies** a slice, total time and allocations can be much higher than simply **passing an index pair (lo, hi)**.
 
-Ví dụ hàm tìm tổng theo chia để trị bằng khoảng nửa mở:
+Example divide-and-conquer sum using half-open intervals:
 
 ~~~python
 def sum_range(a, lo, hi):
-    """Tính tổng a[lo:hi] mà không tạo list con."""
+    """Compute sum of a[lo:hi] without creating sublists."""
     if hi <= lo:
         return 0
     if hi - lo == 1:
@@ -494,18 +494,18 @@ assert sum_range(data, 0, len(data)) == 21
 assert sum_range(data, 1, 4) == 9
 ~~~
 
-Mỗi nút đệ quy truyền **hai chỉ số**, nên không phải cấp phát mảng chứa đoạn dữ liệu. Ví dụ trên không phải cách tính tổng nhanh hơn **sum(a)** trong Python; nó chỉ minh họa ý nghĩa của việc biểu diễn **đoạn bằng ranh giới**, hữu ích ở một số thuật toán chia để trị, tìm kiếm nhị phân hoặc thao tác trên buffer.
+Each recursive call passes **two indices**, avoiding allocating arrays for subsegments. This example is not meant to sum faster than Python's **sum(a)**; it illustrates representing **segments by boundaries**, useful in divide-and-conquer, binary search, and buffer operations.
 
-### 12.2. Cửa sổ trượt (*sliding window*)
+### 12.2. Sliding Window
 
-Nếu tính tổng mọi cửa sổ dài **k** của mảng dài **n** bằng cách liên tục tạo **a[i:i+k]**, mỗi cửa sổ có thể phát sinh O(k) sao chép, dẫn đến O(nk) công việc cho các cửa sổ (và tổng số phần tử được cấp phát theo các lần tạo).
+If you compute the sum of every length-**k** window of an array of length **n** by repeatedly slicing **a[i:i+k]**, each window can incur O(k) copying, leading to O(nk) total work across windows (and total allocated elements across slice creations).
 
-Nếu chỉ cần **tổng**, giữ một tổng chạy:
+If only the **sum** is needed, maintain a running sum:
 
 ~~~python
 def window_sums(a, k):
     if not (1 <= k <= len(a)):
-        raise ValueError("k phải nằm trong [1, len(a)]")
+        raise ValueError("k must be in [1, len(a)]")
 
     current = sum(a[:k])
     result = [current]
@@ -517,76 +517,76 @@ def window_sums(a, k):
 assert window_sums([1, 2, 3, 4, 5], 3) == [6, 9, 12]
 ~~~
 
-Hàm trên vẫn tạo một **lát cắt đầu tiên a[:k]** có O(k) phần tử để tính tổng. Có thể tránh bản sao đầu bằng **sum(a[i] for i in range(k))** hoặc **sum** trên một iterator phù hợp, nếu cần tối ưu cấp phát. Khi đã có tổng ban đầu, mỗi cửa sổ kế tiếp cập nhật O(1); tổng thời gian O(n), bộ nhớ cho kết quả O(n - k + 1).
+This function still creates an **initial slice a[:k]** of O(k) elements to compute the first sum. You can avoid the initial copy with **sum(a[i] for i in range(k))** or **sum** over a suitable iterator if minimizing allocations. Once the initial sum is ready, each subsequent window updates in O(1); total time is O(n), and output space is O(n - k + 1).
 
-Nếu thuật toán thực sự cần truy cập đủ **k phần tử của mỗi cửa sổ**, một view hoặc cặp chỉ mục có thể tránh cấp phát bản sao lặp lại, nhưng không xóa được chi phí xử lý các phần tử.
+If an algorithm genuinely needs to inspect all **k elements of every window**, a view or index pair avoids repeated copy allocations, though it does not eliminate processing the elements themselves.
 
-### 12.3. Phân tích gói tin, ảnh và dữ liệu nhị phân
+### 12.3. Packet Parsing, Images, and Binary Data
 
-Một hệ thống đọc gói tin có thể dùng **memoryview** để trích phần header và payload trong buffer; bộ giải mã ảnh có thể dùng view của một vùng pixel để xử lý không sao chép. Những bài toán này hưởng lợi khi chuyển nhiều đoạn dữ liệu lớn qua các tầng xử lý.
+A packet-reading system can use **memoryview** to extract headers and payloads inside a buffer; an image decoder can use a view of a pixel region for zero-copy processing. These problems benefit when passing many large data segments through processing stages.
 
-Tuy nhiên, nếu bộ đệm nguồn sẽ được **tái sử dụng để nhận gói mới** sau khi hàm trả về, giữ một view lâu dài có thể khiến kết quả bị thay đổi ngoài ý muốn (khi hệ thống cho phép tái sử dụng). Khi cần lưu kết quả bền vững, hãy tạo bản sao ở ranh giới thích hợp.
+However, if the source buffer will be **reused to receive new packets** after the function returns, holding onto a long-lived view can cause contents to change unexpectedly (when the system permits reuse). When persistent retention is needed, make a copy at the appropriate boundary.
 
-### 12.4. Stack, queue và mảng vòng
+### 12.4. Stacks, Queues, and Circular Arrays
 
-Stack cài bằng mảng có thể biểu diễn phần tử đang dùng bằng **[0, size)**, còn queue vòng có thể có dữ liệu trải qua **cuối và đầu buffer**. Với queue vòng, đoạn logic liên tiếp chưa chắc là một lát cắt vật lý liên tiếp trong bộ nhớ:
+An array-backed stack can represent active elements as **[0, size)**, whereas a circular queue can have data wrapping across **the end and start of the buffer**. In a circular queue, a contiguous logical segment is not necessarily one physically contiguous slice in memory:
 
 ~~~text
-Buffer vật lý:   [C][D][ ][ ][A][B]
-Chỉ mục:          0  1  2  3  4  5
+Physical buffer: [C][D][ ][ ][A][B]
+Index:            0  1  2  3  4  5
 
-Queue logic: A, B, C, D
-              └── đầu ở 4, sau đó vòng về 0
+Logical queue: A, B, C, D
+               └── head at 4, then wraps around to 0
 ~~~
 
-Một view liên tục đơn giản chưa chắc biểu diễn được toàn bộ phần tử hợp lệ của queue trong trường hợp vòng qua cuối. Có thể xử lý thành **hai đoạn** hoặc dùng giao diện iterator che giấu sự phân mảnh logic. Bất biến của queue (head, size, capacity) quyết định cách ánh xạ vị trí logic sang chỉ mục vật lý.
+A single contiguous view may not represent all valid queue elements when wrapping around the end. You can handle it as **two segments** or expose an iterator interface hiding logical fragmentation. Queue invariants (head, size, capacity) dictate how logical positions map to physical indices.
 
-## 13. Những nhầm lẫn cần tránh
+## 13. Misconceptions to Avoid
 
-| Phát biểu dễ nhầm | Cách hiểu đúng |
+| Misleading Statement | Correct Understanding |
 | --- | --- |
-| “Cắt mảng luôn tạo bản sao.” | Phụ thuộc kiểu và API: Python list slicing tạo list mới, NumPy basic slicing thường tạo view. |
-| “Slice và view là một.” | Slice là thao tác/đoạn được chọn; view là một cách biểu diễn kết quả, có chia sẻ bộ nhớ. |
-| “Bản sao không thể ảnh hưởng mảng gốc.” | Bản sao nông vẫn có thể chia sẻ đối tượng con; sửa đối tượng con có thể thấy từ cả hai phía. |
-| “View luôn cho phép ghi.” | View có thể chỉ đọc hoặc chịu ràng buộc của nguồn. |
-| “View O(1) nên mọi phép xử lý đều O(1).” | Thường chỉ việc **tạo view** O(1); duyệt k phần tử vẫn O(k). |
-| “View nhỏ luôn tiết kiệm bộ nhớ nhất.” | View nhỏ có thể giữ sống một buffer gốc lớn; bản sao nhỏ đôi khi tiết kiệm hơn nếu lưu lâu dài. |
-| “Hai view không chồng lấn nếu là hai đối tượng khác nhau.” | Chúng có thể cùng trỏ đến một vùng bộ nhớ; phải xét offset/stride/buffer nền. |
-| “Lấy slice Python rồi sửa phần tử sẽ sửa list gốc.” | Với list, **part = a[1:3]** tạo list mới. Nhưng **a[1:3] = ...** gán trực tiếp vào list gốc. |
-| “Thay đổi kích thước mảng gốc không ảnh hưởng view.” | Trong C++ có thể làm view mất hiệu lực; Python memoryview có thể hạn chế resize; tùy API. |
-| “Đoạn chỉ mục liên tục nghĩa là dữ liệu vật lý liên tục.” | Trong view nhiều chiều, stride hoặc queue vòng có thể khiến dữ liệu không liên tục trong bộ nhớ. |
+| "Array slicing always creates a copy." | Depends on type and API: Python list slicing creates a new list, NumPy basic slicing usually creates a view. |
+| "Slice and view are the same thing." | Slice is the selection operation/segment; view is a result representation that shares memory. |
+| "A copy cannot affect the original array." | A shallow copy can still share inner objects; mutating inner objects is visible from both sides. |
+| "Views are always writable." | Views can be read-only or subject to source constraints. |
+| "A view is O(1), so all processing on it is O(1)." | Usually only **creating the view** is O(1); traversing k elements still takes O(k). |
+| "A small view always uses the least memory." | A small view can keep a large source buffer alive; a small copy can save memory if stored long-term. |
+| "Two views do not overlap if they are different objects." | They can still point to the same memory region; check offsets, strides, and backing buffers. |
+| "Taking a Python slice and modifying an element modifies the original list." | For lists, **part = a[1:3]** makes a new list. Only **a[1:3] = ...** assigns directly into the original list. |
+| "Resizing the original array does not affect views." | In C++ it can invalidate views; Python memoryview can block resizing; depends on API. |
+| "A contiguous index range means physically contiguous data." | In multidimensional views, strides or circular queues can make data non-contiguous in memory. |
 
-## 14. Quy trình lựa chọn copy hay view
+## 14. Workflow for Choosing Copy vs. View
 
-Khi nhận yêu cầu “xử lý phần tử từ i đến j”, hãy quyết định theo trình tự:
+When given a requirement to "process elements from i to j", decide in order:
 
-1. **Chốt ngữ nghĩa đoạn:** khoảng nửa mở hay đóng? Có bước nhảy, chỉ mục âm, nhiều chiều không? Kiểm tra **0 ≤ i ≤ j ≤ n** khi dùng khoảng nửa mở không có bước nhảy trong API yêu cầu chỉ mục hợp lệ.
-2. **Xác định API trả gì:** một container mới, view mượn bộ nhớ hay kết quả chia sẻ đối tượng con? Đọc hợp đồng kiểu dữ liệu thay vì suy từ tên **slice**.
-3. **Xác định quyền thay đổi:** muốn cập nhật mảng gốc hay cần kết quả riêng? Nếu chỉ đọc, view chỉ đọc có thể phù hợp.
-4. **Xác định vòng đời:** nguồn có thể bị cấp phát lại, tái sử dụng hay giải phóng trước khi xử lý xong không? View có giữ nguồn sống không?
-5. **Ước lượng chi phí:** số phần tử **k**, số lần sử dụng, stride, tính liên tục và bộ nhớ bị giữ lại. So sánh chi phí copy ban đầu với lợi ích khi truy cập sau đó.
-6. **Kiểm tra các trường hợp biên:** đoạn rỗng, đoạn một phần tử, chồng lấn, chỉ mục sát ranh giới, thay đổi nguồn và phần tử là đối tượng mutable.
+1. **Confirm segment semantics:** half-open or closed? Any step, negative indices, or multiple dimensions? Validate **0 ≤ i ≤ j ≤ n** when using unit-step half-open intervals in APIs requiring valid bounds.
+2. **Determine what the API returns:** a new container, a borrowing view, or a result sharing inner objects? Read the type contract rather than guessing from the word **slice**.
+3. **Determine mutation permissions:** do you want to update the original array or obtain an isolated result? If read-only, a read-only view may fit.
+4. **Determine lifetimes:** can the source be reallocated, reused, or freed before processing finishes? Would a view keep a huge source alive?
+5. **Estimate costs:** element count **k**, number of passes, stride, contiguity, and retained memory. Compare initial copy cost against subsequent access benefits.
+6. **Check edge cases:** empty segment, single-element segment, overlap, indices at boundaries, source mutation, and mutable element objects.
 
-### Ví dụ quyết định
+### Decision Example
 
-Một chương trình nhận **bytearray** chứa dữ liệu, cần đọc 32 byte header và lưu 32 byte này trong lịch sử nhiều ngày:
+A program receives a **bytearray** of data, needs to parse a 32-byte header, and stores those 32 bytes in a multi-day history log:
 
-- Trong lúc phân tích ngay trên bộ đệm gốc, **memoryview(buffer)[:32]** có thể tránh sao chép.
-- Khi lưu lịch sử và buffer gốc sẽ được tái sử dụng, **bytes(view)** tạo bản sao bất biến, tránh giữ cả buffer và tránh thay đổi nội dung lịch sử.
-- Nếu muốn chỉnh sửa chính bộ đệm gốc, dùng view ghi được và bảo đảm phép ghi nằm trong phạm vi hợp lệ.
+- While parsing immediately on the original buffer, **memoryview(buffer)[:32]** avoids copying.
+- When saving to history and the original buffer will be reused, **bytes(view)** creates an immutable copy, avoiding retaining the whole buffer and preventing history corruption.
+- If you want to edit the original buffer itself, use a writable view and ensure writes stay within valid bounds.
 
-Nhu cầu khác nhau trong từng giai đoạn có thể dẫn đến **dùng view trước, copy tại ranh giới lưu trữ**.
+Different needs at different stages can lead to **using a view first, then copying at the storage boundary**.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Với **a = [10, 20, 30, 40]**, sau **b = a[1:3]** rồi **b[0] = 99**, giá trị **a[1]** là bao nhiêu trong Python? Vì sao?
-2. Với **a = [{"x": 1}]**, sau **b = a[:]** rồi **b[0]["x"] = 2**, có thể quan sát điều gì từ **a**? Điều này nói gì về bản sao nông?
-3. Nếu một view có **offset = 2**, **length = 3**, **stride = 2**, thì ba vị trí logic của nó ứng với những chỉ mục nào trong buffer gốc?
-4. Một đoạn có một triệu phần tử, cần truyền qua một hàm chỉ đọc một lần. Vì sao view có thể hợp lý hơn copy? Có rủi ro vòng đời nào?
-5. Vì sao một view chứa 16 byte có thể khiến mức sử dụng bộ nhớ của ứng dụng lớn hơn việc sao chép 16 byte đó?
-6. Vì sao cần kiểm tra vùng nguồn/đích chồng lấn khi dịch chuyển phần tử bằng view?
-7. Trong Python, vì sao **a[1:3] = [7]** có thể thay đổi độ dài list, còn thay đổi một memoryview thường không thể?
-8. Tại sao queue vòng đôi khi cần hai đoạn vật lý để biểu diễn một dãy phần tử logic liên tục?
-9. Khi nào nên cân nhắc sao chép một cột không liên tục của ma trận sang vùng nhớ liên tục?
+1. Given **a = [10, 20, 30, 40]**, after **b = a[1:3]** and **b[0] = 99**, what is **a[1]** in Python? Why?
+2. Given **a = [{"x": 1}]**, after **b = a[:]** and **b[0]["x"] = 2**, what is observed via **a**? What does this say about shallow copies?
+3. If a view has **offset = 2**, **length = 3**, **stride = 2**, which indices in the original buffer correspond to its three logical positions?
+4. A segment has one million elements and must be passed to a read-only function once. Why might a view make more sense than a copy? What lifetime risks exist?
+5. Why can a 16-byte view cause higher application memory usage than copying those 16 bytes?
+6. Why must overlapping source/destination regions be checked when shifting elements via views?
+7. In Python, why can **a[1:3] = [7]** change a list's length, whereas resizing a `memoryview` in the same way generally cannot?
+8. Why does a circular queue sometimes require two physical segments to represent one contiguous logical sequence of elements?
+9. When should you consider copying a non-contiguous column of a matrix into a contiguous memory region?
 
-**Ghi nhớ:** lát cắt nói **chọn phần tử nào**, còn **copy hay view** quyết định **dữ liệu được sở hữu và chia sẻ thế nào**. Bản sao thường mất O(k) để tạo nhưng tách các ô lưu trữ; view thường tạo O(1) nhờ metadata nhưng có thể chia sẻ thay đổi, phụ thuộc vòng đời buffer và bố cục stride. Trong mỗi thuật toán, hãy kiểm tra **ngữ nghĩa API**, **bất biến của mảng gốc**, **khả năng aliasing** và **chi phí toàn bộ chuỗi thao tác**, thay vì chỉ nhìn vào cú pháp slice.
+**Takeaway:** a slice tells **which elements are selected**, whereas **copy vs. view** determines **how data is owned and shared**. Copies typically take O(k) to create yet separate storage slots; views are typically O(1) via metadata yet can share mutations and depend on buffer lifetimes and stride layouts. In every algorithm, check **API semantics**, **source array invariants**, **aliasing possibilities**, and **end-to-end operation costs**, rather than judging from slice syntax alone.

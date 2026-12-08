@@ -1,367 +1,367 @@
-# Nhận diện câu chuyện giả, công việc thuần kỹ thuật và các giới hạn của khuôn mô tả
+# Identifying Fake Stories, Purely Technical Work, and Template Limits
 
-## 1. Khi một câu có đúng khuôn nhưng vẫn không phải user story tốt
+## 1. When a Sentence Fits the Template Yet Still Makes a Poor User Story
 
-Trong phát triển phần mềm theo **Agile**, user story giúp nhóm thảo luận về **nhu cầu của một người hoặc một nhóm người** và giá trị cần tạo ra. Khuôn diễn đạt phổ biến là:
+In **Agile** software development, user stories help a team discuss **a person's or group's need** and the value to create. The common template is:
 
-> Với vai trò là **[ai]**, tôi muốn **[khả năng]**, để **[đạt lợi ích gì]**.
+> As a **[who]**, I want **[capability]**, so that **[I get what benefit]**.
 
-Khuôn này hữu ích vì nhắc nhóm hỏi ba điều: người nhận giá trị là ai, họ cần làm gì và vì sao điều đó quan trọng. Tuy nhiên, **viết đủ ba vế không chứng minh rằng nhóm đã hiểu đúng nhu cầu**.
+This template helps by prompting three questions: who receives value, what do they need to do, and why does it matter? Still, **filling in all three clauses does not prove the team understands the real need**.
 
-Xem câu sau:
+Consider this sentence:
 
-> Với vai trò là cơ sở dữ liệu, tôi muốn có một chỉ mục mới để truy vấn chạy nhanh hơn.
+> As the database, I want a new index so that queries run faster.
 
-Câu này có đủ “vai trò – mong muốn – mục đích”, nhưng cơ sở dữ liệu không phải người dùng đang có nhu cầu. Tạo chỉ mục có thể là công việc kỹ thuật rất cần thiết, song ép nó vào lời kể của “cơ sở dữ liệu” chỉ che khuất vấn đề thật: truy vấn nào đang chậm, ai bị ảnh hưởng, mức cải thiện cần đạt và rủi ro khi thay đổi là gì.
+It contains "role – want – purpose," yet a database is not a user with needs. Creating an index might be vital technical work, yet forcing it into the voice of "the database" obscures the real problem: which query is slow, who suffers, what improvement target is needed, and what risks changing it brings.
 
-Một câu khác:
+Another example:
 
-> Với vai trò là khách hàng, tôi muốn hệ thống sử dụng Redis để xem đơn hàng nhanh hơn.
+> As a customer, I want the system to use Redis so that viewing orders is faster.
 
-Khách hàng thực sự có thể muốn xem trạng thái đơn nhanh, nhưng họ thường không yêu cầu kiến trúc Redis. Việc chỉ định công nghệ trong câu chuyện có thể làm nhóm bỏ qua những cách khác đơn giản hơn hoặc phù hợp hơn.
+Customers likely want fast order status checks, yet rarely request Redis architecture. Dictating technology inside the story prevents the team from considering simpler or better-fitting solutions.
 
-Những trường hợp như vậy cho thấy ba chủ đề quan trọng của bài học:
+Cases like these highlight three core themes in this lesson:
 
-1. **Câu chuyện giả (fake user story):** mang hình thức user story nhưng không diễn đạt được nhu cầu có ý nghĩa của một người dùng hoặc bên hưởng lợi xác định.
-2. **Công việc thuần kỹ thuật:** hoạt động xây dựng, cải tiến, bảo mật, vận hành hoặc nghiên cứu kỹ thuật cần được quản lý minh bạch, nhưng không nhất thiết phải được viết dưới dạng user story.
-3. **Giới hạn của khuôn mô tả:** mẫu “Với vai trò là…” không thay thế trao đổi, bằng chứng, quy tắc nghiệp vụ, kiểm thử và những hình thức mô tả thích hợp khác.
+1. **Fake user stories:** items dressed in user-story syntax that fail to express a meaningful need of an actual user or beneficiary.
+2. **Purely technical work:** building, refactoring, security, ops, or technical research that must be managed transparently without necessarily disguising itself as a user story.
+3. **Template limits:** the "As a..." pattern cannot replace conversation, evidence, business rules, testing, or other fitting specification formats.
 
-Đây là một phần của tư duy **AGILE_DEVELOPMENT**: ưu tiên giá trị, học từ phản hồi sớm, giao phần mềm tăng dần và liên tục cải tiến Product Backlog. Mục tiêu không phải làm cho mọi dòng trong backlog đều giống nhau, mà là giúp nhóm **chọn đúng việc, hiểu đúng kết quả và kiểm chứng được tiến bộ**.
+This reflects **AGILE_DEVELOPMENT** thinking: prioritizing value, learning from early feedback, delivering working software incrementally, and continuously refining the Product Backlog. The goal is not making every backlog row look identical, but helping the team **pick the right work, understand the right outcome, and verify real progress**.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-- Nhận diện các dấu hiệu của user story giả, mơ hồ, bị khóa sẵn giải pháp hoặc không thể kiểm chứng.
-- Phân biệt nhu cầu người dùng với công việc kỹ thuật, lỗi, nghiên cứu và ràng buộc chất lượng.
-- Chọn định dạng mô tả phù hợp cho từng loại hạng mục backlog mà vẫn giữ liên hệ với giá trị sản phẩm.
-- Sửa một câu chuyện có vấn đề thành nhu cầu rõ ràng, các tiêu chí chấp nhận hoặc hạng mục hỗ trợ kỹ thuật phù hợp.
-- Tổ chức trao đổi giữa nghiệp vụ, phát triển và kiểm thử để tránh nhầm “đúng khuôn” với “đủ hiểu”.
+- Spot signs of user stories that are fake, vague, solution-locked, or untestable.
+- Distinguish user needs from technical work, defects, spikes, and quality constraints.
+- Choose suitable description formats for different backlog item types while keeping links to product value.
+- Rewrite problematic items into clear needs, acceptance criteria, or appropriate technical enablers.
+- Facilitate conversations among business, engineering, and testing to avoid mistaking "right template" for "shared understanding."
 
-## 2. Bản chất của user story: cuộc trao đổi được khơi gợi bằng một thẻ ngắn
+## 2. The Nature of a User Story: A Conversation Sparked by a Short Card
 
-Một user story tốt mô tả **nhu cầu hoặc mục tiêu từ một góc nhìn có ý nghĩa**, với kích thước đủ nhỏ để nhóm có thể làm rõ, triển khai và đánh giá theo từng phần. Nó không cần chứa toàn bộ thiết kế, cấu trúc dữ liệu hay kịch bản kiểm thử ngay trong một câu.
+A good user story describes **a need or goal from a meaningful perspective**, small enough for the team to clarify, build, and evaluate incrementally. It does not need full designs, data schemas, or test scripts crammed into one sentence.
 
-Có thể hiểu user story qua mô hình **3C**:
+The **3C** model captures how stories work:
 
-| Thành phần | Ý nghĩa | Ví dụ với tra cứu đơn hàng |
+| Element | Meaning | Order-Lookup Example |
 |---|---|---|
-| **Card** | Mô tả ngắn, giúp nhớ điều cần trao đổi. | “Khách hàng xem được trạng thái đơn hiện tại”. |
-| **Conversation** | Nghiệp vụ, phát triển, kiểm thử và các bên liên quan thảo luận bối cảnh, quy tắc, ngoại lệ, giá trị. | Trạng thái nào được hiển thị? Thông tin từ vận chuyển chậm thì sao? Người khác có xem được đơn không? |
-| **Confirmation** | Cách xác nhận nhu cầu đã được đáp ứng, thường thông qua ví dụ và tiêu chí chấp nhận. | Chủ đơn xem được trạng thái hợp lệ; dữ liệu không thuộc quyền truy cập bị bảo vệ; trạng thái thiếu cập nhật được diễn đạt phù hợp. |
+| **Card** | Short reminder of what to discuss. | "Customer views current order status." |
+| **Conversation** | Business, dev, test, and stakeholders discuss context, rules, exceptions, and value. | Which statuses appear? What if carrier updates lag? Can anyone else view an order? |
+| **Confirmation** | How we verify the need is met, usually via examples and acceptance criteria. | Order owner sees valid status; unauthorized access blocked; stale data labeled appropriately. |
 
-Khuôn “Với vai trò là…” chỉ là một cách viết phần **Card**. Nếu không có Conversation và Confirmation, nhóm vẫn có thể bất đồng về việc “hoàn thành” nghĩa là gì.
+The "As a..." template is merely one way to write the **Card**. Without Conversation and Confirmation, teams still disagree on what "done" means.
 
-Ví dụ một user story có hướng giá trị:
+Example of a value-oriented story:
 
-> Với vai trò là khách hàng đã đặt hàng, tôi muốn xem trạng thái đơn gần nhất để biết khi nào cần chuẩn bị nhận hàng.
+> As a customer who placed an order, I want to see the latest order status so that I know when to prepare for delivery.
 
-Câu trên **có tiềm năng** là một user story tốt vì người dùng và kết quả mong muốn rõ hơn. Tuy vậy, nhóm vẫn cần kiểm tra:
+This has **potential** to be a strong story because user and desired outcome are clear. Still, check:
 
-- Khách hàng thực sự có nhu cầu theo dõi trạng thái không? Họ đang tra cứu bằng cách nào?
-- Trạng thái “gần nhất” nghĩa là gì nếu hệ thống vận chuyển cập nhật chậm?
-- Ai được xem dữ liệu của đơn và thông tin nào được phép hiển thị?
-- Phần nào có thể bàn giao trước để nhận phản hồi?
-- Cách nào cho thấy khách hàng hiểu được trạng thái và giảm nhu cầu liên hệ hỗ trợ?
+- Do customers genuinely need status tracking? How do they look it up today?
+- What does "latest" mean if carrier updates arrive late?
+- Who is allowed to view order details and which fields can display?
+- Which slice can ship first to gather feedback?
+- How will we tell customers understand the status and contact support less?
 
-**Một câu chuyện có vẻ hợp lý chưa chắc là nhu cầu đã được xác minh.** User story là cách tổ chức thảo luận và học hỏi, không phải bằng chứng độc lập về giá trị.
+**A reasonable-sounding story is not automatically a validated need.** User stories organize discussion and learning; they are not standalone proof of value.
 
-## 3. “Câu chuyện giả” là gì và nhận diện bằng cách nào?
+## 3. What Is a "Fake Story," and How Do We Spot It?
 
-**Câu chuyện giả** là cách gọi thực hành cho những dòng công việc được ép vào hình thức user story, nhưng phần “vai trò”, “mong muốn” hoặc “lợi ích” không phản ánh đúng nhu cầu, khiến người đọc khó biết phải tạo ra giá trị gì. Đây không phải thuật ngữ phân loại bắt buộc của Scrum và cũng không hàm ý người viết cố tình gian dối.
+A **fake user story** is a practical term for work items shoehorned into user-story format where "role," "want," or "benefit" fails to reflect a real need, leaving readers unsure what value to build. This is not an official Scrum classification, nor does it imply malicious intent.
 
-Có một số dạng thường gặp.
+Common patterns appear below.
 
-### 3.1. Nhân vật giả: hệ thống hoặc thành phần kỹ thuật tự xưng là người dùng
+### 3.1. Fake Persona: System or Technical Component Pretending to Be a User
 
-> “Với vai trò là database, tôi muốn có index cho bảng orders để tốc độ tốt hơn.”
+> "As the database, I want an index on the `orders` table so that speed is better."
 
-> “Với vai trò là microservice, tôi muốn retry request để hoạt động ổn định.”
+> "As the microservice, I want to retry requests so that I stay stable."
 
-Database và microservice không phải người sử dụng có mục tiêu riêng. Nhu cầu kỹ thuật có thể chính đáng, nhưng nên ghi thành **hạng mục kỹ thuật** với mục tiêu và tiêu chí rõ ràng, hoặc liên kết với nhu cầu thật:
+Databases and microservices are not users with independent goals. The technical need may be completely legitimate, yet belongs in a **technical item** with clear goals and criteria—or linked to a real need:
 
-- Nhu cầu thật: người mua xem lịch sử đơn trong thời gian hợp lý, không phải chờ quá lâu.
-- Hạng mục hỗ trợ: đánh giá và tối ưu truy vấn lịch sử đơn, có số đo trước và sau.
-- Ràng buộc chất lượng: xác định mục tiêu thời gian phản hồi, tải và điều kiện đo phù hợp.
+- Real need: buyers load order history in reasonable time without waiting endlessly.
+- Supporting work: profile and optimize order-history queries with before/after measurements.
+- Quality constraint: define target response time, load profile, and measurement conditions.
 
-**Ngoại lệ cần phân biệt:** “người sử dụng API” có thể là một lập trình viên đối tác hoặc một nhóm tích hợp thực sự. Khi họ có công việc rõ ràng (ví dụ cần tra cứu lỗi tích hợp để xử lý giao dịch), một câu chuyện từ góc nhìn người tích hợp vẫn có thể hợp lệ. Vấn đề nằm ở việc **vai trò và nhu cầu có thật hay chỉ được đặt tên để điền vào mẫu**.
+**Important exception:** an "API consumer" can be an actual partner developer or integration team. When they have a real job to do (such as inspecting integration errors to resolve transactions), a story from an integrator's perspective is totally valid. The distinction is whether **the role and need are genuine or invented just to fill the template**.
 
-### 3.2. Lợi ích rỗng hoặc tuần hoàn
+### 3.2. Empty or Circular Benefits
 
-> “Với vai trò là người dùng, tôi muốn đăng nhập để có thể đăng nhập.”
+> "As a user, I want to log in so that I can log in."
 
-> “Với vai trò là admin, tôi muốn có trang quản trị để quản trị dễ hơn.”
+> "As an admin, I want an admin page so that administration is easier."
 
-Các vế “để” ở đây chỉ lặp lại thao tác, không giải thích kết quả cần đạt. Có thể hỏi tiếp:
+The "so that" clauses merely repeat the action without explaining the outcome. Keep asking:
 
-- Đăng nhập để truy cập dữ liệu riêng tư nào, trong điều kiện nào?
-- Người quản trị đang gặp trở ngại gì, cần ra quyết định hoặc hoàn tất công việc gì?
-- Có điều gì sẽ được cải thiện nếu đáp ứng yêu cầu?
+- Log in to access which private data, under what conditions?
+- What bottleneck does the admin face, and what decision or task must they complete?
+- What actually improves if this capability exists?
 
-Ví dụ sửa theo mục tiêu:
+Goal-focused rewrite:
 
-> Với vai trò là nhân viên hỗ trợ, tôi muốn tra cứu những yêu cầu còn quá hạn để ưu tiên liên hệ khách hàng trước khi cam kết phục vụ bị vi phạm.
+> As a support agent, I want to filter overdue support tickets so that I can contact customers before SLA targets breach.
 
-Sự khác biệt nằm ở **công việc và giá trị cụ thể**, chưa phải ở độ dài câu.
+The difference lies in **concrete job and value**, not sentence length.
 
-### 3.3. Giải pháp kỹ thuật bị giấu trong mong muốn của người dùng
+### 3.3. Technical Solution Hidden Inside a User Want
 
-> “Với vai trò là khách hàng, tôi muốn website dùng Redis và CQRS để tải nhanh.”
+> "As a customer, I want the site to use Redis and CQRS so that it loads fast."
 
-Nếu không có bằng chứng khách hàng quan tâm tới những công nghệ này, câu chuyện đã trộn **nhu cầu** với **quyết định thiết kế**.
+Without proof customers care about those technologies, the story mixes **need** with **design decision**.
 
-Một cách tách:
+One way to separate them:
 
-- User story: “Là khách hàng quay lại, tôi muốn xem đơn gần đây nhanh để xác nhận trạng thái trước khi liên hệ hỗ trợ.”
-- Tiêu chí chất lượng: “Trang lịch sử đơn đạt mục tiêu thời gian phản hồi đã thống nhất dưới tải đại diện.”
-- Quyết định kỹ thuật: đo nguyên nhân chậm và lựa chọn phương án tối ưu; có thể dùng chỉ mục, cache, phân trang hoặc thay đổi truy vấn nếu có bằng chứng.
+- User story: "As a returning customer, I want recent orders to load quickly so that I can check status before contacting support."
+- Quality criterion: "Order history page meets agreed response-time target under representative load."
+- Technical decision: measure bottlenecks first and choose optimizations—indexing, caching, pagination, or query tuning—backed by evidence.
 
-Đôi khi một giải pháp cụ thể là ràng buộc hợp lệ, chẳng hạn tổ chức đã có nền tảng bắt buộc. Khi đó hãy ghi rõ **ràng buộc thiết kế và lý do**, thay vì làm như đó là mong muốn của người dùng cuối.
+Sometimes a specific technology is a valid constraint, such as an organization's mandatory platform standard. State it as a **design constraint with rationale**, not as an end-user wish.
 
-### 3.4. Câu quá rộng hoặc không thể biết khi nào xong
+### 3.4. Too Broad or Unbounded to Ever Finish
 
-> “Với vai trò là khách hàng, tôi muốn hệ thống thương mại điện tử hoàn chỉnh để mua sắm thuận tiện.”
+> "As a customer, I want a complete e-commerce platform so that shopping is convenient."
 
-> “Với vai trò là người dùng, tôi muốn trải nghiệm thật tốt để hài lòng.”
+> "As a user, I want a great experience so that I am satisfied."
 
-Các câu này có thể mô tả **hướng sản phẩm hoặc mục tiêu lớn**, nhưng chưa đủ để nhóm làm rõ một phần có thể hoàn thành và đánh giá. Chúng có thể được chuyển thành mục tiêu sản phẩm, một nhóm hạng mục lớn hoặc giả thuyết, rồi chia nhỏ thành những khả năng cụ thể.
+These describe **product vision or broad objectives**, not pieces a team can refine, build, and evaluate incrementally. Convert them into product goals, epics, or hypotheses, then split into concrete capabilities.
 
-Ví dụ, với mục tiêu “mua sắm thuận tiện”, nhóm có thể tìm vấn đề cụ thể: xem phí vận chuyển, thay đổi số lượng, lưu địa chỉ nhận hàng, thanh toán bằng phương thức phổ biến. Mỗi phần cần tiêu chí và phản hồi riêng.
+For "convenient shopping," find specific pain points: previewing shipping fees, editing cart quantities, saving delivery addresses, paying with common methods. Each gets its own criteria and feedback.
 
-### 3.5. Câu chỉ nêu hoạt động nội bộ mà không có kết quả
+### 3.5. Internal Activity with No Stated Outcome
 
-> “Với vai trò là lập trình viên, tôi muốn refactor lớp OrderService để mã sạch hơn.”
+> "As a developer, I want to refactor `OrderService` so that code is cleaner."
 
-**Lập trình viên là người thật**, nhưng câu này chưa mô tả rõ nhu cầu sản phẩm hoặc công việc người dùng nào đang bị cản trở. Có thể có lý do kỹ thuật hoàn toàn chính đáng: lỗi thường xuyên, thời gian sửa đổi kéo dài, thiết kế chồng chéo hoặc nguy cơ mất dữ liệu. Khi đó nên ghi một **technical enabler/refactoring item** cùng phạm vi, bằng chứng và điều kiện hoàn thành.
+**Developers are real people**, yet this phrasing omits which product goal or user workflow is currently hindered. There may be totally valid technical reasons: frequent bugs, slow changes, tangled responsibilities, or data corruption risks. Record it as a **technical enabler / refactoring item** with clear scope, evidence, and completion criteria.
 
-Không cần dựng một lợi ích người dùng trực tiếp nếu công việc mang giá trị gián tiếp như giảm rủi ro và giữ khả năng thay đổi phần mềm.
+Never invent a contrived direct end-user benefit when the work creates indirect value like cutting risk and preserving adaptability.
 
-### 3.6. Một vai trò quá chung che đi bối cảnh
+### 3.6. Generic Role Hiding Context
 
-> “Với vai trò là user, tôi muốn nhận notification để biết thông tin.”
+> "As a user, I want notifications so that I know information."
 
-“User” và “thông tin” không giúp nhóm thiết kế hoặc kiểm tra. Ai cần nhận? Khi nào? Thông báo về chuyện gì? Họ phải hành động gì? Loại thông tin nào không nên gửi vì riêng tư?
+"User" and "information" give zero guidance for design or testing. Who needs notifying? When? About what? What should they do next? Which private info must never be sent?
 
-Có thể cải thiện:
+Clearer version:
 
-> Với vai trò là người mua vừa đặt hàng, tôi muốn được thông báo khi đơn đã bàn giao cho đơn vị vận chuyển để chuẩn bị nhận hàng.
+> As a buyer who placed an order, I want to be notified when the order hands off to the carrier so that I can prepare for delivery.
 
-Ngay cả câu này vẫn cần làm rõ kênh gửi, nội dung tối thiểu, tính đúng lúc, trạng thái không thể gửi và lựa chọn của người dùng.
+Even this still requires clarifying channels, minimal content, timeliness, failure handling, and opt-out choices.
 
-## 4. Bảng chẩn đoán nhanh các loại hạng mục
+## 4. Quick Diagnostic Table for Backlog Items
 
-Không phải mọi dòng cần sửa thành một user story “đẹp”. Một số nên chuyển sang loại mô tả khác.
+Not every line should be massaged into a "pretty" user story. Some belong in a different format altogether.
 
-| Dòng công việc ban đầu | Nhận định | Cách mô tả phù hợp hơn |
+| Initial Backlog Line | Diagnosis | Better Format |
 |---|---|---|
-| “Là database, tôi muốn index orders để nhanh hơn.” | Nhân vật giả; thực chất công việc kỹ thuật. | Technical enabler: đo và tối ưu truy vấn lịch sử đơn, có ngưỡng chất lượng và kiểm tra không làm sai kết quả. |
-| “Là người dùng, tôi muốn đăng nhập để đăng nhập.” | Lợi ích tuần hoàn. | Làm rõ ai cần truy cập chức năng nào và vì sao cần xác thực. |
-| “Là khách hàng, tôi muốn Redis để xem đơn nhanh.” | Trộn nhu cầu với giải pháp. | Story về tra cứu đơn; yêu cầu hiệu năng riêng; phương án kỹ thuật dựa trên đo đạc. |
-| “Là nhân viên kho, tôi muốn lọc đơn cần giao trong hôm nay để sắp xếp ca làm.” | Có người dùng, mục tiêu và lợi ích cụ thể. | Giữ làm story tiềm năng; bổ sung ví dụ và tiêu chí chấp nhận. |
-| “Nâng thư viện xử lý JWT từ bản cũ để vá lỗ hổng đã xác định.” | Công việc bảo mật kỹ thuật chính đáng. | Security/maintenance item với phạm vi, cách kiểm chứng và kiểm tra hồi quy. |
-| “Là người dùng, tôi muốn không bao giờ có lỗi.” | Không thể kiểm chứng theo nghĩa tuyệt đối. | Đặt các tiêu chí chất lượng và mục tiêu độ tin cậy có phạm vi, đơn vị đo, điều kiện áp dụng. |
-| “Sửa lỗi thanh toán bị trừ tiền hai lần khi retry.” | Báo cáo lỗi và rủi ro nghiêm trọng. | Defect với bước tái hiện, kết quả hiện tại/mong đợi, mức ảnh hưởng và kiểm thử hồi quy. |
-| “Nghiên cứu liệu cổng thanh toán có hỗ trợ hoàn tiền từng phần.” | Cần giảm bất định. | Spike có câu hỏi nghiên cứu, giới hạn thời gian, minh chứng và quyết định tiếp theo. |
-| “Là đối tác tích hợp, tôi muốn mã lỗi API rõ để xử lý yêu cầu thất bại.” | Có thể là user story hợp lệ cho người dùng API thật. | Xác minh vai trò đối tác, mô tả hợp đồng lỗi và các trường hợp kiểm thử. |
-| “Đảm bảo người dùng chỉ thấy dữ liệu thuộc quyền truy cập.” | Ràng buộc bảo mật áp dụng rộng. | Security requirement/DoD/tiêu chí chấp nhận liên quan; thêm công việc kỹ thuật khi cần triển khai. |
+| "As the database, I want an index on `orders` to be faster." | Fake persona; actually technical work. | Technical enabler: profile and optimize order-history query with quality bar and correctness checks. |
+| "As a user, I want to log in so I can log in." | Circular benefit. | Clarify who needs access to which capabilities and why authentication is needed. |
+| "As a customer, I want Redis to see orders fast." | Mixes need and solution. | Story on viewing orders; separate performance requirement; measurement-driven tech choice. |
+| "As a warehouse clerk, I want to filter today's shipments so I can plan shifts." | Concrete user, goal, and benefit. | Keep as candidate story; add examples and acceptance criteria. |
+| "Upgrade JWT library from old version to patch known vulnerability." | Legitimate technical security work. | Security/maintenance item with scope, verification, and regression checks. |
+| "As a user, I want zero bugs ever." | Untestable in absolute terms. | Define quality criteria and reliability targets with scope, units, and conditions. |
+| "Fix double-charging bug when payment retries." | Bug report and high risk. | Defect with repro steps, actual vs. expected, impact, and regression tests. |
+| "Check if payment gateway supports partial refunds." | Need to reduce uncertainty. | Spike with research question, timebox, evidence, and next decision. |
+| "As an integration partner, I want clear API error codes to handle failures." | Valid story for real API consumers. | Verify partner role, specify error contract and test cases. |
+| "Ensure users only see authorized data." | Cross-cutting security constraint. | Security requirement / DoD / story AC; add technical tasks where needed. |
 
-Điểm quan trọng: **hạng mục kỹ thuật không phải hạng mục vô giá trị**. Nó chỉ không nhất thiết phù hợp với văn phong mô phỏng người dùng.
+Key point: **technical items are not second-class or valueless**. They simply fit a format more honest than pretending a database has personal desires.
 
-## 5. Công việc thuần kỹ thuật: có giá trị nhưng cần cách quản lý riêng
+## 5. Purely Technical Work: Valuable, Needing Proper Management
 
-Trong một sản phẩm đang phát triển, nhóm phải làm nhiều công việc người dùng không nhìn thấy trực tiếp: nâng cấp thư viện, xử lý nợ kỹ thuật, giám sát, cải thiện hiệu năng, bảo mật, chuẩn hóa dữ liệu, kiểm thử tự động, xây đường triển khai, khắc phục lỗi, nghiên cứu công nghệ.
+In an evolving product, teams perform plenty of work users never see directly: upgrading libraries, paying down technical debt, observability, performance tuning, security, data hygiene, test automation, CI/CD pipelines, bug fixes, and tech spikes.
 
-Những công việc này có thể là **điều kiện để cung cấp giá trị**, giúp phần mềm an toàn, ổn định và dễ thay đổi. Không cần cố đặt một “người dùng tưởng tượng” cho mỗi việc. Thay vào đó, nhóm cần nêu **vì sao phải làm, kết quả mong đợi và cách kiểm chứng**.
+This work **enables ongoing value delivery**, keeping software safe, stable, and easy to adapt. Never invent an imaginary user for each item. Instead, state **why it is needed, expected outcomes, and how to verify it**.
 
-### 5.1. Các loại công việc thường gặp
+### 5.1. Common Technical Work Types
 
-| Loại | Ví dụ | Nên ghi rõ |
+| Type | Example | What to Make Explicit |
 |---|---|---|
-| **Technical enabler** | Thêm cơ chế xử lý sự kiện an toàn để hỗ trợ hoàn tiền bất đồng bộ. | Năng lực mới được mở ra, hạng mục sản phẩm liên quan, tiêu chí kỹ thuật và phụ thuộc. |
-| **Refactoring** | Tách logic tính giá đang trùng lặp ở ba luồng thanh toán. | Vấn đề hiện tại, phạm vi thay đổi, hành vi phải giữ nguyên, kiểm thử hồi quy. |
-| **Infrastructure/operations** | Cấu hình cảnh báo khi hàng đợi hoàn tiền tồn quá lâu. | Mức nguy cơ, tín hiệu giám sát, hành động khi cảnh báo và thử nghiệm vận hành. |
-| **Security/compliance** | Ngăn dữ liệu thanh toán nhạy cảm xuất hiện trong log. | Ràng buộc bắt buộc, phạm vi dữ liệu, phương án xác minh, bằng chứng tuân thủ khi cần. |
-| **Defect** | Retry tạo hai lệnh hoàn tiền cho cùng một giao dịch. | Cách tái hiện, kết quả hiện tại/mong đợi, mức nghiêm trọng, kiểm tra sau sửa. |
-| **Spike/research** | Kiểm tra khả năng cổng thanh toán trả thông tin hoàn tiền từng phần. | Câu hỏi cần trả lời, giới hạn thời gian, hiện vật đầu ra, quyết định sau nghiên cứu. |
-| **Test automation** | Bổ sung kiểm thử hồi quy cho chuyển trạng thái hủy đơn. | Những lỗi muốn ngăn, trường hợp phải bao phủ, độ ổn định và khả năng chạy trong quy trình. |
+| **Technical enabler** | Add safe event handling to support async refunds. | Unlocked capability, linked product items, technical criteria, dependencies. |
+| **Refactoring** | Consolidate duplicated pricing logic across three checkout paths. | Current pain, change scope, behavior preserved, regression tests. |
+| **Infrastructure / ops** | Alert when refund queue depth exceeds safe latency. | Risk level, monitoring signal, runbook action, operational drill. |
+| **Security / compliance** | Prevent sensitive payment data from entering logs. | Mandatory rule, data scope, verification method, compliance proof if needed. |
+| **Defect** | Retry issues two refund commands for one transaction. | Repro steps, actual vs. expected, severity, verification after fix. |
+| **Spike / research** | Verify whether gateway returns partial-refund details. | Question to answer, timebox, output artifact, post-spike decision. |
+| **Test automation** | Add regression checks for order-cancellation state transitions. | Bugs prevented, covered scenarios, stability and pipeline execution. |
 
-Một phần trong các việc trên có thể được thực hiện **bên trong một user story** nếu nhỏ và cần thiết để story đạt Definition of Done. Một phần có thể được quản lý như Product Backlog Item riêng, ví dụ nâng cấp thư viện bảo mật ảnh hưởng toàn hệ thống hoặc spike để đánh giá rủi ro tích hợp.
+Some of this work belongs **inside a user story** if small and needed for that story to meet Definition of Done. Larger items—like a system-wide security library upgrade or an integration-risk spike—work best as standalone Product Backlog Items.
 
-Scrum **không bắt buộc mọi Product Backlog Item là user story**. Backlog là tập hợp công việc cần thiết để cải thiện sản phẩm; cách mô tả cần giúp những người liên quan hiểu, sắp xếp thứ tự và điều chỉnh khi có thêm thông tin.
+Scrum **does not require every Product Backlog Item to be a user story**. The backlog holds whatever is needed to improve the product, described so stakeholders can understand, order, and adapt it as new insights appear.
 
-### 5.2. Mẫu ghi một technical enabler minh bạch
+### 5.2. Transparent Technical Enabler Template
 
-Ví dụ sau không giả làm câu chuyện của khách hàng:
+This example avoids pretending to be a customer story:
 
 ~~~text
-Loại: Technical enabler
-Tiêu đề: Giảm thời gian tải lịch sử đơn khi số bản ghi tăng
+Type: Technical enabler
+Title: Reduce order-history load time as record volume grows
 
-Bối cảnh:
-  Khi dữ liệu tăng, truy vấn lịch sử đơn chậm và ảnh hưởng khả năng tra cứu
-  của khách hàng. Số đo ban đầu và tập dữ liệu đại diện cần được xác nhận.
+Context:
+  As order data grows, history queries slow down and degrade customer lookup.
+  Baseline timings and representative dataset must be confirmed.
 
-Giá trị / rủi ro:
-  Cải thiện khả năng sử dụng chức năng tra cứu, giảm nguy cơ quá tải
-  và giữ chi phí thay đổi ở mức phù hợp.
+Value / Risk:
+  Improves usability of order lookup, cuts overload risk,
+  and keeps future change costs manageable.
 
-Phạm vi:
-  Đo truy vấn hiện tại; kiểm tra kế hoạch truy vấn; tối ưu khi có bằng chứng.
-  Không tự động mặc định chọn cache hoặc một công nghệ cụ thể.
+Scope:
+  Profile current query; inspect execution plan; optimize based on evidence.
+  Do not pre-assume caching or any specific technology.
 
-Điều kiện hoàn thành:
-  - Có số đo trước/sau trong môi trường và tải đã thống nhất.
-  - Đáp ứng mục tiêu thời gian phản hồi phù hợp.
-  - Không làm sai thứ tự, phân trang và quyền truy cập dữ liệu.
-  - Kiểm thử hồi quy và hướng dẫn vận hành cần thiết đã được cập nhật.
+Completion Criteria:
+  - Before/after measurements collected in agreed environment and load.
+  - Meets agreed response-time target.
+  - Preserves sorting, pagination, and data access permissions.
+  - Regression tests and needed ops docs updated.
 
-Liên kết:
-  Năng lực tra cứu đơn hàng và mục tiêu chất lượng sản phẩm liên quan.
+Links:
+  Order-lookup capability and related product quality objectives.
 ~~~
 
-Ở đây, hạng mục kỹ thuật được liên kết với giá trị và tiêu chuẩn chất lượng **mà không gán sai nhu cầu cho “database”**.
+Here the technical work links directly to value and quality standards **without pretending "the database" is asking for features**.
 
-### 5.3. Công việc kỹ thuật có thể trở thành user story khi người dùng kỹ thuật là thật
+### 5.3. Technical Work Can Be a User Story When Technical Users Are Real
 
-Không phải cứ có từ “developer” trong vai trò là story giả. Một người phát triển sử dụng **SDK, API, công cụ CI, portal nội bộ hoặc hệ thống quan sát** có thể là người dùng thật.
+Having "developer" as the role does not automatically make a story fake. Developers consuming an **SDK, API, CI tool, internal portal, or observability platform** can be genuine end users.
 
-Ví dụ:
+Example:
 
-> Với vai trò là lập trình viên đối tác tích hợp API, tôi muốn nhận mã lỗi nhất quán và hướng dẫn xử lý để tự khắc phục yêu cầu thất bại mà không phải liên hệ hỗ trợ.
+> As a partner developer integrating our API, I want consistent error codes and remediation hints so that I can troubleshoot failed requests without contacting support.
 
-Nhu cầu này có người dùng thực, hành vi quan sát được và giá trị rõ ràng. Ngược lại:
+This has a real user, observable behavior, and clear value. By contrast:
 
-> Với vai trò là lập trình viên, tôi muốn đổi tên hàm calculateTotal thành computeTotal để mã sạch hơn.
+> As a developer, I want to rename `calculateTotal` to `computeTotal` so that code is cleaner.
 
-Câu thứ hai thường là tác vụ chỉnh sửa mã; không cần khoác vào một story. **Vai trò kỹ thuật có thể là người dùng thực; điều quan trọng là loại công việc và lợi ích có được mô tả đúng không.**
+The second is a routine code-cleanup task—no need to dress it up as a story. **Technical roles can be real users; what matters is whether work type and benefit are described honestly.**
 
-## 6. Những giới hạn của khuôn “Với vai trò là...”
+## 6. Limits of the "As a..." Template
 
-Khuôn ba vế giúp khởi đầu cuộc trao đổi, nhưng không giải quyết được mọi nhu cầu mô tả phần mềm.
+The three-clause template kickstarts conversations, yet cannot handle every software specification need.
 
-### 6.1. Khuôn có thể khóa giải pháp quá sớm
+### 6.1. It Can Lock Solutions Too Early
 
-Khi câu chuyện ghi “Tôi muốn một nút xanh ở góc trên bên phải”, nhóm có thể bỏ qua việc người dùng đang cần tìm thao tác nào và tại sao họ khó hoàn thành công việc. Điều này không có nghĩa mọi quyết định giao diện đều sai; với thiết kế đã được xác minh hoặc ràng buộc thương hiệu, vị trí và hình thức có thể là yêu cầu hợp lệ. Chỉ cần phân biệt **nhu cầu** với **ràng buộc thiết kế đã được quyết định**.
+Writing "I want a green button in the top-right corner" risks overlooking what action users are trying to find and why they struggle. That does not mean every UI requirement is wrong; verified designs or brand rules can be valid constraints. Simply distinguish **user needs** from **confirmed design constraints**.
 
-Ví dụ:
+Example:
 
-- Nhu cầu: người mua muốn sửa số lượng trước thanh toán để tránh đặt sai.
-- Giải pháp dự kiến: nút cộng/trừ cạnh từng mặt hàng.
-- Điều cần kiểm tra: người mua có nhận ra cách sửa không; cập nhật tổng tiền và phí có đúng không.
+- Need: buyers want to adjust item quantities before paying to avoid ordering mistakes.
+- Proposed solution: plus/minus buttons beside each item.
+- What to test: do buyers notice how to edit? Do totals and fees recalculate accurately?
 
-### 6.2. Một câu ngắn không chứa hết quy tắc và ngoại lệ
+### 6.2. One Short Sentence Cannot Hold Every Rule and Exception
 
-> “Là khách hàng, tôi muốn hủy đơn trước khi giao để thay đổi quyết định.”
+> "As a customer, I want to cancel an order before delivery so that I can change my mind."
 
-Câu này chưa cho biết cách xử lý đơn đang đóng gói, đơn đã thanh toán, hoàn tiền một phần, thao tác lặp, sự cố mạng hay quyền truy cập. Những điều đó cần được làm rõ bằng **Conversation**, ví dụ cụ thể, tiêu chí chấp nhận, quy tắc nghiệp vụ và kiểm thử.
+This leaves unanswered: orders already packed, paid orders, partial refunds, repeated clicks, network failures, and permissions. Those belong in **Conversation**, concrete examples, acceptance criteria, business rules, and tests.
 
-Không nên nhồi mọi quy tắc vào một câu dài hàng trăm chữ. User story có thể là tiêu đề dễ nhớ, còn thông tin cần thiết được ghi gần hạng mục để cả nhóm tra cứu.
+Never stuff hundreds of words of rules into one bloated sentence. Keep the user story as a memorable headline, with supporting details linked right beside the item.
 
-### 6.3. Nhu cầu chất lượng khó diễn đạt như một tính năng riêng lẻ
+### 6.3. Quality Attributes Rarely Fit Standalone Feature Stories
 
-Hiệu năng, độ tin cậy, khả năng tiếp cận, bảo mật, tính toàn vẹn dữ liệu và khả năng vận hành thường **cắt ngang nhiều chức năng**. Câu “Là người dùng, tôi muốn ứng dụng an toàn” chưa đủ chỉ dẫn nhóm cần làm gì và kiểm chứng như thế nào.
+Performance, reliability, accessibility, security, data integrity, and operability usually **cut across many features**. "As a user, I want a secure app" offers zero actionable guidance for implementation or verification.
 
-Cần diễn đạt thành **quality attribute, constraint, policy, Definition of Done hoặc tiêu chí chấp nhận có phạm vi**. Ví dụ:
+Express them as **quality attributes, constraints, policies, Definition of Done, or scoped acceptance criteria**. For example:
 
-> Với thao tác xem lịch sử đơn, hệ thống phải kiểm soát quyền truy cập để chỉ tài khoản có quyền mới xem được dữ liệu; mọi luồng truy cập liên quan được kiểm tra ở mức API và giao diện.
+> For viewing order history, the system must enforce access control so only authorized accounts view records; every access path is verified at both API and UI layers.
 
-Hoặc:
+Or:
 
-> Trong điều kiện tải đại diện và tập dữ liệu được xác định, thời gian phản hồi trang lịch sử đơn phải đạt mục tiêu được nhóm thống nhất trước triển khai.
+> Under representative load and defined dataset size, order-history response times must meet the target agreed by the team prior to implementation.
 
-Thời gian, ngưỡng tải, môi trường và percentile cụ thể cần dựa vào đặc điểm sản phẩm; không nên tự đặt con số rồi trình bày như tiêu chuẩn chung của Agile.
+Exact timings, load levels, environments, and percentiles depend on product context; never invent universal numbers and present them as standard Agile rules.
 
-### 6.4. Lỗi, sự cố và nghĩa vụ bắt buộc có cách diễn đạt riêng
+### 6.4. Bugs, Incidents, and Mandatory Obligations Have Their Own Formats
 
-Một defect thường cần **các bước tái hiện, hành vi thực tế, hành vi mong đợi, tác động và kiểm thử hồi quy**. Không cần ép thành “Là người dùng, tôi muốn lỗi được sửa”.
+A defect needs **repro steps, actual behavior, expected behavior, impact, and regression tests**—not "As a user, I want the bug fixed."
 
-Một yêu cầu tuân thủ có thể phải được đáp ứng dù người dùng không chủ động yêu cầu. Nhóm cần ghi rõ **nguồn nghĩa vụ, phạm vi áp dụng, hạn chót và bằng chứng đáp ứng**, thay vì bịa lợi ích riêng cho một nhân vật giả.
+Compliance obligations may apply even when zero users ask for them. State **the obligation source, scope, deadline, and compliance evidence**, instead of fabricating user benefits for an imaginary persona.
 
-Tương tự, một yêu cầu vận hành có thể được mô tả bằng **mức dịch vụ, cách phát hiện sự cố, quy trình khôi phục và tiêu chí chấp nhận**, không nhất thiết là story của khách hàng cuối.
+Similarly, operational needs fit **service levels, alerting rules, recovery procedures, and acceptance criteria** far better than end-user story syntax.
 
-### 6.5. Công việc nghiên cứu cần mục tiêu học hỏi thay vì cam kết tính năng
+### 6.5. Research Needs Learning Goals, Not Feature Commitments
 
-Khi chưa biết một API có hỗ trợ hoàn tiền từng phần hay không, nhóm chưa nên hứa sẽ bàn giao tính năng hoàn tiền từng phần trong một hạng mục thiếu bằng chứng. Một **spike** phù hợp hơn:
+When you do not yet know whether an API supports partial refunds, never promise to ship partial refunds in an item full of guesswork. A **spike** fits better:
 
 ~~~text
-Loại: Spike kỹ thuật
-Câu hỏi: Nhà cung cấp thanh toán có hỗ trợ hoàn tiền từng phần không?
-Giới hạn: Một khoảng thời gian nghiên cứu được nhóm thống nhất.
-Hoạt động: Đọc tài liệu tích hợp, gọi sandbox, ghi các trường hợp hỗ trợ và lỗi.
-Kết quả: Bằng chứng kiểm tra, giới hạn đã biết, các lựa chọn và đề xuất.
-Quyết định tiếp: Chia backlog thành các phần triển khai khả thi hoặc đổi hướng.
+Type: Technical spike
+Question: Does the payment provider support partial refunds?
+Timebox: One investigation window agreed by the team.
+Activities: Read integration docs, call sandbox endpoints, log supported cases and errors.
+Output: Test evidence, known limits, options, and recommendation.
+Next decision: Split backlog into viable implementation slices or pivot approach.
 ~~~
 
-Spike có đầu ra là **kiến thức và giảm bất định**. Không nên đánh giá nó như một chức năng sản xuất đã có thể sử dụng.
+A spike delivers **knowledge and lower uncertainty**. Never evaluate it as a production-ready feature.
 
-### 6.6. “Người dùng” không phải lúc nào cũng là một vai trò đơn lẻ
+### 6.6. "Users" Are Not Always a Single Role
 
-Một quy trình có nhiều bên có thể được mô tả phù hợp hơn bằng **use case, journey map, quy trình nghiệp vụ hoặc bảng chuyển trạng thái**. Chẳng hạn, hủy đơn liên quan khách hàng, kho, kế toán và cổng thanh toán; mỗi bên có mục tiêu và quyền hạn khác nhau.
+Multi-party workflows are often clearer via **use cases, journey maps, process diagrams, or state tables**. Canceling an order spans customer, warehouse, accounting, and payment gateway—each holding different goals and authority.
 
-User story có thể chia một phần giá trị trong quy trình này, nhưng bản đồ quy trình và quy tắc chuyển trạng thái giúp nhóm hiểu tác động toàn cục. **Mỗi công cụ mô tả giải quyết một góc nhìn, không có công cụ nào thay thế hoàn toàn các công cụ khác.**
+User stories can slice increments of value inside that workflow, while process maps and state-transition tables keep everyone aligned on end-to-end impact. **Each specification tool solves a distinct angle; none replaces all the others.**
 
-## 7. Chọn định dạng phù hợp thay vì ép mọi việc thành story
+## 7. Choosing the Right Format Instead of Forcing Everything into Stories
 
-| Tình huống | Cách mô tả thường phù hợp | Thông tin không nên thiếu |
+| Situation | Fitting Format | Essentials Never to Omit |
 |---|---|---|
-| Người dùng cần khả năng mới để đạt mục tiêu | **User story** hoặc **job story** | Ai/bối cảnh, mục tiêu, giá trị, ví dụ và tiêu chí chấp nhận. |
-| Quy trình nhiều vai trò, nhiều nhánh | **Use case**, sơ đồ quy trình, bảng trạng thái | Vai trò, điều kiện, luồng chính, ngoại lệ, quyền hạn. |
-| Lỗi hiện có | **Bug/defect report** | Cách tái hiện, thực tế so với mong đợi, tác động, bằng chứng và kiểm tra hồi quy. |
-| Cải thiện nền tảng, cấu trúc, hiệu năng | **Technical enabler/task** | Vấn đề, động cơ, phạm vi, rủi ro, cách đo/kiểm chứng, liên kết giá trị. |
-| Bất định kỹ thuật hoặc nghiệp vụ | **Spike/research item** | Câu hỏi cần trả lời, giới hạn, thử nghiệm, hiện vật học hỏi. |
-| Quy định bảo mật, tuân thủ, chất lượng | **Constraint, policy, quality requirement** | Phạm vi, nguồn yêu cầu, tiêu chuẩn đo và cách xác minh. |
-| Giả thuyết về giá trị hoặc nhu cầu | **Hypothesis/experiment** | Giả định, phương án thử, tín hiệu thành công, cách ra quyết định. |
-| Công việc kỹ thuật nhỏ nằm trong một story | **Subtask/checklist** | Người phối hợp, điều cần làm, điều kiện hoàn tất, phụ thuộc nếu có. |
+| Users need a new capability toward a goal | **User story** or **job story** | Who/context, goal, value, examples, acceptance criteria. |
+| Multi-role, multi-branch workflow | **Use case**, process map, state table | Roles, preconditions, main path, exceptions, permissions. |
+| Existing broken behavior | **Bug / defect report** | Repro steps, actual vs. expected, impact, evidence, regression checks. |
+| Platform, architecture, or performance improvement | **Technical enabler / task** | Problem, rationale, scope, risks, verification/metrics, value link. |
+| Technical or business uncertainty | **Spike / research item** | Question to answer, timebox, experiment, learning artifact. |
+| Security, compliance, or quality rules | **Constraint, policy, quality requirement** | Scope, obligation source, measurement standard, verification method. |
+| Value or demand hypothesis | **Hypothesis / experiment** | Assumption, test plan, success signal, decision rule. |
+| Small technical work inside a story | **Subtask / checklist** | Collaborators, tasks, completion criteria, dependencies. |
 
-**Job story** thường được viết theo mẫu:
+A **Job story** typically follows:
 
-> Khi **[tình huống]**, tôi muốn **[động lực hoặc tiến bộ cần đạt]** để **[kết quả mong muốn]**.
+> When **[situation]**, I want to **[motivation or progress]** so that **[desired outcome]**.
 
-Ví dụ: “Khi sắp rời nhà để nhận hàng, tôi muốn biết đơn đã đến điểm giao chưa để tránh chờ vô ích.” Mẫu này nhấn mạnh **hoàn cảnh và động lực**, hữu ích khi vai trò nhân khẩu học ít quyết định hành vi.
+Example: "When about to leave home to pick up a delivery, I want to know if my package reached the pickup point so that I avoid a wasted trip." This highlights **context and motivation**, useful when demographic roles fail to predict behavior.
 
-Các định dạng không loại trừ nhau. Một hạng mục lớn có thể có user story hướng giá trị, liên kết đến quyết định kiến trúc, yêu cầu chất lượng, một vài task kỹ thuật và những kiểm thử cần thiết. Nhóm nên giữ thông tin **gọn, liên kết được và dễ cập nhật**.
+Formats are not mutually exclusive. One initiative can combine value-focused user stories linked to architecture decisions, quality requirements, technical tasks, and tests. Keep information **concise, linked, and easy to update**.
 
-## 8. Dùng INVEST như gợi ý đánh giá, không phải bộ luật hình thức
+## 8. Using INVEST as a Guideline, Not a Formalistic Rulebook
 
-**INVEST** là bộ tiêu chí gợi ý đánh giá chất lượng một user story:
+**INVEST** offers six guidelines to check user story quality:
 
-| Chữ | Ý nghĩa | Câu hỏi hữu ích khi có story đáng ngờ |
+| Letter | Meaning | Helpful Question for Suspect Stories |
 |---|---|---|
-| **I — Independent** | Có thể thực hiện với ít phụ thuộc không cần thiết. | Có thể chia hoặc sắp thứ tự để giao một phần giá trị sớm hơn không? |
-| **N — Negotiable** | Còn chỗ trao đổi về cách giải quyết. | Story đang mô tả nhu cầu hay khóa sẵn công nghệ và thiết kế? |
-| **V — Valuable** | Mang giá trị cho người dùng hoặc bên liên quan. | Có ai nhận được lợi ích rõ ràng? Nếu là kỹ thuật, giá trị gián tiếp đã được làm rõ chưa? |
-| **E — Estimable** | Có đủ hiểu biết để đánh giá nỗ lực hoặc bất định. | Có câu hỏi hoặc thử nghiệm nào phải thực hiện trước khi cam kết? |
-| **S — Small** | Đủ nhỏ để hoàn thành, kiểm tra và nhận phản hồi trong nhịp làm việc phù hợp. | Có thể tách thành các lát giá trị mà vẫn giữ hành vi hữu ích không? |
-| **T — Testable** | Có thể xác nhận kết quả mong đợi. | Có ví dụ hoặc tín hiệu nào phân biệt “đúng” với “sai” không? |
+| **I — Independent** | Executable with minimal unnecessary dependencies. | Can we split or reorder to ship a piece of value earlier? |
+| **N — Negotiable** | Room left to discuss how to solve it. | Does the story state a need, or lock in tech and design? |
+| **V — Valuable** | Delivers value to users or stakeholders. | Who gets a clear benefit? If technical, is indirect value clear? |
+| **E — Estimable** | Understood well enough to assess effort or uncertainty. | Do questions or experiments need resolving before committing? |
+| **S — Small** | Small enough to build, verify, and review within a fitting cadence. | Can we split into valuable slices preserving useful behavior? |
+| **T — Testable** | Expected outcomes can be confirmed. | Are there examples or signals distinguishing "right" from "wrong"? |
 
-INVEST là **heuristic**, không phải tiêu chuẩn bắt buộc của Scrum hoặc một bài chấm điểm cứng. Một hạng mục có phụ thuộc thực tế vẫn có thể quan trọng. Một spike có thể chưa “Estimable” như tính năng thông thường nhưng có **giới hạn thời gian và mục tiêu học hỏi** rõ.
+INVEST is a **heuristic**, not a mandatory Scrum standard or strict grading rubric. Items with real dependencies still matter. A spike may not be "Estimable" like routine feature work, yet still carries a clear **timebox and learning goal**.
 
-Đặc biệt, **Valuable không có nghĩa mọi hạng mục đều phải tạo doanh thu tức thời**. Công việc phòng ngừa rủi ro, sửa lỗ hổng bảo mật, cải thiện khả năng vận hành hoặc giảm nợ kỹ thuật có thể mang giá trị đáng kể dù người dùng không thấy một nút mới.
+Notably, **Valuable does not mean every item generates instant revenue**. Preventing risk, patching security holes, improving operability, or cutting technical debt carries real value even without adding UI buttons.
 
-Không nên dùng INVEST để ép một technical task thành user story chỉ nhằm đạt đủ sáu chữ.
+Never use INVEST to torture a technical task into a fake user story just to tick six boxes.
 
-## 9. Cách chuyển một câu chuyện giả thành hạng mục đúng bản chất
+## 9. Turning a Fake Story into the Right Kind of Work Item
 
-Một quy trình sửa có thể thực hiện theo năm bước:
+A five-step cleanup workflow:
 
-1. **Hỏi “ai thực sự bị ảnh hưởng?”** Phân biệt người dùng trực tiếp, bên vận hành, khách hàng mua sản phẩm và thành phần kỹ thuật.
-2. **Hỏi “họ muốn đạt kết quả gì?”** Chuyển từ màn hình, công nghệ hoặc hoạt động nội bộ sang công việc và giá trị mong muốn.
-3. **Kiểm tra bằng chứng:** vấn đề đã được quan sát, đo đạc hay mới là giả thuyết?
-4. **Phân loại công việc:** user story, bug, kỹ thuật, spike, ràng buộc chất lượng hay mục tiêu lớn?
-5. **Viết cách xác minh và liên kết:** dùng ví dụ/tiêu chí chấp nhận, đo lường, kiểm thử hoặc đầu ra học hỏi phù hợp.
+1. **Ask "who is truly affected?"** Separate direct users, operators, buyers, and technical components.
+2. **Ask "what outcome do they need?"** Shift from screens, technologies, or internal chores to desired capabilities and value.
+3. **Check evidence:** is the issue observed, measured, or still a hypothesis?
+4. **Classify the work:** user story, bug, technical work, spike, quality constraint, or broad goal?
+5. **Write verification and links:** choose fitting acceptance criteria, metrics, tests, or learning outputs.
 
 ~~~mermaid
 flowchart TD
-    A[Hạng mục được đề xuất] --> B{Có nhu cầu của một người hoặc nhóm thật?}
-    B -->|Có| C{Có hành vi hoặc outcome kiểm chứng được?}
-    C -->|Có| D[User story hoặc job story]
-    C -->|Chưa rõ| E[Khám phá và làm rõ nhu cầu]
-    B -->|Không hoặc chỉ là kỹ thuật| F{Bản chất công việc là gì?}
-    F -->|Lỗi hiện có| G[Bug với bước tái hiện]
-    F -->|Cải thiện kỹ thuật| H[Technical enabler hoặc task]
-    F -->|Chưa biết cách làm| I[Spike có mục tiêu học hỏi]
-    F -->|Ràng buộc| J[Quality requirement hoặc policy]
-    D --> K[Ví dụ, tiêu chí và phản hồi]
+    A[Proposed item] --> B{Real need of a real person or group?}
+    B -->|Yes| C{Verifiable behavior or outcome?}
+    C -->|Yes| D[User story or job story]
+    C -->|Unclear| E[Discover and clarify need]
+    B -->|No or purely technical| F{What is the real nature of the work?}
+    F -->|Existing defect| G[Bug with repro steps]
+    F -->|Technical improvement| H[Technical enabler or task]
+    F -->|Unknown how to proceed| I[Spike with learning goal]
+    F -->|Cross-cutting constraint| J[Quality requirement or policy]
+    D --> K[Examples, criteria, and feedback]
     E --> K
     G --> K
     H --> K
@@ -369,176 +369,176 @@ flowchart TD
     J --> K
 ~~~
 
-### 9.1. Ví dụ chuyển đổi từ câu “database muốn index”
+### 9.1. Rewriting "Database Wants an Index"
 
-**Câu ban đầu:** “Là database, tôi muốn index cột customer_id.”
+**Original:** "As the database, I want an index on `customer_id`."
 
-**Hỏi thêm:** Truy vấn nào chậm? Người dùng nào bị ảnh hưởng? Có số đo không? Có chắc chỉ mục là phương án tốt? Có ảnh hưởng tốc độ ghi hoặc chi phí lưu trữ?
+**Follow-up questions:** Which query is slow? Which users feel it? Any measurements? Are we sure an index helps? What about write speed or storage overhead?
 
-**Cách ghi hợp lý:**
+**Cleaner capture:**
 
-- User story liên quan: “Là khách hàng quay lại, tôi muốn mở lịch sử đơn gần đây đủ nhanh để xác nhận đơn đã mua trước khi đặt lại.”
-- Hạng mục kỹ thuật: “Đo và tối ưu truy vấn lịch sử đơn theo customer_id với dữ liệu và tải đại diện.”
-- Tiêu chí: “Đạt mục tiêu thời gian phản hồi được thống nhất; dữ liệu đúng, phân trang đúng, quyền truy cập không đổi; xem cả chi phí ghi và lưu trữ.”
+- Linked user story: "As a returning customer, I want recent order history to load fast enough so that I can verify past purchases before reordering."
+- Technical item: "Profile and optimize order-history query by `customer_id` using representative data and load."
+- Criteria: "Meets agreed response-time target; sorting, pagination, and access permissions unchanged; write/storage impact reviewed."
 
-Nếu việc thêm chỉ mục là giải pháp đã được chứng minh, nhóm vẫn có thể ghi trực tiếp một task “Tạo chỉ mục…”, kèm cơ sở kỹ thuật và kiểm chứng. **Không phải lúc nào cũng cần tạo thêm user story mới** nếu nhu cầu đã được theo dõi trong hạng mục liên quan.
+If indexing is already a proven fix, simply log a direct task "Create index..." with technical rationale and verification. **You do not always need a brand-new user story** if the user need is already tracked elsewhere.
 
-### 9.2. Ví dụ chuyển đổi từ “người dùng muốn Redis”
+### 9.2. Rewriting "User Wants Redis"
 
-**Câu ban đầu:** “Là khách hàng, tôi muốn Redis cache để giảm thời gian tra cứu.”
+**Original:** "As a customer, I want Redis cache to speed up lookups."
 
-**Viết lại theo giá trị:** “Là khách hàng, tôi muốn kiểm tra trạng thái giao hàng kịp thời để biết khi nào cần nhận hàng.”
+**Value-focused rewrite:** "As a customer, I want timely delivery status updates so that I know when to expect my package."
 
-**Ràng buộc chất lượng:** phản hồi trong điều kiện đã thỏa thuận phải đủ nhanh, nhưng **dữ liệu trạng thái không được hiển thị sai theo cách gây nhầm lẫn**. Nhóm đo hệ thống trước khi chọn cache, tối ưu truy vấn, giảm số lần gọi mạng hoặc thiết kế phân trang.
+**Quality constraint:** responses under agreed load must be fast, while **stale status never misleads users**. Engineering measures bottlenecks before choosing caching, query tuning, fewer network calls, or pagination.
 
-Một cache có thể giúp tăng tốc nhưng cũng tạo rủi ro dữ liệu cũ; quyết định kỹ thuật phải xét cả hai mặt, không coi công nghệ là mục tiêu sản phẩm.
+Caching speeds up reads yet risks stale data; technical choices must weigh both sides rather than treating technology as the product goal.
 
-### 9.3. Ví dụ chuyển đổi từ “mọi người muốn không có lỗi”
+### 9.3. Rewriting "Everyone Wants Zero Bugs"
 
-**Câu ban đầu:** “Là người dùng, tôi muốn ứng dụng không bao giờ lỗi.”
+**Original:** "As a user, I want the app to never have bugs."
 
-**Phân loại:** mong muốn chung về độ tin cậy, chưa phải story nhỏ có thể kiểm thử theo nghĩa tuyệt đối.
+**Diagnosis:** broad reliability wish, untestable as an absolute small story.
 
-**Cách xử lý:** xác định những luồng quan trọng (đặt hàng, thanh toán, tra cứu đơn), mức độ lỗi chấp nhận được, cách đo trong môi trường đại diện, quy trình phục hồi và guardrail phù hợp. Những cải tiến cần thiết có thể trở thành hạng mục kỹ thuật hoặc lỗi với độ ưu tiên tương ứng.
+**Handling:** identify critical flows (checkout, payment, order lookup), acceptable error budgets, representative environment checks, recovery playbooks, and guardrails. Resulting improvements become prioritized technical items or bugs.
 
-### 9.4. Ví dụ người dùng kỹ thuật thực sự
+### 9.4. Example of a Genuine Technical User
 
-**Câu ban đầu:** “Là developer, tôi muốn log đẹp hơn.”
+**Original:** "As a developer, I want prettier logs."
 
-Nếu đang nói tới log nội bộ để hỗ trợ sửa một lỗi, thường nên tạo task kỹ thuật kèm mục tiêu quan sát và bảo vệ dữ liệu.
+If this refers to internal logs helping debug one defect, track it as a technical task with observability and data-privacy goals.
 
-Nếu sản phẩm là một nền tảng dành cho lập trình viên, câu chuyện sau có thể hợp lệ:
+If the product is an engineering operations platform, this story is completely valid:
 
-> Là người vận hành dịch vụ, tôi muốn tìm được request thất bại theo correlation ID để chẩn đoán nguyên nhân khi khách báo lỗi mà không phải dò thủ công qua nhiều hệ thống.
+> As a service operator, I want to search failed requests by correlation ID so that I can diagnose customer-reported issues without manually hunting across multiple systems.
 
-Ở đây người vận hành là **người dùng thật của công cụ quan sát**, công việc và kết quả xác minh được. Tuy vậy vẫn cần thảo luận truy cập log, thông tin nhạy cảm, thời gian lưu và hành vi khi không tìm thấy request.
+Here the operator is **a real user of the observability tool**, with verifiable work and outcomes. You still must discuss log access permissions, PII masking, retention windows, and empty-search behavior.
 
-## 10. Tình huống thực hành: làm rõ backlog cho luồng thanh toán
+## 10. Practice Scenario: Cleaning Up a Checkout Backlog
 
-Giả sử một nhóm đang cải thiện thanh toán trực tuyến. Sau vài buổi trao đổi, Product Backlog có bảy dòng sau:
+Suppose a team is improving online checkout. After a few meetings, the Product Backlog contains seven items:
 
-| Mã | Mô tả được đề xuất |
+| ID | Proposed Description |
 |---|---|
-| A | “Là customer, tôi muốn nút màu xanh thật lớn để thanh toán dễ hơn.” |
-| B | “Là database, tôi muốn tăng connection pool để nhanh hơn.” |
-| C | “Là khách mua hàng, tôi muốn biết tổng tiền cần trả trước khi xác nhận để tránh chi phí bất ngờ.” |
-| D | “Là hệ thống, tôi muốn retry thanh toán để ổn định.” |
-| E | “Sửa lỗi khi khách bấm thanh toán hai lần dẫn đến hai giao dịch.” |
-| F | “Nghiên cứu SDK mới có hỗ trợ xác thực bổ sung theo yêu cầu nhà cung cấp.” |
-| G | “Không ghi thông tin thanh toán nhạy cảm vào log.” |
+| A | "As a customer, I want a giant green button so paying is easier." |
+| B | "As the database, I want a larger connection pool to run faster." |
+| C | "As a shopper, I want to see the total due before confirming so there are no surprise charges." |
+| D | "As the system, I want to retry payments for stability." |
+| E | "Fix bug where clicking Pay twice charges customers twice." |
+| F | "Investigate whether the new SDK supports extra provider authentication." |
+| G | "Never write sensitive payment data into logs." |
 
-### 10.1. Phân loại sau khi trao đổi
+### 10.1. Classification After Discussion
 
-| Mã | Loại phù hợp | Điều cần làm rõ |
+| ID | Fitting Type | What to Clarify |
 |---|---|---|
-| A | Giả thuyết thiết kế hoặc nhu cầu UX chưa rõ. | Có bằng chứng nút khó tìm không? Người dùng bỏ dở vì lý do gì? Thử nghiệm khả dụng trước khi khóa màu/kích thước. |
-| B | Technical task/enabler. | Kết nối nào đang nghẽn? Có số đo chờ kết nối? Tăng pool có làm quá tải database không? |
-| C | User story tiềm năng hợp lệ. | Tổng tiền gồm thuế, phí vận chuyển, khuyến mại khi nào? Nếu phí thay đổi thì sao? |
-| D | Technical enabler hoặc reliability requirement. | Retry khi nào an toàn, idempotency thế nào, phân biệt lỗi mạng với giao dịch đã hoàn tất ra sao? |
-| E | Defect có rủi ro cao. | Bước tái hiện, ảnh hưởng tài chính, trạng thái giao dịch, kiểm tra hồi quy và ưu tiên xử lý. |
-| F | Spike kỹ thuật. | Câu hỏi, môi trường kiểm tra, giới hạn thời gian và quyết định tiếp theo. |
-| G | Security constraint; có thể cần task riêng. | Loại dữ liệu bị cấm, các kênh log, cách kiểm tra và nghĩa vụ áp dụng. |
+| A | Design hypothesis or unclear UX need. | Any evidence users miss the button? Why do users drop off? Run usability checks before locking color/size. |
+| B | Technical task / enabler. | Which connections are queuing? Any wait-time telemetry? Could a bigger pool overload the DB? |
+| C | Valid candidate user story. | When do taxes, shipping, and promos enter the total? What if fees change mid-flow? |
+| D | Technical enabler or reliability requirement. | When is retry safe, how is idempotency guaranteed, how do we distinguish network timeout from completed charge? |
+| E | High-risk defect. | Repro steps, financial impact, transaction states, regression tests, urgent prioritization. |
+| F | Technical spike. | Exact questions, sandbox environment, timebox, next decision. |
+| G | Security constraint; may need dedicated tasks. | Forbidden data types, log sinks, verification checks, compliance rules. |
 
-Kết luận không phải “chỉ giữ dòng C và xóa phần còn lại”. Tất cả có thể quan trọng, nhưng **phải được mô tả đúng bản chất, ưu tiên theo rủi ro và liên kết với mục tiêu sản phẩm**.
+The takeaway is never "keep only row C and delete the rest." Every item might matter, yet **each must be described honestly, prioritized by risk, and linked to product goals**.
 
-### 10.2. Làm rõ story C bằng ví dụ
+### 10.2. Clarifying Story C with Examples
 
 Story:
 
-> Là khách mua hàng, tôi muốn nhìn thấy tổng tiền phải trả trước khi xác nhận thanh toán để có thể quyết định mua mà không gặp chi phí bất ngờ.
+> As a shopper, I want to see the total amount due before confirming payment so that I can decide to buy without surprise charges.
 
-Các góc nhìn cần trao đổi:
+Perspectives to discuss:
 
-- **Nghiệp vụ:** tổng tiền bao gồm những thành phần nào, lúc nào phí vận chuyển hoặc khuyến mại được xác định?
-- **Phát triển:** dữ liệu giá, thuế, phí và khuyến mại lấy từ đâu; xử lý thay đổi giá giữa lúc xem và lúc xác nhận thế nào?
-- **Kiểm thử:** nếu mã giảm giá hết hạn, phí giao hàng thay đổi, mạng gián đoạn hoặc nhiều tab cùng thanh toán thì sao?
+- **Business:** which components make up the total, and when are shipping or promos locked?
+- **Development:** where do prices, taxes, fees, and discounts come from; how do price changes between preview and confirm get handled?
+- **Testing:** what if a promo expires, shipping changes, network drops, or two tabs check out simultaneously?
 
-Ví dụ tiêu chí chấp nhận:
+Sample acceptance criteria:
 
-1. Trước bước xác nhận, khách nhìn thấy tổng tiền và các thành phần chi phí cần thiết theo chính sách đang áp dụng.
-2. Nếu một thành phần ảnh hưởng tổng tiền thay đổi trước xác nhận, hệ thống không âm thầm thu số tiền khác với số đã được khách chấp thuận.
-3. Khi không thể xác định tổng tiền hợp lệ, hệ thống nêu tình trạng cần xử lý và không cho xác nhận một giao dịch có số tiền chưa rõ.
-4. Người dùng chỉ nhìn thấy thông tin liên quan đến giỏ và tài khoản mà mình có quyền truy cập.
+1. Before confirmation, shoppers see the total and required cost breakdown per active policy.
+2. If any component affecting the total changes before confirmation, the system never silently charges a different amount than approved.
+3. If a valid total cannot be computed, state the issue clearly and block confirming an unknown charge.
+4. Users only see cart and account information they are authorized to access.
 
-Tùy nghiệp vụ, các quy tắc thuế, chuyển đổi tiền tệ, làm tròn và hoàn tiền còn phải được mô tả riêng. **Tiêu chí chấp nhận có thể kiểm tra không có nghĩa đã mô tả hết mọi ràng buộc của toàn bộ hệ thống thanh toán.**
+Depending on domain rules, tax, currency conversion, rounding, and refund rules need separate clarity. **Testable acceptance criteria do not replace documenting every constraint of the broader payment system.**
 
-### 10.3. Chia nhỏ để giao tăng dần
+### 10.3. Splitting for Incremental Delivery
 
-Nhóm có thể lập thứ tự giá trị và rủi ro như sau:
+The team might sequence value and risk as follows:
 
-1. Làm rõ và xử lý lỗi thanh toán trùng có tác động tài chính nghiêm trọng, vì đây là rủi ro không nên để kéo dài.
-2. Đưa phần hiển thị tổng tiền rõ ràng vào luồng thanh toán cơ bản, cùng các kiểm tra an toàn thiết yếu.
-3. Dùng spike để kiểm tra yêu cầu xác thực của SDK mới trước khi cam kết phạm vi tích hợp.
-4. Đo nguyên nhân chờ kết nối và xử lý những điểm nghẽn đã được chứng minh.
-5. Thử nghiệm thiết kế nút thanh toán nếu dữ liệu cho thấy người dùng khó nhận ra hoặc sử dụng thao tác.
+1. Investigate and fix the double-charge bug carrying severe financial impact—too risky to leave open.
+2. Put clear total display into the core checkout flow along with essential safety checks.
+3. Run the spike checking new SDK auth rules before committing to integration scope.
+4. Measure connection-wait bottlenecks and address proven causes.
+5. Test Pay button design if telemetry shows users miss or hesitate on the action.
 
-Đây là **thứ tự minh họa**, không phải thứ tự mặc định cho mọi sản phẩm. Quyết định thực tế phụ thuộc mức độ nghiêm trọng, nghĩa vụ pháp lý, tác động người dùng, phụ thuộc kỹ thuật và năng lực nhóm.
+This is an **illustrative order**, not a universal default. Real choices depend on severity, legal duties, user impact, technical coupling, and team capacity.
 
-Scrum, Kanban hay XP có thể được dùng để phối hợp công việc đó: Scrum hỗ trợ nhịp mục tiêu và phản hồi; Kanban giúp quan sát các hàng chờ và giới hạn WIP; XP cung cấp thực hành kiểm thử và tích hợp liên tục để thay đổi an toàn. **Không khung nào đòi hỏi phải giả vờ rằng tăng connection pool là một mong muốn của khách hàng.**
+Scrum, Kanban, or XP can coordinate all of this: Scrum structures goal cycles and feedback; Kanban exposes queues and limits WIP; XP keeps testing and continuous integration safe for change. **No framework asks you to pretend raising a database connection pool is a customer wish.**
 
-## 11. Cộng tác để phát hiện câu chuyện giả trước khi phát triển
+## 11. Collaborating to Catch Fake Stories Before Coding
 
-Một cuộc trao đổi ngắn giữa **nghiệp vụ, phát triển và kiểm thử** có thể làm lộ điểm yếu của một story trước khi nhóm đầu tư quá nhiều. Thực hành **Three Amigos** hoặc trao đổi với ví dụ cụ thể là những cách phổ biến; không cần cố định đúng ba người hay biến nó thành một nghi thức bắt buộc.
+A quick conversation across **business, engineering, and testing** exposes weak stories before the team invests heavily. **Three Amigos** or example-based chats are common ways to do this, without fixing attendance at three people or making it a rigid ceremony.
 
-### 11.1. Những câu hỏi nên đặt
+### 11.1. Questions to Ask
 
-| Góc nhìn | Câu hỏi |
+| Perspective | Question |
 |---|---|
-| Nghiệp vụ / sản phẩm | Ai đang gặp vấn đề? Giá trị kỳ vọng là gì? Đây là bằng chứng hay giả định? Tại sao phải làm ngay? |
-| Phát triển | Yêu cầu có chỉ định giải pháp quá sớm không? Có phụ thuộc, vấn đề dữ liệu, ràng buộc hoặc nợ kỹ thuật cần ghi riêng không? |
-| Kiểm thử / chất lượng | Khi nào xem là đạt? Có trường hợp biên, lỗi, quyền truy cập hoặc thay đổi trạng thái nào chưa rõ? |
-| Cả nhóm | Nên giữ là story, chia nhỏ, tạo spike, ghi bug hay tạo technical enabler? Ai có quyền quyết định điểm chưa thống nhất? |
+| Business / Product | Who has the problem? What value is expected? Evidence or assumption? Why now? |
+| Engineering | Does this lock in a solution too early? Are there dependencies, data issues, constraints, or tech debt to log separately? |
+| Testing / Quality | What proves pass? Which boundary cases, errors, permissions, or state changes remain unclear? |
+| Whole team | Keep as story, split smaller, spin a spike, log a bug, or write a technical enabler? Who decides unresolved points? |
 
-Mục tiêu là tạo **hiểu biết chung**, không phải tìm người đã viết “sai format”. Nếu một câu chuyện được làm rõ qua trao đổi và cho phép bàn giao giá trị, nó đạt mục đích của một thẻ nhắc việc ngay cả khi không viết theo câu mẫu.
+The goal is **shared understanding**, not policing format syntax. If a story gets clarified through dialogue and lets the team ship value, it succeeds as a reminder card even without following a strict template.
 
-### 11.2. Ghi quyết định gần hạng mục
+### 11.2. Keeping Decisions Near the Backlog Item
 
-Một backlog item hữu ích nên cho biết:
+A useful backlog item makes clear:
 
-- **Loại công việc:** story, bug, enabler, spike, constraint hoặc loại khác phù hợp.
-- **Lý do cần làm:** giá trị, mức rủi ro, bằng chứng hoặc nghĩa vụ bắt buộc.
-- **Kết quả cần đạt:** hành vi, chất lượng, đầu ra học hỏi hoặc sửa lỗi.
-- **Cách kiểm chứng:** tiêu chí chấp nhận, số đo, kiểm thử, minh chứng hoặc quyết định tiếp theo.
-- **Liên kết và phụ thuộc:** mục tiêu sản phẩm, story, hệ thống hoặc rủi ro liên quan khi cần.
+- **Work type:** story, bug, enabler, spike, constraint, or another fitting label.
+- **Why do it:** value, risk level, evidence, or mandatory obligation.
+- **Expected result:** behavior, quality bar, learning output, or bug fix.
+- **Verification:** acceptance criteria, metrics, tests, evidence, or next decision.
+- **Links and dependencies:** related product goal, stories, systems, or risks where needed.
 
-Không cần đòi mọi hạng mục có một trường “business value” giả tạo. Nếu công việc là khắc phục lỗ hổng bảo mật, giá trị có thể được mô tả bằng rủi ro cần giảm và tiêu chí bảo vệ, thay vì ước lượng doanh thu bịa đặt.
+Never force a fake "business value" field onto every item. For patching a security flaw, express value by the risk reduced and protection verified rather than inventing revenue numbers.
 
-## 12. Sai lầm thường gặp khi áp dụng máy móc user story
+## 12. Common Pitfalls of Applying User Stories Mechanically
 
-| Thói quen | Tác hại | Điều chỉnh |
+| Habit | Harm | Adjustment |
 |---|---|---|
-| Bắt buộc mọi backlog item đều bắt đầu bằng “Với vai trò là…”. | Tạo nhân vật giả, che lấp bản chất công việc kỹ thuật. | Chọn định dạng theo loại hạng mục, giữ liên kết với mục tiêu sản phẩm. |
-| Coi câu có đủ ba vế là đã sẵn sàng phát triển. | Thiếu quy tắc, ví dụ, rủi ro và tiêu chí xác minh. | Dùng Conversation và Confirmation; hỏi ngay điểm chưa rõ. |
-| Viết user story từ góc nhìn database, server, hàng đợi. | Công nghệ được nhân cách hóa, giá trị không rõ. | Viết task/enabler kỹ thuật với mục tiêu và kiểm chứng cụ thể. |
-| Bỏ mọi việc kỹ thuật vì “không tạo giá trị người dùng”. | Nợ kỹ thuật, lỗi và rủi ro tích tụ, giảm khả năng thích ứng. | Đánh giá giá trị gián tiếp, nghĩa vụ bảo mật, chi phí trì hoãn và tác động dài hạn. |
-| Cứ gắn tên “người dùng” vào giải pháp có sẵn. | Nhóm ít khám phá phương án thay thế. | Tách vấn đề, outcome và quyết định thiết kế; kiểm tra giả định. |
-| Chia story theo lớp database → API → UI rồi gọi đó là giao tăng dần. | Không có phần sử dụng được để nhận phản hồi sớm. | Khi có thể, chia theo lát giá trị dọc từ đầu đến cuối. |
-| Story quá lớn nhưng vẫn cố đưa vào một Sprint. | Khó hoàn thành, tích hợp và đánh giá. | Chia theo trường hợp, quy tắc hoặc nhóm người dùng, giữ tiêu chí chất lượng. |
-| Lấy story point hoặc số story đã xong làm thước đo giá trị. | Tăng số thẻ có thể không cải thiện sản phẩm. | Xem phần mềm hoàn thành, outcome, chất lượng và phản hồi thực tế. |
-| Đánh đồng tiêu chí chấp nhận với toàn bộ kiểm thử. | Bỏ sót rủi ro tích hợp, an toàn và hồi quy. | Thiết kế kiểm thử theo rủi ro cùng Definition of Done. |
-| Đòi mọi việc đều có “người dùng cuối” mới được ưu tiên. | Bỏ qua bên vận hành, nhà tích hợp và trách nhiệm pháp lý. | Nhận diện người hưởng lợi thực hoặc rủi ro/điều kiện bắt buộc. |
+| Forcing every backlog item to start with "As a..." | Invents fake personas; hides technical work's real nature. | Match format to item type; keep link to product goals. |
+| Treating a three-clause sentence as ready to code. | Missing rules, examples, risks, and verification criteria. | Use Conversation and Confirmation; ask immediately on gaps. |
+| Writing stories from a DB, server, or queue viewpoint. | Anthropomorphizes tech; obscures value. | Write technical tasks/enablers with clear goals and checks. |
+| Skipping all technical work as "not user value." | Tech debt, bugs, and risk pile up, killing agility. | Value indirect protection, security duties, delay cost, long-term impact. |
+| Attaching "user" onto a pre-picked solution. | Stops exploring better alternatives. | Separate problem, outcome, and design choices; test assumptions. |
+| Splitting DB → API → UI and calling it incremental delivery. | Nothing usable exists for early feedback. | Whenever possible, slice vertically end-to-end. |
+| Forcing oversized stories into one Sprint. | Fails to finish, integrate, or verify cleanly. | Split by scenario, rule, or segment while protecting quality. |
+| Using story points or Done story counts as value metrics. | Inflates ticket counts without improving product. | Inspect working software, outcomes, quality, and real feedback. |
+| Equating acceptance criteria with all testing. | Misses integration, safety, and regression risks. | Design risk-based tests paired with Definition of Done. |
+| Requiring every item to serve an "end user" to get prioritized. | Neglects ops, integrators, and legal obligations. | Recognize real beneficiaries, risks, and mandatory constraints. |
 
-## 13. Danh sách kiểm tra trước khi nhận một user story vào kế hoạch
+## 13. Pre-Planning Checklist for Backlog Items
 
-Khi nhìn một dòng trong backlog, có thể tự hỏi:
+When reviewing any backlog row, ask:
 
-- [ ] Có **người hoặc nhóm người thật** được xác định đủ cụ thể, hay chỉ là tên của một thành phần hệ thống?
-- [ ] Họ đang cố đạt **kết quả nào** trong bối cảnh nào? Vế “để” có nêu lợi ích thực thay vì lặp lại vế “muốn” không?
-- [ ] Vấn đề dựa trên **bằng chứng hay giả thuyết**? Những điều chưa biết đã được nhận diện chưa?
-- [ ] Câu chuyện mô tả **nhu cầu** hay bắt buộc giải pháp công nghệ/giao diện mà chưa có lý do rõ?
-- [ ] Có thể đưa ra **ví dụ, tiêu chí chấp nhận hoặc outcome** để đánh giá không?
-- [ ] Công việc có đủ nhỏ để bàn giao một phần giá trị và nhận phản hồi trong nhịp phù hợp không?
-- [ ] Nếu đây là bug, technical enabler, spike hoặc ràng buộc chất lượng, định dạng mô tả khác có **trung thực và hữu ích hơn** không?
-- [ ] Công việc kỹ thuật có **mục đích, rủi ro, phụ thuộc và cách kiểm chứng** đủ rõ không?
-- [ ] Những quy định, yêu cầu bảo mật hoặc chất lượng bắt buộc đã được nhận diện chưa?
-- [ ] Nghiệp vụ, phát triển và kiểm thử đã có đường trao đổi để giải quyết câu hỏi phát sinh chưa?
+- [ ] Is a **real person or group** identified clearly, rather than naming a system component?
+- [ ] What **outcome** are they trying to reach in what context? Does "so that" state real benefit instead of repeating "I want"?
+- [ ] Is the problem backed by **evidence or still a hypothesis**? Are unknowns flagged?
+- [ ] Does the item describe a **need** or dictate tech/UI choices without clear cause?
+- [ ] Can we state **examples, acceptance criteria, or outcomes** to evaluate it?
+- [ ] Is the item small enough to ship a slice of value and get feedback on a fitting cadence?
+- [ ] If it is a bug, technical enabler, spike, or quality constraint, would another format be **more honest and useful**?
+- [ ] Does technical work state **purpose, risk, dependencies, and verification** clearly?
+- [ ] Are mandatory policies, security, and quality requirements identified?
+- [ ] Do business, dev, and test have an open channel to resolve emerging questions?
 
-Danh sách này là công cụ hỗ trợ quyết định, **không phải cổng phê duyệt cứng**. Một hạng mục nghiên cứu có thể được đưa vào thực hiện dù đáp án đang chưa rõ, miễn là mục tiêu học hỏi, phạm vi và đầu ra đã được thống nhất.
+This checklist guides judgment, **not a rigid approval gate**. A research spike can enter work with unanswered questions provided its learning goal, timebox, and output are agreed.
 
-## 14. Kết luận
+## 14. Conclusion
 
-**User story là công cụ tạo sự hiểu biết chung về nhu cầu và giá trị, không phải mẫu câu phải áp lên mọi công việc.** Một câu đủ “vai trò – mong muốn – lợi ích” vẫn có thể là câu chuyện giả nếu người dùng được bịa ra, lợi ích rỗng, yêu cầu khóa sẵn công nghệ hoặc không thể kiểm chứng.
+**User stories build shared understanding of needs and value; they are not a mandatory template stamped onto every task.** Even a syntactically complete "who – want – benefit" sentence can be a fake story if its user is invented, its benefit empty, its solution pre-locked, or its outcome untestable.
 
-Công việc thuần kỹ thuật có thể hoàn toàn cần thiết để bảo vệ chất lượng, giảm rủi ro và giữ khả năng phát triển lâu dài. Nhóm nên mô tả nó đúng bản chất — task, technical enabler, bug, spike, constraint hoặc một định dạng phù hợp — với lý do, kết quả và cách xác minh rõ ràng. Những người dùng kỹ thuật thực sự, như lập trình viên tích hợp API hoặc kỹ sư vận hành, vẫn có thể là chủ thể của user story hợp lệ.
+Purely technical work is often vital to protect quality, cut risk, and sustain long-term agility. Describe it honestly—as a task, technical enabler, bug, spike, constraint, or fitting format—with clear rationale, expected outcome, and verification. Real technical users, such as API integrators or ops engineers, remain completely valid subjects for genuine user stories.
 
-Trong **Agile Development**, câu chuyện, backlog, Scrum, Kanban và XP đều nhằm phục vụ phản hồi sớm và bàn giao giá trị tăng dần. Vì vậy, điều cần tối ưu là **đúng nhu cầu, đúng loại công việc, quyết định minh bạch và phần mềm có thể kiểm chứng**, chứ không phải sự đồng nhất hình thức giữa mọi thẻ công việc.
+In **Agile Development**, stories, backlogs, Scrum, Kanban, and XP all serve early feedback and incremental value delivery. Optimize for **true needs, honest work classification, transparent decisions, and verifiable software**, never superficial uniformity across tickets.

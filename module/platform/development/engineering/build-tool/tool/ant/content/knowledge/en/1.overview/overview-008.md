@@ -1,20 +1,20 @@
-# Lộ trình học Ant từ build đơn giản đến hệ thống nhiều dự án
+# Learning Roadmap for Ant from a Simple Build to Multi-Project Systems
 
-Apache Ant là công cụ tự động hóa quá trình build, thường được dùng trong các dự án Java. Ant đọc file XML, thực thi các task như tạo thư mục, biên dịch mã nguồn, sao chép tài nguyên, chạy kiểm thử và đóng gói JAR. Điểm mạnh của Ant là mọi bước đều được mô tả rõ ràng và có thể tùy chỉnh theo nhu cầu của dự án.
+Apache Ant is a build automation tool commonly used in Java projects. Ant reads an XML file and executes tasks such as creating directories, compiling source code, copying resources, running tests, and packaging JARs. Ant's strength is that every step is explicitly described and can be customized to the project's needs.
 
-Lộ trình dưới đây đi từ một file `build.xml` nhỏ đến cách tổ chức nhiều dự án dùng chung quy tắc build. Mỗi chặng bổ sung một nhóm khái niệm mới trên cùng một ví dụ, để người học hiểu được vì sao cấu hình cần thay đổi khi dự án lớn dần.
+The roadmap below progresses from a small `build.xml` file to organizing multiple projects sharing common build rules. Each stage introduces a new set of concepts on the same example, so learners understand why configuration needs to evolve as a project grows.
 
-## 1. Hiểu Ant trước khi viết build script
+## 1. Understanding Ant Before Writing a Build Script
 
-Ant tổ chức công việc quanh ba thành phần chính:
+Ant organizes work around three main components:
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 |---|---|---|
-| `project` | Đại diện cho một build script và xác định target mặc định, thư mục gốc | `<project name="sample" default="package">` |
-| `target` | Một nhóm công việc có tên; có thể phụ thuộc vào target khác | `<target name="compile" depends="init">` |
-| `task` | Một hành động cụ thể được thực hiện bên trong target | `<javac>`, `<copy>`, `<jar>`, `<delete>` |
+| `project` | Represents a build script and specifies the default target and base directory | `<project name="sample" default="package">` |
+| `target` | A named group of work; can depend on other targets | `<target name="compile" depends="init">` |
+| `task` | A specific action executed inside a target | `<javac>`, `<copy>`, `<jar>`, `<delete>` |
 
-Một build script thường là một đồ thị target. Khi gọi một target, Ant thực hiện các target mà nó phụ thuộc trước, sau đó mới chạy các task của target được gọi. Thuộc tính `depends` mô tả thứ tự phụ thuộc ở mức target.
+A build script is typically a graph of targets. When invoking a target, Ant executes the targets it depends on first, and then runs the tasks of the invoked target. The `depends` attribute describes target-level dependency order.
 
 ```xml
 <project name="sample" default="package" basedir=".">
@@ -32,15 +32,15 @@ Một build script thường là một đồ thị target. Khi gọi một targe
 </project>
 ```
 
-Khi chạy `ant package`, thứ tự là `init` → `compile` → `package`. Nếu chạy `ant` mà không ghi tên target, Ant gọi target được khai báo trong thuộc tính `default` của `project`.
+When running `ant package`, the order is `init` → `compile` → `package`. If running `ant` without a target name, Ant invokes the target declared in `project`'s `default` attribute.
 
-Ant không tự áp đặt một vòng đời build cố định cho mọi dự án. Người viết build script quyết định target nào tồn tại, chúng phụ thuộc nhau ra sao và task nào được chạy. Ant cũng không tự tải thư viện Maven từ repository; phần quản lý dependency cần được xử lý bằng classpath, thư viện được chuẩn bị sẵn hoặc công cụ tích hợp như Apache Ivy.
+Ant does not impose a fixed build lifecycle across all projects. The build script author decides which targets exist, how they depend on one another, and which tasks run. Ant also does not automatically download Maven libraries from repositories; dependency management must be handled via classpath, pre-prepared libraries, or an integrated tool such as Apache Ivy.
 
-## 2. Chặng 0 — Chuẩn bị môi trường và công cụ
+## 2. Stage 0 — Preparing the Environment and Tools
 
-Trước khi học task, hãy bảo đảm máy có JDK và Apache Ant. Ant cần Java runtime để chạy; task `javac` cần compiler tương ứng với JDK được cấu hình trên máy. Phiên bản JDK dùng để build nên thống nhất với phiên bản mà dự án yêu cầu.
+Before learning tasks, ensure the machine has a JDK and Apache Ant. Ant requires a Java runtime to execute; the `javac` task requires a compiler matching the JDK configured on the machine. The JDK version used to build should match the version required by the project.
 
-Kiểm tra môi trường:
+Check the environment:
 
 ```bash
 java -version
@@ -48,15 +48,15 @@ javac -version
 ant -version
 ```
 
-Nếu lệnh `ant` không được nhận diện, kiểm tra Ant đã được cài đặt và thư mục `bin` của Ant đã nằm trong `PATH` hay chưa. Trên CI, nên chọn một image hoặc môi trường build có phiên bản JDK và Ant được kiểm soát, thay vì phụ thuộc vào cấu hình ngẫu nhiên của máy chạy.
+If the `ant` command is not recognized, check whether Ant is installed and whether Ant's `bin` directory is in `PATH`. In CI, choose a build image or environment with controlled JDK and Ant versions instead of relying on arbitrary runner configurations.
 
-Ở chặng này, người học cần biết cách chạy lệnh trong terminal, đọc XML cơ bản và hiểu sự khác nhau giữa đường dẫn tương đối với `basedir` của build script.
+At this stage, learners should know how to run commands in a terminal, read basic XML, and understand the difference between paths relative to the build script's `basedir`.
 
-## 3. Chặng 1 — Tạo build script đầu tiên
+## 3. Stage 1 — Creating the First Build Script
 
-Bắt đầu bằng một dự án không cần Java source. Mục tiêu là hiểu cách Ant đọc `build.xml`, tìm target và thực hiện task.
+Start with a project without Java sources. The goal is to understand how Ant reads `build.xml`, finds targets, and executes tasks.
 
-Tạo file `build.xml`:
+Create the `build.xml` file:
 
 ```xml
 <project name="hello-ant" default="hello" basedir=".">
@@ -66,7 +66,7 @@ Tạo file `build.xml`:
 </project>
 ```
 
-Chạy các lệnh sau trong thư mục chứa file:
+Run the following commands in the directory containing the file:
 
 ```bash
 ant
@@ -74,11 +74,11 @@ ant hello
 ant -p
 ```
 
-- `ant` chạy target mặc định `hello`.
-- `ant hello` gọi trực tiếp target có tên `hello`.
-- `ant -p` hiển thị các target có thông tin trợ giúp; thuộc tính `description` giúp danh sách dễ đọc hơn.
+- `ant` runs the default target `hello`.
+- `ant hello` directly invokes the target named `hello`.
+- `ant -p` displays targets with help information; the `description` attribute makes the listing easier to read.
 
-Tiếp theo, thử các task cơ bản:
+Next, try basic tasks:
 
 ```xml
 <target name="prepare">
@@ -89,13 +89,13 @@ Tiếp theo, thử các task cơ bản:
 </target>
 ```
 
-Các task này giúp làm quen với thao tác file và thư mục. Hãy quan sát file nào được tạo, sao chép hoặc xóa sau mỗi lần chạy. Khi đã hiểu luồng thực thi, chuyển sang build một ứng dụng Java thực tế.
+These tasks help build familiarity with file and directory operations. Observe which files are created, copied, or deleted after each run. Once you understand the execution flow, move on to building a real Java application.
 
-**Kết quả cần đạt:** tự tạo được `build.xml`, khai báo target mặc định, gọi target theo tên và kết hợp nhiều task trong một target.
+**Expected outcome:** create `build.xml` yourself, declare a default target, invoke targets by name, and combine multiple tasks inside a target.
 
-## 4. Chặng 2 — Biên dịch và đóng gói một ứng dụng Java
+## 4. Stage 2 — Compiling and Packaging a Java Application
 
-Tạo cấu trúc dự án nhỏ:
+Create a small project structure:
 
 ```text
 hello-app/
@@ -111,9 +111,9 @@ hello-app/
 └── dist/
 ```
 
-`src/main/java` chứa mã nguồn Java, `src/main/resources` chứa tài nguyên cần đặt cùng class đã biên dịch, `lib` là nơi chứa các JAR bên ngoài nếu dự án dùng dependency theo cách thủ công. `build` là thư mục trung gian và `dist` chứa artifact được đóng gói.
+`src/main/java` holds Java source code, `src/main/resources` holds resources that belong alongside compiled classes, and `lib` holds external JARs if the project manages dependencies manually. `build` is the intermediate directory and `dist` holds packaged artifacts.
 
-Một `build.xml` tối thiểu có thể viết như sau:
+A minimal `build.xml` can be written as follows:
 
 ```xml
 <project name="hello-app" default="jar" basedir=".">
@@ -171,9 +171,9 @@ Một `build.xml` tối thiểu có thể viết như sau:
 </project>
 ```
 
-Ví dụ giả định các thư mục `src/main/java`, `src/main/resources` và `lib` đã tồn tại. Nếu dự án chưa dùng thư viện ngoài, có thể bỏ phần `compile.classpath` và các tham chiếu đến nó.
+The example assumes the `src/main/java`, `src/main/resources`, and `lib` directories already exist. If the project does not yet use external libraries, you can omit the `compile.classpath` section and references to it.
 
-Các target tạo thành một chuỗi rõ ràng:
+The targets form a clear chain:
 
 ```text
 ant jar
@@ -181,37 +181,37 @@ ant jar
         └── init
 ```
 
-`init` tạo thư mục đầu ra. `compile` gọi task `javac`, sau đó sao chép resource vào cùng thư mục class. `jar` gom nội dung đã biên dịch thành một file JAR. `run` chạy class chính với classpath gồm class đã biên dịch và các thư viện cần thiết.
+`init` creates output directories. `compile` runs the `javac` task, then copies resources into the same classes directory. `jar` bundles the compiled contents into a JAR file. `run` executes the main class with a classpath containing compiled classes and required libraries.
 
-Một số điểm cần chú ý:
+Some points to pay attention to:
 
-- `location` phù hợp khi khai báo thuộc tính là đường dẫn; Ant chuẩn hóa đường dẫn dựa trên vị trí build.
-- `includeantruntime="false"` tránh đưa thư viện nội bộ của Ant vào classpath biên dịch ứng dụng một cách vô tình.
-- `fork="true"` chạy ứng dụng trong một tiến trình Java riêng. `failonerror="true"` khiến build thất bại nếu ứng dụng thoát với mã lỗi.
-- JAR được tạo ở ví dụ trên chứa class và resource. Muốn chạy bằng `java -jar`, cần cấu hình manifest có `Main-Class` và bảo đảm các dependency runtime cũng được cung cấp đúng cách.
-- Phiên bản source/bytecode Java nên được cấu hình phù hợp với JDK mục tiêu của dự án; không nên dựa vào mặc định khác nhau giữa các máy.
+- `location` is appropriate when declaring path properties; Ant normalizes paths relative to the build location.
+- `includeantruntime="false"` avoids accidentally placing Ant's internal libraries onto the application compile classpath.
+- `fork="true"` runs the application in a separate Java process. `failonerror="true"` fails the build if the application exits with an error code.
+- The JAR created in the example above contains classes and resources. To run it via `java -jar`, you need to configure a manifest with `Main-Class` and ensure runtime dependencies are also supplied properly.
+- The Java source/bytecode version should be configured to match the project's target JDK; do not rely on defaults that vary across machines.
 
-**Kết quả cần đạt:** có thể chạy `ant clean`, `ant compile`, `ant jar` và `ant run`; hiểu thư mục nguồn, thư mục đầu ra và quan hệ giữa các target.
+**Expected outcome:** able to run `ant clean`, `ant compile`, `ant jar`, and `ant run`; understand source directories, output directories, and relationships between targets.
 
-## 5. Chặng 3 — Hoàn thiện vòng đời build: resource, test và artifact
+## 5. Stage 3 — Completing the Build Lifecycle: Resources, Tests, and Artifacts
 
-Khi đã biên dịch được một ứng dụng, hãy tách các bước thành target có trách nhiệm rõ ràng. Một vòng đời thường gặp là:
+Once an application compiles, separate steps into targets with clear responsibilities. A common lifecycle is:
 
 ```text
 clean → init → compile → compile-test → test → package
 ```
 
-Không nhất thiết mọi dự án phải có đúng các tên target này. Điều quan trọng là một target chỉ làm một nhóm công việc dễ hiểu và các phụ thuộc được khai báo rõ.
+Not every project must use these exact target names. What matters is that each target performs a single understandable group of tasks and dependencies are declared clearly.
 
-### 5.1. Xử lý resource
+### 5.1. Handling Resources
 
-Resource có thể là file cấu hình, template, ảnh hoặc dữ liệu tĩnh. Chúng thường không được biên dịch như Java source nhưng cần xuất hiện trên runtime classpath. Vì vậy, bước copy resource phải chạy sau khi thư mục đầu ra được tạo và trước khi đóng gói JAR.
+Resources can be configuration files, templates, images, or static data. They are usually not compiled like Java sources, yet must appear on the runtime classpath. Thus, the resource copy step must run after output directories are created and before JAR packaging.
 
-Nếu dự án có resource theo môi trường, hãy xác định rõ file nào được đóng gói cho từng môi trường. Tránh để các file cấu hình của máy cá nhân vô tình đi vào artifact phát hành.
+If the project has environment-specific resources, clearly define which files are packaged for each environment. Avoid accidentally letting personal machine configuration files enter release artifacts.
 
-### 5.2. Biên dịch và chạy test
+### 5.2. Compiling and Running Tests
 
-Tách thư mục test khỏi thư mục source chính:
+Separate test directories from main source directories:
 
 ```text
 src/
@@ -221,27 +221,27 @@ src/
 └── test/resources/
 ```
 
-Target `compile-test` biên dịch test source vào `build/test-classes`. Classpath của test cần có class chính, test class và các thư viện test. Target `test` gọi test runner và phải làm build thất bại khi có test fail. Báo cáo test nên được lưu trong `build/reports` để CI có thể thu thập.
+The `compile-test` target compiles test sources into `build/test-classes`. The test classpath needs main classes, test classes, and test libraries. The `test` target invokes the test runner and must fail the build when tests fail. Test reports should be saved in `build/reports` so CI can collect them.
 
-Ant có task tích hợp cho một số phiên bản JUnit thông qua gói task tùy chọn; với JUnit 5, cần chọn runner tương thích, chẳng hạn JUnit Platform Console, rồi gọi runner bằng task `java`. Hãy coi runner và dependency test là một phần của cấu hình test classpath, không trộn chúng vào runtime classpath của artifact phát hành.
+Ant has built-in tasks for some JUnit versions via optional task packages; with JUnit 5, choose a compatible runner such as JUnit Platform Console, and invoke the runner using the `java` task. Treat the test runner and test dependencies as part of the test classpath configuration, rather than mixing them into the release artifact's runtime classpath.
 
-### 5.3. Đóng gói artifact
+### 5.3. Packaging the Artifact
 
-Target `package` chỉ nên chạy sau khi compile và test thành công theo chính sách của dự án. Tùy mục tiêu, artifact có thể là JAR, WAR, ZIP hoặc một thư mục phân phối. Dùng tên file có ý nghĩa và lưu đầu ra ở một vị trí ổn định để CI hoặc bước triển khai tiếp theo có thể tìm thấy.
+The `package` target should only run after compilation and tests succeed according to project policy. Depending on the goal, the artifact can be a JAR, WAR, ZIP, or distribution directory. Use a meaningful filename and store outputs in a stable location so CI or subsequent deployment steps can find them.
 
-### 5.4. Hiểu giới hạn của `depends`
+### 5.4. Understanding the Limits of `depends`
 
-`depends` mô tả thứ tự target cần chạy. Nó không phải một hệ thống theo dõi toàn bộ quan hệ phụ thuộc giữa từng file nguồn và từng file đầu ra. Một số task như `javac` có cơ chế kiểm tra source đã thay đổi để quyết định biên dịch lại; với các bước khác, có thể cần dùng `uptodate`, `available`, `condition` hoặc cấu trúc target phù hợp.
+`depends` describes the order in which targets must run. It is not a system that tracks all dependencies between every individual source file and output file. Some tasks like `javac` have mechanisms to check changed sources to decide what to recompile; for other steps, you may need `uptodate`, `available`, `condition`, or appropriate target structuring.
 
-Đừng nhầm việc target được gọi với việc mọi file bên trong chắc chắn đã được cập nhật. Khi cần xác nhận tính đúng đắn từ đầu, chạy một build sạch bằng `ant clean test package`.
+Do not confuse a target being invoked with every file inside it necessarily being up-to-date. When you need to verify correctness from scratch, run a clean build with `ant clean test package`.
 
-**Kết quả cần đạt:** build có thể biên dịch source và test riêng, chạy test có kiểm soát lỗi, xử lý resource và tạo artifact sau khi các bước cần thiết hoàn tất.
+**Expected outcome:** the build can compile sources and tests separately, run tests with failure enforcement, handle resources, and produce artifacts after required steps complete.
 
-## 6. Chặng 4 — Quản lý classpath và thư viện bên ngoài
+## 6. Stage 4 — Managing Classpath and External Libraries
 
-Một ứng dụng thực tế thường dùng thư viện ngoài. Ant cung cấp `path` và các resource collection như `fileset` để mô tả classpath.
+A real-world application typically uses external libraries. Ant provides `path` and resource collections such as `fileset` to describe classpaths.
 
-Ví dụ classpath lấy tất cả JAR trong thư mục `lib`:
+Example classpath collecting all JARs in the `lib` directory:
 
 ```xml
 <path id="application.classpath">
@@ -253,7 +253,7 @@ Ví dụ classpath lấy tất cả JAR trong thư mục `lib`:
 </path>
 ```
 
-Sau đó tái sử dụng path bằng reference:
+Then reuse the path by reference:
 
 ```xml
 <javac srcdir="src/main/java" destdir="build/classes">
@@ -261,19 +261,19 @@ Sau đó tái sử dụng path bằng reference:
 </javac>
 ```
 
-`fileset` chọn tập file theo mẫu. `path` kết hợp nhiều phần tử đường dẫn. `id` tạo một reference để nhiều task cùng dùng một cấu hình classpath, tránh lặp lại danh sách JAR ở từng target.
+`fileset` selects a set of files matching patterns. `path` combines multiple path elements. `id` creates a reference so multiple tasks share one classpath configuration, avoiding duplicating the JAR list in each target.
 
-### 6.1. Bắt đầu với thư viện được quản lý thủ công
+### 6.1. Starting with Manually Managed Libraries
 
-Với ví dụ nhỏ hoặc dự án cũ, có thể đặt JAR vào `lib`. Cần thống nhất phiên bản thư viện giữa các máy và ghi nhận nguồn gốc dependency. Không nên để mỗi lập trình viên tự tải một phiên bản khác nhau rồi chép vào thư mục cục bộ.
+For small examples or legacy projects, JARs can be placed in `lib`. Library versions must be standardized across machines and dependency provenance documented. Do not let each developer download a different version and copy it into a local directory.
 
-Nhược điểm của cách này là người quản lý build phải tự xử lý phiên bản, dependency bắc cầu, cập nhật và tính nhất quán. Khi số thư viện tăng, nên chuyển sang công cụ quản lý dependency.
+The drawback of this approach is that build maintainers must handle versioning, transitive dependencies, updates, and consistency themselves. As the number of libraries grows, switch to a dependency management tool.
 
-### 6.2. Tích hợp Apache Ivy
+### 6.2. Integrating Apache Ivy
 
-Apache Ivy là công cụ quản lý dependency có thể tích hợp với Ant. Ivy đọc mô tả dependency, tải artifact từ repository và tạo classpath cho các task Ant. Ivy là thành phần riêng cần được cài đặt và nạp vào Ant; nó không tự có sẵn chỉ vì dự án dùng Ant.
+Apache Ivy is a dependency management tool that integrates with Ant. Ivy reads dependency descriptions, downloads artifacts from repositories, and builds classpaths for Ant tasks. Ivy is a separate component that must be installed and loaded into Ant; it is not automatically present just because a project uses Ant.
 
-Ví dụ `ivy.xml` khai báo dependency:
+Example `ivy.xml` declaring dependencies:
 
 ```xml
 <ivy-module version="2.0">
@@ -291,7 +291,7 @@ Ví dụ `ivy.xml` khai báo dependency:
 </ivy-module>
 ```
 
-Trong `build.xml`, khai báo namespace Ivy và tạo target resolve:
+In `build.xml`, declare the Ivy namespace and create a `resolve` target:
 
 ```xml
 <project name="catalog-app" default="package" basedir="."
@@ -310,15 +310,15 @@ Trong `build.xml`, khai báo namespace Ivy và tạo target resolve:
 </project>
 ```
 
-Để ví dụ chạy được, cần nạp JAR của Ivy vào Ant, cấu hình repository phù hợp và bảo đảm tọa độ dependency tồn tại. Trong dự án thật, nên quản lý riêng cấu hình repository và các dependency theo mục đích `compile`, `test` hoặc runtime. Ưu tiên phiên bản cố định để build có thể tái lập; tránh dùng revision động nếu không có chính sách kiểm soát.
+For the example to run, the Ivy JAR must be loaded into Ant, an appropriate repository must be configured, and the dependency coordinates must exist. In real projects, manage repository configuration and dependencies separately by purpose—`compile`, `test`, or runtime. Prefer pinned versions so builds are reproducible; avoid dynamic revisions unless a control policy is in place.
 
-**Kết quả cần đạt:** hiểu cách tạo classpath dùng chung, phân biệt dependency biên dịch với dependency test/runtime và biết khi nào nên chuyển từ `lib` thủ công sang Ivy.
+**Expected outcome:** understand how to create shared classpaths, distinguish compile dependencies from test/runtime dependencies, and know when to transition from manual `lib` to Ivy.
 
-## 7. Chặng 5 — Quản lý cấu hình và tái sử dụng build logic
+## 7. Stage 5 — Managing Configuration and Reusing Build Logic
 
-Khi build script lớn hơn, các giá trị như tên ứng dụng, thư mục đầu ra, môi trường, phiên bản thư viện và đường dẫn công cụ nên được đưa thành property.
+As a build script grows, values such as application name, output directories, environment, library versions, and tool paths should be turned into properties.
 
-### 7.1. Khai báo và nạp property
+### 7.1. Declaring and Loading Properties
 
 ```xml
 <property name="environment" value="dev"/>
@@ -326,33 +326,33 @@ Khi build script lớn hơn, các giá trị như tên ứng dụng, thư mục 
 <property file="${config.file}"/>
 ```
 
-Có thể truyền giá trị khi chạy Ant:
+Values can be passed when running Ant:
 
 ```bash
 ant -Denvironment=ci clean test package
 ```
 
-Property của Ant có tính bất biến: khi một property đã được đặt, lần khai báo tiếp theo thường không thay đổi giá trị đó. Property truyền từ dòng lệnh là user property và có độ ưu tiên cao. Vì vậy, hãy đặt giá trị mặc định trước, sau đó nạp file cấu hình theo quy tắc nhất quán; đừng kỳ vọng có thể ghi đè một property tùy ý ở target chạy sau.
+Ant properties are immutable: once a property is set, subsequent declarations generally do not change that value. Properties passed from the command line are user properties and take high precedence. Therefore, set defaults or load configuration files according to a consistent rule; do not expect to arbitrarily overwrite a property in a later target.
 
-Không commit mật khẩu, token hoặc thông tin bí mật vào file properties trong repository. CI nên cấp secret qua cơ chế quản lý secret của môi trường chạy và chỉ truyền vào bước cần sử dụng.
+Do not commit passwords, tokens, or secrets into properties files in the repository. CI should supply secrets via the runtime environment's secret management mechanism and pass them only to steps that need them.
 
-### 7.2. Tách phần cấu hình dùng chung
+### 7.2. Extracting Shared Configuration
 
-Khi nhiều build script cần cùng cách đặt thư mục, classpath hoặc target tiện ích, có thể đưa phần dùng chung vào file riêng rồi nhập bằng `import`:
+When multiple build scripts need the same directory layout, classpath, or utility targets, you can move the shared parts into a separate file and import them with `import`:
 
 ```xml
 <project name="module-a" default="package" basedir=".">
     <import file="../../build-support/common.xml"/>
 
-    <!-- Targets riêng của module-a -->
+    <!-- Targets specific to module-a -->
 </project>
 ```
 
-File được import có thể chứa property, macro và target dùng chung. Cần đặt tên target có chủ đích để tránh xung đột; `import` cho phép dự án nhập tùy biến target được import. Khi cần giữ namespace cho target từ project được đưa vào, có thể tìm hiểu thêm task `include`.
+The imported file can contain shared properties, macros, and targets. Name targets intentionally to avoid collisions; `import` lets the importing project customize imported targets. When you need to preserve namespaces for targets from an included project, look into the `include` task.
 
-### 7.3. Dùng macro cho chuỗi task lặp lại
+### 7.3. Using Macros for Repeated Task Sequences
 
-`macrodef` đóng gói một chuỗi task thành macro có tham số:
+`macrodef` wraps a sequence of tasks into a parameterized macro:
 
 ```xml
 <macrodef name="ensure-directory">
@@ -368,19 +368,19 @@ File được import có thể chứa property, macro và target dùng chung. C�
 </target>
 ```
 
-Macro hữu ích khi nhiều module lặp lại cùng một thao tác có cấu trúc ổn định. Không nên tạo macro chỉ để che đi vài dòng task đơn giản; tên macro và tham số phải làm rõ hành động mà nó thực hiện.
+Macros are useful when multiple modules repeat the same operation with a stable structure. Do not create macros just to hide a few simple task lines; macro names and parameters should clearly express the action they perform.
 
-### 7.4. Giữ target có trách nhiệm rõ ràng
+### 7.4. Keeping Target Responsibilities Clear
 
-Nên dùng `depends` để mô tả thứ tự trong vòng đời build. `antcall` có thể gọi một target khác trong cùng project, nhưng lạm dụng nó dễ làm luồng thực thi khó lần theo và tạo cảm giác target bị chạy lại ngoài dự kiến. Khi một bước là điều kiện bắt buộc của bước khác, quan hệ `depends` thường dễ đọc hơn.
+Use `depends` to describe ordering in the build lifecycle. `antcall` can invoke another target in the same project, yet overusing it easily makes execution flow hard to trace and creates the impression of targets running unexpectedly multiple times. When one step is a prerequisite for another, a `depends` relationship is usually easier to read.
 
-**Kết quả cần đạt:** có thể cấu hình build bằng property, chọn môi trường qua dòng lệnh, tách phần dùng chung và tái sử dụng logic mà không nhân bản toàn bộ build script.
+**Expected outcome:** able to configure builds using properties, select environments via command line, extract shared parts, and reuse logic without duplicating the entire build script.
 
-## 8. Chặng 6 — Tổ chức build cho nhiều dự án
+## 8. Stage 6 — Organizing Builds for Multiple Projects
 
-Khi một repository có nhiều ứng dụng hoặc module, mỗi module nên có trách nhiệm build riêng. Một build ở thư mục gốc điều phối thứ tự thực hiện và kết nối artifact giữa các module.
+When a repository contains multiple applications or modules, each module should own its own build responsibilities. A root build orchestrates execution order and connects artifacts across modules.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ```text
 workspace/
@@ -399,25 +399,25 @@ workspace/
         └── src/
 ```
 
-Trong ví dụ này, `core` tạo thư viện dùng bởi `service`, còn `cli` phụ thuộc vào `service`. Mỗi module tự biên dịch và đóng gói source của mình. Build gốc chỉ điều phối thứ tự.
+In this example, `core` produces a library used by `service`, while `cli` depends on `service`. Each module compiles and packages its own sources. The root build only orchestrates ordering.
 
-### 8.1. Thống nhất hợp đồng giữa các module
+### 8.1. Standardizing the Contract Between Modules
 
-Các module nên có một nhóm target chung, chẳng hạn:
+Modules should share a common group of targets, such as:
 
-| Target | Hợp đồng |
+| Target | Contract |
 |---|---|
-| `clean` | Xóa output do module tạo ra |
-| `resolve` | Chuẩn bị dependency cần thiết |
-| `compile` | Biên dịch source chính |
-| `test` | Chạy test và trả lỗi khi test thất bại |
-| `package` | Tạo artifact đầu ra |
+| `clean` | Removes outputs generated by the module |
+| `resolve` | Prepares required dependencies |
+| `compile` | Compiles main sources |
+| `test` | Runs tests and fails on test failure |
+| `package` | Creates the output artifact |
 
-Không phải module nào cũng cần mọi target. Ví dụ module chỉ chứa tài nguyên có thể không cần `compile`. Tuy vậy, tên và ý nghĩa target nên nhất quán để build gốc có thể điều phối dễ dàng.
+Not every module needs every target. For example, a module containing only resources may not need `compile`. Nevertheless, target names and meanings should remain consistent so the root build can orchestrate easily.
 
-### 8.2. Tạo build gốc để điều phối thứ tự
+### 8.2. Creating a Root Build to Orchestrate Order
 
-File `workspace/build.xml` có thể gọi build của từng module bằng task `ant`:
+The `workspace/build.xml` file can invoke each module's build using the `ant` task:
 
 ```xml
 <project name="workspace" default="package-all" basedir=".">
@@ -443,15 +443,15 @@ File `workspace/build.xml` có thể gọi build của từng module bằng task
 </project>
 ```
 
-Khi chạy `ant package-all` ở thư mục gốc, Ant build `core`, sau đó `service`, rồi `cli`. Mỗi lệnh `<ant>` chạy build script con trong thư mục module tương ứng. Theo mặc định, task `ant` truyền các property của build cha sang build con; nếu cần cô lập cấu hình, có thể điều chỉnh `inheritall` và truyền tường minh những property mà module cần.
+When running `ant package-all` from the root directory, Ant builds `core`, then `service`, then `cli`. Each `<ant>` call executes the child build script inside the corresponding module directory. By default, the `ant` task passes properties from the parent build to the child build; if configuration isolation is needed, adjust `inheritall` and explicitly pass the properties each module needs.
 
-Trong `modules/service/build.xml`, classpath có thể tham chiếu artifact của `core` bằng đường dẫn tương đối đến `../core/dist/core.jar`. Vì target `package-service` phụ thuộc `package-core`, artifact đó đã được tạo trước khi service biên dịch. Tương tự, `cli` có thể dùng artifact do service tạo ra.
+In `modules/service/build.xml`, the classpath can reference `core`'s artifact using a relative path to `../core/dist/core.jar`. Because the `package-service` target depends on `package-core`, that artifact has already been built before `service` compiles. Similarly, `cli` can use the artifact produced by `service`.
 
-Điều quan trọng là dependency giữa module phải được thể hiện bằng target dependency ở build gốc và bằng artifact/classpath ở module tiêu thụ. Không nên dựa vào thứ tự alphabet của thư mục để suy ra module nào phải build trước.
+Importantly, inter-module dependencies must be expressed through target dependencies in the root build and through artifacts/classpaths in the consuming module. Do not rely on alphabetical directory ordering to determine which module builds first.
 
-### 8.3. Dùng `subant` khi cần gọi cùng target trên nhiều build
+### 8.3. Using `subant` When Invoking the Same Target Across Multiple Builds
 
-Nếu nhiều module có cùng một thao tác độc lập, `subant` có thể gọi một target trên tập hợp build file:
+If multiple modules share an independent operation, `subant` can invoke a target across a collection of build files:
 
 ```xml
 <target name="clean-modules">
@@ -463,48 +463,48 @@ Nếu nhiều module có cùng một thao tác độc lập, `subant` có thể 
 </target>
 ```
 
-`subant` phù hợp với tác vụ đồng nhất như `clean` hoặc một bước kiểm tra chung. Với quá trình build có quan hệ phụ thuộc giữa module, hãy khai báo thứ tự bằng target và task `ant` rõ ràng; danh sách file được quét không thay thế cho mô hình dependency.
+`subant` fits uniform tasks such as `clean` or a shared check step. For a build process with inter-module dependencies, declare the order explicitly using targets and `ant` tasks; a scanned file list is no substitute for a dependency model.
 
-### 8.4. Chia sẻ logic mà vẫn giữ quyền sở hữu của module
+### 8.4. Sharing Logic While Preserving Module Ownership
 
-`build-support/common.xml` nên chứa quy tắc thực sự dùng chung như macro, cấu hình công cụ hoặc target tiện ích. Mỗi module vẫn sở hữu source, test, dependency riêng và artifact riêng. Tránh đưa mọi logic vào build gốc, vì khi đó build từng module độc lập sẽ khó khăn và thay đổi nhỏ có thể ảnh hưởng toàn repository.
+`build-support/common.xml` should contain genuinely shared rules such as macros, tool configurations, or utility targets. Each module still owns its sources, tests, dependencies, and artifacts. Avoid putting all logic into the root build, as building an individual module independently then becomes hard and a small change can affect the entire repository.
 
-Mỗi module cũng nên có thư mục output riêng. Nếu nhiều module cùng ghi vào một `build/classes`, file của module này có thể ghi đè hoặc làm nhiễu kết quả của module khác.
+Each module should also have its own output directory. If multiple modules write to the same `build/classes`, one module's files can overwrite or pollute another module's results.
 
-### 8.5. Kiểm soát lỗi và khả năng chạy độc lập
+### 8.5. Controlling Failures and Independent Execution
 
-Build gốc cần dừng khi một module bắt buộc thất bại. Với `subant`, thuộc tính `failonerror="true"` thể hiện rõ yêu cầu đó. Với task `ant`, không nên bắt lỗi rồi tiếp tục đóng gói module phụ thuộc khi artifact đầu vào chưa được tạo.
+The root build needs to stop when a required module fails. With `subant`, the `failonerror="true"` attribute makes this requirement explicit. With the `ant` task, do not catch errors and continue packaging dependent modules when input artifacts were never created.
 
-Hãy kiểm tra cả hai cách chạy:
+Verify both ways of running:
 
-- Chạy build từ thư mục gốc để xác nhận thứ tự giữa các module.
-- Chạy build của một module riêng để xác nhận module có thể tự giải quyết cấu hình và dependency của nó trong phạm vi đã thiết kế.
+- Run the build from the root directory to confirm ordering across modules.
+- Run the build of an individual module to confirm the module can resolve its configuration and dependencies within its designed scope.
 
-**Kết quả cần đạt:** có thể tổ chức repository nhiều module, thống nhất target contract, điều phối dependency theo thứ tự và chia sẻ build logic mà không làm mất tính độc lập của từng module.
+**Expected outcome:** able to organize a multi-module repository, standardize target contracts, orchestrate dependencies in order, and share build logic without losing each module's independence.
 
-## 9. Chặng 7 — Đưa Ant vào CI và làm build đáng tin cậy
+## 9. Stage 7 — Bringing Ant into CI and Making Builds Reliable
 
-Khi build chạy được trên máy cá nhân, bước tiếp theo là bảo đảm cùng một quy trình có thể chạy tự động trên CI.
+Once the build runs on a personal machine, the next step is ensuring the exact same process can run automatically on CI.
 
-Một lệnh CI thường có dạng:
+A CI command typically looks like:
 
 ```bash
 ant -Denvironment=ci clean test package
 ```
 
-Lệnh này chọn cấu hình CI, xóa output cũ, chạy test và tạo artifact. Tùy dự án, có thể gọi target tổng hợp như `verify` hoặc `build-all` để gom các bước thành một giao diện duy nhất.
+This command selects the CI configuration, deletes old outputs, runs tests, and produces artifacts. Depending on the project, a composite target like `verify` or `build-all` can be invoked to group steps into a single interface.
 
-Các nguyên tắc nên áp dụng:
+Principles to apply:
 
-1. **Môi trường có kiểm soát:** thống nhất JDK, Ant và các công cụ phụ trợ giữa máy cá nhân với CI.
-2. **Dependency có phiên bản rõ ràng:** khóa phiên bản thư viện và repository; tránh để build phụ thuộc vào JAR không được quản lý.
-3. **Build sạch có thể tái lập:** định kỳ chạy từ output rỗng để phát hiện file thừa hoặc kết quả phụ thuộc lần build trước.
-4. **Lỗi được truyền đúng:** test fail, compile fail hoặc thiếu dependency phải làm job thất bại. Không dùng cấu hình nuốt lỗi để pipeline vẫn báo thành công.
-5. **Artifact có vị trí ổn định:** CI biết chính xác file nào cần lưu, kiểm tra hoặc chuyển sang bước triển khai.
-6. **Log đủ thông tin:** khi có lỗi, giữ log của lệnh Ant và báo cáo test để có thể tìm nguyên nhân.
-7. **Secret được quản lý riêng:** token và mật khẩu được cấp qua secret store của CI, không lưu trong source hoặc file properties công khai.
+1. **Controlled environment:** standardize JDK, Ant, and auxiliary tools between personal machines and CI.
+2. **Explicitly versioned dependencies:** pin library versions and repositories; avoid relying on unmanaged JARs.
+3. **Reproducible clean builds:** periodically run from empty output to detect leftover files or results depending on a previous build.
+4. **Proper error propagation:** test failures, compile errors, or missing dependencies must fail the job. Do not use error-swallowing configurations that keep the pipeline green.
+5. **Stable artifact locations:** CI knows exactly which files to archive, inspect, or pass to deployment steps.
+6. **Informative logs:** on failure, retain Ant command logs and test reports so root causes can be traced.
+7. **Separately managed secrets:** tokens and passwords are supplied via CI's secret store, not stored in source code or public properties files.
 
-Một số lệnh hỗ trợ chẩn đoán:
+Some diagnostic commands:
 
 ```bash
 ant -p
@@ -513,46 +513,46 @@ ant -debug package
 ant -diagnostics
 ```
 
-`-verbose` hiển thị thêm chi tiết trong quá trình chạy; `-debug` cung cấp thông tin sâu hơn khi cần truy vết; `-diagnostics` hiển thị thông tin môi trường Ant. Khi gặp lỗi, hãy xác định target và task đầu tiên thất bại rồi kiểm tra input, property, classpath và đường dẫn của chính bước đó.
+`-verbose` displays extra details during execution; `-debug` provides deeper tracing information when investigating; `-diagnostics` displays Ant environment details. When encountering an error, identify the first failing target and task, then inspect inputs, properties, classpath, and paths for that exact step.
 
-## 10. Các lỗi thường gặp khi build lớn dần
+## 10. Common Errors as Builds Grow
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common Cause | How to Check |
 |---|---|---|
-| Không tìm thấy task | Task thuộc gói tùy chọn hoặc thư viện ngoài chưa được nạp | Kiểm tra phiên bản Ant, `-lib`, `taskdef` hoặc cấu hình antlib |
-| Không tìm thấy class khi compile | Classpath thiếu JAR hoặc path reference chưa được tạo | Kiểm tra `path`, `fileset`, dependency resolve và vị trí JAR |
-| Chạy được trên máy cá nhân nhưng lỗi trên CI | JDK, Ant, biến môi trường hoặc dependency khác nhau | In phiên bản công cụ và so sánh property môi trường |
-| Target chạy sai thứ tự | `depends` chưa khai báo đúng hoặc gọi target khác với dự kiến | Dùng `ant -verbose` và lần theo đồ thị target |
-| Thay đổi source nhưng output cũ vẫn còn | Target không xử lý file cũ hoặc bước copy không đồng bộ | Chạy build sạch, kiểm tra điều kiện cập nhật và thư mục output |
-| Module phụ thuộc không tìm thấy JAR | Build gốc chưa tạo artifact trước hoặc đường dẫn tương đối sai | Kiểm tra dependency giữa target module và classpath tiêu thụ |
-| Build báo thành công dù test lỗi | Test runner không truyền exit code hoặc cấu hình task cho phép tiếp tục | Cấu hình runner/task để lỗi được truyền về Ant và CI |
+| Task not found | Task belongs to an optional package or external library not loaded | Check Ant version, `-lib`, `taskdef`, or antlib configuration |
+| Class not found during compile | Classpath missing a JAR or path reference not created | Check `path`, `fileset`, dependency resolution, and JAR locations |
+| Passes on personal machine but fails in CI | Different JDK, Ant, environment variables, or dependencies | Print tool versions and compare environment properties |
+| Targets run in wrong order | `depends` not declared properly or wrong target invoked | Use `ant -verbose` and trace the target graph |
+| Source changed but old output remains | Target did not clean old files or copy step out of sync | Run a clean build, check update conditions and output directories |
+| Dependent module cannot find JAR | Root build did not build artifact beforehand or wrong relative path | Check dependencies between module targets and consuming classpath |
+| Build reports success despite test failures | Test runner does not propagate exit code or task config allows continuation | Configure runner/task so errors propagate back to Ant and CI |
 
-Khi debug, nên kiểm tra theo thứ tự: target nào được gọi, property nào đang có giá trị, thư mục làm việc là gì, task nhận input nào, classpath gồm những gì và task kết thúc với trạng thái nào. Cách này thường khoanh vùng được lỗi nhanh hơn việc đọc toàn bộ build script cùng lúc.
+When debugging, check in order: which target was invoked, which properties have values, what the working directory is, which inputs the task receives, what is on the classpath, and with what status the task exited. This approach usually narrows down the failure faster than reading the entire build script at once.
 
-## 11. Bài tập thực hành theo từng chặng
+## 11. Practice Exercises by Stage
 
-| Bài tập | Việc cần làm | Tiêu chí hoàn thành |
+| Exercise | Work to Do | Completion Criteria |
 |---|---|---|
-| 1. Hello Ant | Tạo target `hello`, `prepare` và `clean` | Gọi được target mặc định và target theo tên |
-| 2. Java JAR | Tạo `App.java`, compile, copy resource và đóng gói JAR | Build sạch tạo được JAR chứa class và resource |
-| 3. Test | Thêm test source và test runner | Test pass thì build thành công; test fail thì build thất bại |
-| 4. Dependency | Thêm một thư viện ngoài vào classpath | Compile và chạy ứng dụng với đúng phiên bản dependency |
-| 5. Cấu hình | Tạo cấu hình `dev` và `ci` bằng property | Có thể chọn môi trường bằng `-D` mà không sửa build script |
-| 6. Nhiều module | Tạo `core`, `service`, `cli` và build gốc | Build gốc tạo artifact theo đúng thứ tự phụ thuộc |
-| 7. CI | Chạy clean, test và package trên môi trường tự động | Job thất bại khi compile/test lỗi và lưu được artifact khi thành công |
+| 1. Hello Ant | Create `hello`, `prepare`, and `clean` targets | Able to invoke default target and named targets |
+| 2. Java JAR | Create `App.java`, compile, copy resources, and package JAR | Clean build produces a JAR containing classes and resources |
+| 3. Test | Add test sources and a test runner | Passing tests succeed the build; failing tests fail the build |
+| 4. Dependency | Add an external library to the classpath | Compile and run the application with the exact dependency version |
+| 5. Configuration | Create `dev` and `ci` configs using properties | Able to select environment with `-D` without editing the build script |
+| 6. Multi-module | Create `core`, `service`, `cli`, and a root build | Root build produces artifacts in the right dependency order |
+| 7. CI | Run clean, test, and package in an automated environment | Job fails on compile/test errors and archives artifacts on success |
 
-Không nên chuyển sang bài nhiều module khi target, classpath và thư mục output của một module vẫn chưa rõ. Mỗi chặng cần để lại một build script có thể chạy lại và giải thích được.
+Do not move on to the multi-module exercise while targets, classpaths, and output directories of a single module are still unclear. Each stage should leave behind a build script that can be re-run and explained.
 
-## 12. Khi nào có thể xem là đã nắm được Ant?
+## 12. When Can You Consider Yourself Proficient in Ant?
 
-Người học đã có nền tảng vững khi có thể tự thiết kế build cho một dự án Java mà không phải sao chép nguyên một `build.xml` có sẵn. Cụ thể, cần giải thích được:
+A learner has a solid foundation when they can design a build for a Java project from scratch without copying an existing `build.xml` verbatim. Specifically, they should be able to explain:
 
-- Target nào là entry point, target nào là bước trung gian và vì sao chúng phụ thuộc nhau.
-- Source, resource, test, output trung gian và artifact phát hành nằm ở đâu.
-- Classpath được tạo từ đâu và dependency nào thuộc compile, test hoặc runtime.
-- Property được nạp theo thứ tự nào, giá trị dòng lệnh tác động ra sao và cấu hình môi trường được chọn thế nào.
-- Phần build logic nào dùng chung, phần nào thuộc riêng từng module.
-- Build gốc điều phối module theo quan hệ dependency nào và xử lý lỗi ra sao.
-- Một build sạch trên CI tạo ra artifact nào và làm thế nào để truy vết khi build thất bại.
+- Which target is the entry point, which targets are intermediate steps, and why they depend on one another.
+- Where sources, resources, tests, intermediate outputs, and release artifacts live.
+- Where the classpath is constructed from and which dependencies belong to compile, test, or runtime.
+- In what order properties are loaded, how command-line values take effect, and how environment configuration is selected.
+- Which build logic is shared and which belongs exclusively to each module.
+- How the root build orchestrates modules by dependency relationships and how errors are handled.
+- Which artifacts a clean CI build produces and how to trace failures when a build breaks.
 
-Ant phù hợp khi dự án cần một quy trình build tùy biến, khi phải duy trì hệ thống build cũ hoặc khi muốn mô tả rõ từng thao tác. Khi dự án cần quy ước dependency, vòng đời chuẩn và mô hình multi-module được tích hợp sẵn, hãy đánh giá thêm công cụ build cấp cao hơn. Dù chọn công cụ nào, các kiến thức về source set, classpath, dependency, artifact, tính tái lập và thứ tự build vẫn là nền tảng quan trọng.
+Ant fits when a project needs a custom build process, when maintaining legacy build systems, or when wanting every operation described explicitly. When a project needs built-in dependency conventions, standard lifecycles, and multi-module models, evaluate higher-level build tools as well. Whichever tool you choose, knowledge of source sets, classpaths, dependencies, artifacts, reproducibility, and build ordering remains a fundamental foundation.

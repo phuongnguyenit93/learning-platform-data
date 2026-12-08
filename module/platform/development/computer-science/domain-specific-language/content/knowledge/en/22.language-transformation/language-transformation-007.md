@@ -1,84 +1,84 @@
-# Bảo toàn ngữ nghĩa
+# Semantic Preservation
 
-## 1. Bảo toàn ngữ nghĩa là gì?
+## 1. What Is Semantic Preservation?
 
-Trong quá trình biến đổi một ngôn ngữ chuyên biệt miền (Domain-Specific Language — DSL), compiler hoặc công cụ có thể thay đổi cách biểu diễn chương trình: chuẩn hóa cú pháp, xây dựng AST, chuyển sang IR, tối ưu biểu thức hoặc sinh mã cho một ngôn ngữ đích. **Bảo toàn ngữ nghĩa (semantics preservation)** là yêu cầu rằng chương trình sau biến đổi vẫn giữ ý nghĩa và hành vi được quy định của chương trình ban đầu trong phạm vi điều kiện đã xác định.
+During the transformation of a Domain-Specific Language (DSL), a compiler or tool may alter program representations: normalizing syntax, building an AST, lowering to IR, optimizing expressions, or generating code for a target language. **Semantic preservation** is the requirement that the transformed program retains the specified meaning and behavior of the original program within defined conditions.
 
-Ví dụ, DSL có biểu thức:
+For example, a DSL has the expression:
 
 ~~~text
 total = (price * quantity) + shipping
 ~~~
 
-Một bước chuẩn hóa có thể bỏ cặp ngoặc không cần thiết:
+A normalization step may remove unnecessary parentheses:
 
 ~~~text
 total = price * quantity + shipping
 ~~~
 
-Nếu grammar và precedence của DSL xác định hai biểu thức có cùng cách nhóm, kết quả và hành vi, biến đổi này bảo toàn ngữ nghĩa.
+If the DSL's grammar and precedence specify that both expressions share the same grouping, result, and behavior, this transformation preserves semantics.
 
-Ngược lại, đổi:
+Conversely, changing it to:
 
 ~~~text
 total = price * (quantity + shipping)
 ~~~
 
-không phải là một thay đổi trình bày đơn thuần. Nó thay đổi cấu trúc tính toán và thường tạo kết quả khác.
+is not a superficial formatting change. It alters calculation structure and usually yields a different result.
 
-Bảo toàn ngữ nghĩa không chỉ là giữ nguyên giá trị cuối cùng trong một ví dụ. Tùy DSL, ngữ nghĩa còn bao gồm:
+Semantic preservation is not merely keeping the final value in a single example. Depending on the DSL, semantics also encompasses:
 
-- Giá trị và kiểu của biểu thức.
-- Thứ tự đánh giá.
-- Thay đổi trạng thái.
-- Tác dụng phụ như ghi dữ liệu hoặc gửi thông báo.
-- Ngoại lệ và cách lỗi được truyền.
-- Quyền truy cập và các ràng buộc bảo mật.
-- Hành vi thời gian, tiền tệ, đơn vị và làm tròn.
-- Thứ tự sự kiện hoặc kết quả quan sát được của workflow.
+- Expression values and types.
+- Evaluation order.
+- State mutations.
+- Side effects such as writing data or sending notifications.
+- Exceptions and how errors propagate.
+- Access permissions and security constraints.
+- Time, currency, unit, and rounding behavior.
+- Event ordering or observable workflow outcomes.
 
-Một phép biến đổi chỉ đúng khi nó giữ các khía cạnh quan sát được mà hợp đồng DSL yêu cầu.
+A transformation is valid only when it preserves the observable aspects required by the DSL contract.
 
-## 2. Vì sao bảo toàn ngữ nghĩa quan trọng?
+## 2. Why Does Semantic Preservation Matter?
 
-Biến đổi ngôn ngữ thường nhằm làm chương trình dễ đọc, dễ phân tích hoặc chạy hiệu quả hơn. Nếu thay đổi làm mất ý nghĩa, người dùng có thể nhận kết quả sai dù mã sinh ra vẫn hợp lệ về cú pháp.
+Language transformation generally aims to make programs easier to read, analyze, or execute efficiently. If a transformation alters meaning, users can receive wrong results even when generated code is syntactically valid.
 
-Ví dụ, một DSL tính phí:
+For example, a fee-calculation DSL:
 
 ~~~text
 fee = amount * rate
 ~~~
 
-Generator có thể chuyển biểu thức sang Java, SQL hoặc một IR. Nếu một target làm tròn ở từng phép nhân trong khi DSL quy định chỉ làm tròn sau khi tính tổng, kết quả có thể khác. Cả hai chương trình đều chạy thành công nhưng không còn tương đương.
+A generator might translate the expression to Java, SQL, or an IR. If one target rounds at each multiplication while the DSL specifies rounding only after summing, results can diverge. Both programs run cleanly yet are no longer equivalent.
 
-Bảo toàn ngữ nghĩa giúp:
+Semantic preservation ensures:
 
-- Tối ưu hóa không làm thay đổi kết quả.
-- Chuyển DSL sang target language mà không đổi quy tắc nghiệp vụ.
-- Chuẩn hóa AST mà không làm mất thông tin cần thiết.
-- Thay đổi cách lưu trữ hoặc biểu diễn mà giữ hành vi.
-- Tái cấu trúc chương trình an toàn.
-- So sánh kết quả giữa các backend.
-- Tạo cơ sở để kiểm thử và chứng minh tính đúng của compiler.
+- Optimizations do not alter results.
+- Translating a DSL to a target language does not change business rules.
+- Normalizing an AST does not discard essential information.
+- Changing storage or representation preserves behavior.
+- Program refactoring remains safe.
+- Outputs across different backends can be compared fairly.
+- A foundation exists for testing and proving compiler correctness.
 
-Trong DSL nghiệp vụ, sai lệch nhỏ có thể ảnh hưởng đến tiền, quyền truy cập, quy trình phê duyệt hoặc dữ liệu được lưu. Vì vậy, cần xác định rõ điều gì được xem là hành vi quan sát được.
+In business DSLs, subtle discrepancies can affect money, access control, approval workflows, or persisted data. Therefore, clearly define what counts as observable behavior.
 
-## 3. Ngữ nghĩa của chương trình và hành vi quan sát được
+## 3. Program Semantics and Observable Behavior
 
-Để nói hai chương trình tương đương, trước hết cần định nghĩa ý nghĩa của chúng.
+To say two programs are equivalent, their meaning must first be defined.
 
-Một chương trình có thể được hiểu thông qua:
+A program can be understood through:
 
-- Kết quả trả về.
-- Trạng thái sau khi thực thi.
-- Chuỗi tác dụng phụ.
-- Ngoại lệ hoặc lỗi.
-- Tương tác với môi trường.
-- Thời gian hoặc thứ tự sự kiện nếu chúng thuộc hợp đồng.
+- Return values.
+- Post-execution state.
+- Sequence of side effects.
+- Exceptions or errors.
+- Interactions with the environment.
+- Timing or event order when part of the contract.
 
-### 3.1 Giá trị trả về chưa đủ
+### 3.1 Return Value Alone Is Insufficient
 
-Hai chương trình có thể trả về cùng một số nhưng tạo tác động phụ khác nhau.
+Two programs may return the same number while causing different side effects.
 
 ~~~text
 original:
@@ -89,93 +89,93 @@ transformed:
   return calculate()
 ~~~
 
-Nếu log là một hành vi quan sát được, hai chương trình không tương đương dù giá trị trả về giống nhau.
+If `log` is an observable behavior, the two programs are not equivalent despite returning identical values.
 
-### 3.2 Trạng thái sau thực thi
+### 3.2 Post-Execution State
 
-Xét:
+Consider:
 
 ~~~text
 balance = balance - amount
 ~~~
 
-Một biến đổi có thể tính giá trị mới bằng một biểu thức khác. Để bảo toàn ngữ nghĩa, cần giữ trạng thái balance sau thực thi và các invariant liên quan.
+A transformation might compute the new value using another expression. To preserve semantics, the post-execution `balance` state and related invariants must hold.
 
-### 3.3 Chuỗi tác dụng phụ
+### 3.3 Sequence of Side Effects
 
-Hai hành động:
+Two actions:
 
 ~~~text
 reserve_inventory()
 charge_payment()
 ~~~
 
-có thể không hoán đổi được. Nếu reserve thất bại, việc charge trước có thể tạo ra trạng thái không mong muốn. Một biến đổi đổi thứ tự có thể thay đổi hành vi ngay cả khi cả hai hành động đều được gọi.
+may not commute. If `reserve` fails, charging first could create an undesirable state. A transformation that reorders them changes behavior even though both actions get called.
 
-### 3.4 Lỗi và ngoại lệ
+### 3.4 Errors and Exceptions
 
-Nếu chương trình ban đầu phát sinh DivisionByZero nhưng chương trình biến đổi trả về 0, hành vi đã thay đổi. Lỗi là một phần của ngữ nghĩa nếu DSL định nghĩa cách quan sát hoặc xử lý lỗi.
+If the original program raises `DivisionByZero` while the transformed program returns `0`, behavior has changed. Errors are part of semantics whenever the DSL defines how errors are observed or handled.
 
-### 3.5 Môi trường
+### 3.5 Environment
 
-Chương trình thường chạy trong một environment gồm input, cấu hình, thời gian, trạng thái bên ngoài và dịch vụ. So sánh hai chương trình cần dùng cùng môi trường hoặc xác định rõ quan hệ giữa các môi trường.
+Programs execute within an environment consisting of inputs, configs, time, external state, and services. Comparing two programs requires the same environment or a clearly specified relationship between environments.
 
-## 4. Mô hình hình thức để mô tả ngữ nghĩa
+## 4. Formal Models for Describing Semantics
 
-Một cách khái quát là xem chương trình P được đánh giá trong môi trường E và trạng thái S để tạo ra kết quả, trạng thái mới và các hiệu ứng:
+A general view treats program `P` evaluated in environment `E` and state `S` as producing a result, new state, and effects:
 
 \[
 \operatorname{Eval}(P, E, S) = (R, S', Trace)
 \]
 
-Trong đó:
+Where:
 
-- P là chương trình hoặc biểu thức.
-- E là environment chứa binding và cấu hình.
-- S là trạng thái ban đầu.
-- R là kết quả hoặc lỗi.
-- S' là trạng thái sau khi thực thi.
-- Trace là chuỗi sự kiện hoặc tác dụng phụ có thể quan sát.
+- `P` is the program or expression.
+- `E` is the environment holding bindings and configuration.
+- `S` is the initial state.
+- `R` is the result or error.
+- `S'` is the post-execution state.
+- `Trace` is the sequence of observable events or side effects.
 
-Một phép biến đổi T bảo toàn ngữ nghĩa nếu chương trình P và T(P) tạo hành vi tương đương trong mọi môi trường và trạng thái thuộc phạm vi áp dụng.
+A transformation `T` preserves semantics if `P` and `T(P)` exhibit equivalent behavior across all environments and states within the applicable scope.
 
-Ký hiệu minh họa:
+Illustrative notation:
 
 \[
 P \simeq T(P)
 \]
 
-Ký hiệu này chỉ có ý nghĩa sau khi đã định nghĩa quan hệ tương đương. Có DSL chỉ quan tâm giá trị cuối cùng; DSL khác phải quan tâm cả trace, lỗi và trạng thái.
+This notation is meaningful only once the equivalence relation is defined. Some DSLs care only about the final value; others must consider traces, errors, and state.
 
-### 4.1 Big-step semantics
+### 4.1 Big-Step Semantics
 
-Big-step semantics mô tả chương trình từ đầu đến kết quả cuối:
+Big-step semantics describes a program from start to final outcome:
 
 \[
 \langle e, \sigma \rangle \Downarrow v
 \]
 
-Có thể đọc là biểu thức e trong trạng thái σ đánh giá thành giá trị v.
+Read as: expression `e` in state \(\sigma\) evaluates to value `v`.
 
-Nếu biểu thức có tác dụng phụ, mô hình có thể mở rộng:
+If expressions have side effects, the model extends to:
 
 \[
 \langle e, \sigma \rangle \Downarrow (v, \sigma')
 \]
 
-Phép biến đổi cần giữ quan hệ giữa kết quả và trạng thái mới.
+Transformations must preserve the relation between the result and new state.
 
-### 4.2 Small-step semantics
+### 4.2 Small-Step Semantics
 
-Small-step semantics mô tả từng bước chuyển:
+Small-step semantics describes individual transition steps:
 
 \[
 e \rightarrow e'
 \]
 
-Nó hữu ích khi thứ tự đánh giá, trạng thái trung gian, ngoại lệ hoặc vòng lặp có ý nghĩa.
+It is helpful when evaluation order, intermediate states, exceptions, or loops matter.
 
-Ví dụ:
+For example:
 
 ~~~text
 (1 + 2) * 3
@@ -183,77 +183,77 @@ Ví dụ:
     -> 9
 ~~~
 
-Một biến đổi có thể tạo ra chuỗi bước khác nhưng vẫn kết thúc ở hành vi tương đương. Khi đó, không cần từng bước giống hệt nhau; cần chứng minh các bước mô phỏng được nhau theo quan hệ đã chọn.
+A transformation may produce a different sequence of steps while still ending in equivalent behavior. Then, individual steps need not match identically; one must show steps simulate one another under the chosen relation.
 
-### 4.3 Operational và denotational view
+### 4.3 Operational and Denotational Views
 
-Operational semantics tập trung vào cách chương trình thực thi. Denotational semantics ánh xạ chương trình sang một đối tượng toán học biểu diễn ý nghĩa.
+Operational semantics focuses on how a program executes. Denotational semantics maps a program to a mathematical object representing its meaning.
 
-Hai cách nhìn hỗ trợ các mục đích khác nhau:
+These two views support different goals:
 
-- Operational semantics hữu ích khi kiểm tra thứ tự, trạng thái và hiệu ứng.
-- Denotational semantics hữu ích khi chứng minh hai biểu thức có cùng ý nghĩa trừu tượng.
+- Operational semantics helps verify ordering, state, and effects.
+- Denotational semantics helps prove two expressions share the same abstract meaning.
 
-Không nhất thiết phải dùng ký hiệu hình thức cho mọi phép biến đổi. Tuy nhiên, cần có một mô hình ngữ nghĩa đủ rõ để xác định điều kiện đúng.
+Formal notation is not mandatory for every transformation. However, a sufficiently clear semantic model is needed to state correctness conditions.
 
-## 5. Các mức độ tương đương ngữ nghĩa
+## 5. Levels of Semantic Equivalence
 
-Từ "tương đương" có thể mang nhiều nghĩa.
+The word "equivalence" can mean several things.
 
-### 5.1 Tương đương giá trị
+### 5.1 Value Equivalence
 
-Hai biểu thức tạo cùng giá trị trong một tập input:
+Two expressions produce the same value on a set of inputs:
 
 ~~~text
 2 * 3
 3 + 3
 ~~~
 
-Nếu miền số học và kiểu dữ liệu xác định phép nhân, cộng như số nguyên không tràn, hai biểu thức có cùng giá trị 6.
+If numeric domain and data types define multiplication and addition as non-overflowing integers, both expressions share the value `6`.
 
-### 5.2 Tương đương trạng thái
+### 5.2 State Equivalence
 
-Hai chương trình tạo cùng trạng thái quan sát được sau khi chạy. Trạng thái nội bộ có thể khác nếu không thể quan sát từ bên ngoài.
+Two programs produce the same observable state after execution. Internal state may differ if unobservable from the outside.
 
-### 5.3 Tương đương quan sát
+### 5.3 Observational Equivalence
 
-Hai chương trình được xem là tương đương nếu mọi quan sát mà môi trường được phép thực hiện đều giống nhau. Quan sát có thể bao gồm output, exception, event, file được tạo hoặc trạng thái tài nguyên.
+Two programs are observationally equivalent if every observation the environment is allowed to make is identical. Observations can include outputs, exceptions, events, created files, or resource states.
 
-### 5.4 Tương đương theo ngữ cảnh
+### 5.4 Contextual Equivalence
 
-Hai biểu thức tương đương theo ngữ cảnh nếu thay biểu thức này bằng biểu thức kia trong mọi chương trình/ngữ cảnh hợp lệ không làm thay đổi hành vi quan sát được.
+Two expressions are contextually equivalent if substituting one for the other in any valid program/context causes no change in observable behavior.
 
-Đây là yêu cầu mạnh hơn việc hai biểu thức cho cùng kết quả trong một test cụ thể.
+This is stronger than two expressions yielding the same output in one specific test.
 
 ### 5.5 Refinement
 
-Một phép biến đổi đôi khi không giữ hành vi chính xác mà thu hẹp tập hành vi có thể xảy ra. Đây có thể là refinement nếu đặc tả cho phép.
+A transformation sometimes narrows the set of possible behaviors rather than keeping exact equivalence. This may count as refinement if allowed by the specification.
 
-Ví dụ, một chương trình trước đó có thể trả về một trong nhiều kết quả không xác định thứ tự; chương trình mới chọn một thứ tự cố định. Điều này chỉ được xem là hợp lệ nếu hợp đồng DSL cho phép implementation chọn thứ tự đó.
+For instance, a program previously allowed returning one of several unordered results; the new program chooses a deterministic order. This is valid only if the DSL contract permits implementations to pick that order.
 
-Không nên gọi refinement là equivalence nếu người dùng kỳ vọng hành vi chính xác được giữ nguyên.
+Do not call refinement "equivalence" if users expect exact legacy behavior to remain unchanged.
 
-## 6. Điều kiện và tiền đề của một phép biến đổi
+## 6. Conditions and Preconditions of a Transformation
 
-Nhiều phép biến đổi chỉ đúng dưới một số giả định.
+Many transformations are valid only under specific assumptions.
 
-Ví dụ:
+For example:
 
 ~~~text
 x + 0  ->  x
 ~~~
 
-Phép biến đổi này có vẻ hiển nhiên, nhưng cần biết:
+This looks obvious, yet one must know:
 
-- x có phải kiểu số không?
-- Phép cộng có tác dụng phụ không?
-- Có giá trị NaN hoặc signed zero không?
-- Có overflow hoặc trap không?
-- Kiểu số có quy tắc làm tròn đặc biệt không?
+- Is `x` a numeric type?
+- Does addition have side effects?
+- Are `NaN` or signed zero values possible?
+- Can overflow or traps occur?
+- Does the numeric type have special rounding rules?
 
-Một phép biến đổi nên có **precondition** (tiền điều kiện) mô tả khi nào nó được phép áp dụng.
+A transformation should have **preconditions** specifying when it is permitted to apply.
 
-Ví dụ:
+For example:
 
 ~~~text
 Transformation: x + 0 -> x
@@ -263,99 +263,99 @@ Preconditions:
   - no observable distinction is made by the target arithmetic model
 ~~~
 
-Đây là mô tả khái quát. Tiền điều kiện thực tế phụ thuộc kiểu và semantics của DSL.
+This is an abstract description. Actual preconditions depend on DSL types and semantics.
 
-### 6.1 Hoare-style reasoning
+### 6.1 Hoare-Style Reasoning
 
-Có thể mô tả phép biến đổi bằng precondition P và postcondition Q:
+A transformation can be described with precondition `P` and postcondition `Q`:
 
 \[
 \{P\}\ T\ \{Q\}
 \]
 
-Trong đó P nêu giả định trước khi biến đổi, T là transformation và Q nêu tính chất cần được giữ sau biến đổi.
+where `P` states assumptions before transforming, `T` is the transformation, and `Q` states properties that must hold afterward.
 
-### 6.2 Không áp dụng khi thiếu thông tin
+### 6.2 Do Not Apply When Information Is Missing
 
-Nếu compiler không chứng minh được precondition, lựa chọn an toàn thường là giữ chương trình gốc. Không nên giả định dữ liệu luôn hợp lệ chỉ vì một số ví dụ chạy đúng.
+If the compiler cannot prove preconditions hold, the safe choice is usually keeping the original program. Never assume inputs are always valid merely because a few examples run properly.
 
-## 7. Bảo toàn cấu trúc điều khiển và thứ tự đánh giá
+## 7. Preserving Control Flow and Evaluation Order
 
-Thứ tự đánh giá là một phần quan trọng của semantics.
+Evaluation order is a vital part of semantics.
 
-Ví dụ:
+For example:
 
 ~~~text
 check_balance(account) and reserve_funds(account)
 ~~~
 
-Nếu AND dùng short-circuit, reserve_funds chỉ được gọi khi check_balance trả true. Biến đổi thành:
+If `AND` short-circuits, `reserve_funds` runs only when `check_balance` returns true. Transforming it to:
 
 ~~~text
 reserve_funds(account) and check_balance(account)
 ~~~
 
-có thể làm thay đổi tác dụng phụ hoặc trạng thái.
+can alter side effects or state.
 
-### 7.1 Left-to-right evaluation
+### 7.1 Left-to-Right Evaluation
 
-Nếu DSL quy định đánh giá từ trái sang phải, compiler phải giữ thứ tự đó khi biểu thức có thể tạo tác dụng phụ hoặc lỗi.
+If the DSL mandates left-to-right evaluation, the compiler must preserve that order whenever expressions can produce side effects or errors.
 
-Ví dụ:
+For example:
 
 ~~~text
 f() + g()
 ~~~
 
-Nếu f và g thay đổi trạng thái, đổi thứ tự gọi có thể làm thay đổi kết quả.
+If `f` and `g` mutate state, swapping call order can alter the result.
 
-### 7.2 Short-circuit
+### 7.2 Short-Circuiting
 
-Với AND:
+For `AND`:
 
 ~~~text
 false and expensive_check()
 ~~~
 
-Nếu DSL quy định short-circuit, expensive_check không được gọi. Thay bằng một hàm kết hợp luôn đánh giá cả hai vế có thể thay đổi hành vi.
+If the DSL specifies short-circuiting, `expensive_check` must not be called. Replacing it with a combinator function that always evaluates both sides can alter behavior.
 
-Với OR:
+For `OR`:
 
 ~~~text
 true or fallback()
 ~~~
 
-fallback không được gọi nếu OR short-circuit.
+`fallback` must not be called if `OR` short-circuits.
 
-### 7.3 Conditional expression
+### 7.3 Conditional Expressions
 
 ~~~text
 if condition then a() else b()
 ~~~
 
-Chỉ một nhánh được thực thi. Biến đổi thành:
+Only one branch executes. Transforming it into:
 
 ~~~text
 a() + b()
 ~~~
 
-không bảo toàn ngữ nghĩa nếu cả hai hàm có tác dụng phụ hoặc một trong hai phát sinh lỗi.
+does not preserve semantics if either function has side effects or can raise an error.
 
 ### 7.4 Reordering
 
-Đổi thứ tự hai biểu thức chỉ an toàn khi có thể chứng minh chúng độc lập, không có hiệu ứng quan sát được ảnh hưởng lẫn nhau và không có khác biệt về lỗi hoặc đồng thời.
+Reordering two expressions is safe only when they are proven independent, have no mutually affecting observable effects, and have no differences in errors or concurrency.
 
-## 8. Tác dụng phụ và trạng thái
+## 8. Side Effects and State
 
-Một biểu thức được gọi là pure nếu kết quả chỉ phụ thuộc vào đầu vào và việc đánh giá không thay đổi trạng thái bên ngoài.
+An expression is pure if its result depends solely on its inputs and evaluating it mutates no external state.
 
-Ví dụ có thể thuần:
+Potentially pure example:
 
 ~~~text
 subtotal * tax_rate
 ~~~
 
-Ví dụ có tác dụng phụ:
+Side-effecting examples:
 
 ~~~text
 account.balance = account.balance - amount
@@ -363,120 +363,120 @@ send_email(customer.email)
 write_audit_log(event)
 ~~~
 
-### 8.1 Không xóa lời gọi có tác dụng phụ
+### 8.1 Do Not Eliminate Side-Effecting Calls
 
-Biến đổi:
+Transforming:
 
 ~~~text
 log_access()
 return 0
 ~~~
 
-thành:
+into:
 
 ~~~text
 return 0
 ~~~
 
-chỉ hợp lệ nếu log_access không có tác dụng phụ quan sát được hoặc tác dụng đó được đặc tả là không quan trọng.
+is valid only if `log_access` has no observable side effects or those effects are specified as non-observable.
 
-### 8.2 Không nhân đôi lời gọi
+### 8.2 Do Not Duplicate Calls
 
-Từ:
+Transforming:
 
 ~~~text
 let x = read_next_value()
 return x + x
 ~~~
 
-thành:
+into:
 
 ~~~text
 return read_next_value() + read_next_value()
 ~~~
 
-có thể đọc hai giá trị khác nhau. Một biểu thức có tác dụng phụ không thể được nhân đôi tùy tiện.
+may read two different values. A side-effecting expression cannot be duplicated arbitrarily.
 
-### 8.3 Alias và shared state
+### 8.3 Aliasing and Shared State
 
-Hai biến có thể tham chiếu cùng một đối tượng. Nếu compiler giả định chúng độc lập rồi đổi thứ tự ghi/đọc, kết quả có thể sai.
+Two variables can reference the same object. If the compiler assumes independence and reorders reads/writes, results can be wrong.
 
-Phân tích alias giúp xác định hai biểu thức có thể truy cập cùng vùng nhớ hay không. Nếu không chứng minh được chúng độc lập, cần giữ thứ tự an toàn.
+Alias analysis helps determine whether two expressions may access the same memory. When independence cannot be proven, preserve safe ordering.
 
-### 8.4 Volatile và concurrent state
+### 8.4 Volatile and Concurrent State
 
-Trong môi trường có luồng đồng thời hoặc biến volatile, việc đọc lặp lại hoặc loại bỏ một lần đọc có thể thay đổi hành vi quan sát được. Semantics của DSL và target phải xác định memory model và mức bảo đảm cần giữ.
+In concurrent environments or with volatile variables, duplicating reads or removing a read can change observable behavior. DSL and target semantics must define memory models and required guarantees.
 
-## 9. Ngoại lệ, lỗi và kết quả thất bại
+## 9. Exceptions, Errors, and Failure Outcomes
 
-Một phép biến đổi không được bỏ qua lỗi có thể quan sát.
+A transformation must not suppress observable errors.
 
-Ví dụ:
+For example:
 
 ~~~text
 10 / x
 ~~~
 
-Nếu x bằng 0, biểu thức có thể phát sinh lỗi. Biến đổi thành:
+If `x` equals `0`, the expression may raise an error. Transforming it into:
 
 ~~~text
 if x == 0 then 0 else 10 / x
 ~~~
 
-đã thay đổi hành vi lỗi thành một giá trị bình thường.
+turns an error behavior into a normal value.
 
-### 9.1 Exception order
+### 9.1 Exception Order
 
-Nếu hai biểu thức đều có thể lỗi, đổi thứ tự có thể thay đổi exception nào được quan sát trước.
+If two expressions can both fail, reordering them can change which exception is observed first.
 
-### 9.2 Error recovery
+### 9.2 Error Recovery
 
-Một compiler có thể tiếp tục phân tích sau lỗi cú pháp để báo thêm diagnostic. Tuy nhiên, không nên sinh mã thực thi từ một phần chương trình chưa có semantics đáng tin cậy, trừ khi chế độ đó được thiết kế rõ.
+A compiler may continue analyzing after a syntax error to report additional diagnostics. However, it should not generate executable code from program parts lacking reliable semantics unless explicitly designed for such a mode.
 
-### 9.3 Lỗi nghiệp vụ và lỗi hạ tầng
+### 9.3 Business Errors vs. Infrastructure Errors
 
-Không đủ điều kiện khuyến mãi là một kết quả nghiệp vụ. Không kết nối được database là lỗi hạ tầng. Biến đổi không nên gộp hai trường hợp thành false nếu hợp đồng DSL phân biệt chúng.
+Failing a promotion eligibility check is a business outcome. Failing to connect to a database is an infrastructure error. Transformations should not collapse both into `false` if the DSL contract distinguishes them.
 
-## 10. Số học, overflow và số thực
+## 10. Arithmetic, Overflow, and Floating-Point Numbers
 
-Các phép biến đổi đại số chỉ đúng trong một mô hình số cụ thể.
+Algebraic identities hold only within a specific numeric model.
 
-### 10.1 Số nguyên có giới hạn
+### 10.1 Bounded Integers
 
-Với số nguyên toán học không giới hạn:
+For unbounded mathematical integers:
 
 \[
 (a+b)-b = a
 \]
 
-Nhưng với số nguyên có giới hạn và overflow, kết quả phụ thuộc chính sách:
+With bounded integers and overflow, results depend on policy:
 
 - Wraparound.
-- Trap hoặc exception.
+- Trap or exception.
 - Saturating arithmetic.
-- Undefined hoặc implementation-defined behavior.
+- Undefined or implementation-defined behavior.
 
-Ví dụ, nếu phép cộng overflow theo wraparound, một số phép biến đổi vẫn có thể đúng trong arithmetic modulo. Nếu overflow phát sinh exception, đổi thứ tự hoặc loại bỏ phép toán có thể làm mất exception.
+For example, if addition overflows via wraparound, some identities still hold in modular arithmetic. If overflow raises an exception, reordering or dropping operations can suppress exceptions.
 
-### 10.2 Số thực dấu phẩy động
+### 10.2 Floating-Point Numbers
 
-Số thực IEEE 754 có NaN, positive/negative infinity và signed zero. Các phép biến đổi đại số quen thuộc có thể không còn đúng.
+IEEE 754 floating-point numbers include `NaN`, positive/negative infinity, and signed zero. Familiar algebraic rewrites may fail.
 
-Ví dụ:
+For example:
 
 ~~~text
 x * 0 -> 0
 ~~~
 
-Nếu x là NaN, x * 0 thường vẫn là NaN chứ không phải 0. Nếu x là infinity, kết quả cũng có thể là NaN.
+If `x` is `NaN`, `x * 0` usually remains `NaN`, not `0`. If `x` is infinity, the result can also be `NaN`.
 
-Ví dụ:
+For example:
 
 ~~~text
 x + 0 -> x
 ~~~
 
-Với signed zero, NaN payload hoặc rounding mode, phép biến đổi có thể làm thay đổi kết quả quan sát được trong một số mô hình.
+With signed zero, `NaN` payloads, or rounding modes, this rewrite can change observable outputs in some models.
 
 ### 10.3 Reassociation
 
@@ -484,99 +484,99 @@ Với signed zero, NaN payload hoặc rounding mode, phép biến đổi có th�
 (a + b) + c -> a + (b + c)
 ~~~
 
-Với số thực dấu phẩy động, phép cộng không luôn kết hợp do làm tròn. Hai cách nhóm có thể tạo kết quả khác nhau.
+For floating-point numbers, addition is not always associative due to rounding. Different groupings can yield different results.
 
-### 10.4 Decimal và tiền tệ
+### 10.4 Decimal and Currency
 
-DSL tài chính có thể dùng decimal arithmetic với precision và rounding mode cụ thể. Không nên thay phép tính decimal bằng double chỉ vì target thuận tiện hơn.
+Financial DSLs may use decimal arithmetic with explicit precision and rounding modes. Never replace decimal math with `double` merely for target convenience.
 
-Cần giữ:
+Preserve:
 
 - Precision.
 - Scale.
 - Rounding mode.
-- Thời điểm làm tròn.
-- Currency và đơn vị.
-- Quy tắc overflow.
+- When rounding occurs.
+- Currency and units.
+- Overflow rules.
 
-### 10.5 Phép biến đổi có điều kiện
+### 10.5 Conditional Transformations
 
-Nếu DSL có chế độ fast-math hoặc approximate arithmetic, một số phép biến đổi có thể được cho phép theo hợp đồng. Cần làm rõ đây là thay đổi về độ chính xác được chấp nhận, không phải tương đương chính xác.
+If a DSL has a fast-math or approximate-arithmetic mode, some rewrites may be permitted by contract. Document clearly that this represents an accepted precision trade-off, not exact equivalence.
 
-## 11. Null, unknown và giá trị thiếu
+## 11. Null, Unknown, and Missing Values
 
-Nếu DSL có kiểu nullable hoặc logic ba giá trị, phép biến đổi Boolean phải giữ semantics tương ứng.
+If a DSL has nullable types or three-valued logic, Boolean transformations must preserve the corresponding semantics.
 
-Ví dụ, trong logic ba giá trị:
+For instance, in three-valued logic:
 
 ~~~text
 unknown and false = false
 unknown and true  = unknown
 ~~~
 
-Không thể tùy tiện áp dụng các luật Boolean hai giá trị nếu kết quả có thể là unknown.
+Two-valued Boolean laws cannot be applied blindly when values may be `unknown`.
 
-### 11.1 Null coalescing
+### 11.1 Null Coalescing
 
 ~~~text
 value ?? fallback()
 ~~~
 
-Thông thường fallback chỉ được đánh giá khi value là null. Biến đổi thành:
+Normally `fallback` evaluates only when `value` is null. Transforming to:
 
 ~~~text
 if value is null then fallback() else value
 ~~~
 
-có thể bảo toàn nếu kiểm tra null và cách đánh giá value giống nhau, không có thay đổi giữa hai lần đọc.
+preserves semantics if null checks and `value` evaluation match, with no mutation between two reads.
 
-### 11.2 Missing khác null
+### 11.2 Missing vs. Null
 
-Nếu DSL phân biệt field bị thiếu với field có giá trị null, biến đổi dữ liệu phải giữ được presence information. Chuyển cả hai thành một giá trị null duy nhất có thể làm mất ý nghĩa của default hoặc lệnh cập nhật.
+If a DSL distinguishes an omitted field from a `null`-valued field, data transformations must retain presence information. Collapsing both into a single `null` can lose the meaning of defaults or update commands.
 
-## 12. Thời gian, tiền tệ và kiểu miền
+## 12. Time, Currency, and Domain Types
 
-Trong DSL nghiệp vụ, các kiểu miền thường có quy tắc riêng mà phép biến đổi tổng quát không được bỏ qua.
+In business DSLs, domain types often carry rules that generic rewrites must never ignore.
 
-### 12.1 Thời gian và timezone
+### 12.1 Time and Timezones
 
 ~~~text
 start_at + 1 day
 ~~~
 
-không nhất thiết tương đương:
+is not necessarily equivalent to:
 
 ~~~text
 start_at + 24 hours
 ~~~
 
-Khi có timezone và daylight saving time, một ngày lịch có thể dài hơn hoặc ngắn hơn 24 giờ. Compiler cần giữ đúng kiểu và semantics của phép cộng thời gian.
+With timezones and daylight saving time, a calendar day can be longer or shorter than 24 hours. The compiler must preserve exact types and time-addition semantics.
 
-### 12.2 Tiền tệ
+### 12.2 Currency
 
 ~~~text
 100 USD + 100 EUR
 ~~~
 
-có thể không hợp lệ nếu không có tỷ giá hoặc chính sách quy đổi. Biến đổi không được loại bỏ đơn vị hoặc coi mọi số tiền là cùng một kiểu số.
+may be invalid without an exchange rate or conversion policy. Transformations must not strip units or treat all monetary figures as plain numbers.
 
-### 12.3 Đơn vị đo
+### 12.3 Units of Measure
 
 ~~~text
 distance = speed * duration
 ~~~
 
-Phân tích đơn vị có thể chứng minh kết quả có kiểu Length. Nếu generator bỏ metadata đơn vị quá sớm, các bước sau có thể thực hiện phép toán sai.
+Unit analysis can prove the result has type `Length`. If the generator strips unit metadata too early, subsequent steps may perform invalid operations.
 
-### 12.4 Domain invariant
+### 12.4 Domain Invariants
 
-Một biến đổi có thể giữ giá trị số nhưng vi phạm invariant của miền. Ví dụ, đổi thứ tự cập nhật startDate và endDate có thể tạo trạng thái trung gian không hợp lệ nếu hệ thống quan sát từng bước.
+A transformation can preserve numeric values while violating a domain invariant. For example, swapping the update order of `startDate` and `endDate` can create an invalid intermediate state if the system observes each step.
 
-## 13. Bảo toàn binding và phạm vi tên
+## 13. Preserving Bindings and Name Scopes
 
-Một phép biến đổi AST phải giữ các tham chiếu đến đúng symbol.
+An AST transformation must keep references bound to the right symbols.
 
-Ví dụ:
+For example:
 
 ~~~text
 let rate = 5
@@ -587,36 +587,36 @@ scope {
 }
 ~~~
 
-Tên rate bên trong scope trỏ đến biến nội bộ. Nếu một transformation chỉ thay chuỗi văn bản hoặc di chuyển khai báo mà không cập nhật binding, print có thể trỏ sang biến bên ngoài.
+The name `rate` inside `scope` points to the inner variable. If a transformation performs plain text replacement or moves declarations without updating bindings, `print` might resolve to the outer variable.
 
-### 13.1 Alpha-renaming
+### 13.1 Alpha-Renaming
 
-Đổi tên biến cục bộ có thể bảo toàn ngữ nghĩa nếu:
+Renaming a local variable preserves semantics if:
 
-- Chỉ đổi đúng symbol.
-- Cập nhật mọi reference đã resolve đến symbol đó.
-- Không tạo capture hoặc shadowing ngoài ý muốn.
-- Không thay đổi tên công khai nếu API phụ thuộc vào nó.
+- Only that exact symbol is renamed.
+- Every resolved reference to that symbol is updated.
+- No accidental variable capture or shadowing is introduced.
+- Public names are unchanged if external APIs depend on them.
 
-Ví dụ:
+For example:
 
 ~~~text
 let x = 10
 print(x)
 ~~~
 
-có thể đổi thành:
+can be renamed to:
 
 ~~~text
 let temporary = 10
 print(temporary)
 ~~~
 
-### 13.2 Variable capture
+### 13.2 Variable Capture
 
-Khi di chuyển biểu thức vào một scope khác, tên tự do trong biểu thức có thể bị bắt bởi một khai báo cùng tên.
+When moving an expression into another scope, free names in the expression can be captured by an identically named declaration.
 
-Ví dụ:
+For example:
 
 ~~~text
 let x = 1
@@ -625,37 +625,37 @@ function f() {
 }
 ~~~
 
-Nếu inline hoặc di chuyển y vào scope có một x khác, kết quả có thể thay đổi. Transformation cần dùng symbol identity và alpha-renaming để tránh capture.
+If `y` is inlined or moved into a scope with a different `x`, the result can change. Transformations must rely on symbol identity and alpha-renaming to prevent capture.
 
-### 13.3 Closure
+### 13.3 Closures
 
-Lambda hoặc closure có thể capture biến từ scope bên ngoài. Khi chuyển đổi closure thành class hoặc callback ở target, cần giữ đúng biến được capture và thời điểm đọc giá trị.
+Lambdas or closures can capture variables from outer scopes. When lowering closures into classes or callbacks in the target, preserve captured variables and when their values are read.
 
-## 14. Các phép biến đổi thường gặp và điều kiện đúng
+## 14. Common Transformations and Correctness Conditions
 
-### 14.1 Constant folding
+### 14.1 Constant Folding
 
-Constant folding tính trước biểu thức chỉ phụ thuộc vào hằng số:
+Constant folding precomputes expressions depending solely on constants:
 
 ~~~text
 2 * 3 + 4
 ~~~
 
-thành:
+to:
 
 ~~~text
 10
 ~~~
 
-Chỉ an toàn nếu:
+Safe only if:
 
-- Các toán tử có semantics xác định tại compile time.
-- Kiểu và overflow được xử lý giống runtime.
-- Không có tác dụng phụ.
-- Không phụ thuộc clock, random hoặc môi trường.
-- Diagnostic hoặc source mapping vẫn có thể truy nguyên nếu cần.
+- Operators have deterministic compile-time semantics.
+- Types and overflow match runtime behavior.
+- There are no side effects.
+- There is no dependence on clocks, randomness, or environment.
+- Diagnostics or source mappings can still trace back if needed.
 
-### 14.2 Constant propagation
+### 14.2 Constant Propagation
 
 ~~~text
 let limit = 10
@@ -663,67 +663,67 @@ if count > limit
   reject()
 ~~~
 
-có thể thay limit bằng 10 nếu compiler chứng minh binding không bị thay đổi và giá trị thực sự là hằng.
+can replace `limit` with `10` if the compiler proves the binding is immutable and truly constant.
 
-### 14.3 Dead code elimination
+### 14.3 Dead Code Elimination
 
 ~~~text
 if false
   send_notification()
 ~~~
 
-Có thể loại bỏ nhánh nếu điều kiện chắc chắn false và việc không thực thi nhánh không làm mất hành vi như compile-time diagnostic hoặc khai báo có hiệu lực.
+The branch can be removed if the condition is guaranteed `false` and skipping the branch loses no required behavior such as compile-time diagnostics or side-effecting declarations.
 
-### 14.4 Common subexpression elimination
+### 14.4 Common Subexpression Elimination
 
 ~~~text
 let a = x * y
 let b = x * y
 ~~~
 
-có thể tính x * y một lần nếu:
+can compute `x * y` once if:
 
-- x và y không thay đổi giữa hai lần.
-- Đánh giá không có tác dụng phụ.
-- Không phát sinh lỗi khác nhau do trạng thái.
-- Không có concurrency hoặc volatile semantics làm thay đổi kết quả.
+- `x` and `y` do not change in between.
+- Evaluation has no side effects.
+- No differing state-dependent errors can occur.
+- No concurrency or volatile semantics alter the result.
 
-### 14.5 Inline function
+### 14.5 Function Inlining
 
 ~~~text
 result = double(value)
 ~~~
 
-thành:
+to:
 
 ~~~text
 result = value * 2
 ~~~
 
-có thể bảo toàn nếu hàm thực sự tương đương biểu thức đó, không có tác dụng phụ, exception, khác biệt về overload hoặc đánh giá đối số.
+is semantics-preserving if the function truly equals that expression, with no side effects, exceptions, overload differences, or argument-evaluation differences.
 
-### 14.6 Loop transformation
+### 14.6 Loop Transformations
 
-Loop unrolling hoặc loop fusion có thể cải thiện hiệu năng nhưng cần giữ:
+Loop unrolling or loop fusion can boost performance, provided they preserve:
 
-- Số lần lặp.
-- Thứ tự phần tử.
-- Tác dụng phụ.
-- Điều kiện break/continue.
+- Iteration counts.
+- Element ordering.
+- Side effects.
+- `break`/`continue` conditions.
 - Exception order.
-- Phụ thuộc dữ liệu giữa các vòng.
+- Loop-carried data dependencies.
 
-### 14.7 Boolean simplification
+### 14.7 Boolean Simplification
 
 ~~~text
 condition and true -> condition
 ~~~
 
-có thể đúng với Boolean hai giá trị và semantics toán tử phù hợp. Nếu biểu thức có nullable Boolean hoặc logic ba giá trị, cần kiểm tra bảng chân trị cụ thể.
+can hold for two-valued Booleans under matching operator semantics. If expressions involve nullable Booleans or three-valued logic, check the specific truth table.
 
-## 15. Biến đổi từ DSL sang IR và target language
+## 15. Transforming from DSL to IR and Target Language
 
-Một compiler thường có nhiều biểu diễn:
+A compiler typically has multiple representations:
 
 ~~~text
 DSL source
@@ -744,108 +744,108 @@ Intermediate Representation (IR)
 Target code
 ~~~
 
-Mỗi bước cần bảo toàn phần ngữ nghĩa mà bước sau phải sử dụng.
+Each step must preserve the semantics needed by subsequent steps.
 
-### 15.1 Parse tree sang AST
+### 15.1 Parse Tree to AST
 
-AST có thể bỏ dấu ngoặc hoặc token không cần thiết, nhưng phải giữ precedence, associativity, literal, binding và source location cần cho các bước sau.
+The AST can drop parentheses or redundant tokens, yet must retain precedence, associativity, literals, bindings, and source locations required downstream.
 
-### 15.2 AST sang typed AST
+### 15.2 AST to Typed AST
 
-Gắn kiểu và symbol reference không nên thay đổi ý nghĩa chương trình. Nếu một biểu thức không thể xác định kiểu, compiler cần báo lỗi thay vì tự chọn một kiểu tùy tiện.
+Attaching types and symbol references must not alter program meaning. If an expression's type cannot be determined, the compiler must report an error rather than picking an arbitrary type.
 
-### 15.3 Typed AST sang IR
+### 15.3 Typed AST to IR
 
-IR có thể hạ các cấu trúc DSL cấp cao thành phép toán thấp hơn. Ví dụ, một rule giảm giá có thể được biểu diễn thành các phép so sánh, nhánh và phép tính tiền. Cần giữ:
+IR can lower high-level DSL constructs into simpler operations. For example, a discount rule can be expressed as comparisons, branches, and monetary math. Preserve:
 
-- Điều kiện kích hoạt.
-- Đơn vị và kiểu.
-- Thứ tự kiểm tra.
-- Kết quả từ chối hoặc lỗi.
-- Tác dụng phụ và transaction boundary.
+- Trigger conditions.
+- Units and types.
+- Check ordering.
+- Rejection or error outcomes.
+- Side effects and transaction boundaries.
 
-### 15.4 IR sang target
+### 15.4 IR to Target
 
-Target language có thể có semantics khác DSL. Generator phải mô phỏng semantics DSL bằng cấu trúc target tương đương, không chỉ dịch từ khóa theo mặt chữ.
+The target language may have semantics different from the DSL. The generator must emulate DSL semantics with equivalent target constructs rather than translating keywords literally.
 
-Ví dụ, nếu DSL dùng decimal chính xác và target mặc định dùng binary floating point, generator cần chọn kiểu hoặc thư viện thích hợp.
+For instance, if the DSL uses exact decimals and the target defaults to binary floating point, the generator must choose an appropriate decimal type or library.
 
-## 16. Quan hệ mô phỏng giữa hai biểu diễn
+## 16. Simulation Relations Between Two Representations
 
-Khi source và target có cấu trúc khác nhau, không thể yêu cầu từng bước thực thi giống nhau. Có thể định nghĩa một quan hệ mô phỏng (simulation relation) giữa trạng thái source và target.
+When source and target have different structures, individual execution steps cannot be required to match one-for-one. A simulation relation can be defined between source and target states.
 
-Ký hiệu:
+Notation:
 
 \[
 S \mathrel{\mathcal{R}} T
 \]
 
-nghĩa là trạng thái source S tương ứng với trạng thái target T.
+means source state `S` corresponds to target state `T`.
 
-Một lập luận bảo toàn có thể gồm:
+A preservation argument may state:
 
-1. Trạng thái ban đầu của source và target liên hệ với nhau.
-2. Mỗi bước source được mô phỏng bởi một hoặc nhiều bước target.
-3. Quan hệ giữa trạng thái vẫn được giữ sau các bước.
-4. Kết quả cuối và các hành vi quan sát được tương ứng.
+1. Initial source and target states are related.
+2. Each source step is simulated by one or more target steps.
+3. The state relation holds after the steps.
+4. Final outcomes and observable behaviors correspond.
 
-### 16.1 Forward simulation
+### 16.1 Forward Simulation
 
-Forward simulation thường chứng minh mọi bước của source có thể được mô phỏng bởi target. Đây là cách lập luận hữu ích khi chuyển từ DSL sang một target cụ thể.
+Forward simulation typically proves every source step can be simulated by the target. This reasoning style helps when translating from a DSL to a concrete target.
 
 ### 16.2 Bisimulation
 
-Bisimulation yêu cầu hai hệ thống mô phỏng lẫn nhau theo một quan hệ. Đây là yêu cầu mạnh hơn và có thể phù hợp khi muốn chứng minh hai semantics tương đương về hành vi trong cả hai chiều.
+Bisimulation requires both systems to simulate each other under a relation. This is a stronger requirement suited for proving two semantics behaviorally equivalent in both directions.
 
-### 16.3 Không cần mọi compiler dùng chứng minh hình thức đầy đủ
+### 16.3 Not Every Compiler Needs Full Formal Proofs
 
-Các khái niệm này giúp định hình điều cần giữ. Trong dự án thực tế, có thể kết hợp đặc tả quy tắc, unit test, property-based test, differential test và translation validation thay vì chứng minh toàn bộ compiler bằng logic hình thức.
+These concepts help frame what must be preserved. In real-world projects, one can combine rule specifications, unit tests, property-based tests, differential tests, and translation validation rather than proving an entire compiler in formal logic.
 
-## 17. Bảo toàn semantics trong tối ưu hóa
+## 17. Preserving Semantics in Optimization
 
-Optimizer áp dụng chuỗi transformation lên IR hoặc AST. Mỗi pass cần có hợp đồng rõ:
+An optimizer applies a sequence of transformations to IR or AST. Each pass needs an explicit contract:
 
 - Input representation.
 - Output representation.
 - Preconditions.
-- Invariants được giả định.
-- Phần semantics phải giữ.
-- Diagnostic hoặc metadata được cập nhật.
+- Assumed invariants.
+- Semantics that must be preserved.
+- Diagnostics or metadata updated.
 
-### 17.1 Pass ordering
+### 17.1 Pass Ordering
 
-Hai phép biến đổi có thể không giao hoán. Áp dụng A rồi B có thể khác B rồi A, nhất là khi một pass tạo hoặc xóa cấu trúc mà pass kia sử dụng.
+Two transformations may not commute. Applying `A` then `B` can differ from `B` then `A`, especially when one pass introduces or removes constructs used by the other.
 
-Optimizer nên định nghĩa thứ tự pass hoặc dùng dependency giữa pass.
+The optimizer should define a pass order or use pass dependencies.
 
 ### 17.2 Idempotence
 
-Một pass chuẩn hóa thường nên có tính idempotent:
+A normalization pass should generally be idempotent:
 
 \[
 T(T(P)) = T(P)
 \]
 
-Điều này nghĩa chạy lại pass không tiếp tục thay đổi chương trình. Không phải mọi optimization đều idempotent, nhưng tính chất này hữu ích cho normalization và formatter.
+This means re-running the pass makes no further program changes. Not every optimization is idempotent, though the property is valuable for normalization and formatters.
 
 ### 17.3 Termination
 
-Nếu các pass liên tục tạo cấu trúc mà pass khác lại biến đổi ngược, pipeline có thể không hội tụ. Cần có chiến lược:
+If passes repeatedly create constructs that another pass rewrites back, the pipeline may fail to converge. Use strategies such as:
 
-- Một thứ tự pass cố định.
-- Giới hạn số vòng.
-- Measure giảm theo mỗi lần biến đổi.
-- Phát hiện trạng thái IR lặp.
+- Fixed pass ordering.
+- Iteration bounds.
+- A decreasing measure per transformation.
+- Detecting repeated IR states.
 
-### 17.4 Không tối ưu qua ranh giới semantics
+### 17.4 Do Not Optimize Across Semantic Boundaries
 
-Một optimizer không nên giả định mọi lời gọi hàm là pure hoặc mọi biến là bất biến. Cần effect analysis, alias analysis hoặc annotation đáng tin cậy để xác định điều kiện.
+An optimizer must not assume every function call is pure or every variable is immutable. Effect analysis, alias analysis, or trustworthy annotations are needed to verify conditions.
 
-## 18. Bảo toàn semantics trong DSL nghiệp vụ
+## 18. Semantic Preservation in Business DSLs
 
-DSL nghiệp vụ thường có semantics vượt ra ngoài phép toán thông thường.
+Business DSLs often have semantics reaching beyond ordinary arithmetic.
 
-### 18.1 Rule và policy
+### 18.1 Rules and Policies
 
 ~~~text
 when customer.tier == GOLD
@@ -853,15 +853,15 @@ when customer.tier == GOLD
 then discount 10 percent
 ~~~
 
-Biến đổi có thể gom điều kiện hoặc tạo IR, nhưng phải giữ:
+Transformations may combine conditions or emit IR, yet must preserve:
 
-- Hai điều kiện đều cần đúng.
-- Đơn vị VND.
-- Cơ sở tính giảm giá.
-- Thứ tự hoặc short-circuit nếu có ý nghĩa.
-- Quy tắc khi customer hoặc order thiếu dữ liệu.
+- Both conditions must hold.
+- The `VND` unit.
+- Discount calculation basis.
+- Ordering or short-circuiting if meaningful.
+- Rules when `customer` or `order` is missing data.
 
-### 18.2 Workflow
+### 18.2 Workflows
 
 ~~~text
 reserve inventory
@@ -869,69 +869,69 @@ charge payment
 confirm order
 ~~~
 
-Không được đổi thứ tự chỉ vì target có thể chạy song song. Các bước có phụ thuộc trạng thái và failure compensation.
+Do not reorder steps merely because the target supports parallel execution. Steps carry state dependencies and failure compensations.
 
 ### 18.3 Authorization
 
-Một phép biến đổi không được loại bỏ kiểm tra quyền hoặc đổi thứ tự khiến thao tác xảy ra trước authorization.
+A transformation must not eliminate permission checks or reorder operations so an action runs prior to authorization.
 
-### 18.4 Audit
+### 18.4 Auditing
 
-Nếu DSL yêu cầu ghi audit event, biến đổi loại bỏ hoặc gộp các event có thể vi phạm contract ngay cả khi kết quả nghiệp vụ cuối giống nhau.
+If the DSL requires recording audit events, transformations that drop or merge events can violate the contract even when final business results match.
 
-### 18.5 Currency, rounding và timezone
+### 18.5 Currency, Rounding, and Timezones
 
-Giữ nguyên kiểu miền, precision, rounding mode, currency conversion và quy tắc thời gian. Đừng hạ tất cả thành số hoặc timestamp không có metadata nếu điều đó làm mất semantics.
+Preserve domain types, precision, rounding modes, currency conversions, and time rules. Never strip everything down to raw numbers or metadata-free timestamps if doing so loses semantics.
 
-## 19. Bảo toàn semantics và bảo toàn thông tin nguồn
+## 19. Semantic Preservation vs. Source Information Preservation
 
-Hai yêu cầu này liên quan nhưng không giống nhau.
+These two requirements are related but distinct.
 
-**Bảo toàn ngữ nghĩa** tập trung vào hành vi chương trình.
+**Semantic preservation** focuses on program behavior.
 
-**Bảo toàn thông tin nguồn** tập trung vào khả năng giữ comment, formatting, tên gốc, source range và cấu trúc để phục vụ IDE, diagnostic hoặc round-trip.
+**Source information preservation** focuses on retaining comments, formatting, original names, source ranges, and structure for IDEs, diagnostics, or round-trips.
 
-Ví dụ, hai biểu thức có thể tương đương về runtime nhưng khác comment:
+For example, two expressions may be runtime-equivalent while differing in comments:
 
 ~~~text
 // Important business rule
 discount = amount * 0.1
 ~~~
 
-Nếu AST loại bỏ comment, semantics runtime có thể vẫn giữ nguyên, nhưng công cụ format hoặc refactor không thể phục hồi comment.
+If the AST drops comments, runtime semantics remain intact, yet formatting or refactoring tools cannot recover the comment.
 
-Một pipeline DSL thường cần giữ cả hai loại thông tin:
+A DSL pipeline typically needs to preserve both kinds of information:
 
-- Semantic model cho compiler.
-- Trivia/source map/metadata cho tooling.
+- Semantic model for the compiler.
+- Trivia/source maps/metadata for tooling.
 
-Không nên coi việc giữ comment là điều kiện bắt buộc của semantic equivalence nếu hợp đồng không yêu cầu, nhưng cần bảo toàn nếu công cụ có yêu cầu round-trip hoặc chỉnh sửa source.
+Do not treat retaining comments as a requirement of semantic equivalence unless specified by the contract, yet preserve them when tools require round-trips or source edits.
 
-## 20. Kiểm chứng phép biến đổi
+## 20. Verifying Transformations
 
-Có nhiều mức kiểm chứng, từ test ví dụ đến chứng minh hình thức.
+Verification ranges from example tests to formal proofs.
 
-### 20.1 Unit test cho từng transformation
+### 20.1 Unit Tests per Transformation
 
-Với phép constant folding:
+For constant folding:
 
-- Input AST trước biến đổi.
-- Output AST sau biến đổi.
-- Kết quả đánh giá của hai cây.
-- Các trường hợp biên như overflow, division by zero và kiểu nullable.
+- Input AST before transformation.
+- Output AST after transformation.
+- Evaluation results of both trees.
+- Edge cases such as overflow, division by zero, and nullable types.
 
-Không chỉ kiểm tra output string; cần kiểm tra semantics theo mô hình của DSL.
+Do not check output strings alone; verify semantics under the DSL model.
 
-### 20.2 Differential testing
+### 20.2 Differential Testing
 
-Chạy chương trình gốc và chương trình đã biến đổi trên cùng input, cùng environment và trạng thái. So sánh:
+Run the original program and the transformed program on the same input, environment, and state. Compare:
 
 - Result.
 - State.
-- Exception.
+- Exceptions.
 - Trace.
 
-Ví dụ:
+For example:
 
 ~~~text
 original = evaluate(sourceProgram, context)
@@ -940,30 +940,30 @@ transformed = evaluate(transform(sourceProgram), context)
 assert equivalent(original, transformed)
 ~~~
 
-Hàm equivalent phải phản ánh đúng contract. Nếu chỉ so sánh result mà bỏ qua side effects, test có thể bỏ sót lỗi.
+The `equivalent` function must reflect the contract. Comparing only results while ignoring side effects misses bugs.
 
-### 20.3 Property-based testing
+### 20.3 Property-Based Testing
 
-Sinh nhiều input theo miền giá trị và kiểm tra một tính chất:
+Generate inputs across the domain and check properties:
 
 ~~~text
 for all valid x:
   evaluate(x + 0) == evaluate(x)
 ~~~
 
-Tính chất cần được giới hạn theo kiểu và semantics. Với floating point hoặc nullable values, không nên áp dụng luật số học tổng quát mà không xét các trường hợp đặc biệt.
+Properties must be scoped by type and semantics. For floating-point or nullable values, do not apply general arithmetic laws without accounting for special cases.
 
-### 20.4 Metamorphic testing
+### 20.4 Metamorphic Testing
 
-Metamorphic testing dùng quan hệ giữa các input/output khi không dễ biết kết quả đúng tuyệt đối.
+Metamorphic testing uses relationships across inputs/outputs when absolute ground truth is hard to compute.
 
-Ví dụ, nếu normalization được định nghĩa idempotent:
+For example, if normalization is defined as idempotent:
 
 ~~~text
 normalize(normalize(program)) == normalize(program)
 ~~~
 
-Hoặc hai backend cần tương đương:
+Or two backends must be equivalent:
 
 ~~~text
 runJava(generateJava(program))
@@ -971,21 +971,21 @@ runJava(generateJava(program))
 runPython(generatePython(program))
 ~~~
 
-### 20.5 Translation validation
+### 20.5 Translation Validation
 
-Thay vì chứng minh toàn bộ compiler, translation validation kiểm tra một lần biến đổi cụ thể hoặc output cụ thể có giữ tính chất mong muốn hay không.
+Rather than proving the entire compiler, translation validation verifies that a specific transformation run or concrete output preserves desired properties.
 
-Có thể so sánh IR trước/sau, kiểm tra invariant hoặc dùng một validator độc lập. Cách này đặc biệt hữu ích khi optimizer phức tạp hoặc có nhiều pass.
+It can compare before/after IR, check invariants, or invoke an independent validator. This is especially valuable when optimizers are complex or involve many passes.
 
-### 20.6 Golden test
+### 20.6 Golden Tests
 
-Golden test so sánh mã sinh ra với file kết quả mong đợi. Nó hữu ích để phát hiện thay đổi output ngoài ý muốn, nhưng không chứng minh semantics. Hai file khác nhau có thể tương đương; hai file giống định dạng mong đợi vẫn có thể chứa bug runtime.
+Golden tests compare generated code against expected output files. They catch unintended output changes, though they do not prove semantics. Two different files can be equivalent; two files matching expected formatting can still harbor runtime bugs.
 
-## 21. Bằng chứng và proof obligation cho mỗi transformation
+## 21. Evidence and Proof Obligations per Transformation
 
-Một transformation nên có mô tả rõ về điều cần chứng minh.
+Each transformation should clearly document what must be proven.
 
-Mẫu tài liệu:
+Documentation template:
 
 ~~~text
 Rule ID: fold-integer-add
@@ -1008,131 +1008,131 @@ Validation:
   - Overflow cases
 ~~~
 
-### 21.1 Proof obligation
+### 21.1 Proof Obligations
 
-Một proof obligation là mệnh đề cần được chứng minh để transformation được xem là hợp lệ. Ví dụ:
+A proof obligation is a proposition that must be established for a transformation to be deemed valid. For example:
 
-- Giá trị biểu thức trước và sau bằng nhau.
-- Mọi tác dụng phụ được giữ đúng số lần và thứ tự.
-- Binding của mọi identifier không đổi.
-- Không tạo thêm exception hoặc bỏ mất exception.
-- Kiểu đầu ra vẫn tương thích.
+- Expression values before and after are equal.
+- All side effects retain exact count and order.
+- Bindings of all identifiers remain unchanged.
+- No extra exceptions are introduced and none are suppressed.
+- Output types remain compatible.
 
-### 21.2 Rule không chứng minh được
+### 21.2 Unprovable Rules
 
-Nếu một transformation không đáp ứng tiền điều kiện, optimizer nên bỏ qua nó. Việc không tối ưu thường an toàn hơn việc áp dụng một phép biến đổi dựa trên giả định không có căn cứ.
+If a transformation fails to satisfy preconditions, the optimizer should skip it. Not optimizing is usually safer than applying a transformation based on unfounded assumptions.
 
-### 21.3 Ghi nhận giả định
+### 21.3 Recording Assumptions
 
-Nếu semantics phụ thuộc vào cấu hình như overflow mode hoặc fast-math, cần ghi nhận cấu hình đó trong compilation context hoặc IR. Không nên để pass tự suy đoán.
+If semantics depend on configuration such as overflow mode or fast-math, record that config in the compilation context or IR. Never let passes guess.
 
-## 22. Sai lệch semantics giữa các target
+## 22. Semantic Discrepancies Across Targets
 
-Một DSL có thể sinh Java, Python, JavaScript hoặc SQL. Các target có thể khác nhau về:
+A DSL may generate Java, Python, JavaScript, or SQL. Targets can differ on:
 
-- Kiểu số và overflow.
-- Null và missing.
-- Đánh giá Boolean.
-- Thứ tự thực thi.
-- Exception.
+- Numeric types and overflow.
+- Null and missing values.
+- Boolean evaluation.
+- Execution order.
+- Exceptions.
 - Date/time.
-- Unicode và string comparison.
-- Transaction và concurrency.
+- Unicode and string comparisons.
+- Transactions and concurrency.
 
-### 22.1 Không dịch theo từ khóa
+### 22.1 Do Not Translate Keyword-for-Keyword
 
-Ví dụ, DSL có phép AND short-circuit. Nếu target backend dùng một phép toán luôn đánh giá cả hai toán hạng, generator cần tạo control flow tương đương thay vì dịch thành operator trực tiếp.
+For example, a DSL has short-circuiting `AND`. If the target backend uses an operator that evaluates both operands, the generator must emit equivalent control flow rather than translating to a direct operator.
 
-### 22.2 Runtime support library
+### 22.2 Runtime Support Libraries
 
-Một backend có thể cần helper library để mô phỏng semantics DSL:
+A backend may need helper libraries to emulate DSL semantics:
 
 - Decimal arithmetic.
-- Three-valued Boolean.
-- Duration và timezone.
-- Null/missing distinction.
+- Three-valued Booleans.
+- Durations and timezones.
+- Null/missing distinctions.
 - Error/result propagation.
 
-Các helper này là một phần của translation strategy và cần được version hóa cùng runtime.
+These helpers are part of the translation strategy and must be versioned with the runtime.
 
-### 22.3 Target không biểu diễn được semantics
+### 22.3 Target Cannot Express Semantics
 
-Nếu target không thể biểu diễn chính xác một hành vi DSL, có ba lựa chọn:
+If a target cannot accurately represent a DSL behavior, there are three options:
 
-- Dùng runtime support hoặc lowering bổ sung.
-- Giới hạn DSL feature ở backend đó.
-- Báo lỗi không hỗ trợ thay vì sinh mã sai.
+- Use runtime support or additional lowering.
+- Restrict the DSL feature on that backend.
+- Report an unsupported-feature error instead of emitting wrong code.
 
-Không nên âm thầm thay đổi semantics để phù hợp target.
+Never silently alter semantics to fit the target.
 
-## 23. Những sai lầm thường gặp
+## 23. Common Mistakes
 
-### Chỉ so sánh giá trị cuối cùng
+### Comparing Only the Final Value
 
-Hai chương trình có thể trả cùng giá trị nhưng khác tác dụng phụ, trạng thái hoặc exception.
+Two programs can return the same value while differing in side effects, state, or exceptions.
 
-**Cách khắc phục:** xác định tập hành vi quan sát được và so sánh đủ các thành phần.
+**Fix:** define the observable behavior set and compare all relevant components.
 
-### Áp dụng luật đại số không xét kiểu
+### Applying Algebraic Laws Without Checking Types
 
-Luật đúng với số nguyên toán học có thể sai với floating point, overflow hoặc decimal.
+Laws valid for mathematical integers can fail for floating-point numbers, overflow, or decimals.
 
-**Cách khắc phục:** gắn transformation với kiểu và arithmetic mode cụ thể.
+**Fix:** tie transformations to explicit types and arithmetic modes.
 
-### Bỏ qua thứ tự đánh giá
+### Ignoring Evaluation Order
 
-Đổi thứ tự biểu thức có tác dụng phụ có thể làm thay đổi trạng thái.
+Reordering expressions with side effects can mutate state unexpectedly.
 
-**Cách khắc phục:** dùng effect analysis và giữ thứ tự theo semantics.
+**Fix:** use effect analysis and preserve ordering per semantics.
 
-### Giả định hàm là pure
+### Assuming Functions Are Pure
 
-Lời gọi hàm có thể ghi log, đọc clock, truy cập mạng hoặc thay đổi state.
+Function calls can write logs, read clocks, hit the network, or mutate state.
 
-**Cách khắc phục:** chỉ tối ưu khi có bằng chứng purity hoặc effect contract.
+**Fix:** optimize only with proof of purity or an effect contract.
 
-### Mất binding khi đổi tên hoặc di chuyển code
+### Losing Bindings When Renaming or Moving Code
 
-Thay tên bằng chuỗi có thể tạo variable capture hoặc đổi symbol được tham chiếu.
+String-based renaming can cause variable capture or change referenced symbols.
 
-**Cách khắc phục:** thao tác trên symbol identity và cập nhật reference graph.
+**Fix:** operate on symbol identities and update reference graphs.
 
-### Chỉ kiểm thử output source
+### Testing Only Output Source
 
-Generated code có thể đúng hình thức nhưng sai hành vi.
+Generated code can look structurally valid while behaving wrongly.
 
-**Cách khắc phục:** kết hợp golden test với differential, property-based và integration test.
+**Fix:** combine golden tests with differential, property-based, and integration tests.
 
-### Tự giả định target tương đương
+### Assuming Targets Are Equivalent
 
-Java, Python, JavaScript và SQL có semantics khác nhau.
+Java, Python, JavaScript, and SQL have distinct semantics.
 
-**Cách khắc phục:** định nghĩa semantics DSL độc lập và kiểm tra từng backend.
+**Fix:** define DSL semantics independently and test every backend.
 
-### Áp dụng transformation khi thiếu precondition
+### Applying Transformations Without Preconditions
 
-Một tối ưu hóa có thể đúng trong phần lớn trường hợp nhưng sai ở null, NaN hoặc overflow.
+An optimization may work in most cases yet fail on null, `NaN`, or overflow.
 
-**Cách khắc phục:** kiểm tra precondition; nếu không chứng minh được thì giữ nguyên chương trình.
+**Fix:** verify preconditions; if unprovable, keep the program intact.
 
-## 24. Quy trình thiết kế và kiểm chứng phép biến đổi
+## 24. Process for Designing and Verifying Transformations
 
-Khi thêm một transformation vào DSL compiler, có thể thực hiện:
+When adding a transformation to a DSL compiler, follow:
 
-1. **Xác định mục tiêu:** chuẩn hóa, tối ưu, lowering hay chuyển target.
-2. **Định nghĩa semantics:** mô tả kết quả, state, effects, lỗi và quan sát.
-3. **Xác định phạm vi tương đương:** value, state, trace hay contextual equivalence.
-4. **Viết preconditions:** kiểu, constantness, purity, alias, overflow và cấu hình liên quan.
-5. **Định nghĩa transformation:** input node, output node và source mapping.
-6. **Nêu proof obligations:** các tính chất phải giữ.
-7. **Cập nhật IR metadata:** giữ symbol binding, type, effect và source location cần thiết.
-8. **Viết test:** ví dụ thường, biên, lỗi, side effect và target-specific cases.
-9. **So sánh trước/sau:** dùng evaluator hoặc runtime tham chiếu khi có thể.
-10. **Theo dõi regression:** kiểm tra nhiều backend và các lần compiler thay đổi.
+1. **Define the goal:** normalization, optimization, lowering, or target translation.
+2. **Define semantics:** describe results, state, effects, errors, and observations.
+3. **Define equivalence scope:** value, state, trace, or contextual equivalence.
+4. **Write preconditions:** types, constantness, purity, aliasing, overflow, and relevant config.
+5. **Define the transformation:** input nodes, output nodes, and source mapping.
+6. **State proof obligations:** properties that must hold.
+7. **Update IR metadata:** preserve symbol bindings, types, effects, and source locations.
+8. **Write tests:** normal, boundary, error, side-effect, and target-specific cases.
+9. **Compare before/after:** use a reference evaluator or runtime whenever possible.
+10. **Monitor regressions:** test across backends and compiler changes.
 
-Một transformation nên có thể bị từ chối khi điều kiện không rõ. Đây là hành vi bình thường của optimizer: chỉ áp dụng những thay đổi mà nó có đủ cơ sở.
+A transformation should be rejectable when conditions are unclear. That is normal optimizer behavior: apply only changes supported by solid evidence.
 
-## 25. Ví dụ tổng hợp: tối ưu biểu thức trong DSL tính giá
+## 25. End-to-End Example: Optimizing Expressions in a Pricing DSL
 
 DSL:
 
@@ -1143,77 +1143,77 @@ let total = subtotal + tax
 return total
 ~~~
 
-Giả sử:
+Suppose:
 
-- unit_price và subtotal có kiểu Money.
-- quantity là Integer không âm.
-- tax_rate là Decimal.
-- Các phép tính dùng decimal arithmetic.
-- Làm tròn chỉ thực hiện tại bước được đặc tả.
-- Các biến local là immutable.
+- `unit_price` and `subtotal` have type `Money`.
+- `quantity` is a non-negative `Integer`.
+- `tax_rate` is `Decimal`.
+- Calculations use decimal arithmetic.
+- Rounding occurs only at specified steps.
+- Local variables are immutable.
 
-### 25.1 Constant propagation
+### 25.1 Constant Propagation
 
-Nếu tax_rate là hằng số 0.1, compiler có thể thay tham chiếu bằng literal 0.1 nếu binding bất biến và precision được giữ.
+If `tax_rate` is constant `0.1`, the compiler can replace references with literal `0.1` provided the binding is immutable and precision is preserved.
 
-### 25.2 Inlining biểu thức
+### 25.2 Expression Inlining
 
-Có thể thay:
+Replacing:
 
 ~~~text
 let tax = subtotal * 0.1
 ~~~
 
-bằng biểu thức tương đương, nhưng cần cân nhắc có cần giữ subtotal để tránh tính unit_price * quantity nhiều lần hay không.
+with an equivalent expression requires considering whether keeping `subtotal` avoids recomputing `unit_price * quantity` multiple times.
 
-### 25.3 Common subexpression
+### 25.3 Common Subexpressions
 
-Nếu biểu thức subtotal được dùng ở nhiều nơi, compiler có thể tính một lần và tái sử dụng. Điều này hợp lệ nếu phép tính thuần và input không đổi.
+If `subtotal` is used in multiple places, the compiler can compute it once and reuse it. This is valid if the computation is pure and inputs do not change.
 
 ### 25.4 Rounding
 
-Không được chuyển:
+Do not rewrite:
 
 ~~~text
 round(subtotal * tax_rate)
 ~~~
 
-thành:
+into:
 
 ~~~text
 round(subtotal) * round(tax_rate)
 ~~~
 
-trừ khi đặc tả toán học và quy tắc làm tròn chứng minh hai biểu thức tương đương. Trong nghiệp vụ tiền tệ, làm tròn ở thời điểm khác nhau thường tạo kết quả khác.
+unless mathematical specifications and rounding rules prove both expressions equivalent. In monetary calculations, rounding at different points usually yields different numbers.
 
-### 25.5 Kiểm chứng
+### 25.5 Verification
 
-Chạy chương trình gốc và chương trình tối ưu trên cùng các input:
+Run original and optimized programs on identical inputs:
 
-- Giá trị nhỏ.
-- Số lượng bằng 0.
-- Giá trị sát giới hạn.
-- Decimal có nhiều chữ số thập phân.
-- Giá trị có thể gây overflow theo policy.
-- Trường hợp lỗi dữ liệu.
+- Small values.
+- Quantity equal to `0`.
+- Boundary values.
+- Decimals with many fractional digits.
+- Values that may trigger overflow per policy.
+- Invalid data error cases.
 
-So sánh tổng tiền, currency, trạng thái và diagnostic theo contract. Nếu hai backend tạo kết quả khác nhau, cần xác định backend nào đang vi phạm semantics DSL.
+Compare total amount, currency, state, and diagnostics against the contract. If two backends yield different results, identify which backend violates DSL semantics.
 
-## 26. Câu hỏi tự kiểm tra
+## 26. Self-Check Questions
 
-1. Bảo toàn ngữ nghĩa có nghĩa gì trong biến đổi ngôn ngữ?
-2. Vì sao kết quả trả về giống nhau chưa đủ để chứng minh hai chương trình tương đương?
-3. Phân biệt value equivalence, observational equivalence và contextual equivalence.
-4. Precondition của transformation dùng để làm gì?
-5. Vì sao thứ tự đánh giá và short-circuit cần được giữ?
-6. Side effect và aliasing ảnh hưởng optimization ra sao?
-7. Vì sao các luật đại số có thể sai với floating point?
-8. Null, unknown, currency và timezone có thể làm phép biến đổi sai như thế nào?
-9. Alpha-renaming cần tránh variable capture ra sao?
-10. Quan hệ simulation giúp chứng minh source và target tương ứng như thế nào?
-11. Phân biệt constant folding, constant propagation và common subexpression elimination.
-12. Differential testing và property-based testing kiểm chứng transformation ra sao?
-13. Translation validation khác chứng minh toàn bộ compiler như thế nào?
-14. Vì sao mỗi target backend cần kiểm tra semantics riêng?
+1. What does semantic preservation mean in language transformation?
+2. Why is returning the same value insufficient to prove two programs are equivalent?
+3. Distinguish value equivalence, observational equivalence, and contextual equivalence.
+4. What is the purpose of a transformation's preconditions?
+5. Why must evaluation order and short-circuiting be preserved?
+6. How do side effects and aliasing affect optimization?
+7. Why can algebraic laws fail for floating-point numbers?
+8. How can null, unknown, currency, and timezones break a transformation?
+9. How must alpha-renaming avoid variable capture?
+10. How do simulation relations help prove source and target correspondence?
+11. Distinguish constant folding, constant propagation, and common subexpression elimination.
+12. How do differential testing and property-based testing verify transformations?
+13. How does translation validation differ from proving an entire compiler?
+14. Why must every target backend undergo separate semantic testing?
 
-Bảo toàn ngữ nghĩa là hợp đồng cốt lõi của mọi phép biến đổi DSL. Khi xác định rõ hành vi quan sát được, tiền điều kiện, tác dụng phụ, kiểu dữ liệu và proof obligations, compiler có thể chuẩn hóa, tối ưu và sinh mã mà vẫn giữ ý nghĩa mà người viết DSL đã mô tả.
+Semantic preservation is the core contract of every DSL transformation. By clearly defining observable behaviors, preconditions, side effects, data types, and proof obligations, a compiler can normalize, optimize, and generate code while retaining the exact meaning authored in the DSL.

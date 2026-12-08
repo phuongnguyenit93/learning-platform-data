@@ -1,21 +1,21 @@
-# Cấu hình Spring Boot, chứng chỉ, xác thực và môi trường chạy
+# Spring Boot Configuration, Certificates, Authentication, and Runtime Environments
 
-Spring Data Elasticsearch giúp ứng dụng Spring làm việc với Elasticsearch thông qua repository, entity mapping và ElasticsearchOperations. Trong môi trường thực tế, ứng dụng còn phải cấu hình địa chỉ cluster, timeout, TLS certificate, thông tin xác thực và các giá trị khác nhau giữa local, test, staging và production.
+Spring Data Elasticsearch helps Spring applications work with Elasticsearch through repositories, entity mapping, and `ElasticsearchOperations`. In real-world environments, applications also need to configure cluster addresses, timeouts, TLS certificates, authentication details, and different values across local, test, staging, and production.
 
-Một cấu hình kết nối tốt cần bảo đảm ứng dụng kết nối đúng cluster, xác minh danh tính máy chủ, gửi credential an toàn và có quyền vừa đủ cho các thao tác cần thiết. Cấu hình runtime cũng phải hỗ trợ nhiều node, quan sát lỗi kết nối và đóng tài nguyên đúng vòng đời của ứng dụng.
+A solid connection configuration must ensure the application connects to the right cluster, verifies the server's identity, transmits credentials securely, and holds just enough permissions for the required operations. Runtime configuration must also support multiple nodes, observe connection errors, and close resources properly according to the application lifecycle.
 
-Bài học này thuộc module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module hướng dẫn lập chỉ mục, tìm kiếm toàn văn và phân tích dữ liệu document, từ mapping, analyzer, Query DSL và relevance scoring đến aggregation, vector search; đồng thời thực hành quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và kết nối Java hoặc Spring Data Elasticsearch. Trong chương **Spring Data Elasticsearch**, bài này tập trung vào cấu hình Spring Boot, chứng chỉ TLS, xác thực và quản lý môi trường chạy.
+This lesson belongs to the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module guides indexing, full-text search, and document data analysis, from mappings, analyzers, Query DSL, and relevance scoring to aggregations, vector search; while practicing shard administration, query optimization, security, backups, and connecting via Java or Spring Data Elasticsearch. Within the **Spring Data Elasticsearch** chapter, this lesson focuses on Spring Boot configuration, TLS certificates, authentication, and runtime environment management.
 
-## 1. Thành phần kết nối trong Spring Boot
+## 1. Connection components in Spring Boot
 
-Khi thêm Spring Data Elasticsearch vào ứng dụng Spring Boot, các thành phần thường tham gia gồm:
+When adding Spring Data Elasticsearch to a Spring Boot application, the components typically involved include:
 
-- **Spring Data Elasticsearch:** cung cấp entity mapping, repository và ElasticsearchOperations.
-- **Elasticsearch Java API Client:** gửi request đến Elasticsearch và ánh xạ request/response.
-- **Spring Boot auto-configuration:** tạo các bean kết nối dựa trên dependency và cấu hình trong application properties.
-- **Elasticsearch cluster:** tiếp nhận request qua HTTP(S), xác thực và áp dụng quyền truy cập.
+- **Spring Data Elasticsearch:** provides entity mapping, repositories, and `ElasticsearchOperations`.
+- **Elasticsearch Java API Client:** sends requests to Elasticsearch and maps requests/responses.
+- **Spring Boot auto-configuration:** creates connection beans based on dependencies and configuration in application properties.
+- **Elasticsearch cluster:** receives requests over HTTP(S), authenticates, and enforces access permissions.
 
-Dependency chính:
+Main dependency:
 
 ~~~xml
 <dependency>
@@ -24,15 +24,15 @@ Dependency chính:
 </dependency>
 ~~~
 
-Khi dự án dùng Spring Boot parent hoặc BOM, để dependency management chọn phiên bản Spring Data Elasticsearch và Elasticsearch Java API Client tương thích. Tránh tự nâng riêng một thư viện client hoặc Spring Data lên phiên bản khác với bộ phiên bản mà Spring Boot quản lý nếu chưa kiểm tra ma trận tương thích.
+When a project uses the Spring Boot parent or BOM, let dependency management choose compatible versions of Spring Data Elasticsearch and Elasticsearch Java API Client. Avoid independently upgrading a client library or Spring Data to a version different from the set managed by Spring Boot without checking the compatibility matrix.
 
-Spring Boot có thể tự cấu hình các bean cần thiết khi tìm thấy dependency phù hợp. Vì vậy, ứng dụng thông thường chỉ cần khai báo properties và inject repository hoặc ElasticsearchOperations. Chỉ tạo cấu hình client thủ công khi cần một hành vi kết nối đặc biệt mà auto-configuration không đáp ứng.
+Spring Boot can automatically configure the required beans when matching dependencies are found. Therefore, a typical application only needs to declare properties and inject a repository or `ElasticsearchOperations`. Create manual client configurations only when special connection behavior not covered by auto-configuration is required.
 
-## 2. Cấu hình địa chỉ cluster và timeout
+## 2. Configuring cluster addresses and timeouts
 
-Spring Boot sử dụng nhóm properties **spring.elasticsearch** để cấu hình kết nối.
+Spring Boot uses the **spring.elasticsearch** property group to configure connections.
 
-Ví dụ application.yml cho môi trường local:
+Example `application.yml` for a local environment:
 
 ~~~yaml
 spring:
@@ -42,7 +42,7 @@ spring:
     socket-timeout: 30s
 ~~~
 
-Với cluster production dùng HTTPS và nhiều node:
+For a production cluster using HTTPS and multiple nodes:
 
 ~~~yaml
 spring:
@@ -52,28 +52,28 @@ spring:
     socket-timeout: 45s
 ~~~
 
-Các thuộc tính quan trọng:
+Important properties:
 
-| Property | Ý nghĩa | Cách lựa chọn |
+| Property | Meaning | How to choose |
 |---|---|---|
-| spring.elasticsearch.uris | Danh sách endpoint của cluster | Dùng hostname và HTTPS khi chạy production |
-| spring.elasticsearch.connection-timeout | Thời gian tối đa để thiết lập kết nối | Chọn theo độ trễ mạng và yêu cầu khởi tạo |
-| spring.elasticsearch.socket-timeout | Thời gian chờ dữ liệu trên socket | Chọn theo workload và thời gian truy vấn hợp lệ |
-| spring.elasticsearch.username | Username cho Basic Authentication | Chỉ cấu hình khi cluster dùng Basic Auth |
-| spring.elasticsearch.password | Password tương ứng | Lấy từ secret runtime |
-| spring.elasticsearch.path-prefix | Prefix của endpoint khi đi qua proxy có path prefix | Chỉ đặt khi hạ tầng thực sự yêu cầu |
+| spring.elasticsearch.uris | List of cluster endpoints | Use hostnames and HTTPS when running in production |
+| spring.elasticsearch.connection-timeout | Maximum time to establish a connection | Choose based on network latency and initialization requirements |
+| spring.elasticsearch.socket-timeout | Time waiting for data on the socket | Choose based on workload and valid query execution time |
+| spring.elasticsearch.username | Username for Basic Authentication | Configure only when the cluster uses Basic Auth |
+| spring.elasticsearch.password | Corresponding password | Retrieve from runtime secrets |
+| spring.elasticsearch.path-prefix | Endpoint prefix when passing through a proxy with a path prefix | Set only when the infrastructure actually requires it |
 
-Danh sách URI cho phép client kết nối tới nhiều node. Điều này giúp ứng dụng có thêm lựa chọn khi một endpoint không khả dụng. Tuy nhiên, các URI phải thuộc cùng cluster và có certificate hợp lệ cho hostname mà client sử dụng.
+A URI list allows the client to connect to multiple nodes. This gives the application fallback options when an endpoint is unavailable. However, all URIs must belong to the same cluster and have valid certificates for the hostnames used by the client.
 
-Connection timeout và socket timeout có ý nghĩa khác nhau. Connection timeout giới hạn thời gian thiết lập kết nối; socket timeout giới hạn thời gian chờ dữ liệu trong quá trình trao đổi. Socket timeout quá thấp có thể làm request hợp lệ bị ngắt; quá cao có thể khiến thread chờ lâu khi cluster gặp sự cố. Hãy đo theo workload thực tế và kết hợp timeout ở tầng ứng dụng.
+Connection timeout and socket timeout have different meanings. Connection timeout limits the time spent establishing a connection; socket timeout limits the time waiting for data during communication. A socket timeout that is too low can abort valid requests; one that is too high can leave threads waiting too long when the cluster encounters issues. Measure against actual workloads and combine with application-level timeouts.
 
-Không tăng timeout để che giấu cluster quá tải. Khi xuất hiện timeout, cần kiểm tra cả latency, thread pool, số shard, network và dung lượng cluster.
+Do not increase timeouts to mask an overloaded cluster. When timeouts occur, inspect latency, thread pools, shard counts, networking, and cluster capacity.
 
-## 3. Quản lý cấu hình theo môi trường
+## 3. Managing configuration by environment
 
-Không nên dùng cùng một endpoint và credential cho local, test và production. Spring Profiles cho phép tách cấu hình theo môi trường.
+Do not use the same endpoints and credentials across local, test, and production. Spring Profiles allow separating configuration by environment.
 
-Ví dụ cấu hình chung trong application.yml:
+Example shared configuration in `application.yml`:
 
 ~~~yaml
 spring:
@@ -83,7 +83,7 @@ spring:
     active: ${SPRING_PROFILES_ACTIVE:local}
 ~~~
 
-Cấu hình local trong application-local.yml:
+Local configuration in `application-local.yml`:
 
 ~~~yaml
 spring:
@@ -93,7 +93,7 @@ spring:
     socket-timeout: 30s
 ~~~
 
-Cấu hình production trong application-prod.yml:
+Production configuration in `application-prod.yml`:
 
 ~~~yaml
 spring:
@@ -105,23 +105,23 @@ spring:
     socket-timeout: 45s
 ~~~
 
-Kích hoạt profile bằng biến môi trường:
+Activate a profile via environment variable:
 
 ~~~bash
 SPRING_PROFILES_ACTIVE=prod
 ~~~
 
-Giá trị endpoint và credential được cung cấp khi chạy ứng dụng. Không commit password, API key, private key hoặc truststore password vào Git. Không ghi credential vào log khi in toàn bộ Environment hoặc configuration object.
+Endpoints and credentials are supplied when the application runs. Do not commit passwords, API keys, private keys, or truststore passwords to Git. Do not write credentials to logs when printing the entire `Environment` or configuration objects.
 
-Với Docker hoặc Kubernetes, cung cấp secret qua cơ chế secret mount hoặc biến môi trường được quản lý. Giới hạn quyền đọc secret cho đúng workload và luân chuyển credential theo chính sách vận hành.
+With Docker or Kubernetes, supply secrets via secret mounts or managed environment variables. Restrict secret read permissions to the right workloads and rotate credentials according to operational policies.
 
-Có thể dùng placeholder mặc định cho giá trị không nhạy cảm như timeout hoặc local endpoint. Không đặt một password mặc định trong file cấu hình, kể cả khi chỉ định dùng cho môi trường local.
+Default placeholders can be used for non-sensitive values such as timeouts or local endpoints. Do not put a default password in configuration files, even if intended only for local environments.
 
-## 4. TLS và chứng chỉ máy chủ
+## 4. TLS and server certificates
 
-Khi cluster bật HTTPS, client cần xác minh chứng chỉ TLS mà Elasticsearch trình bày. Thông thường, quản trị viên cung cấp CA certificate đã ký chứng chỉ HTTP của cluster. Ứng dụng cần tin cậy CA đó để xác minh chuỗi chứng chỉ.
+When a cluster enables HTTPS, the client needs to verify the TLS certificate presented by Elasticsearch. Typically, administrators provide the CA certificate that signed the cluster's HTTP certificate. The application needs to trust that CA to verify the certificate chain.
 
-Luồng TLS cơ bản:
+Basic TLS flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -134,17 +134,17 @@ sequenceDiagram
     ES-->>App: HTTPS response
 ~~~
 
-Cần kiểm tra ba yếu tố:
+Three factors must be verified:
 
-- **Trust chain:** certificate được ký bởi CA mà ứng dụng tin cậy.
-- **Hostname verification:** hostname trong URI khớp với Subject Alternative Name (SAN) của certificate.
-- **Validity:** certificate còn hiệu lực và chưa bị thu hồi theo chính sách của tổ chức.
+- **Trust chain:** the certificate is signed by a CA trusted by the application.
+- **Hostname verification:** the hostname in the URI matches the certificate's Subject Alternative Name (SAN).
+- **Validity:** the certificate is currently valid and has not been revoked according to organizational policy.
 
-Không tắt hostname verification hoặc dùng trust-all SSLContext để xử lý lỗi certificate. Những cách đó làm mất khả năng xác minh danh tính server và tạo nguy cơ kết nối nhầm endpoint.
+Do not disable hostname verification or use a trust-all `SSLContext` to resolve certificate errors. Those approaches defeat server identity verification and create the risk of connecting to the wrong endpoint.
 
-### Tạo truststore từ CA certificate
+### Creating a truststore from a CA certificate
 
-Nếu tổ chức cung cấp CA certificate dạng PEM, có thể import CA vào truststore PKCS#12:
+If the organization provides a PEM-format CA certificate, the CA can be imported into a PKCS#12 truststore:
 
 ~~~bash
 keytool -importcert \
@@ -154,20 +154,20 @@ keytool -importcert \
   -storetype PKCS12
 ~~~
 
-Lệnh yêu cầu xác nhận tin cậy và có thể yêu cầu mật khẩu truststore. Chỉ import CA từ nguồn đáng tin cậy đã được xác minh qua kênh quản trị.
+The command prompts for trust confirmation and may ask for a truststore password. Only import CAs from a trusted source verified through administrative channels.
 
-Có hai cách phổ biến để ứng dụng dùng CA:
+There are two common ways for an application to use the CA:
 
-1. Dùng truststore riêng và tạo SSLContext dành cho kết nối Elasticsearch.
-2. Cấu hình JVM truststore bằng system properties nếu chính sách triển khai muốn dùng chung truststore cho toàn JVM.
+1. Use a dedicated truststore and create an `SSLContext` scoped to the Elasticsearch connection.
+2. Configure a JVM-wide truststore using system properties if deployment policy prefers sharing a truststore across the entire JVM.
 
-Truststore riêng giúp giới hạn phạm vi tin cậy của kết nối Elasticsearch. JVM-wide truststore ảnh hưởng tới các kết nối TLS khác trong cùng process, vì vậy cần cân nhắc khi ứng dụng gọi nhiều dịch vụ.
+A dedicated truststore scopes trust specifically to the Elasticsearch connection. A JVM-wide truststore affects other TLS connections in the same process, so consider carefully when the application calls multiple services.
 
-## 5. Dùng Spring Boot SSL Bundles
+## 5. Using Spring Boot SSL Bundles
 
-Spring Boot hỗ trợ SSL Bundles để đóng gói cấu hình truststore, keystore và SSLContext theo tên. Tính năng này có trong các phiên bản Spring Boot hỗ trợ SSL Bundles; kiểm tra tài liệu của phiên bản dự án trước khi áp dụng.
+Spring Boot supports SSL Bundles to package truststore, keystore, and `SSLContext` configurations by name. This feature is available in Spring Boot versions that support SSL Bundles; check the documentation for your project's version before applying it.
 
-Ví dụ khai báo truststore:
+Example truststore declaration:
 
 ~~~yaml
 spring:
@@ -181,9 +181,9 @@ spring:
             type: PKCS12
 ~~~
 
-Bundle tên elasticsearch chứa CA dùng để xác minh certificate server. Ứng dụng có thể lấy SSLContext từ SslBundles và gắn vào HTTP client của Elasticsearch thông qua RestClientBuilderCustomizer.
+The bundle named `elasticsearch` contains the CA used to verify the server certificate. The application can obtain an `SSLContext` from `SslBundles` and attach it to Elasticsearch's HTTP client via `RestClientBuilderCustomizer`.
 
-Ví dụ:
+Example:
 
 ~~~java
 import javax.net.ssl.SSLContext;
@@ -212,15 +212,15 @@ class ElasticsearchTlsConfiguration {
 }
 ~~~
 
-RestClientBuilderCustomizer cho phép tùy chỉnh low-level REST client do Spring Boot auto-configure. Cấu hình này giữ phần tạo Elasticsearch client và repository trong cơ chế auto-configuration của Spring Boot, đồng thời bổ sung SSLContext cho kết nối HTTPS.
+`RestClientBuilderCustomizer` allows customizing the low-level REST client auto-configured by Spring Boot. This configuration keeps Elasticsearch client and repository creation within Spring Boot's auto-configuration mechanism while adding the `SSLContext` for HTTPS connections.
 
-Nếu phiên bản Spring Boot hoặc Spring Data đang dùng có cơ chế cấu hình SSL khác, hãy dùng API tương ứng của phiên bản đó. Tránh tạo thêm một client độc lập trong khi ứng dụng vẫn dùng client auto-configured, vì điều đó dễ dẫn đến hai bộ timeout, credential và connection pool khác nhau.
+If the Spring Boot or Spring Data version in use provides a different SSL configuration mechanism, use the corresponding API for that version. Avoid creating an independent client while the application still uses the auto-configured client, as that easily leads to two different sets of timeouts, credentials, and connection pools.
 
-## 6. Mutual TLS với client certificate
+## 6. Mutual TLS with a client certificate
 
-Một số môi trường yêu cầu mutual TLS (mTLS): server xác minh certificate của client ngoài việc client xác minh certificate của server.
+Some environments require mutual TLS (mTLS): the server verifies the client's certificate in addition to the client verifying the server's certificate.
 
-Khi đó, SSL Bundle cần cả truststore và keystore:
+In that case, the SSL Bundle needs both a truststore and a keystore:
 
 ~~~yaml
 spring:
@@ -239,19 +239,19 @@ spring:
             type: PKCS12
 ~~~
 
-- **Truststore** chứa CA hoặc certificate dùng để xác minh Elasticsearch HTTP endpoint.
-- **Keystore** chứa client certificate và private key mà ứng dụng dùng khi handshake TLS.
-- **Private key password** có thể được khai báo riêng bằng key-password nếu khác keystore password; cả hai đều cần được bảo vệ như secret.
+- **Truststore** contains the CA or certificate used to verify the Elasticsearch HTTP endpoint.
+- **Keystore** contains the client certificate and private key used by the application during the TLS handshake.
+- **Private key password** can be declared separately via `key-password` if it differs from the keystore password; both must be protected as secrets.
 
-SSLContext được tạo từ bundle có thể sử dụng cả trust material và key material. Cấu hình phía Elasticsearch cũng phải yêu cầu hoặc chấp nhận client certificate phù hợp. Certificate client cần được ánh xạ vào danh tính và role theo security configuration của cluster.
+The `SSLContext` created from the bundle can use both trust material and key material. The Elasticsearch side must also be configured to require or accept the appropriate client certificate. The client certificate must be mapped to an identity and role according to the cluster's security configuration.
 
-mTLS xác thực danh tính ở lớp TLS. Nó không tự động cấp quyền đọc hoặc ghi index. Sau handshake, Elasticsearch vẫn phải áp dụng authorization theo user, API key hoặc cơ chế security identity đã cấu hình.
+mTLS authenticates identity at the TLS layer. It does not automatically grant read or write permissions on indices. After the handshake, Elasticsearch must still enforce authorization based on the configured user, API key, or security identity mechanism.
 
-Không chia sẻ một client certificate có quyền rộng cho nhiều ứng dụng nếu có thể cấp danh tính riêng. Khi certificate hết hạn hoặc bị lộ, cần có quy trình thay thế, thu hồi và triển khai lại.
+Do not share a broadly privileged client certificate across multiple applications if separate identities can be issued. When a certificate expires or is compromised, a process for replacement, revocation, and redeployment must be in place.
 
-## 7. Xác thực Basic Authentication
+## 7. Basic Authentication
 
-Elasticsearch hỗ trợ Basic Authentication qua username và password khi security được bật. Spring Boot có thể cấu hình trực tiếp:
+Elasticsearch supports Basic Authentication via username and password when security is enabled. Spring Boot can configure this directly:
 
 ~~~yaml
 spring:
@@ -261,9 +261,9 @@ spring:
     password: ${ELASTICSEARCH_PASSWORD}
 ~~~
 
-Dùng tài khoản service riêng cho ứng dụng. Không dùng elastic hoặc tài khoản superuser trong runtime của ứng dụng nghiệp vụ.
+Use a dedicated service account for the application. Do not use `elastic` or a superuser account in business application runtimes.
 
-Role cần cấp quyền theo index và tác vụ. Ví dụ role cho ứng dụng catalog đọc và ghi trên nhóm index products:
+Roles should grant permissions per index and operation. Example role for a catalog application reading and writing on the `products-*` index group:
 
 ~~~json
 PUT /_security/role/catalog-app
@@ -284,23 +284,23 @@ PUT /_security/role/catalog-app
 }
 ~~~
 
-Các privilege cần điều chỉnh theo hành vi thực tế của ứng dụng. Nếu ứng dụng chỉ tìm kiếm, cấp quyền read và quyền metadata cần thiết. Nếu ứng dụng tự tạo index hoặc cập nhật mapping, cần bổ sung privilege tương ứng; không cấp manage hoặc quyền cluster rộng chỉ để tránh lỗi thiếu quyền.
+Privileges must be adjusted to the actual behavior of the application. If the application only searches, grant `read` and the necessary metadata privileges. If the application creates indices or updates mappings itself, add the corresponding privileges; do not grant `manage` or broad cluster privileges just to avoid permission errors.
 
-Tách tài khoản migration/schema management khỏi tài khoản runtime khi có thể. Ứng dụng phục vụ traffic hàng ngày thường không cần quyền xóa index, quản lý user hoặc thay đổi cluster settings.
+Separate migration/schema management accounts from runtime accounts whenever possible. An application serving daily traffic usually does not need permissions to delete indices, manage users, or modify cluster settings.
 
-## 8. Xác thực bằng API key
+## 8. Authentication with API keys
 
-API key phù hợp khi muốn cấp credential riêng cho một ứng dụng hoặc workload và có thể thu hồi độc lập với user/password.
+API keys are suitable when you want to issue dedicated credentials to an application or workload that can be revoked independently of user/password accounts.
 
-Khi dùng API key, client gửi header:
+When using an API key, the client sends the header:
 
 ~~~http
 Authorization: ApiKey BASE64_ENCODED_ID_AND_KEY
 ~~~
 
-Giá trị sau ApiKey là Base64 của chuỗi id:api_key do Elasticsearch cấp. Không tự tạo ID hoặc key; lấy chúng từ API tạo API key và lưu dưới dạng secret.
+The value after `ApiKey` is the Base64 encoding of the string `id:api_key` issued by Elasticsearch. Do not generate IDs or keys manually; obtain them from the API key creation endpoint and store them as secrets.
 
-Với Spring Boot, có thể thêm header mặc định bằng RestClientBuilderCustomizer. Ví dụ sau minh họa cách tạo header từ hai giá trị được inject lúc runtime:
+With Spring Boot, a default header can be added using `RestClientBuilderCustomizer`. The following example demonstrates building the header from two values injected at runtime:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -338,7 +338,7 @@ class ElasticsearchApiKeyConfiguration {
 }
 ~~~
 
-Khai báo key qua biến môi trường hoặc secret store:
+Declare the keys via environment variables or a secret store:
 
 ~~~yaml
 app:
@@ -347,13 +347,13 @@ app:
     api-key: ${ELASTICSEARCH_API_KEY}
 ~~~
 
-Khi dùng API key, không đồng thời cấu hình username/password nếu không có chủ đích. Tránh tạo nhiều RestClientBuilderCustomizer cùng gọi setDefaultHeaders vì customizer sau có thể thay thế danh sách header trước đó. Nếu cần kết hợp API key và SSLContext, hợp nhất các thay đổi trong một customizer hoặc bảo đảm callback không ghi đè lẫn nhau.
+When using an API key, do not simultaneously configure username/password unless intentional. Avoid creating multiple `RestClientBuilderCustomizer` beans that both call `setDefaultHeaders`, because a later customizer can replace the previous header list. If combining an API key and an `SSLContext`, merge the changes into a single customizer or ensure callbacks do not overwrite one another.
 
-API key vẫn phải được cấp quyền tối thiểu. Đặt expiration phù hợp, luân chuyển key định kỳ và thu hồi key cũ sau khi rollout credential mới thành công.
+API keys must still be granted least-privilege permissions. Set an appropriate expiration, rotate keys periodically, and revoke old keys after new credentials have been successfully rolled out.
 
-## 9. Kết hợp API key và SSL Bundle
+## 9. Combining API key and SSL Bundle
 
-Một cấu hình production có thể cần cả CA truststore và API key. Khi đó có thể kết hợp hai thay đổi trên cùng RestClientBuilder:
+A production configuration may require both a CA truststore and an API key. In that case, both changes can be combined on the same `RestClientBuilder`:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -402,15 +402,15 @@ class ElasticsearchConnectionSecurityConfiguration {
 }
 ~~~
 
-Đây là ví dụ khi phiên bản Spring Boot cung cấp SslBundles và RestClientBuilderCustomizer tương ứng. Nếu có thêm proxy, connection pool hoặc custom hostname verification, hãy tích hợp vào cùng cấu hình HTTP client và giữ xác minh certificate mặc định.
+This example applies when the Spring Boot version provides the corresponding `SslBundles` and `RestClientBuilderCustomizer`. If proxies, connection pools, or custom hostname verification are also needed, integrate them into the same HTTP client configuration while preserving default certificate verification.
 
-Không ghi raw, encoded, header Authorization hoặc API key ra log. Base64 chỉ là encoding, không phải mã hóa bí mật.
+Do not log the raw value, encoded value, `Authorization` header, or API key. Base64 is only encoding, not secret encryption.
 
-## 10. Cấu hình mapping và repository ở tầng Spring Data
+## 10. Configuring mapping and repositories at the Spring Data layer
 
-Kết nối thành công mới chỉ giải quyết tầng transport. Ứng dụng Spring Data vẫn cần entity và repository tương ứng.
+A successful connection only solves the transport layer. A Spring Data application still needs the corresponding entity and repository.
 
-Ví dụ entity:
+Example entity:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -450,57 +450,57 @@ public interface ProductRepository
 }
 ~~~
 
-Spring Data sử dụng client được cấu hình để thực hiện các thao tác repository. Nếu ứng dụng cần truy vấn linh hoạt hơn, có thể inject ElasticsearchOperations hoặc ElasticsearchClient theo nhu cầu.
+Spring Data uses the configured client to execute repository operations. If the application needs more flexible queries, `ElasticsearchOperations` or `ElasticsearchClient` can be injected as needed.
 
-Entity annotation mô tả mapping ở tầng Spring Data, nhưng vẫn phải bảo đảm schema thực tế trong cluster tương thích. Khi ứng dụng dùng index template hoặc schema migration riêng, hãy kiểm soát rõ việc tạo index tự động và tránh để nhiều thành phần cùng thay đổi mapping ngoài kế hoạch.
+Entity annotations describe mappings at the Spring Data layer, but you must still ensure the actual schema in the cluster is compatible. When the application uses index templates or separate schema migrations, explicitly control automatic index creation and avoid having multiple components modify mappings unexpectedly.
 
-## 11. Quản lý secret và vòng đời credential
+## 11. Secret management and credential lifecycle
 
-Credential nên được quản lý như dữ liệu nhạy cảm:
+Credentials should be managed as sensitive data:
 
-- Dùng secret manager, Kubernetes Secret hoặc Docker Secret thay cho giá trị viết trực tiếp trong repository.
-- Giới hạn quyền đọc secret cho process và người vận hành cần thiết.
-- Không truyền secret qua command-line argument dễ xuất hiện trong process listing hoặc shell history.
-- Không ghi Authorization header, password, private key hoặc truststore password vào log.
-- Tách credential giữa local, test, staging và production.
-- Luân chuyển API key/password/certificate theo lịch hoặc khi có sự cố.
-- Thu hồi credential cũ sau khi tất cả instance đã dùng credential mới.
-- Có quy trình rollback credential nếu rollout mới không thành công.
+- Use a secret manager, Kubernetes Secret, or Docker Secret instead of values hardcoded directly in the repository.
+- Restrict secret read access to the necessary processes and operators.
+- Do not pass secrets via command-line arguments that easily appear in process listings or shell history.
+- Do not log `Authorization` headers, passwords, private keys, or truststore passwords.
+- Separate credentials across local, test, staging, and production.
+- Rotate API keys/passwords/certificates on a schedule or when an incident occurs.
+- Revoke old credentials after all instances are using the new credentials.
+- Have a credential rollback procedure in case a new rollout fails.
 
-Khi rotate API key, có thể tạo key mới với cùng quyền, cập nhật secret, rollout ứng dụng, xác minh kết nối rồi thu hồi key cũ. Tránh thu hồi key đang dùng trước khi các instance mới đã sẵn sàng.
+When rotating an API key, you can create a new key with the same permissions, update the secret, roll out the application, verify connectivity, and then revoke the old key. Avoid revoking the active key before the new instances are ready.
 
-Với certificate, theo dõi ngày hết hạn và chuẩn bị thay thế CA hoặc client certificate trước thời điểm hết hạn. Nếu CA thay đổi, có thể cần giai đoạn trust cả CA cũ và mới để rollout không làm gián đoạn kết nối.
+For certificates, monitor expiration dates and prepare to replace CA or client certificates ahead of expiration. If the CA changes, a transition period trusting both the old and new CAs may be needed so rollout does not disrupt connections.
 
-## 12. Timeout, connection pool và khả năng phục hồi
+## 12. Timeouts, connection pools, and resilience
 
-Kết nối Elasticsearch là tài nguyên dài hạn của ứng dụng. Không tạo RestClient hoặc ElasticsearchClient mới cho mỗi HTTP request đến ứng dụng.
+An Elasticsearch connection is a long-lived application resource. Do not create a new `RestClient` or `ElasticsearchClient` for each incoming HTTP request to the application.
 
-Spring Boot auto-configuration quản lý vòng đời bean client. Khi tự cấu hình client, cần bảo đảm tài nguyên transport và low-level REST client được đóng khi application context shutdown.
+Spring Boot auto-configuration manages client bean lifecycles. When configuring a client manually, ensure transport resources and the low-level REST client are closed when the application context shuts down.
 
-Một số nguyên tắc vận hành:
+Some operational principles:
 
-- Khai báo nhiều URI của cùng cluster khi topology cho phép.
-- Dùng connect timeout để giới hạn thời gian thiết lập kết nối.
-- Dùng socket timeout theo SLA của request.
-- Theo dõi pool saturation, connection failure và request latency.
-- Tránh retry vô hạn với lỗi xác thực hoặc lỗi dữ liệu.
-- Retry có giới hạn cho lỗi tạm thời, dùng backoff và jitter nếu phù hợp.
-- Với bulk/index, thiết kế retry theo từng item và bảo đảm idempotency.
-- Không xem timeout là lý do tự động gửi lại mọi thao tác ghi; request đầu có thể đã được server xử lý trước khi client mất response.
+- Declare multiple URIs from the same cluster when topology permits.
+- Use connect timeout to bound connection establishment time.
+- Use socket timeout according to request SLAs.
+- Monitor pool saturation, connection failures, and request latency.
+- Avoid infinite retries on authentication errors or data errors.
+- Apply bounded retries for transient errors, using backoff and jitter where appropriate.
+- For bulk/index operations, design per-item retries and ensure idempotency.
+- Do not treat a timeout as a reason to automatically resend every write operation; the first request may have already been processed by the server before the client lost the response.
 
-Nếu một thao tác index dùng ID ổn định, gửi lại cùng document có thể idempotent theo logic ứng dụng. Với thao tác update tăng counter hoặc script không idempotent, retry mù có thể làm dữ liệu thay đổi hai lần. Cần xác định semantics từng thao tác.
+If an index operation uses a stable ID, resending the same document can be idempotent under application logic. For update operations that increment a counter or run non-idempotent scripts, blind retries can apply the data change twice. Determine the semantics of each operation.
 
-## 13. Health check, readiness và quan sát runtime
+## 13. Health checks, readiness, and runtime observability
 
-Khi dùng Spring Boot Actuator, health indicator có thể giúp phát hiện Elasticsearch không khả dụng. Cần phân biệt:
+When using Spring Boot Actuator, the health indicator can help detect when Elasticsearch is unavailable. Distinguish between:
 
-- **Liveness:** process còn hoạt động và có thể tiếp tục chạy.
-- **Readiness:** instance đã sẵn sàng nhận traffic.
-- **Dependency health:** Elasticsearch có thể tiếp nhận request tại thời điểm kiểm tra hay không.
+- **Liveness:** the process is alive and can continue running.
+- **Readiness:** the instance is ready to accept traffic.
+- **Dependency health:** whether Elasticsearch can accept requests at the time of the check.
 
-Không nên đưa Elasticsearch vào liveness check một cách máy móc. Nếu cluster tạm thời mất kết nối, Kubernetes có thể restart hàng loạt ứng dụng trong khi vấn đề nằm ở dependency bên ngoài. Readiness có thể phản ánh dependency nếu ứng dụng thực sự không thể phục vụ request khi Elasticsearch mất kết nối.
+Do not mechanically include Elasticsearch in liveness checks. If the cluster temporarily loses connectivity, Kubernetes could trigger mass restarts of the application even though the issue lies in an external dependency. Readiness can reflect the dependency if the application truly cannot serve requests when Elasticsearch is unreachable.
 
-Ví dụ cấu hình health details:
+Example health details configuration:
 
 ~~~yaml
 management:
@@ -511,95 +511,94 @@ management:
         enabled: true
 ~~~
 
-Nếu dùng health group readiness có chứa Elasticsearch indicator, hãy kiểm tra ID indicator trong phiên bản Spring Boot đang chạy và đánh giá tác động khi cluster mất kết nối. Không công khai chi tiết health hoặc thông tin endpoint/credential cho người dùng không có quyền.
+If using a readiness health group containing the Elasticsearch indicator, verify the indicator ID in the running Spring Boot version and assess the impact when the cluster becomes unreachable. Do not expose health details or endpoint/credential information to unauthorized users.
 
-Các metric nên theo dõi:
+Metrics to monitor:
 
-- Tỷ lệ request Elasticsearch thành công và thất bại.
-- Latency p50, p95 và p99 của thao tác search/index/bulk.
-- Số timeout, connection reset, TLS handshake failure.
-- HTTP status 401, 403, 429 và 5xx.
-- Pool usage và số kết nối đang chờ.
-- Bulk item failure rate và số document bị từ chối.
-- Cluster health, node availability và indexing/search thread pool ở phía Elasticsearch.
+- Success and failure rates of Elasticsearch requests.
+- p50, p95, and p99 latency of search/index/bulk operations.
+- Count of timeouts, connection resets, and TLS handshake failures.
+- HTTP status codes 401, 403, 429, and 5xx.
+- Pool usage and number of pending connections.
+- Bulk item failure rate and number of rejected documents.
+- Cluster health, node availability, and indexing/search thread pools on the Elasticsearch side.
 
-Dùng correlation ID để nối log ứng dụng với request Elasticsearch. Không ghi toàn bộ document hoặc thông tin nhạy cảm vào log khi điều tra lỗi.
+Use a correlation ID to link application logs with Elasticsearch requests. Do not log full documents or sensitive information when investigating errors.
 
-## 14. Troubleshooting theo dấu hiệu
+## 14. Symptom-based troubleshooting
 
-| Dấu hiệu | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common cause | Troubleshooting direction |
 |---|---|---|
-| PKIX path building failed | JVM không tin cậy CA ký certificate | Import đúng CA vào truststore hoặc SSL Bundle |
-| SSLHandshakeException | Certificate chain, protocol, client certificate hoặc hostname có vấn đề | Kiểm tra certificate, SAN, CA và cấu hình mTLS |
-| No subject alternative names matching | Hostname URI không khớp SAN certificate | Dùng hostname đúng với certificate hoặc cấp lại certificate |
-| HTTP 401 | Credential thiếu, sai hoặc hết hạn | Kiểm tra Basic Auth/API key và secret runtime |
-| HTTP 403 | Đã xác thực nhưng thiếu privilege | Kiểm tra role, index pattern và action cần thiết |
-| Connection refused | Host/port sai hoặc service không lắng nghe | Kiểm tra URI, service, port và firewall |
-| Connect timeout | Network route, DNS hoặc node không phản hồi | Kiểm tra DNS, firewall, routing và trạng thái node |
-| Socket timeout | Request lâu, cluster quá tải hoặc network gián đoạn | Đo latency, kiểm tra thread pool và workload |
-| HTTP 429 | Cluster từ chối do áp lực tài nguyên | Giảm concurrency, batch size và retry có backoff |
-| Mapping/parsing error | Document không khớp mapping | Kiểm tra entity, JSON, mapping và pipeline |
-| Không tạo được index | Thiếu quyền hoặc schema/index template không phù hợp | Kiểm tra privilege, template và create-index behavior |
+| PKIX path building failed | JVM does not trust the CA that signed the certificate | Import the right CA into the truststore or SSL Bundle |
+| SSLHandshakeException | Issue with certificate chain, protocol, client certificate, or hostname | Check certificates, SAN, CA, and mTLS configuration |
+| No subject alternative names matching | URI hostname does not match the certificate SAN | Use a hostname matching the certificate or reissue the certificate |
+| HTTP 401 | Missing, invalid, or expired credentials | Check Basic Auth/API key and runtime secrets |
+| HTTP 403 | Authenticated but lacking privileges | Check role, index pattern, and required actions |
+| Connection refused | Wrong host/port or service not listening | Check URI, service, port, and firewall |
+| Connect timeout | Network route, DNS, or unresponsive node | Check DNS, firewall, routing, and node status |
+| Socket timeout | Slow request, overloaded cluster, or network interruption | Measure latency, inspect thread pools and workload |
+| HTTP 429 | Cluster rejected due to resource pressure | Reduce concurrency and batch size, and retry with backoff |
+| Mapping/parsing error | Document does not match mapping | Check entity, JSON, mapping, and ingest pipeline |
+| Cannot create index | Missing permissions or incompatible schema/index template | Check privileges, templates, and create-index behavior |
 
-Khi điều tra TLS, xác minh thời gian hệ thống, ngày hiệu lực và ngày hết hạn certificate. Đồng hồ hệ thống sai có thể làm certificate hợp lệ bị xem là chưa có hiệu lực hoặc đã hết hạn.
+When investigating TLS, verify system time, certificate valid-from date, and expiration date. An incorrect system clock can make a valid certificate appear not yet valid or already expired.
 
-Khi điều tra 401/403, phân biệt authentication và authorization. 401 thường cho biết danh tính chưa được chấp nhận; 403 thường cho biết danh tính đã được xác thực nhưng không có quyền thực hiện thao tác. Không khắc phục 403 bằng cách cấp quyền superuser.
+When investigating 401/403, distinguish authentication from authorization. 401 usually indicates the identity was not accepted; 403 usually indicates the identity was authenticated but lacks permission to perform the operation. Do not fix 403 by granting superuser privileges.
 
-## 15. Kiểm thử cấu hình theo môi trường
+## 15. Testing configuration across environments
 
-Nên có ít nhất ba lớp kiểm tra:
+There should be at least three layers of verification:
 
-**Kiểm tra cấu hình:** xác nhận profile, URI, timeout và tên SSL Bundle được nạp đúng. Không in giá trị secret.
+**Configuration check:** verify that profiles, URIs, timeouts, and SSL Bundle names are loaded properly. Do not print secret values.
 
-**Kiểm tra kết nối:** trong môi trường test hoặc staging, khởi tạo Spring context và thực hiện một thao tác nhẹ như kiểm tra cluster hoặc đọc metadata index được phép.
+**Connectivity check:** in a test or staging environment, initialize the Spring context and execute a lightweight operation such as checking the cluster or reading permitted index metadata.
 
-**Kiểm thử tích hợp:** chạy repository/ElasticsearchOperations với cluster kiểm thử có security và TLS tương tự production. Dùng CA test riêng và credential giới hạn quyền; không dùng secret production trong CI.
+**Integration testing:** run repositories/`ElasticsearchOperations` against a test cluster with security and TLS similar to production. Use a separate test CA and restricted credentials; do not use production secrets in CI.
 
-Một checklist triển khai có thể gồm:
+A deployment checklist can include:
 
-1. Xác nhận phiên bản Spring Boot, Spring Data Elasticsearch và Elasticsearch Java API Client tương thích.
-2. Xác nhận profile runtime đang hoạt động.
-3. Xác nhận tất cả URI thuộc đúng cluster và hostname khớp certificate.
-4. Xác nhận truststore/SSL Bundle đọc được từ runtime container.
-5. Xác nhận credential hoặc API key còn hiệu lực.
-6. Xác nhận role có đúng quyền trên index cần thiết.
-7. Kiểm tra timeout và connection pool dưới tải đại diện.
-8. Kiểm tra health/readiness và cảnh báo.
-9. Kiểm tra graceful shutdown và rotation credential/certificate.
-10. Xác nhận log không chứa secret hoặc payload nhạy cảm.
+1. Confirm Spring Boot, Spring Data Elasticsearch, and Elasticsearch Java API Client versions are compatible.
+2. Confirm the active runtime profile.
+3. Confirm all URIs belong to the right cluster and hostnames match the certificate.
+4. Confirm the truststore/SSL Bundle is readable from the runtime container.
+5. Confirm credentials or API keys are still valid.
+6. Confirm the role has the right permissions on the required indices.
+7. Test timeouts and connection pools under representative load.
+8. Verify health/readiness probes and alerts.
+9. Verify graceful shutdown and credential/certificate rotation.
+10. Confirm logs contain no secrets or sensitive payloads.
 
-## 16. Những lỗi cấu hình thường gặp
+## 16. Common configuration mistakes
 
-- **Dùng HTTP cho production khi cluster yêu cầu HTTPS:** client không thể thiết lập TLS và có thể gửi thông tin xác thực qua kết nối không được bảo vệ.
-- **Tin cậy mọi certificate:** làm mất xác minh danh tính server.
-- **Dùng IP trong URI nhưng certificate chỉ có DNS SAN:** hostname verification thất bại.
-- **Đặt password trong application.yml và commit lên Git:** làm lộ credential lâu dài.
-- **Dùng tài khoản superuser cho ứng dụng:** tăng phạm vi ảnh hưởng nếu credential bị lộ.
-- **Tạo client mới mỗi request:** gây lãng phí connection pool và tài nguyên.
-- **Đặt timeout quá thấp:** request hợp lệ bị ngắt khi cluster bận.
-- **Retry mọi lỗi:** có thể lặp thao tác ghi và tăng tải khi cluster đã quá tải.
-- **Cấu hình customizer ghi đè callback của nhau:** SSL, authentication hoặc pool setting bị mất tùy thứ tự áp dụng.
-- **Tạo client thủ công song song với auto-configuration:** repository và service có thể dùng các kết nối khác nhau.
-- **Đưa Elasticsearch vào liveness không có chủ đích:** dependency outage có thể kéo theo restart storm của ứng dụng.
+- **Using HTTP in production when the cluster requires HTTPS:** the client cannot establish TLS and may transmit credentials over an unprotected connection.
+- **Trusting all certificates:** defeats server identity verification.
+- **Using an IP in the URI when the certificate only has a DNS SAN:** hostname verification fails.
+- **Putting passwords in `application.yml` and committing to Git:** leaks long-lived credentials.
+- **Using a superuser account for the application:** increases blast radius if credentials are compromised.
+- **Creating a new client per request:** wastes connection pools and resources.
+- **Setting timeouts too low:** valid requests get aborted when the cluster is busy.
+- **Retrying every error:** can duplicate write operations and add load when the cluster is already overloaded.
+- **Customizer configurations overwriting each other's callbacks:** SSL, authentication, or pool settings are lost depending on application order.
+- **Creating a manual client alongside auto-configuration:** repositories and services may end up using different connections.
+- **Including Elasticsearch in liveness unintentionally:** a dependency outage can trigger an application restart storm.
 
-## 17. Checklist cấu hình production
+## 17. Production configuration checklist
 
-- [ ] Dependency Spring Data Elasticsearch được quản lý bởi phiên bản Spring Boot tương thích.
-- [ ] URI sử dụng HTTPS và trỏ tới đúng cluster.
-- [ ] Có nhiều endpoint phù hợp với topology.
-- [ ] Connect timeout và socket timeout phù hợp workload.
-- [ ] CA certificate được xác minh và cấu hình qua truststore/SSL Bundle.
-- [ ] Hostname verification được giữ nguyên.
-- [ ] mTLS được cấu hình khi môi trường yêu cầu client certificate.
-- [ ] Basic Auth hoặc API key được chọn theo chính sách bảo mật.
-- [ ] Credential được cấp quyền tối thiểu theo index.
-- [ ] Secret được inject từ secret manager hoặc runtime secret.
-- [ ] Không ghi secret hoặc Authorization header vào log.
-- [ ] Không tạo client mới theo từng request.
-- [ ] Health, readiness, metrics và cảnh báo được cấu hình.
-- [ ] Retry có giới hạn và phù hợp với semantics thao tác.
-- [ ] Có quy trình rotate credential và certificate.
-- [ ] Có integration test với TLS và security tương tự production.
+- [ ] Spring Data Elasticsearch dependency is managed by a compatible Spring Boot version.
+- [ ] URIs use HTTPS and point to the correct cluster.
+- [ ] Multiple endpoints are configured appropriately for the topology.
+- [ ] Connect timeout and socket timeout fit the workload.
+- [ ] CA certificate is verified and configured via truststore/SSL Bundle.
+- [ ] Hostname verification is preserved.
+- [ ] mTLS is configured when the environment requires client certificates.
+- [ ] Basic Auth or API key is chosen according to security policy.
+- [ ] Credentials are granted least-privilege access per index.
+- [ ] Secrets are injected from a secret manager or runtime secret store.
+- [ ] Secrets or `Authorization` headers are never logged.
+- [ ] Clients are not created per request.
+- [ ] Health, readiness, metrics, and alerts are configured.
+- [ ] Retries are bounded and aligned with operation semantics.
+- [ ] Credential and certificate rotation procedures exist.
+- [ ] Integration tests run with TLS and security similar to production.
 
-Spring Data Elasticsearch hoạt động ổn định khi cấu hình kết nối, TLS, xác thực và runtime được quản lý như một phần của vận hành ứng dụng. Hãy dùng auto-configuration của Spring Boot khi phù hợp, chỉ bổ sung customizer cho yêu cầu đặc biệt, xác minh certificate đầy đủ và cấp credential tối thiểu. Tách cấu hình theo profile, theo dõi health/latency và kiểm thử rotation sẽ giúp ứng dụng kết nối an toàn qua các môi trường.
-
+Spring Data Elasticsearch runs reliably when connection settings, TLS, authentication, and runtime behavior are managed as part of application operations. Use Spring Boot auto-configuration when appropriate, add customizers only for special requirements, verify certificates thoroughly, and issue least-privilege credentials. Separating configuration by profile, monitoring health/latency, and testing rotation will help applications connect safely across environments.

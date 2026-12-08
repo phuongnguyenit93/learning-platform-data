@@ -1,62 +1,62 @@
-# JFR, jcmd và dữ liệu chẩn đoán JVM
+# JFR, `jcmd`, and JVM Diagnostic Data
 
-Apache Tomcat là một servlet container chạy trong JVM. Khi người dùng báo ứng dụng chậm, mất phản hồi hoặc dùng bộ nhớ tăng bất thường, kiểm tra Tomcat Connector, log và HTTP health check chỉ cung cấp một phần câu trả lời. Có thể cần dữ liệu ở mức **JVM** để biết CPU đang tiêu ở đâu, GC có gây dừng dài không, thread đang đợi tài nguyên nào và bộ nhớ tăng thuộc heap hay native memory.
+Apache Tomcat is a servlet container running inside a JVM. When users report slow responses, unresponsiveness, or abnormally rising memory usage, checking Tomcat Connectors, logs, and HTTP health checks gives only part of the answer. **JVM-level** data is often needed to reveal where CPU is spent, whether GC causes long pauses, what resources threads wait on, and whether memory growth lies in heap or native memory.
 
-**Java Flight Recorder (JFR)** ghi lại các sự kiện có timestamp để phân tích xu hướng và tương quan; **`jcmd`** gửi lệnh chẩn đoán tới JVM đang chạy để hỏi trạng thái, khởi tạo JFR, lấy thread dump hoặc xem thông tin bộ nhớ. Một bản **JFR recording**, một thread dump, GC log và heap dump là những loại dữ liệu khác nhau, với chi phí và độ nhạy cảm khác nhau. Thu thập đúng loại dữ liệu sẽ giúp chẩn đoán Tomcat mà không tạo thêm sự cố production.
+**Java Flight Recorder (JFR)** captures timestamped events for trend and correlation analysis; **`jcmd`** sends diagnostic commands to a running JVM to query state, start JFR, take thread dumps, or inspect memory. A **JFR recording**, thread dump, GC log, and heap dump are distinct data artifacts with different costs and sensitivity levels. Collecting the right artifact helps diagnose Tomcat without causing extra production incidents.
 
-Bài học này tập trung vào JDK hiện đại như Java 17/21 và Tomcat vận hành dưới Linux, Windows, VM hoặc container. Cú pháp lệnh và danh sách event có thể thay đổi theo bản JDK/JVM; **kiểm tra `jcmd <PID> help` và chính sách của môi trường trước khi thao tác trên production**.
+This lesson focuses on modern JDKs such as Java 17/21 and Tomcat running on Linux, Windows, VMs, or containers. Command syntax and event lists can vary by JDK/JVM build; **always check `jcmd <PID> help` and environment policies before running commands in production**.
 
-## 1. Phân biệt công cụ với dữ liệu tạo ra
+## 1. Distinguishing Tools from the Data They Produce
 
-| Công cụ/nguồn | Chức năng | Dữ liệu/kết quả tiêu biểu | Trường hợp sử dụng |
+| Tool/source | Function | Typical output/data | Use case |
 |---|---|---|---|
-| `jcmd` | Gửi diagnostic commands tới JVM đang chạy | Text output, thread dump, heap dump, điều khiển JFR | Khoanh vùng nhanh tại thời điểm sự cố |
-| Java Flight Recorder | Thu thập event JVM và ứng dụng theo thời gian | File `.jfr` | CPU sampling, GC, allocation, blocking và I/O |
-| `jfr` CLI | Đọc/phân tích JFR file trên JDK hỗ trợ | Summary, events, metadata | Kiểm tra nhanh mà không cần GUI |
-| Java Mission Control (JMC) | GUI phân tích JFR recording | Timeline, flame graph/call tree theo chức năng | Điều tra và so sánh recordings |
-| GC unified logging | JVM ghi log hoạt động GC | File text/log | Phân tích pauses, heap occupancy và GC cycles |
-| Thread dump | Snapshot stack/trạng thái các thread | Text | Thread starvation, deadlock, waiting on DB |
-| Heap dump | Snapshot các đối tượng heap | File `.hprof` lớn | Retained heap, nghi ngờ memory leak |
-| Native Memory Tracking (NMT) | Thống kê memory do HotSpot theo dõi | Text summary/diff | Phân biệt heap, thread, class, code, GC memory |
+| `jcmd` | Sends diagnostic commands to a running JVM | Text output, thread dump, heap dump, JFR control | Fast isolation during an incident |
+| Java Flight Recorder | Collects JVM and app events over time | `.jfr` file | CPU sampling, GC, allocations, blocking, and I/O |
+| `jfr` CLI | Reads/inspects `.jfr` files on supporting JDKs | Summary, events, metadata | Quick inspection without a GUI |
+| Java Mission Control (JMC) | GUI analyzer for JFR recordings | Timelines, flame graphs/call trees by function | Deep investigation and comparing recordings |
+| GC unified logging | JVM writes GC activity logs | Text/log files | Analyzing pauses, heap occupancy, and GC cycles |
+| Thread dump | Snapshot of thread stacks/states | Text | Thread starvation, deadlocks, DB waits |
+| Heap dump | Snapshot of heap objects | Large `.hprof` file | Retained heap, suspected memory leaks |
+| Native Memory Tracking (NMT) | Summarizes HotSpot-tracked memory | Text summary/diff | Separating heap, thread, class, code, GC memory |
 
-**JFR không phải heap dump**, và `jcmd` không phải công cụ giám sát thời gian thực hoàn chỉnh. Cần chọn công cụ dựa trên câu hỏi đang điều tra, chi phí thu thập và mức rủi ro của node.
+**JFR is not a heap dump**, and `jcmd` is not a full real-time monitoring suite. Choose tools based on the question under investigation, capture overhead, and node risk.
 
-## 2. Nhiều tầng dữ liệu của một Tomcat instance
+## 2. Multiple Data Layers of a Tomcat Instance
 
 ~~~mermaid
 flowchart TD
-    A[Người dùng: lỗi và độ trễ] --> B[Proxy / Connector / Servlet]
-    B --> C[Tomcat request worker và Executor]
+    A[Users: errors and latency] --> B[Proxy / Connector / Servlet]
+    B --> C[Tomcat request worker and Executor]
     C --> D[JDBC / HTTP downstream / filesystem]
     C --> E[JVM: CPU / GC / threads / memory]
     E --> F[JFR timeline / event samples]
     E --> G[jcmd: Thread.print / heap info / NMT]
     B --> H[Access log / HTTP SLI / tracing]
     D --> I[DB pool / upstream metrics]
-    F --> J[Tương quan thời gian, xác định bottleneck]
+    F --> J[Correlate timelines, pinpoint bottleneck]
     G --> J
     H --> J
     I --> J
 ~~~
 
-Một HTTP request thường trải qua nhiều giai đoạn: chờ worker, kiểm tra filter, mượn JDBC connection, chạy SQL, gọi API ngoài, tạo response. JVM event như GC pause có thể ảnh hưởng nhiều request cùng lúc; lỗi riêng một endpoint có thể thuộc SQL/query hoặc business logic.
+An HTTP request passes through multiple stages: waiting for a worker, running filters, borrowing a JDBC connection, running SQL, calling external APIs, and building the response. JVM events like GC pauses affect many concurrent requests at once; errors on a single endpoint may stem from SQL queries or business logic.
 
-**Không dùng JFR như nguồn duy nhất để đánh giá chức năng nghiệp vụ.** JFR có thể chứa Java execution samples hoặc socket I/O nhưng không mặc nhiên biết “đơn hàng 123 đã ghi thành công”. Cần bổ sung access logs, application metrics, traces và dữ liệu dependency.
+**Never use JFR as the sole source for verifying business correctness.** JFR can hold Java execution samples or socket I/O yet does not automatically know "order 123 succeeded." Supplement it with access logs, application metrics, traces, and dependency telemetry.
 
-## 3. JVM heap chỉ là một phần bộ nhớ tiến trình
+## 3. JVM Heap Is Only One Part of Process Memory
 
-Bộ nhớ Tomcat/JVM có nhiều vùng:
+Tomcat/JVM memory spans multiple regions:
 
-- **Java heap:** đối tượng, array, collections, session state; chịu ảnh hưởng `-Xmx`.
-- **Metaspace:** metadata class/classloader; có thể tăng khi redeploy rò rỉ classloader.
-- **Code cache:** JIT-compiled code.
-- **Thread stacks:** stack của worker threads và các thread khác.
-- **Direct/native buffers:** ví dụ NIO/direct buffer, native libraries.
-- **GC, JVM runtime và native allocations:** cấu trúc nội bộ và memory mapping.
-- **JFR buffers và recording files:** có chi phí memory/disk riêng.
-- **Memory của container/OS:** RSS, page cache, cgroup limit và các tài nguyên khác.
+- **Java heap:** objects, arrays, collections, session state; governed by `-Xmx`.
+- **Metaspace:** class/classloader metadata; can grow on redeploy classloader leaks.
+- **Code cache:** JIT-compiled machine code.
+- **Thread stacks:** stacks for worker threads and other threads.
+- **Direct/native buffers:** e.g., NIO/direct buffers and native libraries.
+- **GC, JVM runtime, and native allocations:** internal structures and memory mappings.
+- **JFR buffers and recording files:** carry their own memory/disk footprint.
+- **Container/OS memory:** RSS, page cache, cgroup limits, and other charges.
 
-Do đó:
+Thus:
 
 ~~~text
 JVM -Xmx = 2 GiB
@@ -64,100 +64,100 @@ Process RSS = 2.8 GiB
 Container memory limit = 3 GiB
 ~~~
 
-không tự chứng minh Java heap bị leak. Cần phân tích heap usage, metaspace, thread count, direct memory và native memory. Container có thể OOMKill JVM dù heap vẫn dưới `-Xmx` vì còn các phần non-heap.
+does not automatically prove a Java heap leak. Analyze heap usage, metaspace, thread counts, direct memory, and native memory. A container can `OOMKill` the JVM while heap remains below `-Xmx` due to off-heap regions.
 
-**RSS không bằng heap committed**, và NMT không bao quát tuyệt đối mọi native allocation từ thư viện bên thứ ba hoặc OS. Khi chẩn đoán, so sánh nhiều nguồn chứ không cộng các metric một cách cơ học.
+**RSS does not equal heap committed**, and NMT does not cover 100% of third-party or OS native allocations. Compare multiple sources rather than mechanically adding metrics.
 
-## 4. Khi nào nên dùng JFR?
+## 4. When Should You Use JFR?
 
-JFR hữu ích khi muốn quan sát **chuỗi sự kiện trong một khoảng thời gian**:
+JFR shines when you want to observe **a sequence of events over an interval**:
 
-1. CPU tăng bất thường sau deploy.
-2. p95/p99 latency tăng nhưng log không rõ nguyên nhân.
-3. GC pauses hoặc allocation rate tăng.
-4. Worker threads đợi monitor/lock hoặc I/O.
-5. JVM có nhiều exception hoặc class load bất thường.
-6. Một đợt tải khiến process chậm rồi tự phục hồi.
-7. Cần so sánh hai bản ứng dụng hoặc cấu hình trong một thí nghiệm.
-8. Muốn tương quan CPU/GC/thread với thời điểm thay đổi traffic.
+1. Abnormal CPU growth after deployment.
+2. Rising p95/p99 latency with unclear logs.
+3. Rising GC pauses or allocation rates.
+4. Worker threads waiting on monitors/locks or I/O.
+5. Unusual exception spikes or class loading activity.
+6. A traffic burst slowing the process before self-recovery.
+7. Comparing two app versions or configs in an experiment.
+8. Correlating CPU/GC/threads with traffic shift timestamps.
 
-JFR thiết kế cho thu thập event với overhead có kiểm soát, nhưng **chi phí không phải bằng 0**. Overhead phụ thuộc cấu hình event, sampling, stack traces, tốc độ allocation, thời gian ghi và tốc độ I/O. Profile settings hoặc custom events có thể đắt hơn default settings.
+JFR is built for low-overhead event collection, yet **its cost is not zero**. Overhead depends on enabled events, sampling frequency, stack trace depth, allocation speed, recording duration, and I/O speed. `profile` settings or heavy custom events cost more than `default` settings.
 
-Chỉ thu thập trên hệ thống và thời gian bạn được phép; đặt giới hạn duration/size, bảo vệ file và đo overhead khi bắt đầu.
+Capture only on authorized systems and timeframes; enforce duration/size caps, protect output files, and measure overhead at start.
 
-## 5. Khi nào JFR không đủ?
+## 5. When Is JFR Not Enough?
 
-| Tình huống | JFR giúp gì? | Dữ liệu bổ sung cần |
+| Situation | How does JFR help? | Additional data needed |
 |---|---|---|
-| HTTP 503 tăng | Thread/CPU/GC events | Access logs, LB 5xx, JDBC pool, app trace |
-| Query DB chậm | Có thể thấy chờ I/O/thread | DB slow query/lock, SQL plan và pool borrow metrics |
-| Heap leak dài ngày | Allocation và GC trends | Heap dump được cấp phép, retained paths, classloader references |
-| Native memory tăng | Một phần runtime events | NMT, RSS/cgroup, native allocator metrics |
-| Deadlock | Blocking/monitor events | Thread dump nhiều thời điểm, `Thread.print -l` |
-| Sai Host/Context | Gần như không giải thích trực tiếp | Tomcat deployment logs, route config, smoke test |
-| TLS certificate hết hạn tại proxy | Không phải công cụ chính | Synthetic TLS probe, certificate inventory |
-| Quyền truy cập dữ liệu sai | Không xác thực logic nghiệp vụ | App audit, authorization tests |
+| Rising HTTP 503s | Thread/CPU/GC events | Access logs, LB 5xx, JDBC pool, app traces |
+| Slow DB queries | Can show thread/I/O waits | DB slow queries/locks, SQL plans, pool borrow metrics |
+| Multi-day heap leak | Allocation and GC trends | Authorized heap dump, retained paths, classloader refs |
+| Rising native memory | Partial runtime events | NMT, RSS/cgroup, native allocator metrics |
+| Deadlock | Blocking/monitor events | Multi-point thread dumps, `Thread.print -l` |
+| Wrong Host/Context | Rarely explains directly | Tomcat deployment logs, route config, smoke tests |
+| Expired TLS certificate at proxy | Not the right tool | Synthetic TLS probes, certificate inventory |
+| Wrong data authorization | Does not validate business logic | App audit logs, authorization tests |
 
-Không chạy một JFR recording quá dài và chi tiết chỉ vì chưa biết câu hỏi. Bắt đầu từ **triệu chứng và thời điểm**, dùng loại dữ liệu ít tốn chi phí nhất có thể trả lời.
+Never launch a long, verbose JFR recording just because you lack a clear question. Start from **symptoms and timestamps**, picking the lowest-cost artifact that can answer the question.
 
-## 6. Chuẩn bị trước khi chạy jcmd
+## 6. Preparation Before Running `jcmd`
 
-`jcmd` là công cụ chẩn đoán đi cùng nhiều bản phân phối JDK/HotSpot. Để gửi command tới JVM, thường cần:
+`jcmd` ships with many JDK/HotSpot distributions. Sending commands to a JVM generally requires:
 
-- Có công cụ JDK/JVM phù hợp trên máy hoặc trong môi trường có quyền attach.
-- Quyền OS tương thích với process Java mục tiêu (thường cùng user).
-- JVM đang chạy và hỗ trợ attach/diagnostic command.
-- Không bị chính sách `-XX:+DisableAttachMechanism` hoặc bảo vệ hệ điều hành/container chặn.
-- Truy cập đúng PID namespace khi dùng container.
-- Có đủ disk/permission nếu command cần ghi file.
+- Compatible JDK/JVM tools installed on the host or inside an authorized attach environment.
+- OS permissions compatible with the target Java process (typically the same user).
+- A running JVM with attach/diagnostic commands enabled.
+- No blocking policies like `-XX:+DisableAttachMechanism` or OS/container restrictions.
+- Access to the correct PID namespace inside containers.
+- Sufficient disk/write permissions if the command writes files.
 
-Không có `jcmd` trong container image chỉ chứa runtime JRE tối giản không có nghĩa JVM không chạy. Có thể chuẩn bị quy trình chẩn đoán qua debug container hoặc tooling được phê duyệt, nhưng cần kiểm tra version, quyền và namespace thay vì mặc định có thể attach.
+Lacking `jcmd` inside a minimal JRE-only container image does not mean the JVM is broken. Prepare an approved debug container or diagnostic procedure, verifying versions, permissions, and namespaces rather than assuming attach always works.
 
-Một số JVM implementation không hỗ trợ đầy đủ command của HotSpot; **đọc danh sách help từ JVM đích trước khi gọi**.
+Some JVM implementations lack full HotSpot command parity; **check `help` from the target JVM before invoking commands**.
 
-## 7. Xác định đúng JVM/PID của Tomcat
+## 7. Identifying the Right Tomcat JVM/PID
 
-Trên Linux:
+On Linux:
 
 ~~~bash
 jcmd -l
 ps -eo pid,user,etime,args | grep '[j]ava'
 ~~~
 
-`jcmd -l` thường liệt kê những JVM cùng môi trường có thể nhìn thấy, nhưng có thể thiếu tiến trình do user, container namespace hoặc quyền. Không chỉ chọn dòng đầu tiên có chữ "java": host có thể chạy nhiều Tomcat và nhiều ứng dụng Java.
+`jcmd -l` lists visible JVMs in the current environment, yet may omit processes due to user, container namespace, or permissions. Never blindly pick the first line saying "java": hosts can run multiple Tomcats and Java apps.
 
-Để kiểm tra khả năng gửi diagnostic command:
+To verify diagnostic command access:
 
 ~~~bash
 jcmd <JAVA_PID> help
 jcmd <JAVA_PID> VM.version
 ~~~
 
-Thay `<JAVA_PID>` bằng PID thật. Dùng đúng user/permission được cấp, không chạy bằng root tùy tiện chỉ để vượt policy.
+Replace `<JAVA_PID>` with the real PID. Run under an authorized account rather than escalating to `root` casually to bypass policy.
 
-Lệnh `VM.command_line` hoặc `VM.system_properties` có thể tiết lộ JVM arguments/system properties **chứa credential**. Không lưu hoặc gửi raw output ra ticket/chat trước khi rà soát và che dữ liệu nhạy cảm.
+`VM.command_line` or `VM.system_properties` can expose JVM args/system properties **containing credentials**. Never save or share raw outputs in tickets/chats before reviewing and redacting sensitive data.
 
-## 8. Xác định đúng JVM khi chạy trong container
+## 8. Identifying the Right JVM Inside a Container
 
-Một Tomcat Pod/Container có thể nhìn Java process là PID 1, trong khi host có PID khác. Tùy môi trường và quyền:
+A Tomcat Pod/Container may see the Java process as PID `1`, while the host assigns a different PID. Depending on environment and permissions:
 
 ~~~bash
-# Chạy bên trong container khi image có JDK tools:
+# Run inside the container when the image includes JDK tools:
 jcmd 1 VM.version
 
-# Chỉ là ví dụ xác định PID, không giả định JVM luôn PID 1:
+# Example PID check only; do not assume the JVM is always PID 1:
 ps -ef
 ~~~
 
-Trong Kubernetes, thao tác `kubectl exec` hoặc ephemeral debug container cần chính sách RBAC và quyền tổ chức. Nếu Tomcat chạy dưới user không đặc quyền và filesystem thiếu thư mục cần thiết cho attach, lệnh có thể thất bại.
+In Kubernetes, `kubectl exec` or ephemeral debug containers require RBAC and organizational approval. If Tomcat runs as an unprivileged user and lacks required temp directories for attach, commands may fail.
 
-Không sửa `securityContext` production để thành privileged hoặc mở host PID namespace chỉ để lấy JFR nếu không có quy trình phê duyệt. Một attach failure cần được phân biệt với JVM crash.
+Never flip production `securityContext` to `privileged` or open `hostPID` namespaces just to grab JFR without formal approval. Distinguish an attach failure from a JVM crash.
 
-Khi dùng `kubectl cp` hoặc công cụ tương đương để tải recording, file có thể chứa dữ liệu nội bộ; phải lưu ở storage bảo vệ và xóa bản tạm theo retention policy.
+When extracting recordings via `kubectl cp` or similar tools, treat files as internal data; store them securely and purge temp copies per retention rules.
 
-## 9. Khám phá các diagnostic commands trên JVM thực tế
+## 9. Discovering Diagnostic Commands on the Live JVM
 
-Trước khi dùng hướng dẫn từ phiên bản khác:
+Before relying on guides from another version:
 
 ~~~bash
 jcmd <JAVA_PID> help
@@ -167,36 +167,36 @@ jcmd <JAVA_PID> help Thread.print
 jcmd <JAVA_PID> help VM.native_memory
 ~~~
 
-Các command có thể khác theo JDK/VM và tùy runtime flags. Dựa vào `help` của **JVM đang chạy** để biết tên tham số, defaults và các điều kiện.
+Commands differ by JDK/VM and runtime flags. Rely on `help` from the **running JVM** for parameter names, defaults, and prerequisites.
 
-Đừng thử command có ảnh hưởng như `GC.heap_dump` hoặc `GC.run` chỉ để khám phá công cụ. Có những command gây pause, CPU/disk I/O đáng kể hoặc yêu cầu độ ưu tiên vận hành cao hơn.
+Never run intrusive commands like `GC.heap_dump` or `GC.run` just to explore the CLI. Some commands induce pauses, heavy CPU/disk I/O, or require higher operational approval.
 
-## 10. JFR recording có các thiết lập nào?
+## 10. What Settings Does a JFR Recording Have?
 
-Một recording có thể có:
+A recording can configure:
 
-| Thành phần | Ý nghĩa | Vận hành |
+| Parameter | Meaning | Operational note |
 |---|---|---|
-| `name` | Tên định danh recording đang chạy | Dùng để check/dump/stop đúng recording |
-| `settings` | Cấu hình nhóm event, ví dụ `default` hoặc `profile` | Profile có thể thu thập chi tiết hơn, overhead cao hơn |
-| `duration` | Thời gian ghi tự động kết thúc | Giúp tránh chạy vô hạn |
-| `filename` | Đường dẫn file kết quả | Cần quyền và disk riêng |
-| `maxsize` / `maxage` | Giới hạn lượng dữ liệu được giữ theo hỗ trợ | Tránh mất kiểm soát dung lượng |
-| `disk` | Có sử dụng disk-backed recording hay không | Ảnh hưởng bộ nhớ và I/O |
-| `delay` | Chờ trước khi bắt đầu | Hữu ích để căn đúng thời điểm |
+| `name` | Identifier for the running recording | Used to check/dump/stop the exact recording |
+| `settings` | Event profile name, e.g., `default` or `profile` | `profile` captures finer detail with higher overhead |
+| `duration` | Auto-stop time limit | Prevents recordings running forever |
+| `filename` | Output file path | Requires permissions and separate disk space |
+| `maxsize` / `maxage` | Bounds on retained data where supported | Prevents runaway disk consumption |
+| `disk` | Whether to write disk-backed chunks | Affects memory and I/O |
+| `delay` | Wait time before starting | Helps align capture with scheduled events |
 
-Các tính năng và giá trị mặc định khác nhau theo JDK. Bản cài có thể dùng profile event settings riêng, nên “JFR đang chạy” **không bảo đảm mọi loại event bạn muốn đã được bật**.
+Features and defaults vary by JDK. Installations can supply custom `.jfc` settings, so "JFR is running" **does not guarantee every event you want is enabled**.
 
-### Default và profile
+### `default` vs `profile`
 
-- **`settings=default`**: thường hướng đến chi phí thấp hơn và theo dõi tổng quan.
-- **`settings=profile`**: thường bật thêm hoặc tăng mức chi tiết của một số event phục vụ profiling.
+- **`settings=default`**: targets lower overhead and general monitoring.
+- **`settings=profile`**: enables more events or lower thresholds for detailed profiling.
 
-Không có cấu hình nào luôn tốt hơn. Nếu chỉ cần GC/CPU tổng quan, default có thể đủ; để điều tra method sampling/allocations có thể cân nhắc profile trong cửa sổ ngắn và quan sát overhead.
+Neither is universally superior. For general GC/CPU overview, `default` may suffice; for method sampling/allocations, consider `profile` over a short bounded window while monitoring overhead.
 
-## 11. Bắt đầu JFR recording qua jcmd
+## 11. Starting a JFR Recording via `jcmd`
 
-Ví dụ **chỉ khi được phép** trên Tomcat staging hoặc một instance production theo runbook:
+Example **only when authorized** on staging Tomcat or a production node per runbook:
 
 ~~~bash
 jcmd <JAVA_PID> JFR.start \
@@ -208,45 +208,45 @@ jcmd <JAVA_PID> JFR.start \
     filename=/secure/jfr/tomcat-incident.jfr
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-1. `JFR.start`: bắt đầu một recording trên JVM mục tiêu.
-2. `name`: dùng tên dễ xác định, tránh lẫn với recording khác.
-3. `settings=profile`: chọn cấu hình profile, cần đánh giá overhead.
-4. `duration=120s`: kết thúc sau khoảng thời gian định trước.
-5. `disk=true` và `maxsize`: hỗ trợ ghi và giới hạn dữ liệu theo khả năng của JDK.
-6. `filename`: đích ghi file trong thư mục **JVM có quyền ghi**, đủ dung lượng và được bảo vệ.
+1. `JFR.start`: launches a recording on the target JVM.
+2. `name`: clear identifier avoiding collisions with other recordings.
+3. `settings=profile`: selects the profile event set; assess overhead first.
+4. `duration=120s`: stops automatically after the specified interval.
+5. `disk=true` and `maxsize`: enables disk buffering and bounds file growth per JDK support.
+6. `filename`: output path in a directory **writable by the JVM**, with ample space and access protection.
 
-Đường `/secure/jfr` chỉ là ví dụ; phải tạo bằng công cụ triển khai được phê duyệt, bảo đảm directory tồn tại và không cho public download. Không chỉnh permission toàn hệ thống thành world-writable.
+`/secure/jfr` is merely an example; create directories via approved deployment tooling, ensure existence, and block public downloads. Never make directories world-writable.
 
-**Không bắt đầu hàng loạt recordings profile trên tất cả node ngay khi cụm đang quá tải.** Chọn một node đại diện hoặc canary, đo chi phí và mở rộng phạm vi chỉ khi cần.
+**Never launch `profile` recordings across every node simultaneously during a cluster overload.** Pick one representative or canary node, check cost, and expand only if justified.
 
-## 12. Kiểm tra recording, dump và stop
+## 12. Checking, Dumping, and Stopping Recordings
 
-Các command thường gặp:
+Common commands:
 
 ~~~bash
-# Liệt kê recording hiện hoạt.
+# List active recordings.
 jcmd <JAVA_PID> JFR.check
 
-# Lấy một snapshot từ recording đang chạy.
+# Take a snapshot from a running recording.
 jcmd <JAVA_PID> JFR.dump \
     name=tomcat-incident \
     filename=/secure/jfr/tomcat-snapshot.jfr
 
-# Dừng recording theo tên khi nó vẫn đang hoạt động.
+# Stop a named recording if still running.
 jcmd <JAVA_PID> JFR.stop name=tomcat-incident
 ~~~
 
-**Thứ tự quan trọng:** một recording có `duration=120s` có thể đã tự kết thúc trước khi bạn gọi `JFR.stop`, khi đó lệnh dừng không còn ý nghĩa. Nếu recording có filename, kết quả file cần được xác minh sau khi kết thúc.
+**Ordering matters:** a recording with `duration=120s` may already finish before you call `JFR.stop`, making stop irrelevant. If a recording had a `filename`, verify the finished file afterward.
 
-`JFR.dump` giúp chụp snapshot không cần chờ ghi kết thúc, nhưng có thể phát sinh I/O và dùng thêm disk. Việc dump nhiều lần trong vài giây không làm phân tích tốt hơn nếu không có giả thuyết.
+`JFR.dump` snapshots data without waiting for completion, though it incurs I/O and extra disk space. Dumping repeatedly every few seconds adds noise without a clear hypothesis.
 
-Nếu JVM đang quá tải I/O hoặc ổ đĩa gần đầy, cân nhắc trì hoãn dump hoặc chọn đích lưu riêng theo chính sách để tránh làm sự cố nghiêm trọng hơn.
+If the JVM faces I/O saturation or near-full disks, defer dumps or route output to a dedicated safe volume per policy to avoid worsening the incident.
 
-## 13. Dùng jfr CLI để đọc file ghi
+## 13. Using the `jfr` CLI to Inspect Recording Files
 
-Nhiều bản JDK hiện đại cung cấp công cụ `jfr` để kiểm tra file `.jfr` mà không cần mở GUI.
+Modern JDKs include the `jfr` tool to inspect `.jfr` files without launching a GUI.
 
 ~~~bash
 jfr summary /secure/jfr/tomcat-incident.jfr
@@ -255,104 +255,105 @@ jfr print --events jdk.CPULoad,jdk.GarbageCollection \
     /secure/jfr/tomcat-incident.jfr
 ~~~
 
-- `summary`: thời gian recording, loại và số lượng event, kích thước.
-- `metadata`: thông tin schema/event types được ghi nhận.
-- `print`: in các event đã chọn để kiểm tra nhanh.
+- `summary`: recording duration, event types, counts, and size.
+- `metadata`: schema/event type definitions captured.
+- `print`: prints selected events for quick inspection.
 
-Có thể dùng `jfr print --json` trên bản JDK hỗ trợ để xuất dữ liệu có cấu trúc, nhưng file JSON cũng chứa dữ liệu chẩn đoán nhạy cảm; không tự động công khai lên dashboard hoặc chat.
+You can use `jfr print --json` on supporting JDKs for structured export, remembering JSON exports also carry sensitive diagnostic data; never expose them publicly in dashboards or chats.
 
-**Không xuất hiện event không có nghĩa hiện tượng chắc chắn không xảy ra.** Event có thể chưa bật, threshold quá cao, bị sampling bỏ qua, recording không bao phủ thời điểm lỗi hoặc JVM version chưa hỗ trợ event đó.
+**Missing events do not prove a phenomenon never happened.** Events might be disabled, thresholded out, skipped by sampling, outside the recording window, or unsupported on that JDK version.
 
-## 14. Java Mission Control dùng làm gì?
+## 14. What Is Java Mission Control Used For?
 
-**Java Mission Control (JMC)** là bộ công cụ GUI riêng để đọc và phân tích JFR recording trong những môi trường hỗ trợ. Một workflow thường gặp:
+**Java Mission Control (JMC)** is a standalone GUI toolkit for inspecting and analyzing JFR recordings in supported environments. Typical workflow:
 
-1. Lấy file `.jfr` qua quy trình lưu chuyển an toàn.
-2. Mở file bằng JMC trên máy được phép truy cập dữ liệu.
-3. Xem khoảng thời gian recording, CPU load, GC, memory, thread và I/O.
-4. Dùng call tree/hot methods hoặc allocation views khi recording có event phù hợp.
-5. Chọn khoảng thời gian trùng đợt latency/CPU bất thường.
-6. So sánh với baseline và nguồn metric/access logs bên ngoài.
-7. Ghi nhận giả thuyết cùng chứng cứ thay vì kết luận từ một đồ thị đơn lẻ.
+1. Retrieve the `.jfr` file via a secure transfer workflow.
+2. Open the file in JMC on an authorized workstation.
+3. Inspect the recording timespan, CPU load, GC, memory, threads, and I/O.
+4. Inspect call trees/hot methods or allocation views if corresponding events exist.
+5. Zoom into the timeframe matching latency/CPU anomalies.
+6. Compare against baselines and external metrics/access logs.
+7. Document hypotheses with evidence rather than relying on a single chart.
 
-JMC **không nhất thiết được cài cùng JDK** và giao diện/tab có thể khác theo phiên bản. Chỉ phân tích trong môi trường của tổ chức, không tải file chẩn đoán Tomcat production lên dịch vụ trực tuyến không được phê duyệt.
+JMC **is not necessarily bundled with every JDK**, and UI tabs vary by release. Analyze strictly within organizational environments; never upload production Tomcat diagnostics to unapproved online services.
 
-## 15. JFR event types liên quan Tomcat
+## 15. JFR Event Types Relevant to Tomcat
 
-| Nhóm | Event ví dụ trên HotSpot/JDK hiện đại | Câu hỏi |
+| Group | Example events on modern HotSpot/JDK | Question |
 |---|---|---|
-| CPU | `jdk.CPULoad`, `jdk.ExecutionSample` | CPU đang bận hay phương thức nào được lấy mẫu? |
-| GC | `jdk.GarbageCollection`, `jdk.GCHeapSummary`, GC pause events | GC có trùng đợt latency cao không? |
-| Allocation | `jdk.ObjectAllocationInNewTLAB` và loại allocation events khác tùy settings | Mã nào tạo nhiều đối tượng? |
-| Lock/monitor | `jdk.JavaMonitorEnter`, `jdk.ThreadPark` | Thread đợi monitor hoặc park lâu ở đâu? |
-| Socket I/O | `jdk.SocketRead`, `jdk.SocketWrite` | Các socket read/write lâu có trùng thời điểm lỗi? |
-| File I/O | `jdk.FileRead`, `jdk.FileWrite` | Có tác vụ file blocking đột biến? |
-| Exceptions | Các exception event theo cấu hình | Exception churn có tạo overhead? |
-| JVM/class | Class loading, compilation hoặc safepoint events theo JDK | Redeploy/JIT/class load có bất thường? |
+| CPU | `jdk.CPULoad`, `jdk.ExecutionSample` | Is CPU busy, and which methods are sampled? |
+| GC | `jdk.GarbageCollection`, `jdk.GCHeapSummary`, GC pause events | Do GCs align with high-latency bursts? |
+| Allocation | `jdk.ObjectAllocationInNewTLAB` and other alloc events per settings | Which code paths allocate heavily? |
+| Lock/monitor | `jdk.JavaMonitorEnter`, `jdk.ThreadPark` | Where do threads block on monitors or park long? |
+| Socket I/O | `jdk.SocketRead`, `jdk.SocketWrite` | Do slow socket reads/writes match error timestamps? |
+| File I/O | `jdk.FileRead`, `jdk.FileWrite` | Are blocking file operations spiking? |
+| Exceptions | Configured exception events | Is exception churn adding overhead? |
+| JVM/class | Class loading, compilation, or safepoint events per JDK | Is redeploy/JIT/class loading abnormal? |
 
-Tên, khả năng thu thập, default enablement và threshold của event có thể thay đổi. Trong bài học, những tên trên là **ví dụ để tìm trong recording**, không bảo đảm có đủ trong mọi file.
+Exact event names, availability, default enablement, and thresholds change across releases. The names above are **examples to search for**, not guaranteed to exist in every recording.
 
-JFR CPU samples thể hiện một **mẫu thống kê**, không phải bảng đếm chính xác số lần từng phương thức được gọi. Socket events không thay thế distributed tracing và không bảo đảm thấy từng JDBC query hay endpoint HTTP.
+JFR CPU samples provide a **statistical sample**, not exact method call counts. Socket events do not replace distributed tracing and cannot show every SQL query or HTTP endpoint automatically.
 
-## 16. Tương quan JFR với metrics của Tomcat
+## 16. Correlating JFR with Tomcat Metrics
 
-Ví dụ ở thời điểm 14:05–14:07:
+Example during 14:05–14:07:
 
 ~~~text
-HTTP p99 latency         tăng từ 200 ms lên 2.8 s
-Tomcat busy threads      gần max
+HTTP p99 latency         rose from 200 ms to 2.8 s
+Tomcat busy threads      near max
 JDBC pool active         30/30
-JDBC borrow wait         tăng
-JFR CPU load             không cao
-JFR thread samples       nhiều stack chờ pool/lock
-DB lock waits            tăng
+JDBC borrow wait         rising
+JFR CPU load             not high
+JFR thread samples       many stacks waiting on pool/locks
+DB lock waits            rising
 ~~~
 
-Tín hiệu gợi ý **tắc nghẽn database hoặc tài nguyên đồng bộ**, không phải thiếu CPU. Tăng `maxThreads` có thể làm nhiều request chờ JDBC hơn và tăng p99.
+Signals point toward **database or synchronization bottlenecks**, not CPU starvation. Raising `maxThreads` would only queue more threads on JDBC and increase p99.
 
-Ngược lại:
+Conversely:
 
 ~~~text
-HTTP latency             tăng
-Tomcat busy threads      cao
-JFR CPU load             gần 100% quota
-JFR execution samples    tập trung ở serialization/compression
-JDBC pool                 rảnh
+HTTP latency             rising
+Tomcat busy threads      high
+JFR CPU load             near 100% quota
+JFR execution samples    concentrated in serialization/compression
+JDBC pool                idle
 ~~~
 
-Tình huống này gợi ý CPU-bound workload. Hướng cải thiện là profiling CPU, tối ưu code, giới hạn job nặng, xem quota CPU; không bắt đầu bằng việc tăng JDBC pool.
+This pattern suggests a CPU-bound workload. Focus on CPU profiling, code optimization, throttling heavy jobs, and checking CPU quotas—not enlarging the JDBC pool.
 
-Khi ghép timeline, cần nhất quán clock/time zone và lưu ý lệch đồng hồ giữa node/proxy/database. JFR timestamp trong recording và access log phải được quy về cùng mốc.
-## 17. Thread dump: ảnh chụp trạng thái thread
+When aligning timelines, keep clocks and timezones consistent and watch for skew across nodes/proxies/databases. Convert JFR timestamps and access logs to a single time base.
 
-`jcmd Thread.print` là một trong những công cụ hữu ích nhất khi Tomcat còn PID nhưng request bị chậm hoặc treo.
+## 17. Thread Dump: Thread State Snapshot
+
+`jcmd Thread.print` is one of the first tools to reach for when Tomcat is still alive yet requests stall or crawl.
 
 ~~~bash
 jcmd <JAVA_PID> Thread.print -l
 ~~~
 
-Tùy JVM/JDK, `-l` yêu cầu hiển thị thông tin lock mở rộng khi được hỗ trợ. Output có thể có tên thread, trạng thái Java, stack frames và lock ownership.
+Depending on JVM/JDK, `-l` prints extended lock details when supported. Output includes thread names, Java states, stack frames, and lock ownership.
 
-Một số tình trạng thường gặp:
+Common patterns:
 
-| Trạng thái/stack | Có thể biểu thị | Cần đối chiếu |
+| State/stack | Possible meaning | Cross-check |
 |---|---|---|
-| `RUNNABLE` trong code parse/compress | CPU-heavy code, nhưng đôi khi là native I/O | CPU samples, process CPU |
-| `WAITING`/`TIMED_WAITING` ở JDBC pool borrow | Thread đợi connection | Pool active/idle/waiters, DB |
-| Đợi `java.net` hoặc HTTP client | Chờ outbound network I/O | Upstream latency, socket timeout |
-| `BLOCKED` do monitor | Lock contention | Lock owner, monitor events, thread history |
-| Thread đang idle ở executor queue | Worker rảnh bình thường | Busy workers và request queue |
-| Nhiều thread tên mới sau mỗi redeploy | Có thể scheduler/executor không cleanup | Context lifecycle, classloader leaks |
+| `RUNNABLE` in parsing/compression code | CPU-heavy work, though sometimes native I/O | CPU samples, process CPU |
+| `WAITING`/`TIMED_WAITING` at JDBC borrow | Thread waiting for a connection | Pool active/idle/waiters, DB |
+| Waiting in `java.net` or HTTP client | Waiting on outbound network I/O | Upstream latency, socket timeouts |
+| `BLOCKED` on monitor | Lock contention | Lock owner, monitor events, thread history |
+| Thread idle at executor queue | Healthy idle worker | Busy workers and request queue |
+| New thread names after each redeploy | Possible unstopped scheduler/executor | Context lifecycle, classloader leaks |
 
-**Không coi mọi thread WAITING là lỗi.** Thread của pool thường ở WAITING khi không có công việc.
+**Do not treat every `WAITING` thread as broken.** Pool threads normally sit in `WAITING` when idle.
 
-Nếu cần nhìn xu hướng, thu vài snapshots theo thời điểm được phê duyệt thay vì dump liên tục. Trên JVM có hàng nghìn thread, thread dump cũng có chi phí và chứa thông tin nội bộ: giới hạn tần suất, dung lượng và nơi lưu.
+To observe trends, capture a few approved snapshots rather than dumping continuously. On JVMs with thousands of threads, thread dumps carry cost and expose internal details: control frequency, file size, and storage.
 
-## 18. Deadlock và lock contention: phân biệt rõ
+## 18. Deadlock vs Lock Contention: Clear Distinction
 
-**Deadlock** xảy ra khi nhiều thread giữ tài nguyên và chờ nhau theo chu trình không thể tiến triển. **Lock contention** là việc nhiều thread chờ cùng lock nhưng owner vẫn có thể hoàn thành.
+**Deadlock** occurs when threads hold resources and wait on one another in an unbreakable cycle. **Lock contention** occurs when many threads wait for the same lock while the owner still makes progress and finishes.
 
-Một ví dụ ý tưởng:
+Conceptual example:
 
 ~~~text
 Thread A:
@@ -364,215 +365,215 @@ Thread B:
   waits for lock OrderCache
 ~~~
 
-Thread dump có thể giúp tìm lock owners và các thread liên quan. Trong một số JVM, `Thread.print` báo phát hiện Java-level deadlock; không phải mọi loại chờ đều được công cụ tự phát hiện, ví dụ deadlock qua database row locks hoặc distributed resources.
+Thread dumps pinpoint lock owners and involved threads. Some JVMs detect Java-level deadlocks in `Thread.print`; not every wait cycle is detected automatically, such as database row-lock deadlocks or distributed deadlocks.
 
-Dùng JFR monitor/park events để xem **thời lượng/tần suất contention theo thời gian**, nếu các event tương ứng được bật. Kết hợp thread dumps, DB lock metrics và application traces.
+Use JFR monitor/park events to see **contention duration/frequency over time** when enabled. Combine thread dumps, DB lock metrics, and app traces.
 
-Đừng thay `maxThreads` để chữa một deadlock; nhiều thread hơn có thể làm số waiter tăng và điều tra khó hơn.
+Never alter `maxThreads` to fix a deadlock; more threads just create more waiters and complicate triage.
 
-## 19. GC.heap_info: quan sát nhanh heap
+## 19. `GC.heap_info`: Quick Heap Overview
 
 ~~~bash
 jcmd <JAVA_PID> GC.heap_info
 ~~~
 
-Lệnh cung cấp thông tin heap theo hỗ trợ của collector/JDK. Đây là quan sát trạng thái, **không giống heap dump**.
+This reports heap info as supported by the active collector/JDK. It is a status check, **not a heap dump**.
 
-Câu hỏi phù hợp:
+Right questions to ask:
 
-- JVM có đang sử dụng heap gần capacity không?
-- Các vùng/collector được báo cáo như thế nào?
-- Cần đối chiếu với GC logs hoặc JFR heap summaries không?
+- Is the JVM running near heap capacity?
+- How are collector regions/generations reported?
+- Should we correlate with GC logs or JFR heap summaries?
 
-Ví dụ đồ thị heap dạng răng cưa khi GC dọn allocation ngắn hạn có thể hoàn toàn bình thường. **Heap used tăng trong một phút không chứng minh memory leak.**
+For instance, a sawtooth heap curve where GC clears short-lived allocations is completely normal. **Heap used rising over one minute does not prove a memory leak.**
 
-Để điều tra leak cần xem xu hướng **sau GC qua thời gian**, allocation rate, GC pressure và retained objects. Heap max cao mà RSS thấp cũng có thể bình thường tùy reserved/committed memory.
+Investigating leaks requires checking **post-GC trends over time**, allocation rate, GC pressure, and retained objects. A high heap max with low RSS can also be normal depending on reserved vs committed memory.
 
-## 20. GC.class_histogram: thống kê lớp đối tượng
+## 20. `GC.class_histogram`: Object Class Statistics
 
 ~~~bash
 jcmd <JAVA_PID> GC.class_histogram
 ~~~
 
-Histogram có thể liệt kê số object instances và shallow sizes theo class. Hữu ích khi nghi ngờ rất nhiều `byte[]`, `String`, session objects hoặc classloader-related objects.
+A histogram lists instance counts and shallow sizes by class. Useful when suspecting floods of `byte[]`, `String`, session objects, or classloader-related objects.
 
-Nhưng:
+However:
 
-- Chỉ phản ánh **snapshot**, không giải thích đầy đủ ai giữ reference.
-- Shallow size không bằng retained size của object graph.
-- Một số chế độ thực thi có thể gây safepoint/GC pause hoặc tốn CPU trên heap lớn.
-- Một object count lớn có thể hợp lệ vì cache/request volume.
-- Thực thi nhiều lần trên production có thể thêm áp lực.
+- It shows only a **snapshot** without explaining what retains references.
+- Shallow size does not equal retained size of an object graph.
+- Some execution modes trigger a safepoint/GC pause or heavy CPU on large heaps.
+- Large object counts may be legitimate given cache/request volumes.
+- Running it repeatedly in production adds strain.
 
-Một histogram không thay thế heap dump và retained reference analysis khi thực sự cần tìm memory leak.
+A histogram never replaces a heap dump and retained-reference analysis when hunting a real leak.
 
-**Trước khi chạy** kiểm tra `jcmd <PID> help GC.class_histogram`, thời gian được phép, quy mô heap và ảnh hưởng performance.
+**Before running**, check `jcmd <PID> help GC.class_histogram`, authorized windows, heap size, and performance impact.
 
-## 21. Heap dump: dữ liệu sâu nhưng chi phí lớn
+## 21. Heap Dump: Deep Data at High Cost
 
-Nếu cần xem **retained objects và reference paths**, có thể phải lấy heap dump:
+When you need **retained objects and reference paths**, a heap dump may be required:
 
 ~~~bash
 jcmd <JAVA_PID> GC.heap_dump /secure/dumps/tomcat-heap.hprof
 ~~~
 
-Đây là thao tác **có nguy cơ ảnh hưởng hiệu năng cao**, chỉ làm trong maintenance/incident window theo quyền hạn. Heap dump có thể:
+This is a **high-impact operation**, strictly for approved maintenance/incident windows. A heap dump can:
 
-- Gây stop-the-world pause hoặc kích hoạt GC tùy JVM/options.
-- Ghi một file có dung lượng rất lớn, có thể gần kích thước heap sống.
-- Chiếm disk I/O và đẩy container tới giới hạn storage/memory.
-- Chứa dữ liệu nhạy cảm như session state, token, chuỗi SQL, user data, cached responses.
+- Trigger a stop-the-world pause or GC depending on JVM/options.
+- Write a massive file approaching live heap size.
+- Saturate disk I/O and push containers toward storage/memory caps.
+- Expose sensitive data: session state, tokens, SQL strings, user data, cached payloads.
 
-Không chạy lệnh chỉ vì “Tomcat dùng bộ nhớ nhiều”. Trước tiên đọc heap/GC metrics và JFR, xác nhận nghi ngờ leak, kiểm tra disk budget và có phương án sao chép/phân tích offline được phép.
+Never trigger it solely because "Tomcat uses a lot of memory." Check heap/GC metrics and JFR first, confirm a leak hypothesis, verify disk budget, and establish an approved offline transfer/analysis plan.
 
-**Không tải heap dump lên các dịch vụ phân tích trực tuyến không được phê duyệt**. Dùng công cụ như Eclipse Memory Analyzer (MAT) trên môi trường kiểm soát, áp dụng retention và access restrictions.
+**Never upload heap dumps to unapproved online analyzers.** Use tools like Eclipse Memory Analyzer (MAT) in controlled environments with retention and access restrictions.
 
-## 22. Native Memory Tracking (NMT): ngoài Java heap
+## 22. Native Memory Tracking (NMT): Beyond the Java Heap
 
-`VM.native_memory` giúp thống kê một số hạng mục native memory do HotSpot theo dõi. Nó khác với heap dump và không bao phủ mọi allocation của hệ điều hành hoặc third-party native libraries.
+`VM.native_memory` breaks down several HotSpot-tracked native memory categories. It differs from a heap dump and excludes OS or third-party native library allocations.
 
-NMT thường cần bật khi JVM khởi động, ví dụ:
+NMT usually must be enabled at JVM startup, e.g.:
 
 ~~~text
 -XX:NativeMemoryTracking=summary
 ~~~
 
-Flag này cần được áp dụng qua cơ chế JVM options được phép của Tomcat và **khởi động lại** theo quy trình. Không giả định có thể bật NMT từ `jcmd` ở một JVM ban đầu đã tắt tracking.
+Apply this via Tomcat's approved JVM options mechanism and **restart** per procedure. Do not assume `jcmd` can turn NMT on in a JVM launched with tracking disabled.
 
-Khi đã bật:
+Once enabled:
 
 ~~~bash
 jcmd <JAVA_PID> VM.native_memory summary scale=MB
 ~~~
 
-Một số hạng mục có thể được báo cáo như Java Heap, Class, Thread, Code, GC, Compiler và Internal theo phiên bản JVM.
+Reported categories often include Java Heap, Class, Thread, Code, GC, Compiler, and Internal depending on JVM version.
 
-**NMT tracking có overhead**. Chế độ `detail` thường chi tiết và tốn hơn `summary`. Cần cân nhắc cho production dài ngày và không tự bật chi tiết trên mọi node.
+**NMT has overhead.** `detail` mode tracks finer data and costs more than `summary`. Weigh long-term production costs and avoid enabling `detail` across all nodes casually.
 
-## 23. NMT baseline và diff theo thời gian
+## 23. NMT Baselines and Time Diffs
 
-Để tìm một vùng native memory tăng trong khoảng sự cố, có thể so sánh hai thời điểm sau khi JVM đã bật NMT:
+To spot which native region grows during an incident, compare two checkpoints on an NMT-enabled JVM:
 
 ~~~bash
-# Tạo baseline tại thời điểm được chọn.
+# Take a baseline at a chosen moment.
 jcmd <JAVA_PID> VM.native_memory baseline
 
-# Sau một khoảng tải hoặc sau lần redeploy:
+# After a load interval or redeploy:
 jcmd <JAVA_PID> VM.native_memory summary.diff scale=MB
 ~~~
 
-Ý tưởng:
+Workflow:
 
-- Tạo baseline ở trạng thái hợp lý.
-- Chờ đúng cửa sổ workload cần điều tra.
-- So sánh tăng/giảm ở các nhóm bộ nhớ.
-- Đối chiếu RSS/cgroup memory, heap và thread count.
-- Nếu tăng mạnh ở Thread, kiểm tra pool/thread leak.
-- Nếu Class/Metaspace tăng sau redeploy, kiểm tra classloader lifecycle.
-- Nếu Java Heap tăng, xem GC và retained objects.
+- Set a baseline at a sensible steady state.
+- Wait across the target investigation window.
+- Compare increases/decreases by memory category.
+- Cross-check RSS/cgroup memory, heap, and thread counts.
+- If `Thread` climbs sharply, check pools/thread leaks.
+- If `Class`/Metaspace climbs after redeploy, inspect classloader lifecycles.
+- If `Java Heap` climbs, inspect GC and retained objects.
 
-**Diff tăng không tự xác nhận leak**: có thể do JVM warm-up, JIT compilation, cache được thiết kế hoặc thay đổi số users. NMT không thay được profiler/native allocator inspection khi bộ nhớ phát sinh ngoài vùng nó theo dõi.
+**A positive diff does not automatically confirm a leak**: it can reflect JVM warm-up, JIT compilation, designed caches, or user growth. NMT cannot replace native profilers/allocator tools when growth occurs outside HotSpot-tracked regions.
 
-## 24. Tomcat classloader leak khi redeploy
+## 24. Tomcat Classloader Leaks on Redeploy
 
-Tomcat có nhiều lớp classloader: Common, webapp classloader và các lớp do ứng dụng/library tạo. Khi redeploy WAR, classloader của phiên bản cũ lẽ ra sẽ được giải phóng sau khi không còn strong references.
+Tomcat maintains multiple classloader layers: Common, webapp classloaders, and app/library loaders. When redeploying a WAR, the old version's classloader should become eligible for reclamation once strong references vanish.
 
-Những tham chiếu có thể giữ classloader cũ:
+References that can pin an old classloader:
 
-- Thread tự tạo không dừng trong `ServletContextListener.contextDestroyed`.
-- `ThreadLocal` chứa object do webapp classloader nạp.
-- Scheduler/ExecutorService chưa shutdown.
-- Static registry/global singleton nằm ở vùng classloader sống lâu.
-- JDBC driver hoặc library registration không cleanup phù hợp.
-- Listeners, MBeans hoặc callback từ library giữ reference tới webapp classes.
+- App-created threads not stopped in `ServletContextListener.contextDestroyed`.
+- `ThreadLocal`s holding objects loaded by the webapp classloader.
+- Unstopped `Scheduler`/`ExecutorService` instances.
+- Static registries/global singletons living in long-lived parent classloaders.
+- Uncleaned JDBC drivers or library registrations.
+- Listeners, MBeans, or library callbacks holding references to webapp classes.
 
-Dấu hiệu quan sát:
+Observed signs:
 
 ~~~text
-Deploy v1 -> heap/metaspace ổn định
-Redeploy v2 -> class count/metaspace tăng
-Redeploy v3 -> tiếp tục tăng
-Redeploy v4 -> old classloaders vẫn được giữ
+Deploy v1 -> heap/metaspace stable
+Redeploy v2 -> class count/metaspace grows
+Redeploy v3 -> keeps growing
+Redeploy v4 -> old classloaders remain retained
 ~~~
 
-JFR, GC/class loading metrics, NMT Class category và heap dump có thể giúp điều tra, nhưng **cần xác định reference chain** trước khi khẳng định leak. Tomcat có một số cơ chế phát hiện/cảnh báo memory leak trong log; cần đọc đúng log và lifecycle của app.
+JFR, GC/classloading metrics, NMT `Class` category, and heap dumps assist investigation, yet **you must prove the reference chain** before declaring a leak. Tomcat logs memory-leak warnings in some cases; read both logs and application lifecycles carefully.
 
-Không lấy số class tăng ngay sau deploy làm bằng chứng leak vì class loading/JIT có thể chưa đạt steady state.
+Do not take rising class counts right after deployment as proof of a leak, as class loading and JIT may still be warming up.
 
-## 25. Direct buffer và native memory pressure
+## 25. Direct Buffers and Native Memory Pressure
 
-NIO Connector, thư viện network, compression và các thành phần Java khác có thể sử dụng direct/native buffers. Một ứng dụng có heap còn rảnh nhưng RSS hoặc container memory vẫn tăng.
+NIO Connectors, network libraries, compression, and Java components can use direct/native buffers. An app can have spare heap while RSS or container memory continues climbing.
 
-Mô hình:
+Pattern:
 
 ~~~text
 Heap usage:       1.2 GiB / 2.0 GiB Xmx
 RSS:              3.4 GiB
 Container limit:  3.5 GiB
-GC pauses:        không bất thường
-Risk:             cgroup OOMKill do non-heap/native
+GC pauses:        normal
+Risk:             cgroup OOMKill from non-heap/native
 ~~~
 
-Điều tra:
+Investigation:
 
-1. Xác nhận giới hạn memory và OOMKilled/system logs.
-2. So sánh heap used/committed, metaspace, code cache và thread count.
-3. Xem direct buffer pool metrics nếu JVM/monitoring hỗ trợ.
-4. Dùng NMT summary/diff nếu bật từ startup.
-5. Kiểm tra JNI/native libraries, driver buffers và mapping.
-6. Không tăng `-Xmx` khi container đã gần đầy nếu chưa tính non-heap headroom.
+1. Confirm memory limits and `OOMKilled`/system logs.
+2. Compare heap used/committed, metaspace, code cache, and thread counts.
+3. Inspect direct buffer pool metrics if exposed by JVM/monitoring.
+4. Inspect NMT summary/diff if enabled at startup.
+5. Inspect JNI/native libraries, driver buffers, and mappings.
+6. Never raise `-Xmx` when a container is nearly full without reserving non-heap headroom.
 
-**MaxDirectMemorySize** và các JVM flags khác có ý nghĩa/version-dependent; không nên chỉnh bừa để chữa RSS mà không đo loại allocation nào tăng.
+`MaxDirectMemorySize` and similar flags are version/implementation-dependent; avoid tuning them blindly for RSS growth before identifying which allocation grows.
 
-## 26. GC logs và JFR: hỗ trợ nhau thế nào?
+## 26. GC Logs and JFR: How They Complement Each Other
 
-JFR có thể thu thập GC events theo thời gian, đồng thời unified GC logging cung cấp chi tiết hoạt động GC nếu JVM được cấu hình.
+JFR records GC events over time, while unified GC logging captures granular collector behavior when configured.
 
-Ví dụ JVM option trên HotSpot JDK hiện đại:
+Example JVM option on modern HotSpot JDKs:
 
 ~~~text
 -Xlog:gc*,safepoint:file=/secure/logs/gc.log:time,uptime,level,tags:filecount=5,filesize=20m
 ~~~
 
-Đây là ví dụ cấu hình **JVM startup options**, không phải shell command độc lập; cú pháp có thể thay đổi theo JDK. Đảm bảo directory được tạo, JVM có quyền ghi và disk đủ cho rotation.
+This is a **JVM startup option** example, not a standalone shell command; exact syntax varies by JDK. Ensure directories exist, the JVM can write to them, and disk holds rotated logs.
 
-Khi ứng dụng chậm:
+When the app slows down:
 
-- JFR: xem GC pause events trùng thời điểm p99 tăng.
-- GC log: xem collector hoạt động, pause duration, heap occupancy.
-- OS metrics: xem CPU throttling và RSS/cgroup pressure.
-- Tomcat metrics: xem busy threads và throughput.
-- Application traces: xem request có bị chờ database hay GC.
+- JFR: spot GC pause events aligning with p99 spikes.
+- GC log: inspect collector actions, pause lengths, heap occupancy.
+- OS metrics: check CPU throttling and RSS/cgroup pressure.
+- Tomcat metrics: check busy threads and throughput.
+- App traces: check whether requests waited on databases or GC.
 
-GC logs và JFR không cung cấp bằng chứng tự động rằng mọi latency đều do GC. Một request chậm 3 giây trong khi GC pause 20 ms có thể chủ yếu chờ I/O hoặc lock.
+GC logs and JFR never automatically prove all latency comes from GC. A 3-second request coinciding with a 20 ms GC pause mostly waited on I/O or locks.
 
-## 27. Đọc event CPU samples đúng cách
+## 27. Reading CPU Sample Events Properly
 
-CPU method profiling trong JFR thường dựa trên **sampling**. Ví dụ một package xuất hiện nhiều lần trong stack samples có thể là nơi CPU đang tiêu, nhưng cần đặt trong ngữ cảnh:
+CPU method profiling in JFR relies on **sampling**. Seeing a package frequently in stack samples suggests CPU consumption there, yet always interpret in context:
 
-- Samples có đại diện cho khoảng sự cố không?
-- CPU thực sự đang cao hay chủ yếu là thread blocked?
-- Method được lấy mẫu có phải hotspot root cause hay chỉ caller phổ biến?
-- Có JIT inlining hoặc native frames ảnh hưởng khả năng diễn giải không?
-- Sampling rate và event thresholds có đủ?
-- Recording settings có bao gồm `jdk.ExecutionSample` hoặc event liên quan không?
+- Do samples cover the exact incident window?
+- Is CPU genuinely high, or are threads mostly blocked?
+- Is the sampled method the root hotspot or just a common caller?
+- Do JIT inlining or native frames affect stack interpretation?
+- Were sampling rates and event thresholds adequate?
+- Did recording settings include `jdk.ExecutionSample` or equivalent events?
 
-Nếu app có một loop CPU-bound:
+If an app runs a CPU-bound loop:
 
 ~~~java
 for (Item item : items) {
     String encoded = expensiveTransform(item);
-    // Tác vụ chạy nhiều lần trên mỗi HTTP request.
+    // Runs repeatedly per HTTP request.
 }
 ~~~
 
-JFR CPU samples có thể chỉ ra `expensiveTransform` là candidate để profile/optimize. Nhưng không từ đó kết luận throughput sẽ tăng 2x nếu chưa kiểm thử sau tối ưu.
+JFR CPU samples can flag `expensiveTransform` as an optimization candidate. Yet never promise "throughput will double" before benchmarking after optimizing.
 
-Với latency chủ yếu do JDBC wait, CPU samples có thể **không** nổi bật ở đoạn chờ vì nó ít tiêu CPU; hãy xem thread/park/socket events hoặc thread dumps và DB metrics.
+When latency comes mainly from JDBC waits, CPU samples may look **quiet** at the wait site because waiting burns little CPU; inspect thread/park/socket events, thread dumps, and DB metrics instead.
 
-## 28. Custom JFR events cho code ứng dụng
+## 28. Custom JFR Events for Application Code
 
-JFR cũng cho phép ứng dụng phát event tùy chỉnh bằng API `jdk.jfr`. Ví dụ khi cần quan sát một thao tác có ý nghĩa mà JVM không biết, như “service xử lý đơn hàng”:
+JFR lets applications emit custom events via the `jdk.jfr` API when you want visibility into domain operations unknown to the JVM, such as "order processing":
 
 ~~~java
 package com.example.observability;
@@ -595,7 +596,7 @@ public final class OrderProcessingEvent extends Event {
 }
 ~~~
 
-Cách sử dụng trong một service (mã minh họa):
+Usage inside a service (illustrative snippet):
 
 ~~~java
 OrderProcessingEvent event = new OrderProcessingEvent();
@@ -615,13 +616,13 @@ try {
 }
 ~~~
 
-Không ghi email, session ID, raw order payload, Authorization header, access token hoặc tenant secret vào custom event. Nếu cần correlation, dùng identifier không chứa thông tin nhạy cảm và có chính sách retention.
+Never record emails, session IDs, raw order payloads, Authorization headers, access tokens, or tenant secrets in custom events. For correlation, use non-sensitive identifiers with explicit retention policies.
 
-Custom event không mặc nhiên được bật hoặc thu thập ở mọi recording; phải xác minh settings và event enablement. Tránh phát quá nhiều event hoặc giữ full stack traces cho mọi request ở tốc độ rất cao nếu chưa đo overhead.
+Custom events are not automatically enabled or collected in every recording; verify settings and enablement. Avoid emitting extreme volumes or keeping full stack traces on ultra-high-rate requests without measuring overhead.
 
-## 29. Continuous recording với rolling retention
+## 29. Continuous Recording with Rolling Retention
 
-Trong môi trường production cần quan sát các sự cố không dự báo trước, có thể triển khai một JFR recording giới hạn thời gian và dung lượng với cấu hình chi phí thấp:
+In production where unpredicted incidents must be captured, you can run a bounded low-overhead rolling JFR recording:
 
 ~~~bash
 jcmd <JAVA_PID> JFR.start \
@@ -632,7 +633,7 @@ jcmd <JAVA_PID> JFR.start \
     maxsize=512m
 ~~~
 
-Theo phiên bản JDK, recording có thể giữ một cửa sổ dữ liệu gần nhất dựa trên giới hạn `maxage`/`maxsize`. Khi cần chụp sự cố:
+Depending on the JDK version, the recording retains a recent rolling window bounded by `maxage`/`maxsize`. When an incident happens:
 
 ~~~bash
 jcmd <JAVA_PID> JFR.check
@@ -641,223 +642,220 @@ jcmd <JAVA_PID> JFR.dump \
     filename=/secure/jfr/tomcat-window-incident.jfr
 ~~~
 
-Vì recording này không đặt duration, phải có **owner, thời gian lưu, cách dừng và giám sát dung lượng**. Không dùng continuous profile settings hoặc high-cardinality custom events dài hạn mà chưa đánh giá overhead và storage.
+Because this recording lacks a `duration`, establish **an owner, retention rules, stop procedures, and disk monitoring**. Never run continuous `profile` settings or high-cardinality custom events long-term without measuring overhead and storage.
 
-Nếu tổ chức có policy không cho ghi recording liên tục, chỉ dùng chế độ on-demand trong incident window.
+If organizational policy forbids continuous recordings, use on-demand mode strictly inside incident windows.
 
-## 30. Runbook chẩn đoán Tomcat chậm
+## 30. Runbook for Diagnosing a Slow Tomcat
 
-**Tình huống:** p99 latency tăng, 502/504 tại proxy, Tomcat process vẫn còn chạy.
+**Scenario:** p99 latency climbs, proxy reports 502/504s, Tomcat process remains alive.
 
-**Trình tự:**
+**Sequence:**
 
-1. Xác định thời điểm, số instance bị ảnh hưởng, thay đổi deploy/config gần đây.
-2. Xem HTTP error rate/latency theo route, Connector busy threads và health checks.
-3. Kiểm tra CPU, memory RSS, GC pause, JDBC pool và DB/downstream latency.
-4. Tìm đúng Tomcat JVM PID và `jcmd <PID> help` để xác minh quyền/commands.
-5. Nếu nghi CPU/GC/lock ngắn hạn, ghi JFR `settings=profile` trong cửa sổ giới hạn.
-6. Nếu nhiều workers treo, lấy một số thread dumps có kiểm soát.
-7. Nếu nghi native/heap leak, đọc `GC.heap_info` và NMT (nếu bật).
-8. **Chỉ** lấy heap dump nếu có giả thuyết retained-object leak và đã được phê duyệt.
-9. Kết hợp JFR timeline với logs/metrics/traces và DB events.
-10. Chọn xử lý theo bottleneck: SQL/lock, pool wait, GC pressure, CPU hotspot hoặc classloader leak.
-11. Xác minh sau sửa bằng p95/p99, error rate, heap/GC và saturation.
-12. Lưu dữ liệu chẩn đoán vào nơi bảo mật, gắn incident ID và xóa theo retention policy.
+1. Identify timeframe, affected instances, and recent deploy/config changes.
+2. Check per-route HTTP error rates/latencies, Connector busy threads, and health checks.
+3. Inspect CPU, RSS memory, GC pauses, JDBC pool, and DB/downstream latency.
+4. Locate the exact Tomcat JVM PID and run `jcmd <PID> help` to confirm access/commands.
+5. If short-term CPU/GC/locks are suspected, capture a bounded `settings=profile` JFR recording.
+6. If many workers look hung, take a few controlled thread dumps.
+7. If a native/heap leak is suspected, read `GC.heap_info` and NMT (if enabled).
+8. **Only** capture a heap dump with an approved retained-object hypothesis and sufficient disk.
+9. Correlate the JFR timeline with logs/metrics/traces and DB events.
+10. Remediate the verified bottleneck: SQL/locks, pool waits, GC pressure, CPU hotspot, or classloader leak.
+11. Verify post-fix p95/p99, error rate, heap/GC, and saturation.
+12. Store diagnostic artifacts securely tagged with the incident ID and purge per retention policy.
 
-**Không restart trước khi thu thập bằng chứng** nếu không có rủi ro an toàn/dịch vụ khẩn cấp buộc phải phục hồi ngay. Một lần restart có thể làm mất cơ hội tái hiện leak/stack trạng thái cũ. Tuy nhiên, việc bảo vệ người dùng và phục hồi dịch vụ vẫn là ưu tiên: nếu cần restart, nên lấy được tối thiểu evidence trong thời gian cho phép rồi thực hiện theo runbook.
+**Do not restart before collecting evidence** unless urgent safety/availability risks demand immediate recovery. Restarting wipes states needed to reproduce leaks/hung stacks. Still, protecting users comes first: if forced to restart, grab minimal quick evidence first and follow the runbook.
 
-## 31. Case study: CPU cao sau khi nâng cấp WAR
+## 31. Case Study: High CPU After a WAR Upgrade
 
-**Dữ kiện:**
+**Facts:**
 
 ~~~text
 Version:                 shop-v42 -> shop-v43
 HTTP p99:                250 ms -> 1.8 s
 CPU on affected node:    90-100%
-JDBC pool wait:          thấp
-GC pauses:               bình thường
-JFR execution samples:   tập trung trong JSON serialization
+JDBC pool wait:          low
+GC pauses:               normal
+JFR execution samples:   concentrated in JSON serialization
 ~~~
 
-**Giả thuyết:** bản mới tăng CPU cost mỗi request do serialize dữ liệu nhiều hơn hoặc thay đổi DTO graph.
+**Hypothesis:** the new version increases per-request CPU cost by serializing larger data or altered DTO graphs.
 
-**Kiểm chứng:**
+**Verification:**
 
-1. So sánh endpoint/payload mix ở v42 và v43.
-2. Đọc JFR CPU samples trong cùng khoảng tải và CPU quota.
-3. Dùng profiler/JFR tìm hotspot và xem code path.
-4. Kiểm tra số object allocations và GC khi serialize.
-5. Tái hiện trên staging với dữ liệu không nhạy cảm.
-6. Thử tối ưu serialization hoặc rollback có kiểm soát.
-7. Đo RPS/p99/CPU sau thay đổi.
+1. Compare endpoint/payload mix between v42 and v43.
+2. Inspect JFR CPU samples under matched load and CPU quotas.
+3. Use profiler/JFR to isolate hotspot code paths.
+4. Check object allocations and GC during serialization.
+5. Reproduce in staging with non-sensitive data.
+6. Test serialization optimizations or controlled rollback.
+7. Re-measure RPS/p99/CPU afterward.
 
-Không kết luận “Tomcat maxThreads quá thấp” chỉ vì currentThreadsBusy cao; thêm threads có thể tăng CPU contention.
+Do not assume "Tomcat `maxThreads` is too low" just because `currentThreadsBusy` is high; adding threads can worsen CPU contention.
 
-## 32. Case study: CPU thấp nhưng request timeout
+## 32. Case Study: Low CPU Yet Request Timeouts
 
-**Dữ kiện:**
+**Facts:**
 
 ~~~text
-Tomcat worker threads:  bận gần ngưỡng
+Tomcat worker threads:  busy near cap
 CPU:                    20-30%
-JDBC connections:       active đạt max
-DB slow queries:        tăng
-JFR thread/park:        nhiều wait trong DB pool
-HTTP p99:               tăng mạnh
+JDBC connections:       active at max
+DB slow queries:        rising
+JFR thread/park:        heavy waits in DB pool
+HTTP p99:               spiking sharply
 ~~~
 
-**Giả thuyết:** request workers bị block chờ connection/SQL; bão hòa phía database lan lên HTTP layer.
+**Hypothesis:** request workers block waiting on connections/SQL; database saturation propagates up to the HTTP layer.
 
-**Kiểm chứng và xử lý:**
+**Verification and remediation:**
 
-1. Đo JDBC borrow wait, connection hold duration và pool timeouts.
-2. Xem DB query/transaction/lock waits.
-3. Kiểm tra có giữ Connection trong lúc gọi API ngoài không.
-4. Đo thread state qua thread dumps ở các thời điểm khác nhau.
-5. Tối ưu SQL/transaction, trả connection đúng thời điểm.
-6. Chỉ điều chỉnh pool max trong ngân sách DB toàn cluster.
-7. Thử concurrency/admission control và retry backoff.
+1. Measure JDBC borrow waits, connection hold times, and pool timeouts.
+2. Inspect DB query/transaction/lock waits.
+3. Check whether `Connection`s are held across external API calls.
+4. Inspect thread states across multiple timestamped thread dumps.
+5. Optimize SQL/transactions and release connections promptly.
+6. Adjust pool max only within cluster-wide DB capacity.
+7. Apply concurrency/admission control and retry backoffs.
 
-JFR hữu ích để tương quan thời điểm; nhưng **JFR không tự biết từng SQL query** nếu app/driver không phát thông tin thích hợp. Cần DB tracing và metrics riêng.
+JFR helps align timelines, yet **JFR does not automatically know individual SQL queries** unless app/drivers emit corresponding telemetry. Dedicated DB tracing and metrics remain necessary.
 
-## 33. Case study: metaspace tăng sau redeploy
+## 33. Case Study: Metaspace Growing After Redeployments
 
-**Dữ kiện:**
+**Facts:**
 
 ~~~text
-Tomcat instance:        cùng JVM chạy nhiều lần redeploy
-Heap after GC:          tương đối ổn định
-Metaspace usage:        tăng qua từng bản
-Loaded classes:         tăng kéo dài
-Tomcat logs:            cảnh báo thread/background resource không cleanup
+Tomcat instance:        same JVM across multiple redeploys
+Heap after GC:          relatively stable
+Metaspace usage:        growing per release
+Loaded classes:         climbing steadily
+Tomcat logs:            warnings about uncleaned threads/background resources
 ~~~
 
-**Giả thuyết:** ứng dụng cũ hoặc thư viện giữ reference tới webapp classloader sau redeploy.
+**Hypothesis:** old application code or libraries retain references to the webapp classloader post-redeploy.
 
-**Hướng kiểm tra:**
+**Investigation steps:**
 
-1. Ghi lại thời điểm redeploy và trend metaspace/class count.
-2. Xem thread names, MBeans, scheduler và JDBC driver lifecycle.
-3. Đối chiếu các lần GC/class unloading với JFR/GC metrics.
-4. Dùng NMT Class category nếu NMT được bật, không chỉ nhìn RSS.
-5. Nếu cần xác định references, cân nhắc heap dump theo incident policy.
-6. Sửa lifecycle cleanup (`ServletContextListener` hoặc cơ chế framework).
-7. Thử nhiều chu kỳ redeploy trên staging và theo dõi metaspace sau GC.
+1. Log redeploy timestamps alongside metaspace/class count trends.
+2. Inspect thread names, MBeans, schedulers, and JDBC driver lifecycles.
+3. Align GC/class unloading events with JFR/GC metrics.
+4. Inspect NMT `Class` category if NMT is enabled, rather than relying solely on RSS.
+5. If reference paths are needed, consider a heap dump per incident policy.
+6. Fix lifecycle cleanup (`ServletContextListener` or framework hooks).
+7. Run multiple redeploy cycles in staging and monitor post-GC metaspace.
 
-Không tự tăng `MaxMetaspaceSize` để che leak mà không có kế hoạch điều tra; JVM có thể tiếp tục tăng đến giới hạn mới.
+Never raise `MaxMetaspaceSize` merely to mask a leak without investigation; the JVM will simply climb to the higher cap.
 
-## 34. Khi command không chạy: xử lý lỗi công cụ
+## 34. When Commands Fail: Troubleshooting Tooling Errors
 
-| Hiện tượng | Khả năng thường gặp | Cách kiểm tra |
+| Symptom | Common possibilities | What to check |
 |---|---|---|
-| `jcmd: command not found` | Image chỉ có JRE hoặc PATH sai | JDK tools, image manifest, PATH |
-| `Could not attach to process` | Khác OS user/namespace, attach bị chặn | PID, permission, security policy |
-| Không thấy Tomcat trong `jcmd -l` | PID namespace hoặc user visibility | `ps`, container PID mapping |
-| `Unknown diagnostic command` | JVM/version không hỗ trợ | `jcmd <PID> help` |
-| `JFR.start` báo không ghi được file | Directory không tồn tại hoặc permission/disk | Mount, disk quota, JVM user |
-| Không thấy expected JFR event | Settings tắt event, threshold/sampling | `jfr summary`, metadata, settings |
-| `VM.native_memory` không bật | NMT chưa enabled lúc startup | JVM startup flags và restart plan |
-| `GC.heap_dump` rất chậm | Heap lớn, GC/safepoint, disk I/O | Maintenance window, disk headroom |
-| JFR file quá lớn | Event quá chi tiết/retention dài | `maxsize`, duration, settings |
-| JFR không có dữ liệu incident | Ghi sai node/khung giờ hoặc recording đã dừng | Node ID, clocks, duration, event summary |
-| JVM chết trước khi dump | Crash/OOMKill | GC/crash logs, container logs, system metrics |
-| GUI JMC không mở file | Version/tool mismatch hoặc file không hoàn chỉnh | JDK/JMC compatibility, file integrity |
+| `jcmd: command not found` | Image only has JRE or wrong `PATH` | JDK tools, image manifest, `PATH` |
+| `Could not attach to process` | Mismatched OS user/namespace, attach blocked | PID, permissions, security policy |
+| Tomcat missing from `jcmd -l` | PID namespace or user visibility | `ps`, container PID mapping |
+| `Unknown diagnostic command` | Unsupported by JVM/version | `jcmd <PID> help` |
+| `JFR.start` cannot write file | Missing directory or permission/disk issue | Mounts, disk quota, JVM user |
+| Expected JFR events missing | Disabled in settings, high threshold/sampling | `jfr summary`, metadata, settings |
+| `VM.native_memory` disabled | NMT not enabled at startup | JVM startup flags and restart plan |
+| `GC.heap_dump` very slow | Large heap, GC/safepoint, disk I/O | Maintenance window, disk headroom |
+| JFR file too huge | Overly verbose events/long retention | `maxsize`, `duration`, `settings` |
+| JFR lacks incident data | Wrong node/window or recording stopped | Node ID, clocks, duration, event summary |
+| JVM died before dump | Crash/OOMKill | GC/crash logs, container logs, system metrics |
+| JMC GUI fails to open file | Version/tool mismatch or truncated file | JDK/JMC compatibility, file integrity |
 
-Không làm giảm an toàn production bằng cách tắt SELinux, bỏ RBAC hoặc chạy container privileged chỉ để một lệnh `jcmd` thành công. Cần phương án debug được phê duyệt và kiểm soát quyền.
+Never weaken production security—disabling SELinux, bypassing RBAC, or running privileged containers—just to make `jcmd` succeed. Establish an approved, permission-controlled debugging workflow.
 
-## 35. Dữ liệu chẩn đoán có thể chứa thông tin nhạy cảm
+## 35. Diagnostic Data Can Contain Sensitive Information
 
-JFR, heap dump, thread dump và command output có thể chứa dữ liệu nội bộ:
+JFR files, heap dumps, thread dumps, and command outputs can expose internal data:
 
-- Tên class/method/package, hostname/IP/port, đường dẫn file.
-- Tên thread, kết quả exception, stack frames.
-- Chuỗi hoặc objects chứa session/token/password trong heap dump.
-- Giá trị JVM system properties, environment, command-line flags.
-- Một phần nội dung từ custom JFR events do ứng dụng tạo.
-- Thông tin tài nguyên mạng hoặc lịch sử giao tiếp dịch vụ.
+- Class/method/package names, hostnames/IPs/ports, file paths.
+- Thread names, exception messages, stack frames.
+- Strings or objects holding sessions/tokens/passwords in heap dumps.
+- JVM system properties, environment variables, command-line flags.
+- Application data written into custom JFR events.
+- Network topologies or service interaction histories.
 
-Do đó:
+Therefore:
 
-1. Chỉ người có quyền mới được thu thập file.
-2. Dùng directory riêng với filesystem permissions tối thiểu.
-3. Truyền file qua kênh mã hóa/được phê duyệt.
-4. Không upload lên public paste sites hoặc dịch vụ “online heap analyzer”.
-5. Không attach file raw vào issue tracker mở rộng khi chưa rà soát.
-6. Gắn file với incident, thời điểm, node, JDK/Tomcat version **không ghi secret**.
-7. Giới hạn retention và xóa theo chính sách khi hoàn tất.
-8. Nếu cần chia sẻ, thực hiện redaction/anonymization được kiểm chứng, đặc biệt với dumps.
-9. Không bật logging quá chi tiết rồi để lâu vô hạn chỉ để “dễ debug”.
-10. Kiểm tra quyền của nơi lưu bản sao, snapshot, backup và artifact CI.
+1. Allow only authorized personnel to collect diagnostic files.
+2. Use dedicated directories with least-privilege filesystem permissions.
+3. Transfer files via encrypted, approved channels.
+4. Never upload to public paste sites or "online heap analyzers."
+5. Never attach raw files to broad issue trackers without review.
+6. Label files with incident ID, timestamp, node, and JDK/Tomcat versions **without secrets**.
+7. Enforce retention limits and delete per policy when finished.
+8. If sharing is needed, apply verified redaction/anonymization, especially on dumps.
+9. Never leave verbose debugging enabled indefinitely just for convenience.
+10. Audit access controls on copies, snapshots, backups, and CI artifacts.
 
-Một file `.jfr` thường ít trực tiếp chứa object values hơn heap dump, nhưng **không phải vì thế mặc nhiên vô hại hoặc công khai được**. Custom events có thể chứa bất kỳ field mà ứng dụng ghi vào.
+A `.jfr` file exposes raw object values far less directly than a heap dump, yet **is still not automatically harmless or public**. Custom events can contain anything the app writes into them.
 
-## 36. Thực hành staging: so sánh CPU, GC và blocking
+## 36. Staging Practice: Comparing CPU, GC, and Blocking
 
-**Môi trường:** Tomcat chạy trên JDK 17/21 trong một staging instance, ứng dụng demo có ba endpoint độc lập: CPU-intensive calculation, JDBC query có thời gian chờ được điều khiển và một endpoint bình thường. Không dùng dữ liệu production hay tạo tải trên hệ thống chia sẻ ngoài thẩm quyền.
+**Environment:** Tomcat on JDK 17/21 in staging with a demo app exposing three isolated endpoints: CPU-intensive calculation, controlled-delay JDBC query, and a normal baseline endpoint. Never use production data or stress shared systems without authorization.
 
-### Bước A — baseline
+### Step A — Baseline
 
-1. Xác định đúng PID của Tomcat và quyền dùng `jcmd`.
-2. Ghi JDK/Tomcat version, CPU/memory limits.
-3. Quan sát CPU, GC, busy threads và HTTP p95/p99 khi tải thấp.
-4. Ghi JFR default ngắn trên baseline.
-5. Dùng `jfr summary` kiểm tra file đã ghi và event types.
+1. Verify Tomcat PID and `jcmd` permissions.
+2. Record JDK/Tomcat versions and CPU/memory limits.
+3. Observe CPU, GC, busy threads, and HTTP p95/p99 at low load.
+4. Capture a brief `default` JFR recording on baseline.
+5. Run `jfr summary` to inspect recorded event types.
 
-### Bước B — thử CPU-intensive
+### Step B — Test CPU-Intensive Load
 
-1. Tăng tải endpoint CPU-only trong mức giới hạn lab.
-2. Ghi JFR profile ngắn có duration và maxsize rõ ràng.
-3. Xem CPU load và execution samples.
-4. Kiểm tra p95/p99, process CPU, container throttling.
-5. Giảm độ nặng code hoặc giới hạn concurrency; đo lại.
+1. Ramp load on the CPU endpoint within lab limits.
+2. Capture a short `profile` JFR with explicit `duration` and `maxsize`.
+3. Inspect CPU load and execution samples.
+4. Check p95/p99, process CPU, and container throttling.
+5. Optimize code or cap concurrency; re-measure.
 
-### Bước C — thử blocking
+### Step C — Test Blocking Load
 
-1. Dùng một DataSource lab có số connection nhỏ và query mô phỏng chậm.
-2. Tăng request concurrency có kiểm soát.
-3. Lấy thread dump; tìm workers chờ JDBC pool.
-4. Đọc pool borrow metrics, slow query và JFR blocking events.
-5. Rút ngắn hold time hoặc điều chỉnh admission control; đo lại.
+1. Use a lab `DataSource` with few connections and a simulated slow query.
+2. Ramp concurrency in a controlled way.
+3. Capture a thread dump; find workers waiting on the JDBC pool.
+4. Read pool borrow metrics, slow query logs, and JFR blocking events.
+5. Shorten hold times or apply admission control; re-measure.
 
-### Bước D — thử heap/native trends
+### Step D — Test Heap/Native Trends
 
-1. Tăng lượng object allocation trong lab với giới hạn an toàn.
-2. Quan sát heap after-GC, GC pauses và RSS.
-3. Nếu NMT đã bật từ startup, lấy baseline/summary diff.
-4. Không cần heap dump trừ khi bài thực hành yêu cầu retained-object analysis và có đủ disk/permission.
-5. Kết thúc recording, kiểm tra và xóa artifacts theo policy.
+1. Safely increase object allocations in the lab.
+2. Watch post-GC heap, GC pauses, and RSS.
+3. If NMT was enabled at startup, take a baseline/summary diff.
+4. Skip heap dumps unless the exercise requires retained-object analysis with ample disk/permissions.
+5. Stop recordings, inspect, and purge artifacts per policy.
 
-### Kết quả cần nộp
+### Deliverable Summary
 
-Một báo cáo thí nghiệm nên có table: workload, thời gian, RPS, p95/p99, CPU, GC pause, busy threads, JDBC wait, JFR evidence, giả thuyết, thay đổi và kết quả. Phải phân biệt **sự kiện đã đo được** với **suy luận từ dữ kiện**.
+An experiment report should include a table with workload, timeframe, RPS, p95/p99, CPU, GC pauses, busy threads, JDBC waits, JFR evidence, hypothesis, change, and outcome. Separate **measured facts** from **inferences**.
 
-## 37. Checklist production cho JFR và jcmd
+## 37. Production Checklist for JFR and `jcmd`
 
-- [ ] Đã xác định đúng Tomcat JVM PID, OS user và container namespace.
-- [ ] Đã đọc `jcmd <PID> help` cho đúng JDK/version đang chạy.
-- [ ] Phân biệt được `jcmd`/JFR/`jfr` CLI/JMC/GC log/thread dump/heap dump.
-- [ ] Biết `Xmx` không bằng RSS, có non-heap/native memory.
-- [ ] Có baseline HTTP SLI, busy threads, GC, CPU, JDBC pool trước khi thu JFR.
-- [ ] Thu JFR đúng thời điểm symptom, đặt duration/maxsize và settings hợp lý.
-- [ ] Có thư mục ghi JFR riêng, quyền tối thiểu và đủ dung lượng.
-- [ ] Không bật profile/custom events quá chi tiết lâu dài mà chưa đánh giá overhead.
-- [ ] Đã kiểm tra JFR.check, JFR.dump và file JFR summary sau thu.
-- [ ] Không kết luận event vắng mặt đồng nghĩa hiện tượng không tồn tại.
-- [ ] Với CPU, kết hợp JFR execution samples với process CPU và request metrics.
-- [ ] Với blocking, kết hợp thread dump, pool metrics, DB waits và traces.
-- [ ] Với GC/heap, kết hợp JFR GC events, GC logs và heap trends.
-- [ ] Với native memory, biết NMT phải bật từ startup và không bao phủ mọi allocation.
-- [ ] Không chạy heap dump/histogram trên production không có approval và disk budget.
-- [ ] Không tự coi “Metaspace tăng” là classloader leak nếu chưa xác định references.
-- [ ] Khi redeploy, kiểm tra cleanup threads, executors, drivers, MBeans và ThreadLocals.
-- [ ] Không mở JMX/attach port hay cấp đặc quyền mới chỉ để thu dữ liệu.
-- [ ] File JFR/dumps có classification, access control, encryption và retention.
-- [ ] Không đưa secrets/PII vào custom JFR events hoặc công khai raw command output.
-- [ ] Có runbook thu thập tối thiểu trước restart, cùng phương án phục hồi khi khẩn cấp.
-- [ ] Sau sửa lỗi, đã kiểm tra p95/p99, error rate, CPU, heap/GC và saturation.
-- [ ] Kết quả chẩn đoán ghi rõ **quan sát**, **giả thuyết** và **bằng chứng xác minh**.
+- [ ] Verified exact Tomcat JVM PID, OS user, and container namespace.
+- [ ] Checked `jcmd <PID> help` for the exact running JDK/version.
+- [ ] Distinguished `jcmd`/JFR/`jfr` CLI/JMC/GC logs/thread dumps/heap dumps.
+- [ ] Understood `Xmx` does not equal RSS due to non-heap/native memory.
+- [ ] Recorded baseline HTTP SLIs, busy threads, GC, CPU, and JDBC pool before JFR.
+- [ ] Captured JFR aligned with symptoms using bounded `duration`/`maxsize` and sensible `settings`.
+- [ ] Provisioned a private JFR directory with minimal permissions and sufficient space.
+- [ ] Avoided leaving verbose `profile`/custom events running long-term without overhead evaluation.
+- [ ] Verified `JFR.check`, `JFR.dump`, and `jfr summary` afterward.
+- [ ] Remembered absent events do not prove an issue did not occur.
+- [ ] For CPU, paired JFR execution samples with process CPU and request metrics.
+- [ ] For blocking, paired thread dumps with pool metrics, DB waits, and traces.
+- [ ] For GC/heap, paired JFR GC events with GC logs and heap trends.
+- [ ] For native memory, remembered NMT requires startup flags and misses external allocators.
+- [ ] Never ran production heap dumps/histograms without approval and disk budgets.
+- [ ] Did not automatically call "rising Metaspace" a classloader leak without tracing references.
+- [ ] Checked thread, executor, driver, MBean, and `ThreadLocal` cleanup on redeploy.
+- [ ] Did not open JMX/attach ports or escalate privileges merely to collect diagnostics.
+- [ ] Applied classification, access control, encryption, and retention to JFR/dump files.
+- [ ] Kept secrets/PII out of custom JFR events and avoided exposing raw command outputs.
+- [ ] Maintained a runbook for quick minimal capture before restarts, with emergency recovery steps.
+- [ ] Verified post-fix p95/p99, error rates, CPU, heap/GC, and saturation.
+- [ ] Recorded **observations**, **hypotheses**, and **verifying evidence** cleanly.
 
-**Kết luận:** `jcmd` cho phép hỏi trạng thái và kích hoạt các công cụ chẩn đoán trên JVM Tomcat đang chạy; **JFR** ghi lại chuỗi sự kiện CPU, GC, allocation, thread/lock và I/O để phân tích theo thời gian. Nhưng một JFR recording không thay thế heap dump, NMT, access logs, database metrics hoặc tracing. Quy trình hiệu quả là **xác định symptom → chọn công cụ ít xâm lấn nhất → thu thập trong giới hạn an toàn → đối chiếu nhiều nguồn → kiểm chứng giả thuyết → bảo vệ dữ liệu chẩn đoán**. Cách làm này giúp giải quyết sự cố bộ nhớ và hiệu năng Tomcat mà không vô tình tạo thêm rủi ro cho production.
-
-
-
+**Conclusion:** `jcmd` lets you query state and invoke diagnostics on a running Tomcat JVM; **JFR** records timelines of CPU, GC, allocations, thread/lock waits, and I/O over time. Yet a JFR recording does not replace heap dumps, NMT, access logs, database metrics, or tracing. An effective workflow is **identify symptom → pick least intrusive tool → collect within safe bounds → correlate multiple sources → verify hypothesis → protect diagnostic data**. This approach resolves Tomcat memory and performance incidents without introducing new production risks.

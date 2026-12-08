@@ -1,349 +1,349 @@
-# Rà soát cấu hình, lưu bằng chứng và đối chiếu yêu cầu tuân thủ
+# Configuration Review, Evidence Preservation, and Compliance Alignment
 
-> **Chương:** Bảo vệ dữ liệu và bí mật  
+> **Chapter:** Data and Secrets Protection  
 > **Module:** CLOUD_PROVIDERS_ALIBABA  
-> **Bối cảnh:** Thiết kế và vận hành ứng dụng trên Alibaba Cloud qua tài khoản, RAM, VPC, ECS, OSS, cơ sở dữ liệu, container, serverless và tích hợp sự kiện. Ví dụ trong bài là ứng dụng Java/Spring Boot chạy trên Container Service for Kubernetes (ACK), lưu đơn hàng trong ApsaraDB RDS, hóa đơn trên OSS và sử dụng KMS/Secrets Manager để bảo vệ bí mật.
+> **Context:** Designing and operating applications on Alibaba Cloud across accounts, RAM, VPC, ECS, OSS, databases, containers, serverless, and event integration. Examples use a Java/Spring Boot application running on Container Service for Kubernetes (ACK), storing orders in ApsaraDB RDS, invoices in OSS, and using KMS/Secrets Manager to protect secrets.
 
-## 1. Bài toán: cấu hình được khai báo chưa chắc là cấu hình đang chạy
+## 1. The Problem: Declared Configuration May Not Be What Is Running
 
-Một nhóm phát triển cho rằng bucket OSS chứa hóa đơn đã ở chế độ private vì Terraform/ROS mô tả như vậy. Tuy nhiên, một quản trị viên vừa đổi bucket policy trực tiếp trên console, hoặc một object cụ thể có quyền đọc công khai. Tương tự, tài khoản ứng dụng được mô tả là chỉ đọc RDS nhưng bản credential đang chạy trong Pod lại dùng tài khoản có quyền thay đổi schema.
+A development team believes the OSS bucket storing invoices is private because Terraform/ROS declares it so. However, an administrator just edited the bucket policy directly in the console, or one specific object carries public read permissions. Similarly, an application DB account is documented as read-only, yet the credential running inside the Pod actually uses an account with schema-altering privileges.
 
-Khi có đợt kiểm tra bảo mật hoặc đánh giá tuân thủ, câu trả lời **“chúng tôi đã cấu hình an toàn”** không đủ. Người kiểm tra cần biết:
+During a security audit or compliance assessment, saying **"we configured it securely"** is not enough. Reviewers need to know:
 
-1. **Yêu cầu nào** áp dụng cho dữ liệu, dịch vụ và môi trường này?
-2. **Control nào** được thiết kế để đáp ứng yêu cầu?
-3. **Cấu hình thực tế nào** đã được kiểm tra, tại tài khoản, region, resource và thời điểm nào?
-4. **Bằng chứng nào** chứng minh control thực sự đang hoạt động?
-5. **Ai đã kiểm tra**, phát hiện sai lệch gì, khắc phục ra sao và lần kiểm tra lại cho kết quả gì?
-6. **Ai chịu trách nhiệm** nếu control chưa đạt hoặc có ngoại lệ được chấp thuận?
+1. **Which requirements** apply to this data, service, and environment?
+2. **Which controls** were designed to satisfy those requirements?
+3. **Which actual configurations** were inspected, in which account, region, resource, and at what timestamp?
+4. **What evidence** proves the control is genuinely operating?
+5. **Who verified it**, what deviations were found, how were they remediated, and what did the retest show?
+6. **Who is accountable** if a control fails or has an approved exception?
 
-Bài học **“Rà soát cấu hình, lưu bằng chứng và đối chiếu yêu cầu tuân thủ”** giúp xây dựng một quy trình có thể thực hiện nhiều lần và có thể kiểm toán. Phạm vi của module **CLOUD_PROVIDERS_ALIBABA** là hạ tầng và ứng dụng trên Alibaba Cloud; vì vậy các ví dụ chú trọng quyền truy cập dữ liệu, mã hóa, secrets, mạng, sao lưu, audit và dịch vụ managed cloud.
+The lesson **"Configuration Review, Evidence Preservation, and Compliance Alignment"** helps establish a repeatable, auditable review workflow. Within the **CLOUD_PROVIDERS_ALIBABA** module, scope covers Alibaba Cloud infrastructure and applications; examples emphasize data access permissions, encryption, secrets, networking, backups, auditing, and managed cloud services.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Tổ chức một cuộc rà soát dựa trên **tài sản → dữ liệu → yêu cầu → control → phép kiểm tra → bằng chứng → kết luận**.
-- Kiểm tra khác biệt giữa cấu hình mong muốn trong IaC và trạng thái vận hành thực tế trên Alibaba Cloud.
-- Xây dựng ma trận yêu cầu–kiểm soát–bằng chứng cho RAM, KMS, OSS, RDS, ACK và log/audit.
-- Lưu bằng chứng có metadata, toàn vẹn, giới hạn quyền đọc và thời hạn lưu phù hợp.
-- Phân biệt **compliant theo một rule**, **đạt một control**, và **đáp ứng toàn bộ nghĩa vụ tuân thủ**.
-- Xử lý drift, phát hiện, ngoại lệ, kiểm tra lại và tái đánh giá sau thay đổi.
+- Organize reviews around **asset → data → requirement → control → test → evidence → conclusion**.
+- Detect discrepancies between desired IaC config and live runtime state on Alibaba Cloud.
+- Build a requirement–control–evidence matrix across RAM, KMS, OSS, RDS, ACK, and logs/audits.
+- Store evidence with proper metadata, integrity, restricted read access, and retention.
+- Distinguish **compliant with a single rule**, **passing a control**, and **satisfying full compliance obligations**.
+- Handle drift, findings, exceptions, retesting, and re-evaluation after changes.
 
-## 2. Các khái niệm cần phân biệt
+## 2. Concepts That Must Be Distinguished
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| **Requirement** | Điều kiện phải đáp ứng từ chính sách, hợp đồng, tiêu chuẩn hoặc quy định áp dụng | Hóa đơn chứa dữ liệu cá nhân phải được hạn chế truy cập |
-| **Control** | Biện pháp quản lý/kỹ thuật được chọn để đáp ứng requirement | OSS private, phân quyền RAM, kiểm tra quyền cấp signed URL |
-| **Configuration** | Thiết lập hiện tại của resource hoặc ứng dụng | Block Public Access, bucket policy, KMS key, RDS whitelist |
-| **Test / Assessment** | Phép kiểm tra có tiêu chí pass/fail | Thử người dùng B tải hóa đơn của A phải bị từ chối |
-| **Evidence** | Dữ liệu chứng minh phép kiểm tra tại phạm vi và thời điểm cụ thể | JSON cấu hình đã che thông tin nhạy cảm, kết quả test, log audit |
-| **Finding** | Sai lệch so với control/requirement | Tài khoản DB dùng quyền DDL không cần thiết |
-| **Exception** | Chấp thuận rủi ro có thẩm quyền, phạm vi và thời hạn | Chưa áp dụng mã hóa bổ sung cho một dữ liệu không nhạy cảm theo chính sách |
-| **Remediation** | Hành động sửa phát hiện | Thu hẹp RAM policy, đưa secret vào KMS |
-| **Retest** | Đánh giá lại sau thay đổi | Kiểm tra policy thực tế và thử thao tác bị từ chối |
-| **Attestation** | Xác nhận của người chịu trách nhiệm về điều đã đánh giá | Chủ sở hữu hệ thống xác nhận evidence pack và rủi ro tồn dư |
+| **Requirement** | Obligation from policy, contract, standard, or applicable regulation | Invoices containing personal data must have restricted access |
+| **Control** | Administrative/technical safeguard chosen to satisfy a requirement | Private OSS, RAM least privilege, signed URL ownership check |
+| **Configuration** | Current settings of a resource or application | Block Public Access, bucket policy, KMS key, RDS allowlist |
+| **Test / Assessment** | Check with pass/fail criteria | Attempting user B downloading user A's invoice must be denied |
+| **Evidence** | Data proving the test within a given scope and timestamp | Redacted config JSON, test results, audit logs |
+| **Finding** | Deviation from a control or requirement | DB account holds unnecessary DDL privileges |
+| **Exception** | Authorized, scoped, time-bound risk acceptance | Temporarily waiving extra encryption on non-sensitive data per policy |
+| **Remediation** | Action fixing a finding | Narrow RAM policy, move secret into KMS |
+| **Retest** | Re-evaluation after remediation | Inspect live policy and test denied operation again |
+| **Attestation** | Accountable owner's sign-off on what was assessed | System owner signs off on evidence pack and residual risks |
 
-**Sự khác biệt quan trọng:** một rule của Cloud Config hiển thị **COMPLIANT** chỉ cho biết resource thỏa logic của rule tại thời điểm đánh giá đó. Nó không tự chứng minh API không có lỗi truy cập chéo tenant, secrets không từng bị lộ, hoặc toàn bộ hệ thống đáp ứng ISO 27001, PCI DSS hay yêu cầu pháp luật.
+**Crucial distinction:** a Cloud Config rule showing **COMPLIANT** indicates only that the resource satisfied that rule's logic at evaluation time. It does not prove the API lacks cross-tenant access bugs, secrets never leaked, or the entire system complies with ISO 27001, PCI DSS, or statutory law.
 
-Một control có thể cần **nhiều bằng chứng**: bucket private là một phần; service cấp URL tải hóa đơn vẫn cần kiểm tra quyền người dùng. Một evidence có thể hỗ trợ **nhiều yêu cầu**; nhưng không được tái sử dụng tùy tiện nếu phạm vi và thời gian không phù hợp.
+One control may require **multiple pieces of evidence**: a private bucket is one piece; the service issuing invoice download URLs must still verify user permissions. One piece of evidence may support **multiple requirements**, but must never be reused carelessly if scope or recency no longer applies.
 
-## 3. Kiến trúc mẫu và ranh giới cuộc rà soát
+## 3. Sample Architecture and Review Boundaries
 
-Giả định hệ thống có luồng:
+Assume the system follows this flow:
 
 ~~~mermaid
 flowchart LR
-    U["Khách hàng"] -->|"HTTPS"| ALB["ALB / Ingress"]
+    U["Customer"] -->|"HTTPS"| ALB["ALB / Ingress"]
     ALB --> APP["ACK: Java checkout-api"]
-    APP -->|"TLS + DB account"| RDS[("RDS đơn hàng")]
-    APP -->|"STS / RAM role"| OSS[("OSS hóa đơn private")]
-    APP -->|"Quyền hạn chế"| KMS["KMS / Secrets Manager"]
+    APP -->|"TLS + DB account"| RDS[("Orders RDS")]
+    APP -->|"STS / RAM role"| OSS[("Private OSS invoices")]
+    APP -->|"Scoped permissions"| KMS["KMS / Secrets Manager"]
     CI["CI/CD + ACR"] --> APP
     AUD["ActionTrail + Cloud Config"] --> EV["SLS/OSS Evidence Store"]
     APP --> LOG["SLS application logs"]
     REV["Reviewer"] -->|"Read-only, audit"| EV
 ~~~
 
-Một bảng scope tối thiểu:
+Minimum scoping table:
 
-| Asset | Dữ liệu | Môi trường | Owner | Mức ảnh hưởng |
+| Asset | Data | Environment | Owner | Impact Level |
 |---|---|---|---|---|
-| checkout-api | Định danh và trạng thái đơn | ACK production | Checkout team | Cao |
-| invoice-bucket | Hóa đơn, có thể chứa dữ liệu cá nhân | OSS production | Billing team | Rất cao |
-| orders-db | Đơn hàng và dữ liệu khách | RDS production | DBA/Data owner | Rất cao |
-| service role | Quyền truy cập dữ liệu và secret | RAM/ACK production | Platform team | Cao |
-| app-secret | Credential hoặc API key cần bảo vệ | KMS/Secrets Manager | Security/Platform | Cao |
-| audit project | Lịch sử thay đổi và log phục vụ điều tra | ActionTrail/SLS | Security Operations | Cao |
-| pipeline | Build/deploy và quyền sửa cấu hình | CI/CD, ACR | DevOps | Cao |
+| `checkout-api` | Order identifiers and statuses | ACK production | Checkout team | High |
+| `invoice-bucket` | Invoices, potentially containing personal data | OSS production | Billing team | Very High |
+| `orders-db` | Orders and customer data | RDS production | DBA/Data owner | Very High |
+| `service role` | Data and secret access rights | RAM/ACK production | Platform team | High |
+| `app-secret` | Credentials or API keys to protect | KMS/Secrets Manager | Security/Platform | High |
+| `audit project` | Change history and logs for investigations | ActionTrail/SLS | Security Operations | High |
+| `pipeline` | Build/deploy and config-edit permissions | CI/CD, ACR | DevOps | High |
 
-Phạm vi đánh giá phải ghi **Alibaba Cloud account**, **region**, **VPC**, **cluster/namespace**, **resource ID**, **deployment version/image digest**, **data owner** và khoảng thời gian. Mọi tài khoản/subaccount và region liên quan cần được liệt kê; resource tồn tại ở region phụ hoặc môi trường disaster recovery không tự nằm trong phạm vi nếu chưa được khai báo.
+Assessment scope must record **Alibaba Cloud account**, **region**, **VPC**, **cluster/namespace**, **resource ID**, **deployment version/image digest**, **data owner**, and timeframe. Every relevant account/subaccount and region must be listed; resources in secondary regions or disaster recovery environments are not implicitly in scope unless declared.
 
-### 3.1. Phân loại dữ liệu trước khi chọn control
+### 3.1. Classifying Data Before Selecting Controls
 
-Một mô hình phân loại nội bộ minh họa:
+Illustrative internal classification model:
 
-- **Public:** dữ liệu công khai theo thiết kế, đã được phê duyệt.
-- **Internal:** cấu hình, tài liệu vận hành và dữ liệu phục vụ nhân viên, không dành cho Internet.
-- **Confidential:** danh tính người dùng, hợp đồng, hóa đơn, số điện thoại, dữ liệu giao dịch.
-- **Restricted:** secrets, private keys, khóa mã hóa, dữ liệu chịu yêu cầu pháp lý/kinh doanh đặc biệt.
+- **Public:** intentionally public data, formally approved.
+- **Internal:** configs, operational docs, and employee-facing data, not intended for the Internet.
+- **Confidential:** user identities, contracts, invoices, phone numbers, transaction data.
+- **Restricted:** secrets, private keys, encryption keys, data subject to strict legal/business mandates.
 
-Từng tổ chức cần định nghĩa mức phân loại theo chính sách của mình. Một bucket “không chứa PII” không mặc nhiên được phép public: còn phải xem dữ liệu kinh doanh, khả năng suy luận, metadata, quyền sở hữu và yêu cầu hợp đồng.
+Each organization defines classification tiers per policy. A bucket "containing no PII" is not automatically allowed to be public: business sensitivity, inference risk, metadata, ownership, and contractual terms still apply.
 
-### 3.2. Dòng đời dữ liệu cần được kiểm tra
+### 3.2. Data Lifecycle That Must Be Reviewed
 
 ~~~mermaid
 flowchart LR
-    C["Thu thập"] --> T["Truyền"]
-    T --> S["Lưu trữ"]
-    S --> P["Xử lý / chia sẻ"]
-    P --> A["Lưu trữ dài hạn"]
-    A --> D["Xóa / hết hạn"]
+    C["Collection"] --> T["Transit"]
+    T --> S["Storage"]
+    S --> P["Processing / sharing"]
+    P --> A["Long-term retention"]
+    A --> D["Deletion / expiration"]
     S --> B["Backup / DR"]
-    B --> X["Phục hồi có kiểm soát"]
+    B --> X["Controlled recovery"]
     X --> S
 ~~~
 
-Rà soát chỉ tập trung vào encryption at rest sẽ bỏ sót nhiều điểm: bản sao dữ liệu trong log, dữ liệu truyền tới webhook, file backup tồn tại quá hạn, môi trường thử nghiệm dùng dữ liệu thật, hoặc quyền truy cập dữ liệu đã nghỉ việc.
+Reviewing only encryption at rest misses many gaps: data copies in logs, webhook payloads, overdue backups, test environments holding production data, or former employees retaining access.
 
-## 4. Quy trình rà soát tám bước có thể lặp lại
+## 4. Repeatable Eight-Step Review Workflow
 
 ~~~mermaid
 flowchart TD
-    A["1. Xác định phạm vi và yêu cầu"] --> B["2. Lập catalog controls và chủ sở hữu"]
-    B --> C["3. Lấy baseline / trạng thái mong muốn"]
-    C --> D["4. Thu trạng thái thực tế bằng quyền read-only"]
-    D --> E["5. Kiểm tra và thu bằng chứng"]
-    E --> F{"Control đạt?"}
-    F -- "Không / thiếu dữ liệu" --> G["6. Ghi finding và xử lý"]
+    A["1. Define scope and requirements"] --> B["2. Build control catalog and owners"]
+    B --> C["3. Gather baseline / desired state"]
+    C --> D["4. Collect actual state via read-only access"]
+    D --> E["5. Test and collect evidence"]
+    E --> F{"Control passed?"}
+    F -- "No / missing data" --> G["6. Log finding and remediate"]
     G --> E
-    F -- "Đạt" --> H["7. Đối chiếu requirements, review bằng chứng"]
-    H --> I["8. Phê duyệt và giám sát drift"]
+    F -- "Yes" --> H["7. Map to requirements, review evidence"]
+    H --> I["8. Approve and monitor drift"]
     I --> D
 ~~~
 
-**Bước 1 – Scope và nguồn nghĩa vụ:** xác định hệ thống, loại dữ liệu, region, người sở hữu dữ liệu, phiên bản release và các yêu cầu đang áp dụng. Không mặc định một bộ tiêu chuẩn quốc tế áp dụng cho mọi sản phẩm.
+**Step 1 – Scope and obligation sources:** identify systems, data types, regions, data owners, release versions, and applicable requirements. Never assume a single international standard applies identically to every product.
 
-**Bước 2 – Control catalog:** mỗi yêu cầu gắn với ID control, mục tiêu, tài sản, phương pháp test, tần suất, owner và điều kiện pass/fail.
+**Step 2 – Control catalog:** link each requirement to a control ID, objective, asset, test method, cadence, owner, and pass/fail criteria.
 
-**Bước 3 – Baseline:** lấy IaC, policy chuẩn, kiến trúc được phê duyệt và danh sách thay đổi dự kiến. Đây là nguồn mô tả “mong muốn”, chưa phải bằng chứng về trạng thái thật.
+**Step 3 – Baseline:** gather IaC, standard policies, approved architectures, and planned changes. This describes "intent", not evidence of live state.
 
-**Bước 4 – Actual state:** kiểm tra cấu hình từ các API/console Alibaba Cloud, Kubernetes API, hệ thống DB hoặc nguồn quan sát có thẩm quyền. Dùng tài khoản chỉ đọc khi có thể.
+**Step 4 – Actual state:** inspect live settings from Alibaba Cloud APIs/consoles, Kubernetes APIs, DB systems, or authoritative telemetry. Use read-only accounts wherever possible.
 
-**Bước 5 – Evidence capture:** lưu kết quả cùng timestamp UTC, resource identity, công cụ/phiên bản, người thu, phương pháp, kết luận và checksum. Với control hành vi, cần negative test hoặc kiểm tra thực thi, không chỉ chụp màn hình cài đặt.
+**Step 5 – Evidence capture:** store results with UTC timestamps, resource identities, tool/version, collector identity, method, conclusion, and checksum. Behavioral controls require negative tests or runtime checks, not merely settings screenshots.
 
-**Bước 6 – Remediation:** ghi finding, tác động, owner, mức ưu tiên, ticket, phương án khắc phục, thời hạn và retest. Không sửa lén trong lúc chỉ làm nhiệm vụ đánh giá.
+**Step 6 – Remediation:** log finding, impact, owner, priority, ticket, fix plan, due date, and retest. Never silently fix settings mid-assessment without recording the deviation.
 
-**Bước 7 – Mapping và review:** đánh giá evidence có thực sự chứng minh requirement đúng phạm vi, đủ mới và đầy đủ không. Phân biệt PASS, FAIL, NEEDS_REVIEW và NOT_APPLICABLE.
+**Step 7 – Mapping and review:** assess whether evidence genuinely proves the requirement for the right scope, recency, and completeness. Distinguish PASS, FAIL, NEEDS_REVIEW, and NOT_APPLICABLE.
 
-**Bước 8 – Decision và continuous monitoring:** chủ sở hữu có thẩm quyền ký kết luận theo phạm vi, đồng thời thiết lập đánh giá định kỳ hoặc theo sự kiện thay đổi. Điểm PASS hôm qua không bảo đảm hôm nay vẫn PASS.
+**Step 8 – Decision and continuous monitoring:** accountable owners sign off within scope while establishing periodic or change-driven re-evaluations. A PASS yesterday does not guarantee PASS today.
 
-## 5. Xây ma trận Requirement–Control–Test–Evidence
+## 5. Building a Requirement–Control–Test–Evidence Matrix
 
-Dưới đây là mẫu các control nội bộ; ID minh họa được tạo cho bài học và không phải ID tiêu chuẩn bắt buộc của Alibaba Cloud.
+Below are sample internal controls; illustrative IDs are created for this lesson and are not mandatory Alibaba Cloud standard IDs.
 
-| Control ID | Yêu cầu kiểm soát | Resource | Kiểm tra | Bằng chứng |
+| Control ID | Control Requirement | Resource | Test | Evidence |
 |---|---|---|---|---|
-| DP-01 | Dữ liệu nhạy cảm không public | OSS invoice bucket | Block Public Access, ACL/policy, thử anonymous access | Snapshot policy + negative test |
-| DP-02 | Truy cập theo người sở hữu | API hóa đơn | Test user A/B, tenant authorization | Kết quả integration/security test |
-| DP-03 | Dữ liệu mã hóa khi lưu | OSS/RDS | Kiểm tra encryption settings và key mapping | Config export + key metadata |
-| DP-04 | Đường truyền được bảo vệ | ALB/API/DB | TLS listener, client config, test TLS | Listener settings + test handshake |
-| DP-05 | Workload có quyền tối thiểu | RAM/ACK | Effective permissions + negative permission test | Policy snapshot + kết quả deny |
-| DP-06 | Secrets không ở source/image | CI/CD, ACK, KMS | Secret scan, workload config, rotation test | Scan report + secret reference |
-| DP-07 | Có audit thao tác quản trị | ActionTrail/SLS | Kiểm tra trail, delivery và một sự kiện thử | Trail config + log event ID |
-| DP-08 | Có thể khôi phục dữ liệu | RDS/OSS | Backup policy và restore diễn tập | Report restore, RPO/RTO đo được |
-| DP-09 | Có kiểm soát retention/xóa | RDS/OSS/SLS/backup | So chính sách và vòng đời dữ liệu | Lifecycle + test/record xóa |
-| DP-10 | Phát hiện cấu hình sai lệch | Cloud Config/alert | Rule coverage và event drift thử | Rule state, evaluation, alert test |
+| DP-01 | Sensitive data not public | OSS invoice bucket | Block Public Access, ACL/policy, test anonymous access | Policy snapshot + negative test |
+| DP-02 | Access by owner only | Invoice API | User A/B tests, tenant authorization | Integration/security test results |
+| DP-03 | Data encrypted at rest | OSS/RDS | Inspect encryption settings and key mappings | Config export + key metadata |
+| DP-04 | Transit protected | ALB/API/DB | TLS listener, client config, TLS handshake test | Listener settings + handshake test |
+| DP-05 | Workload least privilege | RAM/ACK | Effective permissions + negative permission tests | Policy snapshot + denial logs |
+| DP-06 | Secrets absent from source/images | CI/CD, ACK, KMS | Secret scans, workload config, rotation test | Scan report + secret reference |
+| DP-07 | Admin actions audited | ActionTrail/SLS | Inspect trail, delivery, and test event | Trail config + log event ID |
+| DP-08 | Data recoverable | RDS/OSS | Backup policy and restore drill | Restore report, measured RPO/RTO |
+| DP-09 | Retention/deletion controlled | RDS/OSS/SLS/backups | Compare policy vs. data lifecycle | Lifecycle config + deletion record/test |
+| DP-10 | Configuration drift detected | Cloud Config/alerts | Rule coverage and test drift event | Rule state, evaluation, alert test |
 
-### 5.1. Một finding không đồng nghĩa một vi phạm tiêu chuẩn
+### 5.1. One Finding Does Not Equal One Standard Violation
 
-Ví dụ DP-01 FAIL vì bucket chứa hóa đơn đang public. Điều này cho thấy control truy cập bị phá vỡ và có khả năng lộ dữ liệu. Reviewer phải xác định **nghĩa vụ cụ thể**, phạm vi dữ liệu bị ảnh hưởng, thời điểm và đường truy cập trước khi kết luận về tuân thủ hợp đồng hoặc pháp luật. Một phát hiện cloud configuration không tự xác định liệu có sự cố rò rỉ thực tế hay không; cần điều tra logs và tác động.
+Suppose DP-01 FAILS because an invoice bucket is public. That shows an access control broke and data exposure may have occurred. Reviewers must identify the **exact obligation**, affected data scope, timeframe, and access paths before concluding on contractual or legal compliance. A cloud configuration finding alone does not determine whether actual exfiltration occurred; investigate logs and impact.
 
-### 5.2. Kiểm tra tính đầy đủ của coverage
+### 5.2. Checking Coverage Completeness
 
-Nếu chương trình yêu cầu bảo vệ dữ liệu **lúc lưu, khi truyền và lúc xóa**, ba trạng thái mã hóa, TLS và lifecycle đều cần bằng chứng tương ứng. Không được lấy một ảnh chụp KMS encryption setting rồi tuyên bố đã đáp ứng cả yêu cầu xóa dữ liệu hoặc kiểm soát truy cập.
+If a program requires protecting data **at rest, in transit, and at deletion**, encryption, TLS, and lifecycle each need corresponding evidence. Never present one screenshot of KMS encryption settings and claim data deletion or access controls are satisfied.
 
-Một yêu cầu có thể do nhiều đội cùng chịu trách nhiệm: data owner định nghĩa retention, platform triển khai lifecycle, security giám sát, engineering xử lý bản sao trong app và logs.
+One requirement may span multiple teams: data owners define retention, platform implements lifecycles, security monitors alerts, and engineering handles copies in apps and logs.
 
-## 6. Kiểm tra cấu hình tài khoản, RAM và quyền thực tế
+## 6. Auditing Account Configuration, RAM, and Effective Permissions
 
-### 6.1. Danh tính nào đang có quyền?
+### 6.1. Which Identities Hold Access?
 
-Danh sách phải bao gồm RAM users, roles, trust policies, workload identity, ServiceAccounts trên ACK, identity của CI/CD và quyền grant của các resource. Chỉ kiểm tra tên policy là không đủ vì quyền hiệu lực có thể đến từ nhiều policy, trust relationships, conditions và resource policy.
+Inventory must include RAM users, roles, trust policies, workload identities, ACK ServiceAccounts, CI/CD identities, and resource-level grants. Reading policy names alone is insufficient because effective permissions combine multiple policies, trust relationships, conditions, and resource policies.
 
-Các câu hỏi quan trọng:
+Key questions:
 
-- Quản trị viên có sử dụng MFA/SSO theo chính sách và không dùng tài khoản chính cho công việc hằng ngày?
-- Có AccessKey dài hạn không cần thiết hoặc credential không còn owner?
-- Ứng dụng đọc OSS/RDS có được phép sửa bucket policy, xóa KMS key hay tạo RAM user?
-- CI/CD có thể sửa ActionTrail, thay Cloud Config rule hoặc xóa log bằng quyền triển khai bình thường?
-- Trust policy có cho phép principal ngoài phạm vi assume role?
-- Quyền có được giới hạn theo resource ARN, prefix/object, điều kiện và môi trường tương ứng?
+- Do admins use MFA/SSO per policy and avoid using the root/primary account for daily work?
+- Are there unnecessary long-lived AccessKeys or ownerless credentials?
+- Can applications reading OSS/RDS modify bucket policies, delete KMS keys, or create RAM users?
+- Can CI/CD modify ActionTrail, edit Cloud Config rules, or delete logs using routine deploy permissions?
+- Do trust policies allow out-of-scope principals to assume roles?
+- Are permissions scoped by resource ARN, prefix/object, conditions, and environment?
 
-### 6.2. Prefer credential tạm thời khi có hỗ trợ
+### 6.2. Prefer Temporary Credentials Where Supported
 
-Trên ECS có thể dùng instance RAM role; trên ACK có thể dùng cơ chế workload identity/role phù hợp phiên bản cluster, ví dụ RRSA trong những cấu hình hỗ trợ. Tùy dịch vụ tích hợp, ứng dụng nhận credential tạm thời qua STS và SDK provider thay vì hard-code AccessKey trong image.
+On ECS, use instance RAM roles; on ACK, use cluster-supported workload identity/role mechanisms such as RRSA in supported configurations. Depending on service integration, apps obtain temporary STS credentials via SDK providers rather than hardcoding AccessKeys in images.
 
-**Không đánh đồng** RAM role với Kubernetes RBAC. RAM quyết định quyền sử dụng API tài nguyên Alibaba Cloud; Kubernetes RBAC quyết định thao tác với Kubernetes API. Một Pod có thể không được đọc Kubernetes Secret nhưng vẫn có quyền OSS quá rộng qua RAM, hoặc ngược lại.
+**Never equate** RAM roles with Kubernetes RBAC. RAM governs Alibaba Cloud resource API permissions; Kubernetes RBAC governs Kubernetes API actions. A Pod might be denied reading Kubernetes Secrets yet still hold overly broad OSS rights via RAM, or vice versa.
 
-### 6.3. Negative permission test
+### 6.3. Negative Permission Testing
 
-Với identity thử nghiệm đại diện checkout-api:
+Using a test identity representing `checkout-api`:
 
-1. Thử đọc đúng prefix hóa đơn được cấp quyền → **được phép**.
-2. Thử đọc object của tenant/ứng dụng khác → **bị từ chối**, nếu policy thiết kế để cô lập chúng.
-3. Thử cập nhật bucket policy → **bị từ chối**.
-4. Thử liệt kê/xóa KMS key ngoài phạm vi → **bị từ chối**.
-5. Kiểm tra log và tài liệu kết quả không chứa credential.
+1. Read from the authorized invoice prefix → **allowed**.
+2. Read objects of another tenant/app → **denied**, when policy isolates them.
+3. Update bucket policy → **denied**.
+4. List/delete out-of-scope KMS keys → **denied**.
+5. Verify test logs and artifacts contain no credentials.
 
-Chạy phép thử trong môi trường được phép và bằng resource test, không thực hiện thử quyền bằng cách thao tác phá hủy dữ liệu production. Nếu API chỉ cần đọc quyền, không gửi lệnh xóa thật để chứng minh một quyền từ chối; dùng policy simulation hoặc resource an toàn theo chính sách của tổ chức khi phù hợp.
+Run tests in an authorized environment on test resources—never verify denial by issuing destructive commands against production data. When checking read-only permissions, avoid real destructive calls; use policy simulation or safe test resources per organizational policy.
 
-## 7. Kiểm tra OSS và đường đi tới dữ liệu
+## 7. Auditing OSS and Data Access Paths
 
-### 7.1. Không chỉ xem một cờ “Private”
+### 7.1. Do Not Inspect Only a Single "Private" Flag
 
-Với bucket hóa đơn, rà soát:
+For the invoice bucket, check:
 
-- **Block Public Access** ở các phạm vi được hỗ trợ và trạng thái thực tế của bucket.
-- Bucket policy, bucket/object ACL, access point policy hoặc các cơ chế cấp quyền liên quan.
-- RAM users/roles nào có GetObject, PutObject, DeleteObject, ListObjects và quyền thay chính sách.
-- Ứng dụng có cấp signed URL sau khi kiểm tra ownership/tenant chưa.
-- Đường truy cập OSS qua Internet, VPC endpoint hoặc kênh nội bộ có đúng thiết kế.
-- Server-side encryption (ví dụ SSE-KMS khi yêu cầu), quyền với key và cách xoay vòng.
-- Bucket versioning, retention, lifecycle, cross-region replication và backup nếu thuộc yêu cầu.
-- Access logs/audit cần thiết để xác minh ai đã truy cập hoặc thay cấu hình.
+- **Block Public Access** across supported scopes and actual bucket state.
+- Bucket policies, bucket/object ACLs, access point policies, or related authorization rules.
+- Which RAM users/roles hold GetObject, PutObject, DeleteObject, ListObjects, and policy-edit rights.
+- Whether the app validates ownership/tenant before issuing signed URLs.
+- Whether OSS access paths (Internet, VPC endpoint, or internal channels) match design.
+- Server-side encryption (e.g., SSE-KMS where required), key permissions, and rotation plans.
+- Bucket versioning, retention, lifecycles, cross-region replication, and backups if required.
+- Access logs/audits verifying who accessed data or changed configs.
 
-**Điểm dễ bị bỏ sót:** bucket private không ngăn lỗi API cấp signed URL cho người không có quyền. Control cần cả kiểm tra chính sách ở storage và negative test của ứng dụng.
+**Commonly missed gap:** a private bucket does not stop an API bug from issuing signed URLs to unauthorized users. Controls require both storage policy checks and application negative testing.
 
-### 7.2. Mẫu test chéo người dùng
+### 7.2. Cross-User Test Pattern
 
 ~~~text
-Dữ liệu thử:
-  userA sở hữu invoice-A
-  userB sở hữu invoice-B
+Test data:
+  userA owns invoice-A
+  userB owns invoice-B
 
-Kịch bản 1: userA lấy invoice-A
-  Kỳ vọng: trả dữ liệu/URL hợp lệ trong thời hạn thiết kế
+Scenario 1: userA requests invoice-A
+  Expected: returns valid data/URL within designed lifetime
 
-Kịch bản 2: userB yêu cầu invoice-A
-  Kỳ vọng: 403 hoặc 404 an toàn, không cấp URL truy cập invoice-A
+Scenario 2: userB requests invoice-A
+  Expected: safe 403 or 404, no access URL issued for invoice-A
 
-Kịch bản 3: request không có token
-  Kỳ vọng: từ chối, không trả dữ liệu nhạy cảm
+Scenario 3: unauthenticated request
+  Expected: denied, zero sensitive data returned
 
-Kịch bản 4: URL đã quá hạn
-  Kỳ vọng: không còn truy cập hợp lệ
+Scenario 4: expired URL
+  Expected: no longer grants valid access
 ~~~
 
-Lưu test results, ID của tài nguyên **test**, status code và timestamp. Không lưu nguyên hóa đơn của khách hàng thật trong evidence pack.
+Store test results, **test** resource IDs, status codes, and timestamps. Never put real customer invoices into evidence packs.
 
-### 7.3. Kết luận DP-01 theo hai lớp
+### 7.3. Reporting DP-01 Across Both Layers
 
-Một báo cáo đầy đủ nên có:
+A complete report includes:
 
 - **Storage-level:** policy/ACL/private/public access controls → PASS/FAIL.
-- **Application-level:** ownership, URL issuance, token/expiry → PASS/FAIL.
-- **Residual risk:** nếu một lớp có vấn đề, tác động và biện pháp khắc phục.
-- **Time and scope:** bucket ID, region, release version, người kiểm tra và thời điểm.
+- **Application-level:** ownership checks, URL issuance, token/expiry → PASS/FAIL.
+- **Residual risk:** if either layer has issues, document impact and mitigations.
+- **Time and scope:** bucket ID, region, release version, tester, and timestamp.
 
-Kết quả không thể chỉ là “OSS encrypted: YES”; mã hóa và phân quyền là các control khác nhau.
+Conclusions cannot simply read "OSS encrypted: YES"; encryption and authorization are distinct controls.
 
-## 8. Rà soát RDS, mã hóa, backup và dữ liệu sao chép
+## 8. Reviewing RDS, Encryption, Backups, and Data Copies
 
-### 8.1. RDS access và cấu hình bảo vệ
+### 8.1. RDS Access and Safeguards
 
-Với instance chứa đơn hàng, kiểm tra:
+For the orders instance, verify:
 
-| Control | Phương pháp xác minh | Lưu ý |
+| Control | Verification Method | Notes |
 |---|---|---|
-| Không mở ngoài ý muốn | Endpoint, whitelist/security access, VPC route | Endpoint private không tự loại mọi rủi ro lateral movement |
-| Least privilege DB | Users/grants và quyền theo schema | App không dùng root/admin cho CRUD |
-| TLS in transit | Client config và certificate validation | Không tắt xác minh TLS để chạy nhanh |
-| Encryption at rest | Trạng thái mã hóa và key mapping | Cơ chế, edition và quyền key tùy dịch vụ |
-| Credential management | KMS/Secrets Manager, rotation, owner | Secret không nằm trong source, logs hoặc image |
-| Backup retention | Chính sách backup, retention, phạm vi | Có backup chưa có nghĩa đã restore được |
-| Restore capability | Diễn tập restore vào nơi cô lập | Đo RPO/RTO và kiểm tra dữ liệu |
-| Audit logging | Loại sự kiện, retention, người xem | Không mặc định mọi câu SQL được ghi |
+| Not unintentionally exposed | Endpoints, allowlists/security access, VPC routes | Private endpoints do not automatically eliminate lateral movement risk |
+| DB least privilege | Users/grants and schema permissions | Apps must not use root/admin for CRUD |
+| TLS in transit | Client config and certificate validation | Never disable TLS verification for convenience |
+| Encryption at rest | Encryption status and key mapping | Mechanics, editions, and key permissions vary by service |
+| Credential management | KMS/Secrets Manager, rotation, owner | Secrets absent from source, logs, and images |
+| Backup retention | Backup policy, retention, scope | Having backups does not prove restorability |
+| Restore capability | Restore drill into isolated target | Measure RPO/RTO and verify data |
+| Audit logging | Event types, retention, viewers | Do not assume all SQL statements are logged by default |
 
-Việc backup/xóa phải nhất quán với chính sách lưu dữ liệu, bản sao snapshot, replica và DR. Xóa bản ghi chính không đảm bảo ngay lập tức mọi backup đã không còn dữ liệu; cần xác định thời hạn và cơ chế thực hiện dựa trên dịch vụ và quy định áp dụng.
+Backups and deletions must align with data retention policies across snapshots, replicas, and DR. Deleting a primary record does not immediately purge all backups; confirm timelines and mechanics based on service capabilities and applicable rules.
 
-### 8.2. Bằng chứng restore đáng tin cậy
+### 8.2. Credible Restore Evidence
 
-Một bằng chứng restore không chỉ gồm ảnh “Backup successful”. Cần có:
+Restore evidence is more than a screenshot saying "Backup successful". It requires:
 
-- Restore job ID, nguồn backup, thời điểm backup, loại instance đích.
-- Thời gian bắt đầu/kết thúc; **RTO thực đo**.
-- Điểm phục hồi dữ liệu gần nhất so với yêu cầu; **RPO thực đo**.
-- Test tính toàn vẹn: số lượng bản ghi, checksum hoặc business reconciliation trên dữ liệu test.
-- Ghi nhận cấu hình mạng/quyền truy cập của bản restore và cách dọn tài nguyên lab an toàn.
-- Giới hạn: nếu chỉ thử một loại restore, không kết luận mọi kịch bản DR đều được kiểm chứng.
+- Restore job ID, backup source, backup timestamp, target instance type.
+- Start/end timestamps; **measured actual RTO**.
+- Latest recovered data point relative to target; **measured actual RPO**.
+- Integrity checks: row counts, checksums, or business reconciliation on test data.
+- Network/access settings of the restored instance and safe lab teardown.
+- Limitations: testing one restore type does not prove every DR scenario works.
 
-Không phục hồi vào DB production đang vận hành để thử nghiệm. Dùng instance/test environment độc lập với dữ liệu được phép.
+Never restore over a live production DB to test. Use an isolated test instance/environment with authorized data.
 
-## 9. Rà soát KMS, secrets và vòng đời credential
+## 9. Reviewing KMS, Secrets, and Credential Lifecycles
 
-### 9.1. Kiểm tra secrets từ nguồn đến nơi sử dụng
+### 9.1. Inspecting Secrets from Origin to Usage
 
-Một secret có thể xuất hiện ở nhiều vị trí: CI/CD variable, KMS Secrets Manager, Kubernetes Secret, env trong Pod, JVM heap, application log, heap dump, backup hoặc developer laptop. Rà soát phải xem toàn bộ đường đi:
+A secret may surface in CI/CD variables, KMS Secrets Manager, Kubernetes Secrets, Pod env vars, JVM heaps, application logs, heap dumps, backups, or developer laptops. Reviews must trace the entire lifecycle:
 
 ~~~mermaid
 flowchart LR
-    H["Tạo secret"] --> K["Lưu tại KMS/Secrets Manager"]
-    K --> R["Cấp quyền RAM / identity"]
-    R --> W["Workload lấy secret"]
-    W --> U["Sử dụng ngắn hạn trong ứng dụng"]
-    K --> ROT["Rotation / revoke"]
-    W --> A["Log/audit đã lọc thông tin nhạy cảm"]
-    ROT --> V["Verify dùng credential mới"]
+    H["Create secret"] --> K["Store in KMS/Secrets Manager"]
+    K --> R["Grant RAM / identity"]
+    R --> W["Workload fetches secret"]
+    W --> U["Short-lived use in app"]
+    K --> ROT["Rotation / revocation"]
+    W --> A["Redacted logs/audits"]
+    ROT --> V["Verify new credential use"]
 ~~~
 
-Một checklist quan trọng:
+Key checklist:
 
-1. Có owner của secret, mục đích sử dụng và thời gian/điều kiện rotation.
-2. Quyền đọc/decrypt/rotate được chia tách theo nhu cầu; key administrator không tự động có mọi quyền đọc dữ liệu.
-3. Secrets không xuất hiện trong Git, image layer, CI logs, command history hay application exception.
-4. Workload nhận credential qua identity phù hợp và có thể thu hồi quyền.
-5. Có thể rotation mà không gián đoạn lâu quá mức SLO; đã thử khả năng rollback trong lab.
-6. Khi credential bị lộ, có thể vô hiệu hóa/thu hồi và xác định phạm vi sử dụng từ audit.
-7. Backup của secret hoặc key material được quản lý theo trách nhiệm khôi phục.
+1. Secret has an owner, stated purpose, and rotation schedule/criteria.
+2. Read/decrypt/rotate permissions are separated by need; key admins do not automatically read all data.
+3. Secrets do not appear in Git, image layers, CI logs, shell history, or app exceptions.
+4. Workloads fetch credentials via proper identities and permissions can be revoked.
+5. Rotation completes within SLO downtime budgets; rollback was tested in a lab.
+6. Upon compromise, credentials can be invalidated/revoked and usage history audited.
+7. Backups of secrets or key material follow recovery accountability.
 
-**Kubernetes Secret** có cấu trúc lưu trữ riêng, nhưng không tự đồng nghĩa với encrypted secret manager. Phải kiểm tra Kubernetes RBAC, cơ chế encryption at rest của cluster, quyền node và quy trình đồng bộ secret nếu dùng CSI/External Secrets.
+**Kubernetes Secrets** have dedicated storage semantics yet do not automatically equal an encrypted secrets manager. Verify Kubernetes RBAC, cluster encryption at rest, node permissions, and sync workflows if using CSI/External Secrets.
 
-### 9.2. Thử rotation an toàn
+### 9.2. Safe Rotation Testing
 
 ~~~text
-Trước thử:
-  App sử dụng secret version N, health và nghiệp vụ tốt
+Pre-test:
+  App uses secret version N, health and business flows green
 
-Thực hiện trong lab:
-  1. Tạo secret version N+1 theo quy trình
-  2. Cấp quyền version mới cho workload phù hợp
-  3. Cập nhật/reload app và xác minh kết nối được
-  4. Thu hồi version N theo cửa sổ chuyển đổi
-  5. Chứng minh credential cũ không còn dùng được
-  6. Kiểm tra logs không chứa giá trị của N hoặc N+1
+Lab execution:
+  1. Create secret version N+1 per procedure
+  2. Authorize workload to read new version
+  3. Update/reload app and verify connectivity
+  4. Revoke version N after transition window
+  5. Prove old credential no longer works
+  6. Verify logs contain neither N nor N+1 values
 
-Bằng chứng:
-  secret metadata (không có value), change ID, test result,
-  event audit và timestamp UTC
+Evidence:
+  secret metadata (no values), change ID, test results,
+  audit events, and UTC timestamps
 ~~~
 
-Không chụp màn hình trường plaintext secret hoặc đính kèm file export chứa key vào hồ sơ tuân thủ.
+Never capture screenshots of plaintext secret fields or attach key export files to compliance records.
 
-## 10. Rà soát ACK, network và các bản sao dữ liệu phụ
+## 10. Reviewing ACK, Networking, and Secondary Data Copies
 
-Dữ liệu có thể bị lộ qua đường mạng hoặc quyền workload dù OSS/RDS đã bảo vệ:
+Data can leak via networking or workload permissions even when OSS/RDS are locked down:
 
-- ACK: namespace/RBAC, ServiceAccount, token mount, Pod securityContext, secret mounts, quyền node và NetworkPolicy.
-- VPC: Security Group, route, egress/NAT, public IP, các kết nối cross-VPC và quyền truy cập database.
-- ALB/Ingress: TLS certificate, routing, header, rate control/WAF nếu yêu cầu, cổng origin không mở vượt thiết kế.
-- ECS: SSH/RDP, instance role, file trên đĩa, log và snapshot.
-- Serverless/Function Compute: execution role, env secrets, event trigger permissions và dữ liệu trong logs.
-- Messaging: topic/queue ACL, DLQ, retention, payload chứa dữ liệu nhạy cảm, quyền subscriber.
-- Observability: SLS logs, traces và metrics không chứa secret, raw token, email/ID nhạy cảm vượt nhu cầu.
+- ACK: namespaces/RBAC, ServiceAccounts, token mounts, Pod securityContexts, secret mounts, node permissions, NetworkPolicies.
+- VPC: Security Groups, routes, egress/NAT, public IPs, cross-VPC links, DB access paths.
+- ALB/Ingress: TLS certs, routing, headers, rate limiting/WAF if needed, origin ports not over-exposed.
+- ECS: SSH/RDP, instance roles, local disk files, logs, snapshots.
+- Serverless/Function Compute: execution roles, env secrets, trigger permissions, log contents.
+- Messaging: topic/queue ACLs, DLQs, retention, sensitive payloads, subscriber rights.
+- Observability: SLS logs, traces, and metrics free of secrets, raw tokens, or excessive sensitive emails/IDs.
 
-### 10.1. Kiểm tra Kubernetes với quyền read-only
+### 10.1. Read-Only Kubernetes Inspection
 
-Các lệnh sau phục vụ **quan sát tài nguyên trong namespace được cấp phép**, không thay đổi cluster:
+The following commands **inspect resources in an authorized namespace** without modifying the cluster:
 
 ~~~bash
 kubectl config current-context
@@ -355,93 +355,93 @@ kubectl -n production get pods -o wide
 kubectl -n production auth can-i get secrets --as=system:serviceaccount:production:checkout-api
 ~~~
 
-Dòng cuối minh họa truy vấn quyền hiệu lực của ServiceAccount, nhưng việc impersonation **--as** đòi quyền impersonate từ người chạy; lỗi **Forbidden** có thể do người đánh giá không được impersonate, không chứng minh ServiceAccount có/không có quyền. Khi đó nhờ quản trị viên được cấp phép kiểm tra theo phương pháp tương đương.
+The last line queries effective ServiceAccount permissions, though `--as` impersonation requires impersonate privileges from the caller; a **Forbidden** error may simply mean the reviewer lacks impersonation rights rather than proving what the ServiceAccount can or cannot do. In that case, ask an authorized admin to run equivalent checks.
 
-**Không xuất Kubernetes Secret bằng lệnh get secret -o yaml vào bằng chứng chia sẻ.** Ngay cả khi dữ liệu trong trường data được base64, nó vẫn có thể giải mã được. Với deployment YAML, cần redaction cho inline env vars/arguments nếu chứa secrets.
+**Never export Kubernetes Secrets via `get secret -o yaml` into shared evidence.** Even though `data` fields are Base64-encoded, they decode trivially. For deployment YAML, redact inline env vars/args if they contain secrets.
 
-### 10.2. Kiểm tra policy bằng hành vi
+### 10.2. Behavioral Policy Testing
 
-Một NetworkPolicy “deny-all” được khai báo chưa chắc được thực thi nếu CNI/cluster không hỗ trợ policy theo cách dự kiến. Khi thích hợp, dùng Pod test hợp lệ để xác minh:
+A declared "deny-all" NetworkPolicy is not guaranteed enforced if the CNI/cluster lacks expected policy support. Where appropriate, use an authorized test Pod to verify:
 
-- Checkout Pod kết nối được RDS/OSS/service cần thiết.
-- Pod không thuộc allowlist không thể truy cập endpoint nội bộ nhạy cảm.
-- Egress tới địa chỉ ngoài phạm vi bị chặn theo chính sách.
-- Sự thay đổi không làm mất DNS, health probes, metrics hoặc dịch vụ thiết yếu.
+- Checkout Pods reach required RDS/OSS/services.
+- Non-allowlisted Pods cannot reach sensitive internal endpoints.
+- Out-of-scope external egress is blocked per policy.
+- Policies do not break DNS, health probes, metrics, or core services.
 
-Kết quả test cần ghi **nguồn, đích, namespace, thời điểm, expected/actual**, đồng thời tránh kiểm thử gây gián đoạn mạng production.
+Test records must capture **source, destination, namespace, timestamp, expected/actual**, while avoiding tests that disrupt production networking.
 
-## 11. Dùng các dịch vụ Alibaba Cloud để thu evidence
+## 11. Using Alibaba Cloud Services to Collect Evidence
 
-### 11.1. Cloud Config: đánh giá cấu hình
+### 11.1. Cloud Config: Configuration Evaluation
 
-**Alibaba Cloud Cloud Config** có thể khám phá tài nguyên, ghi nhận thay đổi và đánh giá theo quy tắc được hỗ trợ hoặc quy tắc tùy chỉnh phù hợp. Nó giúp kiểm tra có hệ thống và phát hiện drift.
+**Alibaba Cloud Cloud Config** discovers resources, tracks changes, and evaluates supported or custom rules. It supports systematic checks and drift detection.
 
-Lưu tối thiểu:
+Store at minimum:
 
-- Rule ID/phiên bản và logic hoặc tham chiếu đến logic kiểm tra.
-- Resource ID/type/region/account và thời gian evaluation.
-- Trạng thái COMPLIANT, NON_COMPLIANT, NOT_APPLICABLE hoặc trạng thái mà rule trả về.
-- Thông tin remediation và lần đánh giá lại sau sửa.
-- Coverage: các resource nào **không được rule đánh giá**, các account/region bị thiếu.
-- Quyền truy cập và cách xuất dữ liệu từ nguồn có thẩm quyền.
+- Rule ID/version and evaluation logic or reference.
+- Resource ID/type/region/account and evaluation timestamp.
+- Status: COMPLIANT, NON_COMPLIANT, NOT_APPLICABLE, or rule-returned status.
+- Remediation details and post-fix re-evaluation.
+- Coverage: which resources **were not evaluated by rules**, plus missing accounts/regions.
+- Access controls and export provenance from authoritative sources.
 
-**Không coi NOT_APPLICABLE như PASS.** Nếu một bucket chứa dữ liệu nhạy cảm nhưng rule không áp dụng vì kiểu resource hoặc scope sai, cần sửa coverage chứ không tuyên bố đạt.
+**Never treat NOT_APPLICABLE as PASS.** If a sensitive bucket was skipped because of resource type or scope mismatch, fix coverage instead of claiming compliance.
 
-### 11.2. ActionTrail: lịch sử thao tác
+### 11.2. ActionTrail: Operation History
 
-**ActionTrail** hỗ trợ theo dõi sự kiện thao tác Alibaba Cloud control plane theo phạm vi dịch vụ và loại event được hỗ trợ, cùng khả năng thiết lập trail để delivery tới nơi lưu trữ như SLS/OSS. Để làm bằng chứng, kiểm tra:
+**ActionTrail** tracks Alibaba Cloud control-plane events across supported services and event types, with trails delivering to stores like SLS/OSS. For evidentiary use, verify:
 
-- Trail được bật ở đúng phạm vi tài khoản/region/sự kiện.
-- Loại event cần điều tra có thực sự được ghi; không giả định tất cả object read/SQL/data-plane actions đều xuất hiện mặc định.
-- Event được delivery tới nơi lưu có quyền đọc/ghi giới hạn và retention thích hợp.
-- Ai có thể dừng trail, đổi retention, sửa policy hoặc xóa log.
-- Độ trễ ingestion, khả năng tra cứu và các khoảng thời gian thiếu sự kiện.
+- Trails are enabled across the right accounts, regions, and event categories.
+- Target investigative event types are actually recorded; never assume all object reads/SQL/data-plane actions appear by default.
+- Events deliver to stores with restricted read/write rights and proper retention.
+- Who can stop trails, alter retention, modify policies, or delete logs.
+- Ingestion lag, searchability, and any missing-event gaps.
 
-Ví dụ phát hiện IAM policy bị đổi: ActionTrail giúp xác minh actor, action, event time, resource và request ID; Cloud Config giúp đánh giá cấu hình mới có vi phạm rule hay không. Hai nguồn cùng bổ sung nhưng không thay thế nhau.
+For example, when an IAM policy changes: ActionTrail identifies actor, action, timestamp, resource, and request ID; Cloud Config evaluates whether the new configuration violates rules. Both complement rather than replace each other.
 
-### 11.3. Security Center: findings có phạm vi
+### 11.3. Security Center: Scoped Findings
 
-**Security Center** có thể bổ sung lỗ hổng, baseline và tín hiệu bảo vệ workload theo dịch vụ/gói đã bật. Báo cáo scan phải gắn với **asset ID, thời điểm, phiên bản, coverage**. Không có lỗ hổng được báo không chứng minh mã ứng dụng không có lỗi BOLA/IDOR hoặc quyền OSS đã được thiết kế đúng.
+**Security Center** adds vulnerability, baseline, and workload protection signals per enabled tier. Scan reports must include **asset ID, timestamp, version, and coverage**. Zero reported vulnerabilities does not prove app code lacks BOLA/IDOR bugs or that OSS permissions are designed properly.
 
-### 11.4. SLS: bảo quản logs và báo cáo
+### 11.4. SLS: Preserving Logs and Reports
 
-**Simple Log Service (SLS)** thường được dùng để thu thập, lập chỉ mục và phân tích logs; có thể hỗ trợ các tập dữ liệu audit/evidence theo kiến trúc. Khi dùng SLS hoặc OSS làm evidence store:
+**Simple Log Service (SLS)** commonly collects, indexes, and analyzes logs and can host audit/evidence datasets depending on architecture. When using SLS or OSS as an evidence store:
 
-- Tạo project/logstore/bucket với owner, region và chính sách lưu rõ ràng.
-- Phân quyền người ghi, người đọc và người kiểm tra; tránh một tài khoản vừa có quyền thay/sửa/xóa bằng chứng vừa phê duyệt.
-- Xác định index và query cần thiết; hạn chế dữ liệu nhạy cảm/PII được lập chỉ mục.
-- Xem xét retention, legal hold/WORM hoặc cơ chế bảo vệ bất biến **nếu dịch vụ và chính sách áp dụng hỗ trợ**.
-- Kiểm tra được event bị thiếu, collector lỗi, pipeline backlog hoặc việc thay đổi cấu hình logging.
-- Kế hoạch xuất bản sao để audit bên ngoài phải che các trường không được chia sẻ.
+- Provision projects/logstores/buckets with clear owners, regions, and retention policies.
+- Separate writer, reader, and reviewer roles; prevent one account from both altering/deleting evidence and approving results.
+- Define needed indexes and queries while minimizing indexing sensitive data/PII.
+- Consider retention, legal hold/WORM, or immutability safeguards **if supported by the service and applicable policy**.
+- Monitor missing events, collector failures, pipeline backlogs, or logging config changes.
+- Redact restricted fields before exporting copies for external audits.
 
-### 11.5. Không phụ thuộc hoàn toàn vào screenshot
+### 11.5. Do Not Rely Solely on Screenshots
 
-Ảnh giao diện giúp người review nhanh, nhưng khó chứng minh chính xác resource và logic so với JSON export hoặc API response. Tốt nhất là kết hợp **machine-readable export đã lọc**, **test results**, **link vào nguồn quản lý**, **metadata kiểm chứng** và một screenshot minh họa nếu thật sự cần.
+UI screenshots help reviewers scan quickly, yet prove exact resource attributes and logic poorly compared to JSON exports or API responses. Combine **redacted machine-readable exports**, **test results**, **links to authoritative consoles**, **verification metadata**, and illustrative screenshots only when truly helpful.
 
-## 12. Lưu bằng chứng sao cho có thể kiểm chứng và không lộ dữ liệu
+## 12. Storing Evidence Verifiably Without Data Leakage
 
-### 12.1. Metadata tối thiểu cho một evidence record
+### 12.1. Minimum Metadata for an Evidence Record
 
-Một record có thể dùng các trường:
+A record can use fields such as:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| evidenceId | Định danh duy nhất của bằng chứng |
-| controlId/requirementId | Control và requirement được hỗ trợ |
-| sourceSystem | Cloud Config, ActionTrail, OSS API, RDS API, test tool... |
-| accountIdAlias/region | Tài khoản và region theo định danh được phép chia sẻ |
-| resourceIdAlias | Resource được kiểm tra, được pseudonymize khi cần |
-| collectedAtUtc | Thời điểm thu, UTC |
-| collectorIdentity | Người hoặc service principal thu thập |
-| method/toolVersion | Cách lấy dữ liệu và phiên bản công cụ |
-| expected/actual | Điều kiện cần và thực tế quan sát |
-| status | PASS, FAIL, NEEDS_REVIEW, NOT_APPLICABLE |
-| contentHash | SHA-256 của artifact evidence **sau redaction** |
-| storageLocation | Đường dẫn kho bằng chứng có kiểm soát |
-| expiry/nextReview | Khi bằng chứng cần được đánh giá lại |
-| reviewer/approval | Người kiểm tra độc lập và quyết định |
+| `evidenceId` | Unique identifier for the evidence item |
+| `controlId/requirementId` | Supported control and requirement |
+| `sourceSystem` | Cloud Config, ActionTrail, OSS API, RDS API, test tool... |
+| `accountIdAlias/region` | Account and region using share-safe aliases |
+| `resourceIdAlias` | Audited resource, pseudonymized if needed |
+| `collectedAtUtc` | Collection timestamp, UTC |
+| `collectorIdentity` | Person or service principal performing collection |
+| `method/toolVersion` | Collection method and tool version |
+| `expected/actual` | Expected condition and observed reality |
+| `status` | PASS, FAIL, NEEDS_REVIEW, NOT_APPLICABLE |
+| `contentHash` | SHA-256 of the evidence artifact **post-redaction** |
+| `storageLocation` | Controlled evidence vault path |
+| `expiry/nextReview` | When evidence requires re-evaluation |
+| `reviewer/approval` | Independent reviewer and sign-off |
 
-Ví dụ YAML **chỉ dùng dữ liệu giả**, mô tả evidence metadata:
+Sample YAML using **dummy data only** describing evidence metadata:
 
 ~~~yaml
 evidenceId: EVD-OSS-20261129-0007
@@ -468,93 +468,93 @@ nextReview: "2026-12-29"
 notes: "Illustration only; no real customer data"
 ~~~
 
-**Lưu ý:** chuỗi sha256 và URL evidence trong ví dụ là placeholder; không dùng chúng làm bằng chứng thật. Nếu cơ quan kiểm toán cần đối chiếu bản gốc trước redaction, phải thiết kế quy trình lưu bản gốc riêng có quyền chặt hơn; không băm bản đã sửa rồi tuyên bố đó là bản gốc nguyên vẹn.
+**Note:** the sha256 string and evidence URL above are placeholders; never submit them as real evidence. If auditors require pre-redaction originals, store originals in a separate higher-restriction vault; never hash a redacted file and claim it represents an unaltered original.
 
-### 12.2. Trình tự thu, lọc và niêm phong
+### 12.2. Collection, Redaction, and Sealing Sequence
 
-1. Tạo evidence ID, xác nhận scope/resource và quyền thu thập.
-2. Lấy dữ liệu từ nguồn có thẩm quyền bằng API/console/test đã được phép.
-3. Kiểm tra hoàn chỉnh, timestamp, phiên bản và các trường bí mật/PII.
-4. **Redact hoặc pseudonymize** dữ liệu sẽ đưa vào kho chia sẻ; lưu bản gốc nếu thật sự cần trong kho riêng có quyền nghiêm ngặt.
-5. Tạo SHA-256 của artifact cuối, lưu checksum vào metadata.
-6. Đẩy artifact vào kho có quyền ghi và xem được giới hạn; chọn retention/immutability phù hợp.
-7. Review độc lập, ghi kết luận và hạn tái kiểm tra.
-8. Theo dõi event thay đổi resource để xác định khi nào evidence không còn đại diện cho trạng thái hiện tại.
+1. Generate evidence ID and confirm scope/resources and collection authority.
+2. Fetch data from authoritative sources using permitted APIs/consoles/tests.
+3. Verify completeness, timestamps, versions, and presence of secrets/PII.
+4. **Redact or pseudonymize** data bound for shared storage; store unredacted originals separately under strict controls only when genuinely necessary.
+5. Compute SHA-256 of the finalized artifact and store the checksum in metadata.
+6. Upload artifact to a write-once/restricted vault with appropriate retention/immutability.
+7. Conduct independent review, record conclusions, and set re-evaluation deadlines.
+8. Monitor resource-change events to detect when evidence becomes stale.
 
-**Checksum không phải chữ ký số.** SHA-256 hỗ trợ phát hiện khác biệt khi có giá trị hash đáng tin để đối chiếu. Để nâng mức bảo đảm nguồn gốc, có thể sử dụng signing, timestamp có thẩm quyền, access audit và kho bất biến theo chính sách; cần thiết kế cả quản lý khóa ký và xác minh chữ ký.
+**A checksum is not a digital signature.** SHA-256 detects tampering only when compared against a trusted reference hash. For stronger provenance, use cryptographic signing, trusted timestamps, access auditing, and immutable storage per policy—designing signing-key management and verification too.
 
-### 12.3. Phân quyền evidence store
+### 12.3. Evidence Store Access Separation
 
-Tách tối thiểu:
+Separate at minimum:
 
-- **Collector:** ghi artifact mới, không có quyền sửa hoặc xóa bản đã niêm phong khi hệ thống hỗ trợ.
-- **Reviewer:** đọc, đối chiếu và ghi nhận nhận xét; không sửa artifact gốc.
-- **Risk approver:** phê duyệt exception/kết luận, không tự thay evidence.
-- **Storage admin:** quản trị hạ tầng theo quy trình, hoạt động nhạy cảm có audit.
-- **Auditor:** truy cập read-only theo scope, thời hạn và mục đích đã xác nhận.
+- **Collector:** writes new artifacts without permission to edit or delete sealed items where supported.
+- **Reviewer:** reads, reconciles, and logs review notes without editing original artifacts.
+- **Risk approver:** approves exceptions/conclusions without altering evidence directly.
+- **Storage admin:** administers infrastructure under audited workflows for sensitive actions.
+- **Auditor:** read-only access within confirmed scope, timeframe, and purpose.
 
-Đừng lưu token, RAM AccessKey, mật khẩu DB, nội dung file private OSS, private key hoặc dữ liệu cá nhân đầy đủ vào kho evidence vì nghĩ rằng “càng nhiều chứng cứ càng tốt”. Một báo cáo chứa secrets sẽ tự tạo ra sự cố mới.
+Never store tokens, RAM AccessKeys, DB passwords, private OSS file contents, private keys, or full personal data in evidence vaults under the excuse "more evidence is better". An evidence report containing secrets creates a brand-new incident.
 
-## 13. Đối chiếu yêu cầu tuân thủ theo nguồn có thẩm quyền
+## 13. Mapping to Compliance Requirements from Authoritative Sources
 
-### 13.1. Xác định chuẩn áp dụng trước
+### 13.1. Identify Applicable Standards First
 
-Các nguồn có thể gồm:
+Sources may include:
 
-- Chính sách bảo vệ thông tin và phân loại dữ liệu của tổ chức.
-- Cam kết với khách hàng và điều khoản hợp đồng cụ thể.
-- Tiêu chuẩn được tổ chức chọn như ISO/IEC 27001/27002, SOC 2 Trust Services Criteria hoặc PCI DSS **nếu thuộc phạm vi áp dụng**.
-- Quy định bảo vệ dữ liệu cá nhân, an ninh mạng và lưu trữ dữ liệu theo quốc gia/region, loại dữ liệu và vai trò tổ chức.
+- Enterprise information security and data classification policies.
+- Customer commitments and specific contractual clauses.
+- Adopted frameworks such as ISO/IEC 27001/27002, SOC 2 Trust Services Criteria, or PCI DSS **when in scope**.
+- Personal data protection, cybersecurity, and data localization laws by country/region, data category, and organizational role.
 
-**Không tự tuyên bố** một sản phẩm “tuân thủ GDPR/PCI DSS/luật Việt Nam” chỉ vì đã bật mã hóa hoặc dùng Alibaba Cloud có chứng chỉ. Việc xác định nghĩa vụ pháp lý, phạm vi đánh giá, phiên bản chuẩn và kết luận chính thức phải được thực hiện bởi bộ phận pháp chế, compliance hoặc đơn vị đánh giá có thẩm quyền.
+**Never claim** a product "complies with GDPR/PCI DSS/Vietnamese law" merely because encryption is enabled or Alibaba Cloud holds certifications. Determining legal obligations, assessment scope, standard versions, and formal compliance verdicts belongs to legal, compliance, or accredited assessors.
 
-### 13.2. Ma trận đối chiếu ví dụ
+### 13.2. Example Mapping Matrix
 
-Các mã yêu cầu dưới đây là **mã nội bộ minh họa**, không phải trích dẫn điều khoản cụ thể của bất kỳ tiêu chuẩn nào:
+Requirement IDs below are **illustrative internal IDs**, not citations of clauses in any external standard:
 
-| Requirement ID | Mục tiêu | Control | Evidence | Kết luận |
+| Requirement ID | Objective | Control | Evidence | Conclusion |
 |---|---|---|---|---|
-| REQ-DATA-ACCESS-01 | Chỉ chủ thể được phép mới truy cập hóa đơn | DP-01, DP-02 | OSS policy + negative API tests | PASS nếu cả hai đạt |
-| REQ-CRYPTO-01 | Dữ liệu nhạy cảm được bảo vệ khi lưu và truyền | DP-03, DP-04 | KMS/OSS/RDS settings + TLS test | NEEDS_REVIEW nếu thiếu phạm vi |
-| REQ-IDENTITY-01 | Credential có owner và quyền tối thiểu | DP-05, DP-06 | RAM policy, secret scan, rotation | PASS/FAIL |
-| REQ-AUDIT-01 | Hoạt động có tác động cao truy vết được | DP-07 | ActionTrail/SLS + delivery test | PASS nếu coverage đủ |
-| REQ-RESILIENCE-01 | Dữ liệu khôi phục được theo mục tiêu | DP-08 | Backup policy + restore report | FAIL nếu chỉ có backup |
-| REQ-RETENTION-01 | Dữ liệu được lưu/xóa theo chính sách | DP-09 | Lifecycle, retention, deletion test | NEEDS_REVIEW nếu backup chưa xét |
-| REQ-DRIFT-01 | Sai lệch cấu hình được phát hiện và xử lý | DP-10 | Cloud Config evaluation + alert/ticket | PASS/FAIL |
+| REQ-DATA-ACCESS-01 | Only authorized subjects access invoices | DP-01, DP-02 | OSS policy + negative API tests | PASS if both pass |
+| REQ-CRYPTO-01 | Sensitive data protected at rest and in transit | DP-03, DP-04 | KMS/OSS/RDS settings + TLS test | NEEDS_REVIEW if scope gaps |
+| REQ-IDENTITY-01 | Credentials have owners and least privilege | DP-05, DP-06 | RAM policies, secret scans, rotation | PASS/FAIL |
+| REQ-AUDIT-01 | High-impact actions are traceable | DP-07 | ActionTrail/SLS + delivery test | PASS if coverage sufficient |
+| REQ-RESILIENCE-01 | Data recoverable to targets | DP-08 | Backup policy + restore report | FAIL if backup-only |
+| REQ-RETENTION-01 | Data retained/purged per policy | DP-09 | Lifecycle, retention, deletion test | NEEDS_REVIEW if backups omitted |
+| REQ-DRIFT-01 | Config drift detected and remediated | DP-10 | Cloud Config evaluations + alerts/tickets | PASS/FAIL |
 
-Một requirement có thể ánh xạ nhiều controls (**one-to-many**) và một control có thể hỗ trợ nhiều requirements (**many-to-many**). Bằng chứng phải chứng minh **mục tiêu** đã đạt chứ không chỉ có file đính kèm.
+One requirement can map to many controls (**one-to-many**), and one control can support many requirements (**many-to-many**). Evidence must prove the **objective** is met, not merely that a file exists.
 
-### 13.3. Bốn trạng thái đánh giá
+### 13.3. Four Assessment Statuses
 
-- **PASS:** phạm vi, phương pháp và bằng chứng đủ để xác nhận đạt control tại thời điểm đánh giá.
-- **FAIL:** có bằng chứng không đạt điều kiện.
-- **NEEDS_REVIEW / UNKNOWN:** thiếu bằng chứng, coverage không đủ, công cụ không chạy hoặc kết quả mâu thuẫn.
-- **NOT_APPLICABLE:** chứng minh requirement không áp dụng cho tài sản trong phạm vi, được owner/reviewer xác nhận.
+- **PASS:** scope, method, and evidence sufficiently confirm control effectiveness at evaluation time.
+- **FAIL:** evidence shows criteria were not met.
+- **NEEDS_REVIEW / UNKNOWN:** insufficient evidence, incomplete coverage, tool failure, or conflicting results.
+- **NOT_APPLICABLE:** proven irrelevant to in-scope assets, confirmed by owner/reviewer.
 
-Không gộp UNKNOWN vào PASS. Với N/A cần lưu **lý do cụ thể**, ví dụ resource không xử lý loại dữ liệu mà control yêu cầu, và bằng chứng hỗ trợ.
+Never fold UNKNOWN into PASS. For N/A, document the **specific rationale**—e.g., the resource handles none of the data covered by the control—alongside supporting proof.
 
-### 13.4. Thời gian hiệu lực của chứng cứ
+### 13.4. Evidence Validity Windows
 
-Ví dụ evidence về quyền RAM từ ngày 1 không chứng minh quyền vẫn thế vào ngày 29 nếu policy vừa được thay đổi. Tùy độ biến động và mức nhạy cảm, chọn:
+RAM permission evidence from Day 1 does not prove permissions remained identical on Day 29 if a policy changed. Depending on change velocity and sensitivity, establish:
 
-- Evidence tại **release gate** hoặc khi mở resource mới.
-- Đánh giá **định kỳ** theo rủi ro.
-- Đánh giá lại **theo sự kiện** khi policy, key, ACL, topology, app auth hoặc dữ liệu thay đổi.
-- Kiểm tra continuous compliance để phát hiện drift gần thời gian thực, cộng với kiểm tra thủ công đối với logic nghiệp vụ.
+- Evidence at **release gates** or new resource provisioning.
+- **Periodic** assessments aligned to risk.
+- **Event-driven** re-assessments when policies, keys, ACLs, topologies, app auth, or data change.
+- Continuous compliance checks for near-real-time drift, paired with manual checks for business logic.
 
-## 14. Tự động hóa bằng policy-as-code và CI/CD
+## 14. Automating with Policy-as-Code and CI/CD
 
-Rà soát thủ công có thể bỏ sót thay đổi và tốn thời gian. Nên tự động phần có thể kiểm chứng:
+Manual reviews miss changes and consume time. Automate verifiable checks:
 
-1. **IaC scanning:** kiểm tra Terraform/ROS/Helm trước merge; chặn resource public ngoài allowlist hoặc workload privileged.
-2. **Static validation:** kiểm tra RAM policy quá rộng, Secret xuất hiện trong manifest hoặc image, mã hóa bị tắt.
-3. **Runtime posture:** Cloud Config/Security Center đánh giá cấu hình resource thật sau deploy.
-4. **Functional security tests:** negative authorization, signed URL scope, TLS handshake, rotation.
-5. **Evidence pipeline:** snapshot kết quả đã redacted, hash và đẩy vào kho có audit.
-6. **Drift detection:** đối chiếu state mới với baseline và mở finding/ticket.
-7. **Approval workflow:** security/data owner review kết quả trước khi kết luận go/no-go.
+1. **IaC scanning:** inspect Terraform/ROS/Helm pre-merge; block public resources outside allowlists or privileged workloads.
+2. **Static validation:** catch overly broad RAM policies, Secrets in manifests/images, or disabled encryption.
+3. **Runtime posture:** Cloud Config/Security Center evaluate live resource settings post-deploy.
+4. **Functional security tests:** negative authorization, signed URL scope, TLS handshakes, rotation.
+5. **Evidence pipeline:** snapshot redacted results, hash them, and push to an audited store.
+6. **Drift detection:** compare current state against baselines and open findings/tickets.
+7. **Approval workflow:** security/data owners review outputs before go/no-go sign-off.
 
-Một ví dụ pseudo policy kiểm tra (không phải cú pháp riêng của Cloud Config):
+Example pseudo-policy check (not native Cloud Config syntax):
 
 ~~~text
 control: DP-01
@@ -574,70 +574,70 @@ record: resource_id, account, region, evaluated_at,
         policy_version, test_method, status, evidence_reference
 ~~~
 
-**Điểm cần hiểu:** một policy chỉ kiểm tra một nhãn như **data-classification=confidential** sẽ bỏ sót bucket chưa được gắn nhãn. Do đó phải có control về **inventory/tag completeness**, và không tin vào metadata do resource owner có thể tự đặt nếu đó là yếu tố quyết định quyền.
+**Key insight:** a policy targeting only `data-classification=confidential` misses untagged buckets. Pair it with an **inventory/tag completeness** control, and never rely solely on self-assigned resource owner tags when making authorization decisions.
 
-### 14.1. Drift detection sau phát hành
+### 14.1. Post-Release Drift Detection
 
 ~~~mermaid
 flowchart TD
-    A["Baseline và control catalog"] --> B["Runtime evaluation"]
+    A["Baseline and control catalog"] --> B["Runtime evaluation"]
     B --> C{"Compliant?"}
-    C -- "Có" --> D["Lưu evaluation và next review"]
-    C -- "Không / Unknown" --> E["Finding + owner + severity"]
-    E --> F["Xác minh thay đổi / impact"]
-    F --> G["Remediate hoặc exception có hạn"]
-    G --> H["Retest và thu evidence mới"]
+    C -- "Yes" --> D["Store evaluation and next review"]
+    C -- "No / Unknown" --> E["Finding + owner + severity"]
+    E --> F["Verify change / impact"]
+    F --> G["Remediate or time-bound exception"]
+    G --> H["Retest and capture fresh evidence"]
     H --> B
-    D --> I["Watch for config change"]
+    D --> I["Watch for config changes"]
     I --> B
 ~~~
 
-Không tự động “remediate” bằng hành động nguy hiểm như xóa resource, khóa hàng loạt tài khoản hoặc đổi policy production khi chưa xem tác động. Việc tự sửa chỉ phù hợp với control đã xác nhận an toàn, phạm vi rõ và có rollback phù hợp.
+Never auto-remediate via dangerous actions like deleting resources, locking out accounts en masse, or rewriting production policies without impact review. Automated remediation fits only vetted safe controls with clear scope and rollback paths.
 
-## 15. Review bằng chứng: chất lượng, tính liên quan và tính toàn vẹn
+## 15. Reviewing Evidence: Quality, Relevance, and Integrity
 
-Một bằng chứng tốt phải trả lời được:
+Good evidence answers:
 
-| Tiêu chí | Câu hỏi kiểm tra |
+| Criterion | Review Question |
 |---|---|
-| **Authenticity** | Nó đến từ nguồn nào? Ai thu? Có audit/chữ ký/hash không? |
-| **Accuracy** | Công cụ đọc đúng property/resource? Có test hành vi nếu cần? |
-| **Completeness** | Có bao phủ mọi account, region, replica, bucket, user, secret? |
-| **Timeliness** | Có còn mới so với lần thay đổi gần nhất? |
-| **Relevance** | Có trực tiếp chứng minh yêu cầu được đánh giá? |
-| **Integrity** | Artifact có bị chỉnh sửa sau khi thu hay không? |
-| **Confidentiality** | Có chứa dữ liệu bí mật/PII vượt quyền người xem không? |
-| **Repeatability** | Có thể chạy lại cùng test với cùng phạm vi không? |
-| **Traceability** | Liên kết được requirement/control/resource/finding/retest/approval? |
+| **Authenticity** | Which source produced it? Who collected it? Is there audit/signature/hash proof? |
+| **Accuracy** | Did the tool read the right property/resource? Were behavioral tests run where needed? |
+| **Completeness** | Does it cover every account, region, replica, bucket, user, and secret? |
+| **Timeliness** | Is it current relative to the latest change? |
+| **Relevance** | Does it directly prove the evaluated requirement? |
+| **Integrity** | Has the artifact been altered since collection? |
+| **Confidentiality** | Does it expose secrets/PII beyond viewer permissions? |
+| **Repeatability** | Can the same test be rerun with the same scope? |
+| **Traceability** | Links requirements, controls, resources, findings, retests, and approvals? |
 
-### 15.1. Các anti-pattern cần tránh
+### 15.1. Anti-Patterns to Avoid
 
-- **Screenshot không có resource ID/time:** khó xác minh đang nhìn đúng tài khoản/region.
-- **Terraform plan coi là bằng chứng production:** chưa chứng minh đã apply và không bị drift.
-- **Một rule Cloud Config PASS đại diện cho toàn hệ thống:** bỏ sót account, region, dữ liệu và control ở app.
-- **Scanner không báo lỗi nghĩa là tuân thủ hoàn toàn:** scanner chỉ phát hiện tập vấn đề mà nó hỗ trợ.
-- **Bằng chứng chứa secret:** tạo nguy cơ rò rỉ từ chính kho audit.
-- **N/A không có lý do:** khiến requirement mất kiểm soát.
-- **Không có reviewer độc lập:** người sửa đồng thời tự xác nhận kết quả mà thiếu biện pháp kiểm tra chéo.
-- **Retest trên release cũ:** không chứng minh bản production sắp triển khai đã sửa lỗi.
-- **Checksum không lưu ở nơi đáng tin:** không đủ để xác định bản ghi bị thay đổi.
-- **Có backup nhưng chưa thử restore:** không chứng minh khả năng khôi phục.
-- **Dữ liệu bị mất trong khoảng collector lỗi:** không thể suy luận không có sự kiện xấu.
+- **Screenshots lacking resource IDs/timestamps:** cannot verify which account/region was captured.
+- **Treating a Terraform plan as production evidence:** proves intent, not that apply ran without subsequent drift.
+- **Using one PASS Cloud Config rule to represent the whole system:** misses other accounts, regions, data flows, and app controls.
+- **Assuming clean scanner output means full compliance:** scanners detect only rules they support.
+- **Evidence containing secrets:** turns the audit vault into a leak vector.
+- **N/A without justification:** drops requirements silently out of scope.
+- **No independent reviewer:** implementer signs off on their own changes without cross-checks.
+- **Retesting on an old release:** does not prove the pending production release fixed the issue.
+- **Checksums stored without trusted isolation:** insufficient to detect tampering.
+- **Backups exist without restore tests:** proves storage, not recoverability.
+- **Missing data during collector outages:** never infer zero bad events from blank logs.
 
-### 15.2. Quy trình khi bằng chứng không đủ
+### 15.2. Procedure When Evidence Is Insufficient
 
-Nếu kết quả chưa đủ để kết luận:
+When results do not support a clear verdict:
 
-1. Ghi trạng thái **NEEDS_REVIEW**.
-2. Xác định phần còn thiếu: resource, thời gian, nguồn dữ liệu, phép thử hay quyền truy cập.
-3. Phân công người cung cấp evidence bổ sung.
-4. Nếu không thể kiểm tra trực tiếp, đánh giá rủi ro và giới hạn kết luận, không tự điền PASS.
-5. Nếu có ngoại lệ, ghi người chấp thuận, phạm vi và ngày hết hạn.
-6. Khi thu bổ sung xong, đánh giá lại requirement và cập nhật record, giữ lịch sử.
+1. Mark status **NEEDS_REVIEW**.
+2. Specify missing items: resource, timeframe, data source, test, or permissions.
+3. Assign an owner to supply supplemental evidence.
+4. If direct verification is impossible, evaluate risk and state conclusion limits—never mark PASS by default.
+5. If granting an exception, record approver, scope, and expiration date.
+6. Once supplemental evidence arrives, re-evaluate the requirement and update records while preserving history.
 
-## 16. Finding, ngoại lệ và quyết định có điều kiện
+## 16. Findings, Exceptions, and Conditional Decisions
 
-### 16.1. Mẫu finding
+### 16.1. Sample Finding
 
 ~~~yaml
 findingId: FIN-2026-017
@@ -657,114 +657,114 @@ dueDate: "YYYY-MM-DD"
 status: OPEN
 ~~~
 
-Đây là dữ liệu giả. Một finding thực tế nên chỉ rõ nguồn và test đã chứng minh quyền hiệu lực, tránh kết luận từ chữ trong policy mà không xem conditions, trust policy và resource policy.
+This uses dummy data. Real findings should cite authoritative sources and tests proving effective permissions, rather than reading policy text superficially while ignoring conditions, trust policies, and resource policies.
 
-### 16.2. Risk acceptance không thay cho control
+### 16.2. Risk Acceptance Does Not Replace Controls
 
-Nếu không thể sửa trước release, phải ghi:
+If unable to fix pre-release, document:
 
-- Rủi ro và tác động đối với dữ liệu/người dùng.
-- Vì sao chưa sửa được và control bù trừ nào **đã kiểm chứng**.
-- Asset, account, region, thời hạn hiệu lực của ngoại lệ.
-- Owner có trách nhiệm theo dõi, deadline, điều kiện kích hoạt review sớm.
-- Người có thẩm quyền phê duyệt theo chính sách tổ chức.
-- Kế hoạch khắc phục và bằng chứng khi đóng ngoại lệ.
+- Risk and potential impact on data and users.
+- Why immediate remediation is blocked and which **verified** compensating controls exist.
+- Asset, account, region, and expiration date of the exception.
+- Monitoring owner, deadline, and early-review triggers.
+- Authorized approver per organizational policy.
+- Remediation plan and closure verification evidence.
 
-Với vấn đề như OSS bucket chứa dữ liệu cá nhân public hoặc ứng dụng cấp URL chéo tenant, thông thường không nên phát hành cho tới khi ngăn truy cập trái phép và đánh giá tác động. Quyết định cuối phải theo yêu cầu pháp lý, chính sách tổ chức và mức rủi ro thực tế.
+For severe exposures like public OSS buckets holding personal data or cross-tenant signed URL bugs, releases should normally be blocked until unauthorized access is closed and impact assessed. Final decisions follow legal rules, enterprise policy, and actual risk.
 
-## 17. Bài thực hành: audit dữ liệu và secrets của checkout-api
+## 17. Hands-on Lab: Auditing `checkout-api` Data and Secrets
 
-**Bối cảnh lab:** checkout-api Java/Spring Boot chạy trên ACK, có một bucket hóa đơn thử trong OSS, RDS chứa dữ liệu test, identity cho workload và KMS/Secrets Manager. Người học được cấp quyền read-only để kiểm tra và quyền test trên dữ liệu lab. Không dùng dữ liệu khách hàng thật.
+**Lab context:** Java/Spring Boot `checkout-api` runs on ACK with a test invoice bucket in OSS, test RDS data, workload identities, and KMS/Secrets Manager. Learners hold read-only inspection permissions plus test permissions on lab resources. Never use real customer data.
 
-### Bước 1 — Định nghĩa scope
+### Step 1 — Define Scope
 
-Ghi account alias, region, VPC, ACK cluster, namespace, tên/bí danh OSS bucket, RDS instance, workload RAM role, nhóm secret và version ứng dụng.
+Record account alias, region, VPC, ACK cluster, namespace, OSS bucket name/alias, RDS instance, workload RAM role, secret group, and app version.
 
-### Bước 2 — Phân loại dữ liệu
+### Step 2 — Classify Data
 
-Đánh dấu hóa đơn và đơn hàng là Confidential; secret là Restricted. Ghi các đường dữ liệu qua ALB, API, RDS, OSS, backup, log và môi trường test.
+Mark invoices and orders Confidential; secrets Restricted. Trace data paths across ALB, API, RDS, OSS, backups, logs, and test environments.
 
-### Bước 3 — Chọn năm yêu cầu cần chứng minh
+### Step 3 — Choose Five Requirements to Prove
 
-Ví dụ: hạn chế truy cập, encryption at rest, TLS in transit, least privilege workload, backup/restore. Từ đó lập mapping tới DP-01..DP-08 và định nghĩa expected/pass criteria.
+For example: access restriction, encryption at rest, TLS in transit, workload least privilege, backup/restore. Map them to DP-01..DP-08 and define expected/pass criteria.
 
-### Bước 4 — Thu cấu hình thực tế
+### Step 4 — Collect Actual Configuration
 
-Đọc OSS access controls, metadata encryption, RDS endpoint/grants/backup settings, RAM policy và ACK workload identity. Dùng dữ liệu đã lọc từ console/API; lưu timestamp UTC và identity người thu.
+Read OSS access controls, encryption metadata, RDS endpoints/grants/backup settings, RAM policies, and ACK workload identities. Use redacted outputs from consoles/APIs; save UTC timestamps and collector identity.
 
-### Bước 5 — Thực hiện negative tests
+### Step 5 — Run Negative Tests
 
-Dùng user A/B test truy cập hóa đơn, truy cập OSS anonymous và thử quyền workload với các resource được phép kiểm tra. Ghi expected/actual và error code, không ghi secret value.
+Test user A/B invoice access, anonymous OSS access, and workload permissions on authorized test resources. Record expected/actual outcomes and error codes without recording secret values.
 
-### Bước 6 — Kiểm tra audit
+### Step 6 — Audit Telemetry
 
-Xác minh ActionTrail/trail delivery, Cloud Config rule coverage và SLS log ingestion. Kiểm tra một event thử có thể tra cứu được, với phạm vi chính xác và không chứa nội dung nhạy cảm.
+Verify ActionTrail/trail delivery, Cloud Config rule coverage, and SLS log ingestion. Verify one test event is searchable with exact scope and zero sensitive content.
 
-### Bước 7 — Lưu evidence
+### Step 7 — Preserve Evidence
 
-Tạo evidence ID, redaction, SHA-256, metadata, đường dẫn restricted store và review record. Kiểm tra một bản evidence sau khi tải về vẫn khớp checksum đã được lưu ở nơi tin cậy.
+Assign evidence IDs, redact, compute SHA-256, attach metadata, store in a restricted vault path, and record review sign-off. Verify a downloaded evidence copy matches the hash stored in a trusted location.
 
-### Bước 8 — Tạo finding và retest
+### Step 8 — Log Finding and Retest
 
-Giả định bucket có policy cấp anonymous read. Ghi finding DP-01 FAIL, sửa trên tài nguyên lab theo quy trình được ủy quyền, rồi kiểm tra cả policy lẫn anonymous access trước khi chuyển PASS. Giữ evidence cả trước và sau sửa.
+Simulate a bucket policy permitting anonymous reads. Log DP-01 FAIL, remediate on the lab resource via authorized workflow, and retest both policy and anonymous access before marking PASS. Keep both pre- and post-fix evidence.
 
-### Bước 9 — Đối chiếu yêu cầu
+### Step 9 — Map to Requirements
 
-Lập ma trận yêu cầu–control–evidence, đánh dấu PASS/FAIL/NEEDS_REVIEW/N/A. Với một requirement về backup, nếu chỉ có ảnh cấu hình backup mà chưa thử restore, phải đánh dấu phần recovery là NEEDS_REVIEW hoặc FAIL theo chính sách, không tự nhận hoàn tất.
+Build the requirement–control–evidence matrix marking PASS/FAIL/NEEDS_REVIEW/N/A. For a backup requirement, if you only have a backup config screenshot without a restore drill, mark recovery NEEDS_REVIEW or FAIL per policy rather than claiming completion.
 
-### Bước 10 — Lập báo cáo
+### Step 10 — Compile Report
 
-Báo cáo cần nêu:
+The report should state:
 
-- Phạm vi, thời gian, identity và phiên bản được đánh giá.
-- Danh mục requirements và controls.
-- Kết quả từng test và evidence ID.
-- Findings, impact, owner, deadline, exception nếu có.
-- Coverage gap và hạn tái kiểm tra.
-- Kết luận có giới hạn; không tuyên bố đạt toàn bộ tiêu chuẩn khi chỉ đánh giá một phần.
+- Scope, timeframe, identities, and versions assessed.
+- Catalog of requirements and controls.
+- Per-test outcomes and evidence IDs.
+- Findings, impacts, owners, deadlines, and any exceptions.
+- Coverage gaps and next re-evaluation date.
+- Qualified conclusions; never claim full compliance with an entire standard based on partial review.
 
-### 17.1. Tiêu chí nghiệm thu
+### 17.1. Acceptance Criteria
 
-Bài lab đạt khi:
+The lab passes when:
 
-1. Có sơ đồ luồng dữ liệu và danh mục tài sản.
-2. Ít nhất năm controls có phương pháp test và expected behavior.
-3. Bằng chứng có source, scope, timestamp, collector identity và checksum hợp lệ.
-4. Có một negative test về truy cập dữ liệu, một kiểm tra least privilege và một bằng chứng trạng thái encryption.
-5. Có kiểm tra trail/audit delivery và phát hiện evidence bị thiếu.
-6. Có ít nhất một finding và quá trình retest có trước/sau.
-7. Không lưu raw secret, hóa đơn thật hay thông tin định danh nhạy cảm trong evidence pack.
-8. Ma trận requirement–control–evidence và báo cáo kết luận phân biệt đúng PASS, FAIL, UNKNOWN và N/A.
+1. Data flow diagram and asset inventory exist.
+2. At least five controls have test methods and expected behaviors.
+3. Evidence includes source, scope, timestamp, collector identity, and valid checksums.
+4. Includes one negative data-access test, one least-privilege check, and one encryption-status evidence item.
+5. Trail/audit delivery checked and missing-evidence gaps identified.
+6. Includes at least one finding and before/after retesting.
+7. Zero raw secrets, real invoices, or sensitive identifiers stored in the evidence pack.
+8. Requirement–control–evidence matrix and final report cleanly distinguish PASS, FAIL, UNKNOWN, and N/A.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. Vì sao Terraform khai báo bucket private chưa đủ chứng minh bucket production đang private?
-2. Một Cloud Config rule trả COMPLIANT thì đã đủ kết luận toàn bộ ứng dụng tuân thủ hay chưa?
-3. Tại sao cần kiểm tra cả OSS bucket policy và API cấp signed URL?
-4. Bằng chứng tốt cần những metadata nào để auditor có thể xác minh thời gian, scope và nguồn?
-5. Khi RAM policy có điều kiện, vì sao chỉ nhìn action wildcard chưa đủ xác định quyền hiệu lực?
-6. Sự khác biệt giữa encryption at rest, in transit và quyền truy cập dữ liệu là gì?
-7. Vì sao hash của file đã redacted không được tuyên bố là hash của bản gốc?
-8. Khi quy tắc chỉ áp dụng cho bucket có tag Confidential, bucket không có tag tạo ra lỗ hổng coverage nào?
-9. Vì sao trạng thái NOT_APPLICABLE phải có lý do cụ thể?
-10. “Có backup” và “có khả năng restore theo RTO/RPO” khác nhau như thế nào?
-11. Những rủi ro nào phát sinh nếu evidence store cho phép collector sửa/xóa cả bản gốc lẫn metadata phê duyệt?
-12. Khi ActionTrail không có dữ liệu về một object read, có thể kết luận thao tác đó không xảy ra không?
-13. Một finding đã sửa nhưng chưa retest có được đánh dấu PASS không?
-14. Vì sao kết luận tuân thủ phải nêu phiên bản yêu cầu, phạm vi và giới hạn?
-15. Cách xử lý khi cấu hình runtime drift sau ngày phê duyệt là gì?
+1. Why is Terraform declaring a bucket private insufficient to prove the production bucket is private?
+2. Does a Cloud Config rule returning COMPLIANT prove the whole application is compliant?
+3. Why must both OSS bucket policies and the API issuing signed URLs be tested?
+4. Which metadata must quality evidence carry so an auditor can verify time, scope, and provenance?
+5. When a RAM policy uses conditions, why is checking action wildcards alone insufficient to determine effective permissions?
+6. How do encryption at rest, encryption in transit, and data access permissions differ?
+7. Why must a hash of a redacted file never be presented as the hash of the unredacted original?
+8. If a rule targets only buckets tagged `Confidential`, what coverage gap do untagged buckets create?
+9. Why must `NOT_APPLICABLE` always include an explicit rationale?
+10. How do "having backups" and "being able to restore within RTO/RPO" differ?
+11. What risks arise if an evidence store allows the collector to edit or delete both original artifacts and approval metadata?
+12. When ActionTrail lacks records for an object read, can you conclude that read never happened?
+13. Can a remediated finding not yet retested be marked PASS?
+14. Why must compliance conclusions specify standard versions, scope, and limitations?
+15. How should runtime configuration drift after approval day be handled?
 
-## Tài liệu tham khảo
+## References
 
-- [Alibaba Cloud Cloud Config](https://www.alibabacloud.com/help/en/cloud-config/): resource inventory, configuration evaluation và compliance rules.
-- [Alibaba Cloud ActionTrail](https://www.alibabacloud.com/help/en/actiontrail/): theo dõi hoạt động và trail delivery.
-- [Alibaba Cloud Resource Access Management (RAM)](https://www.alibabacloud.com/help/en/ram/): principal, policy, role và phân quyền.
-- [Alibaba Cloud Key Management Service (KMS)](https://www.alibabacloud.com/help/en/kms/): quản lý khóa, secrets và kiểm soát quyền.
-- [Alibaba Cloud Object Storage Service (OSS)](https://www.alibabacloud.com/help/en/oss/): bucket/object access control, encryption và lifecycle.
-- [Alibaba Cloud ApsaraDB RDS](https://www.alibabacloud.com/help/en/rds/): quyền DB, backup, mã hóa và vận hành dữ liệu.
-- [Alibaba Cloud Simple Log Service (SLS)](https://www.alibabacloud.com/help/en/sls/): log collection, query, retention và audit data.
-- [Alibaba Cloud Security Center](https://www.alibabacloud.com/help/en/security-center/): baseline và vulnerability signals.
-- [Kubernetes Security Checklist](https://kubernetes.io/docs/concepts/security/security-checklist/): kiểm tra RBAC, Pod Security, secrets và network.
-- [OWASP Application Security Verification Standard](https://owasp.org/www-project-application-security-verification-standard/): tham khảo phương pháp xác minh control của ứng dụng.
-- [NIST SP 800-53 Rev. 5](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final): catalog kiểm soát bảo mật và quyền riêng tư; ánh xạ cần đúng scope.
-- [ISO/IEC 27001 overview](https://www.iso.org/standard/27001): hệ thống quản lý an toàn thông tin, không thay thế kiểm toán/chứng nhận chính thức.
+- [Alibaba Cloud Cloud Config](https://www.alibabacloud.com/help/en/cloud-config/): resource inventory, configuration evaluation, and compliance rules.
+- [Alibaba Cloud ActionTrail](https://www.alibabacloud.com/help/en/actiontrail/): activity tracking and trail delivery.
+- [Alibaba Cloud Resource Access Management (RAM)](https://www.alibabacloud.com/help/en/ram/): principals, policies, roles, and access control.
+- [Alibaba Cloud Key Management Service (KMS)](https://www.alibabacloud.com/help/en/kms/): key management, secrets, and authorization.
+- [Alibaba Cloud Object Storage Service (OSS)](https://www.alibabacloud.com/help/en/oss/): bucket/object access control, encryption, and lifecycle.
+- [Alibaba Cloud ApsaraDB RDS](https://www.alibabacloud.com/help/en/rds/): DB privileges, backups, encryption, and data operations.
+- [Alibaba Cloud Simple Log Service (SLS)](https://www.alibabacloud.com/help/en/sls/): log collection, queries, retention, and audit data.
+- [Alibaba Cloud Security Center](https://www.alibabacloud.com/help/en/security-center/): baselines and vulnerability signals.
+- [Kubernetes Security Checklist](https://kubernetes.io/docs/concepts/security/security-checklist/): auditing RBAC, Pod Security, secrets, and networking.
+- [OWASP Application Security Verification Standard](https://owasp.org/www-project-application-security-verification-standard/): reference methodology for verifying application controls.
+- [NIST SP 800-53 Rev. 5](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final): security and privacy control catalog; map according to scope.
+- [ISO/IEC 27001 overview](https://www.iso.org/standard/27001): information security management systems; does not substitute for formal audits/certification.

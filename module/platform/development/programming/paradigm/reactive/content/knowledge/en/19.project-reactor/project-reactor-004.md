@@ -1,32 +1,32 @@
-# BaseSubscriber và kiểm soát nhu cầu nhận dữ liệu
+# BaseSubscriber and Controlling Data Demand
 
-## Vì sao cần kiểm soát demand ở subscriber?
+## Why Control Demand at the Subscriber?
 
-Trong Reactive Streams, subscriber không chỉ nhận dữ liệu mà còn quyết định lượng dữ liệu mình sẵn sàng tiếp nhận. Sau khi nhận `Subscription` qua `onSubscribe`, subscriber gọi `request(n)` để yêu cầu thêm tối đa `n` phần tử hoặc gọi `cancel()` khi không còn cần dữ liệu. Cơ chế này tạo nền tảng cho backpressure: bên tiêu thụ biểu đạt năng lực xử lý, còn publisher phải tôn trọng lượng demand đã được yêu cầu.
+In Reactive Streams, a subscriber not only receives data but also decides how much data it is ready to accept. After receiving a `Subscription` via `onSubscribe`, the subscriber calls `request(n)` to request up to `n` more elements or calls `cancel()` when it no longer needs data. This mechanism forms the foundation of backpressure: the consumer expresses its processing capacity, and the publisher must respect the requested demand.
 
-Trong Project Reactor, các overload `subscribe` tiện dụng thường yêu cầu không giới hạn. Cách này phù hợp với pipeline nhỏ, nguồn hữu hạn hoặc trường hợp bên nhận có thể xử lý mọi phần tử. Khi cần kiểm soát số phần tử theo từng bước, theo lô hoặc theo điều kiện nghiệp vụ, Reactor cung cấp `BaseSubscriber<T>` để cài đặt hành vi của subscriber một cách tường minh.
+In Project Reactor, the convenience `subscribe` overloads typically request unbounded demand. That approach works well for small pipelines, finite sources, or cases where the receiver can handle every element. When you need to control the element count step by step, in batches, or based on business conditions, Reactor provides `BaseSubscriber<T>` to implement subscriber behavior explicitly.
 
-`BaseSubscriber` là một lớp cơ sở triển khai subscriber theo API Reactor. Bạn ghi đè các hook vòng đời như `hookOnSubscribe`, `hookOnNext`, `hookOnError`, `hookOnComplete`, `hookOnCancel` và `hookFinally`, sau đó gọi `request(n)` hoặc `cancel()` tại thời điểm phù hợp. Cách này hữu ích khi subscriber cần điều tiết dữ liệu theo năng lực xử lý, nhưng cũng đòi hỏi hiểu rõ demand được cộng dồn và cách toán tử trung gian chuyển tiếp yêu cầu.
+`BaseSubscriber` is a base class implementing a subscriber according to the Reactor API. You override lifecycle hooks such as `hookOnSubscribe`, `hookOnNext`, `hookOnError`, `hookOnComplete`, `hookOnCancel`, and `hookFinally`, and then call `request(n)` or `cancel()` at the appropriate times. This is useful when the subscriber must regulate data according to processing capacity, though it also requires understanding how demand accumulates and how intermediate operators forward requests.
 
-## Subscription và demand tại ranh giới subscriber
+## Subscription and Demand at the Subscriber Boundary
 
-Một subscription bắt đầu khi publisher gọi `onSubscribe(subscription)`. Từ thời điểm đó, subscriber có thể yêu cầu dữ liệu. `request(n)` nhận một số nguyên dương kiểu `long`; mỗi `onNext` tiêu thụ một đơn vị demand hữu hạn. Các lần gọi request được cộng dồn. Nếu tổng demand vượt giới hạn biểu diễn của `long`, nó được xem như `Long.MAX_VALUE`, tức nhu cầu không giới hạn.
+A subscription starts when the publisher calls `onSubscribe(subscription)`. From that point on, the subscriber can request data. `request(n)` takes a positive `long` integer; each `onNext` consumes one unit of finite demand. Request calls accumulate. If total demand exceeds the representable range of `long`, it is treated as `Long.MAX_VALUE`, meaning unbounded demand.
 
-Publisher không được phát nhiều `onNext` hơn lượng demand còn lại. Tuy nhiên, publisher có thể phát ít hơn nếu nguồn chưa có dữ liệu hoặc kết thúc sớm. `onComplete` và `onError` là tín hiệu kết thúc, không tiêu thụ một đơn vị demand như `onNext`.
+A publisher must not emit more `onNext` signals than the remaining demand. However, a publisher can emit fewer if the source has no data yet or terminates early. `onComplete` and `onError` are terminal signals and do not consume a unit of demand like `onNext`.
 
-Ví dụ, nếu subscriber gọi `request(3)` rồi gọi tiếp `request(2)` trước khi nhận đủ dữ liệu, tổng nhu cầu là năm phần tử. Sau mỗi `onNext`, demand còn lại giảm một. Subscriber không cần gọi `request(1)` cho từng phần tử nếu đã yêu cầu một lô đủ lớn; chỉ cần bổ sung demand khi đã xử lý một phần lô hoặc khi có thêm năng lực tiêu thụ.
+For example, if a subscriber calls `request(3)` and then `request(2)` before receiving all data, total demand is five elements. After each `onNext`, remaining demand decreases by one. A subscriber does not need to call `request(1)` for every element if it has already requested a sufficiently large batch; it only needs to replenish demand after processing part of a batch or when more consumption capacity becomes available.
 
-Demand được đo tại ranh giới giữa publisher và subscriber. Nếu pipeline có `filter`, `buffer`, `flatMap` hoặc `publishOn`, số phần tử nguồn được yêu cầu có thể khác số phần tử subscriber cuối yêu cầu. `BaseSubscriber` kiểm soát demand ở subscription của chính nó; các toán tử trung gian vẫn có thể điều chỉnh demand, prefetch hoặc giữ dữ liệu trong hàng đợi.
+Demand is measured at the boundary between publisher and subscriber. If a pipeline includes `filter`, `buffer`, `flatMap`, or `publishOn`, the number of elements requested from the source may differ from the number requested by the final subscriber. `BaseSubscriber` controls demand at its own subscription; intermediate operators can still adjust demand, prefetch, or buffer elements in queues.
 
-## Cấu trúc cơ bản của BaseSubscriber
+## Basic Structure of BaseSubscriber
 
-Một subscriber tùy chỉnh thường cần thực hiện ba việc:
+A custom subscriber typically needs to perform three tasks:
 
-1. Khởi tạo lượng demand ban đầu trong `hookOnSubscribe`.
-2. Xử lý từng phần tử trong `hookOnNext`, rồi quyết định khi nào yêu cầu thêm dữ liệu.
-3. Xử lý lỗi, hoàn tất hoặc hủy trong các hook vòng đời tương ứng.
+1. Initialize the initial demand in `hookOnSubscribe`.
+2. Process each element in `hookOnNext`, then decide when to request more data.
+3. Handle errors, completion, or cancellation in the corresponding lifecycle hooks.
 
-Ví dụ sau yêu cầu một phần tử mỗi lần và chủ động dừng sau khi nhận giá trị `5`:
+The following example requests one element at a time and proactively stops after receiving the value `5`:
 
 ```java
 import org.reactivestreams.Subscription;
@@ -36,13 +36,13 @@ import reactor.core.publisher.Flux;
 final class StepSubscriber extends BaseSubscriber<Integer> {
     @Override
     protected void hookOnSubscribe(Subscription subscription) {
-        System.out.println("Đăng ký xong, yêu cầu phần tử đầu tiên");
+        System.out.println("Subscribed, requesting first element");
         request(1);
     }
 
     @Override
     protected void hookOnNext(Integer value) {
-        System.out.println("Đã nhận: " + value);
+        System.out.println("Received: " + value);
 
         if (value == 5) {
             cancel();
@@ -54,30 +54,30 @@ final class StepSubscriber extends BaseSubscriber<Integer> {
 
     @Override
     protected void hookOnComplete() {
-        System.out.println("Nguồn hoàn tất bình thường");
+        System.out.println("Source completed normally");
     }
 
     @Override
     protected void hookOnError(Throwable error) {
-        System.err.println("Nguồn gặp lỗi: " + error.getMessage());
+        System.err.println("Source encountered error: " + error.getMessage());
     }
 
     @Override
     protected void hookOnCancel() {
-        System.out.println("Subscriber đã hủy việc nhận dữ liệu");
+        System.out.println("Subscriber canceled receiving data");
     }
 }
 
 Flux.range(1, 10).subscribe(new StepSubscriber());
 ```
 
-Subscriber chỉ yêu cầu một phần tử tại một thời điểm. Sau khi xử lý giá trị nhỏ hơn `5`, nó bổ sung một đơn vị demand. Khi nhận `5`, nó gọi `cancel()` và không yêu cầu thêm. Vì subscription bị hủy, subscriber không nhận `onComplete` từ nguồn; hook `hookOnCancel` được gọi để phản ánh việc hủy. Nếu tín hiệu đang được xử lý đồng thời với thời điểm hủy, callback cần an toàn với tình huống cạnh tranh.
+The subscriber requests only one element at a time. After processing a value less than `5`, it replenishes one unit of demand. When receiving `5`, it calls `cancel()` and requests no more. Because the subscription is canceled, the subscriber does not receive `onComplete` from the source; `hookOnCancel` is invoked to reflect the cancellation. If signals can be processed concurrently with cancellation, callbacks must be safe against race conditions.
 
-Trong ví dụ, `Flux.range` là nguồn đồng bộ có thể tôn trọng demand. Khi `request(1)` được gọi, nguồn có thể phát `onNext` ngay trong luồng gọi request. Vì vậy, không nên giả định mỗi lần request luôn tạo một tác vụ bất đồng bộ hoặc callback sẽ đến sau khi phương thức request trả về.
+In this example, `Flux.range` is a synchronous source that respects demand. When `request(1)` is called, the source can emit `onNext` directly on the thread calling request. Therefore, do not assume every request call always schedules an asynchronous task or that callbacks will arrive only after the request method returns.
 
-## Yêu cầu theo lô thay vì từng phần tử
+## Requesting in Batches Instead of One by One
 
-Yêu cầu từng phần tử giúp kiểm soát chính xác nhưng tạo nhiều lần gọi `request`. Với một subscriber xử lý được một nhóm phần tử, có thể yêu cầu theo lô để giảm chi phí điều phối. Ví dụ sau yêu cầu bốn phần tử ban đầu, xử lý đủ một nhóm rồi mới bổ sung bốn phần tử tiếp theo:
+Requesting one element at a time gives fine-grained control but produces many `request` calls. For a subscriber that processes elements in groups, you can request in batches to reduce coordination overhead. The following example requests four elements initially, processes a full batch, and then replenishes four more elements:
 
 ```java
 import org.reactivestreams.Subscription;
@@ -107,49 +107,49 @@ final class BatchSubscriber extends BaseSubscriber<Integer> {
 
     @Override
     protected void hookOnError(Throwable error) {
-        System.err.println("Lỗi xử lý luồng: " + error.getMessage());
+        System.err.println("Stream processing error: " + error.getMessage());
     }
 
     @Override
     protected void hookOnComplete() {
-        System.out.println("Đã nhận hết dữ liệu");
+        System.out.println("All data received");
     }
 
     @Override
     protected void hookFinally(SignalType signalType) {
-        System.out.println("Kết thúc subscription: " + signalType);
+        System.out.println("Subscription terminated: " + signalType);
     }
 
     private void process(Integer value) {
-        System.out.println("Đang xử lý: " + value);
+        System.out.println("Processing: " + value);
     }
 }
 
 Flux.range(1, 10).subscribe(new BatchSubscriber());
 ```
 
-Ở đây, demand được bổ sung sau mỗi bốn phần tử đã xử lý. Nguồn chỉ có mười phần tử nên nhóm cuối có hai phần tử; sau đó nguồn hoàn tất mà không cần đủ một nhóm mới. Subscriber không được giả định mọi lô đều đầy đủ, vì nguồn có thể kết thúc hoặc lỗi giữa một lô.
+Here, demand is replenished after every four processed elements. The source has only ten elements, so the final group has two elements; the source then completes without needing another full batch. A subscriber must not assume every batch will be full, because the source can complete or error mid-batch.
 
-Nếu công việc xử lý mỗi phần tử kéo dài, chỉ yêu cầu lô tiếp theo sau khi đã xử lý xong lô hiện tại sẽ giới hạn lượng dữ liệu subscriber nhận thêm. Tuy nhiên, ví dụ trên xử lý đồng bộ ngay trong `hookOnNext`. Nếu xử lý cần gọi API bất đồng bộ, hãy biểu diễn thao tác đó trong cùng pipeline bằng `flatMap` và giới hạn concurrency; không gọi `subscribe()` lồng bên trong hook để tạo một luồng công việc tách rời khỏi subscription đang quản lý.
+If processing each element takes a long time, requesting the next batch only after finishing the current batch limits how much additional data the subscriber receives. However, the example above processes synchronously right inside `hookOnNext`. If processing needs to call an asynchronous API, express that operation inside the same pipeline with `flatMap` and bounded concurrency; do not call `subscribe()` nested inside the hook to spawn a separate flow detached from the managed subscription.
 
-## Các hook vòng đời cần biết
+## Lifecycle Hooks to Know
 
-| Hook | Khi được gọi | Công việc phù hợp |
+| Hook | When Invoked | Suitable Work |
 |---|---|---|
-| `hookOnSubscribe(Subscription)` | Khi subscriber nhận subscription | Thiết lập demand ban đầu hoặc hủy ngay nếu không cần dữ liệu |
-| `hookOnNext(T)` | Khi có một phần tử theo demand | Xử lý phần tử và bổ sung demand khi phù hợp |
-| `hookOnError(Throwable)` | Khi publisher kết thúc do lỗi | Ghi nhận lỗi, cập nhật trạng thái hoặc giải phóng trạng thái riêng của subscriber |
-| `hookOnComplete()` | Khi publisher hoàn tất bình thường | Hoàn tất tác vụ tổng hợp hoặc thông báo kết thúc |
-| `hookOnCancel()` | Khi chính `BaseSubscriber` hủy subscription, chẳng hạn qua `cancel()` hoặc `dispose()` | Phản ứng với cancellation do subscriber này khởi tạo |
-| `hookFinally(SignalType)` | Sau khi subscription kết thúc bằng complete, error hoặc cancel | Dọn dẹp chung, ghi metric và ghi nhận loại kết thúc |
+| `hookOnSubscribe(Subscription)` | When the subscriber receives the subscription | Set initial demand or cancel immediately if no data is needed |
+| `hookOnNext(T)` | When an element arrives according to demand | Process the element and replenish demand when appropriate |
+| `hookOnError(Throwable)` | When the publisher terminates due to error | Log error, update state, or release subscriber-specific state |
+| `hookOnComplete()` | When the publisher completes normally | Finalize aggregate work or signal completion |
+| `hookOnCancel()` | When this `BaseSubscriber` cancels the subscription, e.g. via `cancel()` or `dispose()` | React to cancellation initiated by this subscriber |
+| `hookFinally(SignalType)` | After the subscription terminates via complete, error, or cancel | Common cleanup, record metrics, and record termination type |
 
-`hookOnCancel` chỉ liên quan đến hủy. `hookFinally` phù hợp khi cần một điểm dọn dẹp chung cho mọi kiểu kết thúc; tham số `SignalType` cho biết kết thúc do `ON_COMPLETE`, `ON_ERROR` hay `CANCEL`. Nếu cả `hookOnCancel` và `hookFinally` cùng giải phóng một tài nguyên, thao tác cleanup cần idempotent để tránh giải phóng hai lần.
+`hookOnCancel` pertains only to cancellation. `hookFinally` is suitable when a single cleanup point is needed for all termination kinds; the `SignalType` parameter indicates whether termination was `ON_COMPLETE`, `ON_ERROR`, or `CANCEL`. If both `hookOnCancel` and `hookFinally` release a resource, the cleanup operation must be idempotent to avoid double release.
 
-`BaseSubscriber` có hành vi mặc định yêu cầu không giới hạn trong hook đăng ký mặc định. Khi ghi đè `hookOnSubscribe`, bạn chịu trách nhiệm gọi `request(n)` hoặc `requestUnbounded()` nếu muốn nhận dữ liệu. Nếu không phát sinh demand, nguồn không phát `onNext` cho subscriber; nó vẫn có thể gửi tín hiệu kết thúc như lỗi hoặc hoàn tất tùy trạng thái nguồn.
+`BaseSubscriber`'s default behavior requests unbounded demand in the default subscribe hook. When you override `hookOnSubscribe`, you are responsible for calling `request(n)` or `requestUnbounded()` if you want to receive data. If no demand is issued, the source will not emit `onNext` to the subscriber; it can still send terminal signals such as error or completion depending on source state.
 
-## Chuyển sang nhu cầu không giới hạn
+## Switching to Unbounded Demand
 
-Có trường hợp ban đầu cần kiểm soát chặt, nhưng sau một điều kiện nhất định subscriber có thể tiếp nhận toàn bộ dữ liệu còn lại. `requestUnbounded()` biểu đạt nhu cầu không giới hạn, tương đương yêu cầu `Long.MAX_VALUE`:
+Sometimes tight control is needed initially, but after a certain condition the subscriber can accept all remaining data. `requestUnbounded()` expresses unbounded demand, equivalent to requesting `Long.MAX_VALUE`:
 
 ```java
 import org.reactivestreams.Subscription;
@@ -167,7 +167,7 @@ final class WarmupSubscriber extends BaseSubscriber<Integer> {
     @Override
     protected void hookOnNext(Integer value) {
         inspected++;
-        System.out.println("Kiểm tra: " + value);
+        System.out.println("Inspecting: " + value);
 
         if (inspected == 3) {
             requestUnbounded();
@@ -180,11 +180,11 @@ final class WarmupSubscriber extends BaseSubscriber<Integer> {
 Flux.range(1, 20).subscribe(new WarmupSubscriber());
 ```
 
-Subscriber kiểm tra ba phần tử đầu theo demand hữu hạn, sau đó chuyển sang nhận phần còn lại mà không cần gọi request từng đợt. Chỉ dùng cách này khi bên nhận thực sự có khả năng xử lý lượng dữ liệu còn lại và nguồn có giới hạn hợp lý. `requestUnbounded()` loại bỏ giới hạn demand tại subscriber này; nó không làm cho nguồn vô hạn tự hoàn tất và cũng không giới hạn bộ nhớ của các toán tử tích lũy.
+The subscriber inspects the first three elements under finite demand, then switches to receiving the rest without calling request in batches. Use this approach only when the receiver can genuinely handle the remaining data volume and the source has a reasonable bound. `requestUnbounded()` removes the demand limit at this subscriber; it does not make an infinite source complete or bound the memory of accumulating operators.
 
-## Kiểm soát cancellation từ BaseSubscriber
+## Controlling Cancellation from BaseSubscriber
 
-`BaseSubscriber` cung cấp `cancel()` để hủy subscription hiện tại. Có thể gọi trong hook khi đã đủ dữ liệu, khi điều kiện nghiệp vụ không còn đúng hoặc khi subscriber không thể tiếp tục xử lý. Cancellation truyền ngược qua các toán tử đến publisher nguồn.
+`BaseSubscriber` provides `cancel()` to cancel the current subscription. It can be called inside a hook when enough data has been received, when a business condition no longer holds, or when the subscriber can no longer continue processing. Cancellation propagates backward through operators to the source publisher.
 
 ```java
 import org.reactivestreams.Subscription;
@@ -205,7 +205,7 @@ final class ThresholdSubscriber extends BaseSubscriber<Integer> {
 
     @Override
     protected void hookOnNext(Integer value) {
-        System.out.println("Nhận: " + value);
+        System.out.println("Received: " + value);
         if (value >= threshold) {
             cancel();
         } else {
@@ -217,13 +217,13 @@ final class ThresholdSubscriber extends BaseSubscriber<Integer> {
 Flux.range(1, 100).subscribe(new ThresholdSubscriber(7));
 ```
 
-Khi nhận giá trị đạt ngưỡng, subscriber hủy nguồn và không yêu cầu thêm. Điều này có thể giúp dừng việc đọc hoặc phát dữ liệu tiếp theo. Tuy nhiên, cancellation chỉ là yêu cầu dừng subscription; một thao tác I/O đang chạy ở thư viện bên ngoài có thể không dừng tức thì nếu adapter không liên kết cancellation với API hủy thực tế.
+Upon receiving a value reaching the threshold, the subscriber cancels the source and requests no more. This can stop further reading or emission. However, cancellation is only a request to stop the subscription; an in-flight I/O operation in an external library may not stop immediately if the adapter does not bind cancellation to an actual cancellation API.
 
-Nếu nguồn sở hữu listener, timer, cursor hoặc kết nối, nguồn cần gắn cleanup với vòng đời subscription. Với nguồn tạo bằng `Flux.create`, có thể dùng `FluxSink.onCancel` hoặc `onDispose`; với tài nguyên đồng bộ hoặc bất đồng bộ, cân nhắc `using` hoặc `usingWhen`. `BaseSubscriber.cancel()` không tự đóng mọi tài nguyên bên ngoài nếu publisher không cung cấp hành vi cleanup đó.
+If a source owns listeners, timers, cursors, or connections, the source must tie cleanup to the subscription lifecycle. For sources created with `Flux.create`, you can use `FluxSink.onCancel` or `onDispose`; for synchronous or asynchronous resources, consider `using` or `usingWhen`. `BaseSubscriber.cancel()` does not automatically close external resources if the publisher does not provide that cleanup behavior.
 
-## BaseSubscriber không thay thế các toán tử điều tiết
+## BaseSubscriber Does Not Replace Throttling Operators
 
-`BaseSubscriber` điều khiển demand ở ranh giới subscriber. Trong pipeline có toán tử trung gian, demand có thể được chuyển tiếp hoặc điều chỉnh. Ví dụ, `filter` có thể yêu cầu thêm phần tử upstream để bù cho những phần tử bị loại bỏ; `buffer(10)` cần nhiều phần tử nguồn để tạo một phần tử dạng danh sách; `publishOn` có thể prefetch và giữ phần tử trong hàng đợi.
+`BaseSubscriber` controls demand at the subscriber boundary. In a pipeline with intermediate operators, demand can be forwarded or adjusted. For instance, `filter` may request additional upstream elements to compensate for filtered-out items; `buffer(10)` needs multiple source elements to emit one list element; `publishOn` can prefetch and hold elements in a queue.
 
 ```java
 import java.util.List;
@@ -234,11 +234,11 @@ import reactor.core.publisher.Flux;
 Flux.range(1, 100)
     .filter(number -> number % 10 == 0)
     .buffer(2)
-    .doOnRequest(n -> System.out.println("Demand tại vị trí này: " + n))
+    .doOnRequest(n -> System.out.println("Demand at this point: " + n))
     .subscribe(new BaseSubscriber<List<Integer>>() {
         @Override
         protected void hookOnSubscribe(Subscription subscription) {
-            request(1); // Yêu cầu một batch.
+            request(1); // Request one batch.
         }
 
         @Override
@@ -249,28 +249,28 @@ Flux.range(1, 100)
     });
 ```
 
-Trong ví dụ, subscriber yêu cầu các phần tử dạng `List<Integer>` ở cuối pipeline, mỗi lần một batch. `buffer(2)` cần hai số đã qua filter để tạo một danh sách; `filter` có thể phải kiểm tra nhiều số nguồn hơn để tìm đủ hai số chia hết cho mười. Demand mà subscriber phát ra không phải số lượng phần tử nguồn ban đầu cần đọc.
+In this example, the subscriber requests elements of type `List<Integer>` at the end of the pipeline, one batch at a time. `buffer(2)` needs two filtered numbers to form one list; `filter` may have to inspect many more source numbers to find two multiples of ten. The demand emitted by the subscriber is not the number of initial source elements that must be read.
 
-`limitRate(n)` có thể điều chỉnh các đợt yêu cầu được chuyển upstream; `onBackpressureBuffer`, `onBackpressureDrop` và các toán tử liên quan định nghĩa chính sách khi nguồn không thể tạm dừng phát theo demand. Các toán tử này giải quyết những khía cạnh khác nhau. `BaseSubscriber` cho biết bên nhận muốn bao nhiêu; toán tử điều tiết hoặc buffer quyết định cách nhu cầu được phối hợp với nguồn và hàng đợi.
+`limitRate(n)` can shape request batches forwarded upstream; `onBackpressureBuffer`, `onBackpressureDrop`, and related operators define policies when the source cannot pause emissions according to demand. These operators solve different aspects. `BaseSubscriber` states how much the receiver wants; throttling or buffering operators decide how demand coordinates with sources and queues.
 
-## Nguồn hot và giới hạn của request
+## Hot Sources and Limits of Request
 
-Với nguồn cold có hỗ trợ backpressure như `Flux.range`, publisher có thể phát theo nhu cầu. Với nguồn hot hoặc API callback bên ngoài, sự kiện có thể xuất hiện độc lập với tốc độ subscriber yêu cầu. Khi adapter không thể tạm dừng nguồn, chỉ giảm demand ở subscriber không đủ để ngăn dữ liệu đến.
+With backpressure-capable cold sources like `Flux.range`, the publisher can emit on demand. With hot sources or external callback APIs, events can occur independently of the rate at which the subscriber requests. When the adapter cannot pause the source, merely lowering subscriber demand is insufficient to prevent data from arriving.
 
-Trong trường hợp đó, cần chọn chính sách overflow khi tạo nguồn, ví dụ `Flux.create` với `BUFFER`, `DROP`, `LATEST` hoặc `ERROR`, tùy ngữ nghĩa dữ liệu. Mỗi chiến lược có đánh đổi:
+In that case, you must choose an overflow strategy when creating the source, such as `Flux.create` with `BUFFER`, `DROP`, `LATEST`, or `ERROR`, depending on data semantics. Each strategy has trade-offs:
 
-- `BUFFER` giữ sự kiện chờ xử lý nhưng cần giới hạn và giám sát bộ nhớ; hàng đợi không giới hạn có thể tăng vô hạn.
-- `DROP` bỏ sự kiện khi downstream chưa thể nhận; phù hợp nếu sự kiện bị bỏ có thể chấp nhận.
-- `LATEST` giữ giá trị mới nhất, hữu ích cho trạng thái cập nhật liên tục khi giá trị cũ không còn quan trọng.
-- `ERROR` báo lỗi khi không thể chuyển tiếp theo chính sách; phù hợp khi mất dữ liệu không được chấp nhận và cần xử lý sự cố rõ ràng.
+- `BUFFER` holds events waiting to be processed, but requires bounds and memory monitoring; an unbounded queue can grow indefinitely.
+- `DROP` discards events when downstream cannot receive yet; suitable when dropped events are acceptable.
+- `LATEST` keeps the latest value, useful for continuously updated state where older values no longer matter.
+- `ERROR` signals an error when forwarding cannot follow the policy; suitable when data loss is unacceptable and failures must be handled explicitly.
 
-Không nên cho rằng `request(1)` buộc một message broker hoặc event listener chỉ phát đúng một sự kiện. Khả năng điều tiết ở tầng nguồn phụ thuộc API adapter và giao thức bên ngoài. Cần kiểm tra liệu client có hỗ trợ pause/resume, prefetch có giới hạn, acknowledgement hoặc cơ chế backpressure riêng hay không.
+Do not assume `request(1)` forces a message broker or event listener to emit exactly one event. Source-level throttling capability depends on the adapter API and external protocol. Check whether the client supports pause/resume, bounded prefetch, acknowledgements, or its own backpressure mechanism.
 
-## BaseSubscriber là đối tượng cho một subscription
+## BaseSubscriber Is an Object for One Subscription
 
-Mỗi `BaseSubscriber` nên được tạo mới cho một lần đăng ký. Không dùng lại cùng một instance cho nhiều publisher hoặc nhiều subscription độc lập. Lớp này giữ trạng thái subscription hiện tại; khi được đăng ký lần nữa, subscription trước có thể bị hủy để tránh một subscriber nhận tín hiệu từ nhiều nguồn cùng lúc.
+Each `BaseSubscriber` should be newly instantiated for a single subscription. Do not reuse the same instance across multiple publishers or multiple independent subscriptions. This class holds the current subscription state; when subscribed a second time, the previous subscription may be canceled to prevent one subscriber from receiving signals from multiple sources simultaneously.
 
-Ví dụ, hãy tạo subscriber mới trong mỗi lần subscribe:
+For example, create a new subscriber for each subscribe call:
 
 ```java
 Flux<Integer> source = Flux.range(1, 5);
@@ -279,24 +279,24 @@ source.subscribe(new StepSubscriber());
 source.subscribe(new StepSubscriber());
 ```
 
-Hai instance có demand và vòng đời riêng. Nếu dùng chung một đối tượng subscriber, trạng thái đếm lô, điều kiện hủy và subscription có thể ảnh hưởng lẫn nhau. Khi cần chia sẻ một lần thực thi cho nhiều bên nhận, hãy dùng cơ chế multicast như `share()` hoặc `publish()` thay vì tái sử dụng một `BaseSubscriber`.
+The two instances have separate demand and lifecycles. Sharing a single subscriber object can cause batch counters, cancellation conditions, and subscriptions to interfere with one another. When you need to share a single execution across multiple receivers, use multicasting mechanisms like `share()` or `publish()` instead of reusing a `BaseSubscriber`.
 
-## Những lỗi thường gặp khi điều khiển demand
+## Common Mistakes When Controlling Demand
 
-- **Ghi đè `hookOnSubscribe` nhưng quên gọi `request`:** không có demand nên subscriber không nhận `onNext`. Hãy yêu cầu một lượng ban đầu hoặc gọi `requestUnbounded()` có chủ đích.
-- **Gọi `request(0)` hoặc số âm:** vi phạm hợp đồng Reactive Streams. Chỉ yêu cầu số dương.
-- **Yêu cầu thêm trước khi xử lý xong lô hiện tại:** demand tích lũy, có thể khiến nhiều phần tử hơn dự kiến được gửi đến subscriber.
-- **Cho rằng request ở subscriber là số phần tử nguồn phải đọc:** các toán tử filter, buffer, flatMap và publishOn có thể thay đổi quan hệ demand.
-- **Dùng request nhỏ để kiểm soát một nguồn hot không hỗ trợ backpressure:** nguồn vẫn có thể phát; cần chính sách overflow hoặc cơ chế pause/resume ở adapter.
-- **Xử lý I/O chặn trực tiếp trong `hookOnNext`:** callback giữ thread phát tín hiệu và có thể làm chậm hoặc nghẽn pipeline. Dùng publisher bất đồng bộ và giới hạn concurrency cho công việc I/O.
-- **Gọi `subscribe()` lồng bên trong hook:** tạo subscription tách rời, khó phối hợp lỗi, demand và cancellation. Hãy ghép publisher bằng toán tử trong cùng pipeline.
-- **Dùng lại một BaseSubscriber cho nhiều nguồn:** trạng thái subscription và bộ đếm có thể bị ghi đè. Tạo instance riêng cho mỗi subscription.
-- **Xem cancellation như hoàn tất bình thường:** `cancel()` không phát `onComplete`; dùng `hookOnCancel` hoặc `hookFinally` để xử lý vòng đời.
+- **Overriding `hookOnSubscribe` and forgetting to call `request`:** with no demand, the subscriber receives no `onNext`. Request an initial amount or intentionally call `requestUnbounded()`.
+- **Calling `request(0)` or a negative number:** violates the Reactive Streams contract. Only request positive numbers.
+- **Requesting more before finishing the current batch:** demand accumulates, which can cause more elements than expected to be sent to the subscriber.
+- **Assuming subscriber request equals the number of source elements read:** `filter`, `buffer`, `flatMap`, and `publishOn` operators can alter the demand relationship.
+- **Using small requests to control a hot source without backpressure support:** the source can still emit; an overflow policy or adapter-level pause/resume mechanism is needed.
+- **Performing blocking I/O directly in `hookOnNext`:** the callback holds the signal-emitting thread and can slow or stall the pipeline. Use an asynchronous publisher and bounded concurrency for I/O work.
+- **Calling `subscribe()` nested inside a hook:** creates a detached subscription, making it hard to coordinate errors, demand, and cancellation. Compose publishers with operators inside the same pipeline.
+- **Reusing a single BaseSubscriber across multiple sources:** subscription state and counters can be overwritten. Create a separate instance per subscription.
+- **Treating cancellation as normal completion:** `cancel()` does not emit `onComplete`; use `hookOnCancel` or `hookFinally` for lifecycle handling.
 
-## Cách chọn mức demand phù hợp
+## Choosing the Right Demand Level
 
-Khi triển khai subscriber tùy chỉnh, hãy bắt đầu từ khả năng xử lý thực tế của bên nhận. Nếu mỗi phần tử cần xử lý ngay và chi phí thấp, yêu cầu từng phần tử hoặc một lô nhỏ. Nếu xử lý theo batch, chọn kích thước lô phù hợp với giới hạn API lưu trữ và bộ nhớ. Nếu công việc được thực hiện bất đồng bộ, giới hạn số tác vụ in-flight bằng các toán tử như `flatMap` thay vì chỉ tăng demand liên tục.
+When implementing a custom subscriber, start from the actual processing capacity of the receiver. If each element needs immediate processing and has low cost, request one element at a time or a small batch. If processing in batches, choose a batch size aligned with storage API and memory limits. If work is performed asynchronously, bound the number of in-flight tasks using operators like `flatMap` rather than continuously increasing demand.
 
-Theo dõi demand tại các ranh giới bằng `doOnRequest`, đồng thời quan sát số phần tử đang chờ, prefetch, buffer và thời gian xử lý. Kiểm tra hành vi khi nguồn hoàn tất sớm, phát lỗi, bị hủy hoặc phát nhanh hơn khả năng tiêu thụ. Với nguồn hot, xác nhận chính sách overflow và cơ chế dừng ở tầng adapter.
+Monitor demand at boundaries with `doOnRequest`, while observing queued elements, prefetch, buffers, and processing time. Verify behavior when the source completes early, emits an error, is canceled, or emits faster than consumption capacity. For hot sources, verify the overflow policy and stopping mechanism at the adapter layer.
 
-`BaseSubscriber` giúp biến năng lực tiêu thụ thành các yêu cầu cụ thể. Khi dùng đúng, subscriber có thể nhận theo từng phần tử hoặc từng lô, chủ động dừng khi đủ dữ liệu và phối hợp tốt hơn với nguồn. Khi kết hợp với hiểu biết về toán tử trung gian, backpressure và vòng đời tài nguyên, ứng dụng Reactor kiểm soát được lượng công việc đang hoạt động mà vẫn giữ đúng hợp đồng Reactive Streams.
+`BaseSubscriber` turns consumption capacity into concrete requests. Used properly, a subscriber can receive element by element or batch by batch, proactively stop once it has enough data, and coordinate better with the source. Combined with an understanding of intermediate operators, backpressure, and resource lifecycles, a Reactor application controls the amount of active work while upholding the Reactive Streams contract.

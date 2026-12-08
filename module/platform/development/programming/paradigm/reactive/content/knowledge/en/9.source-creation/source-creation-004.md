@@ -1,26 +1,26 @@
-# Chuyển Callable, Supplier, Future và CompletionStage thành nguồn
+# Converting Callable, Supplier, Future, and CompletionStage into Sources
 
-Trong module `REACTIVE_PROGRAMMING`, ta học cách tạo và kết hợp các luồng sự kiện bất đồng bộ theo hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams. Với Reactor, `Mono` và `Flux` là những kiểu Publisher thường dùng để biểu diễn kết quả và chuỗi dữ liệu. Trong ứng dụng Java, dữ liệu hoặc tác vụ ban đầu có thể đang được cung cấp dưới dạng `Callable`, `Supplier`, `Future` hay `CompletionStage`. Chuyển đổi đúng kiểu giúp đưa chúng vào pipeline reactive, xác định rõ thời điểm thực thi, cách truyền lỗi và cách hủy công việc.
+In the `REACTIVE_PROGRAMMING` module, we learn how to create and compose asynchronous event streams under the Publisher–Subscriber contract and Reactive Streams backpressure. In Reactor, `Mono` and `Flux` are the Publisher types commonly used to represent results and data streams. In Java applications, initial data or tasks may already be provided as `Callable`, `Supplier`, `Future`, or `CompletionStage`. Converting them properly brings them into reactive pipelines while clearly defining execution timing, error propagation, and work cancellation.
 
-Các kiểu này không có cùng ngữ nghĩa. `Callable` và `Supplier` mô tả một tác vụ có thể gọi; `Future` biểu diễn kết quả của một công việc có thể hoàn tất trong tương lai nhưng thường chỉ cho phép chờ lấy kết quả; `CompletionStage` mô tả các bước tính toán có thể nối tiếp khi kết quả sẵn sàng. Vì vậy, lựa chọn API chuyển đổi phải dựa trên việc tác vụ đã bắt đầu hay chưa, có thể thực thi lại cho từng subscription hay không và có cần chặn thread để lấy kết quả hay không.
+These types do not share the same semantics. `Callable` and `Supplier` describe an invocable task; `Future` represents the result of work that may complete in the future but typically only allows waiting for the result; `CompletionStage` describes computational steps that can be chained when a result becomes ready. Therefore, choosing a conversion API must be based on whether the task has already started, whether it can be re-executed per subscription, and whether a thread must block to obtain the result.
 
-## 1. Bản đồ các kiểu nguồn Java và API Reactor
+## 1. Mapping Java Source Types to Reactor APIs
 
-| Kiểu Java | API Reactor thường dùng | Thời điểm lấy kết quả | Lưu ý chính |
+| Java type | Common Reactor API | When result is obtained | Key notes |
 |---|---|---|---|
-| `Callable<T>` | `Mono.fromCallable(callable)` | Khi subscription tiêu thụ nguồn | Cho phép ném checked exception; lỗi trở thành `onError` |
-| `Supplier<T>` | `Mono.fromSupplier(supplier)` | Khi subscription tiêu thụ nguồn | Không khai báo checked exception; `null` tạo Mono rỗng |
-| `CompletableFuture<T>` | `Mono.fromFuture(future)` | Future có thể đã chạy trước khi subscribe | Các subscriber cùng wrapper quan sát cùng Future |
-| `Supplier<CompletableFuture<T>>` | `Mono.fromFuture(futureSupplier)` | Supplier được gọi theo subscription | Có thể tạo một Future mới cho mỗi subscriber |
-| `CompletionStage<T>` | `Mono.fromCompletionStage(stage)` | Stage có thể đã được tạo trước khi subscribe | Hỗ trợ abstraction CompletionStage rộng hơn |
-| `Supplier<CompletionStage<T>>` | `Mono.fromCompletionStage(stageSupplier)` | Supplier được gọi theo subscription | Trì hoãn việc tạo stage cho từng subscriber |
-| `Future<T>` thông thường | `Mono.fromCallable(future::get)` | Khi subscription gọi `get()` | `get()` blocking; cần chuyển sang scheduler phù hợp |
+| `Callable<T>` | `Mono.fromCallable(callable)` | When subscription consumes the source | Allows throwing checked exceptions; errors become `onError` |
+| `Supplier<T>` | `Mono.fromSupplier(supplier)` | When subscription consumes the source | Does not declare checked exceptions; `null` yields an empty Mono |
+| `CompletableFuture<T>` | `Mono.fromFuture(future)` | Future may already be running before subscribe | Subscribers sharing the wrapper observe the same Future |
+| `Supplier<CompletableFuture<T>>` | `Mono.fromFuture(futureSupplier)` | Supplier is invoked per subscription | Can create a new Future for each subscriber |
+| `CompletionStage<T>` | `Mono.fromCompletionStage(stage)` | Stage may already have been created before subscribe | Supports the broader CompletionStage abstraction |
+| `Supplier<CompletionStage<T>>` | `Mono.fromCompletionStage(stageSupplier)` | Supplier is invoked per subscription | Defers stage creation for each subscriber |
+| Plain `Future<T>` | `Mono.fromCallable(future::get)` | When subscription calls `get()` | `get()` is blocking; must be shifted to an appropriate scheduler |
 
-Các API trên tạo `Mono` vì một `Future`, `CompletionStage`, `Callable` hoặc `Supplier` thông thường đại diện cho tối đa một kết quả. Nếu kết quả là một collection và muốn phát từng phần tử, có thể tiếp tục chuyển `Mono<List<T>>` thành `Flux<T>` sau khi nhận được collection.
+These APIs create a `Mono` because a `Future`, `CompletionStage`, `Callable`, or `Supplier` normally represents at most one result. If the result is a collection and you want to emit each element, you can further turn `Mono<List<T>>` into `Flux<T>` once the collection is received.
 
-## 2. `Callable`: trì hoãn tác vụ có thể ném checked exception
+## 2. `Callable`: deferring a task that may throw checked exceptions
 
-`Callable<T>` có phương thức `call()` trả về một giá trị và cho phép khai báo ngoại lệ. `Mono.fromCallable` gọi callable khi có subscription. Nếu callable trả về giá trị khác `null`, Mono phát giá trị đó rồi hoàn tất. Nếu callable trả về `null`, Mono hoàn tất mà không phát `onNext`. Nếu callable ném ngoại lệ, Reactor truyền lỗi xuống subscriber bằng `onError`.
+`Callable<T>` has a `call()` method that returns a value and is allowed to declare exceptions. `Mono.fromCallable` invokes the callable when there is a subscription. If the callable returns a non-`null` value, the Mono emits that value and completes. If the callable returns `null`, the Mono completes without emitting `onNext`. If the callable throws an exception, Reactor propagates the error downstream via `onError`.
 
 ```java
 Mono<Account> account = Mono.fromCallable(
@@ -28,7 +28,7 @@ Mono<Account> account = Mono.fromCallable(
 );
 ```
 
-Lời gọi repository nằm bên trong callable nên không chạy khi biến `account` được gán. Nó chạy khi subscription bắt đầu tiêu thụ nguồn. Nếu hai subscriber đăng ký vào cùng Mono này, callable được gọi riêng cho mỗi subscription:
+Because the repository call is inside the callable, it does not run when the `account` variable is assigned. It runs when the subscription starts consuming the source. If two subscribers subscribe to this same Mono, the callable is invoked separately for each subscription:
 
 ```java
 AtomicInteger executions = new AtomicInteger();
@@ -46,11 +46,11 @@ StepVerifier.create(sequence)
     .verifyComplete();
 ```
 
-`Callable` phù hợp với thao tác đồng bộ như truy vấn JDBC, đọc file hoặc gọi một thư viện Java trả về kết quả trực tiếp. Tuy nhiên, trì hoãn đến lúc subscribe không tự biến thao tác blocking thành non-blocking. Nếu callable chờ I/O, cần chọn scheduler để không chặn thread xử lý tín hiệu.
+`Callable` fits synchronous operations such as JDBC queries, file reads, or calling a Java library that returns a result directly. However, deferring until subscribe time does not by itself turn a blocking operation into a non-blocking one. If the callable waits on I/O, choose a scheduler so signal-processing threads are not blocked.
 
-## 3. `Supplier`: tạo giá trị theo subscription
+## 3. `Supplier`: producing a value per subscription
 
-`Supplier<T>` là một hàm không nhận tham số và trả về một giá trị. Khác với `Callable`, phương thức `get()` không khai báo checked exception. Reactor cung cấp `Mono.fromSupplier` để gọi supplier khi có subscription.
+`Supplier<T>` is a function that takes no arguments and returns a value. Unlike `Callable`, its `get()` method does not declare checked exceptions. Reactor provides `Mono.fromSupplier` to invoke the supplier upon subscription.
 
 ```java
 Mono<String> requestId = Mono.fromSupplier(
@@ -58,29 +58,29 @@ Mono<String> requestId = Mono.fromSupplier(
 );
 ```
 
-Mỗi subscription gọi supplier một lần, vì vậy mỗi subscriber có thể nhận một request ID khác nhau. Nếu supplier trả về `null`, Mono hoàn tất rỗng thay vì phát `null`, bởi Reactive Streams không cho phép `null` làm phần tử dữ liệu.
+Each subscription calls the supplier once, so each subscriber can receive a different request ID. If the supplier returns `null`, the Mono completes empty rather than emitting `null`, because Reactive Streams does not allow `null` as a data element.
 
-`fromSupplier` phù hợp khi công việc trả về một giá trị và không cần khai báo checked exception. Nếu tác vụ có thể ném checked exception, dùng `fromCallable` để biểu diễn rõ khả năng lỗi đó.
+`fromSupplier` fits when the work returns a value and does not need to declare checked exceptions. If the task can throw checked exceptions, use `fromCallable` to express that error possibility explicitly.
 
 ```java
 Mono<Instant> timestamp = Mono.fromSupplier(Instant::now);
-Mono<Config> config = Mono.fromCallable(configReader::read); // read có thể ném IOException
+Mono<Config> config = Mono.fromCallable(configReader::read); // read may throw IOException
 ```
 
-Không nên nhầm `Mono.just(supplier.get())` với `Mono.fromSupplier(supplier)`. Ở cách thứ nhất, `get()` chạy ngay khi Java đánh giá đối số của `just`; ở cách thứ hai, supplier chỉ chạy khi có subscription.
+Do not confuse `Mono.just(supplier.get())` with `Mono.fromSupplier(supplier)`. In the first approach, `get()` runs immediately when Java evaluates the argument to `just`; in the second approach, the supplier runs only when there is a subscription.
 
-## 4. `CompletableFuture`: chuyển một tác vụ bất đồng bộ đã có
+## 4. `CompletableFuture`: converting an existing asynchronous task
 
-`CompletableFuture<T>` vừa triển khai `Future<T>`, vừa triển khai `CompletionStage<T>`. Nó có thể hoàn tất trong tương lai và cho phép đăng ký các bước xử lý khi kết quả sẵn sàng. Nếu đã có một `CompletableFuture`, dùng `Mono.fromFuture` để chuyển kết quả thành `Mono`:
+`CompletableFuture<T>` implements both `Future<T>` and `CompletionStage<T>`. It can complete in the future and allows registering processing steps when the result is ready. If you already have a `CompletableFuture`, use `Mono.fromFuture` to convert the result into a `Mono`:
 
 ```java
 CompletableFuture<User> future = userClient.fetchAsync(userId);
 Mono<User> user = Mono.fromFuture(future);
 ```
 
-Trong ví dụ, `fetchAsync` được gọi trước khi tạo Mono. Nếu lời gọi đó bắt đầu một request mạng, request có thể đã chạy dù chưa có subscriber. `Mono.fromFuture(future)` bọc Future hiện có; nó không tạo lại công việc cho mỗi subscriber. Nhiều subscriber vào cùng Mono sẽ quan sát kết quả của cùng Future đó. Subscriber đến sau khi Future hoàn tất có thể nhận kết quả đã hoàn tất ngay.
+In the example, `fetchAsync` is called before creating the Mono. If that call starts a network request, the request may already be running even without a subscriber. `Mono.fromFuture(future)` wraps the existing Future; it does not recreate the work for each subscriber. Multiple subscribers to the same Mono observe the outcome of that same Future. A subscriber arriving after the Future completes can receive the completed result immediately.
 
-Nếu muốn tạo Future riêng cho từng subscription, truyền một supplier:
+If you want to create a separate Future for each subscription, pass a supplier:
 
 ```java
 Mono<User> user = Mono.fromFuture(
@@ -88,35 +88,35 @@ Mono<User> user = Mono.fromFuture(
 );
 ```
 
-Supplier được gọi khi có subscription. Mỗi subscription có thể nhận một `CompletableFuture` mới, do đó mỗi subscriber khởi chạy một lần gọi bất đồng bộ riêng. Đây là lựa chọn thích hợp khi muốn trì hoãn việc gọi client và giữ tính độc lập giữa các subscription.
+The supplier is called when there is a subscription. Each subscription can receive a new `CompletableFuture`, so each subscriber launches its own asynchronous call. This is the right choice when you want to defer invoking the client and keep subscriptions independent.
 
-### Hủy subscription và Future
+### Subscription cancellation and Future
 
-Khi chuyển `CompletableFuture` bằng `Mono.fromFuture`, Reactor mặc định truyền cancellation từ subscription đến Future bằng cách hủy Future. Nếu cần giữ Future chạy ngay cả khi subscriber hủy, có thể dùng overload có `suppressCancel`:
+When converting a `CompletableFuture` with `Mono.fromFuture`, Reactor by default propagates cancellation from the subscription to the Future by cancelling the Future. If you need to keep the Future running even when the subscriber cancels, you can use the overload with `suppressCancel`:
 
 ```java
 Mono<User> user = Mono.fromFuture(
     () -> userClient.fetchAsync(userId),
-    true // không truyền cancellation xuống Future
+    true // do not propagate cancellation to the Future
 );
 ```
 
-Chỉ tắt truyền cancellation khi có lý do rõ ràng, ví dụ request cần tiếp tục vì một thành phần khác đang sử dụng cùng kết quả. Việc hủy `CompletableFuture` cũng không bảo đảm mọi thao tác bên ngoài như HTTP request hoặc truy vấn database lập tức dừng; khả năng dừng phụ thuộc cách client triển khai cancellation.
+Disable cancellation propagation only when there is a clear reason, for example when a request must continue because another component uses the same result. Cancelling a `CompletableFuture` also does not guarantee that every external operation such as an HTTP request or database query stops immediately; the ability to stop depends on how the client implements cancellation.
 
-Nếu nhiều subscriber dùng chung một Future đã tạo sẵn, cancellation từ một subscription có thể hủy Future mà subscriber khác đang chờ. Khi cần cách ly vòng đời, hãy cân nhắc supplier để tạo Future riêng hoặc một chính sách chia sẻ có chủ đích.
+If multiple subscribers share a single pre-created Future, cancellation from one subscription can cancel the Future that other subscribers are waiting on. When lifecycle isolation is needed, consider a supplier to create separate Futures or an intentional sharing policy.
 
-## 5. `CompletionStage`: chuyển một abstraction bất đồng bộ tổng quát
+## 5. `CompletionStage`: converting a general asynchronous abstraction
 
-`CompletionStage<T>` biểu diễn một bước tính toán có thể hoàn tất trong tương lai. `CompletableFuture` là implementation phổ biến, nhưng API của thư viện có thể chỉ trả về kiểu `CompletionStage`. Reactor hỗ trợ chuyển trực tiếp kiểu này bằng `Mono.fromCompletionStage`.
+`CompletionStage<T>` represents a computation step that can complete in the future. `CompletableFuture` is the common implementation, but library APIs may return only the `CompletionStage` type. Reactor supports converting this type directly with `Mono.fromCompletionStage`.
 
 ```java
 CompletionStage<Profile> stage = profileClient.fetchProfile(userId);
 Mono<Profile> profile = Mono.fromCompletionStage(stage);
 ```
 
-Giống như overload nhận Future đã tạo, đoạn mã này bọc một stage có sẵn. Nếu lời gọi `fetchProfile` đã khởi chạy công việc, việc tạo Mono không trì hoãn request đó. Các subscriber của cùng Mono quan sát cùng stage.
+Like the overload accepting an existing Future, this snippet wraps an already-created stage. If `fetchProfile` has already started the work, creating the Mono does not defer that request. Subscribers to the same Mono observe the same stage.
 
-Để tạo stage theo từng subscription, truyền supplier:
+To create a stage per subscription, pass a supplier:
 
 ```java
 Mono<Profile> profile = Mono.fromCompletionStage(
@@ -124,7 +124,7 @@ Mono<Profile> profile = Mono.fromCompletionStage(
 );
 ```
 
-Supplier được gọi theo subscription, giúp trì hoãn cả bước tạo stage. Có thể xây dựng stage bằng các phép kết hợp trước khi chuyển sang Reactor:
+The supplier is invoked per subscription, deferring even the stage-creation step. You can build up stages with composition methods before converting to Reactor:
 
 ```java
 CompletionStage<User> userStage = userClient.fetchAsync(userId);
@@ -136,7 +136,7 @@ CompletionStage<UserView> viewStage = userStage.thenApply(
 Mono<UserView> view = Mono.fromCompletionStage(viewStage);
 ```
 
-Hoặc đưa phần biến đổi vào pipeline Reactor sau khi chuyển đổi:
+Or move the transformation into the Reactor pipeline after conversion:
 
 ```java
 Mono<UserView> view = Mono.fromCompletionStage(
@@ -145,13 +145,13 @@ Mono<UserView> view = Mono.fromCompletionStage(
     .map(UserView::from);
 ```
 
-Cách thứ hai cho phép tiếp tục kết hợp với các toán tử Reactor như `map`, `flatMap`, `timeout`, `onErrorMap` và `retry`. Với `CompletionStage` nói chung, không nên mặc định rằng việc hủy subscription có thể dừng tác vụ bên dưới; hành vi đó phụ thuộc implementation và khả năng chuyển stage thành Future có thể hủy.
+The second approach allows continuing to compose with Reactor operators such as `map`, `flatMap`, `timeout`, `onErrorMap`, and `retry`. With `CompletionStage` in general, do not assume that cancelling the subscription can stop the underlying task; that behavior depends on the implementation and whether the stage can be converted into a cancellable Future.
 
-## 6. Chuyển `Future` thông thường mà không chặn event loop
+## 6. Converting a Plain `Future` Without Blocking the Event Loop
 
-`Future<T>` cơ bản không cung cấp callback hoàn tất. Cách phổ biến để lấy kết quả là gọi `get()`, nhưng `get()` sẽ chặn thread cho đến khi Future hoàn tất. Reactor không có adapter không blocking tổng quát cho mọi `Future` chỉ bằng interface này.
+Basic `Future<T>` does not provide completion callbacks. The common way to retrieve the result is calling `get()`, which blocks the thread until the Future finishes. Reactor has no general non-blocking adapter for arbitrary `Future` instances through this interface alone.
 
-Có thể bọc `get()` trong `Mono.fromCallable`, rồi dùng `subscribeOn(Schedulers.boundedElastic())` để thao tác chờ chạy trên scheduler dành cho công việc blocking:
+You can wrap `get()` in `Mono.fromCallable`, then use `subscribeOn(Schedulers.boundedElastic())` so the waiting operation runs on a scheduler intended for blocking work:
 
 ```java
 Future<Report> future = reportService.startReport();
@@ -169,13 +169,13 @@ Mono<Report> report = Mono.fromCallable(() -> {
     .subscribeOn(Schedulers.boundedElastic());
 ```
 
-`ExecutionException` do `get()` ném ra vẫn được `fromCallable` chuyển thành `onError`. Nếu tầng nghiệp vụ cần xử lý nguyên nhân gốc, có thể ánh xạ lỗi để lấy `getCause()` trong `onErrorMap`. Khi bắt `InterruptedException`, ví dụ khôi phục cờ interrupt trước khi chuyển lỗi thành ngoại lệ để giữ thông tin ngắt của thread.
+`ExecutionException` thrown by `get()` is still converted by `fromCallable` into `onError`. If the business layer needs to inspect the root cause, you can map the error to extract `getCause()` in `onErrorMap`. When catching `InterruptedException`, the example restores the interrupt flag before wrapping the failure into an exception so the thread's interruption status is preserved.
 
-Đoạn mã trên chỉ chuyển thao tác chờ sang `boundedElastic`; nó không biến `Future` thành API bất đồng bộ thực sự. Nếu có thể thay API nguồn, ưu tiên dùng `CompletableFuture` hoặc `CompletionStage` để nhận callback khi hoàn tất thay vì chiếm một worker để chờ.
+The snippet above only moves the waiting operation onto `boundedElastic`; it does not turn `Future` into a truly asynchronous API. If you can change the source API, prefer `CompletableFuture` or `CompletionStage` to receive completion callbacks rather than occupying a worker thread just to wait.
 
-### Cancellation với `Future` thông thường
+### Cancellation with a plain `Future`
 
-Hủy subscription của `Mono.fromCallable(future::get)` không tự động gọi `future.cancel(...)`. Có thể chủ động nối cancellation với Future:
+Cancelling the subscription of `Mono.fromCallable(future::get)` does not automatically call `future.cancel(...)`. You can explicitly wire cancellation to the Future:
 
 ```java
 Mono<Report> report = Mono.fromCallable(() -> future.get())
@@ -183,11 +183,11 @@ Mono<Report> report = Mono.fromCallable(() -> future.get())
     .doOnCancel(() -> future.cancel(true));
 ```
 
-`cancel(true)` yêu cầu ngắt tác vụ nếu implementation hỗ trợ. Nó không bảo đảm tác vụ dừng tức thời. Nếu Future được chia sẻ giữa nhiều subscriber, việc một subscriber hủy có thể ảnh hưởng tất cả subscriber còn lại; chỉ nối cancellation theo cách này khi quyền sở hữu Future và chính sách chia sẻ đã rõ ràng.
+`cancel(true)` requests interruption of the task if the implementation supports it. It does not guarantee immediate termination. If the Future is shared across multiple subscribers, one subscriber cancelling may affect all remaining subscribers; wire cancellation this way only when Future ownership and sharing policies are clear.
 
-## 7. Xử lý kết quả rỗng và lỗi
+## 7. Handling Empty Results and Errors
 
-Các nguồn `Mono` không phát `null`. Khi callable hoặc supplier trả về `null`, Mono hoàn tất mà không phát phần tử. Tương tự, stage hoặc Future hoàn tất bình thường với kết quả `null` cũng không thể phát `null` xuống subscriber. Nếu `null` mang ý nghĩa nghiệp vụ, hãy chuyển nó thành kiểu biểu diễn rõ ràng như `Optional<T>` hoặc một đối tượng kết quả riêng.
+`Mono` sources do not emit `null`. When a callable or supplier returns `null`, the Mono completes without emitting an element. Likewise, a stage or Future that completes normally with a `null` result cannot emit `null` to the subscriber. If `null` carries business meaning, convert it into an explicit representation such as `Optional<T>` or a dedicated result object.
 
 ```java
 Mono<Optional<User>> user = Mono.fromCallable(
@@ -195,9 +195,9 @@ Mono<Optional<User>> user = Mono.fromCallable(
 );
 ```
 
-Ở đây, Mono luôn có thể phát một `Optional`, kể cả `Optional.empty()`, vì `Optional.empty()` là một đối tượng khác `null`. Điều này giúp phân biệt “không tìm thấy” với “Publisher hoàn tất rỗng”.
+Here, the Mono can always emit an `Optional`, including `Optional.empty()`, because `Optional.empty()` is a non-`null` object. This distinguishes “not found” from “Publisher completed empty”.
 
-Ngoại lệ đồng bộ phát sinh khi callable hoặc supplier được gọi sẽ trở thành `onError`. Nếu Future hoặc CompletionStage hoàn tất bất thường, lỗi cũng được truyền thành `onError`. Có thể xử lý tiếp bằng các toán tử Reactor:
+Synchronous exceptions raised when the callable or supplier is invoked become `onError`. If a Future or CompletionStage completes exceptionally, the error is also propagated as `onError`. You can process it further with Reactor operators:
 
 ```java
 Mono<User> user = Mono.fromFuture(
@@ -212,11 +212,11 @@ Mono<User> user = Mono.fromFuture(
     );
 ```
 
-`onErrorMap` đổi lỗi sang loại lỗi nghiệp vụ; `onErrorResume` đăng ký nguồn dự phòng nếu lỗi khớp kiểu. Lưu ý rằng `retry` trên nguồn được tạo từ supplier có thể gọi supplier lại và khởi chạy Future hoặc stage mới. Với Future đã tạo sẵn, retry chỉ đăng ký lại vào cùng Future; nó không tự khởi chạy lại công việc ban đầu.
+`onErrorMap` translates the error into a domain error type; `onErrorResume` subscribes to a fallback source if the error matches the type. Note that `retry` on a supplier-backed source can re-invoke the supplier and launch a new Future or stage. With a pre-created Future, retry only re-subscribes to that same Future; it does not restart the original work.
 
-## 8. Kết hợp kết quả đơn thành `Flux`
+## 8. Expanding a Single Collection Result into a `Flux`
 
-`Future` và `CompletionStage` thường trả về một kết quả duy nhất. Nếu kết quả đó là danh sách, có thể dùng `flatMapMany` để chuyển `Mono<List<T>>` thành `Flux<T>`:
+`Future` and `CompletionStage` normally return a single result. If that result is a list, you can use `flatMapMany` to turn `Mono<List<T>>` into `Flux<T>`:
 
 ```java
 Mono<List<Order>> ordersStage = Mono.fromCompletionStage(
@@ -226,13 +226,13 @@ Mono<List<Order>> ordersStage = Mono.fromCompletionStage(
 Flux<Order> orders = ordersStage.flatMapMany(Flux::fromIterable);
 ```
 
-`fromCompletionStage` nhận một danh sách như một giá trị của Mono. `flatMapMany` sau đó phát từng phần tử trong danh sách thành tín hiệu `onNext` của Flux. Demand của downstream được áp dụng cho các phần tử mà Flux phát từ iterable; tuy nhiên, request từ xa ban đầu đã trả về cả danh sách nên bản thân bước tải danh sách không nhất thiết có backpressure theo từng đơn hàng.
+`fromCompletionStage` receives a list as a single value of the Mono. `flatMapMany` then emits each element of the list as an `onNext` signal of the Flux. Downstream demand applies to the elements Flux emits from the iterable; however, the initial remote request already returned the entire list, so the list-loading step itself does not necessarily have per-order backpressure.
 
-Nếu API từ xa hỗ trợ phân trang hoặc stream dữ liệu thực sự, nên chuyển từng trang hoặc từng phần tử thành Publisher theo demand thay vì tải toàn bộ danh sách vào bộ nhớ rồi mới chuyển thành Flux.
+If the remote API supports true pagination or data streaming, convert each page or item into a demand-driven Publisher instead of loading the entire list into memory before turning it into a Flux.
 
-## 9. Kiểm thử thời điểm thực thi và tín hiệu
+## 9. Testing Execution Timing and Signals
 
-Có thể kiểm thử rằng `Callable` và `Supplier` chỉ được gọi khi có subscription:
+You can test that `Callable` and `Supplier` are invoked only upon subscription:
 
 ```java
 AtomicInteger calls = new AtomicInteger();
@@ -247,7 +247,7 @@ StepVerifier.create(source)
 assertEquals(1, calls.get());
 ```
 
-Với `CompletableFuture`, tạo Future chưa hoàn tất rồi hoàn tất nó trong bước kiểm thử:
+For `CompletableFuture`, create an incomplete Future and complete it during the test steps:
 
 ```java
 CompletableFuture<String> future = new CompletableFuture<>();
@@ -259,7 +259,7 @@ StepVerifier.create(source)
     .verifyComplete();
 ```
 
-Kiểm thử lỗi của `CompletionStage`:
+Testing a `CompletionStage` error:
 
 ```java
 CompletableFuture<String> future = new CompletableFuture<>();
@@ -273,17 +273,17 @@ StepVerifier.create(source)
     .verify();
 ```
 
-Các bài kiểm thử này xác nhận kết quả và tín hiệu kết thúc mà subscriber quan sát được. Với overload nhận supplier, nên bổ sung kiểm tra supplier được gọi một lần cho mỗi subscription. Với Future dùng chung, nên kiểm tra rằng các subscriber nhận cùng kết quả và đánh giá chính sách cancellation để tránh một subscriber hủy công việc mà subscriber khác vẫn cần.
+These tests verify the result and terminal signals observed by the subscriber. For supplier-based overloads, add checks verifying that the supplier is invoked once per subscription. For shared Futures, verify that subscribers receive the same outcome and evaluate the cancellation policy so one subscriber does not cancel work that another subscriber still needs.
 
-## 10. Chọn API chuyển đổi
+## 10. Choosing a Conversion API
 
-Trước khi chuyển một tác vụ Java vào pipeline, hãy xác định nguồn hiện có thuộc trường hợp nào:
+Before bringing a Java task into a pipeline, identify which case the existing source falls into:
 
-1. **Có một phép tính đồng bộ trả về giá trị?** Dùng `Mono.fromCallable` nếu cần hỗ trợ checked exception; dùng `Mono.fromSupplier` cho supplier đơn giản.
-2. **Đã có `CompletableFuture` đang chạy hoặc đã hoàn tất?** Dùng `Mono.fromFuture(future)` và nhớ rằng các subscriber dùng chung Future đó.
-3. **Muốn khởi chạy Future theo từng subscription?** Dùng overload nhận supplier của `Mono.fromFuture`.
-4. **API trả về `CompletionStage`?** Dùng `Mono.fromCompletionStage`; dùng overload supplier nếu cần trì hoãn việc tạo stage.
-5. **Chỉ có `Future` không có callback?** Bọc `get()` bằng `fromCallable` trên `boundedElastic`, đồng thời xác định chính sách interruption và cancellation.
-6. **Kết quả là collection?** Giữ nó dưới dạng `Mono<Collection<T>>` nếu cần toàn bộ kết quả, hoặc chuyển thành `Flux<T>` bằng `flatMapMany` nếu muốn xử lý từng phần tử.
+1. **Have a synchronous computation returning a value?** Use `Mono.fromCallable` if checked-exception support is needed; use `Mono.fromSupplier` for a simple supplier.
+2. **Already have a running or completed `CompletableFuture`?** Use `Mono.fromFuture(future)` and remember that subscribers share that Future.
+3. **Want to launch a Future per subscription?** Use the supplier overload of `Mono.fromFuture`.
+4. **API returns a `CompletionStage`?** Use `Mono.fromCompletionStage`; use the supplier overload if stage creation should be deferred.
+5. **Only have a `Future` with no callbacks?** Wrap `get()` using `fromCallable` on `boundedElastic`, and define interruption and cancellation policies.
+6. **Result is a collection?** Keep it as `Mono<Collection<T>>` if the whole result is needed, or convert to `Flux<T>` with `flatMapMany` if you want to process elements individually.
 
-Khi chuyển đổi đúng, pipeline có thể quản lý kết quả, lỗi và nhu cầu tiêu thụ theo hợp đồng reactive. Điều quan trọng là giữ rõ ranh giới giữa việc tạo tác vụ, thực thi tác vụ và đăng ký Publisher: `Callable`/`Supplier` có thể trì hoãn việc thực thi, Future/CompletionStage có thể đã chạy trước khi được bọc, còn `Future.get()` có thể chặn thread nếu không được đặt trên scheduler phù hợp.
+When converted properly, the pipeline can manage results, errors, and consumption demand under the reactive contract. The key is keeping clear boundaries between task creation, task execution, and Publisher subscription: `Callable`/`Supplier` can defer execution, `Future`/`CompletionStage` may already be running before being wrapped, and `Future.get()` can block threads unless placed on an appropriate scheduler.

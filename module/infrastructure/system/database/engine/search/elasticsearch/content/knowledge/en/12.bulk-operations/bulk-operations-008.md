@@ -1,61 +1,61 @@
-# Slicing, throttling và theo dõi tác vụ chạy bất đồng bộ
+# Slicing, Throttling, and Monitoring Asynchronous Tasks
 
-**Chương:** Thao tác hàng loạt  
+**Chapter:** Bulk Operations  
 **Module:** DATABASE_ENGINE_SEARCH_ELASTICSEARCH  
-**Phạm vi:** Chia nhỏ tác vụ xử lý nhiều document thành các slice song song; giới hạn tốc độ bằng `requests_per_second`; khởi chạy reindex/update-by-query/delete-by-query bất đồng bộ; theo dõi, điều chỉnh tốc độ, hủy và đối soát task qua Tasks API. Nội dung phục vụ các hệ thống tìm kiếm Elasticsearch có ingest lớn, mapping/analyzer, Query DSL và tích hợp Java/Spring Data Elasticsearch.
+**Scope:** Splitting large multi-document operations into parallel slices; rate-limiting via `requests_per_second`; launching reindex/update-by-query/delete-by-query asynchronously; and monitoring, adjusting rate, canceling, and reconciling tasks via the Tasks API. This material targets Elasticsearch search systems with heavy ingest, mappings/analyzers, Query DSL, and Java/Spring Data Elasticsearch integration.
 
-## 1. Bài toán: chạy tác vụ lớn mà không làm cluster quá tải
+## 1. The Problem: Running Large Tasks Without Overloading the Cluster
 
-Một nền tảng thương mại điện tử có hàng chục triệu document sản phẩm. Đội phát triển cần chuyển dữ liệu từ `products-v1` sang `products-v2` để đổi mapping, chuẩn hóa analyzer và bổ sung field phục vụ aggregation. Một tác vụ reindex duy nhất có thể kéo dài hàng giờ. Nếu gửi quá nhanh, nó tranh CPU, I/O, heap, network và tài nguyên shard với traffic tìm kiếm của người dùng.
+An e-commerce platform holds tens of millions of product documents. The engineering team needs to migrate data from `products-v1` to `products-v2` to update mappings, normalize analyzers, and add aggregation fields. A single reindex task can run for hours. If it runs too aggressively, it competes for CPU, I/O, heap, network, and shard resources with live user search traffic.
 
-Một nhóm khác cần cập nhật trạng thái cho hàng triệu document cũ theo Query DSL, hoặc xóa những document hết hạn. Các công việc này có thể mất nhiều thời gian, không phù hợp với một request HTTP mà ứng dụng giữ kết nối chờ đến khi hoàn tất.
+Another team needs to update status across millions of older documents matching a Query DSL predicate, or purge expired documents. Such jobs take substantial time and do not fit an HTTP request where the client holds a connection open until completion.
 
-Elasticsearch cung cấp ba nhóm cơ chế hỗ trợ:
+Elasticsearch provides three supporting mechanisms:
 
-1. **Slicing:** chia công việc thành các phần độc lập để xử lý song song.
-2. **Throttling:** giới hạn tốc độ xử lý theo nhịp batch để giảm áp lực lên cluster.
-3. **Asynchronous task execution:** trả task ID ngay, sau đó theo dõi tiến độ, thay đổi tốc độ hoặc yêu cầu hủy qua Tasks API.
+1. **Slicing:** partitions the work into independent subsets for parallel processing.
+2. **Throttling:** caps processing rate per batch cadence to ease cluster pressure.
+3. **Asynchronous task execution:** returns a task ID immediately so you can poll progress, adjust speed, or request cancellation through the Tasks API.
 
-Ba cơ chế giải quyết các vấn đề khác nhau. Slicing tăng khả năng song song; throttling kiểm soát tốc độ; Tasks API quản lý vòng đời quan sát và điều khiển công việc. Chúng không biến một tác vụ hàng loạt thành transaction nguyên tử, không tự rollback và không bảo đảm tác vụ chạy đúng một lần.
+These three mechanisms solve distinct problems. Slicing adds parallelism; throttling controls speed; the Tasks API manages execution observability and lifecycle control. They do not turn a bulk operation into an atomic transaction, do not roll back automatically, and do not guarantee exactly-once execution.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Chọn giữa `_reindex`, `_update_by_query` và `_delete_by_query` theo mục tiêu dữ liệu.
-- Giải thích slicing tự động và slicing với số slice chỉ định.
-- Chọn batch size, số slice và tốc độ ban đầu theo tải cluster.
-- Dùng `requests_per_second` để throttling và `_rethrottle` để thay đổi tốc độ khi task đang chạy.
-- Khởi chạy công việc bằng `wait_for_completion=false`, lưu task ID và theo dõi tiến độ.
-- Đọc thống kê task, nhận diện conflict, retry, failure và phần công việc đã hoàn tất.
-- Hủy tác vụ an toàn, hiểu rõ việc hủy không hoàn tác những batch đã ghi.
-- Xây quy trình giám sát và điều phối task trong Java/Spring mà không biến Tasks API thành hàng đợi bền vững.
+- Choose among `_reindex`, `_update_by_query`, and `_delete_by_query` based on the data goal.
+- Explain automatic slicing versus explicit slice counts.
+- Select initial batch size, slice count, and rate according to cluster load.
+- Use `requests_per_second` for throttling and `_rethrottle` to adjust speed while a task is running.
+- Launch work with `wait_for_completion=false`, persist the task ID, and monitor progress.
+- Interpret task statistics, spotting conflicts, retries, failures, and completed work.
+- Cancel tasks safely while understanding cancellation does not undo already-written batches.
+- Build task monitoring and coordination in Java/Spring without treating the Tasks API as a durable queue.
 
-## 2. Phân biệt ba API xử lý hàng loạt
+## 2. Distinguishing the Three Bulk-Processing APIs
 
-| API | Mục đích | Đọc dữ liệu từ | Ghi dữ liệu vào | Tình huống |
+| API | Purpose | Reads from | Writes to | Use case |
 |---|---|---|---|---|
-| `POST /_reindex` | Sao chép document sang index đích, có thể transform qua script | Index/alias/source được chỉ định | Index đích | Đổi mapping/analyzer, di chuyển dữ liệu, tạo index phiên bản mới |
-| `POST /{index}/_update_by_query` | Tìm document khớp query rồi cập nhật từng document | Index chỉ định | Cùng index | Bổ sung field, sửa trạng thái, chuẩn hóa dữ liệu có chọn lọc |
-| `POST /{index}/_delete_by_query` | Tìm document khớp query rồi xóa | Index chỉ định | Xóa document khỏi index | Dọn dữ liệu hết hạn hoặc loại bỏ nhóm document theo điều kiện |
+| `POST /_reindex` | Copies documents to a destination index, optionally transforming via script | Specified index/alias/source | Destination index | Changing mappings/analyzers, migrating data, creating new index versions |
+| `POST /{index}/_update_by_query` | Finds documents matching a query and updates each one | Specified index | Same index | Adding fields, updating statuses, selective data normalization |
+| `POST /{index}/_delete_by_query` | Finds documents matching a query and deletes them | Specified index | Deletes documents from index | Purging expired data or removing subsets by condition |
 
-Các API này có thể dùng slicing, throttling và chạy bất đồng bộ. Tuy nhiên, ngữ nghĩa của thao tác khác nhau:
+All three APIs support slicing, throttling, and asynchronous execution. However, their operation semantics differ:
 
-- Reindex **không xóa dữ liệu nguồn**; nó ghi bản sao vào index đích. Nếu index đích đã có document cùng `_id`, chính sách ghi có thể thay thế nội dung tương ứng.
-- Update-by-query có thể gặp version conflict khi document bị thay đổi trong lúc tác vụ chạy.
-- Delete-by-query có thể bỏ sót document gặp conflict nếu chọn `conflicts=proceed`; cần xem thống kê và chạy đối soát nếu yêu cầu nghiệp vụ đòi hỏi đầy đủ.
+- Reindex **does not delete source data**; it writes copies to the destination index. If the destination already contains a document with the same `_id`, write policy may overwrite its contents.
+- Update-by-query can hit version conflicts if documents change while the task is running.
+- Delete-by-query can skip conflicted documents when `conflicts=proceed` is set; inspect stats and run reconciliation if business completeness requires it.
 
-**Không API nào cung cấp một transaction duy nhất bao trùm mọi document của toàn index.** Một số batch có thể đã ghi xong trước khi batch khác thất bại hoặc task bị hủy.
+**None of these APIs provides a single transaction spanning every document across an index.** Earlier batches may already be committed before a later batch fails or the task is canceled.
 
-## 3. Slicing: chia một tác vụ thành nhiều phần
+## 3. Slicing: Splitting One Task into Multiple Parts
 
-### 3.1. Ý tưởng
+### 3.1. Concept
 
-Thông thường, tác vụ by-query/reindex đọc document theo từng batch. Với slicing, Elasticsearch phân chia tập document nguồn thành nhiều phần độc lập. Mỗi slice xử lý một tập con, cho phép nhiều phần chạy song song.
+Normally, a by-query or reindex task reads documents batch by batch sequentially. With slicing, Elasticsearch divides the source document set into multiple independent subsets. Each slice processes one subset, allowing multiple parts to run in parallel.
 
 ~~~mermaid
 flowchart TD
-    A["Tập document nguồn"] --> B["Slicing"]
+    A["Source document set"] --> B["Slicing"]
     B --> S0["Slice 0"]
     B --> S1["Slice 1"]
     B --> S2["Slice 2"]
@@ -64,22 +64,22 @@ flowchart TD
     S1 --> W1["Worker / child task"]
     S2 --> W2["Worker / child task"]
     S3 --> W3["Worker / child task"]
-    W --> T["Index đích / cập nhật / xóa"]
+    W --> T["Destination index / update / delete"]
     W1 --> T
     W2 --> T
     W3 --> T
 ~~~
 
-Mỗi slice xử lý một phần của tập document. Với task được chạy theo cơ chế parent/child, tác vụ cha điều phối các slice con và có thể tổng hợp tiến độ. Mỗi slice vẫn sử dụng tài nguyên tìm kiếm và ghi trên cluster.
+Each slice handles a fraction of the document set. With parent/child task execution, the parent task coordinates the child slices and can aggregate progress. Every slice still consumes search and write resources on the cluster.
 
-### 3.2. Chọn số slice
+### 3.2. Choosing the Number of Slices
 
-Có thể dùng:
+Options:
 
-- `slices=auto`: Elasticsearch chọn số slice dựa trên shard nguồn và các đặc tính của tác vụ.
-- `slices=N`: chỉ định số slice cụ thể để kiểm soát mức song song.
+- `slices=auto`: Elasticsearch chooses the slice count based on source shards and task characteristics.
+- `slices=N`: specifies an explicit slice count to control parallelism.
 
-Ví dụ:
+Examples:
 
 ~~~http
 POST /_reindex?slices=auto
@@ -93,7 +93,7 @@ POST /_reindex?slices=auto
 }
 ~~~
 
-Hoặc:
+Or:
 
 ~~~http
 POST /_reindex?slices=4
@@ -107,7 +107,7 @@ POST /_reindex?slices=4
 }
 ~~~
 
-Với Update-by-query và Delete-by-query, cách dùng tương tự:
+Update-by-query and Delete-by-query follow the same pattern:
 
 ~~~http
 POST /products/_update_by_query?slices=auto
@@ -137,37 +137,37 @@ POST /products/_delete_by_query?slices=4
 }
 ~~~
 
-Ngày trong ví dụ Delete-by-query chỉ minh họa cú pháp điều kiện; trước khi chạy trên dữ liệu thật, phải xác nhận timezone, chính sách retention và tập document dự kiến bị xóa.
+Dates in the Delete-by-query example illustrate query syntax only; before running on real data, verify timezones, retention rules, and the exact documents targeted for deletion.
 
-### 3.3. Slicing có làm nhanh hơn theo tỷ lệ không?
+### 3.3. Does Slicing Scale Linearly?
 
-Không. Tăng số slice chỉ làm tăng khả năng song song, không tự tạo thêm CPU, disk throughput hay khả năng ghi của cluster.
+No. Adding slices increases concurrency, not raw CPU, disk throughput, or cluster write capacity.
 
-| Số slice | Tác động có thể gặp | Rủi ro |
+| Slice count | Possible impact | Risks |
 |---|---|---|
-| 1 | Một luồng xử lý chính, ít overhead | Không tận dụng được nhiều tài nguyên song song |
-| Vừa phải | Có thể tăng throughput nếu cluster còn dư tài nguyên | Tranh chấp search/write và merge |
-| Quá lớn | Nhiều child task và request đồng thời | Tăng context, heap, queue, network, rejections; có thể chậm hơn |
+| 1 | Single primary execution stream, low overhead | Does not exploit parallel cluster resources |
+| Moderate | Can increase throughput when spare cluster capacity exists | Contention between search/write and merges |
+| Too high | Many concurrent child tasks and requests | Increases contexts, heap, queues, network, rejections; can actually slow down |
 
-Các nguyên tắc:
+Guidelines:
 
-- Bắt đầu với `slices=auto` hoặc một số nhỏ, đo thực tế rồi mới điều chỉnh.
-- Số shard nguồn, kích thước shard, phân bố document và routing ảnh hưởng đến hiệu quả slicing.
-- Số slice lớn hơn số shard nguồn không mặc nhiên giúp tăng tốc; có thể tạo thêm overhead mà không có thêm dữ liệu để đọc song song hiệu quả.
-- Số slice và số worker không nên được xem là một cấu hình độc lập với giới hạn concurrency toàn cluster.
-- Khi nguồn là alias trỏ nhiều index hoặc có routing đặc biệt, cần kiểm tra hành vi trên môi trường staging; không suy ra hiệu quả chỉ từ tổng shard.
+- Start with `slices=auto` or a small integer, measure, and adjust from observations.
+- Source shard count, shard size, document distribution, and routing govern slicing effectiveness.
+- Using more slices than source shards does not automatically speed things up; it can add overhead without providing more data to read efficiently in parallel.
+- Slice count and worker count must not be tuned independently of cluster-wide concurrency limits.
+- When the source is a multi-index alias or uses special routing, test behavior on staging; never extrapolate efficiency purely from total shard count.
 
-### 3.4. Slicing không chia nhỏ một document
+### 3.4. Slicing Does Not Split a Single Document
 
-Slice phân chia **tập document**, không cắt một document lớn thành nhiều phần để index. Một document có `_source` rất lớn vẫn phải được xử lý theo giới hạn bộ nhớ và mapping của thao tác tương ứng.
+Slices partition **a set of documents**, not a single large document into pieces for indexing. A document with a massive `_source` must still fit within memory limits and mappings for its operation.
 
-Nếu một số document có kích thước bất thường, tăng số slice không nhất thiết giải quyết được nút thắt. Cần phân tích kích thước source, số nested document, pipeline ingest và mapping.
+If a few documents are unusually large, raising slice count will not fix the bottleneck. Analyze `_source` size, nested document count, ingest pipelines, and mappings.
 
-## 4. Batch size và mối quan hệ với slicing
+## 4. Batch Size and Its Relationship to Slicing
 
-Các tác vụ reindex/by-query xử lý dữ liệu theo batch. Batch size quyết định số document được lấy/xử lý trong một đợt. Với Reindex API, có thể cấu hình `source.size`; các API by-query cũng có tham số/cơ chế batch phù hợp theo API và phiên bản.
+Reindex and by-query tasks process data in batches. Batch size determines how many documents are fetched/processed per iteration. In the Reindex API, `source.size` sets this; by-query APIs expose corresponding batch-size parameters per API and version.
 
-Ví dụ:
+Example:
 
 ~~~http
 POST /_reindex?slices=2
@@ -182,48 +182,48 @@ POST /_reindex?slices=2
 }
 ~~~
 
-Ở đây mỗi slice có thể xử lý theo batch size đã cấu hình; tổng số document đang được xử lý đồng thời có thể lớn hơn một batch đơn lẻ vì nhiều slice chạy song song.
+Here each slice can process batches of the configured size; total documents in flight simultaneously can exceed one batch because multiple slices run concurrently.
 
-### Batch nhỏ và batch lớn
+### Small Batches vs. Large Batches
 
-| Lựa chọn | Ưu điểm | Nhược điểm |
+| Choice | Advantages | Disadvantages |
 |---|---|---|
-| Batch nhỏ | Bộ nhớ cho mỗi batch thấp hơn, phản ứng nhanh hơn khi cần dừng/điều chỉnh | Nhiều vòng request/scroll, overhead lớn |
-| Batch lớn | Giảm số vòng lấy dữ liệu, có thể tăng throughput | Tăng bộ nhớ, thời gian xử lý từng batch và độ trễ phản hồi; lỗi một batch có thể tốn công hơn |
+| Small batches | Lower per-batch memory, faster response to stop/throttle adjustments | More request/scroll round trips, higher overhead |
+| Large batches | Fewer fetch round trips, potentially higher throughput | Higher memory, longer per-batch duration, slower reaction time; batch failures are costlier |
 
-Không có con số batch size tối ưu chung. Hãy đo với kích thước document, mapping, pipeline, số slice và năng lực cluster thực tế.
+There is no universal optimal batch size. Measure against real document sizes, mappings, pipelines, slice counts, and cluster capacity.
 
-### Kết hợp batch size với throttling
+### Combining Batch Size with Throttling
 
-Throttling của các API by-query/reindex thường điều tiết theo batch bằng cách chờ giữa các batch. Do đó batch size ảnh hưởng trực tiếp đến thời gian chờ cần thêm để đạt tốc độ mục tiêu.
+Throttling in by-query/reindex APIs normally paces work by sleeping between batches. Thus, batch size directly affects how long pauses must be to hit the target rate.
 
-Nếu batch quá lớn:
+If batches are too large:
 
-- Một batch có thể chiếm tài nguyên lâu trước khi task có cơ hội phản ứng với điều chỉnh.
-- Một lần retry hoặc lỗi batch có thể gây chi phí cao.
-- Tốc độ thực tế dao động mạnh theo kích thước document và thời gian ghi.
+- One batch holds resources for a long time before the task can react to rate adjustments.
+- A batch retry or failure carries higher cost.
+- Instantaneous throughput fluctuates widely with document size and write latency.
 
-Nếu batch quá nhỏ:
+If batches are too small:
 
-- Request overhead tăng.
-- Throttling có thể tạo nhiều khoảng chờ ngắn.
-- Throughput có thể thấp dù cluster còn khả năng xử lý.
+- Request overhead climbs.
+- Throttling produces many tiny waits.
+- Throughput may lag even when the cluster has spare capacity.
 
-Hãy điều chỉnh batch size và tốc độ cùng nhau bằng thử nghiệm có kiểm soát.
+Tune batch size and target rate together via controlled experiments.
 
-## 5. Throttling bằng `requests_per_second`
+## 5. Throttling with `requests_per_second`
 
-### 5.1. Giới hạn tốc độ để bảo vệ workload
+### 5.1. Rate Limiting to Protect Live Workloads
 
-Các API reindex, update-by-query và delete-by-query hỗ trợ tham số `requests_per_second` để điều tiết công việc.
+Reindex, update-by-query, and delete-by-query support `requests_per_second` to pace execution.
 
-- `requests_per_second=-1`: không giới hạn bởi cơ chế throttling này.
-- Giá trị dương: đặt tốc độ mục tiêu theo hợp đồng API.
-- Tốc độ thực tế phụ thuộc batch size, kích thước document, thời gian ghi, độ trễ shard và các yếu tố khác.
+- `requests_per_second=-1`: disables this throttling mechanism.
+- Positive value: sets a target rate per API semantics.
+- Actual throughput depends on batch size, document size, write latency, shard delays, and other factors.
 
-Tên tham số là `requests_per_second`, nhưng cơ chế throttling trong các tác vụ by-query/reindex thường **chờ giữa các batch** dựa trên kích thước batch và tốc độ mục tiêu. Không hiểu nó như bộ giới hạn cứng cho từng HTTP request của người dùng hay bảo đảm một số document/giây chính xác trong mọi thời điểm.
+Despite the parameter name `requests_per_second`, throttling in by-query/reindex tasks typically **sleeps between batches** calculated from batch size and target rate. Do not mistake it for a hard per-HTTP-request rate limiter or an exact guarantee of documents/second at every instant.
 
-Ví dụ khởi chạy reindex với giới hạn:
+Example launching reindex with throttling:
 
 ~~~http
 POST /_reindex?requests_per_second=200
@@ -238,70 +238,70 @@ POST /_reindex?requests_per_second=200
 }
 ~~~
 
-Với batch size 500 và tốc độ mục tiêu 200, thời gian xử lý batch và thời gian chờ sẽ được điều tiết theo cơ chế của API. Đây là giá trị cấu hình minh họa, không phải khuyến nghị cho mọi cluster.
+With batch size 500 and target rate 200, batch execution and inter-batch sleep are paced according to the API's throttling rules. These numbers are illustrative only, not universal recommendations.
 
-### 5.2. Throttling không thay thế backpressure
+### 5.2. Throttling Does Not Replace Backpressure
 
-Throttling giúp giảm tốc độ của tác vụ cụ thể. Nó không thay thế:
+Throttling slows down one specific task. It does not replace:
 
-- Giới hạn số tác vụ bulk/reindex chạy đồng thời.
-- Giới hạn concurrency của indexing worker và ứng dụng.
-- Giám sát write thread pool, search thread pool và rejected requests.
-- Kiểm soát disk watermark, heap, CPU, network và merge.
-- Retry budget và backoff cho những request lỗi.
+- Limiting how many bulk/reindex tasks run concurrently.
+- Limiting application and indexing worker concurrency.
+- Monitoring write thread pools, search thread pools, and rejected requests.
+- Watching disk watermarks, heap, CPU, network, and merges.
+- Enforcing retry budgets and backoff on failed requests.
 
-Một tác vụ bị giới hạn tốc độ vẫn có thể quá nặng nếu có nhiều slice hoặc document lớn. Ngược lại, cluster có thể dư tài nguyên nhưng task vẫn chạy chậm nếu tốc độ mục tiêu đặt quá thấp.
+Even a throttled task can overwhelm a cluster if it spawns many slices or processes huge documents. Conversely, a cluster with ample capacity may stall unnecessarily if the target rate is set too low.
 
-### 5.3. Điều chỉnh tốc độ khi task đang chạy: `_rethrottle`
+### 5.3. Adjusting Speed While a Task Is Running: `_rethrottle`
 
-Có thể thay đổi tốc độ của một tác vụ đang chạy mà không phải khởi động lại từ đầu.
+You can change a running task's rate without restarting from scratch.
 
-Với Reindex:
+For Reindex:
 
 ~~~http
 POST /_reindex/<task_id>/_rethrottle?requests_per_second=500
 ~~~
 
-Với Update-by-query:
+For Update-by-query:
 
 ~~~http
 POST /_update_by_query/<task_id>/_rethrottle?requests_per_second=100
 ~~~
 
-Với Delete-by-query:
+For Delete-by-query:
 
 ~~~http
 POST /_delete_by_query/<task_id>/_rethrottle?requests_per_second=50
 ~~~
 
-`<task_id>` là placeholder, thay bằng ID nhận được từ response khi khởi chạy bất đồng bộ. Với task có slicing, thao tác rethrottle qua task cha được dùng để điều chỉnh các slice con theo cơ chế hỗ trợ của API.
+`<task_id>` is a placeholder to replace with the ID returned upon async launch. For sliced tasks, rethrottling the parent task adjusts child slices per the API's supported behavior.
 
-**Tăng tốc và giảm tốc có thể có độ trễ khác nhau:**
+**Speeding up and slowing down can take effect with different latency:**
 
-- Tăng tốc có thể được áp dụng nhanh.
-- Giảm tốc thường đợi batch đang xử lý hoàn thành trước khi áp dụng thời gian chờ mới, nhằm tránh làm hỏng nhịp scroll đang diễn ra.
+- Raising the rate can apply quickly.
+- Lowering the rate usually waits until the current in-progress batch finishes before applying the longer sleep, avoiding disruption to the active scroll cycle.
 
-Vì thế sau khi rethrottle, đừng kỳ vọng tốc độ quan sát thay đổi tức thời ở đúng mili giây. Theo dõi task status và metric thực tế.
+Therefore, after calling rethrottle, do not expect observed throughput to shift on the exact millisecond. Watch task status and live cluster metrics.
 
-### 5.4. Chọn tốc độ ban đầu
+### 5.4. Choosing an Initial Rate
 
-Một cách tiếp cận an toàn:
+A safe approach:
 
-1. Đo baseline search latency và indexing throughput khi không có tác vụ nền.
-2. Chạy một tác vụ thử với ít slice và tốc độ thấp.
-3. Tăng tốc theo từng bước nhỏ khi p95/p99, CPU, heap, disk và thread pool vẫn ổn.
-4. Giảm tốc hoặc tạm dừng khi search latency/rejections vượt ngưỡng vận hành.
-5. Ghi lại tốc độ, batch size, số slice và trạng thái cluster để lần sau có thể tái lập.
+1. Measure baseline search latency and indexing throughput with no background task running.
+2. Run a test task with few slices and a conservative rate.
+3. Step the rate up gradually while p95/p99 latency, CPU, heap, disk, and thread pools stay healthy.
+4. Throttle down or pause if search latency or rejections exceed operational thresholds.
+5. Record the rate, batch size, slice count, and cluster state so future runs are reproducible.
 
-Không đặt `requests_per_second=-1` cho tác vụ rất lớn trên production chỉ vì muốn hoàn tất nhanh. Cần có cửa sổ bảo trì hoặc ngân sách tài nguyên được phê duyệt trong kế hoạch vận hành.
+Never set `requests_per_second=-1` for massive tasks in production merely to finish quickly unless approved within a maintenance window or dedicated capacity budget.
 
-## 6. Chạy bất đồng bộ với `wait_for_completion=false`
+## 6. Running Asynchronously with `wait_for_completion=false`
 
-### 6.1. Vì sao không nên giữ một HTTP request mở quá lâu?
+### 6.1. Why Shouldn't an HTTP Request Stay Open Too Long?
 
-Mặc định, các API by-query/reindex thường chờ tác vụ hoàn thành trước khi trả kết quả nếu không chọn chế độ bất đồng bộ. Với dữ liệu lớn, kết nối có thể bị gateway/client timeout trước khi tác vụ kết thúc.
+By default, by-query and reindex APIs wait for the entire operation to finish before responding. With large datasets, gateways or clients can time out long before the work completes.
 
-Thêm `wait_for_completion=false` để Elasticsearch trả về task ID sau khi khởi chạy:
+Pass `wait_for_completion=false` so Elasticsearch returns a task ID immediately after launch:
 
 ~~~http
 POST /_reindex?wait_for_completion=false&slices=auto&requests_per_second=200
@@ -316,7 +316,7 @@ POST /_reindex?wait_for_completion=false&slices=auto&requests_per_second=200
 }
 ~~~
 
-Response minh họa:
+Illustrative response:
 
 ~~~json
 {
@@ -324,9 +324,9 @@ Response minh họa:
 }
 ~~~
 
-Task ID ở trên là ví dụ. Ứng dụng phải lưu chính xác chuỗi task ID được trả về. Task ID có cấu trúc định danh node và task; không tự dựng ID từ tên index.
+The task ID above is an example. The application must persist the exact returned string. Task IDs encode node and task identifiers; never synthesize IDs from index names.
 
-### 6.2. Luồng điều phối
+### 6.2. Coordination Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -336,151 +336,151 @@ sequenceDiagram
     participant DB as Job Metadata Store
     A->>E: POST _reindex?wait_for_completion=false
     E-->>A: task ID
-    A->>DB: Lưu task ID + job ID + cấu hình
-    loop Theo dõi định kỳ
+    A->>DB: Save task ID + job ID + config
+    loop Periodic polling
       A->>E: GET /_tasks/{task_id}
-      E-->>A: running/status hoặc completed response
-      A->>DB: Cập nhật tiến độ và trạng thái
+      E-->>A: running/status or completed response
+      A->>DB: Update progress and state
     end
-    A->>E: POST /_tasks/{task_id}/_cancel (nếu cần)
-    E-->>A: Kết quả yêu cầu cancel
+    A->>E: POST /_tasks/{task_id}/_cancel (if needed)
+    E-->>A: Cancel request result
 ~~~
 
-Đây là kiến trúc điều phối ứng dụng minh họa. Metadata store (database/job table) là phần do ứng dụng quản lý; Tasks API không thay thế một hệ thống workflow bền vững.
+This shows an illustrative application coordinator architecture. The metadata store (database/job table) is managed by your application; the Tasks API does not replace a durable workflow engine.
 
-### 6.3. Task ID không phải ID nghiệp vụ
+### 6.3. A Task ID Is Not a Business Job ID
 
-Không dùng task ID làm khóa duy nhất của đợt migration. Một job nghiệp vụ có thể khởi chạy nhiều task (ví dụ reindex, đối soát, chuyển alias). Nên lưu:
+Do not use the task ID as the sole primary key for a migration run. One business job may launch multiple tasks (e.g., reindex, reconciliation, alias swap). Store:
 
-- `job_id`: ID do ứng dụng sinh.
-- `task_id`: ID do Elasticsearch trả.
-- Loại thao tác, source/destination index hoặc query đã được phê duyệt.
-- Thời điểm bắt đầu, người khởi chạy, cấu hình slice/batch/throttle.
-- Trạng thái quan sát gần nhất, tiến độ, lỗi, số lần điều chỉnh.
-- Phiên bản ứng dụng và index template/mapping liên quan.
+- `job_id`: application-generated ID.
+- `task_id`: Elasticsearch-returned ID.
+- Operation type and approved source/destination indices or query.
+- Start time, initiator, and slice/batch/throttle configuration.
+- Latest observed state, progress, errors, and adjustments.
+- Application version and relevant index templates/mappings.
 
-Task API phục vụ quản lý tiến trình Elasticsearch; không coi nó là message queue, transaction coordinator hoặc sổ cái nghiệp vụ.
+The Tasks API manages Elasticsearch execution progress; do not treat it as a message queue, transaction coordinator, or business ledger.
 
-## 7. Theo dõi tác vụ bằng Tasks API
+## 7. Monitoring Tasks with the Tasks API
 
-### 7.1. Lấy trạng thái một task
+### 7.1. Fetching One Task's Status
 
 ~~~http
 GET /_tasks/node-abc123:98765
 ~~~
 
-Nếu task đang chạy, response có thể chứa:
+While the task is running, the response may include:
 
 - `completed: false`
-- `task`: action, node, start time, running time và các thông tin liên quan.
-- `status`: tiến độ riêng của tác vụ nếu action cung cấp.
-- `description`: mô tả công việc, ví dụ index nguồn/đích hoặc query.
+- `task`: action, node, start time, running time, and related metadata.
+- `status`: task-specific progress metrics if provided by the action.
+- `description`: job description, such as source/destination indices or query.
 
-Khi task hoàn thành, API có thể trả kết quả hoàn tất và `completed: true`. Cấu trúc chi tiết phụ thuộc action và phiên bản Elasticsearch.
+Once complete, the API can return final execution details with `completed: true`. Exact response structure varies by action and Elasticsearch version.
 
-### 7.2. Liệt kê tác vụ đang chạy
+### 7.2. Listing Running Tasks
 
 ~~~http
 GET /_tasks?detailed=true&actions=*reindex
 ~~~
 
-Với các tác vụ by-query:
+For by-query tasks:
 
 ~~~http
 GET /_tasks?detailed=true&actions=*byquery
 ~~~
 
-Có thể lọc theo node, parent task hoặc action theo khả năng Task API. Dùng `detailed=true` khi cần mô tả task để điều tra; không gọi polling quá dày trên cluster đông task.
+You can filter by node, parent task, or action per Tasks API capabilities. Pass `detailed=true` when task descriptions are needed for investigation; avoid polling aggressively on busy clusters with many tasks.
 
-### 7.3. Theo dõi parent và child task khi slicing
+### 7.3. Tracking Parent and Child Tasks When Slicing
 
-Khi task dùng slicing, Elasticsearch có thể tạo task cha và các task con tương ứng. Dùng parent task ID để xem các child:
+When a task uses slicing, Elasticsearch creates a parent task and corresponding child tasks. Query by parent task ID to inspect the children:
 
 ~~~http
 GET /_tasks?parent_task_id=node-abc123:98765&detailed=true
 ~~~
 
-Task cha giúp quan sát công việc tổng thể; task con giúp xác định slice nào chậm hoặc thất bại. Khi điều tra, cần đối chiếu:
+The parent task summarizes overall work; child tasks pinpoint which slice is slow or failing. When investigating, check:
 
-- Slice đã hoàn tất bao nhiêu phần?
-- Child task nào đang chạy lâu?
-- Có slice nào thất bại hoặc có conflict?
-- Task cha đã hoàn tất hay đang đợi các child?
+- How much work has each slice completed?
+- Is one child task lagging behind?
+- Has any slice failed or encountered conflicts?
+- Has the parent task finished or is it waiting on children?
 
-Không suy ra tổng tiến độ bằng cách đếm số child task đang tồn tại. Số slice là mức song song; khối lượng document mỗi slice có thể không đều.
+Do not estimate overall percentage purely by counting remaining child tasks. Slice count sets concurrency; document volume per slice can be uneven.
 
-### 7.4. Những trường tiến độ cần quan sát
+### 7.4. Progress Fields to Watch
 
-Các response task của reindex/by-query có thể cung cấp các trường như:
+Reindex and by-query task responses can report fields such as:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `total` | Số document thuộc phạm vi tác vụ theo cách API thống kê |
-| `created` | Số document được tạo ở đích trong reindex |
-| `updated` | Số document được cập nhật |
-| `deleted` | Số document đã xóa trong các tác vụ phù hợp |
-| `batches` | Số batch đã xử lý |
-| `version_conflicts` | Số xung đột phiên bản được ghi nhận |
-| `noops` | Số document không cần thay đổi theo logic thao tác |
-| `retries.bulk` | Số lần retry liên quan đến bulk/write |
-| `retries.search` | Số lần retry liên quan đến search/scroll |
-| `throttled_millis` | Thời gian bị throttling tích lũy |
-| `requests_per_second` | Tốc độ mục tiêu đang cấu hình |
-| `throttled_until_millis` | Thông tin thời điểm/thời lượng chờ throttling theo response |
-| `failures` | Các lỗi mà tác vụ ghi nhận |
+| `total` | Document count within task scope per API accounting |
+| `created` | Documents created at destination during reindex |
+| `updated` | Documents updated |
+| `deleted` | Documents deleted in applicable tasks |
+| `batches` | Number of batches processed |
+| `version_conflicts` | Number of version conflicts recorded |
+| `noops` | Documents skipped without changes by operation logic |
+| `retries.bulk` | Retry count for bulk/write operations |
+| `retries.search` | Retry count for search/scroll operations |
+| `throttled_millis` | Cumulative throttling sleep time |
+| `requests_per_second` | Currently configured target rate |
+| `throttled_until_millis` | Throttling wait timestamp/duration metadata per response |
+| `failures` | Failures recorded by the task |
 
-Không phải mọi trường đều xuất hiện trong mọi API hoặc mọi trạng thái. Hãy đọc response thật và schema tài liệu đúng phiên bản; không mặc định `created`, `updated`, `deleted` luôn có mặt cùng lúc.
+Not every field appears for every API or task state. Inspect real responses and schema docs for your exact version; never assume `created`, `updated`, and `deleted` are always present simultaneously.
 
-### 7.5. Tiến độ không đồng nghĩa dữ liệu đích đã sẵn sàng
+### 7.5. Progress Does Not Mean Destination Data Is Ready
 
-Task báo đã xử lý xong số document không có nghĩa index đích đã đủ điều kiện cutover. Trước khi chuyển alias, cần:
+A task reporting all documents processed does not mean the destination index is ready for cutover. Before switching aliases, verify:
 
-- Kiểm tra `failures`, conflict, lỗi từng batch và chính sách xử lý lỗi.
-- Đối chiếu số lượng document nguồn/đích trong cùng phạm vi lọc.
-- Kiểm tra mapping, analyzer, settings, alias và trạng thái shard.
-- Kiểm thử các query quan trọng, relevance, aggregation và phân quyền.
-- Đồng bộ các thay đổi phát sinh trong lúc reindex nếu nguồn vẫn đang ghi.
+- `failures`, conflicts, per-batch errors, and error-handling policies.
+- Source vs. destination document counts under the same filter scope.
+- Mappings, analyzers, settings, aliases, and shard health.
+- Critical queries, relevance, aggregations, and access controls.
+- Synchronization of new writes arriving while reindex was running.
 
-Task completed chỉ là một tín hiệu về vòng đời thực thi, không phải phê duyệt phát hành index mới.
+`task completed` is only an execution-lifecycle signal, not release approval for a new index.
 
-## 8. Hủy tác vụ và ý nghĩa của cancellation
+## 8. Canceling Tasks and What Cancellation Means
 
-Yêu cầu hủy:
+Cancellation request:
 
 ~~~http
 POST /_tasks/node-abc123:98765/_cancel
 ~~~
 
-Lệnh này yêu cầu Elasticsearch hủy task theo cơ chế hỗ trợ của action. Việc hủy là bất đồng bộ; response xác nhận yêu cầu hủy được gửi/ghi nhận, không nhất thiết có nghĩa mọi hoạt động con đã dừng ngay tức thì.
+This asks Elasticsearch to cancel the task according to the action's cancellation support. Cancellation is asynchronous; the response confirms the cancel request was delivered/recorded, not necessarily that every subtask halted instantaneously.
 
-**Hủy task không rollback những batch đã hoàn thành.** Ví dụ:
+**Canceling a task does not roll back already-completed batches.** For example:
 
-- Reindex: document đã ghi vào index đích vẫn tồn tại.
-- Update-by-query: những document đã được cập nhật vẫn giữ thay đổi.
-- Delete-by-query: document đã xóa không tự xuất hiện lại.
+- Reindex: documents already written to the destination index remain there.
+- Update-by-query: documents already updated retain their changes.
+- Delete-by-query: deleted documents do not automatically reappear.
 
-Nếu task thất bại/hủy giữa chừng, cần quyết định:
+If a task fails or is canceled mid-run, decide:
 
-1. Có thể tiếp tục bằng một task mới trên cùng index đích không?
-2. Có thể xóa index đích lab rồi chạy lại từ đầu không?
-3. Có cần xóa dữ liệu đích đã xử lý một phần và tái tạo?
-4. Có cần đối soát nguồn/đích và ghi nhận các document thất bại?
+1. Can we resume with a new task on the same destination index?
+2. Can we delete a lab destination index and restart from scratch?
+3. Do we need to wipe partially processed destination data and rebuild?
+4. Do we need to reconcile source/destination and capture failed documents?
 
-Không xóa index đích đang được ứng dụng sử dụng để “rollback” một task mà chưa đánh giá ảnh hưởng. Với reindex đổi mapping, dùng index phiên bản riêng và alias thường giúp rollback dễ kiểm soát hơn.
+Never delete a live destination index already serving applications to "roll back" a task without assessing impact. For mapping-change reindexes, separate versioned indices plus aliases make rollback far easier to manage.
 
-### Cancel khác với timeout
+### Cancel vs. Timeout
 
-| Sự kiện | Điều đã xảy ra | Hành động tiếp theo |
+| Event | What happened | Next action |
 |---|---|---|
-| Client hết timeout khi khởi chạy task | Không biết response chứa task ID có đến client hay không | Đối chiếu danh sách task theo action/description và job metadata trước khi khởi chạy lại |
-| Client hết timeout khi polling | Chỉ mất một lần đọc trạng thái | Poll lại cùng task ID |
-| Gửi yêu cầu cancel và mất response | Không biết cancel đã được ghi nhận chưa | Kiểm tra task hiện còn chạy không; không tạo task mới ngay |
-| Task hoàn tất với failures | Công việc có kết quả một phần hoặc lỗi | Phân loại lỗi, đối soát và chạy tác vụ sửa chữa có mục tiêu |
-| Task bị hủy | Các batch trước đó có thể đã ghi | Kiểm tra dữ liệu đích, tiếp tục hoặc làm sạch có kiểm soát |
+| Client timed out submitting task | Unknown whether response carrying task ID arrived | Check running tasks by action/description and job metadata before resubmitting |
+| Client timed out while polling | Only one status-check call was lost | Poll the same task ID again |
+| Cancel response lost | Unknown whether cancel was registered | Check if the task is still running; do not immediately launch a replacement task |
+| Task completed with failures | Work ended partially or with errors | Classify failures, reconcile, and run targeted remediation |
+| Task was canceled | Earlier batches may already be committed | Inspect destination data, resume, or clean up cleanly |
 
-## 9. Slicing, throttling và task có thể kết hợp ra sao?
+## 9. How Can Slicing, Throttling, and Tasks Work Together?
 
-Một lệnh reindex có thể đồng thời dùng cả ba:
+A single reindex call can combine all three:
 
 ~~~http
 POST /_reindex?wait_for_completion=false&slices=auto&requests_per_second=300
@@ -495,38 +495,38 @@ POST /_reindex?wait_for_completion=false&slices=auto&requests_per_second=300
 }
 ~~~
 
-Ý nghĩa:
+Meanings:
 
-- `wait_for_completion=false`: trả task ID để ứng dụng theo dõi bất đồng bộ.
-- `slices=auto`: tự chia công việc thành các slice theo cơ chế của Elasticsearch.
-- `requests_per_second=300`: đặt giới hạn tốc độ mục tiêu cho tác vụ.
-- `source.size=500`: đặt batch size cho quá trình đọc.
+- `wait_for_completion=false`: returns a task ID for asynchronous tracking.
+- `slices=auto`: partitions work into slices per Elasticsearch's rules.
+- `requests_per_second=300`: sets the target throttle rate for the task.
+- `source.size=500`: sets the read batch size.
 
-Các tham số có tương tác với nhau. Tăng số slice có thể tăng số request/batch chạy đồng thời; giữ nguyên throttle tổng thể có thể khiến mỗi slice có nhịp chờ khác so với khi chỉ có một slice. Không nhân tốc độ mục tiêu lên theo số slice một cách tùy tiện.
+Parameters interact with one another. Raising slice count increases concurrent batches/requests; keeping the same overall throttle can alter each slice's pacing compared to a single slice. Do not arbitrarily multiply target rates by slice count.
 
 ~~~mermaid
 flowchart TD
-    A["Khởi chạy tác vụ lớn"] --> B["Chọn API và query"]
-    B --> C["Chọn batch size"]
-    C --> D["Chọn slices"]
-    D --> E["Đặt requests_per_second"]
+    A["Launch large task"] --> B["Choose API and query"]
+    B --> C["Choose batch size"]
+    C --> D["Choose slices"]
+    D --> E["Set requests_per_second"]
     E --> F["wait_for_completion=false"]
-    F --> G["Lưu task ID"]
-    G --> H["Poll Tasks API + metric cluster"]
-    H --> I{"Tải cluster và tiến độ ổn?"}
-    I -- "Quá tải" --> J["Giảm tốc bằng _rethrottle"]
+    F --> G["Save task ID"]
+    G --> H["Poll Tasks API + cluster metrics"]
+    H --> I{"Cluster load and progress healthy?"}
+    I -- "Overloaded" --> J["Throttle down via _rethrottle"]
     J --> H
-    I -- "Có thể tăng" --> K["Tăng tốc có kiểm soát"]
+    I -- "Headroom available" --> K["Increase rate carefully"]
     K --> H
-    I -- "Đã đủ" --> L["Đối soát kết quả"]
-    I -- "Cần dừng" --> M["Cancel và đánh giá dữ liệu đã ghi"]
+    I -- "Done" --> L["Reconcile results"]
+    I -- "Must stop" --> M["Cancel and assess partial writes"]
 ~~~
 
-## 10. Lab 1 — Reindex bất đồng bộ có slicing và throttling
+## 10. Lab 1 — Async Reindex with Slicing and Throttling
 
-**Môi trường:** Elasticsearch development/staging có quyền tạo index và quản lý task. Dùng Kibana Dev Tools hoặc REST client. Các index `bulk-slice-source-lab` và `bulk-slice-dest-lab` dành riêng cho lab.
+**Environment:** Development/staging Elasticsearch with permissions to create indices and manage tasks. Use Kibana Dev Tools or a REST client. Indices `bulk-slice-source-lab` and `bulk-slice-dest-lab` are dedicated to this lab.
 
-### Bước 1 — Tạo nguồn và đích
+### Step 1 — Create Source and Destination
 
 ~~~http
 PUT /bulk-slice-source-lab
@@ -565,9 +565,9 @@ PUT /bulk-slice-dest-lab
 }
 ~~~
 
-Đích có thêm `migration_tag` để minh họa transform bằng script ở bước sau. Một số shard/không replica chỉ là cấu hình lab, không phải mẫu production.
+The destination adds `migration_tag` to demonstrate script transformation in a later step. Two shards with zero replicas is strictly a lab setup, not a production template.
 
-### Bước 2 — Nạp document nguồn
+### Step 2 — Ingest Source Documents
 
 ~~~http
 POST /bulk-slice-source-lab/_bulk
@@ -581,16 +581,16 @@ POST /bulk-slice-source-lab/_bulk
 {"product_id":"P-004","title":"Database Fundamentals","category":"books","price_cents":180000,"status":"archived"}
 ~~~
 
-Kiểm tra response Bulk có `errors=false` hoặc xem từng item thành công; sau đó:
+Check the Bulk response for `errors=false` or verify every item succeeded, then run:
 
 ~~~http
 POST /bulk-slice-source-lab/_refresh
 GET /bulk-slice-source-lab/_count
 ~~~
 
-Kỳ vọng bốn document nếu toàn bộ item ghi thành công.
+Expect four documents if all items succeeded.
 
-### Bước 3 — Khởi chạy reindex bất đồng bộ
+### Step 3 — Launch Async Reindex
 
 ~~~http
 POST /_reindex?wait_for_completion=false&slices=2&requests_per_second=2
@@ -609,7 +609,7 @@ POST /_reindex?wait_for_completion=false&slices=2&requests_per_second=2
 }
 ~~~
 
-Response dự kiến có dạng:
+Expected response shape:
 
 ~~~json
 {
@@ -617,31 +617,31 @@ Response dự kiến có dạng:
 }
 ~~~
 
-Ghi lại **task ID thực tế**. Vì bộ dữ liệu nhỏ, tác vụ có thể hoàn tất trước khi bạn kịp poll. Nếu muốn quan sát nhiều trạng thái, hãy tăng dữ liệu trong staging và chọn tốc độ thấp hơn, đồng thời tránh tạo tải quá mức.
+Record the **actual task ID**. Because the dataset is tiny, the task may finish before you poll it. To observe intermediate states, use a larger dataset on staging with a lower throttle rate while avoiding excessive cluster load.
 
-### Bước 4 — Poll trạng thái task
+### Step 4 — Poll Task Status
 
 ~~~http
 GET /_tasks/<node_id>:<task_number>
 ~~~
 
-Thay placeholder bằng task ID thực tế. Poll lại sau một khoảng thời gian hợp lý; không gửi hàng chục request mỗi giây để đọc trạng thái một task.
+Replace the placeholder with the real task ID. Poll at reasonable intervals; never send dozens of requests per second just to check one task.
 
-Để xem các reindex task đang chạy:
+To list running reindex tasks:
 
 ~~~http
 GET /_tasks?detailed=true&actions=*reindex
 ~~~
 
-Để xem child task theo parent task ID:
+To view child tasks by parent task ID:
 
 ~~~http
 GET /_tasks?parent_task_id=<node_id>:<task_number>&detailed=true
 ~~~
 
-Các placeholder phải được thay bằng ID thật. Nếu task đã hoàn thành, danh sách task đang chạy có thể không còn trả nó; dùng Get Task API với ID đã lưu để đọc kết quả nếu task result còn được quản lý theo cơ chế của phiên bản.
+Replace placeholders with actual IDs. Once a task finishes, active task listings may no longer show it; use the Get Task API with the saved ID to retrieve stored task results if supported/retained by your version.
 
-### Bước 5 — Đối chiếu index đích
+### Step 5 — Reconcile the Destination Index
 
 ~~~http
 GET /bulk-slice-source-lab/_count
@@ -661,42 +661,42 @@ GET /bulk-slice-dest-lab/_search
 }
 ~~~
 
-Nếu task hoàn tất và không có failure, kỳ vọng số document đích bằng số nguồn trong ví dụ, đồng thời mỗi document có `migration_tag: "v2"`. Với tác vụ thật, chỉ so tổng count là chưa đủ; cần đối chiếu ID, dữ liệu, mapping, query và lỗi theo batch.
+If the task finished with no failures, expect the destination count to match the source count in this example, with every document carrying `migration_tag: "v2"`. In real migrations, count matching alone is insufficient; reconcile IDs, payloads, mappings, queries, and batch errors.
 
-### Bước 6 — Thử rethrottle khi task còn chạy
+### Step 6 — Practice Rethrottling While Running
 
-Nếu task vẫn chạy, thay ID thật:
+If the task is still running, substitute its real ID:
 
 ~~~http
 POST /_reindex/<node_id>:<task_number>/_rethrottle?requests_per_second=10
 ~~~
 
-Quan sát status sau khi điều chỉnh. Nếu task đã hoàn tất, API rethrottle không còn mục tiêu đang chạy; không xem đó là lỗi dữ liệu.
+Observe status after the change. If the task already finished, the rethrottle API will no longer find an active target; do not treat that as a data error.
 
-### Bước 7 — Thử cancellation trên một task lab riêng
+### Step 7 — Test Cancellation on a Separate Lab Task
 
-Để quan sát cancel, hãy tạo một tác vụ lab đủ lâu bằng dữ liệu lớn hơn và throttle thấp, sau đó gửi:
+To observe cancellation, launch a sufficiently long-running lab task with more data and a low throttle rate, then send:
 
 ~~~http
 POST /_tasks/<node_id>:<task_number>/_cancel
 ~~~
 
-Kiểm tra trạng thái task và index đích. Một số document có thể đã được ghi trước khi cancellation hoàn tất; không mong đợi đích tự quay về rỗng.
+Inspect task status and the destination index. Some documents may already have been written before cancellation took effect; do not expect the destination to revert to empty.
 
-### Bước 8 — Dọn index lab
+### Step 8 — Clean Up Lab Indices
 
 ~~~http
 DELETE /bulk-slice-source-lab
 DELETE /bulk-slice-dest-lab
 ~~~
 
-Chỉ xóa hai index thử nghiệm đã tạo. Xác nhận tên và môi trường trước khi thực hiện; không chạy trên index nghiệp vụ.
+Delete only the two test indices created for this lab. Confirm index names and environment first; never run on business indices.
 
-## 11. Lab 2 — Update-by-query và Delete-by-query có throttle
+## 11. Lab 2 — Throttled Update-by-Query and Delete-by-Query
 
-Tác vụ by-query dùng cùng tư duy quản lý batch/slice/task nhưng thay đổi document nguồn.
+By-query tasks follow the same batch/slice/task management mindset while mutating source documents in place.
 
-### Bước 1 — Tạo dữ liệu trạng thái
+### Step 1 — Create State Data
 
 ~~~http
 PUT /bulk-query-lab
@@ -726,7 +726,7 @@ POST /bulk-query-lab/_bulk
 POST /bulk-query-lab/_refresh
 ~~~
 
-### Bước 2 — Update-by-query bất đồng bộ
+### Step 2 — Async Update-by-Query
 
 ~~~http
 POST /bulk-query-lab/_update_by_query?wait_for_completion=false&slices=2&requests_per_second=2&conflicts=proceed
@@ -746,19 +746,19 @@ POST /bulk-query-lab/_update_by_query?wait_for_completion=false&slices=2&request
 }
 ~~~
 
-Lưu task ID và theo dõi qua `GET /_tasks/{task_id}`. `conflicts=proceed` cho phép tác vụ tiếp tục khi gặp version conflict, nhưng các document bị conflict **không tự được đảm bảo cập nhật lại**. Kiểm tra trường `version_conflicts` và danh sách `failures`; nếu cần đầy đủ, chạy quy trình đối soát có kiểm soát.
+Save the task ID and track it via `GET /_tasks/{task_id}`. `conflicts=proceed` lets the task continue on version conflicts, but conflicted documents **are not automatically guaranteed to be updated**. Inspect `version_conflicts` and `failures`; if completeness is required, run a controlled reconciliation pass.
 
-### Bước 3 — Thay đổi tốc độ Update-by-query
+### Step 3 — Adjust Update-by-Query Rate
 
 ~~~http
 POST /_update_by_query/<task_id>/_rethrottle?requests_per_second=5
 ~~~
 
-Thay `<task_id>` bằng task ID thực. Quan sát trạng thái sau khi thay đổi; giảm tốc có thể có hiệu lực sau batch hiện hành.
+Replace `<task_id>` with the real task ID. Observe status after changing; throttling down may take effect after the active batch completes.
 
-### Bước 4 — Delete-by-query có giới hạn
+### Step 4 — Bounded Delete-by-Query
 
-Chỉ chạy nếu dữ liệu trong lab có document hết hạn đúng với điều kiện:
+Run only if the lab index contains expired documents matching the predicate:
 
 ~~~http
 POST /bulk-query-lab/_delete_by_query?wait_for_completion=false&slices=2&requests_per_second=1&conflicts=proceed
@@ -773,104 +773,104 @@ POST /bulk-query-lab/_delete_by_query?wait_for_completion=false&slices=2&request
 }
 ~~~
 
-Theo dõi task, kiểm tra `deleted`, `version_conflicts` và `failures`. Với ví dụ, R-001 có thể khớp điều kiện hết hạn; R-002/R-003 chưa đến hạn. Không chạy điều kiện ngày trên index thật nếu chưa xác minh múi giờ và chính sách retention.
+Monitor the task and inspect `deleted`, `version_conflicts`, and `failures`. In the sample data, R-001 matches the expiration predicate while R-002/R-003 do not. Never run date-based deletions on real indices without verifying timezones and retention rules.
 
-### Bước 5 — Dọn lab
+### Step 5 — Clean Up Lab
 
 ~~~http
 DELETE /bulk-query-lab
 ~~~
 
-Chỉ xóa index lab sau khi đã lưu lại kết quả cần học.
+Delete the lab index only after saving any observations needed for study.
 
-## 12. Theo dõi sức khỏe cluster khi task chạy
+## 12. Monitoring Cluster Health While Tasks Run
 
-Tasks API cho biết tiến độ tác vụ; để biết task có đang làm ảnh hưởng workload hay không, cần quan sát cả cluster và ứng dụng.
+The Tasks API reports task progress; to determine whether the task is harming live workloads, monitor both the cluster and application metrics.
 
-| Nhóm | Chỉ số cần theo dõi | Dấu hiệu cảnh báo |
+| Group | Metrics to watch | Warning signs |
 |---|---|---|
-| Search | p50/p95/p99 latency, timeout, error rate | Người dùng tìm kiếm chậm hoặc lỗi tăng |
-| Indexing | Ingest throughput, bulk latency, write rejections | Worker bị chậm, 429/rejection tăng |
-| CPU | CPU theo node, load, task execution | Node thường xuyên bão hòa |
-| Heap/GC | JVM heap, GC pause, allocation | Pause dài, áp lực bộ nhớ |
-| Disk/I/O | Disk usage, disk watermarks, IOPS/latency | Merge/reindex thiếu I/O hoặc đĩa gần đầy |
-| Thread pool | Search/write/bulk queue và rejected | Queue tích tụ, tác vụ bị từ chối |
-| Shard | Cluster health, allocation, recovery | Shard chưa active, recovery kéo dài |
-| Segment/merge | Segment count, merge time, throttling | Merge cạnh tranh với search/indexing |
-| Task | Tổng task, child task, batches, failures, throttled time | Task đứng lâu, conflict/failure tăng |
+| Search | p50/p95/p99 latency, timeouts, error rate | User searches slow down or errors rise |
+| Indexing | Ingest throughput, bulk latency, write rejections | Workers slow down, 429s/rejections climb |
+| CPU | Per-node CPU, load, task execution | Nodes stay saturated |
+| Heap/GC | JVM heap, GC pauses, allocations | Long GC pauses, memory pressure |
+| Disk/I/O | Disk usage, disk watermarks, IOPS/latency | Merges/reindex bottlenecked on I/O or disks nearing full |
+| Thread pools | Search/write/bulk queues and rejections | Queues pile up, tasks rejected |
+| Shards | Cluster health, allocation, recovery | Shards inactive, prolonged recovery |
+| Segments/merges | Segment count, merge time, throttling | Merges competing with search/indexing |
+| Tasks | Total tasks, child tasks, batches, failures, throttled time | Tasks stall, conflicts/failures climb |
 
-Một tác vụ có `throttled_millis` tăng không nhất thiết đang lỗi; đó có thể là dấu hiệu throttling hoạt động đúng. Ngược lại, `throttled_millis=0` không chứng minh cluster đang khỏe; task có thể chậm do search, write, I/O hoặc rejections.
+Rising `throttled_millis` on a task does not automatically mean an error—it may simply show throttling working as designed. Conversely, `throttled_millis=0` does not prove the cluster is healthy; the task could be bottlenecked on search, writes, I/O, or rejections.
 
-### 12.1. Polling có kiểm soát
+### 12.1. Controlled Polling
 
-Không poll Tasks API mỗi 100 ms trong production. Chọn chu kỳ phù hợp với thời gian tác vụ, độ nhạy của dashboard và chi phí request. Có thể dùng backoff cho polling:
+Do not poll the Tasks API every 100 ms in production. Pick a polling interval aligned with task duration, dashboard responsiveness, and request cost. You can apply polling backoff:
 
-- Task mới bắt đầu: poll sau vài giây.
-- Task dài: tăng khoảng cách poll khi trạng thái ổn định.
-- Gần deadline/cần điều khiển: giảm khoảng cách trong giới hạn hợp lý.
-- Khi task hoàn tất: dừng polling và lưu kết quả.
+- Newly started task: poll after a few seconds.
+- Long-running task: widen the polling interval once status stabilizes.
+- Near completion or needing control: tighten within reasonable bounds.
+- Once finished: stop polling and persist the final result.
 
-Nếu có nhiều job, coordinator nên gom lịch polling để không tạo hàng loạt request giám sát đồng thời.
+If managing many jobs, the coordinator should batch or stagger polling schedules so monitoring does not generate bursts of concurrent status calls.
 
-### 12.2. Phân biệt task chậm với task bị treo
+### 12.2. Distinguishing a Slow Task from a Hung Task
 
-Một task có số `batches` không đổi trong một khoảng ngắn chưa đủ kết luận bị treo. Có thể:
+Unchanged `batches` over a short window does not automatically mean a task is hung. Possible reasons include:
 
-- Đang chờ throttling.
-- Một batch lớn đang xử lý.
-- Một shard chậm hoặc recovery.
-- Search/scroll hoặc write đang retry.
-- Task đang chờ child slice.
+- Waiting in a throttling sleep.
+- Processing a large batch.
+- Waiting on a slow shard or recovery.
+- Retrying a search/scroll or bulk write.
+- Waiting on child slices.
 
-Đối chiếu task status, `throttled_until_millis`, retries, node metrics, thread pool và log trước khi can thiệp.
+Check task status, `throttled_until_millis`, retries, node metrics, thread pools, and logs before intervening.
 
-## 13. Thiết kế coordinator trong Java/Spring
+## 13. Designing a Coordinator in Java/Spring
 
-Ứng dụng Java nên tách **khởi chạy tác vụ**, **theo dõi**, **điều chỉnh** và **nghiệm thu** thành các trách nhiệm riêng.
+Java applications should separate **task submission**, **monitoring**, **throttling/control**, and **validation** into clear responsibilities.
 
-### 13.1. Mô hình dữ liệu job
+### 13.1. Job Data Model
 
-Một bảng job có thể lưu:
+A job table can store:
 
-| Field ứng dụng | Ý nghĩa |
+| Application field | Meaning |
 |---|---|
-| `job_id` | ID nghiệp vụ ổn định |
-| `task_id` | ID trả từ Elasticsearch |
+| `job_id` | Stable business job ID |
+| `task_id` | ID returned by Elasticsearch |
 | `operation` | REINDEX / UPDATE_BY_QUERY / DELETE_BY_QUERY |
-| `source`, `destination` | Index hoặc alias nguồn/đích |
-| `slices`, `batch_size`, `requests_per_second` | Cấu hình lúc chạy và lần điều chỉnh gần nhất |
+| `source`, `destination` | Source and destination index or alias |
+| `slices`, `batch_size`, `requests_per_second` | Initial and latest adjusted settings |
 | `state` | SUBMITTED / RUNNING / COMPLETED / FAILED / CANCEL_REQUESTED / CANCELLED / UNKNOWN |
-| `submitted_at`, `last_polled_at`, `completed_at` | Dấu thời gian |
-| `progress_json` | Snapshot tiến độ và lỗi gần nhất |
-| `owner`, `correlation_id` | Người/luồng khởi chạy và dấu vết tương quan |
+| `submitted_at`, `last_polled_at`, `completed_at` | Timestamps |
+| `progress_json` | Latest progress snapshot and errors |
+| `owner`, `correlation_id` | Initiator and correlation trace ID |
 
-Các trạng thái này là **mô hình ứng dụng đề xuất**, không phải enum do Elasticsearch định nghĩa. Đặc biệt `UNKNOWN` hữu ích khi request khởi chạy mất response trước khi ứng dụng nhận task ID.
+These states are a **suggested application model**, not enums defined by Elasticsearch. `UNKNOWN` is particularly useful when a submission request loses its response before the application captures the task ID.
 
-### 13.2. Luồng xử lý đề xuất
+### 13.2. Suggested Lifecycle Flow
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> SUBMITTING
-    SUBMITTING --> RUNNING: Nhận task ID và lưu
-    SUBMITTING --> UNKNOWN: Mất response / không rõ task đã tạo
-    UNKNOWN --> RUNNING: Đối soát tìm thấy task
-    UNKNOWN --> FAILED: Xác nhận không khởi chạy được
-    RUNNING --> COMPLETED: Task hoàn tất, không có failure cần xử lý
-    RUNNING --> FAILED: Task có lỗi cần dừng/quyết định sửa
-    RUNNING --> CANCEL_REQUESTED: Người vận hành yêu cầu hủy
-    CANCEL_REQUESTED --> CANCELLED: Xác nhận đã dừng
-    CANCEL_REQUESTED --> COMPLETED: Task hoàn tất trước khi hủy
+    SUBMITTING --> RUNNING: Receive task ID and persist
+    SUBMITTING --> UNKNOWN: Response lost / unclear if task created
+    UNKNOWN --> RUNNING: Reconciliation locates task
+    UNKNOWN --> FAILED: Confirmed task never started
+    RUNNING --> COMPLETED: Task finished with no unresolved failures
+    RUNNING --> FAILED: Task hit errors requiring stop/remediation
+    RUNNING --> CANCEL_REQUESTED: Operator requested cancel
+    CANCEL_REQUESTED --> CANCELLED: Confirmed stopped
+    CANCEL_REQUESTED --> COMPLETED: Task completed before cancel took effect
     COMPLETED --> [*]
     FAILED --> [*]
     CANCELLED --> [*]
 ~~~
 
-Khi trạng thái là UNKNOWN, không tự khởi chạy một tác vụ destructive mới. Hãy tìm task đang chạy theo action, node, description và thông tin job; nếu không thể xác định, cần đối soát index/dữ liệu trước khi quyết định.
+In the `UNKNOWN` state, never blindly start a fresh destructive task. Search running tasks by action, node, description, and job metadata; if still uncertain, reconcile index/data state before deciding.
 
-### 13.3. Java pseudocode
+### 13.3. Java Pseudocode
 
 ~~~java
-// PSEUDOCODE: minh họa điều phối, không phải API Java Client cố định cho mọi version.
+// PSEUDOCODE: illustrates coordination logic, not a fixed Java Client API across all versions.
 JobId startReindex(ReindexCommand command) {
     JobId jobId = jobStore.createSubmitting(command);
     try {
@@ -906,118 +906,118 @@ void pollJob(JobId jobId) {
 }
 ~~~
 
-`ReindexCommand`, `TaskSubmission`, `TaskSnapshot`, `JobStore` và các phương thức Elasticsearch trong ví dụ là **abstraction của ứng dụng**. Tên request builder/response field cụ thể phụ thuộc phiên bản Elasticsearch Java API Client và Spring Data Elasticsearch. Kiểm tra API đúng phiên bản trước khi chuyển pseudocode thành code biên dịch.
+`ReindexCommand`, `TaskSubmission`, `TaskSnapshot`, `JobStore`, and the Elasticsearch helper methods above are **application abstractions**. Exact request builders and response fields depend on your Elasticsearch Java API Client and Spring Data Elasticsearch versions. Verify exact APIs before translating pseudocode into compilable code.
 
-### 13.4. Spring Data Elasticsearch có tự quản lý task không?
+### 13.4. Does Spring Data Elasticsearch Manage Tasks Automatically?
 
-Spring Data Elasticsearch cung cấp abstraction để làm việc với entity, repository và `ElasticsearchOperations`. Với tác vụ vận hành dài như reindex, update-by-query, delete-by-query, slicing và Tasks API, có thể cần sử dụng Elasticsearch Java API Client/REST API trực tiếp ở một adapter riêng.
+Spring Data Elasticsearch provides abstractions for entities, repositories, and `ElasticsearchOperations`. For long-running operational tasks such as reindex, update-by-query, delete-by-query, slicing, and the Tasks API, you will often call the Elasticsearch Java API Client or REST API directly inside a dedicated adapter.
 
-Không nên nhét toàn bộ lifecycle task vào repository method của một request web thông thường. Một coordinator riêng giúp:
+Never stuff the entire task lifecycle into a repository method executed during a regular web request. A separate coordinator ensures:
 
-- Không giữ HTTP connection người dùng mở trong nhiều phút/giờ.
-- Lưu task ID và tiến độ để dashboard/ops theo dõi.
-- Có chính sách giới hạn số job đồng thời.
-- Có quyền riêng cho người được phép rethrottle/cancel.
-- Kiểm tra dữ liệu đích trước khi chuyển alias.
+- End-user HTTP connections are not held open for minutes or hours.
+- Task IDs and progress are persisted for dashboards and ops tracking.
+- Concurrent job limits can be enforced.
+- Separate authorization protects rethrottle and cancel actions.
+- Destination data is validated prior to alias cutover.
 
-## 14. Các giới hạn và rủi ro cần biết
+## 14. Key Limitations and Risks to Know
 
-### 14.1. Slicing không bảo đảm cân bằng tuyệt đối
+### 14.1. Slicing Does Not Guarantee Even Load Balance
 
-Một slice có thể xử lý nhiều document hơn slice khác do phân bố dữ liệu/routing. Khi một child task chậm, parent task có thể phải đợi. Tăng slice count không sửa được phân bố dữ liệu lệch nếu nguyên nhân nằm ở một shard nóng hoặc document lớn.
+One slice may process far more documents than another due to data skew or routing. When one child task lags, the parent task may wait on it. Raising slice count will not fix skewed data distributions caused by a hot shard or oversized documents.
 
-### 14.2. Throttling không phải rate limiter toàn cluster
+### 14.2. Throttling Is Not a Cluster-Wide Rate Limiter
 
-`requests_per_second` điều tiết tác vụ cụ thể. Nếu nhiều task cùng chạy, tổng tải vẫn có thể vượt khả năng cluster. Cần coordinator hoặc chính sách vận hành quản lý tổng số task và tổng concurrency.
+`requests_per_second` paces one specific task. If multiple tasks run simultaneously, combined load can still overwhelm the cluster. Use a coordinator or operational policy to cap total concurrent jobs and total load.
 
-### 14.3. Task hoàn thành không có nghĩa không có lỗi
+### 14.3. Task Completion Does Not Mean Zero Errors
 
-Một tác vụ có thể hoàn tất nhưng có `failures`, `version_conflicts` hoặc số document bỏ qua. Đọc kết quả task trước khi đánh dấu job nghiệp vụ thành công.
+A task can finish while recording `failures`, `version_conflicts`, or skipped documents. Always inspect the task result before marking a business job successful.
 
-### 14.4. Hủy không rollback
+### 14.4. Cancellation Does Not Roll Back
 
-Cancel chỉ dừng công việc tiếp tục theo cơ chế task; các batch đã ghi vẫn còn. Với thao tác xóa/cập nhật, cần lưu kế hoạch phục hồi hoặc chạy job bù nếu yêu cầu.
+Canceling only stops remaining work according to task mechanics; previously written batches remain committed. For updates and deletes, maintain recovery plans or compensating jobs when needed.
 
-### 14.5. Task API không thay thế workflow bền vững
+### 14.5. The Tasks API Does Not Replace a Durable Workflow
 
-Task ID và trạng thái trong Elasticsearch phục vụ quản lý tác vụ. Nếu ứng dụng cần bảo đảm công việc sống sót qua restart của chính ứng dụng, cần lưu job metadata bên ngoài. Nếu cluster restart hoặc node rời đi, phải xác minh trạng thái task và dữ liệu; không giả định mọi tác vụ sẽ tự chạy tiếp.
+Task IDs and states in Elasticsearch track cluster-side execution. If your application needs jobs to survive application restarts, persist job metadata externally. If the cluster restarts or a node drops out, verify task and data state; never assume tasks automatically resume.
 
-### 14.6. Reindex không tự đồng bộ các ghi mới trong nguồn
+### 14.6. Reindex Does Not Automatically Sync New Source Writes
 
-Nếu nguồn vẫn tiếp tục nhận document update trong lúc reindex, snapshot/timing của tác vụ có thể không bao phủ mọi thay đổi sau thời điểm bắt đầu. Cần chiến lược dual-write, CDC, outbox hoặc một đợt đồng bộ bù trước cutover. Alias switch chỉ đổi đường truy cập, không giải quyết data lag.
+If the source continues taking document updates during reindex, the task snapshot may omit changes arriving after start time. Use dual-write, CDC, outbox, or a catch-up sync pass before cutover. Switching an alias only changes routing; it does not resolve data lag.
 
-## 15. Quy trình vận hành một migration index
+## 15. Operational Runbook for an Index Migration
 
-Một quy trình có thể áp dụng cho dự án tìm kiếm:
+A practical workflow for search projects:
 
-1. **Chuẩn bị index đích:** tạo mapping/analyzer/settings qua index template hoặc API, kiểm tra shard/replica và alias.
-2. **Mô phỏng:** thử query và mapping trên dữ liệu mẫu; xác định document count và bộ truy vấn đánh giá.
-3. **Khởi chạy reindex:** dùng slicing hợp lý, batch size đo được, throttle ban đầu và `wait_for_completion=false`.
-4. **Lưu task ID:** ghi vào job store cùng source/destination, cấu hình và correlation ID.
-5. **Theo dõi:** poll Tasks API với chu kỳ phù hợp; giám sát search latency, CPU, heap, disk, queue, shard và merge.
-6. **Điều chỉnh:** rethrottle khi tải tăng/giảm; chỉ cancel khi có quyết định và hiểu dữ liệu đã ghi một phần.
-7. **Đối soát:** kiểm tra task result, failures, version conflicts, count, ID mẫu, field mapping, dữ liệu và quyền truy cập.
-8. **Đồng bộ phần chênh lệch:** áp dụng các thay đổi phát sinh trong lúc reindex bằng cơ chế nguồn có thứ tự/đối soát.
-9. **Cutover:** chuyển read/write alias bằng một request alias phù hợp sau khi nghiệm thu.
-10. **Theo dõi và rollback:** giữ index cũ trong thời gian theo dõi; chuyển alias về cũ nếu có vấn đề và xác định cách xử lý các ghi phát sinh sau cutover.
+1. **Prepare destination index:** create mappings, analyzers, and settings via index templates or APIs; verify shards, replicas, and aliases.
+2. **Simulate:** test queries and mappings on sample data; record expected document counts and evaluation query suites.
+3. **Launch reindex:** pick sensible slicing, measured batch size, initial throttle, and `wait_for_completion=false`.
+4. **Persist task ID:** store it in the job store alongside source/destination, config, and correlation ID.
+5. **Monitor:** poll the Tasks API at sensible intervals; watch search latency, CPU, heap, disk, queues, shards, and merges.
+6. **Tune:** rethrottle as load shifts; cancel only deliberately while understanding partial writes remain.
+7. **Reconcile:** verify task results, failures, version conflicts, counts, sample IDs, field mappings, data, and access controls.
+8. **Sync delta:** apply changes produced during reindex using an ordered source mechanism or reconciliation.
+9. **Cut over:** switch read/write aliases in a single alias request after acceptance checks pass.
+10. **Monitor and hold rollback:** retain the old index during a verification window; switch aliases back if issues appear and handle post-cutover writes safely.
 
-Không xóa index nguồn ngay sau khi task hoàn tất. Giữ lại theo chính sách retention/rollback và xác minh backup/snapshot theo quy định.
+Never delete the source index right after the task completes. Retain it per rollback/retention policies and verify backups/snapshots as required.
 
-## 16. Các lỗi thường gặp
+## 16. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Reindex chạy chậm dù có nhiều slice | Cluster thiếu CPU/I/O, source shard nóng, destination write bottleneck | Xem metric từng node/shard, giảm tải hoặc điều chỉnh slice/batch |
-| Search p95 tăng trong lúc migration | Task nền cạnh tranh tài nguyên | Giảm tốc bằng rethrottle, giới hạn concurrency, chọn cửa sổ chạy |
-| Task ID không nhận được do HTTP timeout | Request có thể đã được submit | Tìm task theo action/description và đối soát trước khi submit lại |
-| Task không thấy trong danh sách đang chạy | Task đã hoàn tất, bị hủy hoặc node/task thay đổi | Dùng task ID đã lưu và Get Task API; đối soát trạng thái |
-| Một child slice chậm | Phân bố dữ liệu lệch hoặc shard nóng | Kiểm tra child task và shard metrics; không tăng slice mù quáng |
-| `version_conflicts` tăng | Document bị writer khác thay đổi trong lúc by-query | Xác định có thể bỏ qua hay phải chạy đối soát/đợt sửa bù |
-| Bulk/write rejections tăng | Tốc độ tác vụ cao hoặc concurrency quá lớn | Giảm requests_per_second, batch, slices hoặc số job đồng thời |
-| Disk gần watermark | Index đích và merge/recovery tiêu tốn dung lượng | Dừng/tạm giảm tác vụ, giải phóng dung lượng theo kế hoạch |
-| Cancel xong nhưng dữ liệu đích vẫn có | Các batch trước đó đã ghi | Làm sạch index lab hoặc đối soát và chạy job bù |
-| Alias chuyển xong nhưng thiếu document mới | Reindex không bao phủ các cập nhật sau snapshot | Đồng bộ delta/CDC trước hoặc sau cutover theo thiết kế |
+| Reindex slow despite many slices | Cluster bottlenecked on CPU/I/O, hot source shard, or destination write bottleneck | Inspect per-node/shard metrics; lower load or adjust slices/batch |
+| Search p95 rises during migration | Background task competing for resources | Throttle down via `_rethrottle`, limit concurrency, or schedule off-peak |
+| Task ID lost due to HTTP timeout | Request may have been submitted on the server | Search tasks by action/description and reconcile before resubmitting |
+| Task missing from running task list | Task already completed, was canceled, or node/task changed | Query Get Task API with saved task ID; reconcile state |
+| One child slice lags | Skewed data distribution or hot shard | Inspect child tasks and shard metrics; do not blindly increase slices |
+| `version_conflicts` climbing | Documents modified concurrently during by-query task | Decide whether skipping is acceptable or run reconciliation/catch-up |
+| Bulk/write rejections rising | Task rate or concurrency too high | Reduce `requests_per_second`, batch size, slices, or concurrent jobs |
+| Disk approaching watermark | Destination index and merges/recovery consuming space | Pause or throttle task down; free capacity per runbook |
+| Destination still has data after cancel | Earlier batches committed before cancel | Clean up lab index or reconcile and run compensating job |
+| Alias switched, missing recent docs | Reindex missed updates after snapshot | Run delta/CDC sync before or after cutover per design |
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Slicing khác batch size ở điểm nào?
-2. Khi nào dùng `slices=auto`, khi nào cần chỉ định số slice?
-3. Tại sao tăng số slice quá cao có thể làm task chậm hơn?
-4. `requests_per_second` điều tiết tác vụ theo cơ chế nào? Vì sao không phải rate limit cứng cho mọi request của cluster?
-5. `_rethrottle` giải quyết tình huống nào và vì sao giảm tốc có thể không có hiệu lực ngay giữa batch?
-6. `wait_for_completion=false` trả về thông tin gì và ứng dụng cần lưu gì?
-7. Làm thế nào tìm child task khi task dùng slicing?
-8. Những trường nào trong task status giúp biết task có conflict hoặc bị throttling?
-9. Vì sao task completed vẫn cần đọc `failures` và đối soát dữ liệu?
-10. Cancel có rollback document đã xử lý không?
-11. Khi request khởi chạy task bị timeout trước khi nhận task ID, vì sao không nên submit lại ngay?
-12. Nếu reindex chạy trong khi source vẫn có ghi mới, làm sao tránh mất delta trước cutover?
-13. Vì sao Tasks API không thay thế job store hoặc message queue của ứng dụng?
-14. Bạn sẽ theo dõi những metric cluster nào để quyết định tăng hay giảm throttle?
+1. How does slicing differ from batch size?
+2. When should you use `slices=auto`, and when should you specify an explicit slice count?
+3. Why can setting slice count too high actually make a task slower?
+4. How does `requests_per_second` pace a task? Why is it not a hard cluster-wide rate limit?
+5. What situation does `_rethrottle` address, and why might slowing down not take effect mid-batch?
+6. What does `wait_for_completion=false` return, and what must the application store?
+7. How do you locate child tasks when a task uses slicing?
+8. Which fields in task status indicate conflicts or throttling?
+9. Why must a completed task still have its `failures` inspected and data reconciled?
+10. Does canceling a task roll back already-processed documents?
+11. When a task submission request times out before returning a task ID, why shouldn't you resubmit immediately?
+12. If reindex runs while the source still receives writes, how do you avoid losing deltas before cutover?
+13. Why does the Tasks API not replace an application's job store or message queue?
+14. Which cluster metrics should you watch to decide whether to raise or lower throttling?
 
-### Bài tập tình huống
+### Scenario Exercise
 
-Một hệ thống có 12 primary shard ở index nguồn, traffic tìm kiếm cao vào giờ làm việc và cần reindex 80 triệu document sang mapping mới. Search p95 không được vượt SLO; đội vận hành chỉ có thể dành một phần tài nguyên cho migration. Trong lúc chạy, một số document tiếp tục được cập nhật từ PostgreSQL qua CDC.
+A system has 12 primary shards on its source index, heavy search traffic during business hours, and needs to reindex 80 million documents to a new mapping. Search p95 must stay within SLO; operations can allocate only a portion of cluster capacity to the migration. Meanwhile, documents continue receiving updates from PostgreSQL via CDC.
 
-Hãy viết kế hoạch gồm:
+Write a plan covering:
 
-- Cách chọn `slices`, batch size và `requests_per_second` ban đầu.
-- Cách chạy bất đồng bộ và lưu task ID/job metadata.
-- Chu kỳ polling, dashboard, metric và ngưỡng rethrottle/cancel.
-- Cách phát hiện child slice chậm, version conflict và failures.
-- Cơ chế bắt delta CDC và đối soát trước cutover.
-- Tiêu chí nghiệm thu mapping, analyzer, document count, query relevance và alias.
-- Kế hoạch rollback khi task lỗi, disk gần đầy hoặc search p95 vượt SLO.
+- How to pick initial `slices`, batch size, and `requests_per_second`.
+- How to execute asynchronously and persist task IDs/job metadata.
+- Polling cadence, dashboards, metrics, and thresholds for rethrottle/cancel.
+- How to detect slow child slices, version conflicts, and failures.
+- How to capture CDC deltas and reconcile before cutover.
+- Acceptance criteria for mappings, analyzers, document counts, query relevance, and aliases.
+- A rollback plan if the task fails, disk nears capacity, or search p95 breaches SLO.
 
-Không có một bộ số slice/throttle tối ưu cho mọi cluster. Hãy giải thích giả định về CPU, heap, disk, kích thước document, shard và traffic; đề xuất một thử nghiệm nhỏ để hiệu chỉnh trước khi chạy toàn bộ 80 triệu document.
+There is no single optimal slice/throttle tuple for every cluster. State your assumptions about CPU, heap, disk, document size, shards, and traffic, and propose a small-scale calibration test before running all 80 million documents.
 
-## 18. Tài liệu tham khảo
+## 18. References
 
-- [Reindex API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-reindex) — slicing, throttling, asynchronous execution và rethrottle.
-- [Update by query API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-update-by-query) — slicing, conflict handling và task execution.
-- [Delete by query API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-delete-by-query) — xóa theo query, conflicts và throttling.
-- [Tasks API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-tasks-list) — liệt kê và theo dõi task.
-- [Get task API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-tasks-get) — lấy trạng thái/kết quả task theo ID.
-- [Cancel tasks API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-tasks-cancel) — yêu cầu hủy tác vụ.
+- [Reindex API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-reindex) — slicing, throttling, asynchronous execution, and rethrottle.
+- [Update by query API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-update-by-query) — slicing, conflict handling, and task execution.
+- [Delete by query API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-delete-by-query) — deleting by query, conflicts, and throttling.
+- [Tasks API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-tasks-list) — listing and monitoring tasks.
+- [Get task API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-tasks-get) — retrieving task status/results by ID.
+- [Cancel tasks API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-tasks-cancel) — requesting task cancellation.
 
-**Tiêu chí hoàn thành:** Người học tự khởi chạy được một tác vụ reindex hoặc by-query bất đồng bộ có slicing/throttling; lưu và tra cứu task ID; đọc được tiến độ, conflict, retry và failure; thay đổi tốc độ hoặc hủy task có kiểm soát; và chứng minh dữ liệu đã được đối soát trước khi chuyển alias. Bài học hoàn tất về mặt kỹ thuật khi giải thích được rằng slicing tăng song song, throttling điều tiết tải và cancellation không rollback các batch đã ghi.
+**Completion criteria:** Learners can launch an asynchronous sliced and throttled reindex or by-query task; store and query its task ID; inspect progress, conflicts, retries, and failures; rethrottle or cancel the task safely; and verify data reconciliation prior to switching aliases. The lesson is technically complete when the learner can explain that slicing adds parallelism, throttling paces load, and cancellation does not roll back already-written batches.

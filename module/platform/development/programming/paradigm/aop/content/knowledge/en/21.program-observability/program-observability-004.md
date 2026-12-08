@@ -1,83 +1,83 @@
-# Phân biệt số liệu kỹ thuật với sự kiện nghiệp vụ trong quan sát chương trình bằng AOP
+# Distinguishing Technical Telemetry from Business Events in AOP Program Observation
 
-## 1. Vì sao hai loại thông tin dễ bị nhầm lẫn?
+## 1. Why Are These Two Types of Information Easily Confused?
 
-Aspect-Oriented Programming (AOP) cho phép bổ sung hành vi xuyên suốt như đo thời gian, ghi log, thống kê lỗi và tracing tại các **join point** đã chọn. Một *around advice* có thể biết rằng phương thức `placeOrder()` được gọi, mất bao lâu và kết thúc bằng giá trị trả về hay ngoại lệ. Tuy nhiên, chỉ từ những dấu hiệu đó, advice **chưa thể kết luận** rằng “đơn hàng đã được đặt thành công” theo ý nghĩa nghiệp vụ.
+Aspect-Oriented Programming (AOP) lets you add cross-cutting behavior such as timing, logging, error statistics, and tracing at selected **join points**. An *around advice* can observe that `placeOrder()` was called, how long it took, and whether it ended with a return value or an exception. However, from those signals alone, advice **cannot conclude** that "an order has been successfully placed" in a business sense.
 
-Hai câu sau có nghĩa khác nhau:
+These two statements have different meanings:
 
-- **“Có một lần gọi `placeOrder()`, chạy trong 12 ms và trả về bình thường.”** Đây là thông tin quan sát kỹ thuật về một lần thực thi.
-- **“Đơn hàng O-100 đã được chấp nhận và trở thành đơn hàng hợp lệ.”** Đây là một sự kiện nghiệp vụ, phải được xác nhận bằng quy tắc và ranh giới trạng thái của domain.
+- **"There was a call to `placeOrder()`, which ran in 12 ms and returned normally."** This is technical observation data about a single execution.
+- **"Order O-100 was accepted and became a valid order."** This is a business event that must be confirmed by domain rules and state boundaries.
 
-Một lời gọi có thể trả về bình thường nhưng giao dịch lưu dữ liệu vẫn bị rollback ở bước sau; một lời gọi có thể bị retry nhiều lần nhưng chỉ tạo một đơn hàng; một tác vụ bất đồng bộ có thể đã được nhận vào hàng đợi nhưng chưa thực hiện. Vì thế, dùng log/metric tự động từ AOP làm “bằng chứng đã xảy ra sự kiện nghiệp vụ” sẽ dẫn tới đếm sai, phát thông báo sai hoặc tạo lịch sử nghiệp vụ không đáng tin.
+A call may return normally while the data-saving transaction rolls back in a later step; a call may be retried several times yet create only one order; an asynchronous task may have been accepted onto a queue without having executed yet. Consequently, treating automatic AOP logs/metrics as "proof that a business event occurred" leads to miscounting, sending false notifications, or producing untrustworthy business histories.
 
-**Mục tiêu học tập:** nhận diện nguồn và ý nghĩa của dữ liệu quan sát, chọn nơi đặt advice, giữ quyền quyết định sự kiện nghiệp vụ ở domain, và thiết kế phép đo không làm thay đổi kết quả chương trình.
+**Learning objectives:** identify the sources and meanings of observation data, choose where to place advice, keep business-event authority inside the domain, and design measurements that do not alter program outcomes.
 
-## 2. Hai khái niệm và sự khác nhau cốt lõi
+## 2. Two Concepts and Their Core Differences
 
-### 2.1. Số liệu kỹ thuật (technical telemetry)
+### 2.1. Technical Telemetry
 
-Số liệu kỹ thuật mô tả **hệ thống vận hành như thế nào**. Chúng thường gồm:
+Technical telemetry describes **how the system is operating**. It typically includes:
 
-- **Metric:** giá trị định lượng có thể tổng hợp qua thời gian, chẳng hạn số lời gọi, tỷ lệ lỗi, độ trễ, kích thước hàng đợi, bộ nhớ đang sử dụng.
-- **Log:** bản ghi về tình huống, thao tác hoặc ngoại lệ tại một thời điểm; thường có mức độ nghiêm trọng và ngữ cảnh.
-- **Trace/span:** chuỗi hoặc đoạn hoạt động dùng để lần theo đường đi của một yêu cầu qua những lời gọi, tác vụ và thành phần khác nhau.
+- **Metrics:** quantitative values aggregatable over time, such as call counts, error rates, latency, queue depth, and memory usage.
+- **Logs:** records of situations, operations, or exceptions at a point in time; usually carrying severity and context.
+- **Traces/spans:** chains or segments of activity used to follow a request's path across calls, tasks, and components.
 
-AOP phù hợp để thu thập những thông tin này vì có thể can thiệp lặp lại vào một nhóm join point mà không phải chèn cùng đoạn code đo thời gian vào từng phương thức. Dữ liệu kỹ thuật thường dùng để trả lời: “Có gì chậm?”, “Lỗi xảy ra ở đâu?”, “Bao nhiêu lần gọi đã được thực hiện?”.
+AOP is well suited for collecting this information because it can consistently intercept a group of join points without inserting the same timing code into every method. Technical telemetry typically answers: "What is slow?", "Where did the error happen?", "How many calls were made?".
 
-### 2.2. Sự kiện nghiệp vụ (business/domain event)
+### 2.2. Business / Domain Events
 
-Sự kiện nghiệp vụ là **một điều đã xảy ra và có ý nghĩa đối với domain**, thường đặt tên ở thì quá khứ: `OrderPlaced`, `PaymentAuthorized`, `InventoryReserved`. Nó mô tả sự thay đổi hoặc một sự thật nghiệp vụ mà hệ thống khác có thể cần xử lý.
+A business event is **something that happened and has meaning for the domain**, typically named in the past tense: `OrderPlaced`, `PaymentAuthorized`, `InventoryReserved`. It describes a change or business fact that other systems may need to process.
 
-Một sự kiện đáng tin cần xác định rõ:
+A reliable event must clearly define:
 
-1. **Điều kiện phát sinh:** quy tắc/domain nào cho phép nói rằng sự kiện đã xảy ra?
-2. **Mốc hiệu lực:** thay đổi đã được chấp nhận trong bộ nhớ, hoàn tất giao dịch hay được xác nhận bởi hệ thống bên ngoài?
-3. **Danh tính:** sự kiện nào, thuộc thực thể nào; có thể phân biệt với một lần phát lại không?
-4. **Dữ liệu:** những trường tối thiểu để người nhận hiểu sự kiện.
-5. **Chủ sở hữu ý nghĩa:** thành phần nghiệp vụ nào quyết định khi nào phát sinh?
+1. **Triggering condition:** which domain rule allows declaring that the event occurred?
+2. **Effective milestone:** was the change accepted in memory, committed in a transaction, or confirmed by an external system?
+3. **Identity:** which event, belonging to which entity; can it be distinguished from a replay?
+4. **Data:** the minimum fields needed for consumers to understand the event.
+5. **Owner of meaning:** which business component decides when it occurs?
 
-Ví dụ `OrderPlaced` có thể cần `eventId`, `orderId`, `occurredAt`, `schemaVersion` và trạng thái/giá trị đơn hàng được chấp nhận. Các trường này **không** đồng nghĩa với tên phương thức, số lần gọi hoặc độ dài một span.
+For example, `OrderPlaced` may require `eventId`, `orderId`, `occurredAt`, `schemaVersion`, and the accepted order state/amount. These fields are **not** synonymous with method names, invocation counts, or a span's duration.
 
-| Tiêu chí | Quan sát kỹ thuật | Sự kiện nghiệp vụ |
+| Criterion | Technical Observation | Business Event |
 | --- | --- | --- |
-| Câu hỏi chính | Hệ thống đã thực thi thế nào? | Điều gì đã xảy ra trong domain? |
-| Ví dụ | `order.place.duration=12ms`; span `OrderService.place` | `OrderPlaced(orderId=O-100)` |
-| Nguồn xác thực | Join point, runtime, logger, collector | Quy tắc domain và ranh giới trạng thái đã xác nhận |
-| Tần suất | Có thể ghi mỗi lần gọi, retry, lỗi | Theo sự thật nghiệp vụ; thường cần chống trùng |
-| Nhãn/dữ liệu | Label ít biến thể để tổng hợp; trace ID để tương quan | ID sự kiện/thực thể, payload có ý nghĩa nghiệp vụ |
-| Độ bền | Tùy hệ thống lưu telemetry, chính sách lấy mẫu và thời gian giữ | Theo yêu cầu vận hành/audit/tích hợp nghiệp vụ |
-| Hệ quả khi mất một bản ghi | Giảm khả năng chẩn đoán hoặc thống kê | Có thể làm sai lệch tiến trình tích hợp hoặc lịch sử nghiệp vụ |
-| Xử lý lỗi | Lỗi ghi telemetry thường không nên đổi kết quả nghiệp vụ | Lỗi tạo/lưu/phát sự kiện phải theo hợp đồng nhất quán đã thiết kế |
+| Primary question | How did the system execute? | What happened in the domain? |
+| Example | `order.place.duration=12ms`; span `OrderService.place` | `OrderPlaced(orderId=O-100)` |
+| Source of truth | Join point, runtime, logger, collector | Domain rules and confirmed state boundaries |
+| Frequency | Can be recorded on every call, retry, or error | Follows business truth; usually needs deduplication |
+| Labels/data | Low-variance labels for aggregation; trace ID for correlation | Event/entity IDs, business-meaningful payload |
+| Durability | Depends on telemetry storage, sampling policy, and retention | Follows operational/audit/business integration requirements |
+| Impact of losing a record | Reduced diagnostic or statistical visibility | Can corrupt integration workflows or business history |
+| Error handling | Telemetry recording failures normally should not alter business results | Failures to create/store/emit events must follow a designed consistency contract |
 
-Một **log có câu chữ nghiệp vụ** vẫn chỉ là log nếu không có hợp đồng sự kiện, bảo đảm lưu trữ và xử lý trùng. Một **metric đếm “đặt đơn thành công”** chưa phải số lượng đơn hàng nếu nó chỉ đếm lần phương thức trả về mà không đối chiếu trạng thái đã xác nhận.
+A **log worded in business terms** is still just a log without an event contract, durability guarantees, and duplicate handling. A **metric counting "successful order placements"** is not an order count if it merely counts normal method returns without verifying confirmed state.
 
-## 3. Những trường hợp dễ phát sinh số liệu sai
+## 3. Scenarios That Easily Produce Wrong Numbers
 
-Xét luồng nhận yêu cầu đặt hàng:
+Consider an order-placement request flow:
 
 ```text
-Yêu cầu đặt đơn
-  -> advice ghi một lần gọi kỹ thuật
-  -> kiểm tra dữ liệu và quy tắc
-  -> thay đổi trạng thái nghiệp vụ
-  -> commit thay đổi
-  -> phát sự kiện theo chính sách tin cậy
-  -> xử lý bất đồng bộ ở các thành phần khác
+Order placement request
+  -> advice records one technical invocation
+  -> validate data and rules
+  -> mutate business state
+  -> commit changes
+  -> emit event per reliability policy
+  -> asynchronous processing in other components
 ```
 
-Các kịch bản có thể quan sát được:
+Observable scenarios:
 
-| Kịch bản | Số liệu kỹ thuật có thể ghi | Sự kiện nghiệp vụ phù hợp |
+| Scenario | Technical Telemetry Potentially Recorded | Appropriate Business Event |
 | --- | --- | --- |
-| Dữ liệu không hợp lệ, hàm ném ngoại lệ | 1 invocation, 1 failure, thời gian xử lý | Không có `OrderPlaced` |
-| Một đơn hợp lệ được xác nhận | 1 invocation, 1 success | 1 `OrderPlaced` theo hợp đồng |
-| Client timeout rồi retry cùng thao tác | 2 invocations; có thể 1 timeout và 1 success | Có thể chỉ 1 `OrderPlaced` nếu idempotency bảo đảm |
-| Lời gọi trả về nhưng transaction rollback sau đó | Advice có thể thấy “return success” | Không được xác nhận `OrderPlaced` nếu hợp đồng đòi commit |
-| Phương thức chỉ gửi tác vụ vào hàng đợi | 1 lần submit thành công | Chưa thể suy ra tác vụ nghiệp vụ đã hoàn tất |
-| Sự kiện đã ghi bền nhưng gửi lên broker bị retry | Nhiều lần gửi hoặc nhận kỹ thuật | Vẫn là một sự kiện logic, người nhận cần chống xử lý trùng |
+| Invalid data, function throws exception | 1 invocation, 1 failure, processing duration | No `OrderPlaced` |
+| A valid order is confirmed | 1 invocation, 1 success | 1 `OrderPlaced` per contract |
+| Client times out and retries the same operation | 2 invocations; possibly 1 timeout and 1 success | Potentially only 1 `OrderPlaced` if idempotency holds |
+| Call returns but transaction rolls back afterward | Advice may observe "return success" | Must not confirm `OrderPlaced` if contract requires commit |
+| Method only submits work to a queue | 1 successful submission | Cannot infer the business task has completed |
+| Event durably stored but broker publish is retried | Multiple technical sends or deliveries | Still one logical event; consumers must deduplicate |
 
-Như vậy:
+Thus:
 
 ```text
 method_invocation_count  != business_event_count
@@ -86,37 +86,37 @@ task_submitted           != task_completed
 event_delivery_count     != unique_business_event_count
 ```
 
-Các dấu `!=` biểu diễn những đại lượng **không mặc nhiên bằng nhau**, không phủ nhận việc chúng đôi khi có giá trị bằng nhau trong một trường hợp cụ thể.
+The `!=` signs indicate quantities that are **not automatically equal**, without denying that they may occasionally share the same value in a specific case.
 
-## 4. AOP chịu trách nhiệm phần nào?
+## 4. What Is AOP Responsible For?
 
-### 4.1. AOP quan sát lời gọi, không xác nhận domain event
+### 4.1. AOP Observes Invocations, Not Confirmed Domain Events
 
-Trong AOP, **join point** là vị trí có thể can thiệp; **pointcut** chọn vị trí và **advice** thực hiện phép đo. **Around advice** có thể lấy thời gian bằng `System.nanoTime()` quanh `proceed()`, còn after-returning và after-throwing quan sát hai kiểu kết thúc của chính lời gọi. Phạm vi thực tế phụ thuộc cơ chế interception/weaving.
+In AOP, a **join point** is a point where interception can occur; a **pointcut** selects locations and **advice** performs measurements. **Around advice** can capture timing with `System.nanoTime()` around `proceed()`, while after-returning and after-throwing observe the two exit modes of the call itself. Actual reach depends on the interception/weaving mechanism.
 
-**Các tín hiệu đó xác nhận điều xảy ra tại một lần thực thi, không tự xác nhận việc commit hoặc phát sinh sự kiện nghiệp vụ.** Dù advice nhìn thấy return thành công, quyền định nghĩa `OrderPlaced` vẫn thuộc về logic domain và ranh giới trạng thái đáng tin cậy.
+**Those signals confirm what happened during an execution; they do not by themselves confirm commits or business event occurrence.** Even if advice observes a normal return, authority to define `OrderPlaced` remains with domain logic and trusted state boundaries.
 
-### 4.2. Ranh giới trách nhiệm
+### 4.2. Boundary of Responsibilities
 
-**Nên giao cho aspect quan sát kỹ thuật:**
+**Assign to technical observation aspects:**
 
-- Đếm số lần gọi và lỗi theo loại thao tác.
-- Đo độ trễ của join point hoặc giai đoạn bất đồng bộ được khai báo rõ.
-- Gắn trace/span và tương quan các lời gọi.
-- Ghi log chẩn đoán đã loại bỏ dữ liệu nhạy cảm.
-- Theo dõi số lần cố gắng publish sự kiện, độ trễ gửi, lỗi kết nối.
+- Counting calls and errors by operation category.
+- Measuring latency of clearly declared join points or asynchronous stages.
+- Attaching traces/spans and correlating calls.
+- Writing diagnostic logs stripped of sensitive data.
+- Tracking event publish attempts, send latency, and connection errors.
 
-**Nên giao cho logic nghiệp vụ và cơ chế lưu/phát sự kiện:**
+**Assign to business logic and event persistence/publishing mechanisms:**
 
-- Xác định khi nào `OrderPlaced` thực sự có hiệu lực.
-- Xác minh điều kiện domain, transaction và idempotency.
-- Tạo định danh, phiên bản, payload sự kiện.
-- Đảm bảo thay đổi dữ liệu và việc lưu sự kiện được xử lý nhất quán.
-- Quy định retry, chống trùng, thứ tự và chính sách xử lý lỗi.
+- Determining when `OrderPlaced` truly takes effect.
+- Verifying domain invariants, transactions, and idempotency.
+- Generating event identifiers, versions, and payloads.
+- Ensuring state changes and event storage are handled consistently.
+- Defining retries, deduplication, ordering, and error-handling policies.
 
-AOP có thể giúp **quan sát quá trình phát sự kiện**, hoặc gắn metadata kỹ thuật vào một envelope theo hợp đồng được phê duyệt, nhưng không nên tự tạo một `OrderPlaced` chỉ vì phương thức tên `placeOrder` đã trả về. Đổi tên phương thức, tách lời gọi, retry hoặc thay đổi ranh giới transaction sẽ làm quy tắc ngầm ấy sai lệch.
+AOP can help **observe the event publishing process**, or attach technical metadata to an envelope per an approved contract, yet it should not synthesize an `OrderPlaced` event merely because a method named `placeOrder` returned. Renaming methods, splitting calls, retrying, or changing transaction boundaries will break such implicit rules.
 
-### 4.3. Pseudocode: advice đo kỹ thuật
+### 4.3. Pseudocode: Technical Measurement Advice
 
 ```text
 around(joinPoint):
@@ -138,15 +138,15 @@ around(joinPoint):
             reportTelemetryProblemWithoutChangingBusinessResult()
 ```
 
-Đây là **pseudocode AOP**, không phải cú pháp Java độc lập. Đồng hồ đơn điệu thích hợp để tính thời lượng; thời gian lịch (wall-clock) hữu ích để đóng dấu `occurredAt` cho sự kiện nhưng không thay thế đồng hồ đơn điệu khi đo latency.
+This is **AOP pseudocode**, not standalone Java syntax. A monotonic clock is suitable for measuring durations; wall-clock time is useful for stamping `occurredAt` on events, yet does not replace a monotonic clock for measuring latency.
 
-Một aspect tốt gọi `proceed()` đúng một lần khi hợp đồng không đòi retry, bảo toàn giá trị trả về và ngoại lệ. Nếu việc thu thập metric là best-effort, lỗi từ metric sink không được biến thao tác nghiệp vụ thành thất bại hoặc che mất ngoại lệ gốc.
+A good aspect calls `proceed()` once when the contract requires no retries, preserving return values and exceptions. If metric collection is best-effort, errors from the metric sink must not fail the business operation or mask the original exception.
 
-## 5. Ví dụ Java 17 hoàn chỉnh: hai nguồn thông tin độc lập
+## 5. Complete Java 17 Example: Two Independent Sources of Truth
 
-Ví dụ dưới dùng **decorator** để mô phỏng một around advice ở ranh giới gọi phương thức. `OrderService` là nơi quyết định và tạo sự kiện nghiệp vụ; `TimingAspect` chỉ thu thập metric kỹ thuật. Mẫu này hoạt động bằng Java thuần và có thể được áp dụng thành advice/weaving trong một hệ thống AOP độc lập.
+The example below uses a **decorator** to simulate around advice at a method execution boundary. `OrderService` is where business events are decided and emitted; `TimingAspect` only collects technical metrics. This pattern runs in plain Java and can be translated into advice/weaving in an independent AOP setup.
 
-Tạo tệp **AopObservationDemo.java**:
+Create the file **AopObservationDemo.java**:
 
 ```java
 import java.util.ArrayList;
@@ -184,7 +184,7 @@ public class AopObservationDemo {
             if (orderId == null || orderId.isBlank() || amountVnd <= 0) {
                 throw new IllegalArgumentException("invalid order");
             }
-            // Ví dụ bộ nhớ: sau khi chấp nhận, domain phát sinh event.
+            // In-memory example: after acceptance, the domain emits the event.
             eventSink.publish(new OrderPlaced(orderId, amountVnd));
         }
     }
@@ -199,7 +199,7 @@ public class AopObservationDemo {
         }
     }
 
-    // Decorator minh họa around advice ở ranh giới thực thi phương thức.
+    // Decorator illustrating around advice at the method execution boundary.
     static final class TimingAspect implements OrderUseCase {
         private final OrderUseCase target;
         private final TechnicalMetrics metrics;
@@ -214,14 +214,14 @@ public class AopObservationDemo {
             long started = System.nanoTime();
             boolean success = false;
             try {
-                target.place(orderId, amountVnd); // tương đương proceed()
+                target.place(orderId, amountVnd); // equivalent to proceed()
                 success = true;
             } finally {
                 long elapsed = System.nanoTime() - started;
                 try {
                     metrics.record("order.place", success ? "SUCCESS" : "ERROR", elapsed);
                 } catch (RuntimeException ignored) {
-                    // Telemetry không được thay đổi kết quả nghiệp vụ.
+                    // Telemetry must not alter the business outcome.
                 }
             }
         }
@@ -248,14 +248,14 @@ public class AopObservationDemo {
 }
 ```
 
-Chạy bằng JDK 17 trở lên:
+Run with JDK 17 or higher:
 
 ```bash
 javac --release 17 AopObservationDemo.java
 java AopObservationDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 rejected: invalid order
@@ -265,43 +265,43 @@ business.count=1
 business.event=OrderPlaced[orderId=O-100, amountVnd=250000]
 ```
 
-Giải thích:
+Explanation:
 
-1. Lần đầu có lời gọi hợp lệ. `OrderService` tạo một `OrderPlaced`; `TimingAspect` ghi một observation SUCCESS.
-2. Lần sau có lời gọi không hợp lệ. Advice vẫn quan sát một lần gọi ERROR, nhưng `OrderService` không phát ra `OrderPlaced`.
-3. Vì vậy **2 số liệu về lần gọi kỹ thuật** đi cùng **1 sự kiện nghiệp vụ**. Không có mâu thuẫn: hai nguồn mô tả hai loại sự thật khác nhau.
-4. `durationNanos` được đo bằng `System.nanoTime()`, nhưng chương trình cố ý không in một con số thời gian cố định vì độ trễ thực tế thay đổi theo mỗi lần chạy.
+1. The first call has valid input. `OrderService` produces one `OrderPlaced`; `TimingAspect` records one `SUCCESS` observation.
+2. The second call has invalid input. Advice still records one `ERROR` call, whereas `OrderService` emits no `OrderPlaced`.
+3. Thus **2 technical call metrics** correspond to **1 business event**. There is no contradiction: the two sources describe two different kinds of truth.
+4. `durationNanos` is measured with `System.nanoTime()`, yet the program intentionally does not print a fixed timing number because actual latency varies across runs.
 
-**Giới hạn cố ý của ví dụ:** dữ liệu và event sink đều ở bộ nhớ, không có transaction, broker, đa luồng hay bảo đảm lưu bền; `ArrayList` chỉ phù hợp với tình huống một luồng minh họa. Khi ứng dụng thực dùng concurrency, collector phải an toàn luồng và tránh tạo điểm nghẽn. Đoạn code không chứng minh tính nguyên tử giữa ghi cơ sở dữ liệu và phát sự kiện; vấn đề đó được giải quyết ở phần tiếp theo.
+**Intentional limitations of the example:** data and the event sink live in memory, with no transactions, broker, multithreading, or durability guarantees; `ArrayList` only fits a single-threaded illustration. When a real application uses concurrency, the collector must be thread-safe and avoid becoming a bottleneck. The code does not demonstrate atomicity between database writes and event publishing; that problem is addressed in the next section.
 
-## 6. Transaction, outbox và ranh giới “đã xảy ra”
+## 6. Transactions, Outbox, and the "Occurred" Boundary
 
-Khi một sự kiện tuyên bố “đơn hàng đã đặt”, hệ thống cần xác định mốc nào khiến lời tuyên bố đó đúng. Với nghiệp vụ dựa trên giao dịch cơ sở dữ liệu, chỉ thực thi thành công phương thức **chưa chắc** đồng nghĩa với commit thành công.
+When an event declares "order placed", the system must identify which milestone makes that statement true. For database-transaction-backed operations, mere successful method execution **does not necessarily** mean a successful commit.
 
-### 6.1. Sự cố phát sinh từ việc tạo event trong advice
+### 6.1. Failure Arising from Creating Events Inside Advice
 
-Ví dụ có thể xảy ra:
+A possible failure scenario:
 
 ```text
 around advice: enter placeOrder()
-  -> domain cập nhật trạng thái
-  -> placeOrder() trả về bình thường
-  -> after-returning advice tự publish OrderPlaced
-  -> transaction commit bị lỗi / rollback
-Kết quả: bên nhận đã thấy "OrderPlaced" nhưng DB không có đơn đã commit.
+  -> domain updates state
+  -> placeOrder() returns normally
+  -> after-returning advice publishes OrderPlaced on its own
+  -> transaction commit fails / rolls back
+Result: consumer already saw "OrderPlaced", yet the DB has no committed order.
 ```
 
-Điểm mấu chốt là **thời điểm advice quan sát sự trở về không nhất thiết là ranh giới commit**. Vị trí transaction nằm ở đâu và advice bao quanh lớp nào quyết định thứ tự thật. Do đó, chỉ dựa vào tên phương thức hoặc `return normally` để phát event có thể sai.
+The crux is that **when advice observes a return is not necessarily the commit boundary**. Where the transaction sits and which layer advice wraps determine the true ordering. Relying purely on method name or `return normally` to emit events can therefore be wrong.
 
-### 6.2. Mẫu transactional outbox (khái niệm)
+### 6.2. Transactional Outbox Pattern (Conceptual)
 
-Khi yêu cầu sự kiện phản ánh trạng thái commit và được phát đáng tin:
+When events must reflect committed state and be emitted reliably:
 
-1. Logic domain xác nhận điều kiện phát sinh `OrderPlaced`.
-2. Trong **cùng một transaction cơ sở dữ liệu**, lưu trạng thái đơn hàng và một bản ghi outbox chứa event ID, loại, payload, aggregate ID và trạng thái gửi.
-3. Commit transaction. Nếu rollback, cả thay đổi nghiệp vụ lẫn bản ghi outbox cùng bị huỷ.
-4. Một bộ chuyển tiếp đọc các bản ghi outbox đã commit và gửi tới nơi nhận.
-5. Nếu gửi lỗi, bộ chuyển tiếp retry; người nhận dùng **event ID/idempotency** để tránh xử lý sự kiện logic nhiều lần.
+1. Domain logic verifies the conditions for emitting `OrderPlaced`.
+2. Within the **same database transaction**, persist the order state and an outbox record containing event ID, type, payload, aggregate ID, and dispatch status.
+3. Commit the transaction. On rollback, both the business mutation and the outbox record are discarded together.
+4. A relay reads committed outbox records and sends them to destinations.
+5. If sending fails, the relay retries; consumers use **event ID/idempotency** to avoid processing the same logical event multiple times.
 
 ```text
 BEGIN TRANSACTION
@@ -316,48 +316,48 @@ COMMIT
                        deduplicate by eventId
 ```
 
-Outbox giúp tránh trường hợp “ghi DB thành công nhưng publish thất bại rồi mất sự kiện”, **không tự mang lại exactly-once delivery**. Relay có thể gửi trùng nếu crash sau khi gửi nhưng trước khi đánh dấu đã gửi; consumer vẫn cần idempotency. Nếu transaction không hỗ trợ outbox chung, phải lựa chọn cơ chế nhất quán phù hợp và nêu rõ giới hạn bảo đảm.
+Outbox prevents "DB write succeeded but publish failed and lost the event", yet **does not automatically provide exactly-once delivery**. The relay can send duplicates if it crashes after sending and before marking as sent; consumers still need idempotency. Where transactions do not support a shared outbox, choose an appropriate consistency mechanism and state its guarantee limits explicitly.
 
-Advice có thể đo `outbox.insert.duration`, `event.publish.attempts` hoặc `event.delivery.failure`; chính sách quyết định event nào được lưu và lúc nào có hiệu lực vẫn thuộc domain và kiến trúc dữ liệu.
+Advice can measure `outbox.insert.duration`, `event.publish.attempts`, or `event.delivery.failure`; policy deciding which events are stored and when they take effect remains with the domain and data architecture.
 
-### 6.3. Retry và đếm riêng các lớp
+### 6.3. Retries and Measuring Layers Separately
 
-Một lần `OrderPlaced` logic có thể tương ứng với nhiều lượt HTTP, nhiều attempt xử lý message và nhiều lần publish. Cần phân biệt các đại lượng:
+One logical `OrderPlaced` may correspond to multiple HTTP calls, multiple message processing attempts, and multiple publish tries. Distinguish these quantities:
 
-- `request.attempt.count`: có bao nhiêu yêu cầu/attempt kỹ thuật đi qua ranh giới.
-- `order.placed.event.count`: có bao nhiêu sự kiện logic được tạo hoặc ghi bền, xác định theo ID duy nhất.
-- `event.delivery.attempt.count`: có bao nhiêu lần thử chuyển sự kiện.
-- `event.consumer.processed.count`: có bao nhiêu xử lý thực sự thành công sau quy tắc chống trùng.
+- `request.attempt.count`: how many technical requests/attempts crossed the boundary.
+- `order.placed.event.count`: how many logical events were created or durably stored, identified by unique ID.
+- `event.delivery.attempt.count`: how many delivery attempts were made for events.
+- `event.consumer.processed.count`: how many executions actually succeeded after deduplication rules.
 
-Các tên trên chỉ minh họa cách đặt tên metric, không phải API chuẩn. Phải ghi rõ đếm **lần thử**, **sự kiện duy nhất**, hay **thực thi sau chống trùng**. Nếu bộ thu metric nhận trùng thì chính các metric cũng có thể lệch; báo cáo tài chính/nghiệp vụ chính thức nên dựa vào nguồn trạng thái bền vững được kiểm soát.
+These names illustrate metric naming conventions, not a standard API. Specify clearly whether you are counting **attempts**, **unique events**, or **post-deduplication executions**. If a metric collector receives duplicates, metrics themselves can skew; official financial/business reports should rely on controlled durable state sources.
 
-## 7. Log và audit log có phải sự kiện nghiệp vụ không?
+## 7. Are Logs and Audit Logs Business Events?
 
-Không nên quyết định dựa trên tên công cụ lưu trữ. **Định nghĩa và hợp đồng dữ liệu** mới quan trọng:
+Do not decide based on the storage tool's name. **Data definitions and contracts** are what matter:
 
-- **Log chẩn đoán:** “`placeOrder completed in 12ms`”, dùng để vận hành, có thể được lấy mẫu hoặc xoá theo thời hạn.
-- **Audit record:** “người dùng X yêu cầu thay đổi Y lúc T”, nhằm chứng minh hành vi truy cập/thao tác và tuân theo chính sách audit; không nhất thiết chứng minh thay đổi đã có hiệu lực.
-- **Domain event:** “`OrderPlaced` đã có hiệu lực đối với đơn O-100”, có cấu trúc và ý nghĩa nghiệp vụ rõ, tiêu thụ bởi các workflow khác.
+- **Diagnostic log:** "`placeOrder completed in 12ms`", used for operations, may be sampled or deleted upon expiration.
+- **Audit record:** "user X requested change Y at time T", intended to prove access/actions and satisfy audit policy; does not necessarily prove the change took effect.
+- **Domain event:** "`OrderPlaced` took effect for order O-100", having clear business structure and semantics, consumed by other workflows.
 
-Một audit record được lưu bền và định nghĩa như sự kiện trong kiến trúc cụ thể có thể được xử lý như một loại event; tuy nhiên **không thể suy ra mọi log/audit record là domain event**. Ví dụ “người dùng nhấn nút Thanh toán” khác “thanh toán đã được ghi nhận thành công”.
+An audit record durably stored and defined as an event in a specific architecture can be processed as a kind of event; however **you cannot infer every log/audit record is a domain event**. For example, "user clicked Pay" differs from "payment was successfully recorded".
 
-Ngay cả khi aspect ghi log có thông tin `orderId`, đó cũng không đủ để làm log trở thành bằng chứng nghiệp vụ. Trước khi dùng một dòng log để kích hoạt xử lý nghiệp vụ, phải có hợp đồng về ý nghĩa, tính bền, thứ tự, chống trùng, kiểm soát truy cập và xử lý lỗi.
+Even if an aspect log contains `orderId`, that is insufficient to make the log business proof. Before using a log line to trigger business processing, there must be contracts for semantics, durability, ordering, deduplication, access control, and error handling.
 
-## 8. Quan sát ranh giới bất đồng bộ mà không tạo sự kiện giả
+## 8. Observing Async Boundaries Without Creating Fake Events
 
-Khi một lời gọi trả về `CompletionStage`, `Future` hoặc chỉ đẩy `Runnable` vào executor, advice quanh phương thức tạo việc chỉ biết **chi phí tạo/gửi**. Tác vụ có thể chờ hàng đợi, chạy, thất bại hoặc bị huỷ sau khi lời gọi trả về.
+When a call returns `CompletionStage`, `Future`, or merely submits a `Runnable` to an executor, advice around the creation method knows only **creation/submission cost**. The task may wait in a queue, run, fail, or be cancelled after the call returns.
 
 ```text
-t0: advice vào enqueue()
-t1: enqueue() trả về handle      -> submission latency = t1 - t0
-t2: worker bắt đầu chạy          -> queue wait = t2 - t1 (chỉ khi các mốc phù hợp)
-t3: worker hoàn thành xử lý
-t4: observer nhìn thấy completion -> observed completion = t4 - t0
+t0: advice enters enqueue()
+t1: enqueue() returns handle      -> submission latency = t1 - t0
+t2: worker begins execution       -> queue wait = t2 - t1 (only when markers align)
+t3: worker finishes processing
+t4: observer sees completion      -> observed completion = t4 - t0
 ```
 
-Muốn đo completion phải gắn observer vào handle hoặc instrument trực tiếp thân tác vụ. `CompletionStage.whenComplete(...)` là cách quan sát không chặn, nhưng thời điểm callback chạy **có thể muộn hơn lúc tác vụ thực sự hoàn tất**; callback không có nghĩa là transaction đã commit hay sự kiện nghiệp vụ đã phát. Không dùng `Future.get()` hoặc `join()` ngay trong advice nếu yêu cầu giữ bản chất bất đồng bộ.
+To measure completion, attach an observer to the handle or instrument the task body directly. `CompletionStage.whenComplete(...)` provides non-blocking observation, yet when the callback runs **may be later than when the task actually finished**; the callback does not imply the transaction committed or the business event was emitted. Never call `Future.get()` or `join()` directly inside advice if preserving asynchronicity is required.
 
-Một luồng ví dụ:
+An example flow:
 
 ```text
 Task submitted (technical)
@@ -368,15 +368,15 @@ Task submitted (technical)
    -> Observer sees completion (technical)
 ```
 
-Nếu task thất bại sau khi được gửi, telemetry vẫn có `submission.success` nhưng không có `OrderPlaced` hợp lệ. Nếu task thực hiện nhiều lệnh nghiệp vụ, một `completion` kỹ thuật chưa thể thay thế các sự kiện tương ứng với từng thay đổi.
+If the task fails after being submitted, telemetry still shows `submission.success`, yet there is no valid `OrderPlaced`. If a task executes multiple business commands, a single technical `completion` cannot substitute for the events corresponding to each state change.
 
-Trong trace phân tán, **trace ID** và **correlation ID** giúp tìm các bản ghi liên quan. Event ID dùng để nhận diện sự kiện logic và chống trùng; một trace có thể chứa nhiều event, một event có thể được xử lý trong nhiều trace. Đừng dùng trace ID như event ID một cách mặc định.
+In distributed tracing, **trace IDs** and **correlation IDs** help locate related records. Event IDs identify logical events and support deduplication; one trace can contain many events, and one event can be processed across multiple traces. Do not use trace ID as event ID by default.
 
-## 9. Thiết kế dữ liệu để không lẫn lộn ý nghĩa
+## 9. Designing Data to Avoid Semantic Confusion
 
-### 9.1. Metric cho vận hành
+### 9.1. Operational Metrics
 
-Nên đặt các tên phản ánh đúng phạm vi đo, ví dụ:
+Choose names reflecting the exact measurement scope, such as:
 
 ```text
 use_case.invocation.total{operation="order.place",outcome="success"}
@@ -385,13 +385,13 @@ use_case.duration.seconds{operation="order.place"}
 event.publish.attempt.total{event_type="OrderPlaced",outcome="error"}
 ```
 
-Đây là **các tên và label minh họa**, không khẳng định cú pháp bắt buộc của một thư viện đo đạc. `operation`, `outcome`, `event_type` là label có tập giá trị hữu hạn, phù hợp để tổng hợp. Không đưa `orderId`, `customerId`, event ID hoặc toàn bộ exception message vào label metric vì chúng có cardinality cao, tăng số lượng chuỗi thời gian, tốn bộ nhớ và làm giảm khả năng vận hành.
+These are **illustrative names and labels**, not claiming mandatory syntax for any specific metrics library. `operation`, `outcome`, and `event_type` are bounded-value labels suitable for aggregation. Do not place `orderId`, `customerId`, event IDs, or full exception messages into metric labels because they have high cardinality, inflate time-series counts, consume memory, and degrade operability.
 
-Ngược lại, bản thân event có thể cần `orderId` và `eventId` trong payload theo hợp đồng nghiệp vụ. Không áp dụng hạn chế cardinality của metric cho danh tính nghiệp vụ trong bản ghi sự kiện.
+Conversely, an event itself may require `orderId` and `eventId` in its payload per the business contract. Do not apply metric cardinality restrictions to business identities inside event records.
 
-### 9.2. Envelope cho sự kiện nghiệp vụ
+### 9.2. Business Event Envelope
 
-Ví dụ một biểu diễn cấu trúc:
+Example structured representation:
 
 ```json
 {
@@ -407,49 +407,49 @@ Ví dụ một biểu diễn cấu trúc:
 }
 ```
 
-Các giá trị là **dữ liệu minh họa**, không phải một sự kiện đã xảy ra thực. `occurredAt` thường là thời điểm hiệu lực do hệ thống phát sự kiện định nghĩa; `publishedAt` nếu có là thời điểm gửi đi và có thể muộn hơn. `correlationId` hỗ trợ truy vết, không thay thế `eventId` để chống trùng. Hợp đồng phải quy định phiên bản schema và cách consumer xử lý thay đổi.
+These values are **illustrative data**, not an actual occurred event. `occurredAt` is normally the effective timestamp defined by the event-emitting system; `publishedAt`, if present, is the dispatch timestamp and may be later. `correlationId` aids tracing and does not replace `eventId` for deduplication. The contract must specify schema versioning and how consumers handle changes.
 
-### 9.3. Tránh làm rò rỉ dữ liệu
+### 9.3. Preventing Data Leaks
 
-Aspect quan sát nhiều điểm gọi nên đặc biệt dễ thu thập quá mức. Không tự động log mọi tham số, token, mật khẩu, thông tin thanh toán hoặc toàn bộ payload event. Chọn trường cần thiết, ẩn dữ liệu nhạy cảm và áp dụng chính sách lưu trữ. Một event nghiệp vụ cũng phải giới hạn dữ liệu trong payload theo nhu cầu người nhận.
+Because aspects observe many call sites, they are especially prone to over-collecting. Do not automatically log all parameters, tokens, passwords, payment details, or full event payloads. Pick required fields, mask sensitive data, and apply retention policies. A business event must also restrict payload data to what consumers require.
 
-## 10. Lỗi thiết kế phổ biến và cách sửa
+## 10. Common Design Mistakes and Fixes
 
-| Sai lầm | Hệ quả | Cách thiết kế lại |
+| Mistake | Consequence | Redesign |
 | --- | --- | --- |
-| Tạo `OrderPlaced` từ after-returning của phương thức tên `placeOrder` | Có thể phát event khi transaction rollback hoặc phương thức chỉ gửi việc | Domain xác định điều kiện; lưu event nhất quán với trạng thái |
-| Đếm số lần gọi thành số đơn mới | Retry và lỗi làm số liệu phình lên | Tách invocation metric khỏi unique event/state |
-| Coi event publish thành công là consumer đã xử lý | Không nhìn thấy lỗi hoặc độ trễ phía nhận | Theo dõi publish, delivery và processing riêng |
-| Thêm `orderId` vào metric label | Cardinality tăng mạnh, metric khó tổng hợp | Dùng label ít biến thể; ID ở log/trace/event theo chính sách |
-| Ghi event nghiệp vụ chỉ bằng log text | Không có schema, tính bền, replay và idempotency rõ ràng | Sử dụng hợp đồng event, ID, lưu trữ và phân phối phù hợp |
-| Advice ghi log/metric ném lỗi làm use case thất bại | Quan sát trở thành tác nhân gây lỗi | Đảm bảo recorder best-effort hoặc xử lý lỗi theo hợp đồng rõ ràng |
-| Gọi `join()` khi instrument async | Chặn luồng, thay đổi latency thực tế | Theo dõi callback hoặc mốc thực thi riêng |
-| Một nghiệp vụ qua nhiều tầng đều bị pointcut bắt | Đếm nhiều invocation cho cùng một operation | Chọn ranh giới instrumentation; chuẩn hóa operation name |
-| Tưởng không có trace là không có event | Trace có thể bị sampling/mất dữ liệu | Lấy nguồn sự kiện từ trạng thái/event store bền vững |
+| Emitting `OrderPlaced` from after-returning of a method named `placeOrder` | May emit event on transaction rollback or when method only enqueues work | Domain determines conditions; persist event consistently with state |
+| Counting invocations as new orders | Retries and errors inflate business figures | Separate invocation metrics from unique events/state |
+| Treating successful event publish as consumer processed | Misses consumer errors or processing latency | Track publish, delivery, and processing separately |
+| Adding `orderId` to metric labels | Cardinality spikes, metrics hard to aggregate | Use low-variance labels; keep IDs in logs/traces/events per policy |
+| Recording business events only as text logs | Lacks schema, durability, replay, and clear idempotency | Use event contracts, IDs, storage, and appropriate delivery |
+| Logging/metric advice throwing an error that fails the use case | Observation becomes a failure cause | Ensure best-effort recorders or handle errors under an explicit contract |
+| Calling `join()` when instrumenting async | Blocks threads, distorts real latency | Observe callbacks or dedicated execution milestones |
+| Business operation intercepted across multiple layers by pointcuts | Counts multiple invocations for one operation | Pick instrumentation boundaries; standardize operation names |
+| Assuming no trace means no event | Traces may be sampled or dropped | Source events from durable state / event stores |
 
-## 11. Kiểm thử đúng cả hai loại thông tin
+## 11. Testing Both Kinds of Information Properly
 
-Một bộ kiểm thử đủ sức phát hiện việc lẫn ranh giới nên bao gồm:
+A test suite capable of catching blurred boundaries should include:
 
-1. **Đường thành công:** xác nhận một thao tác nghiệp vụ hợp lệ tạo đúng event theo hợp đồng; metric ghi nhận invocation và thời gian.
-2. **Đầu vào sai:** advice vẫn ghi error và thời lượng; không được tạo `OrderPlaced`.
-3. **Rollback sau khi phương thức trả về:** nếu event đòi commit, không có event đã xác nhận; một bản ghi “method returned” kỹ thuật vẫn có thể tồn tại.
-4. **Retry có cùng idempotency key:** số attempt tăng nhưng số event logic duy nhất không tăng theo.
-5. **Broker hoặc consumer nhận trùng:** event ID không đổi khi retry; consumer không thực hiện tác dụng phụ nhiều lần.
-6. **Tác vụ gửi thành công nhưng xử lý thất bại:** submission metric vẫn đúng, completion metric phản ánh thất bại, domain event chỉ tồn tại nếu điều kiện nghiệp vụ của nó đã đạt.
-7. **Lỗi collector:** telemetry thất bại không che ngoại lệ hoặc thay đổi trạng thái nghiệp vụ, nếu chính sách telemetry là best-effort.
-8. **Kiểm tra hiệu năng:** advice gây ít overhead, không tạo vòng gọi đệ quy vô hạn qua logger/collector, và việc bật/tắt quan sát không đổi kết quả domain.
+1. **Happy path:** confirm a valid business operation produces the exact event per contract; metrics record invocation and duration.
+2. **Invalid input:** advice still records error and duration; no `OrderPlaced` is created.
+3. **Rollback after method return:** if the event requires commit, no confirmed event exists; a technical "method returned" record may still exist.
+4. **Retry with same idempotency key:** attempt count increases while unique logical event count does not.
+5. **Duplicate delivery to broker or consumer:** event ID stays unchanged on retries; consumer does not execute side effects multiple times.
+6. **Task submitted successfully but execution fails:** submission metric remains accurate, completion metric reflects failure, domain event exists only if its business condition was met.
+7. **Collector failure:** failed telemetry does not mask exceptions or change business state, provided telemetry policy is best-effort.
+8. **Performance check:** advice adds minimal overhead, causes no infinite recursion via logger/collector, and toggling observation does not change domain outcomes.
 
-Trong ví dụ Java ở trên, có thể kiểm ngay bất biến: `technical.count == 2`, `business.count == 1`, một lần ERROR không phát sinh event. Với ứng dụng có database và broker, cần kiểm thử tích hợp transaction/outbox thay vì chỉ kiểm thử method-call mock.
+In the Java example above, we can immediately verify invariants: `technical.count == 2`, `business.count == 1`, and an `ERROR` call emits no event. In applications with databases and brokers, write transaction/outbox integration tests rather than relying solely on method-call mocks.
 
-## 12. Cách tự xác định “đây là telemetry hay business event?”
+## 12. Determining "Is This Telemetry or a Business Event?"
 
-Khi định thu thập một thông tin bằng AOP, hãy hỏi:
+When planning to collect a piece of data via AOP, ask:
 
-- **Nếu đổi cách cài đặt mà không đổi kết quả nghiệp vụ, thông tin này có thể đổi không?** Nếu có, rất có thể đó là telemetry: số method call, stack trace, latency, số retry.
-- **Nếu telemetry collector mất dữ liệu thì sự thật nghiệp vụ có còn tồn tại không?** Một `OrderPlaced` đã commit không được phụ thuộc vào việc span có được lấy mẫu hay không.
-- **Ai có quyền tuyên bố sự kiện đã xảy ra?** Phải là quy tắc domain và mốc hiệu lực đã định nghĩa, không phải tên pointcut.
-- **Người tiêu thụ dùng nó để làm gì?** Dashboard hiệu năng dùng metric/trace; một workflow gửi hàng cần event đáng tin và cơ chế xử lý trùng.
-- **Một lời gọi nhiều lần có thể cùng một sự thật nghiệp vụ không?** Nếu có retry/idempotency, phải tách invocation count khỏi event count.
+- **If implementation changes without changing business outcomes, could this data change?** If yes, it is very likely telemetry: method call counts, stack traces, latency, retry counts.
+- **If the telemetry collector loses data, does the business fact still exist?** A committed `OrderPlaced` must not depend on whether a span was sampled.
+- **Who has the authority to declare the event happened?** It must be domain rules and defined effective milestones, not a pointcut name.
+- **What will consumers use it for?** Performance dashboards use metrics/traces; a shipping workflow needs reliable events and deduplication.
+- **Can multiple invocations map to a single business fact?** If retries/idempotency exist, separate invocation counts from event counts.
 
-**Nguyên tắc thực hành:** để AOP đo **hoạt động của phần mềm tại các ranh giới kỹ thuật**, còn domain quyết định **sự kiện nào thật sự có ý nghĩa và có hiệu lực**. Hai lớp có thể chia sẻ correlation ID để chẩn đoán, nhưng cần giữ riêng thời điểm, định danh, bảo đảm lưu trữ và ý nghĩa của từng loại dữ liệu.
+**Practical rule:** let AOP measure **software behavior at technical boundaries**, while the domain decides **which events are truly meaningful and effective**. Both layers may share correlation IDs for diagnostics, while keeping timestamps, identities, durability guarantees, and meanings distinct.

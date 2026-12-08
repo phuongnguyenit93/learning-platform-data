@@ -1,91 +1,91 @@
-# Xác nhận hành động khẩn cấp (Emergency action confirmation)
+# Emergency action confirmation
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Trong chương **Emergency Actions**, xác nhận hành động khẩn cấp là bước giúp người vận hành hiểu và chấp thuận một thay đổi có tác động lớn trước khi hệ thống thực thi. Ví dụ: đóng băng chuyển tiền, vô hiệu hóa một nhóm thông tin xác thực hoặc ngắt một tích hợp đang bị lạm dụng.
+In the **Emergency Actions** chapter, emergency action confirmation is the step that helps an operator understand and approve a high-impact change before the system executes it. Examples include freezing outgoing transfers, disabling a set of credentials, or disconnecting an abused integration.
 
-Đối với bảo mật logic nghiệp vụ, bước xác nhận phải trở thành một điều kiện được backend kiểm chứng. Một hộp thoại có nút “Đồng ý” chỉ hỗ trợ thao tác; nếu API vẫn chấp nhận yêu cầu trực tiếp, kẻ tấn công có thể bỏ qua toàn bộ hộp thoại.
+For business logic security, the confirmation step must become a condition verified by the backend. A dialog with a “Confirm” button only assists user interaction; if the API still accepts direct execution requests, an attacker can bypass the entire dialog.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Xác định những dữ liệu phải gắn với một lần xác nhận: người thao tác, tenant, đối tượng, hành động, tham số, phiên bản và thời hạn.
-- Thiết kế luồng chuẩn bị, xác nhận và thực thi mà client không thể bỏ qua hoặc sửa nội dung giữa các bước.
-- Phối hợp quyền theo đối tượng, xác thực tăng cường, phê duyệt và kiểm tra bất biến nghiệp vụ.
-- Dùng transaction và idempotency để xử lý nhấp đúp, gửi lại và yêu cầu đồng thời.
-- Kiểm thử việc lạm dụng hành động khẩn cấp và xác minh tác động thực tế sau khi ghi nhận lệnh.
+- Identify the data that must be bound to a confirmation: actor, tenant, target object, action, parameters, version, and expiration.
+- Design a prepare, confirm, and execute flow that the client cannot skip or tamper with between steps.
+- Coordinate object-level authorization, step-up authentication, approval, and business invariant checks.
+- Use transactions and idempotency to handle double-clicks, retries, and concurrent requests.
+- Test emergency action abuse and verify actual effects after command acceptance.
 
-Các endpoint, tên trạng thái, thời hạn và chính sách dưới đây là một thiết kế minh họa. Khi áp dụng, cần xác định chúng từ mô hình nghiệp vụ và yêu cầu vận hành cụ thể.
+The endpoints, state names, durations, and policies below represent an illustrative design. When applying them, derive them from the specific business model and operational requirements.
 
-## 2. Xác nhận phải chứng minh điều gì?
+## 2. What must confirmation prove?
 
-Một lần xác nhận có ý nghĩa khi backend có thể trả lời:
+A confirmation is meaningful when the backend can answer:
 
-> Người này đã chấp thuận hành động cụ thể nào, trên đúng đối tượng nào, với những tham số và giới hạn nào, và sự chấp thuận đó còn hợp lệ khi thực thi hay không?
+> Which specific action did this person approve, on which exact target object, with what parameters and limits, and is that approval still valid at execution time?
 
-Không nên dùng các khái niệm sau thay thế cho nhau:
+The following concepts must not be used interchangeably:
 
-| Cơ chế | Câu hỏi được trả lời | Giới hạn |
+| Mechanism | Question answered | Limitation |
 | --- | --- | --- |
-| Xác thực | Ai đang sử dụng phiên làm việc? | Đăng nhập thành công không đồng nghĩa được phép đóng băng mọi tenant. |
-| Phân quyền | Người này có quyền thực hiện hành động trên đối tượng này không? | Có quyền không chứng minh họ đã xem và chấp thuận nội dung lệnh. |
-| Xác thực tăng cường | Có đủ bằng chứng mới về danh tính cho thao tác nhạy cảm không? | Hoàn thành MFA không tự tạo ra quyền nghiệp vụ. |
-| Phê duyệt | Người có thẩm quyền đã cho phép đề xuất này chưa? | Phê duyệt đề xuất cũ không bao phủ đề xuất đã bị sửa. |
-| Xác nhận | Người thao tác đã chấp thuận đúng nội dung chuẩn bị thực thi chưa? | Gõ một câu xác nhận không thay thế kiểm tra quyền hoặc phê duyệt. |
-| Idempotency | Gửi lại cùng một yêu cầu có tạo thêm tác động không? | Một khóa idempotency không làm yêu cầu trái quyền trở thành hợp lệ. |
+| Authentication | Who is using this session? | Successful login does not mean being permitted to freeze every tenant. |
+| Authorization | Is this person allowed to perform the action on this object? | Having permission does not prove they reviewed and accepted the command content. |
+| Step-up authentication | Is there sufficiently fresh identity proof for a sensitive operation? | Completing MFA does not by itself create business permission. |
+| Approval | Has an authorized person permitted this proposal? | Approving an old proposal does not cover a modified proposal. |
+| Confirmation | Has the operator accepted the exact prepared execution content? | Typing a confirmation phrase does not replace authorization or approval checks. |
+| Idempotency | Does resending the same request create an additional effect? | An idempotency key does not make an unauthorized request valid. |
 
-OWASP khuyến nghị kiểm soát việc cho phép giao dịch ở phía máy chủ, bảo vệ dữ liệu giao dịch, kiểm tra lần cuối trước khi thực thi và giới hạn hiệu lực của bằng chứng cho từng thao tác. Các nguyên tắc này là cơ sở tham khảo cho bước xác nhận thao tác khẩn cấp. [OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html).
+OWASP recommends controlling transaction authorization server-side, protecting transaction data, performing final checks before execution, and limiting the validity of per-operation evidence. These principles serve as a reference basis for confirming emergency operations. [OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html).
 
-## 3. Tình huống xuyên suốt: đóng băng chuyển tiền đi
+## 3. End-to-end scenario: freezing outgoing transfers
 
-Giả sử hệ thống phát hiện dấu hiệu tài khoản bị chiếm quyền tại tenant `T-17`. Người trực sự cố cần kích hoạt `FREEZE_OUTGOING_TRANSFERS` trên phạm vi `PAYMENT_SCOPE-17` của tenant đó.
+Suppose the system detects signs of account takeover at tenant `T-17`. The on-call responder needs to activate `FREEZE_OUTGOING_TRANSFERS` on scope `PAYMENT_SCOPE-17` of that tenant.
 
-Hợp đồng nghiệp vụ của ví dụ:
+Example business contract:
 
-- Chặn việc chấp nhận lệnh chuyển tiền đi mới trong phạm vi được chọn.
-- Tiếp tục nhận tiền và đối soát theo chính sách hiện hành.
-- Không tự đảo ngược giao dịch đã hoàn tất.
-- Các lệnh đã được chấp nhận trước thời điểm đóng băng đi theo quy trình xử lý riêng.
-- Không tự mở lại chuyển tiền chỉ vì thời hạn xác nhận đã hết.
+- Block acceptance of new outgoing transfer orders in the selected scope.
+- Continue receiving funds and reconciling under current policy.
+- Do not automatically reverse completed transactions.
+- Orders already accepted before the freeze point follow a separate handling process.
+- Do not automatically reopen transfers solely because the confirmation window expired.
 
-Màn hình chuẩn bị hiển thị nội dung do server tạo:
+The preparation screen displays server-generated content:
 
 ```text
-Hành động: Đóng băng chuyển tiền đi
-Tenant: T-17 — Công ty Minh Họa
-Phạm vi: PAYMENT_SCOPE-17
-Trạng thái hiện tại: Đang cho phép chuyển tiền đi
-Phiên bản chính sách phạm vi: 42
-Lý do: Nghi ngờ tài khoản vận hành bị chiếm quyền
-Mã sự cố: INC-2048
-Tác động: Chặn tiếp nhận lệnh chuyển tiền đi mới trong phạm vi này
-Giới hạn: Không tự hủy lệnh đã tiếp nhận hoặc đảo giao dịch hoàn tất
-Hiệu lực của bản xác nhận: Đến thời điểm server hiển thị
+Action: Freeze outgoing transfers
+Tenant: T-17 — Illustrative Company
+Scope: PAYMENT_SCOPE-17
+Current state: Outgoing transfers enabled
+Scope policy version: 42
+Reason: Suspected operational account takeover
+Incident reference: INC-2048
+Effect: Block acceptance of new outgoing transfer orders in this scope
+Limits: Does not automatically cancel accepted orders or reverse completed transactions
+Confirmation validity: Until the server-displayed timestamp
 ```
 
-Ở đây có ba loại thời gian khác nhau:
+There are three distinct time concepts here:
 
-1. **Thời hạn xác nhận:** khoảng thời gian người vận hành được phép chấp thuận đề xuất đang hiển thị.
-2. **Thời điểm chính sách đóng băng có hiệu lực:** thời điểm hệ thống bắt đầu cưỡng chế chặn lệnh mới.
-3. **Thời hạn quyền khẩn cấp:** khoảng thời gian người vận hành được cấp quyền thực hiện nhóm thao tác khẩn cấp.
+1. **Confirmation lifetime:** the time window during which the operator may accept the displayed proposal.
+2. **Freeze policy effective time:** the point when the system starts enforcing the block on new orders.
+3. **Emergency authority lifetime:** the time window during which the operator holds emergency permission to perform the emergency action group.
 
-Ví dụ sử dụng thời hạn xác nhận 120 giây để minh họa. Đây không phải giá trị mặc định phù hợp cho mọi hệ thống. Việc tự gỡ đóng băng, nếu có, phải là chính sách riêng được thiết kế và kiểm soát rõ ràng.
+The example uses a 120-second confirmation lifetime for illustration. This is not a suitable default for every system. Auto-unfreezing, if any, must be an explicitly designed and controlled separate policy.
 
-## 4. Những bất biến phải được giữ
+## 4. Invariants that must be preserved
 
-Một thiết kế có thể dùng các bất biến sau làm tiêu chí triển khai:
+A design can use the following invariants as implementation criteria:
 
-| Bất biến | Điều kiện cần bảo đảm |
+| Invariant | Condition to guarantee |
 | --- | --- |
-| Đúng danh tính | Lần xác nhận thuộc về người thao tác đã được xác thực; không nhận `actorId` tự khai trong body làm danh tính. |
-| Đúng phạm vi | Tenant và đối tượng phải khớp quan hệ sở hữu được backend xác minh. |
-| Đúng nội dung | Hành động, tham số, lý do có ý nghĩa nghiệp vụ và phiên bản đề xuất không bị đổi sau khi hiển thị. |
-| Đủ quyền hiện tại | Quyền khẩn cấp phải được kiểm tra lại khi tiếp nhận thực thi. |
-| Đúng trạng thái | Đối tượng vẫn thỏa điều kiện chuyển trạng thái tại thời điểm ghi thay đổi. |
-| Đúng thời hạn | Một xác nhận chưa được sử dụng chỉ có thể được chấp nhận trong thời gian còn hiệu lực. |
-| Một lần chấp nhận | Một bản xác nhận chỉ gắn với tối đa một operation đã được chấp nhận. |
-| Có thể truy vết | Thay đổi nghiệp vụ đã commit phải có bản ghi operation và sự kiện kiểm toán bền vững tương ứng. |
+| Accurate identity | The confirmation belongs to the authenticated operator; do not accept a self-declared `actorId` in the body as identity. |
+| Accurate scope | Tenant and target object must match an ownership relationship verified by the backend. |
+| Accurate content | Action, parameters, business-significant reason, and proposal version have not changed since display. |
+| Current sufficient authority | Emergency permission must be re-checked upon accepting execution. |
+| Valid state | The target still satisfies transition conditions at the moment changes are persisted. |
+| Valid time window | An unused confirmation can only be accepted while still within its validity period. |
+| Single acceptance | One confirmation record binds to at most one accepted operation. |
+| Traceability | Committed business changes must have a corresponding operation record and durable audit event. |
 
-Có thể biểu diễn điều kiện chấp nhận lần đầu như sau:
+The condition for first-time acceptance can be expressed as:
 
 ```text
 canAccept = authenticatedActor
@@ -100,47 +100,47 @@ canAccept = authenticatedActor
          AND notPreviouslyAccepted
 ```
 
-Phần kiểm tra trạng thái và ghi thay đổi phải được bảo vệ khỏi tranh chấp. Kiểm tra đủ các điều kiện trong nhiều câu lệnh rời rạc vẫn có thể sai nếu một yêu cầu khác thay đổi dữ liệu giữa lúc kiểm tra và lúc ghi.
+State checking and mutation must be protected against race conditions. Checking all conditions across separate statements can still fail if another request changes data between the check and the write.
 
-## 5. Luồng chuẩn bị và xác nhận
+## 5. Preparation and confirmation flow
 
-Trong bài này, **intent** là bản ghi ý định thực hiện hành động, được backend tạo và giữ nội dung bất biến trong vòng đời xác nhận.
+In this lesson, an **intent** is a record of intention to execute an action, created by the backend and kept immutable in content across the confirmation lifecycle.
 
 ```mermaid
 sequenceDiagram
-    actor Operator as Người trực sự cố
-    participant UI as Giao diện
+    actor Operator as On-call Responder
+    participant UI as Interface
     participant API as Emergency API
-    participant DB as Cơ sở dữ liệu
-    participant Worker as Bộ truyền chính sách
+    participant DB as Database
+    participant Worker as Policy Propagator
 
-    Operator->>UI: Chọn hành động và phạm vi
-    UI->>API: Yêu cầu chuẩn bị intent
-    API->>API: Kiểm tra quyền, phạm vi và chính sách
-    API->>DB: Đọc phiên bản, lưu intent và token hash
-    API-->>UI: Nội dung xác nhận, thời hạn, token
-    UI-->>Operator: Hiển thị tác động và giới hạn
-    Operator->>UI: Chấp thuận và xác thực tăng cường nếu cần
-    UI->>API: Xác nhận intent + Idempotency-Key
-    API->>DB: Khóa intent và phạm vi; kiểm tra lại
-    API->>DB: Commit chính sách, operation, intent, audit, outbox
-    API-->>UI: Operation đã được ghi nhận
-    Worker->>DB: Đọc outbox sau commit
-    Worker->>Worker: Truyền chính sách đến các điểm cưỡng chế
-    UI->>API: Tra cứu trạng thái operation
-    API-->>UI: Tiến độ và phạm vi đã áp dụng
+    Operator->>UI: Select action and scope
+    UI->>API: Request intent preparation
+    API->>API: Check permission, scope, and policy
+    API->>DB: Read version, save intent and token hash
+    API-->>UI: Confirmation details, expiration, token
+    UI-->>Operator: Display impact and limits
+    Operator->>UI: Approve and complete step-up auth if needed
+    UI->>API: Confirm intent + Idempotency-Key
+    API->>DB: Lock intent and scope; re-check
+    API->>DB: Commit policy, operation, intent, audit, outbox
+    API-->>UI: Operation accepted
+    Worker->>DB: Read outbox after commit
+    Worker->>Worker: Propagate policy to enforcement points
+    UI->>API: Query operation status
+    API-->>UI: Progress and applied scope
 ```
 
-Luồng này có hai cổng quan trọng:
+This flow has two critical gates:
 
-- **Cổng chuẩn bị:** chỉ tạo intent cho hành động mà người dùng được phép đề xuất. Việc xem trước tác động cũng cần phân quyền vì có thể tiết lộ đối tượng nhạy cảm.
-- **Cổng chấp nhận thực thi:** kiểm tra lại quyền, nội dung và trạng thái; sau đó ghi nhận quyết định theo một cơ chế nguyên tử.
+- **Preparation gate:** creates an intent only for actions the user is permitted to propose. Previewing impact also requires authorization because it can disclose sensitive objects.
+- **Execution acceptance gate:** re-checks authority, content, and state; then records the decision atomically.
 
-Không giữ transaction hoặc khóa cơ sở dữ liệu trong lúc chờ con người đọc hộp thoại. Intent có thể tồn tại qua nhiều request; transaction chỉ mở trong đoạn kiểm tra và ghi thay đổi ngắn.
+Do not hold a database transaction or locks open while waiting for a human to read the dialog. An intent can span multiple requests; the transaction opens only during the brief check-and-write segment.
 
-## 6. Gắn xác nhận với dữ liệu bất biến
+## 6. Binding confirmation to immutable data
 
-Một intent có thể giữ những trường sau:
+An intent may store the following fields:
 
 ```json
 {
@@ -158,18 +158,18 @@ Một intent có thể giữ những trường sau:
   "expectedScopeVersion": 42,
   "authorizationPolicyVersion": 7,
   "expiresAt": "2026-11-22T08:02:00Z",
-  "confirmationTokenHash": "<hash-cua-token-ngau-nhien>",
+  "confirmationTokenHash": "<hash-of-random-token>",
   "state": "ISSUED"
 }
 ```
 
-Đây là mô hình lưu trữ minh họa, không phải toàn bộ response gửi cho client. Backend phải lấy danh tính từ ngữ cảnh xác thực, xác minh tenant đang được chọn và kiểm tra quan hệ giữa tenant với `targetId`.
+This is an illustrative storage model, not the entire response sent to the client. The backend must take identity from the authentication context, verify the active selected tenant, and check the relationship between tenant and `targetId`.
 
-### 6.1. Không nhận lại nội dung lệnh từ client khi xác nhận
+### 6.1. Do not re-accept command content from the client upon confirmation
 
-Request xác nhận chỉ nên mang định danh intent và bằng chứng cần thiết. Backend tải hành động, đối tượng và tham số từ bản ghi đã chuẩn bị.
+The confirmation request should carry only the intent identifier and required evidence. The backend loads the action, target, and parameters from the prepared record.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```json
 {
@@ -180,57 +180,57 @@ Ví dụ nguy hiểm:
 }
 ```
 
-Nếu server dùng `confirmed=true` của intent cũ nhưng lấy `targetId` và `action` từ body mới, người dùng có thể xác nhận một việc rồi thực thi việc khác. Nên từ chối các trường thay đổi nội dung tại endpoint xác nhận bằng schema request nghiêm ngặt.
+If the server takes `confirmed=true` from the old intent while reading `targetId` and `action` from the new body, a user can confirm one thing and execute another. Reject fields that alter command content at the confirmation endpoint using a strict request schema.
 
-Khi cần sửa đối tượng, lý do ảnh hưởng quyết định, thời lượng hoặc tham số, hãy hủy hiệu lực intent cũ và tạo intent mới. Những bằng chứng phê duyệt hoặc xác thực gắn với nội dung cũ cũng phải được đánh giá lại.
+When needing to change the target, decision-affecting reason, duration, or parameters, invalidate the old intent and create a new intent. Approval or authentication evidence bound to the old content must also be re-evaluated.
 
-### 6.2. Token xác nhận và bản tóm tắt nội dung
+### 6.2. Confirmation tokens and content digests
 
-Một phương án là sinh token ngẫu nhiên bằng bộ sinh số ngẫu nhiên mật mã, chẳng hạn 32 byte, chỉ trả token gốc cho client và lưu giá trị băm ở server. Token được ràng buộc với bản ghi intent; bản ghi đó tiếp tục ràng buộc danh tính, phạm vi và nội dung.
+One approach is to generate a random token using a cryptographic random generator, such as 32 bytes, returning the raw token only to the client and storing its hash on the server. The token is bound to the intent record; that record in turn binds identity, scope, and content.
 
-Token này không tự chứng minh có người đã đọc màn hình, cũng không phải một yếu tố MFA độc lập khi được trả về cùng phiên trình duyệt. Nó giúp backend đòi hỏi bằng chứng của luồng chuẩn bị; các kiểm soát danh tính, phân quyền và phê duyệt vẫn phải tồn tại.
+This token does not by itself prove a human read the screen, nor is it an independent MFA factor when returned in the same browser session. It allows the backend to require proof of the preparation flow; identity, authorization, and approval controls must still exist.
 
-Nếu cần gắn bằng chứng xác thực hoặc phê duyệt với nội dung, có thể tạo `intentDigest` từ biểu diễn chuẩn hóa của các trường có ý nghĩa. Phải quy định rõ schema, kiểu dữ liệu, giá trị mặc định và cách chuẩn hóa. Không băm chuỗi ghép bằng dấu phân cách tùy ý hoặc JSON mà thứ tự và cách biểu diễn chưa được quy định.
+If authentication or approval evidence needs to be bound to the content, an `intentDigest` can be computed from a canonical representation of meaningful fields. Schema, data types, defaults, and canonicalization rules must be explicitly specified. Do not hash strings concatenated with arbitrary delimiters or JSON whose field ordering and representation are unspecified.
 
-Một digest trần không chứng minh người gửi có quyền. Tính toàn vẹn phải đến từ bản ghi server, MAC/chữ ký được kiểm chứng hoặc một cơ chế tin cậy tương đương. Token có chữ ký vẫn cần trạng thái phía server hoặc cơ chế khác để chống dùng lại và hỗ trợ thu hồi.
+A bare digest does not prove the sender has permission. Integrity must come from a server-side record, verified MAC/signature, or an equivalent trusted mechanism. Signed tokens still require server-side state or another mechanism to prevent replay and support revocation.
 
-Token phải được truyền qua kênh bảo mật, tránh xuất hiện trong URL, log, công cụ phân tích giao diện và thông báo lỗi. Hạn chế số lần thử theo chính sách; không khóa toàn bộ tài khoản vận hành chỉ vì một bên khác cố tình gửi sai token.
+Tokens must be transmitted over secure channels, avoiding exposure in URLs, logs, UI analytics tools, and error messages. Rate-limit failed attempts per policy; do not lock out an entire operational account solely because another party intentionally submitted wrong tokens.
 
-## 7. State machine và sự khác nhau giữa chấp nhận với hoàn tất
+## 7. State machine and the difference between acceptance and completion
 
-Vòng đời intent trong thiết kế minh họa:
+Intent lifecycle in the illustrative design:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> ISSUED: Tạo bản nội dung bất biến
-    ISSUED --> ACCEPTED: Kiểm tra hợp lệ và commit operation
-    ISSUED --> EXPIRED: Hết thời hạn
-    ISSUED --> REVOKED: Thu hồi hoặc hủy
-    ISSUED --> SUPERSEDED: Thay bằng đề xuất mới
+    [*] --> ISSUED: Create immutable content record
+    ISSUED --> ACCEPTED: Valid checks and operation committed
+    ISSUED --> EXPIRED: Time window elapsed
+    ISSUED --> REVOKED: Revoked or cancelled
+    ISSUED --> SUPERSEDED: Replaced by new proposal
     ACCEPTED --> [*]
     EXPIRED --> [*]
     REVOKED --> [*]
     SUPERSEDED --> [*]
 ```
 
-Một intent đã `ACCEPTED` không quay về `ISSUED`. Request gửi lại hợp lệ chỉ tra về operation đã có. Intent hết hạn được nhận diện khi xử lý request ngay cả khi tác vụ nền chưa cập nhật trường trạng thái thành `EXPIRED`.
+An `ACCEPTED` intent never returns to `ISSUED`. Valid retried requests only return the existing operation. An expired intent is recognized during request processing even if a background job has not updated the state field to `EXPIRED`.
 
-Operation mô tả tiến độ tác động sau khi được chấp nhận:
+The operation describes post-acceptance execution progress:
 
-| Trạng thái operation | Ý nghĩa minh họa |
+| Operation state | Illustrative meaning |
 | --- | --- |
-| `ACCEPTED` | Quyết định và chính sách tại nguồn dữ liệu có thẩm quyền đã commit. |
-| `PROPAGATING` | Hệ thống đang truyền chính sách đến các điểm cưỡng chế khác. |
-| `COMPLETED` | Đã đạt tiêu chí áp dụng được định nghĩa cho phạm vi này. |
-| `NEEDS_ATTENTION` | Có điểm chưa áp dụng hoặc không xác định được kết quả; cần xử lý tiếp. |
+| `ACCEPTED` | Decision and policy at the authoritative data source have committed. |
+| `PROPAGATING` | The system is propagating the policy to other enforcement points. |
+| `COMPLETED` | Application criteria defined for this scope have been met. |
+| `NEEDS_ATTENTION` | Some points have not applied it or outcome is undetermined; follow-up required. |
 
-Không dùng một trường `confirmed=true` để biểu diễn toàn bộ vòng đời. Nó không cho biết lệnh đã được tiếp nhận chưa, đã có tác động ở đâu và còn phần nào chưa hoàn tất.
+Do not use a `confirmed=true` field to represent the entire lifecycle. It does not tell whether the command was accepted, where effects have landed, or what parts remain unfinished.
 
-Nếu truyền chính sách thất bại sau commit, intent vẫn đã được sử dụng. Cần tiếp tục hoặc khắc phục operation hiện hữu thay vì cấp lại cùng token để tạo thêm một operation không liên quan.
+If policy propagation fails after commit, the intent has still been consumed. Continue or remediate the existing operation rather than reissuing the same token to create an unrelated operation.
 
-## 8. Thiết kế API minh họa
+## 8. Illustrative API design
 
-### 8.1. Chuẩn bị
+### 8.1. Prepare
 
 ```http
 POST /api/emergency-intents
@@ -239,12 +239,12 @@ Content-Type: application/json
 {
   "action": "FREEZE_OUTGOING_TRANSFERS",
   "targetId": "PAYMENT_SCOPE-17",
-  "reason": "Nghi ngờ tài khoản vận hành bị chiếm quyền",
+  "reason": "Suspected operational account takeover",
   "incidentRef": "INC-2048"
 }
 ```
 
-Backend kiểm tra quyền trên đối tượng, tải trạng thái thật và tạo intent. Response có thể gồm:
+The backend checks permission on the target, loads real state, and creates the intent. The response may include:
 
 ```json
 {
@@ -253,10 +253,10 @@ Backend kiểm tra quyền trên đối tượng, tải trạng thái thật và
   "tenantId": "T-17",
   "targetId": "PAYMENT_SCOPE-17",
   "expectedScopeVersion": 42,
-  "summary": "Chặn tiếp nhận chuyển tiền đi mới của PAYMENT_SCOPE-17",
+  "summary": "Block accepting new outgoing transfers for PAYMENT_SCOPE-17",
   "exclusions": [
-    "Không tự hủy lệnh đã tiếp nhận",
-    "Không đảo giao dịch hoàn tất"
+    "Does not automatically cancel accepted orders",
+    "Does not reverse completed transactions"
   ],
   "expiresAt": "2026-11-22T08:02:00Z",
   "confirmationToken": "<opaque-random-token>",
@@ -264,9 +264,9 @@ Backend kiểm tra quyền trên đối tượng, tải trạng thái thật và
 }
 ```
 
-Các chuỗi `<...>` chỉ là ký hiệu minh họa. Giao diện không tự quyết định bỏ `requiredChecks`; backend vẫn thực thi chính sách kể cả khi client sửa response trong bộ nhớ.
+Strings like `<...>` are illustrative placeholders only. The UI does not decide to skip `requiredChecks`; the backend still enforces policy even if the client modifies the response in memory.
 
-### 8.2. Xác nhận
+### 8.2. Confirm
 
 ```http
 POST /api/emergency-intents/eci-8f31/confirm
@@ -278,9 +278,9 @@ Idempotency-Key: eck-6c52b21e
 }
 ```
 
-Ngữ cảnh xác thực và bằng chứng xác thực tăng cường được kiểm chứng bởi backend. Nếu triển khai bằng chứng qua một trường request riêng, server phải xác minh nguồn phát hành, đối tượng được ràng buộc và thời hạn; không tin một cờ như `mfaPassed=true`.
+The authentication context and step-up authentication evidence are verified by the backend. If evidence is passed via a separate request field, the server must verify the issuer, bound target, and expiration; never trust a flag such as `mfaPassed=true`.
 
-Response sau commit:
+Post-commit response:
 
 ```json
 {
@@ -291,15 +291,15 @@ Response sau commit:
 }
 ```
 
-Vì còn theo dõi việc áp dụng trên các thành phần khác, ví dụ có thể trả HTTP `202 Accepted`. Nếu toàn bộ tác động đã hoàn tất đồng bộ, hợp đồng API có thể dùng mã thành công khác phù hợp. Không suy ra việc đóng băng đã hoàn tất chỉ từ một mã HTTP thành công.
+Because application across other components is still tracked, the example may return HTTP `202 Accepted`. If the entire effect completes synchronously, the API contract may use another appropriate success code. Never infer that a freeze is complete solely from a success HTTP status code.
 
-Endpoint tra cứu operation cũng phải kiểm tra quyền theo tenant và đối tượng. Biết `operationId` không đồng nghĩa được xem thông tin sự cố.
+The operation lookup endpoint must also enforce tenant and object-level authorization. Knowing `operationId` does not grant permission to view incident information.
 
-Nếu dùng cookie phiên, endpoint thay đổi trạng thái phải được bảo vệ chống CSRF theo thiết kế xác thực của ứng dụng. Một token xác nhận nghiệp vụ không mặc nhiên thay thế cơ chế CSRF. Các đường giao diện, CLI và API nội bộ phải đi qua cùng chính sách nghiệp vụ.
+If session cookies are used, state-changing endpoints must be protected against CSRF according to the application's authentication design. A business confirmation token does not implicitly replace CSRF protection. UI, CLI, and internal API paths must all pass through the same business policy.
 
-## 9. Thực thi nguyên tử: ví dụ bằng mã giả Java
+## 9. Atomic execution: Java pseudocode example
 
-Đoạn sau diễn tả ranh giới xử lý, không phải chương trình có thể chạy độc lập. Các lớp repository, transaction và kiểm tra bảo mật là giao diện minh họa. Ví dụ giả định intent, chính sách phạm vi, operation, dữ liệu phê duyệt và outbox nằm trong cùng cơ sở dữ liệu giao dịch.
+The snippet below describes processing boundaries, not a standalone runnable program. Repository, transaction, and security check classes are illustrative interfaces. The example assumes intent, scope policy, operation, approval data, and outbox reside in the same transactional database.
 
 ```java
 OperationReceipt confirm(ConfirmRequest request, RequestContext context) {
@@ -309,13 +309,13 @@ OperationReceipt confirm(ConfirmRequest request, RequestContext context) {
     return transactions.required(() -> {
         EmergencyIntent intent = intents.lockById(request.intentId());
 
-        // Không dùng actorId hoặc tenantId tự khai trong request body.
+        // Do not use actorId or tenantId self-declared in the request body.
         intent.requireOwner(session.actorId(), session.activeTenantId());
         authorizer.requireCurrentEmergencyPermission(session, intent);
         tokenVerifier.requireMatch(
             request.confirmationToken(), intent.confirmationTokenHash());
 
-        // Gửi lại chỉ trả operation cũ, không thực thi thêm tác động.
+        // Retries only return the prior operation, executing no additional effect.
         if (intent.state() == IntentState.ACCEPTED) {
             intent.requireAcceptedWithKey(key);
             return operations.loadAuthorizedReceipt(
@@ -335,14 +335,14 @@ OperationReceipt confirm(ConfirmRequest request, RequestContext context) {
         intent.requireNotExpiredAt(decisionTime);
         stepUp.requireValidBoundEvidence(session, intent, decisionTime);
 
-        // INSERT có UNIQUE(tenant_id, actor_id, idempotency_key).
+        // INSERT has UNIQUE(tenant_id, actor_id, idempotency_key).
         EmergencyOperation operation = operations.insert(
             intent, session.actorId(), key, decisionTime);
 
         scopes.freezeOutgoingTransfers(scope);
         intents.markAccepted(intent, operation.id(), key, decisionTime);
 
-        // Cùng transaction: thất bại ghi audit/outbox sẽ rollback thay đổi.
+        // Same transaction: audit/outbox failure rolls back the change.
         auditEvents.appendAccepted(operation, intent, session, scope);
         outbox.appendPolicyChanged(operation.id(), scope);
 
@@ -351,175 +351,175 @@ OperationReceipt confirm(ConfirmRequest request, RequestContext context) {
 }
 ```
 
-Những điều cần giữ khi hiện thực hóa:
+Requirements to preserve when implementing:
 
-1. `lockById` phải là khóa được cơ sở dữ liệu cưỡng chế, hoặc được thay bằng cơ chế so sánh phiên bản nguyên tử có xử lý xung đột. Khóa trong bộ nhớ của một tiến trình không bảo vệ nhiều instance.
-2. Mọi luồng ghi liên quan phải tuân thủ cùng thứ tự lấy khóa. Thiết kế cách tạo intent mới, hủy intent và thay chính sách để tránh vòng chờ khóa; xử lý deadlock theo chính sách retry rõ ràng.
-3. Kiểm tra thời hạn dùng đồng hồ đáng tin cậy phía server và thực hiện gần quyết định ghi, sau khi đã chờ các khóa quan trọng. Ranh giới hiệu lực của ví dụ là thời điểm quyết định chấp nhận trong transaction.
-4. `requireMatch` phải xử lý token theo cách tránh lộ bí mật và dùng cách so sánh phù hợp cho dữ liệu mật mã. Không lưu token gốc vào nhật ký.
-5. Các kiểm tra trong transaction phải dựa trên dữ liệu cục bộ hoặc bằng chứng đã xác minh phù hợp. Không giữ khóa trong khi chờ người dùng nhập OTP hoặc gọi một dịch vụ từ xa kéo dài.
-6. Lỗi phải khiến toàn bộ transaction rollback. Chỉ trả thành công sau khi transaction đã commit thành công.
-7. Unique constraint là hàng rào cuối cùng cho khóa idempotency. Khi vi phạm do tranh chấp, rollback rồi tra cứu operation trong transaction mới; chỉ trả kết quả cũ nếu cùng danh tính, phạm vi và cùng intent. Trường hợp khác là xung đột khóa.
+1. `lockById` must be a database-enforced lock, or replaced by an atomic version-comparison mechanism with conflict handling. In-process locks within one instance do not protect multiple instances.
+2. All related write paths must follow the same lock acquisition order. Design intent creation, cancellation, and policy updates to avoid lock cycles; handle deadlocks with an explicit retry policy.
+3. Expiration checks use a trusted server-side clock and execute near the write decision, after waiting on critical locks. The validity boundary in this example is the acceptance decision time inside the transaction.
+4. `requireMatch` must handle tokens without leaking secrets and use an appropriate comparison method for cryptographic data. Never log the raw token.
+5. Checks inside the transaction must rely on local data or appropriately verified evidence. Never hold locks while waiting for a user to enter an OTP or calling a slow remote service.
+6. Errors must roll back the entire transaction. Return success only after the transaction has committed successfully.
+7. The unique constraint is the final barrier for the idempotency key. On a contention violation, roll back and look up the operation in a new transaction; return the prior result only for the same identity, scope, and intent. Other cases are key conflicts.
 
-Đoạn mã chỉ minh họa hành động đóng băng. Nếu bổ sung các hành động khác, phải có bộ xử lý và bất biến riêng; không nhận tên hàm hoặc câu lệnh tùy ý từ client.
+The snippet only illustrates the freeze action. When adding other actions, provide dedicated handlers and invariants; never accept arbitrary function names or commands from the client.
 
-### 9.1. Quyền bị thu hồi giữa hai bước
+### 9.1. Permission revoked between the two steps
 
-Intent được tạo lúc 10:00 không bảo đảm người đó vẫn có quyền lúc 10:01. Cổng thực thi phải kiểm tra lại quyền và hiệu lực quyền khẩn cấp.
+An intent created at 10:00 does not guarantee the person still has permission at 10:01. The execution gate must re-check authorization and emergency grant validity.
 
-Nếu nguồn quyền nằm trong dịch vụ khác, không thể coi việc đọc quyền từ xa và commit cơ sở dữ liệu cục bộ là một transaction nguyên tử. Cần định nghĩa thời điểm quyết định quyền, độ trễ thu hồi được chấp nhận và cơ chế phiên bản hoặc bằng chứng quyền. Nếu nghiệp vụ đòi hỏi thu hồi có hiệu lực chặt chẽ, kiến trúc phải cung cấp cơ chế phối hợp đáp ứng điều đó.
+If the authorization source lives in another service, reading remote permissions and committing a local database cannot be treated as a single atomic transaction. Define the authority decision point, acceptable revocation delay, and versioning or grant-evidence mechanism. If business rules demand strict revocation enforcement, the architecture must provide coordination mechanisms meeting that requirement.
 
-### 9.2. Tránh TOCTOU trên chính hành vi chuyển tiền
+### 9.2. Avoiding TOCTOU on transfers themselves
 
-Khóa intent chỉ bảo vệ xác nhận. Nó không tự ngăn một luồng chuyển tiền đọc trạng thái “đang mở” rồi ghi lệnh sau khi đóng băng đã có hiệu lực.
+Locking the intent only protects confirmation. It does not by itself prevent a transfer flow from reading an “open” state and writing an order after the freeze has taken effect.
 
-Để giữ bất biến “không chấp nhận lệnh mới sau mốc đóng băng”, luồng tiếp nhận chuyển tiền cũng phải phối hợp với chính sách phạm vi: ví dụ kiểm tra dưới cùng cơ chế khóa và transaction, hoặc dùng một cổng tiếp nhận có kiểm tra phiên bản nguyên tử. Phải xác định điểm mà lệnh chuyển tiền được coi là đã chấp nhận.
+To preserve the invariant “accept no new orders after the freeze cutoff”, the transfer intake flow must also coordinate with the scope policy: for example, checking under the same locking and transaction mechanism, or using an intake gate with atomic version checking. Define the exact point at which a transfer order is considered accepted.
 
-Nếu các điểm cưỡng chế dùng bản sao hoặc cache, tồn tại độ trễ truyền chính sách. Khi chưa giải quyết được độ trễ đó, giao diện và runbook phải thể hiện đúng phạm vi đã chặn; không tuyên bố hệ thống đã đóng băng tức thời ở mọi nơi.
+If enforcement points use replicas or caches, policy propagation delay exists. When that delay cannot be eliminated, the UI and runbooks must accurately state the blocked scope; do not claim the system froze instantaneously everywhere.
 
-## 10. Chống gửi lặp và xử lý kết quả không rõ ràng
+## 10. Preventing duplicate submissions and handling ambiguous outcomes
 
-Ba lớp bảo vệ phục vụ ba mục đích khác nhau:
+Three defense layers serve three distinct purposes:
 
-| Lớp | Mục đích |
+| Layer | Purpose |
 | --- | --- |
-| Intent chỉ được chấp nhận một lần | Ngăn một bản xác nhận tạo nhiều operation, kể cả khi client đổi khóa idempotency. |
-| Khóa idempotency | Liên kết những lần gửi lại của cùng một yêu cầu và phát hiện tái sử dụng khóa sai nội dung. |
-| Khóa dữ liệu hoặc kiểm tra phiên bản | Ngăn các yêu cầu cạnh tranh cùng vượt qua điều kiện nghiệp vụ trên một đối tượng. |
+| Intent accepted at most once | Prevent one confirmation record from creating multiple operations, even if the client changes the idempotency key. |
+| Idempotency key | Link retries of the same request and detect key reuse with mismatched content. |
+| Data locking or version checks | Prevent competing requests from simultaneously passing business conditions on one object. |
 
-Một chính sách retry rõ ràng có thể là:
+An explicit retry policy can be:
 
-- Cùng intent và cùng khóa, operation đã tồn tại: trả lại cùng operation sau khi kiểm tra quyền truy cập hiện tại.
-- Cùng intent đã được chấp nhận nhưng khác khóa: trả xung đột, không tạo operation thứ hai.
-- Cùng khóa nhưng intent khác: trả xung đột, không lấy kết quả của intent cũ làm kết quả mới.
-- Intent chưa dùng nhưng đã hết hạn: từ chối chấp nhận lần đầu; yêu cầu xem trước nội dung mới.
+- Same intent and same key, operation already exists: return the same operation after checking current access rights.
+- Same intent already accepted but different key: return conflict; do not create a second operation.
+- Same key but different intent: return conflict; do not return the old intent's result as a new result.
+- Intent unused but expired: reject first-time acceptance; require previewing new content.
 
-Thời hạn intent kiểm soát việc chấp nhận lần đầu. Nó không buộc hệ thống từ chối tra cứu kết quả của operation đã chấp nhận trước đó. Request gửi lại trong ví dụ được xử lý như truy xuất kết quả cũ, không tiêu thụ token để tạo thêm hành động.
+Intent expiration controls first-time acceptance. It does not force the system to refuse looking up the result of a previously accepted operation. Retried requests in this example are handled as retrieving the prior outcome, without consuming the token to create another action.
 
-Tình huống thường gặp:
+Common scenario:
 
 ```text
-1. Server commit operation eop-901.
-2. Kết nối đứt trước khi client nhận response.
-3. Client gửi lại cùng intent và cùng Idempotency-Key.
-4. Server trả eop-901; không đóng băng thêm lần nữa.
+1. Server commits operation eop-901.
+2. Connection drops before the client receives the response.
+3. Client resends the same intent and same Idempotency-Key.
+4. Server returns eop-901; does not freeze again.
 ```
 
-Với hệ thống phân tán, outbox giúp ghi thay đổi cục bộ và ý định phát sự kiện trong cùng transaction. Worker có thể gửi sự kiện nhiều lần; phía nhận phải xử lý trùng theo định danh sự kiện hoặc operation. Nếu gửi cho một dịch vụ bên ngoài, cần dùng cơ chế idempotency của dịch vụ đó hoặc đối soát khi kết quả không rõ ràng. Không tuyên bố “exactly once” cho toàn bộ hệ thống chỉ vì endpoint có một khóa idempotency.
+In distributed systems, an outbox records local changes and event-emission intent in the same transaction. Workers may deliver events multiple times; receivers must deduplicate by event or operation identifier. When sending to an external service, use that service's idempotency mechanism or reconcile when outcomes are unclear. Never claim “exactly once” across the entire system solely because an endpoint has an idempotency key.
 
-Thời gian giữ bản ghi idempotency, operation và dấu vết intent đã sử dụng phải bao phủ cửa sổ retry được công bố. Không xóa dấu vết rồi vô tình cho phép một yêu cầu cũ tạo lại tác động.
+Retention of idempotency records, operations, and used intent trails must cover the published retry window. Do not purge trails and inadvertently allow an old request to recreate an effect.
 
-## 11. Thiết kế màn hình xác nhận để giảm sai sót
+## 11. Designing the confirmation screen to reduce errors
 
-Một màn hình hữu ích cần cho người vận hành kiểm tra nhanh:
+A helpful screen lets the operator quickly verify:
 
-- Tên hành động cụ thể và hướng chuyển trạng thái, chẳng hạn “đang mở → đóng băng”.
-- Tenant, môi trường và đối tượng với tên dễ đọc cùng mã định danh.
-- Phạm vi tác động và phần không nằm trong tác động.
-- Lý do, mã sự cố và điều kiện phê duyệt hiện hành.
-- Thời hạn xác nhận và cách xem tiến độ sau khi gửi.
+- The specific action name and state transition direction, such as “enabled → frozen”.
+- Tenant, environment, and target object with human-readable names and identifiers.
+- Impact scope and what is excluded from the impact.
+- Reason, incident reference, and current approval conditions.
+- Confirmation expiration and how to check progress after submission.
 
-Nút nên mang tên hành động như “Đóng băng chuyển tiền đi của T-17” thay vì “OK”. Có thể yêu cầu nhập mã tenant hoặc một cụm xác nhận đối với thao tác dễ nhầm, nhưng backend không được coi việc gõ đúng cụm từ là bằng chứng phân quyền.
+Buttons should bear the action name such as “Freeze outgoing transfers for T-17” instead of “OK”. Typing a tenant code or confirmation phrase may be required for easily confused operations, but the backend must not treat typing the correct phrase as proof of authorization.
 
-Vô hiệu hóa nút sau khi nhấn giúp giảm nhấp đúp. Backend vẫn phải chống gửi lặp vì người dùng có thể dùng nhiều tab, CLI hoặc yêu cầu được gửi lại bởi hạ tầng mạng.
+Disabling the button after click helps reduce double-clicks. The backend must still prevent duplicate submissions because users may open multiple tabs, use the CLI, or have requests retried by network infrastructure.
 
-Khi phiên bản chính sách thay đổi, cần hiển thị bản xem trước mới và yêu cầu người dùng chấp thuận lại. Không âm thầm thay phạm vi rồi tái sử dụng lần xác nhận cũ. Khi intent hết hạn, thông báo rõ cần chuẩn bị lại; tránh gửi lệnh tự động chỉ vì client đã lấy được token mới.
+When the policy version changes, display a new preview and require the user to approve again. Never silently swap scope and reuse an old confirmation. When an intent expires, clearly inform the user to prepare again; avoid silently resubmitting automatically just because the client fetched a new token.
 
-Sau khi gửi, hiển thị trạng thái đúng hợp đồng: “Đã ghi nhận, đang áp dụng” nếu còn truyền chính sách. Nếu hết thời gian chờ response, cho phép tra cứu hoặc gửi lại cùng định danh yêu cầu. Không hướng dẫn người dùng tạo nhiều yêu cầu mới để thử vận may.
+After submission, display status matching the contract: “Accepted, applying” while policy is still propagating. If a response times out, allow querying status or retrying with the same request identifier. Do not instruct users to submit multiple new requests to try their luck.
 
-Giao diện cần hỗ trợ bàn phím, công nghệ hỗ trợ và khả năng phân biệt hành động mà không chỉ dựa vào màu sắc. Kiểm tra khả năng tiếp cận giúp giảm nhầm lẫn trong điều kiện áp lực.
+The interface should support keyboards, assistive technologies, and distinguishing actions without relying solely on color. Accessibility checks help reduce mistakes under pressure.
 
-## 12. Xác thực tăng cường, phê duyệt và quyền khẩn cấp
+## 12. Step-up authentication, approval, and emergency authority
 
-### 12.1. Xác thực tăng cường phải được backend đánh giá
+### 12.1. Step-up authentication must be evaluated by the backend
 
-Tùy rủi ro, server có thể yêu cầu xác thực lại bằng một phương thức đã đăng ký. Bằng chứng cần có độ mới phù hợp và được ràng buộc với phiên, người dùng và nội dung thao tác theo thiết kế. Không cho client chọn phương thức yếu hơn chính sách đang yêu cầu.
+Depending on risk, the server may require re-authentication using a registered method. Evidence needs appropriate freshness and must be bound to the session, user, and operation content per design. Do not let the client choose a weaker method than the policy currently requires.
 
-OWASP nêu việc dùng MFA cho các hành động nhạy cảm và yêu cầu các yếu tố độc lập. Với hành động khẩn cấp, việc chọn phương thức và thời gian hiệu lực phải theo mô hình rủi ro của hệ thống. [OWASP Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html).
+OWASP describes using MFA for sensitive actions and requiring independent factors. For emergency actions, method selection and validity window must follow the system's risk model. [OWASP Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html).
 
-Không lưu OTP, token xác nhận hoặc bằng chứng xác thực có thể phát lại trong log. Chỉ lưu thông tin kiểm toán cần thiết như mã lần xác thực, thời điểm và loại phương thức đã được kiểm chứng.
+Do not store OTPs, confirmation tokens, or replayable authentication proofs in logs. Store only necessary audit details such as the authentication event ID, timestamp, and verified method type.
 
-### 12.2. Phê duyệt không thể chỉ là một cờ
+### 12.2. Approval cannot be just a flag
 
-Nếu chính sách yêu cầu người thứ hai phê duyệt:
+If policy requires a second approver:
 
-- Người phê duyệt phải có quyền trên đúng phạm vi và đáp ứng yêu cầu độc lập với người đề xuất.
-- Bản phê duyệt phải gắn với phiên bản hoặc digest của nội dung đề xuất.
-- Phê duyệt phải còn hiệu lực khi tiếp nhận thực thi.
-- Sửa đối tượng hoặc tham số quan trọng phải làm phê duyệt cũ không còn đáp ứng yêu cầu.
-- Backend kiểm tra các điều kiện này; không nhận `approved=true` từ client làm bằng chứng.
+- The approver must hold authority over the exact scope and satisfy independence from the proposer.
+- The approval record must be bound to the version or digest of the proposal content.
+- The approval must still be valid at execution acceptance time.
+- Editing the target or critical parameters must render the old approval no longer sufficient.
+- The backend enforces these checks; do not accept `approved=true` from the client as evidence.
 
-Không mặc định mọi hành động khẩn cấp đều phải chờ hai người. Ví dụ, một tổ chức có thể cho phép một người trực đã được cấp quyền đóng băng ngay để hạn chế tổn thất, sau đó bắt buộc rà soát. Việc mở lại chuyển tiền có thể đòi hỏi phê duyệt độc lập trước khi thực thi. Đây là lựa chọn chính sách cần được xác định trước sự cố, không phải quyết định tùy hứng trong endpoint.
+Do not assume every emergency action must wait for two people. For example, an organization may allow an authorized on-call responder to freeze immediately to limit loss, followed by mandatory review. Unfreezing transfers might require independent approval prior to execution. This is a policy choice to be decided before an incident, not an ad-hoc decision inside an endpoint.
 
-### 12.3. Break-glass phải có giới hạn định trước
+### 12.3. Break-glass must have predefined bounds
 
-Quyền khẩn cấp có kiểm soát cần xác định người được sử dụng, điều kiện kích hoạt, hành động được phép, phạm vi, thời hạn và trách nhiệm rà soát. Một tham số `emergency=true` hoặc header bí mật không đủ để cấp quyền vượt quy trình.
+Controlled emergency authority must specify who may use it, trigger conditions, permitted actions, scope, duration, and review obligations. An `emergency=true` parameter or secret header is insufficient to grant workflow-bypass privileges.
 
-Nếu hạ tầng xác thực hay phê duyệt bị lỗi, hành vi dự phòng phải được thiết kế từ trước. Một đường dự phòng được cho phép vẫn cần danh tính, phạm vi và bằng chứng kiểm toán phù hợp. Không cho phép bất kỳ request nào bỏ kiểm tra chỉ vì dịch vụ phụ thuộc trả lỗi.
+If authentication or approval infrastructure fails, fallback behavior must be designed in advance. An authorized fallback path still requires appropriate identity, scope, and audit evidence. Never allow any request to skip checks solely because a dependent service returned an error.
 
-Trong ví dụ transaction cục bộ, nếu không lưu được sự kiện kiểm toán bền vững thì thay đổi không được commit. Nếu tổ chức cần một cơ chế dự phòng khác để duy trì ứng cứu, phải thiết kế nơi ghi bền vững và quy trình đối soát riêng; không chỉ bỏ qua exception ghi log.
+In the local transaction example, if a durable audit event cannot be saved, the change does not commit. If the organization requires an alternative fallback mechanism to sustain response, a dedicated durable store and reconciliation process must be designed; do not merely ignore log-writing exceptions.
 
-## 13. Các tình huống tấn công logic cần kiểm thử
+## 13. Logic attack scenarios to test
 
-Kiểm thử qua API và kiểm tra dữ liệu bền vững, không chỉ kiểm tra nút trên giao diện hoặc mã HTTP trả về.
+Test through APIs and inspect persisted data, not just UI buttons or returned HTTP codes.
 
-| Tình huống | Cách tạo trong môi trường kiểm thử | Kết quả cần xác minh |
+| Scenario | How to construct in test environment | Result to verify |
 | --- | --- | --- |
-| Bỏ qua bước chuẩn bị | Gửi xác nhận với intent không tồn tại hoặc gọi đường thực thi không qua cổng xác nhận. | Không có thay đổi phạm vi, operation hay sự kiện truyền chính sách hợp lệ mới. |
-| Sửa hành động sau xem trước | Thêm `action=UNFREEZE_OUTGOING_TRANSFERS` vào body xác nhận intent đóng băng. | Schema từ chối; không nhận tham số mới làm nội dung thực thi. |
-| Đổi tenant hoặc đối tượng | Dùng intent của `T-17` trong phiên tenant khác hoặc thay mã đích. | Bị từ chối; không lộ thông tin nhạy cảm của tenant khác. |
-| Dùng intent của người khác | Gửi token và intent qua tài khoản thứ hai. | Kiểm tra chủ thể thất bại dù token có cấu trúc hợp lệ. |
-| Token giả hoặc thiếu | Gửi token không khớp. | Không chuyển trạng thái nghiệp vụ; có kiểm soát số lần thử. |
-| Hết hạn | Dùng đồng hồ kiểm thử vượt `expiresAt`, rồi xác nhận lần đầu. | Không tạo operation; không phụ thuộc job nền cập nhật `EXPIRED`. |
-| Quyền bị thu hồi | Tạo intent rồi thu hồi quyền khẩn cấp trước khi xác nhận. | Cổng thực thi áp dụng chính sách thu hồi đã công bố; không dùng snapshot quyền cũ tùy tiện. |
-| Trạng thái đã thay đổi | Tăng phiên bản phạm vi từ 42 lên 43 trước khi xác nhận. | Intent cũ không thay đổi phạm vi theo nội dung chưa được xác nhận lại. |
-| Phê duyệt không đúng bản | Phê duyệt đề xuất A rồi tạo đề xuất B với tham số khác. | Phê duyệt A không thỏa yêu cầu của B. |
-| Nhấp đúp hoặc hai request song song | Gửi cùng intent và cùng khóa bằng hai kết nối. | Cùng operation được trả về; chỉ một lần chuyển trạng thái được commit. |
-| Cố vượt chống lặp | Gửi đồng thời cùng intent với hai khóa khác nhau. | Tối đa một operation được chấp nhận; request còn lại nhận xung đột. |
-| Tái sử dụng khóa | Dùng cùng khóa cho hai intent khác nhau trong cùng phạm vi khóa. | Unique constraint và kiểm tra nội dung ngăn việc dùng kết quả sai hoặc tạo thêm tác động. |
-| Mất response sau commit | Cho transaction commit nhưng ngắt kết nối trả lời. | Gửi lại cùng yêu cầu trả operation cũ, không thực thi thêm. |
-| Lỗi trước commit | Gây lỗi khi ghi audit/outbox trong transaction. | Chính sách, operation và trạng thái intent cùng rollback. |
-| Lỗi sau commit | Cho worker truyền chính sách lỗi hoặc nhận timeout từ đích. | Operation giữ dấu vết, cho thấy phần chưa hoàn tất; retry có chống trùng. |
-| Cạnh tranh với tiếp nhận chuyển tiền | Cho luồng chuyển tiền và luồng đóng băng chạy đồng thời tại cổng tiếp nhận. | Thứ tự chấp nhận tuân theo mốc hiệu lực đã định nghĩa; không có lệnh vượt qua bằng trạng thái đọc cũ. |
-| Mở lại trái quy trình | Dùng intent hoặc quyền chỉ dành cho đóng băng để yêu cầu mở lại. | Bị từ chối; quy trình mở lại kiểm tra quyền và phê duyệt riêng. |
+| Bypass preparation step | Submit confirmation with nonexistent intent or call execution path without confirmation gate. | No scope changes, operations, or new valid policy propagation events. |
+| Modify action after preview | Add `action=UNFREEZE_OUTGOING_TRANSFERS` to the freeze intent confirmation body. | Schema rejects; new parameter is not accepted as execution content. |
+| Swap tenant or target | Use an intent from `T-17` in another tenant session or change target ID. | Rejected; sensitive information of other tenants is not leaked. |
+| Use another person's intent | Submit token and intent via a second account. | Subject check fails even if token format is valid. |
+| Forged or missing token | Submit mismatched token. | No business state transition; retry attempt rate limiting applies. |
+| Expiration | Advance test clock past `expiresAt`, then confirm for the first time. | No operation created; does not rely on background job setting `EXPIRED`. |
+| Revoked permission | Create intent then revoke emergency permission before confirming. | Execution gate enforces published revocation policy; does not rely arbitrarily on stale permission snapshots. |
+| State changed | Increment scope version from 42 to 43 before confirming. | Old intent does not mutate scope under unconfirmed content. |
+| Approval version mismatch | Approve proposal A then create proposal B with different parameters. | Approval A does not satisfy B's requirement. |
+| Double-click or parallel requests | Send same intent and same key over two connections. | Same operation returned; only one state transition committed. |
+| Attempt to bypass deduplication | Concurrently send same intent with two different keys. | At most one operation accepted; other request receives conflict. |
+| Key reuse | Use same key for two different intents in the same key scope. | Unique constraint and content check prevent returning wrong result or creating extra effects. |
+| Lost response after commit | Let transaction commit then drop response connection. | Retrying the same request returns old operation, no extra execution. |
+| Pre-commit failure | Inject failure when writing audit/outbox inside transaction. | Policy, operation, and intent state all roll back together. |
+| Post-commit failure | Fail policy propagation worker or simulate timeout from target. | Operation retains trail showing incomplete parts; retries are deduplicated. |
+| Race with transfer intake | Run transfer intake flow and freeze flow concurrently at intake gate. | Acceptance order obeys defined effective cutoff; no order slips past via stale read. |
+| Unauthorized reopen | Use freeze-only intent or permission to request unfreezing. | Rejected; reopen workflow checks separate permission and approval. |
 
-Với kiểm thử tranh chấp, dùng barrier hoặc cơ chế đồng bộ tại các điểm đọc và ghi để tạo thứ tự có thể lặp lại. Gửi hai request nối tiếp không chứng minh được tính đúng đắn khi chạy đồng thời.
+For race tests, use barriers or synchronization primitives at read and write points to produce repeatable orderings. Sending two sequential requests does not prove correctness under concurrency.
 
-Các điều cần quan sát sau test thành công bao gồm: số operation, trạng thái intent, phiên bản phạm vi, số lần chuyển trạng thái và số sự kiện logic tương ứng. Một sự kiện có thể được giao nhiều lần; mục tiêu là không tạo thêm tác động nghiệp vụ vì giao trùng.
+Metrics to observe after a passing test include: operation count, intent state, scope version, state transition count, and corresponding logical event count. An event may be delivered multiple times; the goal is not creating extra business effects from duplicate delivery.
 
-## 14. Kiểm toán và theo dõi vận hành
+## 14. Auditing and operational monitoring
 
-Mỗi quyết định được chấp nhận nên có đủ dữ liệu để liên kết:
+Each accepted decision should have sufficient data to correlate:
 
-- `intentId`, `operationId`, mã sự cố và mã tương quan request.
-- Người đề xuất, người xác nhận và người phê duyệt nếu có.
-- Tenant, đối tượng, hành động và phiên bản nội dung.
-- Trạng thái trước và sau, phiên bản chính sách, thời điểm quyết định.
-- Kết quả kiểm tra quyền, thông tin xác thực tăng cường cần thiết cho truy vết và lý do từ chối đã chuẩn hóa.
-- Tiến độ truyền chính sách, lỗi tại từng điểm và hành động khắc phục.
+- `intentId`, `operationId`, incident reference, and request correlation ID.
+- Proposer, confirmer, and approver if any.
+- Tenant, target object, action, and content version.
+- Before and after states, policy version, and decision timestamp.
+- Authorization check results, step-up authentication details needed for traceability, and normalized denial reasons.
+- Policy propagation progress, per-target errors, and remediation actions.
 
-Tách bằng chứng kiểm toán bền vững khỏi log chẩn đoán thông thường. Hạn chế quyền sửa/xóa và quyền đọc vì thông tin sự cố có thể nhạy cảm. Lý do nhập tự do cần giới hạn độ dài, xử lý ký tự khi hiển thị và tránh chứa bí mật.
+Separate durable audit evidence from ordinary diagnostic logs. Restrict modify/delete permissions and read permissions because incident details can be sensitive. Free-text reasons should have length limits, proper output escaping when displayed, and avoid containing secrets.
 
-Với request bị từ chối hoặc transaction rollback, cần một đường ghi sự kiện an ninh phù hợp; bản ghi nằm trong transaction bị rollback sẽ không còn. Đường ghi này không được vô tình thực hiện tác động nghiệp vụ thay cho request thất bại.
+For denied requests or rolled-back transactions, an appropriate security event logging path is needed; records inside a rolled-back transaction will not survive. That logging path must not inadvertently execute the business effect on behalf of the failed request.
 
-Những tín hiệu có ích gồm: số intent tạo và hết hạn, số token sai, số xung đột phiên bản, số lần phát hiện gửi lại, thời gian từ chấp nhận đến hoàn tất và số operation cần can thiệp. Cảnh báo cần gắn với hành vi, chẳng hạn một tài khoản thử nhiều tenant hoặc tạo hàng loạt intent mà không xác nhận.
+Useful signals include: intents created and expired, invalid token counts, version conflicts, detected replay rates, time from acceptance to completion, and operations needing intervention. Alerts should tie to behavior, such as one account probing multiple tenants or creating bulk intents without confirming.
 
-## 15. Bài tập vận dụng
+## 15. Practice exercise
 
-Giả sử người trực đã xem bản đóng băng của `T-17` ở phiên bản 42. Sau đó một người khác thay phạm vi áp dụng và tạo phiên bản 43. Người trực vẫn nhấn xác nhận trên tab cũ; response bị mất và trình duyệt gửi lại yêu cầu.
+Suppose an on-call responder viewed the freeze preview for `T-17` at version 42. Afterward, someone else changed the target scope and created version 43. The responder still clicks confirm on the old tab; the response is lost and the browser retries the request.
 
-Hãy xác định:
+Determine:
 
-1. Request lần đầu phải dùng phiên bản 42 hay tự nâng lên 43?
-2. Nếu chưa commit operation, request gửi lại có được bỏ qua kiểm tra trạng thái không?
-3. Nếu operation đã commit trước khi mất response, cần trả gì?
-4. Khi một điểm cưỡng chế chưa nhận chính sách mới, giao diện nên thông báo thế nào?
+1. Should the first request use version 42 or automatically upgrade to 43?
+2. If the operation has not committed yet, may the retried request skip state checks?
+3. If the operation committed before the response was lost, what should be returned?
+4. When one enforcement point has not yet received the new policy, how should the UI report it?
 
-Định hướng xử lý:
+Solution guidelines:
 
-- Không tự nâng đề xuất sang phiên bản 43. Nội dung đã thay đổi cần được xem lại và xác nhận bằng intent mới.
-- Khi chưa có operation được chấp nhận, mọi điều kiện thực thi vẫn phải được kiểm tra. Khóa idempotency không tạo ra ngoại lệ cho phiên bản hoặc quyền.
-- Khi đã commit với cùng intent và cùng khóa, trả operation cũ sau kiểm tra quyền phù hợp; không tạo thêm tác động.
-- Hiển thị việc áp dụng chưa hoàn tất cùng phạm vi hoặc thành phần còn chờ. Chỉ báo hoàn tất khi đạt tiêu chí đã định nghĩa.
+- Do not auto-upgrade the proposal to version 43. Changed content must be reviewed and confirmed with a new intent.
+- When no accepted operation exists yet, all execution conditions must still be checked. An idempotency key does not create an exception for version or authorization.
+- Once committed with the same intent and same key, return the old operation after appropriate authorization checks; create no additional effects.
+- Display that application is incomplete along with the pending scope or components. Indicate completion only when the defined criteria are met.
 
-Xác nhận hành động khẩn cấp bảo vệ nghiệp vụ khi backend ràng buộc sự chấp thuận với đúng nội dung, kiểm tra lại điều kiện tại điểm thực thi và ghi nhận quyết định có kiểm soát tranh chấp. Khả năng tra cứu kết quả, chống gửi lặp và theo dõi phạm vi thực sự đã áp dụng giúp người vận hành hành động nhanh mà vẫn giữ được các bất biến quan trọng.
+Emergency action confirmation protects business operations when the backend binds consent to exact content, re-checks conditions at execution time, and records decisions with concurrency controls. Result lookup, duplicate prevention, and tracking the actually enforced scope enable operators to act quickly while preserving critical invariants.

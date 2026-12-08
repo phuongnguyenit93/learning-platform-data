@@ -1,124 +1,124 @@
-# Reindex từ cluster khác và điều kiện truy cập an toàn trong Elasticsearch
+# Reindexing from Another Cluster and Safe Access Conditions in Elasticsearch
 
-Khi chuyển dữ liệu giữa hai Elasticsearch cluster, có thể cần nâng cấp phiên bản, tách môi trường, chuyển workload sang hạ tầng mới, đổi mapping/analyzer hoặc hợp nhất dữ liệu. **Remote reindex** cho phép cluster đích đọc document từ một cluster nguồn qua HTTP và ghi chúng vào index đích. Thao tác này hữu ích, nhưng đòi hỏi chuẩn bị đúng **mạng, danh sách host được phép, TLS, xác thực, quyền truy cập, mapping đích và quy trình đồng bộ dữ liệu**.
+When migrating data between two Elasticsearch clusters, you may need to upgrade versions, isolate environments, move workloads to new infrastructure, change mappings/analyzers, or consolidate data. **Remote reindex** allows the destination cluster to read documents from a source cluster over HTTP and write them into a destination index. This is powerful, but it requires properly configuring **networking, allowed host lists, TLS, authentication, permissions, destination mappings, and data synchronization workflows**.
 
-Bài thuộc chương **Thao tác hàng loạt** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Nội dung kết nối REST API, bulk indexing, mapping, analyzer, Query DSL, quản trị shard, bảo mật, backup và tích hợp Java/Spring Data Elasticsearch. Mục tiêu là giúp bạn thực hiện một lần di chuyển có kiểm soát, có thể quan sát tiến độ và xác minh kết quả trước khi chuyển ứng dụng sang cluster mới.
+This lesson belongs to the **Bulk Operations** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. It connects the REST API, bulk indexing, mappings, analyzers, Query DSL, shard management, security, backups, and Java/Spring Data Elasticsearch integration. The goal is to help you execute controlled migrations with observable progress and thorough verification before switching applications to the new cluster.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích remote reindex hoạt động từ **cluster đích gọi sang cluster nguồn**, phân biệt với Cross-cluster Search (CCS), Cross-cluster Replication (CCR) và snapshot/restore.
-2. Chuẩn bị network, `reindex.remote.whitelist`, TLS và xác thực Basic/API key đúng chỗ.
-3. Cấp quyền tối thiểu cho tài khoản nguồn và tài khoản gọi API trên cluster đích.
-4. Tạo index đích với settings/mappings/templates cần thiết trước khi sao chép.
-5. Chạy `_reindex` từ remote với query filter, batch size, timeout, throttling, async task và kiểm tra lỗi.
-6. Hiểu version conflict, `op_type`, external versioning, routing, giới hạn slicing và yêu cầu riêng của data stream.
-7. Thiết kế đồng bộ các ghi phát sinh trong lúc migration, xác minh dữ liệu và cutover ứng dụng an toàn.
+1. Explain how remote reindex connects from the **destination cluster to the source cluster**, and distinguish it from Cross-cluster Search (CCS), Cross-cluster Replication (CCR), and snapshot/restore.
+2. Properly prepare networking, `reindex.remote.whitelist`, TLS, and Basic/API key authentication.
+3. Grant least-privilege permissions for both the remote source account and the destination API caller.
+4. Create the destination index with required settings, mappings, and templates before copying data.
+5. Run `_reindex` from a remote source with query filters, batch sizes, timeouts, throttling, async tasks, and error checks.
+6. Understand version conflicts, `op_type`, external versioning, routing, slicing limitations, and data stream requirements.
+7. Design catch-up sync for ongoing writes during migration, verify data, and cut over applications safely.
 
-> **Phạm vi phiên bản:** Các ví dụ REST API cơ bản phù hợp với Elasticsearch 8.19 và các phiên bản 9.x có hỗ trợ tương ứng. Tên setting `reindex.remote.whitelist` vẫn xuất hiện trong tài liệu Elastic hiện hành. Một số chi tiết phân trang, xác thực API key và giới hạn Elastic Cloud Serverless thay đổi theo phiên bản/deployment; bài sẽ chỉ rõ chỗ cần kiểm tra lại. Không giả định mọi cấu hình self-managed đều dùng được trên Serverless.
+> **Version scope:** Basic REST API examples apply to Elasticsearch 8.19 and corresponding 9.x versions. The setting name `reindex.remote.whitelist` remains in current Elastic documentation. Certain pagination details, API key authentication options, and Elastic Cloud Serverless limits vary by version and deployment; this lesson highlights what to double-check. Never assume every self-managed configuration works on Serverless.
 
-## 1. Remote reindex là gì?
+## 1. What Is Remote Reindex?
 
-Reindex API lấy nội dung `_source` của document từ nguồn, sau đó index document vào đích. Với remote reindex, **request `_reindex` được gửi đến cluster đích**; chính các node đích kết nối HTTP đến cluster nguồn để đọc dữ liệu.
+The Reindex API retrieves document `_source` content from a source and indexes those documents into a destination. With remote reindex, **the `_reindex` request is sent to the destination cluster**; the destination nodes themselves open HTTP connections to the source cluster to read data.
 
 ```text
-                 Ứng dụng / Admin
+               Application / Admin
                         |
                         | POST /_reindex
                         v
                DESTINATION CLUSTER
-             (cluster nhận dữ liệu mới)
+             (cluster receiving new data)
                         |
             +-----------+-----------+
             |                       |
-     Kiểm tra allowlist        Xác thực TLS/HTTP
-     + quyền phía đích         tới source endpoint
+    Check allowlist          TLS/HTTP auth
+    + dest permissions       to source endpoint
             |                       |
             +-----------+-----------+
                         |
                         | HTTPS / REST API
                         v
-                 SOURCE CLUSTER
-             (cluster đang có dữ liệu)
+                  SOURCE CLUSTER
+             (cluster holding existing data)
                         |
-                  Đọc _source
-                  theo snapshot/query
+                  Read _source
+                  by snapshot/query
                         |
                         v
                DESTINATION CLUSTER
-               ghi bằng Bulk/index API
+               writes via Bulk/index API
                         |
                         v
-                INDEX ĐÍCH / ALIAS
+              DESTINATION INDEX / ALIAS
 ```
 
-Điểm quan trọng:
+Key points:
 
-- Client quản trị chỉ cần gọi API trên **cluster đích**. Không cần chạy một vòng lặp tải từng document về máy cá nhân rồi gửi lại.
-- Cluster đích phải truy cập được **HTTP endpoint** của nguồn, thường qua port 9200 hoặc endpoint HTTPS do nhà cung cấp cấp. Đây là kết nối REST/HTTP, không phải cấu hình transport port 9300 cho remote cluster search/replication.
-- Credentials đọc nguồn được gửi trong `source.remote`; quyền ghi đích thuộc principal gọi API trên cluster đích.
-- Reindex là thao tác sao chép theo batch, không tự đồng bộ liên tục các thay đổi mới sau snapshot.
-- Nguồn phải bật và cung cấp `_source` cho các document cần sao chép.
+- The admin client only needs to call the API on the **destination cluster**. You do not need to run a loop pulling documents onto a local workstation and pushing them back.
+- The destination cluster must be able to reach the source's **HTTP endpoint**, typically on port 9200 or a provider-managed HTTPS endpoint. This is a REST/HTTP connection, not transport port 9300 used for remote cluster search or replication.
+- Source read credentials are sent inside `source.remote`; destination write privileges belong to the principal calling the API on the destination cluster.
+- Reindex is a batched copy operation; it does not continuously replicate changes arriving after the snapshot.
+- The source must have `_source` enabled and accessible for the documents being copied.
 
-### 1.1. So sánh với các cách di chuyển dữ liệu khác
+### 1.1. Comparison with Other Data Migration Methods
 
-| Cơ chế | Mục đích | Dữ liệu có được sao chép? | Phù hợp khi |
+| Mechanism | Purpose | Is data copied? | Best suited when |
 |---|---|---|---|
-| **Remote `_reindex`** | Đọc document từ cluster khác và index vào đích | Có, theo một snapshot/truy vấn | Cần lọc, đổi mapping, transform, đổi ID hoặc chuyển phiên bản |
-| **Cross-cluster Search (CCS)** | Query dữ liệu ở cluster remote mà không copy về local | Không tạo bản sao index đích | Cần tìm kiếm liên cluster trong thời gian vận hành |
-| **Cross-cluster Replication (CCR)** | Đồng bộ index từ leader sang follower liên tục | Có, theo cơ chế replication | Cần bản sao gần thời gian thực, DR hoặc read locality |
-| **Snapshot/restore** | Sao lưu và khôi phục shard/index từ repository | Có, ở mức snapshot/index | Chuyển hoặc phục hồi index tương thích, không cần biến đổi từng document |
-| **Bulk API do ứng dụng điều khiển** | Ứng dụng tự đọc nguồn và gửi bulk tới đích | Có | Cần chuyển đổi nghiệp vụ phức tạp hoặc nguồn không phải Elasticsearch |
+| **Remote `_reindex`** | Reads documents from another cluster and indexes them into destination | Yes, from a snapshot/query | You need filtering, mapping changes, transforms, ID changes, or version upgrades |
+| **Cross-cluster Search (CCS)** | Queries data on a remote cluster without copying it locally | No local index copy created | You need cross-cluster search during live operations |
+| **Cross-cluster Replication (CCR)** | Continuously syncs indices from leader to follower | Yes, via replication | You need near real-time replicas, DR, or read locality |
+| **Snapshot/restore** | Backs up and restores shards/indices via a repository | Yes, at snapshot/index level | Moving or recovering compatible indices without per-document transforms |
+| **App-driven Bulk API** | Application reads source and sends bulk writes to destination | Yes | You need complex business transforms or a non-Elasticsearch source |
 
-**Chọn remote reindex** khi cần thao tác trên từng document: lọc theo Query DSL, đổi field, đổi `_id`, sửa routing, áp ingest pipeline hoặc chuyển mapping. Nếu chỉ cần sao chép index tương thích mà không biến đổi dữ liệu, snapshot/restore có thể hiệu quả hơn. Nếu cần đồng bộ liên tục trong lúc hệ thống hoạt động, hãy xem CCR hoặc pipeline CDC phù hợp; remote reindex đơn lẻ không phải replication liên tục.
+**Choose remote reindex** when you need per-document operations: Query DSL filtering, renaming/reshaping fields, changing `_id`, adjusting routing, running an ingest pipeline, or migrating mappings. If you only need to copy compatible indices without transforming data, snapshot/restore can be more efficient. If you need continuous sync while systems remain live, consider CCR or an appropriate CDC pipeline; a standalone remote reindex is not continuous replication.
 
-## 2. Điều kiện trước khi chạy
+## 2. Prerequisites Before Running
 
-Remote reindex thường thất bại vì một trong các lớp điều kiện chưa sẵn sàng: source không cho phép truy cập, đích không tới được source, TLS không tin cậy, thiếu quyền, `_source` bị tắt hoặc index đích chưa được chuẩn bị.
+Remote reindex usually fails when one of several layers is unready: source rejects access, destination cannot reach source, TLS is untrusted, permissions are missing, `_source` is disabled, or the destination index is unprepared.
 
-### 2.1. Kiểm tra cluster nguồn
+### 2.1. Checking the Source Cluster
 
-- Địa chỉ HTTP(S) của source có thể được **các node đích** truy cập.
-- Có hostname và port chính xác; nếu qua reverse proxy, cần biết path prefix.
-- HTTP endpoint đã bật TLS nếu truyền Basic credentials/API key.
-- Tài khoản remote có quyền `monitor` ở cấp cluster và `read` trên source index/alias/data stream.
-- `_source` phải được bật cho các document cần sao chép.
-- Source index không ở trạng thái khiến việc đọc không thể thực hiện; nên xử lý cluster health và shard allocation trước migration.
-- Có ước lượng document count, kích thước index, kích thước document lớn nhất, số lượng index và tốc độ ghi hiện tại.
+- The source HTTP(S) address is reachable from **the destination nodes**.
+- You have the exact hostname and port; if behind a reverse proxy, you know the path prefix.
+- The HTTP endpoint uses TLS if passing Basic credentials or an API key.
+- The remote account has the `monitor` cluster privilege and `read` privilege on source indices, aliases, or data streams.
+- `_source` is enabled for the documents to be copied.
+- The source index is not in a state that prevents reading; resolve cluster health and shard allocation issues before migrating.
+- You have estimates of document count, index size, largest document size, index count, and current write rate.
 
-### 2.2. Kiểm tra cluster đích
+### 2.2. Checking the Destination Cluster
 
-- Cluster đích có đủ disk, CPU, heap, network và shard capacity.
-- Các node có thể điều phối reindex được cấu hình remote host allowlist.
-- TLS trust/certificate của remote source đã được cấu hình nếu dùng CA riêng hoặc mutual TLS.
-- Tài khoản gọi API có quyền ghi vào destination; nếu API tự tạo index/data stream thì có quyền tạo tương ứng.
-- Index đích đã được tạo với settings, mappings, shard count, replicas, analyzers, aliases và lifecycle cần thiết.
-- Ingest pipeline mà reindex tham chiếu đã tồn tại ở cluster đích.
-- Có kế hoạch theo dõi task, retry, xử lý conflict và dọn index đích dở dang nếu migration thất bại.
+- The destination cluster has sufficient disk, CPU, heap, network, and shard capacity.
+- Nodes that can coordinate reindex have the remote host allowlist configured.
+- TLS trust/certificates for the remote source are configured if using a private CA or mutual TLS.
+- The caller account has write privileges on the destination; if the API will auto-create an index/data stream, it also has the required creation privileges.
+- The destination index is pre-created with the required settings, mappings, shard count, replicas, analyzers, aliases, and lifecycle policies.
+- Any ingest pipeline referenced by reindex already exists on the destination cluster.
+- A plan is ready for monitoring tasks, retrying, handling conflicts, and cleaning up an incomplete destination index if migration fails.
 
-### 2.3. Kiểm tra tương thích phiên bản
+### 2.3. Checking Version Compatibility
 
-Remote reindex hỗ trợ nhiều phiên bản source, và thường được dùng để chuyển từ cluster Elasticsearch cũ lên cluster mới. Tuy nhiên, **Elasticsearch không hỗ trợ forward compatibility qua major version**: không thể mặc định reindex từ cluster major mới hơn sang cluster major cũ hơn. Hãy xác định hướng nâng cấp và đọc ma trận tương thích chính thức trước khi thực hiện.
+Remote reindex supports many source versions and is commonly used to migrate from an older Elasticsearch cluster to a newer one. However, **Elasticsearch does not support forward compatibility across major versions**: you cannot assume you can reindex from a newer major version back to an older major version. Confirm the upgrade direction and consult the official compatibility matrix before proceeding.
 
-Khi query được gửi tới source cũ, tham số `source.query` có thể được chuyển tiếp trực tiếp mà không được cluster đích kiểm tra/chỉnh sửa. Vì vậy, cú pháp Query DSL phải tương thích với source version; đừng chỉ kiểm thử query trên đích mới.
+When queries are sent to an older source, `source.query` may be forwarded directly without being validated or rewritten by the destination cluster. Thus, the Query DSL syntax must be compatible with the source version; do not test the query only against the newer destination.
 
-## 3. Network và remote host allowlist
+## 3. Networking and Remote Host Allowlist
 
-### 3.1. Đường kết nối thực tế
+### 3.1. Actual Connection Path
 
-Luồng kết nối là:
+The connection flow is:
 
-1. Người quản trị gửi `POST /_reindex` đến cluster đích.
-2. Node đích điều phối request mở HTTP connection đến `source.remote.host`.
-3. Source xác thực thông tin trong `source.remote` và kiểm tra quyền.
-4. Source trả các batch document; destination index chúng vào đích.
+1. An administrator sends `POST /_reindex` to the destination cluster.
+2. The coordinating destination node opens an HTTP connection to `source.remote.host`.
+3. The source authenticates the credentials in `source.remote` and checks privileges.
+4. The source returns document batches; the destination indexes them into the target index.
 
-Do đó, kiểm tra kết nối từ **môi trường/node của cluster đích** đến endpoint source. Việc máy tính cá nhân mở được Kibana hoặc curl tới source không chứng minh các node đích cũng có route/network access.
+Therefore, test connectivity from the **destination cluster's nodes/network** to the source endpoint. Opening Kibana or running curl from your personal laptop proves nothing about whether destination nodes have network routes and firewall access.
 
-Nếu source ở private network, VPN, VPC peering hoặc sau proxy, cần thiết kế firewall/routing/DNS để các node đích kết nối đúng endpoint. Chỉ mở port từ laptop/admin subnet là chưa đủ.
+If the source sits in a private network, VPN, VPC peering setup, or behind a proxy, configure firewalls, routing, and DNS so destination nodes reach the right endpoint. Opening ports solely from a laptop or admin subnet is not enough.
 
-### 3.2. `reindex.remote.whitelist` trên Elasticsearch self-managed
+### 3.2. `reindex.remote.whitelist` on Self-Managed Elasticsearch
 
-Với Elastic Stack self-managed, remote host phải được cho phép trong cấu hình **cluster đích**, trong file `elasticsearch.yml`:
+On self-managed Elastic Stack, remote hosts must be permitted in the **destination cluster's** `elasticsearch.yml` configuration:
 
 ```yaml
 reindex.remote.whitelist:
@@ -126,39 +126,39 @@ reindex.remote.whitelist:
   - "source-cloud.example.net:9243"
 ```
 
-Tên setting có chữ `whitelist` là tên chính thức của cấu hình remote reindex. Giá trị là danh sách `host:port` hoặc pattern. **Scheme không được dùng để so khớp**: `https://source-es.internal.example:9200` vẫn đối chiếu theo `source-es.internal.example:9200`.
+The setting name containing `whitelist` is the official remote reindex configuration name. Its value is a list of `host:port` entries or patterns. **The scheme is not used for matching**: `https://source-es.internal.example:9200` is matched against `source-es.internal.example:9200`.
 
-Ví dụ có thể dùng wildcard:
+Wildcard example:
 
 ```yaml
 reindex.remote.whitelist:
   - "*.example.net:9243"
 ```
 
-Trong production, ưu tiên hostname và port cụ thể. Wildcard rộng hoặc `*:*` làm tăng phạm vi host có thể được gọi từ cluster. Đây là ranh giới bảo vệ quan trọng, nên cần review như một thay đổi bảo mật, không phải tiện ích cấu hình tạm.
+In production, prefer explicit hostnames and ports. Broad wildcards or `*:*` widen the set of hosts the cluster can be instructed to call. Treat this as a security boundary requiring security review, not a casual temporary toggle.
 
-**Setting này là static** và phải có trên mọi node có thể điều phối request reindex. Sau khi thay đổi `elasticsearch.yml`, cần áp dụng theo quy trình restart/rolling restart của cluster đích; không thể kỳ vọng cập nhật bằng `PUT /_cluster/settings`.
+**This setting is static** and must be present on every node that can coordinate reindex requests. After updating `elasticsearch.yml`, apply it via the destination cluster's restart or rolling-restart procedure; it cannot be updated via `PUT /_cluster/settings`.
 
-Ở các phiên bản hiện hành còn có `reindex.remote.blocklist` để chặn các host cụ thể ngay cả khi pattern whitelist bao phủ chúng. Khả năng và tên setting cần kiểm tra theo version đang chạy. Một số môi trường Elastic Cloud Hosted có mặc định allowlist rộng hơn; không nên giả định default đó áp dụng cho self-managed.
+Current versions also offer `reindex.remote.blocklist` to deny specific hosts even when matched by a whitelist pattern. Verify exact capabilities and setting names for your running version. Some Elastic Cloud Hosted deployments use broader defaults; never assume those defaults apply to self-managed clusters.
 
-### 3.3. Khác biệt Elastic Cloud Serverless
+### 3.3. Differences on Elastic Cloud Serverless
 
-Trên Elastic Cloud Serverless, remote reindex không cho phép tùy ý kết nối đến mọi endpoint Internet như self-managed. Tài liệu hiện hành giới hạn remote hosts vào các endpoint Elastic Cloud Hosted và Elastic Cloud Serverless. Vì vậy, hãy xác minh cả source và destination thuộc deployment type được hỗ trợ.
+On Elastic Cloud Serverless, remote reindex does not permit connecting to arbitrary Internet endpoints as in self-managed deployments. Current documentation restricts remote hosts to Elastic Cloud Hosted and Elastic Cloud Serverless endpoints. Verify that both source and destination belong to supported deployment types.
 
-Không áp nguyên lệnh cấu hình `elasticsearch.yml` vào Serverless: người dùng không quản lý file cấu hình node ở mô hình này. Nếu endpoint source là self-managed hoặc nằm ngoài danh sách được hỗ trợ, cần lựa chọn phương án di chuyển khác theo khả năng dịch vụ.
+Do not attempt to apply `elasticsearch.yml` snippets to Serverless: users do not manage node configuration files there. If your source endpoint is self-managed or outside supported targets, choose a supported migration approach.
 
-## 4. TLS, xác thực và quyền truy cập
+## 4. TLS, Authentication, and Access Privileges
 
-Remote reindex có hai lớp xác thực riêng:
+Remote reindex involves two distinct authentication layers:
 
-- **Xác thực HTTP/TLS từ destination tới source:** chứng minh destination được phép đọc dữ liệu từ source.
-- **Authorization trên destination:** người gọi `_reindex` được phép ghi vào index đích và tạo tài nguyên nếu cần.
+- **HTTP/TLS auth from destination to source:** proves the destination is authorized to read data from the source.
+- **Authorization on the destination:** proves the `_reindex` caller is permitted to write to the destination index and create resources if needed.
 
-Không dùng một tài khoản superuser chung cho cả hai cluster chỉ để migration chạy được.
+Do not share a single superuser account across both clusters just to make migration work.
 
-### 4.1. Basic authentication: chỉ dùng HTTPS
+### 4.1. Basic Authentication: Use HTTPS Only
 
-Request body có thể truyền `username` và `password` trong `source.remote`:
+The request body can pass `username` and `password` inside `source.remote`:
 
 ```json
 {
@@ -170,13 +170,13 @@ Request body có thể truyền `username` và `password` trong `source.remote`:
 }
 ```
 
-**Không dùng HTTP không mã hóa** khi truyền Basic authentication. Username/password sẽ đi qua network dưới dạng có thể bị đọc nếu không có TLS. Không commit password vào Git, không lưu trong tài liệu hướng dẫn, không paste secret thật vào ví dụ dùng chung hoặc log.
+**Never use unencrypted HTTP** when sending Basic authentication. Usernames and passwords cross the network in readable form without TLS. Never commit passwords to Git, store them in documentation, or paste real secrets into shared examples or logs.
 
-Tài khoản nguồn nên là tài khoản riêng cho migration, chỉ được đọc đúng index/alias cần chuyển và có cluster privilege `monitor` theo yêu cầu remote reindex. Sau migration, thu hồi/rotate credential nếu không còn dùng.
+The source account should be dedicated to the migration, scoped to read only the required indices/aliases, and granted the `monitor` cluster privilege required for remote reindex. Once migration finishes, revoke or rotate the credential if no longer needed.
 
-### 4.2. API key khi môi trường hỗ trợ
+### 4.2. API Keys Where Supported
 
-Một số môi trường Elastic Cloud cho phép dùng API key qua header `Authorization`:
+Some Elastic Cloud environments allow passing an API key via the `Authorization` header:
 
 ```json
 {
@@ -189,27 +189,27 @@ Một số môi trường Elastic Cloud cho phép dùng API key qua header `Auth
 }
 ```
 
-API key phải được tạo với privilege tối thiểu cho remote source và chỉ sử dụng qua HTTPS. Tài liệu API mới còn có trường `api_key` riêng trong `source.remote` ở một số phiên bản; không giả định trường này có trên mọi Elasticsearch 8.x. Dạng header là lựa chọn được tài liệu remote reindex mô tả cho các môi trường hỗ trợ.
+The API key must be created with least-privilege permissions for the remote source and used strictly over HTTPS. Newer API docs also include a dedicated `api_key` field in `source.remote` in certain versions; do not assume that field exists on all Elasticsearch 8.x releases. The `headers` form is documented for supported environments.
 
-Không gửi đồng thời hai cách xác thực nếu API quy định chúng loại trừ nhau. Không dùng API key có quyền quản trị toàn cluster chỉ để đọc một index.
+Do not supply two authentication mechanisms simultaneously if the API treats them as mutually exclusive. Never use a cluster-admin API key merely to read a single index.
 
-### 4.3. Quyền cần có
+### 4.3. Required Privileges
 
-| Principal | Nơi áp dụng | Quyền tham khảo | Vì sao |
+| Principal | Where applied | Reference privileges | Why |
 |---|---|---|---|
-| User/API key trong `source.remote` | Cluster nguồn | Cluster privilege `monitor`; index privilege `read` trên source index/alias/data stream | Đọc metadata cần thiết và document nguồn |
-| User gọi `POST /_reindex` | Cluster đích | Index privilege `write` trên destination | Ghi document vào đích |
-| User gọi API nếu đích chưa tồn tại | Cluster đích | `auto_configure`, `create_index` hoặc `manage` trên destination, theo API | Tạo index/data stream tự động |
-| User triển khai mapping/template/pipeline | Cluster đích | Quyền quản trị tương ứng cho index template, mapping, ingest pipeline | Chuẩn bị schema trước migration |
-| User kiểm tra kết quả | Cluster đích | `read`, `view_index_metadata` hoặc quyền phù hợp với API được dùng | Đếm document, đọc mapping và đối chiếu dữ liệu |
+| User/API key in `source.remote` | Source cluster | Cluster privilege `monitor`; index privilege `read` on source index/alias/data stream | Read required metadata and source documents |
+| User calling `POST /_reindex` | Destination cluster | Index privilege `write` on destination | Write documents to destination |
+| API caller if destination does not yet exist | Destination cluster | `auto_configure`, `create_index`, or `manage` on destination, per API | Auto-create target index or data stream |
+| User deploying mappings/templates/pipelines | Destination cluster | Corresponding admin privileges for index templates, mappings, and ingest pipelines | Prepare schema before migration |
+| User verifying results | Destination cluster | `read`, `view_index_metadata`, or equivalent API privileges | Count documents, inspect mappings, and reconcile data |
 
-Theo prerequisites của Reindex API, quyền `read` trên source, `write` trên destination và quyền tạo đích nếu auto-create được nêu riêng; khi source là remote, `source.remote.user` phải có `monitor` cluster privilege và `read` index privilege. Tách rõ danh tính gọi API và danh tính remote để không cấp nhầm quyền.
+Per Reindex API prerequisites, `read` on source, `write` on destination, and creation privileges if auto-creating are specified separately; for remote sources, `source.remote.user` requires `monitor` cluster privilege and `read` index privilege. Keep the API caller identity and remote identity separate so permissions are not over-granted.
 
-### 4.4. Cấu hình TLS cho remote connection
+### 4.4. Configuring TLS for Remote Connections
 
-Remote reindex hỗ trợ cấu hình TLS ở **cluster đích**. Những cấu hình thông thường đặt trong `elasticsearch.yml`; các mật khẩu/passphrase thuộc secure settings cần đưa vào **Elasticsearch keystore**. Không thể cấu hình đầy đủ SSL chỉ bằng JSON body của `_reindex`.
+Remote reindex supports TLS configuration on the **destination cluster**. Standard settings go into `elasticsearch.yml`; passwords and passphrases are secure settings that belong in the **Elasticsearch keystore**. You cannot configure full SSL trust solely inside the `_reindex` JSON body.
 
-Ví dụ destination tin cậy CA của source:
+Example where the destination trusts the source's CA:
 
 ```yaml
 reindex.ssl.certificate_authorities:
@@ -218,13 +218,13 @@ reindex.ssl.certificate_authorities:
 reindex.ssl.verification_mode: full
 ```
 
-Nếu source yêu cầu mutual TLS, destination có thể cần client certificate và private key, hoặc keystore chứa certificate/key phù hợp. Cấu hình phải đúng định dạng PEM/JKS/PKCS#12 và theo tài liệu phiên bản. Mật khẩu keystore/private key được lưu bằng secure settings trong keystore, không ghi plain text vào `elasticsearch.yml`.
+If the source requires mutual TLS, the destination may also need a client certificate and private key, or an appropriate keystore. Formats (PEM/JKS/PKCS#12) must follow your version's documentation. Store keystore and private key passwords as secure settings in the Elasticsearch keystore—never in plaintext inside `elasticsearch.yml`.
 
-Giữ `verification_mode: full` trong production: kiểm tra certificate chain và hostname. Không đặt `none` để “chữa nhanh” lỗi TLS vì nó loại bỏ xác minh chứng chỉ và tạo nguy cơ man-in-the-middle. Nếu TLS handshake lỗi, kiểm tra CA chain, SAN/hostname, expiry, thời gian hệ thống, client certificate và truststore trước.
+Keep `verification_mode: full` in production to verify both the certificate chain and hostname. Never set `none` as a "quick fix" for TLS errors, as it disables certificate verification and exposes connections to man-in-the-middle attacks. If TLS handshake errors occur, inspect the CA chain, SAN/hostname, expiration, system clock, client certificates, and truststore first.
 
-## 5. Remote Reindex API: cấu trúc request
+## 5. Remote Reindex API: Request Structure
 
-Request có dạng tổng quát:
+General request structure:
 
 ```http
 POST /_reindex
@@ -243,29 +243,29 @@ POST /_reindex
 }
 ```
 
-| Thuộc tính | Vị trí | Ý nghĩa |
+| Property | Location | Meaning |
 |---|---|---|
-| `source.remote.host` | `source.remote` | URL gồm scheme, host, port và có thể có path prefix |
-| `source.remote.username/password` | `source.remote` | Basic authentication nếu được dùng |
-| `source.remote.headers` | `source.remote` | Header HTTP, ví dụ Authorization API key |
-| `source.index` | `source` | Index, alias hoặc nguồn dữ liệu cần đọc |
-| `source.query` | `source` | Query DSL lọc document nguồn |
-| `source.size` | `source` | Số document mỗi batch; mặc định thường 1000 |
-| `source.socket_timeout` | `source.remote` | Timeout đọc response từ remote |
-| `source.connect_timeout` | `source.remote` | Timeout mở kết nối remote |
-| `dest.index` | `dest` | Index hoặc alias đích |
-| `dest.op_type` | `dest` | `index` ghi đè theo ID hoặc `create` chỉ tạo document mới |
-| `dest.version_type` | `dest` | Cách xử lý version khi ghi vào đích |
-| `dest.pipeline` | `dest` | Ingest pipeline tại cluster đích |
-| `dest.routing` | `dest` | Giữ, bỏ hoặc gán lại routing |
+| `source.remote.host` | `source.remote` | URL with scheme, host, port, and optional path prefix |
+| `source.remote.username/password` | `source.remote` | Basic authentication if used |
+| `source.remote.headers` | `source.remote` | HTTP headers, e.g., API key `Authorization` |
+| `source.index` | `source` | Index, alias, or data source to read from |
+| `source.query` | `source` | Query DSL filtering source documents |
+| `source.size` | `source` | Documents per batch; default is typically 1000 |
+| `source.socket_timeout` | `source.remote` | Timeout reading responses from remote |
+| `source.connect_timeout` | `source.remote` | Timeout establishing remote connection |
+| `dest.index` | `dest` | Target index or alias |
+| `dest.op_type` | `dest` | `index` to overwrite by ID or `create` to create new documents only |
+| `dest.version_type` | `dest` | Version-handling strategy on destination writes |
+| `dest.pipeline` | `dest` | Ingest pipeline on the destination cluster |
+| `dest.routing` | `dest` | Keep, discard, or assign routing |
 
-`host` cần có scheme, hostname/IP, port; có thể kèm path nếu endpoint đi qua reverse proxy. Ví dụ `https://source.example.net:9243/es-proxy`. Allowlist so khớp host/port, không so scheme hay path.
+`host` requires scheme, hostname/IP, and port, and may include a path if routed through a reverse proxy (e.g., `https://source.example.net:9243/es-proxy`). The allowlist matches host/port, not scheme or path.
 
-### 5.1. `source._source` và điều kiện dữ liệu nguồn
+### 5.1. `source._source` and Source Data Requirements
 
-Reindex cần `_source` bật cho các document cần copy. Nếu source index tắt `_source`, Reindex API không có JSON gốc để index lại và không thể hoạt động như mong muốn.
+Reindex requires `_source` to be enabled for the documents being copied. If `_source` is disabled on the source index, the Reindex API has no original JSON to re-index and cannot operate as intended.
 
-Có thể giới hạn field nguồn cần chuyển:
+You can filter which source fields are transferred:
 
 ```json
 {
@@ -290,11 +290,11 @@ Có thể giới hạn field nguồn cần chuyển:
 }
 ```
 
-Chỉ lọc `_source` khi destination mapping và pipeline không cần các field bị loại. Nếu vô tình bỏ một field nghiệp vụ, document đích sẽ thiếu dữ liệu đó dù request hoàn tất thành công.
+Filter `_source` only when destination mappings and pipelines do not require the omitted fields. Accidentally omitting a business field leaves destination documents missing that data even though the request finishes cleanly.
 
-### 5.2. Lọc một phần dữ liệu bằng Query DSL
+### 5.2. Filtering a Subset of Data Using Query DSL
 
-Ví dụ chỉ copy các khóa học đã xuất bản:
+Example copying only published courses:
 
 ```http
 POST /_reindex
@@ -318,23 +318,23 @@ POST /_reindex
 }
 ```
 
-Query được chạy trên source cluster. Field `status` cần mapping phù hợp (thường là `keyword` hoặc subfield `.keyword`). Đừng giả định cluster đích sẽ phân tích lại query trước khi gửi sang source cũ.
+The query executes on the source cluster. `status` needs an appropriate mapping (typically `keyword` or a `.keyword` subfield). Do not assume the destination cluster rewrites or re-analyzes queries before sending them to an older source.
 
-## 6. Chuẩn bị index đích trước khi reindex
+## 6. Preparing the Destination Index Before Reindexing
 
-Một hiểu lầm phổ biến là `_reindex` sẽ copy toàn bộ index settings và mapping từ source. **Điều đó không đúng.** Reindex copy document `_source` và index chúng vào destination; không sao chép tự động:
+A common misconception is that `_reindex` copies all index settings and mappings from the source. **That is false.** Reindex copies document `_source` and indexes it into the destination; it does not automatically copy:
 
-- `index.number_of_shards`, `number_of_replicas`, refresh interval và các index settings khác;
-- mappings, analyzers, normalizers, runtime fields;
-- index templates/component templates;
+- `index.number_of_shards`, `number_of_replicas`, refresh interval, or other index settings;
+- mappings, analyzers, normalizers, or runtime fields;
+- index templates or component templates;
 - aliases;
 - ingest pipeline definitions;
-- ILM policy/data stream lifecycle;
-- security roles, API keys, users, stored scripts hoặc cluster settings.
+- ILM policies or data stream lifecycles;
+- security roles, API keys, users, stored scripts, or cluster settings.
 
-Hãy tạo destination với cấu hình mong muốn **trước khi** chạy reindex. Nếu để auto-create, index có thể được tạo với template/default không phù hợp và dynamic mapping có thể suy kiểu sai.
+Create the destination with your desired configuration **before** running reindex. If you rely on auto-creation, the index may be created with inappropriate template defaults and dynamic mapping may infer wrong field types.
 
-### 6.1. Tạo index đích có mapping rõ ràng
+### 6.1. Creating a Destination Index with Explicit Mapping
 
 ```http
 PUT /courses-v2
@@ -357,9 +357,9 @@ PUT /courses-v2
 }
 ```
 
-Số shard/replica trong ví dụ chỉ để minh họa. Chọn số shard theo dung lượng, throughput, recovery và mô hình triển khai; không copy máy móc cấu hình từ source. Kiểm tra source mapping trước khi tạo đích, nhất là khi đổi `text`/`keyword`, date format, analyzer, nested/object hoặc vector field.
+Shard and replica counts here are illustrative. Choose shard counts based on volume, throughput, recovery, and deployment architecture rather than blindly copying source settings. Inspect the source mapping before creating the destination, especially when changing `text`/`keyword`, date formats, analyzers, nested/object fields, or vector fields.
 
-### 6.2. Kiểm tra index đích
+### 6.2. Verifying the Destination Index
 
 ```http
 GET /courses-v2/_mapping
@@ -367,19 +367,19 @@ GET /courses-v2/_settings
 GET /_cluster/health/courses-v2
 ```
 
-Xác minh:
+Verify:
 
-- Tất cả field quan trọng có đúng kiểu.
-- Analyzer/normalizer và multi-fields có đúng phiên bản.
-- Số primary shard, replica và refresh interval phù hợp.
-- Đích có đủ disk và shard allocation không bị unassigned ngoài dự kiến.
-- Template, ingest pipeline và alias đã được tạo riêng nếu migration cần chúng.
+- All key fields have the right types.
+- Analyzers, normalizers, and multi-fields match the intended version.
+- Primary shard count, replicas, and refresh interval are appropriate.
+- The destination has sufficient disk space and no unexpected unassigned shards.
+- Templates, ingest pipelines, and aliases have been created separately if the migration uses them.
 
-## 7. Chạy remote reindex có kiểm soát
+## 7. Running Remote Reindex Under Control
 
-### 7.1. Dry run với số lượng nhỏ
+### 7.1. Dry Run with a Small Document Count
 
-Trước khi chuyển toàn bộ, dùng `max_docs` và query giới hạn để kiểm tra network, auth, mapping, pipeline và dữ liệu:
+Before migrating everything, use `max_docs` and a bounded query to test networking, auth, mapping, pipelines, and data:
 
 ```http
 POST /_reindex
@@ -405,13 +405,13 @@ POST /_reindex
 }
 ```
 
-Request trên là ví dụ cấu trúc; thay endpoint và credentials bằng giá trị của môi trường đã cấu hình an toàn. `max_docs: 100` giới hạn số document được xử lý. Nếu destination đã có ID trùng và dùng mặc định `op_type: index`, các document đó có thể bị ghi đè.
+This request shows structure; replace endpoints and credentials with securely configured environment values. `max_docs: 100` caps the number of processed documents. If the destination already contains matching IDs and uses the default `op_type: index`, those documents may be overwritten.
 
-Sau thử nghiệm, kiểm tra response, mapping, một số document đại diện và kết quả query. Nếu đích thử có dữ liệu cũ, dọn hoặc dùng một index test riêng trước khi chạy full migration.
+After the dry run, inspect the response, mapping, representative documents, and query results. If the test destination accumulated trial data, clean it or switch to a fresh index before the full migration.
 
-### 7.2. Chạy full reindex bất đồng bộ
+### 7.2. Running Full Reindex Asynchronously
 
-Với index lớn, ưu tiên `wait_for_completion=false` để nhận task ID và theo dõi tiến độ:
+For large indices, prefer `wait_for_completion=false` so you receive a task ID and can track progress:
 
 ```http
 POST /_reindex?wait_for_completion=false&requests_per_second=500
@@ -437,9 +437,9 @@ POST /_reindex?wait_for_completion=false&requests_per_second=500
 }
 ```
 
-Các giá trị `500` document/giây và batch `250` chỉ là ví dụ khởi đầu, không phải cấu hình tối ưu. Đo tải thực tế trên destination. Nếu source có document rất lớn, giảm `source.size` để giảm bộ nhớ on-heap cho remote batch. Theo tài liệu, remote reindex dùng on-heap buffer có giới hạn mặc định tối đa khoảng **100 MB**; batch mặc định thường là **1000** document. Batch size phải dựa vào kích thước trung bình/lớn của document, không chỉ tổng số document.
+Values of `500` docs/s and batch size `250` are starting examples, not universal optima. Measure real load on the destination. If the source contains very large documents, lower `source.size` to reduce on-heap memory usage for remote batches. Per documentation, remote reindex uses an on-heap buffer capped by default around **100 MB**; the default batch size is typically **1000** documents. Base batch size on average and large document sizes, not just total document count.
 
-Response bất đồng bộ có `task` ID, ví dụ:
+The async response returns a `task` ID, e.g.:
 
 ```json
 {
@@ -447,70 +447,70 @@ Response bất đồng bộ có `task` ID, ví dụ:
 }
 ```
 
-Lưu task ID trong hệ thống vận hành để theo dõi và hủy nếu cần. Task được quản lý bởi cluster đích.
+Persist the task ID in your operations tracking system so you can monitor or cancel it if needed. The task is managed by the destination cluster.
 
-### 7.3. Theo dõi task
+### 7.3. Monitoring the Task
 
 ```http
 GET /_tasks/destination-node-id:123456
 ```
 
-Phản hồi task có thể chứa trạng thái tiến độ và kết quả. Khi hoàn tất, chú ý các trường:
+The task response shows progress and final outcomes. Upon completion, pay close attention to:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `total` | Số document đã xử lý thành công theo response |
-| `created` | Số document mới được tạo |
-| `updated` | Số document đích đã tồn tại và được cập nhật |
-| `batches` | Số batch search được lấy từ source |
-| `version_conflicts` | Số xung đột version |
-| `retries.bulk` / `retries.search` | Số lần retry nội bộ cho bulk/search |
-| `throttled_millis` | Tổng thời gian chờ do throttling |
-| `timed_out` | Có request con timeout hay không |
-| `failures` | Danh sách lỗi không thể phục hồi làm task dừng |
+| `total` | Number of documents processed per the response |
+| `created` | Number of newly created documents |
+| `updated` | Number of existing destination documents updated |
+| `batches` | Number of search batches fetched from source |
+| `version_conflicts` | Number of version conflicts |
+| `retries.bulk` / `retries.search` | Internal retry counts for bulk/search |
+| `throttled_millis` | Total time waited due to throttling |
+| `timed_out` | Whether any sub-requests timed out |
+| `failures` | List of unrecoverable failures that halted the task |
 
-`total` không nhất thiết bằng số document trong source nếu có query filter, `max_docs`, noop hoặc conflict. Hãy đọc cả `created`, `updated`, `noops`, `version_conflicts`, `failures` và so sánh với số document mong đợi.
+`total` need not equal total source documents if query filters, `max_docs`, noops, or conflicts occurred. Inspect `created`, `updated`, `noops`, `version_conflicts`, and `failures` together, and compare against expected counts.
 
-### 7.4. Điều chỉnh tốc độ khi đang chạy
+### 7.4. Adjusting Speed While Running
 
-Có thể đổi throttle bằng Reindex Rethrottle API:
+You can adjust throttling dynamically via the Reindex Rethrottle API:
 
 ```http
 POST /_reindex/destination-node-id:123456/_rethrottle?requests_per_second=200
 ```
 
-Tăng tốc thường có hiệu lực ngay; giảm tốc có thể chờ batch hiện tại kết thúc. Dùng throttle để không làm ảnh hưởng search/indexing workload đang chạy. Không mặc định để `requests_per_second=-1` trên production tải cao chỉ vì muốn migration hoàn tất nhanh.
+Increasing the rate typically takes effect quickly; slowing down may wait for the current batch to finish. Use throttling to protect active search and indexing workloads. Do not default to `requests_per_second=-1` on a busy production cluster just to finish faster.
 
-### 7.5. Hủy task khi cần
+### 7.5. Canceling a Task When Needed
 
 ```http
 POST /_tasks/destination-node-id:123456/_cancel
 ```
 
-Hủy task không rollback những document đã ghi thành công. Destination có thể còn **index dở dang**. Khi chạy lại, cần quyết định có xóa index đích một phần, tiếp tục với `op_type: create`, dùng versioning hoặc đối soát/catch-up theo kế hoạch. Không dùng `conflicts: proceed` để che giấu mọi lỗi.
+Canceling a task does not roll back documents already written successfully. The destination may hold a **partially populated index**. Before retrying, decide whether to wipe the partial destination index, continue using `op_type: create`, apply versioning, or reconcile/catch up per plan. Never use `conflicts: proceed` to mask errors.
 
-## 8. Batch size, timeout, throttling và giới hạn slicing
+## 8. Batch Size, Timeouts, Throttling, and Slicing Limitations
 
-### 8.1. Batch size cho remote
+### 8.1. Batch Size for Remote Sources
 
-`source.size` điều khiển số document mỗi batch đọc từ remote. Giá trị mặc định thường là 1000. Remote reindex dùng buffer on-heap giới hạn tối đa mặc định khoảng 100 MB; document lớn có thể khiến batch mặc định quá nặng.
+`source.size` controls how many documents are fetched per remote batch. The default is commonly 1000. Remote reindex uses an on-heap buffer with a typical default cap around 100 MB; large documents can make the default batch too heavy.
 
-Hướng xử lý:
+Guidance:
 
-- Bắt đầu với batch nhỏ, ví dụ 100–250, sau đó đo heap, GC, throughput và network.
-- Nếu document có payload lớn hoặc `_source` nhiều field, giảm batch.
-- Nếu document nhỏ, có thể thử batch lớn hơn trong staging và quan sát.
-- Không tăng batch chỉ để giảm số request; batch quá lớn có thể tạo đợt ghi burst và memory pressure.
-- Dùng `source._source` để chỉ lấy field thật sự cần thiết nếu mapping đích không cần các field khác.
+- Start with small batches, e.g., 100–250, and measure heap, GC, throughput, and network.
+- If documents carry large payloads or many `_source` fields, shrink the batch size.
+- If documents are small, test larger batches in staging while monitoring closely.
+- Do not raise batch size purely to cut request counts; oversized batches create write bursts and memory pressure.
+- Use `source._source` to pull only required fields if the destination mapping drops unused fields.
 
-### 8.2. Connection và socket timeout
+### 8.2. Connection and Socket Timeouts
 
-Remote object hỗ trợ:
+The `remote` object supports:
 
-- `connect_timeout`: thời gian chờ thiết lập kết nối; mặc định thường 30 giây.
-- `socket_timeout`: thời gian chờ đọc response từ remote; mặc định thường 30 giây.
+- `connect_timeout`: time to wait while establishing the connection; default is typically 30 seconds.
+- `socket_timeout`: time to wait for a response from the remote cluster; default is typically 30 seconds.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -524,32 +524,32 @@ Ví dụ:
 }
 ```
 
-Tăng timeout không chữa được DNS/network lỗi hoặc source quá tải. Nếu thường xuyên timeout, đo latency network, source search thread pool, kích thước batch, GC và response time. Timeout phải đủ dài cho batch và mạng nhưng không nên đặt vô hạn.
+Raising timeouts will not fix broken DNS/networking or an overloaded source. If timeouts occur frequently, inspect network latency, source search thread pools, batch size, GC, and response times. Timeouts should be generous enough for normal batches and network transit, never infinite.
 
-### 8.3. Remote reindex không hỗ trợ slicing
+### 8.3. Remote Reindex Does Not Support Slicing
 
-Reindex nội bộ trong cùng cluster có thể dùng sliced scroll để song song hóa. **Remote reindex không hỗ trợ manual hoặc automatic slicing** theo tài liệu Reindex API. Vì vậy, không đưa `slices: auto` vào request remote rồi kỳ vọng Elasticsearch chia công việc.
+Local reindex within the same cluster can use sliced scroll to parallelize work. **Remote reindex does not support manual or automatic slicing** according to Reindex API documentation. Therefore, do not include `slices: auto` in a remote request expecting Elasticsearch to parallelize it.
 
-Nếu cần chia công việc lớn, có thể tạo nhiều request với các filter source **không chồng lấn** (ví dụ theo khoảng thời gian hoặc partition key) và quản lý từng task riêng. Cần bảo đảm các partition bao phủ toàn bộ dữ liệu, không trùng lặp ngoài ý muốn và có cách đồng bộ ghi mới. Không phân chia bằng sort và `max_docs` rồi giả định thứ tự ổn định; sort trong reindex đã bị deprecated và không bảo đảm thứ tự index.
+To split a massive migration, you can launch multiple requests with **non-overlapping** source query filters (such as time ranges or partition keys) and track each task separately. Ensure partitions cover 100% of the data without unintended overlap, and plan how ongoing writes are synced. Do not partition via `sort` plus `max_docs` assuming stable ordering; `sort` in reindex is deprecated and does not guarantee index order.
 
-## 9. Version conflict, ID, routing và data stream
+## 9. Version Conflicts, IDs, Routing, and Data Streams
 
-### 9.1. Mặc định destination có thể bị ghi đè
+### 9.1. By Default, the Destination Can Be Overwritten
 
-Nếu không chỉ định `version_type`, hoặc đặt `internal`, Reindex API ghi theo internal versioning và có thể **ghi đè document đích có cùng `_id`**. Điều này nguy hiểm nếu destination đã chứa dữ liệu khác.
+If `version_type` is omitted or set to `internal`, the Reindex API writes using internal versioning and can **overwrite destination documents sharing the same `_id`**. This is dangerous if the destination already holds distinct data.
 
-| `dest` option | Hành vi | Khi dùng |
+| `dest` option | Behavior | When to use |
 |---|---|---|
-| Mặc định / `version_type: internal` | Ghi document theo ID, có thể overwrite ID đã tồn tại | Destination mới, chưa có dữ liệu cần bảo toàn |
-| `version_type: external` | Bảo toàn version từ source; tạo document mới hoặc cập nhật đích nếu source version lớn hơn | Đồng bộ từ nguồn có version semantics phù hợp |
-| `op_type: create` | Chỉ tạo ID chưa có; ID đã tồn tại gây version conflict | Muốn tránh overwrite dữ liệu đích |
-| `conflicts: proceed` | Bỏ qua version conflict và tiếp tục batch | Chỉ khi đã xác định conflict có thể bỏ qua/đối soát sau |
+| Default / `version_type: internal` | Writes by ID; can overwrite existing IDs | Clean destination with no existing data to protect |
+| `version_type: external` | Preserves version from source; creates or updates destination only if source version is higher | Syncing from a source with compatible version semantics |
+| `op_type: create` | Creates only absent IDs; existing IDs raise a version conflict | Protecting existing destination documents from accidental overwrites |
+| `conflicts: proceed` | Skips version conflicts and continues the batch | Only when skipped conflicts are intentionally tracked and reconciled later |
 
-**Không nhầm `conflicts: proceed` với “tự merge”.** Nó cho phép tiến trình tiếp tục khi gặp version conflict, response sẽ đếm `version_conflicts`; document conflict không được tự hợp nhất. Các lỗi khác vẫn có thể làm task dừng.
+**Do not confuse `conflicts: proceed` with "auto-merge."** It allows execution to continue on version conflicts and increments `version_conflicts`; conflicting documents are not merged. Other errors can still halt the task.
 
-### 9.2. `external` versioning
+### 9.2. `external` Versioning
 
-Nếu hệ thống nguồn có version document có ý nghĩa và cần giữ thứ tự đó, có thể dùng:
+If source documents carry meaningful versions whose order must be preserved, you can use:
 
 ```http
 POST /_reindex
@@ -569,9 +569,9 @@ POST /_reindex
 }
 ```
 
-Khi external version được áp dụng, document source chỉ ghi nếu version của nó lớn hơn version hiện tại ở đích. Điều này có thể hữu ích khi đích có dữ liệu được đồng bộ từ một nguồn versioned. Nhưng `_version` nội bộ của Elasticsearch **không mặc nhiên là revision nghiệp vụ**. Chỉ dùng nếu semantics version ở source/destination được kiểm soát và phù hợp.
+With external versioning enabled, a source document writes only if its version exceeds the destination's current version. This helps when the destination already receives data from a versioned source. However, Elasticsearch's internal `_version` **is not automatically a business revision number**. Use this only when source and destination version semantics are deliberately controlled and compatible.
 
-### 9.3. `op_type: create` và data stream
+### 9.3. `op_type: create` and Data Streams
 
 ```http
 POST /_reindex
@@ -592,61 +592,61 @@ POST /_reindex
 }
 ```
 
-`op_type: create` chỉ tạo document chưa có; ID đã tồn tại tạo conflict. Với destination là **data stream**, `op_type` bắt buộc là `create` vì data stream append-only: reindex chỉ thêm document, không update document đã có trong backing indices. Cần chuẩn bị data stream template đúng trước khi chạy.
+`op_type: create` creates only missing documents; existing IDs trigger conflicts. When the destination is a **data stream**, `op_type` must be `create` because data streams are append-only: reindex can only append new documents, not update existing documents inside backing indices. Prepare the right data stream template beforehand.
 
-### 9.4. ID collisions và routing
+### 9.4. ID Collisions and Routing
 
-Reindex không tự giải quyết collision khi nhiều source index có document trùng `_id` cùng ghi vào một destination. Document ghi sau có thể thắng và thứ tự thường không được bảo đảm. Nếu gộp nhiều index, cần đảm bảo ID duy nhất hoặc dùng script đổi `_id` theo quy tắc ổn định.
+Reindex does not resolve collisions if multiple source indices contain duplicate `_id` values written into a single destination. Later writes may win in non-deterministic order. When merging indices, ensure IDs are unique or use a script to derive deterministic unique `_id` values.
 
-Theo mặc định, routing của document được giữ lại nếu source có routing. Có thể cấu hình `dest.routing`:
+By default, source document routing is preserved when present. You can configure `dest.routing`:
 
-- `keep`: giữ routing từ document nguồn (mặc định).
-- `discard`: bỏ routing, dùng routing mặc định.
-- `=<value>`: gán một routing cố định.
+- `keep`: keeps routing from the source document (default).
+- `discard`: drops routing and uses default routing.
+- `=<value>`: assigns a fixed routing value.
 
-Nếu source dùng custom routing mà destination có cách phân bố khác, hãy kiểm tra lại chiến lược routing trước khi copy; sai routing có thể khiến query theo ID/routing không tìm được document hoặc gây hot shard.
+If the source uses custom routing while the destination expects a different distribution, review the routing strategy before copying; wrong routing can prevent ID/routing lookups from finding documents or cause hot shards.
 
-## 10. Reindex có bắt kịp ghi mới trong lúc migration không?
+## 10. Does Reindex Catch Up with New Writes During Migration?
 
-**Không.** `_reindex` đọc một snapshot/consistent view của source. Những document được tạo hoặc cập nhật sau thời điểm snapshot không tự động được sao chép tiếp; việc xóa ở source sau snapshot cũng không tự sinh tombstone ở destination.
+**No.** `_reindex` reads a snapshot/consistent view of the source. Documents created or updated after that snapshot are not automatically copied afterward, and deletes on the source after the snapshot do not automatically delete records at the destination.
 
-Đây là rủi ro lớn nhất khi chuyển cluster mà ứng dụng vẫn đang ghi dữ liệu.
+This is the single biggest risk when migrating clusters while applications remain actively writing.
 
-### 10.1. Phương án A — Cửa sổ bảo trì, tạm dừng ghi
+### 10.1. Option A — Maintenance Window with Paused Writes
 
-Phù hợp khi downtime ghi có thể chấp nhận:
+Appropriate when write downtime is acceptable:
 
-1. Tạm dừng các writer hoặc đưa hệ thống vào read-only/maintenance.
-2. Chờ các request ghi đang chạy hoàn tất.
-3. Chạy remote reindex toàn bộ source.
-4. Đối chiếu document count, dữ liệu và query.
-5. Chuyển endpoint/connection ứng dụng sang cluster đích.
-6. Mở lại writer trên cluster đích.
+1. Pause writers or switch the system to read-only/maintenance mode.
+2. Wait for in-flight write requests to complete.
+3. Run remote reindex across the entire source.
+4. Reconcile document counts, sample data, and queries.
+5. Switch application endpoints/connections to the destination cluster.
+6. Re-enable writers against the destination cluster.
 
-Cách này đơn giản nhất về tính nhất quán, nhưng cần tính thời gian downtime dựa trên khối lượng dữ liệu và tốc độ reindex đo được.
+This is the simplest path for consistency, though downtime depends on data volume and measured reindex throughput.
 
-### 10.2. Phương án B — Initial copy + CDC/catch-up
+### 10.2. Option B — Initial Copy + CDC/Catch-Up
 
-Phù hợp khi cần giảm downtime:
+Appropriate when minimizing downtime:
 
-1. Chạy lần reindex đầu trong khi source vẫn phục vụ.
-2. Ghi nhận thay đổi mới qua CDC, transactional outbox, event log hoặc một cơ chế đồng bộ có thứ tự.
-3. Áp dụng các event tạo/cập nhật/xóa lên destination theo ID và version/idempotency phù hợp.
-4. Tại thời điểm cutover, chặn hoặc điều phối writer, đợi event backlog về 0 và đối soát lần cuối.
-5. Chuyển ứng dụng sang destination, xác nhận health và mở ghi.
-6. Theo dõi lỗi đồng bộ và giữ source ở trạng thái rollback có kiểm soát.
+1. Run the initial reindex while the source continues serving live traffic.
+2. Capture new changes via CDC, a transactional outbox, an event log, or an ordered sync pipeline.
+3. Apply create/update/delete events onto the destination using appropriate IDs and versioning/idempotency.
+4. At cutover, briefly gate or coordinate writers, drain event backlog to zero, and run final reconciliation.
+5. Switch applications to the destination, verify health, and resume writes.
+6. Monitor sync errors and keep the source available under controlled rollback readiness.
 
-Chỉ dùng `updated_at` làm delta query khi hiểu rõ độ chính xác timestamp, độ trễ ingest, event đến muộn và cách xử lý **delete**. Nếu không có tombstone/change log cho delete, document bị xóa khỏi source có thể vẫn tồn tại ở đích.
+Only rely on `updated_at` delta queries if you fully account for timestamp precision, ingest lag, late-arriving events, and **deletes**. Without a tombstone or delete change log, documents deleted from the source can linger on the destination.
 
-### 10.3. Phương án C — Dual-write có kiểm soát
+### 10.3. Option C — Controlled Dual-Write
 
-Ứng dụng ghi vào source và destination trong giai đoạn chuyển đổi. Cách này có thể giảm downtime nhưng dễ phát sinh ghi một bên thành công, bên còn lại thất bại; retry có thể tạo event trùng hoặc lệch thứ tự. Cần outbox/CDC, idempotency key, versioning và đối soát. Không triển khai dual-write tùy tiện chỉ bằng cách gửi hai HTTP request liên tiếp.
+Applications write to both source and destination during transition. While this can reduce downtime, it introduces split failures where one write succeeds and the other fails; retries can cause duplicates or out-of-order updates. You need outbox/CDC, idempotency keys, versioning, and reconciliation. Never implement ad-hoc dual-writes simply by firing two sequential HTTP calls.
 
-### 10.4. Quy trình cutover giữa hai cluster
+### 10.4. Cutover Process Between Two Clusters
 
-Alias chỉ tồn tại **trong một cluster**. Khi di chuyển từ cluster A sang cluster B, không thể dùng một alias update để chuyển alias xuyên qua hai cluster. Alias trên cluster đích có thể giúp ứng dụng dùng tên index ổn định **sau khi đã kết nối tới B**, nhưng chuyển endpoint/connection của ứng dụng từ A sang B là bước riêng.
+Aliases exist **within a single cluster**. When migrating from cluster A to cluster B, you cannot swap an alias atomically across two separate clusters. Aliases on cluster B help applications keep stable index names **once connected to B**, but switching application endpoints/connections from A to B is a separate step.
 
-Sơ đồ:
+Diagram:
 
 ```text
 Cluster A (source)                         Cluster B (destination)
@@ -664,15 +664,15 @@ courses-v1                                  courses-v2
                                      Keep A read-only for rollback
 ```
 
-Sau cutover, không chuyển traffic ghi trở lại A nếu các thay đổi mới trên B chưa được đồng bộ ngược. Rollback cần chiến lược dữ liệu hai chiều hoặc khôi phục từ event log/backup, không chỉ đổi DNS.
+After cutover, do not route write traffic back to A unless new changes written on B have been synced back. Rollback requires a bidirectional data strategy or replay from event logs/backups, not merely flipping DNS.
 
-## 11. Kiểm tra kết quả reindex
+## 11. Verifying Reindex Results
 
-Không chỉ nhìn HTTP 200 hoặc task `completed`. Một lần migration chỉ được chấp nhận sau khi kiểm tra **đủ số lượng, nội dung, semantics và trạng thái vận hành**.
+Never stop at HTTP 200 or task `completed`. A migration is accepted only after verifying **counts, contents, semantics, and operational health**.
 
-### 11.1. Đọc response
+### 11.1. Inspecting the Response
 
-Response đồng bộ có các trường quan trọng:
+Key fields in a synchronous response:
 
 ```json
 {
@@ -694,24 +694,24 @@ Response đồng bộ có các trường quan trọng:
 }
 ```
 
-Đây là số liệu minh họa. Các trường cần kiểm tra:
+These are illustrative metrics. Verify:
 
-- `timed_out` phải phản ánh đúng kỳ vọng; nếu `true`, cần điều tra.
-- `failures` phải rỗng hoặc mọi lỗi phải được hiểu và xử lý có chủ đích.
-- `version_conflicts` phải bằng 0 nếu kỳ vọng không có conflict; nếu có, phải đối soát document bị bỏ qua.
-- `created`, `updated`, `deleted`, `noops` phải phù hợp với cách ghi và script.
-- `total` phải được so với tập source **đã lọc** và số lượng kỳ vọng, không nhất thiết bằng tổng count của toàn index nguồn.
+- `timed_out` matches expectations; if `true`, investigate.
+- `failures` is empty, or every recorded error is understood and deliberately handled.
+- `version_conflicts` is 0 if none were expected; if non-zero, reconcile skipped documents.
+- `created`, `updated`, `deleted`, and `noops` align with write settings and scripts.
+- `total` matches the **filtered** source subset and expected count, not necessarily the entire source index count.
 
-### 11.2. So sánh document count
+### 11.2. Comparing Document Counts
 
 ```http
 GET /courses-v1/_count
 GET /courses-v2/_count
 ```
 
-Nếu reindex dùng query filter, count đích phải so với count nguồn **cùng query**. Nếu nguồn tiếp tục nhận ghi trong lúc migration, count có thể lệch hợp lệ cho đến khi catch-up hoàn tất. Count bằng nhau vẫn chưa chứng minh mọi document có cùng nội dung.
+If reindex used a query filter, compare destination count against source count **using the exact same query**. If the source kept accepting writes during migration, counts may legitimately differ until catch-up finishes. Equal counts alone still do not prove identical document contents.
 
-### 11.3. So sánh mapping/settings
+### 11.3. Comparing Mappings and Settings
 
 ```http
 GET /courses-v1/_mapping
@@ -722,77 +722,77 @@ GET /_cluster/health/courses-v2
 GET /_cat/shards/courses-v2?v=true
 ```
 
-Mapping đích có thể cố ý khác source, ví dụ đổi analyzer hoặc shard count. Khi đó kiểm tra theo **schema đích mong muốn**, không đòi mapping phải giống hệt. Đặc biệt kiểm tra date formats, nested/object, vector dimensions/similarity, keyword subfields, dynamic settings và index sorting.
+Destination mapping may differ intentionally—for example, new analyzers or shard counts. Validate against the **intended target schema** rather than expecting identical JSON. Inspect date formats, nested/object fields, vector dimensions/similarity, keyword subfields, dynamic settings, and index sorting closely.
 
-### 11.4. Kiểm tra dữ liệu mẫu và nghiệp vụ
+### 11.4. Verifying Sample Data and Business Queries
 
-- Lấy ngẫu nhiên document theo ID từ source và destination rồi so các field quan trọng.
-- So sánh tổng hợp theo ngày/category/status và các chỉ số nghiệp vụ.
-- Chạy bộ Query DSL chuẩn: match, term, range, aggregation, vector query nếu có.
-- Kiểm tra routing, `_id`, `_source`, các field đã transform và pipeline.
-- Đánh giá kết quả tìm kiếm/relevance sau khi mapping/analyzer thay đổi.
-- Kiểm tra read-after-write và các event mới sau catch-up.
-- Ghi nhận các document lỗi, bị bỏ qua hoặc conflict và có phương án xử lý.
+- Sample random documents by ID from source and destination and compare key fields.
+- Compare aggregations by date, category, status, and business metrics.
+- Run a standard Query DSL suite: match, term, range, aggregations, and vector queries if applicable.
+- Verify routing, `_id`, `_source`, transformed fields, and pipeline outputs.
+- Evaluate search quality/relevance where mappings or analyzers changed.
+- Verify read-after-write behavior and new events post-catch-up.
+- Record all failed, skipped, or conflicted documents with remediation steps.
 
-Không nên tải toàn bộ source vào máy quản trị để so sánh nếu dữ liệu lớn hoặc nhạy cảm. Có thể đối chiếu theo partition, ID ranges, aggregate counts, checksum do ứng dụng tạo hoặc quy trình kiểm tra được kiểm soát.
+Avoid downloading the entire source to an admin laptop for comparison if data is large or sensitive. Reconcile using partitions, ID ranges, aggregate counts, application-generated checksums, or controlled verification jobs.
 
-## 12. Snapshot/restore hay remote reindex?
+## 12. Snapshot/Restore or Remote Reindex?
 
-| Tiêu chí | Remote reindex | Snapshot/restore |
+| Criterion | Remote reindex | Snapshot/restore |
 |---|---|---|
-| Di chuyển document giữa cluster | Có | Có, qua snapshot repository |
-| Đổi mapping/analyzer khi copy | Có thể tạo mapping đích mới và transform document | Thường khôi phục index theo cấu trúc snapshot, sau đó cần thao tác bổ sung nếu đổi schema |
-| Lọc một tập document bằng Query DSL | Có | Không phải mục đích chính |
-| Đổi `_id`/routing qua script | Có | Không phải thao tác thông thường |
-| Giữ nguyên cấu trúc shard/index | Không; đích tự cấu hình | Có thể khôi phục index settings/mappings theo snapshot, tùy lựa chọn restore |
-| Tác động network | Destination đọc HTTP từ source | Cần repository chung/được truy cập bởi hai cluster |
-| Khối lượng rất lớn, không cần transform | Có thể chậm hơn vì đọc và index từng document | Thường là lựa chọn đáng xem xét nếu phiên bản/cấu hình tương thích |
-| Cần đồng bộ liên tục | Không | Không; cần quy trình snapshot lặp lại hoặc replication phù hợp |
+| Move documents across clusters | Yes | Yes, via a snapshot repository |
+| Change mappings/analyzers while copying | Can pre-create new destination mapping and transform documents | Typically restores indices with snapshotted structure, requiring extra steps to alter schemas |
+| Filter a subset via Query DSL | Yes | Not its primary purpose |
+| Modify `_id`/routing via script | Yes | Not a standard operation |
+| Preserve exact shard/index layout | No; destination configured independently | Can restore index settings/mappings from snapshot depending on restore options |
+| Network impact | Destination reads HTTP from source | Requires a shared repository accessible by both clusters |
+| Very large volume, no transforms needed | Can be slower since every document is read and re-indexed | Often worth considering when versions/configs are compatible |
+| Continuous synchronization needed | No | No; requires repeated snapshots or proper replication |
 
-Remote reindex không thay thế backup. Nó cũng không đảm bảo snapshot nhất quán giữa nhiều hệ thống ngoài Elasticsearch. Nếu yêu cầu phục hồi thảm họa, vẫn cần snapshot repository và kiểm thử restore riêng.
+Remote reindex does not replace backups, nor does it guarantee cross-system consistency outside Elasticsearch. For disaster recovery, still maintain snapshot repositories and test restores separately.
 
-## 13. Lỗi thường gặp và cách xử lý
+## 13. Common Errors and Troubleshooting
 
-| Lỗi/triệu chứng | Nguyên nhân có thể | Cách kiểm tra/khắc phục |
+| Error / symptom | Possible cause | Check / fix |
 |---|---|---|
-| `remote_cluster_exception` hoặc host not allowed | Host/port chưa nằm trong `reindex.remote.whitelist` | Kiểm tra cấu hình trên node đích điều phối request; scheme bị bỏ qua khi match |
-| `UnknownHostException` / DNS failure | Node đích không phân giải được hostname source | Kiểm tra DNS từ network của destination node |
-| `ConnectException` / connection timeout | Firewall, route, port hoặc endpoint sai | Kiểm tra HTTP(S) source từ phía destination network |
-| HTTP 401 | Username/password/API key sai hoặc hết hạn | Kiểm tra auth source, không paste secret vào log |
-| HTTP 403 | Remote user thiếu `monitor`/`read`, hoặc caller thiếu quyền ghi đích | Kiểm tra role riêng trên source và destination |
-| SSL handshake / PKIX path building failed | CA chưa được tin cậy, chain/hostname sai | Cấu hình `reindex.ssl.certificate_authorities` hoặc truststore; giữ verify full |
-| HTTP 404 | Index/alias không tồn tại hoặc path prefix/proxy sai | Kiểm tra source index, host path và endpoint |
-| `_source` không khả dụng | Source index tắt `_source` hoặc document không có source | Reindex không thể lấy document theo cách này; cần nguồn dữ liệu khác |
-| `mapper_parsing_exception` | Mapping đích không nhận dữ liệu source | Sửa mapping/pipeline hoặc transform trước khi ghi |
-| `version_conflict_engine_exception` | ID đã có ở đích, external version thấp hơn hoặc `op_type:create` gặp ID trùng | Đọc `version_conflicts`, quyết định overwrite/create/merge/skip |
-| Task dừng với `failures` | Lỗi batch, node shutdown, mapping, disk hoặc network | Kiểm tra task/cluster logs, xử lý nguyên nhân và chạy lại theo chiến lược partial destination |
-| Destination yellow/red | Replica chưa cấp phát hoặc primary lỗi | Kiểm tra health, shard allocation, dung lượng và node |
-| Reindex chậm | Batch size chưa hợp lý, source/network/destination quá tải, throttle thấp | Đo CPU, heap, GC, disk, search/index thread pool; điều chỉnh size/throttle |
-| Thiếu document mới sau migration | Source tiếp tục ghi sau snapshot | Chạy catch-up/CDC hoặc dùng cửa sổ bảo trì |
-| Document bị ghi đè ngoài dự kiến | Mặc định `op_type:index` và ID trùng | Dùng destination sạch, `op_type:create` hoặc versioning phù hợp |
-| Một số item mất sau khi `conflicts: proceed` | Conflict bị bỏ qua để tiếp tục | Đối soát ID/version conflict, không coi task complete là đầy đủ |
-| Serverless từ chối endpoint nguồn | Remote host không thuộc deployment được phép | Kiểm tra quy tắc remote reindex của Serverless; cân nhắc phương án migration khác |
+| `remote_cluster_exception` or host not allowed | Host/port missing from `reindex.remote.whitelist` | Check config on coordinating destination nodes; scheme is ignored during match |
+| `UnknownHostException` / DNS failure | Destination node cannot resolve source hostname | Check DNS from the destination node's network |
+| `ConnectException` / connection timeout | Firewall, route, port, or wrong endpoint | Test HTTP(S) reachability to source from the destination network |
+| HTTP 401 | Wrong or expired username/password/API key | Verify source auth; never paste secrets into logs |
+| HTTP 403 | Remote user lacks `monitor`/`read`, or caller lacks destination write rights | Check separate roles on source and destination |
+| SSL handshake / PKIX path building failed | Untrusted CA, broken chain, or hostname mismatch | Configure `reindex.ssl.certificate_authorities` or truststore; keep `verification_mode: full` |
+| HTTP 404 | Missing index/alias or wrong reverse-proxy path prefix | Verify source index, host path, and endpoint |
+| `_source` unavailable | Source index disabled `_source` or documents lack it | Reindex cannot copy documents this way; ingest from another source |
+| `mapper_parsing_exception` | Destination mapping rejects source data | Fix mapping/pipeline or transform before writing |
+| `version_conflict_engine_exception` | ID exists at destination, lower external version, or `op_type:create` hit duplicate ID | Inspect `version_conflicts` and choose overwrite/create/merge/skip policy |
+| Task stopped with `failures` | Batch failure, node shutdown, mapping, disk, or network error | Inspect task/cluster logs, fix root cause, handle partial destination carefully |
+| Destination `yellow`/`red` | Unassigned replicas or failed primaries | Check health, shard allocation, disk capacity, and nodes |
+| Slow reindex | Suboptimal batch size, overloaded source/network/destination, or low throttle | Measure CPU, heap, GC, disk, search/index thread pools; tune size/throttle |
+| Missing recent documents post-migration | Source kept receiving writes after snapshot | Run catch-up/CDC or use a maintenance window |
+| Unexpected overwrites | Default `op_type:index` with matching IDs | Use a clean destination, `op_type:create`, or appropriate versioning |
+| Items missing after `conflicts: proceed` | Conflicts were skipped to continue | Reconcile conflicted IDs/versions; never treat `completed` as complete |
+| Serverless rejects source endpoint | Remote host is outside allowed deployment types | Check Serverless remote reindex rules; pick another migration path |
 
-### 13.1. Thứ tự chẩn đoán nhanh
+### 13.1. Quick Diagnostic Order
 
-1. Kiểm tra URL `source.remote.host`: scheme, hostname, port và path.
-2. Kiểm tra allowlist trên destination node.
-3. Kiểm tra DNS/network từ destination đến source.
-4. Kiểm tra TLS trust/hostname và thời hạn certificate.
-5. Kiểm tra remote user có `monitor` và `read`.
-6. Kiểm tra caller có quyền ghi destination và tạo index nếu cần.
-7. Kiểm tra source `_source`, source index/alias, mapping và document lớn.
-8. Đọc `failures`, `version_conflicts`, task state và logs của cả hai cluster.
+1. Check the `source.remote.host` URL: scheme, hostname, port, and path.
+2. Check the allowlist on destination nodes.
+3. Check DNS and network connectivity from destination to source.
+4. Check TLS trust, hostname verification, and certificate expiration.
+5. Verify the remote user has `monitor` and `read`.
+6. Verify the caller has destination `write` (and creation rights if needed).
+7. Verify source `_source`, index/alias existence, mappings, and oversized documents.
+8. Inspect `failures`, `version_conflicts`, task state, and logs on both clusters.
 
-Không tắt TLS verification, không mở allowlist `*:*`, không cấp superuser vĩnh viễn và không tăng heap/batch vô hạn để xử lý lỗi tạm thời.
+Never disable TLS verification, open `*:*` allowlists, grant permanent superuser privileges, or crank heap/batch size infinitely to mask transient errors.
 
-## 14. Lab tổng hợp: chuyển dữ liệu từ cluster nguồn sang đích
+## 14. Comprehensive Lab: Migrating Data from a Source Cluster to a Destination Cluster
 
-Lab này cần **hai Elasticsearch cluster riêng** hoặc hai endpoint thử nghiệm mà bạn có quyền quản trị. Một cluster đơn lẻ không mô phỏng được `source.remote` thực tế. Thay các placeholder bằng host, port và credentials của lab; không đưa secret thật vào source code hay tài liệu.
+This lab requires **two separate Elasticsearch clusters** or two test endpoints you administer. A single cluster cannot simulate real `source.remote` behavior. Replace placeholders with your lab hosts, ports, and credentials; never put real secrets in code or docs.
 
-### Bước 1 — Trên source: tạo index và dữ liệu
+### Step 1 — On Source: Create Index and Sample Data
 
-Chạy trên **Kibana Dev Tools của cluster nguồn**:
+Run in **Kibana Dev Tools on the source cluster**:
 
 ```http
 PUT /lab_courses_v1
@@ -836,24 +836,24 @@ PUT /lab_courses_v1/_doc/3?refresh=wait_for
 }
 ```
 
-Tạo user/API key riêng ở source với quyền `monitor` và `read` trên `lab_courses_v1`. Địa chỉ nguồn cần có TLS hợp lệ và truy cập được từ node đích.
+Create a dedicated user or API key on the source with `monitor` and `read` privileges on `lab_courses_v1`. The source endpoint must have valid TLS and be reachable from destination nodes.
 
-### Bước 2 — Trên destination: cấu hình allowlist và TLS
+### Step 2 — On Destination: Configure Allowlist and TLS
 
-Với self-managed Elastic Stack, cấu hình trong `elasticsearch.yml` của cluster đích:
+On self-managed Elastic Stack, configure `elasticsearch.yml` on the destination cluster:
 
 ```yaml
 reindex.remote.whitelist:
   - "source-es.lab.example:9200"
 ```
 
-Nếu dùng CA riêng, cấu hình `reindex.ssl.certificate_authorities` và các TLS settings cần thiết trên cluster đích; đưa password/passphrase vào Elasticsearch keystore. Áp dụng static setting theo quy trình restart phù hợp. Bước này do administrator cluster đích thực hiện.
+If using a private CA, configure `reindex.ssl.certificate_authorities` and required TLS settings on the destination cluster; place passwords/passphrases into the Elasticsearch keystore. Apply static settings using the appropriate restart workflow. This step is performed by the destination cluster administrator.
 
-Nếu dùng Elastic Cloud/Serverless, làm theo quy tắc remote endpoint của deployment type; không chỉnh `elasticsearch.yml` theo ví dụ self-managed.
+On Elastic Cloud/Serverless, follow the remote endpoint rules for your deployment type rather than editing `elasticsearch.yml` per the self-managed example.
 
-### Bước 3 — Tạo index đích
+### Step 3 — Create the Destination Index
 
-Chạy trên **Kibana Dev Tools của cluster đích**:
+Run in **Kibana Dev Tools on the destination cluster**:
 
 ```http
 PUT /lab_courses_v2
@@ -874,11 +874,11 @@ PUT /lab_courses_v2
 }
 ```
 
-`number_of_replicas: 0` chỉ nhằm giúp lab một node không bị yellow do replica unassigned; không dùng mặc định cho production cần chịu lỗi. Đích phải được tạo bằng principal có quyền quản trị index.
+`number_of_replicas: 0` merely keeps a single-node lab from turning `yellow` due to unassigned replicas; never use this by default for fault-tolerant production indices. The destination must be created by a principal with index administration privileges.
 
-### Bước 4 — Chạy reindex remote có filter
+### Step 4 — Run Filtered Remote Reindex
 
-Chạy trên **cluster đích**:
+Run on the **destination cluster**:
 
 ```http
 POST /_reindex?wait_for_completion=true
@@ -904,9 +904,9 @@ POST /_reindex?wait_for_completion=true
 }
 ```
 
-Nếu source của bạn chạy HTTP/port khác trong lab, thay URL đúng thực tế; với Basic authentication, **bắt buộc HTTPS**. Nếu dùng API key, cấu hình header `Authorization` phù hợp. Kết quả mong đợi là hai document `java-core` và `spring-ai` được tạo ở đích; `draft-course` bị loại bởi query.
+If your lab source uses a different URL/port, update it accordingly; with Basic authentication, **HTTPS is mandatory**. If using an API key, pass the appropriate `Authorization` header. Expected outcome: the two documents `java-core` and `spring-ai` are created on the destination, while `draft-course` is excluded by the query.
 
-### Bước 5 — Đối chiếu kết quả trên destination
+### Step 5 — Reconcile Results on Destination
 
 ```http
 GET /lab_courses_v2/_count
@@ -925,11 +925,11 @@ GET /lab_courses_v2/_mapping
 GET /_cluster/health/lab_courses_v2
 ```
 
-Kỳ vọng `_count` bằng 2, cả hai document có `status=PUBLISHED`, mapping đúng như đã tạo và index health phù hợp với số node/replica của lab. Kiểm tra thêm ID và `_source` từng document.
+Expect `_count` equal to 2, both documents with `status=PUBLISHED`, exact mapping as created, and index health matching your lab node/replica setup. Also inspect each document's ID and `_source`.
 
-### Bước 6 — Thử conflict có chủ đích
+### Step 6 — Trigger an Intentional Conflict
 
-Tạo trước một document có cùng `_id` trên destination:
+Pre-create a document with the same `_id` on the destination:
 
 ```http
 PUT /lab_courses_v2/_doc/1?refresh=wait_for
@@ -942,13 +942,13 @@ PUT /lab_courses_v2/_doc/1?refresh=wait_for
 }
 ```
 
-Chạy lại một request nhỏ với `op_type: create` cho document ID 1. Elasticsearch sẽ gặp version conflict vì ID đã tồn tại. Nếu đặt `conflicts: proceed`, task tiếp tục với document khác và đếm conflict; document ID 1 **không bị merge**. Nếu bỏ `op_type: create`, default index có thể ghi đè document hiện có.
+Re-run a small request with `op_type: create` targeting document ID 1. Elasticsearch hits a version conflict because the ID already exists. With `conflicts: proceed`, the task continues to other documents and counts the conflict; document ID 1 **is not merged**. Without `op_type: create`, the default `index` mode can overwrite the existing document.
 
-Lab này giúp thấy rõ tại sao phải biết destination có dữ liệu trước khi reindex.
+This lab highlights why knowing whether the destination already holds data before reindexing is essential.
 
-### Bước 7 — Dọn dữ liệu lab
+### Step 7 — Clean Up Lab Data
 
-Chỉ trên hai cluster thử nghiệm do bạn quản lý:
+Run only on the two test clusters you administer:
 
 ```http
 DELETE /lab_courses_v1
@@ -958,100 +958,100 @@ DELETE /lab_courses_v1
 DELETE /lab_courses_v2
 ```
 
-Xác nhận đúng endpoint cluster trước khi xóa. Các lệnh trên xóa index và toàn bộ document của chúng.
+Double-check the cluster endpoint before deleting. These commands delete the indices and all documents inside them.
 
-## 15. Checklist trước khi cutover
+## 15. Pre-Cutover Checklist
 
-### Nguồn và đích
+### Source and Destination
 
-- [ ] Đã xác định đúng source/destination cluster, version, index/alias/data stream và hướng tương thích.
-- [ ] `_source` được bật cho document cần copy.
-- [ ] Mapping, settings, templates, pipeline, aliases và lifecycle của destination đã được tạo rõ ràng.
-- [ ] Destination đủ disk, shard capacity, CPU, heap và replica allocation.
-- [ ] Đã quyết định xử lý ID collision, routing, external version và conflict.
+- [ ] Verified exact source/destination clusters, versions, indices/aliases/data streams, and compatibility direction.
+- [ ] Confirmed `_source` is enabled for documents to be copied.
+- [ ] Explicitly created destination mappings, settings, templates, pipelines, aliases, and lifecycle policies.
+- [ ] Confirmed destination has sufficient disk, shard capacity, CPU, heap, and replica allocation.
+- [ ] Decided handling for ID collisions, routing, external versions, and conflicts.
 
-### Mạng và bảo mật
+### Network and Security
 
-- [ ] Node đích truy cập được source HTTP(S) qua network/DNS/firewall.
-- [ ] Remote host/port nằm trong allowlist hẹp, cấu hình trên các node điều phối cần thiết.
-- [ ] TLS certificate/CA/hostname được xác minh đầy đủ; không dùng `verification_mode: none`.
-- [ ] Remote user chỉ có `monitor` và `read` cần thiết trên source.
-- [ ] Caller có quyền `write` destination và quyền tạo index nếu cần.
-- [ ] API key/password được giữ trong secret store/keystore thích hợp, không commit hoặc ghi log.
-- [ ] Có kế hoạch rotate/revoke credentials sau migration.
+- [ ] Destination nodes reach source HTTP(S) through networking, DNS, and firewalls.
+- [ ] Remote host/port placed in a narrow allowlist configured on required coordinating nodes.
+- [ ] Full TLS certificate/CA/hostname verification enabled; `verification_mode: none` not used.
+- [ ] Remote user granted only required `monitor` and `read` privileges on source.
+- [ ] Caller granted destination `write` (and index creation privileges if required).
+- [ ] API keys/passwords stored in an appropriate secret store or keystore, never committed or logged.
+- [ ] Plan in place to rotate/revoke credentials post-migration.
 
-### Thực thi và xác minh
+### Execution and Verification
 
-- [ ] Đã thử với một tập nhỏ và kiểm tra query, mapping, pipeline.
-- [ ] Đã chọn batch size theo document size và giới hạn buffer remote.
-- [ ] Đã đặt throttle phù hợp với workload production.
-- [ ] Đã chạy async task nếu thời gian migration dài và lưu task ID.
-- [ ] Đã kiểm tra `failures`, `version_conflicts`, `timed_out`, `created`, `updated`, `noops`.
-- [ ] Đã đối chiếu document count theo cùng query và kiểm tra sample/aggregate.
-- [ ] Đã có phương án catch-up cho create/update/delete phát sinh sau snapshot.
-- [ ] Đã xác định cửa sổ cutover, endpoint ứng dụng, rollback và thời gian giữ source.
-- [ ] Đã kiểm tra kết quả search/aggregation và SLO sau khi chuyển.
+- [ ] Tested on a small subset and verified queries, mappings, and pipelines.
+- [ ] Sized batches based on document size and remote buffer limits.
+- [ ] Set throttling appropriate for production workload.
+- [ ] Used async execution for long migrations and persisted the task ID.
+- [ ] Checked `failures`, `version_conflicts`, `timed_out`, `created`, `updated`, and `noops`.
+- [ ] Reconciled document counts using identical queries and verified samples/aggregations.
+- [ ] Implemented catch-up for creates/updates/deletes arriving after snapshot.
+- [ ] Defined cutover window, application endpoint switches, rollback plan, and source retention period.
+- [ ] Verified search/aggregation outcomes and SLOs after switching.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**Câu 1.** Remote reindex được gọi trên cluster nào? Node nào kết nối HTTP đến source?  
-*Đáp án:* Gọi `POST /_reindex` trên **destination**; các node đích điều phối reindex kết nối đến source.
+**Question 1.** Which cluster receives the remote reindex call, and which nodes open HTTP connections to the source?  
+*Answer:* `POST /_reindex` is called on the **destination** cluster; the destination nodes coordinating reindex connect to the source.
 
-**Câu 2.** Vì sao mở port source từ laptop admin vẫn chưa đủ?  
-*Đáp án:* Kết nối remote được thực hiện từ **node/network của destination cluster**, không phải trình duyệt/laptop.
+**Question 2.** Why is opening the source port from an admin laptop insufficient?  
+*Answer:* Remote connections originate from the **destination cluster's nodes/network**, not from a browser or laptop.
 
-**Câu 3.** Trên self-managed, `reindex.remote.whitelist` được cấu hình ở đâu và có hỗ trợ wildcard không?  
-*Đáp án:* Trong `elasticsearch.yml` của destination; hỗ trợ pattern nhưng production nên giới hạn host/port cụ thể.
+**Question 3.** On self-managed clusters, where is `reindex.remote.whitelist` configured, and does it support wildcards?  
+*Answer:* Inside the destination's `elasticsearch.yml`; wildcards are supported, though production should restrict entries to explicit hosts and ports.
 
-**Câu 4.** Remote source user cần quyền gì?  
-*Đáp án:* Cluster privilege `monitor` và index privilege `read` trên source index/alias/data stream.
+**Question 4.** What privileges does the remote source user need?  
+*Answer:* The `monitor` cluster privilege and `read` index privilege on the source index, alias, or data stream.
 
-**Câu 5.** `_reindex` có tự copy mappings, settings và aliases từ source không?  
-*Đáp án:* Không. Phải chuẩn bị destination và các tài nguyên liên quan trước.
+**Question 5.** Does `_reindex` automatically copy mappings, settings, and aliases from the source?  
+*Answer:* No. You must prepare the destination and related resources beforehand.
 
-**Câu 6.** Vì sao phải dùng HTTPS với Basic authentication/API key?  
-*Đáp án:* Để credential và nội dung request được bảo vệ trên đường truyền; HTTP không mã hóa có thể làm lộ secret.
+**Question 6.** Why must HTTPS be used with Basic authentication or API keys?  
+*Answer:* So credentials and request payloads are encrypted in transit; plain HTTP risks leaking secrets.
 
-**Câu 7.** Remote reindex có hỗ trợ `slices: auto` không?  
-*Đáp án:* Không hỗ trợ manual/automatic slicing cho remote source. Có thể chia thành các query partition không chồng lấn nếu quản lý cẩn thận.
+**Question 7.** Does remote reindex support `slices: auto`?  
+*Answer:* Neither manual nor automatic slicing is supported for remote sources. You can split work into non-overlapping query partitions if managed carefully.
 
-**Câu 8.** Khi destination có cùng `_id`, default reindex có thể làm gì?  
-*Đáp án:* Với `op_type: index` mặc định, document đích có thể bị ghi đè. `op_type: create` chỉ tạo ID chưa tồn tại và báo conflict nếu trùng.
+**Question 8.** When the destination already has the same `_id`, what can default reindex do?  
+*Answer:* With the default `op_type: index`, the destination document can be overwritten. `op_type: create` creates only missing IDs and reports a conflict if the ID exists.
 
-**Câu 9.** `conflicts: proceed` có merge dữ liệu conflict không?  
-*Đáp án:* Không. Nó cho phép tiến trình tiếp tục và đếm conflict; document bị conflict không được tự merge.
+**Question 9.** Does `conflicts: proceed` merge conflicting data?  
+*Answer:* No. It lets the task continue and counts conflicts; conflicting documents are not merged.
 
-**Câu 10.** Vì sao reindex ban đầu không đủ để chuyển cluster khi source vẫn nhận ghi?  
-*Đáp án:* Reindex đọc snapshot; các thay đổi mới và thao tác xóa sau snapshot không tự động được chuyển. Cần catch-up/CDC hoặc cửa sổ dừng ghi.
+**Question 10.** Why is an initial reindex insufficient for cluster migration while the source keeps taking writes?  
+*Answer:* Reindex reads a snapshot; later writes and deletes are not transferred automatically. Catch-up/CDC or a write-freeze window is required.
 
-**Câu 11.** Alias có thể được swap nguyên tử xuyên qua hai cluster không?  
-*Đáp án:* Không. Alias chỉ thuộc một cluster; chuyển ứng dụng giữa hai cluster cần đổi endpoint/connection riêng.
+**Question 11.** Can an alias be swapped atomically across two separate clusters?  
+*Answer:* No. Aliases belong to a single cluster; moving an application between clusters requires switching its endpoint/connection separately.
 
-**Câu 12.** Khi nào nên xem snapshot/restore thay cho remote reindex?  
-*Đáp án:* Khi cần di chuyển index tương thích, không cần lọc/transform từng document và có repository/phiên bản phù hợp.
+**Question 12.** When should snapshot/restore be considered instead of remote reindex?  
+*Answer:* When migrating compatible indices without per-document filtering or transforms, and when a shared repository and compatible versions are available.
 
-## 17. Tài liệu tham khảo chính thức
+## 17. Official References
 
 1. [Reindex API — Elasticsearch 8.19](https://www.elastic.co/guide/en/elasticsearch/reference/8.19/docs-reindex.html).
-2. [Reindex documents API — Elasticsearch hiện hành](https://www.elastic.co/docs/api/elasticsearch/operation/operation-reindex).
-3. [Reindex indices — ví dụ, async task, conflicts và vận hành](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/reindex-indices).
-4. [Index management settings — `reindex.remote.whitelist`, blocklist và TLS](https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/index-management-settings).
-5. [Security privileges — cluster và index privileges](https://www.elastic.co/docs/reference/elasticsearch/security-privileges).
-6. [Elasticsearch secure settings và keystore](https://www.elastic.co/docs/deploy-manage/security/secure-settings).
+2. [Reindex documents API — Current Elasticsearch](https://www.elastic.co/docs/api/elasticsearch/operation/operation-reindex).
+3. [Reindex indices — examples, async tasks, conflicts, and operations](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/reindex-indices).
+4. [Index management settings — `reindex.remote.whitelist`, blocklist, and TLS](https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/index-management-settings).
+5. [Security privileges — cluster and index privileges](https://www.elastic.co/docs/reference/elasticsearch/security-privileges).
+6. [Elasticsearch secure settings and keystore](https://www.elastic.co/docs/deploy-manage/security/secure-settings).
 7. [TLS/SSL settings](https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/security-settings).
-8. [Bulk API — cơ chế ghi batch](https://www.elastic.co/docs/api/elasticsearch/operation/operation-bulk).
-9. [Task management API — theo dõi và hủy task](https://www.elastic.co/docs/api/elasticsearch/group/endpoint-tasks).
+8. [Bulk API — batch write mechanics](https://www.elastic.co/docs/api/elasticsearch/operation/operation-bulk).
+9. [Task management API — monitoring and canceling tasks](https://www.elastic.co/docs/api/elasticsearch/group/endpoint-tasks).
 10. [Reindex rethrottle API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-reindex-rethrottle).
 11. [Cross-cluster search](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/cross-cluster-search).
 12. [Cross-cluster replication](https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/cross-cluster-replication-settings).
 13. [Snapshot and restore](https://www.elastic.co/docs/deploy-manage/tools/snapshot-and-restore).
-14. [Elastic Cloud Serverless — giới hạn và hành vi deployment](https://www.elastic.co/docs/deploy-manage/deploy/elastic-cloud/serverless).
+14. [Elastic Cloud Serverless — deployment limits and behavior](https://www.elastic.co/docs/deploy-manage/deploy/elastic-cloud/serverless).
 
-Tên setting, quyền và giới hạn remote host có thể thay đổi theo version/deployment. Khi thực hiện migration thật, đối chiếu Reindex API, Index Management Settings và Security Privileges của đúng phiên bản destination và source.
+Setting names, privileges, and remote host restrictions can evolve across versions and deployment models. For real migrations, verify the Reindex API, Index Management Settings, and Security Privileges docs for the exact source and destination versions.
 
-## 18. Dọn dữ liệu lab
+## 18. Cleaning Up Lab Data
 
-Sau khi xác minh xong, chỉ xóa các index được tạo trong lab trên đúng cluster thử nghiệm:
+Once verification is complete, delete only the lab indices on the appropriate test clusters:
 
 ```http
 DELETE /lab_courses_v1
@@ -1061,4 +1061,4 @@ DELETE /lab_courses_v1
 DELETE /lab_courses_v2
 ```
 
-Các lệnh xóa index và toàn bộ document bên trong. Không chạy trên production hoặc tài nguyên dùng chung.
+These commands delete the indices and all contained documents. Never run them in production or on shared resources.

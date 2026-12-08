@@ -1,30 +1,30 @@
-# Notification recipient authority — Thẩm quyền xác định người nhận thông báo
+# Notification recipient authority
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Trong chương **Notification Rules**, notification recipient authority là tập quy tắc xác định ai được chọn người nhận, ai được nhận thông tin gì, qua địa chỉ/kênh nào và trong điều kiện nào. Đây là một phần của quyền nghiệp vụ, không chỉ là thao tác điền trường `To` cho dịch vụ email.
+In the **Notification Rules** chapter, notification recipient authority is the set of rules that determines who may select recipients, who may receive which information, through which address/channel, and under what conditions. This is part of business authorization, not merely filling in the `To` field for an email service.
 
-Bài học thuộc module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`. Trọng tâm là ngăn lạm dụng như chuyển hóa đơn sang người ngoài quyền, thay người phê duyệt bằng địa chỉ của mình, gửi dữ liệu chéo tenant, dùng retry để phát tán thông báo hoặc thay địa chỉ nhận sau khi một yêu cầu đã được phê duyệt.
+This lesson belongs to the `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY` module. The focus is on preventing abuses such as forwarding invoices to unauthorized parties, replacing the approver with one's own address, sending data across tenants, using retries to broadcast notifications, or changing the recipient address after a request has been approved.
 
-Sau bài học, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-- Tách quyền kích hoạt thông báo, quyền nhận dữ liệu, quyền dùng kênh và quyền thực hiện hành động.
-- Thiết kế recipient resolver dựa trên quan hệ đối tượng và chính sách phía máy chủ.
-- Bảo vệ rule, endpoint nhận, template và cấu hình chuyển tiếp khỏi bị dùng để tăng quyền.
-- Giữ quyết định người nhận nhất quán qua transaction, outbox, worker và retry.
-- Kiểm thử các tình huống thay người nhận, mất quyền, thay địa chỉ và gửi trùng.
+- Separate notification trigger authority, recipient data authority, endpoint/channel authority, and action authority.
+- Design a recipient resolver based on object relationships and server-side policies.
+- Protect rules, recipient endpoints, templates, and forwarding configurations from being used for privilege escalation.
+- Keep recipient decisions consistent across transactions, outbox, workers, and retries.
+- Test scenarios involving recipient substitution, revocation of permissions, address changes, and duplicate delivery.
 
-Các tên sự kiện, ID và đoạn mã dưới đây là thiết kế minh họa cho một nền tảng bán hàng nhiều tenant, không phải API bắt buộc của framework hoặc nhà cung cấp gửi thư.
+The event names, IDs, and code snippets below are illustrative designs for a multi-tenant sales platform, not mandatory APIs of any framework or mail provider.
 
-## 2. Vì sao người nhận là một quyết định bảo mật
+## 2. Why the recipient is a security decision
 
-Giả sử nhân viên `USER-A` của `SHOP-A` tạo yêu cầu giảm giá `DISCOUNT-101`. Quy trình quy định quản lý được phân công `MANAGER-A` phải phê duyệt phiên bản giá hiện tại.
+Suppose employee `USER-A` of `SHOP-A` creates discount request `DISCOUNT-101`. The workflow requires the assigned manager `MANAGER-A` to approve the current price version.
 
-Một API dễ bị lạm dụng cho phép:
+An abusable API allows:
 
 ```http
 POST /discount-requests/DISCOUNT-101/notify-approver
-Authorization: Bearer <token-cua-USER-A>
+Authorization: Bearer <USER-A-token>
 Content-Type: application/json
 
 {
@@ -34,45 +34,45 @@ Content-Type: application/json
 }
 ```
 
-Nếu backend kiểm tra USER-A có quyền xem yêu cầu rồi gửi tới email trong body, người khởi tạo đã tự đổi người nhận của bước phê duyệt. Nếu liên kết trong thư lại cho phép phê duyệt chỉ bằng việc sở hữu URL, sai sót ở notification có thể trở thành cách bỏ qua tách trách nhiệm.
+If the backend only checks whether `USER-A` has permission to view the request and then sends the email to the address in the body, the initiator has unilaterally changed the recipient of the approval step. If the link in the email further allows approval merely by possessing the URL, a flaw in notification handling can become a way to bypass separation of duties.
 
-Một tình huống khác: nhân viên được xem hóa đơn SHOP-A dùng chức năng gửi lại nhưng thay `recipientUserId` bằng người thuộc SHOP-B. Có quyền xem trên giao diện không mặc nhiên có quyền dùng hệ thống để gửi dữ liệu tới bất kỳ bên nào.
+Another scenario: an employee who has permission to view `SHOP-A` invoices uses the resend feature but replaces `recipientUserId` with someone belonging to `SHOP-B`. Having view permission in the UI does not implicitly grant permission to use the system to send data to arbitrary parties.
 
-Gửi dữ liệu nhạy cảm tới actor không được nhận là một dạng lỗi được mô tả trong CWE-201. Vì vậy, kiểm soát nội dung gửi ra cũng là kiểm soát truy cập dữ liệu. [Nguồn: MITRE CWE-201](https://cwe.mitre.org/data/definitions/201.html).
+Sending sensitive data to an unauthorized actor is a class of weakness described in CWE-201. Therefore, controlling outbound content is also data access control. [Source: MITRE CWE-201](https://cwe.mitre.org/data/definitions/201.html).
 
-Trong thiết kế phù hợp, request có thể yêu cầu gửi nhắc cho yêu cầu giảm giá đã tồn tại. Máy chủ tự xác định người được phân công theo workflow và chính sách hiện hành. Nếu sản phẩm cho phép người dùng đề xuất một contact nhận hóa đơn, contact đó vẫn phải vượt qua kiểm tra quan hệ với đối tượng, quyền chia sẻ và mục đích gửi.
+In a sound design, the request may ask to send a reminder for an existing discount request. The server independently determines the assigned person according to the workflow and current policy. If the product allows a user to propose a contact to receive an invoice, that contact must still pass object relationship, sharing permission, and delivery purpose checks.
 
-## 3. Bốn lớp quyền cần tách riêng
+## 3. Four authority layers to separate
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 | --- | --- | --- |
-| Trigger authority | Ai được tạo, nhắc hoặc gửi lại thông báo? | Nhân viên được gửi nhắc nhưng không sửa người phê duyệt |
-| Recipient data authority | Ai được biết những dữ liệu cụ thể trong thông báo? | Kế toán được nhận số tiền; hãng vận chuyển chỉ nhận dữ liệu giao hàng |
-| Endpoint/channel authority | Địa chỉ hoặc thiết bị nào được dùng cho người đó và mục đích này? | Email đã xác minh, contact được ủy quyền hoặc thiết bị còn thuộc tài khoản |
-| Action authority | Ai được thực hiện hành động từ thông báo? | Người phê duyệt đúng phạm vi và không phải người tạo yêu cầu |
+| Trigger authority | Who may create, remind, or resend a notification? | An employee may send a reminder but may not change the approver |
+| Recipient data authority | Who may know the specific data inside the notification? | Accounting receives the amount; the shipping carrier receives only delivery data |
+| Endpoint/channel authority | Which address or device may be used for that person and this purpose? | A verified email, an authorized contact, or a device still bound to the account |
+| Action authority | Who may perform the action from the notification? | An approver within the right scope who is not the request creator |
 
-Ngoài ra còn có **preference**: người dùng muốn nhận thông báo nào, qua kênh nào, trong khung giờ nào. Preference lọc trong phạm vi đã được phép; bật đăng ký nhận không tự cấp quyền đọc dữ liệu hoặc phê duyệt nghiệp vụ.
+There is also **preference**: which notifications a user wants to receive, over which channel, and during which hours. Preferences filter within what is already permitted; enabling a subscription does not itself grant permission to read data or perform business approvals.
 
-Một địa chỉ email được xác minh chỉ chứng minh một quan hệ kiểm soát địa chỉ tại thời điểm xác minh. Nó không chứng minh chủ địa chỉ có quyền trên mọi đơn hoặc thuộc mọi tenant. Ngược lại, một người có quyền đọc hóa đơn nhưng chưa có kênh nhận phù hợp không nên được gửi dữ liệu qua một địa chỉ bất kỳ chỉ để hoàn tất tác vụ.
+A verified email address only proves control over that address at the time of verification. It does not prove that the address owner has permissions on every order or belongs to every tenant. Conversely, someone with permission to read an invoice who lacks an eligible delivery channel should not be sent data via an arbitrary address just to complete the task.
 
-OWASP khuyến nghị deny by default và kiểm tra quyền nhất quán, bao gồm quyền trên đối tượng. Quy tắc này cần áp dụng cả ở endpoint kích hoạt và đường xử lý nền tạo hiệu ứng. [Nguồn: OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
+OWASP recommends deny by default and consistent authorization checks, including object-level authorization. This rule must apply both at the trigger endpoint and in background processing paths that produce side effects. [Source: OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
 
-## 4. Business invariants cho người nhận
+## 4. Business invariants for recipients
 
-| Mã | Bất biến | Tình huống phải chặn |
+| Code | Invariant | Scenario to block |
 | --- | --- | --- |
-| N1 | Tenant và resource lấy từ ngữ cảnh, dữ liệu nội bộ đã xác thực | Body tự khai tenant khác |
-| N2 | Mỗi người nhận có căn cứ nhận đúng loại thông tin trên đúng đối tượng | Vai trò kế toán ở cửa hàng khác nhận hóa đơn |
-| N3 | Endpoint nhận gắn với đúng subject/contact và mục đích đã cho phép | Đổi email giữa lúc lập kế hoạch và gửi |
-| N4 | Người khởi tạo không tự sửa tập approver qua tham số notification | Thay người duyệt bằng tài khoản của mình |
-| N5 | Nội dung không vượt data scope của từng người và kênh nhận | Template vận chuyển chứa giá vốn |
-| N6 | Rule cấu hình không cấp quyền vượt chính sách nền | Rule tùy chỉnh gửi mọi đơn cho một email ngoài tổ chức |
-| N7 | Thông báo nghiệp vụ chỉ xuất phát từ sự kiện hoặc command hợp lệ | Gửi thư báo hoàn tiền trước khi hoàn tiền được chấp nhận |
-| N8 | Retry không tự đổi người nhận hoặc tạo gửi lặp ngoài hợp đồng | Worker retry dùng địa chỉ vừa bị thay |
-| N9 | Hành động qua liên kết vẫn thực thi quyền và state machine | Thư chuyển tiếp giúp người khác tự phê duyệt |
-| N10 | Quyết định nhận, từ chối và kết quả gửi có thể kiểm toán | Chỉ lưu chuỗi email, không biết vì sao được chọn |
+| N1 | Tenant and resource are taken from authenticated context and internal data | Body self-declares another tenant |
+| N2 | Every recipient has a basis to receive the right kind of information on the right object | Accounting role in another shop receives the invoice |
+| N3 | Recipient endpoint is bound to the right subject/contact and permitted purpose | Changing the email between planning and dispatch |
+| N4 | The initiator cannot alter the approver set via notification parameters | Replacing the approver with their own account |
+| N5 | Content does not exceed the data scope of each recipient and delivery channel | Shipping template includes cost price |
+| N6 | Configuration rules do not grant permissions exceeding base policy | Custom rule sends every order to an external email |
+| N7 | Business notifications originate only from valid events or commands | Sending a refund-completed email before the refund is accepted |
+| N8 | Retries do not silently change the recipient or create duplicate sends outside the contract | Retry worker uses a newly changed address |
+| N9 | Actions via links still enforce authorization and the state machine | Forwarded email lets someone else self-approve |
+| N10 | Acceptance, suppression, and delivery outcomes are auditable | Storing only an email string without knowing why it was chosen |
 
-Một công thức quyết định cho thông báo hóa đơn thông thường có thể là:
+A decision formula for an ordinary invoice notification could be:
 
 ```text
 allowDelivery = validCommittedBusinessEvent
@@ -84,25 +84,25 @@ allowDelivery = validCommittedBusinessEvent
     AND deliveryPolicyAllowsCurrentAttempt
 ```
 
-Nếu có command do người dùng yêu cầu, cần thêm kiểm tra trigger authority. Các thông báo bảo mật hoặc xác minh contact có mục đích và nguồn thẩm quyền riêng; không được ép mọi loại thông báo vào một phép kiểm tra `canReadOrder` duy nhất.
+If there is a user-initiated command, an additional trigger authority check is required. Security or contact verification notifications have their own purpose and authority source; do not force every notification type into a single `canReadOrder` check.
 
-## 5. Xác định nguồn thẩm quyền theo loại sự kiện
+## 5. Determining the authority source by event type
 
-| Sự kiện minh họa | Nguồn chọn người nhận | Phạm vi nội dung | Điều không được suy ra |
+| Illustrative event | Recipient selection source | Content scope | What must not be inferred |
 | --- | --- | --- | --- |
-| `DISCOUNT_APPROVAL_REQUIRED` | Assignment/grant của workflow đúng tenant, chi nhánh và mức giá trị | Tóm tắt yêu cầu mà người đó được duyệt | Mọi user có role tên `MANAGER` đều được nhận |
-| `INVOICE_ISSUED` | Chủ thể hóa đơn và billing contact có quyền theo hợp đồng | Nội dung tài chính đã cho phép | Email nhập trên form checkout được nhận mọi hóa đơn lịch sử |
-| `SHIPMENT_UPDATED` | Người mua hoặc contact giao nhận đã được gắn hợp lệ | Thông tin vận chuyển cần thiết | Hãng vận chuyển được nhận dữ liệu phê duyệt hoặc giá vốn |
-| `ACCOUNT_EMAIL_CHANGE_REQUESTED` | Binding cũ và contact mới đang chờ, theo workflow bảo mật | Cảnh báo cũ và xác minh mới có nội dung khác nhau | Địa chỉ mới được nhận toàn bộ dữ liệu tài khoản ngay lập tức |
-| `PARTNER_ACCESS_REVOKED` | Đầu mối quản trị được đăng ký và người quản lý có phạm vi phù hợp | Thông tin thu hồi tối thiểu | Tài khoản partner bị thu hồi vẫn được nhận mọi chi tiết vận hành |
+| `DISCOUNT_APPROVAL_REQUIRED` | Workflow assignment/grant matching tenant, branch, and value threshold | Summary of the request that person is authorized to approve | Every user with role name `MANAGER` may receive it |
+| `INVOICE_ISSUED` | Invoice subject and billing contacts authorized under contract | Permitted financial content | An email entered on a checkout form may receive all historical invoices |
+| `SHIPMENT_UPDATED` | Buyer or validly attached shipping contact | Required shipping information | The carrier may receive approval data or cost price |
+| `ACCOUNT_EMAIL_CHANGE_REQUESTED` | Old binding and pending new contact, per security workflow | Alert to old and verification to new with different content | The new address immediately receives all account data |
+| `PARTNER_ACCESS_REVOKED` | Registered administrative contact and appropriately scoped managers | Minimal revocation notice | The revoked partner account still receives all operational details |
 
-Nguồn chọn người nhận phải được xác định trước khi chạy resolver. Không có quy tắc chung rằng người tạo đối tượng, người sửa gần nhất, người được CC hoặc mọi thành viên tenant đều hợp lệ cho tất cả loại sự kiện.
+The recipient selection source must be determined before running the resolver. There is no universal rule that the object creator, the last modifier, anyone CC'd, or every tenant member is valid for all event types.
 
-### 5.1. Quan hệ đối tượng quan trọng hơn tên role
+### 5.1. Object relationships matter more than role names
 
-`MANAGER` ở chi nhánh A không mặc nhiên được duyệt yêu cầu của chi nhánh B. Recipient resolver cần xét assignment, tenant, đơn vị, hạn mức, thời hạn grant, xung đột trách nhiệm và trạng thái đối tượng.
+A `MANAGER` in branch A is not implicitly allowed to approve requests for branch B. The recipient resolver must consider assignment, tenant, organizational unit, limits, grant expiration, conflict of duties, and object state.
 
-Truy vấn minh họa cho yêu cầu phê duyệt:
+Illustrative query for an approval request:
 
 ```sql
 SELECT a.approver_subject_id
@@ -116,23 +116,23 @@ WHERE a.request_id = :requestIdFromTrustedEvent
   AND m.status = 'ACTIVE';
 ```
 
-Query chỉ tìm ứng viên đã phân công. Service vẫn phải kiểm tra phiên bản yêu cầu, thẩm quyền hiện hành, hạn mức và quy tắc không tự phê duyệt. Nếu workflow có ủy quyền thay mặt, phải dùng grant cụ thể; không tự thay bằng người giữ role gần giống nhất.
+The query only finds assigned candidates. The service must still check the request version, current authority, limits, and non-self-approval rules. If the workflow supports delegation on behalf of someone, an explicit grant must be used; do not substitute the person holding the closest matching role.
 
-### 5.2. Không có người hợp lệ thì dùng chính sách xử lý rõ ràng
+### 5.2. When no valid recipient exists, use an explicit handling policy
 
-Không fallback từ approver bị thu hồi sang toàn bộ nhân viên, mọi admin hoặc địa chỉ mặc định của hệ thống. Có thể chuyển trạng thái cần phân công lại, tạo cảnh báo vận hành tối giản hoặc dùng cấp escalation đã được cấu hình và kiểm tra quyền.
+Do not fall back from a revoked approver to all staff, all admins, or a default system address. You may transition to a state requiring reassignment, create a minimal operational alert, or use a configured and authorization-checked escalation tier.
 
-Không đánh dấu yêu cầu là đã được duyệt chỉ vì thông báo gửi thất bại hoặc chưa tìm được người nhận. Trạng thái workflow và trạng thái delivery là hai state machine riêng.
+Do not mark a request as approved just because the notification failed to send or no recipient was found. Workflow state and delivery state are two separate state machines.
 
-## 6. Bảo vệ rule và dữ liệu được dùng để chọn người nhận
+## 6. Protecting rules and data used to select recipients
 
-### 6.1. Rule là dữ liệu có đặc quyền
+### 6.1. Rules are privileged data
 
-Quyền `notification:manage` cần phạm vi rõ ràng. Chỉnh template hoặc lịch gửi không nên đồng nghĩa với quyền thêm mọi email làm người nhận dữ liệu tài chính. Các thao tác tăng tập người nhận, đổi nguồn audience, thêm forwarding hoặc bật attachment nhạy cảm có thể cần quyền riêng và phê duyệt theo nghiệp vụ.
+The `notification:manage` permission needs a clear scope. Editing templates or delivery schedules should not equate to permission to add arbitrary emails as recipients of financial data. Operations that expand the recipient set, change audience sources, add forwarding, or enable sensitive attachments may require separate permissions and business approval.
 
-Một rule chỉ được chọn trong các nguồn đã cho phép, chẳng hạn `ASSIGNED_APPROVERS` hoặc `AUTHORIZED_BILLING_CONTACTS`. Không nhận biểu thức tùy ý hoặc SQL cho phép người quản trị tenant đọc dữ liệu của tenant khác. Ngay cả người quản trị rule cũng không được bỏ qua chính sách nền về người nhận và loại dữ liệu.
+A rule may only select from permitted sources, such as `ASSIGNED_APPROVERS` or `AUTHORIZED_BILLING_CONTACTS`. Do not accept arbitrary expressions or SQL that would let a tenant administrator read data from another tenant. Even a rule administrator must not bypass baseline policies on recipients and data classes.
 
-Trong ví dụ, rule giới hạn những ai trong tập hợp hợp lệ sẽ được nhận; nó không tạo mới thẩm quyền đọc:
+In this example, the rule narrows who in the valid set will receive the notification; it does not create new read authority:
 
 ```text
 candidateSubjects = resolveAllowedRecipientSource(event, rule)
@@ -141,122 +141,122 @@ channelEligible = filterByEndpointAndDataClass(authorizedSubjects)
 finalRecipients = applyPreferencesAndDeliveryRules(channelEligible)
 ```
 
-Đây là mô hình cho thông báo nghiệp vụ thông thường. Các purpose đặc biệt như xác minh email có bộ điều kiện riêng, vẫn được chọn từ workflow tin cậy ở máy chủ.
+This is the model for ordinary business notifications. Special purposes such as email verification have their own condition sets, still selected from a trusted server-side workflow.
 
-### 6.2. Preference không phải quyền chia sẻ
+### 6.2. Preferences are not sharing permissions
 
-Cho phép người dùng theo dõi đơn không có nghĩa được theo dõi một ID đoán được ngoài phạm vi. Kiểm tra quyền khi tạo subscription và kiểm tra lại theo chính sách trước khi gửi. Import subscriber, webhook nội bộ và batch đăng ký nhận phải qua cùng ràng buộc.
+Allowing a user to follow orders does not mean allowing them to follow a guessable ID outside their scope. Check authorization when creating the subscription and re-check against policy before sending. Subscriber imports, internal webhooks, and batch subscriptions must pass through the same constraints.
 
-Phân loại thông báo nào có thể tắt và loại bảo mật nào dùng chính sách riêng. Không áp một cờ `unsubscribeAll` tùy ý để kẻ chiếm phiên vô hiệu hóa mọi cảnh báo; cũng không dùng nhãn `SECURITY` để ép gửi marketing hoặc tài liệu nhạy cảm ngoài quyền.
+Classify which notification types can be muted and which security types use separate policies. Do not apply an arbitrary `unsubscribeAll` flag that allows a session hijacker to disable all alerts; nor use a `SECURITY` label to force marketing or sensitive documents outside authorization.
 
-### 6.3. Kiểm soát mọi trường có thể đổi đích
+### 6.3. Control every field that can change the destination
 
-Ngoài `To`, kiểm tra `CC`, `BCC`, forwarding, nhóm phân phối, địa chỉ phản hồi và callback đính kèm trong rule. Không trả ra danh sách recipient hoặc trạng thái từng người cho actor không có quyền xem danh sách đó.
+Beyond `To`, check `CC`, `BCC`, forwarding, distribution groups, reply-to addresses, and callbacks embedded in rules. Do not return the recipient list or per-recipient status to an actor who lacks permission to view that list.
 
-Địa chỉ nhóm có thể tự mở rộng thành viên ngoài hệ thống. Nếu không kiểm soát được membership, không mặc nhiên coi nhóm tương đương với từng người đã được phê duyệt. Thiết kế cần ghi nhận chủ thể đại diện, người quản lý, phạm vi dữ liệu và quy trình rà soát nhóm, hoặc chỉ gửi tóm tắt tối thiểu kèm liên kết yêu cầu đăng nhập.
+A group address can dynamically expand to members outside the system. If membership cannot be controlled, do not implicitly treat a group as equivalent to individually approved recipients. The design should record the representative subject, manager, data scope, and group review process, or send only a minimal summary with a link requiring authentication.
 
-## 7. Quyết định người nhận theo thời điểm nào?
+## 7. At what point in time is the recipient decided?
 
-### 7.1. Snapshot và kiểm tra hiện tại có mục đích khác nhau
+### 7.1. Snapshots and current checks serve different purposes
 
-Có hai câu hỏi riêng: ai liên quan đến sự kiện khi nó xảy ra, và ai còn được nhận dữ liệu khi hệ thống chuẩn bị gửi. Không thể chọn một cách duy nhất rồi áp cho mọi thông báo.
+There are two distinct questions: who was associated with the event when it occurred, and who is still permitted to receive the data when the system prepares to send. You cannot pick a single approach and apply it to every notification.
 
-| Chính sách thời gian | Cách dùng | Điểm cần bảo vệ |
+| Timing policy | Usage | What must be protected |
 | --- | --- | --- |
-| Theo sự kiện | Lưu vai trò/quan hệ tại lúc phát sinh để có căn cứ lịch sử | Snapshot phải xuất phát từ workflow tin cậy; không tự cấp quyền gửi mọi dữ liệu trong tương lai |
-| Theo thời điểm gửi | Kiểm tra membership, assignment, endpoint và scope hiện hành | Cần định nghĩa điểm quyết định và cửa sổ cache |
-| Kết hợp | Lưu người nhận dự kiến, kiểm tra lại điều kiện còn hiệu lực trước dispatch | Khi không còn hợp lệ thì suppress hoặc replan theo chính sách, không tự đoán người thay thế |
+| Event-time | Record role/relationship at occurrence time for historical basis | Snapshot must come from a trusted workflow; does not itself grant future permission to receive all data |
+| Dispatch-time | Check current membership, assignment, endpoint, and scope | Decision point and cache window must be defined |
+| Combined | Store planned recipient, re-check still-valid conditions before dispatch | When no longer valid, suppress or replan per policy; do not guess a replacement |
 
-Với yêu cầu phê duyệt, có thể hủy notification của approver cũ khi assignment thay đổi và tạo intent mới cho approver mới. Thông báo phải gắn với request version được duyệt, để thư cũ không tiếp tục yêu cầu hành động trên giá đã thay đổi.
+For approval requests, the old approver's notification can be cancelled when assignment changes and a new intent created for the new approver. The notification must bind to the request version being approved so old emails do not continue soliciting action on a changed price.
 
-Với hóa đơn lịch sử, một người mua bên ngoài có thể có quyền nhận theo quan hệ hóa đơn dù không phải nhân viên tenant. Điều kiện cần kiểm tra là authority basis của purpose đó, không phải bắt mọi người nhận đều có tenant membership nội bộ.
+For historical invoices, an external buyer may have the right to receive based on the invoice relationship even without being a tenant employee. What must be checked is the authority basis for that purpose, rather than requiring every recipient to hold internal tenant membership.
 
-Với cảnh báo thay email, địa chỉ cũ có thể nhận một thông báo bảo mật tối giản theo snapshot trước thay đổi. Đây là quyền theo mục đích được thiết kế riêng, không phải ngoại lệ tùy ý để gửi tiếp hóa đơn hoặc OTP tới địa chỉ đã bị thay.
+For an email-change alert, the old address may receive a minimal security notice based on the pre-change snapshot. This is a purpose-specific authority designed intentionally, not an arbitrary exception to keep sending invoices or OTPs to a replaced address.
 
-### 7.2. Pin binding đích nhận
+### 7.2. Pin the destination binding
 
-Lưu định danh subject/contact và binding endpoint được chọn, gồm version hoặc một binding ID bất biến. Không chỉ lưu `userId` rồi mỗi retry gọi `user.getCurrentEmail()` và gửi nội dung cũ sang địa chỉ mới.
+Store the subject/contact identifier and the selected endpoint binding, including a version or an immutable binding ID. Do not store only `userId` and on every retry call `user.getCurrentEmail()` and send old content to a new address.
 
-Một cách thiết kế là giữ địa chỉ trong binding bất biến; thay email tạo binding mới và chuyển trạng thái binding cũ. Intent thông thường pin binding đã được phê duyệt. Nếu binding không còn phù hợp, worker suppress intent; việc tạo intent tới binding mới phải qua resolver và chính sách replan rõ ràng.
+One design pattern is keeping the address inside an immutable binding; changing an email creates a new binding and transitions the old binding's state. Ordinary intents pin the approved binding. If the binding is no longer suitable, the worker suppresses the intent; creating an intent to the new binding must go through the resolver and an explicit replan policy.
 
-Token push notification cũng cần binding với user/device/session phù hợp. Khi thiết bị dùng chung đăng xuất hoặc đổi chủ thể, không giữ đăng ký cũ để tiếp tục đẩy nội dung của tài khoản trước. Số điện thoại cũng có thể đổi người sử dụng; một lần xác minh trong quá khứ không bảo đảm quyền sở hữu vĩnh viễn.
+Push notification tokens also need appropriate user/device/session binding. When a shared device logs out or changes principal, do not retain the old registration and continue pushing content from the previous account. Phone numbers can also change hands; a single past verification does not guarantee permanent ownership.
 
-### 7.3. Định nghĩa ranh giới dispatch và thu hồi
+### 7.3. Define the dispatch boundary and revocation semantics
 
-Kiểm tra lại ngay trước khi gọi provider làm giảm thời gian dùng quyền lỗi thời, nhưng không tự tạo tính nguyên tử với hệ thống gửi email/SMS bên ngoài. Cần định nghĩa ranh giới: ví dụ, một dispatch được cho phép tại thời điểm cấp permit đã kiểm tra các version quyền, assignment, endpoint và nội dung.
+Re-checking right before calling the provider narrows the window of stale authority, but does not by itself create atomicity with external email/SMS systems. Define a boundary: for example, a dispatch is authorized at the moment a permit is issued after checking the permission, assignment, endpoint, and content versions.
 
-Nếu cần thứ tự rõ giữa thu hồi và cấp permit trong cùng database, hai luồng có thể dùng cùng hàng khóa hoặc kiểm tra version bằng cập nhật có điều kiện, với thứ tự khóa thống nhất. Permit có thời hạn ngắn và không được retry vô hạn; mỗi lần thử mới phải theo quy tắc tái kiểm tra.
+If strict ordering between revocation and permit issuance is needed within the same database, both paths can lock the same row or check versions via conditional updates using a consistent lock order. Permits have a short lifetime and must not be retried indefinitely; each new attempt must follow re-check rules.
 
-Thu hồi sau ranh giới cho phép vẫn có thể gặp một thư đang truyền hoặc đã được provider chấp nhận. Email đã gửi thường không thể thu hồi. Phải mô tả giới hạn đó, giảm dữ liệu nhạy cảm trong nội dung và kiểm tra quyền lại khi mở liên kết. Nếu registry phân tán hoặc dùng cache, công bố giới hạn lỗi thời tương ứng; không gọi đó là thu hồi tức thời.
+Revocation after the authorization boundary can still encounter a message already in flight or accepted by the provider. Sent emails generally cannot be recalled. Document that limitation, minimize sensitive data in the content, and re-check authorization when links are opened. If the registry is distributed or cached, publish the corresponding staleness bound; do not call it instant revocation.
 
-## 8. Transaction, outbox và mô hình intent
+## 8. Transactions, outbox, and the intent model
 
-### 8.1. Chỉ tạo thông báo từ quyết định nghiệp vụ đã chấp nhận
+### 8.1. Create notifications only from accepted business decisions
 
-Trong transaction tạo yêu cầu giảm giá, ghi cả trạng thái `PENDING_APPROVAL`, request version, assignment và sự kiện outbox. Khi rollback, sự kiện không được phát ra như thể yêu cầu đã tồn tại.
+Within the transaction that creates the discount request, write the `PENDING_APPROVAL` state, request version, assignment, and outbox event together. On rollback, the event must not be emitted as if the request existed.
 
 ```mermaid
 flowchart TD
-    A[Command nghiệp vụ hợp lệ] --> B[Transaction: state, assignment, outbox]
+    A[Valid business command] --> B[Transaction: state, assignment, outbox]
     B --> C[Commit]
-    C --> D[Consumer kiểm tra sự kiện và rule]
-    D --> E[Resolve người nhận có authority]
-    E --> F[Lưu intent riêng cho từng người và kênh]
-    F --> G[Dispatch gate: kiểm tra lại quyền và binding]
-    G -->|Cho phép| H[Gửi nội dung đã giới hạn]
-    G -->|Không còn phù hợp| I[Suppress hoặc replan có kiểm soát]
-    H --> J[Lưu kết quả provider và đối soát]
+    C --> D[Consumer verifies event and rule]
+    D --> E[Resolve recipients with authority]
+    E --> F[Persist separate intent per recipient and channel]
+    F --> G[Dispatch gate: re-check authority and binding]
+    G -->|Allowed| H[Send scoped content]
+    G -->|No longer eligible| I[Controlled suppress or replan]
+    H --> J[Persist provider result and reconcile]
 ```
 
-Transactional outbox giải quyết khoảng trống giữa ghi database và phát sự kiện; consumer vẫn cần xử lý trùng vì message có thể được giao nhiều lần. Outbox không tự xác định đúng người nhận. [Nguồn: AWS Prescriptive Guidance — Transactional outbox](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html).
+A transactional outbox bridges the gap between database writes and event emission; consumers must still handle duplicates because messages can be delivered more than once. An outbox does not itself determine the right recipients. [Source: AWS Prescriptive Guidance — Transactional outbox](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html).
 
-Không cho browser publish một `APPROVAL_REQUIRED` tùy ý vào queue mà worker tin ngay. Producer cần được xác thực và có quyền phát loại sự kiện tương ứng; worker xác nhận tenant, resource và nguồn event. Tài khoản dịch vụ có quyền đọc rộng không được biến thành cách gửi dữ liệu theo payload của người dùng.
+Do not let a browser publish an arbitrary `APPROVAL_REQUIRED` event onto a queue that workers blindly trust. Producers must be authenticated and authorized to emit the corresponding event type; workers verify tenant, resource, and event origin. A service account with broad read privileges must not become a vehicle for sending data according to user-supplied payloads.
 
-### 8.2. Các bản ghi cần có
+### 8.2. Required records
 
-| Bản ghi | Dữ liệu quan trọng |
+| Record | Key data |
 | --- | --- |
-| Business event | Event ID, tenant, resource ID/version, event type và nguồn tin cậy |
-| Rule | Tenant, purpose, nguồn audience được phép, channel, template version, status và policy version |
-| Authority basis | Assignment/grant/contact relation, phạm vi dữ liệu, thời hạn và version |
-| Endpoint binding | Subject/contact, channel, đích nhận được bảo vệ, verification state, purpose scope và version |
-| Notification intent | Event, purpose, recipient identity, endpoint binding, data scope, template version, generation, trạng thái |
-| Delivery attempt | Intent, dispatch permit/decision, provider request ID, kết quả và thời điểm |
+| Business event | Event ID, tenant, resource ID/version, event type, and trusted source |
+| Rule | Tenant, purpose, allowed audience sources, channel, template version, status, and policy version |
+| Authority basis | Assignment/grant/contact relation, data scope, validity period, and version |
+| Endpoint binding | Subject/contact, channel, protected destination, verification state, purpose scope, and version |
+| Notification intent | Event, purpose, recipient identity, endpoint binding, data scope, template version, generation, state |
+| Delivery attempt | Intent, dispatch permit/decision, provider request ID, outcome, and timestamp |
 
-Các quan hệ lưu dư tenant/resource cần khóa ngoại ghép hoặc kiểm tra tương đương để không tham chiếu chéo tenant. Một trường `tenant_id` trên intent không bảo vệ gì nếu `recipient_id` hoặc `resource_id` có thể trỏ sang hàng ngoài phạm vi.
+Relations that store redundant tenant/resource identifiers need composite foreign keys or equivalent checks to prevent cross-tenant references. A `tenant_id` column on an intent protects nothing if `recipient_id` or `resource_id` can point to an out-of-scope row.
 
-Không cần đưa toàn bộ dữ liệu hóa đơn vào outbox. Có thể lưu event và tham chiếu snapshot có kiểm soát; nếu render dữ liệu hiện tại thì phải kiểm tra lại version và data scope để không lôi thêm thông tin mới vượt quyết định ban đầu.
+There is no need to put entire invoice payloads into the outbox. You can store the event and a controlled snapshot reference; if rendering current data, re-check version and data scope so new information beyond the original decision is not pulled in.
 
-### 8.3. Idempotency theo ý nghĩa nghiệp vụ
+### 8.3. Business-meaningful idempotency
 
-Một unique key cho intent trong mô hình minh họa:
+An illustrative unique key for an intent:
 
 ```text
 (tenant_id, event_id, purpose,
  recipient_subject_id, channel, delivery_generation)
 ```
 
-Ở đây mỗi event chỉ tạo một thông báo cho mỗi purpose, người và kênh trong một generation. Nếu hai rule cùng chọn một người cho cùng purpose, không gửi hai bản giống nhau chỉ vì rule ID khác. Nếu nghiệp vụ thực sự có hai loại thông báo, dùng purpose hoặc event khác có ý nghĩa rõ ràng.
+Here, each event creates at most one notification per purpose, person, and channel within a generation. If two rules both select the same person for the same purpose, do not send two identical copies merely because the rule IDs differ. If the business truly has two distinct notifications, use distinct, meaningful purposes or events.
 
-Không đưa số lần retry, template version hoặc policy version vào key để mỗi cập nhật vô tình tạo một lần gửi mới. Địa chỉ đổi cũng không tự cấp generation mới. Reminder/resend hợp lệ tạo event hoặc generation mới ở máy chủ sau kiểm tra quyền và giới hạn gửi; client không được tự tăng generation để bỏ qua chống trùng.
+Do not put retry count, template version, or policy version into the key so that an update accidentally triggers a new send. An address change also must not automatically grant a new generation. Valid reminders/resends create a new event or generation server-side after authorization and rate-limit checks; clients must not increment generation to bypass deduplication.
 
-Một state machine delivery minh họa:
+An illustrative delivery state machine:
 
 ```text
 PENDING -> DISPATCHING -> ACCEPTED -> DELIVERED
    |            |
-   |            +----> UNKNOWN -> đối soát hoặc retry theo hợp đồng
+   |            +----> UNKNOWN -> reconcile or retry per contract
    +----> SUPPRESSED
    +----> CANCELLED
 ```
 
-`ACCEPTED` chỉ nghĩa provider đã nhận lệnh theo hợp đồng, không chứng minh đúng người đã đọc. `DELIVERED` cũng không phải trạng thái phê duyệt nghiệp vụ. Timeout có thể để kết quả không rõ; không lập tức đánh dấu thất bại rồi gửi lại bằng một ID mới.
+`ACCEPTED` only means the provider accepted the command under contract; it does not prove the intended person read it. `DELIVERED` is likewise not a business approval state. A timeout can leave the outcome unknown; do not immediately mark it failed and resend under a new ID.
 
-Provider hỗ trợ idempotency thì dùng key ổn định theo intent/lệnh gửi phù hợp với hợp đồng. Nếu provider không bảo đảm chống trùng, phải ghi rõ khả năng lặp ở khoảng trống sau khi provider nhận lệnh nhưng trước khi ứng dụng lưu kết quả. Không tuyên bố exactly-once chỉ nhờ có outbox.
+If the provider supports idempotency, use a stable key per intent/send command matching the contract. If the provider does not guarantee deduplication, explicitly document the potential duplicate window after provider acceptance but before the application persists the outcome. Do not claim exactly-once delivery solely because an outbox exists.
 
-## 9. Recipient resolver và dispatch trong Java
+## 9. Recipient resolver and dispatch in Java
 
-### 9.1. DTO chỉ chứa ý định người dùng được phép đề xuất
+### 9.1. DTOs contain only user-proposable intent
 
 ```java
 public record RemindApproverCommand(
@@ -265,9 +265,9 @@ public record RemindApproverCommand(
 ) {}
 ```
 
-Actor và tenant lấy từ principal đã xác thực. Endpoint kiểm tra quyền nhắc cho request cụ thể; nó không nhận email, `approverId`, `tenantId`, tên template đặc quyền hoặc cờ bỏ qua quyền từ body. Nếu có chức năng chọn billing contact, DTO có thể nhận contact ID như một đề xuất chưa tin cậy và service phải xác minh grant.
+Actor and tenant are derived from the authenticated principal. The endpoint checks reminder authority for the specific request; it does not accept an email, `approverId`, `tenantId`, privileged template name, or permission-bypass flag from the body. If there is a feature to choose a billing contact, the DTO may accept a contact ID as an untrusted proposal, and the service must verify the grant.
 
-Kết quả nội bộ của resolver có thể biểu diễn như sau:
+The resolver's internal outcome can be represented as follows:
 
 ```java
 public record RecipientDecision(
@@ -288,12 +288,12 @@ public record RecipientDecision(
 }
 ```
 
-Record không tự bảo vệ nguồn gốc dữ liệu. Chỉ policy/resolver trong đường xử lý tin cậy được tạo quyết định; không bind JSON request hoặc payload queue chưa xác minh vào kiểu này rồi coi là hợp lệ.
+A record does not protect data provenance on its own. Only policy/resolver logic on the trusted path may construct decisions; do not bind unverified request JSON or queue payloads into this type and treat them as valid.
 
-### 9.2. Resolver cho nhắc phê duyệt
+### 9.2. Resolver for approval reminders
 
 ```java
-// Pseudocode: các service thể hiện trách nhiệm, không phải API có sẵn.
+// Pseudocode: services express responsibilities, not ready-made APIs.
 List<RecipientDecision> resolveApprovalRecipients(TrustedEvent event) {
     var request = requests.requireVersionInTenant(
         event.tenantId(), event.resourceId(), event.resourceVersion()
@@ -327,11 +327,11 @@ List<RecipientDecision> resolveApprovalRecipients(TrustedEvent event) {
 }
 ```
 
-`authorizeApprovalNotice` phải xét assignment đúng request, tenant/đơn vị, hạn mức, version và quy tắc tách trách nhiệm. `selectAllowedBinding` không fallback sang một email tùy ý khi thiếu endpoint. Cách áp preference phụ thuộc purpose đã định nghĩa; nó không được thêm người ngoài `result`.
+`authorizeApprovalNotice` must verify assignment to the exact request, tenant/unit, limit, version, and separation-of-duties rules. `selectAllowedBinding` must not fall back to an arbitrary email when an eligible endpoint is missing. How preferences apply depends on the defined purpose; preferences must never add people outside `result`.
 
-Không có recipient hợp lệ thì gọi luồng xử lý thiếu người nhận theo workflow; không biến `result` rỗng thành tập tất cả user của tenant.
+If no valid recipients exist, invoke the workflow's missing-recipient handling flow; do not turn an empty `result` into the set of all tenant users.
 
-### 9.3. Worker sử dụng quyết định có thể được kiểm tra lại
+### 9.3. Worker uses re-checkable decisions
 
 ```java
 DispatchPermit prepareDispatch(UUID intentId) {
@@ -357,17 +357,17 @@ DispatchPermit prepareDispatch(UUID intentId) {
 }
 ```
 
-`loadCurrentAuthorityContext`, `reauthorizeDelivery` và `claimPermit` phải kiểm tra/khóa các phụ thuộc hoặc version theo mô hình đồng thời đã chọn, gồm quyền, assignment, endpoint và nội dung. Các helper không tự làm race condition biến mất. Chính sách endpoint đặc biệt cho cảnh báo contact cũ phải được kiểm tra theo đúng purpose, thay vì dùng một điều kiện `ACTIVE` chung cho mọi loại thư.
+`loadCurrentAuthorityContext`, `reauthorizeDelivery`, and `claimPermit` must check/lock dependencies or versions according to the chosen concurrency model, covering permissions, assignments, endpoints, and content. Helper methods do not make race conditions disappear on their own. Special endpoint policies for old-contact alerts must be checked per purpose rather than applying a single `ACTIVE` condition to all message types.
 
-Sau commit, sender chỉ dùng permit còn hiệu lực, đích đã pin và payload đã gắn với quyết định. Worker không đọc lại email hiện tại rồi thay đích. Nếu permit hết hạn hoặc cần một attempt mới, đi lại qua dispatch gate theo chính sách. Kết quả provider được lưu riêng để retry và đối soát.
+After commit, the sender uses only a valid permit, the pinned destination, and the payload bound to the decision. The worker does not re-read the current email and swap the destination. If the permit expires or a new attempt is needed, go back through the dispatch gate according to policy. Provider results are stored separately for retry and reconciliation.
 
-Việc gọi mạng sau commit có khoảng trống đã nêu ở mục 7; mã này không cam kết thu hồi thư đang truyền. Nếu quyền gửi được quản lý ở dịch vụ khác, version hoặc cache phải có ngữ nghĩa đủ rõ để đáp ứng cam kết của sản phẩm.
+Making a network call after commit carries the gap described in Section 7; this code does not promise to recall an in-flight message. If delivery permissions are managed in another service, versions or caches must have clear enough semantics to meet the product's guarantees.
 
-## 10. Vòng đời contact và thông báo bảo mật
+## 10. Contact lifecycle and security notifications
 
-### 10.1. Địa chỉ mới chưa phải đích nhận mọi dữ liệu
+### 10.1. A new address is not yet a destination for all data
 
-Một state machine contact minh họa:
+An illustrative contact state machine:
 
 ```text
 PROPOSED -> VERIFICATION_PENDING -> VERIFIED -> ACTIVE
@@ -375,82 +375,82 @@ PROPOSED -> VERIFICATION_PENDING -> VERIFIED -> ACTIVE
                                          +----> REVOKED
 ```
 
-Việc xác minh và kích hoạt có thể là một hoặc nhiều bước theo sản phẩm. Quan trọng là không coi địa chỉ đang chờ xác minh như billing contact đã có quyền; cũng không dùng nó nhận OTP nhạy cảm chỉ vì vừa được nhập vào hồ sơ.
+Verification and activation may be one or multiple steps depending on the product. Crucially, do not treat a verification-pending address as an authorized billing contact; nor use it to receive sensitive OTPs merely because it was just entered into a profile.
 
-Thay địa chỉ cần kiểm tra quyền cập nhật, yêu cầu xác thực lại phù hợp và bảo vệ khỏi việc sửa tài khoản người khác. Nếu địa chỉ là kênh phê duyệt tài chính hoặc đầu mối nhận dữ liệu nhạy cảm, quy trình có thể cần thêm phê duyệt độc lập theo chính sách nghiệp vụ.
+Changing an address requires update authorization, appropriate re-authentication, and protection against modifying another user's account. If the address is a financial approval channel or sensitive-data contact point, the workflow may also require independent approval per business policy.
 
-OWASP mô tả luồng thay email với địa chỉ mới ở trạng thái pending và thông điệp khác nhau gửi tới địa chỉ hiện tại và địa chỉ được đề xuất, tùy cơ chế xác thực. Không nên ghi đè email trước rồi chỉ thông báo tới email mới. [Nguồn: OWASP Authentication Cheat Sheet — Changing A User's Registered Email Address](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#changing-a-users-registered-email-address).
+OWASP describes an email-change flow with the new address in a pending state and distinct messages sent to the current and proposed addresses depending on the verification mechanism. You should not overwrite the email first and notify only the new email. [Source: OWASP Authentication Cheat Sheet — Changing A User's Registered Email Address](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#changing-a-users-registered-email-address).
 
-### 10.2. Phân biệt cảnh báo cũ và xác minh mới
+### 10.2. Distinguish alerts to the old address from verification to the new address
 
-Cảnh báo tới địa chỉ cũ có thể nói rằng một yêu cầu thay contact vừa được tạo và chỉ cách báo hoạt động bất thường. Thư tới địa chỉ mới chỉ chứng minh quyền kiểm soát địa chỉ trong phạm vi xác minh, không kèm toàn bộ lịch sử giao dịch hoặc token dùng được cho thao tác khác.
+An alert to the old address can state that a contact-change request was created and explain how to report suspicious activity. The message to the new address only proves control of that address within the verification scope, without attaching full transaction history or tokens usable for other operations.
 
-Mỗi challenge cần gắn với subject, contact change request, purpose, phiên bản, thời hạn và trạng thái sử dụng. Xác minh thành công một địa chỉ không tự phê duyệt việc đổi tài khoản nhận tiền hoặc thay approver.
+Each challenge must be bound to the subject, contact change request, purpose, version, expiration, and usage state. Successfully verifying an address does not itself approve changing a payout account or replacing an approver.
 
-Nếu tài khoản cũ mất quyền đọc dữ liệu tenant, không dùng lý do gửi cảnh báo bảo mật để kèm hóa đơn hoặc danh sách khách hàng. Nội dung cảnh báo và nội dung nghiệp vụ phải có data scope riêng.
+If the old account loses permission to read tenant data, do not use sending a security alert as an excuse to attach invoices or customer lists. Alert content and business content must have separate data scopes.
 
-### 10.3. Contact ngoài tổ chức và ủy quyền nhận thay
+### 10.3. External contacts and delegated receipt
 
-Một khách hàng có thể chỉ định kế toán bên ngoài nhận hóa đơn. Khi đó cần quan hệ contact/grant có nguồn tạo hợp lệ, phạm vi hóa đơn hoặc tài khoản, mục đích, thời hạn và cơ chế thu hồi. Không nhất thiết ép người này trở thành nhân viên tenant, nhưng cũng không bỏ qua kiểm tra authority.
+A customer may designate an external accountant to receive invoices. This requires a contact/grant relationship with a valid creation source, invoice or account scope, purpose, expiration, and revocation mechanism. You do not necessarily have to force this person to become a tenant employee, nor skip authority checks.
 
-Nếu chủ thể mất quyền hoặc grant bị thu hồi, subscription và các intent chờ liên quan phải đi theo chính sách đã xác định. Không cho phép ghi một địa chỉ ngoài vào `CC` để tránh mô hình contact có kiểm soát.
+If the principal loses permissions or the grant is revoked, related subscriptions and pending intents must follow the defined policy. Do not allow entering an external address in `CC` to bypass the controlled contact model.
 
-## 11. Nội dung, tệp đính kèm và liên kết cũng cần cùng quyền
+## 11. Content, attachments, and links require the same authority
 
-### 11.1. Render theo từng người nhận và data scope
+### 11.1. Render per recipient and data scope
 
-Đừng render một hóa đơn đầy đủ trước rồi gửi cùng payload cho mọi recipient có tên trong danh sách. Người mua, kế toán, nhân viên kho và đối tác vận chuyển có thể được biết những field khác nhau.
+Do not render a full invoice first and send the same payload to every recipient in the list. Buyers, accountants, warehouse staff, and shipping carriers may be permitted to know different fields.
 
-| Bề mặt | Nguy cơ | Quy tắc minh họa |
+| Surface | Risk | Illustrative rule |
 | --- | --- | --- |
-| Subject email | Lộ giá trị giao dịch, tên khách hoặc tình trạng riêng tư | Dùng tiêu đề tối thiểu phù hợp purpose |
-| Body | Template đưa thêm field ngoài quyền | Render từ view model đã lọc theo recipient decision |
-| Attachment | PDF chứa dữ liệu nhiều tenant hoặc field bị ẩn trong body | Kiểm tra cùng resource/version và authority của người nhận |
-| Push/SMS | Hiện dữ liệu trên màn hình khóa hoặc thiết bị dùng chung | Giảm dữ liệu, dùng liên kết có kiểm tra quyền khi phù hợp |
-| To/CC | Người nhận thấy danh tính hoặc địa chỉ của người khác | Mặc định tách message theo recipient khi cần riêng tư |
-| Inbox trong ứng dụng | Người khác đọc qua ID notification hoặc API danh sách | Kiểm tra quyền cả lúc liệt kê, mở và tải attachment |
+| Email subject | Exposing transaction value, customer name, or private status | Use a minimal subject matching the purpose |
+| Body | Template includes fields outside permission | Render from a view model filtered by the recipient decision |
+| Attachment | PDF contains multi-tenant data or fields hidden in body | Check the same resource/version and recipient authority |
+| Push/SMS | Exposing data on lock screens or shared devices | Minimize data; use authorization-checked links when appropriate |
+| To/CC | Recipients see others' identities or addresses | Split messages per recipient by default when privacy is needed |
+| In-app inbox | Others read via notification ID or list API | Check authorization on listing, opening, and downloading attachments |
 
-BCC chỉ ẩn danh sách địa chỉ khỏi một số người nhận; nó không làm một người ngoài quyền được phép đọc nội dung. Deduplicate theo cùng chuỗi email cũng không đồng nghĩa hai subject có cùng quyền. Nếu hai contact dùng chung một hộp thư, cần chính sách về hộp thư đó; không hợp nhất quyền thành tập lớn hơn rồi render dữ liệu tối đa.
+BCC only hides the address list from some recipients; it does not make an unauthorized person allowed to read the content. Deduplicating by the same email string also does not mean two subjects share the same authority. If two contacts share one mailbox, define a policy for that mailbox; do not merge permissions into the union and render maximum data.
 
-Địa chỉ, token và dữ liệu nhạy cảm không nên nằm trong queue hoặc log rộng quyền chỉ để dễ debug. Bản render đã lưu phải có quyền truy cập, thời hạn và cơ chế hủy phù hợp; worker không được lấy nó gửi sang recipient khác.
+Addresses, tokens, and sensitive data should not sit in broadly readable queues or logs solely for debugging convenience. Stored rendered outputs must have appropriate access controls, retention limits, and deletion mechanisms; workers must not reuse them to send to another recipient.
 
-### 11.2. Thông báo không thay thế quyền phê duyệt
+### 11.2. Notifications do not replace approval authority
 
-Một liên kết thông thường mở trang yêu cầu đăng nhập và kiểm tra người dùng hiện tại có quyền trên resource. Người cũ mất assignment không được phê duyệt qua thư đã nhận. Người được forward email cũng không được hưởng quyền của người nhận ban đầu.
+An ordinary link opens a page requiring login and checks whether the current user has permission on the resource. A former assignee who lost the assignment must not approve via an already-received email. Anyone forwarded the email must not inherit the original recipient's authority.
 
-Nếu sản phẩm hỗ trợ action link có capability, cần thiết kế riêng về người được sử dụng, purpose, request ID/version, expiry, một lần sử dụng và kiểm tra state/authority tại thời điểm thực thi. Chỉ ký URL không chứng minh người bấm đúng người được phân công. Các thao tác nhạy cảm có thể vẫn cần đăng nhập hoặc xác minh bổ sung theo mô hình rủi ro.
+If the product supports capability action links, design explicitly for who may use them, purpose, request ID/version, expiry, single-use semantics, and state/authority checks at execution time. Simply signing a URL does not prove the clicker is the assigned person. Sensitive operations may still require login or step-up verification per the risk model.
 
-Thay giá hoặc dữ liệu quan trọng phải làm mất hiệu lực phê duyệt cũ theo workflow. OWASP nhấn mạnh bảo vệ dữ liệu giao dịch khỏi sửa đổi và có kiểm tra cuối trước thực thi, nhằm ngăn bỏ bước hoặc đổi dữ liệu giữa lúc duyệt và thực hiện. [Nguồn: OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html).
+Changing price or critical data must invalidate prior approvals per the workflow. OWASP emphasizes protecting transaction data from tampering and performing a final check before execution to prevent step-skipping or data alteration between approval and execution. [Source: OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html).
 
-Không dùng một request GET do trình quét email hoặc link preview tự tải làm thao tác phê duyệt, hoàn tiền hoặc đổi người nhận. Dùng màn hình xác nhận và command phù hợp, kiểm tra quyền, trạng thái và bảo vệ request theo cơ chế phiên đang dùng.
+Do not allow a GET request automatically triggered by an email scanner or link previewer to perform approval, refund, or recipient-change actions. Use a confirmation screen and an appropriate command that checks authorization, state, and request protection under the active session mechanism.
 
-### 11.3. Liên kết phục hồi hoặc xác minh có purpose riêng
+### 11.3. Recovery or verification links have dedicated purposes
 
-Link reset mật khẩu và xác minh contact cần token ràng buộc đúng chủ thể và mục đích, có thời hạn và xử lý sử dụng lại phù hợp. URL phải dùng origin được cấu hình tin cậy; không lấy host tùy ý từ request rồi gửi link mang token tới domain do người gọi kiểm soát. [Nguồn: OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
+Password-reset and contact-verification links require tokens bound to the right subject and purpose, with expiration and proper reuse handling. URLs must use a trusted configured origin; do not take an arbitrary host from the request and send token-bearing links to a caller-controlled domain. [Source: OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
 
-Với attachment URL đã ký kiểu bearer, người có URL có thể truy cập trong phạm vi hiệu lực của nó. Không mô tả URL đó là bảo đảm chỉ người nhận đọc được nếu backend không xác minh danh tính ở lúc tải. Chọn cách phân phối theo độ nhạy và cam kết thu hồi của nội dung.
+For signed bearer-style attachment URLs, anyone holding the URL can access it within its validity window. Do not describe such a URL as guaranteeing only the recipient can read it if the backend does not verify identity at download time. Choose the distribution mechanism based on content sensitivity and revocation commitments.
 
-## 12. Preview, test-send, resend và fan-out
+## 12. Preview, test-send, resend, and fan-out
 
-### 12.1. Các đường phụ phải dùng cùng kiểm soát
+### 12.1. Secondary paths must enforce the same controls
 
-Preview không được dùng tài khoản quản trị của renderer để hiển thị dữ liệu thật ngoài quyền actor. Test-send nên dùng dữ liệu tổng hợp; nếu dùng dữ liệu thật thì recipient và người yêu cầu vẫn phải qua chính sách đầy đủ. Không để chức năng gửi thử trở thành đường gửi file khách hàng tới email ngoài tổ chức.
+Preview must not use the renderer's administrative privileges to display real data outside the actor's authority. Test-send should use synthetic data; if real data is used, both the recipient and requester must still pass full policy checks. Do not let a test-send feature become an avenue for sending customer files to external emails.
 
-Resend chọn intent/sự kiện nghiệp vụ trong phạm vi và kiểm tra quyền hiện tại. Không nhận payload hoàn chỉnh do client tự cung cấp rồi gắn nhãn `RESEND`. Việc thay người nhận, template dữ liệu hoặc attachment là command khác có kiểm tra tương ứng, không phải retry kỹ thuật.
+Resend selects an in-scope intent/business event and checks current permissions. Do not accept a full client-supplied payload and label it `RESEND`. Changing recipients, data templates, or attachments is a different command with corresponding checks, not a technical retry.
 
-Trang quản trị delivery cũng có thể lộ subject, địa chỉ, nội dung hoặc liên kết hành động. Quyền xem trạng thái gửi không mặc nhiên bao gồm quyền xem toàn bộ thư hoặc sử dụng token trong thư.
+Delivery administration screens can also expose subjects, addresses, bodies, or action links. Permission to view delivery status does not implicitly include permission to view the entire message or use tokens inside it.
 
-### 12.2. Giới hạn fan-out theo người và phạm vi
+### 12.2. Limit fan-out by actor and scope
 
-Áp giới hạn hợp lý theo actor, tenant, purpose và recipient để giảm việc spam nhắc phê duyệt hoặc tạo chi phí gửi. Giới hạn tổng toàn hệ thống không đủ nếu một tenant có thể làm tenant khác không nhận được cảnh báo.
+Apply reasonable limits by actor, tenant, purpose, and recipient to curb approval-reminder spam or sending costs. A single global limit is insufficient if one tenant can starve another tenant of alerts.
 
-Quota không thay thế phân quyền: một request gửi sai người vẫn phải bị chặn dù chưa hết hạn mức. Khi bị giới hạn, không đổi sang danh sách người nhận rộng hơn hoặc kênh không được cấp quyền. Với thông báo quan trọng, dùng luồng retry/escalation có giám sát và trạng thái rõ ràng theo chính sách.
+Quotas do not replace authorization: an unauthorized send request must still be blocked even when quota remains. When rate-limited, do not switch to a broader recipient list or an unauthorized channel. For critical notifications, use monitored retry/escalation flows with explicit states per policy.
 
-Fan-out lớn cần xử lý theo trang hoặc batch có kiểm tra tenant và decision cho từng recipient. Không cache danh sách người nhận chỉ theo `eventType`, vì các đối tượng cùng loại có thể thuộc tenant và assignment khác nhau.
+Large fan-outs should be processed in pages or batches with per-recipient tenant and decision checks. Do not cache recipient lists solely by `eventType`, as objects of the same type can belong to different tenants and assignments.
 
-## 13. Audit cho quyết định người nhận
+## 13. Auditing recipient decisions
 
-Mục tiêu là trả lời được ai yêu cầu gửi, vì sao một người được chọn, dữ liệu nào được phép gửi và đích nào được sử dụng tại điểm quyết định.
+The goal is to answer who requested the send, why a person was selected, which data was permitted, and which destination was used at the decision point.
 
 ```json
 {
@@ -474,70 +474,70 @@ Mục tiêu là trả lời được ai yêu cầu gửi, vì sao một người
 }
 ```
 
-Lưu thêm trigger actor/job, dispatch boundary, template/data scope và provider request ID ở nơi thích hợp. Các ID trên là nhãn minh họa, không chứa địa chỉ thật hoặc token. Log thông thường có thể dùng mã binding và địa chỉ đã che; dữ liệu phục vụ điều tra chi tiết cần vùng lưu hạn chế quyền.
+Also record the trigger actor/job, dispatch boundary, template/data scope, and provider request ID where appropriate. The IDs above are illustrative labels and do not contain real addresses or tokens. Routine logs can use binding IDs and masked addresses; detailed forensic data needs access-restricted storage.
 
-Phân biệt các quyết định `SUPPRESSED_PERMISSION_REVOKED`, `NO_ELIGIBLE_ENDPOINT`, `STALE_RESOURCE_VERSION`, `PREFERENCE_DISABLED`, `PROVIDER_REJECTED` và `UNKNOWN_PROVIDER_RESULT`. Không gom tất cả thành lỗi kỹ thuật rồi retry vô hạn, vì gửi lại không sửa được việc người nhận không còn quyền.
+Distinguish decisions such as `SUPPRESSED_PERMISSION_REVOKED`, `NO_ELIGIBLE_ENDPOINT`, `STALE_RESOURCE_VERSION`, `PREFERENCE_DISABLED`, `PROVIDER_REJECTED`, and `UNKNOWN_PROVIDER_RESULT`. Do not lump all of them into technical errors and retry indefinitely, because resending will not fix a recipient who no longer has authority.
 
-Audit thành công cần nhất quán với intent/transaction; kết quả provider phản ánh đúng mức xác nhận nhận được. Không ghi `APPROVED` chỉ vì thư được delivery. Theo dõi thay đổi rule, địa chỉ mới được thêm vào nhiều sự kiện, test-send chứa dữ liệu thật hoặc số lần resend tăng bất thường để phát hiện lạm dụng chức năng notification.
+Success audits must stay consistent with intents/transactions; provider outcomes must reflect the actual confirmation level received. Do not log `APPROVED` merely because an email was delivered. Monitor rule changes, newly added addresses appearing across many events, test-sends with real data, or unusual spikes in resends to detect notification abuse.
 
-## 14. Ma trận kiểm thử tình huống tấn công logic
+## 14. Logic attack test matrix
 
-Kiểm tra cả response, intent, envelope người nhận, payload đã render, quyền mở link và số lệnh gửi provider. Một HTTP 403 không đủ nếu email đã được gửi trước đó.
+Check the response, intent, recipient envelope, rendered payload, link-open authorization, and provider send count. An HTTP 403 is insufficient if the email was already dispatched beforehand.
 
-| Tình huống | Kết quả mong đợi | Bằng chứng cần kiểm tra |
+| Scenario | Expected outcome | Evidence to verify |
 | --- | --- | --- |
-| Người tạo request thêm `recipientEmail` của mình | Từ chối field ngoài hợp đồng hoặc bỏ khả năng đổi approver theo thiết kế | Recipient thực lấy từ assignment |
-| Sửa recipient ID sang user tenant khác | Chặn | Không có intent/envelope chéo tenant |
-| Role đúng tên nhưng sai chi nhánh/hạn mức | Không nhận yêu cầu ngoài phạm vi | Resolver kiểm tra quan hệ và scope |
-| User có quyền xem nhưng không có quyền resend | Từ chối trigger | Không tạo generation mới |
-| Contact đã xác minh nhưng không có grant nhận hóa đơn | Không gửi dữ liệu tài chính | Verification không thay authority |
-| Tự đăng ký theo dõi resource ngoài quyền | Chặn subscription hoặc delivery theo policy | Không dùng preference cấp quyền |
-| Rule thêm CC ngoài tập được phép | Chặn hoặc yêu cầu quy trình cấp quyền phù hợp | Không chỉ kiểm tra trường To |
-| Approver bị thay khi thông báo đang chờ | Intent cũ bị xử lý theo policy, intent mới qua resolver | Không tự chuyển thư bằng thay user/email |
-| Quyền bị thu hồi trước dispatch boundary | Suppress theo cam kết | Decision hiện tại và trạng thái intent đúng |
-| Thu hồi sau khi provider nhận thư | Không tuyên bố đã thu hồi nội dung đã gửi | Link vẫn kiểm tra quyền hiện hành |
-| Contact đổi sau khi lập intent | Không gửi payload cũ sang đích mới một cách ngầm định | Binding/version được pin |
-| Địa chỉ mới còn pending | Chỉ nhận thông điệp xác minh được phép | Không có hóa đơn hoặc OTP ngoài purpose |
-| Event nghiệp vụ bị rollback | Không phát thông báo thành công giả | Outbox và state nhất quán |
-| Event được giao hai lần hoặc worker restart | Một intent/effect theo hợp đồng | Unique key không phụ thuộc retry count |
-| Hai rule chọn cùng người cho cùng purpose | Không tạo bản lặp ngoài thiết kế | Dedup theo ý nghĩa nghiệp vụ |
-| Template version tăng khi retry | Không tự cấp một lần gửi mới | Generation không bị đổi tùy ý |
-| Provider nhận lệnh nhưng response timeout | Đối soát/retry theo hợp đồng | Không đổi recipient hoặc provider key tùy tiện |
-| Preview/test-send chỉ định email ngoài và dữ liệu thật | Chặn nếu không có đầy đủ quyền | Đường phụ không bỏ recipient policy |
-| Người khác nhận email forward rồi bấm phê duyệt | Không được thực hiện ngoài quyền | Action authority và state machine vẫn kiểm tra |
-| Request đổi giá sau khi thư phê duyệt được tạo | Thư/link cũ không duyệt phiên bản mới | Resource version và challenge bị ràng buộc |
-| Attachment chứa field ngoài quyền body | Chặn hoặc render lại theo scope | PDF/link không vượt quyết định recipient |
-| Đọc notification bằng ID của người khác | Chặn cả nội dung và metadata nhạy cảm | API inbox/download kiểm tra đối tượng |
-| Push token còn gắn tài khoản đã đăng xuất | Không lộ dữ liệu tài khoản cũ | Binding thiết bị được thu hồi hoặc thay đúng |
+| Request creator adds their own `recipientEmail` | Reject out-of-contract field or disallow overriding approver by design | Actual recipient comes from assignment |
+| Tamper recipient ID to another tenant's user | Blocked | No cross-tenant intent/envelope |
+| Matching role name but wrong branch/limit | Does not receive out-of-scope request | Resolver checks relationship and scope |
+| User has view permission but lacks resend permission | Reject trigger | No new generation created |
+| Verified contact without invoice-receive grant | Financial data is not sent | Verification does not replace authority |
+| Self-subscribe to follow an out-of-scope resource | Block subscription or delivery per policy | Preferences do not grant authority |
+| Rule adds CC outside permitted set | Blocked or requires appropriate grant workflow | Do not check only the To field |
+| Approver changes while notification is pending | Old intent handled per policy, new intent goes through resolver | Do not silently redirect by swapping user/email |
+| Permission revoked before dispatch boundary | Suppressed per commitment | Current decision and intent state are accurate |
+| Revoked after provider accepts message | Do not claim sent content was recalled | Links still check current authorization |
+| Contact changes after intent creation | Do not implicitly send old payload to new destination | Binding/version are pinned |
+| New address is still pending | Receives only permitted verification message | No invoices or out-of-purpose OTPs |
+| Business event rolls back | No spurious success notification emitted | Outbox and state are consistent |
+| Event delivered twice or worker restarts | One intent/effect per contract | Unique key does not depend on retry count |
+| Two rules select the same person for the same purpose | No unintended duplicate copies | Deduplication by business meaning |
+| Template version increments during retry | Does not automatically grant a new send | Generation is not arbitrarily changed |
+| Provider accepts command but response times out | Reconcile/retry per contract | Do not arbitrarily change recipient or provider key |
+| Preview/test-send specifies external email and real data | Blocked without full authorization | Secondary paths do not bypass recipient policy |
+| Another person receives forwarded email and clicks approve | Cannot execute outside authorization | Action authority and state machine still check |
+| Request changes price after approval email was created | Old email/link cannot approve new version | Resource version and challenge are bound |
+| Attachment contains fields beyond body permission | Blocked or re-rendered per scope | PDF/link does not exceed recipient decision |
+| Read notification using another person's ID | Block both content and sensitive metadata | Inbox/download APIs check object authorization |
+| Push token still bound to logged-out account | Does not leak previous account's data | Device binding revoked or replaced properly |
 
-Kiểm thử đồng thời cần điều phối hai tác vụ thực sự chồng lấn ở bước thay assignment/contact và cấp dispatch permit. Thêm fault injection cho lỗi sau commit, trước gọi provider và sau provider nhận nhưng trước lưu kết quả. Với hệ thống có cache quyền, kiểm tra cả thời hạn lỗi thời đã cam kết.
+Concurrency tests must coordinate two genuinely overlapping tasks at the assignment/contact change step and the dispatch permit step. Add fault injection for failures after commit before provider call, and after provider acceptance before saving the result. For systems with permission caches, also test the committed staleness bounds.
 
-Có thể viết property-based test với thuộc tính: mọi recipient trong envelope đều có một authority basis hợp lệ cho tenant, resource, purpose, data scope và dispatch boundary tương ứng. Cần kiểm tra envelope provider thực nhận, không chỉ kiểm tra danh sách ứng viên trong resolver.
+You can write property-based tests asserting that every recipient in the envelope has a valid authority basis for the corresponding tenant, resource, purpose, data scope, and dispatch boundary. Inspect the actual envelope received by the provider, not only the candidate list in the resolver.
 
-## 15. Bài tập áp dụng
+## 15. Applied exercises
 
-### Bài tập 1: Sửa API gửi nhắc phê duyệt
+### Exercise 1: Fix an approval-reminder send API
 
-API đang nhận `requestId`, `recipientEmail`, `templateId` và `skipPermissionCheck`. Thiết kế lại DTO, trigger permission, resolver, idempotency và audit. Giải thích nếu workflow không có approver hợp lệ thì hệ thống cần làm gì.
+An API currently accepts `requestId`, `recipientEmail`, `templateId`, and `skipPermissionCheck`. Redesign the DTO, trigger permission, resolver, idempotency, and audit. Explain what the system should do if the workflow has no valid approver.
 
-Gợi ý: command chỉ mô tả ý định được phép; cấu hình người nhận và policy nằm ở máy chủ. Không dùng địa chỉ của người tạo làm fallback.
+Hint: the command expresses only the permitted intent; recipient configuration and policy live on the server. Do not use the creator's address as a fallback.
 
-### Bài tập 2: Thay contact khi có thông báo đang chờ
+### Exercise 2: Changing contact while a notification is pending
 
-Một hóa đơn đã tạo intent tới email cũ; trước dispatch, người dùng thay sang email mới và xác minh thành công. Chọn chính sách pin/suppress/replan, chỉ rõ khi nào tạo generation mới và audit nào giải thích được địa chỉ cuối cùng.
+An invoice has created an intent to the old email; before dispatch, the user changes to a new email and completes verification. Choose a pin/suppress/replan policy, specify when a new generation is created, and identify which audit records explain the final address.
 
-Sau đó xét riêng cảnh báo bảo mật gửi tới địa chỉ cũ. Giải thích vì sao purpose này có thể có authority basis khác mà không mở quyền nhận hóa đơn.
+Then examine the security alert sent to the old address separately. Explain why this purpose can have a different authority basis without opening permission to receive invoices.
 
-### Bài tập 3: Tách dữ liệu cho nhiều vai trò
+### Exercise 3: Separating data across multiple roles
 
-Cùng sự kiện xuất hàng cần thông báo người mua, nhân viên kho và hãng vận chuyển. Thiết kế tập field cho từng người/kênh, cách xử lý attachment và cách mở liên kết. Chỉ ra vì sao render một payload đầy đủ rồi dùng BCC không giải quyết quyền dữ liệu.
+The same shipment event must notify the buyer, warehouse staff, and shipping carrier. Design the field set for each recipient/channel, attachment handling, and how links are opened. Explain why rendering a single full payload and using BCC does not solve data authorization.
 
-### Bài tập 4: Xác định giới hạn của thu hồi
+### Exercise 4: Defining revocation boundaries
 
-Vẽ timeline gồm lập intent, đổi assignment, cấp dispatch permit, provider chấp nhận và người dùng mở link. Với từng vị trí thu hồi quyền, nêu hành vi cam kết của hệ thống và điều gì không thể thu hồi từ một email đã gửi.
+Draw a timeline comprising intent creation, assignment change, dispatch permit issuance, provider acceptance, and link opening. For each point of permission revocation, state the system's committed behavior and what cannot be recalled from an already-sent email.
 
-## 16. Các điểm cần ghi nhớ
+## 16. Key takeaways
 
-Người nhận thông báo là một chủ thể có thẩm quyền theo mục đích và đối tượng cụ thể. Quyền kích hoạt, quyền nhận dữ liệu, quyền dùng endpoint và quyền hành động cần được kiểm tra riêng; preference hoặc một địa chỉ đã xác minh không thay thế chúng.
+A notification recipient is an authorized subject for a specific purpose and object. Trigger authority, data receipt authority, endpoint authority, and action authority must be checked separately; preferences or a verified address do not replace them.
 
-Resolver, template, attachment, outbox, worker và resend phải giữ cùng ràng buộc. Pin binding, kiểm tra version, định nghĩa dispatch boundary, xử lý trùng và audit giúp bảo vệ quyết định khi quyền hoặc địa chỉ thay đổi. Thông báo đã gửi không tự thu hồi được, nên nội dung cần tối thiểu và hành động qua liên kết vẫn phải tuân theo workflow.
+Resolvers, templates, attachments, outbox, workers, and resends must enforce the same constraints. Pinning bindings, checking versions, defining dispatch boundaries, handling duplicates, and auditing help protect decisions when permissions or addresses change. Sent notifications cannot be recalled automatically, so content should be minimal and actions through links must still obey the workflow.

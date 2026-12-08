@@ -1,38 +1,38 @@
-# Binding mặc định theo packaging và điều kiện một phase có công việc trong Maven
+# Default Bindings by Packaging and Conditions for a Phase to Have Work in Maven
 
-## 1. Vì sao cùng lệnh Maven mà các dự án làm việc khác nhau?
+## 1. Why Do Projects Do Different Things With the Same Maven Command?
 
-Xét hai dự án đều chạy:
+Consider two projects both running:
 
 ~~~bash
 mvn package
 ~~~
 
-Dự án có **packaging=jar** thường biên dịch Java, xử lý resource, chạy kiểm thử phù hợp rồi tạo file JAR. Một dự án chỉ chứa POM cha với **packaging=pom** có thể hoàn tất chính lệnh này mà **không biên dịch Java và không tạo JAR**. Điều đó không mâu thuẫn: hai dự án dùng cùng **lifecycle và phase**, nhưng Maven chọn **plugin goal được gắn (bound)** theo kiểu packaging và cấu hình hiệu lực của từng dự án.
+A project with **packaging=jar** typically compiles Java, processes resources, runs appropriate tests, and creates a JAR file. A project containing only a parent POM with **packaging=pom** can finish this exact same command **without compiling Java and without creating a JAR**. There is no contradiction: both projects share the same **lifecycle and phases**, yet Maven chooses **bound plugin goals** according to the packaging type and effective configuration of each project.
 
-**Binding** là sự liên kết giữa một **plugin goal** (công việc cụ thể) và một **lifecycle phase** (mốc trong quy trình build).
+**Binding** is the association between a **plugin goal** (a concrete task) and a **lifecycle phase** (a milestone in the build workflow).
 
-Ba khái niệm cần phân biệt:
+Three concepts to distinguish (plus two related terms):
 
-| Khái niệm | Nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Lifecycle** | Một chuỗi các phase Maven chạy theo thứ tự. | **default**, **clean**, **site**. |
-| **Phase** | Một mốc trong lifecycle, chưa tự định nghĩa thao tác thực thi. | **validate**, **compile**, **test**, **package**, **verify**. |
-| **Plugin goal** | Một tác vụ cụ thể do plugin cung cấp. | **compiler:compile**, **surefire:test**, **jar:jar**. |
-| **Binding** | Quy định goal nào chạy khi Maven đi qua phase nào. | **compiler:compile** được gắn vào **compile** đối với packaging **jar**. |
-| **Packaging** | Loại dự án/artifact; ảnh hưởng tập binding mặc định của default lifecycle. | **jar**, **war**, **pom**, **ear**, **maven-plugin**. |
+| **Lifecycle** | An ordered sequence of phases executed by Maven. | **default**, **clean**, **site**. |
+| **Phase** | A milestone in a lifecycle; does not itself define an execution action. | **validate**, **compile**, **test**, **package**, **verify**. |
+| **Plugin goal** | A specific task provided by a plugin. | **compiler:compile**, **surefire:test**, **jar:jar**. |
+| **Binding** | Specifies which goal runs when Maven passes through which phase. | **compiler:compile** is bound to **compile** for **jar** packaging. |
+| **Packaging** | Project/artifact type; affects the default binding set of the default lifecycle. | **jar**, **war**, **pom**, **ear**, **maven-plugin**. |
 
-**Kết luận quan trọng:** Một phase nằm trong lifecycle **không có nghĩa phase đó mặc nhiên chạy một thao tác**. Phase chỉ thực hiện công việc của plugin khi **có ít nhất một goal được bind** tại phase ấy; goal có thể đến từ packaging, cấu hình trong POM hoặc cơ chế extension phù hợp.
+**Key conclusion:** A phase existing in a lifecycle **does not mean that phase automatically runs an operation**. A phase only performs plugin work when **at least one goal is bound** at that phase; goals may come from packaging, POM configuration, or appropriate extension mechanisms.
 
-## 2. Maven có những lifecycle nào?
+## 2. Which Lifecycles Does Maven Have?
 
-Maven cung cấp ba lifecycle dựng sẵn:
+Maven provides three built-in lifecycles:
 
-- **default**: quy trình xây dựng, kiểm thử, đóng gói và phát hành artifact.
-- **clean**: quy trình dọn kết quả build, nổi bật là goal **clean:clean** tại phase **clean**.
-- **site**: quy trình tạo và xuất bản trang báo cáo/tài liệu, thường qua **site:site** và **site:deploy**.
+- **default**: workflow for building, testing, packaging, and distributing artifacts.
+- **clean**: workflow for cleaning build results, notably the **clean:clean** goal at the **clean** phase.
+- **site**: workflow for generating and publishing reports/documentation sites, typically via **site:site** and **site:deploy**.
 
-Một số phase chính của **default lifecycle** theo thứ tự:
+Key phases of the **default lifecycle** in order:
 
 ~~~text
 validate
@@ -78,111 +78,111 @@ install
 deploy
 ~~~
 
-Sơ đồ giữ thứ tự những mốc quan trọng; để tra cứu toàn bộ phase và thứ tự chính xác, xem tài liệu Lifecycle Reference của đúng phiên bản Maven.
+The diagram preserves the order of key milestones; to look up all phases and exact ordering, consult the Lifecycle Reference for your exact Maven version.
 
-Khi gọi:
+When invoking:
 
 ~~~bash
 mvn verify
 ~~~
 
-Maven xét các phase của **default lifecycle** từ đầu **đến và bao gồm verify** theo thứ tự, và thực thi các goal đã được gắn vào mỗi phase. Nó **không tự chạy install hoặc deploy**, vì hai phase này nằm sau verify.
+Maven processes phases of the **default lifecycle** from the beginning **up to and including verify** in order, executing goals bound to each phase. It **does not automatically run install or deploy**, because those two phases sit after verify.
 
-Khi gọi:
+When invoking:
 
 ~~~bash
 mvn clean verify
 ~~~
 
-Maven chạy các phase tới **clean** trong lifecycle **clean**, sau đó các phase tới **verify** trong lifecycle **default**. Hai từ **clean** và **verify** thuộc **hai lifecycle khác nhau**; việc chạy clean không mặc định xảy ra chỉ vì gọi verify.
+Maven runs phases up to **clean** in the **clean** lifecycle, then phases up to **verify** in the **default** lifecycle. The two words **clean** and **verify** belong to **two different lifecycles**; running clean does not automatically happen just by invoking verify.
 
-**Không nhầm tên phase với goal:** **compile** là phase; **compiler:compile** là goal. **package** là phase; **jar:jar** hoặc **war:war** là goal đóng gói tùy loại dự án.
+**Do not confuse phase names with goals:** **compile** is a phase; **compiler:compile** is a goal. **package** is a phase; **jar:jar** or **war:war** is a packaging goal depending on project type.
 
-## 3. Binding mặc định được xác định từ packaging
+## 3. Default Bindings Are Determined From Packaging
 
-Trong POM, phần tử **packaging** chọn kiểu đóng gói; nếu vắng mặt, Maven mặc định chọn **jar**:
+In the POM, the **packaging** element selects the packaging type; if omitted, Maven defaults to **jar**:
 
 ~~~xml
 <packaging>jar</packaging>
 ~~~
 
-Maven đã định nghĩa những binding mặc định cho các kiểu packaging phổ biến. Bảng sau mô tả các goal điển hình của **default lifecycle** theo tài liệu Maven:
+Maven defines default bindings for common packaging types. The table below describes typical goals of the **default lifecycle** according to Maven documentation:
 
 | Phase | packaging **jar** | packaging **war** | packaging **pom** |
 | --- | --- | --- | --- |
-| **process-resources** | **resources:resources** | **resources:resources** | Không có goal mặc định |
-| **compile** | **compiler:compile** | **compiler:compile** | Không có goal mặc định |
-| **process-test-resources** | **resources:testResources** | **resources:testResources** | Không có goal mặc định |
-| **test-compile** | **compiler:testCompile** | **compiler:testCompile** | Không có goal mặc định |
-| **test** | **surefire:test** | **surefire:test** | Không có goal mặc định |
-| **package** | **jar:jar** | **war:war** | Không có goal mặc định |
+| **process-resources** | **resources:resources** | **resources:resources** | No default goal |
+| **compile** | **compiler:compile** | **compiler:compile** | No default goal |
+| **process-test-resources** | **resources:testResources** | **resources:testResources** | No default goal |
+| **test-compile** | **compiler:testCompile** | **compiler:testCompile** | No default goal |
+| **test** | **surefire:test** | **surefire:test** | No default goal |
+| **package** | **jar:jar** | **war:war** | No default goal |
 | **install** | **install:install** | **install:install** | **install:install** |
 | **deploy** | **deploy:deploy** | **deploy:deploy** | **deploy:deploy** |
 
-Bảng hiển thị binding mặc định do packaging cung cấp. **Các plugin execution được cấu hình thêm có thể làm xuất hiện công việc tại bất kỳ phase hợp lệ nào**, kể cả những ô trong bảng ghi “không có goal mặc định”.
+The table shows default bindings provided by packaging. **Additionally configured plugin executions can introduce work at any valid phase**, including cells marked “No default goal” in the table.
 
-Các điểm cần hiểu rõ:
+Points to understand clearly:
 
-- **jar** mặc định biên dịch nguồn Java chính, biên dịch test, gọi Surefire và đóng gói JAR khi đi tới các phase tương ứng. Những phase không có binding riêng như **initialize**, **generate-sources**, **prepare-package** hoặc **verify** vẫn có thể trống.
-- **war** gần giống jar ở các phase xử lý Java/test nhưng tại **package** gọi **war:war** để đóng gói ứng dụng web, thay vì **jar:jar**.
-- **pom** thường dùng cho parent, BOM hoặc aggregator. Mặc định không biên dịch nguồn Java và không tạo JAR/WAR khi gọi **package**. Tuy vậy vẫn có goal mặc định **install** và **deploy** để cài/phát hành POM nếu thực thi đến các phase đó và cấu hình phù hợp.
-- Khi không có **packaging** trong POM, mặc định là **jar**, **không phải pom**. Một parent hoặc aggregator nên khai báo rõ **<packaging>pom</packaging>**.
-- Binding mặc định có thể khác đối với **ear**, **ejb**, **rar**, **maven-plugin** hoặc packaging tùy biến từ extension. Không suy diễn từ jar sang tất cả kiểu dự án.
+- **jar** by default compiles main Java sources, compiles tests, calls Surefire, and packages a JAR when reaching the corresponding phases. Phases without dedicated bindings like **initialize**, **generate-sources**, **prepare-package**, or **verify** may still remain empty.
+- **war** resembles jar in Java/test processing phases, yet at **package** calls **war:war** to package a web application instead of **jar:jar**.
+- **pom** is commonly used for parents, BOMs, or aggregators. By default it does not compile Java sources and does not create a JAR/WAR when invoking **package**. Nonetheless it still has default goals **install** and **deploy** to install/publish the POM if executing to those phases with suitable config.
+- When **packaging** is absent from the POM, the default is **jar**, **not pom**. A parent or aggregator should explicitly declare **<packaging>pom</packaging>**.
+- Default bindings may differ for **ear**, **ejb**, **rar**, **maven-plugin**, or custom packagings from extensions. Do not generalize from jar to all project types.
 
-**Version plugin cụ thể không được xác định chỉ từ tên phase.** Nó phụ thuộc vào Maven, Super POM, pluginManagement, parent POM và cấu hình hiệu lực. Nếu cần build tái lập, hãy kiểm soát phiên bản plugin một cách có chủ đích.
+**Specific plugin versions are not determined solely from phase names.** They depend on Maven, Super POM, pluginManagement, parent POM, and effective configuration. If reproducible builds are needed, control plugin versions deliberately.
 
-## 4. Những packaging khác: ear và maven-plugin
+## 4. Other Packagings: ear and maven-plugin
 
-Không phải packaging nào cũng chỉ thay goal ở **package**.
+Not every packaging type merely swaps the goal at **package**.
 
-**Packaging ear** dành cho Java Enterprise Application Archive. Theo bảng binding điển hình trong tài liệu Maven:
+**ear packaging** is for Java Enterprise Application Archives. Per typical binding tables in Maven documentation:
 
 - **generate-resources**: **ear:generate-application-xml**;
 - **process-resources**: **resources:resources**;
 - **package**: **ear:ear**;
-- **install/deploy**: các goal tương ứng của Install/Deploy Plugin.
+- **install/deploy**: corresponding goals of Install/Deploy Plugin.
 
-Như vậy không nên mặc nhiên nói EAR sẽ chạy đầy đủ **compiler:compile** và **surefire:test** của packaging jar. Những việc đó cần xem binding thực tế và cấu hình dự án.
+Thus do not automatically assume EAR runs the full **compiler:compile** and **surefire:test** of jar packaging. Those behaviors require checking actual bindings and project configuration.
 
-**Packaging maven-plugin** dành cho một plugin Maven. Nó có thể có binding **plugin:descriptor** ở **generate-resources**, các goal biên dịch/test quen thuộc và thêm **plugin:addPluginArtifactMetadata** ở **package** cùng với **jar:jar**. Mục đích là tạo JAR chứa plugin descriptor/metadata phù hợp để Maven sử dụng như plugin.
+**maven-plugin packaging** is for a Maven plugin. It may have **plugin:descriptor** bound at **generate-resources**, familiar compilation/testing goals, and add **plugin:addPluginArtifactMetadata** at **package** alongside **jar:jar**. The goal is creating a JAR containing suitable plugin descriptors/metadata for Maven to use as a plugin.
 
-**Packaging tùy biến** có thể do build extension cung cấp. Một số packaging không thuộc Maven core cần khai báo plugin/extension với **extensions=true** hoặc cơ chế tương ứng mới được Maven nhận diện. Nếu Maven báo **Unknown packaging**, cần kiểm tra extension và phiên bản; không thể khắc phục bằng cách chạy một phase khác.
+**Custom packagings** can be provided by build extensions. Some non-core packagings require declaring plugins/extensions with **extensions=true** or an equivalent mechanism for Maven to recognize them. If Maven reports **Unknown packaging**, inspect extensions and versions; it cannot be fixed by running a different phase.
 
-## 5. Điều kiện chính xác để một phase có công việc
+## 5. Exact Conditions for a Phase to Have Work
 
-Có thể diễn đạt bằng ba câu hỏi liên tiếp:
+This can be expressed through three consecutive questions:
 
-1. **Phase có nằm trong phần lifecycle được gọi hay không?** Ví dụ **mvn compile** không xét **test**, **package** hay **verify** vì chúng đứng sau compile. Một goal gắn vào phase sau chưa chạy.
-2. **Ở phase đó có goal được bind không?** Maven kết hợp binding mặc định của packaging với những execution được kích hoạt bởi cấu hình POM/parent/profile và cơ chế Maven liên quan. Nếu không có goal, phase đó không thực thi tác vụ plugin.
-3. **Goal đã được bind có thực sự làm việc không?** Goal có thể chạy rồi báo “No sources to compile”, “No tests to run”, bỏ qua theo tham số **skip**, hoặc không tạo đầu ra mới. Điều này **khác** với phase không có goal.
+1. **Does the phase fall within the requested portion of the lifecycle?** For example, **mvn compile** does not consider **test**, **package**, or **verify** because they sit after compile. A goal bound to a later phase has not run.
+2. **Is there a goal bound at that phase?** Maven combines packaging default bindings with executions activated by POM/parent/profile configs and related Maven mechanisms. If no goal exists, that phase executes no plugin task.
+3. **Does the bound goal actually perform work?** A goal may run and report “No sources to compile”, “No tests to run”, skip via a **skip** parameter, or produce no new outputs. This **differs** from a phase having no goal.
 
-Minh họa:
+Illustration:
 
 ~~~text
 mvn package (packaging jar)
        |
-       +-- validate              không có goal mặc định ở phase này
-       +-- generate-sources      không có goal mặc định
-       +-- process-resources     resources:resources
-       +-- compile               compiler:compile
+       +-- validate               no default goal at this phase
+       +-- generate-sources       no default goal
+       +-- process-resources      resources:resources
+       +-- compile                compiler:compile
        +-- process-test-resources resources:testResources
-       +-- test-compile          compiler:testCompile
-       +-- test                  surefire:test
-       +-- prepare-package       không có goal mặc định
-       +-- package               jar:jar
+       +-- test-compile           compiler:testCompile
+       +-- test                   surefire:test
+       +-- prepare-package        no default goal
+       +-- package                jar:jar
 ~~~
 
-**Các phase không có goal không bị xem là lỗi.** Chúng là các điểm móc được thiết kế để plugin thêm nhiệm vụ khi dự án cần.
+**Phases without goals are not treated as errors.** They are extension points designed for plugins to attach tasks when a project needs them.
 
-Ví dụ một dự án **jar** có **src/main/java** rỗng: Maven vẫn có binding **compiler:compile** ở phase **compile**, nhưng Compiler Plugin có thể thông báo không có nguồn để biên dịch. Đó là **goal đã được gọi nhưng không có đầu vào**, không phải Maven bỏ binding của phase compile.
+For example, a **jar** project with an empty **src/main/java**: Maven still has **compiler:compile** bound at the **compile** phase, yet Compiler Plugin may report no sources to compile. That is **a goal invoked with no inputs**, not Maven dropping the compile phase binding.
 
-Ví dụ khác: một dự án jar không có bài kiểm thử vẫn có **surefire:test** được gắn mặc định vào phase **test**; Surefire có thể báo không tìm thấy test và không chạy ca kiểm thử nào, tùy cấu hình. Việc build thành công **không chứng minh test đã thực sự chạy**.
+Another example: a jar project with no tests still has **surefire:test** bound by default to the **test** phase; Surefire may report finding no tests and execute zero test cases, depending on config. Build success **does not prove tests actually ran**.
 
-## 6. Ví dụ Java 17 hoàn chỉnh: thêm công việc vào phase validate
+## 6. Complete Java 17 Example: Adding Work to the validate Phase
 
-Ta tạo một dự án **jar** có mã Java chạy được, sau đó gắn thêm goal **antrun:run** vào phase **validate**. Vì **validate** không có goal mặc định trong bảng jar, ví dụ này cho thấy một phase trống có thể được bổ sung công việc.
+Let's create a **jar** project with runnable Java code, then bind **antrun:run** to the **validate** phase. Because **validate** has no default goal in the jar table, this example shows how an empty phase can receive work.
 
-Cần JDK 17+ và Maven phù hợp. Tạo cấu trúc:
+Requires JDK 17+ and compatible Maven. Create structure:
 
 ~~~text
 binding-demo/
@@ -193,7 +193,7 @@ binding-demo/
             └── vn/example/binding/Main.java
 ~~~
 
-### 6.1. Tệp pom.xml
+### 6.1. The pom.xml File
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -242,14 +242,14 @@ binding-demo/
 </project>
 ~~~
 
-**Giải thích những gì được gắn:**
+**Explanation of what is bound:**
 
-- **packaging=jar** tạo tập binding mặc định cho các phase như compile, test và package.
-- **maven-compiler-plugin** có phiên bản rõ ràng để biên dịch Java theo thuộc tính **maven.compiler.release=17**.
-- **maven-antrun-plugin** được khai báo cùng **executions/execution**; trong execution này, **phase=validate** và **goal=run** gắn một tác vụ vào validate.
-- **echo** trong phần **target** là tác vụ Ant do Antrun Plugin thực thi. Dòng chứa **VALIDATE_GOAL_RAN** xuất hiện trong log khi goal tương ứng chạy thành công.
+- **packaging=jar** creates default bindings for phases like compile, test, and package.
+- **maven-compiler-plugin** has an explicit version to compile Java per **maven.compiler.release=17**.
+- **maven-antrun-plugin** is declared with **executions/execution**; inside this execution, **phase=validate** and **goal=run** bind a task to validate.
+- **echo** inside **target** is an Ant task executed by Antrun Plugin. A line containing **VALIDATE_GOAL_RAN** appears in the log when the corresponding goal succeeds.
 
-### 6.2. Tệp src/main/java/vn/example/binding/Main.java
+### 6.2. The src/main/java/vn/example/binding/Main.java File
 
 ~~~java
 package vn.example.binding;
@@ -264,46 +264,46 @@ public final class Main {
 }
 ~~~
 
-### 6.3. Chạy từng phase để quan sát
+### 6.3. Run Phase by Phase to Observe
 
-Từ thư mục **binding-demo**:
+From the **binding-demo** directory:
 
 ~~~bash
 mvn -B -ntp validate
 ~~~
 
-Lệnh này chạy execution được gắn ở **validate** và log sẽ có thông báo **VALIDATE_GOAL_RAN**. Nhưng nó **chưa yêu cầu biên dịch** Java và **chưa đóng gói** JAR.
+This command runs the execution bound at **validate** and the log will show **VALIDATE_GOAL_RAN**. However, it **has not requested compiling** Java and **has not packaged** a JAR.
 
-Tiếp theo:
+Next:
 
 ~~~bash
 mvn -B -ntp compile
 ~~~
 
-Maven đi qua validate nên **Antrun cũng chạy**, sau đó tới process-resources và compile để tạo file **target/classes/vn/example/binding/Main.class**. **Không tự biên dịch test** vì lệnh dừng ở compile.
+Maven passes through validate so **Antrun also runs**, followed by process-resources and compile to create **target/classes/vn/example/binding/Main.class**. **Does not automatically compile tests** because the command stops at compile.
 
-Cuối cùng:
+Finally:
 
 ~~~bash
 mvn -B -ntp clean package
 java -cp target/binding-demo-1.0.0.jar vn.example.binding.Main
 ~~~
 
-Trong build, Maven chạy lifecycle clean trước, rồi tới phase package của default lifecycle. **Antrun tại validate được gọi lại**; compiler biên dịch mã; Surefire được gọi ở test và có thể không tìm thấy bài test; **jar:jar** tạo **target/binding-demo-1.0.0.jar**.
+During the build, Maven runs the clean lifecycle first, then up to the package phase of the default lifecycle. **Antrun at validate is invoked again**; compiler compiles code; Surefire is invoked at test and may find no tests; **jar:jar** creates **target/binding-demo-1.0.0.jar**.
 
-**Đầu ra chuẩn chính xác của riêng lệnh Java cuối cùng:**
+**Exact standard output of the final Java command alone:**
 
 ~~~text
 Maven lifecycle binding OK
 ~~~
 
-Dùng **java -cp** thay cho **java -jar** vì POM này chưa khai báo **Main-Class** trong manifest. Đây là chương trình Java 17+ độc lập, không cần thư viện runtime bổ sung.
+Use **java -cp** instead of **java -jar** because this POM has not declared **Main-Class** in the manifest. This is a standalone Java 17+ program requiring no extra runtime libraries.
 
-Khi dùng **mvn clean package**, nhìn log sẽ thấy goal hiển thị với dạng thường tương tự **maven-antrun-plugin:...:run (prove-validate-binding)**, **maven-compiler-plugin:...:compile (default-compile)** và **maven-jar-plugin:...:jar (default-jar)**. Tên execution/log cụ thể phụ thuộc phiên bản Maven/plugin; hãy đọc log thực tế thay vì phụ thuộc vào một chuỗi phiên bản cố định.
+When running **mvn clean package**, inspecting the log will show goals formatted similarly to **maven-antrun-plugin:...:run (prove-validate-binding)**, **maven-compiler-plugin:...:compile (default-compile)**, and **maven-jar-plugin:...:jar (default-jar)**. Exact execution/log names depend on Maven/plugin versions; read the actual log instead of relying on a fixed version string.
 
-## 7. Đối chiếu với packaging pom
+## 7. Comparing With pom Packaging
 
-Bây giờ xét một **dự án độc lập khác** chỉ dùng làm parent hoặc aggregator, với POM:
+Now consider **another standalone project** used solely as a parent or aggregator, with POM:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -318,29 +318,29 @@ Bây giờ xét một **dự án độc lập khác** chỉ dùng làm parent ho
 </project>
 ~~~
 
-POM trên dùng tọa độ **vn.example:binding-parent:1.0.0** và packaging **pom**. Để dùng cấu trúc namespace/XSD quen thuộc nhất, có thể khai báo thêm **xsi:schemaLocation** và namespace đầy đủ như ví dụ mục 6; phần tử packaging mới là điểm cần đối chiếu ở đây.
+The POM above uses coordinates **vn.example:binding-parent:1.0.0** and **pom** packaging. To use the most standard namespace/XSD structure, you can add **xsi:schemaLocation** and full namespace as in section 6's example; the packaging element is the focal comparison point here.
 
-Chạy trong thư mục chứa POM độc lập:
+Run in the directory containing the standalone POM:
 
 ~~~bash
 mvn -B -ntp package
 ~~~
 
-Maven đi qua các phase đến package nhưng với packaging **pom**, theo binding mặc định **không có compiler:compile, surefire:test hoặc jar:jar**. Lệnh có thể trả về **BUILD SUCCESS** mà không sinh ra **target/binding-parent-1.0.0.jar**. Maven vẫn đã đọc và xây dựng mô hình POM; “không có goal package” **không phải lỗi**.
+Maven traverses phases up to package, yet with **pom** packaging, per default bindings **there is no compiler:compile, surefire:test, or jar:jar**. The command can return **BUILD SUCCESS** without generating **target/binding-parent-1.0.0.jar**. Maven still read and built the POM model; “having no package goal” **is not an error**.
 
-Nếu chạy:
+If running:
 
 ~~~bash
 mvn -B -ntp install
 ~~~
 
-Packaging pom có binding **install:install** ở phase install nên POM artifact có thể được cài vào Maven local repository (khi build đạt và plugin hoạt động). Nếu POM này chứa **modules**, Maven reactor còn có thể tiếp tục build các module con với packaging riêng của chúng; vì vậy cần đọc log **theo từng module**, không kết luận rằng toàn bộ reactor sẽ không tạo JAR.
+`pom` packaging binds **install:install** at the install phase so the POM artifact can be installed into the Maven local repository (when the build passes and plugins work). If this POM contains **modules**, the Maven reactor can continue building child modules with their own packagings; therefore read logs **module by module**, without concluding the entire reactor will not produce JARs.
 
-**Mấu chốt:** Packaging **pom** không cấm thêm goal tùy chỉnh ở **validate** hoặc **package**. Nếu khai báo một plugin execution ở các phase đó, phase sẽ có công việc dù mặc định packaging pom không bind goal tại đó.
+**Key takeaway:** **pom** packaging does not forbid adding custom goals at **validate** or **package**. If a plugin execution is declared in those phases, the phase will have work even though `pom` packaging binds no default goal there.
 
-## 8. Thêm công việc bằng plugin execution
+## 8. Adding Work via Plugin Executions
 
-Ngoài binding có sẵn theo packaging, ta có thể gắn một goal vào phase bằng phần **build/plugins** trong POM:
+Besides built-in packaging bindings, we can bind a goal to a phase using the **build/plugins** section in the POM:
 
 ~~~xml
 <plugin>
@@ -364,63 +364,63 @@ Ngoài binding có sẵn theo packaging, ta có thể gắn một goal vào phas
 </plugin>
 ~~~
 
-Đây là **đoạn POM**, phải đặt bên trong **build/plugins** của một POM hợp lệ. Khi chạy **mvn verify**, Maven xét tới verify và thực thi **antrun:run** theo execution này. Khi chỉ chạy **mvn package**, execution ở verify **không chạy** vì verify nằm sau package.
+This is a **POM snippet**, which must be placed inside **build/plugins** of a valid POM. When running **mvn verify**, Maven proceeds to verify and executes **antrun:run** per this execution. When running only **mvn package**, the execution at verify **does not run** because verify comes after package.
 
-Có ba điểm dễ nhầm:
+Three easily confused points:
 
-1. **Khai báo plugin không tự có nghĩa mọi goal của plugin chạy.** Packaging có thể bind một số goal mặc định; muốn tác vụ tùy chỉnh theo lifecycle thì nên khai báo execution với goal/phase rõ ràng.
-2. **Chỉ đưa plugin vào pluginManagement không tự tạo execution mới được kích hoạt.** PluginManagement chủ yếu quản lý version/cấu hình khi plugin được sử dụng hoặc có binding áp dụng; việc định nghĩa execution trong pluginManagement cần hiểu cơ chế kế thừa/áp dụng, không nên coi nó như một bước build tự chạy độc lập.
-3. **Nếu một goal có default phase trong plugin descriptor**, execution khai báo goal mà không ghi **phase** có thể dùng default phase đó. Nếu goal không có default phase và không được bind bằng cách khác, nó **không tự chạy** trong lifecycle. Ghi **phase** tường minh giúp người đọc hiểu ý định, đặc biệt với goal tùy chỉnh.
+1. **Declaring a plugin does not automatically mean every goal of the plugin runs.** Packaging may bind certain default goals; for custom lifecycle tasks, declare an execution with an explicit goal/phase.
+2. **Simply placing a plugin in pluginManagement does not automatically create an activated execution.** PluginManagement mainly manages version/config when the plugin is used or has applicable bindings; defining executions in pluginManagement requires understanding inheritance/application rules and should not be treated as a standalone auto-running build step.
+3. **If a goal has a default phase in its plugin descriptor**, an execution declaring the goal without **phase** may use that default phase. If the goal has no default phase and is not bound otherwise, it **does not automatically run** in the lifecycle. Specifying **phase** explicitly helps readers understand intent, especially for custom goals.
 
-Một plugin có thể chứa nhiều **execution** để chạy nhiều goal/phase. Mỗi execution nên có **id** duy nhất trong cùng plugin/POM. Không tạo hai khối **plugin** trùng groupId/artifactId trong cùng danh sách **build/plugins** chỉ để bổ sung một execution.
+One plugin can contain multiple **execution** blocks to run multiple goals/phases. Each execution should have a unique **id** within the same plugin/POM. Do not create two **plugin** blocks with duplicate groupId/artifactId in the same **build/plugins** list merely to add another execution.
 
-## 9. Một phase có nhiều goal: thứ tự thực thi
+## 9. Multiple Goals in One Phase: Execution Order
 
-Một phase có thể chứa **0, 1 hoặc nhiều goal**. Khi có nhiều goal ở cùng phase, Maven phải chạy các goal theo thứ tự xác định.
+A phase can contain **0, 1, or multiple goals**. When multiple goals sit in the same phase, Maven must run the goals in a defined order.
 
-Theo mô hình Maven 3 truyền thống và tài liệu lifecycle:
+Under the traditional Maven 3 model and lifecycle documentation:
 
-- Goal do **packaging** bind mặc định được chạy trước goal cấu hình thêm trong POM tại cùng phase.
-- Goal được cấu hình trong các **plugin executions** tại phase đó chạy theo thứ tự khai báo tương ứng trong POM, có xét cơ chế hợp nhất từ parent/profile.
-- Thứ tự chính xác của một build phức tạp có thể bị ảnh hưởng bởi inheritance, execution id và phiên bản Maven; **dùng log thực tế để xác nhận**.
+- Goals bound by default from **packaging** execute before goals additionally configured in the POM at the same phase.
+- Goals configured in **plugin executions** at that phase run in their corresponding declaration order in the POM, accounting for parent/profile merging.
+- Exact ordering in a complex build can be influenced by inheritance, execution id, and Maven version; **use actual logs to confirm**.
 
-Ví dụ muốn thêm một bước sau biên dịch ở phase **compile**, cần hiểu rằng **compiler:compile** do packaging jar bind mặc định thường thực hiện trước goal được thêm vào phase compile. Nhưng nếu plugin của bạn cần mã nguồn trước compile hoặc chỉ làm việc với file sau package, phase phù hợp có thể là **generate-sources**, **process-classes** hoặc **verify**, tùy đầu vào/đầu ra thực tế.
+For example, wanting to add a post-compile step at the **compile** phase requires understanding that **compiler:compile** bound by default for jar packaging normally runs before a goal added to the compile phase. However, if your plugin needs source code before compile or only operates on files after packaging, the right phase might be **generate-sources**, **process-classes**, or **verify**, depending on actual inputs/outputs.
 
-**Đừng gắn goal tùy ý vào phase sớm chỉ vì muốn nó chạy trước.** Điều đó có thể khiến goal truy cập file chưa được tạo, gây lỗi hoặc kết quả không ổn định giữa máy phát triển và CI.
+**Do not arbitrarily bind a goal to an early phase just to make it run earlier.** Doing so can make the goal access files not yet created, causing errors or flaky results between developer machines and CI.
 
-## 10. Vì sao goal được gọi nhưng không làm gì rõ ràng?
+## 10. Why Is a Goal Invoked Yet Performs No Visible Work?
 
-Cần phân biệt **phase trống** với **goal chạy nhưng bỏ qua thao tác**:
+Distinguish an **empty phase** from a **goal that runs yet skips its operation**:
 
-| Hiện tượng | Diễn giải đúng |
+| Symptom | Proper Interpretation |
 | --- | --- |
-| **mvn validate** trên POM jar không có execution riêng | Maven đọc/kiểm tra mô hình, nhưng phase validate mặc định không có plugin goal. |
-| **mvn generate-sources** trên dự án jar không cấu hình code generation | Phase generate-sources có thể không có goal, dù lifecycle vẫn đi qua mốc đó. |
-| **mvn compile** với src/main/java rỗng | **compiler:compile** vẫn được bind; plugin có thể báo không có gì để biên dịch. |
-| **mvn test** với dự án không có test | **surefire:test** có thể được gọi nhưng không có test phù hợp để thực thi. |
-| **mvn -DskipTests test** | Surefire có thể được gọi nhưng bỏ qua thực thi test theo cờ skip; test compilation vẫn có thể diễn ra. |
-| **mvn package** với packaging pom | Không có goal package mặc định, nên không sinh JAR từ packaging pom. |
-| **mvn verify** không cấu hình kiểm tra bổ sung | Maven chạy những goal đã bind ở các phase trước; bản thân phase verify có thể không có goal. |
-| **mvn install** với packaging pom | **install:install** được bind, có thể cài POM vào repository cục bộ. |
+| **mvn validate** on a jar POM without custom executions | Maven reads/validates the model, yet the validate phase has no plugin goal by default. |
+| **mvn generate-sources** on a jar project with no code generation configured | The generate-sources phase may have no goals, even though the lifecycle passes through that milestone. |
+| **mvn compile** with empty src/main/java | **compiler:compile** is still bound; the plugin may report nothing to compile. |
+| **mvn test** on a project without tests | **surefire:test** may be invoked yet find no matching tests to execute. |
+| **mvn -DskipTests test** | Surefire may be invoked yet skip running tests per the skip flag; test compilation may still happen. |
+| **mvn package** with pom packaging | No default package goal exists, so no JAR is generated from pom packaging. |
+| **mvn verify** without extra verification config | Maven runs goals bound in earlier phases; the verify phase itself may have no goals. |
+| **mvn install** with pom packaging | **install:install** is bound, capable of installing the POM into the local repository. |
 
-**Không dùng “BUILD SUCCESS” làm bằng chứng mọi phase có tác vụ hay mọi bài test đã chạy.** Maven có thể hoàn tất yêu cầu trong khi những phase rỗng bị bỏ qua hoặc plugin không có đầu vào.
+**Do not use “BUILD SUCCESS” as proof that every phase did work or every test ran.** Maven can satisfy the request while empty phases pass through or plugins have no inputs.
 
-Cũng không nên cố buộc mọi phase phải có một goal. Một hệ build rõ ràng thường chỉ gắn goal ở những phase cần thiết cho đầu vào/đầu ra thật sự.
+Nor should you force every phase to have a goal. A clean build system normally binds goals only at the phases needed for real inputs/outputs.
 
-## 11. Lệnh kiểm tra binding và thứ tự thực tế
+## 11. Commands to Inspect Bindings and Actual Order
 
-Trong dự án thực, nên xác nhận bằng bằng chứng từ Maven thay vì chỉ đoán theo packaging:
+In real projects, verify using evidence from Maven instead of guessing solely from packaging:
 
-**Bước 1 — xem packaging và cấu hình nguồn:**
+**Step 1 — inspect packaging and source configuration:**
 
 ~~~bash
 mvn --version
 mvn help:effective-pom -Doutput=effective-pom.xml
 ~~~
 
-**Effective POM** cho thấy phần cấu hình hiệu lực sau kế thừa/management/profile, nhưng không nên coi nó là một bảng in sẵn mọi binding mặc định. **Packaging-to-lifecycle mapping** thuộc Maven core và các extension, do đó log thực thi hoặc tài liệu mapping của phiên bản Maven vẫn là bằng chứng cần thiết.
+**Effective POM** shows effective configuration after inheritance/management/profiles, yet should not be viewed as a pre-printed table of all default bindings. **Packaging-to-lifecycle mappings** belong to Maven core and extensions, so execution logs or the mapping docs for your Maven version remain essential evidence.
 
-**Bước 2 — chạy tới đúng phase và đọc goal xuất hiện trong log:**
+**Step 2 — run up to the exact phase and read goals appearing in the log:**
 
 ~~~bash
 mvn -B -ntp validate
@@ -428,59 +428,59 @@ mvn -B -ntp compile
 mvn -B -ntp package
 ~~~
 
-Các lệnh trên minh họa các mốc kiểm tra **riêng biệt**. Nếu đã có output từ lượt chạy trước, Maven có thể tái sử dụng file và log không phản ánh sự khác biệt giữa chạy lại và build sạch. Khi cần loại bỏ ảnh hưởng output cũ, chọn:
+The commands above illustrate **separate** verification milestones. If outputs already exist from a previous run, Maven may reuse files and logs won't reflect the difference between incremental re-runs and a clean build. When needing to eliminate stale output effects, choose:
 
 ~~~bash
 mvn -B -ntp clean verify
 ~~~
 
-**Bước 3 — chỉ khi cần điều tra sâu, bật debug:**
+**Step 3 — only when deep investigation is needed, turn on debug:**
 
 ~~~bash
 mvn -X -B package
 ~~~
 
-Log debug cho biết plugin, execution, cấu hình và nhiều chi tiết khác; có thể dài, nên lọc đúng phần cần xem và kiểm tra thông tin môi trường trước khi chia sẻ. Với dự án có parent/profile, dùng thêm **mvn help:active-profiles** nếu cần đối chiếu các profile đang kích hoạt.
+Debug logs show plugins, executions, configurations, and much more detail; they can be long, so filter for the exact parts needed and check for environment info before sharing. For projects with parents/profiles, also use **mvn help:active-profiles** if needing to verify active profiles.
 
-**Bước 4 — kiểm tra đúng module trong reactor:** ở multi-module build, mỗi module có packaging và plugin execution riêng. Dùng các lệnh có chọn module như **mvn -pl app package** khi biết đúng tên module và cấu trúc reactor. Không lấy log build của parent packaging pom để suy diễn binding của module con packaging jar.
+**Step 4 — check the exact module in the reactor:** in a multi-module build, each module has its own packaging and plugin executions. Use module-selecting commands like **mvn -pl app package** when you know the exact module name and reactor layout. Do not use the build log of a `pom`-packaged parent to infer bindings of a `jar`-packaged child module.
 
-**Bước 5 — đọc tài liệu mapping tương ứng:** tài liệu Apache Maven **Introduction to the Build Lifecycle**, **Lifecycles Reference** và **Plugin Bindings for Default Lifecycle Reference** cung cấp danh sách phase/binding. Khi dùng Maven 3.x, tham chiếu mapping của Maven 3; với Maven 4, dùng tài liệu của phiên bản đang chạy vì cấu trúc lifecycle và mapping có thể thay đổi.
+**Step 5 — read corresponding mapping docs:** Apache Maven's **Introduction to the Build Lifecycle**, **Lifecycles Reference**, and **Plugin Bindings for Default Lifecycle Reference** provide phase/binding lists. When using Maven 3.x, reference Maven 3 mappings; with Maven 4, consult documentation for the running version as lifecycle structure and mappings may change.
 
-## 12. Những lỗi thiết kế thường gặp
+## 12. Common Design Mistakes
 
-**Nhầm phase với một lệnh cụ thể.** Viết “phase compile luôn chạy compiler:compile” sẽ sai cho packaging pom không có binding đó mặc định. Câu đúng là: **compiler:compile được bind mặc định tới compile đối với những packaging như jar/war**.
+**Confusing a phase with a specific command.** Saying “the compile phase always runs compiler:compile” is wrong for `pom` packaging which has no such default binding. The accurate statement is: **compiler:compile is bound by default to compile for packagings such as jar/war**.
 
-**Tưởng phase trống làm build thất bại.** Phase trống là bình thường; Maven tiếp tục các phase tiếp theo nếu được yêu cầu. Muốn phase có công việc, gắn một goal phù hợp qua packaging hoặc cấu hình plugin.
+**Thinking an empty phase fails the build.** Empty phases are normal; Maven continues to subsequent phases if requested. To give a phase work, bind an appropriate goal via packaging or plugin configuration.
 
-**Tưởng goal có tên gần giống phase sẽ tự chạy.** Tên **jar:jar** không tự chạy chỉ vì POM có plugin jar. Maven cần mapping từ packaging hoặc execution. Gọi goal trực tiếp như **mvn jar:jar** cũng khác gọi cả phase **mvn package**: goal trực tiếp không mặc nhiên chạy toàn bộ các phase trước nó.
+**Thinking a goal with a phase-like name runs automatically.** The name **jar:jar** does not run automatically merely because the POM includes the jar plugin. Maven needs a mapping from packaging or an execution. Invoking a goal directly like **mvn jar:jar** also differs from calling the **mvn package** phase: direct goals do not automatically run all preceding phases.
 
-**Tưởng pluginManagement luôn kích hoạt plugin.** Nó chủ yếu quản lý version/cấu hình; kiểm tra xem goal có thực sự được bind bởi packaging hoặc được khai báo trong executions phù hợp.
+**Thinking pluginManagement always activates plugins.** It mainly manages versions/configuration; verify whether the goal is actually bound by packaging or declared in appropriate executions.
 
-**Gọi integration-test trực tiếp để kiểm tra tất cả.** Một số plugin triển khai môi trường ở **pre-integration-test**, chạy test ở **integration-test** và dọn môi trường ở **post-integration-test**. Gọi riêng **integration-test** có thể chưa tới bước cleanup/verify và để lại môi trường còn hoạt động. Thường nên gọi **verify** cho chu trình integration test đã được cấu hình.
+**Calling integration-test directly to verify everything.** Some plugins stand up environments at **pre-integration-test**, run tests at **integration-test**, and clean up environments at **post-integration-test**. Calling **integration-test** alone may not reach cleanup/verify and leave the environment running. Usually call **verify** for configured integration test workflows.
 
-**Đọc BUILD SUCCESS rồi khẳng định test đã chạy.** Có thể không có test, test bị skip hoặc packaging pom không bind Surefire. Cần đọc goal xuất hiện, số ca kiểm thử và báo cáo test.
+**Reading BUILD SUCCESS and claiming tests ran.** There might be zero tests, tests were skipped, or `pom` packaging does not bind Surefire. Read the appearing goals, test counts, and test reports.
 
-**Chỉ đổi packaging để “thêm tính năng”.** Chuyển từ pom sang jar có thể làm Maven tạo mục tiêu biên dịch/đóng gói cho module vốn chỉ là parent; chuyển từ jar sang war thay đổi artifact đích và có yêu cầu cấu trúc riêng. Hãy chọn packaging theo mục đích module, sau đó thêm plugin đúng nơi cần thiết.
+**Changing packaging just to “add a feature”.** Switching from pom to jar can make Maven create compile/package targets for a module meant only as a parent; switching from jar to war changes the target artifact and imposes specific layout requirements. Choose packaging according to module purpose, then add plugins where needed.
 
-**Ghi trực tiếp các tên phiên bản plugin vào kỳ vọng log.** Version plugin có thể đến từ Super POM, pluginManagement hoặc parent. Giữ version được quản lý tập trung khi cần tính tái lập; đối chiếu bằng log Maven đang chạy.
+**Hardcoding plugin version numbers into log expectations.** Plugin versions can come from Super POM, pluginManagement, or parent. Keep versions centrally managed when reproducibility is needed; cross-check against logs from the running Maven.
 
-**Cùng plugin bị khai báo nhiều lần trong build/plugins.** Maven 3 có thể cảnh báo, Maven 4 nghiêm ngặt hơn. Gộp cấu hình/execution vào một khai báo plugin.
+**Declaring the same plugin multiple times in build/plugins.** Maven 3 may warn, and Maven 4 is stricter. Merge configurations/executions into a single plugin declaration.
 
-## 13. Quy trình xác định một phase có công việc hay không
+## 13. Step-by-Step Process to Determine Whether a Phase Has Work
 
-Khi nhận một dự án Maven mới, đi theo thứ tự:
+When taking over a new Maven project, proceed in order:
 
-1. **Xác định POM, packaging và module** đang được build. Nếu không khai báo packaging, mặc định là jar. Kiểm tra parent và extension nếu có.
-2. **Xác định lifecycle/phase đã yêu cầu**, ví dụ package hay verify; đánh dấu phase nào nằm trước điểm dừng.
-3. **Tra binding mặc định của packaging** đúng phiên bản Maven, nhất là các phase compile, test và package.
-4. **Kiểm tra plugin executions bổ sung** từ POM, parent, profile; phân biệt pluginManagement với plugin được sử dụng.
-5. **Chạy Maven và đọc log goal/execution**. Phase không có goal khác với goal chạy nhưng không có source/test hoặc bị skip.
-6. **Kiểm tra output và test report thực tế** theo nhu cầu. Không dùng sự tồn tại của file cũ làm bằng chứng lượt chạy hiện tại đã sinh file.
-7. **Điều chỉnh binding có mục đích** nếu thiếu công việc: chọn phase mà đầu vào đã sẵn sàng, pin phiên bản plugin, giữ execution id rõ ràng và kiểm tra bằng **mvn clean verify**.
+1. **Identify POM, packaging, and module** being built. If packaging is omitted, default is jar. Check parent and extensions if present.
+2. **Identify the requested lifecycle/phase**, e.g., package or verify; note which phases precede the stopping point.
+3. **Look up packaging default bindings** for the exact Maven version, especially compile, test, and package phases.
+4. **Check additional plugin executions** from POM, parent, profiles; distinguish pluginManagement from active plugins.
+5. **Run Maven and read goal/execution logs**. A phase without goals differs from a goal that ran without sources/tests or was skipped.
+6. **Check actual outputs and test reports** as needed. Do not use the presence of stale files as proof the current run generated them.
+7. **Adjust bindings purposefully** if work is missing: pick a phase where inputs are ready, pin plugin versions, keep clear execution IDs, and verify with **mvn clean verify**.
 
-Một dự án Maven dễ bảo trì là dự án mà **mỗi plugin goal có lý do để chạy tại đúng phase**, và các thao tác mặc định theo packaging được tận dụng khi phù hợp.
+A maintainable Maven project is one where **every plugin goal has a clear reason to run at the right phase**, and packaging default operations are leveraged when suitable.
 
-### Tài liệu chính thức
+### Official Documentation
 
 - [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html)
 - [Apache Maven — POM Reference (Packaging)](https://maven.apache.org/pom.html)

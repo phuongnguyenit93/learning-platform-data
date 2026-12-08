@@ -1,29 +1,29 @@
-# Field authorization: phân quyền đọc và thay đổi từng trường dữ liệu
+# Field authorization: controlling read and update permissions per data field
 
-Trong chương **Authorization Rules**, field authorization là việc quyết định một chủ thể được đọc hoặc thay đổi những trường nào của một đối tượng cụ thể, trong ngữ cảnh và trạng thái nghiệp vụ hiện tại. Quyền truy cập một đơn hàng không có nghĩa được xem giá vốn, sửa đơn giá hay tự đánh dấu đơn đã thanh toán.
+In the **Authorization Rules** chapter, field authorization is deciding which fields of a specific object a subject is allowed to read or modify in the current context and business state. Access to an order does not imply permission to view internal cost, edit unit price, or mark the order as paid.
 
-Trong module bảo vệ logic nghiệp vụ, phân quyền theo trường giúp ngăn sửa giá, thay chủ sở hữu, giả bằng chứng phê duyệt và làm lộ dữ liệu nội bộ. Cơ chế này phải kết hợp với quyền theo đối tượng, state machine, business invariants và transaction; một danh sách trường được phép ở giao diện không đủ bảo vệ dữ liệu phía máy chủ.
+In the business logic security module, field-level authorization prevents price tampering, owner reassignment, forged approval evidence, and internal data leaks. This mechanism must combine with object-level authorization, state machines, business invariants, and transactions; a list of editable fields in the UI is insufficient to protect server-side data.
 
-Bài học dùng ví dụ đơn hàng. Các quy tắc trong ví dụ được lựa chọn để minh họa cách thiết kế, không phải quy tắc mặc định cho mọi hệ thống bán hàng.
+This lesson uses an order example. Rules in the example are chosen to illustrate design principles, not as default rules for every sales system.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt quyền trên đối tượng, quyền theo trường và kiểm tra giá trị đầu vào.
-- Thiết kế hợp đồng đọc và ghi chỉ chứa dữ liệu người gọi được phép sử dụng.
-- Ngăn mass assignment và cập nhật trái phép qua thuộc tính lồng nhau hoặc patch.
-- Bảo vệ trường nhạy cảm trên API đọc, tìm kiếm, xuất dữ liệu và cache.
-- Kiểm thử quyền theo ma trận chủ thể, đối tượng, trường và thao tác.
+- Distinguish object-level permissions, field-level permissions, and input value validation.
+- Design read and write contracts containing only data the caller is permitted to use.
+- Prevent mass assignment and unauthorized updates via nested properties or patches.
+- Protect sensitive fields across read APIs, search, data export, and caches.
+- Test permissions across a matrix of subjects, objects, fields, and operations.
 
-## 1. Được sửa đơn hàng không có nghĩa được sửa mọi thuộc tính
+## 1. Permission to edit an order does not mean permission to edit every property
 
-Giả sử một khách hàng được phép đổi ghi chú của đơn nháp. Họ gửi thêm các trường:
+Suppose a customer is allowed to update the note on a draft order. They send additional fields:
 
 ```http
 PATCH /orders/o-123
 Content-Type: application/json
 
 {
-  "customerNote": "Giao trong giờ hành chính",
+  "customerNote": "Deliver during business hours",
   "unitPrice": 1,
   "total": 1,
   "paymentStatus": "PAID",
@@ -32,11 +32,11 @@ Content-Type: application/json
 }
 ```
 
-Nếu máy chủ lấy toàn bộ body rồi gán vào entity, việc kiểm tra “đơn này thuộc khách hàng hiện tại” có thể vẫn vượt qua trước khi các trường chủ sở hữu bị thay đổi. Sau đó đối tượng được lưu với giá, trạng thái hoặc phạm vi tổ chức do client quyết định.
+If the server takes the entire body and binds it onto the entity, checking “this order belongs to the current customer” might still pass before ownership fields are overwritten. The object is then persisted with a price, state, or organization scope chosen by the client.
 
-Đây là một dạng mass assignment: dữ liệu người gọi không được phép điều khiển bị đưa vào mô hình lưu trữ thông qua cơ chế ánh xạ quá rộng. Tuy nhiên, field authorization rộng hơn việc chống mass assignment; nó còn bao gồm quyền đọc, quyền theo trạng thái và quyền dùng thuộc tính trong các phép truy vấn.
+This is a form of mass assignment: data the caller is not permitted to control enters the storage model via overly broad mapping. However, field authorization is broader than defending against mass assignment; it also covers read permissions, state-dependent permissions, and permission to use attributes in queries.
 
-Một trường hợp khác xảy ra ở chiều đọc:
+Another case occurs on the read side:
 
 ```json
 {
@@ -44,23 +44,23 @@ Một trường hợp khác xảy ra ở chiều đọc:
   "total": 1200000,
   "internalCost": 600000,
   "fraudScore": 82,
-  "internalInvestigationNote": "Thông tin chỉ dành cho nhóm xử lý"
+  "internalInvestigationNote": "Information for handling team only"
 }
 ```
 
-Khách hàng có thể được xem đơn nhưng không được xem những trường nội bộ này. Ẩn chúng bằng CSS không thay đổi việc API đã gửi dữ liệu tới client.
+A customer may be allowed to view the order yet forbidden to see these internal fields. Hiding them with CSS does not change the fact that the API already sent the data to the client.
 
-## 2. Ba câu hỏi khác nhau cần được kiểm tra
+## 2. Three distinct questions that must be checked
 
-| Lớp kiểm tra | Câu hỏi | Ví dụ |
+| Check layer | Question | Example |
 | --- | --- | --- |
-| Quyền theo đối tượng | Chủ thể có được thao tác trên đối tượng này không? | Khách hàng chỉ sửa đơn của mình trong đúng tenant |
-| Quyền theo trường | Trong thao tác đó, được đọc hoặc đổi trường nào? | Được đổi ghi chú nhưng không đổi `paymentStatus` |
-| Validation và invariant | Giá trị và tổ hợp sau thay đổi có hợp lệ không? | Ghi chú không vượt giới hạn; tổng tiền khớp các dòng hàng |
+| Object-level permission | Is the subject allowed to act on this object? | Customer may only edit their own order within the right tenant |
+| Field-level permission | Within that action, which fields may be read or changed? | May change note, but not `paymentStatus` |
+| Validation and invariants | Are the value and post-change combination valid? | Note does not exceed length limit; total matches line items |
 
-Một đơn giá bằng `1` có thể hợp lệ về kiểu và khoảng giá trị kỹ thuật, nhưng khách hàng vẫn không có quyền đặt đơn giá. Ngược lại, người được sửa ghi chú vẫn có thể gửi một chuỗi quá dài và bị từ chối validation.
+A unit price of `1` may be valid in data type and technical range, yet the customer still lacks permission to set unit prices. Conversely, someone permitted to edit a note may send an overly long string and fail validation.
 
-Có thể diễn đạt chính sách bằng hai quyết định độc lập:
+Policy can be expressed as two independent decisions:
 
 ```text
 canRead(actor, object, field, context)
@@ -68,55 +68,55 @@ canRead(actor, object, field, context)
 canWrite(actor, object, field, operation, proposedValue, context)
 ```
 
-Quyết định ghi có thể phụ thuộc loại thao tác: đặt giá trị, xóa giá trị, thêm phần tử hoặc thay một quan hệ. Việc được đọc một trường không tự cấp quyền sửa; việc được gửi một bí mật mới cũng không nhất thiết cho phép đọc lại bí mật đã lưu.
+Write decisions may depend on the operation type: setting a value, clearing a value, adding an item, or replacing a relationship. Being allowed to read a field does not implicitly grant edit permission; being allowed to submit a new secret also does not necessarily allow reading back the stored secret.
 
-Các dữ liệu dùng để quyết định quyền phải đến từ ngữ cảnh xác thực và đối tượng có thẩm quyền. Không kiểm tra quyền dựa trên `tenantId`, `ownerId` hoặc trạng thái mà chính request đang muốn thay đổi.
+Data used for authorization decisions must come from the authenticated context and authoritative object. Never base permission checks on `tenantId`, `ownerId`, or state that the request itself is trying to change.
 
-## 3. Ví dụ chính sách trường của đơn hàng
+## 3. Example field policy for an order
 
-Giả sử hệ thống có các quy tắc:
+Suppose the system has these rules:
 
-- Khách hàng đọc thông tin phù hợp trên đơn của mình.
-- Khách hàng chỉ sửa ghi chú và địa chỉ giao hàng khi đơn còn `DRAFT`.
-- Thay số lượng là một hành động riêng trên dòng hàng, buộc tính lại giá và điều kiện liên quan.
-- Đơn giá, tổng tiền và mức giảm thực tế do máy chủ tính từ dữ liệu và quy tắc áp dụng.
-- Nhân sự nghiệp vụ được đọc hoặc ghi dữ liệu nội bộ trong đúng phạm vi được giao.
-- Trạng thái thanh toán chỉ thay đổi qua luồng xử lý thanh toán được xác thực.
+- Customers read appropriate information on their own orders.
+- Customers edit only notes and shipping addresses while the order is `DRAFT`.
+- Changing quantity is a separate line-item action forcing recalculation of prices and related conditions.
+- Authoritative unit prices, totals, and actual discounts are calculated by the server from data and applicable rules.
+- Operations staff read or write internal data within their assigned scope.
+- Payment status changes only through the authenticated payment processing flow.
 
-| Trường | Quyền đọc trong ví dụ | Quyền ghi trong ví dụ |
+| Field | Read permission in example | Write permission in example |
 | --- | --- | --- |
-| `id`, `state`, `version` | Chủ thể được đọc đơn | Không cập nhật tự do; version đầu vào là điều kiện so sánh |
-| `customerNote` | Khách sở hữu và nhân sự hỗ trợ có quyền trên đơn | Khách sở hữu khi `DRAFT`; nhân sự theo lệnh nghiệp vụ riêng nếu được cấp quyền |
-| `shippingAddress` | Khách sở hữu và bộ phận cần dữ liệu giao hàng | Khách sở hữu khi `DRAFT`, sau khi kiểm tra địa chỉ |
-| `items[].quantity` | Chủ thể được đọc các dòng hàng tương ứng | Qua lệnh đổi số lượng, có kiểm tra dòng hàng và tính lại nghiệp vụ |
-| `items[].unitPrice`, `total`, `discountAmount` | Khách được xem giá áp dụng cho đơn của mình | Máy chủ tính; không nhận trực tiếp qua patch của khách |
-| `couponCode` đề xuất | Theo hợp đồng của thao tác áp mã | Client có thể đề xuất mã; máy chủ quyết định tính hợp lệ và mức giảm |
-| `paymentStatus` | Khách được xem trạng thái thanh toán phù hợp | Chỉ luồng thanh toán có thẩm quyền |
-| `internalCost` | Nhóm tài chính có quyền với đơn | Quy trình dữ liệu giá vốn có kiểm soát, không qua patch đơn chung |
-| `fraudScore`, ghi chú điều tra | Nhóm xử lý rủi ro có phạm vi phù hợp | Luồng đánh giá hoặc điều tra được cấp quyền |
-| `tenantId`, `customerId` | Chỉ trả khi cần cho hợp đồng và được phép | Máy chủ xác định hoặc hành động quản trị riêng có điều kiện |
+| `id`, `state`, `version` | Subject permitted to read order | Not freely updatable; input version is a comparison precondition |
+| `customerNote` | Owning customer and authorized support staff | Owning customer when `DRAFT`; staff via dedicated business command if granted |
+| `shippingAddress` | Owning customer and team needing delivery data | Owning customer when `DRAFT`, after address validation |
+| `items[].quantity` | Subject permitted to read corresponding line items | Via quantity-change command, with line validation and business recalculation |
+| `items[].unitPrice`, `total`, `discountAmount` | Customer allowed to see applied pricing on own order | Server-calculated; not accepted directly via customer patch |
+| Proposed `couponCode` | Per apply-code operation contract | Client may propose a code; server decides validity and discount amount |
+| `paymentStatus` | Customer allowed to view appropriate payment status | Authoritative payment flow only |
+| `internalCost` | Finance team with order scope | Controlled cost-data process, not via general order patch |
+| `fraudScore`, investigation notes | Risk handling team with appropriate scope | Authorized assessment or investigation flow |
+| `tenantId`, `customerId` | Returned only when needed by contract and permitted | Server-determined or conditional admin action |
 
-Các quy tắc này là theo ngữ cảnh. Một danh sách tĩnh “trường này sửa được” không đủ nếu trường chỉ sửa được khi đối tượng còn nháp, thuộc đúng khách hàng và chưa bị thay đổi phiên bản.
+These rules are context-dependent. A static “editable fields” list is insufficient if a field is only editable while the object is a draft, belongs to the right customer, and matches the expected version.
 
-Đừng coi vai trò nhân viên là quyền sửa mọi trường. Người hỗ trợ giao hàng không mặc nhiên được sửa giá hoặc đánh dấu đã thanh toán.
+Do not treat a staff role as permission to edit every field. Delivery support staff are not automatically permitted to alter prices or mark orders as paid.
 
-## 4. Thiết kế đầu vào theo tập trường cho phép
+## 4. Designing inputs around an allowed field set
 
-Một cách bảo vệ cơ bản là tách mô hình lưu trữ khỏi mô hình lệnh đầu vào:
+A foundational safeguard is separating the persistence model from the input command model:
 
 ```text
 Entity Order
-  chứa trạng thái, chủ sở hữu, giá, thanh toán và dữ liệu nội bộ
+  holds state, owner, pricing, payment, and internal data
 
 CustomerDraftPatch
-  chỉ chứa ghi chú, địa chỉ và điều kiện phiên bản
+  holds only note, address, and version precondition
 ```
 
-Không bind trực tiếp body của client vào entity rồi mới cố gắng khôi phục các trường cấm. Trong khoảng giữa, giá trị đã gán có thể bị validation, listener hoặc mã nghiệp vụ sử dụng.
+Never bind the client body directly onto the entity and attempt to restore forbidden fields afterward. In between, assigned values may be read by validation, listeners, or business logic.
 
-Không nên sao chép toàn bộ body rồi xóa vài trường nguy hiểm. Khi entity được bổ sung `approvedBy`, `riskOverride` hoặc một quan hệ mới, danh sách cấm rất dễ bị thiếu. Tập trường cho phép cần được định nghĩa rõ cho từng lệnh.
+Do not copy the entire body and delete a few dangerous fields. When `approvedBy`, `riskOverride`, or a new relationship is added to the entity, blocklists are easily missed. The allowed field set must be explicitly defined per command.
 
-Một yêu cầu sửa ghi chú có thể chỉ cần:
+A note-update request might require only:
 
 ```http
 PATCH /orders/o-123/customer-details
@@ -124,27 +124,27 @@ Content-Type: application/json
 
 {
   "expectedVersion": 7,
-  "customerNote": "Gọi trước khi giao"
+  "customerNote": "Call before delivery"
 }
 ```
 
-Hợp đồng phải quyết định cách xử lý trường lạ hoặc trường chỉ đọc. Với API lệnh cần phản hồi rõ, có thể từ chối toàn bộ payload chứa trường không được hỗ trợ, trước khi cập nhật. Không áp dụng một phần mà không thông báo, khiến client tưởng mọi trường đã được chấp nhận.
+The contract must decide how unknown or read-only fields are handled. For command APIs needing clear feedback, rejecting the entire payload containing unsupported fields before updating is preferable. Do not partially apply fields silently, leaving the client believing every field was accepted.
 
-Tập trường đầu vào vẫn chưa thay thế quyền theo đối tượng và trạng thái. Cùng một DTO hợp lệ không cho phép khách A sửa đơn của khách B hoặc sửa đơn đã chuyển sang bước không được phép.
+The input field set still does not replace object and state permissions. The same valid DTO does not allow customer A to edit customer B's order or an order that has transitioned into a disallowed stage.
 
-## 5. Phân biệt trường không gửi với trường được đặt thành null
+## 5. Distinguishing omitted fields from fields set to null
 
-Trong một bản cập nhật từng phần, ba ý định có thể khác nhau:
+In a partial update, three intents differ:
 
 ```text
-không gửi customerNote  → giữ nguyên
-gửi customerNote = ""   → đặt chuỗi rỗng nếu hợp đồng cho phép
-gửi customerNote = null → xóa giá trị nếu hợp đồng cho phép
+customerNote omitted      → leave unchanged
+customerNote = ""         → set empty string if contract permits
+customerNote = null       → clear value if contract permits
 ```
 
-Nếu DTO chỉ có một trường nullable, máy chủ có thể không biết người dùng không gửi hay chủ động muốn xóa. Điều này đặc biệt nguy hiểm với thuộc tính có ý nghĩa bảo vệ như người nhận, phạm vi quyền hoặc dữ liệu định danh.
+If a DTO uses only a nullable field, the server cannot tell whether the user omitted it or intentionally wants to clear it. This is especially dangerous for security-relevant attributes like recipient, permission scope, or identity data.
 
-Một kiểu nội bộ có thể biểu diễn sự hiện diện:
+An internal type can represent presence explicitly:
 
 ```java
 record PatchField<T>(boolean present, T value) {
@@ -171,15 +171,15 @@ record CustomerDraftPatch(
 }
 ```
 
-Ví dụ dùng record của Java 16 trở lên. Bộ phân tích đầu vào phải tạo đúng `absent` hoặc `supplied` theo dữ liệu thật; đoạn mã không tự cấu hình một thư viện JSON.
+The example uses Java 16+ records. The input parser must construct `absent` or `supplied` accurately from actual input; the snippet does not configure a JSON library on its own.
 
-Nếu địa chỉ bắt buộc, lệnh gửi `shippingAddress = null` phải bị từ chối dù khách được sửa địa chỉ. Quyền ghi một trường không có nghĩa mọi phép xóa hoặc mọi giá trị của trường đều hợp lệ.
+If the address is mandatory, a command sending `shippingAddress = null` must be rejected even though the customer is allowed to edit the address. Write permission on a field does not mean every deletion or every value is valid.
 
-`expectedVersion` là phiên bản người dùng đã xem, không phải giá trị version mới mà client được quyền ghi vào cơ sở dữ liệu.
+`expectedVersion` is the version the user observed, not a new version value the client is permitted to write into the database.
 
-## 6. Minh họa Java: kiểm tra quyền trên tập trường được yêu cầu
+## 6. Java illustration: checking permissions on the requested field set
 
-Đoạn mã sau chỉ áp dụng cho endpoint sửa ghi chú và địa chỉ đơn nháp của khách hàng. Dữ liệu actor được dựng từ ngữ cảnh đã xác thực; dữ liệu order được tải từ máy chủ.
+The following code applies only to the endpoint updating a customer's draft note and address. Actor data is built from the authenticated context; order data is loaded from the server.
 
 ```java
 import java.util.Objects;
@@ -253,20 +253,20 @@ final class CustomerFieldPolicy {
 }
 ```
 
-`requestedFields` phải được suy ra từ sự hiện diện thực tế của các trường đầu vào sau bước kiểm tra schema. Không cho client gửi một danh sách “tôi chỉ sửa ghi chú” trong khi mapper vẫn áp dụng các thuộc tính khác của body.
+`requestedFields` must be derived from actual presence of input fields after schema validation. Do not let the client send a list saying “I am only editing the note” while the mapper still applies other body properties.
 
-Hàm không kiểm tra nội dung địa chỉ, độ dài ghi chú, version hoặc transaction. Những trách nhiệm đó vẫn cần ở luồng thực thi. Với nhân sự nội bộ, dùng chính sách và lệnh phù hợp riêng; không bỏ kiểm tra bằng một nhánh `if admin then allow all`.
+The function does not validate address contents, note length, version, or transactions. Those responsibilities remain required in the execution flow. For internal staff, use separate appropriate policies and commands; do not skip checks with an `if admin then allow all` branch.
 
-Tập cho phép không chứa `ITEM_QUANTITY` vì ví dụ sử dụng lệnh đổi số lượng riêng. Điều đó không khẳng định trường này vĩnh viễn không sửa được; nó xác định rõ endpoint nào chịu trách nhiệm kiểm tra và tính lại hệ quả.
+The allowed set omits `ITEM_QUANTITY` because the example uses a separate quantity-change command. That does not mean the field is permanently immutable; it specifies clearly which endpoint is responsible for checking and recalculating consequences.
 
-## 7. Dữ liệu lồng nhau và quan hệ cũng cần phân quyền
+## 7. Nested data and relationships also require authorization
 
-Cho phép sửa `shippingAddress` không có nghĩa cho phép mọi thuộc tính phía dưới:
+Allowing `shippingAddress` edits does not mean allowing every nested property underneath:
 
 ```json
 {
   "shippingAddress": {
-    "street": "Đường mới",
+    "street": "New Street",
     "verifiedBy": "staff-9",
     "riskExempt": true,
     "customerId": "customer-other"
@@ -274,33 +274,33 @@ Cho phép sửa `shippingAddress` không có nghĩa cho phép mọi thuộc tín
 }
 ```
 
-Mô hình địa chỉ đầu vào phải chỉ chứa các giá trị người dùng được đề xuất. Những cờ xác minh và quan hệ chủ sở hữu do máy chủ quản lý không được xuất hiện trong lệnh sửa thông thường.
+The input address model must contain only user-proposed values. Server-managed verification flags and owner relationships must not appear in normal edit commands.
 
-Nếu client chọn `savedAddressId`, máy chủ phải xác minh địa chỉ đó thuộc phạm vi được dùng cho đơn. Quyền sửa một trường tham chiếu không cấp quyền gắn bất kỳ đối tượng nào biết ID vào đơn.
+If the client selects a `savedAddressId`, the server must verify that address is within the scope permitted for the order. Permission to edit a reference field does not grant permission to attach any object whose ID is known.
 
-Tương tự, với dòng hàng:
+Similarly, for an order line:
 
 ```http
 POST /orders/o-123/items/item-7/change-quantity
 ```
 
-Máy chủ cần kiểm tra `item-7` thực sự thuộc `o-123`, đúng tenant, được sửa trong trạng thái hiện tại và không vượt các quy tắc số lượng. Không chỉ xác thực riêng đơn và riêng dòng hàng rồi bỏ qua quan hệ giữa chúng.
+The server must verify that `item-7` actually belongs to `o-123`, in the right tenant, is editable in the current state, and does not exceed quantity rules. Do not validate the order and the line item separately while ignoring the relationship between them.
 
-Thay toàn bộ một mảng có thể ngầm xóa hoặc sửa các phần tử và trường không xuất hiện trực tiếp trong payload. Hợp đồng cần kiểm tra toàn bộ hệ quả hoặc dùng lệnh theo ID ổn định thay vì cho phép thay một cấu trúc entity tùy ý.
+Replacing an entire array can implicitly delete or alter items and fields not directly visible in the payload. The contract must verify full consequences or use commands keyed by stable IDs rather than letting an arbitrary entity structure be replaced.
 
-## 8. Patch tổng quát cần kiểm tra từng phép toán
+## 8. Generic patches must validate every operation
 
-Nếu API hỗ trợ danh sách phép patch như `add`, `replace`, `remove`, `copy`, `move` hoặc `test`, quyền không chỉ là danh sách đường dẫn đích.
+If an API supports patch operations like `add`, `replace`, `remove`, `copy`, `move`, or `test`, permissions are not just a list of target paths.
 
-| Phép toán | Điều cần kiểm tra |
+| Operation | What must be checked |
 | --- | --- |
-| `add`, `replace` | Quyền ghi ở đích, kiểu dữ liệu, giá trị và hệ quả lên cấu trúc |
-| `remove` | Quyền xóa và invariant sau khi trường hoặc phần tử biến mất |
-| `copy` | Quyền đọc nguồn và ghi đích; không cho sao chép trường bí mật ra trường công khai |
-| `move` | Quyền đọc và loại bỏ ở nguồn, quyền ghi đích, cùng các ràng buộc quan hệ |
-| `test` | Quyền đọc hoặc kiểm tra thông tin tương ứng; kết quả đúng/sai có thể làm lộ dữ liệu |
+| `add`, `replace` | Write permission at target, data type, value, and structural impact |
+| `remove` | Delete permission and invariants after the field or element disappears |
+| `copy` | Read permission on source and write permission on target; prevent copying secret fields into public ones |
+| `move` | Read and removal permission at source, write permission at target, plus relationship constraints |
+| `test` | Read or verification permission on the corresponding information; true/false results can leak data |
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```json
 [
@@ -312,17 +312,17 @@ Ví dụ nguy hiểm:
 ]
 ```
 
-Chỉ kiểm tra khách được ghi `/customerNote` sẽ bỏ sót việc đọc nguồn nội bộ. Tương tự, `test` trên một trường nhạy cảm có thể trở thành cách đoán giá trị dù phản hồi không trả trực tiếp trường đó.
+Checking only that the customer may write `/customerNote` misses the read from an internal source. Likewise, `test` on a sensitive field can turn into a value-guessing oracle even if the response never returns that field directly.
 
-Đường dẫn cần được phân tích theo đúng cú pháp và chuyển về biểu diễn thống nhất. Không kiểm tra bằng `startsWith("/shippingAddress")` vì một tên trường khác hoặc một đường dẫn được giải mã khác nhau giữa các lớp có thể không có cùng ý nghĩa. Các ký hiệu escape của đường dẫn và cách tham chiếu mảng phải được xử lý nhất quán.
+Paths must be parsed according to exact syntax and normalized to a canonical representation. Do not check using `startsWith("/shippingAddress")` because another field name or a path decoded differently across layers may carry different meanings. Path escape sequences and array indexing syntax must be handled consistently.
 
-Không dùng vị trí mảng làm bằng chứng sở hữu một phần tử. Với mảng có thể thay đổi đồng thời, cần version và quan hệ ID để bảo đảm thao tác đang áp dụng lên đúng dòng hàng đã được kiểm tra.
+Never use array index position as proof of owning an element. For concurrently mutable arrays, use versions and ID relationships to ensure the operation applies to the exact line item that was checked.
 
-Có thể áp dụng patch lên một bản ứng viên trong bộ nhớ để kiểm tra hệ quả cuối cùng, nhưng vẫn phải xác minh từng phép toán. Chỉ so sánh trạng thái trước–sau sẽ bỏ sót phép `test` làm lộ dữ liệu hoặc chuỗi thao tác có truy cập nguồn cấm rồi khôi phục kết quả.
+Patches may be applied to an in-memory candidate copy to verify the final effect, yet each individual operation must still be validated. Comparing only before-and-after states misses `test` operations leaking data or operation sequences that access forbidden sources and then revert results.
 
-## 9. Phân quyền đọc bằng mô hình phản hồi rõ ràng
+## 9. Enforcing read permissions with explicit response models
 
-Không trả trực tiếp entity lưu trữ với hy vọng client chỉ đọc những trường giao diện cần. Một mô hình phản hồi cho khách có thể chỉ chứa:
+Never return the storage entity directly hoping the client reads only UI-needed fields. A customer response model might contain only:
 
 ```java
 record CustomerOrderResponse(
@@ -335,64 +335,64 @@ record CustomerOrderResponse(
 }
 ```
 
-Mapper lấy dữ liệu đã được phép đọc để tạo DTO này. Không có `internalCost`, `fraudScore` hoặc ghi chú điều tra trong kiểu phản hồi của khách. Các endpoint nghiệp vụ nội bộ dùng projection phù hợp với quyền của nhân sự và phạm vi đối tượng.
+The mapper pulls only permitted readable data to build this DTO. Neither `internalCost`, `fraudScore`, nor investigation notes exist in the customer response type. Internal business endpoints use projections tailored to staff permissions and object scope.
 
-Tách mô hình đầu vào và đầu ra. Một trường được trả cho khách như `total` vẫn có thể hoàn toàn không được khách ghi. Dùng cùng một DTO hai chiều dễ làm quyền đọc vô tình trở thành quyền sửa.
+Separate input and output models. A field returned to the customer like `total` can still be strictly non-writable by the customer. Reusing one bidirectional DTO easily turns read access into accidental edit permission.
 
-Nếu hỗ trợ `fields=id,total,internalCost`, tập được yêu cầu chỉ là đề xuất của client. Máy chủ phải đối chiếu với tập đọc được, rồi từ chối hoặc trả tập hợp lệ theo hợp đồng rõ ràng. Không đưa thuộc tính vào response chỉ vì client biết tên trường.
+If `fields=id,total,internalCost` is supported, the requested set is only a client proposal. The server must intersect it with the readable set, then reject or return the valid subset per an explicit contract. Never include an attribute merely because the client knows the field name.
 
-Với API truy vấn linh hoạt, kiểm tra cả các trường lồng nhau, quan hệ mở rộng và từng đối tượng được tải. Quyền đọc node đơn hàng không tự cấp quyền xem mọi node khách hàng, giao dịch hoặc ghi chú mà nó liên kết tới.
+For flexible query APIs, check nested fields, expanded relationships, and every loaded object. Permission to read an order node does not grant permission to read every customer, transaction, or note node linked from it.
 
-Việc bỏ hẳn một trường, trả `null` hoặc trả một giá trị đã che cần được quy định theo ngữ nghĩa của API. Không để client hiểu `null` là dữ liệu thật trong khi thực tế người gọi không có quyền đọc.
+Omitting a field altogether, returning `null`, or returning a masked value must be defined by API semantics. Do not let the client interpret `null` as real data when the caller actually lacks read permission.
 
-## 10. Lọc, sắp xếp và tổng hợp cũng có thể làm lộ trường
+## 10. Filtering, sorting, and aggregation can also leak fields
 
-Ẩn `internalCost` khỏi JSON chưa đủ nếu khách được tự gửi:
+Hiding `internalCost` from JSON is insufficient if customers can freely send:
 
 ```http
 GET /orders?internalCostLessThan=700000
 GET /orders?sort=internalCost
 ```
 
-Sự xuất hiện của một đơn trong kết quả, thứ tự của nó hoặc tổng số bản ghi có thể tiết lộ thông tin về giá vốn. Một API có thể vô tình cung cấp kênh đoán thuộc tính dù không bao giờ trả thuộc tính đó.
+Whether an order appears in results, its ordering, or total record counts can reveal information about cost. An API can accidentally expose an attribute-guessing channel without ever returning that attribute.
 
-Cần chính sách riêng cho các phép sử dụng:
+Dedicated policies are needed for these usages:
 
-- Trường được phép đưa vào bộ lọc hoặc điều kiện tìm kiếm.
-- Trường được phép dùng để sắp xếp.
-- Trường được phép nhóm, tính tổng, đếm theo nhóm hoặc đưa vào báo cáo.
-- Dữ liệu được phép tác động tới gợi ý và kết quả xác thực trả cho client.
+- Fields allowed in filters or search predicates.
+- Fields allowed for sorting.
+- Fields allowed for grouping, summing, grouped counting, or reporting.
+- Data allowed to influence autocomplete suggestions and validation feedback returned to clients.
 
-Các phép truy vấn nội bộ có thể dùng trường ẩn khi chủ thể có quyền phù hợp. Vấn đề là không để người không có quyền tự điều khiển một phép truy vấn trở thành công cụ suy luận dữ liệu.
+Internal queries may use hidden fields when the subject holds appropriate permissions. The issue is preventing unauthorized callers from steering a query into a data-inference oracle.
 
-Metadata cũng cần được xét. `totalCount`, thông báo lỗi chi tiết, giá trị `ETag` hoặc thời điểm sửa đổi có thể tiết lộ rằng dữ liệu ẩn đã tồn tại hoặc thay đổi. Hệ thống nên đánh giá những tín hiệu đó theo hợp đồng phản hồi và mức nhạy cảm, thay vì mặc định mọi metadata đều vô hại.
+Metadata also requires scrutiny. `totalCount`, detailed error messages, `ETag` values, or modification timestamps can disclose that hidden data exists or changed. Systems should evaluate those signals against response contracts and sensitivity rather than assuming all metadata is harmless.
 
-## 11. Ghi dữ liệu trong cùng ranh giới với kiểm tra quyền
+## 11. Writing data in the same boundary as permission checks
 
-Một luồng cập nhật an toàn có thể thực hiện:
+A safe update flow can proceed as:
 
 ```text
-xác thực chủ thể và cấu trúc lệnh
-chuẩn hóa tên trường và xác định tập trường thật sự được yêu cầu
-từ chối thuộc tính không được hỗ trợ hoặc payload mơ hồ
+authenticate subject and validate command structure
+normalize field names and determine the actual requested field set
+reject unsupported properties or ambiguous payloads
 
 BEGIN TRANSACTION
-  tải đơn trong phạm vi tenant đã được xác minh
-  bảo vệ phiên bản bằng khóa hoặc cập nhật có điều kiện
-  kiểm tra quyền theo đối tượng từ dữ liệu đã lưu
-  kiểm tra trạng thái và quyền trên từng trường, từng phép toán
-  kiểm tra giá trị và các quan hệ được tham chiếu
-  tạo trạng thái ứng viên chỉ từ các thay đổi được phép
-  tính lại giá trị do máy chủ quản lý nếu hành động yêu cầu
-  kiểm tra business invariants
-  lưu đúng các thuộc tính được phép và tăng version
-  ghi audit, outbox hoặc kết quả idempotency khi cần
+  load order within verified tenant scope
+  protect version via lock or conditional update
+  check object-level permission from stored data
+  check state and permissions on every field and operation
+  validate values and referenced relationships
+  build candidate state only from permitted changes
+  recalculate server-managed values if the action requires
+  verify business invariants
+  persist only permitted attributes and increment version
+  write audit, outbox, or idempotency result as needed
 COMMIT
 
-tạo phản hồi theo quyền đọc, không serialize toàn bộ entity
+build response per read permissions, do not serialize entire entity
 ```
 
-Ví dụ SQL cho lệnh chỉ đổi ghi chú:
+SQL example for a note-only update command:
 
 ```sql
 UPDATE orders
@@ -405,136 +405,136 @@ WHERE id = :order_id
   AND version = :expected_version;
 ```
 
-Câu lệnh không có chỗ để client ghi `total`, `tenant_id` hoặc `payment_status`. Phải kiểm tra số hàng tác động: không cập nhật hàng nào không phải thành công và không tự cho biết chính xác đối tượng không tồn tại, khác quyền hay đã đổi trạng thái.
+The statement leaves no room for the client to write `total`, `tenant_id`, or `payment_status`. Affected row count must be checked: zero updated rows is not success and must not explicitly reveal whether the object does not exist, permissions differ, or state changed.
 
-SQL này không thay thế toàn bộ policy. Nó minh họa việc ràng buộc cập nhật với đối tượng và phiên bản đã xét. Các điều kiện quyền khác cần được kiểm tra theo nguồn có thẩm quyền và yêu cầu nhất quán của hệ thống.
+This SQL does not replace the entire policy. It illustrates binding the update to the examined object and version. Other permission conditions must be checked according to authoritative sources and the system's consistency requirements.
 
-Với cập nhật ghi chú không được gửi, không chạy câu lệnh đặt ghi chú thành null. Bộ thực thi lệnh phải giữ đúng sự khác nhau giữa không yêu cầu thay đổi và yêu cầu xóa.
+When the note is not supplied, do not run a statement setting the note to null. The command executor must preserve the distinction between requesting no change and requesting deletion.
 
-## 12. Business invariants vượt ra ngoài một trường được phép
+## 12. Business invariants extending beyond a single permitted field
 
-Giả sử khách được đổi `items[].quantity`. Sau khi đổi từ một sản phẩm thành mười sản phẩm, hệ thống phải tính lại tổng tiền, điều kiện giảm giá, phí liên quan và các ràng buộc tài nguyên theo nghiệp vụ.
+Suppose the customer is allowed to change `items[].quantity`. After changing from one unit to ten units, the system must recalculate total amount, discount eligibility, related fees, and business resource constraints.
 
-Không nhận đồng thời `quantity = 10` và `total = 1000` rồi coi chúng là một cặp hợp lệ vì cả hai đúng kiểu số. Một trường đầu vào có thể là ý định, còn trường khác là kết quả máy chủ phải tự tính.
+Do not simultaneously accept `quantity = 10` and `total = 1000` and treat them as a valid pair simply because both are numbers. One input field can be an intent while the other is a server-computed outcome.
 
-Tương tự:
+Similarly:
 
-- Đổi địa chỉ có thể ảnh hưởng vùng giao, phí vận chuyển hoặc điều kiện áp dụng giá.
-- Đổi tài khoản nhận trên một đề nghị chi có thể làm mất hiệu lực phê duyệt cũ.
-- Đổi đơn vị của đối tượng có thể làm thay đổi người được phép duyệt.
-- Đổi quyền của người dùng có thể tạo tổ hợp quyền bị cấm dù từng quyền riêng lẻ được biết đến.
+- Changing an address can affect delivery zones, shipping fees, or pricing rules.
+- Changing the recipient account on a payout request can invalidate a prior approval.
+- Changing an object's organizational unit can change who is permitted to approve it.
+- Changing a user's permissions can produce a forbidden combination even if each individual permission is known.
 
-Nếu thay đổi ảnh hưởng nội dung đã duyệt hoặc đã chốt, phải chặn ở trạng thái hiện tại hoặc đi qua một quy trình sửa đổi có đánh giá lại. Cho phép sửa trường nhưng giữ mọi bằng chứng cũ có thể trở thành đường vòng nghiệp vụ.
+If a change affects approved or finalized content, it must be blocked in the current state or routed through a revision workflow with re-evaluation. Allowing field edits while keeping all old approvals can become a business bypass.
 
-Vì vậy, field authorization xác định phạm vi một chủ thể được đề xuất thay đổi. Service nghiệp vụ còn phải xác định hệ quả, dữ liệu phụ thuộc và điều kiện commit toàn bộ thay đổi.
+Therefore, field authorization defines what a subject may propose to change. The business service must still determine consequences, dependent data, and conditions to commit the entire change.
 
-## 13. Các đường đọc và ghi ngoài endpoint chính
+## 13. Read and write paths outside the primary endpoint
 
-Chính sách phải theo dữ liệu qua các đường có thể truy cập nó:
+Policies must follow data across every path able to access it:
 
-| Đường truy cập | Điều cần bảo vệ |
+| Access path | What to protect |
 | --- | --- |
-| API danh sách và API chi tiết | Cùng giới hạn đối tượng và trường phù hợp |
-| Xuất CSV hoặc báo cáo | Không xuất cột ẩn chỉ vì người dùng có quyền xem màn hình |
-| Tác vụ xuất bất đồng bộ | Xác định quyền ở lúc tạo, lúc chạy và lúc tải theo chính sách; bảo vệ tệp kết quả |
-| Email, thông báo, webhook | Chỉ gửi dữ liệu mà người nhận hoặc hệ thống nhận được phép biết |
-| API hàng loạt | Kiểm tra từng đối tượng và trường; quy định rõ tính nguyên tử hoặc kết quả từng mục |
-| Công cụ quản trị và import | Không để một mapper tổng quát bỏ qua quyền trường và invariant |
-| Audit và log | Không ghi toàn bộ giá trị bí mật chỉ để giải thích thay đổi |
-| Worker hoặc consumer | Không coi service account là quyền sửa mọi thuộc tính |
+| List APIs and detail APIs | Same object limits and appropriate fields |
+| CSV exports or reports | Never export hidden columns simply because the user can view the screen |
+| Async export tasks | Define permissions at creation, execution, and download per policy; protect result files |
+| Emails, notifications, webhooks | Send only data the recipient or receiving system is allowed to know |
+| Bulk APIs | Check each object and field; specify atomicity or per-item outcomes clearly |
+| Admin tools and imports | Never let a generic mapper bypass field permissions and invariants |
+| Audits and logs | Never dump full secret values merely to explain changes |
+| Workers or consumers | Never treat a service account as permission to edit every attribute |
 
-Nếu một thao tác hàng loạt gồm nhiều đơn ở các trạng thái khác nhau, việc được sửa đơn đầu tiên không cấp quyền cho cả lô. Trả kết quả riêng hoặc rollback cả lô theo hợp đồng, nhưng không được âm thầm cập nhật mục bị cấm.
+If a bulk operation spans orders in different states, permission to edit the first order does not grant permission for the entire batch. Return individual outcomes or roll back the batch per contract, never silently updating forbidden items.
 
-Một service account nên được phép thực hiện loại lệnh cụ thể trong phạm vi phù hợp. Việc luồng thanh toán được cập nhật `paymentStatus` không đồng nghĩa nó được thay chủ sở hữu đơn hoặc sửa ghi chú điều tra.
+A service account should be allowed to perform specific command types within an appropriate scope. Allowing the payment flow to update `paymentStatus` does not mean it may change the order owner or edit investigation notes.
 
-## 14. Cache, che dữ liệu và lỗi phản hồi
+## 14. Caching, data masking, and error responses
 
-### Cache theo đúng phạm vi quyền
+### Caching scoped correctly to permissions
 
-Nếu phản hồi nội bộ chứa giá vốn được cache chỉ theo `orderId`, request sau từ khách hàng có thể nhận nhầm cùng nội dung. Cache cần phân biệt phạm vi tenant, đối tượng và ngữ cảnh quyền phù hợp, hoặc cache dữ liệu nội bộ rồi áp dụng projection an toàn cho từng lần trả.
+If an internal response containing internal cost is cached solely by `orderId`, a subsequent customer request might mistakenly receive the same content. Caches must differentiate tenant, object, and relevant permission context, or cache internal data and apply a safe projection on each response.
 
-Khi quyền hoặc chính sách thay đổi, cần quy tắc hết hạn hoặc vô hiệu hóa phù hợp. Một cache key có tên “private” không tự tạo ra bảo đảm phân quyền.
+When permissions or policies change, appropriate expiration or invalidation rules are required. Naming a cache key “private” does not guarantee authorization isolation.
 
-### Che dữ liệu ở phía máy chủ
+### Server-side data masking
 
-Nếu người dùng chỉ được thấy một phần số điện thoại hoặc địa chỉ, máy chủ nên tạo đúng biểu diễn được phép. Gửi nguyên giá trị rồi che trên giao diện vẫn làm lộ dữ liệu qua mạng, công cụ phát triển và các client khác.
+If a user may see only part of a phone number or address, the server should generate the exact permitted representation. Sending the full value and masking it in the UI still exposes data over the network, developer tools, and alternative clients.
 
-Che giá trị không tự bảo vệ khỏi mọi phép suy luận. Cần xét cả bộ lọc, tìm kiếm và các biến thể endpoint có thể trả bản đầy đủ.
+Masking values does not prevent all inference. Filters, search, and endpoint variants capable of returning full copies must also be evaluated.
 
-### Lỗi không được trở thành API đọc bí mật
+### Errors must not become a secret-reading API
 
-Thông báo validation hoặc xung đột có thể vô tình chứa entity đầy đủ, giá trị cũ hoặc lý do điều tra nội bộ. Lỗi trả cho client phải theo cùng nguyên tắc dữ liệu tối thiểu.
+Validation or conflict messages can accidentally include the full entity, old values, or internal investigation reasons. Errors returned to clients must follow the same minimum-data principle.
 
-Có thể dùng mã lỗi ổn định để client xử lý trường không hỗ trợ hoặc thao tác không được phép. Không cần liệt kê các trường nội bộ nhạy cảm mà người gọi chưa được phép biết chỉ để giải thích một payload bị từ chối.
+Stable error codes can let clients handle unsupported fields or disallowed operations. There is no need to list sensitive internal fields the caller is not allowed to know merely to explain why a payload was rejected.
 
-## 15. Kiểm thử theo ma trận chủ thể, đối tượng và trường
+## 15. Testing with a subject, object, and field matrix
 
-Trước hết, lập một ma trận gồm:
+First, build a matrix covering:
 
 ```text
-chủ thể: khách sở hữu, khách khác, nhân viên đúng phạm vi, nhân viên khác phạm vi
-đối tượng: cùng tenant, khác tenant, đúng hoặc sai quan hệ cha–con
-trạng thái: DRAFT, SUBMITTED, đang thực hiện, đã kết thúc
-thao tác: đọc, đặt giá trị, xóa, thêm phần tử, lọc, xuất dữ liệu
-trường: công khai, người dùng được sửa, máy chủ quản lý, nội bộ nhạy cảm
+subject: owning customer, other customer, in-scope staff, out-of-scope staff
+object: same tenant, different tenant, valid or invalid parent–child relationship
+state: DRAFT, SUBMITTED, in progress, completed
+operation: read, set value, clear, add item, filter, export data
+field: public, user-editable, server-managed, sensitive internal
 ```
 
-Các ca ghi quan trọng:
+Key write test cases:
 
-| Ca kiểm thử | Kết quả cần giữ |
+| Test case | Expected result |
 | --- | --- |
-| Khách sửa ghi chú đơn nháp của mình | Chỉ ghi chú và version thay đổi theo lệnh |
-| Cùng khách sửa ghi chú đơn đã chốt | Bị chặn theo trạng thái |
-| Khách sửa đơn người khác hoặc tenant khác | Không thay đổi dữ liệu |
-| Gửi thêm giá, tổng tiền, chủ sở hữu hoặc trạng thái thanh toán | Không trường cấm nào được áp dụng |
-| Sửa địa chỉ kèm cờ xác minh lồng nhau | Không ghi bằng chứng xác minh giả |
-| Dùng địa chỉ hoặc dòng hàng của đối tượng khác | Bị chặn theo quan hệ và quyền đối tượng |
-| Bỏ trường, gửi null và gửi chuỗi rỗng | Có ngữ nghĩa khác nhau đúng hợp đồng |
-| Payload có tên trùng, alias hoặc biểu diễn đường dẫn mơ hồ | Bị từ chối hoặc được phân tích thống nhất theo hợp đồng; không có lớp kiểm tra và lớp ghi hiểu khác nhau |
-| Patch xóa trường bắt buộc | Không tạo trạng thái vi phạm invariant |
-| Patch copy từ trường bí mật ra trường đọc được | Không làm lộ dữ liệu nguồn |
-| Patch test trên trường không được đọc | Không cung cấp kết quả đoán giá trị trái phép |
+| Customer edits note on own draft order | Only note and version change per command |
+| Same customer edits note on finalized order | Blocked by state rule |
+| Customer edits another customer's or tenant's order | Data remains unchanged |
+| Supplies price, total, owner, or payment status | No forbidden field is applied |
+| Edits address with nested verification flags | No forged verification evidence is written |
+| Uses address or line item from another object | Blocked by relationship and object permissions |
+| Omits field, sends null, and sends empty string | Distinct semantics match the contract |
+| Payload has duplicate keys, aliases, or ambiguous path syntax | Rejected or parsed uniformly per contract; validator and writer never interpret differently |
+| Patch removes a required field | Does not leave state violating invariants |
+| Patch copies from secret field into readable field | Does not expose source data |
+| Patch tests an unreadable field | Provides no unauthorized value-guessing oracle |
 
-Các ca đọc quan trọng:
+Key read test cases:
 
-- Response khách hàng không chứa giá vốn, điểm rủi ro hoặc ghi chú điều tra.
-- API danh sách, chi tiết, mở rộng quan hệ và xuất dữ liệu cùng tôn trọng policy.
-- Client yêu cầu cột nhạy cảm qua tham số chọn trường không được nhận cột đó.
-- Filter, sort, aggregate và thông báo lỗi không trở thành đường đọc thuộc tính cấm.
-- Phản hồi đã cache cho nhân viên không bị trả cho khách hàng hoặc tenant khác.
-- Log, tệp xuất và webhook không chứa bản entity đầy đủ ngoài quyền người nhận.
+- Customer responses contain no internal cost, fraud score, or investigation notes.
+- List, detail, relationship expansion, and export APIs respect the same policy.
+- Clients requesting sensitive columns via field-selection parameters do not receive those columns.
+- Filters, sorts, aggregates, and error messages do not become channels to read forbidden properties.
+- Cached responses for staff are never served to customers or other tenants.
+- Logs, export files, and webhooks do not contain full entities beyond recipient permissions.
 
-Nên xác minh trực tiếp cấu trúc JSON và dữ liệu lưu sau request. Chỉ kiểm tra giao diện không hiển thị một cột hoặc API trả mã lỗi sẽ bỏ sót nhiều trường hợp.
+Directly inspect the JSON structure and persisted database state after requests. Checking only that the UI hides a column or that an API returns an error code misses many cases.
 
-## 16. Kiểm thử tranh chấp và theo dõi thay đổi quyền
+## 16. Testing contention and tracking permission changes
 
-Các ca tích hợp cần chú ý:
+Important integration cases:
 
-| Kịch bản | Kết quả cần giữ |
+| Scenario | Expected result |
 | --- | --- |
-| Đơn chuyển khỏi `DRAFT` trong lúc khách đang sửa | Cập nhật cũ không vượt qua guard trạng thái hoặc version |
-| Hai lần sửa cùng dựa trên một version | Không âm thầm ghi đè trái hợp đồng cập nhật |
-| Đổi quan hệ sở hữu hoặc phạm vi trong lúc thao tác | Quyết định quyền không bị áp dụng nhầm lên trạng thái mới |
-| Quyền nhân sự bị thu hồi trước một thao tác nhạy cảm | Hành vi khớp ranh giới hiệu lực quyền mà hệ thống quy định |
-| Lệnh đổi số lượng bị lỗi sau khi chuẩn bị tính lại | Không để số lượng và tổng tiền lệch nhau sau commit |
-| Retry một lệnh có tác dụng phụ | Không lặp hiệu ứng; nếu có idempotency thì dấu vân tay ràng buộc đúng đối tượng và lệnh |
-| Tác vụ xuất chạy hoặc được tải sau khi quyền thay đổi | Áp dụng chính sách đã định, không để URL tệp trở thành quyền đọc vô thời hạn |
+| Order transitions out of `DRAFT` while customer edits | Stale update does not pass state or version guards |
+| Two concurrent edits based on the same version | No silent overwrite violating update contract |
+| Ownership or scope changes during operation | Authorization decision is not misapplied to the new state |
+| Staff permission revoked before sensitive operation | Behavior matches the system's defined effective boundary |
+| Quantity-change command fails after preparing recalculation | Quantity and total never diverge after commit |
+| Retry of a side-effecting command | No duplicate effect; if idempotent, fingerprint binds exact object and command |
+| Export task runs or is downloaded after permissions change | Applies defined policy; file URL does not become indefinite read access |
 
-Đối với quyền phụ thuộc dữ liệu có thể thay đổi, cần chọn rõ cách đọc, version, khóa hoặc nguồn quyết định phù hợp. Một hàm `canEdit()` chạy trước transaction không tự bảo vệ khỏi thay đổi giữa kiểm tra và ghi.
+For permissions depending on mutable data, explicitly choose reads, versions, locks, or appropriate decision sources. A `canEdit()` helper run before the transaction does not protect against changes between check and write.
 
-Audit nên ghi chủ thể, đối tượng, loại lệnh, tên các trường thay đổi, phiên bản trước–sau và kết quả. Với dữ liệu nhạy cảm, ghi giá trị cũ–mới chỉ khi thật sự cần và trong nơi lưu có quyền truy cập phù hợp; không mặc định dump toàn bộ payload.
+Audits should record subject, object, command type, names of modified fields, before–after versions, and outcome. For sensitive data, record old–new values only when genuinely needed and in storage with proper access controls; never dump entire payloads by default.
 
-Các lần cố sửa trường máy chủ quản lý, truy cập thuộc tính nội bộ hoặc dùng quan hệ chéo tenant là tín hiệu có ích để điều tra. Chúng không thay thế quyết định từ chối tại thời điểm xử lý.
+Repeated attempts to alter server-managed fields, probe internal properties, or use cross-tenant references are useful signals for investigation. They do not replace denial decisions at request-handling time.
 
-## 17. Cách áp dụng field authorization vào một API
+## 17. Applying field authorization to an API
 
-1. Liệt kê các trường của đối tượng và phân loại theo ý nghĩa nghiệp vụ, nguồn quyết định và độ nhạy cảm.
-2. Viết quyền đọc và quyền ghi riêng cho từng chủ thể, quan hệ đối tượng và trạng thái liên quan.
-3. Tạo DTO hoặc lệnh đầu vào với tập trường cho phép; tách khỏi entity và response.
-4. Quy định ngữ nghĩa không gửi, null, xóa, mảng và thuộc tính lồng nhau.
-5. Kiểm tra schema, đường dẫn và từng phép toán trước khi áp dụng thay đổi vào dữ liệu có thể lưu.
-6. Kiểm tra quyền trên dữ liệu có thẩm quyền, rồi validation, tính lại giá trị và kiểm tra invariant trong ranh giới nhất quán.
-7. Tạo projection phản hồi phù hợp; mở rộng kiểm soát sang truy vấn, xuất dữ liệu, cache và các kênh thông báo.
-8. Kiểm thử trường cấm, đối tượng sai, trạng thái sai, nội dung mơ hồ và cập nhật đồng thời.
+1. Inventory object fields and classify them by business meaning, authoritative source, and sensitivity.
+2. Specify separate read and write permissions for each subject, object relationship, and relevant state.
+3. Create input DTOs or commands with allowed field sets; separate them from entities and responses.
+4. Define semantics for omitted, null, delete, arrays, and nested attributes.
+5. Validate schemas, paths, and individual operations before applying changes to persistable data.
+6. Check permissions against authoritative data, then run validation, value recalculation, and invariant checks inside a consistency boundary.
+7. Build appropriate response projections; extend controls to queries, exports, caches, and notification channels.
+8. Test forbidden fields, wrong objects, wrong states, ambiguous payloads, and concurrent updates.
 
-Phân quyền theo trường bảo vệ ý nghĩa của từng thuộc tính: ai được biết, ai được đề xuất thay đổi và hệ thống nào có thẩm quyền xác lập giá trị. Khi các quyết định này được thực thi nhất quán cùng quyền theo đối tượng và invariant, một request hợp lệ về cấu trúc không thể tự trở thành quyền sửa mọi dữ liệu của đối tượng.
+Field authorization protects the meaning of each attribute: who may know it, who may propose changes, and which system holds authority to set its value. When these decisions are enforced consistently alongside object permissions and invariants, a structurally valid request can never turn into permission to alter arbitrary object data.

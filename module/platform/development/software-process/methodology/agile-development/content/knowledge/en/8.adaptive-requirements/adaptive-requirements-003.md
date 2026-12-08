@@ -1,545 +1,545 @@
-# Làm rõ yêu cầu đúng mức cho quyết định sắp tới
+# Clarifying Requirements Just Enough for the Upcoming Decision
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao **làm rõ yêu cầu dần theo thời điểm cần quyết định** phù hợp với tư duy Agile và khi nào cần chuẩn bị sớm hơn.
-2. Phân biệt mức chi tiết cần thiết cho định hướng sản phẩm, lựa chọn ưu tiên backlog, quyết định bắt đầu triển khai, kiểm thử và phát hành.
-3. Xác định những thông tin còn thiếu thực sự cản trở quyết định, đồng thời phân biệt **sự thật, giả định, câu hỏi mở và rủi ro**.
-4. Sử dụng trao đổi trực tiếp, ví dụ cụ thể, user story, tiêu chí chấp nhận, prototype và thử nghiệm kỹ thuật để giảm bất định.
-5. Thực hành chia nhỏ yêu cầu, ghi nhận quyết định và phản hồi, tránh cả hai cực đoan: đặc tả quá sớm hoặc bắt đầu việc khi còn mơ hồ nguy hiểm.
+1. Explain why **progressively clarifying requirements when decisions are needed** aligns with Agile thinking and when earlier preparation is required.
+2. Distinguish the level of detail needed for product direction, backlog prioritization, starting implementation, testing, and release.
+3. Identify missing information that genuinely blocks a decision, while separating **facts, assumptions, open questions, and risks**.
+4. Use direct conversation, concrete examples, user stories, acceptance criteria, prototypes, and technical experiments to reduce uncertainty.
+5. Practice slicing requirements, recording decisions and feedback, and avoiding both extremes: over-specifying too early or starting work amid dangerous ambiguity.
 
-## 1. Làm rõ yêu cầu đúng mức nghĩa là gì?
+## 1. What Does Just-Enough Clarification Mean?
 
-Trong phát triển phần mềm thích ứng, yêu cầu ban đầu hiếm khi đầy đủ và bất biến. Người dùng có thể chưa biết cách giải quyết nào hiệu quả; đội kỹ thuật cũng có thể chưa biết một ràng buộc tích hợp hay hiệu năng sẽ ảnh hưởng đến thiết kế ra sao. Vì vậy, cố định mọi chi tiết ngay đầu dự án thường làm tăng khối lượng tài liệu cần sửa khi học được điều mới.
+In adaptive software development, initial requirements are rarely complete or immutable. Users may not yet know which solution works best; the engineering team may not yet know how an integration or performance constraint will affect design. Fixing every detail at project start therefore inflates the volume of documentation that must be rewritten once new learnings emerge.
 
-**Làm rõ yêu cầu đúng mức cho quyết định sắp tới** (*just-in-time requirements clarification*, *progressive elaboration*) là chủ động bổ sung thông tin **vừa đủ để đưa ra quyết định hiện tại có trách nhiệm**, rồi tiếp tục làm rõ khi tiến gần đến thời điểm sử dụng thông tin đó.
+**Clarifying requirements just enough for the upcoming decision** (*just-in-time requirements clarification*, *progressive elaboration*) means proactively adding **just enough information to make the current decision responsibly**, then continuing to refine as the team gets closer to using that information.
 
-Ba câu hỏi định hướng:
+Three guiding questions:
 
-1. **Sắp phải quyết định điều gì?** Đầu tư vào cơ hội nào, ưu tiên hạng mục nào, bắt đầu một lát cắt nào, chọn quy tắc nghiệp vụ nào hay phát hành được chưa?
-2. **Muốn quyết định đúng, cần biết tối thiểu điều gì?** Người dùng, giá trị, ràng buộc, ví dụ hành vi, độ lớn tương đối, phụ thuộc, tiêu chí chất lượng hay bằng chứng?
-3. **Điều gì có thể để lại để tìm hiểu sau, và rủi ro của việc chờ là bao nhiêu?** Thông tin nào sẽ lỗi thời nếu viết sớm; thông tin nào bắt buộc chuẩn bị từ bây giờ vì chi phí thay đổi lớn?
+1. **What decision is coming next?** Which opportunity to invest in, which item to prioritize, which slice to start, which business rule to choose, or whether to release?
+2. **To decide well, what is the minimum we need to know?** Users, value, constraints, behavioral examples, relative size, dependencies, quality criteria, or evidence?
+3. **What can wait to be learned later, and what is the risk of waiting?** Which information would go stale if written early; which information must be prepared now because the cost of change is high?
 
-Đúng mức **không phải ít tài liệu nhất**. Một thay đổi câu chữ trên nút bấm có thể chỉ cần ví dụ và tiêu chí ngắn; một thay đổi luồng thanh toán hoặc quyền truy cập dữ liệu cần phân tích ngoại lệ, truy vết, bảo mật, thử nghiệm và phê duyệt sâu hơn trước khi tiến hành.
+Just enough **does not mean the least possible documentation**. Changing a button label may only need an example and a brief criterion; changing a payment flow or data access permissions requires deeper exception analysis, traceability, security, testing, and approvals before proceeding.
 
-### Ví dụ mở đầu
+### Opening Example
 
-Một nền tảng học trực tuyến nhận đề xuất: “Cải thiện khả năng học tiếp khi đổi thiết bị.”
+An online learning platform receives a suggestion: “Improve the ability to resume learning when switching devices.”
 
-- **Khi lựa chọn cơ hội đầu tư:** Cần biết học viên nào gặp vấn đề, mức ảnh hưởng, quan hệ với mục tiêu sản phẩm và cách đo kết quả. Chưa cần mô tả từng endpoint.
-- **Khi quyết định thứ tự backlog:** Cần so sánh giá trị dự kiến, mức khẩn, phụ thuộc đồng bộ dữ liệu và nỗ lực tương đối với các hạng mục khác.
-- **Ngay trước khi triển khai một lát cắt:** Cần ví dụ về vị trí dừng, hai thiết bị cập nhật khác nhau, quyền truy cập, tiêu chí chấp nhận và cách kiểm thử.
-- **Trước khi phát hành:** Cần xác minh behavior, kết quả kiểm thử, tác động dữ liệu, giám sát lỗi, phương án khôi phục và các điều kiện phê duyệt liên quan.
+- **When selecting investment opportunities:** Need to know which learners face the problem, its impact, alignment with product goals, and how outcomes are measured. No need to specify every endpoint yet.
+- **When ordering the backlog:** Need to compare expected value, urgency, data-sync dependencies, and relative effort against other items.
+- **Right before implementing a slice:** Need examples for stopping points, conflicting updates across two devices, access permissions, acceptance criteria, and test approach.
+- **Before release:** Need behavior verification, test results, data impact, error monitoring, recovery plans, and relevant approvals.
 
-Thông tin tăng dần theo **quyết định và rủi ro**, không theo mong muốn viết càng nhiều tài liệu càng tốt.
+Information grows alongside **decisions and risk**, not from a desire to write as much documentation as possible.
 
-## 2. Vì sao phải chọn thời điểm làm rõ?
+## 2. Why Timing of Clarification Matters
 
-Trong Agile, việc tạo sản phẩm tăng dần và nhận phản hồi sớm giúp nhóm kiểm tra các giả thuyết. Làm rõ từng bước giúp giảm hai loại lãng phí đối lập:
+In Agile, building the product incrementally and getting early feedback lets teams test hypotheses. Progressive clarification reduces two opposite forms of waste:
 
-| Cực đoan | Biểu hiện | Hậu quả có thể xảy ra |
+| Extreme | Symptoms | Potential Consequences |
 | --- | --- | --- |
-| **Đặc tả toàn bộ quá sớm** | Viết mọi luồng và từng trường dữ liệu cho các tính năng chưa biết có làm hay không | Mất nhiều công phân tích; yêu cầu lỗi thời; tạo cảm giác chắc chắn giả và ngại điều chỉnh. |
-| **Làm rõ quá muộn** | Bắt đầu code khi chưa thống nhất người dùng, hành vi chính, điều kiện bảo mật, quy tắc lỗi | Phải làm lại, kiểm thử không biết đúng sai, tăng phụ thuộc và rủi ro vận hành. |
-| **Làm rõ đúng thời điểm** | Đủ thông tin cho quyết định kế tiếp; ghi giả định và xử lý sớm các rủi ro đắt đỏ | Giữ lựa chọn mở khi có thể, giảm sai lệch, nâng khả năng phản hồi nhanh. |
+| **Over-specifying everything too early** | Writing all flows and every data field for features not yet confirmed to be built | Wasted analysis effort; stale requirements; false certainty and reluctance to adapt. |
+| **Clarifying too late** | Coding before agreeing on users, core behavior, security rules, and error handling | Rework, testing without clear right/wrong criteria, rising dependencies, and operational risk. |
+| **Clarifying at the right time** | Enough information for the next decision; logging assumptions and tackling costly risks early | Keeps options open where possible, reduces drift, boosts responsiveness. |
 
-Có thể mô tả cách tiếp cận bằng hai trục:
+This approach can be viewed along two axes:
 
-- **Mức chắc chắn tăng lên:** Khi có người dùng thực, ví dụ nghiệp vụ, kiểm thử và phản hồi từ increment.
-- **Chi phí thay đổi có thể tăng:** Khi thiết kế đã được tích hợp sâu, dữ liệu đã di chuyển, hợp đồng đã ký hoặc việc phát hành đã hoàn tất.
+- **Certainty rises:** As real users, business examples, tests, and increment feedback arrive.
+- **Cost of change can rise:** Once design is deeply integrated, data is migrated, contracts are signed, or release is completed.
 
-Vì vậy, quyết định khó đảo ngược cần được làm rõ **sớm hơn và kỹ hơn**; quyết định có thể đảo ngược an toàn có thể được học qua thử nghiệm nhỏ.
+Therefore, hard-to-reverse decisions must be clarified **earlier and more thoroughly**; safely reversible decisions can be learned through small experiments.
 
-**Quy tắc:** Trì hoãn chi tiết chưa cần, nhưng không trì hoãn **việc phát hiện rủi ro có thể làm hỏng quyết định**.
+**Rule:** Defer unneeded details, but never defer **uncovering risks that could derail the decision**.
 
-## 3. Bốn cấp độ thông tin theo chân trời quyết định
+## 3. Four Information Levels Across the Decision Horizon
 
-Thông tin không phải lúc nào cũng cần đạt một mức chi tiết cố định. Bảng sau là mô hình thực hành; thời gian như “vài tháng” hay “Sprint sau” chỉ mang tính ví dụ.
+Information does not always need a fixed level of detail. The table below is a practical model; timeframes like “several months” or “next Sprint” are illustrative only.
 
-| Cấp độ | Quyết định sắp tới | Thông tin cần tương đối rõ | Có thể chưa cần |
+| Level | Upcoming Decision | Information Needed to Be Reasonably Clear | What Can Likely Wait |
 | --- | --- | --- | --- |
-| **Định hướng sản phẩm** | Vấn đề hoặc cơ hội nào đáng đầu tư? | Người dùng mục tiêu, nhu cầu, outcome mong muốn, cơ hội/rủi ro chiến lược và giới hạn bắt buộc | Chi tiết màn hình, endpoint, test case cho mọi trường hợp |
-| **Sắp xếp Product Backlog** | Nên làm gì trước, việc nào cần nghiên cứu thêm? | Giá trị, mức khẩn, kích thước tương đối, phụ thuộc lớn, bất định và giả thuyết cần kiểm chứng | Toàn bộ thiết kế kỹ thuật và từng bước thao tác |
-| **Sẵn sàng triển khai lát cắt** | Nhóm có thể bắt đầu và hoàn thành hạng mục nào? | User story hoặc mô tả có ý nghĩa, ví dụ điển hình/ngoại lệ quan trọng, tiêu chí chấp nhận, dữ liệu, ràng buộc kỹ thuật và điểm cần phối hợp | Kịch bản hiếm có thể kiểm tra sau nếu không gây nguy cơ, chi tiết của hạng mục còn xa |
-| **Xác nhận và phát hành** | Hạng mục đáp ứng yêu cầu và đủ an toàn để dùng chưa? | Kết quả kiểm thử, Definition of Done nếu dùng Scrum, rủi ro còn lại, giám sát/khôi phục, bằng chứng và phê duyệt bắt buộc | Ý tưởng hoặc yêu cầu chưa được chọn làm ở bản này |
+| **Product direction** | Which problem or opportunity is worth investing in? | Target users, needs, desired outcomes, strategic opportunities/risks, mandatory boundaries | Screen layouts, endpoints, test cases for every scenario |
+| **Ordering the Product Backlog** | What should come first, and what needs further discovery? | Value, urgency, relative size, major dependencies, uncertainties, hypotheses to validate | Full technical design and step-by-step interactions |
+| **Ready to implement a slice** | Which item can the team start and finish? | Meaningful user story or description, typical/critical exception examples, acceptance criteria, data, technical constraints, coordination points | Rare scenarios testable later if non-hazardous, details of distant items |
+| **Verification and release** | Does the item meet requirements and is it safe enough to use? | Test results, Definition of Done if using Scrum, remaining risks, monitoring/recovery, evidence, mandatory approvals | Ideas or requirements not selected for this release |
 
-### Ba câu hỏi trước một buổi refinement
+### Three Questions Before a Refinement Session
 
-Một Product Owner hỏi đội: “Trong buổi này chúng ta cần quyết định **chọn hay không chọn** hạng mục, hay cần làm rõ đủ để **bắt đầu thực hiện**?” Hai mục đích này yêu cầu lượng thông tin khác nhau.
+A Product Owner asks the team: “In this session, do we need to decide **whether to select** an item, or clarify enough to **start building**?” Those two goals require different amounts of information.
 
-- Nếu chỉ chọn thứ tự, thường cần phân biệt những lựa chọn lớn và rủi ro, chưa cần phân tích từng thông báo lỗi.
-- Nếu định bắt đầu trong ít ngày, cần làm rõ các hành vi giúp đội lập kế hoạch, viết code và kiểm thử.
-- Nếu đang đụng rủi ro an toàn, dữ liệu hoặc kiểm định, phải mở rộng điều tra ngay dù công việc còn xa.
+- If merely ordering, focus on distinguishing major options and risks rather than analyzing every error message.
+- If planning to start within days, clarify behaviors so the team can plan, code, and test.
+- If touching safety, data, or compliance risks, investigate immediately even if the work is further out.
 
-Nêu rõ mục tiêu buổi trao đổi giúp tránh tình trạng thảo luận lan sang các chi tiết chưa ảnh hưởng quyết định hiện tại.
+Stating the session goal upfront prevents discussions from drifting into details that do not affect the current decision.
 
-## 4. Xác định “đủ rõ” theo rủi ro và khả năng đảo ngược
+## 4. Determining “Clear Enough” by Risk and Reversibility
 
-“Đủ” là một mức độ theo bối cảnh. Đánh giá ít nhất năm yếu tố:
+“Enough” depends on context. Evaluate at least five factors:
 
-1. **Giá trị và người bị ảnh hưởng:** Sai yêu cầu có khiến người dùng không hoàn thành công việc, mất tiền, mất dữ liệu hoặc tổn hại quyền lợi không?
-2. **Độ bất định:** Có dữ kiện người dùng hay mới là suy đoán? Có thiếu quy tắc nghiệp vụ hoặc kiến thức kỹ thuật then chốt không?
-3. **Chi phí sửa sai:** Có thể rollback bằng feature flag, hay cần migration dữ liệu phức tạp hoặc thay đổi hệ thống đối tác?
-4. **Phụ thuộc:** Quyết định có ràng buộc API, hợp đồng, hạ tầng, lịch đội khác hoặc cổng phê duyệt?
-5. **Thời điểm:** Nếu làm rõ muộn thêm một tuần, liệu đội có bỏ lỡ hạn đặt thiết bị, kiểm định, khả năng tích hợp hay cơ hội học hỏi không?
+1. **Value and affected people:** Could wrong requirements prevent users from finishing tasks, cause financial loss, data loss, or harm rights?
+2. **Uncertainty:** Is there real user data or just speculation? Are key business rules or technical knowledge missing?
+3. **Cost of fixing mistakes:** Can it be rolled back via a feature flag, or does it require complex data migration or partner-system changes?
+4. **Dependencies:** Does the decision tie into APIs, contracts, infrastructure, other teams’ schedules, or approval gates?
+5. **Timing:** If clarified one week later, would the team miss hardware procurement, compliance review, integration windows, or learning opportunities?
 
-### Ví dụ đối chiếu
+### Comparison Examples
 
-| Yêu cầu | Làm rõ tối thiểu trước khi thực hiện | Vì sao khác nhau |
+| Requirement | Minimum Clarification Before Implementation | Why It Differs |
 | --- | --- | --- |
-| Đổi nhãn nút “Tiếp tục” thành “Học tiếp” | Người dùng mục tiêu, chỗ hiển thị, ngôn ngữ, khả năng truy cập và tiêu chí nhận biết | Dễ thử và đảo ngược; rủi ro nhìn chung thấp. |
-| Thêm thông báo nhắc học | Quyền đồng ý nhận thông báo, thời gian và tần suất, trạng thái tắt thông báo, tác động trải nghiệm | Có quyền riêng tư, chi phí gửi và nguy cơ làm phiền. |
-| Đồng bộ tiến độ giữa thiết bị | Quy tắc xung đột, danh tính, tính nhất quán, mạng lỗi, khôi phục và test liên quan | Sai sót có thể làm mất dữ liệu học tập; cần ví dụ ngoại lệ rõ. |
-| Thanh toán khóa học | Trạng thái giao dịch, gửi lại yêu cầu, đối soát, hoàn tiền, quyền truy cập, bảo mật, nhà cung cấp và bằng chứng kiểm thử | Rủi ro tài chính/pháp lý cao, nhiều trường hợp khó đảo ngược. |
+| Rename button from “Continue” to “Resume study” | Target users, placement, wording, accessibility, recognition criteria | Easy to test and reverse; generally low risk. |
+| Add study reminder notifications | Opt-in consent, timing and frequency, opt-out state, UX impact | Involves privacy, delivery cost, and risk of user annoyance. |
+| Sync progress across devices | Conflict rules, identity, consistency, offline errors, recovery, related tests | Errors can lose study data; requires clear exception examples. |
+| Course payment | Transaction states, retries, reconciliation, refunds, access rights, security, provider, test evidence | High financial/legal risk, many hard-to-reverse cases. |
 
-Không có ngưỡng story point, số trang hay số cuộc họp nào tự động chứng minh yêu cầu đã đủ rõ. **Hãy xác định rủi ro lớn nhất còn có thể làm nhóm chọn sai hoặc triển khai sai**.
+No story-point threshold, page count, or meeting count automatically proves a requirement is clear enough. **Identify the biggest risk that could still cause the team to choose wrong or implement wrong.**
 
-## 5. Quy trình làm rõ yêu cầu theo từng quyết định
+## 5. A Decision-Driven Clarification Process
 
-Một vòng làm rõ thực dụng có thể thực hiện như sau:
+A pragmatic clarification loop can run as follows:
 
-### Bước 1 — Gọi tên quyết định cần ra
+### Step 1 — Name the Decision to Be Made
 
-Ví dụ: “Có nên đưa tính năng học tiếp lên đầu Product Backlog?” hoặc “Có thể bắt đầu lát cắt đồng bộ tiến độ trên hai thiết bị trong Sprint tới chưa?”
+Example: “Should we move resume-learning to the top of the Product Backlog?” or “Can we start the two-device progress-sync slice in the next Sprint?”
 
-Nếu không nói rõ quyết định, nhóm dễ chuyển sang liệt kê mọi câu hỏi có thể nghĩ ra và mất dấu mục đích.
+Without naming the decision, teams easily slip into listing every imaginable question and lose sight of the goal.
 
-### Bước 2 — Xác định outcome, người dùng và ranh giới
+### Step 2 — Define Outcome, Users, and Boundaries
 
-Làm rõ ai dùng, vấn đề thực tế, giá trị mong muốn và những điều không được vi phạm. Ví dụ:
+Clarify who uses it, the real problem, desired value, and inviolable constraints. Example:
 
-> Học viên đang học trên máy tính muốn tiếp tục trên điện thoại mà không phải tìm lại bài. Dữ liệu tiến độ phải thuộc đúng tài khoản và không được mất khi đồng bộ.
+> Learners studying on a desktop want to resume on their phone without hunting for the lesson. Progress data must belong strictly to the right account and never be lost during sync.
 
-Như vậy đã có **kết quả mong muốn** và **điều kiện bảo vệ dữ liệu**. Chưa nhất thiết phải chọn ngay loại cơ sở dữ liệu.
+Now there is a **desired outcome** and **data-protection boundaries**. There is no need to pick a specific database engine right away.
 
-### Bước 3 — Phân loại thông tin hiện có
+### Step 3 — Categorize Current Information
 
-Ghi riêng bốn loại:
+Separate into four buckets:
 
-| Loại | Ví dụ | Việc làm tiếp theo |
+| Category | Example | Next Action |
 | --- | --- | --- |
-| **Đã quan sát** | Trong buổi dùng thử, 4/6 học viên mất thời gian tìm lại bài khi chuyển thiết bị | Xác định mức đại diện và tác động; không coi mẫu nhỏ là kết luận tuyệt đối. |
-| **Giả định** | Người học muốn tự động mở đúng vị trí giây cuối cùng | Kiểm tra qua phỏng vấn hoặc prototype. |
-| **Câu hỏi mở** | Nếu hai thiết bị cập nhật cùng lúc, lấy vị trí nào? | Làm rõ quy tắc với người phụ trách sản phẩm và kỹ thuật trước khi triển khai đồng bộ. |
-| **Rủi ro/phụ thuộc** | API tiến độ có thể chưa hỗ trợ versioning; thay đổi dữ liệu cần migration | Làm technical spike hoặc trao đổi với đội API sớm. |
+| **Observed** | In usability testing, 4/6 learners took extra time finding their lesson after switching devices | Assess representativeness and impact; do not treat small samples as absolute proof. |
+| **Assumed** | Learners want playback to auto-open at the exact last second | Validate via interviews or prototype. |
+| **Open question** | If two devices update at the same time, which position wins? | Clarify rule with product and engineering leads before implementing sync. |
+| **Risk/dependency** | Progress API may not support versioning; schema changes need migration | Run a technical spike or talk to the API team early. |
 
-Phân loại giúp người đọc không nhầm **ý kiến** với **quy tắc đã được xác nhận**.
+Categorizing prevents readers from mistaking **opinions** for **confirmed rules**.
 
-### Bước 4 — Đặt câu hỏi có tác dụng đổi quyết định
+### Step 4 — Ask Questions That Can Change Decisions
 
-Ưu tiên các câu hỏi mà câu trả lời sẽ ảnh hưởng phạm vi, kiến trúc, thời hạn, độ an toàn hoặc thứ tự backlog:
+Prioritize questions whose answers affect scope, architecture, deadlines, safety, or backlog order:
 
-- Người dùng có thật sự cần đồng bộ chính xác đến giây, hay chỉ cần mở lại đúng bài?
-- Nếu mất mạng, app có ghi tiến độ cục bộ không và khi nào đồng bộ?
-- Ai được phép xem hoặc sửa tiến độ?
-- Lỗi nào được phép hiển thị, lỗi nào phải ngăn thao tác?
-- Có hệ thống/đối tác nào phải thay đổi trước?
-- Phần nhỏ nào có thể giao mà vẫn đem lại giá trị và đủ chất lượng?
+- Do users really need second-level sync accuracy, or just reopening the right lesson?
+- If offline, does the app cache progress locally and when does it sync?
+- Who is allowed to view or edit progress?
+- Which errors may be shown, and which must block the action?
+- Must any external/partner systems change first?
+- What small piece can be delivered with real value and sufficient quality?
 
-Tránh tốn một giờ tranh luận về màu viền của thông báo khi nhóm còn chưa thống nhất mất dữ liệu có thể xảy ra hay không.
+Avoid spending an hour debating notification border colors when the team has not yet agreed on whether data loss can happen.
 
-### Bước 5 — Chọn cách học nhanh và ít rủi ro
+### Step 5 — Choose Fast, Low-Risk Ways to Learn
 
-Không phải câu hỏi nào cũng giải bằng cuộc họp. Có thể:
+Not every question requires a meeting. Options include:
 
-- **Trao đổi với người dùng:** xác nhận vấn đề, bối cảnh và cách họ đánh giá thành công.
-- **Three Amigos:** đại diện sản phẩm/nghiệp vụ, phát triển và kiểm thử cùng xem ví dụ, ngoại lệ và tiêu chí chấp nhận. Đây là một thực hành cộng tác, không phải sự kiện bắt buộc trong Scrum.
-- **Prototype/wireframe:** kiểm tra luồng, khả năng hiểu thao tác trước khi xây đầy đủ.
-- **Example mapping:** tách quy tắc, ví dụ và câu hỏi chưa được giải đáp.
-- **Technical spike có giới hạn thời gian:** điều tra khả thi, API, dữ liệu hoặc công nghệ; đầu ra là kiến thức và quyết định, không nhất thiết là tính năng sản xuất.
-- **Thử nghiệm trong phạm vi kiểm soát:** giao lát cắt nhỏ hoặc bật cho nhóm người dùng thích hợp để quan sát kết quả.
+- **Talk to users:** confirm the problem, context, and how they judge success.
+- **Three Amigos:** product/business, development, and testing perspectives review examples, exceptions, and acceptance criteria together. This is a collaborative practice, not a mandatory Scrum event.
+- **Prototype/wireframe:** test flow and comprehension before full implementation.
+- **Example mapping:** separate rules, examples, and unanswered questions.
+- **Timeboxed technical spike:** investigate feasibility, APIs, data, or tech; output is knowledge and decisions, not necessarily production features.
+- **Controlled experiment:** ship a small slice or enable for a suitable user group to observe outcomes.
 
-### Bước 6 — Ghi lại quyết định cần truy vết
+### Step 6 — Record Decisions Needing Traceability
 
-Kết thúc bằng mô tả ngắn: **quyết định, lý do, giả định còn mở, người chịu trách nhiệm, thời điểm xem lại**. Thông tin nên lưu ở nơi nhóm có thể tìm lại (backlog item, ADR, tài liệu nghiệp vụ hoặc hệ thống quản lý việc) theo nhu cầu.
+Finish with a brief record: **decision, rationale, open assumptions, owner, review timing**. Store it where the team can find it (backlog item, ADR, domain docs, or work-tracking tool) as needed.
 
-### Bước 7 — Kiểm tra khi có bằng chứng mới
+### Step 7 — Inspect When New Evidence Arrives
 
-Sau khi tạo increment, xem hành vi và phản hồi. Nếu giả thuyết sai, cập nhật backlog và chi tiết yêu cầu. Phát triển thích ứng nghĩa là **có khả năng thay đổi hiểu biết**, không phải bảo vệ đặc tả cũ bất kể kết quả.
+After creating an increment, observe behavior and feedback. If a hypothesis fails, update the backlog and requirement details. Adaptive development means **being willing to revise understanding**, not defending an old spec regardless of results.
 
-## 6. Conversation, Confirmation và tài liệu hỗ trợ
+## 6. Conversation, Confirmation, and Supporting Artifacts
 
-Trong thực hành user story thường nói đến **3C**:
+User story practice often refers to the **3 Cs**:
 
-- **Card:** mô tả ngắn về nhu cầu, đủ để nhận diện và trao đổi.
-- **Conversation:** cuộc trao đổi để hiểu mục đích, quy tắc và các lựa chọn; không giới hạn vào một lần họp.
-- **Confirmation:** ví dụ và tiêu chí giúp xác nhận yêu cầu đã được đáp ứng.
+- **Card:** brief description of the need, enough to identify and discuss.
+- **Conversation:** discussion to understand purpose, rules, and options; not limited to a single meeting.
+- **Confirmation:** examples and criteria verifying the requirement is met.
 
-3C nhắc rằng một dòng user story **không phải toàn bộ đặc tả**. Một story ngắn nhưng không có cuộc trao đổi hoặc tiêu chí kiểm chứng có thể mơ hồ; một story dài hàng trang cũng có thể sai nhu cầu nếu chưa nghe người dùng.
+The 3 Cs remind us that a single user story line **is not a full specification**. A short story without conversation or verifiable criteria can be ambiguous; a multi-page story can still miss the real need if users were never heard.
 
-### Ai cần tham gia?
+### Who Needs to Participate?
 
-| Quyết định | Người nên tham gia theo bối cảnh | Thông tin họ mang đến |
+| Decision | Context-Appropriate Participants | Information They Bring |
 | --- | --- | --- |
-| Xác định vấn đề và giá trị | Product Owner, người dùng/khách hàng, UX, chuyên gia nghiệp vụ | Mục tiêu, hành vi thực, tác động và bằng chứng. |
-| Làm rõ quy tắc và ngoại lệ | Người phụ trách nghiệp vụ, Developers, QA/tester | Quy tắc xử lý, dữ liệu, tình huống lỗi, ví dụ kiểm chứng. |
-| Chọn phương án kỹ thuật | Developers, kiến trúc sư khi cần, đội hạ tầng và bảo mật | Khả thi, rủi ro kỹ thuật, phụ thuộc, cách vận hành. |
-| Xác định quyền truy cập và tuân thủ | Người có trách nhiệm về bảo mật, dữ liệu, pháp lý theo phạm vi | Nghĩa vụ, ranh giới an toàn, hồ sơ/phê duyệt cần có. |
-| Quyết định ưu tiên | Product Owner hoặc người có quyền quản lý backlog, cùng ý kiến chuyên môn cần thiết | Giá trị, chi phí cơ hội, năng lực, rủi ro và mục tiêu sản phẩm. |
+| Defining problem and value | Product Owner, users/customers, UX, domain experts | Goals, actual behavior, impact, and evidence. |
+| Clarifying rules and exceptions | Business owner, Developers, QA/testers | Processing rules, data, failure modes, verification examples. |
+| Choosing technical approach | Developers, architects when needed, infra and security teams | Feasibility, technical risk, dependencies, operations. |
+| Defining access control and compliance | Security, data, and legal owners as scoped | Obligations, safety boundaries, required records/approvals. |
+| Prioritizing | Product Owner or backlog authority, with needed specialist input | Value, opportunity cost, capacity, risk, product goals. |
 
-Đội không cần mời tất cả những người này vào mọi cuộc họp. Chỉ đưa **đúng người có thông tin hoặc quyền quyết định** vào đúng cuộc trao đổi.
+Teams do not need to invite everyone to every meeting. Bring **the right people with information or decision authority** into the right discussion.
 
-### Cách hỏi giúp tránh giải pháp hóa quá sớm
+### Asking Questions That Avoid Premature Solutionizing
 
-Thay vì hỏi “Anh/chị muốn nút màu gì?”, hãy hỏi:
+Instead of asking “What color should the button be?”, ask:
 
-- “Người học đang cố hoàn thành việc gì khi gặp vấn đề này?”
-- “Tình huống gần đây nhất diễn ra thế nào?”
-- “Nếu chỉ cải thiện được một điều, anh/chị muốn điều gì tốt hơn?”
-- “Nếu không có chức năng mới này, điều gì sẽ xảy ra?”
-- “Có trường hợp nào mà cách xử lý dự kiến trở nên nguy hiểm hoặc gây bất ngờ không?”
+- “What is the learner trying to accomplish when this issue occurs?”
+- “How did the most recent situation play out?”
+- “If you could improve just one thing, what would make it better?”
+- “Without this new feature, what happens?”
+- “Are there cases where the proposed behavior becomes dangerous or surprising?”
 
-Điều này không phủ nhận kiến thức của khách hàng. Nó giúp nhóm hiểu **kết quả** trước khi chốt **cách triển khai**.
+This does not dismiss customer expertise. It helps the team understand the **outcome** before locking in **implementation**.
 
-## 7. Ví dụ đầy đủ: làm rõ story “Tiếp tục học trên thiết bị khác”
+## 7. Complete Example: Clarifying “Resume Learning on Another Device”
 
-### 7.1. Yêu cầu ban đầu còn mơ hồ
+### 7.1. Vague Initial Requirement
 
-> “Khi đăng nhập trên điện thoại, học viên phải tiếp tục được bài đã học trên máy tính.”
+> “When logging in on a phone, learners must be able to continue the lesson they studied on a computer.”
 
-Chưa rõ “tiếp tục” là đúng **khóa học**, **bài học**, **vị trí phát video**, **bài kiểm tra**, hay tất cả. Nếu developer và tester tự chọn ý nghĩa khác nhau, nhóm sẽ phải làm lại dù cùng nghĩ mình hiểu yêu cầu.
+It is unclear whether “continue” means the exact **course**, **lesson**, **video timestamp**, **quiz**, or all of them. If a developer and tester assume different meanings, the team will face rework even though both thought they understood.
 
-### 7.2. Xác định lát cắt đầu tiên
+### 7.2. Defining the First Slice
 
-Giả sử sau khi phỏng vấn, nhóm nhận thấy giá trị quan trọng nhất là **mở lại đúng bài học gần nhất**. Lát cắt đầu có thể là:
+Suppose interviews show the highest value lies in **reopening the most recent lesson**. The first slice could be:
 
-> **Là** học viên đã đăng nhập trên nhiều thiết bị, **tôi muốn** nhìn thấy bài học gần nhất đã lưu và mở lại bài đó **để** không mất thời gian tìm kiếm.
+> **As a** learner logged in across multiple devices, **I want** to see my most recently saved lesson and reopen it **so that** I do not waste time searching.
 
-Phạm vi tạm thống nhất:
+Tentatively agreed scope:
 
-- Hỗ trợ cùng một tài khoản đã đăng nhập trên hai trình duyệt/thiết bị.
-- Hiển thị khóa học và bài đã lưu gần nhất; mở đúng bài khi nhấn “Tiếp tục học”.
-- Ghi thời điểm cập nhật để xác định bản ghi gần nhất theo quy tắc đã thống nhất.
-- Chưa triển khai tải nội dung ngoại tuyến hay đồng bộ vị trí từng giây; những yêu cầu này được ghi riêng trong Product Backlog.
+- Support the same account logged in on two browsers/devices.
+- Display the most recently saved course and lesson; open that lesson on clicking “Resume learning.”
+- Record update timestamps to determine the most recent record per agreed rules.
+- Offline downloads and second-by-second position sync are deferred; tracked separately in the Product Backlog.
 
-**Cảnh báo:** Việc chọn bản ghi có thời gian mới nhất chỉ là một quy tắc nghiệp vụ có thể cân nhắc. Nếu đồng hồ thiết bị không đáng tin hoặc một cập nhật cũ đến muộn, nhóm phải thiết kế cơ chế xác định thứ tự phù hợp ở phía hệ thống. Không được giả định “mới nhất” tự động là đúng.
+**Warning:** Picking the record with the latest timestamp is just one candidate business rule. If device clocks are unreliable or stale updates arrive late, the team must design proper server-side ordering. Never assume “latest timestamp” is automatically right.
 
-### 7.3. Tiêu chí chấp nhận với ví dụ cụ thể
+### 7.3. Acceptance Criteria with Concrete Examples
 
-| Tình huống | Đầu vào/điều kiện | Kết quả mong đợi |
+| Scenario | Input / Precondition | Expected Outcome |
 | --- | --- | --- |
-| Có tiến độ gần nhất | Tài khoản A đã mở bài 4 của khóa X trên máy tính; dữ liệu lưu thành công | Trên điện thoại của A, nút “Tiếp tục học” dẫn đến bài 4 của khóa X. |
-| Chưa có tiến độ | Tài khoản mới chưa bắt đầu khóa học | Không hiển thị thông tin bài học giả; hướng người học chọn khóa phù hợp. |
-| Khác tài khoản | Tài khoản B đăng nhập cùng thiết bị từng dùng bởi A | B không nhìn thấy hoặc truy cập được tiến độ riêng của A. |
-| Mất kết nối khi ghi | Trình duyệt gửi cập nhật nhưng mạng thất bại | Ứng dụng không báo đã lưu thành công khi chưa được xác nhận; có hành vi thử lại/thông báo theo thiết kế. |
-| Bài không còn được truy cập | Người học hết quyền vào khóa X | Không mở nội dung trái quyền; hiển thị thông báo phù hợp. |
-| Cập nhật cạnh tranh | Hai thiết bị gửi tiến độ gần cùng lúc | Xử lý theo quy tắc xung đột đã được xác nhận và kiểm thử. |
+| Has recent progress | Account A opened lesson 4 of course X on desktop; saved successfully | On A’s phone, “Resume learning” opens lesson 4 of course X. |
+| No progress yet | New account has not started any course | Do not display fake lesson info; guide learner to pick an appropriate course. |
+| Different account | Account B logs in on the same device previously used by A | B cannot see or access A’s private progress. |
+| Connection lost on save | Browser sends update but network fails | App does not claim save succeeded until confirmed; retries or notifies per design. |
+| Lesson no longer accessible | Learner loses access to course X | Do not open unauthorized content; show appropriate message. |
+| Competing updates | Two devices send progress nearly simultaneously | Handled per confirmed and tested conflict rule. |
 
-Các trường hợp trên không nhất thiết phải nằm tất cả trong cùng một user story. Nhóm có thể tách theo **lát cắt giá trị**, nhưng không được bỏ những điều kiện an toàn bắt buộc đối với lát cắt được giao.
+These cases do not all have to live inside one user story. The team can split by **value slice**, provided mandatory safety conditions for the delivered slice are never dropped.
 
-### 7.4. Minh họa bằng Gherkin
+### 7.4. Gherkin Illustration
 
-Gherkin giúp một số nhóm viết ví dụ hành vi theo cấu trúc Given–When–Then; nó là **lựa chọn diễn đạt**, không phải yêu cầu bắt buộc của Agile hay Scrum.
+Gherkin helps some teams write behavioral examples in Given–When–Then format; it is an **expression option**, not a mandatory requirement of Agile or Scrum.
 
 ~~~gherkin
-Feature: Tiếp tục bài học đã lưu
+Feature: Resume saved lesson
 
-  Scenario: Mở lại bài học gần nhất trên thiết bị khác
-    Given học viên A đã đăng nhập và có quyền học khóa X
-    And tiến độ gần nhất đã được lưu của A là bài 4 thuộc khóa X
-    When A đăng nhập trên điện thoại và chọn "Tiếp tục học"
-    Then hệ thống mở bài 4 thuộc khóa X
-    And không hiển thị thông tin tiến độ của tài khoản khác
+  Scenario: Reopen most recent lesson on another device
+    Given learner A is logged in and has access to course X
+    And A's most recently saved progress is lesson 4 of course X
+    When A logs in on mobile and selects "Resume learning"
+    Then the system opens lesson 4 of course X
+    And does not display progress data from any other account
 
-  Scenario: Không có tiến độ đã lưu
-    Given học viên A chưa bắt đầu khóa học nào
-    When A mở trang chủ
-    Then không hiển thị nút "Tiếp tục học" với dữ liệu không tồn tại
-    And A có thể tìm và chọn khóa học để bắt đầu
+  Scenario: No saved progress
+    Given learner A has not started any course
+    When A opens the home page
+    Then the "Resume learning" button is not shown for nonexistent data
+    And A can browse and select a course to start
 ~~~
 
-Gherkin chỉ diễn đạt một phần hành vi. Một số rủi ro như đồng bộ cạnh tranh, hiệu năng hoặc bảo mật có thể cần **test tích hợp, mô hình dữ liệu, kiểm thử quyền truy cập và quyết định kiến trúc** riêng.
+Gherkin expresses only part of the behavior. Risks like concurrent sync, performance, or security may require separate **integration tests, data modeling, authorization testing, and architectural decisions**.
 
-### 7.5. Tách điều đã chốt và điều còn mở
+### 7.5. Separating Decided Items from Open Items
 
-| Mục | Trạng thái | Cách xử lý |
+| Item | Status | Handling |
 | --- | --- | --- |
-| Mục tiêu người dùng: mở lại đúng bài | Đã xác nhận cho lát cắt đầu | Ghi vào user story và tiêu chí chấp nhận. |
-| Khả năng truy cập chỉ của đúng tài khoản | Ràng buộc bắt buộc | Thiết kế và kiểm thử trước khi phát hành. |
-| Vị trí video chính xác đến từng giây | Chưa có bằng chứng đủ | Đưa vào backlog khám phá; không ngầm hứa ở bản đầu. |
-| Quy tắc hai thiết bị ghi cùng lúc | Chưa thống nhất | Trao đổi với sản phẩm, kỹ thuật và QA trước khi code phần đồng bộ liên quan. |
-| Cách API xác định phiên bản tiến độ | Chưa chắc về kỹ thuật | Technical spike hoặc contract test với dịch vụ tiến độ. |
+| User goal: reopen right lesson | Confirmed for first slice | Capture in user story and acceptance criteria. |
+| Account-isolated access | Mandatory constraint | Design and test before release. |
+| Second-by-second video timestamp | Insufficient evidence | Place in discovery backlog; do not imply in first release. |
+| Rule for simultaneous two-device writes | Not yet agreed | Discuss with product, engineering, and QA before coding related sync. |
+| How API versions progress updates | Technically uncertain | Technical spike or contract test with progress service. |
 
-Nhóm có thể bắt đầu lát cắt an toàn nếu các điểm còn mở **không ngăn hoàn thành tiêu chí đã chọn**; nếu điểm mở liên quan trực tiếp đến tính đúng đắn hoặc bảo mật, phải làm rõ trước.
+The team can safely start a slice if open items **do not block completing the chosen criteria**; if an open item directly affects correctness or security, clarify it first.
 
-## 8. Chia nhỏ yêu cầu để giảm lượng chi tiết cần quyết định
+## 8. Splitting Requirements to Reduce Decision Detail
 
-Khi một yêu cầu quá lớn, nhóm có thể tranh luận hàng giờ vì nhiều vấn đề bị gói vào cùng một hạng mục. Chia theo **lát cắt từ đầu đến cuối** làm rõ được phần nào có thể tạo giá trị độc lập và phần nào còn bất định.
+When a requirement is too big, teams can debate for hours because multiple concerns are bundled into one item. Splitting by **end-to-end slice** clarifies what can deliver independent value and where uncertainty remains.
 
-### Ví dụ phân rã
+### Decomposition Example
 
-Yêu cầu lớn: “Đồng bộ toàn bộ trải nghiệm học tập giữa mọi thiết bị và khi ngoại tuyến.”
+Large requirement: “Sync the entire learning experience across all devices and offline.”
 
-Một chuỗi lát cắt có thể là:
+One possible sequence of slices:
 
-1. Trên thiết bị mới, hiển thị bài học gần nhất đã lưu.
-2. Mở đúng bài và vị trí thích hợp khi có kết nối ổn định.
-3. Xử lý rõ trạng thái mạng không ổn định và việc lưu chưa thành công.
-4. Giải quyết xung đột khi hai thiết bị cập nhật gần nhau.
-5. Hỗ trợ một loại nội dung ngoại tuyến được phép, với đồng bộ khi kết nối trở lại.
+1. On a new device, display the most recently saved lesson.
+2. Open the right lesson and appropriate position under stable connectivity.
+3. Clearly handle unstable networks and failed saves.
+4. Resolve conflicts when two devices update close together.
+5. Support one permitted offline content type, syncing when back online.
 
-Đây là **phương án ví dụ**, không có nghĩa các bước sau luôn độc lập với nhau. Độ an toàn của dữ liệu, danh tính và quyền truy cập cần được bảo vệ ở mỗi lát cắt được phát hành.
+This is an **example plan**, meaning later steps are not always independent. Data safety, identity, and access control must be protected in every released slice.
 
-### Chia theo giá trị hay theo tầng kỹ thuật?
+### Splitting by Value vs. Technical Layer
 
-| Kiểu chia | Ưu điểm/hạn chế | Khi nào hữu ích |
+| Split Style | Pros / Cons | When Useful |
 | --- | --- | --- |
-| “Làm database → làm API → làm UI” | Tiện phân công kỹ thuật nhưng người dùng chưa thấy hành vi hoàn chỉnh đến cuối. | Có thể dùng như task nội bộ của một story; không nên mặc nhiên coi mỗi tầng là increment có giá trị độc lập. |
-| “Người dùng mở được bài gần nhất” | Có thể demo, kiểm thử và nhận phản hồi từ luồng hoàn chỉnh. | Thường tốt để kiểm chứng sản phẩm tăng dần. |
-| “Tìm hiểu giải pháp lưu xung đột” | Tạo kiến thức và giảm rủi ro nhưng chưa trực tiếp tạo chức năng dùng được. | Phù hợp khi thiếu kiến thức kỹ thuật cần thiết; giới hạn thời gian và ghi kết quả. |
+| “Build database → build API → build UI” | Convenient for technical tasking, but users see no end-to-end behavior. | Useful as internal tasks of one story; should not treat each layer as an independent valuable increment. |
+| “User opens most recent lesson” | Can be demoed, tested, and gather feedback from a complete flow. | Usually best for validating incremental product progress. |
+| “Investigate conflict storage options” | Builds knowledge and reduces risk without directly creating usable functionality. | Suitable when missing key technical knowledge; timebox and record results. |
 
-### Câu hỏi kiểm tra lát cắt
+### Slice Check Questions
 
-- Người dùng nào có thể làm việc gì sau khi hoàn thành?
-- Có thể kiểm thử hành vi qua hệ thống tích hợp thực tế hay môi trường phù hợp không?
-- Có thể bỏ phần còn lại khỏi lần giao này mà vẫn giữ chất lượng và quyền truy cập không?
-- Bằng chứng từ lát cắt này có thể thay đổi quyết định về phần tiếp theo không?
+- Which user can do what after completion?
+- Can behavior be tested across real integrated systems or an appropriate environment?
+- Can the remainder be left out of this delivery while preserving quality and access control?
+- Might evidence from this slice change decisions about what comes next?
 
-Nếu hạng mục quá lớn để trả lời rõ, cần chia nhỏ hoặc xác định một thí nghiệm giảm bất định trước.
+If an item is too large to answer clearly, split it further or define an uncertainty-reducing experiment first.
 
-## 9. Làm rõ yêu cầu phi chức năng và điều kiện bắt buộc
+## 9. Clarifying Non-Functional Requirements and Mandatory Conditions
 
-Những tiêu chí như bảo mật, tính đúng đắn dữ liệu, hiệu năng, khả năng truy cập, khả năng quan sát và khôi phục thường khó nhìn thấy trong một câu user story, nhưng có thể quyết định sản phẩm có sử dụng được hay không.
+Criteria such as security, data correctness, performance, accessibility, observability, and recovery are often invisible in a single user story sentence, yet determine whether the product is usable at all.
 
-### 9.1. Đưa yêu cầu chất lượng về tình huống kiểm chứng
+### 9.1. Turning Quality Requirements into Verifiable Situations
 
-| Yêu cầu mơ hồ | Làm rõ thành câu hỏi/tiêu chí |
+| Vague Requirement | Clarified Question / Criterion |
 | --- | --- |
-| “Trang phải nhanh.” | Nhanh ở thao tác nào, với nhóm thiết bị và tải nào? Dùng chỉ số độ trễ nào, trong khoảng thời gian nào? |
-| “Dữ liệu an toàn.” | Ai được xem/sửa dữ liệu nào? Có kiểm thử phân quyền, ghi log phù hợp và xử lý dữ liệu nhạy cảm không? |
-| “Không được mất tiến độ.” | Trong trường hợp ngắt mạng, tải lại trang, nhiều thiết bị, lưu thất bại hoặc sự cố dịch vụ, hành vi bảo toàn và khôi phục là gì? |
-| “Dễ dùng.” | Người dùng mục tiêu có hoàn thành tác vụ không; lỗi phổ biến, tiêu chuẩn khả năng truy cập và bằng chứng thử nghiệm là gì? |
-| “Vận hành tốt.” | Ai trực xử lý? Có cảnh báo, log phù hợp, runbook và phương án rollback/migration khi phát hành không? |
+| “The page must be fast.” | Fast for which action, on which devices and load? Which latency metric, over what interval? |
+| “Data must be secure.” | Who can view/edit which data? Are authorization tests, appropriate logging, and sensitive-data protections in place? |
+| “Never lose progress.” | Under network drops, page reloads, multiple devices, save failures, or service outages, what are the preservation and recovery behaviors? |
+| “Easy to use.” | Can target users complete tasks; what are common errors, accessibility standards, and usability evidence? |
+| “Operates well.” | Who is on call? Are there alerts, useful logs, runbooks, and rollback/migration plans for release? |
 
-Đừng tự bịa một ngưỡng “95% nhanh”, “99,99% sẵn sàng” hoặc số người dùng đồng thời khi chưa có mục tiêu, dữ liệu nền hay nghĩa vụ tương ứng. Ngưỡng nên do những người có trách nhiệm thỏa thuận dựa trên tác động và rủi ro.
+Never invent thresholds like “95% fast,” “99.99% availability,” or concurrent user counts without corresponding goals, baseline data, or obligations. Thresholds should be agreed upon by accountable roles based on impact and risk.
 
-### 9.2. Điều gì thuộc user story, điều gì thuộc Definition of Done?
+### 9.2. What Belongs to the User Story vs. Definition of Done?
 
-- **Tiêu chí chấp nhận của story:** Quy tắc riêng của hạng mục, chẳng hạn tài khoản B không được thấy tiến độ tài khoản A.
-- **Definition of Done** (trong Scrum): Tiêu chuẩn chất lượng chung cho increment, chẳng hạn thay đổi đã được review, test thích hợp đạt, các yêu cầu bảo mật và vận hành liên quan được đáp ứng.
-- **Bằng chứng phê duyệt đặc thù:** Quy trình bắt buộc như pháp lý, kiểm toán, thay đổi dữ liệu hoặc an toàn, tùy sản phẩm.
+- **Story acceptance criteria:** Item-specific rules, e.g., account B must never see account A’s progress.
+- **Definition of Done** (in Scrum): Shared quality standards for increments, e.g., changes reviewed, appropriate tests passing, relevant security and operational requirements met.
+- **Specific approval evidence:** Mandatory processes such as legal, audit, data changes, or safety, depending on the product.
 
-Ba yếu tố bổ sung cho nhau. Đủ chi tiết nghiệp vụ mà bỏ qua rủi ro hệ thống không phải là yêu cầu đã được làm rõ đúng mức.
+These three complement one another. Detailed business rules without system risk coverage are not properly clarified requirements.
 
-### 9.3. Khi phải phân tích sớm hơn
+### 9.3. When Earlier Analysis Is Mandatory
 
-Một số công việc có chi phí đảo ngược rất lớn hoặc phụ thuộc lịch bên ngoài, ví dụ:
+Some work has very high reversal cost or external schedule dependencies, such as:
 
-- Thay đổi định dạng lưu dữ liệu trên quy mô lớn.
-- Tích hợp thanh toán, định danh và thông tin cá nhân.
-- Yêu cầu phải qua kiểm định, chứng nhận hoặc phê duyệt theo pháp luật.
-- Thỏa thuận hợp đồng API với nhiều đội hoặc nhà cung cấp.
+- Large-scale storage format changes.
+- Payment, identity, and personal data integrations.
+- Requirements needing statutory certification, compliance, or legal approval.
+- API contract agreements across multiple teams or vendors.
 
-Ở những trường hợp này, có thể cần tài liệu thiết kế, truy vết, kiểm thử và phê duyệt từ sớm hơn bình thường. Điều đó **không đi ngược Agile** nếu thông tin phục vụ quyết định và an toàn thực tế.
+In these cases, earlier design docs, traceability, testing, and approvals may be needed. That **does not contradict Agile** when the information serves real decisions and safety.
 
-## 10. Khi chưa thể trả lời, hãy chọn một thí nghiệm học hỏi
+## 10. When Answers Are Unavailable, Pick a Learning Experiment
 
-Một câu hỏi mở không nhất thiết khiến cả backlog phải dừng. Cần xác định **thông tin chưa biết có cản trở quyết định gần nhất không** và thử cách học với chi phí thích hợp.
+An open question does not have to stall the whole backlog. Determine **whether the unknown blocks the nearest decision** and choose a cost-appropriate way to learn.
 
-### 10.1. Technical spike
+### 10.1. Technical Spike
 
-Ví dụ: “API tiến độ hiện tại có thể xử lý hai cập nhật gần đồng thời mà không mất dữ liệu không?”
+Example: “Can the current progress API handle two near-simultaneous updates without losing data?”
 
-Mô tả một spike có mục tiêu:
+A focused spike brief:
 
-| Thành phần | Nội dung ví dụ |
+| Element | Example Content |
 | --- | --- |
-| Câu hỏi | Có cách nào phát hiện và xử lý xung đột phiên bản tiến độ an toàn? |
-| Phạm vi | Thử hai cơ chế cập nhật trên môi trường thử, không thay đổi dữ liệu sản xuất. |
-| Giới hạn | Tối đa hai ngày làm việc trong kế hoạch ví dụ; điều chỉnh theo độ rủi ro. |
-| Bằng chứng cần có | Test cạnh tranh, trường hợp lỗi và hạn chế của từng cơ chế. |
-| Đầu ra | Khuyến nghị lựa chọn, rủi ro còn lại, thay đổi API cần thiết và hạng mục backlog tiếp theo. |
+| Question | How can progress version conflicts be safely detected and handled? |
+| Scope | Test two update mechanisms in a test environment without touching production data. |
+| Timebox | Up to two working days in this example plan; adjust by risk level. |
+| Evidence needed | Concurrency tests, failure cases, and limitations of each approach. |
+| Output | Recommended option, remaining risks, required API changes, and next backlog items. |
 
-Spike giúp giảm bất định nhưng không tự động là increment đạt giá trị người dùng. Khi điều tra xong, đội cần **ra quyết định** chứ không tiếp tục nghiên cứu vô thời hạn.
+A spike reduces uncertainty but is not automatically a user-valuable increment. Once investigation ends, the team must **make a decision** rather than researching indefinitely.
 
-### 10.2. Prototype và thử nghiệm người dùng
+### 10.2. Prototypes and User Testing
 
-Nếu câu hỏi là “Học viên hiểu nút tiếp tục học đặt ở đâu?”, prototype thường hữu ích hơn cuộc họp đoán ý. Quan sát người dùng thực hiện tác vụ, ghi thành công/thất bại và lý do; cẩn thận với mẫu nhỏ hoặc nhóm thử không đại diện.
+If the question is “Do learners notice where the resume button is placed?”, a prototype beats a guessing meeting. Observe users performing tasks, record success/failure and reasons; watch out for tiny or unrepresentative samples.
 
-Nếu câu hỏi là “Cách lưu tiến độ này có bảo toàn dữ liệu khi mạng thất thường?”, cần kiểm thử kỹ thuật và kịch bản lỗi; một prototype đẹp không cung cấp đủ bằng chứng.
+If the question is “Does this progress storage preserve data on flaky networks?”, technical tests and failure scenarios are needed; a polished prototype will not supply sufficient evidence.
 
-### 10.3. Quy tắc quyết định tiếp theo
+### 10.3. Next-Decision Rule
 
-Mỗi hoạt động khám phá nên trả lời: **Khi có kết quả A ta làm gì, khi có kết quả B ta làm gì?** Nếu không có hành động nào phụ thuộc kết quả, hoạt động có nguy cơ chỉ tạo thêm tài liệu.
+Every discovery activity should answer: **If result A happens, what do we do? If result B happens, what do we do?** If no action depends on the outcome, the activity risks generating only extra paperwork.
 
-## 11. Làm rõ liên tục trong Scrum, Kanban và XP
+## 11. Continuous Clarification in Scrum, Kanban, and XP
 
-### 11.1. Scrum: refinement là hoạt động liên tục
+### 11.1. Scrum: Refinement Is an Ongoing Activity
 
-Trong Scrum, **Product Backlog refinement** là hoạt động phân rã và làm rõ Product Backlog Item thành các hạng mục nhỏ và chính xác hơn, bổ sung mô tả, thứ tự, kích thước khi phù hợp. Đây **không phải một sự kiện Scrum bắt buộc có timebox cố định**. Đội chọn cách và thời điểm phù hợp với công việc.
+In Scrum, **Product Backlog refinement** is the act of breaking down and further defining Product Backlog Items into smaller, more precise items, adding description, order, and size as appropriate. It is **not a mandatory fixed-timebox Scrum event**. The team decides how and when to do it.
 
-- **Product Goal** định hướng loại giá trị đang theo đuổi.
-- **Product Backlog** minh bạch các hạng mục và thứ tự; hạng mục tương lai xa có thể ít chi tiết.
-- **Sprint Planning** cần thông tin đủ để xây dựng Sprint Goal và kế hoạch ban đầu khả thi.
-- **Sprint Backlog** được Developers điều chỉnh khi có thêm kiến thức; các chi tiết có thể tiếp tục được làm rõ trong Sprint.
-- **Sprint Review** cung cấp phản hồi về increment, từ đó ảnh hưởng Product Backlog.
+- **Product Goal** sets the direction of value being pursued.
+- **Product Backlog** makes items and order transparent; distant items can have less detail.
+- **Sprint Planning** needs enough information to craft a Sprint Goal and feasible initial plan.
+- **Sprint Backlog** is adapted by Developers as more is learned; details continue to be clarified during the Sprint.
+- **Sprint Review** yields feedback on the increment, influencing the Product Backlog.
 
-**Definition of Ready** có thể là một thỏa thuận hỗ trợ nhóm nhận diện thông tin cần có trước khi bắt đầu; nó **không phải artefact/cam kết bắt buộc được định nghĩa trong Scrum Guide** và không nên trở thành cổng thủ tục cứng nhắc. Nếu dùng checklist sẵn sàng, phải tránh biến nó thành yêu cầu đặc tả hoàn chỉnh hoặc quyền ngăn đội học qua thử nghiệm.
+**Definition of Ready** can be a team agreement helping identify needed starting info; it is **not a mandatory artifact/commitment defined in the Scrum Guide** and should not become a rigid bureaucratic gate. If using a readiness checklist, avoid turning it into full upfront specification or a veto against learning via experiments.
 
-### 11.2. Kanban: làm rõ theo chính sách chọn việc và dòng chảy
+### 11.2. Kanban: Clarifying via Pull Policies and Flow
 
-Với công việc đến liên tục như hỗ trợ sản phẩm hoặc xử lý lỗi, Kanban có thể dùng chính sách **replenishment/commitment** để quyết định khi nào công việc được kéo vào dòng thực hiện.
+For continuous inflows like product support or bug fixes, Kanban can use **replenishment/commitment** policies to decide when work enters execution.
 
-Ví dụ: trước khi một hạng mục vào cột “Sẵn sàng”, nhóm cần biết tác động, mức khẩn, cách tái hiện hoặc tiêu chí thành công, người có quyền giải đáp và phụ thuộc quan trọng. Nếu một lỗi khẩn đang làm gián đoạn dịch vụ, đội có thể có chính sách xử lý khẩn riêng; không chờ một biểu mẫu đầy đủ mới được bắt đầu khôi phục.
+For example, before an item enters “Ready,” the team may require impact, urgency, reproduction steps or success criteria, an answer owner, and key dependencies. If a critical outage disrupts service, the team can have an expedited policy rather than waiting for a complete form before restoring service.
 
-**Giới hạn WIP** cũng giúp tránh khởi động quá nhiều yêu cầu chưa rõ, rồi bỏ dở vì thiếu thông tin. Khi một hạng mục bị chặn, bảng nên hiển thị rõ **câu hỏi còn thiếu, ai đang xử lý và tuổi công việc**.
+**WIP limits** also prevent starting too many unclear requirements that stall for missing info. When blocked, the board should clearly show the **missing question, owner, and item age**.
 
-### 11.3. XP: biến ví dụ thành phản hồi kỹ thuật
+### 11.3. XP: Turning Examples into Technical Feedback
 
-Các thực hành XP giúp giảm chi phí khi yêu cầu thay đổi:
+XP practices lower the cost of requirement changes:
 
-- TDD hoặc kiểm thử tự động phù hợp giúp làm rõ hành vi mong đợi và phát hiện hồi quy.
-- Tích hợp liên tục giúp lộ sớm hiểu lầm giữa các thành phần.
-- Pair programming/review tạo cơ hội chia sẻ cách hiểu và chất lượng thiết kế.
-- Refactor có kiểm thử giúp cải thiện cấu trúc khi hiểu biết phát triển.
+- TDD or appropriate automated testing clarifies expected behavior and catches regressions.
+- Continuous integration exposes misunderstandings across components early.
+- Pair programming/review spreads shared understanding and design quality.
+- Test-backed refactoring improves structure as understanding grows.
 
-Tuy nhiên, code chạy qua test không chứng minh rằng nhóm đã hiểu **đúng vấn đề của người dùng**. Vẫn phải kiểm chứng giá trị qua người dùng hoặc đại diện nghiệp vụ phù hợp.
+However, code passing tests does not prove the team understood **the right user problem**. Value still needs validation with users or appropriate business representatives.
 
-## 12. Khi yêu cầu thay đổi sau khi đã làm rõ
+## 12. When Requirements Change After Clarification
 
-Không nên coi bản mô tả yêu cầu như hợp đồng bất biến. Một khi có dữ kiện mới, nhóm cần đánh giá:
+Do not treat a requirement description as an immutable contract. Once new facts emerge, the team evaluates:
 
-1. **Nguồn thay đổi:** Phản hồi người dùng, luật mới, lỗi nghiêm trọng, kiến thức kỹ thuật mới hay yêu cầu tùy hứng?
-2. **Tác động giá trị:** Mục tiêu ban đầu còn đúng không? Trường hợp nào bị ảnh hưởng?
-3. **Độ khẩn và rủi ro:** Có tác động bảo mật, dữ liệu, tính sẵn sàng hoặc mốc bắt buộc?
-4. **Chi phí thay đổi:** Phải sửa code, test, migration, tích hợp và tài liệu nào?
-5. **Quyền quyết định:** Ai điều chỉnh Product Backlog, cam kết phát hành và rủi ro?
-6. **Kiểm chứng:** Cần bổ sung tiêu chí chấp nhận, test hoặc thí nghiệm nào?
+1. **Source of change:** User feedback, new regulation, critical bug, new technical knowledge, or arbitrary request?
+2. **Value impact:** Does the original goal still hold? Which cases are affected?
+3. **Urgency and risk:** Are security, data, availability, or hard deadlines affected?
+4. **Cost of change:** Which code, tests, migrations, integrations, and docs must change?
+5. **Decision authority:** Who adjusts the Product Backlog, release commitments, and risks?
+6. **Verification:** Which acceptance criteria, tests, or experiments need adding?
 
-### Ví dụ thay đổi trong Sprint
+### Example Change During a Sprint
 
-Sprint Goal là giúp học viên mở lại bài gần nhất. Trong Sprint, người dùng thử chỉ ra nút “Tiếp tục học” khó tìm trên điện thoại.
+The Sprint Goal is helping learners reopen their most recent lesson. During the Sprint, usability testers point out the “Resume learning” button is hard to spot on mobile.
 
-Nếu thay đổi vị trí nút là cách làm rõ hơn mục tiêu hiện tại và đội có thể kiểm thử an toàn, nhóm có thể thương lượng cập nhật kế hoạch để đạt Sprint Goal. Nếu kinh doanh yêu cầu thêm toàn bộ hệ thống điểm thưởng, đây có thể là một nhu cầu khác cần Product Owner đánh giá và sắp xếp lại Product Backlog, thay vì mở rộng bất ngờ vào Sprint.
+If moving the button clarifies the current goal and can be safely tested, the team can negotiate updating the plan to meet the Sprint Goal. If business asks to add an entire rewards-points system, that is likely a different need for the Product Owner to evaluate and order in the Product Backlog rather than injecting unexpectedly into the Sprint.
 
-Trong Scrum, **không nên tạo thay đổi làm nguy hiểm Sprint Goal**; phạm vi có thể được làm rõ và thương lượng khi có thêm kiến thức. Yêu cầu khẩn về an toàn hoặc dữ liệu phải được xử lý phù hợp với mức rủi ro và cơ chế quyết định thực tế.
+In Scrum, **no changes should be made that endanger the Sprint Goal**; scope may be clarified and negotiated as more is learned. Urgent safety or data requirements must be handled commensurate with risk and real decision mechanisms.
 
-### Cách ghi thay đổi ngắn
+### Short Change Record
 
 ~~~text
-Thông tin mới: 4/6 người dùng thử không thấy nút "Tiếp tục học" trên điện thoại.
-Ảnh hưởng: Giảm khả năng đạt mục tiêu mở lại bài nhanh.
-Giả thuyết: Đưa nút lên vùng hiển thị đầu trang sẽ dễ nhận thấy hơn.
-Quyết định: Thử phương án A trong phạm vi hiện tại, giữ tiêu chí phân quyền.
-Người quyết định ưu tiên: Product Owner; Developers chọn cách thực hiện.
-Kiểm chứng: Quan sát thao tác thử, theo dõi lỗi và kết quả sử dụng.
-Điểm xem lại: Buổi review sau khi có bản thử và dữ liệu phù hợp.
+New info: 4/6 test users did not notice the "Resume learning" button on mobile.
+Impact: Reduces likelihood of achieving quick lesson-reopening goal.
+Hypothesis: Placing the button in the top viewport makes it easier to notice.
+Decision: Try option A within current scope, keeping authorization criteria.
+Priority owner: Product Owner; Developers choose implementation.
+Verification: Observe test interaction, monitor errors and usage outcomes.
+Review point: Review session once prototype and relevant data are ready.
 ~~~
 
-Nhờ ghi quyết định, nhóm giữ được **vết thay đổi về lý do**, không phải tạo một bản tài liệu dài mới mỗi lần điều chỉnh.
+Recording decisions preserves a **trail of reasoning**, without writing a whole new specification document for every adjustment.
 
-## 13. Đo hiệu quả của việc làm rõ yêu cầu
+## 13. Measuring Clarification Effectiveness
 
-Làm rõ đúng mức không nên được đánh giá bằng số trang tài liệu, số buổi refinement hay số story point đã ước lượng. Hãy quan sát **khả năng ra quyết định và kết quả của dòng công việc**.
+Just-enough clarification should not be measured by document pages, refinement meetings, or story points estimated. Observe **decision-making effectiveness and workflow outcomes**.
 
-| Tín hiệu | Câu hỏi cần tìm hiểu | Lưu ý |
+| Signal | Questions to Investigate | Caveat |
 | --- | --- | --- |
-| **Việc bị chặn vì thiếu quyết định** | Những hạng mục nào chờ câu trả lời nghiệp vụ hoặc kỹ thuật? Chờ bao lâu? | Cần phân biệt thiếu thông tin với phụ thuộc nhân lực hoặc môi trường. |
-| **Làm lại do hiểu sai yêu cầu** | Có bao nhiêu lần sửa lớn vì hai bên hiểu khác nhau? Nguyên nhân cụ thể? | Không quy lỗi cho cá nhân; một thay đổi do học hỏi có giá trị không nhất thiết là lãng phí. |
-| **Lead time / cycle time** | Việc làm rõ có làm thời gian từ yêu cầu đến giá trị dễ dự báo hơn không? | Nêu rõ mốc bắt đầu/kết thúc và loại việc; xem phân bố, không chỉ trung bình. |
-| **Lỗi liên quan tiêu chí chấp nhận** | Có lỗi do bỏ sót quy tắc nghiệp vụ hoặc ngoại lệ quan trọng? | Gắn bằng chứng với ví dụ và test; đừng chỉ đếm lỗi. |
-| **Kết quả người dùng** | Lát cắt giao có giải quyết đúng vấn đề ban đầu? | Dựa vào hành vi, phản hồi và ngữ cảnh, không chỉ số tính năng giao. |
-| **Chi phí khám phá không tạo quyết định** | Các cuộc họp/prototype có kết thúc bằng kiến thức, lựa chọn hay cập nhật backlog? | Không cắt bỏ hoạt động học hỏi chỉ vì chưa sinh code. |
+| **Work blocked on missing decisions** | Which items wait for business or technical answers, and how long? | Distinguish missing info from staffing or environment dependencies. |
+| **Rework from misunderstood requirements** | How many major rewrites happened due to differing interpretations? Root causes? | Do not blame individuals; a change driven by valuable learning is not automatically waste. |
+| **Lead time / cycle time** | Does clarification make request-to-value timing more predictable? | Define start/end boundaries and work types; inspect distribution, not just averages. |
+| **Defects tied to acceptance criteria** | Were bugs caused by missed business rules or critical exceptions? | Tie evidence to examples and tests; do not just count bugs. |
+| **User outcomes** | Did delivered slices solve the original problem? | Base on behavior, feedback, and context, not feature count shipped. |
+| **Discovery effort without decisions** | Do meetings/prototypes end with knowledge, choices, or backlog updates? | Do not cut learning activities just because they do not immediately emit code. |
 
-### Một thí nghiệm cải tiến quy trình
+### A Process Improvement Experiment
 
-**Vấn đề:** Trong bốn Sprint gần đây, nhiều hạng mục phải dừng giữa chừng vì chưa thống nhất quy tắc lỗi.
+**Problem:** Over the past four Sprints, many items stalled mid-way because error-handling rules were not agreed upon.
 
-**Giả thuyết:** Nếu Product Owner, Developer và Tester dành một cuộc trao đổi ngắn với các ví dụ “đường thành công – ngoại lệ – lỗi” trước khi bắt đầu những story có rủi ro cao, số lần bị chặn vì thiếu quyết định sẽ giảm.
+**Hypothesis:** If the Product Owner, Developer, and Tester hold a brief conversation covering “happy path – exceptions – errors” examples before starting high-risk stories, blocks from missing decisions will drop.
 
-**Thử nghiệm:** Áp dụng cho một nhóm story trong hai Sprint; ghi rõ loại trở ngại, thời gian chờ và tỷ lệ làm lại, rồi so với bối cảnh trước đó.
+**Experiment:** Apply to a set of stories over two Sprints; record blocker types, wait times, and rework rate, then compare with prior baseline.
 
-**Quyết định sau thử:** Giữ, điều chỉnh hoặc bỏ thực hành tùy dữ liệu. Nếu nguyên nhân chính là API của nhà cung cấp không ổn định, việc tăng số cuộc họp refinement có thể không giải quyết được điểm nghẽn.
+**Post-experiment decision:** Keep, adjust, or drop the practice based on data. If the main cause is an unstable vendor API, adding more refinement meetings will not solve the bottleneck.
 
-## 14. Những ngộ nhận và sai lầm thường gặp
+## 14. Common Myths and Mistakes
 
-| Ngộ nhận | Vì sao chưa đúng | Cách thực hành tốt hơn |
+| Myth | Why It Is Wrong | Better Practice |
 | --- | --- | --- |
-| “Agile không cần yêu cầu rõ.” | Thiếu hành vi và điều kiện kiểm chứng gây làm lại, lỗi và rủi ro. | Làm rõ đến mức cần để quyết định/triển khai an toàn; tiếp tục học khi có phản hồi. |
-| “Mọi user story phải đủ chi tiết từ đầu dự án.” | Hạng mục xa thường thay đổi hoặc bị loại; chi tiết sớm có thể lãng phí. | Làm rõ dần theo mức gần thực hiện và rủi ro. |
-| “Story nào cũng phải có Definition of Ready cứng.” | Definition of Ready không phải yêu cầu bắt buộc của Scrum; dễ thành cổng thủ tục. | Dùng thỏa thuận nhóm linh hoạt và tập trung vào thông tin thật sự cần. |
-| “Một câu As a–I want–So that là đủ.” | Một câu không giải quyết quy tắc, ví dụ hay bất định. | Dùng 3C: mô tả, trao đổi và xác nhận bằng ví dụ/tiêu chí. |
-| “Cứ viết nhiều test case là hiểu đúng.” | Test có thể xác nhận một hành vi sai mục tiêu người dùng. | Kiểm chứng giả thuyết giá trị song song với hành vi kỹ thuật. |
-| “Bất kỳ câu hỏi chưa trả lời nào cũng phải chặn story.” | Có câu hỏi có thể học sau mà không làm nguy hiểm lát cắt hiện tại. | Phân loại theo ảnh hưởng quyết định, rủi ro và chi phí trì hoãn. |
-| “Spike là cách kéo dài nghiên cứu cho chắc.” | Không có thời hạn và đầu ra rõ sẽ khó chuyển thành giá trị. | Timebox spike, nêu câu hỏi và tiêu chí quyết định sau kết quả. |
-| “Đã thống nhất yêu cầu thì không được đổi.” | Phản hồi mới có thể làm giả định ban đầu sai. | Đánh giá tác động, cập nhật backlog và cam kết theo quyền quyết định. |
-| “Chia nhỏ theo tầng kỹ thuật là đã có increment.” | Chưa chắc người dùng có luồng hoàn chỉnh để thử. | Ưu tiên lát cắt theo hành vi người dùng và chất lượng xuyên suốt. |
-| “Làm rõ đúng lúc có nghĩa chờ tới phút cuối.” | Rủi ro lớn, phê duyệt và phụ thuộc bên ngoài cần được phát hiện sớm. | Phân tích sớm những quyết định khó đảo ngược; để lại chi tiết không cấp thiết. |
+| “Agile doesn’t need clear requirements.” | Missing behavior and verification criteria causes rework, defects, and risk. | Clarify enough to decide/implement safely; keep learning from feedback. |
+| “Every user story must be fully detailed from project start.” | Distant items often change or get dropped; premature detail wastes effort. | Clarify progressively based on proximity to work and risk. |
+| “Every story must pass a rigid Definition of Ready.” | Definition of Ready is not a Scrum mandate; easily turns into a bureaucratic gate. | Use flexible team agreements focused on truly needed info. |
+| “One As-a–I-want–So-that sentence is enough.” | A single sentence cannot resolve rules, examples, or uncertainties. | Use 3 Cs: card, conversation, and confirmation via examples/criteria. |
+| “Writing lots of test cases means we understood right.” | Tests can verify behavior that misses the user goal. | Validate value hypotheses alongside technical behavior. |
+| “Any unanswered question must block the story.” | Some questions can be learned later without endangering the current slice. | Triage by decision impact, risk, and cost of delay. |
+| “A spike is a way to keep researching until certain.” | Without a timebox and clear output, it rarely converts to value. | Timebox the spike, state the question, and define post-result decision criteria. |
+| “Once requirements are agreed, they cannot change.” | New feedback can invalidate initial assumptions. | Assess impact, update backlog and commitments per decision authority. |
+| “Splitting by technical layer yields an increment.” | Users may lack a complete flow to test. | Prefer slicing by user behavior and end-to-end quality. |
+| “Just-in-time clarification means waiting until the last minute.” | Major risks, approvals, and external dependencies need early discovery. | Analyze hard-to-reverse decisions early; defer non-urgent details. |
 
-## 15. Bài tập thực hành
+## 15. Practice Exercises
 
-### Bài tập 1 — Mức làm rõ theo quyết định
+### Exercise 1 — Clarification Depth by Decision
 
-Một người quản lý yêu cầu “Thêm chức năng nhắc học để giảm bỏ dở khóa học” nhưng dự án chỉ có thể bắt đầu tính năng này sau khoảng hai tháng.
+A manager asks to “Add study reminders to reduce course dropouts,” yet the team can only start building this feature in about two months.
 
-**Yêu cầu:** Viết hai nhóm câu hỏi: (a) những câu hỏi cần trả lời **ngay** để quyết định cơ hội có đáng ưu tiên; (b) những câu hỏi có thể giải quyết **gần lúc bắt đầu triển khai**.
+**Prompt:** Write two sets of questions: (a) questions needing answers **now** to decide if the opportunity deserves priority; (b) questions resolvable **closer to implementation**.
 
-**Gợi ý:** Ngay lúc này cần biết nhóm học viên nào bỏ dở, nguyên nhân nào đã được quan sát, tác động mong muốn, rủi ro quyền riêng tư và thứ tự với cơ hội khác. Chi tiết mẫu thông báo, vị trí nút hoặc từng kịch bản lỗi có thể tiếp tục làm rõ khi giải pháp được chọn; riêng nghĩa vụ đồng ý nhận thông báo cần nhận diện từ sớm.
+**Hint:** Right now you need to know which learner segments drop out, observed causes, expected impact, privacy risks, and priority vs. other opportunities. Notification templates, button placement, or individual error scenarios can be refined once selected; opt-in consent obligations, however, should be spotted early.
 
-### Bài tập 2 — Tìm câu hỏi làm thay đổi quyết định
+### Exercise 2 — Finding Decision-Changing Questions
 
-Backlog có story “Cho phép học viên tải video xuống điện thoại”. Nhóm mới có hai dữ kiện: nhiều học viên học khi di chuyển; bản quyền nội dung thay đổi theo khóa học.
+The backlog has a story “Allow learners to download videos to mobile.” The team currently has two facts: many learners study while commuting; content licensing varies by course.
 
-**Yêu cầu:** Viết ít nhất sáu câu hỏi, phân loại thành (1) giá trị, (2) chất lượng/vận hành, (3) nghĩa vụ/rủi ro. Chọn ba câu cần trả lời trước khi xây bản thử đầu tiên và giải thích.
+**Prompt:** Write at least six questions categorized into (1) value, (2) quality/operations, (3) obligations/risks. Pick three that must be answered before building the first prototype and explain why.
 
-**Gợi ý:** Có bao nhiêu người thường mất mạng? Có nội dung nào được phép tải? Dữ liệu lưu trong bao lâu? Quyền truy cập bị thu hồi xử lý ra sao? Dung lượng và chi phí thế nào? Làm sao quan sát lỗi tải?
+**Hint:** How many users actually lose connectivity? Which content is permitted for download? How long is data retained? How is revoked access handled? What are storage and bandwidth costs? How are download failures observed?
 
-### Bài tập 3 — Viết lại yêu cầu bằng ví dụ
+### Exercise 3 — Rewriting a Requirement with Examples
 
-Yêu cầu ban đầu:
+Initial requirement:
 
-> “Hệ thống phải tự động đồng bộ tiến độ thật nhanh và chính xác.”
+> “The system must automatically sync progress very fast and accurately.”
 
-**Yêu cầu:** Viết một user story và ít nhất bốn tình huống Given–When–Then (thành công, chưa có tiến độ, lỗi mạng, khác tài khoản). Chỉ ra một giả định còn mở về quy tắc xung đột mà chưa nên tự ý kết luận.
+**Prompt:** Write one user story and at least four Given–When–Then scenarios (success, no prior progress, network error, different account). Identify one open assumption about conflict rules that should not be assumed arbitrarily.
 
-**Gợi ý:** Không tự chọn ngưỡng “nhanh” khi chưa biết thiết bị, tải và mục tiêu. Trình bày cách sẽ xác nhận tiêu chí hiệu năng với các bên liên quan.
+**Hint:** Do not invent a “fast” threshold without knowing devices, load, and goals. Show how performance criteria will be confirmed with stakeholders.
 
-### Bài tập 4 — Đánh giá có nên bắt đầu Sprint Item
+### Exercise 4 — Evaluating Whether to Start a Sprint Item
 
-Một story có mục tiêu người dùng rõ, luồng chính đã được xác nhận, nhưng quy tắc xử lý giao dịch thanh toán gửi lại chưa được thống nhất. Product Owner muốn bắt đầu vì “chỉ còn một trường hợp nhỏ”.
+A story has a clear user goal and confirmed main flow, but retry handling for payment transactions is not yet agreed. The Product Owner wants to start because “it’s just one small edge case.”
 
-**Yêu cầu:** Phân tích rủi ro, đề xuất câu hỏi và bằng chứng cần có, quyết định có thể bắt đầu phần nào trước khi giải đáp. Nêu cách giữ tiến độ mà không đánh đổi tính toàn vẹn giao dịch.
+**Prompt:** Analyze the risk, propose needed questions and evidence, and decide what can start before it is answered. Explain how to keep progress moving without trading away transaction integrity.
 
-**Gợi ý:** Gửi lại yêu cầu có thể tạo thanh toán trùng hoặc cấp quyền học sai; đó là rủi ro cốt lõi. Đội có thể thực hiện hoạt động khám phá, test contract, hoặc lát cắt độc lập không đi vào luồng thanh toán nguy hiểm; không đánh dấu increment hoàn tất nếu tiêu chí an toàn chưa đạt.
+**Hint:** Retrying requests can cause duplicate charges or wrongful course access; that is a core risk. The team can run discovery, contract tests, or an independent slice outside the risky payment path; never mark an increment done while safety criteria fail.
 
-### Bài tập 5 — Tổ chức một cuộc refinement 20 phút
+### Exercise 5 — Running a 20-Minute Refinement Session
 
-Chia vai Product Owner, Developer, Tester và người dùng đại diện. Lấy story “Học viên tiếp tục bài trên thiết bị khác”.
+Assign roles: Product Owner, Developer, Tester, and user representative. Take the story “Learner resumes lesson on another device.”
 
-1. Phút 1–3: làm rõ quyết định cần ra và outcome.
-2. Phút 4–9: thảo luận ví dụ luồng chính và ngoại lệ quan trọng.
-3. Phút 10–14: ghi giả định, rủi ro/phụ thuộc và câu hỏi chưa có lời giải.
-4. Phút 15–18: chọn lát cắt nhỏ nhất có thể kiểm chứng, xác nhận tiêu chí bắt đầu.
-5. Phút 19–20: ghi quyết định, người phụ trách và thời điểm xem lại.
+1. Minutes 1–3: clarify the decision to make and desired outcome.
+2. Minutes 4–9: discuss main-flow and critical exception examples.
+3. Minutes 10–14: record assumptions, risks/dependencies, and unanswered questions.
+4. Minutes 15–18: choose the smallest verifiable slice and confirm starting criteria.
+5. Minutes 19–20: log decisions, owners, and review timing.
 
-**Tiêu chí đánh giá:** Sau cuộc trao đổi, người không dự họp vẫn hiểu **quyết định gì đã được đưa ra, bằng chứng nào hỗ trợ và điều gì còn mở**. Không chấm điểm theo số trang tài liệu.
+**Evaluation criterion:** After the discussion, someone who missed the meeting can still understand **what decision was made, what evidence supports it, and what remains open**. Do not grade by document page count.
 
-## 16. Checklist trước quyết định sắp tới
+## 16. Checklist Before the Upcoming Decision
 
-Không cần điền mọi mục cho mọi yêu cầu; chọn những câu hỏi liên quan đến mức rủi ro và loại quyết định.
+You do not need to complete every item for every requirement; pick questions relevant to risk level and decision type.
 
-- [ ] Tôi có nêu rõ **quyết định sắp tới** là đầu tư, ưu tiên, triển khai, kiểm thử hay phát hành?
-- [ ] Có biết người dùng, vấn đề, giá trị/outcome và liên hệ với mục tiêu sản phẩm?
-- [ ] Có phân biệt dữ kiện đã quan sát, giả định, câu hỏi mở và rủi ro?
-- [ ] Những câu hỏi chưa trả lời có thể **làm đổi quyết định, kiến trúc, chi phí hoặc an toàn** đã được ưu tiên xử lý?
-- [ ] Người có thông tin và quyền quyết định đã tham gia ở mức cần thiết?
-- [ ] Với phần sắp triển khai, có ví dụ luồng chính, ngoại lệ quan trọng và tiêu chí chấp nhận đủ để kiểm chứng?
-- [ ] Có làm rõ điều kiện bảo mật, dữ liệu, hiệu năng, vận hành, hợp đồng hoặc kiểm định khi liên quan?
-- [ ] Yêu cầu có thể chia thành lát cắt giá trị đủ nhỏ mà vẫn đáp ứng chất lượng?
-- [ ] Việc chưa biết có phương án tìm hiểu cụ thể: phỏng vấn, prototype, spike, test hay thử nghiệm?
-- [ ] Quyết định và lý do được ghi ở nơi nhóm tra cứu được; có người chịu trách nhiệm và thời điểm xem lại?
+- [ ] Have I stated clearly whether the **upcoming decision** is investment, prioritization, implementation, testing, or release?
+- [ ] Are users, problem, value/outcome, and product-goal alignment known?
+- [ ] Are observed facts, assumptions, open questions, and risks separated?
+- [ ] Are unanswered questions that could **change decisions, architecture, cost, or safety** prioritized?
+- [ ] Have people with information and decision authority participated as needed?
+- [ ] For work about to be built, are main flow, key exceptions, and verifiable acceptance criteria ready?
+- [ ] Are security, data, performance, operational, contract, or compliance conditions clarified where relevant?
+- [ ] Can the requirement be split into a small enough value slice while maintaining quality?
+- [ ] Do unknowns have a concrete investigation plan: interview, prototype, spike, test, or experiment?
+- [ ] Are decisions and rationale recorded where the team can look them up, with an owner and review point?
 
-## 17. Tổng kết
+## 17. Summary
 
-**Làm rõ yêu cầu đúng mức** là một kỹ năng ra quyết định trong Agile: thu thập đủ thông tin để hành động có trách nhiệm ở thời điểm hiện tại, đồng thời giữ khả năng học hỏi và thay đổi khi có phản hồi mới.
+**Clarifying requirements just enough** is a decision-making skill in Agile: gather sufficient information to act responsibly right now while preserving the ability to learn and adapt from new feedback.
 
-- **Nói rõ quyết định trước khi yêu cầu chi tiết:** làm rõ để đầu tư, để ưu tiên, để triển khai hay để xác nhận/phát hành.
-- **Làm rõ theo rủi ro:** yêu cầu liên quan đến dữ liệu, tiền bạc, an toàn, pháp lý và phụ thuộc khó đảo ngược cần được chuẩn bị sớm hơn.
-- **Dùng ví dụ và hội thoại:** user story, 3C, Three Amigos, tiêu chí chấp nhận và phép thử giúp mọi người có cùng cách hiểu.
-- **Chia nhỏ theo giá trị:** lát cắt hoàn chỉnh giúp kiểm tra giả thuyết bằng increment, trong khi spike/prototype giúp giải quyết bất định.
-- **Gắn với dòng công việc:** Scrum hỗ trợ refinement và phản hồi qua Sprint; Kanban làm rõ chính sách kéo việc và trở ngại; thực hành XP giúp kiểm tra thay đổi an toàn.
-- **Không nhầm chắc chắn với chi tiết:** một tài liệu dài vẫn có thể sai; điều quan trọng là bằng chứng, những giả định còn mở và hành động tiếp theo.
+- **State the decision before asking for details:** clarify for investment, prioritization, implementation, or verification/release.
+- **Clarify by risk:** requirements involving data, money, safety, compliance, and hard-to-reverse dependencies need earlier preparation.
+- **Use examples and conversation:** user stories, 3 Cs, Three Amigos, acceptance criteria, and experiments build shared understanding.
+- **Split by value:** complete slices test hypotheses through increments, while spikes/prototypes resolve uncertainty.
+- **Connect to workflow:** Scrum supports refinement and feedback via Sprints; Kanban highlights pull policies and blockers; XP practices verify changes safely.
+- **Do not confuse certainty with detail:** a long document can still be wrong; what matters is evidence, open assumptions, and next actions.
 
-Khi đứng trước một yêu cầu chưa hoàn chỉnh, hãy tự hỏi: **“Để đưa ra quyết định sắp tới một cách an toàn và có cơ sở, điều gì nhất thiết phải biết ngay, điều gì cần kiểm chứng và điều gì có thể tiếp tục học sau?”**
+When facing an incomplete requirement, ask yourself: **“To make the upcoming decision safely and on solid ground, what must we know right now, what needs validation, and what can we continue learning later?”**

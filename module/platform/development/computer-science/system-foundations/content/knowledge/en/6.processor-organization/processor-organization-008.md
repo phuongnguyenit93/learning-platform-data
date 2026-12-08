@@ -1,123 +1,123 @@
-# Đa luồng đồng thời trên phần cứng và giới hạn chia sẻ tài nguyên
+# Simultaneous Hardware Multithreading and Resource Sharing Limits
 
-Một bộ xử lý hiện đại có thể chạy nhiều luồng phần mềm đồng thời nhờ nhiều lõi CPU, nhiều ngữ cảnh phần cứng trên một lõi hoặc kết hợp cả hai. Tuy nhiên, số luồng có thể chạy không đồng nghĩa với số luồng có thể sử dụng tài nguyên độc lập. Các luồng trên cùng một lõi hoặc cùng một socket có thể chia sẻ pipeline, đơn vị thực thi, cache, TLB, băng thông bộ nhớ và nhiều cấu trúc vi kiến trúc khác.
+A modern processor can run multiple software threads concurrently via multiple CPU cores, multiple hardware contexts on a single core, or a combination of both. However, the number of threads that can run does not mean the number of threads that can use resources independently. Threads on the same core or same socket can share pipelines, execution units, caches, TLBs, memory bandwidth, and many other microarchitectural structures.
 
-**Đa luồng đồng thời trên phần cứng (hardware multithreading)** cho phép một lõi duy trì trạng thái của nhiều luồng phần cứng và chọn lệnh từ các luồng đó để đưa vào pipeline. Kỹ thuật này giúp tận dụng các khe thực thi khi một luồng bị chờ dữ liệu, phụ thuộc lệnh hoặc sự kiện khác. **Simultaneous multithreading (SMT)** là một dạng trong đó lệnh từ nhiều luồng phần cứng có thể cùng được phát hành hoặc thực thi trong một chu kỳ, nếu tài nguyên và điều kiện phụ thuộc cho phép.
+**Hardware multithreading** allows a core to maintain the state of multiple hardware threads and select instructions from those threads to feed into the pipeline. This technique helps utilize execution slots when one thread stalls waiting for data, instruction dependencies, or other events. **Simultaneous multithreading (SMT)** is a form in which instructions from multiple hardware threads can be issued or executed in the same cycle, provided resources and dependency rules permit.
 
-Lợi ích của đa luồng phần cứng luôn chịu giới hạn bởi tài nguyên dùng chung. Hai luồng cùng chạy trên một lõi SMT có thể tăng throughput tổng, nhưng mỗi luồng thường không đạt hiệu năng như khi chạy một mình trên lõi đó. Khi nhiều luồng cùng truy cập cache hoặc DRAM, contention có thể làm latency tăng và throughput giảm.
+The benefits of hardware multithreading are always bounded by shared resources. Two threads running together on an SMT core can increase aggregate throughput, yet each thread generally does not achieve the same performance as running alone on that core. When multiple threads access caches or DRAM simultaneously, contention can raise latency and reduce throughput.
 
-Bài học này phân biệt luồng phần mềm, lõi vật lý và ngữ cảnh phần cứng; giải thích coarse-grained, fine-grained multithreading và SMT; phân tích những tài nguyên được chia sẻ hoặc phân vùng; rồi chỉ ra giới hạn do cache, TLB, execution units, băng thông bộ nhớ, NUMA và hệ điều hành. Người học sẽ biết cách đọc topology CPU, chọn số worker, đo throughput/latency và xác định khi nào thêm luồng có ích.
+This lesson distinguishes software threads, physical cores, and hardware contexts; explains coarse-grained, fine-grained multithreading, and SMT; analyzes which resources are shared or partitioned; and points out limits from caches, TLBs, execution units, memory bandwidth, NUMA, and the operating system. Learners will know how to inspect CPU topology, choose worker counts, measure throughput/latency, and determine when adding threads helps.
 
-## 1. Ba khái niệm cần phân biệt
+## 1. Three Concepts to Distinguish
 
-### 1.1. Luồng phần mềm (software thread)
+### 1.1. Software Thread
 
-Luồng phần mềm là đơn vị thực thi được hệ điều hành hoặc runtime quản lý. Một tiến trình có thể có một hoặc nhiều luồng. Mỗi luồng có trạng thái thực thi riêng như program counter, stack và tập thanh ghi được lưu khi chuyển ngữ cảnh.
+A software thread is a unit of execution managed by the operating system or runtime. A process can have one or more threads. Each thread has its own execution state such as a program counter, stack, and register set saved during context switches.
 
-Luồng phần mềm có thể:
+A software thread can:
 
-- Chạy trên một lõi CPU khi được scheduler cấp thời gian.
-- Bị tạm dừng và tiếp tục trên lõi khác.
-- Chờ I/O, khóa, timer hoặc sự kiện.
-- Được runtime quản lý trong thread pool hoặc task scheduler.
+- Run on a CPU core when granted time by the scheduler.
+- Be paused and resumed on another core.
+- Wait on I/O, locks, timers, or events.
+- Be managed by a runtime in a thread pool or task scheduler.
 
-Số lượng software thread có thể lớn hơn số lõi CPU. Điều đó không có nghĩa mọi luồng đều chạy tại cùng một thời điểm.
+The number of software threads can exceed the number of CPU cores. That does not mean every thread runs at the exact same moment.
 
-### 1.2. Lõi vật lý (physical core)
+### 1.2. Physical Core
 
-Lõi vật lý là một đơn vị xử lý có các thành phần vi kiến trúc như pipeline, bộ giải mã lệnh, đơn vị thực thi, load/store unit và các cấu trúc cache nhất định. Cấu hình chính xác phụ thuộc thiết kế CPU.
+A physical core is a processing unit containing microarchitectural components such as pipelines, instruction decoders, execution units, load/store units, and certain cache structures. Exact configuration depends on the CPU design.
 
-Một lõi có thể hỗ trợ một hoặc nhiều hardware thread context. Nếu chỉ hỗ trợ một context, tại một thời điểm lõi thường chọn lệnh từ một luồng phần cứng. Nếu hỗ trợ SMT, lõi có thể duy trì nhiều context và khai thác lệnh từ nhiều luồng.
+A core may support one or multiple hardware thread contexts. If it supports only one context, at any moment the core typically draws instructions from one hardware thread. If it supports SMT, the core can maintain multiple contexts and draw instructions from multiple threads.
 
-### 1.3. Luồng phần cứng (hardware thread context)
+### 1.3. Hardware Thread Context
 
-Hardware thread context là trạng thái kiến trúc mà CPU cần để tiếp tục một luồng: program counter, trạng thái thanh ghi và một số trạng thái điều khiển. Hệ điều hành thường nhìn mỗi context có thể lập lịch như một logical CPU hoặc logical processor.
+A hardware thread context is the architectural state the CPU needs to continue a thread: program counter, register state, and certain control state. The operating system usually sees each schedulable context as a logical CPU or logical processor.
 
-Một CPU có 8 lõi vật lý và 2 hardware thread trên mỗi lõi có thể hiển thị 16 logical processors. Con số 16 mô tả số ngữ cảnh phần cứng có thể được hệ điều hành lập lịch; nó không có nghĩa CPU có 16 lõi vật lý độc lập.
+A CPU with 8 physical cores and 2 hardware threads per core may expose 16 logical processors. The number 16 describes the number of hardware contexts the OS can schedule; it does not mean the CPU has 16 independent physical cores.
 
-Sơ đồ đánh số logical processor trong ví dụ chỉ để minh họa. Số thứ tự thực tế do firmware và hệ điều hành trình bày, không nhất thiết xếp hai SMT siblings cạnh nhau.
+Logical processor numbering diagrams in examples are purely illustrative. Actual numbering is presented by firmware and the OS and does not necessarily place two SMT siblings adjacent to each other.
 
-### 1.4. So sánh
+### 1.4. Comparison
 
-| Khái niệm | Được quản lý bởi | Vai trò |
+| Concept | Managed By | Role |
 |---|---|---|
-| Software thread | Hệ điều hành hoặc runtime | Đơn vị công việc của chương trình |
-| Physical core | Thiết kế phần cứng | Cung cấp pipeline và tài nguyên xử lý |
-| Hardware thread context | CPU và hệ điều hành | Trạng thái luồng mà lõi có thể luân phiên hoặc đồng thời khai thác |
-| Logical processor | Hệ điều hành nhìn thấy | Đơn vị CPU scheduler có thể chọn để chạy software thread |
+| Software thread | Operating system or runtime | Unit of program work |
+| Physical core | Hardware design | Provides pipelines and processing resources |
+| Hardware thread context | CPU and operating system | Thread state a core can interleave or concurrently exploit |
+| Logical processor | Visible to operating system | Unit the CPU scheduler can pick to run a software thread |
 
-Không nên đồng nhất số software thread, số logical processor và số physical core. Chúng mô tả các lớp khác nhau.
+Do not equate the number of software threads, logical processors, and physical cores. They describe different layers.
 
-## 2. Vì sao một lõi cần hỗ trợ nhiều luồng phần cứng?
+## 2. Why Does a Core Support Multiple Hardware Threads?
 
-Pipeline CPU có thể bị chờ dù chương trình vẫn còn nhiều lệnh cần thực hiện. Một số nguyên nhân:
+A CPU pipeline can stall even when the program still has many instructions left to execute. Some causes:
 
-- **Data dependency:** lệnh sau cần kết quả của lệnh trước chưa hoàn tất.
-- **Cache miss:** dữ liệu chưa có trong cache và phải lấy từ tầng thấp hơn.
-- **TLB miss hoặc page walk:** cần dịch địa chỉ trước khi truy cập dữ liệu.
-- **Branch misprediction:** CPU phải loại bỏ một phần công việc đã thực hiện sai hướng và nạp lại lệnh.
-- **Memory ordering hoặc fence:** lệnh phải chờ các điều kiện thứ tự bộ nhớ.
-- **Resource contention:** lệnh chưa có đơn vị thực thi hoặc queue phù hợp.
+- **Data dependency:** a later instruction needs an uncompleted earlier instruction's result.
+- **Cache miss:** data is absent from cache and must be fetched from a lower tier.
+- **TLB miss or page walk:** address translation is needed before accessing data.
+- **Branch misprediction:** the CPU must discard mis-speculated work and refill instructions.
+- **Memory ordering or fence:** an instruction must wait on memory ordering constraints.
+- **Resource contention:** an instruction lacks a suitable execution unit or queue slot.
 
-Nếu lõi chỉ có một hardware thread context, một số chu kỳ có thể không tạo ra tiến triển hữu ích cho luồng đó. Với nhiều context, CPU có thể chọn lệnh từ luồng khác trong khi luồng đầu đang chờ.
+If the core has only one hardware thread context, some cycles may produce no useful progress for that thread. With multiple contexts, the CPU can pick instructions from another thread while the first waits.
 
-Mục tiêu của hardware multithreading là tăng mức sử dụng tài nguyên có sẵn bằng cách tận dụng song song giữa các luồng. Nó không làm một lệnh đơn lẻ tự chạy nhanh hơn và không loại bỏ độ trễ bộ nhớ.
+The goal of hardware multithreading is to raise utilization of available resources by exploiting thread-level parallelism. It does not make an individual instruction run faster on its own and does not eliminate memory latency.
 
-## 3. Các kiểu hardware multithreading
+## 3. Types of Hardware Multithreading
 
-Ba mô hình thường dùng để giải thích cách CPU chuyển giữa các luồng phần cứng:
+Three models are commonly used to explain how a CPU switches among hardware threads:
 
 - Coarse-grained multithreading.
-- Fine-grained hoặc interleaved multithreading.
+- Fine-grained or interleaved multithreading.
 - Simultaneous multithreading (SMT).
 
-Tên gọi và cách triển khai cụ thể có thể khác nhau giữa các kiến trúc; đây là các mô hình khái niệm.
+Specific names and implementations may differ across architectures; these are conceptual models.
 
-### 3.1. Coarse-grained multithreading
+### 3.1. Coarse-Grained Multithreading
 
-Coarse-grained multithreading thường chạy một luồng trên pipeline trong một khoảng thời gian. Khi luồng đó gặp stall dài, chẳng hạn cache miss tốn nhiều thời gian, CPU chuyển sang một hardware thread khác.
+Coarse-grained multithreading typically runs one thread on the pipeline for an interval. When that thread hits a long stall, such as a costly cache miss, the CPU switches to another hardware thread.
 
-    Thời gian ---->
+    Time ---->
     Thread A: A A A A [stall]           A A
     Thread B:                 B B B B B
 
-Ưu điểm:
+Advantages:
 
-- Có thể che giấu stall dài bằng cách chạy luồng khác.
-- Cơ chế chuyển luồng có thể đơn giản hơn SMT trong một số thiết kế.
-- Một luồng đang chạy có thể sử dụng phần lớn tài nguyên lõi trong khoảng thời gian của nó.
+- Can hide long stalls by running another thread.
+- Thread-switching mechanism can be simpler than SMT in some designs.
+- An active thread can use most core resources during its slice.
 
-Hạn chế:
+Limitations:
 
-- Không nhất thiết khai thác được các khe trống ngắn giữa những lệnh liên tiếp.
-- Chuyển luồng có thể làm pipeline phải nạp lại hoặc mất một phần trạng thái vi kiến trúc.
-- Nếu không có stall dài, luồng khác có thể ít cơ hội chạy.
+- Does not necessarily exploit short gaps between consecutive instructions.
+- Switching threads may require refilling the pipeline or losing some microarchitectural state.
+- If no long stall occurs, other threads may get little chance to run.
 
-### 3.2. Fine-grained hoặc interleaved multithreading
+### 3.2. Fine-Grained or Interleaved Multithreading
 
-Fine-grained multithreading chuyển luồng thường xuyên, có thể theo chu kỳ hoặc theo từng nhóm lệnh. CPU chọn một luồng khác ở các chu kỳ kế tiếp để giảm khả năng pipeline bị dừng vì một luồng chờ.
+Fine-grained multithreading switches threads frequently, potentially every cycle or instruction group. The CPU selects a different thread on consecutive cycles to reduce pipeline stalls caused by a waiting thread.
 
-    Chu kỳ:       1  2  3  4  5  6  7  8
+    Cycle:        1  2  3  4  5  6  7  8
     Thread:       A  B  C  A  B  C  A  B
     Issue slot:   *  *  *  *  *  *  *  *
 
-Ưu điểm:
+Advantages:
 
-- Có thể che giấu nhiều dạng latency bằng cách luân phiên luồng.
-- Giảm phụ thuộc vào việc một luồng đơn lẻ luôn có lệnh sẵn sàng.
-- Có thể giữ pipeline hoạt động đều khi các luồng có hành vi khác nhau.
+- Can hide many forms of latency by rotating threads.
+- Reduces reliance on a single thread always having ready instructions.
+- Can keep the pipeline steadily active when threads exhibit different behaviors.
 
-Hạn chế:
+Limitations:
 
-- Một luồng đơn lẻ có thể tiến triển chậm hơn vì chỉ được chọn theo lượt.
-- Nếu mọi luồng cùng chờ cùng loại tài nguyên, lợi ích giảm.
-- Cần đủ số luồng độc lập và trạng thái phần cứng để luân phiên.
+- A single thread may progress slower because it is only selected in turn.
+- If all threads wait on the same resource type, benefit diminishes.
+- Requires enough independent threads and hardware state to interleave.
 
-### 3.3. Simultaneous multithreading (SMT)
+### 3.3. Simultaneous Multithreading (SMT)
 
-SMT cho phép CPU khai thác lệnh từ nhiều hardware thread context trong cùng một chu kỳ. Các lệnh được chọn vẫn phải thỏa phụ thuộc dữ liệu, giới hạn issue width, cổng thực thi và những quy tắc của vi kiến trúc.
+SMT allows the CPU to draw instructions from multiple hardware thread contexts in the same cycle. Selected instructions must still satisfy data dependencies, issue width limits, execution ports, and microarchitectural rules.
 
-    Một lõi SMT
+    One SMT core
     +----------------------------------+
     | Thread A state | Thread B state  |
     +----------------------------------+
@@ -132,198 +132,198 @@ SMT cho phép CPU khai thác lệnh từ nhiều hardware thread context trong c
                    v
               Cache / Memory
 
-SMT có thể tăng throughput tổng nếu một luồng chưa sử dụng hết tài nguyên lõi và luồng khác có thể lấp các khe còn trống. Nhưng hai luồng cũng có thể tranh chấp execution ports, cache, load/store queue hoặc băng thông bộ nhớ.
+SMT can raise aggregate throughput if one thread does not saturate core resources and another thread fills remaining slots. However, two threads can also contend for execution ports, caches, load/store queues, or memory bandwidth.
 
-### 3.4. So sánh các mô hình
+### 3.4. Comparing the Models
 
-| Mô hình | Cách chọn luồng | Cơ hội che giấu latency | Khả năng tranh chấp cùng chu kỳ |
+| Model | Thread Selection Method | Latency-Hiding Opportunity | Same-Cycle Contention Potential |
 |---|---|---|---|
-| Coarse-grained | Chuyển khi gặp stall dài | Tốt với stall dài | Thường một luồng phát lệnh tại một thời điểm theo mô hình đơn giản |
-| Fine-grained | Luân phiên thường xuyên | Có thể che giấu stall ngắn và dài | Thường luân phiên thay vì trộn lệnh nhiều luồng trong cùng chu kỳ |
-| SMT | Có thể chọn lệnh từ nhiều luồng cùng chu kỳ | Tận dụng song song giữa các luồng | Có, nhiều luồng dùng chung tài nguyên lõi đồng thời |
+| Coarse-grained | Switches on long stalls | Good for long stalls | Usually one thread issues at a time in the simple model |
+| Fine-grained | Rotates frequently | Can hide short and long stalls | Usually alternates rather than mixing threads in the same cycle |
+| SMT | Can pick instructions from multiple threads in the same cycle | Exploits inter-thread parallelism | Yes, multiple threads share core resources concurrently |
 
-SMT là mô hình phổ biến trong CPU máy chủ và desktop hiện đại, nhưng không phải mọi CPU đều hỗ trợ hoặc bật SMT. Cần kiểm tra thông tin của bộ xử lý và hệ điều hành đang dùng.
+SMT is common in modern server and desktop CPUs, though not every CPU supports or enables SMT. Inspect the processor and OS details on the system in use.
 
-## 4. SMT không giống việc có thêm lõi vật lý
+## 4. SMT Is Not the Same as Having Extra Physical Cores
 
-Giả sử một CPU có 4 lõi vật lý và SMT 2-way. Hệ điều hành có thể hiển thị 8 logical processors.
+Suppose a CPU has 4 physical cores and 2-way SMT. The operating system may show 8 logical processors.
 
     Physical core 0: Logical CPU 0, 1
     Physical core 1: Logical CPU 2, 3
     Physical core 2: Logical CPU 4, 5
     Physical core 3: Logical CPU 6, 7
 
-Hai logical CPU cùng một cặp thường chia sẻ nhiều tài nguyên trong cùng physical core. Chúng không có hai pipeline độc lập hoàn toàn.
+Two logical CPUs in the same pair usually share many resources inside the same physical core. They do not have two completely independent pipelines.
 
-Nếu workload cần nhiều phép tính trên cùng một loại execution unit, hai sibling thread có thể tranh chấp và không tăng throughput đáng kể. Nếu một thread thường chờ cache miss còn thread kia có nhiều lệnh độc lập, SMT có thể tận dụng tài nguyên đang rảnh và cải thiện tổng throughput.
+If a workload requires heavy computation on the same type of execution unit, two sibling threads may contend and barely increase throughput. If one thread often waits on cache misses while the other has many independent instructions, SMT can utilize idle resources and improve total throughput.
 
-Mức tăng hiệu năng không cố định. Nó phụ thuộc vi kiến trúc, loại lệnh, working set, số luồng, trạng thái CPU và workload.
+Performance gains are not fixed. They depend on microarchitecture, instruction mix, working set, thread count, CPU state, and workload.
 
-## 5. Trạng thái riêng và tài nguyên dùng chung
+## 5. Private State and Shared Resources
 
-Để chạy nhiều hardware thread, CPU cần giữ trạng thái kiến trúc riêng cho từng context, nhưng không nhân đôi toàn bộ lõi.
+To run multiple hardware threads, the CPU must keep separate architectural state for each context without duplicating the entire core.
 
-### 5.1. Những trạng thái thường được duy trì riêng
+### 5.1. State Typically Maintained Privately
 
-Tùy kiến trúc, mỗi hardware thread có thể có trạng thái riêng như:
+Depending on the architecture, each hardware thread can have private state such as:
 
-- Program counter hoặc instruction pointer.
-- Trạng thái thanh ghi kiến trúc.
-- Stack pointer và một số thanh ghi điều khiển.
-- Trạng thái exception/interrupt cần cho context.
-- Một phần metadata nhận diện luồng trong pipeline.
+- Program counter or instruction pointer.
+- Architectural register state.
+- Stack pointer and certain control registers.
+- Exception/interrupt state needed for the context.
+- Partial metadata identifying the thread inside the pipeline.
 
-Các trạng thái này cho phép hệ điều hành thấy các logical processor khác nhau và khôi phục đúng luồng khi lập lịch.
+This state allows the OS to see distinct logical processors and resume the right thread upon scheduling.
 
-### 5.2. Những tài nguyên có thể được chia sẻ
+### 5.2. Resources That May Be Shared
 
-Tài nguyên có thể chia sẻ hoặc phân vùng giữa các hardware thread:
+Resources that can be shared or partitioned among hardware threads:
 
 - Instruction fetch/decode bandwidth.
-- Micro-op cache hoặc instruction queue.
-- Reorder buffer và scheduler/issue queue.
+- Micro-op cache or instruction queue.
+- Reorder buffer and scheduler/issue queue.
 - Physical register file.
-- Execution ports và arithmetic units.
-- Load/store queue và miss-status handling resources.
-- L1/L2/last-level cache tùy thiết kế.
-- TLB và page-walk resources.
-- Memory controller, interconnect và DRAM bandwidth.
+- Execution ports and arithmetic units.
+- Load/store queue and miss-status handling resources.
+- L1/L2/last-level caches depending on design.
+- TLB and page-walk resources.
+- Memory controller, interconnect, and DRAM bandwidth.
 - Branch prediction structures.
 
-Không có một bảng chia sẻ chung đúng cho mọi CPU. Một số cấu trúc được nhân đôi, một số chia sẻ hoàn toàn, một số chia sẻ theo quota hoặc phân vùng động.
+There is no universal sharing table true for every CPU. Some structures are duplicated, some fully shared, and some shared via quotas or dynamic partitioning.
 
-## 6. Frontend contention: fetch và decode
+## 6. Frontend Contention: Fetch and Decode
 
-Frontend đưa lệnh từ instruction cache hoặc micro-op cache đến các giai đoạn tiếp theo. Trong lõi SMT, nhiều luồng có thể cùng cần băng thông fetch và decode.
+The frontend feeds instructions from the instruction cache or micro-op cache to downstream stages. In an SMT core, multiple threads may need fetch and decode bandwidth simultaneously.
 
-Nếu một luồng có nhiều branch misprediction hoặc instruction cache miss, nó có thể tiêu thụ tài nguyên frontend trong khi luồng khác cũng cần lệnh.
+If one thread has frequent branch mispredictions or instruction cache misses, it may consume frontend resources while another thread also needs instructions.
 
-Các giới hạn có thể gồm:
+Limits may include:
 
-- Số byte lệnh hoặc số micro-op được lấy trong một chu kỳ.
-- Số luồng có thể được fetch luân phiên.
-- Băng thông decode.
-- Dung lượng instruction queue.
-- Khả năng dự đoán nhánh và lưu dấu vết lệnh.
+- Number of instruction bytes or micro-ops fetched in one cycle.
+- Number of threads that can be fetched alternately.
+- Decode bandwidth.
+- Instruction queue capacity.
+- Branch prediction and instruction-trace capacity.
 
-Nếu frontend là bottleneck, thêm hardware thread có thể không tăng throughput. Hai luồng có thể cùng tranh băng thông nạp và giải mã lệnh.
+If the frontend is the bottleneck, adding hardware threads may not increase throughput. Two threads can compete for instruction fetch and decode bandwidth.
 
-## 7. Backend contention: issue và execution units
+## 7. Backend Contention: Issue and Execution Units
 
-Sau khi lệnh được giải mã, CPU cần đưa lệnh đến execution unit phù hợp. Một lõi có thể có nhiều port hoặc đơn vị thực thi cho integer, floating point, vector, load/store và branch.
+Once instructions are decoded, the CPU must route them to suitable execution units. A core may have multiple ports or execution units for integer, floating-point, vector, load/store, and branch operations.
 
-Hai luồng SMT cùng phát nhiều lệnh cần một port cụ thể có thể tranh chấp. Ví dụ, cả hai cùng thực hiện phép toán vector nặng; nếu vector execution units đã bão hòa, luồng thứ hai có thể chỉ làm tăng hàng đợi và giảm tốc độ riêng của cả hai.
+Two SMT threads issuing many instructions needing a specific port can contend. For example, if both perform heavy vector operations and vector execution units are already saturated, the second thread may merely lengthen queues and slow down both individual threads.
 
-Ngược lại, nếu Thread A chủ yếu chờ dữ liệu trong khi Thread B dùng execution unit còn rảnh, SMT có thể cải thiện mức sử dụng phần cứng.
+Conversely, if Thread A mostly waits on data while Thread B uses idle execution units, SMT can raise hardware utilization.
 
-### 7.1. Issue width không tăng gấp đôi
+### 7.1. Issue Width Does Not Double
 
-Nếu một lõi có thể phát hành tối đa một số micro-op trong một chu kỳ, việc bật hai hardware thread không tự động nhân đôi giới hạn đó. Scheduler chọn tổ hợp lệnh từ các luồng nhưng vẫn bị giới hạn bởi issue width và tài nguyên vật lý của lõi.
+If a core can issue at most a given number of micro-ops per cycle, enabling two hardware threads does not automatically double that limit. The scheduler selects a mix of instructions across threads but remains capped by the core's issue width and physical resources.
 
-Vì vậy, SMT tăng cơ hội lấp các slot còn trống; nó không biến một lõi rộng N issue thành lõi rộng 2N issue.
+Thus, SMT increases opportunities to fill vacant slots; it does not turn an N-wide core into a 2N-wide core.
 
-### 7.2. Reorder buffer và register file
+### 7.2. Reorder Buffer and Register File
 
-Out-of-order CPU dùng reorder buffer (ROB), physical register file và các queue để theo dõi lệnh đang chờ hoặc đã thực thi nhưng chưa commit.
+Out-of-order CPUs use the reorder buffer (ROB), physical register file, and queues to track pending or executed-but-uncommitted instructions.
 
-Khi nhiều luồng cùng hoạt động, các cấu trúc này có thể:
+When multiple threads operate concurrently, these structures may:
 
-- Chia sẻ dung lượng giữa các thread.
-- Được phân vùng tĩnh hoặc động.
-- Có giới hạn riêng cho mỗi thread để bảo đảm công bằng.
+- Share capacity among threads.
+- Be statically or dynamically partitioned.
+- Enforce per-thread limits to preserve fairness.
 
-Nếu một luồng chiếm nhiều entry hoặc giữ tài nguyên lâu, luồng kia có thể bị giảm cơ hội đưa lệnh vào pipeline. Cách phân bổ chính xác là quyết định vi kiến trúc, không thể suy ra chỉ từ số logical CPU.
+If one thread occupies many entries or holds resources for long periods, the other thread may have reduced ability to admit instructions into the pipeline. Exact allocation is a microarchitectural choice and cannot be inferred solely from logical CPU count.
 
-## 8. Load/store, cache và TLB contention
+## 8. Load/Store, Cache, and TLB Contention
 
-Các luồng đồng thời thường tranh chấp tài nguyên bộ nhớ ngay cả khi phép tính của chúng độc lập.
+Concurrent threads often contend for memory resources even when their computations are independent.
 
-### 8.1. Load/store queue
+### 8.1. Load/Store Queue
 
-CPU theo dõi các lệnh load/store đang chờ qua những cấu trúc như load queue, store queue hoặc load/store buffer. Số lượng yêu cầu bộ nhớ có thể được duy trì đồng thời là hữu hạn.
+The CPU tracks pending load/store instructions via structures such as the load queue, store queue, or load/store buffer. The number of memory requests maintained concurrently is finite.
 
-Nếu hai luồng cùng phát nhiều load độc lập, chúng có thể chiếm hết các entry. Lệnh mới phải chờ dù DRAM còn băng thông. Nếu cả hai có chuỗi pointer chasing phụ thuộc, latency có thể chi phối thay vì số lượng request.
+If two threads issue many independent loads, they can exhaust queue entries. New instructions must wait even if DRAM still has bandwidth. If both follow dependent pointer-chasing chains, latency may dominate rather than request count.
 
-### 8.2. Cache capacity và cache bandwidth
+### 8.2. Cache Capacity and Cache Bandwidth
 
-Hai thread trên cùng lõi có thể chia sẻ một số cấp cache. Nếu working set kết hợp lớn hơn dung lượng cache hiệu dụng, các line của luồng này có thể đẩy line của luồng kia ra ngoài.
+Two threads on the same core can share certain cache levels. If their combined working set exceeds effective cache capacity, one thread's lines can evict the other thread's lines.
 
-Hệ quả:
+Consequences:
 
-- Cache miss tăng.
-- Lượng truy cập L2/LLC/DRAM tăng.
-- Latency của cả hai luồng tăng.
-- Một luồng có thể làm giảm hiệu năng của luồng còn lại dù không ghi vào cùng biến.
+- Cache misses increase.
+- Accesses to L2/LLC/DRAM increase.
+- Latency of both threads rises.
+- One thread can degrade the other's performance even without writing to the same variables.
 
-Dung lượng cache được quảng cáo không đồng nghĩa mỗi thread được toàn bộ dung lượng đó. Cache có thể được chia sẻ giữa các lõi hoặc được phân vùng bằng cơ chế phần cứng/OS.
+Advertised cache size does not mean each thread gets that entire capacity. Caches can be shared across cores or partitioned via hardware/OS mechanisms.
 
-### 8.3. TLB và page-walk resources
+### 8.3. TLB and Page-Walk Resources
 
-TLB lưu ánh xạ địa chỉ ảo. Nhiều luồng cùng truy cập working set lớn có thể tranh chấp TLB entries hoặc tài nguyên page walk. TLB miss không phải lúc nào cũng gây page fault, nhưng page-table walk vẫn tốn tài nguyên và có thể truy cập bộ nhớ.
+The TLB caches virtual address translations. Multiple threads accessing large working sets can contend for TLB entries or page-walk resources. A TLB miss does not always cause a page fault, yet a page-table walk consumes resources and may access memory.
 
-### 8.4. Memory bandwidth
+### 8.4. Memory Bandwidth
 
-Các lõi và hardware thread cuối cùng thường chia sẻ memory controller và băng thông DRAM. Khi workload đã đạt gần giới hạn băng thông, thêm thread có thể không tăng throughput. Nó có thể làm latency tăng do hàng đợi bộ nhớ dài hơn.
+Cores and hardware threads ultimately share memory controllers and DRAM bandwidth. Once a workload nears the bandwidth limit, adding threads may not increase throughput. It can increase latency due to longer memory queues.
 
-Đây là giới hạn phổ biến với streaming workload: nhiều luồng cùng đọc/ghi mảng lớn, mỗi luồng có ít phép tính trên mỗi byte.
+This is a common limit with streaming workloads: multiple threads reading/writing large arrays with few arithmetic operations per byte.
 
-## 9. Shared last-level cache và memory hierarchy
+## 9. Shared Last-Level Cache and Memory Hierarchy
 
-Trên nhiều CPU, L1 và L2 có thể riêng cho từng lõi hoặc từng hardware thread theo thiết kế, trong khi last-level cache (LLC, thường là L3) được chia sẻ giữa nhiều lõi. Cấu trúc cụ thể thay đổi giữa các thế hệ CPU.
+On many CPUs, L1 and L2 may be private per core or per hardware thread by design, while the last-level cache (LLC, typically L3) is shared across multiple cores. Exact topology varies across CPU generations.
 
-Shared LLC giúp các lõi trao đổi dữ liệu qua cache coherence và tái sử dụng dữ liệu chung. Nhưng nó cũng tạo contention:
+A shared LLC helps cores exchange data via cache coherence and reuse shared data. However, it also introduces contention:
 
-- Nhiều thread cùng quét dữ liệu lớn có thể đẩy nhau khỏi LLC.
-- Một workload có working set lớn có thể chiếm phần lớn cache.
-- Các luồng cùng đọc một tập dữ liệu chung có thể hưởng lợi từ cache hit.
-- Các luồng ghi vào nhiều vùng khác nhau có thể làm tăng traffic coherence và writeback.
+- Multiple threads scanning large datasets can evict one another from the LLC.
+- A workload with a large working set can occupy most of the cache.
+- Threads reading a shared dataset can benefit from cache hits.
+- Threads writing to many different regions can increase coherence and writeback traffic.
 
-Một số nền tảng có Cache Allocation Technology hoặc cơ chế tương tự để phân vùng cache theo lớp workload. Các cơ chế này không phổ biến trên mọi CPU và cần cấu hình, đo lường cụ thể.
+Some platforms offer Cache Allocation Technology or similar mechanisms to partition cache by workload class. Such mechanisms are not present on all CPUs and require specific configuration and measurement.
 
-## 10. Memory controller, interconnect và NUMA
+## 10. Memory Controller, Interconnect, and NUMA
 
-Khi cache không đáp ứng được yêu cầu, dữ liệu phải đi qua memory controller và các đường kết nối đến DRAM. Nhiều lõi cùng truy cập RAM có thể chia sẻ:
+When caches cannot satisfy requests, data must travel through memory controllers and interconnects to DRAM. Multiple cores accessing RAM may share:
 
-- Số kênh bộ nhớ.
-- Băng thông từng kênh.
-- Hàng đợi đọc/ghi.
-- Interconnect giữa lõi, cache và memory controller.
-- Các giới hạn công suất và nhiệt.
+- Memory channels.
+- Per-channel bandwidth.
+- Read/write queues.
+- Interconnects between cores, caches, and memory controllers.
+- Power and thermal limits.
 
 ### 10.1. NUMA
 
-Trong hệ thống NUMA, bộ nhớ được chia thành các node gần những nhóm CPU khác nhau. CPU truy cập RAM local thường có latency thấp hơn và băng thông tốt hơn so với RAM remote qua interconnect.
+In NUMA systems, memory is divided into nodes close to different CPU groups. A CPU accessing local RAM typically experiences lower latency and higher bandwidth than accessing remote RAM across an interconnect.
 
-Nếu thread chạy trên node 0 nhưng dữ liệu được cấp phát ở node 1, truy cập có thể đi qua kết nối giữa node. Nhiều thread remote cùng truy cập có thể bão hòa interconnect hoặc memory controller của node đích.
+If a thread runs on node 0 while its data is allocated on node 1, accesses may traverse inter-node links. Many threads making remote accesses can saturate the interconnect or the target node's memory controller.
 
-### 10.2. First-touch và placement
+### 10.2. First-Touch and Placement
 
-Trên nhiều hệ Linux NUMA, chính sách first-touch có thể đặt trang vật lý gần node của CPU thực hiện lần ghi đầu tiên. Nếu một thread khởi tạo toàn bộ mảng rồi các thread khác xử lý song song trên các node, dữ liệu có thể tập trung ở node khởi tạo.
+On many Linux NUMA systems, a first-touch policy places physical pages near the node of the CPU performing the first write. If one thread initializes an entire array and other threads then process it in parallel across nodes, the data may all reside on the initializing node.
 
-Có thể cải thiện locality bằng cách:
+Locality can be improved by:
 
-- Khởi tạo mỗi partition từ worker dự kiến xử lý partition đó.
-- Phân vùng dữ liệu theo NUMA node.
-- Giữ worker gần vùng dữ liệu khi locality quan trọng.
-- Dùng memory policy phù hợp khi ứng dụng cần placement rõ ràng.
+- Initializing each partition from the worker expected to process that partition.
+- Partitioning data by NUMA node.
+- Keeping workers near their data region when locality matters.
+- Using an appropriate memory policy when explicit placement is needed.
 
-Không nên cố định affinity cứng nếu workload biến động và cần cân bằng tải. Locality tốt phải được cân bằng với khả năng phân phối công việc.
+Avoid rigid hard affinity if workload fluctuates and load balancing is needed. Good locality must be balanced with work distribution flexibility.
 
-## 11. Cache coherence, false sharing và tranh chấp dữ liệu
+## 11. Cache Coherence, False Sharing, and Data Contention
 
-Cache coherence giúp các lõi duy trì quy tắc nhất quán cho cache line khi nhiều lõi đọc/ghi cùng vùng nhớ. Nhưng việc phối hợp quyền sở hữu line có thể tạo traffic và độ trễ.
+Cache coherence lets cores maintain consistency rules for cache lines when multiple cores read/write the same memory region. However, coordinating line ownership generates traffic and latency.
 
-### 11.1. True sharing
+### 11.1. True Sharing
 
-True sharing xảy ra khi nhiều thread truy cập cùng một biến hoặc vùng dữ liệu có ý nghĩa chung. Nếu có ghi, ứng dụng cần đồng bộ đúng; cache coherence phối hợp bản sao cache nhưng không thay thế mutex, atomic hoặc memory ordering của ngôn ngữ.
+True sharing occurs when multiple threads access the same variable or logically shared data region. When writes happen, the application needs proper synchronization; cache coherence coordinates cache copies but does not replace mutexes, atomics, or language memory ordering.
 
-Ví dụ, nhiều thread cùng tăng một counter atomic. Chương trình có thể đúng nhưng cache line chứa counter phải chuyển quyền sở hữu giữa các lõi, làm throughput giảm khi số thread tăng.
+For example, multiple threads incrementing a single atomic counter. The program may be correct, yet the cache line holding the counter must transfer ownership across cores, reducing throughput as thread count grows.
 
-### 11.2. False sharing
+### 11.2. False Sharing
 
-False sharing xảy ra khi các thread cập nhật những biến logic khác nhau nhưng các biến nằm trên cùng cache line. Cache coherence theo dõi quyền sở hữu ở mức line, nên các lõi vẫn phải trao đổi line.
+False sharing occurs when threads update logically distinct variables that happen to reside on the same cache line. Cache coherence tracks ownership at cache-line granularity, so cores still bounce the line back and forth.
 
-Ví dụ:
+Example:
 
 ~~~c
 struct Counters {
@@ -334,79 +334,79 @@ struct Counters {
 struct Counters counters;
 ~~~
 
-Nếu thread A liên tục ghi count_a và thread B ghi count_b, hai trường có thể nằm trong cùng cache line. Padding hoặc tách counter theo vùng cache line có thể giảm false sharing, nhưng kích thước line phụ thuộc kiến trúc và padding làm tăng footprint bộ nhớ.
+If thread A repeatedly writes `count_a` and thread B writes `count_b`, both fields may lie in the same cache line. Padding or separating counters onto distinct cache-line regions can reduce false sharing, though line size depends on architecture and padding increases memory footprint.
 
-### 11.3. False sharing khác data race
+### 11.3. False Sharing Differs from a Data Race
 
-- Data race là lỗi đồng bộ, có thể làm kết quả sai hoặc tạo hành vi không xác định theo memory model.
-- False sharing là vấn đề hiệu năng do nhiều lõi tranh chấp cùng cache line.
+- A data race is a synchronization bug that can corrupt results or produce undefined behavior under the memory model.
+- False sharing is a performance issue caused by multiple cores contending for the same cache line.
 
-Một chương trình có thể không có data race nhưng vẫn bị false sharing. Ngược lại, padding không tự sửa một data race nếu các luồng vẫn truy cập chung dữ liệu mà không đồng bộ.
+A program can be free of data races yet still suffer false sharing. Conversely, padding does not fix a data race if threads still access shared data without synchronization.
 
-## 12. Branch predictor và frontend state
+## 12. Branch Predictors and Frontend State
 
-Một số cấu trúc dự đoán nhánh và frontend có thể được chia sẻ giữa hardware thread. Nếu hai luồng có mẫu nhánh khác nhau, chúng có thể cạnh tranh hoặc ảnh hưởng trạng thái dự đoán tùy kiến trúc.
+Some branch prediction and frontend structures may be shared between hardware threads. If two threads have different branch patterns, they can compete for or perturb prediction state depending on the architecture.
 
-Branch misprediction làm pipeline phải loại bỏ công việc sai hướng và nạp lại lệnh. Với workload nhiều nhánh khó dự đoán, SMT có thể giúp khi một luồng đang chờ pipeline refill và luồng kia có lệnh sẵn sàng. Nhưng nếu cả hai đều có branch-heavy behavior, chúng vẫn tranh frontend và tài nguyên thực thi.
+Branch misprediction forces the pipeline to discard wrong-path work and refill instructions. For workloads with many hard-to-predict branches, SMT can help when one thread waits for pipeline refill while the other has ready instructions. Yet if both exhibit branch-heavy behavior, they still contend for frontend and execution resources.
 
-Không nên khẳng định một branch predictor luôn được chia sẻ hoặc luôn tách riêng giữa SMT siblings. Cấu trúc này là chi tiết vi kiến trúc và có thể thay đổi theo CPU.
+Never claim a branch predictor is always shared or always private between SMT siblings. That structure is a microarchitectural detail and can vary across CPUs.
 
-## 13. Power, thermal và frequency scaling
+## 13. Power, Thermal, and Frequency Scaling
 
-Khi nhiều thread hoạt động, CPU tiêu thụ nhiều điện năng hơn và sinh nhiều nhiệt hơn. Bộ điều khiển công suất có thể điều chỉnh tần số để giữ giới hạn nhiệt, điện áp hoặc công suất.
+When multiple threads are active, the CPU consumes more electrical power and generates more heat. Power controllers may adjust clock frequency to stay within thermal, voltage, or power limits.
 
-Điều này tạo ra một trade-off:
+This creates a trade-off:
 
-- Một thread chạy đơn lẻ có thể đạt xung nhịp boost cao.
-- Nhiều thread đồng thời có thể làm xung nhịp toàn lõi hoặc toàn package giảm.
-- Throughput tổng vẫn có thể tăng dù tần số mỗi lõi thấp hơn.
-- Nếu nhiệt độ hoặc giới hạn công suất bị chạm, kết quả benchmark dài có thể khác benchmark ngắn.
+- A single active thread can reach high boost clocks.
+- Many concurrent threads can lower all-core or package clocks.
+- Aggregate throughput can still increase even at lower per-core frequency.
+- If thermal or power limits are hit, long benchmarks can yield different results than short ones.
 
-Vì vậy, không thể chỉ nhìn xung nhịp danh nghĩa để suy ra hiệu năng đa luồng. Cần đo cả tần số hiệu dụng, nhiệt độ, power limit và throughput trong khoảng thời gian đủ dài.
+Thus, nominal clock ratings cannot alone predict multithreaded performance. Measure effective clock, temperature, power limits, and throughput over a sufficiently long window.
 
-## 14. Hệ điều hành lập lịch software thread lên logical processor
+## 14. How the OS Schedules Software Threads onto Logical Processors
 
-OS scheduler chọn software thread runnable và gán nó lên logical processor. Với CPU có SMT, hai logical processor cùng physical core thường chia sẻ một số tài nguyên. Scheduler cần cân nhắc topology để quyết định đặt thread ở đâu.
+The OS scheduler picks runnable software threads and assigns them to logical processors. On SMT CPUs, two logical processors on the same physical core usually share certain resources. The scheduler must account for topology when deciding where to place threads.
 
-Các mục tiêu có thể gồm:
+Goals may include:
 
-- Giữ CPU bận khi có công việc sẵn sàng.
-- Cân bằng tải giữa các lõi.
-- Giữ cache locality và affinity.
-- Hạn chế chuyển thread không cần thiết.
-- Đáp ứng priority, fairness và latency.
-- Tôn trọng CPU set, affinity mask hoặc quota của tiến trình/container.
+- Keeping CPUs busy when runnable work exists.
+- Balancing load across cores.
+- Preserving cache locality and affinity.
+- Avoiding unnecessary thread migrations.
+- Respecting priority, fairness, and latency.
+- Enforcing CPU sets, affinity masks, or process/container quotas.
 
-### 14.1. SMT siblings
+### 14.1. SMT Siblings
 
-Hai logical processor thuộc cùng một physical core thường được gọi là SMT siblings. Nếu một thread CPU-bound đã dùng gần hết execution resources của lõi, đặt thêm thread nặng lên sibling có thể không tốt bằng đặt thread đó lên một physical core khác còn rảnh.
+Two logical processors belonging to the same physical core are commonly called SMT siblings. If a CPU-bound thread already saturates most execution resources of a core, placing another heavy thread on its sibling can perform worse than placing it on another idle physical core.
 
-Ngược lại, nếu thread đầu chủ yếu chờ cache miss hoặc I/O, thread thứ hai trên sibling có thể tận dụng tài nguyên đang rảnh và tăng throughput.
+Conversely, if the first thread mostly waits on cache misses or I/O, a second thread on the sibling can use idle resources and boost throughput.
 
-### 14.2. Core scheduling và security
+### 14.2. Core Scheduling and Security
 
-Một số hệ điều hành có cơ chế hoặc chính sách để kiểm soát việc các workload thuộc mức tin cậy khác nhau cùng chạy trên SMT siblings. Lý do là một số tài nguyên vi kiến trúc được chia sẻ có thể tạo kênh side-channel.
+Some operating systems have mechanisms or policies to control whether workloads of different trust levels run simultaneously on SMT siblings. The reason is that shared microarchitectural resources can create side-channels.
 
-Mức độ rủi ro và biện pháp giảm thiểu phụ thuộc CPU, microcode, OS và threat model. Tắt SMT có thể giảm một số bề mặt chia sẻ nhưng cũng giảm throughput hoặc hiệu quả sử dụng CPU; đây là quyết định bảo mật/vận hành cần dựa trên yêu cầu cụ thể.
+Risk severity and mitigations depend on the CPU, microcode, OS, and threat model. Disabling SMT can reduce certain shared surfaces yet also reduce throughput or CPU efficiency; this is a security/operations trade-off based on specific requirements.
 
-### 14.3. Affinity và pinning
+### 14.3. Affinity and Pinning
 
-CPU affinity giới hạn hoặc gợi ý tập logical processor mà thread được phép chạy. Pinning có thể giúp benchmark ổn định và giữ dữ liệu gần CPU, nhưng pin sai có thể:
+CPU affinity restricts or hints which logical processors a thread may run on. Pinning can stabilize benchmarks and keep data near a CPU, but poor pinning can:
 
-- Đặt nhiều thread nặng trên cùng physical core.
-- Bỏ trống các physical core khác.
-- Tạo remote NUMA access.
-- Làm mất khả năng scheduler cân bằng tải.
+- Place multiple heavy threads on the same physical core.
+- Leave other physical cores idle.
+- Cause remote NUMA accesses.
+- Prevent the scheduler from balancing load.
 
-Chỉ nên pin khi đã hiểu topology và có số liệu chứng minh lợi ích.
+Only pin after understanding topology and having data proving the benefit.
 
-## 15. Đọc topology CPU
+## 15. Inspecting CPU Topology
 
-Để biết số lõi và quan hệ giữa logical processors, cần xem topology chứ không chỉ xem tổng số CPU logic.
+To know core counts and relationships among logical processors, inspect topology rather than just the total logical CPU count.
 
 ### 15.1. Linux
 
-Các lệnh thường dùng:
+Common commands:
 
 ~~~sh
 lscpu
@@ -414,81 +414,81 @@ lscpu -e
 cat /sys/devices/system/cpu/cpu0/topology/thread_siblings_list
 ~~~
 
- lscpu hiển thị số socket, core, thread và cache theo cách kernel nhận diện. lscpu -e giúp xem mapping từng CPU logic. thread_siblings_list cho biết các logical CPU cùng một core theo sysfs trên Linux.
+`lscpu` shows sockets, cores, threads, and caches as detected by the kernel. `lscpu -e` maps each logical CPU. `thread_siblings_list` shows logical CPUs sharing a core via Linux sysfs.
 
 ### 15.2. Windows
 
-Task Manager có thể hiển thị số Cores và Logical processors. Công cụ Coreinfo của Sysinternals có thể hiển thị quan hệ giữa logical processor, core, socket và cache.
+Task Manager can display Cores and Logical processors. Sysinternals Coreinfo can display relationships among logical processors, cores, sockets, and caches.
 
-### 15.3. Không suy luận từ tên CPU
+### 15.3. Do Not Infer from CPU Name
 
-Tên thương mại hoặc số logical processor không đủ để biết:
+Marketing names or logical processor counts are not enough to know:
 
-- SMT có được bật không.
-- Cache nào được chia sẻ.
-- Các core có cùng loại hay không.
-- CPU có hybrid performance/efficiency cores hay không.
-- Process/container bị giới hạn vào nhóm CPU nào.
+- Whether SMT is enabled.
+- Which caches are shared.
+- Whether all cores are identical.
+- Whether the CPU has hybrid performance/efficiency cores.
+- Which CPU group a process/container is restricted to.
 
-Hãy đọc topology trên chính máy triển khai và kiểm tra cgroup/CPU set nếu chạy trong container.
+Inspect topology on the actual deployment machine and check cgroup/CPU sets when running in containers.
 
-Một số CPU dùng kiến trúc hybrid với các loại core khác nhau, chẳng hạn nhóm performance core và efficiency core. Không phải loại core nào cũng có cùng khả năng SMT hoặc cùng hiệu năng mỗi chu kỳ. Vì vậy, tổng số logical processor không đủ để mô tả capacity đồng nhất; cần xem core type, affinity và chính sách scheduler trên hệ thống cụ thể.
+Some CPUs use hybrid architectures with different core types, such as performance cores and efficiency cores. Not all core types have identical SMT capabilities or identical per-cycle performance. Hence, total logical processor count does not describe uniform capacity; inspect core types, affinity, and scheduler policies on the specific system.
 
-## 16. Oversubscription và số luồng
+## 16. Oversubscription and Thread Count
 
-Oversubscription xảy ra khi số software thread runnable vượt đáng kể số logical processor được phép sử dụng. Khi đó OS phải chia thời gian CPU giữa nhiều thread.
+Oversubscription occurs when runnable software threads significantly exceed permitted logical processors. The OS must then time-slice CPU time across threads.
 
-Oversubscription có thể hữu ích với workload có nhiều thread thường xuyên chờ I/O, nhưng có thể gây hại cho workload CPU-bound:
+Oversubscription can be useful for workloads whose threads frequently wait on I/O, yet harmful for CPU-bound workloads:
 
-- Context switch tăng.
-- Cache locality giảm.
-- Queue và lock contention tăng.
-- Latency và tail latency tăng.
-- Bộ nhớ stack và metadata của thread tăng.
+- Context switches increase.
+- Cache locality drops.
+- Queue and lock contention increase.
+- Latency and tail latency rise.
+- Thread stack and metadata memory grows.
 
-Không có một tỷ lệ thread/CPU tối ưu chung. Số worker cần dựa trên loại workload, mức block, CPU quota, số lõi vật lý, SMT và băng thông bộ nhớ.
+There is no universal optimal thread-to-CPU ratio. Worker counts should be based on workload type, blocking ratio, CPU quota, physical core count, SMT, and memory bandwidth.
 
-## 17. Throughput, latency và công bằng giữa các luồng
+## 17. Throughput, Latency, and Fairness Across Threads
 
-Đánh giá đa luồng cần phân biệt hiệu năng tổng và hiệu năng của từng luồng.
+Evaluating multithreading requires distinguishing aggregate performance from per-thread performance.
 
-- **Throughput:** số công việc hoàn tất trong một đơn vị thời gian.
-- **Latency:** thời gian một công việc hoặc request cần để hoàn tất.
-- **Fairness:** mức độ chia sẻ tài nguyên giữa các thread hoặc tenant.
-- **Utilization:** tỷ lệ thời gian tài nguyên được sử dụng.
-- **IPC:** số instruction đã retire trên mỗi chu kỳ, thường được đo cho một core hoặc một thread tùy công cụ.
+- **Throughput:** work completed per unit of time.
+- **Latency:** time a task or request takes to complete.
+- **Fairness:** how evenly resources are shared across threads or tenants.
+- **Utilization:** fraction of time a resource is busy.
+- **IPC:** instructions retired per cycle, often measured per core or per thread depending on tooling.
 
-SMT có thể tăng aggregate throughput nhưng làm latency của từng thread tăng. Ví dụ, hai thread cùng chia sẻ một lõi có thể hoàn thành tổng cộng nhiều công việc hơn một thread đơn lẻ, nhưng mỗi request riêng lẻ mất lâu hơn vì phải chia sẻ execution resources.
+SMT can raise aggregate throughput while increasing per-thread latency. For example, two threads sharing one core can complete more total work than one thread alone, yet each individual request takes longer because execution resources are shared.
 
-### 17.1. IPC không phải thước đo duy nhất
+### 17.1. IPC Is Not the Sole Metric
 
-IPC cao có thể cho thấy CPU retire nhiều instruction mỗi chu kỳ, nhưng không đồng nghĩa chương trình hoàn tất nhanh hơn nếu:
+High IPC shows the CPU retires many instructions per cycle, but does not mean the program finishes faster if:
 
-- Số instruction cần thực hiện tăng.
-- Instruction mix thay đổi.
-- CPU chạy ở tần số thấp hơn.
-- Cache miss hoặc memory stall tăng.
-- Công việc hữu ích trên mỗi instruction giảm.
+- The number of instructions required increases.
+- Instruction mix changes.
+- The CPU runs at a lower frequency.
+- Cache misses or memory stalls increase.
+- Useful work per instruction decreases.
 
-Khi so sánh SMT, cần xem cycles, instructions, elapsed time, throughput và latency cùng nhau. Cũng cần xác định counter được tính theo logical CPU, core hay toàn package.
+When comparing SMT, examine cycles, instructions, elapsed time, throughput, and latency together. Also verify whether counters are measured per logical CPU, per core, or per package.
 
-### 17.2. Aggregate IPC và per-thread IPC
+### 17.2. Aggregate IPC vs. Per-Thread IPC
 
-Trong SMT, tổng số instruction retire của hai thread có thể tăng trong khi IPC riêng của từng thread giảm. Điều này không nhất thiết là xấu nếu mục tiêu là throughput tổng.
+Under SMT, combined retired instructions of two threads can increase while each thread's individual IPC drops. This is not necessarily bad if total throughput is the goal.
 
-Nếu mục tiêu là latency của một workload quan trọng, việc thêm thread đồng thời có thể làm kết quả xấu đi dù aggregate IPC tăng.
+If the goal is low latency for a critical workload, adding concurrent threads can worsen results even while aggregate IPC increases.
 
-### 17.3. Công bằng
+### 17.3. Fairness
 
-Một thread có thể chiếm nhiều cache hoặc execution resources hơn thread khác. CPU có thể dùng cơ chế phân bổ động hoặc giới hạn theo thread để tránh một thread độc chiếm mọi tài nguyên, nhưng mức fairness phụ thuộc vi kiến trúc.
+One thread may consume more cache or execution resources than another. The CPU may use dynamic allocation or per-thread caps to prevent one thread from monopolizing all resources, though fairness behavior depends on microarchitecture.
 
-Ở cấp hệ điều hành, CPU scheduler cũng cần chia thời gian giữa các thread. Công bằng về thời gian CPU không bảo đảm công bằng về bandwidth cache hoặc DRAM.
+At the OS level, the CPU scheduler also divides CPU time among threads. Fairness in CPU time does not guarantee fairness in cache or DRAM bandwidth.
 
-## 18. Mô hình hiệu năng và giới hạn mở rộng
+## 18. Performance Models and Scaling Limits
 
-Trong trường hợp lý tưởng, nếu công việc song song hoàn toàn và tài nguyên độc lập, P worker có thể rút thời gian xuống gần T1/P. Thực tế có phần tuần tự, đồng bộ, contention và overhead.
+In the ideal case, if work is completely parallel and resources are independent, P workers could reduce runtime close to T1/P. Reality involves serial sections, synchronization, contention, and overhead.
 
-Một mô hình khái niệm:
+A conceptual model:
 
 \[
 T(P) \approx \frac{W}{P} +
@@ -498,89 +498,89 @@ T_{\text{contention}} +
 T_{\text{memory}}
 \]
 
-Các thành phần có thể chồng lấn và công thức không phải dự báo chính xác. Mục đích là nhắc rằng tăng P không chỉ làm giảm W/P; nó còn có thể làm các chi phí khác tăng.
+Terms can overlap and the formula is not an exact predictor. Its purpose is to remind us that increasing P does not merely shrink W/P; it can also increase other costs.
 
 ### 18.1. Amdahl's Law
 
-Nếu phần f của chương trình bắt buộc tuần tự, speedup lý tưởng bị giới hạn:
+If fraction f of a program is strictly serial, ideal speedup is bounded by:
 
 \[
 S(P) \leq \frac{1}{f + \frac{1-f}{P}}
 \]
 
-SMT không loại bỏ phần tuần tự. Nếu bottleneck nằm ở một đoạn chỉ chạy một thread, thêm hardware context có thể ít tác dụng.
+SMT does not eliminate serial sections. If the bottleneck sits in code running on a single thread, adding hardware contexts helps little.
 
-### 18.2. Contention làm scaling cong xuống
+### 18.2. Contention Curves Scaling Downward
 
-Khi số thread tăng:
+As thread count grows:
 
-1. Ban đầu, các lõi bổ sung xử lý thêm công việc độc lập.
-2. Sau đó, cache, memory controller, lock hoặc execution units bắt đầu tranh chấp.
-3. Throughput tăng chậm hơn số thread.
-4. Khi tài nguyên bão hòa, throughput gần như không tăng.
-5. Nếu contention và overhead tiếp tục tăng, throughput có thể giảm.
+1. Initially, extra cores process additional independent work.
+2. Then caches, memory controllers, locks, or execution units begin contending.
+3. Throughput grows slower than thread count.
+4. Once resources saturate, throughput plateaus.
+5. If contention and overhead keep rising, throughput can decline.
 
-Đây là lý do đường scaling thường không tuyến tính.
+This is why scaling curves are typically sublinear.
 
-### 18.3. Strong scaling và weak scaling
+### 18.3. Strong Scaling and Weak Scaling
 
-- **Strong scaling:** giữ nguyên tổng kích thước bài toán rồi tăng số worker. Mục tiêu là hoàn tất cùng công việc nhanh hơn.
-- **Weak scaling:** tăng kích thước bài toán theo số worker, giữ lượng việc trên mỗi worker gần như không đổi. Mục tiêu là duy trì thời gian khi quy mô bài toán tăng.
+- **Strong scaling:** hold total problem size fixed and increase worker count. The goal is finishing the same work faster.
+- **Weak scaling:** increase problem size proportionally with worker count, keeping work per worker roughly constant. The goal is maintaining completion time as problem scale grows.
 
-SMT có thể giúp một số workload weak-scaling bằng cách tăng khả năng che giấu latency, nhưng nếu bandwidth hoặc cache đã bão hòa, tăng hardware thread vẫn không duy trì được hiệu năng tuyến tính.
+SMT can assist certain weak-scaling workloads by hiding more latency, yet if bandwidth or cache is already saturated, adding hardware threads still cannot sustain linear scaling.
 
-## 19. Khi SMT có lợi và khi nào có thể bất lợi?
+## 19. When Does SMT Help and When Can It Hurt?
 
-### 19.1. Workload có thể hưởng lợi
+### 19.1. Workloads Likely to Benefit
 
-SMT thường có cơ hội cải thiện throughput khi:
+SMT generally has a chance to improve throughput when:
 
-- Một thread thường xuyên chờ cache miss hoặc dependency dài.
-- Các thread có instruction mix bổ trợ nhau.
-- Một thread ít dùng một số execution unit mà thread khác cần.
-- Có nhiều lệnh độc lập nhưng một thread không tạo đủ memory-level parallelism.
-- Tổng working set vẫn phù hợp với cache và băng thông còn dư.
+- One thread frequently stalls on cache misses or long dependencies.
+- Threads have complementary instruction mixes.
+- One thread underutilizes execution units needed by the other thread.
+- Independent instructions exist, yet one thread lacks sufficient memory-level parallelism.
+- Combined working set still fits within remaining cache and bandwidth headroom.
 
-Ví dụ, thread A chủ yếu xử lý integer trong khi thread B có thể tận dụng tài nguyên khác; hoặc A có nhiều memory stall trong khi B có lệnh sẵn sàng. Hiệu quả cụ thể phụ thuộc CPU.
+For instance, thread A mainly runs integer ops while thread B uses other resources; or A suffers memory stalls while B has ready instructions. Exact effectiveness depends on the CPU.
 
-### 19.2. Workload có thể không hưởng lợi
+### 19.2. Workloads That May Not Benefit
 
-SMT có thể ít tác dụng hoặc làm chậm khi:
+SMT may provide little gain or slow things down when:
 
-- Một thread đã bão hòa execution units của lõi.
-- Cả hai thread đều dùng cùng loại vector/FP unit nặng.
-- Cả hai cùng quét dữ liệu lớn và đã bão hòa memory bandwidth.
-- Working set kết hợp vượt cache hiệu dụng.
-- Hai thread tranh chấp cùng cache line hoặc khóa.
-- Latency của từng request quan trọng hơn throughput tổng.
+- One thread already saturates the core's execution units.
+- Both threads heavily use the same vector/FP units.
+- Both scan large datasets and already saturate memory bandwidth.
+- Combined working set exceeds effective cache capacity.
+- Both threads contend on the same cache lines or locks.
+- Individual request latency matters more than aggregate throughput.
 
-### 19.3. SMT không phải nút tăng tốc miễn phí
+### 19.3. SMT Is Not a Free Speedup Switch
 
-SMT cung cấp thêm cơ hội sử dụng tài nguyên lõi, nhưng không nhân đôi mọi tài nguyên. Cần xem số liệu theo workload và CPU đích, không áp dụng một hệ số tăng tốc cố định cho mọi chương trình.
+SMT provides extra opportunities to use core resources, but does not double every resource. Look at metrics for the target workload and CPU rather than applying a fixed speedup factor across all programs.
 
-## 20. Ví dụ: CPU-bound và memory-bound
+## 20. Examples: CPU-Bound and Memory-Bound
 
-### 20.1. CPU-bound
+### 20.1. CPU-Bound
 
-Một workload tính toán số học nhiều trên dữ liệu đã ở cache có thể bão hòa execution units. Nếu hai thread có cùng instruction mix, SMT có thể làm mỗi thread chậm hơn và aggregate throughput chỉ tăng ít.
+An arithmetic-heavy workload operating on cache-resident data can saturate execution units. If two threads share the same instruction mix, SMT may slow each thread down while raising aggregate throughput only slightly.
 
-Nếu hai thread dùng các loại đơn vị thực thi khác nhau, chúng có thể bổ trợ nhau và tăng throughput. Điều này phụ thuộc cách compiler tạo lệnh và khả năng phát lệnh của CPU.
+If two threads use different execution unit types, they can complement each other and boost throughput. This depends on compiler code generation and CPU issue capabilities.
 
-### 20.2. Memory-bound
+### 20.2. Memory-Bound
 
-Một workload đọc nhiều mảng lớn có thể bão hòa băng thông DRAM. Khi số thread tăng, throughput có thể đạt plateau. Thêm SMT sibling không tạo thêm kênh RAM.
+A workload reading large arrays can saturate DRAM bandwidth. As threads increase, throughput can plateau. Adding SMT siblings does not add extra RAM channels.
 
-Nếu workload bị giới hạn bởi latency của nhiều load phụ thuộc, SMT có thể giúp che giấu một phần latency bằng cách cho thread khác chạy. Nhưng nếu mọi thread cùng chờ cùng một memory controller hoặc interconnect, lợi ích sẽ giảm.
+If the workload is latency-bound due to dependent loads, SMT can help hide some latency by running another thread. However, if all threads wait on the same memory controller or interconnect, gains diminish.
 
-### 20.3. Lock-bound
+### 20.3. Lock-Bound
 
-Một workload có critical section dài hoặc nhiều thread cùng cập nhật một counter có thể bị giới hạn bởi khóa và cache coherence. SMT không làm critical section biến mất; thêm thread có thể tăng thời gian chờ và context switching.
+A workload with long critical sections or many threads updating one counter can be limited by locks and cache coherence. SMT does not make critical sections vanish; adding threads can increase wait times and context switching.
 
-Hướng tối ưu thường là giảm chia sẻ trạng thái, dùng local accumulation rồi reduction, chia partition dữ liệu hoặc giảm thời gian giữ khóa.
+Optimization usually focuses on reducing shared state, using local accumulation followed by reduction, partitioning data, or shortening lock hold times.
 
-## 21. Ví dụ C: nhiều worker và giới hạn chia sẻ
+## 21. C Example: Multiple Workers and Sharing Limits
 
-Đoạn mã sau minh họa các worker cộng trên những vùng riêng của mảng. Đây là workload streaming đơn giản, có thể trở thành memory-bandwidth-bound khi số worker đủ lớn.
+The code below illustrates workers summing disjoint ranges of an array. This is a simple streaming workload that can become memory-bandwidth-bound when worker count grows large enough.
 
 ~~~c
 #include <pthread.h>
@@ -645,25 +645,25 @@ int main(void) {
 }
 ~~~
 
-Ví dụ minh họa cách mỗi worker ghi kết quả vào một cấu trúc riêng rồi main thread cộng kết quả sau khi join. Nó tránh việc tất cả worker cập nhật cùng một biến tổng trong vòng lặp.
+The example shows each worker writing its result to a separate structure before the main thread sums results after joining. It avoids having all workers update the same sum variable inside the loop.
 
-Đoạn mã đã lược bỏ kiểm tra lỗi chi tiết của pthread_create và pthread_join. Trong chương trình thực tế cần kiểm tra mọi mã trả về và dọn dẹp tài nguyên đúng cách khi khởi tạo thất bại.
+The snippet omits detailed error checking for `pthread_create` and `pthread_join`. Production programs must check all return codes and clean up resources properly if creation fails.
 
-### 21.1. Thử số worker
+### 21.1. Varying Worker Count
 
-Thay workers_count bằng 1, 2, 4, 8 hoặc các mức phù hợp với CPU. Ghi:
+Try setting `workers_count` to 1, 2, 4, 8, or counts suited to your CPU. Record:
 
-- Thời gian tổng.
-- Throughput theo byte/giây.
+- Total runtime.
+- Throughput in bytes/second.
 - CPU utilization.
-- Memory bandwidth nếu công cụ hỗ trợ.
-- Số physical core và logical processor được phép dùng.
+- Memory bandwidth if supported by tooling.
+- Number of physical cores and logical processors permitted.
 
-Nếu throughput dừng tăng khi số worker tăng, có thể băng thông DRAM đã bão hòa. Nếu thời gian tăng mạnh, kiểm tra oversubscription, NUMA placement và tải nền.
+If throughput stops rising as workers increase, DRAM bandwidth may be saturated. If runtime spikes sharply, check oversubscription, NUMA placement, and background load.
 
-## 22. Ví dụ false sharing và cách giảm
+## 22. False Sharing Example and Mitigation
 
-Giả sử mỗi worker tăng một counter riêng. Nếu các counter nằm sát nhau, chúng có thể cùng cache line:
+Suppose each worker increments its own counter. If counters sit adjacent in memory, they may share a cache line:
 
 ~~~c
 struct Counter {
@@ -673,59 +673,59 @@ struct Counter {
 struct Counter counters[8];
 ~~~
 
-Một cách thử giảm false sharing là đặt counter cách nhau theo một stride phù hợp với cache line của máy. Không nên cố định 64 byte cho mọi nền tảng nếu code cần portable; có thể dùng hằng số cấu hình theo kiến trúc hoặc API alignment phù hợp.
+One way to try reducing false sharing is spacing counters apart by a stride matching the machine's cache line. Avoid hardcoding 64 bytes for every platform if code must be portable; use architecture-configured constants or appropriate alignment APIs.
 
-Sau đó đo hai phiên bản:
+Then benchmark two versions:
 
-- Counter liền kề.
-- Counter được padding/alignment để giảm chia sẻ cache line.
+- Adjacent counters.
+- Padded/aligned counters to reduce cache-line sharing.
 
-Nếu workload quá nhỏ hoặc compiler/CPU đã bố trí khác dự kiến, padding có thể không giúp. Hãy đo bằng nhiều lần chạy và kiểm tra layout thực tế.
+If the workload is too small or the compiler/CPU lays things out differently than expected, padding might not help. Measure across multiple runs and inspect actual memory layout.
 
-## 23. Đo hiệu năng SMT một cách công bằng
+## 23. Benchmarking SMT Fairly
 
-Để biết SMT có lợi cho workload, cần so sánh các cấu hình có điều kiện tương đương.
+To know whether SMT helps a workload, compare configurations under equivalent conditions.
 
-### 23.1. Các cấu hình nên so sánh
+### 23.1. Configurations to Compare
 
-1. Một worker trên một physical core.
-2. Một worker trên mỗi physical core.
-3. Hai worker trên cùng một physical core SMT.
-4. Một worker trên mỗi logical processor khả dụng.
-5. SMT bật và tắt nếu nền tảng cho phép thay đổi an toàn.
+1. One worker on one physical core.
+2. One worker per physical core.
+3. Two workers on the same SMT physical core.
+4. One worker per available logical processor.
+5. SMT enabled and disabled if the platform permits safe toggling.
 
-Không phải hệ thống nào cũng cho phép bật/tắt SMT khi đang chạy. Nếu cần thay đổi firmware/BIOS, phải theo quy trình quản trị máy; không thay đổi trên môi trường production chỉ để thử benchmark.
+Not all systems allow toggling SMT at runtime. If firmware/BIOS changes are required, follow machine administration procedures; never alter production environments solely to run benchmarks.
 
-### 23.2. Kiểm soát topology và affinity
+### 23.2. Controlling Topology and Affinity
 
-- Xác định logical CPU nào là SMT siblings.
-- Không so sánh hai thread trên cùng core với hai thread trên hai core khác nhau mà không ghi rõ.
-- Ghi CPU set và quota của container.
-- Cố định hoặc kiểm soát affinity khi mục tiêu là benchmark vi kiến trúc.
-- Kiểm tra NUMA placement của dữ liệu.
+- Identify which logical CPUs are SMT siblings.
+- Do not compare two threads on the same core against two threads on two distinct cores without stating it explicitly.
+- Record CPU sets and container quotas.
+- Pin or control affinity when the goal is microarchitectural benchmarking.
+- Verify NUMA placement of data.
 
-### 23.3. Kiểm soát workload
+### 23.3. Controlling the Workload
 
-- Dùng cùng dữ liệu đầu vào.
-- Tách thời gian khởi tạo khỏi thời gian xử lý nếu không thuộc workload.
-- Warm-up và chạy đủ lâu để quan sát trạng thái ổn định.
-- Lặp nhiều lần và báo median, p95 hoặc độ phân tán.
-- Kiểm tra kết quả đầu ra để bảo đảm mọi cấu hình làm cùng công việc.
-- Ghi compiler flags, runtime, kernel, CPU model và trạng thái SMT.
+- Use identical input data.
+- Separate initialization time from processing time if not part of the workload.
+- Warm up and run long enough to observe steady state.
+- Repeat multiple times and report median, p95, or variance.
+- Verify output results so every configuration does the exact same work.
+- Record compiler flags, runtime, kernel, CPU model, and SMT state.
 
-### 23.4. Metrics cần thu thập
+### 23.4. Metrics to Collect
 
-- Elapsed time và throughput.
-- Latency p50/p95/p99 nếu workload theo request.
-- Instructions, cycles và IPC.
-- Cache references/misses và TLB misses.
-- Context switches và CPU migrations.
-- Memory bandwidth và NUMA remote traffic nếu có.
-- CPU frequency, temperature và power nếu công cụ hỗ trợ.
+- Elapsed time and throughput.
+- Latency p50/p95/p99 for request-based workloads.
+- Instructions, cycles, and IPC.
+- Cache references/misses and TLB misses.
+- Context switches and CPU migrations.
+- Memory bandwidth and remote NUMA traffic if applicable.
+- CPU frequency, temperature, and power if tooling supports it.
 
-Không có một counter duy nhất giải thích mọi trường hợp. Performance counter có thể khác tên và cách đếm theo CPU; cần đọc tài liệu của kiến trúc.
+No single counter explains every case. Performance counters can vary in name and counting semantics by CPU; read architecture documentation.
 
-## 24. Các công cụ quan sát
+## 24. Observation Tools
 
 ### 24.1. Linux
 
@@ -737,66 +737,66 @@ perf stat -e cycles,instructions,cache-references,cache-misses \
   ./program
 ~~~
 
-lscpu và lscpu -e giúp xem topology. taskset hiển thị hoặc điều chỉnh affinity của tiến trình. perf stat thu thập counter được CPU và kernel hỗ trợ.
+`lscpu` and `lscpu -e` show topology. `taskset` displays or sets process affinity. `perf stat` collects counters supported by the CPU and kernel.
 
-Các counter generic như cache-misses có thể không phản ánh cùng một loại cache hoặc cùng một định nghĩa trên mọi vi kiến trúc. Khi cần phân tích sâu, chọn event cụ thể theo CPU đích.
+Generic counters like `cache-misses` may not reflect the same cache level or definition across all microarchitectures. For deep analysis, select events specific to the target CPU.
 
 ### 24.2. Windows
 
-Task Manager hiển thị logical processors và mức sử dụng CPU. Resource Monitor và Performance Monitor có thể giúp xem CPU, context switch, processor queue và một số bộ đếm cache/bộ nhớ tùy hệ thống.
+Task Manager displays logical processors and CPU utilization. Resource Monitor and Performance Monitor can inspect CPU, context switches, processor queues, and certain cache/memory counters depending on the system.
 
-Coreinfo của Sysinternals giúp xem topology processor, core, logical processor và cache. Có thể dùng Windows Performance Recorder/Analyzer để phân tích scheduling và contention sâu hơn.
+Sysinternals Coreinfo shows processor, core, logical processor, and cache topology. Windows Performance Recorder/Analyzer can analyze scheduling and contention in deeper detail.
 
-## 25. Hướng tối ưu theo loại bottleneck
+## 25. Optimization Directions by Bottleneck Type
 
-| Bottleneck quan sát được | Hướng tối ưu thường thử |
+| Observed Bottleneck | Common Optimization Direction |
 |---|---|
-| Execution units bão hòa | Tối ưu instruction mix, vectorization hoặc phân phối công việc |
-| Cache miss tăng khi thêm thread | Tăng locality, giảm working set, partition dữ liệu |
-| DRAM bandwidth bão hòa | Giảm byte truyền, tăng tái sử dụng cache, tránh thêm thread vô ích |
-| TLB miss tăng | Cải thiện locality theo trang, kiểm tra layout và page size |
-| Lock contention | Giảm critical section, local accumulation, sharding |
-| False sharing | Padding/alignment hoặc tách counter theo worker |
-| NUMA remote access | First-touch và partition theo node |
-| Oversubscription | Giảm worker, dùng thread pool có giới hạn |
-| SMT siblings tranh chấp | Thử đặt workload nặng lên physical core khác |
-| Latency đơn luồng tăng khi SMT | Cân nhắc ưu tiên latency hoặc giới hạn concurrent workload |
+| Saturated execution units | Optimize instruction mix, vectorization, or work distribution |
+| Cache misses rise as threads increase | Improve locality, shrink working set, partition data |
+| Saturated DRAM bandwidth | Reduce bytes transferred, increase cache reuse, avoid adding futile threads |
+| Rising TLB misses | Improve page locality, check layout and page size |
+| Lock contention | Shrink critical sections, local accumulation, sharding |
+| False sharing | Padding/alignment or per-worker counters |
+| Remote NUMA accesses | First-touch and per-node partitioning |
+| Oversubscription | Reduce workers, use bounded thread pools |
+| Contending SMT siblings | Try placing heavy workloads on distinct physical cores |
+| Single-thread latency rises under SMT | Prioritize latency or limit concurrent workloads |
 
-## 26. Những nhầm lẫn thường gặp
+## 26. Common Misconceptions
 
-- **Logical processor không phải physical core.** SMT có thể tạo nhiều logical CPU trên cùng một lõi.
-- **SMT không nhân đôi toàn bộ tài nguyên.** Nhiều cấu trúc lõi vẫn được chia sẻ hoặc phân vùng.
-- **Nhiều software thread không đồng nghĩa nhiều thread chạy đồng thời.** Chúng có thể chờ hoặc luân phiên theo OS scheduler.
-- **SMT không làm một thread đơn lẻ nhanh gấp đôi.** Nó chủ yếu tăng cơ hội khai thác tài nguyên khi một thread chưa dùng hết.
-- **Aggregate throughput tăng không có nghĩa latency từng thread giảm.** Hai mục tiêu có thể đánh đổi nhau.
-- **CPU utilization cao không chứng minh CPU đang làm nhiều công việc hữu ích.** Thread có thể spin hoặc chờ lock.
-- **Hai SMT siblings không tương đương hai core riêng.** Chúng chia sẻ tài nguyên vi kiến trúc.
-- **Băng thông RAM không tăng chỉ vì bật SMT.** Memory controller và số kênh RAM vẫn có giới hạn vật lý.
-- **Cache coherence không thay thế synchronization.** Nó không tự sửa data race.
-- **False sharing không phải data race.** Nó là contention hiệu năng ở mức cache line.
-- **Affinity có thể giúp locality nhưng cũng có thể làm mất cân bằng tải.**
-- **Số worker tối ưu phụ thuộc workload và quota.** Không có quy tắc luôn đặt worker bằng số logical processor.
-- **Tắt SMT không phải giải pháp mặc định.** Cần cân nhắc threat model, latency và throughput.
+- **A logical processor is not a physical core.** SMT can expose multiple logical CPUs on the same core.
+- **SMT does not double all resources.** Many core structures remain shared or partitioned.
+- **Many software threads do not mean many simultaneously running threads.** They may wait or time-slice via the OS scheduler.
+- **SMT does not make a single thread twice as fast.** It mainly increases chances to exploit resources when one thread leaves slots unused.
+- **Higher aggregate throughput does not mean lower per-thread latency.** The two goals can trade off against each other.
+- **High CPU utilization does not prove the CPU is doing useful work.** Threads may spin or wait on locks.
+- **Two SMT siblings are not equivalent to two separate cores.** They share microarchitectural resources.
+- **RAM bandwidth does not increase just by enabling SMT.** Memory controllers and RAM channels remain physically bounded.
+- **Cache coherence does not replace synchronization.** It does not fix data races on its own.
+- **False sharing is not a data race.** It is performance contention at cache-line granularity.
+- **Affinity can aid locality yet can also cause load imbalance.**
+- **Optimal worker count depends on workload and quota.** There is no universal rule to always set workers equal to logical processor count.
+- **Disabling SMT is not a default solution.** Weigh threat model, latency, and throughput.
 
-## 27. Tự kiểm tra
+## 27. Self-Check
 
-1. Software thread, physical core và hardware thread context khác nhau như thế nào?
-2. Vì sao một lõi có thể duy trì nhiều hardware thread context?
-3. Coarse-grained, fine-grained và simultaneous multithreading khác nhau ở cách chọn lệnh ra sao?
-4. Vì sao SMT không tương đương có thêm một physical core?
-5. Những trạng thái nào cần riêng cho từng hardware thread và tài nguyên nào có thể chia sẻ?
-6. Frontend contention và backend contention khác nhau như thế nào?
-7. ROB, register file, execution port và load/store queue có thể giới hạn SMT ra sao?
-8. Vì sao hai thread cùng streaming dữ liệu có thể bão hòa memory bandwidth?
-9. Shared LLC và TLB có thể tạo contention như thế nào?
-10. NUMA và first-touch ảnh hưởng hiệu năng đa luồng ra sao?
-11. True sharing và false sharing khác nhau thế nào?
-12. Vì sao aggregate throughput có thể tăng trong khi latency mỗi thread tăng?
-13. Amdahl's Law và resource contention giới hạn scaling ra sao?
-14. Khi nào SMT có thể giúp workload và khi nào có thể làm chậm?
-15. OS scheduler sử dụng topology và affinity như thế nào?
-16. Oversubscription gây ra những chi phí nào?
-17. Cần kiểm soát những yếu tố nào để benchmark SMT công bằng?
-18. Khi throughput ngừng tăng, cần kiểm tra những counter và bottleneck nào?
+1. How do software threads, physical cores, and hardware thread contexts differ?
+2. Why can a core maintain multiple hardware thread contexts?
+3. How do coarse-grained, fine-grained, and simultaneous multithreading differ in selecting instructions?
+4. Why is SMT not equivalent to having an extra physical core?
+5. Which state must be private per hardware thread and which resources can be shared?
+6. How do frontend contention and backend contention differ?
+7. How can the ROB, register file, execution ports, and load/store queue limit SMT?
+8. Why can two threads streaming data saturate memory bandwidth?
+9. How can a shared LLC and TLB create contention?
+10. How do NUMA and first-touch affect multithreaded performance?
+11. How do true sharing and false sharing differ?
+12. Why can aggregate throughput rise while per-thread latency rises?
+13. How do Amdahl's Law and resource contention limit scaling?
+14. When can SMT help a workload and when can it slow it down?
+15. How does the OS scheduler use topology and affinity?
+16. What costs does oversubscription incur?
+17. Which factors must be controlled to benchmark SMT fairly?
+18. When throughput stops increasing, which counters and bottlenecks should be checked?
 
-Khi trả lời được các câu hỏi này, người học có thể mô tả cách nhiều hardware thread chia sẻ một lõi, phân biệt lợi ích che giấu latency với giới hạn tài nguyên, giải thích contention ở pipeline/cache/memory/NUMA và đánh giá SMT bằng throughput, latency, IPC cùng benchmark có kiểm soát.
+Once able to answer these questions, the learner can describe how multiple hardware threads share a core, distinguish latency-hiding benefits from resource limits, explain contention in pipelines/caches/memory/NUMA, and evaluate SMT via throughput, latency, IPC, and controlled benchmarks.

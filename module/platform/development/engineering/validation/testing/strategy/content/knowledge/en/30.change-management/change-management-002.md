@@ -1,206 +1,206 @@
-# Đánh giá tác động khi yêu cầu, kiến trúc hoặc thành phần phụ thuộc thay đổi
+# Assessing Impact When Requirements, Architecture, or Dependencies Change
 
-Trong module **VALIDATION_TESTING_STRATEGY**, thay đổi là điều bình thường trong suốt vòng đời sản phẩm. Yêu cầu nghiệp vụ được làm rõ, kiến trúc được điều chỉnh, thư viện được nâng cấp, API của đối tác thay đổi, cấu hình được cập nhật hoặc một thành phần được thay thế. Mỗi thay đổi có thể ảnh hưởng đến hành vi đã được kiểm thử, các giả định của test case, dữ liệu, môi trường và rủi ro vận hành. Nếu nhóm chỉ kiểm tra phần mã vừa sửa mà không đánh giá tác động lan truyền, lỗi có thể xuất hiện ở những chức năng tưởng như không liên quan.
+In the **VALIDATION_TESTING_STRATEGY** module, change is normal throughout the product lifecycle. Business requirements are clarified, architecture is adjusted, libraries are upgraded, partner APIs change, configurations are updated, or a component is replaced. Each change can affect already tested behavior, test case assumptions, data, environments, and operational risks. If a team only checks the modified code without assessing propagating impact, bugs can appear in seemingly unrelated features.
 
-**Đánh giá tác động thay đổi (change impact analysis)** là hoạt động xác định những yêu cầu, thành phần, giao diện, dữ liệu, kiểm thử và hoạt động vận hành có thể bị ảnh hưởng bởi một thay đổi, sau đó quyết định phạm vi xác minh phù hợp. Mục đích không phải dự đoán chính xác mọi lỗi có thể xảy ra, mà là tạo căn cứ có hệ thống để biết điều gì cần xem xét, kiểm thử lại, cập nhật hoặc theo dõi.
+**Change impact analysis** is the activity of identifying which requirements, components, interfaces, data, tests, and operational activities may be affected by a change, and then deciding the appropriate verification scope. The purpose is not to predict every possible failure with certainty, but to build a systematic basis for knowing what needs to be reviewed, retested, updated, or monitored.
 
-Bài học này trình bày cách phân loại thay đổi, xác định phạm vi trực tiếp và gián tiếp, phân tích phụ thuộc, đánh giá rủi ro, lựa chọn kiểm thử hồi quy, cập nhật truy vết và quản lý thay đổi trong quy trình phát triển. Mục tiêu là giúp nhóm đưa ra quyết định kiểm thử dựa trên tác động thực tế, giảm bỏ sót rủi ro và tránh chạy lại toàn bộ bộ kiểm thử một cách máy móc.
+This lesson explains how to classify changes, identify direct and indirect scope, analyze dependencies, evaluate risk, select regression tests, update traceability, and manage changes within the development process. The goal is to help teams make testing decisions based on actual impact, reduce missed risks, and avoid mechanically re-running the entire test suite.
 
-## 1. Hiểu mục tiêu của change impact analysis
+## 1. Understanding the goal of change impact analysis
 
-### 1.1. Vì sao một thay đổi có thể ảnh hưởng rộng?
+### 1.1. Why can one change have wide impact?
 
-Một thay đổi thường xuất phát từ một điểm nhưng đi qua nhiều lớp:
+A change often starts at one point but travels through multiple layers:
 
-- Thay đổi yêu cầu có thể làm đổi quy tắc nghiệp vụ, giao diện, API, dữ liệu và báo cáo.
-- Thay đổi kiến trúc có thể ảnh hưởng luồng giao tiếp, tính nhất quán, bảo mật, khả năng phục hồi và hiệu năng.
-- Nâng cấp thư viện có thể làm đổi hành vi mặc định, API, serialization hoặc xử lý lỗi.
-- Thay đổi schema có thể ảnh hưởng ứng dụng, migration, consumer, báo cáo và dữ liệu lịch sử.
-- Thay đổi cấu hình có thể làm đổi timeout, retry, quyền, cache hoặc feature flag.
-- Thay đổi dịch vụ bên ngoài có thể ảnh hưởng hợp đồng, giới hạn gọi, xác thực và cách xử lý lỗi.
+- Requirement changes can alter business rules, UI, APIs, data, and reports.
+- Architectural changes can affect communication flows, consistency, security, resilience, and performance.
+- Library upgrades can alter default behaviors, APIs, serialization, or error handling.
+- Schema changes can affect applications, migrations, consumers, reports, and historical data.
+- Configuration changes can alter timeouts, retries, permissions, caching, or feature flags.
+- External service changes can affect contracts, rate limits, authentication, and error handling.
 
-Một thay đổi nhỏ về tên trường API có thể tác động đến nhiều consumer. Một thay đổi lớn về cấu trúc nội bộ có thể không làm đổi hành vi bên ngoài nếu ranh giới hợp đồng được giữ nguyên. Vì vậy, kích thước diff hoặc số file thay đổi không đủ để xác định phạm vi kiểm thử.
+A small change in an API field name can impact many consumers. A large change in internal structure may not alter external behavior if contract boundaries are preserved. Therefore, diff size or the number of modified files is not enough to determine testing scope.
 
-### 1.2. Những câu hỏi cần trả lời
+### 1.2. Questions that must be answered
 
-Với mỗi change request, nhóm cần xác định:
+For each change request, the team needs to determine:
 
-1. Điều gì đang thay đổi và lý do thay đổi là gì?
-2. Hành vi hoặc giả định nào sẽ khác trước?
-3. Những thành phần, giao diện và dữ liệu nào phụ thuộc vào phần thay đổi?
-4. Yêu cầu và rủi ro nào bị ảnh hưởng?
-5. Kiểm thử hiện có nào không còn phù hợp hoặc cần chạy lại?
-6. Cần tạo test case mới hay cập nhật dữ liệu, môi trường và oracle?
-7. Có tác động đến tương thích, bảo mật, hiệu năng hoặc vận hành không?
-8. Bằng chứng nào cần có trước khi chấp nhận thay đổi hoặc phát hành?
+1. What is changing and what is the reason for the change?
+2. Which behaviors or assumptions will differ from before?
+3. Which components, interfaces, and data depend on the changed part?
+4. Which requirements and risks are affected?
+5. Which existing tests are no longer valid or need to be re-run?
+6. Do new test cases need to be created, or do data, environments, and oracles need updating?
+7. Is there an impact on compatibility, security, performance, or operations?
+8. What evidence is required before accepting the change or releasing?
 
-### 1.3. Đầu ra của đánh giá tác động
+### 1.3. Outputs of an impact assessment
 
-Một đánh giá có thể tạo ra các đầu ra sau:
+An assessment can produce the following outputs:
 
-- Danh sách yêu cầu, quy tắc và tiêu chí chất lượng bị ảnh hưởng.
-- Danh sách thành phần, service, API, schema và dependency liên quan.
-- Danh sách test case cần cập nhật, bổ sung hoặc chạy lại.
-- Rủi ro mới và mức ưu tiên xác minh.
-- Các giả định, giới hạn và khu vực chưa rõ.
-- Kế hoạch kiểm thử, dữ liệu và môi trường.
-- Người chịu trách nhiệm và tiêu chí hoàn tất.
-- Quyết định chấp nhận, hoãn hoặc từ chối thay đổi.
+- A list of affected requirements, rules, and quality criteria.
+- A list of related components, services, APIs, schemas, and dependencies.
+- A list of test cases to update, add, or re-run.
+- New risks and verification priorities.
+- Assumptions, limitations, and unclear areas.
+- Testing, data, and environment plan.
+- Owners and completion criteria.
+- A decision to accept, defer, or reject the change.
 
-Đánh giá tác động không nhất thiết là tài liệu dài. Với thay đổi nhỏ, một bản ghi ngắn có liên kết truy vết có thể đủ. Với thay đổi kiến trúc, dữ liệu hoặc bảo mật, cần phân tích sâu và có review của các vai trò liên quan.
+An impact assessment does not have to be a lengthy document. For small changes, a short record with traceability links may be sufficient. For architectural, data, or security changes, deeper analysis and reviews by relevant roles are needed.
 
-## 2. Phân loại thay đổi cần đánh giá
+## 2. Classifying changes to assess
 
-### 2.1. Thay đổi yêu cầu (requirement change)
+### 2.1. Requirement change
 
-Có thể gồm:
+May include:
 
-- Thêm, sửa hoặc loại bỏ chức năng.
-- Thay đổi quy tắc nghiệp vụ hoặc điều kiện chấp nhận.
-- Thay đổi vai trò, quyền hoặc nhóm người dùng.
-- Thay đổi giới hạn, ngưỡng hoặc cách tính.
-- Thay đổi hành trình, thông báo hoặc giao diện.
-- Thay đổi yêu cầu phi chức năng như latency, availability hoặc retention.
+- Adding, modifying, or removing functionality.
+- Changing business rules or acceptance criteria.
+- Changing roles, permissions, or user groups.
+- Changing limits, thresholds, or calculation logic.
+- Changing user journeys, notifications, or UI.
+- Changing non-functional requirements such as latency, availability, or retention.
 
-Cần xác định yêu cầu cũ nào bị thay thế, yêu cầu nào vẫn còn hiệu lực và các hành trình liên quan. Một thay đổi về quy tắc hoàn tiền có thể ảnh hưởng đơn hàng, thanh toán, ledger, báo cáo, API và hỗ trợ khách hàng.
+Determine which old requirements are replaced, which remain in effect, and which journeys are related. A change to a refund rule can affect orders, payments, ledgers, reports, APIs, and customer support.
 
-### 2.2. Thay đổi kiến trúc (architecture change)
+### 2.2. Architecture change
 
-Ví dụ:
+Examples:
 
-- Tách một service thành nhiều service.
-- Chuyển từ xử lý đồng bộ sang bất đồng bộ.
-- Thay database hoặc message broker.
-- Thêm cache, gateway hoặc lớp điều phối.
-- Thay đổi mô hình lưu trữ hoặc phân vùng dữ liệu.
-- Chuyển từ triển khai đơn vùng sang nhiều vùng.
-- Thay đổi cơ chế xác thực hoặc phân quyền.
+- Splitting one service into multiple services.
+- Switching from synchronous to asynchronous processing.
+- Changing a database or message broker.
+- Adding a cache, gateway, or orchestration layer.
+- Changing storage models or data partitioning.
+- Moving from single-region to multi-region deployment.
+- Changing authentication or authorization mechanisms.
 
-Đánh giá cần xem xét các ranh giới mới, giao tiếp giữa thành phần, transaction, consistency, failure mode, observability và cách triển khai. Kiểm thử từng thành phần riêng lẻ có thể không phát hiện lỗi do giao tiếp hoặc trạng thái phân tán.
+The assessment must examine new boundaries, inter-component communication, transactions, consistency, failure modes, observability, and deployment mechanisms. Testing each component in isolation may miss errors caused by communication or distributed state.
 
-### 2.3. Thay đổi thành phần phụ thuộc (dependency change)
+### 2.3. Dependency change
 
-Dependency có thể là:
+Dependencies can be:
 
-- Thư viện trực tiếp hoặc bắc cầu.
-- Runtime, framework hoặc hệ điều hành nền.
-- API hoặc SDK của nhà cung cấp.
-- Dịch vụ SaaS hoặc hệ thống đối tác.
-- Container base image.
-- Công cụ build, test runner hoặc plugin.
-- Phiên bản database driver, broker client hoặc serializer.
+- Direct or transitive libraries.
+- Runtime, framework, or underlying operating system.
+- Vendor APIs or SDKs.
+- SaaS services or partner systems.
+- Container base images.
+- Build tools, test runners, or plugins.
+- Database driver, broker client, or serializer versions.
 
-Không chỉ xem số phiên bản. Cần đọc thay đổi tương thích, thay đổi mặc định, cảnh báo bảo mật, yêu cầu runtime và các API đã bị loại bỏ. Một nâng cấp patch có thể sửa lỗi bảo mật nhưng cũng có thể thay đổi hành vi ở trường hợp biên.
+Do not look only at version numbers. Read compatibility changes, default behavior changes, security advisories, runtime requirements, and deprecated APIs. A patch upgrade can fix a security bug while also altering edge-case behavior.
 
-### 2.4. Thay đổi dữ liệu và hợp đồng
+### 2.4. Data and contract change
 
-Ví dụ:
+Examples:
 
-- Thêm, xóa hoặc đổi kiểu trường.
-- Thay đổi enum hoặc giá trị mặc định.
-- Thay đổi format timestamp hoặc tiền tệ.
-- Thay đổi schema event.
-- Thay đổi API request/response.
-- Thay đổi quy tắc validation.
-- Migration hoặc chuyển đổi dữ liệu lịch sử.
+- Adding, removing, or changing a field type.
+- Changing enums or default values.
+- Changing timestamp or currency formats.
+- Changing event schemas.
+- Changing API requests/responses.
+- Changing validation rules.
+- Migrating or transforming historical data.
 
-Các thay đổi này cần kiểm tra tương thích giữa phiên bản cũ và mới, dữ liệu cũ và mới, producer và consumer, cũng như khả năng rollback hoặc forward recovery.
+These changes require testing compatibility between old and new versions, old and new data, producers and consumers, as well as rollback or forward recovery capabilities.
 
-### 2.5. Thay đổi cấu hình và môi trường
+### 2.5. Configuration and environment change
 
-Các thay đổi có thể nằm ngoài mã nguồn:
+Changes can occur outside source code:
 
-- Timeout, retry và circuit breaker.
-- Feature flag và rollout percentage.
-- Resource limit và autoscaling.
-- Cache TTL và connection pool.
-- Secret, certificate và trust store.
-- Network policy, DNS và endpoint.
-- Locale, timezone và lịch chạy.
-- Quyền service account và access policy.
+- Timeouts, retries, and circuit breakers.
+- Feature flags and rollout percentages.
+- Resource limits and autoscaling.
+- Cache TTLs and connection pools.
+- Secrets, certificates, and trust stores.
+- Network policies, DNS, and endpoints.
+- Locales, timezones, and schedules.
+- Service account permissions and access policies.
 
-Một cấu hình sai có thể tạo ra hành vi khác mà unit test không phát hiện. Cần xác minh cấu hình hiệu lực trong môi trường triển khai, không chỉ file cấu hình trong repository.
+A misconfiguration can produce different behavior that unit tests do not catch. Verify the effective configuration in the target deployment environment, not just the configuration file in the repository.
 
-### 2.6. Thay đổi kiểm thử và công cụ
+### 2.6. Test and tooling change
 
-Cũng cần đánh giá tác động khi:
+Impact also needs to be assessed when:
 
-- Thay test framework hoặc phiên bản browser driver.
-- Thay test data factory hoặc seed.
-- Thay môi trường test hoặc cách provisioning.
-- Thay assertion, oracle hoặc tiêu chí pass.
-- Thay chiến lược mock/service virtualization.
-- Thay công cụ thu thập metrics hoặc báo cáo.
+- Changing test frameworks or browser driver versions.
+- Changing test data factories or seeds.
+- Changing test environments or provisioning methods.
+- Changing assertions, oracles, or pass criteria.
+- Changing mocking/service virtualization strategies.
+- Changing metrics collection or reporting tools.
 
-Một thay đổi ở test infrastructure có thể làm kết quả khác đi dù sản phẩm không đổi. Cần phân biệt lỗi sản phẩm với thay đổi trong phương pháp đo.
+A change in test infrastructure can produce different results even when the product has not changed. Distinguish product defects from changes in measurement methods.
 
-## 3. Xác định phạm vi tác động trực tiếp và gián tiếp
+## 3. Identifying direct and indirect impact scope
 
-### 3.1. Tác động trực tiếp
+### 3.1. Direct impact
 
-Tác động trực tiếp là phần được sửa hoặc phần có giao diện thay đổi rõ ràng. Ví dụ, đổi trường `customerId` thành `accountId` trong API ảnh hưởng trực tiếp đến:
+Direct impact covers the modified parts or components whose interfaces clearly change. For example, renaming the `customerId` field to `accountId` in an API directly affects:
 
-- Controller hoặc endpoint phát sinh thay đổi.
-- DTO hoặc schema.
-- Validation và serialization.
-- Tài liệu API.
-- Test case gọi endpoint.
-- Consumer sử dụng trường đó.
+- The controller or endpoint introducing the change.
+- DTOs or schemas.
+- Validation and serialization.
+- API documentation.
+- Test cases calling the endpoint.
+- Consumers using that field.
 
-Các thành phần trực tiếp thường dễ xác định từ change request, diff, schema hoặc sơ đồ kiến trúc.
+Direct components are usually easy to identify from the change request, diff, schema, or architecture diagram.
 
-### 3.2. Tác động gián tiếp
+### 3.2. Indirect impact
 
-Tác động gián tiếp xảy ra qua quan hệ phụ thuộc hoặc luồng dữ liệu. Cùng thay đổi API có thể ảnh hưởng:
+Indirect impact happens through dependency relationships or data flows. The same API change can affect:
 
-- Mobile app hoặc frontend chưa được cập nhật.
-- Integration partner.
-- Event consumer.
-- Báo cáo đọc dữ liệu đã chuyển đổi.
-- Job nền sử dụng trường cũ.
-- Log, alert hoặc dashboard dựa vào tên thuộc tính.
-- Script vận hành hoặc data export.
+- Unupdated mobile apps or frontends.
+- Integration partners.
+- Event consumers.
+- Reports reading transformed data.
+- Background jobs using the old field.
+- Logs, alerts, or dashboards relying on the attribute name.
+- Operational scripts or data exports.
 
-Tác động gián tiếp thường là nơi dễ bỏ sót nhất. Cần lần theo dependency và luồng nghiệp vụ, không dừng ở file đã thay đổi.
+Indirect impact is usually the easiest area to miss. Trace dependencies and business flows rather than stopping at the modified files.
 
-### 3.3. Lần theo luồng từ đầu đến cuối
+### 3.3. Tracing flows end-to-end
 
-Với một thay đổi, hãy xác định:
+For a given change, identify:
 
-- Nguồn dữ liệu hoặc hành động bắt đầu.
-- Các thành phần xử lý trung gian.
-- Giao diện hoặc event qua từng ranh giới.
-- Nơi lưu trạng thái.
-- Consumer hoặc tác vụ nền.
-- Kết quả hiển thị hoặc tác dụng phụ cuối cùng.
+- Data sources or initiating actions.
+- Intermediate processing components.
+- Interfaces or events crossing each boundary.
+- Where state is stored.
+- Consumers or background tasks.
+- Displayed results or final side effects.
 
-Ví dụ, thay đổi quy tắc giá sản phẩm có thể đi qua catalog, cart, pricing service, order, payment, invoice, refund và báo cáo doanh thu. Chỉ kiểm thử màn hình sản phẩm sẽ không đủ để xác nhận toàn bộ tác động.
+For instance, changing a product pricing rule can flow through catalog, cart, pricing service, order, payment, invoice, refund, and revenue reports. Testing only the product screen is insufficient to confirm the full impact.
 
-### 3.4. Phân biệt phạm vi thay đổi với phạm vi kiểm thử
+### 3.4. Distinguishing change scope from test scope
 
-Phạm vi code diff cho biết những gì được sửa. Phạm vi kiểm thử cần bao gồm các hành vi có nguy cơ bị ảnh hưởng, kể cả thành phần không thay đổi mã.
+The code diff scope shows what was modified. The test scope must cover behaviors at risk of being affected, including components whose code did not change.
 
-Ví dụ, thay đổi cách tạo event có thể không sửa consumer nhưng consumer vẫn cần được kiểm tra vì schema hoặc thứ tự event có thể thay đổi. Ngược lại, một file tài liệu nội bộ được sửa không nhất thiết yêu cầu chạy toàn bộ E2E.
+For example, changing how an event is produced might not modify the consumer code, yet the consumer still needs testing because event schema or ordering may have changed. Conversely, editing an internal documentation file does not necessarily require running the full E2E suite.
 
-## 4. Phân tích phụ thuộc và quan hệ giữa các thành phần
+## 4. Analyzing dependencies and relationships between components
 
-### 4.1. Các loại phụ thuộc
+### 4.1. Types of dependencies
 
-Có thể phân loại:
+Dependencies can be classified into:
 
-- **Compile-time dependency:** thư viện hoặc module cần để build.
-- **Runtime dependency:** dịch vụ, database, broker hoặc runtime cần khi chạy.
-- **Data dependency:** thành phần đọc/ghi cùng dữ liệu hoặc schema.
-- **Contract dependency:** API, event hoặc giao thức giữa producer và consumer.
-- **Configuration dependency:** biến môi trường, secret, feature flag và policy.
-- **Operational dependency:** scheduler, backup, monitoring, deployment và runbook.
-- **Human/process dependency:** phê duyệt, chủ sở hữu và quy trình hỗ trợ.
+- **Compile-time dependency:** libraries or modules required to build.
+- **Runtime dependency:** services, databases, brokers, or runtimes needed at execution time.
+- **Data dependency:** components reading/writing the same data or schema.
+- **Contract dependency:** APIs, events, or protocols between producers and consumers.
+- **Configuration dependency:** environment variables, secrets, feature flags, and policies.
+- **Operational dependency:** schedulers, backups, monitoring, deployments, and runbooks.
+- **Human/process dependency:** approvals, owners, and support processes.
 
-Phân loại giúp nhóm tìm đúng người và đúng loại kiểm thử khi thay đổi một thành phần.
+Classification helps the team find the right people and the right test types when a component changes.
 
-### 4.2. Dùng dependency graph
+### 4.2. Using a dependency graph
 
-Sơ đồ phụ thuộc giúp nhìn thấy đường lan truyền:
+A dependency graph makes propagation paths visible:
 
 ~~~mermaid
 flowchart TD
@@ -215,376 +215,376 @@ flowchart TD
     D --> J[Invoice / Reporting]
 ~~~
 
-Nếu thay đổi ở Pricing Rule, cần xem xét các consumer và kết quả cuối có sử dụng giá hay không. Sơ đồ này là minh họa; hệ thống thật cần được lập theo dependency và luồng dữ liệu thực tế.
+If Pricing Rule changes, inspect whether downstream consumers and final outputs use the price. This diagram is illustrative; a real system needs to be mapped according to actual dependencies and data flows.
 
-### 4.3. Đánh giá mức phụ thuộc
+### 4.3. Evaluating dependency strength
 
-Với mỗi quan hệ, xác định:
+For each relationship, determine:
 
-- Thành phần nào gọi hoặc đọc thành phần nào?
-- Giao diện có version hoặc contract không?
-- Quan hệ là đồng bộ hay bất đồng bộ?
-- Có retry, cache hoặc queue không?
-- Consumer có thể chạy phiên bản cũ không?
-- Có thể triển khai độc lập không?
-- Khi provider lỗi, consumer phản ứng thế nào?
-- Có dữ liệu được lưu theo format cũ không?
+- Which component calls or reads which?
+- Is the interface versioned or governed by a contract?
+- Is the relationship synchronous or asynchronous?
+- Are there retries, caches, or queues?
+- Can consumers run an older version?
+- Can they be deployed independently?
+- When the provider fails, how does the consumer react?
+- Is any data stored in the old format?
 
-Đặc biệt chú ý các phụ thuộc không thể nhìn thấy từ source code, như cấu hình runtime, scheduled job, đối tác hoặc dashboard vận hành.
+Pay special attention to dependencies invisible from source code, such as runtime configurations, scheduled jobs, partners, or operational dashboards.
 
-### 4.4. Xác định chủ sở hữu phụ thuộc
+### 4.4. Identifying dependency owners
 
-Danh sách dependency cần có owner hoặc nhóm chịu trách nhiệm. Nếu một thay đổi ảnh hưởng đến dịch vụ ngoài nhóm, cần có đầu mối xác nhận contract, môi trường, thời gian kiểm thử và cách xử lý khi không thể kiểm tra trực tiếp.
+A dependency inventory needs an owner or responsible team. If a change affects an external team's service, identify a point of contact to confirm contracts, environments, testing windows, and how to handle cases that cannot be tested directly.
 
-Không nên giả định một thành phần ít được nhắc đến là không còn được sử dụng. Cần xác minh qua cấu hình, traffic, consumer registry hoặc người sở hữu.
+Do not assume a rarely mentioned component is no longer in use. Verify through configuration, traffic, consumer registries, or owners.
 
-## 5. Đánh giá tác động đến yêu cầu, test và dữ liệu
+## 5. Assessing impact on requirements, tests, and data
 
-### 5.1. Truy vết từ yêu cầu đến test case
+### 5.1. Tracing from requirements to test cases
 
-Liên kết thay đổi với:
+Link the change to:
 
 - Requirement ID.
 - Acceptance criteria.
-- Business rule.
-- Risk record.
-- Test condition.
-- Test case và test suite.
+- Business rules.
+- Risk records.
+- Test conditions.
+- Test cases and test suites.
 - Test data.
-- Evidence và defect.
+- Evidence and defects.
 
-Nếu yêu cầu thay đổi nhưng test case không được cập nhật, bộ kiểm thử có thể tiếp tục xác minh quy tắc cũ và tạo kết quả pass sai nghĩa.
+If requirements change without updating test cases, the test suite may continue verifying old rules and produce misleading passes.
 
-### 5.2. Phân loại test case bị ảnh hưởng
+### 5.2. Categorizing affected test cases
 
-Có thể chia thành:
+Affected test cases can be grouped into:
 
-- **Must update:** test case hoặc expected result đã lỗi thời.
-- **Must add:** cần test mới cho hành vi hoặc rủi ro mới.
-- **Must rerun:** test hiện tại vẫn hợp lệ nhưng cần chạy lại trên bản thay đổi.
-- **Review only:** cần xem xét để xác nhận không bị ảnh hưởng.
-- **No impact with rationale:** không cần chạy lại, có lý do và bằng chứng hỗ trợ.
+- **Must update:** test cases or expected results that are outdated.
+- **Must add:** new tests needed for new behaviors or risks.
+- **Must rerun:** existing tests that remain valid but must be re-executed on the change.
+- **Review only:** tests to inspect to confirm they are unaffected.
+- **No impact with rationale:** no need to re-run, backed by rationale and supporting evidence.
 
-Không nên đánh dấu “không ảnh hưởng” chỉ vì test case không nằm trong thư mục hoặc module được sửa. Cần xem xét dependency và hành vi.
+Do not mark a test "no impact" solely because it sits outside the modified directory or module. Examine dependencies and behavior.
 
-### 5.3. Đánh giá test oracle
+### 5.3. Evaluating test oracles
 
-Thay đổi yêu cầu có thể làm expected result thay đổi. Cần xác minh:
+Requirement changes can alter expected results. Verify:
 
-- Kết quả mong đợi mới là gì?
-- Quy tắc cũ còn áp dụng cho dữ liệu lịch sử không?
-- Có ngoại lệ hoặc điều kiện chuyển tiếp không?
-- Có thay đổi thông báo, mã lỗi hoặc response không?
-- Ai phê duyệt cách diễn giải nghiệp vụ?
+- What is the new expected result?
+- Do old rules still apply to historical data?
+- Are there exceptions or transition conditions?
+- Do messages, error codes, or responses change?
+- Who approves the business interpretation?
 
-Nếu test oracle chưa được cập nhật, chạy test cũ có thể báo fail giả hoặc pass sai.
+If the test oracle is not updated, running old tests may yield false failures or false passes.
 
-### 5.4. Đánh giá dữ liệu kiểm thử
+### 5.4. Evaluating test data
 
-Cần xem xét:
+Examine:
 
-- Dữ liệu cũ có còn hợp lệ không?
-- Factory hoặc fixture có tạo đúng schema mới không?
-- Giá trị biên mới nào cần bổ sung?
-- Có cần dữ liệu lịch sử hoặc dữ liệu chuyển đổi không?
-- Quan hệ giữa các bản ghi có thay đổi không?
-- Có dữ liệu nhạy cảm hoặc quyền truy cập mới không?
-- Có cần seed lại hoặc migration trong môi trường test không?
+- Is old test data still valid?
+- Do factories or fixtures generate the new schema accurately?
+- Which new boundary values need to be added?
+- Are historical or migration datasets needed?
+- Have relationships between records changed?
+- Are there new sensitive data fields or access permissions?
+- Is re-seeding or migration required in test environments?
 
-Một thay đổi enum có thể yêu cầu cập nhật dữ liệu test, parser, assertion, report và consumer. Nếu chỉ sửa test case mà không cập nhật fixture, lỗi có thể phát sinh ở bước chuẩn bị thay vì hành vi sản phẩm.
+An enum change may require updating test data, parsers, assertions, reports, and consumers. Modifying only the test case without updating fixtures can cause failures in setup rather than product behavior.
 
-## 6. Đánh giá rủi ro do thay đổi
+## 6. Assessing risks introduced by change
 
-### 6.1. Các yếu tố rủi ro
+### 6.1. Risk factors
 
-Mỗi tác động nên được xem xét theo:
+Each impact should be evaluated by:
 
-- Mức hậu quả nếu hành vi sai.
-- Khả năng lỗi phát sinh.
-- Phạm vi lan truyền qua dependency.
-- Độ phức tạp và độ mới của thay đổi.
-- Mức độ không chắc chắn hoặc thiếu hiểu biết.
-- Khả năng phát hiện lỗi trước khi ảnh hưởng người dùng.
-- Khả năng rollback hoặc phục hồi.
-- Mức độ quan trọng của dữ liệu và quy trình.
+- Severity of consequences if behavior is wrong.
+- Likelihood of defects occurring.
+- Propagation scope across dependencies.
+- Complexity and novelty of the change.
+- Level of uncertainty or lack of knowledge.
+- Detectability of defects before impacting users.
+- Rollback or recovery capability.
+- Criticality of the data and processes.
 
-Thay đổi ở thành phần dùng chung, API công khai, xác thực, dữ liệu tài chính hoặc migration thường cần mức xem xét cao hơn một thay đổi nội dung cô lập.
+Changes in shared components, public APIs, authentication, financial data, or migrations typically warrant higher scrutiny than an isolated content change.
 
-### 6.2. Ma trận tác động
+### 6.2. Impact matrix
 
-Một bảng đơn giản:
+A simple table:
 
-| Thành phần / khu vực | Mức tác động | Lý do | Kiểm tra đề xuất |
+| Component / Area | Impact Level | Rationale | Recommended Checks |
 |---|---|---|---|
-| Pricing service | Cao | Quy tắc tính giá thay đổi trực tiếp | Unit, boundary, integration |
-| Cart API | Cao | Trả giá và tổng tiền mới | Contract, API, E2E |
-| Payment | Trung bình/cao | Số tiền gửi đi có thể thay đổi | Integration, reconciliation |
-| Invoice | Trung bình | Có thể dùng giá đã chốt | Regression và data check |
-| Analytics | Trung bình | Event hoặc field thay đổi | Contract và consumer test |
-| Notification | Thấp/trung bình | Nội dung có thể hiển thị giá | Review và targeted test |
+| Pricing service | High | Pricing calculation rule changes directly | Unit, boundary, integration |
+| Cart API | High | Returns new prices and totals | Contract, API, E2E |
+| Payment | Medium/High | Charged amount sent may change | Integration, reconciliation |
+| Invoice | Medium | May use locked-in price | Regression and data check |
+| Analytics | Medium | Event or fields change | Contract and consumer test |
+| Notification | Low/Medium | Message content may display price | Review and targeted test |
 
-Mức tác động không phải kết luận cuối cùng về severity. Nó giúp xác định vùng cần đánh giá và kiểm thử.
+Impact level is not a final conclusion on severity. It helps pinpoint areas requiring assessment and testing.
 
-### 6.3. Chấm điểm rủi ro có kiểm soát
+### 6.3. Controlled risk scoring
 
-Có thể dùng thang định tính hoặc điểm số cho:
+Qualitative scales or numerical scores can be used for:
 
 - Impact (I).
 - Likelihood (L).
 - Propagation (P).
 - Uncertainty (U).
 
-Ví dụ công thức minh họa:
+Illustrative formula:
 
 ```
 Change risk score = I × L × P × U
 ```
 
-Nếu dùng thang 1–5 cho từng chiều, điểm số giúp sắp xếp những thay đổi cần review sâu. Tuy nhiên, điểm số không phải xác suất chính xác và không thay thế phán đoán chuyên môn. Cần ghi định nghĩa thang, người đánh giá và lý do; một rủi ro bảo mật trọng yếu có thể cần xử lý ngay dù điểm tổng không cao.
+Using a 1–5 scale for each dimension helps rank changes needing deep review. However, scores are not exact probabilities and do not replace expert judgment. Document scale definitions, evaluators, and rationale; a critical security risk may require immediate action even if the composite score is not high.
 
-### 6.4. Độ không chắc chắn là tín hiệu cần điều tra
+### 6.4. Uncertainty is a signal to investigate
 
-Khi không biết dependency nào sử dụng interface hoặc không rõ dữ liệu lịch sử có còn được đọc, không nên mặc định tác động thấp. Ghi giả định và tạo hành động xác minh:
+When it is unknown which dependencies use an interface or whether historical data is still read, do not default to low impact. Record assumptions and create verification actions:
 
-- Tìm consumer hoặc owner.
-- Kiểm tra traffic và log.
-- Xem contract hoặc schema registry.
-- Chạy thử trong môi trường cô lập.
-- Thực hiện review kiến trúc.
-- Bổ sung kiểm thử khám phá có mục tiêu.
+- Find consumers or owners.
+- Check traffic and logs.
+- Inspect contracts or schema registries.
+- Run trials in an isolated environment.
+- Conduct an architecture review.
+- Add targeted exploratory testing.
 
-Độ không chắc chắn cao có thể làm tăng phạm vi review ngay cả khi diff nhỏ.
+High uncertainty can expand the review scope even when the diff is small.
 
-## 7. Chọn phạm vi kiểm thử hồi quy theo tác động
+## 7. Selecting regression test scope based on impact
 
-### 7.1. Không chạy lại mọi thứ một cách máy móc
+### 7.1. Do not re-run everything mechanically
 
-Regression testing nhằm xác nhận thay đổi không làm hỏng hành vi đã có. Phạm vi nên dựa trên:
+Regression testing confirms that a change does not break existing behavior. Scope should be based on:
 
-- Thành phần trực tiếp thay đổi.
-- Dependency và consumer liên quan.
-- Hành trình nghiệp vụ bị ảnh hưởng.
-- Rủi ro và hậu quả.
-- Lịch sử lỗi ở vùng tương tự.
-- Mức độ bao phủ của test hiện có.
-- Chi phí và thời gian chạy.
-- Mức độ đại diện của môi trường.
+- Directly changed components.
+- Related dependencies and consumers.
+- Affected business journeys.
+- Risks and consequences.
+- Defect history in similar areas.
+- Existing test coverage.
+- Cost and execution time.
+- Environment representativeness.
 
-Một thay đổi nhỏ ở thư viện xác thực dùng chung có thể cần regression rộng. Một thay đổi nội dung tĩnh cô lập có thể chỉ cần kiểm tra hẹp.
+A small change in a shared authentication library may require broad regression. An isolated static text change may only require a narrow check.
 
-### 7.2. Các lớp kiểm thử cần cân nhắc
+### 7.2. Test layers to consider
 
-| Lớp kiểm thử | Khi nên xem xét |
+| Test Layer | When to Consider |
 |---|---|
-| Unit/component | Logic, thuật toán, validation hoặc component thay đổi |
-| API/contract | Schema, endpoint, event hoặc dependency interface thay đổi |
-| Integration | Giao tiếp, transaction, persistence hoặc retry bị ảnh hưởng |
-| System/E2E | Hành trình xuyên hệ thống hoặc quy tắc đầu-cuối thay đổi |
-| Data migration | Schema, dữ liệu lịch sử hoặc format thay đổi |
-| Performance | Hot path, truy vấn, serialization, cache hoặc tải thay đổi |
-| Security | Auth, authorization, crypto, dependency hoặc trust boundary thay đổi |
-| Resilience | Retry, timeout, queue, failover hoặc dependency behavior thay đổi |
-| Accessibility/UI | Giao diện, component hoặc hành trình người dùng thay đổi |
+| Unit/component | Logic, algorithms, validation, or component changes |
+| API/contract | Schema, endpoint, event, or dependency interface changes |
+| Integration | Communication, transactions, persistence, or retries affected |
+| System/E2E | Cross-system journeys or end-to-end rules change |
+| Data migration | Schema, historical data, or format changes |
+| Performance | Hot paths, queries, serialization, caching, or load changes |
+| Security | Auth, authorization, crypto, dependencies, or trust boundaries change |
+| Resilience | Retries, timeouts, queues, failover, or dependency behavior change |
+| Accessibility/UI | UI, components, or user journeys change |
 
-Không phải mọi thay đổi đều cần mọi lớp. Cần ghi lý do lựa chọn và khoảng trống còn lại.
+Not every change needs every layer. Document the rationale for selection and any remaining gaps.
 
-### 7.3. Regression selection theo dependency
+### 7.3. Dependency-based regression selection
 
-Có thể bắt đầu từ component thay đổi, lần theo graph đến các consumer, rồi chọn test bao phủ những đường đi quan trọng. Bổ sung:
+Start from the changed component, follow the graph to consumers, and select tests covering critical paths. Supplement with:
 
-- Test trực tiếp của component.
-- Contract test ở ranh giới.
-- Integration test cho các kết nối bị ảnh hưởng.
-- E2E cho hành trình có hậu quả cao.
-- Test dữ liệu và migration.
-- Non-functional test khi thuộc tính bị tác động.
+- Direct tests for the component.
+- Contract tests at boundaries.
+- Integration tests for affected connections.
+- E2E tests for high-consequence journeys.
+- Data and migration tests.
+- Non-functional tests when relevant attributes are impacted.
 
-Nếu dependency graph không đầy đủ, cần mở rộng review hoặc dùng smoke/regression rộng hơn cho đến khi hiểu rõ phạm vi.
+If the dependency graph is incomplete, widen the review or use broader smoke/regression tests until scope is well understood.
 
-### 7.4. Ưu tiên test theo rủi ro
+### 7.4. Risk-based test prioritization
 
-Ưu tiên chạy trước:
+Prioritize running first:
 
-1. Hành vi cốt lõi và rủi ro nghiêm trọng.
-2. Contract công khai và tương thích.
-3. Dữ liệu, phân quyền và giao dịch.
-4. Các đường đi trực tiếp bị thay đổi.
-5. Consumer và tích hợp gián tiếp.
-6. Các trường hợp biên và lỗi đã từng xuất hiện.
-7. Các kiểm tra ít rủi ro hơn theo nguồn lực còn lại.
+1. Core behaviors and severe risks.
+2. Public contracts and compatibility.
+3. Data, authorization, and transactions.
+4. Directly modified paths.
+5. Indirect consumers and integrations.
+6. Edge cases and historically recurring bugs.
+7. Lower-risk checks as remaining resources allow.
 
-Thứ tự thực thi không có nghĩa bỏ qua các kiểm tra bắt buộc. Nếu test quan trọng bị blocked, cần ghi rõ và đánh giá ảnh hưởng đến quyết định release.
+Execution order does not mean skipping mandatory checks. If a critical test is blocked, document it explicitly and assess its impact on the release decision.
 
-## 8. Đánh giá tác động theo từng loại thay đổi
+## 8. Impact assessment by change type
 
-### 8.1. Khi yêu cầu nghiệp vụ thay đổi
+### 8.1. When business requirements change
 
-Ví dụ, chính sách hủy đơn thay đổi từ “được hủy trước khi giao” thành “chỉ được hủy trước khi xác nhận”.
+For example, the order cancellation policy changes from "cancellable before shipping" to "cancellable only before confirmation."
 
-Cần đánh giá:
+Assess:
 
-- Các trạng thái đơn và chuyển trạng thái.
-- Quyền người dùng và vai trò hỗ trợ.
-- UI, API và thông báo lỗi.
-- Tồn kho, thanh toán và hoàn tiền.
-- Job nền hoặc event xử lý hủy.
-- Báo cáo và dữ liệu lịch sử.
-- Test case cho trạng thái hợp lệ, không hợp lệ và biên thời gian.
+- Order statuses and state transitions.
+- User permissions and support roles.
+- UI, APIs, and error messages.
+- Inventory, payments, and refunds.
+- Background jobs or events handling cancellation.
+- Reports and historical data.
+- Test cases for valid states, invalid states, and timing boundaries.
 
-Test mới cần bao phủ trạng thái CONFIRMED, SHIPPED và các trường hợp retry hoặc thao tác đồng thời nếu liên quan.
+New tests need to cover CONFIRMED, SHIPPED states, and retry or concurrent action cases if applicable.
 
-### 8.2. Khi kiến trúc thay đổi
+### 8.2. When architecture changes
 
-Ví dụ, chuyển xử lý thông báo từ đồng bộ sang event-driven.
+For example, switching notification processing from synchronous to event-driven.
 
-Cần đánh giá:
+Assess:
 
-- Thời điểm response được trả về.
-- Event schema và version.
-- Broker, queue và consumer.
-- Retry, duplicate, ordering và dead-letter.
-- Trạng thái accepted so với delivered.
-- Observability và correlation ID.
-- Cách xử lý khi consumer dừng hoặc backlog tăng.
-- Khả năng triển khai phiên bản cũ và mới cùng lúc.
+- When the response is returned.
+- Event schema and versioning.
+- Broker, queues, and consumers.
+- Retries, duplicates, ordering, and dead-letter queues.
+- Accepted vs. delivered state.
+- Observability and correlation IDs.
+- Behavior when a consumer stops or backlog grows.
+- Ability to deploy old and new versions simultaneously.
 
-Bộ test cần bổ sung contract, integration, asynchronous behavior, idempotency và resilience. Chỉ kiểm tra API trả 202 không chứng minh thông báo đã được xử lý đúng.
+The test suite must add contract, integration, asynchronous behavior, idempotency, and resilience tests. Checking only that the API returns 202 does not prove notifications were processed correctly.
 
-### 8.3. Khi dependency được nâng cấp
+### 8.3. When a dependency is upgraded
 
-Ví dụ, nâng cấp database driver hoặc thư viện JSON.
+For example, upgrading a database driver or JSON library.
 
-Cần đánh giá:
+Assess:
 
-- API bị thay đổi hoặc loại bỏ.
-- Hành vi serialization/deserialization.
-- Default timeout, pooling hoặc retry.
-- Hiệu năng và bộ nhớ.
-- Xử lý exception và transaction.
-- Tương thích runtime và hệ điều hành.
-- CVE và license.
-- Các component dùng chung dependency.
+- Changed or removed APIs.
+- Serialization/deserialization behavior.
+- Default timeouts, pooling, or retries.
+- Performance and memory usage.
+- Exception and transaction handling.
+- Runtime and OS compatibility.
+- CVEs and licenses.
+- Components sharing the dependency.
 
-Có thể dùng unit/contract test, integration test với database hoặc service thật trong môi trường test, cùng performance test nếu dependency nằm trên đường xử lý quan trọng.
+Use unit/contract tests, integration tests against real databases or services in test environments, and performance tests if the dependency sits on a critical path.
 
-### 8.4. Khi schema hoặc API thay đổi
+### 8.4. When a schema or API changes
 
-Ví dụ, đổi trường response từ số nguyên sang chuỗi hoặc đổi enum.
+For example, changing a response field from an integer to a string or modifying an enum.
 
-Cần đánh giá:
+Assess:
 
-- Consumer hiện tại và phiên bản cũ.
-- Mobile app có thể cập nhật chậm.
-- Event đã lưu hoặc message đang nằm trong queue.
-- Dữ liệu lịch sử.
-- SDK và tài liệu API.
-- Validation, parsing và report.
-- Kế hoạch versioning và deprecation.
+- Current consumers and older versions.
+- Mobile apps that may update slowly.
+- Stored events or messages currently in queues.
+- Historical data.
+- SDKs and API documentation.
+- Validation, parsing, and reporting.
+- Versioning and deprecation plans.
 
-Kiểm tra tương thích ngược và tiến. Nếu không thể duy trì tương thích, cần kế hoạch version mới, thời gian chuyển đổi và cách xử lý consumer chưa nâng cấp.
+Test backward and forward compatibility. If compatibility cannot be maintained, plan for a new version, transition window, and handling of un-upgraded consumers.
 
-### 8.5. Khi cấu hình hoặc hạ tầng thay đổi
+### 8.5. When configuration or infrastructure changes
 
-Ví dụ, giảm timeout hoặc thay đổi autoscaling.
+For example, lowering timeouts or changing autoscaling.
 
-Cần đánh giá:
+Assess:
 
-- Tỷ lệ timeout và retry.
-- Load shedding và backpressure.
-- Connection pool.
+- Timeout and retry rates.
+- Load shedding and backpressure.
+- Connection pools.
 - Queue backlog.
-- Resource limit và startup.
-- Hành vi khi tải đột biến.
-- Alert và autoscaling policy.
-- Chi phí và năng lực phục hồi.
+- Resource limits and startup behavior.
+- Behavior under sudden load spikes.
+- Alerts and autoscaling policies.
+- Cost and recovery capability.
 
-Kiểm thử nên có cấu hình gần với mục tiêu và các tình huống tải/lỗi phù hợp. Unit test không đủ để xác nhận autoscaling hoặc network policy.
+Testing should use target-like configurations and appropriate load/failure scenarios. Unit tests are insufficient to validate autoscaling or network policies.
 
-## 9. Quản lý thay đổi trong vòng đời phát triển
+## 9. Managing change in the development lifecycle
 
-### 9.1. Quy trình change impact analysis
+### 9.1. Change impact analysis process
 
-Một quy trình gợi ý:
+A suggested workflow:
 
-1. **Tiếp nhận thay đổi:** ghi lý do, mục tiêu, phạm vi và người yêu cầu.
-2. **Xác định baseline:** phiên bản yêu cầu, kiến trúc, API, schema và test hiện tại.
-3. **Phân loại thay đổi:** requirement, architecture, dependency, data, configuration hoặc test infrastructure.
-4. **Lần theo tác động:** tìm thành phần trực tiếp, gián tiếp và owner.
-5. **Đánh giá rủi ro:** hậu quả, khả năng, lan truyền và độ không chắc chắn.
-6. **Lập kế hoạch xác minh:** test mới, test cập nhật, regression, môi trường và dữ liệu.
-7. **Review và phê duyệt:** các owner liên quan xác nhận phạm vi và tiêu chí.
-8. **Thực thi và thu thập bằng chứng:** chạy kiểm thử theo kế hoạch.
-9. **Đánh giá kết quả:** cập nhật defect, risk và quyết định.
-10. **Đóng thay đổi:** cập nhật tài liệu, truy vết và bài học.
+1. **Intake the change:** record rationale, objective, scope, and requester.
+2. **Identify baseline:** current version of requirements, architecture, APIs, schemas, and tests.
+3. **Classify the change:** requirement, architecture, dependency, data, configuration, or test infrastructure.
+4. **Trace impact:** identify direct components, indirect components, and owners.
+5. **Assess risk:** consequence, likelihood, propagation, and uncertainty.
+6. **Plan verification:** new tests, updated tests, regression, environments, and data.
+7. **Review and approve:** relevant owners confirm scope and criteria.
+8. **Execute and collect evidence:** run tests according to plan.
+9. **Evaluate results:** update defects, risks, and decisions.
+10. **Close the change:** update documentation, traceability, and lessons learned.
 
 ~~~mermaid
 flowchart TD
-    A[Change request] --> B[Phân loại và xác định baseline]
-    B --> C[Lần theo dependency và luồng dữ liệu]
-    C --> D[Đánh giá impact và risk]
-    D --> E[Chọn test scope và evidence]
+    A[Change request] --> B[Classify and establish baseline]
+    B --> C[Trace dependencies and data flows]
+    C --> D[Assess impact and risk]
+    D --> E[Select test scope and evidence]
     E --> F[Review / Approval]
-    F --> G[Implement và test]
-    G --> H{Tiêu chí đạt?}
-    H -- Không --> I[Defect / Mitigation / Rework]
+    F --> G[Implement and test]
+    G --> H{Criteria met?}
+    H -- No --> I[Defect / Mitigation / Rework]
     I --> G
-    H -- Có --> J[Cập nhật traceability và release record]
+    H -- Yes --> J[Update traceability and release record]
 ~~~
 
-### 9.2. Cổng review cho thay đổi rủi ro cao
+### 9.2. Review gates for high-risk changes
 
-Với thay đổi ảnh hưởng API công khai, dữ liệu, bảo mật hoặc kiến trúc, review nên có:
+For changes affecting public APIs, data, security, or architecture, reviews should include:
 
-- Người sở hữu thành phần bị thay đổi.
-- Owner của consumer hoặc dependency.
+- Owner of the modified component.
+- Owners of consumers or dependencies.
 - QA/test lead.
-- Kiến trúc sư hoặc platform owner khi cần.
-- Security/data owner khi có liên quan.
-- Product hoặc business owner nếu quy tắc thay đổi.
+- Architect or platform owner when needed.
+- Security/data owner when relevant.
+- Product or business owner if rules change.
 
-Review cần xác nhận tác động đã được nhận diện, kiểm thử đủ, phương án triển khai và phục hồi phù hợp.
+The review must confirm that impacts are identified, testing is sufficient, and deployment and recovery plans are appropriate.
 
-### 9.3. Quản lý thay đổi khẩn cấp
+### 9.3. Managing emergency changes
 
-Emergency change có thể cần rút ngắn quy trình nhưng không nên bỏ qua đánh giá rủi ro cốt lõi. Tối thiểu cần:
+Emergency changes may require a shortened process, but should not skip core risk evaluation. At minimum, capture:
 
-- Lý do khẩn cấp và phạm vi.
-- Thành phần, dữ liệu và người dùng bị ảnh hưởng.
-- Kiểm thử tối thiểu bắt buộc.
-- Phương án rollback hoặc recovery.
-- Người có quyền phê duyệt.
-- Theo dõi sau triển khai.
-- Review sau thay đổi để bổ sung bằng chứng và cập nhật tài liệu.
+- Reason for urgency and scope.
+- Affected components, data, and users.
+- Minimum required testing.
+- Rollback or recovery plan.
+- Authorized approver.
+- Post-deployment monitoring.
+- Post-change review to backfill evidence and update documentation.
 
-Sau khi ổn định, hoàn thiện truy vết và kiểm thử hồi quy còn thiếu.
+Once stabilized, complete missing traceability and regression testing.
 
-## 10. Tài liệu hóa và truy vết quyết định
+## 10. Documenting and tracing decisions
 
-### 10.1. Mẫu Change Impact Record
+### 10.1. Change Impact Record template
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Change ID | Mã thay đổi |
-| Summary | Mô tả ngắn thay đổi |
-| Reason | Lý do và mục tiêu |
-| Baseline | Phiên bản yêu cầu, code, schema hoặc kiến trúc |
+| Change ID | Change identifier |
+| Summary | Short description of the change |
+| Reason | Rationale and goal |
+| Baseline | Version of requirements, code, schema, or architecture |
 | Change type | Requirement, architecture, dependency, data, config... |
-| Direct impact | Thành phần và giao diện thay đổi trực tiếp |
-| Indirect impact | Consumer, luồng dữ liệu và quy trình liên quan |
-| Requirements / Risks | Yêu cầu và rủi ro bị ảnh hưởng |
-| Dependencies / Owners | Thành phần phụ thuộc và owner |
-| Test impact | Test cần thêm, sửa, chạy lại hoặc review |
-| Data / Environment | Dữ liệu và môi trường cần chuẩn bị |
-| Compatibility | Tương thích cũ/mới và kế hoạch chuyển đổi |
-| Deployment / Recovery | Cách triển khai, rollback hoặc recovery |
-| Evidence | Kết quả cần thu thập |
-| Assumptions / Gaps | Giả định và điều chưa xác minh |
-| Decision | Chấp nhận, hoãn hoặc từ chối |
-| Approvers | Người review và phê duyệt |
+| Direct impact | Directly changed components and interfaces |
+| Indirect impact | Related consumers, data flows, and processes |
+| Requirements / Risks | Affected requirements and risks |
+| Dependencies / Owners | Dependent components and owners |
+| Test impact | Tests to add, modify, re-run, or review |
+| Data / Environment | Required data and environment preparation |
+| Compatibility | Old/new compatibility and transition plan |
+| Deployment / Recovery | Deployment, rollback, or recovery approach |
+| Evidence | Results to collect |
+| Assumptions / Gaps | Assumptions and unverified areas |
+| Decision | Accept, defer, or reject |
+| Approvers | Reviewers and approvers |
 
-### 10.2. Duy trì traceability
+### 10.2. Maintaining traceability
 
-Chuỗi truy vết có thể là:
+A traceability chain can look like:
 
 ```text
 Change ID
@@ -597,150 +597,150 @@ Change ID
               -> Release record
 ```
 
-Truy vết giúp trả lời tại sao một test được chọn, test nào cần cập nhật khi thay đổi tiếp theo và bằng chứng nào hỗ trợ quyết định.
+Traceability helps answer why a test was selected, which tests need updating on the next change, and what evidence supports a decision.
 
-### 10.3. Ghi lại lý do không kiểm thử một khu vực
+### 10.3. Recording reasons for not testing an area
 
-Nếu đánh giá cho rằng một khu vực không bị ảnh hưởng, ghi:
+If the assessment concludes an area is unaffected, record:
 
-- Khu vực đã xem xét.
-- Quan hệ dependency được kiểm tra.
-- Lý do không có tác động.
-- Bằng chứng hoặc giả định hỗ trợ.
-- Người review nếu rủi ro đáng kể.
+- Area examined.
+- Dependency relationships checked.
+- Reason for no impact.
+- Supporting evidence or assumptions.
+- Reviewer if risk is significant.
 
-Điều này giúp tránh việc “không chạy test” bị hiểu là quên hoặc bỏ sót.
+This prevents "not running tests" from being mistaken for oversight or omission.
 
-## 11. Đo lường hiệu quả đánh giá tác động
+## 11. Measuring the effectiveness of impact analysis
 
-Có thể theo dõi:
+Metrics to track:
 
-- Tỷ lệ thay đổi có impact analysis trước khi triển khai.
-- Số lỗi phát sinh do tác động gián tiếp bị bỏ sót.
-- Tỷ lệ test case phải cập nhật sau thay đổi.
-- Số regression test phát hiện lỗi liên quan.
-- Số thay đổi phải rollback hoặc hotfix.
-- Thời gian từ change request đến quyết định test scope.
-- Số dependency không có owner hoặc contract rõ.
-- Tỷ lệ change record có traceability đầy đủ.
-- Tỷ lệ emergency change có post-review.
+- Percentage of changes with impact analysis prior to deployment.
+- Number of bugs caused by missed indirect impacts.
+- Percentage of test cases requiring updates after changes.
+- Number of regression tests catching related bugs.
+- Number of changes requiring rollback or hotfix.
+- Time from change request to test scope decision.
+- Number of dependencies without clear owners or contracts.
+- Percentage of change records with complete traceability.
+- Percentage of emergency changes with a post-review.
 
-Không dùng các chỉ số này để khuyến khích tạo tài liệu hình thức. Mục tiêu là phát hiện điểm mù, cải thiện dependency mapping và giảm chi phí lỗi do thay đổi.
+Do not use these metrics to encourage bureaucratic paperwork. The goal is to uncover blind spots, improve dependency mapping, and reduce change-related defect costs.
 
-### 11.1. Đánh giá chất lượng impact analysis
+### 11.1. Evaluating impact analysis quality
 
-Một impact analysis tốt:
+A good impact analysis:
 
-- Xác định đúng baseline và phạm vi.
-- Bao gồm tác động trực tiếp và gián tiếp.
-- Lần theo dependency quan trọng.
-- Có đánh giá rủi ro và độ không chắc chắn.
-- Chọn test scope có lý do.
-- Ghi giả định và khoảng trống.
-- Có owner và người review.
-- Liên kết được với bằng chứng sau kiểm thử.
+- Correctly identifies baseline and scope.
+- Includes both direct and indirect impacts.
+- Traces critical dependencies.
+- Evaluates risk and uncertainty.
+- Selects test scope with clear rationale.
+- Documents assumptions and gaps.
+- Has assigned owners and reviewers.
+- Links cleanly to post-test evidence.
 
-### 11.2. Học từ lỗi bị bỏ sót
+### 11.2. Learning from escaped bugs
 
-Khi lỗi xuất hiện sau thay đổi, xem lại:
+When a bug appears after a change, review:
 
-- Dependency nào chưa được nhận diện?
-- Test case nào đã lỗi thời?
-- Có consumer hoặc dữ liệu lịch sử nào bị bỏ qua?
-- Rủi ro có bị đánh giá thấp vì thiếu thông tin không?
-- Test environment có đại diện không?
-- Có bằng chứng nhưng không được xem xét không?
-- Có thay đổi cấu hình ngoài quy trình không?
+- Which dependency was not identified?
+- Which test cases were outdated?
+- Were any consumers or historical data overlooked?
+- Was risk underestimated due to lack of information?
+- Was the test environment representative?
+- Was evidence available but unexamined?
+- Were there out-of-process configuration changes?
 
-Cập nhật graph, checklist, test suite hoặc quy trình review để giảm khả năng lặp lại.
+Update graphs, checklists, test suites, or review processes to reduce recurrence.
 
-## 12. Ví dụ tổng hợp: thay đổi hợp đồng API
+## 12. Comprehensive example: API contract change
 
-Giả sử một API đơn hàng đổi trường `totalAmount` từ số thập phân sang cấu trúc gồm `value` và `currency`.
+Suppose an order API changes the `totalAmount` field from a decimal number to an object containing `value` and `currency`.
 
-### 12.1. Xác định tác động
+### 12.1. Identifying impact
 
-**Trực tiếp:**
+**Direct:**
 
-- Order API schema và serializer.
-- Validation và response mapping.
-- Unit và API tests.
-- Tài liệu hợp đồng.
+- Order API schema and serializer.
+- Validation and response mapping.
+- Unit and API tests.
+- Contract documentation.
 
-**Gián tiếp:**
+**Indirect:**
 
-- Web và mobile clients.
+- Web and mobile clients.
 - Payment service.
 - Invoice/reporting.
 - Event consumers.
-- Data export và analytics.
-- Test fixtures và mock server.
+- Data export and analytics.
+- Test fixtures and mock servers.
 
-### 12.2. Rủi ro
+### 12.2. Risks
 
-- Consumer cũ không parse được response mới.
-- Tiền tệ bị mất hoặc dùng sai currency.
-- Phép tính làm tròn thay đổi.
-- Event đã nằm trong queue vẫn dùng schema cũ.
-- Báo cáo lịch sử diễn giải sai dữ liệu.
-- Mock không phản ánh contract mới.
+- Old consumers cannot parse the new response.
+- Currency is dropped or the wrong currency is used.
+- Rounding behavior changes.
+- Events already in queues still use the old schema.
+- Historical reports misinterpret data.
+- Mocks do not reflect the new contract.
 
-### 12.3. Kế hoạch kiểm thử
+### 12.3. Test plan
 
-- Unit test cho mapping, validation và rounding.
-- Contract test với consumer được hỗ trợ.
-- Integration test giữa Order và Payment.
-- E2E tạo đơn và thanh toán với nhiều currency nếu phạm vi hỗ trợ.
-- Test dữ liệu lịch sử và event cũ.
-- Test compatibility khi phiên bản cũ và mới chạy song song.
-- Regression báo cáo và export.
-- Kiểm tra log, metrics và alert cho lỗi parse.
+- Unit tests for mapping, validation, and rounding.
+- Contract tests with supported consumers.
+- Integration tests between Order and Payment.
+- E2E order creation and payment with multiple currencies if in scope.
+- Tests for historical data and old events.
+- Compatibility tests with old and new versions running side-by-side.
+- Regression on reports and exports.
+- Checking logs, metrics, and alerts for parse errors.
 
-### 12.4. Điều kiện chấp nhận thay đổi
+### 12.4. Acceptance criteria for the change
 
-- Contract version và deprecation được xác định.
-- Consumer quan trọng đã được kiểm tra.
-- Dữ liệu và event lịch sử có cách diễn giải rõ.
-- Các test bắt buộc đạt trên artifact mục tiêu.
-- Kế hoạch rollout và rollback/recovery được review.
-- Giới hạn hoặc consumer chưa xác minh được ghi rõ.
+- Contract versioning and deprecation are defined.
+- Critical consumers are tested.
+- Interpretation of historical data and events is clear.
+- Mandatory tests pass on target artifacts.
+- Rollout and rollback/recovery plans are reviewed.
+- Limitations or unverified consumers are explicitly documented.
 
-## 13. Những sai lầm thường gặp
+## 13. Common mistakes
 
-1. **Chỉ xem code diff:** bỏ qua consumer, dữ liệu và phụ thuộc gián tiếp.
-2. **Đánh giá tác động theo số file:** thay đổi ít dòng vẫn có thể ảnh hưởng nhiều hệ thống.
-3. **Không cập nhật test oracle:** test tiếp tục kiểm tra quy tắc cũ.
-4. **Chỉ chạy test của component sửa:** bỏ sót contract và hành trình xuyên hệ thống.
-5. **Bỏ qua dữ liệu lịch sử:** phiên bản mới hoạt động với dữ liệu mới nhưng lỗi với dữ liệu cũ.
-6. **Không xác định owner dependency:** không biết ai xác nhận tương thích.
-7. **Coi nâng cấp patch luôn an toàn:** bỏ qua thay đổi mặc định hoặc hành vi thư viện.
-8. **Không kiểm tra cấu hình hiệu lực:** chỉ review file trong repository.
-9. **Dùng risk score máy móc:** điểm số che giấu rủi ro trọng yếu hoặc thiếu căn cứ.
-10. **Bỏ qua độ không chắc chắn:** giả định khu vực chưa hiểu là không bị ảnh hưởng.
-11. **Chạy toàn bộ suite không có mục tiêu:** tốn thời gian mà không ưu tiên đường đi rủi ro.
-12. **Không ghi lý do bỏ qua regression:** không thể giải thích phạm vi đã xác minh.
-13. **Emergency change không có hậu kiểm:** truy vết và test còn thiếu sau triển khai.
-14. **Không cập nhật dependency graph:** impact analysis sau tiếp tục bỏ sót cùng khu vực.
+1. **Looking only at the code diff:** missing consumers, data, and indirect dependencies.
+2. **Judging impact by file count:** changing a few lines can still affect many systems.
+3. **Not updating test oracles:** tests continue asserting old rules.
+4. **Running tests only for the modified component:** missing contracts and cross-system journeys.
+5. **Ignoring historical data:** the new version works with new data but fails on old data.
+6. **Not identifying dependency owners:** not knowing who confirms compatibility.
+7. **Assuming patch upgrades are always safe:** overlooking default or library behavior changes.
+8. **Not checking effective configuration:** reviewing only files in the repository.
+9. **Using risk scores mechanically:** scores masking critical risks or lacking justification.
+10. **Ignoring uncertainty:** assuming poorly understood areas are unaffected.
+11. **Running the entire suite without targeting:** wasting time without prioritizing risky paths.
+12. **Not documenting why regression was skipped:** unable to explain what was verified.
+13. **Emergency changes without post-review:** missing traceability and tests after deployment.
+14. **Not updating the dependency graph:** subsequent impact analyses continue missing the same areas.
 
-## 14. Checklist đánh giá tác động khi yêu cầu, kiến trúc hoặc thành phần phụ thuộc thay đổi
+## 14. Checklist for impact assessment when requirements, architecture, or dependencies change
 
-- [ ] Change request có ID, mục tiêu, lý do và owner.
-- [ ] Baseline yêu cầu, kiến trúc, API, schema và dependency được xác định.
-- [ ] Thay đổi được phân loại theo loại và phạm vi.
-- [ ] Tác động trực tiếp và gián tiếp được lần theo.
-- [ ] Dependency, consumer, data flow và owner liên quan được xác định.
-- [ ] Requirement, acceptance criteria và test oracle được xem xét.
-- [ ] Dữ liệu, fixture, migration và trạng thái lịch sử được đánh giá.
-- [ ] Tương thích cũ/mới và triển khai song song được xem xét.
-- [ ] Rủi ro về chức năng, bảo mật, dữ liệu, hiệu năng và vận hành được đánh giá.
-- [ ] Độ không chắc chắn và giả định được ghi rõ.
-- [ ] Test được phân loại thành update, add, rerun, review hoặc no impact with rationale.
-- [ ] Regression scope được chọn theo dependency và rủi ro.
-- [ ] Môi trường và bằng chứng cần thu thập được xác định.
-- [ ] Các owner và vai trò review/phê duyệt được phân công.
-- [ ] Kế hoạch rollout, rollback hoặc recovery được xem xét khi cần.
-- [ ] Kết quả test và quyết định được liên kết với Change ID.
-- [ ] Khu vực không kiểm thử có lý do và giới hạn rõ ràng.
-- [ ] Sau thay đổi có review lỗi bỏ sót và cập nhật quy trình.
+- [ ] Change request has an ID, objective, rationale, and owner.
+- [ ] Baseline of requirements, architecture, APIs, schemas, and dependencies is identified.
+- [ ] Change is classified by type and scope.
+- [ ] Direct and indirect impacts are traced.
+- [ ] Related dependencies, consumers, data flows, and owners are identified.
+- [ ] Requirements, acceptance criteria, and test oracles are reviewed.
+- [ ] Data, fixtures, migrations, and historical states are evaluated.
+- [ ] Old/new compatibility and parallel deployment are examined.
+- [ ] Functional, security, data, performance, and operational risks are evaluated.
+- [ ] Uncertainty and assumptions are explicitly recorded.
+- [ ] Tests are categorized as update, add, rerun, review, or no impact with rationale.
+- [ ] Regression scope is selected based on dependencies and risk.
+- [ ] Environments and required evidence are defined.
+- [ ] Owners and review/approval roles are assigned.
+- [ ] Rollout, rollback, or recovery plans are reviewed when needed.
+- [ ] Test results and decisions are linked to the Change ID.
+- [ ] Untested areas have clear rationale and limitations.
+- [ ] Post-change review checks for escaped defects and updates processes.
 
-Đánh giá tác động giúp nhóm nhìn vượt ra ngoài phần vừa thay đổi để hiểu những hành vi, thành phần và rủi ro có thể bị ảnh hưởng. Khi dependency được lần theo, test scope được chọn theo rủi ro, giả định được ghi rõ và kết quả được truy vết đến change request, nhóm có thể kiểm thử tập trung hơn mà vẫn bảo vệ các chức năng và thuộc tính chất lượng quan trọng.
+Impact analysis helps teams look beyond the modified lines to understand which behaviors, components, and risks may be affected. When dependencies are traced, test scope is chosen by risk, assumptions are stated explicitly, and results are traced back to the change request, teams can test with sharper focus while still protecting critical functionality and quality attributes.

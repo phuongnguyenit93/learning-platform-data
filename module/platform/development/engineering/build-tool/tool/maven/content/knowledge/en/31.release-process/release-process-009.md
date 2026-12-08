@@ -1,137 +1,137 @@
-# Xử lý release thất bại hoặc phát hành lại với phiên bản mới trong Maven
+# Handling Failed Releases or Re-Releasing with a New Version in Maven
 
-## 1. Đặt vấn đề: release thất bại ở bước nào?
+## 1. Problem Statement: At Which Step Did the Release Fail?
 
-Bạn đang phát hành thư viện Java:
+You are releasing a Java library:
 
 ```text
 com.example.training:release-recovery-lab:1.4.0
 ```
 
-Maven đã tạo Git tag `release-recovery-lab-1.4.0`, nhưng `release:perform` báo lỗi khi upload. Một đồng nghiệp đề xuất “chạy lại release từ đầu”, người khác đề xuất “rollback”, người thứ ba muốn đổi version thành `1.4.1`. Phương án nào đúng?
+Maven already created the Git tag `release-recovery-lab-1.4.0`, yet `release:perform` failed during upload. One colleague suggests "re-running the release from scratch," another suggests "rolling back," and a third wants to change the version to `1.4.1`. Which option is right?
 
-**Không thể quyết định chỉ dựa vào dòng `BUILD FAILURE`.** Phải xác định ba lớp trạng thái độc lập:
+**You cannot decide based solely on the `BUILD FAILURE` line.** You must determine three independent layers of state:
 
-1. **SCM/Git:** release commit và tag đã được tạo/push chưa? Tag trỏ commit nào? Đã được downstream tham chiếu chưa?
-2. **Build:** test/package của phiên bản release đã chạy chưa? `release:perform` đã checkout tag vào `target/checkout` chưa?
-3. **Artifact repository:** chưa upload, đã upload một phần, đang staging, hay đã publish? Có module nào được công bố trước khi job lỗi?
+1. **SCM/Git:** Were the release commit and tag created/pushed? Which commit does the tag point to? Has it already been referenced downstream?
+2. **Build:** Did tests/packaging of the release version run? Did `release:perform` check out the tag into `target/checkout`?
+3. **Artifact repository:** Was nothing uploaded, partially uploaded, currently in staging, or already published? Were some modules published before the job failed?
 
-Một command Maven thất bại **không có nghĩa mọi side effect đều được hoàn tác**. Release Plugin **không tạo một transaction nguyên tử trải dài Git, CI, staging, Maven Central và deployment production**. Khi release version đã xuất hiện công khai, cách khắc phục thường là **đưa code sửa vào version mới** chứ không thay artifact cùng tọa độ.
+A failing Maven command **does not mean all side effects were undone**. Release Plugin **does not provide an atomic transaction spanning Git, CI, staging, Maven Central, and production deployments**. Once a release version has appeared publicly, the fix is typically to **ship the fix in a new version** rather than replacing artifacts at the same coordinates.
 
-Bài này sử dụng **Apache Maven Release Plugin 3.3.1**, Maven **3.9.x**, Java **17+**, Git và một ví dụ JUnit 5 hoàn chỉnh. Trọng tâm là xử lý lỗi thực tế với `release:prepare`, `release:perform`, `release:rollback`, `release:clean`, `-Dresume` và quy trình phát hành bản thay thế.
+This lesson uses **Apache Maven Release Plugin 3.3.1**, Maven **3.9.x**, Java **17+**, Git, and a complete JUnit 5 example. The focus is practical failure handling across `release:prepare`, `release:perform`, `release:rollback`, `release:clean`, `-Dresume`, and the workflow for releasing a replacement version.
 
-### Sau bài học, bạn có thể
+### After This Lesson, You Will Be Able To
 
-- Giải thích các phases của Maven Release Plugin và các file/commit/tag được tạo.
-- Phân biệt resume, retry, rollback, clean và bắt đầu attempt mới.
-- Điều tra lỗi trước tag, sau tag, trong perform hoặc ở staging/public repository.
-- Hiểu tại sao Git tag, Maven GAV và bytes artifact cần bất biến.
-- Chọn version mới khi artifact cũ đã published, kể cả nếu release đầu tiên có lỗi.
-- Đọc trạng thái qua Git, release.properties, build logs và repository portal.
-- Biên dịch/test project Java 17 thật với Maven 3.9/JUnit 5.
-- Thực hiện dry-run an toàn trước khi thao tác vào SCM.
-- Kiểm soát CI retry, multi-module, credentials, signatures và approvals.
-- Tránh những lệnh xóa tag/commit hoặc redeploy khiến release khó audit.
+- Explain the phases of Maven Release Plugin and the files/commits/tags created.
+- Distinguish resume, retry, rollback, clean, and starting a new attempt.
+- Investigate failures before tagging, after tagging, during perform, or in staging/public repositories.
+- Understand why Git tags, Maven GAVs, and artifact bytes must remain immutable.
+- Choose a new version when an old artifact is already published, even if the first release had a bug.
+- Inspect state via Git, `release.properties`, build logs, and repository portals.
+- Compile/test a real Java 17 project with Maven 3.9/JUnit 5.
+- Run a safe dry-run before touching SCM.
+- Control CI retries, multi-module builds, credentials, signatures, and approvals.
+- Avoid tag/commit deletion or redeploy commands that make releases hard to audit.
 
-## 2. Maven Release Plugin: prepare và perform là hai giai đoạn khác nhau
+## 2. Maven Release Plugin: `prepare` and `perform` Are Two Different Stages
 
-### 2.1. release:prepare
+### 2.1. `release:prepare`
 
-Maven Release Plugin chuẩn bị phiên bản phát hành và nguồn SCM. Với source đang có:
+Maven Release Plugin prepares the release version and SCM source. Starting from:
 
 ```xml
 <version>1.4.0-SNAPSHOT</version>
 ```
 
-quy trình điển hình:
+typical workflow:
 
 ```text
 Working copy version 1.4.0-SNAPSHOT
    |
    v
-Kiểm tra Git clean, project/dependency SNAPSHOT
+Check Git clean, project/dependency SNAPSHOTs
    |
    v
-Chuyển POM thành release version 1.4.0
+Change POM to release version 1.4.0
    |
    v
-Chạy preparation goals (mặc định clean verify)
+Run preparation goals (default clean verify)
    |
    v
 Commit release-version POM
    |
    v
-Tạo Git tag release-recovery-lab-1.4.0
+Create Git tag release-recovery-lab-1.4.0
    |
    v
-Đổi development POM sang 1.4.1-SNAPSHOT
+Switch development POM to 1.4.1-SNAPSHOT
    |
    v
 Commit development-version POM
 ```
 
-Thứ tự gồm việc sửa metadata SCM, chạy goals, commit, tag và tăng development version. **Bất kỳ bước nào cũng có thể fail**, do đó khi `prepare` dừng ở giữa, Git có thể đã nhận một hoặc nhiều commits/tags. Không kết luận tag vắng mặt chỉ từ `BUILD FAILURE`.
+The sequence covers updating SCM metadata, running goals, committing, tagging, and bumping the development version. **Any step can fail**, so when `prepare` stops mid-way, Git may already hold one or more commits/tags. Never conclude the tag is absent solely from `BUILD FAILURE`.
 
-`release:prepare` không có nhiệm vụ upload release JAR lên Maven Central. Tồn tại một Git tag `1.4.0` chỉ chứng minh source được đánh dấu, **chưa chứng minh artifact đã published**.
+`release:prepare` is not responsible for uploading the release JAR to Maven Central. Existing Git tag `1.4.0` only proves source was marked, **not that the artifact was published**.
 
-### 2.2. release:perform
+### 2.2. `release:perform`
 
-`release:perform` thường:
-1. Đọc release descriptor `release.properties` để biết SCM connection/tag.
-2. Checkout source **từ Git tag**, mặc định vào `target/checkout`.
-3. Fork một Maven process và chạy perform goals.
-4. Với release production, goals thường là `deploy` hoặc `deploy site-deploy` nếu website deployment đã được cấu hình.
-5. Upload, staging hoặc publish qua repository tương ứng.
+`release:perform` typically:
+1. Reads release descriptor `release.properties` for SCM connection/tag.
+2. Checks out source **from the Git tag**, defaulting to `target/checkout`.
+3. Forks a Maven process and runs perform goals.
+4. For production releases, goals are usually `deploy`, or `deploy site-deploy` if website deployment is configured.
+5. Uploads, stages, or publishes through the corresponding repository.
 
-**Điểm dễ nhầm:** sau `prepare`, development branch đã tiến đến `1.4.1-SNAPSHOT`; `perform` vẫn xây source `1.4.0` từ **tag**, không xây những thay đổi mới trên main. Sửa bug trên main rồi chỉ chạy lại perform **không tự đưa bug fix vào release đã tag**.
+**Common confusion:** after `prepare`, the development branch has advanced to `1.4.1-SNAPSHOT`; `perform` still builds `1.4.0` source from the **tag**, not newer changes on `main`. Fixing a bug on `main` and merely rerunning `perform` **will not put the bug fix into the tagged release**.
 
-### 2.3. release:rollback và release:clean
+### 2.3. `release:rollback` and `release:clean`
 
-| Goal | Mục đích | Giới hạn |
+| Goal | Purpose | Limitations |
 | --- | --- | --- |
-| `release:prepare` | Chuẩn bị POM, SCM commit/tag, next development version | Không tự chứng minh đã deploy artifact |
-| `release:perform` | Checkout tagged source và build/deploy | Không tự rollback remote khi upload giữa chừng |
-| `release:rollback` | Khôi phục thay đổi POM/SCM của prepare dựa trên descriptor/backups | Không gỡ artifact đã published |
-| `release:clean` | Xóa descriptor và POM backup trong working copy | Không hoàn tác Git tag/commit hay Maven repository |
-| `release:update-versions` | Cập nhật version của POMs | Không biến published release thành bản mới |
+| `release:prepare` | Prepares POM, SCM commits/tag, next development version | Does not prove artifact was deployed |
+| `release:perform` | Checks out tagged source and builds/deploys | Does not roll back remote automatically on mid-upload failure |
+| `release:rollback` | Restores POM/SCM changes from prepare based on descriptor/backups | Does not remove published artifacts |
+| `release:clean` | Deletes descriptor and POM backups in working copy | Does not revert Git tags/commits or Maven repository state |
+| `release:update-versions` | Updates POM versions | Does not turn a published release into a new version |
 
-Tài liệu rollback phiên bản 3.3.1 cho biết nó có thể xóa tag/branch do prepare tạo (tính năng có từ 3.0.0-M1) **khi SCM provider và quyền cho phép**. Trên Git có protected tags, code review và server hooks, bước đó có thể không thành công. **Không dùng rollback như cách xóa release đã công bố.**
+Rollback documentation for version 3.3.1 notes that it can delete tags/branches created by prepare (available since 3.0.0-M1) **when the SCM provider and permissions allow**. On Git with protected tags, code reviews, and server hooks, that step may fail. **Never use rollback as a way to delete an already published release.**
 
-### 2.4. Các dấu vết cần giữ lại
+### 2.4. Traces to Preserve
 
-Một lần prepare có thể tạo các dữ liệu sau:
-- `release.properties`: release descriptor chứa tham số/phase status giúp resume hoặc perform.
-- `pom.xml.releaseBackup` ở root và các POM modules.
-- `pom.xml.tag`, `pom.xml.next` hoặc các file dự thảo trong dry-run.
-- Git commits cho POM release version và next development version.
-- Git tag local, sau đó có thể có Git tag remote.
-- Log kiểm thử, CI job ID và source SHA.
-- `target/checkout` khi perform.
+A `prepare` run may create the following artifacts:
+- `release.properties`: release descriptor holding parameters/phase status for resume or perform.
+- `pom.xml.releaseBackup` in the root and POM modules.
+- `pom.xml.tag`, `pom.xml.next`, or draft files during dry-run.
+- Git commits for the release-version POM and next-development-version POM.
+- Local Git tag, and potentially a remote Git tag.
+- Test logs, CI job ID, and source SHA.
+- `target/checkout` during perform.
 
-**Không xóa thủ công hoặc commit các file release state trước khi phân loại lỗi.** Dữ liệu backup/descriptor có thể là điều kiện để rollback. Nếu chúng đã bị `release:clean` xóa thì rollback không còn đủ thông tin theo cách thông thường.
+**Do not manually delete or commit release state files before classifying the failure.** Backup/descriptor data may be required for rollback. If `release:clean` already deleted them, rollback lacks the information needed to work normally.
 
-## 3. Ma trận quyết định trước khi khôi phục
+## 3. Decision Matrix Before Recovery
 
-| Trạng thái thực tế | Nên làm gì | Tránh làm gì |
+| Actual State | What to Do | What to Avoid |
 | --- | --- | --- |
-| Chưa có commit/tag, chưa publish | Sửa nguyên nhân rồi chạy `prepare` phù hợp | Xóa source không kiểm tra |
-| Prepare dừng giữa chừng, descriptor còn | Kiểm phases, cân nhắc resume hoặc rollback | Chạy `-Dresume=false` như lệnh reset |
-| Prepare hoàn tất, tag đúng, chưa publish | Sửa môi trường và `perform` từ tag | Prepare lại để tạo tag trùng |
-| Perform fail do toolchain/network, chưa upload | Sửa môi trường rồi thử perform từ cùng tag | Sửa tag source trong checkout |
-| Perform fail khi upload, staging chưa published | Kiểm deployment ID, drop/retry theo policy | Retry mù vào repository |
-| Artifact đã published nhưng có bug | Fix và release **version mới** | Overwrite cùng GAV |
-| Multi-module chỉ publish một vài artifacts | Inventory từng module/GAV; lập kế hoạch phát hành mới khi cần | Coi toàn release “chưa tồn tại” |
-| Tag đã được ký/protected hoặc consumer sử dụng | Giữ lịch sử, version mới | Force-move tag |
-| release.properties/backups đã bị xóa | Điều tra bằng Git/repository records, workflow khôi phục riêng | Hứa rollback sẽ hoạt động |
-| Không xác minh được trạng thái repository | Dừng thao tác có side effect, hỏi repository owner | Tự suy ra chưa publish |
+| No commit/tag yet, nothing published | Fix root cause and rerun `prepare` properly | Deleting source without inspecting |
+| Prepare stopped mid-way, descriptor intact | Check phases, consider `resume` or `rollback` | Running `-Dresume=false` as a reset button |
+| Prepare complete, tag valid, nothing published | Fix environment and run `perform` from tag | Re-preparing and colliding with the tag |
+| Perform failed due to toolchain/network, no upload | Fix environment and retry `perform` from same tag | Editing tagged source inside checkout |
+| Perform failed during upload, staging unpublished | Check deployment ID, drop/retry per policy | Blindly retrying against repository |
+| Artifact already published yet contains a bug | Fix and release a **new version** | Overwriting the same GAV |
+| Multi-module published only some artifacts | Inventory every module/GAV; plan new release as needed | Treating the whole release as "non-existent" |
+| Tag is signed/protected or consumed | Preserve history, new version | Force-moving the tag |
+| `release.properties`/backups already deleted | Investigate via Git/repository records, dedicated recovery workflow | Promising rollback will work |
+| Repository state cannot be verified | Halt side-effecting operations, ask repository owner | Assuming nothing was published |
 
-**GAV** là `groupId:artifactId:version`; một artifact còn có extension/classifier (JAR, POM, sources, Javadoc, signatures). Với release nhiều module, phải kiểm **từng GAV** chứ không chỉ một file JAR.
+**GAV** stands for `groupId:artifactId:version`; an artifact also has extension/classifiers (JAR, POM, sources, Javadoc, signatures). For multi-module releases, inspect **every GAV**, not just one JAR file.
 
-## 4. Runbook kiểm tra chỉ đọc trước khi gọi bất kỳ goal có side effect
+## 4. Read-Only Inspection Runbook Before Invoking Any Side-Effecting Goal
 
-### 4.1. Git và Maven runtime
+### 4.1. Git and Maven Runtime
 
-Từ đúng root project:
+From the exact project root:
 
 ```bash
 mvn -version
@@ -141,17 +141,17 @@ git log -n 8 --oneline --decorate
 git remote -v
 ```
 
-Chúng cho biết:
-- Maven/JDK đang chạy thật.
-- Working tree có thay đổi chưa commit không.
-- Nhánh và các commits do Release Plugin tạo.
-- Repository Git remote nào được tham chiếu.
+These tell you:
+- Actual Maven/JDK running.
+- Whether the working tree has uncommitted changes.
+- Branch and commits created by Release Plugin.
+- Which remote Git repository is referenced.
 
-**Không** bắt đầu bằng `git reset --hard`, `git clean -fd`, `git push --force`, `git tag -d` hoặc xóa `release.properties`. Đây là lệnh có thể phá dữ liệu hoặc bằng chứng, không phải chẩn đoán chỉ đọc.
+**Do not** start with `git reset --hard`, `git clean -fd`, `git push --force`, `git tag -d`, or deleting `release.properties`. Those commands destroy data or evidence, rather than providing read-only diagnostics.
 
-### 4.2. Tag local và remote
+### 4.2. Local and Remote Tags
 
-Với tag `release-recovery-lab-1.4.0`:
+For tag `release-recovery-lab-1.4.0`:
 
 ```bash
 git tag --list "release-recovery-lab-1.4.0"
@@ -160,33 +160,33 @@ git show --no-patch --decorate release-recovery-lab-1.4.0
 git show release-recovery-lab-1.4.0:pom.xml
 ```
 
-Hai `git show` cuối chỉ chạy khi có tag local. Không thấy tag local **không có nghĩa** tag remote không tồn tại. Nếu `ls-remote` bị lỗi do permission/network, trạng thái cần ghi là **chưa xác minh được**, không phải “tag trống”.
+The last two `git show` commands only work if the tag exists locally. Not seeing the tag locally **does not mean** the remote tag does not exist. If `ls-remote` fails due to permissions/network, record the status as **unverified**, not "tag free."
 
-Annotated Git tags có tag-object SHA và commit SHA khác nhau. Đối chiếu source commit thực sự được tag, không so nhầm object hash. Kiểm POM **ở commit tag** có version `1.4.0`, thay vì chỉ mở POM development đã thành `1.4.1-SNAPSHOT`.
+Annotated Git tags have distinct tag-object SHAs and commit SHAs. Verify the actual tagged source commit rather than confusing the object hashes. Check the POM **at the tag commit** for version `1.4.0`, instead of only opening the development POM already bumped to `1.4.1-SNAPSHOT`.
 
-### 4.3. release.properties và repository state
+### 4.3. `release.properties` and Repository State
 
-Nếu còn descriptor và backups trong working copy, giữ nguyên cho tới khi có quyết định resume/rollback. Không gửi file này lên issue công khai mà chưa rà soát, vì SCM URLs và release metadata có thể nhạy cảm.
+If descriptor and backups remain in the working copy, keep them untouched until a resume/rollback decision is made. Never post these files to public issues unreviewed, as SCM URLs and release metadata can be sensitive.
 
-Tại repository/portal, kiểm:
-- tọa độ `com.example.training:release-recovery-lab:1.4.0`;
-- trạng thái staging deployment (open, validated, published, dropped);
-- checksum/signature nếu có;
-- POM/JAR/sources/Javadoc/classifiers nào đã có;
-- lịch sử upload, HTTP response, CI job và thời gian;
-- version có thể được consumers truy cập hay không.
+In the repository/portal, check:
+- coordinates `com.example.training:release-recovery-lab:1.4.0`;
+- staging deployment state (`open`, `validated`, `published`, `dropped`);
+- checksums/signatures if present;
+- which POM/JAR/sources/Javadoc/classifiers exist;
+- upload history, HTTP responses, CI job, and timestamps;
+- whether the version is already accessible to consumers.
 
-**Một file ở `target/` không chứng minh remote đã nhận artifact.** Ngược lại, một upload timeout không chứng minh server chưa nhận file.
+**A file in `target/` does not prove the remote received the artifact.** Conversely, an upload timeout does not prove the server failed to receive the file.
 
-## 5. Project Java 17/JUnit 5 mẫu: build runnable, release chỉ chạy trong sandbox
+## 5. Sample Java 17/JUnit 5 Project: Runnable Build, Sandbox-Only Release
 
-Bài thực hành chọn cách không tạo side effect production:
-- Java project chạy được qua `mvn clean verify`.
-- Maven Release Plugin 3.3.1 được ghim.
-- `perform` được cấu hình chạy **`verify` thay vì deploy** để chỉ kiểm tagged source.
-- `<scm>` có URL `git.example.invalid` được đánh dấu rõ là **mẫu**, không phải repository có thật; trước khi chạy `prepare` thật, phải thay bằng một Git sandbox có quyền commit/tag/push.
+This lab avoids production side effects:
+- Java project runs via `mvn clean verify`.
+- Maven Release Plugin 3.3.1 is pinned.
+- `perform` is configured to run **`verify` instead of `deploy`** solely to test tagged source.
+- `<scm>` contains `git.example.invalid` clearly marked as a **placeholder**, not a real repository; before running a real `prepare`, replace it with an authorized Git sandbox having commit/tag/push rights.
 
-### 5.1. Cấu trúc thư mục
+### 5.1. Directory Structure
 
 ```text
 release-recovery-lab/
@@ -197,7 +197,7 @@ release-recovery-lab/
     └── test/java/com/example/releaselab/ReleaseCheckTest.java
 ```
 
-### 5.2. `pom.xml` đầy đủ
+### 5.2. Complete `pom.xml`
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -267,18 +267,18 @@ release-recovery-lab/
 </project>
 ```
 
-**Phân tích cấu hình:**
-- `version=1.4.0-SNAPSHOT` là trạng thái development ban đầu.
-- `scm` là nguồn Git dùng để tạo tag; URL `.invalid` không hoạt động, buộc người học xác nhận Git sandbox trước khi thực thi release.
-- `<tag>HEAD</tag>` là giá trị SCM ở development POM; Release Plugin thiết lập tag khi prepare.
-- `tagNameFormat` dùng cú pháp đặc biệt `@{project.artifactId}`, không dùng `${...}` của Maven properties. Tag dự kiến là `release-recovery-lab-1.4.0`.
-- `preparationGoals=clean verify` được ghim, giống default plugin 3.3.1: chạy tests **trước** khi commit/tag release.
-- `goals=verify` có nghĩa `release:perform` thử checkout/build từ tag mà **không deploy**. Trong production, release owner phải chuyển sang `deploy` hoặc release goals được phê duyệt, cấu hình repository và credentials.
-- Compiler Plugin 3.13.0 với Java release 17 yêu cầu JDK đủ mới; Surefire 3.5.2 hỗ trợ JUnit Jupiter.
-- Project không cần Spring Boot, database, HTTP, Docker hay license server để chạy code mẫu.
-- Không có `distributionManagement` vì đây là sandbox tutorial; production phải cấu hình đích deploy riêng.
+**Configuration analysis:**
+- `version=1.4.0-SNAPSHOT` is the initial development state.
+- `scm` is the Git source used to create tags; the `.invalid` URL does not work, forcing the learner to set up a verified Git sandbox before executing a release.
+- `<tag>HEAD</tag>` is the SCM value in the development POM; Release Plugin sets the tag during prepare.
+- `tagNameFormat` uses the special syntax `@{project.artifactId}`, not Maven `${...}` property interpolation. Expected tag is `release-recovery-lab-1.4.0`.
+- `preparationGoals=clean verify` is pinned, matching plugin 3.3.1's default: running tests **before** committing/tagging the release.
+- `goals=verify` means `release:perform` tests checking out/building from the tag **without deploying**. In production, the release owner must switch to `deploy` or approved release goals, and configure repository and credentials.
+- Compiler Plugin 3.13.0 with Java release 17 requires a compatible JDK; Surefire 3.5.2 supports JUnit Jupiter.
+- The project needs no Spring Boot, database, HTTP, Docker, or license server to run the sample code.
+- No `distributionManagement` because this is a sandbox tutorial; production must configure a dedicated deploy destination.
 
-**Quan trọng:** File POM này **runnable cho Java build/test ngay lập tức**. Lệnh release thật chưa runnable cho tới khi setup Git remote sandbox/SCM và clean working tree. Đừng hiểu URL giả trong ví dụ như một Git host đã tồn tại.
+**Important:** This POM is **immediately runnable for Java build/test**. Real release commands are not runnable until you set up a Git sandbox remote/SCM and a clean working tree. Do not treat the placeholder URL in the example as an existing Git host.
 
 ### 5.3. `src/main/java/com/example/releaselab/ReleaseCheck.java`
 
@@ -303,7 +303,7 @@ public final class ReleaseCheck {
 }
 ```
 
-Output không phụ thuộc network, locale, timezone hoặc external config. `ReleaseCheck.result(21)` trả `"release-ready=42"`.
+Output does not depend on network, locale, timezone, or external configs. `ReleaseCheck.result(21)` returns `"release-ready=42"`.
 
 ### 5.4. `src/test/java/com/example/releaselab/ReleaseCheckTest.java`
 
@@ -328,7 +328,7 @@ final class ReleaseCheckTest {
 }
 ```
 
-Hai tests xác minh code. Nếu một test fail, `prepare` mặc định không được coi là hoàn tất, vì `preparationGoals` chạy `verify`.
+Two tests verify the code. If either fails, `prepare` will not complete by default because `preparationGoals` runs `verify`.
 
 ### 5.5. `.gitignore`
 
@@ -342,11 +342,11 @@ pom.xml.backup
 *.releaseBackup
 ```
 
-Đây là chính sách **không commit trạng thái release tạm** vào Git. Điều đó **không cho phép xóa chúng khỏi working copy** khi cần resume/rollback. File thực tế có thể thay đổi theo plugin version và multi-module structure.
+This enforces the policy **not to commit temporary release state** into Git. That **does not permit deleting them from the working copy** when needed for resume/rollback. Actual files vary by plugin version and multi-module structure.
 
-### 5.6. Kiểm build/test và stdout
+### 5.6. Build/Test Check and Stdout
 
-Từ root `release-recovery-lab`:
+From the `release-recovery-lab` root:
 
 ```bash
 mvn -version
@@ -354,288 +354,288 @@ mvn -B -ntp clean verify
 java -cp target/classes com.example.releaselab.ReleaseCheck
 ```
 
-Với Maven 3.9.x, JDK 17+ và dependencies tải được, kỳ vọng:
+With Maven 3.9.x, JDK 17+, and downloadable dependencies, expect:
 
 ```text
 Tests run: 2, Failures: 0, Errors: 0, Skipped: 0
 BUILD SUCCESS
 ```
 
-Đây là **phần tóm tắt Maven logs**, không phải từng dòng stdout nguyên văn. Còn stdout **chính xác của Java program** là:
+This is a **Maven log summary**, not line-by-line verbatim stdout. Meanwhile, the **exact stdout of the Java program** is:
 
 ```text
 release-ready=42
 ```
 
-Đừng dùng `java -jar target/release-recovery-lab-1.4.0-SNAPSHOT.jar` để mong chạy main: POM không cấu hình manifest `Main-Class`. `java -cp` mới là cách chạy rõ ràng ở đây.
+Do not run `java -jar target/release-recovery-lab-1.4.0-SNAPSHOT.jar` expecting main to run: the POM does not configure manifest `Main-Class`. `java -cp` is the explicit way to run it here.
 
-## 6. Dry-run và release sandbox: phân biệt chạy thử với hành động thật
+## 6. Dry-Run and Sandbox Release: Distinguishing Trial Runs from Real Actions
 
-### 6.1. Điều kiện trước release:prepare
+### 6.1. Preconditions Before `release:prepare`
 
-Một lần prepare thật cần:
-- Git repository đã commit source/POM và working tree sạch.
-- `<scm>` chứa Git connection/developerConnection **thật** tới sandbox được cho phép.
-- Có remote, branch và quyền commit/tag/push theo policy.
-- Tag `release-recovery-lab-1.4.0` **chưa tồn tại** trên remote.
-- Maven 3.9.x/JDK 17+ phù hợp.
-- No SNAPSHOT dependencies không được phép; Maven `clean verify` PASS.
-- Version `1.4.0` chưa published ở repository release đích.
-- Release owner và CI concurrency lock đã được xác định.
+A real prepare requires:
+- Git repository with committed source/POM and clean working tree.
+- `<scm>` containing **real** Git `connection`/`developerConnection` pointing to an authorized sandbox.
+- Remote, branch, and commit/tag/push permissions per policy.
+- Tag `release-recovery-lab-1.4.0` **does not yet exist** on the remote.
+- Compatible Maven 3.9.x/JDK 17+.
+- No disallowed SNAPSHOT dependencies; Maven `clean verify` PASSes.
+- Version `1.4.0` not yet published in the target release repository.
+- Release owner and CI concurrency lock established.
 
-**Không dùng production repo để thử đầu tiên.** `prepare` thật có thể tạo và push commit/tag trước khi error.
+**Never use a production repo for your first test.** A real `prepare` can create and push commits/tags before encountering an error.
 
-### 6.2. Dry-run không commit/tag SCM
+### 6.2. Dry-Run Without Committing/Tagging SCM
 
-Với sandbox Git đã cấu hình đúng:
+With a properly configured Git sandbox:
 
 ```bash
 mvn -B org.apache.maven.plugins:maven-release-plugin:3.3.1:prepare -DdryRun=true -DreleaseVersion=1.4.0 -DdevelopmentVersion=1.4.1-SNAPSHOT -Dtag=release-recovery-lab-1.4.0
 ```
 
-Theo docs plugin 3.3.1, `dryRun=true` không checkin/tag hay thay đổi Git checkout như release thật, nhưng có thể **tạo các POM bản dự thảo cạnh originals**, kiểm versioning và chạy verification goals. Vì thế lệnh không phải hoàn toàn side-effect-free ở filesystem.
+Per plugin 3.3.1 docs, `dryRun=true` does not check in/tag or modify the Git checkout like a real release, yet can **create draft POMs alongside originals**, check versioning, and run verification goals. Thus the command is not completely side-effect-free on the filesystem.
 
-Quan sát:
-- Version release dự kiến là `1.4.0`.
-- Tag name dự kiến là `release-recovery-lab-1.4.0`.
-- Version tiếp tục phát triển là `1.4.1-SNAPSHOT`.
-- Preparation verification chạy đúng cấu hình.
-- Không có Git commit/tag mới từ dry-run.
-- Mọi file tạm chỉ được dọn sau khi xác định chúng thuộc attempt nào.
+Observe:
+- Planned release version is `1.4.0`.
+- Planned tag name is `release-recovery-lab-1.4.0`.
+- Next development version is `1.4.1-SNAPSHOT`.
+- Preparation verification runs as configured.
+- No new Git commits/tags from dry-run.
+- Clean temporary files only after confirming which attempt they belong to.
 
-Nếu chỉ dọn trạng thái dry-run riêng và **không cần rollback một attempt thật**:
+To clean only a dry-run's state when **no real attempt needs rolling back**:
 
 ```bash
 mvn org.apache.maven.plugins:maven-release-plugin:3.3.1:clean
 ```
 
-Cẩn thận: lệnh `clean` xóa descriptor/backups. **Không dùng trên working copy còn cần rollback**.
+Caution: `clean` deletes descriptor/backups. **Never run it on a working copy that might still need rollback.**
 
-### 6.3. Prepare thật (chỉ sandbox, đã được phê duyệt)
+### 6.3. Real Prepare (Sandbox Only, Approved)
 
 ```bash
 mvn -B org.apache.maven.plugins:maven-release-plugin:3.3.1:prepare -DreleaseVersion=1.4.0 -DdevelopmentVersion=1.4.1-SNAPSHOT -Dtag=release-recovery-lab-1.4.0
 ```
 
-Maven Release Plugin có `pushChanges=true` theo mặc định trên distributed SCM như Git. Do đó lệnh có thể **commit/push Git và tạo tag**. Không phải thử nghiệm đọc. Sau thành công, xác minh Git remote tag/version, release.properties và branch development. Đừng suy “release đã published” nếu chỉ prepare thành công.
+Maven Release Plugin has `pushChanges=true` by default on distributed SCMs like Git. Therefore the command can **commit/push to Git and create a tag**. It is not a read-only trial. Upon success, verify remote Git tag/version, `release.properties`, and development branch. Never infer "release published" just because prepare succeeded.
 
-### 6.4. Perform an toàn cho lab
+### 6.4. Safe Perform for the Lab
 
-POM mẫu đặt `goals=verify`, nên sau prepare sandbox thành công và descriptor còn:
+The sample POM sets `goals=verify`, so after sandbox prepare succeeds and the descriptor remains:
 
 ```bash
 mvn -B org.apache.maven.plugins:maven-release-plugin:3.3.1:perform -Dgoals=verify
 ```
 
-Lệnh sẽ checkout Git tag và build/test/package từ tag, **không upload artifact**. Đây là một phép kiểm production-like về source tagged, **không phải bước publish thực**. Release `perform` mặc định ở production có thể dùng `deploy` và cần repository/credentials.
+This checks out the Git tag and builds/tests/packages from the tag **without uploading artifacts**. It is a production-like verification of the tagged source, **not a real publish step**. Production release `perform` typically uses `deploy` and requires repository/credentials.
 
-## 7. Fail trước commit/tag: xử lý theo nguyên nhân
+## 7. Failing Before Commit/Tag: Handling by Root Cause
 
-### 7.1. Git working tree dirty
+### 7.1. Dirty Git Working Tree
 
-Khi prepare báo thay đổi chưa commit:
-1. Chạy `git status --short`.
-2. Phân loại thay đổi cần giữ, files build hoặc file release từ attempt trước.
-3. Commit thay đổi đã review hoặc stash có chủ đích trên nhánh phù hợp.
-4. Đừng `git reset --hard` bỏ mọi thay đổi không rõ nguồn.
-5. Nếu chưa từng vào phases ghi SCM, sửa lỗi xong prepare lại.
+When prepare reports uncommitted changes:
+1. Run `git status --short`.
+2. Classify changes to keep, build files, or release files from a prior attempt.
+3. Commit reviewed changes or stash intentionally on the right branch.
+4. Do not run `git reset --hard` discarding unknown changes.
+5. If SCM-writing phases were never entered, fix and re-run prepare.
 
-Không chạy `rollback` chỉ vì thấy `BUILD FAILURE`: có thể plugin chưa tạo descriptor/backups cần rollback.
+Do not run `rollback` merely upon seeing `BUILD FAILURE`: the plugin may not have created any descriptor/backups to roll back.
 
-### 7.2. SNAPSHOT dependency bị chặn
+### 7.2. Blocked by SNAPSHOT Dependency
 
-Release Plugin thường kiểm các dependencies SNAPSHOT và có thể yêu cầu giải quyết trước khi phát hành. Ví dụ module dùng `com.example:common-api:2.0-SNAPSHOT`. Thay đổi phù hợp:
-- chọn release version `common-api` đã được publish và kiểm thử;
-- cập nhật POM/BOM/dependencyManagement đúng;
-- chạy `mvn clean verify` trên source có dependency release;
-- commit và chạy prepare lại.
+Release Plugin checks SNAPSHOT dependencies and generally requires resolving them before release. For example, a module uses `com.example:common-api:2.0-SNAPSHOT`. Proper changes:
+- pick a published and tested release version of `common-api`;
+- update POM/BOM/`dependencyManagement` accurately;
+- run `mvn clean verify` on the source with the release dependency;
+- commit and rerun prepare.
 
-Không tự bật `ignoreSnapshots` hay `autoResolveSnapshots` để bỏ qua quyết định versioning, vì SNAPSHOT mutable làm release khó tái lập. Nếu policy cho phép ngoại lệ, tài liệu hóa và kiểm provenance.
+Do not casually enable `ignoreSnapshots` or `autoResolveSnapshots` to skip versioning decisions, as mutable SNAPSHOTs undermine release reproducibility. If policy allows an exception, document it and verify provenance.
 
-### 7.3. Test fail trong preparationGoals
+### 7.3. Test Failure in `preparationGoals`
 
-Vì `preparationGoals=clean verify`, JUnit fail sẽ làm prepare dừng. Trong project mẫu, bạn có thể **thử lỗi build mà không làm release** bằng cách tạm đổi assertion:
+Because `preparationGoals=clean verify`, a JUnit failure halts prepare. In the sample project, you can **simulate a build failure without releasing** by temporarily changing the assertion:
 
 ```java
 assertEquals("release-ready=41", ReleaseCheck.result(21));
 ```
 
-và chạy:
+and running:
 
 ```bash
 mvn test
 ```
 
-Actual là `release-ready=42` nên assertion fail. Sau đó khôi phục:
+Actual output is `release-ready=42`, so the assertion fails. Then restore:
 
 ```java
 assertEquals("release-ready=42", ReleaseCheck.result(21));
 ```
 
-rồi chạy `mvn clean verify` để PASS.
+and run `mvn clean verify` to PASS.
 
-**Nếu muốn thử prepare fail thật trên Git sandbox**, một test failure cần tồn tại trong **commit đã được commit**; nếu bạn sửa file mà chưa commit, prepare có thể fail từ `dirty working copy` trước khi chạy tests. Không commit source lỗi vào protected production branch chỉ để demo.
+**To test a real prepare failure in the Git sandbox**, the test failure must exist in a **committed commit**; if you edit the file without committing, prepare fails on `dirty working copy` before running tests. Never commit broken code to a protected production branch just for a demo.
 
-### 7.4. Plugin hoặc SCM bootstrap fail
+### 7.4. Plugin or SCM Bootstrap Failure
 
-Các lỗi `PluginResolutionException`, parent POM missing, Git executable not found, network/TLS hoặc JDK mismatch có thể xuất hiện trước bất kỳ tag nào. Ghi lại lỗi thật, Maven/JDK/settings, remote, token scope, rồi sửa đúng tầng. Đừng điều chỉnh phiên bản release hoặc xóa tag như giải pháp cho lỗi Maven plugin chưa tải được.
+Errors like `PluginResolutionException`, missing parent POM, Git executable not found, network/TLS, or JDK mismatch can occur before any tag exists. Capture the real error, Maven/JDK/settings, remote, token scope, and fix at the right layer. Never bump release versions or delete tags to work around an undownloadable Maven plugin.
 
-## 8. Prepare fail giữa chừng: resume, rollback, clean hay start again?
+## 8. Prepare Fails Mid-Way: Resume, Rollback, Clean, or Start Again?
 
-### 8.1. Resume khi descriptor còn đúng attempt
+### 8.1. Resume When Descriptor Matches the Same Attempt
 
-`release:prepare` có `resume=true` mặc định. Khi lần chạy bị dừng giữa một chuỗi phases, nó có thể tiếp tục dựa trên `release.properties`.
+`release:prepare` defaults to `resume=true`. When a run stops mid-way through its phase sequence, it can continue based on `release.properties`.
 
 ```bash
 mvn org.apache.maven.plugins:maven-release-plugin:3.3.1:prepare
 ```
 
-Chỉ resume nếu:
-- descriptor thực sự thuộc cùng release/version/attempt;
-- Git branch và tag đã được kiểm tra;
-- source/working copy không đổi bất ngờ;
-- lỗi đã được sửa mà không cần sửa tagged source;
-- không có concurrent release job;
-- artifact/repository chưa xảy ra publish mâu thuẫn.
+Resume only if:
+- the descriptor truly belongs to the same release/version/attempt;
+- Git branch and tag have been checked;
+- source/working copy did not change unexpectedly;
+- the error was resolved without needing to alter tagged source;
+- no concurrent release job is running;
+- no conflicting artifact/repository publication occurred.
 
-`resume` không phải “undo rồi làm lại”. Nó tiếp tục theo trạng thái plugin lưu, và state này có thể không còn phản ánh thực tế nếu có người sửa Git hoặc repository ngoài luồng.
+`resume` is not "undo and redo." It continues according to the state saved by the plugin, which may no longer reflect reality if someone modified Git or the repository out-of-band.
 
-### 8.2. Rollback một attempt chưa publish
+### 8.2. Rolling Back an Unpublished Attempt
 
-Nếu release chuẩn bị dang dở và bạn quyết định **hủy attempt**, đồng thời backup/descriptor còn:
+If preparation halted mid-way and you decide to **cancel the attempt**, while backups/descriptor still exist:
 
 ```bash
 mvn org.apache.maven.plugins:maven-release-plugin:3.3.1:rollback
 ```
 
-Theo tài liệu, plugin cố khôi phục POM trước prepare ở working copy và SCM nếu release đã commit; các phiên bản mới có hỗ trợ loại bỏ branch/tag đã tạo. Nhưng:
-- rollback có thể bị chặn bởi Git protected tags hoặc quyền;
-- một SCM provider có thể có behavior riêng;
-- rollback không thu hồi Maven Central artifact;
-- người khác có thể đã fetch tag hoặc tham chiếu nó;
-- rollback là hành động có side effect cần owner/approval khi SCM shared.
+Per docs, the plugin attempts to restore pre-prepare POMs in the working copy and SCM if the release was committed; newer versions support removing created branches/tags. However:
+- rollback can be blocked by Git protected tags or permissions;
+- specific SCM providers may have distinct behavior;
+- rollback never recalls a Maven Central artifact;
+- others may have already fetched or referenced the tag;
+- rollback is a side-effecting action requiring owner/approval on shared SCMs.
 
-**Không dùng rollback sau publish để cố đổi bytes dưới cùng GAV.** Khi tag hoặc artifact đã công bố, ưu tiên giữ lịch sử và tạo version mới.
+**Never use rollback post-publish to try changing bytes under the same GAV.** Once a tag or artifact is public, prefer preserving history and issuing a new version.
 
-### 8.3. Clean chỉ xóa dữ liệu phục hồi
+### 8.3. Clean Only Deletes Recovery Data
 
 ```bash
 mvn org.apache.maven.plugins:maven-release-plugin:3.3.1:clean
 ```
 
-Theo docs, lệnh xóa `release.properties` và POM backups, **không hoàn tác SCM changes**. Nếu chạy clean trước rồi mới muốn rollback, plugin thường không còn điều kiện để khôi phục tự động.
+Per docs, this deletes `release.properties` and POM backups **without reverting SCM changes**. If you run clean first and then want to roll back, the plugin usually lacks the state needed for automatic recovery.
 
-### 8.4. -Dresume=false không phải nút reset
+### 8.4. `-Dresume=false` Is Not a Reset Button
 
 ```bash
 mvn org.apache.maven.plugins:maven-release-plugin:3.3.1:prepare -Dresume=false
 ```
 
-đề nghị bắt đầu một prepare attempt mới, **không bảo đảm tag cũ biến mất hoặc commit được khôi phục**. Nếu tag `release-recovery-lab-1.4.0` đã có trên remote hoặc development branch đang là `1.4.1-SNAPSHOT`, lệnh mới có thể fail với tag conflict hoặc release version sai. Trước khi dùng, xử lý trạng thái lần trước có kiểm soát.
+requests starting a fresh prepare attempt, **without guaranteeing old tags vanish or commits are reverted**. If tag `release-recovery-lab-1.4.0` already exists on the remote or the development branch is already at `1.4.1-SNAPSHOT`, the new run can fail with tag conflicts or wrong release versions. Reconcile the previous attempt's state intentionally before using it.
 
-**Quy tắc nhớ:**
-- Cùng attempt và descriptor còn → xem `resume`.
-- Muốn hủy một prepare chưa publish → cân nhắc `rollback`.
-- Chỉ dọn metadata sau khi đã có quyết định → `clean`.
-- Muốn tạo attempt mới → giải quyết state cũ trước, không chỉ `resume=false`.
+**Rules of thumb:**
+- Same attempt and descriptor intact → consider `resume`.
+- Want to cancel an unpublished prepare → consider `rollback`.
+- Clean metadata only after a decision is finalized → `clean`.
+- Want a brand-new attempt → resolve old state first, not just `resume=false`.
 
-## 9. Tag đã tồn tại: không xóa hoặc retag theo phản xạ
+## 9. Tag Already Exists: Do Not Delete or Retag Reflexively
 
-`git tag --list` và `git ls-remote --tags origin` phải được kiểm riêng. Một tag “already exists” có thể đến từ:
-- Prepare đã tạo tag local nhưng push failed.
-- Tag remote đã push, còn commit next development chưa tạo.
-- Một CI job khác đã publish release.
-- Tag thuộc một attempt trước có tên trùng.
-- Tag được ký/protected hoặc đang được consumers sử dụng.
+`git tag --list` and `git ls-remote --tags origin` must be checked separately. An "already exists" tag can result from:
+- Prepare created a local tag, then push failed.
+- Remote tag was pushed, while the next-development commit was not yet created.
+- Another CI job already published the release.
+- Tag belongs to an earlier attempt with a colliding name.
+- Tag is signed/protected or already used by consumers.
 
-Nếu tag đúng source version và chưa publish, có thể **không cần prepare lại**: khôi phục perform từ tag đúng. Nếu tag đã public, hãy giữ tag bất biến. **Không** dùng `git tag -f`, `git push --force` hay delete/recreate remote tag chỉ để đổi source SHA.
+If the tag points to the right source version and nothing is published yet, you may **not need to prepare again**: recover `perform` from the valid tag. If the tag is already public, keep it immutable. **Never** run `git tag -f`, `git push --force`, or delete/recreate a remote tag just to change the source SHA.
 
-Tag được ký có thể dùng SHA tag object khác SHA commit. Khi audit, ghi lại commit SHA được tag trỏ tới, POM version ở tag, artifact checksums/signatures và CI job. Tên version giống nhau **không tự chứng minh** bytes artifact giống nhau.
+Signed tags use a tag-object SHA distinct from the commit SHA. When auditing, record the commit SHA the tag points to, the POM version at the tag, artifact checksums/signatures, and the CI job. Identical version names **do not prove** identical artifact bytes.
 
-## 10. Prepare hoàn tất nhưng perform thất bại
+## 10. Prepare Completed Yet Perform Failed
 
-### 10.1. SCM checkout từ tag fail
+### 10.1. SCM Checkout from Tag Fails
 
-Dấu hiệu:
-- `release:perform` báo không checkout được `target/checkout`;
-- repository URL/auth/SSH keys sai;
-- Git remote tag không nhìn thấy;
-- CI runner mới không có `release.properties`;
-- proxy/network/branch permissions chặn SCM.
+Symptoms:
+- `release:perform` cannot check out `target/checkout`;
+- wrong repository URL/auth/SSH keys;
+- Git remote tag not visible;
+- new CI runner lacks `release.properties`;
+- proxy/network/branch permissions block SCM.
 
-Điều tra:
-1. Kiểm remote tag bằng Git read-only.
-2. Kiểm `release.properties` và SCM URL của POM (không leak token).
-3. Xác minh Maven 3.9.x, Release Plugin 3.3.1, Git executable và credentials.
-4. Sửa connection/permission đúng repo sandbox/production.
-5. Chạy lại perform **nếu release tag đúng và repository upload state an toàn**.
+Investigation:
+1. Check the remote tag with read-only Git.
+2. Inspect `release.properties` and POM SCM URL (without leaking tokens).
+3. Verify Maven 3.9.x, Release Plugin 3.3.1, Git executable, and credentials.
+4. Fix connection/permissions on the proper sandbox/production repo.
+5. Rerun perform **if the release tag is valid and repository upload state is safe**.
 
-Không chỉnh source trong `target/checkout` rồi coi là đã sửa Git tag. Thư mục đó là workspace build tạm từ SCM.
+Never edit source inside `target/checkout` and assume the Git tag was updated. That folder is a temporary SCM build workspace.
 
-### 10.2. Perform checkout được nhưng tests fail
+### 10.2. Perform Checks Out Successfully Yet Tests Fail
 
-Khi perform build từ Git tag, bạn phải phân biệt:
-- **Lỗi môi trường:** JDK khác, thiếu settings/mirror, external test service không chạy, toolchain sai. Sửa môi trường, retry từ cùng tag khi an toàn.
-- **Lỗi trong source đã tag:** bug code, test sai hoặc một dependency version không tương thích. Sửa trên một branch có review rồi **phát hành tag/version mới** nếu release/tag đã công bố hoặc protected.
-- **Test flaky:** thu thập evidence, xử lý tính xác định; không bỏ kiểm thử bằng `-DskipTests` để phát hành trong khi release validation chưa đáng tin.
+When perform builds from the Git tag, distinguish:
+- **Environment error:** different JDK, missing settings/mirror, external test service down, wrong toolchain. Fix environment and retry from the same tag when safe.
+- **Error in tagged source:** code bug, broken test, or incompatible dependency version. Fix on a reviewed branch and **release a new tag/version** if the release/tag is already public or protected.
+- **Flaky test:** gather evidence and fix determinism; never bypass testing with `-DskipTests` to ship when release validation is untrustworthy.
 
-`mvn clean verify` trên development branch ngày hôm sau có thể PASS, nhưng `perform` vẫn lấy code của tag hôm trước. Phải kiểm **cùng commit SHA** mới so sánh được.
+`mvn clean verify` on the development branch the next day may PASS, yet `perform` still pulls yesterday's tag code. Compare **the exact commit SHA** to draw valid conclusions.
 
-### 10.3. Chạy thử perform với goals=verify
+### 10.3. Testing Perform with `goals=verify`
 
-POM lab chọn:
+The lab POM specifies:
 
 ```xml
 <goals>verify</goals>
 ```
 
-Có thể gọi tường minh:
+You can invoke explicitly:
 
 ```bash
 mvn -B org.apache.maven.plugins:maven-release-plugin:3.3.1:perform -Dgoals=verify
 ```
 
-Nếu source tag được checkout đúng và các tests PASS, đây là bằng chứng **build từ tag** hoạt động, nhưng **không có artifact published**. Không gọi tình trạng này là release thành công ở môi trường production.
+If the tagged source checks out properly and tests PASS, this proves **building from the tag** works, though **no artifact is published**. Never call this a successful production release.
 
-### 10.4. Deploy lỗi 401/403/409/timeout
+### 10.4. Deploy Fails with 401/403/409/Timeout
 
-Đừng đoán:
-- **401:** credentials thiếu/sai hoặc token expired.
-- **403:** không có quyền, repository policy/allowlist hoặc protected deployment.
-- **409:** version/GAV đã tồn tại, repository từ chối overwrite, hoặc conflict staging.
-- **Timeout/5xx:** có thể server đã nhận file một phần hoặc toàn bộ trước khi CLI mất kết nối.
+Do not guess:
+- **401:** missing/wrong credentials or expired token.
+- **403:** insufficient permissions, repository policy/allowlist, or protected deployment.
+- **409:** version/GAV already exists, repository rejects overwrites, or staging conflict.
+- **Timeout/5xx:** the server may have received part or all of the files before the CLI lost connection.
 
-**Checklist cần xác minh trước retry:**
-1. Remote có đúng `G:A:V` không?
-2. JAR/POM/sources/Javadoc/checksum/signatures có đủ chưa?
-3. Đây là snapshot, staging chưa publish, private release hay public Maven Central?
-4. Staging deployment ID nào, trạng thái open/validated/published/dropped?
-5. Có job CI khác đang phát hành same version không?
-6. Consumers đã có thể tải version đó chưa?
-7. Artifact bytes tương ứng tag/commit nào?
-8. Repository owner có cho phép replay cùng version không?
+**Checklist to verify before retrying:**
+1. Does the remote already hold `G:A:V`?
+2. Are JAR/POM/sources/Javadoc/checksums/signatures complete?
+3. Is this a snapshot, unpublished staging, private release, or public Maven Central?
+4. What is the staging deployment ID and state (`open`/`validated`/`published`/`dropped`)?
+5. Is another CI job releasing the same version?
+6. Can consumers already download that version?
+7. Which tag/commit do the artifact bytes correspond to?
+8. Does the repository owner permit replaying the same version?
 
-Chỉ khi xác định **chưa publish bất kỳ artifact conflict nào** và staging policy cho phép, mới cân nhắc retry từ **cùng tag**. Nếu repository đã nhận một release GAV và bytes cần thay, dùng **new version**.
+Only when you confirm **no conflicting artifact was published** and staging policy permits should you consider retrying from **the same tag**. If the repository already accepted a release GAV and bytes must change, use a **new version**.
 
-## 11. Tại sao artifact đã publish phải có version mới?
+## 11. Why Must an Already Published Artifact Get a New Version?
 
-### 11.1. Maven Central immutable
+### 11.1. Maven Central Is Immutable
 
-Sonatype Central quy định các release components đã published **không được sửa, xóa hay cập nhật**. Nếu `1.4.0` có bug, cách đúng là xuất bản `1.4.1` (hoặc next version phù hợp chính sách) và hướng dẫn consumers nâng cấp.
+Sonatype Central stipulates that published release components **cannot be edited, deleted, or updated**. If `1.4.0` has a bug, the right fix is publishing `1.4.1` (or the next policy-compliant version) and instructing consumers to upgrade.
 
-Nguyên nhân kỹ thuật: Maven Resolver và các công cụ build có thể cache release artifacts theo GAV. Nếu một ngày cùng `1.4.0` có bytes mới, người dùng A còn cache cũ, người dùng B tải bản mới, dù cả hai khai cùng dependency version. Điều đó phá reproducibility và khiến debug/security audit khó tin cậy.
+Technical reason: Maven Resolver and build tools cache release artifacts by GAV. If `1.4.0` suddenly gets new bytes, user A keeps the old cache while user B downloads the new build, despite both declaring the same dependency version. That breaks reproducibility and makes debugging/security audits untrustworthy.
 
-### 11.2. Staging chưa publish khác release đã public
+### 11.2. Unpublished Staging vs. Public Release
 
-Một staging deployment có thể được drop khi validation fail, tùy repository policy. **Drop staging chưa publish** không đồng nghĩa xóa release đã công bố. Nếu staging chưa publish và mọi artifact có thể xóa an toàn, có thể chuẩn bị staging mới từ cùng source tag theo chính sách. Nhưng nếu `1.4.0` đã public, không được sửa artifact cùng version.
+An unpublished staging deployment can be dropped when validation fails, per repository policy. **Dropping unpublished staging** is not deleting a published release. If staging is unpublished and all artifacts can be cleanly removed, a new staging deployment from the same source tag can be prepared per policy. Once `1.4.0` is public, however, do not modify artifacts at the same version.
 
-### 11.3. Private release repository cũng nên tránh overwrite
+### 11.3. Private Release Repositories Should Also Avoid Overwrites
 
-Một số repository nội bộ về mặt kỹ thuật cho phép redeploy cùng version. Dù vậy, chính sách tốt thường là **disable redeploy releases** để tránh cache/provenance mismatch. Chỉ repo owner mới có thể xác định trạng thái và policy. Không coi khả năng bấm nút “Delete” ở UI là quyền xóa một artifact consumers đang dùng.
+Some internal repositories technically allow redeploying the same version. Even so, good policy is **disable redeploy for releases** to prevent cache/provenance mismatches. Only the repo owner can verify state and policy. Never treat a "Delete" button in a UI as authorization to delete an artifact consumers already depend on.
 
-### 11.4. Khi release nhiều module publish một phần
+### 11.4. When a Multi-Module Release Publishes Partially
 
-Giả sử:
+Suppose:
 ```text
 parent:1.4.0    published
 core:1.4.0      published
@@ -643,24 +643,24 @@ api:1.4.0       failed
 app:1.4.0       skipped
 ```
 
-Đừng nói “release 1.4.0 chưa tồn tại”. Các artifacts đã public có thể không được xóa/chỉnh. Cần inventory từng GAV/classifier, đánh giá consumers đang resolve được gì và có thể phải phát hành **coordinated new version** cho tất cả modules theo chiến lược compatibility của dự án.
+Never say "release 1.4.0 does not exist." Already-public artifacts may not be deletable/editable. Inventory every GAV/classifier, assess what consumers can currently resolve, and plan a **coordinated new version** across all modules per the project's compatibility strategy.
 
-## 12. Phát hành lại 1.4.1 sau bug trong 1.4.0
+## 12. Re-Releasing `1.4.1` After a Bug in `1.4.0`
 
-### 12.1. Chọn đúng source branch
+### 12.1. Pick the Right Source Branch
 
-Nếu sau `prepare 1.4.0` branch development đang `1.4.1-SNAPSHOT` và chứa thay đổi phù hợp, tạo fix branch từ đó rồi merge/review. Nếu main đã phát triển lên `1.5.0-SNAPSHOT` với thay đổi không muốn backport, mở maintenance branch từ commit/tag `1.4.0`, cherry-pick hoặc sửa bug có kiểm soát, và chuẩn bị patch release `1.4.1`.
+If after `prepare 1.4.0` the development branch is at `1.4.1-SNAPSHOT` with appropriate changes, branch a fix from there and merge/review. If `main` has already moved to `1.5.0-SNAPSHOT` with changes you do not want to backport, create a maintenance branch from commit/tag `1.4.0`, cherry-pick or fix the bug cleanly, and prepare patch release `1.4.1`.
 
-Giữ nguyên:
+Preserve intact:
 - old tag `release-recovery-lab-1.4.0`;
-- old artifact `release-recovery-lab:1.4.0` và checksums;
-- lịch sử CI/issue của version cũ.
+- old artifact `release-recovery-lab:1.4.0` and checksums;
+- CI/issue history of the old version.
 
-Không tự xóa hoặc force-move tag cũ.
+Never delete or force-move the old tag.
 
-### 12.2. Kiểm build trước khi release version mới
+### 12.2. Verify Build Before Releasing the New Version
 
-Trên branch fix, với POM phát triển `1.4.1-SNAPSHOT` và test đã sửa:
+On the fix branch, with development POM `1.4.1-SNAPSHOT` and updated tests:
 
 ```bash
 mvn -B -ntp clean verify
@@ -668,50 +668,50 @@ git status --short
 git log -n 5 --oneline
 ```
 
-Source phải được commit/review và working tree sạch trước prepare. Nếu nhiều modules, kiểm parent/child versions, dependencyManagement, SCM tag naming, modules included và release profiles.
+Source must be committed/reviewed and the working tree clean before prepare. For multi-module builds, check parent/child versions, `dependencyManagement`, SCM tag naming, included modules, and release profiles.
 
-### 12.3. Dry-run new version
+### 12.3. Dry-Run the New Version
 
-Chỉ trên Git sandbox hoặc môi trường đã cho phép:
+Only in the Git sandbox or an authorized environment:
 
 ```bash
 mvn -B org.apache.maven.plugins:maven-release-plugin:3.3.1:prepare -DdryRun=true -DreleaseVersion=1.4.1 -DdevelopmentVersion=1.4.2-SNAPSHOT -Dtag=release-recovery-lab-1.4.1
 ```
 
-Đối chiếu:
-- tag mới chưa tồn tại;
-- version release không còn `-SNAPSHOT`;
-- next development version có ý nghĩa;
-- checks PASS và SCM connection trỏ đúng repository;
-- repository chưa có GAV `1.4.1`.
+Cross-check:
+- new tag does not already exist;
+- release version has no `-SNAPSHOT`;
+- next development version makes sense;
+- checks PASS and SCM connection points to the right repository;
+- repository does not already contain GAV `1.4.1`.
 
-### 12.4. Prepare release mới có phê duyệt
+### 12.4. Prepare the New Release with Approval
 
-Sau khi đã kiểm và được phép thao tác trên SCM release:
+Once verified and authorized to modify release SCM:
 
 ```bash
 mvn -B org.apache.maven.plugins:maven-release-plugin:3.3.1:prepare -DreleaseVersion=1.4.1 -DdevelopmentVersion=1.4.2-SNAPSHOT -Dtag=release-recovery-lab-1.4.1
 ```
 
-**Đây là lệnh có thể push commit/tag thật.** Không chạy trên repo production chỉ vì bài hướng dẫn nêu ví dụ. Sau prepare, lưu commit SHA của tag mới và next-development commit.
+**This command can push real commits/tags.** Never run it on a production repo merely because a tutorial shows an example. After prepare, record the commit SHA of the new tag and the next-development commit.
 
-### 12.5. Verify từ tag trước publish
+### 12.5. Verify from the Tag Before Publishing
 
-Với POM lab:
+With the lab POM:
 
 ```bash
 mvn -B org.apache.maven.plugins:maven-release-plugin:3.3.1:perform -Dgoals=verify
 ```
 
-Lệnh checkout tag mới và chạy tests, nhưng không deploy. Production release pipeline thay `verify` bằng goals có `deploy` sau khi repository target, signing, security/quality gates và approvals được kiểm xong.
+This checks out the new tag and runs tests without deploying. Production release pipelines replace `verify` with goals including `deploy` after target repository, signing, security/quality gates, and approvals are verified.
 
-**Không dùng `1.4.1` nếu version đó đã tồn tại trên repository.** Chọn next free version theo version policy; releaseVersion/developmentVersion không được đoán từ tên branch.
+**Never use `1.4.1` if that version already exists in the repository.** Pick the next free version per version policy; `releaseVersion`/`developmentVersion` must never be guessed from a branch name.
 
-## 13. Repository SCM và artifact deployment là hai cấu hình khác nhau
+## 13. SCM Repository and Artifact Deployment Are Two Separate Configurations
 
 ### 13.1. SCM URL
 
-POM có:
+The POM has:
 ```xml
 <scm>
     <connection>scm:git:https://git.example.invalid/training/release-recovery-lab.git</connection>
@@ -720,11 +720,11 @@ POM có:
 </scm>
 ```
 
-Đây chỉ là placeholder về nơi source/tag. Với release thật, thay bằng connection thực và xác nhận quyền Git theo chính sách, không lưu Git token trong POM.
+This is only a placeholder for where source/tags live. For real releases, replace with real connections and verify Git permissions per policy, never storing Git tokens in the POM.
 
-### 13.2. Artifact repository URL
+### 13.2. Artifact Repository URL
 
-Để `release:perform` thực sự deploy, production POM còn cần configuration như:
+For `release:perform` to actually deploy, a production POM also needs configuration such as:
 
 ```xml
 <distributionManagement>
@@ -739,34 +739,34 @@ POM có:
 </distributionManagement>
 ```
 
-**Fragment này là minh họa, URL không tồn tại.** Credentials nên nằm trong protected Maven `settings.xml`/CI secret manager gắn đúng server ID, không đưa password vào POM.
+**This fragment is illustrative; the URLs do not exist.** Credentials belong in protected Maven `settings.xml`/CI secret managers keyed to the matching server ID—never put passwords in the POM.
 
-- `<scm>` chọn source Git/tag.
-- `distributionManagement` chọn nơi Maven deploy artifact.
-- `release:prepare` chủ yếu sửa SCM/POM.
-- `release:perform` chạy build/deploy từ SCM tag theo goals.
+- `<scm>` selects Git source/tags.
+- `distributionManagement` selects where Maven deploys artifacts.
+- `release:prepare` mainly updates SCM/POMs.
+- `release:perform` runs build/deploy from the SCM tag per configured goals.
 
-Nếu Git push lỗi, sửa Git permission; nếu artifact deploy 401, sửa repository server ID/credentials; không sửa nhầm hai nơi.
+If Git push fails, fix Git permissions; if artifact deploy returns 401, fix repository server ID/credentials; never edit the wrong configuration.
 
-### 13.3. Thử nghiệm perform và deploy thực
+### 13.3. Testing Perform vs. Real Deploy
 
-POM lab cố ý đặt:
+The lab POM deliberately sets:
 
 ```xml
 <goals>verify</goals>
 ```
 
-Để thực sự publish một release **đã được phê duyệt**, config production phải dùng goals có `deploy` và repository đích hợp lệ. Ví dụ mang tính phân biệt hành vi, **không tự chạy**:
+To actually publish an **approved** release, production config must use goals with `deploy` and a valid target repository. Example to distinguish behavior—**do not run automatically**:
 
 ```bash
 mvn -B org.apache.maven.plugins:maven-release-plugin:3.3.1:perform -Dgoals=deploy
 ```
 
-Lệnh này có khả năng upload artifact thật. Chỉ sử dụng khi tag/version/repository/staging và quyền đã được xác minh. Khi publish Maven Central, có thể dùng một cơ chế publisher/staging portal riêng, không phải mọi project đều đẩy trực tiếp chỉ với Maven Deploy Plugin.
+This command can upload real artifacts. Use only when tag/version/repository/staging and permissions are verified. When publishing to Maven Central, a dedicated publisher/staging portal mechanism may apply rather than deploying directly with plain Maven Deploy Plugin.
 
-## 14. Multi-module và release version consistency
+## 14. Multi-Module and Release Version Consistency
 
-Một parent reactor có:
+A parent reactor with:
 
 ```text
 root-parent (pom)
@@ -775,26 +775,26 @@ root-parent (pom)
 └── app (jar, depends api-lib)
 ```
 
-Release Plugin có thể đặt version cho từng module. `autoVersionSubmodules=true` giúp các module theo version parent khi dự án cần đồng version. Với multi-module versions khác nhau, non-interactive release dùng properties dạng:
+Release Plugin can set versions per module. `autoVersionSubmodules=true` makes modules follow the parent version when unified versioning is desired. With differing multi-module versions, non-interactive releases use properties formatted as:
 
 ```text
 project.rel.<groupId>:<artifactId>=<releaseVersion>
 project.dev.<groupId>:<artifactId>=<nextDevelopmentVersion>
 ```
 
-Trong shell, có thể cần quote/escape dấu `:` trong property names khi truyền qua Maven; docs có ví dụ rõ ràng. Đừng đổi độc lập mỗi `<version>` mà quên:
-- parent references ở modules;
+In shells, you may need to quote/escape `:` in property names when passing them to Maven; docs provide clear examples. Never change only `<version>` independently while forgetting:
+- parent references inside modules;
 - inter-module dependency versions;
-- dependencyManagement BOM/version;
+- `dependencyManagement` BOM/versions;
 - module inclusion/exclusion;
-- snapshot dependencies còn sót;
-- tag naming và release staging artifacts.
+- remaining snapshot dependencies;
+- tag naming and release staging artifacts.
 
-**Partial multi-module publish** là trường hợp đặc biệt nguy hiểm: một GAV có thể public trong khi GAV khác cùng release line chưa có. Inventory từng module, manifest artifact/checksum và consumers trước khi chọn coordinated new version. Không retry blind khi repository cấm redeploy.
+**Partial multi-module publishing** is especially hazardous: one GAV may become public while another GAV on the same release line is missing. Inventory every module, artifact/checksum manifest, and consumers before choosing a coordinated new version. Never blindly retry when the repository forbids redeploys.
 
-## 15. CI release: checkpoint và idempotency
+## 15. CI Release: Checkpoints and Idempotency
 
-### 15.1. Thiết kế pipeline
+### 15.1. Pipeline Design
 
 ```text
 Preflight: Git SHA, clean branch, toolchain, tag/GAV free
@@ -818,19 +818,19 @@ Validate/approve/publish
 Post-release: checksums, provenance, changelog, notify
 ```
 
-Lần prepare tự chạy preparationGoals, nhưng nhiều CI pipelines cũng có test stage độc lập trước đó. Điều quan trọng là **source đã tag được kiểm thử đúng** và releases không đi thẳng đến publish khi còn failure.
+`prepare` runs `preparationGoals` itself, though many CI pipelines also run an independent test stage beforehand. What matters is that **tagged source is properly tested** and releases never proceed to publish with failures.
 
-### 15.2. Chống concurrent jobs
+### 15.2. Preventing Concurrent Jobs
 
-Trước khi job publish:
-- lock theo project + version + repository target;
-- xác minh remote tag và published GAV chưa bị job khác chiếm;
-- gắn attempt ID, CI build URL và commit SHA;
-- lưu release descriptor/metadata theo chính sách bảo mật;
-- phân quyền Git tag/push và artifact repository deploy;
-- không cho retry tự động sau timeout khi publish state chưa được xác minh.
+Before a publish job runs:
+- lock by project + version + target repository;
+- verify the remote tag and published GAV are not already claimed by another job;
+- record attempt ID, CI build URL, and commit SHA;
+- persist release descriptor/metadata per security policy;
+- separate Git tag/push rights from artifact repository deploy rights;
+- block automatic retries after timeouts while publish state remains unverified.
 
-Một idempotency key có thể gồm:
+An idempotency key can include:
 
 ```text
 project=com.example.training:release-recovery-lab
@@ -840,108 +840,108 @@ commit=<actual-git-sha>
 repository=<approved-release-repository>
 ```
 
-Các giá trị trong dấu ngoặc là **dữ liệu phải đọc thật**, không phải placeholder để đưa vào artifact manifest. Nếu key đã published, job không publish lại. Nếu state unknown, job dừng để kiểm trước khi retry.
+Values in angle brackets represent **actual read values**, not placeholders to place in an artifact manifest. If the key is already published, the job must not republish. If state is unknown, halt to inspect before retrying.
 
-### 15.3. Quyền và secrets
+### 15.3. Permissions and Secrets
 
-Git token chỉ cần những quyền SCM thật sự được cấp; token deploy artifact nên có phạm vi repository riêng. Với protected Git tags, thao tác rollback có thể bị chặn, điều đó **không cho phép force-push**. Nếu cần signed tags hoặc ký artifact, phải có key và quy trình provision phù hợp. Không copy secrets vào CLI logs, POM, chat hoặc public HTML reports.
+Git tokens need only required SCM permissions; artifact deploy tokens should be scoped solely to the target repository. With protected Git tags, rollback operations may be blocked, which **never justifies force-pushing**. If signed tags or artifact signing is required, provision keys properly. Never copy secrets into CLI logs, POMs, chat, or public HTML reports.
 
-### 15.4. Không dùng skip flags để chữa lỗi phát hành
+### 15.4. Never Use Skip Flags to Fix Failed Releases
 
-`-DskipTests`, `-Dmaven.test.skip=true`, tắt Enforcer, bỏ signing hoặc gắn `-Dresume=false` không phải biện pháp chữa một release thất bại. Chúng có thể che lỗi hoặc bắt đầu attempt khác trong khi tag/GAV cũ còn. Release chuẩn cần test artifact thực và giữ đủ chứng cứ về source, checksum và approvals.
+`-DskipTests`, `-Dmaven.test.skip=true`, disabling Enforcer, turning off signing, or slapping on `-Dresume=false` are not cures for a failed release. They hide defects or launch a new attempt while old tags/GAVs persist. Proper releases test the actual artifact and preserve complete evidence of source, checksums, and approvals.
 
-## 16. Bảng lỗi Maven Release Plugin và cách xử lý
+## 16. Maven Release Plugin Error Table and Resolution
 
-| Triệu chứng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Working copy has local modifications | Git dirty | Kiểm status, commit/stash có chủ đích |
-| SNAPSHOT dependencies found | Dùng dependency chưa release | Pin release dependency và test lại |
-| SCM connection missing | POM thiếu `<scm>`/URL không hợp lệ | Cấu hình Git repository thật |
-| Git tag already exists | Attempt cũ hoặc release đã có | Kiểm local/remote/repo state |
-| Git push rejected | Protected branch/tag, token thiếu quyền | Xử lý với repository owner |
-| Prepare fail giữa commits | Release descriptor còn | Xem resume hoặc rollback sau inventory |
-| release:prepare -Dresume=false tiếp tục lỗi | Tag/commit side effects chưa xử lý | Không coi là reset |
-| release:clean xong không rollback được | Backups/descriptor bị xóa | Điều tra Git, kế hoạch thủ công có review |
-| release:rollback không xóa tag | Provider/permission/policy | Dừng, kiểm tag và owners |
-| Perform không checkout tag | SCM URL/auth/remote tag lỗi | Kiểm ls-remote và descriptor |
-| Perform chạy source cũ | Checkout đúng tag cũ | Version/tag mới nếu source cần thay |
-| Local main pass, tag build fail | Source/JDK/profiles khác | So SHA/JDK/config đúng tag |
-| Deploy HTTP 401 | Auth credentials sai | Kiểm Maven server ID/secret |
-| Deploy HTTP 403 | Thiếu quyền hoặc repo policy | Liên hệ repo owner, không bypass |
-| Deploy HTTP 409 | Version/GAV đã có | Không overwrite, cân nhắc new version |
-| Deploy timeout/5xx | Server có thể đã upload một phần | Tra server state trước retry |
-| Staging validation fail | Chữ ký/POM metadata thiếu | Sửa trước publish, drop/recreate staging theo policy |
-| Một module published, module khác chưa | Multi-module release dang dở | Inventory từng GAV/classifier |
-| Maven Central version có bug | Artifact immutable | Release patch/new version + advisory |
-| CI retry tạo duplicate release | Thiếu lock/idempotency | Lock theo version/tag, kiểm remote trước |
-| Perform `goals=verify` SUCCESS nhưng repo trống | Lab không deploy | Production cần deploy/publisher stage |
-| File JAR local có, remote không có | Package ≠ deploy | Kiểm repository state, không dựa vào target |
-| Tag và source checksum khác kỳ vọng | Release metadata mismatch | Dừng publish, audit commit/manifest |
-| CI credentials lộ trong log | Secret handling sai | Thu hồi token, sửa pipeline, không đăng log thô |
+| Working copy has local modifications | Dirty Git tree | Check status, commit/stash intentionally |
+| SNAPSHOT dependencies found | Unreleased dependency used | Pin release dependency and retest |
+| SCM connection missing | POM lacks `<scm>`/invalid URL | Configure real Git repository |
+| Git tag already exists | Prior attempt or existing release | Check local/remote/repo state |
+| Git push rejected | Protected branch/tag, under-scoped token | Coordinate with repository owner |
+| Prepare failed mid-commits | Release descriptor intact | Consider `resume` or `rollback` after inventory |
+| `release:prepare -Dresume=false` keeps failing | Old tag/commit side effects unresolved | Do not treat as a reset |
+| After `release:clean`, cannot roll back | Backups/descriptor deleted | Investigate Git, plan manual reviewed recovery |
+| `release:rollback` does not delete tag | Provider/permission/policy | Stop, inspect tag and owners |
+| Perform cannot check out tag | SCM URL/auth/remote tag error | Check `ls-remote` and descriptor |
+| Perform builds old source | Checked out old tag accurately | New version/tag if source must change |
+| Local `main` passes, tag build fails | Source/JDK/profiles differ | Compare SHA/JDK/config on the exact tag |
+| Deploy HTTP 401 | Wrong auth credentials | Check Maven server ID/secret |
+| Deploy HTTP 403 | Insufficient permissions or repo policy | Contact repo owner; never bypass |
+| Deploy HTTP 409 | Version/GAV already exists | Do not overwrite; consider new version |
+| Deploy timeout/5xx | Server may have partial upload | Query server state before retrying |
+| Staging validation fails | Missing signature/POM metadata | Fix before publish, drop/recreate staging per policy |
+| One module published, another missed | Partial multi-module release | Inventory every GAV/classifier |
+| Bug in Maven Central version | Artifact is immutable | Release patch/new version + advisory |
+| CI retry creates duplicate release | Missing lock/idempotency | Lock by version/tag, check remote first |
+| Perform `goals=verify` SUCCEEDS yet repo empty | Lab does not deploy | Production needs deploy/publisher stage |
+| Local JAR exists, remote missing | Package ≠ deploy | Inspect repository state; do not rely on `target` |
+| Tag and source checksum differ from expected | Release metadata mismatch | Halt publish, audit commit/manifest |
+| CI credentials leaked in logs | Poor secret handling | Revoke token, fix pipeline, do not post raw logs |
 
-## 17. Bài tập tự đánh giá
+## 17. Self-Assessment Exercises
 
-**Bài 1.** `release:prepare` fail khi JUnit test trước commit/tag. Có bắt buộc đổi release version không? **Không nhất thiết**, nếu chưa publish/tag thì sửa test, kiểm descriptor/state rồi prepare lại phù hợp.
+**Exercise 1.** `release:prepare` fails on a JUnit test before commit/tag. Must you bump the release version? **Not necessarily**—if nothing was published/tagged yet, fix the test, inspect descriptor/state, and prepare again appropriately.
 
-**Bài 2.** `release:prepare` thành công, Git tag `1.4.0` có, `perform` chưa chạy. Nên làm gì? **Dùng perform từ tag**, không prepare lại để tạo tag trùng.
+**Exercise 2.** `release:prepare` succeeded, Git tag `1.4.0` exists, `perform` has not run yet. What should you do? **Run `perform` from the tag**, rather than preparing again and colliding on the tag.
 
-**Bài 3.** `release:rollback` có xóa artifact Maven Central không? **Không.** Nó không phải một rollback transaction cho remote releases.
+**Exercise 3.** Does `release:rollback` delete a Maven Central artifact? **No.** It is not a rollback transaction for remote releases.
 
-**Bài 4.** `release:clean` có hoàn tác Git commit/tag không? **Không.** Nó xóa descriptor/backups tại working copy.
+**Exercise 4.** Does `release:clean` undo Git commits/tags? **No.** It deletes descriptors/backups in the working copy.
 
-**Bài 5.** `-Dresume=false` có tự xóa tag remote cũ không? **Không.** Cần phân loại side effects trước.
+**Exercise 5.** Does `-Dresume=false` automatically delete an old remote tag? **No.** Classify side effects first.
 
-**Bài 6.** Deploy timeout có chắc remote chưa nhận JAR? **Không.** Tra server/repository state, không retry mù.
+**Exercise 6.** Does a deploy timeout guarantee the remote never received the JAR? **No.** Query server/repository state instead of retrying blindly.
 
-**Bài 7.** `1.4.0` đã public nhưng có bug. Có thể upload lại bytes mới vào `1.4.0` trên Maven Central không? **Không**, cần new version.
+**Exercise 7.** `1.4.0` is already public yet has a bug. Can you upload new bytes to `1.4.0` on Maven Central? **No**, a new version is required.
 
-**Bài 8.** Bạn sửa code trên main, chạy lại perform tag `1.4.0`. Code fix có đi vào artifact không? **Không**, perform checkout tag cũ.
+**Exercise 8.** You fix code on `main` and rerun perform on tag `1.4.0`. Does the fix enter the artifact? **No**, perform checks out the old tag.
 
-**Bài 9.** Staging chưa published, validation fail. Có thể drop/recreate cùng version không? **Có thể**, nếu policy và repo state xác nhận an toàn; không coi trường hợp này giống artifact đã public.
+**Exercise 9.** Staging is unpublished and validation failed. Can you drop/recreate the same version? **Possibly**, if policy and repo state confirm it is safe; do not confuse this with an already public artifact.
 
-**Bài 10.** core:1.4.0 đã publish nhưng app:1.4.0 fail. Có nên nói release chưa tồn tại? **Không**, phải xem từng GAV.
+**Exercise 10.** `core:1.4.0` published yet `app:1.4.0` failed. Can you say the release does not exist? **No**, inspect each GAV individually.
 
-**Bài 11.** Tại sao POM mẫu đặt `goals=verify`? Để perform từ tag **không upload artifact** trong lab.
+**Exercise 11.** Why does the sample POM set `goals=verify`? So perform from the tag **does not upload artifacts** in the lab.
 
-**Bài 12.** Các tham số non-interactive prepare 1.4.0 gồm gì? `releaseVersion=1.4.0`, `developmentVersion=1.4.1-SNAPSHOT`, `tag=release-recovery-lab-1.4.0`.
+**Exercise 12.** What are the non-interactive parameters to prepare `1.4.0`? `releaseVersion=1.4.0`, `developmentVersion=1.4.1-SNAPSHOT`, `tag=release-recovery-lab-1.4.0`.
 
-**Bài 13.** Vì sao không force-move Git tag đã phát hành? Vì tag, source SHA, artifact checksum, cache và audit không còn nhất quán.
+**Exercise 13.** Why must you never force-move an already released Git tag? Because tag, source SHA, artifact checksum, caches, and audit records would diverge.
 
-**Bài 14.** Git push lỗi 403, artifact deploy credentials đúng. Nên sửa ở đâu? **SCM permissions/branch policy**, không phải distributionManagement.
+**Exercise 14.** Git push fails with 403 while artifact deploy credentials are valid. Where should you fix it? **SCM permissions/branch policy**, not `distributionManagement`.
 
-**Bài 15.** 1.4.0 đã public, fix được review, branch đang 1.4.1-SNAPSHOT. Version kế tiếp hợp lý? **1.4.1** nếu chưa có và phù hợp version policy, với tag mới và next development 1.4.2-SNAPSHOT.
+**Exercise 15.** `1.4.0` is public, a fix is reviewed, and the branch is at `1.4.1-SNAPSHOT`. What is the logical next version? **`1.4.1`** if free and policy-compliant, with a new tag and next development `1.4.2-SNAPSHOT`.
 
-**Bài 16.** Có release.properties nhưng Git đã có người sửa tag từ ngoài. Có nên resume ngay? **Không**, descriptor có thể lệch state thực; cần kiểm tra/audit.
+**Exercise 16.** `release.properties` exists yet someone modified the Git tag externally. Should you resume immediately? **No**, the descriptor may diverge from real state; inspect/audit first.
 
-**Bài 17.** `mvn clean verify` trên main PASS có chứng minh perform từ tag cũng PASS? **Không**, main và tag có thể là commits khác nhau.
+**Exercise 17.** Does `mvn clean verify` passing on `main` prove `perform` from the tag will PASS? **No**, `main` and the tag may be different commits.
 
-**Bài 18.** Những bằng chứng để chốt release thành công? Tag + commit SHA, Maven build/tests, artifact manifest/checksums/signatures, repository publish state, approvals/changelog.
+**Exercise 18.** What evidence confirms a successful release? Tag + commit SHA, Maven build/tests, artifact manifest/checksums/signatures, repository publish state, approvals/changelog.
 
-## 18. Checklist áp dụng trong dự án thật
+## 18. Real-Project Application Checklist
 
-- [ ] Đã xác định lỗi ở prepare, perform, staging hay sau publish.
-- [ ] Đã lấy Maven/JDK/Git versions và log của chính attempt lỗi.
-- [ ] Đã biết source branch/commit SHA, Git tag local và remote.
-- [ ] Đã kiểm `release.properties` và POM backups **trước khi chạy clean**.
-- [ ] Đã xác minh repository publish state của mọi GAV/classifier liên quan.
-- [ ] Đã xác minh tag trỏ source/POM release đúng version.
-- [ ] Không chạy force push, xóa tag, hard reset hay redeploy theo phản xạ.
-- [ ] Resume prepare chỉ khi state descriptor phù hợp attempt thật.
-- [ ] Rollback chỉ khi được phép hủy prepare và còn đủ backups.
-- [ ] Clean chỉ dùng khi đã chốt không cần rollback/resume.
-- [ ] Perform retry chỉ sau khi kiểm partial publish/staging.
-- [ ] Với version đã public, chọn **new version**, giữ old tag/artifact.
-- [ ] Đã sửa source, test và review ở branch/maintenance line đúng.
-- [ ] Đã đảm bảo new tag/GAV chưa tồn tại.
-- [ ] Đã dry-run prepare khi thích hợp và chốt release/development versions.
-- [ ] Đã test source từ tag, không chỉ main.
-- [ ] Với multi-module, parent/dependency versions đồng bộ và không sót artifact.
-- [ ] CI có lock/idempotency, deploy secrets scoped và publish approvals.
-- [ ] Chữ ký/checksum/provenance/SBOM đạt policy nếu yêu cầu.
-- [ ] Đã thông báo changelog/advisory và cách nâng version cho consumers.
-- [ ] Đã lưu evidence để audit cả attempt lỗi và release thay thế.
+- [ ] Determined whether failure occurred in prepare, perform, staging, or post-publish.
+- [ ] Captured Maven/JDK/Git versions and logs from the exact failed attempt.
+- [ ] Identified source branch/commit SHA, local and remote Git tags.
+- [ ] Inspected `release.properties` and POM backups **before running clean**.
+- [ ] Verified repository publish state for every relevant GAV/classifier.
+- [ ] Verified the tag points to source/POM at the exact release version.
+- [ ] Avoided reflexive force pushes, tag deletions, hard resets, or redeploys.
+- [ ] Resumed prepare only when descriptor state matches the real attempt.
+- [ ] Rolled back only when authorized to cancel prepare and backups remain.
+- [ ] Ran clean only after confirming rollback/resume is unnecessary.
+- [ ] Retried perform only after verifying partial publish/staging state.
+- [ ] For already public versions, picked a **new version**, preserving old tag/artifact.
+- [ ] Fixed, tested, and reviewed source on the proper branch/maintenance line.
+- [ ] Verified the new tag/GAV does not already exist.
+- [ ] Ran dry-run prepare when appropriate and locked release/development versions.
+- [ ] Tested source from the tag, not just `main`.
+- [ ] For multi-module builds, synchronized parent/dependency versions with no missed artifacts.
+- [ ] CI enforces lock/idempotency, scoped deploy secrets, and publish approvals.
+- [ ] Signatures/checksums/provenance/SBOM satisfy policy if required.
+- [ ] Communicated changelog/advisory and upgrade steps to consumers.
+- [ ] Preserved evidence to audit both the failed attempt and the replacement release.
 
-## 19. Sơ đồ quyết định cuối cùng
+## 19. Final Decision Flowchart
 
 ```text
 Release command failed
@@ -968,11 +968,11 @@ new prepare/tag/perform      prepare incomplete  prepare complete
                                Verify repo state again
 ```
 
-Nhánh **UNKNOWN** không có nghĩa được quyền retry ngay. Phải xác minh server/staging/publisher state trước khi có một hành động mới.
+The **UNKNOWN** branch does not grant permission to retry immediately. Verify server/staging/publisher state before taking any new action.
 
-**Kết luận:** Cách xử lý release Maven thất bại phụ thuộc **side effects đã xảy ra**. `release:prepare` có thể đã commit/tag; `release:perform` có thể đã upload một phần hoặc toàn bộ; `release:rollback` không thu hồi artifact public; `release:clean` chỉ dọn descriptor/backup. Chỉ resume/retry cùng version khi đã chứng minh trạng thái an toàn; nếu artifact đã public và cần thay đổi code hoặc bytes, hãy **phát hành version mới** và giữ lịch sử bất biến.
+**Conclusion:** Handling a failed Maven release depends on **which side effects have already occurred**. `release:prepare` may have committed/tagged; `release:perform` may have partially or fully uploaded; `release:rollback` does not recall public artifacts; `release:clean` only deletes descriptors/backups. Resume/retry the same version only once state is proven safe; if an artifact is already public and code or bytes must change, **publish a new version** and keep history immutable.
 
-### Tài liệu chính thức
+### Official Documentation
 
 - [Maven Release Plugin 3.3.1](https://maven.apache.org/maven-release/maven-release-plugin/)
 - [Prepare a Release](https://maven.apache.org/maven-release/maven-release-plugin/usage/prepare-release.html)

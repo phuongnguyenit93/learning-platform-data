@@ -1,72 +1,72 @@
-# Đối soát số lượng bản ghi và tính toàn vẹn dữ liệu trên Alibaba Cloud
+# Reconciling Record Counts and Data Integrity on Alibaba Cloud
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, người học tìm hiểu cách xây dựng, bảo vệ và vận hành ứng dụng trên Alibaba Cloud: tài khoản/RAM, VPC, ECS, OSS, RDS, container/serverless, sự kiện, giám sát và chi phí. Bài thuộc chương **Quản trị và di chuyển dữ liệu** này hướng dẫn cách chứng minh một đợt **migrate/synchronize dữ liệu** đã mang sang hệ thống đích **đúng tập bản ghi, đúng giá trị và đúng quy tắc nghiệp vụ** — không chỉ dựa vào thông báo “migration succeeded”.
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners study how to build, secure, and operate applications on Alibaba Cloud: accounts/RAM, VPC, ECS, OSS, RDS, containers/serverless, events, monitoring, and cost. This lesson in the **Data Governance and Migration** chapter teaches how to prove that a **data migration/synchronization** moved the **exact record set, exact values, and valid business invariants** to the target system—rather than trusting a “migration succeeded” status message.
 
-Tình huống xuyên suốt: hệ thống học trực tuyến dùng Spring Boot và **MySQL** lưu học viên, khóa học, đơn hàng, đăng ký; cần chuyển từ MySQL tự vận hành trên ECS sang **ApsaraDB RDS for MySQL**, hoặc sang phiên bản/Region khác. **Alibaba Cloud Data Transmission Service (DTS)** chép dữ liệu ban đầu và thay đổi tăng dần; đội kỹ thuật cần kiểm tra trước khi chuyển API sang DB đích.
+Running scenario: an online learning platform built with Spring Boot and **MySQL** stores students, courses, orders, and enrollments; it needs to migrate from self-managed MySQL on ECS to **ApsaraDB RDS for MySQL**, or to another version/Region. **Alibaba Cloud Data Transmission Service (DTS)** copies initial data and incremental mutations; engineers must verify correctness before pointing APIs at the target DB.
 
-Giả sử bảng `orders` nguồn có **1.000.000 hàng** và bảng đích cũng có **1.000.000 hàng**. Đó **không phải bằng chứng** dữ liệu giống nhau: có thể **thiếu 10 orders nhưng thừa 10 orders khác**, hoặc toàn bộ khóa có đủ nhưng **amount/status khác**. Một bản đối soát đáng tin phải trả lời được ít nhất bốn câu hỏi: **đối chiếu cùng phạm vi và cùng thời điểm chưa; các khóa có giống nhau không; các giá trị có giống nhau không; quan hệ và bất biến nghiệp vụ còn đúng không?**
+Suppose the source `orders` table holds **1,000,000 rows** and the destination holds **1,000,000 rows**. That **is not proof** the datasets match: there may be **10 missing orders offset by 10 extra orders**, or every key matches while **`amount`/`status` differs**. A trustworthy reconciliation must answer at least four questions: **were both sides compared across the same scope and point in time; do the key sets match; do the column values match; and do relationships and business invariants hold?**
 
-> **Giới hạn bài học:** các lệnh MySQL chỉ dành cho **database lab được ủy quyền** hoặc bản sao staging. Không mặc nhiên chạy `COUNT(*)` toàn bảng, `CHECKSUM TABLE`, `DELETE`, `UPDATE` hay sửa schema trên production. Kiểm chứng migration có thể tiêu tốn CPU/IOPS/network trên **cả nguồn và đích**; tài liệu DTS 2026 khuyến nghị làm ngoài giờ cao điểm và có giới hạn tốc độ.
+> **Lesson scope:** MySQL commands are strictly for **authorized lab databases** or staging copies. Never run full-table `COUNT(*)`, `CHECKSUM TABLE`, `DELETE`, `UPDATE`, or schema changes casually in production. Migration verification consumes CPU/IOPS/network on **both source and destination**; 2026 DTS docs advise running off-peak with rate limits.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **row count**, **key-set equality**, **column-value equality**, **schema consistency** và **business integrity**.
-2. Giải thích vì sao kiểm tra trên dữ liệu đang liên tục thay đổi có thể tạo **sai lệch giả** nếu nguồn/đích không ở cùng **logical cut/snapshot/checkpoint**.
-3. Chọn giữa **DTS Full Data Verification, Incremental Data Verification và Schema Verification** theo chế độ migration/synchronization được cấu hình.
-4. Nêu chính xác giới hạn DTS: bảng không có PK/unique, sampling, dữ liệu chỉ viết ở destination, đối tượng bị filter, task đã Completed, multi-table merging, tài nguyên đọc và phí.
-5. Sử dụng các truy vấn MySQL để so **`COUNT(*)`**, tổng theo partition/status, **tập khóa PK** và **giá trị từng trường có NULL**.
-6. Thiết kế đối soát bằng **chunk theo primary key** và **hash canonicalization** cho bảng lớn, hiểu trade-off collision/sampling.
-7. Phát hiện thiếu/thừa/sai dữ liệu và **vi phạm ràng buộc nghiệp vụ** như orphan orders, duplicate business key, tiền giao dịch không khớp.
-8. Kiểm tra **schema/charset/collation/timezone/DECIMAL/JSON/DDL** khi migrate đồng nhất hoặc khác engine.
-9. Lập **cutover gate** với bằng chứng, ngưỡng sai lệch, giám sát CDC latency, freeze writes, rollback plan và trách nhiệm phê duyệt.
-10. Tạo bảng báo cáo audit có **nguồn, đích, phạm vi, checkpoint, số liệu, kết quả, người xác nhận** mà không rò rỉ dữ liệu nhạy cảm.
-11. Hoàn thành lab đối soát MySQL chứa tình huống **row count bằng nhau nhưng dữ liệu vẫn sai**, sửa lỗi và verify lại.
-12. Đánh giá khả năng dùng **DataWorks Data Comparison** hoặc **Cloud Migration Hub Data Verification** khi yêu cầu/nguồn dữ liệu không phù hợp DTS.
+1. Distinguish **row count**, **key-set equality**, **column-value equality**, **schema consistency**, and **business integrity**.
+2. Explain why checking continuously mutating data creates **false discrepancies** unless source and destination align on the same **logical cut/snapshot/checkpoint**.
+3. Choose among **DTS Full Data Verification, Incremental Data Verification, and Schema Verification** matching the configured migration/synchronization mode.
+4. State exact DTS limits: PK/unique-less tables, sampling, destination-only writes, filtered objects, `Completed` tasks, multi-table merging, read load, and billing.
+5. Use MySQL queries to compare **`COUNT(*)`**, partition/status sums, **PK sets**, and **NULL-safe column values**.
+6. Design reconciliation using **primary-key chunking** and **hash canonicalization** for large tables, understanding collision/sampling trade-offs.
+7. Detect missing/extra/mismatched records and **business rule violations** like orphan orders, duplicate business keys, or mismatched transaction totals.
+8. Inspect **schema/charset/collation/timezone/DECIMAL/JSON/DDL** during homogeneous or heterogeneous migrations.
+9. Build a **cutover gate** with evidence, tolerance thresholds, CDC latency checks, write freezes, rollback plans, and approval ownership.
+10. Produce an audit report recording **source, destination, scope, checkpoint, metrics, results, and sign-off** without leaking sensitive data.
+11. Complete a MySQL reconciliation lab featuring **equal row counts yet corrupted data**, repair it, and re-verify.
+12. Evaluate **DataWorks Data Comparison** or **Cloud Migration Hub Data Verification** when requirements/sources fall outside DTS.
 
-## 2. Định nghĩa: “toàn vẹn” phải có nhiều lớp bằng chứng
+## 2. Definition: “Integrity” Requires Layered Evidence
 
-### 2.1. Ma trận các mức kiểm tra
+### 2.1. Verification Tier Matrix
 
-| Mức | Câu hỏi | Công cụ/bằng chứng | Điều **không chứng minh** |
+| Tier | Question | Tool / Evidence | What It **Does Not Prove** |
 | --- | --- | --- | --- |
-| **L0 — Job status** | DTS task có chuyển dữ liệu mà không lỗi? | Trạng thái task, full/incremental progress | Tất cả bản ghi và giá trị đúng |
-| **L1 — Record count** | Số hàng theo tập đối tượng có bằng nhau? | `COUNT(*)`; DTS row-count mode | Không thiếu/thừa bù trừ, không khác value |
-| **L2 — Key-set** | Mỗi PK nguồn đều có ở đích, không có khóa thừa? | Anti-join, sort-merge compare, keyed diff | Các field phi khóa giống nhau |
-| **L3 — Row values** | Các cột đã định nghĩa cho từng PK có giống nhau? | Null-safe compare, per-row hash/chunk diff, DTS field sampling | Mọi quy tắc nghiệp vụ, nếu rule chưa được kiểm |
-| **L4 — Schema** | Types, nullability, defaults, indexes/constraints đúng? | DTS Schema Verification, `SHOW CREATE TABLE`/metadata diff | Nội dung rows hoặc app behavior |
-| **L5 — Referential/business** | Tổng tiền, số dư, FK, uniqueness, trạng thái có hợp lệ? | Business invariants, integration tests | Không đảm bảo đúng nếu business rule xác định sai |
-| **L6 — Ongoing consistency** | Thay đổi sau full load tiếp tục đồng bộ đúng? | DTS incremental checks, checkpoint, CDC lag, reconciliation | Không phát hiện mọi thay đổi chỉ ở destination |
+| **L0 — Job status** | Did the DTS task transfer data without errors? | Task status, full/incremental progress | All records and values are accurate |
+| **L1 — Record count** | Do row counts match across the object set? | `COUNT(*)`; DTS row-count mode | Zero offsetting missing/extra rows; value equality |
+| **L2 — Key-set** | Does every source PK exist at target with zero extra keys? | Anti-join, sort-merge compare, keyed diff | Non-key fields match |
+| **L3 — Row values** | Do defined columns per PK match? | Null-safe compare, per-row hash/chunk diff, DTS field sampling | All business rules, if rules aren't explicitly checked |
+| **L4 — Schema** | Are types, nullability, defaults, indexes/constraints right? | DTS Schema Verification, `SHOW CREATE TABLE`/metadata diff | Row contents or app behavior |
+| **L5 — Referential/business** | Are totals, balances, FKs, uniqueness, and states valid? | Business invariants, integration tests | Correctness if business rules are misdefined |
+| **L6 — Ongoing consistency** | Do post-full-load mutations stay synced? | DTS incremental checks, checkpoints, CDC lag, reconciliation | Uncoordinated edits written only on destination |
 
-Các lớp **không thay thế nhau**. Tối thiểu cho migration có giao dịch quan trọng: **L1 + L2/L3 + L4 + L5 + giám sát L6**. Mức kiểm tra theo mẫu có giá trị phát hiện sai lệch nhanh, nhưng **không phải bằng chứng tuyệt đối cho mọi hàng không được lấy mẫu**.
+Layers **do not replace one another**. Minimum baseline for transactional migrations: **L1 + L2/L3 + L4 + L5 + L6 monitoring**. Sampling checks spot broad errors quickly, yet **never prove equality for unsampled rows**.
 
-### 2.2. “Cùng phạm vi” có nghĩa cụ thể
+### 2.2. “Same Scope” Must Be Explicit
 
-Trước mọi phép tính, ghi một **scope contract**:
+Before running any math, write a **scope contract**:
 
-| Thành phần scope | Ví dụ | Nếu thiếu |
+| Scope Element | Example | If Missing |
 | --- | --- | --- |
-| Source | `ecs-mysql-prod`/`learning.orders` | Không biết dữ liệu gốc nào làm chuẩn |
-| Destination | `rds-mysql-new`/`learning.orders` | Dễ đọc nhầm replica, DB hoặc Region |
-| Table mapping | `orders` → `orders_new`, danh sách cột đối chiếu | So sai object hoặc bỏ qua mapped fields |
-| Filter | `tenant_id IN (...)`, `created_at < cutoff` | So tập rows khác nhau rồi kết luận lỗi |
-| Logical cut | Binlog file/position hoặc GTID/checkpoint tương ứng | Nguồn/đích có thể đang ở hai mốc khác |
-| Key | `order_id` (PK) hoặc unique business key được công nhận | Không ghép được record ổn định |
-| Normalization | UTC, numeric scale, collation, JSON, NULL/empty | Báo sai lệch giả hoặc bỏ qua lỗi |
-| Tolerance | 0 mismatch cho payment; sampling policy cho log telemetry | Không biết mức lỗi được chấp nhận |
-| Run ID | `mig-2026-11-29-01` | Không thể audit và re-run đúng phạm vi |
-| Owner | DBA, app owner, security, release lead | Không có người chịu trách nhiệm xác nhận |
+| Source | `ecs-mysql-prod`/`learning.orders` | Unclear which dataset is authoritative |
+| Destination | `rds-mysql-new`/`learning.orders` | Risk of reading wrong replica, DB, or Region |
+| Table mapping | `orders` → `orders_new`, list of compared columns | Compare wrong objects or miss mapped fields |
+| Filter | `tenant_id IN (...)`, `created_at < cutoff` | Compare unequal row subsets and misreport failures |
+| Logical cut | Binlog file/position or matching GTID/checkpoint | Source and target reflect different times |
+| Key | `order_id` (PK) or recognized unique business key | Cannot match records deterministically |
+| Normalization | UTC, numeric scale, collation, JSON, NULL/empty | False positives or missed bugs |
+| Tolerance | 0 mismatches for payments; sampling policy for telemetry | No objective acceptance criteria |
+| Run ID | `mig-2026-11-29-01` | Cannot audit or re-run identically |
+| Owner | DBA, app owner, security, release lead | No accountable sign-off |
 
-**Cùng giờ đồng hồ** chưa chắc là **cùng snapshot logic**: hai DB ở hai kết nối khác nhau, có replication lag, isolation, transaction dài và clock drift. Đối soát có ý nghĩa khi source/destination đại diện **cùng tập thay đổi đã commit** hoặc khi đã **freeze writes** và DTS catch up.
+**Same wall-clock minute** does not mean **same logical snapshot**: two separate DB connections face replication lag, transaction isolation, long transactions, and clock drift. Reconciliation is meaningful only when source and destination reflect **the exact same committed change set** or when **writes are frozen** and DTS catches up.
 
-### 2.3. Ba dạng sai lệch
+### 2.3. Three Mismatch Categories
 
-- **Missing at destination:** PK có ở nguồn, chưa có ở đích; nguyên nhân có thể initial load thiếu, CDC lag, mapping/filter hoặc apply failure.
-- **Unexpected/extra at destination:** PK chỉ có ở đích; nguyên nhân có thể dual write, app đã đổi endpoint, thao tác thủ công, replay hoặc scope khác.
-- **Value mismatch:** PK tồn tại cả hai nhưng `status`, `amount`, `updated_at` hoặc field khác không khớp; có thể do transform, charset/precision/timezone hoặc event đến sai thứ tự.
+- **Missing at destination:** PK exists in source, absent at destination; caused by missed initial load, CDC lag, mapping/filter rules, or apply failures.
+- **Unexpected/extra at destination:** PK exists only at destination; caused by dual writes, switched app endpoints, manual edits, replays, or mismatched scopes.
+- **Value mismatch:** PK exists on both sides yet `status`, `amount`, `updated_at`, or other fields differ; caused by transforms, charset/precision/timezone drift, or out-of-order events.
 
-**Định nghĩa bằng toán học**, với tập PK `S` và `D`:
+**Mathematically**, given PK sets `S` and `D`:
 
 \[
 \text{missing}=|S\setminus D|,\qquad
@@ -74,21 +74,21 @@ Trước mọi phép tính, ghi một **scope contract**:
 \text{keyMismatch}=|S\triangle D|.
 \]
 
-`|S| = |D|` **không kéo theo** `S=D`; ví dụ `S={101,102,103}` và `D={101,102,999}` có cùng 3 hàng mà khác 1 khóa.
+`|S| = |D|` **does not imply** `S = D`; e.g., `S = {101, 102, 103}` and `D = {101, 102, 999}` both have 3 rows while differing by 1 key.
 
-### 2.4. Tại sao hash/count chỉ là phương tiện?
+### 2.4. Why Hashes and Counts Are Only Tools?
 
-Hai bảng có cùng count vẫn có thể khác nội dung. Hai bảng có cùng `SUM(amount)` vẫn có thể bù trừ giá trị sai. Một **hash aggregate** yếu (XOR/sum of hashes) có thể trùng do hoán vị, duplicate hoặc collision. **Hash theo từng PK/chunk** dựa trên canonical serialization đáng tin hơn để **phát hiện**, nhưng khi thấy lệch vẫn nên drill-down từng PK và field để điều tra. Đối với dữ liệu kế toán cần **đối soát business invariants**, không chỉ so digest.
+Two tables with equal counts can hold different rows. Two tables with equal `SUM(amount)` can mask offsetting errors. A weak **aggregate hash** (XOR or sum of hashes) can collide under permutations, duplicates, or hash collisions. **Per-PK/chunk hashes** over canonical serialization detect discrepancies far more reliably, yet mismatches still require drilling down to individual PKs and fields. Accounting data requires **business invariant reconciliation**, not just digests.
 
-## 3. Bối cảnh Alibaba Cloud: DTS, DataWorks và Cloud Migration Hub
+## 3. Alibaba Cloud Context: DTS, DataWorks, and Cloud Migration Hub
 
-### 3.1. DTS làm gì trong migration?
+### 3.1. What Does DTS Do During Migration?
 
 ~~~mermaid
 flowchart TB
-  SRC["MySQL nguồn: ECS / self-managed"] --> FULL["DTS full migration / snapshot"]
+  SRC["Source MySQL: ECS / self-managed"] --> FULL["DTS full migration / snapshot"]
   SRC --> CDC["DTS incremental: binlog/CDC"]
-  FULL --> DST["ApsaraDB RDS MySQL đích"]
+  FULL --> DST["Target ApsaraDB RDS MySQL"]
   CDC --> DST
   SRC --> V["Data Verification"]
   DST --> V
@@ -98,66 +98,66 @@ flowchart TB
   C --> REPORT["Reports + alerts + manual reconciliation"]
   SC --> REPORT
   IV --> REPORT
-  REPORT --> GATE{"Cutover gate đạt?"}
-  GATE -->|"Đạt"| SW["Freeze writes, final compare, switch app"]
-  GATE -->|"Chưa"| REPAIR["Điều tra scope/latency và sửa có phê duyệt"]
+  REPORT --> GATE{"Cutover gate passed?"}
+  GATE -->|"Passed"| SW["Freeze writes, final compare, switch app"]
+  GATE -->|"Failed"| REPAIR["Investigate scope/latency and repair with approval"]
   REPAIR --> V
 ~~~
 
-**Data Transmission Service (DTS)** thường chuyển data theo **schema → full → incremental** tùy loại task đã chọn. Theo tài liệu DTS, nếu tạo **full migration trước rồi mới tạo incremental migration riêng**, những thay đổi phát sinh **giữa hai giai đoạn** có thể bị bỏ sót. Để hỗ trợ migration ít downtime, nên tạo task với schema/full/incremental phù hợp ngay từ đầu và đảm bảo quyền/binlog/WAL đầy đủ.
+**Data Transmission Service (DTS)** typically migrates via **schema → full → incremental** depending on task settings. Per DTS docs, running a **full migration first and creating a separate incremental migration afterward** risks missing changes occurring **between the two stages**. For minimal-downtime migration, configure schema/full/incremental together from the outset with full privileges and binlog/WAL settings.
 
-### 3.2. Ba chế độ Data Verification (theo DTS 2026)
+### 3.2. Three Data Verification Modes (DTS 2026)
 
-| DTS mode | Nội dung đối chiếu | Phù hợp | Giới hạn quan trọng |
+| DTS Mode | What It Compares | Best For | Key Limitation |
 | --- | --- | --- | --- |
-| **Full Data Verification** | Toàn bộ dữ liệu trong scope; có **row count** hoặc **row sampling full-field** | Kiểm tra hậu full load, backfill | Row-count không so field; sampling không kiểm toàn bộ rows |
-| **Incremental Data Verification** | Các hàng đã thay đổi trong luồng DML incremental | Theo dõi CDC sau khi initial catch-up | **Không** tự phát hiện row chỉ bị thay đổi thủ công ở đích |
-| **Schema Verification** | Cấu trúc DB/table/column tương ứng | Trước/đầu cutover và sau schema migration | Không kiểm dữ liệu hàng; hidden columns/column-order có thể tạo báo khác |
+| **Full Data Verification** | Full dataset in scope; **row count** or **row sampling full-field** | Post-full-load checks, backfills | Row-count ignores fields; sampling skips unsampled rows |
+| **Incremental Data Verification** | Rows mutated inside the incremental DML stream | Ongoing CDC checks after catch-up | **Does not** automatically detect manual destination-only edits |
+| **Schema Verification** | Matching DB/table/column structures | Pre/early cutover and post-schema migration | Checks no row data; hidden columns/column order can trigger warnings |
 
-Trong tài liệu **Configure data verification**, DTS liệt kê:
+In **Configure data verification**, DTS specifies:
 
-- **Full field validation by row sampling:** chọn tỷ lệ **10–100%**; với tập nhỏ có thể kiểm **100%** bất kể tỷ lệ; cần tính phí theo lượng dữ liệu kiểm.
-- **Verify based on the number of table rows:** chỉ so row count, **không kiểm nội dung**; theo tài liệu giá đây là chế độ **miễn phí**.
-- **Full calibration reference:** `Default` dùng **union source + destination**, `Source` lấy source làm chuẩn (không kiểm hàng thừa ở dest), `Destination` lấy dest làm chuẩn (không kiểm hàng chỉ có ở source).
-- **Rate limits:** có thể giới hạn **RPS** và **MBps** mà full verification đọc; giá trị `0` được định nghĩa **không giới hạn**, không phải “không đọc”.
-- **Alerts:** trạng thái thất bại, số bản ghi lệch, incremental lag; phải **subscribe** alert trong CloudMonitor nếu muốn nhận thông báo.
-- Full/schema verification thường khởi động sau full data write; nếu có incremental write thì khi replication latency lần đầu đạt mức bắt đầu theo điều kiện task (thường **0**).
-- Incremental verification chỉ có khi đi cùng **DTS migration/synchronization** thích hợp; **không tạo standalone incremental verification từ list**.
+- **Full field validation by row sampling:** choose **10–100%**; small datasets may be checked at **100%** regardless of setting; billed by verified data volume.
+- **Verify based on the number of table rows:** compares counts only, **checking zero column values**; pricing docs mark this mode **free**.
+- **Full calibration reference:** `Default` uses **source + destination union**, `Source` benchmarks against source (ignoring extra destination rows), `Destination` benchmarks against destination (ignoring source-only rows).
+- **Rate limits:** caps **RPS** and **MBps** read by full verification; `0` means **unlimited**, not “read nothing.”
+- **Alerts:** failure status, inconsistent record count, incremental lag; you must **subscribe** in CloudMonitor to receive notifications.
+- Full/schema verification typically starts after full write completion; with incremental enabled, it starts once replication latency first reaches the trigger threshold (usually **0**).
+- Incremental verification requires pairing with an eligible **DTS migration/synchronization task**; **it cannot be created standalone from the list**.
 
-Không suy rằng **mọi instance/engine/version/Region** đều hỗ trợ mọi mode. Cần kiểm tra **supported links/migration types** của DTS và Console tại thời điểm tạo.
+Never assume **every instance/engine/version/Region** supports every mode. Check **supported links/migration types** in DTS docs and the Console at creation time.
 
-### 3.3. Những hạn chế không được bỏ qua
+### 3.3. Limitations You Cannot Ignore
 
-Theo hướng dẫn DTS **12/10/2026**:
+Per **2026-10-12** DTS guidance:
 
-1. DTS **không verify bảng có hơn 10.000 rows mà thiếu PK hoặc unique index**.
-2. Incremental verification **không thực hiện** cho dữ liệu không có PK/unique constraint.
-3. DTS **không verify empty destination table** và **materialized views** theo những giới hạn được tài liệu công bố.
-4. DTS không hỗ trợ verification với **multi-table merging** được bật.
-5. Incremental data verification không hỗ trợ DB instances dùng **classic network**.
-6. Không verify DTS instances có trạng thái **Completed**; lập kế hoạch verification trước khi hoàn tất migration instance.
-7. Trong full verification, nếu một bảng có **hơn 100.000 inconsistent records**, DTS có thể **dừng verify bảng đó**; sửa nguyên nhân rồi chạy lại.
-8. Full verification bị pause và resumed có thể phải chạy lại; mỗi lần restart migration/sync module có thể làm **full verification khởi động lại**.
-9. **Incremental verification có phí kể cả khi task đang Pause** theo tài liệu; không quên cleanup.
-10. Khi bật **ETL transformation**, row sampling hoặc schema comparison có thể báo khác biệt được mong đợi nếu không có scope/normalization tương ứng.
+1. DTS **does not verify tables exceeding 10,000 rows that lack a PK or unique index**.
+2. Incremental verification **does not run** on data lacking PK/unique constraints.
+3. DTS **does not verify empty destination tables** or **materialized views** per published limits.
+4. DTS does not support verification when **multi-table merging** is enabled.
+5. Incremental data verification does not support DB instances on **classic networks**.
+6. You cannot run verification on DTS instances in **Completed** status; schedule verification before finalizing the migration instance.
+7. During full verification, if a table exceeds **100,000 inconsistent records**, DTS may **stop verifying that table**; fix the root cause and re-run.
+8. Pausing and resuming full verification may restart it; restarting the migration/sync module can also **restart full verification**.
+9. **Incremental verification accrues charges even while paused** per docs; remember cleanup.
+10. With **ETL transformations** enabled, row sampling or schema comparison may flag expected differences unless normalized/scoped properly.
 
-Bởi vậy, bảng không PK lớn là **điểm nghẽn chất lượng dữ liệu ngay trước migration**. Hãy bổ sung stable key/unique constraint sau khi kiểm tra uniqueness và tác động DDL, hoặc xây cơ chế kiểm riêng; đừng ghi “DTS verify PASS toàn DB” khi tool đã **skip** nhiều objects.
+Large PK-less tables are therefore an **immediate pre-migration data quality blocker**. Add stable keys/unique constraints after uniqueness checks and DDL impact analysis, or build custom checks; never report “DTS verified entire DB PASS” when objects were **skipped**.
 
-## 4. Kiểm tra theo cùng thời điểm: snapshot, CDC và cutover
+## 4. Point-in-Time Alignment: Snapshots, CDC, and Cutover
 
-### 4.1. Tại sao chạy `COUNT(*)` hai lần liên tiếp dễ sai?
+### 4.1. Why Two Sequential `COUNT(*)` Queries Mislead
 
-Giả sử 10:00:00 chạy:
+Suppose at 10:00:00 you run:
 
 ~~~text
-Source COUNT(*) = 1000000  (snapshot T1)
-10:00:01 có 200 orders mới được commit vào source
-10:00:02 chạy Destination COUNT(*) = 1000000 (snapshot T2, CDC đang trễ)
+Source COUNT(*) = 1,000,000  (snapshot T1)
+10:00:01: 200 new orders commit on source
+10:00:02: run Destination COUNT(*) = 1,000,000 (snapshot T2, CDC lagging)
 ~~~
 
-Count trùng có thể là **ngẫu nhiên**; cũng có thể source đã tăng và dest chưa nhận. Ngược lại, hai count khác nhau cũng chưa chứng minh mất dữ liệu nếu source đang nhận giao dịch mà dest trễ vài giây.
+Equal counts can be **coincidence**, or the source grew while the target lagged. Conversely, unequal counts do not prove data loss if the source keeps accepting transactions while the target trails by seconds.
 
-### 4.2. Consistent snapshot và watermark
+### 4.2. Consistent Snapshots and Watermarks
 
 ~~~mermaid
 sequenceDiagram
@@ -166,98 +166,98 @@ sequenceDiagram
   participant DTS as DTS full + incremental
   participant D as Destination RDS
   participant V as Verification
-  APP->>S: Giao dịch đang ghi liên tục
-  DTS->>S: Snapshot + chọn binlog/GTID checkpoint
+  APP->>S: Continuous write transactions
+  DTS->>S: Snapshot + binlog/GTID checkpoint
   DTS->>D: Full load
   DTS->>D: Replay incremental changes
-  DTS-->>V: Latency giảm dần
+  DTS-->>V: Latency decreases
   APP->>S: Freeze writes / read-only cutover gate
-  S-->>DTS: Nguồn không phát sinh business writes mới
-  DTS->>D: Apply hết changes đến final watermark
-  V->>S: Đọc snapshot sau freeze
-  V->>D: Đọc snapshot sau catch-up
+  S-->>DTS: Source stops producing new business writes
+  DTS->>D: Apply all changes up to final watermark
+  V->>S: Read snapshot after freeze
+  V->>D: Read snapshot after catch-up
   V-->>APP: Row count + PK + field + business checks
 ~~~
 
-**Tính nhất quán theo mốc** cần ghi:
+**Point-in-time consistency** requires recording:
 
-- **Source snapshot identity**: thời điểm/GTID/binlog checkpoint được DTS xác nhận, không chỉ timestamp trên laptop.
-- **Target applied checkpoint**: đã apply tới cùng mốc chưa; latency metric là chỉ báo nhưng không thay phép kiểm.
-- **Bảng/scope/version của schema**: DDL có thể diễn ra trong migration làm comparison sai.
-- **Giao dịch chưa commit**: bị loại khỏi snapshot theo isolation phù hợp, không tính như rows có thật.
+- **Source snapshot identity**: DTS-confirmed timestamp/GTID/binlog checkpoint, not laptop wall-clock time.
+- **Target applied checkpoint**: whether the target reached that exact anchor; latency metrics indicate progress but do not replace verification.
+- **Schema/table/version scope**: mid-migration DDL breaks comparisons.
+- **Uncommitted transactions**: excluded by proper isolation, never counted as committed rows.
 
-Với MySQL InnoDB, `START TRANSACTION WITH CONSISTENT SNAPSHOT` giúp lấy một snapshot ổn định **trong một instance/transaction** (khi isolation phù hợp). Nó **không tạo distributed snapshot chung** giữa hai MySQL instances hoặc tự chờ DTS catch up. Để có đối chiếu cuối an toàn, kết hợp **pause/freeze writes ở ứng dụng, theo dõi watermark/catch-up, snapshot ổn định và cutover gate**.
+In MySQL InnoDB, `START TRANSACTION WITH CONSISTENT SNAPSHOT` captures a consistent read view **within a single instance/transaction** under suitable isolation. It **does not create a distributed snapshot** across two MySQL instances or wait for DTS catch-up. For safe final reconciliation, combine **app write freeze/pause, watermark/catch-up tracking, consistent snapshots, and a cutover gate**.
 
-### 4.3. Freeze writes phải làm thật
+### 4.3. Freezing Writes Must Be Complete
 
-Trước cutover:
+Before cutover:
 
-1. Đưa ứng dụng và batch jobs vào **maintenance/read-only mode** có kiểm chứng, chặn **mọi luồng ghi** vào source: API, scheduler, ETL, queue consumers, admin scripts.
-2. Drain requests/transactions đang chạy; đảm bảo các side effects và event producer được xử lý đúng.
-3. Ghi **final source checkpoint** và số transactions đã commit.
-4. Đợi DTS incremental apply hết log đến checkpoint, kiểm tra **latency** và job status, không chỉ nhìn số 0 thoáng qua.
-5. Chạy **final reconciliation** trên scope đã freeze và đưa kết quả vào quyết định.
-6. Chuyển backend database endpoint/secrets/config có kiểm soát, xác nhận không có service nào còn ghi nguồn cũ.
-7. Giữ nguồn read-only theo thời hạn rollback nếu điều kiện cho phép; không vô tình cho cả hai nguồn nhận ghi.
+1. Switch applications and batch jobs into verified **maintenance/read-only mode**, halting **all write paths** to the source: APIs, schedulers, ETLs, queue consumers, admin scripts.
+2. Drain in-flight requests/transactions; ensure side effects and event producers finish cleanly.
+3. Capture the **final source checkpoint** and committed transaction counts.
+4. Wait for DTS incremental to apply through the checkpoint; confirm sustained **latency** and task health rather than a fleeting zero.
+5. Run **final reconciliation** across the frozen scope and feed results into the decision gate.
+6. Switch backend DB endpoints/secrets/configs carefully; verify zero services write to the old source.
+7. Keep the source read-only through the rollback window if feasible; never accidentally allow both sides to accept writes.
 
-Tài liệu DTS **Workload switchover procedure** khuyến nghị cutover ngoài giờ cao điểm và **dừng business writes**; có hướng dẫn chờ incremental lag nhỏ trước khi chuyển. Chi tiết pause/restart của từng loại task cần theo đúng playbook/version — **không tùy tiện pause/resume DTS** vì một số quy trình không an toàn khi resume migration task đã pause.
+DTS’s **Workload switchover procedure** advises cutting over off-peak, **halting business writes**, and waiting for small incremental lag before switching. Pause/restart rules depend on task type/version—**never arbitrarily pause/resume DTS**, as resuming a paused migration task can be unsafe in certain workflows.
 
-### 4.4. Sai số kỳ vọng, sai số tạm và sai số không chấp nhận
+### 4.4. Expected, Transient, and Unacceptable Mismatches
 
-| Loại mismatch | Ví dụ | Hành động |
+| Mismatch Type | Example | Action |
 | --- | --- | --- |
-| **Transient due to lag** | Source order 301 vừa commit, dest chưa apply | Chờ CDC catch up, re-verify cùng checkpoint |
-| **Expected transform** | `phone` masked, rename field, UTC normalization | Chuẩn hóa so sánh theo mapping đã duyệt |
-| **Out of scope** | Bảng audit cũ không được chọn migration | Ghi explicit exclusion, không tính là dữ liệu “đã kiểm” |
-| **Real loss** | Order paid có ở source nhưng không ở dest sau freeze | **No-go**, điều tra và repair |
-| **Extra unauthorized writes** | Order chỉ có ở đích do worker ghi thẳng | **No-go** cho transactional dataset |
-| **Value drift** | `amount` 120000 → 12000 do scale/DECIMAL | **No-go**, sửa transform |
-| **Schema drift** | Unique index/FK mất, timezone/charset khác | No-go khi ảnh hưởng correctness; đánh giá rule |
-| **Known tolerated telemetry** | 0,01% event log bị loại theo retention policy | Chỉ cho phép nếu scope/rule được owner phê duyệt |
+| **Transient due to lag** | Source order 301 just committed; target hasn't applied yet | Wait for CDC catch-up, re-verify at matching checkpoint |
+| **Expected transform** | Masked `phone`, renamed column, UTC normalization | Normalize comparisons per approved mapping |
+| **Out of scope** | Legacy audit table excluded from migration | Document explicit exclusion; do not mark “verified” |
+| **Real loss** | Paid order on source missing at target post-freeze | **No-go**; investigate and repair |
+| **Extra unauthorized writes** | Order exists only on target from rogue worker | **No-go** for transactional datasets |
+| **Value drift** | `amount` 120000 → 12000 from scale/DECIMAL bug | **No-go**; fix transformation |
+| **Schema drift** | Missing unique index/FK, shifted timezone/charset | No-go if correctness affected; evaluate rule |
+| **Known tolerated telemetry** | 0.01% event logs dropped under retention policy | Allowed only with explicit owner sign-off |
 
-Không tự cho phép ngưỡng “99% rows match” với tiền/đơn hàng chỉ vì báo cáo trông đẹp. **Ngưỡng chấp nhận phụ thuộc classification và business invariant**, không chỉ tỷ lệ phần trăm.
+Never accept a “99% rows match” threshold for money or orders just because a report looks good. **Acceptance thresholds depend on data classification and business invariants**, not raw percentages.
 
-## 5. Đối soát theo lớp: từ count tới bằng chứng có thể truy vết
+## 5. Layered Reconciliation: From Counts to Auditable Proof
 
-### 5.1. Vì sao nên kiểm theo nhiều tầng?
+### 5.1. Why Layer Verification?
 
-Thứ tự kinh tế thường là:
+The cost-effective order is usually:
 
-1. **Inventory:** nguồn/đích có đủ bảng, cột, object, permissions?
-2. **Row count tổng:** sàng lọc nhanh khác biệt lớn.
-3. **Row count theo scope/chunk:** khoanh vùng tenant/time/PK range.
-4. **Key-set diff:** thiếu/thừa PK.
-5. **Full field compare/hash:** tìm value mismatch theo PK.
-6. **Business checks:** total amount, orphan, uniqueness, state machine, application smoke tests.
-7. **Ongoing change validation:** CDC incremental, alerts và reconciliation.
+1. **Inventory:** do source and target share expected tables, columns, objects, and permissions?
+2. **Total row counts:** fast filter for major gaps.
+3. **Scoped/chunked row counts:** isolate by tenant/time/PK range.
+4. **Key-set diff:** detect missing/extra PKs.
+5. **Full field compare/hash:** catch value mismatches per PK.
+6. **Business checks:** total amounts, orphans, uniqueness, state machines, app smoke tests.
+7. **Ongoing change validation:** incremental CDC, alerts, and reconciliation.
 
 ~~~mermaid
 flowchart TD
   A["Migration task reports success"] --> B["Inventory & schema check"]
-  B --> C["COUNT(*) total và theo scope"]
+  B --> C["COUNT(*) total and by scope"]
   C --> D{"Counts match?"}
-  D -->|"Không"| E["Khoanh vùng tenant/time/PK range"]
-  D -->|"Có"| F["PK set compare"]
+  D -->|"No"| E["Isolate tenant/time/PK range"]
+  D -->|"Yes"| F["PK set compare"]
   E --> F
   F --> G{"PK sets equal?"}
-  G -->|"Không"| H["Missing/extra report + root cause"]
-  G -->|"Có"| I["Field values/hash canonicalization"]
+  G -->|"No"| H["Missing/extra report + root cause"]
+  G -->|"Yes"| I["Field values/hash canonicalization"]
   I --> J{"Mismatch?"}
-  J -->|"Có"| H
-  J -->|"Không"| K["Business invariants, CDC lag & cutover gate"]
-  H --> L["Repair có phê duyệt, rerun verification"]
+  J -->|"Yes"| H
+  J -->|"No"| K["Business invariants, CDC lag & cutover gate"]
+  H --> L["Approved repair, rerun verification"]
   L --> C
   K --> M{"GO / NO-GO"}
 ~~~
 
-**Đừng lập biên bản "PASS" dựa trên một nguồn**: điều kiện PASS cần biết chính xác **đã kiểm bảng nào, rule nào, sample bao nhiêu %, thời điểm và bao nhiêu lỗi bị loại khỏi scope**.
+**Never sign a "PASS" report from a single metric**: PASS requires knowing **exact tables checked, rules applied, sampling %, timestamp, and any excluded errors**.
 
-### 5.2. Metadata để ghi evidence
+### 5.2. Metadata to Record as Evidence
 
-Mỗi lần đối soát nên ghi:
+Each reconciliation run should log:
 
 ~~~yaml
-# Ví dụ manifest kiểm thử, không chứa bí mật và KHÔNG phải DTS API payload.
+# Verification test manifest example; contains NO secrets and is NOT a DTS API payload.
 run_id: "migration-check-2026-11-29-001"
 source:
   engine: "MySQL"
@@ -286,29 +286,29 @@ policy:
 approvals: []
 ~~~
 
-**Các giá trị source/destination/checkpoint là minh họa**; phải thay bằng giá trị thực từ bản ghi DTS/DB admin. Không ghi AccessKey, DB password, raw PII hoặc những SQL chứa literals nhạy cảm vào manifest.
+**Source/destination/checkpoint values are placeholders**; substitute live records from DTS/DB admins. Never embed AccessKeys, DB passwords, raw PII, or SQL literals containing sensitive data into manifests.
 
-## 6. Đối soát số lượng bản ghi và phạm vi
+## 6. Reconciling Record Counts and Scopes
 
-### 6.1. `COUNT(*)` so với thống kê ước lượng
+### 6.1. `COUNT(*)` vs. Estimated Statistics
 
-Với MySQL InnoDB:
+In MySQL InnoDB:
 
 ~~~sql
--- Hai lệnh ví dụ; chạy ở đúng schema nguồn và đích riêng.
+-- Two example queries; run separately on exact source and target schemas.
 SELECT COUNT(*) AS exact_count FROM learning.orders;
 
--- Metadata InnoDB có thể chỉ là ước lượng, không dùng để nghiệm thu.
+-- InnoDB metadata can be an estimate; never use for acceptance sign-off.
 SELECT table_rows AS estimated_rows
 FROM information_schema.tables
 WHERE table_schema = 'learning' AND table_name = 'orders';
 ~~~
 
-`COUNT(*)` trả số hàng tại snapshot mà transaction nhìn thấy. Nhưng trên bảng rất lớn, phép đếm chính xác có thể tiêu tốn I/O/CPU. `information_schema.TABLES.TABLE_ROWS`, `SHOW TABLE STATUS` và nhiều màn hình metrics có thể chứa **ước tính**, không dùng thay row count để quyết định cutover.
+`COUNT(*)` returns exact row count within the transaction’s snapshot. On massive tables, exact counting consumes heavy I/O and CPU. `information_schema.TABLES.TABLE_ROWS`, `SHOW TABLE STATUS`, and many UI metrics contain **estimates** and must never replace exact counts for cutover decisions.
 
-**Lưu ý hai instances khác nhau:** phải chạy query trên **hai kết nối khác nhau**, lưu kết quả với snapshot/checkpoint tương ứng. Chỉ có thể join `source_db.orders` và `target_db.orders` trực tiếp khi chúng là **hai schemas trên cùng một MySQL instance**, như lab Mục 14.
+**Note on two separate instances:** run queries on **two independent connections** and store results with matching snapshots/checkpoints. Direct cross-schema joins like `source_db.orders` and `target_db.orders` work only when both live as **two schemas on the same MySQL instance**, as in the Section 13 lab.
 
-### 6.2. Count theo tenant, status và khoảng thời gian
+### 6.2. Counts by Tenant, Status, and Time Window
 
 ~~~sql
 SELECT tenant_id, status,
@@ -321,14 +321,14 @@ GROUP BY tenant_id, status
 ORDER BY tenant_id, status;
 ~~~
 
-Đối chiếu **cùng filter**, cùng mốc và cùng mapping giữa nguồn/đích. Nhóm count giúp phát hiện sai lệch tập trung ở một **tenant, status hoặc partition**, dù count toàn bảng bằng nhau. **Count và sum vẫn có thể bằng nhau** trong khi keys hoặc nội dung khác; nhóm này chỉ là bước khoanh vùng.
+Compare using **identical filters**, anchors, and mappings across source and target. Grouped counts localize discrepancies to a specific **tenant, status, or partition** even when table-wide counts match. **Counts and sums can still match** while keys or contents differ; grouped checks are solely a localization step.
 
-Các thước đo bổ sung: `MIN/MAX(PK)`, `MIN/MAX(created_at)`, `SUM(amount_minor)`, `COUNT(DISTINCT external_ref)` (nếu business key phù hợp). Với tiền tệ, `amount_minor` biểu diễn đơn vị nhỏ nhất để tránh lỗi float; ngay cả tổng tiền bằng nhau cũng chưa chứng minh từng giao dịch đúng.
+Useful additional aggregates: `MIN/MAX(PK)`, `MIN/MAX(created_at)`, `SUM(amount_minor)`, `COUNT(DISTINCT external_ref)` (when a business key applies). Represent currency in integer `amount_minor` units to avoid floating-point errors; even matching monetary totals do not prove individual transactions are correct.
 
-### 6.3. Chunk theo dải khóa
+### 6.3. Key-Range Chunking
 
 ~~~sql
--- Một trong các chunk không trùng nhau: [100000, 200000).
+-- One disjoint chunk: [100000, 200000).
 SELECT COUNT(*) AS cnt,
        MIN(order_id) AS first_id,
        MAX(order_id) AS last_id,
@@ -338,42 +338,42 @@ WHERE order_id >= 100000
   AND order_id < 200000;
 ~~~
 
-Các chunk phải **không chồng và không hở** trên cùng PK domain. PK có lỗ hổng là bình thường nên 100.000 vị trí ID không tương đương 100.000 hàng. Với composite PK, chunk theo tuple/index key phù hợp; với UUID phân phối ngẫu nhiên, dùng sorted keyset ranges có thể dễ kiểm hơn chia theo trị số.
+Chunks must be **non-overlapping and gapless** across the PK domain. Sparse PKs are normal, so 100,000 ID positions do not equal 100,000 rows. For composite PKs, chunk by the leading tuple/index key; for random UUIDs, sorted keyset ranges work better than numeric intervals.
 
-Đừng dùng `LIMIT 100000 OFFSET 20000000` để chia bảng lớn: offset sâu thường vẫn phải duyệt nhiều hàng. Tối ưu index/PK range, giới hạn RPS/MBps và đo tác động trên **nguồn lẫn đích**.
+Avoid `LIMIT 100000 OFFSET 20000000` for large tables: deep offsets still scan millions of skipped rows. Leverage PK/index ranges, throttle RPS/MBps, and monitor load on **both source and destination**.
 
-### 6.4. Sampling có chứng minh toàn bộ dữ liệu đúng không?
+### 6.4. Does Sampling Prove Full Dataset Accuracy?
 
-Không. Nếu sai lệch chiếm tỷ lệ `p` và lấy mẫu ngẫu nhiên độc lập `n` hàng, xác suất không bắt được một lỗi xấp xỉ:
+No. If errors occur at rate `p` and you draw `n` independent random rows, the probability of missing all errors is roughly:
 
 \[
 P(\text{miss})\approx(1-p)^n.
 \]
 
-Đây là mô hình xác suất theo giả định độc lập; trong thực tế lỗi có thể tập trung ở **một bảng, tenant hoặc time range**, khiến random sample bỏ sót. Sampling 10% không cho phép viết “90% còn lại chắc chắn đúng”. Đối với giao dịch tài chính, cần yêu cầu **full field/key verification** hoặc chiến lược kiểm đầy đủ có bằng chứng.
+This probabilistic model assumes independence; real bugs often cluster in **one table, tenant, or time window**, letting random samples miss them entirely. A 10% sample never justifies claiming “the other 90% is definitely right.” Financial transactions require **full key/field verification** or auditable full-coverage verification.
 
-## 7. Đối soát tập khóa: missing, extra và duplicate
+## 7. Reconciling Key Sets: Missing, Extra, and Duplicate Keys
 
-### 7.1. Anti-join chỉ dùng khi cùng MySQL instance
+### 7.1. Anti-Join Only Within the Same MySQL Instance
 
-Nếu nguồn/đích là **hai schemas lab trong cùng một MySQL**:
+When source and destination are **two lab schemas inside one MySQL instance**:
 
 ~~~sql
--- PK có ở source nhưng thiếu ở destination.
+-- PKs present in source but missing at destination.
 SELECT s.order_id AS missing_at_destination
 FROM verify_src_lab.orders s
 LEFT JOIN verify_dst_lab.orders d ON d.order_id = s.order_id
 WHERE d.order_id IS NULL
 ORDER BY s.order_id;
 
--- PK chỉ có ở destination.
+-- PKs present only at destination.
 SELECT d.order_id AS extra_at_destination
 FROM verify_dst_lab.orders d
 LEFT JOIN verify_src_lab.orders s ON s.order_id = d.order_id
 WHERE s.order_id IS NULL
 ORDER BY d.order_id;
 
--- Tương đương phía missing, an toàn với NULL hơn NOT IN.
+-- Equivalent missing check, safer around NULLs than NOT IN.
 SELECT s.order_id
 FROM verify_src_lab.orders s
 WHERE NOT EXISTS (
@@ -383,19 +383,19 @@ WHERE NOT EXISTS (
 ORDER BY s.order_id;
 ~~~
 
-Nếu là **hai RDS/ECS DB instances khác nhau**, dùng DTS verification, DataWorks compare hoặc verifier riêng đọc hai **sorted streams** để so PK. Đừng mở remote table links hoặc cấp quyền DB rộng chỉ để chạy anti-join.
+Across **two separate RDS/ECS DB instances**, use DTS verification, DataWorks comparison, or a standalone verifier reading two **sorted streams** to compare PKs. Never open remote federated table links or broad DB grants just to run cross-instance anti-joins.
 
-### 7.2. Identity và unique business key
+### 7.2. Identity and Unique Business Keys
 
-| Key | Khi sử dụng | Rủi ro |
+| Key | When Used | Risk |
 | --- | --- | --- |
-| Stable source PK `order_id` | MySQL → MySQL giữ nguyên ID | Không còn phù hợp nếu dest re-generates IDs |
-| `tenant_id + external_order_ref` | Khi PK thay nhưng business key không đổi | Phải có unique semantics rõ |
-| `student_id + course_id` | Enrollment logic | Cần xử lý re-enrollment, duplicate, soft delete |
-| Email / phone | Không mặc định là business key | Có thể đổi, trùng và chứa PII |
-| Target UUID mới | Cần mapping PK source↔target | Không đối chiếu theo ID trực tiếp |
+| Stable source PK `order_id` | MySQL → MySQL preserving IDs | Breaks if target regenerates IDs |
+| `tenant_id + external_order_ref` | When PK changes yet business key stays stable | Requires clear unique semantics |
+| `student_id + course_id` | Enrollment logic | Must account for re-enrollments, duplicates, soft deletes |
+| Email / phone | Avoid as default primary business key | Mutable, duplicable, and contains PII |
+| New target UUID | Requires source↔target PK mapping table | Cannot compare directly by ID |
 
-Kiểm tra duplicate business key trên từng phía:
+Check for duplicate business keys on both sides:
 
 ~~~sql
 SELECT tenant_id, external_order_ref, COUNT(*) AS n
@@ -404,11 +404,11 @@ GROUP BY tenant_id, external_order_ref
 HAVING COUNT(*) > 1;
 ~~~
 
-Nếu business key có thể NULL, định nghĩa rõ NULL được phép và cách kiểm; **PRIMARY KEY uniqueness không tự bảo đảm external payment reference không trùng**.
+If a business key is nullable, specify NULL handling explicitly; **PRIMARY KEY uniqueness does not enforce external payment reference uniqueness**.
 
-### 7.3. Khi có filter/transform
+### 7.3. When Filters or Transformations Exist
 
-Đối soát phải áp dụng **expected target representation** chứ không chỉ so vật lý:
+Compare against the **expected target representation**, not raw physical bytes:
 
 ~~~text
 Source scope:
@@ -426,16 +426,16 @@ Acceptance:
   no raw sensitive name data leaked.
 ~~~
 
-DTS Full calibration reference = Source có thể **bỏ qua rows thừa ở destination**, khác với Default (union). Nếu mục tiêu **đích không chứa bản ghi ngoài dự kiến**, chọn reference và rule phù hợp để kiểm tra cả **extra rows**.
+Setting DTS Full calibration reference to `Source` can **ignore extra rows at the destination**, unlike `Default` (union). If your requirement forbids **unexpected extra rows at destination**, pick the reference and rules that inspect **extra rows** too.
 
-## 8. So giá trị từng trường: NULL, kiểu dữ liệu và hashing
+## 8. Field-Level Value Comparison: NULLs, Data Types, and Hashing
 
-### 8.1. NULL-safe compare trong MySQL
+### 8.1. NULL-Safe Comparison in MySQL
 
-MySQL phép `=` trả UNKNOWN nếu có NULL; dùng `<=>`:
+Standard `=` in MySQL yields `UNKNOWN` with `NULL`; use `<=>`:
 
 ~~~sql
--- Hai schema cùng MySQL instance trong lab.
+-- Two schemas in the same lab MySQL instance.
 SELECT s.order_id,
        s.amount_minor AS source_amount,
        d.amount_minor AS target_amount,
@@ -455,36 +455,36 @@ WHERE NOT (
 ORDER BY s.order_id;
 ~~~
 
-`CAST(... AS BINARY)` với note kiểm bytes của string khi policy yêu cầu. Nếu collation nguồn không phân biệt hoa/thường, so text bằng `=` có thể coi `'Java'` và `'java'` bằng nhau. Ngược lại, nếu business chủ ý cho phép Unicode normalization/case folding, phải **chuẩn hóa theo policy trước** chứ không tự đòi byte-exact.
+`CAST(... AS BINARY)` compares exact string bytes on `note` when policy demands byte-level equality. Under a case-insensitive collation, `=` treats `'Java'` and `'java'` as equal. Conversely, if business rules intentionally allow Unicode normalization or case folding, **normalize per policy beforehand** rather than forcing byte-exactness blindly.
 
-### 8.2. Những trường hợp gây sai lệch giả hoặc sai lệch thật
+### 8.2. Cases Causing False Mismatches or Hidden Real Drift
 
-| Kiểu | Ví dụ | Cách giải thích/normalize |
+| Type | Example | Normalization / Explanation |
 | --- | --- | --- |
-| DATETIME/TIMESTAMP | `2026-11-29T02:00:00Z` vs `09:00:00+07:00` | Cùng instant UTC, cùng microsecond precision |
-| DECIMAL | `120.00` vs `120.0` | So số với scale/chính sách tiền đã thống nhất |
-| FLOAT/DOUBLE | `0.1` round-trip khác | Đặt tolerance có phê duyệt; tránh cho ledger |
-| Unicode | NFC vs NFD, tiếng Việt có dấu | Chọn canonical normalization rõ |
-| VARCHAR | `'Java'` vs `'java'` | Byte-exact hay collation-based theo business |
-| NULL/empty | `NULL` vs `''` | Không tự coi bằng nhau |
-| BINARY/BLOB | Bytes khác encoding text | Hash raw bytes và size |
-| JSON | Key order/whitespace khác | Canonical JSON nếu chỉ quan tâm semantic |
-| ENUM | `'PAID'` vs `'paid'` | Mapping trạng thái và allowed transitions |
-| PK UUID | PK bị cấp mới ở target | Dùng stable source↔target key mapping |
+| `DATETIME`/`TIMESTAMP` | `2026-11-29T02:00:00Z` vs. `09:00:00+07:00` | Same UTC instant, matching microsecond precision |
+| `DECIMAL` | `120.00` vs. `120.0` | Compare numerically under agreed currency scale/policy |
+| `FLOAT`/`DOUBLE` | `0.1` round-trip drift | Set approved tolerance; avoid floats for ledgers |
+| Unicode | NFC vs. NFD, Vietnamese diacritics | Pick explicit canonical normalization |
+| `VARCHAR` | `'Java'` vs. `'java'` | Byte-exact vs. collation-based per business rules |
+| NULL/empty | `NULL` vs. `''` | Never equate automatically |
+| `BINARY`/`BLOB` | Bytes differ from text encodings | Hash raw bytes and size |
+| `JSON` | Key order / whitespace differs | Canonical JSON if only semantics matter |
+| `ENUM` | `'PAID'` vs. `'paid'` | Status mapping and allowed transitions |
+| UUID PK | PK regenerated at target | Compare via stable source↔target key mapping |
 
-**Khác engine**: PostgreSQL dùng `IS NOT DISTINCT FROM`, SQL Server có cách xử lý NULL theo phiên bản. Đừng sao chép cú pháp `<=>` sang PostgreSQL.
+**Cross-engine note:** PostgreSQL uses `IS NOT DISTINCT FROM`; SQL Server varies NULL semantics by mode. Never copy MySQL `<=>` syntax into PostgreSQL.
 
-### 8.3. Fingerprint của từng dòng
+### 8.3. Per-Row Fingerprinting
 
 \[
 h_i=SHA256(\operatorname{canonical}(PK_i,c_{1i},\ldots,c_{mi})).
 \]
 
-Canonical encoding cần: thứ tự field cố định, type tags, length-prefix, phân biệt NULL/empty/0, timezone UTC, DECIMAL normalized, Unicode NFC nếu policy cho phép, JSON semantic canonicalization khi cần. **`CONCAT_WS('|',...)` không phải serialization an toàn**: nó có thể bỏ qua NULL và delimiter có thể nằm trong dữ liệu.
+Canonical encoding needs: fixed column order, type tags, length prefixes, distinction between `NULL`/empty/`0`, UTC timestamps, normalized `DECIMAL`s, NFC Unicode if policy allows, and semantic JSON canonicalization where appropriate. **`CONCAT_WS('|', ...)` is unsafe serialization**: it skips `NULL`s and breaks if data contains the delimiter.
 
-Nếu chỉ truyền digests từ hai DB, verifier có thể phát hiện mismatch mà không vận chuyển mọi giá trị PII, nhưng **digest vẫn có thể mang rủi ro suy luận dữ liệu**; hạn chế access/retention. Với từng digest lệch, lấy đúng PK và so fields bằng secure channel để xác nhận.
+Transmitting digests from both DBs lets a verifier spot mismatches without shipping raw PII, though **digests still carry data-inference risks**; restrict access and retention. For any mismatched digest, fetch that PK and compare individual columns over a secure channel to confirm.
 
-### 8.4. Sorted-stream compare trên hai kết nối
+### 8.4. Sorted-Stream Comparison Across Two Connections
 
 ~~~text
 Preconditions:
@@ -515,51 +515,51 @@ After last range:
   pass cutover gate only when critical mismatches == 0.
 ~~~
 
-Phương pháp này dùng memory **O(1)** cho hai cursor tại một thời điểm, và dải PK giúp retry từng phần. Nhưng một verifier chạy vài giờ **không tự giữ được snapshot giữa hai instances**: nếu writes còn diễn ra, cần snapshot/CDC strategy hoặc freeze để đảm bảo thời điểm.
+This uses **O(1)** memory for the two cursors at any moment, and PK ranges allow partial retries. However, a verifier running for hours **does not hold a frozen cross-instance snapshot automatically**; active writes still require snapshot/CDC alignment or a write freeze.
 
-### 8.5. Chunk hashes không phải thần dược
+### 8.5. Chunk Hashes Are Not a Silver Bullet
 
-Với bảng lớn, có thể so count + keyed digests theo **PK ranges**, rồi drill-down các ranges mismatch. **CRC32, XOR hoặc SUM(hash)** chỉ là heuristic khi chưa chứng minh khả năng chống collision/duplicate. Với dữ liệu critical, cần per-key equality/full comparison ở scope có yêu cầu 0 lỗi.
+For huge tables, you can compare counts + keyed digests by **PK ranges**, then drill into mismatched ranges. **CRC32, XOR, or `SUM(hash)`** are only heuristics without collision/duplicate resistance. Critical data requires per-key/full field verification where zero error is mandatory.
 
-Một vài kích thước chunk để **thử nghiệm**, không phải cấu hình tối ưu mặc định:
+Chunk sizes to **benchmark** (not universal optimal defaults):
 
-| Chunk rows | Lợi ích | Rủi ro |
+| Chunk Rows | Benefit | Risk |
 | --- | --- | --- |
-| 1.000–10.000 | Dễ retry, query ngắn | Nhiều round trips |
-| 100.000 | Cân đối ở một số DB | IOPS/CPU đáng kể |
-| 1.000.000 | Ít requests | Snapshot dài, timeout hoặc lock/resource pressure |
-| Theo tenant/time | Dễ quản trị scope | Skew tenant, chunk không đều |
-| Theo PK range | Dễ dùng index | UUID/composite key cần thiết kế riêng |
+| 1,000–10,000 | Easy retry, short queries | High round-trip overhead |
+| 100,000 | Balanced on many DBs | Noticeable IOPS/CPU |
+| 1,000,000 | Fewer requests | Long snapshots, timeouts, or lock/resource pressure |
+| By tenant/time | Matches governance scope | Tenant skew, uneven chunks |
+| By PK range | Index-friendly | Needs custom logic for UUIDs/composite keys |
 
-**`CHECKSUM TABLE` của DB engine không được coi là bằng chứng logic cross-engine**: MySQL, PostgreSQL và các phiên bản/engine khác nhau có thể dùng representation/checksum semantics khác. Dùng canonical logical rows hoặc công cụ verification có chứng minh hỗ trợ.
+**Engine `CHECKSUM TABLE` is not valid cross-engine logical proof**: MySQL, PostgreSQL, and different engine versions use distinct internal representations and checksum algorithms. Use canonical logical rows or verification tools supporting your exact pair.
 
-## 9. Tính toàn vẹn schema, constraints và quan hệ
+## 9. Schema, Constraint, and Referential Integrity
 
-### 9.1. Dữ liệu đúng nhưng schema sai vẫn là migration lỗi
+### 9.1. Accurate Rows Under a Broken Schema Still Fail Migration
 
-Nếu dữ liệu được chép đủ nhưng đích **mất unique constraint**, một lần retry sau cutover có thể tạo duplicate payment. Nếu cột `DECIMAL(18,2)` bị đổi thành `FLOAT`, giá trị hiện tại có thể hiển thị gần đúng nhưng giao dịch sau này sai. Nếu cột `tenant_id` mất `NOT NULL`, app có thể vô tình tạo row không có owner.
+If all rows arrive yet the destination **lost a unique constraint**, a post-cutover retry can create a duplicate payment. If `DECIMAL(18,2)` became `FLOAT`, existing numbers look close while future transactions miscalculate. If `tenant_id` lost `NOT NULL`, the app might insert ownerless rows.
 
-Bảng kiểm schema:
+Schema checklist:
 
-| Thành phần | Phải so gì | Rủi ro nếu lệch |
+| Component | What to Compare | Risk If Mismatched |
 | --- | --- | --- |
-| Table/column inventory | Tên object, danh sách và vị trí columns có mapping | Bỏ cột, đọc sai ETL projection |
-| Data type | `BIGINT` vs `INT`, `DECIMAL(p,s)`, dates/JSON/BLOB | Overflow, làm tròn, loss of precision |
-| Nullability | `NULL/NOT NULL` | Vi phạm business invariant |
-| Defaults | Default hiện tại, `CURRENT_TIMESTAMP`, generated columns | Dữ liệu ghi sau cutover khác |
-| Primary/unique | Keys và index fields đúng thứ tự | Duplicate, CDC key mapping không ổn định |
-| Foreign keys | Constraint, cascade action, referenced table | Orphan hoặc xóa cascade không mong muốn |
-| Check constraints | Expression/validity theo engine | Status ngoài tập hợp |
-| Charset/collation | Unicode, case/accent sensitivity, sort | Search/unique khác, lỗi tiếng Việt |
-| Timezone/time precision | TIMESTAMP/DATETIME, fractional seconds | Lệch sự kiện và báo cáo |
-| Indexing/performance | Index/partition strategy | Query regression, timeouts |
-| Triggers/procedures | Behavior, side effects, privileges | Double write, không cập nhật derived data |
-| Account permissions | DML/DDL/grants và application auth | App lỗi hoặc quyền quá rộng |
+| Table/column inventory | Object names, mapped column lists and positions | Dropped columns, misread ETL projections |
+| Data types | `BIGINT` vs. `INT`, `DECIMAL(p,s)`, dates/JSON/BLOB | Overflow, rounding, precision loss |
+| Nullability | `NULL`/`NOT NULL` | Broken business invariants |
+| Defaults | Current defaults, `CURRENT_TIMESTAMP`, generated columns | Post-cutover writes behave differently |
+| Primary/unique | Keys and exact index column order | Duplicates, unstable CDC key mapping |
+| Foreign keys | Constraints, cascade rules, referenced tables | Orphans or unintended cascade deletes |
+| Check constraints | Engine-specific validity expressions | Out-of-range statuses accepted |
+| Charset/collation | Unicode, case/accent sensitivity, sorting | Altered search/uniqueness, corrupted Vietnamese text |
+| Timezone/time precision | `TIMESTAMP`/`DATETIME`, fractional seconds | Shifted events and reports |
+| Indexing/performance | Index/partition strategy | Query plan regressions, timeouts |
+| Triggers/procedures | Behavior, side effects, privileges | Double writes, missed derived updates |
+| Account privileges | DML/DDL/grants and app auth | App errors or over-broad permissions |
 
-### 9.2. Truy vấn metadata MySQL
+### 9.2. MySQL Metadata Queries
 
 ~~~sql
--- Chạy trong MySQL lab: hai schema chung instance.
+-- Run in MySQL lab: two schemas on the same instance.
 SELECT table_schema, table_name, ordinal_position,
        column_name, data_type, column_type,
        is_nullable, column_default,
@@ -569,7 +569,7 @@ WHERE table_schema IN ('verify_src_lab','verify_dst_lab')
   AND table_name = 'orders'
 ORDER BY column_name, table_schema;
 
--- Xem index và unique, cần so cả hai schemas.
+-- Inspect indexes and uniqueness across both schemas.
 SELECT table_schema, table_name, index_name,
        non_unique, seq_in_index, column_name
 FROM information_schema.statistics
@@ -577,38 +577,38 @@ WHERE table_schema IN ('verify_src_lab','verify_dst_lab')
   AND table_name = 'orders'
 ORDER BY index_name, table_schema, seq_in_index;
 
--- Hiển thị CREATE TABLE nguồn và đích để DBA rà soát.
+-- Display source and target CREATE TABLE for DBA review.
 SHOW CREATE TABLE verify_src_lab.orders;
 SHOW CREATE TABLE verify_dst_lab.orders;
 ~~~
 
-Metadata comparison cần loại bỏ **khác biệt có chủ đích** như tên schema, storage engine option, generated identifiers hoặc collation migration được duyệt. Đừng chỉ dùng so chuỗi `SHOW CREATE TABLE` byte-to-byte rồi báo mọi khác biệt là lỗi; chuẩn hóa cấu trúc theo **logical schema contract**.
+Metadata diffs must filter out **intentional differences** such as schema names, storage engine options, generated constraint names, or approved collation upgrades. Never run byte-to-byte string diffs on `SHOW CREATE TABLE` and flag every formatting diff as an error; normalize against a **logical schema contract**.
 
-### 9.3. Schema verification của DTS không so dữ liệu rows
+### 9.3. DTS Schema Verification Does Not Compare Row Data
 
-DTS **Schema Verification** phát hiện khác biệt cấu trúc theo supported link. Theo tài liệu, hidden columns có thể làm chênh **column ordinal positions**, dẫn tới cảnh báo; mapping tên cột có thể cũng bị đánh dấu không nhất quán. Phải mở **Check Details** và đánh giá đúng semantic differences, không tắt hết cảnh báo.
+DTS **Schema Verification** catches structural differences within supported links. Per docs, hidden columns can shift **column ordinal positions** and raise warnings; renamed columns may also flag inconsistencies. Open **Check Details** and evaluate semantic gaps instead of muting all warnings.
 
-**Đừng coi một báo cáo schema PASS là bằng chứng record values/PK sets bằng nhau.** Tương tự, row count PASS không đảm bảo constraints được triển khai đúng.
+**Never treat a Schema PASS report as proof that row values or PK sets match.** Equally, passing row counts do not guarantee constraints exist on the target.
 
-## 10. Đối soát ràng buộc nghiệp vụ và tính toàn vẹn tham chiếu
+## 10. Reconciling Business Invariants and Referential Integrity
 
-### 10.1. Business rules vượt khả năng kiểm từng byte
+### 10.1. Business Rules Beyond Byte-Level Equality
 
-Một hệ thống đào tạo có ít nhất:
+An education platform typically requires:
 
-- **Không duplicate enrollment** cho cùng `(student_id, course_id, enrollment_attempt)` theo quy tắc hệ thống.
-- **Không có enrollment trỏ tới student/course không tồn tại** nếu policy không cho orphan.
-- **Đơn hàng PAID phải có thanh toán đã xác nhận**, không chỉ trùng chuỗi trạng thái.
-- `amount_minor` không âm khi là charge (refund dùng dòng/loại giao dịch riêng).
-- Tổng tiền trong ledger phải theo đối soát debit/credit, không chỉ sum rows.
-- `tenant_id` của order, student và course phải phù hợp scope quyền.
-- Các trạng thái chuyển hợp lệ (`PENDING → PAID → REFUNDED` theo policy).
-- Mốc thời gian bắt đầu/kết thúc và timezone phải hợp lý.
+- **Zero duplicate enrollments** for the same `(student_id, course_id, enrollment_attempt)` per business rules.
+- **Zero enrollments referencing nonexistent students/courses** if orphans are disallowed.
+- **Every `PAID` order has a confirmed payment**, not merely a matching status string.
+- Non-negative `amount_minor` on charges (refunds use dedicated rows/types).
+- Ledger totals balance debits/credits rather than blindly summing raw rows.
+- `tenant_id` across orders, students, and courses matches tenant scope.
+- Valid state transitions (`PENDING → PAID → REFUNDED` per policy).
+- Valid start/end timestamps and timezone semantics.
 
-### 10.2. Kiểm tra orphan và duplicate
+### 10.2. Orphan and Duplicate Checks
 
 ~~~sql
--- Ví dụ schema nghiệp vụ có enrollments, students, courses.
+-- Example business schema with enrollments, students, courses.
 SELECT e.student_id, e.course_id
 FROM learning.enrollments e
 LEFT JOIN learning.students s ON s.student_id = e.student_id
@@ -616,14 +616,14 @@ LEFT JOIN learning.courses c ON c.course_id = e.course_id
 WHERE s.student_id IS NULL OR c.course_id IS NULL
 LIMIT 100;
 
--- Với nhiều lần đăng ký hợp lệ, khóa business phải bao gồm attempt/version.
+-- When multiple attempts are legal, business key must include attempt/version.
 SELECT student_id, course_id, enrollment_attempt, COUNT(*) AS n
 FROM learning.enrollments
 GROUP BY student_id, course_id, enrollment_attempt
 HAVING COUNT(*) > 1
 LIMIT 100;
 
--- Chỉ là invariant minh họa; phải xác nhận business rule trước.
+-- Illustrative invariant only; verify exact business rules first.
 SELECT order_id, tenant_id, amount_minor, status
 FROM learning.orders
 WHERE amount_minor < 0
@@ -631,12 +631,12 @@ WHERE amount_minor < 0
 LIMIT 100;
 ~~~
 
-Các bảng `learning.enrollments/students/courses` là **schema ví dụ**, không được tạo bởi lab `verify_*` ở Mục 14. Không chạy các câu trên nếu tên bảng/constraints thật khác. Với PII, báo cáo chỉ lưu **hashed IDs/mismatch count**, không export full rows không cần thiết.
+The `learning.enrollments/students/courses` tables are **illustrative examples**, not created by the Section 13 `verify_*` lab. Do not run these queries verbatim if real table/constraint names differ. For PII, store only **hashed IDs/mismatch counts** in reports rather than exporting full rows unnecessarily.
 
-### 10.3. Tổng theo business state và quyết toán
+### 10.3. Totals by Business State and Settlement
 
 ~~~sql
--- Chạy ở nguồn và đích với cùng mốc, scope, timezone và currency.
+-- Run on source and target with matching cutoff, scope, timezone, and currency.
 SELECT tenant_id, status,
        COUNT(*) AS orders,
        SUM(amount_minor) AS total_minor
@@ -647,140 +647,140 @@ GROUP BY tenant_id, status
 ORDER BY tenant_id, status;
 ~~~
 
-**Không lấy phép cộng giá trị theo trạng thái làm “tổng doanh thu” nếu business chưa định nghĩa**. Ví dụ refund có thể phải bù bằng ledger riêng; currency có thể khác, giá có VAT/tỷ giá, pending không tạo doanh thu. Đối soát dòng tiền phải dùng **quy tắc kế toán/business đã được phê duyệt**, và nếu cần **double-entry ledger**, kiểm tra từng bút toán cân bằng theo currency/tenant/batch.
+**Never treat sums grouped by status as “total revenue” without business definitions.** Refunds may offset via separate ledgers; currencies, VAT, exchange rates, and pending states differ. Financial reconciliation must follow **approved accounting/business rules**, verifying double-entry balance per currency/tenant/batch where applicable.
 
-### 10.4. Referential integrity sau migration heterogeneous
+### 10.4. Referential Integrity After Heterogeneous Migration
 
-Nếu chuyển MySQL → PostgreSQL, constraint semantics, sequence values, collation, `ON DELETE CASCADE` và các trigger có thể thay đổi. Phải kiểm **trạng thái dữ liệu hiện tại + behavior cho dữ liệu mới**:
+In MySQL → PostgreSQL migrations, constraint semantics, sequence values, collations, `ON DELETE CASCADE`, and triggers can change. Verify both **existing data and new-write behavior**:
 
-1. Dữ liệu trước cutover không có orphan/duplicate ngoài policy.
-2. Constraints thật ở đích đang **ENABLED/VALIDATED**, không chỉ định nghĩa trên giấy.
-3. Sequence/identity generator ở đích lớn hơn các IDs đã migrate, tránh duplicate khi insert tiếp.
-4. App integration tests: tạo đơn, hoàn tiền, đăng ký, xóa/hủy theo policy.
-5. Các event/trigger không làm **double-apply** khi CDC hoặc app retry.
+1. Pre-cutover data has zero policy-violating orphans or duplicates.
+2. Target constraints are actually **ENABLED/VALIDATED**, not merely declared unvalidated.
+3. Target sequence/identity generators sit strictly above migrated IDs to avoid collisions on the next insert.
+4. App integration tests cover order creation, refunds, enrollments, and cancellations per policy.
+5. Events/triggers do not **double-apply** under CDC or app retries.
 
-Nếu constraint bị tắt khi bulk load cho hiệu năng, **phải re-enable và validate sau load** trước khi GO.
+If constraints were disabled during bulk loading for throughput, **re-enable and validate them post-load** before signing GO.
 
-## 11. DTS Data Verification: cấu hình, đọc báo cáo, sửa và chạy lại
+## 11. DTS Data Verification: Configuring, Reading Reports, Repairing, and Re-Running
 
-### 11.1. Chuẩn bị trước khi bật DTS verification
+### 11.1. Pre-Flight Before Enabling DTS Verification
 
-- DTS migration/synchronization task đã cấu hình đúng **source/target Region, databases, table mapping, migration types**.
-- Network: DTS server CIDR được phép qua source/dest whitelist, các quyền read được cấp; tránh mở `0.0.0.0/0`.
-- PK/unique keys tồn tại và đã xem coverage; bảng hơn 10.000 rows thiếu key có thể **bị skip**.
-- Có CPU/IOPS headroom ở **cả nguồn/đích**; tài liệu chính thức khuyên **off-peak** và nêu ví dụ load CPU dưới 30% khi verification.
-- Xác định **Default union benchmark** hay Source/Destination benchmark; không chọn Source nếu yêu cầu phát hiện extra target.
-- Chọn mức nghiệm thu: row count miễn phí hay field sampling có phí, tỷ lệ mẫu theo criticality.
-- Với DTS task có incremental replication, xác nhận mode incremental verification **thực sự có trong options**, không giả định standalone support.
-- Đặt budget, giới hạn **rows per second** và **MB/s** cho full verification.
+- DTS migration/synchronization task properly configured for **source/target Region, databases, table mapping, and migration types**.
+- Networking: DTS server CIDRs allowed in source/dest whitelists with read grants; avoid `0.0.0.0/0`.
+- PK/unique keys exist and coverage checked; tables >10,000 rows without keys may **be skipped**.
+- CPU/IOPS headroom available on **both source and target**; official docs advise **off-peak** runs and cite keeping CPU under 30% during verification.
+- Choose **Default union benchmark** vs. Source/Destination benchmark; do not pick Source if you need to catch extra target rows.
+- Pick acceptance tier: free row counts vs. billed field sampling at criticality-appropriate sampling %.
+- For incremental DTS tasks, confirm incremental verification **actually appears in options**—never assume standalone availability.
+- Set budget plus **rows/sec** and **MB/s** caps for full verification.
 
-### 11.2. Workflow cấu hình trong DTS Console
+### 11.2. DTS Console Configuration Workflow
 
-Theo **Configure data verification — 12/10/2026**:
+Per **Configure data verification — 2026-10-12**:
 
-1. Mở **Data Transmission Service → Data Verification** hoặc trong **Data Migration/Data Synchronization task** chọn instance ID → **Task Management/Basic Information → Create Verification Task**.
-2. Chọn đúng **Data Verification Mode**: Full, Incremental, Schema theo task/migration types.
-3. Với **Full**, chọn **Verify based on number of table rows** hoặc **Full field validation by row sampling (10–100%)**, đặt benchmark và RPS/MBps.
-4. Xác định **Verification Objects**; kiểm bảng/tên đã mapping, excluded tables, filters và biến đổi ETL.
-5. Thiết lập **Full/Incremental verification alerts** theo task failed, mismatch threshold và incremental lag theo tài liệu.
-6. Trong **CloudMonitor**, **subscribe alert rule** để thật sự nhận thông báo (chỉ bật rule ở DTS chưa chắc gửi notification).
-7. Bắt đầu task và xem **Progress/Check Details** khi đã đến trạng thái cho phép.
-8. Xuất báo cáo và xác định mismatches theo table/PK; chỉ tạo repair request nếu đã xác minh nguyên nhân.
+1. Open **Data Transmission Service → Data Verification** or select the instance ID inside **Data Migration/Data Synchronization** → **Task Management/Basic Information → Create Verification Task**.
+2. Choose **Data Verification Mode**: Full, Incremental, or Schema matching task/migration types.
+3. Under **Full**, choose **Verify based on number of table rows** or **Full field validation by row sampling (10–100%)**, and set benchmark plus RPS/MBps limits.
+4. Select **Verification Objects**; check mapped table names, excluded tables, filters, and ETL transforms.
+5. Configure **Full/Incremental verification alerts** for task failures, mismatch thresholds, and incremental lag per docs.
+6. In **CloudMonitor**, **subscribe to the alert rule** so notifications actually deliver (enabling inside DTS alone may not send alerts).
+7. Start the task and monitor **Progress/Check Details** once active.
+8. Export reports and analyze mismatches by table/PK; raise repair requests only after confirming root causes.
 
-DTS có thể tự khởi động **full/schema** sau full load, hoặc sau khi incremental latency lần đầu đạt 0 khi task có incremental. Không tự ép đối soát ở thời điểm CDC đang trễ rồi diễn giải mismatch là mất dữ liệu.
+DTS can auto-start **full/schema** after full load finishes, or once incremental latency first hits 0 when incremental is active. Never force verification mid-CDC-lag and misread transient gaps as data loss.
 
-### 11.3. Ba loại kết quả và cách đọc
+### 11.3. Three Result Categories and Interpretation
 
-| Kết quả trên DTS | Có thể kết luận gì? | Cần làm tiếp |
+| DTS Result | What You Can Conclude | Next Step |
 | --- | --- | --- |
-| `Full row-count PASS` | Counts theo scope được DTS kiểm khớp | Vẫn cần field/PK/business validation |
-| `Full field sampling PASS` | Các sampled rows/fields trong scope khớp | Ghi sample %, xác định còn phần chưa kiểm |
-| `Incremental PASS` | Thay đổi **source-side DML** trong khoảng kiểm không có mismatch được phát hiện | Không chứng minh destination-only writes đúng |
-| `Schema PASS` | Các schema objects được hỗ trợ trong scope khớp | Kiểm constraints/behavior và field values |
-| `Inconsistent Records > 0` | Có mismatch thực hoặc tạm do lag/transform | Mở report, xác minh mốc và drill-down |
-| `Failed/Skipped` | **Không được xác nhận PASS** | Sửa PK/network/permissions/threshold hoặc dùng alternative |
-| `Completed job nhưng verification chưa chạy` | Data moving status không tương đương QA dữ liệu | Lập verification bổ sung theo hỗ trợ, không tự claim migrated data verified |
+| `Full row-count PASS` | Counts match within DTS-checked scope | Still need field/PK/business validation |
+| `Full field sampling PASS` | Sampled rows/fields in scope match | Document sample %; account for unsampled portion |
+| `Incremental PASS` | **Source-side DML** changes in window showed zero detected mismatches | Does not prove target-only writes are absent |
+| `Schema PASS` | Supported schema objects in scope match | Verify constraints/behavior and field values |
+| `Inconsistent Records > 0` | Real mismatch or transient lag/transform effect | Open report, check anchor, drill down |
+| `Failed/Skipped` | **Cannot certify PASS** | Fix PK/network/permissions/thresholds or use alternative |
+| `Completed job without verification` | Transfer status is not data QA | Run supplementary verification if supported; never claim verified |
 
-**Một chi tiết dễ nhầm theo trang View data verification details (17/09/2026):** `Total Number of Records` trong view có thể là **estimate**, còn `Number of records completed by verification` là **số đã kiểm thực**. Không lấy estimated progress denominator làm row-count audit chính thức. Incremental verification có thể **gộp nhiều thay đổi trên cùng row** trong một khoảng, nên số records hiển thị thấp hơn tổng số DML events.
+**Crucial detail from View data verification details (2026-09-17):** `Total Number of Records` in the view can be an **estimate**, while `Number of records completed by verification` is the **actual verified count**. Never use the estimated progress denominator as an official row-count audit. Incremental verification may also **merge multiple edits to the same row** within an interval, showing fewer verified records than raw DML operations.
 
-### 11.4. Khi nào xem Check Details?
+### 11.4. When to Inspect Check Details?
 
-- Full/schema verification: mở **Check Details khi task Complete**.
-- Incremental: mở khi **Current Offset đã đi qua thời điểm change** cần kiểm.
-- Với incremental, DTS tự **re-verify mismatch khoảng mỗi 10 phút** theo tài liệu; khoảng thời gian có thể lâu hơn nếu mismatch nhiều.
-- **Inconsistent data report mặc định giữ 30 ngày**; phải xuất audit report vào nơi bảo mật theo retention policy nếu cần lưu lâu hơn.
-- Khi mismatch count = 0, có thể không có report rows xuất ra — không coi việc “không có report” là lỗi.
-- Khi mismatch khác 0, chọn **View Report/Download Report**; một số full verification task cho tải **revised SQL**.
+- Full/schema verification: open **Check Details once the task is Complete**.
+- Incremental: open after **`Current Offset` passes the timestamp** of the mutations being audited.
+- During incremental verification, DTS automatically **re-verifies mismatches roughly every 10 minutes** per docs (longer when mismatches are numerous).
+- **Inconsistent data reports are retained for 30 days by default**; export audit reports to secure storage if longer retention is required.
+- When mismatches = 0, no report rows may be exported—do not mistake “empty report” for a tool bug.
+- When mismatches > 0, click **View Report/Download Report**; some full verification tasks allow downloading **revised SQL**.
 
-**Rất quan trọng:** DTS báo **cẩn trọng với DELETE trong revised SQL**. **Không chạy SQL sửa tự động** trên production chỉ vì công cụ sinh ra; phải review source-of-truth, cutover state, constraints, backup và approval. Sửa sai trên **đúng phía** theo authority contract, sau đó **chạy lại verification**.
+**Critical:** DTS warns **to be cautious with `DELETE` statements in revised SQL**. **Never auto-run generated repair SQL** on production; verify source-of-truth, cutover state, constraints, backups, and approvals first. Repair on the **correct side** per the authority contract, then **re-run verification**.
 
-### 11.5. DTS verification cost và vòng đời task
+### 11.5. DTS Verification Cost and Task Lifecycle
 
-| Mode | Giá/ghi chú theo docs 2026 |
+| Mode | 2026 Pricing / Notes |
 | --- | --- |
-| Schema verification | **Miễn phí** theo bảng billing DTS |
-| Full row-count verification | **Miễn phí** |
-| Full field validation by row sampling | **Có phí**, theo lượng dữ liệu verify |
-| Incremental verification | **Pay-as-you-go**, phụ thuộc Region/shards/runtime; **có phí khi paused** |
-| Full comparison tự xây | Tính tài nguyên RDS/ECS/network/OSS/logs, dù DTS mode miễn phí |
+| Schema verification | **Free** per DTS billing tables |
+| Full row-count verification | **Free** |
+| Full field validation by row sampling | **Billed**, based on verified data volume |
+| Incremental verification | **Pay-as-you-go**, depends on Region/shards/runtime; **bills while paused** |
+| Custom comparison | Incurs RDS/ECS/network/OSS/log costs even if a DTS mode is free |
 
-Đơn giá cụ thể **không cố định** theo bài học; xem trang mua/giá theo Region/SKU. **Miễn phí DTS service cho row-count không đồng nghĩa truy vấn đọc từ RDS miễn tài nguyên**.
+Exact unit prices **are not hardcoded here**; check purchase/pricing pages per Region/SKU. **Free DTS service fees for row-count mode do not make RDS read load free.**
 
-### 11.6. Khi DTS verification không đáp ứng nhu cầu
+### 11.6. When DTS Verification Does Not Fit
 
-- **DataWorks Data Comparison** (2026) có **metric-based comparison** như count/MAX/MIN/SUM và **full-text/row-by-row** theo PK. Theo tài liệu 2026, **Data Comparison node chỉ dùng Serverless resource groups** và phần lưu **full-text comparison results** dùng **MaxCompute** được liên kết.
-- **Cloud Migration Hub (CMH) Data Verification** hướng tới kiểm chứng dữ liệu DB và OSS sau migration; agent chạy gần dữ liệu, khuyến nghị ECS để bảo vệ thông tin và có thể sampling/cutover checks.
-- **Verifier tự xây** dùng JDBC/DB-specific snapshot, sorted-key streams, canonical hashes và DLQ/report khi cần business rules đặc thù.
-- Với **OSS object migration**, kiểm object key/count/size, ETag/checksum metadata phù hợp, content digest cho đối tượng có chính sách và permissions/versioning; **không đồng nhất ETag mọi trường hợp với MD5 nội dung** (multipart/encryption khác). Nội dung bài này tập trung database, nhưng tư duy **cùng scope/key/content/metadata** có thể áp dụng cho object storage.
+- **DataWorks Data Comparison** (2026) supports **metric-based comparison** (`COUNT`/`MAX`/`MIN`/`SUM` and **custom SQL metrics**) and **full-text/row-by-row** PK comparisons. Per 2026 docs, **Data Comparison nodes require Serverless resource groups**, and **full-text comparison results** are stored in an associated **MaxCompute** datasource.
+- **Cloud Migration Hub (CMH) Data Verification** targets DB and OSS post-migration validation; its agent runs near data (ECS recommended for security) and supports lightweight/sampling and cutover checks.
+- **Custom verifiers** using JDBC/DB drivers, read-only accounts, PK chunking, canonical hashing, and DLQs fit specialized business rules.
+- For **OSS object migration**, compare object keys/counts/sizes, applicable ETag/checksum metadata, content digests where policy requires, and permissions/versioning; **never equate OSS ETag with content MD5 unconditionally** (multipart/KMS encryption differ). While this lesson focuses on databases, the same **scope/key/content/metadata** rigor applies to object storage.
 
-## 12. GO/NO-GO cutover, rollback và hồ sơ nghiệm thu
+## 12. GO/NO-GO Cutover, Rollback, and Acceptance Record
 
-### 12.1. Gate có ngưỡng theo criticality
+### 12.1. Criticality-Tiered Gates
 
-| Tiêu chí | Ví dụ cho bảng đơn hàng thanh toán | Trạng thái |
+| Criterion | Example for Payment Orders Table | Status |
 | --- | --- | --- |
-| Source writes frozen thực sự | API, worker, cron và admin jobs không còn ghi source | Phải PASS |
-| DTS task healthy và caught up | Áp dụng tới final checkpoint, lag ổn định | Phải PASS |
-| Table scope/object inventory | Đủ bảng, exclusions được duyệt | Phải PASS |
-| Counts per table/tenant | `abs(src-dst)=0` tại cùng mốc | Phải PASS |
-| PK missing/extra | `0/0` | Phải PASS |
-| Critical value mismatch | `0` trên các cột tiền/owner/status | Phải PASS |
-| Schema/constraints | PK, unique, FK, precision, collation phù hợp | Phải PASS |
-| Business invariants | Ledger/enrollment/access rules | Phải PASS |
-| Application smoke test | Read/write/transaction path trên target staging | Phải PASS |
-| Backup/rollback | Restore point, owner, timeout, side effects plan | Phải PASS |
-| Monitoring/alerts | SQL errors, CDC lag, DB saturation, billing | Phải PASS |
-| Low-criticality telemetry | Tolerance có chữ ký owner, rõ scope/retention | Có điều kiện |
+| Source writes genuinely frozen | APIs, workers, cron, and admin jobs no longer write to source | Must PASS |
+| DTS task healthy and caught up | Applied through final checkpoint, steady lag | Must PASS |
+| Table scope / object inventory | All tables covered, exclusions approved | Must PASS |
+| Counts per table/tenant | `abs(src - dst) = 0` at same anchor | Must PASS |
+| PK missing/extra | `0 / 0` | Must PASS |
+| Critical value mismatches | `0` across money/owner/status fields | Must PASS |
+| Schema/constraints | PK, unique, FK, precision, collation verified | Must PASS |
+| Business invariants | Ledger/enrollment/access rules pass | Must PASS |
+| Application smoke test | Read/write/transaction paths pass on target staging | Must PASS |
+| Backup/rollback | Restore point, owner, timeout, side-effect plan ready | Must PASS |
+| Monitoring/alerts | SQL errors, CDC lag, DB saturation, billing alerts active | Must PASS |
+| Low-criticality telemetry | Owner-signed tolerance, explicit scope/retention | Conditional |
 
-**Mọi task Failed/Skipped ảnh hưởng bảng critical đều là NO-GO**, dù màn hình tổng hợp có hiển thị 100% process hoặc mọi counts được kiểm trùng nhau.
+**Any `Failed`/`Skipped` verification impacting a critical table is a NO-GO**, even if summary screens show 100% progress or overall counts match.
 
-### 12.2. Quy trình cutover tham chiếu
+### 12.2. Reference Cutover Flow
 
 ~~~mermaid
 flowchart TD
   P["Preflight: schema/PK, backup, DTS sync enabled"] --> F["Initial full migration"]
   F --> I["Incremental catch-up, preliminary verify"]
-  I --> Q{"Mismatches critical?"}
-  Q -->|"Có"| FIX["Root cause + repair có duyệt + reverify"]
+  I --> Q{"Critical mismatches?"}
+  Q -->|"Yes"| FIX["Root cause + approved repair + reverify"]
   FIX --> I
-  Q -->|"Không"| FREEZE["Freeze all source writers"]
+  Q -->|"No"| FREEZE["Freeze all source writers"]
   FREEZE --> WAIT["Drain in-flight, capture checkpoint, wait apply"]
   WAIT --> V["Final count + PK + field + invariants"]
   V --> G{"GO/NO-GO gate"}
-  G -->|"NO-GO"| STOP["Giữ source authoritative, không switch"]
+  G -->|"NO-GO"| STOP["Keep source authoritative, do not switch"]
   G -->|"GO"| SWITCH["Switch app DB endpoint/credentials"]
   SWITCH --> SMOKE["Smoke + metrics + business validation"]
   SMOKE --> DONE{"Stable SLO?"}
-  DONE -->|"Có"| MON["Monitor, preserve rollback window, audit"]
-  DONE -->|"Không"| RB["Escalate rollback decision and target writes reconciliation"]
+  DONE -->|"Yes"| MON["Monitor, preserve rollback window, audit"]
+  DONE -->|"No"| RB["Escalate rollback decision and target writes reconciliation"]
 ~~~
 
-**Rollback không chỉ là đổi DNS trở lại nguồn** nếu sau cutover đích đã có writes mới. Trước khi đổi ngược phải xác định **destination-only committed transactions**, cách chuyển/đối soát về source hoặc bù trừ nghiệp vụ; nếu không có thể mất giao dịch đã được người dùng xác nhận.
+**Rollback is not merely flipping DNS back to the source** if new writes committed at the target post-cutover. Before reverting, account for **destination-only committed transactions** and how to sync/reconcile or compensate them; otherwise confirmed user transactions vanish.
 
-### 12.3. Hồ sơ chứng minh migration đã được xác nhận
+### 12.3. Migration Acceptance Evidence Record
 
 ~~~yaml
-# Minh họa report manifest, không chứa dữ liệu nhạy cảm.
+# Illustrative report manifest; contains NO sensitive data.
 run_id: "mig-check-2026-11-29-001"
 job_type: "DTS MySQL to RDS MySQL"
 phase: "final-cutover-check"
@@ -810,42 +810,42 @@ artefacts:
   backup_restore_evidence: "restricted-evidence-storage"
 ~~~
 
-Đây chỉ là **biểu mẫu**, không phải báo cáo migration thật. `recommendation: GO` trong ví dụ **không thay thế approval**; `approved: false` nghĩa chưa được phép cutover.
+This is strictly a **template**, not a live migration sign-off. `recommendation: GO` **does not replace approval**; `approved: false` means cutover is not authorized yet.
 
-### 12.4. Observability sau cutover
+### 12.4. Post-Cutover Observability
 
-Theo dõi ít nhất:
+Monitor at minimum:
 
-- RDS CPU/IOPS/latency, active DB connections và MySQL errors.
-- API error rate, p95/p99 latency, failed payments/enrollments, retry duplicate rates.
-- Số writes/giờ trên **source cũ**: nếu còn, đây là điều kiện cảnh báo nghiêm trọng.
-- Destination business totals/chunk checks, row-count drift.
-- DTS task status và CDC/checkpoint nếu vẫn phục vụ rollback/dual-run theo runbook.
-- Số inconsistent records mới, tự recheck và DLQ.
-- Chi phí DTS validation paused, RDS instances/proxies, backup retention, ECS verifier, SLS/CloudMonitor.
-- Chính sách bảo vệ dữ liệu/PII trong verification reports và thời hạn giữ evidence.
+- RDS CPU/IOPS/latency, active DB connections, and MySQL errors.
+- API error rates, p95/p99 latency, failed payments/enrollments, retry duplicate rates.
+- Writes/hour on the **old source**: any remaining writes trigger a critical alert.
+- Destination business totals/chunk checks and row-count drift.
+- DTS task state and CDC/checkpoints if kept for rollback/dual-run per runbook.
+- New inconsistent records, auto-rechecks, and DLQs.
+- Costs across paused DTS validation, RDS instances/proxies, backup retention, ECS verifiers, and SLS/CloudMonitor.
+- PII protection and retention limits on verification reports and evidence.
 
-**Không kết thúc migration và xóa source ngay khi API trả HTTP 200**. Duy trì **observation/rollback window** theo RPO/RTO và dữ liệu đã ghi sau cutover; đóng task/giải phóng nguồn theo kế hoạch được duyệt.
+**Never close migration and delete the source the instant APIs return HTTP 200.** Maintain the **observation/rollback window** aligned with RPO/RTO and post-cutover writes; close tasks and retire the source only per the approved plan.
 
-## 13. Lab MySQL: count bằng nhau nhưng PK và giá trị sai
+## 13. MySQL Lab: Equal Counts Yet Wrong PKs and Values
 
-### 13.1. Mục tiêu và quy tắc an toàn
+### 13.1. Objective and Safety Rules
 
-**Mục tiêu:** tái tạo 3 sai lệch **missing PK, extra PK, value mismatch** trên **hai schemas trong cùng một MySQL lab instance**, quan sát `COUNT(*)` không phát hiện đủ lỗi, dùng anti-join + `<=>` tìm nguyên nhân, sửa đúng các bản ghi lab và re-verify.
+**Objective:** reproduce three discrepancies—**missing PK, extra PK, and value mismatch**—across **two schemas inside one lab MySQL instance**, observe why `COUNT(*)` misses them, isolate them using anti-joins + `<=>`, fix the exact lab rows, and re-verify.
 
-**Điều kiện:**
+**Prerequisites:**
 
-- MySQL 8.0/8.4 trên một RDS/ECS **lab đã được phê duyệt**, không phải production.
-- Người thao tác có quyền tạo **hai schemas riêng do lab sở hữu** và quyền DML, nhưng không cần full admin trên các DB khác.
-- Kết nối từ DMS hoặc ECS bastion/VPC với TLS/auth theo policy; không mở DB public để tiện thử.
-- Các tên `verify_src_lab` và `verify_dst_lab` **chỉ là schema giả lập**, không phải hai RDS instances thật.
-- Không lưu dữ liệu thật; tất cả rows dùng ID/amount/notes giả.
-- **Không chạy lại DDL/DML khi resource đã có** trừ khi xác minh đúng schema/lab; mọi cleanup cần xác nhận ownership.
+- MySQL 8.0/8.4 on an **authorized lab** RDS/ECS instance, never production.
+- Operator holds privileges to create **two lab-owned schemas** and run DML, without needing admin rights over unrelated DBs.
+- Connect via DMS or VPC/ECS bastion with TLS/auth per policy; never expose the DB publicly for convenience.
+- `verify_src_lab` and `verify_dst_lab` are **simulated lab schemas**, not two separate production RDS instances.
+- Zero real customer data; all IDs/amounts/notes are synthetic.
+- **Never re-run DDL/DML if schemas already exist** without confirming ownership; verify ownership before cleanup.
 
-### 13.2. Bước 1 — Tạo hai schemas sạch
+### 13.2. Step 1 — Create Two Clean Schemas
 
 ~~~sql
--- CHỈ chạy trên MySQL lab instance. Dừng nếu schema đã thuộc người khác.
+-- Run ONLY on the lab MySQL instance. Stop if schemas belong to someone else.
 CREATE DATABASE verify_src_lab
   CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;
 
@@ -862,13 +862,13 @@ CREATE TABLE verify_src_lab.orders (
   PRIMARY KEY (order_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
--- Cùng cấu trúc/indices, chưa có rows.
+-- Identical structure/indexes, initially empty.
 CREATE TABLE verify_dst_lab.orders LIKE verify_src_lab.orders;
 ~~~
 
-Nếu một schema đã tồn tại, lệnh `CREATE DATABASE` cố ý báo lỗi thay vì xóa dữ liệu cũ; **không thêm `DROP DATABASE` vào đầu script chỉ để chạy lại**. Việc copy schema bằng `LIKE` không copy rows, triggers hoặc mọi cấu trúc engine-specific khác; trong lab này chỉ cần bảng đơn giản.
+If a schema already exists, `CREATE DATABASE` intentionally fails rather than wiping existing data; **never prepend `DROP DATABASE` just to force re-runs**. Copying structure via `LIKE` omits rows, triggers, and certain engine features; simple table parity suffices for this lab.
 
-### 13.3. Bước 2 — Nạp 6 dòng ở nguồn
+### 13.3. Step 2 — Seed 6 Source Rows
 
 ~~~sql
 INSERT INTO verify_src_lab.orders
@@ -881,39 +881,39 @@ VALUES
  (105,99, 120000,'REFUNDED',NULL,'2026-11-22 11:00:00.000000'),
  (106,99, 300000,'PAID','Python','2026-11-23 12:00:00.000000');
 
--- Đối chiếu số lượng ban đầu.
+-- Check initial dataset.
 SELECT order_id, tenant_id, amount_minor, status
 FROM verify_src_lab.orders ORDER BY order_id;
 ~~~
 
-`amount_minor` là **đơn vị tiền nhỏ nhất minh họa**, không dùng kiểu float. `note` có hai NULL để kiểm logic so sánh; `updated_at` có precision microsecond theo schema.
+`amount_minor` represents **illustrative minor currency units**, avoiding floats. Two rows have `NULL` in `note` to exercise NULL-safe comparison; `updated_at` retains microsecond precision.
 
-### 13.4. Bước 3 — Giả lập migration và cố ý tạo ba lỗi ở đích
+### 13.4. Step 3 — Simulate Migration and Inject Three Target Defects
 
 ~~~sql
--- Giả lập full load (CHỈ trong lab):
+-- Simulate full load (LAB ONLY):
 INSERT INTO verify_dst_lab.orders
 SELECT * FROM verify_src_lab.orders;
 
--- Lỗi 1: row nguồn 104 bị thiếu ở đích.
+-- Defect 1: source row 104 missing from destination.
 DELETE FROM verify_dst_lab.orders WHERE order_id = 104;
 
--- Lỗi 2: thay bằng row 107 có cùng tenant/status/amount,
--- khiến cả total count và count theo tenant/status VẪN TRÙNG.
+-- Defect 2: replaced with row 107 having identical tenant/status/amount,
+-- so BOTH total count and grouped tenant/status counts STILL MATCH.
 INSERT INTO verify_dst_lab.orders
   (order_id, tenant_id, amount_minor, status, note, updated_at)
 VALUES
   (107,99,250000,'PAID','C#','2026-11-21 10:00:00.000000');
 
--- Lỗi 3: row 102 tồn tại cả hai nhưng bị giảm 10 lần số tiền.
+-- Defect 3: row 102 exists on both sides but amount drops by 10x.
 UPDATE verify_dst_lab.orders
 SET amount_minor = 89000
 WHERE order_id = 102;
 ~~~
 
-**Đây là DML gây sai dữ liệu có chủ đích trong lab.** Tuyệt đối không thực hiện trên database thật đã migrate hoặc nguồn giao dịch. Nếu bạn đang làm việc trong session không chắc kết nối tới đâu, **dừng và xác minh Instance ID/schema trước**.
+**This DML intentionally corrupts lab data.** Never execute it against a real migrated database or live transactional source. If uncertain which instance/schema your session targets, **stop and verify the Instance ID and schema first**.
 
-### 13.5. Bước 4 — Kiểm đếm: hai phía cùng 6 rows
+### 13.5. Step 4 — Count Check: Both Sides Show 6 Rows
 
 ~~~sql
 SELECT 'source' AS db_side, COUNT(*) AS n,
@@ -925,16 +925,16 @@ SELECT 'destination' AS db_side, COUNT(*) AS n,
 FROM verify_dst_lab.orders;
 ~~~
 
-**Kết quả dự kiến từ dữ liệu ví dụ (không phải phép chạy thực tế):**
+**Expected output from the sample data (illustrative, not an observed run):**
 
-| Bên | Count | SUM(amount_minor) |
+| Side | Count | `SUM(amount_minor)` |
 | --- | ---: | ---: |
-| Source | 6 | 3.349.000 |
-| Destination | 6 | 2.548.000 |
+| Source | 6 | 3,349,000 |
+| Destination | 6 | 2,548,000 |
 
-**Điểm cần nhớ:** `COUNT(*)=6` ở cả hai phía nhưng source/dest **không giống nhau**.
+**Key takeaway:** `COUNT(*) = 6` on both sides, yet source and destination **do not match**.
 
-### 13.6. Bước 5 — Group counts cũng có thể gây yên tâm giả
+### 13.6. Step 5 — Grouped Counts Can Also Give False Confidence
 
 ~~~sql
 SELECT 'source' AS db_side, tenant_id, status, COUNT(*) AS cnt
@@ -947,9 +947,9 @@ GROUP BY tenant_id, status
 ORDER BY tenant_id, status, db_side;
 ~~~
 
-**Kết quả dự kiến:** cả hai bên có cùng số rows theo từng nhóm `tenant_id/status`: tenant 42 có PAID 2, PENDING 1; tenant 99 có PAID 2, REFUNDED 1. Tại sao? **Order 104 và 107** có cùng tenant/status, nên lệch **PK set** không xuất hiện trong grouped counts. Đây là lý do cần thêm bước khóa và value.
+**Expected output:** both sides show identical counts per `tenant_id/status` group (tenant 42: 2 PAID, 1 PENDING; tenant 99: 2 PAID, 1 REFUNDED). Why? **Orders 104 and 107** share the exact same tenant and status, hiding the **PK-set mismatch** inside grouped counts. This proves why key-set and field checks are essential.
 
-### 13.7. Bước 6 — Tìm missing/extra keys
+### 13.7. Step 6 — Find Missing and Extra Keys
 
 ~~~sql
 SELECT s.order_id AS missing_at_target
@@ -965,14 +965,14 @@ WHERE s.order_id IS NULL
 ORDER BY d.order_id;
 ~~~
 
-Kết quả dự kiến:
+Expected results:
 
-| Kiểu sai | Order ID |
+| Defect Type | Order ID |
 | --- | ---: |
 | Missing at destination | **104** |
 | Extra at destination | **107** |
 
-### 13.8. Bước 7 — So field values có NULL
+### 13.8. Step 7 — Compare Field Values Handling NULLs
 
 ~~~sql
 SELECT s.order_id,
@@ -992,16 +992,16 @@ WHERE NOT (
 ORDER BY s.order_id;
 ~~~
 
-Kết quả dự kiến: **một row order_id=102** với `source_amount_minor=890000` và `destination_amount_minor=89000`.
+Expected result: **one row (`order_id=102`)** showing `source_amount_minor=890000` and `destination_amount_minor=89000`.
 
-Nếu dùng `s.note <> d.note` khi cả hai là NULL, biểu thức trả UNKNOWN; `<=>` đảm bảo hai NULL là bằng nhau theo so sánh null-safe. Lưu ý `CAST(note AS BINARY)` kiểm bytes khi business policy yêu cầu; trong lab source/dest có cùng charset/collation.
+Using `s.note <> d.note` when both are `NULL` yields `UNKNOWN`; `<=>` treats two `NULL`s as equal under null-safe equality. `CAST(note AS BINARY)` enforces byte-level checks per policy; both lab schemas share the same charset/collation.
 
-### 13.9. Bước 8 — Sửa chỉ ở destination lab, không áp tự động
+### 13.9. Step 8 — Repair Only the Destination Lab, Never Auto-Apply
 
-**Dừng trước thao tác này để kiểm tra:** các schema đều bắt đầu bằng `verify_*_lab` và Instance ID là lab được ủy quyền. Dưới đây là **script minh họa**; đối với production phải review root cause, fix DTS mapping/CDC/retry, backup và phê duyệt, không copy-paste.
+**Pause before running to verify:** both schemas start with `verify_*_lab` on an authorized lab instance. This is an **illustrative script**; in production, fix the root cause (DTS mapping/CDC/retry), take backups, and obtain approvals rather than copy-pasting.
 
 ~~~sql
--- Chỉ sửa ba lỗi lab, chỉ ở đích.
+-- Repair ONLY the three lab defects, ONLY on the destination.
 START TRANSACTION;
 
 INSERT INTO verify_dst_lab.orders
@@ -1017,9 +1017,9 @@ DELETE FROM verify_dst_lab.orders WHERE order_id = 107;
 COMMIT;
 ~~~
 
-**Vì sao có transaction?** Các sửa đổi cùng một database instance có thể được commit cùng nhau; điều này không có nghĩa source/target migration thật có distributed transaction. Với production, sửa dữ liệu phải theo **authoritative source + DDL/CDC state** và không được tạo xung đột với replication đang chạy.
+**Why wrap in a transaction?** Statements on the same DB instance commit atomically together; this does not mean real cross-instance migrations have distributed transactions. In production, repairs must respect the **authoritative source + DDL/CDC state** without colliding with active replication.
 
-### 13.10. Bước 9 — Chạy lại tất cả các phép kiểm
+### 13.10. Step 9 — Re-Run All Checks
 
 ~~~sql
 SELECT 'source' AS db_side, COUNT(*) AS n,
@@ -1030,7 +1030,7 @@ SELECT 'destination' AS db_side, COUNT(*) AS n,
        SUM(amount_minor) AS sum_minor
 FROM verify_dst_lab.orders;
 
--- Hai tập khóa không còn missing/extra:
+-- Both key sets now show zero missing/extra rows:
 SELECT s.order_id
 FROM verify_src_lab.orders s
 WHERE NOT EXISTS (
@@ -1043,7 +1043,7 @@ WHERE NOT EXISTS (
   SELECT 1 FROM verify_src_lab.orders s WHERE s.order_id=d.order_id
 );
 
--- Giá trị mismatch còn lại:
+-- Remaining value mismatches:
 SELECT s.order_id
 FROM verify_src_lab.orders s
 JOIN verify_dst_lab.orders d ON d.order_id=s.order_id
@@ -1056,142 +1056,142 @@ WHERE NOT (
 );
 ~~~
 
-**Kết quả dự kiến sau repair:** source count 6, target count 6, SUM cả hai bằng **3.349.000**, và **cả ba mismatch queries trả 0 rows**. Ghi số rows đã đối chiếu, scope, timestamp và người thực hiện; không chỉ ghi một ô “PASS”.
+**Expected post-repair results:** source count 6, target count 6, `SUM` equals **3,349,000** on both sides, and **all three mismatch queries return 0 rows**. Log checked row counts, scope, timestamp, and operator—never write just “PASS.”
 
-### 13.11. Bước 10 — Kiểm lại schema và thử một lỗi nghiệp vụ
+### 13.11. Step 10 — Re-Check Schema and Test a Business Invariant
 
 ~~~sql
 SHOW CREATE TABLE verify_src_lab.orders;
 SHOW CREATE TABLE verify_dst_lab.orders;
 
--- Lab rule: amount_minor >= 0 và status thuộc tập được hỗ trợ.
+-- Lab rule: amount_minor >= 0 and status in allowed set.
 SELECT COUNT(*) AS invalid_business_rows
 FROM verify_dst_lab.orders
 WHERE amount_minor < 0
    OR status NOT IN ('PENDING','PAID','REFUNDED','CANCELLED');
 ~~~
 
-**Lưu ý:** kết quả 0 chỉ xác nhận rule đã viết, không kiểm tra mọi ràng buộc thanh toán hay học viên ngoài bảng lab. Nếu thử nghiệm chuyển MySQL → PostgreSQL thật, phải mở rộng schema/constraint/charset/sequence checks tương ứng.
+**Note:** returning 0 validates only that specific check, not external payment/student invariants outside the lab table. In a real MySQL → PostgreSQL migration, expand checks to cover schemas, constraints, charsets, and sequences.
 
-### 13.12. Bước 11 — Cleanup đúng tài nguyên được sở hữu
+### 13.12. Step 11 — Clean Up Only Owned Resources
 
-Chỉ khi đã xác minh ownership và không có ai khác dùng:
+Only after confirming ownership and zero shared usage:
 
 ~~~sql
--- DDL HỦY DỮ LIỆU, chỉ chạy trên MY SQL LAB đã phê duyệt!
+-- DESTRUCTIVE DDL; run ONLY on authorized lab MySQL!
 DROP TABLE verify_dst_lab.orders;
 DROP TABLE verify_src_lab.orders;
 
--- KHÔNG tự động DROP DATABASE vì có thể được dùng chung.
--- DBA/chủ lab kiểm tra tiếp trước khi xóa hai schemas.
+-- DO NOT blindly DROP DATABASE as it may be shared.
+-- DBA/lab owner reviews before dropping both schemas.
 ~~~
 
-Nếu dùng RDS pay-as-you-go riêng cho lab, hãy release instance/snapshot/backup/DTS verification tasks **theo approval và retention policy**; đừng xóa VPC/vSwitch/shared assets. Kiểm tra phí còn lại của instance, DTS validation paused, OSS evidence hoặc log retention.
+If using a dedicated pay-as-you-go lab RDS, release instances/snapshots/backups/DTS verification tasks **per approval and retention policies**; never delete shared VPCs/vSwitches/assets. Audit remaining charges for instances, paused DTS validation, OSS evidence, and log retention.
 
-## 14. Một công cụ khác: DataWorks, CMH và verifier riêng
+## 14. Alternative Tools: DataWorks, CMH, and Custom Verifiers
 
-### 14.1. Khi nào chọn DataWorks Data Comparison?
+### 14.1. When to Choose DataWorks Data Comparison?
 
-**DataWorks Data Comparison** hỗ trợ:
+**DataWorks Data Comparison** supports:
 
-- **Metric-based comparison**: count, `MAX/MIN/AVG/SUM` và **custom SQL metrics**, ngưỡng tuyệt đối/phần trăm.
-- **Full-text comparison**: source-contained-in-destination hoặc **row-by-row**, mapping fields và matching primary keys.
-- So sánh các data sources khác nhau theo hỗ trợ, có điều kiện permissions và network.
-- Theo tài liệu cập nhật **21/06/2026**, node cần **Serverless resource group**; để lưu kết quả **full-text comparison** cần **MaxCompute** data source.
-- Cho phép quy tắc ignore như **NULL vs 0**, **NULL vs empty**, numeric precision, trailing zero; những rule này phải **được phê duyệt**, không bật chỉ để báo cáo chuyển PASS.
+- **Metric-based comparison**: counts, `MAX/MIN/AVG/SUM`, and **custom SQL metrics** with absolute/percentage thresholds.
+- **Full-text comparison**: source-contained-in-destination or **row-by-row**, field mapping, and PK matching.
+- Cross-datasource comparisons within supported permissions and networks.
+- Per **2026-06-21** docs, nodes require **Serverless resource groups**; storing **full-text comparison** outputs requires an associated **MaxCompute** datasource.
+- Configurable ignore rules such as **NULL vs. 0**, **NULL vs. empty**, numeric precision, and trailing zeros; any ignore rule must be **approved**, never flipped on just to force a PASS report.
 
-Đây là một lựa chọn khi có lịch DataWorks, data sources/pipeline và nhu cầu đối soát đa bảng/metrics. Nó không tự giải quyết vấn đề **cùng logical snapshot**: vẫn phải chọn scope/checkpoint hoặc freeze thích hợp.
+DataWorks fits well when teams already run DataWorks schedules and need multi-table/metric checks. It does not magically solve **consistent logical snapshots**: you still need aligned checkpoints or write freezes.
 
-### 14.2. Khi nào dùng Cloud Migration Hub Data Verification?
+### 14.2. When to Use Cloud Migration Hub Data Verification?
 
-Theo **Cloud Migration Hub — Data Verification (02/06/2026)**, công cụ:
+Per **Cloud Migration Hub — Data Verification (2026-06-02)**, CMH:
 
-1. Cài **verification agent** ở máy truy cập được nguồn/đích (khuyến nghị ECS để bảo vệ dữ liệu).
-2. Cấu hình data source, verification plan, phương pháp và agent.
-3. Chạy verification, nhận kết quả tự động.
-4. Xem reports trong CMH Console.
+1. Installs a **verification agent** on a host reaching source/target (ECS recommended for security).
+2. Configures data sources, verification plan, method, and agent.
+3. Executes verification and gathers automated results.
+4. Displays reports in the CMH Console.
 
-Áp dụng tốt cho yêu cầu kiểm chứng dữ liệu **database và object storage** khi môi trường được CMH hỗ trợ; CMH mô tả kiểm nhẹ/sampling và verification nhanh lúc cutover. Không mặc định CMH chứng minh **100% record-level equality** trừ khi plan/method thật hỗ trợ và được thực thi.
+CMH suits **database and object storage** validation in supported environments; it emphasizes lightweight/sampling and fast cutover verification. Never assume CMH proves **100% record-level equality** unless the selected plan and method genuinely support and execute it.
 
-### 14.3. Khi nào cần một verifier riêng?
+### 14.3. When Is a Custom Verifier Needed?
 
-Một verifier tự xây dùng JDBC/SQL drivers, read-only credentials, chunk ranges và canonical hash là hợp lý khi:
+Building a custom verifier using JDBC/SQL drivers, read-only accounts, PK chunking, and canonical hashes makes sense when:
 
-- Cần business rule rất đặc thù (multi-table ledger, tenant isolation, composite keys).
-- Có mapping MySQL → PostgreSQL phức tạp, schema transforms hoặc tokenization.
-- Cần bảo vệ PII đặc biệt và không đưa dữ liệu raw sang bên thứ ba.
-- Cần replay/chunk checkpoint custom, idempotent repair ticket và evidence format.
-- DTS verification bị skip object, ví dụ không có PK/unique hoặc link chưa hỗ trợ.
+- Complex business invariants apply (multi-table ledgers, tenant isolation, composite keys).
+- Complex MySQL → PostgreSQL mappings, schema transforms, or tokenization are involved.
+- Strict PII rules forbid routing raw rows through third-party tools.
+- Custom chunk checkpoints, idempotent repair tickets, or bespoke evidence formats are required.
+- DTS verification skips objects (e.g., PK-less tables or unsupported links).
 
-**Verifier không được trở thành nguồn gây outage.** Test với dữ liệu nhỏ, giới hạn concurrency/RPS, query timeout, chỉ đọc, TLS, báo cáo không chứa secrets và có giám sát tải nguồn/đích.
+**A verifier must never trigger an outage.** Test on small datasets, cap concurrency/RPS, enforce query timeouts, use read-only TLS connections, scrub secrets from reports, and monitor load on both DBs.
 
-## 15. Troubleshooting, giám sát và kiểm soát chi phí
+## 15. Troubleshooting, Monitoring, and Cost Control
 
-### 15.1. Bảng xử lý sai lệch phổ biến
+### 15.1. Common Discrepancy Remediation Table
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Likely Cause | Action |
 | --- | --- | --- |
-| Count source > destination trong migration đang chạy | Incremental lag hoặc full load chưa hoàn tất | Kiểm trạng thái module và checkpoint, không sửa dữ liệu vội |
-| Count bằng nhau nhưng business báo thiếu orders | Missing PK bù bằng extra PK hoặc value mismatch | So key sets và field values |
-| Count by tenant khớp nhưng status/amount sai | PK khác trong cùng tenant, transform logic | Row-by-row compare và business invariants |
-| DTS row-count PASS, sampled fields mismatch | Row count không kiểm nội dung | Dùng full-field verification và drill-down PK |
-| Full verify báo mismatch ngay khi CDC lag | Hai phía ở hai mốc khác | Chờ catch-up và reverify cùng logical cut |
-| Incremental verify không thấy row chỉ được chỉnh ở đích | DTS incremental source-based | Audit destination writes, full verification/reconciliation |
-| DTS skip bảng lớn | Hơn 10.000 rows nhưng không có PK/unique | Thiết kế stable key hoặc verifier riêng |
-| Không có incremental verification | Không có PK/unique, link/mode/task không hỗ trợ | Kiểm supported link/migration types và schema |
-| Empty destination table không được verify | Giới hạn DTS | Đối soát độc lập sau full load, kiểm tình trạng task |
-| Verification không tạo được sau task Completed | Product limitation | Lập lịch trước Completed hoặc dùng phương án khác |
-| DTS full verification bị restart | Đã restart/pause module; lifecycle behavior | Xem Task Management, chạy lại off-peak |
-| Một bảng dừng sau nhiều mismatches | Vượt 100.000 inconsistent rows | Sửa nguyên nhân migration/filter rồi re-verify |
-| Row count trên Console khác SQL count | Metadata `TABLE_ROWS` estimate, snapshot khác | Dùng `COUNT(*)` dưới cùng scope/snapshot |
-| Duplicate business key chỉ ở đích | Unique constraint/index không được migrate | Xác minh schema, sửa record, enforce constraint |
-| Rows trùng PK nhưng tiền khác | Precision/scale/transform, event ordering | So DECIMAL/integer minor units, review CDC |
-| Timestamps lệch 7 giờ | UTC vs local timezone/`TIMESTAMP` semantics | Compare instants theo UTC và fractional precision |
-| Text tiếng Việt bị đổi | Charset/collation/Unicode normalization | So bytes và semantic normalization theo policy |
-| `NULL` so không ra lỗi | Dùng `=`/`<>` không null-safe | MySQL `<=>`, cross-engine semantics tương ứng |
-| JSON khác chuỗi nhưng cùng semantic | Key order/whitespace thay đổi | Canonical JSON theo approved semantics |
-| Schema verify báo hidden columns | Column ordinals/trường ẩn ảnh hưởng | So logical schema và investigate báo cáo DTS |
-| Field name mapping gây schema mismatch | DTS rename mapping theo column | Xác minh expected mapping, không tắt warning bừa |
-| Sau freeze còn writes ở nguồn | Cron/queue/ETL/admin chưa dừng | NO-GO, chặn tất cả writers và capture checkpoint mới |
-| DTS lag gần 0 nhưng PK vẫn thiếu | Lag metric không thay data equality, apply lỗi/filter | Manual PK/field verify, kiểm task errors |
-| Target có bản ghi thêm ngoài nguồn | Dual writes hoặc thao tác thủ công | Xác định authority, no-go và audit target writes |
-| Download repair SQL có DELETE | Công cụ đề nghị dọn row thừa | **Không chạy tự động**, DBA review/approval và backup |
-| Audit report trống khi mismatch=0 | DTS không có inconsistent rows để báo | Lưu metadata/pass coverage và checkpoint |
-| Incremental report counts thấp hơn events | DTS gộp nhiều DML trên cùng row | Đừng so trực tiếp với tổng binlog operations |
-| Verification gây slow SQL/CPU cao | Full scan/chunk đọc nhiều, quá nhiều concurrency | Giảm RPS/MBps, chạy off-peak, chọn index |
-| Tốn phí dù task paused | Incremental verification tính phí khi pause | Kiểm tra billing, kết thúc task theo runbook |
-| DataWorks comparison thiếu results | Chưa cấu hình MaxCompute result store hoặc resource group | Dùng Serverless group và storage theo docs |
-| Cutover hoàn tất nhưng rollback có nguy cơ mất đơn mới | Target đã có destination-only writes | Lập reverse reconciliation/compensation trước khi switch |
+| Source count > target count during live migration | Incremental lag or full load still running | Inspect module state and checkpoints; do not edit data prematurely |
+| Equal counts yet business reports missing orders | Missing PK offset by extra PK or value drift | Compare key sets and column values |
+| Counts match by tenant yet status/amount differ | Different PKs inside same tenant or transform bug | Row-by-row compare and business invariants |
+| DTS row-count PASS yet sampled fields fail | Row count skips field contents | Run full-field verification and drill down by PK |
+| Full verify reports diffs during CDC lag | Both sides reflect different points in time | Wait for catch-up and re-verify on same logical cut |
+| Incremental verify misses target-only edit | DTS incremental is source-driven | Audit destination writes; run full verification/reconciliation |
+| DTS skips large table | >10,000 rows without PK/unique key | Design stable key or custom verifier |
+| No incremental verification available | Missing PK/unique, unsupported link/mode/task | Check supported link/migration types and schema |
+| Empty destination table unverified | DTS limitation | Reconcile separately post-full-load; inspect task state |
+| Cannot create verification after task Completed | Product limitation | Schedule before Completed or use alternative tool |
+| DTS full verification restarts | Migration/sync module restarted/paused | Check Task Management; re-run off-peak |
+| Table stops after many mismatches | Exceeded 100,000 inconsistent rows | Fix migration/filter root cause, then re-verify |
+| Console row count differs from SQL | Estimated `TABLE_ROWS` or differing snapshot | Run `COUNT(*)` under identical scope/snapshot |
+| Duplicate business key only on target | Unique constraint/index dropped in migration | Verify schema, clean records, enforce constraint |
+| Matching PKs yet differing money amounts | Precision/scale/transform bug or event ordering | Compare `DECIMAL`/minor units; review CDC |
+| Timestamps shifted by 7 hours | UTC vs. local timezone/`TIMESTAMP` semantics | Compare UTC instants and fractional precision |
+| Vietnamese text altered | Charset/collation/Unicode normalization drift | Compare bytes and policy-approved normalization |
+| `NULL` comparisons miss diffs | Non-null-safe `=` / `<>` | Use MySQL `<=>` or target-engine equivalent |
+| JSON text differs despite identical semantics | Key order / whitespace shifted | Canonicalize JSON per approved semantics |
+| Schema verify flags hidden columns | Hidden columns/ordinal shifts | Compare logical schemas and inspect DTS details |
+| Column rename triggers schema mismatch | DTS column mapping applied | Confirm expected mapping; avoid blind muting |
+| Source receives writes post-freeze | Cron/queue/ETL/admin unstopped | NO-GO; stop all writers and capture fresh checkpoint |
+| DTS lag near 0 yet PKs still missing | Lag metric isn't data equality; apply error/filter | Manual PK/field check; inspect task errors |
+| Target holds unexpected extra rows | Dual writes or manual edits | Verify authority, declare NO-GO, audit target writes |
+| Downloaded repair SQL includes `DELETE` | Tool proposes pruning extra target rows | **Never auto-run**; DBA review/approval + backup |
+| Audit report empty when mismatches = 0 | DTS exports only inconsistent rows | Archive metadata, pass coverage, and checkpoint |
+| Incremental report counts < raw events | DTS merges multiple DMLs per row | Do not compare directly with raw binlog event counts |
+| Verification spikes slow SQL/CPU | Aggressive full scans/chunks, excess concurrency | Throttle RPS/MBps, run off-peak, verify indexes |
+| Billed while task paused | Incremental verification bills when paused | Audit billing; terminate task per runbook |
+| DataWorks compare lacks results | Missing MaxCompute result store or resource group | Configure Serverless group and storage per docs |
+| Cutover done yet rollback risks losing new orders | Target already received destination-only writes | Prepare reverse reconciliation/compensation pre-switch |
 
-### 15.2. Monitoring dashboard tối thiểu
+### 15.2. Minimum Monitoring Dashboard
 
-| Nhóm | Metric/alert | Ý nghĩa |
+| Group | Metric / Alert | Meaning |
 | --- | --- | --- |
-| **DTS progress** | Full load %, incremental latency, task state | Data moving còn chạy đúng không |
-| **DTS verification** | Status, full/field mismatches, incremental inconsistency | Có bằng chứng đối soát gì? |
-| **Coverage** | Tables verified/selected, failed/skipped, sampled % | Báo cáo PASS có bao phủ mục tiêu không |
-| **Database source** | CPU, IOPS, active connections, slow SQL, replication retention | Đối soát có ảnh hưởng ứng dụng không |
-| **Database destination** | Apply rate, CPU/IOPS, errors, disk headroom | Có thể catch up và nhận traffic không |
-| **Business** | Orders/tenant/day, ledger totals, orphan/duplicate count | Tính toàn vẹn nghiệp vụ |
-| **Cutover** | Source writes after freeze, target writes after GO | Có split-brain hoặc ghi nhầm không |
-| **Security** | Unauthorized login, whitelist changes, DMS/DTS grants | Bảo vệ dữ liệu/report |
-| **Cost** | DTS verification, RDS CPU/storage/backup, ECS verifier, logs | Không phát sinh phí quên cleanup |
-| **Audit** | Last successful full/checkpoint comparison, approvals, report expiry | Chứng cứ có còn và truy vết được không |
+| **DTS progress** | Full load %, incremental latency, task state | Is data movement healthy? |
+| **DTS verification** | Status, full/field mismatches, incremental inconsistency | What verification proof exists? |
+| **Coverage** | Tables verified/selected, failed/skipped, sampled % | Does PASS cover intended scope? |
+| **Source DB** | CPU, IOPS, active connections, slow SQL, log retention | Is verification hurting live traffic? |
+| **Target DB** | Apply rate, CPU/IOPS, errors, disk headroom | Can target catch up and serve traffic? |
+| **Business** | Orders/tenant/day, ledger totals, orphan/duplicate count | Business-level integrity |
+| **Cutover** | Source writes post-freeze, target writes post-GO | Any split-brain or rogue writers? |
+| **Security** | Unauthorized logins, whitelist changes, DMS/DTS grants | Data and report protection |
+| **Cost** | DTS verification, RDS CPU/storage/backup, ECS verifier, logs | Avoid forgotten resource bills |
+| **Audit** | Last passing full/checkpoint compare, approvals, report expiry | Is evidence preserved and traceable? |
 
-### 15.3. Bảo mật của verification pipeline
+### 15.3. Securing the Verification Pipeline
 
-- **Read-only DB accounts** cho verifier, chỉ được `SELECT` trên bảng cần kiểm; tài khoản DTS migration có quyền khác theo tính năng.
-- **RAM least privilege** cho người xem DTS/DMS/CMH, tách read reports và modify/delete tasks.
-- **VPC/private connectivity + TLS**, chỉ whitelist DTS server CIDR chính thức và verifier ECS phù hợp; không mở DB public.
-- **KMS/Secrets Manager** cho DB credentials, rotate sau migration nếu policy yêu cầu; không lưu trong YAML hoặc code ví dụ.
-- Báo cáo sai lệch có thể lộ **PII, tiền và secret fields**: ưu tiên PK đã mask/hash, counts, reason codes; dữ liệu cần điều tra phải đặt ở kho giới hạn quyền, có retention và audit.
-- **DTS download repair SQL** phải qua code review, kiểm nơi thực thi và backup; thực thi nhầm ở nguồn chính có thể gây mất dữ liệu.
-- Có **data residency** theo Region/scope của cả data moved, report storage và ECS agent.
-- Không vô tình gửi toàn bộ dữ liệu RDS qua một API công khai hoặc lưu canonical rows/DB dumps trong logs.
+- **Read-only DB accounts** for verifiers granting `SELECT` strictly on checked tables; DTS migration accounts hold separate task-scoped privileges.
+- **Least-privilege RAM** separating report viewers from task modifiers/deleters.
+- **VPC/private networking + TLS**, whitelisting only official DTS server CIDRs and authorized verifier ECS hosts; never expose DBs publicly.
+- **KMS/Secrets Manager** for DB credentials, rotating post-migration per policy; keep secrets out of YAML and example snippets.
+- Discrepancy reports can leak **PII, amounts, and secret fields**: prefer masked/hashed PKs, counts, and reason codes; store raw investigation rows in access-controlled storage with retention and audits.
+- **DTS downloaded repair SQL** must pass code review, environment checks, and backup gates; running it on the wrong DB destroys live data.
+- Enforce **data residency** by Region across migrated data, report storage, and ECS agents.
+- Never route full RDS datasets over public APIs or dump canonical rows into logs.
 
-### 15.4. Ước lượng chi phí
+### 15.4. Cost Estimation
 
-Tổng chi phí không chỉ gồm dịch vụ verification:
+Total cost extends beyond the verification service fee:
 
 \[
 C_{\text{total}} \approx
@@ -1203,109 +1203,109 @@ C_{\text{reports/backup storage}}+
 C_{\text{operations}}.
 \]
 
-DTS **row-count mode** và **schema check** có thể miễn phí dịch vụ theo pricing docs, nhưng **tăng tải đọc DB, IOPS và duration** vẫn có chi phí tài nguyên. Full-field sampling và incremental verification có phí; incremental **paused** vẫn có thể bị tính phí. Với DataWorks/CMH, chi phí Serverless resource groups, MaxCompute, ECS agent hoặc storage phải kiểm theo tài khoản/Region.
+DTS **row-count mode** and **schema check** may carry zero service fee per pricing docs, yet **extra DB reads, IOPS, and runtime** still consume paid capacity. Full-field sampling and incremental verification carry fees, and **paused** incremental tasks can still bill. For DataWorks/CMH, check account/Region pricing for Serverless resource groups, MaxCompute, ECS agents, and storage.
 
-**Không cấp tốc độ verification tối đa khi database đang phục vụ kỳ thi hoặc giao dịch**. Tối ưu tốc độ cần cân bằng **RPO/cutover deadline** với nguy cơ làm gián đoạn source of truth.
+**Never crank verification speed to maximum during exams or peak checkout hours.** Balance **RPO/cutover deadlines** against the risk of degrading the source of truth.
 
-## 16. Bài tập tình huống và câu hỏi tự kiểm tra
+## 16. Case Study and Self-Check Questions
 
-### 16.1. Case study: di chuyển hệ thống học trực tuyến
+### 16.1. Case Study: Migrating an Online Learning Platform
 
-Một doanh nghiệp chuyển 200 triệu bản ghi từ MySQL trên ECS sang Alibaba Cloud RDS MySQL, chạy DTS full + incremental. Các bảng chính gồm `students`, `courses`, `enrollments`, `orders` và `payments`. Có 100 tenant, một tenant chiếm 60% dữ liệu. Đội phát triển muốn tối thiểu downtime; RPO mục tiêu gần 0 tại thời điểm cutover, RTO phải được diễn tập. DTS báo full migration 100%, incremental latency dao động 0–2 giây. Full data verification row-count bằng nhau cho tất cả bảng đã được DTS chọn; **bảng `audit_events` 3 triệu rows không có PK đã bị skip**. Một batch job ở đích đã ghi 250 rows vào `orders` mà nguồn chưa có.
+An enterprise migrates 200 million records from MySQL on ECS to Alibaba Cloud RDS MySQL using DTS full + incremental. Core tables are `students`, `courses`, `enrollments`, `orders`, and `payments`. Among 100 tenants, one tenant holds 60% of the data. Developers want minimal downtime; target RPO at cutover is near 0 with a rehearsed RTO. DTS reports 100% full migration and 0–2s incremental latency. Full row-count verification matches across all DTS-selected tables; however, **`audit_events` (3 million rows, no PK) was skipped**. Meanwhile, a target batch job inserted 250 rows into `orders` absent from the source.
 
-**Nhiệm vụ phân tích:**
+**Analysis tasks:**
 
-1. Vì sao **full migration 100% + row count 100%** chưa đủ ký GO?
-2. Những bảng nào không được verification bao phủ, xử lý `audit_events` thiếu PK ra sao?
-3. Trình bày **scope contract**, checkpoint, schema mapping và business invariants.
-4. Phân biệt DTS **full/field sampling/incremental/schema** và loại sai lệch mỗi mode không thấy.
-5. Chọn benchmark **Default union** hay **Source only** nếu mục tiêu không cho extra destination rows; giải thích.
-6. Lập chiến lược chunk theo tenant/PK khi một tenant nắm 60% rows.
-7. Thiết kế hash/field comparison cho tiền, JSON, timestamp và NULL.
-8. Phân tích tác động của batch job ghi 250 destination-only rows; tại sao incremental DTS có thể không phát hiện?
-9. Vạch ra quy trình freeze toàn bộ writers, đợi CDC tới final checkpoint và so 2 DB tại cùng mốc.
-10. Thiết kế báo cáo gồm table counts, missing/extra PK, field mismatches, skipped/failed coverage.
-11. Lập tiêu chí GO cho `payments` (0 mismatch) và retention logs khác nếu policy cho phép.
-12. Phác thảo rollback sau khi target đã nhận đơn hàng mới: xử lý destination-only commits và external side effects.
-13. Thiết lập DTS/CloudMonitor alerts, reconcile jobs và retention của reports mặc định 30 ngày.
-14. Dự trù CPU/IOPS/network và chi phí task incremental verification khi paused.
-15. Xây quy trình approval của DBA, app owner và release lead.
+1. Why are **100% full migration + 100% row-count match** insufficient to sign GO?
+2. Which tables lack verification coverage, and how should PK-less `audit_events` be handled?
+3. Define the **scope contract**, checkpoints, schema mappings, and business invariants.
+4. Contrast DTS **full/field sampling/incremental/schema** modes and what each fails to detect.
+5. Choose **Default union** vs. **Source only** benchmark if extra target rows are forbidden; explain why.
+6. Design a tenant/PK chunking strategy when a single tenant holds 60% of rows.
+7. Design hash/field comparison rules for monetary values, JSON, timestamps, and `NULL`s.
+8. Analyze the impact of the batch job writing 250 target-only rows; why might DTS incremental verification miss them?
+9. Outline the process to freeze all writers, drain CDC to a final checkpoint, and compare both DBs at one anchor.
+10. Design a report showing table counts, missing/extra PKs, field mismatches, and skipped/failed coverage.
+11. Define GO criteria for `payments` (0 mismatches) vs. log retention policies where permitted.
+12. Sketch rollback after the target accepts new orders: handling destination-only commits and external side effects.
+13. Configure DTS/CloudMonitor alerts, reconciliation jobs, and export before the 30-day default report expiry.
+14. Budget CPU/IOPS/network and paused incremental verification fees.
+15. Establish sign-off workflow across DBA, app owner, and release lead.
 
-**Kết luận kỳ vọng:** **NO-GO** khi có **250 destination-only orders** chưa được điều tra và bảng critical nào bị skip/không có verification thay thế. Chỉ ký GO sau khi xác định authority, sửa đúng nguồn, reverify và hoàn tất cutover gate có audit.
+**Expected conclusion:** **NO-GO** while **250 destination-only orders** remain unexplained and a critical/large table was skipped without alternate verification. Sign GO only after establishing authority, repairing the right side, re-verifying, and passing an audited cutover gate.
 
-### 16.2. Tiêu chí chấm lab/bài tập
+### 16.2. Lab / Assignment Grading Rubric
 
-| Tiêu chí | Bằng chứng |
+| Criterion | Evidence |
 | --- | --- |
-| Hiểu row count | Nêu được ví dụ count bằng nhau nhưng dữ liệu khác |
-| Phạm vi/mốc | Có scope/PK mapping/snapshot/CDC watermark |
-| Kiểm số lượng | `COUNT(*)` đúng và so theo tenant/chunk |
-| Kiểm PK | Phát hiện chính xác missing/extra |
-| Kiểm field | Null-safe và kiểm monetary values |
-| Hashing | Encoding canonical, chunking và collision caveat |
-| Schema | Types/keys/defaults/collation/constraints |
-| Business | Orphan, duplicate, amount/ledger invariants |
-| DTS | Full/incremental/schema, limitations và billing |
-| Cutover | Freeze writers, final check, GO/NO-GO, rollback |
-| Security | Read-only, private network, redacted report |
+| Row-count pitfalls | Demonstrates equal counts with differing data |
+| Scope & anchor | Explicit scope/PK mapping/snapshot/CDC watermark |
+| Count checks | Exact `COUNT(*)` and tenant/chunk breakdowns |
+| PK checks | Accurately identifies missing and extra keys |
+| Field checks | NULL-safe and exact monetary comparisons |
+| Hashing | Canonical encoding, chunking, and collision caveat |
+| Schema | Types/keys/defaults/collation/constraints verified |
+| Business | Orphans, duplicates, amount/ledger invariants checked |
+| DTS | Full/incremental/schema modes, limits, and billing understood |
+| Cutover | Writer freeze, final check, GO/NO-GO, rollback plan |
+| Security | Read-only, private network, redacted reports |
 | Operations | Alerts, performance, cleanup, audit report |
 
-### 16.3. Câu hỏi tự kiểm tra
+### 16.3. Self-Check Questions
 
-1. Tại sao `COUNT(*)` bằng nhau không đảm bảo hai bảng giống nhau?
-2. Ba dạng mismatch theo khóa và giá trị là gì?
-3. `information_schema.TABLE_ROWS` của InnoDB có luôn là count chính xác không?
-4. Khi source tiếp tục ghi, so row count cùng phút có đảm bảo cùng snapshot logic không?
-5. Với MySQL, làm thế nào so hai giá trị có NULL?
-6. Tại sao `NOT IN` có NULL trong subquery dễ gây kết quả không mong muốn?
-7. Một PK ở đích chỉ có ở nguồn là missing hay extra?
-8. Nếu PK bị đổi khi chuyển engine, phải dùng key nào để ghép?
-9. Row sampling 10% có chứng minh 90% còn lại không sai không?
-10. DTS Full Data Verification có những chế độ kiểm nào?
-11. DTS Incremental Data Verification có phát hiện row chỉ bị sửa ở destination không?
-12. Bảng 20.000 rows không PK/unique có được DTS full verify không?
-13. Vì sao cần số `tables verified` và `tables skipped` trong biên bản?
-14. DTS Incremental Verification có thể tạo standalone từ Data Verification list không?
-15. Vì sao phải chú ý CloudMonitor subscription khi bật DTS alerts?
-16. Incremental verification paused còn phí không?
-17. `Number of Records Completed` trong Check Details khác `Total Number of Records` ước lượng thế nào?
-18. Vì sao một checksum theo `CONCAT_WS('|',...)` có thể sai?
-19. `SUM(amount)` bằng nhau có chứng minh mọi order không bị thay đổi không?
-20. RDS source và target ở hai instances có thể dùng `JOIN source_table,target_table` trực tiếp không?
-21. Vì sao snapshot isolation trong từng DB chưa tự tạo distributed snapshot?
-22. Vì sao DTS progress 100% không thay thế business integrity checks?
-23. Nếu rollback sau cutover khi target đã nhận writes, chỉ đổi DNS về source có an toàn không?
-24. DataWorks Data Comparison có thể so row count và full field; cần những tài nguyên/giới hạn nào?
-25. Báo cáo DTS inconsistencies được giữ mặc định bao lâu theo tài liệu 2026?
-26. Tại sao SQL repair do DTS sinh ra cần review đặc biệt với `DELETE`?
-27. Chính sách nào nên áp dụng cho dữ liệu payment so với telemetry?
-28. Những signals nào chứng minh source thật sự được freeze trước cutover?
-29. Tại sao dùng `CHECKSUM TABLE` không phải bằng chứng logic cross-engine?
-30. Nếu DTS báo mismatch khi replication lag 2 giây, nên điều tra theo thứ tự gì?
+1. Why do equal `COUNT(*)` values not guarantee two tables are identical?
+2. What are the three key- and value-level mismatch categories?
+3. Is InnoDB `information_schema.TABLE_ROWS` always an exact count?
+4. While the source keeps accepting writes, does checking row counts in the same minute guarantee the same logical snapshot?
+5. In MySQL, how do you compare two nullable values safely?
+6. Why does `NOT IN` over subqueries containing `NULL` produce unexpected results?
+7. Is a PK present only on the source considered missing or extra at the destination?
+8. If PKs are regenerated during an engine change, what key should you join on?
+9. Does 10% row sampling prove the remaining 90% has zero errors?
+10. Which comparison modes does DTS Full Data Verification support?
+11. Does DTS Incremental Data Verification detect rows edited directly on the destination?
+12. Will DTS full verify a 20,000-row table lacking a PK or unique index?
+13. Why must `tables verified` and `tables skipped` appear in the acceptance record?
+14. Can DTS Incremental Verification be created standalone from the Data Verification list?
+15. Why is a CloudMonitor subscription critical when enabling DTS alerts?
+16. Does paused incremental verification still incur charges?
+17. How does `Number of Records Completed` in Check Details differ from estimated `Total Number of Records`?
+18. Why can a checksum built with `CONCAT_WS('|', ...)` produce false positives/negatives?
+19. Does matching `SUM(amount)` prove no individual order was altered?
+20. Can separate source and target RDS instances run a direct `JOIN source_table, target_table` query?
+21. Why does snapshot isolation inside each DB not automatically produce a distributed snapshot?
+22. Why does 100% DTS progress not replace business integrity checks?
+23. During a post-cutover rollback after the target accepted writes, is flipping DNS back to source safe?
+24. DataWorks Data Comparison compares row counts and full fields; what resources and limits apply?
+25. How long are DTS inconsistency reports retained by default under 2026 docs?
+26. Why does DTS-generated repair SQL require extra scrutiny on `DELETE` statements?
+27. How should tolerance policies differ between payment data and telemetry logs?
+28. Which signals prove the source was genuinely frozen before cutover?
+29. Why is `CHECKSUM TABLE` invalid as cross-engine logical proof?
+30. If DTS flags mismatches while replication lag is 2 seconds, in what order should you investigate?
 
-**Định hướng đáp án:** (1) thiếu/thừa bù trừ hoặc value khác; (2) missing, extra, field mismatch; (3) không, có thể estimate; (4) không; (5) `<=>`; (6) 3-valued logic của NULL; (7) missing tại đích; (8) stable business/mapping key; (9) không; (10) count hoặc full fields sampled; (11) không; (12) thường skip nếu hơn 10.000 và thiếu key; (13) coverage; (14) không; (15) rule chưa chắc gửi notification nếu chưa subscribe; (16) có; (17) estimate vs actual verified; (18) bỏ NULL/ambiguous delimiters; (19) không; (20) không nếu không có federation/linked mechanism; (21) mỗi snapshot chỉ ở một DB; (22) migration status khác data correctness; (23) không, target-only transactions; (24) Serverless resource group/MaxCompute lưu full compare report; (25) 30 ngày; (26) có thể xóa dữ liệu thật; (27) payment 0 critical mismatch, telemetry tolerance phải duyệt; (28) stop/drain writers, kiểm audit/CDC checkpoint; (29) engine-dependent; (30) xác minh scope/time, chờ catch-up/reverify, drill-down PK/field.
+**Answer key:** (1) Offsetting missing/extra rows or value diffs; (2) missing, extra, field mismatch; (3) no, often an estimate; (4) no; (5) `<=>`; (6) three-valued NULL logic; (7) missing at destination; (8) stable business/mapping key; (9) no; (10) row counts or sampled full fields; (11) no; (12) typically skipped when >10,000 rows and keyless; (13) proves coverage; (14) no; (15) DTS rules may not deliver alerts without subscribing; (16) yes; (17) actual verified vs. estimate; (18) skips NULLs / ambiguous delimiters; (19) no; (20) no, without federation/linked mechanisms; (21) each snapshot is local to one DB; (22) transfer status differs from data correctness; (23) no, due to target-only transactions; (24) Serverless resource group and MaxCompute for full compare outputs; (25) 30 days; (26) can delete valid records; (27) 0 critical mismatches for payments, approved tolerance for telemetry; (28) stopped/drained writers, audit logs, CDC checkpoint; (29) engine-dependent internals; (30) verify scope/anchor, wait for catch-up/reverify, drill down by PK/field.
 
-## 17. Tổng kết và nguồn tài liệu chính thức
+## 17. Summary and Official Reference Documentation
 
-### 17.1. Kết luận
+### 17.1. Conclusion
 
-**Đối soát dữ liệu không phải chỉ hỏi “có đủ bao nhiêu rows” mà phải chứng minh nguồn và đích tương đương ở cùng mốc và đúng quy tắc nghiệp vụ.** Cách làm có thể kiểm chứng:
+**Data reconciliation is not asking “how many rows exist,” but proving source and destination agree at an identical anchor and satisfy business rules.** An auditable approach:
 
-1. Xác định **source of truth, scope, mapping, logical cut**.
-2. Kiểm count theo bảng/tenant/chunk để sàng lọc.
-3. So PK missing/extra và row values với NULL-safe/canonical rules.
-4. Kiểm schema, constraints, FK, ledger/business invariants.
-5. Kết hợp DTS Full/Incremental/Schema Verification hoặc công cụ phù hợp, theo dõi **skipped** và chi phí.
-6. Freeze source writes, đợi apply checkpoint, chạy final reconciliation và ký gate.
-7. Khi cutover, giữ audit/rollback plan và theo dõi destination-only writes.
-8. Chỉ kết thúc task/xóa nguồn sau **reconciliation + approval + observation window**.
+1. Establish **source of truth, scope, mappings, and logical cut**.
+2. Compare counts by table/tenant/chunk as initial screening.
+3. Diff missing/extra PKs and column values using NULL-safe/canonical rules.
+4. Verify schemas, constraints, FKs, and ledger/business invariants.
+5. Pair DTS Full/Incremental/Schema Verification or alternative tools while tracking **skipped objects** and billing.
+6. Freeze source writes, drain apply checkpoints, run final reconciliation, and sign the gate.
+7. During cutover, preserve audit trails/rollback plans and watch for destination-only writes.
+8. Close tasks and retire the source only after **reconciliation + approval + the observation window**.
 
-**Một báo cáo `PASS` không có snapshot/checkpoint, scope hay tỷ lệ coverage không đủ làm chứng cứ nghiệm thu.** Sai lệch có thể tạm thời do CDC lag hoặc thực sự do mất dữ liệu, mapping lỗi hay dual-write; phân biệt bằng **so cùng logical cut và phân tích record-level**.
+**A `PASS` report lacking snapshot/checkpoint anchors, scope, or coverage percentages is insufficient acceptance evidence.** Discrepancies can stem transiently from CDC lag or genuinely from data loss, mapping bugs, or dual writes; tell them apart by **comparing on the exact same logical cut at record granularity**.
 
-### 17.2. Tài liệu Alibaba Cloud DTS
+### 17.2. Alibaba Cloud DTS Documentation
 
-- [DTS — Configure data verification (12/10/2026)](https://www.alibabacloud.com/help/en/dts/user-guide/enable-data-verification)
-- [DTS — View data verification details (17/09/2026)](https://www.alibabacloud.com/help/en/dts/user-guide/view-data-verification-details)
+- [DTS — Configure data verification (2026-10-12)](https://www.alibabacloud.com/help/en/dts/user-guide/enable-data-verification)
+- [DTS — View data verification details (2026-09-17)](https://www.alibabacloud.com/help/en/dts/user-guide/view-data-verification-details)
 - [DTS — What is data verification?](https://www.alibabacloud.com/help/en/dts/user-guide/what-is-data-verification)
 - [DTS — Data verification billing methods](https://www.alibabacloud.com/help/en/dts/user-guide/billing-method-of-data-verification)
 - [DTS — Data verification issues and common causes](https://www.alibabacloud.com/help/en/dts/support/data-validation-problem-set)
@@ -1316,11 +1316,11 @@ Một doanh nghiệp chuyển 200 triệu bản ghi từ MySQL trên ECS sang Al
 - [DTS — Incremental migration latency monitoring](https://www.alibabacloud.com/help/en/dts/user-guide/view-the-connection-status-and-performance-of-incremental-data-migration)
 - [DTS — FAQ, schema/full/incremental task interplay](https://www.alibabacloud.com/help/en/dts/faq)
 
-### 17.3. DataWorks, Cloud Migration Hub và database references
+### 17.3. DataWorks, Cloud Migration Hub, and Database References
 
-- [DataWorks — Data Comparison node (21/06/2026)](https://www.alibabacloud.com/help/en/dataworks/user-guide/data-comparison)
+- [DataWorks — Data Comparison node (2026-06-21)](https://www.alibabacloud.com/help/en/dataworks/user-guide/data-comparison)
 - [DataWorks — How to configure Data Comparison node](https://www.alibabacloud.com/help/en/dataworks/user-guide/data-comparison-new-node)
-- [Cloud Migration Hub — Data Verification (02/06/2026)](https://www.alibabacloud.com/help/en/cmh/cloud-migration-hub/data-verification)
+- [Cloud Migration Hub — Data Verification (2026-06-02)](https://www.alibabacloud.com/help/en/cmh/cloud-migration-hub/data-verification)
 - [MySQL — InnoDB consistent nonlocking reads](https://dev.mysql.com/doc/refman/8.4/en/innodb-consistent-read.html)
 - [MySQL — Comparison operators and NULL-safe equality](https://dev.mysql.com/doc/refman/8.4/en/comparison-operators.html)
 - [MySQL — TABLE_ROWS in Information Schema](https://dev.mysql.com/doc/refman/8.4/en/information-schema-tables-table.html)

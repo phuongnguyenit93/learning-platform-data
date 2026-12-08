@@ -1,12 +1,12 @@
-# Nén, tài nguyên tĩnh và chi phí CPU
+# Compression, Static Resources, and CPU Cost
 
-Một trang web Java chạy trên Apache Tomcat có thể phản hồi rất nhanh khi thử trên localhost nhưng chậm đối với người dùng qua mạng di động, đồng thời CPU tăng đột biến khi lượng request lớn. Hai nhóm quyết định thường bị đánh giá tách rời là **nén nội dung HTTP** và **phục vụ tài nguyên tĩnh** như CSS, JavaScript, ảnh, font hoặc file tải xuống. Cả hai ảnh hưởng đồng thời tới băng thông, thời gian truyền, I/O, sử dụng CPU, bộ nhớ đệm và năng lực xử lý của Tomcat.
+A Java web application running on Apache Tomcat can respond quickly on localhost yet feel sluggish for users on mobile networks, while CPU spikes sharply under high traffic. Two sets of decisions frequently evaluated in isolation are **HTTP content compression** and **serving static resources** such as CSS, JavaScript, images, fonts, or downloads. Both simultaneously affect bandwidth, transfer duration, I/O, CPU usage, caching, and Tomcat's serving capacity.
 
-Ví dụ, bật gzip cho JSON lớn có thể giảm đáng kể byte truyền qua mạng, nhưng Tomcat phải dùng CPU để mã hóa nội dung. Bật gzip cho JPEG/ZIP vốn đã nén có thể chỉ tăng chi phí mà không giảm dung lượng. Một file CSS có tên bất biến và cache đúng có thể được phục vụ hoàn toàn từ cache của browser/CDN, giúp Tomcat **không cần xử lý request**, thường còn hiệu quả hơn tối ưu vài phần trăm CPU cho cùng nội dung. Ngược lại, cache HTML động chứa thông tin cá nhân như tài nguyên công khai có thể tạo sự cố bảo mật.
+For instance, enabling gzip on large JSON responses can cut network bytes substantially, yet Tomcat burns CPU encoding payloads. Enabling gzip on JPEG or ZIP files that are already compressed only wastes CPU without shrinking size. An immutable, properly cached CSS file can be served straight from the browser or CDN cache so Tomcat **never handles the request at all**—often saving far more CPU than squeezing a few percent out of server-side processing. Conversely, caching dynamic HTML containing personal data as public content creates a security incident.
 
-Bài thuộc chương **Hiệu năng** của module **RUNTIME_SERVLET_CONTAINER_TOMCAT**, đặt trong bối cảnh vận hành Apache Tomcat như servlet container cho ứng dụng web Java, từ Connector và Servlet đến reverse proxy, TLS, logging và xử lý sự cố production. Trọng tâm là cách chọn đúng tầng nén, tổ chức static assets, hiểu **sendfile và cache** cùng đo hiệu quả trên workload thật. Các giá trị cấu hình là ví dụ; phải kiểm tra phiên bản Tomcat/JDK/proxy, loại dữ liệu và yêu cầu bảo mật trước khi áp dụng.
+This lesson belongs to the **Performance** chapter of module **RUNTIME_SERVLET_CONTAINER_TOMCAT**, set in operating Apache Tomcat as a Java web servlet container from Connectors and Servlets through reverse proxies, TLS, logging, and production troubleshooting. The focus is picking the right compression layer, organizing static assets, understanding **sendfile and caching**, and measuring real workloads. Config values are examples only; check your Tomcat/JDK/proxy versions, data sensitivity, and security rules before applying them.
 
-## 1. Bản đồ đường đi của tài nguyên HTTP
+## 1. Map of an HTTP Resource's Path
 
 ~~~mermaid
 flowchart LR
@@ -15,58 +15,58 @@ flowchart LR
     P <--> T["Tomcat HTTP Connector"]
     T --> D["DefaultServlet / static resources"]
     T --> A["Filter / Servlet / Framework"]
-    D --> C["WebResource cache nội bộ"]
+    D --> C["Internal WebResource cache"]
     C --> F["WAR / exploded directory / resource JAR"]
     A --> S["Service / database"]
     D --> R["HTTP response: headers + body"]
     A --> R
-    R -->|"Nén tại Tomcat hoặc proxy, nếu có"| P
+    R -->|"Compressed at Tomcat or proxy, if enabled"| P
 ~~~
 
-Có nhiều quyết định riêng:
+Several distinct decisions exist:
 
-1. **Tài nguyên nào được tạo?** File tĩnh từ WAR/web resources hay body do Servlet/framework dựng?
-2. **Tầng nào chịu trách nhiệm mã hóa body?** Tomcat Connector, proxy/CDN hoặc cơ chế của ứng dụng?
-3. **Tài nguyên có thể được cache ở đâu?** Cache tài nguyên nội bộ Tomcat, browser, proxy/CDN hay application cache?
-4. **Có thể tránh copy dữ liệu qua user space không?** Sendfile cho nội dung tĩnh đáp ứng điều kiện.
-5. **Có được phục vụ file này không?** Quyền truy cập, thông tin nhạy cảm, path, MIME, range requests và policy HTTP.
+1. **How is the resource produced?** Static files inside the WAR/web resources, or dynamic bodies built by a Servlet/framework?
+2. **Which layer encodes the body?** Tomcat Connector, proxy/CDN, or application logic?
+3. **Where can the resource be cached?** Tomcat's internal resource cache, browser, proxy/CDN, or application cache?
+4. **Can copying through user space be avoided?** Sendfile for eligible static files.
+5. **Is this file permitted to be served?** Access control, sensitive data, paths, MIME types, range requests, and HTTP policies.
 
-Đừng dùng từ **cache** như một thuộc tính duy nhất. Cache nội bộ của Tomcat giảm một số chi phí truy cập resource phía server; browser/CDN HTTP cache có thể giảm cả request đến Tomcat; Redis/application cache giảm công việc nghiệp vụ nhưng không tự thay HTTP cache. Chúng có vòng đời và ranh giới tin cậy khác nhau.
+Never treat **cache** as one monolithic property. Tomcat's internal resource cache trims server-side resource lookup overhead; browser/CDN HTTP caches eliminate requests reaching Tomcat altogether; Redis/app caches cut business computation without replacing HTTP caches. Each has its own lifecycle and trust boundary.
 
-## 2. Mục tiêu hiệu năng: không tối ưu một metric đơn lẻ
+## 2. Performance Targets: Never Optimize a Single Metric
 
-| Chỉ số | Đo điều gì? | Ý nghĩa khi quyết định nén/cache |
+| Metric | What it measures | Relevance to compression/caching |
 |---|---|---|
-| Bytes transmitted | Byte truyền từ server/edge tới client | Nén làm giảm lưu lượng khi phù hợp |
-| Transfer duration | Thời gian truyền payload trên đường mạng | Quan trọng với file lớn và băng thông thấp |
-| TTFB | Thời gian tới byte phản hồi đầu tiên | Có thể tăng nếu buffering/nén làm chậm phát byte |
-| p50/p95/p99 latency | Độ trễ ứng dụng theo phân vị | Phản ánh cả CPU, mạng và tác động tail latency |
-| Requests/s và concurrency | Lưu lượng và mức đồng thời | Nén tốn CPU hơn khi traffic tăng |
-| Process CPU cores | CPU mà Tomcat JVM thực tiêu thụ | Để nhận biết compression overhead hoặc bottleneck khác |
-| GC/allocation và heap/RSS | Áp lực bộ nhớ và dọn rác | Buffer/cache/compression có thể tăng footprint |
-| Cache hit/miss/revalidation | Bao nhiêu request/byte tránh truy cập origin | Đo hiệu quả caching thay vì chỉ nhìn header |
-| 2xx/304/4xx/5xx | Phản hồi và lỗi | Kiểm tra caching không làm hỏng logic hoặc phân quyền |
-| Response correctness | Nội dung, content type, encoding, access control | Điều kiện tiên quyết trước khi tối ưu |
+| Bytes transmitted | Bytes sent from server/edge to client | Compression shrinks payload when appropriate |
+| Transfer duration | Time sending payload over the network | Crucial for large files and low bandwidth |
+| TTFB | Time to first response byte | Can rise if buffering/compression delays flushing |
+| p50/p95/p99 latency | Latency percentiles | Reflects CPU, network, and tail impact |
+| Requests/s and concurrency | Traffic rate and parallel work | Compression costs more CPU as traffic scales |
+| Process CPU cores | CPU actually consumed by Tomcat JVM | Spots compression overhead or other bottlenecks |
+| GC/allocation and heap/RSS | Memory and garbage collection pressure | Buffers/caches/compression can grow footprint |
+| Cache hit/miss/revalidation | Requests/bytes kept off the origin | Measures real cache effectiveness beyond headers |
+| 2xx/304/4xx/5xx | Responses and errors | Confirms caching does not break logic or authz |
+| Response correctness | Body, content type, encoding, access control | Mandatory prerequisite before optimizing |
 
-**Độ nén cao chưa chắc là tối ưu tốt.** Ví dụ A giảm payload 60% nhưng tăng CPU thêm 80% có thể gây p99 cao hoặc làm giảm throughput khi Tomcat đã CPU-bound. Ví dụ B giảm payload 45% với CPU tăng ít hơn có thể tốt hơn dưới tải thực. Cần chọn theo **ngân sách CPU, băng thông, latency và năng lực scale** của toàn hệ thống.
+**Higher compression is not always better.** Option A shrinking payloads 60% while raising CPU 80% can raise p99 or cap throughput once Tomcat turns CPU-bound. Option B shrinking payloads 45% with minimal CPU overhead may outperform under real traffic. Pick based on **CPU budget, bandwidth, latency, and scaling capacity**.
 
-### Một ví dụ định lượng đơn giản
+### A Simple Quantitative Example
 
-Giả sử response JSON chưa nén có kích thước 200 KiB, gzip cho còn 50 KiB:
+Suppose an uncompressed JSON response is 200 KiB and gzip shrinks it to 50 KiB:
 
 ~~~text
-Byte tiết kiệm = 200 KiB - 50 KiB = 150 KiB
-Tỷ lệ giảm    = 150 / 200 = 75%
-Tỷ lệ còn lại = 50 / 200 = 25%
+Bytes saved      = 200 KiB - 50 KiB = 150 KiB
+Reduction ratio  = 150 / 200 = 75%
+Remaining ratio  = 50 / 200 = 25%
 ~~~
 
-Nhưng đây mới là byte **payload** của một response. Tổng byte on-wire còn có headers, TLS/protocol overhead, và một request có thể nhận 304 hoặc cache hit mà không cần tải lại payload. CPU nén và giải nén cũng không được phản ánh qua phép tính trên. Đo bằng dữ liệu thực trước khi kết luận.
+Yet that covers only the **payload** of one response. Wire bytes also include headers and TLS/protocol overhead, and a request might hit a 304 or local cache and skip downloading the body entirely. Compression and decompression CPU are also absent from that arithmetic. Always measure real traffic before concluding.
 
-## 3. Content compression trong HTTP
+## 3. Content Compression in HTTP
 
-Đối với HTTP response, client thông báo các content codings hỗ trợ qua **Accept-Encoding**; server có thể chọn một encoding phù hợp và khai báo bằng **Content-Encoding**.
+For HTTP responses, clients advertise supported content codings via **Accept-Encoding**; servers can pick a supported encoding and declare it with **Content-Encoding**.
 
-Ví dụ client:
+Client example:
 
 ~~~http
 GET /orders/api/catalog HTTP/1.1
@@ -74,7 +74,7 @@ Host: app.example.com
 Accept-Encoding: gzip, br
 ~~~
 
-Ví dụ server chọn gzip:
+Server choosing gzip:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -86,56 +86,56 @@ Cache-Control: private, no-store
 [gzip-compressed response representation]
 ~~~
 
-Header Accept-Encoding nêu khả năng; **server không bắt buộc chọn loại nén mạnh nhất**. Nếu proxy hoặc Connector chỉ hỗ trợ gzip, nó có thể trả gzip dù client cũng chấp nhận br. Nếu không đáp ứng điều kiện nén, response có thể dùng identity (không nén). Trong thực tế cần phân biệt **Content-Encoding** (mã hóa representation body) với **Transfer-Encoding** (framing theo HTTP/1.1); chúng không thay thế nhau.
+`Accept-Encoding` declares capability; **servers are not required to pick the strongest coding**. If a proxy or Connector supports only gzip, it can return gzip even when the client also lists `br`. If compression criteria are unmet, the response uses identity (uncompressed). Always distinguish **Content-Encoding** (encoding the representation body) from **Transfer-Encoding** (HTTP/1.1 wire framing); they are not substitutes.
 
-### Một số HTTP header liên quan
+### Key HTTP Headers
 
-| Header / trạng thái | Vai trò | Cạm bẫy |
+| Header / status | Role | Pitfall |
 |---|---|---|
-| Accept-Encoding | Client khai báo content codings được chấp nhận | Không phải mệnh lệnh buộc server gzip |
-| Content-Encoding | Coding đã áp dụng cho representation gửi đi | Không đồng nghĩa Content-Type |
-| Vary: Accept-Encoding | Thông báo cache rằng response khác nhau theo request encoding | Cache key sai có thể phát gzip cho client không hỗ trợ |
-| Content-Type | Kiểu media, ví dụ text/css hoặc application/json | Dùng để chọn loại có nên nén hay không |
-| Content-Length | Độ dài payload body theo ngữ nghĩa/framing HTTP đang dùng | Sau nén có thể thay đổi hoặc không được gửi trước khi stream |
-| ETag, Last-Modified | Validator để cache revalidate | ETag phải tương thích với từng representation được mã hóa |
-| Cache-Control | Quy định khả năng lưu/đọc lại response của HTTP cache | Không đồng nghĩa với cache resource nội bộ Tomcat |
-| 304 Not Modified | Cho phép cache tái sử dụng representation đã có | Không mang representation body như 200 |
-| 206 Partial Content | Phản hồi một range theo quy tắc HTTP | Không tự giả định response range sẽ được gzip |
+| `Accept-Encoding` | Client advertises accepted content codings | Not a command forcing the server to gzip |
+| `Content-Encoding` | Coding applied to the sent representation | Not synonymous with `Content-Type` |
+| `Vary: Accept-Encoding` | Tells caches responses vary by request encoding | Wrong cache keys can serve gzip to unsupported clients |
+| `Content-Type` | Media type, e.g., `text/css` or `application/json` | Used to decide whether to compress |
+| `Content-Length` | Payload byte length per HTTP framing rules | Changes after compression or omitted when streaming |
+| `ETag`, `Last-Modified` | Validators for cache revalidation | `ETag` must align with each encoded representation |
+| `Cache-Control` | Governs whether HTTP caches store/reuse responses | Not the same as Tomcat's internal resource cache |
+| `304 Not Modified` | Lets caches reuse a stored representation | Carries no body like `200` |
+| `206 Partial Content` | Returns a byte range per HTTP rules | Never assume range responses will be gzipped |
 
-**Vary: Accept-Encoding** đặc biệt quan trọng khi server/proxy phục vụ cả bản gzip và bản không nén. Nó giúp shared cache lưu/định danh variant đúng. Nếu có nội dung khác theo Authorization/Cookie, phải áp dụng thêm chính sách cache phù hợp; Vary chỉ theo encoding **không tự bảo vệ thông tin cá nhân**.
+**`Vary: Accept-Encoding`** is essential whenever servers/proxies serve both gzip and uncompressed variants, ensuring shared caches key variants properly. If content differs by `Authorization` or `Cookie`, apply proper caching policies too; varying on encoding alone **never protects private user data**.
 
-### Nén byte hay nén header?
+### Byte Compression vs. Header Compression
 
-Trong HTTP/2, HPACK (và trong HTTP/3, QPACK) là cơ chế nén header riêng ở tầng protocol. Nó **không thay thế Content-Encoding gzip/br** cho body HTML/CSS/JSON. Việc bật HTTP/2 ở Connector hay proxy không tự chứng minh body đang được gzip. Kiểm tra response header và byte thực được gửi trên từng hop.
+In HTTP/2, HPACK (and in HTTP/3, QPACK) compresses **headers** at the protocol layer. It **does not replace `Content-Encoding` gzip/br** for HTML/CSS/JSON bodies. Enabling HTTP/2 on a Connector or proxy does not mean bodies are gzipped. Inspect actual response headers and wire bytes at each hop.
 
-## 4. Các loại nội dung nên và không nên nén
+## 4. Content Types That Should and Should Not Be Compressed
 
-| Nội dung | Tính nén thường gặp | Quyết định thực hành |
+| Content | Typical compressibility | Practical decision |
 |---|---|---|
-| HTML công khai | Text có cấu trúc, thường nén tốt | Cân nhắc nén qua proxy hoặc Connector |
-| CSS/JavaScript | Text, thường nén tốt | Nén + cache theo phiên bản asset |
-| JSON/XML | Text, thường nén tốt nếu đủ lớn | Nén theo ngưỡng, cân nhắc CPU và tính nhạy cảm |
-| SVG không nhạy cảm | Text/XML, có thể nén tốt | Cân nhắc gzip/br với MIME đúng |
-| Plain text | Thường nén tốt nếu đủ lớn | Nén khi lợi ích > overhead |
-| JPEG/PNG/WebP/AVIF | Định dạng ảnh thường đã nén | Thường tránh nén HTTP thêm |
-| MP4/MP3/ZIP/GZIP/PDF | Thường đã có cơ chế nén riêng hoặc khó nén thêm | Đo thực tế, không bật nén đại trà |
-| Video streaming / large binary | Cần range/streaming ổn định | Ưu tiên delivery/CDN/byte ranges phù hợp |
-| SSE / streaming real-time | Cần flush và truyền nhanh từng event | Cân nhắc tắt buffering/nén gây tăng độ trễ |
-| HTML/JSON chứa bí mật phản chiếu | Có rủi ro side channel khi nén qua TLS | Đánh giá bảo mật, có thể tắt nén response nhạy cảm |
+| Public HTML | Structured text, compresses well | Consider compressing at proxy or Connector |
+| CSS/JavaScript | Text, compresses well | Compress + cache by versioned asset filename |
+| JSON/XML | Text, compresses well if large enough | Compress above threshold; weigh CPU and sensitivity |
+| Non-sensitive SVG | Text/XML, compresses well | Consider gzip/br with proper MIME type |
+| Plain text | Compresses well if large enough | Compress when benefit > overhead |
+| JPEG/PNG/WebP/AVIF | Already-compressed image formats | Usually skip additional HTTP compression |
+| MP4/MP3/ZIP/GZIP/PDF | Typically already compressed or incompressible | Measure first; do not bulk-compress |
+| Video streaming / large binaries | Needs stable ranges/streaming | Prefer CDN/delivery/proper byte ranges |
+| Real-time SSE / streaming | Needs immediate flushing per event | Avoid buffering/compression that adds latency |
+| HTML/JSON reflecting secrets | Compression side-channel risk over TLS | Evaluate security; consider disabling compression |
 
-Không chọn chỉ dựa trên extension. Content-Type thực tế, mức lặp dữ liệu, thời lượng response, proxy behavior và yêu cầu client đều quan trọng. Một file JSON chỉ vài trăm byte có thể không đáng tiêu tốn CPU nén, dù JSON nói chung nén tốt.
+Do not decide purely from file extensions. Actual `Content-Type`, repetition, response latency, proxy behavior, and client support all matter. A tiny 300-byte JSON payload may not justify compression CPU even though JSON compresses well in general.
 
-## 5. Nén tại Tomcat Connector
+## 5. Compression at the Tomcat Connector
 
-Tomcat HTTP Connector hỗ trợ các cấu hình nén response, điển hình:
+Tomcat's HTTP Connector supports response compression attributes, typically:
 
-- **compression:** quyết định tắt/bật nén theo điều kiện; cần hiểu các mode của phiên bản đang chạy.
-- **compressionMinSize:** ngưỡng tối thiểu của nội dung được cân nhắc nén khi compression bật theo chính sách.
-- **compressibleMimeType:** danh sách media types được xem xét nén.
-- **noCompressionUserAgents:** hỗ trợ ngoại lệ theo User-Agent trong một số trường hợp tương thích.
-- **useSendfile:** cho phép tối ưu truyền file đủ điều kiện; có quan hệ quan trọng với compression.
+- **`compression`:** turns conditional compression off/on; verify modes supported by your version.
+- **`compressionMinSize`:** minimum content size considered for compression when enabled.
+- **`compressibleMimeType`:** list of media types eligible for compression.
+- **`noCompressionUserAgents`:** compatibility exclusions by User-Agent.
+- **`useSendfile`:** enables OS-level static file transfer optimization; interacts significantly with compression.
 
-Ví dụ **trích đoạn** server.xml cho Tomcat ở phía sau một reverse proxy nội bộ:
+Example `server.xml` **snippet** for Tomcat behind an internal reverse proxy:
 
 ~~~xml
 <Connector port="8080"
@@ -147,54 +147,54 @@ Ví dụ **trích đoạn** server.xml cho Tomcat ở phía sau một reverse pr
            useSendfile="true" />
 ~~~
 
-Đây không phải cấu hình Connector production hoàn chỉnh; còn cần timeout, connection limits, TLS termination/trusted proxy, logging, thread pool và network policy. Địa chỉ 127.0.0.1 chỉ thích hợp khi proxy nằm cùng network namespace/host; trong môi trường khác cần interface mạng nội bộ phù hợp.
+This is not a complete production Connector config; you still need timeouts, connection limits, TLS termination/trusted proxy rules, logging, thread pools, and network policies. `address="127.0.0.1"` fits only when the proxy shares the same network namespace/host; otherwise bind a proper private interface.
 
-### Cách đọc cấu hình
+### Reading the Configuration
 
-1. **compression=on**: Tomcat cân nhắc nén response khi đáp ứng điều kiện của Connector, client và content type.
-2. **compressionMinSize=2048**: ví dụ một ngưỡng 2.048 byte; không bảo đảm mọi response trên ngưỡng sẽ được gzip.
-3. **compressibleMimeType=...**: whitelist những kiểu media có lợi ích nén; phải dùng MIME thực mà server gửi.
-4. **useSendfile=true**: Tomcat có thể dùng sendfile cho file đủ điều kiện, và **một response phục vụ bằng sendfile thường không đi qua nén Connector theo đường thông thường**.
+1. **`compression=on`**: Tomcat evaluates compressing responses meeting Connector, client, and content-type rules.
+2. **`compressionMinSize=2048`**: illustrative 2,048-byte threshold; does not guarantee every response above 2,048 bytes gets gzipped.
+3. **`compressibleMimeType=...`**: allowlist of media types worth compressing; must match the exact MIME sent.
+4. **`useSendfile=true`**: Tomcat can serve eligible files via sendfile, and **responses served via sendfile typically bypass standard Connector compression**.
 
-Không xem compressionMinSize như giới hạn request body, multipart upload hoặc maxPostSize. Nó là chính sách **response compression**, không liên quan trực tiếp đến kích thước request mà Tomcat được phép nhận.
+Do not confuse `compressionMinSize` with request body limits, multipart uploads, or `maxPostSize`. It governs **response compression**, unrelated to incoming request sizes.
 
-### Những hiểu lầm thường gặp
+### Common Misconceptions
 
-- Bật compression trên Connector **không làm client chấp nhận gzip** nếu Accept-Encoding không hỗ trợ.
-- Nếu ứng dụng/Filter hoặc proxy đã tạo body có Content-Encoding, không được để tầng khác nén chồng tùy ý.
-- Nếu reverse proxy đang nén, việc bật thêm nén tại Tomcat có thể tạo CPU trùng lặp hoặc khiến cache variant khó kiểm soát.
-- Header Content-Type không thuộc whitelist có thể làm response không được nén dù nội dung là JSON có thể nén tốt.
-- Tomcat có thể không nén response nhỏ, streaming, đã nén, đặc biệt hoặc được phục vụ qua sendfile; cần xác minh bằng request thật.
-- Thay server.xml thường đòi hỏi restart đúng Tomcat instance; không mặc định redeploy WAR sẽ cập nhật Connector.
+- Enabling compression on the Connector **never forces clients to accept gzip** if `Accept-Encoding` omits it.
+- If an app/Filter or proxy already applied `Content-Encoding`, another layer must not compress on top arbitrarily.
+- If the reverse proxy compresses, also enabling compression on Tomcat can waste duplicate CPU or complicate cache variants.
+- A `Content-Type` missing from the allowlist skips compression even for highly compressible JSON.
+- Tomcat may skip compression on small, streaming, pre-compressed, special, or sendfile-served responses; verify with real requests.
+- Editing `server.xml` generally requires restarting that Tomcat instance; redeploying a WAR will not update Connector settings.
 
-Nếu cần nén một response nhất định, **ưu tiên hiểu behavior cuối-to-cuối** thay vì đặt mode ép nén trên toàn bộ traffic. Chế độ cưỡng ép nếu được một phiên bản hỗ trợ không phải cách khắc phục khi client không công bố khả năng giải mã.
+When a specific response needs compression, **understand end-to-end behavior** instead of using forced compression globally. Forced modes (where supported) cannot fix clients that do not advertise decoding support.
 
-## 6. Nén tại reverse proxy hay tại Tomcat?
+## 6. Compress at the Reverse Proxy or in Tomcat?
 
-Giả sử một request đi theo đường:
+Suppose a request travels:
 
 ~~~text
-Browser -- TLS --> CDN --> Nginx -- HTTP nội bộ --> Tomcat Connector --> Servlet
+Browser -- TLS --> CDN --> Nginx -- internal HTTP --> Tomcat Connector --> Servlet
 ~~~
 
-Có ít nhất ba nơi có thể áp dụng nén HTTP response:
+At least three places can apply HTTP response compression:
 
-| Nơi nén | Ưu điểm | Chi phí/rủi ro |
+| Compression layer | Pros | Costs / risks |
 |---|---|---|
-| **Tomcat Connector** | Có thể cấu hình đơn giản trong một instance; response từ Servlet và một số static resources cùng đi qua Connector | Dùng CPU JVM/origin, tương tác sendfile, phụ thuộc Connector và content type |
-| **Nginx/Ingress** | Có thể tách CPU nén khỏi JVM, quản lý cache và media type tại edge | Proxy có thể thành bottleneck; cần hiểu upstream Content-Encoding, buffering và cache |
-| **CDN/edge** | Nén gần user, hỗ trợ cache hit và phân phối băng thông toàn cầu | Cần chính sách cache key, purge, dữ liệu riêng tư và tính tương thích content coding |
+| **Tomcat Connector** | Simple single-instance setup; covers Servlets and eligible static assets | Uses JVM/origin CPU, interacts with sendfile, depends on Connector/MIME |
+| **Nginx/Ingress** | Offloads compression CPU from JVM, unifies edge caching/MIME rules | Proxy can bottleneck; must understand upstream `Content-Encoding`, buffering, caching |
+| **CDN/edge** | Compresses near users, pairs with edge cache hits and global delivery | Needs cache-key policies, purging, private-data rules, coding compatibility |
 
-Không có quy tắc “luôn nén tại Nginx” hoặc “luôn nén tại Tomcat”. Quyết định phụ thuộc:
+There is no universal rule to "always compress at Nginx" or "always compress at Tomcat". Decide based on:
 
-1. Tỷ lệ cache hit ở CDN và proxy.
-2. Hạ tầng nào đang dư hoặc thiếu CPU.
-3. Nơi TLS termination và HTTP protocol thực sự diễn ra.
-4. Loại nội dung, kích thước payload, độ trễ mạng và profile client.
-5. Khả năng phục vụ các variant gzip/br và quản lý Vary/ETag.
-6. Quy tắc bảo vệ response có chứa secret, cookie hoặc quyền truy cập.
+1. CDN and proxy cache hit ratios.
+2. Which tier has spare vs. constrained CPU.
+3. Where TLS termination and HTTP protocol upgrades actually occur.
+4. Content types, payload sizes, network RTT, and client profiles.
+5. Support for gzip/br variants and `Vary`/`ETag` handling.
+6. Protection rules for responses carrying secrets, cookies, or auth-gated data.
 
-### Ví dụ Nginx gzip ở proxy
+### Nginx Proxy Gzip Example
 
 ~~~nginx
 http {
@@ -212,7 +212,7 @@ http {
         listen 443 ssl;
         server_name app.example.com;
 
-        # Cần cấu hình TLS/certificate, security và các location khác.
+        # Require TLS/certificates, security, and other locations.
         location /orders/ {
             proxy_pass http://tomcat_orders;
             proxy_set_header Host $host;
@@ -222,21 +222,21 @@ http {
 }
 ~~~
 
-Đây là đoạn minh họa, không phải Nginx production config hoàn chỉnh. Nginx có logic riêng đối với version HTTP, kích thước body, cache, proxied responses và Content-Encoding. **gzip_types không nhất thiết quyết định mọi loại response được nén**; text/html có cách xử lý riêng. Kiểm tra tài liệu đúng phiên bản và thử bằng request thực.
+This is an illustrative snippet, not a full Nginx production config. Nginx applies its own rules for HTTP version, body size, caching, proxied responses, and existing `Content-Encoding`. **`gzip_types` alone does not control every type** (`text/html` is handled specially). Check your version's docs and test with real requests.
 
-Khi muốn **proxy chịu trách nhiệm nén**, có thể chủ động tắt compression trên Tomcat Connector cho đường backend, đồng thời kiểm tra proxy nhận response chưa nén để có thể chọn coding phù hợp. Không mặc định proxy luôn giải nén response đã được Tomcat gzip rồi nén sang br. Nếu CDN đã nén/cache ở ngoài cùng, hãy xác định liệu nén tại proxy có còn đáng giá.
+When **the proxy owns compression**, turn off compression on Tomcat's backend Connector so the proxy receives uncompressed bodies and picks the optimal coding. Never assume proxies decompress Tomcat's gzip just to re-compress to `br`. If a CDN already compresses and caches at the outermost edge, evaluate whether proxy compression adds value.
 
-### Không nén hai lần
+### Never Compress Twice
 
-Một response body đã gzip không nên lại bị gzip như nội dung thô lần hai rồi gửi với header chỉ khai báo một lớp encoding. Nếu hợp đồng yêu cầu nhiều lớp content coding, header phải phản ánh thứ tự, nhưng mô hình đó hiếm khi cần thiết cho web thông thường và rất dễ sai.
+An already-gzipped body must never be gzipped a second time while claiming only one encoding layer. Even though HTTP permits stacked codings in headers if ordered properly, ordinary web apps rarely need double compression and it breaks decoders easily.
 
-Quy tắc vận hành là: **một tầng chịu trách nhiệm áp content coding cuối cùng**, các tầng sau tôn trọng Content-Encoding, Accept-Encoding, Vary và policy riêng. Quan sát request cả ở đường trực tiếp backend và đường public trước khi chỉnh.
+Operational rule: **one layer owns final content coding**, while other layers respect `Content-Encoding`, `Accept-Encoding`, `Vary`, and security policies. Inspect both direct backend and public edge responses before changing settings.
 
-## 7. Tài nguyên tĩnh của Tomcat: DefaultServlet và WebResourceRoot
+## 7. Tomcat Static Resources: `DefaultServlet` and `WebResourceRoot`
 
-Tomcat thường dùng **DefaultServlet** cho nội dung tĩnh trong web application: HTML tĩnh, CSS, JavaScript, ảnh, font và file được phép phục vụ. Nó không phải lớp xử lý mọi response của Spring MVC/Jakarta Servlet; các URL được framework/controller map riêng có thể đi theo code path khác.
+Tomcat typically uses **`DefaultServlet`** to serve static web app files: static HTML, CSS, JavaScript, images, fonts, and permitted downloads. It does not handle every Spring MVC/Jakarta Servlet response; URLs mapped to framework/controller servlets take their own code paths.
 
-Ví dụ WAR:
+Example WAR:
 
 ~~~text
 orders.war
@@ -251,7 +251,7 @@ orders.war
     lib/
 ~~~
 
-Các URL tài nguyên công khai có thể là:
+Public resource URLs might be:
 
 ~~~text
 /orders/index.html
@@ -259,22 +259,22 @@ Các URL tài nguyên công khai có thể là:
 /orders/assets/styles.71aa02.css
 ~~~
 
-**WEB-INF và META-INF của web application không được phục vụ như file tĩnh công khai** theo quy tắc Servlet container. Mặt khác, file nằm trong thư mục assets công khai phải được coi là có thể tải từ HTTP; không để secret, file cấu hình nội bộ, source map nhạy cảm hoặc key ở đó.
+**`WEB-INF` and `META-INF` inside a web application are never served as public static files** per Servlet container rules. Conversely, anything inside public asset folders must be treated as downloadable over HTTP; never place secrets, internal config files, sensitive source maps, or keys there.
 
-### WebResourceRoot và việc tìm resource
+### `WebResourceRoot` and Resource Lookup
 
-Tomcat có hệ thống **Web Resources** để trừu tượng hóa tài nguyên nằm trong exploded WAR, WAR/JAR hoặc các nguồn bổ sung được cấu hình. DefaultServlet truy cập resource qua hệ thống này; container có thể cache một số metadata/nội dung ở lớp resource, giúp giảm chi phí đọc và kiểm tra filesystem nhiều lần.
+Tomcat uses **Web Resources** to abstract files inside exploded WARs, packaged WARs/JARs, and configured overlays. `DefaultServlet` reads files through this layer; the container can cache resource metadata/contents internally to avoid repeated filesystem checks and disk reads.
 
-Đây là **cache nội bộ Tomcat**, khác với trình duyệt/CDN:
+This is **Tomcat's internal cache**, distinct from browser/CDN caches:
 
-- Cache resource trong Tomcat vẫn yêu cầu request đến JVM.
-- Browser/CDN cache hit có thể không gửi request đến Tomcat.
-- Servlet vẫn có thể áp dụng HTTP headers, conditional GET, quyền và logic khác.
-- Nếu ứng dụng deploy lại, nội dung/cấu trúc resource thay đổi; invalidation phải theo lifecycle/context và cấu hình.
+- Tomcat's resource cache still requires requests to hit the JVM.
+- Browser/CDN cache hits avoid sending requests to Tomcat altogether.
+- Servlets still apply HTTP headers, conditional GETs, auth checks, and other logic.
+- When redeploying, resources change; invalidation follows Context lifecycle and cache settings.
 
-Đừng nhầm một file “có trong cache Tomcat” với “client sẽ không tải lại file”. Hai quyết định thuộc các lớp khác nhau.
+Never confuse "cached inside Tomcat" with "clients will not re-download the file". Those belong to completely different layers.
 
-### Ví dụ khai báo cache tài nguyên ở Context
+### Context Resource Cache Example
 
 ~~~xml
 <Context>
@@ -286,61 +286,61 @@ Tomcat có hệ thống **Web Resources** để trừu tượng hóa tài nguyê
 </Context>
 ~~~
 
-Đây là ví dụ khai báo Resources của Context, không phải cấu hình đủ cho mọi WAR. Các giá trị minh họa thường được hiểu theo quy ước tài liệu WebResourceRoot/Tomcat (ví dụ KiB cho các giới hạn dung lượng và milliseconds cho TTL); **phải xác minh đơn vị, giá trị hợp lệ và hỗ trợ của đúng phiên bản**. Không đặt nó vào Connector hay coi đây là Cache-Control của HTTP response.
+This is an example `Context` `Resources` block, not a complete config for every WAR. Illustrative values follow Tomcat `WebResourceRoot` conventions (e.g., KiB for size caps and milliseconds for TTL); **verify units, valid ranges, and version support**. Never put this inside `<Connector>`, and never mistake it for HTTP `Cache-Control`.
 
-Cache quá nhỏ có thể có hit rate thấp; cache quá lớn có thể chiếm RAM và gây cạnh tranh với Java heap/native buffers hoặc workload khác. Nếu static assets lớn, cân nhắc đưa chúng lên CDN/object storage thay vì cố giữ mọi file trong cache resource của Tomcat.
+Too small a cache lowers hit rates; too large a cache eats RAM and competes with Java heap/native buffers or other workloads. For large static assets, consider offloading them to a CDN/object storage rather than caching everything in Tomcat's resource cache.
 
-## 8. Tối ưu truyền file bằng sendfile
+## 8. Optimizing File Delivery with `sendfile`
 
-**Sendfile** là cơ chế của hệ điều hành/Connector cho phép chuyển nội dung file tới socket hiệu quả hơn trong những trường hợp phù hợp, có thể giảm số lần copy qua Java user space và tiết kiệm CPU. Nó đặc biệt đáng cân nhắc cho **file tĩnh đủ lớn** được phục vụ trực tiếp.
+**Sendfile** is an OS/Connector mechanism for transferring file contents to sockets efficiently in eligible cases, cutting copies through Java user space and saving CPU. It is particularly useful for **sufficiently large directly served static files**.
 
 ~~~mermaid
 flowchart TD
-    REQ["GET static asset"] --> S{"Có đủ điều kiện sendfile?"}
-    S -->|Có| K["Connector / OS file-to-socket path"]
-    S -->|Không| J["Đọc tài nguyên qua Java/Servlet path"]
+    REQ["GET static asset"] --> S{"Eligible for sendfile?"}
+    S -->|Yes| K["Connector / OS file-to-socket path"]
+    S -->|No| J["Read resource via Java/Servlet path"]
     K --> O["HTTP response"]
-    J --> G{"Có chính sách gzip phù hợp?"}
-    G -->|Có| Z["Content-Encoding: gzip"]
-    G -->|Không| I["Uncompressed body"]
+    J --> G{"Compression policy applies?"}
+    G -->|Yes| Z["Content-Encoding: gzip"]
+    G -->|No| I["Uncompressed body"]
     Z --> O
     I --> O
 ~~~
 
-Trong một số cấu hình, Tomcat DefaultServlet và Connector có thể phối hợp sử dụng sendfile cho file đủ điều kiện. Nhưng **sendfile và compression thường không đồng thời áp dụng trên cùng đường phục vụ một file**: nếu dùng sendfile, Connector có thể không chạy nén body theo cách thông thường.
+In supported configs, Tomcat `DefaultServlet` and Connectors collaborate to use sendfile on eligible files. However, **sendfile and compression usually do not run together on the same file path**: when sendfile handles a response, the Connector normally skips dynamic gzip compression.
 
-### Khi sendfile hợp lý
+### When Sendfile Makes Sense
 
-- Phục vụ ảnh/file binary hoặc asset tĩnh lớn mà không có lợi ích gzip đáng kể.
-- Muốn giảm CPU copy dữ liệu từ file qua JVM.
-- File đủ điều kiện trên filesystem và Connector/protocol đang dùng hỗ trợ.
-- Có công suất network/OS ổn định và cần tăng throughput của static downloads.
+- Serving images, binaries, or large static files that gain little from gzip.
+- Reducing CPU spent copying file bytes through the JVM.
+- Files sit on an eligible filesystem and the Connector/protocol supports sendfile.
+- Network/OS capacity is healthy and static download throughput needs a boost.
 
-### Khi sendfile không phù hợp hoặc không được chọn
+### When Sendfile Is Unsuitable or Bypassed
 
-- File đã được ứng dụng tạo động thay vì là resource đủ điều kiện.
-- Response yêu cầu transform/compression trong Java path.
-- Tính năng đang dùng một Connector/TLS implementation hoặc môi trường filesystem không hỗ trợ kiểu tối ưu đó.
-- File nhỏ hơn ngưỡng mà DefaultServlet/Connector quyết định dùng sendfile.
-- Một số loại range/response đặc biệt không đi theo đường sendfile đã tối ưu.
+- Content is dynamically generated by the app rather than an eligible static resource.
+- Responses require Java-path transforms or on-the-fly compression.
+- The active Connector, TLS implementation, or filesystem does not support that optimization.
+- Files fall below the size threshold where `DefaultServlet`/Connector triggers sendfile.
+- Special range/response cases fall outside the optimized sendfile path.
 
-Không suy ra rằng **bật useSendfile=true = mọi file đều dùng zero-copy**. Cách thực thi còn phụ thuộc protocol handler, TLS termination, hệ điều hành, đường đọc file và phiên bản Tomcat.
+Never assume **`useSendfile=true` means every file uses zero-copy**. Actual behavior depends on protocol handler, TLS termination, OS, resource storage path, and Tomcat version.
 
-### Kiểm thử tradeoff sendfile và gzip
+### Testing the Sendfile vs. Gzip Trade-Off
 
-Giả sử phục vụ một tập tin JavaScript 200 KiB:
+Suppose Tomcat serves a 200 KiB JavaScript bundle:
 
-1. Với sendfile, file có thể được gửi **không nén tại Tomcat**, tiêu thụ ít CPU chuyển dữ liệu nhưng dùng nhiều băng thông hơn.
-2. Với đường compression, có thể chuyển còn 60 KiB, giảm thời gian tải ở mạng chậm nhưng tăng CPU và buffering tại origin.
-3. Nếu file được CDN cache và nén sẵn gần user, chi phí CPU tại Tomcat có thể gần như không còn ở các cache hits.
+1. Via sendfile, Tomcat can send it **uncompressed**, using minimal transfer CPU but more bandwidth.
+2. Via compression, it shrinks to ~60 KiB, cutting load time on slow networks while adding origin CPU and buffering.
+3. If a CDN caches and compresses it near users, Tomcat CPU disappears on cache hits either way.
 
-Cách tốt nhất là đo file size/CPU/latency/throughput ở từng chế độ và xác minh response header. Không đổi useSendfile đồng loạt trên mọi service chỉ để sửa một file CSS không được gzip.
+Measure file size, CPU, latency, and throughput under each mode and inspect response headers. Never turn off `useSendfile` globally across services just because one CSS file wasn't gzipped.
 
-## 9. Precompressed assets và các phiên bản representation
+## 9. Precompressed Assets and Representation Variants
 
-Nếu static content được tạo ở thời điểm build, có thể tạo **file đã được nén trước** (ví dụ .gz hoặc .br) để tránh chi phí nén lặp lại ở mỗi request. Một số phiên bản Tomcat DefaultServlet hỗ trợ phục vụ precompressed resources theo cấu hình phù hợp; reverse proxy/CDN cũng thường hỗ trợ cơ chế tương đương.
+When static files are built ahead of time, you can emit **precompressed files** (such as `.gz` or `.br`) to avoid compressing repeatedly per request. Supporting versions of Tomcat `DefaultServlet` can serve precompressed resources when configured; reverse proxies/CDNs commonly support this too.
 
-Ví dụ artifact build:
+Example build artifacts:
 
 ~~~text
 assets/app.8c2d7f.js       # Identity representation
@@ -348,7 +348,7 @@ assets/app.8c2d7f.js.gz    # Gzip-compressed representation
 assets/app.8c2d7f.js.br    # Brotli-compressed representation
 ~~~
 
-Khi client chấp nhận gzip và server chọn file .gz, URL client vẫn nên là /assets/app.8c2d7f.js, còn response có:
+When a client accepts gzip and the server picks the `.gz` file, the client URL stays `/assets/app.8c2d7f.js`, while the response carries:
 
 ~~~http
 Content-Type: application/javascript
@@ -356,19 +356,19 @@ Content-Encoding: gzip
 Vary: Accept-Encoding
 ~~~
 
-Các nguyên tắc:
+Rules:
 
-- File identity và file compressed **phải tương ứng cùng nội dung/version**.
-- Phục vụ đúng Content-Encoding và MIME của tài nguyên gốc, không coi .gz là media type của JavaScript.
-- Tôn trọng Accept-Encoding, Vary, cache key và validators của từng variant.
-- Khi deploy asset mới, tạo lại mọi biến thể; không giữ .gz/.br cũ cạnh file identity mới.
-- Phải kiểm tra việc hỗ trợ precompressed của **Tomcat DefaultServlet đúng phiên bản**, cách khai báo và lựa chọn br/gzip/identity trước khi cấu hình.
+- Identity and compressed files **must match the exact same content/version**.
+- Serve the original resource's MIME type and `Content-Encoding`, never treating `.gz` as the media type of JavaScript.
+- Respect `Accept-Encoding`, `Vary`, cache keys, and per-variant validators.
+- Whenever deploying a new asset, regenerate all variants; never leave stale `.gz`/`.br` files beside a new identity file.
+- Verify **your exact Tomcat `DefaultServlet` version's** support, config syntax, and preference order across `br`/gzip/identity.
 
-Precompression không đồng nghĩa Tomcat Connector tự có Brotli encoder cho mọi dynamic response. Có thể **serving Brotli file đã nén sẵn** trong một hệ thống trong khi dynamic response của Connector chỉ dùng gzip. Đây là hai khả năng khác nhau.
+Precompression does not mean Tomcat Connector gains a built-in Brotli encoder for dynamic responses. You can **serve precompressed Brotli files** while Connector dynamic responses still use gzip. Those are two separate capabilities.
 
-### Ví dụ cấu hình DefaultServlet ở web.xml
+### Example `DefaultServlet` Config in `web.xml`
 
-Trong môi trường Tomcat hỗ trợ init-param này, có thể cấu hình DefaultServlet phục vụ precompressed static assets:
+In Tomcat versions supporting this init-param, `DefaultServlet` can serve precompressed static assets:
 
 ~~~xml
 <servlet>
@@ -382,11 +382,11 @@ Trong môi trường Tomcat hỗ trợ init-param này, có thể cấu hình De
 </servlet>
 ~~~
 
-Đây là một **đoạn cấu hình minh họa**, không phải web.xml hoàn chỉnh: cấu hình DefaultServlet/mapping còn phụ thuộc Context và web.xml toàn cục của Tomcat. Không thêm duplicate servlet declaration tùy tiện nếu ứng dụng đang kế thừa cấu hình default hoặc framework đã map đường tĩnh. Hãy đối chiếu init-param precompressed và định dạng file được hỗ trợ trên bản Tomcat cụ thể, kiểm thử cả request hỗ trợ và không hỗ trợ gzip/br.
+This is an **illustrative snippet**, not a complete `web.xml`: `DefaultServlet` definitions and mappings depend on Context and Tomcat's global `conf/web.xml`. Never add duplicate servlet declarations carelessly if inheriting defaults or if a framework already maps static paths. Verify `precompressed` init-param support and formats on your exact Tomcat version, testing both compressed-capable and identity-only requests.
 
-## 10. HTTP caching cho tài nguyên tĩnh
+## 10. HTTP Caching for Static Resources
 
-HTTP caching dùng các header trong response để client, browser hoặc CDN quyết định **lưu nội dung, dùng lại hay gửi yêu cầu kiểm tra phiên bản**. Hiệu năng tốt nhất đối với một asset phổ biến thường là **cache hit tại client/edge**, bởi request đó không phải đi qua toàn bộ Proxy → Tomcat → DefaultServlet.
+HTTP caching uses response headers so clients, browsers, or CDNs decide whether to **store responses, reuse them, or revalidate versions**. For popular assets, the fastest path is a **client/edge cache hit**, because the request never traverses Proxy → Tomcat → `DefaultServlet`.
 
 ~~~mermaid
 sequenceDiagram
@@ -397,27 +397,27 @@ sequenceDiagram
     E->>T: Cache miss -> GET asset
     T-->>E: 200 + Cache-Control + body
     E-->>B: 200 + body, cache response
-    Note over B,E: Lần tiếp theo trong freshness window
-    B->>E: GET asset (nếu browser chưa có fresh local copy)
-    E-->>B: Cache hit 200, không gọi Tomcat
+    Note over B,E: Next request within freshness window
+    B->>E: GET asset (if browser lacks a fresh local copy)
+    E-->>B: Cache hit 200, no call to Tomcat
 ~~~
 
-Nếu browser còn **fresh local copy**, nó thậm chí có thể không gửi network request. Nếu cache đã stale nhưng có validator, nó có thể gửi conditional request và nhận **304 Not Modified**. Các trường hợp này khác nhau về mức tiết kiệm CPU/băng thông.
+If the browser already holds a **fresh local copy**, it may skip the network request entirely. If cached content is stale yet has validators, it sends a conditional request and receives **304 Not Modified**. These cases save different amounts of CPU and bandwidth.
 
-### Những chỉ thị Cache-Control quan trọng
+### Key `Cache-Control` Directives
 
-| Chỉ thị | Ý nghĩa thực hành | Lưu ý |
+| Directive | Practical meaning | Notes |
 |---|---|---|
-| public | Response có thể được lưu trong shared caches theo điều kiện HTTP | Không dùng cho dữ liệu riêng tư nhạy cảm |
-| private | Cache chỉ cho private cache như browser lưu, shared cache không được lưu theo chỉ thị này | Chưa có nghĩa không lưu trên thiết bị |
-| no-cache | Cache có thể lưu nhưng phải revalidate trước khi dùng lại | **Không đồng nghĩa không lưu** |
-| no-store | Cache không được lưu response theo chính sách HTTP | Dùng cho dữ liệu nhạy cảm khi phù hợp |
-| max-age=3600 | Freshness lifetime 3.600 giây | Không có nghĩa file chắc chắn được giữ một giờ |
-| s-maxage=3600 | Freshness cho shared caches theo semantics HTTP | Không thay yêu cầu phân quyền |
-| immutable | Gợi ý representation không thay đổi trong freshness lifetime | Phù hợp asset có fingerprint nội dung |
-| must-revalidate | Khi stale phải xác minh, trừ các quy tắc/ngoại lệ được chuẩn cho phép | Không giống no-store |
+| `public` | Response may be stored in shared caches per HTTP rules | Never use for sensitive private data |
+| `private` | Only private caches (e.g., browser) may store, not shared caches | Does not mean zero local storage on the device |
+| `no-cache` | Caches may store, but must revalidate before reuse | **Does not mean "do not store"** |
+| `no-store` | Caches must not store the response per HTTP policy | Use for sensitive data when appropriate |
+| `max-age=3600` | Freshness lifetime of 3,600 seconds | Does not guarantee the file stays cached a full hour |
+| `s-maxage=3600` | Freshness for shared caches per HTTP semantics | Never replaces authorization checks |
+| `immutable` | Hints representation never changes within freshness lifetime | Suits content-fingerprinted assets |
+| `must-revalidate` | Once stale, must revalidate strictly per spec rules | Not the same as `no-store` |
 
-Một URL tĩnh versioned, immutable có thể được phục vụ với:
+A versioned, immutable static URL might return:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -427,13 +427,13 @@ ETag: "styles-71aa02"
 Vary: Accept-Encoding
 ~~~
 
-Nếu file **không có fingerprint/version trong URL** nhưng nội dung có thể đổi sau deploy, đặt cache lâu + immutable có thể khiến người dùng tiếp tục chạy bản cũ. Vì thế cache policy phải đi đôi với **chiến lược tên file**, không chỉ với phần mở rộng .css hoặc .js.
+If files **lack fingerprints/versions in their URL** yet change across deploys, long caching + `immutable` leaves users stuck on stale bundles. Cache policies must therefore pair with **filename versioning**, not just `.css` or `.js` extensions.
 
-### HTML entrypoint nên khác static assets
+### HTML Entrypoints Should Differ from Static Assets
 
-Một SPA có thể có index.html tham chiếu app.8c2d7f.js. Nếu index.html bị cache quá lâu mà không revalidate, browser có thể không biết bundle mới; ngược lại, nếu HTML được cập nhật ngay nhưng asset cũ bị xóa quá sớm, các tab còn mở có thể nhận 404 khi tải lazy chunks.
+An SPA's `index.html` references `app.8c2d7f.js`. Caching `index.html` too long without revalidation prevents browsers from discovering new bundles; conversely, updating HTML immediately while deleting old assets too soon causes 404s when open tabs load lazy chunks.
 
-Một thiết kế tham khảo:
+Reference design:
 
 ~~~text
 /orders/index.html
@@ -446,20 +446,20 @@ Một thiết kế tham khảo:
   Cache-Control: private, no-store
 ~~~
 
-- **index.html:** có thể được lưu nhưng browser/cache phải revalidate để biết bản mới.
-- **Hashed assets:** có URL mới mỗi khi nội dung đổi, nên có thể cache lâu và giữ asset cũ trong một thời gian đủ cho client hiện hữu.
-- **API có dữ liệu tài khoản:** không nên đưa vào shared cache; ví dụ chọn no-store khi thông tin nhạy cảm.
+- **`index.html`:** stored by caches, yet must revalidate to pick up new releases.
+- **Hashed assets:** get a new URL whenever bytes change, allowing long caching while retaining old assets long enough for active tabs.
+- **Account APIs:** excluded from shared caches; e.g., `no-store` for sensitive personal data.
 
-Các header trên thể hiện **chính sách**, không phải cấu hình mặc định bảo đảm Tomcat sẽ tự sinh. Cần thực thi bằng Servlet/Filter, ExpiresFilter, reverse proxy/CDN hoặc cơ chế framework phù hợp.
+These headers represent **policy**, not defaults Tomcat generates automatically. Enforce them via Servlets/Filters, `ExpiresFilter`, reverse proxies/CDNs, or framework settings.
 
-## 11. ETag, Last-Modified và HTTP 304
+## 11. `ETag`, `Last-Modified`, and HTTP 304
 
-Hai header validator phổ biến:
+Two common validator headers:
 
-- **ETag**: định danh phiên bản representation theo một cơ chế server xác định. Có **strong** và **weak** validators.
-- **Last-Modified**: thời điểm tài nguyên được sửa đổi, có độ phân giải giới hạn và không hoàn toàn tương đương hash nội dung.
+- **`ETag`**: identifies a representation version using a server-defined mechanism. Comes in **strong** and **weak** forms.
+- **`Last-Modified`**: timestamp of last resource change; limited time resolution and not equivalent to a content hash.
 
-Ví dụ lần đầu:
+First request:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -471,7 +471,7 @@ Cache-Control: no-cache
 body { font-family: sans-serif; }
 ~~~
 
-Lần sau client revalidate:
+Subsequent client revalidation:
 
 ~~~http
 GET /orders/assets/styles.css HTTP/1.1
@@ -479,7 +479,7 @@ Host: app.example.com
 If-None-Match: "css-71aa02"
 ~~~
 
-Nếu representation vẫn khớp validator, server có thể trả:
+If the representation still matches the validator, the server returns:
 
 ~~~http
 HTTP/1.1 304 Not Modified
@@ -487,23 +487,23 @@ ETag: "css-71aa02"
 Cache-Control: no-cache
 ~~~
 
-**304 không phải cache hit không tốn CPU**: request vẫn có thể đi tới Tomcat để kiểm tra metadata/ETag, nhưng body representation lớn không cần gửi lại. Một browser fresh-cache hit không cần network thường tiết kiệm hơn nữa. CDN có thể thực hiện revalidation với origin theo chính sách riêng.
+**304 is not a zero-CPU cache hit**: requests can still hit Tomcat to check metadata/`ETag`, merely skipping sending the large body. A browser fresh-cache hit avoiding network calls entirely saves much more. CDNs also handle origin revalidation per their own rules.
 
-### ETag và content-encoded variants
+### `ETag` and Content-Encoded Variants
 
-gzip representation và identity representation có **byte khác nhau**. Validator, Content-Encoding và Vary phải được quản lý nhất quán theo semantics HTTP. Đặc biệt, một **strong ETag** không nên được dùng như thể hai representation có byte khác nhau là byte-for-byte identical. Tomcat/proxy hoặc framework có thể sinh ETag khác nhau hoặc xử lý yếu/strong validators theo cách được chuẩn cho phép.
+Gzip and identity representations have **different bytes**. Validators, `Content-Encoding`, and `Vary` must stay consistent with HTTP semantics. In particular, **strong `ETag`s** must not treat two byte-different representations as byte-for-byte identical. Tomcat/proxies or frameworks may generate distinct `ETag`s or handle weak/strong validators per specification.
 
-Nếu cache có dấu hiệu gửi sai variant (ví dụ client không hỗ trợ gzip nhưng nhận body gzip), kiểm tra **Content-Encoding, Vary, ETag, cache key và tầng sinh response**, không chỉ mở Java code.
+If a cache serves the wrong variant (e.g., an identity-only client receives gzipped bytes), inspect **`Content-Encoding`, `Vary`, `ETag`, cache keys, and which layer produced the response** rather than looking only at Java code.
 
-### Conditional request và tài nguyên đã thay đổi
+### Conditional Requests and Updated Resources
 
-Khi ứng dụng deploy bản mới hoặc asset đổi, server có thể trả 200 cùng body và validator mới thay vì 304. Nếu tiếp tục nhận 304 cho nội dung đã đổi, có khả năng validator không được cập nhật, cache metadata sai hoặc route đang tới instance khác phiên bản. Kiểm tra build hash/ETag theo từng node.
+After deploying new code or updated assets, the server should return 200 with the new body and validator instead of 304. If clients keep receiving 304 for changed content, validators failed to update, cache metadata is stale, or traffic hits nodes running mixed versions. Compare build hashes/`ETag`s per node.
 
-## 12. Sử dụng ExpiresFilter cho cache headers của static content
+## 12. Using `ExpiresFilter` for Static Content Cache Headers
 
-Tomcat cung cấp **ExpiresFilter** để áp dụng expiration/cache headers theo loại content và điều kiện cấu hình phù hợp. Cách tiếp cận này hữu ích khi muốn quản lý cache behavior trên web application mà chưa muốn đẩy toàn bộ ra proxy/CDN.
+Tomcat includes **`ExpiresFilter`** to emit expiration/cache headers based on content type and config rules. This helps manage caching inside the web app before offloading everything to a proxy/CDN.
 
-Ví dụ fragment trong web.xml của một ứng dụng:
+Example fragment in an application's `web.xml`:
 
 ~~~xml
 <filter>
@@ -525,42 +525,42 @@ Ví dụ fragment trong web.xml của một ứng dụng:
 </filter-mapping>
 ~~~
 
-Đây là cấu hình minh họa cho một route public assets. **ExpiresFilter không tự tạo filename fingerprint** và không nhất thiết đặt chỉ thị immutable, nên không lấy ví dụ này làm một hệ thống cache-busting hoàn chỉnh. Một tháng cũng chỉ là ví dụ để thấy syntax; với assets versioned có thể cần thời hạn khác, còn tài nguyên không versioned cần revalidation chặt hơn.
+This snippet illustrates a public assets route. **`ExpiresFilter` does not add filename fingerprints** and does not automatically set `immutable`, so it is not a complete cache-busting solution by itself. One month is just a syntax example; versioned assets can take longer TTLs, whereas unversioned resources need stricter revalidation.
 
-### Các điểm cần kiểm tra
+### Items to Verify
 
-1. MIME thực mà DefaultServlet hoặc framework trả có khớp ExpiresByType không?
-2. Đường /assets/* có đúng mapping và Context path (pattern tương đối với context) không?
-3. Có filter/framework/proxy khác ghi đè Cache-Control/Expires không?
-4. File chứa dữ liệu riêng tư có vô tình được đặt dưới /assets/* và nhận cache public không?
-5. Có Content-Encoding và Vary phù hợp khi nén variant không?
-6. Khi deploy mới, URL file được đổi tên theo fingerprint hay vẫn dùng URL cũ?
+1. Does the actual MIME returned by `DefaultServlet` or the framework match `ExpiresByType`?
+2. Does `/assets/*` match Context-relative paths and mappings properly?
+3. Does another Filter, framework, or proxy overwrite `Cache-Control`/`Expires`?
+4. Could private files accidentally sit under `/assets/*` and receive public cache headers?
+5. Are `Content-Encoding` and `Vary` properly set on compressed variants?
+6. When deploying updates, do asset URLs change via fingerprints rather than reusing old URLs?
 
-Trên một số hệ thống, quy tắc ở Nginx/CDN hoặc app framework là lựa chọn đơn giản hơn; nên chọn **một nơi có ownership rõ** để kiểm soát HTTP cache policy.
+On many stacks, rules in Nginx/CDN or the app framework are simpler; choose **one clear owner** for HTTP caching policy.
 
-## 13. Tách cache của Tomcat khỏi cache của proxy/CDN
+## 13. Separating Tomcat's Cache from Proxy/CDN Caches
 
-| Cache | Đơn vị cache | Lợi ích | Khi nào sai lệch xuất hiện? |
+| Cache | Cached unit | Benefit | When inconsistencies arise |
 |---|---|---|---|
-| Tomcat WebResource cache | Resource metadata/content bên trong một Context | Giảm tra cứu và I/O resource | Deploy/thay file, TTL, cache memory pressure |
-| Application data cache | Object hoặc kết quả nghiệp vụ | Giảm database/downstream work | Invalidation, data freshness, tenant isolation |
-| Reverse proxy cache | HTTP response representation theo cache key | Giảm request vào Tomcat | Cookie/Authorization, Vary, route và key |
-| CDN/edge cache | HTTP response ở vùng gần client | Giảm origin load và RTT | Purge, stale, variant, vùng địa lý |
-| Browser HTTP cache | Representation lưu tại client | Tránh network roundtrip | Cache policy và URL không versioned |
+| Tomcat `WebResource` cache | Resource metadata/content inside one Context | Cuts lookup and resource I/O | Redeploys/file updates, TTL, cache memory pressure |
+| Application data cache | Objects or business computation results | Cuts DB/downstream work | Invalidation, freshness, tenant isolation |
+| Reverse proxy cache | HTTP response representation by cache key | Cuts requests hitting Tomcat | `Cookie`/`Authorization`, `Vary`, routes and keys |
+| CDN/edge cache | HTTP response near clients | Cuts origin load and RTT | Purging, stale variants, regional differences |
+| Browser HTTP cache | Representation stored at client | Eliminates network roundtrips | Cache policy and unversioned URLs |
 
-Ví dụ một file CSS được browser cache suốt một năm: không cần request tới Tomcat trong freshness window, dù Tomcat đã cấu hình WebResource cache 5 giây hay 5 phút. Ngược lại, mỗi lần browser gửi lại một request conditional, Tomcat có thể dùng cache nội bộ để kiểm tra tài nguyên nhanh hơn nhưng vẫn phải xử lý HTTP.
+For example, a CSS file cached by the browser for one year triggers zero requests to Tomcat during its freshness window—regardless of whether Tomcat's `WebResource` cache is 5 seconds or 5 minutes. Conversely, when browsers send conditional requests, Tomcat's internal cache speeds up metadata checks while still processing HTTP requests.
 
-Không tạo cùng một tên metric “cache_hit” cho mọi lớp mà thiếu nhãn. Cache hit tại CDN có ý nghĩa về origin request rate khác cache hit nội bộ của Tomcat.
+Never lump all layers under one unlabeled metric named `cache_hit`. A CDN cache hit impacts origin request rate completely differently from Tomcat's internal resource cache hit.
 
-### Shared cache và dữ liệu cá nhân
+### Shared Caches and Personal Data
 
-Nội dung HTML/JSON gắn với một user, session, role hoặc tenant cần policy phù hợp. **Không** chỉ dựa vào việc file được phục vụ bởi DefaultServlet để kết luận có thể cache public: một tài nguyên tĩnh có thể là file được tạo riêng cho một user hoặc chứa secret.
+HTML/JSON tied to a user, session, role, or tenant needs appropriate policies. **Never** assume a file is publicly cacheable just because `DefaultServlet` served it: a static file could be generated per user or hold secrets.
 
-Nếu response có Authorization hoặc Set-Cookie, shared caches cần xử lý đúng HTTP caching rules và chính sách riêng của tổ chức. Đừng tùy tiện đặt public để “tăng cache hit” cho tài nguyên có quyền. Hãy kiểm thử hai user/tenant khác nhau, chứng minh không có trường hợp trả dữ liệu chéo người dùng.
+When responses involve `Authorization` or `Set-Cookie`, shared caches must follow HTTP caching rules and organizational security policy. Never force `public` just to "boost cache hits" on authorized routes. Always test with two distinct users/tenants to prove zero cross-user leakage.
 
-## 14. Chiến lược đặt tên và triển khai static assets
+## 14. Static Asset Naming and Deployment Strategy
 
-Một mẫu phổ biến cho ứng dụng web hiện đại là **content-hashed filenames**:
+A standard pattern for modern web apps is **content-hashed filenames**:
 
 ~~~text
 Build v1:
@@ -572,33 +572,33 @@ Build v2:
   app.a91c33.js
 ~~~
 
-Khi asset bytes thay đổi, tên file cũng đổi. Browser có thể giữ cache cũ mà không gây nhầm với bản mới. Điều này đem lại:
+When asset bytes change, the filename changes too. Browsers keep old cached files without colliding with new versions, giving:
 
-- Cache-Control max-age dài hơn mà vẫn có khả năng cập nhật frontend.
-- Ít request hoặc 304 tới origin hơn.
-- Phân biệt rõ deployment nào tạo ra file nào khi điều tra lỗi.
-- Có thể đưa assets lên CDN hoặc object storage mà không cần Tomcat tạo lại.
+- Long `Cache-Control` `max-age` without blocking frontend updates.
+- Fewer origin requests and fewer 304s.
+- Clear identification of which build produced which file during debugging.
+- Easy offloading of assets to CDNs or object storage independent of Tomcat restarts.
 
-### Quy trình rollout an toàn
+### Safe Rollout Sequence
 
-1. Build HTML và static asset bundle cùng version.
-2. Upload/deploy **assets mới trước**, giữ assets cũ còn truy cập được một thời gian.
-3. Đảm bảo mỗi node/CDN route tới assets của phiên bản cần thiết.
-4. Sau đó xuất bản HTML mới tham chiếu tên hash mới.
-5. Kiểm tra browser reload, tab mở lâu, lazy-loaded chunks và rollback.
-6. Chỉ xóa assets cũ theo chính sách retention/cache TTL và nhu cầu client thực tế.
+1. Build HTML and hashed asset bundles from the same version.
+2. Upload/deploy **new assets first**, keeping old assets reachable for a transition window.
+3. Verify every node/CDN routes to the required asset versions.
+4. Then publish the new HTML referencing the new hashed filenames.
+5. Verify browser reloads, long-lived tabs, lazy-loaded chunks, and rollback behavior.
+6. Remove old assets only according to retention/cache TTL policies and real client needs.
 
-**Không dùng một URL bất biến cho nội dung đã thay đổi nhưng gắn immutable một năm.** Và không thực hiện “purge toàn CDN” như phương án thường xuyên cho mọi release nếu có thể xây dựng URL versioned.
+**Never keep one unchanging URL for updated content while tagging it `immutable` for a year.** Nor should you rely on "purging the whole CDN" every release when versioned URLs avoid that risk.
 
-### Source map và file nội bộ
+### Source Maps and Internal Files
 
-Các file .map giúp debug frontend nhưng có thể tiết lộ code, cấu trúc đường dẫn hoặc chuỗi nội bộ. Không mặc định đưa production source maps vào webroot công khai nếu chính sách bảo mật không cho phép; có thể gửi source maps riêng vào hệ thống error tracking được bảo vệ. Cũng tránh phục vụ .env, backup WAR, credential file hoặc metadata nhạy cảm như một static asset.
+`.map` files aid frontend debugging yet expose source code, directory structure, and internal strings. Never publish production source maps in public webroots unless security policy allows it; upload them privately to protected error-tracking systems instead. Also ensure `.env`, backup WARs, credential files, and sensitive metadata are never served as static assets.
 
-## 15. HTTP Range, download lớn và media streaming
+## 15. HTTP Ranges, Large Downloads, and Media Streaming
 
-Tải xuống một file binary lớn hoặc video thường cần **Range requests**, giúp client tải một phần file và tiếp tục khi đứt mạng. HTTP server có thể trả **206 Partial Content** với Content-Range và những headers liên quan khi chấp nhận range.
+Downloading large binaries or videos often relies on **Range requests**, letting clients fetch byte slices and resume after disconnects. HTTP servers reply **`206 Partial Content`** with `Content-Range` and related headers when ranges are accepted.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~http
 GET /orders/files/manual.pdf HTTP/1.1
@@ -606,7 +606,7 @@ Host: app.example.com
 Range: bytes=0-1023
 ~~~
 
-Một response partial có thể có:
+Partial response:
 
 ~~~http
 HTTP/1.1 206 Partial Content
@@ -618,147 +618,147 @@ Content-Type: application/pdf
 [1024 bytes of the selected representation]
 ~~~
 
-**Range và nén cùng lúc cần đặc biệt cẩn trọng**: các byte ranges áp dụng theo semantics của representation được chọn; nén làm thay đổi byte layout và length. Vì vậy không tự gắn gzip vào mọi 206 rồi giả định client resume đúng. Tomcat/DefaultServlet và proxy có thể có cách xử lý riêng; luôn kiểm thử resume/download và Content-Range.
+**Combining Range requests with compression requires extreme care**: byte ranges index the selected representation's bytes, while compression alters byte layout and length. Never slap gzip onto every 206 expecting clients to resume cleanly. Tomcat/`DefaultServlet` and proxies handle ranges specifically; always test resume/download behavior and `Content-Range`.
 
-Đối với file lớn đã nén hoặc media, ưu tiên một lớp delivery có hỗ trợ range, caching và streaming tốt hơn là ép gzip tại Tomcat chỉ để giảm header Content-Length. Nếu file yêu cầu authentication/authorization, phải kiểm tra **quyền trên mỗi request download**, kể cả range requests.
+For large compressed archives or media, use a delivery layer designed for ranges, caching, and streaming rather than forcing dynamic gzip in Tomcat. When files require authentication/authorization, enforce **authorization on every download request**, including subsequent range requests.
 
-## 16. Bảo mật khi nén và cache
+## 16. Security in Compression and Caching
 
-Tối ưu HTTP không được làm giảm kiểm soát dữ liệu, nhất là với ứng dụng Tomcat dùng HttpSession, cookie hoặc trả JSON theo tài khoản.
+HTTP optimizations must never weaken data boundaries, especially in Tomcat apps using `HttpSession`, cookies, or user-scoped JSON.
 
-### Compression side channel
+### Compression Side Channels
 
-Nén có thể làm độ dài ciphertext thay đổi tùy mức lặp giữa dữ liệu do attacker điều khiển và dữ liệu bí mật nằm trong cùng response. Trong một số điều kiện, việc đo độ dài nhiều response HTTPS đã nén có thể tạo **compression side channel** (ví dụ nhóm kỹ thuật thường được nhắc đến cùng BREACH).
+Compression makes ciphertext lengths vary with repetition between attacker-controlled input and secrets inside the same response. Under certain conditions, measuring compressed HTTPS response lengths creates a **compression side channel** (such as techniques associated with BREACH).
 
-Điều này không có nghĩa “HTTPS + gzip luôn không an toàn” hoặc “mọi response phải tắt nén”. Cần đánh giá:
+This does not mean "HTTPS + gzip is always unsafe" or "disable compression everywhere". Evaluate:
 
-1. Response có chứa secret/token/CSRF value phản chiếu cùng nội dung attacker kiểm soát không?
-2. Attacker có thể tạo nhiều response tương tự và quan sát độ dài ciphertext không?
-3. Secret có thay đổi đủ thường xuyên và có bị đưa vào representation không?
-4. Có biện pháp giảm rủi ro như tách secret khỏi nội dung có input attacker, không phản chiếu token, randomization phù hợp và kiểm soát tần suất không?
+1. Does the response reflect secrets/tokens/CSRF values alongside attacker-controlled input?
+2. Can an attacker trigger many similar responses and observe ciphertext lengths?
+3. Does the secret rotate frequently enough, or can it be kept out of the representation?
+4. Can mitigations separate secrets from attacker-controlled content, avoid token reflection, apply proper randomization, and limit request rates?
 
-Nếu điều kiện rủi ro tồn tại, cân nhắc **tắt HTTP compression cho response nhạy cảm có đặc tính đó** hoặc thiết kế response để không trộn bí mật với dữ liệu do attacker kiểm soát. Chỉ tắt nén trên cả ứng dụng mà không phân tích có thể gây tăng băng thông không cần thiết và không loại bỏ mọi loại side channel khác.
+Where risk applies, consider **disabling HTTP compression on those sensitive responses** or redesigning payloads not to mix secrets with attacker-controlled input. Turning compression off app-wide without analysis wastes bandwidth without fixing other side channels.
 
-### Cache poisoning và lộ dữ liệu chéo user
+### Cache Poisoning and Cross-User Data Leaks
 
-Một proxy/CDN có thể vô tình cache một response có dữ liệu user A rồi phục vụ cho user B nếu cache key và caching policy sai. Những yếu tố cần kiểm tra:
+A proxy/CDN can accidentally cache user A's response and serve it to user B if cache keys and caching rules are misconfigured. Check:
 
-- Response phụ thuộc Cookie, Authorization, role, language, tenant hoặc Host.
-- Cache key có bao gồm những yếu tố **thực sự làm thay đổi representation** không?
-- Có được phép shared-cache response theo HTTP caching semantics và policy tổ chức không?
-- Có cache rule ép public cho toàn bộ /orders/ mà vô tình bao gồm /orders/api/account không?
-- Có dùng Vary đúng cho Accept-Encoding và những header liên quan không?
-- Có khả năng attacker điều khiển header/URL để tạo một cached response độc hại không?
+- Does the response depend on `Cookie`, `Authorization`, role, language, tenant, or `Host`?
+- Does the cache key include every input **that actually alters the representation**?
+- Is shared caching permitted by HTTP caching semantics and organizational policy?
+- Does a broad rule force public caching on `/orders/*` and inadvertently catch `/orders/api/account`?
+- Is `Vary` applied properly for `Accept-Encoding` and other relevant headers?
+- Could an attacker manipulate headers/URLs to poison a cached response?
 
-Không dựa vào việc response “không có Set-Cookie” để kết luận nó public. Một JSON response có thể chứa dữ liệu user dù không tự thiết lập cookie mới.
+Never assume a response is public just because it lacks `Set-Cookie`. JSON responses can carry private user data without setting new cookies.
 
-### Static resource path và quyền truy cập
+### Static Resource Paths and Access Control
 
-DefaultServlet chỉ nên phục vụ những tài nguyên công khai được triển khai đúng cấu trúc. Hãy bảo đảm:
+`DefaultServlet` should serve only intended public resources. Verify:
 
-- Không xuất bản các file bí mật trong static folder hoặc source maps theo chính sách cấm.
-- Không vô tình bật directory listing trong production nếu không có nhu cầu.
-- Không ánh xạ storage upload của user thành webroot public khi thiếu kiểm tra quyền.
-- Không coi extension file là đủ để kiểm tra nội dung và Content-Type.
-- Có Content-Disposition và MIME policy phù hợp cho download nếu rủi ro nội dung thực thi trong browser.
-- Cấu hình rewrite ở proxy không mở quyền truy cập tới path khác với route được thiết kế.
+- No secret files or restricted source maps sit in public static folders.
+- Directory listings are disabled in production unless explicitly required.
+- User-uploaded storage is never mapped directly into public webroots without authorization checks.
+- File extensions alone are never trusted for content validation or `Content-Type`.
+- `Content-Disposition` and MIME policies protect browsers from executing untrusted uploaded content.
+- Proxy rewrite rules cannot expose paths outside intended routes.
 
-Caching và sendfile là **tối ưu sau bước kiểm tra quyền**, không phải một lối đi tắt bỏ qua authorization.
+Caching and sendfile are **optimizations applied after authorization**, never shortcuts bypassing access checks.
 
-## 17. Mô hình chi phí: tiết kiệm băng thông đổi lấy CPU
+## 17. Cost Model: Trading Bandwidth for CPU
 
-Một bài toán hiệu năng nên tính theo **tải và phân phối kích thước response**, không chỉ theo một file.
+Evaluate performance against **load and response-size distributions**, not a single file.
 
-Giả sử endpoint JSON trung bình:
+Suppose an average JSON endpoint shows:
 
 ~~~text
 Response identity:       180 KiB
 Response gzip:            45 KiB
-Tiết kiệm:               135 KiB / response
-Tải tại origin:          300 response/giây
-CPU nén bổ sung:           0,6 ms CPU / response
+Savings:                 135 KiB / response
+Origin load:             300 responses/second
+Extra compression CPU:   0.6 ms CPU / response
 ~~~
 
-Về dung lượng mạng trước khi tính overhead:
+Network savings before protocol overhead:
 
 ~~~text
-135 KiB x 300/s = 40.500 KiB/s
-               ~= 39,55 MiB/s
+135 KiB x 300/s = 40,500 KiB/s
+               ~= 39.55 MiB/s
 ~~~
 
-Về công suất CPU:
+CPU cost:
 
 ~~~text
-0,6 ms CPU x 300/s = 180 ms CPU / s
-                   = 0,18 CPU core trung bình
+0.6 ms CPU x 300/s = 180 ms CPU / s
+                   = 0.18 CPU cores average
 ~~~
 
-Kết quả nghe có lợi: tiết kiệm khoảng 39,6 MiB/s với 0,18 core. Nhưng đó chỉ là ví dụ số học. **CPU mỗi response không phải hằng số**: phụ thuộc nội dung, library, JDK, tốc độ nén, kích thước buffer, concurrency, tải GC và đường phục vụ file.
+That trade-off looks favorable: saving ~39.6 MiB/s for 0.18 CPU cores. Yet this is strictly arithmetic. **CPU per response is not constant**: it depends on payload content, compression library, JDK, compression level, buffer sizes, concurrency, GC load, and delivery path.
 
-Đặc biệt, nếu CDN cache hit 95%, chỉ còn 5% request phải tới origin, phép tính CPU/băng thông tại Tomcat sẽ khác hoàn toàn. Cần đo **origin request rate thực**, không lấy số page views hoặc request client trước CDN thay thế.
+Crucially, with a 95% CDN cache hit ratio, only 5% of requests hit origin, completely changing Tomcat's CPU/bandwidth math. Always use **actual origin request rates**, not pre-CDN page views or client hits.
 
-### Thông số cần đo khi bật gzip
+### What to Measure When Enabling Gzip
 
-- Phân phối **Content-Type và response size** theo route.
-- Phân phối ratio gzip/identity theo kích thước, không chỉ một mẫu.
-- Process CPU time/second, throttling, GC và heap/allocations.
-- TTFB, p95/p99 response latency và throughput ở cùng mức request/s.
-- Egress bytes tại Tomcat, proxy và CDN; chúng có thể khác nhau do cache hit.
-- Cache hit ratio, 304 ratio và thời gian revalidation.
-- Tỷ lệ client không hỗ trợ gzip/br hoặc request range/streaming.
+- Distribution of **`Content-Type` and response sizes** per route.
+- Gzip/identity ratio distribution across sizes, not a single sample.
+- Process CPU time/second, throttling, GC, and heap/allocations.
+- TTFB, p95/p99 response latency, and throughput at identical RPS.
+- Egress bytes at Tomcat, proxy, and CDN (which differ due to cache hits).
+- Cache hit ratio, 304 ratio, and revalidation overhead.
+- Share of clients without gzip/br support or issuing range/streaming requests.
 
-Nếu CPU đã bão hòa, compression có thể làm giảm request/s bền vững; lúc đó nén tại proxy/CDN hoặc precompressed asset có thể tốt hơn. Nếu băng thông là nút thắt và CPU còn dư, gzip ở origin có thể là lựa chọn hợp lý.
+If CPU is already saturated, origin compression can reduce sustainable RPS; offloading compression to proxies/CDNs or using precompressed assets may work better. If bandwidth is scarce and CPU has headroom, origin gzip can be worthwhile.
 
-## 18. Phương pháp benchmark công bằng
+## 18. Fair Benchmarking Methodology
 
-Để so sánh hai cấu hình, giữ các yếu tố khác ổn định:
+To compare two configurations, hold other factors steady:
 
-| Yếu tố | Vì sao cần giữ ổn định? |
+| Factor | Why hold it steady? |
 |---|---|
-| Số request/s hoặc concurrency | Không so CPU ở 100 rps với CPU ở 1.000 rps rồi quy kết cho gzip |
-| Payload và media type | Response dễ nén và khó nén tạo kết quả rất khác |
-| Cache state | Browser/CDN hit có thể bỏ qua Tomcat hoàn toàn |
-| JDK/Tomcat/proxy version | Thay implementation làm thay nhiều yếu tố ngoài nén |
-| TLS/HTTP version | HTTP/1.1 vs HTTP/2 và TLS termination có chi phí khác |
-| CPU quota, memory limit, node placement | Cgroup throttling hoặc noisy neighbors làm sai so sánh |
-| Keep-alive và connection pool | Nhiều TCP/TLS handshake làm tăng CPU không do gzip |
-| OS page cache và disk I/O | File lạnh vs file nóng tạo chênh lệch sendfile/static |
-| Logging/debug verbosity | DEBUG log có thể tiêu tốn CPU/disk rất lớn |
-| Warm-up/JIT/GC | Java throughput thay đổi sau khi ứng dụng warm-up |
+| Requests/s or concurrency | Never compare CPU at 100 rps against CPU at 1,000 rps and blame gzip |
+| Payloads and media types | Compressible vs. incompressible payloads behave vastly differently |
+| Cache state | Browser/CDN hits can skip Tomcat entirely |
+| JDK/Tomcat/proxy versions | Changing implementations alters many things besides compression |
+| TLS/HTTP versions | HTTP/1.1 vs. HTTP/2 and TLS termination carry different costs |
+| CPU quota, memory limits, placement | Cgroup throttling or noisy neighbors skew comparisons |
+| Keep-alive and connection pools | Extra TCP/TLS handshakes add CPU unrelated to gzip |
+| OS page cache and disk I/O | Cold vs. warm files skew sendfile/static tests |
+| Logging/debug verbosity | `DEBUG` logging can burn huge CPU/disk |
+| Warm-up/JIT/GC | Java throughput shifts once warmed up |
 
-Một quy trình thực hành:
+Practical workflow:
 
-1. Chọn các route đại diện: HTML, CSS/JS hashed, JSON lớn/nhỏ, ảnh, download và API nhạy cảm.
-2. Đo baseline ở mức tải ổn định với nén hiện tại; ghi process CPU, egress bytes, p95/p99 và cache hit.
-3. Chỉ thay **một biến**: bật gzip ở Connector hoặc chuyển gzip sang proxy, hoặc thay sendfile/caching policy.
-4. Warm up ứng dụng và cache theo kịch bản đã thiết kế.
-5. Chạy tải lặp lại nhiều lượt, thu metrics trong cùng cửa sổ và chú ý phương sai.
-6. Tách phép thử **cache miss** và **cache hit**; đừng gộp chúng thành một điểm số không rõ.
-7. So sánh correctness: body sau giải mã, headers, MIME, Vary, ETag, auth, range, cache invalidation.
-8. Nếu có lợi thật và không gây hại, rollout canary rồi kiểm tra production telemetry.
+1. Pick representative routes: HTML, hashed CSS/JS, large/small JSON, images, downloads, and sensitive APIs.
+2. Measure a baseline at steady load with current compression; record process CPU, egress bytes, p95/p99, and cache hits.
+3. Change **one variable**: enable gzip at the Connector, move gzip to the proxy, or adjust sendfile/caching policy.
+4. Warm up the application and caches consistently.
+5. Repeat runs, capturing metrics in aligned windows and checking variance.
+6. Separate **cache-miss** tests from **cache-hit** tests rather than blending them into one murky score.
+7. Verify correctness: decoded bodies, headers, MIME types, `Vary`, `ETag`, auth, ranges, and cache invalidation.
+8. If beneficial and safe, canary roll out and watch production telemetry.
 
-Không dùng một benchmark request tuần tự qua localhost để chứng minh cách cấu hình chịu được peak concurrency hoặc mạng thực tế. Benchmark ở môi trường được phép, có quota, có kế hoạch ngừng và không gửi dữ liệu thật nhạy cảm.
+Never rely on sequential localhost benchmarks to prove peak-concurrency or real-network behavior. Benchmark only in authorized environments with quotas, stop conditions, and non-sensitive data.
 
-### Khi nào đo CPU?
+### Where to Measure CPU
 
-Ví dụ nguồn metrics có thể gồm:
+Metric sources might include:
 
 ~~~text
 OS:       process CPU time, cgroup throttling, RSS, network bytes
-JVM:      GC pause, heap/allocations, threads
+JVM:      GC pauses, heap/allocations, threads
 Tomcat:   request count, processing time, busy/current threads, connections
-Proxy:    upstream response time, bytes sent, gzip/caching status nếu có
+Proxy:    upstream response time, bytes sent, gzip/cache status if exposed
 CDN:      cache hit/miss, egress, origin fetches
 Client:   TTFB, transfer size, complete response time
 ~~~
 
-Không suy từ %CPU hiển thị trong một công cụ ra số CPU cores nếu không biết mẫu số; process CPU trên hệ nhiều core có thể vượt 100% theo quy ước 100% = một core.
+Never convert a tool's `%CPU` into cores without checking its denominator; multi-core process CPU often exceeds 100% when 100% equals one core.
 
-## 19. Kiểm tra HTTP headers và payload bằng curl
+## 19. Inspecting HTTP Headers and Payloads with `curl`
 
-Để xác minh gzip có thật sự xảy ra, so sánh **hai GET thật** thay vì chỉ dùng HEAD: một endpoint có thể xử lý HEAD khác với GET hoặc có status/headers khác vì middleware.
+To verify gzip actually runs, compare **two real GETs** rather than `HEAD`: endpoints can handle `HEAD` differently or omit compression/headers due to middleware.
 
-### Request identity (không nén)
+### Identity Request (Uncompressed)
 
 ~~~bash
 curl --silent --show-error \
@@ -768,7 +768,7 @@ curl --silent --show-error \
   https://staging.example.com/orders/assets/app.8c2d7f.js
 ~~~
 
-### Request gzip (lưu wire representation)
+### Gzip Request (Saving Wire Representation)
 
 ~~~bash
 curl --silent --show-error \
@@ -778,15 +778,15 @@ curl --silent --show-error \
   https://staging.example.com/orders/assets/app.8c2d7f.js
 ~~~
 
-Ở lệnh thứ hai, khi chỉ gửi Accept-Encoding header **mà không bật --compressed**, curl thông thường lưu body đã mã hóa gzip như được nhận, giúp so sánh kích thước hai representation:
+In the second command, sending `Accept-Encoding` **without `--compressed`** saves the encoded wire body as received, letting you compare byte sizes:
 
 ~~~bash
 wc -c response-identity.bin response-gzip.bin
 ~~~
 
-Đọc headers-identity.txt và headers-gzip.txt để kiểm tra **HTTP status, Content-Encoding, Vary, Cache-Control, ETag, Content-Type** và các redirect nếu có. Một request gzip có thể nhận identity nếu server quyết định không nén; đừng gán nhãn response-gzip.bin là đã gzip chỉ vì tên file.
+Read `headers-identity.txt` and `headers-gzip.txt` to check **HTTP status, `Content-Encoding`, `Vary`, `Cache-Control`, `ETag`, `Content-Type`**, and redirects. A gzip request may still receive identity if the server chose not to compress; never assume `response-gzip.bin` is compressed solely from its filename.
 
-### Xem gzip từ góc nhìn client giải mã
+### Viewing Gzip as a Decoding Client
 
 ~~~bash
 curl --silent --show-error --compressed \
@@ -796,11 +796,11 @@ curl --silent --show-error --compressed \
   https://staging.example.com/orders/assets/app.8c2d7f.js
 ~~~
 
-Flag --compressed thông báo các coding do bản curl hỗ trợ và **tự giải mã** response nếu nhận content coding phù hợp. Vì vậy nếu cần đo kích thước encoded body, đừng lấy file output từ --compressed rồi gọi đó là byte trên mạng. Muốn so file nội dung sau giải mã, dùng checksum logic riêng trên fixture đã biết.
+`--compressed` advertises supported codings and **automatically decompresses** matching responses. Thus never treat `--compressed` output size as wire bytes. To verify decoded payload integrity, run checksums on known test fixtures.
 
-### Kiểm tra conditional GET
+### Testing Conditional GET
 
-Nếu response đã có ETag được ghi nhận trước đó:
+Given a previously observed `ETag`:
 
 ~~~bash
 curl --silent --show-error \
@@ -809,217 +809,217 @@ curl --silent --show-error \
   https://staging.example.com/orders/assets/app.8c2d7f.js
 ~~~
 
-Ví dụ này yêu cầu thay placeholder bằng **ETag thực** có cả ký tự/quoting phù hợp, và gửi cùng representation variant/headers nếu cache validator phụ thuộc encoding. 304 chỉ hợp lý nếu validator khớp và server quyết định nội dung chưa đổi. Với hashed assets có max-age dài, browser thường không cần gửi conditional request cho đến khi representation stale.
+Replace the placeholder with the **real `ETag`** including proper quotes, and pass matching representation headers if validators depend on encoding. `304` returns only when validators match and content is unchanged. For hashed assets with long `max-age`, browsers skip conditional requests until representations go stale.
 
-### Đối chiếu đường public và backend
+### Comparing Public Edge vs. Backend Direct
 
-Nếu công cụ/hạ tầng cho phép, gửi cùng một request tới backend nội bộ và tới URL public. Khác biệt ở Content-Encoding hoặc Cache-Control có thể do proxy/CDN thêm hoặc xóa header. Nhưng test backend trực tiếp có thể thay Host, scheme, client IP và request route; cần giữ điều kiện tương đương và **chỉ thử trong mạng được phép**, không biến backend thành một endpoint public bỏ qua WAF/auth.
+Where infrastructure allows, send the same request to the internal backend and the public URL. Differences in `Content-Encoding` or `Cache-Control` expose proxy/CDN rewrites. Since direct backend tests can alter `Host`, scheme, client IP, and routing, match conditions closely and **test only within authorized networks**—never expose the backend publicly bypassing WAF/auth.
 
-## 20. Những lỗi cấu hình thường gặp và cách khoanh vùng
+## 20. Common Misconfigurations and Isolation Table
 
-| Triệu chứng | Giả thuyết | Bằng chứng cần thu thập |
+| Symptom | Hypothesis | Evidence to collect |
 |---|---|---|
-| gzip bật nhưng response không có Content-Encoding | Client không chấp nhận gzip, MIME/size không phù hợp, sendfile, proxy hoặc đã nén ở tầng khác | Accept-Encoding, Content-Type, status/size, Connector config, headers ở từng hop |
-| File JS lớn không gzip, JSON lại gzip | JS được phục vụ qua sendfile; MIME JS không thuộc whitelist; proxy rule khác | URL route, static servlet, sendfile eligibility và compressibleMimeType |
-| Gzip giúp giảm byte nhưng p99 tăng | CPU/GC/buffering/compression overhead hoặc cache hit giảm | Process CPU cores, GC, TTFB, cache hit, rps không đổi |
-| Browser nhận dữ liệu rác hoặc lỗi decode | Content-Encoding khai báo sai, cache phát variant không đúng, double compression | Vary, raw bytes, Content-Encoding, proxy/CDN cache key |
-| CSS/JS vẫn tải lại mỗi lần | Header cache quá ngắn, URL luôn đổi, Cache-Control no-store, cache bị bypass | Browser Network/size, Cache-Control, ETag, CDN hit |
-| 304 nhiều nhưng origin CPU vẫn cao | Browser revalidate mọi request, cache miss hoặc validator check tại origin | Conditional GET rate, origin request count, revalidation time |
-| Sau release user vẫn thấy UI cũ | HTML/JS không versioned nhưng cache TTL dài, CDN purge/rollout chưa đồng bộ | Cache-Control, asset hash, CDN age, ETag và HTML build ID |
-| Một số client nhận 404 ở lazy JS chunk | Asset cũ bị xóa trước khi các tab cũ ngừng dùng | HTML version, chunk URL, retention của assets cũ |
-| Download lớn bị lỗi resume | Range/If-Range/Content-Encoding không phù hợp hoặc proxy không hỗ trợ | 206, Content-Range, ETag, encoded/identity variant |
-| File bị phục vụ public dù cần login | Static path hoặc CDN cache bypass authorization | Route mapping, ACL, cache policy, test hai user |
-| File lớn tải nhanh nhưng CPU không giảm như dự tính | sendfile không thực sự được sử dụng hoặc bottleneck ở TLS/proxy/disk | Connector/protocol handler, OS/filesystem, profile CPU |
-| Tắt gzip ở Tomcat nhưng client vẫn nhận gzip | Nén ở Nginx/CDN hoặc precompressed asset | Backend/public headers, proxy config, cache status |
+| Gzip enabled yet no `Content-Encoding` returned | Client lacked gzip support, MIME/size ineligible, sendfile, proxy, or already compressed | `Accept-Encoding`, `Content-Type`, status/size, Connector config, per-hop headers |
+| Large JS not gzipped while JSON is | JS served via sendfile; JS MIME missing from allowlist; different proxy rule | URL route, static servlet, sendfile eligibility, `compressibleMimeType` |
+| Gzip shrinks bytes yet p99 rises | CPU/GC/buffering/compression overhead or lower cache hit rate | Process CPU cores, GC, TTFB, cache hits at constant RPS |
+| Browser gets garbage or decode errors | Wrong `Content-Encoding`, cache serving wrong variant, double compression | `Vary`, raw bytes, `Content-Encoding`, proxy/CDN cache keys |
+| CSS/JS re-downloaded every load | Short cache TTL, changing URLs, `Cache-Control: no-store`, cache bypass | Browser Network/size, `Cache-Control`, `ETag`, CDN hits |
+| Many 304s yet origin CPU stays high | Browsers revalidate every load, cache misses, or origin validator checks | Conditional GET rate, origin request count, revalidation time |
+| Users still see old UI after release | Unversioned HTML/JS with long TTL, unsynced CDN purge/rollout | `Cache-Control`, asset hashes, CDN age, `ETag`, HTML build ID |
+| Some clients get 404 on lazy JS chunks | Old assets deleted while open tabs still reference them | HTML version, chunk URLs, retention of prior assets |
+| Large downloads fail to resume | `Range`/`If-Range`/`Content-Encoding` mismatch or proxy lacks support | 206, `Content-Range`, `ETag`, encoded vs. identity variant |
+| Private files served publicly despite login | Static path or CDN cache bypassing authorization | Route mapping, ACLs, cache policy, two-user test |
+| Large files load fast yet CPU didn't drop as expected | Sendfile not actually active or bottleneck is TLS/proxy/disk | Connector/protocol handler, OS/filesystem, CPU profile |
+| Gzip disabled on Tomcat yet clients still get gzip | Compressed at Nginx/CDN or served precompressed | Backend/public headers, proxy config, cache status |
 
-**Không đánh giá nguyên nhân chỉ từ browser DevTools.** Một DevTools entry hiển thị kích thước “transferred” nhỏ có thể do browser cache, HTTP compression, HTTP/2 header compression hoặc cách trình duyệt biểu diễn số liệu. Cần kiểm tra network status, cache source và response headers thật.
+**Never diagnose purely from browser DevTools.** A small "transferred" size in DevTools can reflect browser caching, HTTP compression, HTTP/2 header compression, or browser accounting. Inspect network status, cache source, and actual response headers.
 
-## 21. Tình huống A: bật gzip toàn cục khiến CPU tăng cao
+## 21. Scenario A: Global Gzip Drives CPU Too High
 
-**Bối cảnh:** Một hệ thống orders chạy Tomcat với JSON APIs và static assets. Sau khi bật compression trên Connector, egress giảm 30% nhưng p99 latency tăng từ 250 ms lên 620 ms ở giờ cao điểm.
+**Context:** An orders system on Tomcat serves JSON APIs and static assets. After enabling Connector compression, egress drops 30%, yet peak p99 latency jumps from 250 ms to 620 ms.
 
-Quan sát giả định:
+Hypothetical observations:
 
 ~~~text
-Origin requests/s:        900 -> 900 (không đổi)
-Origin egress:             giảm 30%
-Tomcat process CPU:       2,8 -> 3,8 cores
-CPU limit của Pod:        4 cores
-CPU throttling:           tăng đáng kể
-GC pause:                 tăng nhẹ
+Origin requests/s:        900 -> 900 (unchanged)
+Origin egress:            down 30%
+Tomcat process CPU:       2.8 -> 3.8 cores
+Pod CPU limit:            4 cores
+CPU throttling:           rose significantly
+GC pauses:                rose slightly
 p99 latency:              250 -> 620 ms
 ~~~
 
-**Nhận định:** Gzip có thể đang dùng phần lớn CPU headroom, làm tiến trình gần quota và gây queueing/throttling. Nhưng phải loại trừ thay đổi workload, downstream latency, deployment và cache behavior đồng thời.
+**Assessment:** Gzip may be consuming most remaining CPU headroom, pushing the process to its quota and causing queueing/throttling—while verifying that workload, downstream latency, deployments, and cache behavior did not shift concurrently.
 
-**Hướng xử lý:**
+**Remediation:**
 
-1. So sánh đúng routes/response sizes và cache-hit ratio trước/sau thay đổi.
-2. Đo CPU theo thread/profile trong môi trường có quyền để biết compression có thực sự chiếm phần lớn CPU không.
-3. Thử tăng compressionMinSize, chỉ nén MIME có lợi, hoặc tắt nén cho response nhạy cảm/đã nén.
-4. Nếu proxy/CDN còn CPU, thử chuyển trách nhiệm gzip đến proxy hoặc dùng precompressed static assets.
-5. Kiểm thử lại ở peak rps, theo dõi p99 và cả chi phí egress/CPU.
-6. Canary trước khi rollout toàn bộ, có rollback nhanh của cấu hình Connector/proxy.
+1. Compare identical routes, response sizes, and cache-hit ratios before/after.
+2. Profile per-thread CPU in an authorized environment to confirm compression dominates CPU.
+3. Raise `compressionMinSize`, restrict to high-value MIMEs, or disable compression on sensitive/already-compressed payloads.
+4. If proxies/CDNs have spare CPU, offload gzip to the proxy or use precompressed static assets.
+5. Re-test at peak RPS, weighing p99 alongside egress and CPU cost.
+6. Canary before full rollout with quick Connector/proxy rollback.
 
-**Không tăng maxThreads vô hạn** để giải quyết CPU quota: nhiều worker hơn có thể làm tăng cạnh tranh CPU/heap. Nếu code khác đã CPU-bound, cần tối ưu code và capacity trước khi quyết định nén ở đâu.
+**Never raise `maxThreads` indefinitely** for CPU quota saturation: extra workers worsen CPU/heap contention. If app code is already CPU-bound, optimize code and capacity before deciding where to compress.
 
-## 22. Tình huống B: JS không nén dù response đủ lớn
+## 22. Scenario B: JS Not Compressed Despite Large Size
 
-**Bối cảnh:** /orders/assets/app.js có Content-Type application/javascript và kích thước 300 KiB, client gửi Accept-Encoding: gzip, Connector đã bật compression=on. JSON APIs có gzip, JS lại trả identity.
+**Context:** `/orders/assets/app.js` has `Content-Type: application/javascript`, size 300 KiB, client sends `Accept-Encoding: gzip`, and Connector sets `compression=on`. JSON APIs gzip cleanly, yet JS returns identity.
 
-Những giả thuyết quan trọng:
+Primary hypotheses:
 
-- DefaultServlet/Connector đang dùng **sendfile** cho JS lớn, bỏ qua compression path.
-- MIME thực là text/javascript nhưng compressibleMimeType chỉ chứa application/javascript, hoặc ngược lại.
-- File JS đã được phục vụ từ proxy/CDN khác rule.
-- File có Content-Encoding/representation do upstream/app cấp sẵn.
-- Response thuộc trường hợp mà phiên bản Tomcat không áp dụng compression theo điều kiện khác.
+- `DefaultServlet`/Connector uses **sendfile** for large JS, bypassing the compression path.
+- Actual MIME is `text/javascript` while `compressibleMimeType` lists only `application/javascript`, or vice versa.
+- JS is served by a different proxy/CDN rule.
+- Upstream/app already set `Content-Encoding`/representation.
+- Response falls under another version-specific Tomcat compression exclusion.
 
-Quy trình:
+Workflow:
 
-1. Đọc full response headers cho **GET** với Accept-Encoding gzip và identity.
-2. Xem content type thực, response size, status và backend origin.
-3. Xác nhận file đi qua DefaultServlet hay một controller/resource handler.
-4. Kiểm tra sendfile path và cấu hình useSendfile ở Connector/DefaultServlet đúng phiên bản.
-5. Thử hai cấu hình có kiểm soát: nén tại proxy hoặc precompressed asset; nếu cần, so sánh với thay đổi sendfile threshold ở staging.
-6. Đo CPU, egress và throughput ở cùng tải.
+1. Capture full **GET** response headers with `Accept-Encoding: gzip` and `identity`.
+2. Inspect actual `Content-Type`, response size, status, and backend origin.
+3. Confirm whether the file goes through `DefaultServlet` or a controller/resource handler.
+4. Check sendfile path and version-specific `useSendfile` settings on Connector/`DefaultServlet`.
+5. Test two controlled options: proxy compression or precompressed assets; if needed, test adjusting the sendfile threshold in staging.
+6. Measure CPU, egress, and throughput under identical load.
 
-Không tắt sendfile toàn Tomcat trong production chỉ vì một request JS không gzip. Có thể tối ưu HTML/CSS/JS qua CDN và giữ sendfile cho các download lớn.
+Never disable sendfile Tomcat-wide in production just because one JS file bypassed gzip. Serve HTML/CSS/JS via CDN or precompression while keeping sendfile for large downloads.
 
-## 23. Tình huống C: CSS cache một năm khiến release không cập nhật
+## 23. Scenario C: One-Year CSS Cache Blocks Release Updates
 
-**Bối cảnh:** Đội vận hành đặt Cache-Control: public, max-age=31536000, immutable cho mọi file .css/.js, trong khi frontend vẫn sử dụng /assets/app.js và /assets/styles.css không có hash. Sau deploy, người dùng tiếp tục nhận bundle cũ.
+**Context:** Operators set `Cache-Control: public, max-age=31536000, immutable` on all `.css`/`.js` files while the frontend still uses unhashed `/assets/app.js` and `/assets/styles.css`. After deploying, users keep loading stale bundles.
 
-**Nguyên nhân:** Browser/CDN có quyền tái sử dụng bản cũ trong freshness window vì server đã tuyên bố nội dung không đổi. Deploy file mới dưới cùng URL không bảo đảm cache client sẽ tự tải lại.
+**Cause:** Browsers/CDNs are explicitly entitled to reuse cached copies throughout the freshness window because the server declared the content immutable. Deploying new bytes at the same URL will not force client caches to reload.
 
-**Giải pháp bền vững:**
+**Sustainable fix:**
 
-1. Build assets với **content hash trong filename** và cập nhật tham chiếu ở HTML.
-2. Cache assets versioned lâu; HTML entrypoint revalidate thường xuyên hoặc theo chính sách.
-3. Giữ assets cũ qua thời gian chuyển tiếp để tab cũ vẫn tải lazy chunks được.
-4. Xác minh CDN cache policy, Vary và release ordering.
-5. Thử deploy và rollback bằng hai phiên bản trong staging, không chỉ hard refresh trình duyệt.
+1. Build assets with **content hashes in filenames** and update HTML references.
+2. Cache versioned assets long-term; revalidate HTML entrypoints frequently or per policy.
+3. Keep old assets available across transition windows so open tabs can still fetch lazy chunks.
+4. Verify CDN cache policies, `Vary`, and release ordering.
+5. Test deploys and rollbacks across two versions in staging, never relying on browser hard-refresh.
 
-Có thể purge URL cũ như biện pháp tạm thời nếu được phép, nhưng purge không thay thiết kế versioned URL và có thể gây tăng đột biến request đến origin.
+Purging old URLs may mitigate temporarily if supported, yet purging never replaces versioned URLs and risks origin traffic spikes.
 
-## 24. Tình huống D: cache public làm lộ response cá nhân
+## 24. Scenario D: Public Cache Leaks Personal Responses
 
-**Bối cảnh:** Một rule CDN được áp dụng cho /orders/* nhằm tăng cache hit. Rule vô tình bao gồm /orders/api/me, vốn trả JSON có tên và lịch sử giao dịch theo cookie/session. User B có thể nhận representation của user A.
+**Context:** A CDN rule covers `/orders/*` to raise cache hits. It accidentally matches `/orders/api/me`, which returns JSON with names and order history keyed by cookie/session. User B receives User A's representation.
 
-Đây là **sự cố bảo mật nghiêm trọng**, không chỉ vấn đề hiệu năng. Cần:
+This is a **critical security incident**, not merely a performance bug. Actions:
 
-1. Khoanh vùng và ngừng shared caching cho các route chứa dữ liệu theo user/tenant.
-2. Vô hiệu hóa hoặc purge các cached representations bị ảnh hưởng theo quy trình incident.
-3. Kiểm tra logs/cache keys để xác định phạm vi phát dữ liệu sai người nhận, theo policy riêng tư.
-4. Áp dụng Cache-Control phù hợp, ví dụ private/no-store cho các response nhạy cảm; bảo đảm origin và edge tôn trọng.
-5. Tạo regression tests với hai tài khoản/tenant khác nhau và session riêng biệt.
-6. Đánh giá rule cache mới theo danh sách route allowlist, không áp dụng wildcard tùy ý cho cả API.
+1. Isolate and disable shared caching on all routes carrying user/tenant-scoped data.
+2. Invalidate or purge affected cached representations per incident procedures.
+3. Inspect logs/cache keys to scope improper disclosures per privacy policy.
+4. Enforce `Cache-Control` such as `private`/`no-store` on sensitive responses, ensuring origin and edge honor it.
+5. Add regression tests using two separate accounts/tenants and distinct sessions.
+6. Switch cache rules to explicit route allowlists instead of broad wildcards covering APIs.
 
-Không coi Vary: Accept-Encoding là cách sửa lỗi: nó chỉ phân biệt coding, **không phân biệt danh tính**. Giải pháp phải xử lý authorization và shared-cache policy đúng.
+Never treat `Vary: Accept-Encoding` as a fix: it separates codings, **not user identities**. Fixes must address authorization and shared-cache policy directly.
 
-## 25. Tình huống E: file download lớn và Range request trả lỗi
+## 25. Scenario E: Large File Downloads and Failing Range Requests
 
-**Bối cảnh:** Người dùng tải một file PDF 500 MiB; khi mất mạng, browser/client cố resume nhưng nhận 200 từ đầu hoặc 206 với representation không tương thích. Sau khi bật nén ở proxy, một số client không thể ghép lại dữ liệu.
+**Context:** Users download a 500 MiB PDF; after network drops, clients attempt to resume yet receive 200 from byte 0 or 206 with mismatched bytes. After enabling proxy compression, some clients fail to reassemble files.
 
-Các câu hỏi điều tra:
+Investigation questions:
 
-- Client gửi Range và If-Range chính xác chưa?
-- Server/proxy trả 206, Content-Range và Content-Length tương ứng với representation nào?
-- Content-Encoding gzip/br có được áp dụng cho response partial không?
-- File bytes, ETag và Last-Modified có thay đổi giữa các lần resume không?
-- Có redirect sang object storage/CDN hoặc nhiều node dùng file phiên bản khác nhau không?
+- Did the client send `Range` and `If-Range` accurately?
+- Which representation do the server/proxy's 206, `Content-Range`, and `Content-Length` describe?
+- Was `Content-Encoding` gzip/br applied to the partial response?
+- Did file bytes, `ETag`, or `Last-Modified` shift between resume attempts?
+- Are redirects hitting object storage/CDNs, or do nodes hold mismatched file versions?
 
-Đối với file binary lớn, cần hỗ trợ Range rõ ràng, bảo đảm validator ổn định cho từng version và ưu tiên truyền file đã nén sẵn/identity representation phù hợp. Không dùng gzip động như một biện pháp mặc định cho file PDF/ZIP/video. Nếu phải tải file riêng tư, kiểm tra auth ở cả yêu cầu đầu và các range requests tiếp theo.
+For large binaries, ensure clean Range support, version-stable validators, and prefer precompressed/identity representations over on-the-fly gzip for PDFs/ZIPs/videos. For private downloads, enforce auth on both initial and subsequent range requests.
 
-## 26. Runbook sản xuất: tối ưu và khắc phục lỗi nén/cache
+## 26. Production Runbook: Optimizing and Troubleshooting Compression/Caching
 
-### Bước 1: xác định triệu chứng và tầng phát response
+### Step 1: Identify Symptoms and Responding Layer
 
-Ghi request ID, Host, path, method, content type, status, Content-Encoding, Vary, Cache-Control, ETag và kích thước body. Xác định response tới từ **browser cache, CDN, proxy hay Tomcat**. Nếu có nhiều tầng, kiểm tra upstream/cache status tương ứng.
+Record request ID, `Host`, path, method, content type, status, `Content-Encoding`, `Vary`, `Cache-Control`, `ETag`, and body size. Determine whether the response came from **browser cache, CDN, proxy, or Tomcat**. Inspect upstream/cache status headers across hops.
 
-### Bước 2: đối chiếu với hiệu năng
+### Step 2: Correlate with Performance
 
-Lấy cùng cửa sổ thời gian:
+Collect over the same time window:
 
-- HTTP request rate tại client/CDN và origin.
-- p95/p99 latency, TTFB và lỗi 5xx.
+- HTTP request rates at client/CDN and origin.
+- p95/p99 latency, TTFB, and 5xx errors.
 - Tomcat process CPU cores, cgroup CPU throttling, GC/heap.
-- Egress bytes tại origin/proxy/CDN và cache hit/miss/304 rate.
-- Content-Type, response size distribution và bản build/asset hash.
+- Origin/proxy/CDN egress bytes and cache hit/miss/304 rates.
+- `Content-Type`, response-size distributions, and build/asset hashes.
 
-### Bước 3: chọn một giả thuyết
+### Step 3: Pick One Hypothesis
 
-| Dấu hiệu | Giả thuyết đầu tiên |
+| Signal | First hypothesis |
 |---|---|
-| gzip biến mất chỉ ở file tĩnh lớn | Sendfile hoặc precompressed/MIME configuration |
-| gzip có nhưng origin CPU tăng theo rps | Chi phí compression tại Tomcat |
-| Client vẫn tải lại file hash bất biến | Header cache chưa áp dụng, request no-cache hoặc CDN/browser bypass |
-| Browser nhận bản JS cũ sau deploy | URL không versioned và TTL quá dài |
-| 304 rất nhiều | Cache revalidation thường xuyên; có thể tăng origin requests |
-| Download Range không nhất quán | Content-Encoding/ETag/206 và multi-node asset versions |
-| Cache trả sai user | Shared-cache policy và authorization boundary |
+| Gzip disappears only on large static files | Sendfile or precompressed/MIME config |
+| Gzip works yet origin CPU climbs with RPS | Compression CPU cost in Tomcat |
+| Clients re-download immutable hashed files | Missing cache headers, `no-cache` requests, or CDN/browser bypass |
+| Browsers get stale JS after deploy | Unversioned URLs with overly long TTLs |
+| Excessive 304s | Frequent cache revalidation increasing origin requests |
+| Inconsistent Range downloads | `Content-Encoding`/`ETag`/206 or multi-node asset version mismatch |
+| Cache serves wrong user | Shared-cache policy and authorization boundary bug |
 
-### Bước 4: kiểm thử thay đổi an toàn
+### Step 4: Test Changes Safely
 
-1. Đưa thay đổi vào staging hoặc một canary instance.
-2. So sánh cùng tải với payload, cache state, TLS và HTTP protocol tương đương.
-3. Dùng GET thật để xác minh Content-Encoding/Vary/Cache-Control/ETag.
-4. Kiểm thử response sau giải nén có đúng nội dung và MIME.
-5. Kiểm thử file identity/gzip/br theo Accept-Encoding mà client thực hỗ trợ.
-6. Kiểm thử auth, logout, user/tenant isolation, browser reload và rollback frontend.
-7. Kiểm thử Range/resume cho những endpoint download cần hỗ trợ.
-8. Theo dõi CPU, p99, băng thông, cache hit và error rate sau triển khai.
+1. Apply changes in staging or one canary instance.
+2. Compare under identical load, payloads, cache state, TLS, and HTTP protocols.
+3. Use real GET requests to confirm `Content-Encoding`/`Vary`/`Cache-Control`/`ETag`.
+4. Verify decoded bodies match expected content and MIME types.
+5. Test identity/gzip/br variants matching real client `Accept-Encoding` headers.
+6. Test auth, logout, user/tenant isolation, browser reloads, and frontend rollbacks.
+7. Test Range/resume on supported download endpoints.
+8. Monitor CPU, p99, bandwidth, cache hits, and error rates post-rollout.
 
-### Bước 5: tránh chữa cháy sai hướng
+### Step 5: Avoid Scattershot Firefighting
 
-Không bật/tắt compression, useSendfile, proxy buffering, cache TTL, CPU quota và maxThreads **cùng một lúc** rồi tuyên bố đã xác định nguyên nhân. Hãy ưu tiên một thay đổi có thể đo, ghi rõ rollback và kiểm tra cả hiệu năng lẫn correctness/security.
+Never toggle compression, `useSendfile`, proxy buffering, cache TTLs, CPU quotas, and `maxThreads` **simultaneously** and claim to know what helped. Apply one measurable change at a time, keep rollback ready, and verify correctness/security alongside performance.
 
-## 27. Checklist tối ưu nén, static assets và CPU cho Tomcat
+## 27. Checklist for Compression, Static Assets, and CPU on Tomcat
 
-1. Xác định đâu là response từ DefaultServlet, đâu là response từ framework/Servlet động.
-2. Kiểm kê Content-Type, kích thước response và tỷ lệ request theo route.
-3. Chọn nơi ownership nén: Tomcat Connector, proxy hoặc CDN; tránh double compression.
-4. Kiểm tra Accept-Encoding/Content-Encoding/Vary với GET thực, không chỉ HEAD.
-5. Đặt compressionMinSize và compressibleMimeType dựa trên payload thực.
-6. Không nén JPEG/PNG/ZIP/video một cách mù quáng.
-7. Cân nhắc rủi ro compression side channel cho response nhạy cảm.
-8. Kiểm tra useSendfile cho static downloads; hiểu sự đánh đổi với gzip.
-9. Khi cần, tạo precompressed assets tại build và kiểm thử các coding variants.
-10. Phân biệt Tomcat WebResource cache với browser/CDN HTTP cache.
-11. Đặt policy ngắn/revalidate cho HTML entrypoint có thể đổi.
-12. Dùng content-hashed filenames và cache lâu cho static assets thật sự immutable.
-13. Giữ assets phiên bản cũ đủ lâu cho tabs/lazy-loaded chunks sau deploy.
-14. Không đặt public cho API chứa dữ liệu theo user/tenant; kiểm tra hai tài khoản khác nhau.
-15. Kiểm tra ETag/Last-Modified/304 và tính đúng của encoded variants.
-16. Kiểm tra Content-Type chính xác cho JS, CSS, SVG, fonts và các tài nguyên khác.
-17. Kiểm thử Range, 206 và resume cho file download lớn.
-18. Không đưa secret/source map nhạy cảm/backup files vào webroot public.
-19. Đo process CPU cores, throttling, GC, egress bytes và p95/p99 ở cùng rps.
-20. Phân tách benchmark cache miss, CDN hit, browser cache hit và revalidation.
-21. Theo dõi static 404, content decoding errors và cache hit after deploy.
-22. Có lịch purge/rollback/CDN invalidation phù hợp cùng quy trình release.
-23. Kiểm tra các chính sách còn hiệu lực khi nâng cấp Tomcat/JDK/proxy.
-24. Chỉ công bố tối ưu đã thành công khi cả latency/CPU/băng thông **và bảo mật/tính đúng đắn** cùng đạt.
+1. Identify which responses come from `DefaultServlet` vs. dynamic frameworks/Servlets.
+2. Inventory `Content-Type`s, response sizes, and request shares by route.
+3. Pick clear compression ownership (Tomcat Connector, proxy, or CDN); avoid double compression.
+4. Inspect `Accept-Encoding`/`Content-Encoding`/`Vary` using real GETs, not `HEAD` alone.
+5. Set `compressionMinSize` and `compressibleMimeType` from real payload distributions.
+6. Do not blindly compress JPEGs, PNGs, ZIPs, or videos.
+7. Evaluate compression side-channel risks on sensitive responses.
+8. Evaluate `useSendfile` for static downloads and understand its trade-off with gzip.
+9. Where beneficial, emit precompressed assets at build time and test all coding variants.
+10. Distinguish Tomcat's `WebResource` cache from browser/CDN HTTP caches.
+11. Set short/revalidating policies on mutable HTML entrypoints.
+12. Use content-hashed filenames with long caching for truly immutable static assets.
+13. Retain prior asset versions long enough for open tabs and lazy chunks after deploy.
+14. Never mark user/tenant-scoped APIs `public`; test across two separate accounts.
+15. Verify `ETag`/`Last-Modified`/304 and integrity across encoded variants.
+16. Verify accurate `Content-Type` headers for JS, CSS, SVG, fonts, and other assets.
+17. Test Range, 206, and resume for large downloads.
+18. Never expose secrets, restricted source maps, or backup files in public webroots.
+19. Measure process CPU cores, throttling, GC, egress bytes, and p95/p99 at constant RPS.
+20. Separate cache-miss, CDN-hit, browser-cache-hit, and revalidation benchmarks.
+21. Monitor static 404s, content-decoding errors, and post-deploy cache hit ratios.
+22. Align purge/rollback/CDN invalidation procedures with release workflows.
+23. Re-verify active policies when upgrading Tomcat, JDK, or proxies.
+24. Declare an optimization successful only when latency/CPU/bandwidth **and security/correctness** all pass.
 
-## 28. Tài liệu tham khảo và phạm vi phiên bản
+## 28. References and Version Scope
 
 - Apache Tomcat 10.1 — HTTP Connector Configuration: https://tomcat.apache.org/tomcat-10.1-doc/config/http.html
 - Apache Tomcat 10.1 — Default Servlet: https://tomcat.apache.org/tomcat-10.1-doc/default-servlet.html
 - Apache Tomcat 10.1 — Resources Configuration: https://tomcat.apache.org/tomcat-10.1-doc/config/resources.html
 - Apache Tomcat 10.1 — Expires Filter: https://tomcat.apache.org/tomcat-10.1-doc/config/filter.html
 - Apache Tomcat 10.1 — Context Configuration: https://tomcat.apache.org/tomcat-10.1-doc/config/context.html
-- Nginx — ngx_http_gzip_module: https://nginx.org/en/docs/http/ngx_http_gzip_module.html
-- Nginx — ngx_http_proxy_module: https://nginx.org/en/docs/http/ngx_http_proxy_module.html
+- Nginx — `ngx_http_gzip_module`: https://nginx.org/en/docs/http/ngx_http_gzip_module.html
+- Nginx — `ngx_http_proxy_module`: https://nginx.org/en/docs/http/ngx_http_proxy_module.html
 - HTTP Semantics — RFC 9110: https://www.rfc-editor.org/rfc/rfc9110
 - HTTP Caching — RFC 9111: https://www.rfc-editor.org/rfc/rfc9111
 - HTTP Immutable Responses — RFC 8246: https://www.rfc-editor.org/rfc/rfc8246
 - MDN — HTTP caching: https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Caching
 - MDN — Content-Encoding: https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Encoding
 
-Các URL là **tài liệu để đối chiếu**, không phải xác nhận về cấu hình của một server cụ thể. Tên property, giá trị mặc định, hỗ trợ sendfile/precompressed, các MIME types và khả năng nén có thể thay đổi giữa Tomcat 9, 10.1, 11, protocol handler, hệ điều hành, JDK và reverse proxy. Trước khi triển khai, kiểm tra tài liệu và startup logs **đúng phiên bản đang chạy**, cùng response thực tế qua từng hop.
+These URLs are **reference documentation**, not confirmation of any specific server's settings. Property names, defaults, sendfile/precompressed support, MIME types, and compression capabilities vary across Tomcat 9, 10.1, 11, protocol handlers, OSes, JDKs, and reverse proxies. Before deploying, check documentation and startup logs **for your exact running version** alongside real responses at every hop.
 
-## Kết luận
+## Conclusion
 
-**Nén HTTP, phục vụ tài nguyên tĩnh và CPU là một bài toán trao đổi chi phí giữa các tầng.** Gzip có thể giảm băng thông cho HTML/CSS/JS/JSON nhưng tiêu tốn CPU; sendfile có thể giảm chi phí copy của file đủ điều kiện nhưng làm đường gzip ở Connector không được áp dụng; cache nội bộ của Tomcat giảm chi phí lấy resource, còn browser/CDN cache hit có thể tránh toàn bộ request tới origin. Chính sách tốt cần kết hợp **phân loại MIME, ngưỡng nén, nơi nén rõ ràng, static assets có hash, Cache-Control/ETag/Vary đúng và cấu hình download/range phù hợp**.
+**HTTP compression, static asset serving, and CPU form a cross-layer cost trade-off.** Gzip trims bandwidth for HTML/CSS/JS/JSON at the price of CPU; sendfile trims copy overhead for eligible files while bypassing Connector gzip; Tomcat's internal cache speeds up resource lookups while browser/CDN cache hits keep requests off the origin altogether. A sound policy pairs **MIME classification, compression thresholds, clear compression ownership, hashed static assets, accurate `Cache-Control`/`ETag`/`Vary`, and proper download/range handling**.
 
-Không thể gọi là tối ưu nếu byte giảm nhưng CPU quota bị throttled và p99 xấu đi, hoặc cache hit tăng nhưng dữ liệu tài khoản bị phục vụ sai người dùng. Hãy benchmark theo đúng workload, tách các tầng host/proxy/Connector/client, kiểm thử các biến thể content encoding và giữ quyền truy cập/correctness làm điều kiện bắt buộc. Khi đó Tomcat có thể phục vụ ứng dụng Java ổn định hơn với **ít chi phí mạng và CPU hơn tại đúng nơi cần giảm**, thay vì chỉ bật gzip rồi coi hiệu năng đã được giải quyết.
+Saving bytes is not a win if CPU quotas throttle and p99 worsens, nor if cache hits rise by leaking one user's data to another. Benchmark under representative workloads, separate host/proxy/Connector/client layers, verify encoded variants, and keep authorization/correctness non-negotiable. Done right, Tomcat serves Java applications reliably with **lower network and CPU costs where savings actually matter**, rather than blindly flipping gzip on and declaring victory.

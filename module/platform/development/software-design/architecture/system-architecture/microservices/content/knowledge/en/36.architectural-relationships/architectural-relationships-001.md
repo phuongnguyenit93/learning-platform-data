@@ -1,36 +1,36 @@
-# Microservices và SOA: so sánh mục tiêu và cơ chế tích hợp
+# Microservices and SOA: Comparing Goals and Integration Mechanisms
 
-> **Chủ đề:** Software Design Architecture → System Architecture → Microservices → Quan hệ kiến trúc.
+> **Topic:** Software Design Architecture → System Architecture → Microservices → Architectural Relationships.
 >
-> **Câu hỏi trung tâm:** Microservices và Service-Oriented Architecture (SOA) đều tổ chức hệ thống quanh các service có giao diện và giao tiếp qua mạng. Vậy chúng giống và khác nhau ở mục tiêu, độ hạt, quyền sở hữu, quản trị, tích hợp và vận hành ra sao? Khi nào nên chọn cách tiếp cận nào, và vì sao không thể chỉ nhìn vào việc có REST API hay ESB để kết luận một hệ thống là microservices hay SOA?
+> **Central Question:** Both microservices and Service-Oriented Architecture (SOA) organize systems around services with interfaces that communicate over a network. So how do they compare in terms of goals, granularity, ownership, governance, integration, and operations? When should you choose each approach, and why can't you just look at the presence of REST APIs or an ESB to conclude whether a system is microservices or SOA?
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích SOA và microservices như các cách tiếp cận kiến trúc service-oriented, nhận diện phần giao nhau và các khác biệt thường gặp.
-2. So sánh mục tiêu: tích hợp năng lực nghiệp vụ trên phạm vi tổ chức với khả năng phát triển, triển khai và vận hành các thành phần nhỏ có mức tự chủ cao.
-3. Phân biệt service boundary, service granularity, bounded context, business capability và deployment unit.
-4. Hiểu vai trò của Enterprise Service Bus (ESB), integration platform, API Gateway, message broker, event streaming và service mesh.
-5. Đánh giá orchestration/choreography, synchronous/asynchronous integration và tác động tới coupling, latency, reliability, observability.
-6. So sánh cách quản trị contract, schema, data ownership, security, versioning và governance trong các mô hình SOA và microservices.
-7. Nhận diện các định kiến sai như “SOA luôn dùng ESB”, “microservices không cần governance”, “REST là microservices” hoặc “mỗi service phải có database server riêng”.
-8. Chọn kiến trúc theo quy mô tổ chức, domain boundaries, legacy landscape, platform maturity, compliance, team topology và nhu cầu thay đổi.
-9. Lập lộ trình tiến hóa từ monolith hoặc SOA hiện hữu sang microservices mà không tạo ra distributed monolith.
-10. Thiết kế cơ chế tích hợp phù hợp với workflow, dữ liệu, SLA và failure semantics của từng use case.
+1. Explain SOA and microservices as service-oriented architectural approaches, identifying their overlap and common differences.
+2. Compare their goals: integrating business capabilities across an organization versus developing, deploying, and operating small components with high autonomy.
+3. Distinguish between service boundary, service granularity, bounded context, business capability, and deployment unit.
+4. Understand the roles of an Enterprise Service Bus (ESB), integration platform, API Gateway, message broker, event streaming, and service mesh.
+5. Evaluate orchestration/choreography, synchronous/asynchronous integration, and their impact on coupling, latency, reliability, and observability.
+6. Compare how contract, schema, data ownership, security, versioning, and governance are managed in SOA and microservices models.
+7. Recognize misconceptions such as "SOA always uses an ESB", "microservices don't need governance", "REST is microservices", or "every service must have its own database server".
+8. Select an architecture based on organizational scale, domain boundaries, legacy landscape, platform maturity, compliance, team topology, and rate of change.
+9. Plan an evolutionary path from an existing monolith or SOA to microservices without creating a distributed monolith.
+10. Design integration mechanisms suited to the workflow, data, SLA, and failure semantics of each use case.
 
-**Lưu ý về thuật ngữ:** SOA không có một định nghĩa triển khai duy nhất được mọi tổ chức dùng giống nhau. Một số tài liệu dùng SOA theo nghĩa rộng bao gồm cả microservices; một số dùng SOA để chỉ mô hình enterprise integration có service dùng chung và governance tập trung. Bài này nêu các khuynh hướng thường gặp để so sánh, không xem chúng là luật bất biến.
+**Terminology Note:** SOA does not have a single implementation definition used identically by all organizations. Some literature uses SOA broadly to encompass microservices; some uses SOA to refer to an enterprise integration model with shared services and centralized governance. This lesson outlines common tendencies for comparison rather than treating them as immutable laws.
 
-## 2. Bức tranh tổng quan
+## 2. The Big Picture
 
-SOA và microservices cùng đặt service ở vị trí trung tâm: một thành phần cung cấp capability qua contract để thành phần khác sử dụng. Cả hai đều có thể dùng HTTP, gRPC, messaging, event, schema registry, service discovery và API management.
+Both SOA and microservices place the service at the center: a component that provides a capability through a contract for other components to consume. Both can use HTTP, gRPC, messaging, events, schema registries, service discovery, and API management.
 
-Khác biệt thường nằm ở **mục tiêu thiết kế và cách tổ chức thực hiện**:
+The differences typically lie in **design goals and organizational execution**:
 
-- SOA thường xuất hiện trong bối cảnh tích hợp nhiều hệ thống trong một doanh nghiệp, tái sử dụng business capabilities, chuẩn hóa contract và quản lý luồng thông tin giữa các ứng dụng.
-- Microservices thường nhấn mạnh service nhỏ theo bounded context, ownership theo team, deploy độc lập, data autonomy, automation và khả năng thay đổi nhanh.
+- SOA often emerges in the context of integrating multiple systems across an enterprise, reusing business capabilities, standardizing contracts, and managing information flows between applications.
+- Microservices typically emphasize small services aligned with bounded contexts, team ownership, independent deployment, data autonomy, automation, and the ability to change rapidly.
 
-Một sơ đồ SOA theo kiểu enterprise integration thường gặp:
+A common enterprise-integration-style SOA diagram:
 
 ~~~text
  CRM ─────┐
@@ -42,7 +42,7 @@ Một sơ đồ SOA theo kiểu enterprise integration thường gặp:
                         └──► Notification Service
 ~~~
 
-Một sơ đồ microservices theo hướng team/domain autonomy thường gặp:
+A common team/domain-autonomy-oriented microservices diagram:
 
 ~~~text
                     API Gateway / Edge
@@ -57,41 +57,41 @@ Một sơ đồ microservices theo hướng team/domain autonomy thường gặp
                     Events / APIs
                            │
                  Payment / Fulfillment
-                  do các team owner
+                  owned by their teams
 ~~~
 
-Sơ đồ thứ hai không có nghĩa mọi microservices phải kết nối trực tiếp với nhau hoặc không được dùng integration platform. Sơ đồ thứ nhất cũng không có nghĩa mọi SOA bắt buộc phải có một ESB trung tâm.
+The second diagram does not mean all microservices must connect directly to one another or cannot use an integration platform. Nor does the first diagram mean every SOA must have a central ESB.
 
-## 3. SOA là gì?
+## 3. What Is SOA?
 
-**Service-Oriented Architecture (SOA)** là cách tổ chức hệ thống thành các service cung cấp năng lực nghiệp vụ hoặc kỹ thuật thông qua interface/contract, để các ứng dụng và quy trình khác có thể sử dụng.
+**Service-Oriented Architecture (SOA)** is a way of organizing a system into services that provide business or technical capabilities through interfaces/contracts so other applications and processes can consume them.
 
-SOA thường giải quyết các vấn đề như:
+SOA typically addresses problems such as:
 
-- Nhiều ứng dụng legacy cần trao đổi dữ liệu.
-- Một capability (ví dụ Customer, Billing, Identity) được nhiều hệ thống sử dụng.
-- Doanh nghiệp muốn chuẩn hóa cách tích hợp và bảo vệ interface.
-- Quy trình nghiệp vụ đi qua nhiều ứng dụng/đơn vị.
-- Cần quản lý schema, security, routing, transformation và audit ở cấp tổ chức.
-- Một số hệ thống thay đổi chậm, có chu kỳ release và công nghệ khác nhau.
+- Multiple legacy applications needing to exchange data.
+- A capability (e.g., Customer, Billing, Identity) used by multiple systems.
+- An enterprise wanting to standardize integration and protect interfaces.
+- Business processes spanning multiple applications/units.
+- Needing to manage schema, security, routing, transformation, and auditing at the organizational level.
+- Certain systems changing slowly, with different release cycles and technology stacks.
 
-### 3.1. Service trong SOA
+### 3.1. Services in SOA
 
-Một service thường công bố contract gồm:
+A service typically publishes a contract containing:
 
-- Operations và message schemas.
-- Protocol và transport.
+- Operations and message schemas.
+- Protocol and transport.
 - Authentication/authorization.
 - Error semantics.
-- QoS/SLA, timeout và retry.
-- Versioning và deprecation policy.
-- Ownership và quy trình thay đổi.
+- QoS/SLA, timeouts, and retries.
+- Versioning and deprecation policy.
+- Ownership and change processes.
 
-Service có thể được triển khai bằng nhiều công nghệ, nhưng consumer phụ thuộc vào contract đã công bố thay vì implementation nội bộ.
+A service may be implemented with various technologies, while consumers depend on the published contract rather than the internal implementation.
 
-### 3.2. Reusable business capability
+### 3.2. Reusable Business Capability
 
-Ví dụ một tổ chức có CRM, website, mobile app và ERP. Cả bốn hệ thống cần tra cứu Customer. Thay vì mỗi ứng dụng tự duy trì customer master, một Customer capability có thể cung cấp API hoặc service contract chung.
+For example, an organization has a CRM, website, mobile app, and ERP. All four systems need to look up Customer data. Instead of each application maintaining its own customer master, a Customer capability can provide a shared API or service contract.
 
 ~~~text
 CRM ────────────┐
@@ -101,85 +101,85 @@ ERP ────────────┘          ▼
                        Customer Data
 ~~~
 
-Lợi ích tiềm năng là giảm logic trùng lặp và tạo một nơi quản lý quy tắc nghiệp vụ. Rủi ro là Customer service trở thành bottleneck nếu quá nhiều consumers phụ thuộc vào một interface không đủ năng lực hoặc governance thay đổi quá chậm.
+The potential benefit is reducing duplicated logic and establishing a single place to manage business rules. The risk is that the Customer service becomes a bottleneck if too many consumers depend on an interface that lacks capacity or whose governance changes too slowly.
 
-### 3.3. SOA không phải một protocol
+### 3.3. SOA Is Not a Protocol
 
-SOA không đồng nghĩa SOAP, XML, WSDL hay ESB. Đây là những công nghệ/phương thức từng được dùng phổ biến trong một số triển khai SOA. SOA cũng có thể sử dụng REST/JSON, gRPC, messaging hoặc event-driven integration.
+SOA is not synonymous with SOAP, XML, WSDL, or ESB. Those are technologies/mechanisms commonly used in certain SOA implementations. SOA can also use REST/JSON, gRPC, messaging, or event-driven integration.
 
-## 4. Microservices là gì?
+## 4. What Are Microservices?
 
-**Microservices architecture** tổ chức một ứng dụng thành các service tương đối nhỏ, mỗi service tập trung vào một phạm vi nghiệp vụ có ý nghĩa và có thể được phát triển, triển khai, mở rộng, quan sát và vận hành với mức độc lập phù hợp.
+**Microservices architecture** organizes an application into relatively small services, each focused on a meaningful business scope and capable of being developed, deployed, scaled, observed, and operated with an appropriate degree of independence.
 
-Các đặc trưng thường gặp:
+Common characteristics:
 
-- Business capability hoặc bounded context rõ.
-- Team chịu trách nhiệm trọn vòng đời service.
-- Deployment unit độc lập.
-- Contract ổn định, thay đổi có kiểm soát.
-- Data ownership riêng; service khác không tùy tiện ghi vào storage nội bộ.
-- Automation cho build, test, deploy, monitoring và rollback.
-- Failure isolation, timeout, retries, circuit breaker và backpressure.
-- Khả năng scale theo workload.
-- Observability xuyên service.
+- Clear business capability or bounded context.
+- A team responsible for the full lifecycle of the service.
+- Independent deployment unit.
+- Stable contracts with controlled evolution.
+- Dedicated data ownership; other services do not arbitrarily write to internal storage.
+- Automation for build, test, deploy, monitoring, and rollback.
+- Failure isolation, timeouts, retries, circuit breakers, and backpressure.
+- Ability to scale according to workload.
+- Cross-service observability.
 
-### 4.1. “Micro” nói về phạm vi trách nhiệm
+### 4.1. "Micro" Refers to Scope of Responsibility
 
-Không có số dòng code hoặc kích thước database chính thức định nghĩa một microservice. Service quá nhỏ có thể khiến một workflow đơn giản phải đi qua nhiều network hops. Service quá lớn có thể giữ nhiều domain không liên quan và không triển khai độc lập được.
+There is no official line-of-code count or database size that defines a microservice. A service that is too small can force a simple workflow through many network hops. A service that is too large can hold multiple unrelated domains and cannot be deployed independently.
 
-Một boundary hợp lý thường bao một tập business rules/invariants cohesive, có owner và contract rõ.
+A reasonable boundary usually encloses a cohesive set of business rules/invariants with clear ownership and contracts.
 
-### 4.2. Team autonomy là một phần quan trọng
+### 4.2. Team Autonomy Is Essential
 
-Một microservice được gọi là độc lập khi team có thể thay đổi, kiểm thử, deploy và xử lý incident trong phạm vi của mình mà không cần phối hợp thường xuyên với nhiều team khác.
+A microservice is considered independent when a team can modify, test, deploy, and handle incidents within its scope without frequent coordination with multiple other teams.
 
-Nếu Order Service và Payment Service luôn phải deploy cùng nhau, cùng cập nhật một bảng, và một thay đổi nhỏ cần nhiều team sửa đồng thời, hệ thống có thể là **distributed monolith** dù đã chia nhiều process.
+If the Order Service and Payment Service always have to deploy together, update the same table, and a small change requires multiple teams to edit code simultaneously, the system may be a **distributed monolith** even though it is split across multiple processes.
 
-### 4.3. Microservices không chỉ là nhiều REST endpoints
+### 4.3. Microservices Are Not Just Many REST Endpoints
 
-Một monolith có 50 REST controllers vẫn là monolith nếu nó là một deployment unit. Một hệ thống SOA có service nhỏ và deploy độc lập có thể có nhiều đặc điểm của microservices. Phải xem boundary, ownership, data, deployment và vận hành, không nhìn số endpoint.
+A monolith with 50 REST controllers is still a monolith if it is a single deployment unit. An SOA system with small, independently deployed services may share many characteristics of microservices. You must examine boundaries, ownership, data, deployment, and operations—not endpoint counts.
 
-## 5. Điểm chung giữa SOA và microservices
+## 5. Commonalities Between SOA and Microservices
 
-Cả hai cùng chia sẻ những nguyên tắc quan trọng:
+Both share important principles:
 
-1. **Service contract:** consumer dùng interface đã định nghĩa, không phụ thuộc implementation nội bộ.
-2. **Loose coupling:** hạn chế phụ thuộc trực tiếp vào cấu trúc bên trong của provider.
-3. **Interoperability:** service có thể giao tiếp qua network/protocol hoặc message contract.
-4. **Business capability:** service nên phản ánh năng lực có ý nghĩa, không chỉ là technical function.
-5. **Reuse có chọn lọc:** capability có thể phục vụ nhiều consumers nếu contract và ownership phù hợp.
-6. **Security:** xác thực, phân quyền, bảo vệ dữ liệu và audit tại boundary.
-7. **Governance:** quy tắc về naming, versioning, schema, lifecycle và ownership.
-8. **Observability:** đo traffic, errors, latency, saturation và theo dõi luồng xuyên service.
-9. **Reliability:** timeout, retry, idempotency, circuit breaking và recovery.
-10. **Evolution:** service có thể thay implementation khi contract vẫn tương thích.
+1. **Service contract:** consumers use a defined interface and do not depend on internal implementation.
+2. **Loose coupling:** minimize direct dependency on the provider's internal structure.
+3. **Interoperability:** services can communicate over network/protocol or message contracts.
+4. **Business capability:** services should reflect meaningful capabilities, not merely technical functions.
+5. **Selective reuse:** a capability can serve multiple consumers if contracts and ownership are appropriate.
+6. **Security:** authentication, authorization, data protection, and auditing at boundaries.
+7. **Governance:** rules for naming, versioning, schemas, lifecycle, and ownership.
+8. **Observability:** measuring traffic, errors, latency, saturation, and tracing flows across services.
+9. **Reliability:** timeouts, retries, idempotency, circuit breaking, and recovery.
+10. **Evolution:** a service can change its implementation as long as its contract remains compatible.
 
-Vì vậy, so sánh “SOA cũ, microservices mới” là quá đơn giản. Một SOA được thiết kế tốt có thể hiện đại, event-driven và cloud-native. Một hệ microservices có thể mắc lại các vấn đề cũ nếu governance và integration bị thiết kế kém.
+Therefore, contrasting "SOA is old, microservices are new" is overly simplistic. A well-designed SOA can be modern, event-driven, and cloud-native. A microservices system can repeat old mistakes if governance and integration are poorly designed.
 
-## 6. So sánh mục tiêu kiến trúc
+## 6. Comparing Architectural Goals
 
-| Khía cạnh | SOA theo khuynh hướng enterprise | Microservices theo khuynh hướng autonomy |
+| Aspect | Enterprise-oriented SOA | Autonomy-oriented Microservices |
 | --- | --- | --- |
-| Bài toán nổi bật | Tích hợp ứng dụng và capability trên toàn tổ chức | Tăng tốc phát triển và vận hành các domain/service |
-| Đơn vị tổ chức | Enterprise service/business capability | Bounded context hoặc capability do team sở hữu |
-| Tái sử dụng | Thường nhấn mạnh capability dùng chung | Tái sử dụng qua contract, tránh service dùng chung thành bottleneck |
-| Quản trị | Có thể tập trung hơn ở cấp enterprise | Thường phân tán trong guardrails/platform chung |
-| Deployment | Có thể độc lập hoặc theo release window | Nhấn mạnh deploy độc lập |
-| Data | Có thể có master/shared data services | Nhấn mạnh owner DB/schema theo service |
+| Primary problem | Integrating applications and capabilities across the organization | Accelerating development and operations of domains/services |
+| Organizational unit | Enterprise service/business capability | Team-owned bounded context or capability |
+| Reuse | Often emphasizes shared capabilities | Reuse via contracts, avoiding shared services becoming bottlenecks |
+| Governance | Can be more centralized at enterprise level | Typically decentralized within shared guardrails/platform |
+| Deployment | May be independent or follow release windows | Emphasizes independent deployment |
+| Data | May include master/shared data services | Emphasizes per-service DB/schema ownership |
 | Integration | ESB/integration platform, APIs, messaging | APIs, messaging, events, gateway, mesh |
-| Team ownership | Có thể theo ứng dụng hoặc service provider | Thường theo stream/domain, chịu trách nhiệm end-to-end |
-| Scale | Theo capability hoặc hệ thống tích hợp | Theo service/workload |
-| Failure isolation | Phụ thuộc topology và integration design | Là mục tiêu quan trọng, cần thiết kế rõ |
-| Công nghệ | Có thể đa dạng và có chuẩn enterprise | Có thể đa dạng nhưng thường chuẩn hóa golden path |
-| Governance | Chính sách dùng chung có thể chi tiết | Guardrails và contract ownership ở team, platform hỗ trợ |
+| Team ownership | May align by application or service provider | Typically stream/domain-aligned with end-to-end responsibility |
+| Scaling | By capability or integrated system | By service/workload |
+| Failure isolation | Depends on topology and integration design | A primary goal requiring explicit design |
+| Technology | Can be diverse with enterprise standards | Can be diverse, typically standardized via golden paths |
+| Governance | Shared policies may be detailed | Guardrails and team contract ownership, supported by platform |
 
-Đây là xu hướng thường gặp. Một tổ chức có thể dùng SOA với deployment độc lập và team ownership rõ; một hệ microservices lớn cũng cần enterprise governance cho data, security và API lifecycle.
+These are common tendencies. An organization can practice SOA with independent deployment and clear team ownership; a large microservices system also needs enterprise governance for data, security, and API lifecycle.
 
-## 7. Khác biệt về độ hạt (service granularity)
+## 7. Differences in Service Granularity
 
-### 7.1. SOA thường gom theo capability tái sử dụng rộng
+### 7.1. SOA Often Groups Broadly Reusable Capabilities
 
-Ví dụ:
+For example:
 
 ~~~text
 Enterprise Customer Service
@@ -189,11 +189,11 @@ Enterprise Customer Service
   └── Customer Master Data
 ~~~
 
-Một Customer service có thể phục vụ nhiều ứng dụng trong tổ chức. Nó có thể được thiết kế thành một domain service tương đối lớn hoặc một nhóm API.
+A Customer service may serve many applications across the organization. It might be designed as a relatively large domain service or a suite of APIs.
 
-### 7.2. Microservices thường chia theo bounded context
+### 7.2. Microservices Often Split by Bounded Context
 
-Một tổ chức có thể phân biệt:
+An organization might distinguish:
 
 - Customer Identity.
 - Customer Profile.
@@ -201,26 +201,26 @@ Một tổ chức có thể phân biệt:
 - Customer Loyalty.
 - Billing Account.
 
-Các khái niệm có thể cùng chứa customerId nhưng business rules và ownership khác nhau. Việc tách thành deployables cần có lý do về thay đổi, dữ liệu, scale, security hoặc ownership; không phải cứ có năm bounded contexts là phải tạo năm process.
+These concepts may all contain a `customerId`, but their business rules and ownership differ. Splitting them into deployables requires reasons related to change rate, data, scaling, security, or ownership; having five bounded contexts does not automatically mean creating five processes.
 
-### 7.3. Granularity quá lớn và quá nhỏ
+### 7.3. Overly Coarse and Overly Fine Granularity
 
-| Kiểu | Biểu hiện | Rủi ro |
+| Type | Symptoms | Risks |
 | --- | --- | --- |
-| Service quá lớn | Nhiều domain và team cùng thay đổi | Coupling nội bộ, release chậm |
-| Service quá nhỏ | Mỗi CRUD/action thành một service | Nhiều network hops, orchestration và on-call |
-| Capability cohesive | Một business responsibility rõ | Có thể tạo ownership và contract ổn định |
-| Shared utility service | Dùng chung nhiều nơi nhưng không có owner/SLI rõ | Trở thành bottleneck và điểm lỗi chung |
+| Service too large | Multiple domains and teams modifying the same unit | Internal coupling, slow releases |
+| Service too small | Every CRUD/action becomes a service | Excessive network hops, orchestration, and on-call burden |
+| Cohesive capability | One clear business responsibility | Enables stable ownership and contracts |
+| Shared utility service | Used in many places without clear owner/SLI | Becomes a bottleneck and single point of failure |
 
-### 7.4. Độ hạt là quyết định theo context
+### 7.4. Granularity Is a Context-Dependent Decision
 
-Một Payment domain có thể cần một service duy nhất ban đầu. Khi workload và ownership trưởng thành, có thể tách Payment Authorization, Settlement và Refund nếu chúng có invariants, data lifecycle và operational needs khác biệt. Cũng có thể giữ chúng trong một service nếu thay đổi thường xuyên cùng nhau và transaction/consistency cần gần nhau.
+A Payment domain may initially need only a single service. As workload and ownership mature, Payment Authorization, Settlement, and Refund can be separated if they have distinct invariants, data lifecycles, and operational needs. They can also remain in one service if they frequently change together and require closely coupled transactions/consistency.
 
-## 8. Integration: ESB và vai trò của integration platform
+## 8. Integration: ESB and the Role of an Integration Platform
 
-**Enterprise Service Bus (ESB)** là một kiểu integration middleware hỗ trợ định tuyến, chuyển đổi message, protocol mediation và đôi khi orchestration giữa các ứng dụng/service.
+An **Enterprise Service Bus (ESB)** is a type of integration middleware that supports routing, message transformation, protocol mediation, and sometimes orchestration between applications/services.
 
-Một sơ đồ điển hình:
+A typical diagram:
 
 ~~~text
 CRM ──SOAP/XML──┐
@@ -229,117 +229,117 @@ Billing ──FTP───┤       ├──► Order Service
 Legacy ──DB link┘       └──► Notification
 ~~~
 
-ESB hữu ích khi tổ chức phải tích hợp nhiều hệ thống legacy, nhiều protocol và message format khác nhau, hoặc cần một điểm quản lý transformation/routing tập trung.
+An ESB is useful when an organization must integrate many legacy systems, diverse protocols and message formats, or needs a centralized point to manage transformation/routing.
 
-### 8.1. Những chức năng thường thấy
+### 8.1. Common Functions
 
 - Protocol mediation: SOAP, JMS, HTTP, file transfer.
 - Message transformation: XML↔JSON, field mapping, code translation.
-- Routing: chọn endpoint theo message/header/business rule.
-- Orchestration: điều phối một số workflow.
+- Routing: selecting endpoints based on message/header/business rules.
+- Orchestration: coordinating certain workflows.
 - Security mediation: identity propagation, policy enforcement.
-- Monitoring/audit: theo dõi message và integration flows.
-- Adapter/connectors tới hệ thống legacy.
+- Monitoring/audit: tracking messages and integration flows.
+- Adapters/connectors to legacy systems.
 
-Không phải ESB nào cũng cung cấp đầy đủ các chức năng này, và không phải triển khai SOA nào cũng dùng ESB.
+Not every ESB provides all of these functions, and not every SOA implementation uses an ESB.
 
-### 8.2. Rủi ro của ESB tập trung
+### 8.2. Risks of a Centralized ESB
 
-Nếu mọi request và business logic đều đi qua một integration hub:
+If all requests and business logic pass through a single integration hub:
 
-- Hub trở thành bottleneck throughput/latency.
-- Một outage có thể ảnh hưởng nhiều capability.
-- Transformation rules bị phân tán khỏi service owner.
-- Thay đổi nhỏ cần đội middleware phê duyệt.
-- Business logic khó test độc lập.
-- Debug một workflow cần hiểu cả ESB routes lẫn service implementations.
-- Versioning và release trở nên tập trung.
+- The hub becomes a throughput/latency bottleneck.
+- A single outage can impact multiple capabilities.
+- Transformation rules drift away from service owners.
+- Small changes require middleware team approval.
+- Business logic becomes hard to test independently.
+- Debugging a workflow requires understanding both ESB routes and service implementations.
+- Versioning and releases become centralized.
 
-ESB có thể quản lý integration concerns, nhưng không nên âm thầm trở thành nơi sở hữu mọi business rules.
+An ESB can manage integration concerns, but should not quietly become the owner of all business rules.
 
-### 8.3. Lightweight integration
+### 8.3. Lightweight Integration
 
-Trong nhiều hệ microservices, integration thường phân bố qua:
+In many microservices systems, integration is commonly distributed across:
 
-- API Gateway cho north-south traffic.
-- Message broker/event streaming cho asynchronous communication.
-- Direct HTTP/gRPC cho request/response.
-- Service mesh cho traffic policies, mTLS và telemetry.
-- Adapter/anti-corruption layer ở ranh giới legacy.
+- API Gateway for north-south traffic.
+- Message broker/event streaming for asynchronous communication.
+- Direct HTTP/gRPC for request/response.
+- Service mesh for traffic policies, mTLS, and telemetry.
+- Adapters/anti-corruption layers at legacy boundaries.
 
-Các thành phần này vẫn có thể là platform chung; “lightweight” không có nghĩa không cần governance.
+These components can still be shared platform infrastructure; "lightweight" does not mean governance is unnecessary.
 
-## 9. API Gateway khác ESB
+## 9. How API Gateway Differs from ESB
 
-| Khía cạnh | API Gateway | ESB/integration middleware |
+| Aspect | API Gateway | ESB / Integration Middleware |
 | --- | --- | --- |
-| Vị trí phổ biến | Edge của hệ thống hoặc API boundary | Giữa các ứng dụng/service |
-| Tập trung | API exposure và traffic control | Protocol/message integration |
-| Chức năng | Routing, auth, rate limit, TLS, request policies | Routing, transformation, mediation, adapters |
-| Consumer | Web/mobile/partner/service clients | Ứng dụng/service và legacy systems |
-| Payload transformation | Có thể có nhưng nên giới hạn | Có thể là năng lực chính |
-| Orchestration | Thường tránh business orchestration phức tạp | Một số sản phẩm hỗ trợ |
-| Failure impact | Có thể ảnh hưởng nhiều entry points | Có thể ảnh hưởng nhiều integration paths |
+| Typical placement | System edge or API boundary | Between applications/services |
+| Primary focus | API exposure and traffic control | Protocol/message integration |
+| Functions | Routing, auth, rate limiting, TLS, request policies | Routing, transformation, mediation, adapters |
+| Consumers | Web/mobile/partner/service clients | Applications/services and legacy systems |
+| Payload transformation | Possible, but should be limited | Can be a primary capability |
+| Orchestration | Typically avoids complex business orchestration | Supported by some products |
+| Failure impact | Can affect multiple entry points | Can affect multiple integration paths |
 
-Một API Gateway không tự trở thành ESB chỉ vì có routing. ESB cũng không tự thay API management cho external consumers. Một hệ thống có thể dùng cả hai với boundary rõ.
+An API Gateway does not become an ESB simply by doing routing. Likewise, an ESB does not automatically replace API management for external consumers. A system may use both with clear boundaries.
 
-### 9.1. Gateway không nên chứa domain logic lớn
+### 9.1. Gateways Should Not Contain Heavy Domain Logic
 
-Ví dụ Gateway xác thực token, route §POST /orders§ tới Order Service và áp rate limit là hợp lý. Nếu Gateway tính discount, cập nhật tồn kho, gọi Payment và ghi Order DB, nó đang trở thành application orchestrator/monolith ở edge.
+For example, having the Gateway authenticate a token, route `§POST /orders§` to the Order Service, and apply rate limits is appropriate. If the Gateway calculates discounts, updates inventory, calls Payment, and writes to the Order DB, it is turning into an application orchestrator/monolith at the edge.
 
-### 9.2. BFF và API composition
+### 9.2. BFF and API Composition
 
-Backend-for-Frontend có thể tổng hợp API cho từng giao diện. BFF phục vụ nhu cầu presentation và aggregation; cần tránh đưa logic authoritative của nhiều domain vào một lớp không có ownership rõ.
+A Backend-for-Frontend can aggregate APIs for a specific UI. A BFF serves presentation and aggregation needs; avoid placing authoritative logic from multiple domains into a layer without clear ownership.
 
-## 10. SOA governance và microservices governance
+## 10. SOA Governance vs. Microservices Governance
 
-SOA ở cấp enterprise thường chú trọng chuẩn hóa và kiểm soát interface dùng chung:
+Enterprise-level SOA typically emphasizes standardization and control over shared interfaces:
 
 - Service registry/catalog.
-- Naming và schema conventions.
+- Naming and schema conventions.
 - Enterprise canonical data models.
 - API lifecycle/versioning.
 - Security policies.
-- Reuse và duplication control.
+- Reuse and duplication control.
 - Integration standards.
-- Approval cho các capability dùng chung.
+- Approval for shared capabilities.
 
-Microservices thường muốn trao nhiều quyền quyết định hơn cho team:
+Microservices typically aim to delegate more decision-making power to teams:
 
-- Team tự thiết kế API/event trong guardrails.
-- Team sở hữu service SLO và on-call.
-- CI/CD tự động kiểm contract/security.
-- Platform cung cấp default patterns.
-- Architecture review tập trung vào boundary, risk và shared standards.
-- Consumer/provider phối hợp versioning theo deprecation window.
+- Teams design APIs/events within guardrails.
+- Teams own service SLOs and on-call.
+- CI/CD automatically checks contracts/security.
+- Platform provides default patterns.
+- Architecture reviews focus on boundaries, risks, and shared standards.
+- Consumers/providers coordinate versioning via deprecation windows.
 
-### 10.1. Tập trung quá mức
+### 10.1. Over-Centralization
 
-Một enterprise architecture board phê duyệt từng field hoặc từng endpoint có thể làm lead time tăng và khiến teams không thể thử nghiệm. Nếu service mới phải chờ nhiều tuần chỉ để đổi optional field, governance trở thành bottleneck.
+An enterprise architecture board approving every field or endpoint can increase lead time and prevent teams from experimenting. If a new service must wait weeks just to change an optional field, governance becomes a bottleneck.
 
-### 10.2. Phân tán quá mức
+### 10.2. Over-Decentralization
 
-Ngược lại, nếu mỗi team tự định nghĩa identity, currency, timestamp, error semantics và trace propagation khác nhau, tích hợp trở nên khó khăn. Microservices vẫn cần chuẩn chung cho những concerns xuyên tổ chức.
+Conversely, if every team defines identity, currency, timestamps, error semantics, and trace propagation differently, integration becomes difficult. Microservices still require shared standards for cross-cutting organizational concerns.
 
-### 10.3. Guardrails thay vì kiểm duyệt mọi quyết định
+### 10.3. Guardrails Instead of Gatekeeping Every Decision
 
-Một cách cân bằng:
+A balanced approach:
 
-- Chuẩn bắt buộc cho security, identity, audit, data classification và contract compatibility.
-- Golden paths cho runtime, logging, tracing, CI/CD và secrets.
-- Quyền tự chủ cho domain modeling và implementation.
-- Review sâu khi thay đổi ảnh hưởng nhiều teams, dữ liệu nhạy cảm hoặc public contract.
-- Architecture Decision Records cho lựa chọn có tác động lâu dài.
+- Mandatory standards for security, identity, auditing, data classification, and contract compatibility.
+- Golden paths for runtime, logging, tracing, CI/CD, and secrets.
+- Autonomy for domain modeling and implementation.
+- Deep reviews when changes affect multiple teams, sensitive data, or public contracts.
+- Architecture Decision Records for choices with long-term impact.
 
-## 11. Data ownership và database coupling
+## 11. Data Ownership and Database Coupling
 
-### 11.1. Một kiểu SOA truyền thống có thể có shared data services
+### 11.1. Traditional SOA May Have Shared Data Services
 
-Một số triển khai enterprise dùng Customer Master hoặc Product Master làm nguồn dữ liệu chung, với nhiều hệ thống tích hợp qua interface. Đây có thể là cách hợp lý để quản lý master data, nhưng cần quản lý load, availability và data semantics.
+Some enterprise implementations use a Customer Master or Product Master as a shared data source, with multiple systems integrating through an interface. This can be a reasonable way to manage master data, provided load, availability, and data semantics are managed.
 
-### 11.2. Microservices nhấn mạnh database ownership
+### 11.2. Microservices Emphasize Database Ownership
 
-Mỗi service có quyền kiểm soát schema và write path của dữ liệu authoritative. Service khác dùng API/event hoặc projection; không query trực tiếp bảng nội bộ.
+Each service controls the schema and write path of its authoritative data. Other services use APIs, events, or projections; they do not directly query internal tables.
 
 ~~~text
 Customer Service → Customer DB
@@ -348,39 +348,39 @@ Payment Service  → Payment DB
 Inventory Service→ Inventory DB
 ~~~
 
-### 11.3. Không bắt buộc mỗi service một database server
+### 11.3. Not Every Service Requires a Separate Database Server
 
-Các service có thể dùng chung cluster vật lý nhưng tách database/schema, roles, grants, migrations và ownership. Physical isolation tăng khi cần capacity/security/failure boundaries khác nhau.
+Services can share a physical cluster while separating databases/schemas, roles, grants, migrations, and ownership. Physical isolation increases when distinct capacity, security, or failure boundaries are needed.
 
-### 11.4. Canonical data model
+### 11.4. Canonical Data Model
 
-SOA integration có thể dùng canonical model để giảm số mapping giữa nhiều ứng dụng. Ví dụ mỗi hệ thống chuyển về một Customer schema chung trước khi trao đổi.
+SOA integration can use a canonical model to reduce the number of mappings among multiple applications. For example, each system transforms to and from a common Customer schema when exchanging data.
 
-Ưu điểm là giảm mapping bùng nổ. Rủi ro là canonical model quá lớn và khó thay đổi, làm mọi domain phải chờ một mô hình enterprise duy nhất.
+The advantage is avoiding a combinatorial explosion of mappings. The risk is that the canonical model becomes too large and hard to change, forcing every domain to wait on a single enterprise model.
 
-Trong microservices, contract thường được thiết kế quanh bounded context; có thể chia sẻ những value standards (currency, time, identifiers) nhưng tránh một global DTO ép mọi domain cùng semantics.
+In microservices, contracts are typically designed around bounded contexts; value standards (currency, time, identifiers) may be shared, while avoiding a global DTO that forces identical semantics across every domain.
 
-### 11.5. Khi nào canonical model có lợi?
+### 11.5. When Is a Canonical Model Beneficial?
 
-- Có nhiều legacy systems với schema khác nhau.
-- Dữ liệu master cần governance tập trung.
-- Tích hợp partner yêu cầu một format thống nhất.
-- Tổ chức có năng lực steward và quy trình schema evolution.
-- Model đủ ổn định và có owner.
+- There are many legacy systems with differing schemas.
+- Master data requires centralized governance.
+- Partner integrations require a unified format.
+- The organization has data stewardship capabilities and a schema evolution process.
+- The model is sufficiently stable and has an owner.
 
-### 11.6. Khi nào canonical model trở thành gánh nặng?
+### 11.6. When Does a Canonical Model Become a Burden?
 
-- Mọi domain phải dùng cùng một entity dù ý nghĩa khác nhau.
-- Mỗi thay đổi cần phê duyệt toàn doanh nghiệp.
-- Model chứa nhiều optional fields và enum khó hiểu.
-- Consumer phụ thuộc vào field không liên quan.
-- Release contract bị khóa bởi một nhóm trung tâm.
+- Every domain is forced to use the same entity despite differing meanings.
+- Every change requires enterprise-wide approval.
+- The model accumulates many optional fields and confusing enums.
+- Consumers depend on unrelated fields.
+- Contract releases are blocked by a central group.
 
-## 12. Synchronous và asynchronous integration
+## 12. Synchronous and Asynchronous Integration
 
-Cả SOA và microservices đều có thể dùng hai kiểu giao tiếp.
+Both SOA and microservices can use both communication styles.
 
-### 12.1. Request/response
+### 12.1. Request/Response
 
 ~~~text
 Order Service ──HTTP/gRPC──► Payment Service
@@ -388,25 +388,25 @@ Order Service ──HTTP/gRPC──► Payment Service
        │◄──── AuthorizationResult ─┘
 ~~~
 
-Phù hợp khi caller cần kết quả để tiếp tục một quyết định ngay. Ví dụ kiểm tra quyền, tính giá, authorize payment.
+Appropriate when the caller needs a result immediately to continue a decision. Examples include permission checks, price calculation, and payment authorization.
 
-Ưu điểm:
+Benefits:
 
-- Flow dễ hiểu với request đơn giản.
-- Caller nhận response trực tiếp.
-- Contract dễ thể hiện status/result.
-- Phù hợp với thao tác cần feedback ngay.
+- Flow is straightforward for simple requests.
+- Caller receives a direct response.
+- Contracts clearly express status/results.
+- Suits operations requiring immediate feedback.
 
-Rủi ro:
+Risks:
 
 - Runtime coupling.
-- Latency cộng dồn và tail latency.
-- Provider unavailable có thể làm caller lỗi.
+- Cumulative latency and tail latency.
+- Provider unavailability can cause caller failures.
 - Retry amplification.
-- Call chain sâu.
-- Transaction xuyên service không tự động atomic.
+- Deep call chains.
+- Cross-service transactions are not automatically atomic.
 
-### 12.2. Message/event
+### 12.2. Message/Event
 
 ~~~text
 Order Service ──OrderCreated──► Broker
@@ -416,37 +416,37 @@ Order Service ──OrderCreated──► Broker
                 Fulfillment   Notification  Analytics
 ~~~
 
-Phù hợp khi consumer có thể xử lý sau, cần fan-out hoặc producer không muốn phụ thuộc availability của tất cả consumers.
+Appropriate when consumers can process later, fan-out is needed, or the producer should not depend on the availability of all consumers.
 
-Ưu điểm:
+Benefits:
 
-- Producer và consumer tách thời điểm xử lý.
-- Hấp thụ burst qua queue.
-- Fan-out cho nhiều consumers.
-- Dễ mở rộng read models và integration flows.
+- Decouples producer and consumer processing times.
+- Absorbs bursts via queues.
+- Fan-out to multiple consumers.
+- Easily extends read models and integration flows.
 
-Rủi ro:
+Risks:
 
 - Eventual consistency.
 - Duplicate/out-of-order delivery.
 - Schema evolution.
-- Queue lag và DLQ.
-- Debug workflow khó hơn.
-- Cần idempotency, replay và ownership.
+- Queue lag and DLQs.
+- Harder workflow debugging.
+- Requires idempotency, replay, and ownership.
 
-### 12.3. Chọn theo semantics
+### 12.3. Choose Based on Semantics
 
-Không chọn asynchronous chỉ vì nó “hiện đại”. Nếu người dùng cần xác nhận ngay một thao tác bắt buộc, cần contract response/operation status rõ. Nếu email xác nhận có thể gửi sau, event phù hợp hơn.
+Do not choose asynchronous communication simply because it seems "modern". If a user needs immediate confirmation of a mandatory operation, a clear response/operation status contract is required. If a confirmation email can be sent afterward, events are more suitable.
 
-### 12.4. Hybrid integration
+### 12.4. Hybrid Integration
 
-Một checkout có thể dùng API đồng bộ để authorize/validate và event bất đồng bộ để gửi email, cập nhật analytics. Kiến trúc tốt chọn giao thức theo từng business operation, không áp dụng một cơ chế duy nhất cho mọi edge.
+A checkout flow might use synchronous APIs to authorize/validate and asynchronous events to send emails and update analytics. Good architecture chooses the protocol per business operation rather than forcing a single mechanism across every edge.
 
-## 13. Orchestration và choreography
+## 13. Orchestration and Choreography
 
 ### 13.1. Orchestration
 
-Một orchestrator điều khiển thứ tự workflow:
+An orchestrator controls the workflow sequence:
 
 ~~~text
 Checkout Orchestrator
@@ -456,23 +456,23 @@ Checkout Orchestrator
    └──► Fulfillment.start()
 ~~~
 
-Ưu điểm:
+Benefits:
 
-- Workflow tập trung dễ nhìn.
-- Thứ tự, timeout và compensation rõ hơn.
-- Có nơi quản lý trạng thái tiến trình.
-- Dễ biểu diễn approval/human steps.
+- Centralized workflow visibility.
+- Clearer ordering, timeouts, and compensation.
+- Single place to manage progress state.
+- Easy to model approval/human steps.
 
-Rủi ro:
+Risks:
 
-- Orchestrator có thể trở thành central business bottleneck.
-- Logic điều phối phình to.
-- Services bị phụ thuộc vào một workflow coordinator.
-- Orchestrator phải có persistence/recovery.
+- Orchestrator can become a central business bottleneck.
+- Coordination logic can bloat.
+- Services become coupled to a workflow coordinator.
+- Orchestrator requires persistence/recovery.
 
 ### 13.2. Choreography
 
-Các service phản ứng với event:
+Services react to events:
 
 ~~~text
 OrderCreated
@@ -493,42 +493,42 @@ PaymentAuthorized
 Order confirms
 ~~~
 
-Ưu điểm:
+Benefits:
 
-- Producer không cần biết mọi consumer.
-- Dễ fan-out và mở rộng event consumers.
-- Tránh một orchestrator quá lớn.
-- Domain events thể hiện facts đã xảy ra.
+- Producer does not need to know every consumer.
+- Easy fan-out and addition of event consumers.
+- Avoids an oversized orchestrator.
+- Domain events express facts that have occurred.
 
-Rủi ro:
+Risks:
 
-- Workflow phân tán khó thấy.
+- Distributed workflow is harder to visualize.
 - Event cycles/feedback loops.
-- Cần quản lý correlation, timeout, retries và compensation.
-- Business process có thể khó thay đổi nếu consumers ẩn nhiều.
+- Requires managing correlation, timeouts, retries, and compensation.
+- Business processes can be hard to modify if many hidden consumers exist.
 
-### 13.3. SOA và microservices đều có thể dùng cả hai
+### 13.3. Both SOA and Microservices Can Use Either
 
-Không nên gắn “SOA = orchestration, microservices = choreography” như một quy tắc. Một SOA có thể event-driven; một hệ microservices có thể dùng saga orchestrator. Quyết định phụ thuộc độ phức tạp workflow và nhu cầu kiểm soát.
+Do not treat "SOA = orchestration, microservices = choreography" as a rule. An SOA can be event-driven; a microservices system can use a saga orchestrator. The decision depends on workflow complexity and control requirements.
 
-### 13.4. Chọn một kiểu theo workflow
+### 13.4. Choosing a Style per Workflow
 
-- Workflow tuyến tính, cần audit và trạng thái rõ: orchestration có thể phù hợp.
-- Event fan-out, consumers độc lập: choreography phù hợp.
-- Workflow dài, có human approval/compensation: durable orchestrator hoặc workflow engine có thể hữu ích.
-- Đơn giản một lời gọi: API trực tiếp là đủ.
+- Linear workflow needing clear auditing and state: orchestration may fit.
+- Event fan-out with independent consumers: choreography fits.
+- Long-running workflow with human approvals/compensation: a durable orchestrator or workflow engine can help.
+- Simple single call: a direct API is sufficient.
 
-## 14. Ví dụ tích hợp doanh nghiệp: CRM, ERP và Billing
+## 14. Enterprise Integration Example: CRM, ERP, and Billing
 
-Một doanh nghiệp có:
+An enterprise has:
 
-- CRM quản lý khách hàng và cơ hội bán hàng.
-- ERP quản lý đơn mua, kho và kế toán.
-- Billing quản lý hóa đơn.
-- Customer Portal cho khách hàng.
-- Data Warehouse phục vụ báo cáo.
+- CRM managing customers and sales opportunities.
+- ERP managing purchase orders, inventory, and accounting.
+- Billing managing invoices.
+- Customer Portal for customers.
+- Data Warehouse for reporting.
 
-Một integration architecture kiểu SOA:
+An SOA-style integration architecture:
 
 ~~~text
 CRM ─────────────┐
@@ -540,26 +540,26 @@ Portal ──────────┘          ├── Customer Master
                             └── Reporting Feed
 ~~~
 
-ESB/adapters có thể chuyển đổi schema của CRM/ERP và route message. Các service capability cần owner, SLA và contract rõ.
+The ESB/adapters can transform CRM/ERP schemas and route messages. Service capabilities need clear owners, SLAs, and contracts.
 
-### 14.1. Khi cách này có lợi
+### 14.1. When This Approach Helps
 
-- Hệ thống legacy có protocol và data formats khác nhau.
-- Nhiều ứng dụng cần tích hợp theo quy trình enterprise.
-- Có một nhóm integration chuyên môn.
-- Data master và audit requirements được quản trị tập trung.
-- Thay thế toàn bộ legacy một lần là không khả thi.
+- Legacy systems have disparate protocols and data formats.
+- Multiple applications must integrate across enterprise processes.
+- A specialized integration team exists.
+- Master data and audit requirements are centrally governed.
+- Replacing all legacy systems at once is unfeasible.
 
-### 14.2. Những điểm cần bảo vệ
+### 14.2. Safeguards Needed
 
-- ESB không được giữ toàn bộ domain logic không rõ owner.
-- Shared Customer capability cần capacity/SLO phù hợp.
-- Transformation mappings phải versioned.
-- Không cho phép integration flows ghi trực tiếp vào mọi database.
-- Monitoring phải có correlation qua từng hop.
-- Phải có kế hoạch thay thế connector/adapter legacy.
+- The ESB must not hold all domain logic without clear ownership.
+- Shared Customer capability needs adequate capacity/SLOs.
+- Transformation mappings must be versioned.
+- Do not allow integration flows to write directly to every database.
+- Monitoring must maintain correlation across each hop.
+- A plan must exist to eventually replace legacy connectors/adapters.
 
-## 15. Ví dụ microservices: thương mại điện tử cloud-native
+## 15. Microservices Example: Cloud-Native E-Commerce
 
 ~~~text
 Web/Mobile
@@ -579,288 +579,288 @@ API Gateway
                 └──► Analytics
 ~~~
 
-Các team có thể sở hữu domain/service và deploy theo nhịp riêng. Platform hỗ trợ Kubernetes, CI/CD, secrets, observability, schema registry và traffic management.
+Teams can own domains/services and deploy on their own cadence. The platform supports Kubernetes, CI/CD, secrets, observability, schema registries, and traffic management.
 
-### 15.1. Lợi ích tiềm năng
+### 15.1. Potential Benefits
 
-- Order có thể deploy mà không release Catalog nếu contract tương thích.
-- Inventory scale theo lượng reservation.
-- Notification worker scale theo queue lag.
-- Payment có security/compliance controls riêng.
-- Một service lỗi có thể được cô lập nếu timeout/fallback đúng.
+- Order can deploy without releasing Catalog if contracts remain compatible.
+- Inventory scales with reservation volume.
+- Notification workers scale with queue lag.
+- Payment has dedicated security/compliance controls.
+- A failing service can be isolated if timeouts/fallbacks are properly designed.
 
-### 15.2. Chi phí phải quản lý
+### 15.2. Costs to Manage
 
-- Nhiều deployments và runtime resources.
+- More deployments and runtime resources.
 - Data consistency/eventual consistency.
-- Distributed tracing và incident response.
-- Versioning, retries, idempotency.
+- Distributed tracing and incident response.
+- Versioning, retries, and idempotency.
 - Network/security configuration.
-- Platform/observability cost.
-- Team capacity và on-call.
+- Platform/observability costs.
+- Team capacity and on-call load.
 
-Không có nền tảng tự động hóa và ownership đủ tốt, hệ thống này có thể tốn kém hơn một modular monolith.
+Without adequate automation platforms and ownership, this system can be more costly than a modular monolith.
 
-## 16. Governance: central standards và team autonomy
+## 16. Governance: Central Standards vs. Team Autonomy
 
-### 16.1. Enterprise standards
+### 16.1. Enterprise Standards
 
-Các chuẩn thường nên thống nhất:
+Standards that should generally be unified:
 
-- Identity và service authentication.
+- Identity and service authentication.
 - Encryption, secrets, certificate lifecycle.
 - Audit/logging requirements.
-- Data classification và retention.
+- Data classification and retention.
 - API/event schema compatibility.
-- Error semantics và correlation IDs.
-- SLO/incident severity.
-- Network segmentation và threat modeling.
-- Approved runtime/security baseline.
+- Error semantics and correlation IDs.
+- SLOs/incident severity.
+- Network segmentation and threat modeling.
+- Approved runtime/security baselines.
 
-### 16.2. Những thứ có thể để domain teams quyết định
+### 16.2. Decisions Domain Teams Can Make
 
-- Domain model và aggregate boundaries.
-- Internal data schema.
-- Implementation language trong approved choices.
-- Sync/async theo use case.
+- Domain models and aggregate boundaries.
+- Internal data schemas.
+- Implementation language within approved choices.
+- Sync/async per use case.
 - Release cadence.
-- Internal library và testing strategy.
+- Internal libraries and testing strategies.
 - Cache/read model design.
-- Feature flags và rollout policy.
+- Feature flags and rollout policies.
 
-### 16.3. Governance theo rủi ro
+### 16.3. Risk-Based Governance
 
-Public API, payment data, identity, cross-region PII hoặc breaking event schema cần review sâu hơn một internal optional field. Guardrails nên tự động kiểm tra những điều có thể kiểm tra, tránh biến mọi quyết định thành cuộc họp.
+Public APIs, payment data, identity, cross-region PII, or breaking event schemas require deeper review than an internal optional field. Guardrails should automate what can be checked rather than turning every decision into a meeting.
 
-### 16.4. Service catalog và contract registry
+### 16.4. Service Catalog and Contract Registry
 
-Dù SOA hay microservices, tổ chức cần biết:
+Whether SOA or microservices, an organization needs to know:
 
-- Service có chức năng gì.
-- Owner team/on-call.
+- What a service does.
+- Owner team/on-call rotation.
 - API/event contracts.
-- Consumers và criticality.
-- SLO, dashboards và runbooks.
-- Data classification và dependencies.
+- Consumers and criticality.
+- SLOs, dashboards, and runbooks.
+- Data classification and dependencies.
 - Version/deprecation lifecycle.
 
-Catalog giúp giảm “service sprawl” và tìm đúng người khi có incident.
+A catalog helps reduce "service sprawl" and identify the right contacts during incidents.
 
-## 17. API lifecycle và versioning
+## 17. API Lifecycle and Versioning
 
-Một contract service có vòng đời:
+A service contract has a lifecycle:
 
 ~~~text
 Design → Publish → Adopt → Evolve → Deprecate → Retire
 ~~~
 
-Cả SOA và microservices cần:
+Both SOA and microservices need:
 
-- Version rõ ràng.
+- Explicit versioning.
 - Backward compatibility.
 - Consumer/provider contract tests.
-- Deprecation window.
-- Change notification.
-- Migration guide.
+- Deprecation windows.
+- Change notifications.
+- Migration guides.
 - Usage telemetry.
-- Owner và ngày retire.
+- Owners and retirement dates.
 
-### 17.1. Versioning không chỉ là /v1 và /v2
+### 17.1. Versioning Is Not Just /v1 and /v2
 
-Có thể version qua URL, media type, schema registry subject, event schema version hoặc compatibility policy. Điều quan trọng là consumer biết contract nào đang dùng và cách nâng cấp.
+Versioning can occur via URL, media type, schema registry subject, event schema version, or compatibility policy. What matters is that consumers know which contract is in use and how to upgrade.
 
-### 17.2. Additive change cũng có thể phá consumer
+### 17.2. Additive Changes Can Also Break Consumers
 
-Thêm field optional có thể phá strict JSON parser. Thêm enum value có thể làm consumer switch không có default. Đổi semantics hoặc unit có thể nguy hiểm dù schema vẫn parse.
+Adding an optional field can break strict JSON parsers. Adding an enum value can break consumer `switch` statements lacking defaults. Changing semantics or units can be dangerous even if the schema still parses.
 
-### 17.3. Shared canonical schema
+### 17.3. Shared Canonical Schemas
 
-Trong enterprise integration, canonical schema có thể giảm mapping nhưng dễ trở thành bottleneck. Trong microservices, domain-specific contract giảm coupling semantics; cần một số shared primitives có kiểm soát như currency/time/identifiers.
+In enterprise integration, canonical schemas can reduce mappings but easily become bottlenecks. In microservices, domain-specific contracts reduce semantic coupling; a controlled set of shared primitives such as currency/time/identifiers may still be needed.
 
-## 18. Service discovery và registry
+## 18. Service Discovery and Registry
 
-### 18.1. Service registry
+### 18.1. Service Registry
 
-Một registry có thể lưu service endpoints, contracts, owner và metadata. Trong SOA, registry có thể được quản trị ở cấp enterprise để consumers tìm capability.
+A registry can store service endpoints, contracts, owners, and metadata. In SOA, a registry may be governed at the enterprise level so consumers can discover capabilities.
 
-### 18.2. Runtime discovery
+### 18.2. Runtime Discovery
 
-Trong Kubernetes, service DNS/Endpoints/EndpointSlices hoặc service mesh có thể hỗ trợ discovery và routing. Đây là discovery ở runtime, khác với catalog mô tả ownership/contracts.
+In Kubernetes, service DNS/Endpoints/EndpointSlices or a service mesh can support discovery and routing. This is runtime discovery, distinct from a catalog describing ownership and contracts.
 
-### 18.3. Đừng nhầm registry với load balancer
+### 18.3. Don't Confuse a Registry with a Load Balancer
 
-Registry cho biết service hoặc endpoint được công bố. Load balancer chọn backend/route traffic. API catalog giúp developer hiểu contract. Ba chức năng có thể tích hợp trong một platform nhưng khái niệm khác nhau.
+A registry tracks published services or endpoints. A load balancer selects backends and routes traffic. An API catalog helps developers understand contracts. These three functions may be integrated in one platform, but the concepts are distinct.
 
-### 18.4. Service sprawl
+### 18.4. Service Sprawl
 
-Có quá nhiều service không owner, không consumers rõ, hoặc contract không được duy trì làm discovery khó. Cần lifecycle: create, publish, monitor usage, deprecate và retire.
+Having too many services with no clear owners, unclear consumers, or unmaintained contracts hinders discovery. A lifecycle is required: create, publish, monitor usage, deprecate, and retire.
 
-## 19. Reliability và fault isolation
+## 19. Reliability and Fault Isolation
 
-Cả hai kiến trúc đều cần thiết kế lỗi mạng và dependency.
+Both architectures must design for network and dependency failures.
 
-### 19.1. Timeout và deadline
+### 19.1. Timeouts and Deadlines
 
-Mỗi lời gọi cần timeout hợp lý, truyền deadline qua các tầng và dành đủ ngân sách cho xử lý/response. Timeout quá dài giữ thread/connections; timeout quá ngắn tạo false failures và retry.
+Every call needs a sensible timeout, propagating deadlines across layers while leaving sufficient budget for processing/responses. Timeouts that are too long hold threads/connections; timeouts that are too short cause false failures and retries.
 
-### 19.2. Retry và idempotency
+### 19.2. Retries and Idempotency
 
-Retry chỉ phù hợp với lỗi có khả năng tạm thời và thao tác an toàn. POST tạo payment/order cần idempotency key hoặc cơ chế dedup tại owner. Retry nhiều tầng có thể nhân tải.
+Retries are only suitable for likely transient errors and safe operations. `POST` requests creating payments/orders require idempotency keys or deduplication at the owner. Multi-layer retries can amplify load.
 
-### 19.3. Circuit breaker và bulkhead
+### 19.3. Circuit Breakers and Bulkheads
 
-Circuit breaker giới hạn calls tới dependency suy giảm. Bulkhead tách concurrency/pools để một dependency không chiếm toàn bộ tài nguyên. Cả hai cần metrics, thresholds và recovery policy phù hợp.
+Circuit breakers limit calls to degraded dependencies. Bulkheads isolate concurrency/pools so one dependency cannot exhaust all resources. Both require appropriate metrics, thresholds, and recovery policies.
 
-### 19.4. Backpressure và load shedding
+### 19.4. Backpressure and Load Shedding
 
-Queue có giới hạn, rate limit, concurrency limit và từ chối có kiểm soát giúp bảo vệ downstream. Trả 202 không có nghĩa workflow đã hoàn thành; cần trạng thái pending và SLO phù hợp.
+Bounded queues, rate limits, concurrency limits, and controlled rejections protect downstream services. Returning `202` does not mean a workflow is complete; pending states and appropriate SLOs are needed.
 
-### 19.5. Failure domain
+### 19.5. Failure Domains
 
-Một ESB trung tâm có thể là điểm lỗi chung nếu không có HA/scale. Một mesh/gateway hoặc broker trong microservices cũng có thể là shared dependency. Số lượng service không tự bảo đảm fault isolation.
+A central ESB can be a single point of failure without HA/scaling. A mesh/gateway or broker in microservices can also be a shared dependency. Service count alone does not guarantee fault isolation.
 
-## 20. Security và trust boundaries
+## 20. Security and Trust Boundaries
 
-### 20.1. SOA integration
+### 20.1. SOA Integration
 
-Một integration platform có thể làm central mediation cho identity, protocol translation và audit. Cần tránh việc mọi service tin ESB quá mức và không kiểm tra authorization phù hợp ở business boundary.
+An integration platform can perform central mediation for identity, protocol translation, and auditing. Avoid having services over-trust the ESB and skip proper authorization checks at business boundaries.
 
 ### 20.2. Microservices
 
-Thường dùng workload identity, mTLS/service-to-service authentication, scoped authorization, secrets manager và network policies. Mỗi service cần xác minh caller và tenant context theo contract.
+Typically use workload identity, mTLS/service-to-service authentication, scoped authorization, secrets managers, and network policies. Each service must verify the caller and tenant context per contract.
 
-### 20.3. Zero trust
+### 20.3. Zero Trust
 
-Không mặc định request an toàn chỉ vì nó đi từ mạng nội bộ hoặc qua ESB/service mesh. Xác thực workload, kiểm tra quyền operation và audit vẫn cần ở boundary thích hợp.
+Do not assume a request is safe just because it comes from an internal network or passes through an ESB/service mesh. Workload authentication, operation authorization, and auditing remain necessary at appropriate boundaries.
 
-### 20.4. Data minimization
+### 20.4. Data Minimization
 
-Không truyền toàn bộ customer profile hoặc payment data qua integration bus nếu consumer chỉ cần một reference/status. Giảm payload giúp giảm rủi ro và số nơi phải bảo vệ/xóa dữ liệu.
+Do not transmit full customer profiles or payment data across an integration bus if the consumer only needs a reference or status. Shrinking payloads reduces risk and the number of places where data must be protected or deleted.
 
-### 20.5. Secrets và key lifecycle
+### 20.5. Secrets and Key Lifecycle
 
-Certificate, token signing keys, provider credentials và secret rotation cần owner, automation và incident process. Một điểm trung tâm cấp secrets có thể hỗ trợ governance nhưng phải có HA và audit.
+Certificates, token signing keys, provider credentials, and secret rotation require owners, automation, and incident processes. A central secret issuance point can support governance, but must have HA and auditing.
 
-## 21. Observability xuyên service
+## 21. Cross-Service Observability
 
-Một hệ thống tích hợp tốt phải theo dõi được hành trình end-to-end:
+A well-integrated system must track end-to-end journeys:
 
 - Trace context/correlation IDs.
 - Service name/version/environment.
-- Inbound/outbound request rate.
-- Error ratio theo operation/dependency.
+- Inbound/outbound request rates.
+- Error ratios by operation/dependency.
 - p50/p95/p99 latency.
-- Saturation: CPU, thread, connection pool, queue.
-- Retry attempts, circuit state, DLQ.
+- Saturation: CPU, threads, connection pools, queues.
+- Retry attempts, circuit states, DLQs.
 - Event lag/freshness.
 - Deployment/config annotations.
-- SLO và error budget.
+- SLOs and error budgets.
 
-### 21.1. Service map không thay data lineage
+### 21.1. Service Maps Do Not Replace Data Lineage
 
-Service map cho biết ai gọi ai. Data lineage cho biết dữ liệu nào được lấy, biến đổi và lưu ở đâu. Một báo cáo sai có thể do ETL transformation chứ không do runtime service call.
+A service map shows who calls whom. Data lineage shows where data is sourced, transformed, and stored. An incorrect report might stem from an ETL transformation rather than a runtime service call.
 
-### 21.2. Correlation qua ESB
+### 21.2. Correlation Through an ESB
 
-Nếu ESB nhận message rồi phát một request mới, phải propagate trace/correlation context. Nếu không, trace sẽ bị đứt tại integration layer và khó biết transformation nào làm sai dữ liệu.
+If an ESB receives a message and emits a new request, it must propagate trace/correlation context. Otherwise, traces break at the integration layer, making it hard to identify which transformation corrupted data.
 
-### 21.3. Golden signals
+### 21.3. Golden Signals
 
-Traffic, errors, latency và saturation nên đo ở service boundary và integration edges. Đừng cộng p95 của từng service để suy ra p95 end-to-end; dùng trace/measurement tại user-facing boundary.
+Traffic, errors, latency, and saturation should be measured at service boundaries and integration edges. Do not sum per-service p95 latencies to estimate end-to-end p95; use traces/measurements at user-facing boundaries.
 
-## 22. Data consistency và transaction
+## 22. Data Consistency and Transactions
 
-SOA và microservices đều có thể gặp distributed transaction.
+Both SOA and microservices can encounter distributed transactions.
 
-### 22.1. Shared transaction trong legacy SOA
+### 22.1. Shared Transactions in Legacy SOA
 
-Một số ứng dụng tích hợp có thể dùng XA/distributed transactions hoặc database transaction chung. Chúng có thể hữu ích trong bối cảnh cụ thể nhưng tạo dependency và operational complexity.
+Some integrated applications may use XA/distributed transactions or shared database transactions. They can be useful in specific contexts, though they create dependencies and operational complexity.
 
-### 22.2. Microservices thường ưu tiên local transactions + saga
+### 22.2. Microservices Typically Prefer Local Transactions + Sagas
 
-Mỗi service commit trong data store của mình; workflow liên service dùng event/command và compensation. Điều này làm rõ ownership nhưng chấp nhận trạng thái trung gian/eventual consistency.
+Each service commits to its own data store; cross-service workflows use events/commands and compensation. This clarifies ownership while accepting intermediate states/eventual consistency.
 
-### 22.3. Eventual consistency cần business contract
+### 22.3. Eventual Consistency Needs a Business Contract
 
-Ví dụ Payment đã authorize nhưng Order projection chưa cập nhật trong 2 giây. UI cần thể hiện PAYMENT_PENDING hoặc xác minh trạng thái, không giả định mọi service cập nhật đồng thời.
+For example, Payment has authorized, but the Order projection has not updated for 2 seconds. The UI should display `PAYMENT_PENDING` or verify status rather than assuming all services update simultaneously.
 
-### 22.4. Outbox và inbox
+### 22.4. Outbox and Inbox
 
-Outbox ghi business change và event trong cùng local transaction. Consumer dùng inbox/dedup để xử lý lặp an toàn. Đây là kỹ thuật hữu ích trong microservices, nhưng cũng có thể được dùng trong SOA/event-driven integration.
+Outbox writes the business change and event in the same local transaction. Consumers use an inbox/dedup mechanism to handle repeated deliveries safely. This technique is valuable in microservices, and can also be used in SOA/event-driven integration.
 
-### 22.5. Exactly-once
+### 22.5. Exactly-Once
 
-Không nên quảng cáo exactly-once end-to-end nếu không chỉ rõ phạm vi và guarantees. Thường cần at-least-once delivery + idempotent consumers + transactional state để đạt kết quả nghiệp vụ đáng tin cậy.
+Do not advertise end-to-end exactly-once without specifying scope and guarantees. Achieving reliable business outcomes typically requires at-least-once delivery + idempotent consumers + transactional state.
 
-## 23. ESB, broker, event streaming và service mesh: vai trò khác nhau
+## 23. ESB, Broker, Event Streaming, and Service Mesh: Distinct Roles
 
-| Thành phần | Vai trò chính | Ví dụ nhiệm vụ |
+| Component | Primary Role | Example Tasks |
 | --- | --- | --- |
-| ESB/integration platform | Mediation, routing, transformation, adapters | Kết nối SOAP ERP với REST capability |
-| Message broker | Delivery và buffering message | RabbitMQ/JMS-style queues |
+| ESB / integration platform | Mediation, routing, transformation, adapters | Connecting SOAP ERP with REST capabilities |
+| Message broker | Message delivery and buffering | RabbitMQ/JMS-style queues |
 | Event streaming platform | Durable event log, partitions, replay | Kafka-style event streams |
 | API Gateway | Edge routing, auth, quotas, API lifecycle | Public REST APIs |
-| Service mesh | East-west traffic policies/telemetry | mTLS, retries, traffic split |
-| Service catalog/registry | Discovery metadata và ownership | Tìm endpoint, owner, contract |
-| Schema registry | Quản lý schema/version/compatibility | Avro/Protobuf/JSON Schema contracts |
+| Service mesh | East-west traffic policies/telemetry | mTLS, retries, traffic splitting |
+| Service catalog/registry | Discovery metadata and ownership | Finding endpoints, owners, contracts |
+| Schema registry | Managing schemas/versions/compatibility | Avro/Protobuf/JSON Schema contracts |
 | Workflow engine | Durable process orchestration | Long-running approvals/sagas |
 
-Các công cụ có thể chồng lấn một phần chức năng, nhưng không nên gom tất cả thành “middleware” rồi bỏ qua semantics. Ví dụ broker không tự thực hiện authorization business, service mesh không tự đảm bảo event idempotency, schema registry không tự chứng minh dữ liệu đúng.
+Tools may overlap partially in functionality, but do not lump them all together as "middleware" and ignore semantics. For instance, a broker does not automatically enforce business authorization, a service mesh does not automatically guarantee event idempotency, and a schema registry does not prove data correctness.
 
-## 24. Anti-patterns thường gặp trong SOA
+## 24. Common Anti-Patterns in SOA
 
-**1. ESB becomes the brain:** business logic phình vào integration bus, service providers trở thành adapter thụ động.
+**1. ESB becomes the brain:** business logic bloats inside the integration bus, turning service providers into passive adapters.
 
-**2. Central canonical model quá lớn:** mọi domain phải chờ một schema duy nhất thay đổi.
+**2. Oversized central canonical model:** every domain must wait for a single schema to change.
 
-**3. Shared database như API:** consumers query/update trực tiếp bảng của provider.
+**3. Shared database as API:** consumers directly query/update provider tables.
 
-**4. Service reuse cưỡng ép:** một service chung phục vụ mọi use case dù semantics khác nhau, tạo nhiều optional fields và behavior flags.
+**4. Forced service reuse:** a single shared service tries to serve all use cases despite differing semantics, spawning numerous optional fields and behavior flags.
 
-**5. Central governance thành queue:** mọi thay đổi nhỏ phải qua một nhóm trung tâm.
+**5. Central governance becomes a queue:** every minor change must go through a central group.
 
-**6. Point-to-point spaghetti:** mỗi ứng dụng tự kết nối nhiều ứng dụng khác, không có owner/contract.
+**6. Point-to-point spaghetti:** each application connects directly to many others without owners or contracts.
 
-**7. Integration flow không version:** thay mapping làm consumer lỗi âm thầm.
+**7. Unversioned integration flows:** changing mappings silently breaks consumers.
 
-**8. Không có ownership cho shared service:** nhiều consumers nhưng không ai chịu SLO/capacity.
+**8. No ownership for shared services:** many consumers, yet no one owns SLOs/capacity.
 
-**9. Protocol-first design:** chọn SOAP/REST/ESB trước khi hiểu business capability và consistency.
+**9. Protocol-first design:** choosing SOAP/REST/ESB before understanding business capabilities and consistency.
 
-**10. Không có end-to-end observability:** khó nối trace/log qua adapter và broker.
+**10. Lack of end-to-end observability:** hard to correlate traces/logs across adapters and brokers.
 
-## 25. Anti-patterns thường gặp trong microservices
+## 25. Common Anti-Patterns in Microservices
 
-**1. Distributed monolith:** nhiều deployables nhưng phải release cùng lúc.
+**1. Distributed monolith:** multiple deployables that must release simultaneously.
 
-**2. Nano-services:** tách helper/CRUD quá nhỏ, tăng network hops và on-call.
+**2. Nano-services:** splitting helpers/CRUD too finely, increasing network hops and on-call overhead.
 
-**3. Shared database writers:** nhiều service sửa cùng authoritative state.
+**3. Shared database writers:** multiple services modifying the same authoritative state.
 
-**4. Synchronous call chains sâu:** một request phụ thuộc nhiều service liên tiếp.
+**4. Deep synchronous call chains:** a single request depends on many services in sequence.
 
-**5. Gateway/mesh chứa business logic:** central layer trở thành điểm điều phối và bottleneck.
+**5. Gateway/mesh containing business logic:** the central layer becomes a coordinator and bottleneck.
 
-**6. Event spaghetti:** topic/event không owner, không schema, không correlation.
+**6. Event spaghetti:** topics/events without owners, schemas, or correlation.
 
-**7. Copy-paste domain logic:** mỗi service tự diễn giải discount/payment/status khác nhau.
+**7. Copy-pasted domain logic:** each service interprets discounts/payments/statuses differently.
 
-**8. No platform golden path:** mỗi team tự xây CI, security và observability.
+**8. No platform golden path:** every team builds its own CI, security, and observability.
 
-**9. No data lifecycle:** projections/caches/exports không có retention hoặc deletion plan.
+**9. No data lifecycle:** projections/caches/exports lack retention or deletion plans.
 
-**10. Microservice count as success metric:** đánh giá kiến trúc theo số process thay vì user outcomes, autonomy và reliability.
+**10. Microservice count as a success metric:** evaluating architecture by process count rather than user outcomes, autonomy, and reliability.
 
-## 26. SOA và microservices có thể cùng tồn tại
+## 26. SOA and Microservices Can Coexist
 
-Một doanh nghiệp lớn có thể có:
+A large enterprise may have:
 
-- SOA/integration platform để kết nối ERP, CRM và legacy systems.
-- Domain services theo microservices cho sản phẩm digital.
-- API Gateway cho partner/public APIs.
-- Event streaming để phát domain events.
-- Data platform cho reporting.
-- Master data services cho một số dữ liệu chuẩn.
+- An SOA/integration platform connecting ERP, CRM, and legacy systems.
+- Domain services built as microservices for digital products.
+- An API Gateway for partner/public APIs.
+- Event streaming for publishing domain events.
+- A data platform for reporting.
+- Master data services for certain standardized data.
 
 ~~~text
 Legacy Enterprise Systems
@@ -883,180 +883,180 @@ Domain API / Event Boundary
               Analytics / BI
 ~~~
 
-Điều cần rõ là **ranh giới ownership**: ESB chịu trách nhiệm mediation, domain service chịu trách nhiệm business state, platform chịu trách nhiệm nền tảng, data team chịu trách nhiệm derived datasets.
+What must be clear is **ownership boundaries**: the ESB owns mediation, domain services own business state, the platform owns shared infrastructure, and the data team owns derived datasets.
 
-Không để một integration layer trở thành nơi tất cả teams phải gửi ticket để thực hiện mọi thay đổi.
+Do not let an integration layer become a bottleneck where all teams must file tickets to make any change.
 
-## 27. Khi nào chọn SOA-style integration?
+## 27. When to Choose SOA-Style Integration?
 
-SOA/integration-oriented approach có thể phù hợp khi:
+An SOA/integration-oriented approach may fit when:
 
-1. Có nhiều ứng dụng legacy hoặc vendor systems cần kết nối.
-2. Doanh nghiệp có các capability dùng chung trên phạm vi rộng.
-3. Protocol/data formats rất đa dạng.
-4. Có nhu cầu transformation, routing, audit và orchestration tích hợp.
-5. Governance, compliance và data standards cần điều phối ở cấp enterprise.
-6. Một số systems không thể thay đổi deployment cadence.
-7. Tổ chức có đội integration/platform đủ năng lực vận hành.
-8. Cần hiện đại hóa từng phần mà không thay toàn bộ landscape.
+1. Multiple legacy applications or vendor systems must be connected.
+2. The enterprise has broadly shared capabilities.
+3. Protocols/data formats are highly diverse.
+4. There is a need for transformation, routing, auditing, and integration orchestration.
+5. Governance, compliance, and data standards require enterprise-level coordination.
+6. Certain systems cannot change their deployment cadence.
+7. The organization has an integration/platform team capable of operating it.
+8. Incremental modernization is needed without replacing the entire landscape.
 
-### 27.1. Ví dụ
+### 27.1. Example
 
-Một ngân hàng có core banking legacy, CRM, loan origination, mobile app, fraud engine và reporting. Integration platform giúp chuyển protocol/message và quản lý flows. Các domain service mới có thể được xây theo microservices ở các khu vực có lợi ích rõ.
+A bank has a legacy core banking system, CRM, loan origination, mobile app, fraud engine, and reporting. An integration platform handles protocol/message translation and manages flows. New domain services can be built as microservices in areas with clear benefits.
 
-## 28. Khi nào chọn microservices?
+## 28. When to Choose Microservices?
 
-Microservices có thể phù hợp khi:
+Microservices may fit when:
 
-1. Domain boundaries tương đối rõ và business capability có owner.
-2. Nhiều team cần phát triển/release độc lập.
-3. Workloads có nhu cầu scale khác nhau.
-4. Fault/security isolation có giá trị thực.
-5. Platform automation đã đủ trưởng thành.
-6. Team có khả năng trực vận hành, observability và xử lý incident.
-7. Data ownership và consistency được thiết kế.
-8. Contracts/versioning và test automation hoạt động.
-9. Lợi ích tốc độ thay đổi/cách ly vượt chi phí distributed systems.
+1. Domain boundaries are relatively clear and business capabilities have owners.
+2. Multiple teams need to develop/release independently.
+3. Workloads have differing scaling requirements.
+4. Fault/security isolation provides tangible value.
+5. Platform automation is sufficiently mature.
+6. Teams can handle operations, observability, and incident response.
+7. Data ownership and consistency are designed explicitly.
+8. Contracts/versioning and test automation are in place.
+9. The benefits of speed of change and isolation outweigh distributed systems costs.
 
-### 28.1. Ví dụ
+### 28.1. Example
 
-Một nền tảng thương mại điện tử có traffic biến động lớn: Catalog search, Order, Inventory và Notification có workload khác nhau. Các team domain có thể scale/release theo nhu cầu và sử dụng event-driven integration.
+An e-commerce platform has highly variable traffic: Catalog search, Order, Inventory, and Notification have different workloads. Domain teams can scale/release on demand and use event-driven integration.
 
-## 29. Khi nào không nên chuyển sang microservices ngay?
+## 29. When Not to Move to Microservices Immediately?
 
-Cân nhắc giữ monolith hoặc modular monolith khi:
+Consider keeping a monolith or modular monolith when:
 
-- Team nhỏ và domain còn thay đổi mạnh.
-- Chưa có CI/CD, observability, secrets/IAM hoặc on-call nền tảng.
-- Business logic đang thay đổi cùng nhau.
-- Chưa rõ data ownership.
-- Workload chưa cần scale độc lập.
-- Hầu hết requests vẫn cần transaction chung.
-- Nhiều services sẽ chỉ là wrappers của cùng một DB.
-- Hệ thống chưa có năng lực xử lý event consistency/replay.
-- Chưa có lý do rõ để chấp nhận network failures.
+- The team is small and the domain is still changing rapidly.
+- CI/CD, observability, secrets/IAM, or foundational on-call practices are not yet in place.
+- Business logic changes together.
+- Data ownership is still unclear.
+- Workloads do not yet require independent scaling.
+- Most requests still require shared transactions.
+- Multiple services would merely wrap the same DB.
+- The system lacks the capability to handle event consistency/replay.
+- There is no clear reason to accept network failures.
 
-Một modular monolith có boundaries tốt có thể là bước tiến kiến trúc có giá trị, và có thể là kiến trúc đích phù hợp lâu dài.
+A modular monolith with well-defined boundaries can be a valuable architectural step, and may serve as an appropriate long-term target architecture.
 
-## 30. So sánh về tổ chức và team ownership
+## 30. Comparing Organization and Team Ownership
 
-| Khía cạnh | SOA enterprise pattern | Microservices pattern |
+| Aspect | Enterprise SOA Pattern | Microservices Pattern |
 | --- | --- | --- |
-| Service provider | Có thể là shared service team hoặc domain team | Thường là stream/domain team |
-| Consumer | Nhiều ứng dụng/team | Nhiều service/clients |
-| Integration team | Có thể vận hành ESB/adapters | Platform/integration enablement |
-| Release ownership | Có thể phối hợp enterprise cadence | Nhấn mạnh team-owned release |
-| On-call | Có thể phân tầng theo shared platform/service | Team sở hữu service và SLO |
-| Governance | Có thể tập trung nhiều hơn | Guardrails, automation và team autonomy |
-| Reuse | Shared capability là mục tiêu phổ biến | Reuse qua stable contracts, tránh shared bottleneck |
-| Team cognitive load | Phụ thuộc governance/integration tooling | Phụ thuộc số services, dependencies và platform maturity |
+| Service provider | May be a shared service team or domain team | Typically a stream/domain team |
+| Consumer | Multiple applications/teams | Multiple services/clients |
+| Integration team | May operate ESB/adapters | Platform/integration enablement |
+| Release ownership | May coordinate enterprise cadences | Emphasizes team-owned releases |
+| On-call | May be tiered across shared platform/service | Team owns the service and its SLOs |
+| Governance | May be more centralized | Guardrails, automation, and team autonomy |
+| Reuse | Shared capability is a common goal | Reuse via stable contracts, avoiding shared bottlenecks |
+| Team cognitive load | Depends on governance/integration tooling | Depends on service count, dependencies, and platform maturity |
 
-### 30.1. Team Topologies và microservices
+### 30.1. Team Topologies and Microservices
 
-Stream-aligned team có thể sở hữu domain/service; platform team cung cấp golden paths; enabling team giúp nâng năng lực; complicated-subsystem team quản lý subsystem chuyên sâu.
+Stream-aligned teams can own domains/services; platform teams provide golden paths; enabling teams uplift capabilities; complicated-subsystem teams manage specialized subsystems.
 
-Mô hình này giúp giảm handoffs nhưng không yêu cầu mỗi microservice một team. Một team có thể sở hữu nhiều services cohesive; một service shared có thể có một primary owner với consumer contracts rõ.
+This model reduces handoffs without requiring a one-to-one mapping between microservices and teams. A single team can own multiple cohesive services; a shared service can have a primary owner with clear consumer contracts.
 
-### 30.2. SOA và shared capability ownership
+### 30.2. SOA and Shared Capability Ownership
 
-Một Customer Master hoặc Integration Platform có thể phục vụ nhiều teams. Đội owner cần sản phẩm nội bộ với SLO, roadmap, API lifecycle, capacity và support model. Nếu chỉ là một hàng đợi ticket, reuse tạo bottleneck.
+A Customer Master or Integration Platform can serve many teams. The owner team must operate it as an internal product with SLOs, a roadmap, API lifecycle management, capacity planning, and a support model. If it is merely a ticket queue, reuse creates a bottleneck.
 
-## 31. So sánh deployment và release
+## 31. Comparing Deployment and Releases
 
 ### 31.1. SOA
 
-Các service có thể deploy độc lập, nhưng trong một số enterprise environments còn bị ràng buộc bởi:
+Services can deploy independently, though in some enterprise environments they remain constrained by:
 
 - Release windows.
 - Shared schema changes.
 - Integration test cycles.
 - Vendor/legacy maintenance.
 - Central approvals.
-- Enterprise-wide canonical contract.
+- Enterprise-wide canonical contracts.
 
-Đây là constraints của cách triển khai/governance, không phải đặc tính bắt buộc của SOA.
+These are constraints of implementation/governance rather than inherent requirements of SOA.
 
 ### 31.2. Microservices
 
-Mục tiêu là deploy độc lập:
+The goal is independent deployment:
 
-- CI/CD cho từng service.
-- Backward-compatible API/events.
-- Database migration do owner kiểm soát.
-- Canary/blue-green và rollback.
+- Per-service CI/CD.
+- Backward-compatible APIs/events.
+- Owner-controlled database migrations.
+- Canary/blue-green deployments and rollbacks.
 - Independent scaling.
-- SLO và monitoring riêng.
+- Dedicated SLOs and monitoring.
 
-Nếu contract thay đổi phá consumer hoặc nhiều service cùng release, independence chỉ tồn tại trên sơ đồ.
+If contract changes break consumers or multiple services must release together, independence exists only on diagrams.
 
-### 31.3. Deployment independence cần compatibility
+### 31.3. Deployment Independence Requires Compatibility
 
-Producer nên expand schema, consumer nâng cấp, rồi mới deprecate field cũ. Event consumers có thể xử lý event cũ được replay sau nhiều ngày/tháng. Cần compatibility tests và migration plan.
+Producers should expand schemas, allow consumers to upgrade, and only then deprecate old fields. Event consumers may need to handle older events replayed days or months later. Compatibility tests and migration plans are required.
 
-## 32. Performance và scaling
+## 32. Performance and Scaling
 
-### 32.1. SOA shared services
+### 32.1. SOA Shared Services
 
-Một shared Customer/Identity/Billing service có thể nhận traffic từ nhiều ứng dụng. Cần:
+A shared Customer/Identity/Billing service may receive traffic from many applications. Needed:
 
-- Capacity planning theo tổng consumers.
-- Rate limits và quotas theo consumer.
-- Cache/read models.
-- Bulkhead và tenant isolation.
-- SLO theo operation.
-- Upgrade/deploy coordination khi cần.
+- Capacity planning across total consumers.
+- Per-consumer rate limits and quotas.
+- Caches/read models.
+- Bulkheads and tenant isolation.
+- Per-operation SLOs.
+- Upgrade/deploy coordination when necessary.
 
-Một service dùng chung có thể là bottleneck dù business logic đơn giản.
+A shared service can become a bottleneck even with simple business logic.
 
-### 32.2. Microservices independent scaling
+### 32.2. Microservices Independent Scaling
 
-Có thể scale Order worker theo queue lag, Catalog theo search traffic, Notification theo event backlog. Nhưng tổng throughput vẫn bị giới hạn bởi DB, broker, provider quotas và network.
+Order workers can scale by queue lag, Catalog by search traffic, and Notification by event backlog. However, total throughput remains bounded by DBs, brokers, provider quotas, and the network.
 
-### 32.3. Scaling không phải lúc nào cũng tuyến tính
+### 32.3. Scaling Is Not Always Linear
 
-Thêm replicas có thể tăng DB connections, cache misses và retries. Nếu downstream bão hòa, scale app có thể làm sự cố tệ hơn. Cần đo capacity end-to-end và giới hạn concurrency.
+Adding replicas can increase DB connections, cache misses, and retries. If downstream is saturated, scaling the app can worsen an outage. Measure end-to-end capacity and limit concurrency.
 
-### 32.4. Multi-tenancy
+### 32.4. Multi-Tenancy
 
-SOA shared service thường cần quotas và fair usage giữa các ứng dụng/tenants. Microservices cũng cần tenant isolation, data partitioning, noisy-neighbor controls và authorization. Không có kiến trúc nào tự giải quyết vấn đề này chỉ bằng service boundary.
+SOA shared services typically need quotas and fair usage across applications/tenants. Microservices also need tenant isolation, data partitioning, noisy-neighbor controls, and authorization. Neither architecture solves this automatically via service boundaries alone.
 
-## 33. Migration từ SOA sang microservices
+## 33. Migrating from SOA to Microservices
 
-Không nên bắt đầu bằng việc thay ESB bằng Kafka hoặc chia mọi service thành nhỏ hơn. Trước hết xác định **pain point cụ thể**:
+Do not start by replacing an ESB with Kafka or splitting every service into smaller ones. First identify **specific pain points**:
 
-- Shared service không thể release độc lập?
-- ESB transformation phình to và khó ownership?
-- Một capability cần scale khác?
-- Shared database làm schema changes rủi ro?
-- Team phải chờ central integration team?
-- Failure isolation chưa đạt SLO?
-- Legacy protocol đang cản product delivery?
+- Shared services cannot release independently?
+- ESB transformations bloating with unclear ownership?
+- A capability needing different scaling?
+- Shared databases making schema changes risky?
+- Teams waiting on a central integration team?
+- Fault isolation failing to meet SLOs?
+- Legacy protocols slowing product delivery?
 
-### 33.1. Lập inventory
+### 33.1. Take Inventory
 
-- Applications và service contracts.
+- Applications and service contracts.
 - ESB routes/adapters/transformations.
 - Service owners/consumers.
 - Shared database readers/writers.
-- Scheduled jobs và external partners.
-- SLO, traffic, latency và incidents.
-- Data classification, retention và audit.
+- Scheduled jobs and external partners.
+- SLOs, traffic, latency, and incidents.
+- Data classification, retention, and auditing.
 
-### 33.2. Chọn một bounded context có lợi ích rõ
+### 33.2. Pick a Bounded Context with Clear Benefits
 
-Ví dụ tách Notification khỏi integration flow vì nó có workload async, retry và provider quotas riêng. Không bắt buộc tách Customer Master nếu nó vẫn là capability dùng chung có governance tốt.
+For example, extract Notification from an integration flow because it has distinct async workloads, retries, and provider quotas. You do not have to split Customer Master if it remains a well-governed shared capability.
 
-### 33.3. Tạo owner service
+### 33.3. Establish an Owner Service
 
-- Domain model và SoR.
+- Domain model and SoR.
 - API/event contracts.
 - Database/schema ownership.
-- CI/CD và observability.
+- CI/CD and observability.
 - IAM/secrets.
-- SLO/runbook/on-call.
+- SLOs/runbooks/on-call.
 - Consumer migration plan.
 
-### 33.4. Dùng strangler pattern
+### 33.4. Use the Strangler Pattern
 
 ~~~text
 Consumers
@@ -1070,66 +1070,66 @@ Routing Boundary
           New data store
 ~~~
 
-Chuyển operation/consumer theo từng giai đoạn. Đảm bảo một writer authoritative cho từng operation và có reconciliation.
+Migrate operations/consumers in phases. Ensure a single authoritative writer per operation and perform reconciliation.
 
-### 33.5. Giữ integration platform ở nơi có giá trị
+### 33.5. Keep the Integration Platform Where It Adds Value
 
-ESB/adapters vẫn có thể là cầu nối tới ERP, mainframe hoặc partner. Có thể thay từng flow bằng API/event khi có owner và contract mới. Không cần “xóa ESB” như một mục tiêu độc lập.
+An ESB/adapters can still bridge to ERPs, mainframes, or partners. Individual flows can be replaced with APIs/events once new owners and contracts exist. "Eliminating the ESB" does not need to be a standalone goal.
 
-## 34. Migration từ monolith sang SOA hoặc microservices
+## 34. Migrating from a Monolith to SOA or Microservices
 
-Một monolith có thể cần integration layer khi mở rộng tới nhiều ứng dụng, hoặc có thể trích bounded contexts thành services.
+A monolith may need an integration layer as it expands across multiple applications, or bounded contexts may be extracted into services.
 
-Các bước:
+Steps:
 
-1. Xác định domain và business capabilities.
-2. Vẽ module/data dependencies.
-3. Làm rõ ownership và SoR.
-4. Modularize trong codebase trước nếu boundaries còn yếu.
-5. Tạo public interface/contracts.
-6. Tách một capability có lợi ích rõ.
-7. Xử lý data migration và event/API integration.
-8. Xây automation/observability/on-call.
-9. Đo lead time, SLO và operational cost.
-10. Tiếp tục chỉ khi lợi ích thực tế vượt overhead.
+1. Identify domains and business capabilities.
+2. Map module/data dependencies.
+3. Clarify ownership and SoR.
+4. Modularize within the codebase first if boundaries are weak.
+5. Create public interfaces/contracts.
+6. Extract a capability with clear benefits.
+7. Handle data migration and event/API integration.
+8. Build automation/observability/on-call.
+9. Measure lead time, SLOs, and operational costs.
+10. Continue only when practical benefits outweigh overhead.
 
-### 34.1. Không chia theo bảng CRUD
+### 34.1. Do Not Split by CRUD Table
 
-Một bảng mới không tự tạo ra business service. Cần xem invariants, lifecycle và ai quyết định dữ liệu. Một capability có thể gồm nhiều tables; một bảng legacy có thể chứa data của nhiều contexts.
+A new table does not automatically create a business service. Examine invariants, lifecycles, and who governs the data. One capability may span multiple tables; one legacy table may hold data for multiple contexts.
 
-### 34.2. Không tách vì sơ đồ cần đẹp
+### 34.2. Do Not Split Just for a Neat Diagram
 
-Một kiến trúc tốt giải quyết constraint thật. Nếu modular monolith hiện tại đáp ứng delivery, scale và reliability, thêm distributed boundaries có thể giảm chất lượng tổng thể.
+Good architecture solves real constraints. If an existing modular monolith satisfies delivery, scaling, and reliability needs, adding distributed boundaries can degrade overall quality.
 
-## 35. Data migration và coexistence
+## 35. Data Migration and Coexistence
 
-Trong giai đoạn SOA và microservices cùng tồn tại, có thể có:
+While SOA and microservices coexist, you may have:
 
-- Legacy master database.
-- New owner database.
+- Legacy master databases.
+- New owner databases.
 - CDC/outbox replication.
 - Shadow reads.
 - Consumer adapters.
-- API facade.
-- Event translation layer.
+- API facades.
+- Event translation layers.
 
-Cần quản lý:
+Manage:
 
 - Single writer.
 - Watermarks/checkpoints.
 - Backfill/replay.
 - Schema compatibility.
-- Duplicate/out-of-order.
-- Audit và deletion propagation.
-- Rollback sau cutover.
+- Duplicate/out-of-order handling.
+- Auditing and deletion propagation.
+- Post-cutover rollback.
 
-**Không dual-write hai database một cách tùy tiện**; hai commits độc lập có thể divergence. Chọn một authoritative path và cơ chế replication có thể đối soát.
+**Do not arbitrarily dual-write to two databases**; two independent commits can diverge. Choose one authoritative path and a reconcilable replication mechanism.
 
-## 36. Chuyển từ ESB-centric sang event/API integration
+## 36. Moving from ESB-Centric to Event/API Integration
 
-Một số tổ chức muốn giảm logic trong ESB và chuyển trách nhiệm về domain services.
+Some organizations want to reduce logic in the ESB and shift responsibilities back to domain services.
 
-### 36.1. Trước
+### 36.1. Before
 
 ~~~text
 CRM ──► ESB
@@ -1139,9 +1139,9 @@ CRM ──► ESB
          └─ update inventory
 ~~~
 
-Nếu ESB chứa cả business rules, khó biết domain owner là ai.
+If the ESB contains all business rules, it is hard to identify the domain owner.
 
-### 36.2. Sau
+### 36.2. After
 
 ~~~text
 CRM ──► Integration Adapter ──► Customer/Order APIs
@@ -1153,336 +1153,336 @@ CRM ──► Integration Adapter ──► Customer/Order APIs
                               Billing/Inventory
 ~~~
 
-Integration adapter tập trung mapping protocol/schema và legacy concerns; business rules thuộc domain owner. Nhưng nếu logic transformation phức tạp thực chất là business decision, cần chuyển tới đúng domain chứ không chỉ đổi vị trí code.
+The integration adapter focuses on protocol/schema mapping and legacy concerns; business rules belong to domain owners. However, if complex transformation logic is actually a business decision, move it to the proper domain rather than just relocating code.
 
-### 36.3. Tách dần
+### 36.3. Incremental Extraction
 
-- Phân loại routes: protocol mediation, data transformation, business orchestration.
-- Xác định owner từng rule.
-- Tách logic nghiệp vụ vào domain service.
-- Giữ adapters cho legacy protocols.
-- Contract-test cả đường cũ và mới.
+- Classify routes: protocol mediation, data transformation, business orchestration.
+- Identify the owner of each rule.
+- Extract business logic into domain services.
+- Keep adapters for legacy protocols.
+- Contract-test both old and new paths.
 - Canary routing.
-- Đo latency, errors và reconciliation.
-- Retire routes không còn consumers.
+- Measure latency, errors, and reconciliation.
+- Retire routes with no remaining consumers.
 
-## 37. Đánh giá kiến trúc bằng tiêu chí có thể đo
+## 37. Evaluating Architecture with Measurable Criteria
 
-Không dùng số microservices hoặc số API endpoints làm thước đo thành công.
+Do not use microservice counts or API endpoint counts as success metrics.
 
 ### 37.1. Delivery
 
-- Lead time từ yêu cầu tới outcome.
-- Tỷ lệ changes cần phối hợp nhiều teams.
-- Deployment frequency và change failure rate.
-- Thời gian chờ integration/contract approvals.
-- Khả năng rollback độc lập.
+- Lead time from request to outcome.
+- Percentage of changes requiring multi-team coordination.
+- Deployment frequency and change failure rate.
+- Wait time for integration/contract approvals.
+- Independent rollback capability.
 
 ### 37.2. Reliability
 
-- User-facing SLI/SLO.
+- User-facing SLIs/SLOs.
 - p95/p99 latency.
-- Incident severity và recovery time.
-- Retry amplification, dependency failure.
+- Incident severity and recovery time.
+- Retry amplification and dependency failures.
 - Queue lag/freshness.
 - Failure blast radius.
 
-### 37.3. Ownership và autonomy
+### 37.3. Ownership and Autonomy
 
-- Service có primary owner không?
-- Team có quyền deploy/debug/on-call?
-- Data SoR rõ không?
-- Direct DB access xuyên domain còn bao nhiêu?
-- Contract compatibility tests có chạy không?
-- Có service orphan hoặc dependency không owner?
+- Does every service have a primary owner?
+- Do teams have authority to deploy/debug/on-call?
+- Are data SoRs clear?
+- How many cross-domain direct DB accesses remain?
+- Are contract compatibility tests running?
+- Are there orphan services or unowned dependencies?
 
-### 37.4. Cost và complexity
+### 37.4. Cost and Complexity
 
-- Hạ tầng/runtime cost.
-- Observability storage và cardinality.
+- Infrastructure/runtime costs.
+- Observability storage and cardinality.
 - Pipeline/support toil.
 - Number of technology stacks.
-- Context switches và handoffs.
+- Context switches and handoffs.
 - Platform ticket lead time.
 
-### 37.5. Diễn giải cẩn trọng
+### 37.5. Interpret Carefully
 
-Một hệ SOA có 20 shared services nhưng contract ổn định, owners rõ và tích hợp legacy tốt có thể hiệu quả. Một hệ microservices có 80 deployables nhưng không có autonomy có thể tốn kém. Đánh giá theo business outcomes và operational evidence.
+An SOA with 20 shared services that have stable contracts, clear owners, and solid legacy integration can be highly effective. A microservices system with 80 deployables lacking autonomy can be expensive. Evaluate based on business outcomes and operational evidence.
 
-## 38. Ví dụ quyết định: tích hợp ERP hay xây ERP microservices?
+## 38. Decision Example: Integrate an ERP or Build ERP Microservices?
 
-Một công ty có ERP vendor-managed, CRM nội bộ và website. Nhu cầu là đồng bộ trạng thái đơn, tồn kho và hóa đơn.
+A company has a vendor-managed ERP, an internal CRM, and a website. The need is to synchronize order statuses, inventory, and invoices.
 
-**Phương án A:** integration platform kết nối ERP/CRM/website qua adapters, mapping và events.
+**Option A:** an integration platform connecting the ERP/CRM/website via adapters, mappings, and events.
 
-Phù hợp khi ERP không thể thay đổi, nhiều protocol, cần audit và integration flows rõ.
+Fits when the ERP cannot be modified, protocols vary, and auditing and clear integration flows are required.
 
-**Phương án B:** xây các domain microservices Order/Inventory/Billing và thay ERP từng phần.
+**Option B:** build Order/Inventory/Billing domain microservices and replace the ERP incrementally.
 
-Phù hợp khi có lý do product/scale/ownership dài hạn, đội đủ năng lực domain và kế hoạch migration data.
+Fits when there are long-term product/scale/ownership drivers, strong domain teams, and a data migration plan.
 
-**Phương án C:** hybrid.
+**Option C:** hybrid.
 
-Giữ ERP làm SoR cho một số finance processes; microservices sở hữu digital order/checkout; integration platform chuyển đổi dữ liệu và event.
+Keep the ERP as SoR for certain finance processes; microservices own digital orders/checkout; the integration platform translates data and events.
 
-Cần quyết định:
+Decisions required:
 
-- Dữ liệu nào ERP vẫn là authoritative?
-- Khi nào order được coi là confirmed?
-- Inventory reservation nằm ở đâu?
-- Invoice status được đối soát như thế nào?
-- Nếu integration platform offline, queue/replay ra sao?
-- Ai chịu SLO end-to-end?
-- Có dual writers hoặc race conditions không?
+- Which data remains authoritative in the ERP?
+- When is an order considered confirmed?
+- Where does inventory reservation live?
+- How are invoice statuses reconciled?
+- If the integration platform goes offline, how are queuing/replay handled?
+- Who owns the end-to-end SLO?
+- Are there dual writers or race conditions?
 
-Không nên tuyên bố “đã chuyển sang microservices” nếu ERP vẫn là nơi quyết định hầu hết state và domain services chỉ làm facade.
+Do not claim "we've migrated to microservices" if the ERP still decides most state and domain services are merely facades.
 
-## 39. Ví dụ lựa chọn: Customer capability dùng chung hay nhiều Customer microservices?
+## 39. Decision Example: Shared Customer Capability or Multiple Customer Microservices?
 
-Một enterprise có 12 applications cần Customer data.
+An enterprise has 12 applications needing Customer data.
 
-### 39.1. Một shared Customer capability
+### 39.1. One Shared Customer Capability
 
-Ưu điểm:
+Pros:
 
-- Một nơi quản lý profile/master data.
-- Reuse rules và verification.
-- Governance/consistency tập trung.
-- Giảm duplicate writers.
+- Single place to manage profiles/master data.
+- Reuse of rules and verification.
+- Centralized governance/consistency.
+- Fewer duplicate writers.
 
-Nhược điểm:
+Cons:
 
-- Tổng traffic từ nhiều consumers.
-- Có thể trở thành bottleneck.
-- Một thay đổi ảnh hưởng nhiều clients.
-- Owner team chịu support burden lớn.
+- Combined traffic from many consumers.
+- Can become a bottleneck.
+- One change impacts many clients.
+- Owner team bears a heavy support burden.
 
-### 39.2. Nhiều context-specific services
+### 39.2. Multiple Context-Specific Services
 
-Customer Identity, Billing Customer, Support Profile và Marketing Audience có thể tách semantics.
+Customer Identity, Billing Customer, Support Profile, and Marketing Audience can separate semantics.
 
-Ưu điểm:
+Pros:
 
-- Mỗi domain sở hữu behavior/data riêng.
-- Ít ép một model đáp ứng mọi use cases.
-- Có thể scale/security riêng.
+- Each domain owns its own behavior/data.
+- Avoids forcing one model to serve all use cases.
+- Can scale/secure independently.
 
-Nhược điểm:
+Cons:
 
-- Data replication và reconciliation.
-- Identity linking/consent phức tạp.
-- Event contracts và privacy propagation.
-- Khó bảo đảm profile nhất quán nếu ownership mơ hồ.
+- Data replication and reconciliation.
+- Complex identity linking/consent.
+- Event contracts and privacy propagation.
+- Hard to ensure consistent profiles if ownership is ambiguous.
 
-### 39.3. Phương án kết hợp
+### 39.3. Hybrid Option
 
-Identity/Customer Master giữ authoritative identifiers và verification; Billing, Support và Marketing có context-specific projections/datasets với purpose/access riêng. Không phải mọi consumer đều cần toàn bộ Customer profile.
+Identity/Customer Master holds authoritative identifiers and verification; Billing, Support, and Marketing maintain context-specific projections/datasets with distinct purposes and access controls. Not every consumer needs the entire Customer profile.
 
-## 40. Ví dụ lựa chọn: ESB hay message broker?
+## 40. Decision Example: ESB or Message Broker?
 
-| Nhu cầu | ESB/integration platform | Broker/event streaming |
+| Need | ESB / Integration Platform | Broker / Event Streaming |
 | --- | --- | --- |
-| Kết nối SOAP legacy và REST | Rất phù hợp khi có adapters/mediation | Cần adapter/bridge bổ sung |
-| Protocol transformation | Thường là năng lực chính | Không phải nhiệm vụ cốt lõi |
-| Buffer và delivery queue | Có thể hỗ trợ | Là nhiệm vụ chính |
-| Event replay/history | Tùy sản phẩm | Event streaming thường phù hợp hơn |
-| Fan-out nhiều consumers | Có thể hỗ trợ | Broker/pub-sub phù hợp |
-| Schema compatibility | Cần contract tooling | Schema registry có thể hỗ trợ |
-| Long-running workflow | Có thể orchestration | Cần workflow engine/consumer logic |
-| Business ownership | Cần tránh nhét logic vào hub | Cần owner producer/consumer rõ |
+| Connecting legacy SOAP and REST | Very suitable with adapters/mediation | Requires additional adapters/bridges |
+| Protocol transformation | Typically a core capability | Not a primary responsibility |
+| Buffering and delivery queues | May support | Primary responsibility |
+| Event replay/history | Product-dependent | Event streaming typically fits better |
+| Fan-out to many consumers | May support | Broker/pub-sub fits well |
+| Schema compatibility | Requires contract tooling | Schema registry can support |
+| Long-running workflows | May support orchestration | Requires workflow engine/consumer logic |
+| Business ownership | Avoid putting logic in the hub | Requires clear producer/consumer owners |
 
-Hai thành phần có thể cùng tồn tại. Broker không thay thế mọi integration adapter, và ESB không tự tạo event sourcing hoặc replay guarantees.
+Both components can coexist. A broker does not replace all integration adapters, and an ESB does not inherently provide event sourcing or replay guarantees.
 
-## 41. Checklist lựa chọn SOA, microservices hoặc hybrid
+## 41. Checklist for Choosing SOA, Microservices, or Hybrid
 
-### Bối cảnh tổ chức
+### Organizational Context
 
-- [ ] Có bao nhiêu ứng dụng/legacy systems cần tích hợp?
-- [ ] Domain ownership và team boundaries đã rõ chưa?
-- [ ] Có platform/integration team và năng lực on-call không?
-- [ ] Governance cần tập trung ở mức nào?
-- [ ] Có những systems/vendor không thể thay đổi không?
+- [ ] How many applications/legacy systems need integration?
+- [ ] Are domain ownership and team boundaries clear?
+- [ ] Are there platform/integration teams and on-call capabilities?
+- [ ] What level of centralized governance is needed?
+- [ ] Are there systems/vendors that cannot be modified?
 
-### Mục tiêu sản phẩm
+### Product Goals
 
-- [ ] Cần tái sử dụng capability enterprise hay tăng autonomy theo domain?
-- [ ] Các workload có nhu cầu scale khác nhau?
-- [ ] Có yêu cầu release độc lập?
-- [ ] Fault/security isolation mang lại lợi ích đo được?
-- [ ] SLO nào quan trọng ở user journey?
+- [ ] Is the goal reusing enterprise capabilities or increasing domain autonomy?
+- [ ] Do workloads have differing scaling demands?
+- [ ] Is independent release cadence required?
+- [ ] Does fault/security isolation deliver measurable value?
+- [ ] Which SLOs matter most in user journeys?
 
-### Dữ liệu và tích hợp
+### Data and Integration
 
-- [ ] Source of truth cho từng domain rõ?
-- [ ] Consumers cần current data, event hay analytics projection?
-- [ ] Shared database/direct SQL coupling ở đâu?
-- [ ] Có canonical data model và ai sở hữu nó?
-- [ ] Sync/async phù hợp semantics?
-- [ ] Retry/idempotency/order/freshness được thiết kế?
+- [ ] Is the source of truth clear for each domain?
+- [ ] Do consumers need current data, events, or analytics projections?
+- [ ] Where does shared database/direct SQL coupling exist?
+- [ ] Is there a canonical data model, and who owns it?
+- [ ] Does sync/async align with semantics?
+- [ ] Are retries/idempotency/ordering/freshness designed?
 
-### Nền tảng và vận hành
+### Platform and Operations
 
-- [ ] CI/CD, observability, secrets, service discovery đủ trưởng thành?
-- [ ] ESB/broker/gateway có HA và capacity?
-- [ ] Service catalog và contract registry có owner?
-- [ ] Incident response xuyên service có runbooks/traces?
-- [ ] Backup/restore và RTO/RPO rõ?
+- [ ] Are CI/CD, observability, secrets, and service discovery mature enough?
+- [ ] Do ESB/broker/gateway components have HA and capacity?
+- [ ] Do the service catalog and contract registry have owners?
+- [ ] Does cross-service incident response have runbooks/traces?
+- [ ] Are backup/restore and RTO/RPO clear?
 
-### Chi phí và đánh đổi
+### Costs and Trade-offs
 
-- [ ] Tổng chi phí deployment boundaries đã được tính?
-- [ ] Governance có tạo queue không?
-- [ ] Team autonomy có thực sự tăng?
-- [ ] Có thể giải quyết bằng modular monolith hoặc adapter thay vì tách service?
-- [ ] Có plan migration, rollback và review sau khi triển khai?
+- [ ] Has the total cost of deployment boundaries been calculated?
+- [ ] Does governance create approval queues?
+- [ ] Does team autonomy actually increase?
+- [ ] Can the problem be solved with a modular monolith or adapters instead of splitting services?
+- [ ] Are migration, rollback, and post-deployment review plans in place?
 
-## 42. Anti-patterns khi chuyển đổi SOA sang microservices
+## 42. Anti-Patterns When Transitioning from SOA to Microservices
 
-**1. Chia ESB routes thành một service cho mỗi route.**  
-Một route không tự tạo business boundary. Có thể chỉ làm tăng số deployments.
+**1. Splitting ESB routes into one service per route.**  
+A route does not define a business boundary. It may merely increase deployment count.
 
-**2. Giữ business logic trong ESB nhưng tuyên bố domain đã tự chủ.**  
-Owner service không thể thay đổi behavior nếu mọi rule vẫn nằm trong integration layer.
+**2. Keeping business logic in the ESB while claiming domains are autonomous.**  
+Owner services cannot change behavior if all rules still live in the integration layer.
 
-**3. Chuyển shared DB thành nhiều DB nhưng vẫn ghi chéo.**  
-Physical separation không sửa ownership nếu credentials và write paths vẫn chồng lấn.
+**3. Splitting a shared DB into multiple DBs while still cross-writing.**  
+Physical separation does not fix ownership if credentials and write paths still overlap.
 
-**4. Dùng event cho mọi integration.**  
-Một số operation cần request/response và kết quả ngay; event thêm consistency và replay complexity.
+**4. Using events for every integration.**  
+Some operations need request/response and immediate results; events add consistency and replay complexity.
 
-**5. Tạo canonical schema khổng lồ.**  
-Mọi domain bị khóa bởi một model chung không phản ánh semantics riêng.
+**5. Creating a massive canonical schema.**  
+Every domain gets locked into a single shared model that fails to reflect distinct semantics.
 
-**6. Tạo microservices mà không có platform.**  
-Team phải tự xây CI, logs, IAM và deploy, làm cognitive load tăng mạnh.
+**6. Creating microservices without a platform.**  
+Teams must build their own CI, logging, IAM, and deployment, sharply raising cognitive load.
 
-**7. Dùng API Gateway thay toàn bộ ESB.**  
-Gateway không tự cung cấp các adapters, transformation và workflow guarantees cần thiết.
+**7. Replacing the entire ESB with an API Gateway.**  
+A gateway does not inherently provide needed adapters, transformations, or workflow guarantees.
 
-**8. Bỏ ESB ngay trong một lần cutover.**  
-Legacy systems và partner integrations có thể bị ảnh hưởng; nên chuyển theo capability/operation.
+**8. Removing the ESB in a single cutover.**  
+Legacy systems and partner integrations can break; migrate capability by capability or operation by operation.
 
-**9. Tách team theo service count.**  
-Một feature có thể phải đi qua nhiều nhóm, tạo handoffs và ownership gaps.
+**9. Splitting teams strictly by service count.**  
+A single feature may span multiple teams, creating handoffs and ownership gaps.
 
-**10. Không đo lợi ích.**  
-Số services tăng nhưng lead time, SLO, autonomy và cost không cải thiện.
+**10. Not measuring outcomes.**  
+Service count rises while lead time, SLOs, autonomy, and costs fail to improve.
 
-## 43. Bài tập thực hành
+## 43. Practice Exercises
 
-### Bài A — Phân loại kiến trúc
+### Exercise A — Architecture Classification
 
-Một công ty có CRM, ERP và Billing tích hợp qua middleware chuyển XML sang JSON. Billing Service được 8 ứng dụng gọi, một team quản lý contract và release hàng tháng.
+A company has CRM, ERP, and Billing integrated via middleware that converts XML to JSON. The Billing Service is called by 8 applications; one team manages contracts and releases monthly.
 
-**Hỏi:** đây có thể là SOA không?
+**Question:** could this be SOA?
 
-**Gợi ý:** có nhiều đặc điểm SOA/integration-oriented. Không thể chỉ dựa middleware; xem service contracts, reuse, ownership và governance.
+**Hint:** it exhibits many SOA/integration-oriented traits. You cannot judge solely by middleware; examine service contracts, reuse, ownership, and governance.
 
-### Bài B — Phân loại microservices
+### Exercise B — Microservices Classification
 
-Một hệ thống có 20 Spring Boot apps, nhưng tất cả đọc/ghi một PostgreSQL schema, phải deploy cùng lúc và dùng chung credential.
+A system has 20 Spring Boot apps, yet all read/write a single PostgreSQL schema, must deploy together, and share credentials.
 
-**Hỏi:** có phải microservices architecture tốt không?
+**Question:** is this a good microservices architecture?
 
-**Gợi ý:** có nhiều processes nhưng data/deployment coupling cao; có nguy cơ distributed monolith. Cần làm rõ ownership và contracts.
+**Hint:** there are many processes, but high data/deployment coupling; high risk of a distributed monolith. Ownership and contracts need to be clarified.
 
-### Bài C — ESB hay API Gateway?
+### Exercise C — ESB or API Gateway?
 
-Mobile app gọi Order API, cần auth, rate limit và route theo path. ERP gửi SOAP messages cần chuyển đổi thành domain events.
+A mobile app calls the Order API, requiring auth, rate limiting, and path-based routing. The ERP sends SOAP messages that must be converted into domain events.
 
-**Gợi ý:** API Gateway phù hợp mobile edge; integration adapter/ESB phù hợp SOAP mediation. Có thể dùng cả hai.
+**Hint:** an API Gateway suits the mobile edge; an integration adapter/ESB suits SOAP mediation. Both can be used together.
 
-### Bài D — Canonical model
+### Exercise D — Canonical Model
 
-Customer trong CRM có lead status; Customer trong Billing có credit status; Customer trong Support có case history.
+Customer in CRM has a lead status; Customer in Billing has a credit status; Customer in Support has case history.
 
-**Hỏi:** có nên gom tất cả vào một Customer schema chung?
+**Question:** should all of these be merged into one shared Customer schema?
 
-**Gợi ý:** chia semantics theo bounded contexts, có canonical identifiers và các shared attributes có owner. Không ép business concepts khác nhau thành một enum/status.
+**Hint:** separate semantics by bounded context, with canonical identifiers and owned shared attributes. Do not force distinct business concepts into a single enum/status.
 
-### Bài E — Chọn sync hay async
+### Exercise E — Choosing Sync or Async
 
-Checkout cần xác nhận Payment authorization; Email xác nhận có thể gửi sau vài giây.
+Checkout needs to confirm Payment authorization; confirmation emails can be sent a few seconds later.
 
-**Gợi ý:** authorization cần request/response hoặc workflow status rõ; email có thể event-driven. Định nghĩa idempotency và pending states.
+**Hint:** authorization needs request/response or explicit workflow status; email can be event-driven. Define idempotency and pending states.
 
-### Bài F — Shared capability bottleneck
+### Exercise F — Shared Capability Bottleneck
 
-Customer service dùng chung nhận traffic từ 15 apps, p99 tăng sau khi onboarding một consumer mới.
+A shared Customer service receives traffic from 15 apps; p99 latency spikes after onboarding a new consumer.
 
-**Gợi ý:** đo per-consumer traffic/quotas, cache/read models, capacity, workload isolation và contract. Không vội tạo 15 Customer services trùng logic.
+**Hint:** measure per-consumer traffic/quotas, caches/read models, capacity, workload isolation, and contracts. Do not rush to create 15 duplicate Customer services.
 
-### Bài G — Migration từ ESB
+### Exercise G — Migrating from an ESB
 
-ESB đang chứa discount calculation, inventory reservation và XML transformation.
+An ESB currently contains discount calculation, inventory reservation, and XML transformation.
 
-**Hỏi:** chuyển toàn bộ sang microservices thế nào?
+**Question:** how should this be migrated to microservices?
 
-**Gợi ý:** phân loại protocol mapping với business logic; xác định domain owners, tách theo capability, contract/data ownership, canary routing, reconciliation và retire routes theo từng giai đoạn.
+**Hint:** separate protocol mapping from business logic; identify domain owners, extract by capability, establish contract/data ownership, use canary routing, reconcile, and retire routes incrementally.
 
-### Bài H — Failure isolation
+### Exercise H — Failure Isolation
 
-Một microservice gọi qua ESB trung tâm; ESB down khiến toàn bộ checkout fail.
+A microservice calls through a central ESB; an ESB outage causes all checkouts to fail.
 
-**Hỏi:** đã có fault isolation chưa?
+**Question:** is fault isolation achieved?
 
-**Gợi ý:** chưa đủ. Đánh giá ESB HA/capacity, alternate routing, async buffering và việc dependency trung tâm có thực sự cần trên critical path.
+**Hint:** not sufficiently. Evaluate ESB HA/capacity, alternate routing, async buffering, and whether the central dependency truly belongs on the critical path.
 
-### Bài I — Chọn modular monolith
+### Exercise I — Choosing a Modular Monolith
 
-Startup có 5 kỹ sư, domain checkout còn thay đổi mỗi tuần, chưa có observability platform.
+A startup has 5 engineers, the checkout domain changes weekly, and there is no observability platform yet.
 
-**Gợi ý:** modular monolith có domain boundaries rõ có thể phù hợp. Tách service khi autonomy/scale/isolation mang lợi ích thực và đội có khả năng vận hành.
+**Hint:** a modular monolith with clear domain boundaries may fit well. Extract services once autonomy/scaling/isolation brings real value and the team can operate them.
 
-### Bài J — Hybrid enterprise
+### Exercise J — Hybrid Enterprise
 
-ERP vẫn là SoR cho invoices, Order microservice sở hữu checkout lifecycle, ESB kết nối ERP và broker phát events cho analytics.
+The ERP remains the SoR for invoices, an Order microservice owns the checkout lifecycle, an ESB connects the ERP, and a broker publishes events for analytics.
 
-**Hỏi:** có mâu thuẫn không?
+**Question:** is this contradictory?
 
-**Gợi ý:** không. SOA integration và microservices có thể cùng tồn tại nếu ownership, contracts, consistency và incident responsibilities rõ.
+**Hint:** no. SOA integration and microservices can coexist if ownership, contracts, consistency, and incident responsibilities are clear.
 
-## 44. Runbook: đánh giá một integration path mới
+## 44. Runbook: Evaluating a New Integration Path
 
-1. Xác định business capability và user journey cần tích hợp.
-2. Ghi producer, consumer, owner và data authority.
-3. Chọn sync request/response, message, event, CDC hoặc batch theo semantics.
-4. Định nghĩa contract, schema/version và compatibility.
-5. Xác định authn/authz, tenant, classification và audit.
-6. Đặt timeout/deadline/retry/idempotency/ordering.
-7. Xác định fallback, DLQ, replay và reconciliation.
-8. Đo latency/error/traffic/lag và SLO.
-9. Thiết kế load test/failure test.
-10. Thêm vào service catalog, runbook và ownership map.
-11. Review blast radius và shared dependencies.
-12. Theo dõi sau release và cập nhật contract consumers.
+1. Identify the business capability and user journey to integrate.
+2. Document producer, consumer, owner, and data authority.
+3. Choose sync request/response, message, event, CDC, or batch based on semantics.
+4. Define the contract, schema/version, and compatibility.
+5. Specify authn/authz, tenant scope, data classification, and auditing.
+6. Set timeouts/deadlines/retries/idempotency/ordering.
+7. Define fallbacks, DLQs, replay, and reconciliation.
+8. Measure latency/errors/traffic/lag and SLOs.
+9. Design load tests/failure tests.
+10. Add to the service catalog, runbook, and ownership map.
+11. Review blast radius and shared dependencies.
+12. Monitor post-release and notify contract consumers.
 
-## 45. Runbook: một integration layer trở thành bottleneck
+## 45. Runbook: An Integration Layer Becomes a Bottleneck
 
-**Bước 1 — Xác nhận user impact:** SLI, error budget, affected journeys và thời gian.
+**Step 1 — Confirm user impact:** SLIs, error budgets, affected journeys, and duration.
 
-**Bước 2 — Tách latency theo hop:** caller, integration layer, adapter, provider.
+**Step 2 — Break down latency by hop:** caller, integration layer, adapter, provider.
 
-**Bước 3 — Xem saturation:** CPU, queue, threads, connection pools, network và rate limits.
+**Step 3 — Check saturation:** CPU, queues, threads, connection pools, network, and rate limits.
 
-**Bước 4 — Xác định loại lỗi:** routing, transformation, auth, provider timeout, schema mismatch hay capacity.
+**Step 4 — Identify error type:** routing, transformation, auth, provider timeout, schema mismatch, or capacity.
 
-**Bước 5 — Kiểm tra change events:** route/config/schema/credential/deploy gần incident.
+**Step 5 — Inspect change events:** route/config/schema/credential/deploy changes near the incident.
 
-**Bước 6 — Giảm tác động:** rate limit, retry budget, route/failover hoặc queue buffering theo contract.
+**Step 6 — Mitigate impact:** rate limits, retry budgets, routing/failover, or queue buffering per contract.
 
-**Bước 7 — Kiểm tra downstream:** bảo đảm biện pháp không dồn tải sang provider hoặc database.
+**Step 7 — Check downstream:** ensure mitigations do not shift overload onto providers or databases.
 
-**Bước 8 — Phục hồi:** xác nhận user SLI, queue lag, DLQ và business outcomes.
+**Step 8 — Recover:** verify user SLIs, queue lag, DLQs, and business outcomes.
 
-**Bước 9 — Cải tiến:** tách business logic sai vị trí, scale adapter, giảm synchronous hops hoặc tạo owner API/event phù hợp.
+**Step 9 — Improve:** extract misplaced business logic, scale adapters, reduce synchronous hops, or establish proper owner APIs/events.
 
-Không tự động bypass integration layer nếu nó đang thực hiện security/validation bắt buộc.
+Do not automatically bypass an integration layer if it enforces mandatory security/validation.
 
-## 46. Tổng kết
+## 46. Summary
 
-SOA và microservices cùng tổ chức hệ thống quanh service contracts, nhưng thường nhấn mạnh những bài toán khác nhau. **SOA** thường giải quyết việc tích hợp các ứng dụng và business capabilities trong phạm vi enterprise, trong khi **microservices** nhấn mạnh các service theo bounded context có thể được phát triển, triển khai, mở rộng và vận hành với mức tự chủ cao.
+Both SOA and microservices organize systems around service contracts, yet they typically address different problems. **SOA** generally focuses on integrating applications and business capabilities across an enterprise, whereas **microservices** emphasize bounded-context services that can be developed, deployed, scaled, and operated with high autonomy.
 
-Khác biệt không nằm ở một protocol hoặc một middleware duy nhất. ESB có thể hữu ích cho legacy integration; API Gateway quản lý edge traffic; broker/event streaming hỗ trợ asynchronous flows; service mesh quản lý east-west traffic; domain services giữ business rules và authoritative data. Các thành phần có thể cùng tồn tại nếu ownership và contract rõ.
+The difference does not come down to a single protocol or piece of middleware. An ESB can be valuable for legacy integration; an API Gateway manages edge traffic; brokers/event streaming support asynchronous flows; a service mesh governs east-west traffic; and domain services hold business rules and authoritative data. These components can coexist when ownership and contracts are clear.
 
-Khi lựa chọn, hãy đánh giá **mục tiêu kinh doanh, domain boundaries, data ownership, team autonomy, governance, integration complexity, platform maturity, reliability và tổng chi phí vận hành**. Một kiến trúc hybrid hoặc modular monolith có thể là lựa chọn đúng trong nhiều giai đoạn. Không nên tăng số microservices chỉ để đạt một hình thức kiến trúc; hãy chọn những ranh giới giúp tổ chức thay đổi an toàn, giảm coupling có ý nghĩa và đáp ứng SLO của người dùng.
+When choosing, evaluate **business goals, domain boundaries, data ownership, team autonomy, governance, integration complexity, platform maturity, reliability, and total operational cost**. A hybrid architecture or modular monolith may be the right choice across many stages. Do not increase microservice counts merely to satisfy an architectural label; choose boundaries that enable safe change, reduce meaningful coupling, and meet user SLOs.

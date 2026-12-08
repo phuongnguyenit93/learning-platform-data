@@ -1,29 +1,29 @@
-# Thăm dò tuyến tính và hiện tượng kết cụm
+# Linear Probing and Clustering
 
-> **Học phần:** COMPUTER_SCIENCE_DATA_STRUCTURES  
-> **Phạm vi:** Xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị. Học bất biến, thao tác và độ phức tạp về thời gian, bộ nhớ để lựa chọn cấu trúc phù hợp với từng bài toán.  
-> **Chương:** Bảng băm
+> **Course:** COMPUTER_SCIENCE_DATA_STRUCTURES  
+> **Scope:** Building data structure foundations through arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs. Learning invariants, operations, and time and memory complexity to choose the right structure for each problem.  
+> **Chapter:** Hash Tables
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả **thăm dò tuyến tính (linear probing)** trong bảng băm dùng **địa chỉ mở (open addressing)** khi nhiều khóa cạnh tranh cùng vị trí.
-2. Tính đúng **chuỗi vị trí thăm dò** theo công thức tuần hoàn và theo dõi quá trình **thêm, tìm, cập nhật và xóa**.
-3. Giải thích **kết cụm chính (primary clustering)**: vì sao các dải ô liên tiếp đang chiếm chỗ ngày càng dài và làm thao tác chậm đi.
-4. Phân biệt ba trạng thái **EMPTY / OCCUPIED / DELETED**, chứng minh vì sao tìm kiếm không được dừng ở ô đã xóa, và tránh chèn trùng khóa.
-5. Phân tích ảnh hưởng của **hệ số tải (load factor)**, cơ chế **rehash**, điều kiện dừng thăm dò và chi phí **trung bình so với trường hợp xấu nhất**.
-6. Cài đặt một bảng băm minh họa bằng Python, kiểm tra bất biến, so sánh với chaining, quadratic probing và double hashing, rồi chọn phương pháp phù hợp.
+1. Describe **linear probing** in a hash table using **open addressing** when multiple keys compete for the same slot.
+2. Compute **probe sequences** accurately with wrap-around modulo arithmetic and trace **insertion, lookup, update, and deletion**.
+3. Explain **primary clustering**: why contiguous runs of occupied slots grow longer and slow operations down.
+4. Distinguish the three states **EMPTY / OCCUPIED / DELETED**, prove why search cannot stop at a deleted slot, and avoid inserting duplicate keys.
+5. Analyze the impact of **load factor**, **rehashing**, probe termination conditions, and **average vs. worst-case** cost.
+6. Implement an illustrative hash table in Python, verify invariants, compare with chaining, quadratic probing, and double hashing, and choose the right approach.
 
-## 1. Tình huống: khi các khóa muốn vào cùng một ô
+## 1. Scenario: when keys want the same slot
 
-Giả sử ứng dụng quản lý mã sản phẩm trong một bảng có **11 ô**, đánh số từ **0 đến 10**. Ta dùng hàm băm minh họa:
+Suppose an application manages product codes in a table of **11 slots**, numbered **0 through 10**. We use an illustrative hash function:
 
 ~~~text
 h(k) = k mod 11
 ~~~
 
-Các khóa nguyên 15, 26 và 37 đều có cùng vị trí ban đầu:
+Integer keys 15, 26, and 37 all share the same initial position:
 
 ~~~text
 15 mod 11 = 4
@@ -31,82 +31,82 @@ Các khóa nguyên 15, 26 và 37 đều có cùng vị trí ban đầu:
 37 mod 11 = 4
 ~~~
 
-Khi chèn 15 vào ô 4, ô ấy đã được chiếm. Khóa 26 không thể nằm đồng thời trong ô 4 nếu mỗi ô chỉ chứa một bản ghi. Đây là **va chạm băm (hash collision)**.
+Once 15 is inserted at slot 4, that slot is occupied. Key 26 cannot sit simultaneously in slot 4 if each slot holds one record. This is a **hash collision**.
 
-Một cách giải quyết va chạm là **thăm dò tuyến tính**: nếu ô dự kiến đã có khóa khác, thử **ô kế tiếp**; nếu ô đó cũng bận, thử tiếp; đi hết bảng thì **quay về đầu**.
+One way to resolve collisions is **linear probing**: if the intended slot already holds another key, try the **next slot**; if that slot is busy too, keep going; upon reaching the end of the table, **wrap around to the start**.
 
 ~~~text
-Chèn 15: thử 4 -> ô 4 trống -> đặt 15 ở 4
+Insert 15: try 4 -> slot 4 empty -> place 15 at 4
 
-Chèn 26: thử 4 -> đã có 15
-          thử 5 -> trống -> đặt 26 ở 5
+Insert 26: try 4 -> already holds 15
+           try 5 -> empty -> place 26 at 5
 
-Chèn 37: thử 4 -> đã có 15
-          thử 5 -> đã có 26
-          thử 6 -> trống -> đặt 37 ở 6
+Insert 37: try 4 -> already holds 15
+           try 5 -> already holds 26
+           try 6 -> empty -> place 37 at 6
 
-Chỉ số: 0  1  2  3  4   5   6   7   8   9  10
-Ô:     .  .  .  .  15  26  37  .   .   .   .
+Index:  0  1  2  3  4   5   6   7   8   9  10
+Slot:   .  .  .  .  15  26  37  .   .   .   .
 ~~~
 
-Đó là ý tưởng trực tiếp của linear probing. Nhưng khi nhiều ô cạnh nhau bị lấp đầy, các khóa đến sau sẽ phải đi qua **cả một dải liên tiếp**. Hiện tượng này là trọng tâm của bài.
+That is the direct idea of linear probing. Yet as neighboring slots fill up, later keys have to walk across **an entire contiguous stretch**. That phenomenon is the core of this lesson.
 
-## 2. Mô hình bảng băm địa chỉ mở
+## 2. Open-addressing hash table model
 
-Một **bảng băm (hash table)** dùng hàm băm để xác định vị trí lưu hoặc tìm khóa. Với **địa chỉ mở**, các bản ghi được giữ ngay trong những ô của bảng; va chạm được xử lý bằng cách thăm dò những ô khác trong **cùng mảng ô**.
+A **hash table** uses a hash function to locate where to store or find a key. With **open addressing**, records are kept right inside the table's slots; collisions are handled by probing other slots in the **same slot array**.
 
-Giả sử:
+Let:
 
-- **m:** Số ô của bảng, còn gọi là capacity.
-- **n:** Số khóa còn sống đang lưu, với **0 ≤ n ≤ m**.
-- **k:** Khóa cần xử lý.
-- **h(k):** Vị trí ban đầu hay **home slot/home bucket**, thuộc miền **0..m−1**.
-- **i:** Số bước thăm dò tính từ home slot, bắt đầu ở 0.
+- **m:** Number of slots in the table, also called capacity.
+- **n:** Number of live keys stored, with **0 ≤ n ≤ m**.
+- **k:** Key to process.
+- **h(k):** Initial position or **home slot/home bucket**, in **0..m−1**.
+- **i:** Probe step offset from the home slot, starting at 0.
 
-Với linear probing, chuỗi vị trí là:
+With linear probing, the sequence of positions is:
 
 ~~~text
 p(k, i) = (h(k) + i) mod m,  i = 0, 1, ..., m - 1
 ~~~
 
-Như vậy, khóa có home slot = 9 trong bảng 11 ô sẽ đi qua:
+Thus, a key with home slot = 9 in an 11-slot table visits:
 
 ~~~text
 i:             0   1   2   3   4   ...
 p(k, i):       9  10   0   1   2   ...
 ~~~
 
-**Phép mod m** bảo đảm thăm dò **tuần hoàn**, không truy cập ra ngoài mảng. Trong tối đa **m** bước, với m > 0, dãy **h(k), h(k)+1, ...** theo mod m sẽ đi qua mọi chỉ số đúng một lần.
+**Modulo m** guarantees **wrap-around** probing without going out of bounds. Within at most **m** steps, for m > 0, the sequence **h(k), h(k)+1, ...** mod m visits every index once.
 
-### Ba trạng thái của một ô
+### Three states of a slot
 
-Để có thể **xóa** mà không làm sai tìm kiếm, mỗi ô cần được hiểu theo một trong các trạng thái:
+To support **deletion** without breaking search, each slot must be understood as one of these states:
 
-| Trạng thái | Ý nghĩa | Tìm kiếm gặp ô này |
+| State | Meaning | Search encountering this slot |
 | --- | --- | --- |
-| **EMPTY** | Chưa có bản ghi nào thuộc chuỗi thăm dò đi qua ô kể từ lần xây/rehash phù hợp | Có thể kết luận khóa không tồn tại và dừng |
-| **OCCUPIED** | Đang giữ một khóa cùng giá trị | So khóa; khớp thì tìm thấy, không khớp thì đi tiếp |
-| **DELETED / tombstone** | Đã từng có bản ghi ở đây nhưng đã xóa | **Không được dừng**, phải thăm dò tiếp |
+| **EMPTY** | No record on a probe chain has used this slot since initial build/last relevant rehash | Can conclude key is absent and stop |
+| **OCCUPIED** | Holds a key and its value | Compare key; match means found, mismatch means continue |
+| **DELETED / tombstone** | Used to hold a record that was deleted | **Must not stop**, must probe onward |
 
-**EMPTY không đồng nghĩa DELETED.** Chúng có vai trò khác nhau trong thuật toán tìm kiếm và chèn.
+**EMPTY does not mean DELETED.** They play different roles in search and insertion algorithms.
 
-Trong cài đặt chỉ hỗ trợ thêm/tìm mà **không hỗ trợ xóa**, ta có thể dùng hai trạng thái EMPTY/OCCUPIED. Khi có xóa, cần xử lý chuỗi thăm dò bằng tombstone, tái sắp xếp cụm hợp lệ hoặc chiến lược tương đương.
+In an implementation supporting only insertion/lookup with **no deletion**, two states EMPTY/OCCUPIED suffice. When deletion is present, probe sequences must be preserved using tombstones, valid cluster re-compaction, or an equivalent strategy.
 
-## 3. Quy tắc chèn, tìm, cập nhật và xóa
+## 3. Rules for insertion, lookup, update, and deletion
 
-### 3.1. Thêm khóa mới
+### 3.1. Inserting a new key
 
-Từ **h(k)**, kiểm tra các ô theo thứ tự tuyến tính:
+Starting from **h(k)**, inspect slots in linear order:
 
-1. Nếu thấy **OCCUPIED với đúng khóa k**, cập nhật giá trị theo hợp đồng map, **không thêm bản ghi trùng**.
-2. Nếu thấy **OCCUPIED với khóa khác**, sang ô tiếp theo.
-3. Nếu thấy **DELETED**, ghi nhớ vị trí tombstone đầu tiên có thể tái sử dụng, nhưng **tiếp tục tìm** vì khóa k có thể đã tồn tại ở phía sau.
-4. Khi gặp **EMPTY**, biết rằng khóa k chưa tồn tại trong chuỗi thăm dò hợp lệ; nếu đã thấy tombstone thì tái sử dụng tombstone đầu tiên, nếu không thì dùng EMPTY.
-5. Nếu đã xét đủ **m ô**, bảng không còn ô EMPTY; có thể dùng tombstone đã ghi nhớ, hoặc cần mở rộng/rehash nếu không có chỗ.
+1. If you see **OCCUPIED with matching key k**, update the value per map contract; **do not add a duplicate record**.
+2. If you see **OCCUPIED with a different key**, advance to the next slot.
+3. If you see **DELETED**, remember the first reusable tombstone slot, yet **keep searching** because key k may still exist further along.
+4. When hitting **EMPTY**, we know key k does not exist on the valid probe path; if a tombstone was seen, reuse the first tombstone, otherwise use EMPTY.
+5. If **m slots** have been checked, the table has no EMPTY slots left; you can use a saved tombstone, or must expand/rehash if no space remains.
 
-Điểm khác so với việc “gặp ô trống là chèn” nằm ở **DELETED**: chèn ngay vào tombstone đầu tiên có thể tạo **hai bản ghi cùng khóa** nếu một bản ghi của khóa ấy còn nằm sau đó.
+The difference from "insert at the first free spot" lies in **DELETED**: inserting immediately into the first tombstone can create **two records with the same key** if an existing record for that key sits further down.
 
-### 3.2. Tìm khóa
+### 3.2. Looking up a key
 
 ~~~text
 find(k):
@@ -121,42 +121,42 @@ find(k):
     return NOT_FOUND
 ~~~
 
-Tại sao có thể dừng khi gặp **EMPTY**? Nếu k đã được chèn từ cùng home slot và không có thao tác phá bất biến, thuật toán chèn **không thể bỏ qua một EMPTY trên đường đi rồi đặt k ở ô phía sau**. Do đó, EMPTY là bằng chứng an toàn rằng khóa đang tìm không tồn tại.
+Why can we stop upon seeing **EMPTY**? If k was inserted from the same home slot and nothing broke the invariant, insertion **could not have skipped an EMPTY slot on the way and placed k beyond it**. Therefore, EMPTY is safe proof that the target key is absent.
 
-**Nhưng không thể dừng ở DELETED**, vì trước đây một bản ghi có thể đã lấp ô đó, khiến khóa khác bị đẩy đến ô phía sau. Xóa bản ghi không làm khóa phía sau biến mất.
+**Yet we cannot stop at DELETED**, because an earlier record once filled that slot and forced another key further down. Deleting that earlier record does not make the later key disappear.
 
-### 3.3. Cập nhật khóa có sẵn
+### 3.3. Updating an existing key
 
-Với map, nếu k đã tồn tại, **put(k, value_mới)** thay **giá trị** của bản ghi đó. Thao tác này không tạo một khóa thứ hai và không tăng n.
+For a map, if k already exists, **put(k, new_value)** replaces that record's **value**. This does not create a second key and does not increment n.
 
 ~~~text
-put(26, "cũ")
-put(26, "mới")
+put(26, "old")
+put(26, "new")
 
-Số khóa 26 trong bảng = 1.
-Giá trị tương ứng = "mới".
+Count of key 26 in table = 1.
+Associated value = "new".
 ~~~
 
-### 3.4. Xóa khóa
+### 3.4. Deleting a key
 
-Quy trình cơ bản với tombstone:
+Basic procedure with tombstones:
 
-1. Tìm đúng ô chứa khóa.
-2. Nếu không tìm thấy, báo không tồn tại theo hợp đồng API.
-3. Đánh dấu ô là **DELETED**, không đổi thành EMPTY.
-4. Giảm số khóa sống **n** đi 1.
+1. Find the slot containing the key.
+2. If not found, report absence per API contract.
+3. Mark the slot **DELETED**, do not turn it into EMPTY.
+4. Decrement live key count **n** by 1.
 
-Xóa này tránh dịch chuyển ngay các phần tử khác nhưng để lại tombstone. Về lâu dài, nhiều tombstone khiến thăm dò chậm và cần **rehash**.
+This deletion avoids immediately shifting other elements, yet leaves behind a tombstone. Over time, many tombstones slow down probing and require a **rehash**.
 
-## 4. Ví dụ chi tiết: một cụm ô liên tiếp hình thành
+## 4. Detailed example: how a contiguous cluster forms
 
-Xét lại bảng có **m = 11**, dùng **h(k) = k mod 11**, ban đầu toàn EMPTY. Ta chèn lần lượt:
+Consider again a table with **m = 11**, using **h(k) = k mod 11**, initially all EMPTY. Insert in order:
 
 ~~~text
 15, 26, 37, 16, 27, 17
 ~~~
 
-| Lần chèn | Khóa | Home slot h(k) | Ô đã thăm dò | Ô đặt khóa |
+| Insert | Key | Home slot h(k) | Slots probed | Slot assigned |
 | ---: | ---: | ---: | --- | ---: |
 | 1 | 15 | 4 | 4 | 4 |
 | 2 | 26 | 4 | 4 → 5 | 5 |
@@ -165,14 +165,14 @@ Xét lại bảng có **m = 11**, dùng **h(k) = k mod 11**, ban đầu toàn EM
 | 5 | 27 | 5 | 5 → 6 → 7 → 8 | 8 |
 | 6 | 17 | 6 | 6 → 7 → 8 → 9 | 9 |
 
-Trạng thái:
+State:
 
 ~~~text
-Chỉ số:  0    1    2    3    4    5    6    7    8    9   10
+Index:   0    1    2    3    4    5    6    7    8    9   10
          ----------------------------------------------------
-Ô:      [.]  [.]  [.]  [.] [15] [26] [37] [16] [27] [17] [.]
+Slot:   [.]  [.]  [.]  [.] [15] [26] [37] [16] [27] [17] [.]
                              |-----------------------|
-                                  cụm liên tiếp
+                                 contiguous cluster
 
 Home:
 15,26,37 -> 4
@@ -180,31 +180,31 @@ Home:
 17       -> 6
 ~~~
 
-Mặc dù ba nhóm khóa có home slot **4, 5, 6** khác nhau, tất cả cuối cùng nằm trong **một cụm dài từ 4 đến 9**.
+Even though the three groups of keys had distinct home slots **4, 5, 6**, all ended up inside **one long cluster from 4 through 9**.
 
-### Tìm khóa có tồn tại
+### Looking up an existing key
 
-Muốn tìm khóa **27**:
+To find key **27**:
 
 ~~~text
 h(27) = 5
-Thăm dò: 5 (26), 6 (37), 7 (16), 8 (27)
-=> tìm thấy sau 4 ô.
+Probes: 5 (26), 6 (37), 7 (16), 8 (27)
+=> found after 4 slots.
 ~~~
 
-Muốn tìm khóa **15**:
+To find key **15**:
 
 ~~~text
 h(15) = 4
-Thăm dò: 4 (15)
-=> tìm thấy sau 1 ô.
+Probes: 4 (15)
+=> found after 1 slot.
 ~~~
 
-Hai khóa trong cùng bảng có thể có **chi phí tìm khác nhau đáng kể**, dù thao tác đều là lookup.
+Two keys in the same table can have **vastly different lookup costs**, even though both are plain lookups.
 
-### Tìm khóa không tồn tại
+### Looking up an absent key
 
-Muốn tìm **38** trước khi chèn khóa ấy:
+To look up **38** before inserting it:
 
 ~~~text
 h(38) = 5
@@ -213,101 +213,101 @@ h(38) = 5
 7: 16
 8: 27
 9: 17
-10: EMPTY -> dừng, không tìm thấy
+10: EMPTY -> stop, not found
 ~~~
 
-Phải thăm **6 ô** dù bảng mới chứa **6/11 khóa**. Đây là biểu hiện trực tiếp của chi phí do cụm liên tiếp.
+We had to visit **6 slots** even though the table held only **6/11 keys**. This directly shows the cost caused by contiguous clusters.
 
-## 5. Hiện tượng kết cụm chính (primary clustering)
+## 5. Primary clustering
 
-**Primary clustering** là việc các ô đã chiếm chỗ tạo thành những **dải liên tiếp**, và việc chèn thêm khiến các dải đó có xu hướng **phát triển, thậm chí nhập vào nhau**.
+**Primary clustering** is the tendency of occupied slots to form **contiguous runs**, and further insertions cause those runs to **grow and even merge together**.
 
-### Cơ chế hình thành
+### How it develops
 
-Với linear probing:
+With linear probing:
 
-1. Một khóa băm vào ô đã bận, nên được đẩy tới ô trống tiếp theo.
-2. Một dải ô liên tiếp đã bận sẽ buộc **bất kỳ khóa nào có home slot nằm trong dải đó** phải đi qua phần còn lại của dải để tìm ô trống.
-3. Khóa mới được thêm vào **ngay sau đầu mút của dải**, làm dải dài hơn.
-4. Khi hai dải tiến gần và ô trống ở giữa bị lấp, chúng có thể **gộp thành một dải lớn**.
+1. A key hashes into an occupied slot and is pushed to the next free slot.
+2. A contiguous run of occupied slots forces **any key whose home slot falls inside that run** to step through the remainder of the run to find an open slot.
+3. The newly inserted key lands **right after the end of the run**, lengthening it.
+4. When two runs draw near and the empty slot between them fills, they **merge into one large run**.
 
 ~~~text
-Ban đầu:
+Initially:
     [X][X][.] [Y][Y][.]
-       cụm 1    cụm 2
+      cluster 1  cluster 2
 
-Chèn khóa có home nằm trong cụm 1:
+Insert key with home inside cluster 1:
     [X][X][Z][Y][Y][.]
       \--------------/
-          cụm mới dài hơn
+       new longer cluster
 ~~~
 
-Một cụm dài thu hút **nhiều home slot** hơn một cụm ngắn: càng nhiều vị trí băm khởi đầu rơi trong dải, càng nhiều khóa phải “trượt” qua dải ấy. Đây là **cơ chế tự khuếch đại** của primary clustering.
+A long cluster attracts **more home slots** than a short cluster: the more starting hash positions fall inside the run, the more keys "slide" past it. This is the **self-reinforcing mechanism** of primary clustering.
 
-### Vì sao gọi là “chính”?
+### Why is it called "primary"?
 
-Với linear probing, **các khóa có home slot khác nhau** vẫn dễ nhập cùng cụm liên tiếp. Ngược lại, thuật ngữ **secondary clustering** thường chỉ hiện tượng những khóa có **cùng home slot** đi theo cùng chuỗi thăm dò, ví dụ ở một số cách quadratic probing.
+With linear probing, **keys with different home slots** readily merge into one contiguous cluster. By contrast, **secondary clustering** refers to keys sharing the **same home slot** following the same probe sequence, such as in some forms of quadratic probing.
 
-Phân biệt:
+Distinction:
 
-| Hiện tượng | Nguyên nhân điển hình | Khóa có home slot khác nhau có thể cùng cụm? |
+| Phenomenon | Typical cause | Can keys with different home slots join the same cluster? |
 | --- | --- | --- |
-| **Primary clustering** | Các ô liên tiếp bận làm các chuỗi thăm dò nối thành dải | **Có**, đặc trưng của linear probing |
-| **Secondary clustering** | Khóa có cùng home slot chia sẻ chuỗi vị trí thăm dò | Trọng tâm là các khóa **cùng** home slot |
+| **Primary clustering** | Contiguous busy slots link probe paths into runs | **Yes**, characteristic of linear probing |
+| **Secondary clustering** | Keys with the same home slot share a probe sequence | Focuses on keys with the **same** home slot |
 
-Tính toán độ dài cụm trong thực tế còn phụ thuộc phân bố hash, tỷ lệ tải, cách chèn, xóa và chiến lược tái xây dựng bảng.
+Actual cluster lengths in practice also depend on hash distribution, load ratio, insertion/deletion patterns, and table rebuild policies.
 
-## 6. Hệ số tải α và số bước thăm dò
+## 6. Load factor α and number of probes
 
-Gọi **n** là số bản ghi còn sống và **m** là số ô:
+Let **n** be the count of live records and **m** the slot count:
 
 ~~~text
 α = n / m,  0 <= α <= 1
 ~~~
 
-**α = 0,5** nghĩa là có nửa số ô đang lưu khóa sống; **α = 0,9** nghĩa là bảng gần đầy. Khi α tăng, xác suất gặp ô đang bận tăng, cụm thường dài hơn và chi phí tìm/thêm tăng.
+**α = 0.5** means half the slots hold live keys; **α = 0.9** means the table is nearly full. As α rises, the probability of hitting a busy slot grows, clusters typically lengthen, and search/insert costs increase.
 
-Với linear probing, giữ **α đủ thấp** là biện pháp quan trọng để hạn chế cụm. Không tồn tại một ngưỡng tối ưu cho mọi chương trình; nhiều cài đặt dùng ngưỡng cỡ **0,5–0,8** rồi tăng capacity/rehash tùy mục tiêu.
+With linear probing, keeping **α low enough** is a crucial defense against clusters. No single threshold is optimal for every program; many implementations use a threshold around **0.5–0.8** before growing capacity/rehashing depending on goals.
 
-### Một mô hình ước lượng cổ điển
+### A classic estimation model
 
-Trong mô hình phân tích linear probing với các vị trí băm phân bố gần đồng đều, **không có tombstone** và các giả định ngẫu nhiên hóa tiêu chuẩn, số ô thăm dò kỳ vọng thường được xấp xỉ bằng:
+In an analytical model of linear probing with near-uniform hash positions, **no tombstones**, and standard randomization assumptions, expected probes are commonly approximated by:
 
 ~~~text
-Tìm THÀNH CÔNG:
+SUCCESSFUL lookup:
     E[probes] ≈ 1/2 * (1 + 1/(1-α))
 
-Tìm KHÔNG THÀNH CÔNG:
+UNSUCCESSFUL lookup:
     E[probes] ≈ 1/2 * (1 + 1/(1-α)^2)
 ~~~
 
-Đây là **ước lượng dưới giả định phân bố băm**, không phải cam kết cho mọi bảng hoặc mọi khóa. Khi α tiến sát 1, mẫu số của tìm thất bại còn bị **bình phương**, cho thấy kiểm tra khóa không tồn tại có thể đặc biệt đắt.
+These are **estimates under hash-distribution assumptions**, not guarantees for every table or key set. As α approaches 1, the denominator for unsuccessful lookups is **squared**, showing that checking absent keys can become especially expensive.
 
-| α (không tombstone) | Số ô thăm dò tìm thành công, xấp xỉ | Số ô thăm dò tìm thất bại, xấp xỉ |
+| α (no tombstones) | Approx. probes on hit | Approx. probes on miss |
 | ---: | ---: | ---: |
-| 0,50 | 1,5 | 2,5 |
-| 0,75 | 2,5 | 8,5 |
-| 0,90 | 5,5 | 50,5 |
+| 0.50 | 1.5 | 2.5 |
+| 0.75 | 2.5 | 8.5 |
+| 0.90 | 5.5 | 50.5 |
 
-**Đừng diễn giải bảng như phép đo thực tế của một phiên bản Python dict, Java HashMap hay bất kỳ thư viện cụ thể nào.** Nhiều thư viện dùng các biến thể khác linear probing thuần túy, có cách băm lại hoặc các thuật toán tránh cụm riêng.
+**Do not interpret this table as a benchmark of any specific Python dict, Java HashMap, or library.** Many libraries use variants beyond pure linear probing, employ different rehashing policies, or use specialized cluster-avoidance designs.
 
-### Khi bảng đầy
+### When the table is full
 
-Nếu **n = m** và không có tombstone, việc thêm khóa mới không thể tìm được ô EMPTY. Nếu mã chỉ lặp “thử ô tiếp theo” mà không giới hạn số lần thăm dò, nó có thể **lặp vô hạn**.
+If **n = m** and there are no tombstones, inserting a new key cannot find an EMPTY slot. If code just loops "try next slot" without bounding probe attempts, it can **loop forever**.
 
-Một cài đặt an toàn phải **giới hạn tối đa m bước**, hoặc **bảo đảm còn ít nhất một EMPTY** bằng việc mở rộng bảng trước khi đạt ngưỡng quá tải. Thực tế thường chọn chính sách **rehash sớm**.
+A safe implementation must **cap probes at m steps**, or **guarantee at least one EMPTY slot remains** by expanding the table before crossing an overload threshold. In practice, **early rehashing** is usually chosen.
 
-## 7. Tìm kiếm đúng khi chỉ số quay vòng
+## 7. Accurate search when indices wrap around
 
-Cho **m = 7** và h(k) = 6. Chuỗi thăm dò hợp lệ là:
+Given **m = 7** and h(k) = 6, the valid probe sequence is:
 
 ~~~text
 6 -> 0 -> 1 -> 2 -> 3 -> 4 -> 5
 ~~~
 
-Chính sách không được truy cập **table[7]** vì đây là ngoài biên. Công thức mod m vừa giữ đúng chỉ số vừa bảo đảm sau m lần đã xét toàn bộ bảng.
+The code must not access **table[7]** since that is out of bounds. Modulo m keeps indices valid while ensuring all m slots are covered after m attempts.
 
-### Mã giả tìm kiếm
+### Search pseudocode
 
 ~~~text
 search(key):
@@ -329,116 +329,116 @@ search(key):
     return NOT_FOUND
 ~~~
 
-**Đúng vị trí và đúng điều kiện dừng là hai phần độc lập của tính đúng.** Dùng modulo nhưng dừng ở tombstone vẫn sai; không dừng ở EMPTY cũng có thể làm tìm kiếm kém hiệu quả.
+**Right index and right stopping condition are two independent parts of correctness.** Using modulo while stopping at tombstones is still wrong; failing to stop at EMPTY hurts search efficiency.
 
-### Vì sao không được so sánh khóa bằng vị trí băm?
+### Why not compare keys using hash positions?
 
-Hai khóa có cùng h(k) **không nhất thiết bằng nhau**. Bảng cần dùng **quan hệ bằng nhau của khóa** ở ô OCCUPIED:
+Two keys with the same h(k) **are not necessarily equal**. The table needs **key equality** at OCCUPIED slots:
 
 ~~~text
 h(15) == h(26) == 4
-nhưng 15 != 26
+yet 15 != 26
 ~~~
 
-Một hash map đúng đòi hỏi: nếu hai khóa được xem là **bằng nhau**, chúng phải cho cùng giá trị hash (theo hợp đồng của hệ thống). Chiều ngược lại **không đúng**: hash bằng nhau không chứng minh khóa bằng nhau.
+A valid hash map requires: if two keys are considered **equal**, they must produce the same hash value (per system contract). The converse **does not hold**: equal hashes do not prove equal keys.
 
-## 8. Xóa: tại sao không được biến ô thành EMPTY?
+## 8. Deletion: why can't a slot just become EMPTY?
 
-Xét bảng ở phần 4:
+Consider the table from Section 4:
 
 ~~~text
 index:   4    5    6    7    8    9
         [15] [26] [37] [16] [27] [17]
 ~~~
 
-Xóa khóa **26** tại ô 5.
+Delete key **26** at slot 5.
 
-### Cách xóa sai
+### Wrong deletion
 
-Nếu đặt **table[5] = EMPTY**:
+If we set **table[5] = EMPTY**:
 
 ~~~text
 index:   4    5        6    7    8    9
         [15] [EMPTY] [37] [16] [27] [17]
 ~~~
 
-Sau đó tìm **37** có h(37) = 4:
+Then search for **37** with h(37) = 4:
 
 ~~~text
-ô 4: 15, chưa khớp
-ô 5: EMPTY -> thuật toán dừng
-=> báo KHÔNG TỒN TẠI, dù 37 vẫn ở ô 6
+slot 4: 15, mismatch
+slot 5: EMPTY -> algorithm stops
+=> wrongly reports ABSENT, even though 37 is still at slot 6
 ~~~
 
-Lỗi này phá bất biến: tìm kiếm dựa vào giả định khóa đã chèn **không nằm sau một EMPTY đầu tiên** trên chuỗi thăm dò của chính nó.
+This bug breaks the invariant: search relies on the assumption that an inserted key **does not sit after the first EMPTY** on its own probe sequence.
 
-### Dùng tombstone
+### Using tombstones
 
-Đúng:
+Correct:
 
 ~~~text
 index:   4    5          6    7    8    9
         [15] [DELETED]  [37] [16] [27] [17]
 ~~~
 
-Khi tìm 37, gặp DELETED ở ô 5 thì **tiếp tục** sang ô 6 và tìm thấy.
+When searching for 37, hitting DELETED at slot 5 **continues** to slot 6 and finds it.
 
-### Tái sử dụng tombstone: phải tránh trùng khóa
+### Reusing tombstones: must avoid duplicate keys
 
-Nếu chèn **38**, h(38) = 5. Ô 5 đang DELETED, có thể dùng lại nó. Nhưng trước khi đặt 38 vào ô 5, thuật toán phải xác nhận **38 chưa nằm ở một vị trí sau ô 5**.
+If inserting **38**, h(38) = 5. Slot 5 is DELETED and reusable. Yet before placing 38 at slot 5, the algorithm must confirm **38 is not already sitting at a later slot after slot 5**.
 
 ~~~text
-Chèn 38:
-    ghi nhớ tombstone đầu tiên tại ô 5
-    tiếp tục quét 6, 7, 8, 9
-    ô 10 là EMPTY -> xác nhận chưa có 38
-    đặt 38 vào ô 5
+Insert 38:
+    remember first tombstone at slot 5
+    keep scanning 6, 7, 8, 9
+    slot 10 is EMPTY -> confirm 38 absent
+    place 38 at slot 5
 ~~~
 
-Tình huống nguy hiểm hơn là **thêm lại khóa đã tồn tại sau tombstone**. Ví dụ chèn lại 37 trong trạng thái trên: nếu vội đặt 37 vào ô 5, bảng sẽ có hai bản ghi khóa 37 ở ô 5 và 6. Một hash map hợp lệ phải **cập nhật ô 6**, không thêm khóa trùng.
+A more dangerous case is **re-adding a key that already exists beyond a tombstone**. For example, inserting 37 again in the state above: rushing to place 37 at slot 5 would leave two records for key 37 at slots 5 and 6. A valid hash map must **update slot 6**, not insert a duplicate key.
 
-**Chính sách xóa khác:** Có thể dùng thuật toán **backward-shift deletion** để dời các phần tử thích hợp sau vị trí xóa và khôi phục chuỗi thăm dò. Tuy nhiên, cần xét home slot và trường hợp quay vòng; không phải cứ dịch mọi ô sang trái là đúng. Tombstone là cách dễ hiểu hơn cho bài nhập môn.
+**Alternative deletion policy:** **Backward-shift deletion** can shift suitable trailing elements backward after deletion to restore probe sequences. However, home slots and wrap-around cases must be accounted for; shifting every slot left unconditionally is wrong. Tombstones are easier to follow in an introductory lesson.
 
-## 9. Rehash: giải quyết cụm dài và tombstone tích tụ
+## 9. Rehashing: resolving long clusters and accumulated tombstones
 
-**Rehash** là tạo một bảng ô mới, rồi chèn lại các **khóa còn sống** theo hàm băm và capacity của bảng mới. Tombstone cũ **không** được chuyển sang.
+**Rehashing** allocates a new slot table and reinserts **live keys** using the new table's hash function and capacity. Old tombstones are **not** carried over.
 
-Hai trường hợp thường gặp:
+Two common cases:
 
-1. **Tăng capacity** khi số khóa sống quá lớn so với capacity.
-2. **Tái xây dựng cùng capacity** khi bảng có nhiều tombstone nhưng số khóa sống vẫn tương đối ít.
+1. **Grow capacity** when live keys are too large relative to capacity.
+2. **Rebuild at the same capacity** when the table has many tombstones yet relatively few live keys.
 
 ~~~text
-Bảng cũ:   [A] [DELETED] [B] [C] [DELETED] ...
+Old table:  [A] [DELETED] [B] [C] [DELETED] ...
                     |
                     v
-          Duyệt tất cả ô cũ
-          Chỉ chuyển A, B, C
+          Scan all old slots
+          Transfer only A, B, C
                     |
                     v
-Bảng mới:  [B] [.] [A] [.] [C] ...   (ví dụ)
+New table:  [B] [.] [A] [.] [C] ...   (example)
 
-Không còn tombstone cũ.
+No old tombstones remain.
 ~~~
 
-Không nên chỉ sao chép nguyên các ô cũ sang cùng chỉ số nếu capacity hoặc quy tắc băm thay đổi: vị trí mới phải được tính lại để bảo đảm lookup tìm được khóa.
+You should not simply copy old slots straight to the same indices if capacity or hashing rules changed: new positions must be recomputed so lookups find keys.
 
-### Theo dõi hai loại “độ đầy”
+### Tracking two kinds of "fullness"
 
-Gọi:
+Let:
 
 ~~~text
-n = số ô OCCUPIED
-d = số ô DELETED
+n = count of OCCUPIED slots
+d = count of DELETED slots
 m = capacity
 
 α_live = n / m
 β_used = (n + d) / m
 ~~~
 
-**α_live** phản ánh số bản ghi còn sống. **β_used** phản ánh tỷ lệ ô **không phải EMPTY**, giúp nhận diện rủi ro tìm thất bại phải đi qua nhiều tombstone.
+**α_live** reflects live records. **β_used** reflects the fraction of **non-EMPTY** slots, highlighting the risk that unsuccessful lookups must walk through many tombstones.
 
-Ví dụ:
+Example:
 
 ~~~text
 m = 100
@@ -449,23 +449,23 @@ d = 65
 β_used = 85%
 ~~~
 
-Dù chỉ còn 20 bản ghi, có tới 85 ô mà tìm kiếm **không được coi là điểm dừng EMPTY**. Nếu chỉ kiểm tra α_live, bảng có thể trông “rất thưa” nhưng lookup vẫn chậm. Rehash cùng capacity giúp bỏ tombstone và giảm β_used.
+Even with only 20 live records, 85 slots **cannot serve as EMPTY stopping points** for lookups. Checking only α_live makes the table appear "very sparse" while lookups stay slow. Rehashing at the same capacity clears tombstones and lowers β_used.
 
-### Độ phức tạp rehash
+### Rehash complexity
 
-Một lần rehash phải duyệt các ô cũ và đưa các bản ghi sống vào bảng mới, nên chi phí có thể **O(m + n)** theo kích thước bảng cũ và số khóa còn sống, dưới giả định băm/chèn có chi phí phù hợp.
+A rehash must scan old slots and place live records into the new table, so cost can be **O(m + n)** in old table size and live key count, assuming hashing/insertion costs match the model.
 
-Nếu capacity tăng hình học với ngưỡng tải cố định và hàm băm tốt, chi phí mở rộng có thể được **phân bổ** qua nhiều lần insert. Tuy vậy, **một thao tác kích hoạt rehash vẫn có thể chậm**, và thời gian trường hợp xấu nhất của lookup/insert với va chạm nghiêm trọng vẫn có thể O(n).
+If capacity grows geometrically with a fixed load threshold and a good hash, expansion costs can be **amortized** across many insertions. Even so, **the single operation triggering a rehash can still be slow**, and worst-case lookup/insert under severe collisions can still be O(n).
 
-## 10. Mô hình Python: linear probing với tombstone và rehash
+## 10. Python model: linear probing with tombstones and rehash
 
-Lớp sau minh họa map **khóa → giá trị** với ba trạng thái ô:
+The class below illustrates a **key → value** map with three slot states:
 
-- **_EMPTY:** Chưa từng dùng từ lần rehash gần nhất.
-- **_DELETED:** Đã xóa một khóa, cần tiếp tục dò khi tìm.
-- **(key, value):** Bản ghi còn sống.
+- **_EMPTY:** Never used since the latest rehash.
+- **_DELETED:** Deleted a key; must continue probing on lookup.
+- **(key, value):** Live record.
 
-Để việc thực hành rõ ràng, lớp cho phép cấu hình capacity đầu **11** và dùng hàm **hash(key) % capacity**. Những khóa nguyên nhỏ trong ví dụ có hash bằng chính số nguyên đó trong Python thông dụng, nên bảng trực quan khớp tính toán mod 11.
+To keep practice clear, the class lets you configure initial capacity **11** and uses **hash(key) % capacity**. Small integer keys in the example hash to themselves in standard Python, so the table visually matches mod 11 arithmetic.
 
 ~~~python
 _EMPTY = object()
@@ -488,7 +488,7 @@ class LinearProbingMap:
         return len(self._slots)
 
     def _locate(self, key):
-        """Trả (found, index); index là chỗ cập nhật hoặc chèn."""
+        """Return (found, index); index is slot to update or insert."""
         m = self.capacity
         home = hash(key) % m
         first_deleted = None
@@ -533,14 +533,14 @@ class LinearProbingMap:
     def __setitem__(self, key, value):
         found, index = self._locate(key)
         if found:
-            # Giữ đối tượng khóa đã lưu; chỉ thay giá trị.
+            # Keep stored key object; only replace value.
             old_key, old_value = self._slots[index]
             self._slots[index] = (old_key, value)
             return
 
-        # Giữ tỷ lệ ô không EMPTY dưới/đúng khoảng 70%.
-        # Nếu chủ yếu là tombstone thì dọn cùng capacity;
-        # nếu khóa sống quá nhiều thì tăng gấp đôi.
+        # Keep non-EMPTY slot ratio at/below roughly 70%.
+        # If mostly tombstones, clean at same capacity;
+        # if live keys are too numerous, double capacity.
         if (self._size + self._deleted + 1) * 10 > self.capacity * 7:
             if (self._size + 1) * 10 <= self.capacity * 7:
                 self._rehash(self.capacity)
@@ -573,7 +573,7 @@ class LinearProbingMap:
         self._deleted += 1
 
     def debug_slots(self):
-        """Chỉ dùng cho bài học; không phải API map thông thường."""
+        """For lesson observation only; not a standard map API."""
         result = []
         for slot in self._slots:
             if slot is _EMPTY:
@@ -585,7 +585,7 @@ class LinearProbingMap:
         return result
 ~~~
 
-### Ví dụ chạy đúng các bước bảng 11 ô
+### Trace example matching the 11-slot table steps
 
 ~~~python
 table = LinearProbingMap(11)
@@ -600,193 +600,193 @@ assert table[27] == "value-27"
 assert 38 not in table
 assert len(table) == 6
 
-del table[26]               # Ô 5 trở thành tombstone.
+del table[26]               # Slot 5 becomes tombstone.
 assert table.debug_slots()[5] == "<DELETED>"
-assert table[37] == "value-37"  # Vẫn tìm được qua ô 5.
+assert table[37] == "value-37"  # Still reachable past slot 5.
 
-table[37] = "updated"        # Không tạo khóa trùng sau tombstone.
+table[37] = "updated"        # Does not create duplicate key beyond tombstone.
 assert table[37] == "updated"
 assert len(table) == 5
 
-table[38] = "new"            # Reuse tombstone tại ô 5.
+table[38] = "new"            # Reuses tombstone at slot 5.
 assert table.debug_slots()[5] == 38
 assert table[38] == "new"
 assert len(table) == 6
 ~~~
 
-### Tại sao lớp này kiểm tra khóa tồn tại trước khi rehash?
+### Why does this class check key existence before rehashing?
 
-Nếu người gọi chỉ cập nhật **một khóa hiện có**, size không tăng. Lớp tìm khóa trước để cập nhật tại chỗ, tránh việc **mở rộng bảng không cần thiết** chỉ vì một lệnh thay giá trị.
+If the caller only updates **an existing key**, size does not increase. The class searches first to update in place, avoiding **unnecessary table expansion** for a mere value replacement.
 
-Nếu cần chèn mới, lớp kiểm tra **β_used sau khi thêm** so với ngưỡng 70%. Khi bảng có nhiều tombstone nhưng số khóa sống ít, lớp **rehash cùng capacity**; khi số khóa sống cao, lớp **tăng gấp đôi**.
+When a new insertion is needed, the class checks **projected β_used** against the 70% threshold. When the table holds many tombstones yet few live keys, it **rehashes at the same capacity**; when live keys are high, it **doubles capacity**.
 
-### Giới hạn của mã minh họa
+### Limitations of the illustrative code
 
-- Đây là **mô hình giáo dục**, không nhằm cạnh tranh hiệu năng với Python dict.
-- Khóa cần **hashable** và phải giữ ngữ nghĩa hash/equality ổn định trong suốt thời gian nằm trong bảng. Sửa trạng thái dùng để tính hash của khóa có thể làm lookup sai.
-- Không hỗ trợ iteration theo một thứ tự có cam kết, không hỗ trợ thread-safe, không tối ưu việc thu nhỏ bảng sau khi xóa nhiều.
-- **__delitem__** không rehash ngay; nhiều lần xóa liên tiếp có thể để lại nhiều tombstone cho tới khi có lần chèn tiếp theo kích hoạt dọn bảng. Đây là đánh đổi minh họa, không phải chính sách tối ưu trong mọi workload.
-- Phương thức **debug_slots** chỉ để quan sát. Mã ứng dụng không nên phụ thuộc thứ tự ô nội bộ hay layout của hash table.
+- This is an **educational model**, not meant to compete in performance with Python `dict`.
+- Keys must be **hashable** and preserve stable hash/equality semantics while stored in the table. Mutating state used to compute a key's hash can break lookups.
+- Does not support iteration in a guaranteed order, thread safety, or optimizing table shrinking after heavy deletions.
+- **__delitem__** does not rehash immediately; consecutive deletions can leave many tombstones until the next insertion triggers cleanup. That is an illustrative trade-off, not optimal for every workload.
+- **debug_slots** is for inspection only. Application code must not depend on internal slot ordering or hash-table layout.
 
-### Vì sao dùng hai sentinel object riêng?
+### Why use two distinct sentinel objects?
 
-Trong Python, **None** có thể là khóa hoặc giá trị hợp lệ. Nếu dùng None để đại diện EMPTY thì khó phân biệt một khóa None hợp lệ với ô trống. Dùng **object()** làm dấu riêng cho EMPTY và DELETED bảo đảm hai trạng thái này **không trùng với tuple (key, value)** đang lưu.
+In Python, **None** can be a valid key or value. Using None to represent EMPTY makes it hard to tell a valid None key apart from an empty slot. Using **`object()`** as distinct markers for EMPTY and DELETED ensures those two states **never collide with stored `(key, value)` tuples**.
 
-## 11. Bất biến biểu diễn của linear probing
+## 11. Representation invariants of linear probing
 
-Một bảng đúng cần giữ những bất biến sau:
+A valid table must preserve these invariants:
 
-1. **m > 0**, các ô chỉ mang trạng thái EMPTY, DELETED hoặc OCCUPIED hợp lệ.
-2. **0 ≤ n ≤ m**, trong đó n bằng số ô OCCUPIED; **d** bằng số ô DELETED; **n + d ≤ m**.
-3. Không có **hai ô OCCUPIED chứa khóa được xem là bằng nhau**.
-4. Với mỗi khóa sống k tại chỉ số j, khi đi theo chuỗi thăm dò từ h(k) đến j, **không được gặp EMPTY trước j**. DELETED trên đường đi được phép.
-5. Lookup dùng **cùng hàm băm**, cùng quan hệ bằng nhau và cùng quy tắc thăm dò với insert.
-6. Rehash tái chèn **mọi khóa sống đúng một lần**, không chuyển tombstone, giữ nguyên các cặp khóa–giá trị logic.
-7. Mọi vòng thăm dò phải có **giới hạn tối đa m bước** hoặc một bảo đảm tương đương, tránh lặp vô hạn.
+1. **m > 0**, and slots hold only valid EMPTY, DELETED, or OCCUPIED states.
+2. **0 ≤ n ≤ m**, where n equals OCCUPIED slot count; **d** equals DELETED slot count; **n + d ≤ m**.
+3. No **two OCCUPIED slots hold keys considered equal**.
+4. For every live key k at index j, walking its probe sequence from h(k) to j **encounters no EMPTY before j**. DELETED along the path is allowed.
+5. Lookup uses the **same hash function**, same equality relation, and same probing rule as insert.
+6. Rehash reinserts **every live key once**, drops tombstones, and preserves all logical key–value pairs.
+7. Every probing loop must have a **bound of at most m steps** or an equivalent guarantee, preventing infinite loops.
 
-### Chứng minh ngắn tính đúng của tìm kiếm
+### Brief proof of search correctness
 
-Giả sử k đang tồn tại trong bảng ở ô j. Khi k được chèn, thuật toán đã đi từ h(k) tới j và không bỏ qua ô EMPTY trên đường đi. Các thao tác tiếp theo:
+Suppose k currently exists in the table at slot j. When k was inserted, the algorithm walked from h(k) to j without skipping any EMPTY slot along the way. Subsequent operations:
 
-- **Cập nhật giá trị:** không thay đổi vị trí khóa.
-- **Chèn khóa khác:** lấp thêm ô trống, không biến ô OCCUPIED trước j thành EMPTY.
-- **Xóa bằng tombstone:** chỉ chuyển OCCUPIED thành DELETED, nên không tạo EMPTY mới trên chuỗi.
-- **Rehash:** xây lại bảng và thiết lập bất biến từ đầu.
+- **Updating a value:** does not move key positions.
+- **Inserting another key:** fills free slots; never turns an OCCUPIED slot before j into EMPTY.
+- **Deleting via tombstone:** only changes OCCUPIED to DELETED, creating no new EMPTY on the sequence.
+- **Rehashing:** rebuilds the table and re-establishes invariants from scratch.
 
-Vì thế, nếu k còn sống thì tìm kiếm đi từ h(k) sẽ không gặp EMPTY trước vị trí của k; nó phải tới đúng ô j và so khớp khóa. Ngược lại, khi gặp EMPTY, không thể có k nằm xa hơn trên cùng chuỗi thăm dò hợp lệ. Điều này giải thích vì sao **EMPTY dừng, DELETED không dừng**.
+Hence, as long as k is live, searching from h(k) hits no EMPTY before k's position; it must reach slot j and match the key. Conversely, upon hitting EMPTY, k cannot lie farther along the same valid probe sequence. This explains why **EMPTY stops and DELETED continues**.
 
-**Tiền điều kiện:** Các khóa phải có hash và equality nhất quán, không bị sửa ngầm theo cách thay đổi vị trí băm logic khi đã nằm trong bảng.
+**Precondition:** Keys must have consistent hash and equality, without silently mutating in ways that alter logical hash positions while stored.
 
-## 12. Độ phức tạp: trung bình, trường hợp xấu nhất và rehash
+## 12. Complexity: average, worst case, and rehash
 
-| Thao tác | Khi hash tốt, tải được kiểm soát | Trường hợp xấu nhất |
+| Operation | With good hash, controlled load | Worst case |
 | --- | --- | --- |
-| Tìm khóa | Thường gần **O(1) kỳ vọng** | **O(n)** hoặc O(m) ô thăm dò |
-| Chèn khóa mới | Thường gần **O(1) kỳ vọng**, không tính lần rehash lớn | **O(m)** thăm dò, thêm chi phí rehash |
-| Cập nhật khóa | Thường gần **O(1) kỳ vọng** | **O(m)** |
-| Xóa bằng tombstone | Tìm ô rồi đánh dấu, thường gần **O(1) kỳ vọng** | **O(m)** để tìm |
-| Rehash toàn bảng | Không xảy ra ở mọi lệnh | **O(m + n)** theo kích thước bảng cũ và khóa sống |
-| Duyệt toàn bộ ô | **O(m)** | **O(m)** |
-| Bộ nhớ bảng | **O(m)** | Cũng là O(m), với m được chọn liên quan tới n |
+| Lookup key | Typically near **O(1) expected** | **O(n)** or O(m) probed slots |
+| Insert new key | Typically near **O(1) expected**, excluding major rehash | **O(m)** probes, plus rehash cost |
+| Update key | Typically near **O(1) expected** | **O(m)** |
+| Delete via tombstone | Find slot then mark, typically near **O(1) expected** | **O(m)** to search |
+| Full table rehash | Does not happen on every command | **O(m + n)** in old table size and live keys |
+| Scan all slots | **O(m)** | **O(m)** |
+| Table memory | **O(m)** | Also O(m), with m chosen relative to n |
 
-Nếu hệ số tải được giữ dưới một hằng số nhỏ hơn 1 và hệ thống dùng hash phân bố tốt, ta kỳ vọng số bước thăm dò trung bình nhỏ. Nhưng **Big-O kỳ vọng không phải bảo đảm cho mọi khóa**; khóa có hash kém hoặc dữ liệu được chọn gây va chạm có thể dẫn đến cụm dài.
+If load factor is kept below a constant less than 1 and the system uses a well-dispersed hash, expected average probe count is small. Yet **expected Big-O is not a guarantee for every key**; keys with poor hashes or collision-inducing data can produce long clusters.
 
-### Chi phí bộ nhớ
+### Memory cost
 
-Open addressing sử dụng một mảng ô với metadata trạng thái, thường có lợi về **cache locality** so với danh sách liên kết rời rạc. Đổi lại, nó cần **slot trống** để thao tác nhanh, và tombstone chiếm chỗ về mặt thăm dò ngay cả khi không còn bản ghi sống.
+Open addressing uses one slot array with state metadata, often giving better **cache locality** than scattered linked lists. In return, it requires **empty slots** for speed, and tombstones occupy probe space even after live records are gone.
 
-Trong lúc rehash, bộ đệm cũ và mới có thể cùng tồn tại tạm thời, làm **đỉnh bộ nhớ sử dụng** cao hơn trạng thái ổn định.
+During a rehash, old and new buffers may coexist temporarily, making **peak memory usage** higher than steady state.
 
-## 13. Linear probing so với chaining và các cách thăm dò khác
+## 13. Linear probing vs. chaining and other probing schemes
 
 ### 13.1. Separate chaining
 
-Trong **separate chaining**, mỗi bucket có thể chứa nhiều khóa, ví dụ qua danh sách liên kết hoặc một cấu trúc chứa các mục của bucket:
+In **separate chaining**, each bucket can hold multiple keys, e.g., via a linked list or bucket collection:
 
 ~~~text
 bucket 4 -> (15) -> (26) -> (37)
 ~~~
 
-Chaining không cần tìm ô trống kế tiếp trong một mảng địa chỉ mở theo kiểu linear probing. Nếu bucket nhận quá nhiều khóa, chuỗi đó vẫn có thể dài; hiệu quả phụ thuộc hash và cấu trúc bucket.
+Chaining does not look for the next empty slot in an open-addressed array as linear probing does. If a bucket receives too many keys, that chain still grows long; efficiency depends on hashing and bucket structure.
 
-**Đánh đổi:** Dễ xóa phần tử khỏi bucket hơn, nhưng thường có overhead cho liên kết/cấp phát và tính cục bộ bộ nhớ kém hơn cách giữ các phần tử liền kề trong open addressing.
+**Trade-off:** Easier element deletion from a bucket, yet typically carries link/allocation overhead and poorer memory locality than keeping elements contiguous in open addressing.
 
 ### 13.2. Quadratic probing
 
-Thay vì thử lần lượt cách home slot một bước, có thể dùng độ lệch tăng theo bình phương, chẳng hạn:
+Instead of stepping one slot away from the home slot each time, offsets can grow quadratically, for example:
 
 ~~~text
 p(k, i) = (h(k) + i*i) mod m
 ~~~
 
-Các bước nhảy xa dần có thể giảm việc nhập các dải ô liên tiếp do primary clustering. Tuy nhiên:
+Widening jumps can reduce merging of contiguous runs caused by primary clustering. However:
 
-- Khóa có **cùng h(k)** thường vẫn đi theo **cùng chuỗi**; secondary clustering vẫn có thể xảy ra.
-- **Không phải mọi lựa chọn m, hàm bước nhảy và tỷ lệ tải đều bảo đảm chuỗi đi qua tất cả m ô.** Cần chọn tham số và điều kiện tải đúng, hoặc thiết kế cách xử lý khi không tìm thấy slot.
+- Keys with the **same h(k)** still follow the **same sequence**; secondary clustering can still occur.
+- **Not every choice of m, step function, and load ratio guarantees visiting all m slots.** Parameters and load conditions must be chosen properly, or fallback handling designed when no slot is found.
 
 ### 13.3. Double hashing
 
-Một lựa chọn khác tạo bước nhảy từ **hàm băm thứ hai**:
+Another option derives step size from a **second hash function**:
 
 ~~~text
 p(k, i) = (h1(k) + i * h2(k)) mod m
 ~~~
 
-Nếu **h2(k)** phụ thuộc khóa và thỏa điều kiện tương thích với m, các khóa có cùng home slot vẫn có thể có chuỗi thăm dò khác nhau, giảm sự đồng bộ của chuỗi so với một số phương án.
+When **h2(k)** depends on the key and meets compatibility with m, keys sharing a home slot can still follow distinct probe sequences, reducing sequence alignment compared to some alternatives.
 
-Để duyệt đủ m vị trí trong một chu kỳ, một điều kiện quan trọng là **gcd(h2(k), m) = 1**, với bước nhảy khác 0 theo mod m. Chẳng hạn, khi m là số nguyên tố, chọn bước nhảy trong miền **1..m−1** sẽ tương đối nguyên tố với m.
+To visit all m positions in a cycle, a key condition is **gcd(h2(k), m) = 1**, with non-zero step mod m. For instance, when m is prime, choosing step sizes in **1..m−1** makes them coprime with m.
 
-### Bảng so sánh
+### Comparison table
 
-| Phương pháp | Ý tưởng | Lợi điểm | Hạn chế |
+| Method | Idea | Advantage | Limitation |
 | --- | --- | --- | --- |
-| **Linear probing** | Dò +1 mỗi bước | Đơn giản, truy cập ô liền nhau thuận cache | **Primary clustering** |
-| **Quadratic probing** | Dò theo độ lệch bậc hai | Giảm xu hướng tạo dải liên tiếp | Secondary clustering, cần chọn tham số đúng |
-| **Double hashing** | Bước nhảy theo hash thứ hai | Giảm sự trùng chuỗi thăm dò | Tính hash bổ sung, locality có thể kém hơn |
-| **Separate chaining** | Nhiều mục trong một bucket | Xóa thuận tiện hơn, ít phụ thuộc slot EMPTY | Overhead bucket/nút, chuỗi va chạm có thể dài |
+| **Linear probing** | Probe +1 per step | Simple, contiguous access cache-friendly | **Primary clustering** |
+| **Quadratic probing** | Probe by quadratic offset | Reduces tendency to form contiguous runs | Secondary clustering, requires careful parameter choice |
+| **Double hashing** | Step by second hash | Reduces probe-sequence overlap | Extra hash computation, locality may be worse |
+| **Separate chaining** | Multiple entries per bucket | Easier deletion, less dependent on EMPTY slots | Bucket/node overhead, collision chains can lengthen |
 
-**Không có phương pháp tối ưu tuyệt đối.** Cần xem tỷ lệ tải, tần suất xóa, chi phí so sánh khóa, cách tổ chức bộ nhớ và yêu cầu độ trễ.
+**There is no universally optimal method.** Weigh load ratio, deletion rate, key comparison cost, memory layout, and latency requirements.
 
-## 14. Những sai lầm phổ biến
+## 14. Common mistakes
 
-1. **“Hàm băm giống nhau thì khóa giống nhau.”** Sai. Va chạm là điều có thể xảy ra; cần so sánh khóa.
-2. **“Linear probing chỉ tìm thêm một ô.”** Sai. Nó thử một chuỗi ô liên tiếp, có thể đi gần hoặc hết bảng.
-3. **“Đến cuối mảng thì dừng.”** Sai. Dùng modulo để quay về ô 0, với giới hạn vòng lặp.
-4. **“Xóa khóa thì đặt ô thành EMPTY.”** Sai nếu các khóa khác đã bị đẩy qua ô đó; cần tombstone hoặc thuật toán dồn lại đúng.
-5. **“Gặp tombstone thì chắc chắn có thể chèn ngay.”** Chưa chắc. Cần kiểm tra xem khóa đã tồn tại ở phía sau hay không.
-6. **“Chỉ theo dõi n/m là đủ khi có nhiều xóa.”** Không. **(n + d)/m** giúp phản ánh tombstone làm thăm dò kéo dài.
-7. **“Bảng chưa đầy thì thao tác luôn O(1).”** Không. Cụm dài có thể tạo nhiều lần kiểm tra; trường hợp xấu nhất O(m).
-8. **“Tăng capacity chỉ cần kéo dài list giữ nguyên ô cũ.”** Sai nếu h(k) phụ thuộc m; cần rehash các khóa còn sống.
-9. **“Rehash phải sao chép cả tombstone.”** Sai. Tombstone không phải khóa sống.
-10. **“Primary clustering chỉ xảy ra với khóa có cùng home slot.”** Sai. Nhiều home slot nằm trong cùng dải bị chiếm có thể góp phần mở rộng dải.
-11. **“Công thức probe kỳ vọng là bảo đảm tuyệt đối.”** Sai. Các ước lượng phụ thuộc giả định về phân bố băm và trạng thái bảng.
-12. **“Bảng băm nào cũng dùng linear probing.”** Sai. Các thư viện có thể dùng chaining, quadratic/biến thể probing hoặc kỹ thuật khác.
-13. **“Một khóa có thể đổi hash khi đang nằm trong bảng mà không ảnh hưởng gì.”** Sai. Điều này có thể làm tìm kiếm không tới được vị trí khóa.
-14. **“Thăm dò tuyến tính luôn tệ hơn chaining.”** Không thể kết luận chung: linear probing có locality tốt và đơn giản; chaining có đánh đổi khác.
+1. **"Same hash means same key."** False. Collisions can happen; key comparison is needed.
+2. **"Linear probing only checks one extra slot."** False. It tries a contiguous run of slots, potentially spanning most or all of the table.
+3. **"Stop at the end of the array."** False. Use modulo to wrap to slot 0, with a loop bound.
+4. **"Deleting a key sets the slot to EMPTY."** False if other keys were pushed past that slot; tombstones or proven shifting are needed.
+5. **"Hitting a tombstone means you can insert immediately."** Not necessarily. Must verify whether the key already exists further down.
+6. **"Tracking only n/m suffices under heavy deletion."** No. **(n + d)/m** reveals how tombstones lengthen probes.
+7. **"If the table isn't full, operations are always O(1)."** No. Long clusters cause many checks; worst case is O(m).
+8. **"Growing capacity only requires extending the list and keeping old slots."** False if h(k) depends on m; live keys must be rehashed.
+9. **"Rehashing must copy tombstones too."** False. Tombstones are not live keys.
+10. **"Primary clustering only happens to keys with the same home slot."** False. Many home slots inside an occupied run contribute to extending it.
+11. **"Expected probe formulas are absolute guarantees."** False. Estimates depend on hash distribution and table state assumptions.
+12. **"Every hash table uses linear probing."** False. Libraries may use chaining, quadratic/probing variants, or other techniques.
+13. **"A key can change its hash while in the table with no impact."** False. That can prevent lookups from reaching the key's location.
+14. **"Linear probing is always worse than chaining."** Cannot be generalized: linear probing has strong locality and simplicity; chaining has different trade-offs.
 
-## 15. Quy trình gỡ lỗi khi lookup bất ngờ không tìm thấy
+## 15. Debugging checklist when a lookup unexpectedly misses
 
-Khi một khóa được báo “không tồn tại” dù mã trước đó đã chèn:
+When a key is reported "absent" even though earlier code inserted it:
 
-**Bước 1 — Kiểm tra h(k).** Hàm băm và capacity hiện tại có cho đúng home slot không? Khóa có đổi trạng thái dùng trong hash/equality không?
+**Step 1 — Check h(k).** Do the hash function and current capacity give the expected home slot? Did the key mutate state used in hash/equality?
 
-**Bước 2 — In chuỗi thăm dò.** Bắt đầu từ h(k), liệt kê tối đa m chỉ số theo modulo để tránh vượt biên và vòng vô hạn.
+**Step 2 — Print the probe sequence.** Starting at h(k), list up to m indices modulo capacity to avoid out-of-bounds and infinite loops.
 
-**Bước 3 — Phân biệt trạng thái ô.** EMPTY phải dừng; DELETED phải tiếp tục. Đừng dùng cùng một sentinel cho hai trường hợp.
+**Step 3 — Distinguish slot states.** EMPTY must stop; DELETED must continue. Do not use the same sentinel for both.
 
-**Bước 4 — Kiểm tra các lần xóa trước.** Có chỗ nào biến tombstone thành EMPTY trực tiếp khiến chuỗi bị đứt không?
+**Step 4 — Check prior deletions.** Did any path turn a tombstone straight to EMPTY and break the chain?
 
-**Bước 5 — Kiểm tra cập nhật/chèn trùng.** Có đoạn mã tái sử dụng tombstone trước khi tìm hết khóa đang tồn tại phía sau không?
+**Step 5 — Check updates/duplicate inserts.** Did code reuse a tombstone before scanning for an existing key further down?
 
-**Bước 6 — Kiểm tra rehash.** Sau đổi capacity, các khóa đã được tính lại vị trí từ bảng mới chưa, và số lượng n/d có được cập nhật đúng không?
+**Step 6 — Check rehashing.** After capacity changed, were keys relocated under the new table, and were n/d counters updated accurately?
 
-**Bước 7 — Kiểm tra giới hạn tải.** Có quá nhiều tombstone hay cụm dài khiến truy vấn rất chậm? α_live và β_used hiện bao nhiêu?
+**Step 7 — Check load limits.** Are excessive tombstones or long clusters making queries very slow? What are current α_live and β_used?
 
-**Bước 8 — Đối chiếu hợp đồng.** Với map, mỗi khóa có một giá trị; với set, chỉ có kiểm tra thành viên. Thứ tự duyệt các ô **không phải thứ tự chèn được bảo đảm**.
+**Step 8 — Check the contract.** Maps hold one value per key; sets hold membership only. Slot traversal order **is not a guaranteed insertion order**.
 
-## 16. Kiểm thử biên cho cài đặt
+## 16. Boundary tests for implementations
 
-Các trường hợp nên thử:
+Cases to test:
 
-| Trường hợp | Hành vi mong đợi |
+| Case | Expected behavior |
 | --- | --- |
-| Bảng rỗng, tìm khóa lạ | Báo không tồn tại, không lặp vô hạn |
-| Hai khóa có cùng home slot | Cả hai được chèn và tìm đúng |
-| Khóa có home slot ở ô cuối | Thăm dò quay về ô 0 qua modulo |
-| Xóa ô ở giữa cụm | Tìm khóa phía sau vẫn thành công |
-| Chèn khóa đã tồn tại sau tombstone | Chỉ cập nhật, không tạo bản ghi trùng |
-| Thêm khóa mới sau tombstone | Có thể tái sử dụng ô tombstone |
-| Nhiều tombstone | Rehash/cleanup theo chính sách, không làm mất khóa sống |
-| Vượt ngưỡng tải | Tăng bảng trước khi hết ô, rehash các khóa |
-| Khóa âm, khóa None và giá trị None | Xử lý theo hợp đồng hash/equality; không lẫn sentinel |
+| Empty table, unknown key lookup | Reports absent, does not loop forever |
+| Two keys sharing home slot | Both insert and look up properly |
+| Key with home slot at final index | Probing wraps to slot 0 via modulo |
+| Delete slot in middle of cluster | Subsequent keys still look up successfully |
+| Insert existing key beyond tombstone | Updates only, creates no duplicate record |
+| Insert new key after tombstone | Can reuse tombstone slot |
+| Many tombstones | Rehashes/cleans per policy without losing live keys |
+| Exceed load threshold | Grows table before running out of slots, rehashes keys |
+| Negative keys, `None` key, and `None` value | Handled per hash/equality contract; no sentinel collision |
 
-### Ví dụ kiểm thử bổ sung cho lớp Python
+### Additional test example for the Python class
 
 ~~~python
 def verify_linear_probing():
     m = LinearProbingMap(7)
 
-    # Các khóa có home slot 6, rồi quấn vòng qua 0 và 1.
+    # Keys with home slot 6, wrapping past 0 and 1.
     m[6] = "six"
     m[13] = "thirteen"
     m[20] = "twenty"
@@ -797,18 +797,18 @@ def verify_linear_probing():
 
     assert m[13] == "thirteen"
     del m[13]
-    assert m[20] == "twenty"  # Đi tiếp qua tombstone tại 0.
+    assert m[20] == "twenty"  # Continues past tombstone at 0.
     assert 13 not in m
 
-    m[20] = "changed"          # Không được tạo khóa trùng.
+    m[20] = "changed"          # Must not create duplicate key.
     assert len(m) == 2
     assert m[20] == "changed"
 
-    m[27] = "twenty-seven"     # Có thể tái sử dụng tombstone.
+    m[27] = "twenty-seven"     # Can reuse tombstone.
     assert len(m) == 3
     assert m[27] == "twenty-seven"
 
-    # Thêm nhiều khóa để buộc rehash tăng dung lượng.
+    # Insert many keys to force capacity-growing rehash.
     for i in range(100, 140):
         m[i] = i * 10
     assert m.capacity > 7
@@ -827,93 +827,93 @@ def verify_linear_probing():
 verify_linear_probing()
 ~~~
 
-**Ghi chú kỹ thuật:** Đây là ví dụ kiểm thử dựa trên các phương thức trong bài, không phải lời khẳng định đã chạy thử trên môi trường thực. Khi triển khai production, cần thêm kiểm thử tải, khóa có hash cố ý trùng, kiểm thử bất biến sau các chuỗi thao tác ngẫu nhiên và kiểm tra khả năng xử lý lỗi cấp phát.
+**Technical note:** This is a test example based on the methods in the lesson, not a claim of having executed against a production environment. For production implementations, add load tests, intentionally hash-colliding keys, invariant checks after random operation sequences, and allocation-failure tests.
 
-## 17. Chọn cấu trúc cho bài toán thực tế
+## 17. Choosing structures for practical problems
 
-### Tra cứu ID đơn giản
+### Simple ID lookup
 
-Một bảng băm có thể cho **tra cứu trung bình nhanh** khi khóa băm tốt và tải vừa phải. Linear probing có lợi về truy cập liên tiếp trong bộ nhớ; cần quản lý capacity và tombstone nếu có nhiều xóa.
+A hash table can give **fast average lookups** when keys hash well and load is moderate. Linear probing benefits from contiguous memory access; manage capacity and tombstones if deletions are frequent.
 
-### Xử lý dữ liệu có nhiều lượt thêm/xóa
+### Data with heavy add/delete churn
 
-Nếu workload xóa rất nhiều, tombstone tích tụ nhanh. Cần chiến lược cleanup hoặc phương án xóa khác. Chaining có thể thuận tiện hơn trong một số cách quản lý nút, dù phải trả overhead bộ nhớ.
+If workloads delete frequently, tombstones build up quickly. A cleanup strategy or alternative deletion approach is needed. Chaining can be more convenient for some node-management styles, despite memory overhead.
 
-### Cần thứ tự duyệt
+### Requiring traversal order
 
-Linear probing **không tự bảo đảm thứ tự chèn hoặc thứ tự sắp xếp**. Nếu phải xuất dữ liệu theo thứ tự xác định, hãy dùng một cấu trúc có hợp đồng thứ tự phù hợp, hoặc sắp xếp các khóa khi xuất.
+Linear probing **does not automatically guarantee insertion order or sorted order**. If output must appear in a deterministic order, use a structure with the right ordering contract, or sort keys on export.
 
-### Dữ liệu khó dự đoán hoặc gây va chạm
+### Unpredictable or collision-prone data
 
-Nếu nhiều khóa có home slot trùng nhau, linear probing có thể tạo cụm dài và làm thao tác chậm. Cần đánh giá **chất lượng hàm băm**, tỷ lệ tải, giới hạn bộ nhớ và khả năng bị đầu vào đối kháng làm suy giảm hiệu năng. Không nên viết lại hash map nhạy cảm bằng một hàm băm đơn giản kiểu **k mod m** chỉ vì nó thuận tiện cho bài tập.
+If many keys share home slots, linear probing can form long clusters and slow down operations. Evaluate **hash quality**, load ratios, memory limits, and risk of adversarial inputs degrading performance. Do not rewrite sensitive hash maps using a simple **k mod m** hash just because it is convenient in exercises.
 
-### So với mảng, cây và các cấu trúc khác
+### Comparing with arrays, trees, and other structures
 
-- **Mảng động:** Truy cập phần tử theo chỉ số O(1), nhưng không tự tra cứu theo khóa bất kỳ.
-- **Bảng băm:** Thường tra cứu theo khóa O(1) kỳ vọng, đổi lại thứ tự duyệt thường không phải thuộc tính cốt lõi của các cài đặt hash.
-- **Cây tìm kiếm cân bằng:** Có thể tra cứu/chèn/xóa O(log n) và duyệt theo comparator, phù hợp khi cần thứ tự khóa.
-- **Heap:** Tối ưu lấy phần tử ưu tiên tốt nhất, không thay thế vai trò của hash map trong tra cứu theo khóa tùy ý.
+- **Dynamic array:** `O(1)` element access by index, yet does not look up arbitrary keys directly.
+- **Hash table:** Usually `O(1)` expected key lookup, while iteration order is not a core guarantee of generic hash implementations.
+- **Balanced search tree:** `O(log n)` lookup/insert/delete and traversal by comparator, suitable when key ordering is needed.
+- **Heap:** Optimizes retrieving highest-priority elements, does not replace hash maps for arbitrary key lookups.
 
-Chọn cấu trúc dựa trên **bộ phép toán cần hỗ trợ** cùng yêu cầu thời gian, bộ nhớ và tính đúng.
+Pick structures based on the **set of operations needed**, alongside time, memory, and correctness requirements.
 
-## 18. Tự kiểm tra
+## 18. Self-check
 
-**Câu 1.** Linear probing xử lý va chạm thế nào? Viết công thức vị trí thăm dò thứ i với capacity m.
+**Question 1.** How does linear probing resolve collisions? Write the formula for the i-th probe position with capacity m.
 
-**Câu 2.** Với m = 11, h(k) = k mod 11, sau khi chèn 15, 26, 37, mỗi khóa nằm tại ô nào?
+**Question 2.** With m = 11, h(k) = k mod 11, after inserting 15, 26, 37, which slot does each key sit in?
 
-**Câu 3.** Trong bảng có 15, 26, 37, 16, 27, 17 như phần 4, tìm 27 phải kiểm tra những ô nào và bao nhiêu ô?
+**Question 3.** In the table with 15, 26, 37, 16, 27, 17 from Section 4, which slots and how many slots must searching for 27 inspect?
 
-**Câu 4.** Tại sao các khóa có home slot khác nhau vẫn có thể tạo cùng một cụm liên tiếp?
+**Question 4.** Why can keys with different home slots still merge into the same contiguous cluster?
 
-**Câu 5.** Phân biệt primary clustering và secondary clustering bằng một câu cho mỗi loại.
+**Question 5.** Distinguish primary clustering and secondary clustering in one sentence each.
 
-**Câu 6.** Nếu xóa 26 bằng cách đặt ô 5 thành EMPTY, tại sao sau đó tìm 37 có thể thất bại dù ô 6 vẫn chứa 37?
+**Question 6.** If 26 is deleted by setting slot 5 to EMPTY, why can a subsequent search for 37 fail even though slot 6 still holds 37?
 
-**Câu 7.** Trong bảng có tombstone ở ô 5 và khóa 37 ở ô 6, vì sao không được lập tức chèn một bản ghi mới của khóa 37 vào ô 5?
+**Question 7.** In a table with a tombstone at slot 5 and key 37 at slot 6, why must we not immediately insert a new record for key 37 at slot 5?
 
-**Câu 8.** Với m = 100, n = 20, d = 65, tính α_live và β_used. Tại sao việc rehash có thể hữu ích dù số khóa sống thấp?
+**Question 8.** With m = 100, n = 20, d = 65, compute α_live and β_used. Why can rehashing help even when live key count is low?
 
-**Câu 9.** Một bảng có capacity m = 7, home slot = 6. Ba vị trí thăm dò đầu tiên là gì?
+**Question 9.** A table has capacity m = 7, home slot = 6. What are the first three probe positions?
 
-**Câu 10.** Chi phí tìm thất bại tại α = 0,9 có thể khác nhiều so với α = 0,5 trong mô hình xấp xỉ thế nào? Đây có phải bảo đảm tuyệt đối không?
+**Question 10.** How does unsuccessful lookup cost at α = 0.9 differ from α = 0.5 in the approximation model? Is this an absolute guarantee?
 
-**Câu 11.** Khi tăng capacity từ m lên 2m, có thể giữ nguyên chỉ số của mọi khóa mà không tính lại hash không? Vì sao?
+**Question 11.** When growing capacity from m to 2m, can we keep every key's index unchanged without recomputing hashes? Why?
 
-**Câu 12.** Vì sao tombstone cần được bỏ khi rehash?
+**Question 12.** Why must tombstones be dropped during rehash?
 
-**Câu 13.** Linear probing khác quadratic probing và double hashing ở quy tắc tạo chuỗi vị trí như thế nào?
+**Question 13.** How does linear probing differ from quadratic probing and double hashing in how position sequences are generated?
 
-**Câu 14.** Vì sao việc thêm khóa có thể có O(1) kỳ vọng nhưng vẫn có lần tốn O(n)?
+**Question 14.** Why can adding a key have O(1) expected time yet still have calls costing O(n)?
 
-**Câu 15.** Một chương trình yêu cầu duyệt khóa theo thứ tự tăng dần. Linear probing tự bảo đảm điều đó không? Nêu lựa chọn thay thế.
+**Question 15.** A program requires iterating keys in ascending order. Does linear probing guarantee that automatically? Name an alternative.
 
-**Câu 16.** Định nghĩa một bất biến về vị trí của mỗi khóa sống giúp giải thích vì sao lookup được phép dừng ở EMPTY.
+**Question 16.** State a positional invariant for every live key that explains why lookup is allowed to stop at EMPTY.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Answer hints</summary>
 
-1. Nếu home slot bận thì thử các ô kế tiếp; **p(k,i) = (h(k)+i) mod m** với i từ 0 tới m−1.
-2. **15 ở ô 4, 26 ở ô 5, 37 ở ô 6**.
-3. Kiểm tra **5, 6, 7, 8**; tổng **4 ô**, tìm thấy ở ô 8.
-4. Khi một dải ô đã bận, bất kỳ khóa có home slot trong dải cũng bị đẩy ra phía sau, góp phần làm dải dài hơn.
-5. Primary clustering là sự hình thành/gộp các **dải ô liên tiếp**; secondary clustering là các khóa **cùng home slot** chia sẻ chuỗi thăm dò trong những chiến lược như quadratic probing.
-6. Tìm 37 bắt đầu ở ô 4; gặp EMPTY tại ô 5 thì dừng sớm trước khi tới ô 6.
-7. 37 đã tồn tại ở ô 6; chèn ngay tại tombstone sẽ tạo **hai bản ghi cùng khóa** thay vì cập nhật.
-8. **α_live = 0,20**, **β_used = 0,85**; các tombstone làm chuỗi thăm dò kéo dài dù ít khóa sống.
+1. If the home slot is busy, try subsequent slots; **p(k,i) = (h(k)+i) mod m** for i from 0 to m−1.
+2. **15 at slot 4, 26 at slot 5, 37 at slot 6**.
+3. Checks **5, 6, 7, 8**; **4 slots** total, found at slot 8.
+4. Once a run of slots is busy, any key whose home slot falls in that run is pushed to the end, making the run even longer.
+5. Primary clustering is the formation/merging of **contiguous occupied runs**; secondary clustering is keys with the **same home slot** sharing a probe sequence in strategies like quadratic probing.
+6. Searching for 37 starts at slot 4; hitting EMPTY at slot 5 stops early before reaching slot 6.
+7. 37 already exists at slot 6; inserting right at the tombstone would create **two records for the same key** instead of updating.
+8. **α_live = 0.20**, **β_used = 0.85**; tombstones lengthen probe sequences despite few live keys.
 9. **6, 0, 1**.
-10. Với các giả định mô hình, số probe tìm thất bại tăng từ khoảng **2,5** ở α = 0,5 lên khoảng **50,5** ở α = 0,9. Đây là **ước lượng kỳ vọng**, không phải cận cứng cho mọi bảng.
-11. **Không**. Home slot phụ thuộc phép mod capacity mới; phải tính lại để giữ chuỗi thăm dò đúng.
-12. Tombstone không phải bản ghi sống, giữ chúng làm tăng β_used và kéo dài lookup; rehash chỉ tái chèn khóa sống.
-13. Linear: bước **+1**; quadratic: độ lệch có dạng bậc hai; double hashing: bước nhảy phụ thuộc hàm băm thứ hai.
-14. Thao tác có thể đi qua cụm dài hoặc kích hoạt rehash cần di chuyển nhiều bản ghi; kỳ vọng O(1) chỉ dưới các giả định phù hợp.
-15. **Không**. Có thể duyệt **sorted(keys)** khi cần, hoặc chọn ordered tree map/set theo comparator.
-16. Từ h(k) đến ô chứa k theo chuỗi thăm dò **không có EMPTY trước vị trí k**; vì vậy gặp EMPTY trước khi thấy k chứng tỏ không có k.
+10. Under the model assumptions, miss probes jump from roughly **2.5** at α = 0.5 to roughly **50.5** at α = 0.9. This is an **expected estimate**, not a hard bound for every table.
+11. **No**. Home slots depend on modulo new capacity; they must be recomputed to keep probe paths valid.
+12. Tombstones are not live records; keeping them inflates β_used and slows lookups; rehash only reinserts live keys.
+13. Linear: **+1** step; quadratic: quadratic offset; double hashing: step size depends on a second hash function.
+14. An operation can traverse a long cluster or trigger a rehash moving many records; expected O(1) holds only under suitable assumptions.
+15. **No**. You can iterate **sorted(keys)** when needed, or choose an ordered tree map/set using a comparator.
+16. From h(k) to the slot holding k along the probe chain, **there is no EMPTY before k's position**; thus seeing EMPTY before finding k proves k is absent.
 
 </details>
 
-## Ghi nhớ
+## Key takeaways
 
-**Thăm dò tuyến tính** giải quyết va chạm trong bảng băm địa chỉ mở bằng cách thử lần lượt các ô **(h(k) + i) mod m**. Cơ chế đơn giản và có ưu điểm truy cập các ô liền nhau, nhưng dễ gây **primary clustering**: những dải ô liên tiếp đã bận kéo dài và làm số lần thăm dò tăng, đặc biệt khi hệ số tải cao.
+**Linear probing** resolves collisions in an open-addressed hash table by trying slots **(h(k) + i) mod m** sequentially. The mechanism is simple and has contiguous-access advantages, yet suffers from **primary clustering**: contiguous busy runs elongate and drive up probe counts, especially at high load factors.
 
-Để đúng và hiệu quả, phải phân biệt **EMPTY/OCCUPIED/DELETED**, **không dừng tìm kiếm ở tombstone**, tránh thêm trùng khóa khi tái sử dụng ô đã xóa, giới hạn số bước thăm dò, duy trì tải hợp lý và **rehash** để mở rộng hoặc dọn tombstone. Khi lựa chọn linear probing thay cho chaining hay cách thăm dò khác, hãy cân nhắc cả chất lượng hash, phân bố tải, độ phức tạp thời gian, bộ nhớ và đặc tính workload.
+To be correct and efficient, distinguish **EMPTY/OCCUPIED/DELETED**, **never stop lookups at tombstones**, avoid inserting duplicate keys when reusing deleted slots, bound probe steps, maintain reasonable load, and **rehash** to expand or clear tombstones. When choosing linear probing over chaining or other probing rules, weigh hash quality, load distribution, time complexity, memory, and workload traits.

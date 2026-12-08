@@ -1,164 +1,164 @@
-# Giới hạn thời gian chờ, số lần thử lại và lượng công việc
+# Bounding Timeouts, Retries, and Workload
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao một lời gọi chậm có thể làm cạn kết nối, luồng xử lý và bộ nhớ, từ đó gây lỗi dây chuyền.
-2. Phân biệt **timeout cho từng thao tác**, **deadline cho toàn yêu cầu**, **retry** và **giới hạn công việc đồng thời**.
-3. Chọn điều kiện thử lại, số lần thử, khoảng chờ tăng dần và jitter phù hợp với tính an toàn của thao tác.
-4. Thiết kế hàng đợi có giới hạn, cơ chế từ chối sớm và backpressure để hệ thống không nhận thêm công việc vượt khả năng.
-5. Áp dụng và kiểm tra các cơ chế này trong ứng dụng Java, đồng thời nhận diện những đánh đổi về độ trễ, tính đúng đắn và trải nghiệm người dùng.
+1. Explain why a single slow call can exhaust connections, threads, and memory, triggering cascading failures.
+2. Distinguish **per-operation timeout**, **overall request deadline**, **retry**, and **concurrency limits**.
+3. Choose retry conditions, attempt caps, exponential backoff, and jitter suited to the safety of the operation.
+4. Design bounded queues, early rejection, and backpressure so the system does not accept work beyond its capacity.
+5. Apply and test these mechanisms in Java applications while recognizing trade-offs in latency, correctness, and user experience.
 
-Trong module **CODE_QUALITY_FUNDAMENTALS**, độ tin cậy là một trong các thuộc tính quyết định mã nguồn có đáng tin cậy, dễ hiểu và dễ thay đổi hay không. Một chương trình có logic nghiệp vụ đúng vẫn có thể thiếu tin cậy khi phụ thuộc bên ngoài treo quá lâu, thử lại vô hạn hoặc xếp công việc vào hàng đợi không giới hạn.
+In the **CODE_QUALITY_FUNDAMENTALS** module, reliability is one of the properties that determine whether source code is trustworthy, understandable, and easy to change. A program with correct business logic can still be unreliable if external dependencies hang too long, retries run without bounds, or work piles up in unbounded queues.
 
-**Ý chính:** Mỗi yêu cầu cần có ngân sách hữu hạn về **thời gian**, **số lần thử** và **tài nguyên được sử dụng**. Ba giới hạn này phải được thiết kế cùng nhau, vì một cơ chế riêng lẻ không đủ bảo vệ hệ thống.
+**Core idea:** Every request needs finite budgets for **time**, **attempt count**, and **consumed resources**. These three limits must be designed together, because no single mechanism alone suffices to protect the system.
 
-## 1. Sự cố bắt đầu từ một thao tác chậm
+## 1. Outages Start with One Slow Operation
 
-Xét một dịch vụ đặt hàng xử lý yêu cầu như sau:
+Consider an ordering service handling requests as follows:
 
 ~~~mermaid
 flowchart LR
-    C[Khách gửi yêu cầu] --> O[Order Service]
+    C[Customer sends request] --> O[Order Service]
     O --> P[Payment Service]
     O --> I[Inventory Service]
     O --> D[Database]
 ~~~
 
-Trong điều kiện bình thường, lời gọi kiểm tra tồn kho chỉ mất khoảng 100 ms. Một ngày, dịch vụ kho bị chậm, khiến lời gọi kéo dài 10 giây. Nếu **Order Service** vẫn đợi mà không có giới hạn thời gian:
+Under normal conditions, checking stock takes about 100 ms. One day, the inventory service slows down so calls take 10 seconds. If **Order Service** waits with no time limit:
 
-1. Mỗi yêu cầu giữ lại một luồng xử lý hoặc một vị trí trong pool kết nối.
-2. Yêu cầu mới tiếp tục đến, làm số tác vụ đang đợi tăng.
-3. Hàng đợi đầy dần; độ trễ tăng ngay cả với những yêu cầu không có lỗi nghiệp vụ.
-4. Nếu ứng dụng tự động thử lại mọi yêu cầu, số lời gọi tới dịch vụ kho tăng thêm và có thể làm dịch vụ đang quá tải chậm hơn.
-5. Khi tài nguyên cạn, lỗi ở một phụ thuộc lan sang những phần còn lại của hệ thống.
+1. Each request holds a worker thread or a slot in the connection pool.
+2. New requests keep arriving, growing the count of waiting tasks.
+3. Queues fill up; latency climbs even for requests with no business errors.
+4. If the application automatically retries every request, calls to the inventory service multiply and can slow the overloaded service further.
+5. Once resources are exhausted, a fault in one dependency spreads to the rest of the system.
 
-Giả sử một hệ thống ổn định hoàn thành trung bình 100 yêu cầu/giây và mỗi yêu cầu mất 0,2 giây. Theo quan hệ gần đúng **L = λ × W** (định luật Little trong trạng thái ổn định), số yêu cầu đang xử lý trung bình vào khoảng **20**. Nếu thời gian xử lý tăng lên 2 giây trong khi vẫn duy trì được cùng thông lượng, số yêu cầu đồng thời có thể tăng lên khoảng **200**. Khi tốc độ yêu cầu đến vượt quá khả năng xử lý, giả định ổn định không còn đúng và hàng đợi có thể tiếp tục phình ra.
+Suppose a steady-state system completes 100 requests/second on average and each request takes 0.2 seconds. By the approximation **L = λ × W** (Little's Law in steady state), average in-flight requests are roughly **20**. If processing time jumps to 2 seconds while maintaining the same throughput, concurrent requests can rise to roughly **200**. When arrival rate exceeds processing capacity, the steady-state assumption breaks down and queues can grow unboundedly.
 
-Thông điệp ở đây không phải “luôn giới hạn 20 hay 200 yêu cầu”, vì sức chứa thực tế cần đo. Điều quan trọng là **độ trễ tăng làm công việc đang chờ tích tụ**. Phần mềm phải biết dừng đợi, ngừng thử và từ chối công việc khi đã đạt giới hạn.
+The takeaway here is not "always cap at 20 or 200 requests," since real capacity must be measured. What matters is that **rising latency causes waiting work to accumulate**. Software must know when to stop waiting, stop retrying, and reject work once limits are reached.
 
-## 2. Timeout: giới hạn thời gian cho một thao tác
+## 2. Timeout: Limiting Wait Time for a Single Operation
 
-**Timeout** là khoảng thời gian tối đa mà một thành phần sẵn sàng chờ một thao tác nhất định trước khi coi thao tác đó không hoàn tất đúng hạn.
+A **timeout** is the maximum duration a component is willing to wait for a given operation before treating it as failing to complete on time.
 
-Trong một lời gọi mạng có thể có nhiều giai đoạn:
+A network call can involve multiple phases:
 
-| Loại giới hạn | Bảo vệ điều gì? | Điều cần lưu ý |
+| Limit type | What does it protect? | What to watch out for |
 | --- | --- | --- |
-| **Connection timeout** | Thời gian thiết lập kết nối tới máy đích | Không nhất thiết bao gồm toàn bộ thời gian xử lý request |
-| **Read/response timeout** | Thời gian chờ dữ liệu hoặc phản hồi, theo ngữ nghĩa của thư viện | Có thư viện giới hạn mỗi lần đọc, có thư viện giới hạn cả request; phải kiểm tra hợp đồng API |
-| **Request/attempt timeout** | Thời gian cho một lần gọi tới phụ thuộc | Có thể bao gồm nhiều pha, nhưng thường không bao trùm mọi bước trước/sau lời gọi |
-| **Queue wait timeout** | Thời gian công việc được phép chờ trong hàng đợi | Nếu không tính vào ngân sách tổng, yêu cầu có thể hết hạn trước khi bắt đầu xử lý |
-| **Overall deadline** | Mốc thời gian cuối cùng cho toàn bộ yêu cầu nghiệp vụ | Phải trừ cả thời gian đã dùng cho xử lý, chờ retry và gọi các phụ thuộc |
+| **Connection timeout** | Time to establish a connection to the target host | Does not necessarily cover total request processing time |
+| **Read/response timeout** | Time waiting for data or response, per library semantics | Some libraries bound each socket read, others bound the whole request; check the API contract |
+| **Request/attempt timeout** | Time allocated to a single dependency call attempt | May span multiple phases, yet usually excludes work before/after the call |
+| **Queue wait timeout** | Time work is allowed to wait in a queue | If excluded from total budget, requests can expire before processing even starts |
+| **Overall deadline** | Final cutoff timestamp for the entire business request | Must subtract time already spent processing, waiting on retries, and calling dependencies |
 
-Các tên gọi không đồng nghĩa tuyệt đối giữa các HTTP client, JDBC driver hoặc message broker. Khi cấu hình cần biết **giới hạn áp dụng từ lúc nào đến lúc nào**, ngoại lệ nào xuất hiện khi quá hạn và liệu thao tác phía xa có thực sự dừng hay không.
+Names are not strictly identical across HTTP clients, JDBC drivers, or message brokers. When configuring them, verify **when the timer starts and stops**, which exception fires on expiration, and whether the remote operation actually stops.
 
-### Timeout không đồng nghĩa thao tác phía xa đã bị hủy
+### Timeout does not mean the remote operation was canceled
 
-Khi client hết thời gian chờ, client biết rằng **mình chưa nhận được kết quả đúng hạn**. Điều đó không chứng minh máy chủ chưa thực hiện tác vụ. Ví dụ, client gửi yêu cầu thanh toán, phía server ghi giao dịch thành công nhưng kết nối đứt trước khi trả phản hồi. Nếu client thử lại như một thanh toán mới, khách hàng có nguy cơ bị tính tiền hai lần.
+When a client times out, the client knows **it has not received a result in time**. That does not prove the server never ran the task. For example, a client sends a payment request, the server commits the transaction, and the connection drops before returning the response. If the client retries as a brand-new payment, the customer risks being charged twice.
 
-Vì vậy:
-- Với thao tác **đọc không làm thay đổi trạng thái**, thử lại thường dễ an toàn hơn, nhưng vẫn cần tôn trọng hợp đồng thật của dịch vụ.
-- Với thao tác **ghi hoặc tạo tác dụng phụ**, cần tính tới **idempotency**: lặp lại cùng một yêu cầu không tạo thêm hiệu ứng ngoài ý muốn. Có thể dùng khóa idempotency được dịch vụ nhận và lưu kết quả theo cùng khóa, hoặc cơ chế kiểm tra trạng thái giao dịch.
-- Hủy một request ở phía client không tự động hoàn tác công việc đã được thực hiện ở server.
+Therefore:
+- For **read operations that do not mutate state**, retrying is usually safer, though you must still respect the service's actual contract.
+- For **write operations or those with side effects**, account for **idempotency**: repeating the same request creates no extra unwanted effects. Use an idempotency key recognized and stored by the service, or a transaction-status check.
+- Canceling a request on the client side does not automatically undo work already performed on the server.
 
-### Đặt timeout như thế nào?
+### How to set timeouts
 
-Không có con số chung đúng cho mọi hệ thống. Cần kết hợp thời gian đáp ứng thực tế, độ lệch theo tải, yêu cầu người dùng, kết nối mạng và ngân sách tổng.
+No single number fits every system. Combine actual latency profiles, load variance, user expectations, network conditions, and overall budgets.
 
-Ví dụ minh họa: một API phải phản hồi trong tối đa **3 giây**. Nếu phần xử lý nội bộ cần khoảng 300 ms và lời gọi kho cần một hoặc hai lần thử, timeout cho một lần gọi có thể nằm trong giới hạn nhỏ hơn 3 giây. Không hợp lý khi đặt riêng lời gọi kho 5 giây, sau đó vẫn cho phép retry nhiều lần mà không xét thời gian tổng.
+Illustrative example: an API must respond within at most **3 seconds**. If internal processing needs around 300 ms and the inventory call needs one or two attempts, per-attempt timeout must stay well below 3 seconds. It makes no sense to give the inventory call a 5-second timeout and still allow multiple retries without checking total elapsed time.
 
-Timeout quá **ngắn** làm tăng tỷ lệ lỗi giả và lần thử lại không cần thiết. Timeout quá **dài** giữ tài nguyên quá lâu. Giá trị ban đầu nên dựa vào phân phối độ trễ đo được của phụ thuộc, sau đó điều chỉnh dựa trên tỷ lệ timeout và các tình huống tải thực tế.
+Timeouts that are too **short** raise false failures and unnecessary retries. Timeouts that are too **long** tie up resources too long. Base initial values on measured dependency latency distributions, then tune using timeout rates and realistic load tests.
 
-## 3. Deadline: ngân sách thời gian chung từ đầu tới cuối
+## 3. Deadline: Shared End-to-End Time Budget
 
-**Deadline** là thời điểm cuối cùng mà yêu cầu được phép tiếp tục. Nếu toàn bộ thao tác phải hoàn thành trước một mốc, từng thành phần chỉ được dùng **thời gian còn lại**, không tự khởi tạo một timeout đầy đủ mới.
+A **deadline** is the final point in time by which a request is permitted to continue. If the entire operation must finish before a cutoff, each component may use only the **remaining time**, never minting a fresh full timeout on its own.
 
-Giả sử yêu cầu có ngân sách 2.000 ms:
+Suppose a request has a 2,000 ms budget:
 
 ~~~text
-Bắt đầu yêu cầu                                      Deadline
+Request start                                        Deadline
 |---------------------------------------------------------|
 0 ms                                                   2000 ms
 
-Xác thực     Gọi A        Chờ retry     Gọi A lần 2    Xử lý kết quả
+Auth         Call A       Retry wait   Call A #2      Process result
 |--100 ms--|---600 ms---|---200 ms---|----700 ms----|---?---|
-                                                    Còn 400 ms
+                                                     400 ms left
 ~~~
 
-Trong ví dụ, sau 1.600 ms chỉ còn **400 ms** cho xử lý cuối và mọi bước khác. Không thể tiếp tục gọi một phụ thuộc với timeout mới 2.000 ms mà vẫn giữ cam kết deadline ban đầu.
+In this example, after 1,600 ms only **400 ms** remain for final processing and any other steps. You cannot start another dependency call with a fresh 2,000 ms timeout and still honor the original deadline.
 
-Có thể mô hình hóa ngân sách đơn giản:
+You can model the simple budget as:
 
 ~~~text
-Thời gian còn lại = deadline - thời điểm hiện tại
-Timeout lần gọi = min(timeout tối đa mỗi lần, thời gian còn lại)
+Remaining time = deadline - current time
+Attempt timeout = min(max timeout per attempt, remaining time)
 ~~~
 
-Khi tính khoảng thời gian đã trôi qua trong cùng một tiến trình Java, nên dùng đồng hồ đơn điệu **System.nanoTime()** để tránh việc điều chỉnh đồng hồ hệ thống làm sai phép đo khoảng thời gian. Khi truyền deadline giữa các tiến trình, cần chọn hợp đồng cụ thể (chẳng hạn mốc thời gian hoặc số mili giây còn lại) và tính tới trễ mạng, chênh lệch đồng hồ và phần ngân sách cần dành cho xử lý kết quả.
+When measuring elapsed intervals within the same Java process, use the monotonic clock **System.nanoTime()** so system wall-clock adjustments cannot skew elapsed-time math. When propagating deadlines across processes, choose an explicit contract (such as an absolute timestamp or remaining milliseconds) and account for network latency, clock skew, and budget reserved for response handling.
 
-**Deadline phải tính cả thời gian chờ trong queue và backoff**. Nếu yêu cầu đã hết hạn trước khi được worker lấy ra, việc tiếp tục tính toán có thể chỉ tiêu tốn tài nguyên cho kết quả không còn được người dùng cần đến.
+**Deadlines must include queue wait time and backoff.** If a request already expired before a worker pulled it off the queue, continuing work wastes resources on a result the caller no longer wants.
 
-## 4. Retry: khắc phục lỗi tạm thời nhưng không làm lỗi trầm trọng hơn
+## 4. Retry: Recovering from Transient Faults Without Worsening Outages
 
-**Retry** là thực hiện lại một thao tác sau khi lần trước thất bại hoặc không có phản hồi trong thời gian cho phép. Nó hữu ích khi lỗi là **tạm thời**, chẳng hạn sự cố kết nối ngắn hoặc phụ thuộc báo đang quá tải trong chốc lát.
+**Retry** means re-executing an operation after a previous attempt failed or did not respond in time. It helps when faults are **transient**, such as brief connection blips or momentary dependency overload.
 
-Retry cũng tiêu tốn tài nguyên và có thể khuếch đại sự cố. Nếu 100 yêu cầu cùng lỗi và mỗi yêu cầu được phép thử tối đa ba lần, tổng số lượt gọi có thể lên tới **300** trong tình huống xấu. Nếu ba tầng dịch vụ đều tự thử ba lần, một yêu cầu gốc có thể dẫn đến **3 × 3 × 3 = 27** lần gọi xuống tầng cuối, tùy cấu trúc và điểm thất bại.
+Retries also consume resources and can amplify incidents. If 100 requests fail simultaneously and each retries up to three times, total calls jump to **300** in the worst case. If three service layers each independently retry three times, one user request can trigger **3 × 3 × 3 = 27** calls to the bottom layer, depending on topology and failure points.
 
-### Chỉ retry khi vừa cần thiết vừa an toàn
+### Retry only when both necessary and safe
 
-| Tình huống | Hướng xử lý thường phù hợp | Lý do |
+| Situation | Typically appropriate handling | Reason |
 | --- | --- | --- |
-| Mất kết nối thoáng qua, connect timeout | Có thể thử lại có giới hạn | Sự cố có thể hết nhanh; cần biết thao tác có tạo tác dụng phụ hay không |
-| HTTP 429 Too Many Requests | Chỉ thử lại khi có ngân sách, tôn trọng chỉ dẫn chờ của server | Client có thể đang gửi quá nhanh |
-| HTTP 503 Service Unavailable | Có thể thử lại có giới hạn, ưu tiên chỉ dẫn **Retry-After** nếu có | Dịch vụ có thể đang quá tải hoặc bảo trì |
-| HTTP 502/504 tại gateway | Có thể thử lại với thao tác an toàn và ngân sách đủ | Lỗi có thể do một phụ thuộc tạm thời |
-| HTTP 400 do dữ liệu sai | Thường không retry cùng dữ liệu | Gửi lại không sửa được đầu vào |
-| HTTP 401/403 | Không retry mù quáng | Cần giải quyết xác thực/phân quyền, không phải lặp request |
-| HTTP 404 | Thông thường không retry trừ khi hợp đồng nói dữ liệu sẽ sớm xuất hiện | Có thể là trạng thái nghiệp vụ hợp lệ |
-| Lỗi xác thực chứng chỉ hoặc cấu hình | Cần sửa cấu hình hoặc hạ tầng | Retry chỉ lặp lại một lỗi khó tự phục hồi |
-| Timeout khi tạo giao dịch hoặc thanh toán | Chỉ retry nếu có cơ chế chống lặp và xác nhận trạng thái | Phía server có thể đã thực hiện tác vụ |
+| Transient connection drop, connect timeout | Bounded retry may be appropriate | Issue may clear quickly; must consider whether the operation has side effects |
+| HTTP 429 Too Many Requests | Retry only within budget, honoring server wait hints | Client may be sending too fast |
+| HTTP 503 Service Unavailable | Bounded retry, prioritizing **Retry-After** if present | Service may be overloaded or under maintenance |
+| HTTP 502/504 at gateway | May retry safe operations within remaining budget | Failure may stem from a transient downstream issue |
+| HTTP 400 due to invalid data | Usually do not retry identical payload | Resending does not fix bad input |
+| HTTP 401/403 | Do not retry blindly | Fix authentication/authorization rather than repeating requests |
+| HTTP 404 | Typically do not retry unless contract expects eventual appearance | May be a valid business state |
+| Certificate validation or config error | Fix configuration or infrastructure | Retrying repeats an error unlikely to self-heal |
+| Timeout creating transaction or payment | Retry only with deduplication and status verification | Server may have already executed the task |
 
-Danh sách là gợi ý; quyết định cuối cùng cần dựa trên **hợp đồng của API và loại lỗi cụ thể**. Đặc biệt, một request dùng phương thức HTTP POST không tự nhiên trở nên an toàn khi retry. Có những POST được thiết kế idempotent nhờ khóa idempotency, nhưng phải được phía nhận bảo đảm.
+This list is guidance; final decisions must rest on **the API contract and specific error type**. Notably, an HTTP POST request is not naturally safe to retry. Some POST endpoints are made idempotent via idempotency keys, which must be guaranteed by the receiver.
 
-### Giới hạn số lần thử
+### Limiting attempt counts
 
-Một retry policy cần trả lời rõ:
-1. **Điều kiện nào được thử lại?** Chỉ lỗi tạm thời có thể khắc phục; không retry mọi exception.
-2. **Thử tối đa bao nhiêu lần?** Phân biệt số **attempt** (bao gồm lần đầu) với số **retry** (những lần sau thất bại).
-3. **Chờ bao lâu giữa các lần?** Có cần tuân thủ Retry-After từ server không?
-4. **Dừng khi nào?** Hết attempt, hết deadline, request bị hủy hoặc cơ chế bảo vệ đã mở.
-5. **Ai chịu trách nhiệm retry?** Tránh nhiều tầng tự thử lại lồng nhau mà không quản lý chung ngân sách.
+A retry policy must clearly answer:
+1. **Which conditions are retryable?** Only recoverable transient errors; never retry every exception.
+2. **How many maximum attempts?** Distinguish **attempts** (including the initial try) from **retries** (attempts after failure).
+3. **How long to wait between attempts?** Must `Retry-After` from the server be honored?
+4. **When to stop?** Max attempts reached, deadline expired, request canceled, or circuit breaker opened.
+5. **Who owns retries?** Avoid nested layers retrying independently without sharing a budget.
 
-Chỉ đặt **maxAttempts = 3** không bảo đảm yêu cầu có giới hạn thời gian. Nếu mỗi lần chờ rất lâu và giữa các lần có backoff dài, tổng thời gian vẫn vượt quá mong đợi.
+Setting **maxAttempts = 3** alone does not bound total duration. If each wait is long and backoffs are large, total elapsed time can still exceed expectations.
 
-### Exponential backoff và jitter
+### Exponential backoff and jitter
 
-Nếu retry ngay lập tức, nhiều client có thể đồng loạt gây một làn sóng tải mới. **Exponential backoff** tăng khoảng chờ giữa các lần thử, nhưng cần có giới hạn trên để thời gian không tăng vô hạn.
+If clients retry immediately, many clients can synchronize and trigger a fresh wave of load. **Exponential backoff** increases wait times between attempts, with an upper cap so delays do not grow unboundedly.
 
-Một công thức phổ biến:
+A common formula:
 
 ~~~text
-trần_chờ_n = min(trần_tối_đa, chờ_cơ_sở × 2^(n - 1))
-chờ_thực_tế_n = random(0, trần_chờ_n)    // full jitter
+wait_cap_n = min(max_cap, base_wait × 2^(n - 1))
+actual_wait_n = random(0, wait_cap_n)    // full jitter
 ~~~
 
-Với chờ cơ sở 100 ms và trần 800 ms, ba khoảng trần đầu tiên sẽ là 100, 200 và 400 ms. Full jitter chọn ngẫu nhiên trong khoảng từ 0 tới trần tương ứng, giúp các client không thức dậy cùng một lúc. Đây là **một lựa chọn chính sách**, không phải bảo đảm chống quá tải; cần xem xét phân bố tải và đặc tính nghiệp vụ.
+With a 100 ms base wait and 800 ms cap, the first three caps are 100, 200, and 400 ms. Full jitter picks uniformly at random from 0 up to the cap, preventing clients from waking up simultaneously. This is **one policy option**, not an overload guarantee; consider load distribution and business traits.
 
-Một số response 429 hoặc 503 cung cấp **Retry-After** (số giây hoặc thời điểm HTTP). Khi có, client nên tuân thủ chỉ dẫn hợp lệ trong phạm vi deadline. Nếu server yêu cầu chờ 5 giây nhưng người dùng chỉ còn 300 ms ngân sách, đáp án hợp lý là **dừng sớm** thay vì phá deadline hoặc gọi lại trước thời gian server yêu cầu.
+Some 429 or 503 responses include **Retry-After** (seconds or an HTTP date). When present, clients should obey valid hints within the deadline. If the server asks to wait 5 seconds yet the user only has 300 ms left in the budget, the sensible answer is to **stop early** instead of blowing the deadline or calling before the server requested.
 
-## 5. Ví dụ Java: GET có timeout, deadline và retry hữu hạn
+## 5. Java Example: GET with Timeout, Deadline, and Bounded Retry
 
-Ví dụ sau minh họa một truy vấn **GET được phía cung cấp bảo đảm không tạo tác dụng phụ**. Chính sách giả định:
+The example below illustrates a **GET query guaranteed by the provider to have no side effects**. Assumed policy:
 
-- Deadline toàn lời gọi: 3 giây.
-- Timeout kết nối: 250 ms.
-- Timeout mỗi attempt: tối đa 700 ms hoặc phần ngân sách còn lại.
-- Tối đa 3 attempt (tức là tối đa 2 lần thử lại).
-- Chỉ retry khi connect timeout, kết nối bị từ chối, hoặc HTTP 408/429/502/503/504.
-- Với Retry-After dạng **số giây**, không retry sớm hơn chỉ dẫn của server; ví dụ giản lược này chưa xử lý dạng **HTTP-date**.
-- Giữa các lần dùng exponential backoff với full jitter, dừng nếu không đủ deadline.
+- Overall call deadline: 3 seconds.
+- Connect timeout: 250 ms.
+- Per-attempt timeout: up to 700 ms or remaining budget.
+- Max 3 attempts (i.e., at most 2 retries).
+- Retry only on connect timeout, connection refused, or HTTP 408/429/502/503/504.
+- For **numeric-seconds** `Retry-After`, never retry earlier than the server's hint; this simplified demo does not parse **HTTP-date** format.
+- Exponential backoff with full jitter between attempts, stopping if insufficient deadline remains.
 
 ~~~java
 import java.io.IOException;
@@ -206,7 +206,7 @@ public final class BoundedGetClient {
             } catch (HttpTimeoutException | ConnectException transientError) {
                 lastFailure = transientError;
             }
-            // InterruptedException được truyền ra cho phía gọi xử lý hủy.
+            // InterruptedException propagates to caller for cancellation handling.
 
             if (response != null) {
                 int status = response.statusCode();
@@ -219,8 +219,8 @@ public final class BoundedGetClient {
 
                 lastFailure = new IOException("HTTP retryable: " + status);
                 if (status == 429 || status == 503) {
-                    // Demo hỗ trợ Retry-After dạng số giây.
-                    // Sản phẩm thật cần hỗ trợ cả HTTP-date và chính sách rõ.
+                    // Demo supports numeric-seconds Retry-After.
+                    // Production code should support HTTP-date and explicit policies too.
                     String hint = response.headers()
                             .firstValue("Retry-After")
                             .orElse(null);
@@ -232,7 +232,7 @@ public final class BoundedGetClient {
                                         TimeUnit.SECONDS.toMillis(seconds);
                             }
                         } catch (NumberFormatException ignored) {
-                            // Dạng HTTP-date chưa được xử lý trong demo.
+                            // HTTP-date format not handled in this demo.
                         }
                     }
                 }
@@ -250,7 +250,7 @@ public final class BoundedGetClient {
                     Math.max(0L, deadline - System.nanoTime()));
 
             if (remainingMillis <= delayMillis) {
-                break; // Không đủ thời gian để thử lại hợp lệ.
+                break; // Not enough time left for a meaningful retry.
             }
             Thread.sleep(delayMillis);
         }
@@ -265,42 +265,42 @@ public final class BoundedGetClient {
 }
 ~~~
 
-**Phạm vi ví dụ:** Mã dùng API của Java 17, không cần thư viện HTTP bên ngoài. Nó tập trung vào cách phối hợp ba giới hạn, **không phải HTTP client sẵn sàng đưa vào production**. Trong sản phẩm thật cần đánh giá thêm phân loại IOException theo thư viện, lỗi proxy/TLS, Retry-After dạng ngày, connection pool, telemetry, hủy request và nguồn cấu hình; kiểm thử với server giả lập. Nên cấu hình các ngưỡng theo dịch vụ, lưu ý **Thread.sleep** chiếm một thread trong thời gian chờ nên không thích hợp khi có rất nhiều request đồng thời. Có thể dùng cách thực thi bất đồng bộ và scheduler khi cần mở rộng.
+**Scope of the example:** The code uses standard Java 17 APIs with no external HTTP library. It focuses on coordinating the three limits, **not on providing a production-ready HTTP client**. Production systems must also address library-specific `IOException` classification, proxy/TLS errors, date-based `Retry-After`, connection pooling, telemetry, request cancellation, and externalized configuration, tested against stub servers. Configure thresholds per dependency, and note that **Thread.sleep** blocks a thread while waiting, making it unsuitable under very high concurrency—use async execution and schedulers when scaling up.
 
-Đoạn mã không cố retry mọi **IOException**: lỗi chứng chỉ hoặc cấu hình có thể không phải sự cố tạm thời. Nếu request đã bị ngắt (**InterruptedException**), phương thức truyền lỗi ra thay vì nuốt rồi thử tiếp; phía gọi chịu trách nhiệm xử lý hủy đúng cách.
+The code avoids retrying every **IOException**: certificate or configuration errors are unlikely to be transient. If the request is interrupted (**InterruptedException**), the method propagates the exception instead of swallowing it and continuing; callers handle cancellation properly.
 
-### Vì sao phải kiểm tra cả số lần và deadline?
+### Why check both attempt count and deadline?
 
-Giả sử attempt thứ nhất hết 700 ms, sau đó chờ 100 ms; attempt thứ hai mất 700 ms và chờ 200 ms. Dù còn một attempt, chương trình phải kiểm tra **ngân sách còn lại** trước khi bắt đầu. Khi ngân sách quá ít, không có ích khi xếp thêm một lần thử chỉ để nó lập tức hết hạn.
+Suppose attempt 1 takes 700 ms and waits 100 ms; attempt 2 takes 700 ms and waits 200 ms. Even with one attempt left, the program must check **remaining budget** before starting. When budget is nearly gone, queuing another attempt only for it to expire immediately accomplishes nothing.
 
-Với workflow dài hơn gồm nhiều dịch vụ, đoạn minh họa còn cần được đặt trong **deadline chung của request gốc**. Một lời gọi client tự cấp 3 giây sẽ không đủ nếu phía gọi chỉ còn 500 ms; khi đó phải truyền phần ngân sách còn lại vào client.
+In longer workflows spanning multiple services, this client call must also operate within the **overall deadline of the root request**. A 3-second local client budget is inappropriate if the caller only has 500 ms remaining; pass the remaining budget into the client instead.
 
-## 6. Giới hạn lượng công việc: tránh hệ thống bị ngập khi đến quá nhiều yêu cầu
+## 6. Bounding Workload: Preventing Overload When Too Many Requests Arrive
 
-Timeout và retry kiểm soát lời gọi bên ngoài; chúng **không tự ngăn** một ứng dụng nhận nhiều việc hơn khả năng xử lý.
+Timeouts and retries control outbound calls; they **do not automatically stop** an application from accepting more incoming work than it can handle.
 
-Một hệ thống thường có các giới hạn tài nguyên:
-- Số thread và connection đang sử dụng.
-- Số lời gọi đồng thời tới dịch vụ phụ thuộc.
-- Số phần tử đang đợi trong queue.
-- Bộ nhớ dành cho yêu cầu và dữ liệu đệm.
-- Tốc độ ghi cơ sở dữ liệu hoặc gọi API có quota.
+A system typically has finite resource limits:
+- Active threads and connections.
+- Concurrent calls to downstream dependencies.
+- Items waiting in queues.
+- Memory allocated for requests and buffers.
+- Database write throughput or quota-limited API rates.
 
-Khi số việc được nhận vượt quá tốc độ xử lý trong một thời gian dài, **hàng đợi không giới hạn** có thể che giấu quá tải trong ngắn hạn nhưng dẫn đến độ trễ cao, sử dụng bộ nhớ lớn hoặc OOM.
+When accepted work exceeds processing rate for a sustained period, **unbounded queues** mask overload briefly yet lead to high latency, heavy memory usage, or OOM.
 
-### Ba cơ chế khác nhau
+### Distinct workload-control mechanisms
 
-| Cơ chế | Giới hạn điều gì? | Dùng khi nào? |
+| Mechanism | What does it bound? | When to use? |
 | --- | --- | --- |
-| **Concurrency limit / bulkhead** | Số việc đang thực thi đồng thời | Bảo vệ thread, connection pool và phụ thuộc có sức chứa hữu hạn |
-| **Bounded queue** | Số việc được phép đợi | Không để backlog tăng vô hạn; tạo điểm từ chối rõ ràng |
-| **Rate limit** | Số yêu cầu được nhận trong một khoảng thời gian | Bảo vệ quota và điều tiết tốc độ đầu vào |
-| **Backpressure** | Tín hiệu để phía tạo việc giảm tốc hoặc dừng | Các pipeline, stream hoặc producer-consumer có khả năng phối hợp |
-| **Load shedding / rejection** | Từ chối việc vượt mức khi không thể chờ thêm | Giữ dịch vụ hoạt động trong khả năng thay vì sụp đổ toàn bộ |
+| **Concurrency limit / bulkhead** | Number of tasks executing concurrently | Protect threads, connection pools, and finite-capacity dependencies |
+| **Bounded queue** | Number of tasks allowed to wait | Prevent unbounded backlogs; establish explicit rejection points |
+| **Rate limit** | Number of requests accepted per time window | Protect quotas and smooth incoming arrival rates |
+| **Backpressure** | Signal telling producers to slow down or pause | Cooperating pipelines, streams, or producer-consumer flows |
+| **Load shedding / rejection** | Rejecting excess work when waiting is untenable | Keep the service operational within capacity instead of total collapse |
 
-Rate limit và concurrency limit **không tương đương**. 50 request/giây có thể dễ xử lý nếu mỗi request mất 10 ms nhưng gây quá tải nếu mỗi request giữ tài nguyên 20 giây. Ngược lại, giới hạn 10 yêu cầu đồng thời không trực tiếp ràng buộc tổng số yêu cầu/giây khi mỗi việc chạy cực nhanh.
+Rate limits and concurrency limits are **not equivalent**. 50 requests/second is easy if each takes 10 ms, yet causes overload if each holds resources for 20 seconds. Conversely, capping concurrency at 10 does not directly bound requests/second when each task finishes extremely fast.
 
-### Ví dụ Java: ThreadPoolExecutor với queue hữu hạn
+### Java example: ThreadPoolExecutor with a bounded queue
 
 ~~~java
 import java.util.Objects;
@@ -334,130 +334,130 @@ public final class BoundedJobRunner implements AutoCloseable {
 }
 ~~~
 
-Với cấu hình minh họa, tối đa **4 tác vụ đang thực thi** và **32 tác vụ chờ** tại một thời điểm; khi cả worker và queue đều bận, tác vụ mới bị từ chối bằng chính sách **AbortPolicy** và được chuyển thành giá trị **false** ở API này. Nếu executor đã đóng, việc nộp mới cũng bị từ chối.
+With this illustrative setup, at most **4 tasks run concurrently** and **32 wait in the queue**; when both workers and queue are full, new tasks are rejected via **AbortPolicy**, which this API converts to **false**. If the executor is closed, new submissions are also rejected.
 
-Ứng dụng phía trên cần xác định phản hồi thích hợp khi nhận **false**: trả trạng thái quá tải có thể hiểu được, yêu cầu client giảm tốc, hoặc chuyển sang kênh lưu trữ công việc bền vững nếu nghiệp vụ cho phép. **Không nên âm thầm bỏ việc** mà đã hứa sẽ hoàn thành.
+The upstream application must decide how to respond to **false**: return an understandable overload status, ask clients to slow down, or route to durable storage if business rules allow. **Never silently drop work** that was promised to be completed.
 
-**Các giá trị 4 và 32 chỉ để minh họa**, không phải khuyến nghị chung. Kích thước pool và queue phải dựa trên tải, thời gian thực thi, giới hạn kết nối và ngân sách độ trễ. Queue lớn không làm hệ thống có thêm năng lực xử lý; nó chỉ cho phép nhiều yêu cầu đợi hơn.
+**The numbers 4 and 32 are purely illustrative**, not universal recommendations. Pool and queue sizes must derive from load, execution duration, connection limits, and latency budgets. Larger queues do not increase processing throughput; they only let more requests wait.
 
-**Lưu ý Java:** Các tiện ích tạo thread pool có thể dùng queue không giới hạn tùy cấu hình. Với thành phần cần chống quá tải, phải kiểm tra cụ thể loại queue, sức chứa và chính sách từ chối của executor đang dùng.
+**Java note:** Some thread-pool factory helpers create unbounded queues by default depending on configuration. For components requiring overload protection, inspect the exact queue type, capacity, and rejection policy of the executor in use.
 
-### Queue cũng phải tôn trọng deadline
+### Queues must also respect deadlines
 
-Một yêu cầu có ngân sách 1 giây mà nằm trong queue 2 giây đã hết hạn trước khi worker xử lý. Nếu tiếp tục, hệ thống dành tài nguyên cho kết quả mà client có thể không còn nhận.
+A request with a 1-second budget that sits in a queue for 2 seconds has already expired before a worker picks it up. Proceeding wastes resources on work the client may no longer wait for.
 
-Thiết kế thực tế cần:
-- Ghi nhận **thời điểm đến** hoặc deadline của từng công việc.
-- Kiểm tra thời gian chờ khi lấy việc ra khỏi queue và trước khi gây tác dụng phụ.
-- Không giữ chỗ hoặc khóa tài nguyên cho những việc đã bị hủy.
-- Quy định rõ cách xử lý việc bị từ chối/hết hạn và cách người dùng biết kết quả.
-- Với công việc nền quan trọng, có thể cần queue bền vững, cơ chế xác nhận, retry và dead-letter queue thay vì chỉ dùng queue trong RAM.
+Practical designs need to:
+- Record **arrival time** or deadline for each job.
+- Check remaining time when dequeuing and before causing side effects.
+- Avoid holding slots or locks for canceled jobs.
+- Define clearly how expired/rejected jobs are handled and how users learn the outcome.
+- For critical background jobs, consider durable queues, acknowledgements, retries, and dead-letter queues rather than RAM-only queues.
 
-## 7. Backpressure và load shedding: phản hồi khi không đủ năng lực
+## 7. Backpressure and Load Shedding: Responding When Capacity Is Insufficient
 
-**Backpressure** là khả năng bên xử lý chậm phát tín hiệu hoặc áp đặt giới hạn để bên tạo việc giảm tốc. Trong một pipeline có producer và consumer, nó giúp tránh tích lũy công việc không giới hạn. Nếu producer không có khả năng giảm tốc, phía nhận phải quyết định từ chối, gộp hoặc bỏ một số việc theo hợp đồng.
+**Backpressure** is the ability of a slower consumer to signal or impose limits so producers slow down. In producer-consumer pipelines, it prevents unbounded work buildup. When producers cannot slow down, receivers must reject, coalesce, or drop work per contract.
 
-**Load shedding** là chủ động không nhận công việc vượt quá mức chịu tải, thường ưu tiên giữ các luồng quan trọng vẫn hoạt động. Ví dụ:
-- API có thể trả **429 Too Many Requests** khi một client vượt quota.
-- Dịch vụ đang quá tải có thể trả **503 Service Unavailable** và hướng dẫn thử lại hợp lý.
-- Một màn hình gợi ý sản phẩm có thể bỏ qua đề xuất phụ khi dịch vụ gợi ý chậm, nếu sản phẩm cho phép.
-- Hệ thống thanh toán không nên tùy tiện trả “thành công” bằng dữ liệu fallback hoặc bỏ qua kiểm tra bắt buộc.
+**Load shedding** means proactively refusing excess work beyond safe capacity, typically prioritizing critical flows. Examples:
+- An API returns **429 Too Many Requests** when a client exceeds its quota.
+- An overloaded service returns **503 Service Unavailable** with sensible retry guidance.
+- A product page can omit secondary recommendations when the recommendation service is slow, if product requirements allow.
+- A payment system must never arbitrarily return "success" using fallback data or skip mandatory checks.
 
-Giới hạn cần gắn với ưu tiên nghiệp vụ: tác vụ thiết yếu có thể dành một phần năng lực riêng, còn tác vụ nền ít quan trọng được điều tiết hoặc trì hoãn. Điều này liên quan đến **bulkhead**: cô lập tài nguyên để lỗi ở một nhóm không chiếm toàn bộ thread/connection của nhóm khác.
+Limits should reflect business priorities: critical tasks can receive dedicated capacity, while lower-priority background tasks are throttled or deferred. This ties directly to **bulkheads**: isolating resources so issues in one group cannot consume all threads/connections of another.
 
 ~~~mermaid
 flowchart TD
-    A[Yêu cầu đến] --> B{Còn deadline?}
-    B -- Không --> C[Trả kết quả hết hạn]
-    B -- Có --> D{Còn năng lực nhận?}
-    D -- Không --> E[Từ chối có kiểm soát hoặc backpressure]
-    D -- Có --> F[Thực thi trong giới hạn]
-    F --> G{Lỗi tạm thời và an toàn retry?}
-    G -- Không --> H[Trả kết quả hoặc lỗi rõ ràng]
-    G -- Có --> I{Còn attempt và deadline?}
-    I -- Có --> J[Chờ backoff có jitter]
+    A[Request arrives] --> B{Deadline remaining?}
+    B -- No --> C[Return expired result]
+    B -- Yes --> D{Capacity available?}
+    D -- No --> E[Controlled rejection or backpressure]
+    D -- Yes --> F[Execute within limits]
+    F --> G{Transient error and safe to retry?}
+    G -- No --> H[Return clear result or error]
+    G -- Yes --> I{Attempts and deadline left?}
+    I -- Yes --> J[Wait backoff with jitter]
     J --> F
-    I -- Không --> H
+    I -- No --> H
 ~~~
 
-Sơ đồ mô tả cách ra quyết định; triển khai thực tế có thể yêu cầu kiểm tra năng lực **trước mỗi attempt**, kể cả các lần retry. Một lần thử lại không có quyền vượt qua quota hay pool đang đầy.
+This flowchart depicts decision logic; real implementations may check capacity **before every attempt**, including retries. A retry has no right to bypass quotas or full pools.
 
-## 8. Tránh một hệ thống tự làm sự cố tồi tệ hơn
+## 8. Preventing a System from Worsening Its Own Incident
 
-### 8.1. Retry storm
+### 8.1. Retry storms
 
-Nếu nhiều client cùng thất bại rồi đồng loạt retry, dịch vụ vừa phục hồi có thể bị quá tải lần nữa. Giải pháp phối hợp gồm giới hạn attempt, backoff có jitter, tôn trọng Retry-After, hạn mức retry toàn cục hoặc **retry budget**. Retry budget giới hạn tỷ lệ/tổng số lần retry so với lưu lượng phục vụ, để retry không thống trị công suất.
+When many clients fail and retry in unison, a recovering service can immediately be knocked back into overload. Coordinated safeguards include attempt caps, backoff with jitter, honoring `Retry-After`, global retry limits, or **retry budgets**. A retry budget caps the ratio or total volume of retries relative to served traffic so retries never dominate capacity.
 
-Cần chú ý retry ở nhiều tầng. Nếu Gateway, Order Service và SDK phía dưới đều retry, một lỗi ở tầng sâu có thể bị nhân lên nhiều lần. Nên xác định rõ tầng chịu trách nhiệm chính, tránh retry chồng nhau thiếu kiểm soát.
+Watch out for multi-layer retries. If the Gateway, Order Service, and underlying SDK all retry independently, a deep failure multiplies load exponentially. Assign retry responsibility to a clear layer and avoid uncoordinated nested retries.
 
 ### 8.2. Circuit breaker
 
-**Circuit breaker** có thể tạm ngừng gửi yêu cầu tới phụ thuộc đang lỗi liên tục. Sau một thời gian, nó cho phép một số yêu cầu kiểm tra xem phụ thuộc đã phục hồi chưa.
+A **circuit breaker** temporarily halts outbound requests to a consistently failing dependency. After a cooldown, it allows a few probe calls to check whether the dependency recovered.
 
-- **Closed:** tiếp tục gọi bình thường và theo dõi lỗi.
-- **Open:** từ chối nhanh các lời gọi mới tới phụ thuộc bị lỗi.
-- **Half-open:** cho một số lời gọi thử nghiệm, quyết định phục hồi hay mở lại.
+- **Closed:** call normally while tracking failures.
+- **Open:** fail fast on new calls to the failing dependency.
+- **Half-open:** allow limited probe calls to decide whether to close or reopen.
 
-Circuit breaker không thay timeout hay giới hạn tải. Ngưỡng mở, thời gian chờ và loại lỗi cần dựa trên telemetry; mở breaker quá nhạy có thể làm từ chối cả khi phụ thuộc còn khả năng phục vụ. Với nhiều instance, cơ chế cũng cần tránh chúng đồng loạt kiểm tra ngay khi half-open.
+Circuit breakers do not replace timeouts or load limits. Thresholds, cooldown durations, and tracked error types must be guided by telemetry; overly sensitive breakers reject traffic even when the dependency can still serve. Across multiple instances, ensure probes do not all fire simultaneously upon entering half-open.
 
-### 8.3. Bulkhead và cô lập tài nguyên
+### 8.3. Bulkheads and resource isolation
 
-Nếu mọi thao tác đều dùng chung một pool 100 thread, một dịch vụ phụ thuộc chậm có thể giữ hết thread và làm cả health check hay tác vụ thiết yếu bị chậm. Tách hạn mức theo nhóm công việc hoặc phụ thuộc giúp khoanh vùng sự cố. Đổi lại, quá nhiều pool nhỏ có thể làm giảm khả năng tận dụng công suất. Cần chọn ranh giới cô lập theo mức rủi ro và tải thực tế.
+If every operation shares a single 100-thread pool, one slow dependency can tie up all threads and stall health checks or core flows. Splitting limits per workload or dependency isolates faults. The trade-off is that too many tiny pools reduce overall capacity utilization. Choose isolation boundaries based on risk and measured traffic.
 
-### 8.4. Fallback có ý nghĩa nghiệp vụ
+### 8.4. Business-meaningful fallbacks
 
-Fallback chỉ đáng dùng khi kết quả thay thế vẫn đáp ứng hợp đồng chấp nhận được. Ví dụ, một danh sách gợi ý có thể tạm bỏ phần cá nhân hóa nhưng vẫn hiện các sản phẩm phổ biến. Nhưng khi không xác minh được quyền truy cập hoặc kết quả thanh toán, trả dữ liệu giả hoặc coi thành công là sai và nguy hiểm. Cần nói rõ phần nào đã bị giảm chất lượng dịch vụ.
+Fallbacks make sense only when substitute output still satisfies an acceptable contract. For example, a recommendation list may temporarily drop personalization and show popular items. Yet when permissions or payment outcomes cannot be verified, returning fake data or assuming success is wrong and dangerous. Always surface when service quality has degraded.
 
-## 9. Chọn cấu hình dựa trên số liệu và rủi ro
+## 9. Choosing Configuration Based on Data and Risk
 
-Không có một bộ thông số timeout, retry và queue có thể sao chép cho mọi dịch vụ. Hãy trả lời:
+No universal set of timeout, retry, and queue values can be copied blindly across services. Answer these questions:
 
-| Cần quyết định | Dữ liệu và câu hỏi nên xem |
+| Decision | Data and questions to examine |
 | --- | --- |
-| **Timeout cho mỗi attempt** | Độ trễ p50/p95/p99 của phụ thuộc dưới tải bình thường và khi tăng tải; số request bị timeout giả |
-| **Deadline toàn yêu cầu** | SLO người dùng, thời gian xử lý nội bộ, các bước gọi liên tiếp/song song |
-| **Max attempts** | Xác suất thành công ở lần tiếp theo, mức nguy cơ tác dụng phụ, số lượt gọi phụ trội khi lỗi |
-| **Backoff và jitter** | Thời gian phục hồi phụ thuộc, chỉ dẫn Retry-After, nguy cơ đồng bộ client và ngân sách tổng |
-| **Concurrency limit** | CPU, bộ nhớ, connection pool, độ trễ và năng lực xử lý thực khi tăng concurrent requests |
-| **Queue capacity** | Thời gian đợi chấp nhận được, kích thước mỗi tác vụ, khả năng chịu backlog và deadline |
-| **Rate limit** | Quota phía dưới, tính công bằng giữa client, mô hình tải đột biến và ưu tiên nghiệp vụ |
-| **Fallback / từ chối** | Tác vụ có thể trì hoãn hay bỏ qua không, người dùng có cần biết kết quả chính xác ngay không? |
+| **Per-attempt timeout** | Dependency p50/p95/p99 latency under normal and peak load; false-timeout rate |
+| **Overall request deadline** | User SLO, internal processing time, sequential/parallel dependency calls |
+| **Max attempts** | Probability of success on retry, side-effect risk, extra failure-path load |
+| **Backoff and jitter** | Dependency recovery time, `Retry-After` hints, client synchronization risk, total budget |
+| **Concurrency limit** | CPU, memory, connection pool, latency, and true throughput as concurrency scales |
+| **Queue capacity** | Acceptable wait time, per-task footprint, backlog tolerance, and deadline |
+| **Rate limit** | Downstream quotas, client fairness, burst traffic patterns, and business priority |
+| **Fallback / rejection** | Can the task be deferred or skipped? Does the user need an exact result immediately? |
 
-Ví dụ, nếu giới hạn phản hồi người dùng là **2 giây**, không nên dành toàn bộ 2 giây cho mỗi attempt, cho phép 3 retry rồi còn một queue dài. Một ngân sách phải bao trùm mọi giai đoạn. Khi có nhiều phụ thuộc độc lập chạy song song, cần tính thời gian chờ tổng theo nhánh chậm nhất và chi phí kết hợp kết quả, thay vì đơn giản cộng tất cả timeout.
+For example, if the user latency budget is **2 seconds**, do not allocate 2 seconds per attempt, permit 3 retries, and also keep a deep queue. One budget must cover all phases. With multiple independent dependencies called in parallel, compute total wait from the slowest branch plus aggregation overhead rather than naively summing every timeout.
 
-### Các chỉ số cần quan sát
+### Metrics to observe
 
-- **Độ trễ:** phân phối p50/p95/p99 cho request gốc và từng phụ thuộc, bao gồm thời gian queue.
-- **Kết quả:** tỷ lệ thành công, timeout, từ chối, trả lỗi do phụ thuộc, hủy request.
-- **Retry:** số attempt cho mỗi request, tỷ lệ retry thành công, số retry bị dừng vì deadline; tránh chỉ đo “retry thành công” mà bỏ chi phí và độ trễ.
-- **Sức chứa:** số tác vụ đang chạy, độ dài queue, thời gian chờ, thread/connection đang dùng, CPU và bộ nhớ.
-- **Độ ổn định:** tỷ lệ breaker open, số yêu cầu bị load shedding, tỷ lệ lỗi thay đổi khi lưu lượng tăng.
+- **Latency:** p50/p95/p99 distributions for root requests and each dependency, including queue wait times.
+- **Outcomes:** success, timeout, rejection, dependency error, and cancellation rates.
+- **Retries:** attempts per request, retry success rate, retries aborted due to deadline; avoid measuring only "retry success" while ignoring added cost and latency.
+- **Capacity:** active tasks, queue depth, wait times, threads/connections in use, CPU, and memory.
+- **Stability:** breaker open rate, load-shedding count, error rate behavior as traffic climbs.
 
-Khi log và xuất metrics, không gắn các trường có cardinality quá cao (như requestId duy nhất) vào nhãn metric theo cách gây nổ số chuỗi thời gian. Dùng trace hoặc log có kiểm soát cho từng yêu cầu và bảo vệ dữ liệu nhạy cảm.
+When logging and emitting metrics, avoid high-cardinality fields (such as unique `requestId`s) in metric labels that explode time-series counts. Use traces or controlled logs for per-request diagnosis while protecting sensitive data.
 
-## 10. Kiểm thử độ tin cậy thay vì chỉ thử đường thành công
+## 10. Testing Reliability Instead of Only Testing the Happy Path
 
-Các giới hạn này cần được kiểm tra bằng các tình huống có thể tái hiện:
+Verify these limits using reproducible scenarios:
 
-| Tình huống | Kết quả kỳ vọng |
+| Scenario | Expected outcome |
 | --- | --- |
-| Phụ thuộc trả ngay kết quả thành công | Không retry; trả kết quả và giải phóng tài nguyên |
-| Phụ thuộc chậm vượt timeout từng lần | Attempt kết thúc theo giới hạn và hệ thống quyết định retry/dừng theo chính sách |
-| Phụ thuộc luôn trả HTTP 503 | Số attempt hữu hạn; backoff; cuối cùng lỗi rõ ràng |
-| HTTP 429 với Retry-After dài hơn deadline | Không retry sớm hơn chỉ dẫn; dừng khi ngân sách không đủ |
-| Trả HTTP 400 vì dữ liệu đầu vào sai | Không thử lại cùng request |
-| Thanh toán đã hoàn tất nhưng response bị mất | Không tạo giao dịch thứ hai; kiểm tra cơ chế idempotency hoặc truy vấn trạng thái |
-| Queue đầy và tất cả worker bận | Từ chối nhanh; không tăng bộ nhớ vô hạn; phản hồi theo hợp đồng |
-| Công việc hết deadline khi còn ở queue | Không tiếp tục công việc đã hết hạn khi không còn phù hợp |
-| Thread bị ngắt hoặc request bị hủy | Dừng chờ và truyền tín hiệu hủy; không nuốt ngắt |
-| Nhiều client cùng gặp lỗi | Retry được phân tán bởi jitter và không vượt ngân sách được thiết kế |
-| Phụ thuộc phục hồi sau sự cố | Hệ thống tăng lưu lượng trở lại có kiểm soát; không có đợt retry dồn bất thường |
+| Dependency returns success immediately | No retries; returns result and releases resources |
+| Dependency exceeds per-attempt timeout | Attempt ends at timeout and policy decides retry vs stop |
+| Dependency always returns HTTP 503 | Finite attempts; backoff applied; clear final error |
+| HTTP 429 with `Retry-After` exceeding deadline | Never retries earlier than hinted; stops when budget is insufficient |
+| HTTP 400 due to invalid input | Never retries the same request |
+| Payment completes yet response is lost | Never creates a second charge; checks idempotency or queries status |
+| Queue full and all workers busy | Rejects fast; memory does not grow unboundedly; responds per contract |
+| Task expires while sitting in queue | Does not proceed with expired work when no longer valid |
+| Thread interrupted or request canceled | Stops waiting and propagates cancellation; never swallows interrupt |
+| Many clients fail simultaneously | Retries spread via jitter and stay within designed budgets |
+| Dependency recovers after outage | Traffic ramps back under control without abnormal retry spikes |
 
-Nên dùng **fake HTTP server**, stub phụ thuộc, đồng hồ và bộ lập lịch có thể điều khiển để kiểm tra thời gian, số lần gọi và kết quả một cách ổn định. Test thời gian sử dụng **Thread.sleep** dài có thể chậm và không ổn định vì phụ thuộc khả năng lập lịch của hệ điều hành. Với kiểm thử hiệu năng và quá tải, dùng môi trường đại diện để quan sát queue, độ trễ và tỷ lệ lỗi ở nhiều mức tải.
+Use **fake HTTP servers**, dependency stubs, controllable clocks, and schedulers to test timing, call counts, and results deterministically. Tests using long **Thread.sleep** calls can be slow and flaky due to OS scheduling. For load and overload testing, use representative environments to observe queues, latency, and error rates across load levels.
 
-### Một ví dụ test chính sách retry ở mức logic
+### Logic-level retry policy test example
 
-Để kiểm tra quyết định retry mà không cần gọi mạng thật, có thể tách quy tắc thành một hàm đơn giản:
+To test retry rules without real network calls, isolate the rule into a simple function:
 
 ~~~java
 final class RetryDecisions {
@@ -490,81 +490,81 @@ class RetryDecisionsTest {
 }
 ~~~
 
-Hàm này **chỉ mô tả một phần chính sách**: mã trạng thái, số lần thử và khả năng phát lại. Deadline, Retry-After, loại lỗi, bảo vệ quá tải và hủy tác vụ vẫn phải được phối hợp ở lớp thực thi. Một unit test xanh cho hàm này không chứng minh client HTTP hoàn chỉnh sẽ hoạt động an toàn.
+This function **only captures part of the policy**: status codes, attempt counts, and replay safety. Deadlines, `Retry-After`, error types, overload protection, and cancellation must still be coordinated in the execution layer. A passing unit test here alone does not prove a full HTTP client behaves safely.
 
-## 11. Tình huống thực hành: đặt hàng lúc hệ thống kho chậm
+## 11. Practice Scenario: Ordering When Inventory Is Slow
 
-Một ứng dụng nhận khoảng 150 yêu cầu đặt hàng/giây. Khi hệ thống kho bị chậm từ 100 ms lên 5 giây, nhóm ghi nhận:
+An application receives about 150 order requests/second. When the inventory system slows from 100 ms to 5 seconds, the team observes:
 
-- Timeout mặc định là 30 giây.
-- Mỗi lỗi gọi kho được retry ngay 5 lần.
-- Có một hàng đợi nhận việc không giới hạn.
-- API vẫn nhận request mới vì chưa đạt giới hạn CPU, nhưng số thread/connection dần cạn.
-- Client đôi khi tự gửi lại yêu cầu đặt hàng khi không thấy phản hồi.
+- Default timeout is 30 seconds.
+- Every inventory failure is immediately retried 5 times.
+- An unbounded intake queue is in place.
+- The API keeps accepting requests because CPU is still low, yet threads/connections gradually run out.
+- Clients occasionally resend order requests when no response arrives.
 
-Đây là tình huống giả định, nhưng phản ánh kiểu sự cố thường gặp khi nhiều giới hạn không phối hợp.
+This scenario is hypothetical, yet reflects common failures when limits are not coordinated.
 
-### Câu hỏi
+### Questions
 
-1. Vì sao CPU chưa cao vẫn có thể làm API ngừng phục vụ?
-2. Retry ngay 5 lần có thể gây điều gì cho hệ thống kho?
-3. Nếu khách gửi lại yêu cầu tạo đơn khi lần trước đã lưu đơn nhưng chưa trả response, hệ thống cần cơ chế gì?
-4. Bạn sẽ thiết kế những giới hạn nào ở Order Service, worker pool và lời gọi Inventory Service?
-5. Làm sao chứng minh cấu hình mới tốt hơn chỉ tăng kích thước thread pool?
+1. Why can low CPU still lead to the API becoming unresponsive?
+2. What can 5 immediate retries do to the inventory system?
+3. If a customer resends an order request after the previous attempt saved the order but dropped the response, what mechanism is needed?
+4. Which limits would you put on Order Service, worker pools, and Inventory Service calls?
+5. How would you prove the new configuration outperforms merely enlarging the thread pool?
 
-### Hướng phân tích
+### Analysis directions
 
-**Thứ nhất,** cạn thread và connection có thể xảy ra khi nhiều tác vụ chủ yếu đang chờ I/O, ngay cả khi CPU thấp. Các yêu cầu mới tiếp tục tăng backlog, làm thời gian chờ kéo dài.
+**First,** thread and connection exhaustion can occur when tasks spend most of their time blocked on I/O, even with low CPU. Incoming requests continue swelling backlogs and stretching wait times.
 
-**Thứ hai,** retry liên tục nhân lưu lượng tới dịch vụ đang chậm. Cần phân loại lỗi, chọn số attempt ít và phù hợp, dùng backoff có jitter, kiểm soát tổng ngân sách và xem hướng dẫn từ dịch vụ kho.
+**Second,** continuous retries multiply traffic hitting an already slow dependency. Classify errors, pick fewer sensible attempts, add backoff with jitter, bound total budget, and honor hints from the inventory service.
 
-**Thứ ba,** tạo đơn cần xử lý chống lặp ở mức nghiệp vụ: khóa idempotency cho lệnh tạo đơn, khóa duy nhất hoặc truy vấn trạng thái theo mã yêu cầu, tùy hợp đồng. Chỉ dựa vào việc client “không gửi lại” sẽ không đủ an toàn.
+**Third,** order creation requires business-level deduplication: an idempotency key on order commands, unique constraints, or status lookup by request ID, per contract. Simply trusting clients "won't resend" is unsafe.
 
-**Thứ tư,** có thể giới hạn số lời gọi kho đồng thời, dùng queue hữu hạn, đặt deadline cho yêu cầu, timeout từng attempt thấp hơn deadline và trả từ chối rõ ràng khi hết sức chứa. Nếu việc tạo đơn phải được bảo đảm tiếp nhận bất đồng bộ, cần thiết kế lưu trữ bền vững và thông báo trạng thái, không chỉ để job trong bộ nhớ.
+**Fourth,** cap concurrent inventory calls, use bounded queues, enforce request deadlines, keep per-attempt timeouts below the deadline, and return clear rejections at capacity. If order intake must be durably guaranteed asynchronously, use durable persistence and status notifications rather than in-memory queues alone.
 
-**Thứ năm,** so sánh trước/sau bằng các thước đo: p95/p99, tỷ lệ timeout, số request bị từ chối có kiểm soát, số retry trung bình, độ dài queue, thread/connection sử dụng và số đơn bị tạo trùng. Tăng pool đơn thuần có thể hoãn sự cố nhưng cũng có thể dồn thêm tải vào dịch vụ kho.
+**Fifth,** compare before/after metrics: p95/p99 latency, timeout rates, controlled rejections, average retries, queue depth, thread/connection utilization, and duplicate orders created. Simply enlarging pools may delay collapse while pushing even heavier load onto the inventory service.
 
-## 12. Những sai lầm thường gặp
+## 12. Common Mistakes
 
-1. **Đặt timeout nhưng không giới hạn retry.** Tổng thời gian và tổng tải vẫn có thể vượt kiểm soát.
-2. **Giới hạn retry nhưng không có deadline.** Mỗi attempt và mỗi lần ngủ vẫn có thể rất lâu.
-3. **Retry tất cả exception.** Lỗi cấu hình, dữ liệu không hợp lệ hoặc thao tác có tác dụng phụ không được xử lý đúng.
-4. **Retry đồng thời ở nhiều tầng.** Số lời gọi tới phụ thuộc tăng theo cấp số nhân trong tình huống xấu.
-5. **Chờ cố định không có jitter.** Các client cùng lỗi dễ tạo làn sóng gọi lại.
-6. **Dùng queue không giới hạn.** Tăng độ trễ và bộ nhớ trong khi năng lực xử lý thực tế không tăng.
-7. **Từ chối công việc mà không báo người gửi.** Người dùng tin việc đã được nhận, dễ mất dữ liệu nghiệp vụ.
-8. **Không tính thời gian queue vào deadline.** Worker làm việc trên yêu cầu đã hết hạn.
-9. **Coi timeout là bằng chứng server chưa xử lý.** Tạo tác dụng phụ trùng khi phát lại lệnh ghi.
-10. **Thiết lập một con số cho mọi phụ thuộc.** Bỏ qua đặc điểm kết nối, SLO và rủi ro của từng luồng.
-11. **Chỉ đo trung bình.** Không nhìn thấy độ trễ đuôi và dấu hiệu cạn tài nguyên.
-12. **Bỏ qua quy trình hủy.** Tiếp tục giữ tài nguyên sau khi client hoặc upstream đã ngừng chờ.
+1. **Setting timeouts without capping retries.** Total elapsed time and load can still spiral out of control.
+2. **Capping retries without a deadline.** Each attempt and sleep interval can still drag on too long.
+3. **Retrying every exception.** Config bugs, invalid data, or side-effecting operations are mishandled.
+4. **Retrying across multiple layers simultaneously.** Downstream call counts grow exponentially in bad conditions.
+5. **Fixed waits without jitter.** Failing clients synchronize and generate call waves.
+6. **Using unbounded queues.** Latency and memory climb while actual processing capacity does not.
+7. **Dropping rejected work silently.** Users assume requests succeeded, risking lost business data.
+8. **Excluding queue time from deadlines.** Workers execute requests that have already expired.
+9. **Treating timeouts as proof the server did not process.** Triggers duplicate side effects on replayed writes.
+10. **Using one hardcoded number for every dependency.** Ignores connection behavior, SLOs, and risk per flow.
+11. **Measuring only averages.** Hides tail latency and early signs of resource exhaustion.
+12. **Ignoring cancellation.** Continues holding resources after the client or upstream stopped waiting.
 
-## 13. Tự kiểm tra kiến thức
+## 13. Self-Check Questions
 
-**Câu 1.** Một request có deadline 1.000 ms, đã mất 850 ms. Có nên bắt đầu một lời gọi với timeout 800 ms?
+**Question 1.** A request has a 1,000 ms deadline and has already spent 850 ms. Should it start a call with an 800 ms timeout?
 
-*Gợi ý:* Không thể cấp tiếp 800 ms mà vẫn đáp ứng deadline. Phải dùng tối đa phần ngân sách còn lại, đồng thời dành đủ thời gian cho hoàn tất hoặc trả lỗi. Nếu phần còn lại không đủ để thực hiện có ích, nên dừng.
+*Hint:* You cannot grant another 800 ms and still meet the deadline. Use at most the remaining budget while leaving enough time to finish or return an error. If the remainder is too small to do useful work, stop.
 
-**Câu 2.** Một API thanh toán timeout sau khi gửi request. Có thể retry ngay vì timeout được coi là lỗi mạng?
+**Question 2.** A payment API times out after sending the request. Can it retry immediately because timeouts are treated as network errors?
 
-*Gợi ý:* Không tự động. Cần xác minh thao tác idempotent hoặc có cơ chế chống lặp, vì server có thể đã ghi giao dịch thành công.
+*Hint:* Not automatically. Verify the operation is idempotent or protected against duplicates, because the server may have committed the transaction.
 
-**Câu 3.** Tại sao cấu hình pool 8 thread và queue 100.000 phần tử không chắc giúp hệ thống đáng tin cậy hơn pool 8 thread và queue 100 phần tử?
+**Question 3.** Why is a pool of 8 threads and a 100,000-item queue not necessarily more reliable than 8 threads and a 100-item queue?
 
-*Gợi ý:* Queue lớn có thể tăng thời gian chờ và bộ nhớ mà không tăng tốc độ phục vụ. Cần tính deadline, kích thước công việc và cách báo quá tải.
+*Hint:* Massive queues increase wait times and memory usage without raising processing speed. Account for deadlines, task footprint, and overload signaling.
 
-**Câu 4.** HTTP 429 kèm Retry-After 10 giây, nhưng yêu cầu còn 2 giây. Nên làm gì?
+**Question 4.** HTTP 429 arrives with `Retry-After: 10` seconds, while the request only has 2 seconds left. What should happen?
 
-*Gợi ý:* Không thử lại trước thời gian server yêu cầu. Nếu deadline không đủ thì dừng, báo lỗi phù hợp và để phía gọi quyết định bước tiếp theo.
+*Hint:* Never retry earlier than requested by the server. Since remaining deadline is insufficient, stop, return an appropriate error, and let the caller decide next steps.
 
-**Câu 5.** Vì sao phải kiểm tra cả tỷ lệ retry thành công và tổng số retry được thực hiện?
+**Question 5.** Why track both retry success rate and total retry volume?
 
-*Gợi ý:* Retry có thể tăng thành công nhưng tạo tải phụ lớn, làm phụ thuộc phục hồi chậm và tăng độ trễ cho mọi người dùng.
+*Hint:* Retries may boost individual success rates while creating heavy extra load that slows dependency recovery and raises latency for everyone.
 
-**Câu 6.** Giới hạn 50 request/giây có thay cho giới hạn 10 yêu cầu đồng thời được không?
+**Question 6.** Can a limit of 50 requests/second replace a limit of 10 concurrent requests?
 
-*Gợi ý:* Không. Một giới hạn kiểm soát tốc độ đầu vào, giới hạn còn lại kiểm soát số việc đang chiếm tài nguyên; thời gian phục vụ quyết định mức công việc tích lũy.
+*Hint:* No. One bounds arrival rate, while the other bounds tasks actively holding resources; service duration dictates how much in-flight work accumulates.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Giới hạn thời gian chờ, số lần thử lại và lượng công việc** là ba cơ chế bảo vệ lẫn nhau. Timeout và deadline giúp yêu cầu ngừng đợi đúng lúc; retry có chọn lọc, hữu hạn và có jitter tăng cơ hội vượt qua lỗi tạm thời mà không khuếch đại quá tải; concurrency limit, queue hữu hạn, backpressure và load shedding giữ cho công việc nằm trong năng lực xử lý. Một thiết kế đáng tin cậy còn phải tôn trọng hợp đồng nghiệp vụ, idempotency, khả năng hủy và quan sát hệ thống. Những con số cấu hình cần được xác nhận bằng **độ trễ, tải thực tế, tỷ lệ lỗi và kiểm thử tình huống thất bại**, thay vì sao chép một giá trị mặc định cho mọi dịch vụ.
+**Bounding timeouts, retries, and workload** are three mutually reinforcing safeguards. Timeouts and deadlines ensure requests stop waiting in time; selective, bounded retries with jitter raise recovery odds for transient faults without amplifying overload; concurrency limits, bounded queues, backpressure, and load shedding keep work within processing capacity. Reliable design must also respect business contracts, idempotency, cancellation, and observability. Configuration numbers should be validated via **measured latency, real load, error rates, and failure-injection tests**, rather than copying one default across every service.

@@ -1,76 +1,76 @@
-# Xây dựng inventory tài nguyên và bản đồ phụ thuộc
+# Building a Resource Inventory and Dependency Map
 
-> **Chương:** Vận hành và quản lý thay đổi  
-> **Module:** `CLOUD_PROVIDERS_ALIBABA` — xây dựng và vận hành ứng dụng trên Alibaba Cloud, từ tài khoản, phân quyền RAM, VPC, ECS, OSS và cơ sở dữ liệu đến container, serverless, tích hợp sự kiện; thiết kế hạ tầng an toàn, mở rộng được, có giám sát và kiểm soát chi phí.  
-> **Phạm vi bài:** Xây dựng danh mục tài nguyên (resource inventory/CMDB) và đồ thị quan hệ giữa tài nguyên, ứng dụng, dữ liệu, đội chịu trách nhiệm. Sử dụng Resource Directory, Resource Center, Resource Group, Tag, Cloud Config, ActionTrail, ARMS và các nguồn chuyên biệt; minh họa với một hệ thống bán hàng. Các định danh và cấu hình bên dưới đều là ví dụ.
+> **Chapter:** Operations and Change Management  
+> **Module:** `CLOUD_PROVIDERS_ALIBABA` — building and operating applications on Alibaba Cloud, from accounts, RAM permissions, VPC, ECS, OSS, and databases to containers, serverless, and event integration; designing secure, scalable infrastructure with monitoring and cost control.  
+> **Lesson scope:** Building a resource catalog (resource inventory/CMDB) and a relationship graph across resources, applications, data, and responsible teams. Using Resource Directory, Resource Center, Resource Group, Tags, Cloud Config, ActionTrail, ARMS, and specialized sources; illustrated with a sales system. All identifiers and configurations below are examples.
 
-Khi có yêu cầu "Đổi Security Group này có ảnh hưởng hệ thống đặt hàng không?", việc chỉ biết tên và IP của Security Group chưa đủ. Phải biết instance/Pod/ALB nào đang dùng nó, các dịch vụ nào phụ thuộc những thành phần đó, người nào sở hữu và những giao dịch quan trọng nào sẽ bị tác động. Ngược lại, khi chi phí tăng, chỉ một danh sách tài nguyên chưa được gắn chủ sở hữu sẽ khó cho biết tài nguyên nào đang phục vụ nghiệp vụ và tài nguyên nào đã bỏ không.
+When a request asks "Will changing this Security Group affect the ordering system?", knowing only the Security Group's name and IP rules is not enough. You must know which instances/Pods/ALBs use it, which services depend on those components, who owns them, and which critical transactions will be impacted. Conversely, when costs increase, a raw resource list without assigned owners makes it difficult to tell which resources serve business workloads and which have been left idle.
 
-**Resource inventory** trả lời "Tài nguyên nào đang tồn tại, ở đâu, do ai sở hữu, trạng thái và chi phí thế nào?". **Dependency map** trả lời "Tài nguyên hoặc dịch vụ này kết nối với ai, phụ thuộc vào điều gì và ảnh hưởng lan tới đâu?". Ghép hai góc nhìn với bằng chứng thay đổi sẽ tạo cơ sở cho quản lý cấu hình (CMDB), phân tích rủi ro, xử lý sự cố và kế hoạch thay thế/ngừng sử dụng tài nguyên.
+**Resource inventory** answers "Which resources exist, where are they, who owns them, and what are their status and cost?". **Dependency map** answers "Who does this resource or service connect to, what does it depend on, and how far does impact propagate?". Combining both views with change evidence creates the foundation for configuration management (CMDB), risk analysis, incident handling, and resource replacement/decommissioning plans.
 
-## 1. Mục tiêu học tập và tình huống thực tế
+## 1. Learning objectives and real-world scenario
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **cloud resource**, **configuration item (CI)**, **business service**, **application component**, **logical resource**, **physical resource** và **dependency edge**.
-2. Thiết kế schema inventory có định danh duy nhất theo account/region/type/resource ID, metadata tối thiểu, owner, environment, tag, source, thời điểm quan sát và trạng thái vòng đời.
-3. Thu thập tài nguyên bằng **Resource Center**, phân nhóm bằng **Resource Directory/Resource Group/Tag**, bổ sung lịch sử/quan hệ bằng **Cloud Config** và **ActionTrail**.
-4. Kết hợp quan hệ hạ tầng với topology ứng dụng từ **ARMS/tracing**, manifest ACK, cấu hình ALB, RDS, OSS và mô tả logic kinh doanh.
-5. Xây đồ thị có hướng với loại quan hệ, độ tin cậy, bằng chứng và thời gian hiệu lực; trả lời câu hỏi upstream/downstream, single point of failure và blast radius.
-6. Đặt quy trình đồng bộ, phát hiện tài nguyên mới/mất, cấu hình lệch, thiếu owner, tài nguyên có chi phí nhưng không có service sử dụng; quản lý thay đổi và audit.
-7. Thực hành dựng inventory và dependency map cho một dịch vụ trên Alibaba Cloud, kiểm tra độ chính xác và trình bày tác động của một thay đổi có kế hoạch.
+1. Distinguish **cloud resource**, **configuration item (CI)**, **business service**, **application component**, **logical resource**, **physical resource**, and **dependency edge**.
+2. Design an inventory schema with unique identifiers by account/region/type/resource ID, minimal metadata, owner, environment, tags, source, observation timestamp, and lifecycle state.
+3. Collect resources using **Resource Center**, group them with **Resource Directory/Resource Group/Tag**, and enrich history/relationships with **Cloud Config** and **ActionTrail**.
+4. Combine infrastructure relationships with application topology from **ARMS/tracing**, ACK manifests, ALB, RDS, and OSS configurations, and business logic descriptions.
+5. Build a directed graph with relation types, confidence levels, evidence, and validity windows; answer upstream/downstream, single point of failure, and blast radius questions.
+6. Establish synchronization workflows to detect added/missing resources, configuration drift, missing owners, and resources incurring cost without active consumer services; manage changes and auditing.
+7. Practice building an inventory and dependency map for a service on Alibaba Cloud, verify accuracy, and present the impact of a planned change.
 
-**Tình huống xuyên suốt:** `orders-api` là ứng dụng Java/Spring Boot tiếp nhận đơn hàng qua ALB và chạy trong ACK. Ứng dụng lưu dữ liệu ở ApsaraDB RDS, lưu hóa đơn trong OSS và phát sự kiện qua một dịch vụ message queue. Tài nguyên được chia thành account `commerce-prod` và `commerce-staging`, có nhiều VPC/vSwitch và nhóm bảo mật. Đội cần lập một bản đồ giải thích điều gì xảy ra nếu thay route, đổi Security Group, nâng cấp RDS, chuyển vùng hoặc xoá tài nguyên "không thấy ai sử dụng".
+**End-to-end scenario:** `orders-api` is a Java/Spring Boot application receiving orders through ALB and running in ACK. The application stores data in ApsaraDB RDS, stores invoices in OSS, and publishes events via a message queue service. Resources are separated into `commerce-prod` and `commerce-staging` accounts with multiple VPCs/vSwitches and security groups. The team needs a map explaining what happens if a route is changed, a Security Group is modified, RDS is upgraded, a region is switched, or a resource that "nobody seems to use" is deleted.
 
-## 2. Mô hình dữ liệu: đừng đồng nhất danh sách tài nguyên với bản đồ phụ thuộc
+## 2. Data model: do not equate a resource list with a dependency map
 
-### 2.1. Năm tầng cần phân biệt
+### 2.1. Five layers to distinguish
 
-| Tầng | Đối tượng | Ví dụ | Câu hỏi |
+| Layer | Objects | Examples | Question |
 | --- | --- | --- | --- |
-| **Tổ chức/quyền** | Account, Resource Directory folder, RAM role, resource group | `commerce-prod`, `platform-team` | Ai có quyền và ai chịu trách nhiệm? |
-| **Tài nguyên cloud** | VPC, vSwitch, ALB, ACK cluster, ECS, RDS, OSS, NAT Gateway | `vpc-prod`, `rds-orders` | Cấu hình và quan hệ hạ tầng nào đang tồn tại? |
-| **Workload/application** | Kubernetes Deployment/Service, Java service, consumer, Function Compute | `orders-api`, `invoice-worker` | Dịch vụ nào chạy trên tài nguyên nào? |
-| **Dữ liệu/phụ thuộc** | DB/schema, bucket/prefix, message topic, API bên ngoài | `orders_db`, `invoice-archive` | Thành phần nào đọc/ghi hoặc gọi dịch vụ nào? |
-| **Nghiệp vụ/SLO** | Journey, business capability, owner, SLA/SLO, criticality | "Đặt hàng", "Xuất hóa đơn" | Sự cố ảnh hưởng người dùng nào và mức độ ra sao? |
+| **Organization/permissions** | Account, Resource Directory folder, RAM role, resource group | `commerce-prod`, `platform-team` | Who has permissions and who is accountable? |
+| **Cloud resources** | VPC, vSwitch, ALB, ACK cluster, ECS, RDS, OSS, NAT Gateway | `vpc-prod`, `rds-orders` | What infrastructure configurations and relationships exist? |
+| **Workload/application** | Kubernetes Deployment/Service, Java service, consumer, Function Compute | `orders-api`, `invoice-worker` | Which service runs on which resource? |
+| **Data/dependencies** | DB/schema, bucket/prefix, message topic, external API | `orders_db`, `invoice-archive` | Which component reads/writes or calls which service? |
+| **Business/SLO** | Journey, business capability, owner, SLA/SLO, criticality | "Place order", "Issue invoice" | Which users are affected by an incident and to what degree? |
 
-Một tài nguyên **ECS** hoặc **Pod** là vật thể kỹ thuật; "Thanh toán" hoặc "Đặt hàng" là năng lực nghiệp vụ. **Configuration item (CI)** có thể là cả hai, miễn có identity, owner, lifecycle và quan hệ được quản trị. Không nên chỉ đưa resource do cloud cung cấp vào CMDB rồi bỏ qua service logic, bởi tác động tới khách hàng nằm ở các tầng trên.
+An **ECS** instance or **Pod** is a technical object; "Payment" or "Order placement" is a business capability. A **configuration item (CI)** can be either, provided it has a governed identity, owner, lifecycle, and relationships. You should not ingest only cloud-provided resources into a CMDB and omit service logic, because customer impact resides in the upper layers.
 
-### 2.2. So sánh inventory với dependency graph
+### 2.2. Comparing inventory and dependency graph
 
-| Thuộc tính | Resource inventory | Dependency map |
+| Attribute | Resource inventory | Dependency map |
 | --- | --- | --- |
-| Đơn vị | Bản ghi resource/CI | Node và edge (mối quan hệ) |
-| Câu hỏi điển hình | "Có bao nhiêu RDS prod trong region này?" | "Nếu RDS này ngừng, API nào mất chức năng?" |
-| Định danh | Account + region + type + resource ID | Hai định danh node + relation type + ngữ cảnh |
-| Nguồn | Resource Center, Cloud Config, API dịch vụ, tags | Quan hệ cloud, topology ứng dụng, IaC, telemetry, khai báo ownership |
-| Thời gian | Thời điểm resource được quan sát | Thời điểm quan hệ có hiệu lực và bằng chứng được cập nhật |
-| Rủi ro | Tài nguyên thiếu owner, inventory trễ, resource bị xóa | Edge thiếu/sai chiều, quan hệ tạm thời, suy luận sai blast radius |
+| Unit | Resource/CI record | Nodes and edges (relationships) |
+| Typical question | "How many prod RDS instances are in this region?" | "If this RDS stops, which APIs lose functionality?" |
+| Identifier | Account + region + type + resource ID | Two node identifiers + relation type + context |
+| Sources | Resource Center, Cloud Config, service APIs, tags | Cloud relationships, application topology, IaC, telemetry, ownership declarations |
+| Time | Timestamp when the resource was observed | Validity window of the relationship and when evidence was updated |
+| Risks | Resources missing owners, stale inventory, deleted resources | Missing/inverted edges, temporary relationships, miscalculated blast radius |
 
-**Một danh sách tài nguyên đầy đủ vẫn chưa đủ để kết luận có phụ thuộc.** Chẳng hạn một RDS instance tồn tại cùng VPC với một ECS instance, nhưng không nhất thiết ECS đang sử dụng RDS. Phải có thông tin kết nối, cấu hình ứng dụng, query/tracing hoặc owner xác nhận mới tạo edge `DEPENDS_ON` có cơ sở.
+**A complete resource list is still not enough to conclude dependency.** For example, an RDS instance existing in the same VPC as an ECS instance does not necessarily mean the ECS uses that RDS. You need connection details, application configuration, query/tracing evidence, or owner confirmation to create a grounded `DEPENDS_ON` edge.
 
-## 3. Kiến trúc thu thập inventory trên Alibaba Cloud
+## 3. Inventory collection architecture on Alibaba Cloud
 
-### 3.1. Nguồn dữ liệu và trách nhiệm
+### 3.1. Data sources and responsibilities
 
-| Nguồn | Giá trị chủ yếu | Điểm cần xác minh |
+| Source | Primary value | Points to verify |
 | --- | --- | --- |
-| **Resource Center** | Tìm kiếm tài nguyên theo sản phẩm, region, resource type, ID, name, tags; xem resource liên quan trong phạm vi hỗ trợ | Loại tài nguyên/quan hệ được hỗ trợ, quyền cross-account và độ trễ đồng bộ |
-| **Resource Directory** | Sơ đồ nhiều account/folder, ranh giới quản trị, kiểm soát quyền và chi phí | Account management/delegated administrator, account ID và đơn vị sở hữu |
-| **Resource Group** | Phân nhóm tài nguyên trong một account theo ứng dụng, team hoặc dự án | Không phải mọi loại resource hỗ trợ resource group; group không đồng nghĩa application dependency |
-| **Tags và Tag Policies** | Nhãn owner/service/environment/cost center, chuẩn hóa thuộc tính và quản trị tính tuân thủ | Tag có thể thiếu, sai chính tả hoặc thay đổi; policy chỉ tác động trong phạm vi được hỗ trợ |
-| **Cloud Config** | Inventory cấu hình, thay đổi cấu hình/quan hệ, compliance, related resources | Chỉ những resource types/relationships trong monitoring scope; bản ghi từ lúc bật |
-| **ActionTrail** | Lịch sử ai đã tạo/sửa/xóa qua console/OpenAPI/SDK | Dùng điều tra actor/change, không tự mô tả mọi dependency runtime |
-| **ARMS Application Monitoring** | Topology cuộc gọi giữa các service đã instrument, latency/error và dependency ngoài | Phụ thuộc vào việc gắn probe, lưu lượng, cửa sổ quan sát; không thấy edge chưa có traffic |
-| **ACK/Kubernetes API** | Namespace, Deployment, Service, Ingress, Pod, PVC, ownerReferences, config | Pod IDs ngắn hạn; cần mô hình workload logic thay vì lấy Pod làm owner |
-| **ALB/ECS/VPC/RDS/OSS APIs** | Cấu hình thực tế backend/server group, ENI/route, DB endpoint, bucket policy | Cần quyền read, phân trang, xét region và dependency theo thiết kế |
-| **ROS/Terraform/CI-CD** | Resource khai báo, outputs, commit, dự kiến triển khai | "Declared" khác "Observed"; có thể drift hoặc tài nguyên ngoài IaC |
-| **Billing/Cost Management** | Chi phí và phân bổ theo account, sản phẩm, tag, thời gian | Chi phí có độ trễ, không đồng nhất với lượng traffic hoặc dependency |
-| **Tài liệu kiến trúc/owner** | Business capability, data criticality, RTO/RPO, dependency chưa lộ trong log | Cần review định kỳ, có người xác nhận |
+| **Resource Center** | Search resources by product, region, resource type, ID, name, tags; view related resources within supported scope | Supported resource/relationship types, cross-account permissions, and sync latency |
+| **Resource Directory** | Multi-account/folder hierarchy, governance boundary, permission and cost control | Management account/delegated administrator, account ID, and owning unit |
+| **Resource Group** | Group resources within an account by application, team, or project | Not every resource type supports resource groups; grouping does not equal application dependency |
+| **Tags and Tag Policies** | Labels for owner/service/environment/cost center, attribute standardization and compliance governance | Tags may be missing, misspelled, or changed; policies apply only within supported scope |
+| **Cloud Config** | Configuration inventory, configuration/relationship changes, compliance, related resources | Only resource types/relationships in monitoring scope; history starts from enablement time |
+| **ActionTrail** | Audit history of who created/modified/deleted via console/OpenAPI/SDK | Used to investigate actors/changes, does not automatically describe all runtime dependencies |
+| **ARMS Application Monitoring** | Call topology across instrumented services, latency/errors, and external dependencies | Depends on probe instrumentation, traffic, and observation window; misses edges with zero traffic |
+| **ACK/Kubernetes API** | Namespace, Deployment, Service, Ingress, Pod, PVC, ownerReferences, config | Pod IDs are ephemeral; model logical workloads instead of treating Pods as owners |
+| **ALB/ECS/VPC/RDS/OSS APIs** | Actual backend/server group configs, ENI/routes, DB endpoints, bucket policies | Requires read permissions, pagination, region filtering, and design-level dependency awareness |
+| **ROS/Terraform/CI-CD** | Declared resources, outputs, commits, planned deployments | "Declared" differs from "Observed"; drift or resources outside IaC may exist |
+| **Billing/Cost Management** | Costs and allocation by account, product, tag, and time | Cost data has delay and does not map 1:1 to traffic volume or dependency |
+| **Architecture docs/owners** | Business capability, data criticality, RTO/RPO, dependencies not visible in logs | Requires periodic review and human confirmation |
 
-Không có một dịch vụ tự động duy nhất trả về **toàn bộ** cấu trúc hạ tầng và luồng phụ thuộc nghiệp vụ. Resource Center và Cloud Config đóng vai trò nền tảng khám phá, trong khi edge ứng dụng và nghiệp vụ cần bổ sung từ runtime, manifest và chủ sở hữu dịch vụ.
+No single automated service returns the **entire** infrastructure structure and business dependency flow. Resource Center and Cloud Config serve as discovery foundations, while application and business edges must be supplemented from runtime telemetry, manifests, and service owners.
 
-### 3.2. Đường đi dữ liệu gợi ý
+### 3.2. Recommended data flow
 
 ~~~mermaid
 flowchart TD
@@ -90,15 +90,15 @@ flowchart TD
     QA --> INV
 ~~~
 
-Sơ đồ mô tả **kiến trúc logic**. Việc lấy dữ liệu từ từng nguồn cần API/SDK, quyền RAM và pipeline riêng; mũi tên không có nghĩa các dịch vụ tự động gửi về cùng một CMDB. Với một hệ thống nhỏ, có thể bắt đầu bằng export + tệp CSV/JSON được version hóa rồi nâng cấp lên database/graph store khi số lượng tài nguyên đủ lớn.
+The diagram depicts a **logical architecture**. Pulling data from each source requires dedicated APIs/SDKs, RAM permissions, and pipelines; arrows do not imply services automatically push into one CMDB. For a small system, you can start with exports + versioned CSV/JSON files and upgrade to a database/graph store once resource volume grows.
 
-## 4. Resource Center, Resource Directory và Cloud Config dùng thế nào?
+## 4. How to use Resource Center, Resource Directory, and Cloud Config
 
-### 4.1. Resource Directory: xác định phạm vi tài khoản
+### 4.1. Resource Directory: defining account scope
 
-**Resource Directory (RD)** tổ chức nhiều Alibaba Cloud accounts thành cấu trúc folder/account nhằm quản lý tập trung quyền, billing và tài nguyên. Trước khi lập inventory, chốt danh sách account đang hoạt động, mục đích từng account và vùng được phép triển khai.
+**Resource Directory (RD)** organizes multiple Alibaba Cloud accounts into a folder/account hierarchy for centralized permission, billing, and resource governance. Before building an inventory, lock down the list of active accounts, each account's purpose, and allowed deployment regions.
 
-Ví dụ:
+Example:
 
 ~~~text
 Commerce Resource Directory
@@ -113,78 +113,78 @@ Commerce Resource Directory
        |- commerce-dev-account
 ~~~
 
-Đây là **cấu trúc minh họa**, không phải cấu hình thực được khai báo bằng ROS. Với nhiều account, Resource Center chỉ hiển thị tài nguyên hiện tại theo quyền trong account; muốn **cross-account resource search** phải bật tính năng này ở management/delegated administrator và có service-linked roles/quyền theo hướng dẫn. Không suy ra một RAM user trong account con tự thấy tất cả resource của tổ chức.
+This is an **illustrative structure**, not an actual configuration declared via ROS. With multiple accounts, Resource Center only displays current resources according to permissions within an account; to perform **cross-account resource search**, you must enable this feature in the management/delegated administrator account and configure the documented service-linked roles/permissions. Never assume a RAM user in a member account can automatically see every resource in the organization.
 
-### 4.2. Resource Center: khám phá và xuất danh sách
+### 4.2. Resource Center: discovering and exporting lists
 
-Tại **Resource Management → Resource Center → Resource Search**, có thể lọc theo sản phẩm, region, resource type, ID, name hoặc tags. Khi quản lý nhiều tài khoản, dùng **Cross-account Resource Search** nếu đã bật và có quyền. Resource Center cũng có tab **Related Resources** trên những loại resource được hỗ trợ.
+In **Resource Management → Resource Center → Resource Search**, you can filter by product, region, resource type, ID, name, or tags. When managing multiple accounts, use **Cross-account Resource Search** if enabled and authorized. Resource Center also provides a **Related Resources** tab on supported resource types.
 
-Các bước vận hành:
+Operational steps:
 
-1. Xác định **snapshot scope**: account/folder, region, loại resource và quyền read.
-2. Tìm tất cả tài nguyên trong scope; dùng bộ lọc/tag để phân đoạn nhưng **không chỉ lấy resource có tag**, bởi tài nguyên thiếu tag thường cần quan tâm nhất.
-3. Lưu resource ID, tên, loại, account, region, resource group, tags và trạng thái (nếu có) cùng `discovered_at`.
-4. Vào chi tiết resource, kiểm tra **Related Resources**; ghi edge có provenance thay vì tự suy ra từ tên tương tự.
-5. Export danh sách hoặc lấy dữ liệu qua API/SDK khi pipeline đủ trưởng thành; áp dụng phân trang, rate limit và kiểm tra lần quét có hoàn tất.
-6. Đối chiếu với resource list của dịch vụ đích, vì một số loại resource/quan hệ chưa được Resource Center hỗ trợ hoặc chưa đồng bộ.
+1. Define the **snapshot scope**: accounts/folders, regions, resource types, and read permissions.
+2. Search all resources within scope; use filters/tags for segmentation, but **do not collect only tagged resources**, because untagged resources often need the most attention.
+3. Record resource ID, name, type, account, region, resource group, tags, and status (if available) along with `discovered_at`.
+4. Open resource details and inspect **Related Resources**; record edges with provenance rather than inferring them from similar names.
+5. Export the list or retrieve data via API/SDK once the pipeline matures; handle pagination, rate limits, and verify whether the scan completed.
+6. Reconcile against the target service's native resource list, since some resource types or relationships may not yet be supported or synced in Resource Center.
 
-**Resource Center chỉ cung cấp tìm kiếm và quan sát tài nguyên**, không phải nút xóa mọi resource trực tiếp. Khi dọn tài nguyên chưa dùng, phải mở dịch vụ sở hữu (ECS, RDS, v.v.), xác minh phụ thuộc, backup và quyền phê duyệt trước.
+**Resource Center only provides resource search and visibility**, not a direct delete button for every resource. When cleaning up unused resources, open the owning service (ECS, RDS, etc.), verify dependencies, backups, and approval permissions first.
 
-### 4.3. Cloud Config: cấu hình và lịch sử quan hệ
+### 4.3. Cloud Config: configuration and relationship history
 
-**Cloud Config** ghi nhận thông tin tài nguyên và những thay đổi cấu hình/quan hệ của các resource types được hỗ trợ. Sau khi kích hoạt và chọn monitoring scope, Cloud Config cung cấp **Global Resources**, trang chi tiết, **Related Resources**, **Historical Configuration Changes** và kết quả compliance rules.
+**Cloud Config** records resource information and configuration/relationship changes for supported resource types. After enablement and monitoring scope selection, Cloud Config provides **Global Resources**, resource detail pages, **Related Resources**, **Historical Configuration Changes**, and compliance rule evaluations.
 
-Theo tài liệu Cloud Config hiện hành, việc kiểm tra cấu hình và quan hệ được thực hiện theo chu kỳ khoảng **10 phút**; lịch sử cấu hình được giữ **10 năm theo mặc định** trong phạm vi chức năng. Hai giới hạn cần nhớ:
+According to current Cloud Config documentation, configuration and relationship checks run on an interval of roughly **10 minutes**; configuration history is retained for **10 years by default** within feature scope. Two limits to remember:
 
-- Resource đã tồn tại trước khi bật Cloud Config: lịch sử của nó bắt đầu **từ thời điểm kích hoạt**, không tự tái tạo toàn bộ quá khứ.
-- Thay đổi rồi hoàn nguyên trong cùng cửa sổ kiểm tra có thể **không tạo node lịch sử**; ActionTrail có thể bổ sung audit cho hoạt động quản trị trong phạm vi event được ghi.
+- Resources that existed before Cloud Config was enabled: their history starts **from the enablement time** and does not retroactively reconstruct the entire past.
+- Changes made and reverted within the same check window may **not create a history node**; ActionTrail can supplement audit records for management actions within recorded event scope.
 
-Tại **Cloud Config → Resources → Global Resources**, tìm resource ID, mở **Related Resources** để xem các mối quan hệ được hỗ trợ; vào **Historical Configuration Changes** để so sánh trước/sau và xem liên kết ActionTrail tương ứng.
+In **Cloud Config → Resources → Global Resources**, search for the resource ID, open **Related Resources** to view supported relationships, and check **Historical Configuration Changes** for before/after comparisons and corresponding ActionTrail links.
 
-Đừng mặc định rằng một resource `NOT_CHECKED` hoặc không thấy quan hệ có nghĩa nó không phụ thuộc gì. **"Không được hỗ trợ/không thu thập" là lỗ hổng quan sát**, không phải bằng chứng "không có quan hệ".
+Do not assume a resource marked `NOT_CHECKED` or showing no relationships has no dependencies. **"Unsupported/not collected" is an observability gap**, not evidence of "no relationships".
 
-### 4.4. Tags và tag policies: gắn ngữ cảnh vận hành
+### 4.4. Tags and tag policies: attaching operational context
 
-Đề xuất bộ tag tối thiểu, thống nhất kiểu chữ và giá trị:
+Recommended minimum tag set with consistent casing and values:
 
-| Tag | Ví dụ | Mục đích | Quy tắc |
+| Tag | Example | Purpose | Rule |
 | --- | --- | --- | --- |
-| `environment` | `production` | Phân biệt production/staging/dev | Enum có kiểm soát, không lẫn `prod`/`prd` |
-| `application` | `orders-api` | Gắn resource với một hệ ứng dụng | Trùng tên canonical service trong CMDB |
-| `owner_team` | `commerce-platform` | Đội chịu trách nhiệm kỹ thuật | Mã team còn hoạt động, có contact |
-| `business_service` | `order-processing` | Liên kết năng lực kinh doanh | Một service có thể nhiều resource/đội |
-| `cost_center` | `commerce-ops` | Phân bổ chi phí | Quy định từ bộ phận tài chính |
-| `data_class` | `confidential` | Quyết định quyền và retention | Enum theo data classification nội bộ |
-| `criticality` | `tier-1` | Sắp ưu tiên xử lý sự cố/thay đổi | Không dùng thay SLO |
-| `managed_by` | `ros` hoặc `terraform` | Xác định đường thay đổi đúng | Gắn link stack/state vào CMDB |
-| `lifecycle` | `active` / `decommissioning` | Quản lý vòng đời và cleanup | Thay bằng workflow được phê duyệt |
+| `environment` | `production` | Distinguish production/staging/dev | Controlled enum, never mix `prod`/`prd` |
+| `application` | `orders-api` | Associate resource with an application system | Match canonical service name in CMDB |
+| `owner_team` | `commerce-platform` | Technically accountable team | Active team code with contact channel |
+| `business_service` | `order-processing` | Link to business capability | One service may span multiple resources/teams |
+| `cost_center` | `commerce-ops` | Cost allocation | Defined by finance |
+| `data_class` | `confidential` | Govern access and retention | Enum per internal data classification |
+| `criticality` | `tier-1` | Prioritize incident/change handling | Do not use as a substitute for SLO |
+| `managed_by` | `ros` or `terraform` | Identify the proper change path | Link stack/state reference in CMDB |
+| `lifecycle` | `active` / `decommissioning` | Manage lifecycle and cleanup | Change via approved workflow |
 
-Đây là **quy ước tag đề xuất**, không phải tên bắt buộc của Alibaba Cloud. Không phải mọi loại resource cho phép gắn cùng một tập tag; với đối tượng runtime không hỗ trợ tags cloud, cần ánh xạ qua labels của Kubernetes hoặc metadata CMDB.
+This is a **recommended tagging convention**, not mandatory Alibaba Cloud tag names. Not every resource type supports the same tag set; for runtime objects that do not support cloud tags, map them via Kubernetes labels or CMDB metadata.
 
-**Tag Policy** giúp chuẩn hóa cấu trúc/giá trị tag trong phạm vi hỗ trợ, có thể bao gồm chế độ chặn tạo resource không tuân thủ khi được bật/config phù hợp. Không coi tag policy là phép bảo đảm mọi tài nguyên đều đã có owner đúng: cần đo missing tags và xác minh owner thật.
+**Tag Policy** helps standardize tag keys/values within supported scope and can include blocking non-compliant resource creation when enabled and configured appropriately. Do not treat tag policies as proof that every resource already has a valid owner: measure missing tags and verify real ownership.
 
-## 5. Thiết kế schema inventory có thể hợp nhất dữ liệu
+## 5. Designing an inventory schema that unifies data sources
 
-### 5.1. Định danh resource không được dựa vào tên
+### 5.1. Resource identity must not rely on names
 
-Tên `orders-db` có thể xuất hiện trong nhiều account, region và môi trường. Với cloud resource, dùng **composite key**:
+The name `orders-db` can appear across multiple accounts, regions, and environments. For cloud resources, use a **composite key**:
 
 ~~~text
 cloud = alibaba
 account_id + region_id + resource_type + physical_resource_id
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 alibaba/commerce-prod/ap-southeast-1/ALIYUN::RDS::DBInstance/rm-example-01
 ~~~
 
-Trong hệ thống thật, `account_id` thường là định danh numeric/symbol được cấp; chuỗi `commerce-prod` ở đây chỉ là alias để tài liệu dễ đọc. Một số loại tài nguyên **global** hoặc không có region ID giống resource thông thường, cần quy ước `global` thay vì suy đoán region. Nếu dùng ARN/CRN chính thức của từng dịch vụ, lưu nguyên định danh nguồn và ánh xạ thành key CMDB nội bộ.
+In real systems, `account_id` is typically an assigned numeric/symbolic identifier; `commerce-prod` here is merely an alias for readability. Some **global** resource types or resources without a standard region ID should use a `global` convention rather than guessing a region. If using official service ARNs/CRNs, store the raw source identifier and map it to the internal CMDB key.
 
-Không dùng **resource name** làm khóa duy nhất. Khi name thay đổi, giữ nguyên resource identity; khi tài nguyên bị replace và có physical ID mới, tạo node mới kèm `REPLACED_BY`/change event, tránh chỉnh ID cũ làm mất lịch sử.
+Never use **resource name** as the unique key. When a name changes, preserve the resource identity; when a resource is replaced with a new physical ID, create a new node linked via `REPLACED_BY`/change event instead of overwriting the old ID and losing history.
 
-### 5.2. Bản ghi inventory mẫu
+### 5.2. Sample inventory record
 
 ~~~json
 {
@@ -221,50 +221,50 @@ Không dùng **resource name** làm khóa duy nhất. Khi name thay đổi, gi�
 }
 ~~~
 
-Đây là **schema JSON nội bộ**, không phải định dạng trả về của Resource Center hoặc Cloud Config. Các giá trị ID là giả lập. Những trường bổ sung có thể gồm `availability_zone`, `billing_model`, `created_at`, `deleted_at`, `quota_class`, `public_exposure`, `backup_policy`, `rto_minutes` và `rpo_minutes` nếu phù hợp.
+This is an **internal JSON schema**, not the raw response format of Resource Center or Cloud Config. All IDs are simulated. Additional fields may include `availability_zone`, `billing_model`, `created_at`, `deleted_at`, `quota_class`, `public_exposure`, `backup_policy`, `rto_minutes`, and `rpo_minutes` where appropriate.
 
-Tách ít nhất ba trạng thái:
+Separate at least three state fields:
 
-- **`provider_status`:** Trạng thái cloud service trả về, ví dụ Running, Stopped, Available. Mỗi sản phẩm có enum khác.
-- **`lifecycle_state`:** Quy trình quản lý nội bộ: planned, active, decommissioning, retired.
-- **`inventory_state`:** Mức quan sát: observed, missing, stale, deleted-confirmed, unsupported.
+- **`provider_status`:** Status returned by the cloud service, such as Running, Stopped, Available. Each product has different enums.
+- **`lifecycle_state`:** Internal management state: planned, active, decommissioning, retired.
+- **`inventory_state`:** Observation state: observed, missing, stale, deleted-confirmed, unsupported.
 
-Không nên đồng nhất "không tìm thấy hôm nay" với "đã bị xóa". API có thể trả danh sách thiếu do permission, pagination, outage hoặc chưa đồng bộ dữ liệu.
+Do not equate "not found today" with "deleted". APIs can return incomplete lists due to permissions, pagination, outages, or sync lag.
 
-### 5.3. Trường sở hữu (ownership) quan trọng không kém CPU và ID
+### 5.3. Ownership fields matter as much as CPU and ID
 
-Một bản ghi chuẩn nên có:
+A standard record should include:
 
-- `technical_owner`: team chịu trách nhiệm sửa lỗi và thay cấu hình.
-- `business_owner`: người/đơn vị chấp nhận rủi ro nghiệp vụ và chi phí.
-- `oncall_route`: kênh tiếp nhận sự cố, không chỉ một người duy nhất.
-- `service_tier` hoặc `criticality`: mức ảnh hưởng và yêu cầu đánh giá thay đổi.
-- `source_of_truth`: nơi quyết định thay đổi hợp lệ (ROS Git, Terraform state, ACK GitOps, tài liệu vận hành).
-- `approval_policy`: ai được phê duyệt update/delete/replace trong môi trường tương ứng.
-- `last_verified_by` và `last_verified_at` cho các thuộc tính không lấy tự động được.
+- `technical_owner`: team responsible for fixing bugs and changing configurations.
+- `business_owner`: person/unit accepting business risk and cost.
+- `oncall_route`: incident escalation channel, not a single individual.
+- `service_tier` or `criticality`: impact level and change review requirements.
+- `source_of_truth`: authoritative location for valid changes (ROS Git, Terraform state, ACK GitOps, operational docs).
+- `approval_policy`: who can approve update/delete/replace in the corresponding environment.
+- `last_verified_by` and `last_verified_at` for attributes that cannot be collected automatically.
 
-Với resource không có owner rõ, tạo trạng thái **unowned**, giao đội quản trị triage và đặt SLA gán owner. Tránh tự mặc định mọi tài nguyên không có tag owner là "không sử dụng".
+For resources without a clear owner, assign an **unowned** state, route to the governance team for triage, and set an SLA for owner assignment. Avoid automatically assuming every resource without an owner tag is "unused".
 
-## 6. Thiết kế dependency graph có hướng và có bằng chứng
+## 6. Designing a directed, evidence-backed dependency graph
 
-### 6.1. Quan hệ khác nhau có ý nghĩa khác nhau
+### 6.1. Different relationships carry different meanings
 
-| Relation type đề xuất | Chiều đọc | Ví dụ | Có nên suy ra failure propagation ngay? |
+| Proposed relation type | Direction | Example | Infer immediate failure propagation? |
 | --- | --- | --- | --- |
-| `RESIDES_IN` | Tài nguyên nằm trong phạm vi khác | vSwitch → VPC, ECS → vSwitch | Có liên hệ hạ tầng, nhưng vẫn cần hiểu cơ chế lỗi |
-| `ATTACHED_TO` | Resource liên kết vào resource khác | ENI → ECS, disk → ECS | Có thể ảnh hưởng khi detach/thay |
-| `ROUTES_TO` | Bộ định tuyến chuyển traffic tới đích | ALB server group → backend | Có, theo backend thực được cấu hình |
-| `CALLS` | Một ứng dụng gọi dịch vụ khác | orders-api → inventory-api | Phụ thuộc runtime, có thể có retry/fallback |
-| `READS_FROM` / `WRITES_TO` | Service truy cập kho dữ liệu | orders-api → orders RDS | Thường tác động dữ liệu; cần đánh giá chế độ degradations |
-| `PUBLISHES_TO` / `CONSUMES_FROM` | Workload dùng topic/queue | orders-api → order-events | Có thể bất đồng bộ, ảnh hưởng có độ trễ |
-| `MANAGED_BY` | Resource chịu quản lý của control plane/IaC | ACK Deployment → Argo CD Application | Để tìm đúng đường thay đổi, không tự là traffic dependency |
-| `OWNED_BY` | Resource/service thuộc team | orders-api → commerce-platform | Quan hệ trách nhiệm, không phải mạng |
-| `IMPLEMENTS` | Ứng dụng phục vụ business capability | orders-api → order-processing | Dùng cho impact kinh doanh |
-| `REPLACED_BY` | Resource cũ đã được thay vật lý | vSwitch cũ → vSwitch mới | Quan hệ lịch sử, không còn traffic nếu cutover xong |
+| `RESIDES_IN` | Resource lives inside another scope | vSwitch → VPC, ECS → vSwitch | Infrastructure link exists, but failure mechanics still need analysis |
+| `ATTACHED_TO` | Resource attaches to another resource | ENI → ECS, disk → ECS | Can cause impact when detached/replaced |
+| `ROUTES_TO` | Router forwards traffic to target | ALB server group → backend | Yes, according to actual configured backends |
+| `CALLS` | One application calls another service | orders-api → inventory-api | Runtime dependency; may have retries/fallbacks |
+| `READS_FROM` / `WRITES_TO` | Service accesses a data store | orders-api → orders RDS | Usually impacts data; evaluate degradation modes |
+| `PUBLISHES_TO` / `CONSUMES_FROM` | Workload uses a topic/queue | orders-api → order-events | May be asynchronous with delayed impact |
+| `MANAGED_BY` | Resource is managed by control plane/IaC | ACK Deployment → Argo CD Application | Used to locate the right change path, not a traffic dependency |
+| `OWNED_BY` | Resource/service belongs to team | orders-api → commerce-platform | Accountability relationship, not network path |
+| `IMPLEMENTS` | Application serves business capability | orders-api → order-processing | Used for business impact mapping |
+| `REPLACED_BY` | Old resource physically replaced | Old vSwitch → new vSwitch | Historical edge; no live traffic once cutover completes |
 
-**Chiều edge là hợp đồng cần thống nhất.** Trong bài này, edge `A DEPENDS_ON B` nghĩa là **A bị ảnh hưởng nếu B không hoạt động** (trừ khi có fallback/độ dự phòng). Khi một RDS instance lỗi, cần tìm **ngược chiều** edge `DEPENDS_ON` để thấy những service có khả năng bị ảnh hưởng. Với edge `ROUTES_TO`, phải biết routing weight, trạng thái backend và thời gian hiệu lực.
+**Edge direction is a contract that must stay consistent.** In this lesson, `A DEPENDS_ON B` means **A is impacted if B is unavailable** (unless fallback/redundancy exists). When an RDS instance fails, traverse **backward** along `DEPENDS_ON` edges to find potentially impacted services. For `ROUTES_TO` edges, you must know routing weights, backend health, and validity windows.
 
-### 6.2. Edge record có provenance và thời gian hiệu lực
+### 6.2. Edge record with provenance and validity window
 
 ~~~json
 {
@@ -287,13 +287,13 @@ Với resource không có owner rõ, tạo trạng thái **unowned**, giao độ
 }
 ~~~
 
-Đây là schema nội bộ để dạy khái niệm. **`last_observed_at` khác `valid_to`:** không có trace trong 30 phút không có nghĩa phụ thuộc đã chấm dứt. Một dependency theo sự kiện định kỳ cuối tháng có thể im lặng hầu hết thời gian nhưng vẫn rất quan trọng.
+This is an internal schema to illustrate the concept. **`last_observed_at` differs from `valid_to`:** having no traces for 30 minutes does not mean a dependency has ended. A monthly scheduled event dependency may stay silent most of the time yet remain critical.
 
-### 6.3. Ví dụ bản đồ phụ thuộc của ứng dụng
+### 6.3. Example application dependency map
 
 ~~~mermaid
 flowchart LR
-    User["Khách hàng"] --> ALB["ALB: commerce-public"]
+    User["Customer"] --> ALB["ALB: commerce-public"]
     ALB --> Ingress["ACK Ingress/Service"]
     Ingress --> Orders["orders-api Deployment (Java)"]
     Orders --> DB["RDS: orders-db"]
@@ -305,188 +305,188 @@ flowchart LR
     DB -. "network" .-> VSW
     ALB -. "network" .-> VSW
     Orders -. "owned by" .-> Team["commerce-platform"]
-    Orders -. "implements" .-> Business["Đặt hàng"]
+    Orders -. "implements" .-> Business["Place order"]
 ~~~
 
-Đồ thị này là **bản đồ minh họa**. Một ACK service có thể đi qua Ingress, Service, EndpointSlice, Pod và node; đường từ ALB đến Pod thực tế còn phụ thuộc loại backend và controller của ACK/ALB. Tài nguyên OSS thường không "nằm trong vSwitch" theo cùng nghĩa với ECS; truy cập OSS có thể qua private endpoint hoặc Internet, cần tách cấu hình network thực tế khi phân tích lỗi.
+This graph is an **illustrative map**. An ACK service may traverse Ingress, Service, EndpointSlice, Pod, and node; the actual path from ALB to Pod also depends on backend type and the ACK/ALB controller. OSS resources do not "reside in a vSwitch" in the same sense as ECS; OSS access may go over a private endpoint or the Internet, so actual network configurations must be separated during failure analysis.
 
-### 6.4. Không phải mọi edge đều là phụ thuộc bắt buộc
+### 6.4. Not every edge is a hard dependency
 
-Một quan hệ cần ghi thêm:
+A relationship should also record:
 
-- **Bắt buộc hay tùy chọn?** Orders có thể tiếp tục tiếp nhận đơn khi hệ thống gửi email lỗi.
-- **Đồng bộ hay bất đồng bộ?** Queue backlog có thể làm trễ xử lý nhưng không gây HTTP lỗi tức thì.
-- **Độ dự phòng:** Service gọi hai DB replicas, multi-zone RDS, ALB có nhiều backend; một node hỏng không đồng nghĩa cả service hỏng.
-- **Có fallback/circuit breaker không?** Dependency tồn tại nhưng outage có thể chỉ làm mất một tính năng.
-- **Phụ thuộc đọc hay ghi?** Read cache fail có thể fallback DB, write DB fail có thể không thể đặt hàng.
-- **Thời gian hiệu lực:** Traffic splitting, canary và cutover có thể thay đổi edge trong thời gian ngắn.
+- **Mandatory or optional?** Orders can continue accepting requests even if the email notification system fails.
+- **Synchronous or asynchronous?** Queue backlog may delay processing without causing immediate HTTP errors.
+- **Redundancy:** Service calls two DB replicas, multi-zone RDS, or ALB with multiple backends; one node failing does not equate to full service failure.
+- **Fallback/circuit breaker present?** A dependency exists, yet an outage may only disable a single feature.
+- **Read or write dependency?** A read cache failure may fall back to the DB, while a DB write failure may block order creation.
+- **Validity period:** Traffic splitting, canary releases, and cutovers can alter edges over short periods.
 
-Đừng tạo một cạnh `depends_on` mạnh chỉ vì hai resource dùng chung resource group/tag. Những thông tin đó thường tạo edge **liên quan về tổ chức**, chưa chứng minh failure propagation.
+Do not create a strong `depends_on` edge merely because two resources share a resource group or tag. Those attributes indicate **organizational association**, not proven failure propagation.
 
-## 7. Thu thập bản đồ phụ thuộc từ hạ tầng và ứng dụng
+## 7. Collecting dependency maps from infrastructure and applications
 
-### 7.1. Edge hạ tầng từ Resource Center/Cloud Config
+### 7.1. Infrastructure edges from Resource Center/Cloud Config
 
-Bắt đầu với các liên kết được dịch vụ cung cấp:
+Start with links provided directly by services:
 
-1. Từ Resource Center, xem resource detail → **Related Resources** với loại resource đang được hỗ trợ.
-2. Trong Cloud Config, mở **Related Resources** và lịch sử thay đổi quan hệ để thấy khi nào edge xuất hiện/mất đi.
-3. Bổ sung bằng API từ từng sản phẩm: ALB server group/backend, ECS ENI/vSwitch, RDS connection/network, VPC route và các đối tượng ACK.
-4. Gắn `source=cloud-config` hoặc `source=service-api`, lấy thời gian/scope và đánh dấu `confidence` dựa vào chất lượng nguồn.
-5. Nếu Cloud Config chưa hỗ trợ quan hệ, không tự lấp bằng edge giả; mở task bổ sung từ nguồn chuyên biệt hoặc xác nhận của owner.
+1. In Resource Center, inspect resource details → **Related Resources** for supported resource types.
+2. In Cloud Config, open **Related Resources** and relationship change history to see when edges appeared or disappeared.
+3. Supplement with product APIs: ALB server groups/backends, ECS ENIs/vSwitches, RDS connections/networks, VPC routes, and ACK objects.
+4. Attach `source=cloud-config` or `source=service-api`, record timestamps/scope, and assign `confidence` based on source quality.
+5. If Cloud Config does not support a relationship, do not fill it with a guessed edge; open a task to collect from a specialized source or owner confirmation.
 
-Ví dụ, quan hệ **ECS thuộc vSwitch** là cạnh kỹ thuật có thể kiểm tra. **ACK Deployment gọi RDS** thường phải lấy thêm từ config/trace/owner, vì "cùng VPC" chưa đủ chứng minh.
+For example, the **ECS belongs to vSwitch** relationship is a verifiable technical edge. **ACK Deployment calls RDS** usually requires config, trace, or owner input, because "same VPC" is insufficient proof.
 
-### 7.2. Edge ứng dụng từ ARMS và OpenTelemetry
+### 7.2. Application edges from ARMS and OpenTelemetry
 
-**ARMS Application Monitoring** có **Application Topology** để hiển thị quan hệ gọi giữa các dịch vụ được instrument trong khoảng thời gian chọn. Có thể thấy request count, latency, error và một số dependency như database, message queue, external service. Với Java/Spring Boot, agent/tracing phù hợp giúp quan sát client/server spans.
+**ARMS Application Monitoring** provides **Application Topology** to display call relationships among instrumented services over a selected time window. You can view request count, latency, errors, and dependencies such as databases, message queues, and external services. For Java/Spring Boot, appropriate agents/tracing expose client/server spans.
 
-Các bước:
+Steps:
 
-1. Cài probe/SDK được sản phẩm hỗ trợ và quy định mức sampling, bảo vệ dữ liệu.
-2. Chọn region/application và khoảng thời gian có traffic đại diện.
-3. Xem Application Topology và dependencies; lấy cặp service→service, loại call, số request, error rate.
-4. Chuẩn hóa service name thành CMDB canonical ID; đồng nhất môi trường và namespace để tránh nhầm `orders-api` của staging/prod.
-5. Liên kết endpoint/database host với resource ID cloud bằng mapping có kiểm chứng; không dựa mỗi hostname có thể tái sử dụng.
-6. Bổ sung edge do owner khai báo cho nightly job, cold paths, disaster-recovery link hoặc luồng chưa có traffic.
+1. Install a supported probe/SDK and configure sampling rates and data protection.
+2. Select the region/application and a time window with representative traffic.
+3. Inspect Application Topology and dependencies; extract service→service pairs, call types, request counts, and error rates.
+4. Normalize service names into canonical CMDB IDs; align environments and namespaces to avoid confusing staging and prod `orders-api`.
+5. Link database hosts/endpoints to cloud resource IDs using verified mappings; do not rely solely on hostnames that may be reused.
+6. Add owner-declared edges for nightly jobs, cold paths, disaster-recovery links, or flows with no current traffic.
 
-**Lỗ hổng quan sát:** Trace không xuất hiện khi traffic thấp, sampling loại bỏ request, ứng dụng chưa được instrument hoặc có giao tiếp bất đồng bộ không liên kết trace. Đánh dấu `observed` hoặc `declared` và review thay vì tự xóa edge cũ chỉ vì không thấy span mới.
+**Observability gaps:** Traces will not appear when traffic is low, sampling drops requests, an application is uninstrumented, or asynchronous communication breaks trace propagation. Mark edges as `observed` or `declared` and review them instead of deleting older edges simply because no recent span appeared.
 
-### 7.3. Kubernetes là động, nên gắn dependency ở lớp ổn định
+### 7.3. Kubernetes is dynamic, so anchor dependencies at stable layers
 
-Trong ACK, Pod thường bị tạo/xóa khi rolling update, autoscaling hoặc node thay thế. Với CMDB dài hạn, node chủ yếu nên là:
+In ACK, Pods are frequently created and destroyed during rolling updates, autoscaling, or node replacements. For a long-lived CMDB, primary nodes should be:
 
-- Cluster/namespace và Workload logic (Deployment, StatefulSet, DaemonSet, Job/CronJob).
-- Service/Ingress/Gateway và route quan trọng.
-- PersistentVolumeClaim/PV hoặc storage dependency.
-- Namespace/team owner, image digest/release và external service.
-- Pod/Node/EndpointSnapshot là **evidence runtime có thời hạn**, không là owner chính.
+- Cluster/namespace and logical Workloads (Deployment, StatefulSet, DaemonSet, Job/CronJob).
+- Service/Ingress/Gateway and key routes.
+- PersistentVolumeClaim/PV or storage dependencies.
+- Namespace/team owner, image digest/release, and external services.
+- Pod/Node/EndpointSnapshot as **time-bounded runtime evidence**, not primary owners.
 
-Ví dụ `orders-api Deployment` luôn là một CI logic, trong khi các Pod `orders-api-abc123-...` là instance tạm; chúng thuộc về Deployment qua ownerReferences/selector và có thể thay liên tục.
+For example, `orders-api Deployment` remains a stable logical CI, whereas Pods like `orders-api-abc123-...` are ephemeral instances; they belong to the Deployment via ownerReferences/selectors and cycle continuously.
 
-### 7.4. Từ IaC/GitOps đến dependency map
+### 7.4. From IaC/GitOps to dependency maps
 
-**ROS template**, Terraform state và GitOps manifests cho biết **desired state**: resource được dự kiến tạo và phụ thuộc khai báo. Kết quả thực tế có thể khác do drift, thao tác ngoài Git hoặc rollout lỗi.
+**ROS templates**, Terraform state, and GitOps manifests describe the **desired state**: planned resources and declared dependencies. Actual state may differ due to drift, out-of-band console edits, or failed rollouts.
 
-Nên lưu song song:
+Store these views side by side:
 
 ~~~text
-desired: resource/edge từ ROS, Terraform, GitOps
-observed: resource/edge từ Resource Center, Cloud Config, ARMS, service API
-effective: edge đã hợp nhất và xác minh, có nguồn và độ tin cậy
+desired: resource/edge from ROS, Terraform, GitOps
+observed: resource/edge from Resource Center, Cloud Config, ARMS, service APIs
+effective: reconciled and verified edge with source and confidence
 ~~~
 
-Khi `desired` có nhưng `observed` không thấy, kết quả có thể là deployment chưa xong, API không hỗ trợ, permission lỗi hoặc resource đã bị xóa. Chưa đủ bằng chứng để tự động tạo lại hoặc xóa mọi cấu hình.
+When `desired` exists but `observed` is missing, the cause may be an unfinished deployment, unsupported API, permission error, or deleted resource. That alone is not enough evidence to automatically recreate or delete configurations.
 
-## 8. Pipeline đồng bộ và đối soát dữ liệu
+## 8. Synchronization and data reconciliation pipelines
 
-Một hệ thống inventory sống cần biết khi nào **thêm**, **cập nhật**, **báo mất**, **xóa đã xác minh** và **thay thế** node. Chỉ chạy export một lần rồi lưu Excel sẽ nhanh chóng lỗi thời.
+A living inventory system must know when to **add**, **update**, **flag missing**, **confirm deletion**, and **replace** nodes. A one-time export saved into Excel quickly becomes stale.
 
-### 8.1. Hai luồng bổ sung nhau
+### 8.1. Two complementary streams
 
-- **Full snapshot** theo lịch, ví dụ hằng ngày hoặc vài giờ: phân trang toàn bộ scope, đồng bộ các resource IDs, cấu hình cơ bản, tags và nguồn; dùng để khắc phục việc bỏ sót event.
-- **Change/event stream**: dùng ActionTrail/Cloud Config/EventBridge khi có sự kiện thích hợp để đánh dấu resource "cần làm mới", rồi hỏi API nguồn. Event có thể đến trễ, trùng hoặc thiếu; tránh dùng event làm nguồn duy nhất của trạng thái hiện tại.
+- **Full snapshot** on a schedule (e.g., daily or every few hours): paginate through the full scope, sync resource IDs, baseline configurations, tags, and sources; recovers from missed events.
+- **Change/event stream**: use ActionTrail/Cloud Config/EventBridge events to mark a resource as "needs refresh" and query the source API. Events can arrive late, duplicated, or missing; avoid relying on events as the sole source of current state.
 
-Theo tài liệu, Resource Center có độ trễ đồng bộ nhất định, Cloud Config kiểm tra theo chu kỳ; **không tuyên bố inventory hoàn toàn real-time** nếu chưa đo end-to-end theo hệ thực tế.
+Per documentation, Resource Center has sync latency and Cloud Config evaluates periodically; **do not claim an inventory is strictly real-time** without measuring end-to-end latency in the actual system.
 
-### 8.2. Quy trình reconcile
+### 8.2. Reconciliation workflow
 
 ~~~mermaid
 flowchart TD
     T["Schedule / change event"] --> F["Fetch sources with scoped read permissions"]
     F --> V{"Fetch complete? pagination/quota/regions"}
-    V -- "Không" --> X["Đánh dấu scan incomplete; retry có giới hạn"]
-    V -- "Có" --> N["Normalize IDs, tags, lifecycle"]
+    V -- "No" --> X["Mark scan incomplete; retry with limit"]
+    V -- "Yes" --> N["Normalize IDs, tags, lifecycle"]
     N --> D["Deduplicate + source priority"]
     D --> E["Update nodes and edges"]
     E --> C{"Resource missing from full scan?"}
-    C -- "Có" --> Q["Mark missing; verify with provider API"]
+    C -- "Yes" --> Q["Mark missing; verify with provider API"]
     Q --> Z{"Deleted confirmed?"}
-    Z -- "Có" --> R["Retire node + close edges, preserve history"]
-    Z -- "Không" --> K["Keep stale + raise coverage/permission issue"]
-    C -- "Không" --> M["Compare desired vs observed"]
+    Z -- "Yes" --> R["Retire node + close edges, preserve history"]
+    Z -- "No" --> K["Keep stale + raise coverage/permission issue"]
+    C -- "No" --> M["Compare desired vs observed"]
     R --> M
     K --> M
     M --> A["Publish inventory freshness/quality metrics"]
 ~~~
 
-Quy trình nên **idempotent**: cùng một snapshot/event được xử lý lại không tạo bản sao node/edge. Nếu nguồn hỗ trợ pagination cursor, xử lý đến hết; lưu `scan_id`, số trang, số record, khoảng thời gian, lỗi API và các scope chưa hoàn thành.
+The workflow must be **idempotent**: reprocessing the same snapshot or event must not duplicate nodes or edges. When a source uses pagination cursors, exhaust every page; record `scan_id`, page count, record count, time window, API errors, and incomplete scopes.
 
-### 8.3. Xử lý mâu thuẫn giữa các nguồn
+### 8.3. Resolving conflicts across sources
 
-Ví dụ `owner_team` ở cloud tag là `legacy-team` nhưng deployment repo và dịch vụ trực hiện là `commerce-platform`. Cần chính sách **field-level source priority**, không chỉ lấy bản ghi nào đến sau:
+For example, the cloud tag `owner_team` says `legacy-team`, while the deployment repo and on-call roster say `commerce-platform`. You need a **field-level source priority** policy rather than taking whichever record arrived last:
 
-| Trường | Nguồn ưu tiên thường phù hợp | Khi mâu thuẫn |
+| Field | Typically appropriate primary source | On conflict |
 | --- | --- | --- |
-| Resource ID, type, region | Resource API/Resource Center | Giữ định danh nguồn, kiểm tra account/scope |
-| Cấu hình cloud hiện tại | Service API và Cloud Config theo thời điểm | Lưu cả snapshot và quan sát thời gian |
-| Git desired config | ROS/Terraform/Argo CD repo | Đánh dấu drift nếu resource thật khác |
-| Technical owner | Service catalog/approved CMDB + owner review | Tạo task xác minh, không ghi đè owner âm thầm |
-| Business owner/criticality | Business/service catalog có người duyệt | Không tự suy từ số request hoặc chi phí |
-| Application call edge | ARMS/tracing + config + owner | Gắn confidence/evidence, biết lúc edge mới được quan sát |
-| Network relation | Resource Center/Cloud Config/service API | Chỉ tạo loại edge tương ứng đã được chứng minh |
-| Cost center | Tag chính thức + dữ liệu billing | Kiểm tra chi phí không phân bổ được |
+| Resource ID, type, region | Resource API/Resource Center | Keep authoritative source identity; verify account/scope |
+| Current cloud configuration | Service API and Cloud Config by timestamp | Store both snapshot and observation timestamp |
+| Git desired config | ROS/Terraform/Argo CD repo | Flag drift if live resource differs |
+| Technical owner | Service catalog/approved CMDB + owner review | Create verification task; do not silently overwrite owner |
+| Business owner/criticality | Approved business/service catalog | Do not infer from request count or cost |
+| Application call edge | ARMS/tracing + config + owner | Attach confidence/evidence and note first/last seen |
+| Network relation | Resource Center/Cloud Config/service API | Only create the proven edge type |
+| Cost center | Official tags + billing data | Audit unallocated costs |
 
-Dùng quy tắc "last write wins" trên mọi trường dễ làm mất owner đúng hoặc che thay đổi cấu hình do người vận hành. Lưu `source` và `observed_at` trên cả field/edge quan trọng để giải quyết tranh chấp.
+Applying "last write wins" to all fields easily erases valid owners or hides manual configuration edits. Store `source` and `observed_at` on key fields and edges to arbitrate conflicts.
 
-### 8.4. Không xoá dữ liệu lịch sử khi resource biến mất
+### 8.4. Never delete historical data when a resource disappears
 
-Khi resource bị delete thật:
+When a resource is truly deleted:
 
-1. Đánh dấu trạng thái `deleted-confirmed` và `deleted_at`, giữ lại resource key lịch sử.
-2. Đóng hiệu lực những edge gắn với resource, **không xóa sạch event/relationship timeline**.
-3. Liên kết ActionTrail event (nếu có), change ticket và người thao tác.
-4. Kiểm tra có physical resource mới thay thế, cập nhật `REPLACED_BY`.
-5. Gắn chủ sở hữu để điều tra chi phí còn sót, lưu trữ dữ liệu/backup, DNS/secret hoặc workload vẫn tham chiếu ID cũ.
+1. Mark `deleted-confirmed` and `deleted_at`, preserving the historical resource key.
+2. Close the validity window of edges attached to that resource, **without wiping the event/relationship timeline**.
+3. Link the ActionTrail event (if available), change ticket, and actor.
+4. Check if a new physical resource replaced it and record `REPLACED_BY`.
+5. Assign an owner to investigate lingering costs, retained data/backups, DNS/secrets, or workloads still referencing the old ID.
 
-Đây là yêu cầu thiết yếu cho **impact review sau thay đổi**: nếu chỉ thấy graph hiện tại, khó biết sự cố bắt đầu khi backend/route nào bị thay.
+This is essential for **post-change impact review**: if you only see the current graph, it is difficult to tell which backend or route changed right before an incident started.
 
-## 9. Phân tích tác động thay đổi (change impact analysis)
+## 9. Change impact analysis
 
-Một dependency map hữu ích phải trả lời được câu hỏi: **"Nếu tôi sửa, thay thế hoặc xóa tài nguyên X, hệ thống nào có thể chịu ảnh hưởng, và phải kiểm tra những gì?"**. Đây là bước quan trọng trước khi dùng ROS/Terraform, cập nhật ACK Deployment, thay Security Group hoặc thay cấu hình ALB/RDS.
+A useful dependency map must answer: **"If I modify, replace, or delete resource X, which systems could be affected, and what must be tested?"**. This step is critical before running ROS/Terraform, updating an ACK Deployment, changing a Security Group, or reconfiguring ALB/RDS.
 
-### 9.1. Từ một resource tới đường đi nghiệp vụ
+### 9.1. From a resource to business journeys
 
-Ví dụ, yêu cầu nâng cấp `orders-db`:
+For example, a request to upgrade `orders-db`:
 
 ~~~mermaid
 flowchart RL
     DB["RDS orders-db"] --> O["orders-api"]
-    O --> Checkout["Đặt hàng"]
-    O --> History["Lịch sử đơn hàng"]
-    O --> Billing["Xuất hóa đơn"]
+    O --> Checkout["Place order"]
+    O --> History["Order history"]
+    O --> Billing["Issue invoice"]
     DB --> Report["reporting-job"]
-    Report --> Finance["Báo cáo tài chính"]
+    Report --> Finance["Financial reporting"]
 ~~~
 
-Các mũi tên trong sơ đồ trên có nghĩa **"tài nguyên thay đổi có thể ảnh hưởng đến"**, tức là kết quả duyệt **ngược chiều** các edge `DEPENDS_ON` trong mô hình dữ liệu. Sơ đồ này không nói mọi đường đều ngừng hoạt động hoàn toàn: những thành phần có cache, replica hoặc cơ chế graceful degradation có thể giảm mức độ ảnh hưởng.
+Arrows in this diagram mean **"the changed resource may impact"**, representing a **reverse traversal** of `DEPENDS_ON` edges in the data model. The diagram does not imply every downstream path suffers total outage: components with caches, replicas, or graceful degradation may experience reduced impact.
 
-Phân tích đề xuất:
+Recommended analysis:
 
-1. Lấy `asset_key`/resource ID chính xác của đối tượng thay đổi.
-2. Tìm các node trực tiếp `DEPENDS_ON` nó, bao gồm workload, network path và data flow đã xác nhận.
-3. Duyệt tiếp tới business capabilities với giới hạn độ sâu, xử lý cycle và không đi qua edge chỉ thể hiện `OWNED_BY`/`MANAGED_BY` như dependency runtime.
-4. Gắn nhãn ảnh hưởng: đọc/ghi, đồng bộ/bất đồng bộ, khả năng dự phòng, traffic share, tier và RTO/RPO.
-5. Kiểm tra những edge có độ tin cậy thấp, dữ liệu cũ hoặc thuộc vùng Cloud Config/ARMS chưa được giám sát.
-6. Tra thay đổi trước đó và cấu hình thực tế: owner, giờ bảo trì, SLO, alert, backup, rollback strategy.
-7. Chọn kế hoạch triển khai và danh sách smoke tests cho **các service bị ảnh hưởng thật**, không chỉ resource đích.
+1. Retrieve the exact `asset_key`/resource ID of the change target.
+2. Find nodes that directly `DEPENDS_ON` it, including verified workloads, network paths, and data flows.
+3. Traverse outward to business capabilities with a depth limit, cycle handling, and without traversing `OWNED_BY`/`MANAGED_BY` edges as runtime dependencies.
+4. Annotate impact attributes: read/write, synchronous/asynchronous, redundancy, traffic share, tier, and RTO/RPO.
+5. Flag low-confidence edges, stale data, or areas outside Cloud Config/ARMS monitoring coverage.
+6. Check prior changes and live configs: owner, maintenance windows, SLOs, alerts, backups, and rollback strategy.
+7. Select a rollout plan and smoke test list covering **actually impacted services**, not just the target resource.
 
-### 9.2. Truy vấn đồ thị minh họa
+### 9.2. Illustrative graph query
 
-Nếu đội lưu dependency trong một graph database hỗ trợ **Cypher**, câu truy vấn khái niệm có thể như sau:
+If the team stores dependencies in a graph database supporting **Cypher**, a conceptual query might look like:
 
 ~~~cypher
-// Định hướng: A -[:DEPENDS_ON]-> B nghĩa là A phụ thuộc B.
-// Đổi ASSET_KEY_THAT_WILL_CHANGE thành khóa CMDB của resource thật.
+// Direction: A -[:DEPENDS_ON]-> B means A depends on B.
+// Replace ASSET_KEY_THAT_WILL_CHANGE with the real resource CMDB key.
 MATCH path = (upstream)-[:DEPENDS_ON*1..5]->
              (changed {asset_key: "ASSET_KEY_THAT_WILL_CHANGE"})
 RETURN DISTINCT upstream.asset_key, length(path) AS dependency_hops
 ORDER BY dependency_hops
 ~~~
 
-Đây là **truy vấn mẫu cho mô hình graph do đội tự xây**, không phải SQL/CLI có sẵn trong Resource Center, Cloud Config hoặc ARMS. Tùy graph store và version Cypher có thể cần cú pháp khác; khi dùng thật phải giới hạn cycle, depth, loại edge, thời gian hiệu lực và confidence. Nếu một node có nhiều đường đến tài nguyên đích, cần lấy đường rủi ro cao nhất hoặc hiển thị tất cả đường có ý nghĩa.
+This is a **sample query for a team-built graph model**, not built-in SQL/CLI syntax in Resource Center, Cloud Config, or ARMS. Syntax varies by graph store and Cypher version; in production, constrain cycles, depth, edge types, validity windows, and confidence. If a node has multiple paths to the target resource, surface the highest-risk path or display all meaningful paths.
 
-Pseudocode độc lập công cụ:
+Tool-agnostic pseudocode:
 
 ~~~text
 impact(change_resource):
@@ -511,51 +511,51 @@ impact(change_resource):
     return impacted, evidence_gaps
 ~~~
 
-Trong production, thuật toán phải phân biệt mức ảnh hưởng của edge: một backend ALB trong nhóm 10 backend không có cùng rủi ro với RDS duy nhất; một SLS Logstore phục vụ audit khác với thành phần đồng bộ của đường checkout. **Đồ thị đưa ra tập ứng viên chịu ảnh hưởng**, không tự đưa ra quyết định thay đổi mà không cần người review.
+In production, the algorithm must distinguish edge severity: one ALB backend out of 10 backends does not carry the same risk as a single RDS instance; an SLS Logstore used for auditing differs from a synchronous component on the checkout path. **The graph outputs candidate impacted nodes**, not an automated change decision without human review.
 
-### 9.3. Ma trận thay đổi phổ biến
+### 9.3. Common change matrix
 
-| Đối tượng dự kiến thay đổi | Bản đồ cần đi qua | Rủi ro/điều kiện kiểm tra | Smoke test sau thay đổi |
+| Planned change target | Map path to traverse | Risks/checks | Post-change smoke test |
 | --- | --- | --- | --- |
-| **Security Group** | Rule → ENI/ECS/ACK node hoặc backend → application | Mất kết nối giữa ALB, Pod, RDS, egress; thay đổi quyền truy cập | API health từ ALB; DB connection; endpoint quan trọng |
-| **vSwitch/VPC route** | Route → subnet/vSwitch → instances/ENIs → workloads | Mất đường tới RDS, OSS private endpoint, đối tác, NAT | Network reachability và luồng người dùng thật |
-| **ALB server group** | ALB listener → rules → targets → ACK/ECS workload | Backend bị thiếu, weights sai, connection draining | 2xx/5xx, latency, tỷ lệ traffic backend |
-| **ACK cluster/nodes** | Cluster → node pools → workloads/PVC → services | Thiếu capacity, pod eviction, zone failure | Ready/Available replicas, ingress và synthetic tests |
-| **RDS** | DB → Java services, reporting jobs, batch/consumers | Schema/connection fail, failover, lag, dữ liệu/backup | Đọc/ghi giao dịch mẫu, migration checks, RPO/RTO |
-| **OSS bucket/policy** | Bucket → uploader, downloader, backup, CDN/app links | Access denied hoặc public exposure, dữ liệu thiếu | Upload/download được phép, kiểm tra quyền |
-| **RAM role/permission** | Role → service/workload/action API | Permission denied trên đường chạy CI/CD hoặc ứng dụng | STS/SDK gọi API cần thiết; audit event |
-| **Message topic/queue** | Producer/consumer → topic → downstream | Backlog, mất event, consumer schema không tương thích | Publish/consume, DLQ, lag, idempotency |
-| **EIP/NAT** | Public egress → VPC/subnets → jobs/services | Egress mất hoặc IP nguồn thay đổi làm đối tác từ chối | Kết nối đối tác, DNS/HTTPS và quota |
+| **Security Group** | Rule → ENI/ECS/ACK node or backend → application | Broken connectivity between ALB, Pod, RDS, egress; altered access scope | API health via ALB; DB connections; critical endpoints |
+| **vSwitch/VPC route** | Route → subnet/vSwitch → instances/ENIs → workloads | Lost path to RDS, OSS private endpoint, partners, NAT | Network reachability and real user flows |
+| **ALB server group** | ALB listener → rules → targets → ACK/ECS workload | Missing backends, wrong weights, connection draining | 2xx/5xx, latency, backend traffic distribution |
+| **ACK cluster/nodes** | Cluster → node pools → workloads/PVC → services | Insufficient capacity, pod eviction, zone failure | Ready/Available replicas, ingress, and synthetic tests |
+| **RDS** | DB → Java services, reporting jobs, batches/consumers | Schema/connection failure, failover, lag, data/backup | Sample transaction read/write, migration checks, RPO/RTO |
+| **OSS bucket/policy** | Bucket → uploaders, downloaders, backups, CDN/app links | Access denied or public exposure, missing objects | Authorized upload/download, permission verification |
+| **RAM role/permission** | Role → service/workload/API actions | Permission denied on CI/CD or application runtime paths | STS/SDK calls to required APIs; audit events |
+| **Message topic/queue** | Producer/consumer → topic → downstream | Backlog, lost events, incompatible consumer schema | Publish/consume, DLQ, lag, idempotency |
+| **EIP/NAT** | Public egress → VPC/subnets → jobs/services | Lost egress or changed source IP rejected by partners | Partner connectivity, DNS/HTTPS, and quotas |
 
-Đối với mỗi change ticket, thêm các edge chưa được instrument như "nhà cung cấp chỉ whitelist một egress IP" và đánh dấu **manual dependency**. Đừng ẩn những quan hệ này chỉ vì Resource Center/ARMS không tự thu thập.
+For every change ticket, add uninstrumented edges such as "vendor whitelists only one egress IP" and tag them as **manual dependency**. Never omit these relationships just because Resource Center/ARMS cannot auto-discover them.
 
-### 9.4. Kịch bản thay đổi có nhiều phụ thuộc
+### 9.4. Multi-dependency change scenario
 
-Yêu cầu: "Thu hồi một Security Group rule đang mở cổng TCP 3306 giữa application và database".
+Request: "Revoke a Security Group rule currently allowing TCP port 3306 between application and database".
 
-- Inventory xác định đúng `sg-...`, account, region, ngày sửa gần nhất và team owner.
-- Quan hệ cloud cho biết Security Group gắn với ECS/ENI nào; cần đối chiếu **chiều inbound/outbound**, protocol, CIDR và effective network policy.
-- Dependency map cho thấy `orders-api` cần kết nối JDBC tới RDS, nhưng không chắc rule được sửa chính là rule hiện đang cho phép đường đi; phải kiểm chứng thực tế.
-- Nếu đây là rule duy nhất cho traffic hợp lệ, xóa có thể gây lỗi checkout. Người review xác minh connection alternative, tạo rule thay thế có phạm vi tối thiểu trước khi bỏ rule cũ.
-- Sau triển khai, kiểm tra synthetic order, JDBC connection pool, ALB 5xx và logs. Khi dấu hiệu xấu xuất hiện, áp dụng rollback network theo change ticket và quy trình quyền phù hợp.
+- Inventory identifies the exact `sg-...`, account, region, last modified date, and owning team.
+- Cloud relationships show which ECS/ENIs attach to the Security Group; check **inbound/outbound direction**, protocol, CIDR, and effective network policy.
+- The dependency map shows `orders-api` requires JDBC connectivity to RDS, though it may not confirm whether the targeted rule is the exact rule permitting traffic; verify in reality.
+- If it is the sole rule permitting legitimate traffic, deleting it can break checkout. Reviewers verify alternative connections and create a least-privilege replacement rule before removing the old one.
+- After deployment, verify synthetic orders, JDBC connection pools, ALB 5xx, and logs. If degradation appears, execute the network rollback per the change ticket and authorized access procedure.
 
-Tác động ở đây không được suy ra từ "Security Group nằm cùng resource group với RDS" mà từ **quan hệ gắn resource + chính sách mạng hiệu lực + phụ thuộc ứng dụng**.
+Here, impact is not inferred from "the Security Group shares a resource group with RDS", but from **resource attachment + effective network policy + application dependency**.
 
-## 10. Sử dụng inventory để điều tra sự cố
+## 10. Using inventory to investigate incidents
 
-### 10.1. Từ triệu chứng tới upstream dependency
+### 10.1. From symptom to upstream dependency
 
-Ví dụ lúc 13:05 `orders-api` tăng HTTP 5xx và timeouts. Quy trình:
+Suppose at 13:05 `orders-api` sees a spike in HTTP 5xx and timeouts. Procedure:
 
-1. Từ alert lấy `service=orders-api`, environment, account/region, release ID.
-2. Tìm node service trong CMDB và duyệt các edge `DEPENDS_ON` tới RDS, message queue, auth-api, network route.
-3. Đối chiếu biểu đồ ARMS Application Topology/traces: timeouts nằm trên DB call, external API hay nội bộ?
-4. Tìm `CHANGE_EVENT`/ActionTrail/Cloud Config timeline trong 30 phút trước khi lỗi bắt đầu: RDS parameter, Security Group, deployment hoặc ALB route nào đã thay đổi?
-5. Kiểm tra phạm vi: cùng dependency dùng bởi ứng dụng khác có lỗi không, và chúng có cùng account/zone/network path?
-6. Tạo incident có giả thuyết và bằng chứng; ưu tiên khôi phục đường phục vụ khách hàng, không đồng nhất "gần nhau về thời gian" với quan hệ nhân quả.
-7. Sau sự cố, cập nhật dependency map nếu phát hiện kết nối chưa có hoặc edge trước đó đã lỗi thời.
+1. Extract `service=orders-api`, environment, account/region, and release ID from the alert.
+2. Locate the service node in CMDB and traverse `DEPENDS_ON` edges to RDS, message queue, auth-api, and network routes.
+3. Cross-check ARMS Application Topology/traces: are timeouts on DB calls, external APIs, or internal logic?
+4. Search `CHANGE_EVENT`/ActionTrail/Cloud Config timelines in the 30 minutes preceding the errors: did any RDS parameter, Security Group, deployment, or ALB route change?
+5. Check blast radius: are other applications sharing the same dependency failing, and do they share the same account/zone/network path?
+6. Open an incident with hypotheses and evidence; prioritize restoring customer traffic, without equating "close in time" with causation.
+7. After the incident, update the dependency map if an undocumented connection was found or an existing edge proved stale.
 
-### 10.2. Timeline thay đổi cần lưu
+### 10.2. Change timeline to store
 
 ~~~json
 {
@@ -579,90 +579,90 @@ Ví dụ lúc 13:05 `orders-api` tăng HTTP 5xx và timeouts. Quy trình:
 }
 ~~~
 
-Đây là **phiếu thay đổi chuẩn hóa nội bộ**, không phải event JSON trực tiếp của ActionTrail hay API ROS. Với resource bị replace, ghi cả ID trước/sau và liên kết `REPLACED_BY`. Với thay đổi không nằm trong quy trình (out-of-band), vẫn tạo change record sau khi phát hiện để có lịch sử điều tra.
+This is an **internal standardized change record**, not raw ActionTrail or ROS API JSON. For replaced resources, record both before/after IDs and link `REPLACED_BY`. For out-of-band changes, still create a post-discovery change record to preserve investigation history.
 
-### 10.3. Runbook "tìm chủ sở hữu khi resource lỗi"
+### 10.3. Runbook: "find the owner when a resource fails"
 
-- Tra asset key từ ID chính xác trong alert/log.
-- Tìm owner từ CMDB canonical service; nếu thiếu, dùng tags, resource group, ROS/Terraform state, last actor trong ActionTrail và cost center làm **gợi ý**, không tự coi một người thao tác gần nhất là owner.
-- Từ edge `MANAGED_BY` tìm stack/IaC repository có quyền thay đổi.
-- Từ edge `IMPLEMENTS` biết business service bị ảnh hưởng và kênh giao tiếp nội bộ.
-- Nếu `owner_team` thiếu/xung đột, gán nhóm quản trị trung tâm và tạo task xác nhận. Không trì hoãn ứng phó P0 vì thiếu tag owner.
+- Look up the exact asset key from the ID in the alert/log.
+- Look up the owner from the canonical CMDB service; if missing, use tags, resource groups, ROS/Terraform state, the latest ActionTrail actor, and cost center as **hints**, rather than treating the most recent operator as the permanent owner.
+- Follow `MANAGED_BY` edges to find the authorized stack/IaC repository for changes.
+- Follow `IMPLEMENTS` edges to identify impacted business services and internal communication channels.
+- If `owner_team` is missing or conflicting, assign a central governance group and open a confirmation task. Never delay P0 response because an owner tag is missing.
 
-## 11. Dùng dependency map cho chi phí và vòng đời tài nguyên
+## 11. Using the dependency map for cost and resource lifecycle
 
-Inventory là nền tảng FinOps nếu kết nối resource identity với tài khoản, tags, cost center và service usage. Tuy nhiên **không thấy request trong 24 giờ không chứng minh resource có thể xóa**: backup, DR, batch hằng tháng, tài nguyên dự phòng và mục tiêu compliance có thể ít traffic.
+An inventory forms the foundation of FinOps when connecting resource identity to accounts, tags, cost centers, and service usage. However, **zero requests in 24 hours does not prove a resource can be deleted**: backups, DR, monthly batches, standby capacity, and compliance archives naturally see sparse traffic.
 
-### 11.1. Dấu hiệu tài nguyên cần review
+### 11.1. Signals of resources needing review
 
-| Dấu hiệu | Dữ liệu cần thêm | Hành động thích hợp |
+| Signal | Additional data needed | Appropriate action |
 | --- | --- | --- |
-| EIP không gắn resource trong khoảng thời gian dài | Resource Center/Service API, contract, dự phòng | Owner xác nhận trước khi release |
-| ECS stopped lâu ngày | Billing, disk snapshots, mục đích DR, IAM | Xem lưu trữ vẫn phát phí; review lifecycle |
-| Disk unattached | Owner, backup, dữ liệu nhạy cảm, ngày tách | Có thể snapshot/archive rồi xử lý theo policy |
-| ALB có backend không healthy hoặc không traffic | Listener rules, kế hoạch blue/green, failover | Tìm service owner và đánh giá từng rule |
-| Bucket OSS có dữ liệu cũ | Retention/legal hold, data class, consumer batch | Áp lifecycle/storage class phù hợp; không xóa vội |
-| RDS ít kết nối | Job chạy theo kỳ, standby, RTO/RPO, hệ báo cáo | Kiểm tra giá trị nghiệp vụ, backup và lịch truy cập |
-| Pod/Service không nhận request | CronJob, asynchronous consumer, staging preview | Xác minh mục tiêu workload và expected traffic |
-| Resource không có tag owner | IaC repo, history, service graph, business catalog | Tạo ticket gán owner và cost center |
+| EIP unattached for an extended period | Resource Center/Service API, contracts, reserved use | Owner confirms before releasing |
+| ECS stopped long-term | Billing, disk snapshots, DR purpose, IAM | Note storage still incurs cost; review lifecycle |
+| Unattached disk | Owner, backups, sensitive data, detach date | Snapshot/archive then handle per policy |
+| ALB with unhealthy or zero-traffic backends | Listener rules, blue/green plans, failover | Locate service owner and evaluate each rule |
+| OSS bucket with old data | Retention/legal hold, data class, batch consumers | Apply lifecycle/storage class; do not delete hastily |
+| RDS with low connections | Periodic jobs, standby, RTO/RPO, reporting systems | Verify business value, backups, and access schedule |
+| Pod/Service receiving no requests | CronJob, asynchronous consumer, staging preview | Verify workload purpose and expected traffic |
+| Resource missing owner tag | IaC repo, history, service graph, business catalog | Create ticket to assign owner and cost center |
 
-### 11.2. Lifecycle review có phê duyệt
+### 11.2. Approved lifecycle review
 
-1. Mark `candidate_for_review`; lưu bằng chứng chi phí/usage/graph và chủ sở hữu dự kiến.
-2. Owner xác nhận resource không còn dependency hoặc sẽ có phương án thay thế.
-3. Duyệt đường **reverse dependencies** đến các business services, cả quan hệ không quan sát được qua traffic thường ngày.
-4. Chuẩn bị backup/export, giữ retention, phục hồi, IAM và DNS/route/secret changes nếu có.
-5. Chuyển `active → decommissioning` với thời gian quan sát/thông báo.
-6. Thực hiện disable hoặc cắt traffic an toàn nếu phù hợp, theo dõi phản ứng.
-7. Release/xóa tài nguyên ở **dịch vụ sở hữu** hoặc qua IaC source of truth, xác nhận không còn phát phí và đóng lịch sử graph.
-8. Cập nhật CMDB `retired/deleted-confirmed`; giữ lại event và cost record theo policy.
+1. Mark `candidate_for_review`; attach cost/usage/graph evidence and candidate owner.
+2. Owner confirms the resource has no remaining dependencies or provides a migration/replacement plan.
+3. Traverse **reverse dependencies** to business services, including dependencies invisible in daily request traffic.
+4. Prepare backups/exports, preserve retention, and plan recovery, IAM, and DNS/route/secret updates if needed.
+5. Transition `active → decommissioning` with a notification/observation window.
+6. Safely disable or cut traffic where appropriate and monitor for reactions.
+7. Release/delete the resource in the **owning service** or via the IaC source of truth, verify billing stops, and close graph history.
+8. Update CMDB to `retired/deleted-confirmed`; retain events and cost records per policy.
 
-Không thực hiện bulk delete từ một bảng "không có edge" khi graph chưa đo được coverage. Một resource không có cạnh vì thiếu quyền ARMS/Cloud Config nguy hiểm hơn một resource thực sự không có consumer.
+Never bulk-delete from a "zero-edge" table before measuring graph coverage. A resource showing zero edges due to missing ARMS/Cloud Config permissions is far more dangerous than one genuinely lacking consumers.
 
-## 12. Chất lượng inventory và độ tin cậy của đồ thị
+## 12. Inventory quality and graph reliability
 
-### 12.1. Định nghĩa chỉ số đo được
+### 12.1. Defining measurable metrics
 
-| Chỉ số | Công thức/định nghĩa | Cách sử dụng |
+| Metric | Formula/definition | Usage |
 | --- | --- | --- |
-| **Discovery coverage** | Số resource thuộc scope được phát hiện / tổng số resource theo nguồn đối chiếu đáng tin | Phát hiện API/resource type/region bị bỏ sót |
-| **Ownership coverage** | Số active CI có owner được xác minh / tổng active CI | Xác định backlog gắn owner |
-| **Tag compliance** | Số resource tuân thủ bộ tag trong loại hỗ trợ / tổng resource trong scope | Đánh giá hiệu quả Tag Policy |
-| **Freshness** | Thời gian từ lần quan sát thành công gần nhất | Giám sát nguồn/pipeline trễ |
-| **Edge provenance coverage** | Số edge có nguồn+evidence+timestamp / tổng edge | Tránh graph chỉ có quan hệ suy đoán |
-| **Critical dependency coverage** | Số service tier-1 có dependencies được review / tổng service tier-1 | Ưu tiên đánh giá nguồn ảnh hưởng lớn |
-| **Change-link coverage** | Số change được liên kết tới asset keys / tổng change hợp lệ | Đo mức dùng CMDB trong change management |
-| **Orphan candidate review rate** | Số resource nghi không dùng đã được owner review / số resource nghi không dùng | Không biến nghi ngờ thành xóa tự động |
-| **False dependency rate** | Số edge sai được phát hiện qua review / tổng edge đã review | Phân tích chất lượng thuật toán tương quan |
-| **Incident impact accuracy** | % incident có tập service ảnh hưởng dự báo tương đối đúng | Hiệu chỉnh reverse traversal và context |
+| **Discovery coverage** | In-scope discovered resources / total resources from trusted reference sources | Detect omitted APIs, resource types, or regions |
+| **Ownership coverage** | Active CIs with verified owner / total active CIs | Track owner assignment backlog |
+| **Tag compliance** | Compliant tagged resources of supported types / total in-scope resources | Evaluate Tag Policy effectiveness |
+| **Freshness** | Time since last successful observation | Monitor source/pipeline lag |
+| **Edge provenance coverage** | Edges with source+evidence+timestamp / total edges | Prevent graphs built on guesswork |
+| **Critical dependency coverage** | Tier-1 services with reviewed dependencies / total Tier-1 services | Prioritize high-impact dependency reviews |
+| **Change-link coverage** | Changes linked to asset keys / total valid changes | Measure CMDB adoption in change management |
+| **Orphan candidate review rate** | Suspected unused resources reviewed by owners / total suspected unused | Prevent suspicion from turning into auto-deletion |
+| **False dependency rate** | Incorrect edges found during review / total reviewed edges | Evaluate correlation algorithm quality |
+| **Incident impact accuracy** | % of incidents where predicted impacted services matched reality | Calibrate reverse traversal and context |
 
-Các mẫu số phải giải thích rõ **scope và nguồn đối chiếu**. Không thể báo "100% coverage" nếu chưa đưa account/region/subscription hoặc loại resource chưa hỗ trợ vào danh mục gap. Với cloud resources chạy ngắn hạn, cân nhắc đo tại **cấp workload** hoặc snapshot theo thời gian thay vì yêu cầu từng Pod phải có owner thủ công.
+Denominators must clearly state **scope and reference sources**. You cannot report "100% coverage" if unpermitted accounts/regions/subscriptions or unsupported resource types are omitted from the gap catalog. For short-lived cloud resources, measure ownership at the **workload level** or via periodic snapshots rather than requiring manual owners per Pod.
 
-### 12.2. Kiểm thử graph
+### 12.2. Testing the graph
 
-**Kiểm thử cấu trúc:**
+**Structural checks:**
 
-- Không có hai node active cùng asset key.
-- Một edge phải tham chiếu tới hai node hợp lệ, hoặc có trạng thái `unresolved_external_endpoint` với giải thích.
-- Không có node production thiếu account/region/type/owner critical trừ khi đã gắn finding có SLA.
-- Không có edge trỏ tới resource đã delete mà chưa có `valid_to` hoặc quy định legacy dependency.
-- Các relation types tuân thủ chiều đã thống nhất; `DEPENDS_ON` không tự đồng nhất với `OWNED_BY`.
-- Edge quan trọng có nguồn, thời điểm và người review.
+- No two active nodes share the same asset key.
+- Every edge references two valid nodes, or carries an `unresolved_external_endpoint` state with an explanation.
+- No production node lacks critical account/region/type/owner fields unless an SLA-tracked finding is open.
+- No active edge points to a deleted resource without `valid_to` or an explicit legacy dependency rule.
+- Relation types follow agreed directionality; `DEPENDS_ON` is never conflated with `OWNED_BY`.
+- Critical edges carry source, timestamp, and reviewer.
 
-**Kiểm thử nghiệp vụ:**
+**Business checks:**
 
-- Đội orders xác nhận đường checkout có ALB, ACK, RDS và dependency cần thiết.
-- Trong một sự cố DB giả lập, reverse traversal tìm đúng các services đang sử dụng DB.
-- Thay đổi backend ALB ít traffic không bị đánh giá như thay RDS duy nhất nếu có khả năng dự phòng.
-- Một service mới được deploy và có traffic sẽ được gán vào graph trong freshness SLO.
-- Một resource đã bị xóa thật được đánh dấu deleted và không biến mất khỏi audit history.
+- The orders team confirms the checkout path includes ALB, ACK, RDS, and expected dependencies.
+- In a simulated DB outage, reverse traversal accurately identifies all consuming services.
+- Changing one low-traffic ALB backend is not scored identically to changing a single RDS instance when redundancy exists.
+- A newly deployed service with live traffic appears in the graph within the freshness SLO.
+- A genuinely deleted resource is marked deleted without disappearing from audit history.
 
-### 12.3. Lập danh mục nguồn thiếu và độ trễ
+### 12.3. Cataloging missing sources and latency
 
-Một bảng `coverage gaps` cần nêu:
+A `coverage gaps` record should capture:
 
 ~~~yaml
-# Ví dụ metadata quản trị; không phải cấu hình native của Alibaba Cloud.
+# Example governance metadata; not native Alibaba Cloud configuration.
 scope: commerce-production
 snapshot_at: "2026-11-29T06:00:00Z"
 sources:
@@ -682,134 +682,133 @@ completeness: incomplete
 do_not_auto_delete_missing_resources: true
 ~~~
 
-Đây là file mô tả nội bộ dùng trong thực hành; không phải format API của Resource Center/Cloud Config. **Một scan incomplete phải giữ cảnh báo coverage gap**, không được xử lý các tài nguyên không thấy thành "deleted".
+This is an internal descriptive file used in practice, not a Resource Center/Cloud Config API format. **An incomplete scan must retain the coverage gap warning** and must never treat unobserved resources as "deleted".
 
-## 13. Bảo mật, phân quyền và chi phí của inventory/CMDB
+## 13. Security, access control, and cost of inventory/CMDB
 
-Inventory tập trung có thể tiết lộ cấu trúc VPC, endpoint nội bộ, quyền RAM, nhóm máy chạy ứng dụng, chủ sở hữu và dữ liệu nhạy cảm. Vì vậy bản đồ quan hệ cũng cần cơ chế bảo vệ.
+A centralized inventory can expose VPC layouts, internal endpoints, RAM permissions, application host groups, owners, and sensitive metadata. The dependency map therefore requires protection controls.
 
-1. **Least privilege:** Dùng RAM roles/STS và quyền chỉ đọc cho các API inventory; phân quyền theo account, region, loại resource. Tách người thu thập, người sửa metadata, người duyệt deletion và người xem thông tin bảo mật.
-2. **Dữ liệu nhạy cảm:** Không lưu password, AccessKey, connection string kèm credential, secret value, private key hoặc raw request body trong graph. Dùng resource reference và liên kết tới hệ quản lý bí mật.
-3. **Phân quyền hiển thị:** Đội ứng dụng xem phạm vi dịch vụ mình quản lý, SRE xem topology cần cho incident, security kiểm tra exposed paths, Finance xem cost center. Với cross-account cần chấp thuận và audit.
-4. **Độ tin cậy nguồn:** Chỉ tin resource API theo quyền chính thức; kiểm tra JSON schema, pagination và rate limits. Không cho một tệp owner-contributed ghi đè field nhạy cảm như RAM policy thực tế.
-5. **Audit thay đổi CMDB:** Ai sửa owner, criticality, relation type, confidence hay quyết định "safe to delete" phải có history và approval phù hợp.
-6. **Retention:** Giữ lịch sử node/edge đủ cho điều tra change, nhưng đặt TTL cho raw telemetry/trace chứa dữ liệu cá nhân và dữ liệu hiển thị không cần thiết.
-7. **Chi phí thu thập:** Resource Center/Cloud Config/ARMS, API calls, SLS, graph store, lưu ảnh chụp và các công cụ đồng bộ có chính sách phí khác nhau. Đo trước ingestion volume và storage retention.
-8. **Giới hạn tải:** Full scan cần pagination, concurrency/rate limit, exponential backoff, retry có giới hạn; tránh tự tạo API throttling hoặc làm tăng chi phí observability.
-9. **Chống tác động vô tình:** Chạy inventory ở chế độ **read-only**; chức năng delete/modify tài nguyên phải đi qua quy trình thay đổi riêng, không gắn nút xóa trực tiếp vào đồ thị cho người xem.
-10. **Sự cố hệ CMDB:** Nếu graph store lỗi, vẫn có thể tra console Resource Center/Cloud Config/ActionTrail; thiết kế backup dữ liệu và export gần đây, tránh phụ thuộc độc nhất vào CMDB khi incident.
+1. **Least privilege:** Use RAM roles/STS and read-only permissions for inventory APIs; scope by account, region, and resource type. Separate collectors, metadata editors, deletion approvers, and security viewers.
+2. **Sensitive data:** Never store passwords, AccessKeys, connection strings containing credentials, secret values, private keys, or raw request bodies in the graph. Store resource references and links to secret management systems.
+3. **Visibility controls:** App teams view their owned service scope, SREs view topology needed for incidents, security inspects exposed paths, and Finance views cost centers. Cross-account access requires approval and auditing.
+4. **Source trust:** Trust official resource APIs under authorized permissions; validate JSON schemas, pagination, and rate limits. Never allow an owner-contributed file to overwrite sensitive fields such as actual RAM policies.
+5. **CMDB change auditing:** Edits to owner, criticality, relation type, confidence, or "safe to delete" decisions require audit history and appropriate approval.
+6. **Retention:** Retain node/edge history long enough for change investigations, while setting TTLs on raw telemetry/traces containing personal data or unnecessary payload details.
+7. **Collection costs:** Resource Center/Cloud Config/ARMS, API calls, SLS, graph stores, snapshots, and sync tooling each have different pricing models. Estimate ingestion volume and storage retention beforehand.
+8. **Load limits:** Full scans need pagination, concurrency/rate limits, exponential backoff, and bounded retries; avoid self-inflicted API throttling or inflated observability costs.
+9. **Prevent accidental impact:** Run inventory pipelines in **read-only** mode; resource delete/modify operations must pass through separate change workflows rather than attaching direct delete buttons to graph viewers.
+10. **CMDB outage resilience:** If the graph store goes down, responders must still be able to query Resource Center/Cloud Config/ActionTrail consoles; maintain data backups and recent exports instead of relying solely on the CMDB during incidents.
 
-## 14. Lộ trình triển khai inventory cho một nhóm phát triển
+## 14. Phased inventory rollout roadmap for an engineering team
 
-Không nhất thiết mua/triển khai graph database ngay từ ngày đầu. Một kế hoạch nhiều giai đoạn có thể đánh giá được:
+You do not need to buy or deploy a graph database on day one. A phased, verifiable plan works well:
 
-| Giai đoạn | Phạm vi | Output | Điểm kiểm chứng |
+| Phase | Scope | Output | Verification gate |
 | --- | --- | --- | --- |
-| **1. Scope & ownership** | Account/region, tier-1 services, owner, tag chuẩn | Danh sách scope và service catalog | Không có account quan trọng bị bỏ sót |
-| **2. Resource discovery** | Resource Center, Cloud Config, API read-only | Snapshot inventory chuẩn hóa | IDs đúng, tags/owners đủ, có freshness |
-| **3. Cloud relationships** | VPC/vSwitch/ECS/ACK/ALB/RDS/OSS | Các edge hạ tầng có chứng cứ | Quan hệ phù hợp console/API nguồn |
-| **4. Application dependencies** | ARMS tracing, GitOps/IaC, owner review | Edge calls/reads/writes/implements | Đường đặt hàng và báo cáo được xác nhận |
-| **5. Change & incident integration** | ActionTrail, change tickets, alerts | Impact preview và incident context | Diễn tập thay DB/SG tìm đúng business impact |
-| **6. Continuous governance** | Scan schedule, tag policy, quality dashboard | SLA cho freshness, owner và edge coverage | Không tạo delete false positive do nguồn thiếu |
+| **1. Scope & ownership** | Accounts/regions, tier-1 services, owners, tag standards | Scope list and service catalog | No critical account omitted |
+| **2. Resource discovery** | Resource Center, Cloud Config, read-only APIs | Normalized inventory snapshot | Accurate IDs, tags/owners populated, freshness tracked |
+| **3. Cloud relationships** | VPC/vSwitch/ECS/ACK/ALB/RDS/OSS | Evidence-backed infrastructure edges | Relationships match source console/APIs |
+| **4. Application dependencies** | ARMS tracing, GitOps/IaC, owner reviews | `CALLS`/`READS`/`WRITES`/`IMPLEMENTS` edges | Order placement and reporting paths verified |
+| **5. Change & incident integration** | ActionTrail, change tickets, alerts | Impact preview and incident context | DB/SG change drills identify true business impact |
+| **6. Continuous governance** | Scan schedules, tag policies, quality dashboard | SLAs for freshness, ownership, and edge coverage | Zero deletion false positives from missing sources |
 
-Trong mỗi giai đoạn, nên **tập trung dịch vụ quan trọng trước**, sau đó mở rộng. Một graph chính xác của checkout, payments và database có ích hơn một biểu đồ đẹp bao quát toàn bộ cloud nhưng các cạnh chỉ suy từ tên.
+Within each phase, **prioritize critical services first**, then expand. An accurate graph covering checkout, payments, and databases is far more valuable than a pretty diagram spanning the entire cloud with edges guessed from resource names.
 
-## 15. Bài thực hành: inventory và dependency map cho orders-api
+## 15. Hands-on exercise: inventory and dependency map for orders-api
 
-**Đề bài:** Trong một Alibaba Cloud account thử nghiệm hoặc bộ dữ liệu giả, xây inventory cho một hệ thống có VPC, vSwitch, Security Group, ACK/ECS, ALB, RDS và OSS. Thêm một service Java `orders-api` cùng một luồng nghiệp vụ "Đặt hàng". Nếu không có quyền truy cập cloud, sử dụng JSON mẫu, sơ đồ và giả lập dữ liệu, ghi rõ bước nào không thể xác minh trên nền tảng thật.
+**Prompt:** In an Alibaba Cloud sandbox account or with simulated datasets, build an inventory for a system containing a VPC, vSwitches, Security Group, ACK/ECS, ALB, RDS, and OSS. Add a Java service `orders-api` and a business flow "Place order". If cloud access is unavailable, use sample JSON, diagrams, and simulated data, clearly noting which steps could not be verified on the live platform.
 
-### 15.1. Chuẩn bị
+### 15.1. Preparation
 
-1. Xác định phạm vi `environment=staging`, một account và một region; ghi thời điểm snapshot.
-2. Lập danh sách thành phần: VPC, 2 vSwitch, Security Group, 1 ALB, ACK cluster và Deployment, RDS, OSS bucket, 1 service business và 1 team owner.
-3. Định nghĩa 8–10 field bắt buộc trong node và 6–8 field trong edge: identity, relation type, nguồn, last seen, confidence, owner.
-4. Đặt giả định về network và ứng dụng; phân biệt "quan sát trên cloud" với "khai báo bởi owner".
+1. Define scope `environment=staging`, one account, and one region; record the snapshot timestamp.
+2. List components: VPC, 2 vSwitches, Security Group, 1 ALB, ACK cluster and Deployment, RDS, OSS bucket, 1 business service, and 1 owning team.
+3. Define 8–10 required node fields and 6–8 edge fields: identity, relation type, source, last seen, confidence, owner.
+4. State network and application assumptions; separate "observed in cloud" from "declared by owner".
 
-### 15.2. Thực hiện
+### 15.2. Execution
 
-**Bước A — Thu thập danh sách.** Mở Resource Center, tìm theo account/region/resource type và xuất kết quả; kiểm tra Cloud Config Global Resources nếu đã kích hoạt. Đánh dấu loại resource không hỗ trợ/không tìm được. Với dữ liệu giả, tạo một CSV/JSON chứa 10–20 node và source/timestamp.
+**Step A — Collect the list.** Open Resource Center, search by account/region/resource type, and export results; check Cloud Config Global Resources if enabled. Flag unsupported or unfound resource types. For simulated data, create a CSV/JSON containing 10–20 nodes with source and timestamp.
 
-**Bước B — Gắn owner và tag.** Đối chiếu `environment`, `application`, `owner_team`, `cost_center`; cố ý tạo hai resource thiếu tag owner và một resource có owner xung đột để kiểm tra quy trình triage.
+**Step B — Assign owners and tags.** Reconcile `environment`, `application`, `owner_team`, and `cost_center`; intentionally seed two resources missing owner tags and one resource with conflicting owners to test the triage workflow.
 
-**Bước C — Tạo edge hạ tầng.** Từ Resource Center/Cloud Config Related Resources hoặc API dịch vụ, nối vSwitch→VPC, workload→cluster và ALB→backend theo cấu hình được xác nhận. Ghi `source` và `confidence`.
+**Step C — Create infrastructure edges.** From Resource Center/Cloud Config Related Resources or service APIs, link vSwitch→VPC, workload→cluster, and ALB→backend per confirmed configuration. Record `source` and `confidence`.
 
-**Bước D — Tạo edge ứng dụng.** Dùng ARMS Application Topology/traces hoặc tài liệu ứng dụng để nối `orders-api`→RDS/OSS/message queue; đánh dấu `declared` nếu chưa quan sát traffic.
+**Step D — Create application edges.** Use ARMS Application Topology/traces or application docs to connect `orders-api`→RDS/OSS/message queue; mark `declared` if live traffic has not been observed.
 
-**Bước E — Vẽ dependency map.** Dùng Mermaid hoặc công cụ graph do nhóm chọn. Phân biệt mũi tên "gọi/phụ thuộc" với "chạy trên/được sở hữu" bằng loại quan hệ; đảm bảo click/định danh node có thể tra inventory.
+**Step E — Draw the dependency map.** Use Mermaid or a team-chosen graph tool. Distinguish "calls/depends on" arrows from "runs on/owned by" via relation types; ensure clicking or inspecting node IDs resolves back to the inventory.
 
-**Bước F — Đánh giá một thay đổi.** Giả định update Security Group của database hoặc thay RDS instance. Đi từ resource đích qua **reverse dependencies** đến `orders-api` và "Đặt hàng", ghi danh sách team cần thông báo, kiểm thử cần chạy và rollback plan.
+**Step F — Assess a change.** Simulate updating the database Security Group or replacing the RDS instance. Traverse **reverse dependencies** from the target resource to `orders-api` and "Place order", listing teams to notify, tests to run, and the rollback plan.
 
-**Bước G — Kiểm tra drift.** Cho thay đổi giả định một route/SG rule ngoài IaC; so Cloud Config timeline hoặc JSON snapshots trước/sau, ghi affected edges và sửa source of truth sau review.
+**Step G — Check drift.** Simulate an out-of-IaC route/SG rule change; compare Cloud Config timeline or before/after JSON snapshots, list affected edges, and reconcile the source of truth after review.
 
-**Bước H — Kiểm tra chất lượng.** Xóa một nguồn khỏi tập dữ liệu đầu vào mô phỏng lỗi quyền, chạy đồng bộ; xác minh pipeline báo `incomplete` và **không** tự đánh dấu resource còn sống là deleted.
+**Step H — Check quality.** Remove one source from the input dataset to simulate a permission error and run sync; verify the pipeline reports `incomplete` and **does not** mark live resources as deleted.
 
-**Bước I — Chi phí/vòng đời.** Thêm một EIP/disk "có vẻ không sử dụng"; phân tích dependency và owner trước khi đề xuất cleanup. Không xóa tài nguyên thật khi chưa có phê duyệt.
+**Step I — Cost/lifecycle.** Add an "apparently unused" EIP/disk; analyze dependencies and ownership before proposing cleanup. Never delete live resources without approval.
 
-### 15.3. Ma trận kiểm thử
+### 15.3. Test matrix
 
-| Test | Tình huống | Kết quả mong đợi |
+| Test | Scenario | Expected outcome |
 | --- | --- | --- |
-| T01 | Hai resource cùng name ở hai account | Hai asset keys khác nhau |
-| T02 | Resource đổi tên nhưng ID không đổi | Không tạo node mới |
-| T03 | Resource bị replace và ID vật lý thay | Có node mới và edge lịch sử `REPLACED_BY` |
-| T04 | Một vSwitch gắn VPC | Có edge hạ tầng đúng chiều và evidence |
-| T05 | orders-api gọi RDS | Edge `DEPENDS_ON`, reverse traversal tới business service |
-| T06 | ARMS không có traffic trong một giờ | Edge không bị xóa nếu chưa xác minh |
-| T07 | Resource thiếu owner/cost center | Task cần gán owner, không tự đánh dấu unused |
-| T08 | API scan thiếu một region do permission | Scan incomplete, không retire resource |
-| T09 | RDS thay đổi | Impact list chứa orders-api và "Đặt hàng" |
-| T10 | Resource ngoài scope Cloud Config | Có coverage gap, không tuyên bố không có drift |
-| T11 | Thay Security Group | Có link ActionTrail/change ticket và smoke tests |
-| T12 | Resource ứng viên cleanup | Owner approval và backup/retention check trước khi xóa |
+| T01 | Two resources share the same name across two accounts | Two distinct asset keys |
+| T02 | Resource is renamed while ID stays unchanged | No duplicate node created |
+| T03 | Resource is replaced and physical ID changes | New node created with historical `REPLACED_BY` edge |
+| T04 | A vSwitch attaches to a VPC | Properly directed infrastructure edge with evidence |
+| T05 | orders-api calls RDS | `DEPENDS_ON` edge; reverse traversal reaches business service |
+| T06 | ARMS sees zero traffic for one hour | Edge is not deleted without verification |
+| T07 | Resource missing owner/cost center | Owner assignment task created; not auto-marked unused |
+| T08 | API scan misses one region due to permissions | Scan marked incomplete; resources not retired |
+| T09 | RDS changes | Impact list includes orders-api and "Place order" |
+| T10 | Resource outside Cloud Config scope | Coverage gap recorded; not reported as drift-free |
+| T11 | Security Group changes | Linked to ActionTrail/change ticket and smoke tests |
+| T12 | Cleanup candidate resource | Owner approval and backup/retention checks before deletion |
 
-### 15.4. Tiêu chí nghiệm thu
+### 15.4. Acceptance criteria
 
-- Có ít nhất **10 resource/CI nodes** và **8 typed edges**, mỗi record có ID, account/region/scope, nguồn, thời gian quan sát.
-- Không có node active trùng khóa; tên trùng giữa account vẫn phân biệt đúng.
-- Có owner, service tier và business capability cho đường "Đặt hàng"; ghi rõ những trường thiếu và người chịu trách nhiệm.
-- Có dependency map thể hiện hạ tầng, runtime và nghiệp vụ; hiểu chiều dependency và reverse impact.
-- Thực hiện hai impact queries: đổi RDS và đổi Security Group; có điều kiện kiểm tra và rollback plan phù hợp.
-- Có ít nhất một **coverage gap** và một **stale edge** được phát hiện, không gây xóa nhầm.
-- Có báo cáo freshness, ownership coverage, số edge có evidence và tình trạng scan.
-- Kế hoạch dọn tài nguyên có business owner approval, kiểm tra retention và ước tính chi phí.
+- At least **10 resource/CI nodes** and **8 typed edges**, each record carrying ID, account/region/scope, source, and observation timestamp.
+- Zero active nodes with duplicate keys; identical names across accounts remain properly separated.
+- Owner, service tier, and business capability defined for the "Place order" path; missing fields and accountable owners explicitly documented.
+- Dependency map shows infrastructure, runtime, and business layers with clear dependency direction and reverse impact.
+- Two impact queries executed: changing RDS and changing Security Group, with appropriate verification checks and rollback plans.
+- At least one **coverage gap** and one **stale edge** detected without causing accidental deletion.
+- Quality report covers freshness, ownership coverage, edges with evidence, and scan status.
+- Resource cleanup plan includes business owner approval, retention verification, and cost estimate.
 
-## 16. Những sai lầm phổ biến
+## 16. Common pitfalls
 
-1. **Dùng tên resource làm ID duy nhất:** Cùng tên ở nhiều account/region gây ghi đè.
-2. **Chỉ xuất danh sách một lần:** Sau vài đợt autoscaling/rollout, inventory không còn chính xác.
-3. **Coi Resource Center là bản đồ nghiệp vụ đầy đủ:** Quan hệ ứng dụng/consumer chưa được xác nhận.
-4. **Suy dependency từ tags hoặc cùng VPC:** Có thể tạo false edges và đánh giá sai tác động.
-5. **Dùng Pod tạm làm CI chủ sở hữu dài hạn:** Pod được tạo và thay liên tục; cần ánh xạ về workload/service logic.
-6. **Bỏ qua account/region không có quyền:** Dashboard báo "đủ tài nguyên" trong khi mất một phần phạm vi.
-7. **Xóa node ngay lần đầu không tìm thấy:** API có thể timeout, thiếu quyền hoặc chưa đồng bộ.
-8. **Không có source/timestamp cho edge:** Không biết ai xác nhận và thông tin còn đúng không.
-9. **Xem trace không có nghĩa là không phụ thuộc:** Path không được instrument hoặc ít traffic có thể không xuất hiện.
-10. **Đồng nhất `MANAGED_BY` và `DEPENDS_ON`:** IaC ownership không phải request path.
-11. **Không phân biệt rủi ro read/write:** Một dependency write-critical khác với cache có fallback.
-12. **Không mô hình dependency dùng chung:** Thay VPC, shared RDS, NAT hay central auth có thể tác động nhiều service.
-13. **Coi Cloud Config có lịch sử trước khi kích hoạt:** Resource timeline có giới hạn phạm vi và thời gian.
-14. **Tự động xóa "resource không có edge":** Có thể là backup, DR, batch hoặc chỉ thiếu nguồn quan sát.
-15. **Đưa bí mật vào CMDB:** Mở rộng vùng rủi ro bảo mật không cần thiết.
-16. **Chỉ kiểm tra kỹ thuật, quên business impact:** Không biết thay đổi ảnh hưởng khách hàng và owner nào.
-17. **Không ghi lịch sử resource replaced/deleted:** Không điều tra được quan hệ trước/sau thay đổi.
-18. **Không có quy trình owner review:** Dữ liệu liên tục mâu thuẫn giữa tags, IaC và người vận hành.
+1. **Using resource name as unique ID:** Duplicate names across accounts/regions cause overwrites.
+2. **Exporting a list only once:** After a few autoscaling events or rollouts, the inventory goes stale.
+3. **Treating Resource Center as a complete business map:** Application and consumer relationships remain unverified.
+4. **Inferring dependencies from tags or shared VPCs:** Produces false edges and inaccurate impact assessments.
+5. **Using ephemeral Pods as long-term owning CIs:** Pods churn continuously; map them to logical workloads/services.
+6. **Ignoring unpermitted accounts/regions:** Dashboards report "full inventory" while missing entire scopes.
+7. **Deleting nodes on the first miss:** APIs can time out, lack permissions, or lag behind sync.
+8. **Omitting source/timestamp on edges:** Makes it impossible to know who verified them or if they remain valid.
+9. **Treating missing traces as zero dependency:** Uninstrumented or low-traffic paths may not appear.
+10. **Equating `MANAGED_BY` with `DEPENDS_ON`:** IaC ownership is not a runtime request path.
+11. **Ignoring read vs. write risk:** A write-critical dependency differs sharply from a cache with fallback.
+12. **Failing to model shared dependencies:** Changes to VPC, shared RDS, NAT, or central auth can hit multiple services.
+13. **Assuming Cloud Config stores history prior to enablement:** Resource timelines have scope and time boundaries.
+14. **Auto-deleting "zero-edge resources":** They may be backups, DR capacity, batch jobs, or blind spots.
+15. **Storing secrets in the CMDB:** Unnecessarily expands the security blast radius.
+16. **Checking only technical impact and ignoring business impact:** Leaves teams blind to affected customers and owners.
+17. **Not recording replaced/deleted resource history:** Prevents pre/post-change investigation.
+18. **Lacking an owner review workflow:** Data continuously conflicts across tags, IaC, and operators.
 
-## 17. Tài liệu Alibaba Cloud để đối chiếu
+## 17. Alibaba Cloud reference documentation
 
-Các trang dưới đây mô tả chức năng vào thời điểm biên soạn; kiểm tra edition, quyền, region và loại resource được hỗ trợ trong tài khoản đang dùng:
+The pages below describe features as of the time of writing; verify edition, permissions, region, and supported resource types in your target account:
 
-- [Resource Center — Overview](https://www.alibabacloud.com/help/en/resource-management/resource-center/product-overview/resource-center-overview): tìm kiếm tài nguyên xuyên sản phẩm/region/account, thông tin cơ bản.
-- [Resource Center — Search resources](https://www.alibabacloud.com/help/en/resource-management/resource-center/user-guide/search-for-resources-3): xuất và lọc resource trong account.
-- [Resource Center — Enable cross-account resource search](https://www.alibabacloud.com/help/en/resource-management/resource-center/user-guide/enable-cross-account-resource-search): quyền và service-linked role cho nhiều account.
-- [Resource Center — View related resources](https://www.alibabacloud.com/help/en/resource-management/resource-center/user-guide/view-related-resources): hiển thị liên kết của các resource types được hỗ trợ.
-- [Resource Directory — Overview](https://www.alibabacloud.com/help/en/resource-management/resource-directory/product-overview/resource-directory-overview): cấu trúc accounts/folders và quản trị tập trung.
-- [Resource Management — Tag policies](https://www.alibabacloud.com/help/en/resource-management/tag/user-guide/overview): chuẩn hóa tags, cost allocation và quyền.
-- [Cloud Config — Global resources](https://www.alibabacloud.com/help/en/cloud-config/latest/global-resources-overview): inventory cross-region trong phạm vi giám sát.
-- [Cloud Config — View associated resources](https://www.alibabacloud.com/help/en/cloud-config/latest/view-the-resources-that-are-associated-with-a-resource): xem quan hệ và tài nguyên liên quan.
-- [Cloud Config — View configuration change history](https://www.alibabacloud.com/help/en/cloud-config/latest/view-the-configuration-timeline-of-a-resource): thay đổi cấu hình và quan hệ, giới hạn chu kỳ kiểm tra.
-- [Cloud Config — Configuration history sample](https://www.alibabacloud.com/help/en/cloud-config/latest/resource-snapshots-examples-of-resource-change-logs): cấu trúc relationship/relationshipDiff/configurationDiff.
-- [ActionTrail — Overview](https://www.alibabacloud.com/help/en/actiontrail/product-overview/what-is-actiontrail): audit các thao tác quản trị, event history và trail.
-- [ARMS — Application topology](https://www.alibabacloud.com/help/en/arms/application-monitoring/user-guide/application-topology): gọi giữa services đã instrument, latency và errors.
-- [ARMS — Application Monitoring](https://www.alibabacloud.com/help/en/arms/application-monitoring/user-guide/application/): application dependencies, DB, message queue, traces.
-- [Resource Center — API overview](https://www.alibabacloud.com/help/en/resource-management/resource-center/developer-reference/api-resourcecenter-2022-12-01-overview): lựa chọn SDK/API cho tự động hóa discovery.
-
+- [Resource Center — Overview](https://www.alibabacloud.com/help/en/resource-management/resource-center/product-overview/resource-center-overview): cross-product/region/account resource search and basic metadata.
+- [Resource Center — Search resources](https://www.alibabacloud.com/help/en/resource-management/resource-center/user-guide/search-for-resources-3): exporting and filtering resources within an account.
+- [Resource Center — Enable cross-account resource search](https://www.alibabacloud.com/help/en/resource-management/resource-center/user-guide/enable-cross-account-resource-search): permissions and service-linked roles across multiple accounts.
+- [Resource Center — View related resources](https://www.alibabacloud.com/help/en/resource-management/resource-center/user-guide/view-related-resources): viewing links for supported resource types.
+- [Resource Directory — Overview](https://www.alibabacloud.com/help/en/resource-management/resource-directory/product-overview/resource-directory-overview): account/folder structure and centralized governance.
+- [Resource Management — Tag policies](https://www.alibabacloud.com/help/en/resource-management/tag/user-guide/overview): standardizing tags, cost allocation, and enforcement.
+- [Cloud Config — Global resources](https://www.alibabacloud.com/help/en/cloud-config/latest/global-resources-overview): cross-region inventory within monitoring scope.
+- [Cloud Config — View associated resources](https://www.alibabacloud.com/help/en/cloud-config/latest/view-the-resources-that-are-associated-with-a-resource): viewing relationships and associated resources.
+- [Cloud Config — View configuration change history](https://www.alibabacloud.com/help/en/cloud-config/latest/view-the-configuration-timeline-of-a-resource): configuration and relationship changes, polling interval limits.
+- [Cloud Config — Configuration history sample](https://www.alibabacloud.com/help/en/cloud-config/latest/resource-snapshots-examples-of-resource-change-logs): structure of `relationship`/`relationshipDiff`/`configurationDiff`.
+- [ActionTrail — Overview](https://www.alibabacloud.com/help/en/actiontrail/product-overview/what-is-actiontrail): auditing management operations, event history, and trails.
+- [ARMS — Application topology](https://www.alibabacloud.com/help/en/arms/application-monitoring/user-guide/application-topology): call graphs across instrumented services, latency, and errors.
+- [ARMS — Application Monitoring](https://www.alibabacloud.com/help/en/arms/application-monitoring/user-guide/application/): application dependencies, databases, message queues, and traces.
+- [Resource Center — API overview](https://www.alibabacloud.com/help/en/resource-management/resource-center/developer-reference/api-resourcecenter-2022-12-01-overview): SDK/API options for automating discovery.

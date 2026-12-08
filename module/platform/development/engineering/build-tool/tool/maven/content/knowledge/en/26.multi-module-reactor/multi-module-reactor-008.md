@@ -1,31 +1,31 @@
-# Dùng -amd để chọn những mô-đun phụ thuộc vào mô-đun đã chọn
+# Using `-amd` to Select Modules Depending on the Selected Module
 
-## 1. Bài toán: kiểm tra tác động ngược trong Maven Reactor
+## 1. The Problem: Reverse Impact Testing in the Maven Reactor
 
-Một repository Maven nhiều mô-đun có thể chứa thư viện nền tảng `shared-model` và những module đang dùng nó. Khi thay đổi public API của `shared-model`, unit test của chính module này có thể pass nhưng mã downstream vẫn lỗi compile hoặc có regression. Chạy toàn bộ repository luôn an toàn hơn về phạm vi, nhưng với một hệ thống lớn rất tốn thời gian.
+A multi-module Maven repository may contain a foundational library `shared-model` and modules that consume it. When changing the public API of `shared-model`, its own unit tests might pass while downstream code still fails compilation or suffers regressions. Running the entire repository is always safer in scope, yet in a large system it is very time-consuming.
 
-Maven có tùy chọn **`-amd`** (*also make dependents*) để mở rộng một tập module đã chọn sang các module **đang phụ thuộc vào** chúng trong **Reactor** hiện tại, kể cả các quan hệ gián tiếp.
+Maven provides the **`-amd`** (*also make dependents*) option to expand a selected set of modules to the modules **depending on** them in the current **Reactor**, including indirect (transitive) relationships.
 
-Ví dụ chạy từ root multi-module project:
+Example run from the root of a multi-module project:
 
 ```bash
 mvn -B -pl :shared-model -amd test
 ```
 
-Trong đó:
+Here:
 
-- `-pl :shared-model` chọn project có artifactId `shared-model` làm điểm xuất phát.
-- `-amd` hoặc `--also-make-dependents` tìm **các project phụ thuộc vào shared-model**, trực tiếp hoặc qua những module khác.
-- `test` chạy default lifecycle đến phase kiểm thử trên các project được chọn; không chỉ gọi một goal đơn lẻ.
-- `-B` bật batch mode cho môi trường CI hoặc terminal không cần giao diện tương tác.
+- `-pl :shared-model` selects the project with `artifactId` `shared-model` as the starting point.
+- `-amd` or `--also-make-dependents` finds **projects depending on `shared-model`**, directly or through intermediate modules.
+- `test` runs the default lifecycle up to the test phase on the selected projects; it does not invoke just a single goal.
+- `-B` enables batch mode for CI environments or non-interactive terminals.
 
-**Đừng nhầm:** `-amd` mở rộng theo chiều **consumer/dependent**. `-am` (*also make*) đi chiều ngược lại, thêm **dependencies/prerequisites** của project được chọn.
+**Do not confuse:** `-amd` expands in the **consumer/dependent** direction. `-am` (*also make*) goes the opposite direction, adding **dependencies/prerequisites** of the selected project.
 
-Bài học trình bày mô hình dependency graph, so sánh các lệnh Reactor, tình huống thiếu artifact upstream, khác biệt Maven 3/4, các lỗi CI và một dự án **Java 17 + JUnit Jupiter 5 gồm năm module** để kiểm chứng trên thực tế.
+This lesson covers the dependency graph model, compares Reactor commands, examines missing upstream artifact scenarios, Maven 3/4 differences, CI pitfalls, and a **five-module Java 17 + JUnit Jupiter 5** project to verify in practice.
 
-## 2. Reactor biết những project nào?
+## 2. Which Projects Does the Reactor Know About?
 
-**Maven Reactor** là cơ chế của Maven core để thu thập, sắp xếp và build một tập Maven projects trong một lệnh đa mô-đun. Root aggregator POM thường khai báo:
+**Maven Reactor** is Maven core's mechanism to collect, sort, and build a set of Maven projects in a multi-module command. A root aggregator POM typically declares:
 
 ```xml
 <packaging>pom</packaging>
@@ -38,13 +38,13 @@ Bài học trình bày mô hình dependency graph, so sánh các lệnh Reactor,
 </modules>
 ```
 
-`<modules>` đưa các project vào phạm vi Reactor, **không tự thiết lập dependency giữa chúng**. Dependency nghiệp vụ nằm trong `<dependencies>` của từng POM con.
+`<modules>` brings projects into Reactor scope; it **does not establish dependencies between them**. Business dependencies reside in each child POM's `<dependencies>`.
 
-Reactor xét các quan hệ đã được khai báo thực sự khi sắp thứ tự project: project dependency vào module trong build, plugin declaration/plugin dependency hoặc build extension là một module, và quan hệ parent khi nằm trong Reactor. Nếu không có cạnh buộc thứ tự, Maven có thể dùng thứ tự khai báo trong `<modules>` để ổn định thứ tự. Riêng `dependencyManagement` và `pluginManagement` quản lý version/cấu hình nhưng **không tự thêm dependency instantiated** vào đồ thị.
+The Reactor considers actually declared relationships when sorting projects: project dependencies on a module in the build, plugin declarations/plugin dependencies or build extensions that are modules, and parent relationships when inside the Reactor. When no ordering edge constrains two projects, Maven can use declaration order in `<modules>` to stabilize the order. `dependencyManagement` and `pluginManagement` manage versions/configuration yet **do not add instantiated dependencies** to the graph.
 
-Mục tiêu `-amd` là kiểm tra ảnh hưởng trong **Reactor đã được thu thập**. Nó không đọc `git diff`, không tìm tất cả Java classes có import, và không quét các consumer ở một repository khác.
+`-amd`'s goal is checking impact within the **collected Reactor**. It does not read `git diff`, does not search all Java classes with imports, and does not scan consumers in another repository.
 
-### 2.1. Một đồ thị năm module
+### 2.1. A Five-Module Graph
 
 ```text
                          shared-model
@@ -55,17 +55,17 @@ Mục tiêu `-amd` là kiểm tra ảnh hưởng trong **Reactor đã được t
                        v
                   checkout-cli
 
-standalone-cli      (không dùng các module ở trên)
+standalone-cli      (does not use the modules above)
 ```
 
-Trong sơ đồ, **mũi tên đi từ dependency sang dependent**. Nói cách khác:
+In the diagram, **arrows go from dependency to dependent**. In other words:
 
-- `price-engine` phụ thuộc `shared-model`.
-- `catalog-cli` phụ thuộc `shared-model`.
-- `checkout-cli` phụ thuộc `price-engine`, nên bị ảnh hưởng gián tiếp nếu public API của shared-model thay đổi.
-- `standalone-cli` không phụ thuộc nhánh trên.
+- `price-engine` depends on `shared-model`.
+- `catalog-cli` depends on `shared-model`.
+- `checkout-cli` depends on `price-engine`, so it is indirectly affected if `shared-model`'s public API changes.
+- `standalone-cli` does not depend on the branch above.
 
-Ở POM của price-engine, hướng dependency thực tế là:
+In `price-engine`'s POM, the actual dependency direction is:
 
 ```xml
 <dependency>
@@ -75,7 +75,7 @@ Trong sơ đồ, **mũi tên đi từ dependency sang dependent**. Nói cách kh
 </dependency>
 ```
 
-Còn checkout-cli khai báo:
+And `checkout-cli` declares:
 
 ```xml
 <dependency>
@@ -85,29 +85,29 @@ Còn checkout-cli khai báo:
 </dependency>
 ```
 
-Bởi vậy, lệnh chọn shared-model bằng `-amd` sẽ mở rộng qua cả **price-engine → checkout-cli** và nhánh **catalog-cli**. Nó không đơn giản chỉ lấy module có dependency **trực tiếp**.
+Therefore, selecting `shared-model` with `-amd` expands across both **`price-engine → checkout-cli`** and the **`catalog-cli`** branch. It does not merely pick modules with a **direct** dependency.
 
-## 3. Ngữ nghĩa của -pl, -amd, -am và -rf
+## 3. Semantics of `-pl`, `-amd`, `-am`, and `-rf`
 
-| Cờ | Dạng dài | Tác dụng |
+| Flag | Long Form | Effect |
 | --- | --- | --- |
-| `-pl` | `--projects` | Chọn một hoặc nhiều project làm tập đầu vào |
-| **`-amd`** | **`--also-make-dependents`** | Mở rộng sang các project phụ thuộc vào tập đã chọn |
-| `-am` | `--also-make` | Mở rộng sang project dependencies/prerequisites của tập đã chọn |
-| `-rf` | `--resume-from` | Tiếp tục Reactor từ một project đã chỉ định, khác impact selection |
-| `-N` | `--non-recursive` | Không thu thập các modules con theo cách recursive thông thường |
-| `-fae` | `--fail-at-end` | Tiếp tục những project có thể build sau khi một project fail rồi báo lỗi cuối |
+| `-pl` | `--projects` | Selects one or more projects as the initial input set |
+| **`-amd`** | **`--also-make-dependents`** | Expands to projects depending on the selected set |
+| `-am` | `--also-make` | Expands to project dependencies/prerequisites of the selected set |
+| `-rf` | `--resume-from` | Resumes the Reactor from a specified project; distinct from impact selection |
+| `-N` | `--non-recursive` | Does not collect child modules recursively as usual |
+| `-fae` | `--fail-at-end` | Continues buildable projects after one fails, reporting failures at the end |
 
-Ví dụ đọc nhanh:
+Quick examples:
 
 ```bash
 mvn -pl :shared-model -amd test
 mvn --projects :shared-model --also-make-dependents test
 ```
 
-Hai câu lệnh tương đương về mục tiêu trong một Reactor/Maven version tương thích.
+Both commands are equivalent in intent in a compatible Reactor/Maven version.
 
-### 3.1. -pl có ba kiểu selector quan trọng
+### 3.1. `-pl` Has Three Important Selector Styles
 
 ```bash
 mvn -pl :shared-model -amd test
@@ -115,88 +115,88 @@ mvn -pl shared-model -amd test
 mvn -pl demo.reactor:shared-model -amd test
 ```
 
-- `:shared-model`: chọn theo artifactId trong Reactor, phù hợp khi artifactId duy nhất.
-- `shared-model`: **đường dẫn module tương đối**, không phải artifactId được Maven suy diễn.
-- `demo.reactor:shared-model`: chọn theo groupId:artifactId, giúp phân biệt module trùng artifactId.
+- `:shared-model`: selects by `artifactId` in the Reactor, suitable when `artifactId` is unique.
+- `shared-model`: **relative module path**, not an `artifactId` inferred by Maven.
+- `demo.reactor:shared-model`: selects by `groupId:artifactId`, disambiguating duplicate `artifactId`s.
 
-Nếu module nằm tại `libs/shared-model`, path selector phải phù hợp đường dẫn từ root. Nếu project được truy cập qua `-f <root-pom>` hoặc chạy ở thư mục con, xác nhận phạm vi/đường dẫn selection thực tế; đừng đoán từ tên module.
+If the module sits at `libs/shared-model`, the path selector must match the path from root. If accessed via `-f <root-pom>` or run from a subdirectory, verify the actual selection scope/path; do not guess from module names.
 
-### 3.2. Chọn nhiều seed
+### 3.2. Selecting Multiple Seeds
 
 ```bash
 mvn -pl :shared-model,:price-engine -amd test
 ```
 
-Đây là tập **hợp** các project downstream của hai seed; một project trùng đường không bị chạy hai lần chỉ vì có hai path dependency. Thực tế CI có thể đưa nhiều modules đã thay đổi vào `-pl`, sau đó dùng `-amd` để tính phạm vi consumer cần test.
+This yields the **union** of downstream projects for both seeds; a project reached via two paths is not run twice simply because two dependency paths reach it. Real CI pipelines can pass multiple modified modules to `-pl`, then use `-amd` to compute the consumer test scope.
 
-### 3.3. Maven không tự tìm module bị sửa
+### 3.3. Maven Does Not Automatically Detect Modified Modules
 
-`-amd` **không** phân tích Git changes. Nếu muốn chỉ test những consumers của module bị sửa, bạn phải tự xác định seed bằng Git/CI rồi truyền `-pl`. Lệnh:
+`-amd` **does not** analyze Git changes. To test only consumers of modified modules, you must determine the seeds externally via Git/CI and pass them to `-pl`. Running:
 
 ```bash
 mvn -amd test
 ```
 
-không phải cách đáng tin cậy để chọn “module đã đổi” vì không chỉ rõ seed. Trong workflows dễ review, luôn ghi rõ `-pl` (hoặc tập project khác được xác định rõ).
+is not a reliable way to select "changed modules" because no seed is specified. In easily reviewable workflows, always specify `-pl` explicitly (or another clearly defined project set).
 
-## 4. So sánh hướng mở rộng của -am và -amd
+## 4. Comparing Expansion Directions of `-am` and `-amd`
 
-Dùng graph của ví dụ:
+Using the example graph:
 
 ```text
 shared-model → price-engine → checkout-cli
 shared-model → catalog-cli
 
-standalone-cli (độc lập)
+standalone-cli (independent)
 ```
 
-Các tập module nghiệp vụ mong đợi:
+Expected business-module sets:
 
-| Lệnh | Tập project theo quan hệ nghiệp vụ |
+| Command | Project Set by Business Relationships |
 | --- | --- |
-| `mvn -pl :shared-model test` | shared-model |
-| `mvn -pl :shared-model -amd test` | shared-model, price-engine, checkout-cli, catalog-cli |
-| `mvn -pl :price-engine -am test` | shared-model, price-engine |
-| `mvn -pl :price-engine -amd test` | price-engine, checkout-cli |
-| `mvn -pl :price-engine -am -amd test` | shared-model, price-engine, checkout-cli |
-| `mvn -pl :catalog-cli -amd test` | catalog-cli |
-| `mvn -pl :standalone-cli -amd test` | standalone-cli |
+| `mvn -pl :shared-model test` | `shared-model` |
+| `mvn -pl :shared-model -amd test` | `shared-model`, `price-engine`, `checkout-cli`, `catalog-cli` |
+| `mvn -pl :price-engine -am test` | `shared-model`, `price-engine` |
+| `mvn -pl :price-engine -amd test` | `price-engine`, `checkout-cli` |
+| `mvn -pl :price-engine -am -amd test` | `shared-model`, `price-engine`, `checkout-cli` |
+| `mvn -pl :catalog-cli -amd test` | `catalog-cli` |
+| `mvn -pl :standalone-cli -amd test` | `standalone-cli` |
 
-Đây là **các module ứng dụng trong dependency graph của demo**, không cam kết mọi log Maven có đúng một thứ tự duy nhất. Parent/aggregator, plugin edges và cách thu thập subprojects có thể ảnh hưởng kết quả thực tế tùy Maven version. **Đọc `Reactor Build Order` và `Reactor Summary` sau mỗi lệnh** để xác minh selection.
+These are the **application modules in the demo's dependency graph**, not a guarantee that every Maven log prints one unique order. Parent/aggregator, plugin edges, and subproject collection can affect actual output depending on Maven version. **Read `Reactor Build Order` and `Reactor Summary` after each command** to confirm selection.
 
-Dễ nhớ:
+Easy mnemonic:
 
-- `-am` hỏi: “**Tôi cần build thêm cái gì để module này chạy được?**”
-- `-amd` hỏi: “**Những module nào cần module này và nên được kiểm thử khi nó thay đổi?**”
+- `-am` asks: "**What else do I need to build so this module can run?**"
+- `-amd` asks: "**Which modules need this module and should be tested when it changes?**"
 
-### 4.1. -amd không bảo đảm đủ upstream prerequisites
+### 4.1. `-amd` Does Not Guarantee Sufficient Upstream Prerequisites
 
-Giả sử gọi:
+Suppose you invoke:
 
 ```bash
 mvn -pl :price-engine -amd test
 ```
 
-Tập module nghiệp vụ được chọn là price-engine và checkout-cli. Nhưng price-engine cần shared-model để compile. `-amd` không có nhiệm vụ thêm shared-model chỉ vì nó là upstream prerequisite. Nếu `demo.reactor:shared-model:1.0.0` chưa có trong repository mà Maven có thể truy cập, build có thể fail ở dependency resolution.
+The selected business modules are `price-engine` and `checkout-cli`. However, `price-engine` needs `shared-model` to compile. `-amd` is not tasked with adding `shared-model` merely because it is an upstream prerequisite. If `demo.reactor:shared-model:1.0.0` is absent from repositories Maven can reach, the build fails during dependency resolution.
 
-Hãy xét hai cách xử lý:
+Consider two ways to handle this:
 
 ```bash
-# Đưa prerequisite của seed vào Reactor
+# Include the seed's prerequisites in the Reactor
 mvn -pl :price-engine -am -amd test
 
-# Hoặc chuẩn bị artifacts trước, rồi mới chạy subset downstream
+# Or prepare artifacts beforehand, then run the downstream subset
 mvn -B clean install
 mvn -pl :price-engine -amd test
 ```
 
-Cách hai cần thận trọng vì **artifact được install có thể cũ hơn mã nguồn trong working tree**. Nếu regression test phải kiểm tra code mới, nên dùng Reactor tập hợp nguồn phù hợp từ cùng checkout/commit.
+The second approach requires caution because an **installed artifact can be older than source code in the working tree**. If regression tests must check fresh code, use a Reactor collecting matching sources from the same checkout/commit.
 
-Ở graph phức tạp, khi kết hợp `-am` và `-amd`, kiểm tra thêm prerequisite của các dependent đã được mở rộng; đừng giả định mọi upstream nằm ngoài scope Reactor sẽ được tự tìm/build. Điều kiện cơ bản vẫn là **dependency graph khai báo đúng và tất cả artifacts cần thiết resolve được**.
+In complex graphs, when combining `-am` and `-amd`, also check prerequisites of dependents added by expansion; do not assume every upstream outside Reactor scope will be found/built automatically. The baseline condition remains **an accurate dependency graph and all needed artifacts resolvable**.
 
-## 5. Project runnable: cấu trúc tệp
+## 5. Runnable Project: File Structure
 
-Ta xây năm modules bằng Maven 3.9.x, JDK 17 và JUnit Jupiter 5.10.2.
+We build five modules with Maven 3.9.x, JDK 17, and JUnit Jupiter 5.10.2.
 
 ```text
 reactor-amd-demo/
@@ -223,11 +223,11 @@ reactor-amd-demo/
     └── src/test/java/demo/reactor/standalone/StandaloneCliTest.java
 ```
 
-Các phiên bản pin phục vụ bài thực hành, không được hiểu là phiên bản Maven/plugin mới nhất tại thời điểm đọc. Cần quyền tải dependencies/plugins từ repository đã được cho phép hoặc có cache hợp lệ.
+Pinned versions serve this lab and should not be assumed to be the latest Maven/plugin versions at reading time. Requires permission to download dependencies/plugins from permitted repositories or a valid cache.
 
-## 6. Root POM: aggregator và parent
+## 6. Root POM: Aggregator and Parent
 
-Tệp `reactor-amd-demo/pom.xml`:
+File `reactor-amd-demo/pom.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -304,18 +304,18 @@ Tệp `reactor-amd-demo/pom.xml`:
 </project>
 ```
 
-Root này có **hai vai trò**:
+This root plays **two roles**:
 
-1. **Aggregator**: liệt kê modules để Maven Reactor thu thập.
-2. **Parent**: các child POM khai báo `<parent>` để thừa kế GAV và cấu hình plugin/dependency management.
+1. **Aggregator**: lists modules for the Maven Reactor to collect.
+2. **Parent**: child POMs declare `<parent>` to inherit GAV and plugin/dependency management configuration.
 
-Chỉ `<modules>` không có nghĩa modules là consumers của nhau. `dependencyManagement` quản lý version JUnit, nhưng từng child phải khai báo dependency `junit-jupiter` thật sự. `pluginManagement` quản lý các plugin versions; không tự gắn một arbitrary custom goal vào lifecycle, nhưng packaging=jar có default bindings để dùng Compiler/Surefire/JAR Plugin.
+`<modules>` alone does not make modules consumers of one another. `dependencyManagement` manages the JUnit version, yet each child must declare an actual `junit-jupiter` dependency. `pluginManagement` manages plugin versions; it does not attach arbitrary custom goals to the lifecycle, though `jar` packaging has default bindings using Compiler/Surefire/JAR Plugin.
 
-Trong ví dụ, root packaging=pom không có Java test. Vì vậy full Reactor có **năm module Java có test**, còn root không làm tăng số testcase.
+In the example, root `packaging=pom` has no Java tests. Thus the full Reactor has **five Java modules with tests**, and root adds zero test cases.
 
-## 7. Module shared-model
+## 7. Module `shared-model`
 
-### 7.1. shared-model/pom.xml
+### 7.1. `shared-model/pom.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -342,11 +342,11 @@ Trong ví dụ, root packaging=pom không có Java test. Vì vậy full Reactor 
 </project>
 ```
 
-Không có dependency nào vào các module nghiệp vụ khác. `shared-model` là upstream chung của graph.
+Has no dependencies on other business modules. `shared-model` is the shared upstream of the graph.
 
-### 7.2. Product.java
+### 7.2. `Product.java`
 
-Tệp `shared-model/src/main/java/demo/reactor/shared/Product.java`:
+File `shared-model/src/main/java/demo/reactor/shared/Product.java`:
 
 ```java
 package demo.reactor.shared;
@@ -363,11 +363,11 @@ public record Product(String sku, int unitPriceCents) {
 }
 ```
 
-Java 17 hỗ trợ `record`, accessor `sku()`/`unitPriceCents()` và compact constructor. Hai accessor này là một phần public API; các module downstream có thể bị lỗi nếu chữ ký method thay đổi.
+Java 17 supports `record`, accessors `sku()`/`unitPriceCents()`, and compact constructors. These two accessors are part of the public API; downstream modules can break if method signatures change.
 
-### 7.3. ProductTest.java
+### 7.3. `ProductTest.java`
 
-Tệp `shared-model/src/test/java/demo/reactor/shared/ProductTest.java`:
+File `shared-model/src/test/java/demo/reactor/shared/ProductTest.java`:
 
 ```java
 package demo.reactor.shared;
@@ -394,11 +394,11 @@ class ProductTest {
 }
 ```
 
-Module shared-model có **2 JUnit tests**. Chúng đủ kiểm tra nội bộ một phần hành vi Product nhưng không chứng minh consumers vẫn tương thích.
+Module `shared-model` has **2 JUnit tests**. They verify part of `Product`'s internal behavior, yet do not prove consumers remain compatible.
 
-## 8. Module price-engine phụ thuộc shared-model
+## 8. Module `price-engine` Depends on `shared-model`
 
-### 8.1. price-engine/pom.xml
+### 8.1. `price-engine/pom.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -430,11 +430,11 @@ Module shared-model có **2 JUnit tests**. Chúng đủ kiểm tra nội bộ m�
 </project>
 ```
 
-Quan hệ `price-engine → shared-model` trong XML dependency khiến Maven phải build shared-model trước price-engine khi cả hai thuộc selected Reactor.
+The `price-engine → shared-model` relationship in the XML dependency forces Maven to build `shared-model` before `price-engine` when both belong to the selected Reactor.
 
-### 8.2. PriceCalculator.java
+### 8.2. `PriceCalculator.java`
 
-Tệp `price-engine/src/main/java/demo/reactor/price/PriceCalculator.java`:
+File `price-engine/src/main/java/demo/reactor/price/PriceCalculator.java`:
 
 ```java
 package demo.reactor.price;
@@ -462,11 +462,11 @@ public final class PriceCalculator {
 }
 ```
 
-`Math.multiplyExact` nhận ra integer overflow; với ví dụ 2500 × 2 thì kết quả chính xác là 5000.
+`Math.multiplyExact` detects integer overflow; for example `2500 × 2`, the exact result is `5000`.
 
-### 8.3. PriceCalculatorTest.java
+### 8.3. `PriceCalculatorTest.java`
 
-Tệp `price-engine/src/test/java/demo/reactor/price/PriceCalculatorTest.java`:
+File `price-engine/src/test/java/demo/reactor/price/PriceCalculatorTest.java`:
 
 ```java
 package demo.reactor.price;
@@ -493,11 +493,11 @@ class PriceCalculatorTest {
 }
 ```
 
-Module price-engine có **2 tests**. Nếu Product thay đổi API, lỗi có thể xuất hiện ở compile hoặc test của price-engine.
+Module `price-engine` has **2 tests**. If `Product` changes its API, failures appear during compilation or testing of `price-engine`.
 
-## 9. Module checkout-cli phụ thuộc gián tiếp vào shared-model
+## 9. Module `checkout-cli` Depends Indirectly on `shared-model`
 
-### 9.1. checkout-cli/pom.xml
+### 9.1. `checkout-cli/pom.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -529,11 +529,11 @@ Module price-engine có **2 tests**. Nếu Product thay đổi API, lỗi có th
 </project>
 ```
 
-Checkout-cli không trực tiếp import Product, chỉ gọi API của PriceCalculator; vì vậy nó không cần dependency direct vào shared-model. Nhưng **Reactor graph vẫn có đường phụ thuộc gián tiếp** checkout-cli → price-engine → shared-model.
+`checkout-cli` does not import `Product` directly, calling only `PriceCalculator`'s API; thus it does not need a direct dependency on `shared-model`. Yet the **Reactor graph still has an indirect dependency path** `checkout-cli → price-engine → shared-model`.
 
-### 9.2. CheckoutCli.java
+### 9.2. `CheckoutCli.java`
 
-Tệp `checkout-cli/src/main/java/demo/reactor/checkout/CheckoutCli.java`:
+File `checkout-cli/src/main/java/demo/reactor/checkout/CheckoutCli.java`:
 
 ```java
 package demo.reactor.checkout;
@@ -554,9 +554,9 @@ public final class CheckoutCli {
 }
 ```
 
-### 9.3. CheckoutCliTest.java
+### 9.3. `CheckoutCliTest.java`
 
-Tệp `checkout-cli/src/test/java/demo/reactor/checkout/CheckoutCliTest.java`:
+File `checkout-cli/src/test/java/demo/reactor/checkout/CheckoutCliTest.java`:
 
 ```java
 package demo.reactor.checkout;
@@ -572,11 +572,11 @@ class CheckoutCliTest {
 }
 ```
 
-Checkout-cli có **1 test**. Đường dependency gián tiếp không khiến Maven bỏ sót nó khi chọn downstream bằng `-amd`.
+`checkout-cli` has **1 test**. The indirect dependency path does not cause Maven to skip it when selecting downstream with `-amd`.
 
-## 10. Module catalog-cli: nhánh downstream khác
+## 10. Module `catalog-cli`: Another Downstream Branch
 
-### 10.1. catalog-cli/pom.xml
+### 10.1. `catalog-cli/pom.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -608,9 +608,9 @@ Checkout-cli có **1 test**. Đường dependency gián tiếp không khiến Ma
 </project>
 ```
 
-### 10.2. CatalogCli.java
+### 10.2. `CatalogCli.java`
 
-Tệp `catalog-cli/src/main/java/demo/reactor/catalog/CatalogCli.java`:
+File `catalog-cli/src/main/java/demo/reactor/catalog/CatalogCli.java`:
 
 ```java
 package demo.reactor.catalog;
@@ -633,9 +633,9 @@ public final class CatalogCli {
 }
 ```
 
-### 10.3. CatalogCliTest.java
+### 10.3. `CatalogCliTest.java`
 
-Tệp `catalog-cli/src/test/java/demo/reactor/catalog/CatalogCliTest.java`:
+File `catalog-cli/src/test/java/demo/reactor/catalog/CatalogCliTest.java`:
 
 ```java
 package demo.reactor.catalog;
@@ -652,11 +652,11 @@ class CatalogCliTest {
 }
 ```
 
-Catalog-cli có **1 test**; nó là downstream trực tiếp của shared-model nhưng **không phụ thuộc** price-engine. Vì vậy `-pl :price-engine -amd` không cần chọn catalog-cli.
+`catalog-cli` has **1 test**; it is a direct downstream of `shared-model` yet **does not depend on** `price-engine`. Therefore `-pl :price-engine -amd` does not need to select `catalog-cli`.
 
-## 11. Module standalone-cli: một nhánh không liên quan
+## 11. Module `standalone-cli`: An Unrelated Branch
 
-### 11.1. standalone-cli/pom.xml
+### 11.1. `standalone-cli/pom.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -683,11 +683,11 @@ Catalog-cli có **1 test**; nó là downstream trực tiếp của shared-model 
 </project>
 ```
 
-Module này là sibling của các module khác nhưng **không có dependency nghiệp vụ** nối tới shared-model. Việc cùng kế thừa root POM không có nghĩa nó là consumer của Java classes trong shared-model.
+This module is a sibling of the others yet has **no business dependency** linking to `shared-model`. Sharing inheritance from the root POM does not make it a consumer of `shared-model`'s Java classes.
 
-### 11.2. StandaloneCli.java
+### 11.2. `StandaloneCli.java`
 
-Tệp `standalone-cli/src/main/java/demo/reactor/standalone/StandaloneCli.java`:
+File `standalone-cli/src/main/java/demo/reactor/standalone/StandaloneCli.java`:
 
 ```java
 package demo.reactor.standalone;
@@ -706,9 +706,9 @@ public final class StandaloneCli {
 }
 ```
 
-### 11.3. StandaloneCliTest.java
+### 11.3. `StandaloneCliTest.java`
 
-Tệp `standalone-cli/src/test/java/demo/reactor/standalone/StandaloneCliTest.java`:
+File `standalone-cli/src/test/java/demo/reactor/standalone/StandaloneCliTest.java`:
 
 ```java
 package demo.reactor.standalone;
@@ -724,29 +724,29 @@ class StandaloneCliTest {
 }
 ```
 
-Có **1 test** độc lập. Lệnh `-pl :shared-model -amd` nên bỏ qua module này trong downstream selection; full Reactor test vẫn bao gồm nó.
+Has **1 independent test**. `-pl :shared-model -amd` should omit this module from downstream selection; full Reactor tests still include it.
 
-## 12. Chạy full Reactor build trước khi phân tích tập con
+## 12. Running the Full Reactor Build Before Analyzing Subsets
 
-Từ **root `reactor-amd-demo`**:
+From **root `reactor-amd-demo`**:
 
 ```bash
 mvn -version
 mvn -B clean verify
 ```
 
-Với JDK 17, Maven 3.9.x và các plugin/dependencies có thể tải được, **kết quả kỳ vọng**:
+With JDK 17, Maven 3.9.x, and downloadable plugins/dependencies, **expected results**:
 
-| Module | Unit tests |
+| Module | Unit Tests |
 | --- | ---: |
-| shared-model | 2 |
-| price-engine | 2 |
-| checkout-cli | 1 |
-| catalog-cli | 1 |
-| standalone-cli | 1 |
-| **Tổng năm module** | **7** |
+| `shared-model` | 2 |
+| `price-engine` | 2 |
+| `checkout-cli` | 1 |
+| `catalog-cli` | 1 |
+| `standalone-cli` | 1 |
+| **Total five modules** | **7** |
 
-Các module có thể có JAR tại:
+The modules should produce JARs at:
 
 ```text
 shared-model/target/shared-model-1.0.0.jar
@@ -756,9 +756,9 @@ catalog-cli/target/catalog-cli-1.0.0.jar
 standalone-cli/target/standalone-cli-1.0.0.jar
 ```
 
-Chúng là JAR thông thường, ví dụ không cấu hình `Main-Class`/fat JAR. Muốn chạy class CLI trực tiếp, truyền classpath.
+These are ordinary JARs; the example does not configure `Main-Class`/fat JARs. To run CLI classes directly, pass the classpath.
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ```bash
 java -cp standalone-cli/target/classes demo.reactor.standalone.StandaloneCli
@@ -766,7 +766,7 @@ java -cp "catalog-cli/target/classes:shared-model/target/classes" demo.reactor.c
 java -cp "checkout-cli/target/classes:price-engine/target/classes:shared-model/target/classes" demo.reactor.checkout.CheckoutCli
 ```
 
-Stdout lần lượt của **ba lệnh Java**:
+Sequential stdout of the **three Java commands**:
 
 ```text
 Independent module
@@ -774,50 +774,50 @@ Product BOOK costs 2500 cents
 BOOK total: 5000 cents
 ```
 
-Trên Windows PowerShell, dùng dấu phân cách classpath `;` thay cho dấu `:`:
+On Windows PowerShell, use the `;` classpath separator instead of `:`:
 
 ```powershell
 java -cp "catalog-cli\target\classes;shared-model\target\classes" demo.reactor.catalog.CatalogCli
 java -cp "checkout-cli\target\classes;price-engine\target\classes;shared-model\target\classes" demo.reactor.checkout.CheckoutCli
 ```
 
-Nếu muốn dùng JAR file thay vì `target/classes`, phải bảo đảm đủ runtime JAR dependencies trên classpath; `java -jar` không phải lệnh phù hợp với những JAR không có Main-Class.
+If you want to use JAR files instead of `target/classes`, ensure all required runtime dependency JARs are on the classpath; `java -jar` is not suitable for JARs lacking `Main-Class`.
 
-## 13. Bài thực hành chính: -pl :shared-model -amd test
+## 13. Primary Lab: `-pl :shared-model -amd test`
 
-Chạy từ root:
+Run from root:
 
 ```bash
 mvn -B -pl :shared-model -amd clean test
 ```
 
-Theo graph demo, Maven chọn những **module nghiệp vụ**:
+Per the demo graph, Maven selects the **business modules**:
 
 ```text
 shared-model    ← seed
-price-engine    ← consumer trực tiếp
-checkout-cli    ← consumer gián tiếp thông qua price-engine
-catalog-cli     ← consumer trực tiếp
+price-engine    ← direct consumer
+checkout-cli    ← indirect consumer via price-engine
+catalog-cli     ← direct consumer
 ```
 
-Module `standalone-cli` không thuộc downstream graph nên không cần chạy trong tác vụ này. Đây là một tập **đóng theo downstream dependency** của shared-model, không phải full Reactor.
+Module `standalone-cli` does not belong to the downstream graph and does not need to run in this task. This is a **downstream dependency closure** of `shared-model`, not the full Reactor.
 
-Số test kỳ vọng:
+Expected test counts:
 
 ```text
 shared-model: 2
 price-engine: 2
 checkout-cli: 1
-catalog-cli: 1
+catalog-cli:  1
 ------------------
 6 tests
 ```
 
-Tập này có đầy đủ các module nghiệp vụ upstream cho những consumers được chọn trong ví dụ (shared-model ở gốc nhánh). Vì vậy nó có thể build từ source checkout sạch mà không phải install shared-model trước vào local repository, miễn dependencies/plugin bên ngoài có thể resolve.
+This set contains all upstream business modules for the selected consumers in this example (`shared-model` sits at the root of the branch). Thus it can build from a clean source checkout without installing `shared-model` to the local repository beforehand, provided external dependencies/plugins resolve.
 
-### 13.1. Reactor Build Order và Reactor Summary
+### 13.1. Reactor Build Order and Reactor Summary
 
-Quan sát log Maven:
+Inspect the Maven log:
 
 ```text
 [INFO] Reactor Build Order:
@@ -825,17 +825,17 @@ Quan sát log Maven:
 [INFO] Reactor Summary ...
 ```
 
-Đây là **các dòng đánh dấu cần tìm**, không phải output đầy đủ cố định. Điều bắt buộc trong dependency order:
+These are **marker lines to look for**, not fixed full output. Mandatory dependency-order invariants:
 
-- shared-model build trước price-engine và catalog-cli.
-- price-engine build trước checkout-cli.
-- catalog-cli và checkout-cli có thể nằm ở những vị trí khác nhau nếu không có quan hệ giữa chúng.
+- `shared-model` builds before `price-engine` and `catalog-cli`.
+- `price-engine` builds before `checkout-cli`.
+- `catalog-cli` and `checkout-cli` may sit in different relative positions since there is no dependency between them.
 
-Một root parent/aggregator có thể tác động hiển thị theo Maven version và collection mode; đừng suy ra mọi dự án có cùng chính xác số dòng log. Kiểm chứng số test ở **Surefire reports của bốn modules nghiệp vụ**.
+The root parent/aggregator may affect display depending on Maven version and collection mode; do not assume every project has the exact same log line count. Verify test counts in **Surefire reports of the four business modules**.
 
-### 13.2. Kiểm chứng report của module thực sự chạy
+### 13.2. Verifying Reports of Actually Executed Modules
 
-Những đường dẫn quan trọng:
+Key paths:
 
 ```text
 shared-model/target/surefire-reports/TEST-*.xml
@@ -844,48 +844,48 @@ checkout-cli/target/surefire-reports/TEST-*.xml
 catalog-cli/target/surefire-reports/TEST-*.xml
 ```
 
-Sau full build, `standalone-cli/target/surefire-reports` có thể còn file từ lượt trước. **Một file report tồn tại không chứng minh module đã được chọn trong lần build hiện tại.** Dùng Reactor Summary và các file được sinh mới, không cộng nhầm output stale.
+After a prior full build, `standalone-cli/target/surefire-reports` may still contain files from the earlier run. **An existing report file does not prove the module was selected in the current build.** Rely on the Reactor Summary and freshly generated files rather than accidentally summing stale outputs.
 
-## 14. So sánh các thí nghiệm -pl / -am / -amd
+## 14. Comparing `-pl` / `-am` / `-amd` Experiments
 
-### 14.1. Chỉ seed
+### 14.1. Seed Only
 
 ```bash
 mvn -B -pl :shared-model test
 ```
 
-Dự kiến **2 tests** của shared-model. Không chạy consumers vì thiếu `-amd`.
+Expected **2 tests** from `shared-model`. Does not run consumers because `-amd` is absent.
 
-### 14.2. Chọn prerequisite của price-engine
+### 14.2. Selecting Prerequisites of `price-engine`
 
 ```bash
 mvn -B -pl :price-engine -am test
 ```
 
-Dự kiến shared-model + price-engine, **4 tests** tổng. Checkout-cli là downstream của price-engine, không phải prerequisite của price-engine nên không do `-am` chọn.
+Expected `shared-model` + `price-engine`, **4 tests** total. `checkout-cli` is downstream of `price-engine`, not a prerequisite of `price-engine`, so `-am` does not select it.
 
-### 14.3. Chọn downstream của price-engine
+### 14.3. Selecting Downstream of `price-engine`
 
 ```bash
 mvn -B -pl :price-engine -amd test
 ```
 
-Dự kiến price-engine + checkout-cli, **3 tests** nếu shared-model dependency resolve được từ repository. Trên local Maven repository sạch, nếu chưa install shared-model, Maven có thể dừng vì:
+Expected `price-engine` + `checkout-cli`, **3 tests** if the `shared-model` dependency resolves from a repository. On a clean local Maven repository, if `shared-model` is not yet installed, Maven stops with:
 
 ```text
 Could not resolve dependencies for project demo.reactor:price-engine:jar:1.0.0
 ... demo.reactor:shared-model:jar:1.0.0 ...
 ```
 
-Đây là **phác họa lỗi**; Maven có thể hiển thị message khác theo version/setting. Nguyên nhân là `-amd` không có nhiệm vụ xây upstream shared-model.
+This is an **error sketch**; Maven may display a different message depending on version/settings. The reason is that `-amd` is not responsible for building upstream `shared-model`.
 
-### 14.4. Chọn cả prerequisite và downstream
+### 14.4. Selecting Both Prerequisites and Downstream
 
 ```bash
 mvn -B -pl :price-engine -am -amd clean test
 ```
 
-Với graph demo, tập module nghiệp vụ mong đợi:
+With the demo graph, expected business modules:
 
 ```text
 shared-model   (prerequisite)
@@ -893,48 +893,48 @@ price-engine   (seed)
 checkout-cli   (dependent)
 ```
 
-Tổng số test tương ứng **2 + 2 + 1 = 5**. Catalog-cli là consumer của shared-model nhưng **không phải** consumer của price-engine; trong ví dụ này không có lý do downstream từ price-engine để chọn nó.
+Corresponding total tests: **2 + 2 + 1 = 5**. `catalog-cli` is a consumer of `shared-model` yet **not** a consumer of `price-engine`; in this example there is no downstream reason from `price-engine` to select it.
 
-**Thận trọng:** ở một đồ thị phức tạp, những module dependent được `-amd` thêm có thể cần module prerequisite khác không liên quan trực tiếp đến seed. Kiểm tra log Reactor, dependency resolution và Maven version; không khẳng định mọi graph luôn được đóng đầy đủ chỉ nhờ kết hợp flags.
+**Caution:** in a complex graph, dependent modules added by `-amd` might themselves require other prerequisite modules unrelated to the seed. Inspect Reactor logs, dependency resolution, and Maven version; never assert every graph is automatically closed solely by combining flags.
 
-### 14.5. Chuẩn bị artifact local rồi chọn một nhánh
+### 14.5. Preparing Local Artifacts Before Selecting a Branch
 
-Nếu muốn thử `-pl :price-engine -amd test` một cách riêng lẻ sau checkout sạch, có thể cài các modules trước:
+If you want to run `-pl :price-engine -amd test` standalone after a clean checkout, you can install modules first:
 
 ```bash
 mvn -B clean install
 mvn -B -pl :price-engine -amd test
 ```
 
-Lúc này Maven có thể resolve shared-model từ local repository do `install` đã thực hiện. Tuy nhiên **không được nhầm test source mới với dependency version cũ**: local install từ hôm trước có thể có cùng tọa độ nhưng code khác. Khi review PR, ưu tiên build ở một Reactor thống nhất hoặc xác minh dependency bytes được lấy từ đúng commit.
+Maven can then resolve `shared-model` from the local repository populated by `install`. However, **never mistake testing new source against an old dependency version**: yesterday's local install may share the same coordinates yet contain different code. During PR review, prefer building in one unified Reactor or verifying dependency bytes come from the exact commit.
 
-### 14.6. Module không có dependents
+### 14.6. Module with No Dependents
 
 ```bash
 mvn -B -pl :standalone-cli -amd test
 ```
 
-Với graph demo, chỉ standalone-cli có **1 test**. `-amd` không tạo downstream nếu không có đường dependency trong Reactor.
+With the demo graph, only `standalone-cli` runs with **1 test**. `-amd` creates no downstream when no dependency edge points to it in the Reactor.
 
-## 15. -amd không chỉ có giá trị ở compile
+## 15. `-amd` Is Valuable Beyond `compile`
 
-Dùng `-amd` với phase `test` kiểm tra unit tests; với `verify`, Maven đi qua packaging và mọi goal đã gắn tới verify trong các module được chọn. Việc chọn phase phụ thuộc mục tiêu:
+Using `-amd` with `test` checks unit tests; with `verify`, Maven proceeds through packaging and any goals bound up to `verify` in selected modules. Choice of phase depends on your goal:
 
-| Lệnh | Kiểm chứng |
+| Command | Verification |
 | --- | --- |
-| `mvn -pl :shared-model -amd compile` | Các module downstream còn compile được không? |
-| `mvn -pl :shared-model -amd test` | Compile và unit tests theo lifecycle có pass không? |
-| `mvn -pl :shared-model -amd verify` | Package và các bước QA đã cấu hình tới verify có pass không? |
-| `mvn -pl :shared-model -amd -DskipTests package` | Build packaging nhưng **không chứng minh unit tests pass** |
-| `mvn -fae -pl :shared-model -amd verify` | Cố tiếp tục những nhánh độc lập khi có failure, rồi báo lỗi cuối |
+| `mvn -pl :shared-model -amd compile` | Do downstream modules still compile? |
+| `mvn -pl :shared-model -amd test` | Do compile and lifecycle unit tests pass? |
+| `mvn -pl :shared-model -amd verify` | Do packaging and configured QA steps up to `verify` pass? |
+| `mvn -pl :shared-model -amd -DskipTests package` | Builds packaging, yet **does not prove unit tests pass** |
+| `mvn -fae -pl :shared-model -amd verify` | Continues independent branches on failure, then reports errors at the end |
 
-Không suy ra `verify` tự chạy integration tests nếu project chưa khai báo Failsafe/integration-test goals tương ứng. Và một direct goal như `mvn compiler:compile` không tương đương lifecycle phase `compile` vì các phase chuẩn bị không tự chạy đầy đủ.
+Do not assume `verify` runs integration tests if projects have not declared Failsafe/integration-test goals. Also, a direct goal like `mvn compiler:compile` is not equivalent to lifecycle phase `compile` because preparatory phases do not run completely.
 
-## 16. Những điều dễ nhầm về dependency graph
+## 16. Common Misconceptions About the Dependency Graph
 
-### 16.1. dependencyManagement không phải actual dependency
+### 16.1. `dependencyManagement` Is Not an Actual Dependency
 
-Một parent có thể quản lý version của shared-model:
+A parent can manage `shared-model`'s version:
 
 ```xml
 <dependencyManagement>
@@ -948,89 +948,89 @@ Một parent có thể quản lý version của shared-model:
 </dependencyManagement>
 ```
 
-Nhưng nếu một child không có `<dependency>` tới shared-model trong `<dependencies>`, management **không tự biến child thành consumer**. Vì vậy `-amd` không được dùng để suy ra downstream từ những lời khai báo quản lý version thuần túy.
+However, if a child has no `<dependency>` on `shared-model` inside `<dependencies>`, management **does not turn the child into a consumer**. Thus `-amd` will not infer downstream dependents from pure version-management declarations.
 
-### 16.2. Parent và aggregator khác dependency classpath
+### 16.2. Parent and Aggregator Differ from Dependency Classpath
 
-- `<parent>`: thừa kế cấu hình POM, có thể ảnh hưởng thứ tự Reactor.
-- `<modules>`: liệt kê project để thu thập vào Reactor.
-- `<dependencies>`: thể hiện dependency artifact Java; Maven dùng để giải quyết compile/runtime classpath.
+- `<parent>`: POM config inheritance, can affect Reactor order.
+- `<modules>`: lists projects to collect into the Reactor.
+- `<dependencies>`: expresses Java artifact dependencies; used by Maven to resolve compile/runtime classpaths.
 
-Một child kế thừa parent nhưng không tự import classes của các sibling. Nếu Java source cần code từ module khác, hãy khai báo GAV dependency thực sự thay vì chỉ đặt cả hai dưới root.
+A child inherits its parent yet does not automatically import siblings' classes. If Java source needs code from another module, declare a real GAV dependency rather than merely putting both under root.
 
-### 16.3. Dependency transitiveness không thay cho direct dependency khi source trực tiếp dùng một class
+### 16.3. Dependency Transitivity Does Not Replace Direct Dependencies When Source Uses a Class Directly
 
-Nếu checkout-cli trực tiếp import `Product` từ shared-model, cách khai báo tốt là thêm **dependency trực tiếp** vào shared-model trong POM checkout-cli, thay vì dựa hoàn toàn vào transitiveness qua price-engine.
+If `checkout-cli` directly imports `Product` from `shared-model`, best practice is adding a **direct dependency** on `shared-model` in `checkout-cli`'s POM rather than relying entirely on transitivity through `price-engine`.
 
-Điều này làm dependency graph thể hiện đúng coupling thật; khi price-engine thay dependency của nó, checkout-cli không vô tình mất class mà source đang dùng. Trong ví dụ, CheckoutCli chỉ gọi PriceCalculator nên khai báo direct vào price-engine là đủ.
+That makes the dependency graph reflect true coupling; if `price-engine` changes its dependencies, `checkout-cli` will not accidentally lose classes its source uses. In the example, `CheckoutCli` calls only `PriceCalculator`, so a direct dependency on `price-engine` suffices.
 
-### 16.4. Một module Maven không nằm trong Reactor hiện tại
+### 16.4. A Maven Module Outside the Current Reactor
 
-Nếu consumer nằm ở repository khác, hoặc không được root aggregator thu thập, `-amd` không tìm thấy nó chỉ vì một dependency của consumer có cùng GAV với seed. Cần contract tests, integration tests hoặc CI cross-repository để kiểm tra ảnh hưởng ngoài Reactor.
+If a consumer lives in another repository or is not collected by the root aggregator, `-amd` cannot find it merely because a consumer dependency shares the seed's GAV. You need contract tests, integration tests, or cross-repository CI to check impact outside the Reactor.
 
-## 17. Khác biệt Maven 3 và Maven 4
+## 17. Maven 3 and Maven 4 Differences
 
-Ví dụ này nhắm **Maven 3.9.x**. Maven 4 có cập nhật về **subproject collection** và những tương tác `-pl`, `-N`, `-am`, `-amd` khi chạy từ một module con hoặc aggregator lồng nhau.
+This example targets **Maven 3.9.x**. Maven 4 updates **subproject collection** and interactions among `-pl`, `-N`, `-am`, and `-amd` when running from a child module or nested aggregator.
 
-Hai ý nghĩa cơ bản vẫn giữ:
+The two core meanings remain:
 
 ```text
 -am  → also make dependencies
 -amd → also make dependents
 ```
 
-Tuy nhiên, khi nâng Maven 3 → Maven 4, không nên copy cứng Reactor Build Order của build cũ sang build mới. Hãy kiểm tra Maven version bằng `mvn -version`, đọc tài liệu tương ứng và chạy một build selection nhỏ trên CI để xác nhận kết quả, đặc biệt với nested aggregators và module path selectors.
+Still, when upgrading Maven 3 → Maven 4, do not hard-copy Reactor Build Order expectations from older builds to new ones. Check your Maven version with `mvn -version`, read the corresponding docs, and test a small selection build in CI to confirm behavior, especially with nested aggregators and module path selectors.
 
-Để dễ kiểm tra/giải thích ở Maven 3, lệnh trong bài chạy **từ root aggregator POM**. Nếu bạn đứng trong module con, scope Reactor mà Maven thu thập có thể hẹp hơn và `-amd` không tự tìm siblings/consumers bên ngoài scope hiện tại.
+For clarity in Maven 3, commands in this lesson run **from the root aggregator POM**. If standing inside a child module, the Reactor scope Maven collects can be narrower, and `-amd` will not automatically find siblings/consumers outside the current scope.
 
-## 18. -rf, -N, -fae và -T không phải -amd
+## 18. `-rf`, `-N`, `-fae`, and `-T` Are Not `-amd`
 
-### 18.1. -rf = resume-from
+### 18.1. `-rf` = `resume-from`
 
 ```bash
 mvn -B -rf :checkout-cli test
 ```
 
-`-rf` là tiếp tục Reactor từ một vị trí, **không** là tìm các dependent của checkout-cli và **không** đảm bảo upstream đã build trong lần chạy này. Sau failure, nếu upstream artifact chưa được install hoặc không nằm trong selected set, resume có thể fail ở dependency resolution.
+`-rf` resumes the Reactor from a position; it **does not** find dependents of `checkout-cli` and **does not** ensure upstreams were built in this run. After a failure, if upstream artifacts are not installed or absent from the selected set, resuming can fail at dependency resolution.
 
-### 18.2. -N = non-recursive
+### 18.2. `-N` = `non-recursive`
 
 ```bash
 mvn -N validate
 ```
 
-Maven không đi xuống các modules con khi dùng non-recursive theo kiểu Maven 3. Nếu bạn làm hẹp phạm vi thu thập trước khi dùng `-amd`, có thể không còn downstream modules để chọn. Một câu lệnh Reactor nhiều module nên chạy từ root với scope thích hợp.
+Maven does not descend into child modules when using Maven 3 non-recursive mode. If you narrow collection before using `-amd`, no downstream modules may remain to select. Multi-module Reactor commands should run from root with appropriate scope.
 
-### 18.3. -fae = fail-at-end
+### 18.3. `-fae` = `fail-at-end`
 
 ```bash
 mvn -B -fae -pl :shared-model -amd test
 ```
 
-Khi price-engine fail compile/test, Maven có thể tiếp tục catalog-cli nếu nhánh đó không phụ thuộc price-engine, sau đó báo failure chung. Nhưng checkout-cli có thể bị **SKIPPED** do price-engine thất bại. `-fae` hữu ích để thấy nhiều lỗi ở các nhánh độc lập mà không che kết quả cuối.
+When `price-engine` fails compile/test, Maven can still continue `catalog-cli` if that branch does not depend on `price-engine`, then report overall failure. Meanwhile `checkout-cli` is **SKIPPED** due to `price-engine` failing. `-fae` is useful to uncover multiple errors on independent branches without masking final failure.
 
-### 18.4. -fn = fail-never
+### 18.4. `-fn` = `fail-never`
 
-`-fn` có thể khiến Maven trả exit code 0 dù có module failure. Không dùng nó làm merge gate nếu CI chỉ dựa vào exit code. Muốn tiếp tục nhiều nhánh mà vẫn báo fail, thường phù hợp hơn với `-fae`.
+`-fn` can make Maven return exit code `0` despite module failures. Never use it as a merge gate if CI relies on exit codes. To continue multiple branches while still reporting failure, `-fae` is usually appropriate.
 
-### 18.5. -T = build song song
+### 18.5. `-T` = Parallel Build
 
 ```bash
 mvn -B -T 2 -pl :shared-model -amd test
 ```
 
-Maven có thể chạy các module độc lập song song nhưng phải tôn trọng dependency graph; log có thể xen nhau. Khi debug module selection lần đầu, chạy tuần tự trước để dễ đối chiếu.
+Maven can run independent modules concurrently while respecting the dependency graph; logs may interleave. When debugging module selection initially, run sequentially first to compare easily.
 
-## 19. QA kết quả: Reactor Summary và Surefire XML
+## 19. QA of Results: Reactor Summary and Surefire XML
 
-Bốn bước kiểm tra đáng tin:
+Four reliable verification steps:
 
-1. **CLI thật**: ghi lệnh Maven, version và working directory.
-2. **Reactor Build Order**: xem tập module được chọn và thứ tự build hợp lệ.
-3. **Reactor Summary**: phân biệt `SUCCESS`, `FAILURE` và `SKIPPED`; một module bị skipped không được coi là đã test pass.
-4. **Surefire reports**: đọc các file `TEST-*.xml` mới của đúng modules và đối chiếu test count, failure/error/skip.
+1. **Exact CLI**: record the Maven command, version, and working directory.
+2. **Reactor Build Order**: verify selected modules and valid build order.
+3. **Reactor Summary**: distinguish `SUCCESS`, `FAILURE`, and `SKIPPED`; a skipped module must not be counted as test pass.
+4. **Surefire reports**: read fresh `TEST-*.xml` files of the exact modules and verify test counts, failures/errors/skips.
 
-Với lệnh `mvn -B -pl :shared-model -amd clean test`, kiểm tra các thư mục:
+With `mvn -B -pl :shared-model -amd clean test`, check the directories:
 
 ```text
 shared-model/target/surefire-reports/
@@ -1039,125 +1039,125 @@ checkout-cli/target/surefire-reports/
 catalog-cli/target/surefire-reports/
 ```
 
-Số test theo ví dụ là **6**, không phải 7. Module standalone-cli là module thứ năm nhưng không thuộc downstream closure.
+The test count in the example is **6**, not 7. `standalone-cli` is the fifth module yet sits outside the downstream closure.
 
-**Bẫy stale reports:** nếu bạn đã chạy full build trước đó, file `standalone-cli/target/surefire-reports/TEST-*.xml` có thể vẫn nằm trên disk dù lần `-amd` mới không chạy standalone-cli. Đừng dùng sự tồn tại của file này làm bằng chứng module đã được chọn; dựa vào Reactor Summary và artifact/report của đúng run.
+**Stale reports trap:** if you ran a full build earlier, `standalone-cli/target/surefire-reports/TEST-*.xml` may still remain on disk even though the new `-amd` run skipped `standalone-cli`. Never use that file's existence as proof the module was selected; rely on the Reactor Summary and artifacts/reports from the exact run.
 
-## 20. Thiết kế CI impact build
+## 20. Designing a CI Impact Build
 
-Quy trình tham khảo:
+Reference workflow:
 
 ```text
-1. Git diff/CI xác định các module bị sửa (bước riêng ngoài Maven)
-2. Chuyển danh sách modules thành selector -pl
-3. Dùng -amd để tìm downstream consumers trong Reactor
-4. Dùng -am nếu cần các upstream prerequisites chưa sẵn có
-5. Chạy test/verify theo test policy
-6. Thu Reactor Summary và Surefire XML từ đúng modules
-7. Nếu có failure, lưu reports/logs và báo rõ skipped modules
-8. Chạy full build hoặc integration/contract tests khi thay đổi ngoài graph
+1. Git diff/CI identifies modified modules (separate step outside Maven)
+2. Convert module list into -pl selector
+3. Use -amd to find downstream consumers in the Reactor
+4. Use -am if upstream prerequisites are not yet available
+5. Run test/verify per testing policy
+6. Collect Reactor Summary and Surefire XML from the exact modules
+7. On failure, archive reports/logs and explicitly report skipped modules
+8. Run full build or integration/contract tests when changes span outside the graph
 ```
 
-Ví dụ khi sửa shared-model:
+Example when modifying `shared-model`:
 
 ```bash
 mvn -B -pl :shared-model -amd clean verify
 ```
 
-Nó là **impact build dựa trên Maven dependency graph**, không phải “test toàn bộ mọi ứng dụng sử dụng API này qua HTTP”. Nếu thay parent POM được kế thừa bởi nhiều modules hoặc thay cấu hình CI/deployment ảnh hưởng toàn repository, một full Reactor build thường có giá trị hơn selection chỉ theo Java dependency edge.
+This is an **impact build based on the Maven dependency graph**, not "testing every application using this API over HTTP." If modifying a parent POM inherited by many modules or CI/deployment config affecting the whole repository, a full Reactor build is usually more valuable than selection solely by Java dependency edges.
 
-### 20.1. Tránh phụ thuộc JAR cũ trong local repository
+### 20.1. Avoid Relying on Stale JARs in the Local Repository
 
-Nếu developer đã install `shared-model:1.0.0` hôm trước và hôm nay sửa class Product, lệnh:
+If a developer installed `shared-model:1.0.0` yesterday and edits `Product` today, running:
 
 ```bash
 mvn -B -pl :price-engine -amd test
 ```
 
-có thể resolve `shared-model:1.0.0` **bản cũ** từ `~/.m2` thay vì code mới, vì shared-model không được chọn trong Reactor này. Test pass lúc ấy **không chứng minh** code đang sửa đã được dùng.
+may resolve the **old** `shared-model:1.0.0` from `~/.m2` instead of fresh code, because `shared-model` was not selected in this Reactor. Passing tests then **do not prove** the edited code was exercised.
 
-Đối với thay đổi shared-model, chọn chính shared-model làm seed với `-amd`, hoặc build prerequisites từ working tree nhất quán, rồi xác minh version/source/artifact thực tế.
+For changes to `shared-model`, select `shared-model` itself as the seed with `-amd`, or build prerequisites from a consistent working tree, then verify actual versions/sources/artifacts.
 
-### 20.2. Không làm rò test results từ build khác
+### 20.2. Prevent Test Results from Leaking Across Builds
 
-CI cần thu report ngay cả khi Maven trả exit code khác 0, nhưng không gộp stale XML từ một job/run trước. Từng module nên có report directory riêng dưới `target/surefire-reports`. Nếu dùng `-fae`, các modules bị skipped có thể không sinh report mới, cần ghi chúng là **chưa được xác minh**.
+CI must collect reports even when Maven returns a non-zero exit code, yet never merge stale XML from a prior job/run. Each module should have its own report directory under `target/surefire-reports`. When using `-fae`, skipped modules will not generate fresh reports and must be recorded as **unverified**.
 
-### 20.3. Dependency graph không thể phát hiện mọi ảnh hưởng
+### 20.3. Dependency Graphs Cannot Detect Every Impact
 
-Những quan hệ ngoài phạm vi Maven có thể gồm HTTP API, Kafka events, database schema, files JSON/YAML dùng chung, Docker image, external projects hoặc runtime reflection. Chúng không tự xuất hiện trong `-amd`. Dùng thêm schema/contract tests, staging smoke tests và full integration CI theo mức độ rủi ro.
+Relationships outside Maven's scope can include HTTP APIs, Kafka events, database schemas, shared JSON/YAML files, Docker images, external projects, or runtime reflection. They do not appear in `-amd`. Add schema/contract tests, staging smoke tests, and full integration CI according to risk level.
 
 ## 21. Troubleshooting
 
-| Dấu hiệu | Nguyên nhân có khả năng | Cách khắc phục |
+| Symptom | Likely Cause | Fix |
 | --- | --- | --- |
-| `-amd` chỉ chọn seed | Không có downstream trong Reactor scope | Kiểm tra POM dependencies và root `<modules>` |
-| Module consumer không được chọn | Không khai báo dependency thật hoặc module ngoài Reactor | Kiểm tra các POM và scope collection |
-| Module cùng aggregator bị bỏ qua | Aggregation không sinh dependency giữa siblings | Chỉ thêm dependency nếu code thật sự cần |
-| `-pl shared-model` không tìm thấy | Bare string được hiểu là path, không phải artifactId | Thử `-pl :shared-model` hoặc path đúng |
-| ArtifactId không duy nhất | Nhiều modules trùng artifactId | Dùng groupId:artifactId hoặc directory selector |
-| Build downstream không resolve shared-model | `-amd` không tự đưa toàn bộ upstream vào | Thêm `-am` hoặc chuẩn bị artifact đúng |
-| Local PASS nhưng CI FAIL | Local repo có artifact stale, profile/JDK khác | Dùng clean Reactor build, pin môi trường |
-| Biến API Product nhưng checkout-cli không được test | Checkout-cli không nằm trong Reactor scope hoặc graph khai báo sai | Kiểm tra transitive path và module collection |
-| `dependencyManagement` có shared-model nhưng consumer không xuất hiện | Management không phải direct dependency | Khai báo `<dependency>` ở consumer |
-| Lệnh gọi goal trực tiếp khiến compile/test thiếu resource | Không chạy lifecycle phases chuẩn bị | Dùng `mvn ... test`/`verify` |
-| `-rf` bị hiểu như dependent selector | Resume-from khác also-make-dependents | Dùng `-pl -amd` cho impact test |
-| `-N` làm mất downstream | Non-recursive thu hẹp Reactor | Chạy từ root không dùng `-N` |
-| -fae có SKIPPED modules | Upstream build thất bại | Sửa upstream rồi chạy lại |
-| CI trả success dù test fail | Dùng `-fn` hoặc flags skip test | Dùng default fail-fast hoặc `-fae` |
-| Số test không khớp ví dụ | Đã chọn subset, skip flags, profile/test naming thay đổi | Đọc Reactor Summary + Surefire XML |
-| Maven 4 chọn tập khác Maven 3 | Subproject collection/aggregation thay đổi | Dùng docs đúng version và xác minh CLI |
-| Có circular dependency | Reactor không sắp thứ tự hợp lệ | Tách module API để loại vòng phụ thuộc |
-| Lệnh -amd lâu như full build | Seed gần root và có nhiều dependent | Xem graph, chia module hợp lý, cân nhắc CI tầng |
-| CI không phát hiện consumer ngoại repo | `-amd` chỉ biết Reactor hiện tại | Thêm contract/integration tests |
+| `-amd` selects only the seed | No downstream in Reactor scope | Check POM dependencies and root `<modules>` |
+| Consuming module is not selected | Missing actual dependency declaration or module outside Reactor | Check POMs and collection scope |
+| Sibling module in same aggregator is omitted | Aggregation does not create sibling dependencies | Add dependency only if code actually needs it |
+| `-pl shared-model` not found | Bare string treated as path, not `artifactId` | Try `-pl :shared-model` or the right path |
+| Non-unique `artifactId` | Multiple modules share `artifactId` | Use `groupId:artifactId` or directory selector |
+| Downstream build fails to resolve `shared-model` | `-amd` does not automatically bring in all upstreams | Add `-am` or prepare artifacts properly |
+| Local PASSES yet CI FAILS | Local repo has stale artifact, or profile/JDK differs | Run clean Reactor build, pin environment |
+| Changed `Product` API yet `checkout-cli` wasn't tested | `checkout-cli` outside Reactor scope or wrong graph declaration | Check transitive paths and module collection |
+| `dependencyManagement` has `shared-model` yet consumer missing | Management is not a direct dependency | Declare `<dependency>` in consumer |
+| Calling direct goal causes compile/test to miss resources | Skipped preparatory lifecycle phases | Use `mvn ... test`/`verify` |
+| `-rf` mistaken for dependent selector | `resume-from` differs from `also-make-dependents` | Use `-pl -amd` for impact tests |
+| `-N` drops downstreams | Non-recursive narrows the Reactor | Run from root without `-N` |
+| `-fae` shows SKIPPED modules | Upstream build failed | Fix upstream and re-run |
+| CI reports success despite test failure | Used `-fn` or test-skipping flags | Use default fail-fast or `-fae` |
+| Test count does not match example | Subset selected, skip flags, or profile/test naming changed | Read Reactor Summary + Surefire XML |
+| Maven 4 selects a different set than Maven 3 | Subproject collection/aggregation changed | Consult version-specific docs and verify CLI |
+| Circular dependency exists | Reactor cannot find valid sort order | Extract API module to break cycle |
+| `-amd` takes as long as a full build | Seed is near root with many dependents | Inspect graph, split modules sensibly, consider tiered CI |
+| CI misses external-repo consumers | `-amd` knows only the current Reactor | Add contract/integration tests |
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-**1.** Với graph `A → B → C` (mũi tên dependency → consumer), `-pl :A -amd` chọn gì?
+**1.** Given graph `A → B → C` (arrow: dependency → consumer), what does `-pl :A -amd` select?
 
-**Đáp án:** A, B và C; C là dependent gián tiếp của A.
+**Answer:** `A`, `B`, and `C`; `C` is an indirect dependent of `A`.
 
-**2.** Với graph trên, `-pl :B -am` chọn gì?
+**2.** Given the graph above, what does `-pl :B -am` select?
 
-**Đáp án:** A và B; C là consumer, không phải prerequisite.
+**Answer:** `A` and `B`; `C` is a consumer, not a prerequisite.
 
-**3.** Vì sao `-pl :B -amd test` có thể fail trên local repo sạch?
+**3.** Why can `-pl :B -amd test` fail on a clean local repo?
 
-**Đáp án:** B cần A nhưng `-amd` không tự thêm A như upstream; nếu A chưa có trong repository/selected Reactor, Maven không resolve được.
+**Answer:** `B` needs `A`, yet `-amd` does not automatically add `A` as an upstream; if `A` is absent from repositories/selected Reactor, Maven cannot resolve it.
 
-**4.** Vì sao cùng nằm trong root `<modules>` không khiến B là dependent của A?
+**4.** Why does sitting together in root `<modules>` not make `B` a dependent of `A`?
 
-**Đáp án:** Aggregation chỉ thu thập projects; không khai báo dependency giữa siblings.
+**Answer:** Aggregation only collects projects; it does not declare dependencies between siblings.
 
-**5.** `-amd` có tự chọn một HTTP service viết bằng Node.js ở repository khác không?
+**5.** Does `-amd` automatically select an HTTP service written in Node.js in another repository?
 
-**Đáp án:** Không. Nó không phân tích network API contracts hoặc repositories ngoài Reactor.
+**Answer:** No. It does not analyze network API contracts or repositories outside the Reactor.
 
-**6.** Một module bị SKIPPED do upstream fail có thể tính là test pass không?
+**6.** Can a module marked `SKIPPED` due to an upstream failure be counted as test pass?
 
-**Đáp án:** Không. Module chưa chạy đủ lifecycle/test; cần sửa nguyên nhân rồi chạy lại.
+**Answer:** No. The module did not finish its lifecycle/tests; fix the root cause and re-run.
 
-## 23. Checklist trước khi merge thay đổi module nền tảng
+## 23. Checklist Before Merging Changes to a Foundational Module
 
-- [ ] Đã chọn module **bị thay đổi** làm seed bằng `-pl`?
-- [ ] Selector đúng artifactId/GAV/path, không chọn nhầm module?
-- [ ] Root Reactor hiện tại có thu thập tất cả consumers liên quan?
-- [ ] Biết rõ `-amd` là downstream, `-am` là upstream?
-- [ ] Nếu có nhiều seed, đã lấy hợp downstream closure phù hợp?
-- [ ] Các upstream prerequisites có nằm trong selected set hoặc resolve từ artifact đúng source/version?
-- [ ] Không nhầm `dependencyManagement`/`pluginManagement` với dependency thực?
-- [ ] Dùng lifecycle phase `test`/`verify` thay vì direct goal thiếu bước chuẩn bị?
-- [ ] Đã xem Reactor Build Order và Summary, không chỉ đọc một dòng `BUILD SUCCESS`?
-- [ ] Surefire XML mới có số tests/failures/errors/skips đúng policy?
-- [ ] Nếu dùng `-fae`, đã ghi rõ SKIPPED và FAILURE?
-- [ ] Không dùng `-fn` hoặc `skipTests` để kết luận regression pass?
-- [ ] Local repository không chứa dependency version stale che code mới?
-- [ ] Maven 3/4, JDK và các plugin versions đã được cố định đủ để lặp lại?
-- [ ] Những ảnh hưởng ngoài Maven graph có contract/integration tests phù hợp?
-- [ ] Với thay đổi release quan trọng, đã xem xét full Reactor build/staging smoke test?
+- [ ] Selected the **modified module** as the seed with `-pl`?
+- [ ] Selector uses the right `artifactId`/GAV/path, without picking the wrong module?
+- [ ] Current root Reactor collects all relevant consumers?
+- [ ] Clearly distinguish `-amd` (downstream) from `-am` (upstream)?
+- [ ] If multiple seeds exist, took the union of the appropriate downstream closures?
+- [ ] Upstream prerequisites are in the selected set or resolved from artifacts matching exact source/version?
+- [ ] Not confusing `dependencyManagement`/`pluginManagement` with actual dependencies?
+- [ ] Using lifecycle phases `test`/`verify` rather than direct goals missing setup steps?
+- [ ] Inspected Reactor Build Order and Summary rather than reading only a single `BUILD SUCCESS` line?
+- [ ] Fresh Surefire XMLs show test/failure/error/skip counts matching policy?
+- [ ] If using `-fae`, explicitly recorded `SKIPPED` and `FAILURE`?
+- [ ] Not using `-fn` or `skipTests` to conclude regression passes?
+- [ ] Local repository contains no stale dependency versions masking fresh code?
+- [ ] Maven 3/4, JDK, and plugin versions are pinned enough to be reproducible?
+- [ ] Impacts outside the Maven graph have appropriate contract/integration tests?
+- [ ] For critical release changes, considered a full Reactor build/staging smoke test?
 
-**Kết luận:** `-amd` / `--also-make-dependents` giúp Maven Reactor chọn những module **phụ thuộc trực tiếp hoặc gián tiếp** vào module được chọn qua `-pl`. Khi thay `shared-model`, ta có thể chạy regression của price-engine, checkout-cli và catalog-cli mà bỏ qua standalone-cli. Cần phân biệt `-amd` với `-am`, bảo đảm upstream artifacts đúng source/version và xác minh lựa chọn bằng Reactor Summary cùng test reports. Đó là cách dùng `-amd` để tăng tốc kiểm tra ảnh hưởng mà không tạo sự tự tin sai về chất lượng.
+**Conclusion:** `-amd` / `--also-make-dependents` helps the Maven Reactor select modules that **depend directly or indirectly** on a module chosen via `-pl`. When editing `shared-model`, you can run regression tests for `price-engine`, `checkout-cli`, and `catalog-cli` while skipping `standalone-cli`. Distinguish `-amd` from `-am`, ensure upstream artifacts match the exact source/version, and verify selection via Reactor Summary and test reports. That is how `-amd` speeds up impact checks without creating false confidence in quality.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [Apache Maven — Guide to Working with Multiple Modules (Maven 3)](https://maven.apache.org/guides/mini/guide-multiple-modules.html)
 - [Apache Maven — Guide to Working with Multiple Subprojects in Maven 4](https://maven.apache.org/guides/mini/guide-multiple-subprojects-4.html)

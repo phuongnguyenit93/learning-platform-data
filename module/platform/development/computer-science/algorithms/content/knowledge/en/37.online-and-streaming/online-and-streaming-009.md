@@ -1,50 +1,50 @@
-# Count-Min Sketch trên luồng có cập nhật không âm
+# Count-Min Sketch on Streams with Nonnegative Updates
 
-**Count-Min Sketch (CMS)** là một cấu trúc dữ liệu xác suất dùng để ước lượng **tần suất của một khóa** trong luồng dữ liệu rất lớn mà không cần lưu một bộ đếm riêng cho từng khóa. Trong mô hình **luồng cập nhật không âm** (*cash-register stream*), mỗi sự kiện có dạng `(key, weight)` với `weight>=0`: khóa `key` tăng tần suất thêm `weight`. Nhờ nhiều hàng bộ đếm nhỏ và các hàm băm khác nhau, CMS có thể xử lý luồng chỉ trong bộ nhớ phụ thuộc vào **mức sai số mong muốn**, không phụ thuộc trực tiếp vào số khóa đã xuất hiện.
+**Count-Min Sketch (CMS)** is a probabilistic data structure for estimating the **frequency of a key** in a huge data stream without storing a separate counter per key. In the **nonnegative update stream** (*cash-register stream*) model, each event has the form `(key, weight)` with `weight>=0`: key `key` increases in frequency by `weight`. Using multiple small rows of counters and different hash functions, CMS processes the stream in memory depending on the **desired error tolerance**, rather than directly on the number of distinct keys seen.
 
-Đặc điểm quan trọng nhất của CMS theo mô hình này:
+Key properties of CMS under this model:
 
-- Ước lượng **không bao giờ nhỏ hơn** tần suất thật, miễn số học và cập nhật được thực hiện chính xác.
-- Ước lượng có thể **lớn hơn** tần suất thật do các khóa khác va chạm cùng bucket.
-- Với một khóa/truy vấn **được cố định trước khi chọn ngẫu nhiên các hàm băm**, sai số cộng có thể được khống chế bằng xác suất.
-- Tăng **số cột** giúp giảm nhiễu va chạm; tăng **số hàng độc lập** giúp giảm xác suất trường hợp tất cả hàng đều nhiễu nhiều.
-- Hai sketch có **cùng kích thước và chính xác cùng các hàm băm** có thể gộp từng bộ đếm để đại diện cho luồng nối hoặc phân vùng.
-- Đây là lời giải **ước lượng điểm** (*point query*), không phải bảng đếm chính xác và không tự liệt kê tất cả khóa phổ biến.
+- The estimate is **never smaller than** the true frequency, provided arithmetic and updates are executed accurately.
+- The estimate may be **larger than** the true frequency because other keys collide in the same bucket.
+- For a key/query **fixed before randomly choosing the hash functions**, additive error can be bounded probabilistically.
+- Increasing **columns** reduces collision noise; increasing **independent rows** lowers the probability that every row suffers large noise.
+- Two sketches with **identical dimensions and exact same hash functions** can be merged cell-by-cell to represent concatenated or partitioned streams.
+- This is a **point-query estimation** solution, not an exact frequency table and not a self-contained lister of all popular keys.
 
-Bài thuộc chủ đề **Trực tuyến và luồng** (*Online and Streaming Algorithms*). Phần sau xây dựng định nghĩa, bất biến, ví dụ tính tay, chứng minh cận sai số, lưu ý tính ngẫu nhiên của hàm băm và một chương trình Java 17+ độc lập có thể chạy để so sánh với oracle đếm bằng `Map`, kiểm thử gộp luồng, dữ liệu không âm và tình huống va chạm có chủ đích.
+This lesson belongs to **Online and Streaming Algorithms**. Below we develop definitions, invariants, hand-worked examples, error-bound proofs, hash randomness caveats, and a standalone Java 17+ program comparing against a `Map` counting oracle, testing stream merges, nonnegative inputs, and deliberate collision scenarios.
 
-## 1. Vì sao không dùng Map đếm chính xác cho mọi trường hợp?
+## 1. Why Not Use an Exact Counting Map Everywhere?
 
-Nếu có luồng:
+If a stream is:
 
 ```text
 (7,5), (12,3), (7,2), (101,6), (12,1), ...
 ```
 
-thì cách đếm chính xác là:
+then exact counting is:
 
 ```text
 frequency[key] += weight
 ```
 
-Ví dụ khóa 7 nhận 5 rồi 2 nên tần suất hiện tại là 7. `HashMap<Integer,Long>` có thể xử lý cập nhật nhanh trung bình nhưng phải lưu **một mục cho từng khóa phân biệt**. Nếu mỗi giây có hàng triệu khóa mới và chỉ có bộ nhớ nhỏ cho một cửa sổ xử lý, số khóa phân biệt có thể vượt ngân sách RAM.
+For instance, key 7 receives 5 and then 2, so its current frequency is 7. `HashMap<Integer,Long>` handles updates fast on average yet must store **one entry per distinct key**. If millions of new keys arrive every second and only small RAM is budgeted per processing window, distinct key count can exceed the RAM budget.
 
-Count-Min Sketch thay Map bằng một bảng kích thước cố định:
+Count-Min Sketch replaces the map with a fixed-size table:
 
 ```text
-depth d hàng
-width w cột / hàng
+depth d rows
+width w columns / row
 
 counters[d][w]
 ```
 
-Mỗi khóa đi vào **một bucket trong từng hàng**; mọi sự kiện tăng bộ đếm của những bucket này. Không có cấu trúc map lưu danh sách tất cả khóa từng xuất hiện.
+Each key maps to **one bucket in every row**; every event increments those buckets' counters. No map structure stores the list of all keys seen so far.
 
-Đổi lại, CMS không biết trong một bucket đã có những khóa nào. Một truy vấn có thể nhận **tổng tần suất của các khóa bị băm trùng**, nên trả một **ước lượng**, không phải giá trị chính xác.
+In return, CMS does not know which keys landed in a given bucket. A query may receive the **sum of frequencies of colliding keys**, returning an **estimate** rather than an exact value.
 
-### 1.1. Mô hình cập nhật cụ thể của bài
+### 1.1. Exact Update Model of This Lesson
 
-Gọi `U` là miền khóa và luồng sự kiện là:
+Let `U` be the key universe and the event stream be:
 
 ```text
 (key_1, weight_1),
@@ -55,22 +55,22 @@ Gọi `U` là miền khóa và luồng sự kiện là:
 weight_i >= 0.
 ```
 
-Tần suất thật tại một thời điểm:
+True frequency at a given point:
 
 ```text
 f(x) = SUM_{i:key_i=x} weight_i.
 ```
 
-Tổng khối lượng toàn luồng:
+Total mass of the entire stream:
 
 ```text
 F1 = SUM_{x in U} f(x)
    = SUM_i weight_i.
 ```
 
-Ở mô hình chỉ có cập nhật không âm, `F1` chính là **tổng số lần tăng trọng số** và bằng chuẩn L1 của vector tần suất. Khi có nhiều sự kiện cùng khóa, **cộng dồn trọng số**, không chỉ ghi dấu “khóa từng xuất hiện”.
+In the nonnegative-update-only model, `F1` is the **total weight added** and equals the L1 norm of the frequency vector. Multiple events with the same key **accumulate weights**, rather than merely marking "key seen."
 
-Ví dụ:
+Example:
 
 ```text
 (7,5), (12,3), (7,2), (101,6)
@@ -79,24 +79,24 @@ f(7)=7, f(12)=3, f(101)=6
 F1=5+3+2+6=16.
 ```
 
-**Cần phân biệt rõ:**
+**Distinguish clearly:**
 
-- `numberOfEvents=4` là số bản ghi cập nhật.
-- `F1=16` là **tổng trọng số**.
-- `numberOfDistinctKeys=3` là số khóa khác nhau.
-- CMS ước lượng `f(x)`, không mặc định trả ba đại lượng trên như một kiểu dữ liệu duy nhất.
+- `numberOfEvents=4` is the count of update records.
+- `F1=16` is the **total weight**.
+- `numberOfDistinctKeys=3` is the number of distinct keys.
+- CMS estimates `f(x)`; it does not by default return those three quantities as a single data type.
 
-Với `weight=0`, trạng thái không đổi. **Không có phép giảm trọng số** trong mã Java của bài; nếu dữ liệu có `weight<0`, nó bị từ chối.
+With `weight=0`, state does not change. **Weight decrements do not exist** in this lesson's Java code; if input contains `weight<0`, it is rejected.
 
-### 1.2. Cash-register khác turnstile stream
+### 1.2. Cash-Register vs. Turnstile Streams
 
-Tên **cash-register model** thường dùng cho mọi cập nhật không âm. Mô hình **turnstile** cho phép cập nhật tăng và giảm; **strict turnstile** còn yêu cầu tần suất thật của mỗi khóa không âm tại mọi thời điểm. Một số kết quả về linear sketch có thể thích nghi trong strict turnstile, nhưng phải chứng minh bất biến, phép cập nhật và độ an toàn số học riêng. Trong **general turnstile**, tần suất có thể âm và việc cộng các khóa khác vào bucket không còn đảm bảo giá trị bucket ≥f(x).
+The name **cash-register model** typically refers to all nonnegative updates. The **turnstile** model allows both increments and decrements; **strict turnstile** further requires each key's true frequency to remain nonnegative at all times. Some linear-sketch results adapt to strict turnstile, but their invariants, update rules, and arithmetic safety must be proved separately. In **general turnstile**, frequencies can go negative and colliding keys in a bucket no longer ensure the bucket value is ≥f(x).
 
-Vì tên bài là **“trên luồng có cập nhật không âm”**, toàn bộ bảo đảm/implementation ở đây chỉ nói về **cập nhật trọng số không âm**. Không gửi update âm vào chương trình rồi viện dẫn định lý overestimate của phiên bản cash-register.
+Because this lesson is titled **"on Streams with Nonnegative Updates"**, all guarantees and implementations here apply solely to **nonnegative weighted updates**. Do not feed negative updates into the program while citing the cash-register overestimate theorem.
 
-## 2. Cấu trúc bảng băm và thao tác cập nhật
+## 2. Hash Table Structure and Update Operation
 
-Với `d` hàng và `w` cột, chọn `d` hàm băm:
+With `d` rows and `w` columns, pick `d` hash functions:
 
 ```text
 h_0, h_1, ..., h_{d-1}
@@ -104,57 +104,57 @@ h_0, h_1, ..., h_{d-1}
 h_r: U -> {0,...,w-1}
 ```
 
-Khởi tạo tất cả `counters[r][c]=0`.
+Initialize all `counters[r][c]=0`.
 
-Mỗi sự kiện `(x,weight)` với `weight>=0`:
+For each event `(x,weight)` with `weight>=0`:
 
 ```text
 for r = 0..d-1:
     counters[r][h_r(x)] += weight
 ```
 
-Một khóa luôn đi vào **một cột ở mỗi hàng**, nhưng có thể trùng cột với những khóa khác. Hai khóa khác nhau có thể trùng ở một hàng, nhiều hàng hoặc **toàn bộ hàng**.
+A key always enters **one column per row**, yet may share columns with other keys. Two distinct keys may collide in one row, several rows, or **every row**.
 
-### 2.1. Ví dụ minh họa hai hàng bằng tay
+### 2.1. Hand-Worked Two-Row Illustration
 
-Cho ba khóa A, B, C với tần suất thật:
+Given three keys A, B, C with true frequencies:
 
 ```text
 f(A)=5, f(B)=3, f(C)=2
 F1=10.
 ```
 
-Giả sử các hàm băm ví dụ có kết quả:
+Suppose our example hash functions yield:
 
-| Khóa | Hàng 0 | Hàng 1 |
+| Key | Row 0 | Row 1 |
 | --- | ---: | ---: |
 | A | bucket 0 | bucket 2 |
 | B | bucket 0 | bucket 1 |
 | C | bucket 1 | bucket 2 |
 
-Kết quả bộ đếm khác 0:
+Nonzero counter results:
 
 ```text
-Hàng 0: bucket 0 = f(A)+f(B)=8
-        bucket 1 = f(C)=2
+Row 0: bucket 0 = f(A)+f(B)=8
+       bucket 1 = f(C)=2
 
-Hàng 1: bucket 1 = f(B)=3
-        bucket 2 = f(A)+f(C)=7.
+Row 1: bucket 1 = f(B)=3
+       bucket 2 = f(A)+f(C)=7.
 ```
 
-Truy vấn CMS lấy **nhỏ nhất** trong các hàng:
+CMS queries take the **minimum** across rows:
 
 ```text
-estimate(A)=min(8,7)=7   (thật 5, nhiễu +2)
-estimate(B)=min(8,3)=3   (thật 3, chính xác)
-estimate(C)=min(2,7)=2   (thật 2, chính xác).
+estimate(A)=min(8,7)=7   (true 5, noise +2)
+estimate(B)=min(8,3)=3   (true 3, exact)
+estimate(C)=min(2,7)=2   (true 2, exact).
 ```
 
-Các giá trị băm ở ví dụ này được **đặt trước để minh họa va chạm**, không phải bảng đầu ra của bộ sinh hàm băm trong Java.
+The hash values in this illustration were **pre-chosen to demonstrate collisions**, not generated by the Java hash builder.
 
-### 2.2. Vì sao phải lấy min mà không lấy max hay trung bình?
+### 2.2. Why Take Min Instead of Max or Average?
 
-Đối với một khóa x, mỗi hàng có:
+For a key x, each row gives:
 
 ```text
 counters[r][h_r(x)]
@@ -164,16 +164,16 @@ noise_r(x) =
   SUM_{y != x, h_r(y)=h_r(x)} f(y).
 ```
 
-Vì mọi `f(y)>=0`, nên:
+Because every `f(y)>=0`:
 
 ```text
 noise_r(x)>=0
 counters[r][h_r(x)]>=f(x).
 ```
 
-Lấy `min` giữa các hàng sẽ **giảm lượng va chạm tích lũy** mà vẫn không nhỏ hơn `f(x)`. Lấy max thường làm nhiễu tăng; lấy trung bình cũng không tận dụng được hàng ít nhiễu nhất như min.
+Taking `min` across rows **reduces accumulated collision noise** while staying at least `f(x)`. Taking `max` tends to amplify noise; taking the average likewise fails to exploit the cleanest row as `min` does.
 
-**Bất biến một phía chính xác:**
+**Exact one-sided invariant:**
 
 ```text
 For every x and every prefix of nonnegative updates:
@@ -181,11 +181,11 @@ For every x and every prefix of nonnegative updates:
     estimate(x) >= f(x).
 ```
 
-Đây là thuộc tính **tất định** của bảng với mọi hàm băm, **không cần** giả thiết các hàm băm độc lập. Điều kiện: counters không bị tràn số, cập nhật đúng, mọi trọng số không âm, và giá trị đang truy vấn thật sự nằm trong miền khóa được hỗ trợ.
+This is a **deterministic** property of the table for any hash functions, **requiring no independence assumption across hashes**. Conditions: counters do not overflow, updates execute accurately, all weights are nonnegative, and the queried value lies within the supported key domain.
 
-## 3. Truy vấn tần suất điểm
+## 3. Point Frequency Queries
 
-Để ước lượng tần suất của khóa x:
+To estimate the frequency of key x:
 
 ```text
 query(x):
@@ -195,26 +195,26 @@ query(x):
     return answer.
 ```
 
-Với bảng khởi tạo chưa có cập nhật, mọi giá trị là 0 nên `query(x)=0` cho mọi khóa hợp lệ.
+On a freshly initialized table with no updates, all cells are 0, so `query(x)=0` for every valid key.
 
-Nếu một khóa **chưa từng xuất hiện**, `f(x)=0`; nhưng `estimate(x)` có thể dương nếu toàn bộ bucket mà x tra cứu đều bị những khóa khác làm tăng. Vì vậy:
+If a key has **never appeared**, `f(x)=0`; yet `estimate(x)` can be positive if every bucket x probes was incremented by other keys. Hence:
 
 ```text
 estimate(x)>0  DOES NOT imply x appeared.
 estimate(x)=0  IMPLIES f(x)=0
 ```
 
-mệnh đề thứ hai dựa trên thuộc tính `estimate(x)>=f(x)>=0`. Cần lưu ý: `estimate(x)=0` chỉ chứng nhận khóa có **tần suất 0** dưới dữ liệu hiện tại; nếu trọng số có thể giảm và dương/âm, logic cần xem lại.
+The second implication relies on `estimate(x)>=f(x)>=0`. Note: `estimate(x)=0` certifies only **frequency 0** under current data; if weights could decrement as well as increment, the logic would need revision.
 
-### 3.1. Cập nhật online không cần đợi hết luồng
+### 3.1. Online Updates Without Waiting for Stream End
 
-Mỗi sự kiện mới được áp vào d bộ đếm ngay, sau đó có thể truy vấn. Đây là tính chất **streaming/online**: không cần lưu toàn bộ danh sách sự kiện, và không phải sắp xếp chúng.
+Each new event is applied to d counters immediately, after which queries work right away. This is the **streaming/online** property: no need to store the full event list or sort it.
 
-Nếu luồng rất dài, có thể giữ sketch trong RAM và gửi thống kê định kỳ. Tuy nhiên CMS chỉ là một cấu trúc dữ liệu: đồng bộ giữa thread, xử lý mất sự kiện, replay sự kiện, chính xác một lần (*exactly-once*) và tính nhất quán khi checkpoint là vấn đề hệ thống **nằm ngoài** chứng minh của CMS thuần túy.
+For very long streams, the sketch can stay in RAM and emit periodic summaries. Still, CMS is just a data structure: cross-thread synchronization, handling dropped events, event replay, *exactly-once* semantics, and checkpoint consistency are system concerns **outside** pure CMS proofs.
 
-## 4. Sai số cộng và bảo đảm xác suất
+## 4. Additive Error and Probabilistic Guarantees
 
-Count-Min Sketch **không** bảo đảm ước lượng chính xác từng khóa. Bảo đảm kinh điển có dạng:
+Count-Min Sketch **does not** guarantee exact estimates per key. The classic guarantee takes the form:
 
 ```text
 For a fixed key x selected independently of the random hashes:
@@ -226,16 +226,16 @@ and with probability at least 1-delta:
     estimate(x) <= f(x) + epsilon * F1.
 ```
 
-Trong đó:
+Where:
 
-- `epsilon>0` là **mức sai số cộng** tính theo tổng khối lượng `F1`.
-- `delta` là xác suất **thất bại của cận sai số**, không phải phần trăm dữ liệu bị mất.
-- Xác suất được tính theo **các hàm băm ngẫu nhiên chọn lúc khởi tạo**, còn luồng và khóa truy vấn được cố định trong phân tích.
-- Bảo đảm nói về **một khóa cố định**, không tự động bảo đảm mọi khóa trong một miền cực lớn cùng chính xác.
+- `epsilon>0` is the **additive error level** relative to total mass `F1`.
+- `delta` is the **failure probability of the error bound**, not the percentage of lost data.
+- Probability is over the **random hash functions chosen at initialization**, while the stream and query key are fixed in the analysis.
+- The guarantee applies to **one fixed key**, not automatically ensuring all keys in a huge domain are simultaneously accurate.
 
-### 4.1. Sai số cộng không phải sai số tương đối
+### 4.1. Additive Error Is Not Relative Error
 
-Giả sử:
+Suppose:
 
 ```text
 F1=1,000,000
@@ -244,49 +244,49 @@ epsilon=0.01
 epsilon * F1 = 10,000.
 ```
 
-Định lý cho một truy vấn cố định nói nhiễu cộng có thể lên tới khoảng 10.000 ở phía trên với xác suất lỗi bị chặn.
+The theorem for a fixed query states additive upward noise can be up to roughly 10,000 with bounded failure probability.
 
-- Nếu khóa có `f(x)=500,000`, cận 10.000 là khoảng 2% giá trị thật.
-- Nếu khóa có `f(x)=10`, cận 10.000 là rất thô so với giá trị thật.
-- Nếu khóa không xuất hiện, `f(x)=0` nhưng vẫn có thể được ước lượng >0.
+- If a key has `f(x)=500,000`, a 10,000 bound is roughly 2% of its true value.
+- If a key has `f(x)=10`, a 10,000 bound is huge relative to its true value.
+- If a key never appeared, `f(x)=0`, yet it can still receive an estimate >0.
 
-Vì vậy CMS thích hợp khi cần **ước lượng luồng tần suất với giới hạn bộ nhớ**, đặc biệt quan tâm các khóa có tần suất đủ lớn so với F1. Nó không cung cấp **sai số tương đối epsilon cho mọi khóa nhỏ**.
+Thus CMS suits **estimating stream frequencies in bounded memory**, especially focusing on keys with large frequency relative to F1. It does not offer **relative error epsilon for tiny keys**.
 
-### 4.2. Công thức kinh điển và biến thể hash trong Java
+### 4.2. Classic Formula and the Java Hash Variant
 
-Trong lý thuyết CMS, nếu mỗi hàng dùng một hàm băm có cận va chạm đủ mạnh, chọn:
+In CMS theory, if each row uses a hash function with a strong enough collision bound, choosing:
 
 ```text
 width = ceil(e / epsilon)
 depth = ceil(ln(1/delta))
 ```
 
-là cấu hình phổ biến để đạt bảo đảm `epsilon*F1`, `delta`, với e là cơ số log tự nhiên khoảng 2.71828. Các hằng số có thể khác nhau theo giả thiết về họ băm.
+is a common configuration for the `epsilon*F1`, `delta` guarantee, where e is the natural log base ~2.71828. Constants can vary depending on hash-family assumptions.
 
-**Chương trình Java của bài cố ý dùng cận bảo thủ hơn:**
+**This lesson's Java program deliberately uses a more conservative bound:**
 
 ```text
 width = ceil(2e / epsilon)
 depth = ceil(ln(1/delta)).
 ```
 
-Lý do không phải vì CMS bắt buộc cần hệ số 2; đó là để bảo đảm một cận đơn giản khi dùng **hàm băm affine modulo một số nguyên tố rồi lấy modulo width**, nơi kích thước các bucket của trường nguyên tố có thể không đều hoàn toàn.
+Not because CMS intrinsically requires the factor of 2, but to keep a simple bound when using **affine hashing modulo a prime followed by modulo `width`**, where prime-field bucket sizes after modulo may not divide evenly.
 
-Miền khóa của mã là:
+The code's key domain is:
 
 ```text
 0 <= key < p,
-p = 2,147,483,647 (số nguyên tố).
+p = 2,147,483,647 (a prime).
 ```
 
-Mỗi hàng dùng hai hệ số ngẫu nhiên `a_r,b_r` trong `[0,p-1]`:
+Each row uses two random coefficients `a_r,b_r` in `[0,p-1]`:
 
 ```text
 field_r(x) = (a_r*x + b_r) mod p
 h_r(x) = field_r(x) mod width.
 ```
 
-Với a,b **đồng đều và độc lập theo mô hình lý tưởng**, các giá trị `field_r(x)` và `field_r(y)` tại hai khóa khác nhau x≠y là **độc lập đều trên F_p**. Sau bước `%width`, kích thước một bucket nhiều nhất là `ceil(p/width)`, do đó:
+With ideal **uniform and independent** a, b, values `field_r(x)` and `field_r(y)` at distinct keys x≠y are **uniform and independent over F_p**. After `%width`, a bucket has size at most `ceil(p/width)`, so:
 
 ```text
 Pr[h_r(x)=h_r(y)]
@@ -295,17 +295,17 @@ Pr[h_r(x)=h_r(y)]
     <= 2/width,  provided width<=p.
 ```
 
-Hàm khởi tạo kiểm tra `width<=p`. Số cột lấy `ceil(2e/epsilon)` nên:
+The constructor enforces `width<=p`. Setting column count to `ceil(2e/epsilon)` gives:
 
 ```text
 Pr[collision on a row] <= 2/width <= epsilon/e.
 ```
 
-**Ghi chú ngẫu nhiên:** Java demo dùng `SplittableRandom(seed)` để tạo hệ số có thể tái lập khi kiểm thử. Vì seed được cố định, bản chạy thực tế là **giả ngẫu nhiên xác định**; các chứng minh xác suất ở đây giả định hệ số được rút **thực sự đồng đều, độc lập**. Không coi `SplittableRandom` là nguồn bảo mật mật mã hoặc một định lý rằng các hệ số giả ngẫu nhiên độc lập hoàn hảo.
+**Randomness note:** the Java demo uses `SplittableRandom(seed)` for reproducible test coefficients. Because the seed is fixed, actual runs are **deterministic pseudo-random**; the probabilistic proofs here assume coefficients are drawn **truly uniformly and independently**. Never treat `SplittableRandom` as cryptographic randomness or a theorem that PRNG coefficients are perfectly independent.
 
-## 5. Chứng minh cận sai số từng hàng
+## 5. Proof of Per-Row Error Bound
 
-Đặt nhiễu hàng r:
+Let row-r noise be:
 
 ```text
 Z_r(x) = counters[r][h_r(x)] - f(x)
@@ -314,13 +314,13 @@ Z_r(x) = counters[r][h_r(x)] - f(x)
            1[h_r(y)=h_r(x)].
 ```
 
-Vì `f(y)>=0` và các biến chỉ báo không âm:
+Since `f(y)>=0` and indicators are nonnegative:
 
 ```text
 Z_r(x) >= 0.
 ```
 
-Dùng **tuyến tính của kỳ vọng** (không cần độc lập giữa những biến chỉ báo trong cùng hàng):
+Using **linearity of expectation** (requiring no independence among indicators within the same row):
 
 ```text
 E[Z_r(x)]
@@ -333,11 +333,11 @@ E[Z_r(x)]
   <= epsilon * F1 / e.
 ```
 
-Đây là phần cốt lõi: nhiễu **kỳ vọng** của một hàng nhỏ so với `epsilon*F1`. Nhưng từ kỳ vọng **chưa thể kết luận nhiễu từng lần luôn nhỏ**.
+This is the core: **expected** single-row noise is small relative to `epsilon*F1`. Yet expectation alone **does not guarantee noise on a single draw is always small**.
 
-### 5.1. Dùng bất đẳng thức Markov
+### 5.1. Applying Markov's Inequality
 
-Với `Z_r(x)>=0` và `F1>0`:
+With `Z_r(x)>=0` and `F1>0`:
 
 ```text
 Pr[Z_r(x) >= epsilon*F1]
@@ -345,17 +345,17 @@ Pr[Z_r(x) >= epsilon*F1]
     <= 1/e.
 ```
 
-Nếu `F1=0`, không có khối lượng cập nhật và mọi bộ đếm bằng 0, nên kết quả đúng chính xác, không cần chia cho `F1`.
+If `F1=0`, no update mass exists and every counter is 0, so the result is exact without dividing by `F1`.
 
-### 5.2. Dùng nhiều hàng độc lập
+### 5.2. Using Multiple Independent Rows
 
-Count-Min Sketch lấy:
+Count-Min Sketch outputs:
 
 ```text
 estimate(x) = f(x) + min_r Z_r(x).
 ```
 
-Muốn kết quả có nhiễu lớn, **mọi hàng** đều phải nhiễu lớn. Nếu các hệ số băm của các hàng được chọn **độc lập**, biến cố của từng hàng độc lập khi luồng và x cố định. Do đó:
+For the result to suffer large noise, **every row** must suffer large noise. When row hash coefficients are chosen **independently**, row events are independent for fixed stream and x. Hence:
 
 ```text
 Pr[estimate(x)-f(x) >= epsilon*F1]
@@ -364,7 +364,7 @@ Pr[estimate(x)-f(x) >= epsilon*F1]
    <= (1/e)^depth.
 ```
 
-Chọn:
+Choosing:
 
 ```text
 depth=ceil(ln(1/delta))
@@ -372,7 +372,7 @@ depth=ceil(ln(1/delta))
 => (1/e)^depth <= delta.
 ```
 
-Kết hợp với bất biến một phía:
+Combining with the one-sided invariant:
 
 ```text
 f(x) <= estimate(x)
@@ -381,57 +381,57 @@ and with probability >= 1-delta:
     estimate(x) < f(x) + epsilon*F1
 ```
 
-Có thể trình bày kết luận thực tế phổ biến bằng ký hiệu `<=` cho cận sai số cộng; dùng dấu `<` nghiêm ngặt trong suy luận sự kiện không làm thay đổi ý nghĩa bảo đảm.
+In practice, the common conclusion can be written with `<=` for the additive bound; using strict `<` in the event derivation does not change the guarantee's meaning.
 
-**Phân vai trò của tham số:**
+**Roles of the parameters:**
 
-- **width** chi phối kỳ vọng nhiễu trên **một hàng**.
-- **depth** chi phối xác suất **tất cả hàng cùng nhiễu quá lớn**.
-- Tăng số hàng không tự giảm số bucket trên một hàng.
-- Tăng số cột không thay thế hoàn toàn vai trò khuếch đại xác suất của các hàng độc lập.
+- **`width`** controls expected noise on **a single row**.
+- **`depth`** controls the probability that **all rows simultaneously incur too much noise**.
+- Increasing rows does not reduce buckets per row.
+- Increasing columns does not fully replace the probability amplification of independent rows.
 
-## 6. Ví dụ tham số thực tế
+## 6. Practical Parameter Example
 
-Chọn:
+Choose:
 
 ```text
 epsilon = 0.12
 delta   = 0.01
 ```
 
-Theo phiên bản bảo thủ của bài:
+Under this lesson's conservative formula:
 
 ```text
 width = ceil(2e/0.12) = 46
 depth = ceil(ln(100)) = 5.
 ```
 
-Bảng có:
+The table holds:
 
 ```text
-46 * 5 = 230 bộ đếm long.
+46 * 5 = 230 long counters.
 ```
 
-Chỉ riêng vùng primitive `long` của counters cần:
+Just the primitive `long` storage of `counters` takes:
 
 ```text
 230 * 8 = 1,840 bytes,
 ```
 
-chưa tính object/array overhead, hai mảng hệ số hash, seed/RNG lúc khởi tạo và các biến khác của JVM.
+excluding object/array overhead, the two hash coefficient arrays, seed/RNG at initialization, and other JVM variables.
 
-Một truy vấn cố định có bảo đảm lý tưởng:
+A fixed query enjoys the ideal guarantee:
 
 ```text
 estimate(x) <= f(x) + 0.12*F1
 with probability at least 0.99.
 ```
 
-Cận này là **cho khóa cố định trước khi rút hash**, không phải cho một khóa được tìm theo cách thích nghi sau khi xem tất cả hàm băm.
+This bound is **for a key fixed before drawing the hashes**, not for a key searched adaptively after inspecting all hash functions.
 
-### 6.1. Tính toán trên ví dụ 11 sự kiện
+### 6.1. Calculation on the 11-Event Example
 
-Luồng trong mã:
+Stream in the code:
 
 ```text
 (7,5)
@@ -447,16 +447,16 @@ Luồng trong mã:
 (7,1)
 ```
 
-Tổng trọng số:
+Total weight:
 
 ```text
 F1 = 5+3+2+6+4+1+8+2+5+7+1
    = 44.
 ```
 
-Tần suất chính xác:
+Exact frequencies:
 
-| Khóa | f(x) |
+| Key | f(x) |
 | ---: | ---: |
 | 0 | 4 |
 | 7 | 8 |
@@ -466,11 +466,11 @@ Tần suất chính xác:
 | 101 | 11 |
 | 200 | 7 |
 
-Trong seed minh họa, các truy vấn được in ra trùng số đếm chính xác ở một số khóa. **Đó chỉ là một lần chạy không bị nhiễu đáng kể trên những truy vấn ấy**, không phải tuyên bố sketch luôn chính xác.
+On the illustrative seed, printed queries happen to match exact counts on those keys. **That is just one run with negligible noise on those queries**, not a claim that the sketch is always exact.
 
-### 6.2. Chọn khóa sau khi biết các hàm băm có thể tạo false positive
+### 6.2. Choosing Keys After Seeing Hash Functions Can Create False Positives
 
-Một thí nghiệm riêng dùng sketch rất nhỏ:
+A separate experiment uses a tiny sketch:
 
 ```text
 epsilon=0.9
@@ -479,7 +479,7 @@ width=ceil(2e/0.9)=7
 depth=ceil(ln(10))=3.
 ```
 
-Có nhiều khóa hơn số chữ ký bucket:
+There are more keys than possible bucket signatures:
 
 ```text
 signature(x) =
@@ -488,113 +488,113 @@ signature(x) =
 number of possible signatures <= 7^3=343.
 ```
 
-Theo nguyên lý Dirichlet (*pigeonhole*), nếu kiểm tra đủ 344 khóa phân biệt thì chắc chắn tồn tại hai khóa có **cùng chữ ký ở cả ba hàng**. Mã quét các khóa hợp lệ cho tới khi phát hiện cặp như vậy, trong seed cố định là:
+By the pigeonhole principle (*Dirichlet*), scanning 344 distinct keys guarantees two keys share **the exact same signature across all three rows**. The code scans valid keys until finding such a pair, which on the fixed seed is:
 
 ```text
 key 3 and key 12
 ```
 
-Nó tăng:
+It increments:
 
 ```text
 update(3,10)
 ```
 
-rồi hỏi khóa 12 chưa xuất hiện:
+and then queries unseen key 12:
 
 ```text
 f(12)=0
 estimate(12)=10.
 ```
 
-Đây là một **false positive của truy vấn ước lượng**: không chứng minh khóa 12 từng xuất hiện. Và ví dụ không mâu thuẫn cận `(epsilon,delta)`, vì cặp khóa đã được **chọn thích nghi sau khi thấy hash**. Bảo đảm xác suất của mục 5 giả định stream/khóa truy vấn cố định **độc lập với việc khởi tạo hash**.
+This is an **estimation query false positive**: it does not prove key 12 ever appeared. Nor does it contradict the `(epsilon,delta)` bound, because the pair was **chosen adaptively after seeing the hashes**. The probabilistic guarantee in Section 5 assumes fixed streams/query keys **independent of hash initialization**.
 
-**Không đánh đồng:** Cận `delta=0.1` không nói “chỉ 10% khóa trên toàn miền có thể sai” và cũng không cho phép một đối thủ tra các hash rồi chọn khóa có va chạm với xác suất bị chặn như trường hợp cố định.
+**Do not conflate:** `delta=0.1` does not mean "only 10% of keys across the universe can be wrong," nor does it prevent an adversary who inspects the hashes from picking colliding keys despite the fixed-key bound.
 
-## 7. Đảm bảo bộ nhớ, thời gian và giới hạn dữ liệu
+## 7. Memory, Time, and Data Limits
 
-Với width `w`, depth `d`:
+With width `w` and depth `d`:
 
-| Tác vụ | Thời gian | Bộ nhớ |
+| Operation | Time | Memory |
 | --- | --- | --- |
-| Khởi tạo bảng | `O(w*d)` | `O(w*d)` |
-| Cập nhật một sự kiện `(x,weight)` | `O(d)` | `O(d)` tạm trong Java để kiểm tra overflow nguyên tử |
-| Truy vấn một khóa | `O(d)` | `O(1)` tạm |
-| Gộp hai sketch cùng schema/hash | `O(w*d)` | `O(w*d)` tạm trong Java để kiểm tra overflow nguyên tử |
-| Truy vấn m khóa đã biết | `O(m*d)` | `O(1)` tạm khi xử lý nối tiếp |
-| Cấu hình theo epsilon,delta | `O((1/epsilon)*ln(1/delta))` bộ đếm | Cùng bậc |
+| Initialize table | `O(w*d)` | `O(w*d)` |
+| Update one event `(x,weight)` | `O(d)` | `O(d)` temporary in Java for atomic overflow check |
+| Query one key | `O(d)` | `O(1)` temporary |
+| Merge two sketches (same schema/hashes) | `O(w*d)` | `O(w*d)` temporary in Java for atomic overflow check |
+| Query m known keys | `O(m*d)` | `O(1)` temporary when processed sequentially |
+| Sizing by epsilon, delta | `O((1/epsilon)*ln(1/delta))` counters | Same order |
 
-Trong lý thuyết, vì `w=Theta(1/epsilon)` và `d=Theta(log(1/delta))`, CMS cần:
+In theory, since `w=Theta(1/epsilon)` and `d=Theta(log(1/delta))`, CMS needs:
 
 ```text
 O((1/epsilon) * log(1/delta))
 ```
 
-**bộ đếm**, không phải số bit. Nếu tổng trọng số lớn, mỗi bộ đếm cần đủ bit (mã dùng signed long 64 bit), và có thêm tham số hash. Nói “bộ nhớ độc lập hoàn toàn với độ dài stream” là quá mạnh nếu số bit của bộ đếm phải mở rộng để chứa tổng khối lượng không giới hạn.
+**counters**, not bits. If total weight is large, each counter needs enough bits (code uses signed 64-bit `long`), plus hash parameters. Claiming "memory completely independent of stream length" is overreaching if counter bit-width must grow to hold unbounded total mass.
 
-### 7.1. Giới hạn long và cập nhật nguyên tử
+### 7.1. Long Limits and Atomic Updates
 
-Một luồng có thể chứa hàng tỷ cập nhật có trọng số rất lớn. Nếu `long` bị **overflow**, bộ đếm có thể quay sang âm, phá ngay tính một phía của ước lượng.
+A stream can contain billions of updates with huge weights. If `long` **overflows**, counters can wrap negative, immediately destroying the one-sidedness of estimates.
 
-Mã Java dùng:
+The Java code uses:
 
 ```java
 Math.addExact(current, weight)
 ```
 
-để **ném ArithmeticException** khi cộng tràn. Trong `update`, mã tính trước **giá trị mới của tổng F1 và tất cả d bucket**, sau đó mới ghi; nếu có lỗi ở bất cứ đâu thì không có cập nhật dở dang. Phương thức `mergeFrom` cũng tính trước toàn bộ bảng kết quả rồi mới commit, tránh việc gộp một nửa hàng trước khi báo overflow.
+to **throw `ArithmeticException`** on addition overflow. In `update`, the code precomputes **the new F1 total and all d bucket values** before writing any; if an error occurs anywhere, no partial update occurs. `mergeFrom` likewise computes the whole combined table before committing, avoiding half-merged rows on overflow.
 
-Đây là tính nguyên tử **trong một lời gọi trên một luồng thực thi**; nó **không** tự làm class thread-safe. Nếu nhiều thread đồng thời gọi update, cần synchronization/partition rồi merge hoặc cơ chế tương đương.
+This is atomicity **within one single-threaded call**; it does **not** automatically make the class thread-safe. Concurrent updates across threads require synchronization, per-thread partitioning with merging, or equivalent coordination.
 
-### 7.2. Miền khóa và hàm hash
+### 7.2. Key Domain and Hash Functions
 
-Mã demo giới hạn khóa:
+The demo restricts keys to:
 
 ```text
 0 <= key < 2,147,483,647.
 ```
 
-Hàm hash affine sử dụng một trường nguyên tố và giảm về width. `a*key+b` được tính bằng long với các toán hạng <p, tổng lớn nhất vẫn dưới Long.MAX_VALUE nên không overflow trong phạm vi này.
+The affine hash uses a prime field and reduces mod `width`. `a*key+b` is evaluated in `long` with operands `<p`, so the largest sum stays well below `Long.MAX_VALUE` and cannot overflow in this range.
 
-Nếu khóa là chuỗi, UUID, 64-bit nguyên tùy ý hoặc đối tượng phức tạp, **không được** tự ép `(int)key` hay dùng `hashCode()` tùy tiện rồi giữ nguyên chứng minh phân phối của họ băm trong bài. Cần định nghĩa đúng cách ánh xạ miền khóa vào họ hash có bảo đảm phù hợp, hoặc nêu rõ chỉ là heuristic thực nghiệm. Giữ một Map từ toàn bộ khóa gốc sang mã số nén online có thể lại tốn O(số khóa phân biệt) bộ nhớ, làm mất lợi thế của CMS nếu Map ấy không nằm trong ngân sách đã tính.
+If keys are strings, UUIDs, arbitrary 64-bit integers, or complex objects, **do not** blindly cast `(int)key` or call arbitrary `hashCode()` while claiming the affine-family distribution proof still holds. You must properly map the key domain to a suitable hash family with valid guarantees, or label it an empirical heuristic. Keeping a map from all raw keys to compact IDs online could cost O(distinct keys) memory, defeating CMS's memory advantage unless budgeted.
 
-## 8. Gộp sketch khi xử lý luồng phân tán
+## 8. Merging Sketches in Distributed Stream Processing
 
-Suppose stream `S` chia thành hai phần `S_A`,`S_B`, đều chứa cập nhật không âm. Hai sketch **cùng width, depth và cùng mọi hàm băm ở từng hàng** sẽ có:
+Suppose stream `S` is split into two parts `S_A`, `S_B`, both with nonnegative updates. Two sketches with **the same width, depth, and exact same hash functions per row** satisfy:
 
 ```text
 CMS(S_A concatenated S_B)
    = CMS(S_A) + CMS(S_B)
 ```
 
-trong đó phép cộng ở vế phải là **cộng từng counter tương ứng**, miễn không overflow.
+where `+` on the right-hand side is **cell-by-cell counter addition**, assuming no overflow.
 
-### 8.1. Vì sao cộng từng bucket là đúng?
+### 8.1. Why Is Cell-by-Cell Addition Exact?
 
-Mỗi sự kiện `(x,weight)` góp `weight` vào đúng bucket `h_r(x)` của mỗi hàng. Nếu hai sketch dùng **cùng `h_r`**, tổng đóng góp của các sự kiện trong A và B vào bucket `(r,c)` đúng bằng:
+Each event `(x,weight)` contributes `weight` to the exact bucket `h_r(x)` in each row. If both sketches use **the same `h_r`**, total contributions from events in A and B to bucket `(r,c)` equal:
 
 ```text
 counter_AB[r][c]
   = counter_A[r][c] + counter_B[r][c].
 ```
 
-Cả tổng F1 cũng cộng:
+Total F1 also adds:
 
 ```text
 F1_AB = F1_A + F1_B.
 ```
 
-Gộp là **tuyến tính ở mức bảng**. Tuy nhiên, vì truy vấn dùng **min giữa các hàng**, không được gộp kết quả điểm bằng:
+Merging is **linear at the table level**. However, because queries take **min across rows**, you cannot merge point estimates via:
 
 ```text
 estimate_AB(x) = estimate_A(x) + estimate_B(x)
 ```
 
-như một đẳng thức tổng quát. Đẳng thức đúng là **cộng bảng trước rồi lấy min**, không phải **lấy min mỗi bảng rồi cộng**.
+as a general identity. The true rule is **sum tables first, then take min**, never **take min per table and then sum**.
 
-### 8.2. Ví dụ phản chứng “cộng các estimate”
+### 8.2. Counterexample to "Adding Estimates"
 
-Giả sử hai hàng có lượng nhiễu của một khóa x:
+Suppose two rows carry noise for key x as follows:
 
 ```text
 A: [10,0]
@@ -612,13 +612,13 @@ But merged row counters at x:
 estimate_merged(x)=min(10,10)=10.
 ```
 
-Vì vậy, khi phân tán, gửi **bảng CMS và hash configuration**, không chỉ gửi tập các estimate đã tính cục bộ. Cần lưu cả metadata về hash family/seed/số hàng/cột để kiểm tra compatibility.
+Therefore, in distributed systems, send **CMS tables and hash configuration**, not just locally computed estimates. Also record metadata on hash family/seed/rows/columns to validate compatibility.
 
-### 8.3. Hai sketch cùng kích thước nhưng khác seed?
+### 8.3. Same Dimensions Yet Different Seeds?
 
-Không đủ. Nếu `h_r^A(x)` khác `h_r^B(x)` thì cùng cột chỉ là **số thứ tự bucket trùng**, không đại diện cho cùng tập khóa. Cộng hai bảng có hash khác nhau sẽ không còn tương đương sketch trên luồng hợp nhất.
+Not enough. If `h_r^A(x)` differs from `h_r^B(x)`, identical column indices are merely **coincidental bucket indices**, not representing the same key subsets. Adding tables with different hashes no longer corresponds to a sketch of the unified stream.
 
-Mã Java chỉ cho phép `mergeFrom(other)` khi:
+The Java code permits `mergeFrom(other)` only when:
 
 ```text
 width == other.width
@@ -627,29 +627,29 @@ all a_r equal
 all b_r equal.
 ```
 
-Với cùng seed, class khởi tạo ra cùng hệ số trên phiên bản PRNG/hành vi được dùng. Trong hệ thống phân tán thật, nên truyền **tham số hash đã chọn** hoặc định danh cấu hình nhất quán chứ không suy đoán từ seed mà không kiểm soát phiên bản/chạy.
+With the same seed, the class produces identical coefficients on the used PRNG version/behavior. In real distributed systems, transmit the **chosen hash parameters** or a consistent configuration identifier rather than relying on seed inference across unpinned versions/runtimes.
 
-### 8.4. Gộp, nhân bản và đếm trùng
+### 8.4. Merging, Duplication, and Double Counting
 
-Một sự kiện được ghi vào cả hai shard thì phép cộng sẽ đếm **hai lần**, không phải chỉ một lần. CMS không khử trùng lặp ID sự kiện; muốn exactly-once phải xử lý phía ingest hoặc lưu thông tin de-dup thích hợp. Gộp cũng không khôi phục được những sự kiện đã mất.
+If an event is written to both shards, table addition counts it **twice**, not once. CMS does not deduplicate event IDs; *exactly-once* semantics require ingest-side handling or storing dedup state. Merging also cannot recover dropped events.
 
-## 9. Dùng CMS để lọc ứng viên heavy hitter
+## 9. Using CMS to Filter Heavy-Hitter Candidates
 
-Gọi một khóa là **heavy hitter** nếu:
+Call a key a **heavy hitter** if:
 
 ```text
 f(x) >= phi*F1
 ```
 
-với `phi` là ngưỡng tỷ lệ, ví dụ `phi=0.05`.
+where `phi` is a fractional threshold, e.g., `phi=0.05`.
 
-Từ bất biến không đánh giá thấp:
+From the never-underestimate invariant:
 
 ```text
 estimate(x) >= f(x).
 ```
 
-Do đó với một khóa có thể truy vấn:
+Thus for any queryable key:
 
 ```text
 if estimate(x) < phi*F1:
@@ -659,66 +659,66 @@ if estimate(x) >= phi*F1:
     x is a CANDIDATE, not guaranteed heavy.
 ```
 
-**Không có false negative** trong phép sàng lọc theo ngưỡng này nếu tính toán chính xác và không có cập nhật âm, nhưng có thể có **false positive** từ va chạm. Nếu một khóa thật có `f(x) <= (phi-epsilon)*F1`, thì với cận CMS xác suất nó bị đẩy lên ngưỡng `phi*F1` được chặn theo mô hình đã chứng minh (lưu ý xử lý nghiêm ngặt/không nghiêm ngặt ở biên).
+**No false negatives** occur in threshold screening if computed accurately with no negative updates, yet **false positives** can occur from collisions. If a true key has `f(x) <= (phi-epsilon)*F1`, the CMS bound caps the probability it gets pushed above `phi*F1` under the proved model (mind strict vs. non-strict boundary cases).
 
-### 9.1. CMS không tự liệt kê các khóa
+### 9.1. CMS Does Not List Keys by Itself
 
-Mảng `counters[d][w]` **không lưu tên khóa nào**; nó không thể quét bảng và biết ai là heavy hitter. Để liệt kê khóa phổ biến, cần một cơ chế **sinh tập ứng viên**: ví dụ Space-Saving, Misra–Gries, danh sách ứng viên từ luồng, hoặc một tầng xử lý khác. Sau đó CMS dùng để **ước lượng/kiểm tra ứng viên**.
+The `counters[d][w]` array **stores no key names**; it cannot scan the table to know which keys are heavy hitters. To enumerate popular keys, pair with a **candidate generation mechanism**: e.g., Space-Saving, Misra–Gries, a candidate stream list, or another processing stage. Then CMS **estimates/screens candidates**.
 
-Lưu mọi khóa từng gặp vào Map rồi truy vấn CMS có thể tốn gần bằng cách đếm chính xác; cần tính bộ nhớ toàn pipeline, không chỉ kích thước sketch.
+Storing every seen key in a `Map` just to query CMS can cost nearly as much as exact counting; budget the whole pipeline's memory, not just the sketch size.
 
-### 9.2. Nhiều truy vấn và union bound
+### 9.2. Multiple Queries and Union Bound
 
-Bảo đảm `Pr[bad estimate of fixed x] <=delta` áp dụng cho **một x cố định**. Nếu cần đồng thời m khóa cố định, dùng union bound:
+The `Pr[bad estimate of fixed x] <=delta` guarantee applies to **one fixed x**. For m fixed keys simultaneously, apply the union bound:
 
 ```text
 Pr[ANY of m fixed queries is bad] <= m*delta.
 ```
 
-Muốn xác suất có bất kỳ lỗi trong m truy vấn không quá `delta_global`, có thể xây sketch với:
+To cap the probability of any failure across m queries at `delta_global`, build the sketch with:
 
 ```text
 delta_per_query = delta_global / m
 depth = ceil(ln(m/delta_global)).
 ```
 
-Không cần các biến cố lỗi của các khóa độc lập để áp union bound. Nhưng nếu **chọn các khóa thích nghi sau khi quan sát hash/estimate**, mô hình cần chứng minh riêng; phép chọn thích nghi có thể khai thác các va chạm toàn bộ như thí nghiệm ở phần 6.
+The union bound does not require error events across keys to be independent. Yet if **keys are chosen adaptively after observing hashes/estimates**, a separate model/proof is needed; adaptive selection can exploit full-row collisions as in Section 6's experiment.
 
-## 10. So sánh với các cấu trúc luồng khác
+## 10. Comparison with Other Streaming Structures
 
-| Cấu trúc | Câu hỏi thường giải quyết | Loại câu trả lời |
+| Structure | Typical question solved | Answer type |
 | --- | --- | --- |
-| `HashMap<Key,Long>` | Tần suất **chính xác** theo khóa | Exact, nhớ từng khóa |
-| **Count-Min Sketch** | Ước lượng tần suất điểm với update không âm | Ước lượng **một phía từ trên** |
-| **Count Sketch** | Ước lượng tần suất bằng hash có dấu | Thường sai số có dấu, dùng cận theo norm phù hợp |
-| **Misra–Gries** | Tìm tập ứng viên khóa phổ biến | Một số bộ đếm ứng viên, không thay mọi point query |
-| **Space-Saving** | Theo dõi ứng viên nặng | Danh sách candidate và ước lượng |
-| **HyperLogLog** | Ước lượng số lượng **phần tử phân biệt** | Distinct count, không phải tần suất khóa cụ thể |
-| **Bloom Filter** | Kiểm tra có thể là thành viên của tập hay không | Membership kiểu false positive, không phải weighted counts |
+| `HashMap<Key,Long>` | **Exact** per-key frequency | Exact, remembers every key |
+| **Count-Min Sketch** | Point frequency estimate with nonnegative updates | **One-sided upper** estimate |
+| **Count Sketch** | Frequency estimate with signed hashes | Typically signed error, bounded by appropriate norm |
+| **Misra–Gries** | Finding popular key candidate set | Fixed number of candidate counters, not general point queries |
+| **Space-Saving** | Tracking heavy candidates | Candidate list and estimates |
+| **HyperLogLog** | Estimating **distinct element** count | Distinct count, not specific key frequencies |
+| **Bloom Filter** | Testing possible set membership | Membership with false positives, not weighted counts |
 
-Các cấu trúc có thể được kết hợp, nhưng không thay thế chức năng của nhau bằng cách đổi tên. CMS không phải Bloom Filter hay bộ đếm distinct. Khi cần xóa, window trượt, top-k hoặc secure hashing, phải kiểm tra đúng biến thể và giới hạn.
+Structures can be combined, yet do not replace each other's semantics by renaming. CMS is neither a Bloom filter nor a distinct counter. When deletions, sliding windows, top-k, or secure hashing are needed, check the exact variant and its limits.
 
-### 10.1. “Conservative update” là biến thể khác
+### 10.1. "Conservative Update" Is a Different Variant
 
-Một số triển khai CMS dùng **conservative update**: không tăng mọi counter như nhau mà chỉ tăng những bộ đếm cần thiết để hạn chế overcount. Điều này có thể cải thiện sai số thực nghiệm nhưng **không còn phép cộng từng bucket tương đương trực tiếp** với cấu trúc cập nhật tuyến tính trong ví dụ. Đừng vừa sửa thành conservative update vừa giữ nguyên chứng minh `mergeFrom` cộng bảng mà không phân tích lại.
+Some CMS implementations use **conservative update**: instead of incrementing every counter equally, they increment only counters as much as needed to curb overcounting. This can improve empirical error, yet **breaks direct cell-by-cell addition equivalence** with the linear update structure here. Never switch to conservative update while keeping the `mergeFrom` table-addition proof without re-analyzing it.
 
-## 11. Thiết kế Java 17+ của bài
+## 11. Lesson's Java 17+ Design
 
-Tệp **`CountMinSketchNonnegativeDemo.java`** cài đặt:
+File **`CountMinSketchNonnegativeDemo.java`** implements:
 
-- `CountMinSketch(epsilon,delta,seed)` tạo bảng `long[depth][width]` với width bảo thủ `ceil(2e/epsilon)` và depth `ceil(ln1/delta)`.
-- `update(key,weight)` yêu cầu `weight>=0`; kiểm tra mọi phép cộng bằng `Math.addExact` **trước khi ghi**.
-- `estimate(key)` lấy min giữa d bộ đếm, trả tần suất ước lượng.
-- `totalWeight()` trả tổng trọng số luồng đã nhận thành công.
-- `mergeFrom(other)` chỉ gộp nếu cùng kích thước/hash; kiểm tra overflow trước khi commit.
-- `sameAs(other)` đối chiếu nguyên bảng và hash configuration, dùng để kiểm tra phép gộp.
-- `findFullCollision` tìm hai khóa có cùng bucket ở **mọi hàng** của một sketch nhỏ sau khi biết hash; mô tả một tình huống **thích nghi/đối kháng**, không được dùng làm “thất bại xác suất” của mô hình input cố định.
-- `checkRandomStreams` so 300 luồng nhân tạo, mỗi luồng 100 event, với **oracle exact `Map`** và so toàn bộ bảng merge; tổng **30.000 cập nhật và 42.300 truy vấn thử**.
-- `overflowAndValidationTests` kiểm tra update âm, khóa ngoài miền, update zero, gộp khác hash và overflow không làm hỏng bảng.
+- `CountMinSketch(epsilon,delta,seed)` builds `long[depth][width]` with conservative width `ceil(2e/epsilon)` and depth `ceil(ln1/delta)`.
+- `update(key,weight)` requires `weight>=0`; checks all additions with `Math.addExact` **before writing**.
+- `estimate(key)` takes min across d counters, returning estimated frequency.
+- `totalWeight()` returns total stream weight accepted successfully.
+- `mergeFrom(other)` merges only when dimensions/hashes match; checks overflow before committing.
+- `sameAs(other)` compares entire tables and hash configurations to verify merges.
+- `findFullCollision` locates two keys hashing to the same bucket in **every row** of a tiny sketch after inspecting hashes; illustrates an **adaptive/adversarial** case, never to be misread as a "probabilistic failure" of the fixed-input model.
+- `checkRandomStreams` compares 300 synthetic streams of 100 events each against an **exact `Map` oracle** and verifies merged tables; totaling **30,000 updates and 42,300 query checks**.
+- `overflowAndValidationTests` tests negative updates, out-of-range keys, zero weights, mismatched-hash merges, and atomic overflow preservation.
 
-**Giới hạn:** Đây là demo **đơn luồng**. Nó không quản lý phân vùng thời gian, sliding window, cạnh tranh cập nhật, lưu vào đĩa, phân phối seed bí mật hoặc hash của mọi kiểu dữ liệu. `SplittableRandom` được dùng để tái lập kiểm thử, không phải random mật mã; cận xác suất lý thuyết dựa trên các hệ số băm lý tưởng độc lập và đồng đều.
+**Limitations:** this is a **single-threaded** demo. It does not handle time partitioning, sliding windows, concurrent updates, disk persistence, secret seed distribution, or hashing arbitrary data types. `SplittableRandom` is used for test reproducibility, not cryptographic randomness; theoretical probabilistic bounds assume ideal independent uniform hash coefficients.
 
-### 11.1. Mã Java đầy đủ
+### 11.1. Complete Java Code
 
 ```java
 import java.util.*;
@@ -1006,16 +1006,16 @@ public class CountMinSketchNonnegativeDemo {
 }
 ```
 
-### 11.2. Biên dịch và chạy
+### 11.2. Compiling and Running
 
-Dùng JDK 17 trở lên:
+Using JDK 17 or later:
 
 ```bash
 javac CountMinSketchNonnegativeDemo.java
 java CountMinSketchNonnegativeDemo
 ```
 
-**Stdout chính xác với những seed trong chương trình:**
+**Exact stdout with the program's seeds:**
 
 ```text
 Parameters: epsilon=0.12, delta=0.01, width=46, depth=5
@@ -1033,35 +1033,35 @@ Random oracle QA: PASS (300 streams, 30000 updates, 42300 key checks)
 Validation QA: PASS (negative, key range, zero weight, hash mismatch, overflow)
 ```
 
-### 11.3. Giải thích từng nhóm kết quả
+### 11.3. Explaining Each Output Group
 
-**Parameters:** Với epsilon 0.12 và delta 0.01, bản demo dùng 46 cột nhân 5 hàng. Đây là kích thước từ **cận bảo thủ** đã chứng minh, không phải tối ưu duy nhất cho mọi hash family.
+**Parameters:** With epsilon 0.12 and delta 0.01, the demo uses 46 columns by 5 rows. These dimensions come from the proved **conservative bound**, not a unique optimum for all hash families.
 
-**F1=44:** Tổng trọng số của 11 sự kiện; không phải số sự kiện hoặc số khóa phân biệt.
+**F1=44:** Total weight of the 11 events; not event count or distinct key count.
 
-**Exact frequencies:** `TreeMap` giữ bộ đếm **chính xác** của tập dữ liệu nhỏ để so sánh với CMS. Số khóa phân biệt là 7, không phải 44.
+**Exact frequencies:** `TreeMap` holds **exact** counts of the small dataset for comparison against CMS. Distinct key count is 7, not 44.
 
-**Các dòng key:** Ước lượng trong seed này bằng tần suất thật cho những khóa được in. Điều đó phù hợp bất biến không đánh giá thấp; **không được suy ra CMS luôn là exact Map**. Truy vấn khóa 500 chưa xuất hiện cho 0 trong lần thử này; khóa chưa xuất hiện có thể cho >0 trong lần thử khác.
+**Key lines:** Estimates under this seed match true frequencies for those printed keys. That agrees with the never-underestimate invariant; **do not infer CMS is always an exact Map**. Querying unseen key 500 yields 0 in this run; an unseen key can yield >0 in another run.
 
-**Shard merge:** Sketch của sự kiện chẵn và lẻ dùng cùng seed/hash đã được cộng bảng; toàn bộ counter và F1 khớp chính xác sketch được cập nhật nối tiếp bằng **tất cả 11 sự kiện**.
+**Shard merge:** Sketches of even and odd events sharing the same seed/hashes had their tables summed; all counters and F1 match the sketch updated sequentially by **all 11 events**.
 
-**Adaptive collision:** Tìm được hai khóa 3 và 12 băm vào cùng vị trí ở cả ba hàng của sketch nhỏ. Cập nhật khóa 3 với weight 10 làm `estimate(12)=10` dù `f(12)=0`. Đây là ví dụ về **false positive do va chạm và lựa chọn khóa sau khi biết hash**.
+**Adaptive collision:** Found two keys 3 and 12 hashing to the same position in all three rows of the tiny sketch. Updating key 3 with weight 10 makes `estimate(12)=10` even though `f(12)=0`. This demonstrates **false positives from collision and post-hash key choice**.
 
-**Random oracle QA:** 300 luồng, mỗi luồng đúng 100 update nên tổng **30.000 update**; mỗi luồng query 141 khóa từ 0 đến 140, tổng **42.300 truy vấn thử**. Mỗi lần đối chiếu:
+**Random oracle QA:** 300 streams, each with 100 updates totaling **30,000 updates**; each stream queries 141 keys from 0 to 140, totaling **42,300 query checks**. Each check verifies:
 
 ```text
 true_frequency(key) <= estimate(key) <= F1
 ```
 
-và bảng gộp hai shard đúng bằng bảng xử lý nối tiếp. Đây là **QA bất biến tất định và merge**, không phải phép đo rằng mọi truy vấn trong tất cả luồng đều đạt bảo đảm epsilon với xác suất 99%.
+and that merging two shards equals sequential processing. This is **QA of deterministic and merge invariants**, not a measurement that every query in every stream achieves the epsilon bound with 99% probability.
 
-**Validation QA:** Những update âm/khóa ngoài miền bị từ chối, weight zero là no-op, không cho gộp sketch khác hash, và overflow bị phát hiện trước khi làm thay đổi trạng thái. Các test này không thay thế cơ chế khóa/synchronization nếu ứng dụng đa luồng.
+**Validation QA:** Negative updates / out-of-range keys are rejected, weight zero is a no-op, mismatched-hash merges are blocked, and overflow is caught before mutating state. These tests do not replace locking/synchronization if the application is multi-threaded.
 
-## 12. Lưu ý về xác suất, lỗi và câu hỏi thích nghi
+## 12. Notes on Probability, Error, and Adaptive Queries
 
-### 12.1. “Probability 1-delta” được hiểu thế nào?
+### 12.1. How Is "Probability 1-delta" Interpreted?
 
-Bảo đảm được viết:
+The guarantee states:
 
 ```text
 For a fixed stream and a fixed query key x
@@ -1072,17 +1072,17 @@ Pr_hash[
 ] >= 1-delta.
 ```
 
-Nó không có nghĩa:
+It does not mean:
 
-- Chính xác `1-delta` phần trăm khóa có estimate đúng.
-- Cứ mỗi 100 query thì chắc chắn chỉ 1 query sai.
-- Sketch được chọn một seed cố định là đã có xác suất mỗi truy vấn sai đúng delta.
-- Một khóa được chọn **sau khi quan sát toàn bộ hash** vẫn được bảo đảm như một khóa cố định trước đó.
-- Tất cả khóa trong vũ trụ `[0,p)` đồng thời đúng mà không cần điều chỉnh delta.
+- Exactly `1-delta` percent of keys have exact estimates.
+- Out of every 100 queries, strictly 1 query fails.
+- A sketch initialized with one fixed seed has probability `delta` of failing on every query.
+- A key chosen **after observing all hashes** retains the same guarantee as a pre-fixed key.
+- All keys in `[0,p)` hold simultaneously without adjusting delta.
 
-### 12.2. Chọn ngẫu nhiên chỉ từ miền nhỏ hơn
+### 12.2. Choosing Keys Only from a Smaller Domain
 
-Nếu ứng dụng bảo đảm khóa lấy từ 0..999 và hash sinh lý tưởng độc lập với chúng, bảo đảm cho từng khóa vẫn dùng cùng chứng minh. Nhưng nếu muốn **tất cả 1000 khóa** đồng thời thỏa cận với xác suất 0.99, có thể dùng union bound và chọn:
+If the application guarantees keys come from 0..999 and hashes are drawn ideally independently of them, each individual key retains the same proof. Yet if we want **all 1,000 keys** to satisfy the bound simultaneously with probability 0.99, apply a union bound and pick:
 
 ```text
 delta_per_key = 0.01/1000 = 0.00001
@@ -1091,230 +1091,230 @@ depth = ceil(ln(100000))
       = 12.
 ```
 
-Nó khác với việc dùng `depth=5` rồi tuyên bố toàn bộ 1000 khóa đều có sai số cộng <=epsilon F1 với xác suất 99%.
+That differs from using `depth=5` and claiming all 1,000 keys have additive error `<=epsilon F1` with 99% probability.
 
-### 12.3. Streaming adaptive/adversarial
+### 12.3. Adaptive / Adversarial Streaming
 
-Trong nhiều hệ thống, một đối thủ có thể hỏi nhiều khóa, xem ước lượng, suy đoán hash hoặc biết seed. Khi khóa được chọn dựa trên các giá trị này, cần mô hình hóa **truy vấn thích nghi**. Một cặp full-hash collision tồn tại chắc chắn trong miền khóa đủ lớn so với số chữ ký, dù sự kiện “cặp khóa cụ thể x,y va chạm” có xác suất thấp trước khi biết hash.
+In many systems, an adversary can query many keys, observe estimates, infer hashes, or learn the seed. When keys are selected based on those values, **adaptive queries** must be modeled. A full-hash colliding pair definitely exists in any key domain large relative to signature space, even though the event "specific pair x, y collides" has low probability before knowing the hashes.
 
-Có thể cần giữ hash secret, thay hash định kỳ, giới hạn truy vấn, hoặc dùng cơ chế có chứng minh chống adaptive adversary phù hợp. Các biện pháp ấy là vấn đề thiết kế hệ thống; không tự gọi seeded PRNG là an toàn vì đầu ra “trông ngẫu nhiên”.
+Keeping hashes secret, rotating hashes periodically, rate-limiting queries, or using mechanisms proved against adaptive adversaries may be necessary. Those are system design measures; never call a seeded PRNG secure merely because its output "looks random."
 
-## 13. Lỗi thường gặp
+## 13. Common Mistakes
 
-1. Dùng CMS như một bộ đếm exact rồi tin mọi estimate đúng tuyệt đối.
-2. Dùng `max` thay vì `min` giữa các hàng.
-3. Nhầm số hàng d với số cột w và vai trò độ chính xác của chúng.
-4. Không xác định epsilon là **sai số cộng theo F1**.
-5. Viết “sai số tương đối epsilon cho mọi khóa” thay vì sai số cộng `epsilon*F1`.
-6. Đồng nhất tổng F1 với số sự kiện khi có weighted updates.
-7. Nhầm số khóa phân biệt với tổng F1.
-8. Cho rằng một khóa có estimate>0 chắc chắn đã xuất hiện.
-9. Cho rằng estimate=0 cũng có thể bỏ sót tần suất dương trong mô hình nonnegative/no-overflow.
-10. Dùng update âm vào chương trình chỉ hỗ trợ không âm.
-11. Coi general turnstile vẫn luôn có nhiễu từ các khóa khác không âm.
-12. Không phát hiện tràn số long ở counter và F1.
-13. Ghi một số row rồi mới phát hiện overflow, làm trạng thái không nhất quán.
-14. Dùng `int` cho tổng weighted count có thể vượt 2^31−1.
-15. Cho rằng một lần đọc query có thể chạy O(1) nếu d tăng cùng delta; thực tế O(d).
-16. Dùng `width=ceil(e/epsilon)` nhưng không kiểm tra giả thiết hàm băm của cận kinh điển.
-17. Bỏ sai lệch do `%width` khi p không chia hết cho width mà lại khẳng định hoàn toàn uniform trên bucket.
-18. Chọn các row hash giống hệt nhau rồi lấy lũy thừa xác suất `delta`.
-19. Dùng cùng hệ số `(a,b)` cho mọi hàng nhưng tự gọi chúng độc lập.
-20. Dùng seed cố định rồi tuyên bố đã chứng minh randomness độc lập lý tưởng.
-21. Áp xác suất điểm cho một khóa được chọn sau khi biết hash.
-22. Đọc “delta=1%” như “chắc chắn 99% tất cả query đều đúng”.
-23. Quên union bound khi muốn bảo đảm đồng thời trên nhiều khóa cố định.
-24. Chọn width vượt miền trường p nhưng vẫn dùng cận `2/width`.
-25. Tính `a*key+b` trong int và để overflow trước phép modulo p.
-26. Dùng `hashCode` tùy tiện cho String nhưng giữ nguyên định lý họ affine trên Fp.
-27. Gộp hai sketch chỉ vì chúng có cùng width,depth, dù hash khác.
-28. Gộp `estimate_A(x)+estimate_B(x)` rồi tưởng luôn bằng estimate trên luồng hợp nhất.
-29. Cho phép shard ghi trùng sự kiện mà không phân tích double counting.
-30. Không cộng đúng `totalWeight` khi merge.
-31. Quên kiểm tra overflow của phép merge trước khi commit.
-32. Tự động áp conservative update rồi vẫn dùng chứng minh gộp bảng tuyến tính.
-33. Dùng CMS để tìm “tất cả heavy hitters” mà không có cơ chế lưu/gợi ý khóa ứng viên.
-34. Coi một estimate lớn là chứng nhận khóa chắc chắn heavy hitter.
-35. Dùng CMS để đếm distinct thay vì dùng cấu trúc phù hợp như HyperLogLog.
-36. Coi CMS và Bloom filter có cùng ngữ nghĩa membership.
-37. Không kiểm thử khóa chưa xuất hiện và khóa có tần suất bằng 0.
-38. Chỉ test ngẫu nhiên thông thường mà không tạo va chạm có chủ đích.
-39. Không kiểm tra gộp shard khớp sketch cập nhật tuần tự.
-40. Không đối chiếu bất biến `f(x)<=estimate(x)<=F1` với Map trên dữ liệu nhỏ.
-41. Không biết rằng một bộ đếm long mất chính xác nếu tràn, kể cả code không crash.
-42. Giả định một đối tượng CMS Java hiện tại thread-safe chỉ vì hàm update ngắn.
-43. Coi bộ nhớ tổng thể độc lập số khóa, nhưng lại lưu Map toàn khóa ở lớp candidate.
-44. Nói bộ nhớ là số bit O(1/epsilon log1/delta) mà quên số bit mỗi counter.
-45. Không nêu miền khóa, giới hạn trọng số và phương pháp hash khi triển khai thực tế.
+1. Using CMS as an exact counter and trusting every estimate as exact.
+2. Using `max` instead of `min` across rows.
+3. Confusing row count d with column count w and their accuracy roles.
+4. Not specifying epsilon as **additive error relative to F1**.
+5. Writing "relative error epsilon for all keys" instead of additive error `epsilon*F1`.
+6. Equating total mass F1 with event count under weighted updates.
+7. Confusing distinct key count with total mass F1.
+8. Assuming a key with `estimate>0` must have appeared.
+9. Thinking `estimate=0` can still miss positive frequency in the nonnegative/no-overflow model.
+10. Feeding negative updates into a program supporting only nonnegative updates.
+11. Assuming general turnstile still always has nonnegative noise from other keys.
+12. Not detecting `long` overflow in counters and F1.
+13. Writing some rows before catching overflow, leaving state inconsistent.
+14. Using `int` for weighted totals that may exceed 2³¹−1.
+15. Claiming a query runs in O(1) as d grows with delta; it is O(d).
+16. Using `width=ceil(e/epsilon)` without checking the hash-family assumption of the classic bound.
+17. Ignoring bias from `%width` when p is not divisible by `width` while claiming exact bucket uniformity.
+18. Picking identical row hashes and still raising the probability to power `depth`.
+19. Using the same `(a,b)` coefficients for all rows while calling them independent.
+20. Using a fixed seed and claiming ideal independent randomness is proved.
+21. Applying a point-query probability bound to a key chosen after inspecting the hashes.
+22. Reading "delta=1%" as "at least 99% of all queries are exact."
+23. Forgetting the union bound when wanting simultaneous guarantees over many fixed keys.
+24. Choosing `width` exceeding prime field p while still applying the `2/width` bound.
+25. Computing `a*key+b` in `int` and overflowing before modulo p.
+26. Using arbitrary `hashCode` on Strings while citing affine-over-Fp theorems.
+27. Merging two sketches merely because their width and depth match, despite different hashes.
+28. Adding `estimate_A(x)+estimate_B(x)` and assuming it always equals the merged-stream estimate.
+29. Allowing shards to duplicate events without accounting for double counting.
+30. Failing to add `totalWeight` properly during merge.
+31. Forgetting to check merge overflow before committing.
+32. Switching to conservative update while keeping the linear table-addition merge proof.
+33. Using CMS to find "all heavy hitters" without any candidate tracking/suggestion mechanism.
+34. Treating a large estimate as proof that a key is definitely a heavy hitter.
+35. Using CMS to count distinct elements instead of a suitable structure like HyperLogLog.
+36. Treating CMS and Bloom filters as having identical membership semantics.
+37. Failing to test unseen keys and zero-frequency keys.
+38. Running only ordinary random tests without deliberate collision cases.
+39. Not checking that shard merges match sequential sketch updates.
+40. Not cross-checking `f(x)<=estimate(x)<=F1` against an exact `Map` on small data.
+41. Not realizing a `long` counter loses exactness on overflow even if the code does not crash.
+42. Assuming the current Java CMS object is thread-safe merely because `update` is short.
+43. Claiming total memory is independent of key count while keeping a full-key `Map` in the candidate layer.
+44. Calling space `O(1/epsilon log 1/delta)` bits while forgetting bits per counter.
+45. Failing to state key domain, weight bounds, and hashing method in real deployments.
 
-## 14. Bài tập có đáp án
+## 14. Exercises with Answers
 
-**Bài 1.** CMS giải câu hỏi nào?
+**Exercise 1.** What question does CMS answer?
 
-**Đáp án:** Ước lượng tần suất của một khóa từ luồng, với bộ nhớ giới hạn và cho phép sai số va chạm.
+**Answer:** Estimating a key's frequency from a stream in bounded memory while allowing collision error.
 
-**Bài 2.** Luồng `(5,3),(5,2),(8,7)` có `f(5)` bằng bao nhiêu?
+**Exercise 2.** In stream `(5,3),(5,2),(8,7)`, what is `f(5)`?
 
-**Đáp án:** `3+2=5`.
+**Answer:** `3+2=5`.
 
-**Bài 3.** Trong cùng luồng, `F1` bằng bao nhiêu?
+**Exercise 3.** In the same stream, what is `F1`?
 
-**Đáp án:** `3+2+7=12`.
+**Answer:** `3+2+7=12`.
 
-**Bài 4.** Có mấy khóa phân biệt trong luồng trên?
+**Exercise 4.** How many distinct keys are in that stream?
 
-**Đáp án:** 2 khóa: 5 và 8.
+**Answer:** 2 keys: 5 and 8.
 
-**Bài 5.** Count-Min Sketch có bao nhiêu bucket cho một sự kiện?
+**Exercise 5.** How many buckets does Count-Min Sketch update per event?
 
-**Đáp án:** Một bucket ở **mỗi** hàng, tổng cộng d bucket được tăng.
+**Answer:** One bucket in **each** row, totaling d incremented buckets.
 
-**Bài 6.** Với giá trị bucket ở ba hàng `[10,7,13]`, estimate bằng bao nhiêu?
+**Exercise 6.** With bucket values across three rows `[10,7,13]`, what is the estimate?
 
-**Đáp án:** `min(10,7,13)=7`.
+**Answer:** `min(10,7,13)=7`.
 
-**Bài 7.** Nếu tần suất thật bằng 5, estimate=7 có thể xảy ra không?
+**Exercise 7.** If true frequency is 5, can `estimate=7` occur?
 
-**Đáp án:** Có, do va chạm, sai số từ trên bằng 2.
+**Answer:** Yes, due to collisions, upward error of 2.
 
-**Bài 8.** Trong luồng chỉ tăng không âm và không overflow, estimate có thể dưới f(x) không?
+**Exercise 8.** In a nonnegative-update stream without overflow, can `estimate` be below `f(x)`?
 
-**Đáp án:** Không; mỗi bucket được cộng cả f(x) và các tần suất khác không âm.
+**Answer:** No; each bucket adds `f(x)` plus nonnegative frequencies of other keys.
 
-**Bài 9.** Nếu `estimate(x)=0`, f(x) có thể bằng 3 không?
+**Exercise 9.** If `estimate(x)=0`, can `f(x)` be 3?
 
-**Đáp án:** Không trong mô hình của bài, vì `estimate(x)>=f(x)>=0`.
+**Answer:** Not in this lesson's model, since `estimate(x)>=f(x)>=0`.
 
-**Bài 10.** Nếu `estimate(x)=3`, khóa x có chắc từng xuất hiện không?
+**Exercise 10.** If `estimate(x)=3`, did key x definitely appear?
 
-**Đáp án:** Không, các khóa khác có thể gây va chạm ở mọi hàng.
+**Answer:** No, other keys can collide in every row.
 
-**Bài 11.** Khác biệt giữa epsilon và delta là gì?
+**Exercise 11.** What is the difference between epsilon and delta?
 
-**Đáp án:** Epsilon là mức sai số **cộng theo F1**; delta là cận xác suất cận epsilon thất bại cho một truy vấn cố định dưới mô hình random hash.
+**Answer:** Epsilon is the **additive error level relative to F1**; delta bounds the failure probability of the epsilon bound for one fixed query under the random hash model.
 
-**Bài 12.** Nếu F1=1000, epsilon=0.05, cận sai số cộng là gì?
+**Exercise 12.** If F1=1000 and epsilon=0.05, what is the additive error bound?
 
-**Đáp án:** `epsilon*F1=50`.
+**Answer:** `epsilon*F1=50`.
 
-**Bài 13.** Cận 50 ở bài 12 có nghĩa sai số tương đối 5% cho khóa f=2 không?
+**Exercise 13.** Does the bound 50 in Exercise 12 mean 5% relative error for a key with f=2?
 
-**Đáp án:** Không; sai số cộng 50 rất lớn so với tần suất 2.
+**Answer:** No; an additive error of 50 is huge relative to frequency 2.
 
-**Bài 14.** Trong phiên bản bài này, chọn width theo công thức nào?
+**Exercise 14.** In this lesson's version, which formula chooses width?
 
-**Đáp án:** `ceil(2e/epsilon)` để dùng cận va chạm bảo thủ `2/width`.
+**Answer:** `ceil(2e/epsilon)` to apply the conservative `2/width` collision bound.
 
-**Bài 15.** Chọn depth theo delta?
+**Exercise 15.** How is depth chosen from delta?
 
-**Đáp án:** `ceil(ln(1/delta))`.
+**Answer:** `ceil(ln(1/delta))`.
 
-**Bài 16.** Với epsilon=0.12, delta=0.01, width,depth?
+**Exercise 16.** With epsilon=0.12, delta=0.01, what are width and depth?
 
-**Đáp án:** Width 46, depth 5.
+**Answer:** Width 46, depth 5.
 
-**Bài 17.** Số bộ đếm long của bảng đó?
+**Exercise 17.** How many `long` counters are in that table?
 
-**Đáp án:** `46*5=230`.
+**Answer:** `46*5=230`.
 
-**Bài 18.** Dung lượng **riêng các phần tử primitive** của 230 bộ đếm long?
+**Exercise 18.** What is the storage of **just the primitive elements** of 230 `long` counters?
 
-**Đáp án:** `230*8=1840 bytes`, chưa tính overhead và hash arrays.
+**Answer:** `230*8=1840 bytes`, excluding overhead and hash arrays.
 
-**Bài 19.** Cập nhật một khóa có thời gian theo d?
+**Exercise 19.** What is the time to update one key in terms of d?
 
-**Đáp án:** O(d) do tăng đúng một bucket mỗi hàng.
+**Answer:** O(d), incrementing one bucket per row.
 
-**Bài 20.** Truy vấn một khóa có thời gian theo d?
+**Exercise 20.** What is the time to query one key in terms of d?
 
-**Đáp án:** O(d) do đọc d bucket và lấy min.
+**Answer:** O(d), reading d buckets and taking min.
 
-**Bài 21.** Vì sao Markov áp dụng được với nhiễu hàng?
+**Exercise 21.** Why does Markov's inequality apply to row noise?
 
-**Đáp án:** Nhiễu là tổng các tần suất không âm của những khóa khác băm trùng nên Z≥0.
+**Answer:** Noise is a sum of nonnegative frequencies of colliding keys, so Z≥0.
 
-**Bài 22.** Nếu mỗi hàng có xác suất nhiễu lớn ≤1/e, d hàng độc lập có cận nào?
+**Exercise 22.** If each row has large-noise probability ≤1/e, what bound do d independent rows yield?
 
-**Đáp án:** `<=e^(-d)` cho biến cố tất cả hàng đều nhiễu lớn.
+**Answer:** `<=e^(-d)` for the event that all rows incur large noise.
 
-**Bài 23.** Với delta=0.01 và d=5, `e^-d` khoảng bao nhiêu?
+**Exercise 23.** With delta=0.01 and d=5, roughly what is `e^-d`?
 
-**Đáp án:** Khoảng 0.00674, nhỏ hơn 0.01.
+**Answer:** Roughly 0.00674, smaller than 0.01.
 
-**Bài 24.** Có cần các va chạm với mọi khóa khác trong **cùng hàng** độc lập để cộng kỳ vọng không?
+**Exercise 24.** Must collisions with all other keys in **the same row** be independent to add expectations?
 
-**Đáp án:** Không; tuyến tính kỳ vọng không đòi độc lập.
+**Answer:** No; linearity of expectation requires no independence.
 
-**Bài 25.** Vì sao các hàng phải độc lập để nhân cận xác suất?
+**Exercise 25.** Why must the rows be independent to multiply probability bounds?
 
-**Đáp án:** Vì cần cận cho giao của các biến cố “mọi hàng đều nhiễu lớn”; nếu các hàng giống nhau, lỗi không tự giảm theo lũy thừa.
+**Answer:** We need a bound on the intersection of "every row has large noise"; if rows were identical, error would not decay exponentially.
 
-**Bài 26.** Hai shard cùng width/depth nhưng khác hash có gộp từng bucket được không?
+**Exercise 26.** Can two shards with the same width/depth yet different hashes be merged bucket-by-bucket?
 
-**Đáp án:** Không; cùng cột không còn đại diện cùng tập khóa.
+**Answer:** No; identical columns no longer represent the same key subsets.
 
-**Bài 27.** Hai shard cùng hash, cùng width/depth có gộp được không?
+**Exercise 27.** Can two shards with the same hashes, width, and depth be merged?
 
-**Đáp án:** Có, cộng từng bucket và tổng F1 nếu các phép cộng không overflow; nhớ xử lý sự kiện trùng giữa shard.
+**Answer:** Yes, add corresponding buckets and total F1 assuming no overflow; remember to handle duplicate events across shards.
 
-**Bài 28.** `estimate(A)+estimate(B)` luôn bằng `estimate(merged)` không?
+**Exercise 28.** Does `estimate(A)+estimate(B)` always equal `estimate(merged)`?
 
-**Đáp án:** Không; phép min phi tuyến theo hàng. Phải cộng bảng trước rồi lấy min.
+**Answer:** No; row-wise min is nonlinear. Sum tables first, then take min.
 
-**Bài 29.** Với một khóa thật heavy `f(x)>=phi F1`, CMS sàng lọc theo `estimate(x)>=phi F1` có bỏ sót nó không?
+**Exercise 29.** For a true heavy key `f(x)>=phi F1`, does screening by `estimate(x)>=phi F1` miss it?
 
-**Đáp án:** Không, vì estimate≥f; nhưng có thể tạo false positives.
+**Answer:** No, since estimate≥f; yet it may produce false positives.
 
-**Bài 30.** CMS có tự biết danh sách mọi khóa xuất hiện không?
+**Exercise 30.** Does CMS automatically know the list of all keys seen?
 
-**Đáp án:** Không; nó chỉ lưu các bộ đếm bucket, cần candidate generator nếu muốn liệt kê heavy hitters.
+**Answer:** No; it stores only bucket counters and needs a candidate generator to list heavy hitters.
 
-**Bài 31.** Với m=1000 khóa cố định và lỗi tổng mong muốn 0.01, chọn delta mỗi khóa?
+**Exercise 31.** For m=1000 fixed keys and overall error probability 0.01, what per-key delta should be chosen?
 
-**Đáp án:** `0.01/1000=0.00001`, dùng union bound.
+**Answer:** `0.01/1000=0.00001`, via union bound.
 
-**Bài 32.** Tại sao tạo khóa 12 sau khi thấy nó va chạm cùng mọi hàng với khóa 3 không bác bỏ định lý cận epsilon,delta?
+**Exercise 32.** Why does crafting key 12 after seeing it collides in every row with key 3 not refute the epsilon, delta theorem?
 
-**Đáp án:** Vì định lý yêu cầu khóa/luồng được cố định độc lập với hash, còn ở đây chọn truy vấn **thích nghi theo hash**.
+**Answer:** Because the theorem requires the query key/stream to be fixed independently of the hashes, whereas here the query was chosen **adaptively from the hashes**.
 
-**Bài 33.** Một update âm bị xử lý thế nào trong mã?
+**Exercise 33.** How is a negative update handled in the code?
 
-**Đáp án:** Ném `IllegalArgumentException`, không sửa bảng.
+**Answer:** Throws `IllegalArgumentException` without modifying the table.
 
-**Bài 34.** Khi cộng trọng số làm vượt Long.MAX_VALUE, mã làm gì?
+**Exercise 34.** When adding weight exceeds `Long.MAX_VALUE`, what does the code do?
 
-**Đáp án:** `Math.addExact` ném `ArithmeticException` trước khi commit, giữ trạng thái cũ.
+**Answer:** `Math.addExact` throws `ArithmeticException` before committing, preserving prior state.
 
-**Bài 35.** Nêu cách kiểm tra CMS bằng oracle exact.
+**Exercise 35.** Describe how to verify CMS using an exact oracle.
 
-**Đáp án:** Sinh luồng nhỏ, cập nhật Map chính xác và CMS; với nhiều khóa, xác nhận `f(x)<=estimate(x)<=F1`, đồng thời so bảng gộp shard với sketch cập nhật trực tiếp trên toàn luồng.
+**Answer:** Generate small streams, update both an exact `Map` and CMS; over many keys, check `f(x)<=estimate(x)<=F1`, and verify shard merges match direct sequential updates over the full stream.
 
-## 15. Checklist triển khai
+## 15. Implementation Checklist
 
-- [ ] Phân biệt `f(x)`, `F1`, số sự kiện và số khóa phân biệt.
-- [ ] Chỉ cho phép weighted updates không âm trong phiên bản này.
-- [ ] Quy định miền khóa và hàm hash có giả thiết xác suất phù hợp.
-- [ ] Chốt `epsilon` theo **sai số cộng epsilon F1**, không theo sai số tương đối.
-- [ ] Chọn width/depth theo **cận collision của họ hash thực sự dùng**.
-- [ ] Các hàng có hệ số hash độc lập trong mô hình lý thuyết.
-- [ ] Hash coefficients/seed có được quản lý đúng và không vô tình lộ trước đối thủ thích nghi?
-- [ ] Không có overflow của bộ đếm hoặc tổng F1.
-- [ ] Cập nhật nhiều hàng có kiểm soát trạng thái khi lỗi xảy ra.
-- [ ] Truy vấn lấy **min**, không lấy max hoặc cộng.
-- [ ] Có test khóa chưa xuất hiện, weight=0, nhiều update một khóa?
-- [ ] Có test chứng minh overestimate bằng Map exact?
-- [ ] Có test va chạm có chủ đích và giải thích đúng phạm vi xác suất?
-- [ ] Khi merge, tất cả hàm băm và kích thước phải khớp.
-- [ ] Không gộp estimate thay cho cộng bảng rồi truy vấn.
-- [ ] Có xử lý phát sinh sự kiện trùng khi phân vùng hoặc replay?
-- [ ] Nếu cần liệt kê heavy hitters, có cơ chế lưu/gợi ý candidate?
-- [ ] Nếu cần bảo đảm nhiều truy vấn, đã dùng union bound phù hợp?
-- [ ] Nếu triển khai concurrent, đã bảo đảm synchronization hoặc phân vùng độc lập?
-- [ ] Đã báo bộ nhớ theo **số bucket và số bit mỗi counter**, không chỉ theo tham số epsilon,delta?
+- [ ] Distinguish `f(x)`, `F1`, event count, and distinct key count.
+- [ ] Allow only nonnegative weighted updates in this version.
+- [ ] Specify key domain and hash functions with matching probabilistic assumptions.
+- [ ] Set `epsilon` for **additive error `epsilon F1`**, not relative error.
+- [ ] Choose width/depth from the **collision bound of the actual hash family used**.
+- [ ] Rows have independent hash coefficients in the theoretical model.
+- [ ] Manage hash coefficients/seeds properly without leaking to adaptive adversaries.
+- [ ] Guard against counter or F1 overflow.
+- [ ] Make multi-row updates atomic on error.
+- [ ] Queries take **min**, never max or sum.
+- [ ] Test unseen keys, `weight=0`, and multiple updates to the same key?
+- [ ] Test proving overestimation against an exact `Map`?
+- [ ] Test deliberate collisions and explain probabilistic scope properly?
+- [ ] On merge, enforce identical hash functions and dimensions.
+- [ ] Never merge point estimates instead of adding tables then querying.
+- [ ] Handle duplicate events across partitions or replays?
+- [ ] If listing heavy hitters is required, include a candidate storage/suggestion mechanism?
+- [ ] If simultaneous multi-query guarantees are needed, apply a suitable union bound?
+- [ ] If concurrent, ensure synchronization or disjoint partitioning?
+- [ ] Report memory in **bucket counts and bits per counter**, not solely epsilon, delta?
 
-## Kết luận
+## Conclusion
 
-Count-Min Sketch là cấu trúc xấp xỉ tuyến tính thích hợp với **luồng cập nhật trọng số không âm**: mỗi update tăng **một bucket mỗi hàng**, mỗi truy vấn lấy **giá trị nhỏ nhất** trong các bucket tương ứng.
+Count-Min Sketch is a linear approximation structure suited for **nonnegative weighted update streams**: each update increments **one bucket per row**, and each query takes the **minimum value** among the corresponding buckets.
 
 ```text
 update(x,weight>=0):
@@ -1325,18 +1325,18 @@ estimate(x):
     return min_r counter[r][h_r(x)].
 ```
 
-Bất biến quan trọng nhất là:
+The most important invariant is:
 
 ```text
 estimate(x) >= f(x)
 ```
 
-cho mọi luồng chỉ tăng không âm, miễn các phép cộng không tràn. Bảo đảm xác suất bổ sung được xây dựng bằng **cận va chạm**, **Markov** và **các hàng độc lập**:
+for all nonnegative increment-only streams, provided additions do not overflow. The accompanying probabilistic guarantee is built from **collision bounds**, **Markov's inequality**, and **independent rows**:
 
 ```text
 Pr[estimate(x) > f(x)+epsilon*F1] <= delta
 ```
 
-cho **khóa và luồng cố định, không phụ thuộc ngẫu nhiên hash**; kích thước bảng có bậc `O((1/epsilon)*log(1/delta))` bộ đếm.
+for **a fixed key and stream independent of hash randomness**; table size scales on the order of `O((1/epsilon)*log(1/delta))` counters.
 
-Để dùng đúng, phải nhớ **CMS không phải đếm chính xác**, **không tự liệt kê heavy hitters**, **không chứng minh tất cả truy vấn đồng thời đúng nếu chỉ có cận cho một truy vấn cố định**, và **không được gộp các sketch khác hash**. Trong Java, thiết kế tránh overflow và kiểm tra bằng oracle Map cùng phép gộp phân vùng là cách thực hành tốt để giữ vững những bất biến trên.
+To use it properly, remember **CMS is not an exact counter**, **does not list heavy hitters by itself**, **does not prove all queries hold simultaneously from a single-query bound**, and **must not merge sketches with different hashes**. In Java, overflow-safe design and testing against a `Map` oracle plus shard merges are good practices to uphold these invariants.

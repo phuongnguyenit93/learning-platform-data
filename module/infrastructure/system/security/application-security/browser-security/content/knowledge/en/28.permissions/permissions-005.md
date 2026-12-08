@@ -1,57 +1,57 @@
-# Notifications: xin quyền và hiển thị thông báo an toàn trong browser
+# Notifications: requesting permission and displaying notifications safely in the browser
 
-## 1. Notifications API là gì?
+## 1. What is the Notifications API?
 
-**Notifications API** cho phép một website yêu cầu browser hiển thị thông báo ngoài vùng nội dung của trang, thường ở khu vực notification center của hệ điều hành hoặc giao diện thông báo của browser. Ứng dụng có thể dùng thông báo để báo tin nhắn mới, trạng thái đơn hàng, nhắc lịch hoặc cập nhật mà người dùng đã chủ động đăng ký.
+The **Notifications API** allows a website to ask the browser to display notifications outside the page's content area, typically in the operating system's notification center or the browser's notification UI. Applications can use notifications to alert users about new messages, order statuses, calendar reminders, or updates the user has actively subscribed to.
 
-Ví dụ một trang muốn hiển thị thông báo:
+Example of a page displaying a notification:
 
 ~~~js
-const notification = new Notification("Có tin nhắn mới", {
-  body: "Bạn vừa nhận được một tin nhắn.",
+const notification = new Notification("New message", {
+  body: "You have just received a message.",
   icon: "/icons/notification.png"
 });
 ~~~
 
-Đoạn code chỉ hoạt động khi browser hỗ trợ Notifications API, trang chạy trong secure context và origin đã được người dùng cấp quyền thông báo. Ứng dụng không được tự ý bật thông báo chỉ vì người dùng mở trang.
+This snippet works only when the browser supports the Notifications API, the page runs in a secure context, and the origin has been granted notification permission by the user. An application must not turn on notifications unilaterally just because the user opened the page.
 
-Quyền thông báo là một **permission do browser và người dùng quản lý**. Website có thể hỏi trạng thái, yêu cầu quyền trong một tương tác phù hợp và phản ứng với kết quả. Người dùng có thể từ chối, thu hồi quyền hoặc chặn thông báo trong cài đặt browser/hệ điều hành.
+Notification permission is a **permission managed by the browser and the user**. A website can query its state, request permission during an appropriate interaction, and react to the result. Users can deny, revoke permission, or block notifications in browser or operating system settings.
 
-Bài học thuộc chương **Permissions** của module **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY**. Module phân tích ranh giới bảo mật giữa browser, origin, cookie và ứng dụng web; thực hành Same-Origin Policy, CORS, XSS, CSRF, clickjacking, CSP, Trusted Types và security headers. Bài này tập trung vào quyền notifications, vòng đời yêu cầu quyền, thông báo foreground/service worker, Push API và các rủi ro về quyền riêng tư.
+This lesson belongs to the **Permissions** chapter of the **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY** module. The module analyzes security boundaries between the browser, origin, cookies, and web applications; and practices Same-Origin Policy, CORS, XSS, CSRF, clickjacking, CSP, Trusted Types, and security headers. This lesson focuses on notification permissions, the permission request lifecycle, foreground/service worker notifications, the Push API, and privacy risks.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích Notifications API và vai trò của permission.
-2. Phân biệt trạng thái Notification.permission với Permission API state.
-3. Yêu cầu quyền đúng thời điểm sau hành động rõ ràng của người dùng.
-4. Kiểm tra secure context và browser support trước khi dùng API.
-5. Tạo notification trong trang và hiểu giới hạn của Notification constructor.
-6. Dùng service worker registration để hiển thị thông báo persistent.
-7. Phân biệt Notifications API với Push API và push subscription.
-8. Hiểu quyền thông báo trong iframe và Permissions Policy.
-9. Thiết kế nội dung notification không làm lộ dữ liệu nhạy cảm.
-10. Xử lý permission bị từ chối, thu hồi hoặc bị browser/hệ điều hành chặn.
-11. Debug hành vi notification bằng DevTools và cài đặt site/browser.
+1. Explain the Notifications API and the role of permissions.
+2. Distinguish `Notification.permission` states from Permissions API states.
+3. Request permission at the right time after an explicit user action.
+4. Check secure context and browser support before using the API.
+5. Create a notification from an open page and understand the limits of the `Notification` constructor.
+6. Use a service worker registration to display persistent notifications.
+7. Distinguish the Notifications API from the Push API and push subscriptions.
+8. Understand notification permissions in iframes and Permissions Policy.
+9. Design notification content that does not expose sensitive data.
+10. Handle permissions that are denied, revoked, or blocked by the browser/OS.
+11. Debug notification behavior using DevTools and site/browser settings.
 
-## 2. Permission bảo vệ điều gì?
+## 2. What does the permission protect?
 
-Thông báo xuất hiện ngoài trang web. Chúng có thể hiển thị khi người dùng đang làm việc ở ứng dụng khác, trên màn hình khóa hoặc trong khu vực thông báo của thiết bị. Vì vậy, việc cho phép một website gửi thông báo là một quyền ảnh hưởng tới trải nghiệm và quyền riêng tư của người dùng.
+Notifications appear outside the web page. They can show up while the user is working in another app, on the lock screen, or in the device's notification area. Therefore, allowing a website to send notifications is a permission that affects user experience and privacy.
 
-Nếu website nào cũng được tự do gửi thông báo, người dùng có thể bị:
+If any website could freely send notifications, users could suffer from:
 
-- Làm phiền bởi quảng cáo hoặc thông báo lặp lại.
-- Đánh lừa bằng nội dung giả mạo cảnh báo hệ thống.
-- Lộ nội dung tin nhắn, mã xác nhận hoặc dữ liệu cá nhân trên màn hình khóa.
-- Dẫn tới trang giả mạo qua thao tác bấm notification.
-- Bị theo dõi mức độ hoạt động thông qua hệ thống push hoặc hành vi tương tác.
+- Annoyance from ads or repetitive alerts.
+- Deception via content spoofing system warnings.
+- Exposure of message contents, verification codes, or personal data on the lock screen.
+- Redirection to phishing pages by clicking a notification.
+- Activity tracking via push infrastructure or interaction behavior.
 
-Browser yêu cầu permission để người dùng quyết định origin nào được hiển thị thông báo. Permission này không phải quyền truy cập chung vào tài khoản, không cấp quyền đọc file và cũng không chứng minh website đáng tin về mọi mặt.
+The browser requires permission so the user decides which origins may display notifications. This permission is not general access to an account, does not grant file read access, and does not prove the website is trustworthy in all respects.
 
-### 2.1. Permission thường gắn với origin
+### 2.1. Permissions are typically bound to an origin
 
-Quyền thông báo thường được lưu theo origin hoặc phạm vi site do browser quản lý. Origin gồm scheme, host và port. Vì vậy, các địa chỉ sau có thể có trạng thái permission khác nhau:
+Notification permission is typically stored per origin or site scope managed by the browser. An origin consists of scheme, host, and port. Therefore, the following addresses can have different permission states:
 
 ~~~text
 https://app.example.test
@@ -60,91 +60,91 @@ http://app.example.test
 https://app.example.test:8443
 ~~~
 
-Không giả định cấp quyền cho một subdomain sẽ tự động cấp quyền cho mọi subdomain khác. Browser profile, chế độ riêng tư, chính sách doanh nghiệp và cài đặt thiết bị cũng có thể ảnh hưởng kết quả.
+Do not assume granting permission to one subdomain automatically grants it to all other subdomains. Browser profiles, private browsing modes, enterprise policies, and device settings can also affect the outcome.
 
-### 2.2. Permission không phải authorization nghiệp vụ
+### 2.2. Permission is not business authorization
 
-Nếu người dùng cấp quyền notifications, website chỉ được phép yêu cầu browser hiển thị thông báo theo API và policy liên quan. Điều đó không có nghĩa người dùng đã cấp quyền xem một đơn hàng, tài khoản hoặc dữ liệu riêng tư.
+If a user grants notification permission, the website is only allowed to ask the browser to display notifications subject to relevant APIs and policies. It does not mean the user is authorized to view an order, account, or private data.
 
-Server vẫn phải xác thực user, kiểm tra quyền truy cập tài nguyên và chỉ gửi nội dung phù hợp tới thiết bị đã đăng ký. Không dùng notification permission thay cho authentication hoặc authorization.
+The server must still authenticate the user, verify resource access authorization, and send only appropriate content to registered devices. Do not use notification permission as a substitute for authentication or authorization.
 
-## 3. Ba trạng thái của Notification.permission
+## 3. Three states of Notification.permission
 
-Thuộc tính:
+The property:
 
 ~~~js
 Notification.permission
 ~~~
 
-trả về một trong ba giá trị:
+returns one of three values:
 
-| Giá trị | Ý nghĩa | Cách ứng dụng nên phản ứng |
+| Value | Meaning | How the application should respond |
 | --- | --- | --- |
-| `"default"` | Người dùng chưa đưa ra quyết định rõ ràng hoặc browser chưa có quyền được lưu. | Giải thích lợi ích rồi chờ người dùng chủ động yêu cầu. |
-| `"granted"` | Browser cho phép origin hiển thị notification. | Có thể hiển thị thông báo theo nhu cầu hợp lệ. |
-| `"denied"` | Quyền đã bị từ chối hoặc bị chặn. | Không tiếp tục gọi prompt; hướng dẫn người dùng mở cài đặt nếu họ muốn đổi. |
+| `"default"` | The user has not made an explicit decision yet or the browser has no stored permission. | Explain the benefit and wait for the user to actively request it. |
+| `"granted"` | The browser allows the origin to display notifications. | Can display notifications for legitimate needs. |
+| `"denied"` | Permission has been denied or blocked. | Do not keep calling prompts; guide the user to open settings if they want to change it. |
 
-Lưu ý `"default"` không đồng nghĩa với `"granted"`. Ứng dụng không được giả định có thể hiển thị notification khi trạng thái còn default.
+Note that `"default"` does not mean `"granted"`. Applications must not assume they can display notifications while the state is still `default`.
 
-### 3.1. Phân biệt với Permissions API state
+### 3.1. Distinguishing from Permissions API state
 
-Permissions API có thể trả về PermissionStatus.state:
+The Permissions API can return `PermissionStatus.state`:
 
-- `"prompt"`: browser có thể cần hỏi người dùng.
-- `"granted"`: quyền đã được cấp.
-- `"denied"`: quyền bị từ chối hoặc bị chặn.
+- `"prompt"`: the browser may need to ask the user.
+- `"granted"`: permission has been granted.
+- `"denied"`: permission was denied or blocked.
 
-Với Notifications API, `Notification.permission` dùng chuỗi `"default"` cho trạng thái chưa có quyết định, trong khi Permissions API thường biểu diễn trạng thái tương ứng là `"prompt"`.
+For the Notifications API, `Notification.permission` uses the string `"default"` for the undecided state, whereas the Permissions API typically represents the corresponding state as `"prompt"`.
 
-Hai API có cách biểu diễn khác nhau. Không so sánh chuỗi của chúng như thể cùng một enum.
+The two APIs use different representations. Do not compare their strings as though they share the same enum.
 
-### 3.2. Permission có thể thay đổi
+### 3.2. Permissions can change
 
-Người dùng có thể thu hồi quyền trong site settings hoặc cài đặt hệ điều hành. Browser cũng có thể tự động reset permission của site ít hoạt động, dùng quiet UI hoặc thay đổi cách hỏi quyền theo mức độ tương tác.
+Users can revoke permissions in site settings or OS settings. Browsers can also automatically reset permissions for low-activity sites, use quiet UI, or adjust prompting behavior based on engagement.
 
-Không lưu trạng thái granted vĩnh viễn trong localStorage rồi tin rằng nó còn đúng. Kiểm tra trạng thái hiện tại trước khi thực hiện chức năng cần notification và xử lý trường hợp quyền đã đổi.
+Do not permanently store a `granted` state in `localStorage` and assume it remains valid. Check the current state before performing notification-dependent actions and handle cases where the permission has changed.
 
-## 4. Notifications API cần secure context
+## 4. Notifications API requires a secure context
 
-Notifications API được thiết kế cho secure context. Trong môi trường production, hãy phục vụ trang qua HTTPS với certificate hợp lệ.
+The Notifications API is designed for secure contexts. In production environments, serve the page over HTTPS with a valid certificate.
 
-Một số địa chỉ loopback như localhost có thể được browser xem là trustworthy origin cho phát triển. Ngoại lệ này không có nghĩa mọi địa chỉ mạng nội bộ hoặc HTTP trong production đều an toàn.
+Some loopback addresses like `localhost` may be treated by browsers as trustworthy origins for development. This exception does not mean arbitrary internal network addresses or HTTP in production are secure.
 
-Kiểm tra cơ bản:
+Basic check:
 
 ~~~js
 if (!window.isSecureContext) {
-  console.warn("Notifications cần secure context.");
+  console.warn("Notifications require a secure context.");
 }
 ~~~
 
-Kiểm tra API có tồn tại:
+Check whether the API exists:
 
 ~~~js
 if (!("Notification" in window)) {
-  console.warn("Browser này không hỗ trợ Notifications API.");
+  console.warn("This browser does not support the Notifications API.");
 }
 ~~~
 
-Cả hai điều kiện đều cần được xem xét trước khi hiển thị giao diện xin quyền. Browser không hỗ trợ API hoặc trang không ở secure context thì ứng dụng cần cung cấp phương án thay thế.
+Both conditions must be checked before displaying a permission request UI. If the browser does not support the API or the page is not in a secure context, the application needs to offer an alternative.
 
-## 5. Xin quyền sau hành động rõ ràng của người dùng
+## 5. Requesting permission after an explicit user action
 
-Không nên gọi `Notification.requestPermission()` ngay khi trang vừa tải. Một prompt bất ngờ khiến người dùng khó hiểu website cần quyền để làm gì và dễ dẫn tới từ chối.
+Do not call `Notification.requestPermission()` immediately when the page loads. An unexpected prompt makes it hard for users to understand why the website needs permission and often leads to denial.
 
-Một luồng UX tốt:
+A good UX flow:
 
-1. Người dùng sử dụng chức năng có giá trị như theo dõi đơn hàng hoặc nhận tin nhắn.
-2. Ứng dụng giải thích loại thông báo sẽ gửi và tần suất dự kiến.
-3. Người dùng bấm nút rõ ràng như “Bật thông báo”.
-4. Ứng dụng gọi requestPermission trong handler của hành động đó.
-5. Giao diện phản hồi theo granted, denied hoặc default.
+1. The user uses a valuable feature such as tracking an order or receiving messages.
+2. The application explains what types of notifications will be sent and their expected frequency.
+3. The user clicks a clear button such as "Enable notifications".
+4. The application calls `requestPermission` inside that action's handler.
+5. The UI responds appropriately to `granted`, `denied`, or `default`.
 
-Ví dụ HTML:
+HTML example:
 
 ~~~html
 <button id="enable-notifications" type="button">
-  Bật thông báo
+  Enable notifications
 </button>
 <p id="notification-status" role="status" aria-live="polite"></p>
 ~~~
@@ -157,38 +157,38 @@ const status = document.querySelector("#notification-status");
 
 button.addEventListener("click", async () => {
   if (!("Notification" in window)) {
-    status.textContent = "Browser không hỗ trợ thông báo.";
+    status.textContent = "Browser does not support notifications.";
     return;
   }
 
   if (!window.isSecureContext) {
-    status.textContent = "Hãy mở ứng dụng qua HTTPS.";
+    status.textContent = "Please open the application over HTTPS.";
     return;
   }
 
   const permission = await Notification.requestPermission();
 
   if (permission === "granted") {
-    status.textContent = "Bạn đã bật thông báo.";
+    status.textContent = "You have enabled notifications.";
   } else if (permission === "denied") {
-    status.textContent = "Quyền thông báo đang bị chặn.";
+    status.textContent = "Notification permission is blocked.";
   } else {
-    status.textContent = "Bạn chưa quyết định bật thông báo.";
+    status.textContent = "You have not decided on enabling notifications.";
   }
 });
 ~~~
 
-### 5.1. User gesture và browser prompt
+### 5.1. User gesture and browser prompt
 
-Browser hiện đại thường yêu cầu hoặc ưu tiên một thao tác trực tiếp từ người dùng trước khi hiển thị permission prompt. Một số browser có thể từ chối, trì hoãn hoặc không hiển thị prompt nếu request không xuất phát từ tương tác phù hợp.
+Modern browsers generally require or prefer a direct user interaction before showing a permission prompt. Some browsers may reject, delay, or suppress the prompt if the request does not originate from an appropriate interaction.
 
-Không giả định gọi requestPermission từ timer, page load, background task hoặc callback bất kỳ sẽ luôn hiển thị hộp thoại. Hãy gọi trực tiếp từ handler của nút mà người dùng vừa bấm.
+Do not assume calling `requestPermission` from a timer, page load, background task, or arbitrary callback will always display a dialog. Call it directly from the handler of the button the user just clicked.
 
-### 5.2. Không hỏi lại liên tục
+### 5.2. Do not re-prompt repeatedly
 
-Nếu người dùng chọn denied, gọi requestPermission nhiều lần không giúp thay đổi quyết định. Browser có thể chặn prompt tiếp theo hoặc đưa site vào quiet permission UI.
+If the user chooses `denied`, calling `requestPermission` repeatedly will not reverse the decision. The browser may suppress subsequent prompts or place the site into a quiet permission UI.
 
-Hãy hiển thị hướng dẫn ngắn để người dùng tự mở cài đặt site/browser nếu họ muốn bật lại. Không tạo vòng lặp prompt, popup gây áp lực hoặc chặn chức năng cốt lõi chỉ vì người dùng không cấp quyền notification.
+Display brief instructions showing how the user can open site/browser settings if they want to re-enable it. Do not create prompt loops, pressuring popups, or block core functionality just because the user did not grant notification permission.
 
 ## 6. Notification.requestPermission()
 
@@ -198,9 +198,9 @@ API:
 const permission = await Notification.requestPermission();
 ~~~
 
-trả về Promise giải quyết thành `"granted"`, `"denied"` hoặc `"default"`.
+returns a Promise that resolves to `"granted"`, `"denied"`, or `"default"`.
 
-Ví dụ hàm có kiểm tra điều kiện:
+Example function with condition checks:
 
 ~~~js
 async function askForNotificationPermission() {
@@ -224,7 +224,7 @@ async function askForNotificationPermission() {
 }
 ~~~
 
-Hàm này không tự tạo user gesture. Cần gọi nó từ một event handler phù hợp:
+This function does not synthesize a user gesture. Call it from an appropriate event handler:
 
 ~~~js
 enableButton.addEventListener("click", async () => {
@@ -233,9 +233,9 @@ enableButton.addEventListener("click", async () => {
 });
 ~~~
 
-### 6.1. Callback cũ
+### 6.1. Legacy callback
 
-Một số code legacy dùng callback:
+Some legacy code uses a callback:
 
 ~~~js
 Notification.requestPermission((permission) => {
@@ -243,11 +243,11 @@ Notification.requestPermission((permission) => {
 });
 ~~~
 
-Promise-based form là cách viết phù hợp cho code mới. Hỗ trợ callback cũ và chi tiết tương thích có thể khác giữa browser; không viết ứng dụng mới phụ thuộc vào callback signature.
+The Promise-based form is the right approach for new code. Support for the legacy callback and compatibility details can vary across browsers; do not write new applications depending on the callback signature.
 
-### 6.2. Bắt lỗi và trạng thái unsupported
+### 6.2. Catching errors and unsupported states
 
-Permission request có thể không hoạt động vì browser không hỗ trợ, context không an toàn, policy chặn hoặc browser không cho phép prompt trong ngữ cảnh hiện tại.
+A permission request may fail to run if the browser lacks support, the context is insecure, a policy blocks it, or the browser disallows prompts in the current context.
 
 ~~~js
 async function requestPermissionSafely() {
@@ -271,11 +271,11 @@ async function requestPermissionSafely() {
 }
 ~~~
 
-Không hiển thị stack trace hoặc thông tin kỹ thuật dài cho người dùng cuối. Ghi log tối thiểu để chẩn đoán và không log dữ liệu cá nhân.
+Do not display stack traces or lengthy technical details to end users. Log minimal diagnostics without logging personal data.
 
-## 7. Kiểm tra quyền bằng Permissions API
+## 7. Checking permission with the Permissions API
 
-Permissions API cho phép truy vấn trạng thái permission theo một descriptor:
+The Permissions API allows querying permission state via a descriptor:
 
 ~~~js
 const status = await navigator.permissions.query({
@@ -285,9 +285,9 @@ const status = await navigator.permissions.query({
 console.log(status.state);
 ~~~
 
-Nếu browser hỗ trợ descriptor này, state thường là `"granted"`, `"denied"` hoặc `"prompt"`.
+If the browser supports this descriptor, `state` is typically `"granted"`, `"denied"`, or `"prompt"`.
 
-Ví dụ theo dõi thay đổi:
+Example watching changes:
 
 ~~~js
 async function watchNotificationPermission() {
@@ -307,23 +307,23 @@ async function watchNotificationPermission() {
 
     return status;
   } catch {
-    // Browser có thể không hỗ trợ descriptor notifications.
+    // Browser may not support the notifications descriptor.
     return null;
   }
 }
 ~~~
 
-### 7.1. Permissions API không cấp quyền
+### 7.1. Permissions API does not grant permission
 
-query chỉ đọc trạng thái permission. Nó không hiển thị prompt và không biến prompt thành granted.
+`query` only reads permission state. It does not display a prompt and does not turn `prompt` into `granted`.
 
-Để yêu cầu quyền Notifications API, dùng Notification.requestPermission() trong tương tác người dùng phù hợp. Đừng nhầm Permissions API với một API tự cấp quyền.
+To request Notifications API permission, use `Notification.requestPermission()` inside an appropriate user interaction. Do not confuse the Permissions API with a self-granting API.
 
-### 7.2. Hỗ trợ không đồng nhất
+### 7.2. Inconsistent support
 
-Permissions API và từng permission descriptor không được hỗ trợ giống nhau ở mọi browser. Luôn dùng feature detection và try/catch. Nếu query thất bại, có thể dùng Notification.permission khi Notifications API tồn tại.
+The Permissions API and individual permission descriptors are not supported identically across all browsers. Always use feature detection and `try/catch`. If `query` fails, fall back to `Notification.permission` when the Notifications API is present.
 
-Ví dụ hàm đọc trạng thái:
+Example state-reading helper:
 
 ~~~js
 async function getNotificationState() {
@@ -338,7 +338,7 @@ async function getNotificationState() {
       });
       return result.state;
     } catch {
-      // Dùng fallback bên dưới.
+      // Use fallback below.
     }
   }
 
@@ -350,43 +350,43 @@ async function getNotificationState() {
 }
 ~~~
 
-Fallback chuyển default thành prompt để giao diện dùng một mô hình thống nhất. Không ghi đè trạng thái thật của Notification.permission.
+The fallback maps `default` to `prompt` so the UI uses a unified model. Do not overwrite the real state of `Notification.permission`.
 
-## 8. Tạo notification trong trang đang mở
+## 8. Creating notifications from an open page
 
-Khi permission đã granted, một trang có thể tạo notification:
+Once permission is `granted`, a page can create a notification:
 
 ~~~js
-const notification = new Notification("Đơn hàng đã được xác nhận", {
-  body: "Đơn hàng của bạn đang được chuẩn bị.",
+const notification = new Notification("Order confirmed", {
+  body: "Your order is being prepared.",
   icon: "/icons/notification.png",
   tag: "order-status"
 });
 ~~~
 
-Các option phổ biến:
+Common options:
 
-| Option | Ý nghĩa |
+| Option | Meaning |
 | --- | --- |
-| body | Nội dung ngắn hiển thị dưới tiêu đề. |
-| icon | URL icon của thông báo. |
-| badge | Biểu tượng nhỏ trên một số nền tảng. |
-| tag | Nhóm thông báo để browser có thể thay thế thông báo cùng tag. |
-| data | Dữ liệu có cấu trúc gắn với notification object. |
-| silent | Yêu cầu hiển thị không phát âm thanh nếu nền tảng hỗ trợ. |
-| renotify | Điều khiển việc thông báo lại khi thay thế notification cùng tag trong các trường hợp được hỗ trợ. |
+| `body` | Short text displayed below the title. |
+| `icon` | URL of the notification icon. |
+| `badge` | Small badge icon on some platforms. |
+| `tag` | Groups notifications so the browser can replace notifications with the same tag. |
+| `data` | Structured data attached to the notification object. |
+| `silent` | Requests display without sound if supported by the platform. |
+| `renotify` | Controls whether to alert again when replacing a notification with the same tag where supported. |
 
-Không phải option nào cũng được mọi browser hoặc hệ điều hành hỗ trợ giống nhau. Coi option là gợi ý cho nền tảng, không phải bảo đảm giao diện hoặc âm thanh cụ thể.
+Not every option is supported identically across all browsers or operating systems. Treat options as hints to the platform rather than guarantees of specific appearance or sound.
 
-### 8.1. Notification constructor có giới hạn
+### 8.1. Limitations of the Notification constructor
 
-`new Notification()` tạo notification từ trang đang mở. API này không phải lựa chọn phù hợp cho mọi browser/mobile platform; một số môi trường yêu cầu dùng service worker notification thay cho constructor trực tiếp.
+`new Notification()` creates a notification from an open page. This API is not suitable for every browser or mobile platform; some environments require using service worker notifications instead of calling the constructor directly.
 
-Nếu cần notification tồn tại độc lập với vòng đời tab hoặc hỗ trợ push/background, dùng ServiceWorkerRegistration.showNotification() khi browser hỗ trợ.
+If you need notifications independent of a tab's lifecycle or supporting push/background delivery, use `ServiceWorkerRegistration.showNotification()` where supported by the browser.
 
-### 8.2. Hiển thị sau khi permission đã granted
+### 8.2. Displaying after permission is granted
 
-Ví dụ hàm chỉ hiển thị khi quyền đã được cấp:
+Example helper that only displays when permission has been granted:
 
 ~~~js
 function showForegroundNotification(title, body) {
@@ -410,17 +410,17 @@ function showForegroundNotification(title, body) {
 }
 ~~~
 
-Hàm này không thay thế xử lý lỗi nền tảng. Hệ điều hành có thể đang tắt notification cho browser, bật chế độ focus/do-not-disturb hoặc ẩn banner; permission granted không bảo đảm người dùng sẽ nhìn thấy ngay thông báo.
+This helper does not replace platform error handling. The operating system may have disabled notifications for the browser, enabled Focus/Do Not Disturb mode, or suppressed banners; `granted` permission does not guarantee the user will immediately see the notification.
 
-## 9. Sự kiện click và close
+## 9. Click and close events
 
-Notification object có các event như click, close, show và error tùy implementation.
+A `Notification` object exposes events such as `click`, `close`, `show`, and `error` depending on the implementation.
 
-Ví dụ:
+Example:
 
 ~~~js
-const notification = new Notification("Có cập nhật mới", {
-  body: "Mở ứng dụng để xem chi tiết."
+const notification = new Notification("New update available", {
+  body: "Open the application to view details."
 });
 
 notification.addEventListener("click", () => {
@@ -429,50 +429,50 @@ notification.addEventListener("click", () => {
 });
 
 notification.addEventListener("close", () => {
-  console.log("Notification đã đóng.");
+  console.log("Notification closed.");
 });
 ~~~
 
-Không giả định event show/error được hỗ trợ giống nhau ở mọi browser. Thiết kế chức năng cốt lõi không nên phụ thuộc vào một event ít được hỗ trợ.
+Do not assume `show`/`error` events are supported identically across all browsers. Core functionality should not depend on a poorly supported event.
 
-### 9.1. Không coi click là xác nhận giao dịch
+### 9.1. Do not treat a click as transaction confirmation
 
-Click notification chỉ cho biết người dùng đã tương tác với thông báo. Nó không thay xác nhận trong ứng dụng, không xác thực danh tính và không phải bằng chứng người dùng đã đọc toàn bộ nội dung.
+Clicking a notification only indicates the user interacted with the alert. It does not replace in-app confirmation, does not authenticate identity, and does not prove the user read the entire message.
 
-Với giao dịch nhạy cảm, mở ứng dụng rồi hiển thị thông tin đầy đủ và yêu cầu bước xác nhận phù hợp. Server vẫn phải kiểm tra session, quyền và trạng thái giao dịch.
+For sensitive actions, open the application, display full details, and require an appropriate confirmation step. The server still must verify session, permissions, and transaction state.
 
-### 9.2. Điều hướng từ notification phải được kiểm tra
+### 9.2. Navigation from notifications must be validated
 
-Nếu notification chứa URL trong data, không đưa URL tùy ý vào location. Parse URL và giới hạn origin/path:
+If a notification includes a URL in `data`, do not assign an arbitrary URL to `location`. Parse the URL and restrict origin/path:
 
 ~~~js
 function getSafeNotificationUrl(value) {
   const url = new URL(value || "/inbox", window.location.origin);
 
   if (url.origin !== window.location.origin) {
-    throw new TypeError("Notification URL không hợp lệ");
+    throw new TypeError("Invalid notification URL");
   }
 
   return url.href;
 }
 ~~~
 
-Chỉ điều hướng tới route do ứng dụng kiểm soát. Không tin payload notification chỉ vì nó đến từ service worker hoặc backend.
+Navigate only to application-controlled routes. Never trust a notification payload merely because it came from a service worker or backend.
 
-## 10. Service worker và persistent notification
+## 10. Service workers and persistent notifications
 
-Notification constructor gắn với trang đang mở. Nếu ứng dụng cần hiển thị notification từ service worker, dùng:
+The `Notification` constructor is tied to an open page. If an application needs to display notifications from a service worker, use:
 
 ~~~js
-self.registration.showNotification("Có tin nhắn mới", {
-  body: "Bạn có một tin nhắn chưa đọc.",
+self.registration.showNotification("New message", {
+  body: "You have an unread message.",
   icon: "/icons/notification.png"
 });
 ~~~
 
-Service worker có thể được đánh thức bởi push event hoặc một số sự kiện nền được browser hỗ trợ. Nó không có DOM window như trang web và không dùng `new Notification()` theo cách của foreground page.
+A service worker can be woken by a `push` event or certain browser-supported background events. It has no DOM `window` like a web page and does not use `new Notification()` the way a foreground page does.
 
-Đăng ký service worker:
+Registering a service worker:
 
 ~~~js
 if ("serviceWorker" in navigator && window.isSecureContext) {
@@ -481,35 +481,35 @@ if ("serviceWorker" in navigator && window.isSecureContext) {
 }
 ~~~
 
-Sau khi đăng ký, có thể lấy registration sẵn sàng:
+Once registered, you can obtain the ready registration:
 
 ~~~js
 const registration = await navigator.serviceWorker.ready;
-await registration.showNotification("Nhắc lịch", {
-  body: "Cuộc hẹn của bạn sắp bắt đầu.",
+await registration.showNotification("Calendar reminder", {
+  body: "Your appointment is about to begin.",
   icon: "/icons/notification.png"
 });
 ~~~
 
-### 10.1. showNotification vẫn cần permission
+### 10.1. showNotification still requires permission
 
-Service worker không có đường tắt để bỏ qua notification permission. Browser vẫn kiểm tra quyền của origin và các chính sách liên quan. Nếu permission đã bị thu hồi, lời gọi có thể thất bại.
+A service worker has no shortcut to bypass notification permission. The browser still checks the origin's permission and relevant policies. If permission has been revoked, the call can fail.
 
 ~~~js
 try {
-  await registration.showNotification("Thông báo", {
-    body: "Nội dung cập nhật."
+  await registration.showNotification("Notification", {
+    body: "Updated content."
   });
 } catch (error) {
-  console.error("Không thể hiển thị notification:", error.name);
+  console.error("Unable to display notification:", error.name);
 }
 ~~~
 
-Không lặp vô hạn khi browser từ chối. Cập nhật trạng thái ứng dụng và cho người dùng biết thông báo đang không khả dụng.
+Do not retry infinitely when the browser rejects. Update application state and inform the user that notifications are currently unavailable.
 
-### 10.2. Xử lý notificationclick trong service worker
+### 10.2. Handling notificationclick in a service worker
 
-Service worker có thể xử lý click và mở hoặc focus cửa sổ ứng dụng:
+A service worker can handle clicks and open or focus an application window:
 
 ~~~js
 self.addEventListener("notificationclick", (event) => {
@@ -539,30 +539,30 @@ self.addEventListener("notificationclick", (event) => {
 });
 ~~~
 
-Ví dụ này chỉ cho phép route cùng origin. Trong ứng dụng thật, còn cần allowlist path, xác minh user session khi trang mở ra và không để notification payload chọn URL tùy ý.
+This example allows only same-origin routes. In a real application, also allowlist paths, verify the user session when the page opens, and never let the notification payload pick an arbitrary URL.
 
-## 11. Notifications API và Push API khác nhau
+## 11. Notifications API and Push API are different
 
-Hai API thường được dùng cùng nhau nhưng không đồng nghĩa:
+The two APIs are often used together, but they are not synonymous:
 
-| Cơ chế | Vai trò |
+| Mechanism | Role |
 | --- | --- |
-| Notifications API | Yêu cầu quyền và hiển thị notification. |
-| Service Worker API | Chạy code nền theo vòng đời do browser quản lý và hiển thị persistent notification. |
-| Push API | Nhận message từ push service khi ứng dụng không nhất thiết đang mở. |
-| Permissions API | Truy vấn trạng thái permission được browser hỗ trợ. |
+| Notifications API | Requests permission and displays notifications. |
+| Service Worker API | Runs background code under browser-managed lifecycle and displays persistent notifications. |
+| Push API | Receives messages from a push service even when the application is not necessarily open. |
+| Permissions API | Queries permission states supported by the browser. |
 
-Cấp notification permission không tự động tạo push subscription. Ứng dụng cần đăng ký service worker, xin subscription qua PushManager và gửi subscription tới backend theo một quy trình riêng.
+Granting notification permission does not automatically create a push subscription. The application must register a service worker, request a subscription via `PushManager`, and send the subscription to the backend in a separate flow.
 
-### 11.1. Tạo push subscription
+### 11.1. Creating a push subscription
 
-Ví dụ khái quát sau khi người dùng đã chủ động bật thông báo và permission là granted:
+General example after the user actively enabled notifications and permission is `granted`:
 
 ~~~js
 const registration = await navigator.serviceWorker.ready;
 
 if (Notification.permission !== "granted") {
-  throw new Error("Chưa có quyền thông báo.");
+  throw new Error("Notification permission not granted.");
 }
 
 const subscription = await registration.pushManager.subscribe({
@@ -573,13 +573,13 @@ const subscription = await registration.pushManager.subscribe({
 await saveSubscriptionOnServer(subscription);
 ~~~
 
-`vapidPublicKey` là public application server key đã được cấu hình. Hàm saveSubscriptionOnServer cần gửi dữ liệu qua HTTPS và gắn subscription với tài khoản đã xác thực.
+`vapidPublicKey` is the configured public application server key. `saveSubscriptionOnServer` must transmit data over HTTPS and associate the subscription with an authenticated account.
 
-Browser support, yêu cầu user-visible notification và cách tích hợp Push service có thể khác nhau. Không coi ví dụ là toàn bộ triển khai Push API.
+Browser support, user-visible notification requirements, and push service integration details can vary. Do not treat this example as a complete Push API implementation.
 
-### 11.2. Thu hồi push subscription
+### 11.2. Revoking a push subscription
 
-Khi người dùng tắt thông báo trong ứng dụng hoặc đăng xuất khỏi tài khoản, cân nhắc xóa subscription ở backend và gọi unsubscribe nếu phù hợp:
+When a user turns off notifications in the app or signs out of their account, consider deleting the subscription on the backend and calling `unsubscribe` where appropriate:
 
 ~~~js
 const registration = await navigator.serviceWorker.ready;
@@ -591,164 +591,164 @@ if (subscription) {
 }
 ~~~
 
-Thứ tự và cách xử lý lỗi cần phù hợp với backend. Endpoint trong PushSubscription là dữ liệu nhạy cảm dạng capability; không ghi toàn bộ endpoint hoặc khóa vào log công khai.
+Ordering and error handling should suit the backend. The `endpoint` inside a `PushSubscription` is sensitive capability-like data; do not log full endpoints or keys to public logs.
 
-### 11.3. Push permission và notification permission
+### 11.3. Push permission and notification permission
 
-Push subscription thường phụ thuộc quyền hiển thị thông báo và yêu cầu userVisibleOnly theo Push API. Nhưng hai khái niệm vẫn khác nhau: permission cho phép hiển thị notification; subscription đăng ký endpoint nhận push. Khi một trong hai thay đổi, ứng dụng cần đồng bộ trạng thái với backend.
+Push subscriptions generally depend on notification display permission and the `userVisibleOnly` requirement under the Push API. Yet the two concepts remain distinct: permission allows displaying notifications; subscription registers an endpoint to receive push messages. When either changes, the application must synchronize state with the backend.
 
-## 12. Notification permission trong iframe
+## 12. Notification permission in iframes
 
-Không giả định iframe có thể tự do hiển thị prompt xin quyền. Browser có thể hạn chế hoặc từ chối permission request từ iframe, đặc biệt trong ngữ cảnh cross-origin, để tránh một widget bên thứ ba tự yêu cầu quyền thay cho trang host.
+Do not assume an iframe can freely display a permission prompt. Browsers may restrict or deny permission requests from iframes, especially in cross-origin contexts, to prevent third-party widgets from requesting permissions on behalf of the host page.
 
-Thiết kế phù hợp thường là:
+A suitable design is typically:
 
-1. Trang top-level giải thích tính năng và xin quyền trong tương tác trực tiếp của người dùng.
-2. Nếu widget cần gửi yêu cầu, parent kiểm tra origin/source và schema bằng postMessage.
-3. Parent quyết định có thực hiện hành động trong quyền của ứng dụng hay không.
-4. Không chuyển credential hoặc quyền rộng cho iframe chỉ để bật thông báo.
+1. The top-level page explains the feature and requests permission during direct user interaction.
+2. If a widget needs to request something, the parent validates origin/source and schema via `postMessage`.
+3. The parent decides whether to perform the action within the application's authority.
+4. Do not pass credentials or broad permissions to an iframe solely to enable notifications.
 
 ### 12.1. Permissions Policy
 
-Một số browser hỗ trợ directive Permissions Policy cho notifications. Ví dụ:
+Some browsers support a Permissions Policy directive for notifications. For example:
 
 ~~~http
 Permissions-Policy: notifications=()
 ~~~
 
-có thể được dùng để hạn chế tài liệu hiện tại sử dụng Notifications API theo implementation hỗ trợ. Một allowlist cụ thể có thể được khai báo khi sản phẩm thật sự cần:
+can be used to restrict the current document from using the Notifications API in supporting implementations. A specific allowlist can be declared when the product genuinely needs it:
 
 ~~~http
 Permissions-Policy: notifications=(self "https://widget.example.test")
 ~~~
 
-Permissions Policy chỉ giới hạn khả năng sử dụng tính năng trong document/frame. Nó **không tự cấp notification permission** và không thay quyết định của người dùng. Cần kiểm tra browser support và cú pháp header ở môi trường mục tiêu trước khi dựa vào directive này.
+Permissions Policy only restricts feature usage within a document/frame. It **does not grant notification permission by itself** and does not replace the user's decision. Verify browser support and header syntax in the target environment before relying on this directive.
 
-## 13. Nội dung notification và quyền riêng tư
+## 13. Notification content and privacy
 
-Notification có thể xuất hiện ở màn hình khóa, thiết bị dùng chung hoặc khi người dùng đang chia sẻ màn hình. Vì vậy, nội dung nên tối thiểu và không làm lộ dữ liệu.
+Notifications can appear on lock screens, shared devices, or while the user is screen-sharing. Therefore, content should be minimal and avoid leaking sensitive data.
 
-Ví dụ nên dùng:
+Recommended example:
 
 ~~~js
-new Notification("Bạn có cập nhật tài khoản", {
-  body: "Mở ứng dụng để xem chi tiết.",
+new Notification("You have an account update", {
+  body: "Open the application to view details.",
   icon: "/icons/notification.png"
 });
 ~~~
 
-Tránh đưa trực tiếp vào body:
+Avoid putting directly into `body`:
 
-- Mã OTP hoặc mã khôi phục.
-- Access token, refresh token, session ID.
-- Số thẻ, số dư hoặc toàn bộ thông tin giao dịch.
-- Nội dung tin nhắn riêng tư nếu người dùng chưa chọn cách hiển thị.
-- Địa chỉ nhà hoặc dữ liệu định danh không cần thiết.
+- OTP codes or recovery codes.
+- Access tokens, refresh tokens, or session IDs.
+- Card numbers, balances, or full transaction details.
+- Private message contents unless the user explicitly opted into previews.
+- Home addresses or unnecessary personally identifiable data.
 
-Nếu sản phẩm cần hiển thị preview tin nhắn, cho người dùng tùy chọn ẩn nội dung nhạy cảm trên notification. Dùng nội dung trung tính và yêu cầu mở ứng dụng để xem chi tiết.
+If a product needs to show message previews, give users an option to hide sensitive content on notifications. Use neutral text and prompt opening the app for details.
 
-### 13.1. Không coi notification là kênh xác thực
+### 13.1. Do not treat notifications as an authentication channel
 
-Notification có thể bị giả mạo về mặt nội dung bởi website có permission, bị hiển thị trên thiết bị không an toàn hoặc bị người khác nhìn thấy. Không dùng notification để gửi OTP duy nhất hoặc thay kênh xác thực đã thiết kế.
+Notifications can have their content spoofed by any website holding permission, displayed on insecure devices, or seen by bystanders. Never use notifications to deliver a sole OTP or replace a properly designed authentication channel.
 
-### 13.2. Chống phishing và deep link giả mạo
+### 13.2. Preventing phishing and spoofed deep links
 
-Notification nên nhận diện rõ thương hiệu/app theo thiết kế của browser và hệ điều hành, nhưng không giả định mọi nền tảng luôn hiển thị origin. Khi click, mở ứng dụng qua route nội bộ đã kiểm tra và xác minh session. Không chuyển user tới URL lấy trực tiếp từ payload chưa xác thực.
+Notifications should clearly identify the brand/app according to browser and OS design, but never assume every platform always displays the origin. On click, open the application via a validated internal route and verify the session. Never redirect the user to a URL taken directly from an unvalidated payload.
 
-## 14. XSS và notification permission
+## 14. XSS and notification permission
 
-Nếu một website có XSS, script độc có thể chạy trong origin và sử dụng những API mà origin đã được cấp quyền. Nếu permission notifications là granted, XSS có thể tạo thông báo gây nhầm lẫn hoặc dẫn người dùng tới nội dung giả.
+If a website has an XSS vulnerability, malicious script can execute inside the origin and use APIs for which the origin has been granted permission. If notification permission is `granted`, XSS can create misleading alerts or direct users to malicious content.
 
-Vì vậy:
+Therefore:
 
-- Notification permission không phải biện pháp chống XSS.
-- CSP và Trusted Types giúp giảm một số đường DOM XSS.
-- Output encoding, safe DOM APIs và kiểm tra source-to-sink vẫn quan trọng.
-- Server cần xác thực và phân quyền các API mà script có thể gọi.
-- Notification payload phải được xử lý như dữ liệu, không phải HTML hoặc code.
+- Notification permission is not an XSS defense.
+- CSP and Trusted Types help reduce certain DOM XSS vectors.
+- Output encoding, safe DOM APIs, and source-to-sink audits remain essential.
+- The server must authenticate and authorize APIs callable by scripts.
+- Notification payloads must be treated as data, never as HTML or code.
 
-Không đưa title/body từ nguồn không tin cậy vào HTML của trang. Notification API hiển thị text theo cơ chế của nền tảng, nhưng khi ứng dụng render lại payload trong DOM, phải áp dụng quy tắc xử lý DOM tương ứng.
+Never inject `title`/`body` from untrusted sources into page HTML. The Notification API renders text using platform mechanisms, but whenever the application re-renders the payload in the DOM, appropriate DOM handling rules must be applied.
 
-## 15. Trạng thái granted không bảo đảm thông báo xuất hiện
+## 15. Granted state does not guarantee notifications appear
 
-Ngay cả khi:
+Even when:
 
 ~~~js
 Notification.permission === "granted"
 ~~~
 
-notification vẫn có thể không xuất hiện như mong đợi vì:
+a notification may still fail to appear as expected because:
 
-- Browser hoặc hệ điều hành đã tắt notification của ứng dụng/browser.
-- Focus Assist, Do Not Disturb hoặc chế độ tập trung đang bật.
-- Người dùng đang dùng chế độ tiết kiệm pin hoặc giới hạn hoạt động nền.
-- Browser đang chạy trong môi trường không hỗ trợ kiểu notification đó.
-- Notification bị thay thế do cùng tag hoặc bị hệ điều hành nhóm lại.
-- Trang/service worker gặp lỗi khi tạo notification.
-- Người dùng đã thay đổi cài đặt sau lần kiểm tra trước.
+- The browser or OS has disabled notifications for the app/browser.
+- Focus Assist, Do Not Disturb, or a focus mode is enabled.
+- The user is in battery saver mode or restricting background activity.
+- The browser is running in an environment that does not support that notification type.
+- The notification was replaced due to the same `tag` or grouped by the OS.
+- The page or service worker encountered an error creating the notification.
+- The user changed settings after the previous check.
 
-Ứng dụng nên cung cấp trạng thái “đã bật quyền” và trạng thái “đã đăng ký nhận cập nhật” một cách riêng biệt. Không tuyên bố chắc chắn người dùng đã nhìn thấy notification chỉ vì API trả về thành công.
+Applications should separate the "permission enabled" status from the "subscribed to updates" status. Do not claim the user definitely saw the notification simply because the API returned without throwing.
 
-## 16. Quiet UI, permission abuse và cách xin quyền có trách nhiệm
+## 16. Quiet UI, permission abuse, and responsible prompting
 
-Browser có thể dùng quiet permission UI, tự động giảm prompt hoặc chặn lời gọi xin quyền nếu website có hành vi gây phiền. Một số browser có thể tự reset quyền của site ít hoạt động.
+Browsers may apply quiet permission UI, automatically throttle prompts, or block permission requests if a website exhibits annoying behavior. Some browsers may also automatically reset permissions for infrequently visited sites.
 
-Để tránh làm giảm trust:
+To avoid eroding trust:
 
-- Chỉ xin quyền sau khi người dùng hiểu giá trị.
-- Nói rõ loại thông báo và tần suất.
-- Không gắn việc xin quyền với nút không liên quan.
-- Không lặp prompt sau khi denied.
-- Có cách tắt thông báo dễ tìm trong ứng dụng.
-- Tôn trọng unsubscribe và preference của từng loại notification.
-- Không gửi notification quảng cáo nếu người dùng chỉ đăng ký cập nhật giao dịch.
-- Không tạo nhiều notification giống nhau để gây chú ý.
+- Request permission only after the user understands the value.
+- Clearly state notification types and frequency.
+- Do not attach permission requests to unrelated buttons.
+- Do not repeat prompts after `denied`.
+- Provide an easy-to-find way to disable notifications in the app.
+- Respect unsubscribes and per-category notification preferences.
+- Do not send promotional notifications if the user only opted into transaction updates.
+- Do not spawn multiple identical notifications to grab attention.
 
-Permission prompt là quyết định của người dùng, không phải một bước bắt buộc để hoàn tất tác vụ không liên quan.
+A permission prompt is a user decision, not a mandatory gate to complete an unrelated task.
 
-## 17. Quản lý preference và unsubscribe trong ứng dụng
+## 17. Managing preferences and unsubscribing in-app
 
-Browser permission cho biết origin có được phép hiển thị notification hay không. Nó không biểu diễn đầy đủ preference nghiệp vụ như người dùng muốn nhận loại thông báo nào.
+Browser permission tells you whether the origin is allowed to show notifications. It does not fully represent business preferences such as which notification categories the user wants.
 
-Nên tách hai lớp:
+Separate two layers (and delivery states):
 
-| Lớp | Ví dụ trạng thái |
+| Layer | Example states |
 | --- | --- |
-| Browser permission | default, granted, denied. |
-| App preference | đơn hàng bật, marketing tắt, nhắc lịch bật. |
-| Push subscription | đã đăng ký endpoint, chưa đăng ký, subscription hết hiệu lực. |
-| Device/OS delivery | browser/OS có thể hiển thị hoặc đang tắt notification. |
+| Browser permission | `default`, `granted`, `denied`. |
+| App preference | orders enabled, marketing disabled, reminders enabled. |
+| Push subscription | endpoint registered, not registered, expired subscription. |
+| Device/OS delivery | browser/OS can display notifications or notifications are muted. |
 
-Cung cấp trang cài đặt trong ứng dụng để bật/tắt từng nhóm thông báo. Nếu user tắt notification ở app, ngừng gửi push tương ứng và cập nhật backend. Nếu permission bị thu hồi ở browser, không tiếp tục cố gửi như thể thiết bị vẫn nhận được.
+Provide an in-app settings page to toggle each notification category. If the user disables notifications in the app, stop sending corresponding push messages and update the backend. If permission is revoked in the browser, do not continue attempting delivery as though the device can still receive them.
 
-## 18. Hỗ trợ browser và graceful fallback
+## 18. Browser support and graceful fallback
 
-Không phải mọi browser đều hỗ trợ cùng tập API hoặc cùng cách hiển thị. Cần kiểm tra:
+Not every browser supports the same set of APIs or presentation behavior. Check:
 
-- Notification có tồn tại trong window không.
-- Trang có phải secure context không.
-- requestPermission có hoạt động trong top-level context không.
-- Permissions API có hỗ trợ descriptor notifications không.
-- Service worker và showNotification có được hỗ trợ không.
-- PushManager và Push API có khả dụng không.
-- Hệ điều hành/browser có cho phép notification delivery không.
+- Whether `Notification` exists on `window`.
+- Whether the page is in a secure context.
+- Whether `requestPermission` works in a top-level context.
+- Whether the Permissions API supports the `notifications` descriptor.
+- Whether service workers and `showNotification` are supported.
+- Whether `PushManager` and the Push API are available.
+- Whether the OS/browser allows notification delivery.
 
-Fallback có thể là:
+Fallbacks can include:
 
-- Badge hoặc banner trong ứng dụng.
-- Inbox notification nội bộ.
-- Email hoặc kênh khác đã được người dùng đăng ký.
-- Polling khi trang đang mở, nếu phù hợp tải hệ thống.
+- In-app badges or banners.
+- An internal notification inbox.
+- Email or another channel the user subscribed to.
+- Polling while the page is open, if appropriate for system load.
 
-Không làm mất chức năng cốt lõi khi người dùng từ chối notification. Không yêu cầu họ đổi browser chỉ để tiếp tục dùng ứng dụng nếu có phương án thay thế hợp lý.
+Do not break core functionality when the user denies notifications. Do not require users to switch browsers just to keep using the app if reasonable alternatives exist.
 
-## 19. Ví dụ hoàn chỉnh: nút bật thông báo
+## 19. Complete example: enable notifications button
 
 HTML:
 
 ~~~html
 <button id="enable-notifications" type="button">
-  Bật thông báo
+  Enable notifications
 </button>
 <p id="permission-state" role="status" aria-live="polite"></p>
 ~~~
@@ -761,13 +761,13 @@ const stateText = document.querySelector("#permission-state");
 
 async function refreshPermissionUI() {
   if (!("Notification" in window)) {
-    stateText.textContent = "Browser không hỗ trợ thông báo.";
+    stateText.textContent = "Browser does not support notifications.";
     enableButton.disabled = true;
     return;
   }
 
   if (!window.isSecureContext) {
-    stateText.textContent = "Hãy mở ứng dụng qua HTTPS.";
+    stateText.textContent = "Please open the application over HTTPS.";
     enableButton.disabled = true;
     return;
   }
@@ -775,13 +775,13 @@ async function refreshPermissionUI() {
   const permission = Notification.permission;
 
   if (permission === "granted") {
-    stateText.textContent = "Thông báo đã được cho phép.";
-    enableButton.textContent = "Kiểm tra thông báo";
+    stateText.textContent = "Notifications are allowed.";
+    enableButton.textContent = "Test notification";
   } else if (permission === "denied") {
-    stateText.textContent = "Quyền bị chặn trong cài đặt browser.";
+    stateText.textContent = "Permission is blocked in browser settings.";
     enableButton.disabled = true;
   } else {
-    stateText.textContent = "Bạn chưa bật thông báo.";
+    stateText.textContent = "You have not enabled notifications yet.";
   }
 }
 
@@ -798,14 +798,14 @@ enableButton.addEventListener("click", async () => {
 
   if (Notification.permission === "granted") {
     try {
-      new Notification("Thông báo đã sẵn sàng", {
-        body: "Bạn có thể quản lý loại thông báo trong phần cài đặt.",
+      new Notification("Notifications are ready", {
+        body: "You can manage notification types in settings.",
         icon: "/icons/notification.png",
         tag: "permission-confirmation"
       });
     } catch {
       stateText.textContent =
-        "Quyền đã được cấp nhưng browser không hiển thị được thông báo này.";
+        "Permission was granted, but the browser could not display this notification.";
     }
   }
 });
@@ -813,41 +813,41 @@ enableButton.addEventListener("click", async () => {
 refreshPermissionUI();
 ~~~
 
-Trong sản phẩm thật, nên chỉ hiển thị notification thử nghiệm sau khi người dùng hiểu nút sẽ làm gì. Cũng cần xử lý permission thay đổi khi trang còn mở, chẳng hạn bằng Permissions API nếu browser hỗ trợ.
+In a real product, display a test notification only after the user understands what the button will do. Also handle permission changes while the page remains open, such as via the Permissions API if supported by the browser.
 
-## 20. Debug Notifications API
+## 20. Debugging the Notifications API
 
-Khi notification không hiển thị:
+When a notification does not appear:
 
-1. Mở DevTools Console và kiểm tra Notification có tồn tại không.
-2. Kiểm tra window.isSecureContext.
-3. Đọc Notification.permission.
-4. Nếu cần, truy vấn navigator.permissions.query({name: "notifications"}) và bắt lỗi unsupported.
-5. Kiểm tra browser có hiển thị permission prompt hay đã dùng quiet UI.
-6. Kiểm tra site settings của origin hiện tại.
-7. Kiểm tra cài đặt notification của browser trong hệ điều hành.
-8. Nếu dùng service worker, kiểm tra registration, scope và trạng thái active.
-9. Kiểm tra lỗi từ showNotification hoặc notification event.
-10. Nếu dùng Push API, kiểm tra subscription và backend delivery riêng.
-11. Xem notification có bị tag thay thế hoặc bị hệ điều hành nhóm lại không.
-12. Thử trên browser/OS khác để xác định giới hạn nền tảng.
+1. Open DevTools Console and check whether `Notification` exists.
+2. Check `window.isSecureContext`.
+3. Read `Notification.permission`.
+4. If needed, query `navigator.permissions.query({name: "notifications"})` and catch unsupported errors.
+5. Check whether the browser showed a permission prompt or used quiet UI.
+6. Check site settings for the current origin.
+7. Check notification settings for the browser in the operating system.
+8. If using a service worker, check its registration, scope, and active state.
+9. Check for errors from `showNotification` or notification events.
+10. If using the Push API, check the subscription and backend delivery separately.
+11. Check if the notification was replaced by `tag` or grouped by the OS.
+12. Test on another browser/OS to identify platform limits.
 
-### 20.1. Phân biệt các lớp lỗi
+### 20.1. Distinguishing failure layers
 
-| Hiện tượng | Nơi cần kiểm tra |
+| Symptom | Where to check |
 | --- | --- |
-| Không có API | Browser support và secure context. |
-| Permission là default | Chưa có quyết định hoặc prompt chưa được chấp nhận. |
-| Permission là denied | Site settings/browser permission. |
-| showNotification reject | Service worker, permission và API support. |
-| Push không tới | Subscription, VAPID, backend và Push service. |
-| API báo granted nhưng không thấy banner | OS settings, focus mode, browser notification center và UI policy. |
+| API missing | Browser support and secure context. |
+| Permission is `default` | No decision yet or prompt not accepted. |
+| Permission is `denied` | Site settings / browser permission. |
+| `showNotification` rejects | Service worker, permission, and API support. |
+| Push does not arrive | Subscription, VAPID, backend, and Push service. |
+| API reports `granted` but no banner appears | OS settings, focus mode, browser notification center, and UI policy. |
 
-Đừng debug push delivery bằng cách chỉ gọi new Notification trong page. Hai đường hiển thị có vòng đời và điều kiện khác nhau.
+Do not debug push delivery solely by calling `new Notification` in the page. The two display paths have different lifecycles and conditions.
 
-## 21. Thực hành A — Quan sát permission states
+## 21. Lab A — Observing permission states
 
-Trên một trang HTTPS do bạn kiểm soát, mở Console:
+On an HTTPS page you control, open the Console:
 
 ~~~js
 console.log({
@@ -859,113 +859,113 @@ console.log({
 });
 ~~~
 
-Nếu Permissions API hỗ trợ:
+If the Permissions API supports it:
 
 ~~~js
 navigator.permissions.query({ name: "notifications" })
   .then((status) => console.log(status.state))
-  .catch((error) => console.log("Không hỗ trợ descriptor:", error.name));
+  .catch((error) => console.log("Descriptor unsupported:", error.name));
 ~~~
 
-So sánh trạng thái khi chưa quyết định, sau khi cấp quyền và sau khi thu hồi quyền trong site settings. Ghi nhận sự khác biệt giữa default và prompt.
+Compare the state before a decision, after granting permission, and after revoking permission in site settings. Note the difference between `default` and `prompt`.
 
-## 22. Thực hành B — Yêu cầu quyền bằng user gesture
+## 22. Lab B — Requesting permission via a user gesture
 
-Tạo nút “Bật thông báo”. Gắn Notification.requestPermission vào click handler. Thử các trường hợp:
+Create an "Enable notifications" button. Attach `Notification.requestPermission` to its click handler. Test these scenarios:
 
-1. Người dùng bấm và chọn Allow.
-2. Người dùng chọn Block.
-3. Người dùng đóng prompt hoặc để browser xử lý theo mặc định.
-4. Tải lại trang và kiểm tra trạng thái.
-5. Thu hồi quyền trong cài đặt rồi quay lại trang.
+1. User clicks and chooses Allow.
+2. User chooses Block.
+3. User dismisses the prompt or lets the browser handle it by default.
+4. Reload the page and check the state.
+5. Revoke permission in settings and return to the page.
 
-Quan sát Console và giao diện. Không gọi requestPermission tự động khi page load và không lặp prompt sau khi người dùng từ chối.
+Observe the Console and UI. Do not call `requestPermission` automatically on page load and do not repeat prompts after the user denies.
 
-## 23. Thực hành C — Foreground và service worker notification
+## 23. Lab C — Foreground and service worker notifications
 
-Trước hết, khi permission granted, tạo notification foreground bằng Notification constructor trên browser hỗ trợ.
+First, when permission is `granted`, create a foreground notification using the `Notification` constructor on a supporting browser.
 
-Sau đó đăng ký service worker trên HTTPS và dùng registration.showNotification(). So sánh:
+Next, register a service worker over HTTPS and use `registration.showNotification()`. Compare:
 
-- Notification foreground gắn với trang đang mở.
-- Service worker notification có thể được tạo từ worker context theo API hỗ trợ.
-- Notification click trong service worker được xử lý bằng notificationclick event.
-- Permission vẫn là điều kiện cần ở cả hai đường.
+- Foreground notifications are tied to an open page.
+- Service worker notifications can be created from the worker context under supported APIs.
+- Notification clicks in a service worker are handled via the `notificationclick` event.
+- Permission remains a prerequisite in both paths.
 
-Không dùng dữ liệu người dùng thật trong bài lab. Dùng nội dung công khai và route nội bộ cố định.
+Do not use real user data in the lab. Use public content and fixed internal routes.
 
-## 24. Thực hành D — Phân biệt notification với push subscription
+## 24. Lab D — Distinguishing notifications from push subscriptions
 
-Trong môi trường staging:
+In a staging environment:
 
-1. Xin notification permission sau thao tác click.
-2. Đăng ký service worker.
-3. Kiểm tra PushManager có tồn tại không.
-4. Tạo subscription với userVisibleOnly và VAPID public key test.
-5. Gửi subscription tới backend staging qua HTTPS.
-6. Gửi một push test và quan sát push event trong service worker.
-7. Gọi showNotification từ worker.
-8. Thử unsubscribe và xóa subscription khỏi backend.
+1. Request notification permission after a click action.
+2. Register a service worker.
+3. Check whether `PushManager` exists.
+4. Create a subscription with `userVisibleOnly` and a test VAPID public key.
+5. Send the subscription to the staging backend over HTTPS.
+6. Send a test push and observe the `push` event in the service worker.
+7. Call `showNotification` from the worker.
+8. Test unsubscribing and removing the subscription from the backend.
 
-Ghi nhận lỗi permission, subscription và delivery ở từng lớp. Không đưa endpoint subscription hoặc khóa riêng vào báo cáo công khai.
+Record permission, subscription, and delivery errors at each layer. Never include subscription endpoints or private keys in public reports.
 
-## 25. Checklist review Notifications
+## 25. Notifications review checklist
 
-- [ ] Kiểm tra Notification API support trước khi dùng.
-- [ ] Chỉ yêu cầu notification permission trong secure context.
-- [ ] Xin quyền sau hành động rõ ràng của người dùng.
-- [ ] Giải thích loại notification và lợi ích trước khi mở prompt.
-- [ ] Không gọi requestPermission tự động khi page load.
-- [ ] Không lặp prompt sau khi denied hoặc default.
-- [ ] Phân biệt Notification.permission default với Permissions API prompt.
-- [ ] Bắt lỗi khi query Permissions API descriptor không được hỗ trợ.
-- [ ] Xử lý permission thay đổi hoặc bị thu hồi.
-- [ ] Chỉ tạo foreground notification khi permission granted.
-- [ ] Dùng serviceWorkerRegistration.showNotification cho luồng persistent/background phù hợp.
-- [ ] Phân biệt Notification constructor với service worker notification.
-- [ ] Không coi notification permission là authentication hoặc authorization.
-- [ ] Tách notification permission, app preference và push subscription.
-- [ ] Bảo vệ PushSubscription endpoint và liên kết subscription với tài khoản đã xác thực.
-- [ ] Có luồng unsubscribe khi người dùng tắt hoặc đăng xuất.
-- [ ] Kiểm tra Permissions Policy và giới hạn iframe nếu browser hỗ trợ.
-- [ ] Không gửi OTP, token, session ID hoặc dữ liệu nhạy cảm trong notification.
-- [ ] Validate URL/deep link khi notification được bấm.
-- [ ] Không tin payload push; kiểm tra schema và trạng thái nghiệp vụ.
-- [ ] Không dựa vào notification click để xác nhận giao dịch.
-- [ ] Có fallback in-app khi browser/OS không hỗ trợ hoặc người dùng từ chối.
-- [ ] Debug riêng permission, service worker, push delivery và OS notification settings.
-- [ ] Tôn trọng preference và unsubscribe của người dùng.
+- [ ] Check `Notification` API support before use.
+- [ ] Request notification permission only in a secure context.
+- [ ] Request permission after an explicit user action.
+- [ ] Explain notification types and benefits before opening the prompt.
+- [ ] Do not call `requestPermission` automatically on page load.
+- [ ] Do not repeat prompts after `denied` or `default`.
+- [ ] Distinguish `Notification.permission` `"default"` from Permissions API `"prompt"`.
+- [ ] Catch errors when querying an unsupported Permissions API descriptor.
+- [ ] Handle permission changes or revocation.
+- [ ] Create foreground notifications only when permission is `granted`.
+- [ ] Use `serviceWorkerRegistration.showNotification` for appropriate persistent/background flows.
+- [ ] Distinguish the `Notification` constructor from service worker notifications.
+- [ ] Do not treat notification permission as authentication or authorization.
+- [ ] Separate notification permission, app preferences, and push subscriptions.
+- [ ] Protect `PushSubscription` endpoints and bind subscriptions to authenticated accounts.
+- [ ] Provide an unsubscribe flow when users turn off notifications or log out.
+- [ ] Check Permissions Policy and iframe limits where supported by the browser.
+- [ ] Never send OTPs, tokens, session IDs, or sensitive data in notifications.
+- [ ] Validate URLs/deep links when a notification is clicked.
+- [ ] Never trust push payloads blindly; validate schema and business state.
+- [ ] Do not rely on notification clicks to confirm transactions.
+- [ ] Provide in-app fallbacks when the browser/OS lacks support or the user denies permission.
+- [ ] Debug permission, service worker, push delivery, and OS notification settings separately.
+- [ ] Respect user preferences and unsubscribes.
 
-## 26. Những ngộ nhận thường gặp
+## 26. Common misconceptions
 
-| Nhận định | Đánh giá | Giải thích |
+| Claim | Verdict | Explanation |
 | --- | --- | --- |
-| “Mở website là có thể gửi notification.” | **Sai** | Cần API support, secure context và permission phù hợp. |
-| “Notification.permission mặc định là prompt.” | **Sai** | Giá trị của API này là default; Permissions API có thể dùng prompt. |
-| “Gọi requestPermission khi page load là cách tốt nhất.” | **Sai** | Nên xin sau hành động có ý nghĩa của người dùng. |
-| “Permissions API query sẽ hiển thị prompt.” | **Sai** | Query chỉ đọc trạng thái; requestPermission mới yêu cầu quyền. |
-| “Granted bảo đảm notification sẽ xuất hiện trên màn hình.” | **Sai** | OS/browser có thể tắt banner hoặc nhóm/ẩn notification. |
-| “Từ chối một lần thì có thể prompt lại liên tục.” | **Sai** | Browser có thể chặn prompt; người dùng cần tự đổi site settings. |
-| “Cấp notification permission tự tạo push subscription.” | **Sai** | PushManager subscription là bước riêng. |
-| “new Notification() dùng được trong mọi service worker.” | **Sai** | Worker dùng registration.showNotification() theo API hỗ trợ. |
-| “Iframe có thể xin quyền giống top-level page.” | **Sai** | Browser có thể hạn chế permission request từ iframe, nhất là cross-origin. |
-| “Permissions-Policy notifications cấp quyền cho widget.” | **Sai** | Policy chỉ giới hạn tính năng; user permission vẫn cần thiết. |
-| “Notification là kênh an toàn để gửi OTP hoặc token.” | **Sai** | Nội dung có thể lộ trên lock screen hoặc thiết bị dùng chung. |
-| “Notification click chứng minh user đã xác nhận giao dịch.” | **Sai** | Click chỉ là tương tác; server và UI vẫn cần xác thực nghiệp vụ. |
-| “XSS không thể tạo notification nếu permission đã được cấp từ trước.” | **Sai** | Script chạy cùng origin có thể sử dụng quyền của origin. |
-| “Push API và Notifications API là một.” | **Sai** | Push nhận message nền; Notifications hiển thị nội dung cho người dùng. |
-| “Nếu page không thấy notification thì chắc chắn permission bị denied.” | **Sai** | Có thể do OS, browser, service worker, tag hoặc push delivery. |
+| "Opening a website lets it send notifications." | **False** | Requires API support, secure context, and appropriate permission. |
+| "`Notification.permission` defaults to `prompt`." | **False** | This API's value is `"default"`; the Permissions API may use `"prompt"`. |
+| "Calling `requestPermission` on page load is best." | **False** | Request after a meaningful user action. |
+| "Permissions API `query` will display a prompt." | **False** | `query` only reads state; `requestPermission` requests permission. |
+| "`granted` guarantees the notification appears on screen." | **False** | OS/browser may disable banners or group/hide notifications. |
+| "If denied once, keep prompting repeatedly." | **False** | Browsers may block prompts; the user must change site settings themselves. |
+| "Granting notification permission automatically creates a push subscription." | **False** | `PushManager` subscription is a separate step. |
+| "`new Notification()` works inside any service worker." | **False** | Workers use `registration.showNotification()` under supported APIs. |
+| "An iframe can request permission just like a top-level page." | **False** | Browsers may restrict permission requests from iframes, especially cross-origin. |
+| "`Permissions-Policy: notifications` grants permission to a widget." | **False** | Policy only restricts the feature; user permission is still required. |
+| "Notifications are a safe channel for sending OTPs or tokens." | **False** | Content can be exposed on lock screens or shared devices. |
+| "A notification click proves the user confirmed a transaction." | **False** | Click is only an interaction; server and UI must still verify the business action. |
+| "XSS cannot create notifications if permission was previously granted." | **False** | Scripts running in the same origin can use that origin's permissions. |
+| "The Push API and Notifications API are the same thing." | **False** | Push receives background messages; Notifications displays content to the user. |
+| "If the page doesn't see a notification, permission must be `denied`." | **False** | It could be due to OS, browser, service worker, `tag`, or push delivery. |
 
-## 27. Tổng kết
+## 27. Summary
 
-Notifications API cho phép website hiển thị thông báo ngoài trang, nhưng cần permission do browser và người dùng quản lý. Ứng dụng nên kiểm tra secure context và browser support, giải thích lợi ích rồi yêu cầu quyền trong một hành động rõ ràng. Trạng thái default, granted và denied phải được xử lý khác nhau; không lặp prompt khi người dùng đã từ chối.
+The Notifications API enables websites to show alerts outside the page, but requires permission managed by the browser and the user. Applications should verify secure context and browser support, explain benefits, and request permission during an explicit action. The `default`, `granted`, and `denied` states must be handled differently; never repeat prompts once the user has denied.
 
-Notifications API có thể hiển thị thông báo từ trang đang mở; service worker có thể dùng showNotification cho luồng persistent/background. Push API là bước riêng để nhận message từ push service và cần subscription được quản lý an toàn. Permission đã cấp không bảo đảm OS sẽ hiển thị banner, và cũng không thay authentication, authorization hoặc kiểm soát quyền riêng tư.
+The Notifications API can display notifications from an open page; service workers can use `showNotification` for persistent/background flows. The Push API is a separate step for receiving messages from a push service and requires securely managed subscriptions. Granted permission does not guarantee the OS will display a banner, nor does it replace authentication, authorization, or privacy controls.
 
-Ba nguyên tắc cần nhớ:
+Three principles to remember:
 
-1. **Xin quyền có trách nhiệm:** chỉ hỏi khi người dùng hiểu tính năng, sau một thao tác rõ ràng; tôn trọng denied và thay đổi permission.
-2. **Tách permission khỏi push và preference:** browser permission, cài đặt notification trong app, push subscription và khả năng hiển thị của OS là các trạng thái riêng.
-3. **Bảo vệ nội dung và hành động:** không gửi secret hoặc dữ liệu nhạy cảm, kiểm tra deep link, validate payload và xác minh nghiệp vụ khi người dùng mở ứng dụng.
+1. **Request permission responsibly:** ask only when the user understands the feature, after a clear action; respect `denied` and permission changes.
+2. **Separate permission from push and preferences:** browser permission, in-app notification settings, push subscription, and OS delivery capability are distinct states.
+3. **Protect content and actions:** never send secrets or sensitive data, validate deep links, validate payloads, and verify business logic when the user opens the app.
 
-Khi review chức năng notification, hãy hỏi: **browser có hỗ trợ và trang có secure context không, người dùng đã chủ động cấp quyền chưa, trạng thái permission hiện tại là gì, thông báo được tạo từ page hay service worker, push subscription còn hợp lệ không, và nội dung có làm lộ dữ liệu hoặc dẫn người dùng tới đích không tin cậy không?** Trả lời rõ các câu hỏi này giúp sử dụng Notifications API đúng mục đích và tôn trọng quyền kiểm soát của người dùng.
+When reviewing a notification feature, ask: **does the browser support it and is the page in a secure context, has the user actively granted permission, what is the current permission state, is the notification created from a page or service worker, is the push subscription still valid, and could the content expose data or send users to an untrusted destination?** Answering these questions clearly ensures the Notifications API is used appropriately and respects user control.

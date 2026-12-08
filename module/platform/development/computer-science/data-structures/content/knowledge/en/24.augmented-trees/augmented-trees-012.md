@@ -1,136 +1,136 @@
-# Chọn thông tin phụ dựa trên phép truy vấn cần hỗ trợ
+# Choosing Auxiliary Information Based on Supported Queries
 
-> **Học phần:** COMPUTER_SCIENCE_DATA_STRUCTURES  
-> **Phạm vi:** Xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị. Học bất biến, thao tác và độ phức tạp về thời gian, bộ nhớ để lựa chọn cấu trúc phù hợp với từng bài toán.  
-> **Chương:** Cây tăng cường
+> **Module:** COMPUTER_SCIENCE_DATA_STRUCTURES  
+> **Scope:** Build data structure foundations across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs. Learn invariants, operations, and time/space complexity to select the right structure for each problem.  
+> **Chapter:** Augmented Trees
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Bắt đầu thiết kế cây tăng cường từ loại truy vấn mà ứng dụng cần trả lời.
-2. Chọn metadata tối thiểu cho truy vấn đếm, chọn phần tử thứ k, tổng đoạn, tìm theo ngưỡng và giao khoảng.
-3. Phân biệt metadata dùng để trả lời truy vấn với metadata chỉ phục vụ cân bằng cây.
-4. Xác định phép gộp, giá trị cơ sở và điều kiện để metadata được cập nhật cục bộ.
-5. Nhận biết khi nào cần thêm subtree size, sum, min/max, max endpoint, weight hoặc max prefix.
-6. Phân tích ảnh hưởng của khóa trùng, số âm, cập nhật thường xuyên và miền truy vấn.
-7. So sánh augmented BST với prefix sum, Fenwick tree và segment tree.
-8. Lập kế hoạch kiểm thử để bảo đảm metadata luôn khớp với nội dung cây.
+1. Start designing an augmented tree from the query type the application needs to answer.
+2. Select minimal metadata for counting, k-th element selection, range sums, threshold search, and interval overlap queries.
+3. Distinguish metadata used for answering queries from metadata serving only tree balancing.
+4. Identify combination operations, base values, and conditions for local metadata updates.
+5. Recognize when to add subtree size, sum, min/max, max endpoint, weight, or max prefix.
+6. Analyze the impact of duplicate keys, negative numbers, frequent updates, and query domains.
+7. Compare augmented BSTs with prefix sums, Fenwick trees, and segment trees.
+8. Plan testing to ensure metadata always matches tree contents.
 
-## 1. Thiết kế từ câu hỏi, không bắt đầu từ một trường metadata
+## 1. Design from the question, not starting from a metadata field
 
-Một cây tìm kiếm cân bằng đã hỗ trợ tìm khóa, chèn, xóa, predecessor, successor và duyệt theo thứ tự. Nhưng khi ứng dụng hỏi những điều phức tạp hơn, ta cần thêm thông tin để tránh duyệt nhiều nút.
+A balanced search tree already supports key lookup, insertion, deletion, predecessor, successor, and ordered traversal. But when the application asks more complex questions, we need extra information to avoid traversing many nodes.
 
-Ví dụ:
+For example:
 
-- “Có bao nhiêu đơn hàng có mã nhỏ hơn X?”
-- “Đơn hàng đứng thứ 100 theo thời gian tạo là đơn nào?”
-- “Tổng giá trị giao dịch trong khoảng khóa [L, R) là bao nhiêu?”
-- “Giao dịch đầu tiên khiến tổng tiền tích lũy đạt 1 tỷ là giao dịch nào?”
-- “Lịch hẹn nào giao với khung thời gian [a, b]?”
-- “Trong cây con này, giá trị lớn nhất là bao nhiêu?”
+- “How many orders have an ID smaller than X?”
+- “Which order is the 100th by creation time?”
+- “What is the total transaction value in key range [L, R)?”
+- “Which transaction is the first to make cumulative amount reach 1 billion?”
+- “Which appointments intersect the time window [a, b]?”
+- “In this subtree, what is the largest value?”
 
-Mỗi câu hỏi cần một loại thông tin khác nhau. Không nên thêm mọi trường có thể nghĩ ra vào mọi nút. Mỗi metadata làm tăng bộ nhớ và số công việc phải thực hiện sau insert, delete, update hoặc rotation.
+Each question requires a different kind of information. Do not add every conceivable field to every node. Every metadata field increases memory and the work required after insert, delete, update, or rotation.
 
-Quy tắc thiết kế:
+Design rules:
 
-1. Viết chính xác truy vấn cần trả lời.
-2. Xác định thông tin tối thiểu đủ để bỏ qua một phần cây hoặc tính kết quả.
-3. Viết công thức metadata từ cây con trái, dữ liệu nút và cây con phải.
-4. Xác định giá trị của cây rỗng.
-5. Kiểm tra phép tính có chi phí cố định hay không.
-6. Kiểm tra metadata có thể được duy trì sau mọi thay đổi cấu trúc hay không.
-7. So sánh tổng chi phí cập nhật với lợi ích truy vấn.
+1. Write down the exact query to answer.
+2. Identify the minimal information sufficient to skip part of the tree or compute the answer.
+3. Write the metadata formula from the left subtree, node data, and right subtree.
+4. Define the empty-tree value.
+5. Check whether the computation has constant cost.
+6. Check whether metadata can be maintained after all structural changes.
+7. Compare total update cost against query benefit.
 
-## 2. Nhìn truy vấn theo hình dạng của kết quả
+## 2. Looking at queries by result shape
 
-Có thể phân loại truy vấn trước khi chọn metadata:
+Queries can be categorized before choosing metadata:
 
-| Dạng truy vấn | Câu hỏi ví dụ | Thông tin thường cần |
+| Query type | Example question | Information usually needed |
 | --- | --- | --- |
-| Đếm theo thứ tự khóa | Có bao nhiêu khóa nhỏ hơn x? | Subtree size |
-| Chọn theo thứ tự | Phần tử thứ k là gì? | Subtree size |
-| Tổng hợp theo đoạn khóa | Tổng value trong [L, R)? | Subtree aggregate như sum |
-| Cực trị trong cây con | Min/max của value là bao nhiêu? | Subtree min/max |
-| Tìm theo tổng tích lũy | Prefix đầu tiên đạt ngưỡng? | Subtree weight hoặc max prefix |
-| Giao khoảng | Có interval nào giao truy vấn? | Subtree max endpoint |
-| Tìm một nhánh còn khả năng thỏa | Có cây con nào chứa ứng viên? | Metadata dùng làm cận/pruning |
+| Count by key order | How many keys are smaller than x? | Subtree size |
+| Select by order | What is the k-th element? | Subtree size |
+| Aggregate over key range | Sum of values in [L, R)? | Subtree aggregate such as sum |
+| Subtree extremum | What is the min/max of value? | Subtree min/max |
+| Search by cumulative sum | First prefix reaching threshold? | Subtree weight or max prefix |
+| Interval intersection | Does any interval overlap query? | Subtree max endpoint |
+| Find a branch still able to satisfy | Can any subtree contain a candidate? | Metadata used as bound/pruning |
 
-Đây là điểm xuất phát, không phải bảng ánh xạ cứng. Một truy vấn có thể cần nhiều metadata, và cùng một metadata có thể phục vụ nhiều truy vấn.
+This is a starting point, not a rigid lookup table. One query may need multiple metadata fields, and one metadata field can serve multiple queries.
 
-## 3. Trước hết, xác định cây có cần tăng cường hay không
+## 3. First, decide whether the tree needs augmentation at all
 
-Không phải truy vấn nào cũng cần metadata bổ sung.
+Not every query needs extra metadata.
 
-| Truy vấn | BST có thứ tự đã đủ? | Metadata bổ sung |
+| Query | Ordered BST already sufficient? | Extra metadata |
 | --- | --- | --- |
-| Tìm khóa chính xác | Có | Không |
-| Tìm predecessor/successor | Có | Không |
-| Duyệt khóa tăng dần | Có | Không |
-| Đếm số khóa nhỏ hơn x | Chưa đủ để đạt O(log n) | Subtree size |
-| Tìm phần tử thứ k | Chưa đủ để đạt O(log n) | Subtree size |
-| Tổng value theo đoạn khóa | Cần duyệt nhiều nút nếu không có tổng hợp | Subtree sum |
-| Tìm khoảng giao truy vấn | Cần duyệt nhiều interval nếu không có cận | Subtree max endpoint |
+| Exact key search | Yes | None |
+| Find predecessor/successor | Yes | None |
+| Traverse keys in ascending order | Yes | None |
+| Count keys smaller than x | Not enough for O(log n) | Subtree size |
+| Find the k-th element | Not enough for O(log n) | Subtree size |
+| Sum values over key range | Must visit many nodes without aggregate | Subtree sum |
+| Find interval overlapping query | Must visit many intervals without bound | Subtree max endpoint |
 
-Một BST không cân bằng có chiều cao O(n). Nếu mục tiêu là O(log n), trước tiên cần bảo đảm chiều cao bằng AVL, red-black tree hoặc một cấu trúc cân bằng phù hợp. Metadata không tự làm cây cân bằng.
+An unbalanced BST has height O(n). If the goal is O(log n), first guarantee height with an AVL, red-black tree, or suitable balanced structure. Metadata does not balance the tree on its own.
 
-## 4. Truy vấn đếm và chọn phần tử thứ k: lưu subtree size
+## 4. Counting and k-th element queries: store subtree size
 
-Nếu ứng dụng cần biết có bao nhiêu phần tử nằm trước một khóa hoặc cần chọn phần tử thứ k, metadata phù hợp là số phần tử trong cây con.
+If an application needs to know how many elements precede a key or needs to select the k-th element, the right metadata is the number of elements in the subtree.
 
-### 4.1. Công thức
+### 4.1. Formula
 
 ~~~text
 size(null) = 0
 size(x) = size(x.left) + count(x) + size(x.right)
 ~~~
 
-Nếu mỗi khóa xuất hiện một lần, count(x) = 1. Nếu một node đại diện cho nhiều bản ghi cùng khóa, count(x) là số bản ghi ở node đó.
+If each key appears once, count(x) = 1. If one node represents multiple records with the same key, count(x) is the number of records at that node.
 
-### 4.2. Truy vấn rank
+### 4.2. Rank query
 
-rank(x) trả số bản ghi có khóa nhỏ hơn x.
+rank(x) returns the number of records with key smaller than x.
 
-Khi đi tại nút v:
+When visiting node v:
 
-- Nếu x <= v.key, đi sang trái.
-- Nếu x > v.key, mọi bản ghi ở cây con trái và tại v đều nhỏ hơn x; cộng size(v.left) + count(v) rồi đi phải.
+- If x <= v.key, go left.
+- If x > v.key, all records in the left subtree and at v are smaller than x; add size(v.left) + count(v) and go right.
 
-Mỗi bước đi xuống một tầng. Với cây cân bằng, rank tốn O(log n).
+Each step descends one level. With a balanced tree, rank takes O(log n).
 
-### 4.3. Truy vấn select
+### 4.3. Select query
 
-Muốn chọn bản ghi thứ k theo thứ tự tăng dần:
+To select the k-th record in ascending order:
 
-- Nếu k <= size(left), đi trái.
-- Nếu size(left) < k <= size(left)+count(v), kết quả nằm tại v.
-- Nếu k > size(left)+count(v), đi phải với k -= size(left)+count(v).
+- If k <= size(left), go left.
+- If size(left) < k <= size(left)+count(v), the result lies at v.
+- If k > size(left)+count(v), go right with k -= size(left)+count(v).
 
-Điều kiện hợp lệ là 1 <= k <= size(root). Với cây cân bằng, select tốn O(log n).
+The validity condition is 1 <= k <= size(root). With a balanced tree, select takes O(log n).
 
-### 4.4. Ví dụ ứng dụng
+### 4.4. Application example
 
-Một bảng xếp hạng lưu người chơi theo điểm. Nếu mỗi điểm là duy nhất, subtree size cho phép lấy người đứng thứ k và tính vị trí xếp hạng của một người. Nếu nhiều người có cùng điểm, có thể:
+A leaderboard stores players by score. If every score is unique, subtree size allows fetching the k-th ranked player and computing a player's ranking position. If multiple players can share a score, you can:
 
-- Lưu count hoặc bucket người chơi tại node điểm.
-- Hoặc dùng khóa ghép (score, player_id) để xác định thứ tự toàn phần.
+- Store a count or bucket of players at the score node.
+- Or use a composite key (score, player_id) to define a total order.
 
-Phải quyết định rank tính theo số mức điểm hay số người chơi. Hai câu hỏi này cần cách đếm khác nhau.
+You must decide whether rank counts score levels or players. Those two questions require different counting rules.
 
-## 5. Truy vấn tổng hợp theo đoạn khóa: lưu subtree aggregate
+## 5. Range aggregate queries over keys: store subtree aggregate
 
-Nếu cần tổng, min, max hoặc một phép gộp khác trên các khóa thuộc [L, R), có thể lưu aggregate của toàn cây con.
+If you need sum, min, max, or another combination over keys in [L, R), you can store the aggregate of the entire subtree.
 
-### 5.1. Tổng theo cây con
+### 5.1. Subtree sum
 
-Với mỗi node:
+For each node:
 
 ~~~text
 total(null) = 0
 total(x) = total(x.left) + value(x) + total(x.right)
 ~~~
 
-Ta tính tổng value của các khóa nhỏ hơn x bằng cách đi từ gốc:
+We compute the sum of values of keys smaller than x by walking from the root:
 
 ~~~python
 def total(node):
@@ -150,7 +150,7 @@ def prefix_total_less_than(node, key):
     return result
 ~~~
 
-Tổng trên đoạn khóa nửa mở [L, R) là:
+The sum over the half-open key range [L, R) is:
 
 ~~~text
 range_sum(L, R) =
@@ -158,46 +158,46 @@ range_sum(L, R) =
     - prefix_total_less_than(L)
 ~~~
 
-Hai lần đi theo chiều cao cây. Với AVL/red-black tree, truy vấn O(log n), giả sử total được duy trì đúng.
+Two traversals along the tree height. With an AVL/red-black tree, the query is O(log n), assuming total is properly maintained.
 
-Nếu một node đại diện cho nhiều bản ghi cùng khóa, value trong công thức phải là tổng value của bucket tại node, hoặc node phải lưu riêng bucket_sum. Khi đó total(left) + bucket_sum(node) + total(right) vẫn là công thức cục bộ.
+If one node represents multiple records with the same key, value in the formula must be the sum of values in the bucket at the node, or the node must separately store bucket_sum. Then total(left) + bucket_sum(node) + total(right) remains a local formula.
 
-### 5.2. Chọn phép gộp theo câu hỏi
+### 5.2. Choosing the combination operation by question
 
-| Truy vấn | Metadata | Giá trị cây rỗng |
+| Query | Metadata | Empty-tree value |
 | --- | --- | --- |
-| Tổng | sum(left) + value + sum(right) | 0 |
-| Tích | product(left) * value * product(right) | 1 |
+| Sum | sum(left) + value + sum(right) | 0 |
+| Product | product(left) * value * product(right) | 1 |
 | Min | min(min(left), value, min(right)) | +infinity |
 | Max | max(max(left), value, max(right)) | -infinity |
 | Bitwise OR | or(left), value, or(right) | 0 |
 | GCD | gcd(gcd(left), value, gcd(right)) | 0 |
 
-Phép gộp nên kết hợp để kết quả toàn cây con không phụ thuộc cách cây được phân nhóm sau rotation. Phép gộp không nhất thiết giao hoán: nếu thứ tự inorder có ý nghĩa, hãy giữ đúng thứ tự left ⊗ value ⊗ right.
+The combination operation should be associative so the whole-subtree result does not depend on how the tree is grouped after rotations. It need not be commutative: if inorder order matters, preserve the left ⊗ value ⊗ right order.
 
-Lưu ý: dùng hiệu hai prefix như ở mục 5.1 cần một phép toán có phép nghịch đảo, chẳng hạn phép cộng trên số nguyên/số thực. Min và max không có phép trừ tương ứng. Vì vậy, không thể lấy prefix_min(R) trừ prefix_min(L) để tính min trên [L, R). Với min/max đoạn, cần truy vấn đệ quy kết hợp metadata của các cây con nằm trọn trong đoạn, hoặc dùng segment tree nếu miền truy vấn là chỉ số.
+Note: taking the difference of two prefixes as in section 5.1 requires an operation with an inverse, such as addition over integers/reals. Min and max have no corresponding subtraction. Therefore, you cannot subtract prefix_min(L) from prefix_min(R) to get the min on [L, R). For range min/max, you need a recursive query combining metadata of subtrees wholly inside the segment, or a segment tree if the query domain is indices.
 
-### 5.3. Min/max trên một đoạn khóa
+### 5.3. Min/max over a key range
 
-Giả sử cây được sắp theo key và mỗi node lưu subtree_min/subtree_max của thuộc tính cần truy vấn. Khi truy vấn [L, R):
+Suppose the tree is ordered by key and each node stores subtree_min/subtree_max of the queried attribute. When querying [L, R):
 
-1. Bỏ qua cây con nếu toàn bộ miền khóa của nó nằm ngoài [L, R).
-2. Nếu biết toàn bộ cây con nằm trong [L, R), trả trực tiếp subtree_min hoặc subtree_max.
-3. Nếu cây con chỉ giao một phần với đoạn, tiếp tục đi xuống và gộp kết quả của các phần liên quan.
+1. Skip a subtree if its entire key domain lies outside [L, R).
+2. If the entire subtree is known to lie inside [L, R), return subtree_min or subtree_max directly.
+3. If the subtree only partially intersects the segment, descend and combine results of relevant parts.
 
-Để nhận biết cây con nằm trọn trong đoạn, có thể truyền cận khóa từ tổ tiên xuống hoặc lưu min_key/max_key của cây con. Trên cây cân bằng, truy vấn đoạn có thể chỉ phải đi theo hai đường biên và lấy aggregate của các cây con được bao phủ hoàn toàn. Nếu không có cách nhận biết cây con được bao phủ, truy vấn có thể phải thăm nhiều nút hơn.
+To tell whether a subtree lies completely inside the segment, you can pass key bounds down from ancestors or store min_key/max_key of the subtree. On a balanced tree, a range query only needs to follow two boundary paths and take aggregates of completely covered subtrees. Without a way to recognize covered subtrees, queries may have to visit many more nodes.
 
-Với cận khóa truyền xuống, ta xem cây con có miền ranh giới [lo, hi):
+With passed-down key bounds, consider a subtree with boundary domain [lo, hi):
 
-- Nếu hi <= L hoặc R <= lo, cây con nằm ngoài truy vấn và trả identity.
-- Nếu L <= lo và hi <= R, toàn bộ cây con nằm trong truy vấn và trả metadata tại gốc.
-- Nếu chỉ giao một phần, tiếp tục truy vấn trái, nút hiện tại và phải theo đúng thứ tự inorder.
+- If hi <= L or R <= lo, the subtree lies outside the query and returns identity.
+- If L <= lo and hi <= R, the entire subtree lies inside the query and returns metadata at its root.
+- If it only partially intersects, continue querying left, current node, and right in exact inorder order.
 
-Đối với min, identity là +infinity; đối với max, identity là -infinity. Cách này minh họa vì sao metadata toàn cây con có thể tránh duyệt mọi nút trong đoạn.
+For min, identity is +infinity; for max, identity is -infinity. This shows how whole-subtree metadata avoids visiting every node in the range.
 
-### 5.4. Min/max theo value khác min/max theo key
+### 5.4. Min/max by value differs from min/max by key
 
-BST đã biết khóa nhỏ nhất và lớn nhất bằng cách đi trái/phải. Nhưng nếu truy vấn hỏi giá trị nhỏ nhất của một thuộc tính khác, chẳng hạn đơn hàng có amount nhỏ nhất trong cây con sắp theo created_at, cần lưu:
+A BST already knows its smallest and largest keys by walking left/right. But if a query asks for the minimum value of another attribute—such as the order with the smallest amount in a subtree sorted by created_at—you need to store:
 
 ~~~text
 subtree_min_amount(x) =
@@ -206,23 +206,23 @@ subtree_min_amount(x) =
         subtree_min_amount(x.right))
 ~~~
 
-Metadata này có thể giúp pruning khi truy vấn giới hạn amount. Cần định nghĩa chính xác truy vấn và cách kết hợp điều kiện theo key với điều kiện theo amount; một trường min đơn lẻ không tự giải quyết mọi truy vấn hai chiều.
+This metadata can help prune when a query constrains amount. You must define the query precisely and how key conditions combine with amount conditions; a single min field does not automatically solve every two-dimensional query.
 
-## 6. Tìm theo tổng tích lũy: subtree weight
+## 6. Searching by cumulative sum: subtree weight
 
-Giả sử mỗi node có một trọng số không âm weight. Ứng dụng muốn tìm phần tử chứa vị trí thứ k trong một dãy mà mỗi phần tử đại diện cho nhiều đơn vị.
+Suppose each node has a non-negative weight. The application wants to find the element containing the k-th unit in a sequence where each element represents multiple units.
 
-Ví dụ:
+Example:
 
 ~~~text
-Khóa:       A   B   C   D
+Key:        A   B   C   D
 Weight:     2   0   3   1
 Prefix:     2   2   5   6
 ~~~
 
-Nếu k = 4, phần tử C chứa vị trí thứ 4.
+If k = 4, element C contains the 4th position.
 
-### 6.1. Metadata cần lưu
+### 6.1. Metadata to store
 
 ~~~text
 weight_sum(null) = 0
@@ -230,28 +230,28 @@ weight_sum(x) =
     weight_sum(x.left) + weight(x) + weight_sum(x.right)
 ~~~
 
-Khi chọn vị trí k:
+When selecting position k:
 
-1. Nếu k <= weight_sum(left), đi trái.
-2. Nếu weight_sum(left) < k <= weight_sum(left)+weight(x), chọn node hiện tại.
-3. Nếu lớn hơn, trừ weight_sum(left)+weight(x) khỏi k rồi đi phải.
+1. If k <= weight_sum(left), go left.
+2. If weight_sum(left) < k <= weight_sum(left)+weight(x), choose the current node.
+3. If larger, subtract weight_sum(left)+weight(x) from k and go right.
 
-Điều kiện là mọi weight không âm và 1 <= k <= weight_sum(root). Nếu weight bằng 0, node không chứa vị trí nào nhưng vẫn có thể nằm trong cây.
+The conditions are that all weights are non-negative and 1 <= k <= weight_sum(root). If weight equals 0, the node holds no positions yet can still remain in the tree.
 
-### 6.2. Ví dụ ứng dụng
+### 6.2. Application examples
 
-- Chọn một sản phẩm theo số lượng tồn kho tích lũy.
-- Chọn người dùng theo trọng số xác suất rời rạc.
-- Tìm phân vị trong dữ liệu tần suất đã nén tọa độ.
-- Chọn một tác vụ theo tổng số đơn vị công việc mà nó đại diện.
+- Select a product by cumulative inventory count.
+- Sample a user by discrete probability weights.
+- Find a quantile in coordinate-compressed frequency data.
+- Select a task by the total work units it represents.
 
-Đây là weighted select. Nếu mọi weight đều bằng 1, nó trở thành select dựa trên subtree size.
+This is weighted select. If every weight equals 1, it becomes select based on subtree size.
 
-### 6.3. Vì sao weight phải không âm?
+### 6.3. Why must weight be non-negative?
 
-Thuật toán đi trái/phải dựa vào việc tổng trọng số tiền tố không giảm. Nếu có weight âm, một tổng lớn ở cây con trái có thể bị bù trừ bởi giá trị âm ở phần sau; ý nghĩa “vị trí thứ k” không còn đúng.
+The left/right traversal algorithm relies on non-decreasing prefix weight sums. With negative weights, a large sum in the left subtree can be offset by negative values later; the meaning of “k-th position” no longer holds.
 
-Nếu bài toán thực sự hỏi prefix đầu tiên có tổng đạt ngưỡng khi có số âm, chỉ lưu tổng subtree là chưa đủ. Có thể cần lưu thêm max_prefix:
+If a problem genuinely asks for the first prefix whose sum reaches a threshold when negative numbers exist, storing only subtree total is not enough. You may also need to store max_prefix:
 
 ~~~text
 total(x) = total(L) + value(x) + total(R)
@@ -262,9 +262,9 @@ max_prefix(x) =
         total(L) + value(x) + max_prefix(R))
 ~~~
 
-Ở đây max_prefix xét các prefix không rỗng; cây rỗng dùng -infinity. Metadata này cho biết cây con có prefix nào đạt ngưỡng sau khi cộng với tổng offset trước cây con hay không. Cách tìm phải truyền offset tích lũy khi đi xuống. Đây là metadata mạnh hơn subtree weight và có thể phục vụ truy vấn khác nhau.
+Here max_prefix considers non-empty prefixes; an empty tree uses -infinity. This metadata indicates whether the subtree has any prefix reaching the threshold after adding the offset sum before the subtree. Searching must pass the accumulated offset while descending. This is stronger metadata than subtree weight and serves a different query.
 
-Với offset là tổng các phần tử đứng trước cây con hiện tại, có thể tìm phần tử đầu tiên làm tổng đạt target như sau:
+With offset being the sum of elements preceding the current subtree, the first element bringing the sum to target can be found as:
 
 ~~~python
 def first_prefix_at_least(node, target, offset=0):
@@ -293,17 +293,17 @@ def first_prefix_at_least(node, target, offset=0):
     )
 ~~~
 
-Nếu không có prefix nào đạt target, hàm trả None. Cây phải lưu total và max_prefix chính xác; với cây cân bằng, đường tìm kiếm có O(log n) nút. max_prefix ở đây là prefix **không rỗng**, nên một cây con rỗng không tự thỏa ngưỡng.
+If no prefix reaches target, the function returns None. The tree must store accurate total and max_prefix; with a balanced tree, the search path has O(log n) nodes. max_prefix here is a **non-empty** prefix, so an empty subtree cannot satisfy the threshold on its own.
 
-## 7. Truy vấn giao khoảng: subtree max endpoint
+## 7. Interval intersection queries: subtree max endpoint
 
-Khi lưu các khoảng thời gian, mỗi node có [start, end] và cây được sắp theo (start, unique_id).
+When storing time intervals, each node has [start, end] and the tree is ordered by (start, unique_id).
 
-Một truy vấn hỏi có khoảng nào giao với [q_start, q_end] không.
+A query asks whether any interval intersects [q_start, q_end].
 
 ### 7.1. Metadata
 
-Lưu endpoint lớn nhất trong mỗi cây con:
+Store the largest endpoint in each subtree:
 
 ~~~text
 max_end(null) = -infinity
@@ -314,54 +314,54 @@ max_end(x) = max(
 )
 ~~~
 
-Nếu left.max_end < q_start, mọi khoảng ở cây con trái kết thúc trước truy vấn và có thể bỏ qua nhánh đó.
+If left.max_end < q_start, every interval in the left subtree ends before the query and that branch can be skipped.
 
-Với khoảng đóng, hai khoảng [a, b] và [c, d] giao nhau khi:
+For closed intervals, two intervals [a, b] and [c, d] intersect when:
 
 ~~~text
 a <= d and c <= b
 ~~~
 
-Nếu dùng khoảng nửa mở [a, b), điều kiện biên thay đổi; cần thống nhất quy ước trong toàn bộ hệ thống.
+If using half-open intervals [a, b), boundary conditions change; keep the convention consistent across the entire system.
 
-### 7.2. Tìm một khoảng giao
+### 7.2. Finding one intersecting interval
 
-Với interval tree cân bằng:
+With a balanced interval tree:
 
-1. Nếu khoảng ở node hiện tại giao truy vấn, trả về node.
-2. Nếu cây con trái tồn tại và left.max_end >= q_start, đi trái.
-3. Nếu không, đi phải.
+1. If the interval at the current node intersects the query, return the node.
+2. If the left subtree exists and left.max_end >= q_start, go left.
+3. Otherwise, go right.
 
-Với cấu trúc interval tree chuẩn và khóa theo start, cách tìm một khoảng giao đi theo một đường xuống cây và có thời gian O(log n) khi cây cân bằng.
+With a standard interval tree structure keyed by start, finding one intersecting interval follows a single path down the tree and takes O(log n) time when the tree is balanced.
 
-### 7.3. Khi nào max_end chưa đủ?
+### 7.3. When is max_end not enough?
 
-Nếu cần liệt kê tất cả khoảng giao truy vấn, một lần tìm một khoảng là chưa đủ. Thuật toán phải tiếp tục duyệt các nhánh còn khả năng giao và pruning bằng max_end. Chi phí phụ thuộc số nhánh đã thăm và số kết quả; không được mặc định mọi truy vấn liệt kê đều O(log n).
+If you need to list all intervals intersecting the query, finding one interval is insufficient. The algorithm must continue traversing branches that could still overlap while pruning via max_end. Cost depends on the number of visited branches and results; never assume every listing query is O(log n).
 
-Nếu truy vấn còn thêm điều kiện khác như loại sự kiện, trạng thái hoặc owner, một max_end đơn lẻ có thể không đủ để prune. Có thể cần metadata bổ sung, chỉ mục riêng hoặc cấu trúc nhiều chiều.
+If the query adds other conditions such as event type, status, or owner, a single max_end may not suffice for pruning. Additional metadata, separate indices, or a multi-dimensional structure may be needed.
 
-## 8. Truy vấn cực trị và pruning
+## 8. Extremum queries and pruning
 
-Một dạng truy vấn khác không yêu cầu tính tổng mà cần tìm một ứng viên có thể thỏa điều kiện.
+Another query type does not ask for a sum, but seeks a candidate satisfying a condition.
 
-Ví dụ:
+For example:
 
-- Tìm đơn hàng có amount lớn nhất.
-- Tìm cây con có giá trị nhỏ nhất không nhỏ hơn X.
-- Tìm một node có điểm ưu tiên vượt ngưỡng.
+- Find the order with the largest amount.
+- Find the subtree with the smallest value not less than X.
+- Find a node whose priority score exceeds a threshold.
 
-Nếu mỗi node lưu subtree maximum:
+If each node stores subtree maximum:
 
 ~~~text
 subtree_max(x) =
     max(value(x), subtree_max(x.left), subtree_max(x.right))
 ~~~
 
-Khi subtree_max(x) < threshold, có thể loại bỏ toàn bộ cây con x khỏi tìm kiếm ứng viên có value >= threshold.
+When subtree_max(x) < threshold, the entire subtree x can be eliminated from searching for a candidate with value >= threshold.
 
-Tương tự, subtree minimum có thể loại nhánh khi subtree_min(x) > threshold trong truy vấn tìm value <= threshold.
+Similarly, subtree minimum can prune a branch when subtree_min(x) > threshold in a query seeking value <= threshold.
 
-Nếu cần tìm một node bất kỳ có value >= threshold, có thể đi theo một đường:
+If you just need any node with value >= threshold, you can follow a single path:
 
 ~~~python
 def find_value_at_least(node, threshold):
@@ -382,90 +382,90 @@ def find_value_at_least(node, threshold):
     return None
 ~~~
 
-Vì subtree_max bảo đảm rằng nhánh được chọn có ít nhất một ứng viên, thuật toán chỉ đi một đường và tốn O(h), tức O(log n) nếu cây cân bằng. Nếu truy vấn có thêm điều kiện mà subtree_max không phản ánh, thuật toán có thể phải thử nhiều nhánh; khi đó không còn cận một đường.
+Because subtree_max guarantees the chosen branch has at least one candidate, the algorithm follows a single path and takes O(h), i.e., O(log n) if balanced. If the query adds a condition not reflected by subtree_max, the algorithm may have to try multiple branches; then a single-path bound no longer holds.
 
-### 8.1. Metadata làm cận trên/cận dưới
+### 8.1. Metadata as upper/lower bounds
 
-Metadata dùng để pruning phải là cận đúng:
+Metadata used for pruning must be a valid bound:
 
-- Cận trên không được nhỏ hơn giá trị thực lớn nhất trong cây con.
-- Cận dưới không được lớn hơn giá trị thực nhỏ nhất trong cây con.
+- An upper bound must never be smaller than the true maximum value in the subtree.
+- A lower bound must never be larger than the true minimum value in the subtree.
 
-Nếu metadata bị stale hoặc cập nhật thiếu, thuật toán có thể loại bỏ nhầm cây con chứa đáp án. Vì vậy, tính đúng của metadata là một phần của tính đúng thuật toán, không chỉ là tối ưu hiệu năng.
+If metadata is stale or under-updated, the algorithm can mistakenly prune a subtree containing the answer. Thus, metadata correctness is part of algorithm correctness, not merely a performance optimization.
 
-## 9. Từ truy vấn đến metadata: bảng quyết định
+## 9. From query to metadata: decision table
 
-| Truy vấn cần hỗ trợ | Metadata gợi ý | Điều kiện quan trọng | Chi phí trên cây cân bằng |
+| Query to support | Suggested metadata | Key conditions | Cost on balanced tree |
 | --- | --- | --- | --- |
-| Đếm khóa nhỏ hơn x | subtree size/count | Xác định cách xử lý khóa trùng | O(log n) |
-| Chọn phần tử thứ k | subtree size/count | k nằm trong [1, tổng count] | O(log n) |
-| Tổng value trong [L, R) | subtree sum | Phép cộng có thể duy trì cục bộ | O(log n) |
-| Min/max value trong cây con đã biết gốc | subtree min/max | Cây con được xác định sẵn | O(1) đọc metadata |
-| Min/max value trên đoạn khóa | subtree min/max và cách nhận biết cây con phủ trọn đoạn | Phép gộp min/max không có phép trừ prefix | O(log n) khi chỉ thăm hai biên và các subtree phủ trọn |
-| Chọn theo trọng số | subtree weight sum | Weight không âm; k không vượt tổng | O(log n) |
-| Prefix đầu tiên đạt ngưỡng, có số âm | subtree total + max_prefix | Phải lưu đúng max prefix không rỗng và offset | O(log n) |
-| Tìm một interval giao truy vấn | subtree max_end | Cây sắp theo start; quy ước endpoint nhất quán | O(log n) |
-| Tìm một value >= threshold | subtree max | Metadata là cận đúng và không có bộ lọc phụ | O(h), O(log n) nếu cân bằng |
-| Tìm ứng viên có nhiều điều kiện | Nhiều metadata/cận phù hợp | Các cận phải loại nhánh an toàn | Có thể O(n) nếu phải thăm nhiều nhánh |
+| Count keys smaller than x | subtree size/count | Define duplicate-key handling | O(log n) |
+| Select k-th element | subtree size/count | k lies in [1, total count] | O(log n) |
+| Sum values in [L, R) | subtree sum | Addition can be maintained locally | O(log n) |
+| Min/max value in subtree with known root | subtree min/max | Subtree is already identified | O(1) to read metadata |
+| Min/max value over key range | subtree min/max and way to recognize covered subtrees | Min/max combine has no prefix subtraction | O(log n) when visiting only two boundaries and covered subtrees |
+| Weighted selection | subtree weight sum | Non-negative weights; k <= total | O(log n) |
+| First prefix reaching threshold with negatives | subtree total + max_prefix | Must store valid non-empty max prefix and offset | O(log n) |
+| Find an interval overlapping query | subtree max_end | Tree sorted by start; consistent endpoint convention | O(log n) |
+| Find a value >= threshold | subtree max | Metadata is valid bound with no extra filter | O(h), O(log n) if balanced |
+| Find candidate with multiple conditions | Appropriate bounds/metadata | Bounds must safely prune branches | Can be O(n) if visiting many branches |
 
-Đọc metadata của một subtree có thể O(1), nhưng xác định subtree nào bao phủ truy vấn vẫn có thể cần đi O(log n) đường cây. Cần phân biệt chi phí đọc một trường với chi phí hoàn thành truy vấn.
+Reading a subtree's metadata may be O(1), yet determining which subtrees cover the query can still require O(log n) tree path traversals. Distinguish the cost of reading one field from the cost of completing the query.
 
-## 10. Chọn augmented tree hay cấu trúc khác?
+## 10. Choosing an augmented tree or another structure?
 
-Metadata không phải lúc nào cũng là giải pháp tốt nhất. Cấu trúc dữ liệu nên phản ánh miền khóa, loại cập nhật và hình dạng truy vấn.
+Metadata is not always the best solution. Data structures should reflect the key domain, update types, and query shape.
 
-| Workload | Cấu trúc nên cân nhắc | Lý do |
+| Workload | Structure to consider | Reason |
 | --- | --- | --- |
-| Khóa động, cần rank/select và range scan | Augmented balanced BST | Giữ thứ tự khóa và cập nhật động |
-| Mảng tĩnh, nhiều truy vấn tổng đoạn | Prefix sum | Tiền xử lý O(n), truy vấn O(1) |
-| Mảng có point update và range sum | Fenwick tree | Update/query O(log n), cấu trúc gọn |
-| Mảng có nhiều loại range aggregate | Segment tree | Kết hợp metadata trên đoạn và hỗ trợ cập nhật |
-| Dữ liệu động, cần interval overlap | Interval tree | max endpoint giúp pruning |
-| Chỉ cần exact lookup, không cần thứ tự | Hash map/set | Tra cứu trung bình O(1) |
-| Cần worst-case O(log n) theo khóa | AVL/Red-black tree, có thể tăng cường | Chiều cao được bảo đảm |
+| Dynamic keys needing rank/select and range scan | Augmented balanced BST | Preserves key order and dynamic updates |
+| Static array, many range-sum queries | Prefix sum | O(n) preprocessing, O(1) query |
+| Array with point updates and range sums | Fenwick tree | O(log n) update/query, compact structure |
+| Array with multiple range-aggregate types | Segment tree | Combines metadata over ranges and supports updates |
+| Dynamic data needing interval overlap | Interval tree | max endpoint helps pruning |
+| Only exact lookup needed, no ordering | Hash map/set | O(1) average lookup |
+| Need worst-case O(log n) by key | AVL/Red-black tree, optionally augmented | Height is guaranteed |
 
-### 10.1. Augmented BST và Fenwick tree
+### 10.1. Augmented BST vs. Fenwick tree
 
-Fenwick tree phù hợp khi chỉ số là miền rời rạc đã biết hoặc có thể nén tọa độ, và truy vấn tập trung vào tổng prefix/range. Nó không tự cung cấp predecessor/successor theo khóa tùy ý như balanced BST.
+A Fenwick tree suits cases where indices form a known discrete domain or can be coordinate-compressed, and queries focus on prefix/range sums. It does not natively provide predecessor/successor by arbitrary keys like a balanced BST.
 
-Augmented BST phù hợp khi khóa được thêm/xóa động và cần thứ tự, rank, select hoặc range scan theo khóa.
+An augmented BST suits cases where keys are dynamically added/deleted and ordering, rank, select, or key-based range scans are needed.
 
-### 10.2. Augmented BST và segment tree
+### 10.2. Augmented BST vs. segment tree
 
-Segment tree lưu aggregate theo đoạn của một miền chỉ số. Nó phù hợp khi truy vấn theo index hoặc range cố định, có thể lưu nhiều aggregate.
+A segment tree stores aggregates over ranges of an index domain. It suits index-based or fixed-range queries and can hold multiple aggregates.
 
-Augmented BST lưu aggregate theo cây con của khóa đang tồn tại. Nó phù hợp khi tập khóa thay đổi động hoặc truy vấn dựa trên thứ tự khóa.
+An augmented BST stores aggregates over subtrees of currently existing keys. It suits dynamically changing key sets or queries based on key order.
 
-### 10.3. Không tăng cường nếu truy vấn không cần
+### 10.3. Do not augment if queries do not need it
 
-Nếu ứng dụng chỉ cần tìm chính xác khóa, thêm subtree sum, max_end và count sẽ làm insert/delete phức tạp hơn mà không mang lại lợi ích. Metadata cần được biện minh bởi truy vấn thực tế.
+If the application only needs exact key lookup, adding subtree sum, max_end, and count complicates insert/delete with zero benefit. Metadata must be justified by actual queries.
 
-## 11. Đánh đổi giữa tốc độ truy vấn và chi phí cập nhật
+## 11. Trade-off between query speed and update cost
 
-Mỗi metadata bổ sung tạo ra ít nhất ba loại chi phí:
+Every extra metadata field introduces at least three costs:
 
-1. **Bộ nhớ:** thêm trường tại mỗi node.
-2. **Cập nhật:** pull thêm phép tính sau insert/delete/rotation hoặc update value.
-3. **Độ phức tạp triển khai:** nhiều bất biến hơn và nhiều cơ hội phát sinh bug hơn.
+1. **Memory:** extra fields per node.
+2. **Updates:** extra pull calculations after insert/delete/rotation or value updates.
+3. **Implementation complexity:** more invariants and more opportunities for bugs.
 
-Nếu một node lưu size, sum, min, max, max_end và max_prefix, mỗi lần pull phải tính lại tất cả trường. Điều này vẫn có thể O(1) nếu mỗi trường dùng số phép toán cố định, nhưng code và test sẽ phức tạp hơn.
+If a node stores size, sum, min, max, max_end, and max_prefix, every pull must recompute all fields. This can still be O(1) if each field uses a fixed number of operations, yet code and tests grow more complex.
 
-Hãy thêm metadata theo nhu cầu có thể đo được:
+Add metadata based on measurable need:
 
-- Tần suất truy vấn.
-- Chi phí của truy vấn nếu không có metadata.
-- Tần suất cập nhật.
-- Kích thước bộ nhớ cho mỗi node.
-- Số loại metadata cần kết hợp.
-- Yêu cầu worst-case hay chỉ cần hiệu năng trung bình.
+- Query frequency.
+- Cost of the query without metadata.
+- Update frequency.
+- Memory footprint per node.
+- Number of metadata types to combine.
+- Whether worst-case guarantees or average performance are required.
 
-Nếu một truy vấn hiếm khi chạy nhưng metadata làm mọi thao tác cập nhật đắt hơn, có thể nên duyệt cây khi truy vấn thay vì duy trì chỉ mục liên tục.
+If a query runs rarely while metadata makes every update more expensive, traversing the tree at query time may beat continuously maintaining an index.
 
-## 12. Kiểm tra metadata theo truy vấn
+## 12. Validating metadata by query
 
-Một validator cần tính lại metadata từ cấu trúc thực tế, không dùng lại trường metadata đang được kiểm tra.
+A validator must recompute metadata from actual structure, without reusing the metadata field under test.
 
-Ví dụ với size và sum:
+Example with size and sum:
 
 ~~~python
 def validate_size_sum(node):
@@ -484,7 +484,7 @@ def validate_size_sum(node):
     return expected_size, expected_sum
 ~~~
 
-Với max_end:
+With max_end:
 
 ~~~python
 def validate_max_end(node):
@@ -499,23 +499,23 @@ def validate_max_end(node):
     return expected
 ~~~
 
-Các validator này tốn O(n) vì phải duyệt toàn bộ cây. Chúng phù hợp cho test/debug, không nhất thiết chạy sau mỗi truy vấn production.
+These validators take O(n) because they traverse the entire tree. They suit tests/debugging and need not run after every production query.
 
-### 12.1. Kiểm thử đối chiếu với cách làm đơn giản
+### 12.1. Cross-checking against a simple reference
 
-Với mỗi truy vấn được tăng cường, hãy tạo một phiên bản chậm nhưng dễ tin cậy:
+For each augmented query, build a slow but trustworthy version:
 
-- rank: duyệt inorder và đếm khóa nhỏ hơn x.
-- select: duyệt inorder rồi lấy phần tử thứ k.
-- range sum: duyệt tất cả node, cộng value nếu khóa nằm trong [L, R).
-- interval overlap: quét toàn bộ interval.
-- weighted select: duyệt tuần tự và cộng weight tới khi đạt k.
+- rank: traverse inorder and count keys smaller than x.
+- select: traverse inorder and take the k-th element.
+- range sum: visit all nodes, add value if key lies in [L, R).
+- interval overlap: scan all intervals.
+- weighted select: traverse sequentially and accumulate weight until reaching k.
 
-Sinh dữ liệu ngẫu nhiên, xen kẽ insert/delete/update và truy vấn; so sánh kết quả của cây tăng cường với phiên bản tham chiếu. Sau mỗi cập nhật, chạy validator để phát hiện lỗi ngay tại thao tác gây sai.
+Generate random data, interleave insert/delete/update and queries, and compare the augmented tree's results with the reference version. After each update, run the validator to catch bugs at the exact operation that introduced them.
 
-## 13. Ví dụ chọn metadata cho một hệ thống đặt lịch
+## 13. Example choosing metadata for a scheduling system
 
-Giả sử hệ thống lưu các lịch hẹn có:
+Suppose a system stores appointments with:
 
 ~~~text
 appointment_id
@@ -525,118 +525,118 @@ priority
 owner_id
 ~~~
 
-Các truy vấn:
+Queries:
 
-1. Tìm lịch theo appointment_id.
-2. Tìm mọi lịch giao với một khoảng thời gian.
-3. Tìm lịch có priority lớn nhất.
-4. Đếm lịch bắt đầu trước một thời điểm.
+1. Find appointment by appointment_id.
+2. Find all appointments overlapping a time interval.
+3. Find the appointment with highest priority.
+4. Count appointments starting before a given time.
 
-Có thể thiết kế:
+We can design:
 
-- Hash map theo appointment_id cho exact lookup.
-- Interval tree sắp theo (start_time, appointment_id), lưu max_end để tìm khoảng giao.
-- Nếu cần top priority toàn cục, dùng heap hoặc một cây có metadata subtree max tùy việc có cần xóa/cập nhật theo thứ tự khác hay không.
-- Nếu cần đếm lịch trước thời điểm t, lưu subtree size trong cây sắp theo start_time.
+- Hash map by appointment_id for exact lookup.
+- Interval tree sorted by (start_time, appointment_id), storing max_end to find overlapping intervals.
+- If global top priority is needed, use a heap or a tree with subtree max metadata depending on whether deletions/updates by another order are required.
+- If counting appointments before time t is needed, store subtree size in the tree sorted by start_time.
 
-Không nhất thiết ép tất cả truy vấn vào một cây duy nhất. Một hệ thống có thể duy trì nhiều chỉ mục, mỗi chỉ mục phục vụ một dạng truy vấn, với chi phí đồng bộ khi lịch được thêm, sửa hoặc xóa.
+Do not force every query into a single tree. A system can maintain multiple indices, each serving one query shape, at the cost of synchronizing them when appointments are added, edited, or deleted.
 
-Nếu start_time thay đổi, khóa BST thay đổi nên cần xóa và chèn lại trong interval tree. Nếu chỉ end_time thay đổi, có thể cập nhật max_end trên đường từ node đó lên gốc.
+If start_time changes, the BST key changes, so the appointment must be deleted and reinserted in the interval tree. If only end_time changes, max_end can be updated along the path from that node up to the root.
 
-## 14. Quy trình lựa chọn metadata trong thực tế
+## 14. Practical workflow for selecting metadata
 
-Khi nhận một yêu cầu truy vấn mới:
+When receiving a new query requirement:
 
-1. Viết input và output chính xác, kể cả quy ước khóa trùng và biên đoạn.
-2. Xác định truy vấn cần thứ tự khóa, tổng hợp, cực trị, đếm, chọn hay pruning.
-3. Thử giải bằng cấu trúc hiện tại và đo chi phí.
-4. Chọn thông tin tối thiểu giúp giảm số nhánh hoặc tổng hợp một cây con.
-5. Viết công thức metadata và giá trị cơ sở cho cây rỗng.
-6. Kiểm tra điều kiện toán học: phép gộp có kết hợp không, weight có âm không, endpoint là đóng hay nửa mở?
-7. Xác định mọi thao tác làm metadata thay đổi.
-8. Tính chi phí pull và bộ nhớ.
-9. Viết validator độc lập và phiên bản truy vấn tham chiếu.
-10. Đo workload thực tế trước khi thêm metadata tiếp theo.
+1. Write down exact inputs and outputs, including duplicate-key and interval-boundary conventions.
+2. Identify whether the query needs key order, aggregation, extrema, counting, selection, or pruning.
+3. Try solving with existing structures and measure cost.
+4. Choose minimal information that reduces branch visits or summarizes a subtree.
+5. Write the metadata formula and empty-tree base value.
+6. Check mathematical conditions: is combination associative, can weights be negative, are endpoints closed or half-open?
+7. Identify every operation that alters metadata.
+8. Compute pull cost and memory overhead.
+9. Write an independent validator and reference query implementation.
+10. Measure real workload before adding the next metadata field.
 
-## 15. Những lỗi thường gặp
+## 15. Common mistakes
 
-1. **Chọn metadata trước khi xác định truy vấn:** dễ lưu trường không dùng tới.
-2. **Nhầm size với height:** size đếm nút; height đo chiều dài đường đi dài nhất.
-3. **Dùng subtree size để trả lời số bản ghi khi node gom nhiều khóa trùng:** phải lưu count hoặc bucket size.
-4. **Dùng subtree sum để tìm phần tử thứ k:** sum không thay thế count nếu value không phải tần suất.
-5. **Dùng weighted select khi weight âm:** prefix weight không còn đơn điệu.
-6. **Chỉ lưu subtree total cho truy vấn prefix threshold có số âm:** cần metadata mạnh hơn như max_prefix để tìm lần đầu đạt ngưỡng.
-7. **Dùng max_end nhưng sắp xếp cây theo một khóa không liên quan tới start:** quy tắc pruning của interval tree không còn đúng như mô tả.
-8. **Dùng một metadata cho truy vấn liệt kê mọi kết quả mà không phân tích số nhánh thăm:** tìm một kết quả và liệt kê tất cả là hai bài toán khác nhau.
-9. **Cho rằng min/max theo key đồng nghĩa min/max theo thuộc tính:** hai trường có thể khác nhau.
-10. **Bỏ qua phép gộp không giao hoán:** cần giữ thứ tự inorder dù phép gộp không giao hoán.
-11. **Không định nghĩa identity của cây rỗng:** pull có thể sai khi nút thiếu một hoặc hai con.
-12. **Bỏ qua tần suất cập nhật:** metadata làm tăng chi phí mỗi lần insert/delete.
-13. **Duy trì nhiều chỉ mục trùng lặp không có lý do:** làm tăng bộ nhớ và nguy cơ không đồng bộ.
-14. **Không kiểm tra metadata sau rotation:** cấu trúc BST có thể đúng nhưng truy vấn tăng cường sai.
-15. **Khẳng định O(log n) chỉ từ việc có metadata:** còn cần cây cân bằng và thuật toán truy vấn đi theo số đường có giới hạn.
+1. **Choosing metadata before defining the query:** easily stores unused fields.
+2. **Confusing size with height:** size counts nodes; height measures longest path length.
+3. **Using subtree size for record counts when nodes group duplicate keys:** must store count or bucket size.
+4. **Using subtree sum to find the k-th element:** sum does not replace count unless values represent frequencies.
+5. **Using weighted select with negative weights:** prefix weights are no longer monotonic.
+6. **Storing only subtree total for prefix threshold queries with negatives:** stronger metadata like max_prefix is needed to find the first crossing.
+7. **Using max_end while sorting the tree by a key unrelated to start:** interval tree pruning rules no longer work as described.
+8. **Using one metadata field for all-overlaps listing without analyzing visited branches:** finding one result and listing all are two different problems.
+9. **Assuming key min/max means attribute min/max:** the two fields can differ.
+10. **Ignoring non-commutative combinations:** inorder order must be preserved when combination is non-commutative.
+11. **Not defining empty-tree identity:** pull can fail when a node lacks one or two children.
+12. **Ignoring update frequency:** metadata increases cost per insert/delete.
+13. **Maintaining redundant duplicate indices without reason:** increases memory and risk of desynchronization.
+14. **Not checking metadata after rotation:** BST structure may be valid while augmented queries fail.
+15. **Claiming O(log n) merely from having metadata:** you also need a balanced tree and a query algorithm visiting a bounded number of paths.
 
-## 16. Bài tập tự luyện
+## 16. Practice exercises
 
-**Câu 1.** Vì sao nên bắt đầu thiết kế cây tăng cường từ truy vấn cần hỗ trợ?
+**Question 1.** Why should augmented tree design start from the supported queries?
 
-**Câu 2.** Truy vấn “đếm số khóa nhỏ hơn x” cần metadata nào?
+**Question 2.** Which metadata does the query “count keys smaller than x” need?
 
-**Câu 3.** Truy vấn “phần tử thứ k” dùng subtree size ra sao?
+**Question 3.** How does the “k-th element” query use subtree size?
 
-**Câu 4.** Nếu một node đại diện cho nhiều bản ghi cùng khóa, công thức size cần thay đổi thế nào?
+**Question 4.** If one node represents multiple records with the same key, how must the size formula change?
 
-**Câu 5.** Muốn tính tổng value trên đoạn khóa [L, R), cần lưu gì?
+**Question 5.** To compute the sum of values over key range [L, R), what must be stored?
 
-**Câu 6.** Vì sao min/max theo value khác min/max theo key?
+**Question 6.** Why does value min/max differ from key min/max?
 
-**Câu 7.** Weighted select cần điều kiện gì về weight?
+**Question 7.** What condition on weights does weighted select require?
 
-**Câu 8.** Nếu weight có thể âm, vì sao thuật toán chọn theo tổng tích lũy không còn đúng?
+**Question 8.** If weights can be negative, why does selection by cumulative sum no longer work?
 
-**Câu 9.** Muốn tìm prefix đầu tiên đạt ngưỡng khi phần tử có thể âm, có thể cần thêm metadata nào ngoài total?
+**Question 9.** To find the first prefix reaching a threshold when elements can be negative, what extra metadata besides total may be needed?
 
-**Câu 10.** Interval tree lưu max_end để pruning ra sao?
+**Question 10.** How does an interval tree use max_end for pruning?
 
-**Câu 11.** Vì sao tìm một interval giao truy vấn khác với liệt kê tất cả interval giao truy vấn?
+**Question 11.** Why is finding one interval overlapping a query different from listing all overlapping intervals?
 
-**Câu 12.** Khi nào Fenwick tree phù hợp hơn augmented BST?
+**Question 12.** When is a Fenwick tree better suited than an augmented BST?
 
-**Câu 13.** Khi nào segment tree phù hợp hơn augmented BST?
+**Question 13.** When is a segment tree better suited than an augmented BST?
 
-**Câu 14.** Vì sao một cây có metadata vẫn cần AVL hoặc Red-black để có cận O(log n)?
+**Question 14.** Why does a tree with metadata still need AVL or Red-Black balancing for an O(log n) bound?
 
-**Câu 15.** Kể ba loại chi phí phát sinh khi thêm metadata.
+**Question 15.** Name three costs incurred when adding metadata.
 
-**Câu 16.** Validator metadata nên tính giá trị kỳ vọng từ đâu?
+**Question 16.** Where should a metadata validator compute expected values from?
 
-**Câu 17.** Trong hệ thống đặt lịch, nếu start_time thay đổi thì cần thao tác gì với interval tree?
+**Question 17.** In a scheduling system, if start_time changes, what operation is needed on the interval tree?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Answer hints</summary>
 
-1. Vì metadata phải phục vụ một truy vấn cụ thể; chọn trước dễ lưu thông tin dư thừa hoặc không đủ.
-2. Subtree size hoặc tổng count.
-3. So sánh k với size(left); nếu vượt qua left và node thì trừ phần đó rồi đi phải.
-4. size(x) = size(left) + count(x) + size(right), với count là số bản ghi tại node.
-5. Subtree sum; lấy prefix sum nhỏ hơn R trừ prefix sum nhỏ hơn L.
-6. BST sắp theo key; value là thuộc tính khác có thể không theo thứ tự key.
-7. Weight phải không âm và k phải nằm trong [1, tổng weight].
-8. Prefix sum có thể giảm, nên không thể loại nhánh dựa trên tổng tích lũy đơn điệu.
-9. Subtree total và max_prefix (cùng offset tích lũy khi đi xuống).
-10. Nếu max_end của cây con trái nhỏ hơn query_start thì mọi khoảng ở trái kết thúc quá sớm và có thể bỏ qua.
-11. Tìm một kết quả có thể đi theo một đường; liệt kê tất cả phải thăm mọi nhánh còn khả năng chứa kết quả.
-12. Khi miền là chỉ số/tọa độ rời rạc và truy vấn chủ yếu là prefix/range sum với point update.
-13. Khi truy vấn theo đoạn chỉ số và cần nhiều loại aggregate hoặc cập nhật điểm.
-14. Metadata không giới hạn chiều cao; cây lệch vẫn có đường đi O(n).
-15. Bộ nhớ, chi phí cập nhật/pull và độ phức tạp triển khai/kiểm thử.
-16. Tính lại độc lập từ cấu trúc con và dữ liệu nút, không dựa vào trường metadata đang kiểm tra.
-17. Xóa node theo khóa cũ và chèn lại theo khóa mới (start_time, appointment_id), đồng thời cập nhật max_end.
+1. Because metadata must serve a specific query; choosing upfront risks storing redundant or insufficient info.
+2. Subtree size or total count.
+3. Compare k with size(left); if exceeding left and node, subtract that amount and go right.
+4. size(x) = size(left) + count(x) + size(right), where count is the number of records at the node.
+5. Subtree sum; take prefix sum less than R minus prefix sum less than L.
+6. BST sorts by key; value is another attribute that may not follow key order.
+7. Weights must be non-negative and k must lie in [1, total weight].
+8. Prefix sums can decrease, so branches cannot be eliminated via monotonic cumulative sums.
+9. Subtree total and max_prefix (along with accumulated offset while descending).
+10. If left subtree's max_end is smaller than query_start, every interval on the left ends too early and can be skipped.
+11. Finding one result can follow a single path; listing all must visit every branch that could still contain results.
+12. When the domain is discrete indices/coordinates and queries are mainly prefix/range sums with point updates.
+13. When queries operate over index ranges and need multiple aggregate types or point updates.
+14. Metadata does not bound height; a skewed tree still has O(n) paths.
+15. Memory, update/pull overhead, and implementation/testing complexity.
+16. Recompute independently from child structure and node data, without relying on the metadata field under check.
+17. Delete the node under the old key and reinsert under the new key (start_time, appointment_id), while updating max_end.
 
 </details>
 
-## Ghi nhớ
+## Key takeaways
 
-Hãy chọn metadata từ truy vấn: subtree size cho rank/select; subtree sum hoặc phép gộp khác cho truy vấn đoạn; subtree weight cho chọn theo trọng số không âm; max_end cho interval overlap; min/max cho pruning; total kết hợp max_prefix cho một số truy vấn ngưỡng khi dữ liệu có số âm.
+Choose metadata from the queries: subtree size for rank/select; subtree sum or other combinations for range queries; subtree weight for non-negative weighted selection; max_end for interval overlap; min/max for pruning; total combined with max_prefix for certain threshold queries when negative values exist.
 
-Metadata chỉ có ích khi công thức cập nhật cục bộ, giá trị cây rỗng rõ ràng và mọi insert/delete/update/rotation đều duy trì được bất biến. Để đạt O(log n), còn cần cây cân bằng và thuật toán truy vấn đi theo số đường có giới hạn. So sánh chi phí cập nhật, bộ nhớ và workload thực tế trước khi thêm trường mới; đôi khi prefix sum, Fenwick tree, segment tree hoặc hash map phù hợp hơn.
+Metadata is only useful when the update formula is local, empty-tree values are clear, and every insert/delete/update/rotation preserves the invariant. To achieve O(log n), you also need a balanced tree and a query algorithm following a bounded number of paths. Compare update cost, memory, and real workload before adding a new field; sometimes prefix sums, Fenwick trees, segment trees, or hash maps fit better.

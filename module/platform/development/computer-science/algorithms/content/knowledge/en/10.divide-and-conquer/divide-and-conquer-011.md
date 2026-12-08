@@ -1,16 +1,16 @@
-# Chuyển một số lời giải đệ quy sang xử lý bằng ngăn xếp
+# Converting Recursive Solutions to Explicit Stack Processing
 
-Trong **chia để trị (divide and conquer)**, một lời giải thường có dạng: xử lý bài toán con, gọi hàm trên những phần nhỏ hơn, rồi **kết hợp kết quả sau khi các lời gọi con hoàn tất**. Ngôn ngữ lập trình thực thi việc này nhờ **ngăn xếp lời gọi (call stack)**: mỗi lần gọi đệ quy có một *frame* riêng lưu tham số, biến cục bộ và vị trí phải tiếp tục sau khi hàm con trả về.
+In **divide and conquer**, a solution typically processes a subproblem, calls itself on smaller parts, and **combines the results after child calls finish**. Programming languages execute this using the **call stack**: each recursive call gets its own *frame* holding parameters, local variables, and the resumption point after the child returns.
 
-Ta có thể tự mô phỏng cơ chế đó bằng một **ngăn xếp tường minh (explicit stack)** trong heap. Việc chuyển đổi không chỉ là đổi một lời gọi đệ quy thành vòng lặp: phải giữ nguyên **thứ tự công việc, trạng thái dở dang của từng frame, dữ liệu trả về, điều kiện dừng và bất biến**. Bài này trình bày khi nào chỉ cần stack chứa các “nhiệm vụ con”, khi nào phải có **frame nhiều giai đoạn**, và minh họa bằng **quicksort**, **merge sort** cùng phép cộng chia để trị trong Java 17+.
+We can simulate that mechanism manually using an **explicit stack** on the heap. Converting recursion is not just turning a recursive call into a loop: you must preserve **execution order, each frame's in-progress state, return values, base cases, and invariants**. This lesson explains when a stack of "pending sub-tasks" suffices, when **multi-stage frames** are required, and demonstrates **quicksort**, **merge sort**, and divide-and-conquer summation in Java 17+.
 
-## 1. Đệ quy thực sự lưu những thông tin gì?
+## 1. What Does Recursion Actually Store?
 
-Xét mẫu chia để trị:
+Consider the divide-and-conquer pattern:
 
 ```text
 solve(problem):
-    if problem đủ nhỏ:
+    if problem is small enough:
         return baseCase(problem)
 
     left, right = split(problem)
@@ -19,125 +19,125 @@ solve(problem):
     return combine(leftResult, rightResult)
 ```
 
-Trong mã trên, tại thời điểm `solve(left)` đang chạy, lời gọi cha **chưa xong**. Để trở lại đúng nơi, runtime phải nhớ ít nhất:
+In this code, while `solve(left)` runs, the parent call is **unfinished**. To resume at the exact right spot, the runtime must remember at least:
 
-1. **Phạm vi/đối số của lời gọi cha**: ví dụ đoạn mảng `[lo, hi)` hay nút cây hiện tại.
-2. **Biến cục bộ còn cần dùng**: `mid`, thông tin pivot, tham chiếu bộ đệm, kết quả nửa trái...
-3. **Điểm tiếp tục**: đã chuẩn bị chia hay chưa, đã xử lý nửa trái hay chưa, lúc nào xử lý nửa phải, lúc nào kết hợp.
-4. **Kết quả trả về**: con trả một giá trị, hoặc đã hoàn thành tác dụng phụ trên cấu trúc chung.
-5. **Điều kiện dừng và quan hệ giữa cha–con**: tránh sinh vô hạn các bài toán con.
+1. **Parent scope/arguments:** e.g., array slice `[lo, hi)` or current tree node.
+2. **Still-needed local variables:** `mid`, pivot bounds, buffer reference, left-half result...
+3. **Resumption point:** about to split, finished left half, ready for right half, or ready to combine.
+4. **Return value:** child returns a value, or finishes side effects on a shared structure.
+5. **Termination conditions and parent–child relationship:** avoiding infinite subproblem generation.
 
-Gọi `solve` trên chính nó **không có gì thần bí**: runtime đưa frame mới lên call stack; khi hàm con trả về, frame con rời stack và frame cha tiếp tục chạy đúng dòng tiếp theo. Một vòng `while` với `ArrayDeque<Frame>` có thể mô phỏng quy tắc này.
+A function calling itself **is not magic**: the runtime pushes a new frame onto the call stack; when the child returns, its frame pops and the parent resumes at the very next statement. A `while` loop backed by `ArrayDeque<Frame>` simulates this exact rule.
 
-**Hai khác biệt quan trọng:**
+**Two key differences:**
 
-- **Call stack** chứa các frame do JVM quản lý; quá sâu có thể gây `StackOverflowError`. **Explicit stack** là đối tượng trong heap, có thể tránh giới hạn sâu của call stack nhưng vẫn tốn bộ nhớ và có thể gặp `OutOfMemoryError` nếu dữ liệu/state quá lớn.
-- Chuyển sang explicit stack **không mặc nhiên cải thiện Big-O**. Nếu vẫn duyệt cùng số nút/bài toán con và giữ cùng số frame cần thiết, số phép xử lý và độ phức tạp thời gian thường cùng bậc. Có thể có khác biệt chi phí cấp phát, locality và mức độ tối ưu runtime.
+- **Call stack** holds JVM-managed frames; excessive depth throws `StackOverflowError`. An **explicit stack** lives on the heap, bypassing native stack depth limits yet still consuming memory and risking `OutOfMemoryError` if state grows too large.
+- Switching to an explicit stack **does not automatically improve Big-O**. Visiting the same nodes/subproblems with the same active frames keeps operation counts and asymptotic time complexity in the same class. Allocation overhead, locality, and runtime optimization may differ.
 
-## 2. Hai kiểu chuyển đổi thường gặp
+## 2. Two Common Conversion Patterns
 
-| Dạng đệ quy | Ví dụ | Trạng thái cần đưa vào stack |
+| Recursion Pattern | Examples | What Must Go on the Stack |
 | --- | --- | --- |
-| **Chỉ cần hoàn tất các nhiệm vụ con độc lập; không có bước “hợp” sau con** | Quicksort phân hoạch tại chỗ rồi sort hai đoạn; DFS duyệt nút chỉ để thăm | **Phạm vi/nút cần xử lý**; mỗi lần lấy một nhiệm vụ ra, có thể đưa các nhiệm vụ con vào |
-| **Cần công việc sau khi một hoặc nhiều con hoàn tất** | Merge sort cần merge *sau cả hai nửa*; tính tổng/chiều cao cây cần kết quả hai con; duyệt hậu tự | **Frame có giai đoạn** (`phase/stage`), tham số và kết quả tạm; có thể cần truyền kết quả lên cha |
-| **Đệ quy đuôi (tail recursion)** | Hàm gọi lại chính nó là hành động cuối cùng | Thường chuyển trực tiếp thành `while`, không cần lưu frame chờ kết quả |
-| **Quay lui (backtracking)** | Thử nhánh, đánh dấu, gọi con rồi hoàn tác | Stack phải lưu **vị trí tiếp tục, trạng thái lựa chọn và hành động undo**; đôi khi cần snapshot |
+| **Only independent sub-tasks need completion; no post-child "combine" step** | In-place partitioning quicksort then sort two slices; DFS visiting nodes only | **Pending slices/nodes**; popping one task may push child tasks |
+| **Work needed after one or more children complete** | Merge sort needing merge *after both halves*; tree sum/height needing both child values; post-order traversal | **Staged frame** (`phase/stage`), arguments, and intermediate results; may pass return values upward |
+| **Tail recursion** | Self-call is the final action | Usually converts directly to a `while` loop with no pending frames |
+| **Backtracking** | Try choice, mark state, recurse, then undo | Stack must hold **resumption point, choice state, and undo actions**; sometimes snapshots |
 
-Một quy tắc dễ nhớ:
+A simple rule of thumb:
 
-> **Nếu cha còn việc phải làm sau khi con kết thúc, chỉ đẩy “địa chỉ con” thường là chưa đủ.** Phải lưu cả **vị trí đang tạm dừng** của cha.
+> **If the parent still has work to do after children finish, pushing only "child targets" is usually not enough.** You must also preserve the parent's **paused position**.
 
-Ví dụ quicksort có thể phân hoạch một đoạn rồi đưa hai đoạn chưa được sắp xếp vào stack; các đoạn có thể hoàn tất theo bất kỳ thứ tự phù hợp nào vì không cần ghép theo thứ tự sau đó. Trái lại, merge sort không thể gọi `merge(lo,mid,hi)` **ngay sau khi đẩy hai nhiệm vụ sort** lên stack: lúc ấy hai nửa có thể **chưa** được sắp xếp.
+For instance, quicksort can partition a slice and push two unsorted sub-slices onto the stack; those sub-slices can finish in any order because no ordered merge follows. By contrast, merge sort cannot invoke `merge(lo, mid, hi)` **immediately after pushing two sort tasks**: at that moment, neither half has been sorted yet.
 
-## 3. Nguyên tắc thiết kế một frame tường minh
+## 3. Principles for Designing an Explicit Frame
 
-Với lời gọi `solve(lo,hi)` trên khoảng nửa mở `[lo,hi)`, một frame có thể chứa:
+For `solve(lo, hi)` over half-open range `[lo, hi)`, a frame can hold:
 
 ```text
 Frame {
-    lo, hi             // phạm vi lời gọi
-    mid                // điểm chia được tính từ lo, hi
-    stage              // tiếp tục ở đâu?
-    leftResult         // nếu combine cần giá trị trả về của con trái
+    lo, hi             // call bounds
+    mid                // split point computed from lo, hi
+    stage              // where to resume?
+    leftResult         // if combine needs the left child's return value
 }
 ```
 
-Quy ước ví dụ:
+Example convention:
 
-- `stage=0`: vừa vào frame; chưa gọi con trái.
-- `stage=1`: con trái đã hoàn tất; chuẩn bị gọi con phải.
-- `stage=2`: con phải đã hoàn tất; kết hợp rồi hoàn thành frame.
+- `stage = 0`: just entered frame; left child not yet called.
+- `stage = 1`: left child completed; ready to call right child.
+- `stage = 2`: right child completed; combine and finish frame.
 
-Ở vòng lặp, **`peek()`** lấy frame trên cùng mà **chưa xóa** để cập nhật giai đoạn; **`push(child)`** tạo lời gọi con; **`pop()`** tương đương lời gọi hiện tại hoàn tất và quay về cha.
+Inside the loop, **`peek()`** inspects the top frame **without removing it** so its stage can advance; **`push(child)`** simulates a child call; **`pop()`** completes the current call and returns to the parent.
 
-**Không được nhầm `peek()` với `pop()`:** Nếu xóa frame cha trước khi đưa con lên stack, có thể mất `mid` hoặc không còn nơi để thực hiện `combine`. Phải giữ frame cha ở dưới con đến lúc thực hiện bước sau lời gọi con.
+**Never confuse `peek()` with `pop()`:** removing the parent frame before pushing children loses `mid` and leaves nowhere to run `combine`. Keep the parent frame underneath its children until post-child work executes.
 
-Với Java:
+In Java:
 
 ```java
 Deque<Frame> stack = new ArrayDeque<>();
 stack.push(new Frame(0, n));
 while (!stack.isEmpty()) {
     Frame current = stack.peek();
-    // ... xử lý current.stage, push con hoặc pop khi hoàn tất ...
+    // ... handle current.stage, push child or pop when done ...
 }
 ```
 
-Đây là **mẫu minh họa**, chưa phải chương trình độc lập. `ArrayDeque` phù hợp với thao tác LIFO ở đầu deque; cần `import java.util.ArrayDeque; import java.util.Deque;`. Frame ở đây là một đối tượng tham chiếu có thể cập nhật `stage`. Không cần dùng `java.util.Stack` chỉ vì tên kiểu “Stack”.
+This is an **illustrative snippet**, not a standalone program. `ArrayDeque` works well for LIFO operations at the head of a deque; it requires `import java.util.ArrayDeque; import java.util.Deque;`. Here `Frame` is a mutable reference object updating `stage`. Avoid `java.util.Stack` simply because of its class name.
 
-Một lựa chọn khác là **stack các hành động** thay vì frame có stage, ví dụ đẩy `MERGE(lo,mid,hi)`, rồi đẩy `SORT(right)` và `SORT(left)` theo **thứ tự ngược** với thứ tự cần thực thi. Khi lấy từ stack LIFO, ta thực hiện `SORT(left)`, sau đó `SORT(right)`, cuối cùng `MERGE`. Đây cũng là kỹ thuật hợp lệ; điều kiện then chốt là sự kiện merge phải xảy ra **sau** hai nhiệm vụ sort.
+An alternative is an **action stack** instead of staged frames—pushing `MERGE(lo, mid, hi)`, then `SORT(right)` and `SORT(left)` in **reverse order** of execution. Popping LIFO then runs `SORT(left)`, `SORT(right)`, and finally `MERGE`. That is also valid; the key invariant is that the merge action executes **after** both sort tasks.
 
-## 4. Ví dụ một: quicksort dùng stack nhiệm vụ con
+## 4. Example 1: Quicksort Using a Sub-Task Stack
 
-Quicksort làm hai loại việc:
+Quicksort performs two kinds of work:
 
-1. **Phân hoạch** đoạn `[lo,hi)` quanh pivot `p` sao cho mọi phần tử ở miền trái `<p`, miền giữa `=p`, miền phải `>p`.
-2. Tiếp tục sắp xếp **miền trái** và **miền phải**; miền giữa không cần xử lý nữa.
+1. **Partition** `[lo, hi)` around a pivot `p` so the left region is `< p`, middle is `= p`, and right region is `> p`.
+2. Continue sorting the **left** and **right** regions; the middle region needs no further work.
 
-Khi phân hoạch xong, pivot và các phần tử bằng nó đã ở đúng **miền thứ tự tương đối theo giá trị** so với hai phía. Không có bước *merge* sau khi sort các miền con. Vì thế stack chỉ cần lưu **các đoạn còn phải xử lý**:
+Once partitioned, the pivot and equal elements sit in their final **relative value region** between the two sides. There is no *merge* step after sorting sub-regions. Hence the stack only needs to store **pending ranges**:
 
 ```text
-push([0,n))
+push([0, n))
 
 while stack not empty:
-    [lo,hi) = pop()
-    if hi-lo <= 1:
+    [lo, hi) = pop()
+    if hi - lo <= 1:
         continue
 
-    phân hoạch ba miền [lo,lt), [lt,gt+1), [gt+1,hi)
-    push các miền chưa sắp có hơn một phần tử
+    three-way partition [lo, lt), [lt, gt+1), [gt+1, hi)
+    push unsorted regions having more than one element
 ```
 
-### Vì sao chọn phân hoạch ba miền?
+### Why Choose Three-Way Partitioning?
 
-Nếu dữ liệu có rất nhiều phần tử bằng nhau, phân hoạch ba miền (Dutch National Flag) giúp loại **toàn bộ nhóm bằng pivot** sau một lượt. Điều này ngăn việc tiếp tục đưa cùng các phần tử bằng pivot vào nhiều nhiệm vụ con không cần thiết.
+If the input has many duplicate values, three-way partitioning (Dutch National Flag) eliminates **the entire equal-to-pivot group** in one pass. That prevents pushing repeated pivot-equal elements into unnecessary sub-tasks.
 
-Dùng các chỉ số:
+Using indices:
 
 ```text
 [lo, lt)     : < pivot
 [lt, i)      : = pivot
-[i, gt]      : chưa phân loại
+[i, gt]      : unclassified
 (gt, hi)     : > pivot
 ```
 
-Ban đầu `lt=i=lo` và `gt=hi−1`. Trong khi `i≤gt`:
+Initially `lt = i = lo` and `gt = hi − 1`. While `i ≤ gt`:
 
-- `a[i]<pivot`: đổi chỗ `a[lt]` với `a[i]`, tăng cả `lt` lẫn `i`.
-- `a[i]>pivot`: đổi `a[i]` với `a[gt]`, giảm `gt` nhưng **không tăng `i`**, vì phần tử từ phải chuyển lên chưa được kiểm tra.
-- `a[i]==pivot`: tăng `i`.
+- `a[i] < pivot`: swap `a[lt]` and `a[i]`, increment both `lt` and `i`.
+- `a[i] > pivot`: swap `a[i]` and `a[gt]`, decrement `gt` without **incrementing `i`**, since the element swapped from the right is not yet inspected.
+- `a[i] == pivot`: increment `i`.
 
-Khi vùng chưa phân loại rỗng, hai đoạn con là `[lo,lt)` và `[gt+1,hi)`. Cả hai đều **ngắn hơn** đoạn cha vì pivot được chọn từ trong đoạn, nên tiến trình kết thúc.
+When the unclassified region becomes empty, the two subranges are `[lo, lt)` and `[gt + 1, hi)`. Both are **strictly shorter** than the parent range because the pivot came from inside the slice, so the process terminates.
 
-### Thứ tự push và độ sâu stack
+### Push Order and Stack Depth
 
-Do stack là LIFO, nếu muốn **xử lý đoạn nhỏ trước**, cần **đẩy đoạn lớn trước rồi đoạn nhỏ sau**. Điều này làm số đoạn đang chờ ở stack được kiểm soát: mỗi lần có một đoạn lớn bị giữ chờ, ta đi sâu vào đoạn nhỏ dài tối đa một nửa đoạn hiện tại. Với chiến lược này, số nhiệm vụ chờ tăng theo **`O(log n)`** trên thuật toán phân hoạch hợp lệ, kể cả khi phân hoạch rất lệch; nếu một miền có độ dài 0 hoặc 1 thì không cần push.
+Because a stack is LIFO, to **process the smaller range first**, **push the larger range first and the smaller range second**. That bounds pending ranges on the stack: each time a large range stays waiting, we descend into a smaller range at most half the current length. With this policy, pending tasks stay **`O(log n)`** for any valid partition, even when splits are severely skewed; length-0 or length-1 ranges need not be pushed at all.
 
-Điều đó **không** bảo đảm thời gian `O(n log n)`. Nếu pivot chọn tệ liên tiếp, quicksort vẫn có thể mất `Θ(n²)` thời gian, dù explicit stack được tổ chức tiết kiệm. Mẫu dùng pivot tại **vị trí giữa của đoạn** để dễ hiểu, không phải bộ chọn pivot ngẫu nhiên hay bảo đảm chống mọi input xấu.
+This does **not** guarantee `O(n log n)` runtime. If pivots are repeatedly poor, quicksort can still take `Θ(n²)` time despite a space-bounded explicit stack. The example picks the pivot at the **middle index** for clarity rather than using random pivots or adversarial-input guarantees.
 
-## 5. Ví dụ hai: merge sort phải nhớ “đợi con về rồi merge”
+## 5. Example 2: Merge Sort Must "Wait for Children Before Merging"
 
-Mẫu merge sort đệ quy:
+Recursive merge sort pattern:
 
 ```java
 static void mergeSort(int[] a, int[] tmp, int lo, int hi) {
@@ -149,22 +149,22 @@ static void mergeSort(int[] a, int[] tmp, int lo, int hi) {
 }
 ```
 
-Đây là **phác thảo**, chưa có hàm `merge`, nên không độc lập để biên dịch. Điểm quan trọng là `merge` chỉ chạy **sau khi** hai lời gọi con đã hoàn tất, mỗi nửa đã được sort.
+This is an **outline** omitting `merge`, so it does not compile standalone. The key point is that `merge` executes **only after** both child calls have completed and sorted their halves.
 
-### Sơ đồ stage tương ứng
+### Corresponding Stage Diagram
 
-Cho frame `F(lo,hi,stage)` với `mid=(lo+hi)/2`:
+Given frame `F(lo, hi, stage)` with `mid = (lo + hi) / 2`:
 
-| Stage của frame | Ý nghĩa trước khi xử lý | Hành động |
+| Frame Stage | State Before Handling | Action |
 | --- | --- | --- |
-| `0` | Vừa bắt đầu, nửa trái chưa xử lý | Đặt `stage=1`, push `F(lo,mid,0)` |
-| `1` | Nửa trái đã sort; nửa phải chưa xử lý | Đặt `stage=2`, push `F(mid,hi,0)` |
-| `2` | Cả hai nửa đã sort | Gọi `merge(lo,mid,hi)`, rồi pop frame |
-| `hi−lo≤1` | Trường hợp cơ sở (không có việc merge) | Pop frame ngay |
+| `0` | Just started; left half unprocessed | Set `stage = 1`, push `F(lo, mid, 0)` |
+| `1` | Left half sorted; right half unprocessed | Set `stage = 2`, push `F(mid, hi, 0)` |
+| `2` | Both halves sorted | Call `merge(lo, mid, hi)`, then pop frame |
+| `hi − lo ≤ 1` | Base case (nothing to merge) | Pop frame immediately |
 
-Vì frame cha vẫn ở dưới frame con, nó được lấy ra lại bằng `peek()` **sau khi** con trái hoặc con phải bị pop. `stage` đã được cập nhật trước khi push, nên cha biết tiếp tục ở đâu.
+Because the parent frame stays beneath its child frames, `peek()` surfaces it again **after** the left or right child pops. Since `stage` was updated before pushing, the parent knows where to resume.
 
-Ví dụ `[4,1,3,2]`:
+Example `[4, 1, 3, 2]`:
 
 ```text
 S(0,4)
@@ -179,25 +179,25 @@ S(0,4)
 └── merge(0,2,4): [1,2,3,4]
 ```
 
-**Điểm kiểm chứng:** Merge ở gốc xảy ra **sau** merge của cả hai nhánh. Nếu đẩy hai con vào stack rồi merge gốc ngay lập tức, ta sẽ ghép hai nửa vẫn chưa được sắp và làm sai thuật toán.
+**Verification checkpoint:** the root merge occurs **after** both child merges. Pushing both children and merging the root immediately would merge unsorted halves and fail.
 
-### Bất biến đúng cho merge sort có frame
+### Correctness Invariant for Staged Merge Sort
 
-Khi xử lý frame ở `stage=2`, **hai đoạn `[lo,mid)` và `[mid,hi)` đều đã sắp tăng không giảm**. Đây là điều kiện đầu vào cần thiết cho thủ tục merge tuyến tính.
+Whenever a frame is processed at `stage = 2`, **both `[lo, mid)` and `[mid, hi)` are already sorted in non-decreasing order**. That is the required precondition for linear merging.
 
-- **Cơ sở:** Đoạn có 0 hoặc 1 phần tử đã sắp, nên có thể pop ngay.
-- **Bước quy nạp:** Sau khi stage 0 và stage 1 lần lượt xử lý các con, cả hai nửa đã sắp theo giả thiết quy nạp. Merge đúng sẽ tạo đoạn `[lo,hi)` tăng không giảm mà không thêm/bỏ phần tử.
-- **Kết thúc:** Frame gốc pop khi toàn bộ mảng đã sắp.
+- **Base case:** slices of 0 or 1 element are already sorted and pop immediately.
+- **Inductive step:** after stages 0 and 1 process both children, both halves are sorted by the inductive hypothesis. A sound merge makes `[lo, hi)` non-decreasing without adding or dropping elements.
+- **Termination:** the root frame pops once the whole array is sorted.
 
-Thủ tục merge **ổn định** khi hai phần tử đầu của nửa trái và nửa phải có khóa bằng nhau thì lấy **phần tử bên trái trước**. Chuyển sang explicit stack không tự làm mất/được tính ổn định; nó phụ thuộc vào hành vi merge.
+Merging is **stable** when equal front keys take the **left half's element first**. Moving to an explicit stack neither breaks nor creates stability on its own; stability depends on `merge`.
 
-### Độ phức tạp
+### Complexity
 
-Merge sort chia gần cân bằng có **`Θ(n log n)` thời gian**, cần **`O(n)` bộ đệm merge**; ngăn xếp frame đạt **`O(log n)` phần tử cùng lúc**. Có thể tạo tổng cộng `O(n)` đối tượng frame qua toàn bộ quá trình, nhưng số frame **đồng thời** chỉ có bậc logarit nhờ độ sâu cây. Phiên bản đệ quy cũng có độ sâu call stack `O(log n)`; bản tường minh chủ yếu cho **kiểm soát tiến trình và vùng lưu trữ**, không làm giảm bậc thời gian.
+Near-balanced merge sort takes **`Θ(n log n)` time**, needs an **`O(n)` merge buffer**, and keeps **`O(log n)` simultaneous frames** on the stack. Total frame objects allocated over the run are `O(n)`, yet **concurrently live** frames scale logarithmically with tree height. Recursive merge sort also uses `O(log n)` call stack; the explicit version trades conciseness for **control over execution and stack storage**, without changing asymptotic time.
 
-## 6. Khi hàm con trả về giá trị: phải truyền kết quả lên cha
+## 6. When Child Functions Return Values: Passing Results Upward
 
-Merge sort trên đây **không trả một giá trị** từ mỗi lời gọi con; hàm con đã sửa vùng dữ liệu chung rồi trở về. Nhưng với phép tính chia để trị:
+Merge sort above **returns no value** from child calls; child calls mutate a shared array and return. For a value-returning divide-and-conquer function:
 
 ```text
 sum(lo, hi):
@@ -209,59 +209,59 @@ sum(lo, hi):
     return left + right
 ```
 
-Khi chuyển sang stack, cha cần giữ **`left`** trong khi đang xử lý con phải. Có thể dùng:
+When converting to a stack, the parent must hold **`left`** while the right child executes. We can use:
 
-- Trường `leftValue` trong frame cha;
-- Một biến `returned` giữ **giá trị mà frame vừa pop đã trả**, vì mô phỏng duyệt sâu (DFS) xử lý đúng **một lời gọi con tại một thời điểm**;
-- `stage=0/1/2` để phân biệt chưa gọi trái, đang nhận kết quả trái để gọi phải, và đang nhận kết quả phải để kết hợp.
+- A `leftValue` field in the parent frame;
+- A `returned` variable holding the **value returned by the frame that just popped**, since DFS simulation runs **one child call at a time**;
+- `stage = 0/1/2` distinguishing before left call, receiving left result to start right call, and receiving right result to combine.
 
-Dòng hoạt động tại cha:
+Control flow at the parent:
 
 ```text
 stage 0:
     stage = 1
     push(left child)
 
-stage 1:                 // left child đã pop, returned là tổng trái
+stage 1:                 // left child popped, returned holds left sum
     leftValue = returned
     stage = 2
     push(right child)
 
-stage 2:                 // right child đã pop, returned là tổng phải
+stage 2:                 // right child popped, returned holds right sum
     returned = leftValue + returned
-    pop(parent)          // trả tổng của cha về frame trên
+    pop(parent)          // return parent's sum to the frame above
 ```
 
-**Chốt:** Một biến `returned` chỉ an toàn ở mẫu điều khiển này vì ta luôn xử lý con **theo DFS tuần tự**, và cha đọc kết quả **ngay** sau khi frame con kết thúc. Nếu chuyển sang xử lý song song, hàng đợi hoặc nhiều nhiệm vụ xen kẽ, không thể mặc định giá trị trả về cuối cùng còn thuộc đúng cha; cần lưu liên kết nhiệm vụ/kết quả rõ ràng.
+**Crucial point:** a single `returned` variable is safe here only because we execute children in **sequential DFS**, and the parent consumes the result **immediately** after the child frame pops. If you switch to parallel execution, queues, or interleaved tasks, you cannot assume the latest return belongs to the parent; bind task-to-result links explicitly instead.
 
-Với phép cộng `int` có nguy cơ tràn, ví dụ Java đầy đủ dùng `long` cho tổng. Đối với số nguyên cực lớn vượt `long`, muốn chính xác tuyệt đối phải chọn kiểu khác như `BigInteger` theo yêu cầu bài toán.
+Since summing `int`s can overflow, the complete Java demo uses `long` for totals. For huge integers beyond `long`, exact arithmetic requires a wider type such as `BigInteger` per problem requirements.
 
-## 7. Công thức chuyển đổi từ recursion sang explicit stack
+## 7. General Recipe for Converting Recursion to an Explicit Stack
 
-Một quy trình có thể áp dụng cho nhiều thuật toán:
+A workflow applicable across many algorithms:
 
-1. **Viết rõ đệ quy trước**, ghi tiền điều kiện, trường hợp cơ sở, tham số và hành động trước/sau khi gọi con. Nếu không xác định được các điểm đó, chuyển đổi sớm thường tạo lỗi khó gỡ.
-2. **Đánh dấu “điểm tạm dừng” trong mỗi hàm**: trước con trái, sau con trái/trước con phải, sau con phải/trước combine. Đây là các stage hoặc action cần mô phỏng.
-3. **Định nghĩa frame tối thiểu** chứa các biến còn cần sau khi quay lại. Với bài chỉ có công việc độc lập, đôi khi chỉ cần `Range(lo,hi)`; với bài combine cần `Frame(lo,hi,mid,stage,partialResult)`.
-4. **Đưa frame gốc lên stack**, vòng lặp khi stack không rỗng; mỗi bước chỉ thực hiện một sự kiện logic: push con, cập nhật stage, combine hoặc pop.
-5. **Giữ quy ước thứ tự**: LIFO lấy phần tử mới nhất trước. Muốn con trái chạy trước, phải push con phải trước (với worklist thuần), hoặc dùng stage để tạo đúng thứ tự gọi.
-6. **Đối chiếu tính đúng** bằng bất biến: frame ở stage nào bảo đảm điều gì? Trước combine, các con đã hoàn tất chưa? Có xử lý một trạng thái hai lần hoặc bỏ sót không?
-7. **Kiểm soát bộ nhớ và độ sâu**: nếu có thể chọn thứ tự nhiệm vụ, ưu tiên xử lý nhánh nhỏ trước để giảm stack chờ; tránh snapshot lớn không cần thiết.
-8. **Kiểm thử đối chiếu** với hàm đệ quy và một oracle độc lập (ví dụ `Arrays.sort`) trên dãy nhỏ, dãy rỗng, một phần tử, giá trị trùng, dữ liệu đã sắp và đảo chiều.
+1. **Write the recursive version clearly first**, documenting preconditions, base cases, parameters, and pre/post-child actions. Converting before those are crystal clear breeds subtle bugs.
+2. **Mark "pause points" inside the function:** before left child, after left/before right child, after right/before combine. These become your stages or actions.
+3. **Define the minimal frame** holding state needed upon resumption. Independent-task algorithms may need only `Range(lo, hi)`; combine algorithms need `Frame(lo, hi, mid, stage, partialResult)`.
+4. **Push the root frame and loop while non-empty;** each iteration performs one logical transition: push child, advance stage, combine, or pop.
+5. **Respect LIFO ordering:** LIFO pops the newest item first. To run left before right, push right before left (for pure worklists) or drive order via stages.
+6. **Verify correctness with invariants:** what does a frame guarantee at each stage? Before combining, have all children finished? Can any state run twice or be skipped?
+7. **Manage memory and depth:** when task order is flexible, process the smaller branch first to cap pending stack size; avoid unnecessary large snapshots.
+8. **Cross-check against recursion and an independent oracle** (such as `Arrays.sort`) on small arrays, empty arrays, singletons, duplicates, sorted, and reversed inputs.
 
-Không cần chuyển đổi mọi hàm đệ quy. Nếu độ sâu có bảo đảm nhỏ, ví dụ merge sort cân bằng với `log2(n)` mức, đệ quy thường rõ ràng hơn. Ngược lại, duyệt đồ thị sâu, cây lệch hoặc các quá trình có thể chạy nhiều nghìn mức là những ứng viên đáng xem xét; dù vậy explicit stack vẫn cần bộ nhớ phù hợp.
+Not every recursive function needs conversion. When depth is guaranteed small—such as balanced merge sort with `log₂(n)` levels—recursion is usually cleaner. Deep graph traversals, skewed trees, or chains reaching thousands of levels are strong candidates, keeping in mind that an explicit stack still consumes heap memory.
 
-## 8. Java 17+ — ba kiểu explicit stack trong một chương trình
+## 8. Java 17+ — Three Explicit-Stack Patterns in One Program
 
-Chương trình **RecursionStackDemo.java** có:
+**`RecursionStackDemo.java`** includes:
 
-- `mergeSortStack(Item[])`: mô phỏng đệ quy merge sort bằng `Frame` có `stage`, xử lý **merge hậu tự**; giữ tính ổn định của các bản ghi cùng khóa.
-- `mergeSortRecursive(Item[])`: phiên bản đệ quy tương ứng dùng làm đối chiếu.
-- `quickSortTasks(int[])`: explicit stack chỉ chứa các đoạn cần sort; phân hoạch **ba miền** và ưu tiên xử lý đoạn nhỏ.
-- `sumStack(int[])`: dùng `SumFrame` có `leftValue` và biến `returned` để mô phỏng kết quả trả về.
-- `checkSmallCases()`: kiểm tra các triển khai trên mọi dãy độ dài `0..5` từ tập `{-1,0,1}`, đối chiếu với `Arrays.sort` và phép tính tổng tuyến tính; đồng thời kiểm tra stable qua mã định danh gốc của mỗi phần tử.
+- `mergeSortStack(Item[])`: simulates recursive merge sort using staged `Frame`s for **post-order merging**, preserving stability across equal keys.
+- `mergeSortRecursive(Item[])`: recursive counterpart used as a reference.
+- `quickSortTasks(int[])`: explicit stack holding only pending ranges, using **three-way partitioning** and smaller-range-first execution.
+- `sumStack(int[])`: uses `SumFrame` with `leftValue` and `returned` to pass child return values upward.
+- `checkSmallCases()`: exhaustively tests all implementations on every sequence of length `0..5` over `{-1, 0, 1}`, checking against `Arrays.sort` and linear summation while verifying stability via each item's original `id`.
 
-### Mã Java đầy đủ
+### Complete Java Code
 
 ```java
 import java.util.ArrayDeque;
@@ -277,10 +277,10 @@ public class RecursionStackDemo {
         }
     }
 
-    // Frame mô phỏng mergeSort(lo,hi) và dòng tiếp tục.
+    // Frame simulating mergeSort(lo, hi) and its resumption point.
     static final class Frame {
         final int lo, hi, mid;
-        int stage; // 0: trái, 1: phải, 2: merge
+        int stage; // 0: left, 1: right, 2: merge
 
         Frame(int lo, int hi) {
             this.lo = lo;
@@ -289,7 +289,7 @@ public class RecursionStackDemo {
         }
     }
 
-    // Merge ổn định: key bằng nhau lấy phần tử bên trái trước.
+    // Stable merge: on equal keys, take the left element first.
     static void merge(Item[] a, Item[] temp,
                       int lo, int mid, int hi) {
         int i = lo, j = mid, k = lo;
@@ -322,10 +322,10 @@ public class RecursionStackDemo {
             if (f.hi - f.lo <= 1) {
                 frames.pop();
             } else if (f.stage == 0) {
-                f.stage = 1; // Khi con trái về: đi sang stage 1.
+                f.stage = 1; // When left returns: advance to stage 1.
                 frames.push(new Frame(f.lo, f.mid));
             } else if (f.stage == 1) {
-                f.stage = 2; // Khi con phải về: merge.
+                f.stage = 2; // When right returns: merge.
                 frames.push(new Frame(f.mid, f.hi));
             } else {
                 merge(a, temp, f.lo, f.mid, f.hi);
@@ -358,7 +358,7 @@ public class RecursionStackDemo {
         a[y] = tmp;
     }
 
-    // Không gọi đệ quy; mỗi Range là nhiệm vụ chưa hoàn tất.
+    // No recursion; each Range is an unfinished task.
     static void quickSortTasks(int[] a) {
         if (a.length < 2) {
             return;
@@ -393,7 +393,7 @@ public class RecursionStackDemo {
             int leftSize = lt - lo;
             int rightSize = hi - (gt + 1);
 
-            // LIFO: push đoạn lớn trước để xử lý đoạn nhỏ trước.
+            // LIFO: push larger range first so smaller range runs first.
             if (leftSize >= rightSize) {
                 if (leftSize > 1) {
                     tasks.push(left);
@@ -424,7 +424,7 @@ public class RecursionStackDemo {
         }
     }
 
-    // Mô phỏng lời gọi trả về long bằng biến returned.
+    // Simulates returning long values using the returned variable.
     static long sumStack(int[] a) {
         Deque<SumFrame> frames = new ArrayDeque<>();
         frames.push(new SumFrame(0, a.length));
@@ -439,12 +439,12 @@ public class RecursionStackDemo {
                 f.stage = 1;
                 frames.push(new SumFrame(f.lo, f.mid));
             } else if (f.stage == 1) {
-                f.leftValue = returned; // Con trái vừa trả về.
+                f.leftValue = returned; // Left child just returned.
                 f.stage = 2;
                 frames.push(new SumFrame(f.mid, f.hi));
             } else {
                 returned = f.leftValue + returned;
-                frames.pop(); // Trả tổng cha lên cấp trên.
+                frames.pop(); // Return parent sum upward.
             }
         }
         return returned;
@@ -537,14 +537,14 @@ public class RecursionStackDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```bash
 javac -encoding UTF-8 RecursionStackDemo.java
 java RecursionStackDemo
 ```
 
-Stdout dự kiến:
+Expected stdout:
 
 ```text
 Original items: [3:A, 1:B, 3:C, 2:D, 1:E]
@@ -557,76 +557,76 @@ Single quick: [7]
 Small exhaustive check: OK (364 arrays)
 ```
 
-### Cách hiểu kết quả
+### Understanding the Results
 
-- `mergeSortStack` và `mergeSortRecursive` cùng trả thứ tự theo khóa `[1,1,2,3,3]`, đồng thời giữ nhãn `B` trước `E` và `A` trước `C`; đó là **stable** do merge ưu tiên nửa trái khi bằng khóa.
-- `quickSortTasks` trả đúng mảng số nguyên tăng không giảm. **Quicksort trong mã này không cam kết stable**, và nhiệm vụ cần xử lý chỉ lưu `Range`, không có frame chờ merge.
-- `sumStack` nhận lại giá trị `returned` từ con trái, cất trong `leftValue`, rồi nhận giá trị con phải và cộng lại. Đây là việc phiên bản chỉ lưu các Range **không thể mô tả đầy đủ**.
-- Trường hợp mảng rỗng và một phần tử không có việc cần chia. Các khoảng nửa mở `[lo,hi)` khiến kích thước đoạn là `hi−lo`, không phải `hi−lo+1`.
-- Kiểm thử sinh tất cả `1+3+9+27+81+243=364` dãy độ dài 0 đến 5 trên ba giá trị `−1,0,1`. Kết quả quicksort so với `Arrays.sort(int[])`; merge sort trên `Item` so với sắp xếp object bằng comparator trên khóa và kiểm tra cả `id` trong `record`; tổng đối chiếu với cộng tuyến tính.
-- Mỗi phép kiểm thử chỉ tìm được phản ví dụ trong miền dữ liệu nhỏ; **chứng minh bất biến**, điều kiện dừng và hợp đồng frame là cơ sở để tin rằng thuật toán đúng với miền đầu vào hợp lệ tổng quát.
+- `mergeSortStack` and `mergeSortRecursive` both produce key order `[1, 1, 2, 3, 3]` while preserving `B` before `E` and `A` before `C`; that is **stability** from favoring the left half on equal keys.
+- `quickSortTasks` returns a properly non-decreasing `int` array. **This quicksort does not promise stability**, and pending work only stores `Range`, with no frame waiting to merge.
+- `sumStack` captures `returned` from the left child into `leftValue`, then receives the right child's value and sums them. That is something a `Range`-only worklist **cannot express cleanly**.
+- Empty and single-element arrays require no splitting. Half-open ranges `[lo, hi)` mean slice length is `hi − lo`, not `hi − lo + 1`.
+- The test exhaustively generates all `1 + 3 + 9 + 27 + 81 + 243 = 364` sequences of lengths 0 to 5 over `{-1, 0, 1}`. Quicksort is checked against `Arrays.sort(int[])`; `Item` merge sort is checked against object sorting by key including `id` equality in the `record`; sum is checked against linear summation.
+- Exhaustive small tests can catch counterexamples in small domains; **invariant proofs**, termination arguments, and frame contracts remain the basis for trusting correctness across general inputs.
 
-## 9. Phân tích chi phí và rủi ro khi chuyển đổi
+## 9. Cost Analysis and Conversion Risks
 
-| Cách làm | Thời gian | Bộ nhớ phụ điển hình | Điểm cần thận trọng |
+| Approach | Time | Typical Auxiliary Space | Watch Out For |
 | --- | --- | --- | --- |
-| Merge sort đệ quy cân bằng | `Θ(n log n)` | `O(n)` buffer + `O(log n)` call stack | Phải merge sau khi hai con hoàn tất |
-| Merge sort explicit Frame | `Θ(n log n)` | `O(n)` buffer + `O(log n)` frame đang chờ | Stage, `peek/pop` phải mô phỏng đúng vị trí tiếp tục |
-| Quicksort đệ quy pivot kém | Xấu nhất `Θ(n²)` | Call stack có thể `O(n)` nếu xử lý ngây thơ | Dữ liệu đối kháng, pivot, nhóm phần tử trùng |
-| Quicksort explicit work stack, nhỏ trước | Kỳ vọng/điển hình tùy pivot; xấu nhất `Θ(n²)` | `O(log n)` nhiệm vụ chờ với cách push lớn trước, chỉ push đoạn dài hơn 1 | Không nhầm giới hạn stack với bảo đảm thời gian |
-| Tổng chia để trị với frame trả về | `Θ(n)` | `O(log n)` frame nếu chia cân bằng | Giữ đúng `leftValue` và kết quả con phải |
+| Balanced recursive merge sort | `Θ(n log n)` | `O(n)` buffer + `O(log n)` call stack | Must merge after both children finish |
+| Explicit-`Frame` merge sort | `Θ(n log n)` | `O(n)` buffer + `O(log n)` live frames | Stages and `peek`/`pop` must track exact resumption |
+| Poor-pivot recursive quicksort | Worst-case `Θ(n²)` | Call stack can hit `O(n)` if naive | Adversarial inputs, pivot choice, duplicate groups |
+| Explicit work-stack quicksort, smaller first | Expected/typical depends on pivot; worst-case `Θ(n²)` | `O(log n)` pending tasks when pushing larger first and skipping length ≤ 1 | Never confuse stack bound with time guarantee |
+| Divide-and-conquer sum with return frames | `Θ(n)` | `O(log n)` frames if balanced | Must preserve `leftValue` and right child's return |
 
-**Không có phép màu loại bỏ bộ nhớ:** Explicit stack chuyển vùng lưu frame sang heap, song vẫn tiêu tốn bộ nhớ tỉ lệ số nhiệm vụ còn chờ. Với thuật toán có **độ sâu `Θ(n)`** không thể thay đổi bằng việc sắp thứ tự nhánh, một explicit stack mô phỏng sát từng lời gọi cũng có thể cần **`Θ(n)` frame**, dù tránh được giới hạn call stack.
+**No magic memory elimination:** an explicit stack moves frame storage onto the heap, yet still uses memory proportional to pending tasks. An algorithm with unavoidable **`Θ(n)` depth** cannot be shrunk by branch ordering; closely simulating each call with an explicit stack still needs **`Θ(n)` frames**, even though it avoids native call-stack overflow.
 
-**Không tự động nhanh hơn:** Với merge sort, mỗi bước còn tạo `Frame` object; chi phí cấp phát và quản lý có thể tăng so với phiên bản đệ quy ngắn gọn. Benchmark phải đo trên JVM thực, dữ liệu phù hợp; không kết luận nhanh hơn chỉ vì không gọi đệ quy.
+**Not automatically faster:** in merge sort, every step allocates a `Frame` object; allocation and GC costs can exceed the concise recursive version. Always benchmark on a real JVM with realistic inputs rather than assuming removing recursion makes code faster.
 
-**Tính đúng của output vẫn như cũ:** Nếu thuật toán gốc in kết quả theo một thứ tự, dùng stack thuần có thể **đảo thứ tự thăm con**. Với DFS tiền tự trên cây, muốn đi trái trước cần đẩy con phải lên trước, rồi mới đẩy con trái. Với DFS hậu tự hoặc thuật toán có bước combine, phải mô phỏng thêm sự kiện “sau khi con đã chạy”.
+**Output ordering still matters:** if the original algorithm prints or visits in a specific order, a naive worklist stack can **reverse child visitation order**. In pre-order DFS, to visit left first you must push right first, then push left. In post-order DFS or combine algorithms, you must explicitly model the "after children ran" event.
 
-## 10. Các bẫy dễ gặp
+## 10. Common Traps
 
-1. **Đẩy hai con rồi combine ngay.** Với merge sort, hai nửa chưa được sort; combine phải là **hành động hậu tự**, qua `stage` hoặc action được đẩy xuống dưới các nhiệm vụ con.
-2. **Làm mất frame cha.** Gọi `pop()` trước khi lưu `mid`, `stage` hoặc `leftValue` khiến không còn trạng thái để trở về sau khi xử lý con.
-3. **Quên cập nhật stage trước khi push.** Khi con pop xong, cha vẫn ở stage cũ và lại push chính con đó → lặp vô hạn hoặc tạo công việc trùng.
-4. **Đảo thứ tự do LIFO.** Push trái rồi phải khiến phải được xử lý trước. Nếu thứ tự có nghĩa với output/side effect, phải push theo hướng ngược.
-5. **Dùng sai quy ước khoảng.** `[lo,hi)` có phần tử cuối `hi−1`; xử lý base `hi−lo≤1`. Nhầm `hi` là chỉ số cuối bao gồm dễ gây bỏ phần tử hoặc out-of-bounds.
-6. **Bỏ qua nhóm bằng pivot.** Quicksort hai miền với dữ liệu toàn khóa trùng có thể tái xử lý quá nhiều; ba miền cho phép dừng trên toàn nhóm bằng.
-7. **Tăng `i` sau swap với `gt`.** Trong phân hoạch ba miền, giá trị chuyển từ cuối lên `i` chưa được kiểm tra; tăng `i` bỏ sót phần tử.
-8. **Chỉ lưu tham số, quên kết quả tạm.** Hàm trả về `combine(left,right)` phải nhớ `left` trong lúc tính `right`; một biến `returned` cần cách truyền kết quả rõ nghĩa.
-9. **Dùng chung trạng thái mutable giữa frame sai chỗ.** Nếu hai nhánh cùng trỏ đến một bản sao dữ liệu đang bị chỉnh mà thuật toán yêu cầu độc lập, thứ tự xử lý có thể thay đổi kết quả; cần làm rõ hợp đồng chia sẻ và snapshot.
-10. **Nhầm không dùng call stack với `O(1)` bộ nhớ.** Explicit stack vẫn tốn `O(depth)` hoặc `O(number of pending tasks)`; merge còn cần buffer `O(n)`.
-11. **Bỏ qua điều kiện giảm kích thước bài toán.** Mỗi frame không-base phải sinh bài toán con nhỏ hơn; nếu lặp lại nguyên khoảng cũ (đặc biệt với pivot/ties), stack có thể phát triển vô hạn.
-12. **Thay đệ quy bằng BFS dù yêu cầu DFS hậu tự.** Queue FIFO không giữ hành vi trả về của call stack; có thể dùng nhưng phải thiết kế lại điều kiện sẵn sàng combine hoặc lưu phụ thuộc.
-13. **Không xét ngoại lệ và hoàn tác.** Đệ quy backtracking thường có logic undo khi nhánh kết thúc; explicit stack phải tái hiện cả đường quay lui. Nếu có exception, cần thiết kế cleanup tương ứng, không chỉ thêm `pop()` ở đường thành công.
-14. **Tin rằng test nhỏ là đủ.** Test giúp bắt off-by-one, lỗi stage và thứ tự; chứng minh bất biến và tiến triển vẫn cần cho mọi input.
+1. **Pushing both children and combining immediately.** In merge sort, neither half is sorted yet; combine must be a **post-order action**, driven via `stage` or an action pushed beneath child tasks.
+2. **Losing the parent frame.** Calling `pop()` before saving `mid`, `stage`, or `leftValue` leaves no state to resume after children complete.
+3. **Forgetting to advance `stage` before pushing.** When the child pops, the parent still sits at the old stage and pushes the exact same child again → infinite loop or duplicate work.
+4. **LIFO order reversal.** Pushing left then right executes right first. Whenever side-effect order matters, push in reverse order.
+5. **Wrong interval convention.** `[lo, hi)` ends at `hi − 1` with base case `hi − lo ≤ 1`. Treating `hi` as inclusive drops elements or causes out-of-bounds reads.
+6. **Ignoring equal-to-pivot elements.** Two-way quicksort on all-equal inputs can recurse heavily; three-way partitioning skips the entire equal group.
+7. **Incrementing `i` after swapping with `gt`.** In three-way partitioning, the element moved from `gt` to `i` has not been inspected yet; incrementing `i` skips it.
+8. **Saving only parameters, forgetting intermediate returns.** Functions returning `combine(left, right)` must retain `left` while computing `right`; a shared `returned` variable requires strict sequential return semantics.
+9. **Improperly sharing mutable state across frames.** If two branches point to the same mutated copy when the algorithm expects isolation, execution order alters results; define sharing and snapshot contracts explicitly.
+10. **Confusing "no call stack" with `O(1)` space.** Explicit stacks still use `O(depth)` or `O(pending tasks)`; merge sort also needs an `O(n)` buffer.
+11. **Missing size-reduction guarantee.** Every non-base frame must produce strictly smaller subproblems; repeating the same range (especially around pivots/ties) grows the stack infinitely.
+12. **Replacing recursion with BFS when post-order DFS is needed.** A FIFO queue does not match call-stack return behavior; using one requires redesigning combine readiness or dependency tracking.
+13. **Forgetting exceptions and backtracking undo.** Recursive backtracking often undoes state as calls unwind; an explicit stack must replicate the unwind path. On exceptions, design proper cleanup rather than popping only on the happy path.
+14. **Assuming small tests are enough.** Tests catch off-by-one, stage, and order bugs; invariant and progress proofs remain essential for arbitrary inputs.
 
-## 11. Bài tập tự luyện
+## 11. Practice Exercises
 
-**Bài 1 — Theo dõi frame.** Với merge sort trên `[4,1,3,2]`, ghi nội dung stack sau mỗi lần push/pop, stage của frame `[0,4)` và thứ tự các lệnh `merge`. Chứng minh merge của gốc phải xảy ra cuối.
+**Exercise 1 — Trace the frames.** For merge sort on `[4, 1, 3, 2]`, write the stack contents after each push/pop, the stage of `[0, 4)`, and the order of `merge` calls. Prove the root merge must run last.
 
-**Bài 2 — Đổi sang action stack.** Thay `Frame.stage` bằng ba loại hành động `SORT(lo,hi)`, `MERGE(lo,mid,hi)` và `RETURN` nếu cần. Viết thứ tự push để khi pop chạy trái, phải, merge. So sánh độ rõ ràng và bộ nhớ.
+**Exercise 2 — Switch to an action stack.** Replace `Frame.stage` with actions `SORT(lo, hi)`, `MERGE(lo, mid, hi)`, and `RETURN` if needed. Specify push order so popping executes left, right, merge. Compare clarity and memory.
 
-**Bài 3 — Quicksort với ties.** Phân hoạch `[3,1,3,2,3,1]` quanh pivot `3`. Tìm các ranh giới `lt,gt`; nêu hai nhiệm vụ con cần push và lý do không cần sort miền bằng pivot.
+**Exercise 3 — Quicksort with ties.** Partition `[3, 1, 3, 2, 3, 1]` around pivot `3`. Find boundaries `lt, gt`; state the two child tasks pushed and why the equal-to-pivot group needs no sorting.
 
-**Bài 4 — Thứ tự push.** Trên stack LIFO, nếu muốn xử lý nhánh `A` trước nhánh `B`, phải push theo thứ tự nào? Nếu xử lý mỗi nhánh chỉ tạo side effect “in tên nhánh”, sai thứ tự sẽ gây kết quả gì?
+**Exercise 4 — Push order.** On a LIFO stack, to process branch `A` before branch `B`, in which order must you push them? If each branch merely prints its name, what happens if you push in the wrong order?
 
-**Bài 5 — Hàm trả về.** Tự chuyển hàm đệ quy tính tổng đoạn bằng hai con sang `SumFrame`. Tại sao chỉ lưu `(lo,hi)` chưa đủ để kết hợp sau khi con trả về? Tại sao `returned` phải được cha đọc ngay ở stage tương ứng?
+**Exercise 5 — Value-returning functions.** Convert a recursive two-branch array sum into `SumFrame`. Why is storing only `(lo, hi)` insufficient for combining after children return? Why must the parent read `returned` immediately at the right stage?
 
-**Bài 6 — Độ phức tạp.** Với `n` phần tử, so sánh merge sort đệ quy và explicit stack về thời gian, bộ đệm và độ sâu frame. Vì sao chuyển sang heap không làm thời gian `Θ(n log n)` thành `Θ(n)`?
+**Exercise 6 — Complexity.** For `n` elements, compare recursive merge sort and explicit-stack merge sort in time, buffer space, and frame depth. Why does moving frames to the heap not change `Θ(n log n)` time into `Θ(n)`?
 
-**Bài 7 — Cây nghiêng sâu.** Một DFS đệ quy đi xuống đường dài 100.000 nút. Hãy thiết kế explicit stack chỉ giữ nút/công việc cần làm, rồi phân biệt chi phí heap và nguy cơ stack overflow của bản đệ quy. Nếu cần **tính chiều cao cây**, thông tin trả về của con phải được lưu thế nào?
+**Exercise 7 — Deep skewed tree.** A recursive DFS descends a path of `100,000` nodes. Design an explicit stack holding only pending nodes/work, then contrast heap cost against recursive stack-overflow risk. If you also need **tree height**, how must child return values be stored?
 
-**Bài 8 — Kiểm thử đúng và ổn định.** Sinh các mảng rỗng, một phần tử, trùng nhiều khóa, tăng/giảm, âm/dương và input lớn. So sánh quicksort với `Arrays.sort(int[])`, merge sort theo khóa với `Arrays.sort(Item[], comparator)` và bảo toàn thứ tự các `id` cùng khóa. Giải thích vì sao phải kiểm **cả nhãn**, không chỉ danh sách khóa.
+**Exercise 8 — Correctness and stability tests.** Generate empty, single-element, duplicate-heavy, ascending/descending, negative/positive, and large arrays. Compare quicksort against `Arrays.sort(int[])`, and keyed merge sort against `Arrays.sort(Item[], comparator)` verifying `id` order preservation. Explain why checking **labels** is required, not just keys.
 
-## 12. Checklist khi chuyển một thuật toán đệ quy
+## 12. Checklist When Converting a Recursive Algorithm
 
-- **Frame đủ thông tin?** Lưu tham số, trạng thái dở dang, biến cục bộ còn cần và kết quả con nếu có.
-- **Base case chính xác?** Xử lý được rỗng, một phần tử hoặc nút null theo hợp đồng; không sinh con vô hạn.
-- **LIFO đúng thứ tự?** Xác định các thao tác phải chạy trước/giữa/sau con; push theo thứ tự phù hợp.
-- **Cha có thực sự chờ?** Dùng `peek` và stage cho công việc hậu tự; chỉ `pop` khi frame đã hoàn tất.
-- **Bất biến được bảo toàn?** Trước merge, hai nửa đã sort; trước trả kết quả tổng, đã nhận đủ hai giá trị con; với quicksort, hai miền ngoài đã được phân hoạch đúng.
-- **Kích thước công việc giảm?** Mọi nhiệm vụ con dài nhỏ hơn cha và không bị push lại vô cớ.
-- **Bộ nhớ thực tế?** Tính cả explicit stack trên heap, buffer merge, bản sao input và dữ liệu phụ; không mặc định `O(1)`.
-- **Tính ổn định/side effect?** Nếu thuật toán cần stable hoặc thứ tự thăm nút, việc đổi hướng push/merge có làm thay đổi quan sát không?
-- **Kiểm chứng độc lập?** So output với đệ quy và oracle, thử edge case, giá trị lặp và các đường stage.
+- **Does the frame hold enough info?** Parameters, resumption stage, still-needed locals, and child return values if any.
+- **Is the base case exact?** Handles empty, singletons, or `null` nodes per contract without spawning infinite children.
+- **Is LIFO ordering right?** Identified operations before, between, and after children; pushed in the matching order.
+- **Does the parent actually wait?** Uses `peek` and stages for post-order work; pops only once the frame finishes.
+- **Are invariants preserved?** Before merging, both halves are sorted; before returning a sum, both child values arrived; in quicksort, outer regions are properly partitioned.
+- **Does task size shrink?** Every child task is strictly shorter than its parent and never pushed redundantly.
+- **Honest space accounting?** Counted heap explicit stack, merge buffer, input clone, and auxiliary state; never assumed `O(1)`.
+- **Stability and side effects preserved?** If stability or visitation order matters, confirm push/merge direction preserves observable behavior.
+- **Independently verified?** Compared against recursion and an oracle across edge cases, duplicates, and stage paths.
 
-**Tiêu chí hoàn thành:** Bạn nhận diện được **frame và điểm tiếp tục** trong một lời giải chia để trị; biết trường hợp nào chỉ cần work stack, trường hợp nào cần **frame nhiều stage và giá trị trả về**; chuyển đúng merge sort/quicksort sang `ArrayDeque`, giải thích bằng bất biến vì sao các bước diễn ra đúng thứ tự, và tính chính xác thời gian/bộ nhớ thay vì mặc định explicit stack luôn tốt hơn.
+**Completion criteria:** you can identify **frames and resumption points** in a divide-and-conquer solution; recognize when a simple worklist suffices vs. when **multi-stage frames and return values** are required; convert merge sort and quicksort cleanly to `ArrayDeque`, prove execution order via invariants, and analyze time/space accurately instead of assuming an explicit stack is automatically superior.

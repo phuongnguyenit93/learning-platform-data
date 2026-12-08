@@ -1,30 +1,30 @@
-# Bất biến dữ liệu và trách nhiệm giữ dữ liệu hợp lệ
+# Data Invariants and the Responsibility for Keeping Data Valid
 
-> **Chương:** Mô hình dữ liệu  
-> **Học phần:** COMPUTER_SCIENCE_FUNDAMENTALS — xây dựng nền tảng khoa học máy tính qua tư duy tính toán, biểu diễn thông tin, logic, thuật toán, cấu trúc dữ liệu và độ phức tạp; kết nối các khái niệm với chương trình vận hành trên hệ điều hành, mạng, cơ sở dữ liệu và những bài toán thực tế.
+> **Chapter:** Data Models  
+> **Course:** COMPUTER_SCIENCE_FUNDAMENTALS — building computer science foundations through computational thinking, information representation, logic, algorithms, data structures, and complexity; connecting concepts to programs running on operating systems, networks, databases, and real-world problems.
 
-Giả sử một cửa hàng có **5 sản phẩm** trong kho. Hai khách hàng cùng đặt mua **4 sản phẩm**. Cả hai yêu cầu đều đọc được số lượng tồn là 5, đều vượt qua điều kiện “tồn kho đủ” và đều trừ đi 4. Kết quả có thể là **tồn kho âm**, hoặc một yêu cầu bị ghi đè khiến hệ thống ghi nhận ít đơn hơn thực tế. Lỗi không nhất thiết nằm ở phép trừ: lỗi nằm ở việc **một tính chất dữ liệu cần luôn đúng đã không được bảo vệ tại ranh giới cập nhật đồng thời**.
+Suppose a store has **5 items** in stock. Two customers simultaneously order **4 items**. Both requests read the inventory count as 5, both pass the "sufficient stock" condition, and both subtract 4. The result can be **negative inventory**, or one request gets overwritten so the system records fewer orders than actually happened. The bug is not necessarily in the subtraction operation: the bug is that **a data property that must always hold was not protected at the concurrent update boundary**.
 
-Tính chất như “số lượng tồn kho không âm”, “mã sản phẩm là duy nhất” hoặc “tổng các dòng hóa đơn bằng tổng tiền đã ghi nhận” thường được gọi là **bất biến dữ liệu** (*data invariant*). Muốn hệ thống đáng tin cậy, ta không chỉ mô tả bất biến mà còn phải xác định **ai chịu trách nhiệm duy trì nó, kiểm tra ở thời điểm nào, và điều gì xảy ra khi có thao tác thất bại**.
+A property such as "inventory quantity is non-negative", "product SKU is unique", or "the sum of invoice line items equals the recorded total amount" is commonly called a **data invariant**. For a system to be reliable, we must not only state the invariant, but also determine **who is responsible for maintaining it, when it is checked, and what happens when an operation fails**.
 
-Bài này xây dựng nền tảng để thiết kế và bảo vệ dữ liệu hợp lệ trong bộ nhớ, API, cấu trúc dữ liệu, cơ sở dữ liệu và hệ thống nhiều dịch vụ.
+This lesson builds the foundation for designing and protecting valid data in memory, APIs, data structures, databases, and multi-service systems.
 
-**Mục tiêu học tập:** Sau bài này, bạn có thể:
+**Learning objectives:** After this lesson, you can:
 
-1. Phát biểu một bất biến dữ liệu dưới dạng điều kiện logic về trạng thái.
-2. Phân biệt **kiểu dữ liệu, quy tắc kiểm tra đầu vào, tiền điều kiện, bất biến và hậu điều kiện**.
-3. Nhận diện bất biến ở mức một trường, một đối tượng, quan hệ giữa nhiều đối tượng và toàn hệ thống.
-4. Thiết kế phép cập nhật sao cho dữ liệu **hợp lệ trước và sau thao tác**; giải thích các trạng thái trung gian.
-5. Phân chia trách nhiệm giữa người gọi, bộ tạo đối tượng, phương thức nghiệp vụ, API, CSDL và các thành phần đồng thời.
-6. Dùng đóng gói, tính bất biến của đối tượng, giao dịch và ràng buộc CSDL để giảm nguy cơ phá bất biến.
-7. Phát hiện lỗi do aliasing, cập nhật từng phần, race condition, dữ liệu cũ và thay đổi lược đồ.
-8. Xây dựng kiểm thử theo tính chất và lập luận về việc bảo toàn bất biến.
+1. Express a data invariant as a logical condition over state.
+2. Distinguish **data types, input validation rules, preconditions, invariants, and postconditions**.
+3. Identify invariants at the level of a single field, an object, relationships across multiple objects, and the entire system.
+4. Design update operations so data is **valid before and after the operation**; explain intermediate states.
+5. Allocate responsibilities across callers, object constructors, domain methods, APIs, databases, and concurrent components.
+6. Use encapsulation, object immutability, transactions, and database constraints to reduce the risk of breaking invariants.
+7. Detect bugs caused by aliasing, partial updates, race conditions, stale data, and schema changes.
+8. Build property-based tests and reason about invariant preservation.
 
-## 1. Mô hình dữ liệu không chỉ là danh sách các trường
+## 1. A Data Model Is Not Just a List of Fields
 
-Một mô hình dữ liệu mô tả **những thực thể nào tồn tại**, **chúng có các thuộc tính gì**, **liên hệ với nhau ra sao** và **những trạng thái nào được phép**.
+A data model describes **which entities exist**, **what attributes they have**, **how they relate to one another**, and **which states are allowed**.
 
-Ví dụ, một dòng đơn hàng có thể có các trường:
+For example, an order line item can have the fields:
 
 ~~~text
 OrderLine:
@@ -33,7 +33,7 @@ OrderLine:
   unit_price_cents: 12500
 ~~~
 
-Chỉ ghi tên trường và kiểu `str, int, int` chưa đủ. Hai bản ghi dưới đây cũng có vẻ đúng kiểu nhưng không hợp lệ theo quy tắc bán hàng thông thường:
+Simply listing field names and types `str, int, int` is not enough. The following record also looks well-typed, yet is invalid under standard sales rules:
 
 ~~~text
 sku = ""
@@ -41,107 +41,107 @@ quantity = -3
 unit_price_cents = -100
 ~~~
 
-Mô hình cần những điều kiện như:
+The model needs conditions such as:
 
 \[
 \begin{aligned}
-&sku\ne\text{chuỗi rỗng},\\
+&sku\ne\text{empty string},\\
 &quantity\in\mathbb{Z},\quad quantity\ge1,\\
 &unit\_price\_cents\in\mathbb{Z},\quad unit\_price\_cents\ge0.
 \end{aligned}
 \]
 
-Tập tất cả các trạng thái có thể được biểu diễn gọi là **không gian trạng thái** \(S\). Bất biến \(I(s)\) là một mệnh đề cho biết trạng thái \(s\in S\) có thuộc **tập trạng thái hợp lệ** hay không:
+The set of all representable states is called the **state space** \(S\). An invariant \(I(s)\) is a predicate indicating whether a state \(s\in S\) belongs to the **set of valid states**:
 
 \[
 \boxed{S_{\text{valid}}=\{s\in S\mid I(s)\}.}
 \]
 
-Thiết kế dữ liệu tốt không chỉ làm rõ `S` mà còn diễn tả được **`S_valid`**.
+Good data design not only clarifies `S`, it also expresses **`S_valid`**.
 
-### 1.1. Bất biến dữ liệu là gì?
+### 1.1. What Is a Data Invariant?
 
-Một **bất biến dữ liệu** là điều kiện được yêu cầu **duy trì tại những ranh giới quan sát được quy định** trong suốt vòng đời đối tượng hoặc hệ thống.
+A **data invariant** is a condition required to be **maintained at defined observation boundaries** throughout the lifetime of an object or system.
 
-Ví dụ:
+Examples:
 
-- **Trong đối tượng đơn hàng:** mỗi dòng có số lượng dương.
-- **Trong bảng sản phẩm:** một mã sản phẩm không được dùng cho hai sản phẩm khác nhau nếu mã là khóa duy nhất.
-- **Trong ví điện tử:** số dư khả dụng không âm, nếu nghiệp vụ không cho phép thấu chi.
-- **Trong bộ đệm:** \(0\le size\le capacity\).
-- **Trong cây tìm kiếm nhị phân:** các nút tuân thủ quan hệ thứ tự theo quy ước đối với khóa trùng.
+- **In an order object:** every line has a positive quantity.
+- **In a product table:** one product SKU cannot be used for two different products if SKU is a unique key.
+- **In an e-wallet:** available balance is non-negative, if the business disallows overdrafts.
+- **In a buffer:** \(0\le size\le capacity\).
+- **In a binary search tree:** nodes satisfy ordering relationships under the convention for duplicate keys.
 
-Một bất biến là **khẳng định cần đúng**, chứ không phải lệnh thực thi để buộc nó đúng. Muốn duy trì bất biến cần **thiết kế cơ chế tạo và thay đổi trạng thái** thích hợp.
+An invariant is an **assertion that must hold**, not an imperative command forcing it to hold. Maintaining an invariant requires **designing appropriate state-creation and state-mutation mechanisms**.
 
-### 1.2. Phân biệt “luôn đúng” với “giữ nguyên giá trị”
+### 1.2. Distinguishing "Always Holds" from "Value Never Changes"
 
-Số lượng hàng còn trong kho có thể thay đổi 5 → 3 → 10, nhưng điều kiện **`quantity >= 0`** vẫn đúng. Vì vậy, bất biến không có nghĩa **mọi biến không được thay đổi**. Nó là **quan hệ phải còn đúng dù giá trị thay đổi**.
+Stock remaining in a warehouse can change 5 → 3 → 10, yet the condition **`quantity >= 0`** remains true. Therefore, an invariant does not mean **no variable can ever change**. It is a **relation that must continue to hold even as values change**.
 
-Ngược lại, nếu hệ thống cho phép số dư âm theo hợp đồng thấu chi, “số dư luôn không âm” **không phải** bất biến đúng của hệ thống đó. Bất biến phải đến từ **đặc tả thật**, không phải từ sở thích của người thiết kế.
+Conversely, if a system permits negative balances under an overdraft contract, "balance is always non-negative" is **not** a true invariant of that system. Invariants must come from **the actual specification**, not from the designer's personal preference.
 
-## 2. Các nhóm bất biến dữ liệu
+## 2. Categories of Data Invariants
 
-Có thể phân loại theo **phạm vi thông tin cần kiểm tra**:
+They can be categorized by **the scope of information needed for checking**:
 
-| Phạm vi | Ví dụ điều kiện | Ai có thể kiểm tra? |
+| Scope | Example Condition | Who Can Check It? |
 |---|---|---|
-| **Trường đơn lẻ** | `quantity >= 0`; mã không rỗng | Constructor, API, `CHECK` trong CSDL |
-| **Cấu trúc đối tượng** | `size == len(elements)` | Phương thức sở hữu đối tượng |
-| **Quan hệ giữa các trường** | `start_time <= end_time` | Constructor hoặc lớp nghiệp vụ |
-| **Quan hệ giữa bản ghi** | `order.customer_id` trỏ đến khách có thật | Khóa ngoại và logic nghiệp vụ |
-| **Tính duy nhất** | `sku` là duy nhất trong tập sản phẩm | Constraint `UNIQUE`, miền khóa |
-| **Bất biến tổng hợp** | Tổng tiền bằng tổng các dòng | Aggregate root, logic miền dữ liệu |
-| **Bất biến toàn cục** | Không hai đơn cùng tiêu một mã ưu đãi một lần | Giao dịch và ràng buộc xuyên bản ghi |
-| **Theo thời gian/quy trình** | Đơn đã thanh toán không tự quay lại trạng thái nháp | Máy trạng thái, quy tắc chuyển |
+| **Single field** | `quantity >= 0`; non-empty code | Constructor, API, `CHECK` in DB |
+| **Object structure** | `size == len(elements)` | Methods owning the object |
+| **Cross-field relation** | `start_time <= end_time` | Constructor or business layer |
+| **Cross-record relation** | `order.customer_id` points to a real customer | Foreign keys and business logic |
+| **Uniqueness** | `sku` is unique across the product set | `UNIQUE` constraint, key domain |
+| **Aggregate invariant** | Total amount equals sum of lines | Aggregate root, domain logic |
+| **Global invariant** | No two orders redeem the same single-use promo code | Transactions and cross-record constraints |
+| **Temporal / workflow** | A paid order cannot automatically revert to draft | State machine, transition rules |
 
-Các nhóm có thể giao nhau: một quy tắc nghiệp vụ đôi khi được mã hóa ở cả lớp ứng dụng và cơ sở dữ liệu. Điều quan trọng không phải **có bao nhiêu tầng kiểm tra**, mà là **tầng nào có đủ thông tin và quyền kiểm soát để bảo đảm điều kiện trong mọi đường cập nhật**.
+Categories can overlap: a business rule is sometimes encoded in both the application layer and the database. What matters is not **how many layers check it**, but **which layer has sufficient information and control to guarantee the condition across all update paths**.
 
-### 2.1. Bất biến cấu trúc
+### 2.1. Structural Invariants
 
-Một danh sách liên kết có các con trỏ `next`, một cây có nút gốc và nút con, hay một hàng đợi vòng có hai chỉ số đọc/ghi. Tính đúng đắn của cấu trúc phụ thuộc vào quan hệ giữa những thành phần này.
+A linked list has `next` pointers, a tree has a root and child nodes, or a circular queue has read and write indices. Structural correctness depends on relationships among these components.
 
-Ví dụ hàng đợi có bộ nhớ `capacity=C` và biến `size`:
+For example, a queue with buffer capacity `capacity=C` and variable `size`:
 
 \[
 0\le size\le C.
 \]
 
-Nếu `size>0` nhưng con trỏ đọc không trỏ tới phần tử hợp lệ thì cấu trúc có thể vẫn hỏng dù điều kiện trên đúng. Một bất biến cấu trúc thường cần **nhiều điều kiện kết hợp**, không chỉ chặn một biến.
+If `size>0` yet the read pointer does not point to a valid element, the structure can still be broken even while the condition above holds. A structural invariant usually requires **multiple combined conditions**, not just bounding a single variable.
 
-### 2.2. Bất biến ngữ nghĩa
+### 2.2. Semantic Invariants
 
-Mã giảm giá có thể đúng kiểu chuỗi và không rỗng nhưng đã **hết hạn**; một đơn hàng có thể có tổng tiền không âm nhưng vi phạm quy tắc thuế. Đây là các điều kiện ngữ nghĩa: chúng phụ thuộc vào ý nghĩa nghiệp vụ, không thể suy ra chỉ bằng kiểu dữ liệu.
+A promo code may have the right string type and be non-empty yet already be **expired**; an order may have a non-negative total yet violate tax rules. These are semantic conditions: they depend on business meaning and cannot be inferred from data types alone.
 
-Ví dụ, `paid_amount_cents <= amount_due_cents` có thể là quy tắc nếu hệ thống **cấm trả dư**, nhưng sẽ sai nếu hệ thống hỗ trợ **tiền ứng trước hoặc hoàn trả**. Mô hình phải nêu rõ điều kiện nghiệp vụ trước khi biến nó thành bất biến.
+For instance, `paid_amount_cents <= amount_due_cents` may be a rule if the system **forbids overpayment**, yet would be wrong if the system supports **advance deposits or refunds**. The model must state the business rule clearly before turning it into an invariant.
 
-### 2.3. Bất biến tham chiếu và duy nhất
+### 2.3. Referential and Uniqueness Invariants
 
-Nếu một đơn hàng có `customer_id=17`, hệ thống cần quy định khi nào ID 17 hợp lệ:
+If an order has `customer_id=17`, the system must define when ID 17 is valid:
 
-- Phải tồn tại một khách hàng trong bảng khách hàng?
-- Có chấp nhận khách hàng đã bị vô hiệu hóa?
-- Có cho phép xóa khách hàng khi còn đơn?
+- Must a customer exist in the customers table?
+- Is a deactivated customer accepted?
+- Is deleting a customer allowed while orders still exist?
 
-**Khóa ngoại** có thể bảo đảm **bản ghi tham chiếu tồn tại** tại các thời điểm constraint được kiểm tra. Nó không tự bảo đảm quy tắc “khách hàng đang hoạt động” hoặc “khách có quyền đặt loại hàng này”; những yêu cầu ấy cần hợp đồng nghiệp vụ bổ sung.
+A **foreign key** can guarantee that **the referenced record exists** at the times the constraint is checked. It does not automatically enforce "customer is active" or "customer is allowed to purchase this item category"; those requirements need an additional business contract.
 
-## 3. Kiểu dữ liệu, kiểm tra dữ liệu và bất biến không phải một
+## 3. Data Types, Data Validation, and Invariants Are Not the Same
 
-Để thiết kế đúng trách nhiệm, cần phân biệt:
+To assign responsibilities properly, distinguish:
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 |---|---|---|
-| **Kiểu dữ liệu** | Giá trị được biểu diễn như thế nào? | `quantity: int` |
-| **Kiểm tra đầu vào** (*validation*) | Dữ liệu ở cửa vào có thỏa quy tắc không? | `quantity` phải nguyên dương |
-| **Tiền điều kiện** (*precondition*) | Điều kiện nào cần đúng trước khi thực hiện thao tác? | Kho còn đủ hàng để giữ chỗ |
-| **Bất biến** (*invariant*) | Điều gì phải còn đúng ở ranh giới trạng thái hợp lệ? | Tồn kho khả dụng không âm |
-| **Hậu điều kiện** (*postcondition*) | Thao tác thành công phải đạt điều gì? | Đã giảm tồn kho đúng số lượng |
-| **Frame condition** | Những dữ liệu nào không được thay đổi? | Không sửa tồn kho của SKU khác |
+| **Data type** | How is the value represented? | `quantity: int` |
+| **Input validation** | Does data at the entry boundary satisfy rules? | `quantity` must be a positive integer |
+| **Precondition** | What condition must hold before performing an operation? | Warehouse has enough stock to reserve |
+| **Invariant** | What must remain true at valid state boundaries? | Available stock is non-negative |
+| **Postcondition** | What must a successful operation achieve? | Stock decreased by exact quantity |
+| **Frame condition** | Which data must remain unchanged? | Do not modify stock of other SKUs |
 
-Một giá trị có thể **đúng kiểu nhưng sai miền**: `quantity=-5` là một số nguyên, nhưng có thể không hợp lệ. Ngược lại, chuỗi `"5"` có thể được **chuyển đổi** thành số nguyên 5 ở biên API, nhưng không vì thế mà mọi hàm bên trong phải chấp nhận chuỗi.
+A value can be **well-typed yet out-of-domain**: `quantity=-5` is an integer, yet may be invalid. Conversely, the string `"5"` might be **converted** to the integer `5` at an API boundary, yet that does not mean every internal function should accept strings.
 
-### 3.1. Kiểm tra cú pháp khác kiểm tra nghiệp vụ
+### 3.1. Syntax Checking Differs from Business Checking
 
-Giả sử API nhận:
+Suppose an API receives:
 
 ~~~json
 {
@@ -150,66 +150,66 @@ Giả sử API nhận:
 }
 ~~~
 
-Các bước kiểm tra có thể gồm:
+Validation steps might include:
 
-1. JSON có đọc được không?
-2. Có đủ các trường bắt buộc không?
-3. `quantity` có đúng kiểu số nguyên mà API chấp nhận không?
-4. `quantity > 0` không?
-5. `sku` có tồn tại và được phép đặt không?
-6. **Tại thời điểm giữ hàng**, kho có đủ số lượng không?
+1. Is the JSON parseable?
+2. Are all required fields present?
+3. Is `quantity` of the integer type accepted by the API?
+4. Is `quantity > 0`?
+5. Does `sku` exist and is it allowed to be ordered?
+6. **At the moment of reservation**, does the warehouse have enough stock?
 
-Bước 1–4 chủ yếu kiểm tra **định dạng và giá trị của yêu cầu**; bước 5–6 có thể cần tra cứu **trạng thái hiện tại** và bảo vệ bằng giao dịch. Kết quả “đầu vào hợp lệ lúc nhận” chưa bảo đảm “thao tác cập nhật sẽ hợp lệ lúc commit”.
+Steps 1–4 mainly check **the format and values of the request**; steps 5–6 may need to look up **current state** and be protected by a transaction. "Input was valid upon receipt" does not guarantee "the update operation will be valid at commit".
 
-### 3.2. Không lẫn dữ liệu nguồn và dữ liệu suy ra
+### 3.2. Do Not Mix Source Data and Derived Data
 
-Nếu tổng tiền được tính bởi:
+If the total amount is computed by:
 
 \[
 \text{total}=\sum_i (\text{quantity}_i\times\text{unit price}_i),
 \]
 
-thì `total` là **dữ liệu suy ra** từ các dòng hàng. Nếu lưu đồng thời cả dòng và tổng tiền, ta phải quyết định:
+then `total` is **derived data** from the line items. If both lines and total are stored simultaneously, we must decide:
 
-- Chỉ tính `total` khi cần, tránh hai bản sao có thể mâu thuẫn; hoặc
-- Lưu `total` để phục vụ hiệu năng/kiểm toán, và bảo đảm nó được cập nhật nhất quán với các dòng.
+- Compute `total` only when needed, avoiding two copies that could contradict each other; or
+- Store `total` for performance/auditing, and ensure it is updated consistently with the lines.
 
-Lưu dữ liệu suy ra là một **đánh đổi có chủ đích**. Đừng kỳ vọng phép lưu hai bản sao tự giữ được quan hệ toán học khi một bản sao thay đổi.
+Storing derived data is an **intentional trade-off**. Never expect two stored copies to automatically maintain their mathematical relationship when one copy changes.
 
-## 4. Trách nhiệm bảo vệ dữ liệu thuộc về ai?
+## 4. Who Owns the Responsibility for Protecting Data?
 
-Một bất biến phải có **ranh giới sở hữu**: thành phần nào cho phép tạo, sửa, xóa hoặc ghi nhận trạng thái liên quan?
+An invariant must have an **ownership boundary**: which component is allowed to create, modify, delete, or record the relevant state?
 
-| Tầng | Trách nhiệm điển hình | Điều không nên hứa quá mức |
+| Layer | Typical Responsibility | What Should Not Be Overpromised |
 |---|---|---|
-| **Bên gọi / UI** | Hướng dẫn nhập đúng, phát hiện lỗi sớm | Không thể là tuyến phòng thủ duy nhất: dữ liệu UI có thể bị giả mạo |
-| **API / biên hệ thống** | Parse, xác thực kiểu/miền, quyền truy cập, chuyển đổi đơn vị | Không tự bảo đảm trạng thái CSDL không đổi giữa kiểm tra và cập nhật |
-| **Mô hình miền / đối tượng** | Ngăn tạo trạng thái không hợp lệ, cung cấp thao tác có nghĩa | Không kiểm soát được mọi writer khác nếu dữ liệu được lưu ngoài đối tượng |
-| **Dịch vụ nghiệp vụ** | Điều phối nhiều đối tượng, tính toán quy tắc, chọn giao dịch | Không thể tự tạo tính nguyên tử phân tán chỉ bằng vài lệnh tuần tự |
-| **Cơ sở dữ liệu** | Ràng buộc kiểu, khóa, tính duy nhất, tham chiếu và giao dịch | Không tự hiểu mọi chính sách nghiệp vụ hay dữ liệu từ dịch vụ khác |
-| **Hạ tầng / hệ điều hành** | Cấp tài nguyên, lưu trữ và đồng bộ theo hợp đồng | Không sửa được đặc tả kinh doanh sai |
+| **Caller / UI** | Guide valid input, catch errors early | Cannot be the sole defense: UI data can be forged |
+| **API / system boundary** | Parse, validate types/domains, authorization, unit conversion | Cannot by itself guarantee DB state won't change between check and update |
+| **Domain model / object** | Prevent constructing invalid states, provide meaningful operations | Cannot control other writers if data is persisted outside the object |
+| **Business service** | Coordinate multiple objects, compute rules, select transactions | Cannot automatically create distributed atomicity via a few sequential calls |
+| **Database** | Enforce types, keys, uniqueness, references, and transactions | Does not inherently understand all business policies or data from other services |
+| **Infrastructure / OS** | Provide resources, storage, and synchronization per contract | Cannot fix a flawed business specification |
 
-**Trách nhiệm cần được phân tầng nhưng không bị bỏ trống.** Nếu chỉ UI kiểm tra `quantity>=0` mà API hoặc tiến trình nền có thể ghi trực tiếp CSDL, bất biến có đường đi bị phá.
+**Responsibility must be layered without leaving gaps.** If only the UI checks `quantity>=0` while an API or background job can write directly to the DB, the invariant has a path by which it can be broken.
 
-### 4.1. Một nguyên tắc thiết kế
+### 4.1. A Design Principle
 
-> Thành phần nào **sở hữu trạng thái** nên cung cấp những thao tác giữ trạng thái hợp lệ; thành phần nào **đi qua ranh giới không tin cậy** phải kiểm tra hoặc chuyển đổi đầu vào theo hợp đồng.
+> Whichever component **owns state** should provide operations that keep state valid; whichever component **crosses an untrusted boundary** must validate or transform inputs per contract.
 
-Ví dụ một `BankAccount` không nên công khai phép gán `balance=-999` nếu quy tắc nghiệp vụ cấm âm; thay vào đó cung cấp `deposit`, `withdraw` với kiểm tra phù hợp. Nhưng nếu tài khoản còn được thay đổi bởi SQL trực tiếp hoặc một dịch vụ khác, lớp đối tượng không thể là cơ chế bảo vệ duy nhất.
+For example, a `BankAccount` should not expose arbitrary assignment `balance=-999` if business rules forbid negative balances; instead, expose `deposit` and `withdraw` with appropriate checks. Yet if the account can also be modified via direct SQL or another service, the object class alone cannot be the sole protection mechanism.
 
-### 4.2. Kiểm tra lặp có phải luôn lãng phí?
+### 4.2. Are Repeated Checks Always Wasteful?
 
-Không. Một số kiểm tra ở nhiều tầng có mục đích khác nhau:
+No. Some checks across multiple layers serve different purposes:
 
-- **API** trả thông báo lỗi thân thiện ngay khi nhận dữ liệu sai.
-- **Đối tượng miền** ngăn lập trình viên nội bộ vô tình tạo dữ liệu không hợp lệ.
-- **CSDL** chặn những đường ghi khác và bảo vệ trước cạnh tranh đồng thời.
+- **API** returns user-friendly error messages immediately upon receiving bad data.
+- **Domain objects** prevent internal developers from accidentally creating invalid data.
+- **DB** blocks alternative write paths and protects against concurrent contention.
 
-Nhưng lặp một phép tính rất tốn kém ở mọi bước mà không tăng bảo đảm có thể gây chậm. Cần xác định **nguồn sự thật** của bất biến và các tầng kiểm tra bổ trợ, thay vì sao chép cùng một quy tắc mơ hồ ở nhiều nơi.
+However, repeating a very expensive computation at every step without increasing guarantees can hurt performance. Identify **the source of truth** of an invariant and complementary check layers, rather than copying the same vague rule everywhere.
 
-## 5. Tạo đối tượng hợp lệ ngay từ đầu
+## 5. Making Objects Valid from Creation
 
-Một cách giảm số trạng thái sai là **kiểm tra ở lúc tạo đối tượng**, rồi hạn chế cách sửa tùy ý. Ví dụ trong Python 3, ta có thể dùng `dataclass(frozen=True)`:
+One way to reduce invalid states is to **validate at object creation**, and then restrict arbitrary mutation. For example, in Python 3, we can use `dataclass(frozen=True)`:
 
 ~~~python
 from dataclasses import dataclass
@@ -237,14 +237,14 @@ class OrderLine:
         return self.quantity * self.unit_price_cents
 ~~~
 
-Hai bất biến số học quan trọng:
+Two key arithmetic invariants:
 
 \[
 \text{quantity}>0,\qquad
 \text{unit\_price\_cents}\ge0,
 \]
 
-nên:
+hence:
 
 \[
 \text{subtotal\_cents}
@@ -252,33 +252,33 @@ nên:
 \ge0.
 \]
 
-**Vì sao dùng `unit_price_cents` thay số thực?** Ở ví dụ nhập môn, lưu giá bằng số nguyên đơn vị nhỏ nhất (như xu trong một loại tiền có hai chữ số thập phân) giúp tránh nhiều lỗi so sánh/làm tròn của số thực nhị phân. Trong sản phẩm thật phải quy định **loại tiền, đơn vị nhỏ nhất, thuế, làm tròn và giới hạn số**, vì không phải mọi loại tiền đều có cùng quy ước phần thập phân.
+**Why use `unit_price_cents` instead of floating-point numbers?** In an introductory example, storing prices as integers in minor units (such as cents in a currency with two decimal places) avoids many comparison and rounding errors of binary floats. In real production systems, specify **currency, minor unit, taxes, rounding, and numeric limits**, since not all currencies share the same decimal conventions.
 
-### 5.1. Kiểu `int` chưa đủ để phát biểu bất biến
+### 5.1. The `int` Type Is Not Enough to Express the Invariant
 
-Python xem `bool` là kiểu con của `int`; `isinstance(True,int)` trả `True`. Vì ví dụ muốn từ chối giá trị `True` làm số lượng, nó dùng **`type(x) is int`**. Đây là lựa chọn hợp đồng cụ thể, không phải yêu cầu chung cho mọi hệ thống.
+Python treats `bool` as a subclass of `int`; `isinstance(True,int)` returns `True`. Because the example wants to reject `True` as a quantity, it uses **`type(x) is int`**. That is a contract-specific choice, not a universal requirement for every system.
 
-### 5.2. `frozen=True` giúp gì, và không giúp gì?
+### 5.2. What `frozen=True` Helps With, and What It Does Not
 
-Với `OrderLine` ở trên, sau khi tạo, cú pháp gán thông thường như `line.quantity = -1` bị từ chối. Điều này giảm nguy cơ phá bất biến thông qua cập nhật trực tiếp.
+With `OrderLine` above, after creation, ordinary assignment syntax like `line.quantity = -1` is rejected. This lowers the risk of breaking invariants via direct mutation.
 
-Nhưng cần hiểu giới hạn:
+Yet understand the limits:
 
-- `frozen=True` **không phải cơ chế bảo mật** chống mã cố ý can thiệp vào nội bộ Python.
-- Nếu trường của đối tượng chứa **danh sách hoặc dict có thể thay đổi**, chỉ khóa thuộc tính bên ngoài **không làm các phần tử bên trong bất biến**.
-- Bảo đảm hiện có phụ thuộc vào việc dữ liệu được tạo qua constructor và không bị phá bằng đường sửa khác.
+- `frozen=True` **is not a security mechanism** against code deliberately tampering with Python internals.
+- If an object's field holds **a mutable list or dict**, locking only the outer attribute **does not make the inner elements immutable**.
+- Existing guarantees rely on data being constructed via the constructor and not bypassed through other mutation paths.
 
-Vì vậy, tính bất biến của đối tượng là **công cụ thiết kế**, không thay thế hoàn toàn các ranh giới kiểm soát dữ liệu bên ngoài.
+Thus, object immutability is a **design tool**, not a complete substitute for external data-control boundaries.
 
-## 6. Bất biến của đối tượng tổng hợp: một đơn hàng
+## 6. Aggregate Invariants: An Order
 
-Một đơn hàng chứa nhiều dòng. Với ví dụ này, ta chọn những quy tắc sau:
+An order contains multiple lines. For this example, we choose the following rules:
 
-1. Đơn hàng phải có **ít nhất một** dòng.
-2. Mỗi dòng là `OrderLine` hợp lệ.
-3. Mỗi SKU xuất hiện **tối đa một lần** trong cùng đơn hàng.
-4. Tổng tiền được **tính từ các dòng**, không lưu một trường độc lập có thể bị lệch.
-5. Không cho phép sửa các dòng hiện có tại chỗ sau khi tạo đối tượng.
+1. An order must have **at least one** line.
+2. Each line is a valid `OrderLine`.
+3. Each SKU appears **at most once** within the same order.
+4. The total amount is **computed from the lines**, rather than storing an independent field that can drift.
+5. In-place mutation of existing lines after object creation is disallowed.
 
 ~~~python
 from dataclasses import dataclass
@@ -309,7 +309,7 @@ order = Order((
 assert order.total_cents == 29500
 ~~~
 
-**Bất biến aggregate:** với mọi `line` trong `order.lines`, lượng đặt là số nguyên dương, giá không âm và SKU không trùng. Tổng được định nghĩa là:
+**Aggregate invariant:** for every `line` in `order.lines`, quantity is a positive integer, price is non-negative, and SKUs are unique. The total is defined as:
 
 \[
 \boxed{\text{total\_cents}
@@ -317,19 +317,19 @@ assert order.total_cents == 29500
 line.quantity\times line.unit\_price\_cents.}
 \]
 
-Trong ví dụ, \(2\times12500+3\times1500=29500\). Bất biến không yêu cầu tổng tiền **không thay đổi giữa các đơn hàng khác nhau**; nó yêu cầu tổng tiền của **mỗi đơn** bằng tổng các dòng hiện tại của đơn ấy.
+In the example, \(2\times12500+3\times1500=29500\). The invariant does not require the total **to stay constant across different orders**; it requires **each order's** total to equal the sum of that order's current lines.
 
-### 6.1. Vì sao chọn tuple?
+### 6.1. Why Choose a Tuple?
 
-`tuple` không hỗ trợ các thao tác thay đổi độ dài như `append` hoặc gán phần tử theo chỉ số. Mỗi `OrderLine` trong ví dụ cũng không sửa thuộc tính trực tiếp theo cú pháp thông thường. Kết hợp hai lựa chọn này giúp tránh trường hợp đối tượng `Order` được tạo hợp lệ nhưng sau đó có người sửa `lines` thành một danh sách có số lượng âm.
+`tuple` does not support length-mutating operations like `append` or indexed item assignment. Each `OrderLine` in the example also disallows direct attribute assignment under normal syntax. Combining both choices prevents an `Order` from being constructed validly and then having someone mutate `lines` into a list with negative quantities.
 
-Nếu cần chỉnh đơn hàng, ta **tạo trạng thái mới** bằng thao tác nghiệp vụ đã định nghĩa, thay vì sửa từng trường tùy ý.
+When an order needs adjustment, we **create a new state** via a defined business operation rather than arbitrarily mutating individual fields.
 
-## 7. Chuyển trạng thái hợp lệ: từ một đơn hàng sang đơn hàng mới
+## 7. Valid State Transitions: From One Order to a New Order
 
-Thiết kế an toàn cần xem không chỉ **trạng thái hiện tại** mà còn **quy tắc biến đổi trạng thái**.
+Safe design examines not only **the current state** but also **state-transformation rules**.
 
-Nếu \(I(s)\) là bất biến, một thao tác \(F\) giữ bất biến khi:
+If \(I(s)\) is an invariant, an operation \(F\) preserves the invariant when:
 
 \[
 \boxed{
@@ -339,9 +339,9 @@ I(F(s,x)),
 }
 \]
 
-với điều kiện \(F(s,x)\) hoàn tất thành công và có ngữ nghĩa xác định. Một quy tắc mạnh hơn còn yêu cầu các dữ liệu ngoài phạm vi được phép sửa **giữ nguyên**.
+assuming \(F(s,x)\) completes successfully with well-defined semantics. A stronger rule also requires data outside the allowed modification scope to **remain unchanged**.
 
-Ví dụ cập nhật số lượng của một SKU bằng cách trả về **đơn hàng mới**:
+Example updating an SKU's quantity by returning a **new order**:
 
 ~~~python
 def change_quantity(order: Order, sku: str, new_quantity: int) -> Order:
@@ -373,70 +373,70 @@ assert original.total_cents == 25000
 assert changed.total_cents == 37500
 ~~~
 
-Thao tác này **không hỗ trợ số lượng 0** vì mô hình đã chọn mỗi dòng phải có số lượng dương. Để xóa một dòng, nên cung cấp **thao tác khác** và xác định phải làm gì nếu xóa dòng cuối cùng: từ chối vì đơn rỗng không hợp lệ, hoặc sửa đặc tả để cho phép đơn nháp rỗng.
+This operation **does not support quantity 0** because the model chose every line to have a positive quantity. To remove a line, provide a **separate operation** and decide what to do when removing the last line: reject because an empty order is invalid, or revise the specification to allow empty draft orders.
 
-### 7.1. Vì sao bảo toàn bất biến?
+### 7.1. Why Is the Invariant Preserved?
 
-Giả sử `order` ban đầu hợp lệ:
+Assume the initial `order` is valid:
 
-1. Các dòng không đổi giữ nguyên bất biến vì tham chiếu tới `OrderLine` hợp lệ.
-2. Dòng được thay có `new_quantity>0`, giá được giữ nguyên và SKU không đổi.
-3. Không thêm hoặc nhân bản SKU, nên tính duy nhất vẫn đúng.
-4. Số lượng dòng không thay đổi, nên đơn vẫn không rỗng.
-5. Constructor `Order` kiểm tra lại các điều kiện của aggregate trước khi trả kết quả.
+1. Unchanged lines keep their invariants because they reference valid `OrderLine` instances.
+2. The replaced line has `new_quantity>0`, unchanged price, and unchanged SKU.
+3. No SKU is added or duplicated, so uniqueness still holds.
+4. Line count is unchanged, so the order remains non-empty.
+5. The `Order` constructor re-checks aggregate conditions before returning the result.
 
-Như vậy, với tiền điều kiện đúng và một SKU có mặt, **đơn mới hợp lệ**. Đơn cũ không bị sửa qua thao tác này. Lập luận này đúng với mô hình đối tượng thuần, không tự bao gồm thao tác lưu đơn vào CSDL hay các cập nhật đồng thời.
+Thus, given valid preconditions and a present SKU, **the new order is valid**. The old order is not mutated by this operation. This reasoning holds for the pure object model, excluding database persistence or concurrent updates.
 
-### 7.2. Hai chiến lược cập nhật
+### 7.2. Two Update Strategies
 
-| Chiến lược | Cách hoạt động | Điều cần chú ý |
+| Strategy | How It Works | Things to Watch |
 |---|---|---|
-| **Tạo bản mới** | Tạo trạng thái hợp lệ mới rồi thay tham chiếu | Chi phí sao chép; cập nhật nhiều nơi phải phối hợp |
-| **Sửa tại chỗ** | Thay đổi các trường của đối tượng hiện có | Cần đóng gói, quyền sở hữu và bảo vệ các trạng thái trung gian |
+| **Create new version** | Build a new valid state and swap reference | Copying cost; multi-place updates must coordinate |
+| **In-place mutation** | Modify fields of an existing object | Requires encapsulation, ownership, and guarding intermediate states |
 
-Không có chiến lược nào luôn tối ưu. Dữ liệu lớn có thể sử dụng cấu trúc bất biến chia sẻ cấu trúc (*persistent data structures*) để tránh sao chép toàn bộ; nhưng đó là một thiết kế cấu trúc dữ liệu riêng, không tự có khi dùng `tuple` và copy thông thường.
+Neither strategy is always optimal. Large datasets can use immutable structures with structural sharing (*persistent data structures*) to avoid full copies; yet that is a specialized data-structure design, not something you automatically get from plain `tuple` and copying.
 
-## 8. Trạng thái trung gian có thể không hợp lệ: ranh giới quan sát
+## 8. Intermediate States May Be Invalid: Observation Boundaries
 
-Một thao tác gồm nhiều bước có thể tạm thời vi phạm một quan hệ trong khi **chưa hoàn tất**. Ví dụ cập nhật hai số dư:
+A multi-step operation can temporarily violate a relationship while **incomplete**. For example, updating two balances:
 
 ~~~text
-Trước: A = 100, B = 50; tổng = 150
-Trừ 30 khỏi A: A = 70, B = 50; tổng tạm = 120
-Cộng 30 vào B: A = 70, B = 80; tổng = 150
+Before: A = 100, B = 50; sum = 150
+Subtract 30 from A: A = 70, B = 50; temporary sum = 120
+Add 30 to B: A = 70, B = 80; sum = 150
 ~~~
 
-Nếu bất biến hệ thống là “tổng tài sản của hai tài khoản không đổi qua một giao dịch chuyển tiền **không phí**”, thì trạng thái sau bước trừ nhưng trước bước cộng không thỏa công thức. Tùy mô hình, điều này có thể chấp nhận được **ở bên trong thao tác nguyên tử**, miễn là **không ai quan sát nó như một trạng thái đã commit** và nếu có lỗi thì hệ thống có cơ chế khôi phục hợp lệ.
+If the system invariant is "the total balance across both accounts remains constant through a **fee-free** transfer", the state after subtraction but before addition does not satisfy the formula. Depending on the model, this may be acceptable **inside an atomic operation**, provided **no one observes it as a committed state** and if an error occurs the system has a valid recovery mechanism.
 
-### 8.1. Bất biến phải ghi rõ mốc hiệu lực
+### 8.1. Invariants Must Specify Their Effective Checkpoints
 
-Có hai cách phát biểu khác nhau:
+There are two different ways to state them:
 
-- **Bất biến sau mỗi lệnh gán:** mạnh, thường không cần thiết cho thao tác thay đổi nhiều trường.
-- **Bất biến tại ranh giới phương thức/giao dịch:** đối tượng hoặc dữ liệu phải hợp lệ sau khi thao tác thành công hoặc sau commit, theo hợp đồng được xác định.
+- **Invariant after every assignment:** strong, often unnecessary for operations modifying multiple fields.
+- **Invariant at method/transaction boundaries:** the object or data must be valid after a successful operation or commit, per the defined contract.
 
-Không được tuyên bố “có transaction thì mọi kết quả đọc ở bất kỳ chế độ cách ly nào cũng luôn nhất quán theo mọi quy tắc nghiệp vụ”. Các bảo đảm quan sát và cách ly khác nhau theo hệ quản trị, mức isolation và cấu trúc thao tác.
+Never claim "using a transaction guarantees every read under any isolation mode always obeys every business rule". Observation and isolation guarantees vary by DBMS, isolation level, and operation structure.
 
-### 8.2. Tính nguyên tử và tính bền vững không đồng nghĩa
+### 8.2. Atomicity and Durability Are Not Synonymous
 
-- **Nguyên tử** (*atomicity*): nhóm thay đổi được xem như một đơn vị thành công/thất bại theo hợp đồng giao dịch.
-- **Nhất quán** (*consistency*): các ràng buộc được định nghĩa và được thực thi vẫn được bảo vệ tại ranh giới áp dụng.
-- **Cách ly** (*isolation*): điều gì các giao dịch đồng thời có thể quan sát và tác động lên nhau.
-- **Bền vững** (*durability*): kết quả đã commit được duy trì theo bảo đảm của hệ thống.
+- **Atomicity:** a group of changes is treated as a single succeed/fail unit per the transaction contract.
+- **Consistency:** defined and enforced constraints remain protected at the applicable boundary.
+- **Isolation:** what concurrent transactions can observe and how they affect one another.
+- **Durability:** committed results persist according to system guarantees.
 
-Đây là các ý trong **ACID**, nhưng để giữ đúng một bất biến xuyên nhiều bản ghi còn cần **thiết kế các ràng buộc và cơ chế đồng thời phù hợp**, không chỉ có từ khóa `transaction` trong mã.
+These are the **ACID** concepts, yet preserving a cross-record invariant still requires **designing appropriate constraints and concurrency mechanisms**, not merely writing the keyword `transaction` in code.
 
-## 9. Tồn kho: bảo toàn số lượng khi chuyển giữa hai kho
+## 9. Inventory: Conserving Quantity Across Two-Warehouse Transfers
 
-Xét một mô hình đơn giản có các kho A, B với lượng hàng nguyên không âm. Thao tác **chuyển hàng** từ A sang B với số lượng \(q>0\). Đặc tả:
+Consider a simple model with warehouses A and B holding non-negative integer stock. Operation **transfer stock** from A to B with quantity \(q>0\). Specification:
 
-**Tiền điều kiện:**
+**Preconditions:**
 
 \[
 A\ne B,\qquad q>0,\qquad stock[A]\ge q.
 \]
 
-**Hậu điều kiện khi thành công:**
+**Postconditions on success:**
 
 \[
 \begin{aligned}
@@ -446,21 +446,21 @@ stock'[K]&=stock[K]\quad(K\notin\{A,B\}).
 \end{aligned}
 \]
 
-Từ đó suy ra hai bất biến:
+From this follow two invariants:
 
-1. **Tồn kho mỗi kho không âm.**
-2. **Tổng lượng hàng không đổi qua thao tác chuyển**, nếu không có hao hụt, nhập/xuất ngoài mô hình.
+1. **Stock at each warehouse is non-negative.**
+2. **Total stock across warehouses is conserved by transfers**, assuming no loss or external restocking/sales outside the model.
 
-### 9.1. Hàm thuần tạo trạng thái mới
+### 9.1. Pure Function Creating a New State
 
 ~~~python
 def transfer_stock(
     stocks: dict[str, int], source: str, destination: str, quantity: int
 ) -> dict[str, int]:
-    """Chuyển q đơn vị giữa hai kho trong một snapshot dict.
+    """Transfer q units between two warehouses in a snapshot dict.
 
-    Không sửa stocks đầu vào. Chỉ áp dụng cho dữ liệu có số lượng nguyên
-    không âm, mã kho dạng str và có đủ source, destination.
+    Does not mutate input stocks. Applies only to non-negative integer
+    quantities, str warehouse codes, and present source/destination.
     """
     if type(stocks) is not dict:
         raise TypeError("stocks must be a dictionary")
@@ -493,43 +493,43 @@ assert after == {"A": 2, "B": 10}
 assert sum(before.values()) == sum(after.values()) == 12
 ~~~
 
-Hàm này phân tích được vì ta đã cố định **một snapshot từ điển trong bộ nhớ**. Nếu một hệ thống có hàng trăm tiến trình cùng thay đổi hai kho lưu trong CSDL, việc gọi hàm thuần rồi ghi từng kết quả **không tự tạo tính nguyên tử hoặc cách ly**. Để chuyển hàng ở CSDL phải thiết kế giao dịch thích hợp.
+This function is easy to analyze because we fixed **an in-memory dictionary snapshot**. If a system has hundreds of processes concurrently modifying both warehouses stored in a DB, calling a pure function and writing back each result **does not automatically create atomicity or isolation**. Transferring stock in a DB requires designing an appropriate transaction.
 
-### 9.2. Không nhầm bất biến cục bộ với bất biến toàn cục
+### 9.2. Do Not Confuse Local Invariants with Global Invariants
 
-Điều kiện `stock[A]>=0` là bất biến **cục bộ** của một bản ghi kho. Điều kiện:
+The condition `stock[A]>=0` is a **local** invariant of a single warehouse record. The condition:
 
 \[
-\sum_{k\in warehouses} stock[k]=\text{một tổng đã định}
+\sum_{k\in warehouses} stock[k]=\text{a fixed constant total}
 \]
 
-là bất biến **toàn cục** trong phạm vi những thao tác **chỉ chuyển giữa kho**. Nó không thể giữ nguyên khi hệ thống cho phép **nhập thêm hàng, bán hàng hoặc hủy hàng**. Với hệ thống thật, nên mô hình hóa cả các luồng nhập/xuất hoặc sổ biến động, thay vì cố áp đặt tổng tồn kho bất biến trong mọi nghiệp vụ.
+is a **global** invariant scoped to operations that **only transfer between warehouses**. It cannot hold once the system supports **receiving new stock, selling items, or write-offs**. In real systems, model inbound/outbound flows or a ledger of stock movements rather than trying to force a constant total inventory across all business operations.
 
-## 10. Tại sao kiểm tra trước rồi cập nhật sau có thể sai?
+## 10. Why Check-Then-Update Can Fail
 
-Xét một kho đang có **5** sản phẩm; hai yêu cầu đồng thời cùng đặt **4** sản phẩm.
+Consider a warehouse currently holding **5** items; two concurrent requests both order **4** items.
 
 ~~~text
-Thời điểm       Yêu cầu A                 Yêu cầu B
+Time            Request A                 Request B
 ----------      --------------------      --------------------
-1               Đọc tồn kho = 5
-2                                         Đọc tồn kho = 5
-3               Kiểm tra 5 >= 4: đạt
-4                                         Kiểm tra 5 >= 4: đạt
-5               Trừ 4; ghi kết quả
-6                                         Trừ 4; ghi kết quả
+1               Read stock = 5
+2                                         Read stock = 5
+3               Check 5 >= 4: pass
+4                                         Check 5 >= 4: pass
+5               Subtract 4; write result
+6                                         Subtract 4; write result
 ~~~
 
-Tùy cách ghi, ta có thể gặp:
+Depending on how writes happen, we can encounter:
 
-- **Lost update:** cả hai cùng ghi giá trị 1; hệ thống ghi nhận hai giao dịch đặt hàng nhưng tồn kho chỉ giảm một lần.
-- **Oversell/tồn âm:** cả hai lần trừ được áp dụng nối tiếp dựa trên những điều kiện kiểm tra cũ, khiến kết quả không thỏa bất biến.
+- **Lost update:** both write value 1; the system records two orders yet stock decreased only once.
+- **Oversell / negative stock:** both subtractions execute sequentially based on stale check conditions, leaving a result violating the invariant.
 
-Việc dùng `if stock >= quantity` ở ứng dụng **không đủ** nếu đọc và cập nhật không được bảo vệ như một thao tác nhất quán.
+Writing `if stock >= quantity` in application code **is insufficient** if reading and updating are not protected as one consistent operation.
 
-### 10.1. Cập nhật có điều kiện trong cơ sở dữ liệu
+### 10.1. Conditional Update in the Database
 
-Một cách tiếp cận là đưa **điều kiện và phép trừ** vào cùng một thao tác cập nhật có điều kiện:
+One approach puts **the condition and the subtraction** into a single conditional update operation:
 
 ~~~sql
 UPDATE inventory
@@ -538,33 +538,33 @@ WHERE sku = :sku
   AND quantity >= :requested;
 ~~~
 
-Trong hợp đồng ứng dụng:
+In the application contract:
 
-- `:requested` phải là số nguyên **dương**, được xác thực trước khi chạy.
-- `sku` phải xác định đúng một bản ghi theo khóa.
-- Chỉ xem cập nhật thành công nếu số hàng được sửa là **1** (theo ngữ nghĩa hàng bị ảnh hưởng của hệ quản trị đang dùng).
-- Nếu không sửa được hàng nào, xử lý là **không tồn tại SKU hoặc không đủ tồn**, theo quy tắc API đã định.
+- `:requested` must be a **positive** integer, validated before running.
+- `sku` must identify a single record by key.
+- Treat the update as successful only if affected row count is **1** (per the row-count semantics of the DBMS in use).
+- If zero rows were modified, treat it as **SKU does not exist or insufficient stock**, per the defined API rules.
 
-Một câu `UPDATE` có điều kiện là công cụ quan trọng để tránh tách “kiểm tra” và “ghi” thành hai quyết định dựa trên dữ liệu cũ. Nhưng nếu thao tác còn phải **tạo bản ghi đơn hàng, giữ chỗ hoặc cập nhật kho khác**, các cập nhật liên quan phải được điều phối trong một giao dịch có bảo đảm phù hợp.
+A conditional `UPDATE` is an important tool for avoiding splitting "check" and "write" into two decisions based on stale data. However, if the operation must also **insert an order record, create a reservation, or update another warehouse**, all related updates must be coordinated inside a transaction with appropriate guarantees.
 
-### 10.2. Khi cần bảo vệ quan hệ giữa nhiều bản ghi
+### 10.2. When Relationships Across Multiple Records Must Be Protected
 
-Ví dụ chuyển \(q\) sản phẩm từ kho A sang B:
+Example transferring \(q\) items from warehouse A to B:
 
 ~~~text
 BEGIN TRANSACTION
-  Kiểm tra và trừ q khỏi kho A (có điều kiện)
-  Nếu không đủ: ROLLBACK
-  Cộng q vào kho B
-  Nếu bước hai thất bại: ROLLBACK
+  Check and subtract q from warehouse A (conditionally)
+  If insufficient: ROLLBACK
+  Add q to warehouse B
+  If step two fails: ROLLBACK
 COMMIT
 ~~~
 
-Đây là **mô tả thuật toán giao dịch**, không phải mã SQL đầy đủ cho mọi hệ quản trị. Để hiện thực chính xác cần xem **khóa, mức cách ly, xử lý deadlock, chính sách thử lại, khóa duy nhất, hàng đợi thao tác và quy tắc lỗi** của hệ cụ thể.
+This is a **transaction algorithm description**, not complete SQL for every DBMS. Implementing it accurately requires accounting for **locks, isolation levels, deadlock handling, retry policies, unique keys, operation queues, and error rules** of the specific system.
 
-## 11. Ràng buộc CSDL: bất biến nào có thể đưa xuống tầng lưu trữ?
+## 11. Database Constraints: Which Invariants Can Move Down to Storage?
 
-CSDL quan hệ cung cấp nhiều ràng buộc để bảo vệ dữ liệu kể cả khi có nhiều ứng dụng cùng ghi.
+Relational databases provide many constraints to protect data even when multiple applications write concurrently.
 
 ~~~sql
 CREATE TABLE products (
@@ -593,42 +593,42 @@ CREATE TABLE order_lines (
 );
 ~~~
 
-Ý nghĩa:
+Meanings:
 
-- `PRIMARY KEY` ngăn hai bản ghi có cùng khóa theo ngữ nghĩa của hệ quản trị.
-- `NOT NULL` loại giá trị null ở các trường bắt buộc.
-- `CHECK` bảo vệ điều kiện trên giá trị của một hàng.
-- `FOREIGN KEY` bảo vệ quan hệ tham chiếu giữa bản ghi.
-- Khóa ghép `(order_id, sku)` buộc mỗi SKU xuất hiện tối đa một lần trong một đơn, theo mô hình đã chọn.
+- `PRIMARY KEY` prevents two records from sharing the same key per DBMS semantics.
+- `NOT NULL` rejects null values on required fields.
+- `CHECK` protects value conditions on a single row.
+- `FOREIGN KEY` protects referential relationships between records.
+- Composite key `(order_id, sku)` enforces at most one occurrence of each SKU per order, under the chosen model.
 
-**Phạm vi ví dụ:** phần DDL này chỉ minh họa một số quy tắc; chưa tạo bảng `orders` hoặc khóa ngoại `order_id`, chưa định nghĩa thuế, tiền tệ hay toàn bộ ràng buộc nghiệp vụ. Nếu dùng trong sản phẩm, phải bổ sung lược đồ và cơ chế migration phù hợp.
+**Example scope:** this DDL only illustrates selected rules; it omits creating an `orders` table or `order_id` foreign key, and does not define taxes, currencies, or full business constraints. In production, add the remaining schema and appropriate migration mechanisms.
 
-### 11.1. Hai chi tiết SQL dễ bị bỏ qua
+### 11.1. Two Easy-to-Miss SQL Details
 
-**Thứ nhất, `CHECK` không luôn thay `NOT NULL`.** Trong logic ba giá trị của SQL, biểu thức kiểm tra cho kết quả **UNKNOWN** do `NULL` thường không bị xem là thất bại của `CHECK`. Vì thế, trường số lượng cần `NOT NULL` **và** `CHECK (quantity >= 0)` nếu muốn loại cả NULL và số âm.
+**First, `CHECK` does not always replace `NOT NULL`.** Under SQL three-valued logic, a check expression evaluating to **UNKNOWN** due to `NULL` is generally not treated as failing `CHECK`. Therefore, a quantity column needs both `NOT NULL` **and** `CHECK (quantity >= 0)` if both NULL and negative numbers must be rejected.
 
-**Thứ hai, ràng buộc chỉ bảo vệ điều nó phát biểu.** `FOREIGN KEY (sku)` chứng minh sản phẩm được tham chiếu tồn tại theo ngữ nghĩa của CSDL; không chứng minh sản phẩm đang bán, kho đủ hàng, khách được phép mua hay tổng tiền phù hợp.
+**Second, a constraint only enforces what it states.** `FOREIGN KEY (sku)` proves the referenced product exists per database semantics; it does not prove the product is active for sale, stock is sufficient, the customer is authorized to buy, or the total amount is valid.
 
-### 11.2. Quy tắc xuyên nhiều hàng khó hơn ràng buộc từng hàng
+### 11.2. Cross-Row Rules Are Harder Than Per-Row Constraints
 
-Ràng buộc:
+The constraint:
 
 \[
-\text{order.total}=\sum_{\text{dòng thuộc order}}\text{line.subtotal}
+\text{order.total}=\sum_{\text{lines of order}}\text{line.subtotal}
 \]
 
-liên quan đến **nhiều hàng**. Thường không thể bảo vệ đầy đủ chỉ bằng một `CHECK` đơn giản trên mỗi hàng. Có thể lựa chọn:
+involves **multiple rows**. It generally cannot be protected fully by a simple per-row `CHECK`. Options include:
 
-- **Không lưu tổng riêng**, tính tổng từ các dòng khi cần.
-- **Dùng logic giao dịch** để cập nhật tổng và dòng đồng thời.
-- **Dùng trigger hoặc cơ chế CSDL** phù hợp, với kiểm soát đồng thời và thử nghiệm cẩn thận.
-- **Lưu tổng đã chốt như dữ liệu lịch sử** và quy định không sửa dòng sau khi chốt, hoặc ghi bút toán điều chỉnh thay vì sửa quá khứ.
+- **Do not store a separate total**, computing it from lines when needed.
+- **Use transaction logic** to update total and lines together.
+- **Use triggers or DBMS mechanisms** appropriately, with concurrency control and careful testing.
+- **Store the finalized total as historical data** and forbid editing lines after finalization, or record adjustment entries rather than mutating the past.
 
-Lựa chọn phụ thuộc vào yêu cầu truy vấn, tính bất biến lịch sử và đặc điểm hệ quản trị. Không có một giải pháp duy nhất cho mọi mô hình dữ liệu.
+The choice depends on query requirements, historical immutability, and DBMS characteristics. There is no single solution for every data model.
 
-## 12. Dữ liệu dùng chung, aliasing và quyền sở hữu
+## 12. Shared Data, Aliasing, and Ownership
 
-Một đối tượng có thể được tham chiếu ở nhiều nơi. Nếu một thành phần sửa nó, thành phần khác có thể quan sát trạng thái không còn thỏa những giả định trước đó.
+An object can be referenced in multiple places. If one component mutates it, another component can observe state that no longer satisfies prior assumptions.
 
 ~~~python
 original = {"sku": "BOOK-001", "quantity": 5}
@@ -638,9 +638,9 @@ alias["quantity"] = -3
 assert original["quantity"] == -3
 ~~~
 
-`alias` không tạo bản sao; nó chỉ là **một tên khác của cùng dict**. Nếu một dịch vụ cho đối tác giữ tham chiếu trực tiếp tới cấu trúc nội bộ, đối tác có thể sửa dữ liệu mà không đi qua thao tác kiểm tra bất biến.
+`alias` does not make a copy; it is just **another name for the same dict**. If a service hands a partner a direct reference to an internal structure, the partner can modify data without passing through invariant-checking operations.
 
-### 12.1. Sao chép nông không đồng nghĩa độc lập hoàn toàn
+### 12.1. Shallow Copy Does Not Equal Full Independence
 
 ~~~python
 order_data = {"lines": [{"sku": "BOOK-001", "quantity": 2}]}
@@ -650,11 +650,11 @@ copy_data["lines"][0]["quantity"] = -1
 assert order_data["lines"][0]["quantity"] == -1
 ~~~
 
-`dict.copy()` tạo dict ngoài mới nhưng **giữ tham chiếu tới danh sách `lines` cũ**. Muốn cách ly hoàn toàn những phần tử có thể sửa, cần một thiết kế sao chép sâu, đối tượng bất biến hoặc quy tắc quyền sở hữu. Sao chép sâu cũng phải được xem xét về chi phí và ý nghĩa với đối tượng kết nối/tài nguyên.
+`dict.copy()` creates a new outer dict yet **keeps references to the old `lines` list**. To completely isolate mutable elements, design a deep copy, immutable objects, or clear ownership rules. Deep copy must also be evaluated for cost and semantics on connection/resource objects.
 
-### 12.2. Đóng gói thao tác thay vì mở đường sửa tùy ý
+### 12.2. Encapsulate Operations Instead of Exposing Arbitrary Mutation
 
-Một API tốt có thể cho phép:
+A well-designed API can expose:
 
 ~~~text
 increase_quantity(sku, delta)
@@ -662,19 +662,19 @@ reserve_stock(sku, requested)
 release_reservation(reservation_id)
 ~~~
 
-thay vì cho mọi nơi ghi trực tiếp:
+instead of letting every caller write directly:
 
 ~~~text
 inventory[sku].quantity = some_value
 ~~~
 
-Các thao tác có tên gọi nghiệp vụ giúp kiểm tra **điều kiện trước**, cập nhật **đúng phạm vi** và đưa ra **bảo đảm sau**. Nhưng nếu vẫn còn một đường ghi CSDL trực tiếp không bị kiểm soát, bất biến có thể bị phá từ đường đó; cần nhất quán về quyền truy cập và cơ chế bảo vệ dữ liệu.
+Business-named operations check **preconditions**, update **the exact intended scope**, and provide **post-guarantees**. Yet if an uncontrolled direct database write path still exists, invariants can be broken through that path; access permissions and data-protection mechanisms must be consistent.
 
-## 13. Bất biến theo vòng đời: máy trạng thái đơn hàng
+## 13. Lifecycle Invariants: Order State Machine
 
-Nhiều điều kiện không chỉ phụ thuộc vào các giá trị hiện tại mà còn phụ thuộc **lịch sử chuyển trạng thái**.
+Many conditions depend not only on current values, but also on **state-transition history**.
 
-Ví dụ quy tắc đơn hàng:
+Example order rules:
 
 ~~~text
 DRAFT ───────→ PLACED ───────→ PAID ───────→ FULFILLED
@@ -684,117 +684,117 @@ DRAFT ───────→ PLACED ───────→ PAID ────
                                      └─→ REFUNDED
 ~~~
 
-Đây là **một thiết kế minh họa**, không phải luồng chuẩn cho mọi hệ thống thương mại điện tử.
+This is an **illustrative design**, not a standard flow for every e-commerce system.
 
-Có thể nêu bất biến hoặc quy tắc chuyển:
+We can state invariants or transition rules:
 
-- Một đơn ở trạng thái `PAID` phải có bằng chứng thanh toán thành công theo hệ thống thanh toán đã tích hợp.
-- Đơn `FULFILLED` không được quay về `DRAFT` bằng một cập nhật trạng thái tùy ý.
-- Một giao dịch hoàn tiền phải có **định danh và số tiền hợp lệ**, tránh hoàn tiền nhiều lần cho cùng yêu cầu.
+- An order in state `PAID` must have proof of successful payment from the integrated payment system.
+- A `FULFILLED` order must not revert to `DRAFT` via an arbitrary status update.
+- A refund transaction must have a **valid identifier and amount**, avoiding multiple refunds for the same request.
 
-### 13.1. Bất biến trạng thái khác luật chuyển trạng thái
+### 13.1. State Invariants Differ from Transition Rules
 
-Điều kiện “đơn ở trạng thái `PAID` có mã giao dịch thanh toán” là **ràng buộc trên trạng thái hiện tại**.
+"An order in state `PAID` has a payment transaction ID" is a **constraint on the current state**.
 
-Điều kiện “không chuyển trực tiếp từ `FULFILLED` về `DRAFT`” là **ràng buộc trên cặp trạng thái trước–sau**. Nó không thể được chứng minh chỉ từ một bản ghi trạng thái cuối nếu không biết trạng thái trước hoặc lịch sử chuyển.
+"Never transition directly from `FULFILLED` to `DRAFT`" is a **constraint on a before-after state pair**. It cannot be proven from a final state record alone without knowing the prior state or transition history.
 
-Nếu quy tắc cần phụ thuộc lịch sử, có thể phải sử dụng **nhật ký sự kiện, bản ghi giao dịch hoặc máy trạng thái có kiểm soát chuyển**.
+If rules must depend on history, an **event log, transaction records, or a transition-controlled state machine** may be required.
 
-### 13.2. Bất biến lịch sử và dữ liệu thời gian
+### 13.2. Historical Invariants and Temporal Data
 
-Một đơn đã chốt có thể cần giữ nguyên **đơn giá tại thời điểm mua**, ngay cả khi giá sản phẩm trong danh mục thay đổi sau đó. Nếu chỉ truy xuất giá hiện tại từ bảng sản phẩm, tổng tiền lịch sử có thể bị thay đổi theo thời gian.
+A finalized order may need to preserve **unit prices at purchase time**, even when catalog prices change later. Querying only the current price from the products table can cause historical totals to change over time.
 
-Mô hình thường lưu một **bản chụp đơn giá trên dòng đơn hàng**, cùng loại tiền và quy tắc thuế áp dụng ở thời điểm chốt. Trách nhiệm bất biến “hóa đơn lịch sử không tự đổi” nằm ở mô hình nghiệp vụ và đường cập nhật, không chỉ ở phép cộng tổng tiền.
+Models typically store a **unit-price snapshot on the order line**, along with currency and tax rules in effect at finalization. The responsibility for the invariant "historical invoices do not silently change" sits in the domain model and update paths, not merely in summing line totals.
 
-## 14. Bất biến và đồng thời: tình huống nào cần cách ly?
+## 14. Invariants and Concurrency: When Is Isolation Required?
 
-Trong chương trình tuần tự, ta có thể chứng minh:
+In sequential programs, we can prove:
 
 \[
 I(S_t)\land Pre\Longrightarrow I(S_{t+1}).
 \]
 
-Trong hệ nhiều luồng hoặc nhiều tiến trình, một thao tác có thể bị **xen kẽ** với thao tác khác. Nếu hai thao tác đều đọc cùng một trạng thái cũ và cập nhật độc lập, lập luận “mỗi thao tác đúng khi chạy riêng” chưa chứng minh kết quả hợp lệ dưới mọi lịch xen kẽ.
+In multi-threaded or multi-process systems, an operation can be **interleaved** with another. If two operations both read the same stale state and update independently, proving "each operation is correct when run alone" does not prove valid outcomes under all interleavings.
 
-### 14.1. Lỗi write skew
+### 14.1. Write Skew Bug
 
-Giả sử quy tắc hệ thống là **phải luôn có ít nhất một nhân viên trực**. Hai nhân viên A, B đều đang trực. Hai giao dịch:
+Suppose a system rule requires **at least one staff member on duty at all times**. Two staff members A and B are both on duty. Two transactions:
 
-1. Giao dịch 1 kiểm tra B đang trực, nên cho A nghỉ.
-2. Giao dịch 2 kiểm tra A đang trực, nên cho B nghỉ.
-3. Mỗi giao dịch cập nhật **một bản ghi khác nhau**.
+1. Transaction 1 checks B is on duty, so it lets A go off duty.
+2. Transaction 2 checks A is on duty, so it lets B go off duty.
+3. Each transaction updates **a different record**.
 
-Nếu cơ chế cách ly cho phép cả hai giao dịch cùng commit từ các snapshot cũ, kết quả có thể là **không còn ai trực**, vi phạm bất biến toàn cục. Mỗi bản ghi riêng vẫn có giá trị hợp lệ.
+If isolation permits both transactions to commit from stale snapshots, the result can be **nobody on duty**, violating the global invariant. Each individual record remains valid on its own.
 
-Do đó, `CHECK (on_duty IN (...))` ở từng hàng không đủ bảo vệ quy tắc “ít nhất một người trực”. Cần cơ chế đồng thời hoặc cách tổ chức dữ liệu/giao dịch bảo đảm quan hệ toàn cục trong môi trường thực tế, ví dụ dùng mức cách ly thích hợp, khóa phối hợp, hoặc chuyển bài toán về cập nhật có điều kiện trên một bản ghi sở hữu chung.
+Thus, row-level `CHECK (on_duty IN (...))` cannot protect "at least one person on duty". A concurrency mechanism or data/transaction organization that guarantees the global relation in practice is needed—such as an appropriate isolation level, coordinated locking, or turning the problem into a conditional update on a shared-ownership record.
 
-### 14.2. Bất biến đòi hỏi “cửa sổ nhất quán”
+### 14.2. Invariants Requiring a "Consistency Window"
 
-Một bản ghi A đúng lúc \(t_1\), bản ghi B đúng lúc \(t_2\) **không chứng minh** quan hệ giữa A và B đúng tại một thời điểm chung. Muốn kiểm tra ràng buộc liên bảng, cần snapshot hoặc giao dịch có **ngữ nghĩa nhất quán** đủ mạnh cho bất biến đó.
+Record A being valid at \(t_1\) and record B being valid at \(t_2\) **do not prove** the relationship between A and B holds at a common point in time. Checking cross-table constraints requires a snapshot or transaction with **consistency semantics** strong enough for that invariant.
 
-Không nên hứa “đọc có transaction thì sẽ thấy mọi bảng khớp nhau” nếu chưa xác định mức cách ly và cơ chế đọc/ghi của hệ quản trị đang dùng.
+Never promise "reading inside a transaction guarantees seeing every table match" without checking the isolation level and read/write mechanisms of the DBMS in use.
 
-## 15. Bất biến cục bộ và tính nhất quán cuối cùng trong hệ phân tán
+## 15. Local Invariants and Eventual Consistency in Distributed Systems
 
-Nếu dữ liệu nằm trên nhiều dịch vụ hoặc nhiều cơ sở dữ liệu, không phải lúc nào cũng có một giao dịch nguyên tử bao trùm tất cả.
+When data spans multiple services or databases, a single atomic transaction covering everything is not always available.
 
-Ví dụ:
+Example:
 
 ~~~text
-Order Service ── phát sự kiện ──→ Inventory Service
+Order Service ── emit event ──→ Inventory Service
        │                              │
-    tạo đơn                       giữ tồn kho
+   create order                 reserve stock
        │                              │
-       └──────── trạng thái được đồng bộ dần ────────┘
+       └──────── state converges gradually ───────┘
 ~~~
 
-Một dịch vụ có thể đã ghi đơn nhưng dịch vụ kho **chưa xử lý sự kiện**. Nếu yêu cầu sản phẩm cho phép **nhất quán cuối cùng** (*eventual consistency*), hợp đồng phải nêu các trạng thái như `PENDING_RESERVATION`, `RESERVED`, `REJECTED` và cách xử lý lỗi.
+One service may have saved an order while the inventory service **has not yet processed the event**. If product requirements allow **eventual consistency**, the contract must specify states like `PENDING_RESERVATION`, `RESERVED`, `REJECTED`, and failure-handling behavior.
 
-### 15.1. Không giả vờ có bất biến tức thời khi hệ thống chỉ cam kết cuối cùng
+### 15.1. Do Not Pretend to Have Instant Invariants When Only Eventual Consistency Is Promised
 
-Một ràng buộc:
+A constraint:
 
-> “Mọi đơn ở trạng thái `CONFIRMED` đều đã được giữ hàng thành công”
+> "Every order in state `CONFIRMED` has successfully reserved stock"
 
-có thể được bảo vệ bằng cách **chỉ chuyển sang `CONFIRMED` khi đã nhận bằng chứng giữ hàng**. Trước đó, đơn ở trạng thái chờ. Cách mô hình hóa trạng thái làm cho bất biến **cục bộ có ý nghĩa** ngay cả khi các dịch vụ hoàn thành ở những thời điểm khác nhau.
+can be protected by **transitioning to `CONFIRMED` only after receiving proof of reservation**. Before that, the order remains in a pending state. Modeling states this way keeps the invariant **locally meaningful** even when services finish at different times.
 
-Nếu hệ thống chỉ cam kết một phép đối soát sẽ sửa dữ liệu sau, không nên khẳng định “dữ liệu liên dịch vụ luôn khớp tại mọi thời điểm”.
+If a system only promises a reconciliation job will fix discrepancies later, do not claim "cross-service data always matches at every instant".
 
-### 15.2. Thử lại và xử lý trùng
+### 15.2. Retries and Deduplication
 
-Sự kiện mạng có thể được gửi lại; một hành động giữ hàng bị xử lý hai lần có thể trừ tồn kho hai lần. Cần hợp đồng về **idempotency**, ví dụ mỗi `reservation_id` chỉ được áp dụng một lần tại dịch vụ sở hữu kho.
+Network events can be redelivered; a stock-reservation action processed twice can subtract stock twice. An **idempotency** contract is needed—for instance, each `reservation_id` is applied at most once at the inventory-owning service.
 
-Nhưng gắn một ID vào thông điệp **chưa đủ** nếu dịch vụ không lưu và kiểm tra ID bằng thao tác nhất quán với cập nhật tồn kho. Phần bảo vệ chống trùng phải được thiết kế ở **nơi có quyền thay đổi trạng thái**.
+Yet attaching an ID to a message **is not enough** if the service does not store and check that ID atomically alongside the inventory update. Deduplication protection must be designed at **the component authorized to mutate state**.
 
-### 15.3. Bù trừ không phải quay ngược thời gian
+### 15.3. Compensation Is Not Turning Back Time
 
-Trong mô hình *saga*, một bước thất bại có thể kích hoạt **hành động bù trừ**: ví dụ hủy đặt hàng hoặc trả lại phần giữ kho. Hành động bù là **một thao tác nghiệp vụ mới** và cũng có thể thất bại, bị thử lại hoặc cần kiểm soát đồng thời. Không nên xem nó đồng nhất với rollback ACID tức thời qua nhiều cơ sở dữ liệu độc lập.
+In the *saga* pattern, a failed step can trigger a **compensating action**: such as canceling an order or releasing a reservation. A compensation is a **new business operation** and can itself fail, be retried, or require concurrency control. Do not treat it as identical to an instant ACID rollback across independent databases.
 
-## 16. Kiểm thử bất biến: từ ca biên đến kiểm thử theo tính chất
+## 16. Testing Invariants: From Boundary Cases to Property-Based Testing
 
-Một bất biến có thể được kiểm tra sau **mọi thao tác công khai** trên một đối tượng trong môi trường thử nghiệm.
+An invariant can be verified after **every public operation** on an object in a test environment.
 
-### 16.1. Ca kiểm thử có hệ thống
+### 16.1. Systematic Test Cases
 
-Với `OrderLine`:
+For `OrderLine`:
 
-| Ca | Đầu vào | Kỳ vọng |
+| Case | Input | Expectation |
 |---|---|---|
-| Hợp lệ | `("A", 2, 100)` | Tạo thành công, subtotal = 200 |
-| Số lượng 0 | `("A", 0, 100)` | Từ chối |
-| Số lượng âm | `("A", -1, 100)` | Từ chối |
-| Giá âm | `("A", 2, -100)` | Từ chối |
-| SKU rỗng | `("", 2, 100)` | Từ chối |
-| Sai kiểu | `("A", True, 100)` | Từ chối theo hợp đồng nghiêm ngặt |
+| Valid | `("A", 2, 100)` | Succeeds, subtotal = 200 |
+| Zero quantity | `("A", 0, 100)` | Rejected |
+| Negative quantity | `("A", -1, 100)` | Rejected |
+| Negative price | `("A", 2, -100)` | Rejected |
+| Empty SKU | `("", 2, 100)` | Rejected |
+| Wrong type | `("A", True, 100)` | Rejected per strict contract |
 
-Với `Order`:
+For `Order`:
 
-- Tuple rỗng bị từ chối.
-- Hai dòng có cùng SKU bị từ chối.
-- Tổng tiền bằng tổng các subtotal.
-- Sau `change_quantity`, đối tượng cũ không đổi, đối tượng mới hợp lệ.
+- Empty tuple is rejected.
+- Two lines with the same SKU are rejected.
+- Total equals sum of subtotals.
+- After `change_quantity`, old object is unchanged, new object is valid.
 
-### 16.2. Ví dụ kiểm thử bằng Python
+### 16.2. Python Test Example
 
 ~~~python
 def test_order_invariants():
@@ -823,66 +823,66 @@ def test_order_invariants():
         raise AssertionError("duplicate SKU should be rejected")
 ~~~
 
-Đây là **mã minh họa** đặt cùng các lớp và hàm ở trên, không phải kết quả chạy kiểm thử trong quá trình biên soạn bài.
+This is **illustrative code** intended alongside the classes and functions above, not test output run during lesson authoring.
 
-### 16.3. Kiểm thử theo tính chất (*property-based testing*)
+### 16.3. Property-Based Testing
 
-Thay vì chỉ kiểm tra vài giá trị cụ thể, ta có thể phát biểu tính chất cho mọi đầu vào hợp lệ:
+Instead of checking only a few concrete values, we can state properties for all valid inputs:
 
-> Với mọi trạng thái `stocks` có số lượng không âm, mọi cặp kho khác nhau tồn tại và mọi `q` thỏa \(0<q\le stocks[source]\), sau `transfer_stock`, mọi số lượng vẫn không âm, tổng không đổi và trạng thái đầu vào không bị sửa.
+> For every `stocks` state with non-negative quantities, every pair of distinct existing warehouses, and every `q` satisfying \(0<q\le stocks[source]\), after `transfer_stock`, all quantities remain non-negative, the sum is unchanged, and the input state is not mutated.
 
-Một framework kiểm thử có thể sinh nhiều `stocks`, `source`, `destination`, `q` rồi kiểm tra những tính chất này. Những ca được sinh tự động cung cấp **bằng chứng thực nghiệm rộng hơn** ví dụ thủ công, nhưng chưa phải chứng minh toán học trên **mọi** trạng thái có thể xảy ra.
+A testing framework can generate many `stocks`, `source`, `destination`, and `q` values and verify these properties. Automatically generated cases provide **broader empirical evidence** than manual examples, yet are still not mathematical proofs over **every** possible state.
 
-### 16.4. Kiểm thử đồng thời
+### 16.4. Concurrency Testing
 
-Để kiểm tra bất biến tồn kho, cần thử các lịch thực thi có nhiều yêu cầu cùng giữ hoặc chuyển hàng. Những ca này phải kiểm tra:
+To verify inventory invariants, test execution schedules with multiple concurrent reserve or transfer requests. These tests should check:
 
-- Có tồn âm hoặc cấp phát vượt tồn không?
-- Có mất cập nhật không?
-- Một yêu cầu gửi lại có bị thực hiện hai lần không?
-- Nếu bước giữa thất bại, transaction có rollback đúng không?
-- Khi đọc giữa các giao dịch, người dùng có quan sát trạng thái hợp lệ theo hợp đồng không?
+- Does negative stock or overselling occur?
+- Are updates lost?
+- Is a retried request applied twice?
+- If an intermediate step fails, does the transaction roll back properly?
+- When reading across transactions, do users observe valid states per contract?
 
-Kiểm thử thông thường khó bao phủ **mọi lịch xen kẽ**. Với yêu cầu nghiêm ngặt, cần kết hợp phân tích thiết kế đồng thời, ràng buộc CSDL và phương pháp kiểm chứng phù hợp.
+Ordinary testing struggles to cover **every interleaving**. For strict requirements, combine concurrency design analysis, DB constraints, and appropriate verification methods.
 
-## 17. Di trú dữ liệu và thay đổi hợp đồng theo thời gian
+## 17. Data Migration and Contract Evolution Over Time
 
-Bất biến không đứng yên mãi: sản phẩm có thể thay đổi yêu cầu. Ví dụ từ “một đơn không được có SKU trùng” sang “cho phép nhiều dòng cùng SKU nhưng khác đợt giao hàng”.
+Invariants do not stay static forever: products change requirements. For example, from "an order cannot have duplicate SKUs" to "allow multiple lines with the same SKU for different delivery batches".
 
-Nếu đổi quy tắc:
+When changing a rule:
 
-1. Xác định **bất biến cũ** và **bất biến mới**.
-2. Kiểm tra dữ liệu hiện có có hợp lệ theo bất biến mới không.
-3. Thiết kế chuyển đổi/migration khi cần.
-4. Điều chỉnh API, validation, lớp miền, ràng buộc CSDL và các thao tác cập nhật.
-5. Xem xét thứ tự triển khai khi phiên bản cũ và mới cùng chạy.
-6. Kiểm tra đường đọc/ghi cũ có thể tạo dữ liệu phá quy tắc mới không.
+1. Identify **the old invariant** and **the new invariant**.
+2. Check whether existing data satisfies the new invariant.
+3. Design transformations/migrations when needed.
+4. Update APIs, validation, domain layer, DB constraints, and update operations.
+5. Consider deployment order when old and new versions run concurrently.
+6. Check whether old read/write paths could produce data violating the new rule.
 
-### 17.1. Mở rộng miền và thu hẹp miền
+### 17.1. Tightening and Widening Domains
 
-Nếu quy tắc mới **nghiêm hơn**, dữ liệu cũ có thể bị coi là không hợp lệ. Ví dụ thêm `NOT NULL` vào trường trước đây được phép null: cần xử lý các bản ghi hiện có trước khi áp dụng ràng buộc.
+If a new rule is **stricter**, legacy data may become invalid. For example, adding `NOT NULL` to a previously nullable column requires handling existing records before applying the constraint.
 
-Nếu quy tắc mới **rộng hơn**, một phiên bản dịch vụ cũ có thể không biết xử lý giá trị mới. Ví dụ, API trạng thái đơn bổ sung `PARTIALLY_REFUNDED` nhưng các client cũ chỉ biết `PAID` và `REFUNDED`; cần chiến lược tương thích và xử lý giá trị không biết.
+If a new rule is **wider**, older service versions may not know how to handle new values. For instance, an order-status API adds `PARTIALLY_REFUNDED` while old clients only recognize `PAID` and `REFUNDED`; a compatibility and unknown-value strategy is needed.
 
-### 17.2. Dữ liệu lịch sử có thể cần giữ nguyên
+### 17.2. Historical Data May Need to Remain Unchanged
 
-Một thay đổi giá sản phẩm hôm nay không được tự làm thay đổi giá trên hóa đơn đã phát hành hôm trước nếu hợp đồng quy định hóa đơn là bản ghi lịch sử. Bởi vậy, nên phân biệt **thông tin tham chiếu hiện tại** với **giá trị đã chốt tại thời điểm giao dịch**.
+A product price change today must not automatically alter prices on an invoice issued yesterday if the contract treats invoices as historical records. Therefore, distinguish **current reference data** from **values finalized at transaction time**.
 
-## 18. Bất biến, bảo mật và độ tin cậy
+## 18. Invariants, Security, and Reliability
 
-Dữ liệu “hợp lệ” theo hình dạng không đồng nghĩa “được phép sử dụng”. Một yêu cầu có `quantity=3`, `sku` tồn tại, JSON đúng dạng vẫn có thể đến từ người **không được quyền** đặt hàng.
+Data that is "valid" in shape does not mean "authorized for use". A request with `quantity=3`, an existing `sku`, and well-formed JSON can still come from someone **not authorized** to place an order.
 
-### 18.1. Phân biệt tính hợp lệ và quyền hạn
+### 18.1. Distinguishing Validity and Authorization
 
-- **Validation:** dữ liệu có đúng kiểu/miền/quy tắc không?
-- **Authentication:** bên gọi là ai theo cơ chế xác thực?
-- **Authorization:** bên gọi có được phép thực hiện thao tác trên tài nguyên cụ thể không?
+- **Validation:** does data satisfy types, domains, and rules?
+- **Authentication:** who is the caller according to the authentication mechanism?
+- **Authorization:** is the caller permitted to perform the operation on the specific resource?
 
-Một hệ thống phải làm rõ cả ba. Không nên dùng bất biến dữ liệu làm lý do bỏ kiểm soát quyền truy cập, hoặc ngược lại.
+A system must make all three explicit. Never use data invariants as an excuse to skip access-control checks, or vice versa.
 
-### 18.2. Không dùng dữ liệu không tin cậy để “chứng minh” tính hợp lệ
+### 18.2. Do Not Use Untrusted Data to "Prove" Validity
 
-Ví dụ client gửi:
+For example, a client sends:
 
 ~~~json
 {
@@ -892,144 +892,144 @@ Ví dụ client gửi:
 }
 ~~~
 
-Trường `stock_verified: true` từ client **không chứng minh** kho còn đủ hàng tại thời điểm server đặt chỗ. Phần tử sở hữu kho phải kiểm tra trên trạng thái được bảo vệ của nó. Tương tự, tổng tiền do client gửi không nên được tin như giá trị cuối nếu server cần áp dụng bảng giá, thuế, chính sách giảm giá có thẩm quyền.
+The client's `stock_verified: true` field **does not prove** the warehouse has enough stock when the server reserves it. The inventory-owning component must check against its protected state. Similarly, a client-supplied total should not be trusted as final if the server must apply authoritative price tables, taxes, and discount policies.
 
-### 18.3. Sự cố phần cứng và hỏng dữ liệu
+### 18.3. Hardware Failures and Data Corruption
 
-Một chứng minh rằng phép cập nhật **bảo toàn bất biến theo chương trình** dựa trên giả định rằng môi trường thực thi và lưu trữ hoạt động theo mô hình. Trong vận hành thực, còn cần cân nhắc sao lưu, kiểm tra toàn vẹn, phục hồi, giám sát lỗi và quản lý quyền truy cập. Không có bất biến ứng dụng nào tự bảo đảm dữ liệu an toàn trước mọi lỗi thiết bị hoặc mọi tác nhân độc hại.
+A proof that an update **preserves invariants in program logic** rests on the assumption that the runtime and storage behave according to the model. In real operations, also consider backups, integrity checks, recovery, error monitoring, and access management. No application invariant by itself keeps data safe against every hardware fault or malicious actor.
 
-## 19. Chi phí duy trì bất biến và đánh đổi thiết kế
+## 19. Cost of Maintaining Invariants and Design Trade-Offs
 
-Bảo vệ bất biến cũng có chi phí tính toán và vận hành:
+Protecting invariants carries computational and operational costs:
 
-| Cách bảo vệ | Chi phí/đánh đổi có thể có | Lợi ích |
+| Protection Approach | Potential Cost / Trade-Off | Benefit |
 |---|---|---|
-| Kiểm tra lúc tạo đối tượng | Tăng chi phí tạo và xử lý lỗi | Ngăn trạng thái sai xuất hiện từ constructor |
-| Không cho sửa trực tiếp | Có thể cần tạo bản mới | Giảm đường cập nhật không kiểm soát |
-| Tính tổng khi đọc | Phải duyệt các dòng | Tránh lệch tổng lưu dư thừa |
-| Lưu tổng có kiểm soát | Cần cập nhật nhất quán khi ghi | Truy vấn tổng nhanh hơn trong một số trường hợp |
-| Constraint CSDL | Tăng chi phí kiểm tra/duy trì chỉ mục | Chặn nhiều đường ghi không hợp lệ |
-| Giao dịch/khóa | Có thể tăng chờ đợi và tranh chấp | Bảo vệ cập nhật nhiều bước hoặc cạnh tranh |
-| Snapshot hoặc copy | Chi phí bộ nhớ và sao chép | Cách ly trạng thái trong lúc xử lý |
+| Validation at object creation | Increases construction and error-handling overhead | Prevents bad states from existing from the constructor onward |
+| Disallowing direct mutation | May require creating new versions | Reduces uncontrolled update paths |
+| Computing totals on read | Must traverse lines | Avoids stale redundant stored totals |
+| Storing controlled totals | Must update consistently on write | Faster total queries in some cases |
+| DB constraints | Increases checking and index maintenance overhead | Blocks many invalid write paths |
+| Transactions / locks | Can increase waiting and contention | Protects multi-step or competing updates |
+| Snapshots or copies | Memory and copying overhead | Isolates state during processing |
 
-Không nên loại bỏ kiểm tra quan trọng chỉ vì nó tốn chi phí. Thay vào đó:
+Never remove critical checks merely because they have a cost. Instead:
 
-1. Xác định **bất biến nào thực sự bắt buộc**.
-2. Chọn **ranh giới kiểm soát nhỏ nhất đủ bảo đảm** nó.
-3. Giảm dữ liệu dư thừa hoặc thiết kế kiểu dữ liệu khiến trạng thái sai **khó biểu diễn**.
-4. Đo chi phí trên khối lượng dữ liệu và mức đồng thời thực tế.
-5. Nếu tối ưu, chứng minh tối ưu không mở thêm đường phá bất biến.
+1. Identify **which invariants are truly mandatory**.
+2. Choose **the smallest control boundary sufficient to guarantee** them.
+3. Reduce redundant data or design types that make invalid states **hard to represent**.
+4. Measure costs on realistic data volumes and concurrency levels.
+5. When optimizing, verify the optimization does not open new paths to break invariants.
 
-## 20. Các ngộ nhận thường gặp
+## 20. Common Misconceptions
 
-| Ngộ nhận | Vì sao không đúng | Cách sửa |
+| Misconception | Why It Is Wrong | Fix |
 |---|---|---|
-| “Đúng kiểu là dữ liệu hợp lệ.” | Số âm vẫn có kiểu int | Thêm ràng buộc miền/quan hệ |
-| “Bất biến nghĩa là giá trị không đổi.” | Giá trị có thể thay đổi mà quan hệ vẫn đúng | Phát biểu điều kiện logic thay vì cố định biến |
-| “Kiểm tra ở UI là đủ.” | API, batch job, SQL trực tiếp vẫn có thể ghi | Kiểm tra tại ranh giới sở hữu và lưu trữ |
-| “`frozen=True` làm mọi thứ bất biến.” | Trường lồng nhau vẫn có thể sửa | Dùng dữ liệu con bất biến/đóng gói phù hợp |
-| “Copy dict là độc lập hoàn toàn.” | Copy nông chia sẻ đối tượng lồng nhau | Phân tích aliasing và sao chép |
-| “Đặt `CHECK >= 0` là tự loại NULL.” | `CHECK` với UNKNOWN có thể không thất bại | Kết hợp `NOT NULL` khi cần |
-| “Một transaction luôn giải mọi vấn đề đồng thời.” | Mức cách ly và đường ghi quyết định bảo đảm | Thiết kế ràng buộc và cơ chế cách ly cụ thể |
-| “Hai giao dịch riêng lẻ đúng thì chạy đồng thời cũng đúng.” | Có thể xảy ra lost update, write skew | Kiểm tra lịch xen kẽ và tính nguyên tử |
-| “Giao dịch phân tán giống một câu UPDATE.” | Nhiều dịch vụ có lỗi mạng và thời điểm riêng | Dùng trạng thái chờ, idempotency, bù trừ theo hợp đồng |
-| “Dữ liệu có trường verified=true là đã được xác minh.” | Trường có thể do client tự gửi | Kiểm chứng ở thành phần có thẩm quyền |
-| “Lưu total giúp luôn đúng và nhanh.” | Total có thể lệch khi một dòng đổi | Tính từ nguồn hoặc cập nhật giao dịch nhất quán |
-| “Hợp lệ hôm nay nghĩa là hợp lệ với mọi phiên bản.” | Lược đồ và quy tắc có thể đổi | Migration, phiên bản hóa và kiểm tra tương thích |
+| "Right type means valid data." | Negative numbers are still `int`s | Add domain and relational constraints |
+| "Invariant means value never changes." | Values can change while the relation stays true | State logical conditions rather than freezing variables |
+| "Checking in the UI is enough." | APIs, batch jobs, and direct SQL can still write | Validate at ownership and storage boundaries |
+| "`frozen=True` makes everything immutable." | Nested fields can still be mutated | Use immutable child data and proper encapsulation |
+| "Copying a dict gives complete independence." | Shallow copy shares nested objects | Analyze aliasing and copying depth |
+| "Adding `CHECK >= 0` automatically blocks NULL." | `CHECK` with UNKNOWN may not fail | Combine with `NOT NULL` when needed |
+| "A transaction always solves all concurrency issues." | Isolation level and write paths dictate guarantees | Design concrete constraints and isolation mechanisms |
+| "Two individually correct transactions stay correct concurrently." | Lost updates and write skew can happen | Analyze interleavings and atomicity |
+| "Distributed transactions act like a single UPDATE." | Multiple services have independent failures and timing | Use pending states, idempotency, and contractual compensation |
+| "Data with `verified=true` is already verified." | The field could be forged by the client | Verify at the authoritative component |
+| "Storing `total` is always accurate and fast." | `total` can drift when a line changes | Derive from source or update transactionally |
+| "Valid today means valid for all versions." | Schemas and rules can change | Plan migrations, versioning, and compatibility tests |
 
-## 21. Quy trình thiết kế và bảo vệ bất biến
+## 21. Process for Designing and Protecting Invariants
 
-Khi tạo một cấu trúc dữ liệu hay chức năng mới, hãy làm theo trình tự:
+When creating a new data structure or feature, follow this sequence:
 
-**Bước 1 — Xác định nguồn sự thật.** Dữ liệu được sở hữu bởi đối tượng, bảng CSDL hay một dịch vụ? Có bao nhiêu đường ghi?
+**Step 1 — Identify the source of truth.** Is the data owned by an object, a DB table, or a service? How many write paths exist?
 
-**Bước 2 — Định nghĩa tập trạng thái hợp lệ.** Viết các điều kiện đơn trường, liên trường, duy nhất, tham chiếu và theo vòng đời.
+**Step 2 — Define the valid state set.** Write single-field, cross-field, uniqueness, referential, and lifecycle conditions.
 
-**Bước 3 — Ghi rõ mốc phải đúng.** Bất biến đúng sau constructor, sau phương thức công khai, sau commit hay ngay cả trong các trạng thái trung gian?
+**Step 3 — Specify checkpoints where it must hold.** Does the invariant hold after constructor, after public methods, after commit, or even during intermediate states?
 
-**Bước 4 — Liệt kê thao tác được phép.** Tạo, sửa, xóa, chuyển, đặt chỗ, hoàn tiền… Mỗi thao tác có tiền/hậu điều kiện nào?
+**Step 4 — List permitted operations.** Create, update, delete, transfer, reserve, refund, etc. What pre/postconditions does each operation have?
 
-**Bước 5 — Kiểm tra bảo toàn.** Với mọi thao tác \(F\), xem \(I(s)\land Pre_F\Rightarrow I(F(s))\) có đúng không; những thành phần nào được phép sửa?
+**Step 5 — Verify preservation.** For every operation \(F\), check whether \(I(s)\land Pre_F\Rightarrow I(F(s))\) holds; which parts are allowed to change?
 
-**Bước 6 — Bảo vệ các đường đồng thời.** Xem xét giao dịch, khóa, cập nhật có điều kiện, version check và cách ly đủ cho bất biến xuyên bản ghi.
+**Step 6 — Protect concurrent paths.** Consider transactions, locks, conditional updates, version checks, and sufficient isolation for cross-record invariants.
 
-**Bước 7 — Xác định đường lỗi.** Nếu thất bại ở giữa, dữ liệu có rollback, còn hợp lệ hay cần trạng thái chờ và phục hồi?
+**Step 7 — Define failure paths.** If something fails halfway, does data roll back, stay valid, or enter a pending state with recovery?
 
-**Bước 8 — Đưa ràng buộc xuống tầng thích hợp.** Constructor cho đối tượng; API cho dữ liệu không tin cậy; CSDL cho ràng buộc lưu trữ; máy trạng thái cho vòng đời.
+**Step 8 — Push constraints to appropriate layers.** Constructors for objects; APIs for untrusted data; DB for storage constraints; state machines for lifecycles.
 
-**Bước 9 — Kiểm thử.** Ca rỗng, biên, sai kiểu, số âm, bản ghi trùng, đồng thời, thử lại và migration.
+**Step 9 — Test.** Empty cases, boundary values, wrong types, negative numbers, duplicates, concurrency, retries, and migrations.
 
-**Bước 10 — Giám sát và cải tiến.** Có cảnh báo khi vi phạm, cơ chế đối soát và đường khôi phục phù hợp; cập nhật hợp đồng khi nghiệp vụ đổi.
+**Step 10 — Monitor and refine.** Set up alerts on violations, reconciliation jobs, and appropriate recovery paths; update contracts when business rules change.
 
-## 22. Bài tập vận dụng
+## 22. Practice Exercises
 
-**Bài 1 — Đúng kiểu nhưng sai miền.** Một trường `quantity` có kiểu int và nhận giá trị −2. Nó có thỏa bất biến `quantity>=0` không? Kiểu int đã đủ chưa?
+**Exercise 1 — Right type, wrong domain.** An `int` field `quantity` receives `−2`. Does it satisfy `quantity>=0`? Is the `int` type sufficient?
 
-**Bài 2 — Viết bất biến.** Một cuộc đặt phòng có `start_date`, `end_date`, `guest_count`. Hãy nêu hai điều kiện bất biến và một điều kiện có thể cần kiểm tra theo trạng thái phòng hiện tại.
+**Exercise 2 — Writing invariants.** A room booking has `start_date`, `end_date`, `guest_count`. State two invariant conditions and one condition that may require checking current room state.
 
-**Bài 3 — Tổng đơn hàng.** Với hai dòng `(quantity=2, price=12500)` và `(quantity=3, price=1500)`, tính tổng. Nếu sửa số lượng dòng đầu thành 3 nhưng không cập nhật trường tổng lưu sẵn, điều gì bị phá?
+**Exercise 3 — Order total.** Given two lines `(quantity=2, price=12500)` and `(quantity=3, price=1500)`, calculate the total. If the first line's quantity is changed to 3 without updating a pre-stored total field, what breaks?
 
-**Bài 4 — Hợp lệ khi tạo nhưng bị phá sau.** Vì sao đối tượng được constructor kiểm tra vẫn có thể trở nên không hợp lệ nếu một danh sách lồng được chia sẻ ra ngoài?
+**Exercise 4 — Valid at creation, broken later.** Why can an object checked by its constructor still become invalid if a nested list is shared externally?
 
-**Bài 5 — Cập nhật trạng thái hợp lệ.** Nêu tiền điều kiện và hậu điều kiện của thao tác `transfer_stock({"A":5,"B":7},"A","B",3)`. Tổng tồn kho thay đổi không?
+**Exercise 5 — Valid state update.** State the preconditions and postconditions of `transfer_stock({"A":5,"B":7},"A","B",3)`. Does total stock change?
 
-**Bài 6 — Race condition.** Hai yêu cầu cùng đọc tồn 5, mỗi yêu cầu muốn đặt 4. Vì sao `if stock >= 4` trước `UPDATE` chưa đủ? Nêu một cách cập nhật an toàn hơn.
+**Exercise 6 — Race condition.** Two requests both read stock 5, each wanting to order 4. Why is `if stock >= 4` before `UPDATE` insufficient? Propose a safer update approach.
 
-**Bài 7 — SQL `NULL`.** Vì sao `CHECK (quantity >= 0)` có thể không cấm một giá trị `NULL`? Thêm ràng buộc nào?
+**Exercise 7 — SQL `NULL`.** Why might `CHECK (quantity >= 0)` fail to block a `NULL` value? What constraint should be added?
 
-**Bài 8 — Khóa ngoại.** Một `order.customer_id` tham chiếu khách hàng tồn tại. Điều đó có chứng minh khách hàng được phép mua một sản phẩm bị hạn chế không? Vì sao?
+**Exercise 8 — Foreign keys.** An `order.customer_id` references an existing customer. Does that prove the customer is permitted to buy a restricted product? Why or why not?
 
-**Bài 9 — Dữ liệu lịch sử.** Tại sao hóa đơn đã chốt nên lưu đơn giá tại thời điểm mua thay vì chỉ tham chiếu giá bán hiện tại?
+**Exercise 9 — Historical data.** Why should a finalized invoice store the unit price at purchase time rather than merely referencing the current selling price?
 
-**Bài 10 — Write skew.** Hai bác sĩ đều đang trực và quy tắc là phải còn ít nhất một người trực. Hai giao dịch đồng thời mỗi giao dịch cho một người nghỉ. Bất biến nào có thể bị phá?
+**Exercise 10 — Write skew.** Two doctors are both on duty and the rule requires at least one doctor on duty. Two concurrent transactions each put one doctor off duty. Which invariant can be broken?
 
-**Bài 11 — Trạng thái đơn hàng.** Hãy phân biệt hai yêu cầu: “đơn `PAID` có mã thanh toán” và “đơn `FULFILLED` không được chuyển về `DRAFT`”.
+**Exercise 11 — Order statuses.** Distinguish the two requirements: "a `PAID` order has a payment code" and "a `FULFILLED` order must not transition back to `DRAFT`".
 
-**Bài 12 — Hệ phân tán.** Đơn hàng được ghi thành công nhưng dịch vụ kho chưa nhận sự kiện giữ hàng. Nên biểu diễn trạng thái đơn là gì nếu hợp đồng yêu cầu chỉ xác nhận khi giữ hàng đã thành công?
+**Exercise 12 — Distributed systems.** An order is saved successfully, yet the inventory service has not received the reservation event. What order state should be used if the contract requires confirming only after reservation succeeds?
 
-**Bài 13 — Kiểm thử theo tính chất.** Với thao tác chuyển tồn kho trong bộ nhớ, hãy nêu ít nhất ba tính chất có thể kiểm tra tự động trên nhiều đầu vào hợp lệ.
+**Exercise 13 — Property-based testing.** For in-memory stock transfers, state at least three properties that can be automatically checked across many valid inputs.
 
-**Bài 14 — Thay đổi lược đồ.** CSDL trước đây cho phép `phone=NULL`, phiên bản mới buộc `phone NOT NULL`. Cần xem xét những điều gì trước khi triển khai ràng buộc mới?
+**Exercise 14 — Schema changes.** Previously a DB allowed `phone=NULL`, and the new version mandates `phone NOT NULL`. What must be reviewed before rolling out the new constraint?
 
-**Bài 15 — Tin dữ liệu từ client.** API nhận `stock_verified=true` từ điện thoại. Có nên coi đó là đủ bằng chứng còn hàng không? Ai có trách nhiệm kiểm tra?
+**Exercise 15 — Trusting client data.** An API receives `stock_verified=true` from a mobile app. Should this be treated as sufficient proof of available stock? Who is responsible for checking?
 
-**Bài 16 — Chọn nguồn sự thật.** Vì sao tính `total` từ các dòng đơn hàng mỗi lần đọc có thể an toàn hơn lưu hai giá trị có thể được cập nhật riêng? Đổi lại phải trả chi phí gì?
+**Exercise 16 — Choosing the source of truth.** Why can computing `total` from order lines on each read be safer than storing two values that can be updated independently? What cost is paid in return?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-1. **Không**: −2 vi phạm `quantity>=0` dù đúng kiểu int. Kiểu dữ liệu và bất biến miền là hai điều kiện khác nhau.
-2. Ví dụ `start_date < end_date` và `guest_count > 0` nếu hợp đồng dùng khoảng thời gian không rỗng. Điều kiện phụ thuộc trạng thái: phòng còn trống trong khoảng đặt và khách được phép đặt, phải kiểm tra/cập nhật phù hợp với yêu cầu đồng thời.
-3. Tổng là \(2\times12500+3\times1500=\mathbf{29500}\). Nếu lượng dòng đầu tăng thành 3, tổng đúng phải là \(3\times12500+3\times1500=\mathbf{42000}\); trường tổng cũ 29500 không còn bằng tổng chi tiết.
-4. Nếu phần tử bên trong có thể sửa và bên ngoài giữ tham chiếu đến nó, dữ liệu có thể thay đổi mà không đi qua bộ kiểm tra của constructor; tính bất biến của **lớp ngoài** không tự khóa các đối tượng lồng.
-5. Tiền điều kiện: hai kho tồn tại, khác nhau, số lượng chuyển là số nguyên dương và A có ít nhất 3. Hậu điều kiện: A còn **2**, B thành **10**, các kho khác không đổi. Tổng vẫn **12**.
-6. Hai yêu cầu có thể cùng thấy dữ liệu cũ và cùng được cho phép, tạo lost update hoặc cấp quá tồn. Có thể dùng **UPDATE có điều kiện và kiểm tra số hàng ảnh hưởng** trong giao dịch thích hợp, cùng cơ chế bảo vệ các bản ghi đơn hàng liên quan.
-7. Trong SQL, `NULL >= 0` có thể cho **UNKNOWN**, mà `CHECK` không nhất thiết bác bỏ UNKNOWN. Thêm **`NOT NULL`**.
-8. **Không.** Khóa ngoại chủ yếu bảo đảm tham chiếu tồn tại, không kiểm tra quyền mua theo vai trò, tuổi, khu vực hay điều kiện nghiệp vụ.
-9. Giá sản phẩm hiện tại có thể thay đổi; hóa đơn cần ghi lại **sự thật tại thời điểm giao dịch**. Lưu snapshot đơn giá, loại tiền và quy tắc tính giúp kết quả lịch sử không tự thay đổi.
-10. Bất biến **ít nhất một bác sĩ đang trực** có thể bị phá nếu cả hai giao dịch cùng commit dựa trên snapshot cũ.
-11. Yêu cầu đầu là **bất biến trạng thái**: kiểm tra dữ liệu của một trạng thái. Yêu cầu sau là **luật chuyển trạng thái**: liên hệ trạng thái trước–sau.
-12. Dùng trạng thái chờ như **`PENDING_RESERVATION`**; chỉ chuyển sang `CONFIRMED` sau khi có xác nhận giữ hàng theo hợp đồng.
-13. Ví dụ: mọi số lượng **không âm**, **tổng tồn kho không đổi**, **từ điển đầu vào không bị sửa**, các kho khác nguồn/đích giữ nguyên, nguồn giảm đúng q và đích tăng đúng q.
-14. Phải tìm/xử lý các bản ghi đang NULL, quyết định quy tắc bổ sung số, kiểm tra API/client cũ có gửi dữ liệu thiếu không, thiết kế migration và thứ tự triển khai tương thích.
-15. **Không.** Client không phải chủ sở hữu trạng thái kho và thông tin có thể bị giả hoặc lỗi thời. **Dịch vụ sở hữu kho/CSDL** phải kiểm tra và cập nhật trên trạng thái được bảo vệ.
-16. Tính từ các dòng tạo ra **một nguồn sự thật**, tránh `total` lưu riêng bị lệch. Đổi lại, mỗi lần truy vấn tổng có thể phải duyệt các dòng hoặc thực hiện phép tổng hợp tốn chi phí.
+1. **No:** −2 violates `quantity>=0` despite being an `int`. Data type and domain invariant are two separate conditions.
+2. Example: `start_date < end_date` and `guest_count > 0` if the contract uses non-empty stays. State-dependent condition: the room is free during the requested dates and the guest is permitted to book, which must be checked/updated safely under concurrent requests.
+3. Total is \(2\times12500+3\times1500=\mathbf{29500}\). If the first line's quantity increases to 3, the true total must be \(3\times12500+3\times1500=\mathbf{42000}\); the stale total field 29500 no longer equals the sum of line details.
+4. If inner elements are mutable and external code holds a reference to them, data can be modified without passing through constructor validation; **outer** immutability does not lock nested objects.
+5. Preconditions: both warehouses exist and differ, transfer quantity is a positive integer, and A has at least 3. Postconditions: A becomes **2**, B becomes **10**, other warehouses are unchanged. The total remains **12**.
+6. Both requests can see the stale stock and both be allowed, causing lost updates or overselling. Use a **conditional `UPDATE` and check affected row count** inside an appropriate transaction, along with mechanisms protecting related order records.
+7. In SQL, `NULL >= 0` can evaluate to **UNKNOWN**, and `CHECK` does not necessarily reject UNKNOWN. Add **`NOT NULL`**.
+8. **No.** A foreign key primarily ensures the referenced record exists; it does not check purchasing permissions by role, age, region, or business rules.
+9. Current product prices can change; an invoice must record **facts at transaction time**. Storing a snapshot of unit price, currency, and calculation rules keeps historical results from changing silently.
+10. The invariant **at least one doctor on duty** can be broken if both transactions commit based on stale snapshots.
+11. The first requirement is a **state invariant**: checking data of a single state. The second is a **state-transition rule**: relating prior and subsequent states.
+12. Use a pending state like **`PENDING_RESERVATION`**; transition to `CONFIRMED` only after receiving reservation confirmation per contract.
+13. Examples: every quantity is **non-negative**, **total stock is unchanged**, **the input dictionary is unmutated**, warehouses other than source/destination stay unchanged, source decreases by exact `q` and destination increases by exact `q`.
+14. Locate/handle records currently `NULL`, decide rules for populating missing phone numbers, verify whether old APIs/clients send missing data, and design compatible migrations and rollout ordering.
+15. **No.** The client does not own warehouse state, and client data may be forged or stale. **The inventory-owning service/DB** must validate and update against protected state.
+16. Computing from lines creates **a single source of truth**, preventing a separately stored `total` from drifting. In return, each total query may have to scan lines or run an aggregation.
 
-## 23. Checklist tự đánh giá
+## 23. Self-Check Checklist
 
-- [ ] Tôi định nghĩa được tập trạng thái hợp lệ bằng điều kiện \(I(s)\).
-- [ ] Tôi phân biệt **kiểu**, **validation**, **tiền điều kiện**, **bất biến** và **hậu điều kiện**.
-- [ ] Tôi tìm được bất biến một trường, liên trường, liên bản ghi và theo vòng đời.
-- [ ] Tôi ghi rõ **ranh giới nào bất biến phải đúng**: sau constructor, sau thao tác hay sau commit.
-- [ ] Tôi biết những **đường ghi** nào có thể thay đổi dữ liệu và ai sở hữu các đường đó.
-- [ ] Tôi thiết kế thao tác giữ trạng thái hợp lệ, thay vì để mọi nơi sửa các trường tùy ý.
-- [ ] Tôi hiểu tính bất biến của đối tượng và sao chép nông không loại bỏ mọi nguy cơ aliasing.
-- [ ] Tôi nhận diện được dữ liệu suy ra có thể lệch khỏi nguồn sự thật.
-- [ ] Tôi biết dùng `NOT NULL`, `CHECK`, khóa duy nhất và khóa ngoại cho đúng phạm vi.
-- [ ] Tôi hiểu vì sao kiểm tra rồi cập nhật rời nhau dễ tạo race condition.
-- [ ] Tôi xem xét tính nguyên tử, cách ly và ranh giới quan sát khi thao tác nhiều bước.
-- [ ] Tôi phân biệt bất biến cục bộ với ràng buộc toàn cục trong hệ phân tán.
-- [ ] Tôi nêu rõ hành vi thử lại, idempotency, trạng thái chờ và bù trừ khi cần.
-- [ ] Tôi có thể viết kiểm thử theo tính chất bảo toàn bất biến sau các thao tác.
-- [ ] Tôi nghĩ đến dữ liệu cũ, migration, quyền truy cập và khả năng phục hồi khi bất biến thay đổi.
+- [ ] I can define the valid state set using a condition \(I(s)\).
+- [ ] I distinguish **types**, **validation**, **preconditions**, **invariants**, and **postconditions**.
+- [ ] I can identify single-field, cross-field, cross-record, and lifecycle invariants.
+- [ ] I state explicitly **at which boundaries invariants must hold**: after constructor, after operation, or after commit.
+- [ ] I know which **write paths** can modify data and who owns those paths.
+- [ ] I design operations that keep state valid, rather than allowing arbitrary field edits everywhere.
+- [ ] I understand object immutability and shallow copies do not eliminate all aliasing risks.
+- [ ] I recognize derived data that can drift from the source of truth.
+- [ ] I know how to apply `NOT NULL`, `CHECK`, unique keys, and foreign keys within their proper scope.
+- [ ] I understand why separated check-then-update easily causes race conditions.
+- [ ] I consider atomicity, isolation, and observation boundaries for multi-step operations.
+- [ ] I distinguish local invariants from global constraints in distributed systems.
+- [ ] I specify retry behavior, idempotency, pending states, and compensation when needed.
+- [ ] I can write property-based tests verifying invariant preservation across operations.
+- [ ] I account for legacy data, migrations, access permissions, and recovery when invariants evolve.
 
-**Điểm cốt lõi:** bất biến dữ liệu xác định **những trạng thái nào hệ thống được phép coi là hợp lệ**. Việc kiểm tra đầu vào chỉ là bước đầu; trách nhiệm quan trọng hơn là thiết kế **mọi đường cập nhật** để các trạng thái được công bố hoặc commit vẫn thỏa bất biến, kể cả khi có lỗi, tham chiếu dùng chung hoặc thao tác đồng thời. Đó là cầu nối giữa mô hình dữ liệu và tính đúng đắn của thuật toán, chương trình, cơ sở dữ liệu và hệ thống phân tán.
+**Key takeaway:** data invariants define **which states the system is permitted to consider valid**. Input validation is only the first step; the more important responsibility is designing **every update path** so that published or committed states still satisfy invariants, even under errors, shared references, or concurrent operations. That is the bridge between data models and the correctness of algorithms, programs, databases, and distributed systems.

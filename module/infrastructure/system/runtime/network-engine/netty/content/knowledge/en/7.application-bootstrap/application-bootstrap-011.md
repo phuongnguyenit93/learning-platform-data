@@ -1,80 +1,80 @@
-# Tổ chức cấu hình khởi động theo môi trường
+# Organizing Bootstrap Configuration by Environment
 
-Một server Netty có thể sử dụng **cùng mã ứng dụng** trong môi trường phát triển (dev), kiểm thử gần thực tế (staging) và sản xuất (production), nhưng những giá trị khởi động như địa chỉ bind, cổng, TLS, số worker `EventLoop`, giới hạn frame và timeout thường khác nhau. Nếu các giá trị này bị viết cứng trong mã hoặc trộn lẫn với nghiệp vụ, ứng dụng dễ chạy nhầm cổng, mở endpoint không mong muốn, vô tình tắt TLS hoặc thiếu giới hạn tài nguyên khi triển khai.
+A Netty server can run the **same application code** across development (dev), staging, and production, yet startup values like bind address, port, TLS, worker `EventLoop` count, frame limits, and timeouts typically differ. If these values are hardcoded or mixed into business logic, applications risk binding the wrong port, exposing unintended endpoints, accidentally disabling TLS, or lacking resource bounds in deployment.
 
-Trong chương **Khởi tạo ứng dụng** của module `RUNTIME_NETWORK_ENGINE_NETTY`, mục tiêu là tổ chức cấu hình khởi động thành một quy trình **nạp → kiểm tra → tạo tài nguyên → bind → báo sẵn sàng → shutdown**, đồng thời giữ rõ ranh giới giữa trách nhiệm của Netty và chính sách của ứng dụng. Bài học sử dụng TCP server bất đồng bộ làm ví dụ; nguyên tắc tương tự áp dụng cho Netty client, UDP và các transport khác.
+In the **Application Bootstrap** chapter of the `RUNTIME_NETWORK_ENGINE_NETTY` module, the goal is to structure bootstrap configuration into a clear **load → validate → allocate resources → bind → signal readiness → shutdown** flow while keeping strict boundaries between Netty's mechanics and application policies. This lesson uses an asynchronous TCP server as its example; the same principles apply to Netty clients, UDP, and other transports.
 
-## 1. Vì sao cần cấu hình theo môi trường?
+## 1. Why Organize Configuration by Environment?
 
-Hãy tưởng tượng một server nhận lệnh thiết bị:
+Imagine a server receiving device commands:
 
-- **Dev:** chạy trên laptop, chỉ bind vào `127.0.0.1`, dễ kết nối để debug; TLS có thể được tắt trong thử nghiệm nội bộ.
-- **Staging:** chạy trong môi trường tích hợp, có TLS, gần với giới hạn payload và timeout của production; dùng chứng chỉ và hệ thống phụ thuộc của staging.
-- **Production:** phải dùng endpoint được kiểm soát, TLS và xác thực theo chính sách, giới hạn kết nối/khung dữ liệu/hàng đợi và giám sát đầy đủ.
+- **Dev:** runs on a laptop, binds only `127.0.0.1` for easy debugging; TLS may be disabled during local testing.
+- **Staging:** runs in an integration environment with TLS enabled and payload limits/timeouts close to production; uses staging certificates and downstream services.
+- **Production:** enforces controlled endpoints, policy-compliant TLS and authentication, strict connection/frame/queue limits, and full observability.
 
-Nếu đổi những dòng Java như `.channel(...)`, `.childOption(...)` hoặc `SslHandler` bằng cách chỉnh tay mỗi khi deploy, hai bản triển khai có thể chạy **mã nguồn khác nhau**. Mục tiêu tốt hơn là xây cùng artifact rồi cung cấp bộ cấu hình tương ứng cho từng môi trường, kiểm tra nó trước khi server chấp nhận kết nối.
+If you manually edit Java lines like `.channel(...)`, `.childOption(...)`, or `SslHandler` at each deploy, two environments may run **divergent source code**. A far better approach is building one identical artifact, supplying environment-specific configuration, and validating it before the server accepts connections.
 
-**Cần phân biệt:** “cấu hình theo môi trường” không có nghĩa dev được bỏ qua mọi kiểm soát. Dev có thể dùng endpoint và credentials thử nghiệm, nhưng bộ giải mã frame, quy tắc message và các kiểm tra dữ liệu đầu vào vẫn phải nhất quán với hợp đồng giao thức.
+**Distinction to keep:** "environment-specific config" does not mean dev skips all validation. Dev can use local endpoints and test credentials, yet frame decoders, message rules, and input validation must stay consistent with the protocol contract.
 
-## 2. Phân loại cấu hình trước khi triển khai
+## 2. Categorizing Configuration Before Deployment
 
-| Nhóm | Ví dụ | Ảnh hưởng |
+| Category | Examples | Impact |
 | --- | --- | --- |
-| Danh tính môi trường | `NETTY_PROFILE=dev/stage/prod` | Chọn giá trị mặc định hợp lý và các ràng buộc bảo mật |
-| Địa chỉ lắng nghe | `NETTY_BIND_HOST`, `NETTY_PORT` | Server lắng nghe ở đâu, chỉ loopback hay qua interface mạng |
-| Transport & concurrency | NIO/epoll/kqueue, boss/worker threads | Cách EventLoop quản lý kết nối; phụ thuộc nền tảng và tải |
-| Socket parent | `SO_BACKLOG` | Điều chỉnh hàng đợi chờ accept của listening channel |
-| Socket child | `TCP_NODELAY`, `SO_KEEPALIVE` | Hành vi trên các kết nối TCP được accept |
-| Protocol & memory | Max payload/frame, encoder/decoder, charset | Chống payload quá lớn, tách đúng thông điệp |
-| Flow control | `WriteBufferWaterMark`, quota in-flight, `AUTO_READ` | Giới hạn dữ liệu đang chờ và phản ứng với peer chậm |
-| Timeout | Read idle, TLS handshake, thời hạn xử lý nghiệp vụ | Ngăn tài nguyên bị giữ vô hạn, có chính sách khi quá hạn |
-| TLS & identity | Có TLS hay không, cert/key, trust, mTLS | Bảo mật kênh và cách xác nhận peer |
-| Quan sát & vận hành | Log level, metric labels, readiness, shutdown timeout | Xác định ứng dụng vận hành ổn định và chẩn đoán được |
+| Environment identity | `NETTY_PROFILE=dev/stage/prod` | Picks sensible defaults and security constraints |
+| Listen address | `NETTY_BIND_HOST`, `NETTY_PORT` | Where the server listens—loopback only vs. network interface |
+| Transport & concurrency | NIO/epoll/kqueue, boss/worker threads | How EventLoops manage connections; depends on platform and load |
+| Parent socket | `SO_BACKLOG` | Tunes the listening channel's pending-accept queue |
+| Child socket | `TCP_NODELAY`, `SO_KEEPALIVE` | Behavior on accepted TCP connections |
+| Protocol & memory | Max payload/frame, codecs, charset | Protects against oversized payloads and enforces message framing |
+| Flow control | `WriteBufferWaterMark`, in-flight quotas, `AUTO_READ` | Bounds queued data and reacts to slow peers |
+| Timeouts | Read idle, TLS handshake, business deadlines | Prevents unbounded resource retention and defines expiry actions |
+| TLS & identity | TLS enabled, cert/key, trust, mTLS | Secures the channel and defines peer verification |
+| Observability & ops | Log levels, metric labels, readiness, shutdown timeout | Ensures stable operations and diagnosability |
 
-Có ba nguyên tắc quan trọng:
+Three core principles:
 
-1. **Tách giá trị và cơ chế.** `ServerBootstrap` dùng các giá trị đã được nạp và xác minh; bản thân nó không nên tự đọc hàng chục biến môi trường rải rác.
-2. **Nhất quán theo môi trường.** Một cấu hình staging tốt phải kiểm tra giao thức và giới hạn tài nguyên giống production, trừ các khác biệt được định nghĩa rõ.
-3. **Không nhúng bí mật vào mã.** Private key, mật khẩu khóa, token hay thông tin kết nối dịch vụ nên được cung cấp qua cơ chế quản lý secret phù hợp, thường ở dạng file mount/keystore hoặc nguồn secret được cấp quyền riêng.
+1. **Separate values from mechanics.** `ServerBootstrap` consumes preloaded and validated settings; it should not scatter reads across dozens of environment variables itself.
+2. **Consistency across environments.** Good staging configs test the same protocol rules and resource bounds as production, barring explicitly documented differences.
+3. **Never embed secrets in code.** Private keys, key passwords, tokens, and service credentials should arrive via proper secret-management mechanisms, typically mounted files/keystores or restricted secret stores.
 
-### Ma trận gợi ý dev, staging và production
+### Suggested Matrix Across Dev, Staging, and Production
 
-| Thuộc tính | Dev | Staging | Production |
+| Property | Dev | Staging | Production |
 | --- | --- | --- | --- |
-| Bind host | `127.0.0.1` | Interface nội bộ hoặc sau ingress | Interface được phép bởi mạng và firewall |
-| TCP port | `9000` | `9443` | `8443` (ví dụ; có thể khác) |
-| TLS tại Netty | Có thể tắt cho thử nghiệm cục bộ | Bắt buộc theo chính sách ví dụ | Bắt buộc theo chính sách ví dụ |
-| Chứng chỉ | Chứng chỉ dev nếu bật TLS | Secret của staging | Secret do hệ thống quản lý khóa/cert cấp |
-| Worker threads | Ít để dễ quan sát | Theo cấu hình gần production | Điều chỉnh theo CPU và phép đo tải |
-| Frame tối đa | Giống hợp đồng giao thức | Giống production | Giống staging, có giới hạn chặt |
-| Read idle timeout | Cho phép debug hợp lý | Gần production | Phù hợp giao thức và heartbeat |
-| Backpressure | Có watermark và giới hạn queue | Kiểm thử peer chậm | Giám sát và phản ứng với tải thật |
-| Logging | Chi tiết nhưng tránh secret | Đủ để điều tra lỗi | Structured log/metric/tracing và hạn chế dữ liệu nhạy cảm |
+| Bind host | `127.0.0.1` | Internal interface or behind ingress | Interface permitted by network and firewall |
+| TCP port | `9000` | `9443` | `8443` (example; may vary) |
+| TLS in Netty | Optional for local testing | Mandatory per example policy | Mandatory per example policy |
+| Certificates | Dev cert if TLS enabled | Staging secret | Secret issued by key/cert management |
+| Worker threads | Small for easy observation | Near production sizing | Tuned to CPU and load benchmarks |
+| Max frame | Matches protocol contract | Matches production | Matches staging, strictly bounded |
+| Read idle timeout | Relaxed enough for debugging | Near production | Tuned to protocol and heartbeat |
+| Backpressure | Watermarks and queue limits active | Tested against slow peers | Monitored and tuned under real load |
+| Logging | Detailed while avoiding secrets | Sufficient for error investigation | Structured logs/metrics/tracing with sensitive-data filtering |
 
-Các con số cổng và thread là **ví dụ thiết kế**, không phải giá trị bắt buộc của Netty. Quan trọng là profile được khai báo rõ, giá trị có chủ sở hữu và thay đổi qua quy trình triển khai có kiểm soát. Nếu tổ chức kết thúc TLS tại một ingress/proxy tin cậy thay vì trong ứng dụng, cần thiết kế riêng ranh giới tin cậy và cấu hình nội bộ; ví dụ Java trong bài **chủ động bắt buộc TLS ở Netty cho staging/production**.
+These port and thread numbers are **design examples**, not Netty requirements. What matters is declaring profiles explicitly, assigning configuration owners, and rolling changes through controlled deployment processes. If an organization terminates TLS at a trusted ingress/proxy rather than inside the app, design the trust boundary and internal configuration explicitly; the Java example here **deliberately enforces TLS inside Netty for staging/production**.
 
-## 3. Nguồn cấu hình và thứ tự ưu tiên
+## 3. Configuration Sources and Precedence Order
 
-Một cách đơn giản, dễ kiểm tra trong container là đọc từ **environment variables của process**:
+A clean, container-friendly approach is reading from **process environment variables**:
 
 ~~~text
                         Deployment / Process
-                  (dev, staging hoặc production)
+                  (dev, staging, or production)
                                  │
                    Environment variables
                                  │
                                  ▼
                     ServerSettings.load()
-                    - parse kiểu dữ liệu
-                    - kiểm tra tương quan
-                    - fail fast nếu sai
+                    - parse types
+                    - cross-validate constraints
+                    - fail fast if invalid
                                  │
                                  ▼
                         Validated settings
                                  │
                  ┌───────────────┴───────────────┐
                  ▼                               ▼
-          SslContext (nếu bật)          EventLoopGroups
+          SslContext (if on)           EventLoopGroups
                  │                               │
                  └───────────────┬───────────────┘
                                  ▼
@@ -82,40 +82,40 @@ Một cách đơn giản, dễ kiểm tra trong container là đọc từ **envi
                                  │
                              bind()
                                  │
-                   ChannelFuture thành công
+                   ChannelFuture succeeds
                                  │
-                 Ready ở mức listening socket
+                 Ready at listening socket level
 ~~~
 
-Có nhiều hệ thống cấu hình khác: file YAML/JSON, JVM system properties, environment variables, config service hay secret manager. Không bắt buộc chọn một cách duy nhất, nhưng **thứ tự ưu tiên phải cố định và được công bố**, chẳng hạn: mặc định an toàn → cấu hình profile → cấu hình deployment → secret do nền tảng cung cấp. Đừng để hai nguồn cấu hình âm thầm ghi đè nhau theo thứ tự tình cờ.
+Many configuration systems exist: YAML/JSON files, JVM system properties, environment variables, config services, or secret managers. You do not have to pick a single one, yet **precedence order must be fixed and documented**, for instance: safe defaults → profile config → deployment config → platform-injected secrets. Never let two config sources silently override each other by accident.
 
-Trong ví dụ dưới đây, ta chọn chính sách tối giản và dễ tái lập: **giá trị mặc định có điều kiện theo profile, sau đó environment variable ghi đè**. Không đọc file `.env` tự động; muốn dùng file đó khi chạy cục bộ cần công cụ triển khai nạp các biến vào process trước. Khi JVM đã chạy, việc sửa file cấu hình bên ngoài không tự làm `ServerBootstrap` thay đổi; hot reload phải được thiết kế riêng.
+In the example below, we pick a minimal, reproducible policy: **conditional profile defaults overridden by environment variables**. It does not auto-read `.env` files; local runs needing `.env` should have the launcher populate process environment variables beforehand. Once the JVM is running, editing external config files will not automatically reconfigure `ServerBootstrap`; hot reloading requires explicit design.
 
-### Một tập biến cấu hình cụ thể
+### Concrete Set of Configuration Variables
 
-| Biến | Vai trò | Giá trị dev mặc định trong ví dụ |
+| Variable | Role | Example Dev Default |
 | --- | --- | --- |
-| `NETTY_PROFILE` | `dev`, `stage` hoặc `prod` | `dev` |
-| `NETTY_BIND_HOST` | Địa chỉ/interface lắng nghe | `127.0.0.1` |
+| `NETTY_PROFILE` | `dev`, `stage`, or `prod` | `dev` |
+| `NETTY_BIND_HOST` | Listening address/interface | `127.0.0.1` |
 | `NETTY_PORT` | TCP port | `9000` |
-| `NETTY_TLS_ENABLED` | Bật/tắt TLS | `false` trong dev; `true` ở stage/prod |
-| `NETTY_TLS_CERT_FILE` | Đường dẫn file PEM certificate chain | Rỗng nếu không bật TLS |
-| `NETTY_TLS_KEY_FILE` | Đường dẫn file PEM private key | Rỗng nếu không bật TLS |
-| `NETTY_BOSS_THREADS` | Số EventLoop xử lý accept | `1` |
-| `NETTY_WORKER_THREADS` | Số worker EventLoop | Giá trị nhỏ có giới hạn theo CPU |
-| `NETTY_BACKLOG` | `SO_BACKLOG` của parent channel | `256` |
-| `NETTY_MAX_PAYLOAD_BYTES` | Giới hạn byte mỗi frame payload | `65536` |
-| `NETTY_READ_IDLE_SECONDS` | Giới hạn không nhận dữ liệu ứng dụng | `60` |
-| `NETTY_WRITE_LOW_BYTES` | Watermark thấp của pending outbound | `32768` |
-| `NETTY_WRITE_HIGH_BYTES` | Watermark cao | `65536` |
+| `NETTY_TLS_ENABLED` | Enable/disable TLS | `false` in dev; `true` in stage/prod |
+| `NETTY_TLS_CERT_FILE` | Path to PEM certificate chain | Empty if TLS disabled |
+| `NETTY_TLS_KEY_FILE` | Path to PEM private key | Empty if TLS disabled |
+| `NETTY_BOSS_THREADS` | EventLoops handling accept | `1` |
+| `NETTY_WORKER_THREADS` | Worker EventLoops | Small value capped by CPU |
+| `NETTY_BACKLOG` | Parent channel `SO_BACKLOG` | `256` |
+| `NETTY_MAX_PAYLOAD_BYTES` | Max byte size per payload frame | `65536` |
+| `NETTY_READ_IDLE_SECONDS` | Limit without inbound application data | `60` |
+| `NETTY_WRITE_LOW_BYTES` | Pending outbound low watermark | `32768` |
+| `NETTY_WRITE_HIGH_BYTES` | High watermark | `65536` |
 
-**Ràng buộc ví dụ:** stage/prod phải khai báo `NETTY_BIND_HOST` và `NETTY_PORT` rõ ràng; TLS không được tắt; đường dẫn cert/key phải tồn tại và đọc được; port phải nằm trong khoảng 1–65535; kích thước frame và số thread phải hợp lệ; watermark thấp phải nhỏ hơn watermark cao. Những điều kiện này cần được kiểm tra **trước khi bind**, để lỗi cấu hình không biến thành sự cố chỉ xuất hiện sau khi có client.
+**Example constraints:** stage/prod must explicitly set `NETTY_BIND_HOST` and `NETTY_PORT`; TLS cannot be disabled; cert/key paths must exist and be readable; port must fall in 1–65535; frame size and thread counts must be valid; low watermark must be strictly less than high watermark. Validate these **before binding** so misconfigurations do not turn into runtime failures only after clients arrive.
 
-## 4. Nạp cấu hình thành kiểu dữ liệu bất biến và fail fast
+## 4. Loading Configuration into Immutable Types and Failing Fast
 
-Thay vì gọi `System.getenv("...")` trực tiếp trong từng `ChannelInitializer`, hãy nạp cấu hình **một lần** lúc khởi động, parse kiểu số/boolean/enum, kiểm tra tất cả điều kiện liên quan, sau đó truyền một object bất biến vào phần tạo Netty.
+Rather than calling `System.getenv("...")` directly inside every `ChannelInitializer`, load configuration **once** at startup, parse numeric/boolean/enum types, validate all cross-field constraints, and pass an immutable object into Netty initialization.
 
-Ví dụ dùng **Java 17+** (với `record`) và Netty 4.x. `Settings.from(Map<String,String>)` có thể kiểm thử bằng dữ liệu giả; `System.getenv()` chỉ được dùng tại điểm vào ứng dụng.
+Example using **Java 17+** (`record`) and Netty 4.x. `Settings.from(Map<String,String>)` can be unit-tested with synthetic maps; `System.getenv()` is called solely at the application entry point.
 
 ~~~java
 import java.nio.file.Files;
@@ -146,7 +146,7 @@ public final class NettySettings {
                     value(vars, "NETTY_PROFILE", "dev")
                             .toUpperCase(Locale.ROOT));
 
-            // Không âm thầm bind public ở stage/prod.
+            // Never silently bind publicly in stage/prod.
             String host = value(vars, "NETTY_BIND_HOST",
                     profile == Profile.DEV ? "127.0.0.1" : "");
             String portText = value(vars, "NETTY_PORT",
@@ -169,17 +169,17 @@ public final class NettySettings {
 
             if (host.isBlank() || port < 1 || port > 65535) {
                 throw new IllegalArgumentException(
-                        "NETTY_BIND_HOST/NETTY_PORT không hợp lệ");
+                        "Invalid NETTY_BIND_HOST/NETTY_PORT");
             }
             if (bosses < 1 || workers < 1 || backlog < 1
                     || maxPayload < 1 || maxPayload > 16 * 1024 * 1024
                     || readIdle < 1 || low < 0 || high <= low) {
                 throw new IllegalArgumentException(
-                        "Thread, frame, idle hoặc watermark không hợp lệ");
+                        "Invalid thread, frame, idle, or watermark settings");
             }
             if (profile != Profile.DEV && !tls) {
                 throw new IllegalArgumentException(
-                        "STAGE/PROD bắt buộc bật TLS trong chính sách ví dụ");
+                        "STAGE/PROD require TLS enabled under example policy");
             }
 
             Path cert = null;
@@ -190,7 +190,7 @@ public final class NettySettings {
 
                 if (certName.isBlank() || keyName.isBlank()) {
                     throw new IllegalArgumentException(
-                            "Bật TLS phải cung cấp cả PEM cert và key");
+                            "Enabling TLS requires both PEM cert and key");
                 }
                 cert = Path.of(certName);
                 key = Path.of(keyName);
@@ -198,7 +198,7 @@ public final class NettySettings {
                         || !Files.isRegularFile(key)
                         || !Files.isReadable(key)) {
                     throw new IllegalArgumentException(
-                            "File TLS không tồn tại hoặc không thể đọc");
+                            "TLS file does not exist or is not readable");
                 }
             }
 
@@ -224,7 +224,7 @@ public final class NettySettings {
                 return Integer.parseInt(text);
             } catch (NumberFormatException e) {
                 throw new IllegalArgumentException(
-                        key + " phải là số nguyên", e);
+                        key + " must be an integer", e);
             }
         }
 
@@ -236,20 +236,20 @@ public final class NettySettings {
                 case "true" -> true;
                 case "false" -> false;
                 default -> throw new IllegalArgumentException(
-                        key + " phải là true hoặc false");
+                        key + " must be true or false");
             };
         }
     }
 }
 ~~~
 
-**Vì sao thiết kế như vậy?** Cấu hình bất biến giảm nguy cơ một connection nhận giới hạn A còn connection khác nhận giới hạn B do biến toàn cục bị thay đổi giữa lúc khởi chạy. Các lỗi như `NETTY_PORT=abc`, `NETTY_WRITE_LOW_BYTES` lớn hơn ngưỡng cao hoặc stage tắt TLS sẽ ném lỗi sớm, trước khi server công bố sẵn sàng.
+**Why design it this way?** Immutable settings eliminate the risk of one connection reading limit A while another reads limit B due to mutable globals changing mid-startup. Errors like `NETTY_PORT=abc`, `NETTY_WRITE_LOW_BYTES` exceeding the high threshold, or disabling TLS in stage throw immediately before the server reports ready.
 
-Việc kiểm tra file tồn tại/đọc được chưa đủ để chứng minh certificate khớp private key hay chain đáng tin; bước tạo `SslContext` tiếp theo sẽ xác thực thêm định dạng và khả năng sử dụng. Với private key được mã hóa, keystore hoặc secret manager, cần cách nạp khóa phù hợp; mẫu trên giả định PEM key có thể đọc trực tiếp và **không log nội dung secret**.
+Checking file existence/readability alone does not prove the certificate matches the private key or the chain is trusted; the subsequent `SslContext` creation validates format and usability further. For encrypted private keys, keystores, or secret managers, use appropriate key-loading APIs; this template assumes readable PEM files and **never logs secret contents**.
 
-## 5. Áp dụng Settings vào ServerBootstrap và child pipeline
+## 5. Applying Settings to `ServerBootstrap` and the Child Pipeline
 
-Sau khi `Settings.from(System.getenv())` thành công, ứng dụng có thể khởi tạo một bộ Netty nhất quán với cấu hình đã xác minh. Ví dụ dưới đây dùng `NioEventLoopGroup` và `NioServerSocketChannel`, giao thức TCP **4-byte big-endian length-prefix + UTF-8 payload**. Server nhận `PING` và trả `PONG`. Đây là demo giao thức để tập trung vào bootstrap; production cần auth, authorization, logging phù hợp và kiểm soát request in-flight.
+Once `Settings.from(System.getenv())` succeeds, the application can construct a Netty setup aligned with validated config. The example below uses `NioEventLoopGroup` and `NioServerSocketChannel` with a **4-byte big-endian length-prefix + UTF-8 payload** TCP protocol. The server receives `PING` and replies `PONG`. This protocol demo keeps focus on bootstrap; production requires auth, authorization, structured logging, and in-flight request limits.
 
 ~~~java
 import io.netty.bootstrap.ServerBootstrap;
@@ -280,11 +280,11 @@ import java.nio.charset.StandardCharsets;
 
 public final class ConfigurableNettyServer {
     public static void main(String[] args) throws Exception {
-        // Fail fast trước khi tạo socket hoặc báo service ready.
+        // Fail fast before opening sockets or reporting ready.
         NettySettings.Settings cfg =
                 NettySettings.Settings.from(System.getenv());
 
-        // SslContext dùng chung; mỗi child tạo một SslHandler riêng.
+        // Shared SslContext; each child creates its own SslHandler.
         SslContext tlsContext = cfg.tlsEnabled()
                 ? SslContextBuilder.forServer(
                         cfg.certFile().toFile(),
@@ -313,15 +313,15 @@ public final class ConfigurableNettyServer {
 
             Channel listening = bootstrap.bind(
                     new InetSocketAddress(cfg.bindHost(), cfg.port()))
-                    .sync() // Chỉ chặn main thread.
+                    .sync() // Block only the main thread.
                     .channel();
 
-            // Không in private key, token hay secret vào log.
+            // Never print private keys, tokens, or secrets to logs.
             System.out.printf("profile=%s host=%s port=%d tls=%b%n",
                     cfg.profile(), cfg.bindHost(), cfg.port(),
                     cfg.tlsEnabled());
 
-            // Demo đợi đến khi listening Channel bị đóng.
+            // Demo waits until the listening Channel closes.
             listening.closeFuture().sync();
         } finally {
             bosses.shutdownGracefully().sync();
@@ -336,15 +336,15 @@ public final class ConfigurableNettyServer {
                     tlsContext.newHandler(p.channel().alloc()));
         }
 
-        // Idle theo dữ liệu ứng dụng đã đi qua SslHandler nếu bật TLS.
+        // Tracks idle based on application data post-SslHandler if TLS is on.
         p.addLast("readIdle", new IdleStateHandler(
                 cfg.readIdleSeconds(), 0, 0));
 
-        // Frame = 4 byte length + payload (không gồm 4 byte header).
+        // Frame = 4-byte length + payload (excluding the 4-byte header).
         p.addLast("frameDecoder", new LengthFieldBasedFrameDecoder(
                 cfg.maxPayloadBytes() + 4, 0, 4, 0, 4));
 
-        // Outbound: CommandHandler gửi ByteBuf payload.
+        // Outbound: CommandHandler writes a payload ByteBuf.
         p.addLast("frameEncoder", new LengthFieldPrepender(4));
         p.addLast("command", new CommandHandler());
     }
@@ -355,7 +355,7 @@ public final class ConfigurableNettyServer {
         @Override
         protected void channelRead0(
                 ChannelHandlerContext ctx, ByteBuf payload) {
-            // Đã có frame decoder giới hạn độ dài.
+            // Frame decoder has already enforced length bounds.
             String command = payload.toString(StandardCharsets.UTF_8);
             String response = "PING".equals(command)
                     ? "PONG" : "ERR:UNKNOWN_COMMAND";
@@ -365,7 +365,7 @@ public final class ConfigurableNettyServer {
                             response, StandardCharsets.UTF_8))
                     .addListener(ChannelFutureListener.CLOSE_ON_FAILURE);
 
-            // SimpleChannelInboundHandler mặc định tự release payload.
+            // SimpleChannelInboundHandler auto-releases payload by default.
         }
 
         @Override
@@ -382,40 +382,40 @@ public final class ConfigurableNettyServer {
         @Override
         public void exceptionCaught(
                 ChannelHandlerContext ctx, Throwable cause) {
-            // Thực tế cần log có ngữ cảnh; lỗi decode/TLS cần xử lý riêng.
+            // Real code needs contextual logging; handle decode/TLS errors separately.
             ctx.close();
         }
     }
 }
 ~~~
 
-Vì `CommandHandler` gọi `ctx.writeAndFlush(ByteBuf)`, outbound event bắt đầu từ handler đó và đi ngược qua `LengthFieldPrepender`, rồi `SslHandler` nếu có. Client phải dùng **cùng wire protocol**; một TCP `write` không phải một message. `LengthFieldBasedFrameDecoder` chỉ phát payload khi đã đủ byte, đồng thời chặn các frame vượt `maxFrameLength`.
+Because `CommandHandler` calls `ctx.writeAndFlush(ByteBuf)`, outbound starts at that handler and flows backward through `LengthFieldPrepender`, then `SslHandler` if present. Clients must speak the **exact same wire protocol**; one TCP `write` is not one message. `LengthFieldBasedFrameDecoder` emits payloads only when all bytes arrive, while rejecting frames exceeding `maxFrameLength`.
 
-Về vòng đời `ByteBuf`, `SimpleChannelInboundHandler<ByteBuf>` mặc định giải phóng message đầu vào sau `channelRead0()`. Buffer mới được giao cho `writeAndFlush()` sẽ do chuỗi outbound quản lý; ứng dụng không release lại ngay sau lệnh gửi. Nếu cần giữ dữ liệu sang task bất đồng bộ, phải quy định rõ ownership và `retain()/release()` cân bằng.
+Regarding `ByteBuf` lifecycle, `SimpleChannelInboundHandler<ByteBuf>` auto-releases inbound payloads after `channelRead0()`. Newly allocated buffers handed to `writeAndFlush()` are managed by the outbound chain; the application must not release them again right after sending. To keep data for async tasks, define clear ownership and balance `retain()/release()`.
 
-Lưu ý `IdleStateHandler` ở đây đóng kết nối sau thời gian **không có dữ liệu inbound**. Đó là một chính sách minh họa, không phù hợp mọi giao thức: client có thể gửi heartbeat thưa hơn timeout hoặc xử lý lâu giữa hai request. Trong production, hãy thiết kế timeout/heartbeat/close theo hợp đồng và chỉ số thực tế.
+Note that `IdleStateHandler` here closes connections after a period with **no inbound data**. That is an illustrative policy, unsuitable for all protocols: clients might send heartbeats less frequently or perform long processing between requests. In production, tune timeouts/heartbeats/closure to protocol contracts and observed metrics.
 
-## 6. Tại sao mỗi lựa chọn cấu hình gắn với đúng cấp?
+## 6. Why Each Configuration Value Maps to a Specific Level
 
-| Giá trị | Nơi dùng trong ví dụ | Lý do |
+| Value | Where Used in Example | Rationale |
 | --- | --- | --- |
-| `bossThreads` | `new NioEventLoopGroup(...)` của bosses | Điều phối listening/accept, không phải một thread trên một client |
-| `workerThreads` | Worker `NioEventLoopGroup` | I/O nhiều child, handler ngắn và không blocking |
-| `backlog` | `option(SO_BACKLOG, ...)` | Thuộc listening/parent channel |
-| `writeLowBytes / writeHighBytes` | `childOption(WRITE_BUFFER_WATER_MARK, ...)` | Thuộc từng kết nối TCP |
-| `maxPayloadBytes` | Tạo `LengthFieldBasedFrameDecoder` trong `childHandler` | Mỗi child có decoder và trạng thái frame riêng |
-| `readIdleSeconds` | `IdleStateHandler` mỗi child | Theo dõi hành vi nhận dữ liệu cho mỗi kết nối |
-| `tlsContext` | `SslContext` tạo một lần; `SslHandler` tạo cho mỗi child | TLS state/handshake độc lập theo connection |
-| `bindHost / port` | `bootstrap.bind(...)` | Địa chỉ listening socket |
-| Profile và chính sách | `Settings.from(...)` trước bootstrap | Fail fast; tránh có một phần server mở cổng bằng cấu hình sai |
+| `bossThreads` | Boss `new NioEventLoopGroup(...)` | Handles listening/accept, not one thread per client |
+| `workerThreads` | Worker `NioEventLoopGroup` | I/O for many children; handlers stay short and non-blocking |
+| `backlog` | `option(SO_BACKLOG, ...)` | Belongs to the listening/parent channel |
+| `writeLowBytes / writeHighBytes` | `childOption(WRITE_BUFFER_WATER_MARK, ...)` | Applies to each accepted TCP connection |
+| `maxPayloadBytes` | Creates `LengthFieldBasedFrameDecoder` in `childHandler` | Each child needs its own decoder and framing state |
+| `readIdleSeconds` | Per-child `IdleStateHandler` | Monitors inbound activity per connection |
+| `tlsContext` | One shared `SslContext`; one `SslHandler` per child | TLS handshake/session state is per-connection |
+| `bindHost / port` | `bootstrap.bind(...)` | Listening socket address |
+| Profile and policies | `Settings.from(...)` before bootstrap | Fail fast; prevent opening ports with invalid settings |
 
-**`option(...)` và `childOption(...)` không hoán đổi cho nhau.** `SO_BACKLOG` thuộc listening socket, còn `TCP_NODELAY`, `SO_KEEPALIVE` và write-buffer watermark thuộc các socket kết nối đã accept.
+**`option(...)` and `childOption(...)` are not interchangeable.** `SO_BACKLOG` belongs to the listening socket, whereas `TCP_NODELAY`, `SO_KEEPALIVE`, and write-buffer watermarks belong to accepted sockets.
 
-**`handler(...)` và `childHandler(...)` cũng khác nhau:** `handler(...)` gắn với parent channel và thường dùng quan sát vòng đời accept; `childHandler(...)` khởi tạo pipeline cho từng client. Đặt decoder của mỗi kết nối vào parent sẽ không giải mã được payload ứng dụng từ các child.
+**`handler(...)` and `childHandler(...)` differ too:** `handler(...)` attaches to the parent channel, typically for observing accept lifecycle; `childHandler(...)` initializes pipelines for each client. Putting per-connection decoders on the parent will never decode application payloads from children.
 
-## 7. Tách cấu hình transport và chính sách nghiệp vụ
+## 7. Separating Transport Config from Business Policies
 
-Một cách tổ chức dễ bảo trì khi ứng dụng lớn hơn:
+A maintainable structure as applications grow:
 
 ~~~text
 Config source
@@ -443,35 +443,35 @@ Config source
                  Business service
 ~~~
 
-Trong mã nguồn thực tế, `Settings` có thể tách thành các record `TransportSettings`, `TlsSettings`, `ProtocolSettings` và `BusinessLimits`. Tuy nhiên, chỉ chia lớp khi giúp kiểm tra rõ hơn; tránh tạo quá nhiều abstraction cho ứng dụng nhỏ.
+In production codebases, `Settings` can split into records like `TransportSettings`, `TlsSettings`, `ProtocolSettings`, and `BusinessLimits`. However, split classes only when it clarifies validation; avoid over-abstracting small services.
 
-Các phần cần được quản lý theo **chính sách** riêng:
+Items needing dedicated **policy** management:
 
-- **EventLoop:** số thread không tự giải quyết truy vấn database đồng bộ. Handler phải tránh chặn; tác vụ nặng phải chuyển sang executor có giới hạn hoặc API async.
-- **Backpressure:** `WriteBufferWaterMark` chỉ đưa ra trạng thái `Channel.isWritable()` và sự kiện `channelWritabilityChanged()`. Ứng dụng phải điều tiết nguồn gửi, hàng đợi in-flight và khả năng phục hồi khi writable trở lại.
-- **Authentication/authorization:** bật TLS không đồng nghĩa đã xác thực tài khoản hoặc phân quyền lệnh. Với mTLS, còn cần trust manager và ánh xạ danh tính chứng chỉ thành quyền ứng dụng.
-- **Timeout:** phân biệt connect timeout của **client** (`CONNECT_TIMEOUT_MILLIS`), read idle của child server, TLS handshake timeout và timeout nghiệp vụ. Không áp dụng client connect timeout như một giới hạn accept của `ServerBootstrap`.
-- **Giao thức:** các giới hạn payload/encoding/version phải tương thích client-server, không nên thay ngẫu nhiên theo profile nếu điều đó làm đổi wire format.
-- **Retry:** Netty không tự hiểu idempotency. Khởi động lại server hay client reconnect có thể khiến request được gửi lại; ứng dụng phải quy định cách chống xử lý trùng.
+- **EventLoop:** thread count alone will not fix synchronous database calls. Handlers must avoid blocking; offload heavy tasks to bounded executors or use async APIs.
+- **Backpressure:** `WriteBufferWaterMark` only exposes `Channel.isWritable()` and `channelWritabilityChanged()`. Applications must throttle producers, bound in-flight queues, and resume cleanly when writable returns.
+- **Authentication/authorization:** enabling TLS does not equate to authenticating accounts or authorizing commands. With mTLS, configure trust managers and map certificate identities to application permissions.
+- **Timeouts:** distinguish **client** connect timeout (`CONNECT_TIMEOUT_MILLIS`), server child read idle, TLS handshake timeout, and business deadlines. Do not treat client connect timeout as an accept limit on `ServerBootstrap`.
+- **Protocol:** payload/encoding/version limits must stay compatible between client and server; never vary wire formats arbitrarily per profile.
+- **Retries:** Netty has no built-in idempotency awareness. Server restarts or client reconnects can cause duplicate requests; applications must define deduplication policies.
 
-## 8. Bảo mật cấu hình khi đưa lên staging/production
+## 8. Securing Configuration for Staging/Production
 
-Một số lỗi khởi động chỉ xuất hiện khi chuyển môi trường:
+Startup errors often surface only when promoting across environments:
 
-1. **Trỏ sai key/certificate:** tạo `SslContext` thất bại hoặc TLS handshake của client không thành công. Cần xác thực tệp và quan sát handshake failure, nhưng không log private key.
-2. **Bật cổng trên `0.0.0.0` không chủ ý:** điều này bind mọi IPv4 interface phù hợp. Phải kiểm soát ingress, firewall và xác thực, không chỉ dựa vào việc có TLS.
-3. **Dùng cert dev ở production:** cần quản lý vòng đời cấp phát, rotation, revoke và trust đúng môi trường.
-4. **Đưa secret vào repository hoặc log startup:** biến môi trường có thể bị lộ qua hệ thống debug/process inspection tùy nền tảng; secret mount, keystore, quyền đọc file hạn chế thường phù hợp hơn khi có hỗ trợ.
-5. **Cố tắt TLS vì debug:** không cho profile production âm thầm hạ chuẩn bảo mật. Đoạn `Settings` cố tình từ chối `NETTY_TLS_ENABLED=false` khi `STAGE/PROD`.
-6. **Cho rằng TLS hoàn tất sau bind:** `bind()` thành công chỉ chứng minh listening channel hoạt động; TLS handshake xảy ra trên **từng child connection** và có thể thất bại độc lập.
+1. **Wrong key/certificate path:** `SslContext` construction fails or client TLS handshakes fail. Validate files and monitor handshake failures without logging private keys.
+2. **Unintended `0.0.0.0` binding:** binds all matching IPv4 interfaces. Enforce ingress, firewalls, and authentication—never rely solely on TLS presence.
+3. **Dev certs in production:** manage issuance, rotation, revocation, and trust stores strictly per environment.
+4. **Leaking secrets into repos or startup logs:** environment variables may be visible via debug tools or process inspection depending on platform; use mounted secret files, keystores, and strict file permissions when supported.
+5. **Disabling TLS for debugging:** prevent production profiles from silently downgrading security. `Settings` explicitly rejects `NETTY_TLS_ENABLED=false` in `STAGE/PROD`.
+6. **Assuming TLS is finished after bind:** `bind()` succeeding only proves the listening channel opened; TLS handshakes run **per child connection** and can fail individually.
 
-Với chứng chỉ/khóa được thay trong filesystem, `SslContext` đã tạo không tự động đổi theo file mới trong ví dụ này. Cần quy trình **tạo lại context một cách an toàn hoặc triển khai lại instance**, đồng thời tính tới các kết nối đang hoạt động. Không cập nhật TLS state một cách tùy tiện giữa callback của nhiều EventLoop.
+When certificates/keys rotate on disk, an already-created `SslContext` does not reload automatically in this example. Build a **safe context-reload workflow or instance rolling restart** accounting for active connections. Never mutate TLS state haphazardly across concurrent EventLoop callbacks.
 
-## 9. Kiểm thử cấu hình và pipeline tách biệt
+## 9. Testing Configuration and Pipelines Independently
 
-Khi cấu hình được nạp thành dữ liệu bất biến, có thể kiểm thử rất nhiều lỗi **không cần mở cổng TCP**.
+Once configuration loads into immutable types, many failure modes can be tested **without opening a TCP port**.
 
-### 9.1. Kiểm thử fail fast của profile
+### 9.1. Testing Profile Fail-Fast Rules
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -513,11 +513,11 @@ class NettySettingsTest {
 }
 ~~~
 
-Test này xác nhận **chính sách cấu hình**. Nó không khởi tạo `EventLoopGroup`, không cần cert thật và không gọi `bind()`, nên chạy nhanh và ổn định.
+These tests verify **configuration policy**. They instantiate no `EventLoopGroup`, need no real certs, and never call `bind()`, keeping them fast and deterministic.
 
-### 9.2. Kiểm thử pipeline bằng EmbeddedChannel
+### 9.2. Testing the Pipeline with EmbeddedChannel
 
-`EmbeddedChannel` cho phép mô phỏng các mảnh byte của TCP đưa vào decoder và kiểm tra dữ liệu outbound do handler tạo ra. Test sau tách **logic protocol** khỏi TLS/socket thật:
+`EmbeddedChannel` simulates fragmented TCP byte chunks entering decoders and checks outbound data from handlers. This test isolates **protocol logic** from TLS and real sockets:
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -568,13 +568,13 @@ class ConfigurableNettyServerTest {
 }
 ~~~
 
-Test kiểm tra framing và logic phản hồi, **không** chứng minh `ServerBootstrap.bind()`, TCP readiness, TLS handshake hoặc thread count đã đúng. Cần thêm integration tests theo profile ở môi trường triển khai thử nghiệm: port đúng, kết nối được/từ chối đúng, cert được client tin cậy, handshake thất bại khi cert không hợp lệ, frame quá lớn bị xử lý đúng, idle timeout và shutdown.
+This test verifies framing and response logic, **not** `ServerBootstrap.bind()`, TCP readiness, TLS handshakes, or thread counts. Add profile-specific integration tests in staging-like environments: verify bound port, accepted/rejected connections, client cert trust, failed handshakes on bad certs, oversized frame handling, idle timeouts, and shutdown.
 
-Đặc biệt, đừng để test bất biến của `Settings` phụ thuộc vào environment thật của máy CI. Phương thức `from(Map<String,String>)` nhận input rõ ràng nên các test có thể chạy đồng nhất ở nhiều máy.
+Specifically, keep immutable `Settings` unit tests isolated from CI runner environment variables. Because `from(Map<String,String>)` takes explicit inputs, tests behave identically everywhere.
 
-## 10. Quản lý startup, readiness và shutdown theo môi trường
+## 10. Managing Startup, Readiness, and Shutdown Across Environments
 
-Một luồng khởi động dễ chẩn đoán nên có các giai đoạn rõ ràng:
+A diagnosable startup flow has clear stages:
 
 ~~~text
 LOAD SETTINGS
@@ -582,7 +582,7 @@ LOAD SETTINGS
     ▼
 VALIDATE CONFIG + CERT/KEY
     │
-    ├── lỗi → FAILED STARTUP (không mở cổng)
+    ├── error → FAILED STARTUP (do not open port)
     │
     ▼
 CREATE TLS CONTEXT, EVENT LOOP GROUPS
@@ -608,47 +608,47 @@ READY TO SERVE
 DRAIN → CLOSE CHILD CHANNELS → SHUTDOWN GROUPS
 ~~~
 
-**Không đánh đồng bind success với readiness toàn ứng dụng.** Server có thể mở cổng thành công nhưng chưa kết nối được database, chưa tải xong cấu hình nghiệp vụ hoặc chưa sẵn sàng xử lý request. Readiness của orchestration (ví dụ Kubernetes) phải được điều khiển bằng các điều kiện đủ để phục vụ, không chỉ một câu log “listening”.
+**Never equate bind success with full application readiness.** A server can open its port while still disconnected from its database, still loading business metadata, or otherwise unready for requests. Orchestrator readiness probes (e.g., Kubernetes) must check complete serving prerequisites rather than a "listening" log line.
 
-Khi dừng server, ứng dụng cần:
+When stopping the server, the application must:
 
-- Ngừng nhận kết nối mới bằng cách đóng listening channel.
-- Ngừng nhận thêm workload và chờ các request in-flight hoàn tất trong một deadline.
-- Đóng những child channel đang mở (có thể quản lý bằng `ChannelGroup`) và hủy tác vụ nghiệp vụ theo chính sách.
-- Gọi `shutdownGracefully()` cho boss/worker và chờ trên thread điều phối vòng đời, tránh `sync()/await()` trong callback EventLoop.
-- Đo thời gian shutdown và ghi lại số task còn dang dở; nếu vượt deadline, áp dụng phương án đóng nhanh có kiểm soát.
+- Stop accepting new connections by closing the listening channel.
+- Stop taking new work and wait for in-flight requests to finish within a deadline.
+- Close open child channels (e.g., tracked via `ChannelGroup`) and cancel business tasks per policy.
+- Call `shutdownGracefully()` on boss/worker groups and await on a lifecycle-coordination thread, avoiding `sync()/await()` inside EventLoop callbacks.
+- Measure shutdown duration and log remaining unfinished tasks; if exceeding deadline, force-close cleanly.
 
-Đoạn server minh họa ở mục 5 xử lý việc **giải phóng EventLoopGroup trong `finally`**. Nó chưa cài đặt health endpoint, shutdown hook, drain các child channel và kiểm soát TLS rotation; đó là những yêu cầu triển khai cụ thể cần bổ sung khi đưa vào vận hành.
+The illustrative server in Section 5 handles **releasing `EventLoopGroup`s in `finally`**. It omits health endpoints, shutdown hooks, child channel draining, and TLS rotation; add those operational features when deploying to production.
 
-## 11. Những lỗi cấu hình thường gặp
+## 11. Common Configuration Errors
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Dev chạy được, prod không bind | Host/cổng không hợp lệ, quyền truy cập, cổng đã chiếm | Kiểm tra profile, địa chỉ triển khai và lỗi của `bind` future |
-| Client không bắt tay TLS | Cert/key lỗi, trust sai, hostname verification hoặc protocol không tương thích | Kiểm tra TLS handler, handshake result, client trust/hostname |
-| TCP đã kết nối nhưng ứng dụng chưa phản hồi | Framing giữa hai đầu không khớp, byte chưa đủ, decoder sai | So sánh wire format, test phân mảnh bằng `EmbeddedChannel` |
-| Một môi trường có nhiều worker khác mong đợi | Tự suy ra thread count từ CPU nhưng chưa xác định giới hạn | Log chỉ số thread/config không nhạy cảm và đo hiệu năng |
-| Tăng worker nhưng latency vẫn cao | JDBC đồng bộ hoặc CPU task chặn EventLoop | Đo thời gian handler và offload công việc nặng |
-| Bộ nhớ tăng khi peer đọc chậm | Watermark không điều tiết producer/queue nghiệp vụ | Theo dõi writable event, backlog và số request in-flight |
-| Thay env nhưng ứng dụng không đổi cổng | JVM chỉ nạp cấu hình khi startup | Restart hoặc triển khai cơ chế reload có thiết kế |
-| Stage gửi request qua production | Dùng nhầm endpoint/secret của profile khác | Đặt tên secret theo môi trường, kiểm tra quyền, dùng isolation |
-| Bind thành công nhưng readiness sai | Phụ thuộc bên ngoài chưa sẵn sàng | Phân biệt liveness, listening và application readiness |
-| Stop server nhưng thread chưa kết thúc | Group/tác vụ/child channel chưa cleanup | Bảo đảm đường shutdown hoàn tất, đo deadline |
+| Works in dev, fails to bind in prod | Invalid host/port, missing permissions, port occupied | Check profile, deployment address, and `bind` future error |
+| Clients fail TLS handshake | Bad cert/key, wrong trust, hostname verification, protocol mismatch | Inspect TLS handler, handshake outcome, client trust/hostname |
+| TCP connects yet app never replies | Framing mismatch across endpoints, incomplete bytes, bad decoder | Compare wire formats and test split frames in `EmbeddedChannel` |
+| One environment gets unexpected worker count | Derived from CPU without cap | Log non-sensitive thread/config metrics and benchmark |
+| Increasing workers leaves latency high | Synchronous JDBC or CPU task blocking EventLoop | Profile handler durations and offload heavy work |
+| Memory grows when peers read slowly | Watermarks not throttling producers/business queues | Monitor writability events, backlog, and in-flight requests |
+| Env changes don't update port | JVM reads config only at startup | Restart or implement explicit reload support |
+| Staging hits production downstream | Wrong endpoint/secret configured for profile | Scope secrets by environment, enforce RBAC, isolate networks |
+| Bind succeeds yet readiness fails | External dependencies not ready | Separate liveness, listening state, and app readiness |
+| Server stops yet process hangs | Groups/tasks/child channels unclosed | Verify complete shutdown path and enforce deadlines |
 
-## 12. Tình huống áp dụng và câu hỏi tự kiểm tra
+## 12. Applied Scenario and Self-Check Questions
 
-Một nhóm xây gateway Netty phục vụ 15.000 thiết bị TCP. Trên laptop, gateway chạy `127.0.0.1:9000`; staging và production chạy trong cụm riêng, TLS với certificate do hệ thống quản lý cấp, giới hạn payload 64 KiB và phản hồi sau khi storage đã xác nhận.
+A team builds a Netty gateway serving 15,000 TCP devices. On laptops, the gateway runs on `127.0.0.1:9000`; staging and production run in isolated clusters with TLS certificates provisioned by secrets management, a 64 KiB payload cap, and replies sent only after storage confirms persistence.
 
-Thiết kế khởi động hợp lý là dùng **một lớp Settings bất biến**, có kiểm tra profile và ràng buộc bảo mật; `ServerBootstrap` nhận những thiết lập transport phù hợp, `childHandler` tạo pipeline có `SslHandler`, frame decoder, authentication và handler nghiệp vụ. Số worker và watermark được đo theo lưu lượng; ACK nghiệp vụ chỉ gửi khi hoàn tất tác vụ lưu trữ. Trong lần deploy mới, health/readiness chỉ chuyển sang ready sau khi cả bind và các điều kiện phục vụ khác đã hoàn tất.
+A sound startup design uses an **immutable `Settings` class** validating profiles and security rules; `ServerBootstrap` receives matching transport settings, while `childHandler` installs pipelines with `SslHandler`, frame decoder, authentication, and business handler. Worker count and watermarks are sized from load tests; business ACKs are emitted only after storage completes. During rollouts, health/readiness transitions to ready only once both bind and all serving dependencies succeed.
 
-Các câu hỏi tự kiểm tra:
+Self-check questions:
 
-1. **Có nên hard-code `0.0.0.0:8443` trong mọi profile không?** Không. Địa chỉ bind và cổng thuộc cấu hình deployment, phải được khai báo và kiểm tra theo môi trường.
-2. **`NETTY_TLS_ENABLED=true` đã đủ bảo đảm an toàn production chưa?** Chưa. Cần certificate/trust đúng, auth/authorization, giới hạn tài nguyên và chính sách giao thức.
-3. **Thay `NETTY_WORKER_THREADS` có bắt buộc restart server trong ví dụ không?** Có. Cấu hình chỉ được nạp một lần khi process khởi động.
-4. **`SO_BACKLOG` và `WRITE_BUFFER_WATER_MARK` đặt cùng `childOption`?** Không. Backlog thuộc parent listening channel; watermark thuộc child channel.
-5. **`bind().sync()` có được gọi ngay trong `channelRead0()` không?** Không nên. Nó có thể chặn EventLoop và làm chậm những kết nối khác.
-6. **Khi staging có cert sai, nên để server bind trước rồi sửa sau?** Không. Validate và tạo TLS context trước bind để fail fast.
-7. **Cấu hình theo môi trường có thay thế kiểm thử giao thức không?** Không. Vẫn cần test frame, ByteBuf ownership, lỗi, backpressure và integration tests với socket thật.
+1. **Should `0.0.0.0:8443` be hardcoded across every profile?** No. Bind address and port belong to deployment config and must be declared and validated per environment.
+2. **Is `NETTY_TLS_ENABLED=true` enough to secure production?** No. You still need valid certificates/trust, authentication/authorization, resource caps, and protocol policies.
+3. **Does changing `NETTY_WORKER_THREADS` require restarting the server in the example?** Yes. Configuration is loaded once at process startup.
+4. **Do `SO_BACKLOG` and `WRITE_BUFFER_WATER_MARK` both go in `childOption`?** No. Backlog belongs to the parent listening channel; watermarks belong to child channels.
+5. **Can `bind().sync()` be called inside `channelRead0()`?** No. It can block the EventLoop and stall all other connections.
+6. **When staging has an invalid cert, should the server bind first and fix it later?** No. Validate and build the TLS context prior to bind so startup fails fast.
+7. **Does environment-based config replace protocol testing?** No. You still need tests for framing, `ByteBuf` ownership, error paths, backpressure, and real-socket integration tests.
 
-**Ghi nhớ:** Tổ chức cấu hình khởi động theo môi trường nghĩa là **nạp cấu hình có nguồn và thứ tự ưu tiên rõ ràng, kiểm tra trước khi bind, truyền cấu hình bất biến vào ServerBootstrap/pipeline, quan sát readiness và shutdown đúng vòng đời**. Netty cung cấp cơ chế mạng bất đồng bộ; ứng dụng chịu trách nhiệm bảo mật, chính sách tài nguyên, giao thức và cách mỗi môi trường được triển khai an toàn.
+**Remember:** Organizing bootstrap config by environment means **loading config from clear sources with explicit precedence, validating prior to bind, passing immutable settings into `ServerBootstrap`/pipelines, monitoring true readiness, and shutting down cleanly per lifecycle**. Netty supplies the async networking engine; the application remains responsible for security, resource policies, protocol contracts, and safe multi-environment deployment.

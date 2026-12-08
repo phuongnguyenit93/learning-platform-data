@@ -1,21 +1,21 @@
-# Quét lỗ hổng và giấy phép trong phạm vi quy trình build
+# Vulnerability and License Scanning Within the Build Process
 
-Một dự án Java hiếm khi chỉ chứa mã nguồn do nhóm tự viết. Ứng dụng thường phụ thuộc vào nhiều thư viện bên ngoài, và mỗi thư viện có thể kéo theo các dependency khác. Những thành phần này có thể chứa lỗ hổng bảo mật, dùng giấy phép không phù hợp với cách phân phối sản phẩm hoặc thay đổi trạng thái theo thời gian.
+A Java project rarely contains only source code written by the team. Applications typically depend on many external libraries, and each library can pull in other dependencies. These components can contain security vulnerabilities, use licenses incompatible with how the product is distributed, or change status over time.
 
-Quét lỗ hổng và giấy phép trong quy trình build giúp nhóm phát hiện rủi ro trước khi merge hoặc phát hành. Việc quét cần bao phủ dependency trực tiếp và bắc cầu, phân biệt thư viện chạy thật với công cụ chỉ dùng lúc build, tạo báo cáo có thể truy vết và áp dụng chính sách xử lý rõ ràng.
+Scanning for vulnerabilities and licenses within the build process helps teams catch risks before merging or releasing. Scanning must cover both direct and transitive dependencies, distinguish runtime libraries from build-only tools, produce traceable reports, and enforce clear remediation policies.
 
-Hai mục tiêu cần được phân biệt:
+Two goals must be distinguished:
 
-- **Quét lỗ hổng (vulnerability scanning):** tìm phiên bản thành phần có liên quan đến lỗ hổng đã được công bố và đánh giá mức độ rủi ro.
-- **Quét giấy phép (license scanning):** xác định giấy phép của các thành phần được sử dụng và kiểm tra xem chúng có phù hợp với chính sách phân phối của dự án hay không.
+- **Vulnerability scanning:** finding component versions associated with disclosed vulnerabilities and evaluating risk severity.
+- **License scanning:** identifying the licenses of used components and checking whether they comply with the project's distribution policy.
 
-Một lần quét thành công không tự chứng minh phần mềm an toàn hoặc việc sử dụng mọi dependency đã tuân thủ giấy phép. Scanner cung cấp dữ liệu và cảnh báo; nhóm cần đánh giá kết quả, sửa dependency hoặc ghi nhận ngoại lệ có kiểm soát.
+A passing scan does not by itself prove software is secure or that every dependency's usage is license-compliant. Scanners provide data and alerts; teams must assess findings, remediate dependencies, or record controlled exceptions.
 
-## 1. Vì sao cần quét ngay trong quy trình build?
+## 1. Why Scan Directly Within the Build Process?
 
-Dependency có thể được thêm vào dự án qua một dòng khai báo đơn giản, nhưng tác động của nó rộng hơn nhiều.
+A dependency can be added to a project with a single declaration line, yet its impact extends much further.
 
-Ví dụ Gradle:
+Gradle example:
 
 ```groovy
 dependencies {
@@ -23,48 +23,48 @@ dependencies {
 }
 ```
 
-Thư viện client-library có thể phụ thuộc vào HTTP client, JSON parser, logging framework và nhiều thành phần khác. Nếu một dependency bắc cầu có lỗ hổng, ứng dụng vẫn có thể bị ảnh hưởng dù mã nguồn của nhóm không gọi trực tiếp API có vấn đề.
+`client-library` may depend on an HTTP client, JSON parser, logging framework, and many other components. If a transitive dependency has a vulnerability, the application can still be affected even if the team's code does not directly call the vulnerable API.
 
-Một dependency cũng có thể dùng giấy phép không phù hợp với mô hình phân phối của sản phẩm. Chỉ kiểm tra các thư viện mà lập trình viên khai báo trực tiếp sẽ bỏ sót phần lớn dependency graph.
+A dependency can also carry a license incompatible with the product's distribution model. Checking only the libraries developers declare directly misses the bulk of the dependency graph.
 
-Quét trong build mang lại các lợi ích:
+Scanning in the build brings several benefits:
 
-- Phát hiện dependency có lỗ hổng trước khi phát hành.
-- Nhận diện thư viện có giấy phép cần xem xét.
-- Tạo báo cáo nhất quán cho pull request, main branch và release.
-- Theo dõi thay đổi rủi ro khi dependency được nâng hoặc hạ phiên bản.
-- Hỗ trợ tạo SBOM để kiểm kê thành phần.
-- Giữ lại bằng chứng phục vụ điều tra và audit.
-- Đặt quality gate để ngăn rủi ro nghiêm trọng đi vào bản phát hành.
+- Detecting vulnerable dependencies before release.
+- Identifying libraries with licenses needing review.
+- Producing consistent reports for pull requests, main branches, and releases.
+- Tracking risk changes when dependencies are upgraded or downgraded.
+- Supporting SBOM generation for component inventory.
+- Preserving evidence for investigations and audits.
+- Setting quality gates to prevent severe risks from reaching releases.
 
-Quét càng sớm thì chi phí xử lý thường càng thấp. Một cảnh báo xuất hiện ngay khi thêm dependency dễ được điều tra hơn cảnh báo được phát hiện sau khi artifact đã phát hành.
+The earlier scanning runs, the lower remediation costs typically are. An alert raised when adding a dependency is easier to investigate than one discovered after the artifact has been released.
 
-## 2. Phân biệt các loại quét bảo mật
+## 2. Distinguishing Types of Security Scans
 
-Quét lỗ hổng và giấy phép của dependency thường thuộc nhóm Software Composition Analysis (SCA). SCA tập trung vào thành phần phần mềm được sử dụng và metadata của chúng.
+Vulnerability and license scanning of dependencies typically falls under Software Composition Analysis (SCA). SCA focuses on used software components and their metadata.
 
-Nó khác với những loại kiểm tra khác:
+It differs from other types of checks:
 
-| Loại kiểm tra | Phạm vi chính | Ví dụ phát hiện |
+| Check Type | Primary Scope | Example Findings |
 |---|---|---|
-| SCA | Dependency trực tiếp và bắc cầu | Thư viện có CVE, giấy phép bị hạn chế |
-| SAST | Mã nguồn do dự án viết | SQL injection, xử lý dữ liệu không an toàn |
-| Secret scanning | Source, history và file | API token hoặc private key bị commit |
-| Container scanning | Image và package trong container | OS package có lỗ hổng |
-| IaC scanning | Cấu hình hạ tầng | Storage mở công khai, quyền quá rộng |
-| Dynamic testing | Ứng dụng đang chạy | Lỗi bảo mật có thể khai thác qua request |
+| SCA | Direct and transitive dependencies | Libraries with CVEs, restricted licenses |
+| SAST | Source code written by the project | SQL injection, unsafe data handling |
+| Secret scanning | Source, history, and files | Committed API tokens or private keys |
+| Container scanning | Images and packages inside containers | Vulnerable OS packages |
+| IaC scanning | Infrastructure configurations | Publicly exposed storage, overly broad permissions |
+| Dynamic testing | Running application | Security bugs exploitable via requests |
 
-Một pipeline trưởng thành có thể kết hợp nhiều loại quét. Tuy nhiên, mỗi công cụ trả lời một nhóm câu hỏi khác nhau. SCA không thay thế SAST; quét container không thay thế việc kiểm tra dependency trong JAR.
+A mature pipeline may combine multiple scan types. However, each tool answers a different set of questions. SCA does not replace SAST; container scanning does not replace inspecting dependencies inside a JAR.
 
-## 3. Dependency trực tiếp và dependency bắc cầu
+## 3. Direct and Transitive Dependencies
 
-Dependency trực tiếp (direct dependency) được khai báo rõ trong build file. Dependency bắc cầu (transitive dependency) được đưa vào graph bởi một dependency khác.
+Direct dependencies are explicitly declared in build files. Transitive dependencies are brought into the graph by another dependency.
 
-Ví dụ:
+Example:
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng Java"] --> B["web-client"]
+    A["Java Application"] --> B["web-client"]
     A --> C["json-library"]
     B --> D["http-core"]
     B --> E["compression-library"]
@@ -72,77 +72,77 @@ flowchart TD
     E --> F
 ```
 
-Nếu common-utils có lỗ hổng, ứng dụng có thể bị ảnh hưởng qua cả hai nhánh dù không khai báo trực tiếp.
+If `common-utils` has a vulnerability, the application may be affected via both branches despite not declaring it directly.
 
-Khi quét cần xác định:
+When scanning, identify:
 
-- Dependency trực tiếp.
-- Dependency bắc cầu.
-- Phiên bản được resolve cuối cùng.
-- Configuration hoặc scope mà dependency thuộc về.
-- Dependency có nằm trong artifact phát hành hay chỉ phục vụ build/test.
-- Dependency có được đóng gói trong fat JAR, WAR hoặc container image hay không.
+- Direct dependencies.
+- Transitive dependencies.
+- Final resolved versions.
+- Configurations or scopes each dependency belongs to.
+- Whether a dependency is inside the release artifact or only used for build/testing.
+- Whether a dependency is packaged inside a fat JAR, WAR, or container image.
 
-### 3.1. Phạm vi runtime và build-time
+### 3.1. Runtime vs. Build-Time Scope
 
-Không phải dependency nào xuất hiện trong build đều được phân phối cùng ứng dụng.
+Not every dependency present in a build is distributed with the application.
 
-Ví dụ Maven có các scope:
+For instance, Maven has scopes:
 
-- compile.
-- runtime.
-- provided.
-- test.
-- system.
-- import trong dependencyManagement.
+- `compile`.
+- `runtime`.
+- `provided`.
+- `test`.
+- `system`.
+- `import` in `dependencyManagement`.
 
-Gradle có các configuration như:
+Gradle has configurations such as:
 
-- implementation.
-- api.
-- compileOnly.
-- runtimeOnly.
-- testImplementation.
-- testRuntimeOnly.
-- annotationProcessor.
-- buildscript/plugin classpath.
+- `implementation`.
+- `api`.
+- `compileOnly`.
+- `runtimeOnly`.
+- `testImplementation`.
+- `testRuntimeOnly`.
+- `annotationProcessor`.
+- `buildscript`/plugin classpaths.
 
-Một thư viện test-only có thể không nằm trong runtime artifact nhưng vẫn có rủi ro trong môi trường CI. Plugin build cũng có thể thực thi code trong pipeline và cần được quản lý bảo mật.
+A test-only library may not end up in the runtime artifact, yet still poses risks in the CI environment. Build plugins can also execute code inside the pipeline and require security governance.
 
-Vì vậy, nên có ít nhất hai góc nhìn:
+Therefore, maintain at least two perspectives:
 
-1. **Runtime/product inventory:** những thành phần được đưa vào sản phẩm hoặc có mặt khi ứng dụng chạy.
-2. **Build/test tool inventory:** plugin, compiler extension, test framework và công cụ được thực thi trong pipeline.
+1. **Runtime/product inventory:** components included in the product or present when the application runs.
+2. **Build/test tool inventory:** plugins, compiler extensions, test frameworks, and tools executed in the pipeline.
 
-Không nên bỏ qua build-time dependency chỉ vì chúng không nằm trong JAR phát hành. Một plugin bị xâm nhập có thể ảnh hưởng trực tiếp đến quá trình tạo artifact.
+Do not ignore build-time dependencies just because they are absent from the released JAR. A compromised plugin can directly affect artifact creation.
 
-## 4. Lỗ hổng dependency được nhận diện như thế nào?
+## 4. How Are Dependency Vulnerabilities Identified?
 
-Các cơ sở dữ liệu bảo mật ghi nhận lỗ hổng theo mã định danh và thông tin về thành phần, phiên bản bị ảnh hưởng.
+Security databases record vulnerabilities using identifiers and details about affected components and versions.
 
-Nguồn dữ liệu thường gặp:
+Common data sources:
 
 - CVE (Common Vulnerabilities and Exposures).
 - NVD (National Vulnerability Database).
 - GHSA (GitHub Security Advisories).
 - OSV (Open Source Vulnerabilities).
-- Advisory của nhà phát hành thư viện.
-- Cơ sở dữ liệu bảo mật do nhà cung cấp scanner tổng hợp.
+- Library publisher advisories.
+- Aggregated security databases maintained by scanner vendors.
 
-Scanner cố gắng ánh xạ dependency đã resolve sang thông tin package và phiên bản trong dữ liệu lỗ hổng. Việc ánh xạ có thể không hoàn hảo, đặc biệt với artifact có metadata thiếu, package được fork hoặc tên sản phẩm gần giống nhau.
+Scanners attempt to map resolved dependencies to package and version entries in vulnerability data. Mapping can be imperfect, especially for artifacts with missing metadata, forked packages, or similar product names.
 
-### 4.1. CVE và phiên bản bị ảnh hưởng
+### 4.1. CVEs and Affected Versions
 
-Một advisory thường mô tả:
+An advisory typically describes:
 
-- Thành phần bị ảnh hưởng.
-- Dải phiên bản có lỗ hổng.
-- Phiên bản đã sửa nếu có.
-- Điều kiện khai thác.
-- Mức độ nghiêm trọng.
-- Hướng khắc phục hoặc biện pháp giảm thiểu.
+- Affected component.
+- Vulnerable version range.
+- Fixed version if available.
+- Exploitation conditions.
+- Severity level.
+- Remediation or mitigation guidance.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
 Component: example-parser
@@ -153,17 +153,17 @@ Advisory: CVE-YYYY-NNNN
 Severity: High
 ```
 
-Đây là dữ liệu giả lập để minh họa cách đọc báo cáo, không phải một advisory thực tế.
+This is synthetic data illustrating how to read a report, not an actual advisory.
 
-Không nên chỉ tìm chuỗi tên thư viện trong báo cáo. Cần xác minh tọa độ package, phiên bản, ecosystem và dải phiên bản bị ảnh hưởng.
+Do not simply match library name strings in a report. Verify package coordinates, version, ecosystem, and affected version range.
 
-### 4.2. CVSS và mức độ nghiêm trọng
+### 4.2. CVSS and Severity Levels
 
-CVSS (Common Vulnerability Scoring System) đưa ra điểm số và mức độ nghiêm trọng dựa trên các yếu tố kỹ thuật của lỗ hổng.
+CVSS (Common Vulnerability Scoring System) provides a score and severity rating based on technical characteristics of a vulnerability.
 
-Các mức thường gặp:
+Common bands:
 
-| Mức | Dải CVSS thường dùng |
+| Level | Common CVSS Range |
 |---|---:|
 | Critical | 9.0–10.0 |
 | High | 7.0–8.9 |
@@ -171,85 +171,85 @@ Các mức thường gặp:
 | Low | 0.1–3.9 |
 | None | 0.0 |
 
-Dải này giúp phân loại nhanh, nhưng không nên là tiêu chí duy nhất để quyết định xử lý.
+These bands aid rapid triage, but should not be the sole criterion for remediation decisions.
 
-CVSS không tự trả lời:
+CVSS does not by itself answer:
 
-- Ứng dụng có gọi code dễ tổn thương không?
-- Thành phần có được expose ra Internet không?
-- Có exploit công khai hoặc đang bị khai thác không?
-- Có bản vá tương thích không?
-- Có biện pháp giảm thiểu ở runtime không?
-- Dependency chỉ nằm trong test classpath hay runtime?
-- Dữ liệu nhạy cảm nào có thể bị ảnh hưởng?
+- Does the application invoke the vulnerable code?
+- Is the component exposed to the Internet?
+- Is there a public exploit or active exploitation?
+- Is a compatible patch available?
+- Are runtime mitigations in place?
+- Is the dependency only on the test classpath or runtime?
+- What sensitive data could be affected?
 
-### 4.3. Đánh giá khả năng khai thác và mức độ liên quan
+### 4.3. Evaluating Exploitability and Relevance
 
-Một cảnh báo High không nhất thiết có cùng rủi ro trong mọi ứng dụng. Nhóm nên xem xét:
+A High alert does not necessarily carry the same risk in every application. Teams should evaluate:
 
-- **Severity:** điểm và mức độ nghiêm trọng được công bố.
-- **Exploitability:** điều kiện và độ dễ khai thác.
-- **Known exploitation:** có bằng chứng khai thác thực tế hay không.
-- **Reachability:** ứng dụng có thể đi tới code hoặc đường xử lý dễ tổn thương không.
-- **Exposure:** thành phần có thể bị truy cập từ mạng hoặc input không tin cậy không.
-- **Impact:** hậu quả nếu khai thác thành công.
-- **Fix availability:** có phiên bản vá tương thích hay không.
-- **Compensating controls:** có biện pháp giảm thiểu được kiểm chứng không.
+- **Severity:** published score and severity rating.
+- **Exploitability:** conditions and ease of exploitation.
+- **Known exploitation:** whether evidence of active exploitation exists.
+- **Reachability:** whether the application can reach the vulnerable code or execution path.
+- **Exposure:** whether the component is accessible over the network or via untrusted input.
+- **Impact:** consequences if exploitation succeeds.
+- **Fix availability:** whether a compatible patched version exists.
+- **Compensating controls:** whether verified mitigations exist.
 
-Một số nền tảng cung cấp EPSS hoặc tín hiệu khai thác. Đây là dữ liệu bổ sung để ưu tiên, không phải bằng chứng chắc chắn rằng lỗ hổng sẽ hoặc sẽ không bị khai thác.
+Some platforms provide EPSS or exploitation signals. These are supplemental prioritization inputs, not definitive proof that a vulnerability will or will not be exploited.
 
-### 4.4. Không phải cảnh báo nào cũng là kết luận cuối cùng
+### 4.4. Not Every Alert Is a Final Conclusion
 
-Có thể xảy ra false positive khi scanner ánh xạ nhầm package hoặc không phân biệt được fork. Cũng có thể xảy ra false negative khi advisory chưa được cập nhật, package metadata không đầy đủ hoặc phiên bản được nhận diện sai.
+False positives can occur when a scanner mis-maps a package or fails to distinguish a fork. False negatives can occur when advisories are not yet updated, package metadata is incomplete, or versions are misidentified.
 
-Vì vậy, báo cáo cần được xác minh với nguồn advisory chính thức và thông tin của nhà phát hành khi rủi ro đáng kể.
+Therefore, verify significant findings against official advisory sources and publisher details.
 
-## 5. Giấy phép phần mềm cần được kiểm tra ra sao?
+## 5. How Should Software Licenses Be Checked?
 
-Dependency có thể được phân phối theo nhiều loại giấy phép. Giấy phép quy định quyền sử dụng, sửa đổi, phân phối và những nghĩa vụ đi kèm.
+Dependencies can be distributed under many kinds of licenses. A license governs permissions to use, modify, and distribute, along with accompanying obligations.
 
-Một số nhóm giấy phép phổ biến:
+Common license categories:
 
 - Permissive licenses.
 - Copyleft licenses.
 - Weak copyleft licenses.
 - Proprietary/commercial licenses.
-- Dual-license hoặc multi-license.
-- License chưa xác định hoặc metadata không rõ.
+- Dual-license or multi-license options.
+- Unknown licenses or unclear metadata.
 
-Không thể kết luận một dependency phù hợp chỉ dựa trên tên thư viện hoặc việc nó miễn phí tải về.
+You cannot conclude a dependency is suitable merely from its library name or because it is free to download.
 
-### 5.1. Ví dụ các giấy phép phổ biến
+### 5.1. Common License Examples
 
-| Giấy phép | Nhóm khái quát | Điều cần xem xét |
+| License | General Category | Considerations |
 |---|---|---|
-| MIT | Permissive | Giữ thông báo bản quyền và license |
-| Apache-2.0 | Permissive | Giữ license/notice; có điều khoản về patent |
-| BSD-2-Clause | Permissive | Giữ copyright và disclaimer |
-| BSD-3-Clause | Permissive | Có thêm điều khoản không dùng tên tác giả để quảng bá |
-| MPL-2.0 | Weak copyleft | Nghĩa vụ có thể áp dụng với file được sửa đổi thuộc phạm vi MPL |
-| LGPL | Weak copyleft | Cách liên kết và phân phối cần được xem xét |
-| GPL | Strong copyleft | Nghĩa vụ phân phối có thể ảnh hưởng đến sản phẩm kết hợp |
-| AGPL | Strong network copyleft | Cần xem xét cả trường hợp cung cấp dịch vụ qua mạng |
+| MIT | Permissive | Retain copyright and license notices |
+| Apache-2.0 | Permissive | Retain license/notice; includes patent clauses |
+| BSD-2-Clause | Permissive | Retain copyright and disclaimer |
+| BSD-3-Clause | Permissive | Adds non-endorsement clause for author names |
+| MPL-2.0 | Weak copyleft | Obligations may apply to modified MPL-covered files |
+| LGPL | Weak copyleft | Linking and distribution mechanics must be reviewed |
+| GPL | Strong copyleft | Distribution obligations may affect combined products |
+| AGPL | Strong network copyleft | Must evaluate network service provisioning scenarios too |
 
-Bảng trên chỉ mô tả khái quát. Cách áp dụng phụ thuộc văn bản license, phiên bản, cách kết hợp và phân phối phần mềm, cũng như chính sách của tổ chức.
+This table provides high-level descriptions only. Applicability depends on the exact license text, version, how software is combined and distributed, and organizational policy.
 
-### 5.2. License metadata có thể không đầy đủ
+### 5.2. License Metadata Can Be Incomplete
 
-POM hoặc package metadata có thể ghi license identifier, nhưng dữ liệu đó có thể:
+POM or package metadata may list a license identifier, yet that metadata can be:
 
-- Thiếu.
-- Dùng tên không chuẩn.
-- Liệt kê nhiều license.
-- Không phản ánh file thực tế trong source archive.
-- Đã lỗi thời so với phiên bản hiện tại.
-- Mô tả lựa chọn dual-license không rõ ràng.
+- Missing.
+- Using non-standard names.
+- Listing multiple licenses.
+- Not reflecting actual files in the source archive.
+- Outdated relative to the current version.
+- Ambiguously describing dual-license choices.
 
-Nếu scanner báo license UNKNOWN hoặc NOASSERTION, không nên tự động coi đó là permissive. Cần xem POM, LICENSE, NOTICE, repository chính thức và thông tin nhà phát hành.
+If a scanner reports `UNKNOWN` or `NOASSERTION` for a license, do not automatically treat it as permissive. Inspect the POM, `LICENSE`, `NOTICE`, official repository, and publisher documentation.
 
-### 5.3. SPDX identifiers
+### 5.3. SPDX Identifiers
 
-SPDX cung cấp các identifier chuẩn để mô tả license. Ví dụ:
+SPDX provides standardized identifiers to describe licenses. Examples:
 
 ```text
 MIT
@@ -261,66 +261,66 @@ GPL-3.0-or-later
 NOASSERTION
 ```
 
-Một số license có biến thể only hoặc or-later; chúng không đồng nghĩa. Biểu thức license phức hợp cũng có thể dùng AND/OR để mô tả lựa chọn hoặc kết hợp giấy phép.
+Some licenses have `only` or `or-later` variants; they are not synonymous. Compound license expressions can also use `AND`/`OR` to describe choices or combined licenses.
 
-Ví dụ:
+Example:
 
 ```text
 MIT OR Apache-2.0
 ```
 
-Biểu thức này thể hiện lựa chọn theo cách metadata SPDX mô tả; không nên diễn giải sai thành nghĩa vụ đồng thời tuân thủ cả hai. Khi có lựa chọn license, cần xác định điều kiện của nhà phát hành và chính sách tổ chức.
+This expression denotes a choice as modeled by SPDX metadata; do not misinterpret it as an obligation to comply with both simultaneously. When a license choice exists, verify publisher terms and organizational policy.
 
-## 6. Quét license không giống kiểm tra header bản quyền
+## 6. License Scanning Is Not Copyright Header Checking
 
-Một số plugin kiểm tra header license trong source file để bảo đảm file mã nguồn có thông báo bản quyền theo mẫu. Đây là một tác vụ khác với việc nhận diện license của dependency bên thứ ba.
+Some plugins check license headers inside source files to ensure source files carry a standard copyright notice. That is a different task from identifying licenses of third-party dependencies.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Source license header check:** file source của dự án có header theo quy định hay không.
-- **Third-party dependency license inventory:** thư viện bên ngoài dùng license nào.
-- **License policy/compliance review:** license đó có phù hợp với cách sử dụng và phân phối sản phẩm hay không.
+- **Source license header check:** whether project source files have the required header.
+- **Third-party dependency license inventory:** which licenses external libraries use.
+- **License policy/compliance review:** whether those licenses fit how the product is used and distributed.
 
-Một plugin kiểm tra header trong source không thể thay thế SCA license scan. Ngược lại, report dependency license không tự bảo đảm mọi file source do nhóm viết đã có header cần thiết.
+A plugin checking source headers cannot replace an SCA license scan. Conversely, a dependency license report does not ensure all team-written source files carry required headers.
 
-## 7. Công cụ quét lỗ hổng dependency
+## 7. Dependency Vulnerability Scanning Tools
 
-Có nhiều công cụ có thể tích hợp vào build hoặc CI.
+Many tools can integrate into builds or CI.
 
-| Công cụ/nhóm công cụ | Phạm vi thường dùng |
+| Tool / Tool Group | Common Scope |
 |---|---|
-| OWASP Dependency-Check | Nhận diện dependency và đối chiếu dữ liệu lỗ hổng |
-| OSV-Scanner | Đối chiếu dependency/lockfile với dữ liệu OSV |
-| Trivy | Quét dependency, container image và nhiều loại artifact |
-| Grype | Quét package và image theo cơ sở dữ liệu lỗ hổng |
-| Snyk Open Source | Phân tích dependency, advisory và đề xuất xử lý |
-| GitHub dependency alerts | Cảnh báo dependency trong repository được hỗ trợ |
+| OWASP Dependency-Check | Identifies dependencies and checks against vulnerability data |
+| OSV-Scanner | Matches dependencies/lockfiles against OSV data |
+| Trivy | Scans dependencies, container images, and various artifacts |
+| Grype | Scans packages and images against vulnerability databases |
+| Snyk Open Source | Analyzes dependencies, advisories, and remediation advice |
+| GitHub dependency alerts | Dependency alerts in supported repositories |
 
-Mỗi công cụ có cách nhận diện package, nguồn advisory, độ phủ ecosystem và chính sách cập nhật dữ liệu khác nhau. Có thể dùng một công cụ chính trong pull request và thêm công cụ khác ở release hoặc định kỳ nếu cần.
+Each tool differs in package identification, advisory sources, ecosystem coverage, and database update policies. You can run one primary tool on pull requests and add others at release time or on a schedule if needed.
 
-### 7.1. Chọn công cụ theo nhu cầu
+### 7.1. Choosing a Tool for Your Needs
 
-Khi lựa chọn, xem xét:
+When selecting a tool, evaluate:
 
-- Hỗ trợ Maven và Gradle.
-- Nhận diện dependency bắc cầu.
-- Có hiểu lockfile và resolved graph không.
-- Nguồn dữ liệu vulnerability và tần suất cập nhật.
-- Có quét license và xuất license report không.
-- Có hỗ trợ CycloneDX hoặc SPDX SBOM không.
-- Có chế độ offline hoặc mirror nội bộ không.
-- Có quality gate và suppression policy không.
-- Có thể lưu report ở dạng JSON/SARIF/HTML không.
-- Cách bảo vệ API key và credentials.
-- Chi phí, quyền riêng tư và vị trí xử lý dữ liệu.
+- Support for Maven and Gradle.
+- Transitive dependency detection.
+- Understanding of lockfiles and resolved graphs.
+- Vulnerability data sources and update frequency.
+- License scanning and license report export.
+- Support for CycloneDX or SPDX SBOMs.
+- Offline mode or internal mirror support.
+- Quality gates and suppression policies.
+- Exporting reports in JSON/SARIF/HTML.
+- How API keys and credentials are protected.
+- Cost, privacy, and where data is processed.
 
-Không nên chọn công cụ chỉ vì có nhiều cảnh báo. Độ chính xác, khả năng giải thích và quy trình xử lý mới quyết định giá trị thực tế.
+Do not pick a tool simply because it produces more alerts. Accuracy, explainability, and remediation workflows determine real value.
 
-## 8. Tích hợp quét lỗ hổng vào Maven
+## 8. Integrating Vulnerability Scanning into Maven
 
-OWASP Dependency-Check có plugin cho Maven. Plugin phân tích dependency và đối chiếu với dữ liệu lỗ hổng được hỗ trợ.
+OWASP Dependency-Check provides a Maven plugin. The plugin analyzes dependencies and matches them against supported vulnerability data.
 
-Ví dụ cấu hình trong pom.xml:
+Example configuration in `pom.xml`:
 
 ```xml
 <build>
@@ -350,49 +350,49 @@ Ví dụ cấu hình trong pom.xml:
 </build>
 ```
 
-Phiên bản plugin trong ví dụ là phiên bản được pin để minh họa; dự án cần chọn bản đã được kiểm tra và cập nhật theo chính sách công cụ.
+The plugin version in the example is pinned for illustration; projects should select a vetted version and update per tool policy.
 
-Chạy:
+Run:
 
 ```bash
 ./mvnw clean verify
 ```
 
-Hoặc gọi goal riêng:
+Or invoke the goal directly:
 
 ```bash
 ./mvnw org.owasp:dependency-check-maven:12.1.0:check
 ```
 
-Plugin có thể tạo báo cáo HTML và JSON. Vị trí mặc định thường nằm dưới target/dependency-check-report.*; cần xem cấu hình thực tế của dự án để đặt đường dẫn upload report chính xác.
+The plugin can produce HTML and JSON reports. Default locations are typically under `target/dependency-check-report.*`; inspect actual project configuration to set accurate report upload paths.
 
-### 8.1. Cơ sở dữ liệu vulnerability
+### 8.1. Vulnerability Database
 
-Dependency-Check cần dữ liệu advisory để phân tích. Lần chạy đầu có thể mất thời gian cập nhật cơ sở dữ liệu; trong CI, việc cập nhật lặp lại có thể làm chậm pipeline hoặc gặp giới hạn dịch vụ dữ liệu.
+Dependency-Check requires advisory data to analyze. The first run can take time to update the database; in CI, repeated updates can slow pipelines or hit data service rate limits.
 
-Nên:
+You should:
 
-- Dùng API key nếu nguồn dữ liệu yêu cầu và cung cấp cơ chế đó.
-- Lưu key trong secret store.
-- Không ghi key ra log hoặc POM.
-- Dùng cache hoặc cơ sở dữ liệu được quản lý phù hợp.
-- Theo dõi thời điểm cập nhật dữ liệu.
-- Không coi kết quả từ database quá cũ là trạng thái hiện tại.
-- Có chiến lược khi scanner không thể truy cập nguồn advisory.
+- Use an API key if the data source requires and provides one.
+- Store keys in a secret store.
+- Never print keys in logs or put them in the POM.
+- Use caching or a properly managed database.
+- Monitor database update timestamps.
+- Never treat results from a stale database as current state.
+- Have a strategy when the scanner cannot reach advisory sources.
 
-Không nên vô hiệu hóa cập nhật dữ liệu vô thời hạn chỉ để pipeline chạy nhanh.
+Do not permanently disable database updates just to make pipelines faster.
 
-### 8.2. Giới hạn severity gate
+### 8.2. Limits of Severity Gates
 
-Ví dụ đặt ngưỡng CVSS 7.0 khiến build thất bại với cảnh báo đạt ngưỡng cấu hình. Điều này giúp ngăn High/Critical theo thang điểm được dùng trong ví dụ, nhưng có thể tạo nhiều lỗi nếu dự án có backlog cũ.
+Setting a CVSS threshold of 7.0 in the example fails the build on alerts meeting the configured threshold. This helps block High/Critical alerts on the chosen scale, but can generate many failures if a project has an old backlog.
 
-Trong thực tế, hãy thiết lập baseline, phân biệt cảnh báo mới và cũ, ưu tiên runtime dependency và xác định cách xử lý ngoại lệ. Ngưỡng CVSS là một phần của policy, không phải toàn bộ quy trình đánh giá.
+In practice, establish a baseline, separate new findings from existing ones, prioritize runtime dependencies, and define exception handling. A CVSS threshold is one part of policy, not the entire evaluation process.
 
-## 9. Tích hợp quét lỗ hổng vào Gradle
+## 9. Integrating Vulnerability Scanning into Gradle
 
-OWASP Dependency-Check cũng có Gradle plugin.
+OWASP Dependency-Check also provides a Gradle plugin.
 
-Ví dụ build.gradle:
+Example `build.gradle`:
 
 ```groovy
 plugins {
@@ -406,13 +406,13 @@ dependencyCheck {
 }
 ```
 
-Chạy task:
+Run the task:
 
 ```bash
 ./gradlew dependencyCheckAnalyze
 ```
 
-Có thể đưa task vào verification lifecycle của dự án nếu nhóm muốn nó chạy trong build bắt buộc. Một cách cấu hình là làm check phụ thuộc vào task scan:
+You can wire the task into the project's verification lifecycle if the team wants it to run during mandatory builds. One way is making `check` depend on the scan task:
 
 ```groovy
 tasks.named('check') {
@@ -420,17 +420,17 @@ tasks.named('check') {
 }
 ```
 
-Cấu hình trên làm dependency scan trở thành một phần của task check. Hãy cân nhắc thời gian cập nhật database và việc chạy trên mọi developer build; có thể tách chế độ local nhanh và CI bắt buộc nếu policy cho phép, nhưng không được để release pipeline bỏ qua scan bắt buộc.
+This makes dependency scanning part of the `check` task. Consider database update time and running on every developer build; fast local modes and mandatory CI checks can be separated if policy permits, provided release pipelines never skip mandatory scans.
 
-### 9.1. Chọn configuration cần quét
+### 9.1. Selecting Configurations to Scan
 
-Gradle project có nhiều configuration. Cần hiểu scanner đang phân tích những configuration nào và kết quả phản ánh runtime hay toàn bộ dependency graph.
+Gradle projects have many configurations. Understand which configurations the scanner analyzes and whether results reflect runtime or the entire dependency graph.
 
-Với multi-project build, cần bảo đảm mọi module phát hành đều được quét. Một task ở root không nhất thiết bao phủ mọi project nếu plugin hoặc cấu hình không được áp dụng đúng.
+In multi-project builds, ensure every released module is scanned. A root-level task does not automatically cover every subproject unless plugins or configurations are properly applied.
 
-## 10. Quét license bằng Maven
+## 10. License Scanning with Maven
 
-Maven License Plugin có thể tạo báo cáo về dependency bên thứ ba. Ví dụ minh họa:
+The Maven License Plugin can generate reports on third-party dependencies. Illustrative example:
 
 ```xml
 <build>
@@ -456,34 +456,34 @@ Maven License Plugin có thể tạo báo cáo về dependency bên thứ ba. V�
 </build>
 ```
 
-Plugin và goal cụ thể cần được xác nhận theo phiên bản đã chọn. Báo cáo third-party giúp kiểm kê thư viện và thông tin license; nó không tự quyết định rằng mọi license đều được phép dùng trong sản phẩm.
+Specific plugins and goals must be verified for the chosen version. A third-party report inventories libraries and license metadata; it does not decide on its own that every license is permitted in the product.
 
-Chạy:
+Run:
 
 ```bash
 ./mvnw verify
 ```
 
-Sau khi chạy, xem báo cáo được tạo trong target hoặc vị trí đã cấu hình. Nếu plugin không nhận diện được license, cần điều tra thay vì bỏ qua thành phần đó.
+After running, inspect the report generated in `target` or the configured location. If the plugin fails to identify a license, investigate rather than ignoring that component.
 
-### 10.1. Đọc báo cáo license
+### 10.1. Reading License Reports
 
-Báo cáo nên được nhóm theo:
+Reports should be grouped by:
 
-- Dependency và version.
-- License identifier hoặc tên license.
+- Dependency and version.
+- License identifier or license name.
 - Direct/transitive.
-- Module sử dụng.
-- Trạng thái nhận diện.
-- Hướng dẫn hoặc file license đi kèm.
+- Consuming module.
+- Identification status.
+- Accompanying license files or instructions.
 
-Nếu một dependency khai báo nhiều license, hãy đọc biểu thức và tài liệu gốc. Không tự chọn một license thuận tiện nếu chưa có cơ sở.
+If a dependency declares multiple licenses, read the expression and source documentation. Never pick a convenient license arbitrarily without basis.
 
-## 11. Quét license bằng Gradle
+## 11. License Scanning with Gradle
 
-Một lựa chọn phổ biến là plugin Dependency License Report.
+A popular option is the Dependency License Report plugin.
 
-Ví dụ settings trong build.gradle:
+Example configuration in `build.gradle`:
 
 ```groovy
 plugins {
@@ -492,161 +492,161 @@ plugins {
 }
 ```
 
-Chạy task:
+Run the task:
 
 ```bash
 ./gradlew generateLicenseReport
 ```
 
-Plugin tạo báo cáo license cho dependency graph theo cấu hình của nó. Đường dẫn report có thể được tùy chỉnh; hãy kiểm tra task output và tài liệu phiên bản đang dùng.
+The plugin generates license reports for the dependency graph per its configuration. Report paths can be customized; inspect task outputs and documentation for the version in use.
 
-Trong dự án multi-module, cần xác nhận report bao phủ tất cả module được phát hành. Nếu module có dependency riêng hoặc publication riêng, có thể cần report aggregate hoặc cấu hình ở root project.
+In multi-module projects, confirm the report covers all released modules. If modules have separate dependencies or publications, you may need an aggregate report or root-project configuration.
 
-### 11.1. Báo cáo không thay thế policy
+### 11.1. Reports Do Not Replace Policy
 
-License report là inventory. Nhóm cần ánh xạ license vào policy:
+A license report is an inventory. Teams must map licenses to policy:
 
-- Allowed: có thể dùng theo điều kiện đã xác định.
-- Restricted: cần review hoặc phê duyệt.
-- Prohibited: không được đưa vào sản phẩm nếu chưa có quyết định thay đổi chính sách.
-- Unknown: cần xác minh thêm.
+- Allowed: usable under defined conditions.
+- Restricted: requires review or approval.
+- Prohibited: must not enter the product unless policy explicitly changes.
+- Unknown: requires further verification.
 
-Không nên tự động xếp license unknown vào allowed. Metadata sai hoặc thiếu cần được xử lý như một mục chưa hoàn tất.
+Do not automatically classify unknown licenses as allowed. Missing or inaccurate metadata must be treated as an incomplete item.
 
-## 12. Đánh giá license theo cách phân phối sản phẩm
+## 12. Evaluating Licenses by Product Distribution Model
 
-Một dependency có thể được dùng nội bộ nhưng khi phân phối lại thì phát sinh nghĩa vụ khác. Cần xem xét:
+A dependency used internally can trigger different obligations when distributed. Consider:
 
-- Sản phẩm là proprietary, open source hay kết hợp.
-- Dependency được đóng gói trực tiếp, shading, static linking hay dynamic linking.
-- Có sửa đổi mã nguồn dependency không.
-- Sản phẩm được phân phối dưới dạng binary hay source.
-- Người dùng nhận được những file license/notice nào.
-- Có nghĩa vụ cung cấp source hoặc thông tin sửa đổi theo license không.
-- Có điều khoản patent, attribution hoặc trademark nào không.
-- Có license thương mại hoặc điều kiện riêng không.
+- Whether the product is proprietary, open source, or combined.
+- Whether the dependency is packaged directly, shaded, statically linked, or dynamically linked.
+- Whether the dependency's source code is modified.
+- Whether the product is distributed as binaries or source.
+- Which license/notice files end users receive.
+- Whether obligations require providing source code or modification notices.
+- Whether patent, attribution, or trademark clauses apply.
+- Whether commercial licenses or custom terms exist.
 
-Không nên suy luận nghĩa vụ pháp lý chỉ từ một nhãn như permissive hoặc copyleft. Cần đọc license text và chính sách tổ chức; các trường hợp phức tạp nên được chuyển cho người phụ trách pháp lý hoặc compliance.
+Do not deduce legal obligations solely from labels like permissive or copyleft. Read the license text and organizational policy; escalate complex cases to legal or compliance owners.
 
-### 12.1. License của dependency bắc cầu
+### 12.1. Licenses of Transitive Dependencies
 
-Một dependency trực tiếp có license Apache-2.0 không có nghĩa toàn bộ graph chỉ có Apache-2.0. Nó có thể kéo theo dependency MIT, BSD, EPL hoặc một license khác.
+A direct dependency licensed under Apache-2.0 does not mean the entire graph is Apache-2.0. It may pull in dependencies under MIT, BSD, EPL, or other licenses.
 
-Do đó, license inventory cần bao phủ dependency bắc cầu và module thực sự được phát hành.
+Thus, license inventories must cover transitive dependencies and the modules actually released.
 
-### 12.2. License của plugin và công cụ build
+### 12.2. Licenses of Plugins and Build Tools
 
-Plugin hoặc công cụ chỉ chạy trong CI cũng là phần mềm được tổ chức sử dụng. Dù chúng không được phân phối trong sản phẩm, license của chúng vẫn có thể liên quan đến việc dùng công cụ trong tổ chức.
+Plugins or tools running only in CI are still software used by the organization. Even when not distributed with the product, their licenses may still matter for internal organizational tool usage.
 
-Nên tách báo cáo product dependencies với build tooling dependencies để người review hiểu rõ phạm vi.
+Separate product dependency reports from build tooling dependency reports so reviewers clearly understand scope.
 
-## 13. Tạo SBOM để hỗ trợ kiểm kê
+## 13. Generating an SBOM to Support Inventory
 
-SBOM (Software Bill of Materials) là danh sách có cấu trúc các thành phần phần mềm trong một sản phẩm hoặc artifact.
+An SBOM (Software Bill of Materials) is a structured list of software components in a product or artifact.
 
-SBOM thường mô tả:
+An SBOM typically describes:
 
-- Tên component.
+- Component name.
 - Version.
-- Package URL (purl) nếu có.
-- Supplier hoặc publisher nếu biết.
-- Dependency relationship.
-- License.
-- Hash.
+- Package URL (`purl`) if available.
+- Supplier or publisher if known.
+- Dependency relationships.
+- Licenses.
+- Hashes.
 - External references.
-- Vulnerability information trong một số định dạng mở rộng.
+- Vulnerability information in some extended formats.
 
-Hai định dạng thường gặp là CycloneDX và SPDX.
+Two common formats are CycloneDX and SPDX.
 
-SBOM giúp:
+An SBOM helps:
 
-- Biết sản phẩm chứa thư viện nào.
-- Tìm sản phẩm bị ảnh hưởng khi có CVE mới.
-- Hỗ trợ kiểm kê license.
-- Cung cấp thông tin cho khách hàng hoặc đội vận hành.
-- Liên kết dependency với artifact cụ thể.
+- Know which libraries a product contains.
+- Find affected products when a new CVE emerges.
+- Support license inventories.
+- Provide information to customers or operations teams.
+- Bind dependencies to specific artifacts.
 
-SBOM không tự chứng minh artifact an toàn hoặc giấy phép đã được phê duyệt. Nó là dữ liệu đầu vào cho quy trình phân tích và quản trị.
+An SBOM does not by itself prove an artifact is safe or its licenses are approved. It serves as input to analysis and governance workflows.
 
-### 13.1. Tạo SBOM từ resolved graph
+### 13.1. Generating an SBOM from the Resolved Graph
 
-SBOM cần phản ánh dependency graph thực tế được resolve cho artifact, không chỉ danh sách dependency khai báo trong build file.
+An SBOM should reflect the actual dependency graph resolved for the artifact, not just the declared dependencies in build files.
 
-Nếu build có nhiều variant hoặc module, có thể cần SBOM riêng cho từng artifact hoặc một SBOM aggregate có mô tả rõ phạm vi.
+If a build has multiple variants or modules, per-artifact SBOMs or an aggregate SBOM with clearly stated scope may be needed.
 
-Nếu phát hành fat JAR hoặc container image, nên kiểm tra SBOM có bao phủ thành phần được đóng gói thực tế hay không. Dependency không được đưa vào artifact vẫn có thể xuất hiện trong report graph, nên cần phân biệt inventory build với inventory product.
+When releasing a fat JAR or container image, check whether the SBOM covers the actual packaged components. Dependencies omitted from the artifact may still appear in graph reports, so distinguish build inventory from product inventory.
 
-### 13.2. Gắn SBOM với release
+### 13.2. Binding the SBOM to the Release
 
-Nên lưu SBOM cùng version, commit SHA và artifact checksum. Nếu SBOM được tạo từ một build khác hoặc source revision khác, nó có thể không mô tả đúng artifact đã phát hành.
+Store the SBOM alongside the version, commit SHA, and artifact checksum. If an SBOM was generated from a different build or source revision, it may not accurately describe the released artifact.
 
-Khi có thay đổi dependency, hãy tạo lại SBOM và lưu cùng release tương ứng.
+When dependencies change, regenerate the SBOM and store it with the corresponding release.
 
-## 14. Đặt quality gate trong CI
+## 14. Setting Quality Gates in CI
 
-Scanner có thể tạo hàng trăm cảnh báo. Nếu tất cả đều làm build thất bại, nhóm có thể gặp quá nhiều false positive hoặc backlog cũ khiến CI mất tác dụng. Nếu không cảnh báo nào chặn build, rủi ro nghiêm trọng có thể đi qua.
+Scanners can produce hundreds of alerts. If every alert fails the build, teams face noise from false positives or legacy backlogs, rendering CI ineffective. If no alert blocks builds, severe risks slip through.
 
-Một policy cần cân bằng giữa bảo vệ và khả năng xử lý.
+A policy must balance protection with actionability.
 
-### 14.1. Ví dụ policy theo mức độ
+### 14.1. Example Policy by Severity and Context
 
-| Điều kiện | Hành động gợi ý |
+| Condition | Suggested Action |
 |---|---|
-| Critical có bản vá và ảnh hưởng runtime | Chặn merge/release theo policy |
-| High mới được phát hiện trong runtime dependency | Chặn hoặc yêu cầu phê duyệt khẩn cấp |
-| Medium có thể khai thác từ input không tin cậy | Ưu tiên xử lý và có thể chặn tùy exposure |
-| Low không có đường khai thác liên quan | Ghi nhận và xử lý theo lịch |
-| Cảnh báo false positive có bằng chứng | Suppress có lý do, owner và thời hạn |
-| License bị cấm theo policy | Chặn publication cho đến khi thay thế hoặc được phê duyệt |
-| License unknown | Yêu cầu review trước khi phát hành |
-| License restricted | Chuyển review compliance/pháp lý theo quy trình |
+| Critical with patch affecting runtime | Block merge/release per policy |
+| Newly detected High in runtime dependency | Block or require urgent approval |
+| Medium exploitable from untrusted input | Prioritize and potentially block based on exposure |
+| Low with no relevant exploitation path | Record and remediate on schedule |
+| Proven false positive with evidence | Suppress with rationale, owner, and expiration |
+| Policy-prohibited license | Block publication until replaced or approved |
+| Unknown license | Require review before release |
+| Restricted license | Route to compliance/legal review per workflow |
 
-Đây chỉ là mẫu định hướng. Ngưỡng và hành động cần dựa trên threat model, sản phẩm, yêu cầu hợp đồng và chính sách của tổ chức.
+This is an illustrative template only. Thresholds and actions should reflect your threat model, product, contractual obligations, and organizational policies.
 
-### 14.2. Chặn cảnh báo mới thay vì làm CI luôn đỏ
+### 14.2. Block New Alerts Rather Than Keeping CI Permanently Red
 
-Với dự án lâu năm, có thể đã tồn tại nhiều cảnh báo cũ. Một cách triển khai thực tế:
+For mature projects, old findings may already exist. A practical rollout approach:
 
-1. Tạo baseline đã được review.
-2. Ghi nhận các finding đang tồn tại.
-3. Trong pull request, so sánh finding mới với baseline.
-4. Chặn finding mới vượt ngưỡng policy.
-5. Theo dõi backlog cũ với owner và deadline.
-6. Định kỳ nâng baseline sau khi xử lý và review.
+1. Create a reviewed baseline.
+2. Record existing findings.
+3. On pull requests, diff new findings against the baseline.
+4. Block new findings exceeding policy thresholds.
+5. Track the legacy backlog with owners and deadlines.
+6. Periodically tighten the baseline after remediation and review.
 
-Không nên âm thầm loại toàn bộ finding cũ khỏi báo cáo. Baseline giúp kiểm soát thay đổi, nhưng backlog vẫn phải được theo dõi và xử lý.
+Do not silently strip all legacy findings from reports. Baselines control regressions, while backlogs must still be tracked and remediated.
 
-### 14.3. Quét định kỳ ngoài build
+### 14.3. Scheduled Scanning Outside Builds
 
-Một dependency không đổi hôm nay có thể có CVE mới được công bố vào ngày mai. Vì vậy, chỉ quét khi có commit là chưa đủ.
+A dependency unchanged today can have a new CVE disclosed tomorrow. Therefore, scanning only on commits is insufficient.
 
-Nên có scheduled scan để:
+Have scheduled scans to:
 
-- Resolve hoặc kiểm tra dependency hiện tại.
-- Cập nhật vulnerability database.
-- Quét lại artifact đã phát hành khi có advisory mới.
-- Tạo ticket cho finding mới.
-- Cập nhật SBOM và inventory.
+- Resolve or inspect current dependencies.
+- Update vulnerability databases.
+- Re-scan released artifacts when new advisories appear.
+- Create tickets for new findings.
+- Refresh SBOMs and inventories.
 
-Scheduled scan không thay thế pull request scan. Hai cơ chế bổ sung cho nhau.
+Scheduled scans do not replace pull request scans. The two complement each other.
 
-## 15. Xử lý false positive và suppression
+## 15. Handling False Positives and Suppressions
 
-Scanner có thể báo nhầm do package mapping hoặc dữ liệu chưa đầy đủ. Suppression là cơ chế loại một finding cụ thể khỏi kết quả chặn hoặc đánh dấu nó đã được xem xét.
+Scanners can misreport due to package mapping or incomplete data. Suppression is a mechanism to exclude a specific finding from blocking or mark it as reviewed.
 
-Không nên suppression chỉ vì cảnh báo làm build thất bại.
+Never suppress merely because an alert failed the build.
 
-Trước khi suppression, cần xác minh:
+Before suppressing, verify:
 
-- Dependency và version có đúng không.
-- CVE/advisory có áp dụng cho package này không.
-- Có fork hoặc patch riêng không.
-- Vulnerable code có nằm trong artifact không.
-- Có đường gọi tới code bị ảnh hưởng không.
-- Có bản vá hoặc biện pháp giảm thiểu không.
-- Ai chịu trách nhiệm review lại.
+- Whether the dependency and version are accurate.
+- Whether the CVE/advisory applies to this package.
+- Whether a fork or custom patch is present.
+- Whether the vulnerable code is inside the artifact.
+- Whether a call path reaches the affected code.
+- Whether a patch or mitigation exists.
+- Who is responsible for re-reviewing it.
 
-Ví dụ suppression file minh họa cho Dependency-Check:
+Illustrative suppression file example for Dependency-Check:
 
 ```xml
 <suppressions>
@@ -660,111 +660,111 @@ Ví dụ suppression file minh họa cho Dependency-Check:
 </suppressions>
 ```
 
-CVE trong ví dụ là placeholder, không phải finding thực tế. Cấu trúc suppression cần tuân theo schema của đúng phiên bản scanner.
+The CVE in the example is a placeholder, not an actual finding. Suppression structure must match the schema of the exact scanner version used.
 
-Mỗi ngoại lệ nên được quản lý cùng thông tin:
+Each exception should be managed with:
 
-- Finding ID hoặc CVE.
-- Component và version.
-- Lý do suppression.
-- Bằng chứng kỹ thuật.
+- Finding ID or CVE.
+- Component and version.
+- Suppression rationale.
+- Technical evidence.
 - Owner.
-- Ticket hoặc quyết định review.
-- Ngày phê duyệt.
-- Ngày hết hạn hoặc ngày xem xét lại.
-- Biện pháp giảm thiểu.
+- Ticket or review decision.
+- Approval date.
+- Expiration or re-review date.
+- Mitigations.
 
-Không dùng wildcard rộng để suppression toàn bộ một package hoặc mọi CVE nếu không có lý do rất rõ. Suppression không được trở thành cách tắt scanner.
+Avoid broad wildcards suppressing an entire package or all CVEs without strong justification. Suppression must never become a way to disable the scanner.
 
-## 16. Xử lý lỗ hổng khi scanner phát hiện
+## 16. Remediating Vulnerabilities Detected by Scanners
 
-Khi finding được xác nhận, quy trình xử lý thường gồm:
+Once a finding is confirmed, remediation typically includes:
 
-1. Xác định dependency và đường dẫn đưa nó vào graph.
-2. Xác định scope/configuration và artifact bị ảnh hưởng.
-3. Đọc advisory và dải version bị ảnh hưởng.
-4. Xác định phiên bản đã vá hoặc biện pháp giảm thiểu.
-5. Kiểm tra tương thích API, JDK và dependency graph.
-6. Nâng version trực tiếp hoặc dependency cha kéo dependency bắc cầu.
-7. Chạy compile, unit test và integration test.
-8. Quét lại để xác nhận finding đã biến mất.
-9. Cập nhật lockfile, BOM hoặc version catalog nếu cần.
-10. Lưu báo cáo và quyết định xử lý.
+1. Identifying the dependency and path pulling it into the graph.
+2. Identifying affected scope/configurations and artifacts.
+3. Reading the advisory and affected version range.
+4. Identifying the patched version or mitigations.
+5. Checking API, JDK, and dependency graph compatibility.
+6. Upgrading the direct dependency or parent dependency pulling the transitive one.
+7. Running compile, unit tests, and integration tests.
+8. Re-scanning to confirm the finding is gone.
+9. Updating lockfiles, BOMs, or version catalogs if needed.
+10. Saving reports and remediation decisions.
 
-Nếu không có bản vá tương thích, có thể cần loại bỏ thư viện, thay thế bằng thư viện khác, vô hiệu hóa tính năng bị ảnh hưởng hoặc áp dụng biện pháp giảm thiểu. Quyết định phải được ghi nhận và có thời hạn xem xét.
+If no compatible patch exists, you may need to remove the library, replace it, disable affected features, or apply mitigations. Record decisions with a review deadline.
 
-### 16.1. Không chỉ ép version dependency bắc cầu
+### 16.1. Do Not Blindly Force Transitive Dependency Versions
 
-Nếu một dependency cha kéo phiên bản có lỗ hổng, việc ép một phiên bản mới hơn có thể gây lỗi tương thích.
+If a parent dependency pulls in a vulnerable version, forcing a newer transitive version can break compatibility.
 
-Trước khi override, cần kiểm tra:
+Before overriding, check:
 
-- Phiên bản được nhà phát hành dependency cha hỗ trợ.
+- Versions supported by the parent dependency's publisher.
 - API/binary compatibility.
-- Các dependency liên quan.
-- Kết quả test.
+- Related dependencies.
+- Test results.
 - Runtime behavior.
-- Release notes của phiên bản được chọn.
+- Release notes of the chosen version.
 
-Tốt hơn hết là nâng dependency cha lên bản đã cập nhật khi có thể. Override chỉ nên dùng khi có hiểu biết và kiểm thử đầy đủ.
+Prefer upgrading the parent dependency to an updated release whenever possible. Overrides should be used only with full understanding and thorough testing.
 
-## 17. Quét dependency trong container và artifact cuối
+## 17. Scanning Dependencies in Containers and Final Artifacts
 
-Một dự án Java có thể build JAR rồi đóng gói vào container image. Dependency scan ở build graph chưa chắc đã bao phủ toàn bộ image.
+A Java project may build a JAR and package it into a container image. Scanning the build dependency graph does not necessarily cover the whole image.
 
-Container có thể chứa:
+A container can hold:
 
-- JRE hoặc JDK base image.
+- JRE or JDK base image.
 - OS packages.
 - Native libraries.
-- Application JAR.
-- Agent hoặc sidecar binary.
-- Script và file cấu hình.
+- Application JARs.
+- Agents or sidecar binaries.
+- Scripts and config files.
 
-Do đó, nên quét cả dependency graph của Java và container image cuối nếu sản phẩm được phân phối dưới dạng container.
+Therefore, scan both the Java dependency graph and the final container image if the product is distributed as a container.
 
-Với fat JAR, shaded JAR hoặc WAR, cần xác định thư viện thực sự được đóng gói. Một dependency test-only có thể không xuất hiện trong sản phẩm, còn một thư viện được nhúng có thể không còn hiện diện dưới tọa độ package ban đầu nếu bị shade/relocate.
+For fat JARs, shaded JARs, or WARs, verify which libraries are actually packaged. A test-only dependency may be absent from the product, while an embedded library may no longer appear under its original package coordinates if shaded/relocated.
 
-Quét artifact cuối giúp đối chiếu inventory với sản phẩm thực tế.
+Scanning the final artifact reconciles inventory with the actual product.
 
-## 18. Báo cáo và lưu bằng chứng
+## 18. Reporting and Preserving Evidence
 
-Kết quả quét cần được lưu để người review có thể xem lại.
+Scan results must be archived so reviewers can inspect them.
 
-Một bộ report hữu ích có thể gồm:
+A useful report bundle can include:
 
-- Vulnerability report dạng HTML hoặc JSON.
+- Vulnerability report in HTML or JSON.
 - License inventory.
-- SBOM CycloneDX hoặc SPDX.
-- Danh sách finding mới so với baseline.
+- CycloneDX or SPDX SBOM.
+- Diff of new findings vs. baseline.
 - Suppression/exception records.
-- Commit SHA và version.
+- Commit SHA and version.
 - Scanner version.
-- Thời điểm cập nhật vulnerability database.
-- Kết quả quality gate.
+- Vulnerability database update timestamp.
+- Quality gate outcome.
 
-Nên lưu report kể cả khi build thất bại để điều tra. Tuy nhiên, artifact release chỉ được publish khi policy bắt buộc đạt.
+Archive reports even when builds fail to aid investigation. However, release artifacts should be published only when mandatory policy gates pass.
 
-Không đưa API key, token hoặc dữ liệu nhạy cảm vào report. Nếu report chứa thông tin nội bộ, giới hạn quyền truy cập và retention theo chính sách.
+Never put API keys, tokens, or sensitive data into reports. If reports contain internal details, restrict access and retention per policy.
 
-## 19. Quản lý scanner và dữ liệu vulnerability
+## 19. Managing Scanners and Vulnerability Data
 
-Bản thân scanner và dữ liệu mà nó sử dụng cũng cần được quản lý.
+The scanner itself and the data it relies on must also be governed.
 
-Các nguyên tắc:
+Principles:
 
-- Pin phiên bản plugin hoặc scanner.
-- Nâng cấp scanner định kỳ.
-- Theo dõi release notes và thay đổi database source.
-- Cập nhật vulnerability database đủ thường xuyên.
-- Lưu version scanner trong report.
-- Kiểm tra lỗi mạng, rate limit và database update.
-- Không biến lỗi cập nhật database thành kết quả "không có lỗ hổng".
-- Có cách chạy lại scan khi nguồn advisory phục hồi.
+- Pin plugin or scanner versions.
+- Upgrade scanners periodically.
+- Track release notes and database source changes.
+- Update vulnerability databases frequently enough.
+- Record the scanner version in reports.
+- Monitor network errors, rate limits, and database updates.
+- Never turn a database update failure into a "no vulnerabilities found" result.
+- Provide a way to re-run scans when advisory sources recover.
 
-Nếu scanner không thể tải dữ liệu mới, trạng thái phù hợp là scan incomplete hoặc dữ liệu stale, không phải clean.
+If a scanner cannot download updated data, the proper status is scan incomplete or stale data, not clean.
 
-Trong CI, nên phân biệt:
+In CI, distinguish between:
 
 - Scan completed with findings.
 - Scan completed with no findings.
@@ -772,175 +772,174 @@ Trong CI, nên phân biệt:
 - Scan completed with stale data.
 - Policy gate failed.
 
-Điều này giúp người dùng hiểu chính xác trạng thái.
+This ensures consumers understand the exact status.
 
-## 20. Ví dụ chuỗi kiểm tra Maven trong CI
+## 20. Example Maven Check Sequence in CI
 
-Một pipeline Maven có thể chạy build và scan trong verify lifecycle:
+A Maven pipeline can run build and scans in the `verify` lifecycle:
 
 ```bash
 ./mvnw --batch-mode clean verify
 ```
 
-Nếu plugin Dependency-Check và license report đã được cấu hình vào lifecycle, chúng sẽ chạy theo execution đã khai báo.
+If Dependency-Check and license report plugins are bound to the lifecycle, they execute according to their declared executions.
 
-Có thể tách lệnh để log rõ hơn:
+Commands can be separated for clearer logs:
 
 ```bash
 ./mvnw --batch-mode clean test
 ./mvnw --batch-mode verify
 ```
 
-Trong thực tế, cần tránh chạy lại test không cần thiết. Hãy chọn lifecycle và plugin binding phù hợp để scan và test chỉ chạy theo thiết kế.
+In practice, avoid re-running tests unnecessarily. Choose lifecycle and plugin bindings so scans and tests run as designed.
 
-Một job CI nên:
+A CI job should:
 
-1. Checkout commit.
-2. Chọn JDK.
-3. Chạy Maven Wrapper.
-4. Resolve dependency.
-5. Compile và test.
-6. Chạy vulnerability scan.
-7. Tạo license report và SBOM.
-8. Áp dụng quality gate.
-9. Upload report kể cả khi job thất bại.
-10. Chỉ publish artifact nếu mọi điều kiện phát hành đạt.
+1. Check out the commit.
+2. Select the JDK.
+3. Run Maven Wrapper.
+4. Resolve dependencies.
+5. Compile and test.
+6. Run vulnerability scans.
+7. Generate license reports and SBOMs.
+8. Apply quality gates.
+9. Upload reports even if the job fails.
+10. Publish artifacts only if all release conditions pass.
 
-## 21. Ví dụ chuỗi kiểm tra Gradle trong CI
+## 21. Example Gradle Check Sequence in CI
 
-Một pipeline Gradle có thể chạy:
+A Gradle pipeline can run:
 
 ```bash
 ./gradlew clean check dependencyCheckAnalyze generateLicenseReport
 ```
 
-Lệnh này giả định dự án đã áp dụng plugin và task tương ứng. Nếu task license report hoặc dependency scan không được cấu hình, Gradle sẽ báo không tìm thấy task.
+This command assumes the project has applied the respective plugins and tasks. If license report or dependency scan tasks are unconfigured, Gradle will report tasks not found.
 
-Với dự án multi-module, cần xác nhận root task bao phủ đúng module và configuration cần quét.
+In multi-module projects, confirm root tasks cover the right modules and configurations to scan.
 
-Pipeline nên lưu:
+Pipelines should archive:
 
-- Dependency-Check HTML/JSON report.
-- License report.
-- SBOM nếu có.
-- Build/test report.
-- Commit SHA và scanner version.
+- Dependency-Check HTML/JSON reports.
+- License reports.
+- SBOMs if present.
+- Build/test reports.
+- Commit SHA and scanner version.
 
-Không nên upload report như artifact release nếu nó chứa dữ liệu nội bộ mà người dùng bên ngoài không được phép xem.
+Do not upload reports as public release artifacts if they expose internal data unauthorized for external users.
 
-## 22. Ma trận chính sách theo loại dependency
+## 22. Policy Matrix by Dependency Scope
 
-Một policy có thể phân biệt phạm vi sử dụng:
+A policy can differentiate by usage scope:
 
-| Dependency scope | Vulnerability handling | License handling |
+| Dependency Scope | Vulnerability Handling | License Handling |
 |---|---|---|
-| Runtime/implementation | Ưu tiên cao vì có mặt khi ứng dụng chạy | Bắt buộc review theo sản phẩm phân phối |
-| API/public dependency | Xem xét ảnh hưởng tới consumer và runtime | Kiểm tra license trong publication |
-| Compile-only/provided | Đánh giá môi trường thực thi cung cấp nó | Xác định ai phân phối component |
-| Test-only | Vẫn quét vì chạy trong CI, ưu tiên theo exposure | Theo dõi trong tool/test inventory |
-| Build plugin/tool | Quét vì code thực thi trong pipeline | Kiểm tra theo chính sách công cụ |
-| Container OS package | Quét image cuối và OS packages | Kiểm tra license của OS package theo mô hình phân phối |
+| Runtime/implementation | High priority because present when app runs | Mandatory review per distributed product |
+| API/public dependency | Assess impact on consumers and runtime | Check license in publications |
+| Compile-only/provided | Evaluate the execution environment supplying it | Identify who distributes the component |
+| Test-only | Still scan because executed in CI; prioritize by exposure | Track in tool/test inventory |
+| Build plugin/tool | Scan because code executes in pipeline | Check against tooling policy |
+| Container OS package | Scan final image and OS packages | Check OS package licenses per distribution model |
 
-Đừng loại test hoặc build dependency khỏi mọi báo cáo. Hãy phân loại chúng để ưu tiên đúng và tránh nhầm lẫn giữa product inventory với tooling inventory.
+Do not exclude test or build dependencies from all reports. Classify them to prioritize properly and avoid confusing product inventory with tooling inventory.
 
-## 23. Các lỗi thường gặp
+## 23. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Remediation |
 |---|---|---|
-| Scan không phát hiện dependency bắc cầu | Chỉ quét khai báo trực tiếp hoặc input không đầy đủ | Quét resolved dependency graph |
-| Báo cáo có nhiều finding không liên quan | Package mapping hoặc version matching sai | Xác minh tọa độ và advisory gốc |
-| Build luôn fail vì CVE cũ | Không có baseline hoặc chính sách chỉ dựa trên ngưỡng | Phân biệt finding mới/cũ, có kế hoạch xử lý backlog |
-| Scan báo sạch nhưng database cũ | Cập nhật nguồn advisory thất bại | Đánh dấu stale/incomplete và cập nhật database |
-| License report có UNKNOWN | Metadata thiếu hoặc license không nhận diện | Kiểm tra LICENSE/POM/repository và yêu cầu review |
-| Chỉ kiểm tra license dependency trực tiếp | Bỏ qua dependency bắc cầu | Tạo inventory toàn graph |
-| License report bị xem như phê duyệt pháp lý | Nhầm inventory với compliance decision | Áp dụng policy và review trường hợp phức tạp |
-| Suppression tồn tại vĩnh viễn | Không có owner hoặc ngày xem xét | Gắn ticket, lý do, owner và expiry/review date |
-| Dependency scan pass nhưng container có CVE | Chỉ quét Java graph | Quét thêm image cuối và OS packages |
-| Plugin scan không chạy trong CI | Task/goal không được gắn vào lifecycle | Kiểm tra execution binding và CI command |
-| Nâng dependency để vá CVE làm build lỗi | Phiên bản mới không tương thích | Kiểm tra migration, dependency graph và test |
-| Report bị mất khi pipeline fail | Upload chỉ chạy sau success | Dùng always/post step cho report |
-| API key xuất hiện trong log | Truyền hoặc in secret sai cách | Dùng secret store, mask log và giới hạn quyền |
-| Một module không có report | Scan chỉ áp dụng ở một phần multi-module build | Cấu hình aggregate hoặc chạy trên từng module |
+| Scan misses transitive dependencies | Scanning only direct declarations or incomplete inputs | Scan the resolved dependency graph |
+| Report has many irrelevant findings | Wrong package mapping or version matching | Verify coordinates and original advisories |
+| Build always fails on old CVEs | No baseline or threshold-only policy | Separate new vs. legacy findings, plan backlog remediation |
+| Scan reports clean despite stale database | Advisory source update failed | Mark stale/incomplete and update database |
+| License report shows `UNKNOWN` | Missing metadata or unrecognized license | Inspect `LICENSE`/POM/repository and require review |
+| Checking licenses only for direct dependencies | Ignoring transitive dependencies | Build inventory across the full graph |
+| License report treated as legal approval | Confusing inventory with compliance decision | Apply policy and review complex cases |
+| Suppressions persist forever | Missing owner or review date | Attach ticket, rationale, owner, and expiry/review date |
+| Dependency scan passes yet container has CVEs | Scanning only Java graph | Scan final image and OS packages too |
+| Scan plugin does not run in CI | Task/goal not bound to lifecycle | Check execution binding and CI command |
+| Upgrading dependency to patch CVE breaks build | New version incompatible | Check migration notes, dependency graph, and tests |
+| Reports lost when pipeline fails | Upload runs only on success | Use always/post steps for reports |
+| API key appears in logs | Secret passed or printed improperly | Use secret store, mask logs, and restrict access |
+| One module lacks reports | Scan applied only to part of multi-module build | Configure aggregation or run per module |
 
-## 24. Quy trình xử lý finding có kiểm soát
+## 24. Controlled Finding Handling Workflow
 
-Một finding được scanner phát hiện nên đi qua các bước:
+A finding detected by a scanner should pass through these steps:
 
 ```mermaid
 flowchart TD
-    A["Scanner phát hiện finding"] --> B["Xác định package, version và scope"]
-    B --> C["Đọc advisory và license gốc"]
-    C --> D["Đánh giá exposure, reachability và nghĩa vụ"]
-    D --> E{"Finding hợp lệ?"}
-    E -->|Không| F["Ghi bằng chứng và suppression có thời hạn"]
-    E -->|Có| G{"Có bản vá/thay thế?"}
-    G -->|Có| H["Nâng hoặc thay dependency"]
-    G -->|Không| I["Mitigation và exception có owner"]
-    H --> J["Build, test và scan lại"]
-    I --> K["Theo dõi deadline và review lại"]
-    F --> L["Lưu báo cáo và quyết định"]
+    A["Scanner detects finding"] --> B["Identify package, version, and scope"]
+    B --> C["Read original advisory and license"]
+    C --> D["Assess exposure, reachability, and obligations"]
+    D --> E{"Valid finding?"}
+    E -->|No| F["Record evidence and time-bound suppression"]
+    E -->|Yes| G{"Patch/alternative available?"}
+    G -->|Yes| H["Upgrade or replace dependency"]
+    G -->|No| I["Mitigation and owner-assigned exception"]
+    H --> J["Build, test, and re-scan"]
+    I --> K["Track deadline and re-review"]
+    F --> L["Archive report and decision"]
     J --> L
     K --> L
 ```
 
-Một ngoại lệ không nên chỉ là dòng cấu hình suppress. Nó cần có lý do, bằng chứng, owner và thời hạn. Khi có phiên bản vá hoặc điều kiện khai thác thay đổi, finding phải được đánh giá lại.
+An exception should never be just a suppression config line. It needs rationale, evidence, an owner, and an expiration. When patches arrive or exploitation conditions change, re-evaluate the finding.
 
-## 25. Checklist đưa vulnerability và license scanning vào build
+## 25. Checklist for Integrating Vulnerability and License Scanning into Builds
 
-- [ ] Xác định module và artifact thuộc phạm vi phát hành.
-- [ ] Quét dependency trực tiếp và bắc cầu.
-- [ ] Phân loại runtime, test và build-time dependencies.
-- [ ] Quét plugin và công cụ được thực thi trong CI.
-- [ ] Dùng nguồn vulnerability data được quản lý và cập nhật.
-- [ ] Ghi nhận scanner version và thời điểm cập nhật database.
-- [ ] Đánh giá severity cùng exploitability, exposure và reachability.
-- [ ] Tạo license inventory cho dependency graph.
-- [ ] Xác minh license unknown và dual-license.
-- [ ] Có policy allowed/restricted/prohibited/unknown.
-- [ ] Tạo SBOM cho artifact cần phát hành.
-- [ ] Đặt quality gate cho finding mới theo mức rủi ro.
-- [ ] Quản lý baseline và backlog cũ.
-- [ ] Suppression có lý do, owner và thời hạn review.
-- [ ] Lưu report kể cả khi pipeline thất bại.
-- [ ] Quét container/image cuối nếu sản phẩm được phân phối dưới dạng image.
-- [ ] Chỉ publish release artifact khi điều kiện bắt buộc đạt.
-- [ ] Có scheduled scan để phát hiện advisory mới sau khi phát hành.
+- [ ] Identify modules and artifacts within release scope.
+- [ ] Scan both direct and transitive dependencies.
+- [ ] Classify runtime, test, and build-time dependencies.
+- [ ] Scan plugins and tools executed in CI.
+- [ ] Use managed and updated vulnerability data sources.
+- [ ] Record scanner version and database update timestamp.
+- [ ] Evaluate severity alongside exploitability, exposure, and reachability.
+- [ ] Generate a license inventory for the dependency graph.
+- [ ] Verify unknown and dual-licensed dependencies.
+- [ ] Maintain an allowed/restricted/prohibited/unknown policy.
+- [ ] Generate an SBOM for releasable artifacts.
+- [ ] Set quality gates on new findings by risk level.
+- [ ] Manage baselines and legacy backlogs.
+- [ ] Enforce suppressions with rationale, owner, and review expiration.
+- [ ] Preserve reports even when the pipeline fails.
+- [ ] Scan final containers/images if distributed as images.
+- [ ] Publish release artifacts only when mandatory conditions pass.
+- [ ] Run scheduled scans to catch advisories disclosed post-release.
 
-## 26. Ghi nhớ
+## 26. Key Takeaways
 
-- SCA quét dependency để tìm lỗ hổng và nhận diện license.
-- Dependency bắc cầu có thể tạo rủi ro dù dự án không khai báo trực tiếp.
-- Runtime dependency, test dependency và build plugin có phạm vi rủi ro khác nhau; cần phân loại.
-- CVSS hữu ích để phân loại severity nhưng không thay thế đánh giá exploitability, reachability và exposure.
-- Advisory cần được xác minh theo package, version và nguồn dữ liệu.
-- License metadata có thể thiếu hoặc sai; UNKNOWN cần được review.
-- SPDX identifier giúp biểu diễn license chuẩn hóa nhưng biểu thức AND/OR cần được hiểu đúng.
-- License inventory không tự chứng minh compliance; cần đối chiếu policy và cách phân phối.
-- OWASP Dependency-Check có thể tích hợp với Maven và Gradle để tạo vulnerability report.
-- License report cần bao phủ dependency graph và được review theo chính sách tổ chức.
-- SBOM hỗ trợ kiểm kê thành phần, không tự chứng minh sản phẩm an toàn.
-- Quality gate cần có baseline, ngưỡng, owner và quy trình xử lý ngoại lệ.
-- Suppression phải cụ thể, có bằng chứng và ngày xem xét lại.
-- Quét định kỳ giúp phát hiện lỗ hổng mới được công bố sau khi dependency không thay đổi.
-- Quét Java dependency không thay thế quét container image hoặc các lớp bảo mật khác.
+- SCA scans dependencies to find vulnerabilities and identify licenses.
+- Transitive dependencies can introduce risk even when not directly declared by the project.
+- Runtime dependencies, test dependencies, and build plugins carry different risk scopes; classify them.
+- CVSS helps categorize severity, but does not replace exploitability, reachability, and exposure assessments.
+- Advisories must be verified against package coordinates, version, and data sources.
+- License metadata can be missing or wrong; `UNKNOWN` requires review.
+- SPDX identifiers represent licenses uniformly, while `AND`/`OR` expressions must be interpreted accurately.
+- A license inventory does not by itself prove compliance; evaluate against policy and distribution model.
+- OWASP Dependency-Check integrates with Maven and Gradle to generate vulnerability reports.
+- License reports must cover the dependency graph and be reviewed against organizational policy.
+- SBOMs aid component inventory without by themselves proving product safety.
+- Quality gates need baselines, thresholds, owners, and exception workflows.
+- Suppressions must be specific, backed by evidence, and have a re-review date.
+- Scheduled scans catch newly disclosed vulnerabilities when dependencies have not changed.
+- Java dependency scanning does not replace container image scanning or other security layers.
 
-## 27. Tự kiểm tra
+## 27. Self-Check
 
-1. SCA khác SAST và secret scanning ở điểm nào?
-2. Vì sao cần quét dependency bắc cầu?
-3. Dependency test-only có cần quét không? Vì sao?
-4. CVSS score có đủ để quyết định một finding có thể chặn release không?
-5. Reachability và exposure giúp bổ sung thông tin gì cho severity?
-6. Vì sao license UNKNOWN không nên được mặc định là allowed?
-7. SPDX identifier có vai trò gì trong license inventory?
-8. License report khác license compliance approval như thế nào?
-9. OWASP Dependency-Check có thể được gắn vào Maven verify lifecycle ra sao?
-10. Có thể chạy task vulnerability scan và license report trong Gradle như thế nào?
-11. Vì sao cần quét lại dependency theo lịch dù source không thay đổi?
-12. Một suppression hợp lệ nên có những thông tin nào?
-13. SBOM khác checksum và chữ ký số ở mục đích nào?
-14. Vì sao cần quét cả container image khi ứng dụng Java được phân phối dưới dạng image?
-15. Pipeline nên xử lý thế nào nếu scanner không cập nhật được vulnerability database?
+1. How does SCA differ from SAST and secret scanning?
+2. Why is scanning transitive dependencies necessary?
+3. Do test-only dependencies need scanning? Why?
+4. Is a CVSS score alone enough to decide whether a finding blocks a release?
+5. What information do reachability and exposure add to severity?
+6. Why should `UNKNOWN` licenses never default to allowed?
+7. What role do SPDX identifiers play in license inventories?
+8. How does a license report differ from license compliance approval?
+9. How can OWASP Dependency-Check be bound to the Maven `verify` lifecycle?
+10. How can vulnerability scan and license report tasks be run in Gradle?
+11. Why run scheduled dependency scans even when source code has not changed?
+12. What information should a valid suppression include?
+13. How do the goals of an SBOM differ from checksums and digital signatures?
+14. Why scan the container image too when a Java app is distributed as an image?
+15. How should a pipeline behave if a scanner fails to update its vulnerability database?
 
-Khi có thể quét toàn bộ dependency graph, phân biệt lỗ hổng với nghĩa vụ giấy phép, đánh giá finding theo bối cảnh sử dụng và đưa kết quả vào quality gate có kiểm soát, bạn đã xây dựng được một lớp kiểm soát chuỗi cung ứng phần mềm ngay trong quy trình build Java.
-
+When you can scan the entire dependency graph, distinguish vulnerabilities from license obligations, evaluate findings in usage context, and feed results into controlled quality gates, you have built a software supply chain control layer directly into the Java build process.

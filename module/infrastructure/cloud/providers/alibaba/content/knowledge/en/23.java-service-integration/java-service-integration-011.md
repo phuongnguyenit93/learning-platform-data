@@ -1,64 +1,64 @@
-# Gọi dịch vụ cloud bất đồng bộ và giới hạn concurrency trong ứng dụng Java trên Alibaba Cloud
+# Asynchronous Cloud Service Calls and Bounded Concurrency in Java on Alibaba Cloud
 
-## 1. Bối cảnh và bài toán
+## 1. Context and Problem Statement
 
-Nền tảng học tập sử dụng **Spring Boot** chạy trên **Elastic Compute Service (ECS)**, **Container Service for Kubernetes (ACK)** hoặc **Serverless App Engine (SAE)**; dữ liệu nộp bài được lưu trong **ApsaraDB RDS**, tệp ở **Object Storage Service (OSS)** và công việc chấm điểm hoặc xử lý media được thực hiện bởi **Function Compute (FC)**, **Simple Message Queue (SMQ, trước đây MNS)** hoặc **ApsaraMQ for RocketMQ**.
+An online learning platform uses **Spring Boot** on **Elastic Compute Service (ECS)**, **Container Service for Kubernetes (ACK)**, or **Serverless App Engine (SAE)**; assignment submissions live in **ApsaraDB RDS**, files in **Object Storage Service (OSS)**, and grading or media processing runs in **Function Compute (FC)**, **Simple Message Queue (SMQ, formerly MNS)**, or **ApsaraMQ for RocketMQ**.
 
-Một lớp học có 2.000 học viên nộp bài trong vài phút. API synchronous gọi dịch vụ xử lý ảnh, chấm điểm, tạo thông báo rồi đợi từng kết quả khiến HTTP request kéo dài và thread pool cạn. Nhóm chuyển toàn bộ calls sang `CompletableFuture.runAsync(...)` và tưởng vấn đề đã hết; thực tế:
+A class of 2,000 students submits assignments within a few minutes. Having the synchronous API call image processing, grading, and notification services sequentially stretches HTTP request times and exhausts the thread pool. Suppose a team moves everything into `CompletableFuture.runAsync(...)` thinking the problem is solved; in reality:
 
-- `ForkJoinPool.commonPool()` bị dùng chung bởi nhiều luồng công việc không kiểm soát.
-- Mỗi API request tạo hàng trăm futures; số **in-flight cloud requests** tăng theo số users.
-- SDK OpenAPI bị `Throttling`, RDS connection pool nghẽn, FC đạt concurrency quota.
-- Client trả `202 Accepted` nhưng tác vụ chỉ nằm trong **RAM của process**, nên khi ACK rollout thì mất việc.
-- Cloud async invocation được **chấp nhận vào hàng đợi** nhưng không đồng nghĩa function đã thực thi thành công.
-- Kết quả callback hoặc message được giao lại sau timeout làm nghiệp vụ chấm điểm **lặp**.
-- Scheduler retry ở Java, EventBridge và FC có thể cùng retry, tạo “retry amplification”.
-- Mỗi ACK Pod có concurrency limit 20 nhưng 10 Pods cùng lúc có thể tạo **200 in-flight requests** vào cùng một downstream.
+- `ForkJoinPool.commonPool()` gets shared across unrelated, unbounded workloads.
+- Each API request spawns hundreds of futures; **in-flight cloud requests** scale unchecked with active users.
+- OpenAPI SDKs hit `Throttling`, RDS connection pools choke, and FC hits concurrency quotas.
+- The API returns `202 Accepted` while pending work lives strictly in **process RAM**, so an ACK rolling restart wipes tasks out.
+- Cloud async invocation **queue acceptance** does not guarantee the function actually executed successfully.
+- Retried callbacks or redelivered messages after timeouts trigger **duplicate** grading side effects.
+- Retries in Java, EventBridge, and FC stack together, creating "retry amplification."
+- Even with a per-Pod concurrency cap of 20, 10 ACK Pods concurrently generate **200 in-flight requests** against the same downstream target.
 
-Bài này thuộc chương **“Tích hợp dịch vụ trong Java”** của module **CLOUD_PROVIDERS_ALIBABA**. Module hướng dẫn triển khai/vận hành Alibaba Cloud từ tài khoản, RAM, VPC, ECS, OSS, RDS đến container, serverless, sự kiện, kiểm soát chi phí. Trọng tâm là chọn đúng **async programming model** và thiết kế **backpressure + concurrency/rate budgets + reliable delivery** cho ứng dụng Java.
+This lesson belongs to the **"Service Integration in Java"** chapter of **CLOUD_PROVIDERS_ALIBABA**. The module covers deploying and operating Alibaba Cloud across accounts, RAM, VPC, ECS, OSS, RDS, containers, serverless, events, and FinOps. The focus here is picking the right **async programming model** and designing **backpressure + concurrency/rate budgets + reliable delivery** in Java.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Khi hoàn thành bài, bạn có thể:
+Upon completing this lesson, you will be able to:
 
-1. Phân biệt **non-blocking I/O**, **asynchronous Java control flow**, **background thread pool**, **cloud async invocation** và **message-driven processing**.
-2. Biết khi nào chọn **Alibaba Cloud Java Async SDK**, Java SDK V2.0 đồng bộ, Spring WebClient, FC async invocation hoặc messaging.
-3. Khởi tạo SDK `com.aliyun.sdk.service.ecs20140526.AsyncClient` với credential provider, region/endpoint và cấu hình timeout/retry.
-4. Gọi `DescribeInstances` trả về `CompletableFuture<DescribeInstancesResponse>` và xử lý success/error đúng.
-5. Dùng `Semaphore`/bounded queue/limiter để chặn **in-flight concurrency**, không tạo vô hạn futures.
-6. Phân biệt concurrency với **requests per second (RPS/QPS)** và **cloud service quotas**.
-7. Tính `L ≈ λ × W` (Little's Law) để sizing concurrency theo latency và throughput.
-8. Dùng deadline, timeout, cancellation, retry/backoff/jitter và circuit breaker mà không gây retry storm.
-9. Thiết kế message consumer **ack sau business commit**, idempotency key, DLQ và replay.
-10. Giám sát backlog, pool utilization, FC throttles, credential expiry, request rate, latency và chi phí.
-11. Phân bổ budget giữa nhiều ECS/ACK/SAE instances và xử lý shutdown/rollout không mất dữ liệu.
-12. Thực hành ba bài lab: Java Async SDK, offline bounded fan-out và FC/queue worker architecture.
+1. Distinguish **non-blocking I/O**, **asynchronous Java control flow**, **background thread pools**, **cloud async invocation**, and **message-driven processing**.
+2. Know when to choose the **Alibaba Cloud Java Async SDK**, synchronous Java SDK V2.0, Spring `WebClient`, FC async invocation, or messaging.
+3. Initialize `com.aliyun.sdk.service.ecs20140526.AsyncClient` with credential providers, region/endpoint, and timeout/retry policies.
+4. Invoke `DescribeInstances` returning `CompletableFuture<DescribeInstancesResponse>` and handle success and failure cleanly.
+5. Use a `Semaphore`, bounded queue, or limiter to cap **in-flight concurrency** instead of spawning unbounded futures.
+6. Distinguish concurrency from **requests per second (RPS/QPS)** and **cloud service quotas**.
+7. Apply Little's Law (`L ≈ λ × W`) to size concurrency from latency and throughput.
+8. Enforce deadlines, timeouts, cancellation, retry/backoff/jitter, and circuit breakers without causing retry storms.
+9. Design message consumers that **ACK after business commit** using idempotency keys, DLQs, and replays.
+10. Monitor backlogs, pool utilization, FC throttles, credential refreshes, request rates, latency, and costs.
+11. Allocate budgets across multiple ECS/ACK/SAE instances and handle shutdowns/rollouts without dropping work.
+12. Complete three hands-on labs: Java Async SDK, offline bounded fan-out, and FC/queue worker architecture.
 
-### 1.2. Phạm vi và nguyên tắc
+### 1.2. Scope and Principles
 
-- Ví dụ sử dụng **Java 17**; Java 21 virtual threads được thảo luận riêng như lựa chọn khác nhưng **không cần thiết**.
-- Mỗi cloud product có client/endpoint/quotas và API contract riêng. Không lấy cấu hình ECS làm mặc định cho OSS/RDS/FC/RocketMQ.
-- Số concurrency, QPS, timeout trong ví dụ là **giả định hoặc thiết lập lab**, không phải giới hạn Alibaba Cloud bảo đảm.
-- Cần xác minh tính khả dụng của SDK, API version, **region**, quota và event/invocation mode trên tài khoản cụ thể.
-- Không sử dụng root AccessKey, không tạo/xóa tài nguyên production, không stress test để cố chạm throttling.
-- Ví dụ code Java đầy đủ sẽ được phân biệt với **pseudocode** hoặc **snippet yêu cầu setup bổ sung**.
-- Thông tin sản phẩm được đối chiếu với tài liệu công khai tới **29/11/2026**; hành vi có thể thay đổi theo edition.
+- Examples use **Java 17**; Java 21 virtual threads are discussed as an alternative option, not a requirement.
+- Each cloud product has its own client, endpoints, quotas, and API contract. Never extrapolate ECS defaults onto OSS, RDS, FC, or RocketMQ.
+- Concurrency, QPS, and timeout values in examples are **illustrative or lab settings**, not guaranteed Alibaba Cloud limits.
+- Verify SDK availability, API versions, **regions**, quotas, and event/invocation modes on your specific account.
+- Never use root AccessKeys, create/delete production resources, or deliberately stress-test to trigger throttling.
+- Complete Java code examples are explicitly distinguished from **pseudocode** or **snippets needing extra setup**.
+- Product details align with public documentation up to **2026-11-29**; behaviors may vary by edition.
 
-## 2. “Bất đồng bộ” là bốn khái niệm khác nhau
+## 2. "Asynchronous" Covers Four Distinct Concepts
 
-### 2.1. Bốn kiểu triển khai
+### 2.1. Four Execution Models
 
-| Mô hình | Thread gọi bị block? | Công việc được lưu ở đâu? | Hoàn tất được quan sát thế nào? |
+| Model | Calling Thread Blocked? | Where Is Work Stored? | How Is Completion Observed? |
 | --- | --- | --- | --- |
-| **Sync SDK call** | Có, chờ HTTP response | Thread + HTTP request | Java return/throw |
-| **Sync SDK trong `CompletableFuture.supplyAsync`** | Thread HTTP caller rảnh hơn, nhưng **worker thread vẫn block** | Executor trong process | Future completion |
-| **Native Java Async SDK** | Transport có thể non-blocking, trả `CompletableFuture` | SDK async HTTP engine; state trong process | Future completion |
-| **FC asynchronous invocation** | Java client chỉ đợi *acceptance*, không đợi function chạy | **FC internal durable queue** sau khi accepted | Task Mode, async result callback, app status |
-| **SMQ/RocketMQ/EventBridge job** | Producer chỉ cần đợi broker/queue ACK | Message service (theo retention/contract) | Consumer ACK + business storage |
+| **Sync SDK call** | Yes, waits for HTTP response | Thread + HTTP request | Java return/throw |
+| **Sync SDK inside `CompletableFuture.supplyAsync`** | Caller HTTP thread is freed, yet **worker thread still blocks** | In-process executor | Future completion |
+| **Native Java Async SDK** | Transport can be non-blocking, returning `CompletableFuture` | SDK async HTTP engine; in-process state | Future completion |
+| **FC asynchronous invocation** | Java client waits only for *acceptance*, not function execution | **FC internal durable queue** once accepted | Task Mode, async result callback, app status |
+| **SMQ/RocketMQ/EventBridge job** | Producer waits only for broker/queue ACK | Message broker (per retention/contract) | Consumer ACK + business store |
 
-Chuyển sang `CompletableFuture` **không tự làm external call non-blocking**. Ngược lại, cloud FC async có thể nhận task vào queue và thực thi sau; **Java Future completion chỉ xác nhận lời gọi đến FC API đã hoàn tất**, không đồng nghĩa function execution đã hoàn tất.
+Wrapping calls in `CompletableFuture` **does not magically make external I/O non-blocking**. Conversely, FC async invocation enqueues work for later execution: **Java Future completion confirms only that the FC invoke API accepted the request**, not that the function finished running.
 
-### 2.2. Sơ đồ hai loại async
+### 2.2. Diagrams of Both Async Models
 
 ~~~mermaid
 sequenceDiagram
@@ -89,99 +89,99 @@ sequenceDiagram
     STATE-->>USER: status query or callback
 ~~~
 
-### 2.3. Phân biệt “submitted”, “accepted”, “done”
+### 2.3. Distinguishing "Submitted", "Accepted", and "Done"
 
-| Stage | Bằng chứng | Rủi ro khi nhầm |
+| Stage | Evidence | Risk If Conflated |
 | --- | --- | --- |
-| Java future created | Đã gửi việc cho SDK/executor | Executor có thể từ chối hoặc worker crash |
-| SDK future completed successfully | API request thành công | Chưa chắc downstream async job hoàn tất |
-| FC async invocation accepted | FC đã nhận/đưa job vào queue nội bộ | Function có thể timeout, fail, expire |
-| Queue publish accepted | Message service đã nhận message | Consumer chưa ACK |
-| Business transaction committed | RDS/authoritative store xác nhận | Callback/notification bên ngoài có thể còn lỗi |
-| Task terminal status success | Function/worker đã báo success | Cần xác minh side effects quan trọng |
+| Java future created | Handed off to SDK/executor | Executor may reject or worker may crash |
+| SDK future completed successfully | OpenAPI request succeeded | Downstream async job may not be done |
+| FC async invocation accepted | FC accepted/persisted job into internal queue | Function may still time out, fail, or expire |
+| Queue publish accepted | Broker stored the message | Consumer has not acked yet |
+| Business transaction committed | RDS/authoritative store confirmed | External callbacks/notifications can still fail |
+| Task terminal status succeeded | Function/worker reported success | Still verify critical side effects |
 
-**Định nghĩa rõ “thành công” trong API contract**. Ví dụ `POST /submissions` trả 202 khi submission + outbox đã commit, không phải khi email của học viên đã được gửi.
+**Define "success" explicitly in your API contract.** For example, `POST /submissions` returns `202` once the submission + outbox commit to RDS, not after the student's confirmation email goes out.
 
-## 3. Chọn công cụ phù hợp theo loại workload
+## 3. Choosing the Right Tool for Each Workload
 
-### 3.1. Ma trận
+### 3.1. Decision Matrix
 
-| Nhu cầu | Giải pháp | Guardrail |
+| Need | Solution | Guardrails |
 | --- | --- | --- |
-| Gọi nhiều **OpenAPI read-only** song song để lấy inventory | Java Async SDK + bounded concurrency | Endpoint, RAM, per-API QPS, dedup |
-| Gọi một SDK **chỉ có sync API** | Bounded Executor + `supplyAsync` | Worker threads vẫn block; queue limit |
-| Nhiều HTTP internal services, reactive server | Spring WebClient/Reactor | WebClient HTTP pool + reactive concurrency |
-| Xử lý media dài, không cần trả ngay | FC **asynchronous invocation** hoặc async task | TTL, retry policy, result callback, idempotency |
-| Bùng nổ jobs, cần durable backlog | SMQ/RocketMQ/EventBridge | Consumer ack, visibility, DLQ, retention |
-| Quy trình nhiều bước có nhánh, saga | CloudFlow | Retry/Catch, compensation, state auditing |
-| Nhiều file OSS kích thước lớn | OSS SDK multipart/transfer tools | Memory, multipart concurrency, upload cleanup |
-| Giao dịch SQL RDS, JDBC | JDBC + bounded pool/executor hoặc reactive DB driver nếu hỗ trợ | JDBC **blocking** và transaction boundaries |
+| Parallel **read-only OpenAPI** calls for inventory | Java Async SDK + bounded concurrency | Endpoints, RAM, per-API QPS, dedupe |
+| Wrapping a **sync-only SDK** | Bounded Executor + `supplyAsync` | Worker threads still block; queue bounds |
+| High-concurrency internal HTTP calls, reactive servers | Spring `WebClient`/Reactor | HTTP pool sizing + reactive concurrency |
+| Long media processing without immediate HTTP return | FC **asynchronous invocation** or async tasks | TTL, retry policy, result callback, idempotency |
+| Traffic spikes needing a durable backlog | SMQ/RocketMQ/EventBridge | Consumer ACK, visibility, DLQ, retention |
+| Multi-step branching workflows, sagas | CloudFlow | Retry/Catch, compensation, state auditing |
+| Many large OSS files | OSS SDK multipart/transfer tools | Memory, multipart concurrency, upload cleanup |
+| RDS SQL transactions, JDBC | JDBC + bounded pool/executor (or supported reactive driver) | Blocking JDBC and transaction boundaries |
 
-### 3.2. Đừng dùng Java Async SDK cho mọi OpenAPI
+### 3.2. Do Not Use the Java Async SDK for Every OpenAPI
 
-Tài liệu **Integrate an SDK (Java asynchronous)** cập nhật 20/09/2026 ghi:
+**Integrate an SDK (Java asynchronous)** docs (updated 2026-09-20) note:
 
-- Java **asynchronous SDK** thuộc thế hệ **V2.0**.
-- Async SDK **không hỗ trợ OpenAPI operations yêu cầu upload file hoặc tham số file URL** trong các trường hợp được tài liệu nêu; sử dụng Java SDK tương thích khác.
-- `AsyncClient` thread-safe, nên dùng singleton theo **identity/endpoint**.
-- Có HTTP connection pool bên dưới; cần tuning khi concurrency cao.
+- The Java **asynchronous SDK** belongs to **V2.0**.
+- The Async SDK **does not support OpenAPI operations requiring file uploads or file URL parameters** in documented cases; use a compatible Java SDK instead.
+- `AsyncClient` is thread-safe and should be shared as a singleton per **identity/endpoint**.
+- It uses an underlying HTTP connection pool that requires tuning at high concurrency.
 
-**Điều này không có nghĩa tất cả OSS uploads phải dùng ECS AsyncClient.** OSS data plane SDK/transfer framework có cơ chế riêng, không thay thế bằng ECS OpenAPI.
+**This does not mean OSS uploads go through `ECS AsyncClient`.** The OSS data-plane SDK and transfer manager have their own architecture and are not replaced by ECS OpenAPI clients.
 
-### 3.3. Java 21 virtual threads có làm SDK async không còn cần?
+### 3.3. Do Java 21 Virtual Threads Make the Async SDK Obsolete?
 
-Java 21 hỗ trợ **virtual threads** để chạy nhiều I/O blocking calls với chi phí thread thường thấp hơn; phù hợp nếu dùng SDK synchronous và code dựa trên JDBC/HTTP blocking.
+Java 21 **virtual threads** allow running many blocking I/O calls with lower per-thread overhead, fitting synchronous SDKs and blocking JDBC/HTTP clients nicely.
 
-Tuy nhiên virtual threads:
+However, virtual threads:
 
-- Không làm external service quota cao hơn.
-- Không cho phép thả vô hạn `newVirtualThreadPerTaskExecutor` tasks mà không có concurrency cap.
-- Không tự tạo durable background jobs sau app restart.
-- Không loại bỏ idempotency/retry/transaction needs.
-- Vẫn cần đánh giá pinning (synchronized/native calls) và library compatibility.
+- Do not increase external service quotas.
+- Do not make spawning unbounded `newVirtualThreadPerTaskExecutor` tasks safe without a concurrency cap.
+- Do not make background work survive application restarts.
+- Do not eliminate idempotency, retry, or transaction requirements.
+- Still require checking thread pinning (`synchronized`/native calls) and library compatibility.
 
-**Java 17** trong bài dùng Async SDK hoặc bounded platform-thread executor. Nếu nâng Java 21, có thể thay executor nhưng **giữ cùng semaphore/queue/limiter và deadline**.
+**Java 17** examples here use the Async SDK or bounded platform-thread executors. When upgrading to Java 21, you can swap executors while **keeping the same semaphores, queues, limiters, and deadlines**.
 
-## 4. Concurrency, throughput, latency và queue size
+## 4. Concurrency, Throughput, Latency, and Queue Sizing
 
-### 4.1. Công thức ước lượng theo Little's Law
+### 4.1. Sizing with Little's Law
 
-Với một hệ thống ở trạng thái tương đối ổn định:
+In a relatively steady-state system:
 
 \[
 L \approx \lambda \times W
 \]
 
-trong đó:
+where:
 
-- `L`: số requests **đang in-flight** trung bình.
-- `λ`: tốc độ hoàn tất/đến (`requests/s`).
-- `W`: latency trung bình (`seconds`).
+- `L`: average number of **in-flight** requests.
+- `λ`: arrival/completion rate (`requests/s`).
+- `W`: average latency (`seconds`).
 
-Ví dụ đích xử lý **80 requests/s**, trung bình mỗi request mất **0,25 s**:
+For example, targeting **80 requests/s** at an average latency of **0.25 s**:
 
 \[
 L \approx 80 \times 0.25 = 20 \text{ in-flight requests}
 \]
 
-Nếu p95 tăng lên 2s và application giữ throughput 80/s, concurrency có thể tăng mạnh, dễ cạn connection pool/FC instances. Công thức là **sizing approximation**, không thay load test hay percentile/variance analysis.
+If p95 spikes to 2s while the app sustains 80/s, concurrency surges and can exhaust connection pools or FC instances. This formula is a **sizing approximation**, not a replacement for load testing or tail-latency analysis.
 
-### 4.2. Concurrency không phải RPS
+### 4.2. Concurrency Is Not RPS
 
-| Biến | Điều khiển | Chưa điều khiển |
+| Control | Bounds | Does Not Bound |
 | --- | --- | --- |
-| `Semaphore(20)` | ≤20 tasks đang in-flight trong một process | QPS, burst nhiều Pods |
-| `RateLimiter(50/s)` | ≤50 permits/s tại scope limiter | In-flight khi calls lâu |
-| Bounded queue 100 | Tối đa 100 jobs đợi process | Việc có durable hay không |
-| HTTP pool maxConnections 50 | Số connections trong pool theo implementation | Business queue size, provider quota |
-| FC instance concurrency | Số invocations đồng thời trên mỗi FC instance | Tổng instances/account, Java API quota |
-| FC reserved concurrency quota | Bảo vệ giới hạn/đặt phần capacity theo tính năng | Không tăng business correctness |
+| `Semaphore(20)` | ≤20 concurrent in-flight tasks in one process | QPS, or multi-Pod bursts |
+| `RateLimiter(50/s)` | ≤50 permits/s at the limiter scope | In-flight count when calls run slow |
+| Bounded queue (100) | Up to 100 queued jobs awaiting workers | Durability across crashes |
+| HTTP pool `maxConnections=50` | Active pooled sockets per implementation | Business backlog size or provider quotas |
+| FC instance concurrency | Concurrent requests per FC instance | Total account instances or Java API quotas |
+| FC reserved concurrency quota | Reserves/caps capacity per feature | Business correctness |
 
-**Cần cả rate cap lẫn concurrency cap** nếu downstream có throughput và in-flight limits riêng.
+**You need both a rate cap and a concurrency cap** whenever downstream systems enforce separate throughput and in-flight limits.
 
-### 4.3. Dự toán cho 12 ACK Pods
+### 4.3. Budgeting Across 12 ACK Pods
 
-Giả sử:
+Suppose:
 
 ~~~text
 Max in-flight per Pod       = 16
@@ -193,19 +193,19 @@ Downstream safe concurrency = 80 (lab assumption)
    the cluster can overload the target.
 ~~~
 
-Giải pháp: distributed limiter/central coordinator, phân chia budget theo pods có headroom, queue buffering hoặc autoscaling theo downstream capacity (không theo CPU đơn thuần).
+Mitigations: distributed rate/concurrency limiters, per-Pod budgets sized with headroom, durable queue buffering, or autoscaling tied to downstream capacity rather than CPU alone.
 
-### 4.4. Queue backlog và thời gian xả
+### 4.4. Queue Backlog Growth and Drain Time
 
-Nếu producer thêm **150 jobs/s** nhưng consumer chỉ xử lý **100 jobs/s**, backlog tăng **50 jobs/s**. Sau 10 phút:
+If producers enqueue **150 jobs/s** while consumers process **100 jobs/s**, backlog grows at **50 jobs/s**. After 10 minutes:
 
 \[
 50 \times 600 = 30{,}000 \text{ jobs}
 \]
 
-Nếu producer dừng và consumer tiếp tục 100 jobs/s, cần ít nhất **300 giây** để xả backlog (không tính retries/throttle). Nếu backlog tăng nhưng chỉ tăng số threads mà downstream đã saturate, hệ thống còn tệ hơn.
+Once producers stop and consumers hold 100 jobs/s, draining takes at least **300 seconds** (ignoring retries and throttling). Raising thread counts when downstream is already saturated makes performance worse.
 
-### 4.5. Burst, saturation, backpressure
+### 4.5. Bursts, Saturation, and Backpressure
 
 ~~~mermaid
 flowchart TD
@@ -221,29 +221,29 @@ flowchart TD
     RET --> C
 ~~~
 
-Backpressure có nghĩa **upstream không được phát công việc nhanh hơn downstream có thể chấp nhận** trong thời gian dài. Đừng biến overload thành danh sách `CompletableFuture` tăng vô hạn trong RAM.
+Backpressure means **upstream cannot push work faster than downstream can sustain** over time. Never turn overload into an unbounded pile of `CompletableFuture`s in heap RAM.
 
-## 5. Alibaba Cloud Java Async SDK: đúng generation và đúng client
+## 5. Alibaba Cloud Java Async SDK: Right Generation, Right Client
 
-### 5.1. So sánh với SDK V2.0 synchronous
+### 5.1. Comparison Against the Synchronous V2.0 SDK
 
-| Thuộc tính | Java V2.0 sync (Tea) | Java asynchronous SDK |
+| Aspect | Java V2.0 Sync (Tea) | Java Asynchronous SDK |
 | --- | --- | --- |
 | ECS artifact | `com.aliyun:ecs20140526` | `com.aliyun:alibabacloud-ecs20140526` |
 | ECS client | `com.aliyun.ecs20140526.Client` | `com.aliyun.sdk.service.ecs20140526.AsyncClient` |
-| Request model | `com.aliyun.ecs20140526.models.*` | `com.aliyun.sdk.service.ecs20140526.models.*` |
-| Tạo request | `new DescribeInstancesRequest().set...` | `DescribeInstancesRequest.builder().regionId(...).build()` |
-| Gọi API | `describeInstancesWithOptions(...)` | `describeInstances(request)` |
-| Response | Return/throw trên caller thread | `CompletableFuture<DescribeInstancesResponse>` |
+| Request models | `com.aliyun.ecs20140526.models.*` | `com.aliyun.sdk.service.ecs20140526.models.*` |
+| Request creation | `new DescribeInstancesRequest().set...` | `DescribeInstancesRequest.builder().regionId(...).build()` |
+| API invocation | `describeInstancesWithOptions(...)` | `describeInstances(request)` |
+| Response | Returns/throws on caller thread | `CompletableFuture<DescribeInstancesResponse>` |
 | Credentials | `com.aliyun.credentials.Client` | `com.aliyun.auth.credentials.provider.*` |
-| Retry | `RuntimeOptions.autoretry` | `RetryPolicy` tại `ClientOverrideConfiguration` |
-| Endpoint | Tea `Config.setEndpoint` | Async `RequestConfiguration/ClientOverrideConfiguration` |
+| Retries | `RuntimeOptions.autoretry` | `RetryPolicy` on `ClientOverrideConfiguration` |
+| Endpoint | Tea `Config.setEndpoint` | Async `RequestConfiguration`/`ClientOverrideConfiguration` |
 
-**Không trộn các model/import/credentials packages giữa hai SDK generations.** Cả hai đều dùng Alibaba Cloud OpenAPI nhưng Java APIs và retry defaults khác.
+**Never mix model, import, or credential packages between the two SDK generations.** Both target Alibaba Cloud OpenAPIs, yet their Java APIs and retry defaults differ.
 
-### 5.2. Maven dependency pin
+### 5.2. Pinning Maven Dependencies
 
-Tài liệu **Integrate an SDK (Java asynchronous)** cập nhật 20/09/2026 đưa ví dụ ECS artifact `com.aliyun:alibabacloud-ecs20140526`, phiên bản **8.0.8**. Đây là **version minh họa**, không khẳng định latest; kiểm tra SDK Center, Maven Central và CVEs khi dùng production.
+**Integrate an SDK (Java asynchronous)** docs (updated 2026-09-20) show ECS artifact `com.aliyun:alibabacloud-ecs20140526` at version **8.0.8**. Treat this as an **illustrative version**, not guaranteed latest; check SDK Center, Maven Central, and security advisories before production rollout.
 
 ~~~xml
 <dependencies>
@@ -257,9 +257,9 @@ Tài liệu **Integrate an SDK (Java asynchronous)** cập nhật 20/09/2026 đ�
 </dependencies>
 ~~~
 
-JDK 17 đáp ứng yêu cầu tối thiểu JDK 8+ của SDK. Nếu project Spring Boot BOM quản lý HTTP/Gson/Jackson dependencies, cần kiểm thử **runtime classpath**, không chỉ Maven build thành công.
+JDK 17 satisfies the SDK's JDK 8+ minimum. Because Spring Boot's BOM also manages HTTP/Gson/Jackson libraries, verify the **runtime classpath**, not merely that Maven compiles.
 
-### 5.3. Credential provider an toàn
+### 5.3. Safe Credential Providers
 
 ~~~java
 import com.aliyun.auth.credentials.provider.DefaultCredentialProvider;
@@ -268,24 +268,24 @@ DefaultCredentialProvider provider =
     DefaultCredentialProvider.builder().build();
 ~~~
 
-Theo tài liệu **Manage access credentials for Java asynchronous SDK** ngày 22/06/2026, default provider chain có các nguồn: JVM system properties, environment variables, OIDC RAM role, CLI profile, ECS instance RAM role và URL credential provider theo thứ tự được tài liệu mô tả. Vì thế:
+Per **Manage access credentials for Java asynchronous SDK** (2026-06-22), the default provider chain checks JVM system properties, environment variables, OIDC RAM roles, CLI profiles, ECS instance RAM roles, and URL credential providers in documented order. Accordingly:
 
-- **ECS:** instance RAM role với STS credentials tự làm mới.
-- **ACK:** RRSA/OIDC workload identity nếu cluster hỗ trợ; không dùng node role như quyền ngầm định của mọi Pod.
-- **SAE:** role/STS theo integration được SAE hỗ trợ, không giả định có ECS IMDS.
-- **Local lab:** temporary credentials hoặc RAM user test quyền hẹp; không root AK.
-- Không log `ALIBABA_CLOUD_ACCESS_KEY_SECRET`, STS token hoặc credential file content.
-- Khởi tạo provider một lần, tận dụng cache/refresh, không tạo per request.
+- **ECS:** attach an instance RAM role with auto-refreshing STS credentials.
+- **ACK:** use RRSA/OIDC workload identity where supported rather than relying on node-level roles for every Pod.
+- **SAE:** use SAE-supported role/STS integration; never assume ECS IMDS is present.
+- **Local lab:** use short-lived STS credentials or a narrowly scoped test RAM user; never root AKs.
+- Never log `ALIBABA_CLOUD_ACCESS_KEY_SECRET`, STS tokens, or credential files.
+- Instantiate the provider once to reuse token caching/refresh rather than creating one per request.
 
-### 5.4. Endpoint và region của Async SDK
+### 5.4. Async SDK Endpoints and Regions
 
-Theo **Endpoint configuration (12/10/2026)**, mức ưu tiên:
+Per **Endpoint configuration (2026-10-12)**, precedence order is:
 
 1. `RequestConfiguration.setEndpointOverride(...)`.
 2. `ClientOverrideConfiguration.setEndpointOverride(...)`.
-3. `AsyncClient.builder().region(...)` với endpoint map/rule resolution.
+3. `AsyncClient.builder().region(...)` via endpoint mapping/rules.
 
-Ví dụ ECS Singapore:
+Singapore ECS example:
 
 ~~~java
 import com.aliyun.auth.credentials.provider.DefaultCredentialProvider;
@@ -305,11 +305,11 @@ AsyncClient client = AsyncClient.builder()
     .build();
 ~~~
 
-VPC endpoint ECS Singapore (nếu workload có private route): `ecs-vpc.ap-southeast-1.aliyuncs.com`. Endpoint không thay quyền RAM; resource region và request `RegionId` phải phù hợp. Không tự ghép suffix VPC cho các product khác.
+ECS Singapore VPC endpoint (when private routing exists): `ecs-vpc.ap-southeast-1.aliyuncs.com`. Endpoints do not replace RAM authorization; resource region and request `RegionId` must align. Never blindly guess `-vpc` suffixes for other products without checking docs.
 
-### 5.5. Timeout priority khác Tea synchronous SDK
+### 5.5. Timeout Precedence Differs from the Tea Synchronous SDK
 
-Java Async SDK timeout precedence (cao nhất trước):
+Java Async SDK timeout precedence (highest first):
 
 ~~~text
 RequestConfiguration
@@ -318,7 +318,7 @@ RequestConfiguration
     > SDK defaults
 ~~~
 
-Theo trang **Async SDK Timeout configuration (17/06/2026)**, connection timeout mặc định **10.000 ms**, response timeout mặc định **20.000 ms**. Trong Tea synchronous V2.0, docs nêu **5.000/10.000 ms**; đừng sao chép giữa hai client types.
+Per **Async SDK Timeout configuration (2026-06-17)**, default connect timeout is **10,000 ms** and default response timeout is **20,000 ms**. In Tea synchronous V2.0, docs list **5,000/10,000 ms**—never confuse defaults across generations.
 
 ~~~java
 import darabonba.core.RequestConfiguration;
@@ -330,11 +330,11 @@ RequestConfiguration reqOptions = RequestConfiguration.create()
     .setEndpointOverride("ecs.ap-southeast-1.aliyuncs.com");
 ~~~
 
-Đây là đoạn tạo configuration object. Phải gắn `reqOptions` vào generated request builder tương ứng và giữ **end-to-end deadline** riêng của application.
+This snippet builds a configuration object; attach `reqOptions` to the generated request builder and maintain a separate **end-to-end application deadline**.
 
-### 5.6. Retry policy riêng của Async SDK
+### 5.6. Async SDK Retry Policy
 
-Theo **Retry policy configuration (04/06/2026)**:
+Per **Retry policy configuration (2026-06-04)**:
 
 ~~~java
 import darabonba.core.client.ClientOverrideConfiguration;
@@ -353,25 +353,25 @@ ClientOverrideConfiguration override =
         );
 ~~~
 
-Tài liệu ghi default Async SDK retry policy có **exponential backoff với full jitter**, base **100 ms**, cap **20.000 ms**; xem xét HTTP status `408, 429, 500, 502, 503, 504` và các exceptions theo policy. Cần phân biệt `numRetries` với số **tổng attempts**: nếu tối đa 3 retries sau lần đầu có thể phát sinh 4 attempts, phụ thuộc exact API/SDK semantics.
+Docs specify the default Async SDK retry policy uses **exponential backoff with full jitter**, base **100 ms**, cap **20,000 ms**, matching HTTP statuses `408, 429, 500, 502, 503, 504` and policy-defined exceptions. Distinguish `numRetries` from **total attempts**: up to 3 retries after the first call means 4 total attempts, subject to exact SDK semantics.
 
-**Không nhầm** với Tea synchronous `RuntimeOptions.autoretry` mặc định false. Nếu bạn thêm một outer retry loop ở Java, phải tính **nested retry amplification**.
+**Do not confuse** this with Tea synchronous `RuntimeOptions.autoretry`, which defaults to `false`. If you wrap an outer Java retry loop around it, factor in **nested retry amplification**.
 
-### 5.7. Pool, resource lifecycle và version caveat
+### 5.7. Pools, Resource Lifecycles, and Version Caveats
 
-Async SDK sử dụng connection pool, có thể tùy chỉnh Apache async HTTP transport. Tài liệu `CommonAsyncClient` đưa ví dụ default pool maxConnections 128; không mặc định mọi product SDK và version đều giống hệt.
+The Async SDK relies on an HTTP connection pool backed by a configurable Apache async HTTP transport. `CommonAsyncClient` docs illustrate a default `maxConnections` of 128; do not assume every product SDK and version shares identical defaults.
 
-- Dùng một `AsyncClient` cho cùng identity/product/region/endpoint, thread-safe.
-- Pool maxConnections **không** phải business concurrency cap hay QPS limit.
-- Không close client ngay sau dispatch future; đợi in-flight hoàn thành hoặc thực hiện graceful shutdown.
-- Không chạy JDBC/CPU heavy work trên SDK completion/I/O thread.
-- Đo active connections, pending leases, request latency, 429 và RAM token refresh.
+- Reuse one thread-safe `AsyncClient` per identity, product, region, and endpoint.
+- Pool `maxConnections` is **not** a business concurrency cap or QPS quota.
+- Never close the client right after dispatching a future; await in-flight completions or run graceful shutdown.
+- Never run blocking JDBC or CPU-heavy work on SDK completion/I/O threads.
+- Monitor active connections, pending leases, request latency, HTTP 429s, and RAM token refreshes.
 
-## 6. Java example: một lời gọi ECS OpenAPI bất đồng bộ
+## 6. Java Example: Single Async ECS OpenAPI Call
 
-### 6.1. Full example, chờ completion trước khi close
+### 6.1. Complete Example Waiting for Completion Before Closing
 
-Ví dụ Java 17, async ECS SDK ở mục 5, quyền RAM đọc ECS trong region được cấp:
+Java 17 example using the async ECS SDK from Section 5 with read-only ECS RAM permissions in the target region:
 
 ~~~java
 package com.example.learning.alibaba;
@@ -431,15 +431,15 @@ public final class AsyncDescribeInstancesLab {
 }
 ~~~
 
-Không dùng `join()` trên Spring WebFlux event-loop; nó block. Một CLI `main` được phép chờ để process không exit và client không đóng trước khi future xong. Trong Spring Boot, AsyncClient là singleton bean, đóng ở application shutdown khi đã drain work.
+Never call `join()` on a Spring WebFlux event-loop thread—it blocks the loop. A CLI `main` awaits completion so the JVM does not exit and close the client prematurely. In Spring Boot, register `AsyncClient` as a singleton bean closed on application shutdown after draining work.
 
-### 6.2. Future completion ≠ task completion trên cloud
+### 6.2. Future Completion ≠ Cloud Task Completion
 
-`client.describeInstances(req)` trả future phản ánh **ECS OpenAPI request**. Nếu API là “start a background task”, future success có thể chỉ xác nhận **submit accepted** chứ không xác nhận async job đã xong. Ví dụ: FC async invocation hoặc tạo một workflow có job ID.
+`client.describeInstances(req)` returns a future representing the **ECS OpenAPI HTTP call**. If an API means "start a background job," future success proves only **submission acceptance**, not job completion—for instance, FC async invocations or workflow launches returning a job ID.
 
-### 6.3. Callback không nên nuốt lỗi
+### 6.3. Callbacks Must Not Swallow Errors
 
-Sai nếu chỉ cần retry/alert:
+Wrong when callers need failure visibility or alerts:
 
 ~~~java
 CompletableFuture<DescribeInstancesResponse> bad =
@@ -450,7 +450,7 @@ CompletableFuture<DescribeInstancesResponse> bad =
         });
 ~~~
 
-Nếu downstream nhận `null` và coi là danh sách rỗng, dữ liệu sai sẽ bị hiển thị. Để giữ trạng thái exceptional:
+If downstream treats `null` as an empty instance list, misleading data gets surfaced as truth. To observe without swallowing exceptions:
 
 ~~~java
 CompletableFuture<DescribeInstancesResponse> observed =
@@ -463,9 +463,9 @@ CompletableFuture<DescribeInstancesResponse> observed =
         });
 ~~~
 
-`whenComplete` dùng để đo/log nhẹ; nếu muốn recover, trả một **typed fallback** (có stale flag), không âm thầm giả thành kết quả thành công.
+Use `whenComplete` for lightweight metrics/logging; when intentional recovery is required, return an explicit **typed fallback** carrying a stale flag rather than faking a clean result.
 
-### 6.4. Lỗi đóng client quá sớm
+### 6.4. Closing the Client Too Early
 
 ~~~java
 // ANTI-PATTERN: may close HTTP transport before the async request finishes.
@@ -475,9 +475,9 @@ client.close();
 // result may not have completed yet.
 ~~~
 
-Trong Spring Boot, quản lý lifecycle `AsyncClient` theo bean, không đóng trong mỗi controller. Khi shutdown, chặn nhận task mới, drain in-flight với deadline và cuối cùng close. Đồng thời dùng durable broker nếu cần đảm bảo không mất công việc sau process crash.
+In Spring Boot, let the container manage `AsyncClient` as a bean instead of closing per controller call. On shutdown, stop admitting new tasks, drain in-flight futures up to a deadline, and then close. Use a durable broker for tasks that must survive process crashes.
 
-### 6.5. Tránh tạo vô hạn futures
+### 6.5. Avoiding Unbounded Future Fan-Out
 
 ~~~java
 // BAD: unbounded async fan-out.
@@ -489,11 +489,11 @@ CompletableFuture.allOf(
     pending.toArray(new CompletableFuture[0])).join();
 ~~~
 
-Đây là đoạn **anti-pattern minh họa**, `createRequest` chưa định nghĩa và `manyInputs` là dữ liệu giả. Khi fan-out hàng nghìn calls cùng lúc, pool/retries/quota bị đẩy quá tải, kết quả giữ trong RAM và xử lý lỗi trở nên khó kiểm soát. Giải pháp là **admission gate trước dispatch**, **bounded concurrency** và **rate cap theo service**.
+This snippet illustrates an **anti-pattern** (`createRequest` is undefined and `manyInputs` is placeholder data). Fanning out thousands of calls at once overwhelms pools, retries, and quotas, piles results in RAM, and complicates error handling. Enforce a **pre-dispatch admission gate**, **bounded concurrency**, and **per-service rate caps**.
 
-## 7. Giới hạn in-flight async calls trước khi dispatch
+## 7. Capping In-Flight Async Calls Before Dispatch
 
-### 7.1. Permit được lấy trước khi tạo future
+### 7.1. Permits Must Be Acquired Before Creating the Future
 
 ~~~mermaid
 flowchart TD
@@ -507,9 +507,9 @@ flowchart TD
     F --> NEXT
 ~~~
 
-**Không chờ bằng `Semaphore.acquire()` trên Reactor/WebFlux event-loop.** Nếu hết capacity, trả lỗi admission rõ ràng (429/503 theo API contract), gửi vào durable queue hoặc dùng async scheduling có queue bounded.
+**Never block on `Semaphore.acquire()` inside a Reactor/WebFlux event loop.** When out of capacity, fail fast cleanly (`429`/`503` per API contract), enqueue to a durable broker, or use an async bounded scheduler.
 
-### 7.2. Java `InFlightGate`: bounded admission, no unbounded queue
+### 7.2. Java `InFlightGate`: Bounded Admission, No Unbounded Queue
 
 ~~~java
 package com.example.learning.async;
@@ -561,18 +561,18 @@ public final class InFlightGate {
 }
 ~~~
 
-**Tính chất và giới hạn:**
+**Properties and limits:**
 
-- Nếu 8 permits, tối đa 8 SDK futures đang hoạt động **trong process** qua gate này.
-- Ngay khi thiếu permit, trả **exceptional future**; không silently drop.
-- Giải phóng permit cả khi success/failure.
-- Nếu `operation.get()` ném exception trước khi trả future, permit được release.
-- Không có buffer/queue tự động; caller quyết định có lưu durable hay không.
-- `inFlightEstimate` chỉ là metric gần đúng, không dùng làm atomic admission.
-- Không cho caller access/mutate underlying `source` future; cancellation của wrapper chưa chắc dừng HTTP request. SDK transport timeout và shutdown strategy phải đảm bảo **real in-flight calls** không kéo dài vô hạn.
-- Mọi **retries bên trong SDK** là một phần của future lifecycle nhưng có thể tạo nhiều network attempts; cần rate budget khác.
+- With 8 permits, at most 8 SDK futures run concurrently **inside this process** through the gate.
+- When permits are exhausted, it immediately returns an **exceptional future** instead of silently dropping work.
+- Releases permits on both success and failure.
+- Releases the permit if `operation.get()` throws synchronously before returning a future.
+- Maintains no hidden queue; callers decide whether to reject or persist durably.
+- `inFlightEstimate` is an approximate metric, never an atomic admission check.
+- Avoid exposing or mutating the raw underlying `source` future externally; cancelling a wrapper future does not necessarily abort the HTTP transport. SDK transport timeouts and shutdown strategies must bound **real in-flight requests**.
+- Any **internal SDK retries** execute within the future's lifetime yet still issue multiple network attempts, requiring a separate rate budget.
 
-### 7.3. Gắn với ECS Async SDK
+### 7.3. Wiring with the ECS Async SDK
 
 ~~~java
 InFlightGate ecsGate = new InFlightGate(8); // LAB value
@@ -590,27 +590,27 @@ response.whenComplete((value, failure) -> {
 });
 ~~~
 
-Một `InFlightGate` không giới hạn QPS: nếu mỗi call 10 ms, 8 permits có thể tạo hàng trăm requests/s. Kết hợp **rate limiter** theo `account/region/action` khi gọi ECS OpenAPI.
+An `InFlightGate` alone does not cap QPS: if each call finishes in 10 ms, 8 permits can fire hundreds of requests/sec. Pair it with a **rate limiter** scoped by `account/region/action` when calling ECS OpenAPI.
 
-### 7.4. Bulkheads theo service
+### 7.4. Per-Service Bulkheads
 
-Ví dụ policy lab:
+Illustrative lab policy:
 
-| Đích | Max in-flight/app replica (giả định) | Cần theo dõi |
+| Target | Max In-Flight / App Replica (Assumed) | What to Monitor |
 | --- | ---: | --- |
 | ECS OpenAPI | 8 | Throttling, API request latency |
-| OSS transfer | 4 | Bandwidth, multipart memory, connections |
+| OSS transfers | 4 | Bandwidth, multipart memory, connections |
 | FC invoke API | 6 | Acceptance latency, FC async task backlog |
-| Grading HTTP service | 12 | p99 latency, 429/503, circuit breaker |
-| RDS transaction | Theo Hikari pool và DB capacity | Active/pending connections, lock waits |
+| Grading HTTP service | 12 | p99 latency, 429/503s, circuit breaker |
+| RDS transactions | Bounded by Hikari pool & DB capacity | Active/pending connections, lock waits |
 
-Nếu tất cả dùng cùng gate 8, một OSS upload chậm có thể làm **starvation** ECS inventory. Tách **bulkheads**, thêm budget tổng để bảo vệ CPU/memory toàn process.
+If every service shared one 8-permit gate, slow OSS transfers could **starve** ECS inventory reads. Isolate **bulkheads** while enforcing a global CPU/memory budget across the process.
 
-## 8. SDK đồng bộ trong executor: vẫn block thread, phải bounded
+## 8. Wrapping a Sync SDK in an Executor: Still Blocks Threads, Must Be Bounded
 
-### 8.1. `supplyAsync` không phải native non-blocking transport
+### 8.1. `supplyAsync` Is Not Native Non-Blocking Transport
 
-Khi không có async SDK tương thích, có thể chạy SDK synchronous trong bounded `ThreadPoolExecutor`:
+When no native async SDK exists for a service, wrap the synchronous SDK inside a bounded `ThreadPoolExecutor`:
 
 ~~~mermaid
 flowchart LR
@@ -623,9 +623,9 @@ flowchart LR
     WORK --> RESULT["Future completion"]
 ~~~
 
-Chỉ caller thread được giải phóng; **worker thread vẫn chờ socket**. Nếu tạo hàng nghìn jobs, queue và thread pool cần backpressure.
+Only the caller HTTP thread is freed; **worker threads still block on sockets**. Queue depths and pools require strict backpressure when workloads spike.
 
-### 8.2. Java 17 bounded executor example
+### 8.2. Java 17 Bounded Executor Example
 
 ~~~java
 package com.example.learning.async;
@@ -683,29 +683,29 @@ public final class BlockingSdkAdapter implements AutoCloseable {
 }
 ~~~
 
-**Giới hạn của ví dụ:**
+**Limitations of this example:**
 
-- Dùng `PageNumber/PageSize` chỉ là **single read-only request** để tập trung vào executor; `DescribeInstances` 2026 khuyến nghị `NextToken/MaxResults` cho full pagination. Khi cần quét nhiều trang, dùng contract token.
-- `Client` ở đây là **Tea V2 synchronous**, không phải `AsyncClient`.
-- `AbortPolicy` ném `RejectedExecutionException` khi queue full. HTTP caller phải map sang 429/503 hoặc durable defer; không catch rồi bỏ công việc.
-- `close()` chỉ gọi `shutdown`, không drain có deadline. Production cần `awaitTermination`/shutdown hook/rollout grace period, nhận diện tasks chưa hoàn tất và redrive nếu đã persist.
-- `CallerRunsPolicy` có thể gây block **servlet request thread** khi queue đầy; không dùng nếu mục tiêu là bảo vệ tail latency và tránh làm nghẽn caller.
-- Không mở thread pool mỗi HTTP request. Tạo adapter/Executor bean singleton, giải phóng khi app shutdown.
-- Chọn worker count theo **blocking thread budget, memory, downstream capacity**, không theo số ECS resources.
+- `PageNumber/PageSize` demonstrates a **single read-only request** to focus on executor mechanics; 2026 `DescribeInstances` docs recommend `NextToken/MaxResults` for full pagination.
+- `Client` here is **Tea V2 synchronous**, not `AsyncClient`.
+- `AbortPolicy` throws `RejectedExecutionException` when full. Callers must return `429`/`503` or defer durably—never catch and silently drop work.
+- `close()` calls `shutdown()` without draining to a deadline. Production requires `awaitTermination`, shutdown hooks/rollout grace periods, and redrive of durable tasks if unfinished.
+- `CallerRunsPolicy` can block **servlet request threads** under saturation; avoid it when protecting tail latency and caller responsiveness.
+- Never allocate a new thread pool per HTTP request; share a singleton bean closed on shutdown.
+- Size worker counts to **blocking thread budgets, RAM, and downstream capacity**, not ECS resource counts.
 
-### 8.3. Vì sao unbounded queue nguy hiểm?
+### 8.3. Why Unbounded Queues Are Dangerous
 
-Một `Executors.newFixedThreadPool(4)` mặc định dùng unbounded queue. Khi gọi 100.000 tasks:
+`Executors.newFixedThreadPool(4)` uses an unbounded `LinkedBlockingQueue` by default. Under a 100,000-task burst:
 
-- Chỉ 4 active threads nhưng 99.996 tasks chờ trong RAM.
-- Mỗi task giữ lambda, event payload, trace context và có thể object references lớn.
-- OutOfMemoryError xảy ra trước khi downstream kịp xử lý.
-- App crash mất jobs nếu chưa có durable queue.
-- Latency chờ hàng có thể lớn hơn HTTP timeout hoặc SLA.
+- Only 4 threads run while 99,996 tasks sit in heap RAM.
+- Each queued closure holds lambdas, payloads, trace contexts, and references.
+- `OutOfMemoryError` strikes before downstream recovers.
+- A crash wipes all unpersisted queued jobs.
+- Queue wait time dwarfs HTTP timeouts and SLOs.
 
-Dùng `ThreadPoolExecutor` với queue bounded và explicit rejection/backpressure. Một queue dài không đồng nghĩa reliability.
+Always use `ThreadPoolExecutor` with bounded queues and explicit rejection/backpressure. A huge in-memory queue never equals reliability.
 
-### 8.4. Java 21 virtual threads vẫn cần giới hạn
+### 8.4. Java 21 Virtual Threads Still Require Bounds
 
 ~~~java
 // Concept for Java 21+, NOT Java 17:
@@ -715,21 +715,21 @@ try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
 }
 ~~~
 
-Không nâng Java chỉ để “cho phép vô hạn request”. Test JDBC, synchronized blocks, native code, metrics và downstream rate limits.
+Do not upgrade Java expecting "unlimited free requests." Always verify JDBC behavior, `synchronized` pinning, native code, metrics, and downstream rate limits.
 
-## 9. Fan-out / fan-in nhiều cloud calls có kiểm soát
+## 9. Controlled Fan-Out / Fan-In Across Multiple Cloud Calls
 
-### 9.1. Không fan-out cùng lúc tới mọi region/tenant
+### 9.1. Never Fan Out Arbitrarily Across Regions or Tenants
 
-Một aggregator lấy thông tin ECS ở Singapore, Tokyo, Jakarta có thể gọi **3 futures song song** nếu mỗi region được cấp quyền riêng. Nhưng không cho một HTTP caller đưa danh sách 10.000 arbitrary endpoints và fan-out theo input đó.
+An aggregator querying Singapore, Tokyo, and Jakarta ECS inventories may dispatch **3 concurrent futures** when authorized for each region. Never allow an HTTP caller to submit 10,000 arbitrary endpoints and blindly fan out.
 
-**Fan-out**: gửi nhiều requests độc lập.
+**Fan-out:** dispatch multiple independent calls.
 
-**Fan-in**: chờ / tổng hợp kết quả hoặc trả partial theo contract.
+**Fan-in:** await and combine results or return partial outcomes per contract.
 
-**Partial success** cần được biểu diễn thành cấu trúc có per-region result/error, không nuốt exception rồi điền danh sách trống như account không có ECS.
+Represent **partial success** with explicit per-region status/error fields instead of swallowing exceptions and returning an empty list as if an account owned zero ECS instances.
 
-### 9.2. `allOf`: đợi tất cả, nhưng không tự hủy các lời gọi khác
+### 9.2. `allOf`: Awaits Everything Without Auto-Cancelling Siblings
 
 ~~~java
 CompletableFuture<DescribeInstancesResponse> sg =
@@ -746,9 +746,9 @@ CompletableFuture<Void> all =
 all.join();
 ~~~
 
-`CompletableFuture.allOf` hoàn tất **exceptionally** nếu một child thất bại. Nó không tự đảm bảo các child khác bị cancel trên cloud. Nếu muốn vẫn trả Singapore khi Tokyo lỗi, cần **handle từng future với typed result**, không `exceptionally(ex -> null)` rồi báo success.
+`CompletableFuture.allOf` completes **exceptionally** if any child fails, and it does not cancel the remaining cloud HTTP requests. To still return Singapore data when Tokyo fails, **handle each child into a typed result**, rather than `exceptionally(ex -> null)` and reporting green.
 
-### 9.3. Typed per-region result
+### 9.3. Typed Per-Region Result
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -772,7 +772,7 @@ static <T> CompletableFuture<RegionResult<T>> classify(
 }
 ~~~
 
-Sử dụng khi dashboard cho phép kết quả một phần:
+When a dashboard permits partial results:
 
 ~~~java
 var sgR = classify("ap-southeast-1", sg);
@@ -788,11 +788,11 @@ var rows = java.util.List.of(
     sgR.join(), jpR.join(), idR.join());
 ~~~
 
-**Không đưa raw SDK response/credentials cho người dùng không có quyền**. `RegionResult` với `errorCategory` chỉ cho phép log sanitized; do not expose untrusted exception messages to public API.
+**Never leak raw SDK responses or credentials to unauthorized callers.** `RegionResult` exposes only a sanitized `errorCategory`; never forward raw exception messages to public API responses.
 
-### 9.4. Nhiều tasks hơn permits: batch/wave approach
+### 9.4. More Tasks Than Permits: Wave Batching vs. Work Stealing
 
-Một worker có 400 submissions và đích chỉ cho phép concurrency 10. Thay vì dispatch cả 400 futures:
+Suppose a worker has 400 submissions and a target permits concurrency 10. Instead of firing all 400 futures:
 
 ~~~text
 Wave 1: dispatch tasks 1..10, await all
@@ -801,11 +801,11 @@ Wave 2: dispatch tasks 11..20, await all
 Wave 40: dispatch tasks 391..400
 ~~~
 
-Wave batching đơn giản, bảo đảm ≤10 in-flight, nhưng task chậm trong một wave có thể làm **head-of-line blocking**. Với production cần throughput cao, dùng worker loop/work queue: **chỉ dispatch task mới sau khi một permit được giải phóng**. Kết hợp global rate limit và bounded pending queue.
+Wave batching is simple and keeps ≤10 in-flight, yet one slow task per wave creates **head-of-line blocking**. For higher sustained throughput, run a worker loop pulling from a bounded queue: **dispatch a new task as soon as any permit frees**, paired with a global rate cap.
 
-### 9.5. Callback execution và CPU-heavy work
+### 9.5. Callback Execution and CPU-Heavy Work
 
-`thenApply`/`whenComplete` có thể chạy trên **thread hoàn tất future**, đôi khi là SDK I/O thread. Không chạy OCR, image conversion, blocking JDBC hoặc xử lý JSON 100MB trực tiếp trong callback đó.
+`thenApply`/`whenComplete` often runs on **whichever thread completes the future**, frequently an SDK I/O thread. Never execute OCR, media transcoding, blocking JDBC, or 100 MB JSON parsing directly inside those callbacks.
 
 ~~~java
 // Assumes bounded cpuExecutor and imported CompletableFuture.
@@ -814,39 +814,39 @@ CompletableFuture<MyDto> transformed =
         .thenApplyAsync(resp -> convertSummary(resp), cpuExecutor);
 ~~~
 
-`convertSummary` và `cpuExecutor` là **application-defined**, không phải SDK API. `cpuExecutor` phải bounded và có rejection handling; nếu queue lớn vô hạn, chỉ chuyển overload từ HTTP transport sang executor khác.
+`convertSummary` and `cpuExecutor` are **application-defined**, not SDK utilities. `cpuExecutor` itself must be bounded with rejection handling—an unbounded queue simply shifts overload from HTTP I/O onto another pool.
 
-### 9.6. Cancellation, timeout và idempotency
+### 9.6. Cancellation, Timeouts, and Idempotency
 
-- `future.cancel(true)` là **cancellation request ở tầng Java**; SDK/HTTP transport có thể đã gửi request hoặc cloud đã xử lý.
-- `orTimeout`/`completeOnTimeout` ảnh hưởng completion của future, nhưng không đảm bảo network I/O thực đã dừng; nếu release permit quá sớm sẽ vượt real concurrency.
-- Dùng SDK transport timeout và application deadline; khi cancel, theo dõi actual resource cleanup.
-- Retry request write side-effect cần **idempotency key**/client token hoặc reconciliation.
-- Không coi `CancellationException` là bằng chứng cloud chưa nhận request.
+- `future.cancel(true)` is a **Java-layer cancellation signal**; the HTTP request may already have left or completed on the cloud side.
+- `orTimeout`/`completeOnTimeout` complete the wrapper future, not necessarily the underlying network socket; releasing permits prematurely breaks real concurrency caps.
+- Enforce SDK transport timeouts alongside application deadlines, and verify cleanup on cancel.
+- Retrying write operations requires **idempotency keys**/client tokens or reconciliation.
+- Never treat `CancellationException` as proof the cloud never received the request.
 
-## 10. Function Compute asynchronous invocation: durable cloud queue không đồng nghĩa đã xong
+## 10. Function Compute Async Invocation: Durable Cloud Queuing ≠ Done
 
-### 10.1. Khi nào dùng?
+### 10.1. When to Use It
 
-Một học viên tải video thuyết trình lên OSS, cần:
+A student uploads a presentation video to OSS requiring:
 
-1. Trích âm thanh.
-2. Tạo phụ đề.
-3. Kiểm tra nội dung.
-4. Thông báo hoàn thành.
+1. Audio extraction.
+2. Subtitle generation.
+3. Content moderation.
+4. Completion notification.
 
-Việc này có thể kéo dài vài phút và không nên nằm trong request `POST /submissions` đồng bộ. Dùng FC **asynchronous invocation** hoặc **async task mode** để trả về nhanh và để FC xử lý trong hàng đợi nội bộ.
+This pipeline takes minutes and must not block synchronous `POST /submissions`. Use FC **asynchronous invocation** or **async Task Mode** to respond quickly while FC processes from its internal queue.
 
-### 10.2. Cách gọi asynchronous function
+### 10.2. Invoking an Async Function
 
-Theo **Function Compute: Asynchronous invocation (29/10/2026)**:
+Per **Function Compute: Asynchronous invocation (2026-10-29)**:
 
-- API/HTTP trigger có thể dùng header `X-Fc-Invocation-Type: Async` (hoặc `x-fc-invocation-type`).
-- Một số đường gọi SDK/API hỗ trợ chọn `InvocationType=Async`.
-- FC **ghi nhận tác vụ vào internal queue** và trả response sau khi chấp nhận, không đợi function execution.
-- Có thể cấu hình **delayed invocation** qua `x-fc-async-delay` (giây, từ trên 0 đến dưới 3600 theo docs).
+- HTTP triggers accept header `X-Fc-Invocation-Type: Async` (or `x-fc-invocation-type`).
+- SDK/API calls support `InvocationType=Async`.
+- FC **persists the request into an internal queue** and returns acceptance immediately without waiting for execution.
+- Delayed invocation is configurable via `x-fc-async-delay` (seconds, >0 and <3600 per docs).
 
-Ví dụ HTTP request **mang tính minh họa**; endpoint/path/authentication thực phải được lấy từ FC environment, không dùng host giả:
+**Illustrative** HTTP request; obtain real endpoints, paths, and auth from your FC setup—never use fake hosts:
 
 ~~~http
 POST /process-submission HTTP/1.1
@@ -857,9 +857,9 @@ X-Fc-Invocation-Type: Async
 {"eventId":"evt-submission-101","submissionId":"sub-101"}
 ~~~
 
-**Không mở FC HTTP trigger công khai không authentication.** Cần bảo vệ endpoint, RAM signing hoặc API Gateway/Connection auth theo integration cụ thể.
+**Never expose unauthenticated public FC HTTP triggers.** Enforce endpoint auth, RAM signing, or API Gateway / connection authentication per design.
 
-### 10.3. Thứ tự trạng thái của FC async task
+### 10.3. FC Async Task Lifecycle States
 
 ~~~mermaid
 stateDiagram-v2
@@ -882,24 +882,24 @@ stateDiagram-v2
     Invalid --> [*]
 ~~~
 
-Sơ đồ là **khái quát hóa trạng thái** để học. FC Task Mode có các trạng thái quan sát được như **Enqueued, Processed, Running, Succeeded, Failed, Stopped, Expired, Invalid, Retrying**; các transitions cụ thể phụ thuộc task lifecycle. Dùng `GetAsyncTask`/`ListAsyncTasks` theo API/console, không tự suy trạng thái từ thời gian ngủ của Java thread.
+This diagram is a **conceptual summary**. FC Task Mode exposes observable states including **Enqueued, Processed, Running, Succeeded, Failed, Stopped, Expired, Invalid, and Retrying**; exact transitions depend on task configuration. Poll `GetAsyncTask`/`ListAsyncTasks` via the API/console rather than guessing state via `Thread.sleep`.
 
-### 10.4. Retry, TTL và failure destinations
+### 10.4. Retries, TTLs, and Failure Destinations
 
-Theo tài liệu FC async 29/10/2026 và error handling 01/04/2026:
+Per FC async (2026-10-29) and error-handling (2026-04-01) docs:
 
-| Tình huống | Hành vi chính thức (2026) | Điều phải làm |
+| Scenario | Documented Behavior (2026) | Required Design |
 | --- | --- | --- |
-| Sync invocation fail | **Không tự retry** | Caller quyết định bounded retry |
-| Async invocation function error | Mặc định **retry tối đa 3 lần**, có thể cấu hình | Idempotency của handler |
-| Async task retry setting | Max retries **0–8** theo Task Mode docs | Chọn dựa business deadline |
-| Async queue maximum message lifetime | 1–604.800 giây, mặc định 86.400 giây | Xem task age/expiry |
-| FC concurrency limit exceeded | FC có exponential retries, tối đa khoảng **5 giờ** theo docs | Scale/quota, không gửi thêm vô hạn |
-| Function async task terminal failure | Có thể dùng **failure destination/result callback** | DLQ/quarantine/replay runbook |
+| Sync invocation failure | **No automatic retries** | Caller manages bounded retries |
+| Async invocation function error | Default **up to 3 retries**, configurable | Make handler idempotent |
+| Async task retry setting | Max retries **0–8** per Task Mode docs | Align with business deadlines |
+| Async queue max message lifetime | 1–604,800 seconds (default 86,400s) | Watch task age and expiration |
+| FC concurrency limit exceeded | Exponential retries up to ~**5 hours** per docs | Scale/raise quotas; stop flooding |
+| Terminal async task failure | Supports **failure destination / result callbacks** | DLQ, quarantine, and replay runbooks |
 
-**Không cộng số retry FC với SDK retry rồi nói “chắc chắn chạy đúng một lần”**. Nếu function xử lý xong nhưng báo lỗi/timeout, retry có thể tạo side effect trùng.
+**Never add FC retries on top of SDK retries and claim "guaranteed exactly-once execution."** If a function commits work and then times out or errors, retries replay side effects.
 
-### 10.5. Acceptance, completion và result callback
+### 10.5. Acceptance, Completion, and Result Callbacks
 
 ~~~text
 POST accepted into FC async queue  -> job accepted
@@ -909,26 +909,26 @@ RDS grade record committed        -> authoritative business effect
 Callback success/failure event    -> notification about execution result
 ~~~
 
-Ngay cả `Succeeded` chưa chắc chứng minh email/SaaS bên ngoài đã commit nếu function **trả 200 trước khi durable external effect**. Khi có business-critical grade, lưu RDS ledger và query theo `submissionId`.
+Even `Succeeded` does not guarantee an external email/SaaS call committed if the function **returned 200 before persisting external side effects**. For business-critical grades, write an RDS ledger and query by `submissionId`.
 
-**Result callback** có thể chuyển outcome tới EventBridge/broker hoặc downstream service theo configured destination. Nếu callback delivery thất bại, phải theo dõi metric/log **riêng**; đừng coi callback là transactional commit của RDS.
+**Result callbacks** can push outcomes to EventBridge, brokers, or downstream endpoints. Monitor callback delivery failures **separately**—never equate callback delivery with an RDS transaction commit.
 
-### 10.6. Instance concurrency và provisioned capacity
+### 10.6. Instance Concurrency and Provisioned Capacity
 
-Theo **Function Compute: How to ensure function responds under heavy requests (09/09/2026)**:
+Per **Function Compute: Handle high-concurrency triggers (2026-09-09)**:
 
-- **Instance concurrency:** số requests chạy đồng thời trong **một FC instance** nếu runtime/function mode hỗ trợ.
-- **Provisioned instances:** chuẩn bị trước instances, hạn chế cold start.
-- **Regional/account concurrency quotas:** cần xác minh Quota Center, không suy từ số Pod Java.
-- Instance concurrency tăng hiệu suất sử dụng instances nhưng handler phải **thread-safe**; cùng một instance có thể có nhiều invocation đồng thời.
+- **Instance concurrency:** requests handled concurrently within **one FC instance** when supported by runtime/mode.
+- **Provisioned instances:** pre-warmed instances reducing cold starts.
+- **Regional/account concurrency quotas:** check Quota Center rather than extrapolating from Java Pod counts.
+- Raising instance concurrency improves utilization but demands **thread-safe** handlers since one instance handles concurrent requests.
 
-**FC instance concurrency không phải `Semaphore` trong Java producer.** Nếu producer có 20 in-flight requests nhưng FC chỉ đủ 5 concurrent executions, FC phải queue/throttle tùy mode. Nếu Java producer tăng lên 500, không tự làm FC chạy nhanh hơn.
+**FC instance concurrency is not the Java producer's `Semaphore`.** If a Java producer holds 20 permits while FC has capacity for 5, FC queues or throttles; bumping Java to 500 does not speed FC up.
 
-### 10.7. FC task ID và idempotency
+### 10.7. FC Task IDs and Idempotency
 
-Nếu Task Mode hỗ trợ custom unique task ID theo API, dùng **stable business event ID** để chống khởi tạo job trùng. Nhưng **đừng dựa duy nhất vào task ID**: nghiệp vụ còn phải kiểm tra RDS processed-event ledger, version và external side effects.
+Where Task Mode supports custom unique task IDs, pass a **stable business event ID** to block duplicate job starts. Still, **do not rely on task IDs alone**: check the RDS processed-event ledger, version numbers, and external side effects.
 
-Một key:
+Example key composition:
 
 ~~~text
 tenant=school-demo
@@ -939,11 +939,11 @@ businessEventId=evt-grade-sub-101-v2
 Idempotency scope = (consumerName, businessEventId)
 ~~~
 
-Không tạo `UUID.randomUUID()` mới mỗi lần retry cùng business event, vì như vậy duplicate sẽ qua được bộ lọc.
+Never mint a fresh `UUID.randomUUID()` on retries of the same business event, or duplicates slip past deduplication.
 
-## 11. SMQ/RocketMQ/EventBridge: khi cần durable backlog và backpressure
+## 11. SMQ / RocketMQ / EventBridge: Durable Backlogs and Backpressure
 
-### 11.1. Mô hình broker-based integration
+### 11.1. Broker-Based Integration Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -968,48 +968,48 @@ sequenceDiagram
     WORK->>MQ: ACK/Delete successful messages
 ~~~
 
-**Từ queue ACK đến business commit** là một quá trình khác Java future completion. Producer không có quyền giả định broker đã thay consumer xử lý xong.
+**Queue ACK to business commit** is a separate lifecycle from Java future completion. Producers cannot assume the broker executed consumer work.
 
-### 11.2. Consumer concurrency sizing
+### 11.2. Sizing Consumer Concurrency
 
-Với mỗi message xử lý mất trung bình 0,4 giây, mục tiêu xử lý 100 messages/s:
+If each message averages 0.4 s and the target is 100 messages/s:
 
 \[
 L \approx 100 \times 0.4 = 40 \text{ concurrent workers}
 \]
 
-Nhưng nếu RDS chỉ chịu 20 writes song song và downstream notification API chỉ cho 10 in-flight:
+Yet if RDS sustains only 20 concurrent writes and a downstream notification API caps at 10 in-flight:
 
-- Không thể đặt consumer concurrency 40 rồi mong throughput 100/s nếu bottleneck downstream là 10.
-- Chọn worker concurrency theo **minimum sustainable capacity** của các dependencies.
-- Bổ sung batching/optimized SQL/connection pooling khi cần tăng throughput.
-- Autoscale theo backlog và processing latency, nhưng phải giữ global downstream quota.
+- Setting consumer concurrency to 40 will not yield 100/s when downstream caps at 10.
+- Size worker concurrency to the **lowest sustainable bottleneck** across dependencies.
+- Add batching, SQL tuning, or connection pool expansion before raising concurrency.
+- Autoscale consumers on backlog and latency while honoring global downstream limits.
 
-### 11.3. SMQ/MNS: visibility và DeleteMessage
+### 11.3. SMQ/MNS: Visibility Timeout and `DeleteMessage`
 
-Với SMQ queue:
+For SMQ queues:
 
-1. Consumer poll/receive một batch hữu hạn.
-2. Message có **visibility timeout** và receipt handle.
-3. Worker thực hiện transaction nghiệp vụ idempotent.
-4. Sau **commit thành công**, worker `DeleteMessage`/ACK theo API.
-5. Nếu worker chết trước delete, message sẽ visible trở lại; **at-least-once**.
-6. Sau max receives tùy policy, message có thể vào **DLQ**, cần triage/replay.
+1. Consumers poll/receive a bounded batch.
+2. Messages enter a **visibility timeout** with a receipt handle.
+3. Workers execute an idempotent business transaction.
+4. Only after **commit succeeds** do workers call `DeleteMessage`/ACK.
+5. If a worker crashes beforehand, the message becomes visible again (**at-least-once**).
+6. After max receives per policy, messages move to a **DLQ** for triage and replay.
 
-Nếu worker lấy 100 messages nhưng xử lý concurrency chỉ 5, nhiều messages sẽ hết visibility trước khi tới lượt, gây duplicate. **Đừng receive quá nhiều hơn capacity thực**. Có thể dùng long polling/batch size nhỏ và điều chỉnh visibility phù hợp.
+If a worker pulls 100 messages while concurrency is 5, messages expire past visibility waiting in RAM and get redelivered as duplicates. **Never receive more messages than active worker capacity.** Use long polling, small batches, and properly sized visibility windows.
 
-### 11.4. RocketMQ 5.x SimpleConsumer
+### 11.4. RocketMQ 5.x `SimpleConsumer`
 
-Theo tài liệu **ApsaraMQ for RocketMQ consumption retries**:
+Per **ApsaraMQ for RocketMQ consumption retries**:
 
-- `SimpleConsumer` chủ động `receive(maxMessageNum, invisibleDuration)`.
-- Message trở nên invisible trong một khoảng cho consumer xử lý; nếu xử lý chưa xong mà hết hạn, có thể redeliver.
-- `ack(messageView)` phải sau durable commit.
-- Có thể `changeInvisibleDuration` để gia hạn khi xử lý lâu (chỉ khi điều kiện/SDK hỗ trợ).
-- `PushConsumer` có cơ chế retries và concurrency khác; không copy nguyên cấu hình.
-- **Không dùng “cố tình xử lý fail” để rate-limit**. Nếu downstream quá tải, giảm/pause receive, không làm message trải qua retry/DLQ vô ích.
+- `SimpleConsumer` explicitly calls `receive(maxMessageNum, invisibleDuration)`.
+- Messages stay invisible while processing; if work exceeds the duration, the broker redelivers.
+- Call `ack(messageView)` strictly after durable commit.
+- Call `changeInvisibleDuration` to extend leases for long jobs (when supported by SDK/conditions).
+- `PushConsumer` handles retries and concurrency differently—never copy settings blindly.
+- **Never intentionally fail processing as a rate-limiting trick.** If downstream slows down, throttle or pause `receive` instead of churning retries and DLQs.
 
-Ví dụ **pseudocode**, tránh giả định import/API client lifecycle trên mọi SDK version:
+**Pseudocode** illustration (verify exact imports and lifecycle per your SDK version):
 
 ~~~text
 while running and healthy:
@@ -1033,41 +1033,41 @@ while running and healthy:
             quarantine with audit + policy; do not retry forever
 ~~~
 
-**Lưu ý:** actual API signatures/concurrency/SDK setup phải lấy từ RocketMQ 5.x Java SDK documents. Không dùng thông điệp của **RocketMQ 4.x PushConsumer** làm bằng chứng hành vi của SimpleConsumer 5.x.
+**Note:** Consult RocketMQ 5.x Java SDK documentation for exact method signatures and concurrency tuning. Never assume **RocketMQ 4.x `PushConsumer`** semantics apply to 5.x `SimpleConsumer`.
 
-### 11.5. EventBridge delivery khác consumer processing
+### 11.5. EventBridge Delivery vs. Consumer Processing
 
-**EventBridge event bus/rule** có thể giao event tới FC/SMQ/HTTP API; **EventStream** có source→target và retry/fault tolerance/DLQ riêng.
+**EventBridge buses/rules** route events to FC, SMQ, or HTTP targets; **EventStreams** manage source→target delivery with dedicated retry, fault tolerance, and DLQ policies.
 
-Tài liệu EventBridge Message Integration 25/08/2026:
+Per EventBridge Message Integration docs (2026-08-25):
 
-- **Backoff Retry**: mặc định tối đa 3 retries, khoảng ngẫu nhiên 10–20s.
-- **Exponential Decay Retry**: tối đa 176 retries/1 ngày, delay tăng tới 512s.
-- **Fault tolerance allowed**: sau retry, gửi DLQ nếu cấu hình hoặc **discard**.
-- **Fault tolerance prohibited**: chặn task, có thể trở về `Ready`.
-- **Non-retryable config error**: task `Startup Failed`/`Start Failed`.
+- **Backoff Retry**: up to 3 retries at random 10–20 s intervals.
+- **Exponential Decay Retry**: up to 176 retries over 1 day, delays scaling up to 512 s.
+- **Fault tolerance allowed**: after exhausting retries, send to DLQ if configured or **discard**.
+- **Fault tolerance prohibited**: halts the task, potentially reverting to `Ready`.
+- **Non-retryable config errors**: task enters `Startup Failed` / `Start Failed`.
 
-Đây là **chính sách EventStream**; không nhầm với FC async retry, SMQ visibility hoặc Java SDK RetryPolicy.
+These are **EventStream policies**—never confuse them with FC async retries, SMQ visibility, or Java SDK `RetryPolicy`.
 
-### 11.6. DLQ và poison messages
+### 11.6. DLQs and Poison Messages
 
-| Lỗi | Có nên retry? | Trách nhiệm |
+| Failure | Retry? | Ownership |
 | --- | --- | --- |
-| RDS failover/transient network | Có, bounded | Worker + broker redelivery |
-| FC throttle/capacity | Có sau backoff và admission control | Java + FC |
-| Invalid JSON/schema | Không mù | Quarantine, sửa producer/contract |
-| RAM role 403 | Không mù | Sửa quyền và connection |
-| Duplicate event | Không tạo side effect nữa | ACK idempotently |
-| Out-of-order business state | Version-aware decision | No stale overwrite |
-| Message visibility expired | Có thể redeliver | Idempotent consumer + adjust visibility |
+| RDS failover / transient network blip | Yes, bounded | Worker + broker redelivery |
+| FC throttle / capacity limit | Yes, after backoff + admission control | Java + FC |
+| Invalid JSON / bad schema | Not blindly | Quarantine; fix producer/contract |
+| RAM role 403 | Not blindly | Fix permissions and auth config |
+| Duplicate event | No extra side effects | Idempotent ACK |
+| Out-of-order business state | Version-aware decision | Reject stale overwrites |
+| Expired message visibility | Redelivery expected | Idempotent consumer + tune visibility |
 
-**Có DLQ không tự đồng nghĩa replay hoàn tất.** DLQ cần owner, alert, retention, canary replay, rate cap và reconciliation; raw failed messages có thể chứa PII nên phải kiểm soát quyền.
+**Having a DLQ does not automate recovery.** Every DLQ needs an owner, alerts, retention, canary replays, rate limits, reconciliation, and access controls for PII-bearing failed payloads.
 
-## 12. Transactional outbox và RDS idempotency trong pipeline async
+## 12. Transactional Outbox and RDS Idempotency in Async Pipelines
 
-### 12.1. Dual write nguy hiểm
+### 12.1. The Dual-Write Hazard
 
-Không nên:
+Avoid:
 
 ~~~text
 1. INSERT submission into RDS; COMMIT
@@ -1076,9 +1076,9 @@ Không nên:
 Crash between 1 and 2 -> submission exists but job not published.
 ~~~
 
-Cũng không nên publish trước RDS commit, vì event có thể được xử lý dù source transaction rollback.
+Likewise, never publish before RDS commit, or workers may execute jobs for rolled-back transactions.
 
-### 12.2. Source table và outbox
+### 12.2. Source Table and Outbox
 
 ~~~sql
 -- RDS MySQL LAB only.
@@ -1100,9 +1100,9 @@ CREATE TABLE integration_outbox (
 ) ENGINE=InnoDB;
 ~~~
 
-Trong **một transaction RDS**, ghi submission và outbox event. Publisher background worker claim outbox rows, gửi broker/FC và mark `PUBLISHED`. Nếu đã publish nhưng crash trước mark, sẽ publish lại. **Consumer vẫn phải idempotent**.
+Insert both submission and outbox event in **a single RDS transaction**. Background publisher workers claim rows, send to broker/FC, and mark `PUBLISHED`. A crash after publishing and before marking `PUBLISHED` triggers re-publication, so **consumers must still be idempotent**.
 
-### 12.3. Consumer ledger
+### 12.3. Consumer Ledger
 
 ~~~sql
 CREATE TABLE processed_event (
@@ -1119,7 +1119,7 @@ CREATE TABLE submission_grade (
 ) ENGINE=InnoDB;
 ~~~
 
-Thao tác:
+Execution order:
 
 ~~~text
 BEGIN TRANSACTION
@@ -1129,56 +1129,56 @@ COMMIT
 ACK message (or report function success)
 ~~~
 
-**Không commit ledger trước và grade sau ở hai transactions khác nhau**. Nếu thấy duplicate key của grade từ **một event khác**, không ACK như duplicate của cùng event. Kiểm tra processed ledger để phân loại rõ.
+**Never commit the ledger in one transaction and the grade in another.** If a duplicate key hits `submission_grade` from a **different `eventId`**, do not ACK blindly as a duplicate of the same event—query the ledger to diagnose the conflict.
 
-### 12.4. Async external side effects
+### 12.4. Async External Side Effects
 
-Nếu ghi grade RDS xong rồi gửi email:
+If sending email after saving an RDS grade:
 
-- RDS transaction không rollback được email.
-- Retry sau ambiguous outcome có thể gửi email hai lần.
-- Dùng **notification outbox** và provider idempotency key khi hỗ trợ.
-- Với provider không hỗ trợ dedup, cần alert/reconciliation và acceptance criteria rõ ràng.
-- Không tuyên bố “exactly-once email” chỉ vì dùng FC async Task Mode hoặc RocketMQ.
+- An RDS rollback cannot unsend an email.
+- Retries after ambiguous timeouts can send duplicate emails.
+- Use a **notification outbox** and provider idempotency keys where supported.
+- When providers lack deduplication, define reconciliation alerts and clear acceptance criteria.
+- Never claim "exactly-once email" simply from using FC async Task Mode or RocketMQ.
 
-## 13. Timeout, retry, circuit breaker và bulkhead toàn tuyến
+## 13. Timeouts, Retries, Circuit Breakers, and End-to-End Bulkheads
 
-### 13.1. Bốn loại timeout cần phân biệt
+### 13.1. Four Distinct Timeouts
 
-| Timeout | Bảo vệ | Không bảo đảm |
+| Timeout | Protects | Does Not Guarantee |
 | --- | --- | --- |
-| Connect timeout | Thời gian kết nối TCP/TLS | Response nhanh hoặc FC task complete |
-| Response timeout | Chờ response từ OpenAPI | End-to-end async job hoàn tất |
-| Application deadline | Tổng thời gian/attempts của một workflow | Cloud tự cancel job đã accepted |
-| Queue visibility / FC message lifetime | Tuổi/lặp của message đã nhận | Exactly-once business effects |
+| Connect timeout | TCP/TLS handshake time | Fast API replies or FC job completion |
+| Response timeout | OpenAPI HTTP response wait | Async downstream job completion |
+| Application deadline | Total time/attempts for a workflow | Cloud cancellation of accepted jobs |
+| Queue visibility / FC lifetime | Age/redelivery window of accepted jobs | Exactly-once business effects |
 
-Nếu HTTP API deadline 3s, SDK response timeout 2s, max attempts 3 và mỗi backoff 500ms, **tổng thời gian có thể vượt 3s** nếu không tính ngân sách end-to-end.
+If the HTTP deadline is 3s while SDK response timeout is 2s with 3 attempts and 500ms backoffs, **total elapsed time will breach 3s** without an end-to-end budget.
 
-### 13.2. Phân loại lỗi trước retry
+### 13.2. Classify Errors Before Retrying
 
-| Lỗi | Hướng xử lý |
+| Error | Handling |
 | --- | --- |
-| 429/`Throttling` | Giảm load/rate, bounded cooldown và jitter |
-| 502/503/504 tạm thời | Retry trong deadline, circuit breaker |
-| Socket reset / timeout | Retry nếu safe; kết quả trước có thể ambiguous |
-| 400 invalid schema | Fix payload/quarantine, không retry mù |
-| 401/403 RAM/Connection auth | Fix identity/role, không tăng attempts |
+| 429 / `Throttling` | Shed load/rate, bounded cooldown with jitter |
+| Transient 502/503/504 | Retry within deadline; circuit breaker |
+| Socket reset / timeout | Retry only when safe; prior attempt may have landed |
+| 400 invalid schema | Fix payload/quarantine; never blindly retry |
+| 401/403 RAM/Auth failure | Fix identity/role; do not burn attempts |
 | Wrong endpoint/region/DNS | Fix configuration/network |
-| Duplicate business event | Idempotent no-op, ACK theo contract |
-| Job canceled sau acceptance | Query FC/broker status, không giả định chưa chạy |
+| Duplicate business event | Idempotent no-op, ACK per contract |
+| Cancelled after acceptance | Query FC/broker state; never assume unstarted |
 
-### 13.3. Retry amplification
+### 13.3. Retry Amplification
 
-Giả sử một business message bị broker redeliver 4 lần. Java app retry 3 attempts mỗi delivery, và SDK retry 3 lần **sau lần đầu**:
+Suppose a broker redelivers a message 4 times, the Java worker retries 3 attempts per delivery, and the SDK executes 3 retries **after the initial call**:
 
 ~~~text
 4 broker deliveries × 3 app attempts × 4 SDK attempts
   = 48 potential OpenAPI attempts per business message
 ~~~
 
-Đây là **worst-case illustration**, không phải hành vi chắc chắn của Alibaba Cloud. Đừng triển khai retry ở mọi layer mà không giới hạn tổng số attempts, deadline và owner.
+This is a **worst-case illustration**, not guaranteed Alibaba Cloud behavior. Never layer retries independently across SDK, app, and broker without bounding total attempts, deadlines, and ownership.
 
-### 13.4. Full-jitter backoff cho retry application-owned
+### 13.4. Full-Jitter Backoff for Application-Owned Retries
 
 ~~~java
 package com.example.learning.resilience;
@@ -1201,9 +1201,9 @@ public final class Backoff {
 }
 ~~~
 
-Đây **không phải** lớp `darabonba.core.policy.retry.BackoffStrategy` của Async SDK; chỉ dùng cho logic app tự sở hữu. Ưu tiên server `Retry-After`/quota window hint khi API hỗ trợ.
+This helper is **not** the Async SDK's `darabonba.core.policy.retry.BackoffStrategy`; use it strictly for application-owned loops. Respect server `Retry-After` headers and quota hints when available.
 
-### 13.5. Circuit breaker
+### 13.5. Circuit Breakers
 
 ~~~mermaid
 stateDiagram-v2
@@ -1214,15 +1214,15 @@ stateDiagram-v2
     HALF_OPEN --> OPEN: Probe failed
 ~~~
 
-- CLOSED: cho requests bình thường.
-- OPEN: fail-fast hoặc defer vào **durable queue**, không tiếp tục overload.
-- HALF_OPEN: chỉ cho ít probes, không ồ ạt mở lại.
+- `CLOSED`: normal traffic flows.
+- `OPEN`: fail fast or defer to a **durable queue** instead of hammering a failing target.
+- `HALF_OPEN`: admit limited probe calls rather than flooding immediately.
 
-Circuit breaker không thay concurrency cap/rate limiter, cũng không bảo đảm job bền vững nếu bỏ message.
+Circuit breakers complement—never replace—concurrency gates, rate limiters, and durable queues.
 
-### 13.6. Bulkhead và budget tổng
+### 13.6. Bulkheads and Global Budgets
 
-Ví dụ **giả định để thiết kế**:
+**Illustrative design budget:**
 
 ~~~text
 ECS API requests in-flight / Pod       <= 8
@@ -1233,21 +1233,21 @@ RDS writes / Pod                       constrained by HikariCP
 Global process memory/thread budget    must be checked separately
 ~~~
 
-Nếu mỗi bulkhead cho nhiều permits nhưng tổng 10 services cùng saturate, JVM vẫn có thể OOM. Cần budget process, request queues bounded, rejection và monitoring.
+Even if individual bulkheads stay bounded, 10 targets saturating at once can still OOM the JVM. Enforce an overarching process memory/thread budget, bounded queues, clear rejections, and monitoring.
 
-### 13.7. Timeout wrapper không chắc cancel HTTP
+### 13.7. Timeout Wrappers Rarely Cancel Underlying HTTP I/O
 
-`CompletableFuture.orTimeout` có thể làm Java future complete exceptionally, nhưng không chắc network operation đã dừng. Nếu release semaphore dựa vào **wrapper future** quá sớm, actual HTTP in-flight có thể vượt max limit. Cần:
+`CompletableFuture.orTimeout` completes the wrapper future exceptionally without guaranteeing the socket request stopped. Releasing a semaphore from a **wrapper future** lets actual in-flight HTTP calls exceed your cap. Instead:
 
-- Gắn release permit vào original SDK transport future.
-- Đặt connect/response timeouts thật trên SDK.
-- Kiểm thử cancel propagation của version đang dùng.
-- Theo dõi orphan/late completions và pending pool requests.
-- Không tự đánh dấu business task `CANCELED` chỉ vì caller HTTP disconnect.
+- Tie permit release strictly to the original SDK transport future.
+- Set real connect/response timeouts on the SDK client.
+- Test cancellation propagation on your exact SDK version.
+- Monitor orphaned/late completions and pending HTTP leases.
+- Never mark a business task `CANCELED` merely because an HTTP client disconnected.
 
-## 14. Spring Boot kết nối native Async SDK
+## 14. Integrating the Native Async SDK in Spring Boot
 
-### 14.1. Singleton bean và configuration
+### 14.1. Singleton Beans and Configuration
 
 ~~~yaml
 app:
@@ -1300,9 +1300,9 @@ public class CloudAsyncBeans {
 }
 ~~~
 
-**Khi shutdown**, Spring đóng bean, nhưng application nên chặn admission mới, drain pending futures tới deadline rồi close. Không để background operations đang chạy mà không có recovery/durable queue.
+**On shutdown**, Spring closes the bean, yet the application must stop new admissions and drain pending futures up to a deadline first. Never leave critical work purely in volatile memory without durable queues.
 
-### 14.2. WebFlux handler không block event-loop
+### 14.2. WebFlux Controller Without Blocking the Event Loop
 
 ~~~java
 package com.example.learning.cloud;
@@ -1343,9 +1343,9 @@ public class EcsAsyncController {
 }
 ~~~
 
-Đây là **controller minh họa**. Production phải có **Spring Security AuthN/AuthZ** bảo vệ infrastructure metadata, rate limiting per user và per account, endpoint allowlist, mapping error sanitized và quota monitoring. `Mono.fromFuture(Supplier)` chỉ khởi tạo call khi được subscribe; không tạo future trước subscription. User cancel chưa chắc hủy underlying SDK HTTP call.
+This is an **illustrative controller**. Production endpoints need **Spring Security AuthN/AuthZ** protecting infrastructure metadata, per-user/account rate limits, endpoint allowlists, sanitized errors, and quota telemetry. `Mono.fromFuture(Supplier)` defers execution until subscription rather than dispatching eagerly. Cancelling the reactive stream does not guarantee cancelling the underlying SDK HTTP call.
 
-### 14.3. Reactor `flatMap` concurrency không phải cluster-wide quota
+### 14.3. Reactor `flatMap` Concurrency Is Not a Cluster-Wide Quota
 
 ~~~java
 // Snippet for approved requests only, not full Java class.
@@ -1356,19 +1356,19 @@ Flux.fromIterable(approvedRequests)
         8);
 ~~~
 
-Giới hạn tối đa 8 inner subscriptions trong **một Flux**, không phải toàn ứng dụng có nhiều HTTP requests, ACK Pods hoặc SDK internal retries. Vẫn cần in-flight gate và distributed rate budget.
+Concurrency `8` bounds inner subscriptions inside **one `Flux`**, not across concurrent HTTP requests, ACK Pods, or internal SDK retries. You still need `InFlightGate` and a distributed rate budget.
 
-### 14.4. Blocking work và context propagation
+### 14.4. Blocking Work and Context Propagation
 
-- `thenApply` callback có thể chạy trên thread của SDK completion; đừng làm JDBC blocking/CPU heavy conversion trên đó.
-- Nếu cần chuyển sang executor, dùng `thenApplyAsync(..., boundedExecutor)` hoặc Reactor scheduler có budget, không unbounded pool.
-- MDC/ThreadLocal context không tự đi qua mọi futures; truyền correlation ID rõ ràng, dùng tracing/context propagation được hỗ trợ.
-- Đừng đặt AccessKey/STS token vào Reactor context, logs hay exception messages.
-- Trong Spring MVC, `CompletableFuture<ResponseEntity<...>>` giúp giải phóng servlet thread nhưng không làm durable background processing.
+- `thenApply` may execute on the SDK completion thread; never run blocking JDBC or CPU-heavy work there.
+- Offload heavy callbacks via `thenApplyAsync(..., boundedExecutor)` or a bounded Reactor scheduler—never unbounded pools.
+- `ThreadLocal`/MDC contexts do not automatically cross futures; pass correlation IDs explicitly or configure supported context propagation.
+- Never store AccessKeys or STS tokens inside Reactor contexts, logs, or exception messages.
+- In Spring MVC, returning `CompletableFuture<ResponseEntity<...>>` frees servlet threads without making background execution durable.
 
-## 15. Bảo mật khi gọi nhiều dịch vụ cloud song song
+## 15. Security When Calling Multiple Cloud Services Concurrently
 
-### 15.1. Đường gọi có ít nhất ba lớp bảo vệ
+### 15.1. At Least Three Defense Layers
 
 ~~~mermaid
 flowchart LR
@@ -1381,30 +1381,30 @@ flowchart LR
     IAM --> RESOURCE["Regional cloud resources"]
 ~~~
 
-- **Network:** VPC route, Security Group, DNS, proxy, TLS hostname/CA.
-- **Authentication:** credentials provider tự làm mới STS token khi hỗ trợ.
-- **Authorization:** RAM action/resource conditions + business/tenant authorization tại API.
-- **Data residency:** dùng endpoint đúng region, không failover sang region khác chỉ để né throttling.
+- **Network:** VPC routes, Security Groups, DNS, proxies, TLS CA/hostname checks.
+- **Authentication:** auto-refreshing STS credential providers where supported.
+- **Authorization:** RAM actions/resources/conditions plus API-level tenant authorization.
+- **Data residency:** target approved regional endpoints; never fail over across regions just to evade throttling.
 
-Một STS token hợp lệ không chứng minh network endpoint đang đúng; VPC endpoint cũng không tự cấp RAM permission.
+A valid STS token does not validate network routing, and a VPC endpoint never grants RAM permissions on its own.
 
-### 15.2. Credential precedence và refresh
+### 15.2. Credential Precedence and Refresh
 
-Trong một ECS instance có attached RAM role nhưng vẫn đặt `ALIBABA_CLOUD_ACCESS_KEY_ID` của staging, default provider chain có thể ưu tiên environment key trước instance role. Các tác vụ async sống lâu dễ phát hiện lỗi này muộn khi credentials hết hạn hoặc access bị revoke.
+If an ECS instance has an attached RAM role while `ALIBABA_CLOUD_ACCESS_KEY_ID` from staging lingers in the environment, the default provider chain may pick the environment key first. Long-lived async workers discover the mistake late when credentials expire or get revoked.
 
-Khuyến nghị:
+Recommendations:
 
-1. Production không để long-lived AK trong source, image, ConfigMap hoặc shell history.
-2. Trên ECS dùng instance RAM role với IMDS security phù hợp.
-3. Trên ACK dùng RRSA/OIDC per-ServiceAccount nếu cluster hỗ trợ, không mặc định dùng role của node.
-4. Trên SAE dùng phương thức identity được dịch vụ hỗ trợ.
-5. Tách credentials provider per account/role scope, không share một privileged client cho các tenants không cùng quyền.
-6. Quan sát STS refresh failures, expiry warnings và error `InvalidAccessKeyId`/`SignatureDoesNotMatch`.
-7. Không log secret/token khi exception; chỉ log hashed/redacted principal/role scope theo policy.
+1. Keep long-lived AKs out of production source code, container images, ConfigMaps, and shell history.
+2. On ECS, use instance RAM roles with hardened IMDS access.
+3. On ACK, use per-ServiceAccount RRSA/OIDC rather than letting every Pod inherit node roles.
+4. On SAE, use the platform's supported identity integration.
+5. Isolate credential providers per account/role scope rather than sharing an over-privileged client across tenants.
+6. Monitor STS refresh failures, expiry warnings, and `InvalidAccessKeyId`/`SignatureDoesNotMatch` errors.
+7. Never log secrets/tokens in exceptions; log only redacted principal/role scopes per policy.
 
-### 15.3. Endpoint từ user input là nguy cơ SSRF
+### 15.3. User-Supplied Endpoints Are an SSRF Hazard
 
-Không làm:
+Never do:
 
 ~~~java
 String endpoint = request.getParameter("endpoint");
@@ -1416,59 +1416,59 @@ AsyncClient client = AsyncClient.builder()
     .build();
 ~~~
 
-Với signed OpenAPI calls, user-controlled endpoint có thể tạo SSRF/signature or credential misuse. Dùng **allowlisted endpoints theo product, region, network type**. Cần business authorization nếu user yêu cầu xem tài nguyên ở nhiều accounts/regions.
+Signing OpenAPI calls against a user-controlled endpoint enables SSRF and credential/signature abuse. Always resolve against an **allowlist keyed by product, region, and network type**, enforcing tenant authorization across accounts/regions.
 
-### 15.4. Hạn chế dữ liệu trong futures và logs
+### 15.4. Limiting Sensitive Data in Futures and Logs
 
-- Không giữ 5.000 `CompletableFuture<byte[]>` chứa OSS objects lớn cùng lúc.
-- Stream/batch/multipart theo SDK hỗ trợ, với maxMemory/maxConnections/maxTasks.
-- Sự kiện nên chỉ chứa opaque `submissionId` và OSS object key, không chứa bài nộp PII khi không cần.
-- DLQ có thể chứa raw failed event; áp dụng encryption, least privilege và retention.
-- Không dùng raw `Throwable.getMessage()` làm HTTP response public vì có thể chứa hostname/request details.
-- Dùng traceId/correlationId trong payload/log context, không dùng AccessKey/STS token.
-- Client disconnect/cancel không phải bằng chứng đã hủy tác vụ trên FC/SMQ.
+- Never hold 5,000 `CompletableFuture<byte[]>` instances containing large OSS blobs in RAM.
+- Stream, batch, or use multipart transfers bounded by `maxMemory`, `maxConnections`, and `maxTasks`.
+- Put opaque `submissionId` and OSS object keys in events—not student PII when avoidable.
+- Protect DLQs carrying failed payloads with encryption, least privilege, and retention limits.
+- Never return raw `Throwable.getMessage()` in public HTTP responses, as it may expose hostnames or request metadata.
+- Propagate `traceId`/`correlationId` in logs and context, never AccessKeys or STS tokens.
+- Client disconnect/cancel never proves a dispatched FC/SMQ job stopped.
 
-### 15.5. Tách quyền producer, worker, operator
+### 15.5. Separating Producer, Worker, and Operator Privileges
 
-| Principal | Quyền tối thiểu | Không cấp mặc định |
+| Principal | Least Privilege | Do Not Grant by Default |
 | --- | --- | --- |
-| Submission API | Ghi đúng RDS schema/outbox | Admin ECS/FC/OSS |
-| Outbox publisher | Publish tới đúng SMQ topic/queue hoặc FC invoke | Full account admin |
-| ECS inventory reader | `ecs:DescribeInstances` theo scope | `ecs:DeleteInstance` |
-| Grading worker | Consume đúng group + write grade schema | Đọc mọi student data |
-| DLQ replay operator | Read DLQ + publish approved destination | Delete/modify mọi topics |
-| Auditor | Sanitized logs/metrics/ActionTrail | Raw credentials/PII |
+| Submission API | Write target RDS schema/outbox | ECS/FC/OSS admin |
+| Outbox publisher | Publish to target SMQ/topic or invoke FC | Full account admin |
+| ECS inventory reader | Scoped `ecs:DescribeInstances` | `ecs:DeleteInstance` |
+| Grading worker | Consume target group + write grade schema | Unscoped access to all student data |
+| DLQ replay operator | Read DLQ + publish to approved destination | Delete/modify arbitrary topics |
+| Auditor | Sanitized logs/metrics/ActionTrail | Raw credentials or PII |
 
-### 15.6. Rate quota, permissions và incident response
+### 15.6. Quotas, Permissions, and Incident Response
 
-Nếu operation trả `403` đồng loạt, không tăng parallelism hoặc retry. Kiểm tra role trust/permissions, API action, region/resource scope và credential source. Khi credential compromise, revoke/rotate theo incident protocol, không cố drain pending jobs dùng key đã bị thu hồi.
+If calls suddenly return `403`, never ramp up concurrency or retries. Inspect role trust/policies, action names, region/resource scopes, and credential resolution. On suspected credential compromise, revoke and rotate per incident protocol immediately rather than letting pending jobs drain on a leaked key.
 
-## 16. Observability: đo đến đúng tầng hoàn thành
+## 16. Observability: Measuring True Completion
 
-### 16.1. Metrics cốt lõi
+### 16.1. Core Metrics
 
-| Metric đề xuất | Định nghĩa | Vì sao quan trọng |
+| Suggested Metric | Definition | Why It Matters |
 | --- | --- | --- |
-| `cloud_async_admitted_total` | Số jobs vượt admission gate | Demand nhận vào |
-| `cloud_async_rejected_total` | Lượt bị từ chối vì thiếu permit | Backpressure pressure |
-| `cloud_async_inflight` | Số SDK operations chưa complete | Concurrency thực trong JVM |
-| `cloud_async_oldest_job_age_seconds` | Tuổi job chưa hoàn tất | SLO lão hóa |
-| `cloud_async_queue_depth` | Số jobs durable pending | Capacity gap |
-| `cloud_async_operation_duration_seconds` | API call latency | p50/p95/p99 |
+| `cloud_async_admitted_total` | Jobs admitted past the gate | Inbound demand |
+| `cloud_async_rejected_total` | Rejections when permits are full | Backpressure pressure |
+| `cloud_async_inflight` | Active uncompleted SDK operations | Actual JVM concurrency |
+| `cloud_async_oldest_job_age_seconds` | Age of oldest incomplete job | SLO aging |
+| `cloud_async_queue_depth` | Durable pending jobs | Capacity deficit |
+| `cloud_async_operation_duration_seconds` | Cloud API latency | p50/p95/p99 |
 | `cloud_async_attempts_total` | Actual SDK/network attempts | Quota/retry amplification |
-| `cloud_async_retry_total` | Số attempts bổ sung | Error/retry budget |
-| `cloud_async_throttled_total` | HTTP 429/FC throttle/SDK throttle | Quota pressure |
-| `cloud_async_circuit_open_total` | Circuit breaker open events | Target health |
-| `cloud_async_timeout_total` | Timeout theo layer | Phân biệt transport vs task |
-| `cloud_async_task_terminal_total` | FC Succeeded/Failed/Expired | Business execution status |
-| `cloud_message_redelivery_total` | Broker redeliveries | Idempotency/visibility signal |
-| `cloud_dlq_oldest_age_seconds` | Age của message cũ nhất trong DLQ | Recovery urgency |
-| `cloud_business_completed_total` | Business commit success | Điều kiện hoàn thành thực |
-| `cloud_credential_refresh_errors_total` | STS/OIDC provider errors | AuthN operational health |
+| `cloud_async_retry_total` | Extra retry attempts | Error/retry budget burn |
+| `cloud_async_throttled_total` | HTTP 429 / FC / SDK throttles | Quota saturation |
+| `cloud_async_circuit_open_total` | Circuit breaker trip count | Downstream health |
+| `cloud_async_timeout_total` | Timeouts by layer | Transport vs. task timeout |
+| `cloud_async_task_terminal_total` | FC `Succeeded`/`Failed`/`Expired` | Business execution outcomes |
+| `cloud_message_redelivery_total` | Broker redeliveries | Idempotency / visibility health |
+| `cloud_dlq_oldest_age_seconds` | Oldest message in DLQ | Recovery urgency |
+| `cloud_business_completed_total` | Committed business outcomes | True completion gate |
+| `cloud_credential_refresh_errors_total` | STS/OIDC provider errors | AuthN health |
 
-**Không gắn `eventId`, `submissionId`, `AccessKeyId`, raw `NextToken` hoặc `requestId` làm metric labels** vì cardinality/privacy. Các ID phù hợp hơn trong structured logs có retention và access controls.
+**Never attach `eventId`, `submissionId`, `AccessKeyId`, raw `NextToken`, or `requestId` as metric labels**—both cardinality and privacy suffer. Keep those identifiers inside access-controlled structured logs.
 
-### 16.2. Structured logs, ba loại ID
+### 16.2. Structured Logs: Distinguishing Three IDs
 
 ~~~json
 {
@@ -1487,61 +1487,61 @@ Nếu operation trả `403` đồng loạt, không tăng parallelism hoặc retr
 }
 ~~~
 
-- **Business event ID:** ổn định qua retry/replay, dùng để dedup.
-- **OpenAPI RequestId:** một HTTP management call, có thể khác giữa attempts.
-- **FC async Task ID:** định danh job/process lifecycle; có thể trùng ý nghĩa business hoặc không tùy API.
-- **TraceId:** liên kết tuyến request, có thể không tự xuyên qua queue khi không propagate.
+- **Business event ID:** immutable across retries/replays; drives deduplication.
+- **OpenAPI `RequestId`:** identifies a single HTTP call and changes across retries.
+- **FC async `TaskId`:** tracks job/process execution lifecycle; may or may not map 1:1 to a business operation depending on API usage.
+- **`TraceId`:** stitches distributed spans when explicitly propagated across queues.
 
-Không gán cả ba thành “request ID” rồi dùng thay thế nhau.
+Never lump all three together as "request ID" or use them interchangeably.
 
-### 16.3. Quan sát FC và broker
+### 16.3. Observing FC and Brokers
 
-**FC:** CloudMonitor metrics về invocations, errors, throttles, concurrency/instance count, async task queue depth, processing latency và terminal statuses theo Task Mode.
+**FC:** CloudMonitor tracks invocations, errors, throttles, instance/concurrency counts, async queue depth, duration, and Task Mode terminal statuses.
 
-**SMQ:** queue visible/invisible messages, receive/delete rates, oldest age, DLQ size, worker success/latency và visibility expiry.
+**SMQ:** tracks visible/invisible messages, receive/delete rates, oldest age, DLQ depth, worker latency, and visibility expirations.
 
-**RocketMQ:** consumer lag, retry/DLQ, message trace, group state và processing throughput.
+**RocketMQ:** tracks consumer lag, retry/DLQ counts, message traces, consumer group health, and throughput.
 
-**EventBridge:** inbound/matched/delivered/failed events, Event Trace, EventStream task blocked/ready status và DLQ.
+**EventBridge:** tracks inbound/matched/delivered/failed events, Event Trace, EventStream task states, and DLQs.
 
-**Application:** RDS outbox pending age, processed-event ledger, grade completion SLO và external notification errors.
+**Application:** tracks RDS outbox pending age, processed-event ledgers, grade completion SLOs, and notification errors.
 
-Metric `publish_success` không chứng minh consumer đã commit; đo **business completion** riêng.
+`publish_success` never proves consumer commit—always measure **business completion** separately.
 
-### 16.4. SLO ví dụ giả định
+### 16.4. Illustrative Fictional SLOs
 
-| SLO | Mục tiêu ví dụ | Nguồn sự thật |
+| SLO | Example Target | Source of Truth |
 | --- | --- | --- |
-| Submission accepted | p99 dưới 500ms | API + RDS source commit |
-| Grading queued | 99,9% trong 5s | Broker/FC acceptance |
-| Grading business complete | 99% dưới 120s | RDS authoritative grade |
-| Critical job permanently lost | 0 | Reconciliation source → outbox → processed |
-| Duplicate grade effects | 0 | Unique constraints + audit |
-| DLQ oldest age | Dưới 15 phút khi critical | Queue/broker metrics |
-| Async in-flight pressure | Dưới budget đã duyệt | App gate + SDK pool |
-| Credential leak | 0 | Log review/secret scanning |
+| Submission accepted | p99 < 500 ms | API + RDS source commit |
+| Grading queued | 99.9% within 5 s | Broker/FC acceptance |
+| Grading business complete | 99% within 120 s | Authoritative RDS grade |
+| Critical jobs permanently lost | 0 | Source → outbox → processed reconciliation |
+| Duplicate grade side effects | 0 | Unique constraints + audits |
+| DLQ oldest age | < 15 minutes for critical paths | Queue/broker metrics |
+| Async in-flight pressure | Within approved budget | App gate + SDK pool |
+| Credential leaks | 0 | Log reviews / secret scans |
 
-Đây **không phải SLA Alibaba Cloud**. Tổ chức đặt SLO theo business, đo từ authoritative stores.
+These are **not Alibaba Cloud SLAs**; teams define SLOs around business contracts measured from authoritative stores.
 
-### 16.5. Alert và escalation
+### 16.5. Alerts and Escalation
 
-- In-flight ≥90% capacity trong thời gian dài.
-- Local rejection >0 trong pipeline vốn ít tải.
-- FC throttles tăng nhanh; async task age vượt deadline.
-- Broker consumer lag tăng dù nhiều Pods đã scale.
-- SDK 429/5xx tăng và retry amplification vượt budget.
-- RDS pool pending connections hoặc deadlock tăng.
-- DLQ oldest age/retention sắp hết.
-- STS credentials refresh failures.
-- Task completion latency p99 vượt SLO dù API submission trả 202.
+- In-flight usage ≥90% of cap for sustained intervals.
+- Local gate rejections >0 during normally quiet periods.
+- Rising FC throttles or async task age breaching deadlines.
+- Broker lag climbing even as consumer Pods scale out.
+- Spiking SDK 429/5xx errors or retry amplification exceeding budget.
+- Growing RDS pending connection waits or deadlocks.
+- DLQ oldest message nearing retention expiry.
+- STS credential refresh failures.
+- Task completion p99 breaching SLO even while API `202` latency stays green.
 
-Khi một alert xảy ra, cần **runbook theo layer**, không chỉ scale worker count vô điều kiện.
+Each alert requires a **layer-specific runbook**, not blindly adding more worker threads.
 
-## 17. FinOps: concurrency, retries và cost amplification
+## 17. FinOps: Concurrency, Retries, and Cost Amplification
 
-### 17.1. Tính hệ quả khi tăng concurrency
+### 17.1. Cost Impact of Raising Concurrency
 
-Ví dụ một FC function cần **500ms**/execution, request rate **40/s**:
+Suppose an FC grading run averages **500 ms** at **40 requests/s**:
 
 ~~~text
 Mean concurrency L ≈ 40 × 0.5 = 20
@@ -1553,11 +1553,11 @@ Without backpressure:
 More FC instances/threads/queue wait and higher cost.
 ~~~
 
-Con số là **ước lượng**, phải đo p95/p99, memory, CPU, network và edition billing thực. Việc tăng max instance concurrency có thể giảm instance count nhưng cũng tăng resource contention trên mỗi instance.
+Numbers are **estimates**—benchmark real p95/p99, memory, CPU, network, and edition pricing. Raising per-instance concurrency can reduce instance count while increasing contention per instance.
 
-### 17.2. Retry làm tăng invocations
+### 17.2. Retries Multiply Invocations
 
-Giả sử **100.000 jobs/ngày** và 5% function executions fail lần đầu, trung bình phải retry thêm hai lần:
+Assume **100,000 jobs/day** with a 5% initial failure rate averaging two retries each:
 
 ~~~text
 Initial function executions       = 100,000
@@ -1567,47 +1567,47 @@ Total attempted executions        = 110,000/day
 Amplification                     = 1.10 ×
 ~~~
 
-Trong FC, một số failure paths được billing khác nhau; **không nhân bừa tổng attempts với một giá chung**. Tài liệu FC error handling phân biệt function errors (billed) với concurrency limit errors (không billed như function execution theo bảng docs). Cần tham khảo pricing/quota theo region.
+FC bills different failure modes differently; **never multiply total attempts by a flat rate**. FC error-handling docs separate billed function errors from concurrency-limit errors (not billed as function executions per docs). Always check regional pricing and quota sheets.
 
-### 17.3. Concurrency không chỉ là số request
+### 17.3. Concurrency Affects More Than Request Counts
 
-| Thành phần | Chi phí/giới hạn cần quan sát |
+| Component | Cost / Limit Factors |
 | --- | --- |
-| ACK/SAE/ECS JVM | CPU, RAM, worker threads, connections |
-| Java Async SDK | HTTP pool, TLS handshakes, retries |
+| ACK/SAE/ECS JVM | CPU, RAM, threads, sockets |
+| Java Async SDK | HTTP pools, TLS handshakes, retries |
 | FC | Invocations, duration, instances/provisioned capacity, logs |
-| RDS | Connection count, CPU/IOPS, transactions |
-| SMQ/RocketMQ | Message operations/storage, retries, DLQ |
-| EventBridge | Event buses/streams, matched deliveries theo billing |
+| RDS | Connections, CPU/IOPS, transactions |
+| SMQ/RocketMQ | Operations, storage, retries, DLQs |
+| EventBridge | Event buses/streams, matched deliveries per billing |
 | OSS | Requests, storage, multipart, egress |
-| Networking | NAT, PrivateLink, cross-region/egress |
-| SLS/CloudMonitor/ARMS | Log ingestion, metrics/tracing retention |
+| Networking | NAT, PrivateLink, cross-region/Internet egress |
+| SLS/CloudMonitor/ARMS | Log ingestion, metric/trace retention |
 
-### 17.4. Cost controls thực tế
+### 17.4. Practical Cost Controls
 
-- Không dùng root AK hoặc thiếu per-account budget.
-- Dùng bounded concurrency, queues và max request deadlines.
-- Cache ECS/OpenAPI reads thay vì gọi theo mỗi HTTP request.
-- Không gửi tệp OSS lớn trong event payload; dùng object reference.
-- Không retry poison events vô hạn.
-- Dùng FC Task Mode/async khi long-running, nhưng tính TTL, callbacks và billing.
-- Giữ đủ DLQ retention để recover mà không lưu vô hạn.
-- Đặt ngân sách/alarms cho FC, queues, logs, NAT/PrivateLink, regions.
-- Autoscale theo throughput **bền vững**, không scale vượt quota downstream.
+- Never run with root AKs or without per-account budgets.
+- Enforce bounded concurrency, queues, and max request deadlines.
+- Cache ECS/OpenAPI reads instead of polling per HTTP request.
+- Keep large OSS files out of event bodies; pass object references.
+- Never retry poison events indefinitely.
+- Use FC Task Mode / async for long jobs while monitoring TTLs, callbacks, and costs.
+- Keep enough DLQ retention to recover without retaining forever.
+- Set budgets/alerts across FC, queues, logs, NAT/PrivateLink, and regions.
+- Autoscale strictly within **sustainable** downstream quotas.
 
-### 17.5. Khi nào asynchronous tăng chi phí?
+### 17.5. When Does Async Increase Costs?
 
-- Tạo quá nhiều in-flight tasks làm network retries/throttling tăng.
-- Fan-out một event tới nhiều targets nhưng business không cần tất cả.
-- Mỗi retry dẫn đến duplicate email/API transactions.
-- FC provisioned capacity lớn nhưng idle cả ngày.
-- Giữ RDS connections trong khi chờ cloud network calls.
-- Log full payload/response mỗi attempt làm SLS ingestion tăng.
-- Nhiều ACK Pods đều chạy cùng một background job định kỳ.
+- Unbounded in-flight tasks trigger throttling and network retries.
+- Events fan out to extra targets the business does not need.
+- Un-deduplicated retries trigger duplicate emails or paid external APIs.
+- Oversized FC provisioned capacity sits idle all day.
+- Workers hold RDS connections open while waiting on slow cloud APIs.
+- Logging full payloads on every retry balloons SLS ingestion.
+- Multiple ACK Pods run the same periodic job concurrently without coordination.
 
-## 18. Troubleshooting: chẩn đoán theo đúng giai đoạn
+## 18. Troubleshooting: Diagnose by Exact Stage
 
-### 18.1. Decision tree
+### 18.1. Decision Tree
 
 ~~~mermaid
 flowchart TD
@@ -1624,43 +1624,43 @@ flowchart TD
     E -->|"Yes"| DONE["Mark completed after reconciliation"]
 ~~~
 
-### 18.2. Bảng chẩn đoán
+### 18.2. Diagnostic Table
 
-| Triệu chứng | Hướng điều tra |
+| Symptom | Where to Investigate |
 | --- | --- |
-| Future không complete | SDK network timeout, HTTP pool, event loop starvation |
-| Future complete nhưng FC chưa xử lý | Async invoke acceptance khác task terminal status |
-| Gate từ chối | Local permits exhausted, backpressure |
-| Executor từ chối | Bounded queue full, defer jobs |
+| Future never completes | SDK timeouts, HTTP pool starvation, event-loop stalls |
+| Future done, FC has not processed | Async acceptance vs. task terminal state |
+| Gate rejects requests | Local permits full; expected backpressure |
+| Executor rejects tasks | Bounded queue saturated; defer durably |
 | RAM 403 | Principal/role/action/resource scope |
-| STS token expired | Credential refresh/role trust |
-| DNS/TLS lỗi | Endpoint, VPC route, proxy, cert CA |
-| 429/Throttling | Account/region/action quota và retry budget |
-| FC throttles | Instance concurrency/provisioned capacity/region quota |
-| FC task Expired | Message lifetime exceeded, backlog |
-| FC task Failed | Function exception, retries exhausted |
-| FC Succeeded, grade missing | Premature success, RDS ledger mismatch |
-| RocketMQ redelivery | InvisibleDuration quá ngắn, ACK sai |
-| SMQ DLQ grows | Poison event/max receive count |
-| `CompletionException` | Inspect `getCause()` và sanitized category |
-| `allOf` failed with some successes | Typed per-child results |
-| `thenApply` chậm | Blocking JDBC/CPU on completion thread |
-| App restart loses jobs | In-memory futures instead of durable queue |
-| Duplicate business side effects | At-least-once, idempotency missing |
-| Retry storm | Nested retry SDK/app/FC/broker |
-| Memory growth | Unbounded futures/queue/payload |
-| Shutdown hangs | Work not drained, no deadline |
-| CPU low but low throughput | I/O latency, service quota, queue saturation |
+| STS token expired | Credential refresh / role trust failure |
+| DNS/TLS failures | Endpoint, VPC routes, proxy, CA chain |
+| 429 / Throttling | Account/region/action quota and retry budget |
+| FC throttles | Instance concurrency / provisioned capacity / regional quota |
+| FC task `Expired` | Exceeded queue message lifetime; backlog |
+| FC task `Failed` | Function exception after exhausting retries |
+| FC `Succeeded`, grade missing | Early 200 return or RDS ledger mismatch |
+| RocketMQ redelivery | `InvisibleDuration` too short or missing/late ACK |
+| SMQ DLQ growing | Poison payloads / max receives exceeded |
+| `CompletionException` | Unwrap `getCause()` and check error class |
+| `allOf` failed despite successes | Wrap children into typed per-child results |
+| `thenApply` sluggish | Blocking JDBC/CPU running on completion thread |
+| App restart loses jobs | In-memory futures used instead of durable queues |
+| Duplicate business effects | At-least-once delivery without idempotency |
+| Retry storm | Stacked SDK/app/FC/broker retries |
+| Rising memory | Unbounded futures, queues, or cached blobs |
+| Shutdown hangs | Undrained work without deadlines |
+| Low CPU yet low throughput | Remote I/O latency, service quotas, or queue stalls |
 
-### 18.3. Timeout và cancellation
+### 18.3. Timeouts and Cancellation
 
-- Xác định connect timeout, SDK response timeout, application deadline hay cloud task TTL.
-- Java `orTimeout` hoặc `cancel` không chắc hủy HTTP/cloud task đã được accepted.
-- Query FC Task Mode/queue/business status trước khi retry job có side effects.
-- Không block WebFlux event loop bằng `join()`; chờ ở worker/CLI theo deadline.
-- Nếu one future trong `allOf` fails, những request khác có thể vẫn chạy.
+- Distinguish connect timeouts, SDK response timeouts, app deadlines, and cloud task TTLs.
+- Java `orTimeout` or `cancel` may not abort an already-accepted cloud task or HTTP call.
+- Query FC Task Mode, queues, or business ledgers before retrying side-effecting jobs.
+- Never call `join()` on the WebFlux event loop; wait only in worker/CLI code under deadlines.
+- When one future in `allOf` fails, siblings may keep running on the cloud side.
 
-### 18.4. Tăng maxInFlight không phải luôn tăng throughput
+### 18.4. Raising `maxInFlight` Does Not Always Raise Throughput
 
 ~~~text
 Java maxInFlight:        8 -> 64
@@ -1670,66 +1670,66 @@ Network rate/quotas:     unchanged
 Result: more wait/timeout/retries, not higher throughput.
 ~~~
 
-Đo bottleneck thật (p95 latency, RDS pool, FC throttles, broker lag) trước khi tăng Java concurrency.
+Profile the real bottleneck (p95 latency, RDS pools, FC throttles, broker lag) before raising Java concurrency.
 
-### 18.5. Fault injection an toàn
+### 18.5. Safe Fault Injection
 
-Dùng fake futures/mock HTTP server offline để mô phỏng 503/429, timeout, cancel và error propagation. Nếu dùng cloud sandbox, giới hạn events, quota/budget và owner; không flood production để tạo `Throttling`.
+Use offline fake futures or mock HTTP servers to simulate 503/429s, timeouts, cancellations, and error propagation. In cloud sandboxes, cap event counts, budgets, and owners; never flood production just to observe `Throttling`.
 
-## 19. Lab A: Native Alibaba Cloud Java Async SDK với read-only ECS API
+## 19. Lab A: Native Alibaba Cloud Java Async SDK with Read-Only ECS API
 
-### 19.1. Mục tiêu
+### 19.1. Objective
 
-Sử dụng Java 17, `AsyncClient`, `CompletableFuture` và một RAM principal test được cấp `ecs:DescribeInstances`. Bài chứng minh:
+Using Java 17, `AsyncClient`, `CompletableFuture`, and a test RAM principal with `ecs:DescribeInstances`, verify:
 
-- Async OpenAPI call trả future mà không đợi response đồng bộ.
-- Bounded gate ngăn phát thêm request khi hết permits.
-- Callback success và exceptional completion được xử lý khác nhau.
-- Client lifecycle được quản lý dài hạn, không close trước futures.
-- Concurrency trong một JVM **khác** quota account/region/action của ECS.
+- Async OpenAPI calls return a future without blocking synchronously.
+- Bounded gates reject excess requests once permits are full.
+- Success callbacks and exceptional completions take distinct paths.
+- Client lifecycle is shared long-term rather than closed before futures settle.
+- Single-JVM concurrency differs from account/region/action ECS quotas.
 
 ### 19.2. Prerequisites
 
-| Thuộc tính | Giá trị |
+| Attribute | Value |
 | --- | --- |
 | SDK | `com.aliyun:alibabacloud-ecs20140526` V2.0 async |
 | Java | JDK 17, Maven |
 | Region | `ap-southeast-1` Singapore |
 | Endpoint | `ecs.ap-southeast-1.aliyuncs.com` |
 | API | `DescribeInstances`, read-only |
-| Identity | ECS RAM role/OIDC/STS test |
-| In-flight cap | 3 (giá trị lab) |
-| Network | HTTPS 443 với DNS/TLS đúng |
+| Identity | Test ECS RAM role / OIDC / STS |
+| In-flight cap | 3 (lab setting) |
+| Network | HTTPS 443 with working DNS/TLS |
 | Safety | No root AK, no ECS creation/deletion |
-| Monitoring | RequestId, elapsed time, error class |
+| Monitoring | `RequestId`, elapsed time, error class |
 
-### 19.3. Thực hiện
+### 19.3. Execution
 
-1. Tạo Maven project bằng artifact async ECS và phiên bản được duyệt.
-2. Tạo `DefaultCredentialProvider` một lần, không hard-code AccessKey.
-3. Tạo `AsyncClient` bằng `AsyncClient.builder()`, cùng `region` và endpoint verified.
-4. Gọi `DescribeInstancesRequest.builder().regionId("ap-southeast-1").build()`.
-5. Nhận `CompletableFuture<DescribeInstancesResponse>`.
-6. Gắn `whenComplete` để quan sát success/error mà không biến lỗi thành null.
-7. Dùng `InFlightGate(3)` bao quanh dispatch; không spam API để test limiter.
-8. Khi tất cả futures hoàn tất, close client ở cuối chương trình thử nghiệm.
-9. Ghi logs đã redacted; không in toàn `DescribeInstancesResponse` chứa network metadata.
-10. Nếu cần test nhiều requests, dùng fake SDK ở Lab B thay vì gây throttling thật.
+1. Create a Maven project with the approved async ECS artifact and version.
+2. Instantiate `DefaultCredentialProvider` once without hardcoding AccessKeys.
+3. Build `AsyncClient` via `AsyncClient.builder()` with the verified region and endpoint.
+4. Build `DescribeInstancesRequest.builder().regionId("ap-southeast-1").build()`.
+5. Receive `CompletableFuture<DescribeInstancesResponse>`.
+6. Attach `whenComplete` to log success/failure without turning errors into `null`.
+7. Wrap dispatch in `InFlightGate(3)`—never spam live APIs to force throttling.
+8. Close the client only after all futures settle at the end of the test program.
+9. Emit redacted logs; never print full `DescribeInstancesResponse` network details.
+10. To simulate high request bursts, use the offline fake SDK test in Lab B instead of hammering real cloud quotas.
 
-### 19.4. Positive và negative tests
+### 19.4. Positive and Negative Tests
 
-| Test | Điều kiện | Expected |
+| Test | Condition | Expected |
 | --- | --- | --- |
-| A1 | RAM test role đủ quyền | Future completes successfully |
-| A2 | Không có ECS resource trong region | API success với data trống |
-| A3 | 3 requests chiếm permits | In-flight ≤ 3 trong JVM |
-| A4 | Request thứ tư trước khi completed | Admission reject/defer |
-| A5 | Response callback | Được gọi sau SDK response |
-| A6 | Wrong test RAM role | 403, không retry vô hạn |
-| A7 | Wrong endpoint | DNS/network/SDK error |
+| A1 | Valid test RAM role permissions | Future completes successfully |
+| A2 | No ECS instances in region | API succeeds with empty data |
+| A3 | 3 requests holding permits | In-flight ≤ 3 in JVM |
+| A4 | 4th request before completion | Gate rejects/defers admission |
+| A5 | Response callback | Fires upon SDK response |
+| A6 | Insufficient RAM role | 403 without infinite retries |
+| A7 | Bad endpoint | DNS/network/SDK error |
 | A8 | Network timeout | Exceptional future; investigate |
-| A9 | Client shutdown | Drain then close, không close sớm |
-| A10 | Region ngoài allowlist | Fail-fast trước network |
+| A9 | Client shutdown | Drains first, then closes cleanly |
+| A10 | Region outside allowlist | Fails fast before network I/O |
 
 ### 19.5. Worksheet
 
@@ -1750,13 +1750,13 @@ labA:
   owner: "<reviewer>"
 ~~~
 
-## 20. Lab B: Kiểm chứng bounded future gate hoàn toàn offline
+## 20. Lab B: Testing a Bounded Future Gate Completely Offline
 
-### 20.1. Mục tiêu
+### 20.1. Objective
 
-Kiểm thử logic concurrency mà **không gọi Alibaba Cloud**: tạo fake futures chưa hoàn thành, đo số permits tối đa và xử lý lỗi.
+Verify concurrency gate logic **without calling Alibaba Cloud**: inject uncompleted fake futures, count admitted permits, and verify error paths.
 
-### 20.2. Java 17 fake concurrency test
+### 20.2. Java 17 Fake Concurrency Test
 
 ~~~java
 package com.example.learning.async;
@@ -1814,28 +1814,28 @@ public final class InFlightGateOfflineLab {
 }
 ~~~
 
-Dùng `InFlightGate` ở mục 7 và Java 17. Bài **không cần credentials** và không sử dụng SDK cloud. `CompletableFuture.failedFuture` của gate dẫn tới `CompletionException` khi gọi `join`.
+Uses `InFlightGate` from Section 7 and Java 17. Requires **no cloud credentials** or SDK network calls. `CompletableFuture.failedFuture` surfaces as a `CompletionException` wrapping `RejectedExecutionException` on `join()`.
 
-### 20.3. Test cases mở rộng
+### 20.3. Extended Test Cases
 
-| Test | Fake setup | Expected |
+| Test | Fake Setup | Expected |
 | --- | --- | --- |
 | B1 | 5 calls / 2 permits | 2 admitted, 3 rejected |
-| B2 | Complete success | Permit released |
+| B2 | Complete normally | Permit released |
 | B3 | Complete exceptionally | Permit released |
 | B4 | Supplier throws at dispatch | Permit released |
-| B5 | Never-completing future | Slot stays in use |
-| B6 | Cancel dependent future | Original network may still run |
-| B7 | Two separate gates each with 2 | Potential combined concurrency 4 |
-| B8 | Heavy blocking callback | Potential completion-thread bottleneck |
-| B9 | SDK internal retry enabled | Actual network attempts may exceed app call count |
-| B10 | No permits, job must not be lost | Durable defer/reject, never silent drop |
+| B5 | Never-completing future | Permit stays occupied |
+| B6 | Cancel dependent future | Underlying source may still run |
+| B7 | Two separate gates of 2 each | Combined concurrency up to 4 |
+| B8 | Heavy blocking callback | Completion thread bottlenecks |
+| B9 | SDK internal retry enabled | Actual network calls exceed app call count |
+| B10 | Out of permits for critical job | Durable defer/reject; never silent drop |
 
-### 20.4. Giới hạn của bài offline
+### 20.4. Limits of Offline Tests
 
-Kiểm thử logic `Semaphore` không chứng minh **FC capacity, OSS network, STS refresh, RPC permissions hoặc distributed limiter correctness**. Khi triển khai trên ACK 10 Pods, mỗi Pod giới hạn 2 vẫn có thể tạo **20 in-flight** vào downstream. Cần global budget/central queue hoặc explicit per-Pod allocation.
+Testing a local `Semaphore` proves nothing about **FC capacity, OSS networking, STS refreshes, RPC permissions, or distributed limiters**. On 10 ACK Pods, a local limit of 2 per Pod still allows **20 concurrent calls** downstream. Enforce global budgets, central queues, or per-Pod allocation.
 
-### 20.5. Retry test không cần flood cloud
+### 20.5. Retry Testing Without Flooding the Cloud
 
 ~~~text
 One business event:
@@ -1847,24 +1847,24 @@ One business event:
   Business side effects = 1
 ~~~
 
-Đừng tạo `10.000 requests` tới ECS production chỉ để chứng minh limiter. Dùng fake HTTP transport/test scheduler và assertions.
+Never fire `10,000 requests` at production ECS just to watch a limiter trip; use fake transports, test schedulers, and assertions.
 
-## 21. Lab C: Function Compute async + broker + Spring Boot, end-to-end recovery
+## 21. Lab C: FC Async + Broker + Spring Boot End-to-End Recovery
 
-### 21.1. Mục tiêu
+### 21.1. Objective
 
-Thiết kế một pipeline giáo dục không xử lý công việc chấm điểm trong thread HTTP, có:
+Design an educational pipeline keeping grading off HTTP request threads, featuring:
 
-- **RDS source transaction + outbox** trước trả 202.
-- **FC asynchronous invocation** hoặc **SMQ/RocketMQ** theo môi trường có sẵn.
+- **RDS source transaction + outbox** before returning `202`.
+- **FC asynchronous invocation** or **SMQ/RocketMQ** depending on available resources.
 - Bounded Java/FC worker concurrency.
-- Theo dõi **accepted → queued → running → business committed → terminal state**.
-- Thử timeout/duplicate/redelivery và khôi phục từ DLQ.
-- Quan sát CPU, memory, queue depth, FC throttles, job age, retry và chi phí.
+- Tracking **accepted → queued → running → business committed → terminal state**.
+- Testing timeouts, duplicates, redeliveries, and DLQ recovery.
+- Observing CPU, memory, queue depth, FC throttles, job age, retries, and costs.
 
-**Lab này không yêu cầu thực thi thật nếu account không có permission/quota:** có thể thực hiện desk exercise với logs và state transitions giả. Chỉ dùng sandbox khi được phép.
+**No live execution is required if your account lacks permissions or quotas:** run this as a desk exercise with simulated logs and state transitions, using live sandboxes only when authorized.
 
-### 21.2. Kiến trúc
+### 21.2. Architecture
 
 ~~~mermaid
 flowchart LR
@@ -1884,24 +1884,24 @@ flowchart LR
     JAVA -. "Retry exhausted" .-> DLQ
 ~~~
 
-### 21.3. Bước C1 — Chọn mode và giới hạn
+### 21.3. Step C1 — Pick Modes and Caps
 
-| Setting | Giá trị lab | Lý do |
+| Setting | Lab Value | Rationale |
 | --- | --- | --- |
-| Region | `ap-southeast-1` | Dữ liệu lab đặt tại Singapore |
-| FC task mode | Enabled nếu có | Query trạng thái |
-| FC max retries | 2 (lab example) | Không lặp vô hạn |
-| FC max message lifetime | 300s (lab example) | Cảnh báo Expired |
-| Java worker max in-flight | 4 (lab example) | Bảo vệ RDS |
-| Outbox publisher max in-flight | 2 (lab example) | Bảo vệ broker/FC invoke API |
-| Message receive batch | Không vượt số permits thực | Tránh visibility expiry |
-| RDS connection pool | Theo sizing/test | Không giữ DB connection khi chờ API |
-| DLQ/Failure destination | Enabled khi được hỗ trợ | Bảo toàn lỗi |
-| Deadline | Theo SLO business | Không dùng default vô ý |
+| Region | `ap-southeast-1` | Lab data hosted in Singapore |
+| FC Task Mode | Enabled if available | Enables task status queries |
+| FC max retries | 2 (lab example) | Prevents infinite retries |
+| FC max message lifetime | 300s (lab example) | Surfaces `Expired` alerts |
+| Java worker max in-flight | 4 (lab example) | Protects RDS |
+| Outbox publisher max in-flight | 2 (lab example) | Protects broker / FC invoke API |
+| Message receive batch | Never exceed active permits | Avoids visibility expirations |
+| RDS connection pool | Sized from testing | Never hold connections across remote API calls |
+| DLQ / Failure destination | Enabled where supported | Preserves failed events |
+| Deadline | Per business SLO | Avoids unintended defaults |
 
-Các giá trị trên **không phải defaults của FC/SMQ/RocketMQ**. Quota thực trong console và tỉ lệ processing success phải được đo.
+Values above are **not FC/SMQ/RocketMQ defaults**; check real Console quotas and measure processing throughput.
 
-### 21.4. Bước C2 — Source transaction bền vững
+### 21.4. Step C2 — Durable Source Transaction
 
 ~~~sql
 -- RDS MySQL lab: illustrative transaction.
@@ -1924,74 +1924,74 @@ VALUES (
 COMMIT;
 ~~~
 
-Chỉ khi transaction commit, Spring Boot mới trả `202 Accepted`. Outbox publisher đọc và gửi FC/queue **sau**, không phải thread request giữ trong RAM.
+Return `202 Accepted` only after this transaction commits. The outbox publisher picks up and dispatches asynchronously afterward—not from volatile request RAM.
 
-### 21.5. Bước C3 — FC async invocation
+### 21.5. Step C3 — FC Async Invocation
 
-1. Tạo function test (không xử lý PII thật).
-2. Nếu hỗ trợ Task Mode trong config, bật task tracking và retention phù hợp.
-3. Gửi event test với `eventId=evt-lab-sub-101` qua SDK/API `InvocationType=Async` hoặc header `X-Fc-Invocation-Type: Async` ở HTTP trigger hợp lệ.
-4. Ghi response acceptance và Task ID nếu API trả.
-5. Dùng **GetAsyncTask/ListAsyncTasks** theo docs để xem `Enqueued → Running → Succeeded/Failed/Expired`.
-6. Xác minh RDS processed ledger/grade trước khi gắn nhãn business completed.
-7. Bật failure destination/result callback theo supported target nếu muốn hồi phục failure.
-8. Không đợi Java `CompletableFuture` để suy FC function đã hoàn tất — future chỉ đợi invoke API.
+1. Create a test function (using synthetic non-PII data).
+2. If Task Mode is supported, enable task tracking with appropriate retention.
+3. Dispatch test event `eventId=evt-lab-sub-101` via `InvocationType=Async` or `X-Fc-Invocation-Type: Async` on a secured HTTP trigger.
+4. Record the acceptance reply and Task ID if returned.
+5. Inspect **`GetAsyncTask`/`ListAsyncTasks`** transitions: `Enqueued → Running → Succeeded/Failed/Expired`.
+6. Check the RDS processed-event ledger/grade before marking business completion.
+7. Enable failure destinations / result callbacks where supported to catch errors.
+8. Never block on Java `CompletableFuture` thinking it tracks function completion—it tracks only the invoke HTTP call.
 
-### 21.6. Bước C4 — Consumer hàng đợi
+### 21.6. Step C4 — Queue Consumer
 
-Nếu dùng SMQ/RocketMQ thay FC:
+When using SMQ or RocketMQ instead of FC:
 
-1. Worker chỉ `receive` khi có permits.
-2. Xác minh event schema/tenant và duplicate key.
-3. Ghi processed ledger + grade trong **cùng RDS transaction**.
-4. Gửi `ack`/`DeleteMessage` chỉ sau commit.
-5. Khi lỗi transient, để retry/redelivery theo policy; không ACK rồi mất event.
-6. Khi poison event, quarantine/audit và DLQ theo chính sách.
-7. Nếu xử lý lâu gần hết visibility/invisible duration, gia hạn theo API cho phép hoặc giảm batch size.
-8. Không coi “broker publish success” là “grade completed”.
+1. Workers call `receive` only while permits are available.
+2. Validate event schema, tenant ownership, and deduplication keys.
+3. Insert processed ledger + grade in **the same RDS transaction**.
+4. Send `ack` / `DeleteMessage` strictly after commit.
+5. On transient errors, allow policy retries/redeliveries rather than ACKing and losing the event.
+6. Quarantine/audit poison events into the DLQ per policy.
+7. If tasks near visibility/invisibility expiry, extend leases via API where supported or reduce batch size.
+8. Never equate "broker publish succeeded" with "grading finished."
 
-### 21.7. Bước C5 — Positive tests
+### 21.7. Step C5 — Positive Tests
 
 | Scenario | Expected | Evidence |
 | --- | --- | --- |
-| New submission | Source + outbox atomic | Two RDS rows |
-| Outbox published | Broker/FC accepted | Response + eventId |
-| FC task started | Task Mode Running | Task state trace |
+| New submission | Atomic source + outbox | Two RDS rows |
+| Outbox published | Broker/FC accepted | Response + `eventId` |
+| FC task started | Task Mode `Running` | Task state trace |
 | FC task succeeded | Function returned success | Function logs |
 | Grade committed | One authoritative grade row | RDS ledger |
-| Queue consumer completed | ACK after DB commit | Broker trace |
-| User queries status | Accepted/Processing/Completed correctly | API response |
+| Queue consumer finished | ACK after DB commit | Broker trace |
+| Student polls status | `Accepted`/`Processing`/`Completed` accurate | API response |
 | Completion notification | Sent once or reconciled | Notification ledger |
 
-### 21.8. Bước C6 — Negative/fault injection
+### 21.8. Step C6 — Negative / Fault Injection
 
-| Fault | Expected behavior |
+| Fault | Expected Behavior |
 | --- | --- |
-| Web API process crash after RDS commit | Outbox still pending and later published |
-| Outbox publish accepted but worker crashes before mark | Duplicate publish possible, consumer dedups |
-| FC function throws after RDS commit | FC may retry, RDS grade not duplicated |
-| FC concurrency exhausted | Async queue/retry behavior observed |
-| FC task expires | Expired alerted; no false Completed |
-| Worker crashes before ACK | Message redelivered; ledger prevents second effect |
-| Duplicate businessEventId from client | No duplicate grade record |
-| Poison invalid JSON | Quarantine/DLQ with owner |
-| Broker visibility too short | Increased redelivery, change tuning |
-| RAM 403 | Fail-fast/repair, no retry storm |
-| RDS unavailable | No ACK before commit, retry later |
-| DLQ replay burst | Rate-capped canary then batch |
-| App rollout with jobs in RAM | Critical jobs remain in durable outbox/broker |
-| One downstream service down | Bulkhead keeps independent target responsive |
+| Web API crashes after RDS commit | Outbox stays `PENDING` and publishes later |
+| Broker accepts, worker crashes before mark | Duplicate publish possible; consumer dedupes |
+| FC function throws after RDS commit | FC retries; RDS grade is not duplicated |
+| FC concurrency exhausted | Async queuing/retry behavior observed |
+| FC task expires | `Expired` alerted; never falsely `Completed` |
+| Worker crashes before ACK | Redelivered; ledger blocks second write |
+| Client retries duplicate `businessEventId` | No duplicate grade row |
+| Poison invalid JSON | Quarantined/DLQ'd with owner |
+| Broker visibility too short | Redelivery climbs; adjust tuning |
+| RAM 403 | Fails fast for repair; no retry storm |
+| RDS unavailable | Skips ACK before commit; retries later |
+| DLQ replay burst | Rate-capped canary before full batch |
+| App rollout with work in RAM | Critical jobs survive in durable outbox/broker |
+| One downstream service fails | Bulkhead keeps unrelated targets healthy |
 
-### 21.9. Bước C7 — Replay và reconciliation
+### 21.9. Step C7 — Replay and Reconciliation
 
-1. Thu thập eventId, TaskId/broker MessageId, traceId, timestamps.
-2. Phân loại transient/permanent, không tự replay poison payload.
-3. Sửa function/permissions/network hoặc schema.
-4. Canary replay **một event** với **cùng businessEventId**.
-5. Kiểm tra `processed_event`, `submission_grade` trước/sau replay.
-6. Chạy replay bounded rate/concurrency nếu safe.
-7. So RDS source/outbox/completion totals với DLQ backlog, lưu audit.
-8. Đóng lab khi không có message cần xử lý, không còn credentials test hoặc resources ngoài ngân sách.
+1. Collect `eventId`, `TaskId`/broker `MessageId`, `traceId`, and timestamps.
+2. Separate transient from permanent failures; never replay poison payloads unfixed.
+3. Fix the function, permissions, network, or schema.
+4. Canary-replay **one event** keeping the **same `businessEventId`**.
+5. Compare `processed_event` and `submission_grade` before and after replay.
+6. Replay remaining events with bounded rate and concurrency.
+7. Reconcile RDS source/outbox/completion totals against DLQ depth and save audit records.
+8. Tear down the lab once zero backlog remains and delete test credentials/resources outside budget.
 
 ### 21.10. Worksheet
 
@@ -2023,150 +2023,150 @@ labC:
     ownerApproved: false
 ~~~
 
-Đừng điền `ownerApproved=true` hay `pass` nếu chưa thực sự kiểm chứng.
+Never set `ownerApproved=true` or `pass` without genuine verification evidence.
 
-## 22. Những hiểu nhầm thường gặp
+## 22. Common Misconceptions
 
-**“`CompletableFuture` nghĩa là cloud job đã hoàn thành.”** Không. Java future có thể chỉ phản ánh OpenAPI acceptance, còn FC task chạy sau.
+**"`CompletableFuture` means the cloud job is finished."** False. Java futures often reflect only OpenAPI acceptance while FC tasks execute asynchronously later.
 
-**“`supplyAsync` làm HTTP client non-blocking hoàn toàn.”** Không. Thread trong executor vẫn block khi SDK đồng bộ chờ I/O.
+**"`supplyAsync` makes a blocking HTTP client fully non-blocking."** False. Executor worker threads still block on sync SDK socket I/O.
 
-**“Đã dùng AsyncClient thì không cần concurrency limit.”** Sai. Async transport cũng có pool/queue/quota và memory pressure.
+**"Using `AsyncClient` removes the need for concurrency limits."** False. Async transports still face pools, queues, memory pressure, and service quotas.
 
-**“Càng nhiều futures càng xử lý nhanh.”** Không khi downstream bão hòa, chỉ tăng timeout/throttling.
+**"More futures mean faster throughput."** False once downstream saturates—it only drives timeouts and throttling.
 
-**“`Semaphore(10)` bảo đảm 10 requests/s.”** Không. Nó giới hạn in-flight, không giới hạn RPS.
+**"`Semaphore(10)` enforces 10 requests/sec."** False. It caps in-flight concurrency, not request rate.
 
-**“Một gate trên một Pod là global limit cho ACK.”** Không. 12 Pods ×16 permits có thể tạo 192 in-flight.
+**"A per-Pod gate enforces a cluster-wide ACK limit."** False. 12 Pods × 16 permits equals up to 192 concurrent in-flight calls.
 
-**“Connection pool maxConnections là quota của Alibaba Cloud service.”** Không. Pool và service quota là hai tầng khác nhau.
+**"Connection pool `maxConnections` is Alibaba Cloud's service quota."** False. Local socket pools and cloud API quotas live on separate layers.
 
-**“Queue vô hạn giúp không mất tasks.”** Không. RAM queue có thể OOM và mất khi crash.
+**"An unbounded queue keeps tasks from ever being dropped."** False. In-memory queues trigger OOMs and lose everything on crashes.
 
-**“HTTP 202 với in-memory job là reliable.”** Không. Cần RDS outbox/SMQ/FC async queue bền vững trước ACK.
+**"Returning HTTP 202 with an in-memory job is reliable."** False. Persist to a durable RDS outbox, SMQ, or FC async queue before ACKing `202`.
 
-**“Đã broker accepted nghĩa là grading thành công.”** Không. Consumer phải commit và ACK.
+**"Broker acceptance means grading succeeded."** False. Consumers must still commit and ACK.
 
-**“Task Mode Succeeded chắc chắn email external đã được gửi đúng một lần.”** Không khi function ACK sớm hoặc provider ngoài chưa có commit semantics.
+**"Task Mode `Succeeded` proves external emails were sent exactly once."** False if the function ACKs early or external providers lack commit semantics.
 
-**“FC sync failures tự retry như async.”** Không. Docs nêu synchronous invocation không tự retry.
+**"FC sync invocations retry automatically like async ones."** False. Docs specify synchronous invocations do not auto-retry.
 
-**“FC concurrency quota tăng khi Java producer tăng threads.”** Không. FC quota/capacity quản lý riêng.
+**"FC concurrency quotas expand when the Java producer spawns more threads."** False. FC quotas and capacity are governed independently.
 
-**“FC max message lifetime là Java HTTP timeout.”** Không. TTL của hàng đợi async khác thời gian chờ API.
+**"FC max message lifetime equals a Java HTTP timeout."** False. Async queue TTLs are separate from HTTP API waits.
 
-**“Nhận nhiều SMQ messages rồi để trong RAM chờ workers an toàn.”** Không nếu visibility timeout kết thúc và có redelivery.
+**"Pulling lots of SMQ messages into RAM to queue for workers is safe."** False when visibility timeouts expire and cause redeliveries.
 
-**“RocketMQ SimpleConsumer luôn ACK tự động khi receive.”** Không. Phải ACK theo contract sau xử lý.
+**"RocketMQ `SimpleConsumer` auto-ACKs on `receive`."** False. Applications must explicitly call `ack` after processing.
 
-**“Dùng failed retries làm rate limiter của RocketMQ consumer là tốt.”** Không. Giảm/pause fetching trước khi nhận.
+**"Failing RocketMQ messages intentionally is a smart rate-limiter."** False. Throttle or pause `receive` before fetching instead.
 
-**“Retry luôn an toàn cho write APIs.”** Không. Nếu ambiguous outcome cần idempotency/reconciliation.
+**"Retrying write APIs is always safe."** False. Ambiguous outcomes require idempotency keys and reconciliation.
 
-**“`orTimeout` chắc chắn cancel network request.”** Không. Cần kiểm chứng transport cancellation.
+**"`orTimeout` always cancels the network request."** False. Verify whether transport cancellation is actually propagated.
 
-**“Cancel Java future chứng minh cloud không nhận task.”** Không. Task có thể đã accepted.
+**"Cancelling a Java future proves the cloud never received the job."** False. It may already have been accepted.
 
-**“`allOf` tự hủy mọi future còn lại nếu một future fail.”** Không.
+**"`allOf` cancels remaining futures if one fails."** False.
 
-**“Callback `thenApply` luôn chạy trên CPU executor riêng.”** Không. Nó có thể chạy trên thread hoàn tất SDK future.
+**"`thenApply` always runs on a separate CPU executor."** False. It can execute on whichever thread completed the SDK future.
 
-**“Spring WebFlux `join()` trong controller là non-blocking.”** Không. `join` chặn event-loop.
+**"Calling `join()` inside a Spring WebFlux controller is non-blocking."** False. `join` blocks the event loop.
 
-**“Virtual threads bỏ nhu cầu giới hạn concurrency.”** Không. Chúng giảm thread overhead, không tăng cloud quotas.
+**"Virtual threads eliminate concurrency limits."** False. They lower thread overhead without raising cloud API quotas.
 
-**“RetryPolicy Java Async giống Tea RuntimeOptions.”** Không. Hai generations/config APIs khác nhau.
+**"Java Async SDK `RetryPolicy` mirrors Tea `RuntimeOptions`."** False. Different SDK generations with distinct APIs and defaults.
 
-**“Có retry SDK thì không cần DLQ.”** Không khi async task/delivery failure kéo dài hoặc business poison event.
+**"SDK retries make a DLQ unnecessary."** False when async delivery failures persist or poison payloads arrive.
 
-**“Outbox bảo đảm chỉ publish một lần.”** Không, crash sau broker acceptance có thể dẫn tới publish lặp.
+**"Outbox guarantees publishing to the broker once."** False—crashes after broker acceptance trigger republishing.
 
-**“RDS unique key đủ để rollback email đã gửi.”** Không. External side effects cần own dedup/outbox.
+**"An RDS unique key rolls back already-sent emails."** False. External side effects require their own outbox or provider dedupe.
 
-**“Một IAM role có quyền là mọi tenants đều được xem metadata.”** Không. Business authz/tenant scope riêng.
+**"One authorized IAM role lets every tenant read all metadata."** False. Enforce tenant-level business authorization separately.
 
-**“Thêm replicas để tăng throughput bất kể RDS/FC quotas.”** Không. Có thể làm hệ thống tệ hơn.
+**"Adding replicas always increases throughput regardless of RDS/FC quotas."** False. It often worsens saturation.
 
-**“Metrics in-flight bằng 0 đồng nghĩa mọi business job completed.”** Không; có thể còn broker backlog/FC tasks.
+**"Zero in-flight JVM metrics mean every business job finished."** False; jobs may still be sitting in broker backlogs or FC queues.
 
-**“Log AccessKey/STS token để debug async credentials là chấp nhận được.”** Không. Sanitize, rotate compromised secrets.
+**"Logging AccessKeys or STS tokens to debug async auth is acceptable."** False. Redact logs and rotate compromised credentials.
 
-**“Cứ thấy 403 là tăng số retries.”** Không. Phải sửa RAM/STS/identity.
+**"On 403 errors, just add more retries."** False. Fix RAM roles, STS resolution, or identity config.
 
-**“Retry lúc 429 chỉ cần delay 1ms.”** Không. Dùng server guidance/quota window/backoff.
+**"On 429 throttling, retry after 1 ms."** False. Respect server hints, quota windows, and jittered backoff.
 
-**“FC failure destination tự replay mọi event.”** Không. Nó ghi failure outcome; cần runbook/quarantine/replay.
+**"FC failure destinations replay events automatically."** False. They capture failures; recovery requires runbooks, quarantine, and replays.
 
-**“Học async phải làm stress test trực tiếp trên production.”** Không. Dùng offline fake futures và sandbox có budget.
+**"Learning async requires stress-testing production directly."** False. Use offline fake futures and budgeted sandboxes.
 
-## 23. Checklist production: điều kiện Go/No-Go
+## 23. Production Go/No-Go Checklist
 
-### 23.1. Chọn mô hình async đúng
+### 23.1. Choosing the Right Async Model
 
-- [ ] Đã phân biệt sync call, sync SDK chạy trong executor, native Async SDK và durable cloud async invocation.
-- [ ] Với Java Async SDK, chọn đúng `alibabacloud-<product>` artifact, không nhầm Tea synchronous `<product>` artifact.
-- [ ] Mã Java async dùng correct package `com.aliyun.sdk.service.*.AsyncClient`/request builder.
-- [ ] Không sử dụng Async SDK với loại upload OpenAPI mà tài liệu không hỗ trợ.
-- [ ] `CompletableFuture` completion được định nghĩa theo **API request**, không tự coi là business job completion.
-- [ ] FC async Task Mode/queue có trạng thái để query/reconcile nếu business cần.
-- [ ] Công việc critical có durable outbox/broker/FC accepted trước khi API trả 202.
-- [ ] Message consumer chỉ ACK sau durable business commit.
-- [ ] Có business eventId ổn định/idempotency/version guard qua retry/replay.
+- [ ] Clearly distinguished sync calls, executor-wrapped sync SDKs, native Async SDK, and durable cloud async invocations.
+- [ ] For the Java Async SDK, selected `alibabacloud-<product>` artifacts rather than Tea sync `<product>` artifacts.
+- [ ] Async Java code imports `com.aliyun.sdk.service.*.AsyncClient` and request builders cleanly.
+- [ ] Avoided Async SDK for unsupported file-upload OpenAPI operations.
+- [ ] `CompletableFuture` completion is scoped strictly to the **API HTTP call**, not downstream job completion.
+- [ ] FC async Task Mode/queue states can be queried and reconciled where business SLAs require.
+- [ ] Critical jobs persist into durable outboxes, brokers, or FC async queues before returning HTTP `202`.
+- [ ] Message consumers ACK strictly after durable business DB commits.
+- [ ] Stable business `eventId`s, idempotency keys, and version guards survive retries and replays.
 
-### 23.2. Concurrency, backpressure và quotas
+### 23.2. Concurrency, Backpressure, and Quotas
 
-- [ ] Có in-flight cap **trước** mỗi SDK dispatch.
-- [ ] Có bounded executor/queue khi bọc sync SDK.
-- [ ] Callback không thực hiện blocking JDBC/CPU heavy trên transport IO thread.
-- [ ] Có per-target bulkheads và process-wide memory/thread budget.
-- [ ] Có **rate limiter** riêng với semaphore; không đồng nhất concurrency và QPS.
-- [ ] Đã xem cloud service/API quotas theo account/region/action/edition.
-- [ ] Nhiều ACK Pods dùng distributed budget hoặc central coordinator khi cần.
-- [ ] HPA/autoscaling không làm vượt downstream FC/RDS/queue capacity.
-- [ ] Message receive batch/invisible duration phù hợp worker capacity và latency.
-- [ ] Khi hết capacity, caller nhận clear rejection/defer; không silently drop.
-- [ ] Có cache/batching/event-driven patterns để giảm cloud API calls.
-- [ ] Có headroom cho retries, user spikes và operations/console callers.
+- [ ] Enforced an in-flight cap **before** every SDK dispatch.
+- [ ] Bounded executors and queues wrap any synchronous SDK calls.
+- [ ] Callbacks never execute blocking JDBC or heavy CPU work on transport I/O threads.
+- [ ] Isolated per-target bulkheads alongside process-wide memory/thread budgets.
+- [ ] Added dedicated **rate limiters** alongside semaphores; never conflate concurrency with QPS.
+- [ ] Verified cloud service/API quotas per account, region, action, and edition.
+- [ ] Multi-Pod ACK Deployments use distributed budgets or central coordinators where required.
+- [ ] HPA autoscaling never pushes downstream FC/RDS/queues past capacity.
+- [ ] Receive batch sizes and invisibility durations match worker capacity and tail latency.
+- [ ] Capacity exhaustion returns explicit rejections or durable deferrals—never silent drops.
+- [ ] Caching, batching, and event-driven triggers trim redundant OpenAPI calls.
+- [ ] Budgets leave headroom for retries, traffic bursts, and operator/Console calls.
 
-### 23.3. Reliability và deadlines
+### 23.3. Reliability and Deadlines
 
-- [ ] SDK connect/response timeout và application deadline được cấu hình riêng.
-- [ ] Biết chính sách retry **của Async SDK** khác Tea sync SDK.
-- [ ] Không nested retry vượt tổng attempt/deadline budget.
-- [ ] Error taxonomy phân biệt throttling, transient 5xx, 403, payload/schema, cancellation.
-- [ ] Có exponential backoff/full jitter hoặc server delay hint thích hợp.
-- [ ] Circuit breaker có fallback/defer bền vững.
-- [ ] Không release actual transport permit chỉ từ timeout wrapper khi HTTP chưa dừng.
-- [ ] Có rõ nghĩa `cancel` Java khác `stop` FC cloud task.
-- [ ] FC retry/TTL/failure destination và Task Mode được review theo product region.
-- [ ] Queue visibility, max receive count, DLQ và retention được cấu hình/test.
-- [ ] Có canary replay, rate cap và reconciliation, không replay vô hạn.
-- [ ] Rollout/shutdown có drain, timeout, redrive outstanding durable jobs.
+- [ ] SDK connect/response timeouts and application deadlines configured separately.
+- [ ] Verified Async SDK `RetryPolicy` differs from Tea sync SDK behavior.
+- [ ] No stacked nested retries breaching attempt or deadline budgets.
+- [ ] Error taxonomy separates throttling, transient 5xx, 403 auth, bad payloads/schemas, and cancellations.
+- [ ] Exponential backoff with full jitter or server retry hints enforced.
+- [ ] Circuit breakers degrade cleanly to fallbacks or durable deferrals.
+- [ ] Transport permits are never released prematurely by wrapper timeouts before HTTP settles.
+- [ ] Clear distinction between Java future `cancel` and FC task `stop`.
+- [ ] Reviewed FC retries, TTLs, failure destinations, and Task Mode per product region.
+- [ ] Configured and tested queue visibility, max receives, DLQs, and retention.
+- [ ] Canary replays, rate caps, and reconciliation active; zero infinite replay loops.
+- [ ] Rollouts and shutdowns drain cleanly under deadlines and redrive unfinished durable jobs.
 
-### 23.4. Security, observability và FinOps
+### 23.4. Security, Observability, and FinOps
 
-- [ ] Dùng RAM role/OIDC/STS hoặc provider được duyệt, không root AccessKey.
-- [ ] Không để env AccessKey ngoài ý muốn override ECS/ACK role.
-- [ ] Đã review RAM actions/resource/conditions và API-level tenant authorization.
-- [ ] Endpoint được allowlist theo product/region/network; HTTPS/TLS verification bật.
-- [ ] Không đưa arbitrary hostname từ user input vào Async SDK client.
-- [ ] Logs không có credential, signed headers, raw student answers hoặc infra metadata nhạy cảm.
-- [ ] Metrics in-flight, rejected, retry, throttling, queue depth, FC terminal status và business completion.
-- [ ] TraceId, businessEventId, OpenAPI RequestId và TaskId không bị đánh đồng.
-- [ ] DLQ backlog/oldest age và credential refresh errors có alert/owner.
-- [ ] Đã tính FC invocations, queue operations, network egress/PrivateLink, RDS và SLS logs.
-- [ ] Có load/chaos tests offline hoặc sandbox không ảnh hưởng production.
-- [ ] Có runbook khi SDK timeout, FC Expired, queue poison, RDS unavailable.
-- [ ] Có change window, approval và rollback cho concurrency/quota policy.
+- [ ] Uses RAM roles, OIDC/RRSA, or STS credential providers—never root AccessKeys.
+- [ ] No stale environment AccessKeys overriding ECS/ACK workload identities.
+- [ ] Reviewed RAM actions/resources/conditions alongside API-level tenant authorization.
+- [ ] Endpoints resolved strictly via allowlists per product/region/network with HTTPS/TLS verification on.
+- [ ] User input never sets arbitrary hostnames on Async SDK clients.
+- [ ] Logs redact credentials, signed headers, raw student submissions, and sensitive infra metadata.
+- [ ] Dashboards track in-flight calls, rejections, retries, throttles, queue depth, FC terminal states, and business commits.
+- [ ] `TraceId`, `businessEventId`, OpenAPI `RequestId`, and `TaskId` remain distinct.
+- [ ] Alerts and owners cover DLQ age/depth and credential refresh failures.
+- [ ] Cost budgets cover FC invocations, queues, egress/PrivateLink, RDS, and SLS ingestion.
+- [ ] Load/chaos testing performed offline or in sandboxes without impacting production.
+- [ ] Runbooks ready for SDK timeouts, FC `Expired` tasks, poison queue messages, and RDS outages.
+- [ ] Change windows, approvals, and rollbacks documented for concurrency/quota updates.
 
-### 23.5. Phiếu xét duyệt production
+### 23.5. Production Sign-Off Sheet
 
 ~~~yaml
 # Educational readiness worksheet, NOT Alibaba Cloud API configuration.
 goNoGo:
   module: CLOUD_PROVIDERS_ALIBABA
-  chapter: "Tích hợp dịch vụ trong Java"
-  topic: "Gọi dịch vụ cloud bất đồng bộ và giới hạn concurrency"
+  chapter: "Service Integration in Java"
+  topic: "Asynchronous cloud service calls and bounded concurrency"
   sdk:
     type: "Java Asynchronous V2.0"
     product: ECS
@@ -2196,98 +2196,98 @@ goNoGo:
     decision: "PENDING"
 ~~~
 
-`PENDING` là trạng thái mặc định của worksheet; chỉ ghi GO khi có evidence thật và người có thẩm quyền duyệt. **Bài học này không triển khai tài nguyên thật hay chứng minh hệ thống production đạt SLA.**
+Keep `decision: "PENDING"` until genuine test evidence and authorized sign-off exist. **This lesson provisions no live cloud resources and does not certify any production SLA.**
 
-## 24. Câu hỏi tự đánh giá và bài toán ứng dụng
+## 24. Self-Assessment Questions and Applied Problems
 
-1. Khác biệt giữa synchronous SDK, `supplyAsync` và native Async SDK là gì?
-2. `CompletableFuture` completion bảo đảm cloud business job đã xong chưa?
-3. Vì sao FC async invocation có thể trả acceptance trước khi function chạy?
-4. Sự khác biệt giữa FC Task Mode trạng thái `Running` và `Succeeded`?
-5. Khi nào dùng FC async thay vì Java future trong RAM?
-6. SMQ/RocketMQ giúp bền vững ở điểm nào mà `CompletableFuture` không có?
-7. Khi nào chọn CloudFlow thay vì fan-out events đơn thuần?
-8. Java asynchronous ECS artifact khác Tea synchronous artifact ở đâu?
-9. `AsyncClient` class/package nằm ở đâu?
-10. Async SDK có dùng `com.aliyun.credentials.Client` giống Tea sync không?
-11. Default credential provider chain có những nguồn nào?
-12. Trên ACK, tại sao cần OIDC/RRSA workload identity nếu muốn least privilege?
-13. `RequestConfiguration` và `ClientOverrideConfiguration` khác nhau về ưu tiên endpoint/timeout?
-14. Async SDK mặc định connect/response timeout bao nhiêu theo docs 2026?
-15. RetryPolicy async SDK mặc định xét những lỗi HTTP nào?
-16. Vì sao không áp dụng `RuntimeOptions.autoretry` của Tea sync cho async SDK?
-17. Vì sao không close AsyncClient ngay sau khi gọi `describeInstances`?
-18. `whenComplete` khác `exceptionally` như thế nào về error propagation?
-19. Một callback làm JDBC trên completion thread có nguy cơ gì?
-20. `Semaphore(10)` có giới hạn đúng 10 QPS không?
-21. Nếu 12 ACK Pods mỗi Pod có 16 permits, tổng potential in-flight là bao nhiêu?
-22. Công thức Little's Law `L≈λ×W` giúp sizing như thế nào?
-23. Vì sao tăng concurrency có thể tăng timeout thay vì throughput?
-24. Một executor queue unbounded có thể gây OOM khi nào?
-25. `CallerRunsPolicy` có rủi ro gì với HTTP servlet thread?
-26. Java 21 virtual threads có thay thế global quota management không?
-27. Vì sao `CompletableFuture.allOf` không giải quyết partial success một cách tự động?
-28. Tại sao cancel future không chắc cancel cloud task?
-29. Application deadline khác response timeout ở đâu?
-30. Vì sao retry sau ambiguous outcome có thể tạo duplicate business effects?
-31. Thế nào là retry amplification qua SDK/app/broker?
-32. Khi API trả 403, cần hành động gì thay vì tăng retries?
-33. Khi gặp 429, ngoài retry cần giải quyết vấn đề nào?
-34. Circuit breaker khác rate limiter và concurrency gate như thế nào?
-35. `maxInFlight` per Pod và FC instance concurrency khác nhau ra sao?
-36. FC async task `Expired` phải được theo dõi như lỗi loại nào?
-37. FC max message lifetime default là bao lâu theo docs?
-38. RocketMQ SimpleConsumer dùng `invisibleDuration` và `ack` như thế nào?
-39. Vì sao không nên receive nhiều messages hơn worker capacity?
-40. Tại sao broker ACK chỉ sau RDS business transaction commit?
-41. Tại sao outbox publisher vẫn có thể publish duplicate?
-42. Processed-event ledger và business write phải nằm trong một hay hai transaction?
-43. Vì sao external email cần notification outbox/provider idempotency?
-44. Những metric nào giúp phân biệt request accepted và business completed?
-45. Tại sao log raw TaskId/AccessKey/PII không phù hợp cho metric labels?
-46. Khi nào nên autoscale consumer theo backlog, và giới hạn gì giữ nguyên?
-47. Vì sao FC provisioned instances không đồng nghĩa business exactly-once?
-48. Case Go/No-Go cần bằng chứng nào về credential rotation, quota và recovery?
+1. What distinguishes a synchronous SDK, `supplyAsync`, and a native Async SDK?
+2. Does `CompletableFuture` completion guarantee a cloud business job finished?
+3. Why can FC async invocation return acceptance before the function runs?
+4. What is the difference between FC Task Mode `Running` and `Succeeded`?
+5. When should you prefer FC async over an in-RAM Java future?
+6. What durability does SMQ/RocketMQ provide that `CompletableFuture` lacks?
+7. When do you choose CloudFlow over simple event fan-out?
+8. How does the Java async ECS artifact differ from the Tea sync artifact?
+9. Which class and package define `AsyncClient`?
+10. Does the Async SDK use `com.aliyun.credentials.Client` like Tea sync?
+11. Which sources make up the default credential provider chain?
+12. On ACK, why is OIDC/RRSA workload identity needed for least privilege?
+13. How do `RequestConfiguration` and `ClientOverrideConfiguration` prioritize endpoints and timeouts?
+14. What are the Async SDK default connect and response timeouts per 2026 docs?
+15. Which HTTP status codes trigger the default Async SDK `RetryPolicy`?
+16. Why cannot Tea sync `RuntimeOptions.autoretry` be applied to the Async SDK?
+17. Why should you not close `AsyncClient` immediately after calling `describeInstances`?
+18. How do `whenComplete` and `exceptionally` differ in error propagation?
+19. What is the risk of running JDBC inside a completion thread callback?
+20. Does `Semaphore(10)` cap traffic at 10 QPS?
+21. If 12 ACK Pods each hold 16 permits, what is the cluster's maximum potential in-flight count?
+22. How does Little's Law (`L ≈ λ × W`) guide concurrency sizing?
+23. Why can raising concurrency increase timeouts instead of throughput?
+24. How can an unbounded executor queue trigger `OutOfMemoryError`?
+25. What risk does `CallerRunsPolicy` pose to HTTP servlet threads?
+26. Do Java 21 virtual threads eliminate global quota management?
+27. Why does `CompletableFuture.allOf` not provide partial success automatically?
+28. Why does cancelling a Java future not guarantee cancelling a cloud task?
+29. How does an application deadline differ from a response timeout?
+30. Why can retrying after an ambiguous outcome create duplicate business effects?
+31. What is retry amplification across SDK, app, and broker layers?
+32. On HTTP 403 errors, what should you fix instead of raising retries?
+33. On HTTP 429 throttling, what must accompany retries?
+34. How do circuit breakers differ from rate limiters and concurrency gates?
+35. How do per-Pod `maxInFlight` and FC instance concurrency differ?
+36. What failure category does an FC async task `Expired` state represent?
+37. What is the default FC max message lifetime per docs?
+38. How does RocketMQ `SimpleConsumer` coordinate `invisibleDuration` and `ack`?
+39. Why must workers avoid calling `receive` for more messages than local capacity?
+40. Why should broker ACKs wait until after RDS transactions commit?
+41. Why can an outbox publisher still emit duplicate messages?
+42. Should the processed-event ledger and business write share one transaction or two?
+43. Why do external emails still need a notification outbox or provider idempotency?
+44. Which metrics distinguish accepted requests from completed business effects?
+45. Why are raw `TaskId`, AccessKeys, or PII unsuitable as metric labels?
+46. When scaling consumers on backlog, which downstream limits stay fixed?
+47. Why do FC provisioned instances not guarantee business exactly-once?
+48. What evidence should Go/No-Go review require around credential rotation, quotas, and recovery?
 
-**Gợi ý đáp án ngắn:** (1) Blocking caller/worker vs native async transport; (2) không; (3) queue và function chạy sau; (4) đang chạy vs báo terminal success; (5) công việc dài/durable; (6) broker giữ message; (7) nhiều bước stateful; (8) `alibabacloud-ecs20140526` vs `ecs20140526`; (9) `com.aliyun.sdk.service.ecs20140526.AsyncClient`; (10) không, dùng `com.aliyun.auth.credentials.provider`; (11) system/env/OIDC/CLI/ECS role/URL; (12) isolation; (13) per-request cao nhất; (14) 10s/20s; (15) 408,429,500,502,503,504 và exceptions; (16) generation khác; (17) future đang chạy; (18) observe vs transform/recover; (19) chặn I/O/completion; (20) không; (21) 192; (22) concurrency≈throughput×latency; (23) saturation; (24) backlog RAM; (25) caller bị block; (26) không; (27) any child failure→exception; (28) remote already accepted; (29) toàn tuyến vs một call; (30) commit-before-ACK; (31) multiply attempts; (32) fix RAM principal; (33) rate budget; (34) health vs QPS vs in-flight; (35) producer local vs FC cloud runtime; (36) TTL expiry; (37) 86.400s; (38) visibility/redelivery và ack sau commit; (39) hết visibility; (40) không mất việc; (41) crash after accepted; (42) cùng; (43) side effects ngoài DB; (44) FC task state + RDS; (45) privacy/cardinality; (46) tăng workers nhưng giữ downstream limit; (47) chỉ capacity/cold start; (48) lab evidence và owner approval.
+**Short answer hints:** (1) Caller/worker blocking vs. native non-blocking transport; (2) no; (3) persisted to internal queue for async execution; (4) executing vs. terminal success reported; (5) long-running/durable workloads; (6) durable broker retention; (7) stateful multi-step workflows; (8) `alibabacloud-ecs20140526` vs. `ecs20140526`; (9) `com.aliyun.sdk.service.ecs20140526.AsyncClient`; (10) no, uses `com.aliyun.auth.credentials.provider`; (11) system props/env/OIDC/CLI/ECS role/URL; (12) Pod-level isolation; (13) per-request takes highest precedence; (14) 10s/20s; (15) 408, 429, 500, 502, 503, 504 and policy exceptions; (16) different SDK generations; (17) futures are still running; (18) observe vs. recover/transform; (19) blocks I/O/completion threads; (20) no; (21) 192; (22) concurrency ≈ throughput × latency; (23) downstream saturation; (24) unbounded RAM backlog; (25) blocks HTTP caller threads; (26) no; (27) any child failure fails `allOf`; (28) remote task may already be accepted; (29) end-to-end budget vs. single HTTP hop; (30) commit-before-ACK lost response; (31) multiplied attempts across layers; (32) fix RAM principal/policy; (33) rate/quota budgeting; (34) target health vs. QPS vs. in-flight concurrency; (35) client-side local vs. FC runtime; (36) queue TTL expiration; (37) 86,400s; (38) lease/redelivery window and post-commit ACK; (39) visibility expires while queued in RAM; (40) prevents lost work; (41) crash after broker accept before DB mark; (42) same transaction; (43) side effects outside RDS ACID; (44) FC task state + authoritative RDS; (45) privacy and cardinality explosion; (46) scale workers while keeping DB/API caps; (47) only reduces cold starts / manages capacity; (48) real lab evidence and owner sign-off.
 
-## 25. Tài liệu chính thức và nguồn tham khảo
+## 25. Official Documentation and References
 
-Các nguồn dưới đây được đối chiếu theo tài liệu Alibaba Cloud công bố năm **2026**. Người học phải kiểm tra lại **region, edition, SDK version, Java compatibility, API response/error model và quota trên tài khoản thực** trước triển khai.
+Sources verified against Alibaba Cloud documentation published in **2026**. Verify **region, edition, SDK versions, Java compatibility, API error models, and real account quotas** before production rollout.
 
-### 25.1. Alibaba Cloud Java asynchronous SDK
+### 25.1. Alibaba Cloud Java Asynchronous SDK
 
-- [Integrate an SDK (Java asynchronous V2.0)](https://www.alibabacloud.com/help/en/sdk/developer-reference/v2-java-async-integrated-sdk) — product artifacts/AsyncClient/CompletableFuture, JDK compatibility, singleton; cập nhật 20/09/2026.
-- [Java async SDK: Manage access credentials](https://www.alibabacloud.com/help/en/sdk/developer-reference/java-asynchronous-sdk-manage-access-credentials) — default chain, ECS RAM role, ACK OIDC/RRSA, STS/refresh; cập nhật 22/06/2026.
-- [Java async SDK: Endpoint configuration](https://www.alibabacloud.com/help/en/sdk/developer-reference/java-asynchronous-sdk-endpoint-configuration) — request override/client override/region resolver; trang truy cập cập nhật 12/10/2026.
-- [Java async SDK: Retry policy configuration](https://www.alibabacloud.com/help/en/sdk/developer-reference/configure-retry-policy) — RetryPolicy, full jitter, HTTP 408/429/5xx; cập nhật 04/06/2026.
-- [Java async SDK: Timeout configuration](https://www.alibabacloud.com/help/en/sdk/developer-reference/java-async-sdk-timeout-configuration) — per-request precedence, 10s/20s defaults; cập nhật 17/06/2026.
-- [Java async SDK: Advanced configuration](https://www.alibabacloud.com/help/en/sdk/developer-reference/java-asynchronous-sdk-advanced-configuration/) — connection pool, proxy, TLS, timeout, retry.
-- [Java async SDK: Generalized calls](https://www.alibabacloud.com/help/en/sdk/developer-reference/java-asynchronous-sdk-generalization-invocation) — CommonAsyncClient, generic OpenAPI and pool settings.
-- [Java SDK V2.0 synchronous retry mechanism](https://www.alibabacloud.com/help/en/sdk/developer-reference/configuration-for-retries) — phân biệt Tea `RuntimeOptions` với Async `RetryPolicy`.
-- [Java SDK FAQ](https://www.alibabacloud.com/help/en/sdk/developer-reference/java-faq) — troubleshooting dependencies, authorization, timeout; cập nhật 22/10/2026.
-- [Maven Central: asynchronous ECS SDK](https://central.sonatype.com/search?q=alibabacloud-ecs20140526) — tra phiên bản có thật và dependencies.
+- [Integrate an SDK (Java asynchronous V2.0)](https://www.alibabacloud.com/help/en/sdk/developer-reference/v2-java-async-integrated-sdk) — product artifacts, `AsyncClient`, `CompletableFuture`, JDK compatibility, singletons; updated 2026-09-20.
+- [Java async SDK: Manage access credentials](https://www.alibabacloud.com/help/en/sdk/developer-reference/java-asynchronous-sdk-manage-access-credentials) — default chain, ECS RAM roles, ACK OIDC/RRSA, STS/refresh; updated 2026-06-22.
+- [Java async SDK: Endpoint configuration](https://www.alibabacloud.com/help/en/sdk/developer-reference/java-asynchronous-sdk-endpoint-configuration) — request override, client override, region resolver; accessed 2026-10-12.
+- [Java async SDK: Retry policy configuration](https://www.alibabacloud.com/help/en/sdk/developer-reference/configure-retry-policy) — `RetryPolicy`, full jitter, HTTP 408/429/5xx; updated 2026-06-04.
+- [Java async SDK: Timeout configuration](https://www.alibabacloud.com/help/en/sdk/developer-reference/java-async-sdk-timeout-configuration) — per-request precedence, 10s/20s defaults; updated 2026-06-17.
+- [Java async SDK: Advanced configuration](https://www.alibabacloud.com/help/en/sdk/developer-reference/java-asynchronous-sdk-advanced-configuration/) — connection pools, proxies, TLS, timeouts, retries.
+- [Java async SDK: Generalized calls](https://www.alibabacloud.com/help/en/sdk/developer-reference/java-asynchronous-sdk-generalization-invocation) — `CommonAsyncClient`, generic OpenAPIs, pool tuning.
+- [Java SDK V2.0 synchronous retry mechanism](https://www.alibabacloud.com/help/en/sdk/developer-reference/configuration-for-retries) — contrasting Tea `RuntimeOptions` with Async `RetryPolicy`.
+- [Java SDK FAQ](https://www.alibabacloud.com/help/en/sdk/developer-reference/java-faq) — troubleshooting dependencies, authorization, timeouts; updated 2026-10-22.
+- [Maven Central: asynchronous ECS SDK](https://central.sonatype.com/search?q=alibabacloud-ecs20140526) — verify published versions and transitive dependencies.
 
-### 25.2. Function Compute async, concurrency và errors
+### 25.2. Function Compute Async, Concurrency, and Errors
 
-- [Function Compute: Asynchronous invocation](https://www.alibabacloud.com/help/en/functioncompute/fc-asynchronous-invocation) — async queue, invocation type, retry, message lifetime, callback; cập nhật 29/10/2026.
-- [Function Compute: Retry mechanism for invocation errors](https://www.alibabacloud.com/help/en/functioncompute/error-handling-1-2) — sync vs async retry, concurrency exceeded, billing behavior; cập nhật 01/04/2026.
-- [Function Compute: Asynchronous tasks](https://www.alibabacloud.com/help/en/functioncompute/asynchronous-task) — Task Mode statuses, GetAsyncTask/ListAsyncTasks, observability; cập nhật 04/08/2026.
-- [Function Compute: Synchronous invocations](https://www.alibabacloud.com/help/en/functioncompute/synchronous-invocations) — concurrency relation và quota; cập nhật 09/09/2026.
-- [Function Compute: Handle high-concurrency triggers](https://www.alibabacloud.com/help/en/functioncompute/how-to-ensure-the-function-respond-normally-under-heavy-requests) — instance concurrency và provisioned instances; cập nhật 09/09/2026.
+- [Function Compute: Asynchronous invocation](https://www.alibabacloud.com/help/en/functioncompute/fc-asynchronous-invocation) — async queue, invocation type, retries, message lifetime, callbacks; updated 2026-10-29.
+- [Function Compute: Retry mechanism for invocation errors](https://www.alibabacloud.com/help/en/functioncompute/error-handling-1-2) — sync vs. async retries, concurrency limit handling, billing behavior; updated 2026-04-01.
+- [Function Compute: Asynchronous tasks](https://www.alibabacloud.com/help/en/functioncompute/asynchronous-task) — Task Mode statuses, `GetAsyncTask`/`ListAsyncTasks`, observability; updated 2026-08-04.
+- [Function Compute: Synchronous invocations](https://www.alibabacloud.com/help/en/functioncompute/synchronous-invocations) — concurrency semantics and quotas; updated 2026-09-09.
+- [Function Compute: Handle high-concurrency triggers](https://www.alibabacloud.com/help/en/functioncompute/how-to-ensure-the-function-respond-normally-under-heavy-requests) — instance concurrency and provisioned instances; updated 2026-09-09.
 
-### 25.3. Broker/EventBridge và Java/Spring
+### 25.3. Brokers / EventBridge and Java / Spring
 
-- [ApsaraMQ for RocketMQ 5.x: Consumption retries](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/consumption-retries) — PushConsumer vs SimpleConsumer, invisibleDuration, retries/DLQ.
-- [ApsaraMQ for RocketMQ 5.x: Ordered messages](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/ordered-messages-1) — SimpleConsumer `receive`/`ack` examples, ordering caveats.
-- [EventBridge Message Integration: Retry policies and DLQ](https://www.alibabacloud.com/help/en/eventbridge/retry-policies-and-dead-letter-queues) — backoff/exponential retry/fault tolerance/DLQ; cập nhật 25/08/2026.
-- [EventBridge: Fault tolerance, retries and DLQ](https://www.alibabacloud.com/help/en/eventbridge/user-guide/retry-and-dead-letter) — EventStream error-handling controls; cập nhật 11/03/2026.
-- [Spring Framework: CompletableFuture and async return values](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-ann-async.html) — HTTP async handling với MVC.
-- [Project Reactor: Handling errors](https://projectreactor.io/docs/core/release/reference/coreFeatures/error-handling.html) — reactive error propagation/backpressure considerations.
+- [ApsaraMQ for RocketMQ 5.x: Consumption retries](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/consumption-retries) — `PushConsumer` vs. `SimpleConsumer`, `invisibleDuration`, retries/DLQ.
+- [ApsaraMQ for RocketMQ 5.x: Ordered messages](https://www.alibabacloud.com/help/en/apsaramq-for-rocketmq/cloud-message-queue-rocketmq-5-x-series/developer-reference/ordered-messages-1) — `SimpleConsumer` `receive`/`ack` examples, ordering caveats.
+- [EventBridge Message Integration: Retry policies and DLQ](https://www.alibabacloud.com/help/en/eventbridge/retry-policies-and-dead-letter-queues) — backoff/exponential retries, fault tolerance, DLQs; updated 2026-08-25.
+- [EventBridge: Fault tolerance, retries and DLQ](https://www.alibabacloud.com/help/en/eventbridge/user-guide/retry-and-dead-letter) — EventStream error-handling controls; updated 2026-03-11.
+- [Spring Framework: CompletableFuture and async return values](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-ann-async.html) — HTTP async handling in MVC.
+- [Project Reactor: Handling errors](https://projectreactor.io/docs/core/release/reference/coreFeatures/error-handling.html) — reactive error propagation and backpressure.
 - [Java 17 `CompletableFuture` API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/CompletableFuture.html) — future stages, cancellation, completion semantics.
-- [Java 17 `ThreadPoolExecutor` API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html) — bounded queues/rejection strategies.
+- [Java 17 `ThreadPoolExecutor` API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html) — bounded queues and rejection policies.
 - [Java 17 `Semaphore` API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/Semaphore.html) — in-flight concurrency control.
 
-### 25.4. Kết luận
+### 25.4. Conclusion
 
-**Asynchronous programming là một phương pháp điều phối công việc, không phải quyền được tạo vô hạn requests.** Trong ứng dụng Java trên Alibaba Cloud, cần chọn đúng **native Async SDK/Executor/FC async invocation/SMQ-RocketMQ**, giới hạn **in-flight concurrency và QPS** theo downstream, dùng **durable outbox/queue** để tránh mất công việc khi app restart, và phân biệt **accepted** với **business completed**. Retry phải có deadline và idempotency; callbacks không block I/O thread; FC task states, queue lag, RAM credentials, VPC/TLS, RDS transactions và FinOps phải được giám sát cùng nhau. Với các guardrails đó, hệ thống Spring Boot chạy trên ECS/ACK/SAE có thể xử lý nhiều yêu cầu cloud bất đồng bộ an toàn, có khả năng mở rộng và kiểm soát chi phí.
+**Asynchronous programming is a discipline for coordinating work, not a license to issue unlimited concurrent requests.** In Java services on Alibaba Cloud, select the right **native Async SDK, bounded executor, FC async invocation, or SMQ/RocketMQ**, cap **in-flight concurrency and QPS** to downstream capacity, persist critical work in **durable outboxes/queues** against restarts, and separate **acceptance** from **business completion**. Pair retries with deadlines and idempotency, keep callbacks off blocking paths on I/O threads, and monitor FC task states, queue lag, RAM credentials, VPC/TLS, RDS transactions, and FinOps budgets together. With these guardrails, Spring Boot workloads on ECS, ACK, and SAE handle asynchronous cloud integrations safely, scalably, and cost-effectively.

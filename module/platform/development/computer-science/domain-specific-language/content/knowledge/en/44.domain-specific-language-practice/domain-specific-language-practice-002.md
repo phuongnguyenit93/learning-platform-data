@@ -1,19 +1,19 @@
-# Viết bảng thuật ngữ
+# Writing a Glossary
 
-Một dự án DSL (Domain-Specific Language) thường sử dụng nhiều khái niệm thuộc cả ngôn ngữ lập trình và domain nghiệp vụ. Một từ như module, target, resource, provider, binding hoặc environment có thể mang nghĩa khác nhau tùy sản phẩm. Nếu mỗi tài liệu, API, diagnostic và thành viên trong nhóm dùng một cách gọi khác nhau, người học sẽ khó hiểu, developer dễ thiết kế interface không nhất quán và người vận hành có thể hiểu sai cấu hình.
- 
-**Bảng thuật ngữ (glossary)** là tập hợp các thuật ngữ quan trọng cùng định nghĩa, cách dùng và thông tin liên quan. Trong một dự án DSL, glossary giúp thống nhất ngôn ngữ giữa đặc tả, source code, tài liệu API, ví dụ, thông báo lỗi và trao đổi trong nhóm. Nó cũng giúp người mới hiểu domain mà không phải suy đoán ý nghĩa của những từ xuất hiện trong code hoặc tài liệu.
- 
-Ví dụ, một DSL có thể dùng các khái niệm Project, Workspace, Module, Target, Artifact và Provider. Nếu không định nghĩa rõ, người viết tài liệu có thể dùng Project và Workspace như hai từ đồng nghĩa, trong khi toolchain xem chúng là hai phạm vi khác nhau. Glossary xác định nghĩa chuẩn và giúp các thành phần dùng từ nhất quán.
- 
-Trong chương **Dự án thực hành**, viết bảng thuật ngữ là một hoạt động tạo tài sản dùng chung cho toàn bộ dự án. Công việc không chỉ là liệt kê từ và dịch nghĩa. Cần chọn thuật ngữ có giá trị, xác định định nghĩa chuẩn, phân biệt khái niệm gần nhau, ghi ví dụ đúng ngữ cảnh, quản lý thay đổi và tích hợp glossary vào quy trình phát triển.
- 
-## 1. Bảng thuật ngữ là gì?
- 
-Glossary là danh sách có cấu trúc các thuật ngữ của một domain hoặc sản phẩm. Mỗi mục thường có tên chuẩn, định nghĩa, ngữ cảnh, ví dụ và liên kết tới thuật ngữ liên quan.
- 
-Một entry cơ bản:
- 
+A Domain-Specific Language (DSL) project often uses many concepts from both programming languages and the business domain. A word like module, target, resource, provider, binding, or environment can carry different meanings depending on the product. If each document, API, diagnostic, and team member uses a different term, learners will struggle, developers can easily design inconsistent interfaces, and operators may misinterpret configurations.
+
+A **glossary** is a collection of important terms together with their definitions, usage, and related information. In a DSL project, a glossary helps unify language across specifications, source code, API documentation, examples, error messages, and team communication. It also helps newcomers understand the domain without guessing the meaning of words appearing in code or docs.
+
+For example, a DSL may use concepts such as Project, Workspace, Module, Target, Artifact, and Provider. Without clear definitions, documentation writers might treat Project and Workspace as synonyms, while the toolchain treats them as two distinct scopes. A glossary establishes canonical meanings and helps components use terms consistently.
+
+In the **Practice Project** chapter, writing a glossary is an activity that creates a shared asset for the entire project. The work goes beyond listing words and translating definitions. It requires selecting valuable terms, determining canonical definitions, distinguishing closely related concepts, recording examples in proper context, managing changes, and integrating the glossary into the development workflow.
+
+## 1. What is a glossary?
+
+A glossary is a structured list of terms for a domain or product. Each entry typically has a canonical name, definition, context, example, and links to related terms.
+
+A basic entry:
+
 ~~~yaml
 term: Module
 definition: >
@@ -28,309 +28,309 @@ related:
 example: 'import "network.dsl"'
 status: approved
 ~~~
- 
-Cấu trúc thực tế có thể là Markdown table, YAML, JSON, spreadsheet hoặc hệ thống terminology management. Điều quan trọng là một mục có thể được tìm, review và cập nhật.
- 
-### 1.1. Glossary khác dictionary
- 
-Dictionary giải thích nghĩa phổ thông của từ trong một ngôn ngữ. Glossary tập trung vào nghĩa chuyên biệt trong một domain hoặc sản phẩm. Ví dụ, từ target trong tiếng Anh có nhiều nghĩa; trong DSL compiler, Target có thể là nền tảng đầu ra mà backend sinh artifact cho nó.
- 
-### 1.2. Glossary khác acronym list
- 
-Acronym list chỉ giải thích chữ viết tắt như AST, IR, CLI hoặc API. Glossary bao gồm cả thuật ngữ đầy đủ, khái niệm domain, tên thành phần và acronym. Có thể có một nhóm riêng cho acronym trong cùng glossary.
- 
-### 1.3. Glossary khác API reference
- 
-API reference mô tả cách gọi interface. Glossary giải thích các khái niệm được dùng trong interface. Một trang API có thể liên kết tới glossary để giải thích Project, Artifact hoặc Execution Context.
- 
-### 1.4. Glossary khác style guide
- 
-Style guide quy định cách viết, capitalization, dấu câu và terminology preference. Glossary ghi nghĩa và quan hệ giữa các thuật ngữ. Hai tài liệu nên liên kết với nhau.
- 
-## 2. Vì sao dự án DSL cần glossary?
- 
-DSL có nhiều thuật ngữ ở nhiều lớp:
- 
+
+The actual structure can be a Markdown table, YAML, JSON, a spreadsheet, or a terminology management system. What matters is that an entry can be searched, reviewed, and updated.
+
+### 1.1. Glossary vs. dictionary
+
+A dictionary explains the general meaning of words in a natural language. A glossary focuses on specialized meaning within a domain or product. For instance, the word target in English has many senses; in a DSL compiler, Target may be the output platform for which the backend generates artifacts.
+
+### 1.2. Glossary vs. acronym list
+
+An acronym list only explains abbreviations like AST, IR, CLI, or API. A glossary includes full terms, domain concepts, component names, and acronyms. A dedicated group for acronyms can exist within the same glossary.
+
+### 1.3. Glossary vs. API reference
+
+An API reference describes how to call interfaces. A glossary explains the concepts used in those interfaces. An API page can link to the glossary to explain Project, Artifact, or Execution Context.
+
+### 1.4. Glossary vs. style guide
+
+A style guide specifies writing style, capitalization, punctuation, and terminology preferences. A glossary records meanings and relationships among terms. The two documents should link to each other.
+
+## 2. Why does a DSL project need a glossary?
+
+A DSL involves terminology across multiple layers:
+
 - Language syntax: declaration, expression, literal, block.
 - Compiler: lexer, parser, AST, IR, semantic analysis.
 - Domain model: service, resource, environment, policy.
 - Tooling: workspace, project, target, artifact.
 - Runtime: evaluation, execution context, capability.
 - API: provider, consumer, contract, schema.
- 
-Một từ có thể xuất hiện trong code, UI, log, tài liệu và trao đổi của nhiều team. Glossary giảm khác biệt trong cách hiểu.
- 
-### 2.1. Tăng tính nhất quán
- 
-Nếu cùng một khái niệm được gọi là deployment target ở một nơi và execution environment ở nơi khác, người đọc có thể nghĩ đó là hai khái niệm khác nhau. Glossary xác định preferred term.
- 
-### 2.2. Giúp người mới học
- 
-Người mới có thể tra một từ ngay khi gặp trong tutorial hoặc diagnostic. Glossary cũng giúp người có nền tảng khác nhau cùng hiểu domain.
- 
-### 2.3. Hỗ trợ thiết kế API
- 
-Tên class, method, field và command nên phản ánh cùng mô hình khái niệm. Glossary giúp tránh đặt tên mâu thuẫn hoặc dùng từ có nghĩa quá rộng.
- 
-### 2.4. Giảm lỗi giao tiếp
- 
-Trong review hoặc incident, nhóm cần phân biệt rõ parser error, semantic error, validation error và runtime error. Định nghĩa chuẩn giảm thời gian giải thích.
- 
-### 2.5. Hỗ trợ dịch thuật
- 
-Nếu dự án có tài liệu đa ngôn ngữ, glossary lưu thuật ngữ chuẩn ở từng ngôn ngữ và ghi rõ từ nào nên giữ nguyên.
- 
-### 2.6. Hỗ trợ search và onboarding
- 
-Glossary có thể trở thành index cho docs, API reference và training material. Search synonym giúp tìm được mục ngay cả khi người dùng nhập từ cũ.
- 
-## 3. Xác định phạm vi glossary
- 
-Trước khi thu thập thuật ngữ, cần xác định glossary dành cho phần nào của sản phẩm.
- 
-Một DSL platform có thể có các phạm vi:
- 
-| Phạm vi | Nội dung |
+
+A single word can appear in code, UI, logs, documentation, and cross-team discussions. A glossary reduces divergence in understanding.
+
+### 2.1. Increase consistency
+
+If the same concept is called a deployment target in one place and an execution environment in another, readers may think they are two distinct concepts. A glossary specifies the preferred term.
+
+### 2.2. Help newcomers learn
+
+Newcomers can look up a word immediately when encountering it in a tutorial or diagnostic. A glossary also helps people from different backgrounds share an understanding of the domain.
+
+### 2.3. Support API design
+
+Class, method, field, and command names should reflect the same conceptual model. A glossary helps avoid conflicting names or words with overly broad meanings.
+
+### 2.4. Reduce communication errors
+
+During reviews or incidents, the team needs to clearly distinguish parser error, semantic error, validation error, and runtime error. Canonical definitions reduce time spent explaining.
+
+### 2.5. Support translation
+
+If the project has multilingual documentation, the glossary stores canonical terms in each language and notes which words should remain untranslated.
+
+### 2.6. Support search and onboarding
+
+A glossary can become an index for docs, API references, and training materials. Search synonyms help find an entry even when users enter an older term.
+
+## 3. Defining glossary scope
+
+Before collecting terms, determine which parts of the product the glossary covers.
+
+A DSL platform can have scopes such as:
+
+| Scope | Contents |
 |---|---|
-| Language glossary | Syntax, expression, type và declaration |
-| Compiler glossary | Lexer, parser, AST, IR và optimization |
-| Domain glossary | Khái niệm nghiệp vụ được mô tả bằng DSL |
-| Toolchain glossary | CLI, project, workspace, target và artifact |
-| Runtime glossary | Evaluation, execution, capability và host function |
-| API glossary | Provider, consumer, contract và schema |
-| Operations glossary | Environment, deployment, release và rollback |
- 
+| Language glossary | Syntax, expressions, types, and declarations |
+| Compiler glossary | Lexer, parser, AST, IR, and optimization |
+| Domain glossary | Business concepts described by the DSL |
+| Toolchain glossary | CLI, project, workspace, target, and artifact |
+| Runtime glossary | Evaluation, execution, capability, and host functions |
+| API glossary | Provider, consumer, contract, and schema |
+| Operations glossary | Environment, deployment, release, and rollback |
+
 ### 3.1. Audience
- 
-Xác định người đọc là developer, DSL author, plugin author, operator, technical writer hay người dùng nghiệp vụ. Định nghĩa cần đủ chính xác cho audience nhưng không giả định mọi người đều biết thuật ngữ compiler.
- 
+
+Identify whether readers are developers, DSL authors, plugin authors, operators, technical writers, or business users. Definitions need to be accurate enough for the audience without assuming everyone knows compiler terminology.
+
 ### 3.2. Boundary
- 
-Không cần đưa mọi từ tiếng Anh xuất hiện trong repository vào glossary. Tập trung vào từ có nghĩa chuyên biệt, dễ nhầm, xuất hiện nhiều hoặc ảnh hưởng tới quyết định thiết kế.
- 
+
+Not every English word appearing in the repository needs to go into the glossary. Focus on words with specialized meanings, high confusion risk, frequent usage, or impact on design decisions.
+
 ### 3.3. Product terminology
- 
-Tên command, module, API, feature và resource có thể là tên sản phẩm. Phân biệt proper name với generic concept để tránh định nghĩa nhầm tên riêng thành khái niệm phổ quát.
- 
+
+Command, module, API, feature, and resource names can be product-specific names. Distinguish proper names from generic concepts so a proper name is not mistakenly defined as a universal concept.
+
 ### 3.4. Out of scope
- 
-Ghi rõ glossary không nhằm thay thế dictionary, language specification, API reference hoặc domain policy. Nó giúp kết nối những tài liệu đó.
- 
-## 4. Thu thập thuật ngữ
-     
-Không nên bắt đầu bằng việc tự nghĩ ra một danh sách từ dài. Hãy thu thập từ source và hoạt động thực tế của dự án.
- 
-Nguồn có thể gồm:
- 
-- Language specification và grammar.
-- README, tutorials và API reference.
-- Source code public API.
-- Class, type, field và command names.
-- Diagnostics và error codes.
-- Project manifest và configuration schema.
+
+Clearly state that the glossary is not meant to replace a dictionary, language specification, API reference, or domain policy. Rather, it helps connect those documents.
+
+## 4. Collecting terms
+
+Do not start by inventing a long word list from scratch. Collect terms from the source and real activities of the project.
+
+Sources may include:
+
+- Language specification and grammar.
+- README, tutorials, and API reference.
+- Public API source code.
+- Class, type, field, and command names.
+- Diagnostics and error codes.
+- Project manifests and configuration schemas.
 - Architecture Decision Records.
-- Issue, pull request và review discussion.
-- Support ticket và câu hỏi onboarding.
-- Từ vựng nghiệp vụ của domain.
- 
-### 4.1. Extract từ source
- 
-Có thể tìm các identifier public, enum, command và schema property. Tên nội bộ ít dùng không nhất thiết phải đưa vào glossary.
- 
-### 4.2. Extract từ tài liệu
- 
-Đọc heading, code sample và định nghĩa trong docs. Những từ được dùng lặp lại nhưng chưa có định nghĩa là ứng viên tốt.
- 
-### 4.3. Thu thập từ người dùng
- 
-Ghi lại những từ người dùng thường hỏi, nhầm lẫn hoặc dùng khác với nhóm phát triển. Đây là dấu hiệu glossary cần giải thích.
- 
-### 4.4. Thu thập từ domain expert
- 
-Domain expert có thể xác định nghĩa nghiệp vụ mà developer không thể suy ra từ tên field. Ví dụ Resource có thể là một đối tượng hạ tầng được quản lý, không phải tài nguyên máy tính nói chung.
- 
-### 4.5. Ghi nhận synonym và biến thể
- 
-Thu thập cách gọi khác, viết tắt, tên cũ và cách dịch. Không xóa synonym chỉ vì nó không phải tên chuẩn; ghi chúng để search và cross-reference.
- 
-## 5. Tiêu chí chọn thuật ngữ
-     
-Một glossary tốt tập trung vào thuật ngữ có giá trị cho người đọc.
- 
-Ưu tiên các từ:
- 
-- Có nghĩa riêng trong DSL hoặc domain.
-- Có thể bị hiểu nhầm với khái niệm khác.
-- Xuất hiện trong API, source hoặc diagnostics.
-- Được dùng xuyên nhiều team.
-- Có ảnh hưởng tới security, lifecycle hoặc runtime behavior.
-- Có nhiều synonym hoặc cách dịch.
-- Đã thay đổi nghĩa theo phiên bản.
- 
-### 5.1. Không đưa mọi identifier vào glossary
- 
-Tên biến cục bộ, tên test fixture hoặc tên class nội bộ thường không cần định nghĩa. Public API và domain concept đáng được ưu tiên.
- 
-### 5.2. Chọn thuật ngữ theo rủi ro hiểu sai
- 
-Ví dụ, Module và Package có thể bị dùng lẫn nhau. Nếu toolchain phân biệt chúng, cần entry riêng và mô tả ranh giới.
- 
-### 5.3. Chọn theo tần suất và tác động
- 
-Một thuật ngữ hiếm nhưng liên quan tới destructive deployment có thể quan trọng hơn một từ xuất hiện nhiều nhưng dễ hiểu.
- 
-### 5.4. Nhóm thuật ngữ liên quan
- 
-Có thể nhóm theo Language, Compiler, Project, Runtime, API và Operations. Nhóm giúp tổ chức nhưng mỗi entry vẫn cần có ID hoặc anchor riêng.
- 
-## 6. Cấu trúc của một glossary entry
-     
-Một entry có thể chứa các trường sau:
- 
-| Field | Mục đích |
+- Issues, pull requests, and review discussions.
+- Support tickets and onboarding questions.
+- Domain business vocabulary.
+
+### 4.1. Extract from source
+
+Search for public identifiers, enums, commands, and schema properties. Rarely used internal names do not necessarily need to be in the glossary.
+
+### 4.2. Extract from documentation
+
+Read headings, code samples, and definitions in docs. Words used repeatedly without definition are good candidates.
+
+### 4.3. Collect from users
+
+Record words users frequently ask about, confuse, or use differently from the development team. This signals that the glossary needs to clarify them.
+
+### 4.4. Collect from domain experts
+
+Domain experts can determine business meanings that developers cannot infer from field names. For example, Resource might be a managed infrastructure object rather than computer resources in general.
+
+### 4.5. Record synonyms and variants
+
+Collect alternative phrasings, abbreviations, legacy names, and translations. Do not delete a synonym just because it is not the canonical name; record it for search and cross-referencing.
+
+## 5. Criteria for selecting terms
+
+A good glossary focuses on terms that deliver value to readers.
+
+Prioritize words that:
+
+- Have a specialized meaning in the DSL or domain.
+- Could be confused with another concept.
+- Appear in APIs, source, or diagnostics.
+- Are used across multiple teams.
+- Affect security, lifecycle, or runtime behavior.
+- Have multiple synonyms or translations.
+- Have changed meaning across versions.
+
+### 5.1. Do not put every identifier in the glossary
+
+Local variable names, test fixture names, or internal class names usually do not need definitions. Public APIs and domain concepts deserve priority.
+
+### 5.2. Select terms by misinterpretation risk
+
+For example, Module and Package may be used interchangeably. If the toolchain distinguishes them, provide separate entries and describe the boundary.
+
+### 5.3. Select by frequency and impact
+
+A rare term related to destructive deployment may be more important than a frequent yet self-explanatory word.
+
+### 5.4. Group related terms
+
+Terms can be grouped under Language, Compiler, Project, Runtime, API, and Operations. Grouping aids organization, though each entry still needs its own ID or anchor.
+
+## 6. Structure of a glossary entry
+
+An entry can contain the following fields:
+
+| Field | Purpose |
 |---|---|
-| Term | Tên thuật ngữ chuẩn |
-| Definition | Định nghĩa ngắn, chính xác |
-| Context | Lĩnh vực hoặc thành phần sử dụng |
-| Preferred form | Cách viết được khuyến nghị |
-| Synonyms | Từ đồng nghĩa hoặc cách gọi khác |
-| Acronym | Chữ viết tắt nếu có |
-| Part of speech | Danh từ, động từ hoặc tính từ khi hữu ích |
-| Example | Ví dụ dùng đúng |
-| Related terms | Khái niệm liên quan |
-| See also | Link tới tài liệu chi tiết |
+| Term | Canonical term name |
+| Definition | Short, accurate definition |
+| Context | Domain or component where it is used |
+| Preferred form | Recommended spelling/form |
+| Synonyms | Synonyms or alternative names |
+| Acronym | Abbreviation if applicable |
+| Part of speech | Noun, verb, or adjective when helpful |
+| Example | Correct usage example |
+| Related terms | Related concepts |
+| See also | Links to detailed documentation |
 | Status | Draft, review, approved, deprecated |
-| Owner | Người hoặc team chịu trách nhiệm |
-| Version | Phiên bản bắt đầu có nghĩa này |
- 
-Không phải entry nào cũng cần tất cả trường. Chọn schema phù hợp với quy mô và nhu cầu dự án.
- 
+| Owner | Responsible person or team |
+| Version | Version in which this meaning began |
+
+Not every entry needs every field. Choose a schema suited to project scale and needs.
+
 ### 6.1. Term
- 
-Dùng dạng số ít cho danh từ nếu phù hợp. Giữ nguyên tên API hoặc proper noun theo convention của sản phẩm.
- 
+
+Use singular form for nouns where appropriate. Keep API names or proper nouns intact according to product conventions.
+
 ### 6.2. Definition
- 
-Định nghĩa nên bắt đầu bằng loại khái niệm rồi nêu điểm phân biệt. Tránh định nghĩa vòng tròn bằng cách dùng lại chính từ đó.
- 
-Ví dụ chưa tốt:
- 
+
+A definition should start with the category of concept and then state what distinguishes it. Avoid circular definitions that reuse the term itself.
+
+Weak example:
+
 ~~~text
-Parser: Thành phần thực hiện parsing.
+Parser: A component that performs parsing.
 ~~~
- 
-Ví dụ rõ hơn:
- 
+
+Clearer example:
+
 ~~~text
-Parser: Thành phần nhận token từ lexer và xây dựng parse tree hoặc AST theo grammar của DSL.
+Parser: A component that receives tokens from the lexer and builds a parse tree or AST according to the DSL grammar.
 ~~~
- 
+
 ### 6.3. Context
- 
-Context giúp phân biệt nghĩa của cùng một từ. Target trong compiler có thể khác target trong test framework.
- 
+
+Context helps disambiguate meanings of the same word. Target in a compiler may differ from target in a test framework.
+
 ### 6.4. Synonyms
- 
-Synonym có thể là từ cũ, cách gọi trong nhóm hoặc tên thường dùng ở domain khác. Cần chỉ rõ synonym nào được chấp nhận và synonym nào không nên dùng trong tài liệu mới.
- 
+
+Synonyms may be legacy terms, internal team shorthand, or terms common in other domains. Indicate which synonyms are acceptable and which should not be used in new documentation.
+
 ### 6.5. Example
- 
-Ví dụ nên thể hiện đúng nghĩa trong source, API hoặc workflow. Không dùng ví dụ mơ hồ khiến người đọc suy ra semantics chưa được bảo đảm.
- 
+
+Examples should demonstrate the exact meaning in source, API, or workflow. Avoid vague examples that lead readers to infer unguaranteed semantics.
+
 ### 6.6. Related terms
- 
-Liên kết tới các khái niệm dễ nhầm hoặc có quan hệ. Ví dụ AST liên quan tới Parse Tree, Parser và Semantic Analysis.
- 
-### 6.7. Status và owner
- 
-Entry draft cần được review trước khi trở thành chuẩn. Owner giúp biết ai có thể quyết định khi có tranh luận.
- 
-## 7. Viết định nghĩa rõ và chính xác
-     
-Định nghĩa là phần quan trọng nhất của glossary.
- 
-Một định nghĩa tốt thường:
- 
-- Ngắn nhưng đủ phân biệt.
-- Dùng từ đã có định nghĩa hoặc từ phổ thông.
-- Nêu loại khái niệm.
-- Tránh vòng tròn.
-- Không lặp lại nguyên văn tên thuật ngữ.
-- Không trộn recommendation với behavior được bảo đảm.
-- Không mô tả implementation detail nếu đó không phải bản chất khái niệm.
- 
-### 7.1. Dùng genus và differentia
- 
-Một kỹ thuật hữu ích là bắt đầu bằng lớp khái niệm chung, sau đó nêu điểm khác biệt.
- 
-Ví dụ:
- 
+
+Link to easily confused or related concepts. For instance, AST relates to Parse Tree, Parser, and Semantic Analysis.
+
+### 6.7. Status and owner
+
+Draft entries need review before becoming canonical. An owner makes it clear who can decide when disagreements arise.
+
+## 7. Writing clear and accurate definitions
+
+The definition is the most important part of a glossary.
+
+A good definition typically:
+
+- Is concise yet sufficiently distinguishing.
+- Uses already defined or common words.
+- States the category of concept.
+- Avoids circularity.
+- Does not repeat the term name verbatim.
+- Does not mix recommendations with guaranteed behavior.
+- Does not describe implementation details unless they are essential to the concept.
+
+### 7.1. Use genus and differentia
+
+A helpful technique is to start with the general class of concept, then state the differentiating characteristics.
+
+Example:
+
 ~~~text
-Artifact: Một đầu ra có thể lưu trữ hoặc phân phối được tạo từ quá trình build, compile hoặc package của dự án.
+Artifact: A storable or distributable output produced by a project's build, compile, or packaging process.
 ~~~
- 
-"Đầu ra" là lớp khái niệm; "có thể lưu trữ hoặc phân phối" và nguồn tạo ra giúp phân biệt artifact với log hoặc temporary file.
- 
-### 7.2. Tránh định nghĩa bằng mục đích duy nhất
- 
-Ví dụ "Workspace là nơi làm việc" không đủ rõ. Cần mô tả nó là phạm vi tập hợp project, folder hoặc module mà tool/editor quản lý.
- 
-### 7.3. Phân biệt khái niệm gần nhau
- 
-Nếu hai từ khác nhau, entry nên nói rõ ranh giới. Không nên viết "Project tương tự Workspace" rồi bỏ qua điểm khác biệt.
- 
-### 7.4. Tránh tuyệt đối hóa
- 
-Không viết "mọi parser luôn..." nếu DSL hỗ trợ nhiều parser implementation. Định nghĩa phải phản ánh contract thực tế của dự án.
- 
-### 7.5. Phân biệt definition và usage note
- 
-Definition trả lời thuật ngữ là gì. Usage note giải thích cách viết hoặc cách dùng trong tài liệu/source.
- 
-### 7.6. Nêu scope
- 
-Một từ có thể có nghĩa khác nhau trong các module. Hãy ghi rõ context thay vì cố ép mọi nghĩa thành một định nghĩa chung.
- 
-## 8. Chuẩn hóa tên, capitalization và cách viết
-     
-Glossary cần quy định dạng chuẩn để tài liệu và API dùng nhất quán.
- 
-Ví dụ:
- 
-| Preferred term | Tránh dùng thay thế | Ghi chú |
+
+"Output" is the concept class; "storable or distributable" and its origin distinguish an artifact from a log or temporary file.
+
+### 7.2. Avoid defining solely by purpose
+
+For example, "Workspace is a place to work" is not clear enough. Describe it as a scope grouping projects, folders, or modules managed by a tool or editor.
+
+### 7.3. Distinguish closely related concepts
+
+If two words differ, the entry should state the boundary clearly. Do not write "Project is similar to Workspace" while omitting the difference.
+
+### 7.4. Avoid absolutizing
+
+Do not write "every parser always..." if the DSL supports multiple parser implementations. Definitions must reflect the project's actual contract.
+
+### 7.5. Distinguish definition and usage note
+
+A definition answers what the term is. A usage note explains how to write or use it in documentation or source.
+
+### 7.6. State the scope
+
+A word may carry different meanings across modules. Document the context instead of forcing all meanings into a single definition.
+
+## 8. Standardizing names, capitalization, and spelling
+
+The glossary should specify canonical forms so documentation and APIs remain consistent.
+
+Example:
+
+| Preferred term | Avoid using instead | Notes |
 |---|---|---|
-| Workspace | Work space | Tên khái niệm trong tool |
-| Code generator | Codegen ở văn bản hướng dẫn | Có thể dùng codegen trong identifier |
-| Type checker | Type validation nếu nói về phase này | Hai khái niệm có thể khác |
-| Deployment environment | Runtime target nếu không cùng nghĩa | Ghi rõ scope |
-| Plugin | Plug-in hoặc extension nếu chỉ một khái niệm | Chọn một dạng chuẩn |
- 
+| Workspace | Work space | Concept name in tooling |
+| Code generator | Codegen in guide prose | Codegen may be used in identifiers |
+| Type checker | Type validation when referring to this phase | The two concepts may differ |
+| Deployment environment | Runtime target if not the same meaning | Specify scope clearly |
+| Plugin | Plug-in or extension if referring to a single concept | Pick one canonical form |
+
 ### 8.1. Capitalization
- 
-Quy định khi nào dùng Title Case, lowercase hoặc PascalCase. Ví dụ, tên khái niệm chung trong văn xuôi có thể viết lowercase; tên type public như ParseResult giữ đúng casing API.
- 
+
+Specify when to use Title Case, lowercase, or PascalCase. For example, general concepts in prose may use lowercase; public type names like ParseResult preserve exact API casing.
+
 ### 8.2. Hyphenation
- 
-Chọn một dạng nhất quán cho từ ghép như code generation, build-time, runtime và end-to-end. Không để cùng một thuật ngữ có nhiều kiểu viết trong cùng bộ docs.
- 
-### 8.3. Singular và plural
- 
-Entry thường dùng dạng số ít. Trong văn bản, dùng plural theo ngữ pháp nhưng không tạo entry trùng.
- 
-### 8.4. Acronym
- 
-Giải thích acronym ở lần xuất hiện đầu tiên trong tài liệu dài. Glossary lưu cả dạng đầy đủ và dạng viết tắt.
- 
-### 8.5. API identifier
- 
-Không dịch tên class, method, field hoặc command. Có thể thêm cách giải thích tiếng Việt bên cạnh tên chuẩn.
- 
-## 9. Glossary song ngữ
-     
-Một dự án có thể dùng tiếng Anh trong source/API và tiếng Việt trong tài liệu học tập. Glossary song ngữ giúp giữ đúng nghĩa mà vẫn dễ tiếp cận.
- 
-Một entry song ngữ có thể có:
- 
+
+Pick one consistent form for compound terms such as code generation, build-time, runtime, and end-to-end. Do not allow multiple spellings of the same term across the same doc set.
+
+### 8.3. Singular and plural
+
+Entries typically use the singular form. In prose, use plural according to grammar rules without creating duplicate entries.
+
+### 8.4. Acronyms
+
+Spell out acronyms on first occurrence in long documents. The glossary stores both the full form and the abbreviation.
+
+### 8.5. API identifiers
+
+Do not translate class, method, field, or command names. Explanations in Vietnamese can be added alongside the canonical name.
+
+## 9. Bilingual glossary
+
+A project may use English in source/API and Vietnamese in learning documentation. A bilingual glossary preserves accurate meaning while remaining accessible.
+
+A bilingual entry might look like:
+
 ~~~yaml
 term:
   en: "Semantic analysis"
@@ -342,219 +342,219 @@ definition:
 preferred: true
 context: Compiler
 ~~~
- 
-### 9.1. Chọn cách dịch
- 
-Chọn một cách dịch được dùng xuyên suốt. Nếu một thuật ngữ không có bản dịch tự nhiên, có thể giữ tiếng Anh và giải thích nghĩa.
- 
-### 9.2. Không dịch literal tên API
- 
-Tên type, command và field cần giữ nguyên để người đọc tìm được trong code. Phần định nghĩa có thể viết bằng tiếng Việt.
- 
-### 9.3. Synonym theo ngôn ngữ
- 
-Một thuật ngữ có thể có nhiều cách dịch phổ biến. Ghi preferred translation và alias để tìm kiếm.
- 
+
+### 9.1. Choosing translations
+
+Pick one translation to use consistently throughout. If a term has no natural translation, keep the English term and explain its meaning.
+
+### 9.2. Do not literally translate API names
+
+Type, command, and field names must stay intact so readers can locate them in code. Definitions can be written in Vietnamese.
+
+### 9.3. Synonyms per language
+
+A term may have several common translations. Record the preferred translation and aliases for searchability.
+
 ### 9.4. Translation status
- 
-Nếu bản dịch chưa được domain expert review, đánh dấu draft hoặc unreviewed. Không trình bày một bản dịch tạm như thuật ngữ chính thức.
- 
+
+If a translation has not been reviewed by a domain expert, mark it draft or unreviewed. Do not present a provisional translation as an official term.
+
 ### 9.5. Locale-specific behavior
- 
-Nếu thuật ngữ xuất hiện trong UI, cần thống nhất với localization glossary và style guide của sản phẩm.
- 
-## 10. Phân biệt thuật ngữ dễ nhầm
-     
-Glossary có giá trị cao khi làm rõ các cặp khái niệm gần nhau.
- 
-### 10.1. Project và Workspace
- 
-Project là đơn vị sản phẩm hoặc build có manifest, source và dependency. Workspace là phạm vi làm việc mà editor hoặc tool quản lý, có thể chứa một hoặc nhiều project.
- 
-### 10.2. Module và Package
- 
-Module là đơn vị cấu trúc hoặc namespace trong ngôn ngữ/toolchain. Package là đơn vị phân phối có version và dependency metadata. Một module có thể được đóng gói trong package, nhưng hai khái niệm không mặc nhiên giống nhau.
- 
-### 10.3. Parser và Compiler
- 
-Parser chuyển token thành parse tree hoặc AST. Compiler là pipeline rộng hơn, thường gồm parsing, semantic analysis, optimization và code generation.
- 
-### 10.4. AST và IR
- 
-AST phản ánh cấu trúc source. IR là representation trung gian được thiết kế cho các compiler pass hoặc backend. Một compiler có thể có nhiều IR.
- 
-### 10.5. Build và Deploy
- 
-Build tạo artifact từ source và dependency. Deploy đưa artifact hoặc cấu hình tới môi trường chạy. Build thành công không có nghĩa deploy đã xảy ra.
- 
-### 10.6. Target và Environment
- 
-Target thường xác định nền tảng hoặc dạng output mà compiler/backend hướng tới. Environment là ngữ cảnh tài nguyên và cấu hình nơi artifact được chạy hoặc triển khai. Một environment có thể dùng một target cụ thể.
- 
-### 10.7. Validation và Verification
- 
-Validation kiểm tra input hoặc model có đáp ứng rule đã định nghĩa không. Verification xác nhận implementation hoặc artifact đáp ứng specification/contract. Dự án cần định nghĩa cách dùng từ nhất quán.
- 
-### 10.8. Error và Diagnostic
- 
-Error là một loại vấn đề hoặc trạng thái thất bại. Diagnostic là thông tin có cấu trúc được tool phát ra, có thể là error, warning hoặc info.
- 
-## 11. Nhóm thuật ngữ cho DSL language
-     
-Các thuật ngữ ngôn ngữ nên có định nghĩa phù hợp với grammar cụ thể.
- 
-| Term | Định nghĩa ngắn |
+
+If terms appear in the UI, align with the product's localization glossary and style guide.
+
+## 10. Distinguishing easily confused terms
+
+A glossary provides high value when clarifying pairs of closely related concepts.
+
+### 10.1. Project and Workspace
+
+A Project is a product or build unit containing a manifest, source, and dependencies. A Workspace is a working scope managed by an editor or tool that can contain one or more projects.
+
+### 10.2. Module and Package
+
+A Module is a structural unit or namespace in the language/toolchain. A Package is a distribution unit with version and dependency metadata. A module can be packaged inside a package, yet the two concepts are not inherently identical.
+
+### 10.3. Parser and Compiler
+
+A Parser turns tokens into a parse tree or AST. A Compiler is a broader pipeline, typically comprising parsing, semantic analysis, optimization, and code generation.
+
+### 10.4. AST and IR
+
+An AST reflects source structure. An IR is an intermediate representation designed for compiler passes or backends. A compiler may have multiple IRs.
+
+### 10.5. Build and Deploy
+
+Build creates artifacts from source and dependencies. Deploy delivers artifacts or configuration to a running environment. A successful build does not mean deployment has occurred.
+
+### 10.6. Target and Environment
+
+Target typically identifies the platform or output format a compiler/backend aims for. Environment is the resource, configuration, and policy context where an artifact runs or is deployed. An environment may use a specific target.
+
+### 10.7. Validation and Verification
+
+Validation checks whether an input or model satisfies defined rules. Verification confirms that an implementation or artifact meets a specification/contract. The project must define consistent usage for both words.
+
+### 10.8. Error and Diagnostic
+
+An Error is a category of issue or failure state. A Diagnostic is structured information emitted by tooling, which may be an error, warning, or info.
+
+## 11. Terminology group for the DSL language
+
+Language terms should have definitions matching the concrete grammar.
+
+| Term | Brief definition |
 |---|---|
-| Grammar | Tập quy tắc xác định cấu trúc source hợp lệ |
-| Token | Đơn vị lexical được lexer tạo ra |
-| Identifier | Tên dùng để định danh declaration hoặc reference |
-| Keyword | Token có ý nghĩa cú pháp được dành riêng |
-| Literal | Cú pháp biểu diễn giá trị trực tiếp |
-| Expression | Cấu trúc được đánh giá để tạo giá trị |
-| Statement | Cấu trúc biểu đạt một hành động hoặc khai báo theo grammar |
-| Declaration | Cấu trúc giới thiệu tên hoặc thành phần |
-| Scope | Phạm vi mà tên có thể được resolve |
-| Binding | Quan hệ gắn một tên với declaration hoặc value |
-| Type | Phân loại giá trị và operation hợp lệ |
-| Annotation | Metadata gắn với declaration hoặc node |
-| Block | Nhóm construct được bao bởi delimiter theo grammar |
-| Reference | Cách source trỏ tới một declaration hoặc resource |
- 
-### 11.1. Dùng định nghĩa theo language specification
- 
-Nếu grammar phân biệt Statement và Declaration, glossary phải giữ đúng phân biệt đó. Không lấy định nghĩa từ một ngôn ngữ khác rồi áp vào DSL.
- 
-### 11.2. Có ví dụ ngắn
- 
-Ví dụ:
- 
+| Grammar | Set of rules defining valid source structure |
+| Token | Lexical unit produced by the lexer |
+| Identifier | Name used to identify a declaration or reference |
+| Keyword | Token with reserved syntactic meaning |
+| Literal | Syntax representing a direct value |
+| Expression | Construct evaluated to produce a value |
+| Statement | Construct expressing an action or declaration per the grammar |
+| Declaration | Construct introducing a name or component |
+| Scope | Region within which a name can be resolved |
+| Binding | Association linking a name to a declaration or value |
+| Type | Classification of values and valid operations |
+| Annotation | Metadata attached to a declaration or node |
+| Block | Group of constructs enclosed by delimiters per the grammar |
+| Reference | Way source points to a declaration or resource |
+
+### 11.1. Define according to the language specification
+
+If the grammar distinguishes Statement and Declaration, the glossary must preserve that distinction. Do not borrow definitions from another language and force them onto the DSL.
+
+### 11.2. Include short examples
+
+Example:
+
 ~~~text
 let replicas = 3
 ~~~
- 
-Trong dòng này, let là keyword, replicas là identifier, 3 là integer literal và toàn bộ dòng là variable declaration theo grammar giả định.
- 
-## 12. Nhóm thuật ngữ cho compiler và toolchain
-     
-Một DSL project thường cần giải thích:
- 
-| Term | Định nghĩa |
+
+In this line, let is a keyword, replicas is an identifier, 3 is an integer literal, and the entire line is a variable declaration according to the assumed grammar.
+
+## 12. Terminology group for the compiler and toolchain
+
+A DSL project often needs to explain:
+
+| Term | Definition |
 |---|---|
-| Lexer | Thành phần chuyển source character thành token |
-| Parser | Thành phần xây parse tree hoặc AST từ token |
-| Parse Tree | Cây thể hiện các production rule đã được áp dụng |
-| AST | Cấu trúc cú pháp trừu tượng dùng cho xử lý tiếp theo |
-| Semantic Analysis | Giai đoạn kiểm tra ý nghĩa, tên và kiểu |
-| Name Resolution | Quá trình ánh xạ reference tới declaration |
-| Type Checking | Kiểm tra expression và operation tương thích kiểu |
-| IR | Biểu diễn trung gian giữa source và backend |
-| Optimization | Biến đổi representation để cải thiện chi phí hoặc output mà vẫn giữ semantics |
-| Code Generation | Sinh source hoặc artifact đích |
-| Backend | Thành phần chuyển IR/model thành output cho target |
-| Diagnostic | Thông báo có cấu trúc về lỗi, warning hoặc thông tin |
-| Language Server | Dịch vụ cung cấp tính năng ngôn ngữ cho editor |
-| Runtime | Thành phần thực thi chương trình DSL hoặc cung cấp host service |
- 
+| Lexer | Component converting source characters into tokens |
+| Parser | Component building a parse tree or AST from tokens |
+| Parse Tree | Tree showing applied production rules |
+| AST | Abstract syntax structure used for subsequent processing |
+| Semantic Analysis | Phase checking meaning, names, and types |
+| Name Resolution | Process mapping references to declarations |
+| Type Checking | Checking expressions and operations for type compatibility |
+| IR | Intermediate representation between source and backend |
+| Optimization | Transforming representation to improve cost or output while preserving semantics |
+| Code Generation | Generating target source or artifacts |
+| Backend | Component transforming IR/model into output for a target |
+| Diagnostic | Structured message about an error, warning, or information |
+| Language Server | Service providing language features to editors |
+| Runtime | Component executing DSL programs or providing host services |
+
 ### 12.1. Acronym list
- 
-Một số acronym phổ biến:
- 
-| Acronym | Full form | Nghĩa |
+
+Common acronyms:
+
+| Acronym | Full form | Meaning |
 |---|---|---|
-| AST | Abstract Syntax Tree | Cây cú pháp trừu tượng |
-| IR | Intermediate Representation | Biểu diễn trung gian |
-| CLI | Command-Line Interface | Giao diện dòng lệnh |
-| API | Application Programming Interface | Giao diện lập trình ứng dụng |
-| LSP | Language Server Protocol | Giao thức giao tiếp editor và language server |
-| CI | Continuous Integration | Tích hợp liên tục |
-| CD | Continuous Delivery/Deployment | Phân phối hoặc triển khai liên tục |
-| SDK | Software Development Kit | Bộ công cụ phát triển phần mềm |
-| ABI | Application Binary Interface | Giao diện nhị phân giữa thành phần |
- 
-### 12.2. Phân biệt acronym có nhiều nghĩa
- 
-IR có thể có nghĩa khác trong các domain. Glossary cần ghi context để người đọc không áp dụng sai nghĩa.
- 
-## 13. Nhóm thuật ngữ cho project và lifecycle
-     
-Những khái niệm quản trị dự án cũng cần định nghĩa.
- 
-| Term | Định nghĩa |
+| AST | Abstract Syntax Tree | Abstract syntax tree |
+| IR | Intermediate Representation | Intermediate representation |
+| CLI | Command-Line Interface | Command-line interface |
+| API | Application Programming Interface | Application programming interface |
+| LSP | Language Server Protocol | Protocol for communication between editor and language server |
+| CI | Continuous Integration | Continuous integration |
+| CD | Continuous Delivery/Deployment | Continuous delivery or deployment |
+| SDK | Software Development Kit | Software development kit |
+| ABI | Application Binary Interface | Binary interface between components |
+
+### 12.2. Distinguish acronyms with multiple meanings
+
+IR can mean different things across domains. The glossary needs to record context so readers do not apply the wrong meaning.
+
+## 13. Terminology group for project and lifecycle
+
+Project governance concepts also need definitions.
+
+| Term | Definition |
 |---|---|
-| Repository | Kho lưu trữ source và lịch sử thay đổi có version control |
-| Project | Đơn vị sản phẩm hoặc build có cấu hình và source |
-| Workspace | Không gian làm việc chứa project hoặc module |
-| Module | Đơn vị cấu trúc có interface và dependency |
-| Package | Đơn vị phân phối được version hóa |
-| Manifest | File mô tả metadata và cấu hình project/package |
-| Lockfile | File ghi lại dependency resolution chính xác |
-| Dependency | Thành phần mà project cần để build hoặc chạy |
-| Artifact | Đầu ra được tạo và có thể lưu trữ/phân phối |
-| Release | Phiên bản sản phẩm được công bố |
-| Deployment | Quá trình đưa artifact/cấu hình tới target environment |
-| Environment | Ngữ cảnh tài nguyên, cấu hình và policy khi chạy |
-| Migration | Quá trình chuyển source, schema hoặc state sang phiên bản mới |
-| Deprecation | Trạng thái thông báo API/tính năng sẽ ngừng hỗ trợ |
- 
-### 13.1. Gắn glossary với lifecycle
- 
-Một từ như Release có thể được dùng trong CLI, changelog và deployment record. Định nghĩa cần thống nhất với release process thực tế.
- 
-## 14. Nhóm thuật ngữ cho API và data
-     
-Glossary của API/data nên làm rõ các vai trò và schema.
- 
-| Term | Định nghĩa |
+| Repository | Version-controlled storage of source and change history |
+| Project | Product or build unit with configuration and source |
+| Workspace | Working space containing projects or modules |
+| Module | Structural unit with an interface and dependencies |
+| Package | Versioned distribution unit |
+| Manifest | File describing project/package metadata and configuration |
+| Lockfile | File recording exact dependency resolution |
+| Dependency | Component a project needs to build or run |
+| Artifact | Output generated and suitable for storage/distribution |
+| Release | Published product version |
+| Deployment | Process delivering artifacts/configuration to a target environment |
+| Environment | Resource, configuration, and policy context at runtime |
+| Migration | Process transitioning source, schema, or state to a new version |
+| Deprecation | Status announcing an API/feature will cease to be supported |
+
+### 13.1. Tie glossary to lifecycle
+
+A word like Release can appear in the CLI, changelog, and deployment records. Its definition must match the actual release process.
+
+## 14. Terminology group for API and data
+
+An API/data glossary should clarify roles and schemas.
+
+| Term | Definition |
 |---|---|
-| Provider | Thành phần cung cấp API, event hoặc capability |
-| Consumer | Thành phần sử dụng interface do provider cung cấp |
-| Contract | Thỏa thuận về cấu trúc và behavior tại ranh giới |
-| Schema | Mô tả cấu trúc, kiểu và constraint của dữ liệu |
-| Serialization | Chuyển object/model thành representation truyền hoặc lưu |
-| Deserialization | Khôi phục object/model từ representation |
-| Versioning | Gắn version và quản lý tiến hóa interface hoặc data |
-| Compatibility | Khả năng các phiên bản tiếp tục tương tác theo contract |
-| Idempotency | Tính chất thực hiện lặp operation không tạo thêm side effect ngoài semantics đã định |
-| Pagination | Chia tập kết quả lớn thành các phần có giới hạn |
-| Cursor | Token hoặc giá trị dùng để tiếp tục đọc từ vị trí trong tập kết quả |
- 
-### 14.1. Không định nghĩa quá chung
- 
-Ví dụ, "Schema là cấu trúc dữ liệu" chưa đủ để phân biệt schema với model hoặc class. Nêu rõ schema mô tả shape, type, required fields và constraints.
- 
-## 15. Nhóm thuật ngữ cho security và governance
-     
-Các thuật ngữ bảo mật cần chính xác vì nhầm lẫn có thể dẫn đến cấu hình sai.
- 
-| Term | Định nghĩa |
+| Provider | Component providing an API, event, or capability |
+| Consumer | Component using an interface provided by a provider |
+| Contract | Agreement on structure and behavior at a boundary |
+| Schema | Description of data structure, types, and constraints |
+| Serialization | Converting an object/model into a representation for transmission or storage |
+| Deserialization | Restoring an object/model from a representation |
+| Versioning | Assigning versions and managing interface or data evolution |
+| Compatibility | Ability of versions to continue interacting per contract |
+| Idempotency | Property that repeating an operation causes no extra side effects beyond defined semantics |
+| Pagination | Splitting a large result set into bounded chunks |
+| Cursor | Token or value used to continue reading from a position in a result set |
+
+### 14.1. Do not define too generically
+
+For example, "Schema is a data structure" does not distinguish a schema from a model or class. State clearly that a schema describes shape, types, required fields, and constraints.
+
+## 15. Terminology group for security and governance
+
+Security terms require precision because confusion can lead to misconfiguration.
+
+| Term | Definition |
 |---|---|
-| Authentication | Xác minh danh tính của caller |
-| Authorization | Quyết định caller được phép thực hiện hành động nào |
-| Capability | Quyền hoặc năng lực cụ thể được cấp cho thành phần |
-| Least Privilege | Nguyên tắc chỉ cấp quyền tối thiểu cần thiết |
-| Sandbox | Môi trường cô lập giới hạn tài nguyên và quyền |
-| Secret | Dữ liệu xác thực hoặc thông tin nhạy cảm cần bảo vệ |
-| Policy | Tập quy tắc quyết định hành vi được phép |
-| Audit Trail | Lịch sử ghi nhận hành động và actor |
-| Resource Limit | Giới hạn tài nguyên mà tác vụ được phép sử dụng |
-| Threat Model | Mô tả asset, attacker, capability và rủi ro cần xử lý |
-| Supply Chain | Chuỗi nguồn, dependency, build và phân phối artifact |
-| Provenance | Metadata cho biết artifact được tạo từ source và quy trình nào |
- 
-### 15.1. Authentication và authorization
- 
-Đây là cặp thuật ngữ đặc biệt dễ nhầm. Xác minh danh tính thành công không có nghĩa caller được phép truy cập mọi resource.
- 
-### 15.2. Policy và configuration
- 
-Configuration cung cấp giá trị để hệ thống hoạt động. Policy quy định hành vi hoặc trạng thái được phép. Một config value có thể bị policy giới hạn.
- 
-## 16. Thêm ví dụ và quan hệ giữa các thuật ngữ
-     
-Một glossary dễ học nên liên kết khái niệm thành nhóm.
- 
-Ví dụ quan hệ compiler:
- 
+| Authentication | Verifying the identity of a caller |
+| Authorization | Deciding which actions a caller is permitted to perform |
+| Capability | Specific permission or power granted to a component |
+| Least Privilege | Principle of granting only the minimum required permissions |
+| Sandbox | Isolated environment limiting resources and permissions |
+| Secret | Authentication credential or sensitive data requiring protection |
+| Policy | Set of rules determining permitted behavior |
+| Audit Trail | History recording actions and actors |
+| Resource Limit | Cap on resources a task is allowed to consume |
+| Threat Model | Description of assets, attackers, capabilities, and risks to address |
+| Supply Chain | Chain of sources, dependencies, builds, and artifact distribution |
+| Provenance | Metadata indicating which source and process produced an artifact |
+
+### 15.1. Authentication and authorization
+
+This pair is especially easy to confuse. Successfully verifying identity does not mean the caller is permitted to access every resource.
+
+### 15.2. Policy and configuration
+
+Configuration supplies values for the system to operate. Policy governs permitted behavior or state. A config value may be constrained by a policy.
+
+## 16. Adding examples and relationships between terms
+
+An easy-to-learn glossary should link concepts into groups.
+
+Compiler relationship example:
+
 ~~~mermaid
 flowchart TD
     S[Source] --> L[Lexer]
@@ -566,37 +566,37 @@ flowchart TD
     I --> B[Backend]
     B --> R[Artifact]
 ~~~
- 
-Một số quan hệ:
- 
-- Lexer tạo Token.
-- Parser tiêu thụ Token và tạo Parse Tree/AST.
-- Semantic Analysis kiểm tra AST.
-- IR biểu diễn kết quả trung gian.
-- Backend sinh Artifact.
- 
+
+Some relationships:
+
+- Lexer produces Token.
+- Parser consumes Token and produces Parse Tree/AST.
+- Semantic Analysis checks AST.
+- IR represents intermediate results.
+- Backend generates Artifact.
+
 ### 16.1. Related terms
- 
-Liên kết nên có hướng hoặc lý do:
- 
-- See also: khái niệm liên quan.
-- Broader term: khái niệm tổng quát hơn.
-- Narrower term: khái niệm cụ thể hơn.
-- Synonym: cách gọi tương đương.
-- Antonym/contrast: khái niệm đối lập hoặc cần phân biệt.
- 
+
+Links should indicate direction or rationale:
+
+- See also: related concept.
+- Broader term: more general concept.
+- Narrower term: more specific concept.
+- Synonym: equivalent designation.
+- Antonym/contrast: opposite concept or one needing distinction.
+
 ### 16.2. Cross-reference
- 
-Từ một entry Parser, người đọc nên có thể đi tới Lexer, AST, Grammar và Diagnostic. Điều này tạo mạng tri thức thay vì danh sách từ rời rạc.
- 
-## 17. Chọn định dạng và tổ chức file glossary
-     
-Glossary có thể lưu dưới nhiều định dạng.
- 
+
+From a Parser entry, readers should be able to navigate to Lexer, AST, Grammar, and Diagnostic. This builds a knowledge network instead of an isolated word list.
+
+## 17. Choosing format and organizing glossary files
+
+A glossary can be stored in multiple formats.
+
 ### 17.1. Markdown
- 
-Markdown dễ review trong Git, dễ đọc và phù hợp dự án nhỏ hoặc vừa.
- 
+
+Markdown is easy to review in Git, easy to read, and suitable for small or medium projects.
+
 ~~~text
 docs/
     glossary/
@@ -607,304 +607,304 @@ docs/
         api-data.md
         security.md
 ~~~
- 
-### 17.2. Một file YAML/JSON có schema
- 
-Định dạng có cấu trúc phù hợp khi cần sinh website, search index hoặc kiểm tra duplicate tự động.
- 
-### 17.3. Database terminology
- 
-Tổ chức lớn có thể dùng terminology management system để quản lý owner, approval, localization và version.
- 
-### 17.4. Một file hay nhiều file?
- 
-Một file duy nhất dễ tìm khi glossary nhỏ. Khi số entry lớn, chia theo domain nhưng cần index tổng hợp và search.
- 
-### 17.5. Stable ID
- 
-Nếu entry được tham chiếu từ API docs hoặc UI, có thể cấp ID ổn định để rename term không làm hỏng link.
- 
+
+### 17.2. Single YAML/JSON file with schema
+
+Structured formats work well when generating websites, search indices, or automated duplicate checks.
+
+### 17.3. Terminology database
+
+Large organizations can use a terminology management system to manage owners, approvals, localization, and versions.
+
+### 17.4. One file or multiple files?
+
+A single file is easy to search when the glossary is small. As entry counts grow, split by domain while keeping a unified index and search.
+
+### 17.5. Stable IDs
+
+If entries are referenced from API docs or UI, assign stable IDs so renaming a term does not break links.
+
 ### 17.6. Source of truth
- 
-Chỉ định một nơi authoritative. Không duy trì cùng định nghĩa ở nhiều file không có quy trình đồng bộ.
- 
-## 18. Quy trình xây dựng glossary cho dự án
-     
-Một quy trình thực tế:
- 
-1. Xác định audience và phạm vi.
-2. Thu thập candidate terms từ grammar, source, docs và domain experts.
-3. Chuẩn hóa tên và nhóm theo domain.
-4. Phát hiện synonym, duplicate và thuật ngữ dễ nhầm.
-5. Viết definition ngắn, rõ và có context.
-6. Thêm example và related terms.
-7. Gắn owner, status và version khi cần.
-8. Review với domain expert và API owner.
-9. Publish vào docs hoặc terminology registry.
-10. Tích hợp kiểm tra consistency vào CI.
-11. Cập nhật glossary khi API, grammar hoặc domain thay đổi.
- 
-### 18.1. Tạo candidate list
- 
-Bắt đầu bằng danh sách rộng, nhưng chưa coi mọi mục là approved. Có thể gắn status candidate.
- 
-### 18.2. Nhóm và deduplicate
- 
-Tìm các entry có nghĩa giống nhau hoặc khác nhau chỉ ở spelling. Quyết định canonical term.
- 
-### 18.3. Viết definition
- 
-Dùng cùng một template và giữ mỗi định nghĩa tập trung vào một khái niệm.
- 
-### 18.4. Review domain
- 
-Domain expert xác nhận nghĩa nghiệp vụ; compiler/API owner xác nhận semantics kỹ thuật.
- 
-### 18.5. Approve và publish
- 
-Sau review, đánh dấu approved và đưa vào index/search. Entry chưa rõ nên giữ draft thay vì công bố như chuẩn.
- 
-## 19. Quản lý synonym, deprecated term và naming conflict
-     
-Ngôn ngữ dự án thay đổi. Một khái niệm có thể đổi tên, hoặc hai team dùng cùng từ với nghĩa khác nhau.
- 
+
+Designate a single authoritative location. Do not maintain the same definition across multiple files without a synchronization process.
+
+## 18. Process for building a project glossary
+
+A practical workflow:
+
+1. Determine audience and scope.
+2. Collect candidate terms from grammar, source, docs, and domain experts.
+3. Standardize names and group by domain.
+4. Detect synonyms, duplicates, and easily confused terms.
+5. Write short, clear definitions with context.
+6. Add examples and related terms.
+7. Attach owner, status, and version as needed.
+8. Review with domain experts and API owners.
+9. Publish to docs or a terminology registry.
+10. Integrate consistency checks into CI.
+11. Update the glossary when APIs, grammar, or domain change.
+
+### 18.1. Create candidate list
+
+Start with a broad list, without treating every item as approved yet. Mark them with status candidate.
+
+### 18.2. Group and deduplicate
+
+Find entries with identical meanings or differing only in spelling. Decide the canonical term.
+
+### 18.3. Write definitions
+
+Use a uniform template and keep each definition focused on a single concept.
+
+### 18.4. Domain review
+
+Domain experts confirm business meaning; compiler/API owners confirm technical semantics.
+
+### 18.5. Approve and publish
+
+After review, mark approved and add to index/search. Unclear entries should remain draft rather than being published as canonical.
+
+## 19. Managing synonyms, deprecated terms, and naming conflicts
+
+Project language evolves. A concept may be renamed, or two teams may use the same word with different meanings.
+
 ### 19.1. Canonical term
- 
-Chọn một tên chuẩn dùng trong tài liệu, API và giao tiếp chính thức.
- 
-### 19.2. Synonym
- 
-Ghi các từ đồng nghĩa để tìm kiếm. Nếu synonym không được khuyến nghị trong nội dung mới, đánh dấu discouraged.
- 
-### 19.3. Deprecated term
- 
-Nếu từ cũ đã bị thay thế, giữ entry với thông tin:
- 
-- Tên cũ.
-- Trạng thái deprecated.
-- Tên thay thế.
-- Phiên bản hoặc thời điểm thay đổi.
-- Link migration.
- 
-### 19.4. Ambiguous term
- 
-Nếu một từ có hai nghĩa, có thể tạo hai entry có context riêng hoặc chọn tên cụ thể hơn.
- 
-### 19.5. Naming conflict
- 
-Nếu hai module dùng cùng tên cho hai khái niệm khác nhau, cần namespace hoặc qualifier để tránh nhập nhằng.
- 
+
+Select a single standard name used across documentation, APIs, and official communication.
+
+### 19.2. Synonyms
+
+Record synonyms for searchability. If a synonym is not recommended in new content, mark it discouraged.
+
+### 19.3. Deprecated terms
+
+If an old word has been replaced, keep the entry with:
+
+- Old name.
+- Deprecated status.
+- Replacement name.
+- Version or date of change.
+- Migration link.
+
+### 19.4. Ambiguous terms
+
+If one word has two meanings, either create two entries with separate contexts or pick more specific names.
+
+### 19.5. Naming conflicts
+
+If two modules use the same name for two different concepts, add namespaces or qualifiers to avoid ambiguity.
+
 ### 19.6. Do not silently redefine
- 
-Không đổi nghĩa entry cũ mà không ghi version/history. Một từ có thể đã được dùng trong source, docs và API.
- 
-## 20. Versioning và lịch sử glossary
-     
-Glossary nên theo dõi sự thay đổi của thuật ngữ.
- 
+
+Do not change the meaning of an existing entry without recording version/history. A word may already be in use across source, docs, and APIs.
+
+## 20. Versioning and glossary history
+
+A glossary should track how terminology changes over time.
+
 ### 20.1. Version metadata
- 
-Có thể ghi introducedIn, deprecatedIn và removedIn. Điều này hữu ích khi nghĩa gắn với language version hoặc API version.
- 
+
+Fields like introducedIn, deprecatedIn, and removedIn can be recorded. This helps when meanings are tied to a language version or API version.
+
 ### 20.2. Change history
- 
-Git history có thể lưu ai thay đổi định nghĩa và lý do. Với glossary lớn, có thể ghi changelog terminology.
- 
+
+Git history records who changed a definition and why. For large glossaries, maintain a terminology changelog.
+
 ### 20.3. Compatibility
- 
-Nếu thuật ngữ đổi tên nhưng API vẫn giữ tên cũ, glossary cần phân biệt preferred term với public identifier hiện hành.
- 
+
+If a term is renamed while the API still keeps the old name, the glossary must distinguish the preferred term from the current public identifier.
+
 ### 20.4. Translation history
- 
-Khi thay bản dịch, cần giữ alias để search và giúp người đọc tài liệu cũ.
- 
+
+When changing a translation, keep aliases for search and to help readers of older docs.
+
 ### 20.5. Review cadence
- 
-Glossary có thể được review định kỳ hoặc theo trigger như language release, API change, onboarding feedback và domain model revision.
- 
-## 21. Tích hợp glossary vào tài liệu và công cụ
-     
-Glossary có ích nhất khi người dùng có thể truy cập ngay nơi họ gặp thuật ngữ.
- 
+
+The glossary can be reviewed periodically or triggered by language releases, API changes, onboarding feedback, and domain model revisions.
+
+## 21. Integrating the glossary into docs and tooling
+
+A glossary is most useful when users can access it right where they encounter a term.
+
 ### 21.1. API reference
- 
-Các trang API có thể liên kết tới glossary cho type hoặc concept phức tạp.
- 
+
+API pages can link to the glossary for complex types or concepts.
+
 ### 21.2. Diagnostics
- 
-Diagnostic có thể liên kết tới thuật ngữ hoặc concept guide liên quan, nhưng error message vẫn cần tự hiểu được.
- 
+
+Diagnostics can link to relevant glossary entries or concept guides, though error messages must still be self-explanatory.
+
 ### 21.3. IDE hover
- 
-Language server có thể cung cấp hover documentation cho keyword, built-in function hoặc type. Nội dung glossary có thể là nguồn giải thích.
- 
+
+A language server can provide hover documentation for keywords, built-in functions, or types. Glossary content can serve as the explanation source.
+
 ### 21.4. Search
- 
-Search nên index preferred term, synonym, acronym và context. Người dùng tìm từ cũ vẫn được đưa tới entry chuẩn.
- 
+
+Search should index preferred terms, synonyms, acronyms, and context. Users searching for an old term still land on the canonical entry.
+
 ### 21.5. Onboarding
- 
-Dùng glossary trong training và tutorial để người học có một vocabulary chung.
- 
+
+Use the glossary in training and tutorials so learners share a common vocabulary.
+
 ### 21.6. Localization
- 
-UI và docs đa ngôn ngữ nên dùng cùng terminology database hoặc glossary đã được phê duyệt.
- 
-## 22. Kiểm tra chất lượng glossary
-     
-Có thể kiểm tra tự động và thủ công.
- 
-Các kiểm tra tự động:
- 
-- Term trùng nhau.
-- Entry thiếu definition.
-- Link hỏng.
-- Related term không tồn tại.
-- Synonym trỏ tới canonical term hợp lệ.
-- Status hoặc version sai schema.
-- Cách viết không theo convention.
-- Example code block không hợp lệ nếu có thể chạy.
- 
+
+UI and multilingual docs should use the same approved terminology database or glossary.
+
+## 22. Glossary quality checks
+
+Both automated and manual checks can be performed.
+
+Automated checks:
+
+- Duplicate terms.
+- Entries missing definitions.
+- Broken links.
+- Non-existent related terms.
+- Synonyms pointing to valid canonical terms.
+- Status or version violating schema.
+- Non-standard spelling.
+- Invalid example code blocks if executable.
+
 ### 22.1. Duplicate detection
- 
-So sánh normalized term để tìm khác biệt casing hoặc dấu nối. Không tự động gộp nếu hai entry có context khác.
- 
+
+Compare normalized terms to catch casing or hyphenation differences. Do not auto-merge if two entries have different contexts.
+
 ### 22.2. Cross-reference validation
- 
-Nếu entry A liên kết tới B, B phải tồn tại hoặc link external được đánh dấu rõ.
- 
+
+If entry A links to B, B must exist or external links must be clearly marked.
+
 ### 22.3. Definition review
- 
-Con người cần kiểm tra định nghĩa có chính xác, phân biệt được khái niệm và không vòng tròn hay không.
- 
+
+Humans must verify that definitions are accurate, distinguish the concept, and are non-circular.
+
 ### 22.4. Example validation
- 
-Ví dụ source/API nên được kiểm tra theo phiên bản tool tương ứng nếu có thể.
- 
+
+Source/API examples should be checked against the corresponding tool version when possible.
+
 ### 22.5. Terminology lint
- 
-Docs lint có thể cảnh báo khi tài liệu dùng discouraged term hoặc spelling không chuẩn. Cần tránh cảnh báo sai trong code identifier hoặc trích dẫn.
- 
+
+Docs lint can warn when documentation uses discouraged terms or non-standard spelling. Avoid false positives inside code identifiers or quotes.
+
 ### 22.6. Review status
- 
-Draft, in-review, approved và deprecated cần semantics rõ. Không coi mọi entry đã commit là approved.
- 
-## 23. Governance và ownership
-     
-Glossary cần người chịu trách nhiệm.
- 
+
+Draft, in-review, approved, and deprecated need clear semantics. Do not treat every committed entry as approved.
+
+## 23. Governance and ownership
+
+A glossary needs accountable owners.
+
 ### 23.1. Glossary owner
- 
-Owner duy trì cấu trúc, quy tắc và quy trình review.
- 
+
+The owner maintains structure, rules, and the review process.
+
 ### 23.2. Domain owner
- 
-Domain expert xác nhận ý nghĩa nghiệp vụ.
- 
+
+Domain experts confirm business meaning.
+
 ### 23.3. API owner
- 
-API owner xác nhận tên public type, method, field và behavior.
- 
+
+API owners confirm public type, method, field, and behavior names.
+
 ### 23.4. Technical writer
- 
-Technical writer giúp định nghĩa dễ hiểu, nhất quán và phù hợp audience.
- 
+
+Technical writers keep definitions clear, consistent, and audience-appropriate.
+
 ### 23.5. Contribution process
- 
-Contributor có thể đề xuất entry hoặc thay đổi qua pull request. Review cần kiểm tra trùng lặp, context và related terms.
- 
+
+Contributors can propose entries or changes via pull requests. Reviews should check duplicates, context, and related terms.
+
 ### 23.6. Dispute resolution
- 
-Khi hai team bất đồng, owner cần xác định domain authority và ghi decision. Không để hai định nghĩa mâu thuẫn cùng ở trạng thái approved.
- 
-## 24. Ví dụ glossary cho một DSL platform
-     
-Bảng sau minh họa một phần glossary thực hành:
- 
-| Thuật ngữ | Định nghĩa | Liên quan |
+
+When two teams disagree, the owner identifies the domain authority and records the decision. Never leave two conflicting definitions both in approved status.
+
+## 24. Example glossary for a DSL platform
+
+The following table illustrates part of a practice glossary:
+
+| Term | Definition | Related |
 |---|---|---|
-| DSL | Ngôn ngữ được thiết kế cho một domain hoặc nhóm tác vụ cụ thể | Grammar, Language |
-| Grammar | Tập quy tắc mô tả cấu trúc source hợp lệ | Parser, Syntax |
-| Lexer | Thành phần chuyển ký tự thành token | Token, Parser |
-| Parser | Thành phần xây parse tree hoặc AST từ token | Grammar, AST |
-| AST | Cấu trúc cây trừu tượng biểu diễn source sau parsing | Parser, IR |
-| Semantic Analysis | Giai đoạn kiểm tra ý nghĩa, tên và kiểu | Type Checking, Resolver |
-| IR | Biểu diễn trung gian cho compiler pass hoặc backend | AST, Backend |
-| Backend | Thành phần sinh output cho một target | IR, Artifact |
-| Project | Đơn vị phát triển/build có manifest và source | Workspace, Module |
-| Workspace | Phạm vi làm việc chứa một hoặc nhiều project/module | Project, Repository |
-| Module | Đơn vị cấu trúc có declaration và interface | Import, Package |
-| Package | Đơn vị phân phối có version và dependency metadata | Module, Registry |
-| Manifest | File mô tả metadata và cấu hình project/package | Lockfile, Project |
-| Lockfile | File ghi dependency graph đã resolve chính xác | Dependency, Manifest |
-| Target | Nền tảng hoặc dạng output mà compiler hướng tới | Backend, Artifact |
-| Artifact | Đầu ra có thể lưu trữ hoặc phân phối được tạo từ build/compile | Release, Target |
-| Runtime | Thành phần thực thi chương trình DSL hoặc cung cấp host services | Evaluation, Host Function |
-| Extension | Thành phần bổ sung năng lực qua extension point đã công bố | Plugin, Capability |
-| Plugin | Gói extension được nạp vào host theo một API contract | Extension API, Registry |
-| Capability | Quyền hoặc năng lực cụ thể được cấp cho thành phần | Authorization, Sandbox |
-| Provider | Thành phần cung cấp API hoặc event | Consumer, Contract |
-| Consumer | Thành phần sử dụng interface do provider cung cấp | Provider, Contract |
-| Contract | Thỏa thuận về cấu trúc và behavior tại ranh giới | Schema, Compatibility |
-| Environment | Ngữ cảnh tài nguyên, cấu hình và policy khi chạy | Deployment, Target |
-| Deployment | Quá trình đưa artifact hoặc cấu hình tới environment | Release, Rollback |
-| Diagnostic | Thông báo có cấu trúc về lỗi, warning hoặc thông tin | Error, Source Range |
-| Resource Limit | Ràng buộc mức tài nguyên một tác vụ được phép tiêu thụ | Quota, Timeout |
-| Sandbox | Môi trường cô lập giới hạn quyền và tài nguyên | Capability, Isolation |
- 
-Đây là glossary khởi đầu, không phải từ điển đầy đủ cho mọi DSL. Mỗi dự án cần điều chỉnh định nghĩa theo grammar, API và domain thực tế.
- 
-## 25. Ví dụ entry chi tiết
-     
-Một entry đầy đủ có thể trình bày như sau:
- 
+| DSL | Language designed for a specific domain or set of tasks | Grammar, Language |
+| Grammar | Set of rules describing valid source structure | Parser, Syntax |
+| Lexer | Component converting characters into tokens | Token, Parser |
+| Parser | Component building a parse tree or AST from tokens | Grammar, AST |
+| AST | Abstract tree structure representing source after parsing | Parser, IR |
+| Semantic Analysis | Phase checking meaning, names, and types | Type Checking, Resolver |
+| IR | Intermediate representation for compiler passes or backends | AST, Backend |
+| Backend | Component generating output for a target | IR, Artifact |
+| Project | Development/build unit with manifest and source | Workspace, Module |
+| Workspace | Working scope containing one or more projects/modules | Project, Repository |
+| Module | Structural unit with declarations and an interface | Import, Package |
+| Package | Distribution unit with version and dependency metadata | Module, Registry |
+| Manifest | File describing project/package metadata and configuration | Lockfile, Project |
+| Lockfile | File recording the exact resolved dependency graph | Dependency, Manifest |
+| Target | Platform or output format toward which the compiler aims | Backend, Artifact |
+| Artifact | Storable or distributable output produced by build/compile | Release, Target |
+| Runtime | Component executing DSL programs or providing host services | Evaluation, Host Function |
+| Extension | Component adding capabilities via published extension points | Plugin, Capability |
+| Plugin | Extension package loaded into a host under an API contract | Extension API, Registry |
+| Capability | Specific permission or power granted to a component | Authorization, Sandbox |
+| Provider | Component providing an API or event | Consumer, Contract |
+| Consumer | Component using an interface provided by a provider | Provider, Contract |
+| Contract | Agreement on structure and behavior at a boundary | Schema, Compatibility |
+| Environment | Resource, configuration, and policy context at runtime | Deployment, Target |
+| Deployment | Process delivering artifacts or configuration to an environment | Release, Rollback |
+| Diagnostic | Structured notification of an error, warning, or info | Error, Source Range |
+| Resource Limit | Constraint on resources a task is allowed to consume | Quota, Timeout |
+| Sandbox | Isolated environment limiting permissions and resources | Capability, Isolation |
+
+This is a starter glossary, not a complete dictionary for every DSL. Each project needs to tailor definitions to its actual grammar, APIs, and domain.
+
+## 25. Detailed entry examples
+
+A complete entry can be formatted as follows:
+
 ### Parser
- 
+
 **Preferred term:** Parser
- 
-**Tiếng Việt:** Bộ phân tích cú pháp
- 
+
+**Vietnamese:** Bộ phân tích cú pháp
+
 **Context:** Compiler / Language implementation
- 
-**Definition:** Thành phần nhận token từ lexer và áp dụng grammar để xây dựng parse tree hoặc AST. Parser chịu trách nhiệm xác định cấu trúc cú pháp của source; việc tên có tồn tại hay kiểu dữ liệu có phù hợp thường thuộc semantic analysis.
- 
-**Synonyms:** Syntax parser (mô tả), parser component.
- 
+
+**Definition:** Component that receives tokens from the lexer and applies the grammar to construct a parse tree or AST. The parser is responsible for determining syntactic structure of the source; whether names exist or data types match typically belongs to semantic analysis.
+
+**Synonyms:** Syntax parser (descriptive), parser component.
+
 **Related terms:** Lexer, Token, Grammar, Parse Tree, AST, Semantic Analysis.
- 
+
 **Example:**
- 
+
 ~~~text
 let replicas = 3
 ~~~
- 
-Parser nhận diện đây là một variable declaration với identifier replicas và integer literal 3.
- 
-**Do not confuse with:** Compiler. Parser là một phase hoặc thành phần của compiler, không phải toàn bộ compiler pipeline.
- 
+
+The parser recognizes this as a variable declaration with identifier replicas and integer literal 3.
+
+**Do not confuse with:** Compiler. A parser is a phase or component of a compiler, not the entire compiler pipeline.
+
 ### Artifact
- 
+
 **Preferred term:** Artifact
- 
-**Tiếng Việt:** Tạo phẩm build / artifact
- 
+
+**Vietnamese:** Tạo phẩm build / artifact
+
 **Context:** Build and release
- 
-**Definition:** Đầu ra được tạo từ source, configuration và dependency bởi một quá trình build, compile hoặc package, có thể được lưu trữ, phân phối hoặc triển khai.
- 
+
+**Definition:** Output produced from source, configuration, and dependencies by a build, compile, or packaging process that can be stored, distributed, or deployed.
+
 **Related terms:** Build, Package, Release, Deployment, Provenance.
- 
-**Example:** JAR, WebAssembly module, container image hoặc generated manifest bundle.
- 
-**Do not confuse with:** Log hoặc temporary file. Những file này có thể xuất hiện trong build nhưng không nhất thiết là artifact phát hành.
- 
-## 26. Template để thêm entry mới
-     
-Có thể dùng template Markdown:
- 
+
+**Example:** JAR, WebAssembly module, container image, or generated manifest bundle.
+
+**Do not confuse with:** Log or temporary file. These files may appear during a build but are not necessarily release artifacts.
+
+## 26. Template for adding new entries
+
+A Markdown template can be used:
+
 ~~~markdown
 ### Term name
- 
+
 - **Preferred term:**
 - **Definition:**
 - **Context:**
@@ -918,111 +918,111 @@ Có thể dùng template Markdown:
 - **Introduced in:**
 - **References:**
 ~~~
- 
-Hoặc template YAML có schema để tooling đọc. Dù chọn format nào, cần tránh trường không có semantics rõ hoặc bị dùng khác nhau giữa entry.
- 
-## 27. Những lỗi thường gặp khi viết glossary
-     
-| Lỗi | Hệ quả | Cách xử lý |
+
+Or a YAML template with a schema for tooling to read. Whichever format is chosen, avoid fields without clear semantics or used inconsistently across entries.
+
+## 27. Common mistakes when writing a glossary
+
+| Mistake | Consequence | How to handle |
 |---|---|---|
-| Định nghĩa vòng tròn | Người đọc không hiểu thêm điều gì | Bắt đầu bằng lớp khái niệm và điểm phân biệt |
-| Dùng một từ cho nhiều nghĩa | Tài liệu và API nhập nhằng | Ghi context hoặc chọn tên cụ thể |
-| Không có preferred term | Team tiếp tục dùng nhiều biến thể | Chọn tên chuẩn và lưu synonym |
-| Dịch thuật ngữ thiếu nhất quán | Docs song ngữ khó đối chiếu | Dùng terminology mapping đã review |
-| Đưa mọi identifier vào glossary | Danh sách quá dài, khó tìm | Chọn public/domain terms có giá trị |
-| Không có ví dụ | Định nghĩa khó áp dụng | Thêm source/API/workflow example |
-| Nhầm glossary với tutorial | Entry quá dài và khó tra cứu | Giữ definition ngắn, liên kết guide |
-| Không ghi context | Từ đa nghĩa bị hiểu sai | Ghi domain hoặc component |
-| Không phân biệt deprecated term | Người dùng tiếp tục dùng tên cũ | Gắn trạng thái và replacement |
-| Không có owner | Entry mâu thuẫn không được giải quyết | Gán domain/API owner |
-| Cập nhật một tài liệu nhưng quên tài liệu khác | Terminology drift | Tích hợp glossary lint và docs review |
-| Không version hóa | Nghĩa cũ bị thay đổi âm thầm | Ghi introduced/deprecated version |
-| Related link không được kiểm tra | Điều hướng bị hỏng | Validate cross-reference trong CI |
-| Ví dụ không chạy | Người đọc học cách dùng sai | Test example với tool version phù hợp |
-| Dùng acronym không giải thích | Người mới khó hiểu | Có full form và definition |
- 
-## 28. Quy trình thực hành: tạo glossary cho một DSL project
-     
-Một bài thực hành có thể triển khai theo từng bước:
- 
-1. **Chọn phạm vi:** xác định glossary bao phủ language, compiler, project lifecycle, API hay toàn platform.
-2. **Xác định audience:** developer, người viết DSL, plugin author, operator và người học.
-3. **Thu thập candidate:** lấy thuật ngữ từ grammar, source, API docs, manifest và domain expert.
-4. **Phân nhóm:** language, compiler, project, runtime, API/data và security.
-5. **Chuẩn hóa:** chọn preferred term, spelling, capitalization và bản dịch.
-6. **Viết definition:** mô tả ngắn, đúng semantics và nêu điểm phân biệt.
-7. **Thêm example:** dùng source, API hoặc workflow thực tế.
-8. **Liên kết:** thêm synonym, related terms và tài liệu chi tiết.
-9. **Review:** domain expert và API owner xác nhận.
-10. **Publish:** đặt glossary trong docs với navigation và search.
-11. **Validate:** chạy duplicate check, link check và terminology lint.
-12. **Maintain:** cập nhật khi grammar, API hoặc domain model thay đổi.
- 
+| Circular definition | Reader learns nothing new | Start with concept class and distinguishing point |
+| Using one word for multiple meanings | Docs and APIs become ambiguous | Specify context or pick a concrete name |
+| No preferred term | Team keeps using multiple variants | Choose canonical name and record synonyms |
+| Inconsistent term translation | Bilingual docs hard to align | Use a reviewed terminology mapping |
+| Putting every identifier in the glossary | List too long, hard to search | Select valuable public/domain terms |
+| No examples | Definitions hard to apply | Add source/API/workflow examples |
+| Confusing glossary with tutorial | Entries too long and hard to look up | Keep definitions short, link to guides |
+| Omitting context | Polysemous words misunderstood | Record domain or component |
+| Not marking deprecated terms | Users keep using old names | Attach status and replacement |
+| No owner | Conflicting entries go unresolved | Assign domain/API owner |
+| Updating one doc but forgetting others | Terminology drift | Integrate glossary lint and doc reviews |
+| No versioning | Old meanings silently altered | Record introduced/deprecated versions |
+| Unchecked related links | Broken navigation | Validate cross-references in CI |
+| Non-runnable examples | Readers learn incorrect usage | Test examples against matching tool version |
+| Unexplained acronyms | Hard for newcomers | Include full form and definition |
+
+## 28. Practice workflow: creating a glossary for a DSL project
+
+A practice exercise can be carried out step by step:
+
+1. **Choose scope:** determine whether the glossary covers the language, compiler, project lifecycle, APIs, or entire platform.
+2. **Identify audience:** developers, DSL writers, plugin authors, operators, and learners.
+3. **Collect candidates:** gather terms from grammar, source, API docs, manifests, and domain experts.
+4. **Categorize:** language, compiler, project, runtime, API/data, and security.
+5. **Standardize:** pick preferred terms, spelling, capitalization, and translations.
+6. **Write definitions:** keep descriptions concise, semantically accurate, and highlight distinctions.
+7. **Add examples:** use realistic source, API, or workflow examples.
+8. **Link:** add synonyms, related terms, and detailed docs.
+9. **Review:** confirm with domain experts and API owners.
+10. **Publish:** place glossary in docs with navigation and search.
+11. **Validate:** run duplicate checks, link checks, and terminology lint.
+12. **Maintain:** update when grammar, APIs, or domain models change.
+
 ### 28.1. Deliverables
- 
-Kết quả thực hành có thể gồm:
- 
-- Một trang glossary index.
-- Các entry theo nhóm domain.
-- Quy tắc naming và preferred terminology.
-- Danh sách acronym.
-- Template thêm entry.
-- Owner và review status.
-- CI check cho duplicate/link/format.
- 
+
+Practice deliverables may include:
+
+- A glossary index page.
+- Entries grouped by domain.
+- Naming rules and preferred terminology.
+- An acronym list.
+- A template for adding entries.
+- Owners and review statuses.
+- CI checks for duplicates/links/format.
+
 ### 28.2. Review session
- 
-Trong buổi review, chọn những cặp dễ nhầm như Project/Workspace, Module/Package và Target/Environment. Yêu cầu người tham gia giải thích bằng một ví dụ source hoặc workflow. Nếu các câu trả lời khác nhau, definition cần được làm rõ.
- 
+
+In a review session, pick easily confused pairs like Project/Workspace, Module/Package, and Target/Environment. Ask participants to explain them using a source or workflow example. If answers diverge, the definitions need clarification.
+
 ### 28.3. Adoption
- 
-Đưa link glossary vào README, contribution guide và API reference. Nhắc contributor cập nhật glossary khi thêm public concept hoặc đổi tên API.
- 
-## 29. Đưa glossary vào quy trình phát triển
-     
-Glossary cần được cập nhật cùng thay đổi sản phẩm.
- 
+
+Link the glossary in README, contribution guides, and API references. Remind contributors to update the glossary when adding public concepts or renaming APIs.
+
+## 29. Integrating the glossary into the development workflow
+
+The glossary needs to stay updated alongside product changes.
+
 ### 29.1. Pull request template
- 
-Có thể thêm câu hỏi: thay đổi này có thêm hoặc đổi thuật ngữ public không? Nếu có, yêu cầu cập nhật glossary.
- 
+
+Add a question: does this change add or rename public terminology? If yes, require updating the glossary.
+
 ### 29.2. Documentation review
- 
-Reviewer kiểm tra từ ngữ mới có khớp preferred term hay không.
- 
+
+Reviewers check whether new wording matches preferred terms.
+
 ### 29.3. API design review
- 
-Khi thêm type, field hoặc command, tra glossary để tránh tạo synonym hoặc naming conflict.
- 
+
+When adding types, fields, or commands, consult the glossary to avoid creating synonyms or naming conflicts.
+
 ### 29.4. Release process
- 
-Release có breaking change về terminology cần migration note hoặc deprecation entry.
- 
+
+Releases with breaking terminology changes need migration notes or deprecation entries.
+
 ### 29.5. Onboarding
- 
-Dùng glossary làm tài liệu tham khảo trong onboarding, nhưng không yêu cầu người mới học thuộc toàn bộ trước khi thực hành.
- 
+
+Use the glossary as a reference during onboarding, without requiring newcomers to memorize everything before practicing.
+
 ### 29.6. Search analytics
- 
-Theo dõi thuật ngữ người dùng tìm nhưng không có kết quả để bổ sung alias hoặc entry.
- 
-## 30. Tiêu chí của một glossary tốt
-     
-Một glossary tốt giúp người đọc hiểu đúng một khái niệm trong đúng ngữ cảnh và tìm được tài liệu liên quan. Nó có preferred term, definition rõ, ví dụ, synonym, owner và quy trình cập nhật. Nó được duy trì như một phần của sản phẩm thay vì tạo một lần rồi bỏ quên.
- 
-Các câu hỏi quan trọng:
- 
-- Phạm vi và audience của glossary đã rõ chưa?
-- Thuật ngữ được chọn từ source, docs và domain usage chưa?
-- Mỗi entry có định nghĩa không vòng tròn và có context không?
-- Preferred term và synonym có được phân biệt không?
-- Các cặp khái niệm dễ nhầm có được giải thích riêng không?
-- Cách viết, capitalization và bản dịch có nhất quán không?
-- Example có phản ánh semantics thật của DSL không?
-- Related terms và cross-reference có hợp lệ không?
-- Entry có status, owner và version khi cần không?
-- Glossary có được tích hợp vào API docs, IDE và onboarding không?
-- CI có kiểm tra duplicate, broken links và terminology drift không?
-- Quy trình deprecation và rename có giữ lịch sử không?
- 
-Viết bảng thuật ngữ là một phần của thiết kế và quản trị tri thức trong dự án DSL. Khi các khái niệm được định nghĩa chính xác, tên gọi được chuẩn hóa và quan hệ giữa chúng được liên kết, nhóm có một vocabulary chung để thiết kế API, viết tài liệu, review code và trao đổi về domain. Glossary được duy trì cùng source và release sẽ tiếp tục hữu ích khi ngôn ngữ, toolchain và cộng đồng người dùng phát triển.
+
+Track terms users search for with no results to add aliases or entries.
+
+## 30. Criteria for a good glossary
+
+A good glossary helps readers understand a concept accurately in the right context and locate related documentation. It has preferred terms, clear definitions, examples, synonyms, owners, and an update process. It is maintained as part of the product rather than created once and forgotten.
+
+Key questions:
+
+- Are glossary scope and audience clear?
+- Were terms selected from source, docs, and domain usage?
+- Does every entry have a non-circular definition and context?
+- Are preferred terms and synonyms distinguished?
+- Are easily confused concept pairs explained separately?
+- Are spelling, capitalization, and translations consistent?
+- Do examples reflect real DSL semantics?
+- Are related terms and cross-references valid?
+- Do entries have status, owner, and version where needed?
+- Is the glossary integrated into API docs, IDE, and onboarding?
+- Does CI check for duplicates, broken links, and terminology drift?
+- Do deprecation and rename workflows preserve history?
+
+Writing a glossary is part of knowledge design and governance in a DSL project. When concepts are precisely defined, names are standardized, and relationships are linked, the team shares a common vocabulary for designing APIs, writing docs, reviewing code, and discussing the domain. A glossary maintained alongside source and releases continues to provide value as the language, toolchain, and user community grow.

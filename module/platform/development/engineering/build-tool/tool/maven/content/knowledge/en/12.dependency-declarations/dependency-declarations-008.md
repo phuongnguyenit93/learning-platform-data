@@ -1,36 +1,36 @@
-# Phụ thuộc có classifier và artifact kiểm thử được đính kèm trong Maven
+# Dependencies with Classifiers and Attached Test Artifacts in Maven
 
-## 1. Vì sao một dependency cần classifier?
+## 1. Why Does a Dependency Need a Classifier?
 
-Trong Apache Maven, một project thông thường tạo artifact chính, chẳng hạn `math-core-1.0.0.jar`. Tuy nhiên, cùng một phiên bản project có thể cần xuất bản **nhiều artifact liên quan**:
+In Apache Maven, a typical project produces a primary artifact, such as `math-core-1.0.0.jar`. However, the same project version may need to publish **multiple related artifacts**:
 
-- JAR chính chứa mã ở `src/main/java`;
-- JAR chứa các lớp và tài nguyên kiểm thử từ `src/test/java`;
-- JAR mã nguồn, JAR Javadoc hoặc một bản đóng gói chuyên biệt cho một mục đích cụ thể.
+- The primary JAR containing code from `src/main/java`;
+- A JAR containing test classes and test resources from `src/test/java`;
+- A sources JAR, a Javadoc JAR, or a specialized package for a specific purpose.
 
-Các artifact phụ được phân biệt bằng **classifier**. Một classifier là nhãn bổ sung vào tọa độ artifact, ví dụ `tests`, `sources` hoặc `javadoc`. Cùng `groupId`, `artifactId` và `version`, classifier cho Maven biết **cần biến thể nào**.
+Secondary artifacts are distinguished by a **classifier**. A classifier is an extra label added to artifact coordinates, such as `tests`, `sources`, or `javadoc`. With the same `groupId`, `artifactId`, and `version`, the classifier tells Maven **which variant is needed**.
 
-Ví dụ một project:
+Example project:
 
 ```text
 groupId:    com.example
 artifactId: math-core
 version:    1.0.0
 
-Artifact chính:
+Primary artifact:
     math-core-1.0.0.jar
 
-Artifact có classifier "tests":
+Artifact with classifier "tests":
     math-core-1.0.0-tests.jar
 ```
 
-Hai file có **cùng project và cùng version**, nhưng **nội dung khác nhau**. Artifact có classifier `tests` không phải bản copy của JAR chính: trong cấu hình `jar:test-jar`, nó thường đóng gói các lớp đã biên dịch từ thư mục test.
+Both files share **the same project and the same version**, yet have **different contents**. An artifact with classifier `tests` is not a copy of the primary JAR: in a `jar:test-jar` configuration, it normally packages compiled classes from the test directory.
 
-**Mục tiêu bài học:** hiểu classifier trong `<dependency>`, tạo **attached test artifact** bằng Maven JAR Plugin, dùng artifact đó từ một module khác, và tránh nhầm lẫn giữa `test-jar` với `scope=test`.
+**Lesson objective:** understand `classifier` in `<dependency>`, create an **attached test artifact** with the Maven JAR Plugin, consume that artifact from another module, and avoid confusing `test-jar` with `scope=test`.
 
-## 2. Classifier, type, extension và scope: bốn điều khác nhau
+## 2. Classifier, Type, Extension, and Scope: Four Different Things
 
-Khai báo dependency thường gặp:
+Common dependency declaration:
 
 ```xml
 <dependency>
@@ -43,26 +43,26 @@ Khai báo dependency thường gặp:
 </dependency>
 ```
 
-Đây chỉ là **một đoạn trong `<dependencies>` của POM sử dụng**, chưa phải file POM hoàn chỉnh.
+This is only a **snippet inside `<dependencies>` of the consuming POM**, not a complete POM file.
 
-| Thành phần | Ý nghĩa trong ví dụ | Không được hiểu nhầm thành |
+| Element | Meaning in Example | Must Not Be Confused With |
 | --- | --- | --- |
-| `groupId` | Nhóm phát hành `com.example` | Java package của mọi lớp trong JAR |
-| `artifactId` | Tên project `math-core` | Tên riêng của artifact kiểm thử |
-| `version` | Phiên bản `1.0.0` | Phiên bản JUnit hoặc Maven |
-| `classifier` | Biến thể `tests` | Một Maven build profile |
-| `type` | `test-jar`: kiểu dependency ánh xạ tới JAR classifier `tests` | Bằng chứng rằng test đã chạy |
-| `scope` | `test`: chỉ có trong classpath phục vụ biên dịch/chạy test của project tiêu thụ | Thông tin về nội dung JAR |
+| `groupId` | Publishing group `com.example` | Java package of every class inside the JAR |
+| `artifactId` | Project name `math-core` | A separate name for the test artifact |
+| `version` | Version `1.0.0` | JUnit or Maven version |
+| `classifier` | Variant `tests` | A Maven build profile |
+| `type` | `test-jar`: dependency type mapped to a `.jar` with classifier `tests` | Proof that tests ran |
+| `scope` | `test`: present only on classpaths for compiling/running the consumer's tests | Information about the JAR's contents |
 
-Cần phân biệt hai câu:
+Two statements must be kept distinct:
 
-- `<type>test-jar</type>` cho Maven biết **artifact phải tìm**; type này được Maven ánh xạ thành file **đuôi `.jar` có classifier `tests`**.
-- `<scope>test</scope>` cho Maven biết **khi nào dependency có trên classpath của project đang dùng nó**. Scope không tạo file `-tests.jar` và cũng không chọn classifier.
+- `<type>test-jar</type>` tells Maven **which artifact to look for**; Maven maps this type to a **`.jar` file with classifier `tests`**.
+- `<scope>test</scope>` tells Maven **when the dependency is on the classpath of the project using it**. Scope neither creates a `-tests.jar` file nor selects a classifier.
 
-Theo cơ chế dependency type của Maven, hai cách sau trỏ tới cùng một biến thể JAR nếu classifier mặc định của test-jar là `tests`:
+Under Maven's dependency type mechanism, the following two forms point to the same JAR variant when the default classifier of `test-jar` is `tests`:
 
 ```xml
-<!-- Cách A: type test-jar suy ra classifier tests -->
+<!-- Approach A: type test-jar implies classifier tests -->
 <dependency>
     <groupId>com.example</groupId>
     <artifactId>math-core</artifactId>
@@ -73,7 +73,7 @@ Theo cơ chế dependency type của Maven, hai cách sau trỏ tới cùng mộ
 ```
 
 ```xml
-<!-- Cách B: JAR thông thường nhưng chỉ rõ classifier -->
+<!-- Approach B: standard JAR with explicit classifier -->
 <dependency>
     <groupId>com.example</groupId>
     <artifactId>math-core</artifactId>
@@ -84,39 +84,39 @@ Theo cơ chế dependency type của Maven, hai cách sau trỏ tới cùng mộ
 </dependency>
 ```
 
-Trong thực tế tài liệu về **attached test JAR** thường ghi cả `<type>test-jar</type>` và `<classifier>tests</classifier>` để ý định được rõ ràng. Nếu publisher cố ý đặt classifier khác, consumer phải khai báo đúng classifier thực tế, không mặc định `tests`.
+In practice, documentation on **attached test JARs** often writes both `<type>test-jar</type>` and `<classifier>tests</classifier>` to make the intent explicit. If the publisher intentionally sets a different classifier, the consumer must declare the actual classifier rather than assuming `tests`.
 
-## 3. Attached test JAR là gì?
+## 3. What Is an Attached Test JAR?
 
-Maven Java project theo quy ước có hai thư mục:
+A Maven Java project has two directories by convention:
 
 ```text
-src/main/java/  -> target/classes/       -> JAR chính
-src/test/java/  -> target/test-classes/  -> test JAR đính kèm nếu cấu hình
+src/main/java/  -> target/classes/       -> primary JAR
+src/test/java/  -> target/test-classes/  -> attached test JAR if configured
 ```
 
-Trong Maven JAR Plugin, goal **`jar:test-jar`** tạo một JAR từ **lớp test đã biên dịch và tài nguyên test**. Theo cấu hình mặc định của goal này:
+In Maven JAR Plugin, the **`jar:test-jar`** goal builds a JAR from **compiled test classes and test resources**. Under this goal's default configuration:
 
-- nguồn đóng gói: `${project.build.testOutputDirectory}`, thường là `target/test-classes`;
+- packaging source: `${project.build.testOutputDirectory}`, normally `target/test-classes`;
 - classifier: `tests`;
-- phase liên kết mặc định: `package`;
-- output nằm trong `${project.build.directory}`, thường là `target`;
-- artifact được **attach** vào Maven project theo mặc định.
+- default lifecycle phase binding: `package`;
+- output resides in `${project.build.directory}`, normally `target`;
+- the artifact is **attached** to the Maven project by default.
 
-*Attach* nghĩa là Maven đăng ký JAR phụ như một artifact bổ sung của **cùng Maven project**. Khi project được `install` hoặc `deploy` hợp lệ, artifact phụ cũng có thể được cài lên kho cục bộ hoặc xuất bản lên repository cùng artifact chính.
+*Attach* means Maven registers the secondary JAR as an additional artifact of **the same Maven project**. When the project is properly `install`ed or `deploy`ed, the secondary artifact can also be installed into the local repository or published to a remote repository alongside the primary artifact.
 
-Ví dụ project `com.example:math-core:1.0.0` sau `mvn package` có thể sinh:
+For example, project `com.example:math-core:1.0.0` after `mvn package` can produce:
 
 ```text
 math-core/target/math-core-1.0.0.jar
 math-core/target/math-core-1.0.0-tests.jar
 ```
 
-File thứ nhất chứa mã ứng dụng; file thứ hai chứa các lớp/tài nguyên test được Maven đóng gói. **Tạo test JAR không đồng nghĩa chạy những bài test bên trong JAR trên project khác**. Nếu muốn thực thi test của dependency, cần cấu hình test runner riêng; phần thực hành ở dưới dùng test JAR như **thư viện fixture/helper** cho test của consumer.
+The first file contains application code; the second contains test classes/resources packaged by Maven. **Creating a test JAR does not mean running the tests inside that JAR on another project.** If you want to execute tests from a dependency, you need separate test runner configuration; the hands-on example below uses the test JAR as a **fixture/helper library** for the consumer's tests.
 
-## 4. Khai báo Maven JAR Plugin để attach test artifact
+## 4. Configuring Maven JAR Plugin to Attach a Test Artifact
 
-Trong POM của module **phát hành** (producer), khai báo một execution cho goal `test-jar`:
+In the **producing** (publishing) module's POM, declare an execution for the `test-jar` goal:
 
 ```xml
 <build>
@@ -138,30 +138,30 @@ Trong POM của module **phát hành** (producer), khai báo một execution cho
 </build>
 ```
 
-Đây là **đoạn cấu hình** đặt bên trong `<project>`, không phải file `pom.xml` độc lập.
+This is a **configuration snippet** placed inside `<project>`, not a standalone `pom.xml` file.
 
-Tại sao cấu hình này hoạt động?
+Why does this configuration work?
 
-1. `<executions><execution>` khai báo Maven phải gọi goal `test-jar` trong lifecycle.
-2. Goal `jar:test-jar` gắn với phase `package` theo mặc định, nên không bắt buộc thêm `<phase>package</phase>`.
-3. Khi chạy đến `package`, Maven đã đi qua `test-compile`; vì thế test class đã được biên dịch vào `target/test-classes` nếu không có lỗi trước đó.
-4. JAR Plugin sử dụng classifier mặc định `tests` và attach file JAR mới vào project.
-5. Với packaging `jar` thông thường, Maven cũng tạo JAR chính thông qua goal `jar:jar` của default lifecycle.
+1. `<executions><execution>` tells Maven to invoke the `test-jar` goal during the lifecycle.
+2. `jar:test-jar` binds to the `package` phase by default, so adding `<phase>package</phase>` is not mandatory.
+3. By the time `package` runs, Maven has passed `test-compile`; therefore test classes have been compiled into `target/test-classes` if there were no prior errors.
+4. JAR Plugin uses the default classifier `tests` and attaches the new JAR file to the project.
+5. With standard `jar` packaging, Maven also creates the primary JAR via the `jar:jar` goal of the default lifecycle.
 
-Có thể thêm `<phase>package</phase>` tường minh cho dễ đọc; kết quả cơ bản tương đương. Tránh gọi trực tiếp `mvn jar:test-jar` trên một project chưa biên dịch test nếu muốn sản phẩm đầy đủ: goal trực tiếp không thay thế việc đi qua chuỗi lifecycle thích hợp.
+You can add `<phase>package</phase>` explicitly for readability; the result is essentially equivalent. Avoid invoking `mvn jar:test-jar` directly on a project whose tests have not been compiled if you want a complete artifact: a direct goal call does not replace running through the appropriate lifecycle chain.
 
-**Không thêm một JAR Plugin execution không có classifier để đóng gói cùng nội dung với JAR mặc định** nếu mục tiêu chỉ là attach test classes. Attached artifact cần được phân biệt, còn `jar:test-jar` đã cung cấp classifier `tests` theo mặc định.
+**Do not add a JAR Plugin execution without a classifier packaging the same contents as the default JAR** if the goal is merely to attach test classes. Attached artifacts must be distinguished, and `jar:test-jar` already provides the `tests` classifier by default.
 
-## 5. Bài thực hành Java 17: producer cung cấp fixture, consumer sử dụng
+## 5. Java 17 Hands-On Practice: Producer Supplies Fixtures, Consumer Uses Them
 
-Ta tạo một project đa module:
+We create a multi-module project:
 
-- `math-core` có mã sản phẩm `MathOps` và một helper kiểm thử `MathFixtures` trong `src/test/java`.
-- `math-consumer` dùng JAR chính của `math-core` khi biên dịch code ứng dụng, đồng thời dùng `math-core-1.0.0-tests.jar` và JUnit 5 trong bài test của chính consumer.
+- `math-core` has production code `MathOps` and a testing helper `MathFixtures` in `src/test/java`.
+- `math-consumer` uses `math-core`'s primary JAR when compiling application code, and uses `math-core-1.0.0-tests.jar` plus JUnit 5 in the consumer's own tests.
 
-Kết quả sẽ cho thấy **một project có thể vừa phụ thuộc JAR chính vừa phụ thuộc test JAR của cùng artifact**.
+The result demonstrates that **a project can depend on both the primary JAR and the test JAR of the same artifact**.
 
-### 5.1. Cây thư mục đầy đủ
+### 5.1. Full Directory Tree
 
 ```text
 attached-tests-demo/
@@ -182,9 +182,9 @@ attached-tests-demo/
             └── java/com/example/consumer/MathConsumerTest.java
 ```
 
-Các đường dẫn `java/com/example/...` trong cây là cách rút gọn của đường dẫn package chuẩn: file thực tế phải nằm đúng `src/main/java/com/example/...` hoặc `src/test/java/com/example/...`.
+The `java/com/example/...` paths in the tree represent standard package layouts: actual files must reside at `src/main/java/com/example/...` or `src/test/java/com/example/...`.
 
-### 5.2. File gốc attached-tests-demo/pom.xml
+### 5.2. Root File `attached-tests-demo/pom.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -231,9 +231,9 @@ Các đường dẫn `java/com/example/...` trong cây là cách rút gọn củ
 </project>
 ```
 
-File gốc là **aggregator và parent POM**. `<modules>` cho reactor biết module nào cần build; `<pluginManagement>` chốt phiên bản plugin dùng bởi các module nhưng **không tự tạo execution attach test JAR**. Execution sẽ được khai báo trong `math-core`.
+The root file is an **aggregator and parent POM**. `<modules>` tells the reactor which modules to build; `<pluginManagement>` pins plugin versions used by modules, yet **does not create the execution attaching the test JAR**. That execution is declared in `math-core`.
 
-### 5.3. File math-core/pom.xml — phát hành cả hai JAR
+### 5.3. File `math-core/pom.xml` — Publishing Both JARs
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -270,11 +270,11 @@ File gốc là **aggregator và parent POM**. `<modules>` cho reactor biết mod
 </project>
 ```
 
-Đây là **POM con**. Nó kế thừa `groupId/version` và cấu hình plugin management từ POM gốc. Goal `test-jar` sinh attached artifact khi module hoàn tất `package`. Version của JAR Plugin đến từ `pluginManagement` của parent.
+This is a **child POM**. It inherits `groupId`/`version` and `pluginManagement` settings from the root POM. The `test-jar` goal produces the attached artifact when the module completes `package`. The JAR Plugin version comes from the parent's `pluginManagement`.
 
-**Chú ý khi tạo file thực tế:** phần `xsi:schemaLocation` của POM này phải gồm **namespace URI** làm phần đầu, giống POM gốc. Cách viết đúng là `http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd`. Giữ nguyên cặp giá trị đúng như ở POM gốc để trình chỉnh sửa XML và các công cụ schema nhận diện chính xác.
+**Note when creating the actual file:** the `xsi:schemaLocation` of this POM should include the **namespace URI** as its first part, just like the root POM. The proper form is `http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd`. Keep the exact value pair as in the root POM so XML editors and schema tools recognize it accurately.
 
-### 5.4. File math-core/src/main/java/com/example/math/MathOps.java
+### 5.4. File `math-core/src/main/java/com/example/math/MathOps.java`
 
 ```java
 package com.example.math;
@@ -289,9 +289,9 @@ public final class MathOps {
 }
 ```
 
-`MathOps` là **mã sản phẩm**. Lớp này được biên dịch vào `math-core/target/classes` và đóng gói trong JAR chính `math-core-1.0.0.jar`.
+`MathOps` is **production code**. This class is compiled into `math-core/target/classes` and packaged into the primary JAR `math-core-1.0.0.jar`.
 
-### 5.5. File math-core/src/test/java/com/example/math/MathFixtures.java
+### 5.5. File `math-core/src/test/java/com/example/math/MathFixtures.java`
 
 ```java
 package com.example.math;
@@ -306,11 +306,11 @@ public final class MathFixtures {
 }
 ```
 
-`MathFixtures` là một **test helper/fixture**, không phải JUnit test tự chạy. Nó nằm trong `src/test/java` của producer, vì vậy Maven biên dịch vào `target/test-classes`. Khi chạy `jar:test-jar`, file `MathFixtures.class` được đưa vào JAR `-tests.jar`.
+`MathFixtures` is a **test helper/fixture**, not an executable JUnit test. It resides in the producer's `src/test/java`, so Maven compiles it into `target/test-classes`. When `jar:test-jar` runs, `MathFixtures.class` is placed into the `-tests.jar` JAR.
 
-Ví dụ cố ý chỉ dùng thư viện chuẩn Java trong fixture, để dễ hiểu cấu trúc và không thêm dependency chỉ dành cho test của producer. Trong dự án thực, helper có thể phụ thuộc JUnit, AssertJ hoặc Mockito; khi đó consumer phải quản lý dependency cần thiết rõ ràng (xem mục 8).
+The example intentionally uses only the Java standard library in the fixture to keep the structure clear and avoid adding producer test-only dependencies. In real projects, helpers may depend on JUnit, AssertJ, or Mockito; in that case, the consumer must manage needed dependencies explicitly (see Section 8).
 
-### 5.6. File math-consumer/pom.xml — dùng JAR chính và test JAR
+### 5.6. File `math-consumer/pom.xml` — Using Primary JAR and Test JAR
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -354,15 +354,15 @@ Ví dụ cố ý chỉ dùng thư viện chuẩn Java trong fixture, để dễ 
 </project>
 ```
 
-Điểm quan trọng ở đây là **hai dependency cùng `groupId/artifactId/version` nhưng khác biến thể**:
+The crucial detail here is **two dependencies sharing `groupId/artifactId/version` with different variants**:
 
-- Dependency đầu không có classifier và có scope mặc định `compile`: cung cấp `MathOps` cho mã chính và test của consumer.
-- Dependency thứ hai chọn **classifier `tests`**, type `test-jar`, scope `test`: cung cấp `MathFixtures` chỉ cho việc compile/chạy test của consumer.
-- Dependency `junit-jupiter` cung cấp JUnit 5 để viết và thực thi `MathConsumerTest`. Vì JUnit là dependency được source test của consumer trực tiếp sử dụng, nên khai báo trực tiếp là phù hợp.
+- The first dependency has no classifier and uses the default `compile` scope: it provides `MathOps` for the consumer's main and test code.
+- The second dependency specifies **classifier `tests`**, type `test-jar`, scope `test`: it provides `MathFixtures` solely for compiling/running the consumer's tests.
+- The `junit-jupiter` dependency provides JUnit 5 to write and execute `MathConsumerTest`. Because JUnit is directly used by the consumer's test source, declaring it directly is appropriate.
 
-**Không thay dependency chính bằng chỉ một dependency test-jar** nếu mã `src/main/java` của consumer còn cần dùng `MathOps`: JAR `-tests.jar` không phải bản đóng gói đầy đủ các lớp `src/main/java`.
+**Do not replace the primary dependency with only a `test-jar` dependency** if the consumer's `src/main/java` code still needs `MathOps`: the `-tests.jar` JAR does not package `src/main/java` classes.
 
-### 5.7. File math-consumer/src/main/java/com/example/consumer/App.java
+### 5.7. File `math-consumer/src/main/java/com/example/consumer/App.java`
 
 ```java
 package com.example.consumer;
@@ -379,9 +379,9 @@ public final class App {
 }
 ```
 
-`App.java` sử dụng **JAR chính** của `math-core`. Việc biên dịch mã chính không cần `MathFixtures`, đúng với việc dependency test-jar chỉ có `scope=test`.
+`App.java` uses `math-core`'s **primary JAR**. Compiling main code does not need `MathFixtures`, consistent with the `test-jar` dependency having only `scope=test`.
 
-### 5.8. File math-consumer/src/test/java/com/example/consumer/MathConsumerTest.java
+### 5.8. File `math-consumer/src/test/java/com/example/consumer/MathConsumerTest.java`
 
 ```java
 package com.example.consumer;
@@ -404,25 +404,25 @@ class MathConsumerTest {
 }
 ```
 
-Test này sử dụng:
-- `MathFixtures` từ **attached test JAR** của producer;
-- `MathOps` từ **JAR chính** của producer;
-- `@Test` và `assertEquals` từ **JUnit 5**, dependency riêng của consumer.
+This test uses:
+- `MathFixtures` from the producer's **attached test JAR**;
+- `MathOps` from the producer's **primary JAR**;
+- `@Test` and `assertEquals` from **JUnit 5**, the consumer's own dependency.
 
-Khi Surefire chạy `MathConsumerTest`, phép so sánh là `14 == 14` và test thành công. Không có lệnh `System.out.println` trong bài test; đừng tự suy ra nó in `14` ra stdout.
+When Surefire runs `MathConsumerTest`, the comparison is `14 == 14` and the test passes. There is no `System.out.println` in the test; do not assume it prints `14` to stdout.
 
-### 5.9. Chạy Maven và xác nhận artifact
+### 5.9. Running Maven and Verifying Artifacts
 
-Tại **thư mục gốc `attached-tests-demo`**:
+At the **`attached-tests-demo` root directory**:
 
 ```bash
 mvn -version
 mvn -B -ntp clean verify
 ```
 
-Maven dùng **reactor** để xây dựng parent và hai module theo phụ thuộc thực tế. `math-core` được build trước `math-consumer`, bao gồm phase `package` nơi test JAR được attach. `math-consumer` sau đó resolve dependency `tests` và thực hiện test của chính nó.
+Maven uses the **reactor** to build the parent and two modules according to actual dependencies. `math-core` is built before `math-consumer`, including the `package` phase where the test JAR is attached. `math-consumer` then resolves the `tests` dependency and executes its own tests.
 
-Nếu build thành công, các file cần kiểm tra bao gồm:
+If the build succeeds, files to inspect include:
 
 ```text
 math-core/target/math-core-1.0.0.jar
@@ -431,78 +431,78 @@ math-consumer/target/math-consumer-1.0.0.jar
 math-consumer/target/surefire-reports/
 ```
 
-Kiểm tra **nội dung JAR** bằng lệnh `jar` đi kèm JDK:
+Inspect **JAR contents** using the `jar` command bundled with the JDK:
 
 ```bash
 jar tf math-core/target/math-core-1.0.0.jar
 jar tf math-core/target/math-core-1.0.0-tests.jar
 ```
 
-Ở JAR chính cần có `com/example/math/MathOps.class`. Trong test JAR cần có `com/example/math/MathFixtures.class`. Các tệp manifest/metadata khác có thể xuất hiện; không dự đoán toàn bộ danh sách.
+The primary JAR should contain `com/example/math/MathOps.class`. The test JAR should contain `com/example/math/MathFixtures.class`. Other manifest/metadata files may appear; do not predict the entire list.
 
-Chạy ứng dụng từ thư mục gốc trên Linux/macOS:
+Run the application from the root directory on Linux/macOS:
 
 ```bash
 java -cp "math-consumer/target/classes:math-core/target/classes" com.example.consumer.App
 ```
 
-**Stdout chính xác** của lệnh `java`:
+**Exact stdout** of the `java` command:
 
 ```text
 Double 7 = 14
 ```
 
-Trên Windows PowerShell, dấu phân cách classpath là **dấu chấm phẩy**, không phải dấu hai chấm:
+On Windows PowerShell, the classpath separator is a **semicolon**, not a colon:
 
 ```powershell
 java -cp "math-consumer\target\classes;math-core\target\classes" com.example.consumer.App
 ```
 
-Vì ví dụ không khai báo `Main-Class` trong manifest và `math-consumer` còn phụ thuộc `math-core`, **không** tự giả định `java -jar math-consumer/target/math-consumer-1.0.0.jar` chạy được một mình. Chạy bằng classpath phù hợp hoặc cấu hình phân phối ứng dụng là bước riêng.
+Because the example does not declare `Main-Class` in the manifest and `math-consumer` depends on `math-core`, do **not** assume `java -jar math-consumer/target/math-consumer-1.0.0.jar` runs on its own. Running with an appropriate classpath or configuring application distribution is a separate step.
 
-## 6. Điểm mấu chốt về vòng đời: test-jar được attach ở package
+## 6. Key Lifecycle Point: `test-jar` Is Attached at `package`
 
-Goal `jar:test-jar` gắn với phase **`package`** mặc định. Từ đó có hệ quả:
+The `jar:test-jar` goal binds to the **`package`** phase by default. This leads to a consequence:
 
 ```text
 test-compile -> test -> package
                          |
-                         +--> jar:jar (JAR chính)
-                         +--> jar:test-jar (JAR classifier tests)
+                         +--> jar:jar (primary JAR)
+                         +--> jar:test-jar (classifier tests JAR)
 ```
 
-Đây là **sơ đồ rút gọn**, bỏ qua nhiều phase trung gian. Mục đích là thấy rằng sau `test-compile` Maven mới có lớp test, nhưng **attached test JAR thường chưa sẵn sàng cho tới phase `package`**.
+This is a **simplified diagram**, omitting many intermediate phases. The goal is to show that after `test-compile` Maven has the test classes, yet the **attached test JAR is normally not ready until the `package` phase**.
 
-| Lệnh | Kết quả nên mong đợi |
+| Command | Expected Result |
 | --- | --- |
-| `mvn test` trong producer | Biên dịch và chạy test; **chưa bắt buộc tạo `-tests.jar`** |
-| `mvn package` trong producer | Đi qua các bước trước, tạo JAR chính và test JAR nếu plugin đã cấu hình |
-| `mvn install` trong producer | Tạo cả hai JAR và cài vào local repository |
-| `mvn deploy` trong producer | Tạo và có thể xuất bản các attached artifact lên remote repository nếu cấu hình/credentials hợp lệ |
-| `mvn clean verify` tại reactor gốc | Producer đi qua package, sau đó consumer có thể dùng artifact đính kèm |
-| `mvn -pl math-consumer -am verify` | Chọn consumer và những module cần thiết, build đến verify để producer có test JAR |
+| `mvn test` in producer | Compiles and runs tests; **does not necessarily create `-tests.jar`** |
+| `mvn package` in producer | Runs prior steps, produces primary JAR and test JAR if plugin is configured |
+| `mvn install` in producer | Produces both JARs and installs them into the local repository |
+| `mvn deploy` in producer | Produces and can publish attached artifacts to remote repo if config/credentials are valid |
+| `mvn clean verify` at reactor root | Producer goes through `package`, then consumer can use the attached artifact |
+| `mvn -pl math-consumer -am verify` | Selects consumer and needed modules, building through `verify` so producer has its test JAR |
 
-Một lỗi dễ gặp là chạy từ root:
+A common mistake is running from the root:
 
 ```bash
 mvn -pl math-consumer -am test
 ```
 
-Lệnh trên **có thể thất bại khi cần artifact `tests`**: reactor mới đi đến `test` cho producer, nhưng execution `test-jar` được gắn ở `package`, chưa chạy. Khi consumer cần classifier artifact, Maven không có file attached tương ứng. Để xây dựng cả producer và consumer theo cấu hình này, dùng `package`/`verify` hoặc `install` tùy mục đích.
+The command above **can fail when the `tests` artifact is needed**: the reactor only ran through `test` for the producer, while the `test-jar` execution bound to `package` has not run yet. When the consumer needs the classified artifact, Maven lacks the corresponding attached file. To build both producer and consumer with this setup, use `package`/`verify` or `install` as appropriate.
 
-**Lưu ý:** nếu đã cài test JAR ở local repository từ lần build trước thì kết quả có thể khác, nên với chẩn đoán hãy chạy từ môi trường sạch và xem đúng artifact/version đang được resolve. Không nên dựa vào cache cũ để chứng minh một reactor configuration đúng.
+**Note:** if the test JAR was already installed into the local repository from a prior build, the behavior can differ, so when diagnosing run from a clean environment and check the exact artifact/version being resolved. Do not rely on stale cache to prove a reactor configuration is correct.
 
-## 7. Cài đặt và sử dụng ở một project khác
+## 7. Installing and Using in Another Project
 
-Nếu consumer là một repository khác, không cùng reactor, phải bảo đảm producer **đã phát hành artifact** ở nơi consumer resolve được.
+If the consumer is in a separate repository outside the reactor, ensure the producer **has published the artifact** where the consumer can resolve it.
 
-Cách đơn giản trên cùng máy: từ module producer chạy:
+Simple approach on the same machine: from the producer module run:
 
 ```bash
 mvn -f math-core/pom.xml -B -ntp clean install
 ```
 
-Sau khi thành công, hai artifact thường xuất hiện trong Maven local repository:
+After success, two artifacts normally appear in the Maven local repository:
 
 ```text
 ~/.m2/repository/com/example/math-core/1.0.0/
@@ -511,54 +511,54 @@ Sau khi thành công, hai artifact thường xuất hiện trong Maven local rep
     math-core-1.0.0.pom
 ```
 
-Đây là đường dẫn mặc định **thông thường** của local repository. Nếu người dùng cấu hình `settings.xml` hoặc `-Dmaven.repo.local` thì vị trí khác; nếu Maven Resolver dùng cấu trúc lưu trữ tùy chỉnh thì không nên thao tác thủ công dựa vào bố cục này.
+This is the **typical** default local repository path. If the user configures `settings.xml` or `-Dmaven.repo.local`, the location differs; if Maven Resolver uses a custom storage layout, do not manipulate files manually based on this layout.
 
-Có thể thử consumer độc lập:
+You can test the consumer standalone:
 
 ```bash
 mvn -f math-consumer/pom.xml -B -ntp clean verify
 ```
 
-Vì producer đã được `install` trước, consumer có thể resolve cả JAR chính lẫn test JAR cùng version. Việc cài parent POM riêng cũng có thể cần thiết trong các mô hình khác, nhưng trong ví dụ này parent vẫn có thể được tìm qua `../pom.xml` khi các thư mục còn nguyên.
+Because the producer was `install`ed beforehand, the consumer can resolve both the primary JAR and the test JAR at the same version. Installing the parent POM separately may also be necessary in other setups, though in this example the parent can still be found via `../pom.xml` while directories remain intact.
 
-Để dùng trên máy CI khác, cần **deploy** producer lên repository từ xa và bảo đảm cả artifact classifier được lưu/chia sẻ có quyền truy cập. Chỉ có file test JAR trong `target` của máy producer **không đủ** cho một project khác tự tải bằng Maven.
+To use on another CI machine, you must **deploy** the producer to a remote repository and ensure the classified artifact is stored/shared with access permissions. Merely having the test JAR file in `target` on the producer's machine **is not enough** for another project to download it automatically with Maven.
 
-Nếu Maven báo thiếu `math-core:jar:tests:1.0.0`, đừng tự sửa tên JAR trong `target` bằng tay. Kiểm tra producer đã attach, đã install/deploy phiên bản đó, và consumer dùng đúng classifier/type/version.
+If Maven reports missing `math-core:jar:tests:1.0.0`, do not manually rename JARs in `target`. Verify that the producer attached, installed/deployed that version, and the consumer uses the right classifier/type/version.
 
-## 8. Giới hạn quan trọng: test dependency không tự được truyền theo test JAR
+## 8. Important Limitation: Test Dependencies Are Not Automatically Propagated with a Test JAR
 
-Giả sử `src/test/java` của producer dùng JUnit, AssertJ hoặc Mockito. Producer có thể có các dependency này với `<scope>test</scope>`.
+Suppose the producer's `src/test/java` uses JUnit, AssertJ, or Mockito. The producer may declare those dependencies with `<scope>test</scope>`.
 
-Khi consumer phụ thuộc vào artifact `math-core-1.0.0-tests.jar`, các dependency chỉ dành cho test của producer **không tự động được kéo qua đầy đủ như một tập transitive test dependencies**. Maven hạn chế tính bắc cầu của scope `test`. Đó là hạn chế được Apache Maven nêu rõ khi hướng dẫn dùng attached test JAR.
+When a consumer depends on `math-core-1.0.0-tests.jar`, the producer's test-only dependencies **are not automatically pulled across as a full set of transitive test dependencies**. Maven restricts transitivity of the `test` scope. This limitation is explicitly highlighted by Apache Maven in its guide on using attached test JARs.
 
-Hệ quả:
+Consequences:
 
-- Consumer cần khai báo trực tiếp thư viện mà test/helper của nó sử dụng; ví dụ `org.junit.jupiter:junit-jupiter`.
-- Nếu helper công khai từ producer có chữ ký chứa kiểu của một thư viện chỉ scope test, consumer cũng phải cung cấp thư viện cần thiết để compile/test.
-- `jar:test-jar` chỉ đóng gói **lớp/tài nguyên test**, không đóng gói JUnit/Mockito vào JAR và không thay thế dependency management.
-- Phiên bản của các thư viện test phải được quản lý rõ ràng để tránh xung đột classpath.
+- The consumer must directly declare libraries used by its tests/helpers, e.g., `org.junit.jupiter:junit-jupiter`.
+- If a public helper from the producer has signatures containing types from a `test`-scoped library, the consumer must also supply the required library to compile/test.
+- `jar:test-jar` only packages **test classes/resources**; it does not bundle JUnit/Mockito into the JAR and does not replace dependency management.
+- Versions of test libraries must be managed explicitly to prevent classpath conflicts.
 
-Trong ví dụ mục 5, `MathFixtures` không phụ thuộc JUnit hay Mockito, nên consumer chỉ phải thêm JUnit để **chạy bài test do chính consumer viết**, và không cần thư viện phụ nào để gọi fixture.
+In the Section 5 example, `MathFixtures` does not depend on JUnit or Mockito, so the consumer only needs to add JUnit to **run the tests written by the consumer itself**, and needs no extra libraries to call the fixture.
 
-### Khi nào nên tạo module test-support riêng?
+### When Should You Create a Dedicated `test-support` Module?
 
-Nếu rất nhiều module phụ thuộc vào những helper kiểm thử có dependency phức tạp, một **module riêng cho test utilities** thường dễ duy trì hơn:
+If many modules depend on test helpers that have complex dependencies, a **dedicated module for test utilities** is usually easier to maintain:
 
 ```text
 math-test-support/
 └── src/main/java/com/example/testing/MathFixtures.java
 ```
 
-Khi đó:
-- Helper được biên dịch như **mã chính của module test-support**;
-- Những thư viện bắt buộc để helper hoạt động có thể được khai báo ở scope phù hợp của module này;
-- Consumer dùng module test-support với `<scope>test</scope>` thông thường.
+Then:
+- Helpers are compiled as **main code of the `test-support` module**;
+- Libraries required for the helpers to work can be declared at appropriate scopes in that module;
+- Consumers depend on `test-support` with normal `<scope>test</scope>`.
 
-Đây cũng là hướng được tài liệu chính thức Maven gợi ý khi muốn tái sử dụng test classes mà vẫn quản lý được các dependency bắc cầu một cách đúng đắn. **Trade-off:** tăng thêm một Maven module/artifact nhưng làm ranh giới dependency rõ hơn.
+This is also the approach recommended by official Maven documentation when you want to reuse test classes while keeping transitive dependencies properly managed. **Trade-off:** adds one more Maven module/artifact, yet makes dependency boundaries much clearer.
 
-## 9. Classifier tùy chỉnh và attached artifact khác
+## 9. Custom Classifiers and Other Attached Artifacts
 
-Classifier `tests` là mặc định cho goal `jar:test-jar`, nhưng có thể đổi classifier trong cấu hình goal:
+Classifier `tests` is the default for the `jar:test-jar` goal, yet you can change the classifier in the goal configuration:
 
 ```xml
 <execution>
@@ -572,7 +572,7 @@ Classifier `tests` là mặc định cho goal `jar:test-jar`, nhưng có thể �
 </execution>
 ```
 
-Đây là **đoạn execution** để đặt trong Maven JAR Plugin của producer, không phải một file POM độc lập. Nếu dùng cấu hình này thay cho execution `attach-tests`, tên JAR phụ có thể là `math-core-1.0.0-test-fixtures.jar`. Consumer phải trỏ tới đúng biến thể:
+This is an **execution snippet** to place inside the producer's Maven JAR Plugin, not a standalone POM file. If used instead of the `attach-tests` execution, the secondary JAR name may be `math-core-1.0.0-test-fixtures.jar`. The consumer must point to the exact variant:
 
 ```xml
 <dependency>
@@ -585,24 +585,24 @@ Classifier `tests` là mặc định cho goal `jar:test-jar`, nhưng có thể �
 </dependency>
 ```
 
-Ở đây dùng `type=jar` với classifier tường minh để thể hiện chính xác biến thể tùy chỉnh. **Không giữ classifier mặc định `tests` trong consumer nếu producer đã đổi thành `test-fixtures`.**
+Here `type=jar` with an explicit classifier is used to precisely target the custom variant. **Do not keep the default `tests` classifier in the consumer if the producer changed it to `test-fixtures`.**
 
-Với artifact phụ không phải test classes, Maven JAR Plugin còn có thể attach JAR khác bằng goal `jar:jar` cùng một execution riêng và classifier như `client`. Đừng tùy tiện thay goal `test-jar` bằng `jar` nếu bạn thật sự muốn đóng gói `target/test-classes`: hai goal có nguồn file mặc định khác nhau.
+For secondary artifacts other than test classes, Maven JAR Plugin can also attach another JAR using the `jar:jar` goal with a separate execution and a classifier such as `client`. Do not arbitrarily swap the `test-jar` goal for `jar` if you actually want to package `target/test-classes`: the two goals have different default source directories.
 
-Một classifier **không phải**:
-- một Maven profile (không bật bằng `-Ptests` trừ khi dự án tự khai báo profile ID đó);
-- một dependency scope;
-- một file extension;
-- một version mới;
-- một classifier mặc định do Maven tự tạo cho mọi project.
+A classifier **is not**:
+- a Maven profile (not enabled with `-Ptests` unless the project itself declares a profile with that ID);
+- a dependency scope;
+- a file extension;
+- a new version;
+- a default classifier automatically generated by Maven for every project.
 
-Để artifact classifier tồn tại, **producer phải thật sự tạo và attach/publish nó**. Chỉ ghi `<classifier>tests</classifier>` trong consumer không khiến producer sinh JAR tương ứng.
+For a classified artifact to exist, **the producer must actually build and attach/publish it**. Simply writing `<classifier>tests</classifier>` in the consumer will not make the producer generate the corresponding JAR.
 
-## 10. Quản lý version khi có classifier
+## 10. Managing Versions When Using Classifiers
 
-Khi dùng `dependencyManagement`, Maven nhận diện biến thể dependency bằng tổ hợp gồm `groupId`, `artifactId`, `type` và `classifier`. Vì thế một khai báo quản lý dành cho JAR chính không nhất thiết quản lý đúng biến thể test JAR.
+When using `dependencyManagement`, Maven identifies a dependency variant by the combination of `groupId`, `artifactId`, `type`, and `classifier`. Therefore, a management entry for the primary JAR does not necessarily manage the test-JAR variant properly.
 
-Ví dụ **đoạn XML** trong parent POM:
+Example **XML snippet** in a parent POM:
 
 ```xml
 <dependencyManagement>
@@ -618,7 +618,7 @@ Ví dụ **đoạn XML** trong parent POM:
 </dependencyManagement>
 ```
 
-Sau khi có quản lý phiên bản phù hợp, consumer có thể khai báo test-jar mà không lặp version:
+Once proper version management is in place, the consumer can declare `test-jar` without repeating the version:
 
 ```xml
 <dependency>
@@ -630,13 +630,13 @@ Sau khi có quản lý phiên bản phù hợp, consumer có thể khai báo tes
 </dependency>
 ```
 
-**Các đoạn này chỉ minh họa dependency management**, không tự thêm dependency vào consumer và không tự tạo attached test artifact ở producer. Test JAR vẫn phải được phát hành bằng plugin/lifecycle phù hợp.
+**These snippets only illustrate dependency management**; they neither add the dependency to the consumer automatically nor create the attached test artifact in the producer. The test JAR still must be produced by the appropriate plugin/lifecycle.
 
-## 11. Test JAR có tự làm test runner quét và chạy những test đã đóng gói không?
+## 11. Does a Test JAR Automatically Make the Test Runner Scan and Run Packaged Tests?
 
-**Không nên giả định như vậy.** Với cấu hình Maven Surefire thông thường, plugin tập trung tìm test trong output test classes của **project đang chạy**. Một dependency JAR có thể nằm trên test classpath nhưng các class chứa `@Test` bên trong nó không mặc nhiên được phát hiện và chạy như test của consumer.
+**Do not assume so.** Under normal Maven Surefire configuration, the plugin focuses on finding tests in the compiled test classes output of **the project currently running**. A dependency JAR may be on the test classpath, yet `@Test` classes inside it are not automatically discovered and run as the consumer's tests.
 
-Khi thực sự muốn consumer **chạy các test nằm trong dependency test JAR**, Maven Surefire hỗ trợ tham số `dependenciesToScan` (phiên bản và cú pháp cần đối chiếu với Surefire đang dùng):
+When you actually want the consumer to **run tests located inside a dependency test JAR**, Maven Surefire supports the `dependenciesToScan` parameter (check exact version and syntax against your Surefire version):
 
 ```xml
 <plugin>
@@ -651,57 +651,57 @@ Khi thực sự muốn consumer **chạy các test nằm trong dependency test J
 </plugin>
 ```
 
-Đây là **đoạn plugin** để bổ sung trong `<build><plugins>` của consumer nếu mục tiêu có thay đổi sang quét test trong dependency. Đừng chèn thêm nguyên một `<build>` lặp vào cùng POM.
+This is a **plugin snippet** to add inside `<build><plugins>` of the consumer if the goal changes to scanning tests inside a dependency. Do not insert a duplicate `<build>` block into the same POM.
 
-Trong ví dụ chạy được ở mục 5, ta **không cần `dependenciesToScan`** vì `MathFixtures` chỉ là helper, còn `MathConsumerTest` là bài test nằm ở `src/test/java` của consumer và được Surefire tự phát hiện.
+In the runnable example of Section 5, we **do not need `dependenciesToScan`** because `MathFixtures` is only a helper, whereas `MathConsumerTest` is a test located in the consumer's `src/test/java` and discovered automatically by Surefire.
 
-## 12. Những lỗi phổ biến và cách điều tra
+## 12. Common Mistakes and How to Investigate
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | How to Handle |
 | --- | --- | --- |
-| `Could not find artifact ...:jar:tests:...` | Producer chưa attach/publish `-tests.jar`, version hoặc classifier sai | Kiểm tra execution `jar:test-jar`, chạy `package/install`, xem tên file và local/remote repo |
-| Producer có `target/test-classes` nhưng không có `-tests.jar` | Đã chạy `test` nhưng chưa tới `package`, hoặc chưa khai báo `test-jar` | Chạy `mvn package` với plugin execution đúng |
-| Consumer import được `MathOps` nhưng không thấy `MathFixtures` | Consumer chỉ phụ thuộc JAR chính, chưa thêm classifier `tests` | Thêm dependency test-jar scope test đúng tọa độ |
-| Consumer thấy `MathFixtures` nhưng `src/main/java` không import được | Dependency test-jar đặt `scope=test` | Đây là ranh giới classpath đúng: test fixture không dành cho source chính |
-| Consumer không thấy `MathOps` khi chỉ thêm test-jar | Test JAR không chứa mã `src/main/java` | Thêm dependency JAR chính nếu code cần nó |
-| `mvn -pl math-consumer -am test` thất bại | Test JAR attach ở `package` nhưng reactor mới chạy tới `test` | Dùng `-am verify/package`, hoặc cài artifact từ producer trước |
-| Test helper thiếu JUnit/Mockito khi consumer biên dịch test | Scope `test` của producer không tự được truyền đủ qua test JAR | Khai báo dependency test cần thiết ở consumer |
-| Test class trong attached JAR không được chạy | Surefire không mặc định scan toàn bộ dependency JAR | Cân nhắc `dependenciesToScan` nếu thực sự cần chạy lại test đó |
-| Consumer resolve JAR classifier cũ | Local repository có phiên bản đã install từ trước, version trùng nhưng output khác | Kiểm tra reactor, artifact timestamp/hash và quy trình versioning; tránh tái phát hành release khác nội dung |
-| JAR phụ có classifier tùy chỉnh nhưng consumer dùng `tests` | Classifier giữa producer/consumer không khớp | Dùng đúng classifier ở cả hai phía |
-| Test JAR rỗng | Không có lớp test/resources phù hợp hoặc đã bỏ bước compile test | Kiểm tra `src/test/java`, `target/test-classes`, cấu hình skip và `jar:test-jar` |
-| Bật `-Dmaven.test.skip=true` rồi thiếu test JAR | Test compile/test-jar có thể bị skip | Tránh bỏ test compilation khi cần đóng gói fixture |
-| `mvn deploy` không xuất bản JAR phụ | Artifact không được attach, hoặc lỗi cấu hình/permission deploy | Kiểm tra artifact attached trong build và repository đích |
+| `Could not find artifact ...:jar:tests:...` | Producer has not attached/published `-tests.jar`, wrong version or classifier | Check `jar:test-jar` execution, run `package`/`install`, verify filenames and local/remote repo |
+| Producer has `target/test-classes` yet lacks `-tests.jar` | Ran `test` without reaching `package`, or `test-jar` not configured | Run `mvn package` with proper plugin execution |
+| Consumer imports `MathOps` yet cannot see `MathFixtures` | Consumer depends only on primary JAR, missing classifier `tests` | Add `test-jar` dependency with `test` scope and matching coordinates |
+| Consumer sees `MathFixtures` yet `src/main/java` cannot import it | `test-jar` dependency has `scope=test` | Correct classpath boundary: test fixtures are not for main source |
+| Consumer cannot see `MathOps` when adding only `test-jar` | Test JAR does not contain `src/main/java` code | Add primary JAR dependency if code needs it |
+| `mvn -pl math-consumer -am test` fails | Test JAR attaches at `package` yet reactor only ran up to `test` | Use `-am verify`/`package`, or install producer artifact beforehand |
+| Test helper lacks JUnit/Mockito when consumer compiles tests | Producer's `test` scope does not fully propagate via test JAR | Declare needed test dependencies in consumer |
+| Test classes inside attached JAR are not executed | Surefire does not scan all dependency JARs by default | Consider `dependenciesToScan` if you genuinely need to re-run those tests |
+| Consumer resolves stale classified JAR | Local repository has previously installed build with same version yet different output | Check reactor, artifact timestamp/hash, and versioning process; avoid republishing releases with changed contents |
+| Secondary JAR has custom classifier yet consumer uses `tests` | Classifier mismatch between producer and consumer | Use matching classifier on both sides |
+| Empty test JAR | No matching test classes/resources or test compilation was skipped | Check `src/test/java`, `target/test-classes`, skip settings, and `jar:test-jar` |
+| Enabled `-Dmaven.test.skip=true` and test JAR is missing | Test compilation/`test-jar` may be skipped | Avoid skipping test compilation when packaging fixtures |
+| `mvn deploy` does not publish secondary JAR | Artifact was not attached, or deploy config/permissions error | Check attached artifacts in build and target repository |
 
-**Quy trình chẩn đoán:**
+**Diagnostic workflow:**
 
-1. Kiểm tra POM producer đã có `maven-jar-plugin` với goal `test-jar` trong `executions` chưa.
-2. Chạy build producer tới ít nhất `package`; tìm `target/<artifactId>-<version>-tests.jar`.
-3. Dùng `jar tf` để kiểm tra file chứa đúng `.class` và test resources mong muốn.
-4. Kiểm tra dependency consumer có đúng `groupId/artifactId/version/classifier/type/scope`.
-5. Nếu build reactor, kiểm tra phase gọi có đến `package` cho producer trước khi consumer cần attached JAR.
-6. Nếu có lỗi classpath, xem dependency tree bằng `mvn dependency:tree` và rà soát các dependency scope test cần khai báo trực tiếp.
-7. Khi đã sửa, chạy `mvn -B -ntp clean verify`, kiểm tra exit code, Surefire reports và không lẫn log Maven với stdout chương trình.
+1. Check whether the producer POM has `maven-jar-plugin` with the `test-jar` goal in `executions`.
+2. Build the producer at least through `package`; look for `target/<artifactId>-<version>-tests.jar`.
+3. Use `jar tf` to check that the file contains the expected `.class` files and test resources.
+4. Check that the consumer dependency has the right `groupId`/`artifactId`/`version`/`classifier`/`type`/`scope`.
+5. In a reactor build, verify the invoked phase reaches `package` for the producer before the consumer needs the attached JAR.
+6. If there are classpath errors, inspect the dependency tree with `mvn dependency:tree` and review `test`-scoped dependencies that must be declared directly.
+7. Once fixed, run `mvn -B -ntp clean verify`, inspect exit code, Surefire reports, and avoid mixing Maven logs with program stdout.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-1. Với project `com.example:math-core:1.0.0`, JAR chính và JAR classifier `tests` có tên file gì?
-2. `<classifier>tests</classifier>` và `<scope>test</scope>` quyết định hai điều khác nhau như thế nào?
-3. Vì sao một module có `target/test-classes` nhưng chưa chắc có `math-core-1.0.0-tests.jar`?
-4. Cấu hình plugin nào cần thêm để Maven attach test classes vào một artifact phụ ở phase `package`?
-5. Nếu `math-consumer` muốn gọi `MathOps` trong source chính và `MathFixtures` trong test, nó cần những dependency nào?
-6. `<type>test-jar</type>` được Maven ánh xạ tới extension và classifier nào theo mặc định?
-7. Vì sao khi producer có dependency Mockito scope test, consumer không nên trông chờ test JAR mang đủ dependency transitive?
-8. Tại sao `mvn -pl math-consumer -am test` có thể thất bại dù `mvn -pl math-consumer -am verify` thành công?
-9. Vì sao thêm test JAR vào `<dependencies>` không có nghĩa Surefire sẽ chạy mọi test nằm trong JAR đó?
-10. Nếu helper được tái sử dụng rộng rãi và có nhiều dependency, module `math-test-support` riêng có ưu điểm gì?
+1. For project `com.example:math-core:1.0.0`, what are the filenames of the primary JAR and the JAR with classifier `tests`?
+2. What two different things do `<classifier>tests</classifier>` and `<scope>test</scope>` determine?
+3. Why might a module have `target/test-classes` yet not have `math-core-1.0.0-tests.jar`?
+4. Which plugin configuration must be added for Maven to attach test classes as a secondary artifact during the `package` phase?
+5. If `math-consumer` wants to call `MathOps` in main source and `MathFixtures` in tests, which dependencies does it need?
+6. To what extension and classifier does Maven map `<type>test-jar</type>` by default?
+7. When a producer has a `test`-scoped Mockito dependency, why shouldn't the consumer expect the test JAR to bring along all transitive dependencies?
+8. Why can `mvn -pl math-consumer -am test` fail even when `mvn -pl math-consumer -am verify` succeeds?
+9. Why does adding a test JAR to `<dependencies>` not mean Surefire will execute every test inside that JAR?
+10. If helpers are widely reused and have many dependencies, what advantages does a separate `math-test-support` module provide?
 
-**Kết luận:** Classifier giúp Maven phân biệt **nhiều artifact thuộc cùng project/version**. Với test classes, producer dùng `maven-jar-plugin` và goal `test-jar` để tạo artifact **`-tests.jar` đính kèm** tại phase `package`; consumer sử dụng nó qua dependency có classifier `tests` (thường kèm type `test-jar`) và scope `test`. Phải phân biệt **chọn artifact**, **phạm vi classpath**, **thời điểm artifact được tạo**, và **các dependency test không tự lan truyền đầy đủ**.
+**Conclusion:** Classifiers let Maven distinguish **multiple artifacts belonging to the same project/version**. For test classes, the producer uses `maven-jar-plugin` and the `test-jar` goal to create an **attached `-tests.jar`** artifact during the `package` phase; the consumer uses it via a dependency with classifier `tests` (usually alongside type `test-jar`) and `test` scope. Distinguish **artifact selection**, **classpath scope**, **when the artifact is created**, and the fact that **test dependencies do not automatically propagate in full**.
 
-## Tài liệu Apache Maven chính thức
+## Official Apache Maven Documentation
 
 - [Maven JAR Plugin — How to create a JAR containing test classes](https://maven.apache.org/plugins/maven-jar-plugin/examples/create-test-jar.html)
-- [Maven JAR Plugin — jar:test-jar goal và tham số classifier/phase](https://maven.apache.org/plugins/maven-jar-plugin/test-jar-mojo.html)
+- [Maven JAR Plugin — jar:test-jar goal and classifier/phase parameters](https://maven.apache.org/plugins/maven-jar-plugin/test-jar-mojo.html)
 - [Apache Maven — Guide to using attached tests](https://maven.apache.org/guides/mini/guide-attached-tests.html)
-- [Apache Maven — Dependency types, classifiers và test-jar mapping](https://maven.apache.org/repositories/dependencies)
+- [Apache Maven — Dependency types, classifiers, and test-jar mapping](https://maven.apache.org/repositories/dependencies)
 - [Apache Maven — Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html)

@@ -1,18 +1,18 @@
-# Truy vết biến đổi
+# Transformation Tracing
 
-## 1. Truy vết biến đổi trong compiler và DSL
+## 1. Transformation Tracing in Compilers and DSLs
 
-Trong quá trình biên dịch hoặc thông dịch một ngôn ngữ miền chuyên biệt (Domain-Specific Language — DSL), chương trình thường đi qua nhiều bước biến đổi. Văn bản nguồn được phân tích thành cây cú pháp, kiểm tra ngữ nghĩa, chuyển thành mã trung gian, tối ưu hóa rồi được hạ xuống mã đích hoặc kế hoạch thực thi. Mỗi bước có thể tạo ra một biểu diễn mới hoặc thay đổi biểu diễn hiện tại.
+During compilation or interpretation of a Domain-Specific Language (DSL), a program typically passes through multiple transformation steps. Source text is parsed into a syntax tree, semantically checked, lowered into intermediate code, optimized, and finally lowered to target code or an execution plan. Each step may produce a new representation or mutate the current one.
 
-**Truy vết biến đổi (transformation tracing)** là việc ghi nhận và liên kết các thay đổi mà chương trình trải qua trong pipeline. Mục tiêu là trả lời được:
+**Transformation tracing** is the recording and linking of changes a program undergoes through the pipeline. The goal is to answer:
 
-- Một cấu trúc trong biểu diễn hiện tại bắt nguồn từ đoạn DSL nào?
-- Bước biến đổi nào đã tạo, sửa, gộp, di chuyển hoặc loại bỏ cấu trúc đó?
-- Dữ liệu và quy tắc nào được dùng để quyết định phép biến đổi?
-- Trạng thái chương trình trước và sau bước đó khác nhau ở đâu?
-- Nếu kết quả cuối sai, có thể tìm ngược về bước làm thay đổi ngữ nghĩa ở đâu?
+- Which DSL source snippet did a construct in the current representation originate from?
+- Which transformation step created, modified, merged, moved, or removed that construct?
+- Which data and rules drove the transformation decision?
+- How does program state differ before and after that step?
+- If the final output is wrong, which step altered semantics?
 
-Ví dụ DSL:
+DSL example:
 
 ~~~text
 pipeline "paid-orders" {
@@ -23,39 +23,39 @@ pipeline "paid-orders" {
 }
 ~~~
 
-Compiler có thể thực hiện các bước:
+A compiler might execute these steps:
 
-1. Parse văn bản thành AST.
-2. Resolve tên trường status và amount theo schema.
-3. Lower hai câu lệnh filter thành các operation trong HIR.
-4. Gộp hai filter thành một điều kiện kết hợp.
-5. Đẩy điều kiện xuống database nếu backend hỗ trợ.
-6. Sinh SQL hoặc execution plan.
+1. Parse text into an AST.
+2. Resolve field names `status` and `amount` against the schema.
+3. Lower both `filter` statements into operations in HIR.
+4. Merge both filters into a single combined condition.
+5. Push the condition down to the database if supported by the backend.
+6. Generate SQL or an execution plan.
 
-Truy vết biến đổi ghi nhận mối quan hệ giữa các trạng thái đó. Nếu kết quả truy vấn thiếu đơn hàng hợp lệ, kỹ sư có thể xem AST ban đầu, HIR trước và sau khi gộp filter, truy vấn SQL được sinh và metadata giải thích phép đẩy điều kiện.
+Transformation tracing records the relationships across these states. If query results omit valid orders, an engineer can inspect the initial AST, HIR before and after filter merging, generated SQL, and metadata explaining predicate pushdown.
 
-Truy vết biến đổi có liên quan đến debugging, source mapping, provenance, logging và kiểm toán compiler. Nó có thể được thực hiện ở nhiều mức: ghi sự kiện gọn, lưu snapshot IR, tạo diff giữa các pass hoặc xây dựng đồ thị nguồn gốc của từng node.
+Transformation tracing relates to debugging, source mapping, provenance, logging, and compiler auditing. It can be implemented at several levels: recording lightweight events, storing IR snapshots, generating diffs between passes, or building a provenance graph per node.
 
-## 2. Biến đổi là gì?
+## 2. What Is a Transformation?
 
-Một phép biến đổi (transformation) nhận một biểu diễn chương trình hoặc một phần của nó, áp dụng quy tắc và tạo ra kết quả mới. Có thể mô tả khái quát:
+A transformation takes a program representation or part of it, applies a rule, and produces a new result. Conceptually:
 
 ~~~text
 T : Representation_before -> Representation_after
 ~~~
 
-Trong compiler, đầu vào và đầu ra có thể là AST, HIR, MIR, LIR, CFG, SSA hoặc bytecode. Một transformation có thể:
+In a compiler, inputs and outputs may be AST, HIR, MIR, LIR, CFG, SSA, or bytecode. A transformation may:
 
-- Thay một cấu trúc bằng cấu trúc tương đương đơn giản hơn.
-- Chuyển cú pháp cấp cao thành các thao tác cơ bản.
-- Chuẩn hóa kiểu hoặc biểu thức.
-- Tạo thêm node hoặc instruction.
-- Gộp nhiều node thành một node.
-- Di chuyển thao tác đến vị trí khác.
-- Loại bỏ phần không còn cần thiết.
-- Thay đổi luồng điều khiển hoặc cách lưu trữ dữ liệu.
+- Replace a construct with a simpler equivalent construct.
+- Lower high-level syntax into basic operations.
+- Normalize types or expressions.
+- Add new nodes or instructions.
+- Merge multiple nodes into one node.
+- Move operations to another location.
+- Eliminate unneeded parts.
+- Alter control flow or data storage layout.
 
-Ví dụ constant folding:
+Constant folding example:
 
 ~~~text
 Before:
@@ -66,11 +66,11 @@ After:
     %b = 60
 ~~~
 
-Phép biến đổi đã thay hai phép toán bằng một hằng số. Truy vết nên ghi nhận pass thực hiện, các instruction đầu vào, instruction đầu ra và vị trí nguồn liên quan.
+The transformation replaced two operations with a single constant. Tracing should record the executing pass, input instructions, output instruction, and relevant source locations.
 
-### 2.1. Transformation pass
+### 2.1. Transformation Passes
 
-Một pass là đơn vị xử lý có mục đích xác định trên một biểu diễn. Ví dụ:
+A pass is a processing unit with a well-defined purpose over a representation. Examples:
 
 - Name resolution pass.
 - Type checking pass.
@@ -80,11 +80,11 @@ Một pass là đơn vị xử lý có mục đích xác định trên một bi�
 - Control-flow simplification pass.
 - Backend lowering pass.
 
-Một pass có thể duyệt toàn bộ chương trình hoặc chỉ một phần. Nó có thể thực hiện một phép biến đổi hoặc lặp nhiều phép biến đổi đến khi đạt điểm cố định.
+A pass may traverse the whole program or only part of it. It may apply one transformation once or iterate multiple transformations until reaching a fixed point.
 
-### 2.2. Pipeline các pass
+### 2.2. Pass Pipelines
 
-Các pass thường được tổ chức thành chuỗi:
+Passes are typically organized as a pipeline:
 
 ~~~text
 AST
@@ -108,78 +108,78 @@ Lower to LIR
 Generate target code
 ~~~
 
-Thứ tự có ý nghĩa. Một pass có thể cần kết quả của pass trước hoặc làm mất thông tin mà pass sau không còn truy cập được. Truy vết giúp xác định trạng thái tại từng ranh giới.
+Order matters. A pass may require outputs from an earlier pass or discard details that a later pass can no longer access. Tracing captures state at each boundary.
 
-## 3. Phân biệt truy vết biến đổi với log thông thường
+## 3. Distinguishing Transformation Tracing from Regular Logging
 
-Log thông thường ghi các sự kiện xảy ra trong ứng dụng, chẳng hạn compiler bắt đầu, hoàn tất hoặc phát sinh lỗi. Truy vết biến đổi tập trung vào quan hệ giữa các biểu diễn chương trình.
+Regular logging records operational events in an application—such as when the compiler starts, finishes, or hits an error. Transformation tracing focuses on relationships across program representations.
 
-| Khía cạnh | Log thông thường | Truy vết biến đổi |
+| Aspect | Regular logging | Transformation tracing |
 |---|---|---|
-| Mục tiêu | Ghi lại sự kiện và trạng thái vận hành | Giải thích chương trình thay đổi qua các bước |
-| Đối tượng | Process, request, thời gian, lỗi | Node, instruction, block, symbol, IR |
-| Nội dung | Message, severity, timestamp | Pass, input/output, nguồn gốc, lý do biến đổi |
-| Liên kết | Thường theo request hoặc execution ID | Theo node ID, source span, pass ID và lineage |
-| Câu hỏi chính | Điều gì đã xảy ra trong hệ thống? | Cấu trúc nào đã đổi, do bước nào và bắt nguồn từ đâu? |
+| Goal | Record operational events and status | Explain how a program evolves across steps |
+| Subjects | Process, request, timing, errors | Nodes, instructions, blocks, symbols, IR |
+| Content | Message, severity, timestamp | Pass, input/output, provenance, transformation reason |
+| Correlation | Typically by request or execution ID | By node ID, source span, pass ID, and lineage |
+| Key question | What happened in the system? | Which construct changed, by which step, and from what origin? |
 
-Hai cơ chế có thể bổ trợ nhau. Log ghi rằng pass OptimizeHIR mất 120 ms; transformation trace cho biết pass đó đã gộp hai filter và loại một node trung gian.
+Both mechanisms complement one another. Logs note that `OptimizeHIR` took 120 ms; the transformation trace shows that pass merged two filters and eliminated an intermediate node.
 
-Không nên ghi mọi chi tiết IR vào log vận hành chung. Dữ liệu biến đổi có thể lớn và cần công cụ xem riêng, trong khi log vẫn giữ thông tin tổng quan và liên kết đến trace.
+Avoid dumping every IR detail into general operational logs. Transformation data can be large and warrants dedicated viewing tools, while logs keep summaries and links to traces.
 
-## 4. Những thông tin cần ghi nhận
+## 4. Information to Record
 
-Một transformation event có thể chứa các trường:
+A transformation event can contain the following fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| Trace ID | Định danh toàn bộ lần biên dịch hoặc lần phân tích |
-| Pass ID | Định danh pass hoặc bước biến đổi |
-| Event ID | Định danh sự kiện biến đổi |
-| Parent event | Sự kiện trước đó hoặc sự kiện cha trong chuỗi biến đổi |
-| Input representation | Biểu diễn được xử lý |
-| Output representation | Biểu diễn sau khi xử lý |
-| Node IDs | Các node hoặc instruction liên quan |
-| Source spans | Vị trí trong DSL nguồn |
-| Rule name | Tên quy tắc biến đổi |
-| Reason | Lý do hoặc điều kiện áp dụng |
-| Timestamp/duration | Thời điểm và thời lượng |
-| Compiler version | Phiên bản compiler và pass |
-| Configuration | Cấu hình tối ưu hoặc tùy chọn ảnh hưởng kết quả |
-| Diagnostics | Cảnh báo hoặc lỗi phát sinh |
+| Trace ID | Identifier for the entire compilation or analysis run |
+| Pass ID | Identifier for the pass or transformation step |
+| Event ID | Identifier for the transformation event |
+| Parent event | Preceding or parent event in the transformation chain |
+| Input representation | Representation being processed |
+| Output representation | Representation after processing |
+| Node IDs | Involved nodes or instructions |
+| Source spans | Locations in the DSL source |
+| Rule name | Name of the transformation rule |
+| Reason | Justification or applicability condition |
+| Timestamp/duration | Time and elapsed duration |
+| Compiler version | Compiler and pass versions |
+| Configuration | Optimization settings or options affecting output |
+| Diagnostics | Emitted warnings or errors |
 
-Không phải mọi trace đều cần lưu toàn bộ trường. Trace nhẹ có thể chỉ ghi pass, thời gian, số node trước/sau và mã quy tắc. Trace phục vụ điều tra lỗi compiler có thể cần snapshot hoặc diff chi tiết.
+Not every trace needs every field. A lightweight trace might record only pass, duration, node counts before/after, and rule code. A trace for investigating compiler bugs may require detailed snapshots or diffs.
 
-### 4.1. Định danh ổn định
+### 4.1. Stable Identifiers
 
-Để liên kết một node qua nhiều bước, cần một cách định danh. Có thể dùng:
+To link a node across multiple steps, an identification scheme is needed. Options include:
 
-- Node ID nội bộ trong một compilation.
-- Symbol ID cho khai báo và tham chiếu.
-- Instruction ID trong IR.
-- Source span kết hợp loại node và ngữ cảnh.
-- ID lineage đại diện cho nguồn gốc của node sau biến đổi.
+- Internal node IDs within a single compilation.
+- Symbol IDs for declarations and references.
+- Instruction IDs in IR.
+- Source spans combined with node kind and context.
+- Lineage IDs representing post-transformation node provenance.
 
-Source span không phải định danh duy nhất. Hai node có thể cùng lấy dữ liệu từ một đoạn nguồn, và một node được tổng hợp có thể bắt nguồn từ nhiều đoạn. Vì vậy, thường cần ID riêng kết hợp metadata nguồn.
+A source span is not a unique identifier. Two nodes can draw from the same source snippet, and a synthesized node can originate from multiple snippets. Thus, dedicated IDs paired with source metadata are normally needed.
 
-### 4.2. Định danh theo compilation
+### 4.2. Per-Compilation Identifiers
 
-Node ID chỉ cần duy nhất trong một lần biên dịch có thể được cấp tuần tự hoặc sinh từ bộ cấp ID. Nếu cần so sánh nhiều lần compile, có thể dùng stable ID dựa trên cấu trúc hoặc provenance. Không nên giả định ID tạm của hai lần compile khác nhau đại diện cho cùng node chỉ vì chúng có cùng số.
+Node IDs that only need uniqueness within one compilation can be assigned sequentially or via an ID allocator. To compare across compilations, use deterministic structural or provenance-based IDs. Never assume temporary IDs from two separate compilations denote the same node simply because their numbers match.
 
-## 5. Truy vết theo từng tầng biểu diễn
+## 5. Tracing Across Representation Layers
 
-Một compiler DSL có thể có nhiều tầng. Mỗi tầng giữ loại thông tin khác nhau, nên trace cần theo dõi được quá trình chuyển tiếp giữa chúng.
+A DSL compiler can have multiple layers. Each layer holds different kinds of information, so tracing must follow transitions between them.
 
-### 5.1. Từ văn bản nguồn đến AST
+### 5.1. From Source Text to AST
 
-Parser chuyển token thành node AST. Truy vết ở tầng này có thể ghi:
+The parser turns tokens into AST nodes. Tracing at this layer can record:
 
-- Source file và source span của node.
-- Loại node được tạo.
-- Token hoặc rule parser tạo ra node.
-- Các node con được gắn vào node cha.
-- Diagnostics khi một phần nguồn không phân tích được.
+- Source file and node source span.
+- Created node kind.
+- Tokens or parser rule that produced the node.
+- Child nodes attached to parent nodes.
+- Diagnostics when part of the source fails to parse.
 
-Ví dụ:
+For example:
 
 ~~~text
 Source:
@@ -191,13 +191,13 @@ AST:
     └── NumberLiteral(100)
 ~~~
 
-AST node GreaterThan có thể giữ source span bao phủ toàn biểu thức; NameReference và NumberLiteral có span riêng.
+The `GreaterThan` AST node can carry a source span covering the full expression, while `NameReference` and `NumberLiteral` carry their own spans.
 
-### 5.2. Từ AST đến biểu diễn ngữ nghĩa
+### 5.2. From AST to Semantic Representation
 
-Name resolution và type checking có thể bổ sung symbol, type hoặc thông tin miền vào AST hoặc một bảng liên kết riêng.
+Name resolution and type checking attach symbols, types, or domain metadata to the AST or a side table.
 
-Ví dụ:
+For example:
 
 ~~~text
 NameReference("amount")
@@ -206,11 +206,11 @@ NameReference("amount")
     source = orders.dsl:4:12-4:18
 ~~~
 
-Trace có thể ghi tham chiếu amount được resolve thành trường nào và schema phiên bản nào đã được sử dụng. Đây là thông tin quan trọng khi DSL có nhiều nguồn dữ liệu hoặc schema thay đổi.
+The trace can record which field `amount` resolved to and which schema version was used. This matters when a DSL uses multiple data sources or evolving schemas.
 
-### 5.3. Từ AST sang HIR
+### 5.3. From AST to HIR
 
-Lowering có thể chuyển một câu lệnh DSL thành operation ở mức miền:
+Lowering converts a DSL statement into a domain-level operation:
 
 ~~~text
 AST:
@@ -223,11 +223,11 @@ HIR:
     )
 ~~~
 
-Trace cần giữ liên kết giữa node AST và operation HIR. Nếu một node AST tạo ra nhiều operation HIR, quan hệ là một-nhiều. Nếu nhiều node AST được gộp, quan hệ có thể là nhiều-một.
+Tracing must maintain links between AST nodes and HIR operations. If one AST node produces multiple HIR operations, the relation is one-to-many. If multiple AST nodes merge, the relation can be many-to-one.
 
-### 5.4. Từ HIR sang LIR hoặc CFG
+### 5.4. From HIR to LIR or CFG
 
-Một operation miền có thể được phân rã thành nhiều instruction:
+A domain operation can decompose into multiple instructions:
 
 ~~~text
 HIR:
@@ -240,26 +240,26 @@ LIR:
     branch_if %keep, keep_row, next_row
 ~~~
 
-Trace nên liên kết các instruction mới với operation HIR đã tạo ra chúng. Nếu một operation được hạ thành một CFG gồm nhiều block, có thể ghi nhóm node hoặc lineage group.
+The trace should link newly emitted instructions back to the HIR operation that spawned them. If an operation lowers into a multi-block CFG, record node groups or lineage groups.
 
-### 5.5. Từ IR sang mã đích
+### 5.5. From IR to Target Code
 
-Backend có thể sinh SQL, Java, bytecode hoặc execution plan. Source map liên kết output với IR và DSL. Truy vết cần giữ được chuỗi nguồn gốc qua các lần hạ tầng để người dùng có thể đi từ mã đích về biểu thức nguồn.
+Backends can generate SQL, Java, bytecode, or execution plans. Source maps link output back to IR and DSL. Tracing must preserve the provenance chain across lowering stages so users can trace from target code back to source expressions.
 
-## 6. Source mapping và provenance
+## 6. Source Mapping and Provenance
 
-Source mapping trả lời một node hoặc đoạn mã hiện tại liên quan đến vị trí nào trong nguồn. Provenance (nguồn gốc) rộng hơn: nó mô tả một phần biểu diễn được hình thành từ những phần nào và qua những phép biến đổi nào.
+Source mapping answers which location in the source corresponds to a current node or code snippet. Provenance is broader: it describes which input pieces formed a representation element and through which transformations.
 
-### 6.1. Source span
+### 6.1. Source Spans
 
-Source span thường gồm:
+A source span typically includes:
 
-- File hoặc document ID.
-- Offset bắt đầu và kết thúc.
-- Dòng và cột nếu cần hiển thị.
-- Có thể thêm source version hoặc content hash.
+- File or document ID.
+- Start and end offsets.
+- Line and column for display.
+- Optionally source version or content hash.
 
-Ví dụ:
+For example:
 
 ~~~text
 source = orders.dsl
@@ -269,50 +269,50 @@ line = 4
 column = 12
 ~~~
 
-Offset là vị trí trong nguồn gốc. Cách tính offset theo byte, UTF-16 code unit hay Unicode code point cần nhất quán giữa parser, IDE và diagnostic reporter.
+Offsets index positions in the source text. Whether offsets count bytes, UTF-16 code units, or Unicode code points must be consistent across parser, IDE, and diagnostic reporters.
 
-### 6.2. Một nguồn tạo nhiều node
+### 6.2. One Source Producing Multiple Nodes
 
-Một câu lệnh DSL có thể tạo nhiều node IR:
+A single DSL statement can produce multiple IR nodes:
 
 ~~~text
 filter amount > 100
 ~~~
 
-Có thể tạo instruction đọc field, nạp hằng số, so sánh và branch. Tất cả có thể cùng tham chiếu source span của câu lệnh filter, nhưng cần ID riêng để phân biệt.
+This may generate instructions to read a field, load a constant, compare, and branch. All can reference the `filter` statement's source span while retaining distinct node IDs.
 
-### 6.3. Nhiều nguồn tạo một node
+### 6.3. Multiple Sources Producing One Node
 
-Khi compiler gộp:
+When the compiler merges:
 
 ~~~text
 filter status == "PAID"
 filter amount > 100
 ~~~
 
-thành:
+into:
 
 ~~~text
 filter status == "PAID" and amount > 100
 ~~~
 
-Node kết quả có provenance từ cả hai biểu thức nguồn. Không nên chỉ gán span của dòng đầu hoặc dòng cuối nếu cần giải thích đầy đủ nguồn gốc.
+the resulting node carries provenance from both source expressions. Do not attach only the first or last line's span if full origin explanation is needed.
 
-### 6.4. Nguồn tổng hợp
+### 6.4. Synthetic Origins
 
-Compiler đôi khi tạo node không có đoạn nguồn trực tiếp, ví dụ:
+Compilers sometimes create nodes without a direct source snippet, such as:
 
-- Phi node trong SSA.
-- Temporary variable được tạo khi lowering.
-- Runtime guard.
-- Lệnh cleanup được thêm tự động.
-- Check null hoặc check overflow do compiler chèn.
+- Phi nodes in SSA.
+- Temporary variables created during lowering.
+- Runtime guards.
+- Auto-inserted cleanup instructions.
+- Compiler-inserted null or overflow checks.
 
-Các node này có thể được đánh dấu synthetic và liên kết với node nguồn đã kích hoạt việc tạo ra chúng hoặc với pass đã sinh chúng.
+These nodes can be marked `synthetic` and linked to the source node that triggered their creation or the pass that emitted them.
 
-### 6.5. Provenance graph
+### 6.5. Provenance Graphs
 
-Có thể mô hình hóa nguồn gốc thành đồ thị:
+Provenance can be modeled as a graph:
 
 ~~~text
 Source node A ----\
@@ -322,15 +322,15 @@ Source node A ----\
 Source node B ----/
 ~~~
 
-Các cạnh có thể mang nhãn như derived-from, lowered-from, merged-from, split-from hoặc replaced-by. Đồ thị cho phép truy ngược một node đến nhiều node nguồn và truy xuôi một node nguồn đến các kết quả được tạo ra.
+Edges can carry labels such as `derived-from`, `lowered-from`, `merged-from`, `split-from`, or `replaced-by`. Graphs enable tracing backward from a node to multiple source nodes and forward from a source node to generated outputs.
 
-## 7. Snapshot, diff và event trace
+## 7. Snapshots, Diffs, and Event Traces
 
-Có ba cách phổ biến để lưu trạng thái biến đổi. Chúng có thể kết hợp trong cùng hệ thống.
+There are three common ways to store transformation state. They can be combined within the same system.
 
-### 7.1. Snapshot
+### 7.1. Snapshots
 
-Snapshot lưu toàn bộ biểu diễn ở một thời điểm:
+A snapshot stores the entire representation at a point in time:
 
 ~~~text
 Snapshot 0: AST after parsing
@@ -340,21 +340,21 @@ Snapshot 3: HIR after optimization
 Snapshot 4: LIR after lowering
 ~~~
 
-Ưu điểm:
+Pros:
 
-- Có thể mở lại trạng thái độc lập.
-- Dễ so sánh trực quan giữa các bước.
-- Hữu ích khi tái hiện lỗi hoặc gửi artifact cho nhóm compiler.
+- Can reopen states independently.
+- Easy to compare visually across steps.
+- Valuable when reproducing bugs or sharing artifacts with compiler teams.
 
-Hạn chế:
+Cons:
 
-- Tốn bộ nhớ và dung lượng lưu trữ.
-- Chương trình lớn có thể tạo snapshot rất lớn.
-- Cần định dạng serialization và quản lý phiên bản.
+- High memory and storage cost.
+- Large programs produce huge snapshots.
+- Requires serialization formats and versioning.
 
-### 7.2. Diff
+### 7.2. Diffs
 
-Diff chỉ lưu phần khác nhau giữa hai trạng thái:
+Diffs record only what changed between two states:
 
 ~~~text
 Before:
@@ -371,11 +371,11 @@ Changes:
     rule: MergeAdjacentFilters
 ~~~
 
-Diff tiết kiệm hơn snapshot đầy đủ trong nhiều trường hợp và làm nổi bật thay đổi. Tuy nhiên, để tái dựng trạng thái, cần snapshot nền và chuỗi diff có thứ tự, không bị thiếu.
+Diffs are often more compact than full snapshots and highlight modifications clearly. However, reconstructing an intermediate state requires a baseline snapshot plus an unbroken sequence of ordered diffs.
 
-### 7.3. Event trace
+### 7.3. Event Traces
 
-Event trace ghi lại từng hành động:
+Event traces record individual actions:
 
 ~~~text
 pass.started: MergeFilters
@@ -388,26 +388,26 @@ node.removed: filter-13
 pass.completed: MergeFilters
 ~~~
 
-Event trace mô tả lịch sử thao tác, có thể dùng để giải thích vì sao kết quả hiện tại xuất hiện. Tuy nhiên, event cần đủ thông tin để liên kết node và trạng thái. Nếu chỉ ghi message tự do, việc dựng lại quan hệ sẽ khó.
+Event traces capture operational history and explain why the current output exists. However, events must contain enough info to correlate nodes and states; free-form log messages make reconstructing relationships difficult.
 
-### 7.4. Chọn chiến lược lưu trữ
+### 7.4. Choosing a Storage Strategy
 
-| Chiến lược | Phù hợp khi | Chi phí chính |
+| Strategy | Best suited when | Primary cost |
 |---|---|---|
-| Snapshot đầy đủ | Debug một chương trình cụ thể, cần tái hiện trạng thái | Dung lượng lớn |
-| Diff giữa các pass | Muốn xem thay đổi và tiết kiệm lưu trữ | Cần trạng thái nền và chuỗi diff đầy đủ |
-| Event trace | Cần lịch sử và lý do từng hành động | Thiết kế schema sự kiện và liên kết |
-| Hybrid | Hệ thống lớn cần cân bằng chi tiết và dung lượng | Quản lý nhiều dạng artifact |
+| Full snapshots | Debugging a specific program, needing standalone state replay | High storage volume |
+| Inter-pass diffs | Inspecting changes while saving space | Requires baseline state and complete diff chain |
+| Event trace | Needing action history and per-rule rationale | Designing event schemas and correlations |
+| Hybrid | Large systems balancing detail and size | Managing multiple artifact formats |
 
-Một chiến lược hybrid có thể lưu snapshot ở ranh giới pass lớn, diff cho các pass tối ưu và event chi tiết khi bật chế độ debug.
+A hybrid strategy can capture snapshots at major pass boundaries, diffs across optimization passes, and fine-grained events when debug mode is enabled.
 
-## 8. Truy vết pass và pass manager
+## 8. Tracing Passes and the Pass Manager
 
-Pass manager điều phối các bước biến đổi, thứ tự chạy, điều kiện áp dụng và phân tích phụ trợ. Đây là vị trí tự nhiên để tích hợp tracing.
+The pass manager orchestrates transformation steps, execution order, applicability conditions, and auxiliary analyses. It is the natural integration point for tracing.
 
-### 8.1. Pass identity
+### 8.1. Pass Identity
 
-Mỗi pass nên có tên ổn định và phiên bản hoặc build identifier. Ví dụ:
+Every pass should have a stable name and version or build identifier. For example:
 
 ~~~text
 pass.name = "ConstantFolding"
@@ -415,38 +415,38 @@ pass.version = "3"
 pass.instance = 18
 ~~~
 
-Tên ổn định giúp nhóm phát triển so sánh trace giữa các lần chạy. Version hoặc build ID giúp phân biệt hành vi giữa các phiên bản compiler.
+Stable names let teams compare traces across runs. Versions or build IDs distinguish behavior across compiler releases.
 
-### 8.2. Pass input và output
+### 8.2. Pass Inputs and Outputs
 
-Ở mức tổng quan, manager có thể ghi:
+At a summary level, the manager can record:
 
-- Loại IR đầu vào.
-- Số block, node hoặc instruction trước pass.
-- Loại IR đầu ra.
-- Số block, node hoặc instruction sau pass.
-- Thời gian thực thi.
-- Số thay đổi được áp dụng.
-- Trạng thái thành công hoặc lỗi.
+- Input IR kind.
+- Block, node, or instruction count before the pass.
+- Output IR kind.
+- Block, node, or instruction count after the pass.
+- Execution duration.
+- Number of applied edits.
+- Success or error status.
 
-Các số liệu này giúp phát hiện pass nào làm IR tăng kích thước bất thường hoặc tiêu tốn nhiều thời gian.
+These metrics highlight passes that unexpectedly inflate IR size or consume excessive time.
 
-### 8.3. Pass dependency
+### 8.3. Pass Dependencies
 
-Một pass có thể yêu cầu phân tích đã được tính trước, chẳng hạn dominator tree hoặc alias analysis. Nếu pass thay đổi CFG, một số kết quả phân tích cũ có thể mất hiệu lực.
+A pass may rely on previously computed analyses, such as a dominator tree or alias analysis. If a pass mutates the CFG, stale analysis results may become invalid.
 
-Trace có thể ghi:
+Traces can record:
 
-- Phân tích nào được dùng.
-- Phân tích nào được cập nhật.
-- Phân tích nào bị invalidated.
-- Pass nào cần chạy lại.
+- Which analyses were used.
+- Which analyses were updated.
+- Which analyses were invalidated.
+- Which passes must re-run.
 
-Điều này hữu ích khi kết quả tối ưu phụ thuộc vào dữ liệu phân tích được cache.
+This helps when optimization decisions depend on cached analysis data.
 
-### 8.4. Pass lặp đến điểm cố định
+### 8.4. Fixed-Point Iterative Passes
 
-Một số pass manager chạy một nhóm pass nhiều lần cho đến khi không còn thay đổi hoặc đạt giới hạn:
+Some pass managers run a group of passes repeatedly until no changes occur or a limit is reached:
 
 ~~~text
 repeat:
@@ -457,23 +457,23 @@ repeat:
 until not changed or iterationLimit
 ~~~
 
-Trace cần ghi số vòng lặp, pass nào tạo thay đổi và lý do dừng. Nếu dừng do iteration limit, trạng thái đó khác với đạt điểm cố định.
+The trace should log iteration count, which passes made edits, and the termination reason. Stopping at `iterationLimit` differs significantly from reaching a fixed point.
 
-### 8.5. Pass thất bại
+### 8.5. Failed Passes
 
-Nếu pass phát hiện IR không hợp lệ hoặc phát sinh exception, trace nên ghi:
+If a pass detects invalid IR or throws an exception, the trace should capture:
 
-- Pass đang chạy.
-- IR đầu vào hoặc snapshot gần nhất.
-- Diagnostics và vị trí liên quan.
-- Pass trước đó đã hoàn tất.
-- Compiler có hủy compilation hay tiếp tục theo chính sách.
+- The running pass.
+- Input IR or closest snapshot.
+- Related diagnostics and locations.
+- Previously completed passes.
+- Whether the compiler aborts compilation or continues per policy.
 
-Không nên ghi nhận pass thất bại như một lần biến đổi thành công chỉ vì nó đã tạo một phần output tạm.
+Never record a failed pass as a successful transformation merely because it produced partial temporary output.
 
-## 9. Truy vết một phép biến đổi cụ thể
+## 9. Tracing Specific Transformations
 
-Một transformation event chi tiết có thể được biểu diễn:
+A detailed transformation event can be modeled as:
 
 ~~~text
 TransformationEvent {
@@ -490,11 +490,11 @@ TransformationEvent {
 }
 ~~~
 
-Đây là cấu trúc khái niệm. Trường dữ liệu thực tế tùy hệ thống.
+This is a conceptual structure; actual fields vary by system.
 
-### 9.1. Một-một
+### 9.1. One-to-One
 
-Một node được thay bằng một node khác:
+One node is replaced by another node:
 
 ~~~text
 Before: Add(x, 0)
@@ -502,11 +502,11 @@ After:  x
 Rule:   AddZero
 ~~~
 
-Output node có thể kế thừa provenance từ node Add và node con x, đồng thời event ghi rõ hằng số 0 đã bị loại.
+The output node can inherit provenance from the `Add` node and child `x`, while the event records that the constant `0` was dropped.
 
-### 9.2. Một-nhiều
+### 9.2. One-to-Many
 
-Một node cấp cao được phân rã:
+A high-level node is decomposed:
 
 ~~~text
 Before: ForEach(items, body)
@@ -518,11 +518,11 @@ After:
         ...
 ~~~
 
-Một AST node có thể tạo nhiều block và instruction. Trace cần lưu danh sách output node IDs và quan hệ derived-from.
+A single AST node can spawn multiple blocks and instructions. The trace must record the list of output node IDs and `derived-from` links.
 
-### 9.3. Nhiều-một
+### 9.3. Many-to-One
 
-Nhiều node được gộp:
+Multiple nodes are merged:
 
 ~~~text
 Before:
@@ -533,15 +533,15 @@ After:
     Filter(And(A, B))
 ~~~
 
-Node mới có nguồn gốc từ cả hai filter và các biểu thức con.
+The new node derives provenance from both input filters and their subexpressions.
 
-### 9.4. Nhiều-nhiều
+### 9.4. Many-to-Many
 
-Một phép tối ưu có thể tái cấu trúc toàn bộ vùng CFG, xóa vài block và tạo các block mới. Khi đó quan hệ không thể biểu diễn bằng một cặp node đơn giản. Có thể dùng group ID, region ID hoặc transformation graph để liên kết vùng đầu vào và đầu ra.
+An optimization may restructure an entire CFG region, removing several blocks and creating new ones. A simple node-pair link cannot capture this. Use group IDs, region IDs, or transformation graphs to link input regions to output regions.
 
-### 9.5. Loại bỏ node
+### 9.5. Node Removal
 
-Khi node bị xóa, trace vẫn cần ghi nhận nó đã tồn tại và lý do bị loại:
+When a node is deleted, the trace should still record that it existed and why it was removed:
 
 ~~~text
 removedNode = instruction-42
@@ -549,15 +549,15 @@ reason = "result is unused and instruction is pure"
 pass = DeadCodeElimination
 ~~~
 
-Nếu không ghi removal event, việc node biến mất có thể bị nhầm với lỗi tạo AST hoặc lỗi serialization.
+Without removal events, a vanishing node is easily mistaken for an AST construction or serialization bug.
 
-## 10. Truy vết dữ liệu và luồng điều khiển
+## 10. Data-Flow and Control-Flow Tracing
 
-Biến đổi compiler thường tác động đến cả luồng dữ liệu lẫn luồng điều khiển.
+Compiler transformations often affect both data flow and control flow.
 
-### 10.1. Data-flow lineage
+### 10.1. Data-Flow Lineage
 
-Data-flow lineage mô tả một giá trị được tạo từ những giá trị nào:
+Data-flow lineage describes which values produced a given value:
 
 ~~~text
 price ----\
@@ -567,55 +567,55 @@ quantity -/                \
 discount -----------------/
 ~~~
 
-Nếu một giá trị cuối sai, lineage giúp truy ngược đến operand hoặc phép tính gây ra sai lệch.
+If a final value is wrong, lineage traces back to the offending operand or calculation.
 
-Trong IR, quan hệ này có thể lấy từ def-use chain, use-def chain hoặc metadata riêng. Khi optimizer thay thế một giá trị, lineage cần được cập nhật để không trỏ đến definition đã bị loại mà không có quan hệ thay thế.
+In IR, these links can come from def-use chains, use-def chains, or dedicated metadata. When an optimizer replaces a value, update lineage so it does not point to an eliminated definition without a replacement link.
 
-### 10.2. Control-flow lineage
+### 10.2. Control-Flow Lineage
 
-Control-flow lineage giải thích tại sao một block có thể chạy hoặc vì sao một nhánh bị loại:
+Control-flow lineage explains why a block can execute or why a branch was eliminated:
 
-- Điều kiện branch được tạo từ biểu thức DSL nào?
-- Phép tối ưu nào chứng minh điều kiện luôn true hoặc false?
-- Block nào trở nên unreachable?
-- Cạnh nào bị loại và block nào được hợp nhất?
+- Which DSL expression produced the branch condition?
+- Which optimization proved a condition always true or false?
+- Which blocks became unreachable?
+- Which edges were dropped and which blocks merged?
 
-Thông tin này hữu ích khi một nhánh mà người dùng mong đợi không được thực thi.
+This helps when a branch the user expected to execute never runs.
 
-### 10.3. Def-use chain sau biến đổi
+### 10.3. Def-Use Chains After Transformation
 
-Trong SSA, mỗi value có một definition duy nhất. Trace có thể liên kết:
+In SSA, every value has a single definition. Tracing can connect:
 
-- Definition instruction.
-- Các use instruction.
-- Phi node hợp nhất.
-- Các phép biến đổi thay thế value.
+- Definition instructions.
+- Use instructions.
+- Merging phi nodes.
+- Transformations that substituted values.
 
-Khi constant propagation thay value bằng hằng số, trace ghi nhận các use đã được thay và definition cũ có thể trở thành dead.
+When constant propagation replaces a value with a constant, the trace records which uses were updated and which old definitions became dead.
 
-### 10.4. Bộ nhớ và side effect
+### 10.4. Memory and Side Effects
 
-Không phải mọi quan hệ dữ liệu đều là phép tính thuần. Load, store, I/O, gọi dịch vụ hoặc cập nhật trạng thái có thể tạo side effect.
+Not all data relationships are pure computations. Loads, stores, I/O, service calls, or state updates introduce side effects.
 
-Trace cần phân biệt:
+Traces should distinguish:
 
-- Giá trị được tính thuần.
-- Đọc trạng thái có thể thay đổi.
-- Ghi hoặc tác dụng phụ.
-- Exception hoặc lỗi có thể quan sát.
+- Purely computed values.
+- Reads of mutable state.
+- Writes or side effects.
+- Observable exceptions or errors.
 
-Phân biệt này giúp giải thích vì sao optimizer được hoặc không được phép di chuyển, gộp hay loại một instruction.
+This distinction explains why the optimizer was or was not permitted to move, merge, or eliminate an instruction.
 
-## 11. Ví dụ: truy vết constant folding
+## 11. Example: Tracing Constant Folding
 
-Xét DSL:
+Consider the DSL:
 
 ~~~text
 let limit = 10 * 2
 filter amount > limit
 ~~~
 
-### 11.1. AST sau parsing
+### 11.1. AST After Parsing
 
 ~~~text
 VariableDeclaration("limit")
@@ -629,11 +629,11 @@ Filter
     └── NameReference("limit")
 ~~~
 
-### 11.2. Sau name resolution
+### 11.2. After Name Resolution
 
-Tham chiếu limit được liên kết đến khai báo limit. amount được liên kết đến field của schema nguồn. Type checker xác nhận phép nhân và so sánh có kiểu tương thích.
+The reference `limit` resolves to the `limit` declaration. `amount` resolves to a field in the source schema. The type checker verifies that multiplication and comparison types are compatible.
 
-### 11.3. HIR trước tối ưu
+### 11.3. HIR Before Optimization
 
 ~~~text
 %a = constant 10
@@ -644,7 +644,7 @@ Tham chiếu limit được liên kết đến khai báo limit. amount được 
 filter_rows where %condition
 ~~~
 
-### 11.4. Event constant folding
+### 11.4. Constant Folding Event
 
 ~~~text
 pass = ConstantFolding
@@ -655,7 +655,7 @@ reason = "both operands are compile-time constants"
 replacement = constant 20
 ~~~
 
-### 11.5. HIR sau tối ưu
+### 11.5. HIR After Optimization
 
 ~~~text
 %limit = constant 20
@@ -664,11 +664,11 @@ replacement = constant 20
 filter_rows where %condition
 ~~~
 
-Trace liên kết giá trị 20 với biểu thức nguồn 10 * 2. Nếu người dùng xem IR cuối, họ vẫn có thể điều hướng về biểu thức gốc và xem pass ConstantFolding đã thực hiện phép thay thế.
+The trace links the value `20` back to the source expression `10 * 2`. Inspecting the final IR still allows navigating back to the original expression and seeing that `ConstantFolding` performed the substitution.
 
-## 12. Ví dụ: truy vết gộp filter và predicate pushdown
+## 12. Example: Tracing Filter Merging and Predicate Pushdown
 
-Nguồn DSL:
+DSL source:
 
 ~~~text
 pipeline "paid-large-orders" {
@@ -679,7 +679,7 @@ pipeline "paid-large-orders" {
 }
 ~~~
 
-HIR trước tối ưu:
+HIR before optimization:
 
 ~~~text
 %orders = read_table("orders")
@@ -688,9 +688,9 @@ HIR trước tối ưu:
 write_table %large to "result"
 ~~~
 
-### 12.1. Gộp hai filter
+### 12.1. Merging Two Filters
 
-Sau phép biến đổi:
+After transformation:
 
 ~~~text
 %orders = read_table("orders")
@@ -699,11 +699,11 @@ Sau phép biến đổi:
 write_table %selected to "result"
 ~~~
 
-Trace nên lưu hai node filter đầu vào, node filter đầu ra, source origins của cả hai điều kiện và rule MergeAdjacentFilters.
+The trace should record both input filter nodes, the output filter node, source origins of both predicates, and the `MergeAdjacentFilters` rule.
 
-### 12.2. Đẩy điều kiện xuống nguồn
+### 12.2. Pushing Conditions Down to the Source
 
-Nếu backend hỗ trợ SQL, HIR có thể được hạ thành:
+If the backend supports SQL, HIR can lower to:
 
 ~~~sql
 SELECT *
@@ -711,37 +711,37 @@ FROM orders
 WHERE status = 'PAID' AND amount > 100
 ~~~
 
-Trace cần ghi backend và capability đã dùng, đồng thời liên kết đoạn SQL với hai điều kiện nguồn.
+The trace must record the backend and capability used, while linking the SQL snippet to both source predicates.
 
-### 12.3. Điều kiện an toàn
+### 12.3. Safety Conditions
 
-Gộp hoặc đẩy filter không phải lúc nào cũng an toàn. Cần xem xét:
+Merging or pushing down filters is not always safe. Check:
 
-- Các biểu thức có thuần và xác định không?
-- Có thứ tự đánh giá hoặc exception quan sát được không?
-- Null và kiểu dữ liệu được xử lý giống nhau không?
-- Database có cùng semantics so sánh với DSL không?
-- Có hàm tùy chỉnh hoặc locale-specific collation không?
+- Are the expressions pure and deterministic?
+- Is there any observable evaluation order or exception?
+- Are null and data types handled identically?
+- Does the database share the DSL's comparison semantics?
+- Are there custom functions or locale-specific collations?
 
-Trace có thể ghi rule được áp dụng và điều kiện đã xác nhận. Nếu không áp dụng, có thể ghi lý do bị từ chối trong chế độ explain để hỗ trợ người phát triển hiểu quyết định của optimizer.
+The trace can record the applied rule and verified conditions. If skipped, a verbose explain mode can record the rejection reason so developers understand optimizer choices.
 
-## 13. Truy vết quyết định tối ưu hóa
+## 13. Tracing Optimization Decisions
 
-Biết một phép biến đổi đã xảy ra đôi khi chưa đủ. Kỹ sư còn cần biết vì sao optimizer chọn hoặc không chọn phép biến đổi.
+Knowing a transformation occurred is sometimes not enough. Engineers also need to know why the optimizer chose or declined a transformation.
 
-### 13.1. Applied transformation
+### 13.1. Applied Transformations
 
-Khi áp dụng, ghi:
+When applied, record:
 
-- Tên rule.
-- Node hoặc region liên quan.
-- Điều kiện áp dụng đã thỏa mãn.
-- Thay đổi cấu trúc.
-- Chi phí ước lượng trước và sau nếu có.
+- Rule name.
+- Involved nodes or regions.
+- Satisfied applicability conditions.
+- Structural changes.
+- Estimated before/after cost if available.
 
-### 13.2. Rejected transformation
+### 13.2. Rejected Transformations
 
-Khi không áp dụng, có thể ghi lý do:
+When declined, record the reason:
 
 ~~~text
 optimization = PredicatePushdown
@@ -750,37 +750,37 @@ reason = "backend comparison semantics are not equivalent for this expression"
 source = orders.dsl:4:12-4:30
 ~~~
 
-Thông tin này giúp giải thích vì sao một tối ưu mong đợi không xuất hiện. Không nên ghi mọi lần thử thất bại trong chế độ mặc định nếu số lượng quá lớn; có thể bật chế độ explain chi tiết.
+This explains why an expected optimization did not trigger. Avoid logging every failed attempt by default if volume is huge; enable detailed explain mode when investigating.
 
-### 13.3. Cost model
+### 13.3. Cost Models
 
-Một số optimizer dùng cost model để so sánh kế hoạch:
+Some optimizers use cost models to compare plans:
 
-- Số hàng ước lượng.
-- Kích thước dữ liệu.
-- Chi phí I/O.
-- Chi phí CPU.
-- Số lần trao đổi dữ liệu.
-- Độ trễ dự kiến.
+- Estimated row counts.
+- Data sizes.
+- I/O cost.
+- CPU cost.
+- Data transfer counts.
+- Expected latency.
 
-Trace có thể ghi input statistics và cost estimate của các phương án. Đây là ước lượng, không phải số đo thực tế. Nên đánh dấu rõ estimated và actual để tránh hiểu nhầm.
+Traces can capture input statistics and cost estimates across candidate plans. Because these are estimates rather than runtime measurements, label `estimated` vs. `actual` clearly to prevent confusion.
 
-### 13.4. Explain plan
+### 13.4. Explain Plans
 
-Explain plan là cách trình bày kế hoạch hoặc quyết định tối ưu ở dạng người dùng có thể đọc. Nó có thể hiển thị:
+An explain plan presents an optimization plan or decision in human-readable form. It may show:
 
 - Operation tree.
-- Thứ tự các bước.
-- Điều kiện lọc.
-- Nguồn dữ liệu.
-- Ước lượng chi phí.
-- Pass hoặc rule đã biến đổi.
+- Step ordering.
+- Filter predicates.
+- Data sources.
+- Cost estimates.
+- Transforming passes or rules.
 
-Explain plan có thể là sản phẩm trình bày từ transformation trace, nhưng hai khái niệm không đồng nhất. Trace giữ lịch sử và quan hệ nguồn gốc; explain plan thường tập trung vào kế hoạch hiện tại hoặc lý do lựa chọn.
+An explain plan can be rendered from a transformation trace, though the two are distinct. Traces store full history and provenance links; explain plans typically focus on the current plan or selection rationale.
 
-## 14. Truy vết trong môi trường compiler nhiều backend
+## 14. Tracing in Multi-Backend Compiler Environments
 
-Một DSL có thể chạy trên nhiều backend, chẳng hạn SQL, Java hoặc VM bytecode. Mỗi backend có thể biến đổi HIR theo cách khác nhau.
+A DSL may target multiple backends, such as SQL, Java, or VM bytecode. Each backend transforms HIR differently.
 
 ~~~text
                   HIR
@@ -791,175 +791,175 @@ Một DSL có thể chạy trên nhiều backend, chẳng hạn SQL, Java hoặc
                 execution
 ~~~
 
-Truy vết cần phân biệt:
+Tracing must separate:
 
-- Phần biến đổi chung trước khi chọn backend.
-- Phần biến đổi riêng cho từng backend.
-- Capability và cấu hình của backend.
-- Source mapping từ từng output về DSL.
+- Common transformations prior to backend selection.
+- Backend-specific transformations.
+- Backend capabilities and settings.
+- Source mappings from each output back to the DSL.
 
-Nếu hai backend tạo kết quả khác nhau, trace cho phép so sánh các phép lowering riêng. Có thể cùng HIR nhưng SQL backend dùng phép so sánh database, còn Java backend dùng phép so sánh trong runtime; khác biệt semantics cần được xác định.
+If two backends yield different results, traces allow comparing their specific lowerings. Both start from the same HIR, yet the SQL backend uses database comparisons while the Java backend uses runtime comparisons; semantic discrepancies must be pinpointed.
 
-### 14.1. Backend-specific pass
+### 14.1. Backend-Specific Passes
 
-Mỗi backend có thể có pass riêng:
+Each backend may run dedicated passes:
 
 - SQL: predicate pushdown, join reordering, projection pruning.
-- Java: inline method, boxing elimination, chọn API runtime.
+- Java: method inlining, boxing elimination, runtime API selection.
 - VM: instruction selection, constant pool layout, jump optimization.
 
-Pass ID nên có namespace hoặc metadata backend để tránh nhầm các pass trùng tên.
+Pass IDs should include namespaces or backend metadata to prevent confusion between similarly named passes.
 
-### 14.2. So sánh backend
+### 14.2. Comparing Backends
 
-Để so sánh, cần giữ cùng:
+To compare fairly, hold constant:
 
-- Phiên bản DSL và schema.
-- Input data hoặc snapshot.
-- Cấu hình compiler chung.
-- Semantics của các hàm miền.
+- DSL and schema versions.
+- Input data or snapshot.
+- Common compiler configuration.
+- Domain function semantics.
 
-Sau đó so sánh kết quả, diagnostics và side effect. Trace cấu trúc giúp giải thích khác biệt, nhưng không thay thế kiểm thử tương đương hành vi.
+Then compare results, diagnostics, and side effects. Structural traces help explain divergences, though they do not replace behavioral equivalence tests.
 
-## 15. Truy vết biến đổi trong IDE và công cụ phát triển
+## 15. Transformation Tracing in IDEs and Developer Tooling
 
-Transformation trace có thể hỗ trợ các tính năng tương tác:
+Transformation traces can power interactive tooling features:
 
-### 15.1. Điều hướng từ DSL đến IR
+### 15.1. Navigating from DSL to IR
 
-Người dùng chọn một biểu thức trong editor và xem các node IR được tạo từ nó. Điều này hữu ích khi một câu lệnh DSL cấp cao được hạ thành nhiều thao tác.
+Users select an expression in the editor and view IR nodes generated from it. This helps when a high-level DSL statement lowers into many operations.
 
-### 15.2. Điều hướng từ IR về nguồn
+### 15.2. Navigating from IR Back to Source
 
-Người phát triển compiler chọn instruction trong IR viewer và quay về source span. Nếu instruction tổng hợp, IDE có thể hiển thị pass đã tạo nó và các node nguồn liên quan.
+Compiler developers select an instruction in an IR viewer and jump to its source span. For synthetic instructions, the IDE can show the generating pass and related source nodes.
 
-### 15.3. So sánh trước và sau
+### 15.3. Before-and-After Comparison
 
-Một diff viewer có thể tô rõ:
+A diff viewer can highlight:
 
-- Node được thêm.
-- Node bị xóa.
-- Node được thay thế.
-- Node được di chuyển.
-- Thuộc tính hoặc kiểu bị thay đổi.
+- Added nodes.
+- Deleted nodes.
+- Replaced nodes.
+- Moved nodes.
+- Modified attributes or types.
 
-Với biểu diễn dạng đồ thị, diff có thể cần ghép node theo ID hoặc lineage thay vì chỉ so sánh văn bản tuần tự.
+For graph representations, diffing may need to match nodes by ID or lineage rather than sequential text lines.
 
-### 15.4. Explain tại vị trí
+### 15.4. Explain at Cursor
 
-Khi người dùng chọn một operation trong plan, công cụ có thể trả lời:
+When a user selects an operation in a plan, the tool can answer:
 
-- Operation bắt nguồn từ câu lệnh nào?
-- Nó được tạo bởi pass nào?
-- Vì sao nó được giữ lại?
-- Có phép tối ưu nào đã bị từ chối?
+- Which statement originated this operation?
+- Which pass created it?
+- Why was it kept?
+- Were any optimizations rejected?
 
-### 15.5. Incremental compilation
+### 15.5. Incremental Compilation
 
-Trong IDE, mỗi lần sửa một đoạn nguồn có thể chỉ làm mất hiệu lực một phần AST hoặc IR. Trace nên ghi compilation version và phần nào được tái sử dụng, phần nào được tạo lại. Điều này giúp hiểu vì sao một node được giữ từ cache hoặc được phân tích mới.
+In IDEs, editing a snippet invalidates only part of the AST or IR. Traces should record compilation version along with which pieces were reused vs. recomputed. This explains why a node came from cache versus fresh analysis.
 
-## 16. Determinism và khả năng tái lập
+## 16. Determinism and Reproducibility
 
-Một trace hữu ích cho điều tra cần gắn với đủ thông tin để tái lập phép biến đổi.
+A trace useful for investigation needs enough context to reproduce the transformation.
 
-### 16.1. Compiler version
+### 16.1. Compiler Version
 
-Pass có thể thay đổi thuật toán giữa các phiên bản. Cần ghi version hoặc build ID của compiler.
+Pass algorithms change across releases. Record the compiler version or build ID.
 
 ### 16.2. Configuration
 
-Tùy chọn như optimization level, target architecture, feature flag và backend capability có thể làm thay đổi pipeline. Trace cần lưu các tùy chọn ảnh hưởng đến kết quả.
+Options such as optimization level, target architecture, feature flags, and backend capabilities alter pipelines. Traces must save options affecting output.
 
-### 16.3. Input identity
+### 16.3. Input Identity
 
-Nếu nguồn DSL hoặc schema thay đổi, cùng một lệnh compile có thể cho kết quả khác. Có thể ghi content hash hoặc version ID của input, nhưng cần tránh ghi nội dung nhạy cảm.
+If DSL sources or schemas change, the same compile command yields different results. Content hashes or version IDs of inputs can be logged, while avoiding logging sensitive contents.
 
-### 16.4. External metadata
+### 16.4. External Metadata
 
-Schema database, plugin version, environment profile hoặc metadata dịch vụ có thể ảnh hưởng lowering. Nếu những dữ liệu này được tải động, trace nên ghi version hoặc snapshot reference.
+Database schemas, plugin versions, environment profiles, or service metadata can affect lowering. If loaded dynamically, record versions or snapshot references in the trace.
 
-### 16.5. Nondeterministic pass
+### 16.5. Non-Deterministic Passes
 
-Một số hệ thống dùng parallel compilation, randomization hoặc heuristic có thể tạo thứ tự hoặc kế hoạch khác nhau giữa các lần chạy. Nếu cần tái lập, cần ghi seed, thứ tự pass hoặc các yếu tố nondeterministic liên quan.
+Systems using parallel compilation, randomization, or heuristics may emit different orderings or plans across runs. If reproducibility is required, record seeds, pass orderings, or relevant non-deterministic factors.
 
-### 16.6. Hash trạng thái
+### 16.6. State Hashing
 
-Hash của biểu diễn trước và sau pass giúp nhận diện trạng thái và kiểm tra artifact có bị thay đổi:
+Hashing representations before and after a pass helps identify states and detect artifact mutations:
 
 ~~~text
 beforeHash = sha256(serializedInput)
 afterHash = sha256(serializedOutput)
 ~~~
 
-Hash chỉ hữu ích nếu serialization có tính ổn định hoặc được chuẩn hóa. Nếu thứ tự map hoặc metadata không ổn định, cùng một IR logic có thể tạo hash khác nhau.
+Hashes are useful only when serialization is deterministic or canonicalized. If map iteration order or unstable metadata varies, identical logical IR produces different hashes.
 
-## 17. Hiệu năng và dung lượng của transformation trace
+## 17. Performance and Storage Overhead of Transformation Traces
 
-Ghi chi tiết mọi node ở mọi pass có thể làm compiler chậm và tạo lượng dữ liệu lớn. Hệ thống cần các mức trace.
+Recording every node across every pass can slow the compiler and produce massive data. Systems need configurable trace levels.
 
-### 17.1. Mức tổng quan
+### 17.1. Summary Level
 
-Chỉ ghi:
+Record only:
 
-- Pass bắt đầu/kết thúc.
-- Thời gian.
-- Số node hoặc instruction trước/sau.
-- Trạng thái và diagnostics.
+- Pass start/end.
+- Elapsed time.
+- Node or instruction counts before/after.
+- Status and diagnostics.
 
-Mức này phù hợp để theo dõi hiệu năng compiler thường xuyên.
+This level suits routine compiler performance monitoring.
 
-### 17.2. Mức diff
+### 17.2. Diff Level
 
-Ghi các node thêm, xóa và sửa, cùng source lineage. Phù hợp khi điều tra một chương trình cụ thể.
+Record added, removed, and modified nodes alongside source lineage. Well suited for investigating specific programs.
 
-### 17.3. Mức snapshot
+### 17.3. Snapshot Level
 
-Lưu toàn bộ IR trước/sau một số pass được chọn. Phù hợp với miscompilation hoặc lỗi khó tái hiện.
+Save full IR before/after selected passes. Suited for miscompilations or hard-to-reproduce bugs.
 
-### 17.4. Sampling và giới hạn
+### 17.4. Sampling and Limits
 
-Có thể:
+Options include:
 
-- Chỉ bật trace chi tiết cho một compilation ID.
-- Lấy mẫu một tỷ lệ compilation.
-- Chỉ ghi các pass có thời gian hoặc thay đổi vượt ngưỡng.
-- Giới hạn kích thước artifact.
-- Cắt bớt phần payload nhưng giữ metadata chỉ rõ trace bị giới hạn.
+- Enabling detailed tracing only for a specific compilation ID.
+- Sampling a percentage of compilations.
+- Recording only passes exceeding time or edit thresholds.
+- Capping artifact size.
+- Truncating payloads while keeping metadata noting the trace was truncated.
 
-Không nên âm thầm bỏ sự kiện khiến trace có vẻ đầy đủ. Nếu bị giới hạn, cần đánh dấu dropped events hoặc truncated artifact.
+Never silently drop events in a way that makes a trace look complete. If truncated, mark dropped events or truncated artifacts explicitly.
 
-### 17.5. Tránh làm thay đổi hành vi compiler
+### 17.5. Avoiding Altering Compiler Behavior
 
-Instrumentation nên quan sát trạng thái mà không làm thay đổi thứ tự hoặc kết quả biến đổi. Việc serialize IR, gọi logger hoặc tạo snapshot không nên sửa node, chạy lại semantic action hay thay đổi cache của pass.
+Instrumentation must observe state without changing transformation order or outcomes. Serializing IR, calling loggers, or taking snapshots must not mutate nodes, re-trigger semantic actions, or alter pass caches.
 
-## 18. Bảo mật và quyền riêng tư
+## 18. Security and Privacy
 
-IR và trace có thể chứa thông tin nhạy cảm:
+IR and traces can expose sensitive information:
 
-- Literal trong cấu hình.
-- Đường dẫn nội bộ.
-- Tên bảng hoặc schema.
-- Endpoint và tên tài nguyên.
-- Giá trị constant được nhúng trong chương trình.
-- Thông tin người dùng hoặc dữ liệu mẫu.
+- Configuration literals.
+- Internal file paths.
+- Table or schema names.
+- Endpoints and resource names.
+- Constants embedded in programs.
+- User information or sample data.
 
-Một số nguyên tắc:
+Principles:
 
-1. Chỉ bật trace chi tiết cho đối tượng hoặc nhóm có quyền.
-2. Che hoặc loại bỏ secret và credential.
-3. Giới hạn thời gian lưu snapshot.
-4. Kiểm soát quyền tải và chia sẻ artifact.
-5. Không đưa toàn bộ input data vào trace nếu chỉ cần schema hoặc ID.
-6. Ghi nhận khi nội dung bị redact để người đọc hiểu giới hạn của trace.
-7. Bảo đảm trace ID không chứa thông tin nhận dạng nhạy cảm.
+1. Enable detailed tracing only for authorized users or groups.
+2. Mask or strip secrets and credentials.
+3. Enforce retention limits on stored snapshots.
+4. Control download and sharing permissions for trace artifacts.
+5. Avoid embedding full input data when schema or IDs suffice.
+6. Flag redacted content so readers understand trace limitations.
+7. Ensure trace IDs contain no sensitive identifying information.
 
-Trace phục vụ debugging không nên trở thành một bản sao không kiểm soát của mọi dữ liệu mà compiler đã xử lý.
+Debugging traces must never become an uncontrolled shadow copy of all sensitive data processed by the compiler.
 
-## 19. Triển khai transformation tracing trong Java
+## 19. Implementing Transformation Tracing in Java
 
-Một thiết kế đơn giản có thể định nghĩa interface cho pass và một listener nhận sự kiện trước/sau biến đổi.
+A clean design can define pass interfaces and a listener receiving before/after transformation events.
 
-### 19.1. Mô hình sự kiện
+### 19.1. Event Model
 
 ~~~java
 import java.time.Duration;
@@ -978,7 +978,7 @@ record TransformationEvent(
 }
 ~~~
 
-Đây là mô hình minh họa. Hệ thống thực tế có thể dùng ID có kiểu riêng, source span có cấu trúc và timestamp.
+This model is illustrative. Production systems may use strongly typed IDs, structured source spans, and timestamps.
 
 ### 19.2. Listener
 
@@ -988,9 +988,9 @@ interface TransformationTraceListener {
 }
 ~~~
 
-Pass gọi listener sau khi đã xác định kết quả. Listener có thể ghi event vào buffer, file hoặc hệ thống quan sát. Cần quy định lỗi từ listener có làm compilation thất bại hay không; trong nhiều hệ thống, lỗi instrumentation không nên âm thầm thay đổi ngữ nghĩa compiler.
+Passes invoke the listener once results are determined. The listener can append events to buffers, files, or observability backends. Define whether listener errors abort compilation; in most systems, instrumentation failures should not silently alter compiler semantics.
 
-### 19.3. Pass với trace
+### 19.3. Traced Pass
 
 ~~~java
 final class ConstantFoldingPass {
@@ -1027,208 +1027,208 @@ final class ConstantFoldingPass {
 }
 ~~~
 
-Các kiểu IrModule và node ID là giả định. Ví dụ tập trung vào điểm tích hợp listener. Một pass thực tế nên tạo event dựa trên thay đổi thật, không dùng ID hoặc lý do cố định như ví dụ.
+`IrModule` and node IDs are illustrative. The example highlights the listener hook point. A production pass should emit events driven by actual edits rather than hardcoded IDs or reasons.
 
-### 19.4. Buffer và ghi bất đồng bộ
+### 19.4. Buffering and Asynchronous Writing
 
-Nếu mỗi event đều ghi đồng bộ ra đĩa hoặc mạng, trace có thể làm chậm compiler đáng kể. Có thể dùng buffer theo compilation và ghi theo lô. Tuy nhiên cần:
+Writing every event synchronously to disk or network can severely slow compilation. Buffer per compilation and flush in batches, while ensuring:
 
-- Giới hạn dung lượng buffer.
-- Chính sách khi buffer đầy.
-- Đảm bảo event có thứ tự trong phạm vi cần thiết.
-- Flush khi compilation kết thúc hoặc thất bại.
-- Ghi nhận event bị mất nếu có.
+- Bounded buffer capacity.
+- Clear backpressure/drop policy when full.
+- Ordering guarantees where required.
+- Flushing on compilation completion or failure.
+- Recording dropped-event counts if any occur.
 
-### 19.5. Snapshot bất biến
+### 19.5. Immutable Snapshots
 
-Nếu lưu snapshot, nên dùng biểu diễn bất biến hoặc bản sao độc lập. Không giữ reference đến IR mutable rồi serialize sau khi pass tiếp theo đã sửa nó; khi đó snapshot có thể phản ánh trạng thái mới thay vì trạng thái tại thời điểm event.
+When saving snapshots, use immutable representations or independent copies. Never retain a reference to mutable IR and serialize it later after subsequent passes mutate it; otherwise the snapshot reflects later state instead of the state at event time.
 
-## 20. Điều tra lỗi compiler bằng transformation trace
+## 20. Investigating Compiler Bugs with Transformation Traces
 
-Một miscompilation xảy ra khi chương trình được biên dịch hoặc tối ưu nhưng hành vi không đúng với ngữ nghĩa nguồn. Trace giúp thu hẹp vị trí sai lệch.
+A miscompilation happens when a compiled or optimized program deviates from source semantics. Traces narrow down where divergence occurred.
 
-Quy trình điều tra:
+Investigation workflow:
 
-1. Thu thập DSL nguồn, phiên bản compiler, cấu hình và input cần thiết.
-2. Tái hiện compilation với trace phù hợp.
-3. Xác định đầu ra hoặc hành vi sai.
-4. Tìm pass cuối cùng làm trạng thái thay đổi đáng kể trước khi kết quả sai xuất hiện.
-5. So sánh IR trước và sau pass đó.
-6. Kiểm tra điều kiện áp dụng rule và metadata được dùng.
-7. Xác định source origins của node bị thay đổi.
-8. Tạo trường hợp tối giản tái hiện lỗi.
-9. Kiểm tra lại bằng interpreter hoặc backend khác nếu có.
-10. Xác nhận bản sửa giữ nguyên hành vi mong đợi và không phá các trường hợp liên quan.
+1. Collect DSL source, compiler version, configuration, and reproduction inputs.
+2. Reproduce compilation with appropriate tracing enabled.
+3. Pinpoint the wrong output or behavior.
+4. Locate the last pass that substantially changed state before wrong behavior appeared.
+5. Diff IR before and after that pass.
+6. Inspect rule applicability conditions and metadata used.
+7. Trace source origins of modified nodes.
+8. Construct a minimal reproducer.
+9. Cross-check against a reference interpreter or alternative backend if available.
+10. Verify the fix preserves expected behavior without breaking related cases.
 
-### 20.1. Binary search trên các ranh giới pass
+### 20.1. Binary Search Across Pass Boundaries
 
-Nếu có snapshot tại nhiều ranh giới, có thể tìm khoảng pass đầu tiên tạo ra trạng thái sai bằng cách so sánh từng nửa pipeline. Cách này giống binary search trên thứ tự pass, nhưng cần biết cách xác định một IR có sai hay không.
+Given snapshots at multiple boundaries, locate the first pass introducing bad state by checking the midpoint of the pipeline. This resembles binary search over pass order, provided you have a criterion to tell whether an intermediate IR is already wrong.
 
-### 20.2. Pass isolation
+### 20.2. Pass Isolation
 
-Có thể chạy compiler với một pass bị tắt hoặc chạy riêng pass nghi vấn trên IR đã lưu. Nếu lỗi biến mất khi tắt pass, đó là bằng chứng hữu ích nhưng chưa đủ để kết luận: pass trước hoặc sau có thể phụ thuộc vào thứ tự hoặc invariant của pass đó.
+Run the compiler with a suspect pass disabled, or run the suspect pass in isolation on saved IR. If the bug disappears when disabling a pass, that is useful evidence, though inconclusive alone: earlier or later passes may rely on that pass's ordering or invariants.
 
-### 20.3. Minimal reproducer
+### 20.3. Minimal Reproducer
 
-Rút gọn DSL đến chương trình nhỏ nhất vẫn tái hiện lỗi giúp phân tích rule và điều kiện biến đổi. Trace lineage hỗ trợ xác định phần nguồn có liên quan, nhưng việc rút gọn vẫn cần bảo toàn điều kiện kích hoạt lỗi.
+Shrinking the DSL to the smallest program that still reproduces the bug simplifies analyzing rules and transformation conditions. Trace lineage helps identify relevant source segments, though reduction must preserve the bug-triggering condition.
 
-### 20.4. So sánh kết quả trước/sau tối ưu
+### 20.4. Comparing Pre- and Post-Optimization Results
 
-Chạy cùng chương trình ở chế độ không tối ưu và có tối ưu, rồi so sánh kết quả, lỗi và side effect. Nếu chỉ khác khi bật một nhóm pass, có thể tiếp tục cô lập pass cụ thể. Cần kiểm soát input và môi trường để tránh nhầm khác biệt dữ liệu với lỗi compiler.
+Run the same program unoptimized and optimized, comparing outputs, errors, and side effects. If behavior diverges only when a pass group is enabled, isolate the specific pass. Control inputs and environment so data changes are not mistaken for compiler bugs.
 
-## 21. Truy vết trong compiler gia tăng
+## 21. Tracing in Incremental Compilers
 
-Compiler gia tăng chỉ xử lý phần bị ảnh hưởng sau khi nguồn thay đổi. Transformation trace cần phân biệt kết quả được tính mới và kết quả được tái sử dụng.
+Incremental compilers reprocess only impacted portions after source edits. Transformation traces must distinguish freshly computed results from reused results.
 
-Ví dụ người dùng sửa:
+Suppose a user changes:
 
 ~~~text
 filter amount > 100
 ~~~
 
-thành:
+to:
 
 ~~~text
 filter amount > 200
 ~~~
 
-Compiler có thể:
+The compiler may:
 
-- Parse lại dòng đã sửa.
-- Resolve lại biểu thức liên quan.
-- Vô hiệu hóa HIR node phụ thuộc.
-- Giữ nguyên IR của các pipeline độc lập.
-- Chạy lại optimizer cho vùng bị ảnh hưởng.
+- Re-parse the edited line.
+- Re-resolve the affected expression.
+- Invalidate dependent HIR nodes.
+- Keep IR of independent pipelines unchanged.
+- Re-run the optimizer on the affected region.
 
-Trace có thể ghi cache hit, cache invalidation, node được tái sử dụng và node được tạo mới.
+Traces can log cache hits, cache invalidations, reused nodes, and newly created nodes.
 
-### 21.1. Dependency graph
+### 21.1. Dependency Graphs
 
-Để xác định phần cần làm lại, compiler có thể lưu quan hệ phụ thuộc giữa:
+To determine what needs recomputation, the compiler can track dependencies across:
 
-- Source file.
-- Declaration.
-- Symbol.
-- Type.
-- IR node.
-- Pass result.
-- Schema hoặc metadata ngoài.
+- Source files.
+- Declarations.
+- Symbols.
+- Types.
+- IR nodes.
+- Pass results.
+- External schemas or metadata.
 
-Khi một đầu vào thay đổi, các node phụ thuộc được đánh dấu stale và cần tính lại.
+When an input changes, dependent nodes are marked stale for recomputation.
 
-### 21.2. Cache key
+### 21.2. Cache Keys
 
-Cache key nên bao gồm mọi yếu tố ảnh hưởng đến kết quả:
+Cache keys should include every factor affecting output:
 
-- Nội dung nguồn hoặc hash.
-- Phiên bản compiler/pass.
-- Cấu hình liên quan.
-- Phiên bản schema.
-- Backend và target.
+- Source content or hash.
+- Compiler/pass versions.
+- Relevant configuration.
+- Schema version.
+- Backend and target.
 - Dependency IDs.
 
-Nếu thiếu một yếu tố, compiler có thể tái sử dụng kết quả cũ không còn hợp lệ.
+Omitting any factor risks reusing stale cached results.
 
-### 21.3. Trace của kết quả tái sử dụng
+### 21.3. Tracing Reused Results
 
-Khi node được lấy từ cache, nên ghi nguồn gốc lần tạo trước hoặc cache artifact ID. Điều đó giúp người điều tra biết node không được tạo trong compilation hiện tại.
+When a node comes from cache, log its original creation provenance or cache artifact ID so investigators know it was not generated during the current compilation.
 
-## 22. Tiêu chí đánh giá một hệ thống truy vết
+## 22. Criteria for Evaluating a Tracing System
 
-Một hệ thống tracing hữu ích cần cân bằng giữa khả năng giải thích và chi phí.
+A useful tracing system balances explainability against overhead.
 
-| Tiêu chí | Câu hỏi cần trả lời |
+| Criterion | Question to answer |
 |---|---|
-| Coverage | Có ghi nhận các pass và thay đổi quan trọng không? |
-| Provenance | Có thể truy ngược node về nguồn không? |
-| Identity | Node và event có ID đủ rõ không? |
-| Ordering | Có biết thứ tự các phép biến đổi không? |
-| Reproducibility | Có lưu version và config ảnh hưởng kết quả không? |
-| Fidelity | Snapshot hoặc diff có phản ánh đúng trạng thái tại thời điểm ghi không? |
-| Performance | Chi phí tracing có kiểm soát được không? |
-| Privacy | Trace có bảo vệ dữ liệu nhạy cảm không? |
-| Usability | Kỹ sư có thể tìm và hiểu thay đổi không? |
-| Failure handling | Có biết trace bị thiếu hoặc bị cắt không? |
+| Coverage | Are key passes and edits recorded? |
+| Provenance | Can nodes trace back to source? |
+| Identity | Do nodes and events have clear IDs? |
+| Ordering | Is transformation order unambiguous? |
+| Reproducibility | Are affecting versions and configs captured? |
+| Fidelity | Do snapshots or diffs reflect state accurately at capture time? |
+| Performance | Is tracing overhead controllable? |
+| Privacy | Do traces protect sensitive data? |
+| Usability | Can engineers find and understand changes? |
+| Failure handling | Are missing or truncated traces clearly indicated? |
 
-Không phải mọi môi trường đều cần tracing ở mức node. Một DSL cấu hình có thể chỉ cần diagnostics và explain plan; compiler tối ưu phức tạp có thể cần event lineage và snapshot theo pass.
+Not every environment needs node-level tracing. A configuration DSL may need only diagnostics and explain plans, whereas a complex optimizing compiler may need event lineage and per-pass snapshots.
 
-## 23. Những sai lầm thường gặp
+## 23. Common Mistakes
 
-### 23.1. Chỉ lưu IR cuối cùng
+### 23.1. Saving Only the Final IR
 
-IR cuối giúp xem chương trình được đưa đến backend, nhưng không cho biết vì sao nó có hình dạng đó. Khi cần điều tra lỗi biến đổi, cần trace ở các ranh giới quan trọng hoặc khả năng tái chạy pass.
+Final IR shows what reached the backend, not why it got that shape. Investigating transformation bugs requires traces at key boundaries or pass replay capability.
 
-### 23.2. Chỉ lưu tên pass và thời gian
+### 23.2. Logging Only Pass Names and Durations
 
-Thông tin đó hữu ích cho profiling nhưng không đủ để giải thích node nào đã thay đổi. Nên bổ sung node IDs, số lượng thay đổi, rule name và provenance khi cần điều tra.
+Timing helps profiling, yet cannot explain which nodes changed. Include node IDs, edit counts, rule names, and provenance when debugging.
 
-### 23.3. Dùng source span làm ID duy nhất
+### 23.3. Using Source Spans as Unique IDs
 
-Một đoạn nguồn có thể tạo nhiều node và một node có thể đến từ nhiều đoạn. Cần định danh node riêng và mô hình lineage.
+One source snippet can spawn multiple nodes, and one node can merge multiple snippets. Use dedicated node IDs and lineage modeling.
 
-### 23.4. Không ghi node bị loại
+### 23.4. Failing to Record Deleted Nodes
 
-Node biến mất mà không có removal event khiến khó phân biệt tối ưu hợp lệ với lỗi trong lowering hoặc serialization. Hãy ghi lý do loại bỏ ở mức trace phù hợp.
+Nodes disappearing without removal events look like lowering or serialization bugs. Log removal rationales at an appropriate trace level.
 
-### 23.5. Ghi snapshot mutable
+### 23.5. Capturing Mutable Snapshots
 
-Nếu snapshot giữ reference đến đối tượng IR sẽ tiếp tục bị sửa, dữ liệu lưu sau đó có thể không phải trạng thái tại thời điểm snapshot. Dùng bản sao bất biến hoặc serialize ngay.
+If a snapshot holds references to IR objects mutated later, saved data reflects future state instead of snapshot time. Copy immutably or serialize immediately.
 
-### 23.6. Không ghi version và configuration
+### 23.6. Omitting Versions and Configuration
 
-Trace không có compiler version, schema version hoặc optimization flags có thể không tái hiện được kết quả. Lưu metadata đủ để xác định môi trường biến đổi.
+Traces missing compiler versions, schema versions, or optimization flags cannot reproduce runs. Save metadata sufficient to identify the transformation environment.
 
-### 23.7. Trace làm thay đổi hành vi compiler
+### 23.7. Letting Tracing Mutate Compiler Behavior
 
-Instrumentation có thể gây side effect, thay đổi thứ tự hoặc tạo race condition nếu thiết kế không cẩn thận. Trace nên quan sát trạng thái và có chính sách concurrency rõ.
+Instrumentation can introduce side effects, alter orderings, or create race conditions if carelessly designed. Tracing must observe passively with explicit concurrency rules.
 
-### 23.8. Ghi quá nhiều dữ liệu
+### 23.8. Recording Too Much Data
 
-Snapshot mọi node ở mọi pass có thể gây tốn bộ nhớ và làm chậm compile. Dùng mức tracing, sampling, giới hạn và lưu artifact theo nhu cầu.
+Snapshotting every node in every pass bloats memory and slows builds. Use trace levels, sampling, limits, and on-demand artifact persistence.
 
-### 23.9. Không đánh dấu trace thiếu dữ liệu
+### 23.9. Failing to Mark Incomplete Traces
 
-Nếu buffer đầy hoặc một pass không hỗ trợ tracing, người dùng cần biết trace không đầy đủ. Không nên trình bày một chuỗi bị thiếu event như lịch sử hoàn chỉnh.
+If buffers overflow or a pass lacks tracing support, users must see that the trace is incomplete. Never present a trace with missing events as full history.
 
-### 23.10. Nhầm trace với chứng minh tính đúng
+### 23.10. Confusing Tracing with Correctness Proofs
 
-Trace giải thích compiler đã làm gì, nhưng bản thân nó không chứng minh phép biến đổi bảo toàn ngữ nghĩa. Tính đúng cần được hỗ trợ bằng đặc tả, verifier, kiểm thử và phương pháp chứng minh phù hợp.
+Traces explain what the compiler did, yet do not prove a transformation preserves semantics. Correctness relies on specifications, verifiers, tests, and appropriate proof methods.
 
-## 24. Quy trình thiết kế transformation tracing
+## 24. Process for Designing Transformation Tracing
 
-Khi bổ sung tracing cho compiler DSL, có thể đi theo các bước:
+When adding tracing to a DSL compiler, follow these steps:
 
-1. **Xác định câu hỏi cần trả lời.** Debug miscompilation, explain optimization, profiling hay kiểm toán nguồn gốc?
-2. **Chọn ranh giới quan sát.** AST, HIR, LIR, pass hoặc backend.
-3. **Định nghĩa ID.** Trace ID, pass ID, node ID, event ID và lineage ID.
-4. **Định nghĩa source provenance.** Cách gắn source span và quan hệ một-nhiều/nhiều-một.
-5. **Chọn dạng lưu.** Snapshot, diff, event hoặc hybrid.
-6. **Tích hợp pass manager.** Ghi input/output, thời gian, trạng thái và invalidation của analysis.
-7. **Ghi rule-level event.** Khi cần, lưu input nodes, output nodes và lý do áp dụng.
-8. **Bảo toàn tính nhất quán.** Snapshot bất biến, thứ tự event và xử lý lỗi instrumentation.
-9. **Thêm công cụ xem.** Diff, lineage graph, explain view và source navigation.
-10. **Thiết lập giới hạn.** Sampling, buffer, dung lượng và retention.
-11. **Bảo vệ dữ liệu.** Redaction, quyền truy cập và kiểm soát chia sẻ.
-12. **Tích hợp tái lập.** Compiler version, configuration, schema và input identity.
-13. **Kiểm chứng bằng tình huống thật.** Dùng một phép tối ưu có thể quan sát và xác nhận trace giải thích được thay đổi.
+1. **Identify questions to answer:** debugging miscompilations, explaining optimizations, profiling, or provenance auditing?
+2. **Select observation boundaries:** AST, HIR, LIR, passes, or backends.
+3. **Define IDs:** trace IDs, pass IDs, node IDs, event IDs, and lineage IDs.
+4. **Define source provenance:** how source spans and one-to-many/many-to-one links attach.
+5. **Choose storage formats:** snapshots, diffs, events, or hybrid.
+6. **Integrate with the pass manager:** log inputs/outputs, timings, statuses, and analysis invalidations.
+7. **Emit rule-level events:** record input nodes, output nodes, and rationale where needed.
+8. **Maintain consistency:** immutable snapshots, event ordering, and instrumentation error handling.
+9. **Add inspection tooling:** diffs, lineage graphs, explain views, and source navigation.
+10. **Set limits:** sampling, buffers, size caps, and retention.
+11. **Protect data:** redaction, access control, and sharing restrictions.
+12. **Include reproducibility metadata:** compiler version, config, schema, and input identity.
+13. **Validate with real scenarios:** apply an observable optimization and confirm the trace explains the change.
 
-Mức triển khai nên tương xứng với nhu cầu. Bắt đầu từ pass-level metadata và source mapping thường dễ hơn việc xây ngay một đồ thị lineage hoàn chỉnh.
+Implementation depth should match needs. Starting with pass-level metadata and source mappings is usually far simpler than building a full lineage graph on day one.
 
-## 25. Câu hỏi tự kiểm tra
+## 25. Self-Check Questions
 
-1. Truy vết biến đổi là gì và nó giúp ích gì trong compiler DSL?
-2. Phân biệt transformation tracing với log vận hành thông thường.
-3. Một transformation event nên lưu những trường thông tin nào?
-4. Vì sao source span không đủ làm định danh duy nhất cho node?
-5. Phân biệt snapshot, diff và event trace; nêu ưu nhược điểm của từng cách.
-6. Mối quan hệ provenance một-một, một-nhiều và nhiều-một xuất hiện trong trường hợp nào?
-7. Pass manager có thể cung cấp những thông tin nào cho transformation trace?
-8. Data-flow lineage và control-flow lineage khác nhau ra sao?
-9. Hãy mô tả trace cho phép constant folding biểu thức 10 * 2.
-10. Vì sao optimizer cần ghi cả quyết định áp dụng và lý do từ chối phép biến đổi?
-11. Source mapping cần được duy trì như thế nào khi một HIR node được hạ thành nhiều instruction?
-12. Compiler nhiều backend cần dùng trace để so sánh những yếu tố nào?
-13. Những metadata nào giúp tái lập một lần biên dịch?
-14. Tracing chi tiết có thể ảnh hưởng hiệu năng và dung lượng như thế nào? Nêu cách giới hạn chi phí.
-15. Vì sao snapshot của IR mutable cần được sao chép hoặc serialize ngay?
-16. Hãy đề xuất cách dùng transformation trace để điều tra một miscompilation do dead code elimination.
+1. What is transformation tracing and how does it help in DSL compilers?
+2. Distinguish transformation tracing from regular operational logging.
+3. What fields should a transformation event store?
+4. Why are source spans insufficient as unique node identifiers?
+5. Compare snapshots, diffs, and event traces; state pros and cons of each.
+6. When do one-to-one, one-to-many, and many-to-one provenance relationships arise?
+7. What information can the pass manager contribute to transformation traces?
+8. How do data-flow lineage and control-flow lineage differ?
+9. Describe the trace for constant folding the expression `10 * 2`.
+10. Why should an optimizer record both applied decisions and rejected transformation reasons?
+11. How should source mapping be maintained when one HIR node lowers into multiple instructions?
+12. What factors should multi-backend compilers compare using traces?
+13. Which metadata helps reproduce a compilation run?
+14. How can detailed tracing impact performance and storage? Describe ways to bound overhead.
+15. Why must snapshots of mutable IR be copied or serialized immediately?
+16. Propose how to use transformation traces to investigate a miscompilation caused by dead code elimination.

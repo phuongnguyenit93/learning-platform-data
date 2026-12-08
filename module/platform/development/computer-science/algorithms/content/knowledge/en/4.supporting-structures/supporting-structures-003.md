@@ -1,83 +1,83 @@
-# Ngăn xếp cho trạng thái xử lý chưa hoàn tất
+# Stacks for Pending Processing State
 
-Trong nhiều thuật toán, công việc hiện tại **chưa thể kết thúc** vì phải giải quyết một hoặc nhiều công việc con trước. Thuật toán cần ghi nhớ vị trí đang xử lý, bước đã thực hiện và việc cần làm khi quay lại. **Ngăn xếp (stack)** là một cấu trúc hỗ trợ để lưu những trạng thái còn dang dở này; nó được dùng trong duyệt cây và đồ thị, mô phỏng đệ quy, quay lui, xử lý biểu thức và tìm kiếm theo chiều sâu.
+In many algorithms, the current unit of work **cannot finish yet** because one or more sub-tasks must be resolved first. The algorithm needs to remember where it currently is, which step it has completed, and what to do upon returning. A **stack** is a supporting structure for storing these unfinished states; it is used in tree and graph traversals, recursion simulation, backtracking, expression evaluation, and depth-first search.
 
-Tư tưởng cốt lõi không chỉ là đưa đối tượng lên stack rồi lấy xuống. Mỗi phần tử trong stack phải mô tả đủ **công việc hoặc điểm tiếp tục** để sau khi xử lý các bước phụ, chương trình biết chính xác phải làm gì tiếp và khi nào có thể xem trạng thái là hoàn tất.
+The core idea is not merely pushing objects onto a stack and popping them off. Each stack item must describe enough **pending work or a continuation point** so that after resolving sub-steps, the program knows exactly what to do next and when a state can be marked complete.
 
-## 1. Trạng thái chưa hoàn tất là gì?
+## 1. What is a pending (unfinished) state?
 
-Giả sử một nút của cây cần được xử lý **sau** khi cả hai cây con đã xử lý xong. Khi gặp nút đó, ta chưa thể đưa kết quả của nó ra ngay. Ta phải giữ lại “lời nhắc” rằng *sau hai cây con, quay về nút này để thực hiện bước cuối*. Lời nhắc ấy là một **continuation** (điểm tiếp tục).
+Suppose a tree node must be processed **after** both of its subtrees have finished. Upon first reaching that node, we cannot emit its result immediately. We must retain a "reminder" saying *after both subtrees finish, return to this node to perform the final step*. That reminder is a **continuation**.
 
-Tùy bài toán, một phần tử stack có thể đại diện cho một trong các vai trò:
+Depending on the problem, a stack item can play one of several roles:
 
-- **Công việc chưa bắt đầu:** ví dụ đỉnh đồ thị đang chờ được thăm hoặc đoạn mảng cần chia.
-- **Lời gọi tạm dừng:** ví dụ hàm đệ quy đang chờ kết quả của một nhánh.
-- **Khung trạng thái (frame):** ngoài đối tượng hiện tại còn chứa bước tiếp theo cần làm, như pha ENTER/EXIT hoặc chỉ số hàng xóm kế tiếp.
-- **Trạng thái cần hoàn tác:** trong thuật toán quay lui, frame cần ghi nhớ lựa chọn đã thử, thay đổi đã thực hiện và dữ liệu cần khôi phục trước khi thử nhánh khác.
+- **Unstarted work:** e.g., a graph vertex waiting to be visited or an array segment waiting to be split.
+- **Suspended call:** e.g., a recursive function waiting for a branch result.
+- **State frame:** alongside the current object, it tracks the next action to perform, such as an `ENTER`/`EXIT` phase or the next neighbor index.
+- **Undoable state:** in backtracking algorithms, a frame records the choice attempted, mutations applied, and data to restore before trying another branch.
 
-Một frame tổng quát có thể được mô tả bằng \((u, nextIndex, phase, partial)\):
+A general frame can be represented as \((u, nextIndex, phase, partial)\):
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 |---|---|
-| \(u\) | Nút, trạng thái, đoạn hay bài toán con đang xử lý |
-| nextIndex | Vị trí của hàng xóm/nhánh/lựa chọn chưa xét |
-| phase | Đang bắt đầu, đang chờ con, hay đã đủ điều kiện kết thúc |
-| partial | Kết quả trung gian hoặc thông tin cần hoàn tác nếu có |
+| \(u\) | Current node, state, range, or subproblem |
+| `nextIndex` | Position of the next unexamined neighbor/branch/choice |
+| `phase` | Entering, waiting for children, or ready to finish |
+| `partial` | Intermediate result or rollback info if needed |
 
-Không bắt buộc mọi frame đều có đủ các trường này. Chỉ giữ dữ liệu mà thuật toán cần để **tiếp tục chính xác**. Nếu chỉ muốn tìm tập đỉnh có thể tới được, một mã đỉnh trên stack có thể là đủ; nếu cần ghi nhận kết quả sau khi các con hoàn tất, mã đỉnh đơn lẻ thường không đủ.
+Not every frame needs all of these fields. Store only what the algorithm needs to **resume accurately**. If you only need to find reachable vertices, a vertex ID alone on the stack may suffice; if you must record results after children complete, a bare vertex ID is generally insufficient.
 
-## 2. Vì sao ngăn xếp có tính LIFO lại hữu ích?
+## 2. Why is a stack's LIFO property useful?
 
-Stack theo nguyên tắc **LIFO — Last In, First Out**: trạng thái được đưa vào sau cùng sẽ được lấy ra trước. Vì vậy công việc vừa phát sinh được ưu tiên xử lý, còn các việc trước đó tạm chờ.
+A stack follows **LIFO — Last In, First Out**: the most recently pushed state is popped first. Newly spawned sub-tasks are therefore prioritized while earlier tasks wait temporarily.
 
-| Thao tác | Mục đích | Chi phí điển hình với Java ArrayDeque |
+| Operation | Purpose | Typical cost with Java `ArrayDeque` |
 |---|---|---|
-| push(x) | Đưa công việc hoặc frame lên đầu stack | \(O(1)\) khấu hao |
-| pop() | Lấy và bỏ frame trên cùng | \(O(1)\) |
-| peek() | Xem frame trên cùng nhưng giữ nó ở stack | \(O(1)\) |
-| isEmpty() | Kiểm tra còn công việc nào chưa xử lý không | \(O(1)\) |
+| `push(x)` | Place work or frame onto the top of the stack | \(O(1)\) amortized |
+| `pop()` | Remove and return the top frame | \(O(1)\) |
+| `peek()` | Inspect the top frame while leaving it on the stack | \(O(1)\) |
+| `isEmpty()` | Check whether any pending work remains | \(O(1)\) |
 
-LIFO rất hợp với **tìm kiếm theo chiều sâu (depth-first)**: khi sinh một công việc con, thuật toán giải quyết nó trước khi trở về các việc đã chờ. Tuy vậy, stack **không tự bảo đảm** thứ tự duyệt cây hay tính đúng; phải thiết kế thứ tự push/pop, dấu đã thăm và nội dung frame đúng với đặc tả.
+LIFO fits **depth-first search** naturally: when a sub-task is generated, the algorithm resolves it before returning to older pending tasks. Even so, a stack **does not automatically guarantee** traversal order or correctness; you must design push/pop order, visited flags, and frame contents to match the specification.
 
-**Quy tắc đảo thứ tự:** nếu cần xử lý con trái trước con phải, với stack LIFO thường phải **push con phải trước, con trái sau**. Con trái nằm trên đỉnh nên được pop trước. Ngược lại, hàng đợi FIFO thường hợp với duyệt theo từng lớp, vì công việc đưa vào trước sẽ được xử lý trước.
+**Reverse-order rule:** if you need to process the left child before the right child, a LIFO stack typically requires **pushing the right child first, then the left child**. The left child ends up on top and is popped first. Conversely, a FIFO queue fits level-order traversal because earlier tasks are processed first.
 
-Trong Java 17+, có thể dùng **Deque** với **ArrayDeque**, gọi push, pop và peek để mô phỏng stack. ArrayDeque không chấp nhận null. Khi stack có thể rỗng, hãy kiểm tra isEmpty để tránh lấy phần tử không tồn tại.
+In Java 17+, use **`Deque`** backed by **`ArrayDeque`**, calling `push`, `pop`, and `peek` to model a stack. `ArrayDeque` does not accept `null`. Whenever the stack might be empty, check `isEmpty` to avoid popping a non-existent element.
 
-## 3. Hai mẫu sử dụng stack khác nhau
+## 3. Two distinct patterns for using a stack
 
-### 3.1. Stack chứa công việc đang chờ (worklist)
+### 3.1. Stack as a pending worklist
 
-Mỗi phần tử chỉ đại diện cho công việc **sẽ được xử lý**. Cấu trúc vòng lặp thường là:
+Each item merely represents work **to be processed**. The loop typically follows:
 
 ~~~text
-push(trạng thái ban đầu)
-while stack không rỗng:
-    công_việc = pop()
-    xử lý công_việc
-    tìm các công_việc_con hợp lệ
-    push các công_việc_con theo thứ tự mong muốn
+push(initial state)
+while stack is not empty:
+    work = pop()
+    process work
+    find valid sub-tasks
+    push sub-tasks in desired order
 ~~~
 
-Mẫu này thích hợp để thăm các đỉnh có thể đến được hoặc duyệt các trạng thái tìm kiếm. Cha có thể được pop khỏi stack trước khi các con được xử lý: **không còn frame của cha chờ bước kết thúc**. Điều đó không sao khi yêu cầu chỉ là thăm hoặc phát sinh công việc tiếp theo.
+This pattern works well for visiting reachable vertices or exploring search states. A parent can be popped before its children are processed: **no parent frame remains waiting for a completion step**. That is fine when you only need to visit nodes or spawn follow-up work.
 
-Với đồ thị có chu trình, cần quản lý việc **đã lên lịch/đã thăm** để không sinh cùng công việc lặp vô hạn. Một chính sách đơn giản là đánh dấu đỉnh đã được lên lịch **ngay khi push lần đầu**, bảo đảm mỗi đỉnh được push tối đa một lần.
+On graphs with cycles, track **scheduled/visited** status to prevent infinitely regenerating the same work. A simple policy marks a vertex as scheduled **at the moment it is first pushed**, ensuring each vertex is pushed at most once.
 
-Mẫu worklist kiểu này tìm đúng tập đỉnh tới được, nhưng không nhất thiết cho cùng **cây khám phá** hoặc sự kiện ENTER/EXIT như DFS đệ quy. Vì thế không nên dùng nó thay cho mô phỏng lời gọi đệ quy khi thuật toán cần thứ tự kết thúc chính xác.
+This worklist pattern finds the exact reachable vertex set, but does not necessarily yield the same **discovery tree** or `ENTER`/`EXIT` events as recursive DFS. Do not substitute it for call-stack simulation when an algorithm relies on exact finishing order.
 
-### 3.2. Stack chứa điểm tiếp tục (continuation frames)
+### 3.2. Stack of continuation frames
 
-Ở mẫu thứ hai, một công việc cha **vẫn đang hoạt động** trong khi xử lý con. Ta phải biết lúc nào trở lại cha và tiếp tục từ đâu.
+In the second pattern, a parent task **remains active** while its children execute. We need to know when to return to the parent and where to resume.
 
-Có hai cách thông dụng:
+There are two common techniques:
 
-- **Frame hai pha ENTER/EXIT.** Khi pop ENTER(u), đẩy EXIT(u) làm lời nhắc cho bước kết thúc, rồi đẩy các công việc con ở phía trên. Chỉ khi pop EXIT(u), thuật toán mới hoàn tất nút \(u\).
-- **Frame có nextIndex.** Giữ frame của nút \(u\) trên stack, theo dõi vị trí hàng xóm hoặc lựa chọn tiếp theo. Mỗi khi khám phá một con, tăng nextIndex rồi push frame của con. Khi con hoàn tất và pop, frame cha lại ở đỉnh với vị trí tiếp tục đã được lưu.
+- **Two-phase `ENTER`/`EXIT` frames.** When popping `ENTER(u)`, push `EXIT(u)` as a reminder for the completion step, then push child tasks above it. Only when popping `EXIT(u)` does the algorithm finalize node \(u\).
+- **Frames with `nextIndex`.** Keep node \(u\)'s frame on the stack, tracking the index of the next neighbor or choice. Each time a child is explored, advance `nextIndex` and push the child's frame. Once the child finishes and pops, the parent frame sits back on top with its saved resume position.
 
-Mẫu đầu gọn cho những bài toán chỉ cần hành động **trước/sau** các con. Mẫu thứ hai phù hợp khi tiến trình của cha là một vòng lặp với nhiều hàng xóm/lựa chọn cần tiếp tục theo từng bước.
+The first approach is concise for problems needing actions **before/after** all children. The second fits when the parent's progress is a loop over multiple neighbors/choices that must resume step by step.
 
-## 4. Ví dụ: duyệt hậu tự một cây nhị phân
+## 4. Example: postorder traversal of a binary tree
 
-Xét cây sau:
+Consider the following tree:
 
 ~~~text
         1
@@ -87,44 +87,44 @@ Xét cây sau:
     4   5   6
 ~~~
 
-**Duyệt hậu tự (postorder)** xử lý *cây con trái → cây con phải → nút cha*. Kết quả mong muốn là:
+**Postorder traversal** processes *left subtree → right subtree → parent node*. The desired output is:
 
 ~~~text
 4 5 2 6 3 1
 ~~~
 
-Nếu chỉ pop nút 1 và ghi ngay giá trị 1, kết quả sai vì cha được ghi trước các con. Thay vào đó, dùng hai loại frame:
+If we simply pop node `1` and emit `1` immediately, the output is wrong because the parent appears before its children. Instead, use two frame kinds:
 
-- **ENTER(u):** còn phải xử lý các con của \(u\).
-- **EXIT(u):** đã xử lý xong các con; bây giờ mới ghi \(u\).
+- **`ENTER(u)`:** children of \(u\) still need to be processed.
+- **`EXIT(u)`:** children are done; now emit \(u\).
 
-Khi gặp ENTER(u), lần lượt push **EXIT(u)**, **ENTER(con phải)** rồi **ENTER(con trái)** nếu có. Vì LIFO, các frame của cây con trái được xử lý trước cây con phải; EXIT(u) nằm dưới cùng, nên chỉ được lấy ra khi hai cây con đã xử lý xong.
+Upon popping `ENTER(u)`, push **`EXIT(u)`**, **`ENTER(right child)`**, and **`ENTER(left child)`** (if present). By LIFO, the left subtree frames run before the right subtree; `EXIT(u)` sits underneath and is popped only after both subtrees finish.
 
-Bảng mô tả các bước đầu, với đỉnh stack nằm về bên phải:
+Table tracing the initial steps, with the stack top on the right:
 
-| Bước | Pop | Push thêm theo thứ tự | Kết quả đã ghi |
+| Step | Pop | Push in order | Output emitted |
 |---|---|---|---|
-| Khởi tạo | — | ENTER(1) | Rỗng |
-| 1 | ENTER(1) | EXIT(1), ENTER(3), ENTER(2) | Rỗng |
-| 2 | ENTER(2) | EXIT(2), ENTER(5), ENTER(4) | Rỗng |
-| 3 | ENTER(4) | EXIT(4) | Rỗng |
-| 4 | EXIT(4) | Không có | 4 |
-| 5 | ENTER(5) | EXIT(5) | 4 |
-| 6 | EXIT(5) | Không có | 4, 5 |
-| 7 | EXIT(2) | Không có | 4, 5, 2 |
+| Init | — | `ENTER(1)` | Empty |
+| 1 | `ENTER(1)` | `EXIT(1)`, `ENTER(3)`, `ENTER(2)` | Empty |
+| 2 | `ENTER(2)` | `EXIT(2)`, `ENTER(5)`, `ENTER(4)` | Empty |
+| 3 | `ENTER(4)` | `EXIT(4)` | Empty |
+| 4 | `EXIT(4)` | None | `4` |
+| 5 | `ENTER(5)` | `EXIT(5)` | `4` |
+| 6 | `EXIT(5)` | None | `4, 5` |
+| 7 | `EXIT(2)` | None | `4, 5, 2` |
 
-Sau đó nhánh của 3 cho ra 6, rồi 3; cuối cùng EXIT(1) tạo 1. Frame EXIT(1) **lưu trạng thái công việc cha chưa hoàn tất** trong suốt quá trình con được duyệt.
+Next, node `3`'s branch emits `6`, then `3`; finally `EXIT(1)` emits `1`. The `EXIT(1)` frame **preserved the parent's unfinished task state** throughout the entire traversal of its subtrees.
 
-Phải phân biệt **nút đang chờ ghi kết quả** với **nút đã ghi kết quả**. Nếu thêm giá trị vào danh sách ở cả ENTER và EXIT, hoặc thêm ở ENTER trong khi yêu cầu hậu tự, thứ tự và số lượng kết quả sẽ sai.
+Distinguish **a node waiting to be emitted** from **an already emitted node**. Adding values to the output at both `ENTER` and `EXIT`, or emitting at `ENTER` when postorder is required, yields incorrect order and counts.
 
-## 5. Java 17+: frame ENTER/EXIT và stack công việc
+## 5. Java 17+: `ENTER`/`EXIT` frames and worklist stack
 
-Chương trình hoàn chỉnh dưới đây hiện thực hai mẫu:
+The complete program below implements both patterns:
 
-1. **postorder**: dùng frame của nút cây với cờ afterChildren để biết khi nào cần ghi nút.
-2. **reachableOrder**: dùng stack các đỉnh của đồ thị có hướng, đánh dấu ngay khi đưa đỉnh vào stack để xử lý được cả chu trình.
+1. **`postorder`**: uses tree-node frames with an `afterChildren` flag to determine when to emit a node.
+2. **`reachableOrder`**: uses a vertex stack on a directed graph, marking vertices immediately upon pushing so cycles are handled safely.
 
-Tạo tệp **PendingStackDemo.java**:
+Create file **PendingStackDemo.java**:
 
 ~~~java
 import java.util.ArrayDeque;
@@ -219,14 +219,14 @@ public class PendingStackDemo {
 }
 ~~~
 
-Biên dịch và chạy với JDK 17 hoặc cao hơn:
+Compile and run with JDK 17 or higher:
 
 ~~~bash
 javac PendingStackDemo.java
 java PendingStackDemo
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 Postorder: [4, 5, 2, 6, 3, 1]
@@ -234,151 +234,151 @@ Empty tree: []
 Reachable: [0, 1, 3, 2]
 ~~~
 
-**Diễn giải kết quả:**
+**Interpreting the output:**
 
-- Mỗi nút cây được gặp ở pha ENTER trước; sau khi ENTER được pop, thuật toán tạo một EXIT cùng nút và đặt các nút con phía trên. Khi gặp EXIT, mới thêm giá trị vào result.
-- Đối với đồ thị, từ 0 ta push 2 rồi 1 nên pop 1 trước. Từ 1, đỉnh 3 được push, còn đỉnh 2 đã được đánh dấu khi push từ 0. Do đó thứ tự pop là 0, 1, 3, 2.
-- Đồ thị có chu trình **2 → 0**, nhưng scheduled[0] đã là true nên chương trình không đẩy 0 lần nữa.
-- Node và Frame dùng cú pháp record có sẵn trong Java 17. Boolean afterChildren thể hiện **pha xử lý**, tương đương cặp trạng thái ENTER/EXIT. Danh sách result là kết quả được lưu riêng, không phải chính ngăn xếp hỗ trợ.
+- Each tree node is encountered in the `ENTER` phase first; after popping `ENTER`, the algorithm creates an `EXIT` for the same node and pushes child nodes above it. Only when popping `EXIT` is the value appended to `result`.
+- For the graph, from `0` we push `2` then `1`, so `1` is popped first. From `1`, vertex `3` is pushed, while vertex `2` was already marked when pushed from `0`. Hence the pop order is `0, 1, 3, 2`.
+- The graph contains cycle **2 → 0**, but `scheduled[0]` is already `true`, so `0` is not pushed again.
+- `Node` and `Frame` use Java 17 `record` syntax. The boolean `afterChildren` captures the **processing phase**, equivalent to the `ENTER`/`EXIT` pair. The `result` list is stored separately as output, not as part of the supporting stack itself.
 
-**Giả thiết quan trọng:** postorder nhận một **cây nhị phân hữu hạn** đúng nghĩa (không có chu trình; mỗi nút có một vị trí trong cấu trúc cây). Nếu dùng chung một Node ở hai nhánh thì nó có thể được ghi nhiều lần; nếu tạo chu trình thì có thể lặp vô hạn. reachableOrder nhận đồ thị có đỉnh đánh số 0 đến \(V-1\), chỉ số hàng xóm hợp lệ, không có null; phiên bản dùng truy cập neighbors.get(i) hiệu quả nhất với danh sách kề cho phép truy cập theo chỉ số trong \(O(1)\).
+**Important assumptions:** `postorder` expects a proper **finite binary tree** (no cycles; every node has a single parent position in the tree). Sharing a `Node` across two branches would emit it multiple times; introducing a cycle would cause an infinite loop. `reachableOrder` expects a graph with vertices numbered `0` to \(V - 1\), valid neighbor indices, and no `null` values; accessing `neighbors.get(i)` is most efficient on adjacency lists with \(O(1)\) indexed access.
 
-## 6. Bất biến và lập luận tính đúng
+## 6. Invariants and correctness arguments
 
-Một **bất biến vòng lặp** là tính chất đúng trước và sau mỗi vòng lặp, giúp chứng minh rằng thuật toán không bỏ sót, xử lý sai thứ tự hoặc lặp vô hạn.
+A **loop invariant** is a property that holds before and after every iteration, helping prove that the algorithm neither omits items, processes out of order, nor loops indefinitely.
 
-### Với hậu tự cây
+### For binary tree postorder
 
-Ta có ba tính chất:
+Three properties hold:
 
-1. **Một nút chỉ được ghi khi EXIT của nó được lấy ra.** Mã kiểm tra afterChildren trước khi thêm vào result.
-2. **Khi EXIT(u) nằm trên đỉnh, hai cây con của u đã xử lý xong.** Lúc ENTER(u), EXIT(u) được push trước các con; LIFO bắt buộc các frame con phía trên phải được xử lý hết trước EXIT(u).
-3. **Mỗi nút xuất hiện đúng một lần ở mỗi pha ENTER và EXIT.** Với cây hữu hạn không chia sẻ nút, không có thao tác push ngược lại ENTER của tổ tiên. Vì thế mỗi nút được ghi đúng một lần và stack cuối cùng rỗng.
+1. **A node is emitted only when its `EXIT` frame is popped.** The code checks `afterChildren` before adding to `result`.
+2. **Whenever `EXIT(u)` sits on top of the stack, both subtrees of `u` have completed.** During `ENTER(u)`, `EXIT(u)` was pushed before the children; LIFO forces all child frames above it to finish before `EXIT(u)` surfaces.
+3. **Every node appears once in `ENTER` and once in `EXIT`.** In a finite tree with unshared nodes, no operation ever pushes an ancestor's `ENTER` again. Thus each node is emitted exactly once and the stack eventually empties.
 
-Hai tính chất đầu chứng minh thứ tự **trái → phải → cha**, tính chất thứ ba chứng minh bao phủ toàn bộ nút và kết thúc. Trường hợp root null trả danh sách rỗng, đúng với cây rỗng.
+The first two properties prove **left → right → parent** order; the third proves complete coverage and termination. When `root` is `null`, an empty list is returned, matching an empty tree.
 
-### Với worklist đồ thị
+### For the graph worklist
 
-- Mọi đỉnh được push đều **tới được** từ start: start là trường hợp đầu tiên; đỉnh mới chỉ được push khi là hàng xóm của đỉnh đã tới được.
-- Đặt scheduled[v] = true **ngay khi push**, nên không đỉnh nào được push lần thứ hai; chu trình không tạo vòng lặp vô hạn.
-- Khi pending rỗng, mọi cạnh đi ra từ các đỉnh đã pop đều đã được xem xét. Một đỉnh tới được mà chưa hề push sẽ mâu thuẫn với việc đã xử lý đường đi từ start đến đỉnh đó.
+- Every pushed vertex is **reachable** from `start`: `start` is the base case, and any new vertex is pushed only as a neighbor of an already reachable vertex.
+- Setting `scheduled[v] = true` **immediately on push** ensures no vertex is pushed twice; cycles cannot cause an infinite loop.
+- Once `pending` is empty, every outgoing edge from every popped vertex has been inspected. Any reachable vertex never pushed would contradict the existence of a path to it from `start`.
 
-Do đó danh sách chứa đúng các đỉnh có thể đến được, mỗi đỉnh một lần. **Thứ tự kết thúc các lời gọi**, phân loại cạnh hay cây DFS đệ quy là những yêu cầu mạnh hơn; không suy ra chỉ từ mảng scheduled và thứ tự pop của worklist.
+Hence the list contains exactly the reachable vertices, each appearing once. **Call finishing order**, edge classification, and recursive DFS trees are stronger requirements; they cannot be derived solely from `scheduled` and worklist pop order.
 
-## 7. Mô phỏng sát DFS đệ quy bằng chỉ số nextNeighbor
+## 7. Closely simulating recursive DFS with a `nextNeighbor` index
 
-Một DFS đệ quy điển hình làm như sau:
+A typical recursive DFS looks like this:
 
 ~~~text
 dfs(u):
-    đánh dấu u đã bắt đầu
-    for từng hàng xóm v của u theo thứ tự:
-        nếu v chưa bắt đầu:
+    mark u as started
+    for each neighbor v of u in order:
+        if v not started:
             dfs(v)
-    đánh dấu u đã hoàn tất
+    mark u as finished
 ~~~
 
-Trong lúc đang chạy dfs(v), lời gọi dfs(u) vẫn tồn tại và phải nhớ **đã xét tới hàng xóm nào**. Khi v kết thúc, u tiếp tục từ hàng xóm kế tiếp thay vì duyệt lại từ đầu.
+While `dfs(v)` runs, the `dfs(u)` call remains alive and must remember **which neighbor it was up to**. Once `v` returns, `u` resumes from the next neighbor rather than restarting from the beginning.
 
-Một stack tường minh có thể sử dụng frame **(u, nextIndex)**, giữ frame cha trên stack bằng peek:
+An explicit stack can use a **`(u, nextIndex)`** frame, keeping the parent frame on the stack via `peek`:
 
 ~~~text
-đánh dấu s đã bắt đầu
+mark s as started
 push Frame(s, 0)
 
-while stack không rỗng:
+while stack is not empty:
     f = peek()
-    if f.nextIndex == số hàng xóm của f.u:
-        đánh dấu f.u đã hoàn tất
+    if f.nextIndex == number of neighbors of f.u:
+        mark f.u as finished
         pop()
     else:
-        v = hàng xóm thứ f.nextIndex của f.u
-        tăng f.nextIndex trước khi đi sâu
-        if v chưa bắt đầu:
-            đánh dấu v đã bắt đầu
+        v = f.u's neighbor at f.nextIndex
+        increment f.nextIndex before descending
+        if v not started:
+            mark v as started
             push Frame(v, 0)
 ~~~
 
-Đây là **mã giả** mô tả cách tổ chức trạng thái, không phải chương trình Java độc lập. Trong Java, cần class frame có trường nextIndex thay đổi được, hoặc thay frame bằng phiên bản mới có chỉ số tăng. Khi đẩy con v, frame cha vẫn nằm dưới và **đã ghi vị trí cần tiếp tục**. Khi v kết thúc và bị pop, cha lại ở đỉnh và duyệt hàng xóm tiếp theo.
+This is **pseudocode** illustrating state organization, not a standalone Java program. In Java, you would use a frame class with a mutable `nextIndex` field, or replace the frame with a new instance carrying the incremented index. When pushing child `v`, the parent frame stays underneath with its **resume position already recorded**. Once `v` finishes and pops, the parent returns to the top and proceeds to the next neighbor.
 
-Kỹ thuật này giúp mô phỏng thứ tự vào/ra của DFS đệ quy khi cần thời gian khám phá, thời gian kết thúc, phát hiện chu trình có hướng hoặc phân loại cạnh. Trong những bài toán đó, trạng thái thường còn gồm màu WHITE/GRAY/BLACK: chưa bắt đầu, đang trên đường duyệt, đã hoàn tất. Việc chỉ lưu một boolean visited mà không phân biệt “đang hoạt động” và “đã xong” có thể không đủ.
+This technique reproduces recursive DFS entry/exit order when you need discovery times, finishing times, directed cycle detection, or edge classification. Such problems often require `WHITE`/`GRAY`/`BLACK` states: unstarted, currently on the active path, and finished. A single boolean `visited` without distinguishing "active" from "finished" can be insufficient.
 
-## 8. Đánh giá chi phí thời gian và bộ nhớ
+## 8. Time and space complexity analysis
 
-Chi phí push/pop nhỏ không có nghĩa toàn bộ thuật toán chạy trong \(O(1)\). Cần đếm **bao nhiêu frame được tạo**, mỗi frame làm bao nhiêu việc và có bao nhiêu frame chờ cùng lúc.
+Low `push`/`pop` cost does not mean the entire algorithm runs in \(O(1)\). Count **how many frames are created**, how much work each frame does, and how many frames coexist on the stack.
 
-| Thuật toán hoặc cách dùng | Thời gian | Bộ nhớ phụ | Bộ nhớ lưu kết quả |
+| Algorithm or usage | Time | Auxiliary space | Output space |
 |---|---|---|---|
-| Postorder cây nhị phân \(N\) nút cao \(h\) với ENTER/EXIT | \(\Theta(N)\) | \(O(h)\) frame | \(\Theta(N)\) số nếu trả List |
-| Duyệt reachable trên đồ thị \(V\) đỉnh, \(E\) cạnh bằng danh sách kề | \(O(V+E)\) khi truy cập hàng xóm hiệu quả | \(O(V)\) cho stack và scheduled | \(O(V)\) nếu giữ thứ tự thăm |
-| DFS với frame (u, nextIndex) | \(O(V+E)\) | \(O(V)\) frame/trạng thái thăm trong trường hợp xấu nhất | Tùy dữ liệu cần trả |
-| Quay lui độ sâu tối đa \(d\), mỗi frame chỉ giữ lựa chọn kế tiếp | Phụ thuộc số nhánh được xét, có thể tăng theo hàm mũ | \(O(d)\) frame nếu mỗi frame có kích thước hằng số | Phụ thuộc số nghiệm có cần lưu lại không |
+| Postorder of \(N\)-node binary tree height \(h\) with `ENTER`/`EXIT` | \(\Theta(N)\) | \(O(h)\) frames | \(\Theta(N)\) ints if returning `List` |
+| Reachable traversal on graph with \(V\) vertices, \(E\) edges via adjacency list | \(O(V+E)\) with efficient neighbor access | \(O(V)\) for stack and `scheduled` | \(O(V)\) if recording visit order |
+| DFS with `(u, nextIndex)` frames | \(O(V+E)\) | \(O(V)\) frames/visit states worst-case | Depends on required return data |
+| Backtracking of max depth \(d\), each frame keeping only next choice | Depends on branches explored, can be exponential | \(O(d)\) frames if each frame is constant size | Depends on whether all solutions are stored |
 
-Với postorder, mỗi nút tạo một ENTER và một EXIT, nên số lần pop là \(2N\). Stack chứa những nút đang trên đường xử lý và các nhánh chờ; ở **cây nhị phân** số frame đồng thời là \(O(h)\). Cây cân bằng có thể có \(h=O(\log N)\), cây rất lệch có \(h=O(N)\).
+In postorder traversal, every node creates one `ENTER` and one `EXIT` frame, so total pops are \(2N\). The stack holds active path nodes and pending sibling branches; on a **binary tree**, simultaneous frames are bounded by \(O(h)\). A balanced tree has \(h = O(\log N)\), while a skewed tree has \(h = O(N)\).
 
-Với worklist đồ thị, scheduled ngăn push trùng nên có nhiều nhất \(V\) lần push và pop. Tất cả danh sách kề được duyệt tổng cộng không quá \(E\) cạnh, dẫn tới \(O(V+E)\) nếu truy cập hàng xóm bằng chỉ số có chi phí \(O(1)\). Stack và mảng scheduled đều có cận \(O(V)\); danh sách order được tính riêng là **đầu ra**.
+For the graph worklist, `scheduled` prevents duplicate pushes, giving at most \(V\) pushes and pops. All adjacency lists combined are scanned across at most \(E\) edges, yielding \(O(V + E)\) when indexed neighbor access is \(O(1)\). Both stack and `scheduled` are bounded by \(O(V)\); the `order` list is counted separately as **output**.
 
-Quay lui với frame lưu nextChoice và chỉ xét một nhánh con mỗi lần có thể dùng \(O(d)\) frame. Nhưng nếu mỗi mức **push tất cả \(b\) nhánh con cùng lúc**, số việc đang chờ có thể lên đến \(O(bd)\); không được mặc nhiên gán mọi thuật toán có stack là \(O(d)\) bộ nhớ.
+Backtracking with frames storing `nextChoice` and exploring one child at a time uses \(O(d)\) frames. However, if each level **pushes all \(b\) children at once**, pending items on the stack can reach \(O(bd)\); never assume every stack-based algorithm uses \(O(d)\) memory.
 
-**Đệ quy so với stack tường minh:** thay ngăn xếp lời gọi của JVM bằng ArrayDeque thường vẫn giữ bậc độ phức tạp theo độ sâu. Lợi ích là chủ động lưu frame và điều khiển quá trình, không phụ thuộc trực tiếp giới hạn call stack cho những đầu vào sâu. Điều đó không loại trừ khả năng hết heap nếu số frame hoặc kết quả rất lớn.
+**Recursion vs. explicit stack:** replacing the JVM call stack with `ArrayDeque` usually preserves the depth-based asymptotic bound. The benefit is explicit control over frame contents and execution, avoiding direct call-stack overflow on deep inputs. That still does not rule out heap exhaustion if frames or results grow very large.
 
-## 9. Quay lui: lưu cả bước tiếp theo và việc cần hoàn tác
+## 9. Backtracking: storing both the next step and undo work
 
-Trong bài toán chọn tổ hợp, đi mê cung hay giải câu đố, một trạng thái có thể chứa:
+In combination generation, maze solving, or puzzle search, a state may hold:
 
-- Độ sâu hoặc chỉ số của biến đang quyết định.
-- Lựa chọn tiếp theo chưa thử (nextChoice).
-- Phương án đang xây dựng; thông tin cần kiểm tra ràng buộc.
-- Các thay đổi cần hoàn tác khi nhánh kết thúc.
+- Depth or index of the decision variable.
+- Next untried choice (`nextChoice`).
+- Partial solution under construction; constraint-checking metadata.
+- Mutations to undo once the branch finishes.
 
-Chu trình xử lý thường là **chọn → cập nhật trạng thái → khám phá con → hoàn tác → thử lựa chọn tiếp theo**. Nếu quên hoàn tác, lựa chọn ở một nhánh sẽ làm ảnh hưởng nhánh khác. Nếu hoàn tác quá sớm, con không còn nhìn thấy trạng thái mà nó cần. Do vậy frame không thể chỉ ghi một mã nút khi thuật toán còn phải biết **đang ở giai đoạn nào và những thay đổi nào đang có hiệu lực**.
+The lifecycle is typically **choose → update state → explore child → undo → try next choice**. Forgetting to undo lets choices from one branch leak into another. Undoing too early hides needed state from the child. Consequently, a frame cannot merely store a node ID when the algorithm must know **which phase it is in and which mutations are currently active**.
 
-Với bài toán liệt kê **tất cả đường đi đơn** của một đồ thị, visited dùng để ngăn một đỉnh xuất hiện hai lần **trên đường đi hiện tại**. Không nên đánh dấu visited toàn cục rồi cấm mọi nhánh sau dùng lại đỉnh, vì điều đó có thể làm mất đường đi hợp lệ. Đây là ví dụ cho thấy ngữ nghĩa của trạng thái đã thăm và cách hoàn tác phải xuất phát từ đề bài, không từ việc đang dùng stack.
+When enumerating **all simple paths** in a graph, `visited` prevents a vertex from appearing twice **on the current path**. You must not mark `visited` globally and forbid later branches from reusing that vertex, or valid paths will be missed. This shows that the semantics of visited state and rollback must come from the problem specification, not merely from using a stack.
 
-Nếu cần trả *tất cả nghiệm*, bộ nhớ lưu kết quả có thể lớn hơn nhiều so với bộ nhớ stack; nếu chỉ đếm hoặc phát nghiệm cho consumer, có thể không giữ toàn bộ kết quả. Chi phí thời gian khám phá các nhánh vẫn phụ thuộc số trạng thái thực sự phải xét.
+If returning *all solutions*, output storage can vastly exceed stack memory; if only counting or streaming solutions to a consumer, storing all results may be unnecessary. Time cost still depends on the number of states actually explored.
 
-## 10. Các lỗi thường gặp
+## 10. Common mistakes
 
-- **Chỉ push mã nút khi cần điểm tiếp tục.** Nếu có việc phải làm *sau khi* con hoàn tất, hãy dùng EXIT/ENTER hoặc frame nextIndex; nếu không, thuật toán mất bước kết thúc của cha.
-- **Đảo sai thứ tự push.** LIFO lấy phần tử cuối cùng trước. Nếu muốn trái rồi phải, hãy push phải rồi trái.
-- **Pop cha quá sớm trong mô phỏng đệ quy.** Nếu cần trở lại cha để duyệt lựa chọn tiếp theo, phải giữ frame cha ở stack hoặc đẩy continuation tương đương.
-- **Quên tăng nextIndex trước khi đi sâu.** Khi con kết thúc, frame cha có thể lại chọn đúng con đó, tạo vòng lặp.
-- **Đánh dấu visited không đúng thời điểm.** Chu trình có thể làm công việc lặp, hoặc đánh dấu toàn cục có thể loại nghiệm hợp lệ trong bài toán nhiều đường đi.
-- **Ghi kết quả ở pha sai.** Với hậu tự, ghi ở ENTER sẽ cho thứ tự sai; ghi ở cả ENTER và EXIT gây trùng nút.
-- **Dùng frame chia sẻ trạng thái mutable mà không kiểm soát.** Một nhánh sửa mảng/danh sách dùng chung, nhánh kế tiếp đọc dữ liệu còn sót; cần cô lập, sao chép có chủ đích hoặc hoàn tác chính xác.
-- **Không xử lý đầu vào rỗng và chỉ số sai.** Với Java ArrayDeque, pop trên stack rỗng gây lỗi; start ngoài miền đỉnh cũng phải được kiểm tra.
-- **Đánh giá sai độ phức tạp bộ nhớ.** Stack tường minh vẫn chứa \(O(h)\) hoặc \(O(V)\) frame, chưa kể đầu vào, mảng visited và danh sách kết quả.
-- **Cho rằng worklist tương đương hoàn toàn DFS đệ quy.** Cùng tìm tập đỉnh tới được không đồng nghĩa cùng thứ tự phát hiện, cạnh cây duyệt hay thời điểm kết thúc.
+- **Pushing only a node ID when a continuation is needed.** If work remains *after* children finish, use `EXIT`/`ENTER` or a `nextIndex` frame; otherwise the parent's completion step is lost.
+- **Reversing push order incorrectly.** LIFO pops the most recently pushed item first. To visit left then right, push right then left.
+- **Popping the parent too early when simulating recursion.** If you must return to the parent for the next choice, keep the parent frame on the stack or push an equivalent continuation.
+- **Forgetting to increment `nextIndex` before descending.** When the child returns, the parent frame would pick the same child again, causing an infinite loop.
+- **Marking `visited` at the wrong time.** Cycles can cause duplicate work, or global marking can prune valid paths in multi-path enumeration.
+- **Emitting output in the wrong phase.** For postorder, emitting on `ENTER` produces the wrong order; emitting on both `ENTER` and `EXIT` duplicates nodes.
+- **Sharing uncontrolled mutable state across frames.** One branch mutates a shared array/list and the next reads stale remnants; isolate, copy intentionally, or undo cleanly.
+- **Failing to handle empty inputs and invalid indices.** With Java `ArrayDeque`, popping an empty stack throws an exception; an out-of-range `start` vertex must also be validated.
+- **Misjudging space complexity.** An explicit stack still holds \(O(h)\) or \(O(V)\) frames, in addition to inputs, `visited` arrays, and output lists.
+- **Assuming a worklist is identical to recursive DFS.** Finding the same reachable set does not guarantee the same discovery order, tree edges, or finishing times.
 
-## 11. Quy trình thiết kế và kiểm tra
+## 11. Design and verification workflow
 
-Khi cần dùng stack cho một thuật toán nhiều giai đoạn, có thể thực hiện theo trình tự:
+When designing a multi-phase stack-based algorithm, follow these steps:
 
-1. **Xác định đơn vị công việc.** Stack chứa đỉnh, bài toán con, khung lời gọi hay lựa chọn cần hoàn tác?
-2. **Xác định tiêu chí hoàn tất.** Khi nào một trạng thái mới thật sự xử lý xong: ngay sau lần thăm đầu hay sau các con?
-3. **Thiết kế frame tối thiểu.** Cần lưu đối tượng hiện tại, phase, nextIndex, giá trị trung gian hoặc lịch sử hoàn tác nào?
-4. **Lập thứ tự push và pop.** Thử cây có hai con hoặc đồ thị có hai hàng xóm để phát hiện thao tác đảo thứ tự.
-5. **Nêu bất biến.** Khi frame được lấy ra, những điều gì chắc chắn đã xảy ra? Mỗi trạng thái được lên lịch bao nhiêu lần?
-6. **Chứng minh kết thúc.** Các nhánh có hữu hạn không? nextIndex có tăng? visited có ngăn lặp khi có chu trình?
-7. **Đếm chi phí.** Số lần push/pop, công việc khi xử lý từng frame, số frame đồng thời và dung lượng lưu kết quả.
-8. **Thử biên.** Cây rỗng, một nút, cây lệch sâu, nhiều nhánh, đồ thị có chu trình, dữ liệu trùng, trường hợp không có nghiệm.
+1. **Define the unit of work.** Does the stack hold vertices, subproblems, call frames, or undoable choices?
+2. **Define completion criteria.** When is a state truly finished: immediately upon first visit or after its children?
+3. **Design the minimal frame.** Which object, `phase`, `nextIndex`, intermediate values, or rollback log must be stored?
+4. **Trace push and pop order.** Dry-run a two-child tree or a two-neighbor vertex to catch order reversals.
+5. **State the invariants.** Whenever a frame is popped, what is guaranteed to have already happened? How many times can each state be scheduled?
+6. **Prove termination.** Are branches finite? Does `nextIndex` advance? Does `visited` prevent cycles from looping?
+7. **Count costs.** Number of pushes/pops, per-frame work, peak concurrent frames, and output size.
+8. **Test boundaries.** Empty tree, single node, deeply skewed tree, high branching, cyclic graphs, duplicate values, and unsolvable cases.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-check questions
 
-**Câu 1.** Một thuật toán cần in nút cha sau hai cây con. Vì sao chỉ pop cha rồi push hai con là chưa đủ?
+**Question 1.** An algorithm must print a parent node after both subtrees. Why is popping the parent and pushing both children insufficient?
 
-**Đáp án:** nếu pop cha mà không lưu continuation, chương trình sẽ không biết khi nào và bằng cách nào quay lại ghi cha sau khi cả hai con hoàn tất. Cần giữ EXIT frame hoặc frame cha có tiến độ xử lý.
+**Answer:** if you pop the parent without saving a continuation, the program loses track of when and how to return and print the parent after both children complete. You need an `EXIT` frame or a parent frame tracking progress.
 
-**Câu 2.** Với stack LIFO, muốn duyệt con trái trước con phải thì push con nào trước?
+**Question 2.** With a LIFO stack, if you want to visit the left child before the right child, which child should be pushed first?
 
-**Đáp án:** push con phải, sau đó push con trái, để con trái nằm trên đỉnh và được pop trước.
+**Answer:** push the right child first, then the left child, so the left child sits on top and is popped first.
 
-**Câu 3.** Worklist lưu mã đỉnh và visited có giải quyết được đồ thị chứa chu trình không? Có tự động tạo đúng mọi thời điểm ENTER/EXIT của DFS đệ quy không?
+**Question 3.** Does a vertex worklist with `visited` handle graphs with cycles? Does it automatically reproduce all `ENTER`/`EXIT` timestamps of recursive DFS?
 
-**Đáp án:** có thể tìm tập đỉnh tới được và kết thúc nếu đánh dấu nhất quán (chẳng hạn ngay lúc push). Nhưng worklist đơn giản không tự bảo đảm cây khám phá và thứ tự kết thúc của DFS đệ quy; các yêu cầu đó cần frame tiếp tục.
+**Answer:** it finds all reachable vertices and terminates if marking is consistent (e.g., on push). However, a simple worklist does not guarantee the discovery tree or finishing order of recursive DFS; those require continuation frames.
 
-**Câu 4.** Nếu cây nhị phân có \(N\) nút, cao \(h\), thuật toán hậu tự ENTER/EXIT trả List có thời gian và bộ nhớ gì?
+**Question 4.** For a binary tree with \(N\) nodes and height \(h\), what are the time and space complexities of `ENTER`/`EXIT` postorder returning a `List`?
 
-**Đáp án:** thời gian \(\Theta(N)\); bộ nhớ phụ stack \(O(h)\); danh sách kết quả \(\Theta(N)\). Nếu tính tổng RAM chứa kết quả, không được chỉ ghi \(O(h)\).
+**Answer:** \(\Theta(N)\) time; \(O(h)\) auxiliary stack space; \(\Theta(N)\) output list space. When accounting for total RAM including the result, do not report only \(O(h)\).
 
-**Ghi nhớ:** ngăn xếp trong bài toán này chính là **bộ nhớ của các công việc còn dang dở**. Muốn dùng đúng, phải mô hình hóa rõ trạng thái nào đang chờ, thông tin nào cần lưu để quay lại và điều kiện nào cho phép đánh dấu công việc đã hoàn tất.
+**Takeaway:** a stack in these problems acts as **memory for unfinished work**. Using it correctly requires explicitly modeling which state is waiting, what information is needed to resume, and what condition marks a task complete.

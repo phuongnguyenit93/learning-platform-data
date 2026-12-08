@@ -1,52 +1,52 @@
-# Truy vấn hai chiều và chi phí tăng theo số chiều
+# Two-Dimensional Queries and How Cost Grows with Dimension
 
-## 1. Khi một truy vấn đoạn không còn nằm trên một đường thẳng
+## 1. When a Range Query No Longer Lies on a Single Line
 
-Trong mảng một chiều, truy vấn đoạn thường hỏi về các phần tử từ chỉ số l đến r: tổng, cực tiểu, cực đại hoặc số phần tử thỏa điều kiện. Nhưng nhiều dữ liệu có vị trí theo hai tọa độ:
+In a one-dimensional array, range queries typically ask about elements from index l to r: sum, minimum, maximum, or count of elements satisfying a condition. However, much data is indexed by two coordinates:
 
-- Bản đồ có trục ngang và trục dọc.
-- Bảng điểm có hàng và cột.
-- Ảnh số có chiều rộng và chiều cao.
-- Dữ liệu bán hàng có thời gian và khu vực.
-- Tập điểm trong mặt phẳng có tọa độ (x, y).
+- Maps with horizontal and vertical axes.
+- Score tables with rows and columns.
+- Digital images with width and height.
+- Sales data by time and region.
+- Point sets in the plane with coordinates (x, y).
 
-Khi đó, vùng truy vấn thường là một hình chữ nhật thay vì một đoạn thẳng. Ví dụ, ta muốn tính tổng giá trị của mọi ô trong hình chữ nhật có góc trái trên (x1,y1) và góc phải dưới (x2,y2).
+In such cases, the query region is usually a rectangle rather than a line segment. For example, we want to compute the sum of all cells inside a rectangle with top-left corner (x1,y1) and bottom-right corner (x2,y2).
 
-Đây là **truy vấn đoạn hai chiều** (*2D range query*), một trường hợp của truy vấn vùng trực giao (*orthogonal range query*). Với d chiều, vùng truy vấn tổng quát là một hộp có các biên song song với các trục tọa độ.
+This is a **two-dimensional range query**, a special case of an **orthogonal range query**. In d dimensions, a general query region is a box with boundaries parallel to the coordinate axes.
 
-Khó khăn tăng lên khi số chiều tăng: bảng dữ liệu có thể cần nhiều ô hơn, phép cộng trừ bao hàm–loại trừ có nhiều góc hơn, và cấu trúc chỉ mục thường cần thêm bộ nhớ cùng các tầng tìm kiếm.
+Difficulty grows as dimensionality increases: data tables may require more cells, inclusion-exclusion sums and subtractions involve more corners, and index structures typically need more memory and extra search layers.
 
-Trong chương **Truy vấn đoạn** của module **COMPUTER_SCIENCE_DATA_STRUCTURES**, bài này tập trung vào truy vấn hình chữ nhật hai chiều và cách chi phí thay đổi khi mở rộng lên nhiều chiều. Ta sẽ phân biệt lưới dày với tập điểm thưa, xây dựng prefix sum 2D, dùng Fenwick tree 2D khi có cập nhật điểm, so sánh với segment tree và range tree, rồi rút ra cách chọn cấu trúc theo loại dữ liệu và workload.
+In the **Range Queries** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, this lesson focuses on 2D rectangular queries and how costs change when scaling to higher dimensions. We will distinguish dense grids from sparse point sets, build 2D prefix sums, use a 2D Fenwick tree when point updates occur, compare with segment trees and range trees, and derive how to select a structure by data type and workload.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Mô tả truy vấn hình chữ nhật trên ma trận hoặc tập điểm hai chiều.
-2. Dùng bao hàm–loại trừ để tính tổng hình chữ nhật từ bảng prefix sum 2D.
-3. Phân biệt cấu trúc phù hợp cho dữ liệu tĩnh và dữ liệu có cập nhật.
-4. Cài đặt truy vấn tổng 2D tĩnh và Fenwick tree 2D.
-5. Giải thích vì sao truy vấn d chiều có thể cần 2^d góc trong công thức prefix sum.
-6. Ước lượng sự tăng trưởng bộ nhớ và thời gian khi số chiều tăng.
-7. Chọn giữa prefix sum, Fenwick tree, segment tree, range tree và quét trực tiếp.
+1. Describe rectangular queries on a matrix or two-dimensional point set.
+2. Use inclusion-exclusion to compute a rectangle sum from a 2D prefix sum table.
+3. Distinguish structures suitable for static data versus data with updates.
+4. Implement static 2D sum queries and a 2D Fenwick tree.
+5. Explain why a d-dimensional query can require 2^d corners in the prefix sum formula.
+6. Estimate memory and time growth as dimensionality increases.
+7. Choose among prefix sums, Fenwick trees, segment trees, range trees, and direct scanning.
 
-## 2. Mô hình dữ liệu hai chiều
+## 2. Two-Dimensional Data Models
 
-Có hai mô hình phổ biến. Chúng có cùng hình học truy vấn nhưng khác cách lưu trữ.
+There are two common models. They share the same query geometry but differ in storage representation.
 
-### 2.1. Lưới hoặc ma trận dày
+### 2.1. Dense Grid or Matrix
 
-Ta có ma trận A gồm n hàng và m cột. Mỗi ô (i,j) chứa một giá trị:
+We have a matrix A with n rows and m columns. Each cell (i,j) holds a value:
 
 \[
 A[i][j],\quad 0\le i<n,\quad 0\le j<m.
 \]
 
-Một truy vấn hình chữ nhật lấy các hàng từ r1 tới r2 và các cột từ c1 tới c2. Nếu dùng chỉ số bao gồm hai đầu mút:
+A rectangular query selects rows r1 through r2 and columns c1 through c2. Using inclusive endpoints:
 
 \[
 Q=[r_1,r_2]\times[c_1,c_2].
 \]
 
-Ví dụ:
+Example:
 
 ```text
        c0  c1  c2  c3  c4
@@ -60,85 +60,85 @@ r2  | 2 | 3 | 4 | 5 | 6 |
 r3  | 7 | 8 | 9 | 1 | 2 |
     +---+---+---+---+---+
 
-Truy vấn [r1..r2] × [c1..c3]
-chọn một hình chữ nhật gồm 2 hàng và 3 cột.
+Query [r1..r2] × [c1..c3]
+selects a rectangle of 2 rows and 3 columns.
 ```
 
-Với ma trận dày, mọi vị trí trong miền đều có thể tồn tại, kể cả ô chứa 0.
+In a dense matrix, every position in the domain can exist, even cells holding 0.
 
-### 2.2. Tập điểm thưa
+### 2.2. Sparse Point Set
 
-Trong không gian tọa độ, dữ liệu có thể chỉ gồm một số điểm:
+In coordinate space, data may consist solely of a set of points:
 
 \[
 P=\{(x_i,y_i,w_i)\mid 1\le i\le N\}.
 \]
 
-Mỗi điểm có tọa độ (xi,yi) và có thể mang trọng số wi. Một truy vấn hình chữ nhật hỏi tổng trọng số, số điểm, hoặc liệt kê các điểm nằm trong:
+Each point has coordinates (xi,yi) and may carry weight wi. A rectangular query asks for the total weight, point count, or a listing of points inside:
 
 \[
 [x_1,x_2]\times[y_1,y_2].
 \]
 
-Miền tọa độ có thể rất lớn, nhưng số điểm thực tế nhỏ. Ví dụ, bản đồ có tọa độ nguyên từ 0 tới một tỷ nhưng chỉ lưu vài trăm nghìn địa điểm. Tạo ma trận một tỷ nhân một tỷ là không khả thi; cần cấu trúc thưa hoặc nén tọa độ.
+The coordinate domain can be huge while the actual number of points is small. For instance, a map has integer coordinates from 0 to one billion yet stores only a few hundred thousand locations. Creating a billion-by-billion matrix is infeasible; a sparse structure or coordinate compression is required.
 
-### 2.3. Phải lưu rõ miền tọa độ
+### 2.3. Must Clearly Specify the Coordinate Domain
 
-Với lưới, kích thước n × m xác định miền hợp lệ. Với tập điểm, tọa độ có thể âm, lớn, thực hoặc rời rạc. Cần xác định:
+For grids, dimensions n × m define the valid domain. For point sets, coordinates may be negative, large, real-valued, or discrete. Specify:
 
-- Truy vấn dùng biên đóng [x1,x2] hay biên nửa mở [x1,x2).
-- Điểm nằm đúng trên biên có được tính không.
-- Nhiều điểm có thể trùng tọa độ không.
-- Giá trị tại tọa độ là một ô, một điểm hay tổng hợp nhiều bản ghi.
+- Whether queries use closed boundaries [x1,x2] or half-open boundaries [x1,x2).
+- Whether points lying exactly on boundaries are included.
+- Whether multiple points can share identical coordinates.
+- Whether the value at a coordinate is one cell, one point, or an aggregation of multiple records.
 
-Định nghĩa biên ngay từ đầu giúp tránh lỗi lệch một đơn vị trong công thức và code.
+Defining boundaries upfront helps prevent off-by-one bugs in formulas and code.
 
-## 3. Các loại truy vấn vùng
+## 3. Types of Region Queries
 
-Một truy vấn vùng không chỉ có một dạng kết quả.
+A region query does not have just one output type.
 
-| Loại truy vấn | Câu hỏi | Ví dụ |
+| Query type | Question | Example |
 | --- | --- | --- |
-| Sum | Tổng trọng số trong vùng là bao nhiêu? | Tổng doanh thu trong vùng thời gian–khu vực |
-| Count | Có bao nhiêu điểm/ô trong vùng? | Số cửa hàng trong một hình chữ nhật |
-| Min/Max | Giá trị nhỏ nhất/lớn nhất trong vùng? | Nhiệt độ cực đại trong vùng ảnh |
-| Reporting | Những điểm nào nằm trong vùng? | Liệt kê địa điểm trên bản đồ |
-| Aggregate có điều kiện | Tổng các bản ghi thỏa thêm bộ lọc? | Tổng đơn hàng trạng thái đã giao |
+| Sum | What is the total weight in the region? | Total revenue in a time–region box |
+| Count | How many points/cells are in the region? | Number of stores inside a rectangle |
+| Min/Max | Minimum/maximum value in the region? | Peak temperature in an image patch |
+| Reporting | Which points lie inside the region? | Listing map locations |
+| Conditional aggregate | Total of records matching an extra filter? | Total delivered orders |
 
-Một cấu trúc hỗ trợ tổng chưa chắc hỗ trợ min/max hoặc liệt kê điểm hiệu quả. Cần chọn cấu trúc theo phép gộp (*aggregate*) và loại truy vấn thực tế.
+A structure supporting sum does not automatically support min/max or point reporting efficiently. Choose the structure based on the aggregate and actual query type.
 
-### 3.1. Truy vấn tổng và tính kết hợp
+### 3.1. Sum Queries and Associativity
 
-Tổng có tính kết hợp và có phần tử đơn vị 0:
+Addition is associative and has identity element 0:
 
 \[
 (a+b)+c=a+(b+c),\qquad a+0=a.
 \]
 
-Quan trọng hơn, tổng có phép trừ nên ta có thể lấy tổng của vùng con bằng cách cộng trừ các prefix sum. Min và max không có phép nghịch đảo tương tự: từ min của hai vùng prefix không thể suy ra min của hình chữ nhật bằng bao hàm–loại trừ.
+More importantly, addition has subtraction, allowing us to compute subrange sums by adding and subtracting prefix sums. Min and max lack a similar inverse: from the minimums of two prefix regions, you cannot recover the minimum of a rectangle via inclusion-exclusion.
 
-Đó là lý do prefix sum 2D rất tự nhiên cho tổng và đếm, nhưng không tự giải quyết mọi loại truy vấn vùng.
+That is why 2D prefix sums are natural for sums and counts, but do not automatically solve every kind of region query.
 
-## 4. Bảng prefix sum hai chiều
+## 4. Two-Dimensional Prefix Sum Table
 
-Với ma trận A, định nghĩa prefix sum:
+For matrix A, define the prefix sum:
 
 \[
 P[i][j]=\sum_{0\le r<i,\ 0\le c<j} A[r][c].
 \]
 
-Ta dùng bảng P có kích thước (n+1) × (m+1). Hàng 0 và cột 0 đều bằng 0. Vì vậy P[i][j] là tổng của hình chữ nhật từ góc trên trái tới trước hàng i và cột j.
+We use a table P of size (n+1) × (m+1). Row 0 and column 0 are all zeros. Thus P[i][j] is the sum of the rectangle from the top-left corner down to before row i and column j.
 
-Với chỉ số ma trận 0-based, công thức xây dựng:
+With 0-based matrix indexing, the build formula is:
 
 \[
 P[i+1][j+1]
 =A[i][j]+P[i][j+1]+P[i+1][j]-P[i][j].
 \]
 
-Hai prefix phía trên và bên trái được cộng vào; vùng giao nhau bị cộng hai lần nên phải trừ một lần.
+The two prefixes above and to the left are added; their intersection was added twice, so it is subtracted once.
 
-### 4.1. Minh họa bao hàm–loại trừ khi xây prefix
+### 4.1. Inclusion-Exclusion Illustration When Building Prefix Sums
 
 ```text
 P[i][j+1]       P[i+1][j]
@@ -147,19 +147,19 @@ P[i][j+1]       P[i+1][j]
     |                |
     +----------------+
 
-Vùng giao giữa hai prefix bị tính hai lần.
-Trừ P[i][j] để chỉ tính mỗi ô đúng một lần.
+The overlap between the two prefixes is counted twice.
+Subtract P[i][j] so each cell is counted once.
 ```
 
-## 5. Tổng hình chữ nhật bằng bốn góc
+## 5. Rectangle Sum via Four Corners
 
-Ta muốn tính tổng ma trận trong hình chữ nhật bao gồm:
+We want to compute the matrix sum over the inclusive rectangle:
 
 \[
 r_1\le r\le r_2,\qquad c_1\le c\le c_2.
 \]
 
-Từ bảng prefix sum, lấy prefix tới góc dưới phải, trừ phần nằm phía trên, trừ phần nằm bên trái, rồi cộng lại phần giao bị trừ hai lần:
+From the prefix sum table, take the prefix up to the bottom-right corner, subtract the portion above, subtract the portion to the left, and add back the intersection subtracted twice:
 
 \[
 \begin{aligned}
@@ -170,34 +170,34 @@ S={}&P[r_2+1][c_2+1]\\
 \end{aligned}
 \]
 
-Đây là công thức bao hàm–loại trừ bốn góc.
+This is the four-corner inclusion-exclusion formula.
 
-### 5.1. Vì sao phải cộng lại góc trên trái?
+### 5.1. Why Add Back the Top-Left Corner?
 
-Hai vùng bị trừ:
+The two subtracted regions are:
 
-- Các hàng phía trên r1.
-- Các cột phía trái c1.
+- Rows above r1.
+- Columns to the left of c1.
 
-Phần giao giữa chúng nằm ở hình chữ nhật phía trên-trái. Phần giao này đã bị trừ hai lần, trong khi ban đầu nó chỉ được tính một lần trong prefix lớn. Vì vậy phải cộng lại một lần.
+Their intersection lies in the top-left rectangle. This intersection was subtracted twice, whereas initially it was counted only once in the large prefix. Hence it must be added back once.
 
 ```text
                  c1          c2
           +----------------------+
-          | vùng A |             |
-     r1   +--------+-------------+
-          |        |             |
-          |        |   vùng cần  |
-          |        |   truy vấn  |
-     r2   +--------+-------------+
+          | region A|            |
+     r1   +---------+------------+
+          |         |            |
+          |         |  queried   |
+          |         |  region    |
+     r2   +---------+------------+
 
-Tổng vùng cần truy vấn:
-prefix lớn - prefix trên - prefix trái + prefix giao.
+Sum of queried region:
+large prefix - top prefix - left prefix + intersection prefix.
 ```
 
-## 6. Cài đặt prefix sum 2D bằng Python
+## 6. Implementing 2D Prefix Sums in Python
 
-Hàm dưới đây nhận ma trận hình chữ nhật, xây prefix một lần và trả về đối tượng có thể truy vấn nhiều hình chữ nhật.
+The class below takes a rectangular matrix, builds the prefix table once, and returns an object capable of querying many rectangles.
 
 ```python
 class PrefixSum2D:
@@ -224,7 +224,7 @@ class PrefixSum2D:
                 )
 
     def rectangle_sum(self, r1, c1, r2, c2):
-        # Chỉ số đầu vào 0-based, hai đầu mút đều được lấy.
+        # Input indices are 0-based, both endpoints included.
         if not (0 <= r1 <= r2 < self.rows):
             raise IndexError("invalid row range")
         if not (0 <= c1 <= c2 < self.cols):
@@ -251,65 +251,65 @@ assert prefix.rectangle_sum(1, 1, 2, 2) == 16
 assert prefix.rectangle_sum(0, 1, 1, 2) == 18
 ```
 
-### 6.1. Độ phức tạp
+### 6.1. Complexity
 
-Với ma trận n × m:
+For an n × m matrix:
 
-- Xây bảng prefix: O(nm).
-- Bộ nhớ prefix: O(nm).
-- Mỗi truy vấn hình chữ nhật: O(1).
+- Build prefix table: O(nm).
+- Prefix memory: O(nm).
+- Each rectangle query: O(1).
 
-Nếu chỉ có một truy vấn, xây prefix có thể tốn hơn quét trực tiếp hình chữ nhật. Prefix sum phát huy lợi thế khi có nhiều truy vấn trên cùng dữ liệu tĩnh.
+If there is only one query, building the prefix table can cost more than scanning the rectangle directly. Prefix sums pay off when there are many queries on the same static data.
 
-## 7. Cập nhật dữ liệu làm thay đổi lựa chọn cấu trúc
+## 7. Data Updates Change the Structure Choice
 
-Prefix sum 2D ở phần trước phù hợp khi ma trận không thay đổi sau khi xây bảng. Nếu một ô thay đổi, nhiều prefix ở phía dưới và bên phải có thể bị ảnh hưởng.
+2D prefix sums in the previous section suit matrices that do not change after building the table. If one cell changes, many prefixes below and to the right can be affected.
 
-Ví dụ thay A[1][1] thêm delta sẽ làm thay đổi mọi P[i][j] với i > 1 và j > 1. Trong trường hợp xấu, cập nhật prefix sum trực tiếp cần O(nm).
+For example, adding delta to A[1][1] changes every P[i][j] with i > 1 and j > 1. In the worst case, updating prefix sums directly takes O(nm).
 
-Nếu workload gồm:
+If the workload consists of:
 
-- Cập nhật giá trị tại một ô.
-- Hỏi tổng nhiều hình chữ nhật.
+- Updating the value at a cell.
+- Querying sums of many rectangles.
 
-ta cần cấu trúc hỗ trợ cả hai thao tác hiệu quả, chẳng hạn **Fenwick tree hai chiều** (*2D Binary Indexed Tree*) hoặc segment tree hai chiều.
+we need a structure supporting both operations efficiently, such as a **two-dimensional Fenwick tree** (*2D Binary Indexed Tree*) or a 2D segment tree.
 
-### 7.1. Bảng chọn nhanh
+### 7.1. Quick Selection Table
 
-| Workload | Cấu trúc nên cân nhắc |
+| Workload | Structure to consider |
 | --- | --- |
-| Ma trận tĩnh, nhiều truy vấn tổng | Prefix sum 2D |
-| Ma trận có cập nhật điểm và truy vấn tổng | Fenwick tree 2D |
-| Truy vấn min/max hoặc phép gộp không có nghịch đảo | Segment tree 2D hoặc cấu trúc chuyên biệt |
-| Tập điểm thưa, tọa độ lớn | Nén tọa độ, Fenwick thưa hoặc range tree |
-| Chỉ có rất ít truy vấn | Quét trực tiếp vùng |
+| Static matrix, many sum queries | 2D prefix sum |
+| Matrix with point updates and sum queries | 2D Fenwick tree |
+| Min/max queries or combine operations without inverse | 2D segment tree or specialized structure |
+| Sparse point set, large coordinates | Coordinate compression, sparse Fenwick, or range tree |
+| Very few queries | Direct region scan |
 
-## 8. Fenwick tree hai chiều
+## 8. Two-Dimensional Fenwick Trees
 
-Fenwick tree 1D lưu các tổng khối để hỗ trợ cập nhật điểm và truy vấn prefix trong O(log n). Phiên bản hai chiều áp dụng ý tưởng tương tự trên cả hai trục.
+A 1D Fenwick tree stores block sums to support point updates and prefix queries in O(log n). The two-dimensional version applies the same idea along both axes.
 
-Ta dùng mảng tree kích thước (n+1) × (m+1) và chỉ số nội bộ bắt đầu từ 1.
+We use a tree array of size (n+1) × (m+1) with 1-based internal indexing.
 
-Hai hàm chỉ số:
+Two index helpers:
 
 \[
 lowbit(i)=i\ \&\ (-i).
 \]
 
-- Khi cập nhật một điểm (x,y), đi lên theo các khối Fenwick ở cả hai chiều.
-- Khi hỏi prefix (x,y), đi xuống qua các khối trong cả hai chiều.
+- On point update (x,y), step up through Fenwick blocks along both dimensions.
+- On prefix query (x,y), step down through blocks along both dimensions.
 
-Mỗi vòng lặp theo một chiều có O(log n) hoặc O(log m) bước. Hai chiều lồng nhau tạo chi phí O(log n log m).
+Each loop along one dimension takes O(log n) or O(log m) steps. Nesting both dimensions yields O(log n log m).
 
-### 8.1. Cập nhật điểm
+### 8.1. Point Update
 
-Giả sử muốn cộng delta vào ô (x,y) với tọa độ đầu vào 0-based. Chuyển sang 1-based:
+Suppose we want to add delta to cell (x,y) given 0-based input coordinates. Convert to 1-based:
 
 \[
 i=x+1,\qquad j=y+1.
 \]
 
-Với mỗi i, cập nhật các j trong khối Fenwick:
+For each i, update all j in the Fenwick block chain:
 
 ```text
 i = x + 1
@@ -321,9 +321,9 @@ while i <= n:
     i += lowbit(i)
 ```
 
-### 8.2. Truy vấn prefix
+### 8.2. Prefix Query
 
-Prefix (x,y) là tổng các ô có hàng 0..x và cột 0..y. Nếu x < 0 hoặc y < 0, prefix rỗng có tổng 0.
+Prefix (x,y) is the sum of cells in rows 0..x and columns 0..y. If x < 0 or y < 0, the empty prefix has sum 0.
 
 ```text
 result = 0
@@ -336,11 +336,11 @@ while i > 0:
     i -= lowbit(i)
 ```
 
-Mỗi truy vấn prefix tốn O(log n log m).
+Each prefix query takes O(log n log m).
 
-## 9. Cài đặt Fenwick tree 2D
+## 9. Implementing a 2D Fenwick Tree
 
-Phiên bản sau hỗ trợ cộng delta tại một ô và truy vấn tổng hình chữ nhật đóng hai đầu mút. Nó dùng lưới dày có kích thước biết trước.
+The version below supports adding delta at a cell and querying the sum of a closed rectangle. It uses a dense grid with known dimensions.
 
 ```python
 class Fenwick2D:
@@ -372,7 +372,7 @@ class Fenwick2D:
             i += self._lowbit(i)
 
     def prefix_sum(self, row, col):
-        # Prefix đóng [0..row] x [0..col].
+        # Closed prefix [0..row] x [0..col].
         if row < 0 or col < 0:
             return 0
         if row >= self.rows or col >= self.cols:
@@ -411,36 +411,36 @@ bit.add(2, 3, 5)
 assert bit.rectangle_sum(0, 0, 2, 3) == 14
 assert bit.rectangle_sum(0, 1, 1, 1) == 8
 
-bit.add(1, 1, 4)  # tăng ô (1, 1) thêm 4
+bit.add(1, 1, 4)  # increment cell (1, 1) by 4
 assert bit.rectangle_sum(1, 1, 1, 1) == 10
 ```
 
-### 9.1. Phân tích độ phức tạp
+### 9.1. Complexity Analysis
 
-Với lưới n × m:
+For an n × m grid:
 
-| Thao tác | Thời gian |
+| Operation | Time |
 | --- | ---: |
 | add(row, col, delta) | O(log n log m) |
 | prefix_sum(row, col) | O(log n log m) |
 | rectangle_sum(...) | O(log n log m) |
-| Bộ nhớ | O(nm) |
+| Memory | O(nm) |
 
-Truy vấn hình chữ nhật gọi bốn prefix sum, nhưng hệ số 4 là hằng số nên bậc vẫn là O(log n log m).
+A rectangle query calls four prefix sums, yet the constant factor 4 leaves the asymptotic bound at O(log n log m).
 
-### 9.2. Cập nhật gán giá trị
+### 9.2. Value Assignment Updates
 
-Fenwick tree ở trên hỗ trợ phép cộng delta. Nếu muốn gán ô từ giá trị cũ old thành new, hãy gọi:
+The Fenwick tree above supports delta additions. To assign a cell from old to new, call:
 
 \[
 add(row,col,new-old).
 \]
 
-Muốn làm điều này, ứng dụng phải lưu giá trị hiện tại của từng ô hoặc có cách lấy nó. Fenwick tree không tự cung cấp giá trị điểm riêng chỉ từ một truy vấn tổng vùng.
+To do so, the application must store the current value of each cell or have a way to retrieve it. A Fenwick tree does not directly expose single-cell values without a region query.
 
-## 10. Ví dụ so sánh prefix sum và Fenwick 2D
+## 10. Example Comparing Prefix Sums and 2D Fenwick
 
-Giả sử ma trận ban đầu:
+Suppose the initial matrix is:
 
 ```text
 1  2  0
@@ -448,112 +448,112 @@ Giả sử ma trận ban đầu:
 0  2  5
 ```
 
-Tổng toàn bộ ma trận là 18.
+Total matrix sum is 18.
 
-- Prefix sum 2D xây bảng một lần; truy vấn toàn ma trận trả 18 trong O(1).
-- Nếu ô giữa (1,1) tăng từ 4 lên 7, bảng prefix cũ không còn đúng. Có thể xây lại trong O(nm).
-- Fenwick 2D nhận add(1,1,3) trong O(log n log m) rồi truy vấn tổng vùng mới trả 21.
+- 2D prefix sums build the table once; querying the entire matrix returns 18 in O(1).
+- If center cell (1,1) increases from 4 to 7, the old prefix table is no longer accurate. Rebuilding takes O(nm).
+- 2D Fenwick takes add(1,1,3) in O(log n log m) and then queries the new region sum as 21.
 
-Nếu dữ liệu tĩnh và có hàng triệu truy vấn, prefix sum có thể nhanh hơn đáng kể. Nếu cập nhật và truy vấn xen kẽ, Fenwick tree thường phù hợp hơn.
+If data is static with millions of queries, prefix sums can be substantially faster. If updates and queries interleave, Fenwick trees fit better.
 
-## 11. Segment tree hai chiều
+## 11. Two-Dimensional Segment Trees
 
-Một segment tree 2D có thể xem là segment tree theo hàng, trong đó mỗi nút của cây ngoài chứa một cấu trúc segment tree theo cột. Một cách xây dựng khác là segment tree lồng nhau.
+A 2D segment tree can be viewed as a segment tree over rows, where each node of the outer tree holds a segment tree over columns. Another construction uses nested segment trees.
 
-Với ma trận dày:
+For a dense matrix:
 
-- Truy vấn hình chữ nhật cho phép phép gộp phù hợp thường có chi phí khoảng O(log n log m).
-- Cập nhật một ô thường có chi phí O(log n log m).
-- Cấu trúc lồng nhau có thể cần O(nm) bộ nhớ với hằng số lớn, tùy cách cài đặt.
+- Rectangular queries for suitable combine operations typically cost around O(log n log m).
+- Updating one cell typically costs O(log n log m).
+- Nested structures can require O(nm) memory with a large constant factor, depending on implementation.
 
-Segment tree linh hoạt hơn Fenwick tree cho nhiều phép gộp, đặc biệt khi không có phép nghịch đảo đơn giản. Tuy nhiên, code và bộ nhớ phức tạp hơn.
+Segment trees are more flexible than Fenwick trees for many combine operations, especially when no simple inverse exists. However, code and memory overhead are higher.
 
-Không nên xem mọi segment tree 2D là cùng một implementation: cách lưu cây ngoài, cây trong, lazy propagation và phép gộp quyết định chi tiết độ phức tạp cũng như hằng số.
+Do not treat all 2D segment trees as identical implementations: how outer trees, inner trees, lazy propagation, and combine operations are stored determines exact complexity and constant factors.
 
-### 11.1. Khi nào cần segment tree 2D?
+### 11.1. When Is a 2D Segment Tree Needed?
 
-Cân nhắc khi:
+Consider it when:
 
-- Cần min/max hoặc phép gộp khác tổng.
-- Có cập nhật và truy vấn vùng xen kẽ.
-- Fenwick tree không đáp ứng phép toán cần thiết.
-- Kích thước dữ liệu và ngân sách bộ nhớ cho phép.
+- Min/max or a combine operation other than sum is needed.
+- Region updates and queries interleave.
+- A Fenwick tree cannot support the required operation.
+- Data size and memory budget permit it.
 
-Với tổng điểm cộng, Fenwick 2D thường đơn giản hơn.
+For additive point updates and sums, 2D Fenwick is usually simpler.
 
-## 12. Range tree cho tập điểm thưa
+## 12. Range Trees for Sparse Point Sets
 
-Nếu chỉ có N điểm trong mặt phẳng, một ma trận n × m có thể lãng phí rất nhiều ô trống. **Range tree** là cấu trúc chỉ mục không gian cho các truy vấn vùng trên tập điểm.
+If there are only N points in the plane, an n × m matrix can waste vast amounts of empty cells. A **Range tree** is a spatial indexing structure for region queries over point sets.
 
-Ý tưởng 2D cơ bản:
+Basic 2D idea:
 
-1. Xây một cây tìm kiếm theo tọa độ x.
-2. Mỗi nút lưu thêm một danh sách hoặc cấu trúc phụ chứa các điểm trong cây con, được sắp theo y.
-3. Truy vấn khoảng x phân rã thành một số cây con chuẩn.
-4. Trên cấu trúc phụ theo y, tìm các điểm có tọa độ nằm trong [y1,y2].
+1. Build a search tree over the x-coordinate.
+2. Each node additionally stores a list or secondary structure of points in its subtree, sorted by y.
+3. An x-interval query decomposes into several canonical subtrees.
+4. On each secondary y-structure, find points whose coordinates lie in [y1,y2].
 
-Với range tree 2D cân bằng tiêu chuẩn:
+For a standard balanced 2D range tree:
 
-- Không gian lưu trữ thường là O(N log N).
-- Thời gian truy vấn báo cáo điểm thường là O(log² N + k), với k là số điểm được trả về.
-- Tiền xử lý thường ở mức O(N log N) với cách xây dựng chuẩn.
+- Storage space is typically O(N log N).
+- Point-reporting query time is typically O(log² N + k), where k is the number of returned points.
+- Preprocessing is typically O(N log N) under standard construction.
 
-Các biến thể dùng fractional cascading có thể giảm một tầng log trong truy vấn, đổi lại việc xây dựng và bảo trì cấu trúc phụ phức tạp hơn.
+Variants using fractional cascading can eliminate one log factor in queries, at the trade-off of more complex construction and maintenance of secondary structures.
 
-### 12.1. Reporting khác aggregate
+### 12.1. Reporting vs. Aggregates
 
-Range tree thường được giới thiệu cho truy vấn báo cáo: trả về danh sách điểm nằm trong hình chữ nhật. Nếu chỉ cần tổng trọng số hoặc số điểm, có thể lưu metadata tổng/count trong các cấu trúc phụ và kết hợp chúng.
+Range trees are typically introduced for reporting queries: returning the list of points inside a rectangle. If only total weight or point count is needed, sum/count metadata can be stored in secondary structures and combined.
 
-Không nên cộng thêm k vào mọi truy vấn nếu truy vấn chỉ trả một số tổng. Thành phần k biểu diễn chi phí xuất k điểm trong bài toán reporting.
+Do not add + k to every query when the query returns only a single total. The k term represents the cost of outputting k points in a reporting problem.
 
-## 13. KD-tree và chỉ mục không gian
+## 13. KD-Trees and Spatial Indexing
 
-**KD-tree** phân chia không gian theo từng trục:
+A **KD-tree** partitions space axis by axis:
 
-- Tầng đầu chia theo x.
-- Tầng tiếp theo chia theo y.
-- Sau đó luân phiên các trục hoặc chọn trục có độ trải rộng lớn hơn.
+- The first level splits along x.
+- The next level splits along y.
+- Subsequent levels alternate axes or choose the axis with wider spread.
 
-Mỗi nút đại diện một điểm hoặc một vùng phân chia. Truy vấn hình chữ nhật có thể bỏ qua toàn bộ vùng nằm ngoài truy vấn và thu nhận toàn bộ vùng nằm trong truy vấn.
+Each node represents a point or a splitting region. A rectangular query skips regions entirely outside the query and collects regions completely inside it.
 
-KD-tree thường hữu ích cho tìm kiếm không gian, nearest neighbor và truy vấn vùng trên tập điểm. Hiệu năng phụ thuộc cách xây dựng, phân bố điểm, số chiều và hình dạng truy vấn. Trong trường hợp xấu, cây có thể phải thăm nhiều nút hoặc gần như toàn bộ dữ liệu.
+KD-trees are often useful for spatial search, nearest neighbors, and region queries on point sets. Performance depends on construction method, point distribution, dimensionality, and query shape. In the worst case, the tree may visit many nodes or nearly the entire dataset.
 
-Với dữ liệu động có chèn/xóa liên tục, KD-tree cũng cần chiến lược tái cân bằng hoặc xây dựng lại. Không có một bảo đảm đơn giản duy nhất phù hợp cho mọi phân bố dữ liệu và mọi dạng truy vấn.
+For dynamic data with continuous insertions/deletions, KD-trees also need rebalancing or rebuilding strategies. No single simple bound fits every data distribution and every query shape.
 
-## 14. Từ hai chiều lên d chiều
+## 14. From Two Dimensions to d Dimensions
 
-Trong d chiều, một vùng trực giao có dạng:
+In d dimensions, an orthogonal region has the form:
 
 \[
 R=[l_1,r_1]\times[l_2,r_2]\times\dots\times[l_d,r_d].
 \]
 
-Mỗi chiều có một khoảng độc lập. Một điểm nằm trong vùng nếu mọi tọa độ của nó đều thỏa điều kiện trong chiều tương ứng.
+Each dimension has an independent interval. A point lies in the region if all its coordinates satisfy the corresponding dimension's bounds.
 
-Ví dụ:
+Examples:
 
-- 1D: một đoạn trên trục số.
-- 2D: hình chữ nhật.
-- 3D: hình hộp chữ nhật.
-- 4D: một hộp theo bốn thuộc tính, chẳng hạn thời gian, x, y và mức giá.
+- 1D: a segment on a number line.
+- 2D: a rectangle.
+- 3D: a rectangular box.
+- 4D: a box over four attributes, such as time, x, y, and price level.
 
-Hình dạng trực quan khó vẽ khi d > 3, nhưng định nghĩa tích Descartes vẫn rõ ràng.
+Visual shapes are hard to draw when d > 3, yet the Cartesian product definition remains clear.
 
-## 15. Bao hàm–loại trừ có 2^d góc
+## 15. Inclusion-Exclusion Has 2^d Corners
 
-Trong một chiều, tổng đoạn có thể lấy từ hai prefix:
+In one dimension, a range sum comes from two prefixes:
 
 \[
 S(l,r)=P(r)-P(l-1).
 \]
 
-Trong hai chiều, có bốn góc prefix. Trong ba chiều, có tám góc. Tổng quát, mỗi chiều tạo hai lựa chọn biên trong công thức bao hàm–loại trừ, nên có:
+In two dimensions, there are four prefix corners. In three dimensions, eight corners. In general, each dimension offers two boundary choices in the inclusion-exclusion formula, yielding:
 
 \[
-\boxed{2^d\text{ hạng prefix}.}
+\boxed{2^d\text{ prefix terms}.}
 \]
 
-Định nghĩa prefix d chiều P(a1,...,ad) là tổng của mọi ô có tọa độ từ 1 tới ai trên từng trục; nếu một ai bằng 0 thì prefix bằng 0. Với định nghĩa này, tổng hộp đóng có thể viết:
+Define the d-dimensional prefix P(a1,...,ad) as the sum of all cells with coordinates from 1 to ai along each axis; if any ai equals 0, the prefix is 0. Under this definition, the closed box sum can be written:
 
 \[
 S(R)=
@@ -562,298 +562,298 @@ S(R)=
 P(q_1(b_1),\ldots,q_d(b_d)),
 \]
 
-trong đó q_i(1)=r_i và q_i(0)=l_i-1 với quy ước chỉ số nguyên 1-based. Mỗi vector nhị phân chọn biên phải hoặc biên trước biên trái ở từng chiều. Sau khi đã xây bảng prefix dày, một truy vấn cần 2^d lần đọc prefix và phép cộng trừ, tức O(2^d) thời gian.
+where q_i(1)=r_i and q_i(0)=l_i-1 using 1-based integer indexing. Each binary vector picks either the right boundary or just before the left boundary in each dimension. After building a dense prefix table, one query takes 2^d prefix reads and additions/subtractions, i.e., O(2^d) time.
 
-### 15.1. Bảng số hạng theo số chiều
+### 15.1. Term Count by Dimension
 
-| Số chiều d | Số prefix cần kết hợp | Hình dung |
+| Dimensions d | Prefixes to combine | Shape |
 | ---: | ---: | --- |
-| 1 | 2 | Đoạn |
-| 2 | 4 | Hình chữ nhật |
-| 3 | 8 | Hình hộp |
-| 4 | 16 | Hộp bốn chiều |
-| 5 | 32 | Hộp năm chiều |
-| 10 | 1.024 | Hộp mười chiều |
+| 1 | 2 | Segment |
+| 2 | 4 | Rectangle |
+| 3 | 8 | Box |
+| 4 | 16 | 4D box |
+| 5 | 32 | 5D box |
+| 10 | 1,024 | 10D box |
 
-Số hạng tăng theo hàm mũ của số chiều. Công thức vẫn đúng, nhưng triển khai trực tiếp trở nên nặng khi d lớn.
+The term count grows exponentially with dimension. The formula remains correct, yet direct implementation becomes heavy when d is large.
 
-### 15.2. Ví dụ ba chiều
+### 15.2. Three-Dimensional Example
 
-Với khối [x1..x2] × [y1..y2] × [z1..z2], có tám prefix:
+For box [x1..x2] × [y1..y2] × [z1..z2], there are eight prefixes:
 
-- Cộng prefix ở góc phải-phải-phải.
-- Trừ ba prefix có đúng một tọa độ lấy biên trước.
-- Cộng ba prefix có đúng hai tọa độ lấy biên trước.
-- Trừ prefix có cả ba tọa độ lấy biên trước.
+- Add the prefix at the right-right-right corner.
+- Subtract three prefixes taking the preceding boundary in one coordinate.
+- Add three prefixes taking the preceding boundary in two coordinates.
+- Subtract the prefix taking the preceding boundary in all three coordinates.
 
-Quy tắc dấu xen kẽ chính là bao hàm–loại trừ.
+The alternating sign pattern is inclusion-exclusion.
 
-## 16. Chi phí bộ nhớ tăng theo số chiều
+## 16. Memory Cost Grows with Dimension
 
-Nếu mỗi chiều có M vị trí và ta lưu một tensor dày, số ô là:
+If each dimension has M positions and we store a dense tensor, the number of cells is:
 
 \[
 M^d.
 \]
 
-Ví dụ:
+Examples:
 
-| Mỗi chiều có M vị trí | 2 chiều | 3 chiều | 4 chiều |
+| Positions per axis M | 2D | 3D | 4D |
 | ---: | ---: | ---: | ---: |
-| 100 | 10.000 | 1.000.000 | 100.000.000 |
-| 1.000 | 1.000.000 | 1.000.000.000 | 1.000.000.000.000 |
+| 100 | 10,000 | 1,000,000 | 100,000,000 |
+| 1,000 | 1,000,000 | 1,000,000,000 | 1,000,000,000,000 |
 
-Ngay cả khi mỗi chiều chỉ có 1.000 vị trí, tensor 4D đã có một nghìn tỷ ô. Vì vậy, cách lưu dày thường chỉ khả thi ở số chiều thấp hoặc kích thước mỗi chiều nhỏ.
+Even with just 1,000 positions per axis, a 4D tensor already has one trillion cells. Thus dense storage is usually feasible only at low dimensions or small axis sizes.
 
-### 16.1. Tăng theo tích kích thước từng chiều
+### 16.1. Growth by Product of Axis Sizes
 
-Nếu kích thước mỗi chiều khác nhau là n1, n2, ..., nd, số ô là:
+If dimensions have distinct sizes n1, n2, ..., nd, the cell count is:
 
 \[
 \prod_{i=1}^{d}n_i.
 \]
 
-Không nhất thiết mọi chiều đều có cùng số vị trí. Một chiều có cardinality rất lớn cũng có thể làm tensor dày vượt ngân sách.
+Not every dimension needs the same size. Even a single high-cardinality axis can push a dense tensor over budget.
 
-### 16.2. Cấu trúc thưa giảm phần ô không tồn tại
+### 16.2. Sparse Structures Omit Non-Existent Cells
 
-Nếu chỉ có N điểm thực tế và N nhỏ hơn nhiều so với tích kích thước miền, có thể dùng:
+If there are only N actual points and N is much smaller than the product of domain sizes, consider:
 
-- Hash map theo tọa độ.
-- Fenwick tree thưa với nén tọa độ offline.
-- Range tree hoặc KD-tree.
-- Chia khối hoặc cấu trúc phân cấp theo không gian.
+- Hash map by coordinates.
+- Sparse Fenwick tree with offline coordinate compression.
+- Range tree or KD-tree.
+- Spatial blocking or hierarchical spatial partitioning.
 
-Cấu trúc thưa không làm mọi truy vấn tự động thành hằng số; nó chuyển chi phí sang chỉ mục và thao tác tìm kiếm.
+Sparse structures do not automatically make every query constant-time; they trade space for indexing and search work.
 
-## 17. Fenwick tree d chiều và chi phí logarit
+## 17. d-Dimensional Fenwick Trees and Logarithmic Cost
 
-Fenwick tree có thể mở rộng lên d chiều. Mỗi lần cập nhật điểm chạy vòng lặp Fenwick lồng nhau qua mọi chiều. Với kích thước n1, ..., nd, chi phí cập nhật hoặc prefix query có dạng:
+A Fenwick tree extends to d dimensions. Each point update runs nested Fenwick loops across all dimensions. With sizes n1, ..., nd, an update or prefix query costs:
 
 \[
 O\left(\prod_{i=1}^{d}\log n_i\right).
 \]
 
-Nếu mỗi chiều có khoảng n vị trí:
+If every dimension has roughly n positions:
 
 \[
 O((\log n)^d).
 \]
 
-Một truy vấn hộp dùng 2^d prefix query theo bao hàm–loại trừ, nên bậc thời gian:
+A box query uses 2^d prefix queries via inclusion-exclusion, giving time order:
 
 \[
 O\left(2^d(\log n)^d\right)
 \]
 
-với cách triển khai trực tiếp và kích thước các chiều tương đương.
+for a direct implementation with comparable dimension sizes.
 
-Mảng Fenwick dày vẫn cần O(∏ n_i) bộ nhớ. Có thể tránh tensor dày bằng Fenwick thưa hoặc cấu trúc nén, nhưng cách cài đặt phức tạp hơn.
+A dense Fenwick array still needs O(∏ n_i) memory. Dense tensors can be avoided using sparse Fenwicks or compressed structures, at the expense of more intricate implementation.
 
-## 18. Nén tọa độ cho dữ liệu thưa
+## 18. Coordinate Compression for Sparse Data
 
-Giả sử tọa độ x là:
+Suppose x-coordinates are:
 
 \[
 \{10,\ 1{,}000{,}000,\ 9{,}000{,}000{,}000\}.
 \]
 
-Nếu chỉ cần bảo toàn thứ tự, ta có thể nén thành:
+If only order needs to be preserved, compress them to:
 
 \[
 \{1,2,3\}.
 \]
 
-Nén tọa độ thay giá trị lớn bằng chỉ số thứ hạng:
+Coordinate compression replaces large values with rank indices:
 
-1. Thu thập các tọa độ cần hỗ trợ.
-2. Loại trùng và sắp xếp.
-3. Gán chỉ số 1-based hoặc 0-based cho mỗi tọa độ.
-4. Dùng chỉ số nén trong cấu trúc dữ liệu.
-5. Khi truy vấn, dùng tìm kiếm nhị phân để chuyển biên thực thành biên thứ hạng.
+1. Collect coordinates to support.
+2. Deduplicate and sort.
+3. Assign 1-based or 0-based indices to each coordinate.
+4. Use compressed indices in the data structure.
+5. When querying, use binary search to map real boundaries to rank boundaries.
 
-### 18.1. Nén hai chiều
+### 18.1. Two-Dimensional Compression
 
-Với tập điểm (x,y), có thể nén trục x và y độc lập nếu cấu trúc chỉ cần thứ tự từng trục. Tuy nhiên, tạo một ma trận |X| × |Y| vẫn có thể quá lớn nếu điểm thưa.
+For point sets (x,y), the x and y axes can be compressed independently if the structure only needs per-axis order. However, creating an |X| × |Y| matrix can still be too large when points are sparse.
 
-Một Fenwick 2D nén cho dữ liệu điểm cập nhật offline thường dùng Fenwick ngoài theo x; tại mỗi nút Fenwick ngoài, lưu danh sách các tọa độ y có thể xuất hiện trong vùng nút đó và một Fenwick nhỏ bên trong. Mỗi điểm chỉ được ghi vào O(log N) danh sách y, giúp bộ nhớ thường ở mức O(N log N) thay vì O(|X||Y|). Với cách cài đặt chuẩn, cập nhật điểm và truy vấn prefix thường tốn O(log² N); truy vấn hình chữ nhật kết hợp bốn prefix vẫn có bậc O(log² N).
+A compressed 2D Fenwick tree for offline-updatable points typically uses an outer Fenwick tree over x; at each outer Fenwick node, store the list of y-coordinates appearing in that node's range along with a small inner Fenwick tree. Each point is recorded in only O(log N) y-lists, keeping memory around O(N log N) instead of O(|X||Y|). Under standard implementation, point updates and prefix queries take O(log² N); rectangle queries combining four prefixes remain O(log² N).
 
-Đây là một cấu trúc phức tạp hơn mảng Fenwick 2D dày. Nó thường cần biết trước tập tọa độ có thể cập nhật; nếu tọa độ mới xuất hiện tùy ý, cần chiến lược tái xây dựng hoặc cấu trúc động khác.
+This structure is more complex than a dense 2D Fenwick array. It usually requires knowing the updatable coordinate set upfront; if arbitrary new coordinates arrive dynamically, a rebuild strategy or another dynamic structure is needed.
 
-### 18.2. Biên truy vấn sau nén
+### 18.2. Query Boundaries After Compression
 
-Nếu truy vấn dùng khoảng đóng [x1,x2], tìm:
+If queries use closed intervals [x1,x2], find:
 
-- Chỉ số đầu tiên có tọa độ >= x1.
-- Chỉ số cuối cùng có tọa độ <= x2.
+- The first index with coordinate >= x1.
+- The last index with coordinate <= x2.
 
-Nếu dùng khoảng nửa mở [x1,x2), tìm:
+If queries use half-open intervals [x1,x2), find:
 
-- Chỉ số đầu tiên có tọa độ >= x1.
-- Chỉ số đầu tiên có tọa độ >= x2 làm biên kết thúc loại trừ.
+- The first index with coordinate >= x1.
+- The first index with coordinate >= x2 as the exclusive end boundary.
 
-Không nên dùng phép ánh xạ tọa độ bằng dictionary cho biên truy vấn nếu biên không nhất thiết xuất hiện trong dữ liệu; dùng lower_bound/bisect để tìm vị trí chèn phù hợp.
+Do not use dictionary lookup for query boundaries if boundaries do not necessarily appear in the data; use lower_bound/bisect to find the proper insertion position.
 
-## 19. Đếm và tổng trên tập điểm
+## 19. Counting and Summing Over Point Sets
 
-Nếu mỗi điểm có trọng số w, ta có thể xem nó là một cập nhật điểm vào cấu trúc cộng:
+If each point has weight w, treat it as a point update into an additive structure:
 
-- Để đếm điểm, dùng trọng số 1.
-- Để tính tổng trọng số, dùng w.
-- Để tính tổng doanh thu, dùng giá trị doanh thu tại điểm.
+- To count points, use weight 1.
+- To sum weights, use w.
+- To sum revenue, use the point's revenue value.
 
-Một truy vấn hình chữ nhật dùng cùng cấu trúc, chỉ khác giá trị được cộng.
+A rectangular query uses the exact same structure, differing only in the added value.
 
-Nếu nhiều bản ghi trùng tọa độ:
+If multiple records share coordinates:
 
-- Có thể cộng gộp chúng thành một điểm có tổng trọng số.
-- Hoặc giữ từng bản ghi riêng nếu cần reporting theo ID.
+- Aggregate them into one point with combined weight.
+- Or store individual records separately if ID-level reporting is needed.
 
-Với count/sum, cộng gộp thường đơn giản. Với truy vấn liệt kê từng bản ghi, phải giữ định danh riêng hoặc một danh sách payload tại tọa độ.
+For count/sum, aggregating is simple. For record-listing queries, retain distinct identifiers or a payload list at each coordinate.
 
-## 20. Các loại phép gộp không thể dùng prefix subtraction trực tiếp
+## 20. Aggregates That Cannot Use Direct Prefix Subtraction
 
-Prefix sum hoạt động nhờ phép trừ. Với một số phép toán khác:
+Prefix sums work via subtraction. For other operations:
 
-- min: không thể lấy min hình chữ nhật bằng cách trừ hai min prefix.
-- max: không có phép trừ để loại phần thừa.
-- gcd: không có nghịch đảo tổng quát.
-- OR: không thể loại bỏ phần tử đã gộp bằng phép XOR/OR một cách tổng quát trong mọi trường hợp.
+- min: cannot get rectangle min by subtracting two prefix mins.
+- max: no subtraction to strip extra regions.
+- gcd: no general inverse.
+- OR: cannot generally remove included elements via XOR/OR in all cases.
 
-Một số cấu trúc thay thế:
+Alternative structures:
 
-| Phép gộp | Cấu trúc có thể cân nhắc |
+| Aggregate | Structures to consider |
 | --- | --- |
-| Sum/count với cập nhật điểm | Fenwick 2D |
-| Sum/count tĩnh | Prefix sum 2D |
-| Min/max có cập nhật | Segment tree 2D hoặc cấu trúc chuyên biệt |
-| Min/max tĩnh | Sparse table đa chiều hoặc decomposition phù hợp |
-| Liệt kê điểm trong hộp | Range tree, KD-tree |
+| Sum/count with point updates | 2D Fenwick |
+| Static sum/count | 2D prefix sum |
+| Min/max with updates | 2D segment tree or specialized structure |
+| Static min/max | Multi-dimensional sparse table or suitable decomposition |
+| Listing points in box | Range tree, KD-tree |
 
-Lựa chọn chính xác còn phụ thuộc cập nhật, số truy vấn, kích thước miền và yêu cầu trả kết quả.
+Exact selection still depends on updates, query counts, domain size, and output requirements.
 
-## 21. Quy trình chọn cấu trúc cho truy vấn nhiều chiều
+## 21. Workflow for Choosing a Multi-Dimensional Query Structure
 
-Trước khi cài đặt, hãy trả lời:
+Before implementing, answer:
 
-1. Dữ liệu là lưới dày hay tập điểm thưa?
-2. Có bao nhiêu chiều và kích thước mỗi chiều?
-3. Truy vấn cần tổng, đếm, min/max hay liệt kê phần tử?
-4. Dữ liệu tĩnh hay có cập nhật?
-5. Cập nhật là thay giá trị một điểm, thêm điểm mới hay xóa điểm?
-6. Có biết trước toàn bộ tọa độ có thể xuất hiện không?
-7. Số truy vấn nhiều hơn hay số cập nhật nhiều hơn?
-8. Ngân sách bộ nhớ cho phép tensor dày không?
+1. Is the data a dense grid or a sparse point set?
+2. How many dimensions are there, and what is each dimension's size?
+3. Do queries need sum, count, min/max, or element listing?
+4. Is the data static or updated?
+5. Are updates changing a point's value, inserting new points, or deleting points?
+6. Are all possible coordinates known ahead of time?
+7. Are queries or updates more frequent?
+8. Does the memory budget permit a dense tensor?
 
-### 21.1. Một số mẫu workload
+### 21.1. Common Workload Patterns
 
-**Ảnh tĩnh, nhiều truy vấn tổng vùng:** prefix sum 2D thường phù hợp. Xây một lần O(nm), mỗi truy vấn O(1).
+**Static image, many region sum queries:** 2D prefix sums usually fit. One O(nm) build, O(1) per query.
 
-**Bảng dữ liệu có cập nhật điểm liên tục:** Fenwick 2D phù hợp cho tổng/đếm. Cập nhật và truy vấn O(log n log m).
+**Data table with continuous point updates:** 2D Fenwick fits sum/count. Updates and queries take O(log n log m).
 
-**Tập địa điểm thưa trên bản đồ:** range tree hoặc KD-tree có thể phù hợp hơn ma trận dày. Chọn theo yêu cầu báo cáo điểm, đếm hay nearest neighbor.
+**Sparse locations on a map:** Range trees or KD-trees fit better than a dense matrix. Pick based on point reporting, counting, or nearest neighbor needs.
 
-**Dữ liệu nhiều chiều:** cân nhắc nén tọa độ, cấu trúc thưa, chia khối hoặc giảm số chiều bằng cách tận dụng miền nghiệp vụ. Tránh cấp phát tensor dày chỉ vì công thức tổng quát cho phép.
+**High-dimensional data:** Consider coordinate compression, sparse structures, blocking, or dimensionality reduction by leveraging domain semantics. Avoid allocating a dense tensor simply because the general formula permits it.
 
-**Rất ít truy vấn:** quét trực tiếp các điểm hoặc ô có thể đơn giản và nhanh hơn xây chỉ mục.
+**Very few queries:** Direct scanning of points or cells can be simpler and faster than building an index.
 
-## 22. Lỗi thường gặp
+## 22. Common Mistakes
 
-### Lỗi 1 — Nhầm chỉ số đóng và nửa mở
+### Mistake 1 — Confusing Closed and Half-Open Indices
 
-Công thức prefix và code phải dùng cùng một quy ước. Bài này dùng đầu vào 0-based với hai đầu mút đóng, còn bảng prefix có hàng/cột sentinel.
+Prefix formulas and code must follow the same convention. This lesson uses 0-based inclusive inputs, while the prefix table has a sentinel row and column.
 
-### Lỗi 2 — Quên cộng lại vùng giao
+### Mistake 2 — Forgetting to Add Back the Overlap Region
 
-Trong công thức bốn góc, vùng trên-trái bị trừ hai lần. Phải cộng lại prefix giao.
+In the four-corner formula, the top-left region is subtracted twice. Add back the overlap prefix.
 
-### Lỗi 3 — Chỉ lưu endpoint xuất hiện trong cạnh/điểm
+### Mistake 3 — Storing Only Endpoints Appearing in Edges/Points
 
-Với đồ thị hay dữ liệu không gian, các phần tử cô lập hoặc miền trống vẫn có thể có ý nghĩa. Cần giữ miền hoặc tập phần tử riêng khi bài toán yêu cầu.
+In graphs or spatial data, isolated elements or empty regions can still carry meaning. Maintain the domain or element set separately when required.
 
-### Lỗi 4 — Dùng prefix sum cho dữ liệu thay đổi mà không cập nhật bảng
+### Mistake 4 — Using Prefix Sums on Mutable Data Without Updating the Table
 
-Một thay đổi điểm ảnh hưởng nhiều prefix. Nếu cập nhật thường xuyên, dùng Fenwick/segment tree hoặc xây lại theo workload.
+One point change affects many prefixes. Under frequent updates, use Fenwick/segment trees or rebuild based on workload.
 
-### Lỗi 5 — Dùng Fenwick cho min/max như dùng cho sum
+### Mistake 5 — Using Fenwick for Min/Max Like Sum
 
-Fenwick chuẩn dựa trên phép cộng và cập nhật delta. Min/max vùng tổng quát cần cấu trúc khác hoặc biến thể có điều kiện.
+Standard Fenwick relies on addition and delta updates. General region min/max requires another structure or constrained variants.
 
-### Lỗi 6 — Cho rằng truy vấn d chiều chỉ có thêm một vòng lặp
+### Mistake 6 — Assuming a d-Dimensional Query Just Adds One Loop
 
-Số góc trong bao hàm–loại trừ tăng 2^d; bộ nhớ lưới dày tăng theo tích kích thước các chiều.
+The number of inclusion-exclusion corners grows as 2^d; dense grid memory grows as the product of dimension sizes.
 
-### Lỗi 7 — Nén tọa độ rồi vẫn cấp phát tích mọi trục
+### Mistake 7 — Compressing Coordinates and Still Allocating the Product of All Axes
 
-Nén giảm độ lớn từng trục nhưng tích số tọa độ khác nhau vẫn có thể lớn. Dữ liệu thưa cần cấu trúc thưa phù hợp.
+Compression shrinks individual axis ranges, yet the product of distinct coordinates can still be huge. Sparse data needs a suitable sparse structure.
 
-### Lỗi 8 — Quên xử lý tọa độ trùng
+### Mistake 8 — Forgetting Duplicate Coordinates
 
-Nhiều bản ghi có thể cùng tọa độ. Với sum/count có thể cộng gộp; với reporting phải giữ ID hoặc payload riêng.
+Multiple records can share coordinates. For sum/count, combine them; for reporting, preserve distinct IDs or payloads.
 
-### Lỗi 9 — Bỏ qua trọng số âm trong tổng
+### Mistake 9 — Ignoring Negative Weights in Sums
 
-Prefix sum và Fenwick sum vẫn hoạt động với giá trị âm vì phép cộng/trừ vẫn hợp lệ. Không cần giả định mọi ô đều không âm.
+Prefix sums and Fenwick sums still work with negative values because addition/subtraction remain valid. There is no need to assume non-negative cells.
 
-### Lỗi 10 — Đánh đồng truy vấn aggregate và reporting
+### Mistake 10 — Equating Aggregate Queries with Reporting Queries
 
-Trả về một tổng không cần xuất mọi điểm. Reporting có thêm chi phí tỷ lệ với số kết quả k.
+Returning a single sum does not require listing every point. Reporting adds cost proportional to the number of output items k.
 
-### Lỗi 11 — Cấp phát mảng dày trong không gian lớn
+### Mistake 11 — Allocating Dense Arrays in Large Spaces
 
-Hai hoặc ba chiều có thể đã tiêu tốn nhiều bộ nhớ; số chiều cao làm tensor tăng theo hàm tích. Ước lượng số ô trước khi cấp phát.
+Two or three dimensions can already consume vast memory; higher dimensions multiply tensor size. Estimate cell counts before allocating.
 
-### Lỗi 12 — Không xác minh biên truy vấn
+### Mistake 12 — Failing to Validate Query Boundaries
 
-Kiểm tra r1 <= r2, c1 <= c2, và mọi chỉ số nằm trong miền hợp lệ. Với tọa độ thực, định nghĩa rõ biên đóng/nửa mở.
+Check r1 <= r2, c1 <= c2, and that all indices lie in valid domains. For real coordinates, define closed/half-open boundaries explicitly.
 
-## 23. Bài tập tự kiểm tra
+## 23. Self-Check Exercises
 
-**Bài 1 — Công thức prefix.** Với ma trận 3×3, hãy viết công thức P[2][2] theo các ô của ma trận.
+**Exercise 1 — Prefix formula.** For a 3×3 matrix, write the formula for P[2][2] in terms of matrix cells.
 
-**Bài 2 — Bốn góc.** Vì sao công thức tổng hình chữ nhật phải có bốn số hạng prefix?
+**Exercise 2 — Four corners.** Why must the rectangle sum formula contain four prefix terms?
 
-**Bài 3 — Tính tổng.** Ma trận là [[1,2,3],[4,5,6],[7,8,9]]. Tính tổng vùng hàng 1..2 và cột 0..1 theo chỉ số 0-based.
+**Exercise 3 — Computing sum.** Matrix is [[1,2,3],[4,5,6],[7,8,9]]. Compute the sum of rows 1..2 and columns 0..1 using 0-based indexing.
 
-**Bài 4 — Cập nhật.** Vì sao thay một ô có thể làm thay đổi nhiều giá trị trong bảng prefix 2D?
+**Exercise 4 — Updates.** Why can modifying one cell change many values in a 2D prefix table?
 
-**Bài 5 — Fenwick 2D.** Nếu ma trận có 1.024 hàng và 2.048 cột, một cập nhật điểm có bậc thời gian nào?
+**Exercise 5 — 2D Fenwick.** If a matrix has 1,024 rows and 2,048 columns, what is the time order of a point update?
 
-**Bài 6 — Đỉnh cô lập/ô rỗng.** Vì sao tập tọa độ hoặc tập đỉnh cần được giữ riêng nếu phần tử không xuất hiện trong bản ghi nào?
+**Exercise 6 — Isolated vertices / empty cells.** Why must the coordinate set or vertex set be stored separately if elements appear in no records?
 
-**Bài 7 — Số góc.** Truy vấn hộp trong 3D cần bao nhiêu prefix trong bao hàm–loại trừ? Trong 5D thì sao?
+**Exercise 7 — Number of corners.** How many prefixes are in inclusion-exclusion for a 3D box query? What about 5D?
 
-**Bài 8 — Bộ nhớ.** Mỗi chiều có 500 vị trí. Tensor dày 3D có bao nhiêu ô? 4D có bao nhiêu?
+**Exercise 8 — Memory.** Each dimension has 500 positions. How many cells does a dense 3D tensor have? How many in 4D?
 
-**Bài 9 — Chọn cấu trúc.** Dữ liệu ma trận tĩnh, chỉ có truy vấn tổng hình chữ nhật. Nên dùng gì và vì sao?
+**Exercise 9 — Choosing a structure.** Static matrix data with only rectangle sum queries. What should you use and why?
 
-**Bài 10 — Cập nhật động.** Dữ liệu có cập nhật điểm và truy vấn tổng xen kẽ. Vì sao Fenwick 2D phù hợp hơn prefix sum tĩnh?
+**Exercise 10 — Dynamic updates.** Data has interleaved point updates and sum queries. Why is 2D Fenwick better than static prefix sums?
 
-**Bài 11 — Min.** Vì sao không thể lấy min hình chữ nhật bằng công thức bốn prefix min tương tự tổng?
+**Exercise 11 — Min.** Why can't you get rectangle min via a four-prefix-min formula analogous to sum?
 
-**Bài 12 — Dữ liệu thưa.** Có một tỷ vị trí tọa độ nhưng chỉ 100.000 điểm. Vì sao không nên cấp phát ma trận dày? Nêu hai lựa chọn.
+**Exercise 12 — Sparse data.** There are one billion coordinate positions but only 100,000 points. Why shouldn't you allocate a dense matrix? Name two alternatives.
 
-**Bài 13 — Nén tọa độ.** Nếu truy vấn có biên x=15 nhưng không có điểm nào đúng x=15, vì sao phải dùng lower_bound thay vì tra cứu trực tiếp dictionary tọa độ?
+**Exercise 13 — Coordinate compression.** If a query has boundary x=15 while no point has exact x=15, why must you use lower_bound instead of a direct coordinate dictionary lookup?
 
-**Bài 14 — Reporting.** Range tree trả về k điểm trong vùng. Vì sao độ phức tạp cần có thành phần +k?
+**Exercise 14 — Reporting.** A range tree returns k points inside a region. Why does its complexity include a +k term?
 
-### Gợi ý đáp án chọn lọc
+### Selected Answer Hints
 
-- **Bài 1:** P[2][2] = A[0][0] + A[0][1] + A[1][0] + A[1][1].
-- **Bài 2:** Cộng prefix lớn, trừ phần trên và trái, rồi cộng lại phần giao đã bị trừ hai lần.
-- **Bài 3:** 4+5+7+8 = 24.
-- **Bài 4:** Mọi prefix có góc dưới-phải nằm ở hoặc phía dưới/phải ô thay đổi đều chứa ô đó.
-- **Bài 5:** O(log 1024 × log 2048), tức O(log n log m).
-- **Bài 6:** Nếu chỉ suy ra phần tử từ bản ghi có liên thuộc, phần tử không xuất hiện trong bản ghi sẽ biến mất khỏi mô hình.
-- **Bài 7:** 3D cần 8; 5D cần 32.
-- **Bài 8:** 3D có 500³ = 125.000.000 ô; 4D có 500⁴ = 62.500.000.000 ô.
-- **Bài 9:** Prefix sum 2D; xây O(nm), truy vấn O(1).
-- **Bài 10:** Fenwick 2D cập nhật điểm và truy vấn vùng trong O(log n log m); prefix sum phải cập nhật lại nhiều ô.
-- **Bài 11:** Min không có phép nghịch đảo để loại phần thừa; min của prefix không giữ đủ thông tin về phần giao.
-- **Bài 12:** Ma trận dày có một nghìn tỷ ô; dùng range tree, KD-tree hoặc Fenwick thưa sau nén tọa độ.
-- **Bài 13:** Biên truy vấn có thể nằm giữa hai tọa độ đã nén; lower_bound tìm vị trí thứ hạng phù hợp dù không có khóa chính xác.
-- **Bài 14:** Phải xuất từng kết quả, nên chỉ riêng việc ghi k điểm đã tốn Ω(k).
+- **Exercise 1:** P[2][2] = A[0][0] + A[0][1] + A[1][0] + A[1][1].
+- **Exercise 2:** Add the large prefix, subtract the top and left parts, then add back the overlap subtracted twice.
+- **Exercise 3:** 4+5+7+8 = 24.
+- **Exercise 4:** Every prefix whose bottom-right corner lies at or below/right of the modified cell includes that cell.
+- **Exercise 5:** O(log 1024 × log 2048), i.e., O(log n log m).
+- **Exercise 6:** If elements are inferred only from incident records, elements not appearing in any record disappear from the model.
+- **Exercise 7:** 3D needs 8; 5D needs 32.
+- **Exercise 8:** 3D has 500³ = 125,000,000 cells; 4D has 500⁴ = 62,500,000,000 cells.
+- **Exercise 9:** 2D prefix sum; O(nm) build, O(1) query.
+- **Exercise 10:** 2D Fenwick updates points and queries regions in O(log n log m); prefix sums would require updating many cells.
+- **Exercise 11:** Min lacks an inverse to cancel excess regions; prefix minimums do not retain enough info about the overlap.
+- **Exercise 12:** A dense matrix would have one trillion cells; use a range tree, KD-tree, or sparse Fenwick after coordinate compression.
+- **Exercise 13:** Query boundaries can fall between compressed coordinates; lower_bound finds the right rank position even without an exact key match.
+- **Exercise 14:** Every result must be output, so writing k points alone takes Ω(k).
 
-## 24. Ghi nhớ
+## 24. Key Takeaways
 
-Truy vấn hai chiều hỏi về hình chữ nhật trên ma trận hoặc tập điểm; truy vấn d chiều hỏi về một hộp trực giao. Với dữ liệu tĩnh và phép cộng, prefix sum 2D xây trong O(nm), truy vấn hình chữ nhật trong O(1) bằng bốn góc. Khi có cập nhật điểm, Fenwick 2D hỗ trợ cập nhật và truy vấn tổng trong O(log n log m) trên lưới dày. Segment tree 2D phù hợp với nhiều phép gộp hơn; range tree và KD-tree hữu ích cho tập điểm thưa và truy vấn không gian. Khi tăng lên d chiều, bao hàm–loại trừ có 2^d prefix, Fenwick d chiều có chi phí logarit theo mọi trục, còn tensor dày cần bộ nhớ bằng tích kích thước các chiều. Hãy phân biệt dữ liệu dày/thưa, tĩnh/động, aggregate/reporting và kiểm tra ngân sách bộ nhớ trước khi chọn cấu trúc.
+Two-dimensional queries ask about rectangles over a matrix or point set; d-dimensional queries ask about an orthogonal box. For static data and addition, 2D prefix sums build in O(nm) and query rectangles in O(1) via four corners. Under point updates, 2D Fenwick supports updates and sum queries in O(log n log m) on dense grids. 2D segment trees fit more combine operations; range trees and KD-trees are useful for sparse point sets and spatial queries. Scaling to d dimensions gives 2^d inclusion-exclusion prefixes, logarithmic cost across all axes for d-dimensional Fenwick, and dense tensor memory equal to the product of dimension sizes. Distinguish dense/sparse data, static/dynamic workloads, and aggregate/reporting queries, and check memory budgets before choosing a structure.

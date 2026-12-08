@@ -1,23 +1,23 @@
-# Kiểm tra tương thích lúc chạy khi cấu hình động hoặc plugin không bảo đảm được lúc biên dịch
+# Runtime Compatibility Checks When Dynamic Configuration or Plugins Cannot Be Verified at Compile Time
 
-**Chương:** Bảo đảm tương thích  
-**Chuyên đề:** `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` — Học về abstract factory trong design pattern.
+**Chapter:** Compatibility Guarantees  
+**Topic:** `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` — Learning Abstract Factory in Design Patterns.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích ranh giới giữa những gì **trình biên dịch Java** bảo đảm và những gì chỉ có thể quyết định khi một **factory được chọn hoặc nạp lúc chạy**.
-- Xác định các điều kiện tương thích cần kiểm tra khi sử dụng Abstract Factory với cấu hình động hoặc hệ plugin.
-- Thiết kế một bước **kiểm tra trước khi bàn giao sản phẩm cho client**: factory tồn tại, đúng họ, sản phẩm đầy đủ, phiên bản hợp đồng phù hợp và các quy tắc chung được đáp ứng.
-- Xử lý trường hợp plugin sai hợp đồng bằng cách báo lỗi rõ ràng tại ranh giới khởi tạo, tránh tạo màn hình bằng bộ sản phẩm hỗn hợp.
-- Phân biệt **kiểm tra metadata**, **contract test**, **kiểm tra tích hợp** và **an toàn khi nạp mã plugin**.
+- Explain the boundary between what the **Java compiler** guarantees and what can only be decided when a **factory is selected or loaded at runtime**.
+- Identify the compatibility conditions to check when using Abstract Factory with dynamic configuration or a plugin system.
+- Design a **pre-handoff verification step before delivering products to the client**: factory exists, matches family, products are complete, contract version is compatible, and shared rules are satisfied.
+- Handle contract-violating plugins by failing clearly at the initialization boundary, avoiding building a screen with a mixed product set.
+- Distinguish **metadata checks**, **contract tests**, **integration checks**, and **safety when loading plugin code**.
 
-## 1. Vì sao kiểm tra lúc biên dịch có thể chưa đủ?
+## 1. Why might compile-time checks not be enough?
 
-Giả sử một ứng dụng Java có màn hình cài đặt gồm hai loại sản phẩm: `Button` và `Checkbox`. Mỗi họ giao diện được đại diện bằng một concrete factory: `LightUiFactory`, `DarkUiFactory` hoặc factory do plugin bên ngoài cung cấp.
+Suppose a Java application has a settings screen containing two product types: `Button` and `Checkbox`. Each UI family is represented by a concrete factory: `LightUiFactory`, `DarkUiFactory`, or a factory supplied by an external plugin.
 
-Trong ứng dụng đơn giản, composition root có thể chọn một factory đã biết từ mã nguồn:
+In a simple application, the composition root can pick a factory already known in source code:
 
 ```java
 UiFactory factory = new DarkUiFactory();
@@ -25,9 +25,9 @@ Button button = factory.createButton();
 Checkbox checkbox = factory.createCheckbox();
 ```
 
-Nhưng trong hệ thống có **cấu hình động**, tên theme có thể đến từ tệp cấu hình, biến môi trường, tenant hoặc lựa chọn của người dùng. Trong hệ **plugin**, implementation của `UiFactory` có thể được đăng ký khi khởi động hoặc được nạp từ một JAR không có mặt khi biên dịch ứng dụng chính.
+However, in systems with **dynamic configuration**, the theme name may come from a config file, environment variable, tenant, or user choice. In **plugin** systems, a `UiFactory` implementation may be registered at startup or loaded from a JAR that was not present when compiling the main application.
 
-Ví dụ:
+For example:
 
 ```text
 application.theme = dark
@@ -37,24 +37,24 @@ plugins.enabled   = [light, dark, partner-theme]
              Registry / plugin loader
                        |
                        v
-             UiFactory được chọn lúc chạy
+             UiFactory selected at runtime
                        |
                        v
-            Button + Checkbox cho màn hình
+            Button + Checkbox for the screen
 ```
 
-Tại thời điểm biên dịch phần ứng dụng chính, Java không biết chắc:
+At compile time for the main application, Java does not know for certain:
 
-- Cấu hình `application.theme` sẽ là giá trị nào khi ứng dụng thực sự chạy.
-- Một plugin có được đăng ký hay không; mã và các dependency của plugin có nạp được trong môi trường hiện tại không.
-- Factory được đăng ký dưới tên `dark` có **thực sự** tạo hai sản phẩm Dark hay chỉ trả về sản phẩm có kiểu interface hợp lệ.
-- Plugin có trả về `null`, sản phẩm phiên bản hợp đồng cũ, hoặc các sản phẩm dùng bộ quy tắc không tương thích không.
+- What value `application.theme` will hold when the application actually runs.
+- Whether a plugin is registered, or whether its code and dependencies can be loaded in the current environment.
+- Whether a factory registered under `dark` **actually** creates two Dark products or merely returns products with valid interface types.
+- Whether a plugin returns `null`, products from an older contract version, or products using incompatible rule sets.
 
-Đây là vấn đề **kiểm tra tính tương thích khi giải quyết dependency ở runtime**, không phải bằng chứng Abstract Factory thiếu giá trị. Abstract Factory vẫn tạo một hợp đồng ổn định để client thay cả một họ sản phẩm; khi nguồn implementation thay đổi động, hệ thống cần **xác nhận factory thực tế** trước khi sử dụng.
+This is a problem of **verifying compatibility when resolving dependencies at runtime**, not evidence that Abstract Factory lacks value. Abstract Factory still provides a stable contract so clients can swap an entire product family; when implementation sources change dynamically, the system must **validate the actual factory** before using it.
 
-## 2. Những bảo đảm của compiler và khoảng trống ở runtime
+## 2. Compiler guarantees and runtime gaps
 
-Giả sử ứng dụng khai báo:
+Suppose the application declares:
 
 ```java
 interface Button {
@@ -71,19 +71,19 @@ interface UiFactory {
 }
 ```
 
-Với một **concrete class** biên dịch thành công và khai báo `implements UiFactory`, compiler kiểm tra rằng lớp đó triển khai các phương thức bắt buộc với kiểu trả về tương thích. Nếu thiếu `createCheckbox()` hoặc trả về kiểu không tương thích với `Checkbox`, lớp cụ thể thông thường sẽ không biên dịch.
+For a **concrete class** that compiles cleanly and declares `implements UiFactory`, the compiler checks that it implements all required methods with compatible return types. If `createCheckbox()` is missing or returns a type incompatible with `Checkbox`, a standard concrete class will not compile.
 
-Tuy nhiên, những factory sau **vẫn có thể biên dịch**:
+However, the following factories **can still compile**:
 
 ```java
-// Các lớp sản phẩm được giả định đã triển khai Button/Checkbox.
+// Product classes are assumed to implement Button/Checkbox.
 final class MixedDarkFactory implements UiFactory {
     public Button createButton() {
         return new DarkButton();
     }
 
     public Checkbox createCheckbox() {
-        return new LightCheckbox(); // Đúng kiểu; sai họ Dark.
+        return new LightCheckbox(); // Valid type; wrong family for Dark.
     }
 }
 
@@ -93,71 +93,71 @@ final class EmptyDarkFactory implements UiFactory {
     }
 
     public Checkbox createCheckbox() {
-        return null; // Kiểu tham chiếu hợp lệ; thiếu sản phẩm.
+        return null; // Valid reference type; missing product.
     }
 }
 ```
 
-| Điều cần biết | Compiler Java | Kiểm tra runtime |
+| Question to Answer | Java Compiler | Runtime Check |
 | --- | --- | --- |
-| Concrete factory có đủ các phương thức của `UiFactory`? | **Có**, khi lớp được biên dịch và triển khai interface đúng cách. | Không cần kiểm tra lại chỉ để xác nhận chữ ký đã được kiểm tra, nhưng vẫn cần xử lý lỗi nạp plugin. |
-| Một khóa cấu hình như `dark` có provider được đăng ký? | Không. | **Có**, tra cứu registry. |
-| Provider nạp thành công và tạo được factory? | Không bảo đảm cho plugin nạp động. | **Có**, kiểm tra tại điểm nạp/khởi tạo. |
-| `createCheckbox()` không trả về `null`? | Không. | **Có**, kiểm tra kết quả. |
-| Sản phẩm thực sự thuộc họ `dark`? | Không mặc định. | **Có**, dựa trên hợp đồng/metadata hoặc hành vi có thể quan sát. |
-| Plugin có cùng phiên bản giao thức/hợp đồng hành vi? | Không đầy đủ, nhất là khi biên dịch độc lập. | **Có**, xác minh version/capability và chạy contract test phù hợp. |
-| Mọi hành vi và khả năng truy cập của UI đều đúng? | Không. | **Chỉ có thể đánh giá bằng kiểm thử và quan sát thích hợp**; một lần kiểm tra lúc khởi động là chưa đủ. |
+| Does the concrete factory have all `UiFactory` methods? | **Yes**, when the class is compiled and implements the interface properly. | No need to recheck just to confirm signatures already checked, though plugin loading errors must still be handled. |
+| Does a config key like `dark` have a registered provider? | No. | **Yes**, registry lookup. |
+| Does the provider load successfully and instantiate a factory? | Not guaranteed for dynamically loaded plugins. | **Yes**, checked at load/instantiation time. |
+| Does `createCheckbox()` avoid returning `null`? | No. | **Yes**, check the result. |
+| Do products genuinely belong to the `dark` family? | Not by default. | **Yes**, based on contract/metadata or observable behavior. |
+| Does the plugin share the same protocol/behavioral contract version? | Incomplete, especially when compiled separately. | **Yes**, verify version/capabilities and run appropriate contract tests. |
+| Are all UI behaviors and accessibility requirements correct? | No. | **Can only be assessed through proper testing and observation**; a single startup check is not enough. |
 
-Lưu ý: việc plugin “không bảo đảm được lúc biên dịch” không có nghĩa plugin hoàn toàn không qua compiler. Plugin có thể được biên dịch riêng dựa trên một bản API cũ; khi nạp vào ứng dụng hiện tại vẫn có thể gặp vấn đề nhị phân như `LinkageError` hoặc không đáp ứng quy ước ngữ nghĩa mới. Runtime validation nhằm phát hiện sớm những điều kiện ứng dụng có thể kiểm tra, **không thay thế kiểm thử tương thích binary và hành vi**.
+Note: saying a plugin “cannot be guaranteed at compile time” does not mean the plugin skipped compilation altogether. A plugin may have been compiled separately against an older version of the API; when loaded into the current application, it can still hit binary issues like `LinkageError` or fail to meet new semantic conventions. Runtime validation aims to catch conditions the application can inspect early, **not to replace binary and behavioral compatibility testing**.
 
-## 3. Xác định hợp đồng tương thích trước khi viết bộ kiểm tra
+## 3. Defining the compatibility contract before writing checks
 
-Một kiểm tra runtime chỉ có ý nghĩa khi biết rõ “tương thích” là gì. Với ví dụ giao diện, ta chọn các điều kiện:
+A runtime check is meaningful only when “compatible” is clearly defined. For our UI example, we choose these conditions:
 
-1. **Identity của factory:** factory lấy từ registry theo khóa `dark` phải tự nhận diện đúng họ `dark`. Registry không được âm thầm chuyển sang một họ khác khi cấu hình không hợp lệ.
-2. **Tính đầy đủ:** `createButton()` và `createCheckbox()` đều trả về đối tượng không `null`.
-3. **Tính nhất quán của họ:** `Button` và `Checkbox` cùng mang định danh họ được chọn, không trộn `dark` với `light`.
-4. **Phiên bản hợp đồng:** host yêu cầu `apiMajor = 1`; sản phẩm tuy đúng interface nhưng quảng bá phiên bản ngữ nghĩa không hỗ trợ phải bị từ chối.
-5. **Schema cho quy ước giao diện:** sản phẩm hỗ trợ định dạng token `ui-tokens-v1` mà host mong đợi; cùng tên họ nhưng schema cũ hoặc không nhận diện cũng bị từ chối.
-6. **Hành vi tối thiểu:** sản phẩm phản hồi được các thao tác mà client cần trong một tập thử nghiệm an toàn và không đưa ra dữ liệu rỗng trái hợp đồng.
+1. **Factory identity:** a factory fetched from the registry under the `dark` key must identify itself as the `dark` family. The registry must not silently fall back to another family when configuration is invalid.
+2. **Completeness:** both `createButton()` and `createCheckbox()` return non-`null` objects.
+3. **Family consistency:** `Button` and `Checkbox` carry the selected family identifier without mixing `dark` and `light`.
+4. **Contract version:** the host requires `apiMajor = 1`; products matching the interface yet advertising an unsupported semantic version must be rejected.
+5. **UI convention schema:** products support the `ui-tokens-v1` token format expected by the host; matching family names with an old or unrecognized schema are also rejected.
+6. **Minimum behavior:** products respond to operations required by the client in a safe probe without returning empty data contrary to contract.
 
-Đây là **hợp đồng minh họa của ứng dụng này**, không phải quy định chung do Abstract Factory bắt buộc. Một phần mềm khác có thể yêu cầu protocol version, locale, quyền truy cập, transaction scope hoặc capability khác.
+This is an **illustrative contract for this application**, not a universal rule mandated by Abstract Factory. Another piece of software might require a protocol version, locale, permissions, transaction scope, or other capabilities.
 
-### “Cùng họ” là điều kiện cần, chưa phải điều kiện đủ
+### “Same family” is necessary, not sufficient
 
-Hai plugin có thể cùng khai báo họ `dark` và cùng `apiMajor = 1` nhưng render hoàn toàn khác quy tắc, hoặc một plugin có lỗi ở trạng thái disabled. Metadata bị khai báo sai cũng có thể đánh lừa kiểm tra. Vì thế, kiểm tra tại bootstrap giúp **fail fast với những vi phạm nhận biết được**; tính đúng đắn toàn diện cần thêm contract tests, kiểm tra thành phần thật và kiểm thử tích hợp.
+Two plugins can both declare the `dark` family and `apiMajor = 1` yet render under completely different rules, or one plugin may have a bug in its disabled state. Incorrectly declared metadata can also fool checks. Therefore, bootstrap checks help **fail fast on detectable violations**; comprehensive correctness also requires contract tests, inspection of real components, and integration tests.
 
-Ví dụ, nếu cả hai product cùng có `tokenSchema = "ui-tokens-v1"`, ta mới biết chúng tuyên bố dùng cùng một **kiểu hợp đồng token**. Ta chưa chứng minh màu chữ đủ tương phản hoặc cách vẽ focus đúng yêu cầu. Muốn kiểm chứng điều đó phải xem dữ liệu token thực tế, trạng thái UI và quy tắc tương ứng.
+For example, if both products report `tokenSchema = "ui-tokens-v1"`, we only know they claim to use the same **token contract type**. We have not proven text contrast is sufficient or focus styling meets requirements. Proving that requires inspecting actual token data, UI states, and corresponding rules.
 
-## 4. Đặt cổng kiểm tra ở ranh giới lắp ráp
+## 4. Placing the compatibility gate at the assembly boundary
 
-Không nên cho từng màn hình tự đọc cấu hình, chọn plugin và xác minh compatibility. Việc đó làm logic kiểm tra phân tán, khiến một số client có thể bỏ qua kiểm tra.
+Each screen should not read configuration, pick plugins, and verify compatibility on its own. Doing so scatters validation logic and allows some clients to skip checks.
 
-Trong kiến trúc có **composition root**, đưa bước kiểm tra vào đường khởi tạo:
+In an architecture with a **composition root**, place the check in the initialization path:
 
 ```mermaid
 flowchart TD
-    Config["Cấu hình theme lúc chạy"] --> Registry["Registry / plugin loader"]
-    Registry --> Found{"Có factory?"}
-    Found -->|Không| Reject["Từ chối cấu hình / thông báo lỗi"]
-    Found -->|Có| Gate["Compatibility gate"]
-    Gate --> Check{"Đúng họ, đủ sản phẩm, version và quy ước?"}
-    Check -->|Không| Reject
-    Check -->|Có| Bundle["ValidatedUi: Button + Checkbox"]
+    Config["Runtime theme configuration"] --> Registry["Registry / plugin loader"]
+    Registry --> Found{"Factory found?"}
+    Found -->|No| Reject["Reject config / report error"]
+    Found -->|Yes| Gate["Compatibility gate"]
+    Gate --> Check{"Right family, complete products, version & conventions?"}
+    Check -->|No| Reject
+    Check -->|Yes| Bundle["ValidatedUi: Button + Checkbox"]
     Bundle --> Client["PreferencesScreen"]
 ```
 
-**Nguyên tắc:** chỉ bàn giao một **bộ sản phẩm đã được kiểm tra** cho client. Nếu một product sai họ, không tạo màn hình với product còn lại theo kiểu “cố chạy”. Hệ thống có thể có chính sách fallback, nhưng fallback phải **được đặc tả và thực hiện cho cả họ**, tránh thay mỗi một thành phần rồi gây trộn họ.
+**Principle:** only hand over a **validated product bundle** to the client. If one product has the wrong family, do not construct the screen with the remaining product in a “best-effort” mode. A system may have a fallback policy, but fallback must be **specified and executed for the whole family**, avoiding swapping just one component and causing family mixing.
 
-Với plugin nạp động, việc xác thực/cho phép nguồn plugin, nạp provider và chọn factory nằm ở ranh giới bên ngoài ứng dụng. Cổng compatibility được gọi **trước khi client nhận sản phẩm**. Khi cấu hình đổi lúc chạy, cần lặp lại việc tạo và kiểm tra một bộ mới trước khi thay bộ đang sử dụng.
+With dynamically loaded plugins, authenticating/authorizing plugin sources, loading providers, and selecting factories occur at the application's outer boundary. The compatibility gate runs **before the client receives products**. When configuration changes at runtime, create and validate a new bundle before replacing the active one.
 
-## 5. Ví dụ Java hoàn chỉnh: kiểm tra factory được chọn lúc chạy
+## 5. Complete Java example: checking a factory selected at runtime
 
-Ví dụ dưới đây dùng registry `Map<String, Supplier<UiFactory>>` để **mô phỏng việc đăng ký provider tại runtime**. Nó chưa thực sự tải JAR bên ngoài; phần tiếp theo sẽ chỉ ra cách mở rộng sang `ServiceLoader`. Mọi lớp nằm trong một file để dễ chạy với Java 8.
+The example below uses a `Map<String, Supplier<UiFactory>>` registry to **simulate runtime provider registration**. It does not physically load external JARs yet; the next section shows how to extend this to `ServiceLoader`. Everything sits in one file to run easily on Java 8.
 
-Hai họ chuẩn `light` và `dark` được chấp nhận. Sau đó, chương trình thay đăng ký `dark` bằng các factory lỗi nhằm chứng minh các vi phạm có thể **qua compiler** nhưng bị cổng kiểm tra từ chối.
+Two standard families `light` and `dark` are accepted. Next, the program replaces the `dark` registration with faulty factories to demonstrate violations that **pass the compiler** yet are rejected by the compatibility gate.
 
-Lưu mã vào file **`RuntimeCompatibilityDemo.java`**:
+Save the code to **`RuntimeCompatibilityDemo.java`**:
 
 ```java
 import java.util.HashMap;
@@ -166,7 +166,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.function.Supplier;
 
-// Metadata do product công bố theo hợp đồng của ứng dụng.
+// Metadata published by products according to the application's contract.
 final class ProductContract {
     final String family;
     final int apiMajor;
@@ -179,7 +179,7 @@ final class ProductContract {
     }
 }
 
-// Hai abstract products.
+// Two abstract products.
 interface Button {
     ProductContract contract();
     String render(String label);
@@ -190,14 +190,14 @@ interface Checkbox {
     String render(String label, boolean checked);
 }
 
-// Abstract Factory: client không cần biết class sản phẩm cụ thể.
+// Abstract Factory: client does not need concrete product classes.
 interface UiFactory {
     String familyId();
     Button createButton();
     Checkbox createCheckbox();
 }
 
-// Concrete products dùng để minh họa; ứng dụng thật sẽ render UI.
+// Concrete products for illustration; a real app renders UI.
 final class DemoButton implements Button {
     private final ProductContract info;
 
@@ -235,7 +235,7 @@ final class DemoCheckbox implements Checkbox {
     }
 }
 
-// Hai factory hợp lệ.
+// Two valid factories.
 final class LightUiFactory implements UiFactory {
     private final ProductContract info =
             new ProductContract("light", 1, "ui-tokens-v1");
@@ -270,7 +270,7 @@ final class DarkUiFactory implements UiFactory {
     }
 }
 
-// Sai họ: factory nói là Dark nhưng Checkbox thuộc Light.
+// Wrong family: factory claims Dark, but Checkbox belongs to Light.
 final class MixedDarkPluginFactory implements UiFactory {
     public String familyId() {
         return "dark";
@@ -286,7 +286,7 @@ final class MixedDarkPluginFactory implements UiFactory {
     }
 }
 
-// Sai version: cả hai sản phẩm công bố API major cũ.
+// Wrong version: both products advertise an old API major version.
 final class LegacyDarkPluginFactory implements UiFactory {
     public String familyId() {
         return "dark";
@@ -302,7 +302,7 @@ final class LegacyDarkPluginFactory implements UiFactory {
     }
 }
 
-// Thiếu sản phẩm: Java cho phép trả về null cho kiểu tham chiếu.
+// Missing product: Java permits returning null for a reference type.
 final class NullDarkPluginFactory implements UiFactory {
     public String familyId() {
         return "dark";
@@ -317,7 +317,7 @@ final class NullDarkPluginFactory implements UiFactory {
     }
 }
 
-// Bộ đã kiểm tra; client không phải chọn hoặc phối trộn factory.
+// Validated bundle; client does not pick or mix factories.
 final class ValidatedUi {
     private final Button button;
     private final Checkbox checkbox;
@@ -328,12 +328,12 @@ final class ValidatedUi {
     }
 
     String renderScreen() {
-        return button.render("Lưu") + System.lineSeparator()
-             + checkbox.render("Nhận thông báo", true);
+        return button.render("Save") + System.lineSeparator()
+             + checkbox.render("Receive notifications", true);
     }
 }
 
-// Compatibility gate chạy tại ranh giới khởi tạo ứng dụng.
+// Compatibility gate executed at the application initialization boundary.
 final class RuntimeCompatibilityGate {
     private static final int SUPPORTED_API_MAJOR = 1;
     private static final String SUPPORTED_TOKENS = "ui-tokens-v1";
@@ -348,15 +348,15 @@ final class RuntimeCompatibilityGate {
 
     private static void validateProduct(
             ProductContract info, String expectedFamily, String productName) {
-        ensure(info != null, productName + " không có metadata");
+        ensure(info != null, productName + " is missing metadata");
         ensure(expectedFamily.equals(info.family),
-                productName + " thuộc họ " + info.family
-                + "; yêu cầu " + expectedFamily);
+                productName + " belongs to family " + info.family
+                + "; expected " + expectedFamily);
         ensure(info.apiMajor == SUPPORTED_API_MAJOR,
                 productName + " API major " + info.apiMajor
-                + "; yêu cầu " + SUPPORTED_API_MAJOR);
+                + "; expected " + SUPPORTED_API_MAJOR);
         ensure(SUPPORTED_TOKENS.equals(info.tokenSchema),
-                productName + " không hỗ trợ token schema: "
+                productName + " does not support token schema: "
                 + info.tokenSchema);
     }
 
@@ -370,22 +370,22 @@ final class RuntimeCompatibilityGate {
         Supplier<UiFactory> provider = providers.get(family);
         if (provider == null) {
             throw new IllegalArgumentException(
-                    "Không có provider cho theme: " + family);
+                    "No provider for theme: " + family);
         }
 
         UiFactory factory = provider.get();
-        ensure(factory != null, "Provider không tạo được factory");
+        ensure(factory != null, "Provider failed to create factory");
         ensure(family.equals(factory.familyId()),
-                "Factory không khớp họ đã đăng ký: " + factory.familyId());
+                "Factory does not match registered family: " + factory.familyId());
 
         Button button = factory.createButton();
         Checkbox checkbox = factory.createCheckbox();
-        ensure(button != null, "Button bị null");
-        ensure(checkbox != null, "Checkbox bị null");
+        ensure(button != null, "Button is null");
+        ensure(checkbox != null, "Checkbox is null");
         validateProduct(button.contract(), family, "Button");
         validateProduct(checkbox.contract(), family, "Checkbox");
 
-        // Chỉ bàn giao cả bộ khi mọi điều kiện đều đạt.
+        // Hand over the bundle only after all checks pass.
         return new ValidatedUi(button, checkbox);
     }
 }
@@ -395,7 +395,7 @@ public final class RuntimeCompatibilityDemo {
             String reason, String theme, Map<String, Supplier<UiFactory>> providers) {
         try {
             RuntimeCompatibilityGate.resolve(theme, providers);
-            throw new AssertionError("Đáng lẽ phải từ chối: " + reason);
+            throw new AssertionError("Should have rejected: " + reason);
         } catch (IllegalArgumentException | IllegalStateException violation) {
             System.out.println("REJECT " + reason + ": "
                     + violation.getMessage());
@@ -403,7 +403,7 @@ public final class RuntimeCompatibilityDemo {
     }
 
     public static void main(String[] args) {
-        // Giả lập registry được cấu hình lúc chạy.
+        // Simulate a registry configured at runtime.
         Map<String, Supplier<UiFactory>> providers = new HashMap<>();
         providers.put("light", LightUiFactory::new);
         providers.put("dark", DarkUiFactory::new);
@@ -414,7 +414,7 @@ public final class RuntimeCompatibilityDemo {
             System.out.println(screen.renderScreen());
         }
 
-        // Giả lập plugin khác lần lượt thay provider đăng ký dưới key dark.
+        // Simulate other plugins replacing the provider registered under key dark.
         providers.put("dark", MixedDarkPluginFactory::new);
         showRejected("mixed", "dark", providers);
 
@@ -429,39 +429,39 @@ public final class RuntimeCompatibilityDemo {
 }
 ```
 
-### Biên dịch và chạy
+### Compile and run
 
 ```bash
 javac -encoding UTF-8 RuntimeCompatibilityDemo.java
 java RuntimeCompatibilityDemo
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 ACCEPT light
-Button[light]: Lưu
-Checkbox[light]: Nhận thông báo [x]
+Button[light]: Save
+Checkbox[light]: Receive notifications [x]
 ACCEPT dark
-Button[dark]: Lưu
-Checkbox[dark]: Nhận thông báo [x]
-REJECT mixed: Checkbox thuộc họ light; yêu cầu dark
-REJECT legacy: Button API major 0; yêu cầu 1
-REJECT missing: Checkbox bị null
-REJECT unknown: Không có provider cho theme: solarized
+Button[dark]: Save
+Checkbox[dark]: Receive notifications [x]
+REJECT mixed: Checkbox belongs to family light; expected dark
+REJECT legacy: Button API major 0; expected 1
+REJECT missing: Checkbox is null
+REJECT unknown: No provider for theme: solarized
 ```
 
-Những tình huống lỗi là một phần **có chủ đích của ví dụ**: chương trình vẫn kết thúc bình thường vì `showRejected(...)` bắt đúng các ngoại lệ do gate tạo ra, để in thông báo minh họa. Trong ứng dụng thật, khi một provider không hợp lệ, bootstrap thường **dừng khởi tạo phạm vi phụ thuộc** và chuyển lỗi đến cơ chế ghi log/xử lý cấu hình có kiểm soát; không nuốt lỗi rồi trả về bộ UI chưa được kiểm tra.
+The failure cases are an **intentional part of the example**: the program still terminates normally because `showRejected(...)` catches the exceptions raised by the gate to print illustrative messages. In a real application, when a provider is invalid, bootstrap typically **halts initialization of the affected scope** and routes the error to controlled logging/configuration handling rather than swallowing the error and returning an unvalidated UI bundle.
 
-### Vì sao ví dụ chỉ tạo sản phẩm một lần?
+### Why does the example create products only once?
 
-`RuntimeCompatibilityGate.resolve()` gọi mỗi phương thức `create...()` một lần, kiểm tra **chính những đối tượng đó**, rồi đóng gói chúng trong `ValidatedUi`. Nếu chỉ tạo sản phẩm thử để kiểm tra, sau đó để client gọi lại factory, kết quả lần sau có thể khác (factory có state, plugin thay đổi cấu hình, hoặc logic ngẫu nhiên). Khi sản phẩm được tạo theo yêu cầu trong suốt vòng đời client, ứng dụng cần một **factory wrapper đã được kiểm tra** tiếp tục bảo đảm mỗi lần tạo, hoặc một ràng buộc tạo sản phẩm mạnh hơn ở bên trong implementation.
+`RuntimeCompatibilityGate.resolve()` invokes each `create...()` method once, validates **those exact instances**, and wraps them inside `ValidatedUi`. If it created sample products just to inspect them and then let the client call the factory again later, subsequent results could differ (stateful factory, plugin mutating config, or randomized logic). When products must be created on demand throughout the client's lifecycle, the application needs a **validated factory wrapper** that keeps enforcing checks on every creation, or stronger creation constraints inside the implementation.
 
-Một vấn đề tương tự xuất hiện khi UI có thể đổi theme khi đang chạy: phải tạo và xác nhận **bộ mới** trước khi thay toàn bộ bộ cũ, thay vì lần lượt thay từng widget rồi để màn hình ở trạng thái trộn họ.
+A similar issue arises when the UI can switch themes while running: you must create and validate **the new bundle** before swapping out the entire old bundle, instead of replacing widgets one by one and leaving the screen in a mixed-family state.
 
-## 6. Từ registry mô phỏng sang plugin thật bằng `ServiceLoader`
+## 6. From a simulated registry to real plugins with `ServiceLoader`
 
-Trong Java, có thể sử dụng `ServiceLoader` để khám phá các provider trên classpath/module path. Một thiết kế mở rộng là khai báo **provider contract** riêng:
+In Java, `ServiceLoader` can discover providers on the classpath/module path. An extensible design declares a dedicated **provider contract**:
 
 ```java
 interface UiFactoryProvider {
@@ -470,16 +470,16 @@ interface UiFactoryProvider {
 }
 ```
 
-Ở ranh giới bootstrap, mã khám phá provider có thể theo ý tưởng:
+At the bootstrap boundary, provider-discovery code can follow this pattern:
 
 ```java
-// Mã minh họa để tích hợp vào bootstrap, không phải toàn bộ chương trình.
+// Illustrative snippet for bootstrap integration, not a complete program.
 Map<String, Supplier<UiFactory>> providers = new HashMap<>();
 for (UiFactoryProvider discovered
         : java.util.ServiceLoader.load(UiFactoryProvider.class)) {
     String id = discovered.id().trim().toLowerCase(Locale.ROOT);
     if (id.isEmpty() || providers.putIfAbsent(id, discovered::createFactory) != null) {
-        throw new IllegalStateException("ID plugin thiếu hoặc trùng: " + id);
+        throw new IllegalStateException("Missing or duplicate plugin ID: " + id);
     }
 }
 
@@ -487,99 +487,99 @@ ValidatedUi selected =
         RuntimeCompatibilityGate.resolve(configuredTheme, providers);
 ```
 
-Để `ServiceLoader` khám phá được provider bên ngoài, JAR phải được khai báo đúng bằng cấu hình dịch vụ (`META-INF/services/...` trong mô hình classpath) hoặc cơ chế `provides ... with ...` phù hợp trong Java module system. Provider cũng phải thỏa điều kiện visibility/khởi tạo theo cơ chế nạp được dùng.
+For `ServiceLoader` to discover external providers, the JAR must declare service metadata properly (`META-INF/services/...` on the classpath) or use the matching `provides ... with ...` clause in the Java module system. The provider must also meet visibility and instantiation requirements for the loading mechanism in use.
 
-Các điểm cần lưu ý:
+Key points to keep in mind:
 
-- **Đăng ký trùng ID** nên bị từ chối hoặc được giải quyết theo một chính sách ưu tiên được định nghĩa rõ; tránh để thứ tự khám phá quyết định theme cuối cùng một cách vô tình.
-- **Sai bản API nhị phân** hoặc khai báo provider lỗi có thể dẫn đến lỗi nạp như `ServiceConfigurationError` hay `LinkageError` **trước khi** `resolve()` chạy. Đây là một lớp lỗi riêng tại bootstrap, cần thông báo có ngữ cảnh.
-- **`ServiceLoader` không phải sandbox bảo mật.** Việc nạp một class plugin có thể chạy mã của plugin. Cần áp dụng quy trình xác thực nguồn plugin, quyền triển khai, kiểm tra dependency và chính sách bảo mật tương ứng với mức độ tin cậy; metadata do plugin tự công bố không chứng minh plugin an toàn.
-- **ServiceLoader không tự giải quyết mọi khác biệt phiên bản.** Nếu API thay đổi không tương thích nhị phân, cần kiểm tra tương thích khi đóng gói/phát hành và chiến lược version hóa, trước cả kiểm tra sản phẩm ở runtime.
+- **Duplicate ID registrations** should be rejected or resolved by a clearly defined precedence policy; avoid letting discovery order accidentally decide the final theme.
+- **Mismatched binary APIs** or malformed provider declarations can cause loading errors such as `ServiceConfigurationError` or `LinkageError` **before** `resolve()` runs. This is a distinct class of bootstrap failure requiring contextual error reporting.
+- **`ServiceLoader` is not a security sandbox.** Loading a plugin class can execute plugin code. Apply source verification, deployment permissions, dependency audits, and security policies commensurate with trust levels; self-declared plugin metadata does not prove a plugin is safe.
+- **`ServiceLoader` does not automatically resolve binary version differences.** If an API changes in a binary-incompatible way, packaging/release compatibility checks and a versioning strategy are required prior to runtime product checks.
 
-Đoạn `ServiceLoader` minh họa **một lựa chọn tích hợp**, không bắt buộc tất cả ứng dụng phải dùng plugin framework. Với cấu hình động nhưng factory đều được đóng gói trong ứng dụng, registry hoặc dependency injection container có thể đủ.
+The `ServiceLoader` snippet illustrates **one integration option**; not every application needs a plugin framework. With dynamic configuration where all factories are packaged inside the application, a registry or dependency injection container can suffice.
 
-## 7. Cách thiết kế chính sách version và capability
+## 7. Designing version and capability policies
 
-Ví dụ dùng `apiMajor == 1` và `tokenSchema == "ui-tokens-v1"` như một chính sách **khớp chính xác**. Trong hệ thống thật có thể cần phân biệt:
+The example uses `apiMajor == 1` and `tokenSchema == "ui-tokens-v1"` as an **exact-match** policy. Real systems often need to distinguish:
 
-| Loại tương thích | Ví dụ | Cách kiểm tra phù hợp |
+| Compatibility Aspect | Example | Appropriate Check |
 | --- | --- | --- |
-| **Binary/API** | Plugin được biên dịch theo phiên bản interface nào? | Kiểm tra metadata/artifact, dependency, khả năng nạp và test tích hợp; xử lý lỗi nạp. |
-| **Semantic version/protocol** | Host đòi major 2, plugin chỉ hỗ trợ major 1. | Từ chối hoặc dùng adapter chuyển đổi nếu có cơ chế đã được kiểm chứng. |
-| **Capabilities** | Host cần khả năng `focus-visible`, nhưng plugin không khai báo hỗ trợ. | Kiểm tra tập capability bắt buộc; chạy contract test cho từng capability. |
-| **Family compatibility** | Button báo `dark`, Checkbox báo `light`. | Kiểm tra mọi sản phẩm theo family ID và các invariant đã đặc tả. |
-| **Lifecycle** | Plugin tạo product mới mỗi lần gọi, nhưng client giả định singleton. | Hợp đồng vòng đời và test trong các kịch bản sử dụng thật. |
-| **Configuration** | Theme được yêu cầu không có trong registry. | Từ chối sớm hoặc fallback cả họ theo chính sách công khai. |
+| **Binary/API** | Which interface version was the plugin compiled against? | Artifact/metadata checks, dependency verification, loadability, integration tests; handle load errors. |
+| **Semantic version/protocol** | Host requires major 2; plugin supports only major 1. | Reject or insert a proven adapter layer if supported. |
+| **Capabilities** | Host needs `focus-visible`, but plugin does not advertise support. | Verify the required capability set; run contract tests for each capability. |
+| **Family compatibility** | Button reports `dark`, Checkbox reports `light`. | Check all products against the family ID and specified invariants. |
+| **Lifecycle** | Plugin creates a new product per call, while client assumes singleton. | Lifecycle contracts and tests under realistic usage scenarios. |
+| **Configuration** | Requested theme is absent from the registry. | Fail fast or fall back as a whole family per documented policy. |
 
-Không nên suy đoán rằng mọi minor version luôn tương thích hoặc chỉ cần chuỗi version “trông giống nhau” là đủ. Quy tắc semver chỉ hữu ích khi đội phát triển **thực sự tuân thủ** và có test xác nhận. Nếu một plugin có nhiều capability tùy chọn, nên thương lượng theo **khả năng mà client yêu cầu**, thay vì chọn theo tên phiên bản duy nhất.
+Do not assume minor versions are always compatible or that version strings “looking similar” suffice. Semver rules help only when teams **actually follow them** and back them with tests. When a plugin offers optional capabilities, negotiate based on **the capabilities the client requires** rather than checking a single version name.
 
-Ví dụ ý tưởng với capability, khi hợp đồng có bổ sung method `capabilities()`:
+Conceptual capability example when the contract adds a `capabilities()` method:
 
 ```java
-// Giả định UiFactory đã có phương thức capabilities() trả Set<String>.
+// Assumes UiFactory provides capabilities() returning Set<String>.
 // Set<String> required = new HashSet<>(Arrays.asList("focus-visible", "checked-state"));
 // if (!factory.capabilities().containsAll(required)) {
-//     throw new IllegalStateException("Plugin thiếu khả năng bắt buộc");
+//     throw new IllegalStateException("Plugin is missing required capabilities");
 // }
 ```
 
-Đây là **mã minh họa chính sách**, không phải phần có thể chép riêng vào chương trình ở mục 5 mà không sửa interface. Capability được plugin công bố phải được đối chiếu bằng các test phù hợp; chỉ kiểm tra tên capability chưa đủ bảo đảm hành vi thực.
+This is **illustrative policy code**, not a snippet to copy into Section 5's program without modifying the interface. Capabilities advertised by a plugin must be backed by corresponding tests; checking capability names alone does not guarantee real behavior.
 
-## 8. Kiểm tra runtime không thay thế các lớp kiểm thử khác
+## 8. Runtime checks do not replace other test layers
 
-Một hệ plugin hoặc cấu hình động nên kết hợp nhiều tầng đánh giá:
+A plugin or dynamic configuration system should combine multiple evaluation layers:
 
-| Giai đoạn | Kiểm tra chính | Lỗi có thể phát hiện |
+| Stage | Primary Checks | Bugs Caught |
 | --- | --- | --- |
-| **Build và compile** | Interface, implementation, dependency của các module có mặt khi build. | Sai method signature, thiếu method, lỗi kiểu. |
-| **Đóng gói plugin** | API version, metadata, phụ thuộc và khả năng nạp với phiên bản host hỗ trợ. | Sai JAR, lỗi binary, thiếu dependency. |
-| **Bootstrap / runtime gate** | ID được chọn, factory tồn tại, product non-null, cùng họ, schema/version hợp lệ. | Cấu hình sai, provider bị thiếu, trộn họ, sai version. |
-| **Contract test** | Các implementation phản hồi đúng tập hành vi được đặc tả. | Sai trạng thái, sai semantic dù metadata hợp lệ. |
-| **Integration / UI test** | Thành phần thực tế cùng hoạt động trong màn hình, kể cả đổi theme và lỗi tài nguyên. | Sai focus, trạng thái, lifecycle, khả năng truy cập, lỗi tích hợp. |
-| **Vận hành** | Log sự kiện nạp/chọn plugin, cảnh báo lỗi, khả năng rollback an toàn. | Sự cố chỉ xuất hiện theo cấu hình hoặc dữ liệu thực. |
+| **Build and compile** | Interfaces, implementations, and dependencies of modules present at build time. | Wrong method signatures, missing methods, type errors. |
+| **Plugin packaging** | API version, metadata, dependencies, and loadability against supported host versions. | Bad JARs, binary errors, missing dependencies. |
+| **Bootstrap / runtime gate** | Selected ID, factory presence, non-null products, matching family, valid schema/version. | Misconfiguration, missing providers, mixed families, wrong versions. |
+| **Contract tests** | Implementations respond accurately to the specified behavioral suite. | Wrong state, broken semantics despite valid metadata. |
+| **Integration / UI tests** | Real components work together on screen, including theme switches and resource errors. | Broken focus, state, lifecycle, accessibility, integration bugs. |
+| **Operations** | Logs for plugin load/selection events, error alerts, safe rollback capability. | Issues triggered only by production configs or real data. |
 
-Đặc biệt, không nên kiểm tra chỉ bằng cách so sánh tên class chứa chuỗi `Dark` hoặc kiểm tra `instanceof Button`. Những cách này không chứng minh sản phẩm thuộc đúng họ và thỏa quy tắc tương thích. Metadata được thiết kế theo hợp đồng giúp validation rõ ràng hơn; **hành vi và tương thích thực tế** vẫn phải được kiểm tra.
+In particular, do not validate merely by checking whether a class name contains `Dark` or checking `instanceof Button`. Those checks do not prove a product belongs to the right family or satisfies compatibility rules. Contract-driven metadata makes validation clearer; **actual behavior and compatibility** still require testing.
 
-Nếu `Button` và `Checkbox` là các interface có behavior thay đổi theo state, việc chạy một lần lúc bootstrap chỉ kiểm tra trạng thái được quan sát. Sau một lần đổi theme hoặc cập nhật plugin, những đối tượng đã tồn tại không tự động biến thành sản phẩm của họ mới.
+If `Button` and `Checkbox` are interfaces whose behavior varies with state, running once at bootstrap checks only the observed state. After a theme change or plugin update, existing objects do not automatically transform into products of the new family.
 
-## 9. Các lỗi thường gặp khi kiểm tra compatibility động
+## 9. Common mistakes in dynamic compatibility checking
 
-| Lỗi | Hệ quả | Hướng khắc phục |
+| Mistake | Consequence | Remedy |
 | --- | --- | --- |
-| Tin rằng `implements UiFactory` bảo đảm toàn bộ họ tương thích | Factory vẫn có thể trả về `null` hoặc sản phẩm sai họ. | Kiểm tra từng product và quy tắc chung tại runtime. |
-| Mỗi client tự lấy provider từ registry | Logic chọn và kiểm tra bị phân tán; dễ trộn họ. | Giải quyết ở composition root, cấp bộ đã kiểm tra cho client. |
-| Chỉ kiểm tra factory ID mà không kiểm tra sản phẩm | Factory khai báo `dark` nhưng trả Checkbox Light vẫn qua. | Kiểm tra tất cả product thực tế của họ. |
-| Dùng metadata version như bằng chứng hành vi hoàn chỉnh | Plugin có thể khai báo sai hoặc có lỗi implementation. | Kết hợp contract test và integration test. |
-| Tự chuyển sang Light khi chỉ thiếu Checkbox Dark | Màn hình trộn thành phần hai họ. | Nếu fallback, chọn lại và kiểm tra **toàn bộ họ**. |
-| Kiểm tra instance mẫu nhưng client lại gọi factory lần nữa | Product mới có thể không giống instance đã kiểm tra. | Cấp bộ đã kiểm tra, hoặc đặt gate trước mọi lần tạo sản phẩm. |
-| Đổi theme dần dần khi màn hình đang dùng | Có thể có trạng thái tạm thời không tương thích. | Chuẩn bị bộ mới hoàn chỉnh rồi thay theo chính sách cập nhật nhất quán. |
-| Coi `ServiceLoader` là cơ chế bảo vệ trước plugin không tin cậy | Nạp class có thể thực thi mã bên ngoài. | Kiểm soát nguồn plugin và quy trình bảo mật tách biệt. |
-| Bắt mọi `Throwable` rồi tiếp tục chạy | Che giấu lỗi nghiêm trọng và có thể duy trì object graph hỏng. | Xử lý lỗi có chủ đích tại bootstrap; dừng hoặc rollback phạm vi lỗi. |
+| Assuming `implements UiFactory` guarantees the whole family is compatible | The factory can still return `null` or wrong-family products. | Validate each product and shared rules at runtime. |
+| Letting every client fetch providers from the registry | Selection and validation logic scatter; family mixing becomes easy. | Resolve in the composition root and give clients a validated bundle. |
+| Checking only factory ID without checking products | A factory declaring `dark` while returning a Light Checkbox still slips through. | Check every actual product in the family. |
+| Treating version metadata as complete proof of behavior | Plugins can declare wrong metadata or have implementation bugs. | Combine with contract tests and integration tests. |
+| Switching to Light only for a missing Dark Checkbox | Screen mixes components from two families. | If falling back, re-select and validate **the entire family**. |
+| Validating sample instances while the client calls the factory again later | New products may differ from the validated samples. | Provide a validated bundle, or gate every creation call. |
+| Changing themes gradually while a screen is live | Temporary incompatible states can occur. | Prepare a complete new bundle and swap via a consistent update policy. |
+| Treating `ServiceLoader` as protection against untrusted plugins | Loading a class can execute external code. | Control plugin sources and enforce separate security processes. |
+| Catching all `Throwable` and continuing execution | Masks serious failures and can keep a broken object graph alive. | Handle errors intentionally at bootstrap; halt or roll back the failed scope. |
 
-## 10. Bài luyện tập
+## 10. Practice exercises
 
-**Câu 1.** Tại sao `MixedDarkPluginFactory` ở mục 5 có thể biên dịch nhưng bị từ chối tại runtime?
+**Question 1.** Why does `MixedDarkPluginFactory` in Section 5 compile yet get rejected at runtime?
 
-**Đáp án gợi ý:** `DemoCheckbox` vẫn là `Checkbox`, nên chữ ký phương thức đúng kiểu. Cổng kiểm tra phát hiện metadata của Checkbox mang family `light` trong khi cấu hình yêu cầu `dark`.
+**Suggested answer:** `DemoCheckbox` is still a `Checkbox`, so the method signature is type-correct. The compatibility gate detects that the Checkbox's metadata carries the `light` family while configuration requires `dark`.
 
-**Câu 2.** Vì sao một plugin trả về hai sản phẩm đúng họ `dark` vẫn có thể bị từ chối?
+**Question 2.** Why can a plugin returning two products of the right `dark` family still be rejected?
 
-**Đáp án gợi ý:** Có thể thiếu sản phẩm, dùng major version không được hỗ trợ, không có schema/capability bắt buộc hoặc không thỏa hành vi hợp đồng. Cùng họ chỉ giải quyết một phần của tương thích.
+**Suggested answer:** A product could be missing, use an unsupported major version, lack a required schema/capability, or fail behavioral contract rules. Matching the family solves only part of compatibility.
 
-**Câu 3.** Khi cấu hình yêu cầu `solarized` nhưng registry không có provider, nên để mọi màn hình tự chọn `light` làm fallback không?
+**Question 3.** When configuration requests `solarized` and the registry has no provider, should every screen fall back to `light` on its own?
 
-**Đáp án gợi ý:** Không nên để từng client tự fallback. Nếu ứng dụng hỗ trợ fallback, hãy định nghĩa chính sách ở ranh giới khởi tạo: chọn một họ thay thế đầy đủ, kiểm tra cả họ đó, thông báo/lưu dấu lý do lựa chọn rồi cấp bộ nhất quán cho client.
+**Suggested answer:** Individual clients should not fall back independently. If the application supports fallback, define the policy at the initialization boundary: select a complete alternative family, validate that entire family, log/record the reason for the choice, and deliver a consistent bundle to clients.
 
-**Câu 4.** Nếu plugin đã qua kiểm tra tại bootstrap, có thể bỏ toàn bộ UI integration test không?
+**Question 4.** If a plugin passes bootstrap validation, can all UI integration tests be skipped?
 
-**Đáp án gợi ý:** Không. Runtime gate chỉ kiểm tra các invariant đã lập trình và những đối tượng/trạng thái đã quan sát. UI thực tế còn nhiều trạng thái, tương tác và yêu cầu khả năng truy cập cần kiểm chứng.
+**Suggested answer:** No. A runtime gate checks only the programmed invariants and observed objects/states. Real UIs have many states, interactions, and accessibility requirements that still need verification.
 
-**Bài thực hành A.** Bổ sung `WrongSchemaDarkPluginFactory` vào ví dụ, trả về `ProductContract("dark", 1, "ui-tokens-v0")` cho cả hai sản phẩm. Thay đăng ký `dark` bằng factory này và dự đoán thông báo từ gate. Sau đó khôi phục `DarkUiFactory` và xác nhận được chấp nhận.
+**Hands-on A.** Add `WrongSchemaDarkPluginFactory` to the example, returning `ProductContract("dark", 1, "ui-tokens-v0")` for both products. Replace the `dark` registration with this factory and predict the gate's message. Then restore `DarkUiFactory` and confirm it is accepted.
 
-**Bài thực hành B.** Điều chỉnh `RuntimeCompatibilityGate.resolve()` để nhận tập capability bắt buộc khi `UiFactory` đã công bố capability phù hợp. Thử một plugin báo thiếu `focus-visible`. Chỉ chấp nhận khi plugin có capability cần thiết và bộ contract test kiểm chứng behavior tương ứng.
+**Hands-on B.** Update `RuntimeCompatibilityGate.resolve()` to accept a set of required capabilities once `UiFactory` publishes capabilities. Test a plugin missing `focus-visible`. Accept only when the plugin provides the required capabilities and a contract test verifies the corresponding behavior.
 
-**Bài thực hành C.** Giả sử một factory có thể tạo sản phẩm mới sau mỗi sự kiện của người dùng. Giải thích vì sao việc chỉ kiểm tra product đầu tiên chưa đủ; đề xuất wrapper kiểm tra mọi kết quả tạo mới, hoặc thiết kế client dùng một bộ đã xác nhận trong phạm vi màn hình.
+**Hands-on C.** Suppose a factory can create new products on every user event. Explain why validating only the first product is insufficient; propose a wrapper that validates every newly created result, or design the client to use a screen-scoped validated bundle.
 
-## Kết luận
+## Conclusion
 
-Khi **cấu hình được chọn lúc chạy** hoặc **Abstract Factory đến từ plugin**, compiler vẫn bảo vệ hợp đồng kiểu của mã đã được biên dịch phù hợp, nhưng không thể tự bảo đảm **provider thực sự tồn tại, nạp thành công, trả đủ sản phẩm đúng họ và đáp ứng quy tắc tương thích của ứng dụng**. Một **compatibility gate tại ranh giới khởi tạo** nên kiểm tra ID, sản phẩm, metadata version/schema và các điều kiện tối thiểu rồi mới trao bộ sản phẩm cho client. Kiểm tra này hỗ trợ phát hiện lỗi sớm và tránh trộn họ; nó phải đi cùng kiểm tra binary, contract tests, kiểm thử tích hợp và chính sách nạp plugin an toàn để tạo ra mức tin cậy phù hợp cho hệ thống thực tế.
+When **configuration is selected at runtime** or an **Abstract Factory comes from a plugin**, the compiler still protects the type contract of properly compiled code, yet cannot guarantee that **the provider actually exists, loads cleanly, returns a complete same-family product set, and meets the application's compatibility rules**. A **compatibility gate at the initialization boundary** should check IDs, products, version/schema metadata, and baseline conditions before handing the product bundle to the client. This validation enables fail-fast error detection and prevents family mixing; it must be paired with binary checks, contract tests, integration tests, and secure plugin-loading policies to achieve the reliability needed for production systems.

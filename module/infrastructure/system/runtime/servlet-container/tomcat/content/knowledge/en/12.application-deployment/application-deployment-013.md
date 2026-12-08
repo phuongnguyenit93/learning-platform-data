@@ -1,43 +1,43 @@
-# Kiểm chứng phiên bản ứng dụng thực sự được phục vụ
+# Verifying Which Application Version Is Actually Being Served
 
-Sao chép một file WAR mới lên máy chủ hoặc thấy pipeline CI/CD báo *deploy thành công* chưa chứng minh người dùng đang được phục vụ bởi phiên bản mới đó. Trên Apache Tomcat, request còn đi qua reverse proxy, load balancer, virtual host, Context, servlet và đôi khi cả CDN, browser cache hoặc service worker. Một cụm nhiều instance có thể đang chạy các bản khác nhau; thậm chí cùng một Tomcat có thể giữ nhiều phiên bản Context để phục vụ những session cũ.
+Copying a new WAR file onto a server or seeing a CI/CD pipeline report *deploy succeeded* does not prove users are being served by that new version. On Apache Tomcat, requests also pass through reverse proxies, load balancers, virtual hosts, Contexts, servlets, and sometimes CDNs, browser caches, or service workers. A multi-instance cluster can run mixed builds simultaneously; even a single Tomcat instance can keep multiple Context versions alive to serve existing sessions.
 
-Mục tiêu của bài học này là xây dựng **chuỗi bằng chứng từ artifact được build đến response mà client nhận được**. Người vận hành cần trả lời được: request cụ thể đã được instance nào xử lý, bởi ứng dụng/Context nào, mã nguồn và artifact nào, và nội dung có bị cache hoặc biến đổi ở lớp nào không?
+This lesson builds an **end-to-end chain of evidence from the built artifact to the response received by the client**. Operators need to answer: which instance handled a specific request, which application/Context, which source code and artifact, and whether content was cached or altered at any layer?
 
-Bài học thuộc chương **Triển khai ứng dụng** của module **RUNTIME_SERVLET_CONTAINER_TOMCAT**. Các kỹ thuật áp dụng cho WAR chạy trên Tomcat, đặc biệt hữu ích khi triển khai qua nhiều node, parallel deployment và reverse proxy. Ví dụ dùng ứng dụng giả định **orders**; các version, host và địa chỉ mạng chỉ nhằm minh họa.
+This lesson belongs to the **Application Deployment** chapter of the **RUNTIME_SERVLET_CONTAINER_TOMCAT** module. These techniques apply to WARs running on Tomcat, and are especially useful across multi-node deployments, parallel deployments, and reverse proxies. Examples use a hypothetical **orders** application; versions, hosts, and network addresses are illustrative only.
 
-## 1. Phiên bản đang chạy có nhiều nghĩa
+## 1. Running version has multiple meanings
 
-Trước khi kiểm chứng, hãy định nghĩa rõ phiên bản cần biết:
+Before verifying, explicitly define what "version" means:
 
-| Khái niệm | Ví dụ | Chứng minh được gì? |
+| Concept | Example | What does it prove? |
 |---|---|---|
-| Phiên bản sản phẩm | orders 2.8.0 | Tên phiên bản có ý nghĩa với người dùng; không đảm bảo artifact là duy nhất |
-| Git commit | 3a6c921f... | Snapshot mã nguồn được chọn để build, chưa chứng minh cấu hình và artifact thực tế |
-| Build ID | ci-4281 | Một lần thực hiện pipeline cụ thể |
-| Digest artifact | SHA-256 của WAR cuối cùng | Danh tính byte của file WAR đó |
-| Tomcat context path | /orders | URL mapping; không phải phiên bản code |
-| Tomcat context version | /orders##00042 | Định danh dùng trong parallel deployment, không mặc nhiên bằng product version |
-| Runtime instance | orders-node-b | JVM/Pod/VM thực sự phục vụ request |
-| Response/asset version | ETag, asset hash, release marker | Nội dung HTTP mà client nhìn thấy; có thể được cache |
+| Product version | `orders 2.8.0` | Human-readable release name; does not guarantee artifact uniqueness |
+| Git commit | `3a6c921f...` | Source code snapshot chosen for build; does not prove actual config or artifact |
+| Build ID | `ci-4281` | One specific pipeline execution |
+| Artifact digest | SHA-256 of final WAR | Byte-level identity of that exact WAR file |
+| Tomcat context path | `/orders` | URL mapping; not a code version |
+| Tomcat context version | `/orders##00042` | Identifier used in parallel deployment; not automatically equal to product version |
+| Runtime instance | `orders-node-b` | JVM/Pod/VM actually serving the request |
+| Response/asset version | ETag, asset hash, release marker | HTTP content visible to clients; may be cached |
 
-Một tag Git có thể trỏ tới cùng commit nhưng pipeline build bằng dependency hoặc cấu hình khác, cho ra WAR khác. Cùng WAR cũng có thể chạy với các feature flag hoặc cấu hình ngoài khác nhau, tạo hành vi khác nhau. Vì vậy nên phân biệt:
+One Git tag can point to the same commit while pipelines build with different dependencies or configs, yielding different WARs. The same WAR can also run with different feature flags or external configs, producing different behaviors. Therefore, distinguish:
 
-1. **Danh tính build:** version, full commit SHA, build ID, build time.
-2. **Danh tính artifact:** SHA-256 của WAR đã được chốt sau khi đóng gói.
-3. **Danh tính triển khai:** môi trường, Host, Context, node, thời điểm deploy.
-4. **Danh tính response:** phiên bản thực tế sinh ra nội dung của request được quan sát.
+1. **Build identity:** version, full commit SHA, build ID, build time.
+2. **Artifact identity:** SHA-256 of the finalized WAR after packaging.
+3. **Deployment identity:** environment, Host, Context, node, deploy timestamp.
+4. **Response identity:** the actual build that generated the response for an observed request.
 
-Không lấy tên file orders.war, trang Tomcat đang chạy, hoặc chỉ số HTTP 200 OK làm bằng chứng đủ mạnh cho danh tính ứng dụng.
+Never accept the `orders.war` filename, a running Tomcat status page, or an HTTP `200 OK` status as sufficient proof of application identity.
 
-## 2. Đường đi request có thể che giấu phiên bản thực
+## 2. Request paths can obscure the actual version
 
 ~~~mermaid
 flowchart TD
     C["Browser / API client"] --> K{"Browser cache / Service worker"}
-    K -->|Hit| OLD["Nội dung đã lưu trên client"]
+    K -->|Hit| OLD["Cached content on client"]
     K -->|Network| CDN["CDN / reverse proxy cache"]
-    CDN -->|Hit| CACHED["Response cache tại edge"]
+    CDN -->|Hit| CACHED["Edge cached response"]
     CDN -->|Miss| LB["Load balancer / reverse proxy"]
     LB --> A["Tomcat node A"]
     LB --> B["Tomcat node B"]
@@ -47,23 +47,23 @@ flowchart TD
     CB --> DB["Runtime build B"]
 ~~~
 
-Sơ đồ cho thấy ít nhất bốn lý do người dùng vẫn thấy giao diện cũ sau một lần deploy được báo thành công:
+This diagram highlights at least four reasons users still see an old UI after a deploy reports success:
 
-- Một node còn phục vụ build cũ hoặc vẫn đang nhận traffic vì chưa được thay thế trong rollout.
-- Session affinity đưa một nhóm client về node hoặc Context version cũ.
-- CDN, reverse proxy, browser cache hoặc service worker trả nội dung đã lưu.
-- HTML mới được tải nhưng JavaScript/CSS asset cũ vẫn được giữ, hoặc ngược lại.
+- One node still serves an old build or remains in traffic because rollout hasn't replaced it yet.
+- Session affinity pins a group of clients to an old node or old Context version.
+- A CDN, reverse proxy, browser cache, or service worker returns cached content.
+- Fresh HTML is fetched yet stale JavaScript/CSS assets remain cached, or vice versa.
 
-**Nguyên tắc điều tra:** lấy bằng chứng ở đường public mà người dùng thật đi qua, rồi đối chiếu với từng backend, deployment record và artifact. Kiểm tra riêng localhost trên một máy chỉ cho biết trạng thái của máy đó.
+**Investigation principle:** gather evidence along the public path real users traverse, then correlate it with individual backends, deployment records, and artifacts. Checking `localhost` on one machine only reveals that machine's local state.
 
-## 3. Thiết kế dấu vân tay phiên bản từ lúc build
+## 3. Embedding a version fingerprint at build time
 
-Cách đáng tin cậy nhất là tạo metadata **bất biến** tại thời điểm build, đóng gói nó vào WAR và làm cho ứng dụng có thể cung cấp metadata đó qua một endpoint chẩn đoán có kiểm soát.
+The most reliable approach is generating **immutable** metadata at build time, packaging it inside the WAR, and letting the application expose that metadata via a controlled diagnostic endpoint.
 
-Ví dụ file được CI tạo trước khi đóng WAR:
+Example file generated by CI before packaging the WAR:
 
 ~~~properties
-# Được tạo từ pipeline, không chỉnh tay trong production
+# Generated by pipeline, never manually edited in production
 app.name=orders
 app.version=2.8.0
 git.commit=3a6c921f8b10f06142cf8895909a12d88d448202
@@ -71,30 +71,30 @@ build.id=ci-4281
 build.time=2026-11-28T05:10:00Z
 ~~~
 
-Pipeline đưa file này vào WEB-INF/classes/build-info.properties trong WAR. Nó nằm trên classpath ứng dụng và có thể được Servlet đọc qua classloader của web application.
+The pipeline places this file at `WEB-INF/classes/build-info.properties` inside the WAR. It sits on the application classpath and can be read by Servlets through the web application's classloader.
 
-**Quan trọng:** không cố gắng nhúng SHA-256 của *chính file WAR cuối cùng* vào bên trong WAR đó: thay đổi nội dung WAR để nhúng digest sẽ làm digest thay đổi. Thay vào đó, tính digest **sau khi đóng gói xong**, lưu trong artifact registry, deployment manifest hoặc bản ghi phát hành có chữ ký/kiểm soát truy cập. Nối build ID và commit SHA trong WAR với digest của artifact ở hồ sơ phát hành.
+**Important:** never attempt to embed the SHA-256 of the *final WAR itself* inside that same WAR: modifying the WAR to insert the digest alters the digest. Instead, compute the digest **after packaging completes**, and store it in the artifact registry, deployment manifest, or signed/access-controlled release records. Link the build ID and commit SHA inside the WAR to the artifact digest in release records.
 
-### Trường metadata nên duy trì
+### Metadata fields to maintain
 
-| Trường | Nguồn và thời điểm ghi | Dùng khi |
+| Field | Source and when recorded | When used |
 |---|---|---|
-| app.version | Release process trước build | Đọc nhanh phiên bản chức năng |
-| git.commit | CI checkout revision cụ thể | So sánh mã nguồn |
-| build.id | CI tạo theo lần build | Truy hồi log, dependency và artifact |
-| build.time | CI, chuẩn UTC ISO 8601 | Sắp xếp các lần build; không thay thế commit |
-| war.sha256 | Tính sau khi WAR hoàn chỉnh, lưu bên ngoài WAR | Chứng thực đúng byte artifact |
-| deployment.id | CD cấp cho mỗi rollout | Đối chiếu rollout và node |
-| instance.id | Runtime cấp riêng cho node/pod | Phân biệt các backend đang phục vụ |
-| context.version | Tomcat cấp cho parallel deployment | Phân biệt các bản cùng context path |
+| `app.version` | Release process before build | Quick lookup of functional version |
+| `git.commit` | CI checkout of exact revision | Comparing source code |
+| `build.id` | CI generated per build run | Tracing logs, dependencies, and artifacts |
+| `build.time` | CI, UTC ISO 8601 | Ordering builds; does not replace commit |
+| `war.sha256` | Computed after WAR finalized, stored outside WAR | Proving exact artifact bytes |
+| `deployment.id` | CD issued per rollout | Correlating rollouts and nodes |
+| `instance.id` | Runtime assigned per node/pod | Distinguishing serving backends |
+| `context.version` | Tomcat assigned for parallel deployment | Distinguishing builds sharing a context path |
 
-Không để hostname ngẫu nhiên hoặc timestamp hiện tại thay cho build ID: hai request cùng một build có thể đến hai node khác nhau, và thời gian trả response không nói lên lúc nào artifact được build.
+Never substitute random hostnames or current timestamps for a build ID: two requests to the same build can hit different nodes, and response time says nothing about when the artifact was built.
 
-## 4. Cung cấp endpoint kiểm chứng từ chính ứng dụng
+## 4. Exposing a verification endpoint from the application itself
 
-Ứng dụng nên có endpoint nhẹ chẳng hạn GET /orders/internal/version, trả về build metadata đã được nhúng vào đúng WAR đang phục vụ request. Endpoint có thể trả JSON hoặc text; ví dụ đơn giản dưới đây trả text/plain, giúp dễ dùng bằng curl và tránh phải thêm dependency JSON.
+The application should provide a lightweight endpoint such as `GET /orders/internal/version` returning the build metadata packaged in the exact WAR handling the request. The endpoint can return JSON or text; the simple example below returns `text/plain` for easy inspection with `curl` without adding JSON dependencies.
 
-Ví dụ cho **Tomcat 10.1/11 với namespace jakarta.servlet**:
+Example for **Tomcat 10.1/11 with the `jakarta.servlet` namespace**:
 
 ~~~java
 import jakarta.servlet.ServletException;
@@ -146,13 +146,13 @@ public class VersionServlet extends HttpServlet {
 }
 ~~~
 
-Đối với **Tomcat 9**, đổi các import Servlet sang javax.servlet.* và kiểm tra mức API tương ứng. Các trường trong ví dụ là metadata do pipeline sinh ra; không đưa secret, token, password, connection string hoặc giá trị environment nhạy cảm vào response.
+For **Tomcat 9**, switch Servlet imports to `javax.servlet.*` and verify the matching API level. Fields in the example are pipeline-generated metadata; never include secrets, tokens, passwords, connection strings, or sensitive environment values in the response.
 
-org.apache.catalina.webappVersion là thuộc tính ServletContext mà Tomcat cung cấp cho version của web application khi dùng parallel deployment. Đây là phiên bản Context được Tomcat nhận diện, có thể khác app.version do nhóm phát triển gắn cho sản phẩm.
+`org.apache.catalina.webappVersion` is a `ServletContext` attribute populated by Tomcat for the web application's version during parallel deployment. This is the Context version recognized by Tomcat, which may differ from the product's `app.version`.
 
-Endpoint phải được **giới hạn truy cập** bằng mạng nội bộ, authentication/authorization hoặc hệ thống quản trị phù hợp. no-store giúp tránh cache response nhưng không thay thế kiểm soát CDN/proxy và không phải cơ chế bảo mật. Nếu không muốn công khai metadata build, có thể ghi cùng dấu vân tay vào startup log và các structured log/trace nội bộ, sau đó đối chiếu bằng request ID.
+The endpoint must be **access-restricted** via internal networking, authentication/authorization, or appropriate administrative controls. `no-store` helps prevent response caching, yet does not replace CDN/proxy controls and is not a security boundary. If you prefer not to expose build metadata over HTTP, emit the same fingerprint to startup logs and internal structured logs/traces, then correlate by request ID.
 
-### Response minh họa
+### Sample response
 
 ~~~text
 HTTP/1.1 200 OK
@@ -167,91 +167,91 @@ context.version=00042
 instance.id=orders-node-b
 ~~~
 
-Đây là bằng chứng **runtime response** từ code chạy trong Context tương ứng; mạnh hơn việc chỉ nhìn file WAR nằm trên đĩa. Tuy nhiên vẫn cần đối chiếu request đó đi đến đúng backend và không bị hệ thống cache/biến đổi câu trả lời.
+This constitutes **runtime response** evidence directly from code running in the corresponding Context—stronger than merely inspecting a WAR file on disk. Still, you must confirm the request hit the right backend and no intermediary cached or altered the response.
 
-## 5. Kiểm chứng artifact được build và chuyển giao
+## 5. Verifying the built and delivered artifact
 
-Trước khi deploy, chốt một artifact bất biến ở CI. Quy trình cơ bản:
+Before deploying, lock an immutable artifact in CI. Baseline workflow:
 
-1. Build từ commit SHA xác định; ghi rõ JDK, build tool và dependency lock/BOM quan trọng.
-2. Đưa build-info.properties vào WAR trong giai đoạn packaging.
-3. Đóng WAR và tính SHA-256 của file **sau cùng**.
-4. Upload artifact lên kho theo version hoặc digest bất biến; tránh dùng tag có thể ghi đè làm nguồn chứng cứ duy nhất.
-5. Ghi release record: app.version, commit, build ID, checksum, môi trường đích và thời gian triển khai.
+1. Build from an explicit commit SHA; record JDK, build tool, and key dependency locks/BOMs.
+2. Package `build-info.properties` into the WAR during packaging.
+3. Finalize the WAR and compute the SHA-256 of the **final** file.
+4. Upload the artifact to the registry under an immutable version or digest; avoid relying solely on mutable tags like `latest` as evidence.
+5. Write a release record: `app.version`, commit, build ID, checksum, target environment, and deployment timestamp.
 
-Trên Linux, kiểm tra checksum:
+On Linux, check the checksum:
 
 ~~~bash
 sha256sum orders-2.8.0.war
 ~~~
 
-Trên PowerShell:
+On PowerShell:
 
 ~~~powershell
 Get-FileHash -LiteralPath "C:\releases\orders-2.8.0.war" -Algorithm SHA256
 ~~~
 
-Kiểm tra metadata đóng gói:
+Verify packaged metadata:
 
 ~~~bash
 jar tf orders-2.8.0.war | grep 'WEB-INF/classes/build-info.properties'
 ~~~
 
-Có thể trích file này từ WAR bằng jar xf trong một thư mục tạm của môi trường chẩn đoán, nhưng không ghi đè vào cây triển khai đang chạy. Việc có metadata bên trong WAR giúp phát hiện artifact khác với dự kiến, nhưng vẫn chưa chứng minh người dùng đang nhận response từ WAR này.
+You can extract this file from the WAR via `jar xf` into a temporary diagnostic directory without overwriting the running deployment tree. Seeing metadata inside the WAR catches mismatched artifacts, though it still does not prove users receive responses from that WAR.
 
-### So sánh artifact tại nơi triển khai
+### Comparing the artifact at the deployment target
 
-Đối chiếu checksum artifact đã tải về node với digest trong release record. Đặc biệt chú ý:
+Compare the checksum of the artifact downloaded onto the node against the digest in the release record. Specifically check:
 
-- File WAR trên node có cùng SHA-256 với file đã được duyệt không?
-- Pipeline có thật sự deploy theo digest bất biến hay dùng tên latest có thể bị thay đổi?
-- File mới có được copy vào đúng CATALINA_BASE của tiến trình đang chạy không?
-- Ứng dụng đang chạy từ WAR này, từ thư mục exploded, hay từ docBase bên ngoài?
-- Có cơ chế rollback, symlink hoặc volume mount trỏ đến artifact cũ không?
+- Does the WAR on the node share the exact SHA-256 of the approved file?
+- Did the pipeline truly deploy by immutable digest or fetch a mutable `latest` name?
+- Was the new file copied into the exact `CATALINA_BASE` of the running process?
+- Is the app running from this WAR, an exploded directory, or an external `docBase`?
+- Are rollbacks, symlinks, or volume mounts pointing to an older artifact?
 
-Khi dùng unpackWARs=true, Tomcat có thể mở rộng WAR thành thư mục ứng dụng. Việc nhìn thấy một WAR mới trên đĩa không đủ để suy ra thư mục exploded đã được cập nhật và Context đã redeploy thành công. Phải kiểm tra log deploy cùng phiên bản trả về từ runtime.
+When `unpackWARs=true`, Tomcat may expand the WAR into an application directory. Seeing a new WAR on disk is insufficient to conclude the exploded directory updated and the Context redeployed cleanly. Check deployment logs alongside the version returned at runtime.
 
-## 6. Xác định đúng Tomcat instance, Host và Context
+## 6. Identifying the right Tomcat instance, Host, and Context
 
-Một server có thể cài nhiều Tomcat instance, dùng chung CATALINA_HOME nhưng có CATALINA_BASE khác nhau. Mỗi instance có server.xml, Host appBase, context descriptor và tập web application riêng. Cần xác định **đúng tiến trình Java nhận request**, sau đó lần theo cấu hình Host và Context của nó.
+One server can host multiple Tomcat instances sharing `CATALINA_HOME` with different `CATALINA_BASE` directories. Each instance has its own `server.xml`, Host `appBase`, context descriptors, and web applications. Identify the **exact Java process serving requests**, then trace its Host and Context configuration.
 
-Các thông tin tối thiểu:
+Minimum details to capture:
 
-- PID, user chạy Tomcat và command line của JVM.
-- CATALINA_BASE và CATALINA_HOME thực tế của tiến trình.
-- Connector port, address, Engine name, Host name và defaultHost.
-- Context path (ví dụ /orders), context version nếu parallel deployment.
-- appBase, docBase, WAR hoặc exploded directory tương ứng.
-- Thời gian startup/deploy trong log, trạng thái Context và endpoint kiểm chứng.
+- PID, Tomcat OS user, and JVM command line.
+- Actual `CATALINA_BASE` and `CATALINA_HOME` of the process.
+- Connector port, address, Engine name, Host name, and `defaultHost`.
+- Context path (e.g., `/orders`) and context version if parallel deployment is active.
+- Matching `appBase`, `docBase`, WAR, or exploded directory.
+- Startup/deploy timestamps in logs, Context state, and verification endpoint.
 
-Trên Linux, các lệnh chỉ đọc tham khảo:
+On Linux, read-only reference commands:
 
 ~~~bash
 ps -efww | grep '[o]rg.apache.catalina.startup.Bootstrap'
 ss -lntp
 ~~~
 
-Nếu có quyền attach JVM:
+If permitted to attach to the JVM:
 
 ~~~bash
 jcmd <pid> VM.command_line
 jcmd <pid> VM.system_properties
 ~~~
 
-Thay phần <pid> bằng PID thực tế. Lệnh xem system properties có thể lộ cấu hình nhạy cảm, nên chỉ dùng trong kênh quản trị có quyền phù hợp và tránh chia sẻ output nguyên vẹn. CATALINA_BASE có thể được cấu hình bằng thuộc tính catalina.base trên command line.
+Replace `<pid>` with the actual PID. Reading system properties can reveal sensitive settings, so run it only over authorized administrative channels and avoid sharing raw output. `CATALINA_BASE` can be specified via `catalina.base` on the command line.
 
-### Tomcat Manager cung cấp bằng chứng gì?
+### What evidence does Tomcat Manager provide?
 
-Nếu Manager đã được cài và bật cho virtual host tương ứng, giao diện text có thể liệt kê các Context đang triển khai:
+If Manager is installed and enabled for that virtual host, the text interface can list deployed Contexts:
 
 ~~~bash
 curl --fail-with-body -u deployer \
   http://127.0.0.1:8080/manager/text/list
 ~~~
 
-curl sẽ hỏi mật khẩu khi chỉ truyền username với -u. Dùng tài khoản có vai trò manager-script và giới hạn Manager ở mạng quản trị tin cậy; không đăng nhập bằng cách đặt password trực tiếp trong lệnh hoặc URL. Nếu bản curl cũ không hỗ trợ --fail-with-body, có thể dùng -f và đọc HTTP status riêng.
+`curl` prompts for the password when only the username is passed with `-u`. Use an account with the `manager-script` role and restrict Manager to trusted management networks; never embed passwords directly in commands or URLs. If an older `curl` lacks `--fail-with-body`, use `-f` and inspect the HTTP status separately.
 
-Kết quả minh họa:
+Sample output:
 
 ~~~text
 OK - Listed applications for virtual host localhost
@@ -260,45 +260,45 @@ OK - Listed applications for virtual host localhost
 /:running:0:ROOT
 ~~~
 
-Danh sách này cho biết Context nào đang ở trạng thái running/stopped, số session hoạt động và context name. Nó **không tự chứng minh Git commit, digest WAR, endpoint version, hoặc tất cả node trong cụm**. Manager chỉ quan sát Tomcat instance/Host mà lời gọi đi tới. Nếu không cài Manager, dùng log triển khai, JMX, health/readiness và endpoint của ứng dụng theo cơ chế quản trị khác.
+This listing shows which Contexts are running/stopped, active session counts, and context names. It **does not by itself prove Git commit, WAR digest, endpoint version, or cluster-wide state**. Manager observes only the Tomcat instance/Host reached by that call. If Manager is not installed, rely on deploy logs, JMX, health/readiness, and application endpoints per administrative tooling.
 
-### Đọc deployment log
+### Reading deployment logs
 
-Tìm các log tương ứng với lúc Host deploy, reload hoặc redeploy WAR. Hãy phân biệt:
+Locate logs around the timestamp when the Host deployed, reloaded, or redeployed the WAR. Distinguish:
 
-- **Deploy success:** Tomcat đã tạo và start Context; vẫn cần kiểm tra endpoint nghiệp vụ.
-- **Deploy failed:** WAR có thể nằm trên đĩa nhưng ứng dụng chưa hoạt động.
-- **Reload:** Context được stop/start để đọc lại một số thay đổi; không chứng minh artifact mới đã được deploy theo đúng release record.
-- **Redeploy:** Context cũ được thay thế theo cơ chế triển khai; cần kiểm tra session, classloader và thời điểm nhận traffic.
+- **Deploy success:** Tomcat created and started the Context; still verify business endpoints.
+- **Deploy failed:** WAR may sit on disk while the app is non-functional.
+- **Reload:** Context stopped/started to pick up certain changes; does not prove a new artifact was deployed per release record.
+- **Redeploy:** old Context was replaced via deployment rules; verify sessions, classloader, and traffic cutover timing.
 
-Nếu ứng dụng dùng Context descriptor bên ngoài (ví dụ tại conf/Catalina/localhost), docBase có thể trỏ tới nơi khác với appBase mặc định. Không xác định nguồn artifact chỉ từ tên file trong webapps.
+If the application uses an external Context descriptor (e.g., under `conf/Catalina/localhost`), `docBase` may point outside the default `appBase`. Never infer the artifact source solely from filenames inside `webapps`.
 
-## 7. Kiểm chứng response ở đường public và từng backend
+## 7. Verifying responses on the public path and individual backends
 
-**Một request public** chứng minh phiên bản mà một lần định tuyến cụ thể trả về; chưa chứng minh tất cả node đều đồng nhất. Nên kiểm tra hai lớp:
+**One public request** proves only what one routing path returned; it does not prove every node in the cluster is uniform. Verify at two layers:
 
-1. Từ bên ngoài qua đúng domain, HTTPS, proxy/CDN và cookie của người dùng.
-2. Trực tiếp từng backend từ mạng nội bộ được phép truy cập, vẫn giữ đúng Host và context path.
+1. Externally through the real domain, HTTPS, proxy/CDN, and user cookies.
+2. Directly against each backend over an allowed internal network, keeping the exact `Host` and context path.
 
-### Kiểm tra public
+### Public check
 
 ~~~bash
 curl -i -H "Cache-Control: no-cache" \
   https://app.example.com/orders/internal/version
 ~~~
 
-Ghi lại status, response body, Date, Cache-Control, Via, Age, X-Cache (nếu có), Request-ID hoặc Trace-ID. Header Cache-Control trong request chỉ là yêu cầu với cache trung gian, **không bảo đảm** browser, CDN hoặc service worker sẽ bỏ qua mọi bản đã lưu. Endpoint phải được bảo vệ; chạy lệnh với credentials được phép thông qua cơ chế an toàn, tránh đưa secret lên shell history.
+Record status, response body, `Date`, `Cache-Control`, `Via`, `Age`, `X-Cache` (if present), `Request-ID`, or `Trace-ID`. A `Cache-Control` request header only asks intermediate caches to revalidate; it **does not guarantee** browsers, CDNs, or service workers ignore stored responses. Protect the endpoint and supply authorized credentials safely without leaking secrets into shell history.
 
-Nếu cần buộc DNS trỏ tới một địa chỉ public cụ thể nhưng vẫn giữ TLS SNI và Host theo tên miền:
+To pin DNS to a specific public IP while preserving TLS SNI and the domain `Host`:
 
 ~~~bash
 curl --resolve app.example.com:443:203.0.113.10 \
   https://app.example.com/orders/internal/version
 ~~~
 
-Ví dụ này chọn địa chỉ public 203.0.113.10 (địa chỉ tài liệu), **không** bảo đảm bỏ qua load balancer/CDN tại địa chỉ đó. Để xác minh từng Tomcat node, cần gọi trực tiếp backend bằng đường mạng nội bộ.
+This targets documentation IP `203.0.113.10`, which **does not** guarantee bypassing a load balancer/CDN sitting at that IP. To verify individual Tomcat nodes, call backends directly over internal networking.
 
-### Kiểm tra từng backend Tomcat
+### Checking individual Tomcat backends
 
 ~~~bash
 curl -i --connect-timeout 3 --max-time 10 \
@@ -310,108 +310,108 @@ curl -i --connect-timeout 3 --max-time 10 \
   http://10.0.1.12:8080/orders/internal/version
 ~~~
 
-Địa chỉ 10.0.1.11 và 10.0.1.12 chỉ là ví dụ nội bộ. Host header quan trọng vì Tomcat Engine chọn virtual Host theo tên host; thiếu hoặc sai Host có thể dẫn đến ứng dụng khác. Các lệnh này giả định Connector nội bộ dùng HTTP. Nếu backend dùng HTTPS và yêu cầu SNI/certificate, phải dùng HTTPS với Host/SNI hợp lệ, chẳng hạn curl --resolve trỏ vào đúng IP backend.
+Addresses `10.0.1.11` and `10.0.1.12` are internal examples only. The `Host` header matters because Tomcat's Engine selects the virtual Host by hostname; omitting or mistyping `Host` can hit a different app. These commands assume the internal Connector uses HTTP. If backends require HTTPS and SNI/certificates, use HTTPS with valid Host/SNI, such as `curl --resolve` targeting the backend IP.
 
-So sánh ít nhất bốn trường ở mỗi node: build ID, full commit SHA, context version và instance ID. Nếu đều giống nhau mà hành vi vẫn khác, kiểm tra artifact digest, cấu hình ngoài, feature flag, dependency hoặc dữ liệu/session.
+Compare at least four fields per node: build ID, full commit SHA, context version, and instance ID. If all four match yet behavior still differs, check artifact digests, external configs, feature flags, dependencies, or data/sessions.
 
-### Vì sao cần nhiều lần request?
+### Why send multiple requests?
 
-Trong cụm có load balancing, một lần gọi public có thể chỉ chạm một node. Chạy nhiều request trong một khoảng ngắn, có kiểm soát session/cookie, rồi đối chiếu request ID với access log của proxy để biết upstream nào thực sự được chọn. Không suy luận rằng kết quả lặp lại nhiều lần đã phủ hết node: thuật toán sticky session, weighted routing hoặc canary có thể liên tục chọn cùng backend.
+In a load-balanced cluster, one public request hits only one node. Send multiple requests within a short window, controlling cookies/sessions, and correlate request IDs with proxy access logs to see which upstreams were actually selected. Do not conclude repeated identical responses cover every node: sticky sessions, weighted routing, or canary rules can keep hitting the same backend.
 
-Để có bằng chứng chắc chắn cho toàn cụm, lấy danh sách backend từ hệ thống điều phối/ingress đang sử dụng, kiểm tra từng instance, rồi xác nhận log routing public không còn gửi traffic đến instance ngoài danh sách đủ điều kiện.
+For cluster-wide proof, pull the backend inventory from your orchestrator/ingress, verify every instance individually, and confirm public routing logs no longer send traffic to ineligible instances.
 
-## 8. Parallel deployment: cùng URL nhưng nhiều phiên bản Context
+## 8. Parallel deployment: one URL, multiple Context versions
 
-Tomcat hỗ trợ triển khai nhiều phiên bản web application với cùng context path theo tên có ký hiệu hai dấu thăng:
+Tomcat supports deploying multiple web application versions under the same context path using double-hash naming:
 
 ~~~text
 orders##00041.war -> context path /orders, context version 00041
 orders##00042.war -> context path /orders, context version 00042
-ROOT##00042.war   -> context path rỗng /, context version 00042
+ROOT##00042.war   -> empty context path /, context version 00042
 ~~~
 
-Trong parallel deployment, **context path** và **context name** không giống nhau. Ví dụ orders##00042.war có context path /orders và context name /orders##00042; người dùng vẫn truy cập /orders. Tên file không cần xuất hiện trực tiếp trên URL.
+In parallel deployment, **context path** and **context name** differ. For example, `orders##00042.war` has context path `/orders` and context name `/orders##00042`; users still visit `/orders`. The filename never needs to appear in the URL.
 
-Quy tắc chọn phiên bản Context trong Tomcat:
+Context version selection rules in Tomcat:
 
-1. Request **không có session information** thường được đưa tới phiên bản mới nhất.
-2. Request có session information và tìm thấy session tương ứng ở một Context version sẽ được đưa về đúng phiên bản đó.
-3. Request có session information nhưng không có session khớp thường được đưa tới phiên bản mới nhất.
+1. Requests **with no session information** normally go to the latest version.
+2. Requests carrying session info matched in a Context version's session manager route to that exact version.
+3. Requests carrying session info that matches no version normally go to the latest version.
 
-Vì vậy, **hai người dùng gọi cùng URL có thể chạy hai phiên bản ứng dụng khác nhau** nếu một người còn session của bản cũ. Browser mới có thể thấy bản mới ngay, trong khi người dùng đã đăng nhập vẫn được phục vụ bởi bản cũ.
+Thus, **two users visiting the same URL can execute different application versions** if one holds an older session. Fresh browsers may see the new version right away while logged-in users remain on the old version.
 
-Tomcat so sánh context version như chuỗi khi xác định bản mới nhất. Ví dụ tên 00042 sắp xếp đúng sau 00041; nhưng version 9 có thể sắp xếp sau 10 theo thứ tự chuỗi không mong đợi. Nên dùng tên version có padding đồng nhất hoặc một quy tắc chuỗi có thứ tự rõ ràng.
+Tomcat compares context versions as strings when finding the latest build. For example, `00042` sorts properly after `00041`; however, `9` can sort after `10` lexicographically. Use uniformly padded version names or a clearly ordered string convention.
 
-Để xác nhận đúng version trong request, kết hợp:
+To verify the exact version serving a request, combine:
 
-- Endpoint runtime có context.version từ ServletContext.
-- Manager text/list trên đúng Host/instance.
-- Thông tin session và route trong request, access log và deployment log.
-- Danh sách artifact Context đang được Tomcat quản lý.
+- Runtime endpoint exposing `context.version` from `ServletContext`.
+- Manager `text/list` on the exact Host/instance.
+- Session and route metadata in requests, access logs, and deployment logs.
+- List of Context artifacts managed by Tomcat.
 
-Không tự động xóa context version cũ chỉ vì Manager còn liệt kê hai bản. Trước khi dọn bản cũ, cần kiểm tra lượng session, chiến lược draining, rollback, thời hạn session và chính sách undeployOldVersions của Host.
+Never delete an old context version automatically just because Manager lists two entries. Before cleaning up old builds, verify active session counts, draining strategies, rollback windows, session timeouts, and Host `undeployOldVersions` policy.
 
-## 9. Phân biệt phiên bản backend với nội dung bị cache
+## 9. Distinguishing backend version from cached content
 
-Một backend có thể chạy đúng build nhưng browser vẫn hiển thị giao diện cũ. Khi đó cần xác định **nội dung đến từ đâu** và response của request có thực sự được tạo bởi Tomcat hay không.
+A backend may run the right build while a browser still renders an old UI. You must determine **where the content came from** and whether Tomcat actually generated the response.
 
-### HTTP cache và conditional request
+### HTTP caching and conditional requests
 
-Các thành phần có thể cache HTML, JSON, JavaScript, CSS, image hoặc response API. Khi debug, kiểm tra:
+Intermediaries can cache HTML, JSON, JavaScript, CSS, images, or API responses. When debugging, inspect:
 
-- **Cache-Control:** public/private, max-age, s-maxage, no-cache, no-store và immutable.
-- **ETag / If-None-Match:** định danh đại diện của response; 304 nghĩa là client có thể tái sử dụng body đã lưu.
-- **Last-Modified / If-Modified-Since:** cơ chế kiểm tra thay đổi theo thời gian, có độ chính xác và semantics riêng.
-- **Age, Via, X-Cache, CF-Cache-Status hoặc header tương đương:** manh mối cho biết proxy/CDN đã dùng cache hay chưa, tùy nhà cung cấp.
-- **Vary:** response cache được chia theo những request header nào.
+- **Cache-Control:** `public`/`private`, `max-age`, `s-maxage`, `no-cache`, `no-store`, and `immutable`.
+- **ETag / If-None-Match:** representation identifier; `304` lets the client reuse its stored body.
+- **Last-Modified / If-Modified-Since:** time-based validation with its own granularity and semantics.
+- **Age, Via, X-Cache, CF-Cache-Status, or similar headers:** clues on whether a proxy/CDN served a cache hit, depending on provider.
+- **Vary:** which request headers segment cached responses.
 
-**304 Not Modified không có response body mới.** Nếu client hiển thị code cũ sau một 304, cần kiểm tra object nào trong cache đang được tái sử dụng. ETag có thể được tính từ nội dung, timestamp hoặc quy ước của ứng dụng; ETag tự nó không bảo đảm trùng digest của WAR.
+**`304 Not Modified` carries no new response body.** If a client shows stale code after a `304`, inspect which cached object is being reused. `ETag` may be derived from content, timestamps, or application conventions; `ETag` alone does not guarantee matching the WAR digest.
 
-### Đặc thù ứng dụng web frontend
+### Frontend web application specifics
 
-Với ứng dụng có SPA hoặc frontend bundle:
+For SPAs or bundled frontends:
 
-- HTML entrypoint nên có chiến lược cache giúp nhận bản cập nhật đúng lúc.
-- JS/CSS có tên gắn content hash thường được phép cache lâu vì URL thay đổi khi nội dung thay đổi.
-- Nếu HTML mới tham chiếu bundle cũ, hoặc browser giữ HTML cũ tham chiếu bundle đã bị xóa, UI có thể lỗi dù API backend đúng phiên bản.
-- Một service worker có thể chủ động trả nội dung từ Cache Storage mà request không đi ra mạng.
+- HTML entrypoints need caching policies that pick up updates promptly.
+- Content-hashed JS/CSS filenames can safely be cached long-term because URLs change when content changes.
+- If fresh HTML references an old bundle, or the browser holds stale HTML referencing a deleted bundle, the UI breaks even when the backend API runs the right version.
+- A service worker can actively serve responses from Cache Storage without hitting the network.
 
-Dùng DevTools Network kiểm tra cột Size/Transferred, nguồn ServiceWorker, status, response headers và tên asset. Với service worker, xem Application → Service Workers/Cache Storage và kiểm tra cơ chế update/activation. Không xóa cache người dùng production hàng loạt như cách sửa lỗi mặc định; cần giải quyết chính sách invalidation, revision asset và rollout.
+Use DevTools Network to inspect Size/Transferred, ServiceWorker source, status codes, response headers, and asset names. For service workers, check Application → Service Workers/Cache Storage and update/activation lifecycles. Never purge all production user caches indiscriminately as a default fix; fix invalidation policies, asset revisions, and rollout order instead.
 
-### Endpoint phiên bản nên được bảo vệ khỏi cache
+### Protect version endpoints from caching
 
-Trên endpoint chẩn đoán, backend đặt Cache-Control: no-store và cấu hình rõ CDN/proxy bypass cache với đường dẫn này. Một query parameter ngẫu nhiên có thể hữu ích để kiểm thử trong môi trường cho phép nhưng không phải giải pháp bảo đảm, vì cache có thể bỏ qua query, rewrite URL hoặc bị service worker can thiệp.
+On diagnostic endpoints, have the backend send `Cache-Control: no-store` and explicitly configure CDNs/proxies to bypass cache for that path. Adding a random query parameter helps during permitted testing, yet is no guarantee since caches may ignore query strings, rewrite URLs, or be intercepted by service workers.
 
-Khi cần đối chiếu, kiểm tra đồng thời:
+When reconciling discrepancies, check simultaneously:
 
-1. Endpoint phiên bản từ từng backend.
-2. Endpoint phiên bản qua public ingress.
-3. HTML thực sự tải bởi browser.
-4. Danh sách asset hash được HTML tham chiếu.
-5. API response được frontend dùng để hiển thị dữ liệu.
+1. Version endpoint on each backend.
+2. Version endpoint via public ingress.
+3. Exact HTML downloaded by the browser.
+4. List of asset hashes referenced in that HTML.
+5. API responses used by the frontend to render data.
 
-Nếu endpoint version đúng mà UI vẫn cũ, hướng điều tra thường dịch sang frontend build, CDN, browser cache, service worker hoặc feature flag thay vì redeploy WAR vô điều kiện.
+If the version endpoint is current while the UI looks stale, shift the investigation to frontend builds, CDNs, browser caches, service workers, or feature flags rather than blindly redeploying the WAR.
 
-## 10. Đối chiếu release record với deployment đang hoạt động
+## 10. Reconciling release records against active deployments
 
-Khi triển khai qua nhiều node, nên có một bản ghi nghiệm thu gắn với rollout và có thể truy vết:
+When deploying across multiple nodes, maintain an acceptance record tied to the rollout for traceability:
 
-| Thuộc tính | Giá trị ví dụ | Bằng chứng |
+| Field | Example value | Evidence |
 |---|---|---|
-| Environment | staging | CI/CD environment, namespace |
-| Expected app.version | 2.8.0 | Release record |
-| Expected commit | 3a6c921f... | CI checkout |
-| Expected build ID | ci-4281 | CI logs, build-info.properties |
-| Expected WAR SHA-256 | sha256:... | Artifact registry và checksum file |
-| Expected Context | /orders, version 00042 | Deployment manifest |
-| Backend inventory | node-a, node-b, node-c | Load balancer/Kubernetes/CMDB |
-| Runtime identity per backend | version, commit, build, instance | Protected version endpoint hoặc startup log |
-| Public request proof | request ID, response, upstream | Ingress/proxy log và client capture |
-| Acceptance | pass/fail với timestamp UTC | Release verification report |
+| Environment | `staging` | CI/CD environment, namespace |
+| Expected `app.version` | `2.8.0` | Release record |
+| Expected commit | `3a6c921f...` | CI checkout |
+| Expected build ID | `ci-4281` | CI logs, `build-info.properties` |
+| Expected WAR SHA-256 | `sha256:...` | Artifact registry and checksum file |
+| Expected Context | `/orders`, version `00042` | Deployment manifest |
+| Backend inventory | `node-a`, `node-b`, `node-c` | Load balancer/Kubernetes/CMDB |
+| Runtime identity per backend | version, commit, build, instance | Protected version endpoint or startup log |
+| Public request proof | request ID, response, upstream | Ingress/proxy logs and client capture |
+| Acceptance | pass/fail with UTC timestamp | Release verification report |
 
-Tất cả node đang nhận **traffic intended for the release** cần trả về bản dự kiến, ngoại trừ các node còn nằm trong canary/blue-green rollout hoặc các Context cũ cố ý giữ để phục vụ session. Khi còn sự khác biệt, phải nêu rõ đó là trạng thái rollout được dự kiến hay lỗi.
+Every node receiving **traffic intended for the release** must report the expected build, excluding nodes intentionally held in canary/blue-green stages or older Contexts retained for active sessions. Document any discrepancy as either an expected rollout state or a defect.
 
-### Một bản ghi tối thiểu theo request
+### Minimal per-request verification record
 
 ~~~text
 utc_time=2026-11-28T06:12:31Z
@@ -426,68 +426,68 @@ context.version=00042
 result=PASS
 ~~~
 
-Không ghi credentials vào report. Các IP, request ID và instance ID trong production cũng là dữ liệu vận hành, cần giới hạn nơi chia sẻ phù hợp.
+Never record credentials in reports. Production IPs, request IDs, and instance IDs are also operational data; restrict where they are shared accordingly.
 
-## 11. Triển khai theo giai đoạn: đừng đánh đồng mixed-version với lỗi
+## 11. Staged rollouts: do not confuse mixed versions with errors
 
-Trong rolling update hoặc canary, có thể đồng thời tồn tại bản cũ và bản mới trong một khoảng thời gian. Đó có thể là trạng thái **đúng theo kế hoạch**, miễn hệ thống ghi rõ mức traffic và tiêu chí chuyển giai đoạn.
+During rolling updates or canarying, old and new versions coexist temporarily. That can be an **intended state**, provided the system documents traffic proportions and promotion criteria.
 
-Ví dụ kế hoạch:
+Example plan:
 
-1. Build WAR và lưu digest bất biến.
-2. Deploy lên node thử nghiệm hoặc canary.
-3. Gọi endpoint version trực tiếp vào canary, xác minh commit, build ID và context version.
-4. Chạy smoke test và kiểm tra log, error rate, latency.
-5. Đưa phần nhỏ traffic vào canary; xác minh request public được proxy chuyển đúng node.
-6. Mở rộng dần rollout, theo dõi từng node.
-7. Chỉ đánh dấu hoàn tất khi các backend dự kiến đã chạy đúng release và đáp ứng readiness.
+1. Build the WAR and record its immutable digest.
+2. Deploy to a test or canary node.
+3. Query the canary's version endpoint directly; confirm commit, build ID, and context version.
+4. Run smoke tests and inspect logs, error rates, and latency.
+5. Route a small slice of traffic to canary; confirm public requests reach the right node via proxy logs.
+6. Ramp rollout gradually while monitoring each node.
+7. Mark complete only when all target backends run the right release and pass readiness.
 
-Trong blue-green deployment, mục tiêu là chuyển route từ nhóm blue sang nhóm green. Vì vậy hai nhóm có thể cùng tồn tại; điều quan trọng là routing public đã chuyển sang nhóm nào. Kiểm tra một node green thành công không chứng minh ingress đã ngừng gửi traffic tới blue.
+In blue-green deployments, the goal is shifting routes from blue to green. Thus both groups can coexist; what matters is which group public routing currently targets. Testing a single green node does not prove ingress stopped sending traffic to blue.
 
-Trong parallel deployment của Tomcat, phiên bản cũ còn phục vụ session hiện hữu có thể là trạng thái chủ ý. Khi nghiệm thu, cần xác định điều kiện nào cho phép version cũ tồn tại và thời hạn dọn dẹp.
+In Tomcat parallel deployment, an older build continuing to serve existing sessions can be intentional. When signing off, specify the conditions under which old versions may remain and their cleanup timeline.
 
-## 12. Tình huống thực tế: deploy báo thành công nhưng 1/3 request vẫn là bản cũ
+## 12. Real-world scenario: deploy succeeded yet 1/3 of requests stay on old build
 
-Giả sử CI đã phát hành orders 2.8.0, deployer ghi thành công, nhưng 30% client vẫn nhìn thấy dữ liệu theo logic 2.7.9. Từng bước điều tra:
+Suppose CI released `orders 2.8.0`, the deployer reported success, yet 30% of clients still see `2.7.9` behavior. Step-by-step investigation:
 
-**Bước 1 — Ghi lại request public.** Gọi endpoint /orders/internal/version qua domain public với request ID và đối chiếu log ingress. Một số response cho build ci-4281; một số trả ci-4210.
+**Step 1 — Capture public requests.** Query `/orders/internal/version` over the public domain with request IDs and check ingress logs. Some responses report `ci-4281`; others report `ci-4210`.
 
-**Bước 2 — Kiểm tra các backend.** Gọi trực tiếp từng node:
+**Step 2 — Check individual backends.** Call each node directly:
 
-| Backend | Build ID | Kết quả |
+| Backend | Build ID | Result |
 |---|---|---|
-| node-a | ci-4281 | Đúng bản mới |
-| node-b | ci-4281 | Đúng bản mới |
-| node-c | ci-4210 | Còn bản cũ |
+| `node-a` | `ci-4281` | New build verified |
+| `node-b` | `ci-4281` | New build verified |
+| `node-c` | `ci-4210` | Still on old build |
 
-**Bước 3 — Đối chiếu load balancer.** Proxy vẫn xem node-c là healthy và chuyển request đến nó; health check chỉ kiểm tra cổng hoặc endpoint liveness nên không phát hiện build sai.
+**Step 3 — Check the load balancer.** The proxy still marks `node-c` healthy and sends traffic there; health checks only probe the port or a liveness endpoint, missing the stale build.
 
-**Bước 4 — Kiểm tra Tomcat trên node-c.** Xác định CATALINA_BASE của process, Host appBase, context descriptor và deployment log. Thấy pipeline chép WAR vào một thư mục khác với docBase mà Context thực tế sử dụng. Điều này giải thích vì sao bước copy file thành công nhưng ứng dụng không đổi.
+**Step 4 — Inspect Tomcat on `node-c`.** Check the process's `CATALINA_BASE`, Host `appBase`, context descriptors, and deployment logs. Discover the pipeline copied the WAR to a directory different from the `docBase` actually used by the Context. This explains why file copy succeeded without changing the running app.
 
-**Bước 5 — Khắc phục và xác minh.** Sửa deployment target trong pipeline, triển khai lại đúng đường dẫn, chờ Context start/readiness, xác minh checksum và endpoint version trên node-c. Sau đó kiểm tra lại proxy routing và request public.
+**Step 5 — Fix and verify.** Correct the deployment target in the pipeline, redeploy to the right path, wait for Context start/readiness, verify checksum and version endpoint on `node-c`, then recheck proxy routing and public requests.
 
-Nguyên nhân gốc ở đây là **đường dẫn deploy không khớp Context đang phục vụ**, không phải cache hay lỗi trình duyệt. Nếu ba node đều báo ci-4281 nhưng frontend vẫn cũ, hướng điều tra hợp lý chuyển sang CDN, browser cache, service worker và asset manifest.
+The root cause here is **deploy path mismatch against the active Context**, not caching or browser issues. Had all three nodes reported `ci-4281` while the UI remained stale, the investigation would rightly pivot to CDNs, browser caches, service workers, and asset manifests.
 
-## 13. Bảng triệu chứng và nguyên nhân cần loại trừ
+## 13. Symptom matrix and causes to rule out
 
-| Triệu chứng | Khả năng cần kiểm tra | Bằng chứng ưu tiên |
+| Symptom | Possibilities to check | Priority evidence |
 |---|---|---|
-| WAR mới nằm trên đĩa nhưng endpoint vẫn bản cũ | Sai CATALINA_BASE/appBase/docBase hoặc deploy chưa có hiệu lực | Process args, Host/Context config, deploy log, endpoint |
-| Chỉ một node trả bản cũ | Rollout thiếu node hoặc backend cũ còn trong pool | Gọi trực tiếp từng backend, upstream log |
-| Cùng URL nhưng user đăng nhập thấy bản cũ | Parallel deployment, session affinity hoặc sticky session | context.version, cookie/session, Manager list |
-| Browser cũ nhưng curl trả bản mới | Browser cache, service worker hoặc frontend asset | DevTools, cache response, asset hashes |
-| Curl public khác curl trực tiếp backend | CDN/proxy cache, rewrite, canary hoặc routing | Age/Via/X-Cache, proxy upstream, request ID |
-| Version endpoint mới nhưng một API còn behavior cũ | Feature flag/config ngoài, API khác service, dữ liệu chưa migrate | Trace theo request, config release, deployment inventory |
-| WAR hash khác build record | Copy nhầm artifact hoặc artifact bị thay đổi | SHA-256 tại CI, registry và node |
-| Context running nhưng request lỗi 404 | Sai Host/context path/mapping hoặc proxy rewrite | Host header, Context path, Manager/list, access log |
-| Tất cả node mới nhưng static bundle vẫn cũ | CDN cache, assets không content-hash, service worker | HTML reference, asset URL, cache headers |
-| Deploy reload nhiều lần không đổi | Context chạy từ WAR không được redeploy đúng cách hoặc dùng external docBase | Log reload/redeploy, docBase, release record |
+| New WAR sits on disk yet endpoint serves old build | Wrong `CATALINA_BASE`/`appBase`/`docBase` or deploy didn't take effect | Process args, Host/Context config, deploy logs, endpoint |
+| Only one node returns old build | Node missed in rollout or old backend still in pool | Call each backend directly, upstream logs |
+| Same URL yet logged-in users see old build | Parallel deployment, session affinity, or sticky sessions | `context.version`, cookies/sessions, Manager list |
+| Old in browser yet `curl` returns new build | Browser cache, service worker, or frontend assets | DevTools, cache headers, asset hashes |
+| Public `curl` differs from direct backend `curl` | CDN/proxy cache, rewrites, canary, or routing | `Age`/`Via`/`X-Cache`, proxy upstream, request ID |
+| Version endpoint is new yet one API shows old behavior | External feature flag/config, separate API service, unmigrated data | Request traces, config release, deployment inventory |
+| WAR hash differs from build record | Wrong artifact copied or artifact modified | SHA-256 in CI, registry, and on node |
+| Context running yet requests return 404 | Wrong Host/context path/mapping or proxy rewrite | `Host` header, Context path, `Manager/list`, access logs |
+| All nodes updated yet static bundle is stale | CDN cache, non-hashed assets, service worker | HTML references, asset URLs, cache headers |
+| Repeated deploy reloads change nothing | Context running from WAR not redeployed properly or external `docBase` | Reload/redeploy logs, `docBase`, release record |
 
-## 14. Thiết lập một phép kiểm tự động sau triển khai
+## 14. Setting up an automated post-deployment check
 
-Verification job nên chạy **sau khi deployment được hệ thống điều phối xác nhận** và trước khi mở rộng traffic. Một kiểm tra có ý nghĩa cần xác minh cả nội dung và nguồn, không chỉ HTTP 200.
+A verification job should run **after the orchestrator confirms deployment** and before expanding traffic. A meaningful check verifies both payload and origin, not just HTTP 200.
 
-Ví dụ Bash trong môi trường nội bộ, khi endpoint đã được phép truy cập:
+Internal Bash example where the endpoint is authorized:
 
 ~~~bash
 #!/usr/bin/env bash
@@ -513,54 +513,54 @@ fi
 echo "Verified expected build $expected_build"
 ~~~
 
-Đây là ví dụ cho một node; production cần lặp trên **danh sách backend thực tế** do control plane cung cấp, không dựa trên một danh sách IP hardcode đã cũ. Cũng nên xác minh commit SHA, instance ID, context version và một smoke test nghiệp vụ, đồng thời dùng retry có giới hạn để tránh kết luận fail trong lúc Context đang khởi động.
+This covers a single node; production should iterate over the **live backend inventory** supplied by the control plane rather than a stale hardcoded IP list. Also verify commit SHA, instance ID, context version, and a business smoke test, using bounded retries so checks do not falsely fail while a Context is still starting.
 
-Nên kiểm tra response theo dạng dữ liệu có schema rõ ràng (ví dụ JSON có trường bắt buộc) nếu dùng lâu dài. Khi dùng text, mỗi trường phải có tên duy nhất và được validate. Không được coi việc có chuỗi version ở bất kỳ vị trí nào trong HTML hoặc error page là bằng chứng thành công.
+For long-term reliability, parse responses against an explicit schema (such as JSON with required fields). When using plain text, enforce unique field names and strict validation. Never treat finding a version string anywhere inside HTML or an error page as proof of success.
 
-## 15. Những sai lầm thường gặp khi nghiệm thu
+## 15. Common verification pitfalls
 
-**Chỉ nhìn phiên bản Tomcat.** Số phiên bản Tomcat là phiên bản servlet container, không phải phiên bản WAR. Hai ứng dụng khác nhau có thể cùng chạy trên Tomcat 10.1.x.
+**Checking only the Tomcat version.** Tomcat's version is the servlet container version, not the WAR version. Unrelated applications can run together on Tomcat 10.1.x.
 
-**Chỉ xem tên WAR.** Tên file là quy ước deploy; build metadata và artifact digest mới hỗ trợ truy vết chính xác. Một file orders.war có thể được ghi đè nhiều lần.
+**Checking only the WAR filename.** Filenames are deployment conventions; build metadata and artifact digests provide exact traceability. One `orders.war` file can be overwritten repeatedly.
 
-**Chỉ nhìn CI xanh.** Deploy thành công không đồng nghĩa đúng Host/Context và không đảm bảo mọi backend đã phục vụ bản mới.
+**Trusting green CI alone.** A successful deploy step does not guarantee the right Host/Context or that every backend serves the new build.
 
-**Chỉ kiểm tra một node.** Load balancer có thể gửi request đến nhiều instance; yêu cầu toàn cụm cần bằng chứng cho từng node.
+**Checking only one node.** Load balancers spread requests across multiple instances; cluster-wide verification requires evidence from each node.
 
-**Bỏ qua session cũ.** Parallel deployment chủ động giữ Context version cũ cho session cũ; test không có cookie và test có cookie có thể cho kết quả khác nhau.
+**Ignoring old sessions.** Parallel deployment deliberately keeps older Context versions for existing sessions; cookie-free tests and cookie-bearing tests can return different versions.
 
-**Dùng cache-busting như bằng chứng duy nhất.** Thay query parameter không xác minh được đúng backend và không khắc phục mọi cache/service worker.
+**Using cache-busting as sole proof.** Appending random query parameters neither proves which backend responded nor bypasses every cache or service worker.
 
-**Suy rằng HTTP 200 đồng nghĩa đúng release.** Một trang lỗi HTML do proxy cấu hình sai hoặc một response từ node cũ cũng có thể trả 200.
+**Equating HTTP 200 with the right release.** A misconfigured proxy HTML error page or an old node's response can also return 200.
 
-**Đặt build version bằng giá trị environment tùy ý.** Nếu endpoint chỉ đọc biến VERSION do deployer nhập, giá trị đó có thể mới trong khi code vẫn cũ. Ưu tiên metadata đóng gói vào artifact, rồi dùng thuộc tính runtime riêng để nhận diện node và deployment.
+**Setting build version from arbitrary environment variables.** If the endpoint reads a `VERSION` env var supplied by the deployer, that string can look new while the code remains old. Prefer metadata packaged inside the artifact, paired with runtime properties solely for node and deployment identity.
 
-**Trộn version code với feature flags.** Người dùng có thể thấy hành vi khác giữa hai node chạy cùng commit do cấu hình hoặc cờ tính năng không đồng nhất. Cần bổ sung kiểm chứng cấu hình ở kênh nội bộ nếu tính năng phụ thuộc môi trường.
+**Conflating code versions with feature flags.** Users can observe differing behavior across two nodes running the exact same commit due to divergent configs or feature flags. Add internal config verification when features depend on environment settings.
 
-## 16. Checklist nghiệm thu release
+## 16. Release acceptance checklist
 
-1. Xác định expected app version, commit SHA đầy đủ, build ID và SHA-256 của WAR cuối cùng.
-2. Xác nhận artifact được build từ đúng commit và metadata được nhúng vào đúng WAR.
-3. Đối chiếu digest artifact trong registry với file được chuyển tới môi trường triển khai.
-4. Xác định đúng JVM, CATALINA_BASE, Host, Context path và docBase của từng instance.
-5. Đọc deployment log; xác minh Context đã start và readiness có ý nghĩa với ứng dụng.
-6. Gọi endpoint version được bảo vệ trên từng backend; so sánh commit, build, instance, context version.
-7. Gọi qua đường public; đối chiếu request ID với upstream để biết node trả response.
-8. Nếu có parallel deployment, kiểm tra session cũ, Context version và chính sách dọn bản cũ.
-9. Nếu là ứng dụng web frontend, kiểm tra HTML, asset hashes, CDN, browser cache và service worker.
-10. Chạy smoke test đại diện, kiểm tra status, response body, latency và error rate.
-11. Ghi bản nghiệm thu với timestamp UTC, backend inventory và các ngoại lệ được phép trong canary/rolling update.
-12. Chỉ hoàn tất release hoặc tăng traffic khi các tiêu chí phiên bản và sức khỏe hệ thống đã đạt.
+1. Record expected app version, full commit SHA, build ID, and SHA-256 of the final WAR.
+2. Confirm the artifact was built from the right commit and metadata was embedded in the WAR.
+3. Match the registry artifact digest against the file delivered to the target environment.
+4. Identify the exact JVM, `CATALINA_BASE`, Host, Context path, and `docBase` of every instance.
+5. Read deployment logs; confirm the Context started and readiness reflects application health.
+6. Call the protected version endpoint on each backend; compare commit, build, instance, and context version.
+7. Call via the public path; correlate request IDs with upstreams to confirm which node served the response.
+8. If parallel deployment is active, inspect old sessions, Context versions, and cleanup policies.
+9. For frontend web apps, verify HTML, asset hashes, CDNs, browser caches, and service workers.
+10. Run representative smoke tests checking status, response bodies, latency, and error rates.
+11. Record the acceptance report with UTC timestamps, backend inventory, and approved canary/rolling exceptions.
+12. Finalize the release or ramp traffic only after version and health criteria pass.
 
-## 17. Tài liệu tham khảo chính thức
+## 17. Official references
 
 - Apache Tomcat, The Context Container: https://tomcat.apache.org/tomcat-10.1-doc/config/context.html
 - Apache Tomcat, Manager App How-To: https://tomcat.apache.org/tomcat-10.1-doc/manager-howto.html
 - Apache Tomcat, Web Application Deployment: https://tomcat.apache.org/tomcat-10.1-doc/deployer-howto.html
 - Apache Tomcat, Automatic Deployment: https://tomcat.apache.org/tomcat-10.1-doc/config/automatic-deployment.html
 
-Các tài liệu Tomcat trên mô tả quy tắc context path, context version, parallel deployment, Manager và cơ chế deploy/redeploy. Khi vận hành bản Tomcat 9, 10.1 hoặc 11 cụ thể, cần đối chiếu tài liệu **đúng nhánh và bản vá đang sử dụng** trước khi áp dụng một thuộc tính cấu hình.
+These Tomcat documents describe context path rules, context versions, parallel deployment, Manager, and deploy/redeploy mechanics. When operating a specific Tomcat 9, 10.1, or 11 release, always check documentation for **the exact branch and patch in use** before applying configuration attributes.
 
-## Kết luận
+## Conclusion
 
-Kiểm chứng phiên bản thực sự được phục vụ là bài toán nối bốn lớp: **build artifact → deployment của Tomcat → backend được chọn → response cuối cùng**. Release record và SHA-256 xác định WAR kỳ vọng; metadata được nhúng trong WAR xác nhận code đang chạy; Context version và Manager giúp hiểu cơ chế deployment; request ID cùng log proxy giúp biết backend nào đã phục vụ client; cache và frontend asset cần được kiểm tra riêng. Một lần deploy chỉ nên được nghiệm thu khi các bằng chứng này nhất quán với trạng thái rollout mong muốn.
+Verifying which application version is actually served connects four layers: **build artifact → Tomcat deployment → selected backend → final response**. Release records and SHA-256 establish the expected WAR; metadata packaged in the WAR proves the running code; Context versions and Manager clarify deployment mechanics; request IDs and proxy logs identify which backend served the client; and caches and frontend assets must be verified separately. A deployment should be accepted only when all of these pieces of evidence align with the intended rollout state.

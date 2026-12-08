@@ -1,123 +1,123 @@
-# Bài tập tổng hợp từ yêu cầu sử dụng đến cài đặt và chứng minh bất biến
+# Capstone Exercise: From Usage Requirements to Implementation and Invariant Proofs
 
-Một bài toán cấu trúc dữ liệu thực tế hiếm khi bắt đầu bằng câu hỏi “dùng cây hay bảng băm?”. Nó thường bắt đầu bằng một yêu cầu sử dụng: cần tra cứu nhanh, giữ thứ tự gần đây nhất, giới hạn bộ nhớ, hỗ trợ cập nhật, hoặc trả lời truy vấn trong một giới hạn thời gian. Công việc của người thiết kế là chuyển yêu cầu đó thành các thao tác và ràng buộc có thể kiểm tra, chọn cấu trúc phù hợp, xác định cách biểu diễn, viết các bất biến rồi chứng minh rằng từng thao tác giữ được chúng.
+A real data-structure problem rarely starts with "should I use a tree or a hash table?". It usually starts with usage requirements: fast lookup, retaining most-recent order, bounded memory, supporting updates, or answering queries within a time budget. The designer's job is translating those requirements into testable operations and constraints, selecting suitable structures, designing a representation, writing invariants, and proving each operation preserves them.
 
-Bài này kết nối toàn bộ quy trình đó. Ta sẽ phân tích yêu cầu, lập hợp đồng API, chọn cấu trúc dữ liệu, thiết kế representation, nêu invariant, cài đặt một LRU cache, lập luận tính đúng đắn và độ phức tạp, sau đó kiểm thử bằng mô hình tham chiếu. Các bài tập cuối bài yêu cầu áp dụng cùng quy trình cho scheduler, đồ thị, chỉ mục và các hệ thống nhỏ khác.
+This lesson ties the entire workflow together. We analyze requirements, draft an API contract, select structures, design a representation, state invariants, implement an LRU cache, reason about correctness and complexity, and test against a reference model. End-of-lesson exercises ask you to apply the exact same workflow to schedulers, graphs, indices, and other small systems.
 
-Bài thuộc chương **Kiểm chứng và thực hành** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; đồng thời học bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Bài này tập trung vào **bài tập tổng hợp từ yêu cầu sử dụng đến cài đặt và chứng minh bất biến**, giúp nối quyết định thiết kế với tính đúng đắn có thể giải thích và kiểm tra.
+This lesson belongs to the **Verification and Practice** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds foundations across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, along with invariants, operations, and time/memory complexity for selecting suitable structures. This lesson focuses on a **capstone exercise from usage requirements to implementation and invariant proofs**, linking design choices to explainable, testable correctness.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Chuyển mô tả sản phẩm thành thao tác, giới hạn và hợp đồng API.
-2. Phân biệt yêu cầu chức năng, phi chức năng và invariant.
-3. Chọn cấu trúc dữ liệu theo thao tác nóng, quy mô và thứ tự cần duy trì.
-4. Thiết kế representation kết hợp nhiều cấu trúc khi một cấu trúc đơn lẻ không đủ.
-5. Viết invariant cho trạng thái và các liên kết nội bộ.
-6. Dùng lập luận trước/sau thao tác để chứng minh invariant được bảo toàn.
-7. Phân tích thời gian và bộ nhớ theo từng thao tác.
-8. Cài đặt một LRU cache bằng hash map và doubly linked list.
-9. Đối chiếu implementation với mô hình tham chiếu đơn giản.
-10. Thiết kế test cho trường hợp biên, chuỗi thao tác và lỗi.
-11. Nhận diện trade-off giữa đơn giản, hiệu năng, bộ nhớ và khả năng mở rộng.
-12. Áp dụng quy trình vào scheduler, graph index và các bài toán tổng hợp.
+1. Translate product descriptions into operations, bounds, and API contracts.
+2. Distinguish functional requirements, non-functional requirements, and invariants.
+3. Select data structures based on hot operations, scale, and ordering requirements.
+4. Design representations combining multiple structures when one alone is insufficient.
+5. Write invariants covering state and internal links.
+6. Use pre/post-operation reasoning to prove invariants are preserved.
+7. Analyze time and memory per operation.
+8. Implement an LRU cache using a hash map and doubly linked list.
+9. Perform differential testing against a simple reference model.
+10. Design tests for edge cases, operation sequences, and failures.
+11. Recognize trade-offs among simplicity, performance, memory, and extensibility.
+12. Apply the workflow to schedulers, graph indices, and integrated problems.
 
-## 2. Quy trình giải một bài toán cấu trúc dữ liệu
+## 2. Workflow for Solving a Data Structure Problem
 
-Một quy trình hữu ích gồm tám bước:
+A practical eight-step workflow:
 
 ```text
-Yêu cầu sử dụng
+Usage requirements
       |
       v
-Thao tác + ràng buộc + hợp đồng
+Operations + constraints + contract
       |
       v
-Chọn ADT / cấu trúc
+Choose ADT / structures
       |
       v
-Thiết kế representation
+Design representation
       |
       v
-Viết invariant
+Write invariants
       |
       v
-Cài đặt thao tác
+Implement operations
       |
       v
-Chứng minh + phân tích chi phí
+Proof + complexity analysis
       |
       v
-Kiểm thử + đo workload + điều chỉnh
+Testing + workload benchmarking + tuning
 ```
 
-Không nên nhảy thẳng từ mô tả sang code. Nếu chưa xác định thao tác nào cần nhanh, cấu trúc được chọn có thể tối ưu sai thứ. Nếu chưa nêu invariant, code có thể chạy đúng ở ví dụ đơn giản nhưng hỏng sau chuỗi update/delete/resize.
+Never jump straight from description to code. Without identifying which operations need speed, the chosen structure may optimize the wrong metric. Without stating invariants, code may pass simple examples yet break after updates, deletions, or resizes.
 
-## 3. Bước 1 — Chuyển yêu cầu thành thao tác
+## 3. Step 1 — Turn Requirements into Operations
 
-Đọc mô tả và liệt kê động từ mà hệ thống cần thực hiện. Ví dụ yêu cầu:
+Read the description and extract verbs the system must support. Example requirement:
 
-> Xây dựng cache giữ tối đa C mục. Khi cache đầy, mục ít được truy cập gần đây nhất bị loại. Tra cứu một mục phải nhanh.
+> Build a cache holding at most C items. When full, evict the least recently accessed item. Lookups must be fast.
 
-Ta chuyển thành các thao tác:
+Translate into operations:
 
-| Thao tác | Ý nghĩa |
+| Operation | Meaning |
 |---|---|
-| get(key) | Trả giá trị nếu có; mục vừa truy cập trở thành gần đây nhất |
-| put(key, value) | Thêm hoặc cập nhật; mục được ghi trở thành gần đây nhất |
-| evict | Khi vượt capacity, loại mục ít được dùng gần đây nhất |
-| size() | Trả số mục hiện tại |
+| `get(key)` | Return value if present; accessed item becomes most recent |
+| `put(key, value)` | Insert or update; written item becomes most recent |
+| `evict` | When exceeding capacity, remove the least recently used item |
+| `size()` | Return current item count |
 
-Từ “gần đây nhất” là một yêu cầu về thứ tự. Từ “tra cứu nhanh” gợi ý lookup trung bình O(1). Từ “tối đa C mục” tạo invariant về capacity.
+"Recently" signals an ordering requirement. "Fast lookup" suggests O(1) average lookup. "At most C items" establishes a capacity invariant.
 
-## 4. Bước 2 — Ghi rõ ràng buộc và giả định
+## 4. Step 2 — Document Constraints and Assumptions
 
-Yêu cầu ban đầu thường thiếu chi tiết. Hãy liệt kê các câu hỏi cần chốt:
+Initial requirements often omit details. List clarifying questions:
 
-- Capacity có thể bằng 0 không? Có cho phép capacity âm không?
-- Key có duy nhất không?
-- Put một key đã tồn tại sẽ thay value và cập nhật recency hay tạo bản ghi mới?
-- Get một key không tồn tại trả gì?
-- Value có thể là None/null không?
-- Capacity có thể thay đổi sau khi tạo cache không?
-- Cache có cần thread-safe không?
-- Recency được tính theo thao tác get thành công, put hay cả get thất bại?
-- Khi nhiều thao tác xảy ra đồng thời, thứ tự nào được xem là hợp lệ?
+- Can capacity be 0? Is negative capacity disallowed?
+- Are keys unique?
+- Does `put` on an existing key replace the value and refresh recency, or create a new record?
+- What does `get` return on a missing key?
+- Can values be `None`/`null`?
+- Can capacity change after cache creation?
+- Must the cache be thread-safe?
+- Does recency update on successful `get`, `put`, or failed `get` as well?
+- When operations arrive concurrently, what ordering is considered valid?
 
-Trong bài thực hành, ta chọn contract:
+For this exercise, we choose this contract:
 
-1. Capacity là số nguyên không âm và cố định sau khi khởi tạo.
-2. Key là duy nhất; put key cũ sẽ ghi đè value.
-3. Get thành công và put đều đưa key lên đầu danh sách recency.
-4. Get thất bại không làm thay đổi trạng thái.
-5. Nếu capacity bằng 0, put không lưu mục nào.
-6. Cache không thread-safe; đồng bộ đa luồng là một phần mở rộng riêng.
-7. Get trả cặp (found, value) để phân biệt key thiếu với key có value None.
+1. Capacity is a non-negative integer fixed at initialization.
+2. Keys are unique; `put` on an existing key overwrites its value.
+3. Both successful `get` and `put` move the key to the front of the recency list.
+4. Failed `get` leaves state unchanged.
+5. If capacity is 0, `put` stores nothing.
+6. The cache is not thread-safe; multi-threaded synchronization is a separate extension.
+7. `get` returns `(found, value)` to distinguish missing keys from `None` values.
 
-Viết contract tránh việc test và implementation hiểu khác nhau.
+Writing the contract prevents tests and implementation from assuming different behaviors.
 
-## 5. Bước 3 — Xác định workload và mục tiêu chi phí
+## 5. Step 3 — Identify Workload and Cost Targets
 
-Không phải mọi thao tác đều quan trọng như nhau. Với LRU cache, mục tiêu thường là:
+Not every operation carries equal weight. For an LRU cache, typical targets are:
 
-| Thao tác | Mục tiêu |
+| Operation | Target |
 |---|---|
-| get | O(1) trung bình |
-| put/update | O(1) trung bình |
-| evict một mục | O(1) |
-| size | O(1) |
-| Bộ nhớ | O(C) |
+| `get` | O(1) average |
+| `put`/`update` | O(1) average |
+| evict one item | O(1) |
+| `size` | O(1) |
+| Memory | O(C) |
 
-Nếu dùng một list thông thường, tìm key hoặc xóa mục ở giữa tốn O(C). Nếu dùng hash map để tra cứu nhưng không có cấu trúc thứ tự, tìm mục cũ nhất cũng tốn O(C). Vì vậy cần kết hợp hai cấu trúc.
+A plain list makes key lookup or middle deletion O(C). A hash map without an ordering structure makes finding the oldest item O(C). Therefore, combine two structures.
 
-## 6. Bước 4 — Chọn ADT và cấu trúc biểu diễn
+## 6. Step 4 — Choose ADT and Representation
 
-Một hash map cung cấp liên kết key → node để tra cứu nhanh. Một doubly linked list giữ thứ tự recency:
+A hash map supplies `key → node` links for fast lookup. A doubly linked list maintains recency order:
 
-- Đầu danh sách: mục vừa được truy cập/ghi gần đây nhất (MRU).
-- Cuối danh sách: mục ít được dùng gần đây nhất (LRU).
-- Mỗi node có prev và next nên có thể gỡ khỏi danh sách trong O(1).
+- Front of list: most recently used/written item (MRU).
+- Back of list: least recently used item (LRU).
+- Each node holds `prev` and `next`, allowing O(1) removal from anywhere in the list.
 
 Representation:
 
@@ -132,60 +132,60 @@ MRU <-> node B <-> node A <-> node C <-> LRU
 
 get(B):
 MRU <-> node B <-> node A <-> node C <-> LRU
-  (B vẫn ở đầu)
+  (B stays at front)
 
 get(C):
 MRU <-> node C <-> node B <-> node A <-> LRU
 ```
 
-Hai cấu trúc lưu hai góc nhìn của cùng tập mục. Hash map hỗ trợ tìm node; linked list hỗ trợ cập nhật thứ tự và loại LRU.
+Both structures hold two views of the same item set. The hash map locates nodes; the linked list maintains order and evicts the LRU item.
 
-## 7. Bước 5 — Viết invariant trước khi cài đặt
+## 7. Step 5 — Write Invariants Before Implementing
 
-Invariant là mệnh đề phải đúng ở mọi trạng thái quan sát được của cấu trúc. Với LRU cache, ta cần:
+An invariant is a statement that must hold in every observable state. For the LRU cache:
 
-1. Số node dữ liệu trong list bằng số entry trong map.
-2. Mọi key trong map trỏ tới đúng một node trong list.
-3. Mọi node dữ liệu trong list có đúng một entry tương ứng trong map.
-4. Liên kết hai chiều nhất quán: nếu x.next=y thì y.prev=x; nếu x.prev=y thì y.next=x.
-5. Sentinel head/tail luôn tồn tại; head.next và tail.prev trỏ tới biên hợp lệ.
-6. Danh sách không có chu trình ngoài chu trình sentinel có chủ đích.
-7. Số entry không vượt capacity.
-8. Thứ tự list từ đầu tới cuối là MRU → LRU.
+1. Number of data nodes in the list equals number of entries in the map.
+2. Every key in the map points to exactly one node in the list.
+3. Every data node in the list has exactly one matching entry in the map.
+4. Bidirectional links are consistent: if `x.next = y`, then `y.prev = x`; if `x.prev = y`, then `y.next = x`.
+5. Sentinel `head`/`tail` always exist; `head.next` and `tail.prev` point to valid boundaries.
+6. The list contains no cycles aside from deliberate sentinel structure.
+7. Entry count never exceeds `capacity`.
+8. List order from front to back is MRU → LRU.
 
-Invariant 1–3 bảo đảm map và list biểu diễn cùng tập key. Invariant 4–6 bảo đảm cấu trúc liên kết không hỏng. Invariant 7 giữ giới hạn dung lượng. Invariant 8 định nghĩa chính sách eviction.
+Invariants 1–3 ensure map and list represent the exact same key set. Invariants 4–6 ensure link integrity. Invariant 7 enforces capacity limits. Invariant 8 defines eviction policy.
 
-## 8. Vì sao dùng sentinel node?
+## 8. Why Use Sentinel Nodes?
 
-Nếu dùng null để biểu diễn đầu/cuối, insert/delete phải có nhiều nhánh cho:
+Representing ends with `null` forces extra branches in insert/delete for:
 
-- Danh sách rỗng.
-- Chèn node đầu.
-- Chèn node cuối.
-- Xóa node duy nhất.
-- Xóa node ở giữa.
+- Empty list.
+- Inserting at head.
+- Inserting at tail.
+- Removing the sole node.
+- Removing a middle node.
 
-Sentinel head và tail là hai node giả không chứa entry người dùng. Khi đó mọi node dữ liệu đều nằm giữa hai sentinel:
+Sentinel `head` and `tail` are dummy nodes holding no user entries. All data nodes sit strictly between both sentinels:
 
 ```text
 head <-> first <-> ... <-> last <-> tail
 ```
 
-Danh sách rỗng có:
+An empty list has:
 
 ```text
 head.next = tail
 tail.prev = head
 ```
 
-Các thao tác chèn/gỡ node dùng cùng một quy tắc liên kết, giảm số trường hợp biên.
+Inserting and unlinking nodes share the exact same pointer-update rule, cutting down edge-case branches.
 
-## 9. Bước 6 — Cài đặt các primitive của linked list
+## 9. Step 6 — Implement Linked List Primitives
 
-Trước khi viết get/put, tách hai thao tác nội bộ:
+Before writing `get`/`put`, extract two internal operations:
 
-- unlink(node): gỡ node khỏi vị trí hiện tại.
-- insert_after_head(node): đưa node thành MRU.
+- `unlink(node)`: detach a node from its current position.
+- `insert_after_head(node)`: place a node at the MRU position.
 
 Pseudocode:
 
@@ -201,11 +201,11 @@ INSERT_AFTER_HEAD(x):
     head.next = x
 ```
 
-Mỗi primitive chỉ cập nhật số lượng con trỏ cố định, nên O(1). Node phải đang thuộc list trước khi unlink; node mới phải chưa thuộc list trước khi insert.
+Each primitive updates a fixed number of pointers, hence O(1). `x` must already belong to the list before `unlink`; a new node must not belong to the list before `insert`.
 
-## 10. Cài đặt LRU cache bằng Python
+## 10. Implementing the LRU Cache in Python
 
-Code dưới đây dùng sentinel node và hash map. Các method nội bộ không gọi lại public API để tránh lặp thao tác cập nhật recency.
+The code below uses sentinel nodes and a hash map. Internal methods never re-invoke public APIs, avoiding redundant recency updates.
 
 ```python
 class _Node:
@@ -318,33 +318,33 @@ class LRUCache:
         return True
 ```
 
-Get trả (False, None) nếu không có key và (True, value) nếu có. Nhờ đó value None vẫn là giá trị hợp lệ. Hàm keys_mru_to_lru là hàm quan sát phục vụ debug/test; không phải thao tác bắt buộc của API sản phẩm.
+`get` returns `(False, None)` on miss and `(True, value)` on hit, keeping `None` as a valid value. `keys_mru_to_lru` is an observation helper for debugging/testing, not a required production API method.
 
-## 11. Chứng minh primitive unlink giữ invariant liên kết
+## 11. Proving `unlink` Preserves Link Invariants
 
-Giả sử trước khi gọi unlink(x), x đang nằm giữa hai node p và q:
+Suppose prior to `unlink(x)`, `x` sits between two nodes `p` and `q`:
 
 \[
 p.next=x,\quad x.prev=p,\quad x.next=q,\quad q.prev=x.
 \]
 
-Primitive thực hiện:
+The primitive executes:
 
 \[
 p.next\leftarrow q,\qquad q.prev\leftarrow p.
 \]
 
-Sau cập nhật, hai node còn lại nối trực tiếp với nhau:
+After the update, the two neighboring nodes connect directly:
 
 \[
 p.next=q,\qquad q.prev=p.
 \]
 
-Do đó, invariant hai chiều được giữ cho phần danh sách còn lại. x được tách ra bằng cách đặt prev/next thành None. Điều kiện tiền đề quan trọng là x đang thuộc list và p/q còn hợp lệ.
+Thus bidirectional invariants hold across the remaining list. `x` is isolated by setting `prev`/`next` to `None`. The crucial precondition is that `x` is currently in the list and `p`/`q` are valid.
 
-## 12. Chứng minh insert_after_head giữ invariant liên kết
+## 12. Proving `insert_after_head` Preserves Link Invariants
 
-Gọi f là node đầu tiên hiện tại, tức head.next=f. Khi chèn x:
+Let `f` be the current first node, i.e., `head.next = f`. When inserting `x`:
 
 \[
 x.prev=head,\quad x.next=f,
@@ -354,75 +354,75 @@ x.prev=head,\quad x.next=f,
 f.prev=x,\quad head.next=x.
 \]
 
-Sau thao tác:
+After the operation:
 
-- head.next trỏ x và x.prev trỏ head.
-- x.next trỏ f và f.prev trỏ x.
-- Các liên kết phía sau f không đổi.
+- `head.next` points to `x` and `x.prev` points to `head`.
+- `x.next` points to `f` and `f.prev` points to `x`.
+- Links beyond `f` stay unchanged.
 
-Vì vậy invariant liên kết hai chiều vẫn đúng. Nếu list rỗng thì f chính là tail; cùng công thức vẫn hoạt động mà không cần nhánh đặc biệt.
+Thus bidirectional link invariants hold. If the list is empty, `f` is `tail`; the exact same formula works without a special branch.
 
-## 13. Chứng minh get giữ invariant và cập nhật recency
+## 13. Proving `get` Preserves Invariants and Updates Recency
 
-Xét hai trường hợp:
+Consider two cases:
 
-**Không tìm thấy key.** Map không thay đổi, list không thay đổi. Mọi invariant được giữ nguyên.
+**Key missing.** Map is unchanged, list is unchanged. All invariants remain preserved.
 
-**Tìm thấy node x.** Map đã trỏ tới x. Ta unlink x rồi insert_after_head(x). Node x vẫn tồn tại duy nhất, không tạo hoặc xóa entry map. Tập node không đổi, số node không đổi và map vẫn trỏ đúng node. Các liên kết được hai primitive duy trì. x trở thành node đầu, nên recency được cập nhật đúng.
+**Node `x` found.** The map already points to `x`. We call `unlink(x)` then `insert_after_head(x)`. `x` remains unique, with no map entry added or removed. The node set stays identical, node count stays identical, and the map still points to `x`. Links are maintained by both primitives. `x` becomes the first node, so recency updates accurately.
 
-Do đó get giữ các invariant và có hiệu ứng đưa key được truy cập thành MRU.
+Hence `get` preserves all invariants and moves the accessed key to MRU.
 
-## 14. Chứng minh put giữ invariant
+## 14. Proving `put` Preserves Invariants
 
-Có ba trường hợp:
+Three cases exist:
 
-**Capacity bằng 0.** Put trả về mà không thay đổi map/list. Số entry vẫn bằng 0 và không vượt capacity.
+**Capacity is 0.** `put` returns without altering map or list. Entry count remains 0 and does not exceed capacity.
 
-**Key đã tồn tại.** Node cũ được tìm qua map. Cập nhật value không đổi tập node; đưa node lên đầu bằng hai primitive. Map vẫn trỏ tới node đó, do đó invariant được giữ.
+**Key already exists.** The existing node is fetched from the map. Updating `value` leaves the node set unchanged; moving it to the front uses both primitives. The map still points to that node, preserving invariants.
 
-**Key mới.** Tạo node, thêm map entry và chèn node vào đầu list. Hai biểu diễn cùng thêm một key. Nếu số entry vượt capacity, lấy tail.prev (node LRU), unlink node đó và xóa đúng key khỏi map. Sau eviction, map và list cùng mất một node; số entry trở lại capacity.
+**New key.** Create node, add map entry, insert node at front of list. Both views add the same key. If entry count exceeds capacity, fetch `tail.prev` (the LRU node), unlink it, and delete its exact key from the map. After eviction, map and list both lose one node, returning entry count to `capacity`.
 
-Vì mọi nhánh đều giữ các quan hệ map/list, capacity và recency, put bảo toàn invariant.
+Since every branch maintains map/list correspondence, capacity, and recency, `put` preserves invariants.
 
-## 15. Tính đúng đắn của eviction
+## 15. Correctness of Eviction
 
-Invariant 8 quy định list đi từ MRU tới LRU. Do đó node ngay trước tail luôn là node LRU:
+Invariant 8 states the list runs from MRU to LRU. Hence the node immediately before `tail` is always the LRU node:
 
 \[
 LRU=tail.prev.
 \]
 
-Khi cache vượt capacity, xóa tail.prev loại đúng mục ít được sử dụng gần đây nhất. Nếu list rỗng thì không thể có overflow vì capacity không âm và node vừa chèn chỉ xảy ra khi capacity lớn hơn 0.
+When the cache exceeds capacity, removing `tail.prev` evicts the exact least recently used item. If the list were empty, overflow could not occur since capacity is non-negative and inserting a node only happens when `capacity > 0`.
 
-Điểm mấu chốt là mọi get thành công và put đều chuyển node lên đầu. Vì thế thứ tự trong list phản ánh thứ tự truy cập được contract định nghĩa.
+The crux is that every successful `get` and `put` moves the node to the front. Therefore list order matches the contract's access order.
 
-## 16. Phân tích độ phức tạp LRU
+## 16. Complexity Analysis of LRU
 
-Gọi C là capacity và n là số mục hiện có, với n≤C:
+Let `C` be capacity and `n` be current item count, with `n ≤ C`:
 
-| Thao tác | Thành phần chi phí | Độ phức tạp |
+| Operation | Cost Component | Complexity |
 |---|---|---|
-| Map lookup | Hash table trung bình | O(1) trung bình |
-| unlink(node) | Cập nhật số con trỏ cố định | O(1) |
-| insert_after_head(node) | Cập nhật số con trỏ cố định | O(1) |
-| get | Lookup + move-to-front | O(1) trung bình |
-| put key cũ | Lookup + update + move | O(1) trung bình |
-| put key mới | Lookup + insert + có thể evict | O(1) trung bình |
-| size | Đọc số entry map | O(1) |
-| keys_mru_to_lru | Duyệt toàn list | O(n) |
+| Map lookup | Hash table average | O(1) average |
+| `unlink(node)` | Fixed pointer updates | O(1) |
+| `insert_after_head(node)` | Fixed pointer updates | O(1) |
+| `get` | Lookup + move-to-front | O(1) average |
+| `put` existing key | Lookup + update + move | O(1) average |
+| `put` new key | Lookup + insert + possible evict | O(1) average |
+| `size` | Read map entry count | O(1) |
+| `keys_mru_to_lru` | Full list traversal | O(n) |
 
-Bộ nhớ là O(C): mỗi key có một map entry và một node list; hai sentinel dùng O(1) bộ nhớ. Độ phức tạp hash map là trung bình; trường hợp hash collision cực đoan có thể làm lookup chậm hơn.
+Space is O(C): each key has one map entry and one list node; two sentinels take O(1) space. Hash map complexity is average-case; extreme hash collisions can slow lookups.
 
-## 17. Mô hình tham chiếu cho LRU
+## 17. Reference Model for LRU
 
-Python OrderedDict có thể làm oracle độc lập:
+Python's `OrderedDict` serves as an independent oracle:
 
-- Đầu hoặc cuối được chọn làm MRU theo một quy ước cố định.
-- Get thành công di chuyển key tới đầu MRU.
-- Put key cũ cập nhật value và di chuyển key.
-- Put key mới thêm key rồi loại key LRU nếu vượt capacity.
+- Pick one end as MRU under a fixed convention.
+- Successful `get` moves the key to the MRU end.
+- `put` existing key updates value and moves the key.
+- `put` new key inserts it, then evicts the LRU key if over capacity.
 
-Trong ví dụ, ta dùng thứ tự từ LRU tới MRU trong OrderedDict:
+In this example, `OrderedDict` runs from LRU to MRU:
 
 ```python
 from collections import OrderedDict
@@ -453,11 +453,11 @@ class LRUModel:
         return list(reversed(self.items.keys()))
 ```
 
-Oracle có thể dùng cấu trúc thư viện khác với linked list thủ công. Mục tiêu là so hành vi, không yêu cầu hai bên có cùng representation.
+An oracle can use a standard library structure distinct from a manual linked list. The goal is comparing behavior, without requiring identical internal representations.
 
-## 18. Differential test cho LRU
+## 18. Differential Tests for LRU
 
-Chạy cùng trace trên implementation và model. Sau mỗi thao tác, so kết quả, thứ tự MRU/LRU, size và invariant:
+Run the same trace on implementation and model. After each step, compare results, MRU/LRU order, size, and invariants:
 
 ```python
 def run_lru_trace(capacity, trace):
@@ -484,7 +484,7 @@ trace = [
     ("put", ("A", 1)),
     ("put", ("B", 2)),
     ("get", ("A",)),
-    ("put", ("C", 3)),  # B bị loại vì LRU
+    ("put", ("C", 3)),  # B evicted as LRU
     ("get", ("B",)),
     ("put", ("A", 10)),
     ("get", ("A",)),
@@ -493,11 +493,11 @@ trace = [
 run_lru_trace(capacity=2, trace=trace)
 ```
 
-Một test tốt không chỉ kiểm tra value của get mà còn kiểm tra thứ tự recency và invariant sau mỗi bước. Nếu eviction sai nhưng chưa lookup key bị loại, chỉ so return value có thể không phát hiện lỗi.
+Good tests check not only `get` return values, but also recency order and invariants after every step. If the wrong item is evicted and never looked up afterward, checking return values alone misses the bug.
 
-## 19. Sinh trace ngẫu nhiên có seed
+## 19. Generating Seeded Random Traces
 
-Sau trace thủ công, có thể sinh chuỗi dài hơn:
+After manual traces, generate longer sequences:
 
 ```python
 import random
@@ -524,45 +524,45 @@ random_trace = make_lru_trace(
 run_lru_trace(capacity=5, trace=random_trace)
 ```
 
-Khi test thất bại, ghi lại seed và trace. Dùng seed cố định giúp tái tạo lỗi. Có thể chạy nhiều seed trong CI, nhưng khi phát hiện lỗi phải chuyển trace thu nhỏ thành regression test cố định.
+On failure, record the seed and trace. Fixed seeds ensure reproducibility. Run multiple seeds in CI, and convert any discovered bug into a permanent minimal regression test.
 
-## 20. Các trường hợp biên của LRU
+## 20. LRU Edge Cases
 
-| Trường hợp | Điều cần xác minh |
+| Case | What to Verify |
 |---|---|
-| Capacity 0 | Put không lưu; get luôn miss |
-| Capacity 1 | Put key mới loại key cũ |
-| Get key thiếu | Không đổi thứ tự |
-| Get key đang LRU | Key chuyển lên MRU |
-| Put key đã có | Value cập nhật, không tạo node thứ hai |
-| Put key mới khi đầy | Loại đúng LRU |
-| Value là None | Get phân biệt found với missing |
-| Key bằng nhau theo equality | Map nhận diện cùng key theo contract |
-| Nhiều lần get cùng key | Thứ tự vẫn hợp lệ, không nhân bản node |
-| Capacity âm | Khởi tạo báo ValueError |
+| Capacity 0 | `put` stores nothing; `get` always misses |
+| Capacity 1 | `put` new key evicts old key |
+| `get` missing key | Order remains unchanged |
+| `get` current LRU key | Key moves to MRU |
+| `put` existing key | Value updates, no duplicate node created |
+| `put` new key when full | Exact LRU key is evicted |
+| Value is `None` | `get` distinguishes found from missing |
+| Keys equal by equality | Map recognizes equal keys per contract |
+| Repeated `get` on same key | Order stays valid, no duplicated nodes |
+| Negative capacity | Constructor raises `ValueError` |
 
-Test cả các chuỗi thao tác. Ví dụ, put A, put B, get A, put C phải loại B; nếu bỏ thao tác get A, kết quả eviction sẽ khác.
+Test operation sequences as well. For instance, `put A`, `put B`, `get A`, `put C` must evict B; removing `get A` changes the eviction outcome.
 
-## 21. Từ yêu cầu sang cấu trúc: bài toán scheduler
+## 21. From Requirements to Structures: Scheduler Problem
 
-Yêu cầu:
+Requirement:
 
-> Một scheduler giữ công việc có độ ưu tiên. Mỗi lần lấy công việc, trả về công việc có priority nhỏ nhất; nếu bằng priority thì công việc được thêm trước chạy trước. Có thể hủy công việc theo ID.
+> A scheduler holds jobs with priorities. Each extraction returns the job with the smallest priority; on ties, earlier-added jobs run first. Jobs can be cancelled by ID.
 
-Thao tác:
+Operations:
 
-- schedule(id, priority, payload)
-- cancel(id)
-- pop_next()
-- peek_next()
-- size()
+- `schedule(id, priority, payload)`
+- `cancel(id)`
+- `pop_next()`
+- `peek_next()`
+- `size()`
 
-Phân tích:
+Analysis:
 
-- Heap hỗ trợ lấy priority nhỏ nhất O(log n).
-- Map ID → entry hỗ trợ tìm/hủy theo ID trung bình O(1).
-- Sequence number giải quyết tie-break ổn định.
-- Nếu heap không hỗ trợ xóa tùy ý hiệu quả, dùng lazy deletion: đánh dấu entry bị hủy trong map/state và bỏ qua khi nó nổi lên đỉnh heap.
+- A heap retrieves minimum priority in O(log n).
+- An `ID → entry` map supports lookup/cancellation by ID in O(1) average.
+- Sequence numbers break ties stably.
+- If the heap lacks efficient arbitrary deletion, use lazy deletion: mark the entry cancelled in map/state and discard it when it surfaces at the heap root.
 
 Representation:
 
@@ -574,192 +574,192 @@ Map:
 job_id -> current entry / active marker
 
 pop_next:
-pop heap cho tới khi gặp entry còn active
+pop heap until encountering an active entry
 ```
 
-Invariant quan trọng: mọi job active có đúng một entry hiện hành được nhận diện bởi map; heap property đúng theo tuple (priority, sequence); entry stale không được trả về cho caller.
+Key invariants: every active job has exactly one current entry recognized by the map; heap property holds on `(priority, sequence)`; stale entries are never returned to callers.
 
-## 22. Chứng minh scheduler đúng ở mức thiết kế
+## 22. Design-Level Proof for the Scheduler
 
-Với heap min theo tuple (priority, sequence):
+With a min-heap ordered by `(priority, sequence)`:
 
-1. Heap root là tuple nhỏ nhất trong các entry đang nằm trong heap.
-2. Sequence tăng đơn điệu nên hai job cùng priority được xếp theo thứ tự thêm.
-3. Map/state cho biết entry có còn active hay đã bị cancel/thay thế.
-4. pop_next loại bỏ entry stale cho tới khi gặp entry active.
-5. Entry active nhỏ nhất còn lại theo comparator chính là job cần chạy tiếp.
+1. The heap root holds the minimum tuple among entries currently in the heap.
+2. Sequence numbers increase monotonically so equal-priority jobs order by insertion time.
+3. The map/state indicates whether an entry is active or cancelled/superseded.
+4. `pop_next` discards stale entries until hitting an active entry.
+5. The remaining minimum active entry under the comparator is the next job to run.
 
-Khi schedule một ID đã tồn tại, contract phải quy định update hay từ chối. Nếu update bằng cách thêm entry mới, entry cũ phải được đánh dấu stale để không thể phát ra hai lần.
+When scheduling an already-existing ID, the contract must choose between updating or rejecting. If updating pushes a new entry, mark the old entry stale so the job cannot run twice.
 
-Đánh đổi của lazy deletion là heap có thể chứa entry stale. Cần compaction/rebuild khi tỷ lệ stale vượt ngưỡng để bộ nhớ không tăng vô hạn.
+The trade-off of lazy deletion is accumulating stale entries in the heap. Trigger compaction/rebuilding when the stale ratio exceeds a threshold so memory does not grow unboundedly.
 
-## 23. Từ yêu cầu sang cấu trúc: bài toán định tuyến đồ thị
+## 23. From Requirements to Structures: Graph Routing Problem
 
-Yêu cầu:
+Requirement:
 
-> Tìm số cạnh ít nhất từ đỉnh nguồn s tới các đỉnh khác trong đồ thị không trọng số; hỗ trợ thêm/xóa cạnh và truy vấn đường đi.
+> Find the fewest-edge path from source `s` to other vertices in an unweighted graph; support adding/removing edges and querying paths.
 
-Chọn:
+Selection:
 
-- Adjacency list để lưu neighbor.
-- Queue FIFO cho BFS.
-- Parent map/array để khôi phục đường đi.
-- Visited set/array để không thăm lại đỉnh.
+- Adjacency list for neighbors.
+- FIFO queue for BFS.
+- Parent map/array to reconstruct paths.
+- Visited set/array to avoid revisiting vertices.
 
-Invariant BFS:
+BFS invariants:
 
-- Mỗi đỉnh được đưa vào queue tối đa một lần.
-- Khi đỉnh v được đánh dấu visited lần đầu, parent[v] là đỉnh trước nó trên một đường đi ngắn nhất.
-- Queue chứa các đỉnh theo thứ tự không giảm của khoảng cách từ s.
+- Every vertex enters the queue at most once.
+- When vertex `v` is first marked visited, `parent[v]` is its predecessor on a shortest path.
+- The queue contains vertices in non-decreasing order of distance from `s`.
 
-BFS chạy O(V+E) trên adjacency list. Nếu đồ thị có trọng số không âm, BFS không còn phù hợp để tối ưu tổng trọng số; cân nhắc Dijkstra với min-heap.
+BFS runs in O(V+E) over an adjacency list. If edges carry non-negative weights, BFS no longer minimizes total weight; consider Dijkstra with a min-heap.
 
-## 24. Từ yêu cầu sang cấu trúc: chỉ mục sự kiện theo thời gian
+## 24. From Requirements to Structures: Timestamped Event Index
 
-Yêu cầu:
+Requirement:
 
-> Lưu sự kiện theo timestamp; cần tìm sự kiện trong khoảng [a,b), thêm sự kiện mới và thỉnh thoảng xóa theo ID.
+> Store events by timestamp; support querying events in `[a, b)`, adding new events, and occasionally deleting by ID.
 
-Các lựa chọn:
+Options:
 
-- Append-only log + sorted index nếu ghi chủ yếu theo thời gian và xóa ít.
-- B-tree/ordered map nếu cần range query và cập nhật linh hoạt.
-- Hash map ID → record để xóa/tìm theo ID.
-- Min-heap nếu chỉ cần lấy sự kiện cũ nhất tiếp theo.
+- Append-only log + sorted index if writes are mostly time-ordered and deletes are rare.
+- B-tree/ordered map if flexible range queries and updates are needed.
+- `ID → record` hash map for deletion/lookup by ID.
+- Min-heap if only the oldest next event is needed.
 
-Không có một cấu trúc đơn lẻ tối ưu mọi thao tác. Có thể kết hợp ordered index theo timestamp với hash map theo ID, nhưng phải duy trì invariant rằng hai chỉ mục biểu diễn cùng tập record đang sống.
+No single structure optimizes every operation. Combine an ordered timestamp index with an ID hash map, upholding the invariant that both indices reflect the exact same live record set.
 
-## 25. Thiết kế invariant cho cấu trúc kết hợp
+## 25. Designing Cross-Structure Invariants
 
-Khi một bài toán dùng nhiều cấu trúc, invariant cần mô tả quan hệ giữa chúng:
+When a problem combines multiple structures, invariants must specify relationships across them:
 
-| Hệ thống | Invariant liên cấu trúc |
+| System | Cross-Structure Invariant |
 |---|---|
-| LRU cache | Map và linked list chứa đúng cùng tập key/node |
-| Scheduler | Map active và heap entry nhất quán; entry stale không được phát |
-| Graph index | Mọi cạnh trong adjacency list có representation đối xứng nếu graph vô hướng |
-| Event index | ID map và timestamp index cùng phản ánh tập record đang sống |
-| Trie + map | Terminal node và metadata từ khóa phải tương ứng với key đã thêm |
-| Heap + handle map | Handle trỏ đúng vị trí entry sau mọi swap |
+| LRU cache | Map and linked list hold the exact same set of keys/nodes |
+| Scheduler | Active map and heap entries agree; stale entries are never emitted |
+| Graph index | Every edge in an adjacency list has a symmetric entry if undirected |
+| Event index | ID map and timestamp index reflect the exact same live records |
+| Trie + map | Terminal nodes and keyword metadata match inserted keys |
+| Heap + handle map | Handles point to accurate entry indices after every swap |
 
-Invariant càng rõ, việc thiết kế thứ tự cập nhật càng dễ. Với thao tác cập nhật hai cấu trúc, hãy xác định trạng thái trung gian có được quan sát hay không; nếu không, cần transaction/lock hoặc build-then-publish để tránh trạng thái nửa chừng.
+Clear invariants simplify choosing update ordering. When updating two structures, decide whether intermediate states can be observed; if not, use transactions, locks, or build-then-publish to avoid half-updated states.
 
-## 26. Chứng minh một thao tác bằng ba phần
+## 26. Three-Part Operation Proof
 
-Một lập luận đúng đắn thường có ba phần:
+A correctness argument typically has three parts:
 
-1. **Tiền điều kiện:** invariant đúng trước thao tác và input thỏa contract.
-2. **Bảo toàn:** từng bước cập nhật không phá invariant hoặc phục hồi invariant trước khi trả về.
-3. **Hậu điều kiện:** kết quả trả về đúng yêu cầu và invariant vẫn đúng.
+1. **Precondition:** invariants hold prior to the operation and inputs satisfy the contract.
+2. **Preservation:** each update step preserves invariants or restores them before returning.
+3. **Postcondition:** returned results meet requirements and invariants still hold.
 
-Ví dụ với BST insert:
+Example with BST insert:
 
-- Tiền điều kiện: cây thỏa BST ordering invariant.
-- Bảo toàn: đi trái khi key nhỏ hơn, phải khi lớn hơn; gắn node ở vị trí null phù hợp; không đổi các subtree khác.
-- Hậu điều kiện: inorder vẫn tăng, key mới xuất hiện đúng một lần, mọi key cũ vẫn còn.
+- Precondition: tree satisfies the BST ordering invariant.
+- Preservation: go left when key is smaller, right when larger; attach node at the right null spot; leave other subtrees untouched.
+- Postcondition: inorder stays sorted, new key appears once, all old keys remain.
 
-Nếu cây có metadata như subtree_size, cần chứng minh metadata được cập nhật trên toàn đường đi quay về root. Chứng minh ordering thôi chưa đủ.
+If the tree stores metadata like `subtree_size`, prove metadata updates along the entire return path to the root. Proving ordering alone is insufficient.
 
-## 27. Loop invariant cho thuật toán
+## 27. Loop Invariants for Algorithms
 
-Với vòng lặp, hãy phát biểu điều đúng trước mỗi vòng và chứng minh:
+For loops, state what holds before each iteration and prove:
 
-- **Khởi tạo:** invariant đúng trước lần lặp đầu.
-- **Duy trì:** nếu đúng trước một lần lặp, vẫn đúng sau lần lặp đó.
-- **Kết thúc:** khi điều kiện dừng, invariant cùng điều kiện dừng suy ra kết quả cần.
+- **Initialization:** invariant holds prior to the first iteration.
+- **Maintenance:** if true before an iteration, it remains true after that iteration.
+- **Termination:** at loop exit, invariant plus termination condition imply the desired result.
 
-Ví dụ binary search tìm lower_bound:
+Example binary search for `lower_bound`:
 
 ```text
 Invariant:
-mọi index < left đều có a[index] < target
-mọi index >= right đều có a[index] >= target
+every index < left has a[index] < target
+every index >= right has a[index] >= target
 
-Vùng [left, right) còn phải tìm.
+Remaining search region is [left, right).
 
-Khi left == right:
-left là vị trí đầu tiên có a[index] >= target.
+When left == right:
+left is the first index with a[index] >= target.
 ```
 
-Loop invariant biến trực giác thuật toán thành lập luận có thể kiểm tra.
+Loop invariants turn algorithmic intuition into verifiable reasoning.
 
-## 28. Phân tích độ phức tạp từ representation
+## 28. Analyzing Complexity from Representation
 
-Đừng chỉ ghi độ phức tạp của ADT. Hãy suy ra từ representation cụ thể:
+Do not state only ADT-level complexity. Derive bounds from the concrete representation:
 
-| Representation | Lookup | Insert | Delete | Ghi chú |
+| Representation | Lookup | Insert | Delete | Notes |
 |---|---:|---:|---:|---|
-| Unsorted array | O(n) | O(1) amortized ở cuối | O(n) nếu cần tìm | Tốt khi thêm nhiều, tìm ít |
-| Sorted array | O(log n) | O(n) | O(n) | Range scan tốt |
-| Hash table | O(1) trung bình | O(1) trung bình | O(1) trung bình | Worst case phụ thuộc collision |
-| Balanced BST | O(log n) | O(log n) | O(log n) | Giữ thứ tự |
-| Binary heap | O(1) peek | O(log n) | O(log n) pop root | Không hỗ trợ lookup tùy key hiệu quả |
-| Linked list | O(n) | O(1) nếu đã có node | O(1) nếu đã có node | Cache locality thường kém |
+| Unsorted array | O(n) | O(1) amortized at end | O(n) if search needed | Good for many appends, few lookups |
+| Sorted array | O(log n) | O(n) | O(n) | Strong range scans |
+| Hash table | O(1) average | O(1) average | O(1) average | Worst case depends on collisions |
+| Balanced BST | O(log n) | O(log n) | O(log n) | Preserves order |
+| Binary heap | O(1) peek | O(log n) | O(log n) pop root | Does not support efficient arbitrary key lookup |
+| Linked list | O(n) | O(1) given node | O(1) given node | Cache locality is often poor |
 
-Nếu cần vừa lookup theo key vừa giữ thứ tự, có thể cần hai cấu trúc như LRU. Chi phí tổng không phải “hash map O(1)” mà là tổng các bước map + linked list và invariant liên quan.
+Needing both key lookup and ordering may require two structures like LRU. Total cost is not "O(1) hash map" alone, but the sum of map + linked list steps and cross-structure invariants.
 
-## 29. Xử lý lỗi và tính nguyên tử ở cấp thao tác
+## 29. Error Handling and Operation-Level Atomicity
 
-Một thao tác có thể gồm nhiều cập nhật. Ví dụ LRU put key mới:
+An operation can span multiple updates. For LRU `put` with a new key:
 
-1. Tạo node.
-2. Thêm vào map.
-3. Chèn vào list.
-4. Nếu vượt capacity, unlink LRU.
-5. Xóa LRU khỏi map.
+1. Create node.
+2. Insert into map.
+3. Insert into list.
+4. If over capacity, unlink LRU.
+5. Remove LRU from map.
 
-Nếu exception xảy ra giữa bước 2 và 3, map/list có thể lệch nhau. Với implementation thực tế, hãy cân nhắc:
+If an exception occurs between steps 2 and 3, map and list fall out of sync. In real implementations, consider:
 
-- Thực hiện thao tác có thể fail trước khi thay đổi state.
-- Chuẩn bị node/giá trị trước rồi mới commit.
-- Dùng try/rollback nếu có bước có thể ném exception.
-- Giữ invariant ở mọi điểm có thể quan sát nếu cấu trúc được chia sẻ.
-- Nếu có lock, không để reader quan sát trạng thái trung gian.
+- Performing operations that can fail before mutating state.
+- Preparing nodes/values first before committing.
+- Using try/rollback when intermediate steps can throw.
+- Keeping invariants valid at all observable points if shared.
+- With locks, preventing readers from seeing intermediate states.
 
-Trong ví dụ Python nhỏ, ta giả định hash/equality của key không ném exception và không có callback reentrant. Nếu API nhận key tùy chỉnh có __hash__/__eq__ phức tạp, cần xác định exception guarantee rõ hơn.
+In our small Python example, we assume key `__hash__`/`__eq__` neither throw exceptions nor trigger reentrant callbacks. If an API accepts custom keys with complex `__hash__`/`__eq__`, define explicit exception guarantees.
 
-## 30. Test theo yêu cầu, không theo chi tiết nội bộ
+## 30. Testing Requirements, Not Internal Details
 
-Một test tốt xác nhận hành vi công khai:
+Good tests verify public behavior:
 
-- LRU loại đúng key cũ nhất sau chuỗi get/put.
-- Scheduler trả job priority thấp nhất, tie-break theo thứ tự thêm.
-- BFS trả khoảng cách cạnh ít nhất.
-- Event index trả đúng mọi record thuộc [a,b).
+- LRU evicts the oldest accessed key across `get`/`put` sequences.
+- Scheduler returns lowest-priority job, breaking ties by insertion order.
+- BFS returns fewest-edge distances.
+- Event index returns exact records in `[a, b)`.
 
-Test invariant có thể cần đọc representation nội bộ, nhưng test API nên tránh phụ thuộc tên field hoặc layout nếu đó không phải contract. Nhờ vậy có thể thay linked list bằng cấu trúc khác mà không phải viết lại toàn bộ test hành vi.
+Invariant tests may read internal representation, yet API tests should avoid depending on field names or layout unless part of the contract. That lets you replace a linked list with another structure without rewriting behavioral tests.
 
-## 31. Differential testing và property testing
+## 31. Differential Testing and Property Testing
 
-Kết hợp ba lớp:
+Combine three layers:
 
-1. **Example-based:** các ví dụ thủ công cho yêu cầu quan trọng.
-2. **Differential:** cùng operation trace trên implementation và oracle.
-3. **Property/invariant:** kiểm tra quan hệ luôn đúng sau mỗi thao tác.
+1. **Example-based:** manual examples covering key requirements.
+2. **Differential:** identical operation traces on implementation and oracle.
+3. **Property/invariant:** verifying relations hold after every operation.
 
-Với LRU:
+For LRU:
 
-- Oracle là OrderedDict.
-- Property: size≤capacity.
-- Property: mọi key trong map xuất hiện đúng một lần trong list.
-- Property: get hit đưa key lên MRU.
-- Property: put khi đầy loại LRU.
+- Oracle is `OrderedDict`.
+- Property: `size <= capacity`.
+- Property: every key in the map appears exactly once in the list.
+- Property: `get` hit moves key to MRU.
+- Property: `put` when full evicts LRU.
 
-Với scheduler:
+For scheduler:
 
-- Oracle là list sort theo (priority, sequence).
-- Property: pop không trả job đã cancel.
-- Property: job cùng priority theo FIFO.
+- Oracle is a list sorted by `(priority, sequence)`.
+- Property: `pop` never returns a cancelled job.
+- Property: equal-priority jobs follow FIFO.
 
-Với graph:
+For graph:
 
-- Oracle có thể dùng adjacency set.
-- Property: cạnh vô hướng u-v tồn tại hai chiều.
-- Property: BFS distance của neighbor chưa visited mới là distance[u]+1.
+- Oracle can use adjacency sets.
+- Property: undirected edge `u-v` exists in both directions.
+- Property: BFS distance of a newly visited neighbor is `distance[u] + 1`.
 
-## 32. Ví dụ kiểm thử property cho LRU
+## 32. Property Testing Example for LRU
 
-Có thể kiểm tra invariant và model sau mỗi thao tác:
+Verify invariants and the model after every operation:
 
 ```python
 def test_lru_examples():
@@ -791,181 +791,181 @@ def test_lru_capacity_edges():
     assert one.check_invariants()
 ```
 
-Test value None xác minh cặp found/value phân biệt key tồn tại với key vắng mặt. Test capacity 0 và 1 kiểm tra biên dễ bị bỏ sót.
+Testing value `None` verifies `(found, value)` separates present keys from missing keys. Testing capacities 0 and 1 covers easily missed boundaries.
 
-## 33. Chọn điểm đơn giản hóa có chủ đích
+## 33. Deliberate Scope Simplifications
 
-Trong bài tập tổng hợp, có thể giới hạn phạm vi để tập trung vào invariant:
+In a capstone exercise, scope can be bounded to focus on invariants:
 
-- Chưa cần thread-safe nếu đề không yêu cầu concurrency.
-- Chưa cần persistence nếu không yêu cầu lưu qua restart.
-- Chưa cần resize động nếu capacity cố định.
-- Chưa cần generic comparator nếu khóa là số nguyên.
-- Chưa cần distributed consistency nếu dữ liệu nằm trong một process.
+- Thread safety omitted if concurrency is not requested.
+- Persistence omitted if durability across restarts is not required.
+- Dynamic resizing omitted if capacity is fixed.
+- Generic comparators omitted if keys are integers.
+- Distributed consistency omitted if data lives in one process.
 
-Nhưng phải ghi giả định thành contract. Đơn giản hóa có chủ đích giúp bài giải vừa đủ; giả định ngầm có thể làm lời giải sai khi yêu cầu thay đổi.
+However, document assumptions explicitly in the contract. Intentional simplification keeps solutions focused; implicit assumptions break when requirements evolve.
 
-## 34. Bài tập tổng hợp A — LRU cache
+## 34. Capstone Exercise A — LRU Cache
 
-**Đề bài:** Xây cache capacity C, hỗ trợ get/put trung bình O(1), loại key ít được truy cập gần đây nhất. Value có thể là None.
+**Problem:** Build a cache of capacity `C` supporting O(1) average `get`/`put`, evicting the least recently accessed key. Values may be `None`.
 
-Yêu cầu nộp:
+Deliverables:
 
-1. Liệt kê contract cho capacity, get miss, put key trùng và recency.
-2. Chọn hash map + doubly linked list; giải thích vai trò từng cấu trúc.
-3. Viết ít nhất sáu invariant bao phủ map, list, liên kết và capacity.
-4. Cài đặt get, put, unlink và move-to-front.
-5. Chứng minh get và put bảo toàn invariant.
-6. Phân tích average/worst-case lookup và bộ nhớ.
-7. Viết differential test với OrderedDict.
-8. Test capacity 0/1, key trùng, value None và chuỗi eviction.
+1. List contracts for capacity, `get` miss, duplicate `put`, and recency.
+2. Choose hash map + doubly linked list; explain each structure's role.
+3. Write at least six invariants covering map, list, links, and capacity.
+4. Implement `get`, `put`, `unlink`, and move-to-front.
+5. Prove `get` and `put` preserve invariants.
+6. Analyze average/worst-case lookup and memory.
+7. Write differential tests against `OrderedDict`.
+8. Test capacities 0/1, duplicate keys, `None` values, and eviction sequences.
 
-**Gợi ý:** Dùng sentinel head/tail để giảm nhánh biên. Không dùng list Python để xóa một key tùy ý vì thao tác đó O(n).
+**Hint:** Use sentinel `head`/`tail` to cut boundary branches. Never use a Python `list` for arbitrary key removal since that costs O(n).
 
-## 35. Bài tập tổng hợp B — Scheduler có hủy công việc
+## 35. Capstone Exercise B — Cancellable Scheduler
 
-**Đề bài:** Scheduler trả công việc có priority thấp nhất trước; nếu priority bằng nhau, công việc được thêm trước chạy trước. Cho phép hủy bằng job ID và cập nhật priority.
+**Problem:** A scheduler returns the lowest-priority job first; on equal priority, earlier-added jobs run first. Support cancellation by job ID and priority updates.
 
-Yêu cầu nộp:
+Deliverables:
 
-1. Định nghĩa contract khi schedule ID đã tồn tại.
-2. Chọn min-heap, sequence number và map ID → trạng thái.
-3. Viết invariant heap property và tính duy nhất của job active.
-4. Chọn eager deletion hoặc lazy deletion; nêu trade-off.
-5. Chứng minh pop_next không trả job stale/cancelled.
-6. Phân tích O(log n) schedule/pop và O(1) trung bình lookup ID.
-7. Thiết kế oracle bằng list sort theo (priority, sequence).
-8. Test priority trùng, cancel lặp, update priority và heap chỉ còn stale entry.
+1. Define contract when scheduling an already-existing ID.
+2. Choose min-heap, sequence numbers, and an `ID → state` map.
+3. Write invariants for the heap property and active-job uniqueness.
+4. Choose eager deletion or lazy deletion; state trade-offs.
+5. Prove `pop_next` never returns stale/cancelled jobs.
+6. Analyze O(log n) schedule/pop and O(1) average ID lookup.
+7. Design an oracle using a list sorted by `(priority, sequence)`.
+8. Test tied priorities, repeated cancels, priority updates, and a heap holding only stale entries.
 
-**Gợi ý:** Với lazy deletion, map/state xác định entry hiện hành. Khi pop heap, bỏ qua entry không còn active. Định kỳ rebuild nếu heap chứa quá nhiều entry stale.
+**Hint:** With lazy deletion, map/state identifies live entries. When popping the heap, discard non-active entries. Rebuild periodically if stale entries grow excessive.
 
-## 36. Bài tập tổng hợp C — Đường đi ngắn nhất trong đồ thị
+## 36. Capstone Exercise C — Shortest Path in Graphs
 
-**Đề bài:** Cho graph có trọng số không âm, hỗ trợ tìm đường đi chi phí thấp nhất từ nguồn s tới đích t.
+**Problem:** Given a graph with non-negative weights, support finding the lowest-cost path from source `s` to target `t`.
 
-Yêu cầu nộp:
+Deliverables:
 
-1. Xác định graph directed hay undirected, có self-loop/parallel edge không.
-2. Chọn adjacency list và min-heap.
-3. Viết invariant về distance và trạng thái vertex đã xử lý.
-4. Mô tả relaxation và điều kiện cập nhật parent.
-5. Chứng minh khi pop vertex có distance nhỏ nhất hợp lệ, distance của nó đã tối ưu dưới điều kiện trọng số không âm.
-6. Phân tích O((V+E) log V) với binary heap và adjacency list (bỏ qua chi tiết duplicate heap entry trong cận phổ biến).
-7. Oracle cho graph nhỏ có thể dùng Bellman–Ford hoặc Floyd–Warshall.
-8. Test cạnh trọng số 0, nhiều đường bằng nhau, vertex không tới được và parallel edge.
+1. Specify directed vs. undirected, and whether self-loops/parallel edges are allowed.
+2. Choose adjacency list and min-heap.
+3. Write invariants for distances and processed vertex state.
+4. Describe relaxation and parent-update conditions.
+5. Prove that upon popping the valid minimum-distance vertex, its distance is already optimal under non-negative weights.
+6. Analyze O((V+E) log V) for binary heap + adjacency list (noting duplicate heap entries in the standard bound).
+7. Use Bellman–Ford or Floyd–Warshall as an oracle on small graphs.
+8. Test zero-weight edges, multiple equal-cost paths, unreachable vertices, and parallel edges.
 
-**Gợi ý:** BFS chỉ tối ưu số cạnh trong graph không trọng số. Với trọng số không âm, dùng Dijkstra; với trọng số âm, cần thuật toán khác và kiểm tra negative cycle.
+**Hint:** BFS optimizes edge count only on unweighted graphs. For non-negative weights, use Dijkstra; for negative weights, use another algorithm and check for negative cycles.
 
-## 37. Bài tập tổng hợp D — Chỉ mục sự kiện theo timestamp
+## 37. Capstone Exercise D — Timestamped Event Index
 
-**Đề bài:** Hệ thống lưu event có ID duy nhất và timestamp. Cần lookup theo ID, range query theo timestamp và xóa event.
+**Problem:** Store events with unique IDs and timestamps. Support ID lookup, timestamp range queries, and event deletion.
 
-Yêu cầu nộp:
+Deliverables:
 
-1. Liệt kê thao tác và workload dự kiến.
-2. Chọn hash map ID → record và ordered index timestamp → IDs.
-3. Viết invariant hai index cùng phản ánh tập event đang sống.
-4. Quy định cách xử lý nhiều event cùng timestamp.
-5. Chứng minh insert/delete cập nhật đồng bộ cả hai index.
-6. Phân tích O(1) trung bình cho ID lookup và O(log n+k) cho range query với ordered tree.
-7. Thiết kế oracle bằng dict + sorted list.
-8. Test timestamp trùng, delete ID thiếu, range rỗng và cập nhật timestamp.
+1. List operations and expected workload.
+2. Choose `ID → record` hash map and `timestamp → IDs` ordered index.
+3. Write the invariant that both indices reflect the exact same live events.
+4. Specify handling of multiple events sharing a timestamp.
+5. Prove insert/delete updates both indices consistently.
+6. Analyze O(1) average ID lookup and O(log n + k) range query with an ordered tree.
+7. Design an oracle using `dict` + sorted list.
+8. Test duplicate timestamps, deleting missing IDs, empty ranges, and timestamp updates.
 
-**Gợi ý:** Nếu timestamp thay đổi, phải xóa entry cũ khỏi ordered index trước khi thêm entry mới. Một update nửa chừng có thể khiến hai index không còn nhất quán.
+**Hint:** If a timestamp changes, remove the old entry from the ordered index before inserting the new one. Half-finished updates leave both indices out of sync.
 
-## 38. Bài tập tổng hợp E — Bộ đếm theo cửa sổ thời gian
+## 38. Capstone Exercise E — Sliding-Window Counter
 
-**Đề bài:** Theo dõi số sự kiện trong 60 giây gần nhất. Sự kiện đến theo thứ tự thời gian không giảm. Cần thêm event và truy vấn count trong O(1) amortized.
+**Problem:** Track event counts within the last 60 seconds. Events arrive in non-decreasing timestamp order. Support adding events and querying count in O(1) amortized.
 
-Yêu cầu nộp:
+Deliverables:
 
-1. Xác định timestamp có thể trùng không và xử lý clock monotonic.
-2. Chọn deque lưu timestamp hoặc bucketed ring buffer.
-3. Viết invariant mọi timestamp còn lưu nằm trong cửa sổ hợp lệ.
-4. Mỗi lần add/query, loại timestamp đã quá hạn khỏi đầu deque.
-5. Chứng minh mỗi event được thêm một lần và loại tối đa một lần.
-6. Phân tích O(1) amortized mỗi thao tác và O(m) bộ nhớ với m event còn trong cửa sổ.
-7. Test timestamp trùng, bước nhảy thời gian lớn và truy vấn không có event.
+1. Clarify whether timestamps can tie and handle monotonic clocks.
+2. Choose a deque storing timestamps or a bucketed ring buffer.
+3. Write the invariant that all retained timestamps fall inside the valid window.
+4. On every add/query, evict expired timestamps from the front of the deque.
+5. Prove every event is added once and evicted at most once.
+6. Analyze O(1) amortized per operation and O(m) memory for `m` events inside the window.
+7. Test tied timestamps, large time jumps, and queries with zero events.
 
-**Gợi ý:** Nếu event có thể đến sai thứ tự, deque đơn giản cần thay đổi thiết kế hoặc phải reorder theo timestamp.
+**Hint:** If events can arrive out of order, a plain deque needs redesigning or timestamp-ordered storage.
 
-## 39. Bài tập tổng hợp F — Autocomplete bằng Trie
+## 39. Capstone Exercise F — Autocomplete with a Trie
 
-**Đề bài:** Lưu tập từ và trả về các từ có prefix p. Hỗ trợ insert và delete.
+**Problem:** Store a word set and return all words matching prefix `p`. Support insert and delete.
 
-Yêu cầu nộp:
+Deliverables:
 
-1. Xác định alphabet, phân biệt hoa/thường và Unicode normalization.
-2. Chọn trie với map ký tự → child.
-3. Viết invariant: đường từ root tới terminal node biểu diễn đúng một từ đã lưu.
-4. Insert đánh dấu terminal; delete bỏ terminal rồi prune node không còn child/terminal.
-5. Chứng minh delete không xóa prefix vẫn thuộc từ khác.
-6. Phân tích lookup O(|p|), enumeration O(|p|+output traversal).
-7. Oracle bằng set các từ.
-8. Test từ là prefix của từ khác, duplicate insert, empty string và Unicode.
+1. Specify alphabet, case sensitivity, and Unicode normalization.
+2. Choose a trie with `char → child` maps.
+3. Write the invariant: root-to-terminal paths represent exactly the stored words.
+4. Insert marks terminal; delete clears terminal and prunes nodes lacking children/terminal flags.
+5. Prove delete never removes prefixes still belonging to other words.
+6. Analyze O(|p|) lookup and O(|p| + output traversal) enumeration.
+7. Use a word `set` as oracle.
+8. Test words that are prefixes of other words, duplicate inserts, empty strings, and Unicode.
 
-**Gợi ý:** Không xóa node chỉ vì nó là terminal của từ vừa xóa; node có thể vẫn là prefix của từ khác.
+**Hint:** Never delete a node merely because it was the terminal of the deleted word; that node may still sit along another word's prefix.
 
-## 40. Mẫu trình bày lời giải hoàn chỉnh
+## 40. Complete Solution Presentation Template
 
-Với mỗi bài tập, trình bày theo mẫu:
+For each exercise, structure your write-up as:
 
-1. **Yêu cầu:** viết lại bài toán bằng câu ngắn và thao tác.
-2. **Contract:** input/output, lỗi, duplicate, thứ tự và giả định.
-3. **Workload:** thao tác nào thường xuyên, kích thước dữ liệu và giới hạn.
-4. **Lựa chọn:** ADT/cấu trúc được chọn và vì sao phương án khác kém phù hợp.
-5. **Representation:** field/node/index và quan hệ giữa chúng.
-6. **Invariant:** liệt kê các mệnh đề phải đúng trước/sau thao tác.
-7. **Algorithm:** pseudocode hoặc code cho từng thao tác.
-8. **Correctness:** tiền điều kiện, bảo toàn invariant, hậu điều kiện.
-9. **Complexity:** thời gian và bộ nhớ theo biến rõ ràng.
-10. **Tests:** ví dụ, boundary, differential, randomized và regression.
-11. **Trade-offs:** điểm yếu và khi nào cần đổi thiết kế.
+1. **Requirements:** restate the problem concisely with operations.
+2. **Contract:** input/output, errors, duplicates, ordering, and assumptions.
+3. **Workload:** hot operations, data scale, and limits.
+4. **Selection:** chosen ADT/structures and why alternatives fit less well.
+5. **Representation:** fields/nodes/indices and their relationships.
+6. **Invariants:** list assertions that must hold pre/post-operation.
+7. **Algorithms:** pseudocode or code for every operation.
+8. **Correctness:** preconditions, invariant preservation, postconditions.
+9. **Complexity:** time and space in explicit variables.
+10. **Tests:** examples, boundaries, differential, randomized, and regression tests.
+11. **Trade-offs:** weaknesses and when to switch designs.
 
-## 41. Những lỗi thường gặp khi giải bài tổng hợp
+## 41. Common Mistakes in Capstone Solutions
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chọn cấu trúc trước khi liệt kê thao tác | Tối ưu sai workload | Viết operation table trước |
-| Bỏ qua contract của duplicate/null/error | API mơ hồ và test sai | Chốt semantics trước code |
-| Chỉ dùng một cấu trúc cho mọi thao tác | Một thao tác quan trọng có thể O(n) | Kết hợp index/structure khi cần |
-| Không viết invariant | Khó phát hiện trạng thái hỏng | Liệt kê invariant trước implementation |
-| Chỉ chứng minh happy path | Lỗi ở empty/full/delete không được xét | Chia trường hợp theo contract |
-| Chỉ chứng minh ordering | Metadata/secondary index có thể sai | Chứng minh mọi invariant |
-| Quên trạng thái trung gian | Reader có thể thấy cấu trúc nửa cập nhật | Transaction, lock hoặc publish nguyên tử |
-| Ghi O(1) mà không nói average/worst | Che giấu collision hoặc resize | Nêu giả định và amortized cost |
-| Test chỉ một thao tác | Bỏ sót lỗi tương tác | Dùng operation trace |
-| Oracle dùng cùng thuật toán | Hai bên cùng sai | Chọn mô hình độc lập |
-| Không kiểm tra bộ nhớ | Snapshot/stale entry tăng vô hạn | Nêu retention và cleanup policy |
-| Không nêu giới hạn | Người dùng áp dụng sai workload | Ghi rõ khi nào cấu trúc không phù hợp |
+| Picking structures before listing operations | Optimizes the wrong workload | Write an operation table first |
+| Omitting duplicate/null/error contracts | Ambiguous API and broken tests | Lock semantics before coding |
+| Forcing one structure for all operations | A critical operation becomes O(n) | Combine indices/structures when needed |
+| Skipping invariants | Hard to catch corrupted state | List invariants before implementation |
+| Proving only the happy path | Empty/full/delete bugs go unchecked | Partition cases per contract |
+| Proving only ordering | Metadata or secondary indices drift | Prove every invariant |
+| Forgetting intermediate states | Readers observe half-updated structures | Transactions, locks, or atomic publish |
+| Writing O(1) without average/worst | Hides collisions or resizes | State assumptions and amortized bounds |
+| Testing single operations in isolation | Misses interaction bugs | Use operation traces |
+| Oracle shares the same algorithm | Both fail identically | Pick an independent model |
+| Ignoring memory bounds | Snapshots/stale entries grow unboundedly | Define retention and cleanup policies |
+| Omitting limitations | Callers misapply to wrong workloads | Document when the structure is unsuitable |
 
-## 42. Checklist trước khi nộp lời giải
+## 42. Pre-Submission Checklist
 
-Hãy xác nhận:
+Verify:
 
-1. **Requirement:** đã chuyển mô tả thành thao tác cụ thể?
-2. **Constraints:** đã nêu quy mô, latency, memory và concurrency?
-3. **Contract:** đã xác định duplicate, null, error và ordering?
-4. **ADT:** cấu trúc được chọn có đáp ứng các thao tác nóng?
-5. **Representation:** mọi field/node/index có vai trò rõ?
-6. **Invariant:** đã bao phủ trạng thái và quan hệ liên cấu trúc?
-7. **Initialization:** trạng thái rỗng có thỏa invariant?
-8. **Mutation:** mỗi thao tác giữ invariant?
-9. **Failure:** thao tác lỗi có để lại state hợp lệ?
-10. **Correctness:** có lập luận tiền điều kiện/bảo toàn/hậu điều kiện?
-11. **Complexity:** đã phân biệt average, worst-case và amortized?
-12. **Space:** đã tính node, index, metadata và snapshot?
-13. **Examples:** có trace đại diện cho yêu cầu?
-14. **Boundary:** có empty, singleton, full, duplicate và missing?
-15. **Oracle:** có mô hình tham chiếu độc lập?
-16. **Random:** có seed và khả năng tái lập?
-17. **Regression:** lỗi đã tìm được có test cố định?
-18. **Trade-off:** đã nêu khi nào nên chọn cấu trúc khác?
+1. **Requirements:** turned descriptions into concrete operations?
+2. **Constraints:** stated scale, latency, memory, and concurrency?
+3. **Contract:** defined duplicates, nulls, errors, and ordering?
+4. **ADT:** do chosen structures satisfy hot operations?
+5. **Representation:** does every field/node/index have a clear role?
+6. **Invariants:** covered state and cross-structure relationships?
+7. **Initialization:** does the empty state satisfy invariants?
+8. **Mutation:** does every operation preserve invariants?
+9. **Failure:** do failed operations leave valid state?
+10. **Correctness:** provided precondition/preservation/postcondition reasoning?
+11. **Complexity:** separated average, worst-case, and amortized?
+12. **Space:** accounted for nodes, indices, metadata, and snapshots?
+13. **Examples:** included representative traces?
+14. **Boundary:** covered empty, singleton, full, duplicate, and missing cases?
+15. **Oracle:** built an independent reference model?
+16. **Random:** included seeds and reproducibility?
+17. **Regression:** converted discovered bugs into fixed tests?
+18. **Trade-offs:** stated when another structure is preferable?
 
-## 43. Tổng kết
+## 43. Summary
 
-**Giải một bài toán cấu trúc dữ liệu tốt là đi từ yêu cầu sử dụng tới contract, representation, invariant, implementation, chứng minh và kiểm thử.** Yêu cầu quyết định các thao tác; workload quyết định chi phí cần tối ưu; representation quyết định các invariant; invariant định hướng cách cài đặt và lập luận đúng đắn.
+**Solving a data structure problem well means progressing from usage requirements to contracts, representation, invariants, implementation, proofs, and testing.** Requirements determine operations; workloads dictate which costs to optimize; representation defines invariants; invariants guide implementation and correctness proofs.
 
-LRU cache cho thấy vì sao cần kết hợp hash map với doubly linked list: một cấu trúc tìm node, cấu trúc còn lại giữ recency. Scheduler kết hợp heap với map và sequence number; graph routing kết hợp adjacency list, queue hoặc heap và parent map; event index kết hợp hash map với ordered index. Mỗi lần kết hợp đều tạo invariant liên cấu trúc cần được giữ sau mọi thao tác.
+The LRU cache shows why combining a hash map and doubly linked list works: one locates nodes, the other maintains recency. Schedulers combine a heap, map, and sequence numbers; graph routing combines adjacency lists, a queue or heap, and a parent map; event indices combine a hash map with an ordered index. Every combination introduces cross-structure invariants that must hold after every operation.
 
-Hãy trình bày lời giải bằng contract rõ ràng, invariant cụ thể, chứng minh từng thao tác và test theo trace. **Khi có thể giải thích vì sao trạng thái luôn hợp lệ và đối chiếu được hành vi với oracle, thiết kế đã tiến từ code chạy được tới một cấu trúc có cơ sở tin cậy.**
+Present solutions with explicit contracts, concrete invariants, per-operation proofs, and trace-based tests. **When you can explain why state always stays valid and cross-verify behavior against an oracle, a design advances from working code to a trustworthy structure.**

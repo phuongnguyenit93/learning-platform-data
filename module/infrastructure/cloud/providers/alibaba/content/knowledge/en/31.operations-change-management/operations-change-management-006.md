@@ -1,167 +1,167 @@
-# Tự động hóa vá lỗi và kiểm tra sau bảo trì trên Alibaba Cloud
+# Patch Automation and Post-Maintenance Verification on Alibaba Cloud
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and context
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, người học xây dựng và vận hành ứng dụng trên Alibaba Cloud với VPC, ECS, OSS, cơ sở dữ liệu, container, serverless, bảo mật, giám sát và kiểm soát chi phí. Bài thuộc chương **Vận hành và quản lý thay đổi**, tập trung vào việc **tự động hóa vá lỗi** và chứng minh rằng ứng dụng vẫn hoạt động sau bảo trì.
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners build and operate applications on Alibaba Cloud across VPC, ECS, OSS, databases, containers, serverless, security, monitoring, and cost control. Part of the **Operations and Change Management** chapter, this lesson focuses on **automating patching** and proving that applications remain operational after maintenance.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt quét bản vá, cài bản vá, reboot, hậu kiểm và đóng một thay đổi đã phê duyệt.
-2. Thiết kế một đợt bảo trì ECS có kiểm kê, baseline, canary, giới hạn số máy chạy đồng thời, dừng khi lỗi và phương án phục hồi.
-3. Kết hợp **CloudOps Orchestration Service (OOS)** và **ECS Cloud Assistant** để thực thi và theo dõi công việc.
-4. Viết lệnh kiểm tra an toàn cho ECS Linux và Windows, đánh giá trạng thái máy, kernel, dịch vụ và kết nối ứng dụng.
-5. Dùng **ALB/SLB, CloudMonitor, SLS và ActionTrail** để xác minh sức khỏe dịch vụ và lưu bằng chứng.
-6. Phân biệt việc vá OS của ECS với bảo trì ACK, RDS và SAE; xác định lớp hạ tầng mà người dùng được phép quản lý.
-7. Thực hiện bài lab canary hai ECS và nghiệm thu bằng kết quả có thể truy vết.
+1. Distinguish patch scanning, patch installation, rebooting, post-verification, and closing an approved change.
+2. Design an ECS maintenance rollout incorporating inventory, baselines, canaries, bounded concurrency, stop-on-failure, and recovery plans.
+3. Combine **CloudOps Orchestration Service (OOS)** and **ECS Cloud Assistant** to execute and track jobs.
+4. Write safe inspection commands for Linux and Windows ECS to evaluate host state, kernel, services, and application connectivity.
+5. Use **ALB/SLB, CloudMonitor, SLS, and ActionTrail** to verify service health and store audit evidence.
+6. Distinguish ECS OS patching from ACK, RDS, and SAE maintenance; identify which infrastructure layers users are permitted to manage.
+7. Execute a two-ECS canary lab and sign off using traceable results.
 
-**Nguyên tắc trung tâm:** một lệnh cập nhật package kết thúc với exit code 0 chưa chứng minh hệ thống đã bảo trì thành công. Cần kiểm tra phiên bản đã chạy, yêu cầu reboot, trạng thái dịch vụ, traffic thực tế và SLO.
+**Core principle:** a package update command exiting with code 0 does not prove maintenance succeeded. You must verify running versions, pending reboot status, service health, live traffic, and SLOs.
 
-## 2. Vì sao quản lý thay đổi quan trọng?
+## 2. Why change management matters
 
-Giả sử ứng dụng Spring Boot `orders-api` đang chạy trên hai ECS phía sau Application Load Balancer (ALB). Bản vá kernel yêu cầu khởi động lại máy. Nếu chạy cập nhật và reboot đồng thời trên cả hai ECS, hệ thống có thể mất toàn bộ backend. Nếu cập nhật máy thứ nhất thành công nhưng chưa kiểm tra readiness mà đã chuyển sang máy thứ hai, các request vẫn có thể thất bại.
+Suppose the Spring Boot application `orders-api` runs on two ECS instances behind an Application Load Balancer (ALB). A kernel patch requires a reboot. If updates and reboots run simultaneously on both ECS instances, the system loses all backends. If the first host updates successfully yet traffic shifts to the second before verifying readiness, requests still fail.
 
-Một lần bảo trì đáng tin cậy phải trả lời được:
+A reliable maintenance run must answer:
 
-- **Vá gì?** Những gói hoặc lỗ hổng nào nằm trong baseline đã được duyệt?
-- **Vá ở đâu?** Account, region, resource group, instance IDs và môi trường nào?
-- **Khi nào?** Cửa sổ bảo trì, thời gian dự kiến, giới hạn gián đoạn?
-- **Ai chịu trách nhiệm?** Owner, người phê duyệt, đội trực sự cố?
-- **Có thể phục hồi không?** Snapshot, image, backup, kế hoạch failover hoặc dựng lại?
-- **Đạt chưa?** Compliance, phiên bản kernel, readiness, giao dịch thử và metrics của dịch vụ.
+- **What is patched?** Which packages or vulnerabilities belong to the approved baseline?
+- **Where is it patched?** Which account, region, resource group, instance IDs, and environment?
+- **When?** Which maintenance window, expected duration, and disruption budget?
+- **Who is accountable?** Owner, approver, and incident on-call team?
+- **Can we recover?** Snapshots, images, backups, failover, or rebuild plans?
+- **Did it pass?** Compliance, kernel version, readiness, synthetic transactions, and service metrics.
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| Patch inventory | Danh sách instance, OS, gói, phiên bản và quan hệ ứng dụng |
-| Patch baseline | Quy tắc chọn những bản vá được phép áp dụng |
-| Patch scan | Kiểm tra bản vá còn thiếu; thường không cài gì |
-| Patch install | Thực hiện cập nhật các gói thuộc baseline |
-| Maintenance window | Khoảng thời gian được duyệt, có người giám sát |
-| Canary | Một hoặc vài máy đại diện được bảo trì trước |
-| Batch / wave | Tập host được bảo trì trong một đợt |
-| Post-maintenance verification | Kiểm tra OS, ứng dụng, traffic và tác động nghiệp vụ |
-| Rollback / recovery | Phục hồi trạng thái phục vụ hoặc tiến hành sửa tiếp có kiểm soát |
-| Evidence | Dấu vết execution, danh sách gói, metrics, phê duyệt và kết luận |
+| Patch inventory | List of instances, OS, packages, versions, and application relationships |
+| Patch baseline | Rules selecting which patches are approved for installation |
+| Patch scan | Checks for missing patches; normally installs nothing |
+| Patch install | Applies updates matching the baseline |
+| Maintenance window | Approved time slot with active monitoring |
+| Canary | One or a few representative hosts patched first |
+| Batch / wave | Group of hosts patched in a single stage |
+| Post-maintenance verification | Checks OS, application, live traffic, and business impact |
+| Rollback / recovery | Restoring serving state or executing a controlled forward-fix |
+| Evidence | Execution traces, package lists, metrics, approvals, and sign-off |
 
-Cập nhật kernel có thể làm gói mới xuất hiện trên disk trong khi hệ thống vẫn đang chạy kernel cũ cho tới khi reboot. Một số bản vá không yêu cầu reboot nhưng dịch vụ phải restart để nạp thư viện mới. Do đó quy trình cần gắn quyết định reboot với tài liệu của bản vá và kiểm tra runtime.
+Kernel updates can place new packages on disk while the host still runs the old kernel until rebooted. Some patches skip reboots yet require service restarts to load updated libraries. Workflows must therefore tie reboot decisions to patch release notes and runtime checks.
 
-## 3. Kiến trúc tự động hóa trên Alibaba Cloud
+## 3. Automation architecture on Alibaba Cloud
 
-**CloudOps Orchestration Service (OOS)** điều phối workflow và lịch chạy; **Cloud Assistant** thực thi lệnh trong ECS qua agent mà không cần mở SSH trực tiếp. **RAM** hạn chế quyền điều phối và quyền API. **CloudMonitor** cung cấp metrics/alarms; **SLS** tập trung log; **ActionTrail** hỗ trợ truy vết thao tác qua API/console.
+**CloudOps Orchestration Service (OOS)** orchestrates workflows and schedules; **Cloud Assistant** executes commands inside ECS via an agent without opening direct SSH. **RAM** restricts orchestration and API permissions. **CloudMonitor** provides metrics/alarms, **SLS** centralizes logs, and **ActionTrail** audits API/console actions.
 
 ~~~mermaid
 flowchart TD
-    A["Change ticket và phê duyệt"] --> B["OOS: danh sách ECS, baseline, schedule"]
+    A["Change ticket and approval"] --> B["OOS: ECS list, baseline, schedule"]
     B --> C["Preflight: scope, health, backup"]
     C --> D["Canary / Batch 1"]
-    D --> E["Cloud Assistant: scan, patch, reboot khi cần"]
-    E --> F["Hậu kiểm host, ứng dụng, ALB"]
-    F --> G{"Health và SLO đạt?"}
-    G -->|Có| H["Batch tiếp theo"]
-    G -->|Không| I["STOP: cảnh báo và phục hồi"]
-    H --> J["Đối chiếu compliance, kết thúc"]
+    D --> E["Cloud Assistant: scan, patch, reboot if needed"]
+    E --> F["Post-check host, app, ALB"]
+    F --> G{"Health and SLO met?"}
+    G -->|Yes| H["Next batch"]
+    G -->|No| I["STOP: alert and recover"]
+    H --> J["Reconcile compliance and finish"]
     J --> K["Evidence: OOS, SLS, CloudMonitor, ActionTrail"]
 ~~~
 
-### 3.1. Vai trò từng dịch vụ
+### 3.1. Role of each service
 
-| Dịch vụ | Dùng để làm gì | Giới hạn cần nhớ |
+| Service | Purpose | Limits to remember |
 | --- | --- | --- |
-| ECS | Máy chủ đích cần vá và reboot | Có thể chứa stateful data hoặc service quan trọng |
-| OOS | Template, execution, lịch và điều kiện workflow; Patch Manager nếu OS và cấu hình hỗ trợ | Cần xác minh template/action và OS được hỗ trợ theo phiên bản |
-| Cloud Assistant | Gửi lệnh Shell/PowerShell, thu kết quả, exit code và trạng thái invocation | Agent phải hoạt động; API nhận lệnh chưa có nghĩa lệnh đã chạy xong |
-| ECS Snapshot / Image | Tạo recovery point hoặc mẫu host tốt | Snapshot không tự bảo đảm nhất quán ứng dụng |
-| ALB/SLB | Ngừng nhận request mới, drain, health và đưa backend vào traffic | Cần đủ backend khác để tiếp nhận tải |
-| CloudMonitor | CPU, disk, alarms, quan sát sau bảo trì | Host metrics chưa chứng minh nghiệp vụ thành công |
-| SLS | Ứng dụng, hệ thống và error logs | Phải tránh ghi bí mật vào log |
-| ActionTrail | Ai gọi API tạo/chạy lệnh, reboot, thay cấu hình | Không thay thế stdout của Cloud Assistant |
-| RAM | Role chạy OOS và policy giới hạn target | Quyền RAM không thay quyền root trong OS |
+| ECS | Target hosts to patch and reboot | May hold stateful data or critical services |
+| OOS | Templates, executions, schedules, and workflow gates; Patch Manager where OS/config supported | Verify template/action and OS support per version |
+| Cloud Assistant | Runs Shell/PowerShell commands, returns stdout, exit code, and invocation status | Agent must be online; API submission does not mean command finished |
+| ECS Snapshot / Image | Creates recovery points or golden host templates | Snapshots alone do not guarantee application consistency |
+| ALB/SLB | Stops new requests, drains connections, checks health, restores traffic | Requires sufficient remaining backends to absorb load |
+| CloudMonitor | CPU, disk, alarms, post-maintenance telemetry | Host metrics alone do not prove business success |
+| SLS | Application, system, and error logs | Must avoid logging secrets |
+| ActionTrail | Audits who called APIs to run commands, reboot, or edit configs | Does not replace Cloud Assistant stdout |
+| RAM | OOS execution role and target-scoping policies | RAM permissions do not replace OS root privileges |
 
-Tên màn hình OOS, schema template và khả năng của Patch Manager có thể khác nhau theo region, loại ECS và OS. Đọc đúng danh sách hỗ trợ trước khi lập lịch rộng.
+OOS console screens, template schemas, and Patch Manager features vary across regions, ECS types, and OS distributions. Verify the official support matrix before scheduling broad rollouts.
 
-### 3.2. Hai hướng triển khai thực tế
+### 3.2. Two practical implementation patterns
 
-**Dùng Patch Manager/khả năng dựng sẵn của OOS:** khi OS được hỗ trợ, chọn nhóm instance, baseline, chế độ scan/install và lịch. Kiểm tra cách tính compliance và hành vi reboot của cấu hình cụ thể.
+**Using OOS Patch Manager/built-in capabilities:** when the OS is supported, select instance groups, baseline, scan/install mode, and schedule. Verify compliance calculation rules and reboot behavior for your chosen configuration.
 
-**Dùng custom OOS orchestration:** tạo workflow gồm preflight, snapshot, drain, gọi Cloud Assistant cài bản vá, reboot có điều kiện, chờ máy/agent trở lại, hậu kiểm và stop-on-failure. Thích hợp nếu cần kiểm tra đặc thù của `orders-api` và cổng quyết định theo metrics.
+**Using custom OOS orchestration:** build a workflow chaining preflight, snapshots, draining, Cloud Assistant patching, conditional reboots, waiting for host/agent recovery, post-checks, and stop-on-failure. Ideal when `orders-api` requires custom smoke tests and metric gates.
 
-API `RunCommand` hoặc `InvokeCommand` có thể tạo invocation bất đồng bộ; phải truy xuất kết quả cuối, mã thoát và timeout của từng instance. Không kết luận thành công chỉ từ HTTP 200 của lời gọi API.
+APIs like `RunCommand` or `InvokeCommand` create asynchronous invocations; poll for final status, exit codes, and per-instance timeouts. Never treat an HTTP 200 API response as patching success.
 
-## 4. Chọn phạm vi và giảm mức độ tác động
+## 4. Scoping and minimizing blast radius
 
-### 4.1. Inventory là điều kiện tiên quyết
+### 4.1. Inventory is a prerequisite
 
-Ví dụ danh sách trước khi vá:
+Example pre-patching host list:
 
-| Instance | Môi trường | OS | Vai trò | AZ | Cách kiểm tra |
+| Instance | Environment | OS | Role | AZ | Check method |
 | --- | --- | --- | --- | --- | --- |
 | `i-lab-dev-01` | dev | Alibaba Cloud Linux 3 | orders-api | A | systemd + HTTP readiness |
 | `i-lab-stg-01` | staging | Ubuntu | orders-api | B | application smoke test |
 | `i-prod-app-a` | prod | Alibaba Cloud Linux | orders-api | A | ALB + SLO |
 | `i-prod-app-b` | prod | Alibaba Cloud Linux | orders-api | B | ALB + SLO |
-| `i-prod-db-local` | prod | Windows/Linux | DB tự quản | A | Backup nhất quán + replication |
+| `i-prod-db-local` | prod | Windows/Linux | Self-managed DB | A | Consistent backup + replication |
 
-Các ID chỉ là minh họa. Đừng chọn chung tất cả instance dựa vào một tag mơ hồ như `Team=App`; đối chiếu account, region, ID, tag, owner và vai trò trước execution. Với scope chọn theo tag động, phải ghi lại **danh sách ID thực tại thời điểm bắt đầu** để tránh cập nhật nhầm máy vừa được gắn tag.
+All IDs are illustrative. Never target instances using a vague tag like `Team=App`; verify account, region, IDs, tags, owners, and roles before execution. When targeting dynamic tag selectors, freeze the **resolved instance ID list at start time** so newly tagged hosts are not patched unexpectedly.
 
-### 4.2. Giới hạn đồng thời
+### 4.2. Concurrency limits
 
-- **Dev:** có thể tự động nhiều hơn nhưng vẫn phải tách khỏi staging/prod.
-- **Staging:** áp dụng trước prod, quan sát tương thích package/runtime.
-- **Prod stateless:** canary một máy, sau đó từng batch nhỏ, khác AZ khi có thể.
-- **Prod stateful hoặc cluster quorum:** trình tự do owner dịch vụ quyết định; cần backup/failover/PDB/quorum chuyên biệt.
-- **Chỉ một ECS:** reboot chắc chắn có khoảng gián đoạn trừ khi tạo thêm replica và chuyển traffic trước.
+- **Dev:** higher automation is fine, yet stay strictly isolated from staging/prod.
+- **Staging:** patch before prod and verify package/runtime compatibility.
+- **Prod stateless:** canary one host, then small batches spread across AZs where possible.
+- **Prod stateful or quorum clusters:** sequence dictated by service owner; requires specialized backups, failover, PDBs, and quorum checks.
+- **Single ECS:** rebooting guarantees downtime unless an extra replica is provisioned and traffic shifted first.
 
-Stateful service trên ECS cần đánh giá riêng, ví dụ PostgreSQL tự quản có replication khác một API stateless có thể thay host. Không lấy max concurrency từ số lượng máy đơn thuần; phải xét **capacity còn lại khi một host không phục vụ**.
+Stateful services on ECS demand dedicated assessment—for example, self-managed PostgreSQL with replication differs from stateless APIs where hosts are interchangeable. Never derive max concurrency from host count alone; check **remaining capacity while a host is out of rotation**.
 
-### 4.3. RAM và danh tính
+### 4.3. RAM and identity separation
 
-Tách quyền:
+Separate roles:
 
-1. Người tạo/duyệt change được xem scope và gate.
-2. Role OOS được chạy workflow và thao tác cloud cần thiết trên các ECS đã cho phép.
-3. Người/role xem bằng chứng chỉ cần quyền đọc OOS/Cloud Assistant/log.
-4. Runtime application role chỉ được gọi RDS/OSS/KMS theo chức năng ứng dụng.
+1. Change creators/approvers inspect scope and gates.
+2. The OOS execution role runs workflows and allowed cloud calls only on permitted ECS targets.
+3. Evidence viewers hold read-only access to OOS/Cloud Assistant/logs.
+4. Runtime application roles call RDS/OSS/KMS solely for application functions.
 
-Không dùng RAM AccessKey của tài khoản chủ cho automation và không để secret trong script/command line. Các API action cần cấp phụ thuộc chính xác vào template, cơ chế assume role và dịch vụ đích; kiểm tra policy theo deployment thực tế.
+Never use root/owner AccessKeys for automation, and never embed secrets inside scripts or CLI flags. Exact required IAM actions depend on templates, role assumption setup, and target services; validate policies against real deployments.
 
-## 5. Preflight và cơ chế dự phòng
+## 5. Preflight and contingency safeguards
 
-Trước khi cài bất kỳ package nào, thực hiện:
+Before installing any package:
 
-1. Xác minh **change ID**, approval, account/region và target ID đúng với danh sách đã chốt.
-2. Kiểm tra OS/architecture/package manager, trạng thái Cloud Assistant Agent và quyền thực thi.
-3. Kiểm tra số lượng target healthy, CPU, bộ nhớ, disk, inode, `/boot`, log và khả năng truy cập repository.
-4. Xác nhận không có tác vụ update khác đang giữ package manager lock; không xóa lock tùy tiện.
-5. Quét/dry-run bản vá, nhận diện package có nguy cơ thay kernel, glibc, OpenSSL, Java runtime, network driver.
-6. Tạo snapshot/image hoặc kiểm chứng phương án phục hồi phù hợp, chờ tác vụ backup hoàn tất.
-7. Chạy baseline health của ứng dụng và đo SLO trước bảo trì.
-8. Chốt timeout, số retry tối đa, batch size, stop-on-failure và người trực để xử lý.
+1. Confirm **change ID**, approval, account/region, and target IDs against the locked list.
+2. Verify OS/architecture/package manager, Cloud Assistant Agent health, and execution permissions.
+3. Check healthy target counts, CPU, memory, disk, inodes, `/boot`, log space, and repository reachability.
+4. Confirm no concurrent update process holds a package manager lock; never blindly delete lock files.
+5. Scan/dry-run patches and flag packages touching the kernel, `glibc`, OpenSSL, Java runtime, or network drivers.
+6. Create snapshots/images or verify recovery options and wait for backups to finish.
+7. Capture application baseline health and pre-maintenance SLOs.
+8. Lock timeouts, max retries, batch size, stop-on-failure rules, and on-call contacts.
 
-Một mẫu change record:
+Sample change record:
 
 ~~~text
 Change: CHG-EXAMPLE-2026-004
 Target: prod / ap-southeast-1 / orders-api ECS list
 Patch baseline: security-reviewed
-Window: 2026-12-01 01:00-03:00 Asia/Ho_Chi_Minh (minh họa)
+Window: 2026-12-01 01:00-03:00 Asia/Ho_Chi_Minh (illustrative)
 Canary: i-prod-app-a
 Max concurrency: 1
-Expected reboot: theo kết quả bản vá
-Recovery point: snapshot/image ID đã hoàn tất
+Expected reboot: per patch requirements
+Recovery point: completed snapshot/image ID
 Gates: OS, readiness, smoke, ALB healthy, SLO
-Abort: reboot timeout, patch failure, 5xx tăng hoặc lỗi nghiệp vụ
+Abort: reboot timeout, patch failure, rising 5xx, or business errors
 Owner: Platform On-call
 Approval: Release manager
-Evidence: OOS execution ID, invocation IDs, logs và metrics
+Evidence: OOS execution ID, invocation IDs, logs, and metrics
 ~~~
 
-Cửa sổ và ID trong ví dụ là dữ liệu minh họa, không phải lịch thực tế. Không lưu password hoặc token trong ticket.
+Windows and IDs above are illustrative, not real schedules. Never store passwords or tokens inside tickets.
 
-## 6. Tổ chức OOS workflow theo bước có thể kiểm chứng
+## 6. Structuring an OOS workflow with verifiable steps
 
-Một workflow tổng quát:
+Generalized workflow:
 
 ~~~yaml
-# PSEUDOCODE MINH HỌA: KHÔNG PHẢI OOS TEMPLATE YAML CÓ THỂ CHẠY
+# ILLUSTRATIVE PSEUDOCODE: NOT A RUNNABLE OOS TEMPLATE YAML
 input:
   changeId: CHG-EXAMPLE-2026-004
   approvedInstanceIds: [i-prod-app-a, i-prod-app-b]
@@ -184,22 +184,22 @@ steps:
   - writeEvidenceReport
 ~~~
 
-**Đây là mô hình logic**, không phải tên action hay cú pháp chính thức của OOS. Khi thực thi, chọn OOS template/action có thật trong phiên bản đang dùng, xác định input/output, phân quyền RAM, giới hạn concurrent và cơ chế error handling.
+**This is a logical model**, not official OOS action names or syntax. In practice, select real OOS templates/actions for your version and configure inputs/outputs, RAM permissions, concurrency caps, and error handling.
 
-Cần quy định:
+Specify:
 
-- **Timeout từng bước:** quét, tải gói, cài, reboot, chờ readiness và đo metrics.
-- **Retry có giới hạn:** dành cho lỗi mạng tạm thời; không retry mù quáng package installation hoặc reboot.
-- **Idempotency:** chạy lại kiểm tra không làm thay dữ liệu hoặc lặp reboot không cần thiết.
-- **Stop-on-failure:** không bảo trì batch tiếp khi canary chưa đạt.
-- **Bằng chứng:** mỗi step lưu trạng thái, thời điểm, target và kết quả không chứa bí mật.
-- **Rollback chỉ khi phù hợp:** không tự restore snapshot/downgrade OS khi nguyên nhân còn chưa rõ.
+- **Per-step timeouts:** scanning, downloading, installing, rebooting, readiness waits, and metric evaluation.
+- **Bounded retries:** apply to transient network glitches; never blindly retry package installs or reboots.
+- **Idempotency:** re-running checks must not alter data or trigger unnecessary reboots.
+- **Stop-on-failure:** halt subsequent batches if the canary fails any gate.
+- **Evidence:** every step records status, timestamps, targets, and secret-free outputs.
+- **Selective rollback:** never restore snapshots or downgrade OS kernels blindly before identifying the fault.
 
-## 7. Linux ECS: scan và đánh giá bản vá
+## 7. Linux ECS: scanning and evaluating patches
 
-### 7.1. Kiểm tra OS và sức khỏe trước sửa đổi
+### 7.1. Pre-change OS and health check
 
-Ví dụ Shell script **chỉ đọc**:
+Example **read-only** Shell script:
 
 ~~~bash
 #!/usr/bin/env bash
@@ -226,50 +226,50 @@ curl --fail --silent --show-error --max-time 5 \
 echo "PREFLIGHT=PASS"
 ~~~
 
-Giả định ứng dụng đã bật Spring Boot Actuator readiness ở URL trên. Nếu service/endpoint chưa có, thay đúng tên service và đường health của môi trường. Khi health cần authentication, dùng cơ chế cấp danh tính ngắn hạn thay vì hardcode token.
+Assumes Spring Boot Actuator readiness is enabled at that URL. Adjust service names and health endpoints to match your environment. If health endpoints require authentication, use short-lived credentials instead of hardcoded tokens.
 
-### 7.2. Package manager và exit code
+### 7.2. Package managers and exit codes
 
-| Hệ điều hành | Lệnh xem bản cập nhật | Lưu ý |
+| Operating system | Commands to inspect updates | Notes |
 | --- | --- | --- |
-| Alibaba Cloud Linux 3 / RHEL-like mới | `dnf check-update`; `dnf updateinfo list security` | Phụ thuộc metadata advisory trong repo |
-| RHEL/CentOS/Alibaba Cloud Linux đời cũ | `yum check-update` | Support và phạm vi advisory tùy OS |
-| Ubuntu/Debian | `apt list --upgradable`; `apt-get -s upgrade` | Lệnh upgrade có thể bao gồm bản vá không phải security |
+| Alibaba Cloud Linux 3 / modern RHEL-like | `dnf check-update`; `dnf updateinfo list security` | Depends on advisory metadata in repos |
+| Legacy RHEL/CentOS/Alibaba Cloud Linux | `yum check-update` | Support and advisory coverage vary by OS |
+| Ubuntu/Debian | `apt list --upgradable`; `apt-get -s upgrade` | Upgrade commands may include non-security updates |
 
-Ví dụ rà soát Ubuntu/Debian:
+Ubuntu/Debian inspection example:
 
 ~~~bash
 sudo apt-get update
 sudo apt-get -s upgrade
 apt list --upgradable
-# Lệnh thực thi sau khi đã được duyệt:
+# Run only after approval:
 # sudo apt-get upgrade
 ~~~
 
-Ví dụ rà soát dòng RPM:
+RPM-family inspection example:
 
 ~~~bash
-# check-update có thể trả mã 100 khi CÓ bản cập nhật.
+# check-update may exit 100 when updates ARE available.
 sudo dnf check-update || test "$?" -eq 100
 sudo dnf updateinfo list security || true
 sudo dnf upgrade --security --assumeno
-# Chỉ được cài nếu baseline/repo cho phép:
+# Install only if baseline/repo permits:
 # sudo dnf upgrade --security -y
 ~~~
 
-Không xem `apt-get upgrade` là cơ chế "security-only" nếu repo/pinning chưa được thiết kế cho yêu cầu đó. Không dùng `|| true` để che lỗi ở bước install thật. Script phải phân biệt mã thoát của lệnh scan với lỗi khi cài package.
+Never treat `apt-get upgrade` as "security-only" unless repositories and pinning are explicitly configured for that behavior. Never mask real install failures with `|| true`. Scripts must separate scan exit codes from actual package installation errors.
 
-### 7.3. Reboot đúng điều kiện
+### 7.3. Conditional reboots
 
-Một số gói mới sẽ không có hiệu lực đầy đủ khi host chưa reboot/restart. Ví dụ:
+Some updated packages do not take full effect until the host reboots or services restart. Example:
 
 ~~~bash
-# Ubuntu có thể tạo marker khi reboot cần thiết.
+# Ubuntu creates a marker file when a reboot is required.
 if test -f /var/run/reboot-required; then
   echo "reboot-required"
 fi
 
-# Một số hệ RPM có lệnh needs-restarting nếu cài gói hỗ trợ.
+# Some RPM systems provide needs-restarting if helper packages are installed.
 if command -v needs-restarting >/dev/null 2>&1; then
   needs-restarting -r || true
 fi
@@ -278,14 +278,14 @@ echo "current kernel: $(uname -r)"
 echo "boot id: $(cat /proc/sys/kernel/random/boot_id)"
 ~~~
 
-Marker/lệnh này chỉ là **tín hiệu**, cần đối chiếu yêu cầu cụ thể của bản vá. Trong workflow production, phải xử lý mã thoát của `needs-restarting` theo tài liệu OS và không mặc định mọi nonzero đều giống nhau.
+Markers/commands are **advisory signals**; verify exact patch requirements. Production workflows must interpret `needs-restarting` exit codes per OS documentation instead of treating all non-zero exits identically.
 
-Trước reboot, rút host khỏi ALB server group hoặc dùng cơ chế traffic drain được hỗ trợ; đợi request đang chạy hoàn tất theo thời gian quy định. Sau reboot, đợi **instance chạy, agent trở lại, kernel version đúng, dịch vụ Ready và target ALB healthy**.
-## 8. Windows ECS: kiểm tra trước và sau bảo trì
+Before rebooting, remove the host from the ALB server group or trigger supported traffic draining, waiting for in-flight requests to complete within policy. Afterward, wait for **instance running, agent online, target kernel active, service Ready, and ALB target healthy**.
+## 8. Windows ECS: pre- and post-maintenance checks
 
-Windows Server có cơ chế Windows Update, patch catalog, cập nhật tích lũy và trạng thái pending reboot khác Linux. Không giả định mọi Windows ECS có sẵn PowerShell cmdlet `Install-WindowsUpdate`: cmdlet này thường do module ngoài như `PSWindowsUpdate` cung cấp. Ưu tiên Patch Manager/công cụ quản lý Windows Update phù hợp và kiểm tra hệ điều hành được hỗ trợ.
+Windows Server handles Windows Update, patch catalogs, cumulative updates, and pending-reboot flags differently from Linux. Never assume every Windows ECS includes the `Install-WindowsUpdate` PowerShell cmdlet, which typically comes from third-party modules like `PSWindowsUpdate`. Prefer Patch Manager or native Windows Update management tools and verify OS compatibility.
 
-Ví dụ script **chỉ đọc** chạy qua Cloud Assistant với quyền cần thiết:
+Example **read-only** script run via Cloud Assistant with appropriate privileges:
 
 ~~~powershell
 $ErrorActionPreference = 'Stop'
@@ -310,9 +310,9 @@ if ($response.StatusCode -ne 200) {
 Write-Output 'POSTCHECK_APP=PASS'
 ~~~
 
-`OrdersApi` và readiness endpoint chỉ là ví dụ; đổi theo ứng dụng thực. `Get-HotFix` không nhất thiết liệt kê tất cả các loại update của Windows, vì vậy để kết luận compliance phải dùng thông tin cập nhật có thẩm quyền phù hợp hệ điều hành và patch tool đã chọn.
+`OrdersApi` and the readiness URL are examples; substitute real app names. `Get-HotFix` does not always list every Windows update type, so confirm compliance using authoritative data from your OS and chosen patch tool.
 
-Đọc sự kiện hệ thống gần thời gian reboot:
+Inspect system events around reboot time:
 
 ~~~powershell
 $since = (Get-Date).AddHours(-3)
@@ -324,31 +324,31 @@ Get-WinEvent -FilterHashtable @{
   Select-Object TimeCreated, Id, ProviderName, LevelDisplayName, Message
 ~~~
 
-Chỉ lưu bản ghi cần thiết, loại bỏ dữ liệu nhạy cảm. Nếu việc vá Windows yêu cầu reboot, kiểm tra `LastBootUpTime` thay đổi và xác nhận service sau khi agent hoạt động trở lại.
+Retain only necessary records and strip sensitive content. When Windows patching requires a reboot, confirm `LastBootUpTime` changed and verify services once the agent reconnects.
 
-## 9. Hậu kiểm sau bảo trì phải có nhiều lớp
+## 9. Multi-layer post-maintenance verification
 
-Các kiểm tra cần chạy **sau khi cài bản vá và sau reboot nếu cần**. Cách đánh giá chỉ dựa vào sự sống của ECS hoặc lệnh `systemctl` là chưa đủ.
+Run checks **after installing patches and completing any required reboot**. Checking only whether ECS is running or `systemctl` reports active is insufficient.
 
-### 9.1. Lớp máy chủ
+### 9.1. Host layer
 
-- ECS ở trạng thái được phép phục vụ, Cloud Assistant Agent trở lại và các tác vụ cập nhật kết thúc.
-- OS/kernel/build và các gói mục tiêu ở phiên bản đúng; không còn yêu cầu reboot chưa xử lý.
-- Đĩa, inode, memory và filesystem ổn định; không phát sinh kernel panic, OOM hay disk error.
-- DNS, route, đồng bộ thời gian và kết nối tới các endpoint cần thiết hoạt động.
-- Không có package lock, quy trình cài đặt dở dang hoặc dịch vụ nền tảng quan trọng bị vô hiệu.
+- ECS is in serving state, Cloud Assistant Agent is online, and update tasks completed.
+- OS/kernel/build and target packages match expected versions; no unresolved pending reboot remains.
+- Disk, inodes, memory, and filesystems are healthy; zero kernel panics, OOMs, or disk errors.
+- DNS, routes, time sync, and connectivity to required endpoints function properly.
+- No lingering package locks, half-installed updates, or disabled core services.
 
-Với Linux, có thể so sánh `/proc/sys/kernel/random/boot_id` trước/sau để xác minh reboot thực sự diễn ra. Nhưng reboot thành công không có nghĩa ứng dụng đã phục vụ được.
+On Linux, compare `/proc/sys/kernel/random/boot_id` before and after to prove a reboot actually occurred. Yet a successful reboot still does not prove the application serves users.
 
-### 9.2. Lớp ứng dụng và phụ thuộc
+### 9.2. Application and dependency layer
 
-- Process đang chạy, cổng được mở và log không có exception mới.
-- Readiness endpoint đạt; startup/liveness check không gây restart loop.
-- Kết nối RDS/Redis/OSS và các API nội bộ bằng danh tính runtime hợp lệ.
-- Nếu bản vá thay TLS/OpenSSL/JDK hoặc driver, kiểm tra handshake và kết nối cơ sở dữ liệu.
-- Thực hiện smoke test read-only hoặc trên dữ liệu kiểm thử; không gây tác dụng phụ trong production.
+- Process is running, listening ports are bound, and logs show no new exceptions.
+- Readiness endpoints pass; startup/liveness probes do not trigger restart loops.
+- Connections to RDS/Redis/OSS and internal APIs succeed using valid runtime identities.
+- If patches updated TLS/OpenSSL/JDK or drivers, verify TLS handshakes and DB connectivity.
+- Run read-only or test-data smoke tests without causing side effects in production.
 
-Ví dụ hậu kiểm tối thiểu trên Linux:
+Minimal Linux post-check example:
 
 ~~~bash
 #!/usr/bin/env bash
@@ -363,34 +363,34 @@ curl --fail --silent --show-error --max-time 5 \
 echo "POSTCHECK=PASS"
 ~~~
 
-URL `/version` cần có thật ở ứng dụng hoặc phải thay bằng một smoke test tương ứng. Không in response có thể chứa dữ liệu nhạy cảm. Bước Cloud Assistant/OOS phải ghi nhận exit code của toàn bộ script; không chỉ kiểm tra script được gửi.
+The `/version` endpoint must exist on the application or be replaced with an equivalent smoke check. Never print responses that could expose sensitive metadata. OOS/Cloud Assistant steps must verify the entire script's exit code rather than merely confirming command dispatch.
 
-### 9.3. Lớp traffic và nghiệp vụ
+### 9.3. Traffic and business layer
 
-Sau khi host đạt readiness:
+Once the host passes readiness:
 
-1. Đưa target trở lại ALB/SLB bằng quy trình phù hợp với server group và cơ chế drain của dịch vụ.
-2. Đợi load balancer ghi nhận backend khỏe.
-3. Gửi request qua **đường truy cập thực tế của người dùng**, bao gồm routing, TLS và authentication thích hợp.
-4. So sánh 5xx, timeout, p95 latency, error logs và kết nối RDS với baseline.
-5. Quan sát trong một khoảng đủ mẫu rồi mới cho phép batch tiếp theo.
+1. Re-register the target with ALB/SLB according to server group and service drain rules.
+2. Wait for the load balancer to mark the backend healthy.
+3. Send requests through **real user ingress paths**, covering routing, TLS, and authentication.
+4. Compare 5xx, timeouts, p95 latency, error logs, and RDS connections against baseline.
+5. Observe across a sufficient sample window before releasing the next batch.
 
-| Tín hiệu | Cách kiểm | Ý nghĩa |
+| Signal | How to check | Meaning |
 | --- | --- | --- |
-| System/Instance health | ECS monitor, Cloud Assistant | Máy và agent hoạt động |
-| App readiness | HTTP probe nội bộ | App sẵn sàng xử lý request |
-| ALB target health | Server group + monitor | Backend đang nhận traffic hợp lệ |
-| HTTP error rate | ALB/SLS/ARMS | Tác động tới người dùng |
-| p95 latency | Monitoring có đủ số mẫu | Thời gian xử lý sau vá |
-| DB connection failures | Application logs/metrics | Phụ thuộc backend còn hoạt động |
-| Package/kernel version | OS inventory | Bản vá thực sự có hiệu lực |
-| Compliance | Patch scan sau install | Mức tuân thủ baseline |
+| System/Instance health | ECS monitor, Cloud Assistant | Host and agent operational |
+| App readiness | Internal HTTP probe | App ready to handle traffic |
+| ALB target health | Server group + monitor | Backend receiving valid traffic |
+| HTTP error rate | ALB/SLS/ARMS | User-facing impact |
+| p95 latency | Monitoring with enough samples | Post-patch processing speed |
+| DB connection failures | Application logs/metrics | Backend dependencies intact |
+| Package/kernel version | OS inventory | Patch genuinely active |
+| Compliance | Post-install patch scan | Baseline adherence |
 
-Đừng đặt ngưỡng "0 lỗi tuyệt đối" nếu baseline dịch vụ có tỷ lệ lỗi nền và tải biến động. Ngưỡng SLO phải có cửa sổ đo, số mẫu tối thiểu và người sở hữu phê duyệt.
+Never require an unrealistic "strictly 0 errors" gate if normal baseline traffic has background noise. SLO gates need defined measurement windows, minimum sample floors, and owner sign-off.
 
-## 10. Bảo trì theo canary và từng batch
+## 10. Canary and batch maintenance
 
-Với hai ECS A/B ở nhiều AZ phía sau ALB:
+With two ECS hosts A/B in separate AZs behind ALB:
 
 ~~~mermaid
 sequenceDiagram
@@ -399,95 +399,95 @@ sequenceDiagram
     participant A as ECS A
     participant B as ECS B
     participant M as Monitoring
-    W->>M: Đọc baseline, đảm bảo đủ healthy targets
+    W->>M: Read baseline, verify enough healthy targets
     W->>L: Drain ECS A
-    W->>A: Backup/scan/install/reboot nếu cần
-    A-->>W: OS và readiness PASS
-    W->>L: Đưa ECS A vào traffic
-    W->>M: Quan sát ALB và SLO
-    alt Canary đạt
+    W->>A: Backup/scan/install/reboot if needed
+    A-->>W: OS and readiness PASS
+    W->>L: Restore ECS A to traffic
+    W->>M: Observe ALB and SLO
+    alt Canary passes
         M-->>W: GO
         W->>L: Drain ECS B
         W->>B: Patch + reboot + postcheck
         B-->>W: PASS
-        W->>L: Đưa ECS B vào traffic
-    else Canary lỗi
+        W->>L: Restore ECS B to traffic
+    else Canary fails
         M-->>W: NO-GO
-        W->>W: Stop, lưu bằng chứng và thông báo
+        W->>W: Stop, preserve evidence, and alert
     end
 ~~~
 
-Quy tắc:
+Rules:
 
-- Không drain A nếu B đang unhealthy hoặc không đủ capacity chịu tải.
-- Không reboot B cho đến khi A thật sự trở lại trạng thái healthy và hoàn thành thời gian quan sát.
-- Không tự retry reboot khi job đã timeout nhưng instance còn trong quá trình khởi động.
-- Không coi kết quả `HTTP 200` từ localhost là thay thế hoàn toàn kết quả qua ALB.
-- Giới hạn batch theo kiến trúc; với hệ quorum-based cần bảo đảm quorum chứ không dựa vào công thức chung.
-- Nếu chỉ có một ECS, phải chuẩn bị downtime được chấp thuận hoặc bổ sung replica trước bảo trì.
+- Never drain A if B is unhealthy or lacks capacity for full load.
+- Never reboot B until A genuinely returns healthy and completes its observation window.
+- Never auto-retry a reboot on timeout while the host may still be booting.
+- Never treat `HTTP 200` on localhost as a substitute for checks routed through ALB.
+- Size batches to the architecture; quorum-based systems must preserve quorum rather than following generic percentages.
+- If only one ECS exists, arrange approved downtime or add a standby replica before patching.
 
-### 10.1. Cổng GO/NO-GO
+### 10.1. GO/NO-GO gates
 
-| Điều kiện | GO | NO-GO |
+| Condition | GO | NO-GO |
 | --- | --- | --- |
-| Package | Gói mục tiêu đúng phiên bản | Cài đặt lỗi/thiếu bản vá |
-| Reboot | Đã reboot nếu cần, OS khỏe | Boot lỗi, pending reboot chưa xử lý |
-| Service | Systemd/Windows Service + readiness PASS | Service fail hoặc health timeout |
-| Traffic | ALB healthy, capacity đủ | Target unhealthy hoặc giảm capacity |
-| SLO | Error và latency trong ngưỡng | Số liệu xấu đi ngoài ngưỡng |
-| Recovery | Có phương án phục hồi hợp lệ | Không có recovery path phù hợp |
+| Packages | Target packages at expected versions | Install error or missing patches |
+| Reboot | Rebooted if required, OS healthy | Boot failure or unresolved pending reboot |
+| Service | Systemd/Windows Service + readiness PASS | Service failure or health timeout |
+| Traffic | ALB healthy, adequate capacity | Unhealthy target or capacity shortfall |
+| SLO | Errors and latency within thresholds | Metrics degraded past thresholds |
+| Recovery | Valid recovery path available | No suitable recovery path |
 
-Quyết định này phải được ghi bằng chứng, không thay đổi ngưỡng trong lúc bảo trì chỉ để tạo kết quả PASS.
-## 11. Rollback, khôi phục và những giới hạn quan trọng
+Decisions must be backed by recorded evidence; never relax thresholds mid-maintenance merely to force a PASS.
+## 11. Rollback, recovery, and critical limitations
 
-**Rollback hệ điều hành không giống rollback JAR/container image.** Không có một lệnh chung để hoàn tác an toàn mọi bản vá.
+**Rolling back an OS is not like rolling back a JAR or container image.** There is no universal undo button for every OS patch.
 
-| Thay đổi | Phương án khả thi | Rủi ro |
+| Change | Possible recovery option | Risk |
 | --- | --- | --- |
-| Package ứng dụng | Deploy artifact trước đó | Tương thích với OS mới và dữ liệu hiện tại |
-| Linux package | Downgrade phiên bản cũ nếu repo hỗ trợ | Dependency và script cài đặt có thể không đảo ngược |
-| Linux kernel | Chọn kernel cũ đã kiểm thử hoặc phục hồi image | Kernel modules, driver, bootloader |
-| Windows cumulative update | Gỡ cập nhật nếu Windows cho phép | Nhiều bản vá không gỡ được hoặc cần reboot dài |
-| ECS OS disk | Khôi phục snapshot/image, thay instance | Mất ghi chép sau snapshot, IP/identity khác |
-| ECS stateless | Thay host bằng image được kiểm thử qua IaC/Auto Scaling | Capacity/quota, cấu hình runtime và health warm-up |
-| Dữ liệu stateful | Quy trình backup/restore riêng đã diễn tập | RPO/RTO và tính nhất quán dữ liệu |
+| App package | Redeploy prior artifact | Compatibility with updated OS and live data |
+| Linux package | Downgrade to older version if repo supports it | Dependencies and post-install scripts may be irreversible |
+| Linux kernel | Boot older tested kernel or restore image | Kernel modules, drivers, bootloader issues |
+| Windows cumulative update | Uninstall update if Windows permits | Many updates cannot cleanly uninstall or require long reboots |
+| ECS OS disk | Restore snapshot/image, replace instance | Loss of post-snapshot writes; changed IP/identity |
+| Stateless ECS | Replace host from tested golden image via IaC/Auto Scaling | Capacity/quota limits, runtime config, warm-up |
+| Stateful data | Rehearsed backup/restore procedure | RPO/RTO and data consistency |
 
-**Snapshot chỉ là recovery point**, không phải bằng chứng rằng phục hồi không mất dữ liệu. Với data disks hoặc database tự quản đang ghi liên tục, snapshot crash-consistent có thể thiếu tính nhất quán ứng dụng. Phải xác định RPO/RTO, backup nhất quán và quy trình khôi phục cụ thể.
+**Snapshots are recovery points**, not guarantees of zero data loss. On continuously written data disks or self-managed databases, crash-consistent snapshots may lack application consistency. Define RPO/RTO, consistent backups, and concrete restore runbooks.
 
-Khi canary lỗi, dừng batch còn lại, giữ host lỗi ngoài traffic nếu đã có đủ capacity, thu log và xem nguyên nhân. Sau đó mới chọn restore, reimage, rollback package hay **forward-fix**. Không tự restore snapshot lên dữ liệu đang ghi hoặc force-downgrade kernel chỉ vì một probe timeout.
+When a canary fails, halt remaining batches, keep the bad host out of rotation if spare capacity allows, collect logs, and diagnose first. Only then choose between restore, reimage, package rollback, or **forward-fix**. Never restore snapshots over live writes or force-downgrade kernels over a single probe timeout.
 
-### 11.1. Sự cố cần dừng ngay
+### 11.1. Conditions requiring immediate stop
 
-- Patch script không hoàn tất hoặc exit code thất bại.
-- Kernel/package mới đã cài nhưng host không reboot thành công trong timeout.
-- Đĩa đầy, filesystem lỗi, agent mất liên lạc kéo dài.
-- Service lỗi, readiness thất bại, lỗi kết nối RDS tăng.
-- ALB không phục hồi healthy target hoặc HTTP 5xx/p95 vượt gate.
-- Không còn đủ healthy replicas cho batch kế tiếp.
-- Phạm vi instance hoặc account thực tế khác change ticket.
+- Patch script exits incomplete or with failure codes.
+- New kernel/packages installed, yet host fails to reboot within timeout.
+- Full disk, filesystem corruption, or prolonged agent loss.
+- Service crash, failed readiness, or rising RDS connection errors.
+- ALB fails to restore healthy targets or HTTP 5xx/p95 breaches gates.
+- Insufficient healthy replicas remain for the next batch.
+- Actual target instance or account scope mismatches the change ticket.
 
-Một hệ thống tốt cần **dừng an toàn** và báo rõ phần nào đã thay đổi, phần nào chưa thay, ai xử lý bước kế tiếp.
+Well-engineered automation must **fail safe**, clearly reporting what changed, what stayed untouched, and who handles next steps.
 
-## 12. Giám sát, audit và báo cáo tuân thủ
+## 12. Monitoring, auditing, and compliance reporting
 
-### 12.1. Nguồn bằng chứng
+### 12.1. Evidence sources
 
-| Nguồn | Dữ liệu cần giữ |
+| Source | Data to retain |
 | --- | --- |
-| Change ticket | Lý do, scope, người phê duyệt, lịch và recovery plan |
-| OOS | Template/version, execution ID, trạng thái từng bước |
-| Cloud Assistant | Command/invocation ID, target, exit code, thời điểm và lỗi |
-| ECS inventory | OS/kernel/package trước sau, reboot, host health |
-| Snapshot/Image | Recovery point ID, thời gian hoàn tất, phép thử phục hồi |
-| ALB | Backend target health và hiệu năng traffic |
-| CloudMonitor | Alarm, CPU, memory, disk, latency |
-| SLS/ARMS | Log ứng dụng, trace, HTTP 5xx, RDS connection errors |
-| ActionTrail | Dấu vết API/cloud-console trong phạm vi được ghi nhận |
-| Patch Manager | Scan/compliance khi tính năng hỗ trợ host/OS |
+| Change ticket | Rationale, scope, approvers, schedule, and recovery plan |
+| OOS | Template/version, execution ID, per-step statuses |
+| Cloud Assistant | Command/invocation ID, targets, exit codes, timestamps, and errors |
+| ECS inventory | Before/after OS/kernel/packages, reboot status, host health |
+| Snapshot/Image | Recovery point ID, completion timestamp, restore test results |
+| ALB | Backend target health and traffic performance |
+| CloudMonitor | Alarms, CPU, memory, disk, latency |
+| SLS/ARMS | Application logs, traces, HTTP 5xx, RDS connection errors |
+| ActionTrail | API/console audit trail within recorded scope |
+| Patch Manager | Scan/compliance reports where supported for host/OS |
 
-ActionTrail **không thay thế** stdout/stderr, package inventory hoặc log ứng dụng. Dữ liệu báo cáo cần có quyền đọc/ghi, thời gian lưu và mã hóa phù hợp; loại bỏ secrets khỏi script output.
+ActionTrail **does not replace** stdout/stderr, package inventories, or application logs. Enforce proper read/write controls, retention, and encryption on reports, stripping secrets from script outputs.
 
-Ví dụ báo cáo nội bộ sau maintenance:
+Sample internal post-maintenance report:
 
 ~~~json
 {
@@ -508,136 +508,136 @@ Ví dụ báo cáo nội bộ sau maintenance:
 }
 ~~~
 
-Đây là **schema minh họa do đội vận hành định nghĩa**, không phải phản hồi API OOS hay Cloud Assistant.
+This is an **illustrative team-defined schema**, not native output from OOS or Cloud Assistant APIs.
 
-### 12.2. Chỉ số dài hạn
+### 12.2. Long-term metrics
 
-- **Patch coverage:** số ECS trong inventory được kiểm tra và áp baseline đúng hạn.
-- **Compliance rate:** tỷ lệ host đạt baseline theo loại OS và mức rủi ro.
-- **Patch lead time:** từ khi có bản vá được phê duyệt đến lúc triển khai.
-- **Change failure rate:** tỷ lệ đợt bảo trì khiến dịch vụ suy giảm hoặc phải phục hồi.
-- **MTTR:** thời gian khôi phục sau sự cố bảo trì.
-- **Postcheck coverage:** tỷ lệ host được kiểm tra đủ OS, app, traffic và SLO.
-- **Evidence completeness:** tỷ lệ change có approval, execution, kết quả và chữ ký nghiệm thu.
+- **Patch coverage:** share of inventoried ECS instances scanned and baselined on schedule.
+- **Compliance rate:** percentage of hosts meeting baseline by OS type and risk tier.
+- **Patch lead time:** elapsed time from approved patch availability to production rollout.
+- **Change failure rate:** share of maintenance runs causing service degradation or recovery actions.
+- **MTTR:** time to recover from maintenance-induced incidents.
+- **Postcheck coverage:** share of hosts completing full OS, app, traffic, and SLO verification.
+- **Evidence completeness:** share of changes holding approvals, executions, results, and sign-offs.
 
-Máy chưa hỗ trợ bản vá, đang bị giữ theo exception hoặc chưa được reboot cần có trạng thái riêng; không tính nhầm là compliant.
+Hosts with unsupported patching, active exceptions, or pending reboots must carry distinct statuses—never count them as compliant.
 
-## 13. Bảo trì ACK, RDS và SAE: phân biệt trách nhiệm
+## 13. Maintaining ACK, RDS, and SAE: shared responsibility boundaries
 
 ### 13.1. ACK
 
-Với **Container Service for Kubernetes (ACK)**:
+For **Container Service for Kubernetes (ACK)**:
 
-- Nếu cần nâng OS **worker node**, ưu tiên quy trình nâng cấp/cập nhật node pool được ACK hỗ trợ, kết hợp cordon/drain, PodDisruptionBudget, capacity và rollout.
-- Nếu cập nhật **Kubernetes control plane**, dùng khả năng nâng cấp cụm được sản phẩm hỗ trợ.
-- Nếu vá **thư viện bên trong container**, cần cập nhật base image, build/push image mới và rollout Deployment/GitOps. Vá kernel host không làm image bên trong container tự đổi.
-- Nếu có **stateful workloads**, phải bảo vệ volume, quorum, leader election và thứ tự drain pod.
+- To update **worker node OS**, prefer ACK-supported node pool upgrades combining cordon/drain, PodDisruptionBudgets, spare capacity, and controlled rollouts.
+- To update the **Kubernetes control plane**, use ACK's managed cluster upgrade feature.
+- To patch **libraries inside containers**, update the base image, rebuild/push a new image, and roll out Deployments/GitOps. Patching the host kernel never updates libraries inside container images.
+- For **stateful workloads**, protect persistent volumes, quorum, leader election, and Pod drain ordering.
 
-Không dùng một lệnh reboot Cloud Assistant chạy đồng loạt trên mọi node ACK mà bỏ qua mô hình node pool và PDB.
+Never run a bulk Cloud Assistant reboot across all ACK nodes bypassing node pool controls and PDBs.
 
 ### 13.2. ApsaraDB RDS
 
-RDS là dịch vụ DB được quản lý. Cần xem maintenance window, thông báo vá engine/host, phương án backup/failover và retry của ứng dụng theo tính năng engine/edition. Sau maintenance, kiểm tra kết nối, query, độ trễ, trạng thái replication và error logs. Không coi ECS script là công cụ vá OS của RDS.
+RDS is a managed database service. Manage maintenance windows, host/engine patch notices, backup/failover plans, and application retry logic per engine/edition. Post-maintenance, verify connections, queries, latency, replication health, and error logs. Never treat ECS scripts as RDS OS-patching tools.
 
 ### 13.3. SAE/serverless
 
-**Serverless App Engine (SAE)** quản lý hạ tầng runtime phía dưới ứng dụng. Đội phát triển thường cập nhật artifact/base image/runtime được hỗ trợ rồi redeploy qua pipeline, theo dõi release strategy, health và application metrics. Không thể chạy Cloud Assistant lên host nền tảng mà khách hàng không sở hữu.
+**Serverless App Engine (SAE)** manages the underlying runtime host infrastructure. Engineering teams update supported artifacts/base images/runtimes and redeploy via pipelines while watching release strategies, health checks, and application metrics. You cannot run Cloud Assistant on managed platform hosts you do not own.
 
-Quy tắc ra quyết định: xác định **ai là chủ sở hữu lớp được vá**, sau đó chọn công cụ của dịch vụ tương ứng.
+Decision rule: identify **who owns the layer being patched**, then select the corresponding service mechanism.
 
-## 14. Xử lý sự cố thường gặp
+## 14. Common troubleshooting scenarios
 
-| Triệu chứng | Nguyên nhân có khả năng | Hướng xử lý |
+| Symptom | Likely cause | Remediation |
 | --- | --- | --- |
-| OOS chạy nhầm nhóm máy | Lọc tag/region/account không chặt | So khớp target IDs trước execution, dừng workflow |
-| AccessDenied | RAM role thiếu quyền / sai trust | Xác nhận role, action/resource scope, service permissions |
-| Agent không chạy lệnh | Cloud Assistant Agent offline, host/network lỗi | Kiểm tra agent, instance state, invocation status |
-| API báo thành công nhưng package không đổi | Chưa poll kết quả hoặc script che lỗi | Xem exit status, stderr, package inventory |
-| Scan RPM trả 100 khiến pipeline FAIL | `dnf check-update` báo có update bằng code 100 | Xử lý riêng mã của lệnh scan |
-| Update bị treo | Package manager lock, repo/network, disk | Kiểm tra tác vụ đang chạy, không xóa lock tùy tiện |
-| Reboot xong service vẫn lỗi | Runtime/JDK/TLS/driver/credential ảnh hưởng | System logs, application logs, dependency và smoke |
-| Máy ping được nhưng ALB unhealthy | Port, health path, security group, app chưa ready | ALB target health, routing và readiness |
-| Compliance PASS nhưng kernel cũ | Chưa reboot hoặc kernel mới chưa được chọn | `uname -r`, boot ID, release notes |
-| Host mới bị vá ngoài kế hoạch | Dynamic tag và schedule chồng lấn | Freeze target IDs, rà lịch OOS |
-| Rollback mất dữ liệu | Snapshot không nhất quán hoặc quá cũ | Backup application-consistent, RPO/RTO và restore plan |
-| Toàn bộ pool reboot | Max concurrency sai hoặc hai workflow trùng | Giới hạn batch, lock/điều phối và stop-on-failure |
+| OOS targets wrong host group | Loose tag/region/account filtering | Reconcile exact target IDs pre-execution; stop workflow |
+| AccessDenied | RAM role lacks permissions or wrong trust policy | Check role, action/resource scope, and service permissions |
+| Agent fails to run command | Cloud Assistant Agent offline or host/network fault | Inspect agent status, instance state, and invocation status |
+| API succeeds yet packages unchanged | Didn't poll final output or script masked error | Inspect exit status, stderr, and package inventory |
+| RPM scan exits 100 failing pipeline | `dnf check-update` uses code 100 to signal available updates | Handle scan exit codes explicitly |
+| Update hangs | Package manager lock, repo/network issue, full disk | Inspect active processes; never delete locks recklessly |
+| Service fails after reboot | Runtime/JDK/TLS/driver/credential change impact | Inspect system logs, app logs, dependencies, and smoke checks |
+| Host pings yet ALB reports unhealthy | Port, health path, security group, or app not ready | Inspect ALB target health, routing, and readiness |
+| Compliance PASS yet old kernel active | Pending reboot or bootloader missed new kernel | Verify `uname -r`, boot ID, and release notes |
+| New host patched unexpectedly | Dynamic tags overlapping schedule | Freeze target IDs upfront and audit OOS schedules |
+| Rollback loses data | Crash-inconsistent or stale snapshot | Use app-consistent backups, RPO/RTO, and restore plans |
+| Entire pool reboots at once | Misconfigured max concurrency or overlapping jobs | Cap batch size, enforce locking, and enable stop-on-failure |
 
-## 15. Bài thực hành: canary hai ECS
+## 15. Hands-on exercise: two-ECS canary
 
-### 15.1. Điều kiện
+### 15.1. Prerequisites
 
-Trong tài khoản **lab** không có dữ liệu production, tạo hai ECS Linux cùng ứng dụng demo có health endpoint, OOS/Cloud Assistant, RAM role giới hạn quyền và dashboard quan sát. Có thể thêm ALB để luyện drain/restore traffic. Chuẩn bị recovery point và mức ngân sách/thời gian lab phù hợp.
+In a **lab account** containing zero production data, provision two Linux ECS instances running a demo app with a health endpoint, OOS/Cloud Assistant, least-privilege RAM roles, and monitoring dashboards. Optionally place an ALB in front to practice traffic draining/restoration. Prepare recovery points and lab budget/time bounds.
 
-### 15.2. Các bước
+### 15.2. Steps
 
-1. Ghi account/region/instance IDs, OS version, package manager, Cloud Assistant Agent status, role của từng ECS.
-2. Tạo change ticket lab, scope bản vá nhỏ đã được duyệt, chọn ECS A là canary và đặt concurrency=1.
-3. Chạy preflight phần 7.1 trên cả hai máy; lưu version, disk, health và metrics baseline.
-4. Tạo snapshot/image hoặc xác minh cách dựng lại máy lab; ghi ID và trạng thái backup hoàn tất.
-5. Quét bản vá bằng Patch Manager nếu host được hỗ trợ hoặc bằng Cloud Assistant script; xem dry-run.
-6. Với ECS A, drain traffic nếu có ALB; chạy cập nhật gói đã phê duyệt; lưu invocation/execution ID.
-7. Reboot khi cần, kiểm tra kernel/package thật, boot ID, agent, `systemctl` và readiness.
-8. Đưa ECS A về ALB, theo dõi health, lỗi HTTP và thời gian phản hồi trong cửa sổ quan sát.
-9. Nếu canary đạt tất cả gate, lặp lại với ECS B. Nếu không, workflow phải NO-GO và **không** tác động ECS B.
-10. Dùng bước kiểm tra giả lập trả lỗi hoặc endpoint health không tồn tại để thử stop-on-failure mà không làm hỏng OS.
-11. Thu đủ evidence, đối chiếu trước/sau và dọn tài nguyên lab theo quy trình.
+1. Record account/region/instance IDs, OS versions, package managers, Cloud Assistant Agent status, and roles for both ECS hosts.
+2. Open a lab change ticket scoping a small approved patch set, naming ECS A as canary with `concurrency=1`.
+3. Run the Section 7.1 preflight on both hosts; save baseline versions, disk usage, health, and metrics.
+4. Capture snapshots/images or verify lab rebuild steps; record IDs and completed backup status.
+5. Scan patches via Patch Manager (if supported) or a Cloud Assistant script; inspect dry-run results.
+6. On ECS A, drain ALB traffic if present; install approved patches; record invocation/execution IDs.
+7. Reboot if needed; verify active kernel/packages, boot ID, agent, `systemctl`, and readiness.
+8. Restore ECS A to ALB and observe health, HTTP errors, and latency over the observation window.
+9. If canary passes all gates, repeat on ECS B. If not, workflow must go NO-GO and **leave ECS B untouched**.
+10. Simulate a failing check or nonexistent health endpoint to verify stop-on-failure without damaging the OS.
+11. Gather full evidence, compare before/after states, and tear down lab resources per policy.
 
-### 15.3. Tiêu chí nghiệm thu
+### 15.3. Acceptance criteria
 
-| Tiêu chí | Bằng chứng |
+| Criterion | Evidence |
 | --- | --- |
-| Scope được kiểm soát | Change ID, region, danh sách ECS ID, người duyệt |
-| Preflight có kết quả | OS, disk, package manager, health trước bảo trì |
-| Có recovery | Snapshot/image hoặc runbook khôi phục đã kiểm chứng |
-| Canary trước batch 2 | Execution timeline cho thấy A hoàn tất trước khi B bắt đầu |
-| Cài đúng bản vá | Package inventory/compliance thay đổi đúng phạm vi |
-| Reboot có điều kiện | Thông tin boot/kernel sau bảo trì |
-| Hậu kiểm đầy đủ | OS, agent, service, readiness, ALB/SLO nếu có |
-| Dừng khi lỗi | Bước thử lỗi khiến batch tiếp không chạy |
-| Audit và bảo mật | Logs, invocation, change record không chứa secrets |
+| Controlled scope | Change ID, region, ECS ID list, approver |
+| Preflight recorded | OS, disk, package manager, pre-maintenance health |
+| Recovery ready | Snapshot/image or verified rebuild runbook |
+| Canary before batch 2 | Execution timeline proving A completed before B started |
+| Correct patches installed | Package inventory/compliance delta matches scope |
+| Conditional reboot | Post-maintenance boot ID and kernel verification |
+| Multi-layer post-check | OS, agent, service, readiness, and ALB/SLOs if applicable |
+| Stop-on-failure | Fault injection prevents batch 2 from executing |
+| Audit and security | Logs, invocations, and change records contain zero secrets |
 
-## 16. Những câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-1. Vì sao Cloud Assistant trả invocation ID chưa đủ chứng minh bản vá đã được cài?
-2. Phân biệt scan, install và baseline trong Patch Manager?
-3. Sau nâng kernel, `uname -r` vẫn hiển thị version cũ. Tình huống nào cần kiểm tra?
-4. Một ứng dụng có hai ECS và một ALB. Vì sao phải drain, hậu kiểm và quan sát SLO trước khi vá ECS thứ hai?
-5. Vì sao lệnh `apt-get upgrade` không mặc nhiên là security-only?
-6. Khi ALB báo unhealthy nhưng systemd active, nên tìm nguyên nhân ở đâu?
-7. Vì sao rollback OS package khác khôi phục artifact ứng dụng?
-8. Trường hợp nào phải dùng cơ chế maintenance của ACK node pool hoặc RDS thay vì script trên ECS?
-9. Nếu canary fail vì không kết nối RDS được, workflow tự động nên xử lý batch tiếp theo như thế nào?
-10. Báo cáo change cần bằng chứng nào để chứng minh kết quả đủ điều kiện đóng ticket?
+1. Why does receiving an invocation ID from Cloud Assistant not prove patches were installed?
+2. Distinguish scan, install, and baseline in Patch Manager.
+3. After a kernel upgrade, `uname -r` still prints the old version. What must you check?
+4. An app runs two ECS instances behind an ALB. Why drain, post-check, and watch SLOs before patching the second host?
+5. Why is `apt-get upgrade` not inherently security-only?
+6. When ALB reports unhealthy yet `systemd` is active, where should you investigate?
+7. Why does rolling back OS packages differ from restoring an application artifact?
+8. When must you use ACK node pool or RDS maintenance mechanisms instead of ECS scripts?
+9. If the canary fails because it cannot reach RDS, how should an automated workflow handle the next batch?
+10. What evidence must a change report contain to close the ticket cleanly?
 
-**Gợi ý:** (1) Phải poll invocation và kiểm tra exit code/package. (2) Baseline xác định bản vá hợp lệ; scan tìm thiếu; install mới thay đổi host. (3) Có thể cần reboot hoặc kernel mới chưa được boot. (4) Không làm mất đồng thời toàn bộ backend và phải bảo đảm người dùng còn được phục vụ. (5) Nó phụ thuộc repo/policy và có thể cập nhật gói không phải security. (6) Health path, cổng, config, mạng, ALB và dependency. (7) Không phải package nào cũng downgrade an toàn, snapshot còn có rủi ro dữ liệu. (8) Khi Alibaba Cloud quản lý lớp nền tảng đó. (9) Dừng, lưu evidence, cảnh báo, không patch tiếp. (10) Scope, approval, execution, version trước/sau, postcheck, SLO và recovery record.
+**Hints:** (1) Must poll invocation completion and check exit codes/packages. (2) Baseline defines eligible patches; scan detects gaps; install mutates the host. (3) Reboot may be pending or bootloader didn't boot the new kernel. (4) Avoid simultaneous backend outage and ensure live user traffic stays healthy. (5) Depends on repo/pinning and may upgrade non-security packages. (6) Health path, port, config, network, ALB, and dependencies. (7) Not every package downgrades cleanly, and snapshots risk data loss. (8) Whenever Alibaba Cloud manages that platform layer. (9) Stop, preserve evidence, alert, and halt subsequent patching. (10) Scope, approval, execution IDs, before/after versions, post-checks, SLOs, and recovery record.
 
-## 17. Checklist vận hành production
+## 17. Production operations checklist
 
-- [ ] Inventory cập nhật, mọi target có owner, environment, OS và vai trò.
-- [ ] Patch baseline và lịch được phê duyệt, có giới hạn scope theo RAM và instance IDs.
-- [ ] Preflight xác minh Agent, package repository, disk, backup và health nền.
-- [ ] Mô hình canary và batch có concurrency giới hạn, timeout và stop-on-failure.
-- [ ] ALB/SLB drain và restore được kiểm tra với đủ capacity.
-- [ ] Reboot chỉ khi cần và có xác minh OS/kernel/agent sau reboot.
-- [ ] Hậu kiểm có OS, app readiness, smoke test, traffic và metrics/SLO.
-- [ ] Rõ chủ thể phê duyệt GO/NO-GO và người xử lý sự cố.
-- [ ] Recovery plan và RPO/RTO được đánh giá thực tế, nhất là với stateful data.
-- [ ] Lưu kết quả OOS/Cloud Assistant, CloudMonitor/SLS và change record có kiểm soát.
-- [ ] ACK, RDS và SAE được bảo trì bằng phương thức phù hợp với quyền sở hữu của từng dịch vụ.
+- [ ] Inventory is current; every target has owner, environment, OS, and role.
+- [ ] Patch baseline and window are approved with RAM and instance ID scope bounds.
+- [ ] Preflight verifies Agent, package repos, disk, backups, and baseline health.
+- [ ] Canary and batch model enforces bounded concurrency, timeouts, and stop-on-failure.
+- [ ] ALB/SLB drain and restore verified with adequate spare capacity.
+- [ ] Reboots run only when required with post-reboot OS/kernel/agent verification.
+- [ ] Post-checks cover OS, app readiness, smoke tests, live traffic, and metrics/SLOs.
+- [ ] GO/NO-GO approvers and incident responders are clearly assigned.
+- [ ] Recovery plans and RPO/RTO are realistically evaluated, especially for stateful data.
+- [ ] OOS/Cloud Assistant outputs, CloudMonitor/SLS telemetry, and change records are archived securely.
+- [ ] ACK, RDS, and SAE maintenance uses each service's native ownership model.
 
-## 18. Tài liệu tham khảo
+## 18. References
 
-Đối chiếu chức năng/edition, OS hỗ trợ, action template và hạn mức trên trang tài liệu chính thức trước khi thực hiện. Link dưới đây là **điểm tra cứu theo dịch vụ**, không thay cho tài liệu đúng version của instance.
+Check supported features, editions, OS matrices, action templates, and quotas on the official documentation pages prior to execution. The links below serve as **service lookup entry points**, not substitutes for version-exact instance docs.
 
-1. [Alibaba Cloud CloudOps Orchestration Service (OOS)](https://www.alibabacloud.com/help/en/oos/) — template, execution, lịch và quản lý bản vá.
-2. [Elastic Compute Service](https://www.alibabacloud.com/help/en/ecs/) — vận hành ECS, snapshot, reboot và máy ảo.
-3. [ECS Cloud Assistant](https://www.alibabacloud.com/help/en/ecs/user-guide/overview-10) — chạy script, agent và theo dõi kết quả.
-4. [ECS RunCommand API](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-runcommand) — tạo lệnh, trạng thái và giới hạn.
-5. [CloudMonitor](https://www.alibabacloud.com/help/en/cms/) — monitoring và alert.
-6. [Simple Log Service](https://www.alibabacloud.com/help/en/sls/) — log vận hành và phân tích.
-7. [ActionTrail](https://www.alibabacloud.com/help/en/actiontrail/) — audit thao tác API/cloud.
-8. [Server Load Balancer / ALB](https://www.alibabacloud.com/help/en/slb/) — backend health và traffic.
-9. [Container Service for Kubernetes](https://www.alibabacloud.com/help/en/ack/) — node pool, upgrade và rolling maintenance.
-10. [ApsaraDB RDS](https://www.alibabacloud.com/help/en/rds/) — maintenance window và backup/restore.
-11. [Serverless App Engine](https://www.alibabacloud.com/help/en/sae/) — lifecycle của ứng dụng.
-12. [Resource Access Management](https://www.alibabacloud.com/help/en/ram/) — phân quyền tài khoản và role.
+1. [Alibaba Cloud CloudOps Orchestration Service (OOS)](https://www.alibabacloud.com/help/en/oos/) — templates, executions, schedules, and patch management.
+2. [Elastic Compute Service](https://www.alibabacloud.com/help/en/ecs/) — ECS operations, snapshots, reboots, and VMs.
+3. [ECS Cloud Assistant](https://www.alibabacloud.com/help/en/ecs/user-guide/overview-10) — running scripts, agents, and tracking outputs.
+4. [ECS RunCommand API](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-runcommand) — command dispatch, statuses, and limits.
+5. [CloudMonitor](https://www.alibabacloud.com/help/en/cms/) — monitoring and alerting.
+6. [Simple Log Service](https://www.alibabacloud.com/help/en/sls/) — operational logs and analysis.
+7. [ActionTrail](https://www.alibabacloud.com/help/en/actiontrail/) — cloud/API audit trails.
+8. [Server Load Balancer / ALB](https://www.alibabacloud.com/help/en/slb/) — backend health and traffic routing.
+9. [Container Service for Kubernetes](https://www.alibabacloud.com/help/en/ack/) — node pools, upgrades, and rolling maintenance.
+10. [ApsaraDB RDS](https://www.alibabacloud.com/help/en/rds/) — maintenance windows and backup/restore.
+11. [Serverless App Engine](https://www.alibabacloud.com/help/en/sae/) — application lifecycle management.
+12. [Resource Access Management](https://www.alibabacloud.com/help/en/ram/) — account permissions and roles.

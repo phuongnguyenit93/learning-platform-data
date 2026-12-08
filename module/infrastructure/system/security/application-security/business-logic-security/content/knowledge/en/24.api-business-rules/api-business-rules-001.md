@@ -1,22 +1,22 @@
-# Business command endpoint: thiết kế API theo ý định nghiệp vụ
+# Business command endpoint: Designing APIs around business intent
 
-Trong chương **API Business Rules**, business command endpoint là endpoint nhận một ý định thay đổi nghiệp vụ cụ thể, chẳng hạn gửi duyệt, phê duyệt, phát hành đơn hoặc yêu cầu hoàn tiền. Máy chủ quyết định có chấp nhận ý định đó hay không bằng cách kiểm tra quyền, đối tượng, trạng thái, bằng chứng và các business invariants liên quan.
+In the **API Business Rules** chapter, a business command endpoint is an endpoint that receives a specific business change intent, such as submitting for review, approving, issuing an order, or requesting a refund. The server decides whether to accept that intent by checking permissions, the target object, state, evidence, and related business invariants.
 
-Trong module bảo vệ logic nghiệp vụ, cách thiết kế này giúp tránh biến API thành một công cụ cho client tự đặt giá, trạng thái hay kết quả phê duyệt. Một endpoint tên `approve` hoặc `issue-order` không tự an toàn; bảo đảm nằm ở hợp đồng lệnh và cách thực thi các điều kiện trước khi tạo hiệu ứng.
+In the business logic security module, this design approach helps avoid turning the API into a tool where the client sets prices, statuses, or approval results on its own. An endpoint named `approve` or `issue-order` is not inherently secure; the guarantee lies in the command contract and how conditions are enforced before producing effects.
 
-Bài học sử dụng ví dụ phát hành một đơn mua hàng nội bộ từ một đề nghị đã được duyệt. Quy trình minh họa cho phép một đề nghị tạo đúng một đơn; nếu nghiệp vụ cho phép chia đơn, cần định nghĩa lại phạm vi chống trùng và các invariant tương ứng.
+This lesson uses the example of issuing an internal purchase order from an approved request. The illustrative workflow allows one request to produce exactly one order; if the business allows order splitting, the deduplication scope and corresponding invariants must be redefined.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Chuyển một thay đổi dữ liệu mơ hồ thành một lệnh có ý nghĩa nghiệp vụ.
-- Thiết kế input, quyền, tiền điều kiện, kết quả và lỗi của lệnh.
-- Tách command, quyết định miền, dữ liệu lưu và sự kiện đã xảy ra.
-- Bảo vệ việc thực thi bằng transaction, version và idempotency.
-- Xử lý lệnh bất đồng bộ và kiểm thử các đường đi tắt hoặc thực hiện trùng.
+- Turn an ambiguous data update into a command with clear business meaning.
+- Design a command's inputs, permissions, preconditions, outcomes, and errors.
+- Separate the command, domain decision, persisted data changes, and occurred events.
+- Protect execution with transactions, versions, and idempotency.
+- Handle asynchronous commands and test shortcut or duplicate-execution paths.
 
-## 1. Vì sao một API sửa trạng thái thường không đủ?
+## 1. Why is a status-editing API usually not enough?
 
-Giả sử client gửi:
+Suppose the client sends:
 
 ```http
 PATCH /purchase-requests/pr-123
@@ -29,63 +29,63 @@ Content-Type: application/json
 }
 ```
 
-Nếu máy chủ chỉ kiểm tra caller được sửa đề nghị rồi lưu các trường, client có thể tự khẳng định đã duyệt và đã phát hành. Hệ thống chưa biết đơn nào được tạo, nội dung nào được duyệt hay ngân sách nào đã được sử dụng.
+If the server only checks that the caller is allowed to edit the request and then saves the fields, the client can assert on its own that it has been approved and issued. The system does not know which order was created, which content was approved, or which budget was consumed.
 
-Một lệnh cụ thể đặt câu hỏi khác:
+A specific command asks a different question:
 
 ```text
-Hãy phát hành đơn từ đề nghị PR-123,
-dựa trên phiên bản và snapshot đã chỉ rõ,
-nếu mọi điều kiện nghiệp vụ còn đúng.
+Issue an order from request PR-123,
+based on the specified version and snapshot,
+if all business conditions still hold.
 ```
 
-Kết quả có thể là tạo một đơn và chuyển đề nghị sang trạng thái mới, hoặc từ chối mà không tạo hiệu ứng nghiệp vụ.
+The result can be creating an order and transitioning the request to a new state, or rejecting without producing any business effect.
 
-API cập nhật dữ liệu vẫn phù hợp với những thao tác như sửa ghi chú hoặc đổi tên trong phạm vi cho phép. Không cần biến mọi thay đổi nhỏ thành một quy trình phức tạp. Điểm cần tách rõ là những hành động có quyền, thứ tự, bằng chứng hoặc hiệu ứng đặc thù.
+Data-update APIs remain suitable for operations such as editing notes or renaming within permitted bounds. There is no need to turn every minor change into a complex workflow. What needs to be clearly separated are actions with distinct permissions, ordering, evidence, or effects.
 
-## 2. Command là ý định, không phải sự thật đã xảy ra
+## 2. A command is an intent, not a fact that has already happened
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| Command | Yêu cầu hệ thống thực hiện một hành động có thể bị từ chối | `IssuePurchaseOrder` |
-| Quyết định miền | Kết luận rằng hành động được phép trên dữ liệu và điều kiện cụ thể | Đủ quyền, đúng snapshot, còn ngân sách |
-| Thay đổi dữ liệu | Các cập nhật cần lưu nếu lệnh được thực hiện | Tạo order, tăng version, đổi trạng thái đề nghị |
-| Event | Một sự thật đã được ghi nhận theo ranh giới của hệ thống | `PurchaseOrderIssued` |
-| Query | Đọc thông tin mà không yêu cầu tạo hiệu ứng nghiệp vụ | Xem đơn hoặc trạng thái xử lý lệnh |
+| Command | A request for the system to perform an action that may be rejected | `IssuePurchaseOrder` |
+| Domain decision | A conclusion that the action is permitted given specific data and conditions | Sufficient permission, matching snapshot, sufficient budget |
+| Data change | The updates that need to be saved if the command is executed | Create order, increment version, change request state |
+| Event | A fact that has been recorded within the system boundary | `PurchaseOrderIssued` |
+| Query | Reading information without requesting a business effect | View order or command processing status |
 
-Client không được gửi một event tên `PurchaseOrderIssued` vào API thông thường rồi làm máy chủ tin rằng việc phát hành đã xảy ra. Nếu hệ thống tiếp nhận báo cáo từ nguồn ngoài, phải xác minh thẩm quyền và bằng chứng trước khi tạo kết luận miền tương ứng.
+A client must not send an event named `PurchaseOrderIssued` to a regular API and make the server believe issuance has already occurred. If the system receives reports from external sources, it must verify authority and evidence before reaching the corresponding domain conclusion.
 
-Một command thành công không nhất thiết có quan hệ một–một với một câu SQL. Nó có thể cập nhật nhiều dữ liệu bắt buộc trong cùng transaction và tạo ý định gửi sự kiện.
+A successful command does not necessarily have a one-to-one relationship with a single SQL statement. It can update multiple required records within the same transaction and record the intent to emit events.
 
-Thiết kế command cũng không bắt buộc dùng CQRS, event sourcing hay microservices. Một ứng dụng nguyên khối có service và database vẫn có thể nhận, kiểm tra và thực thi lệnh rõ ràng.
+Command design also does not require CQRS, event sourcing, or microservices. A monolithic application with services and a database can still receive, validate, and execute commands cleanly.
 
-## 3. Ví dụ nghiệp vụ và các invariant
+## 3. Business example and invariants
 
-Giả sử đề nghị mua hàng có các trạng thái:
+Suppose a purchase request has the following states:
 
 ```text
 DRAFT → PENDING_APPROVAL → APPROVED → ORDER_ISSUED
                          ↘ REJECTED
 ```
 
-Các cạnh hủy hoặc sửa đổi nếu được hỗ trợ phải được định nghĩa riêng. Trong phạm vi lệnh phát hành, các quy tắc là:
+Cancellation or modification edges, if supported, must be defined separately. Within the scope of the issue command, the rules are:
 
-- Chủ thể có quyền phát hành trên đúng tenant và bộ phận của đề nghị.
-- Đề nghị đang `APPROVED`, không chỉ từng được duyệt trong lịch sử.
-- Quyết định duyệt còn hiệu lực theo chính sách và gắn với snapshot hiện tại.
-- Người phát hành khác người duyệt theo yêu cầu phân tách trách nhiệm của ví dụ.
-- Nội dung đơn được tạo từ snapshot đã duyệt, không từ giá hoặc số lượng tùy ý ở body.
-- Ngân sách hoặc tài nguyên bắt buộc được nhận bằng một cơ chế nhất quán.
-- Một đề nghị chỉ có một đơn theo mô hình đã chọn.
-- Tạo đơn, cập nhật đề nghị và các dữ liệu cục bộ bắt buộc được commit nguyên tử.
+- The subject has permission to issue on the request's exact tenant and department.
+- The request is currently `APPROVED`, not merely approved at some point in history.
+- The approval decision is still valid under policy and bound to the current snapshot.
+- The issuer is different from the approver under the example's separation-of-duties requirement.
+- The order content is created from the approved snapshot, not from arbitrary prices or quantities in the request body.
+- Required budget or resources are claimed through a consistent mechanism.
+- One request has only one order under the chosen model.
+- Creating the order, updating the request, and required local data are committed atomically.
 
-`ORDER_ISSUED` ở đây có nghĩa đơn nội bộ đã được tạo hợp lệ. Nó không khẳng định nhà cung cấp bên ngoài đã nhận đơn, chấp nhận đơn hay giao hàng.
+`ORDER_ISSUED` here means the internal order has been validly created. It does not assert that the external supplier has received the order, accepted it, or delivered goods.
 
-Nếu hệ thống cần các bước đó, chúng có operation, trạng thái và bằng chứng riêng. Không gộp mọi kết quả vào một cờ `completed` không rõ phạm vi.
+If the system needs those steps, they have their own operations, states, and evidence. Do not lump every outcome into a single `completed` flag with unclear scope.
 
-## 4. Hợp đồng endpoint diễn đạt đúng ý định
+## 4. An endpoint contract that expresses the exact intent
 
-Ví dụ:
+Example:
 
 ```http
 POST /purchase-requests/pr-123/issue-order
@@ -95,75 +95,75 @@ Content-Type: application/json
 {
   "expectedRequestVersion": 12,
   "expectedApprovedSnapshotId": "snapshot-4",
-  "operatorNote": "Phát hành theo nội dung đã duyệt"
+  "operatorNote": "Issue according to approved content"
 }
 ```
 
-Các thành phần của hợp đồng:
+Components of the contract:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| ID trên route | Đối tượng mà client muốn thao tác; vẫn cần kiểm tra quyền |
-| Ý định `issue-order` | Loại hành động mà máy chủ sẽ đánh giá |
-| `expectedRequestVersion` | Điều kiện về phiên bản client đã xem |
-| `expectedApprovedSnapshotId` | Nội dung mà client định dùng; phải khớp bằng chứng thật |
-| `operatorNote` | Dữ liệu được phép đề xuất, có validation riêng |
-| Idempotency key | Nhận diện lại cùng ý định theo phạm vi được định nghĩa |
-| Ngữ cảnh actor và tenant | Được máy chủ xác thực hoặc xác minh, không do body tự quyết |
+| ID in route | The object the client wants to act on; still requires permission checks |
+| Intent `issue-order` | The type of action the server will evaluate |
+| `expectedRequestVersion` | Condition on the version the client viewed |
+| `expectedApprovedSnapshotId` | The content the client intends to use; must match authoritative evidence |
+| `operatorNote` | Data permitted to be proposed, with its own validation |
+| Idempotency key | Re-identifies the same intent within the defined scope |
+| Actor and tenant context | Authenticated or verified by the server, not decided by the body |
 
-Không nhận `status`, `approvedBy`, đơn giá, tổng tiền hoặc tenant để client tự ghi đè căn cứ nghiệp vụ. Số đơn và ID đơn được tạo theo chính sách máy chủ.
+Do not accept `status`, `approvedBy`, unit price, total amount, or tenant for the client to overwrite business grounds. Order number and order ID are generated according to server policy.
 
-Một thiết kế theo tài nguyên như tạo một bản ghi yêu cầu phát hành cũng có thể phù hợp. Điều quan trọng là giữ đúng ý nghĩa và điều kiện của command, không phải bắt buộc mọi URL có một động từ.
+A resource-oriented design such as creating an issue-request record can also work. What matters is preserving the command's semantics and conditions, not forcing every URL to contain a verb.
 
-## 5. Quyền được yêu cầu và điều kiện được thực hiện phải tách rõ
+## 5. Required permissions and execution conditions must be clearly separated
 
-Một request cần vượt nhiều lớp:
+A request needs to pass multiple layers:
 
 ```text
-danh tính và credential hợp lệ
-AND actor được dùng tenant đang chọn
-AND actor có quyền phát hành trên chính đề nghị
-AND input chỉ chứa dữ liệu được phép đề xuất
-AND trạng thái, version và snapshot phù hợp
-AND bằng chứng duyệt và các guard còn hiệu lực
-AND invariant sau thực hiện được bảo đảm
+valid identity and credentials
+AND actor is allowed to use the selected tenant
+AND actor has permission to issue on that specific request
+AND input only contains data allowed to be proposed
+AND state, version, and snapshot match
+AND approval evidence and guards are still effective
+AND post-execution invariants are guaranteed
 ```
 
-Một số nhầm lẫn cần tránh:
+Some confusions to avoid:
 
-- Có quyền đọc đề nghị không có nghĩa được phát hành.
-- Có role phát hành ở bộ phận A không cấp quyền cho bộ phận B.
-- Có quyền duyệt không thay bằng chứng rằng đề nghị cụ thể đã được duyệt.
-- Client gửi snapshot hợp lệ về định dạng không chứng minh snapshot thuộc đề nghị.
-- CSRF token hoặc chữ ký hợp lệ không tự tạo mọi quyền nghiệp vụ cần thiết.
+- Having permission to read a request does not mean permission to issue.
+- Having an issuing role in department A does not grant permission for department B.
+- Having approval permission does not replace evidence that the specific request was approved.
+- A client sending a syntactically valid snapshot ID does not prove the snapshot belongs to the request.
+- A valid CSRF token or signature does not automatically grant all required business permissions.
 
-Nếu quyền phụ thuộc dữ liệu đang thay đổi, xác định ranh giới hiệu lực. Một lần `canIssue()` trước transaction có thể không còn đủ khi quyền bị thu hồi hoặc đề nghị đổi nội dung trước commit.
+If permissions depend on mutable data, define the validity boundary. A single `canIssue()` check before the transaction may no longer hold if permission is revoked or the request content changes before commit.
 
-## 6. Giữ controller mỏng và trách nhiệm miền rõ ràng
+## 6. Keep controllers thin and domain responsibilities clear
 
-Một luồng có thể tổ chức:
+A flow can be organized as:
 
 ```mermaid
 flowchart TD
-    H["HTTP: parse schema và xác thực request"] --> C["Tạo command cùng ngữ cảnh đã xác minh"]
-    C --> A["Application service: transaction và idempotency"]
-    A --> D["Domain policy: quyền, trạng thái, snapshot, invariant"]
-    D --> R["Repository: đọc/ghi có scope và version"]
-    R --> O["Commit order, request, audit và outbox"]
-    O --> V["Response hoặc operation có thể truy vấn"]
+    H["HTTP: parse schema and authenticate request"] --> C["Build command with verified context"]
+    C --> A["Application service: transaction and idempotency"]
+    A --> D["Domain policy: permissions, state, snapshot, invariants"]
+    D --> R["Repository: scoped and versioned reads/writes"]
+    R --> O["Commit order, request, audit, and outbox"]
+    O --> V["Response or queryable operation"]
 ```
 
-Controller không nên gán entity từ body hoặc tự đặt `ORDER_ISSUED`. Application service điều phối ranh giới ghi; policy và mô hình miền quyết định hành động có hợp lệ hay không.
+The controller should not bind entities from the request body or set `ORDER_ISSUED` itself. The application service orchestrates the write boundary; the policy and domain model decide whether the action is valid.
 
-Repository cần scope tường minh và cách cập nhật có điều kiện phù hợp. Không để một hàm tiện ích toàn cục bỏ tenant hoặc version chỉ vì service đã kiểm tra trước đó.
+Repositories need explicit scoping and appropriate conditional updates. Do not let a global helper omit tenant or version simply because the service checked them earlier.
 
-Các endpoint web, mobile, import và worker nên dùng cùng quy tắc miền khi tạo cùng hiệu ứng. Không cần mọi đường có cùng HTTP adapter, nhưng không được có một đường bỏ qua guard cốt lõi.
+Web, mobile, import, and worker endpoints should use the same domain rules when producing the same effect. Not every path needs the same HTTP adapter, but no path may bypass core guards.
 
-Một dispatcher command chung cũng có thể dùng được nếu tập loại lệnh, schema và handler được định nghĩa rõ. Không nhận một tên lớp hoặc tên hàm tùy ý từ client rồi dùng reflection để chọn hành động có thẩm quyền.
+A generic command dispatcher can also work if the set of command types, schemas, and handlers is explicitly defined. Do not accept an arbitrary class name or method name from the client and use reflection to select a privileged action.
 
-## 7. Minh họa Java: từ command đến kế hoạch phát hành
+## 7. Java illustration: from command to issuance plan
 
-Đoạn mã dùng record của Java 16 trở lên. `IssuingAuthority` và `IssuableRequest` là dữ liệu máy chủ đã xác minh. Kết quả chỉ là kế hoạch nội bộ; chưa có đơn được tạo cho tới khi transaction ghi thành công.
+The snippet uses Java 16+ records. `IssuingAuthority` and `IssuableRequest` represent server-verified data. The result is only an internal plan; no order is created until the write transaction succeeds.
 
 ```java
 import java.util.Objects;
@@ -258,35 +258,35 @@ final class IssueOrderPolicy {
 }
 ```
 
-`approvalEffective` phải là kết quả kiểm chứng bằng chứng duyệt theo chính sách, gồm các điều kiện hiệu lực cần thiết; không phải một cờ client gửi hoặc một cột boolean được tin mà không xét nguồn gốc.
+`approvalEffective` must be the result of verifying approval evidence against policy, including all required validity conditions; it is not a client-supplied flag or a boolean column trusted without checking its origin.
 
-Đoạn mã chưa kiểm tra ngân sách, supplier, nội dung từng dòng hoặc thực thi transaction. Các phần đó thuộc service và dữ liệu liên quan. Nếu thiếu bằng chứng, thực tế nên trả lỗi miền có mã và ngữ nghĩa rõ; ngoại lệ trong ví dụ chỉ minh họa cách chặn tạo kế hoạch.
+The snippet does not yet check budget, supplier, line-item details, or transaction execution. Those parts belong to the service and related data. When evidence is missing, production code should return a domain error with clear code and semantics; the exception in the example only illustrates blocking plan creation.
 
-Không bind request trực tiếp thành authority, request snapshot hoặc plan. Tên kiểu dữ liệu không thay thế thẩm quyền của nguồn đã tạo ra nó.
+Do not bind the request directly into an authority, request snapshot, or plan. A data type name does not substitute for the authority of the source that produced it.
 
-## 8. Thực hiện kế hoạch và hiệu ứng cục bộ trong transaction
+## 8. Executing the plan and local effects inside a transaction
 
-Một luồng thực thi đầy đủ có thể là:
+A complete execution flow might look like:
 
 ```text
 BEGIN TRANSACTION
-  nhận quyền xử lý idempotency key
-  nếu cùng lệnh đã thành công:
-    kiểm tra quyền đọc kết quả và trả kết quả đã lưu
+  claim processing right for idempotency key
+  if same command already succeeded:
+    check read permission for result and return stored result
 
-  tải và bảo vệ đề nghị trong tenant được phép
-  tải snapshot và quyết định duyệt đúng quan hệ
-  kiểm tra quyền hiện tại, trạng thái, version và invariant
-  tạo kế hoạch phát hành từ dữ liệu có thẩm quyền
-  bảo vệ ngân sách hoặc tài nguyên dùng chung cần thiết
-  nhận phần ngân sách nếu còn đủ theo policy
-  tạo order từ đúng snapshot đã duyệt
-  cập nhật đề nghị sang ORDER_ISSUED có điều kiện
-  ghi audit, outbox và kết quả idempotency
+  load and protect request within authorized tenant
+  load snapshot and approval decision with matching relationship
+  check current permissions, state, version, and invariants
+  create issuance plan from authoritative data
+  protect budget or required shared resources
+  claim budget portion if sufficient under policy
+  create order from exact approved snapshot
+  conditionally update request to ORDER_ISSUED
+  write audit, outbox, and idempotency result
 COMMIT
 ```
 
-Một cập nhật đề nghị có thể có dạng:
+A request update can take the form:
 
 ```sql
 UPDATE purchase_request
@@ -300,60 +300,60 @@ WHERE tenant_id = :authorized_tenant_id
   AND content_snapshot_id = :approved_snapshot_id;
 ```
 
-Phải kiểm tra đúng một hàng được cập nhật. Nếu tạo order trước rồi câu lệnh này không khớp, transaction cần rollback phần cục bộ bắt buộc, không để một order không có căn cứ nguồn phù hợp.
+Exactly one updated row must be verified. If the order is created first and this statement matches zero rows, the transaction must roll back the required local changes, leaving no order without a matching source basis.
 
-Ràng buộc duy nhất như `(tenant_id, purchase_request_id)` trên order có thể bảo vệ invariant một đề nghị–một đơn của ví dụ. Nó không thay thế quyền hoặc bằng chứng duyệt, nhưng giúp chặn tạo trùng khi có cạnh tranh hoặc một đường mã khác xử lý cùng đối tượng.
+A unique constraint such as `(tenant_id, purchase_request_id)` on orders can enforce the example's one-request-one-order invariant. It does not replace permissions or approval evidence, but it helps prevent duplicate creation under concurrency or when another code path handles the same object.
 
-Gửi email hoặc gọi nhà cung cấp trước commit có thể tạo hiệu ứng cho một lệnh sau đó rollback. Ghi ý định bền vững rồi xử lý sau commit theo giao thức phù hợp.
+Sending emails or calling the supplier before commit can produce effects for a command that later rolls back. Persist the intent durably and process it after commit using an appropriate protocol.
 
-## 9. Idempotency là một phần của hợp đồng command
+## 9. Idempotency is part of the command contract
 
-Client có thể không biết lệnh đã thành công nếu kết nối bị đứt sau commit. Command cần hỗ trợ retry mà không tạo một đơn mới.
+The client might not know the command succeeded if the connection drops after commit. The command must support retries without creating a new order.
 
-Một phạm vi có thể là:
+A scope can be:
 
 ```text
 (tenantId, actorId, commandType, idempotencyKey)
 ```
 
-Dấu vân tay cần bao gồm các dữ liệu có ý nghĩa như request ID, version, snapshot và ghi chú nếu ghi chú thuộc ý định được ghi nhận.
+The fingerprint needs to include meaningful data such as request ID, version, snapshot, and note if the note is part of the recorded intent.
 
-| Tình huống | Hành vi theo hợp đồng ví dụ |
+| Situation | Behavior under example contract |
 | --- | --- |
-| Cùng key, cùng command đã commit | Trả kết quả tương ứng, không tạo lại order hoặc nhận ngân sách thêm |
-| Cùng key nhưng đổi request, snapshot hoặc nội dung lệnh | Từ chối tái sử dụng key cho ý định khác |
-| Hai request cùng key đến đồng thời | Chỉ một request nhận quyền thực thi; request còn lại nhận trạng thái hoặc kết quả theo hợp đồng |
-| Key khác nhưng đề nghị đã phát hành | Không tạo đơn thứ hai; ví dụ trả lỗi miền `ORDER_ALREADY_ISSUED` |
-| Lần trước rollback | Không trả thành công giả từ một kết quả chưa commit |
+| Same key, same committed command | Return the corresponding result; do not recreate the order or consume extra budget |
+| Same key but changed request, snapshot, or command content | Reject reusing the key for a different intent |
+| Two requests with the same key arrive concurrently | Only one request claims execution; the other receives status or result per contract |
+| Different key but request already issued | Do not create a second order; e.g., return domain error `ORDER_ALREADY_ISSUED` |
+| Previous attempt rolled back | Do not return a false success from an uncommitted result |
 
-Nhận diện replay đã thành công cần diễn ra trước khi áp dụng lại guard version cũ. Nếu cứ kiểm tra version trước, retry sau thành công sẽ gặp version đã tăng và bị báo xung đột dù ý định ban đầu đã hoàn tất.
+Recognizing a completed replay must happen before re-applying old version guards. If version is checked first, a retry after success will see the incremented version and fail with a conflict even though the original intent already completed.
 
-Nhánh trả kết quả cũ vẫn phải xác thực và kiểm tra quyền đọc hiện tại. Key không phải token cấp quyền.
+The replay branch returning the old result must still authenticate and check current read permissions. A key is not an authorization token.
 
-Idempotency key có thời gian lưu không thay thế các ràng buộc lâu dài. Sau khi bản ghi key hết hạn, trạng thái đề nghị và uniqueness nghiệp vụ vẫn phải chặn tạo thêm đơn.
+Expiring idempotency keys do not replace long-lived constraints. After a key record expires, request state and business uniqueness must still prevent creating additional orders.
 
-## 10. Version và tài nguyên dùng chung giải quyết vấn đề khác nhau
+## 10. Versions and shared resources solve different problems
 
-`expectedRequestVersion` giúp phát hiện người gọi đang hành động trên một bản đã cũ. Nó không tự bảo vệ mọi tài nguyên mà command sử dụng.
+`expectedRequestVersion` detects when the caller is acting on a stale copy. It does not automatically protect every resource the command uses.
 
-Ví dụ hai đề nghị khác nhau cùng phát hành đơn từ một ngân sách bộ phận. Cả hai có version hợp lệ nhưng tổng số tiền có thể vượt ngân sách nếu cùng đọc số dư cũ.
+For example, two different requests simultaneously issue orders against one department budget. Both have valid versions, yet the combined amount could exceed the budget if both read the old balance.
 
-Cần bảo vệ dữ liệu dùng chung bằng khóa, cập nhật có điều kiện hoặc cơ chế nhất quán phù hợp:
+Shared data must be protected with locks, conditional updates, or an appropriate consistency mechanism:
 
 ```text
 newCommitment <= availableBudget
-tổng phần được nhận không vượt giới hạn ngân sách
+total claimed portion does not exceed budget limit
 ```
 
-Mọi đường nhận, giải phóng hoặc điều chỉnh ngân sách phải tham gia cùng giao thức. Khóa riêng đề nghị không tự khóa hạn mức chung.
+Every path that claims, releases, or adjusts budget must participate in the same protocol. Locking the request alone does not lock a shared limit.
 
-Không tự đọc version mới rồi thử lại một lệnh trên snapshot khác mà người dùng chưa định dùng. Nếu nội dung thay đổi làm mất ý nghĩa ban đầu, cần người dùng xem lại và tạo ý định mới theo hợp đồng.
+Do not automatically read the new version and retry a command against a different snapshot that the user never intended to use. If content changes invalidate the original intent, the user must review and issue a new intent under the contract.
 
-Việc có nhiều role hoặc gửi từ một thiết bị khác cũng không làm tăng số lần phát hành hoặc đặt lại quota. Các invariant gắn với đối tượng, cá nhân hoặc tổ chức cần được lưu ở đúng cấp đó.
+Having multiple roles or sending from another device must also not increase issuance counts or reset quotas. Invariants tied to an object, individual, or organization must be persisted at that exact level.
 
-## 11. Chọn phản hồi đồng bộ hay operation bất đồng bộ
+## 11. Choosing synchronous responses or asynchronous operations
 
-Nếu order nội bộ được tạo và commit ngay trong request, có thể trả:
+If the internal order is created and committed immediately within the request, you can return:
 
 ```http
 HTTP/1.1 201 Created
@@ -368,9 +368,9 @@ Content-Type: application/json
 }
 ```
 
-Chỉ trả kết quả phát hành thành công sau commit. Body được tạo từ kết quả máy chủ, không phản chiếu input như thể đã lưu.
+Only return a successful issuance result after commit. The body is constructed from server outcomes, not by echoing input as if it were saved.
 
-Nếu lệnh cần xử lý nền, có thể trả `202 Accepted` với một operation có thể truy vấn:
+If the command requires background processing, you can return `202 Accepted` with a queryable operation:
 
 ```json
 {
@@ -380,129 +380,129 @@ Nếu lệnh cần xử lý nền, có thể trả `202 Accepted` với một op
 }
 ```
 
-`202` không khẳng định hành động cuối đã thành công. Operation cần trạng thái, kết quả, lỗi và quyền đọc phù hợp. Trạng thái của operation cũng không phải trạng thái của đề nghị hoặc trạng thái chấp nhận của nhà cung cấp.
+`202` does not assert that the final action succeeded. The operation needs appropriate state, result, error, and read permissions. An operation's state is also neither the request's state nor the supplier's acceptance state.
 
-Với tác vụ chạy sau, phải chọn rõ ranh giới hiệu lực quyền. Nếu bước đầu chỉ lưu ý định, worker cần kiểm tra theo policy tại lúc nhận thực hiện; việc enqueue trước thu hồi quyền không mặc nhiên đủ thẩm quyền. Nếu hệ thống đã nhận một operation có hiệu lực trước đó, cách tiếp tục hoặc dừng phải theo hợp đồng operation đã định.
+For background tasks, clearly choose the permission validity boundary. If the initial step only records intent, the worker needs to check policy at execution time; enqueueing before permission revocation does not inherently confer authority. If the system already accepted a previously valid operation, whether to continue or halt must follow the defined operation contract.
 
-## 12. Sự kiện và hệ thống ngoài không được biến command thành kết quả tự khai
+## 12. Events and external systems must not turn commands into self-asserted outcomes
 
-Sau khi order nội bộ đã tạo, hệ thống có thể phát `PurchaseOrderIssued`. Sự kiện nên tham chiếu tenant, order, đề nghị nguồn, snapshot và operation phù hợp.
+After the internal order is created, the system can emit `PurchaseOrderIssued`. The event should reference the appropriate tenant, order, source request, snapshot, and operation.
 
-Một outbox giúp ý định phát sự kiện được ghi cùng commit dữ liệu cục bộ. Nó không tự bảo đảm consumer hoặc nhà cung cấp chỉ tạo hiệu ứng đúng một lần.
+An outbox ensures the event emission intent is recorded in the same commit as local data. It does not by itself guarantee that consumers or suppliers produce effects exactly once.
 
-Các consumer cần chống lặp, đối chiếu đúng đối tượng và áp dụng trạng thái theo version hoặc quan hệ nhân quả được thiết kế. Không để một sự kiện cũ ghi đè một tiến trình mới.
+Consumers need deduplication, proper object reconciliation, and state application following designed versioning or causal ordering. Never let an old event overwrite newer progress.
 
-Nếu gửi đơn tới nhà cung cấp, tách rõ:
+When sending an order to a supplier, clearly separate:
 
 ```text
-đã phát hành đơn nội bộ
-đã ghi ý định gửi
-đã gửi, chưa rõ kết quả
-đã được hệ thống ngoài xác nhận
+internal order issued
+send intent recorded
+sent, outcome unknown
+confirmed by external system
 ```
 
-Timeout không chứng minh chưa gửi thành công. Dùng cùng operation và cơ chế đối soát phù hợp thay vì tự tạo một lần phát hành mới.
+A timeout does not prove sending failed. Use the same operation and an appropriate reconciliation mechanism instead of creating a new issuance.
 
-Callback hợp lệ cần được xác thực và khớp operation đã lưu. Client không được gọi một endpoint kết quả với `acceptedBySupplier=true` để tự xác nhận giai đoạn bên ngoài.
+Valid callbacks must be authenticated and matched to a stored operation. A client must not call a result endpoint with `acceptedBySupplier=true` to self-confirm the external stage.
 
-## 13. Lỗi phải biểu diễn đúng lý do command chưa được chấp nhận
+## 13. Errors must accurately express why the command was not accepted
 
-Một hợp đồng có thể phân biệt:
+A contract can distinguish:
 
-| Tình huống | Cách biểu diễn thường dùng theo hợp đồng API |
+| Situation | Commonly used API contract representation |
 | --- | --- |
-| Sai schema, thiếu dữ liệu hoặc trường không hỗ trợ | Lỗi input có mã ổn định |
-| Chưa xác thực hoặc credential không hợp lệ | Lỗi xác thực |
-| Không có quyền hành động | Lỗi quyền, với chính sách tiết lộ tài nguyên phù hợp |
-| Đối tượng không tìm thấy trong scope | Không tìm thấy theo hợp đồng |
-| Version cũ, sai trạng thái hoặc đã phát hành | Xung đột và mã miền cụ thể |
-| Nội dung không thỏa quy tắc nghiệp vụ | Mã lỗi miền để caller biết cần xử lý gì |
-| Phụ thuộc bắt buộc tạm thời không khả dụng | Lỗi tạm thời hoặc trạng thái chờ, không giả thành thành công |
+| Invalid schema, missing data, or unsupported fields | Input error with a stable code |
+| Unauthenticated or invalid credentials | Authentication error |
+| Lacks permission for the action | Permission error, with an appropriate resource disclosure policy |
+| Object not found in scope | Not found per contract |
+| Stale version, wrong state, or already issued | Conflict with a specific domain code |
+| Content fails business rules | Domain error code so caller knows what to handle |
+| Required dependency temporarily unavailable | Transient error or pending state, never faked as success |
 
-Ví dụ dùng `409 Conflict` cho version trong body không khớp là một lựa chọn hợp đồng. Nếu dùng cơ chế tiền điều kiện HTTP khác, cần áp dụng ngữ nghĩa của cơ chế đó nhất quán thay vì trộn các cách diễn giải.
+For example, using `409 Conflict` for a body version mismatch is a contract choice. If another HTTP precondition mechanism is used, apply that mechanism's semantics consistently rather than mixing interpretations.
 
-Không trả toàn bộ entity, snapshot nhạy cảm hoặc thông tin ngoài tenant để giải thích một lỗi quyền. Không ánh xạ mọi ngoại lệ thành `200` với một cờ mà client phải tự đoán.
+Do not return the entire entity, sensitive snapshots, or cross-tenant details to explain a permission error. Do not map every exception to `200` with a flag that the client has to guess from.
 
-Request bị từ chối quyền không được làm đề nghị chuyển sang `REJECTED`. Một lỗi kỹ thuật khi phát hành cũng không tự là quyết định từ chối nghiệp vụ; trạng thái phản ánh đúng những gì đã được commit hoặc còn cần đối soát.
+A permission-denied request must not transition the request to `REJECTED`. A technical failure during issuance is also not an automatic business rejection decision; state reflects only what was committed or still requires reconciliation.
 
-## 14. Preview, command mới và phiên bản API
+## 14. Previews, new commands, and API versions
 
-Một endpoint preview có thể giúp hiển thị khả năng phát hành, ngân sách dự kiến hoặc các điều kiện còn thiếu. Kết quả đó không phải giấy phép vĩnh viễn cho lần thực thi sau.
+A preview endpoint can help display issuance eligibility, projected budget impact, or missing conditions. That result is not a permanent license for a later execution.
 
-Command vẫn cần kiểm tra dữ liệu hiện hành tại ranh giới phù hợp. Nếu cần bảo lưu một phần kết quả, phải có snapshot, thời hạn và cơ chế nhận tài nguyên được định nghĩa rõ.
+The command still needs to validate current data at the appropriate boundary. If part of the result must be held, there must be a clearly defined snapshot, expiration, and resource-reservation mechanism.
 
-Không dùng `dryRun=false` hoặc `skipValidation=true` do client gửi để chọn nhánh bỏ guard. Preview và execute có thể dùng chung policy, nhưng quyền, hiệu ứng và kết quả của từng loại request phải rõ.
+Do not use `dryRun=false` or `skipValidation=true` sent by the client to select a branch that bypasses guards. Preview and execute can share policy logic, but permissions, effects, and outcomes of each request type must be distinct.
 
-Khi thêm một trường vào command, đánh giá xem nó có mở rộng thẩm quyền không. Một trường như `overrideAmount`, `targetTenantId` hoặc `approvedSnapshot` có thể làm thay đổi ranh giới bảo mật dù trông giống tham số tiện dụng.
+When adding a field to a command, evaluate whether it expands authority. A field like `overrideAmount`, `targetTenantId`, or `approvedSnapshot` can alter security boundaries even if it looks like a convenience parameter.
 
-Một endpoint generic nhận `action` vẫn cần schema riêng theo loại lệnh, tập hành động cho phép và policy đầy đủ. Đổi tên `update` thành `executeCommand` mà vẫn merge toàn bộ payload không giải quyết vấn đề.
+A generic endpoint accepting `action` still needs per-command schemas, an allowed action set, and full policy enforcement. Renaming `update` to `executeCommand` while still merging the entire payload does not solve the problem.
 
-API cũ, mobile, import và công cụ quản trị cần được xem trong kế hoạch tương thích. Không giữ một endpoint sửa trạng thái trực tiếp có thể tạo cùng kết quả mà không qua command mới.
+Legacy APIs, mobile clients, imports, and admin tools must be included in the compatibility plan. Do not keep a direct status-updating endpoint that can produce the same result while bypassing the new command.
 
-## 15. Command endpoint không tự chống mọi lạm dụng
+## 15. A command endpoint does not prevent all abuse on its own
 
-Một command được cấp quyền vẫn có thể bị gọi nhiều lần trên nhiều đối tượng hoặc gây chiếm tài nguyên. Ngoài quyền và state machine, cần xét hạn mức, tốc độ, phần giữ và phạm vi công việc theo nghiệp vụ.
+An authorized command can still be invoked repeatedly across many objects or cause resource exhaustion. Beyond permissions and state machines, consider quotas, rate limits, reservations, and business work scope.
 
-Các giới hạn không nên chỉ dựa vào session hoặc tên endpoint nếu một người có thể dùng nhiều thiết bị, nhiều role hoặc nhiều đường gọi cùng hiệu ứng.
+Limits should not rely solely on sessions or endpoint names if one person can use multiple devices, multiple roles, or multiple invocation paths producing the same effect.
 
-Quyền trường cũng cần được giữ: input chỉ chứa dữ liệu được phép đề xuất, trường do máy chủ quản lý không xuất hiện qua một cấu trúc lồng nhau hoặc alias khác. Tenant và actor được kiểm chứng riêng, không lấy từ một command object do client tự khai đầy đủ.
+Field-level permissions must also be enforced: input only contains data allowed to be proposed, and server-managed fields must not appear via nested structures or aliases. Tenant and actor are verified separately, not taken from a client-supplied complete command object.
 
-Nếu dùng method override hoặc middleware tương thích, phương thức có hiệu lực và route cuối phải cùng ngữ nghĩa với lớp phân quyền. Dù request được vận chuyển thế nào, handler vẫn kiểm tra hành động phát hành thật.
+If using method overrides or compatibility middleware, the effective method and final route must share the same semantics as the authorization layer. Regardless of how the request is transported, the handler still validates the true issuance action.
 
-Các ngoại lệ quản trị cần hành động có giới hạn, lý do và audit phù hợp. Quyền kỹ thuật rộng của worker hoặc script không nên trở thành cách bỏ qua mọi business invariant.
+Administrative exceptions need bounded actions, reasons, and proper auditing. Broad technical privileges of workers or scripts should not become a way to bypass all business invariants.
 
-## 16. Ma trận kiểm thử hợp đồng và đường đi tắt
+## 16. Contract and bypass test matrix
 
-| Ca kiểm thử | Kết quả cần giữ |
+| Test case | Result to preserve |
 | --- | --- |
-| Chủ thể hợp lệ phát hành đề nghị đã duyệt đúng snapshot | Một order được tạo, trạng thái và version đổi nhất quán |
-| Người chỉ có quyền đọc hoặc sửa ghi chú gọi command | Không tạo order, operation hoặc phần nhận ngân sách |
-| Người phát hành ở bộ phận hoặc tenant khác | Không thao tác ngoài phạm vi |
-| Gửi thêm `status`, giá hoặc `approvedBy` | Không điều khiển dữ liệu có thẩm quyền |
-| Đề nghị còn nháp, chờ duyệt hoặc đã bị từ chối | Không bỏ qua bước duyệt |
-| Snapshot kỳ vọng không khớp nội dung đã duyệt | Không tạo đơn từ một tổ hợp chưa được duyệt |
-| Người phát hành cũng là người duyệt | Bị chặn theo chính sách độc lập của ví dụ |
-| Có role duyệt nhưng không có bằng chứng duyệt cho đối tượng | Không coi role là thay thế quyết định |
-| Tài nguyên liên quan thuộc tenant khác | Không gắn dữ liệu chéo phạm vi |
-| Gọi endpoint cũ, import hoặc worker tạo cùng hiệu ứng | Cùng giữ các invariant hoặc đi đúng ngoại lệ được cấp quyền |
+| Valid subject issues an approved request with matching snapshot | One order created; state and version transition consistently |
+| User with only read or note-edit permission calls command | No order, operation, or budget claim created |
+| Issuer from a different department or tenant | No out-of-scope manipulation |
+| Extra `status`, price, or `approvedBy` sent | Does not control authoritative data |
+| Request is still draft, pending approval, or rejected | Cannot skip the approval step |
+| Expected snapshot does not match approved content | No order created from an unapproved combination |
+| Issuer is also the approver | Blocked under the example's independence policy |
+| Has approver role but no approval evidence for the object | Role is not treated as a substitute for a decision |
+| Related resource belongs to another tenant | No cross-scope data linkage |
+| Calling legacy endpoint, import, or worker producing the same effect | Preserves the same invariants or follows explicitly authorized exceptions |
 
-Mỗi ca âm cần fixture và ca đối chứng phù hợp. Nếu request sai schema hoặc đề nghị không tồn tại, lỗi nhận được chưa chứng minh guard quyền hoặc trạng thái đang hoạt động.
+Each negative case needs proper fixtures and positive control cases. If a request fails schema validation or the request does not exist, the resulting error does not prove permission or state guards are working.
 
-Đối chiếu với đặc tả nghiệp vụ độc lập, không chỉ đọc chính map trạng thái hoặc policy trong mã rồi lặp lại nó thành expected.
+Verify against an independent business specification rather than reading the code's own state map or policy and repeating it as expected output.
 
-## 17. Kiểm thử transaction, retry và khả năng giải thích kết quả
+## 17. Testing transactions, retries, and outcome explainability
 
-| Kịch bản | Invariant hoặc hành vi cần giữ |
+| Scenario | Invariant or behavior to preserve |
 | --- | --- |
-| Cùng key gửi hai lần sau commit | Cùng kết quả, không tạo order hoặc tiêu ngân sách thêm |
-| Cùng key nhưng đổi snapshot hoặc request | Bị từ chối là ý định khác |
-| Key khác nhưng cùng đề nghị đã phát hành | Uniqueness và trạng thái ngăn tạo đơn thứ hai |
-| Hai command cùng version chạy đồng thời | Chỉ một quyết định loại trừ được commit |
-| Hai đề nghị tranh phần ngân sách cuối | Không vượt hạn mức dùng chung |
-| Quyền bị thu hồi hoặc đề nghị thay đổi giữa kiểm tra và ghi | Hành vi đúng ranh giới hiệu lực và version đã thiết kế |
-| Lỗi sau tạo order nhưng trước đổi trạng thái | Phần cục bộ bắt buộc rollback nhất quán |
-| Commit thành công nhưng response bị mất | Caller có thể retry hoặc truy vấn kết quả an toàn |
-| Outbox hoặc callback bị gửi lại | Không lặp hiệu ứng ngoài chính sách |
-| Nhà cung cấp đã nhận nhưng kết nối timeout | Đối soát cùng operation, không giả định chưa có hiệu ứng |
+| Same key sent twice after commit | Same result; no extra order created or budget consumed |
+| Same key but changed snapshot or request | Rejected as a different intent |
+| Different key for an already-issued request | Uniqueness and state prevent creating a second order |
+| Two commands with the same version run concurrently | Only one mutually exclusive decision commits |
+| Two requests compete for the last budget portion | Shared limit is not exceeded |
+| Permission revoked or request changed between check and write | Behavior matches the designed validity boundary and version |
+| Failure after order creation but before state update | Required local changes roll back consistently |
+| Commit succeeded but response was lost | Caller can safely retry or query the result |
+| Outbox or callback redelivered | Effects do not repeat outside policy |
+| Supplier received request but connection timed out | Reconcile the same operation; do not assume no effect occurred |
 
-Quan sát dữ liệu trước–sau gồm request, snapshot, order, ngân sách, operation, outbox và audit thành công. Nếu có biên ngoài, thu lời gọi bằng một fake provider hoặc cơ chế kiểm thử độc lập phù hợp.
+Inspect before-and-after data including request, snapshot, order, budget, operation, outbox, and success audit. When external boundaries exist, capture calls using a fake provider or an appropriate independent test mechanism.
 
-Các test concurrency cần lịch thực thi có kiểm soát và cơ chế lưu trữ thực tế phù hợp. Mock repository hoặc hai request tuần tự không chứng minh khóa, uniqueness và rollback có hiệu lực khi cạnh tranh.
+Concurrency tests require controlled execution schedules and realistic persistence mechanisms. Mock repositories or two sequential requests do not prove locks, uniqueness, and rollbacks hold under contention.
 
-Audit nên nối được actor, tenant, loại command, key hoặc command ID, đối tượng, snapshot, version, order, operation và event liên quan. Command ID giải thích ý định; event ID nhận diện sự kiện đã phát sinh. Không dùng hai khái niệm thay nhau làm bằng chứng kết quả.
+Audits should link actor, tenant, command type, key or command ID, target object, snapshot, version, order, operation, and related events. Command ID explains the intent; event ID identifies the emitted fact. Do not use the two concepts interchangeably as proof of outcome.
 
-Không log credential, token hoặc toàn bộ payload nhạy cảm chỉ để theo dõi một lần thực thi. Phân biệt request bị chặn, ý định được tiếp nhận và hiệu ứng đã commit.
+Do not log credentials, tokens, or full sensitive payloads just to trace an execution. Distinguish blocked requests, accepted intents, and committed effects.
 
-## 18. Cách thiết kế một business command endpoint
+## 18. How to design a business command endpoint
 
-1. Đặt tên ý định theo hành động nghiệp vụ và xác định chính xác kết quả có hiệu lực của nó.
-2. Liệt kê actor, quyền theo đối tượng, trạng thái nguồn, guard và invariant sau thao tác.
-3. Thiết kế input hẹp với các tham chiếu và điều kiện cần thiết; tách actor context và entity khỏi body.
-4. Chọn ranh giới transaction, version và cách bảo vệ tài nguyên dùng chung.
-5. Định nghĩa phạm vi idempotency, dấu vân tay, replay và hành vi khi key khác nhưng đối tượng đã xử lý.
-6. Tạo dữ liệu kết quả và event từ thay đổi đã commit, không từ kết luận client tự khai.
-7. Chọn phản hồi đồng bộ hoặc operation bất đồng bộ với ngữ nghĩa trạng thái rõ ràng.
-8. Thiết kế lỗi, preview, tác dụng ngoài và đối soát theo cùng hợp đồng.
-9. Kiểm thử đi tắt, sai scope, sai snapshot, retry, tranh chấp và các đường tạo cùng hiệu ứng.
+1. Name the intent after the business action and define its exact effective outcome.
+2. List actors, object-level permissions, source states, guards, and post-operation invariants.
+3. Design narrow inputs with required references and preconditions; separate actor context and entity from the body.
+4. Choose transaction boundaries, versioning, and protection for shared resources.
+5. Define idempotency scope, fingerprint, replay, and behavior when a different key hits an already-processed object.
+6. Produce result data and events from committed changes, never from client-claimed conclusions.
+7. Choose synchronous responses or asynchronous operations with clear state semantics.
+8. Design errors, previews, external side effects, and reconciliation under the same contract.
+9. Test bypasses, wrong scope, wrong snapshot, retries, contention, and all paths producing the same effect.
 
-Business command endpoint có giá trị khi một ý định được chuyển thành kết quả qua những điều kiện có thể kiểm chứng. Hợp đồng rõ, quyền đúng đối tượng và ranh giới commit nhất quán giúp client không thể tự biến một cập nhật dữ liệu thành phê duyệt hoặc thực hiện nghiệp vụ ngoài thẩm quyền.
+A business command endpoint is valuable when an intent is turned into an outcome through verifiable conditions. Clear contracts, object-level permissions, and consistent commit boundaries prevent clients from turning a data update into an unauthorized approval or business execution.

@@ -1,76 +1,76 @@
-# Xác định danh tính, giá trị và quan hệ trước khi chọn cách lưu trữ
+# Identifying Identity, Value, and Relationships Before Choosing Storage
 
-## Vì sao cần hiểu khái niệm miền trước khi thiết kế dữ liệu?
+## Why Understand Domain Concepts Before Designing Data?
 
-Khi bắt đầu xây dựng một hệ thống, đội phát triển thường nhìn thấy nhiều danh từ: khách hàng, đơn hàng, sản phẩm, địa chỉ, khoản tiền, dòng hàng và phương thức thanh toán. Rất dễ chuyển các danh từ này thành bảng, cột hoặc lớp dữ liệu ngay lập tức. Tuy nhiên, cùng là một danh từ, có khái niệm cần được theo dõi xuyên suốt vòng đời, có khái niệm chỉ mô tả một giá trị, và có khái niệm chỉ có ý nghĩa khi đặt trong quan hệ với khái niệm khác.
+When starting a system, development teams immediately spot many nouns: customer, order, product, address, monetary amount, order line, and payment method. It is very tempting to turn these nouns directly into tables, columns, or data classes right away. Yet among those nouns, some concepts must be tracked throughout a lifecycle, some merely describe a value, and some only make sense in relationship to another concept.
 
-Domain-Driven Design (DDD) yêu cầu nhóm hiểu ý nghĩa nghiệp vụ trước khi chọn cách biểu diễn kỹ thuật. Một mô hình miền tốt trả lời được những câu hỏi như: điều gì làm cho một đơn hàng vẫn là đơn hàng đó sau nhiều lần thay đổi? Hai địa chỉ giống nhau có phải là cùng một đối tượng không? Một đơn hàng có thể thuộc về nhiều khách hàng không? Ai có quyền thay đổi giá đã được chốt? Những câu hỏi này liên quan đến danh tính, giá trị, vòng đời, quy tắc và quan hệ. Chúng quyết định cách mô hình hoạt động, chứ không chỉ cách dữ liệu được lưu.
+Domain-Driven Design (DDD) asks teams to understand business meaning before picking technical representations. A good domain model answers questions like: what makes an order still the same order after multiple changes? Are two identical addresses the same object? Can one order belong to multiple customers? Who is allowed to change a finalized price? These questions concern identity, value, lifecycle, rules, and relationships. They govern how the model behaves, not just how data is stored.
 
-Trong DDD, ba khái niệm nền tảng giúp diễn đạt các câu trả lời đó là **Entity**, **Value Object** và **Association (quan hệ)**. Nhận diện đúng ba khái niệm này giúp nhóm xây dựng mô hình phản ánh nghiệp vụ, bảo vệ các quy tắc và tạo cơ sở để xác định aggregate cũng như ranh giới lưu trữ sau này.
+In DDD, three foundational building blocks express those answers: **Entity**, **Value Object**, and **Association**. Recognizing these three accurately helps the team build a model that reflects the business, protects rules, and lays the groundwork for defining aggregates and persistence boundaries later.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt entity và value object dựa trên danh tính, sự liên tục và ý nghĩa nghiệp vụ.
-- Xác định thuộc tính nào tạo nên danh tính và thuộc tính nào chỉ mô tả giá trị.
-- Mô tả quan hệ bằng vai trò, lực lượng (cardinality), tính tùy chọn, quyền sở hữu và vòng đời.
-- Nhận diện các bất biến cần được bảo vệ khi mô hình thay đổi.
-- Tránh để cấu trúc cơ sở dữ liệu hoặc ORM quyết định trước mô hình miền.
+- Distinguish entities from value objects based on identity, continuity, and business meaning.
+- Identify which attributes establish identity and which merely describe values.
+- Describe relationships using roles, cardinality, optionality, ownership, and lifecycle.
+- Identify invariants that must be protected when the model changes.
+- Avoid letting database schemas or ORM mappings dictate the domain model upfront.
 
-## Bắt đầu từ ý nghĩa và hành vi của khái niệm
+## Start from the Meaning and Behavior of Concepts
 
-Một danh từ xuất hiện trong yêu cầu chưa tự động trở thành entity hay value object. Hãy đặt nó vào một tình huống nghiệp vụ cụ thể và hỏi:
+A noun appearing in requirements does not automatically become an entity or a value object. Place it in a concrete business situation and ask:
 
-- Khái niệm này đại diện cho ai hoặc điều gì trong nghiệp vụ?
-- Người dùng có cần phân biệt nó với những đối tượng khác cùng các thuộc tính hiện tại không?
-- Nó có một vòng đời riêng và được theo dõi qua nhiều lần thay đổi không?
-- Khi thuộc tính thay đổi, nghiệp vụ xem đó là cùng một đối tượng hay một giá trị mới?
-- Nó có các quy tắc hoặc hành vi nào cần được bảo vệ?
-- Nó có quan hệ với những khái niệm nào, và quan hệ đó có ý nghĩa gì?
+- Who or what does this concept represent in the business?
+- Do users need to distinguish it from other objects that currently share the same attributes?
+- Does it have its own lifecycle and get tracked across multiple changes?
+- When its attributes change, does the business consider it the same object or a new value?
+- Which rules or behaviors must it protect?
+- Which concepts does it relate to, and what does that relationship mean?
 
-Hãy dùng ví dụ thực tế và ngôn ngữ của chuyên gia nghiệp vụ. Chẳng hạn, nếu địa chỉ giao hàng thay đổi, đơn hàng có còn là đơn hàng cũ không? Có. Nếu mã định danh khách hàng thay đổi, đó là khách hàng mới hay chỉ là cập nhật thông tin? Câu trả lời tùy quy tắc miền, nhưng phải được xác nhận trước khi thiết kế.
+Use real examples and the domain experts' language. For instance, if the delivery address changes, is the order still the same order? Yes. If a customer identifier changes, is that a new customer or just an information update? The answer depends on domain rules, and must be confirmed before designing.
 
-## Entity: Khái niệm có danh tính và sự liên tục
+## Entity: Concepts with Identity and Continuity
 
-**Entity** là đối tượng miền được phân biệt chủ yếu bằng danh tính của nó, không phải chỉ bằng tập thuộc tính tại một thời điểm. Một entity có thể thay đổi tên, địa chỉ, trạng thái hoặc các thuộc tính khác mà vẫn là cùng một entity.
+An **Entity** is a domain object distinguished primarily by its identity rather than solely by its set of attributes at a point in time. An entity can change its name, address, status, or other attributes while remaining the same entity.
 
-Ví dụ, một đơn hàng có thể chuyển từ chờ xác nhận sang đã xác nhận, đã giao hoặc đã hủy. Địa chỉ giao hàng và trạng thái có thể thay đổi theo quy tắc nghiệp vụ, nhưng đơn hàng vẫn được nhận diện là đơn hàng đó thông qua danh tính ổn định của nó.
+For example, an order can move from awaiting confirmation to confirmed, shipped, or cancelled. Its delivery address and status may change per business rules, yet the order is still recognized as that exact order through its stable identity.
 
-### Danh tính không phải là toàn bộ thuộc tính
+### Identity Is Not the Whole Set of Attributes
 
-Giả sử có hai khách hàng cùng tên, cùng ngày sinh và cùng địa chỉ. Nếu nghiệp vụ cần phân biệt hai người này, họ là hai entity khác nhau dù các thuộc tính mô tả giống nhau. Ngược lại, một khách hàng đổi địa chỉ vẫn là khách hàng cũ nếu danh tính của họ không thay đổi theo quy tắc miền.
+Suppose two customers share the same name, birth date, and address. If the business needs to distinguish these two people, they are two distinct entities even though their descriptive attributes match. Conversely, a customer who changes address remains the same customer if their identity does not change under domain rules.
 
-Danh tính thường được biểu diễn bằng một định danh ổn định như `CustomerId` hoặc `OrderId`. Định danh có thể được sinh bởi hệ thống hoặc đến từ nghiệp vụ, ví dụ mã hồ sơ do tổ chức cấp. Không nên mặc định định danh miền phải là khóa tự tăng của cơ sở dữ liệu. Khóa chính vật lý là quyết định lưu trữ; định danh miền là cách nghiệp vụ phân biệt một entity.
+Identity is typically represented by a stable identifier such as `CustomerId` or `OrderId`. Identifiers can be system-generated or originate from the business—for example, a case code issued by an organization. Do not assume domain identity must be an auto-incrementing database primary key. A physical primary key is a storage choice; domain identity is how the business distinguishes an entity.
 
-Một entity thường có các đặc điểm sau:
+An entity typically exhibits these characteristics:
 
-- Có định danh để phân biệt với entity khác trong phạm vi mô hình.
-- Có sự liên tục qua thời gian dù thuộc tính thay đổi.
-- Có vòng đời hoặc trạng thái cần theo dõi.
-- Có thể có hành vi làm thay đổi trạng thái theo quy tắc nghiệp vụ.
-- Có các điều kiện hợp lệ cần được bảo vệ.
+- Has an identifier distinguishing it from other entities within the model scope.
+- Maintains continuity over time even as attributes change.
+- Has a lifecycle or state that needs tracking.
+- May have behaviors that change state according to business rules.
+- Has validity conditions that must be protected.
 
-Không phải mọi entity đều cần nhiều hành vi phức tạp. Điều quan trọng là danh tính và vòng đời của nó có ý nghĩa đối với miền.
+Not every entity needs complex behavior. What matters is that its identity and lifecycle are meaningful to the domain.
 
-### So sánh entity theo danh tính
+### Comparing Entities by Identity
 
-Với entity, hai tham chiếu đến cùng một định danh biểu thị cùng một entity trong phạm vi mô hình, ngay cả khi chúng được nạp ở hai thời điểm hoặc có một số thuộc tính khác nhau do cập nhật. Hai entity có cùng tên hoặc cùng thuộc tính không vì thế mà trở thành một.
+For entities, two references carrying the same identifier denote the same entity within the model's scope, even if loaded at different times or holding slightly different attributes due to updates. Two entities with the same name or attributes do not thereby become one.
 
-Ví dụ:
+Examples:
 
-| Entity | Định danh | Thuộc tính có thể thay đổi |
+| Entity | Identity | Attributes That Can Change |
 |---|---|---|
-| Khách hàng | `CustomerId` | Tên hiển thị, địa chỉ liên hệ, trạng thái tài khoản |
-| Đơn hàng | `OrderId` | Trạng thái, địa chỉ giao hàng, ghi chú theo chính sách |
-| Sản phẩm trong catalog | `ProductId` hoặc mã sản phẩm miền | Tên, mô tả, trạng thái kinh doanh |
-| Tài khoản | `AccountId` | Số dư, trạng thái, giới hạn giao dịch |
+| Customer | `CustomerId` | Display name, contact address, account status |
+| Order | `OrderId` | Status, delivery address, policy-permitted notes |
+| Catalog product | `ProductId` or domain product code | Name, description, commercial status |
+| Account | `AccountId` | Balance, status, transaction limits |
 
-Định danh cần ổn định theo vòng đời mà nghiệp vụ mong đợi. Một mã có thể thay đổi theo chính sách, nhưng nếu nó là định danh duy nhất để theo dõi lịch sử thì việc thay đổi phải có quy tắc rõ ràng. Đừng chọn một thuộc tính làm định danh chỉ vì nó đang duy nhất trong dữ liệu mẫu.
+An identifier must remain stable across the lifecycle expected by the business. A code might change under policy, yet if it serves as the sole identifier for tracking history, changing it must follow explicit rules. Never pick an attribute as an identifier merely because it happens to be unique in sample data.
 
-### Hành vi và tính hợp lệ của entity
+### Entity Behavior and Validity
 
-Entity không nên chỉ là một túi thuộc tính cho phép bất kỳ thành phần nào sửa tùy ý. Hãy đặt các hành vi liên quan đến quy tắc miền gần đối tượng có trách nhiệm bảo vệ chúng.
+An entity should not be just a bag of attributes that any component can mutate freely. Place behaviors related to domain rules close to the object responsible for protecting them.
 
-Ví dụ, đơn hàng chỉ được xác nhận khi có ít nhất một dòng hàng và thỏa mãn các điều kiện nghiệp vụ. Thay vì cho phép bất kỳ nơi nào gán `status = CONFIRMED`, mô hình có thể cung cấp hành vi `confirm()` và tự kiểm tra điều kiện trước khi chuyển trạng thái.
+For example, an order can be confirmed only when it has at least one order line and satisfies business conditions. Rather than allowing any caller to assign `status = CONFIRMED`, the model can expose a `confirm()` behavior and check preconditions itself before transitioning state.
 
 ```java
 import java.util.ArrayList;
@@ -100,39 +100,39 @@ public final class Order {
 }
 ```
 
-Đây là ví dụ rút gọn để minh họa nơi đặt quy tắc. Một mô hình thực tế còn cần constructor hoặc factory bảo đảm trạng thái khởi tạo hợp lệ, cách quản lý collection an toàn, xử lý lỗi miền và định nghĩa rõ điều kiện xác nhận. `IllegalStateException` trong ví dụ chỉ giúp đoạn mã ngắn gọn; ứng dụng thực tế có thể dùng kiểu lỗi miền riêng.
+This is a condensed example to show where rules belong. A real model also needs constructors or factories guaranteeing valid initial state, safe collection handling, domain error handling, and clearly defined confirmation conditions. `IllegalStateException` here simply keeps the snippet concise; real applications may use dedicated domain error types.
 
-### Khi nào một khái niệm không cần là entity?
+### When Does a Concept Not Need to Be an Entity?
 
-Không nên tạo entity chỉ vì một danh từ có nhiều thuộc tính hoặc được lưu thành một bản ghi. Nếu khái niệm không có danh tính riêng trong nghiệp vụ, không cần được theo dõi xuyên suốt và chỉ được quan tâm qua các giá trị của nó, nó có thể phù hợp hơn với Value Object.
+Do not make a concept an entity simply because a noun has multiple attributes or is stored as a database record. If the concept has no distinct business identity, needs no continuous tracking, and is cared about only through its values, it fits better as a Value Object.
 
-Ví dụ, một tọa độ giao hàng có thể chỉ là cặp kinh độ và vĩ độ. Nếu hai tọa độ bằng nhau thì nghiệp vụ xem chúng là cùng một giá trị; không cần tạo `CoordinateId` để phân biệt chúng.
+For example, a delivery coordinate may just be a latitude/longitude pair. If two coordinates are equal, the business treats them as the same value; there is no need to invent a `CoordinateId` to distinguish them.
 
-## Value Object: Khái niệm được xác định bằng giá trị
+## Value Object: Concepts Defined by Their Values
 
-**Value Object** là đối tượng miền không có danh tính riêng; nó được mô tả và so sánh bằng các giá trị cấu thành. Hai value object có cùng giá trị theo quy tắc so sánh của miền được xem là tương đương, dù chúng được tạo ra ở hai thời điểm hoặc trong hai vùng nhớ khác nhau.
+A **Value Object** is a domain object without a distinct identity; it is described and compared by its constituent values. Two value objects with the same values under domain comparison rules are considered equivalent, even if created at different times or in different memory locations.
 
-Ví dụ:
+Examples:
 
-- `Money` gồm số tiền và đơn vị tiền tệ.
-- `Address` gồm các thành phần địa chỉ có ý nghĩa trong nghiệp vụ.
-- `DateRange` gồm ngày bắt đầu và ngày kết thúc.
-- `Percentage` hoặc `DiscountRate` biểu diễn một tỷ lệ hợp lệ.
-- `Dimensions` gồm chiều dài, chiều rộng và chiều cao theo một đơn vị xác định.
+- `Money` consisting of amount and currency.
+- `Address` consisting of address components meaningful to the business.
+- `DateRange` consisting of start date and end date.
+- `Percentage` or `DiscountRate` representing a valid rate.
+- `Dimensions` consisting of length, width, and height in a specified unit.
 
-Nếu địa chỉ của khách hàng thay đổi, mô hình có thể thay value object địa chỉ cũ bằng một value object mới. Không cần giữ một danh tính riêng cho từng phiên bản địa chỉ, trừ khi nghiệp vụ cần theo dõi lịch sử địa chỉ như một khái niệm có vòng đời độc lập.
+If a customer's address changes, the model can replace the old address value object with a new one. There is no need to assign a separate identity to each address version unless the business needs to track address history as an independent lifecycle concept.
 
-### Các đặc điểm quan trọng của Value Object
+### Key Characteristics of Value Objects
 
-**Được xác định bằng giá trị.** Việc so sánh dựa trên những thành phần có ý nghĩa đối với miền. Hai `Money` có cùng số tiền nhưng khác tiền tệ không tương đương. Hai khoảng ngày có cùng ngày bắt đầu nhưng khác ngày kết thúc cũng không tương đương.
+**Defined by value.** Comparison relies on components meaningful to the domain. Two `Money` objects with the same amount but different currencies are not equal. Two date ranges with the same start date but different end dates are not equal.
 
-**Ưu tiên tính bất biến (immutability).** Sau khi tạo, value object không bị sửa từng thuộc tính tại chỗ. Khi cần thay đổi, tạo một giá trị mới và thay thế giá trị cũ. Cách này giúp giảm trạng thái chia sẻ có thể bị thay đổi ngoài ý muốn và làm quy tắc dễ kiểm soát hơn.
+**Prefer immutability.** Once created, a value object's attributes are not modified in place. When a change is needed, create a new value and replace the old one. This prevents unintended mutations of shared state and makes rules easier to reason about.
 
-**Tự bảo vệ tính hợp lệ.** Value object nên kiểm tra điều kiện của chính nó khi được tạo. Ví dụ, `DateRange` phải có ngày kết thúc không sớm hơn ngày bắt đầu nếu miền cho phép khoảng một ngày; `Money` cần có đơn vị tiền tệ hợp lệ và quy tắc về độ chính xác.
+**Self-validating.** A value object should enforce its own validity conditions upon creation. For example, `DateRange` must ensure the end date is not earlier than the start date if single-day ranges are permitted; `Money` needs a valid currency and precision rules.
 
-**Có thể chứa hành vi.** Value object không chỉ là cấu trúc dữ liệu. `Money` có thể cung cấp phép cộng, trừ hoặc nhân với tỷ lệ, đồng thời kiểm tra tiền tệ tương thích và quy tắc làm tròn. `DateRange` có thể kiểm tra giao nhau hoặc chứa một ngày.
+**Can contain behavior.** A value object is not just a data structure. `Money` can provide addition, subtraction, or multiplication by a rate while verifying matching currencies and rounding rules. `DateRange` can test overlap or date containment.
 
-### Ví dụ Value Object Money
+### Value Object Example: Money
 
 ```java
 import java.math.BigDecimal;
@@ -155,11 +155,11 @@ public record Money(BigDecimal amount, Currency currency) {
 }
 ```
 
-Trong Java, `record` cung cấp cách biểu diễn value-based với constructor, accessor và phương thức `equals`/`hashCode` dựa trên các thành phần. Việc chuẩn hóa `BigDecimal` trong ví dụ giúp các cách biểu diễn như `10.0` và `10.00` không tạo ra khác biệt do scale khi so sánh bằng `equals`. Quy tắc làm tròn, số chữ số thập phân và giới hạn số tiền vẫn phải được xác định theo nghiệp vụ và loại tiền; không có một chính sách làm tròn chung cho mọi miền.
+In Java, a `record` provides a value-based representation with a constructor, accessors, and `equals`/`hashCode` based on its components. Normalizing `BigDecimal` in this example prevents representations like `10.0` and `10.00` from differing by scale during `equals` checks. Rounding rules, decimal places, and amount limits must still be determined by the business and currency; there is no single universal rounding policy across all domains.
 
-Ví dụ này cũng không cấm số tiền âm, vì một số miền cần biểu diễn điều chỉnh hoặc bút toán âm. Nếu một khái niệm cụ thể như `PaymentAmount` không được âm, điều kiện đó nên được thể hiện trong value object hoặc hành vi sở hữu nó theo đúng quy tắc nghiệp vụ.
+This example also does not forbid negative amounts, since some domains require representing adjustments or negative entries. If a specific concept such as `PaymentAmount` must not be negative, express that rule in that value object or the behavior owning it according to business policy.
 
-### Ví dụ Value Object Address
+### Value Object Example: Address
 
 ```java
 import java.util.Objects;
@@ -189,86 +189,86 @@ public record Address(
 }
 ```
 
-Đây là cách mô tả đơn giản. Một hệ thống hoạt động ở nhiều quốc gia có thể cần quy tắc khác nhau về mã bưu chính, tỉnh/thành, số nhà hoặc định dạng địa chỉ. Không nên áp đặt một bộ trường cố định cho mọi địa bàn nếu nghiệp vụ không yêu cầu như vậy.
+This is a simple representation. A system operating across multiple countries may require varying rules for postal codes, provinces/states, street numbers, or address formats. Do not impose a fixed set of fields across all regions unless the business requires it.
 
-### Value Object không đồng nghĩa với DTO
+### A Value Object Is Not a DTO
 
-DTO (Data Transfer Object) phục vụ việc truyền dữ liệu qua một ranh giới kỹ thuật, chẳng hạn request/response API hoặc thông điệp. Value Object là khái niệm trong mô hình miền, mang ý nghĩa và quy tắc nghiệp vụ. Một DTO có thể chứa dữ liệu giống value object nhưng không tự động trở thành value object. Ngược lại, một value object có thể được ánh xạ sang DTO khi trao đổi qua API.
+A DTO (Data Transfer Object) transports data across a technical boundary, such as an API request/response or a message. A Value Object is a domain model concept carrying business meaning and rules. A DTO might hold the same fields as a value object without automatically becoming one. Conversely, a value object can be mapped to a DTO when exchanged across an API.
 
-Tương tự, một value object không nhất thiết phải được lưu trong một bảng riêng. Nó có thể được lưu bằng các cột trong bảng sở hữu, một cấu trúc nhúng, một kiểu dữ liệu chuyên biệt hoặc được tính toán khi cần. Quyết định lưu trữ không làm thay đổi bản chất miền của nó.
+Likewise, a value object does not have to be stored in a separate table. It can be stored as columns in the owning table, an embedded structure, a specialized column type, or computed when needed. Storage choices do not alter its domain nature.
 
-## Phân biệt Entity và Value Object
+## Distinguishing Entities from Value Objects
 
-Hãy tập trung vào cách nghiệp vụ nhận diện và theo dõi khái niệm, không dựa vào kích thước lớp, số thuộc tính hay cách ORM ánh xạ.
+Focus on how the business identifies and tracks the concept—not on class size, attribute count, or how an ORM maps it.
 
-| Tiêu chí | Entity | Value Object |
+| Criterion | Entity | Value Object |
 |---|---|---|
-| Cách nhận diện | Bằng danh tính ổn định | Bằng toàn bộ giá trị có ý nghĩa |
-| So sánh | Hai tham chiếu cùng định danh là cùng entity | Hai giá trị tương đương theo quy tắc so sánh là bằng nhau |
-| Thay đổi thuộc tính | Có thể thay đổi mà vẫn là cùng entity | Thường tạo giá trị mới rồi thay thế giá trị cũ |
-| Vòng đời | Có vòng đời cần theo dõi | Thường không có vòng đời độc lập |
-| Ví dụ | Đơn hàng, tài khoản, khách hàng trong CRM | Tiền, địa chỉ, khoảng ngày, tỷ lệ |
-| Câu hỏi chính | “Đây là ai/cái gì qua thời gian?” | “Giá trị này có ý nghĩa gì và có hợp lệ không?” |
+| Identification | By stable identity | By all meaningful constituent values |
+| Comparison | Two references with the same ID are the same entity | Two values equivalent under comparison rules are equal |
+| Attribute changes | Can change while remaining the same entity | Typically create a new value to replace the old one |
+| Lifecycle | Has a lifecycle needing tracking | Usually has no independent lifecycle |
+| Examples | Order, account, CRM customer | Money, address, date range, percentage |
+| Core question | “Who/what is this over time?” | “What does this value mean and is it valid?” |
 
-Một cách kiểm tra hữu ích là thử thay đổi từng thuộc tính trong một tình huống thực tế. Nếu thay đổi địa chỉ giao hàng mà đơn hàng vẫn là đơn hàng cũ, `Order` có đặc tính entity. Nếu thay đổi một thành phần của địa chỉ làm ta có một giá trị địa chỉ mới, `Address` phù hợp với value object.
+A helpful test is changing individual attributes in a realistic scenario. If changing the shipping address leaves the order as the same order, `Order` has entity characteristics. If changing one component of an address yields a new address value, `Address` fits a value object.
 
-Tuy nhiên, phân loại phụ thuộc vào ngữ cảnh. Địa chỉ giao hàng trong đơn hàng có thể là value object được chụp tại thời điểm đặt hàng. Trong một hệ thống quản lý địa điểm giao nhận, một địa điểm có thể có mã định danh, lịch sử và quy trình xác minh riêng; khi đó khái niệm địa điểm có thể là entity. Cùng một từ không bắt buộc phải có cùng loại mô hình ở mọi bounded context.
+However, classification depends on context. A shipping address inside an order can be a value object captured at order placement time. In a delivery-location management system, a location may have its own identifier, history, and verification workflow; in that context, the location concept may be an entity. The same word does not have to take the same modeling form in every bounded context.
 
-## Association: Mô hình hóa quan hệ có ý nghĩa nghiệp vụ
+## Association: Modeling Business-Meaningful Relationships
 
-Entity và value object hiếm khi tồn tại riêng lẻ. Chúng có quan hệ với nhau: một đơn hàng thuộc về một khách hàng, một đơn hàng có các dòng hàng, một tài khoản thuộc về một chủ tài khoản, hoặc một lịch hẹn được đặt cho một dịch vụ. **Association** mô tả mối liên hệ có ý nghĩa giữa các khái niệm trong mô hình.
+Entities and value objects rarely exist in isolation. They relate to one another: an order belongs to a customer, an order has order lines, an account belongs to an account holder, or an appointment is booked for a service. **Association** describes meaningful connections between concepts in the model.
 
-Không nên xem quan hệ miền chỉ là một khóa ngoại. Khóa ngoại là cách một cơ sở dữ liệu quan hệ có thể bảo đảm tham chiếu; association còn cần diễn đạt vai trò, ý nghĩa, số lượng, tính tùy chọn, vòng đời và quy tắc thay đổi.
+Do not view a domain relationship as merely a foreign key. A foreign key is how a relational database enforces referential integrity; an association must also express roles, business meaning, cardinality, optionality, lifecycle, and change rules.
 
-### Sáu câu hỏi để mô tả một quan hệ
+### Six Questions to Describe a Relationship
 
-1. **Vai trò:** Hai phía liên hệ với nhau trong vai trò gì? Ví dụ `Order` được đặt bởi `Customer`, hoặc `Order` chứa `OrderLine`.
-2. **Lực lượng (cardinality):** Một phía có thể liên hệ với bao nhiêu đối tượng phía kia? Một-một, một-nhiều hay nhiều-nhiều?
-3. **Tính tùy chọn:** Quan hệ có bắt buộc ngay khi tạo đối tượng không? Một đơn hàng có thể chưa có địa chỉ giao hàng ở giai đoạn nháp không?
-4. **Quyền sở hữu và vòng đời:** Đối tượng nào chịu trách nhiệm tạo, thay đổi hoặc kết thúc quan hệ? Nếu đơn hàng bị hủy, dòng hàng còn tồn tại độc lập không?
-5. **Hướng truy cập:** Nghiệp vụ cần đi từ phía nào sang phía nào? Có thật sự cần hai chiều hay một chiều là đủ?
-6. **Quy tắc và tính nhất quán:** Quan hệ tạo ra bất biến nào? Có giới hạn số lượng, điều kiện duy nhất hoặc điều kiện trạng thái không?
+1. **Roles:** In what roles do the two sides relate? For example, `Order` is placed by `Customer`, or `Order` contains `OrderLine`.
+2. **Cardinality:** How many objects on the other side can one object connect to? One-to-one, one-to-many, or many-to-many?
+3. **Optionality:** Is the relationship mandatory immediately when creating the object? Can a draft order exist without a shipping address yet?
+4. **Ownership and lifecycle:** Which object is responsible for creating, modifying, or ending the relationship? If an order is cancelled, do order lines exist independently?
+5. **Traversal direction:** From which side to which side does the business need to navigate? Is bidirectional navigation genuinely needed, or is unidirectional enough?
+6. **Rules and consistency:** Which invariants does the relationship impose? Are there count limits, uniqueness constraints, or status conditions?
 
-Ví dụ, “một khách hàng có nhiều đơn hàng” và “một đơn hàng thuộc về một khách hàng” có thể mô tả cùng một quan hệ từ hai phía. Nhưng điều đó không có nghĩa mô hình phải giữ hai collection tham chiếu hai chiều trong bộ nhớ. Hướng truy cập cần phục vụ hành vi và quy tắc thực tế.
+For example, “a customer has many orders” and “an order belongs to a customer” may describe the same relationship from opposite ends. That does not mean the model must maintain two bidirectional collections in memory. Traversal direction should serve actual behaviors and rules.
 
-### Lực lượng và tính tùy chọn
+### Cardinality and Optionality
 
-Các dạng thường gặp:
+Common forms:
 
-| Quan hệ | Ý nghĩa | Ví dụ |
+| Relationship | Meaning | Example |
 |---|---|---|
-| 1–1 | Mỗi đối tượng phía này liên hệ với đúng một đối tượng phía kia | Một hồ sơ định danh chính thuộc về một tài khoản, nếu quy tắc miền bảo đảm điều đó |
-| 0..1–1 | Một phía có thể chưa có đối tượng liên quan | Đơn hàng nháp có thể chưa được gán địa chỉ giao hàng |
-| 1–N | Một đối tượng liên hệ với nhiều đối tượng phía kia | Một đơn hàng có một hoặc nhiều dòng hàng |
-| N–N | Nhiều đối tượng ở mỗi phía có thể liên hệ với nhiều đối tượng phía kia | Nhân viên tham gia nhiều dự án và một dự án có nhiều nhân viên |
+| 1–1 | Each object on one side relates to exactly one object on the other | A primary identity profile belongs to one account, if domain rules enforce it |
+| 0..1–1 | One side may not yet have a related object | A draft order may not yet have a shipping address assigned |
+| 1–N | One object relates to multiple objects on the other side | An order has one or more order lines |
+| N–N | Multiple objects on each side can relate to multiple on the other | Employees participate in many projects and a project has many employees |
 
-Ký hiệu `0..1`, `1`, `0..*` và `1..*` giúp diễn đạt rõ số lượng tối thiểu và tối đa. Không nên ghi “một-nhiều” rồi bỏ qua việc có cho phép không có đối tượng liên quan hay không. Điều kiện tối thiểu thường là một quy tắc nghiệp vụ quan trọng.
+Notation like `0..1`, `1`, `0..*`, and `1..*` expresses minimum and maximum bounds clearly. Never write “one-to-many” while omitting whether zero related objects are permitted. Minimum bounds are often critical business rules.
 
-Quan hệ nhiều-nhiều có thể cần một khái niệm miền trung gian nếu chính mối quan hệ có thuộc tính hoặc vòng đời riêng. Ví dụ, việc nhân viên tham gia dự án có thể có vai trò, ngày bắt đầu, ngày kết thúc và tỷ lệ phân bổ. Khi đó, `ProjectAssignment` có thể là entity hoặc value object tùy việc nghiệp vụ có cần danh tính và theo dõi riêng cho lần phân công đó hay không.
+Many-to-many relationships may require an intermediate domain concept when the relationship itself has attributes or a lifecycle. For example, an employee participating in a project may have a role, start date, end date, and allocation percentage. Then `ProjectAssignment` may be an entity or value object depending on whether the business needs an identity and separate tracking for that assignment.
 
-### Quan hệ không đồng nghĩa với sở hữu
+### Relationship Does Not Mean Ownership
 
-Một đối tượng tham chiếu đến đối tượng khác không có nghĩa nó sở hữu vòng đời của đối tượng kia. Đơn hàng có thể tham chiếu khách hàng đã đặt nó, nhưng việc hủy đơn hàng không có nghĩa khách hàng bị xóa. Ngược lại, dòng hàng thường có vòng đời gắn với đơn hàng: nếu dòng hàng bị bỏ khỏi đơn trước khi xác nhận, nó có thể không còn ý nghĩa độc lập.
+One object referencing another does not mean it owns the other's lifecycle. An order may reference the customer who placed it, yet cancelling the order does not delete the customer. Conversely, order lines usually share the order's lifecycle: if a line is removed before confirmation, it no longer holds independent meaning.
 
-Hãy phân biệt:
+Distinguish among:
 
-- **Liên kết tham chiếu:** biết hoặc cần truy cập một khái niệm khác.
-- **Sở hữu vòng đời:** chịu trách nhiệm tạo, thay đổi và kết thúc đối tượng liên quan.
-- **Sở hữu quy tắc:** có trách nhiệm bảo vệ điều kiện hợp lệ liên quan đến quan hệ.
+- **Referential link:** knowing about or needing access to another concept.
+- **Lifecycle ownership:** responsibility for creating, modifying, and ending the related object.
+- **Rule ownership:** responsibility for protecting validity rules involving the relationship.
 
-Ba trách nhiệm này có thể thuộc về cùng một đối tượng, nhưng không phải lúc nào cũng vậy.
+These three responsibilities can belong to the same object, though not always.
 
-### Quan hệ một chiều và hai chiều
+### Unidirectional vs. Bidirectional Relationships
 
-Chỉ tạo điều hướng hai chiều khi nghiệp vụ hoặc các hành vi trong mô hình thực sự cần. Nếu `Order` cần biết `CustomerId` để xác định người đặt, không nhất thiết `Customer` phải giữ một danh sách tất cả đơn hàng trong bộ nhớ. Danh sách đó có thể được truy vấn qua một repository hoặc read model khi cần.
+Create bidirectional navigation only when the business or model behaviors truly need it. If `Order` needs `CustomerId` to identify who placed it, `Customer` does not necessarily need to hold a list of all orders in memory. That list can be queried via a repository or read model when needed.
 
-Quan hệ hai chiều làm tăng số trạng thái cần đồng bộ. Nếu một phía được thêm vào collection mà phía kia không được cập nhật, mô hình có thể rơi vào trạng thái không nhất quán. Hãy ưu tiên một phía có trách nhiệm điều khiển quan hệ và cung cấp hành vi rõ ràng để thay đổi.
+Bidirectional relationships increase the state that must stay synchronized. If one side is added to a collection without updating the other, the model can fall into an inconsistent state. Prefer giving one side responsibility for controlling the relationship and exposing explicit behaviors to change it.
 
-## Aggregate và ranh giới nhất quán của quan hệ
+## Aggregate and Consistency Boundaries of Relationships
 
-Khi nhiều entity và value object cần được bảo vệ bởi một nhóm quy tắc nhất quán, DDD sử dụng khái niệm **Aggregate**. Aggregate là một ranh giới nhất quán; bên ngoài truy cập nó thông qua **Aggregate Root**. Root bảo vệ các bất biến của toàn bộ aggregate.
+When multiple entities and value objects must be protected by one set of consistent rules, DDD uses the **Aggregate** concept. An Aggregate is a consistency boundary; external callers access it through the **Aggregate Root**. The root protects invariants across the whole aggregate.
 
-Ví dụ, `Order` có thể là aggregate root, chứa các `OrderLine` và các value object như `Money` hoặc `Address`. Bên ngoài yêu cầu `Order` thêm dòng hàng, thay đổi địa chỉ hoặc xác nhận đơn thông qua hành vi của root. Điều này giúp bảo đảm quy tắc như “đơn đã xác nhận không được tùy tiện sửa dòng hàng” được kiểm soát tại một nơi.
+For example, `Order` can be an aggregate root containing `OrderLine`s and value objects like `Money` or `Address`. External code asks `Order` to add lines, change addresses, or confirm the order via the root's behaviors. This guarantees that rules such as “a confirmed order cannot have lines arbitrarily edited” are enforced in one place.
 
 ```mermaid
 classDiagram
@@ -298,49 +298,49 @@ classDiagram
     OrderLine "1" --> "1" Money : unit price
 ```
 
-Sơ đồ là một mô hình minh họa. Nó giả định `OrderLine` là entity con có định danh trong aggregate này. Đơn nháp có thể chưa có dòng hàng hoặc địa chỉ; hành vi `confirm()` kiểm tra để bảo đảm đơn có ít nhất một dòng hàng trước khi xác nhận. Các điều kiện thay đổi theo trạng thái nên được thể hiện bằng hành vi và quy tắc miền, thay vì chỉ dựa vào cardinality tĩnh trong sơ đồ.
+This diagram is an illustrative model. It assumes `OrderLine` is a child entity with an identity inside this aggregate. A draft order may not yet have lines or an address; `confirm()` checks that the order contains at least one line before confirming. Conditions that vary by state should be expressed through domain behaviors and rules rather than relying purely on static diagram cardinality.
 
-### Khi nào nên đặt hai entity trong cùng aggregate?
+### When Should Two Entities Live in the Same Aggregate?
 
-Hãy hỏi liệu một quy tắc nghiệp vụ có yêu cầu cả hai đối tượng thay đổi trong cùng một giao dịch nhất quán hay không. Nếu có, chúng có thể cần nằm trong cùng aggregate. Nếu hai đối tượng có vòng đời, quyền sở hữu và quy tắc thay đổi độc lập, việc đặt chúng chung có thể làm aggregate quá lớn và tạo liên kết không cần thiết.
+Ask whether a business rule requires both objects to change within the same consistent transaction. If yes, they may belong in the same aggregate. If two objects have independent lifecycles, ownership, and change rules, placing them together can bloat the aggregate and create unnecessary coupling.
 
-Không nên gộp các entity vào cùng aggregate chỉ vì chúng thường được hiển thị trên cùng màn hình hoặc cùng được lưu trong một lần thao tác. Cũng không nên tách aggregate chỉ vì chúng nằm ở hai bảng khác nhau. Ranh giới phải xuất phát từ bất biến và nhu cầu nhất quán của nghiệp vụ.
+Do not bundle entities into one aggregate merely because they appear together on the same screen or are saved in a single request. Nor should you split aggregates merely because they live in different database tables. Boundaries must come from business invariants and consistency needs.
 
-### Tham chiếu qua aggregate
+### Referencing Across Aggregates
 
-Một aggregate thường tham chiếu aggregate khác bằng định danh của aggregate root thay vì giữ toàn bộ object graph. Ví dụ, `Order` có thể giữ `CustomerId` để biết người đặt, trong khi `Customer` là aggregate riêng. Điều này giúp mỗi aggregate bảo vệ bất biến của chính nó và giảm việc một thao tác vô tình sửa sâu vào mô hình khác.
+One aggregate typically references another aggregate by the target aggregate root's identifier rather than holding the full object graph. For instance, `Order` can hold `CustomerId` to know who placed it, while `Customer` remains a separate aggregate. This helps each aggregate protect its own invariants and prevents one operation from accidentally reaching deep into another model.
 
-Nếu một nghiệp vụ cần phối hợp nhiều aggregate, nhóm có thể dùng application service, domain event hoặc quy trình nghiệp vụ phù hợp để điều phối. Không nên cố giữ mọi thứ trong một giao dịch lớn chỉ vì muốn cập nhật nhiều đối tượng cùng lúc. Cần xác định rõ mức nhất quán mà nghiệp vụ yêu cầu.
+When a business workflow spans multiple aggregates, the team can use application services, domain events, or appropriate business processes to coordinate. Avoid stuffing everything into one large transaction just to update multiple objects simultaneously. Clarify the exact level of consistency the business requires.
 
-## Ví dụ xuyên suốt: Đơn hàng, khách hàng và sản phẩm
+## End-to-End Example: Order, Customer, and Product
 
-Giả sử một cửa hàng trực tuyến cho phép khách đặt sản phẩm và giao hàng đến một địa chỉ. Một mô hình ban đầu có thể gồm:
+Suppose an online store allows customers to order products for delivery to an address. An initial model might include:
 
-| Khái niệm | Phân loại gợi ý | Lý do |
+| Concept | Suggested Classification | Reason |
 |---|---|---|
-| `Customer` | Entity trong ngữ cảnh quản lý khách hàng | Có danh tính và hồ sơ thay đổi qua thời gian |
-| `Order` | Entity và có thể là aggregate root | Có mã đơn, trạng thái và vòng đời riêng |
-| `Product` | Entity trong ngữ cảnh catalog | Có danh tính sản phẩm và trạng thái kinh doanh |
-| `Money` | Value Object | Ý nghĩa phụ thuộc số tiền và tiền tệ |
-| `Address` | Value Object trong đơn hàng | Được chụp như thông tin giao hàng tại thời điểm đặt |
-| `Quantity` | Value Object | Giá trị phải tuân theo quy tắc số lượng hợp lệ |
-| `OrderLine` | Entity con hoặc Value Object tùy quy tắc | Phụ thuộc vào việc dòng hàng có danh tính và vòng đời riêng hay không |
+| `Customer` | Entity in customer management context | Has identity and a profile evolving over time |
+| `Order` | Entity and likely aggregate root | Has order ID, status, and its own lifecycle |
+| `Product` | Entity in catalog context | Has product identity and commercial status |
+| `Money` | Value Object | Meaning depends on amount and currency |
+| `Address` | Value Object inside an order | Captured as shipping details at placement time |
+| `Quantity` | Value Object | Value must obey valid quantity rules |
+| `OrderLine` | Child entity or Value Object depending on rules | Depends on whether a line has independent identity and lifecycle |
 
-Đây là phân loại khởi đầu để thảo luận, không phải công thức cố định cho mọi hệ thống.
+This is a starting classification for discussion, not a rigid formula for every system.
 
-### Vì sao OrderLine có thể được mô hình theo hai cách?
+### Why Can OrderLine Be Modeled in Two Ways?
 
-Nếu dòng hàng chỉ là một phần mô tả của đơn, được thay thế toàn bộ khi số lượng hoặc sản phẩm thay đổi và không được tham chiếu độc lập, nó có thể là value object. Nếu nghiệp vụ cần theo dõi một dòng hàng qua nhiều thao tác, gắn mã dòng, ghi nhận trạng thái xử lý riêng hoặc tham chiếu dòng đó từ quy trình khác, nó có thể cần danh tính và được mô hình như entity bên trong aggregate `Order`.
+If an order line is merely a descriptive part of an order—replaced as a whole when quantity or product changes and never referenced independently—it can be a value object. If the business needs to track an individual line across operations, assign a line ID, record per-line fulfillment status, or reference that line from another workflow, it may need identity and be modeled as an entity inside the `Order` aggregate.
 
-Điều quyết định không phải là dòng hàng có một cột `id` trong cơ sở dữ liệu hay không. Một ORM có thể tạo khóa kỹ thuật cho một value object được lưu trong collection. Hãy hỏi nghiệp vụ có cần phân biệt và theo dõi dòng hàng đó như một đối tượng riêng hay không.
+The deciding factor is not whether the line has an `id` column in the database. An ORM may generate a surrogate key for a value object stored in a collection. Ask whether the business needs to distinguish and track that line as a distinct object.
 
-### Giá tại thời điểm đặt hàng
+### Price at Order Placement Time
 
-Giá hiện tại của sản phẩm có thể thay đổi sau khi khách đã đặt hàng. Nếu đơn hàng phải giữ nguyên số tiền đã cam kết, dòng hàng nên lưu một giá trị `Money` tại thời điểm đặt hàng. Không nên mỗi lần đọc đơn lại lấy giá hiện tại từ `Product` rồi tính lại tổng tiền, trừ khi chính sách nghiệp vụ yêu cầu giá luôn được cập nhật.
+A product's current price can change after a customer places an order. If an order must preserve the committed amount, the order line should store a `Money` value captured at placement time. Do not refetch the current price from `Product` and recalculate the total every time an order is read, unless business policy dictates live repricing.
 
-Điều này cho thấy quan hệ giữa `OrderLine` và `Product` không nhất thiết có nghĩa đơn hàng phụ thuộc vào toàn bộ trạng thái hiện tại của sản phẩm. Đơn hàng có thể giữ `ProductId`, mô tả sản phẩm và giá đã chốt như một snapshot theo quy tắc miền. Cách làm này bảo vệ lịch sử giao dịch.
+This shows that the relationship between `OrderLine` and `Product` does not necessarily mean the order depends on the product's entire current state. The order can store `ProductId`, product description, and agreed price as a snapshot per domain rules. This protects transaction history.
 
-### Mô hình quan hệ ở mức khái niệm
+### Conceptual Relationship Model
 
 ```mermaid
 classDiagram
@@ -367,77 +367,77 @@ classDiagram
     OrderLine "0..*" --> "1" Product : refers to
 ```
 
-Sơ đồ thể hiện ý nghĩa miền để thảo luận. Trong thiết kế aggregate, `Order` có thể chỉ lưu `CustomerId` và `ProductId`; nó không nhất thiết giữ các entity `Customer` và `Product` đầy đủ bên trong. Thông tin mô tả và giá cần cho lịch sử đơn hàng có thể được chụp thành value object hoặc dữ liệu snapshot theo quy tắc.
+The diagram expresses domain meaning for discussion. In aggregate design, `Order` may store only `CustomerId` and `ProductId`; it does not necessarily embed full `Customer` and `Product` entities inside itself. Descriptive details and prices required for order history can be captured as value objects or snapshot data according to policy.
 
-## Cùng một khái niệm có thể khác loại giữa các Bounded Context
+## The Same Concept Can Have Different Forms Across Bounded Contexts
 
-DDD không yêu cầu một mô hình toàn cục duy nhất cho mọi bộ phận. Một khái niệm có thể được biểu diễn khác nhau tùy ngữ cảnh vì mục đích, quy tắc và vòng đời khác nhau.
+DDD does not require one global model for all parts of a system. A concept can be represented differently depending on context because purposes, rules, and lifecycles differ.
 
-Ví dụ, trong bounded context CRM, `Customer` có thể là entity với danh tính, lịch sử tương tác và trạng thái quan hệ. Trong bounded context Order Management, đơn hàng có thể chỉ cần `CustomerId`, tên người nhận và địa chỉ đã chụp tại thời điểm đặt. Trong báo cáo, một `CustomerSummary` có thể là read model hoặc DTO chỉ chứa dữ liệu cần hiển thị.
+For example, in the CRM bounded context, `Customer` may be an entity with identity, interaction history, and relationship status. In the Order Management bounded context, an order may only need `CustomerId`, recipient name, and the address captured at order placement. In reporting, a `CustomerSummary` may be a read model or DTO containing only display fields.
 
-Không nên ép ba cách biểu diễn này thành một lớp `Customer` dùng chung toàn hệ thống. Hãy xác định ngữ cảnh, ngôn ngữ và trách nhiệm của mỗi mô hình; việc trao đổi giữa các context sẽ được thiết kế bằng hợp đồng phù hợp.
+Do not force these three representations into a single system-wide `Customer` class. Define each model's context, language, and responsibilities; communication between contexts is designed with appropriate contracts.
 
-## Quy trình xác định danh tính, giá trị và quan hệ
+## Process for Identifying Identity, Value, and Relationships
 
-### Bước 1: Thu thập thuật ngữ từ tình huống thực tế
+### Step 1: Collect Terms from Real Scenarios
 
-Chọn một quy trình nghiệp vụ và ghi lại các khái niệm mà chuyên gia sử dụng. Thu thập ví dụ thật, các trạng thái và những trường hợp ngoại lệ. Không chuyển ngay danh sách danh từ thành entity hoặc bảng.
+Pick a business workflow and record the concepts experts use. Collect real examples, statuses, and exceptions. Do not immediately turn the noun list into entities or tables.
 
-### Bước 2: Hỏi về danh tính và sự liên tục
+### Step 2: Ask About Identity and Continuity
 
-Với mỗi khái niệm, hỏi liệu nghiệp vụ có cần phân biệt nó qua thời gian hay không. Khi thuộc tính thay đổi, đối tượng có còn là chính nó không? Có cần tra cứu lịch sử hoặc tham chiếu đến nó từ nơi khác không? Nếu có, tìm định danh phù hợp và xác nhận phạm vi duy nhất.
+For each concept, ask whether the business needs to distinguish it over time. When attributes change, does the object remain itself? Is historical lookup or external referencing required? If yes, pick an appropriate identifier and confirm its uniqueness scope.
 
-### Bước 3: Tìm các giá trị mô tả
+### Step 3: Find Descriptive Values
 
-Xác định những khái niệm được định nghĩa bằng một nhóm giá trị và không cần danh tính riêng. Ghi các điều kiện hợp lệ, quy tắc so sánh, phép tính và tính bất biến. Gom các giá trị có ý nghĩa nghiệp vụ thành value object thay vì truyền nhiều kiểu nguyên thủy rời rạc.
+Identify concepts defined by a group of values that need no separate identity. Document validity conditions, comparison rules, operations, and immutability. Group business-meaningful values into value objects rather than passing loose primitives around.
 
-### Bước 4: Mô tả quan hệ
+### Step 4: Describe Relationships
 
-Với mỗi cặp khái niệm, đặt tên quan hệ bằng ngôn ngữ nghiệp vụ. Xác định vai trò hai phía, cardinality, tính tùy chọn, quyền sở hữu, vòng đời, hướng truy cập và các quy tắc liên quan. Hãy thử mô tả một trường hợp bình thường và một trường hợp biên.
+For each pair of concepts, name the relationship in business language. Determine both sides' roles, cardinality, optionality, ownership, lifecycle, traversal direction, and related rules. Test by describing one normal case and one edge case.
 
-### Bước 5: Xác định bất biến và ranh giới nhất quán
+### Step 5: Define Invariants and Consistency Boundaries
 
-Hỏi những điều kiện nào phải luôn đúng sau mỗi hành động nghiệp vụ. Xác định entity hoặc aggregate root nào có trách nhiệm bảo vệ điều kiện đó. Nếu một quy tắc yêu cầu nhiều đối tượng thay đổi đồng thời, xem xét liệu chúng có thuộc cùng aggregate hay cần một quy trình phối hợp.
+Ask which conditions must always remain true after every business action. Identify which entity or aggregate root is responsible for protecting each condition. If a rule requires multiple objects to change together atomically, consider whether they belong in the same aggregate or require a coordinating process.
 
-### Bước 6: Kiểm tra mô hình bằng ví dụ và phản ví dụ
+### Step 6: Validate the Model with Examples and Counterexamples
 
-Hãy thử các tình huống như đổi địa chỉ, hủy đơn, thay đổi giá, xóa dòng hàng, hợp nhất hồ sơ khách hàng hoặc thay đổi tiền tệ. Mô hình có diễn đạt được kết quả đúng theo nghiệp vụ không? Nếu phải sửa trực tiếp nhiều thuộc tính từ bên ngoài, có thể hành vi hoặc trách nhiệm chưa được đặt đúng chỗ.
+Test scenarios such as changing an address, cancelling an order, changing prices, removing a line, merging customer profiles, or switching currencies. Does the model express the business-correct result? If external callers must mutate multiple attributes directly, behaviors or responsibilities may be misplaced.
 
-### Bước 7: Sau đó mới chọn cách lưu trữ
+### Step 7: Only Then Choose Storage
 
-Khi mô hình và ranh giới đã rõ, hãy quyết định cách ánh xạ entity, value object và quan hệ sang cơ sở dữ liệu hoặc kho lưu trữ. Xem xét nhu cầu truy vấn, tính nhất quán, hiệu năng, lịch sử, tích hợp và vận hành. Một entity không bắt buộc tương ứng một bảng; một value object không bắt buộc tương ứng một bảng riêng; một association không bắt buộc là một collection được nạp cùng lúc.
+Once the model and boundaries are clear, decide how to map entities, value objects, and relationships to a database or store. Consider query needs, consistency, performance, history, integration, and operations. One entity does not have to map to one table; one value object does not require a separate table; one association does not have to be an eagerly loaded collection.
 
-## Những sai lầm thường gặp
+## Common Mistakes
 
-| Sai lầm | Hệ quả | Cách điều chỉnh |
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| Coi mọi danh từ là entity | Mô hình có quá nhiều đối tượng và danh tính không cần thiết | Hỏi khái niệm có cần được phân biệt qua thời gian không |
-| Dùng mọi thuộc tính để xác định entity | Thay đổi tên hoặc địa chỉ có thể làm mất danh tính | Dùng định danh ổn định theo quy tắc miền |
-| Dùng khóa cơ sở dữ liệu làm định nghĩa miền | Mô hình bị phụ thuộc vào công nghệ lưu trữ | Phân biệt định danh miền với khóa vật lý |
-| Coi value object là DTO hoặc struct dữ liệu thuần | Quy tắc hợp lệ và hành vi bị đẩy ra nơi khác | Đưa validation, equality và hành vi giá trị vào value object |
-| Cho phép sửa value object tại chỗ | Trạng thái chia sẻ khó kiểm soát | Ưu tiên bất biến và thay bằng giá trị mới |
-| Tạo quan hệ hai chiều ở mọi nơi | Object graph lớn và khó đồng bộ | Chỉ giữ hướng truy cập cần cho hành vi miền |
-| Nhầm tham chiếu với sở hữu vòng đời | Xóa hoặc thay đổi một đối tượng gây tác động sai đến đối tượng khác | Xác định rõ vai trò, quyền sở hữu và vòng đời |
-| Gộp nhiều entity vào một aggregate vì cùng màn hình | Aggregate lớn, nhiều thao tác tranh chấp và phụ thuộc | Đặt ranh giới theo bất biến và nhất quán nghiệp vụ |
-| Thiết kế mô hình theo bảng hoặc ORM trước | Cấu trúc dữ liệu chi phối ngôn ngữ và quy tắc miền | Khám phá khái niệm và hành vi trước, ánh xạ lưu trữ sau |
+| Treating every noun as an entity | Model gets cluttered with unnecessary objects and identities | Ask whether the concept must be distinguished over time |
+| Using all attributes to identify an entity | Changing a name or address breaks identity | Use a stable identifier per domain rules |
+| Using database keys as domain identity | Model becomes coupled to storage technology | Distinguish domain identity from physical keys |
+| Treating value objects as DTOs or pure data structs | Validation rules and behavior leak elsewhere | Put validation, equality, and value behaviors inside the value object |
+| Allowing in-place mutation of value objects | Shared state becomes hard to control | Prefer immutability and replace with a new value |
+| Making every relationship bidirectional | Bloated object graphs hard to keep synchronized | Keep only traversal directions needed for domain behavior |
+| Confusing reference with lifecycle ownership | Deleting or modifying one object wrongly affects another | Clarify roles, ownership, and lifecycle |
+| Grouping entities into one aggregate because they share a screen | Huge aggregates, contention, and tight coupling | Draw boundaries around business invariants and consistency |
+| Designing the model from tables or an ORM first | Data schemas dictate business language and rules | Discover concepts and behaviors first; map persistence afterward |
 
-## Checklist rà soát mô hình ban đầu
+## Initial Model Review Checklist
 
-Trước khi chuyển mô hình sang thiết kế lưu trữ, hãy kiểm tra:
+Before moving the model into storage design, check:
 
-- [ ] Mỗi entity có lý do nghiệp vụ rõ ràng để tồn tại như một đối tượng có danh tính.
-- [ ] Định danh entity ổn định và có phạm vi duy nhất được xác định.
-- [ ] Các value object được so sánh bằng những giá trị có ý nghĩa và có điều kiện hợp lệ rõ ràng.
-- [ ] Value object ưu tiên bất biến và không bị dùng như entity chỉ vì được lưu riêng.
-- [ ] Mỗi quan hệ có tên và vai trò rõ ràng trong ngôn ngữ miền.
-- [ ] Cardinality và tính tùy chọn được xác nhận bằng tình huống thực tế.
-- [ ] Quyền sở hữu và vòng đời của các đối tượng liên quan được phân biệt.
-- [ ] Hướng truy cập một chiều hoặc hai chiều có lý do từ hành vi miền.
-- [ ] Các bất biến và ranh giới nhất quán đã được xác định.
-- [ ] Ranh giới aggregate không được chọn chỉ theo cấu trúc bảng hoặc giao diện.
-- [ ] Mô hình đã được kiểm tra bằng ví dụ, ngoại lệ và phản ví dụ.
-- [ ] Các quyết định lưu trữ được đưa ra sau khi ý nghĩa miền đã rõ.
+- [ ] Every entity has a clear business reason to exist as an object with identity.
+- [ ] Entity identifiers are stable and their uniqueness scope is defined.
+- [ ] Value objects compare by meaningful values and have clear validity rules.
+- [ ] Value objects prefer immutability and are not turned into entities merely because they are stored separately.
+- [ ] Every relationship has a clear name and roles in the domain language.
+- [ ] Cardinality and optionality are verified with real scenarios.
+- [ ] Ownership and lifecycles of related objects are clearly distinguished.
+- [ ] Unidirectional or bidirectional navigation is justified by domain behavior.
+- [ ] Invariants and consistency boundaries have been identified.
+- [ ] Aggregate boundaries were not chosen purely from table structures or UI layouts.
+- [ ] The model has been tested with examples, exceptions, and counterexamples.
+- [ ] Storage decisions are made after domain meaning is clear.
 
-## Kết luận
+## Conclusion
 
-Xác định danh tính, giá trị và quan hệ là bước quan trọng để chuyển hiểu biết nghiệp vụ thành mô hình miền có ý nghĩa. Entity giúp theo dõi những đối tượng có danh tính và sự liên tục; Value Object diễn đạt những giá trị được xác định bằng các thành phần và quy tắc của chúng; Association mô tả cách các khái niệm liên hệ, sở hữu và phối hợp. Khi mô hình đã làm rõ vòng đời, bất biến và ranh giới nhất quán, nhóm mới có cơ sở vững chắc để xác định aggregate và lựa chọn cách lưu trữ phù hợp.
+Identifying identity, value, and relationships is an essential step in turning business understanding into a meaningful domain model. Entities track objects with identity and continuity; Value Objects express values defined by their components and rules; Associations describe how concepts connect, own, and collaborate. Once the model clarifies lifecycles, invariants, and consistency boundaries, the team has a solid foundation for defining aggregates and selecting appropriate storage mechanisms.

@@ -1,82 +1,82 @@
-# Open Host Service và Published Language: công bố cách tích hợp
+# Open Host Service and Published Language: Publishing How to Integrate
 
-Trong Domain-Driven Design (DDD), mỗi **bounded context** sở hữu một mô hình miền và ngôn ngữ riêng. Khi các context cần trao đổi, chúng phải thống nhất cách gửi yêu cầu, công bố sự kiện và diễn giải dữ liệu. Nếu mỗi bên tự suy đoán cấu trúc nội bộ của bên kia, thay đổi nhỏ trong một mô hình có thể làm hỏng nhiều tích hợp.
+In Domain-Driven Design (DDD), each **bounded context** owns a distinct domain model and language. When contexts need to exchange information, they must agree on how to send requests, publish events, and interpret data. If each party guesses the other's internal structure, a minor change in one model can break many integrations.
 
-Hai mẫu trong Context Mapping giúp giải quyết vấn đề này là **Open Host Service (OHS)** và **Published Language (PL)**. Open Host Service công bố một giao diện hoặc giao thức có chủ đích để nhiều hệ thống khác sử dụng. Published Language cung cấp một ngôn ngữ trao đổi được định nghĩa và tài liệu hóa rõ ràng để các bên diễn giải thông tin thống nhất. Chúng thường được dùng cùng nhau: OHS cung cấp cách truy cập, còn PL định nghĩa hình thức và ý nghĩa thông tin được trao đổi.
+Two Context Mapping patterns that address this problem are **Open Host Service (OHS)** and **Published Language (PL)**. An Open Host Service publishes an intentional interface or protocol for multiple other systems to use. A Published Language provides a clearly defined and documented exchange language so parties interpret information consistently. They are often used together: OHS provides access, while PL defines the form and meaning of exchanged information.
 
-Hai mẫu này đặc biệt hữu ích khi một bounded context cần phục vụ nhiều consumer, khi tích hợp trở thành năng lực dùng chung hoặc khi tổ chức muốn giảm phụ thuộc vào cấu trúc nội bộ của một hệ thống. Bài học này giải thích cách phân biệt, thiết kế, quản trị và áp dụng chúng trong một Context Map.
+These two patterns are especially useful when a bounded context serves multiple consumers, when integration becomes a shared capability, or when the organization wants to reduce dependency on a system's internal structure. This lesson explains how to distinguish, design, govern, and apply them in a Context Map.
 
-## 1. Bối cảnh: vì sao cần công bố cách tích hợp?
+## 1. Background: Why Publish How to Integrate?
 
-Giả sử một hệ thống quản lý kho cần cung cấp thông tin tồn kho cho bán hàng, thương mại điện tử, chăm sóc khách hàng và hệ thống lập kế hoạch. Nếu mỗi consumer truy cập trực tiếp cơ sở dữ liệu hoặc gọi những API được tạo riêng mà không có quy ước chung, các vấn đề có thể xuất hiện:
+Suppose an inventory management system needs to supply stock information to sales, e-commerce, customer care, and planning systems. If each consumer queries the database directly or calls ad-hoc APIs lacking common conventions, problems emerge:
 
-- Mỗi consumer tự diễn giải trạng thái tồn kho theo một cách.
-- Một thay đổi tên cột hoặc cấu trúc bảng làm hỏng nhiều hệ thống.
-- Các API trả về cùng một khái niệm nhưng khác đơn vị, cách làm tròn hoặc ý nghĩa.
-- Consumer phải biết quá nhiều về cách provider lưu trữ và xử lý dữ liệu.
-- Provider không biết ai đang sử dụng hợp đồng nào và không thể thay đổi an toàn.
-- Những quy tắc chuyển đổi bị sao chép ở nhiều nơi và dần trở nên không nhất quán.
+- Each consumer interprets inventory statuses in its own way.
+- A single column rename or table change breaks multiple systems.
+- APIs return the same concept with differing units, rounding, or meanings.
+- Consumers must know too much about how the provider stores and processes data.
+- The provider does not know who uses which contract and cannot change safely.
+- Translation rules get duplicated in multiple places and gradually diverge.
 
-Vấn đề cốt lõi là ranh giới giữa các bounded context chưa được bảo vệ bằng một hợp đồng tích hợp rõ ràng. OHS và PL giúp provider công bố cách giao tiếp có chủ đích, để consumer phụ thuộc vào hợp đồng đó thay vì phụ thuộc vào chi tiết triển khai.
+The root problem is that boundaries between bounded contexts are unprotected by a clear integration contract. OHS and PL help the provider publish an intentional communication interface so consumers depend on that contract rather than implementation details.
 
-## 2. Open Host Service là gì?
+## 2. What Is an Open Host Service?
 
-**Open Host Service** là mẫu Context Mapping trong đó một bounded context cung cấp một giao diện hoặc tập giao thức được xác định rõ để các context hoặc hệ thống khác có thể truy cập năng lực của nó. “Open” ở đây có nghĩa là giao diện được công bố cho các consumer được phép sử dụng theo hợp đồng; không có nghĩa là mọi người đều được truy cập không cần xác thực.
+An **Open Host Service** is a Context Mapping pattern in which a bounded context provides a well-defined interface or set of protocols so other contexts or systems can access its capabilities. "Open" here means the interface is published for authorized consumers to use under contract; it does not mean anyone can access it without authentication.
 
-Một OHS thường có các đặc điểm:
+An OHS typically has these traits:
 
-- Có mục đích và phạm vi nghiệp vụ rõ ràng.
-- Được thiết kế cho nhiều consumer hoặc nhiều tình huống sử dụng.
-- Che giấu mô hình nội bộ và chi tiết lưu trữ của provider.
-- Công bố giao thức, cấu trúc dữ liệu, lỗi và quy tắc sử dụng.
-- Có cơ chế quản lý thay đổi và tương thích.
-- Có chủ sở hữu chịu trách nhiệm về chất lượng, bảo mật và vận hành.
+- Clear business purpose and scope.
+- Designed for multiple consumers or multiple usage scenarios.
+- Hides the provider's internal model and storage details.
+- Publishes protocols, data structures, errors, and usage rules.
+- Has change management and compatibility mechanisms.
+- Has an owner accountable for quality, security, and operations.
 
-OHS có thể được triển khai bằng HTTP API, RPC, message broker, event stream hoặc một giao thức phù hợp khác. Mẫu này không đồng nghĩa với microservice, API Gateway hay một sản phẩm công nghệ cụ thể. Nó là quyết định về cách một bounded context cung cấp năng lực cho các bên khác.
+An OHS can be implemented via HTTP APIs, RPC, message brokers, event streams, or another suitable protocol. This pattern is not synonymous with microservices, an API Gateway, or a specific technology product. It is a decision about how a bounded context exposes capabilities to other parties.
 
-### 2.1. OHS phục vụ năng lực nghiệp vụ
+### 2.1. OHS Serves Business Capabilities
 
-Một OHS tốt công bố những thao tác hoặc thông tin mà consumer cần theo ngôn ngữ của hợp đồng tích hợp. Ví dụ, Inventory Context có thể cung cấp:
+A good OHS exposes operations or information consumers need in the language of the integration contract. For instance, the Inventory Context can provide:
 
-- Tra cứu lượng hàng có thể bán tại một địa điểm.
-- Tạo yêu cầu giữ hàng cho một đơn.
-- Hủy yêu cầu giữ hàng.
-- Công bố sự kiện khi lượng hàng được giữ hoặc giải phóng.
+- Looking up sellable stock quantities at a location.
+- Creating a stock reservation request for an order.
+- Cancelling a reservation request.
+- Publishing events when stock is reserved or released.
 
-Consumer không cần biết provider dùng bảng nào, thuật toán phân bổ nội bộ ra sao hoặc aggregate được lưu như thế nào. Provider có thể thay đổi cách triển khai miễn là vẫn giữ đúng ý nghĩa và cam kết của hợp đồng.
+Consumers do not need to know which tables the provider uses, how internal allocation algorithms work, or how aggregates are persisted. The provider can change implementation internals as long as contract meaning and commitments hold.
 
-### 2.2. Một OHS có thể có nhiều kênh giao tiếp
+### 2.2. An OHS Can Have Multiple Communication Channels
 
-Một context có thể công bố nhiều kiểu giao tiếp cho các nhu cầu khác nhau:
+A context may expose multiple communication styles for different needs:
 
-| Kênh | Ví dụ | Khi phù hợp |
+| Channel | Example | When Suitable |
 |---|---|---|
-| API đồng bộ | `GET /availability` hoặc `POST /reservations` | Consumer cần phản hồi ngay để tiếp tục tương tác |
-| Message command | `ReserveStock` | Consumer gửi yêu cầu xử lý bất đồng bộ |
-| Domain/integration event | `StockReserved`, `ReservationExpired` | Consumer cần biết một sự kiện đã xảy ra để cập nhật mô hình riêng |
-| Batch/file exchange | Tệp đối soát theo lịch | Tích hợp theo lô, dữ liệu lớn hoặc hệ thống đối tác hạn chế giao thức thời gian thực |
+| Synchronous API | `GET /availability` or `POST /reservations` | Consumer needs an immediate response to continue interaction |
+| Message command | `ReserveStock` | Consumer sends a request for asynchronous processing |
+| Domain/integration event | `StockReserved`, `ReservationExpired` | Consumer needs to know an event occurred to update its own model |
+| Batch/file exchange | Scheduled reconciliation file | Batch integration, large datasets, or partner systems limited on real-time protocols |
 
-Điểm quan trọng là mỗi kênh cần có hợp đồng và ngữ nghĩa rõ ràng. Không nên tạo một API hoặc topic chỉ vì công nghệ hỗ trợ; hãy bắt đầu từ nhu cầu nghiệp vụ và mức độ đồng bộ cần thiết.
+Each channel must have clear contracts and semantics. Avoid creating an API or topic merely because technology supports it; start from business needs and required synchronicity.
 
-## 3. Published Language là gì?
+## 3. What Is a Published Language?
 
-**Published Language** là một ngôn ngữ trao đổi được định nghĩa, công bố và tài liệu hóa để các bounded context có thể giao tiếp mà không phải phụ thuộc trực tiếp vào mô hình nội bộ của nhau.
+A **Published Language** is a defined, published, and documented exchange language allowing bounded contexts to communicate without depending directly on each other's internal models.
 
-Published Language có thể bao gồm:
+A Published Language may include:
 
-- Tên và định nghĩa của các khái niệm được trao đổi.
-- Cấu trúc thông điệp, field, kiểu dữ liệu và đơn vị đo.
-- Ý nghĩa của trạng thái, mã kết quả và giá trị enum.
-- Quy tắc bắt buộc, tùy chọn, mặc định và điều kiện hợp lệ.
-- Cách biểu diễn thời gian, tiền tệ, định danh và số lượng.
-- Quy tắc lỗi, phiên bản và khả năng tương thích.
-- Ví dụ thông điệp hợp lệ và không hợp lệ.
+- Names and definitions of exchanged concepts.
+- Message structures, fields, data types, and units of measure.
+- Meanings of statuses, result codes, and enum values.
+- Required, optional, default, and validation rules.
+- Representations of time, currency, identifiers, and quantities.
+- Error, versioning, and compatibility rules.
+- Valid and invalid message examples.
 
-Published Language không chỉ là một file JSON hoặc tên field trong API. Hai bên có thể gửi cùng một JSON nhưng hiểu khác nhau về ý nghĩa của `availableQuantity`, `confirmedAt` hoặc `cancelled`. Ngôn ngữ được công bố phải giải thích cả cấu trúc lẫn ngữ nghĩa.
+Published Language is more than a JSON file or API field names. Two parties can send identical JSON yet interpret `availableQuantity`, `confirmedAt`, or `cancelled` differently. A published language must explain both structure and semantics.
 
-### 3.1. Ví dụ về ngôn ngữ trao đổi
+### 3.1. Example of an Exchange Language
 
-Giả sử Inventory Context công bố thông điệp về việc giữ hàng:
+Suppose Inventory Context publishes a message about stock reservation:
 
 ```json
 {
@@ -96,57 +96,57 @@ Giả sử Inventory Context công bố thông điệp về việc giữ hàng:
 }
 ```
 
-Tài liệu Published Language cần giải thích thêm:
+Published Language documentation must further clarify:
 
-- `eventId` là định danh duy nhất của lần phát sự kiện, consumer có thể dùng để chống xử lý lặp.
-- `occurredAt` là thời điểm sự kiện nghiệp vụ xảy ra theo UTC, không phải thời điểm consumer nhận được thông điệp.
-- `reservationId` xác định yêu cầu giữ hàng trong Inventory Context.
-- `orderReference` là mã tham chiếu do bên gọi cung cấp; nó không trao quyền sở hữu đơn hàng cho Inventory Context.
-- `quantity` là số lượng nguyên theo `unit`; cách biểu diễn đơn vị phải được quy định rõ.
-- `StockReserved` chỉ được phát khi provider đã xác nhận giữ hàng thành công theo quy tắc của mình.
+- `eventId` is the unique identifier of the event emission; consumers can use it for deduplication.
+- `occurredAt` is when the business event occurred in UTC, not when the consumer received the message.
+- `reservationId` identifies the reservation request within Inventory Context.
+- `orderReference` is a caller-provided reference ID; it does not transfer order ownership to Inventory Context.
+- `quantity` is an integer quantity per `unit`; unit representation must be explicitly specified.
+- `StockReserved` is emitted only after the provider confirms successful reservation under its rules.
 
-Nếu không có các định nghĩa này, consumer có thể hiểu sai thời điểm, quyền sở hữu hoặc trạng thái dù cấu trúc JSON hợp lệ.
+Without these definitions, consumers can misinterpret timing, ownership, or statuses even when JSON structure is valid.
 
-### 3.2. Công nghệ có thể hỗ trợ Published Language
+### 3.2. Technologies Supporting Published Language
 
-Một số định dạng và công cụ thường dùng:
+Common formats and tools include:
 
-| Công cụ/định dạng | Vai trò có thể đảm nhận |
+| Tool/Format | Role It Can Fulfill |
 |---|---|
-| OpenAPI | Mô tả endpoint HTTP, request, response, xác thực và mã lỗi |
-| JSON Schema | Mô tả cấu trúc, kiểu dữ liệu và ràng buộc của JSON |
-| Protocol Buffers | Định nghĩa thông điệp có schema, thường dùng trong RPC hoặc messaging |
-| Avro | Định nghĩa schema thông điệp, thường dùng trong hệ thống event/data streaming |
-| AsyncAPI | Mô tả API bất đồng bộ, channel, message và operation |
-| Tài liệu glossary và ví dụ | Giải thích ý nghĩa nghiệp vụ, thuật ngữ và cách dùng |
+| OpenAPI | Describes HTTP endpoints, requests, responses, auth, and error codes |
+| JSON Schema | Describes JSON structure, data types, and constraints |
+| Protocol Buffers | Defines typed message schemas, commonly used in RPC or messaging |
+| Avro | Defines message schemas, commonly used in event/data streaming systems |
+| AsyncAPI | Describes asynchronous APIs, channels, messages, and operations |
+| Glossary and example docs | Explains business meaning, terms, and usage |
 
-Các công cụ trên giúp kiểm tra và chia sẻ cấu trúc, nhưng không tự tạo ra ngôn ngữ nghiệp vụ chung. Đội ngũ vẫn phải thống nhất định nghĩa, đơn vị, vòng đời, quyền sở hữu và ngữ nghĩa của thông điệp.
+These tools help validate and share structure, yet do not automatically create a shared business language. Teams must still align on definitions, units, lifecycles, ownership, and message semantics.
 
-## 4. Phân biệt Open Host Service và Published Language
+## 4. Distinguishing Open Host Service and Published Language
 
-Hai mẫu giải quyết hai khía cạnh khác nhau của tích hợp:
+The two patterns solve different dimensions of integration:
 
-| Góc nhìn | Open Host Service | Published Language |
+| Perspective | Open Host Service | Published Language |
 |---|---|---|
-| Câu hỏi chính | Consumer truy cập năng lực của provider bằng cách nào? | Các bên biểu diễn và hiểu thông tin trao đổi như thế nào? |
-| Trọng tâm | Giao diện, giao thức, điểm truy cập và cam kết dịch vụ | Thuật ngữ, schema, cấu trúc và ngữ nghĩa thông điệp |
-| Nội dung công bố | Endpoint, operation, topic, quyền truy cập, lỗi, giới hạn | Field, kiểu dữ liệu, ý nghĩa, đơn vị, trạng thái, ví dụ |
-| Giá trị | Nhiều consumer có cách truy cập ổn định | Nhiều consumer diễn giải dữ liệu nhất quán |
-| Rủi ro nếu thiếu | Consumer tự tạo tích hợp riêng, phụ thuộc nội bộ | Cùng schema nhưng hiểu khác nhau, mapping sai |
+| Core question | How do consumers access provider capabilities? | How do parties represent and understand exchanged information? |
+| Focus | Interfaces, protocols, access points, and service commitments | Terms, schemas, structures, and message semantics |
+| Published content | Endpoints, operations, topics, access rules, errors, limits | Fields, data types, meanings, units, statuses, examples |
+| Value | Multiple consumers get stable access paths | Multiple consumers interpret data consistently |
+| Risk if missing | Consumers build ad-hoc integrations, depend on internals | Same schema interpreted differently, mapping bugs |
 
-Một OHS có thể dùng Published Language để mô tả request, response và event. Nhưng Published Language cũng có thể được sử dụng qua file trao đổi hoặc tích hợp không có một OHS dạng API. Vì vậy, hai mẫu thường bổ trợ nhau nhưng không phải là một khái niệm.
+An OHS can use a Published Language to describe requests, responses, and events. Yet a Published Language can also be used via file exchanges or integrations lacking an API-style OHS. Hence, the two patterns complement each other without being the same concept.
 
-## 5. Kết hợp OHS và Published Language
+## 5. Combining OHS and Published Language
 
-Khi một context phục vụ nhiều consumer, cách kết hợp phổ biến là:
+When a context serves multiple consumers, a common combination works as follows:
 
-1. Provider xác định năng lực và trách nhiệm nghiệp vụ mình sở hữu.
-2. Provider công bố OHS với các operation hoặc channel cần thiết.
-3. Provider định nghĩa Published Language cho request, response và event.
-4. Consumer đọc hợp đồng và chuyển đổi thông tin sang mô hình riêng khi cần.
-5. Provider quản lý phiên bản, tương thích, vận hành và thông báo thay đổi.
+1. Provider identifies business capabilities and responsibilities it owns.
+2. Provider exposes an OHS with needed operations or channels.
+3. Provider defines a Published Language for requests, responses, and events.
+4. Consumers read the contract and translate information into their own models as needed.
+5. Provider manages versioning, compatibility, operations, and change notifications.
 
-Sơ đồ khái quát:
+Conceptual diagram:
 
 ```mermaid
 flowchart LR
@@ -162,42 +162,42 @@ flowchart LR
     PLAN[Planning Context] -->|Published Events| PL
 ```
 
-Provider giữ quyền kiểm soát mô hình nội bộ. Consumer phụ thuộc vào hợp đồng đã công bố và có thể chuyển đổi sang mô hình của mình. Nếu consumer có ngôn ngữ hoặc quy tắc khác, có thể dùng Anti-Corruption Layer (ACL) để bảo vệ mô hình phía consumer.
+The provider retains control of its internal model. Consumers depend on the published contract and can translate it into their own models. If a consumer has differing language or rules, an Anti-Corruption Layer (ACL) can protect the consumer-side model.
 
-## 6. Thiết kế OHS từ nhu cầu nghiệp vụ
+## 6. Designing OHS from Business Needs
 
-### 6.1. Xác định consumer và use case
+### 6.1. Identify Consumers and Use Cases
 
-Trước khi thiết kế endpoint hoặc topic, hãy lập danh sách consumer và điều họ cần làm:
+Before designing endpoints or topics, list consumers and what they need to do:
 
-- Ai cần truy vấn thông tin?
-- Ai cần yêu cầu provider thực hiện hành động?
-- Ai cần biết một sự kiện đã xảy ra?
-- Họ cần phản hồi ngay hay có thể xử lý bất đồng bộ?
-- Khối lượng, tần suất và độ trễ mong muốn là bao nhiêu?
-- Hành động có cần idempotency hoặc khả năng thử lại không?
-- Consumer có yêu cầu quyền truy cập hoặc phạm vi dữ liệu khác nhau không?
+- Who needs to query information?
+- Who needs to ask the provider to perform an action?
+- Who needs to know an event occurred?
+- Do they need immediate responses or can they process asynchronously?
+- What are target volume, frequency, and latency?
+- Does the action require idempotency or retryability?
+- Do consumers require different access permissions or data scopes?
 
-Không nên bắt đầu bằng việc sao chép toàn bộ model hoặc database thành API. Hãy thiết kế operation theo mục đích nghiệp vụ của consumer và trách nhiệm mà provider có thể cam kết.
+Do not start by copying an entire model or database into APIs. Design operations around consumer business intent and commitments the provider can uphold.
 
-### 6.2. Công bố hợp đồng ổn định
+### 6.2. Publish a Stable Contract
 
-Một OHS cần mô tả ít nhất:
+An OHS should describe at least:
 
-- Danh sách operation hoặc channel và mục đích sử dụng.
-- Cấu trúc request, response và message.
-- Các mã lỗi, điều kiện từ chối và trạng thái có thể xảy ra.
-- Xác thực, phân quyền và phạm vi dữ liệu.
-- Timeout, retry, rate limit và giới hạn kích thước.
-- Quy tắc idempotency cho operation có tác động ghi.
-- Cam kết khả dụng, độ trễ và hỗ trợ vận hành nếu có.
-- Chính sách phiên bản và thông báo thay đổi.
+- List of operations or channels and their usage purposes.
+- Request, response, and message structures.
+- Error codes, rejection conditions, and possible statuses.
+- Authentication, authorization, and data scopes.
+- Timeouts, retries, rate limits, and payload size limits.
+- Idempotency rules for mutating operations.
+- Availability, latency, and operational support commitments if applicable.
+- Versioning policies and change notifications.
 
-Hợp đồng cần mô tả cả hành vi khi thành công lẫn thất bại. Ví dụ, `ReserveStock` cần xác định kết quả khi thiếu hàng, khi cùng một yêu cầu được gửi lại, khi reservation đã hết hạn và khi provider chưa thể xác định kết quả.
+Contracts must specify behavior on both success and failure. For example, `ReserveStock` needs to define outcomes on insufficient stock, retried identical requests, expired reservations, and indeterminate provider responses.
 
-### 6.3. Không công bố mô hình nội bộ một cách máy móc
+### 6.3. Do Not Mechanically Expose Internal Models
 
-Một lỗi phổ biến là tạo API trực tiếp từ entity hoặc bảng dữ liệu. Cách làm này khiến hợp đồng công khai bị ràng buộc với cấu trúc nội bộ:
+A common mistake is generating APIs directly from entities or database tables. That ties the public contract to internal structures:
 
 ```json
 {
@@ -209,9 +209,9 @@ Một lỗi phổ biến là tạo API trực tiếp từ entity hoặc bảng d
 }
 ```
 
-Consumer phải hiểu ý nghĩa của từng cột và trạng thái nội bộ để suy ra lượng hàng có thể bán. Nếu provider thay đổi cách tính hoặc lưu trữ, consumer có thể bị ảnh hưởng.
+Consumers must understand internal columns and statuses to deduce sellable quantities. If the provider changes calculation or storage methods, consumers can break.
 
-Một hợp đồng hướng nghiệp vụ có thể công bố:
+A business-oriented contract might publish:
 
 ```json
 {
@@ -223,239 +223,239 @@ Một hợp đồng hướng nghiệp vụ có thể công bố:
 }
 ```
 
-Provider chịu trách nhiệm định nghĩa `availableToPromise` và cách tính nó. Consumer không cần biết các cột hoặc thuật toán nội bộ để sử dụng kết quả.
+The provider owns defining `availableToPromise` and how it is calculated. Consumers do not need internal columns or algorithms to use the result.
 
-### 6.4. Phân biệt query, command và event
+### 6.4. Distinguish Queries, Commands, and Events
 
-Không nên dùng một loại message cho mọi mục đích:
+Do not use a single message category for every purpose:
 
-- **Query:** hỏi thông tin hiện có, không yêu cầu thay đổi trạng thái nghiệp vụ.
-- **Command:** yêu cầu provider thực hiện một hành động; provider có thể chấp nhận hoặc từ chối.
-- **Event:** thông báo một sự kiện đã xảy ra; event mô tả sự thật đã được ghi nhận, không phải yêu cầu thực hiện hành động.
+- **Query:** asks for existing information without requesting business state changes.
+- **Command:** asks the provider to perform an action; the provider may accept or reject.
+- **Event:** notifies that an event occurred; an event states recorded fact, not a request for action.
 
-Ví dụ:
+Example:
 
-| Loại | Tên ví dụ | Ý nghĩa |
+| Type | Example Name | Meaning |
 |---|---|---|
-| Query | `GetAvailability` | Tra cứu lượng hàng có thể đáp ứng |
-| Command | `ReserveStock` | Yêu cầu giữ một lượng hàng cho tham chiếu đơn |
-| Event | `StockReserved` | Thông báo việc giữ hàng đã được xác nhận |
-| Event | `ReservationExpired` | Thông báo reservation đã hết hiệu lực |
+| Query | `GetAvailability` | Look up available quantity |
+| Command | `ReserveStock` | Request holding stock for an order reference |
+| Event | `StockReserved` | Notify that stock reservation was confirmed |
+| Event | `ReservationExpired` | Notify that reservation expired |
 
-Không đặt tên event như một mệnh lệnh (`ReserveStock`) nếu nó chỉ là thông báo. Sự khác biệt giữa yêu cầu và sự kiện giúp consumer hiểu liệu provider đã thực hiện hành động hay mới nhận được đề nghị.
+Do not name an event like an imperative command (`ReserveStock`) if it is merely a notification. Distinguishing requests from events clarifies whether the provider already performed an action or only received a proposal.
 
-## 7. Thiết kế Published Language có ngữ nghĩa rõ ràng
+## 7. Designing Published Language with Clear Semantics
 
-### 7.1. Thống nhất thuật ngữ và định nghĩa
+### 7.1. Align on Terms and Definitions
 
-Với mỗi khái niệm được công bố, cần trả lời:
+For each published concept, answer:
 
-- Nó đại diện cho khái niệm nghiệp vụ nào?
-- Context nào sở hữu và có quyền thay đổi nó?
-- Nó khác khái niệm gần giống ở đâu?
-- Giá trị có đơn vị, múi giờ, tiền tệ hoặc quy tắc làm tròn nào?
-- Trạng thái nào có thể xuất hiện và chuyển đổi ra sao?
-- Field nào bắt buộc, tùy chọn, nullable hoặc có giá trị mặc định?
-- Thông tin phản ánh thời điểm xảy ra, thời điểm ghi nhận hay thời điểm đồng bộ?
+- Which business concept does it represent?
+- Which context owns it and holds authority to change it?
+- How does it differ from similar concepts?
+- Do values carry units, time zones, currencies, or rounding rules?
+- What statuses can appear and how do they transition?
+- Which fields are required, optional, nullable, or have defaults?
+- Does timing reflect occurrence time, recording time, or sync time?
 
-Ví dụ, `createdAt` và `occurredAt` có thể đều là timestamp nhưng ý nghĩa khác nhau. `occurredAt` là lúc sự kiện nghiệp vụ xảy ra; `publishedAt` là lúc provider đưa thông điệp ra kênh; `receivedAt` là lúc consumer nhận được. Không nên dùng chung một field nếu các thời điểm này có ý nghĩa khác nhau.
+For example, `createdAt` and `occurredAt` may both be timestamps yet hold different meanings. `occurredAt` is when the business event happened; `publishedAt` is when the provider put the message on the channel; `receivedAt` is when the consumer received it. Do not overload one field when these timestamps mean different things.
 
-### 7.2. Định nghĩa đơn vị và quy tắc biểu diễn
+### 7.2. Define Units and Representation Rules
 
-Các kiểu dữ liệu cần được định nghĩa cụ thể:
+Data types need explicit definitions:
 
-- Tiền: đơn vị tiền tệ, số chữ số thập phân, cách làm tròn và ý nghĩa của giá trị âm.
-- Số lượng: đơn vị đo, độ chính xác, cách quy đổi và giới hạn.
-- Thời gian: UTC hay múi giờ địa phương, timestamp hay ngày nghiệp vụ, độ chính xác.
-- Định danh: phạm vi duy nhất, bên cấp phát và thời gian tồn tại.
-- Trạng thái: tập giá trị hợp lệ, ý nghĩa và điều kiện chuyển trạng thái.
-- Giá trị thiếu: phân biệt không biết, không áp dụng, chưa có và rỗng.
+- Money: currency, decimal places, rounding method, and meaning of negative values.
+- Quantities: unit of measure, precision, conversion rules, and limits.
+- Time: UTC vs. local time zone, timestamp vs. business date, precision.
+- Identifiers: uniqueness scope, issuer, and lifespan.
+- Statuses: valid value set, meanings, and state transition conditions.
+- Missing values: distinguishing unknown, not applicable, not yet present, and empty.
 
-Nếu provider công bố giá trị tiền `100000`, consumer cần biết đó là VND, đơn vị nhỏ nhất hay một đơn vị quy ước khác. Một schema chỉ ghi `integer` không đủ để diễn đạt ý nghĩa.
+If a provider publishes monetary value `100000`, consumers need to know whether that is VND, minor units, or another unit convention. A schema stating only `integer` cannot convey meaning.
 
-### 7.3. Thiết kế message theo nhu cầu, không theo entity
+### 7.3. Design Messages Around Needs, Not Entities
 
-Một event nên mang đủ thông tin để consumer hiểu sự kiện trong phạm vi trách nhiệm của nó, nhưng không cần công bố toàn bộ aggregate. Có thể dùng định danh tham chiếu và các thuộc tính cần thiết thay vì gửi cả object nội bộ.
+An event should carry enough info for consumers to understand the event within their scope, without exposing entire aggregates. Use reference IDs and needed attributes instead of dumping internal objects.
 
-Ví dụ, `OrderAccepted` có thể công bố mã đơn, thời điểm chấp nhận, tổng tiền đã thống nhất và tham chiếu khách hàng cần thiết. Không nên gửi thông tin xác thực, ghi chú nội bộ hoặc dữ liệu cá nhân không liên quan chỉ vì chúng có sẵn trong entity.
+For example, `OrderAccepted` can publish order ID, acceptance timestamp, agreed total amount, and required customer reference. Avoid sending auth details, internal notes, or unrelated personal data simply because they reside on the entity.
 
-### 7.4. Tài liệu hóa bằng ví dụ
+### 7.4. Document with Examples
 
-Mỗi message quan trọng nên có:
+Each key message should include:
 
-- Một ví dụ hợp lệ tối thiểu.
-- Một ví dụ đầy đủ với các field tùy chọn.
-- Ví dụ lỗi hoặc dữ liệu bị từ chối.
-- Giải thích các field và giá trị enum.
-- Quy tắc tương thích khi thêm, bỏ hoặc thay đổi field.
-- Ví dụ theo từng phiên bản nếu có chuyển đổi.
+- A minimal valid example.
+- A full example with optional fields.
+- Error or rejection examples.
+- Explanations of fields and enum values.
+- Compatibility rules for adding, removing, or modifying fields.
+- Per-version examples during transitions.
 
-Ví dụ giúp người tiêu thụ phát hiện cách hiểu khác nhau sớm hơn một mô tả schema chỉ có kiểu dữ liệu.
+Examples help consumers spot differing interpretations faster than type-only schemas.
 
-## 8. Consumer thích nghi với Published Language
+## 8. Consumers Adapting to Published Language
 
-Provider công bố ngôn ngữ chung không có nghĩa mọi consumer phải dùng nó làm mô hình miền nội bộ. Mỗi bounded context vẫn có quyền sở hữu mô hình riêng.
+The provider publishing a shared language does not mean every consumer must use it as its internal domain model. Each bounded context retains ownership of its own model.
 
-Ví dụ, Inventory Context công bố `StockReserved`. Sales Context có thể cần hiểu nó là một bước trong vòng đời đơn hàng; Planning Context có thể chỉ quan tâm lượng hàng đã được phân bổ; Reporting Context có thể dùng sự kiện để tổng hợp số liệu. Mỗi consumer có thể chuyển đổi thông điệp sang mô hình phù hợp với mục đích của mình.
+For example, Inventory Context publishes `StockReserved`. Sales Context might treat it as a step in the order lifecycle; Planning Context might care only about allocated stock volume; Reporting Context might use the event to aggregate metrics. Each consumer can translate messages into a model tailored to its purpose.
 
-### 8.1. Khi nào cần Anti-Corruption Layer?
+### 8.1. When Is an Anti-Corruption Layer Needed?
 
-ACL hữu ích khi:
+An ACL helps when:
 
-- Ngôn ngữ công bố khác đáng kể với ngôn ngữ của consumer.
-- Consumer cần bảo vệ mô hình khỏi các khái niệm không phù hợp.
-- Provider là hệ thống bên ngoài hoặc legacy có hợp đồng khó thay đổi.
-- Việc chuyển đổi có quy tắc, kiểm tra hoặc xử lý lỗi đủ phức tạp để cần một lớp riêng.
+- The published language differs significantly from the consumer's language.
+- The consumer must shield its model from unsuitable concepts.
+- The provider is an external or legacy system with a hard-to-change contract.
+- Translation involves rules, checks, or error handling complex enough to merit a separate layer.
 
-ACL thực hiện chuyển đổi từ contract sang mô hình nội bộ và có thể chuyển ngược khi gửi yêu cầu. Nó không chỉ là một DTO mapper đơn giản nếu còn phải diễn giải trạng thái, đơn vị, định danh hoặc quy tắc nghiệp vụ.
+An ACL translates from contract to internal model and can translate back when sending requests. It is more than a simple DTO mapper if it also interprets statuses, units, identifiers, or business rules.
 
-### 8.2. Khi nào consumer có thể dùng trực tiếp Published Language?
+### 8.2. When Can a Consumer Use Published Language Directly?
 
-Nếu ngôn ngữ công bố đã phù hợp với mục đích của consumer, cấu trúc ổn định và không làm lộ mô hình nội bộ không phù hợp, consumer có thể dùng trực tiếp các kiểu dữ liệu trao đổi ở lớp tích hợp. Tuy nhiên, không nên để schema bên ngoài lan sâu vào toàn bộ domain model nếu điều đó tạo phụ thuộc khó kiểm soát.
+If the published language already fits the consumer's purpose, structure is stable, and it leaks no unsuitable internal model, the consumer may use exchange types directly at the integration layer. Still, avoid letting external schemas permeate the entire domain model if that creates hard-to-control coupling.
 
-## 9. Quản lý phiên bản và khả năng tương thích
+## 9. Versioning and Compatibility Management
 
-Một OHS được nhiều consumer sử dụng sẽ thay đổi theo thời gian. Nếu không quản lý phiên bản, provider có thể vô tình phá vỡ hệ thống của consumer khi sửa một field hoặc đổi ngữ nghĩa.
+An OHS serving many consumers evolves over time. Without version management, the provider can inadvertently break consumer systems when modifying a field or changing semantics.
 
-### 9.1. Phân biệt thay đổi tương thích và không tương thích
+### 9.1. Distinguishing Compatible vs. Incompatible Changes
 
-| Thay đổi | Mức rủi ro thường gặp | Lưu ý |
+| Change | Typical Risk Level | Notes |
 |---|---|---|
-| Thêm field tùy chọn | Thường tương thích nếu consumer bỏ qua field lạ | Consumer và parser phải hỗ trợ field không biết |
-| Thêm giá trị enum | Có thể phá consumer giả định tập giá trị đóng | Consumer nên có xử lý giá trị chưa biết |
-| Đổi tên hoặc xóa field | Không tương thích | Cần phiên bản hoặc giai đoạn chuyển tiếp |
-| Đổi kiểu dữ liệu | Thường không tương thích | Cần mapping hoặc version mới |
-| Đổi đơn vị hoặc ngữ nghĩa | Rủi ro rất cao dù schema không đổi | Phải xem là thay đổi hợp đồng và thông báo rõ |
-| Đổi ý nghĩa trạng thái | Có thể làm sai quyết định nghiệp vụ | Cần phân tích tác động đến mọi consumer |
-| Thay đổi thứ tự hoặc thời điểm phát event | Có thể ảnh hưởng consumer dựa vào trình tự | Định nghĩa rõ bảo đảm thứ tự và tính nhất quán |
+| Adding an optional field | Often compatible if consumers ignore unknown fields | Consumers and parsers must tolerate unknown fields |
+| Adding an enum value | Can break consumers assuming a closed value set | Consumers should handle unknown values |
+| Renaming or deleting a field | Incompatible | Requires versioning or transition period |
+| Changing data type | Usually incompatible | Requires mapping or new version |
+| Changing unit or semantics | Very high risk even with unchanged schema | Must treat as contract change and announce clearly |
+| Changing status meaning | Can cause wrong business decisions | Requires impact analysis across all consumers |
+| Changing event order or emission timing | Can impact consumers relying on sequence | Explicitly define ordering and consistency guarantees |
 
-Không phải mọi thay đổi thêm field đều an toàn. Nếu consumer từ chối field lạ, hoặc field mới làm thay đổi ý nghĩa của message, vẫn có thể phát sinh lỗi. Tương thích phải được đánh giá theo cả cấu trúc lẫn ngữ nghĩa.
+Not every field addition is safe. If consumers reject unknown fields, or the new field alters message meaning, errors can still occur. Compatibility must be evaluated structurally and semantically.
 
-### 9.2. Chính sách phiên bản
+### 9.2. Versioning Policy
 
-Một chính sách phiên bản nên trả lời:
+A versioning policy should answer:
 
-- Phiên bản được thể hiện ở URL, header, schema registry hay metadata message?
-- Provider duy trì đồng thời những phiên bản nào?
-- Thời gian hỗ trợ phiên bản cũ là bao lâu?
-- Consumer được thông báo và thử nghiệm phiên bản mới như thế nào?
-- Điều kiện nào cho phép ngừng phiên bản cũ?
-- Ai phê duyệt thay đổi phá vỡ tương thích?
+- Is the version expressed in URL, header, schema registry, or message metadata?
+- Which versions does the provider maintain concurrently?
+- How long are legacy versions supported?
+- How are consumers notified and how do they test new versions?
+- What conditions permit retiring an old version?
+- Who approves breaking changes?
 
-Versioning không thay thế quản trị thay đổi. Tăng số phiên bản cho mọi chỉnh sửa nhỏ có thể tạo gánh nặng. Ngược lại, giữ một phiên bản duy nhất trong khi thay đổi ngữ nghĩa có thể gây lỗi âm thầm. Cần phân biệt thay đổi tương thích và thay đổi cần migration.
+Versioning does not replace change governance. Bumping versions for every trivial tweak creates burden. Conversely, keeping one version while shifting semantics causes silent failures. Distinguish compatible changes from changes requiring migration.
 
-### 9.3. Quy trình deprecation
+### 9.3. Deprecation Process
 
-Khi cần bỏ một operation hoặc field:
+When removing an operation or field:
 
-1. Công bố phần tử thay thế và hướng dẫn chuyển đổi.
-2. Đánh dấu phần cũ là deprecated trong tài liệu và schema.
-3. Thông báo cho consumer đang sử dụng.
-4. Theo dõi traffic hoặc message để xác định consumer còn hoạt động.
-5. Hỗ trợ thời gian chuyển tiếp đã thống nhất.
-6. Ngừng phần cũ khi đạt tiêu chí và có phương án xử lý consumer còn lại.
+1. Publish replacement elements and migration guides.
+2. Mark old elements as deprecated in docs and schemas.
+3. Notify active consumers.
+4. Monitor traffic or messages to identify remaining active consumers.
+5. Support the agreed transition window.
+6. Retire the old element once criteria are met and a plan exists for stragglers.
 
-Không nên xóa một hợp đồng chỉ vì provider đã triển khai phiên bản mới. Cần xác minh consumer đã chuyển đổi hoặc có thỏa thuận ngừng sử dụng.
+Do not delete a contract merely because the provider deployed a new version. Verify consumers have migrated or agreed to deprecation.
 
-## 10. Kiểm thử hợp đồng và chất lượng tích hợp
+## 10. Contract Testing and Integration Quality
 
-Hợp đồng được công bố cần có kiểm thử để đảm bảo implementation và tài liệu không bị lệch nhau.
+Published contracts need tests to keep implementations and documentation aligned.
 
-### 10.1. Kiểm thử phía provider
+### 10.1. Provider-Side Testing
 
-Provider có thể kiểm tra:
+The provider can verify:
 
-- Response và message tuân thủ schema công bố.
-- Operation thực hiện đúng ý nghĩa và điều kiện trong hợp đồng.
-- Mã lỗi và trạng thái trả về phù hợp.
-- Quy tắc xác thực, phân quyền và giới hạn được thực thi.
-- Phiên bản mới không phá các consumer được hỗ trợ.
-- Event chỉ được phát khi sự kiện nghiệp vụ thực sự đã xảy ra.
+- Responses and messages conform to published schemas.
+- Operations fulfill contract meanings and conditions.
+- Returned error codes and statuses are accurate.
+- Auth, permissions, and rate limits are enforced.
+- New versions do not break supported consumers.
+- Events are emitted only when business events actually occurred.
 
-### 10.2. Kiểm thử phía consumer
+### 10.2. Consumer-Side Testing
 
-Consumer cần kiểm tra:
+Consumers must verify:
 
-- Có thể phân tích message hợp lệ và xử lý field không biết nếu chính sách cho phép.
-- Xử lý giá trị enum chưa biết theo cách an toàn.
-- Mapping đúng đơn vị, thời gian, định danh và trạng thái.
-- Chống xử lý lặp khi nhận lại cùng event.
-- Xử lý được timeout, retry, message sai thứ tự và lỗi tạm thời.
-- Không giả định provider luôn trả dữ liệu đầy đủ hoặc thành công.
+- Valid messages parse and unknown fields are handled if policy permits.
+- Unknown enum values are handled safely.
+- Units, times, identifiers, and statuses map accurately.
+- Deduplication prevents repeated processing of identical events.
+- Timeouts, retries, out-of-order messages, and transient errors are handled.
+- Provider responses are never assumed to always be complete or successful.
 
-### 10.3. Consumer-driven contract testing
+### 10.3. Consumer-Driven Contract Testing
 
-Consumer-driven contract testing cho phép consumer mô tả phần hợp đồng mà nó thực sự sử dụng. Provider chạy kiểm thử để xác minh thay đổi của mình vẫn đáp ứng những kỳ vọng đó.
+Consumer-driven contract testing lets consumers express the slice of the contract they actually use. The provider runs tests to verify its changes still satisfy those expectations.
 
-Cách này hữu ích khi một OHS phục vụ nhiều consumer với các nhu cầu khác nhau. Tuy nhiên, các contract test không thay thế đặc tả chính thức hoặc kiểm thử ngữ nghĩa nghiệp vụ. Chúng chứng minh một số kỳ vọng cụ thể, không đảm bảo mọi hành vi của provider đều đúng.
+This helps when an OHS serves many consumers with varying needs. Still, contract tests do not replace formal specifications or business semantic testing. They prove specific expectations, not that every provider behavior is right.
 
-### 10.4. Kiểm thử sự kiện bất đồng bộ
+### 10.4. Testing Asynchronous Events
 
-Với message hoặc event, hãy kiểm tra:
+For messages or events, test:
 
-- Message trùng lặp.
-- Message đến trễ hoặc sai thứ tự.
-- Consumer ngừng hoạt động rồi xử lý lại message tồn đọng.
-- Schema mới xuất hiện trong khi consumer cũ vẫn chạy.
-- Provider phát event nhưng consumer không xử lý được.
-- Event bị gửi lại sau khi provider phục hồi.
+- Duplicate messages.
+- Delayed or out-of-order messages.
+- Consumers going down and later catching up on backlogged messages.
+- New schemas appearing while older consumers still run.
+- Provider emitting events that consumers fail to process.
+- Events re-emitted after provider recovery.
 
-Nếu consumer phải xử lý event đúng một lần về mặt tác động nghiệp vụ, cần thiết kế idempotency và lưu dấu xử lý. Không nên dựa vào giả định mạng hoặc message broker luôn bảo đảm một lần giao duy nhất.
+If consumers must process events once in terms of business side effects, design idempotency and processing logs. Do not rely on network or broker assumptions of exact once delivery.
 
-## 11. Bảo mật và vận hành OHS
+## 11. Security and Operations for OHS
 
-OHS là điểm tiếp xúc giữa các bounded context, do đó cần được vận hành như một hợp đồng sản phẩm nội bộ hoặc đối tác.
+An OHS is a contact point between bounded contexts and therefore must be operated like an internal or partner product contract.
 
-### 11.1. Xác thực và phân quyền
+### 11.1. Authentication and Authorization
 
-Hãy xác định consumer nào được phép gọi operation nào, trên phạm vi dữ liệu nào và với mục đích gì. Có thể dùng service identity, OAuth2, mTLS hoặc cơ chế phù hợp với hạ tầng. Không đưa dữ liệu nhạy cảm vào message chỉ vì consumer có quyền gọi OHS.
+Identify which consumers may call which operations, on which data scopes, and for what purpose. Use service identity, OAuth2, mTLS, or infrastructure-appropriate mechanisms. Do not put sensitive data in messages merely because a consumer has access to the OHS.
 
-Phân quyền cần xét cả tenant, tổ chức, địa điểm, tài khoản hoặc phạm vi nghiệp vụ. Một consumer có quyền xem tồn kho của kho A không tự động được xem kho B.
+Authorization must also account for tenant, organization, location, account, or business scope. Permission to view stock in warehouse A does not automatically grant access to warehouse B.
 
-### 11.2. Giới hạn và bảo vệ dịch vụ
+### 11.2. Rate Limits and Service Protection
 
-OHS nên công bố hoặc quản lý:
+An OHS should publish or manage:
 
-- Rate limit và quota theo consumer.
-- Timeout và giới hạn kích thước request/response.
-- Pagination hoặc streaming cho dữ liệu lớn.
-- Chính sách retry và backoff.
-- Cơ chế chống lạm dụng và bảo vệ trước payload không hợp lệ.
-- Quy tắc lưu trữ, che giấu và kiểm toán dữ liệu nhạy cảm.
+- Per-consumer rate limits and quotas.
+- Timeouts and request/response size limits.
+- Pagination or streaming for large datasets.
+- Retry and backoff policies.
+- Abuse prevention and malformed payload protection.
+- Rules for storing, masking, and auditing sensitive data.
 
-### 11.3. Quan sát và hỗ trợ vận hành
+### 11.3. Observability and Operational Support
 
-Nên theo dõi độ khả dụng, độ trễ, tỷ lệ lỗi, số request bị giới hạn, backlog message và độ trễ tiêu thụ event. Log cần có correlation ID hoặc trace ID để truy vết một quy trình xuyên nhiều context. Không ghi token, thông tin xác thực hoặc dữ liệu cá nhân không cần thiết vào log.
+Monitor availability, latency, error rates, throttled requests, message backlogs, and event consumption lag. Logs need correlation IDs or trace IDs to trace cross-context workflows. Avoid logging tokens, credentials, or unnecessary personal data.
 
-Provider cần có kênh công bố sự cố, bảo trì, thay đổi hợp đồng và hướng dẫn xử lý. Một OHS có nhiều consumer cần được quản trị với trách nhiệm rõ ràng, tương tự một sản phẩm nền tảng.
+The provider needs channels for incident notices, maintenance, contract changes, and troubleshooting guides. An OHS with many consumers requires clear stewardship akin to a platform product.
 
-## 12. Ví dụ xuyên suốt: Inventory Context công bố dịch vụ tồn kho
+## 12. End-to-End Example: Inventory Context Publishing an Inventory Service
 
-Giả sử một nền tảng bán lẻ có các bounded context:
+Suppose a retail platform has these bounded contexts:
 
-- **Inventory Context:** sở hữu tồn kho, reservation và quy tắc giữ/giải phóng hàng.
-- **Sales Context:** sở hữu đơn hàng và quyết định chấp nhận đơn.
-- **Web Shop Context:** cung cấp trải nghiệm mua sắm trực tuyến.
-- **Planning Context:** phân tích nhu cầu và đề xuất bổ sung hàng.
+- **Inventory Context:** owns stock, reservations, and hold/release rules.
+- **Sales Context:** owns orders and order acceptance decisions.
+- **Web Shop Context:** provides online shopping experience.
+- **Planning Context:** analyzes demand and suggests replenishment.
 
-Inventory Context cần phục vụ nhiều consumer. Nhóm quyết định công bố một OHS cho tra cứu và yêu cầu giữ hàng, đồng thời sử dụng Published Language cho request, response và event.
+Inventory Context needs to serve multiple consumers. The team decides to publish an OHS for lookup and reservation requests, alongside a Published Language for requests, responses, and events.
 
-### 12.1. Thiết kế giao diện công khai
+### 12.1. Designing the Public Interface
 
-Một hợp đồng minh họa có thể gồm:
+An illustrative contract might include:
 
-| Operation/Message | Mục đích | Kết quả hoặc ngữ nghĩa |
+| Operation/Message | Purpose | Outcome or Semantics |
 |---|---|---|
-| `GetAvailability` | Tra cứu lượng hàng có thể đáp ứng | Trả số lượng, đơn vị, địa điểm và thời điểm tính |
-| `ReserveStock` | Yêu cầu giữ hàng cho một tham chiếu đơn | Trả reservation được chấp nhận hoặc lý do từ chối |
-| `ReleaseReservation` | Yêu cầu giải phóng reservation | Trả trạng thái xử lý và định danh reservation |
-| `StockReserved` | Thông báo giữ hàng thành công | Sự kiện đã xảy ra, không phải yêu cầu giữ hàng |
-| `ReservationReleased` | Thông báo reservation đã được giải phóng | Sự kiện đã xảy ra |
-| `ReservationExpired` | Thông báo reservation hết hạn | Consumer có thể cập nhật quy trình của mình |
+| `GetAvailability` | Look up fulfillable stock quantity | Returns quantity, unit, location, and calculation timestamp |
+| `ReserveStock` | Request stock reservation for an order ref | Returns accepted reservation or rejection reason |
+| `ReleaseReservation` | Request releasing a reservation | Returns processing status and reservation ID |
+| `StockReserved` | Notify successful reservation | Event that occurred, not a reservation request |
+| `ReservationReleased` | Notify reservation was released | Event that occurred |
+| `ReservationExpired` | Notify reservation expired | Consumers can update their workflows |
 
-### 12.2. Ví dụ request và response
+### 12.2. Request and Response Example
 
-Request `ReserveStock`:
+`ReserveStock` request:
 
 ```json
 {
@@ -469,7 +469,7 @@ Request `ReserveStock`:
 }
 ```
 
-Response khi được chấp nhận:
+Response when accepted:
 
 ```json
 {
@@ -481,9 +481,9 @@ Response khi được chấp nhận:
 }
 ```
 
-Hợp đồng phải làm rõ `expiresAt` do bên nào quyết định, provider có thể điều chỉnh hay từ chối không, và điều gì xảy ra khi request được gửi lại với cùng `requestId`. Nếu provider là bên quyết định thời hạn giữ hàng, consumer có thể chỉ gửi yêu cầu về thời gian mong muốn; provider trả lại thời hạn có hiệu lực.
+The contract must clarify who sets `expiresAt`, whether the provider can adjust or reject it, and what happens when a request is retried with the same `requestId`. If the provider sets hold durations, consumers can submit a requested duration while the provider returns the effective expiration.
 
-### 12.3. Dòng tích hợp
+### 12.3. Integration Flow
 
 ```mermaid
 sequenceDiagram
@@ -496,78 +496,78 @@ sequenceDiagram
     Inv-->>Sales: ReservationAccepted
     Inv-->>Plan: StockReserved event
     Sales-->>Web: OrderAccepted
-    Note over Inv,Plan: Planning cập nhật mô hình tồn kho theo event
+    Note over Inv,Plan: Planning updates inventory model from event
 ```
 
-Sơ đồ minh họa một luồng giả định. Trong thực tế, Sales Context cần xác định khi nào đơn được chấp nhận, cách xử lý nếu giữ hàng thất bại và cách phục hồi nếu response bị mất sau khi provider đã tạo reservation. Không nên giả định một lời gọi mạng thất bại đồng nghĩa với hành động nghiệp vụ chưa xảy ra.
+The diagram shows a hypothetical flow. In reality, Sales Context must define when an order is accepted, how to handle reservation failure, and how to recover if the response is lost after the provider created the reservation. Never assume a failed network call means the business action did not happen.
 
-### 12.4. Consumer chuyển đổi mô hình riêng
+### 12.4. Consumers Translating to Own Models
 
-Sales Context có thể chuyển response `ReservationAccepted` thành trạng thái nội bộ như `OrderInventoryConfirmed`. Planning Context có thể tiêu thụ `StockReserved` để cập nhật lượng hàng đã phân bổ. Hai consumer không cần dùng cùng entity hoặc cùng trạng thái với Inventory Context.
+Sales Context can map the `ReservationAccepted` response to an internal status like `OrderInventoryConfirmed`. Planning Context can consume `StockReserved` to update allocated volumes. Neither consumer needs to share entities or statuses with Inventory Context.
 
-Nếu Published Language của Inventory sử dụng thuật ngữ không phù hợp với nghiệp vụ Sales, Sales có thể đặt ACL ở lớp tích hợp để chuyển đổi. Điều này giữ cho mô hình của mỗi context phản ánh trách nhiệm riêng.
+If Inventory's Published Language uses terms ill-suited to Sales's business, Sales can put an ACL at the integration layer to translate. This keeps each context's model reflecting its own responsibilities.
 
-## 13. Quy trình xây dựng và công bố hợp đồng
+## 13. Process for Building and Publishing Contracts
 
-Một quy trình thực tế có thể gồm:
+A practical process may include:
 
-1. **Xác định năng lực:** mô tả năng lực provider sở hữu và lý do consumer cần sử dụng.
-2. **Khám phá consumer:** liệt kê use case, dữ liệu, mức đồng bộ, khối lượng và yêu cầu vận hành.
-3. **Thiết kế ngôn ngữ:** thống nhất thuật ngữ, schema, đơn vị, trạng thái và ví dụ.
-4. **Thiết kế OHS:** chọn operation/channel, giao thức, bảo mật, lỗi, retry và giới hạn.
-5. **Xác nhận với consumer:** kiểm tra hợp đồng bằng ví dụ thực tế và contract test.
-6. **Công bố tài liệu:** lưu schema, mô tả ngữ nghĩa, hướng dẫn, phiên bản và người liên hệ.
-7. **Triển khai và quan sát:** theo dõi traffic, lỗi, độ trễ và hành vi consumer.
-8. **Quản lý thay đổi:** đánh giá tương thích, thông báo, hỗ trợ migration và deprecation.
+1. **Identify capabilities:** describe capabilities the provider owns and why consumers need them.
+2. **Explore consumers:** list use cases, data, synchronicity, volume, and operational needs.
+3. **Design language:** align on terms, schemas, units, statuses, and examples.
+4. **Design OHS:** select operations/channels, protocols, security, errors, retries, and limits.
+5. **Validate with consumers:** test the contract with real examples and contract tests.
+6. **Publish documentation:** store schemas, semantic descriptions, guides, versions, and contacts.
+7. **Deploy and observe:** monitor traffic, errors, latency, and consumer behavior.
+8. **Manage changes:** assess compatibility, notify, support migration, and deprecate.
 
-Nên có chủ sở hữu cho cả hợp đồng và ngôn ngữ. Nếu không ai chịu trách nhiệm cập nhật glossary, schema và ví dụ, Published Language sẽ nhanh chóng lệch khỏi implementation.
+Assign owners for both the contract and the language. Without someone accountable for keeping glossaries, schemas, and examples current, Published Language rapidly drifts away from implementation.
 
-## 14. Các sai lầm thường gặp
+## 14. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 |---|---|---|
-| Xem OHS chỉ là một API endpoint | Thiếu hợp đồng vận hành, lỗi, bảo mật và quản lý consumer | Thiết kế năng lực và cam kết dịch vụ đầy đủ |
-| Công bố database schema | Consumer phụ thuộc cấu trúc nội bộ | Công bố mô hình trao đổi theo nhu cầu nghiệp vụ |
-| Nghĩ JSON Schema tự tạo Published Language | Schema có cấu trúc nhưng thiếu ngữ nghĩa | Bổ sung glossary, đơn vị, trạng thái và ví dụ |
-| Ép mọi context dùng chung domain model | Làm mất ý nghĩa riêng của từng mô hình | Chỉ chia sẻ ngôn ngữ trao đổi cần thiết, giữ mô hình nội bộ riêng |
-| Không quản lý phiên bản | Thay đổi provider làm hỏng consumer | Có chính sách tương thích, thông báo và deprecation |
-| Đổi ngữ nghĩa nhưng giữ nguyên schema | Lỗi nghiệp vụ âm thầm, khó phát hiện | Xem thay đổi ngữ nghĩa là thay đổi hợp đồng |
-| Event mang tên command | Consumer hiểu nhầm yêu cầu là sự kiện đã xảy ra | Phân biệt command, query và event |
-| Giả định message chỉ đến một lần | Tác động bị thực hiện lặp | Dùng event ID, idempotency và cơ chế đối soát |
-| Bỏ qua bảo mật vì chỉ tích hợp nội bộ | Dữ liệu và năng lực bị truy cập quá mức | Xác thực, phân quyền và kiểm toán theo consumer |
-| Không có chủ sở hữu hợp đồng | Tài liệu, schema và implementation lệch nhau | Chỉ định owner và quy trình thay đổi |
+| Treating OHS as just an API endpoint | Lacks operational, error, security, and consumer management contracts | Design full capabilities and service commitments |
+| Exposing database schemas | Consumers couple to internal structures | Publish an exchange model aligned with business needs |
+| Thinking JSON Schema alone creates Published Language | Schema has structure yet lacks semantics | Supplement with glossaries, units, statuses, and examples |
+| Forcing every context to share a domain model | Loses distinct meaning of each model | Share only needed exchange language; keep internal models separate |
+| Failing to manage versions | Provider changes break consumers | Establish compatibility, notification, and deprecation policies |
+| Changing semantics while keeping schema intact | Silent business bugs, hard to detect | Treat semantic changes as contract changes |
+| Naming events like commands | Consumers mistake requests for completed facts | Separate commands, queries, and events |
+| Assuming messages arrive exactly once | Side effects get duplicated | Use event IDs, idempotency, and reconciliation |
+| Skipping security because integration is internal | Excessive data and capability exposure | Authenticate, authorize, and audit per consumer |
+| Lacking a contract owner | Docs, schemas, and implementation diverge | Assign an owner and change process |
 
-## 15. Checklist rà soát OHS và Published Language
+## 15. Checklist for Reviewing OHS and Published Language
 
-Trước khi công bố hoặc thay đổi một hợp đồng, nhóm có thể kiểm tra:
+Before publishing or changing a contract, teams can check:
 
-- [ ] Provider và các consumer đã được xác định rõ.
-- [ ] Năng lực công bố thuộc trách nhiệm của provider.
-- [ ] Operation và channel phản ánh use case, không lộ cấu trúc lưu trữ nội bộ.
-- [ ] Request, response và event có ngữ nghĩa riêng, tên gọi chính xác.
-- [ ] Field có định nghĩa, kiểu, đơn vị, múi giờ và quy tắc nullability.
-- [ ] Trạng thái, lỗi, timeout, retry và idempotency được mô tả.
-- [ ] Có ví dụ hợp lệ, không hợp lệ và trường hợp biên.
-- [ ] Có chính sách xác thực, phân quyền, quota và bảo vệ dữ liệu.
-- [ ] Có quy tắc phiên bản, tương thích và deprecation.
-- [ ] Provider và consumer có kiểm thử hợp đồng phù hợp.
-- [ ] Có chủ sở hữu, kênh thông báo và cơ chế hỗ trợ vận hành.
-- [ ] Consumer có thể chuyển đổi sang mô hình riêng mà không phụ thuộc vào domain model nội bộ của provider.
+- [ ] Provider and consumers are clearly identified.
+- [ ] Published capabilities fall within the provider's accountability.
+- [ ] Operations and channels reflect use cases without leaking internal storage structures.
+- [ ] Requests, responses, and events have distinct semantics and accurate names.
+- [ ] Fields have definitions, types, units, time zones, and nullability rules.
+- [ ] Statuses, errors, timeouts, retries, and idempotency are described.
+- [ ] Valid, invalid, and boundary examples exist.
+- [ ] Policies exist for auth, permissions, quotas, and data protection.
+- [ ] Rules exist for versioning, compatibility, and deprecation.
+- [ ] Provider and consumers have appropriate contract tests.
+- [ ] Owner, announcement channels, and operational support mechanisms exist.
+- [ ] Consumers can translate into their own models without depending on the provider's internal domain model.
 
-## 16. Kết nối với các mẫu Context Mapping khác
+## 16. Connection to Other Context Mapping Patterns
 
-OHS và Published Language thường xuất hiện trong các quan hệ mà một context cung cấp năng lực cho nhiều consumer. Tuy nhiên, cách consumer sử dụng hợp đồng còn phụ thuộc vào quan hệ giữa các bên.
+OHS and Published Language commonly appear in relationships where one context provides capabilities to many consumers. Still, how consumers use the contract depends on the relationship between parties.
 
-- Với **Customer-Supplier**, provider và consumer có thể phối hợp để công bố hợp đồng đáp ứng nhu cầu downstream.
-- Với **Conformist**, consumer có thể chấp nhận Published Language của upstream mà không có khả năng tác động đến thiết kế.
-- Với **Anti-Corruption Layer**, consumer chuyển đổi ngôn ngữ công bố sang mô hình nội bộ để bảo vệ domain model.
-- Với **Shared Kernel**, hai nhóm có thể chia sẻ một phần mô hình hoặc schema nhưng cần quản trị quyền thay đổi chặt chẽ.
-- Với **Separate Ways**, hai context có thể chọn không tích hợp nếu chi phí phối hợp lớn hơn giá trị nhận được.
+- With **Customer-Supplier**, provider and consumers can collaborate to publish contracts meeting downstream needs.
+- With **Conformist**, consumers may accept upstream's Published Language without ability to influence design.
+- With **Anti-Corruption Layer**, consumers translate the published language into internal models to protect domain models.
+- With **Shared Kernel**, two teams may share part of a model or schema yet must tightly govern change authority.
+- With **Separate Ways**, two contexts may choose not to integrate if coordination costs exceed received value.
 
-Không nên chọn OHS chỉ vì có nhiều consumer nếu nhu cầu thực tế cần một quan hệ khác. Hãy xem xét quyền ảnh hưởng đến hợp đồng, mức độ phụ thuộc và trách nhiệm chuyển đổi của từng bên.
+Do not pick OHS solely because there are many consumers if actual needs call for a different relationship. Consider contract influence, coupling levels, and each party's translation responsibilities.
 
-## 17. Kết luận
+## 17. Conclusion
 
-Open Host Service giúp một bounded context công bố cách truy cập năng lực của mình qua giao diện và giao thức có chủ đích. Published Language giúp các bên trao đổi thông tin bằng cấu trúc và ngữ nghĩa được thống nhất, tài liệu hóa. Khi kết hợp, chúng tạo ra một ranh giới tích hợp ổn định để provider có thể tiến hóa mô hình nội bộ và consumer vẫn hiểu đúng thông tin nhận được.
+Open Host Service helps a bounded context expose access to its capabilities through intentional interfaces and protocols. Published Language enables parties to exchange information using agreed, documented structures and semantics. Combined, they form a stable integration boundary allowing the provider to evolve its internal model while consumers accurately understand received information.
 
-Giá trị của hai mẫu không nằm ở số lượng API hay schema được tạo ra. Giá trị nằm ở việc bảo vệ quyền sở hữu mô hình, giảm phụ thuộc không cần thiết, làm rõ ngữ nghĩa và giúp các bounded context phối hợp có kiểm soát. Hợp đồng tốt cần được thiết kế cùng chuyên gia nghiệp vụ, kiểm thử với consumer, quản lý phiên bản và vận hành như một sản phẩm có chủ sở hữu.
+The value of these two patterns does not lie in the count of APIs or schemas created. Value lies in protecting model ownership, reducing unnecessary coupling, clarifying semantics, and enabling bounded contexts to coordinate in a controlled manner. Good contracts should be designed with domain experts, tested with consumers, versioned, and operated like an owned product.

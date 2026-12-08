@@ -1,61 +1,61 @@
-# Maven artifact: type, classifier và phần mở rộng tệp
+# Maven Artifacts: type, classifier, and File Extension
 
-## 1. Mục tiêu và mô hình tư duy
+## 1. Goal and Mental Model
 
-Khi khai báo một dependency trong `pom.xml`, nhiều người chỉ nhìn ba thông tin `groupId`, `artifactId` và `version` (thường gọi là **GAV**). Ba thông tin đó xác định một dự án hoặc một dòng phiên bản, nhưng Maven vẫn cần biết **biến thể artifact** nào được lấy về: JAR chính, JAR chứa lớp test, source JAR, Javadoc JAR, POM hay gói WAR. Đây là lý do tồn tại các khái niệm **`type`**, **`classifier`** và **phần mở rộng tệp (file extension)**.
+When declaring a dependency in `pom.xml`, many people only look at the three pieces `groupId`, `artifactId`, and `version` (commonly called **GAV**). Those three pieces identify a project or version line, but Maven still needs to know **which artifact variant** to retrieve: the main JAR, a JAR containing test classes, a sources JAR, a Javadoc JAR, a POM, or a WAR package. That is why the concepts of **`type`**, **`classifier`**, and **file extension** exist.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `packaging` của dự án, `type` trong dependency, `classifier` và phần mở rộng thực tế của tệp artifact.
-2. Giải thích Maven ánh xạ một dependency sang tệp có tên `artifactId-version[-classifier].extension` như thế nào.
-3. Nhận ra vì sao `<type>test-jar</type>` tìm `-tests.jar`, còn `<type>pom</type>` tìm `.pom`.
-4. Tạo hai artifact cùng GAV: JAR chính và JAR có classifier `tests`; cài chúng vào kho Maven cục bộ.
-5. Khai báo dependency lấy đúng biến thể, xác minh kết quả và xử lý các lỗi “artifact not found” do type/classifier.
+1. Distinguish project `packaging`, dependency `type`, `classifier`, and the actual file extension of an artifact.
+2. Explain how Maven maps a dependency to a file named `artifactId-version[-classifier].extension`.
+3. Recognize why `<type>test-jar</type>` resolves `-tests.jar`, while `<type>pom</type>` resolves `.pom`.
+4. Produce two artifacts with the same GAV: the main JAR and a JAR with classifier `tests`, and install them into the local Maven repository.
+5. Declare a dependency retrieving the exact variant, verify the outcome, and troubleshoot "artifact not found" errors caused by type/classifier.
 
-**Ý chính:** Một artifact không được xác định duy nhất chỉ bằng đuôi `.jar` hay tên dự án. Maven dùng tọa độ của nó và ánh xạ từ `type` sang `extension` cùng `classifier` để xác định tệp trong repository. `type` và `extension` liên quan chặt chẽ nhưng **không phải lúc nào cũng bằng nhau**.
+**Main idea:** An artifact is not uniquely identified solely by a `.jar` extension or project name. Maven uses its coordinates and maps `type` to `extension` along with `classifier` to locate the file in a repository. `type` and `extension` are closely related, yet **not always equal**.
 
-## 2. Các thuật ngữ và mối quan hệ
+## 2. Terms and Relationships
 
-| Thuật ngữ | Ý nghĩa | Vị trí thường gặp |
+| Term | Meaning | Common Location |
 | --- | --- | --- |
-| `groupId` | Không gian định danh của nhóm/tổ chức | `<project>` hoặc `<dependency>` trong `pom.xml` |
-| `artifactId` | Tên kỹ thuật của artifact/dự án | `<project>` hoặc `<dependency>` |
-| `version` | Phiên bản cần xây dựng hoặc tải | `<project>` hoặc `<dependency>` |
-| `packaging` | Kiểu đóng gói **dự án đang được build**, quyết định lifecycle/goal và artifact chính | `<project><packaging>...` |
-| `type` | Kiểu dependency **mà bên tiêu thụ yêu cầu**; Maven dùng artifact handler để suy ra extension và đôi khi classifier | `<dependency><type>...` |
-| `classifier` | Nhãn phân biệt một biến thể của artifact có cùng GAV, ví dụ `tests`, `sources`, `javadoc` | `<dependency><classifier>...` hoặc plugin tạo artifact đính kèm |
-| `extension` | Đuôi thực của tệp trong repository, ví dụ `jar`, `pom`, `war` hoặc `zip` | Được tính từ `type`/artifact handler; không có phần tử `<extension>` trong dependency Maven thông thường |
-| `scope` | Quy định dependency tham gia classpath/giai đoạn nào, chẳng hạn `compile` hay `test` | `<dependency><scope>...` |
+| `groupId` | Identifying namespace of the group/organization | `<project>` or `<dependency>` in `pom.xml` |
+| `artifactId` | Technical name of the artifact/project | `<project>` or `<dependency>` |
+| `version` | Version to build or download | `<project>` or `<dependency>` |
+| `packaging` | Packaging type **of the project being built**, determining lifecycle/goals and main artifact | `<project><packaging>...` |
+| `type` | Dependency type **requested by the consumer**; Maven uses an artifact handler to infer extension and sometimes classifier | `<dependency><type>...` |
+| `classifier` | Label distinguishing a variant of an artifact with the same GAV, e.g., `tests`, `sources`, `javadoc` | `<dependency><classifier>...` or plugin creating attached artifacts |
+| `extension` | Actual file suffix in the repository, e.g., `jar`, `pom`, `war`, or `zip` | Computed from `type`/artifact handler; there is no `<extension>` element in standard Maven dependencies |
+| `scope` | Governs which classpath/phase the dependency participates in, such as `compile` or `test` | `<dependency><scope>...` |
 
-**Phân biệt hai chiều khác nhau:**
+**Distinguish two different directions:**
 
-- **Bên sản xuất** chọn `<packaging>jar</packaging>` để Maven chạy lifecycle tạo JAR chính. Plugin có thể tạo thêm artifact đính kèm (*attached artifact*) dùng classifier khác, ví dụ `tests`.
-- **Bên tiêu thụ** chọn `<type>` và `<classifier>` trong dependency để Maven tìm chính xác tệp cần dùng.
+- **The producer** chooses `<packaging>jar</packaging>` so Maven runs the lifecycle to create the main JAR. Plugins can generate additional attached artifacts using other classifiers, such as `tests`.
+- **The consumer** chooses `<type>` and `<classifier>` inside the dependency so Maven finds the exact file needed.
 
-Có thể hình dung:
+You can visualize this as:
 
 ~~~text
-POM của bên sản xuất
+Producer POM
   groupId = dev.example
   artifactId = artifact-demo
   version = 1.0.0
   packaging = jar
        │
-       ├── artifact chính
+       ├── main artifact
        │     artifact-demo-1.0.0.jar
-       │     extension=jar, classifier=(không có)
+       │     extension=jar, classifier=(none)
        │
-       └── artifact đính kèm do plugin tạo
+       └── attached artifact created by plugin
              artifact-demo-1.0.0-tests.jar
              extension=jar, classifier=tests
                                ▲
                                │
-POM của bên tiêu thụ   <type>test-jar</type>
+Consumer POM           <type>test-jar</type>
                        <scope>test</scope>
-                       (Maven suy ra extension=jar, classifier=tests)
+                       (Maven infers extension=jar, classifier=tests)
 ~~~
 
-Với các ví dụ thông thường, đường dẫn repository cục bộ tương ứng:
+In typical cases, the corresponding local repository path is:
 
 ~~~text
 ~/.m2/repository/dev/example/artifact-demo/1.0.0/
@@ -64,60 +64,60 @@ Với các ví dụ thông thường, đường dẫn repository cục bộ tư�
     artifact-demo-1.0.0-tests.jar
 ~~~
 
-`groupId` với dấu chấm được chuyển thành các thư mục, ví dụ `dev.example` → `dev/example`. File `.pom` đi kèm mô tả metadata dự án. Không phải artifact nào cũng có cả ba tệp: file `-tests.jar` chỉ xuất hiện nếu có plugin tạo và cài/triển khai nó.
+Dots in `groupId` are converted into directories, e.g., `dev.example` → `dev/example`. The accompanying `.pom` file describes project metadata. Not every artifact has all three files: `-tests.jar` only appears if a plugin creates and installs/deploys it.
 
-## 3. Định danh artifact và công thức đặt tên
+## 3. Artifact Identification and Naming Formula
 
-Trong phần lớn artifact Maven đã phát hành thông thường, quy tắc tên tệp là:
+For most standard published Maven artifacts, the filename rule is:
 
 ~~~text
 artifactId-version.extension
 artifactId-version-classifier.extension
 ~~~
 
-Ví dụ cùng `groupId=dev.example`, `artifactId=artifact-demo`, `version=1.0.0`:
+For example, sharing `groupId=dev.example`, `artifactId=artifact-demo`, `version=1.0.0`:
 
-| Biến thể | Extension | Classifier | Tên tệp |
+| Variant | Extension | Classifier | Filename |
 | --- | --- | --- | --- |
-| JAR chính | `jar` | không có | `artifact-demo-1.0.0.jar` |
-| JAR chứa lớp test | `jar` | `tests` | `artifact-demo-1.0.0-tests.jar` |
+| Main JAR | `jar` | none | `artifact-demo-1.0.0.jar` |
+| JAR containing test classes | `jar` | `tests` | `artifact-demo-1.0.0-tests.jar` |
 | Source JAR | `jar` | `sources` | `artifact-demo-1.0.0-sources.jar` |
 | Javadoc JAR | `jar` | `javadoc` | `artifact-demo-1.0.0-javadoc.jar` |
-| File POM | `pom` | không có | `artifact-demo-1.0.0.pom` |
-| Biến thể tùy chọn | `zip` | `distribution` | `artifact-demo-1.0.0-distribution.zip` |
+| POM file | `pom` | none | `artifact-demo-1.0.0.pom` |
+| Custom variant | `zip` | `distribution` | `artifact-demo-1.0.0-distribution.zip` |
 
-**Classifier là phần trước extension**, không phải thay thế extension: `-tests.jar` là JAR có classifier `tests`; bản thân classifier **không phải** `tests.jar`. Các classifier như `sources`, `javadoc`, `tests` là quy ước phổ biến, nhưng có thể có classifier dự án tự đặt (ví dụ `linux-x86_64` hoặc `all`); tên classifier không tự động biến JAR thành chương trình chạy được hay không chạy được.
+**Classifier sits before the extension**, rather than replacing it: `-tests.jar` is a JAR with classifier `tests`; the classifier itself is **not** `tests.jar`. Classifiers like `sources`, `javadoc`, and `tests` are common conventions, yet projects can define custom classifiers (e.g., `linux-x86_64` or `all`); a classifier name does not automatically make a JAR executable or non-executable.
 
-**Lưu ý về SNAPSHOT:** Với `1.0-SNAPSHOT`, bản lưu tại repository từ xa có thể dùng phiên bản được đánh dấu thời gian và số build trong tên tệp sau khi deploy. Vì vậy công thức trên là mô hình cơ bản; không nên tự ghép tên file để thay Maven resolver. Để Maven tự giải quyết metadata, snapshot, repository và checksum.
+**Note on SNAPSHOT:** With `1.0-SNAPSHOT`, the version stored in a remote repository can use a timestamped version and build number in the filename after deployment. Thus, the formula above is the basic model; do not assemble filenames manually to bypass the Maven resolver. Let Maven resolve metadata, snapshots, repositories, and checksums.
 
-**Không đưa `scope` vào tên tệp:** `<scope>test</scope>` quyết định dependency được dùng trong quá trình test, còn classifier `tests` quyết định Maven chọn `-tests.jar`. Hai giá trị là hai khái niệm độc lập.
+**Do not put `scope` into filenames:** `<scope>test</scope>` decides whether the dependency is used during testing, whereas classifier `tests` decides whether Maven selects `-tests.jar`. The two values are independent concepts.
 
-## 4. `type` không đồng nhất với extension
+## 4. `type` Is Not Identical to Extension
 
-Trong `<dependency>`, nếu bỏ qua `<type>`, Maven mặc định dùng `jar`. Từ giá trị `type`, Maven tra **artifact handler** để xác định phần mở rộng thực tế và classifier mặc định.
+Inside `<dependency>`, if `<type>` is omitted, Maven defaults to `jar`. From the `type` value, Maven looks up the **artifact handler** to determine the actual extension and default classifier.
 
-Một số ánh xạ quan trọng trong Maven core:
+Some key mappings in Maven core:
 
-| `<type>` | Extension của artifact | Classifier mặc định | Kết quả điển hình |
+| `<type>` | Artifact Extension | Default Classifier | Typical Result |
 | --- | --- | --- | --- |
-| `jar` | `jar` | không có | JAR chính |
-| `pom` | `pom` | không có | POM hoặc BOM |
-| `war` | `war` | không có | Web archive |
-| `ear` | `ear` | không có | Enterprise archive |
-| `rar` | `rar` | không có | Resource adapter |
-| `maven-plugin` | `jar` | không có | Maven plugin đóng gói thành JAR |
-| `ejb` | `jar` | không có | EJB artifact |
-| `test-jar` | `jar` | `tests` | JAR chứa lớp test |
+| `jar` | `jar` | none | Main JAR |
+| `pom` | `pom` | none | POM or BOM |
+| `war` | `war` | none | Web archive |
+| `ear` | `ear` | none | Enterprise archive |
+| `rar` | `rar` | none | Resource adapter |
+| `maven-plugin` | `jar` | none | Maven plugin packaged as JAR |
+| `ejb` | `jar` | none | EJB artifact |
+| `test-jar` | `jar` | `tests` | JAR containing test classes |
 | `java-source` | `jar` | `sources` | Source JAR |
 | `javadoc` | `jar` | `javadoc` | Javadoc JAR |
 
-Với loại khác chưa được artifact handler nhận diện (chẳng hạn `zip` hoặc `tar.gz`), Maven thường dùng chính chuỗi `type` làm extension, và classifier lấy theo khai báo tường minh nếu có. Plugin/extension có thể bổ sung handler, vì thế **phải kiểm tra handler của môi trường thực tế** khi dự án dùng packaging/type tùy biến.
+For other types not recognized by an artifact handler (such as `zip` or `tar.gz`), Maven usually uses the `type` string itself as the extension, and takes the classifier if explicitly declared. Plugins/extensions can register additional handlers, so **check your actual environment's handlers** when a project uses custom packaging/types.
 
-Một số handler mặc định thay đổi giữa các nhánh Maven; bảng tập trung vào ánh xạ có ý nghĩa thực tế trong Maven 3.9/3.10. Không giả định danh sách là bất biến với mọi phiên bản Maven và extension.
+Some default handlers vary across Maven branches; the table focuses on mappings relevant in Maven 3.9/3.10. Do not assume the list is immutable across every Maven version and extension.
 
-### 4.1. Hai cách viết cùng lấy JAR `tests`
+### 4.1. Two Ways to Write the Same Request for the `tests` JAR
 
-**Cách A — khai báo classifier một cách tường minh, type mặc định `jar`:**
+**Approach A — declare classifier explicitly, default type `jar`:**
 
 ~~~xml
 <dependency>
@@ -129,7 +129,7 @@ Một số handler mặc định thay đổi giữa các nhánh Maven; bảng t�
 </dependency>
 ~~~
 
-**Cách B — sử dụng type handler `test-jar`:**
+**Approach B — use the `test-jar` type handler:**
 
 ~~~xml
 <dependency>
@@ -141,21 +141,21 @@ Một số handler mặc định thay đổi giữa các nhánh Maven; bảng t�
 </dependency>
 ~~~
 
-Trong ánh xạ mặc định, **cả hai đều yêu cầu**:
+Under default mappings, **both request**:
 
 ~~~text
 dev/example/artifact-demo/1.0.0/artifact-demo-1.0.0-tests.jar
 ~~~
 
-`test-jar` là tên type, còn file vẫn có extension `jar`. Bạn cũng có thể gặp ví dụ khai báo **cả** `<type>test-jar</type>` lẫn `<classifier>tests</classifier>`; khi hai giá trị thống nhất, chúng cùng trỏ tới biến thể trên.
+`test-jar` is a type name, while the file still has extension `jar`. You may also encounter examples declaring **both** `<type>test-jar</type>` and `<classifier>tests</classifier>`; when the two values align, they both point to the variant above.
 
-Nếu khai báo classifier tường minh khác với classifier được type gợi ý, classifier tường minh được ưu tiên. Không nên trộn các biến thể mà không hiểu chính xác artifact nào đã được xuất bản.
+If an explicit classifier is declared that differs from the classifier implied by type, the explicit classifier takes precedence. Do not mix variants without knowing exactly which artifact was published.
 
-### 4.2. Tại sao `type=java-source` không có nghĩa là `.java`?
+### 4.2. Why Doesn't `type=java-source` Mean `.java`?
 
-`java-source` là một **type handler**: Maven ánh xạ sang file `-sources.jar`. Tệp này là archive chứa file `.java`, không phải một tệp đơn có extension `.java` và cũng không phải JAR chính chứa bytecode. Cách gọi type mô tả **vai trò** của artifact, không nhất thiết mô tả đuôi vật lý.
+`java-source` is a **type handler**: Maven maps it to `-sources.jar`. That file is an archive containing `.java` files, not a single file with a `.java` extension and not the main JAR containing bytecode. The type name describes the **role** of the artifact, not necessarily its physical suffix.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <dependency>
@@ -166,11 +166,11 @@ Ví dụ:
 </dependency>
 ~~~
 
-Maven ánh xạ đến `artifact-demo-1.0.0-sources.jar` nếu repository có artifact đó. Tuy vậy, source JAR thường phục vụ IDE hoặc công cụ phân tích; không nên thêm source JAR như dependency biên dịch Java thông thường. Maven thường tự tìm `sources` khi IDE có nhu cầu.
+Maven maps this to `artifact-demo-1.0.0-sources.jar` if the repository holds that artifact. However, source JARs usually serve IDEs or analysis tools; do not add a source JAR as a regular Java compile dependency. Maven typically looks up `sources` automatically when an IDE needs them.
 
-## 5. `packaging` của dự án khác `type` của dependency
+## 5. Project `packaging` Differs from Dependency `type`
 
-Trong POM của **dự án đang được build**:
+In the POM of **the project being built**:
 
 ~~~xml
 <groupId>dev.example</groupId>
@@ -179,25 +179,25 @@ Trong POM của **dự án đang được build**:
 <packaging>jar</packaging>
 ~~~
 
-`packaging=jar` (cũng là mặc định nếu không khai báo) chọn lifecycle và bộ goal đóng gói cho JAR chính. Đổi thành `war` khiến lifecycle và plugin đóng gói thay đổi để tạo WAR (nếu dự án có cấu trúc/cấu hình phù hợp). Dùng `packaging=pom` thường phục vụ parent POM, aggregator và BOM: file POM là artifact chính.
+`packaging=jar` (also the default if omitted) selects the lifecycle and packaging goals for the main JAR. Changing it to `war` alters the lifecycle and packaging plugin to build a WAR (if the project has suitable structure/configuration). Using `packaging=pom` typically serves parent POMs, aggregators, and BOMs: the POM file is the main artifact.
 
-Ngược lại, `<dependency><type>...` mô tả **bản artifact người tiêu thụ yêu cầu**, không làm thay đổi packaging của dự án đang build. Ví dụ consumer có `<packaging>jar</packaging>` nhưng hoàn toàn có thể khai báo dependency `<type>pom</type>` trong một lần import BOM.
+Conversely, `<dependency><type>...` describes **the artifact requested by the consumer**, without changing the packaging of the project being built. For instance, a consumer has `<packaging>jar</packaging>` yet can still declare a dependency with `<type>pom</type>` when importing a BOM.
 
-| Vị trí | Ví dụ | Tác dụng |
+| Location | Example | Effect |
 | --- | --- | --- |
-| `<project><packaging>jar</packaging>` | Dự án thư viện Java | Tạo JAR chính trong giai đoạn package |
-| `<project><packaging>pom</packaging>` | Parent/BOM/aggregator | Dùng POM làm artifact chính; không tạo JAR ứng dụng theo mặc định |
-| `<dependency><type>jar</type>` | Consumer lấy thư viện | Resolver tìm tệp JAR |
-| `<dependency><type>pom</type>` | Import BOM | Resolver lấy POM, không thêm bytecode vào classpath |
-| `<dependency><type>test-jar</type>` | Consumer lấy fixture test | Resolver tìm JAR có classifier `tests` |
+| `<project><packaging>jar</packaging>` | Java library project | Produces main JAR during package phase |
+| `<project><packaging>pom</packaging>` | Parent/BOM/aggregator | Uses POM as main artifact; does not build an app JAR by default |
+| `<dependency><type>jar</type>` | Consumer takes library | Resolver looks for JAR file |
+| `<dependency><type>pom</type>` | Import BOM | Resolver fetches POM, adds no bytecode to classpath |
+| `<dependency><type>test-jar</type>` | Consumer takes test fixture | Resolver looks for JAR with classifier `tests` |
 
-**Sai lầm phổ biến:** thấy dự án producer có `packaging=jar` rồi kết luận producer không thể xuất bản `-tests.jar`. Thực tế Maven plugin có thể **đính kèm nhiều artifact** lên cùng GAV với classifier/extension khác nhau, trong khi packaging chính vẫn là `jar`.
+**Common mistake:** seeing a producer project with `packaging=jar` and concluding the producer cannot publish `-tests.jar`. In reality, Maven plugins can **attach multiple artifacts** to the same GAV with different classifiers/extensions, while the main packaging remains `jar`.
 
-## 6. Thực hành từ đầu: xuất bản JAR chính và JAR `tests`
+## 6. Hands-On from Scratch: Publishing Both Main JAR and `tests` JAR
 
-Ví dụ hoàn chỉnh dưới đây dùng **Java 17+**, Maven 3.x tương thích và plugin phiên bản xác định. Mục tiêu là quan sát file tạo ra, đưa vào local repository và tiêu thụ đúng biến thể; không cần framework bên thứ ba. Một lần chạy đầu cần tải plugin từ Maven repository nếu cache chưa có.
+The complete example below uses **Java 17+**, compatible Maven 3.x, and fixed plugin versions. The goal is to observe generated files, install them to the local repository, and consume the exact variant; no third-party frameworks are needed. The first run needs to download plugins from Maven repositories if not already cached.
 
-Cấu trúc hai dự án **độc lập** (không cần parent POM):
+Structure of two **independent** projects (no parent POM needed):
 
 ~~~text
 artifact-lab/
@@ -213,7 +213,7 @@ artifact-lab/
 
 ### 6.1. Producer POM
 
-Nội dung toàn bộ `producer/pom.xml`:
+Complete content of `producer/pom.xml`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -257,11 +257,11 @@ Nội dung toàn bộ `producer/pom.xml`:
 </project>
 ~~~
 
-`maven-jar-plugin:test-jar` có giai đoạn mặc định `package`. Vì goal được khai báo trong `executions`, lúc `mvn package` Maven tạo JAR đính kèm từ nội dung `target/test-classes`. Đây **không** phải một dependency khai báo trong `<dependencies>`: plugin đang **sản xuất artifact**. Nếu gọi riêng `mvn compile`, chưa tới giai đoạn đóng gói nên không nên mong có `-tests.jar`.
+`maven-jar-plugin:test-jar` has default phase `package`. Because the goal is declared in `executions`, during `mvn package` Maven creates an attached JAR from `target/test-classes`. This is **not** a dependency declared in `<dependencies>`: the plugin is **producing an artifact**. If you invoke `mvn compile` alone, it has not reached the packaging phase, so do not expect `-tests.jar` yet.
 
-### 6.2. Mã Java của producer
+### 6.2. Producer Java Code
 
-Tạo `producer/src/main/java/dev/example/Greeting.java`:
+Create `producer/src/main/java/dev/example/Greeting.java`:
 
 ~~~java
 package dev.example;
@@ -280,7 +280,7 @@ public final class Greeting {
 }
 ~~~
 
-Tạo `producer/src/test/java/dev/example/SampleFixture.java`:
+Create `producer/src/test/java/dev/example/SampleFixture.java`:
 
 ~~~java
 package dev.example;
@@ -295,11 +295,11 @@ public final class SampleFixture {
 }
 ~~~
 
-`SampleFixture` nằm trong thư mục source test nhưng **không phải** bài test JUnit; đây chỉ là một class dùng lại ở consumer để chứng minh Maven có thể đóng gói và tìm JAR `tests`. Vì ví dụ không có test framework, việc `mvn package` báo thành công không có nghĩa dự án đã chạy bộ test nghiệp vụ.
+`SampleFixture` resides in the test source directory, yet **is not** a JUnit test; it is simply a class reused by the consumer to demonstrate that Maven can package and resolve the `tests` JAR. Since the example has no test framework, `mvn package` succeeding does not mean business tests ran.
 
-### 6.3. Biên dịch, đóng gói, cài đặt và quan sát
+### 6.3. Compiling, Packaging, Installing, and Observing
 
-Mở terminal trong **`artifact-lab/producer`**:
+Open a terminal inside **`artifact-lab/producer`**:
 
 ~~~bash
 java -version
@@ -310,27 +310,27 @@ jar tf target/artifact-demo-1.0.0.jar
 jar tf target/artifact-demo-1.0.0-tests.jar
 ~~~
 
-Lệnh `install` chạy các phase trước nó, gồm `compile`, `test-compile`, `package` rồi cài artifact vào `~/.m2/repository`. Kết quả **stdout của lệnh `java`** ở trên là:
+The `install` command runs preceding phases, including `compile`, `test-compile`, and `package`, then installs the artifacts into `~/.m2/repository`. **Stdout of the `java` command** above is:
 
 ~~~text
 Hello, artifact!
 ~~~
 
-Trong danh sách `jar tf`, JAR chính phải chứa đường dẫn class:
+In the `jar tf` listing, the main JAR should contain the class path:
 
 ~~~text
 dev/example/Greeting.class
 ~~~
 
-Còn JAR `tests` phải chứa:
+And the `tests` JAR should contain:
 
 ~~~text
 dev/example/SampleFixture.class
 ~~~
 
-`jar tf` còn in những mục như `META-INF/` và `META-INF/MANIFEST.MF`, không cần coi các dòng phụ đó là lỗi. Hai lệnh `jar tf` hiển thị **các archive khác nhau**.
+`jar tf` also prints entries like `META-INF/` and `META-INF/MANIFEST.MF`; do not treat those extra lines as errors. The two `jar tf` commands display **different archives**.
 
-Các file mong đợi sau khi build, nếu giữ `finalName` mặc định:
+Expected files after building, keeping the default `finalName`:
 
 ~~~text
 producer/target/artifact-demo-1.0.0.jar
@@ -342,15 +342,15 @@ producer/target/artifact-demo-1.0.0-tests.jar
     artifact-demo-1.0.0-tests.jar
 ~~~
 
-Đường dẫn local repository có thể khác `~/.m2/repository` nếu máy/CI dùng cài đặt `settings.xml` hoặc tùy chọn `-Dmaven.repo.local`. Trên Windows, ký hiệu `~` thường tương ứng thư mục người dùng, chẳng hạn `C:\Users\<username>\.m2\repository`.
+The local repository path can differ from `~/.m2/repository` if the machine/CI uses `settings.xml` settings or the `-Dmaven.repo.local` option. On Windows, `~` usually corresponds to the user directory, such as `C:\Users\<username>\.m2\repository`.
 
-Maven tạo POM metadata cho artifact. **Không chỉnh sửa trực tiếp** nội dung thư mục `.m2/repository` để tự đặt classifier: hãy sửa POM/plugin ở producer và build lại.
+Maven generates POM metadata for the artifact. **Do not manually edit** the contents of `.m2/repository` to fake classifiers: edit the producer's POM/plugins and rebuild.
 
-## 7. Consumer chọn đúng artifact bằng `type` hoặc `classifier`
+## 7. Consumer Selects the Exact Artifact via `type` or `classifier`
 
-Bên consumer muốn biên dịch một lớp trong `src/test/java` dùng `SampleFixture` đã đóng gói. Hai cách khai báo ở mục 4.1 cho cùng một đích; dưới đây dùng `type=test-jar` để thấy rõ cơ chế.
+On the consumer side, we want to compile a class in `src/test/java` using the packaged `SampleFixture`. The two declarations in section 4.1 achieve the same goal; below we use `type=test-jar` to observe the mechanism clearly.
 
-Tạo toàn bộ `consumer/pom.xml`:
+Create the complete `consumer/pom.xml`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -390,7 +390,7 @@ Tạo toàn bộ `consumer/pom.xml`:
 </project>
 ~~~
 
-Tạo `consumer/src/test/java/dev/consumer/FixtureUse.java`:
+Create `consumer/src/test/java/dev/consumer/FixtureUse.java`:
 
 ~~~java
 package dev.consumer;
@@ -407,15 +407,15 @@ public final class FixtureUse {
 }
 ~~~
 
-Sau khi producer đã **`install`**, vào thư mục `artifact-lab/consumer` và chạy:
+After the producer has run **`install`**, enter `artifact-lab/consumer` and run:
 
 ~~~bash
 mvn -B -ntp clean test-compile
 ~~~
 
-Khi thành công, Maven biên dịch `FixtureUse.class` vào `target/test-classes`. Compiler thấy `dev.example.SampleFixture` nhờ dependency có `type=test-jar`, tức là file **`artifact-demo-1.0.0-tests.jar`** trong local repository. `scope=test` đưa nó vào classpath test, không vào classpath biên dịch mã ứng dụng trong `src/main/java`.
+When successful, Maven compiles `FixtureUse.class` into `target/test-classes`. The compiler finds `dev.example.SampleFixture` thanks to the dependency with `type=test-jar`, which is **`artifact-demo-1.0.0-tests.jar`** in the local repository. `scope=test` places it on the test classpath, not on the compile classpath of application code in `src/main/java`.
 
-Nếu chuyển dependency thành:
+If you switch the dependency to:
 
 ~~~xml
 <dependency>
@@ -427,17 +427,17 @@ Nếu chuyển dependency thành:
 </dependency>
 ~~~
 
-thì dependency vẫn chọn đúng biến thể `-tests.jar` (type mặc định `jar`). **Không cần khai báo cả hai** khi chúng tương đương; cấu hình tường minh `classifier=tests` thường rõ ý định hơn khi bạn chỉ muốn một JAR thông thường có nhãn `tests`.
+the dependency still selects the exact `-tests.jar` variant (default type `jar`). **There is no need to declare both** when they are equivalent; explicitly setting `classifier=tests` often expresses intent more clearly when you simply want a normal JAR labeled `tests`.
 
-**Thử sai có kiểm soát:** bỏ cả `<type>test-jar</type>` lẫn `<classifier>tests</classifier>`; khi đó dependency chọn **JAR chính** `artifact-demo-1.0.0.jar`, là file chỉ chứa `Greeting.class` theo ví dụ. `FixtureUse.java` sẽ không biên dịch được vì `SampleFixture` không có trên test classpath. Đây là bằng chứng `type/classifier` ảnh hưởng đến **file thực sự được chọn**.
+**Controlled experiment:** remove both `<type>test-jar</type>` and `<classifier>tests</classifier>`; the dependency then selects the **main JAR** `artifact-demo-1.0.0.jar`, which only contains `Greeting.class` in our example. `FixtureUse.java` will fail to compile because `SampleFixture` is absent from the test classpath. This proves `type/classifier` affects **the actual file selected**.
 
-### Giới hạn khi chia sẻ test JAR
+### Limitations When Sharing Test JARs
 
-JAR `tests` **không tự mang theo** các dependency mà producer khai báo ở `scope=test` như JUnit hoặc thư viện tạo dữ liệu test. Consumer phải khai báo các dependency cần thiết cho fixture của nó. Nếu tập fixture lớn và dùng lại dài hạn, thường nên tách thành một module/thư viện `test-support` riêng với source ở `src/main/java`, dependency được quản lý rõ ràng, thay vì chia sẻ test-jar của ứng dụng khác. Đây là điểm lưu ý quan trọng ngay cả khi `-tests.jar` được Maven tìm đúng.
+A `tests` JAR **does not automatically carry** dependencies declared by the producer under `scope=test` such as JUnit or test data libraries. The consumer must declare the dependencies needed by its fixtures. If the fixture set is large and reused long-term, it is usually better to extract it into a separate `test-support` module/library with sources in `src/main/java` and clearly managed dependencies, rather than sharing another application's test-jar. This is an important caveat even when Maven resolves `-tests.jar` properly.
 
-## 8. BOM và trường hợp `type=pom`
+## 8. BOMs and the `type=pom` Case
 
-Một **BOM** (*Bill of Materials*) là POM dùng để quản lý phiên bản dependency, không phải một JAR cung cấp class Java. POM producer thường có `<packaging>pom</packaging>`. Consumer nhập BOM tại `dependencyManagement` bằng **`type=pom`** và **`scope=import`**:
+A **BOM** (*Bill of Materials*) is a POM used to manage dependency versions, not a JAR providing Java classes. The producer POM typically has `<packaging>pom</packaging>`. The consumer imports the BOM inside `dependencyManagement` using **`type=pom`** and **`scope=import`**:
 
 ~~~xml
 <dependencyManagement>
@@ -453,31 +453,31 @@ Một **BOM** (*Bill of Materials*) là POM dùng để quản lý phiên bản 
 </dependencyManagement>
 ~~~
 
-Đây là **đoạn cấu hình minh họa** và chỉ chạy khi artifact BOM `dev.example:platform-bom:1.0.0` thực sự tồn tại trong repository. Khi Maven xử lý import, nó đọc phần quản lý dependency từ POM tương ứng; không thêm class nào từ BOM vào runtime classpath.
+This is an **illustrative configuration snippet** and only works when the BOM artifact `dev.example:platform-bom:1.0.0` actually exists in a repository. When Maven processes the import, it reads the dependency management section from that POM; it adds no classes from the BOM to the runtime classpath.
 
-Thiếu `<type>pom</type>`, Maven sẽ mặc định `jar` và có thể tìm nhầm `platform-bom-1.0.0.jar` dù artifact thực tế chỉ có `.pom`. Thiếu `<scope>import</scope>` sẽ không đạt semantics nhập dependency management như mong muốn.
+Missing `<type>pom</type>`, Maven defaults to `jar` and may mistakenly look for `platform-bom-1.0.0.jar` even though the artifact only exists as `.pom`. Missing `<scope>import</scope>` will not achieve the desired dependency management import semantics.
 
-**Khác nhau giữa parent POM và BOM:** parent được khai báo trong `<parent>` và có cơ chế kế thừa model; BOM được đưa vào `dependencyManagement` với `type=pom` và `scope=import` để dùng tập phiên bản. Cả hai đều là POM, nhưng cách Maven xử lý khác nhau.
+**Difference between a parent POM and a BOM:** a parent is declared in `<parent>` and has model inheritance mechanics; a BOM is placed in `dependencyManagement` with `type=pom` and `scope=import` to adopt a set of versions. Both are POMs, yet Maven handles them differently.
 
-## 9. Artifact đính kèm: sources, javadoc và biến thể tùy biến
+## 9. Attached Artifacts: sources, javadoc, and Custom Variants
 
-Cùng một producer có thể xuất bản artifact chính và thêm biến thể dùng cho mục đích khác:
+The same producer can publish a main artifact plus extra variants for other purposes:
 
-| Mục đích | Plugin/goal thường dùng | Classifier | Extension |
+| Purpose | Common Plugin/Goal | Classifier | Extension |
 | --- | --- | --- | --- |
-| Bytecode chính | `maven-jar-plugin:jar` | không có | `jar` |
-| Bytecode được biên dịch từ `src/test/java` | `maven-jar-plugin:test-jar` | `tests` | `jar` |
-| Nguồn Java đóng gói | `maven-source-plugin:jar-no-fork` | `sources` | `jar` |
-| Tài liệu API | `maven-javadoc-plugin:jar` | `javadoc` | `jar` |
-| Bản phân phối tùy biến | Plugin đóng gói tương ứng | Do dự án quy định | Ví dụ `zip`, `tar.gz` |
+| Main bytecode | `maven-jar-plugin:jar` | none | `jar` |
+| Bytecode compiled from `src/test/java` | `maven-jar-plugin:test-jar` | `tests` | `jar` |
+| Packaged Java sources | `maven-source-plugin:jar-no-fork` | `sources` | `jar` |
+| API documentation | `maven-javadoc-plugin:jar` | `javadoc` | `jar` |
+| Custom distribution | Corresponding packaging plugin | Project-defined | E.g., `zip`, `tar.gz` |
 
-Một artifact đính kèm dùng **cùng GAV**, nhưng có classifier và/hoặc extension khác để không va chạm với artifact chính. `-sources.jar` chứa `.java`, `-javadoc.jar` chứa tài liệu, không nên khai báo như dependency bytecode chỉ vì cả hai đều có extension `.jar`.
+An attached artifact uses the **same GAV**, but with a different classifier and/or extension so it does not collide with the main artifact. `-sources.jar` contains `.java` files and `-javadoc.jar` contains documentation; neither should be declared as a bytecode dependency just because both have the `.jar` extension.
 
-Không phải mọi plugin tự tạo attached artifact ở mỗi build: phải cấu hình goal/phase tương ứng và xác nhận có file sau `package`, `install` hoặc `deploy`. Một JAR tên `all`, `shaded` hoặc `exec` chỉ là tên nếu chưa xem plugin đã đóng gói những gì; classifier không bảo đảm archive là “fat JAR”.
+Not every plugin automatically creates attached artifacts on every build: you must configure the appropriate goal/phase and confirm the file exists after `package`, `install`, or `deploy`. A JAR named `all`, `shaded`, or `exec` is merely a name until you inspect what the plugin actually packaged; a classifier does not guarantee the archive is a "fat JAR".
 
-### `finalName` không đổi tọa độ
+### `finalName` Does Not Change Coordinates
 
-Khai báo:
+Declaring:
 
 ~~~xml
 <build>
@@ -485,18 +485,18 @@ Khai báo:
 </build>
 ~~~
 
-có thể làm tên file **trong `target/`** thành `app.jar` (tùy plugin/packaging), nhưng GAV và tên lưu chính thức trong Maven repository sau `install/deploy` vẫn dựa trên `groupId`, `artifactId` và `version` cùng classifier/extension. Đừng thay `artifactId` trong consumer chỉ vì thấy `target/app.jar`.
+can make the filename **inside `target/`** become `app.jar` (depending on plugin/packaging), yet GAV and the official stored filename in the Maven repository after `install/deploy` are still based on `groupId`, `artifactId`, and `version` plus classifier/extension. Do not change `artifactId` in the consumer just because you saw `target/app.jar`.
 
-## 10. Quan hệ với dependencyManagement, scope và dependency mediation
+## 10. Relationship with dependencyManagement, scope, and Dependency Mediation
 
-Ngoài GAV, loại và classifier của dependency còn quan trọng khi Maven quản lý dependency:
+Beyond GAV, dependency type and classifier also matter when Maven manages dependencies:
 
-- `<dependencyManagement>` có thể quản lý version và các thuộc tính của dependency. Khi quản lý nhiều biến thể cùng group/artifact, cần dùng **type/classifier phù hợp** để mục quản lý khớp với dependency cần áp dụng.
-- `<scope>` không chọn artifact `-tests.jar`; nó chọn classpath và giai đoạn dùng dependency sau khi artifact đã được xác định. `<scope>test</scope>` kết hợp với `type=test-jar` là cách thường gặp để dùng fixture test.
-- `<optional>` ảnh hưởng cách dependency được truyền tiếp sang consumer, **không phải** phần mở rộng file.
-- Resolver và dependency plugin có thể hiển thị các tọa độ theo nhiều thứ tự khi log, ví dụ `groupId:artifactId:type:version` hoặc `groupId:artifactId:type:classifier:version`. Đó là cách **biểu diễn tọa độ trong từng công cụ**, không phải chính định dạng của đường dẫn repository; đừng tự hoán đổi vị trí classifier và version theo cảm tính.
+- `<dependencyManagement>` can manage versions and properties of dependencies. When managing multiple variants with the same group/artifact, specify the **matching type/classifier** so the management entry matches the intended dependency.
+- `<scope>` does not choose the `-tests.jar` artifact; it chooses the classpath and usage phase after the artifact is identified. `<scope>test</scope>` combined with `type=test-jar` is a common way to consume test fixtures.
+- `<optional>` affects how a dependency is propagated transitively to consumers, **not** the file extension.
+- Resolvers and the dependency plugin may display coordinates in varying orders in logs, such as `groupId:artifactId:type:version` or `groupId:artifactId:type:classifier:version`. Those are **coordinate representations per tool**, not literally the repository path format; do not swap classifier and version positions by guesswork.
 
-Ví dụ hai dependency cùng GAV có thể cùng nằm trong một POM nếu chúng là **biến thể khác**:
+Example of two dependencies with the same GAV coexisting in one POM when they are **different variants**:
 
 ~~~xml
 <dependencies>
@@ -515,13 +515,13 @@ Ví dụ hai dependency cùng GAV có thể cùng nằm trong một POM nếu ch
 </dependencies>
 ~~~
 
-Dependency thứ nhất lấy JAR chính vào classpath phù hợp với scope mặc định `compile`; thứ hai lấy `-tests.jar` vào classpath test. Nếu copy-paste hai mục **trùng cả type và classifier**, Maven có thể cảnh báo dependency trùng, và cách chọn version/configuration trở nên khó đoán. Đừng dùng nhiều dependency trùng để giải quyết vấn đề version.
+The first dependency places the main JAR onto the classpath matching default scope `compile`; the second places `-tests.jar` onto the test classpath. If you copy-paste two entries with **identical type and classifier**, Maven may warn about duplicate dependencies, and version/configuration selection becomes unpredictable. Never use duplicate dependencies to solve version problems.
 
-## 11. Cách kiểm chứng Maven thực sự chọn file nào
+## 11. How to Verify Which File Maven Actually Selects
 
-Không chỉ suy ra từ tên dependency trong `pom.xml`; hãy dùng kết quả build và metadata thực tế.
+Do not merely deduce from dependency names in `pom.xml`; use actual build results and metadata.
 
-### 11.1. Trên producer
+### 11.1. On the Producer
 
 ~~~bash
 mvn -B -ntp clean install
@@ -529,133 +529,133 @@ jar tf target/artifact-demo-1.0.0.jar
 jar tf target/artifact-demo-1.0.0-tests.jar
 ~~~
 
-Nếu chỉ có JAR chính mà không có `-tests.jar`: kiểm tra goal `maven-jar-plugin:test-jar` có nằm trong `<executions>`, đã chạy đến `package` và thực sự có class ở `target/test-classes` chưa. Nếu `target/...-tests.jar` có nhưng consumer vẫn không tìm được, xác nhận đã `install` hoặc `deploy` artifact đính kèm.
+If only the main JAR exists without `-tests.jar`: check whether `maven-jar-plugin:test-jar` is inside `<executions>`, reached `package`, and whether classes actually exist in `target/test-classes`. If `target/...-tests.jar` exists yet the consumer still cannot find it, verify the attached artifact was run through `install` or `deploy`.
 
-### 11.2. Trên consumer
+### 11.2. On the Consumer
 
 ~~~bash
 mvn -B -ntp test-compile
 mvn -B -ntp dependency:tree
 ~~~
 
-`dependency:tree` do Maven Dependency Plugin cung cấp, giúp quan sát artifact và scope Maven phân giải. Cách plugin hiển thị tọa độ phụ thuộc phiên bản; với `test-jar`, có thể thấy type `test-jar` và classifier `tests` trong biểu diễn. Lệnh `test-compile` là bằng chứng mạnh hơn cho ví dụ này vì compiler cần tìm được `SampleFixture.class`.
+`dependency:tree`, provided by the Maven Dependency Plugin, helps inspect artifacts and scopes resolved by Maven. How the plugin formats coordinates depends on its version; with `test-jar`, you may see type `test-jar` and classifier `tests` in the output. `test-compile` is stronger evidence for this example because the compiler must locate `SampleFixture.class`.
 
-Để xem POM sau khi áp dụng parent, profile và dependency management, có thể dùng Maven Help Plugin:
+To see the POM after applying parent, profiles, and dependency management, use Maven Help Plugin:
 
 ~~~bash
 mvn -B -ntp help:effective-pom
 ~~~
 
-Thông tin ở effective POM có thể rất dài. Chỉ kiểm tra phần dependency và plugin liên quan đến artifact cần tìm; không nhầm `dependencyManagement` với một dependency đã được thêm vào classpath.
+Effective POM output can be very long. Inspect only the dependency and plugin sections relevant to the target artifact; do not mistake `dependencyManagement` for a dependency already added to the classpath.
 
-### 11.3. Khi dùng repository từ xa
+### 11.3. When Using a Remote Repository
 
-Một artifact có GAV đúng nhưng classifier sai vẫn là một artifact **khác**. Nếu `artifact-demo-1.0.0.jar` đã deploy mà `artifact-demo-1.0.0-tests.jar` chưa deploy, consumer đòi `tests` vẫn lỗi. Kiểm tra tệp/metadata trên repository server và phiên bản mà CI thực sự xuất bản, không sửa `scope` với hy vọng Maven sẽ chọn file khác.
+An artifact with the right GAV but the wrong classifier is still a **different** artifact. If `artifact-demo-1.0.0.jar` was deployed while `artifact-demo-1.0.0-tests.jar` was not, a consumer requesting `tests` will still fail. Check the files/metadata on the repository server and the version CI actually published; do not tweak `scope` hoping Maven will pick another file.
 
-## 12. Lỗi thường gặp và hướng khắc phục
+## 12. Common Errors and Troubleshooting
 
-### Lỗi A — `Could not find artifact ...:jar:tests:1.0.0`
+### Error A — `Could not find artifact ...:jar:tests:1.0.0`
 
-**Ý nghĩa:** Maven đã yêu cầu một biến thể có classifier `tests`, nhưng không tìm thấy tại repository được cấu hình. Điều này không đồng nghĩa với việc JAR chính không tồn tại.
+**Meaning:** Maven requested a variant with classifier `tests`, but could not find it in configured repositories. This does not mean the main JAR is absent.
 
-**Kiểm tra:** `target/artifact-demo-1.0.0-tests.jar` có được tạo không? Producer đã chạy `install` hoặc `deploy` chưa? Consumer có đúng GAV và classifier không? Có đang dùng repository local khác hoặc mirror/proxy không? Maven có thể cache lần phân giải thất bại, cần xử lý đúng nguyên nhân trước khi thử cập nhật metadata theo chính sách nhóm.
+**Check:** Was `target/artifact-demo-1.0.0-tests.jar` created? Did the producer run `install` or `deploy`? Does the consumer have the exact GAV and classifier? Are you using a different local repository or mirror/proxy? Maven may cache failed resolutions, so fix the root cause before attempting metadata refreshes per team policy.
 
-### Lỗi B — Đổi `<type>test-jar</type>` thành `<type>jar</type>` rồi lớp test biến mất
+### Error B — Changing `<type>test-jar</type>` to `<type>jar</type>` Makes Test Classes Disappear
 
-**Nguyên nhân:** `type=jar` mặc định không suy ra classifier `tests`; Maven chuyển sang JAR chính.
+**Cause:** Default `type=jar` does not imply classifier `tests`; Maven switches to the main JAR.
 
-**Khắc phục:** khai báo `<classifier>tests</classifier>` hoặc dùng `<type>test-jar</type>`. Chọn một cách nhất quán với artifact mà producer đã publish.
+**Fix:** Declare `<classifier>tests</classifier>` or use `<type>test-jar</type>`. Choose one approach consistently with what the producer published.
 
-### Lỗi C — Viết `<type>tests</type>` để tìm `-tests.jar`
+### Error C — Writing `<type>tests</type>` to Find `-tests.jar`
 
-**Nguyên nhân:** `tests` là **classifier**, không phải type handler chuẩn. Khi type không được nhận diện, Maven có thể xem nó là phần mở rộng file `.tests`.
+**Cause:** `tests` is a **classifier**, not a standard type handler. When a type is unrecognized, Maven may treat it as the file extension `.tests`.
 
-**Khắc phục:** sử dụng `<classifier>tests</classifier>` (type mặc định `jar`) hoặc `<type>test-jar</type>`.
+**Fix:** Use `<classifier>tests</classifier>` (with default type `jar`) or `<type>test-jar</type>`.
 
-### Lỗi D — Khai báo `<classifier>jar</classifier>` để lấy JAR chính
+### Error D — Declaring `<classifier>jar</classifier>` to Fetch the Main JAR
 
-**Nguyên nhân:** `jar` là extension và là type, **không phải** classifier của JAR chính. Maven sẽ tìm biến thể `-jar.jar` nếu classifier được đặt thành `jar`.
+**Cause:** `jar` is an extension and a type, **not** the classifier of the main JAR. Maven will look for a `-jar.jar` variant if classifier is set to `jar`.
 
-**Khắc phục:** bỏ `<classifier>` và dùng `<type>jar</type>` hoặc bỏ `<type>` để lấy JAR chính.
+**Fix:** Remove `<classifier>` and use `<type>jar</type>` or omit `<type>` to retrieve the main JAR.
 
-### Lỗi E — BOM báo không tìm thấy `.jar`
+### Error E — BOM Reports `.jar` Not Found
 
-**Nguyên nhân:** khai báo BOM như dependency JAR thông thường hoặc quên `<type>pom</type>` trong `dependencyManagement`.
+**Cause:** Declaring the BOM as a normal JAR dependency or forgetting `<type>pom</type>` inside `dependencyManagement`.
 
-**Khắc phục:** dùng `<type>pom</type>` và `<scope>import</scope>` trong `dependencyManagement`; bảo đảm BOM POM được xuất bản và có đúng tọa độ.
+**Fix:** Use `<type>pom</type>` and `<scope>import</scope>` inside `dependencyManagement`; ensure the BOM POM is published with the exact coordinates.
 
-### Lỗi F — Thấy `artifactId-version.zip` nhưng đặt `<type>jar</type>`
+### Error F — Seeing `artifactId-version.zip` Yet Setting `<type>jar</type>`
 
-**Nguyên nhân:** Maven tìm `.jar` vì type mặc định không biết ZIP.
+**Cause:** Maven looks for `.jar` because the default type knows nothing about ZIP.
 
-**Khắc phục:** dùng `<type>zip</type>` nếu repository lưu artifact với extension đó và không có handler tùy biến ghi đè. Nếu ZIP có classifier, khai báo classifier khớp. Dependency ZIP không tự động được đưa vào Java classpath như JAR; cần plugin/goal phù hợp để giải nén hoặc xử lý.
+**Fix:** Use `<type>zip</type>` if the repository stores the artifact with that extension and no custom handler overrides it. If the ZIP has a classifier, declare the matching classifier. ZIP dependencies are not automatically placed on the Java classpath like JARs; an appropriate plugin/goal is needed to unpack or process them.
 
-### Lỗi G — Consumer dùng `-tests.jar` nhưng thiếu JUnit/test library
+### Error G — Consumer Uses `-tests.jar` but Lacks JUnit/Test Libraries
 
-**Nguyên nhân:** test JAR có các class test, nhưng dependency `scope=test` từ producer không tự đi theo như dependency transitive cho consumer.
+**Cause:** The test JAR contains test classes, but `scope=test` dependencies from the producer do not transitively propagate to the consumer.
 
-**Khắc phục:** consumer khai báo những test dependencies cần thiết, hoặc chuyển fixture được chia sẻ sang module test-support riêng với dependencies rõ ràng.
+**Fix:** The consumer must declare the needed test dependencies, or move shared fixtures into a separate test-support module with explicit dependencies.
 
-### Lỗi H — `finalName` đã đổi nhưng dependency vẫn tìm tên cũ
+### Error H — `finalName` Changed, Yet Dependencies Still Seek the Old Name
 
-**Nguyên nhân:** `finalName` chủ yếu đổi tên file đầu ra trong `target/`; repository artifact được xác định theo tọa độ GAV/classifier/extension.
+**Cause:** `finalName` primarily changes the output filename inside `target/`; repository artifacts are identified by GAV/classifier/extension coordinates.
 
-**Khắc phục:** đối chiếu vị trí dưới `~/.m2/repository` hoặc remote; dùng tọa độ dự án chứ không dùng tên tệp local.
+**Fix:** Check the location under `~/.m2/repository` or remote; use project coordinates rather than local filenames.
 
-### Lỗi I — Khai báo `packaging` bằng tên custom nhưng Maven không biết lifecycle
+### Error I — Declaring a Custom `packaging` Name Without Maven Knowing the Lifecycle
 
-**Nguyên nhân:** `packaging` cần lifecycle mapping phù hợp. Đặt một chuỗi mới vào `<packaging>` không tự tạo plugin đóng gói và artifact handler tương ứng.
+**Cause:** `packaging` requires an appropriate lifecycle mapping. Putting a new string in `<packaging>` does not automatically create packaging plugins and artifact handlers.
 
-**Khắc phục:** dùng packaging được Maven/plugin hỗ trợ, hoặc cấu hình build extension và plugin theo tài liệu của công cụ tạo kiểu packaging đó. Không coi quy tắc fallback `type=extension` là bằng chứng packaging custom đã hoạt động.
+**Fix:** Use a packaging supported by Maven/plugins, or configure build extensions and plugins according to the documentation of the tool providing that packaging type. Do not treat the `type=extension` fallback rule as proof that custom packaging works.
 
-## 13. Bài tập thực hành và câu hỏi tự kiểm tra
+## 13. Practice Exercises and Self-Check Questions
 
-**Bài 1 — suy ra file được tải.** Giả sử GAV `dev.example:artifact-demo:1.0.0`. Điền tên file cho từng dependency:
+**Exercise 1 — deduce the downloaded file.** Assume GAV `dev.example:artifact-demo:1.0.0`. Fill in the expected filename for each dependency:
 
-| Khai báo trong dependency | File dự kiến |
+| Dependency Declaration | Expected File |
 | --- | --- |
-| Không có `type`, `classifier` | `artifact-demo-1.0.0.jar` |
+| No `type`, no `classifier` | `artifact-demo-1.0.0.jar` |
 | `<classifier>tests</classifier>` | `artifact-demo-1.0.0-tests.jar` |
 | `<type>test-jar</type>` | `artifact-demo-1.0.0-tests.jar` |
 | `<type>java-source</type>` | `artifact-demo-1.0.0-sources.jar` |
 | `<type>pom</type>` | `artifact-demo-1.0.0.pom` |
 | `<type>zip</type><classifier>dist</classifier>` | `artifact-demo-1.0.0-dist.zip` |
 
-**Bài 2 — dự án producer.** Tạo đúng ba tệp `pom.xml`, `Greeting.java` và `SampleFixture.java` ở mục 6. Chạy `mvn clean install` rồi so sánh đầu ra của `jar tf` trên JAR chính và JAR `tests`. Kiểm tra local repository. Trả lời: hai archive có chung GAV nhưng khác thành phần tọa độ nào?
+**Exercise 2 — producer project.** Create the exact three files `pom.xml`, `Greeting.java`, and `SampleFixture.java` from section 6. Run `mvn clean install`, then compare `jar tf` outputs on the main JAR and `tests` JAR. Inspect the local repository. Answer: the two archives share the same GAV, but which coordinate component differs?
 
-**Bài 3 — dự án consumer.** Thêm `consumer/pom.xml` và `FixtureUse.java`. Chạy `mvn test-compile`. Sau đó thử bỏ `type=test-jar` để chỉ dùng JAR chính. Giải thích vì sao file `FixtureUse.java` không còn biên dịch được.
+**Exercise 3 — consumer project.** Add `consumer/pom.xml` and `FixtureUse.java`. Run `mvn test-compile`. Next, try removing `type=test-jar` to use only the main JAR. Explain why `FixtureUse.java` no longer compiles.
 
-**Bài 4 — BOM.** Viết đúng hai phần tử `type` và `scope` để nhập BOM qua `dependencyManagement`. Trả lời vì sao BOM không nên được đưa như một JAR vào classpath Java.
+**Exercise 4 — BOM.** Write the exact two elements `type` and `scope` to import a BOM via `dependencyManagement`. Answer why a BOM should not be added like a JAR onto the Java classpath.
 
-**Bài 5 — phát hiện lỗi tọa độ.** Một dependency có `<type>test-jar</type>` nhưng trên repository chỉ thấy `lib-2.0.jar`. Có thể kết luận lỗi mạng ngay chưa? **Chưa**: trước hết cần xác định producer có xuất bản `lib-2.0-tests.jar` hay không. Nếu chưa, lỗi ở artifact/variant yêu cầu chứ không phải tự động do mạng.
+**Exercise 5 — diagnosing coordinate errors.** A dependency has `<type>test-jar</type>`, yet the repository only shows `lib-2.0.jar`. Can you immediately conclude a network error? **Not yet**: first determine whether the producer published `lib-2.0-tests.jar`. If not, the error lies in the requested artifact/variant rather than automatically being a network issue.
 
-**Câu hỏi nền tảng:**
+**Foundational Questions:**
 
-- `packaging=jar` trong producer có cấm xuất bản source JAR/test JAR không? **Không.** Plugin có thể tạo artifact đính kèm.
-- `scope=test` có tự tìm `-tests.jar` không? **Không.** Nó điều khiển classpath; `type/classifier` mới chọn biến thể.
-- `type=test-jar` có nghĩa file `.test-jar` không? **Không.** Handler chọn `-tests.jar`.
-- Có cần tự thêm `<extension>jar</extension>` vào `<dependency>` không? **Không.** POM dependency Maven dùng `type`; extension được suy ra.
-- Có thể dùng `<classifier>sources</classifier>` để tải `-sources.jar` không? **Có**, nhưng đây thường không phải dependency bytecode cần cho trình biên dịch của ứng dụng.
+- Does `packaging=jar` in a producer forbid publishing a source JAR/test JAR? **No.** Plugins can produce attached artifacts.
+- Does `scope=test` automatically look up `-tests.jar`? **No.** It controls classpath; `type/classifier` selects the variant.
+- Does `type=test-jar` mean a `.test-jar` file? **No.** The handler selects `-tests.jar`.
+- Do you need to manually add `<extension>jar</extension>` into `<dependency>`? **No.** Maven dependency POMs use `type`; extension is inferred.
+- Can `<classifier>sources</classifier>` be used to download `-sources.jar`? **Yes**, though this is generally not a bytecode dependency needed by the application compiler.
 
-## 14. Checklist khi khai báo hoặc xuất bản biến thể artifact
+## 14. Checklist When Declaring or Publishing Artifact Variants
 
-- [ ] Đã xác định **GAV** của artifact cần dùng.
-- [ ] Đã hiểu bên sản xuất dùng `packaging` gì và có xuất bản attached artifact hay không.
-- [ ] `type` trong dependency phù hợp với extension thực tế hoặc artifact handler.
-- [ ] `classifier` được khai báo đúng hoặc được handler suy ra.
-- [ ] Phân biệt rõ `scope` với lựa chọn classifier/extension.
-- [ ] `package` đã tạo đúng archive; `install` hoặc `deploy` đã lưu cả biến thể cần tiêu thụ.
-- [ ] Consumer lấy artifact từ repository đã cấu hình, không dựa vào tệp còn sót trong `target/` của producer.
-- [ ] Các dependency dùng cho test JAR đã được khai báo đầy đủ ở consumer.
-- [ ] Nếu dùng BOM, đã đặt `type=pom` và `scope=import` dưới `dependencyManagement`.
-- [ ] Khi lỗi phân giải dependency, đã kiểm tra **toàn bộ GAV + type + classifier + extension** trước khi đổi phiên bản hoặc xóa cache.
+- [ ] Identified the **GAV** of the needed artifact.
+- [ ] Understood what `packaging` the producer uses and whether it publishes attached artifacts.
+- [ ] `type` in the dependency matches the actual extension or artifact handler.
+- [ ] `classifier` is explicitly declared or inferred by the handler.
+- [ ] Clearly distinguished `scope` from classifier/extension selection.
+- [ ] `package` produced the expected archives; `install` or `deploy` stored every needed variant.
+- [ ] Consumer resolves artifacts from configured repositories, not relying on leftover files in the producer's `target/`.
+- [ ] Dependencies used by test JARs are completely declared in the consumer.
+- [ ] If using a BOM, placed `type=pom` and `scope=import` under `dependencyManagement`.
+- [ ] On dependency resolution failures, checked **all of GAV + type + classifier + extension** before changing versions or clearing caches.
 
-## 15. Tài liệu chính thức
+## 15. Official Documentation
 
-1. [Apache Maven — Artifacts and coordinates](https://maven.apache.org/repositories/artifacts.html): cơ chế suy ra extension/classifier từ `type` và artifact handler.
-2. [Maven Core — Default Artifact Handlers](https://maven.apache.org/ref/3-LATEST/maven-core/artifact-handlers.html): bảng các loại artifact mặc định theo nhánh Maven.
-3. [Apache Maven — Dependencies](https://maven.apache.org/repositories/dependencies): dependency type, classifier, scope và cách resolver chọn artifact.
-4. [Apache Maven — POM Reference](https://maven.apache.org/pom.html): ý nghĩa `packaging`, `type`, `classifier` và `dependencyManagement`.
-5. [Apache Maven — Guide to Using Attached Tests](https://maven.apache.org/guides/mini/guide-attached-tests.html): tạo và tiêu thụ test JAR.
-6. [Apache Maven JAR Plugin — Create a Test JAR](https://maven.apache.org/plugins/maven-jar-plugin/examples/create-test-jar.html): ví dụ plugin `test-jar` và giới hạn dependency test truyền tiếp.
-7. [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): phân biệt `compile`, `package`, `install`, `deploy`.
+1. [Apache Maven — Artifacts and coordinates](https://maven.apache.org/repositories/artifacts.html): mechanism for inferring extension/classifier from `type` and artifact handlers.
+2. [Maven Core — Default Artifact Handlers](https://maven.apache.org/ref/3-LATEST/maven-core/artifact-handlers.html): table of default artifact types by Maven branch.
+3. [Apache Maven — Dependencies](https://maven.apache.org/repositories/dependencies): dependency type, classifier, scope, and how the resolver selects artifacts.
+4. [Apache Maven — POM Reference](https://maven.apache.org/pom.html): meanings of `packaging`, `type`, `classifier`, and `dependencyManagement`.
+5. [Apache Maven — Guide to Using Attached Tests](https://maven.apache.org/guides/mini/guide-attached-tests.html): creating and consuming test JARs.
+6. [Apache Maven JAR Plugin — Create a Test JAR](https://maven.apache.org/plugins/maven-jar-plugin/examples/create-test-jar.html): `test-jar` plugin example and limitations on propagating test dependencies.
+7. [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): distinguishing `compile`, `package`, `install`, and `deploy`.

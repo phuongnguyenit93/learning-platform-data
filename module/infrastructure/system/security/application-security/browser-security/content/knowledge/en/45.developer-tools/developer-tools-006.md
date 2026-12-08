@@ -1,112 +1,112 @@
-# Browser storage inspection: kiểm tra dữ liệu lưu trong trình duyệt
+# Browser Storage Inspection: Inspecting Data Stored in the Browser
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Mở đúng công cụ Application hoặc Storage trong DevTools để kiểm tra dữ liệu của website.
-2. Phân biệt cookie, localStorage, sessionStorage, IndexedDB, Cache Storage và HTTP cache.
-3. Giải thích phạm vi origin, top-level site và storage partitioning của browser.
-4. Đọc các thuộc tính cookie như Domain, Path, Secure, HttpOnly, SameSite, Expires và Partitioned.
-5. Kiểm tra dữ liệu Web Storage, IndexedDB và Cache Storage mà không vô tình làm lộ credential.
-6. Kiểm tra service worker, cache offline và dữ liệu theo từng frame.
-7. Hiểu quota, eviction, persistent storage và vòng đời dữ liệu.
-8. Dùng Console và Network để đối chiếu dữ liệu lưu với request/response.
-9. Đánh giá rủi ro XSS, CSRF, token persistence và dữ liệu nhạy cảm còn sót lại.
-10. Xóa storage có chọn lọc, kiểm thử logout và ghi nhận kết quả an toàn.
+1. Open the appropriate Application or Storage tool in DevTools to inspect a website's data.
+2. Distinguish cookies, `localStorage`, `sessionStorage`, `IndexedDB`, Cache Storage, and the HTTP cache.
+3. Explain origin scope, top-level site, and browser storage partitioning.
+4. Read cookie attributes such as `Domain`, `Path`, `Secure`, `HttpOnly`, `SameSite`, `Expires`, and `Partitioned`.
+5. Inspect Web Storage, IndexedDB, and Cache Storage data without accidentally exposing credentials.
+6. Inspect service workers, offline caches, and per-frame data.
+7. Understand quota, eviction, persistent storage, and data lifecycle.
+8. Use Console and Network to cross-check stored data against requests/responses.
+9. Assess risks of XSS, CSRF, token persistence, and residual sensitive data.
+10. Clear storage selectively, test logout, and record findings safely.
 
-> **Bối cảnh:** Module Browser Security phân tích ranh giới bảo mật giữa trình duyệt, origin, cookie và ứng dụng web để hiểu Same-Origin Policy, CORS và các cơ chế cách ly; đồng thời thực hành phòng vệ XSS, CSRF, clickjacking bằng CSP, Trusted Types và security headers. Browser storage inspection giúp xác minh dữ liệu thực sự được lưu ở đâu, có phạm vi truy cập nào, tồn tại bao lâu và có thể bị lộ qua script hoặc request hay không.
+> **Context:** The Browser Security module analyzes security boundaries between the browser, origin, cookies, and web applications to understand Same-Origin Policy, CORS, and isolation mechanisms; while practicing defenses against XSS, CSRF, and clickjacking using CSP, Trusted Types, and security headers. Browser storage inspection helps verify where data is actually stored, what access scope it has, how long it persists, and whether it can be exposed via scripts or requests.
 
-## 1. Vì sao cần kiểm tra browser storage?
+## 1. Why Inspect Browser Storage?
 
-Ứng dụng web thường lưu trạng thái để giữ phiên đăng nhập, tùy chọn giao diện, dữ liệu offline, kết quả API hoặc nội dung người dùng vừa thao tác. Dữ liệu có thể nằm ở nhiều nơi và có vòng đời khác nhau.
+Web applications commonly store state to maintain login sessions, UI preferences, offline data, API results, or user-entered content. Data can reside in multiple places with different lifecycles.
 
-Ví dụ một ứng dụng có thể sử dụng:
+For example, an application might use:
 
-- Cookie để gửi session identifier trong request.
-- localStorage để lưu tùy chọn giao diện.
-- sessionStorage để lưu trạng thái của một tab.
-- IndexedDB để lưu dữ liệu offline hoặc bản nháp lớn.
-- Cache Storage để giữ response do service worker quản lý.
-- HTTP cache để tái sử dụng tài nguyên theo cache header.
-- Origin Private File System (OPFS) để lưu file riêng cho origin.
+- Cookies to send session identifiers in requests.
+- `localStorage` to store UI preferences.
+- `sessionStorage` to store state for a single tab.
+- `IndexedDB` to store offline data or large drafts.
+- Cache Storage to hold responses managed by a service worker.
+- The HTTP cache to reuse resources according to cache headers.
+- Origin Private File System (OPFS) to store origin-private files.
 
-Nếu chỉ nhìn cookie, người kiểm thử có thể bỏ sót token trong localStorage, dữ liệu cá nhân trong IndexedDB hoặc response nhạy cảm trong Cache Storage.
+If you look only at cookies, a tester may miss tokens in `localStorage`, personal data in `IndexedDB`, or sensitive responses in Cache Storage.
 
-### Các câu hỏi cần trả lời khi inspection
+### Questions to Answer During Inspection
 
-1. Dữ liệu được lưu trong loại storage nào?
-2. Storage thuộc origin, tab hay top-level site nào?
-3. Script nào có thể đọc dữ liệu?
-4. Dữ liệu có được gửi tự động trong request không?
-5. Dữ liệu tồn tại sau reload, đóng tab, logout hay đóng browser không?
-6. Dữ liệu có bị phân vùng trong third-party context không?
-7. Khi xóa dữ liệu, service worker và cache có còn giữ bản sao không?
-8. Có credential hoặc PII nào đang được lưu lâu hơn mục đích cần thiết không?
+1. Which storage type holds the data?
+2. Which origin, tab, or top-level site does the storage belong to?
+3. Which scripts can read the data?
+4. Is the data sent automatically in requests?
+5. Does the data persist across reloads, tab closure, logout, or browser restarts?
+6. Is the data partitioned in third-party contexts?
+7. When clearing data, do service workers and caches still retain copies?
+8. Are any credentials or PII stored longer than necessary?
 
-## 2. Mở Application hoặc Storage trong DevTools
+## 2. Opening Application or Storage in DevTools
 
-Trong Chrome và các browser Chromium, khu vực kiểm tra storage thường nằm trong tab **Application** của DevTools. Một số browser hoặc phiên bản có thể dùng tên **Storage** hoặc bố trí khác.
+In Chrome and Chromium-based browsers, the storage inspection area is typically under the **Application** tab in DevTools. Some browsers or versions may name it **Storage** or arrange it differently.
 
-### Mở DevTools
+### Opening DevTools
 
-1. Mở website cần kiểm tra trong môi trường được phép.
-2. Mở DevTools bằng menu browser hoặc phím tắt tương ứng.
-3. Chọn tab Application.
-4. Nếu tab không hiển thị, mở menu tab overflow hoặc More tools rồi chọn Application.
-5. Trong sidebar, mở từng nhóm Storage, Cookies, IndexedDB, Cache Storage và Service Workers.
+1. Open the website to inspect in an authorized environment.
+2. Open DevTools via the browser menu or corresponding shortcut.
+3. Select the Application tab.
+4. If the tab is not visible, open the tab overflow menu or More tools and select Application.
+5. In the sidebar, expand Storage, Cookies, IndexedDB, Cache Storage, and Service Workers.
 
-### Chọn đúng frame và origin
+### Selecting the Right Frame and Origin
 
-Một trang có thể chứa iframe từ nhiều origin. Storage của top-level document và storage của iframe có thể khác nhau.
+A page may embed iframes from multiple origins. Storage for the top-level document and storage for an iframe can differ.
 
-Trước khi đọc dữ liệu:
+Before reading data:
 
-- Xác định URL và origin của trang đang kiểm tra.
-- Xác định frame nào đang sở hữu dữ liệu.
-- Kiểm tra top-level site nếu frame là third-party.
-- Không giả định mọi mục trong sidebar đều thuộc cùng một origin.
-- Đối chiếu origin hiển thị trong DevTools với URL thực tế.
+- Identify the URL and origin of the page being inspected.
+- Identify which frame owns the data.
+- Check the top-level site if the frame is third-party.
+- Do not assume all entries in the sidebar belong to the same origin.
+- Cross-check the origin shown in DevTools against the actual URL.
 
-### Giao diện thay đổi theo browser
+### UI Varies Across Browsers
 
-Tên menu, vị trí nút Clear site data, cách hiển thị cookie partition và IndexedDB có thể khác giữa Chrome, Edge, Firefox và Safari. Hãy dùng khái niệm storage và phạm vi bảo mật làm chuẩn, sau đó đối chiếu UI của browser mục tiêu.
+Menu names, Clear site data button placement, and how cookie partitions and IndexedDB are displayed may vary across Chrome, Edge, Firefox, and Safari. Use storage concepts and security boundaries as your baseline, then map them to the target browser's UI.
 
-## 3. Origin, site và storage key
+## 3. Origin, Site, and Storage Key
 
-Muốn đọc đúng storage, cần phân biệt origin với site.
+To read storage accurately, you must distinguish origin from site.
 
 ### Origin
 
-Origin được xác định bởi scheme, host và port:
+An origin is defined by scheme, host, and port:
 
     https://app.example.test:443
 
-Các URL dưới đây có origin khác nhau:
+The URLs below have different origins:
 
     https://app.example.test
     http://app.example.test
     https://api.example.test
     https://app.example.test:8443
 
-localStorage và IndexedDB thông thường được phân vùng theo origin. Một origin khác không thể tự đọc storage của origin hiện tại qua JavaScript thông thường.
+`localStorage` and `IndexedDB` are normally scoped by origin. Another origin cannot directly read the current origin's storage through ordinary JavaScript.
 
 ### Site
 
-Khái niệm site thường dựa trên scheme và registrable domain theo quy tắc browser/public suffix. Site không đồng nghĩa với origin.
+The concept of site is typically based on scheme and registrable domain according to browser/public suffix rules. Site is not synonymous with origin.
 
-Ví dụ:
+For example:
 
     https://app.example.test
     https://api.example.test
 
-Hai origin khác nhau nhưng thường cùng site. SameSite cookie và một số cơ chế chống tracking dùng khái niệm site, trong khi localStorage dùng origin.
+These are two different origins, yet usually the same site. `SameSite` cookies and several anti-tracking mechanisms use the site concept, whereas `localStorage` uses origin.
 
-### Storage key và partitioning
+### Storage Key and Partitioning
 
-Browser hiện đại có thể phân vùng storage theo storage key, không chỉ origin đơn giản. Trong third-party context, top-level site có thể là một phần của key để ngăn cùng một bên thứ ba chia sẻ state xuyên nhiều website.
+Modern browsers can partition storage by storage key, not just a simple origin. In third-party contexts, the top-level site may be part of the key to prevent the same third party from sharing state across multiple websites.
 
-Ví dụ một iframe:
+Example with an iframe:
 
     Top-level site A
       └── iframe tracker.example
@@ -114,237 +114,237 @@ Ví dụ một iframe:
     Top-level site B
       └── iframe tracker.example
 
-Browser có thể cung cấp hai vùng storage tách biệt cho tracker.example trong hai top-level site khác nhau. Chi tiết phụ thuộc browser, API và chính sách privacy.
+The browser can provide two isolated storage areas for `tracker.example` across the two different top-level sites. Details depend on the browser, API, and privacy policy.
 
-### Không suy ra storage access chỉ từ URL
+### Do Not Infer Storage Access Solely from URLs
 
-Hai trang có cùng origin nhưng nằm trong context partition khác nhau có thể không nhìn thấy cùng state. Ngược lại, hai subdomain khác nhau không chia sẻ localStorage chỉ vì cùng registrable domain.
+Two pages with the same origin but inside different partition contexts may not see the same state. Conversely, two different subdomains do not share `localStorage` merely because they share a registrable domain.
 
-Khi kiểm thử, ghi nhận cả origin, top-level site, frame và browser version.
+During testing, record the origin, top-level site, frame, and browser version.
 
-## 4. Cookie trong DevTools
+## 4. Cookies in DevTools
 
-Cookie là dữ liệu browser lưu và có thể gửi kèm request theo Domain, Path, Secure, SameSite, thời hạn và các quy tắc khác.
+Cookies are data stored by the browser and optionally sent with requests according to `Domain`, `Path`, `Secure`, `SameSite`, expiration, and other rules.
 
-Trong Chrome DevTools:
+In Chrome DevTools:
 
-1. Mở Application.
-2. Mở Storage → Cookies.
-3. Chọn đúng origin/host trong danh sách.
-4. Xem từng cookie và thuộc tính.
-5. Đối chiếu với request trong Network.
+1. Open Application.
+2. Expand Storage → Cookies.
+3. Select the relevant origin/host from the list.
+4. Inspect each cookie and its attributes.
+5. Cross-check against requests in Network.
 
-Không sao chép cookie value vào báo cáo, ticket hoặc chat. Session cookie thường là credential có thể bị sử dụng nếu bị lộ.
+Do not copy cookie values into reports, tickets, or chats. Session cookies are often credentials that can be abused if exposed.
 
-### Các thuộc tính cần kiểm tra
+### Attributes to Inspect
 
-| Thuộc tính | Ý nghĩa | Câu hỏi kiểm tra |
+| Attribute | Meaning | Questions to Check |
 | --- | --- | --- |
-| Name | Tên cookie | Tên có tiết lộ dữ liệu nhạy cảm không? |
-| Value | Giá trị cookie | Có phải session/token hoặc PII không? |
-| Domain | Host hoặc domain áp dụng | Có cần chia sẻ cho subdomain không? |
-| Path | Path request được gửi kèm | Phạm vi có rộng hơn nhu cầu không? |
-| Expires / Max-Age | Thời điểm hết hạn hoặc tuổi thọ | Cookie tồn tại lâu hơn mục đích không? |
-| Secure | Chỉ gửi qua kết nối an toàn theo quy tắc cookie | Cookie xác thực đã bật Secure chưa? |
-| HttpOnly | Không cho JavaScript đọc qua document.cookie | Session cookie đã bật HttpOnly chưa? |
-| SameSite | Hạn chế gửi cookie trong ngữ cảnh cross-site | Lax, Strict hay None có phù hợp không? |
-| Partitioned | Cookie được phân vùng theo top-level site trong mô hình hỗ trợ | Có cần cookie partitioned không? |
+| Name | Cookie name | Does the name disclose sensitive data? |
+| Value | Cookie value | Is it a session/token or PII? |
+| Domain | Applicable host or domain | Does it need to be shared across subdomains? |
+| Path | Request path attached to | Is the scope broader than needed? |
+| Expires / Max-Age | Expiration timestamp or lifetime | Does the cookie persist longer than intended? |
+| Secure | Sent only over secure connections per cookie rules | Is `Secure` enabled for auth cookies? |
+| HttpOnly | Disallows JavaScript reading via `document.cookie` | Is `HttpOnly` enabled for session cookies? |
+| SameSite | Restricts cookie sending in cross-site contexts | Is `Lax`, `Strict`, or `None` appropriate? |
+| Partitioned | Cookie partitioned by top-level site in supported models | Is a partitioned cookie needed? |
 
-### Host-only và Domain cookie
+### Host-Only vs. Domain Cookies
 
-Nếu cookie không có Domain attribute, nó thường là host-only và chỉ gửi tới host đã tạo cookie.
+If a cookie omits the `Domain` attribute, it is usually host-only and sent only to the host that set it.
 
-Nếu cookie đặt:
+If a cookie sets:
 
     Domain=example.test
 
-nó có thể được gửi tới domain đó và các subdomain phù hợp. Chỉ mở rộng Domain khi ứng dụng thực sự cần chia sẻ session giữa các subdomain.
+it may be sent to that domain and matching subdomains. Only broaden `Domain` when the application genuinely needs to share sessions across subdomains.
 
-### Path không phải ranh giới bảo mật mạnh
+### Path Is Not a Strong Security Boundary
 
-Path quyết định request path nào nhận cookie, nhưng không nên coi Path là cơ chế cô lập dữ liệu giữa các ứng dụng cùng host. Các ứng dụng cùng host có thể có những tương tác khác và server phải kiểm tra session/authorization riêng.
+`Path` determines which request paths receive the cookie, but should not be relied upon to isolate data between applications on the same host. Applications on the same host can interact in other ways, and the server must enforce separate session/authorization checks.
 
 ### Secure
 
-Secure giới hạn việc gửi cookie qua kết nối không an toàn theo quy tắc cookie. Nó không mã hóa cookie trong browser profile và không ngăn script cùng origin đọc cookie nếu cookie không có HttpOnly.
+`Secure` restricts sending the cookie over insecure connections per cookie rules. It does not encrypt the cookie inside the browser profile and does not stop same-origin scripts from reading the cookie if `HttpOnly` is missing.
 
 ### HttpOnly
 
-HttpOnly ngăn JavaScript page đọc cookie qua document.cookie. Cookie vẫn được browser gửi tự động theo quy tắc cookie và vẫn có thể được xem trong DevTools bởi người có quyền kiểm soát browser profile.
+`HttpOnly` prevents page JavaScript from reading the cookie via `document.cookie`. The cookie is still sent automatically by the browser per cookie rules and can still be viewed in DevTools by anyone controlling the browser profile.
 
-HttpOnly giảm nguy cơ đánh cắp cookie bằng XSS, nhưng XSS vẫn có thể gửi request thay người dùng trong phiên hiện tại.
+`HttpOnly` reduces the risk of cookie theft via XSS, though XSS can still send requests on the user's behalf within the active session.
 
 ### SameSite
 
-- Strict: hạn chế gửi cookie trong các ngữ cảnh cross-site.
-- Lax: cho phép một số navigation top-level an toàn theo quy tắc browser.
-- None: cho phép cookie trong ngữ cảnh cross-site khi đáp ứng điều kiện Secure.
+- `Strict`: restricts sending cookies in cross-site contexts.
+- `Lax`: permits certain safe top-level navigations per browser rules.
+- `None`: allows cookies in cross-site contexts when `Secure` requirements are met.
 
-SameSite hỗ trợ giảm CSRF nhưng không thay thế CSRF token, kiểm tra Origin/Referer hoặc các biện pháp phù hợp với threat model.
+`SameSite` helps mitigate CSRF, but does not replace CSRF tokens, `Origin`/`Referer` checks, or other controls suited to the threat model.
 
-### Partitioned cookie
+### Partitioned Cookies
 
-Cookie có thuộc tính Partitioned (CHIPS) được phân vùng theo top-level site trong các browser hỗ trợ. Điều này giúp một dịch vụ bên thứ ba duy trì state riêng theo từng site nhúng.
+Cookies with the `Partitioned` attribute (CHIPS) are partitioned by top-level site in supporting browsers. This lets a third-party service maintain separate state per embedding site.
 
-Ví dụ cấu hình thường gặp:
+Common example configuration:
 
     Set-Cookie: __Host-widget-session=opaque; Path=/; Secure; SameSite=None; Partitioned
 
-Partitioned cookie vẫn là cookie và cần kiểm tra Secure, phạm vi host, thời hạn và mục đích. Với cookie dùng trong third-party context, SameSite=None thường được khai báo cùng Secure; kiểm tra yêu cầu cụ thể của browser mục tiêu. Không giả định mọi browser hỗ trợ giống nhau.
+Partitioned cookies are still cookies and still require checking `Secure`, host scope, lifetime, and purpose. For cookies used in third-party contexts, `SameSite=None` is typically declared alongside `Secure`; check specific requirements of target browsers. Do not assume all browsers behave identically.
 
-### Prefix cookie
+### Cookie Prefixes
 
-Một số prefix đặt thêm yêu cầu cho cookie:
+Certain prefixes impose additional requirements on cookies:
 
-- __Host- yêu cầu Secure, Path=/ và không có Domain.
-- __Secure- yêu cầu cookie có thuộc tính Secure.
+- `__Host-` requires `Secure`, `Path=/`, and no `Domain` attribute.
+- `__Secure-` requires the cookie to have the `Secure` attribute.
 
-Ví dụ:
+Example:
 
     Set-Cookie: __Host-session=opaque; Path=/; Secure; HttpOnly; SameSite=Lax
 
-Đây là cấu hình minh họa cho session cookie. Cần điều chỉnh SameSite và luồng đăng nhập theo kiến trúc thật.
+This is an illustrative session cookie configuration. Adjust `SameSite` and login flows to match actual architecture.
 
-## 5. document.cookie và giới hạn inspection
+## 5. `document.cookie` and Inspection Limits
 
-JavaScript có thể đọc các cookie không có HttpOnly và phù hợp với document hiện tại:
+JavaScript can read cookies that lack `HttpOnly` and match the current document:
 
     console.log(document.cookie);
 
-Lệnh này có thể làm lộ credential trong Console history hoặc ảnh chụp. Không chạy trên tài khoản production nếu không có lý do và quy trình bảo vệ dữ liệu.
+This command can leak credentials into Console history or screenshots. Do not run it on production accounts without justification and data-protection procedures.
 
-### Vì sao document.cookie không hiển thị mọi cookie?
+### Why Doesn't `document.cookie` Show All Cookies?
 
-- Cookie HttpOnly không được JavaScript đọc.
-- Cookie không thuộc host/path hiện tại không xuất hiện.
-- Cookie hết hạn hoặc bị browser chặn không được trả về.
-- Cookie partitioned và third-party policy có thể ảnh hưởng khả năng truy cập.
+- `HttpOnly` cookies cannot be read by JavaScript.
+- Cookies not matching the current host/path do not appear.
+- Expired cookies or cookies blocked by the browser are not returned.
+- Partitioned cookies and third-party policies can affect visibility.
 
-DevTools có thể hiển thị cookie HttpOnly mà JavaScript không đọc được. Điều đó không có nghĩa page script cũng có quyền đọc cookie này.
+DevTools can display `HttpOnly` cookies that JavaScript cannot read. That does not mean page scripts have permission to read those cookies.
 
-### Cookie không phải localStorage
+### Cookies Are Not `localStorage`
 
-Cookie có thể được gửi tự động trong request theo quy tắc domain/path/SameSite. localStorage thì không tự động được gắn vào HTTP request; JavaScript phải đọc rồi chủ động gửi.
+Cookies can be sent automatically in requests per domain/path/`SameSite` rules. `localStorage` is never automatically attached to HTTP requests; JavaScript must read it and explicitly send it.
 
-Sự khác nhau này ảnh hưởng trực tiếp tới CSRF và XSS:
+This difference directly affects CSRF and XSS:
 
-- Cookie session tự động gửi tạo rủi ro CSRF nếu endpoint không có biện pháp bảo vệ.
-- Token trong localStorage giảm một số cơ chế gửi tự động nhưng dễ bị script cùng origin đọc khi có XSS.
+- Automatically sent session cookies create CSRF risk if endpoints lack defenses.
+- Tokens in `localStorage` avoid some automatic-sending mechanisms, but are easily read by same-origin scripts during XSS.
 
-## 6. localStorage inspection
+## 6. `localStorage` Inspection
 
-localStorage lưu cặp key/value dạng chuỗi và thường tồn tại qua reload, đóng tab và mở lại browser profile, cho tới khi bị xóa hoặc browser dọn dữ liệu.
+`localStorage` stores string key/value pairs and typically persists across reloads, tab closure, and browser profile restarts until cleared or evicted by the browser.
 
-Trong DevTools:
+In DevTools:
 
-1. Mở Application → Storage → Local Storage.
-2. Chọn origin.
-3. Quan sát danh sách key/value, dung lượng và thao tác sửa/xóa.
-4. Xác định dữ liệu nào thuộc ứng dụng, SDK hoặc thư viện bên thứ ba.
+1. Open Application → Storage → Local Storage.
+2. Select the origin.
+3. Inspect the key/value list, size, and edit/delete actions.
+4. Identify which data belongs to the application, SDKs, or third-party libraries.
 
-### Đặc điểm
+### Characteristics
 
-- Phạm vi thông thường theo origin.
-- Dữ liệu lưu dưới dạng string.
-- API đồng bộ, thao tác lớn có thể chặn main thread.
-- Không có thuộc tính HttpOnly, Secure hoặc SameSite như cookie.
-- JavaScript chạy cùng origin có thể đọc/ghi.
-- Không tự gửi theo request.
+- Normally scoped by origin.
+- Data stored as strings.
+- Synchronous API; large operations can block the main thread.
+- Has no `HttpOnly`, `Secure`, or `SameSite` attributes like cookies.
+- Same-origin JavaScript can read and write it.
+- Not automatically sent with requests.
 
-### Kiểm tra bằng Console
+### Inspecting via Console
 
-Trong môi trường test:
+In a test environment:
 
     localStorage.setItem("demo-theme", "dark");
     localStorage.getItem("demo-theme");
     localStorage.removeItem("demo-theme");
 
-Xem số lượng entry:
+Check entry count:
 
     localStorage.length;
 
-Liệt kê key cho dữ liệu test:
+List keys for test data:
 
     Array.from(
       { length: localStorage.length },
       (_, index) => localStorage.key(index)
     );
 
-Không dump toàn bộ value vào Console hoặc log. Key cũng có thể chứa email, account ID hoặc dữ liệu cá nhân; chỉ kiểm tra metadata cần thiết.
+Do not dump all values into the Console or logs. Even keys can contain emails, account IDs, or personal data; inspect only needed metadata.
 
-### Rủi ro bảo mật
+### Security Risks
 
-Không lưu password, refresh token dài hạn hoặc dữ liệu nhạy cảm không cần thiết trong localStorage. Bất kỳ JavaScript nào chạy được trong origin, kể cả script bên thứ ba hoặc XSS, có thể đọc dữ liệu này.
+Do not store passwords, long-lived refresh tokens, or unnecessary sensitive data in `localStorage`. Any JavaScript executing within the origin, including third-party scripts or XSS, can read this data.
 
-localStorage không có expiration tự động theo từng item. Ứng dụng cần tự quản lý version, thời hạn và cleanup.
+`localStorage` has no automatic per-item expiration. Applications must manage versioning, lifetimes, and cleanup themselves.
 
-### Storage event
+### Storage Events
 
-Khi một document khác cùng storage area thay đổi localStorage, các document liên quan có thể nhận sự kiện storage. Document thực hiện thay đổi không nhận event của chính thao tác đó.
+When another document sharing the same storage area modifies `localStorage`, related documents can receive a `storage` event. The document making the change does not receive the event for its own operation.
 
-Ví dụ chỉ ghi tên key trong môi trường test:
+Example logging only the key name in a test environment:
 
     window.addEventListener("storage", (event) => {
       console.log("Storage key changed:", event.key);
     });
 
-Không log oldValue/newValue trong môi trường có dữ liệu thật vì có thể chứa token hoặc PII.
+Do not log `oldValue`/`newValue` in environments with real data because they may contain tokens or PII.
 
-## 7. sessionStorage inspection
+## 7. `sessionStorage` Inspection
 
-sessionStorage cũng lưu key/value dạng chuỗi nhưng gắn với origin và top-level browsing context, thường tương ứng với tab.
+`sessionStorage` also stores string key/value pairs, but is tied to an origin and a top-level browsing context, typically corresponding to a tab.
 
-Trong DevTools:
+In DevTools:
 
-1. Mở Application → Storage → Session Storage.
-2. Chọn origin của tab.
-3. Kiểm tra key/value và vòng đời.
-4. Mở tab mới và so sánh state.
-5. Đóng tab rồi mở lại để quan sát dữ liệu session kết thúc.
+1. Open Application → Storage → Session Storage.
+2. Select the tab's origin.
+3. Inspect keys/values and lifecycle.
+4. Open a new tab and compare state.
+5. Close the tab and reopen to observe session data termination.
 
-### Đặc điểm
+### Characteristics
 
-- Phân vùng theo origin và browsing context.
-- Thường tồn tại qua reload trong cùng tab.
-- Bị xóa khi tab/window kết thúc theo vòng đời session.
-- Không tự gửi theo request.
-- JavaScript cùng origin có thể đọc/ghi.
+- Partitioned by origin and browsing context.
+- Usually persists across reloads within the same tab.
+- Cleared when the tab/window closes per session lifecycle.
+- Not automatically sent with requests.
+- Same-origin JavaScript can read and write it.
 
-### Tab mới và opener
+### New Tabs and Opener
 
-Khi một browsing context mới được tạo với opener, browser có thể khởi tạo sessionStorage bằng bản sao ban đầu của opener theo quy tắc HTML. Sau đó hai vùng storage độc lập; thay đổi ở tab này không tự đồng bộ sang tab kia.
+When a new browsing context is created with an opener, the browser may initialize `sessionStorage` with an initial copy from the opener per HTML specifications. Afterward, the two storage areas are independent; changes in one tab do not automatically sync to the other.
 
-Nếu tạo cửa sổ với noopener hoặc context không có opener, hành vi khởi tạo khác. Không giả định mọi tab mới đều bắt đầu với sessionStorage rỗng.
+If a window is opened with `noopener` or in a context without an opener, initialization behavior differs. Do not assume every new tab starts with an empty `sessionStorage`.
 
-### Dùng đúng mục đích
+### Using It Properly
 
-sessionStorage phù hợp với trạng thái tạm của một tab như wizard state hoặc draft ngắn hạn. Nó không phải nơi an toàn để lưu secret: XSS cùng origin vẫn có thể đọc, và dữ liệu có thể được giữ lâu hơn dự kiến khi tab còn mở.
+`sessionStorage` suits temporary single-tab state such as wizard state or short-lived drafts. It is not a safe place to store secrets: same-origin XSS can still read it, and data can remain longer than expected while the tab stays open.
 
-## 8. IndexedDB inspection
+## 8. `IndexedDB` Inspection
 
-IndexedDB là database bất đồng bộ trong browser, phù hợp với dữ liệu có cấu trúc và dung lượng lớn hơn Web Storage.
+`IndexedDB` is an asynchronous in-browser database suited for structured data and larger volumes than Web Storage.
 
-Trong DevTools:
+In DevTools:
 
-1. Mở Application → Storage → IndexedDB.
-2. Mở database theo origin.
-3. Xem object store và index.
-4. Chọn object store để duyệt record.
-5. Kiểm tra key path, record count và cấu trúc dữ liệu.
-6. Dùng nút refresh nếu ứng dụng vừa thay đổi schema hoặc dữ liệu.
+1. Open Application → Storage → IndexedDB.
+2. Expand the database under the origin.
+3. Inspect object stores and indexes.
+4. Select an object store to browse records.
+5. Check key paths, record counts, and data structures.
+6. Use the refresh button if the app just changed schema or data.
 
-### Thành phần IndexedDB
+### IndexedDB Components
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| Database | Database có tên và version |
-| Object store | Kho record tương tự bảng nhưng không phải SQL table |
-| Key | Định danh record |
-| Key path | Thuộc tính dùng làm key |
-| Index | Cấu trúc tìm kiếm theo thuộc tính |
-| Transaction | Nhóm thao tác đọc/ghi có phạm vi và mode |
+| Database | Named and versioned database |
+| Object store | Record store analogous to a table, though not an SQL table |
+| Key | Record identifier |
+| Key path | Property used as the key |
+| Index | Lookup structure by property |
+| Transaction | Scoped and moded group of read/write operations |
 
-### Ví dụ tạo database test
+### Example Creating a Test Database
 
     const request = indexedDB.open("demo-notes", 1);
 
@@ -368,97 +368,97 @@ Trong DevTools:
       });
     };
 
-Không chạy đoạn tạo database test trên origin production nếu chưa được phép; nó tạo dữ liệu persistent trong profile.
+Do not run test-database creation snippets on a production origin without authorization; it creates persistent data in the profile.
 
-### Kiểm tra dữ liệu lớn
+### Inspecting Large Data
 
-IndexedDB có thể chứa Blob, File, object lồng nhau và dữ liệu offline. DevTools có thể không hiển thị mọi byte hoặc cấu trúc phức tạp thuận tiện.
+`IndexedDB` can hold Blobs, Files, nested objects, and offline data. DevTools may not display every byte or complex structure conveniently.
 
-Không export record thật để đính kèm ticket nếu chưa redaction. Record có thể chứa token, PII, dữ liệu thanh toán hoặc nội dung nhạy cảm.
+Do not export real records to attach to tickets without redaction. Records may contain tokens, PII, payment data, or sensitive content.
 
-### Xóa database
+### Deleting Databases
 
-Xóa database trong DevTools có thể khiến ứng dụng mất dữ liệu offline, draft hoặc queue chưa đồng bộ. Chỉ thực hiện trên test profile hoặc khi đã xác nhận tác động.
+Deleting a database in DevTools can cause the application to lose offline data, drafts, or unsynced queues. Perform this only on test profiles or after confirming the impact.
 
-Ứng dụng cũng có thể mở database và chặn thao tác versionchange; DevTools có thể yêu cầu đóng connection hoặc refresh trước khi xóa.
+The application may also hold open database connections and block `versionchange` operations; DevTools may require closing connections or refreshing before deletion.
 
-## 9. Cache Storage inspection
+## 9. Cache Storage Inspection
 
-Cache Storage là API lưu trữ response theo Cache API, thường được service worker sử dụng để hỗ trợ offline hoặc tối ưu mạng.
+Cache Storage is a response-storage API via the Cache API, commonly used by service workers to support offline functionality or network optimization.
 
-Nó khác HTTP cache của browser:
+It differs from the browser's HTTP cache:
 
 | Cache Storage | HTTP cache |
 | --- | --- |
-| Do ứng dụng quản lý qua Cache API | Browser quản lý theo HTTP caching semantics |
-| Thường được service worker sử dụng | Dựa trên response headers như Cache-Control, ETag, Vary |
-| Có thể chứa response theo logic app | Có thể tái sử dụng response theo cache policy |
-| Hiển thị trong Application → Cache Storage | Kiểm tra qua Network và browser cache controls |
+| Managed by the application via Cache API | Managed by the browser per HTTP caching semantics |
+| Commonly used by service workers | Driven by response headers like `Cache-Control`, `ETag`, `Vary` |
+| May store responses based on app logic | May reuse responses per cache policy |
+| Displayed under Application → Cache Storage | Inspected via Network and browser cache controls |
 
-### Kiểm tra Cache Storage
+### Inspecting Cache Storage
 
-1. Mở Application → Cache Storage.
-2. Chọn cache name.
-3. Kiểm tra request URL và response metadata.
-4. Mở response cần thiết trong môi trường test.
-5. Đối chiếu cache version với service worker đang hoạt động.
-6. Xác nhận response riêng tư không bị cache hoặc chia sẻ sai user.
+1. Open Application → Cache Storage.
+2. Select a cache name.
+3. Inspect stored request URLs and response metadata.
+4. Open necessary responses in a test environment.
+5. Cross-check cache versions against the active service worker.
+6. Confirm private responses are not cached or shared across wrong users.
 
-### Cache có thể chứa dữ liệu nhạy cảm
+### Caches Can Contain Sensitive Data
 
-Nếu service worker cache API response cá nhân hóa, dữ liệu có thể còn lại sau logout hoặc chuyển user nếu ứng dụng không xóa cache đúng cách.
+If a service worker caches personalized API responses, data can remain after logout or user switching if the app does not clear caches properly.
 
-Không cache response nhạy cảm theo URL chung mà không phân tách user/tenant. Cân nhắc Cache-Control và logic cache của service worker; HTTP cache header không tự quản lý mọi entry do Cache API tạo.
+Do not cache sensitive responses under shared URLs without user/tenant separation. Consider both `Cache-Control` and service worker caching logic; HTTP cache headers do not automatically govern every entry created by the Cache API.
 
-### Xóa Cache Storage
+### Clearing Cache Storage
 
-Xóa cache có thể làm ứng dụng offline không hoạt động cho tới khi tải lại tài nguyên. Kiểm tra service worker có tái tạo cache ngay sau khi xóa không.
+Clearing cache can stop offline applications from working until resources are re-fetched. Check whether the service worker immediately repopulates the cache after deletion.
 
-### Disable cache trong Network không xóa Cache Storage
+### Disable Cache in Network Does Not Clear Cache Storage
 
-Tùy chọn Disable cache trong Network panel chủ yếu tắt việc dùng HTTP browser cache khi DevTools đang mở. Nó không xóa Cache Storage entries do Cache API tạo và không thay thế thao tác xóa cache trong Application panel. Khi debug offline hoặc service worker, kiểm tra riêng cả HTTP cache, Cache Storage và service worker controller.
+The **Disable cache** option in the Network panel primarily disables using the browser's HTTP cache while DevTools is open. It does not delete Cache Storage entries created by the Cache API and does not replace clearing caches in the Application panel. When debugging offline behavior or service workers, inspect the HTTP cache, Cache Storage, and the active service worker controller separately.
 
-## 10. Service Worker inspection
+## 10. Service Worker Inspection
 
-Service worker là script chạy trong môi trường riêng, có thể xử lý fetch event, push, background sync và quản lý cache theo khả năng browser.
+A service worker is a script running in a separate environment that can handle `fetch` events, push notifications, background sync, and manage caches according to browser capabilities.
 
-Trong DevTools:
+In DevTools:
 
-1. Mở Application → Service Workers.
-2. Kiểm tra script URL, scope và trạng thái.
-3. Xem worker đang activated, waiting hoặc redundant.
-4. Dùng Update hoặc Unregister trong môi trường test khi cần.
-5. Kiểm tra option bypass for network hoặc offline nếu browser cung cấp.
-6. Đối chiếu Cache Storage với version worker.
+1. Open Application → Service Workers.
+2. Inspect the script URL, scope, and state.
+3. Check whether the worker is `activated`, `waiting`, or `redundant`.
+4. Use Update or Unregister in a test environment when needed.
+5. Check options like "Bypass for network" or "Offline" if provided by the browser.
+6. Cross-check Cache Storage against the worker version.
 
 ### Scope
 
-Scope xác định phạm vi URL mà service worker có thể kiểm soát. Scope không phải cơ chế authorization cho dữ liệu server.
+Scope defines the range of URLs a service worker can control. Scope is not an authorization mechanism for server data.
 
-### Unregister không xóa cache
+### Unregister Does Not Clear Caches
 
-Unregister service worker không tự động xóa mọi Cache Storage entry. Cache có thể vẫn tồn tại cho tới khi ứng dụng hoặc người dùng xóa.
+Unregistering a service worker does not automatically delete all Cache Storage entries. Caches can persist until removed by the application or user.
 
-Ngược lại, xóa cache không nhất thiết unregister service worker. Khi debug offline, cần kiểm tra cả hai trạng thái.
+Conversely, clearing caches does not necessarily unregister the service worker. When debugging offline behavior, inspect both states.
 
-### Waiting worker và lifecycle
+### Waiting Workers and Lifecycle
 
-Worker mới có thể ở trạng thái waiting cho tới khi các client đang mở không còn dùng worker cũ hoặc cơ chế skipWaiting/clients.claim được áp dụng. Khi kiểm tra lỗi cache cũ, xem controller của tab và worker đang active thay vì chỉ nhìn file script mới trên server.
+A new worker may stay in the `waiting` state until open clients stop using the old worker or `skipWaiting`/`clients.claim` mechanisms are applied. When investigating stale cache bugs, inspect the tab's controller and active worker rather than looking only at the new script file on the server.
 
-## 11. OPFS và các dạng storage khác
+## 11. OPFS and Other Storage Forms
 
-Origin Private File System (OPFS) cung cấp vùng file riêng cho origin trong các browser hỗ trợ. Nó thường được dùng cho ứng dụng xử lý file, dữ liệu lớn hoặc database engine chạy trong browser.
+Origin Private File System (OPFS) provides an origin-private file area in supporting browsers. It is commonly used for file-processing apps, large datasets, or in-browser database engines.
 
-Ví dụ truy cập thư mục gốc:
+Example accessing the root directory:
 
     const root = await navigator.storage.getDirectory();
 
-OPFS không phải thư mục tùy ý trên ổ đĩa mà website có thể duyệt toàn bộ. Nó được browser quản lý theo origin/storage key và quyền truy cập của API.
-Truy cập OPFS cũng yêu cầu secure context trong các browser hiện đại.
+OPFS is not an arbitrary folder on disk where a website can browse everything. It is managed by the browser per origin/storage key and API permissions.
+Accessing OPFS also requires a secure context in modern browsers.
 
-### Storage estimate
+### Storage Estimate
 
-Có thể xem ước lượng dung lượng:
+You can inspect storage usage estimates:
 
     const estimate = await navigator.storage.estimate();
     console.log({
@@ -466,31 +466,31 @@ Có thể xem ước lượng dung lượng:
       quota: estimate.quota
     });
 
-Storage API yêu cầu secure context trong các browser hiện đại. Không log chi tiết dữ liệu người dùng; usage và quota chỉ là số liệu ước lượng của browser.
+The Storage API requires a secure context in modern browsers. Do not log user data details; `usage` and `quota` are browser estimates only.
 
-### Persistent storage
+### Persistent Storage
 
-Ứng dụng có thể yêu cầu persistent storage:
+Applications can request persistent storage:
 
     const granted = await navigator.storage.persist();
 
-Kiểm tra trạng thái:
+Check status:
 
     const persisted = await navigator.storage.persisted();
 
-Browser quyết định có cấp hay không dựa trên policy và tín hiệu sử dụng. Persistent không có nghĩa dữ liệu được backup, không bao giờ mất hoặc được bảo vệ khỏi XSS.
+The browser decides whether to grant it based on policy and usage signals. Persistent does not mean data is backed up, can never be lost, or is protected from XSS.
 
 ### Eviction
 
-Browser có thể xóa dữ liệu storage theo quota, áp lực dung lượng, chính sách profile hoặc thao tác người dùng. Persistent storage có thể được bảo vệ tốt hơn khỏi một số eviction tự động, nhưng vẫn có thể bị xóa bởi người dùng hoặc quản trị.
+Browsers may evict storage data based on quota, disk pressure, profile policies, or user actions. Persistent storage may be better protected from certain automatic evictions, but can still be cleared by users or administrators.
 
-Ứng dụng cần đồng bộ dữ liệu quan trọng lên server theo thiết kế, xử lý quota exceeded và không giả định browser storage là bản sao duy nhất.
+Applications must sync critical data to the server by design, handle quota exceeded errors, and not assume browser storage is the sole copy.
 
-## 12. Storage partitioning và third-party context
+## 12. Storage Partitioning and Third-Party Contexts
 
-Browser có thể phân vùng storage của bên thứ ba theo top-level site nhằm giảm tracking xuyên site.
+Browsers may partition third-party storage by top-level site to reduce cross-site tracking.
 
-Ví dụ:
+Example:
 
     https://shop.example.test
       └── iframe https://widget.vendor.test
@@ -498,139 +498,139 @@ Ví dụ:
     https://news.example.test
       └── iframe https://widget.vendor.test
 
-Widget có thể nhận storage partition riêng ở hai trang cha. Cookie third-party, localStorage, IndexedDB và các API khác có quy tắc partition/permission khác nhau tùy browser.
+The widget may receive separate storage partitions under the two parent pages. Third-party cookies, `localStorage`, `IndexedDB`, and other APIs have partitioning/permission rules that vary by browser.
 
-### Kiểm tra trong DevTools
+### Inspecting in DevTools
 
-- Xác định frame sở hữu storage.
-- Xác định top-level site.
-- Xem cookie có cột partition key hoặc thuộc tính Partitioned hay không nếu UI hỗ trợ.
-- So sánh cùng iframe trên hai top-level site khác nhau.
-- Thử trong profile sạch và phiên bản browser mục tiêu.
+- Identify the frame owning the storage.
+- Identify the top-level site.
+- Check whether cookies show a partition key column or `Partitioned` attribute if the UI supports it.
+- Compare the same iframe across two different top-level sites.
+- Test in a clean profile and target browser version.
 
-### Không nhầm partitioning với same-origin
+### Do Not Confuse Partitioning with Same-Origin
 
-Hai context có cùng origin của iframe vẫn có thể có storage state khác nhau do top-level partition. Ngược lại, cùng site nhưng khác origin không chia sẻ localStorage.
+Two contexts sharing the same iframe origin can still have different storage states due to top-level partitioning. Conversely, same-site but different-origin pages do not share `localStorage`.
 
 ### Storage Access API
 
-Một số browser cung cấp Storage Access API để embedded third-party content yêu cầu quyền truy cập storage không phân vùng trong những điều kiện nhất định. API này có prompt, policy và yêu cầu user activation tùy browser.
+Some browsers provide the Storage Access API so embedded third-party content can request access to unpartitioned storage under specific conditions. This API involves prompts, policies, and user-activation requirements that vary by browser.
 
-Không giả định iframe luôn đọc được cookie hoặc storage third-party. Kiểm tra hành vi thực tế, quyền được cấp và fallback khi bị từ chối.
+Do not assume an iframe can always read third-party cookies or storage. Test actual behavior, granted permissions, and fallback when denied.
 
-## 13. Storage và rủi ro XSS
+## 13. Storage and XSS Risks
 
-JavaScript cùng origin có thể đọc localStorage, sessionStorage, IndexedDB và Cache Storage mà ứng dụng có quyền truy cập. Nếu XSS chạy được trong origin, attacker có thể đọc dữ liệu hoặc thực hiện hành động thay người dùng.
+Same-origin JavaScript can read `localStorage`, `sessionStorage`, `IndexedDB`, and Cache Storage accessible to the application. If XSS executes within the origin, an attacker can read data or perform actions on the user's behalf.
 
-### Token trong localStorage
+### Tokens in `localStorage`
 
-Lưu access token trong localStorage khiến token có thể bị đọc bởi script cùng origin. XSS có thể lấy token và gửi ra ngoài.
+Storing access tokens in `localStorage` exposes them to any same-origin script. XSS can exfiltrate the token.
 
-Biện pháp giảm rủi ro:
+Risk mitigation measures:
 
-- Phòng XSS bằng output encoding và sanitization theo ngữ cảnh.
-- Dùng CSP và Trusted Types khi phù hợp.
-- Hạn chế third-party script.
-- Không lưu refresh token dài hạn trong Web Storage nếu kiến trúc có lựa chọn an toàn hơn.
-- Cân nhắc BFF và session cookie HttpOnly, Secure, SameSite.
-- Giới hạn thời hạn và scope token.
+- Prevent XSS via context-aware output encoding and sanitization.
+- Use CSP and Trusted Types where appropriate.
+- Restrict third-party scripts.
+- Avoid storing long-lived refresh tokens in Web Storage when safer architectural options exist.
+- Consider a BFF and `HttpOnly`, `Secure`, `SameSite` session cookies.
+- Limit token lifetimes and scopes.
 
-BFF không loại bỏ XSS: script độc hại vẫn có thể gửi request same-origin thay người dùng trong phiên hiện tại. Cookie HttpOnly ngăn đọc giá trị cookie, không ngăn mọi hành động.
+A BFF does not eliminate XSS: malicious scripts can still send same-origin requests on the user's behalf in the active session. `HttpOnly` cookies prevent reading the cookie value, not all malicious actions.
 
-### Web Storage không có HttpOnly
+### Web Storage Has No `HttpOnly`
 
-Không thể gắn HttpOnly cho localStorage hoặc sessionStorage. Nếu dữ liệu cần được bảo vệ khỏi JavaScript page, hãy đánh giá lại kiến trúc lưu trữ thay vì tự mã hóa bằng key cũng nằm trong JavaScript.
+You cannot attach `HttpOnly` to `localStorage` or `sessionStorage`. If data must be protected from page JavaScript, re-evaluate the storage architecture instead of trying to encrypt it using a key also residing in JavaScript.
 
-### IndexedDB cũng không phải vùng bí mật
+### `IndexedDB` Is Not a Secret Area Either
 
-IndexedDB có thể chứa dữ liệu lớn hoặc offline nhưng vẫn thuộc quyền của origin. XSS cùng origin có thể gọi API IndexedDB và đọc record mà ứng dụng cho phép.
+`IndexedDB` can hold large or offline data, yet remains within the origin's authority. Same-origin XSS can call `IndexedDB` APIs and read records accessible to the application.
 
-## 14. Storage và rủi ro CSRF
+## 14. Storage and CSRF Risks
 
-CSRF thường liên quan credential browser tự gửi, đặc biệt là cookie session. DevTools giúp xác minh cookie có được gửi trong request hay không.
+CSRF usually involves browser-automatically-sent credentials, especially session cookies. DevTools helps verify whether cookies are sent in requests.
 
-### Kiểm tra cookie request
+### Inspecting Request Cookies
 
-1. Mở Network.
-2. Thực hiện request tới endpoint nhạy cảm trong môi trường test.
-3. Chọn request và xem Cookies hoặc Request Headers.
-4. Kiểm tra cookie nào được gửi và lý do bị loại nếu browser hiển thị.
-5. Đối chiếu SameSite, Secure, domain và context navigation.
+1. Open Network.
+2. Perform a request to a sensitive endpoint in a test environment.
+3. Select the request and check Cookies or Request Headers.
+4. Check which cookies were sent and any exclusion reason if shown by the browser.
+5. Cross-check `SameSite`, `Secure`, domain, and navigation context.
 
-### Web Storage và CSRF
+### Web Storage and CSRF
 
-localStorage/sessionStorage không tự động được browser gửi theo request cross-site. Nhưng nếu JavaScript đọc token từ storage rồi gắn vào Authorization header, request có thể có mô hình CSRF khác và vẫn chịu XSS/token theft.
+`localStorage`/`sessionStorage` values are not automatically sent by the browser in cross-site requests. However, if JavaScript reads a token from storage and attaches it to an `Authorization` header, requests have a different CSRF profile while still remaining exposed to XSS/token theft.
 
-Không kết luận ứng dụng miễn nhiễm CSRF chỉ vì token nằm trong localStorage. Hãy kiểm tra endpoint, credential, CORS, XSS và cách client tạo request.
+Do not conclude an application is immune to CSRF merely because tokens live in `localStorage`. Inspect endpoints, credentials, CORS, XSS, and how the client constructs requests.
 
-### Cookie SameSite không thay mọi CSRF defense
+### `SameSite` Cookies Do Not Replace All CSRF Defenses
 
-SameSite có thể giảm request cross-site mang cookie, nhưng cần xem:
+`SameSite` can reduce cross-site requests carrying cookies, but you must also consider:
 
-- Các luồng top-level navigation.
-- Cookie None; Secure.
-- Subdomain cùng site nhưng khác origin.
-- Browser compatibility và legacy clients.
-- Endpoint chấp nhận method nào.
-- Origin/Referer validation và CSRF token.
+- Top-level navigation flows.
+- `None; Secure` cookies.
+- Same-site subdomains with different origins.
+- Browser compatibility and legacy clients.
+- Which HTTP methods endpoints accept.
+- `Origin`/`Referer` validation and CSRF tokens.
 
-## 15. Kiểm tra dữ liệu theo vòng đời
+## 15. Inspecting Data Across the Lifecycle
 
-Storage inspection không chỉ là đọc value; cần kiểm tra thời điểm dữ liệu được tạo, giữ và xóa.
+Storage inspection is not just reading values; you must verify when data is created, retained, and deleted.
 
 ### Reload
 
-- localStorage thường còn.
-- sessionStorage thường còn trong cùng tab.
-- IndexedDB còn.
-- Cache Storage còn.
-- Cookie còn nếu chưa hết hạn và không bị xóa.
-- Service worker tiếp tục theo lifecycle riêng.
+- `localStorage` usually persists.
+- `sessionStorage` usually persists within the same tab.
+- `IndexedDB` persists.
+- Cache Storage persists.
+- Cookies persist if unexpired and undeleted.
+- Service workers continue following their own lifecycle.
 
-### Đóng tab
+### Tab Close
 
-- sessionStorage của browsing context kết thúc.
-- localStorage, IndexedDB, Cache Storage và cookie thường còn.
-- Service worker có thể tiếp tục tồn tại hoặc được đánh thức theo event browser.
+- `sessionStorage` for that browsing context ends.
+- `localStorage`, `IndexedDB`, Cache Storage, and cookies usually persist.
+- Service workers may remain or be woken by browser events.
 
 ### Logout
 
-Kiểm tra:
+Check:
 
-- Server có revoke session/token không?
-- Cookie session có bị expire/xóa đúng domain/path không?
-- Token trong localStorage/sessionStorage có bị xóa không?
-- IndexedDB có giữ dữ liệu nhạy cảm không?
-- Cache Storage có giữ API response cá nhân hóa không?
-- Service worker có tiếp tục trả dữ liệu cache cũ không?
-- Các tab khác có được thông báo session đã kết thúc không?
+- Does the server revoke the session/token?
+- Are session cookies expired/cleared with exact matching domain/path?
+- Are tokens in `localStorage`/`sessionStorage` removed?
+- Does `IndexedDB` still hold sensitive data?
+- Does Cache Storage still hold personalized API responses?
+- Does the service worker keep serving stale cached data?
+- Are other tabs notified that the session ended?
 
-Logout chỉ xóa cookie mà để access token trong localStorage hoặc dữ liệu nhạy cảm trong cache có thể tạo session residue.
+A logout flow that deletes only cookies while leaving access tokens in `localStorage` or sensitive data in caches can create session residue.
 
-### Clear site data
+### Clear Site Data
 
-Clear site data có thể xóa cookie, Web Storage, IndexedDB, Cache Storage và dữ liệu khác của site theo browser. Nó có thể làm mất draft, offline data hoặc trạng thái chưa đồng bộ.
+Clear site data can delete cookies, Web Storage, `IndexedDB`, Cache Storage, and other site data depending on the browser. It can cause loss of drafts, offline data, or unsynced state.
 
-Chỉ dùng trên test profile hoặc sau khi xác nhận tác động với người sở hữu dữ liệu.
+Use it only on test profiles or after confirming impact with the data owner.
 
-## 16. Workflow inspection có hệ thống
+## 16. Systematic Inspection Workflow
 
-### Bước 1 — Ghi nhận môi trường
+### Step 1 — Record the Environment
 
-Ghi:
+Record:
 
-- Browser và version.
-- URL/origin đang kiểm tra.
+- Browser and version.
+- Inspected URL/origin.
 - Top-level site.
-- Frame đang chọn.
-- Profile thường hay private.
-- Có extension hoặc policy doanh nghiệp nào ảnh hưởng không.
+- Selected frame.
+- Standard vs. private profile.
+- Whether extensions or enterprise policies have an impact.
 
-Không ghi account ID, cookie value hoặc token vào biên bản.
+Do not record account IDs, cookie values, or tokens in notes.
 
-### Bước 2 — Kiểm tra từng loại storage
+### Step 2 — Inspect Each Storage Type
 
-Theo thứ tự:
+In order:
 
 1. Cookies.
 2. Local Storage.
@@ -638,57 +638,57 @@ Theo thứ tự:
 4. IndexedDB.
 5. Cache Storage.
 6. Service Workers.
-7. OPFS hoặc storage khác nếu ứng dụng sử dụng.
+7. OPFS or other storage if used by the application.
 
-Với mỗi loại, ghi key/schema, mục đích, thời hạn và dữ liệu nhạy cảm ở mức phân loại. Không sao chép raw value nếu không cần.
+For each type, record keys/schema, purpose, lifetime, and sensitivity classification. Do not copy raw values unless necessary.
 
-### Bước 3 — Đối chiếu Network
+### Step 3 — Cross-Check with Network
 
-1. Mở Network và bật Preserve log khi cần kiểm tra redirect/navigation.
-2. Thực hiện luồng login, thao tác dữ liệu, reload và logout.
-3. Kiểm tra request Cookie, Set-Cookie, Authorization và response cache headers.
-4. Đối chiếu response có được đưa vào Cache Storage hay không.
-5. Kiểm tra request có gửi dữ liệu từ Web Storage qua body/header không.
+1. Open Network and enable Preserve log when inspecting redirects/navigations.
+2. Run login, data interaction, reload, and logout flows.
+3. Inspect request `Cookie`, `Set-Cookie`, `Authorization`, and response cache headers.
+4. Cross-check whether responses are placed into Cache Storage.
+5. Check whether requests send Web Storage data in bodies/headers.
 
-Preserve log giữ lại request qua navigation trong phiên DevTools; HAR export có thể chứa URL, header, cookie và body. Không export HAR thật nếu chưa redaction.
+Preserve log retains requests across navigations within the DevTools session; HAR exports can contain URLs, headers, cookies, and bodies. Do not export real HARs without redaction.
 
-### Bước 4 — Kiểm tra logout và xóa dữ liệu
+### Step 4 — Verify Logout and Data Deletion
 
-1. Ghi nhận loại storage có dữ liệu trước logout.
-2. Thực hiện logout.
-3. Reload và thử truy cập route riêng tư.
-4. Kiểm tra storage còn lại.
-5. Mở tab khác cùng ứng dụng và quan sát đồng bộ trạng thái.
-6. Xác nhận server từ chối session đã revoke.
+1. Record which storage types hold data before logout.
+2. Perform logout.
+3. Reload and attempt to access private routes.
+4. Inspect remaining storage.
+5. Open another tab of the same app and observe state synchronization.
+6. Confirm the server rejects the revoked session.
 
-### Bước 5 — Kiểm tra partition
+### Step 5 — Check Partitioning
 
-1. Dùng hai top-level site test.
-2. Nhúng cùng third-party iframe.
-3. Quan sát storage và cookie trong từng context.
-4. Thử browser profile sạch.
-5. Ghi nhận khác biệt theo browser/version.
+1. Use two test top-level sites.
+2. Embed the same third-party iframe.
+3. Observe storage and cookies in each context.
+4. Test in a clean browser profile.
+5. Record differences across browsers/versions.
 
-## 17. Console inspection an toàn
+## 17. Safe Console Inspection
 
-Console hữu ích để kiểm tra API, nhưng có thể lưu output trong history, log hoặc ảnh chụp. Dùng dữ liệu test và chỉ in metadata cần thiết.
+The Console is useful for inspecting APIs, but can retain output in history, logs, or screenshots. Use test data and print only needed metadata.
 
-### Kiểm tra số lượng localStorage entry
+### Check `localStorage` Entry Count
 
     console.log("localStorage entries:", localStorage.length);
 
-### Kiểm tra một key test cụ thể
+### Check a Specific Test Key
 
     const demoValue = localStorage.getItem("demo-theme");
     console.log("demo-theme exists:", demoValue !== null);
 
-Không in value của key có thể chứa token hoặc PII.
+Do not print values of keys that may contain tokens or PII.
 
-### Kiểm tra sessionStorage
+### Check `sessionStorage`
 
     console.log("sessionStorage entries:", sessionStorage.length);
 
-### Kiểm tra IndexedDB database names
+### Check `IndexedDB` Database Names
 
     if (indexedDB.databases) {
       const databases = await indexedDB.databases();
@@ -700,9 +700,9 @@ Không in value của key có thể chứa token hoặc PII.
       );
     }
 
-API databases() không được hỗ trợ đồng nhất ở mọi browser. Không in object store record thật vào Console.
+The `databases()` API is not uniformly supported across all browsers. Do not print real object store records to the Console.
 
-### Kiểm tra storage estimate
+### Check Storage Estimate
 
     const estimate = await navigator.storage.estimate();
     console.log({
@@ -710,239 +710,239 @@ API databases() không được hỗ trợ đồng nhất ở mọi browser. Kh�
       quota: estimate.quota
     });
 
-### Kiểm tra cookie từ JavaScript
+### Check Cookies from JavaScript
 
     console.log(
       "document.cookie is available:",
       typeof document.cookie === "string"
     );
 
-Không in document.cookie. Dùng Application → Cookies để kiểm tra thuộc tính; nhớ rằng DevTools có thể hiển thị giá trị credential.
+Do not print `document.cookie`. Use Application → Cookies to inspect attributes; remember DevTools can display credential values.
 
-## 18. Xóa dữ liệu có chọn lọc và tác động
+## 18. Selective Data Deletion and Impact
 
-DevTools thường cung cấp thao tác xóa theo storage type hoặc Clear site data.
+DevTools usually offers deletion by storage type or Clear site data.
 
-### Xóa một localStorage key
+### Delete a Single `localStorage` Key
 
-Trong môi trường test:
+In a test environment:
 
     localStorage.removeItem("demo-theme");
 
-### Xóa toàn bộ localStorage của origin
+### Clear All `localStorage` for the Origin
 
     localStorage.clear();
 
-Thao tác này ảnh hưởng mọi dữ liệu localStorage của origin hiện tại, không chỉ ứng dụng đang mở nếu nhiều ứng dụng cùng origin.
+This affects all `localStorage` data for the current origin, not just the open app if multiple apps share the origin.
 
-### Xóa sessionStorage
+### Clear `sessionStorage`
 
     sessionStorage.clear();
 
-Chỉ ảnh hưởng storage area của browsing context hiện tại.
+Affects only the storage area of the current browsing context.
 
-### Xóa IndexedDB
+### Delete `IndexedDB`
 
-Có thể xóa database trong Application panel hoặc dùng API deleteDatabase. Trước khi xóa, kiểm tra ứng dụng có dữ liệu offline hoặc draft chưa đồng bộ.
+You can delete a database in the Application panel or via the `deleteDatabase` API. Before deleting, check whether the app holds unsynced offline data or drafts.
 
-### Xóa Cache Storage
+### Clear Cache Storage
 
-Trong Console:
+In the Console:
 
     const cacheNames = await caches.keys();
     console.log("Cache count:", cacheNames.length);
 
-Xóa cache test cụ thể:
+Delete a specific test cache:
 
     await caches.delete("app-cache-v1");
 
-Không xóa tất cả cache trên profile thật nếu chưa hiểu tác động. Service worker có thể tạo lại cache khi fetch hoặc install.
+Do not delete all caches on a real profile without understanding the impact. A service worker may recreate caches on fetch or install.
 
-### Xóa cookie
+### Delete Cookies
 
-Xóa cookie phải khớp name, domain và path; cookie partitioned còn có partition context. Dùng Application panel để xem đúng cookie và thao tác có chủ đích.
+Deleting a cookie must match name, domain, and path; partitioned cookies also have a partition context. Use the Application panel to inspect the exact cookie and act intentionally.
 
-### Clear site data
+### Clear Site Data
 
-Clear site data là thao tác rộng. Nó có thể xóa cookie, storage, cache và dữ liệu liên quan. Ghi lại trạng thái trước khi xóa và chỉ thực hiện trên môi trường test hoặc với sự cho phép rõ ràng.
+Clear site data is a broad action. It can delete cookies, storage, caches, and related data. Record pre-deletion state and perform it only in test environments or with explicit permission.
 
-## 19. Privacy khi dùng DevTools
+## 19. Privacy When Using DevTools
 
-DevTools có quyền hiển thị nhiều dữ liệu mà JavaScript page không đọc được, ví dụ cookie HttpOnly. Vì vậy, người thao tác DevTools phải bảo vệ dữ liệu như khi truy cập hệ thống nhạy cảm.
+DevTools has privileges to display data that page JavaScript cannot read, such as `HttpOnly` cookies. Therefore, anyone operating DevTools must protect data just as when accessing sensitive systems.
 
-Không:
+Do not:
 
-- Chụp ảnh có cookie/token/PII hiển thị.
-- Paste session cookie vào Console hoặc chat.
-- Export HAR chứa Authorization/Cookie rồi gửi nguyên trạng.
-- Chia sẻ profile browser hoặc thư mục user data.
-- Bật remote debugging trên máy không tin cậy.
-- Để DevTools mở trên thiết bị dùng chung khi đang hiển thị tài khoản thật.
-- Dùng Console snippet không rõ nguồn gốc để dump toàn bộ storage.
+- Take screenshots with cookies/tokens/PII visible.
+- Paste session cookies into the Console or chat.
+- Export HARs containing `Authorization`/`Cookie` and send them raw.
+- Share browser profiles or user data directories.
+- Enable remote debugging on untrusted machines.
+- Leave DevTools open on shared devices displaying real accounts.
+- Run Console snippets of unknown origin to dump all storage.
 
-Nếu cần chia sẻ bằng chứng:
+If you need to share evidence:
 
-- Dùng dữ liệu giả hoặc staging.
-- Che value và giữ lại tên thuộc tính cần thiết.
-- Redact URL query, Authorization, Cookie và Set-Cookie.
-- Chỉ giữ status, domain, attribute và timestamp cần cho phân tích.
-- Xóa file HAR/screenshot tạm sau khi hoàn thành theo chính sách.
+- Use dummy or staging data.
+- Mask values and retain only needed attribute names.
+- Redact URL queries, `Authorization`, `Cookie`, and `Set-Cookie`.
+- Keep only status, domain, attributes, and timestamps required for analysis.
+- Delete temporary HARs/screenshots after completion per policy.
 
-### Remote debugging
+### Remote Debugging
 
-Remote debugging protocol có thể cho client điều khiển browser, đọc DOM, network và storage. Không mở cổng remote debugging ra mạng công cộng hoặc cấp cho process không tin cậy.
+Remote debugging protocols can allow clients to control the browser and read DOM, network, and storage. Do not expose remote debugging ports to public networks or untrusted processes.
 
-## 20. Kiểm thử bảo mật storage
+## 20. Storage Security Testing
 
-### Kiểm tra token persistence
+### Testing Token Persistence
 
-1. Đăng nhập bằng user test.
-2. Kiểm tra cookie và Web Storage.
-3. Xác định token/session identifier có nằm trong localStorage, sessionStorage hoặc IndexedDB không.
-4. Logout.
-5. Reload và kiểm tra token cũ còn được gửi hay không.
-6. Xác nhận server từ chối credential đã revoke/hết hạn.
+1. Log in as a test user.
+2. Inspect cookies and Web Storage.
+3. Determine whether tokens/session identifiers are stored in `localStorage`, `sessionStorage`, or `IndexedDB`.
+4. Log out.
+5. Reload and verify whether old tokens are still sent.
+6. Confirm the server rejects revoked/expired credentials.
 
-### Kiểm tra HttpOnly
+### Testing `HttpOnly`
 
-1. Xem cookie session trong Application → Cookies.
-2. Xác nhận HttpOnly được bật.
-3. Kiểm tra document.cookie không trả cookie đó.
-4. Kiểm tra request vẫn gửi cookie theo policy khi user sử dụng ứng dụng.
+1. Inspect the session cookie in Application → Cookies.
+2. Confirm `HttpOnly` is enabled.
+3. Verify `document.cookie` does not return that cookie.
+4. Verify requests still send the cookie per policy when the user uses the app.
 
-### Kiểm tra SameSite/CSRF
+### Testing `SameSite`/CSRF
 
-1. Ghi nhận SameSite và Secure.
-2. Dùng môi trường test với hai site.
-3. Thực hiện navigation và request cross-site theo kịch bản.
-4. Quan sát cookie có được gửi hay không.
-5. Kiểm tra CSRF token hoặc Origin validation ở server.
+1. Record `SameSite` and `Secure`.
+2. Use a test environment with two sites.
+3. Execute cross-site navigations and requests per test scenario.
+4. Observe whether cookies are sent.
+5. Inspect CSRF tokens or `Origin` validation on the server.
 
-Không kết luận CSRF đã được xử lý chỉ từ thuộc tính SameSite.
+Do not conclude CSRF is mitigated solely from the `SameSite` attribute.
 
-### Kiểm tra cache residue
+### Testing Cache Residue
 
-1. Mở dữ liệu riêng tư bằng user A.
-2. Kiểm tra Cache Storage và HTTP cache behavior.
-3. Logout user A.
-4. Đăng nhập user B trong cùng profile test.
-5. Thử truy cập dữ liệu đã cache.
-6. Xác nhận không hiển thị response của user A.
+1. Open private data as user A.
+2. Check Cache Storage and HTTP cache behavior.
+3. Log out user A.
+4. Log in as user B in the same test profile.
+5. Attempt to access cached data.
+6. Confirm user A's responses are not displayed.
 
-### Kiểm tra XSS exposure
+### Testing XSS Exposure
 
-1. Dùng trang lab có dữ liệu test.
-2. Kiểm tra storage có chứa token hoặc PII không cần thiết.
-3. Đánh giá script nào trong origin có thể đọc storage.
-4. Kiểm tra CSP, Trusted Types và third-party script inventory.
-5. Xác nhận dữ liệu nhạy cảm không bị gửi tới endpoint ngoài dự kiến.
+1. Use a lab page with test data.
+2. Check whether storage holds unnecessary tokens or PII.
+3. Assess which scripts within the origin can read storage.
+4. Check CSP, Trusted Types, and the third-party script inventory.
+5. Confirm sensitive data cannot be sent to unexpected endpoints.
 
-## 21. Ma trận kiểm thử tổng hợp
+## 21. Comprehensive Test Matrix
 
-| Ca kiểm thử | Thao tác | Kết quả mong đợi |
+| Test Case | Action | Expected Result |
 | --- | --- | --- |
-| Origin boundary | Mở hai origin khác nhau | Web Storage không tự chia sẻ |
-| Same site, different origin | So sánh hai subdomain | localStorage tách biệt |
-| Third-party partition | Nhúng cùng iframe trên hai top-level site | Storage có thể được phân vùng theo browser |
-| Cookie HttpOnly | So sánh DevTools với document.cookie | DevTools có thể hiển thị; page JS không đọc được |
-| Cookie Secure | Thử request trên HTTP test | Cookie Secure không được gửi theo quy tắc |
-| Cookie SameSite | Thử navigation cross-site | Hành vi theo Lax/Strict/None |
-| Partitioned cookie | Kiểm tra ở hai top-level site | Partition key/state khác nhau nếu browser hỗ trợ |
-| localStorage persistence | Reload tab | Dữ liệu còn cho tới khi bị xóa |
-| sessionStorage | Reload cùng tab và mở tab mới | Cùng tab giữ state; tab mới có context riêng theo opener rules |
-| storage event | Thay localStorage ở tab khác | Document liên quan nhận event |
-| IndexedDB | Tạo database test | Database/object store hiển thị trong DevTools |
-| Cache Storage | Service worker cache response test | Entry xuất hiện trong Cache Storage |
-| HTTP cache | Reload tài nguyên có cache header | Network thể hiện cache behavior |
-| Service worker unregister | Unregister worker | Cache Storage không mặc nhiên bị xóa |
-| Logout | Xóa session | Token/cache nhạy cảm không còn dùng được |
-| Quota | Kiểm tra estimate | Browser trả usage/quota ước lượng |
-| Persistent storage | Gọi persist() | Browser quyết định cấp hay không |
-| Clear site data | Xóa dữ liệu test | Các storage liên quan bị xóa theo browser |
-| HAR privacy | Export test request | Credential và PII được redacted |
-| Cache isolation | Đổi user trong cùng profile | Không thấy response riêng tư của user trước |
-| Storage XSS | Đánh giá script cùng origin | Dữ liệu Web Storage/IndexedDB được coi là có thể bị đọc nếu XSS |
-| Console hygiene | Kiểm tra key/metadata | Không in raw token hoặc PII |
+| Origin boundary | Open two different origins | Web Storage is not shared automatically |
+| Same site, different origin | Compare two subdomains | `localStorage` is isolated |
+| Third-party partition | Embed same iframe on two top-level sites | Storage may be partitioned by the browser |
+| `HttpOnly` cookie | Compare DevTools vs. `document.cookie` | DevTools can display; page JS cannot read |
+| `Secure` cookie | Test request over test HTTP | `Secure` cookie is not sent per rules |
+| `SameSite` cookie | Test cross-site navigation | Behavior matches `Lax`/`Strict`/`None` |
+| Partitioned cookie | Inspect across two top-level sites | Different partition keys/states if browser supports |
+| `localStorage` persistence | Reload tab | Data persists until cleared |
+| `sessionStorage` | Reload same tab and open new tab | Same tab retains state; new tab has separate context per opener rules |
+| `storage` event | Modify `localStorage` in another tab | Related documents receive event |
+| `IndexedDB` | Create test database | Database/object store appears in DevTools |
+| Cache Storage | Service worker caches test response | Entry appears in Cache Storage |
+| HTTP cache | Reload resource with cache headers | Network shows cache behavior |
+| Service worker unregister | Unregister worker | Cache Storage is not cleared by default |
+| Logout | Clear session | Sensitive tokens/caches are no longer usable |
+| Quota | Check estimate | Browser returns estimated usage/quota |
+| Persistent storage | Call `persist()` | Browser decides whether to grant |
+| Clear site data | Clear test data | Related storage is cleared per browser |
+| HAR privacy | Export test request | Credentials and PII are redacted |
+| Cache isolation | Switch users in same profile | Previous user's private responses are not visible |
+| Storage XSS | Assess same-origin scripts | Web Storage/IndexedDB data assumed readable if XSS occurs |
+| Console hygiene | Inspect keys/metadata | No raw tokens or PII printed |
 
-## 22. Sai lầm thường gặp
+## 22. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ kiểm tra cookie | Bỏ sót token và dữ liệu trong Web Storage/IndexedDB/cache | Kiểm tra tất cả storage type |
-| Nhầm site với origin | Cho rằng subdomain chia sẻ localStorage | So sánh scheme, host và port |
-| Nghĩ HttpOnly làm cookie vô hình trong DevTools | Đánh giá sai khả năng inspection | Phân biệt DevTools với JavaScript page |
-| Nghĩ Secure mã hóa cookie trong profile | Bỏ qua bảo vệ dữ liệu trên thiết bị | Dùng OS/profile security và giảm thời gian lưu |
-| Lưu refresh token lâu dài trong localStorage | XSS có thể đọc token | Cân nhắc BFF/HttpOnly session và token ngắn hạn |
-| Nghĩ sessionStorage luôn rỗng ở tab mới | Bỏ qua opener copy behavior | Kiểm tra opener/noopener và browsing context |
-| Nghĩ xóa cookie là logout hoàn chỉnh | Token hoặc cache vẫn còn | Xóa/revoke mọi credential và cache liên quan |
-| Nghĩ unregister service worker xóa cache | Response cũ vẫn còn trong Cache Storage | Kiểm tra và xóa từng loại riêng |
-| Nhầm Cache Storage với HTTP cache | Bỏ sót cache do service worker quản lý | Kiểm tra cả Application và Network |
-| Nghĩ clear site data không mất dữ liệu | Mất draft/offline queue | Xác nhận đồng bộ và tác động trước khi xóa |
-| Dump toàn bộ storage vào Console | Lộ token/PII qua log và screenshot | Chỉ in metadata cần thiết |
-| Export HAR nguyên trạng | Cookie, Authorization và query bị lộ | Redact trước khi chia sẻ |
-| Nghĩ storage partitioning giống nhau mọi browser | Test sai hành vi third-party | Ghi browser/version và top-level site |
-| Nghĩ persistent storage không thể mất | Mất dữ liệu do user/admin xóa | Đồng bộ dữ liệu quan trọng và xử lý eviction |
-| Dùng storage key như authorization | IDOR hoặc truy cập trái phép | Server kiểm tra quyền mỗi request |
+| Inspecting only cookies | Misses tokens and data in Web Storage/IndexedDB/caches | Inspect all storage types |
+| Confusing site with origin | Assumes subdomains share `localStorage` | Compare scheme, host, and port |
+| Thinking `HttpOnly` hides cookies in DevTools | Misjudges inspection visibility | Distinguish DevTools from page JavaScript |
+| Thinking `Secure` encrypts cookies in profile | Neglects on-device data protection | Use OS/profile security and shorten lifetimes |
+| Storing long-lived refresh tokens in `localStorage` | XSS can read the token | Consider BFF/`HttpOnly` sessions and short-lived tokens |
+| Thinking `sessionStorage` is always empty in new tabs | Overlooks opener copy behavior | Check `opener`/`noopener` and browsing context |
+| Thinking deleting cookies is complete logout | Tokens or caches still remain | Clear/revoke all related credentials and caches |
+| Thinking unregistering a service worker clears caches | Stale responses remain in Cache Storage | Inspect and clear each type separately |
+| Confusing Cache Storage with HTTP cache | Misses caches managed by service workers | Inspect both Application and Network |
+| Thinking Clear site data loses no data | Loses drafts/offline queues | Confirm sync and impact before clearing |
+| Dumping all storage to Console | Exposes tokens/PII via logs and screenshots | Print only needed metadata |
+| Exporting HARs raw | Cookies, `Authorization`, and queries exposed | Redact before sharing |
+| Thinking storage partitioning is identical across browsers | Tests third-party behavior inaccurately | Record browser/version and top-level site |
+| Thinking persistent storage can never be lost | Data lost when cleared by user/admin | Sync critical data and handle eviction |
+| Using storage keys as authorization | IDOR or unauthorized access | Server enforces permissions on every request |
 
-## 23. Câu hỏi củng cố
+## 23. Reinforcement Questions
 
-**Câu 1.** localStorage được phân vùng theo yếu tố nào?
+**Q1.** What scopes `localStorage`?
 
-**Giải đáp:** Thông thường theo origin gồm scheme, host và port; browser còn có thể áp dụng storage partitioning trong third-party context.
+**Answer:** Typically the origin consisting of scheme, host, and port; browsers may also apply storage partitioning in third-party contexts.
 
-**Câu 2.** sessionStorage khác localStorage thế nào?
+**Q2.** How does `sessionStorage` differ from `localStorage`?
 
-**Giải đáp:** sessionStorage gắn với origin và top-level browsing context, thường theo tab; localStorage tồn tại lâu hơn và được chia sẻ giữa document cùng origin trong cùng storage partition.
+**Answer:** `sessionStorage` is bound to an origin and top-level browsing context, usually per tab; `localStorage` persists longer and is shared across same-origin documents within the same storage partition.
 
-**Câu 3.** Vì sao HttpOnly cookie vẫn xuất hiện trong DevTools?
+**Q3.** Why do `HttpOnly` cookies still appear in DevTools?
 
-**Giải đáp:** HttpOnly ngăn JavaScript page đọc cookie qua document.cookie, không ngăn DevTools của người kiểm tra browser profile hiển thị thuộc tính và giá trị.
+**Answer:** `HttpOnly` stops page JavaScript from reading the cookie via `document.cookie`, not DevTools of a user inspecting the browser profile from displaying attributes and values.
 
-**Câu 4.** SameSite có thay thế CSRF token không?
+**Q4.** Does `SameSite` replace CSRF tokens?
 
-**Giải đáp:** Không. SameSite giảm một số request cross-site mang cookie, nhưng cần đánh giá navigation, subdomain, browser và endpoint; CSRF token/Origin validation vẫn có thể cần.
+**Answer:** No. `SameSite` reduces some cross-site requests carrying cookies, but navigations, subdomains, browsers, and endpoints must be evaluated; CSRF tokens/`Origin` validation may still be required.
 
-**Câu 5.** Cache Storage khác HTTP cache thế nào?
+**Q5.** How does Cache Storage differ from HTTP cache?
 
-**Giải đáp:** Cache Storage do ứng dụng quản lý qua Cache API, thường bởi service worker; HTTP cache do browser quản lý theo HTTP caching semantics và response headers.
+**Answer:** Cache Storage is managed by the application via the Cache API, typically by a service worker; the HTTP cache is managed by the browser per HTTP caching semantics and response headers.
 
-**Câu 6.** Unregister service worker có xóa Cache Storage không?
+**Q6.** Does unregistering a service worker delete Cache Storage?
 
-**Giải đáp:** Không mặc nhiên. Cần kiểm tra và xóa cache riêng.
+**Answer:** Not by default. Caches must be checked and deleted separately.
 
-**Câu 7.** Vì sao logout phải kiểm tra IndexedDB và Cache Storage?
+**Q7.** Why must logout inspect `IndexedDB` and Cache Storage?
 
-**Giải đáp:** Chúng có thể còn dữ liệu cá nhân hoặc response đã cache sau khi session cookie bị xóa.
+**Answer:** They can still retain personal data or cached responses after session cookies are cleared.
 
-**Câu 8.** Persistent storage có bảo đảm dữ liệu không bị xóa không?
+**Q8.** Does persistent storage guarantee data will never be deleted?
 
-**Giải đáp:** Không. Browser có thể bảo vệ khỏi một số eviction tự động, nhưng người dùng hoặc quản trị vẫn có thể xóa dữ liệu.
+**Answer:** No. The browser may protect against some automatic evictions, but users or administrators can still delete data.
 
-**Câu 9.** Có nên paste document.cookie vào ticket không?
+**Q9.** Should `document.cookie` be pasted into tickets?
 
-**Giải đáp:** Không. Cookie có thể là credential. Chỉ ghi metadata cần thiết và redaction giá trị.
+**Answer:** No. Cookies can be credentials. Record only necessary metadata and redact values.
 
-**Câu 10.** Storage partitioning ảnh hưởng thế nào tới iframe third-party?
+**Q10.** How does storage partitioning affect third-party iframes?
 
-**Giải đáp:** Cùng một third-party origin có thể nhận storage riêng theo từng top-level site, tùy browser và API.
+**Answer:** The same third-party origin may receive separate storage per top-level site, depending on the browser and API.
 
-## 24. Tổng kết
+## 24. Summary
 
-Browser storage inspection phải bao quát cookie, localStorage, sessionStorage, IndexedDB, Cache Storage, HTTP cache, service worker và các vùng như OPFS khi ứng dụng sử dụng. Mỗi loại có phạm vi, API, vòng đời và cơ chế gửi dữ liệu khác nhau. Origin được xác định bởi scheme, host và port; site và storage key có thể bổ sung ngữ cảnh top-level để phân vùng dữ liệu bên thứ ba.
+Browser storage inspection must cover cookies, `localStorage`, `sessionStorage`, `IndexedDB`, Cache Storage, HTTP cache, service workers, and areas like OPFS when used by the application. Each type has distinct scope, APIs, lifecycle, and transmission behavior. Origins are defined by scheme, host, and port; sites and storage keys can add top-level context to partition third-party data.
 
-DevTools Application/Storage giúp xem dữ liệu và thuộc tính mà JavaScript page không nhất thiết đọc được, đặc biệt là HttpOnly cookie. Hãy đối chiếu storage với Network, kiểm tra logout, cache và partitioning, đồng thời tránh in raw value hoặc export HAR chưa redaction.
+DevTools Application/Storage lets you inspect data and attributes that page JavaScript cannot necessarily read, especially `HttpOnly` cookies. Cross-check storage with Network, test logout, caching, and partitioning, and avoid printing raw values or exporting unredacted HARs.
 
-Web Storage và IndexedDB không phải vùng bí mật trước XSS. Cookie HttpOnly giảm khả năng script đọc session value nhưng không ngăn XSS gửi request thay người dùng. Cache Storage có thể giữ response cá nhân hóa sau logout nếu ứng dụng không quản lý đúng. Clear site data, xóa database hoặc cache có thể làm mất dữ liệu offline; chỉ thực hiện có chủ đích trong profile test hoặc sau khi xác nhận tác động.
+Web Storage and `IndexedDB` are not secret areas against XSS. `HttpOnly` cookies reduce scripts' ability to read session values, but do not stop XSS from sending requests on the user's behalf. Cache Storage can retain personalized responses after logout if not managed properly. Clear site data, deleting databases, or deleting caches can lose offline data; perform these actions intentionally in test profiles or after confirming impact.
 
-## Tài liệu tham khảo
+## References
 
-1. [Chrome DevTools — Application panel](https://developer.chrome.com/docs/devtools/application): kiểm tra storage, cookie, IndexedDB, Cache Storage và service worker.
-2. [MDN — Web Storage API](https://developer.mozilla.org/en-US/docs/Web/API/Web_Storage_API): localStorage, sessionStorage và storage event.
-3. [MDN — IndexedDB API](https://developer.mozilla.org/en-US/docs/Web/API/IndexedDB_API): database trong browser và transaction.
-4. [MDN — Cache API](https://developer.mozilla.org/en-US/docs/Web/API/Cache): Cache Storage và response caching.
-5. [MDN — Service Worker API](https://developer.mozilla.org/en-US/docs/Web/API/Service_Worker_API): lifecycle và request interception.
-6. [MDN — Cookies](https://developer.mozilla.org/en-US/docs/Web/HTTP/Cookies): cookie attributes, scope và bảo mật.
-7. [MDN — Storage API](https://developer.mozilla.org/en-US/docs/Web/API/Storage_API): quota, estimate và persistent storage.
-8. [WHATWG — HTML Standard: Web Storage](https://html.spec.whatwg.org/multipage/webstorage.html): quy tắc localStorage/sessionStorage và storage event.
-9. [W3C — Storage Standard](https://storage.spec.whatwg.org/): storage key, bucket và partitioning concepts.
-10. [OWASP — HTML5 Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/HTML5_Security_Cheat_Sheet.html): rủi ro Web Storage và dữ liệu phía client.
+1. [Chrome DevTools — Application panel](https://developer.chrome.com/docs/devtools/application): inspecting storage, cookies, IndexedDB, Cache Storage, and service workers.
+2. [MDN — Web Storage API](https://developer.mozilla.org/en-US/docs/Web/API/Web_Storage_API): `localStorage`, `sessionStorage`, and `storage` events.
+3. [MDN — IndexedDB API](https://developer.mozilla.org/en-US/docs/Web/API/IndexedDB_API): in-browser databases and transactions.
+4. [MDN — Cache API](https://developer.mozilla.org/en-US/docs/Web/API/Cache): Cache Storage and response caching.
+5. [MDN — Service Worker API](https://developer.mozilla.org/en-US/docs/Web/API/Service_Worker_API): lifecycle and request interception.
+6. [MDN — Cookies](https://developer.mozilla.org/en-US/docs/Web/HTTP/Cookies): cookie attributes, scope, and security.
+7. [MDN — Storage API](https://developer.mozilla.org/en-US/docs/Web/API/Storage_API): quota, estimates, and persistent storage.
+8. [WHATWG — HTML Standard: Web Storage](https://html.spec.whatwg.org/multipage/webstorage.html): `localStorage`/`sessionStorage` and `storage` event rules.
+9. [W3C — Storage Standard](https://storage.spec.whatwg.org/): storage keys, buckets, and partitioning concepts.
+10. [OWASP — HTML5 Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/HTML5_Security_Cheat_Sheet.html): Web Storage risks and client-side data.

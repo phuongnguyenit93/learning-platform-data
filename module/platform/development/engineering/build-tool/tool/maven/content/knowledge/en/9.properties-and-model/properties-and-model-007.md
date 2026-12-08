@@ -1,28 +1,28 @@
-# Dùng help:effective-pom để truy tìm nguồn cấu hình Maven
+# Using `help:effective-pom` to Trace Maven Configuration Sources
 
-## 1. Vì sao pom.xml đang mở chưa phải toàn bộ cấu hình build?
+## 1. Why Is the `pom.xml` You Have Open Not the Whole Build Configuration?
 
-Bạn mở `app/pom.xml` và thấy không khai báo phiên bản `maven-compiler-plugin`, nhưng Maven vẫn biết dùng một phiên bản cụ thể. Bạn không thấy `maven.compiler.release` trong POM của module, nhưng build lại biên dịch theo Java 17. Hoặc một người chạy Maven trên máy của họ nhận phiên bản dependency khác với CI dù hai bên dùng cùng mã nguồn.
+You open `app/pom.xml` and see no `maven-compiler-plugin` version declared, yet Maven still knows to use a specific version. You do not see `maven.compiler.release` in the module's POM, yet the build compiles for Java 17. Or someone runs Maven on their machine and gets a different dependency version from CI despite both using the exact same source code.
 
-Đó là lúc cần xem **effective POM**: mô hình POM cuối cùng mà Maven xây dựng từ cấu hình dự án, parent POM, Super POM, những profile đang hoạt động và quá trình nội suy/ghép cấu hình. Goal `help:effective-pom` của **Maven Help Plugin** xuất mô hình này dưới dạng XML để người học kiểm tra giá trị cuối cùng và xác định nguồn của chúng.
+That is when you need to inspect the **effective POM**: the final POM model Maven constructs from project configuration, parent POMs, the Super POM, active profiles, and model interpolation/assembly. The `help:effective-pom` goal of the **Maven Help Plugin** outputs this model as XML so learners can check final values and pinpoint their sources.
 
-Bài này giải thích cách sử dụng **`help:effective-pom` để truy tìm nguồn cấu hình**. Trọng tâm là phương pháp điều tra một giá trị không xuất hiện, xuất hiện khác mong đợi hoặc bị ghi đè; không chỉ là học thuộc một lệnh.
+This lesson explains how to use **`help:effective-pom` to trace configuration sources**. The focus is on a method for investigating a value that is missing, differs from expectations, or has been overridden—not just memorizing one command.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích khác nhau giữa POM gốc, parent POM, Super POM và effective POM.
-2. Chạy `help:effective-pom` bằng một phiên bản Help Plugin xác định, xuất kết quả ra tệp và bật **`verbose`** để đọc chú thích nguồn.
-3. Lần theo cấu hình compiler, plugin, dependency và thuộc tính từ POM con, POM cha, profile hoặc cấu hình mặc định.
-4. Kết hợp `help:active-profiles`, `help:evaluate`, `help:effective-settings`, `dependency:tree` và log để xác định đúng vấn đề.
-5. Phân biệt cái **effective POM cho thấy** với cái nó **chưa chứng minh**: dependencies đã phân giải, thứ tự thực thi goal, giá trị runtime, settings/credential và môi trường CI.
-6. Áp dụng quy trình chẩn đoán có thể lặp lại trước khi sửa POM.
+1. Explain the differences among the source POM, parent POM, Super POM, and effective POM.
+2. Run `help:effective-pom` using a pinned Help Plugin version, export the output to a file, and enable **`verbose`** to read origin comments.
+3. Trace compiler, plugin, dependency, and property configurations back to the child POM, parent POM, profile, or default configuration.
+4. Combine `help:active-profiles`, `help:evaluate`, `help:effective-settings`, `dependency:tree`, and logs to diagnose the exact issue.
+5. Distinguish what the **effective POM shows** from what it **does not prove**: resolved dependencies, goal execution order, runtime values, settings/credentials, and the CI environment.
+6. Apply a repeatable diagnostic workflow before editing the POM.
 
-**Tình huống mẫu:**
+**Sample scenario:**
 
 ~~~text
 app/pom.xml:
-    không thấy phiên bản compiler plugin
-    không thấy maven.compiler.release
+    no compiler plugin version visible
+    no maven.compiler.release visible
                   |
                   v
           Maven Model Builder
@@ -38,22 +38,22 @@ app/pom.xml:
     maven.compiler.release = 17
                   |
                   v
-    Xem nguồn: parent POM? profile? default?
+    Inspect source: parent POM? profile? default?
 ~~~
 
-Đây là mô hình khái quát. Effective POM mô tả **mô hình dự án sau khi Maven kết hợp các nguồn cấu hình**, nhưng không có nghĩa mọi tham số runtime cuối cùng của mọi plugin đã được tính xong.
+This is a conceptual model. The effective POM describes the **project model after Maven merges configuration sources**, but does not mean every final runtime parameter of every plugin has already been computed.
 
-## 2. Các lớp nguồn cấu hình cần phân biệt
+## 2. Configuration Source Layers to Distinguish
 
-### 2.1. POM trực tiếp của module
+### 2.1. The Module's Direct POM
 
-Thông thường đây là `pom.xml` tại thư mục module đang build. Nó có thể chứa `<properties>`, `<dependencies>`, `<dependencyManagement>`, `<build>`, `<plugins>`, `<pluginManagement>` và `<profiles>`. Một module thường chỉ khai báo các giá trị đặc thù, vì cấu hình dùng chung đã nằm trong parent.
+Normally this is `pom.xml` in the directory of the module being built. It can contain `<properties>`, `<dependencies>`, `<dependencyManagement>`, `<build>`, `<plugins>`, `<pluginManagement>`, and `<profiles>`. A module often declares only specific overrides, because shared configuration lives in the parent.
 
-### 2.2. Parent POM và kế thừa
+### 2.2. Parent POM and Inheritance
 
-Một module trỏ đến parent POM bằng `<parent>`. Maven có thể kế thừa thuộc tính, danh sách plugin và dependency, plugin management, dependency management cùng nhiều cấu hình khác theo quy tắc của Maven Model Builder.
+A module points to a parent POM via `<parent>`. Maven can inherit properties, plugin and dependency lists, plugin management, dependency management, and many other settings according to Maven Model Builder rules.
 
-Ví dụ module không ghi `maven.compiler.release` nhưng parent có:
+For example, if the module omits `maven.compiler.release` while the parent has:
 
 ~~~xml
 <properties>
@@ -61,115 +61,115 @@ Ví dụ module không ghi `maven.compiler.release` nhưng parent có:
 </properties>
 ~~~
 
-thì giá trị này có thể xuất hiện trong effective POM của module. Khi điều tra, phải xem **đúng chuỗi parent**; một parent có thể lại kế thừa từ parent khác.
+then this value can appear in the module's effective POM. When investigating, examine the **entire parent chain**; a parent can itself inherit from another parent.
 
-`<relativePath>` trong `<parent>` chỉ nơi Maven tìm file POM cha trên đĩa khi áp dụng. Nếu path không phù hợp, Maven có thể tìm parent qua repository tùy cấu hình và báo lỗi nếu không tìm thấy. **Parent** và **aggregator** khác nhau: `<parent>` tạo quan hệ kế thừa; `<modules>` tạo danh sách module được reactor xử lý. Một POM có thể đóng cả hai vai trò, nhưng `<modules>` không tự làm module kế thừa thuộc tính.
+`<relativePath>` inside `<parent>` tells Maven where to look on disk for the parent POM when applicable. If the path does not match, Maven may look up the parent via repositories depending on configuration, or fail if it cannot be found. **Parent** and **aggregator** differ: `<parent>` creates an inheritance relationship; `<modules>` creates a list of modules processed by the reactor. One POM can serve both roles, yet `<modules>` does not by itself cause modules to inherit properties.
 
 ### 2.3. Super POM
 
-Maven có một **Super POM** cung cấp các giá trị nền tảng như cấu hình repository mặc định, tên thư mục build và những mặc định khác. Khi bạn không khai báo một trường nào đó, một phần giá trị có thể đến từ Super POM hoặc từ **binding của packaging/phiên bản Maven**, chứ không nhất thiết là do parent POM công ty đặt.
+Maven includes a **Super POM** providing baseline values such as default repository configurations, build directory names, and other defaults. When you omit a field, part of the value may come from the Super POM or from **packaging/Maven-version bindings**, rather than necessarily being set by a corporate parent POM.
 
-Đừng sửa một file “Super POM” để thay đổi build. Thay đổi cần thiết nên khai báo có chủ đích ở POM của dự án hoặc parent dùng chung và cố định Maven/phiên bản plugin phù hợp.
+Do not modify a "Super POM" file to alter builds. Necessary changes should be declared intentionally in the project's POM or shared parent, pinning Maven/plugin versions appropriately.
 
-### 2.4. Profile đang hoạt động
+### 2.4. Active Profiles
 
-Profile trong `pom.xml` hoặc Maven settings có thể bổ sung/thay đổi phần cấu hình dùng cho môi trường khác nhau. Profile có thể kích hoạt bằng `-P`, thuộc tính `-D`, JDK, hệ điều hành, file hoặc `settings.xml` tùy cấu hình.
+Profiles in `pom.xml` or Maven settings can add or alter configuration sections for different environments. Profiles can activate via `-P`, `-D` properties, JDK, OS, files, or `settings.xml` depending on configuration.
 
-Điểm quan trọng: **profile không đơn giản được kế thừa như một đối tượng nguyên vẹn**. Maven xử lý profile trong quá trình dựng model; **tác động của profile đang hoạt động** mới được ghép vào model tương ứng và có thể được kế thừa. Vì vậy khi thấy giá trị khác nhau giữa hai môi trường, phải kiểm tra **profile nào đang hoạt động**, không chỉ so hai file `pom.xml`.
+Important point: **profiles are not simply inherited as intact objects**. Maven processes profiles while constructing the model; the **effects of active profiles** are merged into the corresponding model and can then be inherited. Thus, when seeing different values between two environments, check **which profiles are active**, not just diff two `pom.xml` files.
 
-### 2.5. Lệnh Maven và cấu hình ngoài POM
+### 2.5. Maven Command and External Configuration
 
-Một số thay đổi đến từ command line và môi trường:
+Some changes come from the command line and environment:
 
-- `-Pdev` chọn profile.
-- `-Dmaven.compiler.release=21` hoặc các `-D...` khác có thể chi phối plugin/configuration tại thời điểm thực thi.
-- `.mvn/maven.config` có thể cung cấp các tùy chọn Maven cho dự án.
-- `~/.m2/settings.xml` và settings toàn cục quản lý mirror, server, proxy, repository/profile.
-- Maven Wrapper xác định phiên bản Maven mà dự án chạy; JDK/JAVA_HOME quyết định JVM.
-- Environment variables, system properties, plugin configuration và cách plugin đánh giá biểu thức có thể ảnh hưởng kết quả cuối.
+- `-Pdev` selects a profile.
+- `-Dmaven.compiler.release=21` or other `-D...` flags can govern plugins/configuration at execution time.
+- `.mvn/maven.config` can supply Maven options for the project.
+- `~/.m2/settings.xml` and global settings manage mirrors, servers, proxies, and repositories/profiles.
+- Maven Wrapper determines which Maven version the project runs; JDK/`JAVA_HOME` determines the JVM.
+- Environment variables, system properties, plugin configuration, and how plugins evaluate expressions can affect the final result.
 
-**Không giả định toàn bộ nguồn này sẽ hiện thành các dòng trong effective POM.** Cần công cụ bổ trợ để kiểm chứng profile, settings, dependency resolution hoặc tham số plugin runtime.
+**Do not assume all of these sources appear as lines in the effective POM.** Complementary tools are needed to verify profiles, settings, dependency resolution, or runtime plugin parameters.
 
-## 3. Lệnh cơ bản và tùy chọn để truy nguồn
+## 3. Basic Command and Options for Tracing Sources
 
-Apache Maven Help Plugin cung cấp goal:
+Apache Maven Help Plugin provides the goal:
 
 ~~~bash
 mvn help:effective-pom
 ~~~
 
-Nó có thể in XML rất dài ra terminal. Khi cần điều tra nghiêm túc, nên cố định phiên bản Help Plugin và ghi ra tệp để tìm kiếm, so sánh.
+It can print very long XML to the terminal. When investigating seriously, pin the Help Plugin version and write to a file for searching and comparison.
 
-Bài học dùng **Maven Help Plugin 3.5.2** làm phiên bản minh họa. Bạn có thể gọi đầy đủ tọa độ plugin để tránh phụ thuộc phiên bản được phân giải ngầm:
+This lesson uses **Maven Help Plugin 3.5.2** as the illustrative version. You can invoke full plugin coordinates to avoid relying on implicitly resolved versions:
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-pom -Doutput=effective-pom.xml
 ~~~
 
-Các phần của lệnh:
+Command parts:
 
-| Thành phần | Tác dụng |
+| Component | Effect |
 | --- | --- |
-| `-B` | Batch mode, phù hợp script/CI |
-| `-ntp` | Giảm tiến trình tải artifact trong log |
-| `org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-pom` | Chọn chính xác group, artifact, phiên bản plugin và goal |
-| `-Doutput=effective-pom.xml` | Viết effective POM ra tệp UTF-8 thay vì in toàn bộ XML ra console |
+| `-B` | Batch mode, suitable for scripts/CI |
+| `-ntp` | Suppresses artifact download progress in logs |
+| `org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-pom` | Selects exact plugin group, artifact, version, and goal |
+| `-Doutput=effective-pom.xml` | Writes the effective POM to a UTF-8 file instead of printing all XML to the console |
 
-Nếu cần biết **từng phần tử đến từ đâu**, dùng:
+If you need to know **where each element came from**, use:
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-pom -Dverbose=true -Doutput=effective-pom-verbose.xml
 ~~~
 
-Tùy chọn `verbose` (user property `verbose`) được Maven Help Plugin hỗ trợ từ phiên bản **3.2.0**. Khi bật, plugin thêm **chú thích XML về vị trí/nguồn đầu vào** cho các phần tử. Đây là công cụ hữu ích nhất để truy ngược giá trị về parent, POM hiện tại hoặc nguồn mô hình phù hợp.
+The `verbose` option (user property `verbose`) has been supported by the Maven Help Plugin since version **3.2.0**. When enabled, the plugin adds **XML comments showing the input location/source** for elements. This is the single most useful tool for tracing values back to a parent, current POM, or appropriate model source.
 
-**Cần lưu ý về chứng cứ:** chú thích do plugin tạo phản ánh vị trí phần tử ở những nguồn model mà Maven biết; sau quá trình ghép, nội suy và quản lý phiên bản, không phải mọi quyết định cuối cùng đều có một “dòng POM duy nhất” giải thích trọn vẹn. Hãy dùng chú thích làm **đầu mối**, sau đó mở file nguồn, kiểm tra profile và xác nhận bằng lệnh Maven phù hợp.
+**Evidence caveat:** comments generated by the plugin reflect element locations in model sources known to Maven; after merging, interpolation, and version management, not every final decision has a single "POM line" that explains everything. Use comments as **leads**, then open source files, check profiles, and verify with appropriate Maven commands.
 
-Với phiên bản Help Plugin **trước 3.2.0**, tham số `verbose` không được hỗ trợ. Nếu chạy lệnh cũ mà không thấy chú thích, kiểm tra phiên bản plugin thật; cách dễ tái lập là gọi đủ tọa độ như ví dụ.
+With Help Plugin versions **older than 3.2.0**, the `verbose` parameter is unsupported. If running an older command produces no comments, check the actual plugin version; the most reproducible approach is invoking full coordinates as shown.
 
-### 3.1. Chọn đúng POM của đúng module
+### 3.1. Selecting the Right POM of the Right Module
 
-Tại một thư mục có `pom.xml`:
+In a directory containing `pom.xml`:
 
 ~~~bash
 mvn -version
 mvn -B -ntp org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-pom -Dverbose=true -Doutput=effective-pom.xml
 ~~~
 
-Ở reactor nhiều module, goal có tính **aggregator** và có thể xử lý nhiều dự án trong build session. Khi chỉ muốn tìm nguồn cấu hình của `app`, hãy **đi vào chính thư mục `app` có POM phù hợp**, hoặc dùng `-f` trỏ trực tiếp đến POM đó:
+In a multi-module reactor, the goal acts as an **aggregator** and can process multiple projects in the build session. When you only want to trace configuration sources for `app`, **cd into the `app` directory containing the matching POM**, or use `-f` to point directly to that POM:
 
 ~~~bash
 mvn -B -ntp -f app/pom.xml org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-pom -Dverbose=true -Doutput=app-effective-pom.xml
 ~~~
 
-Đường dẫn `app/pom.xml` tính từ thư mục hiện tại. Tệp output tương đối có thể được giải quyết theo ngữ cảnh dự án/goal; hãy kiểm tra vị trí tệp thực tế sau lệnh hoặc dùng đường dẫn tuyệt đối khi cần. Không nhầm effective POM của parent `packaging=pom` với effective POM của module ứng dụng.
+The `app/pom.xml` path is relative to the current directory. Relative output paths may be resolved per project/goal context; verify the actual file location afterward or use an absolute path if needed. Do not confuse the effective POM of a `packaging=pom` parent with the effective POM of an application module.
 
-### 3.2. Bật profile đúng như lệnh build thực tế
+### 3.2. Enabling Profiles Exactly Like the Real Build Command
 
-Muốn xem cấu hình khi bật profile `local`:
+To inspect configuration with profile `local` enabled:
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-pom -Plocal -Dverbose=true -Doutput=effective-pom-local.xml
 ~~~
 
-**Quan trọng:** `-Plocal` trong lệnh xem effective POM phải khớp với `-Plocal` của build thực tế. Nếu build dùng `-Denv=prod` để kích hoạt profile bằng property, phải tái hiện điều kiện kích hoạt đó khi chẩn đoán.
+**Important:** `-Plocal` in the effective-POM inspection command must match `-Plocal` in the real build. If the build uses `-Denv=prod` to activate a profile via a property, reproduce that activation condition when diagnosing.
 
-### 3.3. Vì sao nên lưu cả bản thường và bản verbose?
+### 3.3. Why Save Both the Normal and Verbose Outputs?
 
-Bản thường dễ đọc để xác định **giá trị hiệu lực**. Bản verbose có nhiều chú thích giúp **lần ra nguồn**. Khi so sánh trước/sau một thay đổi, nên tạo hai bản cùng điều kiện Maven, JDK, profile và CLI:
+The normal output is easy to read for determining **effective values**. The verbose output contains rich comments for **tracing sources**. When comparing before/after a change, generate both under identical Maven, JDK, profile, and CLI conditions:
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-pom -Doutput=effective-pom.xml
 mvn -B -ntp org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-pom -Dverbose=true -Doutput=effective-pom-verbose.xml
 ~~~
 
-Chỉ giữ các tệp XML xuất ra để điều tra; đừng tự động commit chúng lên repository. Effective POM có thể chứa cấu hình nội bộ hoặc giá trị từ profile/thuộc tính môi trường. Cần xem trước khi chia sẻ và tránh đưa bí mật vào log/report.
+Keep exported XML files only for investigation; do not blindly commit them to the repository. The effective POM can expose internal configuration or values from profiles/environment properties. Review it before sharing and avoid putting secrets into logs/reports.
 
-## 4. Ví dụ chạy được: parent POM, module con và profile
+## 4. Runnable Example: Parent POM, Child Module, and Profile
 
-Ta tạo dự án Maven nhỏ để thấy một cấu hình “biến mất” khỏi POM con nhưng lại xuất hiện trong effective POM. Dự án có một parent kiêm aggregator và một module Java 17.
+Let's create a small Maven project to observe a configuration "missing" from the child POM yet appearing in the effective POM. The project has a parent/aggregator and one Java 17 module.
 
-Cấu trúc:
+Structure:
 
 ~~~text
 config-trace/
@@ -184,7 +184,7 @@ config-trace/
                         └── App.java
 ~~~
 
-### 4.1. Parent POM: config-trace/pom.xml
+### 4.1. Parent POM: `config-trace/pom.xml`
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -224,14 +224,14 @@ config-trace/
 </project>
 ~~~
 
-Giải thích:
+Explanation:
 
-- `<packaging>pom</packaging>` giúp parent làm aggregator; `<modules>` gồm một module `app`.
-- `maven.compiler.release=17` và `demo.label=from-parent` là các property từ parent.
-- `pluginManagement` đặt phiên bản Compiler Plugin `3.14.0` và `release` dùng property. Nó quản lý cấu hình của plugin khi plugin được sử dụng; đây **không phải** một execution mới tự chạy.
-- Không có mã nguồn Java trong parent, nên parent `packaging=pom` không được mong đợi tự compile một Java class.
+- `<packaging>pom</packaging>` allows the parent to serve as an aggregator; `<modules>` includes one module `app`.
+- `maven.compiler.release=17` and `demo.label=from-parent` are properties from the parent.
+- `pluginManagement` sets the Compiler Plugin version to `3.14.0` and configures `release` via a property. It manages the plugin's configuration when the plugin is used; this is **not** a new execution that runs automatically.
+- There is no Java source code in the parent, so the `packaging=pom` parent is not expected to compile any Java classes itself.
 
-### 4.2. Module POM: config-trace/app/pom.xml
+### 4.2. Module POM: `config-trace/app/pom.xml`
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -269,16 +269,16 @@ Giải thích:
 </project>
 ~~~
 
-Điểm chủ ý của ví dụ:
+Intentional points in the example:
 
-- POM con **không khai báo** `<version>` của dự án: nó thừa hưởng `1.0.0` từ parent.
-- POM con **không khai báo** `maven.compiler.release`: lấy từ parent.
-- POM con dùng `maven-compiler-plugin` nhưng **không khai báo version**: phiên bản và configuration được quản lý bởi parent `pluginManagement`.
-- Profile `local` của POM con chỉ thay `demo.label` khi được kích hoạt bằng `-Plocal`; không có `<activation>` nên nó không tự bật.
+- The child POM **does not declare** a project `<version>`: it inherits `1.0.0` from the parent.
+- The child POM **does not declare** `maven.compiler.release`: obtained from the parent.
+- The child POM uses `maven-compiler-plugin` but **declares no version**: the version and configuration are managed by the parent's `pluginManagement`.
+- The child POM's `local` profile only changes `demo.label` when activated with `-Plocal`; it has no `<activation>`, so it does not turn on automatically.
 
-`packaging` của module con không khai báo, vì thế Maven dùng mặc định `jar`. Không nhầm điều đó với `packaging=pom` của parent: POM con vẫn là một dự án JAR có goal compiler, jar theo lifecycle.
+The child module's `packaging` is omitted, so Maven uses the default `jar`. Do not confuse this with the parent's `packaging=pom`: the child POM is still a JAR project with compiler and jar goals per lifecycle.
 
-### 4.3. Java 17: config-trace/app/src/main/java/dev/example/App.java
+### 4.3. Java 17: `config-trace/app/src/main/java/dev/example/App.java`
 
 ~~~java
 package dev.example;
@@ -293,7 +293,7 @@ public final class App {
 }
 ~~~
 
-Từ thư mục `config-trace/app` (chứa POM con), chạy:
+From the `config-trace/app` directory (containing the child POM), run:
 
 ~~~bash
 java -version
@@ -302,33 +302,33 @@ mvn -B -ntp compile
 java -cp target/classes dev.example.App
 ~~~
 
-Với JDK 17+ và quá trình build thành công, **stdout chính xác của lệnh Java cuối** là:
+With JDK 17+ and a successful build, the **exact stdout of the final Java command** is:
 
 ~~~text
 Effective POM demo OK
 ~~~
 
-Maven có thể tải plugin trong lần đầu. Đây là chương trình chạy đầy đủ và độc lập, không yêu cầu framework hay dependency bên thứ ba.
+Maven may download plugins on the first run. This is a complete, standalone runnable program requiring no frameworks or third-party dependencies.
 
-### 4.4. Truy ra release và plugin version
+### 4.4. Tracing `release` and Plugin Version
 
-Ở `config-trace/app`, chạy:
+In `config-trace/app`, run:
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-pom -Dverbose=true -Doutput=effective-pom.xml
 ~~~
 
-Mở `effective-pom.xml` và tìm:
+Open `effective-pom.xml` and locate:
 
-- `<artifactId>app</artifactId>`: đang xem **POM của module**.
-- `<packaging>jar</packaging>`: packaging cuối của app.
-- `<maven.compiler.release>17</maven.compiler.release>`: property được kế thừa.
-- `<artifactId>maven-compiler-plugin</artifactId>` và `<version>3.14.0</version>`: phiên bản plugin được quản lý từ parent.
-- `<release>17</release>` hoặc biểu thức tương ứng tại phần cấu hình plugin (tùy giai đoạn nội suy và cách render): hãy kiểm tra cả `maven.compiler.release`, `pluginManagement` lẫn `plugins`.
+- `<artifactId>app</artifactId>`: confirming you are inspecting the **module's POM**.
+- `<packaging>jar</packaging>`: final packaging of `app`.
+- `<maven.compiler.release>17</maven.compiler.release>`: inherited property.
+- `<artifactId>maven-compiler-plugin</artifactId>` and `<version>3.14.0</version>`: plugin version managed from parent.
+- `<release>17</release>` or corresponding expression in plugin configuration (depending on interpolation stage and rendering): check `maven.compiler.release`, `pluginManagement`, and `plugins`.
 
-**Cách truy nguồn:** đọc chú thích XML do `-Dverbose=true` tạo cạnh các phần tử liên quan. Đối chiếu chúng với `../pom.xml`, `app/pom.xml` và các parent khác nếu có. Chú thích minh họa **vị trí đầu vào**, chứ không phải một công cụ xác nhận dependency/plugin đã chạy thành công.
+**How to trace the source:** read the XML comments added by `-Dverbose=true` next to the relevant elements. Cross-reference them with `../pom.xml`, `app/pom.xml`, and any higher parents. Comments illustrate **input locations**, not a confirmation tool proving dependencies/plugins ran successfully.
 
-Có thể dùng lệnh tìm văn bản phù hợp hệ điều hành:
+You can use a text search command appropriate for your OS:
 
 Linux/macOS:
 
@@ -343,28 +343,28 @@ Windows PowerShell:
 Select-String -Path .\effective-pom.xml -Pattern 'maven.compiler.release','maven-compiler-plugin' -Context 4,4
 ~~~
 
-Đầu ra grep/Select-String có thể gồm nhiều vị trí. Hãy nhìn **ngữ cảnh XML**: một plugin có thể xuất hiện trong `<pluginManagement>`, `<plugins>` hoặc phần khác, và không phải mọi lần xuất hiện đều có cùng ý nghĩa.
+`grep`/`Select-String` output may match multiple locations. Look at the **XML context**: a plugin can appear under `<pluginManagement>`, `<plugins>`, or elsewhere, and not every occurrence carries the same meaning.
 
-## 5. Truy xem profile đã thay giá trị thế nào
+## 5. Tracing How Profiles Change Values
 
-Trong `app/pom.xml` có profile `local` đặt `demo.label=from-local-profile`. Ta so sánh hai trường hợp.
+In `app/pom.xml`, the `local` profile sets `demo.label=from-local-profile`. Let's compare two cases.
 
-### 5.1. Khi không bật profile
+### 5.1. With No Profile Enabled
 
-Trong thư mục `config-trace/app`:
+In `config-trace/app`:
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-pom -Dverbose=true -Doutput=effective-base.xml
 mvn -q org.apache.maven.plugins:maven-help-plugin:3.5.2:evaluate -Dexpression=demo.label -DforceStdout
 ~~~
 
-Trong điều kiện ví dụ và không có settings/profile khác thay đổi giá trị, lệnh `help:evaluate` dự kiến in:
+Under the example's conditions and with no other settings/profiles altering the value, `help:evaluate` is expected to print:
 
 ~~~text
 from-parent
 ~~~
 
-Giá trị được kế thừa từ `config-trace/pom.xml`. Một đoạn XML đặc trưng trong effective POM:
+The value is inherited from `config-trace/pom.xml`. A typical XML excerpt in the effective POM:
 
 ~~~xml
 <properties>
@@ -373,116 +373,116 @@ Giá trị được kế thừa từ `config-trace/pom.xml`. Một đoạn XML �
 </properties>
 ~~~
 
-Trên thực tế file effective POM có thêm nhiều property/element và comment; đoạn trên chỉ trích các trường cần tìm, **không phải toàn bộ kết quả**.
+In practice, the effective POM file contains many more properties/elements and comments; the snippet above extracts only the fields of interest, **not the entire output**.
 
-### 5.2. Khi bật profile local
+### 5.2. With the `local` Profile Enabled
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-pom -Plocal -Dverbose=true -Doutput=effective-local.xml
 mvn -q org.apache.maven.plugins:maven-help-plugin:3.5.2:evaluate -Plocal -Dexpression=demo.label -DforceStdout
 ~~~
 
-Giá trị của `demo.label` trong mô hình sau khi kích hoạt profile `local`:
+Value of `demo.label` in the model after activating the `local` profile:
 
 ~~~text
 from-local-profile
 ~~~
 
-So `effective-base.xml` với `effective-local.xml` bằng diff viewer; tìm `demo.label` và chú thích đầu vào cạnh thuộc tính. Sự khác biệt cho thấy profile đã áp dụng vào mô hình; nếu không thấy, hãy kiểm tra profile có thật trong dự án đang chạy hay không và có profile khác cùng sửa thuộc tính không.
+Compare `effective-base.xml` against `effective-local.xml` using a diff viewer; look for `demo.label` and the source comment next to the property. The difference shows the profile was applied to the model; if not seen, check whether the profile actually exists in the project being run and whether another profile modifies the same property.
 
-### 5.3. Lệnh kiểm tra profile đang hoạt động
+### 5.3. Command to Inspect Active Profiles
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-help-plugin:3.5.2:active-profiles
 mvn -B -ntp org.apache.maven.plugins:maven-help-plugin:3.5.2:active-profiles -Plocal
 ~~~
 
-`help:active-profiles` cung cấp danh sách profile đang hoạt động cho build, thường kèm nguồn profile. Nó hỗ trợ điều tra các profile từ POM hoặc settings mà bạn không thấy ngay trong tệp POM đang mở.
+`help:active-profiles` lists active profiles for the build, typically along with each profile's source. It helps investigate profiles from POMs or settings that you do not immediately see in the open POM file.
 
-**Không đánh đồng:** khai báo `<profile>` trong POM **không có nghĩa nó đang hoạt động**. Effective POM phản ánh **tác động của profile đã được kích hoạt**, còn `help:all-profiles` giúp tìm profile có thể sử dụng.
+**Do not equate:** declaring `<profile>` in a POM **does not mean it is active**. The effective POM reflects **the effects of activated profiles**, while `help:all-profiles` helps discover available profiles.
 
-## 6. Quy trình truy nguồn một giá trị cấu hình bất kỳ
+## 6. Six-Step Process to Trace Any Configuration Value
 
-Khi gặp một cấu hình “không biết đến từ đâu”, làm theo sáu bước sau.
+When encountering a setting whose origin is unclear, follow these six steps.
 
-### Bước 1: tái hiện chính xác ngữ cảnh build
+### Step 1: Reproduce the Exact Build Context
 
-Ghi nhận:
+Record:
 
-- Đang ở **module** nào, `pom.xml` nào? Nếu cần, chỉ rõ `-f đường/dẫn/pom.xml`.
-- Maven/JDK nào? `mvn -version` hoặc `./mvnw -version`.
-- Có `-P...`, `-D...`, `.mvn/maven.config` hoặc biến môi trường nào liên quan?
-- CI/IDE dùng Maven Runner riêng hay dùng shell/Wrapper?
-- Chế độ build là `compile`, `test`, `package` hay goal plugin trực tiếp nào?
+- Which **module** and which `pom.xml`? If needed, specify `-f path/to/pom.xml`.
+- Which Maven/JDK? `mvn -version` or `./mvnw -version`.
+- Are there `-P...`, `-D...`, `.mvn/maven.config`, or relevant environment variables?
+- Does CI/IDE use its own Maven Runner or shell/Wrapper?
+- Is the build mode `compile`, `test`, `package`, or a direct plugin goal?
 
-Không lấy effective POM của **parent tại thư mục gốc** để kết luận về một module cụ thể khi hai POM có cấu hình khác nhau.
+Do not take the effective POM of the **parent at the root directory** to draw conclusions about a specific module when the two POMs have different configurations.
 
-### Bước 2: xuất effective POM cùng điều kiện
+### Step 2: Export Effective POM Under Identical Conditions
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-pom -Dverbose=true -Doutput=effective-pom.xml
 ~~~
 
-Nếu build thực tế có `-Pci`, thêm `-Pci` vào lệnh điều tra. Nếu build thực tế có property kích hoạt profile, thêm property tương ứng. Hãy đảm bảo profile, JDK, Maven, POM và user settings tương đồng với môi trường lỗi.
+If the actual build passes `-Pci`, include `-Pci` in the diagnostic command. If the actual build has a property triggering profile activation, include that matching property. Ensure profiles, JDK, Maven, POM, and user settings match the failing environment.
 
-### Bước 3: tìm đúng XPath/ngữ cảnh XML
+### Step 3: Locate the Right XPath/XML Context
 
-Một số vị trí thường gặp:
+Common locations:
 
-| Cần truy | Nơi tìm trong effective POM |
+| What to Trace | Where to Look in Effective POM |
 | --- | --- |
-| Java release | `/project/properties/maven.compiler.release` và phần compiler plugin |
-| Phiên bản plugin | `/project/build/plugins/plugin` hoặc `/project/build/pluginManagement/plugins/plugin` |
-| Phiên bản dependency trực tiếp | `/project/dependencies/dependency` |
-| Phiên bản do dependencyManagement quản lý | `/project/dependencyManagement/dependencies/dependency` |
-| Source/resource path | `/project/build/sourceDirectory`, `resources` hoặc `testResources` |
+| Java release | `/project/properties/maven.compiler.release` and the compiler plugin section |
+| Plugin version | `/project/build/plugins/plugin` or `/project/build/pluginManagement/plugins/plugin` |
+| Direct dependency version | `/project/dependencies/dependency` |
+| Version managed by `dependencyManagement` | `/project/dependencyManagement/dependencies/dependency` |
+| Source/resource paths | `/project/build/sourceDirectory`, `resources`, or `testResources` |
 | Version/project coordinates | `/project/groupId`, `artifactId`, `version` |
-| Build profiles đã áp dụng | Quan sát kết quả ghép và dùng `help:active-profiles` bổ sung |
+| Applied build profiles | Observe merged result and supplement with `help:active-profiles` |
 
-Các đường dẫn trên mang tính minh họa theo cấu trúc XML; Maven POM có namespace XML nên XPath trong công cụ thực tế cần xử lý namespace đúng. Tìm bằng text thường đủ cho một vài thuộc tính.
+These paths illustrate the XML structure; Maven POMs have an XML namespace so real XPath tools must handle namespaces properly. Text search is usually sufficient for a few attributes.
 
-### Bước 4: lần theo chú thích nguồn
+### Step 4: Follow the Origin Comments
 
-Bật `-Dverbose=true` rồi xem comment ở gần phần tử. Từ đó mở parent POM/module POM tương ứng để tìm định nghĩa gốc. Nếu comment gợi đến POM của dependency/parent nằm trong Maven local repository, hãy kiểm tra tọa độ parent và version, không giả định repository tự dùng bản mới nhất.
+Enable `-Dverbose=true` and inspect comments near the element. From there, open the corresponding parent POM or module POM to locate the original definition. If a comment points to a dependency/parent POM in the Maven local repository, inspect the parent coordinates and version rather than assuming the repository automatically uses the latest version.
 
-Cẩn thận nếu thấy nhiều giá trị cùng tên: `<version>` của plugin **khác** `<version>` của dependency; `<source>` trong Compiler Plugin **khác** nguồn file Java. Phải xác định **đường dẫn XML đầy đủ** trước khi ra quyết định.
+Be careful if you see multiple values with the same tag name: a plugin's `<version>` **differs** from a dependency's `<version>`; `<source>` in Compiler Plugin **differs** from Java source files. Always identify the **full XML path** before deciding.
 
-### Bước 5: kiểm tra bằng công cụ phù hợp
+### Step 5: Verify with the Right Complementary Tools
 
-- `help:active-profiles`: profile nào thực sự hoạt động?
-- `help:evaluate`: giá trị expression cụ thể là gì ở ngữ cảnh Maven này?
-- `help:effective-settings`: settings Maven cuối cùng sau khi ghép user/global settings (có thể chứa thông tin nhạy cảm).
-- `dependency:tree`: dependency nào thực sự được phân giải, dependency nào bị chọn qua mediation?
-- `help:describe`: mục tiêu, tham số và default phase của một plugin goal.
-- Log bình thường hoặc `-X` (chỉ khi cần, tránh ghi lộ credential): plugin version/goal/execution và tham số được dùng thực tế.
+- `help:active-profiles`: which profiles are actually active?
+- `help:evaluate`: what is the specific expression value in this Maven context?
+- `help:effective-settings`: final Maven settings after merging user/global settings (may contain sensitive info).
+- `dependency:tree`: which dependencies were actually resolved, and which were chosen by mediation?
+- `help:describe`: goals, parameters, and default phase of a plugin goal.
+- Normal logs or `-X` (only when necessary, avoiding credential leaks): plugin version/goal/execution and parameters actually used.
 
-### Bước 6: sửa ở cấp phù hợp và so sánh lại
+### Step 6: Fix at the Right Level and Re-Compare
 
-Nếu plugin version bị kế thừa từ parent, cân nhắc sửa parent chung khi đó là chính sách toàn hệ thống, hoặc ghi đè có chủ đích ở module cần khác. Nếu version dependency được quản lý trong BOM, sửa `dependencyManagement` hoặc nâng BOM, thay vì chỉnh từng dependency một cách thiếu hệ thống. Nếu profile không mong muốn được bật, sửa điều kiện kích hoạt hoặc cách gọi CLI/CI.
+If a plugin version is inherited from the parent, consider updating the shared parent when it is a system-wide policy, or intentionally overriding in the module that needs an exception. If a dependency version is managed in a BOM, update `dependencyManagement` or upgrade the BOM rather than patching individual dependencies haphazardly. If an unwanted profile is active, fix the activation condition or CLI/CI invocation.
 
-Sau thay đổi, xuất lại effective POM với **cùng** tham số, xem diff ở phần liên quan, rồi chạy build/test cần thiết để chứng minh vấn đề được giải quyết. **Effective POM là bằng chứng của cấu hình model; build/test là bằng chứng của hành vi thực tế.**
+After making changes, re-export the effective POM with the **same** arguments, diff the relevant sections, and run the required build/tests to prove the issue is solved. **The effective POM is evidence of model configuration; build/tests are evidence of actual behavior.**
 
-## 7. Các tình huống chẩn đoán phổ biến
+## 7. Common Diagnostic Scenarios
 
-### 7.1. Compiler Plugin dùng phiên bản không khai báo trong module
+### 7.1. Compiler Plugin Uses a Version Not Declared in the Module
 
-**Triệu chứng:** log có `maven-compiler-plugin:x.y.z:compile` dù module POM không có `<version>`.
+**Symptom:** logs show `maven-compiler-plugin:x.y.z:compile` even though the module POM has no `<version>`.
 
-**Điều tra:**
+**Investigation:**
 
-1. Tìm `maven-compiler-plugin` trong effective POM.
-2. So `build/plugins` với `build/pluginManagement`; chú ý phiên bản trong parent.
-3. Đọc comment `verbose` để tìm file nguồn.
-4. Xác định packaging `jar` có default binding compiler hay module dùng `<executions>` riêng.
-5. Đối chiếu phiên bản hiển thị trong log `compile`, vì effective POM chưa phải chứng cứ goal đã chạy.
+1. Search for `maven-compiler-plugin` in the effective POM.
+2. Compare `build/plugins` against `build/pluginManagement`; note the version in the parent.
+3. Read the `verbose` comment to find the source file.
+4. Check whether `jar` packaging has default compiler bindings or the module defines custom `<executions>`.
+5. Cross-check the version printed in the `compile` log, since the effective POM alone does not prove the goal ran.
 
-**Kết luận hợp lý:** một plugin có thể được **cấu hình version** ở `pluginManagement` nhưng chỉ **được gọi** bởi binding mặc định hoặc execution thích hợp. `pluginManagement` tự nó không có nghĩa Maven sẽ chạy một goal mới.
+**Reasonable conclusion:** a plugin can have its **version configured** in `pluginManagement` yet only **be invoked** by default bindings or an appropriate execution. `pluginManagement` by itself does not cause Maven to run a new goal.
 
-### 7.2. Java release bị đổi dù POM con không khai báo
+### 7.2. Java Release Changes Even Though Child POM Declares Nothing
 
-**Triệu chứng:** JDK 21 đã cài nhưng dự án dùng Java release 17 hoặc lỗi `release version 21 not supported`.
+**Symptom:** JDK 21 is installed, yet the project uses Java release 17 or fails with `release version 21 not supported`.
 
-**Điều tra:**
+**Investigation:**
 
 ~~~bash
 java -version
@@ -491,194 +491,194 @@ mvn -version
 mvn -q org.apache.maven.plugins:maven-help-plugin:3.5.2:evaluate -Dexpression=maven.compiler.release -DforceStdout
 ~~~
 
-Sau đó xem `maven.compiler.release` và cấu hình Compiler Plugin trong effective POM verbose.
+Then inspect `maven.compiler.release` and the Compiler Plugin configuration in the verbose effective POM.
 
-**Phân biệt:** `maven.compiler.release=17` chỉ mức Java đích của compiler; nó **không quyết định JDK chạy Maven**. `mvn -version` mới cho thấy Java đang khởi chạy Maven. Compiler có thể dùng JDK khác qua Toolchains. Nếu còn sự khác biệt, xem cấu hình thực sự của goal compiler và Maven Toolchains thay vì suy từ riêng một giá trị XML.
+**Distinction:** `maven.compiler.release=17` only sets the compiler target Java level; it **does not determine which JDK runs Maven**. `mvn -version` shows which Java launches Maven. The compiler can use another JDK via Toolchains. If discrepancies persist, inspect the actual configuration of the compiler goal and Maven Toolchains rather than guessing from a single XML value.
 
-### 7.3. Dependency không có version nhưng build vẫn chọn được
+### 7.3. Dependency Has No Version Yet the Build Resolves One
 
-Một dependency trong `<dependencies>` có thể bỏ `<version>` vì parent hoặc BOM đã quản lý nó bằng `<dependencyManagement>`.
+A dependency in `<dependencies>` can omit `<version>` because a parent or BOM manages it via `<dependencyManagement>`.
 
-Đọc effective POM, tìm chính dependency đó trong `<dependencyManagement>` và `<dependencies>`; kiểm tra giá trị `groupId`, `artifactId`, `type` và `classifier` khi cần. Nếu BOM được import, cần truy tọa độ/version BOM và nội dung BOM tương ứng. **Không phải mọi nguồn version đã được quản lý sẽ có một chú thích đơn giản trỏ duy nhất về POM hiện tại.**
+Read the effective POM and locate that exact dependency in `<dependencyManagement>` and `<dependencies>`; check `groupId`, `artifactId`, `type`, and `classifier` if needed. If a BOM is imported, trace the BOM's coordinates/version and the BOM's contents. **Not every managed version source will have a simple comment pointing solely to the current POM.**
 
-Quan trọng hơn, effective POM **không phải dependency graph đã giải quyết**; nó không tự hiển thị đầy đủ các dependency transitively selected hay cơ chế xung đột. Dùng:
+More importantly, the effective POM is **not the resolved dependency graph**; it does not fully show transitively selected dependencies or conflict mediation. Use:
 
 ~~~bash
 mvn -B -ntp dependency:tree
 ~~~
 
-khi cần biết phiên bản cuối cùng Maven thực sự chọn cho dependency graph. Với dự án cần tính tái lập cao, cân nhắc cố định phiên bản Maven Dependency Plugin trong quy trình CI.
+when you need to know the final version Maven actually chose in the dependency graph. For projects requiring high reproducibility, consider pinning the Maven Dependency Plugin version in CI workflows.
 
-### 7.4. Profile local và CI cho cấu hình khác nhau
+### 7.4. Local and CI Profiles Produce Different Configuration
 
-**Triệu chứng:** máy cá nhân dùng `demo.label=from-local-profile`, CI dùng `from-parent`.
+**Symptom:** personal machine uses `demo.label=from-local-profile`, while CI uses `from-parent`.
 
-**Điều tra:** so profile active bằng `help:active-profiles` và compare effective POM của hai môi trường. Tìm `-P` trong lệnh CI, `.mvn/maven.config` và điều kiện kích hoạt bởi property, JDK, OS hoặc file.
+**Investigation:** compare active profiles via `help:active-profiles` and diff the effective POMs of both environments. Look for `-P` in CI commands, `.mvn/maven.config`, and activation conditions driven by properties, JDK, OS, or files.
 
-Đừng sửa `pom.xml` chung chỉ để ép giá trị từ môi trường local. Trước tiên xác định nguyên nhân profile không được kích hoạt hoặc bị profile khác ghi đè.
+Do not edit the shared `pom.xml` just to force a local environment value. First determine why the profile was not activated or was overridden by another profile.
 
-### 7.5. Version plugin khác giữa hai máy
+### 7.5. Plugin Version Differs Between Two Machines
 
-Một team dùng lệnh `mvn package` với Maven core khác bản, parent khác version hoặc plugin không được pin rõ ràng thì phiên bản plugin mặc định/cơ chế phân giải có thể thay đổi. Hai effective POM **cùng nội dung không đủ chứng minh** hai môi trường dùng cùng runtime; hãy đối chiếu `mvn -version`, Maven Wrapper, parent/BOM và log.
+If a team runs `mvn package` with different Maven core versions, different parent versions, or unpinned plugins, default plugin versions or resolution behavior may vary. Two effective POMs with **identical content are not enough proof** that both environments share the same runtime; cross-check `mvn -version`, Maven Wrapper, parent/BOM, and logs.
 
-Để dễ tái lập: dùng Wrapper, quản lý plugin version quan trọng qua `pluginManagement` hoặc plugin POM rõ ràng, không phụ thuộc vào phiên bản plugin ngầm định khi cần kiểm soát ổn định.
+For reproducibility: use the Wrapper, manage critical plugin versions via `pluginManagement` or explicit POM declarations, and do not depend on implicit plugin versions when stability matters.
 
-### 7.6. Repository hoặc mirror bất ngờ
+### 7.6. Unexpected Repository or Mirror
 
-`help:effective-pom` có thể cho thấy `<repositories>` hoặc `<pluginRepositories>` trong model, nhưng **mirror, proxy, server credentials và settings profile** có thể được điều khiển bởi `settings.xml`, không nằm hoàn toàn trong effective POM.
+`help:effective-pom` may show `<repositories>` or `<pluginRepositories>` in the model, yet **mirrors, proxies, server credentials, and settings profiles** can be governed by `settings.xml`, which do not reside entirely in the effective POM.
 
-Khi cần, dùng:
+When needed, use:
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-settings -Doutput=effective-settings.xml
 ~~~
 
-**Bảo vệ thông tin nhạy cảm:** effective settings có thể phản ánh server/proxy/credentials hoặc thông tin môi trường nội bộ. Chỉ lưu ở chỗ an toàn và không commit, in ra ticket công khai hay tải lên dịch vụ ngoài. Với `effective-pom` cũng nên kiểm tra dữ liệu trước khi chia sẻ.
+**Protect sensitive information:** effective settings may reflect servers/proxies/credentials or internal environment details. Store only in a safe location and never commit, paste into public tickets, or upload to external services. Review `effective-pom` data before sharing as well.
 
-### 7.7. Một giá trị ở `-D` dường như không khớp property trong XML
+### 7.7. A `-D` Value Appears Not to Match the Property in XML
 
-CLI user properties có thể ảnh hưởng cách Maven/plugin đánh giá biểu thức tại runtime mà phần `<properties>` trong effective POM không thể hiện đầy đủ nguồn hoặc thứ tự ưu tiên theo cách bạn mong đợi.
+CLI user properties can affect how Maven/plugins evaluate expressions at runtime while `<properties>` in the effective POM may not fully display the source or precedence order in the way you expect.
 
-Hãy chạy `help:evaluate` với **cùng** `-D...`, `-P...` và settings như lệnh build; sau đó xem plugin configuration và log thực thi. Đừng kết luận `-D` vô hiệu chỉ vì thấy một property ở parent POM chưa đổi trên màn hình.
+Run `help:evaluate` with the **exact same** `-D...`, `-P...`, and settings as the build command; then inspect plugin configuration and execution logs. Do not conclude `-D` had no effect just because a parent POM property appears unchanged on screen.
 
-## 8. Trường hợp nhiều module: đặt đúng câu hỏi trước khi mở XML
+## 8. Multi-Module Cases: Ask the Right Question Before Opening XML
 
-Giả sử reactor:
+Suppose the reactor is:
 
 ~~~text
 workspace/
-├── pom.xml               (parent và aggregator, packaging=pom)
+├── pom.xml               (parent and aggregator, packaging=pom)
 ├── api/pom.xml
 ├── service/pom.xml
 └── cli/pom.xml
 ~~~
 
-Bạn muốn biết vì sao `service` dùng Compiler Plugin version khác `api`. Cần so **effective POM của từng module**:
+You want to know why `service` uses a different Compiler Plugin version than `api`. Compare the **effective POM of each module**:
 
 ~~~bash
 mvn -B -ntp -f service/pom.xml org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-pom -Dverbose=true -Doutput=service-effective.xml
 mvn -B -ntp -f api/pom.xml org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-pom -Dverbose=true -Doutput=api-effective.xml
 ~~~
 
-Đây là ví dụ giả định cấu trúc folder thực sự tồn tại. Xem cấu hình parent nào đang được mỗi module kế thừa, module nào ghi đè `plugins` và profile nào active. Nếu chạy từ POM aggregator, Help Plugin có thể xuất nhiều effective POM theo build session, khiến người mới tưởng nội dung của module này là module kia.
+This example assumes the folder structure actually exists. Inspect which parent configuration each module inherits, which module overrides `plugins`, and which profiles are active. If run from the aggregator POM, the Help Plugin can emit multiple effective POMs for the build session, leading beginners to mistake one module's section for another's.
 
-Trong dự án đa module, hãy kiểm tra **module header** và artifactId khi nhìn output. Một số goal Help Plugin có hành vi aggregator, vì vậy phạm vi dự án được chọn bằng reactor và `-f` có thể ảnh hưởng số model được xuất. Cách đáng tin là xác định POM hiện tại rồi tìm đúng block của module quan tâm.
+In multi-module projects, check the **module header** and `artifactId` when reading output. Some Help Plugin goals have aggregator behavior, so the reactor scope and `-f` can affect how many models are exported. The reliable approach is targeting the current POM and finding the exact block for the module of interest.
 
-## 9. Giới hạn của effective POM: những gì nó không chứng minh
+## 9. Limitations of the Effective POM: What It Does Not Prove
 
-| Câu hỏi | Effective POM có trả lời trọn vẹn? | Cần bổ sung |
+| Question | Does Effective POM Fully Answer It? | What to Supplement With |
 | --- | --- | --- |
-| Property được khai báo trong model cuối thế nào? | **Thường có** | `help:evaluate` nếu cần kết quả expression |
-| Plugin/dependency version cấu hình là bao nhiêu? | **Có thể thấy** phiên bản khai báo/được quản lý | Log plugin, `dependency:tree` nếu hỏi phiên bản resolved |
-| Một thuộc tính xuất phát từ parent hay POM con? | **Có đầu mối** nhờ `-Dverbose=true` | Đọc parent chain/profile thực tế |
-| Profile nào active? | Chỉ thấy tác động vào model | `help:active-profiles` |
-| Artifact nào được tải và conflict dependency xử lý sao? | **Không đầy đủ** | `dependency:tree` và log resolver |
-| Plugin goal nào thực sự chạy vào phase nào? | Cấu hình model giúp suy ra một phần | Binding packaging, log build, `help:describe` |
-| Runtime Java nào chạy Maven? | **Không** | `mvn -version` |
-| JDK nào thực sự biên dịch (Toolchains)? | **Không chắc** | Log Compiler Plugin/Toolchains |
-| Mirror, proxy, credential nằm đâu? | **Không đầy đủ** | `help:effective-settings` và cấu hình hệ thống (xử lý an toàn) |
-| CI dùng command line/profile nào? | **Không tự biết** ngoài ngữ cảnh lệnh đã gọi | Workflow CI, log job, `.mvn/maven.config` |
-| Build chắc chắn thành công? | **Không** | Chạy `compile`, `test`, `verify` và xem kết quả |
+| How is a property declared in the final model? | **Usually yes** | `help:evaluate` if expression evaluation is needed |
+| What plugin/dependency version is configured? | **Shows** declared/managed version | Plugin logs, `dependency:tree` if asking about resolved version |
+| Did a property come from parent or child POM? | **Provides leads** via `-Dverbose=true` | Read actual parent chain/profiles |
+| Which profiles are active? | Shows only effects on the model | `help:active-profiles` |
+| Which artifacts are downloaded and how are dependency conflicts handled? | **Incomplete** | `dependency:tree` and resolver logs |
+| Which plugin goals actually run in which phases? | Model config helps infer partially | Packaging bindings, build logs, `help:describe` |
+| Which Java runtime runs Maven? | **No** | `mvn -version` |
+| Which JDK actually compiles (Toolchains)? | **Uncertain** | Compiler Plugin/Toolchains logs |
+| Where are mirrors, proxies, and credentials? | **Incomplete** | `help:effective-settings` and system config (handle safely) |
+| Which command line/profiles does CI use? | **Unknown** outside invoked command context | CI workflow, job logs, `.mvn/maven.config` |
+| Is the build guaranteed to succeed? | **No** | Run `compile`, `test`, `verify` and inspect results |
 
-Effective POM **không phải một POM để copy thay thế POM gốc**. Nó chứa các giá trị được kế thừa, mặc định và kết quả phối hợp model nhằm mục đích **quan sát**. Chép nguyên tệp này vào `pom.xml` của dự án có thể gây dư thừa, cố định sai môi trường hoặc mất cấu trúc quản lý của parent/profile. Khi cần sửa, hãy sửa đúng nguồn cấu hình.
+The effective POM is **not a POM to copy over your source POM**. It holds inherited values, defaults, and model assembly results for **inspection** purposes. Copying this entire file into a project's `pom.xml` introduces redundancy, hardcodes environment specifics, or destroys parent/profile management structure. When fixing something, fix the right configuration source.
 
-## 10. Những lỗi hay gặp khi dùng help:effective-pom
+## 10. Common Errors When Using `help:effective-pom`
 
 ### `No plugin found for prefix 'help'`
 
-**Nguyên nhân:** Maven không phân giải được prefix plugin, plugin repository chưa truy cập được hoặc cấu hình resolver lỗi.
+**Cause:** Maven cannot resolve the plugin prefix, the plugin repository is unreachable, or resolver config is broken.
 
-**Khắc phục:** thử gọi plugin bằng đầy đủ groupId/artifactId/version/goal như trong bài. Nếu vẫn lỗi, kiểm tra mạng, mirror, settings và cache plugin. Đừng chuyển sang một repository không tin cậy.
+**Fix:** try invoking the plugin with full `groupId`/`artifactId`/`version`/`goal` as shown in this lesson. If it still fails, check network, mirrors, settings, and plugin cache. Do not switch to an untrusted repository.
 
 ### `The goal you specified requires a project to execute`
 
-**Nguyên nhân:** đang chạy tại thư mục không có `pom.xml` hoặc `-f` trỏ sai.
+**Cause:** running in a directory with no `pom.xml` or `-f` pointing to the wrong location.
 
-**Khắc phục:** vào đúng module/project hoặc dùng `-f đường/dẫn/pom.xml`; `help:effective-pom` yêu cầu Maven project.
+**Fix:** enter the right module/project or use `-f path/to/pom.xml`; `help:effective-pom` requires a Maven project.
 
 ### `Non-resolvable parent POM`
 
-**Nguyên nhân:** Maven không truy cập được parent đúng tọa độ/version, `relativePath` sai hoặc repository/mirror không có artifact.
+**Cause:** Maven cannot access the parent at the right coordinates/version, wrong `relativePath`, or repository/mirror lacks the artifact.
 
-**Khắc phục:** kiểm tra `<parent>` trong POM con, vị trí parent trên đĩa, local/remote repository và quyền truy cập. Không thay version parent tùy ý vì sẽ làm mất cấu hình đã được team xác nhận.
+**Fix:** inspect `<parent>` in the child POM, the parent's location on disk, local/remote repositories, and access permissions. Do not change the parent version arbitrarily, as that discards team-verified configuration.
 
-### Không thấy chú thích nguồn
+### Origin Comments Do Not Appear
 
-**Nguyên nhân:** chạy không có `-Dverbose=true` hoặc Help Plugin quá cũ (trước 3.2.0).
+**Cause:** run without `-Dverbose=true` or Help Plugin is too old (pre-3.2.0).
 
-**Khắc phục:** gọi full plugin `3.5.2` và bật `-Dverbose=true`; nếu XML xuất ra không như dự kiến, kiểm tra file output mới được tạo và phiên bản plugin trong log.
+**Fix:** invoke full plugin `3.5.2` and enable `-Dverbose=true`; if the exported XML looks unexpected, verify the newly written output file and the plugin version in the log.
 
-### File effective POM được tạo nhưng không thấy giá trị vừa thay đổi
+### Effective POM File Is Generated but Recent Changes Are Missing
 
-**Nguyên nhân có thể:** đang xem output cũ, POM của module khác, profile không active, parent không phải bản đang được phân giải, hoặc CLI/environment khác với lệnh build.
+**Possible causes:** viewing a stale output file, a different module's POM, profile not active, parent not the version being resolved, or CLI/environment differing from the build command.
 
-**Khắc phục:** kiểm tra thời gian sửa file output, `-f`, `-P`, `-D`, `help:active-profiles`, `mvn -version` và comment nguồn. Tạo lại file dưới tên khác để so sánh nếu cần.
+**Fix:** check output file modification timestamp, `-f`, `-P`, `-D`, `help:active-profiles`, `mvn -version`, and source comments. Generate the file under a new name for comparison if needed.
 
-### Trong file có nhiều chỗ ghi version và không biết chỗ nào hiệu lực
+### Multiple `<version>` Tags Appear in the File and It Is Unclear Which Applies
 
-**Nguyên nhân:** version của project, parent, dependency, plugin, report plugin và mục quản lý là các khái niệm riêng; cùng tên `<version>` nhưng ở các đường dẫn XML khác nhau.
+**Cause:** project, parent, dependency, plugin, report plugin, and managed versions are distinct concepts; they share the `<version>` tag name at different XML paths.
 
-**Khắc phục:** đọc cả chuỗi thẻ cha và phân biệt `<dependencies>` với `<dependencyManagement>`, `<plugins>` với `<pluginManagement>`. Với version được chọn từ transitive dependencies, dùng `dependency:tree`.
+**Fix:** read the full chain of parent elements and distinguish `<dependencies>` from `<dependencyManagement>`, and `<plugins>` from `<pluginManagement>`. For versions chosen among transitive dependencies, use `dependency:tree`.
 
-### `help:evaluate` không in đúng giá trị cần tìm
+### `help:evaluate` Does Not Print the Expected Value
 
-**Nguyên nhân:** tên expression sai, giá trị không có trong model, shell xử lý tham số, project/profile không đúng hoặc property chỉ có ý nghĩa trong ngữ cảnh plugin runtime.
+**Cause:** wrong expression name, value absent from the model, shell altering arguments, wrong project/profile, or property meaningful only in plugin runtime context.
 
-**Khắc phục:** dùng tên biểu thức chính xác, ví dụ `maven.compiler.release`, `project.version`, `project.build.directory`, kết hợp `-DforceStdout`, và so kết quả với effective POM. Đừng diễn giải một giá trị trống là bằng chứng không có cấu hình trong mọi plugin.
+**Fix:** use exact expression names, such as `maven.compiler.release`, `project.version`, `project.build.directory`, combined with `-DforceStdout`, and compare with the effective POM. Do not interpret an empty value as proof that no configuration exists in every plugin.
 
-### Log Maven in ra giá trị khác với effective POM
+### Maven Logs Print a Different Value Than Effective POM
 
-**Nguyên nhân có thể:** plugin ghi đè config theo execution, user property, toolchain, runtime JVM, hoặc effective POM được tạo với ngữ cảnh khác.
+**Possible causes:** plugin overrides config per execution, user property, toolchain, JVM runtime, or effective POM was generated in a different context.
 
-**Khắc phục:** đối chiếu cùng lệnh Maven/profile/JDK, nhìn `<executions>` và dùng thông tin từ log/plugin documentation. Bật `-X` khi thực sự cần rồi **lọc dữ liệu nhạy cảm** trước khi chia sẻ.
+**Fix:** match the exact Maven command/profile/JDK, check `<executions>`, and consult logs/plugin documentation. Enable `-X` only when truly needed and **strip sensitive data** before sharing.
 
-## 11. Thực hành có đáp án
+## 11. Practice Exercises with Answers
 
-**Bài 1 — xác định nguồn compiler release.** Dùng hai file POM ở mục 4. Trong `app/pom.xml` không có `maven.compiler.release`. Chạy `help:effective-pom -Dverbose=true`. Giá trị cuối mong đợi là gì và đến từ đâu?
+**Exercise 1 — identify compiler release source.** Use the two POM files from section 4. `app/pom.xml` has no `maven.compiler.release`. Run `help:effective-pom -Dverbose=true`. What is the expected final value and where does it come from?
 
-**Đáp án:** `17`, được kế thừa từ `config-trace/pom.xml` của parent; xác minh bằng comment nguồn và thuộc tính trong effective POM.
+**Answer:** `17`, inherited from the parent `config-trace/pom.xml`; verify via source comments and the property in the effective POM.
 
-**Bài 2 — truy phiên bản plugin.** Tại sao module không khai báo `<version>` của Compiler Plugin nhưng vẫn biên dịch được?
+**Exercise 2 — trace plugin version.** Why can the module compile even without declaring `<version>` on the Compiler Plugin?
 
-**Đáp án:** parent `pluginManagement` đặt `maven-compiler-plugin` `3.14.0`; module sử dụng plugin này và packaging `jar` có các binding compile thông thường. Xem phần `pluginManagement` và `plugins` trong effective POM; so với log compile.
+**Answer:** the parent's `pluginManagement` sets `maven-compiler-plugin` `3.14.0`; the module uses this plugin and `jar` packaging has normal compile bindings. Inspect `pluginManagement` and `plugins` in the effective POM; cross-check the compile log.
 
-**Bài 3 — profile tác động thế nào?** So sánh output khi chạy không có `-Plocal` và có `-Plocal`.
+**Exercise 3 — how do profiles affect values?** Compare output when run without `-Plocal` and with `-Plocal`.
 
-**Đáp án:** property `demo.label` trong điều kiện bài tập thay từ `from-parent` sang `from-local-profile`. Dùng `help:active-profiles -Plocal` để xác nhận profile, và `help:evaluate` để đọc đúng expression.
+**Answer:** the `demo.label` property in the exercise changes from `from-parent` to `from-local-profile`. Use `help:active-profiles -Plocal` to confirm the profile, and `help:evaluate` to inspect the exact expression.
 
-**Bài 4 — phân biệt model với dependency resolution.** Effective POM hiện dependency version `2.1`, nhưng người học cần biết vì sao một dependency transitive chọn `2.3`. Chỉ đọc effective POM có đủ không?
+**Exercise 4 — distinguish model from dependency resolution.** The effective POM shows dependency version `2.1`, yet the learner needs to know why a transitive dependency resolved to `2.3`. Is reading only the effective POM enough?
 
-**Đáp án:** không. Dùng `mvn dependency:tree` để xem graph và đường đi/version được chọn. Sau đó truy parent/BOM và `dependencyManagement` nếu có.
+**Answer:** no. Use `mvn dependency:tree` to inspect the graph and path/selected version. Then trace parent/BOM and `dependencyManagement` if applicable.
 
-**Bài 5 — sửa đúng nơi.** Compile plugin version do parent quản lý. Một module cần thử plugin mới, còn các module khác phải ổn định. Bạn sửa đâu?
+**Exercise 5 — fix in the right place.** Compiler plugin version is managed by the parent. One module needs to test a newer plugin, while other modules must stay stable. Where do you edit?
 
-**Đáp án:** có thể khai báo version/configuration có chủ đích ở module nếu chỉ module đó cần khác, kiểm tra effective POM và chạy build/test; thay parent chung chỉ khi muốn chính sách mới cho toàn bộ các module thừa hưởng.
+**Answer:** you can intentionally declare the version/configuration in that module if only that module needs an exception, check the effective POM, and run build/tests; change the shared parent only when updating policy for all inheriting modules.
 
-**Bài 6 — CI dùng cấu hình khác.** Máy cá nhân hiện `demo.label=from-local-profile` nhưng CI hiện `from-parent`. Liệt kê ba thứ nên kiểm tra trước khi sửa POM.
+**Exercise 6 — CI uses different configuration.** Personal machine shows `demo.label=from-local-profile` while CI shows `from-parent`. List three things to check before editing the POM.
 
-**Đáp án gợi ý:** (1) profile active và `-P`, (2) CLI `-D`, Maven config và settings profile, (3) POM/module và Maven version/Wrapper/JDK thực tế.
+**Suggested answer:** (1) active profiles and `-P`, (2) CLI `-D`, Maven config, and settings profiles, (3) actual POM/module and Maven version/Wrapper/JDK.
 
-## 12. Checklist khi cần truy nguồn cấu hình Maven
+## 12. Checklist When Tracing Maven Configuration Sources
 
-- [ ] Xác nhận đúng module, `pom.xml`, Maven version và JDK.
-- [ ] Tái hiện chính xác profile `-P`, property `-D` và settings liên quan.
-- [ ] Xuất effective POM bằng một phiên bản Maven Help Plugin xác định.
-- [ ] Bật `-Dverbose=true` để xem comment về vị trí phần tử nguồn.
-- [ ] Phân biệt `dependencies` với `dependencyManagement` và `plugins` với `pluginManagement`.
-- [ ] Kiểm tra các parent POM và mặc định của Super POM nếu POM con không khai báo.
-- [ ] Xác minh profile đang hoạt động bằng `help:active-profiles` khi thấy khác biệt môi trường.
-- [ ] Dùng `help:evaluate` cho expression đơn lẻ; dùng `dependency:tree` cho graph thực sự được phân giải.
-- [ ] Phân biệt effective POM với tham số plugin runtime và Maven settings.
-- [ ] Không commit hoặc chia sẻ tệp chẩn đoán có chứa thông tin nội bộ/bí mật.
-- [ ] Sửa đúng nguồn cấu hình rồi chạy lại effective POM và build/test.
-- [ ] Ghi rõ bằng chứng: giá trị cũ, giá trị mới, nguồn và cách đã kiểm chứng.
+- [ ] Confirm the exact module, `pom.xml`, Maven version, and JDK.
+- [ ] Reproduce the exact `-P` profiles, `-D` properties, and related settings.
+- [ ] Export the effective POM using a specific Maven Help Plugin version.
+- [ ] Enable `-Dverbose=true` to see comments about source element locations.
+- [ ] Distinguish `dependencies` from `dependencyManagement`, and `plugins` from `pluginManagement`.
+- [ ] Inspect parent POMs and Super POM defaults if omitted in the child POM.
+- [ ] Verify active profiles using `help:active-profiles` when seeing environment differences.
+- [ ] Use `help:evaluate` for single expressions; use `dependency:tree` for the actual resolved graph.
+- [ ] Distinguish the effective POM from runtime plugin parameters and Maven settings.
+- [ ] Do not commit or share diagnostic files containing internal/sensitive information.
+- [ ] Edit the right configuration source, then re-run effective POM and build/tests.
+- [ ] Document evidence clearly: old value, new value, source, and how it was verified.
 
-## 13. Tài liệu chính thức
+## 13. Official Documentation
 
-1. [Maven Help Plugin — help:effective-pom](https://maven.apache.org/plugins/maven-help-plugin/effective-pom-mojo.html): mô tả goal và tham số `output`, `verbose` (được thêm từ 3.2.0).
-2. [Maven Help Plugin — Usage](https://maven.apache.org/plugins/maven-help-plugin/usage.html): mô hình kết quả của `effective-pom`, `effective-settings` và `active-profiles`.
-3. [Apache Maven — Introduction to the POM](https://maven.apache.org/guides/introduction/introduction-to-the-pom.html): cấu trúc POM, Super POM, inheritance, aggregation và interpolation.
-4. [Apache Maven — Introduction to Build Profiles](https://maven.apache.org/guides/introduction/introduction-to-profiles.html): cách kích hoạt, ảnh hưởng và giới hạn kế thừa profile.
-5. [Apache Maven — POM Reference](https://maven.apache.org/pom.html): cấu trúc `dependencies`, `dependencyManagement`, `plugins` và `pluginManagement`.
-6. [Maven Help Plugin — help:active-profiles](https://maven.apache.org/plugins/maven-help-plugin/active-profiles-mojo.html): liệt kê profile active.
-7. [Maven Help Plugin — help:evaluate](https://maven.apache.org/plugins/maven-help-plugin/evaluate-mojo.html): đánh giá expression trong project.
+1. [Maven Help Plugin — help:effective-pom](https://maven.apache.org/plugins/maven-help-plugin/effective-pom-mojo.html): goal description and `output`, `verbose` parameters (added in 3.2.0).
+2. [Maven Help Plugin — Usage](https://maven.apache.org/plugins/maven-help-plugin/usage.html): usage model for `effective-pom`, `effective-settings`, and `active-profiles`.
+3. [Apache Maven — Introduction to the POM](https://maven.apache.org/guides/introduction/introduction-to-the-pom.html): POM structure, Super POM, inheritance, aggregation, and interpolation.
+4. [Apache Maven — Introduction to Build Profiles](https://maven.apache.org/guides/introduction/introduction-to-profiles.html): profile activation, effects, and inheritance limitations.
+5. [Apache Maven — POM Reference](https://maven.apache.org/pom.html): structure of `dependencies`, `dependencyManagement`, `plugins`, and `pluginManagement`.
+6. [Maven Help Plugin — help:active-profiles](https://maven.apache.org/plugins/maven-help-plugin/active-profiles-mojo.html): listing active profiles.
+7. [Maven Help Plugin — help:evaluate](https://maven.apache.org/plugins/maven-help-plugin/evaluate-mojo.html): evaluating expressions in a project.

@@ -1,14 +1,14 @@
-# Vì sao ThreadLocal không tự đi theo chuỗi bất đồng bộ
+# Why ThreadLocal does not automatically follow an asynchronous chain
 
-Trong ứng dụng Java, thông tin như mã yêu cầu, người dùng hiện tại, ngôn ngữ hoặc dữ liệu phục vụ ghi log thường được lưu trong **ThreadLocal**. Cách làm này thuận tiện khi một request được xử lý tuần tự trên cùng một thread: một bộ lọc đặt giá trị ở đầu request, các tầng gọi phía sau đọc lại giá trị đó, rồi bộ lọc xóa nó khi hoàn tất.
+In Java applications, information such as request ID, current user, locale, or logging data is often stored in **ThreadLocal**. This approach works conveniently when a request is processed sequentially on a single thread: a filter sets the value at the start of the request, subsequent layers read that value, and the filter removes it upon completion.
 
-Pipeline reactive có vòng đời khác. Một thao tác có thể bắt đầu trên thread này, tiếp tục trên thread khác sau khi đổi scheduler, rồi xen kẽ với nhiều thao tác khác trên cùng worker. Vì vậy, ThreadLocal gắn với thread thực thi, không gắn với một chuỗi Publisher hay một subscription. Khi luồng xử lý bất đồng bộ đổi thread, giá trị ThreadLocal không tự đi theo nó. Đây là lý do cần một mô hình truyền ngữ cảnh phù hợp với vòng đời của reactive pipeline.
+A reactive pipeline has a different lifecycle. An operation may start on one thread, continue on another thread after switching schedulers, and interleave with many other operations on the same worker. Therefore, ThreadLocal is bound to the executing thread, not to a Publisher chain or a subscription. When an asynchronous execution flow switches threads, ThreadLocal values do not automatically follow it. This is why a context propagation model tailored to the reactive pipeline lifecycle is needed.
 
-Bài học thuộc chương **Ngữ cảnh** của module **REACTIVE_PROGRAMMING**. Module hướng dẫn tư duy theo các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và backpressure của Reactive Streams; người học thực hành **Mono**, **Flux**, kết hợp toán tử, kiểm soát scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Ta sẽ tìm hiểu giới hạn của ThreadLocal, cách dùng Reactor Context và khi nào cần cầu nối với các thư viện dựa trên ThreadLocal.
+This lesson belongs to the **Context** chapter of the **REACTIVE_PROGRAMMING** module. The module teaches thinking in asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure; learners practice **Mono**, **Flux**, operator composition, scheduler control, error handling, and pipeline testing in the Java ecosystem. We will examine the limits of ThreadLocal, how to use Reactor Context, and when to bridge with ThreadLocal-based libraries.
 
-## ThreadLocal lưu dữ liệu theo thread
+## ThreadLocal stores data per thread
 
-Mỗi thread có vùng lưu trữ ThreadLocal riêng. Khi gọi set, giá trị được gắn với thread đang thực hiện lời gọi. Khi một thread khác gọi get trên cùng đối tượng ThreadLocal, nó đọc vùng lưu trữ của chính thread đó, không đọc giá trị đã được đặt ở thread trước.
+Each thread has its own ThreadLocal storage. When `set` is called, the value is bound to the thread executing the call. When another thread calls `get` on the same ThreadLocal object, it reads that thread's own storage rather than the value set on the previous thread.
 
 ~~~java
 private static final ThreadLocal<String> REQUEST_ID =
@@ -24,20 +24,20 @@ void handleRequest() {
 }
 ~~~
 
-Trong luồng xử lý đồng bộ trên một thread, các phương thức được gọi trong `service.process()` có thể đọc cùng `REQUEST_ID`. Khối `finally` xóa giá trị để thread có thể được tái sử dụng cho request tiếp theo mà không mang theo dữ liệu cũ.
+In a synchronous flow on a single thread, methods invoked inside `service.process()` can read the same `REQUEST_ID`. The `finally` block clears the value so the thread can be reused for the next request without carrying stale data.
 
-Mô hình này dựa trên giả định rằng toàn bộ công việc cần ngữ cảnh đều chạy trên cùng thread. Reactive pipeline không bảo đảm giả định đó:
+This model relies on the assumption that all work needing the context runs on the same thread. Reactive pipelines do not guarantee that assumption:
 
-- `subscribeOn` có thể chuyển việc thực thi nguồn sang worker khác.
-- `publishOn` chuyển việc xử lý tín hiệu downstream sang scheduler khác.
-- `flatMap` có thể cho nhiều Publisher con hoạt động xen kẽ hoặc đồng thời.
-- Một scheduler thường tái sử dụng worker cho nhiều subscription khác nhau.
+- `subscribeOn` may move source execution to another worker.
+- `publishOn` switches downstream signal processing to another scheduler.
+- `flatMap` may run multiple inner Publishers interleaved or concurrently.
+- A scheduler frequently reuses workers across different subscriptions.
 
-ThreadLocal không biết những thao tác đó thuộc về request nào. Nó chỉ biết thread nào đang đọc hoặc ghi giá trị.
+ThreadLocal has no awareness of which request those operations belong to. It only knows which thread is currently reading or writing the value.
 
-## Vì sao đổi scheduler làm mất ngữ cảnh?
+## Why does switching schedulers lose context?
 
-Giả sử mã đặt request ID trong ThreadLocal rồi đọc lại sau một lần `publishOn`:
+Suppose code sets a request ID in ThreadLocal and reads it after a `publishOn`:
 
 ~~~java
 Mono<String> result = Mono.defer(() -> {
@@ -48,57 +48,57 @@ Mono<String> result = Mono.defer(() -> {
     .map(value -> REQUEST_ID.get());
 ~~~
 
-Phần nguồn có thể chạy trên thread thực hiện subscription, còn `map` chạy trên worker của `parallel`. Worker đó không có giá trị `req-42` được đặt ở thread nguồn, nên `REQUEST_ID.get()` thường trả về `null` hoặc giá trị riêng của worker nếu nơi khác đã đặt nó.
+The source may run on the subscribing thread, while `map` runs on a `parallel` worker. That worker does not have the `req-42` value set on the source thread, so `REQUEST_ID.get()` typically returns `null` or a worker-specific value if something else set it.
 
-Ngay cả khi không đổi scheduler, việc dựa vào ThreadLocal vẫn có thể gây lỗi khi nhiều luồng xử lý dùng chung một worker. Một callback có thể đặt giá trị, callback khác chạy trên cùng worker đọc nhầm giá trị nếu việc đặt và xóa không được quản lý đúng. ThreadLocal phân tách dữ liệu theo thread, trong khi ứng dụng cần phân tách dữ liệu theo subscription hoặc request.
+Even without switching schedulers, relying on ThreadLocal can still cause bugs when multiple execution flows share a worker. One callback may set a value, and another callback running on the same worker may read the wrong value if setting and clearing are not properly managed. ThreadLocal isolates data by thread, whereas the application needs isolation by subscription or request.
 
-Sơ đồ dưới đây minh họa sự khác nhau:
+The diagram below illustrates the difference:
 
 ~~~mermaid
 flowchart TD
-    A["Request A: ThreadLocal = req-A"] --> B["Tạo Publisher A"]
+    A["Request A: ThreadLocal = req-A"] --> B["Create Publisher A"]
     B --> C["publishOn: worker-1"]
-    D["Request B: ThreadLocal = req-B"] --> E["Tạo Publisher B"]
+    D["Request B: ThreadLocal = req-B"] --> E["Create Publisher B"]
     E --> F["publishOn: worker-1"]
-    C --> G["Worker-1 được tái sử dụng"]
+    C --> G["Worker-1 is reused"]
     F --> G
-    G --> H["ThreadLocal thuộc worker, không thuộc A hoặc B"]
+    G --> H["ThreadLocal belongs to worker, not A or B"]
 ~~~
 
-Vấn đề cốt lõi không phải ThreadLocal là API xấu. Nó phù hợp với dữ liệu có vòng đời gắn với một thread. Nhưng request context trong pipeline reactive có vòng đời gắn với subscription và cần một cơ chế truyền riêng.
+The core issue is not that ThreadLocal is a bad API. It fits data whose lifecycle is tied to a thread. However, request context in a reactive pipeline has a lifecycle tied to a subscription and requires a dedicated propagation mechanism.
 
-## Reactor Context gắn ngữ cảnh với subscription
+## Reactor Context binds context to a subscription
 
-Project Reactor cung cấp **Context** để truyền dữ liệu theo subscription. Context là cấu trúc key-value bất biến: mỗi lần thêm hoặc thay đổi giá trị sẽ tạo ra một Context mới. Context được truyền cùng tín hiệu subscription qua pipeline, nên dữ liệu không phụ thuộc thread hiện tại.
+Project Reactor provides **Context** to propagate data per subscription. Context is an immutable key-value structure: each addition or modification produces a new Context. Context is passed alongside subscription signals through the pipeline, so the data does not depend on the current thread.
 
-Có thể ghi ngữ cảnh bằng `contextWrite` và đọc bằng `deferContextual`:
+Context can be written with `contextWrite` and read with `deferContextual`:
 
 ~~~java
 Mono<String> greeting = Mono.deferContextual(context -> {
     String userId = context.get("userId");
-    return Mono.just("Xin chào " + userId);
+    return Mono.just("Hello " + userId);
 }).contextWrite(context -> context.put("userId", "user-42"));
 ~~~
 
-Khi subscribe, Reactor cung cấp Context cho callback của `deferContextual`. Dù các toán tử sau đó chạy trên scheduler khác, giá trị `userId` vẫn thuộc subscription hiện tại.
+Upon subscription, Reactor provides the Context to the `deferContextual` callback. Even if subsequent operators execute on different schedulers, the `userId` value remains bound to the current subscription.
 
-`ContextView` được cung cấp cho mã đọc ngữ cảnh là giao diện chỉ đọc. Khi cần ghi, dùng `contextWrite` ở phía downstream của đoạn pipeline cần đọc giá trị. Context lan truyền theo hướng ngược với dữ liệu: từ Subscriber đi ngược về phía Publisher khi subscribe.
+`ContextView` supplied to context-reading code is a read-only interface. When writing is needed, use `contextWrite` downstream of the pipeline segment that needs to read the value. Context propagates in the opposite direction to data: from the Subscriber upstream toward the Publisher during subscribe.
 
-Ví dụ:
+For example:
 
 ~~~java
 Mono<String> user = Mono.deferContextual(context ->
         Mono.just(context.get("userId"))
     )
-    .map(id -> "Đang xử lý " + id)
+    .map(id -> "Processing " + id)
     .contextWrite(context -> context.put("userId", "user-42"));
 ~~~
 
-`contextWrite` đặt sau các toán tử cần đọc Context sẽ làm giá trị có mặt khi subscription đi ngược qua các toán tử đó. Nếu đặt `contextWrite` ở một nhánh hoặc vị trí không nằm trong phạm vi subscription của đoạn đọc, đoạn đó sẽ không nhìn thấy key đã ghi.
+Placing `contextWrite` after operators that need to read Context makes the value available as subscription travels upstream through those operators. If `contextWrite` is placed in a branch or position outside the subscription scope of the reading segment, that segment will not see the written key.
 
-## Context không phải biến toàn cục
+## Context is not a global variable
 
-Context được tạo và gắn với subscription. Hai subscription có thể dùng cùng một key nhưng có giá trị khác nhau:
+Context is created and bound to a subscription. Two subscriptions can use the same key with different values:
 
 ~~~java
 Mono<String> currentUser = Mono.deferContextual(context ->
@@ -112,20 +112,20 @@ Mono<String> bob = currentUser
     .contextWrite(context -> context.put("userId", "bob"));
 ~~~
 
-Subscription của `alice` đọc `alice`; subscription của `bob` đọc `bob`. Hai giá trị không ghi đè lên nhau dù chúng dùng cùng một Publisher được khai báo trước.
+The subscription for `alice` reads `alice`; the subscription for `bob` reads `bob`. The two values do not overwrite each other even though they share the same pre-declared Publisher.
 
-Đặc điểm này hữu ích cho:
+This characteristic is useful for:
 
-- Mã tương quan request như `traceId` hoặc `correlationId`.
-- Định danh người dùng đã xác thực trong phạm vi request.
-- Ngôn ngữ hoặc tenant hiện tại của một thao tác.
-- Thông tin phục vụ log, metric hoặc tracing.
+- Request correlation IDs such as `traceId` or `correlationId`.
+- Authenticated user identity within a request scope.
+- Current locale or tenant of an operation.
+- Information for logging, metrics, or tracing.
 
-Không nên dùng Context như một kho lưu trữ dữ liệu lớn hoặc một đối tượng mutable dùng chung. Context được thiết kế để truyền tham chiếu ngữ cảnh nhỏ theo subscription. Nếu đặt một đối tượng mutable vào Context rồi sửa nó từ nhiều callback, ứng dụng vẫn phải tự giải quyết đồng bộ và chia sẻ trạng thái.
+Do not use Context as a large data store or a shared mutable object. Context is designed to carry small contextual references per subscription. If you place a mutable object in Context and mutate it from multiple callbacks, the application still has to manage synchronization and shared state itself.
 
-## Đọc Context ở những vị trí khác nhau trong pipeline
+## Reading Context at different places in the pipeline
 
-`deferContextual` hữu ích khi cần tạo Publisher dựa trên ngữ cảnh lúc subscribe:
+`deferContextual` is useful when you need to create a Publisher based on the context at subscribe time:
 
 ~~~java
 Mono<Account> account = Mono.deferContextual(context -> {
@@ -134,7 +134,7 @@ Mono<Account> account = Mono.deferContextual(context -> {
 }).contextWrite(context -> context.put("tenantId", "tenant-7"));
 ~~~
 
-Có thể đọc Context trong các toán tử quan sát tín hiệu bằng `Signal.getContextView()`:
+Context can be read inside signal-observing operators via `Signal.getContextView()`:
 
 ~~~java
 Mono<Account> account = accountRepository.findById(accountId)
@@ -148,11 +148,11 @@ Mono<Account> account = accountRepository.findById(accountId)
     .contextWrite(context -> context.put("traceId", "trace-42"));
 ~~~
 
-Cách này cho phép ghi log với giá trị theo subscription mà không cần tự đặt ThreadLocal trong callback. Với thư viện logging có MDC dựa trên ThreadLocal, cần một cầu nối context propagation nếu muốn MDC được khôi phục trong từng callback.
+This allows logging with subscription-scoped values without manually setting ThreadLocal inside callbacks. For logging libraries that rely on ThreadLocal-based MDC, a context propagation bridge is needed if MDC is expected to be restored in each callback.
 
-## Context đi qua các toán tử ghép luồng
+## Context flows through stream-combining operators
 
-Context được truyền theo subscription, vì vậy các toán tử Reactor có thể giữ ngữ cảnh khi chuyển qua các Publisher con. Ví dụ:
+Context is propagated per subscription, so Reactor operators can preserve context when transitioning through inner Publishers. For example:
 
 ~~~java
 Mono<String> result = Mono.just("order-42")
@@ -165,15 +165,15 @@ Mono<String> result = Mono.just("order-42")
     .contextWrite(context -> context.put("tenantId", "tenant-7"));
 ~~~
 
-Publisher con được tạo trong `flatMap` có thể đọc Context của subscription hiện tại. Điều này giúp các service phía dưới nhận được request context mà không cần truyền cùng một tham số xuyên qua mọi chữ ký phương thức.
+The inner Publisher created inside `flatMap` can read the Context of the current subscription. This allows underlying services to receive request context without passing the same parameter through every method signature.
 
-Tuy nhiên, Context chỉ được truyền trong phạm vi Reactor subscription. Khi chuyển công việc sang một cơ chế thực thi độc lập như tự tạo thread, gửi Runnable vào executor ngoài Reactor hoặc gọi một API callback không tích hợp context propagation, ngữ cảnh không tự động xuất hiện ở đó. Khi vượt qua ranh giới này, cần truyền dữ liệu tường minh hoặc dùng công cụ bridge phù hợp.
+However, Context is only propagated within the Reactor subscription scope. When offloading work to an independent execution mechanism such as spawning a raw thread, submitting a Runnable to an executor outside Reactor, or invoking a callback API without context propagation integration, context will not appear there automatically. When crossing such boundaries, pass data explicitly or use an appropriate bridge tool.
 
-## Cầu nối với ThreadLocal và thư viện bên ngoài
+## Bridging with ThreadLocal and external libraries
 
-Một số thư viện vẫn đọc thông tin từ ThreadLocal. Ví dụ phổ biến là MDC trong logging hoặc các API bảo mật có lưu principal theo thread. Nếu ứng dụng cần tích hợp chúng với Reactor, có thể dùng hệ sinh thái **Micrometer Context Propagation** để đăng ký cách đọc và khôi phục các ThreadLocal đã biết.
+Some libraries still read information from ThreadLocal. Common examples are MDC in logging or security APIs that store the principal per thread. If an application needs to integrate them with Reactor, the **Micrometer Context Propagation** ecosystem can be used to register how known ThreadLocals are read and restored.
 
-Một accessor minh họa cho MDC có thể được đăng ký với `ContextRegistry`:
+An illustrative accessor for MDC can be registered with `ContextRegistry`:
 
 ~~~java
 ContextRegistry.getInstance().registerThreadLocalAccessor(
@@ -184,47 +184,47 @@ ContextRegistry.getInstance().registerThreadLocalAccessor(
 );
 ~~~
 
-Sau khi đăng ký accessor và thêm dependency context-propagation tương thích, có thể chụp các giá trị ThreadLocal hiện tại vào Reactor Context tại thời điểm subscribe bằng `contextCapture()`:
+After registering the accessor and adding a compatible context-propagation dependency, current ThreadLocal values can be captured into Reactor Context at subscribe time using `contextCapture()`:
 
 ~~~java
 Mono<String> result = service.call()
     .contextCapture();
 ~~~
 
-`contextCapture()` thu thập các giá trị từ ThreadLocal đã đăng ký thông qua accessor và đưa chúng vào Context của subscription. Nó không tự phát hiện mọi ThreadLocal trong ứng dụng; chỉ các accessor đã đăng ký mới tham gia quá trình này.
+`contextCapture()` collects values from registered ThreadLocals via their accessors and places them into the subscription's Context. It does not automatically discover every ThreadLocal in the application; only registered accessors participate in this process.
 
-Reactor cũng có chế độ tự động khôi phục ThreadLocal trong các callback. Có thể bật bằng:
+Reactor also has a mode that automatically restores ThreadLocals in callbacks. It can be enabled with:
 
 ~~~java
 Hooks.enableAutomaticContextPropagation();
 ~~~
 
-Chế độ tự động yêu cầu tích hợp context-propagation phù hợp và cần được bật ở thời điểm khởi tạo ứng dụng trước khi tạo các subscription cần áp dụng. Khả năng và phạm vi khôi phục phụ thuộc phiên bản Reactor cùng thư viện Micrometer Context Propagation. Cần kiểm tra tài liệu phiên bản đang dùng và kiểm thử các ranh giới scheduler thực tế.
+Automatic mode requires a compatible context-propagation integration and should be enabled during application startup before creating the subscriptions to which it applies. Restoration capabilities and scope depend on the Reactor version and the Micrometer Context Propagation library. Check the documentation for your specific version and test actual scheduler boundaries.
 
-Bridge hữu ích khi tích hợp thư viện cũ, nhưng không nên biến ThreadLocal thành nơi lưu trữ ngữ cảnh chính của toàn bộ reactive application. Ưu tiên Reactor Context cho dữ liệu request; dùng bridge ở ranh giới với thư viện cần ThreadLocal.
+Bridging is helpful when integrating legacy libraries, but ThreadLocal should not be turned into the primary context store of an entire reactive application. Prefer Reactor Context for request data; use a bridge at the boundary with libraries that require ThreadLocal.
 
-## Những điều cần lưu ý khi dùng Context
+## Things to keep in mind when using Context
 
-**Context bất biến:** các thao tác `put`, `delete` trả về Context mới. Phải dùng giá trị trả về trong hàm cập nhật:
+**Context is immutable:** operations such as `put` and `delete` return a new Context. You must use the returned value in the update function:
 
 ~~~java
-// Đúng: trả về Context mới.
+// Correct: return the new Context.
 .contextWrite(context -> context.put("traceId", "trace-42"))
 ~~~
 
-Không sửa Context như một map mutable rồi mong các subscription khác nhìn thấy thay đổi.
+Do not treat Context as a mutable map expecting other subscriptions to see modifications.
 
-**Context có phạm vi subscription:** mỗi lần subscribe có thể cung cấp bộ giá trị riêng. Không nên giả định một Publisher được khai báo một lần chỉ có một Context cố định.
+**Context is subscription-scoped:** each subscribe can supply its own set of values. Do not assume a Publisher declared once has only a single fixed Context.
 
-**Thứ tự contextWrite quan trọng:** Context đi ngược upstream khi subscribe. Đặt `contextWrite` ở vị trí downstream của toán tử đọc để toán tử đó thấy key cần thiết.
+**`contextWrite` order matters:** Context travels upstream on subscribe. Place `contextWrite` downstream of the reading operator so that operator sees the required key.
 
-**Không nhầm Context với dữ liệu phát:** Context không thay thế phần tử `onNext`. Dữ liệu nghiệp vụ mà Subscriber cần xử lý và hiển thị vẫn nên đi qua kiểu dữ liệu của Publisher; Context dành cho thông tin phụ trợ gắn với subscription.
+**Do not confuse Context with emitted data:** Context does not replace `onNext` elements. Business data that the Subscriber needs to process and display should still flow through the Publisher's element type; Context is for auxiliary information tied to the subscription.
 
-**Không chứa bí mật tùy tiện:** Context có thể được đọc bởi các toán tử và thư viện trong pipeline. Chỉ đưa thông tin cần thiết vào đó, tránh ghi log toàn bộ Context hoặc đưa mật khẩu, token thô và dữ liệu nhạy cảm vào giá trị dễ bị quan sát.
+**Do not store arbitrary secrets:** Context can be read by operators and libraries in the pipeline. Put only necessary information into it, and avoid logging the entire Context or placing passwords, raw tokens, and sensitive data into easily observable values.
 
-## Kiểm thử Context bằng StepVerifier
+## Testing Context with StepVerifier
 
-Có thể kiểm thử rằng một Publisher đọc đúng Context:
+You can verify that a Publisher reads the right Context:
 
 ~~~java
 Mono<String> userId = Mono.deferContextual(context ->
@@ -239,7 +239,7 @@ StepVerifier.create(
     .verifyComplete();
 ~~~
 
-Có thể xác nhận hai subscription không chia sẻ nhầm giá trị:
+You can verify that two subscriptions do not accidentally share values:
 
 ~~~java
 StepVerifier.create(
@@ -255,7 +255,7 @@ StepVerifier.create(
     .verifyComplete();
 ~~~
 
-Để kiểm tra Context có mặt trong subscription, `StepVerifier` cung cấp `expectAccessibleContext()`:
+To verify that Context is present in the subscription, `StepVerifier` provides `expectAccessibleContext()`:
 
 ~~~java
 Mono<String> source = Mono.deferContextual(context ->
@@ -272,29 +272,29 @@ StepVerifier.create(
     .verifyComplete();
 ~~~
 
-Khi kiểm thử context propagation sang ThreadLocal, cần chạy test trong cấu hình có accessor và chế độ propagation tương ứng. Kiểm tra giá trị ở callback sau một lần đổi scheduler, đồng thời xác nhận giá trị ThreadLocal được dọn hoặc khôi phục sau callback để không rò rỉ sang công việc khác dùng chung worker.
+When testing context propagation to ThreadLocal, run tests in a configuration with the corresponding accessors and propagation mode enabled. Verify the value inside callbacks after a scheduler switch, and confirm that the ThreadLocal value is cleared or restored after the callback so it does not leak to other work sharing the worker.
 
-## Những nhầm lẫn thường gặp
+## Common misconceptions
 
-| Nhầm lẫn | Hậu quả | Cách hiểu đúng |
+| Misconception | Consequence | Correct understanding |
 |---|---|---|
-| ThreadLocal đi theo Publisher | Giá trị có thể mất sau khi đổi thread | ThreadLocal gắn với thread; Context gắn với subscription |
-| Dùng `publishOn` để truyền ngữ cảnh | Chỉ đổi scheduler xử lý tín hiệu | Dùng Reactor Context hoặc bridge phù hợp |
-| Context là map mutable dùng chung | Các subscription có thể ảnh hưởng trạng thái lẫn nhau nếu chứa object mutable | Context bất biến, cập nhật bằng giá trị Context mới |
-| `contextCapture()` chụp mọi ThreadLocal | Giá trị không có accessor sẽ không được thu thập | Đăng ký accessor cho từng loại ThreadLocal cần bridge |
-| Cancellation hoặc executor ngoài Reactor tự giữ Context | Ngữ cảnh có thể mất ở ranh giới thực thi độc lập | Truyền tường minh hoặc tích hợp context propagation |
-| Context thay thế dữ liệu nghiệp vụ | Subscriber không nhận được dữ liệu qua `onNext` | Dùng Context cho metadata; dùng Publisher element cho dữ liệu |
+| ThreadLocal follows the Publisher | Value can be lost after switching threads | ThreadLocal is bound to a thread; Context is bound to a subscription |
+| Using `publishOn` to propagate context | Only switches the scheduler processing signals | Use Reactor Context or an appropriate bridge |
+| Context is a shared mutable map | Subscriptions can affect each other's state if holding mutable objects | Context is immutable; updates return a new Context |
+| `contextCapture()` captures every ThreadLocal | Values without an accessor will not be collected | Register an accessor for each ThreadLocal type that needs bridging |
+| Cancellation or executors outside Reactor retain Context | Context can be lost across independent execution boundaries | Pass explicitly or integrate context propagation |
+| Context replaces business data | Subscriber does not receive data via `onNext` | Use Context for metadata; use Publisher elements for data |
 
-## Nguyên tắc thiết kế
+## Design principles
 
-Khi cần truyền request context qua pipeline reactive, hãy xác định:
+When request context needs to be propagated through a reactive pipeline, determine:
 
-1. Thông tin nào thuộc về request hoặc subscription thay vì thread?
-2. Các toán tử nào cần đọc thông tin đó và có thể dùng `deferContextual` hay `ContextView`?
-3. `contextWrite` đã được đặt ở vị trí downstream phù hợp với các toán tử đọc chưa?
-4. Công việc có vượt khỏi Reactor subscription sang executor hoặc callback bên ngoài không?
-5. Thư viện tích hợp có yêu cầu ThreadLocal hay có API nhận context tường minh?
-6. Nếu cần bridge, accessor nào được đăng ký và khi nào giá trị được capture/restore?
-7. Kiểm thử có bao gồm đổi scheduler, nhiều subscription và việc dọn ThreadLocal sau callback không?
+1. Which information belongs to the request or subscription rather than a thread?
+2. Which operators need to read that information, and can they use `deferContextual` or `ContextView`?
+3. Is `contextWrite` placed downstream of the reading operators?
+4. Does work cross out of the Reactor subscription to an external executor or callback?
+5. Does the integrated library require ThreadLocal, or does it offer an API accepting explicit context?
+6. If a bridge is needed, which accessors are registered and when are values captured/restored?
+7. Do tests cover scheduler switches, multiple subscriptions, and ThreadLocal cleanup after callbacks?
 
-ThreadLocal không tự đi theo chuỗi bất đồng bộ vì nó lưu dữ liệu theo thread, trong khi reactive pipeline cần ngữ cảnh theo subscription. Reactor Context giải quyết phần truyền ngữ cảnh trong pipeline; Micrometer Context Propagation có thể làm cầu nối với thư viện còn phụ thuộc ThreadLocal. Phân định rõ hai cơ chế này giúp request context nhất quán qua các scheduler mà không vô tình chia sẻ dữ liệu giữa những công việc dùng chung thread.
+ThreadLocal does not automatically follow an asynchronous chain because it stores data per thread, whereas reactive pipelines require per-subscription context. Reactor Context solves in-pipeline context propagation; Micrometer Context Propagation can bridge to libraries that still depend on ThreadLocal. Clearly separating these two mechanisms keeps request context consistent across schedulers without unintentionally sharing data between tasks reusing the same thread.

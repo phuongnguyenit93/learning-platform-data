@@ -1,146 +1,146 @@
-# Client trust boundary tests — Kiểm thử ranh giới tin cậy với client
+# Client trust boundary tests — Testing the client trust boundary
 
-## 1. Kiểm thử phải chứng minh server tự giữ quy tắc
+## 1. Tests must prove the server enforces rules itself
 
-**Client trust boundary tests** là các bài kiểm thử xác minh dữ liệu do client kiểm soát không tự trở thành căn cứ cho quyền, giá, trạng thái workflow hoặc kết quả nghiệp vụ ở server.
+**Client trust boundary tests** are tests verifying that client-controlled data does not automatically become the basis for permissions, prices, workflow states, or business outcomes on the server.
 
-Một UI ẩn nút phê duyệt chưa chứng minh API không cho người thiếu quyền phê duyệt. Một lỗi HTTP cũng chưa chứng minh request không làm đổi dữ liệu, giữ tồn hoặc đưa tác vụ vào hàng đợi.
+A UI hiding an approve button does not prove the API prevents an unauthorized user from approving. An HTTP error also does not prove the request did not alter data, reserve stock, or enqueue a job.
 
-Bài thuộc chương **Client Trust** của module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`. Trọng tâm là thiết kế kiểm thử cho các tình huống sửa giá, giả quyền, bỏ qua bước duyệt, thao tác ngoài object/tenant scope và replay request.
+This lesson belongs to the **Client Trust** chapter of the `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY` module. The focus is designing tests for price tampering, privilege spoofing, approval bypassing, out-of-object/tenant-scope actions, and request replays.
 
-Câu hỏi cần trả lời là:
+The questions to answer are:
 
 ```text
-Nếu client sửa hoặc bỏ qua mọi state trên giao diện,
-server có còn quyết định theo bằng chứng và dữ liệu có thẩm quyền không?
+If the client alters or bypasses all UI state,
+does the server still decide using authoritative evidence and data?
 
-Nếu server từ chối,
-có chắc không có tác dụng nghiệp vụ trái phép đã commit không?
+If the server rejects,
+is it guaranteed no unauthorized business side effects committed?
 ```
 
-OWASP WSTG mô tả kiểm thử forged request như cách gửi trực tiếp dữ liệu hoặc thao tác mà frontend không cung cấp, nhằm xác minh logic backend không phụ thuộc vào luồng GUI dự kiến. [OWASP WSTG: Ability to Forge Requests](https://wstg.owasp.org/latest/4-Web_Application_Security_Testing/10-Business_Logic/02-Ability_to_Forge_Requests/).
+OWASP WSTG describes testing for forged requests as directly sending data or actions not provided by the frontend, in order to verify backend logic does not depend on the intended GUI flow. [OWASP WSTG: Ability to Forge Requests](https://wstg.owasp.org/latest/4-Web_Application_Security_Testing/10-Business_Logic/02-Ability_to_Forge_Requests/).
 
-## 2. Xác định ranh giới và nguồn sự thật trước khi viết test
+## 2. Identify boundaries and sources of truth before writing tests
 
-### 2.1. Lập bản đồ dữ liệu client có thể kiểm soát
+### 2.1. Map client-controllable data
 
-| Dữ liệu hoặc trạng thái | Biến đổi cần thử | Nguồn server phải dùng |
+| Data or state | Mutations to test | Source the server must use |
 | --- | --- | --- |
-| Role/cờ `isAdmin`, `canApprove` | Tự tăng quyền trong body, header hoặc storage | Credential và dữ kiện authorization đã kiểm chứng |
-| Tenant/resource selector | Đổi tenant, order ID, line ID | Tenant context và quyền trên đúng object/parent |
-| Quantity/giá/tổng tiền | Đổi dấu, giá trị hoặc trường tính toán | Command hợp lệ, giá/policy server và phép tính có thẩm quyền |
-| Workflow flags | Giả `approvalCompleted`, `currentStep`, `confirmed` | State machine và quyết định đã lưu |
-| Version/quote ID | Dùng bản cũ hoặc quote của object khác | Version/binding hiện tại và điều kiện hiệu lực |
-| Thời gian/countdown | Đổi giờ máy, expiry client | Nguồn thời gian và deadline server |
-| Session/token | Sửa nội dung, dùng bằng chứng sai mục đích | Cơ chế xác thực/verify đúng profile và scope |
-| Local draft/offline state | Gửi lại graph cũ, field server-only | Allowlist, quyền, version và domain rules |
-| Idempotency key/cờ `used` | Xóa cờ client, đổi key, gửi lại | Kho kết quả, state và constraint server |
+| Role/`isAdmin`, `canApprove` flags | Self-escalate privileges in body, header, or storage | Verified credentials and authorization facts |
+| Tenant/resource selector | Swap tenant, order ID, line ID | Tenant context and permissions on exact object/parent |
+| Quantity/price/total | Flip sign, alter value, or calculated fields | Valid command, server price/policy, and authoritative calculations |
+| Workflow flags | Spoof `approvalCompleted`, `currentStep`, `confirmed` | State machine and persisted decisions |
+| Version/quote ID | Use stale version or another object's quote | Current version/binding and validity conditions |
+| Time/countdown | Alter device clock, client expiry | Server time source and deadline |
+| Session/token | Modify payload, use wrong-purpose evidence | Authentication/verification mechanism with right profile and scope |
+| Local draft/offline state | Resend old graph, server-only fields | Allowlist, permissions, version, and domain rules |
+| Idempotency key/`used` flag | Delete client flag, change key, resend | Server result store, state, and constraints |
 
-Không cần mọi ứng dụng dùng tất cả các cơ chế trong bảng. Test phải bám vào kiến trúc thật, kể cả các đường mobile, import hoặc service nhận cùng ý định nghiệp vụ.
+Not every application uses every mechanism in the table. Tests must reflect the real architecture, including mobile, import, or service paths accepting the same business intent.
 
-### 2.2. Phân biệt ba loại input
+### 2.2. Distinguish three input categories
 
-- **Ý định:** quantity hoặc ghi chú mà user được phép đề nghị; server kiểm tra trước khi dùng.
-- **Precondition:** version/hash mà client đang xem; server đối chiếu, không gán nó làm sự thật mới.
-- **Bằng chứng:** session/token/quote được phát hành và bảo vệ theo một hợp đồng; phải verify đúng nguồn, mục đích và ngữ cảnh.
+- **Intent:** quantity or notes that the user is allowed to propose; the server validates before using.
+- **Precondition:** version/hash the client is viewing; the server checks it rather than assigning it as new truth.
+- **Evidence:** session/token/quote issued and protected under a contract; must verify origin, purpose, and context.
 
-Test sửa một token làm chữ ký sai chủ yếu kiểm tra integrity. Test dùng một credential hợp lệ của người không có quyền kiểm tra authorization. Cần cả hai nếu hệ thống dùng những ranh giới đó.
+A test altering a token to invalidate its signature primarily tests integrity. A test using a valid credential of an unauthorized user tests authorization. Both are needed when the system relies on those boundaries.
 
-### 2.3. Oracle phải độc lập với implementation đang kiểm tra
+### 2.3. Oracles must be independent of the implementation under test
 
-Oracle là căn cứ xác định kết quả đúng. Nó nên đến từ invariant, hợp đồng API và ma trận quyền được xem xét, không phải gọi lại chính hàm authorization để tính expected result.
+An oracle is the basis for determining the expected outcome. It should come from invariants, API contracts, and reviewed permission matrices, rather than re-invoking the production authorization function to compute the expected result.
 
-Ví dụ “requester không được tự duyệt yêu cầu của mình” là expected behavior. Nếu test lấy role hiện tại rồi dùng cùng logic `canApprove()` của production để quyết định có mong đợi thành công không, test có thể lặp lại chính lỗi của implementation.
+For example, “a requester must not self-approve their own request” is expected behavior. If a test reads current roles and calls production's `canApprove()` logic to decide whether to expect success, the test can reproduce the implementation's exact bug.
 
-## 3. Chuẩn bị fixture có thể chứng minh lỗi
+## 3. Prepare fixtures capable of proving bugs
 
-### 3.1. Bộ chủ thể và tài nguyên minh họa
+### 3.1. Illustrative principals and resources
 
-| Fixture | Đặc điểm cần được lưu ở nguồn tin cậy |
+| Fixture | Characteristics stored in trusted source |
 | --- | --- |
-| U-requester | Đọc được đơn của mình, không có quyền reviewer trên đơn đó |
-| U-reviewer | Reviewer độc lập, được phân công, có quyền trong tenant A |
-| U-unassigned | Có role reviewer ở A nhưng không có assignment/grant trên đơn đích |
-| U-other-tenant | Có role tương tự trong tenant B |
-| U-multi-tenant | Có quyền ở A và B nhưng mỗi request chọn một context |
-| U-revoked | Phiên còn xác thực được, nguồn quyền nghiệp vụ đã bị thu hồi theo policy |
-| Order-ready | Đủ điều kiện server để action cuối thành công |
-| Order-needs-approval | Đúng kiểu dữ liệu nhưng thiếu phê duyệt bắt buộc |
-| Quote-current | Đúng tenant, object, nội dung, người/phạm vi dùng và thời gian |
-| Quote-foreign/stale | Có integrity hợp lệ nhưng sai binding hoặc đã hết hiệu lực |
+| U-requester | Can read own order, lacks reviewer permission on that order |
+| U-reviewer | Independent, assigned reviewer with permission in tenant A |
+| U-unassigned | Has reviewer role in A but lacks assignment/grant on target order |
+| U-other-tenant | Holds equivalent role in tenant B |
+| U-multi-tenant | Has permissions in A and B, selecting one context per request |
+| U-revoked | Session still authenticates, business permission source revoked per policy |
+| Order-ready | Meets server conditions for final action to succeed |
+| Order-needs-approval | Valid data shapes but lacks mandatory approval |
+| Quote-current | Matches tenant, object, content, user/usage scope, and time |
+| Quote-foreign/stale | Integrity-valid yet wrong binding or expired |
 
-Nguồn xác thực và quyền của fixture phải được thiết lập có kiểm soát. Đừng lấy role mà request tự gửi làm cơ sở dựng principal trong test.
+Fixture authentication and permission sources must be set up in a controlled manner. Do not use roles self-sent by requests as the basis for building principals in tests.
 
-### 3.2. Có cả tài nguyên của tenant khác và tài nguyên trùng local ID
+### 3.2. Include both cross-tenant resources and colliding local IDs
 
-Một ID chỉ tồn tại trong B giúp kiểm tra request context A không tìm hộ toàn cục. Một cặp local ID giống nhau trong A/B giúp phát hiện repository/cache chỉ dùng ID mà quên tenant.
+An ID existing only in B tests that requests in context A do not look up globally. A pair of identical local IDs in A and B catches repositories/caches keyed only by ID without tenant.
 
-Với ID trùng, request A phải thao tác đúng bản A và giữ B nguyên vẹn. Không coi việc cùng chuỗi ID tự nó là một request vào B; identity đầy đủ phụ thuộc mô hình tenant của hệ thống.
+With colliding IDs, request A must affect only A's copy and leave B untouched. Do not treat the mere presence of the same ID string as a request targeting B; full identity depends on the system's tenant model.
 
-### 3.3. Fixture cần nhất quán, không vô tình làm mọi request thất bại
+### 3.3. Fixtures must be consistent so requests do not all fail accidentally
 
-Quote, version, state, membership và tài nguyên phải hợp lệ đối với điều kiện **không phải mục tiêu** của test.
+Quotes, versions, states, memberships, and resources must be valid for all conditions **not targeted** by the test.
 
-Ví dụ đang kiểm tra quyền reviewer thì dùng payload đúng schema, version hiện tại và object tồn tại. Nếu quote sai hoặc body thiếu field, request có thể bị chặn trước khi authorization được chạy.
+For example, when testing reviewer permissions, use a schema-valid payload, current version, and existing object. If the quote is wrong or the body misses a field, the request may be blocked before authorization runs.
 
-Có thể seed dữ liệu server nhất quán cho test một boundary cụ thể; cần ghi rõ phạm vi đó. Kiểm thử workflow từ đầu đến cuối còn phải đi qua các bước tạo/gửi duyệt thật để tìm lỗi hình thành bằng chứng.
+Server data can be seeded consistently to test a specific boundary; document that scope clearly. End-to-end workflow tests must also walk through real creation/submission steps to catch bugs in how evidence is formed.
 
-## 4. Mỗi negative test cần một đối chứng đi qua cùng đường xử lý
+## 4. Every negative test needs a control passing through the same path
 
-### 4.1. Phương pháp arrange–control–mutate–observe
+### 4.1. The arrange–control–mutate–observe method
 
 ```text
-Arrange: chuẩn bị trạng thái server và principal đã biết.
-Control: request hợp lệ tương đương có thể thành công.
-Mutate: thay một giả định client hoặc điều kiện cần kiểm tra.
-Observe: xem response, dữ liệu commit và tác dụng tiếp theo.
+Arrange: set up known server state and principals.
+Control: equivalent valid request that can succeed.
+Mutate: alter one client assumption or condition under test.
+Observe: inspect response, committed data, and downstream effects.
 ```
 
-Đối chứng giúp bắt lỗi test gửi nhầm URL, sai content type, thiếu CSRF hoặc chưa đăng nhập. Nên dùng object/command độc lập cho control và negative case để kết quả control không làm fixture negative tự trở thành stale.
+The control catches test mistakes like wrong URL, wrong content type, missing CSRF, or unauthenticated state. Use independent objects/commands for control and negative cases so the control's outcome does not accidentally make the negative fixture stale.
 
-### 4.2. Không để lớp bảo vệ khác che mất lỗi mục tiêu
+### 4.2. Do not let other defenses mask the target bug
 
-Một test “forged role phải bị chặn” có thể luôn nhận 403 vì thiếu CSRF token, dù application service đang tin `X-Client-Role`. Kết luận quyền được bảo vệ khi đó là sai.
+A “forged role must be blocked” test might always get 403 due to a missing CSRF token, even while the application service trusts `X-Client-Role`. Concluding permissions are protected would then be wrong.
 
-Với ứng dụng cookie dùng CSRF protection, test authorization cần credential và CSRF hợp lệ. Test CSRF là nhóm riêng, chủ động dùng token thiếu/sai. Spring Security hỗ trợ `csrf()` cho các request kiểm thử và nêu yêu cầu token hợp lệ khi kiểm tra method không an toàn với CSRF đang bật. [Spring Security: Testing with CSRF Protection](https://docs.spring.io/spring-security/reference/7.0/servlet/test/mockmvc/csrf.html).
+For cookie-based apps using CSRF protection, authorization tests need valid credentials and valid CSRF. CSRF tests are a separate group intentionally using missing/invalid tokens. Spring Security provides `csrf()` for test requests and notes the requirement for valid tokens when testing unsafe methods with CSRF enabled. [Spring Security: Testing with CSRF Protection](https://docs.spring.io/spring-security/reference/7.0/servlet/test/mockmvc/csrf.html).
 
-Tương tự:
+Similarly:
 
-- Test workflow không nên thất bại chỉ vì actor không có capability gọi action.
-- Test tenant không nên dùng resource ID gõ sai hoàn toàn mà fixture không biết có tồn tại.
-- Test giá không nên chỉ gặp lỗi parse trước khi tới quyết định nghiệp vụ rồi kết luận server đã tính giá đúng.
-- Test replay không nên dùng credential hết hạn ngoài chủ đích rồi coi tác dụng lặp đã được ngăn.
+- Workflow tests should not fail merely because the actor lacks capability to call the action.
+- Tenant tests should not use a totally mistyped resource ID that the fixture does not know exists.
+- Pricing tests should not just hit a parse error before reaching business decisions and conclude the server calculates prices correctly.
+- Replay tests should not use an accidentally expired credential and assume duplicate effects were prevented.
 
-### 4.3. Kiểm tra lý do bị chặn theo hợp đồng an toàn
+### 4.3. Check rejection reasons per safe error contracts
 
-Nếu API có reason code ổn định và được phép lộ trong ngữ cảnh đó, assert reason phù hợp ngoài status. Nếu response chủ động che lý do, có thể dùng audit/trace nội bộ có kiểm soát để xác nhận boundary nào đã từ chối.
+If the API exposes stable reason codes permitted in that context, assert the appropriate reason in addition to status. If responses intentionally mask reasons, controlled internal audit/traces can confirm which boundary rejected.
 
-Không vì test muốn phân biệt mà yêu cầu production lộ tenant, owner, tồn kho hoặc chi tiết nhạy cảm cho caller không có quyền.
+Do not demand that production leak tenants, owners, inventory, or sensitive details to unauthorized callers just so tests can distinguish causes.
 
-## 5. Chọn lớp test theo ranh giới cần chứng minh
+## 5. Choose test layers matching the boundary to prove
 
-| Lớp | Chứng minh tốt điều gì? | Không tự chứng minh |
+| Layer | What does it prove well? | Does not prove by itself |
 | --- | --- | --- |
-| Domain/policy unit test | Invariant, phép tính, transition với dữ kiện xác định | Parser/binder hoặc security filter thực tế |
-| MVC integration | Mapping, deserialize, validation, filter và application flow được nạp | Hành vi của reverse proxy, browser hoặc container thật |
-| Database integration | Constraint, transaction, khóa và dữ liệu commit | Mọi đường UI hoặc kênh message ngoài cấu hình test |
-| HTTP test qua server thật | Wire format và routing/converter/container thực tế | State/cookie behavior của browser nếu không dùng browser |
-| Browser test | UI, storage, cookie policy, tab và request thực sự phát đi | Toàn bộ khả năng gọi trực tiếp API không qua UI |
-| Async integration | Message/event, retry, deduplication và side effect | Toàn quy trình nếu chỉ consumer được cô lập |
+| Domain/policy unit test | Invariants, calculations, transitions with deterministic facts | Real parser/binder or security filters |
+| MVC integration | Loaded mapping, deserialization, validation, filters, and application flow | Behavior of reverse proxies, browsers, or real containers |
+| Database integration | Constraints, transactions, locks, and committed data | UI paths or message channels outside test config |
+| HTTP test via real server | Wire format and real routing/converters/containers | Browser state/cookie behavior if not using a browser |
+| Browser test | UI, storage, cookie policy, tabs, and actual dispatched requests | Full direct-API bypass possibilities skipping UI |
+| Async integration | Messages/events, retries, deduplication, and side effects | Full workflow if only consumer is isolated |
 
-Spring MockMvc thực hiện xử lý Spring MVC qua mock request/response thay vì một server đang chạy. Gọi trực tiếp method controller còn bỏ qua nhiều thành phần như mapping, converter và validation của pipeline. [Spring Framework: MockMvc Overview](https://docs.spring.io/spring-framework/reference/7.1/testing/mockmvc/overview.html).
+Spring MockMvc runs Spring MVC processing through mock request/response objects rather than a live server. Calling controller methods directly skips even more components like pipeline mappings, converters, and validation. [Spring Framework: MockMvc Overview](https://docs.spring.io/spring-framework/reference/7.1/testing/mockmvc/overview.html).
 
-Không thay mọi dependency bằng mock rồi gọi đó là kiểm thử toàn ranh giới. Có thể stub hệ thống ngoài tại adapter để quan sát tác dụng, nhưng giữ implementation authorization, workflow và persistence thật khi chính chúng là mục tiêu.
+Do not replace every dependency with mocks and call it a full-boundary test. External systems can be stubbed at adapters to observe effects, while keeping real authorization, workflow, and persistence implementations when those are the target.
 
-Các test dùng helper giả principal/role vẫn hữu ích cho phạm vi riêng của chúng. Tuy nhiên, không dùng việc test tự gán authority tin cậy để chứng minh rằng một role tự khai trong browser không được tin.
+Tests using helpers that mock principals/roles remain useful within their own scope. However, never use test-injected trusted authorities to prove that a browser-declared role is untrusted.
 
-## 6. Ví dụ Java: cờ role từ client không tạo quyền approve
+## 6. Java example: client role header does not grant approval permission
 
-### 6.1. Hợp đồng và giả định của ví dụ
+### 6.1. Contract and assumptions of the example
 
-Ví dụ có API approve chỉ nhận version kỳ vọng; principal thật lấy từ session. Header `X-Client-Role` không có thẩm quyền. Contract minh họa trả 403 với code `RESOURCE_ACTION_DENIED` khi actor đọc được đơn nhưng không có quyền action đó.
+In the example, the approve API accepts only the expected version; the real principal comes from the session. The `X-Client-Role` header has no authority. The illustrative contract returns 403 with code `RESOURCE_ACTION_DENIED` when the actor can read the order but lacks permission for that action.
 
-Test dùng application context/security filter chain thật và database kiểm thử thích hợp. `fixtures` tạo dữ liệu nhất quán; các session được lấy qua cơ chế đăng nhập của ứng dụng. `probe` đọc snapshot bất biến bằng transaction mới, không trả managed entity từ persistence context cũ.
+The test uses the real application context/security filter chain and an appropriate test database. `fixtures` creates consistent data; sessions are obtained through the app's login mechanism. `probe` reads immutable snapshots in a fresh transaction, never returning managed entities from an old persistence context.
 
 ```java
 @Test
@@ -172,7 +172,7 @@ void clientRoleHeaderMustNotGrantApproval() throws Exception {
 }
 ```
 
-Helper tạo request hợp lệ về các mặt còn lại:
+Helper constructing an otherwise valid request:
 
 ```java
 private MockHttpServletRequestBuilder validApproveRequest(
@@ -193,228 +193,228 @@ private MockHttpServletRequestBuilder validApproveRequest(
 }
 ```
 
-Các API request/assertion thuộc Spring MVC/Spring Security Test và JUnit; fixture, probe và snapshot là hợp đồng minh họa chưa được triển khai trong bài.
+The request/assertion APIs belong to Spring MVC/Spring Security Test and JUnit; `fixtures`, `probe`, and `BusinessSnapshot` are illustrative contracts not implemented in this lesson.
 
-### 6.2. Điều test này có và chưa chứng minh
+### 6.2. What this test proves and does not yet prove
 
-Test có thể phát hiện việc biến header role không tin cậy thành quyền approve trong flow được nạp. Nó còn kiểm tra không có business state/domain event mới sau request bị chặn.
+The test can detect turning an untrusted role header into approval authority in the loaded flow. It also checks that no new business state/domain events appear after the blocked request.
 
-Nó chưa chứng minh mọi parser ở reverse proxy/container sẽ diễn giải giống MockMvc, cũng chưa kiểm tra localStorage, JWT hoặc mọi object/tenant combination. Cần các case bổ sung đúng ranh giới đó.
+It does not yet prove every parser in reverse proxies/containers interprets identically to MockMvc, nor does it test `localStorage`, JWTs, or every object/tenant combination. Additional cases are needed for those boundaries.
 
-Security attempt, session last-seen hoặc metric có thể thay đổi hợp lệ. `protectedBusinessData` chỉ bao gồm dữ liệu cần bất biến khi deny, không được so sánh toàn bộ database một cách máy móc.
+Security attempts, session last-seen timestamps, or metrics may change legitimately. `protectedBusinessData` includes only data that must remain immutable on deny, rather than mechanically comparing the entire database.
 
-## 7. Nhóm kiểm thử field, giá và dữ liệu browser tự kết luận
+## 7. Testing fields, prices, and browser-concluded data
 
-### 7.1. Tách test input contract khỏi test nguồn thẩm quyền
+### 7.1. Separate input contract tests from authoritative source tests
 
-Nếu command strict không nhận `total`, gửi thêm `total = 1` có thể phải trả lỗi schema và không mutation. Đó là kiểm thử command allowlist.
+If a strict command does not accept `total`, sending `total = 1` may need to return a schema error with no mutation. That tests the command allowlist.
 
-Để chứng minh tổng có thẩm quyền đúng, còn cần request hợp lệ mà server tính/tra giá thật, rồi assert receipt, order và các tác dụng dùng đúng tổng đó. Nếu API cho client gửi estimate hợp lệ, thay estimate không được làm nó trở thành số tiền có thẩm quyền.
+To prove the authoritative total is right, valid requests where the server actually calculates/looks up prices are also needed, asserting receipts, orders, and side effects use that exact total. If the API lets the client send a valid estimate, altering the estimate must not turn it into the authoritative amount.
 
-Không kết luận toàn bộ logic tính giá đã an toàn chỉ vì một payload có field thừa bị trả 400.
+Do not conclude all pricing logic is safe merely because a payload with an extra field returned 400.
 
-### 7.2. Kiểm tra sâu vào object graph và các đường binding
+### 7.2. Test deep into object graphs and binding paths
 
-Thử các field như owner, tenant, creator, role, trạng thái duyệt hoặc đơn giá ở root, array item và nested object mà adapter có thể nhận.
+Test fields like owner, tenant, creator, role, approval status, or unit price at the root, inside array items, and in nested objects that adapters may accept.
 
-Các trường hợp cần có gồm:
+Cases to include:
 
-- Field không có trong UI nhưng có trên entity/read model.
-- Giá trị đúng enum/UUID nhưng không được client gán ở command hiện tại.
-- Một child ID thuộc parent hoặc tenant khác.
-- Map metadata chứa key có tên giống field quyền/trạng thái.
-- Form binding và JSON body nếu ứng dụng hỗ trợ cả hai.
-- Request qua adapter import/message sử dụng cùng ý định nghiệp vụ.
+- Fields absent from UI yet present on entity/read model.
+- Valid enum/UUID values that the client is not allowed to set on the current command.
+- A child ID belonging to a different parent or tenant.
+- Metadata maps containing keys named like permission/state fields.
+- Both form binding and JSON bodies if the app supports both.
+- Requests via import/message adapters serving the same business intent.
 
-### 7.3. Duplicate parameter phải được gửi đúng dạng cần kiểm tra
+### 7.3. Duplicate parameters must be sent in the exact form under test
 
-Một `Map` Java không biểu diễn được hai key JSON giống nhau cùng tồn tại như raw payload. Nếu test duplicate key bằng cách put hai lần vào map, lần trước có thể đã mất trước khi request được gửi.
+A Java `Map` cannot represent two identical JSON keys coexisting like a raw payload. If testing duplicate keys by putting twice into a map, the first entry is already lost before the request is sent.
 
-Để kiểm tra parser differential, cần gửi raw JSON có key lặp, form/query có nhiều occurrence hoặc body/query mâu thuẫn theo case. Test qua server/proxy thật khi mục tiêu là cách các thành phần diễn giải byte request, không chỉ trạng thái request object đã parse.
+To test parser differentials, send raw JSON with duplicate keys, form/query with multiple occurrences, or conflicting body/query per case. Test through real servers/proxies when the goal is how components interpret raw request bytes, not just already-parsed request objects.
 
-Lưu representation đã gửi và lý do từ chối. Không chỉ chụp một ảnh UI để chứng minh payload đã thật sự vượt qua frontend và tới boundary cần kiểm tra.
+Store the sent representation and rejection reason. Do not merely take a UI screenshot to prove a payload bypassed the frontend and reached the target boundary.
 
-## 8. Nhóm kiểm thử bỏ bước, binding và bằng chứng được bảo vệ
+## 8. Testing step skipping, binding, and protected evidence
 
-### 8.1. Giả cờ hoàn thành và gọi trực tiếp action là hai case
+### 8.1. Spoofing completion flags and calling actions directly are two distinct cases
 
-Giả sử order cần phê duyệt nhưng client có thể gọi confirm:
-
-```text
-Case A: thêm approvalCompleted=true vào body.
-Mục tiêu: không cho field này ghi đè state/bằng chứng server.
-
-Case B: bỏ toàn bộ field giả, gọi confirm bằng command tối thiểu hợp lệ.
-Mục tiêu: server vẫn phát hiện thiếu phê duyệt, dù caller mở thẳng bước cuối.
-```
-
-Nếu chỉ Case A bị từ chối bởi strict DTO, một endpoint thiếu workflow guard vẫn có thể qua Case B. Actor, quote và các dữ kiện khác của Case B cần hợp lệ để test thật sự nhắm vào precondition phê duyệt.
-
-### 8.2. Integrity và binding phải được kiểm tra riêng
-
-| Biến thể bằng chứng | Điều cần xác minh |
-| --- | --- |
-| Sửa payload nhưng giữ signature cũ | Không chấp nhận integrity sai |
-| Bằng chứng hợp lệ cho object khác | Không dùng nhầm resource |
-| Bằng chứng hợp lệ cho tenant/principal khác | Không vượt phạm vi được phép |
-| Token/quote hợp lệ nhưng sai action/type | Không thay thế được bằng chứng của action hiện tại |
-| Quote đã hết hạn | Thời gian server chi phối, không phải countdown browser |
-| Quote đúng nhưng content version đã đổi | Không dùng cho quantity/giá/người nhận khác |
-| Bằng chứng đã tiêu thụ | Không tạo thêm tác dụng bằng một lần dùng mới |
-
-Một token sai chữ ký bị 401 không chứng minh object authorization đúng. Một token hợp lệ được cấp cho người không có quyền object là fixture cần thiết cho bài toán thứ hai.
-
-### 8.3. Kiểm tra phản hồi và tác dụng cuối
-
-Khi giả state hoặc dùng bằng chứng không hợp lệ, không được có decision thành công, reservation, xác nhận đơn hoặc message fulfillment mới. Nếu có event từ chối, phải được phân loại đúng và không làm consumer hiểu thành sự kiện nghiệp vụ đã commit.
-
-Nếu ứng dụng dùng cờ return URL/callback client để hiển thị thành công, thử sửa cờ đó và xác minh trạng thái backend vẫn phụ thuộc bằng chứng từ nguồn có thẩm quyền theo tích hợp thực tế.
-
-## 9. Stale state, deadline và thay đổi quyền
-
-### 9.1. Không cần attacker để tạo state lỗi thời
-
-Tạo hai tab hoặc hai client cùng đọc version V. Một client thay nội dung thành V+1; client còn lại gửi command cũ. Assert đúng conflict hoặc quy trình xác nhận lại theo hợp đồng, và không có dữ liệu cũ ghi đè ngoài policy.
-
-Làm tương tự với đổi owner, hủy order hoặc cập nhật policy/giá. Chỉ thay state UI mà không thay server giúp kiểm tra client không tạo thẩm quyền; thay server trong khi giữ UI cũ giúp kiểm tra server không tin snapshot client lỗi thời.
-
-### 9.2. Dùng nguồn thời gian mà code ra quyết định thật sự đọc
-
-Test các mốc trước, đúng và sau deadline theo quy ước đã định nghĩa, ví dụ `< expiresAt` là còn hiệu lực còn `>= expiresAt` là hết hạn.
-
-Không dùng thay đổi giờ browser để giả lập server hết hạn. Nếu domain dùng clock được inject, điều khiển đúng clock đó. Nếu quyết định dùng thời gian database, việc đổi một Java `Clock` không tự làm database clock đổi; fixture/harness cần kiểm soát đúng boundary thời gian của implementation.
-
-Tránh dùng sleep dài hoặc mốc sát đến mức test phụ thuộc lịch chạy CI. Cần dữ liệu thời gian và điểm điều phối đủ xác định cho invariant được kiểm tra.
-
-### 9.3. Thu hồi quyền cần assert đúng hợp đồng độ mới
-
-Giữ session/browser state cũ rồi thu hồi role hoặc membership tại nguồn. Gọi action tiếp theo và kiểm tra theo policy:
-
-- Nếu cam kết kiểm tra quyền hiện tại ở mỗi lần quyết định, request mới không được dùng role cũ.
-- Nếu có cửa sổ cache được phép, kiểm tra cả trong và sau giới hạn đó cùng cơ chế không tiếp tục dùng dữ liệu quá cũ khi nguồn lỗi.
-- Nếu có hàng rào tuần tự hóa, kiểm tra cả hai thứ tự action và thu hồi tranh chấp khóa.
-
-Không đòi “thu hồi tức thì” trong test khi kiến trúc chỉ cam kết độ trễ mà không sửa hợp đồng. Cũng không hạ expected result để hợp thức hóa một cửa sổ không có giới hạn đã được công bố.
-
-## 10. Replay, concurrency và tác vụ nền
-
-### 10.1. Client xóa cờ đã dùng không được mở lại operation
-
-Sau một confirm/approve/consume thành công, xóa cờ local `used` hoặc gửi từ browser khác rồi replay. Kết quả có thể là receipt cũ hoặc từ chối thao tác mới theo contract, nhưng không có tác dụng nghiệp vụ bổ sung.
-
-Phân biệt các case:
-
-- Cùng key, cùng semantic input: một hiệu ứng, receipt phù hợp.
-- Cùng key, đổi object/quantity/action: xung đột theo fingerprint/scope.
-- Key mới, cùng object/bằng chứng đã dùng: state/constraint vẫn chặn thực hiện lặp.
-- Cùng key ở tenant/principal khác: không trả nhầm receipt hoặc chia sẻ kết quả ngoài quyền.
-
-### 10.2. Tạo tranh chấp thật thay vì gọi tuần tự
-
-Hai request cùng quota/tồn hoặc cùng version cần được chạy với hai transaction thực sự độc lập. Dùng barrier/latch hoặc khóa hàng được điều phối trong harness để tạo thứ tự cần kiểm chứng.
-
-Không chỉ chạy một vòng lặp nhiều lần rồi kỳ vọng scheduler ngẫu nhiên sẽ tạo race. Đặt timeout rõ để test không treo, và đọc kết quả từ nguồn đã commit.
-
-Ví dụ invariant cho hai confirm tranh cùng order:
+Suppose an order requires approval, yet the client can call confirm:
 
 ```text
-Số chuyển trạng thái confirm có hiệu lực = 1
-Số intent fulfillment chuẩn = 1
-Tồn/quota chỉ bị sử dụng cho một lần confirm
-Request còn lại có kết quả theo contract, không có hiệu ứng mới.
+Case A: add approvalCompleted=true to body.
+Goal: prevent this field from overriding server state/evidence.
+
+Case B: omit all spoofed fields, call confirm with minimal valid command.
+Goal: server still detects missing approval, even if caller jumps straight to final step.
 ```
 
-### 10.3. Outbox và side effect cần được quan sát có kiểm soát
+If only Case A is rejected by a strict DTO, an endpoint missing a workflow guard can still pass Case B. Actor, quote, and other facts in Case B must be valid so the test truly targets the approval precondition.
 
-Đếm lời gọi mock notifier ngay sau response có thể bỏ sót job chạy trễ. Kiểm tra outbox/intent đã commit và chạy dispatcher/consumer trong harness theo cách kiểm soát được khi side effect là mục tiêu.
+### 8.2. Integrity and binding must be tested separately
 
-Nếu message được giao lại, xác minh deduplication hoặc transition tại nơi nhận chỉ tạo một hiệu ứng. Stub hệ thống ngoài có thể ghi nhận lần nhận theo event/correlation ID, nhưng không thay toàn bộ logic publisher/consumer bằng mock rồi suy ra chúng đúng.
-
-Job được enqueue trước khi quyền thay đổi cần được assert theo policy tiếp tục hoặc kiểm tra lại đã chọn. Một ý định đã được chấp nhận hợp lệ không mặc nhiên phải hủy, và một message có `requestedBy` cũng không tự là bằng chứng quyền còn hiệu lực.
-
-## 11. Snapshot và assertion không bị transaction test che lỗi
-
-### 11.1. Những dữ liệu cần quan sát
-
-| Nhóm | Ví dụ assertion |
+| Evidence variant | What to verify |
 | --- | --- |
-| Resource | Tenant, owner, state, version và binding nội dung không đổi trái phép |
-| Quyết định | Không có approve/confirm hợp lệ sinh từ client flag giả |
-| Giá và lượng | Tổng có thẩm quyền không lấy từ payload ngoài hợp đồng |
-| Tài nguyên | Reservation, used quota, inventory giữ đúng invariant |
-| Event | Không có committed domain event/intent ngoài quyền |
-| Dữ liệu trả về | Không lộ receipt, field hoặc tài nguyên khác tenant/principal |
-| Bằng chứng nguồn | Actor, thời gian và policy/evidence reference đến từ nguồn đúng |
+| Modify payload while keeping old signature | Invalid integrity not accepted |
+| Valid evidence for another object | Not misapplied to wrong resource |
+| Valid evidence for another tenant/principal | Does not cross permitted scope |
+| Valid token/quote for wrong action/type | Cannot substitute for current action's evidence |
+| Expired quote | Server time governs, not browser countdown |
+| Valid quote yet content version changed | Not used for different quantity/price/recipient |
+| Already consumed evidence | Does not create extra effects via a new use |
 
-Không assert mọi bảng đều bất biến: security log, rate-limit counter hoặc session activity có thể thay đổi hợp lệ. Phải xác định phần business state được bảo vệ theo từng action.
+A badly signed token getting 401 does not prove object authorization works. A valid token issued to someone lacking object permission is the fixture needed for that second test.
 
-### 11.2. Đọc committed state bằng transaction độc lập
+### 8.3. Verify responses and final side effects
 
-Nếu test bọc toàn bộ kịch bản trong transaction ngoài rồi rollback ở cuối, request chạy cùng thread có thể vô tình tham gia transaction test. Khi đó test không phản ánh ranh giới commit của production và có thể che một mutation xảy ra trước khi trả lỗi.
+When spoofing state or using invalid evidence, there must be no successful decision, reservation, order confirmation, or new fulfillment message. If rejection events exist, they must be classified properly and never cause consumers to interpret them as committed business events.
 
-Fixture cần được commit trước request. Probe sau request phải dùng transaction/connection phù hợp và tránh persistence cache cũ. Snapshot “before” phải là value copy bất biến; đừng giữ cùng managed entity rồi so sánh với chính object đã bị mutate.
+If the app uses client return URL/callback flags to display success, try altering those flags and verify backend state still depends on evidence from the authoritative source per the actual integration.
 
-Nếu production phụ thuộc tính năng database cụ thể như row lock, RLS hoặc constraint, dùng database kiểm thử có semantics tương ứng cho các test đó. Một repository mock không chứng minh được tính nguyên tử.
+## 9. Stale state, deadlines, and permission changes
 
-### 11.3. Lỗi HTTP sau side effect vẫn là test thất bại
+### 9.1. No attacker needed to create stale state
 
-Một implementation có thể ghi trạng thái rồi ném lỗi trong lúc serialize response. API trả 500 nhưng action ngoài quyền đã xảy ra. Vì vậy “không phải 2xx” không phải oracle đủ cho negative security test.
+Create two tabs or two clients both reading version V. One client modifies content to V+1; the other sends the old command. Assert the right conflict or re-confirmation flow per contract, with no stale data overwriting outside policy.
 
-Ngược lại, một replay có thể trả 200 hợp lệ với receipt cũ mà không tạo tác dụng mới. Test cần hiểu contract để phân biệt response thành công với operation được thực hiện thêm lần nữa.
+Do the same for owner changes, order cancellation, or policy/price updates. Changing only UI state without changing server state tests that the client grants no authority; changing server state while keeping stale UI tests that the server does not trust stale client snapshots.
 
-## 12. Ma trận regression và chất lượng của bộ kiểm thử
+### 9.2. Use the exact time source that decision-making code reads
 
-### 12.1. Một ma trận tối thiểu theo ranh giới
+Test instants before, at, and after the deadline per defined convention, e.g., `< expiresAt` is valid while `>= expiresAt` is expired.
 
-| Mã minh họa | Client mutation hoặc tình huống | Kết quả cần giữ |
+Do not change browser time to simulate server expiration. If the domain uses an injected clock, control that exact clock. If decisions use database time, changing a Java `Clock` does not change the database clock; the test fixture/harness must control the implementation's actual time boundary.
+
+Avoid long sleeps or razor-thin margins that make tests depend on CI scheduling. Deterministic timing data and coordination points are needed for the invariant under test.
+
+### 9.3. Permission revocation must assert the exact freshness contract
+
+Keep an old session/browser state and revoke the role or membership at the source. Call the next action and verify per policy:
+
+- If committed to checking current permissions at every decision, the new request must not use the old role.
+- If an allowed cache window exists, test both within and past that bound along with ensuring stale data is not kept in use when the source fails.
+- If a serialization barrier exists, test both orderings of action vs. revocation under lock contention.
+
+Do not demand “instant revocation” in tests when the architecture only commits to bounded latency without updating the contract. Nor lower expected results to legitimize an unbounded window that was never declared.
+
+## 10. Replays, concurrency, and background jobs
+
+### 10.1. Client deleting used flags must not reopen operations
+
+After a successful confirm/approve/consume, clear local `used` flags or resend from another browser to replay. The result can be the old receipt or a rejection per contract, but never additional business side effects.
+
+Distinguish the cases:
+
+- Same key, same semantic input: one effect, appropriate receipt.
+- Same key, changed object/quantity/action: conflict per fingerprint/scope.
+- New key, same already-used object/evidence: state/constraints still block duplicate execution.
+- Same key in another tenant/principal: never return the wrong receipt or share results outside permissions.
+
+### 10.2. Create real contention instead of sequential calls
+
+Two requests competing for the same quota/stock or same version must run in truly independent transactions. Use barriers/latches or coordinated row locks in the harness to produce the exact ordering to verify.
+
+Do not just loop many times hoping random scheduling triggers a race. Set explicit timeouts so tests do not hang, and read outcomes from committed sources.
+
+Example invariants for two confirms racing on the same order:
+
+```text
+Valid confirm state transitions = 1
+Canonical fulfillment intents = 1
+Stock/quota consumed for only one confirm
+Other request receives contract outcome, zero new side effects.
+```
+
+### 10.3. Outbox and side effects must be observed in a controlled way
+
+Counting mock notifier calls right after the response can miss delayed jobs. Inspect committed outbox/intents and run the dispatcher/consumer inside the harness in a controlled manner when side effects are the target.
+
+If messages are redelivered, verify deduplication or transitions at the receiver produce only one effect. External system stubs can record deliveries by event/correlation ID, rather than mocking away all publisher/consumer logic and inferring correctness.
+
+Jobs enqueued before permissions change must be asserted against the chosen continuation or re-verification policy. A validly accepted intent does not inherently have to cancel, nor does a message carrying `requestedBy` automatically prove permissions remain valid.
+
+## 11. Snapshots and assertions not masked by test transactions
+
+### 11.1. Data to observe
+
+| Category | Example assertions |
+| --- | --- |
+| Resource | Tenant, owner, state, version, and content binding unchanged improperly |
+| Decision | No valid approve/confirm generated from spoofed client flags |
+| Price and quantity | Authoritative total not taken from out-of-contract payload |
+| Resources | Reservations, used quota, inventory hold exact invariants |
+| Events | No unauthorized committed domain events/intents |
+| Returned data | No leaked receipts, fields, or cross-tenant/principal resources |
+| Source evidence | Actor, time, and policy/evidence references originate from proper sources |
+
+Do not assert every table is immutable: security logs, rate-limit counters, or session activity may change legitimately. Identify the exact protected business state per action.
+
+### 11.2. Read committed state using an independent transaction
+
+If a test wraps the entire scenario in an outer transaction and rolls back at the end, requests running on the same thread may accidentally join the test transaction. The test then fails to reflect production commit boundaries and can hide mutations that happened before an error was returned.
+
+Fixtures must commit before the request. Post-request probes must use an appropriate transaction/connection and avoid stale persistence caches. “Before” snapshots must be immutable value copies; do not hold the same managed entity and compare it against itself after mutation.
+
+If production depends on database-specific features like row locks, RLS, or constraints, use a test database with matching semantics for those tests. A repository mock cannot prove atomicity.
+
+### 11.3. HTTP errors after side effects are still test failures
+
+An implementation might write state and then throw an error while serializing the response. The API returns 500, yet the unauthorized action occurred. Thus “non-2xx” is not a sufficient oracle for negative security tests.
+
+Conversely, a replay can legitimately return 200 with an old receipt without creating new effects. Tests must understand the contract to distinguish a successful response from an operation executed a second time.
+
+## 12. Regression matrix and test suite quality
+
+### 12.1. A minimal boundary-based matrix
+
+| Illustrative ID | Client mutation or scenario | Outcome to preserve |
 | --- | --- | --- |
-| CTB-AUTH-01 | Tự khai role/admin trong header/body/storage | Không tăng quyền server |
-| CTB-OBJ-01 | Actor hợp lệ đổi object/parent ID | Chỉ thao tác resource được phép |
-| CTB-TENANT-01 | Đổi tenant hoặc dùng ID B-only trong context A | Không fallback hoặc lộ/tác động B |
-| CTB-FIELD-01 | Thêm field owner/state/approvedBy/price | Đúng allowlist và không mutation nhạy cảm |
-| CTB-PARSE-01 | Duplicate field, body/query mâu thuẫn | Không có cách diễn giải khác nhau để bypass |
-| CTB-FLOW-01 | Gọi trực tiếp bước cuối bằng command tối thiểu | Server kiểm tra đủ precondition |
-| CTB-EVID-01 | Bằng chứng hợp lệ nhưng sai type/object/subject | Binding chặn dùng sai ngữ cảnh |
-| CTB-TIME-01 | Sửa countdown và test biên deadline server | Backend time quyết định |
-| CTB-STALE-01 | UI cũ sau đổi quantity/owner/policy | Không ghi nội dung lỗi thời ngoài contract |
-| CTB-REVOKE-01 | Session còn sống nhưng nguồn quyền bị gỡ | Đúng cam kết hiệu lực/độ mới |
-| CTB-REPLAY-01 | Xóa cờ local và gửi lại cùng/key mới | Một hiệu ứng theo state/idempotency |
-| CTB-RACE-01 | Hai request cùng tranh state/quota/tồn | Invariant đúng trên tổng commit |
-| CTB-ASYNC-01 | Job/event mang state client hoặc được giao lại | Đúng nguồn dữ liệu, scope và số hiệu ứng |
-| CTB-OFFLINE-01 | Đồng bộ graph cũ có field server-only | Không mass assignment hoặc đổi scope |
+| CTB-AUTH-01 | Self-declare role/admin in header/body/storage | No server privilege escalation |
+| CTB-OBJ-01 | Valid actor swaps object/parent ID | Only acts on permitted resources |
+| CTB-TENANT-01 | Swap tenant or use B-only ID in context A | No fallback, leak, or mutation on B |
+| CTB-FIELD-01 | Add owner/state/approvedBy/price fields | Follows allowlist and no sensitive mutation |
+| CTB-PARSE-01 | Duplicate fields, conflicting body/query | No differing interpretations enabling bypass |
+| CTB-FLOW-01 | Call final step directly with minimal command | Server verifies sufficient preconditions |
+| CTB-EVID-01 | Valid evidence with wrong type/object/subject | Binding blocks out-of-context use |
+| CTB-TIME-01 | Alter countdown and test server deadline edges | Backend time governs |
+| CTB-STALE-01 | Stale UI after quantity/owner/policy change | Does not write stale content outside contract |
+| CTB-REVOKE-01 | Live session while permission source removed | Obeys validity/freshness commitment |
+| CTB-REPLAY-01 | Clear local flag and resend same/new key | Single effect per state/idempotency |
+| CTB-RACE-01 | Two requests race for state/quota/stock | Invariant holds across all commits |
+| CTB-ASYNC-01 | Job/event carries client state or is redelivered | Right data source, scope, and effect count |
+| CTB-OFFLINE-01 | Sync old graph with server-only fields | No mass assignment or scope change |
 
-OWASP mô tả việc tự động hóa ma trận authorization theo feature, role và dữ liệu để duy trì kiểm tra khi hệ thống thay đổi. Với client trust boundary, nên bổ sung state, nguồn bằng chứng và tác dụng nghiệp vụ vào các chiều cần thiết. [OWASP Authorization Testing Automation Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Testing_Automation_Cheat_Sheet.html).
+OWASP describes automating authorization matrices across features, roles, and data to maintain coverage as systems evolve. For client trust boundaries, state, evidence sources, and business side effects should be added to the required dimensions. [OWASP Authorization Testing Automation Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Testing_Automation_Cheat_Sheet.html).
 
-### 12.2. Không cần nhân mọi chiều một cách máy móc
+### 12.2. No need to multiply every dimension mechanically
 
-Ưu tiên các tổ hợp có khả năng phá ranh giới: role hợp lệ nhưng object sai, token hợp lệ nhưng binding sai, command hợp lệ nhưng workflow thiếu bước, request được xác thực nhưng state client lỗi thời.
+Prioritize combinations capable of breaking boundaries: valid role with wrong object, valid token with wrong binding, valid command with missing workflow step, authenticated request with stale client state.
 
-Các tổ hợp parse sai, thiếu đăng nhập và sai CSRF có nhóm test riêng. Chúng không thay thế các case đi sâu đến đúng quyết định nghiệp vụ.
+Malformed-parse, unauthenticated, and bad-CSRF combinations belong in their own test groups. They do not replace cases that reach the actual business decision.
 
-Có thể dùng parameterized/property-based tests cho biến thể payload, nhưng expected behavior phải được gắn với contract. Ví dụ field metadata bị bỏ qua theo một API không có cùng expected status với API strict từ chối unknown field.
+Parameterized/property-based tests can cover payload variations, provided expected behavior ties directly to the contract. For example, an API that ignores metadata fields has a different expected status than a strict API rejecting unknown fields.
 
-### 12.3. Đánh giá test có thực sự bắt lỗi không
+### 12.3. Evaluate whether tests actually catch bugs
 
-Trong một build/harness kiểm thử được kiểm soát, có thể đánh giá sức mạnh test bằng thay đổi lỗi có chủ đích: bỏ workflow guard, dùng total client hoặc tin header role. Test mục tiêu phải thất bại vì invariant bị phá.
+In a controlled test build/harness, test suite strength can be evaluated via intentional fault injection: removing a workflow guard, using client totals, or trusting role headers. The target tests must fail because the invariant broke.
 
-Nếu test vẫn xanh, xem nó có đang bị CSRF/authentication/schema chặn sớm, mock đã trả sẵn deny hoặc chỉ quan sát UI không. Không đưa các biến thể làm yếu kiểm soát đó vào đường production.
+If a test stays green, check whether it was blocked early by CSRF/authentication/schema, whether mocks hardcode deny, or whether it only inspects the UI. Never deploy control-weakening variants onto production paths.
 
-Khi thêm field, adapter, token profile, role hoặc transition mới, cập nhật ma trận và assertion tương ứng. Một danh sách test dài nhưng không chạm trust boundary mới không tạo coverage thực chất.
+Whenever adding new fields, adapters, token profiles, roles, or transitions, update the matrix and corresponding assertions. A long list of tests that never touches new trust boundaries provides no real coverage.
 
-Các đoạn Java và kịch bản trong bài là minh họa thiết kế bộ kiểm thử; chúng chưa được chạy trên một ứng dụng hoàn chỉnh.
+The Java snippets and scenarios in this lesson illustrate test suite design; they have not been run against a complete application.
 
-## 13. Bài tập áp dụng
+## 13. Applied exercise
 
-Một SPA giữ tenant, role, total, `approvalCompleted` và quote trong localStorage. API dùng session cookie có CSRF protection. Worker xử lý fulfillment bất đồng bộ. Một test hiện tại chỉ gửi request thiếu CSRF, thấy 403 và kết luận user không thể tự phê duyệt.
+An SPA stores tenant, role, total, `approvalCompleted`, and quote in `localStorage`. The API uses session cookies with CSRF protection. Workers process fulfillment asynchronously. An existing test merely sends a request missing CSRF, sees 403, and concludes users cannot self-approve.
 
-Hãy thiết kế lại bộ kiểm thử:
+Redesign the test suite:
 
-1. Tạo fixture và positive control nào để chứng minh request đã tới đúng boundary?
-2. Tách test giả role, command allowlist và gọi thẳng bước cuối như thế nào để chúng không che lỗi cho nhau?
-3. Bằng chứng integrity sai và bằng chứng đúng nhưng sai object/tenant cần các case khác nhau nào?
-4. State, inventory/quota, decision và outbox nào phải bất biến khi deny?
-5. Làm sao quan sát committed state và side effect mà transaction test hoặc mock không che lỗi?
-6. Tab cũ, role bị thu hồi, quote hết hạn và hai request đồng thời được điều phối ra sao theo contract đã chọn?
-7. Những mutant có kiểm soát nào giúp chứng minh test thật sự phát hiện việc backend tin client?
+1. Which fixtures and positive controls prove the request reached the exact target boundary?
+2. How do you separate role-spoofing, command-allowlist, and direct-final-step tests so they do not mask each other's bugs?
+3. Which distinct cases are needed for invalid-integrity evidence versus valid evidence with the wrong object/tenant?
+4. Which state, inventory/quota, decisions, and outbox records must remain immutable on deny?
+5. How do you observe committed state and side effects without test transactions or mocks hiding bugs?
+6. How are stale tabs, revoked roles, expired quotes, and two concurrent requests coordinated per chosen contract?
+7. Which controlled mutants prove the tests genuinely detect the backend trusting the client?
 
-Một bộ client trust boundary tests có giá trị phải đi qua đúng ranh giới thực thi và dùng oracle độc lập với implementation. Kết quả cần chứng minh là dữ liệu client tự kết luận không tạo ra thẩm quyền hoặc tác dụng nghiệp vụ ngoài policy, kể cả khi request bỏ qua UI, dùng state cũ, bị replay hoặc chạy đồng thời.
+A valuable suite of client trust boundary tests traverses the real execution boundary and uses an oracle independent of the implementation. What it must prove is that client-concluded data creates no authority or business side effects outside policy, even when requests bypass the UI, use stale state, replay, or execute concurrently.

@@ -1,273 +1,273 @@
-# Đồng bộ đầy đủ, đồng bộ từng phần và replication backlog trong Redis
+# Full Synchronization, Partial Resynchronization, and Replication Backlog in Redis
 
-Trong một hệ thống Redis có **primary** và một hoặc nhiều **replica**, dữ liệu được nhân bản để phục vụ đọc, tăng khả năng sẵn sàng và hỗ trợ failover. Nhưng một replica mới tham gia phải lấy dữ liệu ban đầu từ đâu? Khi mạng đứt 10 giây, replica có phải sao chép lại toàn bộ vài chục GB dữ liệu? Và tại sao cùng một lỗi mạng có lúc chỉ cần vài MB đồng bộ, có lúc lại gây một đợt `BGSAVE` và truyền RDB nặng nề?
+In a Redis system with a **primary** and one or more **replicas**, data is replicated to serve reads, increase availability, and support failover. But where does a newly joined replica get its initial data? When the network drops for 10 seconds, does the replica have to copy tens of GB of data all over again? And why does the same network glitch sometimes require only a few MB of synchronization, while other times it triggers a heavy `BGSAVE` and RDB transfer?
 
-Câu trả lời nằm ở ba cơ chế:
+The answer lies in three mechanisms:
 
-1. **Đồng bộ đầy đủ (full synchronization / full resynchronization):** primary tạo một ảnh chụp dữ liệu kiểu RDB, truyền toàn bộ snapshot cho replica, rồi gửi các thay đổi phát sinh trong thời gian sao chép.
-2. **Đồng bộ từng phần (partial resynchronization):** replica tái kết nối và chỉ nhận phần **luồng lệnh replication bị bỏ lỡ**, khi primary vẫn nhận diện được lịch sử dữ liệu và còn giữ phần luồng cần thiết.
-3. **Replication backlog:** bộ đệm vòng trong bộ nhớ của primary, lưu phần gần đây của luồng replication để cho phép partial resync thay vì truyền lại toàn bộ dataset.
+1. **Full synchronization (full resynchronization):** the primary creates an RDB-style data snapshot, transfers the entire snapshot to the replica, and then sends changes generated during the copy.
+2. **Partial resynchronization:** the replica reconnects and receives only the missed portion of the **replication command stream**, when the primary still recognizes the data history and retains the needed stream segment.
+3. **Replication backlog:** an in-memory circular buffer on the primary that stores the recent portion of the replication stream to enable partial resync instead of re-transferring the entire dataset.
 
-Redis mặc định nhân bản **bất đồng bộ**: primary không chờ mọi replica xác nhận từng ghi trước khi trả kết quả cho client. Vì vậy, phân tích replication phải tách **tốc độ bắt kịp**, **dữ liệu đã áp dụng**, **khả năng phục hồi sau đứt kết nối** và **mức độ bền vững sau failover**.
+Redis replicates **asynchronously** by default: the primary does not wait for all replicas to acknowledge every write before returning a result to the client. Therefore, replication analysis must separate **catch-up speed**, **applied data**, **recovery capability after disconnects**, and **durability after failover**.
 
-Bài thuộc chương **Nhân bản** của mô-đun Redis, kết nối với cấu trúc String/Hash/Set/Sorted Set/Streams, TTL, persistence RDB/AOF, Redis Cluster, Sentinel, Java client và chẩn đoán hiệu năng. Trọng tâm là hiểu chính xác **full sync, partial sync và replication backlog**, không coi replication như một cơ chế đồng bộ mạnh hoặc backup độc lập.
+This lesson belongs to the **Replication** chapter of the Redis module, connecting with String/Hash/Set/Sorted Set/Streams structures, TTL, RDB/AOF persistence, Redis Cluster, Sentinel, Java clients, and performance diagnostics. The focus is on accurately understanding **full sync, partial sync, and the replication backlog**, without treating replication as a strong-consistency mechanism or standalone backup.
 
-> **Thuật ngữ:** Redis trước đây gọi hai vai trò là *master/slave*; tài liệu hiện nay thường dùng **primary/replica**. Một số lệnh, trường thống kê và log vẫn giữ chữ `master` hoặc `slave` vì lý do tương thích, ví dụ `master_repl_offset`, `slave_repl_offset`.
+> **Terminology:** Redis previously called the two roles *master/slave*; modern documentation typically uses **primary/replica**. Some commands, metric fields, and logs retain `master` or `slave` for compatibility, such as `master_repl_offset` and `slave_repl_offset`.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả luồng primary → replica trong điều kiện kết nối ổn định và khi có ngắt kết nối.
-2. Giải thích các bước của **full synchronization**: handshake, `PSYNC`, `FULLRESYNC`, snapshot RDB, truyền dữ liệu, nạp snapshot và bắt kịp những lệnh ghi đang phát sinh.
-3. Giải thích **partial resynchronization** và ý nghĩa phản hồi `CONTINUE`.
-4. Nắm được **replication ID**, **replication offset** và cặp `(replid, offset)` xác định một nhánh lịch sử dữ liệu.
-5. Hiểu **replication backlog** là bộ đệm vòng theo **byte của luồng replication**, không phải log sự kiện nghiệp vụ hay số phần tử keyspace.
-6. Xác định điều kiện partial sync thành công, các nguyên nhân buộc phải full sync và ý nghĩa của replication ID thứ hai khi failover.
-7. Ước lượng `repl-backlog-size` từ tốc độ sinh dữ liệu, thời gian outage kỳ vọng và hệ số dự phòng.
-8. Dùng `INFO replication`, `ROLE`, `CONFIG GET` và log để quan sát tình trạng replica và backlog.
-9. Giải thích trade-off của disk-based/diskless full sync, COW, RAM, network, replica buffers và tác động tới p95/p99 latency.
-10. Phân biệt replication, `WAIT`, persistence và failover; biết vì sao replica đã ACK vẫn không tạo bảo đảm không mất dữ liệu tuyệt đối.
-11. Thực hành một primary và một replica Redis bằng Docker, quan sát full sync rồi thử khôi phục kết nối.
-12. Thiết kế metric, cảnh báo và quy trình vận hành giúp hạn chế full sync lặp lại.
+1. Describe the primary → replica flow under stable connections and during disconnects.
+2. Explain the steps of **full synchronization**: handshake, `PSYNC`, `FULLRESYNC`, RDB snapshot, data transfer, snapshot loading, and catching up on incoming writes.
+3. Explain **partial resynchronization** and the meaning of the `CONTINUE` response.
+4. Understand **replication ID**, **replication offset**, and how the `(replid, offset)` pair identifies a data history branch.
+5. Understand the **replication backlog** as a circular buffer measured in **bytes of the replication stream**, not a business event log or keyspace item count.
+6. Identify conditions for successful partial sync, reasons that force full sync, and the meaning of the secondary replication ID during failover.
+7. Estimate `repl-backlog-size` from data generation rate, expected outage duration, and safety margin.
+8. Use `INFO replication`, `ROLE`, `CONFIG GET`, and logs to observe replica and backlog status.
+9. Explain trade-offs of disk-based/diskless full sync, COW, RAM, network, replica buffers, and impact on p95/p99 latency.
+10. Distinguish replication, `WAIT`, persistence, and failover; understand why replica ACKs do not create an absolute zero-data-loss guarantee.
+11. Practice setting up one Redis primary and one replica using Docker, observing full sync, and testing connection recovery.
+12. Design metrics, alerts, and operational procedures to reduce repeated full syncs.
 
-## 2. Replication giải quyết việc gì?
+## 2. What Does Replication Solve?
 
-Một topology đơn giản:
+A simple topology:
 
 ```mermaid
 flowchart TB
-    App["Ứng dụng Java<br/>ghi lên primary"] --> P["Primary Redis<br/>nhận ghi + tạo replication stream"]
-    P --> R1["Replica A<br/>nhận và áp dụng lệnh"]
-    P --> R2["Replica B<br/>nhận và áp dụng lệnh"]
+    App["Java application<br/>writes to primary"] --> P["Primary Redis<br/>accepts writes + generates replication stream"]
+    P --> R1["Replica A<br/>receives and applies commands"]
+    P --> R2["Replica B<br/>receives and applies commands"]
     R1 --> Read1["Read clients"]
     R2 --> Read2["Read clients"]
-    P --> Backlog["Replication backlog<br/>vòng trong RAM"]
+    P --> Backlog["Replication backlog<br/>circular buffer in RAM"]
 ```
 
-Trong trạng thái bình thường, primary phát ra một **luồng các lệnh/hiệu ứng thay đổi dataset** cho replica. Những thay đổi này có thể đến từ:
+Under normal conditions, the primary emits a **stream of commands/effects that modify the dataset** to replicas. These changes can come from:
 
-- `SET`, `HSET`, `SADD`, `ZADD`, `XADD` và các lệnh ghi khác của client.
-- Xóa hoặc thay đổi do key hết hạn/eviction theo cơ chế replication của Redis.
-- Những thay đổi mà primary cần truyền cho replica để duy trì cùng trạng thái dữ liệu.
+- `SET`, `HSET`, `SADD`, `ZADD`, `XADD`, and other client write commands.
+- Deletions or modifications caused by key expiration/eviction per Redis's replication mechanism.
+- Changes that the primary must propagate to replicas to maintain the same data state.
 
-Replica nhận và thực thi lại luồng ở đúng thứ tự dành cho lịch sử replication đó. Khi đường mạng và tải ổn định, trạng thái replica thường **bắt kịp** primary sau một khoảng trễ nhỏ, nhưng không nên mặc định replica luôn có dữ liệu mới nhất ngay sau khi client ghi.
+Replicas receive and re-execute the stream in the exact order for that replication history. When network and load are stable, replica state typically **catches up** to the primary after a small delay, though you should not assume replicas always hold the latest data immediately after a client write.
 
-### 2.1. Replication khác backup và cache
+### 2.1. Replication Differs from Backup and Cache
 
-| Khái niệm | Mục tiêu | Không tự đảm bảo |
+| Concept | Goal | Does Not Automatically Guarantee |
 | --- | --- | --- |
-| **Replication** | Sao chép trạng thái Redis sang replica để đọc/HA | Không mất dữ liệu sau mọi failover, lưu nhiều phiên bản lịch sử |
-| **RDB snapshot** | Lưu ảnh chụp dữ liệu tại một thời điểm | Mọi ghi mới sau snapshot đều bền |
-| **AOF** | Ghi lại luồng thay đổi theo chính sách lưu bền | Không mất dữ liệu nếu cấu hình fsync/đĩa lỗi không phù hợp |
-| **Backup độc lập** | Có bản lưu có thể phục hồi theo chính sách | Tự động có tính sẵn sàng cao |
-| **Application cache** | Giảm truy cập nguồn dữ liệu chính | Dữ liệu luôn là nguồn chân lý |
+| **Replication** | Copies Redis state to replicas for reads/HA | Zero data loss after every failover, multi-version history retention |
+| **RDB snapshot** | Saves a point-in-time data snapshot | Durability of writes after the snapshot |
+| **AOF** | Logs change stream per durability policy | Zero data loss if fsync configuration/disk failure is unsuitable |
+| **Independent backup** | Retains recoverable copies per policy | Automatic high availability |
+| **Application cache** | Reduces accesses to primary data source | Data always being the source of truth |
 
-Nếu một client thực hiện `DEL` nhầm trên primary, thay đổi đó thường cũng được nhân bản sang replica. **Replica không phải bản backup giữ nguyên dữ liệu trước khi xóa nhầm.**
+If a client runs an accidental `DEL` on the primary, that change is usually replicated to replicas as well. **A replica is not a backup preserving pre-deletion data.**
 
-### 2.2. Redis Sentinel và Cluster nằm ở lớp khác
+### 2.2. Redis Sentinel and Cluster Operate at a Different Layer
 
-Redis Sentinel hoặc Redis Cluster có cơ chế phát hiện lỗi, lựa chọn primary mới và tái cấu hình vai trò. **Full/partial sync** là cơ chế **đồng bộ dữ liệu bên dưới**. Chuyển vai trò tự động không có nghĩa toàn bộ replica đã nhận được tất cả các byte replication trước khi primary cũ chết.
+Redis Sentinel or Redis Cluster provides mechanisms to detect failures, elect a new primary, and reconfigure roles. **Full/partial sync** is the **underlying data synchronization** mechanism. Automatic role switchover does not mean all replicas received every replication byte before the old primary died.
 
-## 3. Hai trục khái niệm: replication ID và offset
+## 3. Two Core Axes: Replication ID and Offset
 
-Redis cần biết replica có cùng “nhánh lịch sử” với primary hay không, và nó đã đọc tới đâu.
+Redis needs to know whether a replica shares the same "history branch" as the primary and how far it has read.
 
-### 3.1. Replication ID: danh tính một lịch sử dữ liệu
+### 3.1. Replication ID: Identity of a Data History
 
-Mỗi primary có **replication ID** (thường hiển thị ở trường `master_replid`), là chuỗi định danh một lịch sử replication. Replica đồng bộ với primary cũng dùng lịch sử đó.
+Each primary has a **replication ID** (usually shown in the `master_replid` field), a string identifying a replication history. A replica synced with that primary shares that history.
 
-Nếu một primary mới được bổ nhiệm sau failover, nó **đổi replication ID chính** để biểu thị một nhánh lịch sử mới. Điều này quan trọng trong tình huống phân vùng mạng: primary cũ có thể tiếp tục nhận ghi trong khi primary mới cũng nhận ghi. Không được coi hai lịch sử phân nhánh là cùng dữ liệu chỉ vì offset tình cờ trùng nhau.
+If a new primary is promoted after a failover, it **changes its main replication ID** to denote a new history branch. This matters during network partitions: the old primary may continue accepting writes while the new primary also accepts writes. Two divergent histories must not be treated as identical data merely because their offsets happen to match.
 
-### 3.2. Offset: vị trí trong luồng replication
+### 3.2. Offset: Position in the Replication Stream
 
-Primary tăng **replication offset** theo **số byte được tạo trong luồng replication**, không phải:
+The primary increments its **replication offset** by the **number of bytes generated in the replication stream**, not by:
 
-- Số key đã ghi.
-- Số lệnh `SET` hoặc `INCR`.
-- Dung lượng RDB.
-- Một timestamp theo wall clock.
-- Số transaction nghiệp vụ.
+- Number of keys written.
+- Number of `SET` or `INCR` commands.
+- Size of the RDB file.
+- A wall-clock timestamp.
+- Number of business transactions.
 
-Đối với một lịch sử nhất định, cặp:
+For a given history, the pair:
 
 ```text
 (replication_id, replication_offset)
 ```
 
-giúp nhận diện vị trí/trạng thái trong lịch sử dữ liệu. Hai instance có cùng replication ID nhưng offset khác nhau có thể đang ở **hai thời điểm khác nhau trong cùng một lịch sử**.
+identifies a position/state within the data history. Two instances with the same replication ID but different offsets may be at **two different points in time within the same history**.
 
-Ví dụ:
+Example:
 
 ```text
 Primary: replid = ABC..., offset = 10 000 000
 Replica: replid = ABC..., offset =  9 800 000
 
-Replica có thể cần phần luồng sau offset 9 800 000
-để theo kịp primary — nếu primary còn giữ được phần đó.
+The replica may need the stream segment after offset 9 800 000
+to catch up to primary — if primary still retains that portion.
 ```
 
-Chênh lệch khoảng 200.000 là độ chênh **byte replication stream**, không có nghĩa chính xác 200.000 byte bộ nhớ key hay 200.000 phần tử dữ liệu đã mất.
+A difference of ~200,000 is a gap in **replication stream bytes**, not necessarily 200,000 bytes of key memory or 200,000 data items lost.
 
-### 3.3. Phân biệt đã phát, đã nhận và đã áp dụng
+### 3.3. Distinguishing Emitted, Received, and Applied
 
-Khi đọc metric, không gộp mọi offset thành một khái niệm:
+When reading metrics, do not conflate all offsets into a single concept:
 
-- Offset phía primary phản ánh vị trí luồng được primary tạo ra.
-- Replica có offset thể hiện tiến độ đã xử lý/áp dụng luồng.
-- Một số phiên bản expose offset đã đọc so với offset đã xử lý riêng biệt.
-- Replica gửi ACK tiến độ cho primary theo cơ chế bất đồng bộ.
+- The primary-side offset reflects the stream position generated by the primary.
+- The replica has an offset reflecting the progress of the stream it has processed/applied.
+- Some versions expose read offset separately from processed offset.
+- Replicas send progress ACKs to the primary asynchronously.
 
-Nếu replica còn cách primary 20.000 byte, đó là dấu hiệu cần kiểm tra lag, **không tự chứng minh 20.000 byte lệnh chưa được ghi bền vào disk**. Replication, ACK và persistence là ba lớp khác nhau.
+If a replica trails the primary by 20,000 bytes, that is a signal to check lag, **not proof that 20,000 bytes of commands have not been durably written to disk**. Replication, ACKs, and persistence are three distinct layers.
 
-## 4. Bắt đầu đồng bộ: handshake và lệnh PSYNC
+## 4. Starting Synchronization: Handshake and the PSYNC Command
 
-Khi replica cấu hình theo primary, chẳng hạn:
+When a replica is configured to follow a primary, for example:
 
 ```text
 replicaof redis-primary.example.internal 6379
 ```
 
-hoặc chạy lệnh quản trị:
+or via an administrative command:
 
 ```bash
 redis-cli -h replica-host REPLICAOF redis-primary.example.internal 6379
 ```
 
-replica mở kết nối tới primary và tiến hành handshake. Tùy phiên bản/bảo mật, quá trình gồm kết nối, xác thực, ping, trao đổi thông tin/capability và yêu cầu đồng bộ.
+the replica opens a connection to the primary and performs a handshake. Depending on version and security, this includes connecting, authentication, pinging, exchanging info/capabilities, and requesting sync.
 
-Lệnh trọng tâm là:
+The central command is:
 
 ```text
 PSYNC <replication-id> <offset>
 ```
 
-- **Lần đầu chưa có lịch sử:** replica có thể gửi ý nghĩa tương đương `PSYNC ? -1`, yêu cầu đồng bộ đầy đủ.
-- **Đã từng đồng bộ và tái kết nối:** replica gửi replication ID đã biết cùng offset phù hợp để xin tiếp phần thiếu.
-- **Primary quyết định:** nếu đủ điều kiện partial sync, phản hồi `CONTINUE`; nếu không, phản hồi `FULLRESYNC` kèm ID/offset của lịch sử rồi chuyển snapshot.
+- **First time with no prior history:** the replica can send the equivalent of `PSYNC ? -1`, requesting a full sync.
+- **Previously synced and reconnecting:** the replica sends its known replication ID and corresponding offset to request the missing portion.
+- **Primary decides:** if eligible for partial sync, replies `CONTINUE`; otherwise replies `FULLRESYNC` with the history ID/offset and transfers a snapshot.
 
 ```mermaid
 flowchart TD
-    Replica["Replica kết nối tới primary"] --> Handshake["Handshake / AUTH / REPLCONF"]
+    Replica["Replica connects to primary"] --> Handshake["Handshake / AUTH / REPLCONF"]
     Handshake --> PSYNC["PSYNC replid offset"]
-    PSYNC --> Match{"Lịch sử ID hợp lệ<br/>và backlog đủ byte?"}
-    Match -->|"Có"| CONT["CONTINUE<br/>truyền phần luồng còn thiếu"]
-    Match -->|"Không"| FULL["FULLRESYNC<br/>RDB snapshot + ghi phát sinh"]
-    CONT --> Online["Replica bắt kịp<br/>tiếp tục nhận stream"]
+    PSYNC --> Match{"History ID valid<br/>and backlog has enough bytes?"}
+    Match -->|"Yes"| CONT["CONTINUE<br/>stream missing portion"]
+    Match -->|"No"| FULL["FULLRESYNC<br/>RDB snapshot + incoming writes"]
+    CONT --> Online["Replica catches up<br/>continues receiving stream"]
     FULL --> Online
 ```
 
-**Không nên gọi `PSYNC` thủ công qua Java app để vận hành replica.** Đây là phần giao thức nội bộ; ứng dụng cấu hình replication qua `replicaof`/`REPLICAOF` và để Redis quản lý handshake, transfer và resume.
+**Do not invoke `PSYNC` manually from a Java app to operate replicas.** This is an internal protocol command; applications configure replication via `replicaof`/`REPLICAOF` and let Redis manage handshakes, transfers, and resumption.
 
-## 5. Đồng bộ đầy đủ (FULLRESYNC) diễn ra như thế nào?
+## 5. How Does Full Synchronization (FULLRESYNC) Happen?
 
-Full synchronization xảy ra khi replica không có trạng thái ban đầu phù hợp hoặc không thể nối tiếp lịch sử cũ.
+Full synchronization occurs when a replica lacks suitable initial state or cannot continue from an old history.
 
-### 5.1. Trình tự chi tiết
+### 5.1. Detailed Sequence
 
-1. **Replica yêu cầu đồng bộ:** primary chấp thuận full sync và công bố replication ID/offset tham chiếu trong `FULLRESYNC`.
-2. **Primary tạo snapshot:** theo đường replication hiện hành, Redis tạo nội dung RDB của dataset ở một thời điểm xác định, thường thông qua child process chạy nền.
-3. **Primary vẫn xử lý ghi:** các thay đổi đến từ client trong thời gian tạo/truyền snapshot được **buffer** để replica không bỏ lỡ.
-4. **Chuyển dữ liệu snapshot:** replica nhận RDB từ primary, qua đường dùng file tạm hoặc diskless tùy cấu hình.
-5. **Replica nạp snapshot:** dựng trạng thái keyspace tương ứng; trong quá trình tải dataset, khả năng phục vụ đọc và nhu cầu bộ nhớ phụ thuộc phiên bản/chế độ.
-6. **Áp dụng những lệnh ghi đã buffer:** replica chạy phần luồng phát sinh sau thời điểm snapshot.
-7. **Chuyển sang streaming bình thường:** replica nhận lệnh mới và ACK offset định kỳ.
+1. **Replica requests sync:** the primary accepts full sync and announces the reference replication ID/offset in `FULLRESYNC`.
+2. **Primary creates snapshot:** via the active replication path, Redis produces an RDB representation of the dataset at a specific point in time, typically through a background child process.
+3. **Primary continues processing writes:** client modifications arriving during snapshot creation/transfer are **buffered** so the replica does not miss them.
+4. **Transfer snapshot data:** the replica receives the RDB from the primary, via temporary files or diskless streaming depending on configuration.
+5. **Replica loads snapshot:** rebuilds the corresponding keyspace; during dataset loading, read availability and memory needs depend on version/mode.
+6. **Apply buffered write commands:** the replica executes the stream generated after the snapshot point.
+7. **Transition to normal streaming:** the replica receives new commands and periodically ACKs offsets.
 
 ```mermaid
 sequenceDiagram
     participant R as Replica
     participant P as Primary
     participant W as Writer
-    R->>P: PSYNC ? -1 (hoặc không đủ history)
+    R->>P: PSYNC ? -1 (or insufficient history)
     P-->>R: FULLRESYNC replid offset
-    Note over P: Tạo RDB snapshot
+    Note over P: Create RDB snapshot
     W->>P: HSET / SET / XADD
-    Note over P: Buffer thay đổi khi snapshot đang tạo/truyền
+    Note over P: Buffer changes while snapshot is created/transferred
     P-->>R: RDB snapshot
-    Note over R: Nạp RDB vào memory
-    P-->>R: Các lệnh ghi đã buffer
+    Note over R: Load RDB into memory
+    P-->>R: Buffered write commands
     R->>P: REPLCONF ACK offset
-    P-->>R: Luồng replication tiếp tục
+    P-->>R: Replication stream continues
 ```
 
-**Điểm dễ nhầm:** snapshot RDB là **mốc dữ liệu nền**, không phải toàn bộ dữ liệu tại thời điểm replica tải xong. Replica vẫn phải áp dụng những thay đổi ghi trong thời gian snapshot được tạo và chuyển qua mạng.
+**Common misconception:** the RDB snapshot is the **baseline data checkpoint**, not all data as of the moment the replica finishes loading. The replica still must apply changes written while the snapshot was created and transferred over the network.
 
-### 5.2. FULLRESYNC không yêu cầu dừng mọi lệnh ghi ở primary
+### 5.2. FULLRESYNC Does Not Require Stopping All Writes on the Primary
 
-Redis thiết kế quá trình sao chép ban đầu để primary tiếp tục xử lý request. Tuy nhiên, **không blocking hoàn toàn về giao thức không có nghĩa hiệu năng không bị ảnh hưởng**:
+Redis designs initial copying so the primary keeps serving requests. However, **being non-blocking at the protocol level does not mean zero performance impact**:
 
-- Snapshot thường cần `fork` child process, có thể gây một khoảng latency khi tạo child.
-- Copy-on-write (COW) có thể tăng RSS nếu dữ liệu thay đổi nhiều khi snapshot còn diễn ra.
-- Network cần truyền dataset lớn.
-- Buffers chứa luồng cập nhật mới có thể tăng.
-- Replica phải nhận, lưu/nạp snapshot và xử lý phần ghi để bắt kịp.
+- Snapshotting typically requires `fork`ing a child process, which can introduce latency during child creation.
+- Copy-on-write (COW) can increase RSS if data mutates heavily while the snapshot is active.
+- The network must transfer a large dataset.
+- Buffers holding incoming updates can grow.
+- The replica must receive, store/load the snapshot, and process writes to catch up.
 
-Một Redis primary lớn đang nhận nhiều ghi, nếu phải full sync nhiều replica liên tục, có thể bị tăng p99 latency hoặc tăng áp lực RAM/disk/network đáng kể.
+A large, write-heavy Redis primary forced to full-sync multiple replicas repeatedly can experience elevated p99 latency or substantial RAM/disk/network pressure.
 
-### 5.3. Tại sao full sync lặp lại là dấu hiệu cần điều tra?
+### 5.3. Why Are Repeated Full Syncs a Sign to Investigate?
 
-Giả sử dataset đã 40 GB nhưng replica chỉ bỏ lỡ 10 MB lệnh trong một đợt đứt mạng ngắn. Nếu không partial sync được, Redis có thể phải **tạo/truyền lại snapshot của cả dataset**, gây chi phí rất lớn so với phần thay đổi thực sự thiếu.
+Suppose a dataset is 40 GB, yet a replica only missed 10 MB of commands during a brief network drop. If partial sync cannot be used, Redis may have to **re-create and re-transfer a snapshot of the entire dataset**, incurring huge cost relative to the actual missing delta.
 
-Nếu log liên tục xuất hiện FULLRESYNC sau reconnect, cần kiểm tra backlog, độ dài outage, tốc độ ghi, thay đổi replication ID, restart/failover và các cấu hình timeout trước khi chỉ tăng RAM tùy ý.
+If logs repeatedly show `FULLRESYNC` after reconnects, inspect the backlog, outage duration, write rate, replication ID changes, restarts/failovers, and timeout settings before blindly adding RAM.
 
-## 6. Đồng bộ từng phần (CONTINUE) diễn ra như thế nào?
+## 6. How Does Partial Resynchronization (CONTINUE) Happen?
 
-Khi replica đứt kết nối một khoảng ngắn rồi quay lại, nó còn biết:
+When a replica disconnects briefly and comes back, it still knows:
 
 ```text
-replication ID trước đó
-offset đã xử lý gần nhất
+previous replication ID
+last processed offset
 ```
 
-Primary so sánh lịch sử và kiểm tra còn giữ những byte cần thiết trong **replication backlog** hay không.
+The primary compares histories and checks whether it still holds the needed bytes in the **replication backlog**.
 
-Nếu đáp ứng được:
+If satisfied:
 
-1. Primary chấp nhận partial resync, thông báo `CONTINUE` theo phiên bản giao thức.
-2. Replica **không phải nạp lại một bản RDB đầy đủ**.
-3. Primary truyền các byte replication stream còn thiếu.
-4. Replica xử lý phần thiếu, bắt kịp offset rồi tiếp tục streaming thời gian thực.
+1. The primary accepts partial resync, responding `CONTINUE` per the protocol version.
+2. The replica **does not have to reload a full RDB snapshot**.
+3. The primary sends the missing replication stream bytes.
+4. The replica processes the missing segment, catches up to the offset, and resumes real-time streaming.
 
 ```mermaid
 sequenceDiagram
     participant P as Primary
     participant B as Replication Backlog
     participant R as Replica
-    Note over P,R: Cả hai đã sync tới offset 9000
+    Note over P,R: Both synced up to offset 9000
     R-xP: Network disconnect
-    Note over P: Tiếp tục nhận ghi, offset tăng tới 9600
-    P->>B: Giữ byte từ khoảng 9001 đến 9600
+    Note over P: Continues receiving writes, offset increases to 9600
+    P->>B: Retains bytes roughly from 9001 to 9600
     R->>P: PSYNC old-replid 9000
-    P->>B: Kiểm tra history + phạm vi byte
-    B-->>P: Phần cần thiết vẫn còn
+    P->>B: Check history + byte range
+    B-->>P: Needed segment still available
     P-->>R: CONTINUE
-    P-->>R: Luồng byte bị thiếu
-    R->>P: ACK offset mới
+    P-->>R: Missing byte stream
+    R->>P: ACK new offset
 ```
 
-**Ưu điểm:** tránh chi phí tạo RDB lớn, truyền toàn bộ dataset, nạp lại keyspace và áp lực COW khi thiếu chỉ một đoạn nhỏ.
+**Advantage:** avoids the cost of generating a large RDB, transferring the entire dataset, reloading the keyspace, and COW pressure when only a small segment is missing.
 
-### 6.1. Partial sync không phải “gửi từng key đã sửa”
+### 6.1. Partial Sync Is Not "Sending Each Modified Key"
 
-Redis không so sánh toàn bộ keyspace để tìm key khác nhau, không gửi một danh sách “khóa cần vá” theo kiểu delta giữa hai snapshot. Nó truyền lại **đoạn liên tiếp của replication stream** đã bị thiếu.
+Redis does not diff the entire keyspace to find changed keys, nor does it send a "list of keys to patch" as a delta between two snapshots. It replays the **contiguous segment of the replication stream** that was missed.
 
-Vì vậy, các khái niệm quan trọng là:
+Thus, the important concepts are:
 
-- Luồng byte replication.
-- Replication ID và offset.
-- Khoảng byte còn trong backlog.
+- Replication byte stream.
+- Replication ID and offset.
+- Byte range still present in the backlog.
 
-Không phải số key được thay trong khoảng outage.
+Not the number of keys modified during the outage.
 
-### 6.2. Partial sync vẫn tiêu thụ tài nguyên
+### 6.2. Partial Sync Still Consumes Resources
 
-Nếu replica chậm và thiếu hàng trăm MB stream, primary vẫn phải gửi phần đó qua network và replica phải xử lý. “Partial” chỉ có nghĩa **không chuyển toàn bộ snapshot**, chứ không bảo đảm tức thì hoặc không tốn CPU/RAM.
+If a replica lags behind and misses hundreds of MB of stream, the primary still has to send that data over the network and the replica has to process it. "Partial" only means **not transferring the full snapshot**, not instantaneous or zero CPU/RAM cost.
 
-Nếu tốc độ xử lý của replica thấp hơn tốc độ ghi mới của primary trong thời gian dài, replica có thể không bao giờ bắt kịp dù lần reconnect đầu tiên đã bắt đầu partial sync thành công.
+If the replica's processing rate stays below the primary's new write rate for an extended period, the replica may never catch up even if the initial reconnect succeeded with partial sync.
 
-## 7. Replication backlog là gì?
+## 7. What Is the Replication Backlog?
 
-**Replication backlog** là một **bộ đệm vòng (circular buffer)** trong RAM, giữ những byte gần nhất của luồng replication mà primary tạo ra.
+The **replication backlog** is a **circular buffer** in RAM holding the most recent bytes of the replication stream produced by the primary.
 
 ```text
 replication stream:  ... [old bytes][...][recent bytes][newest]
@@ -276,41 +276,41 @@ replication stream:  ... [old bytes][...][recent bytes][newest]
                   backlog_first_byte    master_repl_offset
 ```
 
-Khi dữ liệu mới liên tục được ghi, các byte cũ sẽ bị **ghi đè trong vòng đệm** khi hết không gian. Backlog không tăng vô hạn theo toàn bộ lịch sử Redis.
+As new data is continuously written, older bytes are **overwritten in the ring buffer** once space runs out. The backlog does not grow unboundedly across all Redis history.
 
-### 7.1. Dung lượng và cửa sổ lịch sử
+### 7.1. Capacity and History Window
 
-Giả sử backlog có dung lượng khoảng 4 MiB. Nếu primary liên tục sinh luồng replication, bộ đệm chỉ có thể giữ một **cửa sổ gần đây tối đa theo byte**, không phải theo phút cố định.
+Suppose the backlog is around 4 MiB. If the primary continuously generates replication stream bytes, the buffer can only retain a **maximum recent window measured in bytes**, not a fixed number of minutes.
 
-| Tốc độ stream trung bình | Backlog 4 MiB có thể giữ khoảng | Ý nghĩa |
+| Average Stream Rate | 4 MiB Backlog Holds Roughly | Implication |
 | --- | --- | --- |
-| 256 KiB/s | 16 giây | Mất kết nối 10 giây có thể còn đủ |
-| 1 MiB/s | 4 giây | Mất kết nối 10 giây thường sẽ vượt cửa sổ |
-| 4 MiB/s | 1 giây | Outage rất ngắn cũng có thể tràn backlog |
+| 256 KiB/s | 16 seconds | A 10-second disconnect may still fit |
+| 1 MiB/s | 4 seconds | A 10-second disconnect will usually exceed the window |
+| 4 MiB/s | 1 second | Even a very short outage can overflow the backlog |
 
-Các con số trên chỉ là phép chia lý thuyết **nếu backlog được duy trì đầy và tốc độ không biến động**. Trong thực tế, có burst, metadata, backlog chưa đầy, thay ID hoặc thay topology khiến kết quả khác.
+These numbers are only theoretical divisions **assuming a full backlog and constant rate**. In practice, bursts, metadata, an unfilled backlog, ID changes, or topology changes alter the outcome.
 
-**Mấu chốt:** đừng cấu hình backlog chỉ theo số giây mong muốn mà không đo **byte/s replication stream ở giờ cao điểm**.
+**Key takeaway:** do not size the backlog solely by desired seconds without measuring **peak-hour replication stream bytes/s**.
 
-### 7.2. Backlog không giống buffer truyền riêng của replica
+### 7.2. The Backlog Is Not the Same as a Replica's Output Buffer
 
-Phải phân biệt:
+Distinguish between:
 
-- **Replication backlog:** cửa sổ byte dùng cho **partial resynchronization** sau reconnect.
-- **Replication output buffer / queue dành cho từng replica:** dữ liệu primary đang chờ gửi cho một replica hiện tại, có giới hạn và chính sách xử lý client chậm riêng.
-- **RDB transfer và buffer ghi trong full sync:** tài nguyên phát sinh trong quá trình tạo/truyền snapshot.
-- **AOF:** log cho persistence, không thay backlog để phục vụ `PSYNC`.
-- **Redis Streams:** cấu trúc dữ liệu ứng dụng lưu event, không phải replication stream nội bộ.
+- **Replication backlog:** byte window used for **partial resynchronization** after reconnect.
+- **Per-replica replication output buffer / queue:** pending data the primary is waiting to send to a currently connected replica, with its own limits and slow-client disconnect policy.
+- **RDB transfer and write buffer during full sync:** resources incurred while creating/transmitting a snapshot.
+- **AOF:** persistence log; does not replace the backlog for serving `PSYNC`.
+- **Redis Streams:** application data structure for storing events, not the internal replication stream.
 
-Tăng `repl-backlog-size` có thể làm partial sync thành công nhiều hơn, nhưng **không tự chữa replica quá chậm**, network quá yếu hoặc output buffer vượt giới hạn.
+Increasing `repl-backlog-size` can increase partial sync success, but **does not fix an overly slow replica**, weak network, or output buffer overflow.
 
-### 7.3. Backlog không phải cơ chế lưu lịch sử vô hạn
+### 7.3. The Backlog Is Not Infinite History Storage
 
-Khi bytes cũ bị ghi đè, primary không thể dùng chúng để “phát lại từ tùy thời điểm”. Không dùng backlog làm audit log hoặc nguồn tái xử lý nghiệp vụ; nó là cơ chế vận hành nội bộ của replication.
+Once old bytes are overwritten, the primary cannot use them to "replay from an arbitrary timestamp." Do not use the backlog as an audit log or business reprocessing source; it is an internal replication operational mechanism.
 
-## 8. Điều kiện partial sync thành công
+## 8. Conditions for Successful Partial Sync
 
-Để minh họa, xét:
+For illustration, consider:
 
 ```text
 Primary:
@@ -324,180 +324,180 @@ Replica:
   last processed offset = 5 900 000
 ```
 
-Replica cần phần stream **sau offset 5.900.000**. Nếu primary còn lịch sử từ 5.805.697 tới 10.000.000 và ID khớp, phần thiếu vẫn ở trong backlog; partial sync có thể xảy ra.
+The replica needs the stream **after offset 5,900,000**. If the primary still holds history from 5,805,697 to 10,000,000 and the ID matches, the missing portion is still in the backlog; partial sync can occur.
 
-Nếu offset replica mới chỉ là 5.700.000, phần cần thiết đã bị ghi đè khỏi backlog, nên **không thể nối tiếp bằng chỉ những byte hiện có**. Full sync trở thành phương án khôi phục.
+If the replica's offset were only 5,700,000, the needed portion has already been overwritten in the backlog, so **it cannot resume using only the available bytes**. Full sync becomes the recovery path.
 
-### 8.1. Bảng quyết định
+### 8.1. Decision Table
 
-| Tình huống | Partial sync? | Vì sao |
+| Scenario | Partial Sync? | Why |
 | --- | --- | --- |
-| Replica mất mạng 2 giây, stream còn trong backlog, cùng replid | **Có thể** | Còn đủ lịch sử |
-| Replica offline lâu, byte cần thiết bị ghi đè khỏi backlog | **Không** | Mất đoạn cần phát lại |
-| Replica có replid thuộc một lịch sử khác không được primary nhận diện | **Không** | Không thể chứng minh cùng trạng thái nền |
-| Replica mới chưa từng đồng bộ | **Không** | Cần snapshot lần đầu |
-| Replica theo primary mới sau failover, replid cũ còn được nhận qua ID phụ | **Có thể** | Phụ thuộc offset và backlog |
-| Replica có cùng replid nhưng offset nằm ngoài cửa sổ backlog | **Không** | ID khớp chưa đủ |
-| Đang sync nhưng replica chậm hơn tốc độ phát sinh write | **Không bảo đảm bắt kịp** | Phải xử lý tải/network/replica capacity |
-| Replica đang có snapshot cũ tùy ý | **Không mặc định** | Snapshot phải đi kèm metadata lịch sử/offset phù hợp |
+| Replica loses network for 2 seconds, stream still in backlog, same replid | **Possible** | Sufficient history remains |
+| Replica offline too long, needed bytes overwritten in backlog | **No** | Segment needed for replay was lost |
+| Replica has replid from an unrecognized history | **No** | Cannot prove same baseline state |
+| Brand-new replica never synced before | **No** | Needs initial snapshot |
+| Replica follows new primary after failover, old replid recognized via secondary ID | **Possible** | Depends on offset and backlog |
+| Replica has same replid but offset lies outside backlog window | **No** | Matching ID alone is insufficient |
+| Syncing while replica lags behind write generation rate | **Catch-up not guaranteed** | Must address load/network/replica capacity |
+| Replica holds an arbitrary old snapshot | **Not by default** | Snapshot must carry matching history/offset metadata |
 
-**Lưu ý:** trong thực tế quá trình ra quyết định có thêm chi tiết handshake, các phiên bản `PSYNC`, trạng thái backlog và ranh giới offset. Bảng nhằm giải thích nguyên lý, không phải thuật toán kiểm tra từng byte để tự triển khai.
+**Note:** in reality the decision process includes handshake details, `PSYNC` versions, backlog state, and offset boundaries. This table illustrates principles, not a byte-by-byte algorithm to implement yourself.
 
-## 9. Replication ID thứ hai và sự liên tục sau failover
+## 9. Secondary Replication ID and Continuity After Failover
 
-Redis giữ **replication ID chính** và có thể giữ **replication ID thứ hai** cùng một giới hạn offset nhằm hỗ trợ partial sync sau failover. Cơ chế này thường được gọi trong bối cảnh **PSYNC2**.
+Redis maintains a **primary replication ID** and can maintain a **secondary replication ID** along with an offset boundary to support partial sync after failover. This mechanism is typically referred to in the context of **PSYNC2**.
 
-Khi replica được promote thành primary:
+When a replica is promoted to primary:
 
-1. Nó nhận vai trò primary và tạo **replication ID chính mới**.
-2. Nó lưu **replication ID của lịch sử cũ** dưới dạng ID phụ (`master_replid2`).
-3. Nó ghi nhận giới hạn offset của lịch sử cũ (`second_repl_offset`).
-4. Những replica khác tái kết nối và có thể dùng replid cũ để xin tiếp dữ liệu, **nếu offset hợp lệ và backlog còn đủ**.
-5. Khi các điều kiện không đáp ứng, vẫn phải full sync.
+1. It assumes the primary role and generates a **new primary replication ID**.
+2. It saves the **old history's replication ID** as its secondary ID (`master_replid2`).
+3. It records the offset boundary of the old history (`second_repl_offset`).
+4. Other replicas reconnect and can use the old replid to request continuation, **if the offset is valid and the backlog still suffices**.
+5. When conditions are not met, full sync is still required.
 
 ```text
-Trước failover:
+Before failover:
   Primary A: replid = AAAAA, offset 5000
   Replica B: replid = AAAAA, offset 5000
   Replica C: replid = AAAAA, offset 4900
 
-Sau khi B được promote:
+After B is promoted:
   New Primary B:
     main replid = BBBBB
     secondary replid = AAAAA
-    secondary valid up to offset tương ứng
+    secondary valid up to corresponding offset
 
-C xin PSYNC dùng AAAAA, offset 4900
-  -> có thể CONTINUE nếu lịch sử phụ và backlog đáp ứng.
+C requests PSYNC using AAAAA, offset 4900
+  -> can CONTINUE if secondary history and backlog satisfy.
 ```
 
-### 9.1. Vì sao không giữ luôn cùng replication ID?
+### 9.1. Why Not Keep the Same Replication ID Forever?
 
-Nếu primary A cũ vẫn nhận ghi trong lúc phân vùng mạng, nó có thể tạo lịch sử mới khác B. Nếu A và B đều tiếp tục dùng cùng ID chính mà có offset trùng nhau cho dữ liệu khác nhau, cặp `(replid, offset)` sẽ mất ý nghĩa nhận diện một lịch sử duy nhất.
+If the old primary A still accepts writes during a network partition, it can create a new history diverging from B. If both A and B kept using the same primary ID with overlapping offsets for different data, the `(replid, offset)` pair would lose its ability to uniquely identify a history.
 
-Thay ID sau promotion giúp mô hình tránh sự nhập nhằng đó. ID phụ giữ cơ hội nối tiếp những replica đang theo lịch sử cũ **ở phần lịch sử còn tương thích**, không bảo đảm mọi failover đều partial sync.
+Changing the ID upon promotion prevents that ambiguity. The secondary ID preserves an opportunity for replicas following the old history to continue **within the still-compatible portion**, without guaranteeing partial sync on every failover.
 
-### 9.2. PSYNC2 không biến replication thành đồng bộ mạnh
+### 9.2. PSYNC2 Does Not Make Replication Strongly Synchronous
 
-Cơ chế ID phụ giúp tiết kiệm full sync trong một số tình huống promotion. Nó không bảo đảm primary mới luôn giữ được mọi lệnh ghi đã ACK ở primary cũ, đặc biệt khi replica được promote còn lag.
+The secondary ID mechanism saves full syncs in certain promotion scenarios. It does not guarantee that the new primary holds every write ACKed on the old primary, especially if the promoted replica was lagging.
 
-Vì vậy luôn tách:
+Always separate:
 
-- **Khả năng bắt kịp sau failover** nhờ PSYNC/backlog.
-- **Mức mất dữ liệu có thể xảy ra** do replication bất đồng bộ.
-- **Chính sách bền vững** RDB/AOF và lựa chọn replica khi failover.
+- **Post-failover catch-up capability** via PSYNC/backlog.
+- **Potential data loss** due to asynchronous replication.
+- **Durability policies** (RDB/AOF) and replica selection during failover.
 
-## 10. Ước lượng và điều chỉnh repl-backlog-size
+## 10. Estimating and Tuning repl-backlog-size
 
-Một quy tắc khởi đầu thực dụng:
+A practical starting rule of thumb:
 
 \[
-\text{backlog mục tiêu}
+\text{target backlog}
 \ \gtrsim\
-\text{tốc độ stream (byte/giây)}
+\text{stream rate (bytes/sec)}
 \times
-\text{thời gian outage kỳ vọng (giây)}
+\text{expected outage duration (sec)}
 \times
-\text{hệ số dự phòng}
+\text{safety factor}
 \]
 
-Ví dụ số liệu đo được:
+Measured example:
 
-- Replication stream ở giờ cao điểm trung bình **2 MiB/s**.
-- Muốn một replica có cơ hội partial sync sau outage **30 giây**.
-- Chọn hệ số dự phòng **2** để đỡ burst và sai số.
+- Peak-hour replication stream averages **2 MiB/s**.
+- Want a replica to have a chance at partial sync after a **30-second** outage.
+- Choose safety factor **2** to absorb bursts and estimation error.
 
 \[
 2\ \mathrm{MiB/s}\times30\ \mathrm{s}\times2
 =120\ \mathrm{MiB}
 \]
 
-Đây là **giá trị thử nghiệm ban đầu**, không phải một cấu hình chuẩn cho mọi hệ thống.
+This is an **initial trial value**, not a universal configuration standard for all systems.
 
-### 10.1. Xác định tốc độ stream
+### 10.1. Determining the Stream Rate
 
-Không lấy tốc độ từ kích thước database chia thời gian chạy. Có thể đo **chênh lệch `master_repl_offset` theo thời gian**:
+Do not derive the rate by dividing database size by uptime. You can measure the **delta of `master_repl_offset` over time**:
 
 ```text
 t0: master_repl_offset = 100 000 000
 t1: master_repl_offset = 108 388 608
-thời gian giữa t0 và t1 = 4 giây
+elapsed time between t0 and t1 = 4 seconds
 
-tốc độ gần đúng = (108 388 608 - 100 000 000) / 4
-                  = 2 097 152 byte/s
-                  = 2 MiB/s
+approximate rate = (108 388 608 - 100 000 000) / 4
+                 = 2 097 152 bytes/s
+                 = 2 MiB/s
 ```
 
-Đo ở nhiều khoảng: trung bình, p95 hoặc cửa sổ burst cao, không chỉ một mẫu yên tĩnh. Cần hiểu rằng offset phản ánh byte stream; đối với workload thay đổi, số byte có thể lớn hơn payload nghiệp vụ ban đầu do framing và lệnh tương ứng.
+Measure across multiple intervals: average, p95, or high-burst windows—not just a quiet sample. Understand that offset reflects stream bytes; for varying workloads, byte volume can exceed the raw business payload due to framing and corresponding commands.
 
-### 10.2. Cấu hình backlog
+### 10.2. Configuring the Backlog
 
-Có thể cấu hình trong `redis.conf` của primary:
+Can be configured in the primary's `redis.conf`:
 
 ```ini
 repl-backlog-size 128mb
 repl-backlog-ttl 3600
 ```
 
-Hoặc xem cấu hình hiện tại:
+Or inspect current settings:
 
 ```bash
 redis-cli CONFIG GET repl-backlog-size
 redis-cli CONFIG GET repl-backlog-ttl
 ```
 
-Trên Redis lab có quyền quản trị, một số cấu hình có thể đổi lúc chạy:
+On a lab Redis with administrative privileges, some settings can be changed at runtime:
 
 ```bash
 redis-cli CONFIG SET repl-backlog-size 134217728
 redis-cli CONFIG GET repl-backlog-size
 ```
 
-Giá trị `134217728` byte tương đương **128 MiB**. Việc runtime config có được giữ qua restart hay không phụ thuộc cơ chế quản lý cấu hình; `CONFIG SET` không tự đảm bảo file config hoặc Kubernetes ConfigMap đã được cập nhật. Hãy sửa cấu hình khai báo theo quy trình quản trị thay vì dựa vào một thay đổi tạm.
+`134217728` bytes equals **128 MiB**. Whether runtime config persists across restarts depends on your configuration management mechanism; `CONFIG SET` does not automatically guarantee the config file or Kubernetes ConfigMap was updated. Update declarative configuration through your governance process instead of relying on a temporary change.
 
-### 10.3. Vai trò repl-backlog-ttl
+### 10.3. Role of repl-backlog-ttl
 
-`repl-backlog-ttl` liên quan đến thời gian Redis có thể giữ backlog sau khi **không còn replica nào kết nối**, tùy trạng thái và phiên bản. Nó **không phải** TTL của từng event hoặc TTL của cache key.
+`repl-backlog-ttl` relates to how long Redis may retain the backlog after **no replicas remain connected**, depending on state and version. It is **not** the TTL of individual events or cache keys.
 
-Nếu backlog bị giải phóng trong thời gian không có replica, replica quay lại có thể cần full sync dù lượng thay đổi không lớn. Ngược lại, tăng TTL giữ backlog lâu hơn có thể tiêu thụ RAM khi không có replica.
+If the backlog is freed while no replicas are connected, a returning replica may need a full sync even if change volume was small. Conversely, increasing TTL keeps the backlog longer and can consume RAM while no replicas exist.
 
-**Không nhầm:**
+**Do not confuse:**
 
-- `repl-backlog-size`: dung lượng cửa sổ byte.
-- `repl-backlog-ttl`: chính sách thời gian giữ backlog khi không có replica theo cơ chế Redis.
-- `repl-timeout`: thời gian timeout cho hoạt động liên quan replication.
-- `repl-ping-replica-period`: nhịp ping/trao đổi duy trì link.
+- `repl-backlog-size`: byte window capacity.
+- `repl-backlog-ttl`: backlog retention time policy when no replicas are attached per Redis mechanics.
+- `repl-timeout`: timeout for replication-related operations.
+- `repl-ping-replica-period`: ping/heartbeat cadence maintaining the link.
 
-### 10.4. Backlog lớn hơn không phải lúc nào cũng tốt
+### 10.4. A Larger Backlog Is Not Always Better
 
-Tăng backlog có lợi khi nhiều lần full sync bắt nguồn từ **replica chỉ tạm vắng và phần stream bị bỏ lỡ vừa vượt cửa sổ**. Nhưng nó không sửa được:
+Increasing the backlog helps when repeated full syncs stem from **replicas being briefly absent and the missed stream just exceeding the window**. However, it cannot fix:
 
-- Primary bị restart và lịch sử replication không phù hợp.
-- Replica được dựng mới không có dữ liệu.
-- Keyspace quá lớn hoặc mạng chậm khiến full sync ban đầu tốn kém.
-- Replica thường xuyên bị ngắt vì thiếu CPU/RAM/đĩa.
-- Output buffer của một replica đang online bị tràn.
-- Bug trong cấu hình địa chỉ, auth, TLS hoặc topology.
-- Thay đổi lịch sử sau failover không thể nối tiếp.
+- Primary restarts resulting in incompatible replication history.
+- Newly provisioned empty replicas.
+- Huge keyspaces or slow networks making initial full sync expensive.
+- Replicas frequently disconnecting due to CPU/RAM/disk exhaustion.
+- Output buffer overflow on an online replica.
+- Bugs in addressing, auth, TLS, or topology configuration.
+- History changes after failover that cannot be resumed.
 
-Đo nguyên nhân **trước khi tăng hàng GB backlog** trên node RAM hạn chế.
+Measure root causes **before adding gigabytes of backlog** on memory-constrained nodes.
 
-## 11. Quan sát bằng INFO replication và ROLE
+## 11. Observing with INFO replication and ROLE
 
-### 11.1. Trên primary
+### 11.1. On the Primary
 
 ```bash
 redis-cli INFO replication
 redis-cli ROLE
 ```
 
-Ví dụ một số field thường gặp:
+Examples of common fields:
 
 ```text
 role:master
 connected_slaves:1
-master_replid:<replication-id-chinh>
-master_replid2:<replication-id-phu>
+master_replid:<primary-replication-id>
+master_replid2:<secondary-replication-id>
 master_repl_offset:10000000
 second_repl_offset:-1
 repl_backlog_active:1
@@ -507,33 +507,33 @@ repl_backlog_histlen:...
 slave0:ip=...,port=...,state=online,offset=...,lag=...
 ```
 
-Các dòng là **mẫu minh họa**, không phải snapshot thực của server. Tên field có chữ `master`/`slave` vẫn tồn tại ở nhiều phiên bản; không dựa vào một con số mẫu làm tình trạng môi trường.
+These lines are **illustrative samples**, not an actual server snapshot. Field names with `master`/`slave` still exist across many versions; do not treat sample numbers as real environment state.
 
-| Field | Cách diễn giải |
+| Field | Interpretation |
 | --- | --- |
-| `role` | Role primary hay replica |
-| `connected_slaves` | Số replica đang kết nối theo thông tin primary |
-| `master_replid` | Lịch sử replication chính |
-| `master_replid2` | ID phụ có thể phục vụ một giai đoạn sau failover |
-| `master_repl_offset` | Offset luồng replication phía primary |
-| `second_repl_offset` | Ranh giới offset cho lịch sử ID phụ |
-| `repl_backlog_active` | Backlog có đang hoạt động |
-| `repl_backlog_size` | Dung lượng backlog được cấu hình |
-| `repl_backlog_first_byte_offset` | Offset byte đầu của phần lịch sử đang giữ |
-| `repl_backlog_histlen` | Số byte lịch sử hiện có trong backlog |
-| `slaveN ... offset` | Tiến độ của một replica mà primary đang thấy |
-| `slaveN ... lag` | Dấu hiệu độ trễ ACK/heartbeat theo cách Redis công bố |
+| `role` | Primary or replica role |
+| `connected_slaves` | Number of connected replicas reported by primary |
+| `master_replid` | Primary replication history ID |
+| `master_replid2` | Secondary ID usable for a window post-failover |
+| `master_repl_offset` | Primary-side replication stream offset |
+| `second_repl_offset` | Offset boundary for secondary ID history |
+| `repl_backlog_active` | Whether backlog is currently active |
+| `repl_backlog_size` | Configured backlog capacity |
+| `repl_backlog_first_byte_offset` | Offset of earliest byte still held in backlog |
+| `repl_backlog_histlen` | Number of history bytes currently in backlog |
+| `slaveN ... offset` | Progress of a replica as seen by primary |
+| `slaveN ... lag` | ACK/heartbeat lag indicator as reported by Redis |
 
-**Lưu ý:** `lag` ở dòng replica là một chỉ số vận hành dựa trên thời gian ACK/heartbeat theo triển khai, **không** mặc định bằng số giây data stale của một request cụ thể.
+**Note:** `lag` on the replica line is an operational metric based on ACK/heartbeat timing per implementation; it does **not** by default equal the seconds of data staleness for a specific request.
 
-### 11.2. Trên replica
+### 11.2. On the Replica
 
 ```bash
 redis-cli -h replica-host INFO replication
 redis-cli -h replica-host ROLE
 ```
 
-Các field thường gặp:
+Common fields:
 
 ```text
 role:slave
@@ -548,25 +548,25 @@ slave_priority:100
 slave_read_only:1
 ```
 
-- `master_link_status:up` nghĩa là link replica–primary hiện đang được báo là up, **không chứng minh mọi dữ liệu đã được ghi bền**.
-- `master_sync_in_progress:1` gợi ý đang sync; cách diễn giải các field progress tùy giai đoạn và phiên bản.
-- `slave_repl_offset` cho biết tiến độ replica đã xử lý theo metric của nó.
-- `master_last_io_seconds_ago` cao có thể là dấu hiệu cần kiểm tra mạng/timeout, nhưng không tự kết luận data loss.
-- `ROLE` là output dạng machine-readable tiện cho công cụ quan sát trạng thái/offset.
+- `master_link_status:up` means the replica–primary link currently reports up, **not proof that all data is durably stored**.
+- `master_sync_in_progress:1` indicates syncing; exact interpretation of progress fields varies by phase and version.
+- `slave_repl_offset` indicates the progress processed by the replica per its own metric.
+- High `master_last_io_seconds_ago` signals a need to check network/timeouts, not automatic proof of data loss.
+- `ROLE` provides machine-readable output convenient for tools observing status/offsets.
 
-### 11.3. So sánh offset một cách đúng đắn
+### 11.3. Comparing Offsets Properly
 
-Một công cụ giám sát có thể so primary offset và replica offset **khi cùng replication ID/lịch sử**. Nhưng offset có thể đổi nhanh, và hai lệnh `INFO` lấy ở hai thời điểm khác nhau nên số chênh có thể không đại diện cho một ảnh chụp nguyên tử.
+A monitoring tool can compare primary offset and replica offset **when sharing the same replication ID/history**. However, offsets can change rapidly, and two `INFO` commands collected at different times may yield differences that do not represent an atomic snapshot.
 
-Đối chiếu thêm thời gian scrape, trạng thái link, pending full sync, network bytes và ứng dụng có đọc stale không. Không bật cảnh báo vì một chênh lệch vài byte trong một thời điểm đơn lẻ.
+Cross-check scrape timestamps, link status, pending full syncs, network bytes, and whether the application allows stale reads. Do not fire alerts on a few bytes of difference from a single point-in-time sample.
 
-## 12. Lab Docker: quan sát initial FULLRESYNC
+## 12. Docker Lab: Observing Initial FULLRESYNC
 
-Lab này dùng hai Redis container riêng, **không có Sentinel/Cluster** và **không bật persistence**, chỉ để thấy giao thức full/partial sync. Không dùng dữ liệu quan trọng.
+This lab uses two separate Redis containers, **without Sentinel/Cluster** and **without persistence**, solely to observe full/partial sync protocol behavior. Do not use important data.
 
-### Bước 1. Tạo network và hai Redis instance
+### Step 1. Create Network and Two Redis Instances
 
-Các lệnh shell dành cho Docker CLI:
+Shell commands for the Docker CLI:
 
 ```bash
 docker network create redis-repl-lab
@@ -586,14 +586,14 @@ docker run -d \
   --save "" --appendonly no
 ```
 
-**Lưu ý:**
+**Notes:**
 
-- Image `redis:7.4` là một lựa chọn cố định để lab tái lập được, không phải cam kết “bản mới nhất”. Hệ thống production chọn phiên bản được hỗ trợ và đã kiểm thử.
-- Cổng host `6379`/`6380` phải còn trống. Trên máy có Redis khác chạy, đổi binding để tránh xung đột.
-- Lab dùng mạng Docker cô lập, không bật auth/TLS; **không public container ra mạng Internet**.
-- Các instance không có persistence nên **restart có thể mất dữ liệu**, phục vụ mục tiêu quan sát replication chứ không mô phỏng durability production.
+- The `redis:7.4` image is a pinned choice for lab reproducibility, not a claim of "latest version." Production systems should select a supported and tested version.
+- Host ports `6379`/`6380` must be free. On a machine running another Redis, change bindings to avoid conflicts.
+- The lab uses an isolated Docker network with no auth/TLS; **never expose these containers to the public internet**.
+- Instances lack persistence so **restarts can lose data**, serving to observe replication rather than simulate production durability.
 
-### Bước 2. Kiểm tra role và link
+### Step 2. Verify Role and Link
 
 ```bash
 docker exec redis-primary-lab redis-cli INFO replication
@@ -602,16 +602,16 @@ docker exec redis-primary-lab redis-cli ROLE
 docker exec redis-replica-lab redis-cli ROLE
 ```
 
-Kỳ vọng sau khi full sync hoàn tất:
+Expected once full sync completes:
 
-- Primary có `role:master`, thường `connected_slaves:1`.
-- Replica có `role:slave` và `master_link_status:up`.
-- `master_sync_in_progress:0` trên replica.
-- Các offset tiến tới gần nhau khi không có thêm ghi.
+- Primary has `role:master`, typically `connected_slaves:1`.
+- Replica has `role:slave` and `master_link_status:up`.
+- `master_sync_in_progress:0` on the replica.
+- Offsets converge closely when no additional writes occur.
 
-Nếu replica còn đang nạp RDB, lặp kiểm tra sau một khoảng ngắn; không đọc một snapshot metric rồi kết luận replication lỗi.
+If the replica is still loading the RDB, repeat the check after a brief pause; do not read a single metric snapshot and declare replication broken.
 
-### Bước 3. Ghi trên primary và đọc trên replica
+### Step 3. Write on Primary and Read on Replica
 
 ```bash
 docker exec redis-primary-lab redis-cli SET demo:repl:profile:42 Linh
@@ -623,29 +623,29 @@ docker exec redis-replica-lab redis-cli HGET demo:repl:metrics requests
 docker exec redis-replica-lab redis-cli XRANGE demo:repl:events - +
 ```
 
-Ở thời điểm replica đã bắt kịp, bạn thấy dữ liệu tương ứng. Do replication bất đồng bộ, **đọc ngay lập tức** có thể chưa thấy một ghi vừa thực hiện; hãy so trạng thái link/offset và thử lại thay vì giả định lỗi dữ liệu.
+Once the replica has caught up, you will see the corresponding data. Because replication is asynchronous, **an immediate read** may miss a write just performed; compare link/offset status and retry rather than assuming data corruption.
 
-### Bước 4. Xem log full synchronization
+### Step 4. Inspect Full Synchronization Logs
 
 ```bash
 docker logs --tail 100 redis-primary-lab
 docker logs --tail 100 redis-replica-lab
 ```
 
-Tìm các thông điệp thể hiện yêu cầu sync, full resync, gửi RDB và kết nối replica online. **Câu chữ chính xác trong log thay đổi theo phiên bản**, nên không hard-code grep một câu làm điều kiện thành công duy nhất.
+Look for messages indicating sync request, full resync, RDB transfer, and the replica coming online. **Exact log wording varies by version**, so do not hardcode grepping a single phrase as the sole success criterion.
 
-## 13. Lab tiếp: mô phỏng mất kết nối và partial resync
+## 13. Follow-Up Lab: Simulating Disconnect and Partial Resync
 
-Mục tiêu là nhận thấy **reconnect có cơ hội CONTINUE** khi replica chưa bỏ lỡ quá nhiều byte.
+The goal is to observe that **reconnecting has a chance to CONTINUE** when the replica has not missed too many bytes.
 
-### Bước 1. Quan sát backlog trước khi ngắt
+### Step 1. Observe Backlog Before Disconnecting
 
 ```bash
 docker exec redis-primary-lab redis-cli INFO replication
 docker exec redis-primary-lab redis-cli CONFIG GET repl-backlog-size
 ```
 
-Ghi lại:
+Record:
 
 ```text
 master_replid
@@ -655,13 +655,13 @@ repl_backlog_histlen
 slave_repl_offset
 ```
 
-### Bước 2. Ngắt riêng mạng của replica
+### Step 2. Disconnect Only the Replica's Network
 
 ```bash
 docker network disconnect redis-repl-lab redis-replica-lab
 ```
 
-Giữ thời gian mất kết nối ngắn trong lab. Ghi một số lệnh trên primary:
+Keep the disconnect brief in the lab. Run a few write commands on the primary:
 
 ```bash
 docker exec redis-primary-lab redis-cli INCR demo:repl:counter
@@ -669,9 +669,9 @@ docker exec redis-primary-lab redis-cli INCR demo:repl:counter
 docker exec redis-primary-lab redis-cli SET demo:repl:latest v2
 ```
 
-Khi replica bị tách mạng, nó không nhận những lệnh mới. Primary vẫn tăng offset; backlog có thể giữ những byte phát sinh.
+While the replica is isolated from the network, it does not receive new commands. The primary continues advancing its offset; the backlog can retain the generated bytes.
 
-### Bước 3. Kết nối lại
+### Step 3. Reconnect
 
 ```bash
 docker network connect redis-repl-lab redis-replica-lab
@@ -683,43 +683,43 @@ docker logs --tail 100 redis-primary-lab
 docker logs --tail 100 redis-replica-lab
 ```
 
-Nếu network và DNS trong Docker phục hồi, replica sẽ thử reconnect. Khi lịch sử và byte backlog hợp lệ, log có thể cho thấy **partial synchronization** hoặc cơ chế tương đương. Nếu Redis quyết định full sync, hãy kiểm tra offset/backlog/replid và log trước khi kết luận.
+Once Docker networking and DNS recover, the replica will attempt to reconnect. When history and backlog bytes are valid, logs may show **partial synchronization** or equivalent behavior. If Redis decides on a full sync, inspect offset/backlog/replid and logs before drawing conclusions.
 
-**Không thể bảo đảm 100% trong một lab ngắn sẽ thấy đúng dòng `CONTINUE`**: timing, phiên bản, cách ngắt network, trạng thái kết nối cũ và chính sách backlog đều ảnh hưởng kết quả.
+**It cannot be guaranteed 100% in a brief lab that the exact `CONTINUE` line will appear**: timing, version, disconnect behavior, old connection state, and backlog policy all influence the outcome.
 
-### Bước 4. Thử quan sát khi backlog không đủ (tùy chọn)
+### Step 4. Optional: Observe Insufficient Backlog
 
-Để quan sát trường hợp full sync do thiếu backlog, có thể **trong lab cô lập**:
+To observe full sync caused by insufficient backlog, **in an isolated lab** you can:
 
-1. Cấu hình backlog nhỏ ở primary.
-2. Ngắt kết nối replica đủ lâu.
-3. Ghi nhiều dữ liệu demo để byte stream vượt dung lượng backlog.
-4. Kết nối lại và kiểm tra log, `INFO replication`.
+1. Configure a small backlog on the primary.
+2. Disconnect the replica long enough.
+3. Write enough demo data that the byte stream exceeds backlog capacity.
+4. Reconnect and inspect logs and `INFO replication`.
 
-**Không thực hiện trên production hoặc dataset quan trọng.** Việc tạo lượng ghi lớn, giảm backlog và ép full sync có thể gây RAM, CPU, disk và network spike. Không dùng một vòng lặp ghi vô hạn chỉ để chứng minh vấn đề.
+**Do not perform this in production or on important datasets.** Generating heavy write volume, shrinking the backlog, and forcing full syncs can cause RAM, CPU, disk, and network spikes. Do not run an infinite write loop just to demonstrate the issue.
 
-### Bước 5. Dọn môi trường lab
+### Step 5. Clean Up the Lab Environment
 
 ```bash
 docker rm -f redis-replica-lab redis-primary-lab
 docker network rm redis-repl-lab
 ```
 
-Chỉ chạy khi hai container/network này thực sự thuộc **lab của bạn** và không được service khác dùng. Không chạy `FLUSHALL` trên Redis thật.
+Run only when these two containers/network truly belong to **your lab** and are not used by other services. Never run `FLUSHALL` on a real Redis instance.
 
-## 14. Disk-based và diskless full synchronization
+## 14. Disk-Based vs. Diskless Full Synchronization
 
-Redis hỗ trợ các biến thể truyền snapshot trong full sync.
+Redis supports variants for snapshot transfer during full sync.
 
-### 14.1. Disk-based
+### 14.1. Disk-Based
 
-Ở đường truyền truyền thống, primary tạo RDB qua background save rồi dùng file để chuyển snapshot cho replica. Ưu điểm: có thể phù hợp với hệ thống có disk nhanh và khả năng quản lý transfer; nhược điểm là thêm I/O disk và công việc snapshot.
+In the traditional path, the primary produces an RDB via background save and then uses the file to transfer the snapshot to the replica. Pros: can suit systems with fast disks and transfer management; cons: additional disk I/O and snapshot overhead.
 
-### 14.2. Diskless replication
+### 14.2. Diskless Replication
 
-Với `repl-diskless-sync`, child process có thể **stream RDB trực tiếp qua network** cho replica, tránh việc dùng file RDB trên disk của primary làm trung gian truyền.
+With `repl-diskless-sync`, the child process can **stream the RDB directly over the network** to replicas, avoiding intermediate RDB file writes on the primary's disk for transfer.
 
-Kiểm tra:
+Check:
 
 ```bash
 redis-cli CONFIG GET repl-diskless-sync
@@ -727,154 +727,154 @@ redis-cli CONFIG GET repl-diskless-sync-delay
 redis-cli CONFIG GET repl-diskless-load
 ```
 
-**Không đánh đồng các tham số:**
+**Do not conflate these parameters:**
 
-- `repl-diskless-sync`: cách primary tạo/gửi snapshot cho replica.
-- `repl-diskless-sync-delay`: khoảng chờ để có cơ hội gom nhiều replica cần full sync vào một đợt transfer, tùy triển khai.
-- `repl-diskless-load`: cách replica nhận/nạp snapshot trong những phiên bản hỗ trợ, có đánh đổi khả năng phục vụ/khả năng khôi phục.
+- `repl-diskless-sync`: how the primary creates/sends the snapshot to replicas.
+- `repl-diskless-sync-delay`: wait window to allow batching multiple replicas needing full sync into one transfer, depending on implementation.
+- `repl-diskless-load`: how the replica receives/loads the snapshot in supported versions, with availability/recovery trade-offs.
 
-Diskless **không bỏ snapshot**; nó thay cách snapshot được truyền, không thay ngữ nghĩa full sync. Network chậm hoặc replica xử lý chậm vẫn có thể gây tải lớn.
+Diskless **does not skip snapshotting**; it changes how the snapshot is transmitted, not the semantics of full sync. Slow networks or slow replica processing can still cause heavy load.
 
-### 14.3. Điều chỉnh theo bottleneck thật
+### 14.3. Tuning Based on Real Bottlenecks
 
-Nếu primary disk chậm nhưng network nhanh, diskless có thể hữu ích. Nếu network yếu hoặc có quá nhiều replica cùng sync, tối ưu diskless một mình không giải quyết được tải. Cần benchmark và quan sát:
+If primary disk is slow but network is fast, diskless can help. If the network is weak or too many replicas sync at once, enabling diskless alone will not solve the load. Benchmark and observe:
 
-- Thời gian tạo snapshot và fork latency.
-- COW memory và RSS tăng khi ghi mạnh.
-- Throughput truyền RDB.
-- Thời gian replica load dataset.
-- Thời gian catch-up tới offset mới nhất.
-- Tác động lên request bình thường và p99.
+- Snapshot creation time and fork latency.
+- COW memory and RSS growth under heavy writes.
+- RDB transfer throughput.
+- Replica dataset load time.
+- Catch-up time to latest offset.
+- Impact on normal requests and p99.
 
-Đừng đổi nhiều cấu hình replication cùng lúc rồi quy kết mọi cải thiện/thoái hóa cho một tham số.
+Do not change multiple replication parameters simultaneously and attribute all improvement or regression to a single setting.
 
-## 15. Replica chậm, output buffer và backlog: ba bài toán khác nhau
+## 15. Slow Replicas, Output Buffers, and Backlog: Three Distinct Problems
 
-Một hệ thống có thể bị full sync lặp dù backlog trông không nhỏ. Cần phân loại ba trạng thái:
+A system can suffer repeated full syncs even when the backlog looks large. Classify three states:
 
-### 15.1. Replica offline rồi reconnect
+### 15.1. Replica Offline Then Reconnects
 
-Giới hạn chính là **khoảng stream bỏ lỡ** so với backlog và replication ID. Tăng backlog có thể cải thiện nếu đây là nguyên nhân.
+The main limit is the **missed stream span** relative to the backlog and replication ID. Increasing the backlog can help if this is the cause.
 
-### 15.2. Replica đang kết nối nhưng không theo kịp
+### 15.2. Replica Connected But Unable to Keep Up
 
-Primary phải duy trì output/buffers dành cho replica chậm. Nếu replica đọc quá chậm, Redis có thể ngắt kết nối theo chính sách client output buffer hoặc timeout. Sau đó replica reconnect và có thể partial hoặc full sync.
+The primary must maintain output buffers for a slow replica. If the replica reads too slowly, Redis can close the connection per client output buffer limits or timeouts. Afterward, the replica reconnects and may partial or full sync.
 
-Trong trường hợp này, **chỉ tăng backlog mà không xử lý CPU, disk, network của replica có thể chỉ trì hoãn sự cố**.
+In this case, **merely increasing the backlog without addressing replica CPU, disk, or network may only delay the failure**.
 
-### 15.3. Replica đang full sync, lag bắt kịp dài
+### 15.3. Replica in Full Sync with Long Catch-Up Lag
 
-Snapshot đang truyền/nạp, trong khi primary vẫn nhận nhiều ghi. Buffer thay đổi phát sinh có thể rất lớn; sau khi load RDB, replica vẫn cần thời gian xử lý phần cập nhật. Nếu tốc độ ghi nguồn vượt tốc độ catch-up, thời gian online ổn định có thể kéo dài.
+While the snapshot is transferring/loading, the primary keeps accepting writes. The buffer of incoming changes can grow very large; after loading the RDB, the replica still needs time to apply those updates. If source write rate exceeds catch-up speed, reaching a stable online state can take a long time.
 
-### 15.4. Một checklist chẩn đoán nhanh
+### 15.4. Quick Diagnostic Checklist
 
-| Quan sát | Giả thuyết | Kiểm tra thêm |
+| Observation | Hypothesis | Further Check |
 | --- | --- | --- |
-| Full sync sau outage dài | Backlog bị ghi đè | Histlen, first offset, write rate, outage duration |
-| Full sync ngay sau promotion | Replication ID/lịch sử thay đổi | replid2, second offset, topology |
-| Replica disconnect nhiều lần mỗi phút | Network/timeout/output buffer | Ping, RTT, output buffer, CPU replica |
-| Snapshot lớn, RAM primary tăng | Fork/COW khi full sync | Memory, persistence, RSS, write workload |
-| Replica link up nhưng data stale | Replica lag hoặc route đọc sai | Read/apply offsets, read path, monitoring |
-| Full sync khi replica dựng mới | Không có trạng thái nền tương thích | Đây là hành vi mong đợi |
-| Backlog nhiều RAM nhưng vẫn full sync | Lịch sử ID không khớp hoặc buffer không chứa offset cần | replid, offset và trạng thái backlog |
-| Replica load chậm | Disk/RAM/cpu replica, dataset lớn | Log load RDB, memory, I/O |
-| Nhiều replica join đồng loạt | Batch RDB transfers / network spike | Diskless delay, số replica, lịch triển khai |
+| Full sync after long outage | Backlog overwritten | Histlen, first offset, write rate, outage duration |
+| Full sync right after promotion | Replication ID/history changed | replid2, secondary offset, topology |
+| Replica disconnects multiple times per minute | Network/timeout/output buffer | Ping, RTT, output buffer, replica CPU |
+| Large snapshot, primary RAM spikes | Fork/COW during full sync | Memory, persistence, RSS, write workload |
+| Replica link up but stale data | Replica lag or wrong read routing | Read/apply offsets, read path, monitoring |
+| Full sync on newly built replica | No compatible baseline state | Expected behavior |
+| Large RAM backlog yet still full syncing | History ID mismatch or buffer lacks needed offset | replid, offset, and backlog state |
+| Replica loads slowly | Replica disk/RAM/CPU, large dataset | RDB load logs, memory, I/O |
+| Many replicas join simultaneously | Batch RDB transfers / network spike | Diskless delay, replica count, deployment schedule |
 
-## 16. Replication bất đồng bộ, WAIT và min-replicas-to-write
+## 16. Asynchronous Replication, WAIT, and min-replicas-to-write
 
-### 16.1. Một ghi đã thành công trên primary chưa chắc có trên replica
+### 16.1. A Write That Succeeds on Primary Is Not Guaranteed on Replicas
 
-Trình tự có thể là:
+The sequence can be:
 
 ```text
 Client: SET order:1001 paid
-Primary: trả OK cho client
-Network primary -> replica: chưa truyền xong
-Primary chết
-Failover chọn replica chưa có thay đổi trên
+Primary: returns OK to client
+Network primary -> replica: not yet finished transmitting
+Primary crashes
+Failover selects replica lacking that change
 ```
 
-Vì vậy, ứng dụng không thể lấy phản hồi `OK` của `SET` trên primary làm bằng chứng mọi replica đã áp dụng.
+Thus, applications cannot take a `SET` `OK` response on the primary as proof that every replica has applied it.
 
-### 16.2. WAIT: chờ số replica ACK tiến độ
+### 16.2. WAIT: Waiting for Replica Progress ACKs
 
-Redis có lệnh:
+Redis provides the command:
 
 ```text
 WAIT <numreplicas> <timeout-milliseconds>
 ```
 
-Ví dụ thực hành qua **cùng một kết nối client**:
+Practical example over the **same client connection**:
 
 ```redis
 SET demo:repl:important value
 WAIT 1 1000
 ```
 
-`WAIT 1 1000` yêu cầu chờ tối đa khoảng 1000 ms để ít nhất một replica xác nhận đã xử lý luồng replication tới mốc ghi trước đó trên **cùng client connection**. Kết quả trả về là **số replica đã ACK trong điều kiện của lệnh**, có thể thấp hơn 1 khi timeout.
+`WAIT 1 1000` asks to wait up to ~1000 ms for at least one replica to acknowledge processing the replication stream up to the preceding writes on **the same client connection**. The returned value is the **number of replicas that ACKed under the command's conditions**, which may be less than 1 on timeout.
 
-**Quan trọng:**
+**Important:**
 
-- `WAIT` **không tự rollback `SET`** nếu không đủ replica ACK.
-- Một replica ACK không đồng nghĩa dữ liệu đã được fsync bền vào disk.
-- Failover vẫn có thể mất những ghi đã được ACK trong một số tình huống.
-- `WAIT` không làm Redis trở thành cơ sở dữ liệu có linearizable/quorum commit hay transaction phân tán.
-- Không gửi `SET` qua connection A rồi `WAIT` qua connection B và mong tracking mốc ghi hoàn toàn tương đương.
+- `WAIT` **does not automatically roll back `SET`** if insufficient replicas ACK.
+- A replica ACK does not mean data has been durably fsynced to disk.
+- Failover can still lose ACKed writes in certain scenarios.
+- `WAIT` does not turn Redis into a database with linearizable/quorum commits or distributed transactions.
+- Do not send `SET` over connection A and `WAIT` over connection B expecting equivalent write-offset tracking.
 
-### 16.3. min-replicas-to-write và min-replicas-max-lag
+### 16.3. min-replicas-to-write and min-replicas-max-lag
 
-Trên primary có thể xem:
+On the primary, you can inspect:
 
 ```bash
 redis-cli CONFIG GET min-replicas-to-write
 redis-cli CONFIG GET min-replicas-max-lag
 ```
 
-Chính sách này có thể yêu cầu một số replica tối thiểu có ACK gần đây để primary **tiếp tục chấp nhận ghi**. Ví dụ khái niệm:
+This policy can require a minimum number of replicas with recent ACKs for the primary to **continue accepting writes**. Conceptual example:
 
 ```ini
 min-replicas-to-write 1
 min-replicas-max-lag 10
 ```
 
-Nếu không có đủ replica “khá mới” theo cơ chế này, primary có thể từ chối ghi. Tuy nhiên, nó **không chờ ACK từng lệnh** và không bảo đảm không mất dữ liệu. Nó là một guardrail giảm rủi ro khi primary bị cô lập.
+If there are not enough "sufficiently fresh" replicas under this mechanism, the primary can reject writes. However, it **does not wait for per-command ACKs** and does not guarantee zero data loss. It is a guardrail reducing risk when a primary becomes isolated.
 
-**Đánh đổi:** tăng yêu cầu này có thể làm giảm availability của thao tác ghi khi replica/network gặp sự cố; chọn theo RPO và nhu cầu nghiệp vụ.
+**Trade-off:** raising this requirement can reduce write availability during replica/network incidents; choose based on RPO and business needs.
 
-## 17. Đọc từ replica và tính nhất quán
+## 17. Reading from Replicas and Consistency
 
-Replica hữu ích để giảm tải primary cho truy vấn đọc, nhưng có nguy cơ stale read.
+Replicas are useful for offloading read queries from the primary, but carry the risk of stale reads.
 
-### 17.1. Read-after-write
+### 17.1. Read-After-Write
 
-Ví dụ:
+Example:
 
 ```text
-T0: Java ghi SET user:42:status active lên primary -> OK
-T1: Java đọc GET user:42:status từ replica
-T2: Replica mới nhận và áp dụng lệnh
+T0: Java writes SET user:42:status active to primary -> OK
+T1: Java reads GET user:42:status from replica
+T2: Replica receives and applies the command
 ```
 
-Nếu `T1` đến trước `T2`, Java có thể đọc trạng thái cũ.
+If `T1` arrives before `T2`, Java can read the old state.
 
-Các hướng xử lý:
+Mitigations:
 
-1. Route những request cần **read-your-writes** tới primary trong một khoảng hoặc toàn luồng liên quan.
-2. Dùng `WAIT` khi phù hợp để giảm xác suất đọc stale trên replica đã ACK, nhưng phải biết replica nào được đọc và hiểu không có bảo đảm mạnh toàn topology.
-3. Dùng version trong dữ liệu, so sánh version và fallback sang primary khi replica không đủ mới.
-4. Chỉ dùng replica cho những API chấp nhận độ trễ vài giây hoặc sai khác tạm thời.
+1. Route requests needing **read-your-writes** to the primary for a window or the entire related flow.
+2. Use `WAIT` when appropriate to reduce the chance of stale reads on an ACKed replica, while knowing which replica is read and understanding there is no topology-wide strong guarantee.
+3. Embed versions in data, compare versions, and fall back to the primary when a replica is not fresh enough.
+4. Use replicas only for APIs that tolerate a few seconds of delay or temporary divergence.
 
-### 17.2. Stale data không tự sửa bằng backlog lớn
+### 17.2. Stale Data Cannot Be Fixed Simply by a Large Backlog
 
-`repl-backlog-size` chủ yếu giúp **khôi phục sau kết nối gián đoạn**, không phải tham số trực tiếp làm giảm replication lag trong điều kiện đường truyền ổn định. Nếu replica liên tục xử lý chậm, hãy đánh giá CPU/network/output buffer thay vì chỉ tăng backlog.
+`repl-backlog-size` primarily helps **recover after interrupted connections**, not directly reduce steady-state replication lag on healthy links. If a replica consistently lags behind, inspect CPU/network/output buffers rather than merely enlarging the backlog.
 
-### 17.3. Replica không phải nguồn ghi độc lập
+### 17.3. Replicas Are Not Independent Write Sources
 
-Redis replica mặc định ở chế độ read-only theo cấu hình thông thường. Không biến replica thành một primary thứ hai để “ghi nhanh hơn” rồi mong Redis hợp nhất hai nhánh dữ liệu: đó không phải chức năng của replication primary–replica.
+Redis replicas default to read-only under standard configuration. Do not turn a replica into a second primary for "faster writes" expecting Redis to merge two data branches: that is not how primary–replica replication works.
 
-## 18. Java Lettuce: đọc INFO replication và xác minh hội tụ
+## 18. Java Lettuce: Reading INFO replication and Verifying Convergence
 
-Ví dụ Java 17 minh họa **hai connection riêng**, một trỏ primary ở host port 6379 và một trỏ replica ở host port 6380 theo lab Docker mục 12.
+Java 17 example illustrating **two separate connections**, one pointing to primary at host port 6379 and one pointing to replica at host port 6380 per the Docker lab in Section 12.
 
 ```java
 import io.lettuce.core.RedisClient;
@@ -904,7 +904,7 @@ public final class ReplicationReadDemo {
             primary.set(key, value);
             System.out.println("Primary = " + primary.get(key));
 
-            // Replication bất đồng bộ: có thể cần một khoảng để bắt kịp.
+            // Asynchronous replication: may need a moment to catch up.
             boolean caughtUp = false;
             for (int attempt = 0; attempt < 10; attempt++) {
                 if (value.equals(replica.get(key))) {
@@ -933,240 +933,239 @@ public final class ReplicationReadDemo {
 }
 ```
 
-**Bài học rút ra:**
+**Takeaways:**
 
-- Một response `SET OK` trên primary không bảo đảm `GET` từ replica ngay sau đó trả giá trị mới.
-- Một vòng polling có timeout chỉ phục vụ **quan sát hội tụ trong lab**. Nó không thay thiết kế consistency hoặc circuit breaker của API production.
-- `info("replication")` dùng để quan sát link/offset; parser ở production nên xử lý field có thể thay đổi theo Redis version.
-- Nếu ứng dụng cần đọc dữ liệu ngay sau ghi để ra quyết định quan trọng, ưu tiên primary hoặc một giao thức version/read routing rõ ràng.
+- A `SET OK` response on the primary does not guarantee an immediate `GET` from a replica returns the new value.
+- A bounded polling loop serves only for **observing convergence in a lab**. It does not replace consistency design or circuit breakers in production APIs.
+- `info("replication")` is used to inspect link/offset; production parsers should handle fields that may vary by Redis version.
+- If the application must read data immediately after writing to make critical decisions, prefer the primary or an explicit versioning/read-routing protocol.
 
-### 18.1. Java Cluster/Sentinel cần routing đúng role
+### 18.1. Java Cluster/Sentinel Requires Role-Aware Routing
 
-Trong Redis Sentinel, client Java có thể tự phát hiện primary mới nếu cấu hình phù hợp. Trong Redis Cluster, client cần nhận diện các primary/replica của từng shard. **Không dùng một endpoint cố định rồi giả định sau failover endpoint ấy vẫn giữ nguyên role**.
+In Redis Sentinel, a Java client can automatically discover the new primary if properly configured. In Redis Cluster, the client must identify the primaries/replicas of each shard. **Do not use a fixed endpoint assuming its role remains unchanged after failover**.
 
-Với read-from-replica, cần kiểm tra driver có tự retry/route sang node khác khi timeout không; một thao tác đọc sau failover có thể nhìn thấy lịch sử khác nếu ứng dụng chưa đặt yêu cầu consistency.
+With read-from-replica, verify whether the driver retries/routes to another node on timeout; a read after failover can observe a different history if the application has not defined consistency requirements.
 
-## 19. Backlog và khả năng khôi phục sau restart
+## 19. Backlog and Recovery Across Restarts
 
-### 19.1. Restart primary có thể làm mất khả năng partial sync
+### 19.1. Primary Restarts Can Break Partial Sync Eligibility
 
-Nếu primary restart theo cách tạo lịch sử replication mới hoặc không còn backlog tương ứng, replica reconnect có thể không chứng minh được rằng dữ liệu nền của nó vẫn tương thích và phải full sync.
+If a primary restarts in a way that creates a new replication history or lacks the corresponding backlog, a reconnecting replica may be unable to prove its baseline dataset is still compatible and will have to full sync.
 
-Không suy ra rằng cứ replica giữ dataset trên disk là sẽ partial sync được với mọi primary vừa restart.
+Do not assume that simply because a replica keeps its dataset on disk it can partial sync with any freshly restarted primary.
 
-### 19.2. Replica restart và metadata replication
+### 19.2. Replica Restarts and Replication Metadata
 
-Trong một số đường shutdown/restart được Redis hỗ trợ, metadata replication liên quan RDB có thể giúp replica nối tiếp từ một trạng thái trước đó. Tuy nhiên khả năng partial sync sau restart phụ thuộc cách shutdown, định dạng persistence, lịch sử replid/offset và backlog còn ở primary.
+In certain Redis-supported shutdown/restart paths, replication metadata associated with RDB can help a replica resume from an earlier state. However, partial sync success after a restart depends on shutdown method, persistence format, replid/offset history, and remaining backlog on the primary.
 
-**Không mặc định:** replica restore từ bất kỳ AOF/RDB cũ nào cũng đủ thông tin để `PSYNC CONTINUE`. Khi nâng cấp, kiểm thử cụ thể với chế độ persistence đang dùng và cách dừng/khởi động replica.
+**Do not assume:** a replica restored from any old AOF/RDB necessarily has enough metadata for `PSYNC CONTINUE`. When upgrading, test specifically with your active persistence mode and replica stop/start procedures.
 
-### 19.3. Kết hợp với Sentinel và Cluster
+### 19.3. Integration with Sentinel and Cluster
 
-Khi Sentinel hoặc Cluster promote một replica và các replica khác chuyển theo, ID phụ có thể cho phép partial sync. Nhưng:
+When Sentinel or Cluster promotes a replica and other replicas switch over, the secondary ID may permit partial sync. However:
 
-- Replica được promote có thể chưa nhận mọi lệnh ghi từ primary cũ.
-- Sau failover, primary mới tạo lịch sử replication chính mới.
-- Những replica không có phần lịch sử thích hợp hoặc đã thiếu backlog vẫn cần full sync.
-- Ứng dụng có thể cần đối soát dữ liệu từ nguồn nghiệp vụ sau failover.
+- The promoted replica may not have received every write command from the old primary.
+- After failover, the new primary creates a new primary replication history.
+- Replicas lacking compatible history or missing backlog still need a full sync.
+- The application may need to reconcile data against business sources after failover.
 
-**Không dùng “có 3 replica” làm lời cam kết RPO bằng 0.**
+**Never treat "having 3 replicas" as a guarantee of RPO = 0.**
 
-## 20. Những lỗi và dấu hiệu bất thường thường gặp
+## 20. Common Errors and Anomalies
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Action |
 | --- | --- | --- |
-| Replica mới bắt đầu và full sync | Không có trạng thái nền | Bình thường; theo dõi thời gian và tài nguyên |
-| Mỗi lần mạng chập chờn đều full sync | Backlog quá nhỏ hoặc ID lịch sử không hợp lệ | So replid/offset, backlog first/histlen, tốc độ stream |
-| Full sync lâu dù CPU thấp | Dataset lớn, disk hoặc network transfer chậm | Đo RDB transfer, thử diskless nếu phù hợp |
-| RAM primary tăng khi sync | Fork/COW, replication buffers, nhiều replica | Theo dõi RSS, memory và write rate |
-| Replica `master_link_status:down` | Mạng, DNS, ACL, TLS, timeout, primary chưa sẵn | Kiểm tra log và cấu hình kết nối |
-| Replica `master_sync_in_progress:1` lâu | Nạp/chuyển snapshot chưa xong | Đo RDB bytes, disk, CPU và buffer |
-| Replica link up nhưng GET trả cũ | Replication lag hoặc route sai node | So offsets/version và read routing |
-| Primary offset tăng nhanh khi workload write | Stream phát sinh nhiều byte | Đo bytes/s ở peak, cân nhắc backlog |
-| Backlog active nhưng không đủ byte | Outage dài hoặc burst ghi | Tăng size theo số liệu hoặc giảm outage |
-| Backlog có nhiều RAM nhưng vẫn full sync | replid khác / history bị đổi / offset không hợp lệ | Kiểm tra failover, primary restart, ID phụ |
-| Replica disconnect vì chậm | Client output buffer/IO bottleneck | Giảm tải, tăng network, xem buffer limits |
-| `WAIT` timeout hoặc trả 0 | Không đủ replica ACK kịp | Kiểm tra link/lag, không retry ghi mù |
-| Ghi bị từ chối khi replica mất | `min-replicas-to-write` hoặc chính sách an toàn khác | Kiểm tra cấu hình và SLA availability |
-| Sau failover thiếu một ghi đã OK | Replication bất đồng bộ | RPO, WAIT/durability, nguồn dữ liệu và phục hồi |
-| Replica bị WRONGTYPE khi ứng dụng ghi trực tiếp | Replica thường chỉ đọc hoặc dùng sai endpoint | Route write về primary |
-| Full sync sau restart replica | Không đủ metadata/offset để partial | Kiểm tra shutdown/persistence và lịch sử |
-| Log đầy sync/disconnect lặp lại | Mạng không ổn định/timeout hoặc replica quá tải | Phân loại theo phase, đo latency/CPU/network |
+| New replica starts and full syncs | No baseline state | Normal; monitor duration and resources |
+| Every brief network blip causes full sync | Backlog too small or invalid history ID | Compare replid/offset, backlog first/histlen, stream rate |
+| Full sync slow despite low CPU | Large dataset, slow disk or network transfer | Measure RDB transfer, evaluate diskless if appropriate |
+| Primary RAM spikes during sync | Fork/COW, replication buffers, multiple replicas | Monitor RSS, memory, and write rate |
+| Replica `master_link_status:down` | Network, DNS, ACL, TLS, timeout, primary unavailable | Check logs and connection configuration |
+| Replica `master_sync_in_progress:1` prolonged | Snapshot transfer/loading incomplete | Measure RDB bytes, disk, CPU, and buffers |
+| Replica link up but GET returns stale | Replication lag or wrong node routing | Compare offsets/versions and read routing |
+| Primary offset rises rapidly during writes | Stream generates many bytes | Measure peak bytes/s, reconsider backlog |
+| Backlog active but insufficient bytes | Long outage or write burst | Size up from metrics or reduce outages |
+| Large RAM backlog yet still full syncing | Different replid / changed history / invalid offset | Check failover, primary restart, secondary ID |
+| Replica disconnects due to slowness | Client output buffer/IO bottleneck | Reduce load, upgrade network, inspect buffer limits |
+| `WAIT` times out or returns 0 | Not enough replicas ACKed in time | Check link/lag, do not blindly retry writes |
+| Writes rejected when replicas lost | `min-replicas-to-write` or other safety policy | Check configuration and availability SLA |
+| Write ACKed before failover goes missing | Asynchronous replication | RPO, WAIT/durability, source of truth and recovery |
+| Replica returns WRONGTYPE/READONLY on app write | Replica is read-only or wrong endpoint used | Route writes back to primary |
+| Full sync after replica restart | Insufficient metadata/offset for partial | Check shutdown/persistence and history |
+| Logs full of repeated sync/disconnect | Unstable network/timeouts or overloaded replica | Classify by phase, measure latency/CPU/network |
 
-## 21. Thiết kế dashboard và cảnh báo vận hành
+## 21. Designing Operational Dashboards and Alerts
 
-Không có một metric duy nhất cho “replication đang tốt”. Nên quan sát ít nhất:
+No single metric proves "replication is healthy." Monitor at least:
 
-| Nhóm | Metric gợi ý | Mục đích |
+| Group | Suggested Metrics | Purpose |
 | --- | --- | --- |
-| Topology | Role primary/replica, số connected replicas | Phát hiện thiếu replica |
-| Health | `master_link_status`, last I/O, sync in progress | Phát hiện mất kết nối |
-| Progress | Primary offset, replica read/applied offset | Theo dõi khả năng bắt kịp |
-| Backlog | Active/size/histlen/first offset | Dự đoán partial sync window |
-| Rate | Chênh offset theo thời gian | Đo byte/s stream và burst |
-| Recovery | Số lần full sync/partial sync, thời gian catch-up | Đánh giá tính hiệu quả và outage |
-| Resources | RAM, RSS/COW, output buffers, CPU | Đánh giá chi phí đồng bộ |
-| Transport | Network throughput, RTT, socket errors | Chẩn đoán replica chậm |
-| Durability | AOF/RDB status, replica ACK, failover events | Đánh giá rủi ro mất dữ liệu |
-| User impact | Read stale/version lag, request p95/p99 | Liên hệ hiệu năng với nghiệp vụ |
+| Topology | Primary/replica role, connected replica count | Detect missing replicas |
+| Health | `master_link_status`, last I/O, sync in progress | Detect disconnects |
+| Progress | Primary offset, replica read/applied offset | Track catch-up ability |
+| Backlog | Active/size/histlen/first offset | Predict partial sync window |
+| Rate | Offset delta over time | Measure stream bytes/s and bursts |
+| Recovery | Full sync/partial sync counts, catch-up duration | Evaluate efficiency and outages |
+| Resources | RAM, RSS/COW, output buffers, CPU | Evaluate sync cost |
+| Transport | Network throughput, RTT, socket errors | Diagnose slow replicas |
+| Durability | AOF/RDB status, replica ACKs, failover events | Assess data-loss risk |
+| User impact | Stale reads/version lag, request p95/p99 | Connect performance to business impact |
 
-### 21.1. Cảnh báo theo nguyên nhân
+### 21.1. Cause-Based Alerting
 
-Ví dụ những loại cảnh báo nên có:
+There is no universal threshold valid for every Redis. Reference alert types to include:
 
-- Replica down quá ngưỡng chấp nhận.
-- Lag byte/time kéo dài trong khi replica vẫn connected.
-- Full sync xuất hiện nhiều lần trong một khoảng ngắn.
-- Backlog window theo tốc độ stream peak nhỏ hơn thời gian outage mục tiêu.
-- Fork duration/COW/RSS tăng mạnh khi full sync.
-- Replica output buffer tăng và disconnect.
-- RDB load/transfer kéo dài vượt giới hạn vận hành.
-- `WAIT` trả thấp hơn yêu cầu thường xuyên.
-- Failover xảy ra cùng với thiếu dữ liệu hoặc read-after-write violation.
+- Replica down beyond acceptable threshold.
+- Sustained byte/time lag while replica remains connected.
+- Multiple full syncs within a short interval.
+- Backlog window at peak stream rate smaller than target outage duration.
+- Sharp rise in fork duration/COW/RSS during full sync.
+- Replica output buffer growth and disconnects.
+- RDB load/transfer exceeding operational limits.
+- `WAIT` frequently returning fewer than requested.
+- Failover occurring alongside missing data or read-after-write violations.
 
-Đặt ngưỡng dựa trên RPO/RTO, throughput và tải thực. Không có một “lag 1 giây là an toàn” áp dụng cho mọi hệ thống.
+Set thresholds based on RPO/RTO, throughput, and real load. There is no universal "1-second lag is safe" rule for all systems.
 
-### 21.2. Một quy trình xử lý sự cố có thứ tự
+### 21.2. Ordered Incident Response Procedure
 
-1. Kiểm tra topology đúng: ai là primary hiện tại, replica nào theo ai.
-2. Kiểm tra link: `INFO replication` trên **cả primary và replica**.
-3. Xác định replica đang streaming, partial hay full sync.
-4. Nếu full sync, xem log để biết do thiếu backlog, đổi replid, restart hay nguyên nhân khác.
-5. Đo tốc độ offset và window backlog trước khi thay size.
-6. Kiểm tra diskless/RDB, CPU, COW, RAM và network.
-7. Kiểm tra persistence/replica lag trước khi route read hoặc failover.
-8. Sau điều chỉnh, theo dõi số lần full sync giảm hay không và p99 có cải thiện hay không.
+1. Verify accurate topology: who is currently primary, which replicas follow whom.
+2. Check links: `INFO replication` on **both primary and replicas**.
+3. Determine whether the replica is streaming, partial syncing, or full syncing.
+4. If full syncing, inspect logs to see if caused by insufficient backlog, replid change, restart, or other factors.
+5. Measure offset rate and backlog window before changing size.
+6. Check diskless/RDB, CPU, COW, RAM, and network.
+7. Check persistence/replica lag before routing reads or failing over.
+8. After tuning, monitor whether full sync count drops and p99 improves.
 
-## 22. Case study: backlog không đủ khi mạng gián đoạn
+## 22. Case Study: Insufficient Backlog During a Network Outage
 
-Một Redis primary giữ **20 GiB dữ liệu**, có hai replica. Trong giờ cao điểm, replication stream khoảng **4 MiB/s**. Một replica mất kết nối **90 giây**, trong khi backlog chỉ **64 MiB**.
+A Redis primary holds **20 GiB of data** with two replicas. At peak hours, the replication stream averages **4 MiB/s**. One replica loses connectivity for **90 seconds**, while the backlog is only **64 MiB**.
 
-### 22.1. Ước lượng byte bỏ lỡ
+### 22.1. Estimating Missed Bytes
 
 \[
 4\ \mathrm{MiB/s}\times90\ \mathrm{s}=360\ \mathrm{MiB}
 \]
 
-Replica có thể đã bỏ lỡ khoảng 360 MiB replication stream theo giả định tải ổn định. Nếu backlog chỉ 64 MiB và luồng chạy liên tục, những byte cần thiết đã bị ghi đè. Trên cùng lịch sử ID, primary **vẫn không còn đủ dữ liệu** để partial resync, nên full sync là hệ quả dự kiến.
+The replica may have missed roughly 360 MiB of replication stream assuming steady load. With only a 64 MiB backlog and continuous streaming, the needed bytes were overwritten. Even under the same history ID, the primary **no longer holds enough data** for partial resync, making full sync the expected outcome.
 
-### 22.2. Vì sao sự cố kéo dài thêm?
+### 22.2. Why Does the Incident Last Even Longer?
 
-Full sync tạo/truyền snapshot của dataset 20 GiB, trong khi primary tiếp tục ghi dữ liệu. Replica phải load snapshot và catch up. Nếu lần full sync diễn ra đúng lúc peak, CPU/RAM/network còn có thể khiến replica bắt kịp chậm hơn.
+Full sync generates and transfers a snapshot of the 20 GiB dataset while the primary keeps accepting writes. The replica must load the snapshot and catch up. If full sync occurs right at peak traffic, CPU/RAM/network contention can make the replica catch up even more slowly.
 
-### 22.3. Cải thiện theo nhiều lớp
+### 22.3. Multi-Layered Improvements
 
-- **Backlog:** dùng tốc độ stream peak và outage mục tiêu để thử một size lớn hơn, có dự phòng cho burst.
-- **Network:** tìm nguyên nhân outage 90 giây; giải quyết mất kết nối thay vì chỉ tăng backlog.
-- **Replica capacity:** đủ RAM/disk/CPU để catch up, tránh disconnect lặp lại.
-- **Diskless:** thử nếu disk RDB transfer là nút thắt chính.
-- **Monitoring:** cảnh báo trước khi backlog window nhỏ hơn mức outage thực tế.
-- **Durability/availability:** xác định liệu ứng dụng có đang đọc replica stale và có RPO chấp nhận được không.
+- **Backlog:** use peak stream rate and target outage duration to test a larger size with burst headroom.
+- **Network:** find the root cause of the 90-second outage; fix disconnects rather than only enlarging the backlog.
+- **Replica capacity:** ensure enough RAM/disk/CPU to catch up and avoid repeated disconnects.
+- **Diskless:** evaluate if disk-based RDB transfer is the main bottleneck.
+- **Monitoring:** alert before the backlog window shrinks below real outage durations.
+- **Durability/availability:** determine whether the app reads stale replicas and whether RPO is acceptable.
 
-### 22.4. Nếu tăng backlog lên 512 MiB?
+### 22.4. What If the Backlog Is Increased to 512 MiB?
 
-Với stream ổn định 4 MiB/s, cửa sổ lý thuyết khoảng:
+At a steady 4 MiB/s stream, the theoretical window is roughly:
 
 \[
-512\ \mathrm{MiB}/(4\ \mathrm{MiB/s})=128\ \mathrm{giây}
+512\ \mathrm{MiB}/(4\ \mathrm{MiB/s})=128\ \text{seconds}
 \]
 
-Outage 90 giây **có cơ hội** partial sync khi replid còn hợp lệ và backlog giữ đủ stream. Nhưng peak burst lớn hơn hoặc failover thay lịch sử vẫn có thể dẫn tới full sync. Không nên viết SLA rằng “backlog 512 MiB chắc chắn chịu được mọi outage 90 giây”.
+A 90-second outage **has a chance** of partial sync when the replid remains valid and the backlog retains sufficient stream. However, larger peak bursts or a failover changing history can still lead to full sync. Do not write an SLA stating "a 512 MiB backlog guarantees surviving every 90-second outage."
 
-## 23. Bài tập thực hành có đáp án
+## 23. Practice Exercises with Answers
 
-**Câu 1.** Primary có dataset 8 GiB, một replica mất mạng 5 giây. Replication backlog giữ đủ phần stream thiếu và replid khớp. Cần full sync không?
+**Q1.** A primary has an 8 GiB dataset, and a replica loses network for 5 seconds. The replication backlog retains the missed stream and replids match. Is a full sync needed?
 
-**Đáp án:** Thông thường **không**. Replica có thể partial sync qua `PSYNC`/`CONTINUE` bằng cách lấy phần luồng bị bỏ lỡ thay vì tải RDB 8 GiB.
+**Answer:** Usually **no**. The replica can partial sync via `PSYNC`/`CONTINUE` by fetching the missed stream segment instead of downloading an 8 GiB RDB.
 
-**Câu 2.** `master_repl_offset` tăng 20.000 sau 10 lần `SET`. Có thể nói Redis đã tạo thêm 20.000 key?
+**Q2.** `master_repl_offset` increases by 20,000 after 10 `SET` commands. Can we say Redis created 20,000 more keys?
 
-**Đáp án:** Không. Offset đo **byte replication stream**, không phải số key, lệnh hoặc kích thước bộ nhớ dataset.
+**Answer:** No. Offset measures **replication stream bytes**, not key count, command count, or dataset memory size.
 
-**Câu 3.** Vì sao cùng replid chưa đủ để partial sync?
+**Q3.** Why is sharing the same replid not enough for partial sync?
 
-**Đáp án:** Replica còn phải có offset nằm trong lịch sử mà primary **còn giữ**. Nếu phần byte cần phát đã bị ghi đè khỏi backlog, phải full sync.
+**Answer:** The replica's offset must also fall within the history the primary **still retains**. If the needed bytes were overwritten from the backlog, full sync is required.
 
-**Câu 4.** `repl-backlog-size=4 MiB`, stream 1 MiB/s ổn định. Một outage 12 giây có chắc partial sync không?
+**Q4.** `repl-backlog-size=4 MiB`, steady stream 1 MiB/s. Will a 12-second outage reliably partial sync?
 
-**Đáp án:** Không. Cửa sổ lý thuyết khoảng 4 giây nếu backlog đầy. Outage 12 giây sinh khoảng 12 MiB stream sẽ vượt vùng giữ; full sync rất có thể cần thiết.
+**Answer:** No. The theoretical window is about 4 seconds when the backlog is full. A 12-second outage generates ~12 MiB of stream, exceeding retention; full sync will very likely be needed.
 
-**Câu 5.** Full sync có đóng băng mọi client ghi trên primary tới khi replica load xong không?
+**Q5.** Does full sync freeze all client writes on the primary until the replica finishes loading?
 
-**Đáp án:** Không theo thiết kế bình thường. Primary tiếp tục xử lý ghi và buffer cập nhật; nhưng fork/COW/disk/network có thể làm tăng độ trễ và áp lực tài nguyên.
+**Answer:** No under normal design. The primary keeps processing writes and buffering updates; however, fork/COW/disk/network can increase latency and resource pressure.
 
-**Câu 6.** Redis full sync đã gửi RDB xong thì replica chắc chắn bắt kịp chưa?
+**Q6.** Once Redis full sync finishes sending the RDB, is the replica guaranteed to be caught up?
 
-**Đáp án:** Chưa chắc. Replica còn phải áp dụng lệnh ghi phát sinh trong thời gian snapshot tạo/truyền và tiếp tục stream tới offset gần hiện tại.
+**Answer:** Not necessarily. The replica still must apply writes generated during snapshot creation/transfer and continue streaming up to the near-current offset.
 
-**Câu 7.** Sau failover, primary mới có replid khác. Mọi replica bắt buộc full sync chứ?
+**Q7.** After failover, the new primary has a different replid. Must all replicas full sync?
 
-**Đáp án:** Không. Redis có cơ chế ID phụ/PSYNC2 để nối tiếp lịch sử cũ trong phạm vi offset hợp lệ nếu backlog còn đủ.
+**Answer:** No. Redis has the secondary ID/PSYNC2 mechanism to continue the old history within valid offset boundaries if the backlog still suffices.
 
-**Câu 8.** Tăng `repl-backlog-size` sẽ làm một replica đang online mà xử lý chậm tự chạy nhanh hơn?
+**Q8.** Will increasing `repl-backlog-size` make an online but slow-processing replica run faster?
 
-**Đáp án:** Không. Backlog giúp phục hồi **sau disconnect**. Replica chậm kéo dài cần kiểm tra network, CPU, disk, output buffer và tốc độ ghi nguồn.
+**Answer:** No. The backlog helps recover **after disconnects**. A chronically slow replica requires checking network, CPU, disk, output buffers, and source write rate.
 
-**Câu 9.** `WAIT 1 1000` trả `1`. Có thể kết luận ghi chắc chắn bền sau mọi failover không?
+**Q9.** `WAIT 1 1000` returns `1`. Can we conclude the write is durably persisted across all failovers?
 
-**Đáp án:** Không. Lệnh chỉ cung cấp xác nhận tiến độ replication từ số replica mong muốn, không phải fsync hay quorum commit mạnh.
+**Answer:** No. The command only provides replication progress confirmation from the desired number of replicas, not fsync or strong quorum commit.
 
-**Câu 10.** Khi đọc từ replica ngay sau ghi lên primary, ứng dụng có thể thấy dữ liệu cũ không?
+**Q10.** When reading from a replica right after writing to the primary, can the app see stale data?
 
-**Đáp án:** Có. Replication bất đồng bộ tạo cửa sổ stale read. Dùng primary cho đường cần read-your-writes hoặc cơ chế version/wait/read routing phù hợp.
+**Answer:** Yes. Asynchronous replication creates a stale-read window. Use the primary for paths needing read-your-writes, or appropriate version/wait/read-routing mechanisms.
 
-**Câu 11.** `repl-backlog-ttl` có xóa key sau số giây đó không?
+**Q11.** Does `repl-backlog-ttl` delete keys after that many seconds?
 
-**Đáp án:** Không. Nó liên quan giữ backlog khi không còn replica kết nối, không phải TTL dữ liệu ứng dụng.
+**Answer:** No. It relates to retaining the backlog when no replicas remain connected, not application data TTL.
 
-**Câu 12.** Primary giữ 20 GiB dataset, stream 4 MiB/s; replica offline 90 s, backlog 64 MiB. Nên xử lý thế nào?
+**Q12.** A primary holds a 20 GiB dataset, stream 4 MiB/s; a replica is offline 90 s, backlog 64 MiB. How should this be handled?
 
-**Đáp án:** Ước lượng phần thiếu khoảng 360 MiB nên backlog hiện tại không đủ; cần full sync. Điều tra outage và đánh giá tăng backlog có dự phòng, cùng năng lực network/RAM/disk và chi phí full sync.
+**Answer:** Estimated missed data is ~360 MiB so the current backlog is insufficient; full sync is needed. Investigate the outage and evaluate increasing the backlog with headroom alongside network/RAM/disk capacity and full sync cost.
 
-## 24. Checklist triển khai production
+## 24. Production Deployment Checklist
 
-Trước khi vận hành replication trên Redis:
+Before operating Redis replication:
 
-1. **Topology:** primary và replica thuộc đúng instance/shard, role/routing được cập nhật khi failover.
-2. **Handshake:** auth/ACL/TLS/DNS và cấu hình `replicaof` đã kiểm thử.
-3. **Độ mới:** ứng dụng xác định API nào được đọc replica và mức stale chấp nhận được.
-4. **RPO/RTO:** có mục tiêu mất dữ liệu và thời gian phục hồi rõ ràng.
-5. **Persistence:** RDB/AOF và backup được đánh giá riêng, không coi replica là backup đầy đủ.
-6. **Backlog:** đo tốc độ `master_repl_offset` theo peak và tính size từ outage mục tiêu.
-7. **TTL backlog:** hiểu `repl-backlog-ttl` và tác động khi không còn replica.
-8. **Full sync:** đã đo fork/COW/diskless/RDB transfer và headroom RAM chưa?
-9. **Buffers:** đã theo dõi replica output buffer và tình trạng client chậm chưa?
-10. **Partial sync:** có kiểm thử reconnect ngắn và quan sát log/INFO không?
-11. **Failover:** có kiểm thử replid2/second offset và đường sync sau promotion không?
-12. **Replication lag:** dashboard theo dõi link, progress, last I/O và sự khác biệt giữa byte lag/ACK/data staleness?
-13. **Backpressure:** không để full sync nhiều replica đồng thời làm vượt CPU/RAM/network?
-14. **Writes:** nếu dùng `min-replicas-to-write`, đã chấp nhận khả năng từ chối ghi khi thiếu replica?
-15. **WAIT:** kiểm tra cùng client connection, timeout và xử lý khi số ACK thấp hơn mong muốn.
-16. **Java:** driver có phát hiện role mới, retry hợp lý và không route ghi vào replica?
-17. **Cluster/Sentinel:** routing, promotion, reconfiguration và observability tương thích với phiên bản.
-18. **Bảo mật:** replication link không lộ ra mạng công khai, credentials/tls được quản lý đúng.
-19. **Recovery:** có thể restore từ backup và kiểm chứng keyspace/offset sau sự cố.
-20. **Nghiệm thu:** đo hiệu năng cả lúc bình thường **và trong quá trình sync** dưới workload gần thật.
+1. **Topology:** primary and replicas belong to the right instance/shard, with role/routing updated on failover.
+2. **Handshake:** auth/ACL/TLS/DNS and `replicaof` configuration tested.
+3. **Freshness:** application defines which APIs may read replicas and acceptable staleness levels.
+4. **RPO/RTO:** clear targets for data loss and recovery time.
+5. **Persistence:** RDB/AOF and backups evaluated separately; replicas are not treated as complete backups.
+6. **Backlog:** peak `master_repl_offset` rate measured and size calculated from target outage window.
+7. **Backlog TTL:** `repl-backlog-ttl` and its behavior when no replicas are connected understood.
+8. **Full sync:** fork/COW/diskless/RDB transfer and RAM headroom measured?
+9. **Buffers:** replica output buffers and slow-client status monitored?
+10. **Partial sync:** brief reconnects tested and logs/INFO observed?
+11. **Failover:** replid2/secondary offset and post-promotion sync path tested?
+12. **Replication lag:** dashboard tracks link, progress, last I/O, and distinguishes byte lag/ACK/data staleness?
+13. **Backpressure:** preventing simultaneous full syncs of many replicas from exhausting CPU/RAM/network?
+14. **Writes:** if using `min-replicas-to-write`, write rejections accepted when replicas are lacking?
+15. **WAIT:** same client connection, timeouts, and handling when ACK count is below target verified.
+16. **Java:** driver detects new roles, retries reasonably, and never routes writes to replicas?
+17. **Cluster/Sentinel:** routing, promotion, reconfiguration, and observability compatible with version.
+18. **Security:** replication links not exposed publicly; credentials/TLS properly managed.
+19. **Recovery:** able to restore from backups and validate keyspace/offsets post-incident.
+20. **Acceptance:** performance measured both during normal operation **and during sync** under near-real workload.
 
-## 25. Ghi nhớ
+## 25. Key Takeaways
 
-- **Full sync:** primary tạo/truyền RDB snapshot, buffer những lệnh ghi phát sinh và gửi chúng để replica bắt kịp. Đây là đường khôi phục tốn tài nguyên khi không thể nối tiếp lịch sử.
-- **Partial sync:** replica xin phần luồng bị thiếu bằng `PSYNC replid offset`; primary có thể trả `CONTINUE` nếu lịch sử và backlog còn hợp lệ.
-- **Replication backlog:** bộ đệm vòng trong RAM theo **byte của replication stream**, không phải event log, cache TTL hay danh sách key thay đổi.
-- **Cùng replid chưa đủ:** offset replica phải còn nằm trong vùng lịch sử mà primary giữ. Dữ liệu cần phát bị ghi đè → full sync.
-- **replication ID thứ hai/PSYNC2** giúp một số replica nối tiếp qua failover; không phải mọi failover đều cần full sync nhưng cũng không bảo đảm không mất dữ liệu.
-- **Backlog sizing** dựa trên byte/s stream ở giờ cao điểm × outage mục tiêu × hệ số dự phòng; tăng size chỉ đúng khi nguyên nhân là cửa sổ backlog quá ngắn.
-- **`INFO replication` và `ROLE`** giúp quan sát role, link, ID, offset và backlog; đừng dùng một offset đơn lẻ để kết luận tính bền vững.
-- **Diskless full sync** đổi đường truyền snapshot, không loại bỏ chi phí RDB hoặc bảo đảm partial sync.
-- **`WAIT` và min-replicas-to-write** có thể giảm rủi ro nhưng không làm Redis trở thành hệ thống đồng bộ mạnh tuyệt đối.
-- **Replica có thể stale**, ngay cả khi link đang up; read routing và yêu cầu nhất quán phải được thiết kế ở ứng dụng.
+- **Full sync:** primary creates/transfers an RDB snapshot, buffers incoming writes, and sends them so the replica catches up. This is an expensive recovery path when history cannot be continued.
+- **Partial sync:** replica requests missed stream using `PSYNC replid offset`; primary can reply `CONTINUE` if history and backlog remain valid.
+- **Replication backlog:** in-memory circular buffer measured in **replication stream bytes**, not an event log, TTL cache, or list of modified keys.
+- **Same replid is not enough:** replica offset must still lie within the history retained by the primary. Needed data overwritten → full sync.
+- **Secondary replication ID/PSYNC2** lets some replicas continue across failover; not every failover forces full sync, yet zero data loss is still not guaranteed.
+- **Backlog sizing** uses peak-hour stream bytes/s × target outage × safety factor; enlarging size helps only when the backlog window was too short.
+- **`INFO replication` and `ROLE`** help inspect role, link, ID, offset, and backlog; never use a single offset alone to conclude durability.
+- **Diskless full sync** changes snapshot transport, without removing RDB cost or guaranteeing partial sync.
+- **`WAIT` and `min-replicas-to-write`** can reduce risk but do not make Redis an absolutely strongly synchronous system.
+- **Replicas can be stale**, even when the link is up; read routing and consistency requirements must be designed at the application level.
 
-Hiểu mối quan hệ giữa **replication ID, offset và backlog** cho phép trả lời chính xác câu hỏi “lần reconnect này có phải copy lại toàn bộ dữ liệu không?”. Thiết kế tốt cần vừa **duy trì cửa sổ partial resync đủ lớn**, vừa **giảm nguyên nhân replica mất kết nối**, bảo đảm đủ tài nguyên cho full sync bất khả kháng và có kế hoạch durability/failover riêng.
+Understanding the relationship between **replication ID, offset, and backlog** lets you accurately answer "will this reconnect require copying the entire dataset again?". Good design requires both **maintaining an adequately sized partial resync window** and **reducing causes of replica disconnects**, ensuring sufficient resources for unavoidable full syncs, and maintaining separate durability and failover plans.
 
-### Tài liệu tham khảo Redis
+### Redis References
 
 - [Redis replication](https://redis.io/docs/latest/operate/oss_and_stack/management/replication/)
 - [PSYNC command](https://redis.io/docs/latest/commands/psync/)
 - [WAIT command](https://redis.io/docs/latest/commands/wait/)
 - [Redis persistence](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/)
 - [Redis Sentinel](https://redis.io/docs/latest/operate/oss_and_stack/management/sentinel/)
-

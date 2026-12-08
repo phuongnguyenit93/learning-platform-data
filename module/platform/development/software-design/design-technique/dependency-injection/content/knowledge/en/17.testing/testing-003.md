@@ -1,104 +1,104 @@
-# Chọn phụ thuộc thật hoặc đối tượng thay thế theo phạm vi kiểm thử
+# Choosing Real Dependencies or Test Doubles Based on Test Scope
 
-## 1. Dependency Injection giúp lựa chọn dependency, nhưng không quyết định thay ta
+## 1. Dependency Injection Makes Dependencies Choice-Driven, But Doesn't Choose for You
 
-Trong **Dependency Injection (DI)**, một lớp nhận các đối tượng cộng tác từ bên ngoài, thường qua constructor, thay vì tự `new` chúng hoặc tra cứu một container toàn cục. **Composition root** chịu trách nhiệm chọn implementation, tạo object graph và quản lý scope/vòng đời. Đây là một cách thực hiện **Inversion of Control (IoC)**.
+In **Dependency Injection (DI)**, a class receives its collaborators from the outside—usually through its constructor—instead of calling `new` itself or querying a global container. The **composition root** is responsible for choosing implementations, building the object graph, and managing scope and lifecycle. This is one way to realize **Inversion of Control (IoC)**.
 
-Khi kiểm thử, ta cũng tạo một composition root nhỏ cho bài test. Nhưng việc có thể inject fake hoặc mock **không có nghĩa mọi dependency đều phải bị thay bằng đối tượng giả**. Câu hỏi quan trọng hơn là:
+When testing, we also build a small composition root for the test. Yet being able to inject a fake or mock **does not mean every dependency must be replaced with a stand-in**. The more important question is:
 
-> Bài kiểm thử muốn kiểm chứng hành vi **bên trong ranh giới nào**, và thành phần nào cần được giữ thật để kết quả có giá trị?
+> **Inside which boundary** does this test aim to verify behavior, and which components must remain real for the result to be meaningful?
 
-Ví dụ một dịch vụ tạo báo cáo có thể phụ thuộc vào:
+For example, a report-generation service might depend on:
 
-- `ReportFormatter`: xử lý chuỗi và quy tắc định dạng thuần Java, không I/O.
-- `ReportStore`: ghi và đọc báo cáo từ file hoặc database.
-- `ReportNotifier`: gửi thông báo qua email hoặc API bên ngoài.
-- `Clock`: nguồn thời gian hiện tại.
+- `ReportFormatter`: plain Java string manipulation and formatting rules, no I/O.
+- `ReportStore`: reads and writes reports to files or a database.
+- `ReportNotifier`: sends notifications via email or an external API.
+- `Clock`: source of the current time.
 
-Trong **unit test** của `ReportService`, ta thường dùng `ReportFormatter` thật vì logic nhỏ, nhanh, xác định; dùng store giả trong bộ nhớ và notifier ghi nhận lời gọi để tránh I/O; dùng `Clock.fixed(...)` để thời gian ổn định. Trong **integration test**, ta có thể thay store giả bằng adapter ghi file thật, nhưng tiếp tục thay notifier để không gửi thư ngoài ý muốn.
+In a **unit test** of `ReportService`, we typically keep the real `ReportFormatter` because its logic is small, fast, and deterministic; we use an in-memory fake store and a recording notifier to avoid I/O; and we use `Clock.fixed(...)` for stable time. In an **integration test**, we might replace the fake store with the real file-writing adapter while still replacing the notifier to avoid sending unwanted emails.
 
-**Mục tiêu học tập:**
+**Learning objectives:**
 
-1. Chọn phụ thuộc thật hay test double dựa trên **mục đích và phạm vi** của từng bài test.
-2. Phân biệt dummy, stub, fake, spy và mock theo vai trò, không gọi mọi thứ là “mock”.
-3. Viết unit test và integration test bằng **Java thuần**, không cần DI container hoặc thư viện mock.
-4. Hiểu khi nào cần contract test để tránh fake hoạt động khác implementation thật.
-5. Kiểm soát lỗi, trạng thái, tài nguyên, tính xác định và độ tin cậy của các bài test.
+1. Choose real dependencies or test doubles based on the **goal and scope** of each test.
+2. Distinguish dummy, stub, fake, spy, and mock by role rather than calling everything a “mock.”
+3. Write unit and integration tests in **plain Java**, without needing a DI container or mocking library.
+4. Understand when contract tests are needed to keep fakes from diverging from real implementations.
+5. Control errors, state, resources, determinism, and reliability in tests.
 
-## 2. Phạm vi kiểm thử quyết định ranh giới thay thế
+## 2. Test Scope Determines the Substitution Boundary
 
-Không có quy tắc cứng rằng unit test bắt buộc dùng 100% fake, hoặc integration test bắt buộc dùng 100% dependency thật. Hãy xác định **đối tượng đang được kiểm chứng** trước khi chọn cộng tác viên.
+There is no rigid rule that unit tests must use 100% fakes or integration tests must use 100% real dependencies. Identify **what is being verified** before selecting collaborators.
 
-| Phạm vi | Điều muốn chứng minh | Dependency thường dùng thật | Dependency thường thay thế |
+| Scope | What You Want to Prove | Typically Real Dependencies | Typically Replaced Dependencies |
 | --- | --- | --- | --- |
-| **Unit test** | Quy tắc nghiệp vụ và cách điều phối của một đơn vị nhỏ. | Hàm thuần, value object, formatter/strategy đơn giản, collection Java. | Database, network, email, clock không ổn định, kết nối ngoài tốn phí. |
-| **Component/service test** | Một nhóm service/adaptor trong cùng thành phần phối hợp đúng. | Nhiều lớp ứng dụng, mapper, validator và đôi khi store local. | Hệ thống ngoài ranh giới component, API bên thứ ba. |
-| **Contract test** | Các implementation của một hợp đồng tuân theo cùng hành vi đã định nghĩa. | Implementation cần kiểm chứng, kể cả adapter thật. | Phần hạ tầng không thuộc contract; có thể dùng môi trường kiểm thử tương ứng. |
-| **Integration test** | Việc ghép với adapter, file, database, HTTP client hoặc giao dịch thực sự hoạt động. | Adapter thật và hệ thống tích hợp đang kiểm tra. | Các hệ thống ngoài phạm vi test để cô lập lỗi và giảm tác động phụ. |
-| **End-to-end (E2E)** | Luồng người dùng hoàn chỉnh chạy xuyên các thành phần đã triển khai. | Các thành phần chính của đường đi được kiểm chứng. | Chỉ những dịch vụ bên ngoài cần sandbox/simulator có kiểm soát, nếu chính sách kiểm thử cho phép. |
+| **Unit test** | Business rules and coordination of a small unit. | Pure functions, value objects, simple formatters/strategies, Java collections. | Databases, network, email, nondeterministic clocks, costly external connections. |
+| **Component/service test** | A group of services/adapters within one component work together properly. | Multiple application classes, mappers, validators, and sometimes local stores. | Systems outside the component boundary, third-party APIs. |
+| **Contract test** | Implementations of a contract obey the same defined behavior. | The implementations under verification, including real adapters. | Infrastructure outside the contract; suitable test environments may be used. |
+| **Integration test** | Wiring with real adapters, files, databases, HTTP clients, or transactions actually works. | The real adapter and integrated system under test. | Out-of-scope external systems to isolate failures and avoid side effects. |
+| **End-to-end (E2E)** | A complete user flow running across deployed components. | Main components along the verified path. | Only external services needing controlled sandboxes/simulators, if test policy permits. |
 
-Ranh giới này là **lựa chọn có chủ đích**, không phải nhãn chỉ dựa trên số lượng lớp hoặc việc có dùng mocking framework. Một test gọi repository thật nhưng database giả chưa chắc kiểm tra được cú pháp SQL; một test dùng database thật nhưng mock mọi lớp nghiệp vụ cũng chưa chắc kiểm chứng được use case.
+This boundary is a **deliberate choice**, not a label determined solely by class count or mocking framework usage. A test calling a real repository against a fake database may still fail to verify SQL syntax; a test using a real database while mocking every business class may still fail to verify the use case.
 
-Cách chọn hữu ích là đi từ câu hỏi: *“Nếu thành phần này hỏng ở production, bài test này có được kỳ vọng phát hiện không?”* Nếu có, ít nhất một bài test cần cho phép thành phần đó chạy thật.
+A practical selection rule is to ask: *“If this component broke in production, would this test be expected to catch it?”* If yes, at least one test needs to let that component run for real.
 
-## 3. Khi nào giữ thật, khi nào thay thế?
+## 3. When to Keep Real, When to Replace?
 
-### 3.1. Ưu tiên dependency thật khi nó đơn giản và xác định
+### 3.1. Prefer Real Dependencies When They Are Simple and Deterministic
 
-Một formatter thuần Java, phép tính tiền, rule bất biến hoặc parser có thể chạy nhanh và không cần kết nối ngoài. Thay nó bằng mock có thể làm test yếu đi:
+A plain Java formatter, price calculation, immutable rule, or parser runs fast and needs no external connections. Replacing it with a mock can weaken the test:
 
 ```java
-// Mock formatter để luôn trả về "expected" có thể che lỗi format.
+// Mocking the formatter to always return "expected" can hide formatting bugs.
 when(formatter.format(...)).thenReturn("expected");
 ```
 
-Đây là *pseudocode* của API mocking; không phải mã Java thuần chạy độc lập. Nếu `ReportService` cần kiểm tra nội dung báo cáo được tạo đúng, việc mock formatter sẽ bỏ qua chính hành vi quan trọng đó.
+This is mocking-API *pseudocode*, not standalone plain Java. If `ReportService` needs to verify that report content is formatted accurately, mocking the formatter skips the very behavior that matters.
 
-Dùng implementation thật khi nó:
+Use the real implementation when it:
 
-- Chạy nhanh, ít tài nguyên và không gây side effect ngoài ranh giới bài test.
-- Có kết quả ổn định với input được kiểm soát.
-- Dễ thiết lập trạng thái đầu vào và kiểm tra trạng thái đầu ra.
-- Không khiến bài test phụ thuộc không cần thiết vào hạ tầng hoặc cấu hình vận hành.
+- Runs fast, uses minimal resources, and causes no side effects outside the test boundary.
+- Produces consistent outputs for controlled inputs.
+- Has straightforward input state setup and output state inspection.
+- Does not force unnecessary infrastructure or operational configuration onto the test.
 
-### 3.2. Thay thế ở ranh giới chậm, biến động hoặc nguy hiểm
+### 3.2. Replace at Slow, Volatile, or Dangerous Boundaries
 
-Database production, SMTP thật, payment gateway, HTTP API bên ngoài, queue chia sẻ hoặc đồng hồ hệ thống thường làm unit test không xác định và khó cô lập lỗi. Test double giúp kiểm tra **điều mà service quyết định gửi sang ranh giới đó**.
+Production databases, real SMTP servers, payment gateways, external HTTP APIs, shared queues, or system clocks make unit tests nondeterministic and hard to isolate. Test doubles let you verify **what the service decides to send across that boundary**.
 
-Ví dụ:
+For example:
 
-- Fake `ReportStore` ghi vào `Map` để xác nhận nội dung cần lưu.
-- Spy `ReportNotifier` ghi nhận số lần và ID thông báo.
-- `Clock.fixed(...)` cung cấp thời gian xác định mà không phải thay đổi đồng hồ hệ thống.
-- Stub trả về một kết quả hoặc ném một lỗi định trước để đi qua nhánh xử lý lỗi.
+- A fake `ReportStore` writing to a `Map` to verify the content requested for storage.
+- A spy `ReportNotifier` recording notification counts and IDs.
+- `Clock.fixed(...)` supplying deterministic time without altering the machine clock.
+- A stub returning a value or throwing a predefined error to exercise an error-handling branch.
 
-Điều này không phủ nhận nhu cầu test thật cho các adapter. Nó chỉ nói **unit test không phải nơi xác minh kết nối và giao thức của mọi hệ thống bên ngoài**.
+This does not eliminate the need to test real adapters. It simply states that **unit tests are not the place to verify connectivity and protocols for every external system**.
 
-### 3.3. Giữ thật những phần rủi ro nằm trong phạm vi
+### 3.3. Keep Real the Risky Parts Inside Scope
 
-Nếu mục tiêu là kiểm tra `FileReportStore` viết UTF-8 và đọc lại đúng, đừng inject `InMemoryReportStore` rồi gọi đó là integration test của file store. Cần sử dụng **file adapter thật** và filesystem trong thư mục tạm.
+If the goal is to verify that `FileReportStore` writes UTF-8 and reads it back accurately, do not inject `InMemoryReportStore` and call it a file-store integration test. You must use the **real file adapter** and a filesystem temporary directory.
 
-Nếu mục tiêu là kiểm tra SQL query, migration hoặc transaction, một fake dùng `HashMap` không đủ. Cần chạy adapter SQL với database kiểm thử tương thích, dữ liệu cô lập và teardown rõ ràng. Nếu mục tiêu là kiểm tra HTTP mapping, phải có bài test đi qua serializer, router/client và response mapping thực sự.
+If the goal is to verify SQL queries, migrations, or transactions, a `HashMap` fake is insufficient. You need to run the SQL adapter against a compatible test database with isolated data and explicit teardown. If the goal is to test HTTP mapping, a test must traverse the actual serializer, router/client, and response mapping.
 
-## 4. Test double gồm những loại nào?
+## 4. What Kinds of Test Doubles Exist?
 
-**Test double** là tên chung cho đối tượng thay thế một cộng tác viên trong kiểm thử. Tên gọi có tính thực hành; một đối tượng cụ thể có thể đảm nhận hơn một vai trò.
+**Test double** is the umbrella term for an object replacing a collaborator in tests. The labels are practical; a single concrete object may take on more than one role.
 
-| Loại | Cách hoạt động | Mục đích |
+| Kind | How It Works | Purpose |
 | --- | --- | --- |
-| **Dummy** | Được truyền để thỏa chữ ký nhưng không được sử dụng trong đường test. | Cung cấp một tham số không liên quan; nên tránh nếu dependency thật sự bắt buộc và có thể bị gọi. |
-| **Stub** | Trả dữ liệu định sẵn hoặc ném lỗi định sẵn. | Điều khiển nhánh xử lý, ví dụ “kho dữ liệu trả rỗng”. |
-| **Fake** | Triển khai đơn giản nhưng có hành vi làm việc được, ví dụ repository trong bộ nhớ. | Chạy luồng nghiệp vụ không cần hạ tầng thật. |
-| **Spy** | Ghi nhận lời gọi, tham số hoặc thứ tự tương tác để test kiểm tra. | Xác minh thông báo chỉ gửi một lần hoặc không gửi khi lưu thất bại. |
-| **Mock** | Đối tượng được cấu hình kỳ vọng tương tác, thường có framework hỗ trợ. | Kiểm tra giao thức tương tác khi điều đó chính là hành vi cần chứng minh. |
+| **Dummy** | Passed to satisfy a signature, never used in the test path. | Supplies an irrelevant parameter; avoid if the dependency is truly required and may be called. |
+| **Stub** | Returns preset data or throws a preset error. | Controls execution branches, e.g., “store returns empty.” |
+| **Fake** | Simple working implementation, e.g., an in-memory repository. | Runs business flows without real infrastructure. |
+| **Spy** | Records calls, arguments, or interaction order for inspection. | Verifies a notification is sent only once or skipped when saving fails. |
+| **Mock** | Object configured with interaction expectations, often via a framework. | Tests an interaction protocol when that interaction itself is the behavior to prove. |
 
-Một fake repository có thể đồng thời ghi số lần gọi và trở thành spy. Một spy có thể được viết bằng Java thuần; không bắt buộc dùng Mockito hay container. Ngược lại, **mock không mặc nhiên tốt hơn fake**: nếu mọi test khóa chặt số lời gọi của các phương thức nội bộ, refactor không đổi hành vi cũng có thể khiến test vỡ.
+A fake repository can also record call counts and act as a spy. A spy can be written in plain Java; Mockito or a container is not required. Conversely, **a mock is not automatically better than a fake**: if every test locks down internal method call counts, behavior-preserving refactors can break tests.
 
-Nên ưu tiên kiểm chứng **kết quả quan sát được**: dữ liệu được lưu, báo cáo được sinh, lỗi được trả đúng, side effect dự kiến xảy ra hay không. Chỉ xác minh tương tác cụ thể khi tương tác đó là phần quan trọng của contract, chẳng hạn “không gửi thông báo khi lưu thất bại”.
+Favor verifying **observable outcomes**: persisted data, generated reports, returned errors, and whether expected side effects occurred. Verify specific interactions only when the interaction itself is a vital part of the contract, such as “do not send a notification if saving fails.”
 
-## 5. Object graph ví dụ: chọn dependency khác nhau cho từng test
+## 5. Example Object Graph: Choosing Different Dependencies per Test
 
-Ta có một dịch vụ tạo báo cáo:
+Consider a report-generation service:
 
 ```text
                      ReportService
@@ -106,25 +106,25 @@ Ta có một dịch vụ tạo báo cáo:
                     v     v      v
              Formatter  Store  Notifier
                 |         |       |
-                +----- Clock -----+   (Clock được inject riêng vào service)
+                +----- Clock -----+   (Clock is injected directly into the service)
 
 Unit test:
-  Formatter THẬT + Store FAKE + Notifier SPY + Clock.fixed
+  REAL Formatter + FAKE Store + SPY Notifier + Clock.fixed
 
 File integration test:
-  Formatter THẬT + FileReportStore THẬT + Notifier SPY + Clock.fixed
+  REAL Formatter + REAL FileReportStore + SPY Notifier + Clock.fixed
 
-Composition root của chương trình demo:
-  Formatter THẬT + FileReportStore THẬT + ConsoleNotifier + Clock.fixed
+Demo program composition root:
+  REAL Formatter + REAL FileReportStore + ConsoleNotifier + Clock.fixed
 ```
 
-`ReportService` không biết implementation được dùng là fake hay thật. Nó nhận cùng những hợp đồng qua constructor; **mỗi bài test tự lắp object graph phù hợp**.
+`ReportService` does not know whether an implementation is fake or real. It receives the same contracts via its constructor; **each test assembles the object graph that fits its purpose**.
 
-Quy tắc nghiệp vụ minh họa: `generate(id, body)` kiểm tra ID, tạo nội dung bằng formatter và ngày được cấp từ clock, **lưu trước**, sau đó mới gửi thông báo. Nếu lưu ném exception, thông báo không được gửi.
+Business rules illustrated: `generate(id, body)` validates the ID, builds the content using the formatter and the date from the clock, **saves first**, and only then notifies. If saving throws an exception, the notification must not be sent.
 
-### 5.1. Mã ứng dụng chạy được bằng Java thuần
+### 5.1. Runnable Plain Java Application Code
 
-Lưu toàn bộ đoạn sau vào `ReportExample.java` (JDK 11 trở lên):
+Save all of the following into `ReportExample.java` (JDK 11 or later):
 
 ```java
 import java.io.IOException;
@@ -160,7 +160,7 @@ interface ReportNotifier {
     void reportSaved(String reportId);
 }
 
-// Tách quy tắc ID thành một hàm thuần; không cần inject mọi hàm.
+// Extract ID validation into a pure helper; no need to inject every function.
 final class ReportIds {
     static void requireValid(String id) {
         if (id == null || !id.matches("[A-Za-z0-9_-]{1,64}")) {
@@ -190,14 +190,14 @@ final class ReportService {
         String content = formatter.format(
                 id, body, LocalDate.now(clock));
 
-        // Nếu store thất bại, chưa được gọi notifier.
+        // If store fails, notifier must not be called.
         store.save(id, content);
         notifier.reportSaved(id);
         return content;
     }
 }
 
-// Adapter thật: tương tác filesystem, không chỉ ghi vào Map.
+// Real adapter: interacts with the filesystem rather than just a Map.
 final class FileReportStore implements ReportStore {
     private final Path directory;
 
@@ -211,7 +211,7 @@ final class FileReportStore implements ReportStore {
 
     @Override
     public void save(String id, String content) throws IOException {
-        ReportIds.requireValid(id); // Phòng vệ nếu adapter được gọi trực tiếp.
+        ReportIds.requireValid(id); // Guard in case adapter is called directly.
         Objects.requireNonNull(content, "content");
         Files.writeString(
                 directory.resolve(id + ".txt"),
@@ -240,7 +240,7 @@ public class ReportExample {
         Path directory = Files.createTempDirectory("di-report-example-");
 
         try {
-            // Composition root: chọn implementation và lắp ghép.
+            // Composition root: select implementations and wire them.
             ReportFormatter formatter = new PlainTextReportFormatter();
             ReportStore store = new FileReportStore(directory);
             ReportNotifier notifier = new ConsoleReportNotifier();
@@ -254,7 +254,7 @@ public class ReportExample {
             service.generate("DEMO", "Hello DI");
             System.out.print(store.load("DEMO"));
         } finally {
-            // main sở hữu thư mục tạm, chịu trách nhiệm dọn.
+            // main owns the temp directory and is responsible for cleanup.
             Files.deleteIfExists(directory.resolve("DEMO.txt"));
             Files.deleteIfExists(directory);
         }
@@ -262,14 +262,14 @@ public class ReportExample {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac ReportExample.java
 java ReportExample
 ```
 
-Đầu ra dự kiến:
+Expected output:
 
 ```text
 Saved report: DEMO
@@ -278,23 +278,23 @@ Date: 2026-01-02
 Hello DI
 ```
 
-Các quyết định quan trọng:
+Key design decisions:
 
-- `PlainTextReportFormatter` là **implementation thật**, thuần Java, dùng được trong unit test.
-- `FileReportStore` làm I/O thật; một integration test cho nó cần file thật.
-- `ConsoleReportNotifier` chỉ in console cho demo, **không thay cho kiểm thử kết nối email/HTTP thật**.
-- `Clock.fixed` là một đối tượng `Clock` thật của JDK nhưng cho thời gian **cố định**, giúp test không phụ thuộc vào ngày hiện tại.
-- `ReportService` dùng constructor injection và không có câu lệnh chọn adapter theo môi trường.
+- `PlainTextReportFormatter` is the **real implementation**, pure Java, usable in unit tests.
+- `FileReportStore` performs real I/O; an integration test for it needs real files.
+- `ConsoleReportNotifier` merely prints to the console for the demo; it is **not a substitute for testing real email/HTTP connectivity**.
+- `Clock.fixed` is a real JDK `Clock` instance providing a **fixed time**, keeping tests independent of today's date.
+- `ReportService` uses constructor injection and contains no environment-based adapter selection logic.
 
-Chú ý: `FileReportStore` viết file bằng cách ghi đè nội dung cùng ID. Ví dụ không cung cấp transaction hay atomic write; không nên suy rằng nó đã xử lý crash, race condition, quyền file hoặc an toàn cho nhiều process truy cập đồng thời.
+Note: `FileReportStore` writes files by overwriting content for the same ID. The example does not provide transactions or atomic writes; do not assume it handles crashes, race conditions, file permissions, or safe concurrent access from multiple processes.
 
-## 6. Unit test: thật ở phần tính toán, fake ở ranh giới I/O
+## 6. Unit Test: Real for Computation, Fake at I/O Boundaries
 
-Một unit test của `ReportService` cần chứng minh: định dạng nội dung đúng; store được gọi với dữ liệu đúng; notifier chỉ được gọi **sau khi lưu thành công**; dữ liệu không hợp lệ bị từ chối trước khi có side effect.
+A unit test of `ReportService` must prove: content is formatted properly; the store is called with the expected data; the notifier is called only **after saving succeeds**; invalid input is rejected before any side effects.
 
-Ta dùng `InMemoryReportStore` làm fake, `RecordingNotifier` làm spy, giữ `PlainTextReportFormatter` thật và `Clock.fixed`.
+We use `InMemoryReportStore` as a fake, `RecordingNotifier` as a spy, keep the real `PlainTextReportFormatter`, and use `Clock.fixed`.
 
-Đặt mã sau vào `ReportTests.java` cùng thư mục với `ReportExample.java`:
+Save the following in `ReportTests.java` in the same directory as `ReportExample.java`:
 
 ```java
 import java.io.FileNotFoundException;
@@ -357,7 +357,7 @@ public class ReportTests {
         InMemoryReportStore fakeStore = new InMemoryReportStore();
         RecordingNotifier spyNotifier = new RecordingNotifier();
 
-        // Giữ formatter thật và clock xác định; thay hai ranh giới I/O.
+        // Keep the real formatter and deterministic clock; replace both I/O boundaries.
         ReportService service = new ReportService(
                 new PlainTextReportFormatter(),
                 fakeStore,
@@ -367,26 +367,26 @@ public class ReportTests {
         String expected = "Report: U1\nDate: 2026-01-02\nhello\n";
         String actual = service.generate("U1", "hello");
 
-        check(expected.equals(actual), "Sai nội dung trả về");
+        check(expected.equals(actual), "Incorrect returned content");
         check(expected.equals(fakeStore.load("U1")),
-                "Sai dữ liệu gửi tới store");
-        check(fakeStore.saveCount == 1, "Phải lưu đúng một lần");
+                "Incorrect data sent to store");
+        check(fakeStore.saveCount == 1, "Must save exactly once");
         check(spyNotifier.calls == 1
                         && "U1".equals(spyNotifier.lastReportId),
-                "Phải thông báo một lần cho đúng báo cáo");
+                "Must notify once for the right report");
 
-        // ID không hợp lệ bị từ chối trước khi có side effect.
+        // Invalid ID is rejected before any side effects.
         boolean invalidRejected = false;
         try {
             service.generate("../escape", "bad");
         } catch (IllegalArgumentException expectedFailure) {
             invalidRejected = true;
         }
-        check(invalidRejected, "Không từ chối ID không hợp lệ");
+        check(invalidRejected, "Did not reject invalid ID");
         check(fakeStore.saveCount == 1 && spyNotifier.calls == 1,
-                "Có side effect sau validation failure");
+                "Side effect occurred after validation failure");
 
-        // Điều khiển lỗi I/O: notifier không được gọi nếu save thất bại.
+        // Control I/O failure: notifier must not be called if save fails.
         ReportStore failingStore = new ReportStore() {
             @Override
             public void save(String id, String content)
@@ -413,22 +413,22 @@ public class ReportTests {
         } catch (IOException expectedFailure) {
             saveFailureObserved = true;
         }
-        check(saveFailureObserved, "Không truyền lỗi lưu trữ");
+        check(saveFailureObserved, "Did not propagate storage error");
         check(notifierAfterFailure.calls == 0,
-                "Không được gửi thông báo nếu lưu thất bại");
+                "Must not notify if save fails");
 
         System.out.println("UNIT PASS");
     }
 
-    // Một tập hành vi chung cho mọi implementation ReportStore.
+    // A shared set of behaviors for every ReportStore implementation.
     static void storeContract(ReportStore store) throws IOException {
         store.save("CONTRACT", "first");
         check("first".equals(store.load("CONTRACT")),
-                "Store không đọc lại đúng nội dung đã lưu");
+                "Store did not read back saved content accurately");
 
         store.save("CONTRACT", "second");
         check("second".equals(store.load("CONTRACT")),
-                "Store không ghi đè theo hợp đồng của ví dụ");
+                "Store did not overwrite per example contract");
 
         boolean missingReported = false;
         try {
@@ -437,19 +437,19 @@ public class ReportTests {
             missingReported = true;
         }
         check(missingReported,
-                "Store phải báo lỗi khi chưa có báo cáo");
+                "Store must report an error when report does not exist");
     }
 
     static void contractAndFileIntegrationTest() throws IOException {
-        // Contract test chạy trên fake.
+        // Contract test running on the fake.
         storeContract(new InMemoryReportStore());
         System.out.println("FAKE CONTRACT PASS");
 
-        // Một integration test nhỏ dùng FILE STORE THẬT.
+        // A small integration test using the REAL FILE STORE.
         Path directory = Files.createTempDirectory("di-report-test-");
         try {
             FileReportStore actualStore = new FileReportStore(directory);
-            storeContract(actualStore); // Cùng contract trên implementation thật.
+            storeContract(actualStore); // Same contract on the real implementation.
 
             RecordingNotifier spyNotifier = new RecordingNotifier();
             ReportService service = new ReportService(
@@ -461,14 +461,14 @@ public class ReportTests {
             String expected = "Report: INT1\nDate: 2026-01-02\nbody\n";
             service.generate("INT1", "body");
 
-            // Đọc trực tiếp từ filesystem, không chỉ qua fake.
+            // Read directly from the filesystem, not just via the fake.
             String persisted = Files.readString(
                     directory.resolve("INT1.txt"),
                     StandardCharsets.UTF_8);
             check(expected.equals(persisted),
-                    "Adapter không ghi đúng file UTF-8");
+                    "Adapter did not write UTF-8 file properly");
             check(spyNotifier.calls == 1,
-                    "Service không thông báo sau khi ghi file");
+                    "Service did not notify after writing file");
 
             System.out.println("FILE INTEGRATION PASS");
         } finally {
@@ -486,14 +486,14 @@ public class ReportTests {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac ReportExample.java ReportTests.java
 java ReportTests
 ```
 
-Đầu ra dự kiến:
+Expected output:
 
 ```text
 UNIT PASS
@@ -502,48 +502,48 @@ FILE INTEGRATION PASS
 ALL PASS
 ```
 
-### 6.1. Vì sao cách chọn dependency có ý nghĩa?
+### 6.1. Why These Dependency Choices Make Sense
 
-**Trong `unitTest()`:**
+**In `unitTest()`:**
 
-- Formatter thật được chạy, nên test phát hiện được lỗi định dạng.
-- Clock cố định loại bỏ phụ thuộc vào ngày chạy test.
-- Fake store ghi nhận nội dung để test kiểm tra **dữ liệu được yêu cầu lưu**, không chạm filesystem.
-- Spy notifier kiểm tra side effect có chủ ý.
-- Store ném lỗi được tạo để kiểm tra **nhánh thất bại**; notifier được kỳ vọng không chạy.
+- The real formatter executes, so the test catches formatting bugs.
+- The fixed clock eliminates dependence on the test execution date.
+- The fake store captures content so the test can verify **what was requested to be saved** without touching the filesystem.
+- The spy notifier checks intentional side effects.
+- A failing store is constructed to exercise the **failure branch**; the notifier is expected not to run.
 
-**Trong `contractAndFileIntegrationTest()`:**
+**In `contractAndFileIntegrationTest()`:**
 
-- Một bộ kiểm tra `storeContract` được chạy trên **fake** và **file adapter thật**.
-- Khi kiểm tra file adapter, test dùng `Files.readString` để đọc **file thật trên filesystem**. Đây là ranh giới tích hợp mà unit test đã cố tình không chạm vào.
-- Notifier vẫn là spy vì gửi thông báo thật **không thuộc mục tiêu** của integration test file.
-- Thư mục tạm được tạo riêng và dọn trong `finally`, tránh phụ thuộc dữ liệu có sẵn hoặc để lại file dùng chung.
+- A single `storeContract` suite runs against both the **fake** and the **real file adapter**.
+- When testing the file adapter, the test uses `Files.readString` to read the **real file on the filesystem**. This is the integration boundary that the unit test deliberately avoided.
+- The notifier remains a spy because sending real notifications is **out of scope** for a file integration test.
+- An isolated temporary directory is created and cleaned up in `finally`, avoiding reliance on pre-existing data or leaving shared files behind.
 
-**Điều chưa được chứng minh:** test không kiểm tra email/HTTP thật, database SQL, transaction, quyền file trên mọi hệ điều hành, thông báo khi notifier thất bại hay concurrency khi nhiều request cùng ghi một report ID. Cần những bài kiểm thử riêng nếu đó là rủi ro của sản phẩm.
+**What is not yet proved:** the test does not verify real email/HTTP, SQL databases, transactions, file permissions across operating systems, notification behavior when the notifier fails, or concurrency when multiple requests write the same report ID simultaneously. Separate tests are needed if those are production risks.
 
-## 7. Contract test: fake có hành vi gần với implementation thật đến đâu?
+## 7. Contract Tests: How Close Does a Fake Behavior Need to Be?
 
-Một fake trong bộ nhớ thường khác database hoặc filesystem thật ở những điểm quan trọng:
+An in-memory fake often differs from a real database or filesystem in critical ways:
 
-- **Lưu bền vững:** `Map` mất dữ liệu khi process kết thúc; database/file có thể tồn tại sau khi khởi động lại.
-- **Transaction:** fake có thể ghi ngay trong khi database dùng commit/rollback.
-- **Ràng buộc duy nhất:** database có unique key, foreign key và isolation; fake có thể không mô phỏng.
-- **Thứ tự và nhất quán:** một truy vấn SQL không có `ORDER BY` không có thứ tự mặc định; collection Java có thể duyệt khác.
-- **Cạnh tranh đồng thời:** fake `HashMap` không thread-safe và không mô phỏng locking/transaction.
-- **Ngữ nghĩa lỗi:** file có thể ném `NoSuchFileException`, database có thể ném exception khác, còn fake có thể chỉ trả `null`.
+- **Durability:** a `Map` loses data when the process exits; a database/file persists across restarts.
+- **Transactions:** a fake may write immediately, whereas a database uses commit/rollback.
+- **Unique constraints:** a database has unique keys, foreign keys, and isolation; a fake may not simulate them.
+- **Ordering and consistency:** a SQL query without `ORDER BY` has no guaranteed order; Java collections may iterate differently.
+- **Concurrency:** a `HashMap` fake is not thread-safe and does not simulate locking/transactions.
+- **Error semantics:** a file may throw `NoSuchFileException`, a database another exception, while a fake might simply return `null`.
 
-Vì vậy, **contract test** xác nhận một tập hành vi mà mọi implementation phải đáp ứng. Trong ví dụ, ba điều được kiểm tra là **lưu rồi đọc lại**, **ghi đè cùng ID** và **báo lỗi khi đọc ID chưa tồn tại**.
+Therefore, a **contract test** confirms a shared set of behaviors that every implementation must satisfy. In the example, three behaviors are checked: **save then read back**, **overwrite on the same ID**, and **error on reading a missing ID**.
 
-Nhưng contract test trong ví dụ **không chứng minh** mọi đặc tính quan trọng của một repository production. Một contract đầy đủ hơn có thể phải quy định atomicity, lỗi trùng khóa, transaction, thứ tự đọc, xử lý giá trị `null`, đồng thời và dữ liệu lớn. Khi yêu cầu tăng, nên bổ sung kiểm thử chạy trên **adapter thật với hạ tầng thực tế của môi trường test**, không cố tái tạo mọi đặc tính của database trong fake.
+Still, the example's contract test **does not prove** every critical property of a production repository. A fuller contract might need to specify atomicity, duplicate-key errors, transactions, read ordering, `null` handling, concurrency, and large data. As requirements grow, add tests running against the **real adapter with realistic test infrastructure** rather than trying to reimplement an entire database inside a fake.
 
-Một nguyên tắc tốt: **fake càng đơn giản càng dễ hiểu, nhưng mọi giả định từ fake ảnh hưởng tới logic nghiệp vụ cần được kiểm chứng lại ở ranh giới thật**.
+A sound rule: **the simpler the fake, the easier it is to understand—but every assumption from the fake that business logic depends on must be re-verified at the real boundary**.
 
-## 8. Chọn test double để kiểm thử lỗi và nhánh hiếm gặp
+## 8. Choosing Test Doubles to Test Errors and Rare Branches
 
-Những lỗi như timeout, database từ chối kết nối, gửi email thất bại hoặc dữ liệu không tồn tại khó tạo lặp lại một cách an toàn trên hệ thống thật. Stub và fake có thể mô phỏng để kiểm tra **cách service phản ứng**:
+Failures such as timeouts, database connection refusals, email send errors, or missing data are hard to reproduce safely on a live system. Stubs and fakes can simulate them to test **how the service reacts**:
 
 ```java
-// Một stub cố ý ném lỗi để kiểm tra logic của service.
+// A stub deliberately throwing an error to verify service logic.
 ReportStore failingStore = new ReportStore() {
     public void save(String id, String data) throws IOException {
         throw new IOException("simulated failure");
@@ -555,115 +555,115 @@ ReportStore failingStore = new ReportStore() {
 };
 ```
 
-Đây là mẫu đã xuất hiện trong test phía trên. Lỗi do stub tạo ra **không chứng minh** adapter thật sẽ ném cùng exception, cùng mã trạng thái, hay cùng thời điểm. Nó chỉ cho phép ta kiểm tra hành vi khi nhận **một loại lỗi được mô tả trong contract**.
+This is the pattern that appeared in the test above. An error produced by a stub **does not prove** the real adapter throws the exact same exception, status code, or timing. It only lets us verify behavior when receiving **an error type described in the contract**.
 
-Các trường hợp thường đáng bổ sung:
+Cases commonly worth adding:
 
-1. **Lưu thất bại:** không gửi thông báo, lỗi được trả hoặc chuyển thành lỗi nghiệp vụ phù hợp.
-2. **Thông báo thất bại sau khi lưu:** dữ liệu đã được lưu nhưng gửi thông báo thất bại; cần chính sách xử lý nhất quán.
-3. **Định dạng thất bại:** không ghi dữ liệu chưa hợp lệ, không gửi thông báo.
-4. **Trùng ID:** xác định ghi đè hay từ chối; fake và adapter thật phải tuân thủ quyết định giống nhau.
-5. **Hủy request hoặc task:** tài nguyên phải được đóng trong scope dù lệnh xử lý thất bại.
+1. **Save failure:** do not send a notification; propagate or translate to an appropriate business error.
+2. **Notification failure after save:** data is already persisted, yet notification fails; a consistent handling policy is needed.
+3. **Formatting failure:** do not write invalid data and do not send a notification.
+4. **Duplicate ID:** decide whether to overwrite or reject; fake and real adapters must obey the same rule.
+5. **Request or task cancellation:** resources must be closed within their scope even when processing fails.
 
-**Lưu ý:** trong ví dụ, việc lưu và thông báo là hai side effect độc lập, không có transaction phân tán. Test `notifier.calls == 0` khi lưu thất bại là hợp lệ với thứ tự hiện tại, nhưng **không giải quyết** trường hợp lưu thành công rồi gửi thất bại. Ứng dụng thật có thể cần outbox, retry, idempotency hoặc mô hình trạng thái nghiệp vụ phù hợp.
+**Note:** in the example, saving and notifying are two independent side effects with no distributed transaction. Checking `notifier.calls == 0` when saving fails is valid for the current execution order, yet it **does not solve** the case where saving succeeds and sending fails. A real application may need an outbox, retries, idempotency, or an appropriate business state model.
 
-## 9. Những lỗi thường gặp khi chọn thật hay giả
+## 9. Common Mistakes When Choosing Real vs. Double
 
-### 9.1. Mock mọi thứ
+### 9.1. Mocking Everything
 
-Nếu mock cả formatter, rule nghiệp vụ và value object đơn giản, bài test thường chỉ chứng minh lớp gọi đúng những method đã được lập trình sẵn, không chứng minh kết quả thật. Hãy giữ implementation thật ở những nơi **nhanh, xác định, không I/O** mà hành vi cần kiểm tra.
+If you mock formatters, business rules, and simple value objects, tests often prove only that a class invoked preprogrammed methods rather than proving real outcomes. Keep real implementations where behavior under test is **fast, deterministic, and I/O-free**.
 
-### 9.2. Dùng fake database rồi coi là đã kiểm tra SQL
+### 9.2. Treating a Fake Database as SQL Verification
 
-`InMemoryReportStore` không thực thi migration, SQL query, transaction hoặc constraint của database thật. Hãy có integration test dùng đúng loại database kiểm thử cần thiết khi các đặc tính đó quan trọng.
+`InMemoryReportStore` does not execute migrations, SQL queries, transactions, or real database constraints. Maintain integration tests using the appropriate test database when those properties matter.
 
-### 9.3. Dùng dịch vụ production trong test
+### 9.3. Using Production Services in Tests
 
-Unit và integration test thông thường không nên gửi tiền thật, email tới khách hàng thật hoặc ghi vào database production. Nếu cần xác minh hệ thống bên ngoài, sử dụng sandbox, tenant/test account riêng, dữ liệu thử và quyền hạn tối thiểu, với cleanup và giới hạn tác động rõ ràng.
+Routine unit and integration tests should never spend real money, email real customers, or write to production databases. When an external system must be verified, use a sandbox, dedicated tenant/test account, synthetic data, and least-privilege credentials with clear cleanup and blast-radius limits.
 
-### 9.4. Dùng `Thread.sleep` hoặc thời gian thực cho mọi test
+### 9.4. Using `Thread.sleep` or Wall-Clock Time Everywhere
 
-Thời gian hệ thống, scheduler và network làm test dễ chập chờn. Inject `Clock`, scheduler/fake executor hoặc một abstraction phù hợp để điều khiển thời gian; dành test tích hợp thật cho hành vi timeouts, scheduling và concurrency ở cấp hệ thống.
+System clocks, schedulers, and networks make tests flaky. Inject `Clock`, a scheduler/fake executor, or a suitable abstraction to control time; reserve real integration tests for system-level timeouts, scheduling, and concurrency.
 
-### 9.5. Chia sẻ state fake giữa các test
+### 9.5. Sharing Fake State Between Tests
 
-Nếu fake repository là singleton dùng chung cho cả suite, test sau có thể phụ thuộc dữ liệu từ test trước. Mỗi bài test nên tạo object graph riêng hoặc reset state theo quy tắc rõ. **Độc lập và có thể chạy lại** là yêu cầu quan trọng hơn việc giảm vài lời gọi `new`.
+If a fake repository is a singleton shared across a suite, later tests can depend on state left by earlier tests. Each test should build its own object graph or reset state by clear rules. **Independence and repeatability** matter far more than saving a few `new` calls.
 
-### 9.6. Kiểm tra chi tiết implementation thay vì hành vi
+### 9.6. Testing Implementation Details Instead of Behavior
 
-Một test buộc `formatter.format` được gọi đúng một lần có thể thất bại sau một refactor tối ưu hóa, dù nội dung báo cáo không đổi. Chỉ assert số lần gọi khi đó là **yêu cầu nghiệp vụ hoặc hiệu năng**. Với formatter thuần, assert chuỗi kết quả thường bền vững hơn.
+A test asserting that `formatter.format` is called exactly once can fail after a caching or optimization refactor, even when the report output is identical. Only assert call counts when that is a **business or performance requirement**. For a pure formatter, asserting on the formatted string is usually much more resilient.
 
-### 9.7. Dùng một fake quá thông minh
+### 9.7. Building an Overly Clever Fake
 
-Fake cố mô phỏng mọi ràng buộc, retry, locking và protocol có thể thành một implementation thứ hai khó bảo trì. Nếu fake quá phức tạp, hãy giảm phần logic giả; bổ sung contract test và integration test thực thay vì tạo một database giả hoàn chỉnh.
+A fake trying to replicate every constraint, retry, lock, and protocol turns into a second implementation that is hard to maintain. If a fake gets too complex, trim the simulated logic; add contract tests and real integration tests instead of building a miniature database.
 
-## 10. Scope, ownership và tài nguyên trong kiểm thử DI
+## 10. Scope, Ownership, and Resources in DI Testing
 
-Chọn thật hay giả còn là quyết định về **vòng đời đối tượng**.
+Choosing real vs. double is also a decision about **object lifecycles**.
 
-| Dependency | Unit test | Integration test | Điều phải dọn |
+| Dependency | Unit Test | Integration Test | What Must Be Cleaned Up |
 | --- | --- | --- | --- |
-| Formatter thuần Java | Instance thật mới theo test hoặc dùng chung nếu bất biến. | Instance thật. | Thường không có tài nguyên ngoài. |
-| Fake repository trong bộ nhớ | Tạo riêng mỗi test để tránh rò state. | Chỉ dùng nếu repository không nằm trong mục tiêu integration. | Bỏ tham chiếu hoặc reset state. |
-| File/database adapter | Thường thay bằng fake. | Tạo adapter thật trong môi trường tạm/cô lập. | File, transaction, connection, container hoặc dữ liệu thử. |
-| HTTP/email adapter | Spy/stub/fake. | Thật với sandbox hoặc test server nếu đường tích hợp nằm trong phạm vi. | Client, socket, request in-flight, dữ liệu thử. |
-| Clock và scheduler | `Clock.fixed`, virtual clock/scheduler phù hợp. | Thật hoặc được điều khiển theo mục tiêu test. | Executor/thread nếu có. |
+| Plain Java formatter | Fresh real instance per test, or shared if immutable. | Real instance. | Usually no external resources. |
+| In-memory fake repository | Fresh per test to avoid state leakage. | Used only if the repository is outside the integration target. | Drop references or reset state. |
+| File/database adapter | Usually replaced by a fake. | Real adapter inside an isolated/temp environment. | Files, transactions, connections, containers, or test data. |
+| HTTP/email adapter | Spy/stub/fake. | Real against a sandbox or test server when integration path is in scope. | Clients, sockets, in-flight requests, test data. |
+| Clock and scheduler | `Clock.fixed`, virtual clock/scheduler as appropriate. | Real or controlled according to test goal. | Executors/threads if any. |
 
-Một test fixture có thể là **composition root riêng**: nó tạo dependency thật hoặc giả, lắp service và chịu trách nhiệm giải phóng. Không nên để một service nghiệp vụ tự đóng client dùng chung chỉ vì test tạo client đó.
+A test fixture can serve as its own **dedicated composition root**: it creates real or fake dependencies, wires the service, and takes responsibility for cleanup. Never let a business service close a shared client on its own just because a test happened to construct it.
 
-Với resource `AutoCloseable`, dùng `try-with-resources` khi sở hữu rõ. Với dữ liệu test trên filesystem, dùng thư mục tạm riêng, tên file hợp lệ và cleanup trong `finally`. Với database, dùng transaction rollback hoặc schema/instance cô lập theo contract của hệ thống, không giả định mọi DDL hoặc thao tác ngoài database đều rollback được.
+For `AutoCloseable` resources, use `try-with-resources` when ownership is clear. For filesystem test data, use dedicated temporary directories, valid filenames, and cleanup in `finally`. For databases, use transaction rollbacks or isolated schemas/instances per system contract—never assume every DDL statement or external operation can be rolled back.
 
-**Scope của ứng dụng thật vẫn phải được test:** nếu một singleton giữ state request hoặc một fake không thread-safe bị dùng đồng thời, test tuần tự với fake có thể bỏ sót lỗi. Viết kiểm thử đồng thời và tích hợp khi use case thực có nhiều request/job chung dependency.
+**Real application scopes must still be tested:** if a singleton holds request state or a non-thread-safe fake is accessed concurrently, sequential tests with fakes will miss those bugs. Write concurrency and integration tests when real use cases share dependencies across concurrent requests or jobs.
 
-## 11. Thiết kế bộ kiểm thử cân bằng
+## 11. Designing a Balanced Test Suite
 
-Một chiến lược thực tế là tạo nhiều bài test ở những ranh giới khác nhau thay vì bắt một bài test chứng minh tất cả:
+A practical strategy is placing tests at different boundaries rather than forcing one test to prove everything:
 
 ```text
-Nhiều unit test
-   - nhanh, xác định
-   - giữ rule/formatter thật, fake I/O
+Many unit tests
+   - fast, deterministic
+   - keep rules/formatters real, fake I/O
              |
              v
 Contract + component tests
-   - xác minh các implementation cùng giữ hợp đồng
-   - xác minh phối hợp trong một component
+   - verify implementations obey the same contract
+   - verify collaboration within a component
              |
              v
-Integration tests chọn lọc
-   - file/database/HTTP/queue thật trong môi trường kiểm thử
-   - kiểm tra wiring, serialization, transaction, lifecycle
+Selective integration tests
+   - real files/databases/HTTP/queues in test environments
+   - verify wiring, serialization, transactions, lifecycle
              |
              v
-Một số E2E flows quan trọng
-   - xác nhận đường đi hoàn chỉnh và cấu hình triển khai
-   - chạy trong môi trường an toàn, cô lập
+A few critical E2E flows
+   - confirm end-to-end paths and deployment configuration
+   - run in a safe, isolated environment
 ```
 
-Đây là hướng phân bổ nỗ lực, **không phải công thức số lượng test cố định**. Những thay đổi rủi ro cao ở adapter hạ tầng có thể cần nhiều integration test hơn. Những quy tắc tính toán thuần túy thường được bao phủ tốt bằng unit test nhanh và đầy đủ các biên.
+This describes how to allocate effort, **not a fixed numerical test ratio**. High-risk changes in infrastructure adapters may warrant more integration tests. Pure calculation rules are usually well covered by fast unit tests across edge cases.
 
-Trước khi thêm một mock hay dùng adapter thật, hãy trả lời:
+Before adding a mock or using a real adapter, ask:
 
-- **Đối tượng đang được kiểm chứng là gì?** Service, adapter, contract hay cả luồng?
-- **Hành vi nào phải chạy thật để bài test có giá trị?** Tính toán, mapping, SQL, HTTP, persistence hay cấu hình?
-- **Tác dụng phụ nào phải tránh?** Dữ liệu production, tiền, email, hạ tầng dùng chung.
-- **Các giá trị bất định đã được kiểm soát chưa?** Thời gian, random, scheduler, network và thứ tự duyệt.
-- **Ai sở hữu dữ liệu và tài nguyên test?** Chúng có được cô lập/dọn ngay cả khi test thất bại không?
-- **Nếu fake khác implementation thật thì test nào phát hiện?** Có contract/integration test cho những giả định quan trọng không?
+- **What is the object under verification?** A service, an adapter, a contract, or an entire flow?
+- **Which behavior must run for real for this test to have value?** Computation, mapping, SQL, HTTP, persistence, or configuration?
+- **Which side effects must be avoided?** Production data, money, emails, shared infrastructure.
+- **Are nondeterministic inputs controlled?** Time, randomness, schedulers, network, and iteration order.
+- **Who owns test data and resources?** Are they isolated and cleaned up even if the test fails?
+- **If the fake diverges from the real implementation, which test catches it?** Are there contract/integration tests covering key assumptions?
 
-## 12. Bài tập thực hành
+## 12. Hands-On Exercises
 
-**Bối cảnh:** `CheckoutService` có bốn dependency: `TaxCalculator` tính thuế thuần Java, `OrderRepository` lưu đơn vào database, `PaymentGateway` gọi hệ thống thanh toán và `Clock` cung cấp thời gian. Yêu cầu là không thu tiền thật trong các bài test thông thường.
+**Context:** `CheckoutService` has four dependencies: `TaxCalculator` (pure Java tax computation), `OrderRepository` (saves orders to a database), `PaymentGateway` (calls a payment system), and `Clock` (provides time). The requirement is never to charge real money in regular tests.
 
-1. **Lập bảng lựa chọn:** với unit test, component test, integration test và E2E, dependency nào nên dùng thật hoặc double? Giải thích bằng ranh giới cần kiểm chứng, không chỉ bằng tên loại test.
-2. **Viết unit test:** dùng `TaxCalculator` thật, fake `OrderRepository`, spy `PaymentGateway` và clock cố định; kiểm tra kết quả tính tiền và lời gọi cần thiết.
-3. **Giả lập thất bại:** khiến repository ném exception. Nêu thứ tự các side effect cần kiểm tra và sự khác biệt giữa “đã test nhánh lỗi” với “đã bảo đảm transaction thật”.
-4. **Thiết kế contract test:** định nghĩa các bất biến `OrderRepository` mà fake và SQL adapter phải cùng thỏa, như lưu/đọc, ID trùng, lỗi không tìm thấy; bổ sung integration test với database thật để kiểm tra transaction/concurrency.
-5. **Lập integration test cho payment adapter:** dùng sandbox/test server có kiểm soát, không gọi production; kiểm tra request mapping, authentication, timeout và phản hồi lỗi mà không để secret lọt vào log.
-6. **Quản lý lifecycle:** chỉ rõ ai tạo/đóng database connection pool, client và transaction, và cách test cô lập nhiều trường hợp.
-7. **Phân tích test yếu:** một unit test mock cả `TaxCalculator` rồi assert `CheckoutService` gọi `calculateTax` đúng một lần đã bỏ sót những lỗi nào?
-8. **Phân tích test lỗi giả:** nếu fake repository cho phép hai đơn cùng ID nhưng database production có unique constraint, hệ thống có thể sai ở đâu? Hãy đề xuất bài test phát hiện sự khác biệt.
+1. **Build a selection table:** for unit tests, component tests, integration tests, and E2E tests, which dependencies should be real vs. doubles? Explain using the boundary being verified, not just the test label.
+2. **Write a unit test:** use a real `TaxCalculator`, a fake `OrderRepository`, a spy `PaymentGateway`, and a fixed clock; verify the calculated total and required calls.
+3. **Simulate a failure:** make the repository throw an exception. State the side-effect ordering to check and the difference between “tested the error branch” and “guaranteed real transactions.”
+4. **Design a contract test:** define the `OrderRepository` invariants that both the fake and SQL adapter must uphold—such as save/load, duplicate IDs, and not-found errors—and add a real-database integration test for transactions/concurrency.
+5. **Plan an integration test for the payment adapter:** use a controlled sandbox/test server without hitting production; test request mapping, authentication, timeouts, and error responses without leaking secrets into logs.
+6. **Manage lifecycle:** specify who creates and closes the database connection pool, clients, and transactions, and how tests isolate multiple cases.
+7. **Analyze a weak test:** if a unit test mocks `TaxCalculator` as well and asserts that `CheckoutService` calls `calculateTax` once, what kinds of bugs does it miss?
+8. **Analyze a false-green test:** if a fake repository permits two orders with the same ID while the production database has a unique constraint, where can the system break? Propose a test that exposes the discrepancy.
 
-**Gợi ý đối chiếu:** `TaxCalculator` thuần túy thường nên dùng thật trong unit test; `Clock.fixed` giữ thời gian xác định. Repository và gateway thường được thay bằng fake/stub/spy ở unit test, nhưng SQL và giao thức thanh toán phải có integration test riêng nếu là rủi ro cần kiểm soát. E2E quan trọng nên đi qua cấu hình gần thực tế trong môi trường thử an toàn. Contract test giúp phát hiện fake sai ngữ nghĩa nhưng không thay thế các phép kiểm tra giao dịch và đồng thời thật.
+**Reference hints:** Pure `TaxCalculator` should typically stay real in unit tests; `Clock.fixed` keeps time deterministic. Repositories and gateways are normally replaced by fakes/stubs/spies in unit tests, while SQL and payment protocols need dedicated integration tests when those risks matter. Critical E2E flows should run with realistic configuration in a safe test environment. Contract tests catch semantic drift in fakes, yet do not replace real transaction and concurrency checks.
 
-**Điểm cần nhớ:** DI cho phép cùng một lớp nghiệp vụ nhận **dependency thật hoặc test double** theo composition root của từng bài test. Hãy chọn theo **phạm vi và hành vi muốn chứng minh**, không theo thói quen “mock hết” hoặc “dùng thật hết”. Unit test tập trung vào logic nhanh và xác định; contract test bảo vệ ngữ nghĩa của abstraction; integration/E2E xác minh những ranh giới thật cần thiết. Luôn quản lý scope, vòng đời và dữ liệu thử rõ ràng trước khi chuyển từ Java thuần sang DI container.
+**Key takeaway:** DI lets the same business class receive **real dependencies or test doubles** according to each test's composition root. Choose based on **the scope and behavior you want to prove**, not out of a habit to “mock everything” or “keep everything real.” Unit tests focus on fast, deterministic logic; contract tests protect abstraction semantics; integration/E2E tests verify essential real-world boundaries. Always manage scopes, lifecycles, and test data clearly before moving from plain Java to a DI container.

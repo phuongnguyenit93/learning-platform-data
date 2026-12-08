@@ -1,180 +1,180 @@
-# Conformist: chấp nhận mô hình của ngữ cảnh thượng nguồn
+# Conformist: Accepting the Upstream Context's Model
 
-Trong một hệ thống có nhiều bounded context, không phải lúc nào hai đội cũng có thể cùng thiết kế hợp đồng tích hợp theo nhu cầu của cả hai bên. Có trường hợp một đội phụ thuộc vào dữ liệu hoặc dịch vụ do đội khác cung cấp, nhưng không có đủ quyền thương lượng để yêu cầu thay đổi mô hình. Khi đó, đội tiêu thụ có thể chọn **Conformist**: chấp nhận mô hình và ngôn ngữ của ngữ cảnh thượng nguồn, rồi tổ chức phần mềm của mình theo cách biểu diễn ấy.
+In a system with multiple bounded contexts, two teams cannot always co-design integration contracts tailored to both sides' needs. Sometimes a team depends on data or services provided by another team yet lacks sufficient bargaining power to request model changes. In that case, the consuming team may choose **Conformist**: accepting the upstream context's model and language, and structuring its own software around that representation.
 
-Trong Domain-Driven Design (DDD), Conformist là một kiểu quan hệ giữa các bounded context được thể hiện trên context map. Nó mô tả sự phụ thuộc về mô hình và khả năng ảnh hưởng giữa các bên. Đội downstream giảm chi phí chuyển đổi và có thể tích hợp nhanh, nhưng phải chấp nhận những khái niệm, cấu trúc và thay đổi do upstream quyết định.
+In Domain-Driven Design (DDD), Conformist is a relationship pattern between bounded contexts represented on a context map. It describes model dependency and influence between parties. The downstream team reduces translation costs and can integrate quickly, yet must accept concepts, structures, and changes decided by upstream.
 
-Ví dụ, một doanh nghiệp dùng nền tảng vận chuyển của nhà cung cấp. Nhà cung cấp định nghĩa các trạng thái `CREATED`, `PICKED_UP`, `IN_TRANSIT`, `DELIVERED` và `EXCEPTION`. Đội vận hành của doanh nghiệp có thể dùng chính những trạng thái đó trong mô hình theo dõi giao hàng vì không thể yêu cầu nhà cung cấp thay đổi API. Đây là lựa chọn Conformist nếu mô hình bên ngoài được chấp nhận trực tiếp trong ngữ cảnh tiêu thụ.
+For example, a business uses a third-party shipping platform. The provider defines statuses `CREATED`, `PICKED_UP`, `IN_TRANSIT`, `DELIVERED`, and `EXCEPTION`. The business's operations team might use those exact statuses in its delivery tracking model because it cannot ask the provider to change the API. This is a Conformist choice if the external model is adopted directly within the consuming context.
 
-Conformist không phải lựa chọn mặc định cho mọi tích hợp. Đội cần hiểu lợi ích ngắn hạn, chi phí phụ thuộc dài hạn và những điều kiện khiến việc chấp nhận mô hình bên ngoài trở nên hợp lý.
+Conformist is not the default choice for every integration. Teams must understand short-term benefits, long-term dependency costs, and the conditions under which accepting an external model makes sense.
 
-## Sau bài học này
+## After This Lesson
 
-Bạn có thể:
+You will be able to:
 
-- Giải thích Conformist và vai trò của upstream, downstream trong context map.
-- Phân biệt Conformist với Customer-Supplier, Partnership và Anti-Corruption Layer.
-- Nhận diện khi nào đội downstream có lý do thực tế để chấp nhận mô hình upstream.
-- Phân tích lợi ích, rủi ro và chi phí phụ thuộc của quan hệ Conformist.
-- Tổ chức mã nguồn, hợp đồng và kiểm thử để kiểm soát ảnh hưởng từ upstream.
-- Xây dựng lộ trình khi mô hình upstream thay đổi hoặc khi downstream cần giành lại quyền tự chủ.
+- Explain Conformist and the roles of upstream and downstream in a context map.
+- Distinguish Conformist from Customer-Supplier, Partnership, and Anti-Corruption Layer.
+- Recognize when a downstream team has practical reasons to accept upstream's model.
+- Analyze benefits, risks, and dependency costs of a Conformist relationship.
+- Organize source code, contracts, and tests to control upstream impact.
+- Build a roadmap when upstream's model changes or when downstream needs to regain autonomy.
 
-## 1. Conformist là gì?
+## 1. What Is Conformist?
 
-**Conformist (bên tuân theo mô hình thượng nguồn)** là quan hệ trong đó bounded context downstream chấp nhận mô hình, ngôn ngữ và hợp đồng do bounded context upstream cung cấp. Downstream không duy trì một mô hình miền độc lập được bảo vệ đầy đủ khỏi ảnh hưởng của upstream; nó điều chỉnh cách biểu diễn của mình để phù hợp với bên cung cấp.
+**Conformist** is a relationship in which the downstream bounded context accepts the model, language, and contract provided by the upstream bounded context. Downstream does not maintain an independent domain model fully shielded from upstream's influence; it adapts its representations to align with the provider.
 
-Hai vai trò trong quan hệ:
+Two roles in the relationship:
 
-- **Upstream (thượng nguồn):** context cung cấp dữ liệu, khả năng hoặc dịch vụ mà context khác phụ thuộc. Upstream có quyền kiểm soát mô hình và thường quyết định cách thay đổi nó.
-- **Downstream (hạ nguồn):** context tiêu thụ dữ liệu hoặc dịch vụ từ upstream. Downstream chịu tác động khi mô hình, hợp đồng hoặc cách vận hành của upstream thay đổi.
+- **Upstream:** the context providing data, capabilities, or services that another context depends on. Upstream controls the model and typically decides how it changes.
+- **Downstream:** the context consuming data or services from upstream. Downstream bears the impact when upstream's model, contract, or operations change.
 
-Sơ đồ khái quát:
+Conceptual diagram:
 
 ```mermaid
 flowchart LR
-    U[Upstream context<br/>Mô hình và hợp đồng do upstream kiểm soát]
-    D[Downstream context<br/>Chấp nhận mô hình upstream]
-    U -->|Dữ liệu / API / sự kiện| D
-    D -.->|Ít hoặc không có ảnh hưởng lên mô hình| U
+    U[Upstream context<br/>Model and contract controlled by upstream]
+    D[Downstream context<br/>Accepts upstream model]
+    U -->|Data / API / events| D
+    D -.->|Little or no influence on model| U
 ```
 
-Điểm cốt lõi không nằm ở việc hai hệ thống có gọi API hay dùng chung thư viện hay không. Điều quan trọng là downstream chấp nhận cách upstream định nghĩa các khái niệm và không có một lớp dịch miền nhằm bảo vệ mô hình riêng khỏi ngôn ngữ upstream.
+The core point is not whether two systems call APIs or share libraries. What matters is that downstream accepts how upstream defines concepts and lacks a domain translation layer to shield its own model from upstream's language.
 
-### Vì sao một đội chọn Conformist?
+### Why Does a Team Choose Conformist?
 
-Một số tình huống thường gặp:
+Common situations include:
 
-- Upstream là nhà cung cấp SaaS hoặc dịch vụ bên thứ ba, không cho phép khách hàng tùy chỉnh mô hình.
-- Upstream là hệ thống cũ do một tổ chức hoặc bộ phận khác quản lý; downstream không có quyền yêu cầu thay đổi.
-- Upstream là nền tảng dùng chung trong doanh nghiệp và đã trở thành nguồn dữ liệu chuẩn.
-- Chi phí xây dựng và duy trì một mô hình dịch riêng lớn hơn lợi ích của việc giữ mô hình độc lập.
-- Nghiệp vụ downstream đủ gần với mô hình upstream, nên việc chấp nhận mô hình không làm sai lệch các quy tắc quan trọng.
-- Đội cần tích hợp nhanh và chấp nhận một mức phụ thuộc có thể kiểm soát.
+- Upstream is a SaaS vendor or third-party service that does not allow customers to customize its model.
+- Upstream is a legacy system managed by another organization or department; downstream lacks authority to request changes.
+- Upstream is a shared enterprise platform that has become the standard data source.
+- The cost of building and maintaining a separate translation model exceeds the benefit of keeping an independent model.
+- Downstream's business domain is close enough to upstream's model that accepting it does not distort important rules.
+- The team needs fast integration and accepts a manageable level of dependency.
 
-Conformist có thể là quyết định thực dụng. Tuy nhiên, quyết định đó nên được đưa ra sau khi đánh giá mức độ phù hợp của mô hình upstream, tầm quan trọng của miền nghiệp vụ và khả năng thay đổi nhà cung cấp hoặc hệ thống nguồn.
+Conformist can be a pragmatic decision. However, that decision should be made after assessing how well upstream's model fits, the domain's strategic importance, and the likelihood of changing vendors or source systems.
 
-## 2. Conformist khác gì Customer-Supplier?
+## 2. How Does Conformist Differ from Customer-Supplier?
 
-Conformist và Customer-Supplier đều có upstream và downstream, nhưng khác nhau ở mức độ ảnh hưởng của bên tiêu thụ.
+Conformist and Customer-Supplier both involve upstream and downstream, yet differ in how much influence the consuming party has.
 
-Trong quan hệ **Customer-Supplier**, downstream là khách hàng của upstream theo nghĩa tổ chức: downstream có thể nêu nhu cầu, thương lượng ưu tiên hoặc tham gia thống nhất kế hoạch thay đổi. Upstream vẫn cung cấp khả năng, nhưng có cơ chế phối hợp để cân nhắc nhu cầu của downstream.
+In a **Customer-Supplier** relationship, downstream is upstream's customer in an organizational sense: downstream can state needs, negotiate priorities, or help agree on change plans. Upstream still provides the capability, yet has coordination mechanisms to weigh downstream needs.
 
-Trong quan hệ **Conformist**, downstream chấp nhận mô hình upstream vì ít có khả năng tác động đến nó. Upstream không có động lực hoặc nghĩa vụ điều chỉnh mô hình để phù hợp với nhu cầu riêng của downstream.
+In a **Conformist** relationship, downstream accepts upstream's model because it has little ability to influence it. Upstream lacks incentive or obligation to adjust its model to suit downstream's specific needs.
 
-| Tiêu chí | Customer-Supplier | Conformist |
+| Criterion | Customer-Supplier | Conformist |
 | --- | --- | --- |
-| Quyền ảnh hưởng của downstream | Có thể nêu nhu cầu và thương lượng ưu tiên | Rất hạn chế hoặc không có |
-| Quyết định mô hình | Upstream kiểm soát, nhưng có phối hợp với downstream | Chủ yếu do upstream quyết định |
-| Cách xử lý khác biệt | Hai bên có thể điều chỉnh hợp đồng qua trao đổi | Downstream điều chỉnh theo mô hình upstream |
-| Chi phí chính | Phối hợp, lập kế hoạch và duy trì hợp đồng | Phụ thuộc, thích nghi và xử lý thay đổi từ upstream |
-| Ví dụ | Hai đội nội bộ thống nhất API theo nhu cầu của cả hai | Ứng dụng phải dùng schema cố định của nhà cung cấp bên ngoài |
+| Downstream influence | Can state needs and negotiate priorities | Very limited or none |
+| Model decisions | Controlled by upstream, with downstream coordination | Primarily decided by upstream |
+| Handling differences | Both sides can adjust contracts through discussion | Downstream adapts to upstream's model |
+| Main cost | Coordination, planning, and contract maintenance | Dependency, adaptation, and handling upstream changes |
+| Example | Two internal teams align on an API for mutual needs | An application must use a fixed schema from an external vendor |
 
-Không nên gọi một quan hệ là Customer-Supplier chỉ vì có API request/response hoặc có hợp đồng dịch vụ. Cần xem downstream có khả năng ảnh hưởng đến ưu tiên và cách upstream cung cấp khả năng hay không.
+Do not call a relationship Customer-Supplier merely because there is a request/response API or a service contract. Check whether downstream can influence upstream's priorities and how capabilities are delivered.
 
-## 3. Conformist khác gì Anti-Corruption Layer?
+## 3. How Does Conformist Differ from Anti-Corruption Layer?
 
-**Anti-Corruption Layer (ACL)** là một lớp chuyển đổi giúp bảo vệ mô hình của downstream khỏi mô hình upstream. ACL dịch ngôn ngữ, cấu trúc và quy tắc bên ngoài thành mô hình nội bộ phù hợp với bounded context downstream.
+An **Anti-Corruption Layer (ACL)** is a translation layer that protects downstream's model from upstream's model. An ACL translates external language, structures, and rules into an internal model suitable for the downstream bounded context.
 
-Conformist chọn hướng ngược lại: downstream chấp nhận mô hình upstream và dùng nó trong ngữ cảnh của mình. Vì vậy, hai lựa chọn thể hiện hai mức độ tự chủ khác nhau.
+Conformist takes the opposite direction: downstream accepts upstream's model and uses it within its own context. Thus, the two options represent two different levels of autonomy.
 
-| Khía cạnh | Conformist | ACL |
+| Aspect | Conformist | ACL |
 | --- | --- | --- |
-| Mô hình downstream | Chấp nhận và sử dụng mô hình upstream | Giữ mô hình nội bộ riêng |
-| Vai trò chuyển đổi | Ít hoặc không dịch ngữ nghĩa miền | Dịch rõ ràng ở ranh giới tích hợp |
-| Mức phụ thuộc | Cao hơn vào tên gọi, cấu trúc và thay đổi upstream | Giảm phụ thuộc ngữ nghĩa; vẫn phụ thuộc vào hợp đồng kỹ thuật bên ngoài |
-| Chi phí ban đầu | Thường thấp hơn | Cao hơn do phải thiết kế và duy trì mapping |
-| Khả năng giữ ngôn ngữ riêng | Hạn chế | Tốt hơn |
-| Phù hợp khi | Mô hình upstream đủ phù hợp và chi phí phụ thuộc chấp nhận được | Mô hình upstream khác biệt, không phù hợp hoặc có nguy cơ làm sai lệch miền downstream |
+| Downstream model | Accepts and uses upstream's model | Keeps its own internal model |
+| Role of translation | Little or no domain semantic translation | Explicit translation at the integration boundary |
+| Dependency level | Higher on upstream naming, structure, and changes | Reduces semantic dependency; still depends on external technical contract |
+| Initial cost | Typically lower | Higher due to designing and maintaining mappings |
+| Ability to keep own language | Limited | Better |
+| Suitable when | Upstream's model fits well enough and dependency cost is acceptable | Upstream's model differs, is unsuitable, or risks distorting downstream's domain |
 
-Ví dụ, nhà cung cấp vận chuyển dùng trạng thái `IN_TRANSIT`. Nếu doanh nghiệp cũng dùng `IN_TRANSIT` và chấp nhận đúng ý nghĩa, downstream có thể theo Conformist. Nếu doanh nghiệp cần phân biệt “đã rời kho”, “đang trung chuyển” và “đang giao đến người nhận”, nhưng nhà cung cấp gộp tất cả vào `IN_TRANSIT`, một ACL có thể chuyển trạng thái chung thành các khái niệm nội bộ dựa trên dữ liệu bổ sung hoặc quy tắc riêng.
+For example, a shipping provider uses the status `IN_TRANSIT`. If the business also uses `IN_TRANSIT` and accepts its exact meaning, downstream can follow Conformist. If the business needs to distinguish "left warehouse", "in transit hub", and "out for delivery to recipient", yet the provider lumps them all into `IN_TRANSIT`, an ACL can translate the generic status into internal concepts based on supplementary data or local rules.
 
-Một adapter kỹ thuật không tự động là ACL. Adapter có thể chỉ chuyển HTTP response thành object, đổi định dạng ngày hoặc xử lý xác thực trong khi vẫn giữ nguyên ý nghĩa và mô hình upstream. Khi lớp chuyển đổi bắt đầu bảo vệ ngôn ngữ miền bằng cách ánh xạ khái niệm upstream sang khái niệm riêng, thiết kế đã tiến về ACL.
+A technical adapter is not automatically an ACL. An adapter may merely convert HTTP responses into objects, reformat dates, or handle authentication while keeping upstream's meaning and model intact. When the translation layer begins protecting domain language by mapping upstream concepts to distinct internal concepts, the design moves toward an ACL.
 
-## 4. Lợi ích của Conformist
+## 4. Benefits of Conformist
 
-### Tích hợp nhanh và ít chi phí chuyển đổi
+### Fast Integration and Low Translation Overhead
 
-Downstream không cần thiết kế một mô hình miền thay thế, duy trì bảng ánh xạ lớn hoặc giải quyết mọi khác biệt thuật ngữ. Đội có thể dùng trực tiếp schema, enum và quy tắc mà upstream công bố.
+Downstream does not need to design an alternative domain model, maintain large mapping tables, or resolve every terminology difference. The team can directly use schemas, enums, and rules published by upstream.
 
-Điều này đặc biệt hữu ích khi tích hợp dịch vụ phổ biến, miền không phải năng lực cạnh tranh cốt lõi hoặc chức năng có phạm vi hẹp. Ví dụ, một ứng dụng nội bộ có thể chấp nhận mô hình xác thực của nền tảng danh tính dùng chung thay vì xây dựng một miền quản lý danh tính riêng.
+This is especially useful when integrating commodity services, domains that are not core competitive differentiators, or narrow-scope functions. For example, an internal application can accept the authentication model of a shared identity platform instead of building its own identity management domain.
 
-### Giảm nguy cơ hiểu sai do dịch không cần thiết
+### Reduced Risk of Misinterpretation from Unnecessary Translation
 
-Nếu mô hình upstream đã phù hợp với nghiệp vụ downstream, việc tạo thêm lớp dịch có thể chỉ làm tăng số lượng khái niệm và lỗi mapping. Chấp nhận mô hình chung giúp hai bên trao đổi trực tiếp bằng cùng thuật ngữ.
+If upstream's model already fits downstream's business domain, adding a translation layer might only increase concept count and mapping bugs. Accepting a common model lets both sides communicate directly using identical terms.
 
-### Tận dụng năng lực và quy trình có sẵn
+### Leveraging Existing Capabilities and Processes
 
-Downstream có thể dựa vào quy tắc, dữ liệu chuẩn và vận hành của upstream. Đội không phải tái xây dựng những khả năng đã được quản lý ở nơi khác, miễn là trách nhiệm và giới hạn của nguồn đó được hiểu rõ.
+Downstream can rely on upstream's rules, reference data, and operations, provided that source's responsibilities and limits are clearly understood.
 
-### Giảm số lượng mô hình phải duy trì
+### Fewer Models to Maintain
 
-Khi khác biệt ngữ nghĩa không đáng kể, một mô hình được chấp nhận chung có thể đơn giản hóa code, tài liệu và kiểm thử. Đội có thêm thời gian tập trung vào phần nghiệp vụ tạo giá trị riêng.
+When semantic differences are negligible, a commonly accepted model can simplify code, documentation, and testing. Teams gain time to focus on business areas that create distinct value.
 
-## 5. Rủi ro và chi phí của Conformist
+## 5. Risks and Costs of Conformist
 
-Lợi ích ban đầu thường đi cùng sự phụ thuộc dài hạn. Trước khi chọn Conformist, đội cần nhìn rõ những rủi ro sau.
+Initial benefits often come alongside long-term dependencies. Before choosing Conformist, teams need to clearly see the following risks.
 
-### Mô hình upstream có thể làm sai lệch ngôn ngữ downstream
+### Upstream's Model Can Distort Downstream's Language
 
-Upstream được thiết kế cho mục tiêu riêng. Một trường hoặc trạng thái phù hợp với upstream có thể không diễn đạt đúng nghiệp vụ downstream. Nếu downstream dùng nguyên mô hình đó, các quy tắc nội bộ có thể trở nên khó hiểu hoặc bị bóp méo.
+Upstream is designed for its own goals. A field or status that fits upstream may not accurately express downstream's business. If downstream uses that model verbatim, internal rules can become hard to understand or distorted.
 
-Ví dụ, nhà cung cấp dùng `CANCELLED` cho cả trường hợp người mua hủy và nhà vận chuyển từ chối nhận kiện. Doanh nghiệp cần phân biệt hai nguyên nhân vì chính sách hoàn tiền khác nhau. Nếu downstream dùng một trạng thái `CANCELLED` mà không giữ được nguyên nhân, mô hình sẽ mất thông tin quan trọng.
+For instance, a provider uses `CANCELLED` for both customer cancellation and carrier pickup refusal. The business needs to distinguish the two causes because refund policies differ. If downstream uses a single `CANCELLED` status without preserving the cause, the model loses vital information.
 
-### Thay đổi upstream có thể lan vào nhiều phần của hệ thống
+### Upstream Changes Can Ripple Across the System
 
-Nếu tên enum, trường dữ liệu hoặc trạng thái upstream xuất hiện trực tiếp trong domain model, API nội bộ, cơ sở dữ liệu và kiểm thử, một thay đổi nhỏ từ upstream có thể tạo ra đợt sửa đổi lớn.
+If upstream enum names, fields, or statuses appear directly in domain models, internal APIs, databases, and tests, a small change from upstream can trigger a massive wave of modifications.
 
-### Downstream bị giới hạn bởi quyết định của upstream
+### Downstream Is Constrained by Upstream Decisions
 
-Upstream có thể bỏ một trường, thay đổi quy tắc hoặc ngừng hỗ trợ một phiên bản. Downstream phải thích nghi theo thời hạn và lộ trình của upstream. Điều này làm giảm khả năng tự chủ và có thể ảnh hưởng đến kế hoạch phát hành của đội.
+Upstream may remove a field, change a rule, or deprecate a version. Downstream must adapt to upstream's deadlines and roadmap. This reduces autonomy and can impact the team's release plans.
 
-### Mô hình phụ thuộc có thể lan rộng ngoài ranh giới tích hợp
+### Dependent Model Can Spread Beyond Integration Boundaries
 
-Nếu các kiểu dữ liệu của nhà cung cấp được dùng trong mọi module, việc thay nhà cung cấp hoặc nâng phiên bản sẽ khó khăn. Mã nghiệp vụ có thể biết quá nhiều về schema, lỗi và quy ước kỹ thuật của hệ thống ngoài.
+If vendor data types are used across every module, switching vendors or upgrading versions becomes hard. Business code ends up knowing too much about external schemas, errors, and technical conventions.
 
-### Khó thay thế upstream
+### Difficult to Replace Upstream
 
-Khi mô hình upstream đã trở thành ngôn ngữ nội bộ, chi phí chuyển sang nhà cung cấp khác có thể cao. Đội không chỉ thay endpoint mà còn phải chuyển đổi dữ liệu, trạng thái, báo cáo, kiểm thử và cách nhân viên vận hành hiểu hệ thống.
+Once upstream's model becomes the internal language, switching to another provider can be costly. The team does not just swap endpoints—it must migrate data, statuses, reports, tests, and how operations staff understand the system.
 
-### Chất lượng và độ sẵn sàng của dữ liệu phụ thuộc upstream
+### Data Quality and Availability Depend on Upstream
 
-Downstream có thể phải chấp nhận dữ liệu thiếu, độ trễ, mã lỗi hoặc cách xử lý không phù hợp. Nếu không có quy tắc xử lý, lỗi của upstream có thể làm hỏng quy trình downstream.
+Downstream may have to tolerate missing data, latency, error codes, or unsuitable handling. Without defensive rules, upstream errors can break downstream workflows.
 
-## 6. Ví dụ xuyên suốt: doanh nghiệp chấp nhận mô hình của nhà cung cấp vận chuyển
+## 6. End-to-End Example: Business Adopting a Shipping Provider's Model
 
-Giả sử doanh nghiệp bán hàng trực tuyến sử dụng dịch vụ vận chuyển bên ngoài. Nhà cung cấp quản lý trạng thái kiện hàng và công bố API:
+Suppose an online retail business uses an external shipping service. The provider manages parcel statuses and publishes an API:
 
-| Mã trạng thái upstream | Ý nghĩa do nhà cung cấp mô tả |
+| Upstream Status Code | Meaning Described by Provider |
 | --- | --- |
-| `CREATED` | Đã tạo yêu cầu giao hàng |
-| `PICKED_UP` | Đơn vị vận chuyển đã nhận kiện |
-| `IN_TRANSIT` | Kiện đang di chuyển trong mạng lưới vận chuyển |
-| `OUT_FOR_DELIVERY` | Kiện đang được giao đến người nhận |
-| `DELIVERED` | Đã giao thành công |
-| `EXCEPTION` | Có sự cố cần xử lý |
+| `CREATED` | Shipping request created |
+| `PICKED_UP` | Carrier has picked up parcel |
+| `IN_TRANSIT` | Parcel is moving within shipping network |
+| `OUT_FOR_DELIVERY` | Parcel is being delivered to recipient |
+| `DELIVERED` | Delivered successfully |
+| `EXCEPTION` | Incident occurred requiring handling |
 
-Đội doanh nghiệp xác định các trạng thái này đủ phù hợp với nghiệp vụ theo dõi giao hàng. Doanh nghiệp không cần quản lý một quy trình vận chuyển riêng phức tạp và không thể yêu cầu nhà cung cấp đổi schema. Đội chọn Conformist và chấp nhận các trạng thái trên trong mô hình theo dõi.
+The business team determines these statuses fit delivery tracking adequately. The business does not need to manage a complex proprietary shipping workflow and cannot ask the provider to alter its schema. The team chooses Conformist and adopts these statuses in its tracking model.
 
-Context map ở mức khái niệm:
+Conceptual context map:
 
 ```mermaid
 flowchart LR
-    subgraph Carrier[Upstream: Nhà cung cấp vận chuyển]
+    subgraph Carrier[Upstream: Shipping Provider]
         API[Tracking API / Tracking Events]
         Status[CREATED, PICKED_UP, IN_TRANSIT, OUT_FOR_DELIVERY, DELIVERED, EXCEPTION]
         API --> Status
     end
-    subgraph Commerce[Downstream: Ngữ cảnh giao hàng của doanh nghiệp]
+    subgraph Commerce[Downstream: Business Delivery Context]
         Shipment[Shipment Tracking]
-        UI[Tra cứu trạng thái đơn]
+        UI[Order status lookup]
         Shipment --> UI
     end
-    Status -->|Chấp nhận mô hình upstream| Shipment
+    Status -->|Accepts upstream model| Shipment
 ```
 
-### Mô hình và mã nguồn downstream
+### Downstream Model and Source Code
 
-Vì downstream chọn Conformist, enum nội bộ có thể dùng cùng các giá trị và ý nghĩa của upstream:
+Because downstream chose Conformist, its internal enum can use the same values and meanings as upstream:
 
 ```java
 public enum CarrierTrackingStatus {
@@ -194,9 +194,9 @@ public record CarrierTrackingUpdate(
 ) {}
 ```
 
-Ứng dụng có thể nhận webhook hoặc gọi API rồi cập nhật trạng thái theo mô hình đã chấp nhận. Tên và ý nghĩa trạng thái được dùng trong code, kiểm thử và tài liệu vận hành. Nếu nhà cung cấp có tài liệu định nghĩa `EXCEPTION`, downstream cần tuân theo định nghĩa đó và không tự hiểu nó là “giao thất bại” trong mọi trường hợp.
+The application can receive webhooks or call APIs and update status per the accepted model. Status names and meanings are used across code, tests, and operational docs. If the provider documents a specific definition for `EXCEPTION`, downstream must adhere to that definition and not assume it means "delivery failed" in every case.
 
-Ví dụ xử lý rút gọn:
+Concise processing example:
 
 ```java
 public final class ShipmentTracking {
@@ -212,21 +212,21 @@ public final class ShipmentTracking {
 }
 ```
 
-Đây chỉ minh họa việc dùng mô hình upstream. Hệ thống thực tế còn cần xác minh tracking number thuộc shipment nào, xác thực webhook, kiểm tra thứ tự sự kiện, xử lý thông điệp trùng lặp, lưu thời điểm nhận và thời điểm phát sinh, cũng như quyết định cách xử lý trạng thái không nhận diện.
+This only illustrates using upstream's model. A real system also needs to verify which shipment a tracking number belongs to, authenticate webhooks, check event ordering, handle duplicate messages, record received and occurred timestamps, and decide how to handle unrecognized statuses.
 
-### Điều gì xảy ra khi nhà cung cấp thêm trạng thái?
+### What Happens When the Provider Adds a Status?
 
-Giả sử upstream bổ sung `RETURNING_TO_SENDER`. Downstream cần:
+Suppose upstream adds `RETURNING_TO_SENDER`. Downstream needs to:
 
-1. Đọc định nghĩa và thời điểm áp dụng của trạng thái mới.
-2. Xác định phiên bản API hoặc webhook nào có thể gửi trạng thái đó.
-3. Cập nhật enum, xử lý, giao diện, kiểm thử và hướng dẫn vận hành.
-4. Kiểm tra các phiên bản ứng dụng cũ có thể nhận giá trị mới hay không.
-5. Xác định cách xử lý nếu trạng thái xuất hiện trước khi downstream được nâng cấp.
+1. Read the definition and applicability of the new status.
+2. Identify which API or webhook version can emit that status.
+3. Update enums, handlers, UI, tests, and operational guides.
+4. Check whether older application versions might receive the new value.
+5. Decide how to handle it if the status arrives before downstream is upgraded.
 
-Nếu hệ thống deserialize trực tiếp một enum Java và gặp giá trị không tồn tại, quá trình xử lý có thể thất bại. Có thể dùng DTO ở ranh giới với trường trạng thái dạng chuỗi, sau đó kiểm tra và chuyển sang kiểu nội bộ đã chấp nhận. Đây là biện pháp chống lỗi kỹ thuật; nó chưa phải ACL nếu downstream vẫn dùng nguyên ngữ nghĩa của nhà cung cấp.
+If the system directly deserializes a Java enum and encounters a nonexistent value, processing may fail. A boundary DTO with a string status field can be used, then validated and converted to the accepted internal type. This is a technical fault-tolerance measure; it is not yet an ACL if downstream still uses the provider's exact semantics.
 
-Ví dụ:
+Example:
 
 ```java
 public record CarrierWebhookPayload(
@@ -244,13 +244,13 @@ public CarrierTrackingStatus parseStatus(String rawStatus) {
 }
 ```
 
-Việc ném lỗi, cách lưu thông điệp chưa xử lý và quy trình cập nhật enum cần được quyết định theo yêu cầu vận hành. Không nên tự động ánh xạ trạng thái lạ thành `DELIVERED` hoặc một trạng thái thành công mặc định.
+Throwing exceptions, storing unprocessed messages, and enum update workflows must be decided per operational requirements. Never automatically map unknown statuses to `DELIVERED` or a default success status.
 
-## 7. Tổ chức mã nguồn để kiểm soát phụ thuộc
+## 7. Organizing Source Code to Control Dependencies
 
-Chọn Conformist không có nghĩa phải để mọi chi tiết kỹ thuật của upstream lan khắp hệ thống. Đội có thể chấp nhận mô hình miền của upstream nhưng vẫn giới hạn nơi phụ thuộc vào giao thức, SDK và cách xác thực.
+Choosing Conformist does not mean letting every technical detail of upstream leak everywhere in the system. Teams can accept upstream's domain model while still isolating dependencies on protocols, SDKs, and authentication.
 
-Một cấu trúc module có thể là:
+A module structure might look like:
 
 ```text
 shipping/
@@ -266,128 +266,128 @@ shipping/
       CarrierPayload.java
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `CarrierPayload` biểu diễn cấu trúc nhận từ API hoặc webhook.
-- `CarrierClient` và controller xử lý giao tiếp, xác thực, retry và chuyển đổi định dạng kỹ thuật.
-- `CarrierTrackingStatus` chấp nhận trực tiếp ngôn ngữ trạng thái của nhà cung cấp theo quyết định Conformist.
-- Application service điều phối việc cập nhật shipment.
+- `CarrierPayload` represents the structure received from the API or webhook.
+- `CarrierClient` and the controller handle communication, authentication, retries, and technical format conversion.
+- `CarrierTrackingStatus` directly accepts the provider's status language per the Conformist decision.
+- The application service coordinates updating the shipment.
 
-Ranh giới infrastructure giúp giới hạn phụ thuộc vào SDK và giao thức. Tuy nhiên, vì domain vẫn dùng trạng thái của upstream, khi ý nghĩa nghiệp vụ upstream thay đổi, downstream vẫn phải đánh giá và thích nghi.
+The infrastructure boundary limits dependencies on SDKs and protocols. However, because the domain still uses upstream's statuses, when upstream business meaning changes, downstream must still evaluate and adapt.
 
-Nếu đội quyết định chuyển sang ACL, lúc đó có thể giới thiệu mô hình nội bộ riêng, chẳng hạn `DeliveryProgress`, rồi ánh xạ `IN_TRANSIT` của nhà cung cấp sang một hoặc nhiều trạng thái nội bộ. Đó là thay đổi chiến lược về quan hệ giữa hai context, không chỉ là di chuyển một class.
+If the team later decides to switch to an ACL, they can introduce a distinct internal model, such as `DeliveryProgress`, and map the provider's `IN_TRANSIT` into one or more internal statuses. That is a strategic change in the relationship between two contexts, not merely moving a class.
 
-## 8. Kiểm soát thay đổi từ upstream
+## 8. Controlling Changes from Upstream
 
-Conformist cần một quy trình tiếp nhận thay đổi có kỷ luật vì downstream không kiểm soát nguồn thay đổi.
+Conformist requires a disciplined change intake process because downstream does not control the source of changes.
 
-### Theo dõi hợp đồng và phiên bản
+### Monitoring Contracts and Versions
 
-Đội cần biết upstream công bố phiên bản nào, thời hạn hỗ trợ, chính sách ngừng phiên bản và quy tắc tương thích. Với API, cần theo dõi schema, enum, mã lỗi, quy tắc xác thực và giới hạn tốc độ. Với event, cần theo dõi schema, thứ tự, khả năng gửi lặp và chính sách lưu giữ.
+Teams must know which versions upstream publishes, support durations, deprecation policies, and compatibility rules. For APIs, track schemas, enums, error codes, auth rules, and rate limits. For events, track schemas, ordering, duplicate delivery possibility, and retention policies.
 
-Không nên chỉ dựa vào thông báo phát hành. Có thể dùng contract test hoặc schema validation để phát hiện thay đổi trước khi đưa vào môi trường production. Những kiểm thử này nên dựa trên hợp đồng chính thức hoặc ví dụ đã được upstream xác nhận.
+Do not rely solely on release notes. Use contract tests or schema validation to catch changes before reaching production. These tests should rely on official contracts or examples confirmed by upstream.
 
-### Xử lý trường và trạng thái mới
+### Handling New Fields and Statuses
 
-Một trường mới có thể là optional, bắt buộc hoặc chỉ xuất hiện trong một phiên bản. Một enum mới có thể biểu thị trạng thái trung gian hoặc ngoại lệ. Downstream cần quy định rõ:
+A new field may be optional, required, or appear only in a specific version. A new enum may represent an intermediate state or exception. Downstream needs clear rules for:
 
-- Giá trị nào được chấp nhận?
-- Giá trị chưa biết được lưu, cách ly hay từ chối?
-- Có thể tiếp tục xử lý một phần hay phải chờ cập nhật?
-- Ai nhận cảnh báo và ai quyết định cách thích nghi?
+- Which values are accepted?
+- Are unknown values stored, quarantined, or rejected?
+- Can partial processing continue or must updates wait?
+- Who receives alerts and who decides how to adapt?
 
-Không nên bỏ qua giá trị lạ một cách im lặng nếu nó có thể làm sai trạng thái nghiệp vụ. Cũng không nên làm hỏng toàn bộ luồng nếu có thể lưu thông điệp vào vùng cách ly và xử lý sau một cách an toàn.
+Do not silently ignore unknown values if doing so can corrupt business state. Nor should the entire flow crash if messages can be safely quarantined for later processing.
 
-### Kiểm soát thay đổi phá vỡ tương thích
+### Controlling Breaking Changes
 
-Nếu upstream đổi tên hoặc xóa trường, downstream cần lập kế hoạch chuyển đổi. Một quy trình thường gặp:
+If upstream renames or deletes a field, downstream needs a migration plan. A common process:
 
-1. Đánh giá thay đổi và xác định phần code, dữ liệu, báo cáo, consumer bị ảnh hưởng.
-2. Cập nhật client hoặc DTO để hỗ trợ phiên bản mới.
-3. Kiểm thử song song với phiên bản hiện tại nếu upstream cho phép.
-4. Triển khai theo lịch và theo dõi lỗi tích hợp.
-5. Ngừng dùng phiên bản cũ trước hạn upstream công bố.
+1. Assess the change and identify affected code, data, reports, and consumers.
+2. Update clients or DTOs to support the new version.
+3. Test in parallel against the current version if upstream permits.
+4. Deploy on schedule and monitor integration errors.
+5. Retire the old version before upstream's announced deadline.
 
-Nếu upstream không cung cấp giai đoạn tương thích, đội cần chuẩn bị thời gian nâng cấp, phương án rollback và xử lý dữ liệu phát sinh trong thời gian chuyển đổi.
+If upstream provides no compatibility window, prepare upgrade schedules, rollback plans, and handling for data generated during transition.
 
-### Quan sát vận hành
+### Operational Observability
 
-Nên theo dõi tỷ lệ lỗi API, độ trễ webhook, số lượng trạng thái chưa nhận diện, thông điệp bị cách ly, số lần retry và thời điểm đồng bộ cuối cùng. Những chỉ số này giúp phát hiện khi mô hình upstream thay đổi hoặc upstream không còn đáp ứng hợp đồng đã thống nhất.
+Track API error rates, webhook latency, counts of unrecognized statuses, quarantined messages, retry counts, and last sync timestamps. These metrics help detect when upstream's model shifts or upstream stops meeting the agreed contract.
 
-## 9. Khi nào nên chọn hoặc tránh Conformist?
+## 9. When to Choose or Avoid Conformist
 
-Conformist thường phù hợp khi:
+Conformist typically fits when:
 
-- Mô hình upstream phản ánh đủ tốt nghiệp vụ downstream.
-- Downstream không có khả năng thương lượng hoặc thay đổi upstream.
-- Miền tích hợp không phải nơi tạo lợi thế cạnh tranh quan trọng.
-- Chi phí ACL và duy trì hai mô hình lớn hơn lợi ích của sự độc lập.
-- Upstream có hợp đồng tương đối ổn định, tài liệu tốt và lịch thay đổi có thể theo dõi.
-- Có thể giới hạn phạm vi phụ thuộc và xử lý thay đổi với chi phí chấp nhận được.
+- Upstream's model reflects downstream's business domain well enough.
+- Downstream lacks ability to negotiate or change upstream.
+- The integration domain is not a key source of competitive advantage.
+- The cost of an ACL and maintaining two models outweighs the benefit of independence.
+- Upstream has a relatively stable contract, good documentation, and trackable change schedules.
+- Dependency scope can be bounded and changes handled at acceptable cost.
 
-Nên cân nhắc ACL hoặc thay đổi quan hệ khi:
+Consider an ACL or changing the relationship when:
 
-- Mô hình upstream không diễn đạt đúng các khái niệm cốt lõi của downstream.
-- Các trạng thái hoặc quy tắc upstream gộp những khác biệt quan trọng với nghiệp vụ nội bộ.
-- Downstream cần phát triển nhanh và độc lập trong miền có giá trị chiến lược.
-- Upstream thay đổi thường xuyên hoặc có chất lượng hợp đồng thấp.
-- Việc thay nhà cung cấp trong tương lai là yêu cầu có khả năng xảy ra.
-- Tên gọi và kiểu dữ liệu upstream đã lan vào quá nhiều phần của domain model.
+- Upstream's model does not accurately express downstream's core concepts.
+- Upstream statuses or rules collapse distinctions critical to internal business logic.
+- Downstream needs to evolve quickly and independently in a strategically valuable domain.
+- Upstream changes frequently or has poor contract quality.
+- Replacing the vendor in the future is a likely requirement.
+- Upstream naming and data types have spread into too many parts of the domain model.
 
-Không nên tự động dựng ACL cho mọi tích hợp. Nếu mô hình upstream phù hợp, một lớp dịch phức tạp có thể tạo chi phí mà không bảo vệ được giá trị đáng kể. Ngược lại, nếu mô hình không phù hợp, chấp nhận nó chỉ để tiết kiệm vài dòng mapping có thể khiến chi phí sửa chữa về sau lớn hơn.
+Do not automatically erect an ACL for every integration. If upstream's model fits, a complex translation layer adds cost without protecting meaningful value. Conversely, if the model does not fit, accepting it just to save a few lines of mapping can result in far greater remediation costs later.
 
-### Bảng quyết định nhanh
+### Quick Decision Table
 
-| Câu hỏi | Nếu câu trả lời là “có” | Gợi ý |
+| Question | If Answer Is "Yes" | Suggestion |
 | --- | --- | --- |
-| Mô hình upstream có đúng ý nghĩa nghiệp vụ downstream? | Có | Conformist có thể hợp lý. |
-| Downstream có thể thương lượng ưu tiên với upstream? | Có | Xem xét Customer-Supplier. |
-| Hai đội cùng kiểm soát một phần mô hình nhỏ? | Có | Cân nhắc Shared Kernel. |
-| Mô hình upstream khác biệt hoặc làm sai lệch miền nội bộ? | Có | Cân nhắc ACL. |
-| Hai phần nghiệp vụ hầu như không cần tích hợp? | Có | Cân nhắc Separate Ways. |
+| Does upstream's model match downstream's business meaning? | Yes | Conformist may be reasonable. |
+| Can downstream negotiate priorities with upstream? | Yes | Consider Customer-Supplier. |
+| Do two teams jointly control a small model part? | Yes | Consider Shared Kernel. |
+| Does upstream's model differ or distort the internal domain? | Yes | Consider ACL. |
+| Do two business areas barely need integration? | Yes | Consider Separate Ways. |
 
-## 10. Chuyển từ Conformist sang ACL khi cần tự chủ hơn
+## 10. Transitioning from Conformist to ACL When Greater Autonomy Is Needed
 
-Một quan hệ Conformist có thể phù hợp ở giai đoạn đầu nhưng không còn phù hợp khi nghiệp vụ downstream phát triển. Chẳng hạn, doanh nghiệp ban đầu chỉ hiển thị trạng thái của hãng vận chuyển. Sau này, doanh nghiệp cần phân tích nguyên nhân giao thất bại, điều phối giao nhiều lần và áp dụng chính sách hoàn tiền riêng. Mô hình trạng thái của nhà cung cấp có thể không còn đủ để diễn đạt quy tắc nội bộ.
+A Conformist relationship may fit early on yet become unsuitable as downstream's business grows. For instance, a business initially only displays carrier statuses. Later, it needs to analyze delivery failure causes, coordinate redelivery attempts, and apply custom refund policies. The carrier's status model may no longer suffice to express internal rules.
 
-Khi đó, đội có thể chuyển dần sang ACL:
+At that point, the team can gradually transition to an ACL:
 
-1. Xác định những khái niệm nội bộ cần có ý nghĩa khác với upstream.
-2. Thiết kế mô hình miền downstream dựa trên nghiệp vụ của doanh nghiệp.
-3. Tạo translator tại ranh giới tích hợp để ánh xạ trạng thái và dữ liệu upstream sang mô hình mới.
-4. Cập nhật use case và kiểm thử để domain chỉ dùng mô hình nội bộ.
-5. Giữ client, DTO và xử lý giao thức trong infrastructure.
-6. Theo dõi các trường hợp không ánh xạ được và bổ sung quy tắc với chuyên gia nghiệp vụ.
+1. Identify internal concepts that need distinct meanings from upstream.
+2. Design downstream's domain model based on the business's own operations.
+3. Build a translator at the integration boundary to map upstream statuses and data into the new model.
+4. Update use cases and tests so the domain only uses the internal model.
+5. Keep clients, DTOs, and protocol handling in infrastructure.
+6. Monitor unmappable cases and refine rules with domain experts.
 
-Ví dụ, upstream chỉ có `EXCEPTION`, trong khi downstream cần phân biệt `DELIVERY_ATTEMPT_FAILED`, `ADDRESS_UNREACHABLE` và `PACKAGE_DAMAGED`. Nếu dữ liệu upstream có mã nguyên nhân đủ chi tiết, ACL có thể ánh xạ sang các trạng thái nội bộ. Nếu không có dữ liệu, không được bịa ra phân loại; cần giữ trạng thái chưa xác định hoặc yêu cầu bổ sung thông tin.
+For example, upstream only has `EXCEPTION`, whereas downstream needs to distinguish `DELIVERY_ATTEMPT_FAILED`, `ADDRESS_UNREACHABLE`, and `PACKAGE_DAMAGED`. If upstream data provides sufficiently detailed reason codes, the ACL can map to internal statuses. If data is missing, do not fabricate classifications; retain an undetermined status or request supplementary info.
 
-Chuyển sang ACL làm tăng công sức mapping và kiểm thử. Đổi lại, downstream có thể bảo vệ ngôn ngữ và quy tắc cốt lõi, giảm ảnh hưởng khi upstream thay đổi cách biểu diễn.
+Switching to an ACL increases mapping and testing effort. In return, downstream protects its core language and rules, reducing impact when upstream changes representations.
 
-## 11. Những sai lầm thường gặp
+## 11. Common Mistakes
 
-- **Coi Conformist là cách tích hợp tốt nhất trong mọi trường hợp:** lựa chọn này chỉ hợp lý khi mức độ phù hợp và chi phí phụ thuộc được chấp nhận.
-- **Nhầm Conformist với Customer-Supplier:** có API không đồng nghĩa downstream có tiếng nói trong kế hoạch và mô hình upstream.
-- **Gọi mọi adapter là ACL:** đổi định dạng hoặc gọi HTTP chưa phải dịch ngữ nghĩa miền.
-- **Đưa SDK và DTO upstream vào toàn bộ domain:** chi tiết giao thức lan rộng làm thay đổi nhà cung cấp trở nên tốn kém.
-- **Chấp nhận trạng thái mới mà không hiểu ý nghĩa:** hệ thống có thể hiển thị hoặc xử lý sai một sự kiện nghiệp vụ.
-- **Bỏ qua phiên bản và thời hạn ngừng hỗ trợ:** downstream có thể bị buộc nâng cấp gấp khi upstream loại bỏ hợp đồng cũ.
-- **Tự ánh xạ giá trị chưa biết thành trạng thái thành công:** dữ liệu không hiểu được bị che giấu và tạo kết quả sai.
-- **Dùng Conformist cho miền cốt lõi dù mô hình upstream không phù hợp:** đội đánh đổi quyền kiểm soát nghiệp vụ dài hạn để giảm chi phí tích hợp ban đầu.
+- **Treating Conformist as the best integration approach in every case:** this choice only makes sense when alignment and dependency costs are acceptable.
+- **Confusing Conformist with Customer-Supplier:** having an API does not mean downstream has a voice in upstream's plans and model.
+- **Calling every adapter an ACL:** changing formats or making HTTP calls is not domain semantic translation.
+- **Spreading upstream SDKs and DTOs across the entire domain:** pervasive protocol details make switching providers expensive.
+- **Accepting new statuses without understanding their meaning:** the system may display or misprocess a business event.
+- **Ignoring versions and deprecation deadlines:** downstream may be forced into rushed upgrades when upstream retires old contracts.
+- **Mapping unknown values to success statuses:** uncomprehended data gets masked and produces wrong outcomes.
+- **Using Conformist for a core domain despite an unsuitable upstream model:** the team trades long-term business control for lower initial integration costs.
 
-## 12. Quy trình đánh giá một quan hệ Conformist
+## 12. Process for Evaluating a Conformist Relationship
 
-Trước khi quyết định chấp nhận mô hình upstream, đội có thể thực hiện các bước sau:
+Before deciding to adopt upstream's model, the team can follow these steps:
 
-1. **Xác định phụ thuộc:** upstream cung cấp dữ liệu, API, sự kiện hay năng lực nào?
-2. **Xác nhận quyền ảnh hưởng:** downstream có thể thương lượng hoặc yêu cầu thay đổi không?
-3. **Đánh giá độ phù hợp ngữ nghĩa:** thuật ngữ, trạng thái và quy tắc upstream có phản ánh đúng nhu cầu downstream không?
-4. **Đánh giá tầm quan trọng miền:** đây là năng lực phổ biến, hỗ trợ hay phần cốt lõi tạo khác biệt?
-5. **Ước lượng chi phí phụ thuộc:** nếu upstream thay đổi, những module, dữ liệu và quy trình nào bị ảnh hưởng?
-6. **Chọn cách tổ chức:** Conformist, Customer-Supplier, ACL, Shared Kernel hoặc Separate Ways.
-7. **Giới hạn phạm vi kỹ thuật:** đặt client, DTO, xác thực và retry ở ranh giới phù hợp.
-8. **Thiết lập kiểm soát:** contract test, giám sát phiên bản, xử lý giá trị mới và quy trình nâng cấp.
-9. **Rà soát định kỳ:** khi nghiệp vụ hoặc upstream thay đổi, đánh giá xem quan hệ hiện tại còn phù hợp không.
+1. **Identify dependencies:** what data, APIs, events, or capabilities does upstream provide?
+2. **Confirm influence:** can downstream negotiate or request changes?
+3. **Evaluate semantic fit:** do upstream's terminology, statuses, and rules reflect downstream's needs?
+4. **Assess domain importance:** is this a generic, supporting, or differentiating core capability?
+5. **Estimate dependency cost:** if upstream changes, which modules, data, and workflows are affected?
+6. **Choose organizational pattern:** Conformist, Customer-Supplier, ACL, Shared Kernel, or Separate Ways.
+7. **Bound technical scope:** keep clients, DTOs, auth, and retries at appropriate boundaries.
+8. **Establish controls:** contract tests, version monitoring, new-value handling, and upgrade processes.
+9. **Review periodically:** when business needs or upstream change, reassess whether the current relationship still fits.
 
-## Kết luận
+## Conclusion
 
-Conformist là lựa chọn trong context mapping khi downstream chấp nhận mô hình và ngôn ngữ của upstream vì khả năng ảnh hưởng đến bên cung cấp bị hạn chế hoặc vì chi phí thích nghi thấp hơn lợi ích của việc giữ mô hình riêng. Cách tiếp cận này giúp tích hợp nhanh và giảm công sức chuyển đổi, nhưng tạo phụ thuộc vào cấu trúc, quy tắc và lịch thay đổi của upstream. Đội cần xác nhận mô hình có đủ phù hợp, giới hạn nơi phụ thuộc kỹ thuật, kiểm thử hợp đồng và theo dõi thay đổi. Khi mô hình upstream bắt đầu làm sai lệch nghiệp vụ cốt lõi, downstream nên cân nhắc chuyển sang ACL để bảo vệ ngôn ngữ và mô hình của mình.
+Conformist is a context mapping choice where downstream accepts upstream's model and language because influence over the provider is limited or adaptation costs are lower than maintaining a separate model. This approach enables rapid integration and reduces translation effort, yet creates dependency on upstream's structures, rules, and change schedules. Teams must confirm adequate model fit, bound technical dependencies, test contracts, and track changes. When upstream's model starts distorting core business logic, downstream should consider transitioning to an ACL to protect its own language and model.

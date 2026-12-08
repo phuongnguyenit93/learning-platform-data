@@ -1,97 +1,97 @@
-# Apache Tomcat là gì và vai trò trong ứng dụng Java web
+# What is Apache Tomcat and its role in Java web applications
 
-## 1. Mục tiêu bài học
+## 1. Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-- Giải thích Apache Tomcat là gì, Tomcat giải quyết phần việc nào trong một ứng dụng Java web và Tomcat khác gì với web server hoặc application server đầy đủ.
-- Mô tả đường đi của một HTTP request qua Connector và các thành phần trong Catalina.
-- Hiểu vòng đời của Servlet, cách Tomcat triển khai một ứng dụng WAR, cách cô lập classloader và quản lý HTTP session.
-- Nhận biết những điểm cấu hình thường gặp khi kết nối cơ sở dữ liệu, bật TLS, ghi log, giám sát và xử lý sự cố.
+- Explain what Apache Tomcat is, what work Tomcat handles in a Java web application, and how Tomcat differs from a web server or a full application server.
+- Describe the path of an HTTP request through the Connector and the components inside Catalina.
+- Understand the Servlet lifecycle, how Tomcat deploys a WAR application, how classloader isolation works, and how HTTP sessions are managed.
+- Recognize common configuration points when connecting to a database, enabling TLS, logging, monitoring, and troubleshooting.
 
-## 2. Apache Tomcat là gì?
+## 2. What is Apache Tomcat?
 
-**Apache Tomcat** là phần mềm mã nguồn mở của Apache Software Foundation, cung cấp môi trường chạy ứng dụng web Java dựa trên các đặc tả Servlet và những công nghệ web liên quan. Tomcat nhận yêu cầu từ client, tạo đối tượng request và response theo Servlet API, gọi mã ứng dụng, sau đó gửi kết quả HTTP trở lại client.
+**Apache Tomcat** is open-source software from the Apache Software Foundation that provides a runtime environment for Java web applications based on the Servlet specifications and related web technologies. Tomcat receives requests from clients, creates request and response objects according to the Servlet API, invokes application code, and then sends the HTTP result back to the client.
 
-Một ứng dụng Java web thường chứa các thành phần như Servlet, Filter, Listener, trang JSP, tài nguyên tĩnh và thư viện phụ thuộc. Tomcat cung cấp runtime để nạp những thành phần đó, quản lý vòng đời của chúng và kết nối chúng với giao thức HTTP.
+A Java web application typically contains components such as Servlets, Filters, Listeners, JSP pages, static resources, and dependent libraries. Tomcat provides the runtime to load those components, manage their lifecycle, and connect them to the HTTP protocol.
 
-Tomcat thường được gọi là **servlet container** hoặc **web container**. Từ “container” ở đây chỉ môi trường quản lý ứng dụng web: container tạo và quản lý Servlet, áp dụng cấu hình URL mapping, gọi Filter, quản lý session và cung cấp các dịch vụ mà Servlet API quy định.
+Tomcat is commonly referred to as a **servlet container** or **web container**. The word "container" here denotes the environment that manages web applications: the container creates and manages Servlets, applies URL mapping configurations, invokes Filters, manages sessions, and provides the services defined by the Servlet API.
 
-Tomcat cũng có HTTP Connector nên có thể trực tiếp nhận HTTP request và phục vụ tài nguyên tĩnh. Trong hệ thống production, nó thường đứng sau một reverse proxy hoặc load balancer như Apache HTTP Server, Nginx hay một thiết bị cân bằng tải. Lớp phía trước có thể đảm nhiệm việc kết thúc TLS, cân bằng tải, cache hoặc định tuyến; Tomcat tập trung chạy ứng dụng Java.
+Tomcat also has an HTTP Connector, so it can receive HTTP requests directly and serve static resources. In production systems, it typically sits behind a reverse proxy or load balancer such as Apache HTTP Server, Nginx, or a load-balancing appliance. The front layer can handle TLS termination, load balancing, caching, or routing; Tomcat focuses on running the Java application.
 
-### 2.1. Tomcat cung cấp những gì?
+### 2.1. What does Tomcat provide?
 
-Tùy phiên bản Tomcat, bộ tính năng thường bao gồm:
+Depending on the Tomcat version, the feature set typically includes:
 
-| Thành phần hoặc đặc tả | Vai trò |
+| Component or specification | Role |
 |---|---|
-| Servlet | Mô hình xử lý request và response HTTP trong ứng dụng Java web |
-| Jakarta Server Pages (JSP) | Biên dịch và thực thi trang JSP thành Servlet |
-| Expression Language (EL) | Truy cập dữ liệu và biểu thức trong trang web |
-| WebSocket | Duy trì kết nối hai chiều giữa client và server |
-| HTTP Connector | Nhận kết nối HTTP/HTTPS và chuyển request vào container |
-| JNDI và Resource | Cung cấp cách tra cứu tài nguyên như DataSource |
-| Session Manager | Tạo, lưu trữ, hết hạn và quản lý HTTP session |
+| Servlet | Model for processing HTTP requests and responses in Java web applications |
+| Jakarta Server Pages (JSP) | Compiles and executes JSP pages into Servlets |
+| Expression Language (EL) | Accesses data and evaluates expressions in web pages |
+| WebSocket | Maintains bidirectional connections between client and server |
+| HTTP Connector | Accepts HTTP/HTTPS connections and passes requests into the container |
+| JNDI and Resource | Provides a way to look up resources such as a DataSource |
+| Session Manager | Creates, stores, expires, and manages HTTP sessions |
 
-Phiên bản Tomcat quyết định phiên bản đặc tả mà nó triển khai. Khi chọn Tomcat, cần đối chiếu phiên bản Servlet/Jakarta Servlet với framework và thư viện của ứng dụng. Một điểm tương thích quan trọng là namespace API: Tomcat 9 thuộc thế hệ sử dụng gói **javax.servlet**, trong khi Tomcat 10 trở đi sử dụng **jakarta.servlet**. Một ứng dụng biên dịch cho namespace cũ thường cần được chuyển đổi hoặc biên dịch lại trước khi chạy trên thế hệ mới.
+The Tomcat version determines which specification versions it implements. When choosing Tomcat, you need to match the Servlet/Jakarta Servlet version with the application's frameworks and libraries. An important compatibility point is the API namespace: Tomcat 9 belongs to the generation that uses the **javax.servlet** package, while Tomcat 10 onward uses **jakarta.servlet**. An application compiled for the old namespace typically needs to be converted or recompiled before running on the new generation.
 
-### 2.2. Tomcat không phải là gì?
+### 2.2. What is Tomcat not?
 
-Tomcat không phải một máy chủ ứng dụng Jakarta EE đầy đủ. Nó tập trung vào công nghệ web như Servlet, JSP và WebSocket; không cung cấp toàn bộ các dịch vụ enterprise như EJB container hay một bộ triển khai đầy đủ cho mọi đặc tả Jakarta EE. Nếu ứng dụng cần các dịch vụ đó, cần chọn application server phù hợp hoặc bổ sung những thành phần tương ứng.
+Tomcat is not a full Jakarta EE application server. It focuses on web technologies such as Servlet, JSP, and WebSocket; it does not provide the full set of enterprise services such as an EJB container or a complete implementation of all Jakarta EE specifications. If an application requires those services, you need to choose an appropriate application server or add the corresponding components.
 
-Tomcat cũng không thay thế JVM. JVM thực thi bytecode Java; Tomcat chạy bên trong JVM và cung cấp môi trường web cho ứng dụng. Một tiến trình Tomcat có thể chạy nhiều web application, nhưng các ứng dụng vẫn dùng chung tài nguyên tiến trình như CPU, bộ nhớ heap và một phần cấu hình JVM.
+Tomcat also does not replace the JVM. The JVM executes Java bytecode; Tomcat runs inside the JVM and provides the web environment for applications. A single Tomcat process can run multiple web applications, but the applications still share process resources such as CPU, heap memory, and part of the JVM configuration.
 
-## 3. Tomcat nằm ở đâu trong kiến trúc ứng dụng Java web?
+## 3. Where does Tomcat sit in a Java web application architecture?
 
-Một luồng triển khai phổ biến có dạng:
+A common deployment flow looks like this:
 
 ~~~mermaid
 flowchart LR
-    C[Browser hoặc API client] --> P[Reverse proxy / Load balancer]
+    C[Browser or API client] --> P[Reverse proxy / Load balancer]
     P --> T[Tomcat Connector]
     T --> A[Java web application]
-    A --> D[(Database hoặc dịch vụ khác)]
+    A --> D[(Database or other services)]
     A --> T
     T --> P
     P --> C
 ~~~
 
-Trong mô hình này:
+In this model:
 
-- **Client** gửi HTTP request, chẳng hạn mở trang web hoặc gọi REST API.
-- **Reverse proxy/load balancer** có thể định tuyến request đến một trong nhiều node Tomcat, kết thúc TLS và áp dụng chính sách mạng.
-- **Tomcat** tiếp nhận giao thức, ánh xạ request đến web application và điều phối Servlet.
-- **Ứng dụng Java** thực hiện nghiệp vụ, có thể gọi database hoặc dịch vụ bên ngoài.
-- **Response** đi ngược lại qua các lớp để trả về client.
+- **Client** sends an HTTP request, such as opening a web page or calling a REST API.
+- **Reverse proxy/load balancer** can route requests to one of several Tomcat nodes, terminate TLS, and enforce network policies.
+- **Tomcat** receives the protocol traffic, maps the request to a web application, and dispatches to the Servlet.
+- **Java application** executes business logic and may call a database or external services.
+- **Response** travels back through the layers to return to the client.
 
-Tomcat có thể chạy độc lập mà không cần reverse proxy. Tuy nhiên, khi triển khai production, đặt một lớp proxy phía trước thường giúp quản lý chứng chỉ, giới hạn lưu lượng và phân phối tải tập trung hơn. Nếu proxy chuyển tiếp thông tin host, scheme hoặc địa chỉ client, Tomcat phải được cấu hình để chỉ tin các proxy nằm trong ranh giới mạng đã xác định.
+Tomcat can run standalone without a reverse proxy. However, in production deployments, placing a proxy layer in front typically makes it easier to manage certificates, rate limiting, and load distribution centrally. If the proxy forwards host, scheme, or client address information, Tomcat must be configured to trust only proxies within a defined network boundary.
 
-### 3.1. Tomcat và web server truyền thống
+### 3.1. Tomcat and traditional web servers
 
-Apache HTTP Server hoặc Nginx thường được dùng để phục vụ nội dung tĩnh, reverse proxy và xử lý kết nối ở lớp biên. Tomcat có thể phục vụ file tĩnh, nhưng điểm mạnh của nó là chạy mã Java theo mô hình Servlet.
+Apache HTTP Server or Nginx is commonly used to serve static content, act as a reverse proxy, and handle edge connections. Tomcat can serve static files, but its strength is running Java code according to the Servlet model.
 
-Hai loại máy chủ có thể kết hợp:
+The two types of servers can be combined:
 
-| Nhu cầu | Thành phần thường đảm nhiệm |
+| Need | Typically handled by |
 |---|---|
-| Chạy Servlet, Filter, JSP và WebSocket | Tomcat |
-| Kết thúc TLS tại lớp biên | Reverse proxy hoặc Tomcat |
-| Cân bằng tải giữa nhiều instance | Load balancer hoặc reverse proxy |
-| Xử lý nghiệp vụ Java | Ứng dụng chạy trong Tomcat |
-| Lưu dữ liệu bền vững | Database hoặc hệ thống lưu trữ bên ngoài |
+| Running Servlets, Filters, JSP, and WebSocket | Tomcat |
+| TLS termination at the edge | Reverse proxy or Tomcat |
+| Load balancing across multiple instances | Load balancer or reverse proxy |
+| Processing Java business logic | Application running inside Tomcat |
+| Persistent data storage | Database or external storage system |
 
-Đây là cách phân chia trách nhiệm thường gặp, không phải giới hạn bắt buộc. Một hệ thống nhỏ vẫn có thể để Tomcat nhận kết nối trực tiếp.
+This is a common division of responsibilities, not a strict restriction. A small system can still let Tomcat accept connections directly.
 
-## 4. Kiến trúc bên trong Tomcat
+## 4. Internal architecture of Tomcat
 
-Tomcat có hai phần kiến trúc thường được nhắc đến:
+Tomcat has two architectural parts that are frequently mentioned:
 
-- **Coyote** xử lý giao thức kết nối, đặc biệt là HTTP. Connector nhận kết nối và chuyển request đã phân tích vào container.
-- **Catalina** là servlet container. Nó quản lý cấu trúc ứng dụng, ánh xạ URL, vòng đời component và việc gọi Servlet.
+- **Coyote** handles connection protocols, especially HTTP. The Connector accepts connections and passes parsed requests into the container.
+- **Catalina** is the servlet container. It manages application structure, URL mapping, component lifecycles, and Servlet invocation.
 
-### 4.1. Cấu trúc Server, Service, Engine, Host, Context và Wrapper
+### 4.1. Structure of Server, Service, Engine, Host, Context, and Wrapper
 
-Các đối tượng container của Catalina được tổ chức theo cây:
+Catalina's container objects are organized in a tree:
 
 ~~~mermaid
 flowchart TD
@@ -107,23 +107,23 @@ flowchart TD
     CT1 --> W2[Wrapper: Servlet B]
 ~~~
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Server | Đối tượng gốc đại diện cho một Tomcat server trong tiến trình |
-| Service | Gom một hoặc nhiều Connector với một Engine |
-| Connector | Lắng nghe cổng, nhận kết nối và xử lý giao thức |
-| Engine | Nhận request từ Connector và chọn Host phù hợp |
-| Host | Đại diện cho một virtual host, thường gắn với một tên miền |
-| Context | Đại diện cho một web application, thường tương ứng với một context path |
-| Wrapper | Quản lý một Servlet cụ thể trong ứng dụng |
+| Server | Root object representing a Tomcat server within the process |
+| Service | Groups one or more Connectors with one Engine |
+| Connector | Listens on a port, accepts connections, and handles the protocol |
+| Engine | Receives requests from Connectors and selects the matching Host |
+| Host | Represents a virtual host, typically tied to a domain name |
+| Context | Represents a web application, typically corresponding to a context path |
+| Wrapper | Manages a specific Servlet inside an application |
 
-Ví dụ, một Tomcat có thể nhận request cho shop.example.com và api.example.com. Engine chọn Host theo thông tin host của request; Host chọn Context theo đường dẫn ứng dụng; Context tiếp tục ánh xạ URL đến Servlet phù hợp.
+For example, a single Tomcat instance can receive requests for shop.example.com and api.example.com. The Engine selects the Host based on the request's host information; the Host selects the Context based on the application path; the Context then maps the URL to the appropriate Servlet.
 
-### 4.2. Connector và luồng xử lý request
+### 4.2. Connector and request processing flow
 
-Connector là ranh giới giữa giao thức mạng và servlet container. Connector cấu hình cổng, giao thức, cơ chế xử lý I/O, timeout và giới hạn kết nối. Với HTTP/1.1, Tomcat thường dùng NIO Connector để xử lý socket theo mô hình non-blocking I/O.
+The Connector is the boundary between the network protocol and the servlet container. The Connector configures the port, protocol, I/O handling mechanism, timeouts, and connection limits. For HTTP/1.1, Tomcat typically uses the NIO Connector to handle sockets with non-blocking I/O.
 
-Ví dụ cấu hình Connector HTTP đơn giản trong file conf/server.xml:
+Example of a simple HTTP Connector configuration in the `conf/server.xml` file:
 
 ~~~xml
 <Connector
@@ -133,18 +133,18 @@ Ví dụ cấu hình Connector HTTP đơn giản trong file conf/server.xml:
     redirectPort="8443" />
 ~~~
 
-Đây là ví dụ minh họa, không phải cấu hình production dùng chung cho mọi hệ thống. Giá trị cổng, timeout, giới hạn request và cơ chế I/O cần được chọn theo môi trường, phiên bản Tomcat và đặc điểm tải.
+This is an illustrative example, not a universal production configuration for all systems. Port, timeout, request limit, and I/O mechanism values need to be chosen according to the environment, Tomcat version, and load characteristics.
 
-Một request thường đi qua các bước:
+A request typically goes through the following steps:
 
-1. Client mở kết nối TCP đến địa chỉ và cổng của Connector.
-2. Connector đọc dữ liệu giao thức, phân tích HTTP request line, header và phần body.
-3. Engine chọn Host, sau đó Host chọn Context dựa trên host name và context path.
-4. Context áp dụng cấu hình bảo mật, xác thực và URL mapping.
-5. Tomcat xây dựng Filter chain theo mapping; các Filter có thể kiểm tra quyền, ghi log, xử lý encoding hoặc bổ sung header.
-6. Wrapper chọn Servlet đích. Nếu Servlet chưa được khởi tạo, container thực hiện khởi tạo trước khi phục vụ request.
-7. Servlet xử lý request và ghi response.
-8. Response được hoàn tất, mã trạng thái và header được gửi về client; tài nguyên gắn với request được giải phóng.
+1. The client opens a TCP connection to the Connector's address and port.
+2. The Connector reads protocol data and parses the HTTP request line, headers, and body.
+3. The Engine selects the Host, and then the Host selects the Context based on the host name and context path.
+4. The Context applies security, authentication, and URL mapping configurations.
+5. Tomcat builds the Filter chain according to the mappings; Filters can check permissions, log, handle encoding, or add headers.
+6. The Wrapper selects the target Servlet. If the Servlet has not been initialized yet, the container initializes it before serving the request.
+7. The Servlet processes the request and writes the response.
+8. The response is committed, the status code and headers are sent back to the client, and resources attached to the request are released.
 
 ~~~mermaid
 sequenceDiagram
@@ -166,20 +166,20 @@ sequenceDiagram
     Connector-->>Client: HTTP response
 ~~~
 
-Filter có thể kết thúc request sớm, chẳng hạn trả về 401 khi người dùng chưa xác thực. Vì vậy, không phải request nào cũng đi đến Servlet cuối cùng.
+A Filter can terminate a request early, such as returning 401 when the user is not authenticated. Therefore, not every request reaches the final Servlet.
 
-## 5. Vòng đời Servlet và tính đồng thời
+## 5. Servlet lifecycle and concurrency
 
-Servlet có vòng đời do container quản lý:
+Servlets have a lifecycle managed by the container:
 
-1. **Loading và instantiation:** Tomcat nạp class và tạo instance Servlet khi cần hoặc theo cấu hình load-on-startup.
-2. **Initialization:** Tomcat gọi init() một lần cho instance để ứng dụng chuẩn bị tài nguyên.
-3. **Request processing:** Với mỗi request phù hợp, container gọi service(). Với HttpServlet, phương thức này phân phối đến doGet(), doPost(), doPut(), doDelete() và các phương thức HTTP tương ứng.
-4. **Destruction:** Khi ứng dụng dừng hoặc Servlet bị gỡ khỏi container, Tomcat gọi destroy() để ứng dụng giải phóng tài nguyên.
+1. **Loading and instantiation:** Tomcat loads the class and creates a Servlet instance when needed or according to the `load-on-startup` configuration.
+2. **Initialization:** Tomcat calls `init()` once for the instance so the application can prepare resources.
+3. **Request processing:** For each matching request, the container calls `service()`. For `HttpServlet`, this method dispatches to `doGet()`, `doPost()`, `doPut()`, `doDelete()`, and the corresponding HTTP methods.
+4. **Destruction:** When the application stops or the Servlet is removed from the container, Tomcat calls `destroy()` so the application can release resources.
 
-Điểm cần chú ý là một instance Servlet thường phục vụ nhiều request đồng thời trên nhiều thread. Vì vậy, không nên lưu dữ liệu riêng của từng request trong field có thể bị nhiều thread cùng sửa. Dữ liệu tạm thời nên đặt trong biến cục bộ của phương thức; dữ liệu dùng chung phải có thiết kế đồng bộ hoặc cơ chế thread-safe phù hợp.
+An important point is that a single Servlet instance typically serves multiple concurrent requests across multiple threads. Therefore, per-request data should not be stored in fields that can be modified simultaneously by multiple threads. Temporary data should be placed in method-local variables; shared data must have proper synchronization or thread-safe mechanisms.
 
-Ví dụ Servlet tối giản:
+Minimal Servlet example:
 
 ~~~java
 import jakarta.servlet.ServletException;
@@ -202,13 +202,13 @@ public class HelloServlet extends HttpServlet {
 }
 ~~~
 
-Ví dụ trên dùng namespace jakarta.servlet, phù hợp với các thế hệ Tomcat sử dụng Jakarta Servlet. Với ứng dụng thuộc thế hệ API cũ, import và thư viện tương ứng có thể là javax.servlet.
+The example above uses the `jakarta.servlet` namespace, suitable for Tomcat generations that use Jakarta Servlet. For applications targeting the older API generation, the corresponding imports and libraries may use `javax.servlet`.
 
-## 6. Triển khai ứng dụng web
+## 6. Deploying web applications
 
-### 6.1. WAR và cấu trúc web application
+### 6.1. WAR and web application structure
 
-Ứng dụng Java web thường được đóng gói thành file WAR (Web Application Archive). Một WAR có cấu trúc thường gặp:
+Java web applications are commonly packaged as a WAR (Web Application Archive) file. A WAR typically has the following structure:
 
 ~~~text
 shop.war
@@ -225,147 +225,147 @@ shop.war
         └── ...
 ~~~
 
-- WEB-INF/classes chứa class và resource của ứng dụng.
-- WEB-INF/lib chứa thư viện JAR riêng của ứng dụng.
-- WEB-INF/web.xml là deployment descriptor; ứng dụng cũng có thể dùng annotation để khai báo Servlet, Filter và Listener.
-- Nội dung bên trong WEB-INF không được truy cập trực tiếp như tài nguyên public qua URL.
+- `WEB-INF/classes` contains the application's classes and resources.
+- `WEB-INF/lib` contains the application's own JAR libraries.
+- `WEB-INF/web.xml` is the deployment descriptor; applications can also use annotations to declare Servlets, Filters, and Listeners.
+- Contents inside `WEB-INF` cannot be accessed directly as public resources via URL.
 
-Tomcat thường triển khai WAR trong thư mục ứng dụng, chẳng hạn webapps. Với cấu hình auto-deployment phù hợp, Tomcat có thể tự phát hiện WAR hoặc thư mục ứng dụng khi khởi động hay khi theo dõi thư mục triển khai. Cách triển khai thực tế cần được kiểm soát để tránh việc ghi đè hoặc tự triển khai ngoài ý muốn.
+Tomcat typically deploys WARs in the application directory, such as `webapps`. With appropriate auto-deployment configuration, Tomcat can automatically detect WAR files or application directories at startup or while watching the deployment directory. Actual deployment practices need to be controlled to avoid unintended overwrites or automatic deployments.
 
 ### 6.2. Context path
 
-Tên WAR thường quyết định context path mặc định. Ví dụ, shop.war thường được truy cập dưới /shop; ROOT.war được triển khai ở context root /. Context path là một phần của URL và cần khớp với cấu hình reverse proxy, URL callback, cookie path và cấu hình của ứng dụng.
+The WAR filename usually determines the default context path. For example, `shop.war` is typically accessed under `/shop`; `ROOT.war` is deployed at the root context `/`. The context path is part of the URL and must match the reverse proxy configuration, callback URLs, cookie paths, and application configuration.
 
-Thông tin cấu hình ứng dụng có thể được đặt trong deployment descriptor, file Context hoặc cấu hình server tùy nhu cầu. Không nên nhúng thông tin môi trường như mật khẩu database vào WAR nếu cùng một artifact được triển khai ở nhiều môi trường.
+Application configuration information can be placed in the deployment descriptor, a Context file, or server configuration depending on needs. Environment-specific information such as database passwords should not be embedded in the WAR if the same artifact is deployed across multiple environments.
 
-### 6.3. Cấu hình HOME và BASE
+### 6.3. HOME and BASE configuration
 
-Tomcat phân biệt:
+Tomcat distinguishes between:
 
-- CATALINA_HOME: thư mục cài đặt chứa binary và thư viện của Tomcat.
-- CATALINA_BASE: thư mục dữ liệu cấu hình và runtime của một instance cụ thể, thường có conf, logs, webapps, temp và work.
+- `CATALINA_HOME`: the installation directory containing Tomcat binaries and libraries.
+- `CATALINA_BASE`: the configuration and runtime data directory of a specific instance, typically containing `conf`, `logs`, `webapps`, `temp`, and `work`.
 
-Một bộ cài đặt có thể được dùng chung bởi nhiều instance nếu mỗi instance có CATALINA_BASE riêng. Cách tổ chức này giúp tách cấu hình, log và ứng dụng giữa các instance, nhưng vẫn cần quản lý cổng, tài nguyên JVM và quyền truy cập riêng.
+A single installation can be shared by multiple instances if each instance has its own `CATALINA_BASE`. This organization separates configurations, logs, and applications between instances, though ports, JVM resources, and access permissions still need to be managed individually.
 
-## 7. Classloader và ranh giới giữa các ứng dụng
+## 7. Classloaders and boundaries between applications
 
-Tomcat sử dụng classloader để nạp class của nền tảng, container và từng web application. Mỗi web application có classloader riêng, nhờ đó các ứng dụng có thể dùng những phiên bản thư viện khác nhau trong nhiều trường hợp mà không xung đột trực tiếp.
+Tomcat uses classloaders to load classes for the platform, the container, and each web application. Each web application has its own classloader, allowing applications to use different library versions in many cases without direct conflicts.
 
-Các vị trí thư viện thường gặp:
+Common library locations:
 
-| Vị trí | Phạm vi sử dụng |
+| Location | Scope of use |
 |---|---|
-| Thư viện nền tảng Java | Được JVM cung cấp |
-| CATALINA_HOME/lib hoặc thư viện chung tương ứng | Dùng chung trong Tomcat instance |
-| WEB-INF/classes | Class riêng của một web application |
-| WEB-INF/lib | JAR riêng của một web application |
+| Java platform libraries | Provided by the JVM |
+| `CATALINA_HOME/lib` or equivalent shared libraries | Shared across the Tomcat instance |
+| `WEB-INF/classes` | Classes specific to one web application |
+| `WEB-INF/lib` | JARs specific to one web application |
 
-Classloader của web application có quy tắc nạp class riêng; một số class thuộc Java platform và API của container phải được phân giải từ lớp cha để bảo đảm ứng dụng dùng đúng API mà container cung cấp. Vì vậy, không nên đóng gói bản sao Servlet API vào WEB-INF/lib.
+The web application classloader has specific class-loading rules; certain classes belonging to the Java platform and container APIs must be resolved from the parent classloader to ensure the application uses the exact API provided by the container. Therefore, you should not package a copy of the Servlet API inside `WEB-INF/lib`.
 
-Một lỗi khó hiểu có thể xuất hiện khi hai class có cùng tên đầy đủ nhưng được nạp bởi hai classloader khác nhau: JVM xem chúng là hai kiểu khác nhau. Điều này thường dẫn đến lỗi ClassCastException, LinkageError hoặc lỗi nạp class khi thư viện bị đặt đồng thời ở thư mục dùng chung và thư mục riêng của ứng dụng.
+A confusing error can occur when two classes have the same fully qualified name but are loaded by two different classloaders: the JVM treats them as two distinct types. This often leads to `ClassCastException`, `LinkageError`, or class-loading errors when a library is placed simultaneously in both the shared directory and the application's own library directory.
 
-Khi redeploy, classloader cũ cần được thu hồi. Thread do ứng dụng tự tạo, ThreadLocal, JDBC driver đăng ký toàn cục, timer hoặc static reference giữ class của ứng dụng có thể ngăn classloader được giải phóng và gây rò rỉ bộ nhớ qua nhiều lần redeploy. Ứng dụng cần dừng các tác vụ nền và giải phóng tài nguyên trong lifecycle phù hợp.
+During redeployment, the old classloader needs to be garbage-collected. Application-created threads, `ThreadLocal` variables, globally registered JDBC drivers, timers, or static references holding application classes can prevent the classloader from being released and cause memory leaks across repeated redeployments. Applications need to stop background tasks and release resources in the appropriate lifecycle hooks.
 
-## 8. HTTP session và trạng thái người dùng
+## 8. HTTP sessions and user state
 
-HTTP là giao thức không lưu trạng thái giữa các request. Khi ứng dụng cần nhớ người dùng đã đăng nhập hoặc giữ dữ liệu của một phiên làm việc, nó thường dùng HttpSession.
+HTTP is a stateless protocol between requests. When an application needs to remember a logged-in user or retain data for a working session, it typically uses `HttpSession`.
 
-Luồng cơ bản:
+Basic flow:
 
-1. Ứng dụng gọi request.getSession() để lấy hoặc tạo session.
-2. Tomcat cấp session ID và thường gửi về client qua cookie JSESSIONID.
-3. Trình duyệt gửi lại cookie trong các request tiếp theo.
-4. Tomcat dùng session ID để tìm dữ liệu session tương ứng.
-5. Session hết hạn theo timeout hoặc được ứng dụng chủ động vô hiệu hóa.
+1. The application calls `request.getSession()` to retrieve or create a session.
+2. Tomcat assigns a session ID and usually sends it to the client via the `JSESSIONID` cookie.
+3. The browser sends the cookie back on subsequent requests.
+4. Tomcat uses the session ID to look up the corresponding session data.
+5. The session expires according to its timeout or is explicitly invalidated by the application.
 
-Theo mặc định phổ biến, session được lưu trong bộ nhớ của Tomcat instance. Nếu hệ thống có nhiều node, cần thiết kế cách định tuyến và lưu session: sticky session có thể giữ một người dùng ở cùng node; cơ chế replication hoặc kho session bên ngoài có thể hỗ trợ chuyển node. Mỗi lựa chọn có chi phí vận hành và độ trễ khác nhau.
+By common default, sessions are stored in the memory of the Tomcat instance. If a system has multiple nodes, you need to design how routing and session storage work: sticky sessions can keep a user on the same node; replication mechanisms or an external session store can support switching nodes. Each option carries different operational overhead and latency.
 
-Các lưu ý bảo mật:
+Security considerations:
 
-- Bật thuộc tính Secure cho cookie khi ứng dụng chỉ được truy cập qua HTTPS.
-- Dùng HttpOnly để JavaScript phía client không đọc trực tiếp cookie session.
-- Chọn SameSite phù hợp với luồng đăng nhập và tích hợp bên ngoài.
-- Đổi session ID sau khi xác thực hoặc thay đổi mức quyền để giảm nguy cơ session fixation.
-- Không ghi session ID, token hoặc dữ liệu nhạy cảm vào log.
-- Đặt timeout phù hợp và vô hiệu hóa session khi người dùng đăng xuất.
+- Enable the `Secure` attribute on cookies when the application is accessed only over HTTPS.
+- Use `HttpOnly` so client-side JavaScript cannot read the session cookie directly.
+- Choose a `SameSite` policy suited to login flows and external integrations.
+- Rotate the session ID after authentication or privilege changes to reduce session fixation risk.
+- Do not write session IDs, tokens, or sensitive data into logs.
+- Set appropriate timeouts and invalidate the session when the user logs out.
 
-## 9. Kết nối tài nguyên bằng JNDI
+## 9. Connecting to resources via JNDI
 
-Ứng dụng thường cần kết nối database. Thay vì để từng ứng dụng tự tạo connection với thông tin kết nối được hard-code, Tomcat có thể cung cấp DataSource thông qua JNDI.
+Applications often need to connect to a database. Instead of having each application create connections with hard-coded connection details, Tomcat can provide a `DataSource` via JNDI.
 
-Ứng dụng tra cứu tài nguyên bằng tên logic, thường nằm dưới java:comp/env, ví dụ java:comp/env/jdbc/ShopDB. Cấu hình thực tế có thể khai báo Resource ở phạm vi Context hoặc khai báo tài nguyên dùng chung rồi liên kết vào Context bằng ResourceLink.
+The application looks up the resource by a logical name, usually under `java:comp/env`, for example `java:comp/env/jdbc/ShopDB`. The actual configuration can declare a `Resource` at the Context scope or declare a shared resource and link it into the Context using `ResourceLink`.
 
-Mô hình này tách cấu hình kết nối khỏi mã nghiệp vụ và cho phép container quản lý connection pool. Khi cấu hình pool, cần quan tâm giới hạn kết nối, thời gian chờ lấy connection, kiểm tra connection lỗi và khả năng đóng connection khi trả về pool. Số connection tối đa phải phù hợp với giới hạn của database và số instance ứng dụng.
+This model separates connection configuration from business code and allows the container to manage the connection pool. When configuring the pool, pay attention to connection limits, wait time to acquire a connection, validation of broken connections, and proper connection closing when returning to the pool. The maximum number of connections must align with the database's limits and the number of application instances.
 
-Thông tin đăng nhập database phải được quản lý như secret của môi trường triển khai. Hạn chế quyền database theo nhu cầu ứng dụng và tránh đưa mật khẩu vào repository hoặc artifact phát hành.
+Database credentials must be managed as deployment environment secrets. Restrict database privileges to what the application needs and avoid putting passwords into repositories or release artifacts.
 
-## 10. TLS, logging và giám sát
+## 10. TLS, logging, and monitoring
 
 ### 10.1. TLS/HTTPS
 
-Tomcat có thể kết thúc TLS trực tiếp bằng HTTPS Connector và cấu hình chứng chỉ/keystore phù hợp. Trong kiến trúc có reverse proxy, TLS thường được kết thúc tại proxy; kết nối từ proxy đến Tomcat có thể dùng mạng nội bộ riêng hoặc TLS tiếp tùy yêu cầu bảo mật.
+Tomcat can terminate TLS directly using an HTTPS Connector with an appropriate certificate/keystore configuration. In architectures with a reverse proxy, TLS is typically terminated at the proxy; the connection from the proxy to Tomcat can use a private internal network or continue using TLS depending on security requirements.
 
-Khi chạy sau proxy, ứng dụng có thể cần biết scheme gốc là HTTPS, host công khai và địa chỉ client. Tomcat có thể được cấu hình để xử lý forwarded header hoặc dùng cơ chế như Remote IP Valve. Chỉ tin các header này từ proxy đáng tin cậy; nếu nhận chúng trực tiếp từ client bất kỳ, thông tin host và địa chỉ IP có thể bị giả mạo.
+When running behind a proxy, the application may need to know that the original scheme is HTTPS, the public host, and the client's address. Tomcat can be configured to process forwarded headers or use a mechanism such as `RemoteIpValve`. Trust these headers only from trusted proxies; accepting them directly from arbitrary clients allows host and IP address spoofing.
 
 ### 10.2. Logging
 
-Tomcat tích hợp cơ chế logging dựa trên JULI. Các log phổ biến nằm trong thư mục logs, tùy cấu hình có thể gồm log của Catalina, Host và access log. Access log ghi lại thông tin request như thời điểm, phương thức, URI, trạng thái HTTP và thời lượng.
+Tomcat integrates a logging mechanism based on JULI. Common logs reside in the `logs` directory and, depending on configuration, may include Catalina logs, Host logs, and access logs. Access logs record request details such as timestamp, method, URI, HTTP status, and duration.
 
-Khi vận hành:
+When operating:
 
-- Chọn mức log phù hợp; tránh bật debug kéo dài trên production nếu chưa đánh giá tác động.
-- Cấu hình xoay vòng và thời hạn lưu log để tránh đầy đĩa.
-- Đồng bộ thời gian giữa các node để đối chiếu sự kiện.
-- Không ghi password, access token, cookie hoặc dữ liệu cá nhân không cần thiết.
-- Dùng request ID hoặc trace ID để nối log giữa proxy, Tomcat và các dịch vụ phía sau.
+- Choose an appropriate log level; avoid leaving debug enabled for extended periods in production without assessing impact.
+- Configure log rotation and retention periods to prevent disk exhaustion.
+- Synchronize clocks across nodes to correlate events.
+- Do not log passwords, access tokens, cookies, or unnecessary personal data.
+- Use a request ID or trace ID to correlate logs across the proxy, Tomcat, and downstream services.
 
-### 10.3. Giám sát
+### 10.3. Monitoring
 
-JMX có thể cung cấp thông tin về Connector, thread pool, session và các thành phần runtime. Ngoài ra, hệ thống nên theo dõi JVM và ứng dụng:
+JMX can expose information about Connectors, thread pools, sessions, and runtime components. In addition, the system should monitor the JVM and application:
 
-| Nhóm chỉ số | Dấu hiệu cần quan sát |
+| Metric group | Signals to observe |
 |---|---|
-| Connector và thread pool | Số thread đang bận, số kết nối, hàng đợi và thời gian chờ |
-| HTTP | Lưu lượng, độ trễ, tỷ lệ 4xx/5xx và kích thước response |
-| JVM | Heap, non-heap, garbage collection, thread và class loading |
-| Session | Số session đang hoạt động, thời gian sống và tốc độ tạo mới |
-| Database pool | Connection đang dùng, connection chờ, timeout và lỗi kết nối |
-| Máy chủ | CPU, bộ nhớ, file descriptor, network và dung lượng đĩa |
+| Connector and thread pool | Busy thread count, connection count, queue depth, and wait time |
+| HTTP | Traffic volume, latency, 4xx/5xx rates, and response size |
+| JVM | Heap, non-heap, garbage collection, threads, and class loading |
+| Session | Active session count, lifetime, and creation rate |
+| Database pool | Active connections, waiting connections, timeouts, and connection errors |
+| Host | CPU, memory, file descriptors, network, and disk space |
 
-Không nên chỉ nhìn CPU hoặc heap để kết luận Tomcat khỏe. Ví dụ, CPU có thể thấp nhưng request vẫn chậm do thread bị chặn khi chờ database hoặc do connection pool đã cạn.
+Do not look only at CPU or heap to conclude that Tomcat is healthy. For example, CPU may be low while requests are still slow because threads are blocked waiting for the database or because the connection pool is exhausted.
 
-## 11. Hiệu năng và các giới hạn tài nguyên
+## 11. Performance and resource limits
 
-Hiệu năng của Tomcat phụ thuộc đồng thời vào Connector, thread pool, ứng dụng, JVM, database và các dịch vụ bên ngoài. Tăng maxThreads không tự động làm hệ thống nhanh hơn: nếu database chỉ chịu được một số lượng kết nối nhất định, tăng thread có thể làm nhiều request cùng chờ database và khiến độ trễ tăng.
+Tomcat's performance depends simultaneously on the Connector, thread pool, application, JVM, database, and external services. Increasing `maxThreads` does not automatically make the system faster: if the database can handle only a fixed number of connections, adding threads may cause more requests to wait on the database concurrently and increase latency.
 
-Các tham số cần hiểu trước khi tinh chỉnh:
+Parameters to understand before tuning:
 
-- maxThreads: giới hạn số thread xử lý request đồng thời của Connector hoặc Executor liên quan.
-- maxConnections: giới hạn số kết nối mà Connector có thể quản lý tại một thời điểm.
-- acceptCount: độ dài hàng đợi kết nối chờ khi giới hạn xử lý đã đạt.
-- connectionTimeout và keepAliveTimeout: thời gian chờ ở các giai đoạn của kết nối.
-- Giới hạn kích thước request/header và số lượng tham số: giúp kiểm soát tài nguyên khi nhận dữ liệu từ client.
+- `maxThreads`: limits the number of concurrent request-processing threads for the Connector or associated Executor.
+- `maxConnections`: limits the number of connections the Connector can manage at one time.
+- `acceptCount`: length of the queue for incoming connections waiting when processing limits are reached.
+- `connectionTimeout` and `keepAliveTimeout`: wait timeouts at various stages of a connection.
+- Request/header size limits and parameter count limits: help control resource usage when receiving data from clients.
 
-Không có bộ giá trị tối ưu chung cho mọi ứng dụng. Nên đo tải thực tế, xác định nút thắt, thay đổi từng nhóm tham số và so sánh latency, throughput, error rate cùng mức sử dụng tài nguyên. Cũng cần kiểm tra giới hạn connection pool ở database và timeout ở proxy để tránh các lớp cấu hình mâu thuẫn.
+There is no single optimal set of values for every application. You should measure real load, identify bottlenecks, change one group of parameters at a time, and compare latency, throughput, error rate, and resource utilization. You also need to check database connection pool limits and proxy timeouts to avoid conflicting configurations across layers.
 
-## 12. Xử lý sự cố thường gặp
+## 12. Common troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể có | Hướng kiểm tra |
+| Symptom | Possible causes | Investigation direction |
 |---|---|---|
-| Tomcat không khởi động | Cổng đã được tiến trình khác sử dụng, XML cấu hình sai, thiếu quyền hoặc lỗi JVM | Xem log khởi động, kiểm tra cổng và file cấu hình được nêu trong log |
-| 404 Not Found | Sai context path, ứng dụng chưa deploy, URL mapping không khớp | Kiểm tra tên WAR, trạng thái deploy, context path và mapping của Servlet |
-| 500 Internal Server Error | Exception trong ứng dụng, lỗi cấu hình hoặc dependency | Đối chiếu access log với application log và stack trace cùng thời điểm |
-| ClassNotFoundException hoặc NoClassDefFoundError | Thiếu JAR, sai phiên bản thư viện hoặc nhầm javax/jakarta | Kiểm tra dependency trong WAR, classloader và phiên bản API |
-| ClassCastException dù tên class giống nhau | Class được nạp bởi classloader khác nhau | Kiểm tra JAR trùng lặp giữa thư viện chung và WEB-INF/lib |
-| 503 hoặc request timeout | Thread pool, hàng đợi, database pool hoặc dịch vụ phía sau bị quá tải | Kiểm tra thread bận, request đang chờ, pool database và timeout từng lớp |
-| Heap tăng liên tục hoặc OutOfMemoryError | Rò rỉ object, session quá lớn, cache không giới hạn hoặc tải vượt khả năng | Phân tích heap dump, GC log và số lượng session/object |
-| Redeploy nhiều lần làm bộ nhớ tăng | Thread nền hoặc static reference giữ classloader cũ | Kiểm tra lifecycle, ThreadLocal, timer, driver và tài nguyên chưa đóng |
+| Tomcat fails to start | Port already in use by another process, malformed XML configuration, missing permissions, or JVM error | Inspect startup logs, check the port and configuration file mentioned in the logs |
+| 404 Not Found | Wrong context path, application not deployed, URL mapping mismatch | Check WAR filename, deployment status, context path, and Servlet mapping |
+| 500 Internal Server Error | Exception in the application, configuration error, or dependency issue | Correlate access log with application log and stack trace at the same timestamp |
+| `ClassNotFoundException` or `NoClassDefFoundError` | Missing JAR, wrong library version, or `javax`/`jakarta` mismatch | Check dependencies in the WAR, classloaders, and API version |
+| `ClassCastException` despite identical class names | Class loaded by different classloaders | Check for duplicate JARs between shared libraries and `WEB-INF/lib` |
+| 503 or request timeout | Thread pool, queue, database pool, or downstream service overloaded | Check busy threads, queued requests, database pool, and timeouts at each layer |
+| Continuously growing heap or `OutOfMemoryError` | Object leak, oversized sessions, unbounded cache, or load exceeding capacity | Analyze heap dump, GC logs, and session/object counts |
+| Memory grows across multiple redeployments | Background threads or static references holding onto the old classloader | Check lifecycle hooks, `ThreadLocal`, timers, drivers, and unclosed resources |
 
-Quy trình điều tra nên bắt đầu bằng thời điểm xảy ra lỗi và request cụ thể. Đối chiếu access log, application log, metric của Tomcat và JVM; sau đó kiểm tra dependency hoặc thread dump/heap dump khi có bằng chứng phù hợp. Tránh thay nhiều tham số cùng lúc vì sẽ khó xác định thay đổi nào tác động đến kết quả.
+Investigation should start with the timestamp of the error and the specific request. Correlate access logs, application logs, and Tomcat and JVM metrics; then inspect dependencies or thread/heap dumps when supported by evidence. Avoid changing multiple parameters at once because it makes it hard to tell which change affected the outcome.
 
-## 13. Ví dụ tổng hợp: một request đến ứng dụng Shop
+## 13. Combined example: a request to the Shop application
 
-Giả sử ứng dụng được đóng gói thành shop.war và triển khai trên Tomcat. Client gọi:
+Suppose the application is packaged as `shop.war` and deployed on Tomcat. A client calls:
 
 ~~~http
 GET /shop/hello HTTP/1.1
@@ -373,24 +373,24 @@ Host: shop.example.com
 Accept: text/plain
 ~~~
 
-Tomcat nhận request tại Connector. Engine chọn Host shop.example.com; Host chọn Context /shop; Context tìm Servlet được ánh xạ với /hello. Filter chain có thể kiểm tra xác thực hoặc ghi trace ID. Sau đó Servlet xử lý request, gọi service nghiệp vụ nếu cần, tạo response và trả về Connector. Connector mã hóa response theo giao thức HTTP và gửi lại client.
+Tomcat receives the request at the Connector. The Engine selects the Host `shop.example.com`; the Host selects the Context `/shop`; the Context finds the Servlet mapped to `/hello`. The Filter chain may check authentication or record a trace ID. Then the Servlet processes the request, invokes business services if needed, builds the response, and returns it to the Connector. The Connector encodes the response according to the HTTP protocol and sends it back to the client.
 
-Nếu Servlet cần truy cập database, nó có thể tra cứu DataSource qua JNDI. Nếu cần giữ trạng thái đăng nhập, ứng dụng dùng HttpSession; Tomcat gửi session ID qua cookie để nhận diện phiên ở request tiếp theo. Trong suốt quá trình này, Tomcat quản lý vòng đời Servlet và các tài nguyên container; ứng dụng chịu trách nhiệm xử lý nghiệp vụ và giải phóng tài nguyên do chính nó tạo ra.
+If the Servlet needs to access a database, it can look up a `DataSource` via JNDI. If it needs to maintain login state, the application uses `HttpSession`; Tomcat sends the session ID via a cookie to identify the session on the next request. Throughout this process, Tomcat manages the Servlet lifecycle and container resources; the application is responsible for executing business logic and releasing resources it creates itself.
 
-## 14. Checklist khi đưa Tomcat vào vận hành
+## 14. Operational readiness checklist for Tomcat
 
-- Chọn phiên bản Tomcat tương thích với phiên bản Java và Servlet/Jakarta Servlet mà ứng dụng sử dụng.
-- Đóng gói và triển khai đúng WAR, kiểm tra context path và dependency.
-- Tách cấu hình theo môi trường; quản lý secret bên ngoài artifact.
-- Chạy Tomcat bằng tài khoản hệ điều hành có quyền tối thiểu cần thiết.
-- Chỉ mở các cổng cần thiết; giới hạn truy cập vào Manager, Host Manager và cổng quản trị.
-- Cấu hình TLS ở đúng lớp, bảo vệ forwarded header và cookie session.
-- Thiết lập log rotation, giám sát JVM, Connector, session và connection pool.
-- Kiểm thử tải và lỗi phụ thuộc trước khi chọn giới hạn thread, connection và timeout.
-- Có quy trình backup cấu hình, triển khai phiên bản mới, rollback và kiểm tra sức khỏe sau triển khai.
+- Choose a Tomcat version compatible with the Java and Servlet/Jakarta Servlet versions used by the application.
+- Package and deploy the WAR properly, verifying context path and dependencies.
+- Separate configuration by environment; manage secrets outside the artifact.
+- Run Tomcat under an OS account with the minimum required privileges.
+- Open only the necessary ports; restrict access to Manager, Host Manager, and administrative ports.
+- Configure TLS at the right layer, and protect forwarded headers and session cookies.
+- Set up log rotation, and monitor the JVM, Connectors, sessions, and connection pools.
+- Run load tests and dependency-failure tests before finalizing thread, connection, and timeout limits.
+- Have procedures for configuration backup, new version deployment, rollback, and post-deployment health checks.
 
-## 15. Kết luận
+## 15. Conclusion
 
-Apache Tomcat cung cấp runtime để chạy ứng dụng Java web theo mô hình Servlet. Connector tiếp nhận giao thức HTTP, Catalina định tuyến request qua Engine, Host, Context và Wrapper, rồi quản lý vòng đời Servlet và các dịch vụ web như session, resource và JNDI. Hiểu ranh giới giữa Tomcat, JVM, ứng dụng và các lớp hạ tầng xung quanh là nền tảng để triển khai, cấu hình, giám sát và xử lý sự cố một hệ thống Java web ổn định.
+Apache Tomcat provides a runtime for running Java web applications under the Servlet model. The Connector handles the HTTP protocol, Catalina routes requests through Engine, Host, Context, and Wrapper, and manages the Servlet lifecycle and web services such as sessions, resources, and JNDI. Understanding the boundaries between Tomcat, the JVM, the application, and the surrounding infrastructure layers is the foundation for deploying, configuring, monitoring, and troubleshooting a stable Java web system.
 
-Khi vận hành thực tế, cần xem Tomcat như một thành phần trong toàn bộ đường đi của request. Độ trễ hoặc lỗi có thể bắt nguồn từ proxy, Connector, thread pool, mã ứng dụng, database hoặc JVM; vì vậy cần kết hợp log và metric ở các lớp để tìm đúng nút thắt.
+In real-world operations, treat Tomcat as one component along the entire request path. Latency or errors may originate from the proxy, Connector, thread pool, application code, database, or JVM; therefore, combine logs and metrics across layers to locate the true bottleneck.

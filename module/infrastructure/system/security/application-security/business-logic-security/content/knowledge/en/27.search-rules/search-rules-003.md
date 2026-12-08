@@ -1,100 +1,100 @@
-# Search wildcard limits: giới hạn wildcard để bảo vệ tìm kiếm nghiệp vụ
+# Search wildcard limits: bounding wildcards to protect business search
 
-## 1. Mục tiêu bài học
+## 1. Lesson objectives
 
-Trong chương **Search Rules** của module **Bảo mật logic nghiệp vụ** (mã dịch vụ: SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY), **search wildcard limits** là các quy tắc giới hạn cách caller sử dụng ký tự đại diện và các chế độ tìm kiếm có khả năng mở rộng tập kết quả.
+In the **Search Rules** chapter of the **Business Logic Security** module (service code: `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`), **search wildcard limits** are rules governing how callers may use wildcard characters and search modes capable of expanding the result set.
 
-Wildcard có thể phục vụ nhu cầu hợp lệ như tìm theo đầu mã hồ sơ. Nhưng một truy vấn quá rộng hoặc quá đắt có thể hỗ trợ thu thập hàng loạt dữ liệu, dò đối tượng, làm cạn tài nguyên tìm kiếm hoặc khiến các chức năng nghiệp vụ khác không được phục vụ.
+Wildcards can serve legitimate needs such as searching by a record-code prefix. However, an overly broad or expensive query can enable bulk data harvesting, object enumeration, search resource exhaustion, or denial of service to other business functions.
 
-Mục tiêu không phải chặn mọi ký tự đặc biệt. Cần xác định cú pháp API, biểu diễn literal, mode được phép, scope, chi phí và cách trả kết quả.
+The goal is not to block every special character. You must define the API syntax, literal representation, permitted modes, scope, cost, and how results are returned.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt wildcard, literal, prefix, substring và biểu thức tìm kiếm.
-- Hiểu vì sao bind parameter chưa loại bỏ wildcard semantics.
-- Thiết kế mode tìm kiếm và giới hạn theo field/quyền thay vì cho chạy pattern thô.
-- Giữ tenant, object scope, count và pagination đúng khi truy vấn rộng.
-- Áp giới hạn chi phí thực thi ngoài page size hoặc rate limit đơn giản.
-- Kiểm thử cả lộ dữ liệu và hành vi truy vấn tốn tài nguyên.
+- Distinguish wildcards, literals, prefixes, substrings, and search expressions.
+- Understand why parameter binding alone does not eliminate wildcard semantics.
+- Design search modes and per-field/per-permission limits instead of executing raw patterns.
+- Preserve tenant, object scope, counts, and pagination under broad queries.
+- Enforce execution cost limits beyond simple page size or rate limits.
+- Test both data exposure and resource-intensive query behavior.
 
-## 2. Wildcard không có cùng nghĩa trong mọi lớp
+## 2. Wildcards do not mean the same thing across layers
 
-| Ngữ cảnh | Ví dụ có thể gặp | Điều phải xác định |
+| Context | Potential examples | What must be defined |
 |---|---|---|
-| Pattern kiểu SQL LIKE | % và _ | Ký tự nào là wildcard, escape được cấu hình ra sao |
-| Cú pháp glob hoặc search API | * hoặc ? | API thật sự hỗ trợ dạng nào và ở vị trí nào |
-| Mode PREFIX | term là phần đầu cần tìm | Caller gửi literal hay tự thêm wildcard |
-| Mode CONTAINS | Tìm chuỗi xuất hiện bên trong | Field, quyền và ngân sách thực thi được cấp |
-| Regex | Một ngôn ngữ pattern riêng | Không được xem như wildcard đơn giản |
-| Full-text query | Token/operator theo engine | Cần hợp đồng riêng; không chuyển nguyên input giữa các ngôn ngữ |
+| SQL LIKE patterns | `%` and `_` | Which characters are wildcards, and how escaping is configured |
+| Glob or search API syntax | `*` or `?` | Which forms and positions the API actually supports |
+| `PREFIX` mode | Term is the leading portion to match | Whether the caller sends a literal or appends wildcards |
+| `CONTAINS` mode | Match a string appearing anywhere inside | Which fields, permissions, and execution budgets are granted |
+| Regex | A separate pattern language | Must not be treated as a simple wildcard |
+| Full-text queries | Engine-specific tokens/operators | Needs a dedicated contract; never forward raw input across languages |
 
-Không phải mọi dấu * trong JSON hoặc mọi dấu % trong dữ liệu đều là wildcard. Ý nghĩa đến từ parser và query được backend tạo.
+Not every `*` in JSON or `%` in data is a wildcard. Meaning arises from the parser and the query constructed by the backend.
 
-Một mã sản phẩm thực sự có dấu _ hoặc % cần có cách tìm literal phù hợp, thay vì bị cấm chỉ vì trùng ký hiệu của một engine.
+A product code genuinely containing `_` or `%` needs a proper way to be searched literally, rather than being banned merely because it collides with an engine symbol.
 
-### 2.1. Ba cách tìm khác nhau
+### 2.1. Three distinct matching modes
 
 ~~~text
 EXACT:
-  tìm đúng giá trị theo hợp đồng chuẩn hóa/so sánh.
+  matches the exact value per the normalization/comparison contract.
 
 PREFIX:
-  tìm các giá trị bắt đầu bằng literal đã cung cấp.
+  matches values starting with the supplied literal.
 
 CONTAINS:
-  tìm literal xuất hiện ở bất kỳ vị trí nào.
+  matches the literal appearing at any position.
 ~~~
 
-PREFIX và CONTAINS không nên bị gộp thành “tự thêm dấu đại diện quanh input”. Chúng có tập kết quả và đặc tính chi phí khác nhau.
+`PREFIX` and `CONTAINS` should not be collapsed into "just wrap the input in wildcard symbols." They have different result sets and different cost profiles.
 
-### 2.2. Wildcard thô có thể mở nhiều hơn caller dự kiến
+### 2.2. Raw wildcards can match far more than the caller intends
 
-Nếu input được đưa trực tiếp vào một pattern:
+If input is placed directly into a pattern:
 
 ~~~text
-prefix dài, cụ thể
-    → có thể là tập nhỏ.
+long, specific prefix
+    → likely a small set.
 
-pattern gần như chỉ có wildcard
-    → có thể khớp phần lớn tập dữ liệu trong scope.
+pattern consisting mostly of wildcards
+    → can match most of the dataset within scope.
 ~~~
 
-Leading wildcard hoặc wildcard ở giữa có thể làm engine phải thực hiện nhiều công việc hơn một tìm prefix được hỗ trợ tốt. Chi phí cụ thể phụ thuộc engine, index, dữ liệu và kế hoạch truy vấn; không có một quy tắc hiệu năng tuyệt đối cho mọi backend.
+Leading or middle wildcards can force an engine to perform much more work than a well-supported prefix search. Exact cost depends on the engine, indexes, data, and query plan; there is no single universal performance rule for every backend.
 
-## 3. Mối đe dọa đối với logic nghiệp vụ
+## 3. Threats to business logic
 
-| Hành vi | Rủi ro |
+| Behavior | Risk |
 |---|---|
-| Gửi pattern khớp gần như mọi bản ghi | Thu thập dữ liệu rộng hơn ý định chức năng tìm nhanh |
-| Dò nhiều prefix ngắn | Quét dần danh mục khách hàng/hồ sơ |
-| Dùng count/facet với wildcard | Suy ra tồn tại, phân loại hoặc số liệu ngoài quyền |
-| Pattern đắt lặp song song | Chiếm worker, connection hoặc tài nguyên search dùng chung |
-| Dùng cursor liên tục để vượt giới hạn trang | Biến tìm kiếm tương tác thành export không được cấp |
-| Chuyển từ tìm field cụ thể sang mọi field | Lộ hoặc truy cập trường nhạy cảm ngoài hợp đồng |
-| Làm mất scope khi pattern rỗng | Truy vấn toàn tenant hoặc toàn nền tảng ngoài ý định |
-| Gọi lại query sau timeout bằng nhiều biến thể | Công việc cũ còn chạy trong khi công việc mới tiếp tục tăng |
+| Sending patterns matching nearly every record | Harvesting data far more broadly than intended by quick lookup |
+| Probing many short prefixes | Incrementally enumerating customer/record directories |
+| Combining wildcards with counts/facets | Inferring existence, distributions, or unauthorized counts |
+| Repeating expensive patterns concurrently | Saturating shared workers, connections, or search resources |
+| Stepping through cursors indefinitely to bypass page caps | Turning interactive search into an ungranted export |
+| Switching from field-specific search to all fields | Exposing or probing sensitive fields outside the contract |
+| Dropping scope when the pattern is empty | Querying across an entire tenant or platform unintentionally |
+| Retrying variants after timeouts | Old work continues running while new work piles up |
 
-Một wildcard không tự phá điều kiện tenant trong một query được viết đúng. Ví dụ tenant=A AND field LIKE pattern vẫn phải giữ biên A.
+A wildcard does not by itself break a tenant condition in a properly structured query. For example, `tenant=A AND field LIKE pattern` still preserves boundary A.
 
-Rủi ro xuất hiện khi ứng dụng thiếu scope, làm rơi điều kiện, cho truy xuất quá rộng trong một scope lớn hoặc không bảo vệ tài nguyên trước truy vấn được phép nhưng quá tốn kém.
+Risk arises when the application lacks scope, drops conditions, allows overly broad extraction within a large scope, or fails to protect resources against permitted yet overly expensive queries.
 
-### 3.1. Authorization vẫn phải áp dụng cho mọi lần tìm
+### 3.1. Authorization must still apply to every search
 
-Actor được READ một số hồ sơ không mặc định được tìm trên mọi hồ sơ rồi lọc sau.
+An actor permitted to `READ` certain records is not implicitly allowed to search across all records and filter afterward.
 
-Search cần cùng tenant, object/field scope và chính sách tiết lộ như các đường đọc khác. Điều đó áp dụng cả list, count, autocomplete, facet, snippet và export.
+Search requires the same tenant, object/field scope, and disclosure policy as other read paths. That applies to lists, counts, autocomplete, facets, snippets, and exports alike.
 
-Một giới hạn wildcard tốt không bù được query thiếu quyền theo đối tượng.
+Good wildcard limits cannot compensate for a query missing object-level authorization.
 
-### 3.2. Query nhỏ không chắc có chi phí nhỏ
+### 3.2. Small queries are not guaranteed to have small costs
 
-Một pattern ngắn có thể mở rộng rất lớn. Ngược lại, một chuỗi dài có thể vẫn mang wildcard ở vị trí làm truy vấn đắt.
+A short pattern can expand vastly. Conversely, a long string can still carry wildcards in positions that make the query expensive.
 
-Giới hạn số ký tự input cần kết hợp với loại query, field, độ chọn lọc và ngân sách thực thi. Không chỉ đặt maxlength trên ô nhập rồi coi công việc đã xong.
+Input length caps must be paired with query type, field, selectivity, and execution budgets. Do not just put `maxlength` on an input box and consider the job done.
 
-## 4. Chọn hợp đồng tìm kiếm tường minh
+## 4. Choose an explicit search contract
 
-Một thiết kế dễ kiểm soát có thể dùng:
+A controllable design might use:
 
 ~~~json
 {
@@ -105,136 +105,136 @@ Một thiết kế dễ kiểm soát có thể dùng:
 }
 ~~~
 
-Trong mode này, term là literal prefix. Server tạo query phù hợp; client không cần gửi % hoặc * để yêu cầu prefix.
+In this mode, `term` is a literal prefix. The server constructs the appropriate query; the client does not need to send `%` or `*` to request prefix matching.
 
-### 4.1. Các trường có thẩm quyền khác nhau
+### 4.1. Fields carry different authority
 
-| Input/điều kiện | Vai trò |
+| Input/condition | Role |
 |---|---|
-| field | Lựa chọn trong tập field server cho phép |
-| mode | Lựa chọn trong tập mode được phép cho actor/field |
-| term | Dữ liệu literal hoặc pattern có ngữ pháp được công bố |
-| pageSize | Kích thước mong muốn trong giới hạn server |
-| tenant/scope thực tế | Đến từ ngữ cảnh quyền đã kiểm chứng |
-| deadline/cost/concurrency budget | Do server xác lập |
-| sort/facet/total options | Chỉ được dùng nếu có hợp đồng và quyền phù hợp |
+| `field` | Choice from server-permitted fields |
+| `mode` | Choice from modes permitted for the actor/field |
+| `term` | Literal data or pattern with a published grammar |
+| `pageSize` | Desired size within server limits |
+| Effective tenant/scope | Sourced from verified authorization context |
+| Deadline/cost/concurrency budget | Established by the server |
+| Sort/facet/total options | Allowed only with an explicit contract and permission |
 
-Không nhận một allowedFields hoặc unrestricted=true từ client làm thẩm quyền mở query.
+Never accept `allowedFields` or `unrestricted=true` from the client as authority to broaden queries.
 
-### 4.2. Search trống và “liệt kê tất cả” là hai hành động khác nhau
+### 4.2. Blank search and "list all" are two distinct actions
 
-Term thiếu, rỗng hoặc chỉ khoảng trắng không được tự đổi thành pattern khớp tất cả.
+A missing, empty, or whitespace-only term must not automatically become a match-all pattern.
 
-Nếu sản phẩm cần một màn hình browse hoặc danh sách mặc định, hãy định nghĩa endpoint/action, scope và giới hạn riêng. Một danh sách gợi ý công khai được chọn trước cũng không đồng nghĩa chạy wildcard trên dữ liệu riêng tư.
+If the product needs a browse screen or default list, define a dedicated endpoint/action, scope, and limits. Offering a curated list of public suggestions also does not justify running wildcards over private data.
 
-Không dùng fallback “query không hiểu thì tìm mọi thứ” để giúp UI có kết quả.
+Never use a "when the query isn't understood, search everything" fallback just to keep the UI populated.
 
-## 5. Giới hạn theo field, mode và quyền
+## 5. Limits by field, mode, and permission
 
-Một policy minh họa có thể là:
+An illustrative policy:
 
-| Field | Mode được hỗ trợ | Điều kiện mẫu |
+| Field | Supported modes | Sample conditions |
 |---|---|---|
-| REQUEST_CODE | EXACT, PREFIX | Prefix có ít nhất 6 code point literal hợp lệ; đúng scope hồ sơ |
-| PRODUCT_CODE | EXACT, PREFIX | Prefix tối thiểu 3 code point; tập sản phẩm được phép |
-| CUSTOMER_NAME | EXACT, PREFIX có kiểm soát | Quyền tìm khách hàng; scope hẹp; prefix tối thiểu theo chính sách tên/ngôn ngữ |
-| DESCRIPTION | Không mở wildcard thô trong API thông thường | Nếu cần, dùng chức năng tìm nội dung có hợp đồng/ngân sách riêng |
-| SENSITIVE_ACCOUNT_REFERENCE | EXACT theo quyền riêng | Không mở prefix/contains mặc định |
-| INTERNAL_AUDIT_CONTENT | Không tìm qua API công khai này | Chức năng điều tra có quyền và scope riêng nếu được cấp |
+| `REQUEST_CODE` | `EXACT`, `PREFIX` | Prefix has at least 6 valid literal code points; proper record scope |
+| `PRODUCT_CODE` | `EXACT`, `PREFIX` | Minimum 3-code-point prefix; permitted product set |
+| `CUSTOMER_NAME` | `EXACT`, controlled `PREFIX` | Customer search permission; narrow scope; minimum prefix per name/language policy |
+| `DESCRIPTION` | No raw wildcards in general API | If needed, use content search with dedicated contract/budget |
+| `SENSITIVE_ACCOUNT_REFERENCE` | `EXACT` with dedicated permission | No `PREFIX`/`CONTAINS` by default |
+| `INTERNAL_AUDIT_CONTENT` | Not searchable via this public API | Investigation capability with dedicated permission and scope if granted |
 
-Các con số là ví dụ, không phải ngưỡng an toàn chung. Mã ngắn hợp lệ có thể vẫn được tìm bằng EXACT.
+The numbers are examples, not universal safety thresholds. Valid short codes can still be searched using `EXACT`.
 
-### 5.1. Minimum length phải đo literal thật
+### 5.1. Minimum length must measure the true literal
 
-Nếu một cú pháp wildcard cho phép hậu tố *, không tính * vào số ký tự cụ thể.
+If a wildcard syntax permits a trailing `*`, do not count `*` toward the specific character count.
 
-Nếu dùng escaping cho backend, không tính chuỗi đã escape vì nó dài hơn dữ liệu literal.
+When escaping for a backend, do not measure the escaped string since it is longer than the literal data.
 
-Ví dụ một literal có một ký tự % có thể thành hai ký tự trong pattern sau escape. Điều đó không biến nó thành một prefix hai ký tự thực.
+For example, a literal containing one `%` character may become two characters in the escaped pattern. That does not turn it into a real two-character prefix.
 
-Quy ước đếm cần rõ: byte, code unit, code point hay một đơn vị khác. Không dùng String.length rồi mô tả như số ký tự người dùng cảm nhận nếu hai khái niệm không tương đương.
+Counting conventions must be explicit: bytes, code units, code points, or another unit. Never use `String.length` and describe it as user-perceived characters when the two concepts differ.
 
-### 5.2. Không áp một ngưỡng máy móc cho mọi ngôn ngữ/field
+### 5.2. Avoid a single mechanical threshold across all languages/fields
 
-Một prefix phù hợp cho mã hồ sơ có thể không phù hợp với tên người ngắn.
+A prefix threshold suited to record codes may not fit short personal names.
 
-Thiết kế có thể kết hợp mode EXACT, thêm điều kiện phạm vi, chọn field khác hoặc một luồng tìm kiếm được kiểm soát, thay vì buộc mọi người nhập thêm wildcard cho đủ độ dài.
+Designs can combine `EXACT` mode, extra scope constraints, alternate fields, or a controlled search flow rather than forcing users to pad wildcards to meet length limits.
 
-Ngưỡng prefix đủ dài cũng chưa chắc tạo tập nhỏ. Phân bố dữ liệu, index và scope thực tế vẫn cần được đánh giá.
+A sufficiently long prefix threshold also does not guarantee a small result set. Data distribution, indexing, and effective scope must still be evaluated.
 
-### 5.3. Role rộng không tự bỏ mọi giới hạn chi phí
+### 5.3. Broad roles do not remove all cost limits
 
-Operator được xem nhiều dữ liệu có thể cần truy vấn rộng hơn. Quyền đó nên đi kèm hợp đồng riêng về field, thời gian, concurrency và export, không phải một cờ bỏ mọi limit.
+Operators allowed to view broad datasets may require broader queries. That capability should come with its own contract for fields, timing, concurrency, and exports—not a flag disabling all limits.
 
-Quyền dữ liệu và quyền tiêu thụ tài nguyên là hai chiều liên quan nhưng không giống nhau.
+Data access permissions and resource consumption permissions are related dimensions, not identical ones.
 
-## 6. Nếu phải hỗ trợ cú pháp wildcard cũ
+## 6. If legacy wildcard syntax must be supported
 
-Một hệ thống chuyển đổi từ UI cũ có thể cần nhận:
+A system migrating from a legacy UI may need to accept:
 
 ~~~text
 ABC*
 ~~~
 
-Một grammar hạn chế có thể là:
+A restricted grammar can specify:
 
 ~~~text
-Chỉ cho phép đúng một * ở cuối.
-Phần trước * là literal prefix hợp lệ.
-Không có wildcard ở đầu hoặc giữa.
-Không có pattern chỉ gồm wildcard.
-Không có operator/regex/field expression khác.
+Allow at most one trailing *.
+Everything before * must be a valid literal prefix.
+No leading or middle wildcards.
+No wildcard-only patterns.
+No other operators, regexes, or field expressions.
 ~~~
 
-Các dạng như *ABC, A*BC hoặc ** bị từ chối theo hợp đồng này.
+Forms like `*ABC`, `A*BC`, or `**` are rejected under this contract.
 
-### 6.1. Parse thành ý định, không chuyển raw pattern xuống engine
+### 6.1. Parse into intent; never forward raw patterns to the engine
 
 ~~~text
 ABC*
     → SearchMode.PREFIX, literal=ABC
-    → cùng policy/compiler với mode PREFIX tường minh.
+    → same policy/compiler as explicit PREFIX mode.
 ~~~
 
-Không thay * thành một chuỗi regex hoặc native query rồi chạy trực tiếp.
+Never convert `*` into a regex or native query string and execute it directly.
 
-Nếu người dùng muốn tìm một dấu * thật, cung cấp mode literal phù hợp hoặc một cơ chế escape được đặc tả. Không tự phát minh nhiều tầng escape mơ hồ ở UI và backend.
+If users need to search for a literal `*`, provide an explicit literal mode or a clearly specified escaping mechanism. Avoid inventing multiple ambiguous escaping layers across UI and backend.
 
-### 6.2. Các ký tự của engine không tự là operator của API
+### 6.2. Engine characters are not automatically API operators
 
-Nếu grammar API chỉ hỗ trợ * cuối chuỗi, dấu % hoặc _ không tự trở thành wildcard chỉ vì backend dùng LIKE.
+If the API grammar supports only a trailing `*`, `%` or `_` do not become wildcards simply because the backend uses `LIKE`.
 
-Chúng phải được xử lý như literal khi hợp đồng cho phép dữ liệu đó. Nếu field có grammar riêng không cho ký tự đó, từ chối như lỗi field; không vô tình chuyển sang query mở rộng.
+They must be treated as literals whenever the contract permits that data. If a field has a stricter grammar disallowing those characters, reject them as field validation errors rather than accidentally executing an expanded query.
 
-Tương tự, dấu :, ngoặc hoặc từ khóa boolean không nên được truyền vào một search DSL như lệnh nếu API chỉ nhận literal.
+Similarly, colons, parentheses, or boolean keywords should not be passed into a search DSL as commands when the API expects literals.
 
-### 6.3. Chuẩn hóa và parse cần cùng một hợp đồng
+### 6.3. Normalization and parsing must share one contract
 
-Quy định rõ normalization nào áp dụng cho từng field và trước bước nào.
+Specify clearly which normalization applies to each field and before which step.
 
-Không kiểm tra pattern ở một dạng rồi để một lớp sau chuẩn hóa thành operator mới. Không normalize lại sau escape theo cách làm thay đổi ý nghĩa ký tự.
+Never validate a pattern in one form and let a later layer normalize it into a new operator. Never re-normalize after escaping in a way that alters character meaning.
 
-Các nguồn input lặp hoặc mâu thuẫn giữa query/body cần được decode nhất quán, không để validator thấy một term còn search engine dùng term khác.
+Duplicate or conflicting input sources across query string and body must be decoded consistently so the validator never sees one term while the search engine executes another.
 
-## 7. Bind parameter không loại bỏ wildcard semantics
+## 7. Parameter binding does not remove wildcard semantics
 
-### 7.1. Hai mục tiêu khác nhau
+### 7.1. Two distinct goals
 
-Bind parameter bảo vệ cách đưa giá trị vào câu lệnh, tránh coi giá trị đó như cấu trúc SQL khi được sử dụng đúng.
+Parameter binding protects how a value is placed into a statement so it is not treated as SQL syntax when used properly.
 
-Nhưng với LIKE, các ký tự pattern trong chính giá trị bound vẫn có ý nghĩa của pattern nếu chưa được xử lý.
+With `LIKE`, however, pattern characters inside the bound value itself retain pattern semantics unless handled.
 
 ~~~sql
 WHERE request_code LIKE :pattern
 ~~~
 
-Nếu :pattern chứa một wildcard khớp rộng, query vẫn có thể khớp rộng dù không có SQL injection.
+If `:pattern` contains a broad-matching wildcard, the query can still match broadly without any SQL injection.
 
-Cần cả parameter binding và cách tạo pattern đúng hợp đồng.
+Both parameter binding and contract-compliant pattern construction are required.
 
-### 7.2. Ví dụ dùng escape character tường minh
+### 7.2. Example using an explicit escape character
 
-Ví dụ khái niệm dưới đây chọn ! làm escape character:
+This conceptual example selects `!` as the escape character:
 
 ~~~sql
 SELECT r.request_id, r.request_code
@@ -244,11 +244,11 @@ WHERE r.tenant_id = :verified_tenant_id
   AND r.request_code LIKE :pattern ESCAPE '!';
 ~~~
 
-Cú pháp, collation và hành vi thực tế cần được xác nhận trên backend được chọn. Các giá trị được bind; field/column đến từ ánh xạ server cho phép.
+Exact syntax, collation, and runtime behavior must be confirmed on the chosen backend. Values are bound; fields/columns come from server-permitted mappings.
 
-Đây không phải query đầy đủ cho mọi policy. Các scope khác và projection vẫn phải áp dụng nếu có.
+This is not a complete query for every policy. Other scopes and projections must still apply as needed.
 
-### 7.3. Escape literal rồi mới thêm wildcard do server sở hữu
+### 7.3. Escape the literal before appending the server-owned wildcard
 
 ~~~java
 String escapeLikeLiteral(String literal) {
@@ -263,30 +263,30 @@ String prefixPattern(String literal) {
 }
 ~~~
 
-Thứ tự có ý nghĩa: escape ký tự ! gốc trước khi thêm các ! cho % và _.
+Order matters: escape the original `!` character before inserting `!` escapes for `%` and `_`.
 
-Ví dụ literal A_10% được biến thành:
+For example, the literal `A_10%` becomes:
 
 ~~~text
 escaped literal: A!_10!%
 prefix pattern:  A!_10!%%
 ~~~
 
-Trong hợp đồng SQL minh họa, phần % được server nối sau cùng là wildcard prefix; % thuộc dữ liệu gốc đã được escape.
+In this illustrative SQL contract, the trailing `%` appended by the server is the prefix wildcard; the `%` from the original data is escaped.
 
-Không thêm % ở cả đầu và cuối nếu API chỉ cho phép PREFIX.
+Never add `%` to both ends if the API permits only `PREFIX`.
 
-### 7.4. Identifier không phải value parameter
+### 7.4. Identifiers are not value parameters
 
-Client chọn field trong một enum/registry cho phép. Server ánh xạ nó sang column hoặc query component đã biết.
+The client chooses a field from an allowed enum or registry. The server maps it to a known column or query component.
 
-Không nối raw fieldName của client vào SQL/DSL rồi nghĩ bind :pattern đã bảo vệ cả query.
+Never concatenate a client's raw `fieldName` into SQL or a DSL and assume binding `:pattern` protects the entire query.
 
-Sort field, direction, facet và các operator cũng phải có hợp đồng tương ứng.
+Sort fields, directions, facets, and operators must follow equivalent contracts.
 
-## 8. Java minh họa compiler cho EXACT/PREFIX
+## 8. Java illustration of a compiler for EXACT/PREFIX
 
-Mã là phác thảo với các kiểu giả định, không phải ứng dụng tìm kiếm độc lập. Decoder đã giới hạn kích thước và kiểm tra các field bắt buộc trước bước này.
+This code is an outline using hypothetical types, not a standalone search application. The decoder has already bounded size and validated required fields prior to this step.
 
 ~~~java
 CompiledSearch compile(
@@ -329,186 +329,186 @@ CompiledSearch compile(
 }
 ~~~
 
-Compiler phải giữ sự khác biệt: EXACT dùng phép so sánh đúng hợp đồng, PREFIX dùng pattern có escape phù hợp. Không lấy boundValue của EXACT rồi đưa vào LIKE ngoài ý định.
+The compiler must preserve the distinction: `EXACT` uses contract-compliant equality comparison, while `PREFIX` uses a properly escaped pattern. Never take the `EXACT` `boundValue` and feed it into `LIKE` unintentionally.
 
-SearchCommand không chứa unrestricted, allowedTenantIds hoặc raw SQL. VerifiedSearchContext đến từ nguồn quyền được kiểm chứng.
+`SearchCommand` does not contain `unrestricted`, `allowedTenantIds`, or raw SQL. `VerifiedSearchContext` comes from a verified authorization source.
 
-Mã này chỉ bảo vệ cấu trúc/ý nghĩa query ở một lớp. Execution budget, scope thực tế và response disclosure vẫn cần được thực thi.
+This code protects query structure and semantics at one layer only. Execution budgets, actual scope enforcement, and response disclosure still require implementation.
 
-## 9. Scope phải tồn tại trong query thực tế
+## 9. Scope must exist in the actual query
 
-### 9.1. Pattern rộng không được làm mất tenant/object scope
+### 9.1. Broad patterns must not drop tenant/object scope
 
-Một query logic cần giữ dạng:
+A logical query must preserve the form:
 
 ~~~text
 mandatory tenant boundary
 AND authorized object scope
 AND allowed field/mode predicate
-AND client filters được chấp nhận
+AND accepted client filters
 ~~~
 
-Không bỏ scope khi:
+Never drop scope when:
 
-- Term rỗng hoặc không parse được.
-- Danh sách branch/project được phép là rỗng.
-- Một query builder không tạo ra predicate.
-- Backend báo pattern không hỗ trợ.
-- Caller yêu cầu wildcard trên mọi field.
+- The term is empty or fails to parse.
+- The list of permitted branches/projects is empty.
+- A query builder produces no predicate.
+- The backend reports an unsupported pattern.
+- The caller requests a wildcard across all fields.
 
-Tập scope rỗng phải cho kết quả rỗng/từ chối theo hợp đồng, không biến thành “không có filter”.
+An empty scope set must produce an empty result or denial per contract, never "no filter."
 
-### 9.2. Điều kiện OR phải giữ đúng biên
+### 9.2. OR conditions must preserve boundaries
 
-Nếu API cho tìm trên nhiều field được phép, cần giữ nhóm logic rõ ràng:
+If an API allows searching across multiple permitted fields, maintain explicit logical grouping:
 
 ~~~text
-tenant/scope AND (predicate field-A OR predicate field-B)
+tenant/scope AND (field-A predicate OR field-B predicate)
 ~~~
 
-Không để nhánh OR thoát ra ngoài biên tenant hoặc dùng một field caller không được tìm.
+Never let an `OR` branch escape the tenant boundary or touch a field the caller is not allowed to search.
 
-Query được viết với tenant ở đầu không tự bảo đảm engine thực thi nó trước về mặt hiệu năng. Cần cấu trúc logic đúng và đánh giá kế hoạch/backend thực tế.
+Writing the tenant condition first in a query does not automatically guarantee the engine executes it first for performance. Both logical correctness and actual query plans/backend behavior must be verified.
 
-### 9.3. Không chỉ lọc các dòng sau khi engine đã tính metadata
+### 9.3. Do not merely filter rows after the engine computes metadata
 
-Một cách xử lý có thể làm lộ dữ liệu:
+One pattern that leaks data:
 
 ~~~text
-Search engine tìm trên tập rộng.
-Engine trả total, facet, snippet hoặc suggestion.
-Application xóa các row ngoài quyền.
-Application vẫn trả metadata của tập rộng.
+Search engine searches over a broad set.
+Engine returns totals, facets, snippets, or suggestions.
+Application strips unauthorized rows.
+Application still returns metadata from the broad set.
 ~~~
 
-Row bị che nhưng total/facet vẫn có thể tiết lộ tồn tại hoặc phân loại dữ liệu.
+Hidden rows can still have their existence or classifications leaked by totals or facets.
 
-Áp scope ở nơi hỗ trợ truy vấn và kiểm chứng kết quả theo chính sách hiện tại. Không trả count/highlight/debug explanation rộng hơn view được phép.
+Apply scope where queries are evaluated and verify results against current policy. Never return counts, highlights, or debug explanations broader than the permitted view.
 
-### 9.4. Index có ACL vẫn cần quản lý độ mới
+### 9.4. Indexes with ACLs still require freshness management
 
-Search index có thể giữ tenant và ACL, nhưng membership/ownership có thể thay đổi sau khi index được cập nhật.
+A search index may hold tenant and ACL attributes, yet membership or ownership can change after indexing.
 
-Cần cam kết về độ mới, cơ chế cập nhật và kiểm chứng tại điểm công bố dữ liệu. Nếu phải kiểm tra lại với nguồn có thẩm quyền, summary/count cũng phải có basis phù hợp.
+Define freshness commitments, update mechanisms, and verification at data disclosure time. If rechecking against an authoritative source is required, summaries and counts must also have a valid basis.
 
-Không tuyên bố thu hồi quyền tức thời chỉ vì document đã từng có field tenantId. Cũng không coi việc giấu field khỏi output là đủ nếu caller vẫn có thể search/filter theo field đó để dò dữ liệu.
+Do not claim immediate revocation merely because a document once had a `tenantId` field. Nor assume hiding a field from output suffices if callers can still search or filter on that field to probe values.
 
-## 10. Giới hạn chi phí theo nhiều lớp
+## 10. Multi-layered cost limits
 
-### 10.1. Page size không giới hạn toàn bộ công việc
+### 10.1. Page size does not cap total work
 
-Trả 20 dòng có thể cần tìm hoặc xếp hạng trên rất nhiều dữ liệu. Exact count, facet, sort hoặc mở rộng pattern có thể tốn nhiều hơn phần trả row.
+Returning 20 rows may require scanning or ranking huge amounts of data. Exact counts, facets, sorting, or pattern expansion can cost far more than returning the rows.
 
-Nên xem từng lớp:
+Consider controls at each layer:
 
-| Lớp | Giới hạn có thể áp dụng |
+| Layer | Applicable limits |
 |---|---|
-| Decode | Kích thước request, term và cấu trúc filter |
-| Ngữ nghĩa query | Field/mode, vị trí wildcard, minimum literal prefix |
-| Độ phức tạp | Số clause/filter, field expansion, operator được hỗ trợ |
-| Execution | Deadline/cancellation và ngân sách backend khả dụng |
-| Concurrency | Số search đang tiêu thụ tài nguyên theo actor/tenant |
-| Output | Page size, tổng số dòng được duyệt qua, field/snippet |
-| Aggregate | Exact count/facet/sort có quyền và hạn mức riêng |
-| Export | Job/action riêng với giới hạn và audit phù hợp |
+| Decode | Request size, term size, and filter structure |
+| Query semantics | Field/mode, wildcard position, minimum literal prefix |
+| Complexity | Clause/filter counts, field expansion, supported operators |
+| Execution | Deadlines/cancellation and available backend budgets |
+| Concurrency | In-flight resource-consuming searches per actor/tenant |
+| Output | Page size, total rows scanned, fields/snippets |
+| Aggregates | Separate permissions and quotas for exact counts/facets/sorts |
+| Exports | Dedicated jobs/actions with appropriate limits and auditing |
 
-Khả năng đo/giới hạn cụ thể phụ thuộc backend. Không hứa có một cờ universal chặn mọi query đắt.
+Specific measurement and enforcement capabilities depend on the backend. Never promise a single universal flag that blocks every expensive query.
 
-### 10.2. Ngưỡng phải dựa trên công việc đại diện
+### 10.2. Thresholds must reflect representative workloads
 
-Ví dụ max page size 50 chỉ là một lựa chọn sản phẩm. Cần kiểm tra các prefix phổ biến, dữ liệu lệch, tập tenant lớn, filter ít chọn lọc và các quyền rộng.
+For instance, a max page size of 50 is merely a product choice. Test common prefixes, skewed data, large tenants, low-selectivity filters, and broad permissions.
 
-Một prefix hiếm có thể nhanh trong khi prefix cùng độ dài khớp phần lớn dữ liệu. Vì vậy minimum length không thay một execution budget.
+A rare prefix can be fast while an equal-length prefix matches most of the dataset. Therefore, minimum length does not replace an execution budget.
 
-Chỉ thử trên dữ liệu mẫu vài chục dòng dễ bỏ sót vấn đề khi triển khai với dữ liệu thực tế lớn hơn.
+Testing only on sample datasets with a few dozen rows easily misses issues when deployed against real-world data volumes.
 
-### 10.3. Rate limit không thay concurrency/cost limit
+### 10.3. Rate limits do not replace concurrency or cost limits
 
-Hai query cùng tính là một request có thể có chi phí rất khác.
+Two queries both counted as one request can have vastly different costs.
 
-Cần theo dõi chủ thể/tenant đã xác thực và tài nguyên dùng chung. IP có thể là tín hiệu phụ, nhưng không phải mô hình duy nhất cho một ứng dụng có nhiều người qua cùng mạng hoặc nhiều client cho một tài khoản.
+Track the authenticated principal/tenant and shared resources. IP can serve as an auxiliary signal, but not as the sole model for an application where multiple users share a network or multiple clients share one account.
 
-Những endpoint liên quan như search, count, autocomplete và export cần ngân sách phù hợp với cùng bề mặt nghiệp vụ. Đừng bảo vệ một endpoint rồi để endpoint phụ chạy query rộng không giới hạn.
+Related endpoints such as search, count, autocomplete, and export need budgets aligned with the same business surface. Do not guard one endpoint while leaving an auxiliary endpoint able to run unbounded broad queries.
 
-### 10.4. Client timeout không chứng minh query đã dừng
+### 10.4. Client timeouts do not prove a query has stopped
 
-Server HTTP hết thời gian chờ nhưng search/DB có thể vẫn đang làm việc.
+The HTTP server may time out while the search engine or database keeps working.
 
-Cần dùng cơ chế cancellation/deadline phù hợp và kiểm chứng việc ngừng hoặc giới hạn công việc ở backend. Theo dõi cả công việc còn chạy sau khi client đóng kết nối.
+Use proper cancellation/deadline mechanisms and verify that backend work actually stops or is bounded. Monitor lingering work after clients disconnect.
 
-Không chỉ giải phóng quota vì response đã kết thúc trong khi phần tốn tài nguyên vẫn còn tiếp diễn. Connection/session cần được trả về trạng thái an toàn trước khi tái sử dụng theo cơ chế thực tế.
+Do not release concurrency quotas just because the response ended while the expensive work continues. Connections and sessions must return to a safe state before reuse under actual runtime mechanics.
 
-### 10.5. Cắt output không được nói sai kết quả
+### 10.5. Output truncation must not misrepresent results
 
-Nếu hệ thống cho trả một phần kết quả khi chạm giới hạn, response cần phản ánh đúng:
-
-~~~text
-partial/truncated theo hợp đồng
-số dòng thực sự được công bố
-count là chính xác, ước lượng hay không có
-khả năng tiếp tục có được hỗ trợ không
-~~~
-
-Không trả results=[] như thể không có match nếu thực tế query đã bị hủy/chưa đánh giá xong.
-
-Không ghi hasMore=false nếu chưa đủ căn cứ. Nếu có cursor, continuation vẫn phải chịu ngân sách/scope, không là đường bỏ giới hạn query ban đầu.
-
-## 11. Pagination không được biến thành export ngầm
-
-### 11.1. Giới hạn một trang chưa giới hạn cả phiên tìm
-
-Nếu mỗi trang nhỏ nhưng caller có thể lấy vô hạn và yêu cầu exact total trên từng trang, chức năng tìm tương tác có thể bị dùng như một export rộng.
-
-Theo sản phẩm, có thể cần:
-
-- Giới hạn số kết quả/độ sâu pagination của một search.
-- Search session/cursor gắn với query và ngân sách.
-- Endpoint export riêng cho tập lớn với quyền tương ứng.
-- Cách thu hẹp query khi vượt hợp đồng.
-
-Các giới hạn không thay object permission; chúng bổ sung ranh giới sử dụng của chức năng.
-
-### 11.2. Cursor cần gắn với query và view
-
-Cursor có thể được ràng buộc với tenant, actor/view scope, field, mode, literal đã chuẩn hóa, sort, result version và hiệu lực theo thiết kế.
-
-Không dùng cursor của query cụ thể để đổi sang term rỗng hoặc một pattern rộng hơn. Không phục vụ cursor của một operator cho người khác mà không kiểm tra quyền.
-
-Khi quyền hoặc query không còn phù hợp, yêu cầu bắt đầu lại hoặc từ chối theo hợp đồng. Không fallback thành browse toàn bộ.
-
-### 11.3. Đường export có quyền rộng cần được cấp rõ
-
-Nếu nghiệp vụ cần xuất tất cả kết quả trong scope, đó có thể là chức năng hợp lệ. Nó cần action, row/field scope, ngân sách, lịch xử lý và audit riêng.
-
-Không mở leading wildcard/unlimited pages cho mọi user chỉ để hỗ trợ một nhu cầu báo cáo của nhóm vận hành.
-
-## 12. Cache và lỗi không được mở query ngoài ý định
-
-### 12.1. Cache giữ đúng scope và semantics
-
-Các phụ thuộc có thể gồm:
+If the system returns partial results upon hitting a limit, the response must accurately reflect:
 
 ~~~text
-tenant và view scope
-actor/nguồn quyền nếu kết quả phụ thuộc chúng
-field, mode và literal canonical
-filter/sort/pagination
-phiên bản quyền, projection và dữ liệu cần thiết
+partial/truncated per contract
+actual number of disclosed rows
+whether count is exact, estimated, or unavailable
+whether continuation is supported
 ~~~
 
-Không chỉ cache theo term. Cùng một prefix ở hai tenant hoặc hai người có quyền khác nhau có thể cho kết quả khác nhau.
+Never return `results=[]` as if there were no matches when the query was actually canceled or left incomplete.
 
-Cache hit không thay việc đáp ứng cam kết hiệu lực thu hồi. Cache cũng cần giới hạn dung lượng; số lượng term khác nhau có thể rất lớn.
+Never set `hasMore=false` without basis. If a cursor is returned, continuation must remain subject to budgets and scope rather than bypassing initial query limits.
 
-### 12.2. Đừng cache lỗi như kết quả rỗng
+## 11. Pagination must not become a covert export
 
-Timeout hoặc nguồn quyền không truy cập được không có nghĩa dữ liệu không tồn tại.
+### 11.1. Limiting a single page does not bound an entire search session
 
-Nếu lưu lỗi đó như một search rỗng thành công, client có thể đưa ra quyết định sai hoặc người dùng không tìm được hồ sơ hợp lệ. Hợp đồng cần phân biệt no match, query bị chặn và dependency/execution failure.
+If each page is small yet callers can fetch indefinitely and request exact totals on every page, interactive search can be abused as a broad export.
 
-### 12.3. Public error nên giúp thu hẹp mà không tiết lộ dữ liệu
+Depending on the product, you may need:
 
-Các code minh họa:
+- Caps on total results or pagination depth per search.
+- Search sessions/cursors bound to the query and budget.
+- A separate export endpoint for large sets with corresponding permissions.
+- Mechanisms to narrow queries that exceed the contract.
+
+These limits do not replace object-level permissions; they add functional usage boundaries.
+
+### 11.2. Cursors must be bound to the query and view
+
+Cursors can bind tenant, actor/view scope, field, mode, normalized literal, sort, result version, and validity according to design.
+
+Never allow a cursor from a specific query to swap in an empty term or broader pattern. Never serve one operator's cursor to another user without verifying permissions.
+
+When permissions or queries no longer match, require restarting or reject per contract. Never fall back to browsing everything.
+
+### 11.3. Broad-permission export paths must be explicitly granted
+
+If the business needs to export all results within scope, that is a valid feature. It requires its own action, row/field scope, budgets, scheduling, and auditing.
+
+Never enable leading wildcards or unlimited pagination for every user just to satisfy an operations reporting need.
+
+## 12. Caches and errors must not broaden queries unintentionally
+
+### 12.1. Caches preserve scope and semantics
+
+Dependencies may include:
+
+~~~text
+tenant and view scope
+actor/authorization sources if results depend on them
+field, mode, and canonical literal
+filters/sort/pagination
+relevant permission, projection, and data versions
+~~~
+
+Never cache solely by term. The same prefix across two tenants or two users with different permissions can yield different results.
+
+A cache hit does not waive revocation commitments. Caches also need capacity bounds; the number of distinct terms can grow very large.
+
+### 12.2. Never cache errors as empty results
+
+A timeout or unreachable authorization source does not mean matching data does not exist.
+
+Storing such a failure as a successful empty search can mislead clients or prevent users from finding valid records. The contract must distinguish no match, blocked query, and dependency/execution failure.
+
+### 12.3. Public errors should guide narrowing without leaking data
+
+Illustrative codes:
 
 ~~~text
 SEARCH_QUERY_INVALID
@@ -519,68 +519,68 @@ SEARCH_CURSOR_NOT_USABLE
 SEARCH_DEPENDENCY_UNAVAILABLE
 ~~~
 
-Có thể thông báo prefix chưa đạt quy tắc công khai của field hoặc yêu cầu thêm phạm vi. Không cần trả “query của bạn khớp 12.345 hồ sơ khách hàng ngoài quyền” để giải thích vì sao bị chặn.
+Errors may inform callers that a prefix violates a field's published rule or ask for narrower scope. Avoid returning "your query matched 12,345 out-of-scope customer records" to explain why it was blocked.
 
-Lỗi phải kết thúc an toàn, không kích hoạt một query đơn giản hơn nhưng rộng hơn, hoặc chuyển nguyên pattern sang một engine khác.
+Errors must terminate safely—never triggering a simpler yet broader query, nor forwarding the raw pattern to a fallback engine.
 
-## 13. Kiểm thử wildcard theo hợp đồng và backend thật
+## 13. Testing wildcards against contracts and real backends
 
-### 13.1. Fixture phân biệt literal và pattern
+### 13.1. Fixtures separating literals from patterns
 
-Chuẩn bị các mã sản phẩm minh họa:
+Prepare illustrative product codes:
 
 ~~~text
-P1: A_10%X, actor được xem.
-P2: AB10ZX, cùng tenant và actor được xem.
-P3: A_10%Z, tenant khác.
-P4: A_10%Y, cùng tenant nhưng ngoài object scope.
+P1: A_10%X, readable by actor.
+P2: AB10ZX, same tenant and readable by actor.
+P3: A_10%Z, different tenant.
+P4: A_10%Y, same tenant but outside object scope.
 ~~~
 
-Nếu field cho phép các ký tự này, tìm PREFIX với literal A_10% chỉ được khớp các giá trị thật sự bắt đầu bằng literal đó và nằm trong quyền, như P1.
+If the field permits these characters, a `PREFIX` search with literal `A_10%` must match only values genuinely starting with that literal within scope, such as P1.
 
-P2 giúp phát hiện việc _ và % bị hiểu thành wildcard. P3/P4 giúp phát hiện thiếu tenant hoặc object scope.
+P2 detects whether `_` and `%` are misinterpreted as wildcards. P3/P4 detect missing tenant or object scope.
 
-Không chỉ unit test hàm replace rồi kết luận engine sẽ có cùng semantics. Cần kiểm chứng cấu hình escape, binding và query thực tế trên backend được dùng.
+Do not just unit-test a `replace` function and assume the engine shares the exact semantics. Verify escaping configuration, parameter binding, and actual query execution against the target backend.
 
-### 13.2. Ma trận tình huống
+### 13.2. Scenario matrix
 
-| Tình huống | Điều phải kiểm chứng |
+| Scenario | What to verify |
 |---|---|
-| EXACT với mã ngắn hợp lệ | Không bị áp nhầm minimum length của PREFIX |
-| PREFIX vừa dưới ngưỡng | Bị chặn trước query nghiệp vụ theo policy |
-| PREFIX đúng ngưỡng nhưng quá phổ biến | Execution budget vẫn được áp dụng |
-| Literal chứa %, _ hoặc escape character | Không bị mở rộng ngoài ý nghĩa literal |
-| Typed PREFIX có dấu * thật nếu field cho phép | Không tự đổi thành raw wildcard của API khác |
-| Legacy chỉ có wildcard | Bị chặn theo grammar |
-| Legacy wildcard ở đầu/giữa hoặc lặp | Không lọt sang engine dưới dạng pattern tự do |
-| Field/mode không được cấp | Không fallback sang all-fields hoặc CONTAINS |
-| Term thiếu/rỗng/trắng | Không chuyển thành match-all ngoài hợp đồng |
-| Term quá dài hoặc filter quá nhiều | Giới hạn sớm, không cấp phát/compile query không cần thiết |
-| Đầu vào sau normalization đổi ý nghĩa | Validator và compiler vẫn dùng cùng biểu diễn |
-| Scope branch/project rỗng | Không bỏ filter và trả mọi dữ liệu |
-| Pattern OR nhiều field | Các nhánh vẫn ở trong tenant/scope và field được phép |
-| Row đã lọc nhưng total/facet rộng | Test phát hiện metadata ngoài quyền |
-| Search index có quyền cũ | Output/count theo cam kết độ mới, không giữ quyền vô hạn |
-| Page nhỏ nhưng query đắt | Không dùng page size làm bằng chứng chi phí thấp |
-| HTTP timeout hoặc client đóng kết nối | Backend work được hủy/giới hạn theo thiết kế, không chỉ trả response sớm |
-| Query bị cắt/hủy | Không báo no match hoặc hasMore=false thiếu căn cứ |
-| Cursor đổi term/field/tenant | Không mở rộng query hoặc scope ngoài hợp đồng |
-| Cache của actor/tenant khác | Không trả dữ liệu chéo scope |
-| Dependency/query lỗi | Không cache như một search rỗng thành công |
-| Autocomplete/count/API cũ | Không trở thành đường bỏ giới hạn chính |
-| Export theo wildcard rộng | Cần đúng action, field scope và ngân sách export |
+| `EXACT` with valid short code | Not wrongly subjected to `PREFIX` minimum length |
+| `PREFIX` just below threshold | Blocked before business query per policy |
+| `PREFIX` meets threshold but matches too commonly | Execution budget still enforced |
+| Literal containing `%`, `_`, or escape character | Not expanded beyond literal meaning |
+| Typed `PREFIX` containing a real `*` if allowed by field | Not converted into raw wildcard syntax of another API |
+| Legacy wildcard-only query | Blocked per grammar |
+| Legacy leading, middle, or repeated wildcard | Never reaches engine as an arbitrary pattern |
+| Disallowed field/mode | Does not fall back to all-fields or `CONTAINS` |
+| Missing/empty/whitespace term | Does not become match-all outside contract |
+| Overly long term or too many filters | Rejected early without unnecessary query allocation/compilation |
+| Input changing meaning after normalization | Validator and compiler use identical representation |
+| Empty branch/project scope | Does not drop filter and return all data |
+| Multi-field `OR` pattern | Branches remain inside tenant/scope and permitted fields |
+| Rows filtered while totals/facets remain broad | Tests catch out-of-scope metadata |
+| Search index has stale permissions | Outputs/counts honor freshness commitment without preserving indefinite access |
+| Small page yet expensive query | Page size is not treated as proof of low cost |
+| HTTP timeout or client disconnect | Backend work canceled/bounded by design, not just early response |
+| Aborted/truncated query | Does not report no match or `hasMore=false` without basis |
+| Cursor swaps term/field/tenant | Does not broaden query or scope outside contract |
+| Cache from another actor/tenant | Does not return cross-scope data |
+| Dependency/query failure | Not cached as a successful empty search |
+| Autocomplete/count/legacy APIs | Do not become bypasses around primary limits |
+| Broad wildcard export | Requires proper action, field scope, and export budget |
 
-### 13.3. Kiểm tra không có lời gọi backend cho query bị chặn sớm
+### 13.3. Verify no backend calls for early-rejected queries
 
-Các lỗi grammar, mode không hỗ trợ hoặc prefix không đạt policy có thể được chặn trước query dữ liệu.
+Grammar errors, unsupported modes, or policy-violating prefixes can be rejected prior to data queries.
 
-Test nên xác nhận không có một nhánh fallback vẫn gọi backend với pattern rỗng hoặc rộng hơn.
+Tests should confirm no fallback branch still calls the backend with an empty or broader pattern.
 
-Tuy nhiên, một mock xác nhận repository không được gọi chỉ chứng minh nhánh chặn sớm. Nó không thay kiểm thử hiệu năng và authorization của query được phép chạy.
+However, a mock verifying the repository was not called proves only the early rejection branch. It does not replace performance and authorization testing for allowed queries.
 
-### 13.4. Kiểm thử literal end-to-end
+### 13.4. End-to-end literal testing
 
-Với fixture P1–P4:
+With fixtures P1–P4:
 
 ~~~text
 Input:
@@ -589,140 +589,140 @@ Input:
   term = A_10%
 
 Expected:
-  Chỉ dữ liệu đúng literal prefix và scope được công bố.
-  Không có P2 do wildcard semantics.
-  Không có P3/P4 do tenant/object scope.
-  Count/snippet/cursor không lộ P3/P4.
+  Only records matching the exact literal prefix and scope are disclosed.
+  No P2 from wildcard semantics.
+  No P3/P4 from tenant/object scope.
+  Counts/snippets/cursors do not leak P3/P4.
 ~~~
 
-Thêm trường hợp escape character xuất hiện thật trong dữ liệu để phát hiện escape sai thứ tự hoặc escape hai lần.
+Include a case where the escape character actually appears in data to catch misordered escaping or double escaping.
 
-Nếu backend/collation có quy tắc so sánh riêng, expected phải theo hợp đồng field đã xác định. Không dùng giả định từ một engine khác.
+If the backend/collation has custom comparison rules, expected results must match the defined field contract rather than assumptions from a different engine.
 
-### 13.5. Kiểm thử cost bằng dữ liệu đại diện
+### 13.5. Cost testing with representative data
 
-Chuẩn bị dữ liệu có:
+Prepare datasets featuring:
 
-- Prefix hiếm và prefix rất phổ biến cùng độ dài.
-- Tenant nhỏ và lớn.
-- Phân bố tên/mã lệch.
-- Filter chọn lọc và ít chọn lọc.
-- Query có sort/count/facet theo các quyền được hỗ trợ.
-- Nhiều request hợp lệ chạy song song.
+- Rare prefixes and very common prefixes of identical length.
+- Small and large tenants.
+- Skewed name/code distributions.
+- Selective and non-selective filters.
+- Queries with sorting/counts/facets across supported permissions.
+- Multiple valid requests running concurrently.
 
-Đo những chỉ số backend có thể cung cấp, như thời gian, tài nguyên, số công việc đang chạy hoặc mở rộng pattern. Acceptance criteria cần gắn với ngân sách của hệ thống, không một số thời gian universal.
+Measure metrics exposed by the backend, such as latency, resource consumption, active job counts, or pattern expansion. Acceptance criteria must align with system budgets rather than a universal millisecond threshold.
 
-Xác nhận cơ chế deadline/cancellation thực sự có tác dụng với công việc ở backend. Ném một timeout trong HTTP handler không chứng minh query phía sau đã dừng.
+Verify that deadline/cancellation mechanisms actually halt or bound backend work. Throwing a timeout in an HTTP handler does not prove the underlying query stopped.
 
-### 13.6. Kiểm thử pagination và quota liên quan
+### 13.6. Testing pagination and related quotas
 
-Một chuỗi nhiều trang vẫn phải giữ query canonical, tenant, quyền và giới hạn toàn phiên nếu hợp đồng có.
+A multi-page traversal must preserve the canonical query, tenant, permissions, and session-wide caps if defined by the contract.
 
-Thử dùng cursor với literal khác, mode khác, sort khác và actor khác. Server không được âm thầm tiếp tục một tập rộng hơn.
+Attempt reusing cursors with different literals, modes, sort orders, and actors. The server must never silently continue across a broader set.
 
-Kiểm tra search, autocomplete, count và export không có một đường ít kiểm soát hơn cho cùng mục tiêu thu thập dữ liệu.
+Verify search, autocomplete, count, and export paths so none provide a less-controlled avenue for the same bulk extraction goal.
 
-Nếu có browse/gợi ý mặc định hợp lệ, kiểm thử rằng nó dùng tập/scope riêng, không phải wildcard trên mọi dữ liệu khi q rỗng.
+If valid default browse/suggestion lists exist, verify they draw from a dedicated set/scope rather than running wildcards over all data when `q` is empty.
 
-## 14. Tình huống thực hành: limit 20 vẫn làm lộ dữ liệu và tốn tài nguyên
+## 14. Practical case: limit 20 still leaks data and exhausts resources
 
-Một UI mô tả chức năng “tìm theo đầu mã”, page size tối đa 20. Backend lại tạo:
+A UI advertises "search by code prefix" with a max page size of 20. Meanwhile, the backend constructs:
 
 ~~~text
 pattern = "%" + clientTerm + "%"
 ~~~
 
-và chỉ lọc các row ngoài quyền sau khi engine trả total.
+and only filters unauthorized rows after the engine returns the total.
 
-Caller gửi một term có ý nghĩa wildcard đối với backend. Các lỗi có thể cùng xuất hiện:
+A caller sends a term that carries wildcard meaning to the backend. Multiple flaws appear together:
 
-1. API không xác định term là literal hay pattern.
-2. Backend thực hiện CONTAINS dù UI mô tả PREFIX.
-3. Ký tự pattern trong input không được xử lý đúng.
-4. Page size nhỏ không hạn chế công việc tính total.
-5. Count rộng còn được trả sau khi row đã lọc.
-6. Timeout khiến client thử tiếp trong khi query cũ có thể còn chạy.
+1. The API does not specify whether `term` is a literal or a pattern.
+2. The backend executes `CONTAINS` even though the UI describes `PREFIX`.
+3. Pattern characters in the input are mishandled.
+4. Small page size does not constrain the work of computing the total.
+5. Broad counts are returned after rows are filtered.
+6. Timeouts cause clients to retry while old queries keep running.
 
-Cách thiết kế phù hợp:
+A proper design:
 
 ~~~text
-Field/mode được server cho phép.
-Literal được chuẩn hóa và kiểm tra theo policy.
-Query compiler escape theo engine và chỉ thêm operator được cho phép.
-Tenant/object scope nằm trong query thực tế.
-Count/output chỉ trong phạm vi được cấp.
-Execution/concurrency budget được áp dụng.
-Lỗi không đổi thành query rộng hơn hoặc no-match giả.
+Field/mode permitted by the server.
+Literal normalized and validated per policy.
+Query compiler escapes per engine and adds only permitted operators.
+Tenant/object scope sits inside the actual query.
+Counts/outputs remain strictly within granted scope.
+Execution/concurrency budgets are enforced.
+Errors never convert into broader queries or false no-match responses.
 ~~~
 
-Chỉ thêm một kiểm tra “không có dấu %” không giải quyết toàn bộ vấn đề. Dữ liệu hợp lệ có thể cần tìm literal %, còn API khác có thể dùng wildcard khác hoặc một mode tốn kém dù không có ký hiệu nào.
+Simply adding a "no `%` allowed" check does not fix the whole problem. Legitimate data may require literal `%` searches, while other APIs may use different wildcards or expensive modes even with zero symbols.
 
-### 14.1. Giới hạn tìm kiếm không hứa ngăn mọi sao chép dữ liệu hợp lệ
+### 14.1. Search limits do not promise to prevent all legitimate data copying
 
-Nếu actor được cấp quyền đọc nhiều đối tượng, họ có thể có nhiều đường truy cập hợp lệ. Wildcard limits giúp bảo vệ hợp đồng tìm kiếm, chi phí và khả năng thu thập hàng loạt, nhưng không thay chính sách cấp dữ liệu.
+If an actor is granted permission to read many objects, they have legitimate access paths. Wildcard limits protect search contracts, cost, and bulk harvesting surfaces, without replacing data-access policy.
 
-Cần kết hợp row/field scope, action export, quota và audit theo nhu cầu. Không tuyên bố chỉ một ngưỡng prefix đã ngăn mọi hình thức enumeration.
+Combine row/field scope, export actions, quotas, and audits as needed. Never claim a prefix threshold alone stops every form of enumeration.
 
-## 15. Audit và tín hiệu vận hành
+## 15. Audit and operational signals
 
-Thông tin có thể hữu ích:
+Useful information to capture:
 
 ~~~text
-actor/tenant và action tìm kiếm
-field/mode được chấp nhận
-hình dạng query canonical theo mức cần thiết
-scope/permission version liên quan
-page/cursor hoặc search session
-cost class, deadline và kết quả execution
-số row công bố, basis của count và partial flag
-reason code khi query bị chặn
+actor/tenant and search action
+accepted field/mode
+canonical query shape as needed
+relevant scope/permission version
+page/cursor or search session
+cost class, deadline, and execution outcome
+disclosed row count, count basis, and partial flag
+reason code when a query is blocked
 ~~~
 
-Term có thể chứa tên, mã tài khoản hoặc dữ liệu nhạy cảm. Không log nguyên mọi query hoặc raw token theo mặc định.
+Terms may contain names, account numbers, or sensitive data. Never log every raw query or raw token verbatim by default.
 
-Hash một prefix ngắn không tự làm nó thành dữ liệu ẩn danh. Chọn dữ liệu giám sát tối thiểu, bảo vệ quyền truy cập và quy định thời hạn lưu.
+Hashing a short prefix does not automatically anonymize it. Select minimal monitoring fields, protect log access, and set retention periods.
 
-Các mẫu đáng theo dõi gồm nhiều prefix ngắn nối tiếp, query bị chặn lặp lại, concurrency cao, nhiều công việc còn chạy sau timeout hoặc chuyển qua count/autocomplete khi search chính bị giới hạn.
+Patterns worth watching include sequences of short prefixes, repeated blocked queries, high concurrency, lingering work after timeouts, or shifting to count/autocomplete when main search is throttled.
 
-Các tín hiệu cần được xem trong ngữ cảnh nghiệp vụ. Một người tìm nhiều mã có thể đang làm công việc hợp lệ; mục tiêu là phát hiện sử dụng ngoài hợp đồng và điều chỉnh giới hạn có căn cứ.
+Signals must be interpreted in business context. Someone looking up many codes may be doing legitimate work; the aim is detecting out-of-contract use and calibrating limits with evidence.
 
-Không đưa mọi term/resourceId thành một nhãn metric riêng không giới hạn.
+Never make every raw term or `resourceId` an unbounded metric label.
 
-## 16. Khung đặc tả wildcard limits
+## 16. Wildcard limits specification template
 
 ~~~text
-Action và tập field được tìm:
-Mode được hỗ trợ cho từng field/actor:
-Term là literal hay pattern:
-Grammar wildcard/escape nếu có:
-Normalization và cách đếm literal prefix:
+Action and searchable field set:
+Supported modes per field/actor:
+Whether term is literal or pattern:
+Wildcard/escape grammar if any:
+Normalization and literal prefix counting method:
 
-Giá trị missing/empty/whitespace và exact mã ngắn:
+Missing/empty/whitespace handling and exact short codes:
 Minimum/maximum term, operator/clause/field limits:
-Compiler và binding theo backend:
-Tenant, row/field scope và độ mới của ACL:
+Compiler and backend parameter binding:
+Tenant, row/field scope, and ACL freshness:
 
-Page size, tổng kết quả/độ sâu pagination:
-Count/facet/sort/snippet được cấp:
-Execution deadline, cancellation và concurrency budget:
-Cache, cursor và export:
-Hành vi partial/truncated/no match/error:
+Page size, total results/pagination depth:
+Granted counts/facets/sorts/snippets:
+Execution deadlines, cancellation, and concurrency budgets:
+Caching, cursors, and exports:
+Partial/truncated/no-match/error behavior:
 
-Audit, dữ liệu nhạy cảm và test đại diện:
-Các đường autocomplete/count/legacy tương ứng:
+Auditing, sensitive data handling, and representative tests:
+Corresponding autocomplete/count/legacy paths:
 ~~~
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-check questions
 
-1. Term của API đang là literal hay native pattern, và client có biết rõ không?
-2. Bind parameter bảo vệ điều gì nhưng không loại bỏ wildcard semantics nào?
-3. Minimum prefix đang đếm literal trước hay sau khi thêm/escape operator?
-4. Vì sao page size nhỏ vẫn có thể tạo query đắt?
-5. Term rỗng hoặc scope rỗng có làm query builder bỏ filter không?
-6. Total, facet, snippet và suggestion có áp cùng quyền với row không?
-7. Query có thực sự dừng khi HTTP handler timeout không?
-8. Cursor hoặc export có thể vượt hợp đồng giới hạn tìm tương tác không?
-9. Test nào phân biệt một ký tự %/_ thật trong dữ liệu với một wildcard?
-10. Các ngưỡng có phù hợp field, ngôn ngữ và phân bố dữ liệu hay chỉ là một con số chung?
+1. Does the API treat `term` as a literal or native pattern, and is that clear to clients?
+2. What does parameter binding protect against, and which wildcard semantics does it leave intact?
+3. Is minimum prefix measured on the literal before or after escaping/adding operators?
+4. Why can a small page size still produce an expensive query?
+5. Do empty terms or empty scopes cause the query builder to drop filters?
+6. Do totals, facets, snippets, and suggestions enforce the exact same permissions as rows?
+7. Does the backend query actually halt when the HTTP handler times out?
+8. Can cursors or exports bypass interactive search limit contracts?
+9. Which tests distinguish a genuine `%`/`_` character in data from a wildcard?
+10. Are thresholds calibrated to specific fields, languages, and data distributions, or just one generic number?
 
-Nguyên tắc cần giữ là **caller được chọn một ý định tìm kiếm trong hợp đồng, còn server quyết định cú pháp thực thi, phạm vi và ngân sách được phép**. Wildcard, pagination và các đường phụ đều phải ở trong ranh giới đó.
+The guiding principle is that **callers choose a search intent within the contract, while the server decides execution syntax, scope, and permitted budgets**. Wildcards, pagination, and auxiliary paths must all remain inside that boundary.

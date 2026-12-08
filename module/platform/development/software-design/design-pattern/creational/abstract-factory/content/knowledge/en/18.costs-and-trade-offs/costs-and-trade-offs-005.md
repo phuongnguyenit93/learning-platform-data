@@ -1,41 +1,41 @@
-# Cân nhắc tính ổn định của product interface trước khi công khai API
+# Considering Product Interface Stability Before Publishing an API
 
-Trong **Abstract Factory**, client phụ thuộc vào các **abstract product** (interface sản phẩm như `Button`, `Checkbox`) và **abstract factory** (interface tạo ra những sản phẩm đó). Cách thiết kế này giúp thay đổi từng **họ sản phẩm** mà ít sửa mã nghiệp vụ. Nhưng khi các interface được đưa ra ngoài một module hoặc công khai cho nhóm phát triển khác, chúng trở thành **hợp đồng mà nhiều bên dựa vào**. Một thay đổi tưởng như nhỏ có thể buộc tất cả concrete product, concrete factory và những client liên quan phải cập nhật.
+In **Abstract Factory**, clients depend on **abstract products** (product interfaces such as `Button` and `Checkbox`) and the **abstract factory** (the interface that creates those products). This design makes it possible to swap each **product family** with minimal changes to business code. However, once interfaces are exposed outside a module or published to other development teams, they become **a contract relied upon by multiple parties**. A seemingly small change can force all concrete products, concrete factories, and affected clients to update.
 
-Bài thuộc chương **Chi phí và đánh đổi** này tập trung vào quyết định cần đưa ra **trước khi công khai API**: nên ổn định những phần nào của product interface, dự báo chi phí thay đổi ra sao, và làm thế nào để bổ sung chức năng mà không phá vỡ các họ sản phẩm đang hoạt động.
+This lesson in the **Costs and Trade-offs** chapter focuses on decisions to make **before publishing an API**: which parts of a product interface to stabilize, how to forecast change costs, and how to add functionality without breaking active product families.
 
-## 1. Phân biệt API nội bộ với hợp đồng công khai
+## 1. Distinguishing an internal API from a public contract
 
-Một interface Java tồn tại trong mã nguồn chưa chắc đã là **public API** theo nghĩa hợp đồng hỗ trợ bên ngoài. Cần xác định **ai có quyền sử dụng hoặc hiện thực nó**.
+The fact that a Java interface exists in source code does not make it a **public API** in the sense of an externally supported contract. You must identify **who is allowed to use or implement it**.
 
-| Phạm vi sử dụng | Ai phụ thuộc vào hợp đồng? | Hệ quả khi thay đổi |
+| Usage scope | Who depends on the contract? | Consequence when changed |
 | --- | --- | --- |
-| **Nội bộ một module** | Nhóm sở hữu module kiểm soát cả client lẫn implementations | Có thể refactor đồng bộ và triển khai cùng một bản phát hành |
-| **API dùng chung giữa nhiều module/nhóm** | Client có thể phát hành ở nhịp khác nhau | Phải quan tâm tương thích nguồn, nhị phân và hành vi |
-| **SPI hoặc API cho plugin** | Bên thứ ba tự viết concrete products/factories | Thay đổi interface có thể buộc nhiều nhà cung cấp cập nhật |
-| **Thư viện công khai** | Người dùng không do nhóm phát triển kiểm soát | Cần chính sách phiên bản, tài liệu nâng cấp và chu kỳ ngừng hỗ trợ |
+| **Internal to one module** | The owning team controls both clients and implementations | Can refactor synchronously and deploy in a single release |
+| **Shared API across multiple modules/teams** | Clients may release on different cadences | Must care about source, binary, and behavioral compatibility |
+| **SPI or plugin API** | Third parties write their own concrete products/factories | Interface changes can force numerous providers to update |
+| **Public library** | Users outside the development team's control | Needs versioning policies, upgrade guides, and deprecation cycles |
 
-**API** (*Application Programming Interface*) thường là hợp đồng phía **người sử dụng** gọi vào. **SPI** (*Service Provider Interface*) là hợp đồng mà **người cung cấp triển khai** phải hiện thực. Trong Abstract Factory, một interface có thể đồng thời đóng cả hai vai trò: client gọi `createButton()`, còn tác giả plugin viết `WindowsFactory implements GUIFactory`.
+An **API** (*Application Programming Interface*) is usually the contract called by the **consumer**. An **SPI** (*Service Provider Interface*) is the contract that **implementation providers** must implement. In Abstract Factory, an interface can play both roles simultaneously: clients call `createButton()`, while plugin authors write `WindowsFactory implements GUIFactory`.
 
-Vì vậy, trước khi đặt `public` cho một abstract product/factory, cần trả lời:
+Therefore, before marking an abstract product or factory `public`, answer:
 
-1. Client bên ngoài có được **gọi** interface này không?
-2. Plugin bên ngoài có được **implements** interface này không?
-3. Có thể cập nhật đồng thời tất cả các implementations khi phát hành phiên bản mới không?
-4. Những đảm bảo nào được công bố: kiểu trả về, khả năng không null, vòng đời, trạng thái, lỗi, tương thích theo họ?
+1. Are external clients allowed to **call** this interface?
+2. Are external plugins allowed to **implement** (`implements`) this interface?
+3. Can all implementations be updated simultaneously when releasing a new version?
+4. What guarantees are published: return types, non-nullability, lifecycle, state, errors, and family compatibility?
 
-Việc interface có khai báo từ khóa `public` **không tự quyết định toàn bộ chính sách hỗ trợ**; nhưng một khi đã công bố và có người phụ thuộc, thay đổi tùy tiện sẽ trở nên tốn kém.
+Declaring an interface with the `public` keyword **does not by itself determine the full support policy**; yet once published and depended upon, arbitrary changes become expensive.
 
-## 2. Hai trục thay đổi của Abstract Factory
+## 2. Two change axes of Abstract Factory
 
-Xét một bộ giao diện có hai loại sản phẩm:
+Consider a UI suite with two product types:
 
-| Họ / Loại sản phẩm | Button | Checkbox |
+| Family / Product type | Button | Checkbox |
 | --- | --- | --- |
 | Light | LightButton | LightCheckbox |
 | Dark | DarkButton | DarkCheckbox |
 
-Hợp đồng công khai ban đầu có thể rất nhỏ:
+The initial public contract can be very small:
 
 ~~~java
 public interface Button {
@@ -52,76 +52,76 @@ public interface GUIFactory {
 }
 ~~~
 
-Đây là **ba tệp Java độc lập** nếu được viết dưới dạng `public` top-level trong một dự án thực. Hai loại sản phẩm `Button` và `Checkbox` đóng vai trò các **cột**, hai họ `Light` và `Dark` đóng vai trò các **hàng**.
+These are **three separate Java files** when written as `public` top-level types in a real project. The two product types `Button` and `Checkbox` act as **columns**, while the two families `Light` and `Dark` act as **rows**.
 
-### Thêm họ mới
+### Adding a new family
 
-Nếu chỉ thêm họ `HighContrast` nhưng vẫn cần đúng `Button` và `Checkbox`, ta thường viết:
+If you only add the `HighContrast` family and still need the exact same `Button` and `Checkbox`, you typically write:
 
 - `HighContrastButton implements Button`.
 - `HighContrastCheckbox implements Checkbox`.
 - `HighContrastFactory implements GUIFactory`.
 
-Các interface công khai có thể **giữ nguyên**. Đây là hướng mở rộng mà Abstract Factory xử lý tương đối thuận tiện, với điều kiện họ mới đáp ứng cùng hợp đồng và mọi quy tắc tương thích.
+Public interfaces can **remain unchanged**. This is the extension direction that Abstract Factory handles relatively smoothly, provided the new family satisfies the same contracts and all compatibility rules.
 
-### Thêm loại hoặc hành vi mới
+### Adding a new type or new behavior
 
-Nếu muốn **tất cả Button** có thêm phương thức `setIcon(...)`, hoặc muốn **mọi GUIFactory** tạo được một loại `Tooltip` mới, bài toán khác hẳn:
+If you want **all Buttons** to have a new `setIcon(...)` method, or want **every GUIFactory** to create a new `Tooltip` type, the problem is completely different:
 
-- Thêm một phương thức trừu tượng vào `Button` ảnh hưởng đến **mọi lớp triển khai Button**.
-- Thêm `Tooltip createTooltip()` vào `GUIFactory` ảnh hưởng đến **mọi concrete factory**.
-- Client có thể phải quyết định cách xử lý chức năng mới ở các họ chưa hỗ trợ.
+- Adding an abstract method to `Button` affects **every class implementing Button**.
+- Adding `Tooltip createTooltip()` to `GUIFactory` affects **every concrete factory**.
+- Clients may have to decide how to handle the new capability for families that do not yet support it.
 
-Giả sử có `F` họ và mỗi họ có một lớp hiện thực cho `Button`. Khi bổ sung một **phương thức bắt buộc** cho `Button`, ít nhất `F` lớp hiện thực có khả năng cần thay đổi. Nếu số concrete implementations lớn hơn số họ hoặc nhiều plugin bên ngoài hiện thực sản phẩm, phạm vi ảnh hưởng còn rộng hơn.
+Suppose there are `F` families and each family has one implementation class for `Button`. When adding a **mandatory method** to `Button`, at least `F` implementation classes are likely to require changes. If the number of concrete implementations exceeds the number of families or many external plugins implement the product, the blast radius is even wider.
 
-Đây là lý do **độ ổn định của product interface** quyết định phần lớn chi phí mở rộng và bảo trì của Abstract Factory.
+This is why **product interface stability** determines most of the extension and maintenance cost of Abstract Factory.
 
-## 3. Điều gì thực sự nằm trong hợp đồng product interface?
+## 3. What actually belongs in a product interface contract?
 
-Hợp đồng không chỉ là danh sách phương thức. Trước khi công khai, cần xác định cả **ý nghĩa hành vi**.
+A contract is not just a list of method signatures. Before publishing, **behavioral semantics** must also be defined.
 
-| Thành phần của hợp đồng | Câu hỏi cần làm rõ |
+| Contract component | Questions to clarify |
 | --- | --- |
-| **Tên, tham số, kiểu trả về** | Các họ có thể thực hiện hợp đồng này lâu dài không? |
-| **Tiền điều kiện** | Client được truyền `null`, chuỗi rỗng, giá trị ngoài phạm vi không? |
-| **Hậu điều kiện** | `render()` bảo đảm trả chuỗi không null hay có thể thất bại? |
-| **Trạng thái và vòng đời** | Đối tượng có thể dùng lại không; khi nào phải giải phóng tài nguyên? |
-| **Thread safety** | Có thể gọi từ nhiều thread hay chỉ từ UI thread? |
-| **Lỗi** | Lỗi không hỗ trợ, cấu hình sai và lỗi runtime được báo bằng cách nào? |
-| **Tính tương thích** | Những sản phẩm nào phải cùng họ hoặc cùng phiên bản giao thức? |
-| **Khả năng mở rộng** | Tính năng nào có thể bổ sung như capability độc lập? |
+| **Names, parameters, return types** | Can all families fulfill this contract over the long term? |
+| **Preconditions** | May clients pass `null`, empty strings, or out-of-range values? |
+| **Postconditions** | Does `render()` guarantee a non-null string or can it fail? |
+| **State and lifecycle** | Can the object be reused; when must resources be released? |
+| **Thread safety** | Can it be called from multiple threads or only from the UI thread? |
+| **Errors** | How are unsupported operations, bad configs, and runtime errors reported? |
+| **Compatibility** | Which products must share the same family or protocol version? |
+| **Extensibility** | Which features can be added as independent capabilities? |
 
-Ví dụ, `Button.render()` trả về `String`. Việc đổi **ý nghĩa** của chuỗi trả về từ “mô tả có thể hiển thị” sang “mã cấu hình JSON” có thể khiến client hoạt động sai **dù chữ ký Java không đổi**. Tương tự, việc một implementation bất ngờ bắt đầu ném exception ở trường hợp trước đây hợp lệ là một thay đổi ngữ nghĩa.
+For example, `Button.render()` returns a `String`. Changing the **meaning** of the returned string from "displayable description" to "JSON configuration string" can break clients **even though the Java signature is unchanged**. Similarly, an implementation suddenly throwing an exception in a previously valid case is a semantic change.
 
-Khi thiết kế abstract product, hãy đưa vào interface **hành vi tối thiểu mà tất cả các họ có thể cung cấp đúng nghĩa**, thay vì sao chép đầy đủ API của một nền tảng cụ thể.
+When designing an abstract product, include in the interface **the minimal behavior that all families can meaningfully provide**, rather than copying the full API of one concrete platform.
 
-## 4. Ba lớp tương thích cần đánh giá
+## 4. Three compatibility layers to evaluate
 
-Không nên chỉ hỏi “chương trình có biên dịch không?”. Một thay đổi của public interface có thể tác động ở ba lớp khác nhau:
+Do not merely ask "does the program compile?". A change to a public interface can strike at three different layers:
 
-1. **Source compatibility (tương thích mã nguồn):** mã client và implementation cũ có biên dịch lại với API mới mà không sửa không?
-2. **Binary compatibility (tương thích nhị phân):** các file `.class` đã biên dịch với API cũ có tiếp tục liên kết và chạy với thư viện mới không?
-3. **Behavioral compatibility (tương thích hành vi):** các giả định hợp lệ của client về kết quả, trạng thái, lỗi và ý nghĩa phương thức có còn đúng không?
+1. **Source compatibility:** does old client and implementation source code recompile against the new API without modification?
+2. **Binary compatibility:** do `.class` files compiled against the old API continue linking and running with the new library?
+3. **Behavioral compatibility:** do valid client assumptions about results, state, errors, and method meaning still hold?
 
-Một thay đổi có thể **qua lớp này nhưng thất bại ở lớp khác**. Đặc biệt, Java không đảm bảo rằng “thay đổi không gây lỗi liên kết nhị phân” đồng nghĩa với “mọi lệnh gọi chạy an toàn”.
+A change may **pass one layer yet fail at another**. In particular, Java does not guarantee that "a change causes no binary linking error" means "every call runs safely."
 
-### 4.1. Một số thay đổi thường gặp
+### 4.1. Some common changes
 
-| Thay đổi trên API công khai | Tác động đáng chú ý |
+| Change to public API | Notable impact |
 | --- | --- |
-| **Thêm phương thức abstract vào Button** | Các lớp implements cũ cần bổ sung phương thức khi biên dịch lại. Lớp cũ có thể vẫn liên kết, nhưng gọi phương thức mới trên lớp chưa hiện thực có thể gây `AbstractMethodError`. |
-| **Thêm phương thức abstract vào GUIFactory** | Tất cả concrete factory triển khai hợp đồng cần cập nhật khi biên dịch lại; các factory cũ có nguy cơ lỗi khi client gọi phương thức mới. |
-| **Thêm phương thức default vào interface** | Implementation không nhất thiết phải viết lại phương thức, nhưng có thể phát sinh xung đột với các default method/interface khác; hành vi mặc định phải thực sự hợp lệ cho mọi họ. |
-| **Đổi tên, bỏ phương thức, đổi kiểu tham số/kiểu trả về** | Có thể làm mã nguồn không biên dịch hoặc làm client nhị phân cũ gặp lỗi liên kết như `NoSuchMethodError`; mức độ tùy dạng thay đổi và cách Java biên dịch nó. |
-| **Thêm overload** | Thường là mở rộng, nhưng có thể làm lời gọi với `null`, lambda hoặc các kiểu chuyển đổi trở nên mơ hồ khi biên dịch lại. |
-| **Thêm checked exception vào hợp đồng** | Mã nguồn client biên dịch lại có thể phải xử lý hoặc khai báo exception; checked exception không tự làm thay đổi JVM method descriptor. |
-| **Thay đổi ngữ nghĩa, nullability hoặc thread-safety** | Có thể phá vỡ client tại runtime dù chữ ký phương thức hoàn toàn giống trước. |
+| **Add abstract method to Button** | Old implementing classes must add the method when recompiling. Precompiled classes may still link, yet calling the new method on an unupdated class can throw `AbstractMethodError`. |
+| **Add abstract method to GUIFactory** | All concrete factories implementing the contract must update on recompilation; older factories risk failing when clients call the new method. |
+| **Add `default` method to interface** | Implementations do not necessarily have to rewrite the method, yet conflicts with other default methods/interfaces can arise; default behavior must be genuinely valid for all families. |
+| **Rename/remove method, change parameter/return types** | Can break source compilation or cause old binary clients to hit linkage errors like `NoSuchMethodError`; severity depends on the change kind and how Java compiles it. |
+| **Add overload** | Usually additive, yet can make calls with `null`, lambdas, or convertible types ambiguous upon recompilation. |
+| **Add checked exception to contract** | Recompiled client source may have to catch or declare the exception; checked exceptions do not by themselves alter the JVM method descriptor. |
+| **Change semantics, nullability, or thread-safety** | Can break clients at runtime even though the method signature looks identical to before. |
 
-Bảng trên mô tả **các nguy cơ thực tế**, không phải quy tắc “mọi thay đổi kiểu X luôn phá mọi binary”. Với một API Java đã công khai rộng rãi, cần kiểm tra tương thích theo **ngữ cảnh chữ ký và phiên bản cụ thể**, thay vì suy luận chỉ từ tên thao tác sửa.
+The table above describes **real risks**, not a rule that "every change of kind X always breaks every binary." For a widely published Java API, compatibility must be verified against the **specific signature and version context**, rather than inferred solely from the name of the edit operation.
 
-### 4.2. Vì sao thêm abstract method là thay đổi nhiều rủi ro?
+### 4.2. Why is adding an abstract method high-risk?
 
-Giả sử thư viện v1 công bố:
+Suppose library v1 publishes:
 
 ~~~java
 public interface Button {
@@ -129,7 +129,7 @@ public interface Button {
 }
 ~~~
 
-Plugin bên ngoài có thể đã biên dịch lớp:
+An external plugin may have compiled the class:
 
 ~~~java
 public final class LegacyButton implements Button {
@@ -140,34 +140,34 @@ public final class LegacyButton implements Button {
 }
 ~~~
 
-Nếu thư viện v2 thay interface thành:
+If library v2 changes the interface to:
 
 ~~~java
 public interface Button {
     String render();
-    String iconName(); // Phương thức abstract mới.
+    String iconName(); // New abstract method.
 }
 ~~~
 
-Khi biên dịch lại `LegacyButton` theo v2, lớp thiếu `iconName()` nên không đáp ứng hợp đồng. Trong các tình huống triển khai cũ đã biên dịch, JVM có thể chỉ báo `AbstractMethodError` **khi thực sự gọi** phương thức mới trên đối tượng đó. Điều này rất khó chịu với plugin được cập nhật độc lập vì lỗi có thể không xuất hiện ở lúc khởi động.
+When recompiling `LegacyButton` against v2, the class lacks `iconName()` and fails to satisfy the contract. In already-compiled legacy deployments, the JVM may only report `AbstractMethodError` **when the new method is actually invoked** on that object. This is very troublesome for independently updated plugins because the failure might not appear at startup.
 
-Nếu icon chỉ phục vụ một nhóm Button, bắt **mọi** Button phải công bố `iconName()` là dấu hiệu interface quá rộng. Trước khi công khai API, nên dự đoán những năng lực nào thực sự **bắt buộc cho tất cả các họ**.
+If icons only serve one subset of Buttons, forcing **every** Button to expose `iconName()` is a sign of an overly broad interface. Before publishing the API, anticipate which capabilities are truly **mandatory for all families**.
 
-## 5. Ba câu hỏi trước khi đưa một phương thức vào product interface
+## 5. Three questions before putting a method into a product interface
 
-Khi có đề xuất thêm `iconName()`, `setNativeHandle()` hoặc `enableAnimation()`, hãy đặt ba câu hỏi:
+When someone proposes adding `iconName()`, `setNativeHandle()`, or `enableAnimation()`, ask three questions:
 
-**Câu hỏi 1 — Có phải yêu cầu cốt lõi của mọi họ?** Nếu một họ dùng console, một họ dùng desktop và một họ dùng thiết bị không có icon, hành vi icon có thể không có ý nghĩa chung.
+**Question 1 — Is it a core requirement of every family?** If one family uses a console, another uses desktop, and another uses devices without icons, icon behavior may have no shared meaning.
 
-**Câu hỏi 2 — Có định nghĩa được ngữ nghĩa nhất quán?** `render()` có thể tương đối chung; nhưng `getWindowsHandle()` thì không. Trả `null` hoặc ném `UnsupportedOperationException` ở hầu hết các họ không tạo ra một abstraction tốt.
+**Question 2 — Can consistent semantics be defined?** `render()` can be fairly general, whereas `getWindowsHandle()` is not. Returning `null` or throwing `UnsupportedOperationException` in most families does not produce a good abstraction.
 
-**Câu hỏi 3 — Có dự đoán được phiên bản và vòng đời của hành vi?** API công khai thường tồn tại lâu hơn một implementation. Nếu một hành vi có khả năng thay đổi liên tục, có thể đặt nó trong một **capability interface** tách biệt thay vì buộc mọi product biết đến nó.
+**Question 3 — Can the behavior's versioning and lifecycle be anticipated?** A public API often outlives any single implementation. If a behavior is likely to evolve continuously, it can be placed in a separate **capability interface** rather than forcing every product to know about it.
 
-Điểm cân bằng là: interface **đủ nhỏ để ổn định**, nhưng **đủ ý nghĩa để client dựa vào**. Không phải cứ ít phương thức là tốt; một interface thiếu các hành vi thật sự bất biến sẽ buộc client dùng ép kiểu hoặc biết quá nhiều chi tiết.
+The balance point is: an interface **small enough to stay stable**, yet **meaningful enough for clients to rely on**. Fewer methods are not automatically better; an interface missing genuinely invariant behaviors forces clients to cast or know too many details.
 
-## 6. Mở rộng bằng capability interface mà không sửa hợp đồng cũ
+## 6. Extending via capability interfaces without editing the old contract
 
-Giả sử v1 chỉ yêu cầu Button và Checkbox cơ bản. Sau khi phát hành, ứng dụng bổ sung nút có icon cho một số chủ đề. Có thể công bố **interface mới**:
+Suppose v1 only requires basic Button and Checkbox. After release, the application adds icon buttons for certain themes. A **new interface** can be published:
 
 ~~~java
 interface IconButton extends Button {
@@ -175,13 +175,13 @@ interface IconButton extends Button {
 }
 ~~~
 
-Với hướng này:
+With this approach:
 
-- `Button` **không đổi**; các implementation cũ vẫn đáp ứng hợp đồng ban đầu.
-- Các implementation muốn hỗ trợ icon có thể triển khai `IconButton`.
-- Chức năng cần icon phụ thuộc vào `IconButton`, còn màn hình cơ bản tiếp tục chỉ phụ thuộc vào `Button`.
+- `Button` **does not change**; older implementations still satisfy the initial contract.
+- Implementations wishing to support icons can implement `IconButton`.
+- Features needing icons depend on `IconButton`, while basic screens continue depending only on `Button`.
 
-Tương tự, không nhất thiết bổ sung `createIconButton()` vào `GUIFactory` nếu chỉ một số họ có năng lực đó. Có thể khai báo **factory mở rộng**:
+Similarly, there is no need to add `createIconButton()` to `GUIFactory` if only some families possess that capability. You can declare an **extended factory**:
 
 ~~~java
 interface IconGUIFactory extends GUIFactory {
@@ -189,9 +189,9 @@ interface IconGUIFactory extends GUIFactory {
 }
 ~~~
 
-**IconGUIFactory** là một hợp đồng bổ sung. Những concrete factory cũ chỉ triển khai `GUIFactory` vẫn hợp lệ; các họ muốn cung cấp icon triển khai thêm hợp đồng mở rộng.
+**IconGUIFactory** is an additive contract. Legacy concrete factories implementing only `GUIFactory` remain valid; families offering icons additionally implement the extended contract.
 
-### 6.1. Sơ đồ lớp
+### 6.1. Class diagram
 
 ~~~mermaid
 classDiagram
@@ -230,17 +230,17 @@ classDiagram
     IconGUIFactory ..> IconButton : creates
 ~~~
 
-Ở sơ đồ Mermaid, mũi tên tam giác rỗng từ interface con đến interface cha biểu diễn **kế thừa hợp đồng**; mũi tên nét đứt từ concrete factory đến interface biểu diễn **realization**. Phần code dưới đây triển khai cấu trúc này.
+In the Mermaid diagram, hollow-triangle arrows from child interface to parent interface represent **contract inheritance**; dashed arrows from concrete factories to interfaces represent **realization**. The code below implements this structure.
 
-### 6.2. Ví dụ Java hoàn chỉnh
+### 6.2. Complete Java example
 
-Ví dụ chạy độc lập trong **Main.java**, với Java 8 trở lên. Họ **Light** chỉ hỗ trợ API cơ bản; họ **Dark** hỗ trợ API cơ bản và khả năng tạo IconButton. Mã SettingsPanel **không đổi** dù factory nhận vào khác nhau.
+Standalone runnable example in **Main.java**, using Java 8 or newer. The **Light** family supports only the basic API; the **Dark** family supports the basic API plus the capability to create IconButton. SettingsPanel code **does not change** even though the factory passed in differs.
 
 ~~~java
 import java.util.Objects;
 
 public class Main {
-    // Hợp đồng sản phẩm v1: giữ ổn định cho tất cả các họ.
+    // Product contract v1: kept stable across all families.
     interface Button {
         String render();
     }
@@ -254,7 +254,7 @@ public class Main {
         Checkbox createCheckbox();
     }
 
-    // Hợp đồng mở rộng dành riêng cho năng lực icon.
+    // Extended contract dedicated to the icon capability.
     interface IconButton extends Button {
         String iconName();
     }
@@ -263,7 +263,7 @@ public class Main {
         IconButton createIconButton(String iconName);
     }
 
-    // Họ Light: hiện thực các sản phẩm v1.
+    // Light family: implements v1 products.
     static final class LightButton implements Button {
         @Override
         public String render() {
@@ -290,7 +290,7 @@ public class Main {
         }
     }
 
-    // Họ Dark: hiện thực các sản phẩm v1 và năng lực icon.
+    // Dark family: implements v1 products and icon capability.
     static final class DarkButton implements Button {
         @Override
         public String render() {
@@ -340,7 +340,7 @@ public class Main {
         }
     }
 
-    // Client cũ: chỉ cần hợp đồng cơ bản.
+    // Legacy client: needs only the basic contract.
     static final class SettingsPanel {
         private final Button button;
         private final Checkbox checkbox;
@@ -362,7 +362,7 @@ public class Main {
     public static void main(String[] args) {
         if (args.length > 2) {
             throw new IllegalArgumentException(
-                    "Cách dùng: java Main [light|dark] [icon]");
+                    "Usage: java Main [light|dark] [icon]");
         }
 
         String theme = args.length == 0 ? "light" : args[0];
@@ -373,23 +373,23 @@ public class Main {
             factory = new DarkFactory();
         } else {
             throw new IllegalArgumentException(
-                    "Chủ đề không hợp lệ: " + theme);
+                    "Invalid theme: " + theme);
         }
 
         boolean needIcon = args.length == 2;
         if (needIcon && !"icon".equalsIgnoreCase(args[1])) {
             throw new IllegalArgumentException(
-                    "Tùy chọn không hợp lệ: " + args[1]);
+                    "Invalid option: " + args[1]);
         }
 
-        // Dùng hợp đồng công khai ban đầu.
+        // Use the original public contract.
         System.out.println(new SettingsPanel(factory).render());
 
         if (needIcon) {
-            // Kiểm tra một khả năng mở rộng được yêu cầu.
+            // Check a requested extended capability.
             if (!(factory instanceof IconGUIFactory)) {
                 throw new UnsupportedOperationException(
-                        "Họ " + theme + " không hỗ trợ IconButton");
+                        "Family " + theme + " does not support IconButton");
             }
 
             IconGUIFactory iconFactory = (IconGUIFactory) factory;
@@ -401,7 +401,7 @@ public class Main {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~text
 javac -encoding UTF-8 Main.java
@@ -420,70 +420,70 @@ java Main dark icon
 [Dark] IconButton (save), icon=save
 ~~~
 
-Nếu chạy `java Main light icon`, chương trình in hai thành phần cơ bản rồi ném `UnsupportedOperationException` với thông báo họ Light không hỗ trợ IconButton. Đây là một **chính sách từ chối yêu cầu không được hỗ trợ**, không phải bằng chứng API cũ bị lỗi.
+Running `java Main light icon` prints the two basic components and then throws `UnsupportedOperationException` with a message stating that the Light family does not support IconButton. This is a **policy for rejecting unsupported requests**, not evidence that the old API is broken.
 
-### 6.3. Đọc kết quả theo góc nhìn tương thích API
+### 6.3. Reading the result from an API compatibility perspective
 
-1. **Client cũ vẫn giữ nguyên.** SettingsPanel chỉ biết Button, Checkbox và GUIFactory.
-2. **Factory cũ không cần sửa.** LightFactory không buộc phải hiện thực phương thức `createIconButton()`.
-3. **Chức năng mới có hợp đồng riêng.** Những nơi bắt buộc phải có icon có thể yêu cầu `IconGUIFactory` ngay từ constructor, thay vì tự làm `instanceof` ở nhiều client.
-4. **Điểm chọn cấu hình phải xử lý năng lực.** Nếu cho phép người dùng chọn Light rồi yêu cầu icon, composition root cần báo lỗi sớm hoặc có chính sách thay thế hợp lệ.
+1. **Old clients stay unchanged.** SettingsPanel knows only Button, Checkbox, and GUIFactory.
+2. **Old factories need no edits.** LightFactory is not forced to implement `createIconButton()`.
+3. **New features have their own contract.** Places that strictly require icons can demand `IconGUIFactory` directly in their constructor, rather than scattering `instanceof` checks across multiple clients.
+4. **Configuration selection must handle capabilities.** If users are allowed to pick Light and then request icons, the composition root must fail early or have a valid fallback policy.
 
-Cách phân nhánh trong `main()` chỉ để minh họa. Trong ứng dụng lớn, nên đưa việc **kiểm tra capability** vào bước lựa chọn/cấu hình và truyền đúng loại factory cho từng client, tránh rải điều kiện `instanceof` khắp mã nghiệp vụ.
+The branching inside `main()` is purely illustrative. In large applications, **capability checking** should be placed at the selection/configuration step and the exact factory type passed to each client, avoiding scattered `instanceof` checks throughout business code.
 
-## 7. Phương án dùng default method: khi nào phù hợp?
+## 7. Using `default` methods: when is it appropriate?
 
-Java 8 cho phép thêm **default method** vào interface. Với một hành vi có **giá trị mặc định đúng cho tất cả các implementation**, đây có thể là cách mở rộng hợp đồng mà không buộc từng lớp cũ viết lại.
+Java 8 allows adding **`default` methods** to interfaces. For a behavior with a **valid default value for all implementations**, this can be a way to extend a contract without forcing every old class to be rewritten.
 
 ~~~java
 interface Button {
     String render();
 
-    // Chỉ phù hợp nếu mô tả mặc định có ngữ nghĩa đúng cho mọi Button.
+    // Only appropriate if the default description is semantically valid for every Button.
     default String description() {
         return render();
     }
 }
 ~~~
 
-Tuy nhiên, default method không phải “nút bấm cứu tương thích” cho mọi tình huống:
+However, `default` methods are not a "compatibility rescue button" for every situation:
 
-- Nếu phương thức mới mặc định là **không làm gì**, nhưng client cần một hành vi bắt buộc, API có thể **che giấu việc một họ không hỗ trợ**.
-- Hai interface khác nhau có thể cùng cung cấp một default method gây **xung đột kế thừa**, buộc lớp triển khai xử lý khi biên dịch lại hoặc gây vấn đề tương thích khi kết hợp các bản thư viện.
-- Một phương thức mặc định mới có thể thay đổi cách phân giải method hoặc tương tác với các lớp có phương thức trùng tên.
-- Hành vi mặc định chưa chắc phù hợp với các concrete products tồn tại nhiều năm trước đó.
+- If the new method defaults to **doing nothing**, yet clients expect mandatory behavior, the API can **hide the fact that a family lacks support**.
+- Two different interfaces can provide the same default method, causing an **inheritance conflict** that forces implementing classes to resolve it on recompilation or causes compatibility issues when mixing library versions.
+- A new default method can alter method resolution or interact with classes that already have a method with the same name.
+- The default behavior may not suit concrete products written years earlier.
 
-Ví dụ sau có vẻ tiện nhưng nguy hiểm nếu icon là yêu cầu thật:
+The following example looks convenient, yet is dangerous if icons are a genuine requirement:
 
 ~~~java
-// Phản ví dụ về ngữ nghĩa; không đặt cùng interface Button của ví dụ chính.
+// Semantic anti-pattern; do not place alongside the main example's Button interface.
 interface ButtonWithQuestionableDefault {
     String render();
 
     default String renderWithIcon(String iconName) {
-        return render(); // Âm thầm bỏ qua icon được yêu cầu.
+        return render(); // Silently ignores the requested icon.
     }
 }
 ~~~
 
-Kết luận khi xét default method là: **có giá trị mặc định đúng đắn không?** Nếu không có, hãy cân nhắc **capability interface**, factory mở rộng hoặc phiên bản API mới.
+The takeaway when considering `default` methods is: **is there a sound default value?** If not, consider a **capability interface**, an extended factory, or a new API version.
 
-## 8. Khi thay đổi là bắt buộc: lập kế hoạch phiên bản và di trú
+## 8. When change is unavoidable: planning versioning and migration
 
-Không phải yêu cầu nào cũng có thể mở rộng bằng một interface phụ. Nếu mọi Button từ nay bắt buộc có **accessibility name** theo hợp đồng mới, đội phát triển cần lập kế hoạch để các implementation thực sự đáp ứng quy tắc. Không nên coi một giá trị mặc định thiếu ý nghĩa là tương đương với việc triển khai đầy đủ.
+Not every requirement can be added via a side interface. If every Button must from now on have an **accessibility name** under a new contract, the development team must plan so implementations genuinely fulfill the rule. A meaningless default value should not be treated as equivalent to a full implementation.
 
-Một quy trình nâng cấp có thể gồm:
+An upgrade process may include:
 
-1. **Định nghĩa hợp đồng mới:** làm rõ nội dung, tiền/hậu điều kiện, nullability và test tương thích.
-2. **Khảo sát người dùng hợp đồng:** liệt kê các nhóm/team/plugin đang `implements Button` và những client đang gọi nó.
-3. **Chuẩn bị đường di trú:** cung cấp interface mở rộng tạm thời, adapter hoặc một API phiên bản mới nếu cần.
-4. **Thông báo phạm vi thay đổi:** tài liệu phiên bản phải chỉ rõ mã nào cần sửa, điểm thay thế và hành vi mới.
-5. **Kiểm thử phiên bản kết hợp:** chạy client/implementation cũ với thư viện mới ở những tổ hợp có cam kết hỗ trợ.
-6. **Loại bỏ hợp đồng cũ theo chính sách đã công bố:** chỉ sau khi có lộ trình và mốc ngừng hỗ trợ phù hợp.
+1. **Define the new contract:** clarify semantics, pre/postconditions, nullability, and compatibility tests.
+2. **Survey contract consumers:** list teams/plugins implementing `Button` (`implements Button`) and clients calling it.
+3. **Prepare a migration path:** provide temporary extension interfaces, adapters, or a versioned API if needed.
+4. **Communicate change scope:** release notes must specify which code needs edits, replacement points, and new behaviors.
+5. **Test mixed versions:** run old clients/implementations against the new library in all combinations committed for support.
+6. **Remove the old contract per published policy:** only after an appropriate roadmap and deprecation milestone.
 
-### 8.1. Versioned interface có thể giúp tách thời điểm nâng cấp
+### 8.1. Versioned interfaces can decouple upgrade timing
 
-Nếu một hợp đồng mới thực sự khác về ngữ nghĩa:
+If a new contract genuinely differs in semantics:
 
 ~~~java
 interface ButtonV1 {
@@ -495,95 +495,95 @@ interface ButtonV2 extends ButtonV1 {
 }
 ~~~
 
-ButtonV2 diễn tả **khả năng bổ sung**; lớp chỉ triển khai ButtonV1 không tự động trở thành ButtonV2. Client cần tính năng mới phụ thuộc vào ButtonV2 và hệ thống phải cung cấp implementation tương ứng. Nếu sự khác biệt đến mức không thể kế thừa hợp lý, hai API riêng và một **adapter** có thể phù hợp hơn.
+ButtonV2 expresses an **additional capability**; a class implementing only ButtonV1 does not automatically become a ButtonV2. Clients needing the new feature depend on ButtonV2, and the system must provide corresponding implementations. If the differences are too large for sensible inheritance, two separate APIs and an **adapter** may be more suitable.
 
-Đặt hậu tố V2 chỉ là một **ví dụ biểu diễn phiên bản**, không phải yêu cầu mọi dự án phải giữ V1/V2 mãi mãi. Cần quyết định dựa trên chính sách phát hành, số người phụ thuộc và chi phí duy trì song song.
+Adding a V2 suffix is merely a **versioning notation example**, not a rule that every project must keep V1/V2 forever. Decisions should reflect release policies, consumer count, and the cost of parallel maintenance.
 
-### 8.2. Semantic versioning không thay thế kiểm thử
+### 8.2. Semantic versioning does not replace testing
 
-Với thư viện áp dụng **Semantic Versioning**, thay đổi API không tương thích thông thường phải được công bố ở **major version** theo chính sách dự án. Tuy nhiên, việc tăng phiên bản không tự làm cho client và plugin tương thích. Hãy tài liệu hóa rõ:
+For libraries following **Semantic Versioning**, breaking API changes must normally be published in a **major version** according to project policy. However, bumping the version number does not automatically make clients and plugins compatible. Document clearly:
 
-- API nào thay đổi (abstract products, abstract factory, factory registry, SPI).
-- Mã cũ nào còn được hỗ trợ và trong thời gian bao lâu.
-- Đâu là bản thay thế, hướng dẫn biên dịch lại và các hành vi cần sửa.
-- Cần kiểm thử trên **classpath/module path** và các phiên bản plugin nào.
+- Which APIs changed (abstract products, abstract factory, factory registry, SPI).
+- Which legacy code remains supported and for how long.
+- What the replacements are, recompilation instructions, and behaviors that must be updated.
+- Which **classpath/module path** setups and plugin versions must be tested.
 
-Một hệ thống có nhiều nhà cung cấp factory thường cần **ma trận hỗ trợ phiên bản** để tránh chạy một plugin cũ với host không phù hợp.
+A system with multiple factory providers often needs a **version support matrix** to avoid running an older plugin with an incompatible host.
 
-## 9. Kiểm tra API trước khi công khai
+## 9. Checking an API before publishing
 
-Việc “đóng băng” một interface không có nghĩa là không bao giờ được thay đổi. Nghĩa thực tế là **chỉ công bố những bảo đảm có thể duy trì**, còn phần chưa ổn định được đặt ở ranh giới mở rộng rõ ràng.
+"Freezing" an interface does not mean it can never change. In practice, it means **only publishing guarantees that can be sustained**, while placing unstable parts behind clear extension boundaries.
 
-### 9.1. Checklist quyết định
+### 9.1. Decision checklist
 
-- [ ] Đã xác định **client** và **người triển khai** từng interface, gồm plugin bên ngoài nếu có.
-- [ ] Từng phương thức của abstract product là hành vi **cốt lõi có ý nghĩa với mọi họ**.
-- [ ] Kiểu tham số và kiểu trả về không lộ chi tiết một nền tảng cụ thể mà các họ khác khó hỗ trợ.
-- [ ] Hợp đồng mô tả nullability, exception, vòng đời, thread-safety và ngữ nghĩa kết quả.
-- [ ] Abstract Factory chỉ yêu cầu tạo **những loại sản phẩm cốt lõi** phù hợp với mọi họ đã cam kết hỗ trợ.
-- [ ] Những tính năng có khả năng thay đổi được xem xét dưới dạng capability interface hoặc factory mở rộng.
-- [ ] Đã thử mô phỏng **thêm một họ mới** và **thêm một khả năng mới** để kiểm tra phạm vi sửa đổi.
-- [ ] Có chính sách versioning/deprecation, tài liệu nâng cấp và cách phát hiện lỗi ở runtime.
-- [ ] Có kiểm thử hợp đồng cho mọi concrete factory và các implementation mà nhóm phát triển kiểm soát.
-- [ ] Nếu hỗ trợ plugin, đã xem xét ma trận **host version × plugin version** ở thời điểm triển khai.
+- [ ] Identified both **clients** and **implementers** of each interface, including external plugins if any.
+- [ ] Each abstract product method represents **core behavior meaningful to every family**.
+- [ ] Parameter and return types do not leak details of a specific platform that other families struggle to support.
+- [ ] The contract documents nullability, exceptions, lifecycle, thread-safety, and result semantics.
+- [ ] Abstract Factory only requires creating **core product types** suited to all supported families.
+- [ ] Volatile features have been considered as capability interfaces or extended factories.
+- [ ] Simulated **adding a new family** and **adding a new capability** to inspect edit scope.
+- [ ] Have a versioning/deprecation policy, upgrade documentation, and runtime error-detection strategy.
+- [ ] Have contract tests for all concrete factories and implementations controlled by the development team.
+- [ ] If plugins are supported, reviewed the **host version × plugin version** matrix at deployment time.
 
-### 9.2. Đo chi phí thay đổi trên một ví dụ thật
+### 9.2. Measuring change cost on a real example
 
-Lập một danh sách các bên chịu ảnh hưởng cho hai kịch bản:
+List the affected parties for two scenarios:
 
-| Kịch bản | Phần có thể cần sửa | Dấu hiệu API ổn định |
+| Scenario | Parts likely needing edits | Sign of a stable API |
 | --- | --- | --- |
-| Thêm họ `HighContrast` | Các concrete products/factory mới, đăng ký hoặc cơ chế khám phá, cấu hình và kiểm thử | Client và abstract products cũ giữ nguyên |
-| Bổ sung chức năng IconButton cho một số họ | Interface năng lực mới, implementation hỗ trợ, kiểm tra capability | Không ép các họ khác triển khai icon giả |
-| Bắt buộc thêm một phương thức cho mọi Button | Tất cả implementations liên quan, tài liệu, client, kiểm thử, quy trình nâng cấp | Có lý do nghiệp vụ rõ và kế hoạch di trú |
-| Thêm loại sản phẩm cốt lõi `Tooltip` | Abstract factory và tất cả concrete factories, cùng hợp đồng Tooltip | Chấp nhận chi phí vì mọi họ thực sự có thể đáp ứng |
+| Add `HighContrast` family | New concrete products/factory, registration or discovery mechanism, config, and tests | Existing clients and abstract products stay unchanged |
+| Add IconButton feature for some families | New capability interface, supporting implementations, capability checks | Does not force other families into fake icon implementations |
+| Mandate a new method on every Button | All relevant implementations, docs, clients, tests, upgrade process | Clear business justification and migration plan |
+| Add core product type `Tooltip` | Abstract factory and all concrete factories, plus Tooltip contract | Cost accepted because every family can genuinely fulfill it |
 
-**Nguyên tắc đánh giá:** nếu một đề xuất thường xuyên buộc sửa **tất cả** các implementation ở những nhóm độc lập, có thể ranh giới interface đang quá rộng hoặc chưa phản ánh đúng phần ổn định của miền nghiệp vụ.
+**Evaluation rule:** if a proposal frequently forces edits to **all** implementations across independent teams, the interface boundary may be too broad or may not reflect the stable core of the business domain.
 
-## 10. Những lỗi thường gặp
+## 10. Common mistakes
 
-### Lỗi 1 — Công khai toàn bộ API của một concrete product
+### Mistake 1 — Exposing the entire API of one concrete product
 
-Ví dụ lấy mọi phương thức riêng của WindowsButton đưa vào interface Button rồi yêu cầu MacButton thực hiện. Hợp đồng chung sẽ trở thành tập hợp các tính năng không phù hợp với một số họ. Nên chỉ giữ **hành vi thực sự dùng chung**, còn phần đặc thù đặt sau capability hoặc adapter.
+For example, putting every specialized method of WindowsButton into the Button interface and requiring MacButton to implement it. The shared contract turns into a collection of features ill-suited to some families. Keep only **genuinely shared behavior**, placing specialized parts behind capabilities or adapters.
 
-### Lỗi 2 — Thêm phương thức vào GUIFactory cho mọi yêu cầu mới
+### Mistake 2 — Adding a method to GUIFactory for every new request
 
-Mỗi loại sản phẩm mới là một phương thức mà **mọi concrete factory** phải đáp ứng. Nếu đó là tính năng chỉ tồn tại ở một họ, nên xem xét factory mở rộng hoặc một nhóm sản phẩm độc lập.
+Every new product type is a method that **every concrete factory** must fulfill. If it is a feature existing in only one family, consider an extended factory or an independent product group.
 
-### Lỗi 3 — Nhầm không lỗi biên dịch với không lỗi runtime
+### Mistake 3 — Confusing no compile errors with no runtime errors
 
-Mã cũ biên dịch trước khi nâng cấp thư viện có thể vẫn nạp được nhưng gặp `AbstractMethodError` khi gọi phương thức mới trên implementation cũ. Cần kiểm tra cả kết hợp **binary cũ + API mới** nếu dự án cam kết hỗ trợ.
+Old code compiled before a library upgrade may still load, yet fail with `AbstractMethodError` when invoking a new method on an old implementation. Test **old binary + new API** combinations as well if the project commits to supporting them.
 
-### Lỗi 4 — Dùng default method làm giải pháp cho mọi incompatibility
+### Mistake 4 — Using `default` methods as a cure-all for incompatibility
 
-Nếu default âm thầm bỏ qua hành vi bắt buộc, code vẫn chạy nhưng có thể sai nghiệp vụ. Giá trị mặc định phải có **ý nghĩa hợp lệ**, không chỉ giúp tránh sửa lớp cũ.
+If a default silently skips mandatory behavior, code still runs yet may violate business requirements. Default values must have **valid semantics**, not merely avoid editing older classes.
 
-### Lỗi 5 — Quên hợp đồng hành vi khi đổi kiểu
+### Mistake 5 — Forgetting behavioral contracts while keeping signatures
 
-Giữ nguyên `String render()` không chứng minh API ổn định nếu kết quả, lỗi hoặc điều kiện gọi thay đổi. Cần tài liệu và kiểm thử hành vi, không chỉ so sánh chữ ký.
+Keeping `String render()` intact does not prove API stability if outputs, errors, or invocation conditions change. Documentation and behavioral tests are needed, not just signature comparisons.
 
-### Lỗi 6 — Đưa interface thử nghiệm vào public API quá sớm
+### Mistake 6 — Promoting experimental interfaces into the public API too soon
 
-Khi chưa biết mọi họ có thể hỗ trợ hay không, công khai hợp đồng khiến việc sửa lại về sau tốn công cho cả client lẫn plugin. Nên thử trong phạm vi nội bộ hoặc dưới API mở rộng có chính sách thay đổi rõ ràng trước khi cam kết hỗ trợ rộng.
+Before knowing whether all families can support a contract, publishing it makes later revisions costly for both clients and plugins. Test within internal scope or under an experimental/extension API with an explicit change policy before committing to broad support.
 
-## 11. Bài tập vận dụng
+## 11. Practice exercises
 
-**Bài A — Xem xét một thay đổi API:** có đề xuất thêm `void setIcon(String icon)` vào Button. Hãy liệt kê ít nhất ba loại implementation không có khái niệm icon; đề xuất giữ Button ổn định bằng capability hoặc adapter; giải thích tình huống nào cần một interface mới thay vì default method.
+**Exercise A — Reviewing an API change:** there is a proposal to add `void setIcon(String icon)` to Button. List at least three kinds of implementations that have no concept of icons; propose keeping Button stable via capabilities or adapters; explain when a new interface is needed instead of a default method.
 
-**Bài B — Phân tích ba lớp tương thích:** v1 công bố `String render()`; v2 đổi thành `CharSequence render()`. Hãy xác định các nhóm bị ảnh hưởng (client source, implementation source, binary cũ) và lập kế hoạch kiểm tra, không tự kết luận rằng “kiểu trả về rộng hơn thì chắc chắn tương thích”.
+**Exercise B — Analyzing the three compatibility layers:** v1 publishes `String render()`; v2 changes it to `CharSequence render()`. Identify affected groups (client source, implementation source, old binaries) and design a test plan rather than assuming "a wider return type is definitely compatible."
 
-**Bài C — Thêm loại sản phẩm mới:** giao diện cũ có Button và Checkbox, nay yêu cầu Tooltip bắt buộc cho tất cả các họ. Hãy liệt kê các tệp API, concrete products, concrete factories và kiểm thử cần bổ sung. Nếu một họ không thể tạo Tooltip đúng nghĩa, giải thích vì sao không nên trả null chỉ để tránh thay đổi thiết kế.
+**Exercise C — Adding a new product type:** the legacy UI has Button and Checkbox, and now requires Tooltip across all families. List the API files, concrete products, concrete factories, and tests to add. If one family cannot meaningfully create a Tooltip, explain why returning null just to avoid changing the design is bad practice.
 
-**Bài D — Thiết kế plugin:** ứng dụng cho đối tác viết `PartnerButton implements Button`. Hãy lập ma trận kiểm thử khi nâng cấp Button từ v1 sang v2: build lại mã đối tác, chạy class đối tác cũ, gọi phương thức mới và kiểm thử hành vi cũ.
+**Exercise D — Plugin design:** an application lets partners write `PartnerButton implements Button`. Build a test matrix for upgrading Button from v1 to v2: rebuilding partner code, running old partner classes, invoking the new method, and testing legacy behavior.
 
-**Bài E — Review trước công bố:** đọc lại các interface Button, Checkbox, GUIFactory và IconGUIFactory trong ví dụ. Viết một tài liệu hợp đồng ngắn mô tả: tính không null, ý nghĩa render(), cách thông báo không hỗ trợ icon, phạm vi họ sản phẩm, và những phần **chưa** cam kết ổn định.
+**Exercise E — Pre-release review:** re-read the Button, Checkbox, GUIFactory, and IconGUIFactory interfaces in the example. Write a short contract specification covering: non-nullability, `render()` semantics, how unsupported icons are reported, product family scope, and parts **not yet** guaranteed stable.
 
-## 12. Ghi nhớ
+## 12. Key takeaways
 
-- Trong Abstract Factory, **product interface** là hợp đồng mà client và các concrete products cùng phụ thuộc; khi công khai, việc thay đổi có thể ảnh hưởng nhiều nhóm và nhiều phiên bản.
-- **Thêm họ sản phẩm** thường dễ hơn **thay đổi loại sản phẩm hoặc thêm phương thức bắt buộc** vào interface chung.
-- Tương thích API cần xét cả **mã nguồn**, **nhị phân** và **hành vi**; ba điều này không đồng nhất.
-- **Default method** chỉ phù hợp khi có hành vi mặc định hợp lệ và đã kiểm tra các xung đột tiềm ẩn.
-- **Capability interface**, factory mở rộng, adapter và API theo phiên bản là những lựa chọn để phát triển chức năng mà vẫn kiểm soát tác động lên hợp đồng cũ.
+- In Abstract Factory, **product interfaces** are contracts on which both clients and concrete products depend; once published, changes can impact multiple teams and versions.
+- **Adding a product family** is usually easier than **changing product types or adding mandatory methods** to shared interfaces.
+- API compatibility must consider **source**, **binary**, and **behavior**; these three are not identical.
+- **`default` methods** are only suitable when a valid default behavior exists and potential conflicts have been checked.
+- **Capability interfaces**, extended factories, adapters, and versioned APIs are options for growing functionality while controlling impact on legacy contracts.
 
-**Trước khi công khai API**, hãy làm rõ phần nào thực sự bất biến với mọi họ, ai sẽ triển khai hợp đồng và cách hệ thống nâng cấp khi yêu cầu thay đổi. Một product interface ổn định giúp Abstract Factory phát huy lợi ích về khả năng thay thế và cô lập phụ thuộc; một interface công khai quá sớm có thể chuyển chi phí thay đổi từ một module sang toàn bộ hệ sinh thái sử dụng nó.
+**Before publishing an API**, clarify what is truly invariant across all families, who will implement the contract, and how the system upgrades when requirements change. A stable product interface lets Abstract Factory deliver its replaceability and dependency-isolation benefits; a prematurely published interface can shift change costs from one module to the entire ecosystem using it.

@@ -1,52 +1,52 @@
-# Khởi tạo lớp, khởi tạo đối tượng và thứ tự thực thi trong AOP
+# Class Initialization, Object Initialization, and Execution Order in AOP
 
-## 1. Vì sao khởi tạo là một nhóm điểm can thiệp đặc biệt?
+## 1. Why Is Initialization a Special Group of Join Points?
 
-Trong Aspect-Oriented Programming (AOP), **join point** là một điểm có thể được nhận diện trong quá trình thực thi để áp dụng hành vi bổ sung (**advice**) theo một quy tắc chọn (**pointcut**). Ngoài phương thức thông thường, vòng đời lớp và đối tượng tạo ra một nhóm join point đáng chú ý: **khởi tạo lớp**, **lời gọi constructor**, **thực thi constructor**, **giai đoạn trước khởi tạo đối tượng** và **giai đoạn khởi tạo đối tượng**.
+In Aspect-Oriented Programming (AOP), a **join point** is an identifiable point during execution where additional behavior (**advice**) can be applied according to a selection rule (**pointcut**). Beyond regular methods, class and object lifecycles create a notable group of join points: **class initialization**, **constructor call**, **constructor execution**, **object pre-initialization**, and **object initialization**.
 
-Sự khác biệt quan trọng là **class initialization** diễn ra theo vòng đời của một lớp đã được nạp bởi một class loader, còn **object initialization** diễn ra cho từng đối tượng. Một lớp có thể được khởi tạo một lần rồi tạo hàng triệu đối tượng; vì thế advice tại điểm khởi tạo lớp và advice quanh constructor có phạm vi, tần suất, trạng thái đối tượng và rủi ro rất khác nhau.
+The critical distinction is that **class initialization** happens over the lifecycle of a class loaded by a class loader, whereas **object initialization** happens per individual object. A class may initialize once and then produce millions of objects; therefore, advice at class initialization and advice around constructors differ dramatically in scope, frequency, object state, and risk.
 
-Hãy đặt ba câu hỏi trước khi thiết kế một aspect liên quan đến khởi tạo:
+Ask three questions before designing an initialization-related aspect:
 
-1. **Cần quan sát một lớp trở nên sẵn sàng hay mỗi lần tạo ra một đối tượng?**
-2. **Cần chặn ở phía gọi lệnh tạo đối tượng, bên trong constructor hay ở toàn bộ giai đoạn khởi tạo?**
-3. **Tại thời điểm advice chạy, dữ liệu của đối tượng đã hợp lệ chưa, và có thể truy cập an toàn không?**
+1. **Do you need to observe a class becoming ready, or each creation of an object?**
+2. **Do you need to intercept at the site calling the object creation, inside a constructor, or across the whole initialization phase?**
+3. **At the moment advice runs, is the object's data valid yet, and can it be accessed safely?**
 
-Các tên join point và khả năng chọn bằng pointcut phụ thuộc ngôn ngữ/công cụ AOP. Một số bộ dệt bytecode hỗ trợ nhiều điểm vòng đời; một hệ thống chỉ chặn phương thức qua proxy có thể **không** cung cấp join point ở khối static initializer hay constructor. Bài này trình bày mô hình AOP nói chung, dùng Java 17 làm nền tảng để hiểu trình tự thực thi và nêu rõ giới hạn khi diễn giải theo công cụ cụ thể.
+Join point names and pointcut selection capabilities depend on the AOP language/tool. Some bytecode weavers support many lifecycle points; a system that only intercepts methods via proxies may **not** provide join points at static initializers or constructors. This lesson presents the general AOP model, uses Java 17 as the foundation to understand execution order, and highlights limits when interpreting for a specific tool.
 
-## 2. Bốn việc thường bị gọi nhầm là “khởi tạo”
+## 2. Four Things Often Confused as "Initialization"
 
-Trước khi nói đến advice, cần phân biệt chính xác những hoạt động ở runtime Java:
+Before discussing advice, accurately distinguish these Java runtime activities:
 
-| Hoạt động | Ý nghĩa | Phạm vi | Có đồng nghĩa với chạy constructor không? |
+| Activity | Meaning | Scope | Same as running a constructor? |
 |---|---|---|---|
-| **Loading (nạp lớp)** | Tìm/đọc hoặc tạo biểu diễn nhị phân để JVM có định nghĩa của lớp | Theo danh tính lớp và class loader | Không |
-| **Linking (liên kết)** | Xác minh, chuẩn bị và có thể giải quyết các tham chiếu ký hiệu | Theo lớp | Không |
-| **Class initialization** | Chạy các biểu thức khởi tạo trường static và khối static initializer của lớp theo quy tắc ngôn ngữ | Mỗi lần một lớp được khởi tạo trong danh tính runtime tương ứng | Không |
-| **Object creation và initialization** | Cấp phát đối tượng, thiết lập giá trị mặc định, chạy chuỗi constructor và các bước khởi tạo instance | Theo từng đối tượng | Có liên quan trực tiếp |
+| **Loading** | Finding/reading or creating the binary representation so the JVM has the class definition | Per class identity and class loader | No |
+| **Linking** | Verifying, preparing, and optionally resolving symbolic references | Per class | No |
+| **Class initialization** | Executing static field initializers and static initializer blocks of the class per language rules | Each time a class is initialized under its runtime identity | No |
+| **Object creation and initialization** | Allocating the object, setting default values, running the constructor chain and instance initialization steps | Per individual object | Directly related |
 
-**Loading không tự đồng nghĩa với initialization.** Một lớp có thể đã được nạp, chuẩn bị và chưa chạy phần static. Tương tự, **class initialization không tạo sẵn một instance**: việc gọi một phương thức static có thể khiến lớp được khởi tạo mà chưa gọi constructor nào.
+**Loading does not automatically mean initialization.** A class can be loaded and prepared without yet running its static parts. Likewise, **class initialization does not create an instance**: calling a static method can cause class initialization without running any constructor.
 
-Ngược lại, một biểu thức **new SomeClass(...)** thường yêu cầu lớp liên quan được khởi tạo trước khi đối tượng đầu tiên được tạo. Khi lớp đó đã khởi tạo xong, các lần tạo instance tiếp theo không chạy lại phần static chỉ vì gọi constructor lần nữa.
+Conversely, a **new SomeClass(...)** expression usually requires the relevant class to be initialized before the first object is created. Once that class has initialized, subsequent instance creations do not re-run the static part simply because a constructor is called again.
 
-### 2.1. Danh tính lớp trong JVM
+### 2.1. Class Identity in the JVM
 
-Từ góc độ JVM, tên lớp đơn thuần chưa đủ xác định một danh tính runtime: **tên nhị phân + class loader định nghĩa lớp** là yếu tố quan trọng. Hai class loader khác nhau có thể định nghĩa hai lớp có cùng tên; mỗi định nghĩa có quá trình khởi tạo riêng. Vì vậy, diễn đạt “static initializer chạy đúng một lần trên toàn ứng dụng” là thiếu chính xác trong hệ thống có nhiều class loader.
+From the JVM perspective, a class name alone is not enough to identify a runtime identity: **binary name + defining class loader** is the key factor. Two different class loaders can define two classes with the same name; each definition has its own initialization process. Thus, saying "a static initializer runs exactly once across the entire application" is imprecise in systems with multiple class loaders.
 
-Cách diễn đạt chặt hơn: một lớp được khởi tạo theo quy tắc của JVM cho **mỗi danh tính lớp**; JVM đồng bộ hóa để không có hai luồng tùy ý cùng thực hiện khởi tạo một lớp như hai lần độc lập. Những lần truy cập sau khi khởi tạo thành công sử dụng trạng thái đã khởi tạo.
+A stricter phrasing: a class is initialized according to JVM rules **once per class identity**; the JVM synchronizes so two arbitrary threads do not independently initialize the same class twice. Subsequent accesses after successful initialization use the initialized state.
 
-## 3. Class initialization: khi nào xảy ra và thứ tự nào?
+## 3. Class Initialization: When Does It Happen and in What Order?
 
-Trong Java, các tình huống **active use** điển hình khiến lớp được khởi tạo trước khi tiếp tục gồm:
+In Java, typical **active use** situations that trigger class initialization before proceeding include:
 
-- Tạo một instance của lớp bằng **new**.
-- Gọi một phương thức **static** được khai báo trong lớp.
-- Gán hoặc đọc trường **static** được khai báo trong lớp, ngoại trừ một số truy cập hằng compile-time theo quy tắc ngôn ngữ.
-- Một số thao tác phản xạ hay cơ chế runtime có ngữ nghĩa yêu cầu khởi tạo lớp.
+- Creating an instance of the class with **new**.
+- Invoking a **static** method declared in the class.
+- Assigning or reading a **static** field declared in the class, except certain compile-time constant accesses per language rules.
+- Certain reflective operations or runtime mechanisms whose semantics require initializing the class.
 
-Khi khởi tạo một lớp, JVM phải khởi tạo các superclass cần thiết trước; trong Java hiện đại, các superinterface khai báo default method cũng có thể nằm trong chuỗi khởi tạo bắt buộc. Sau đó, các biểu thức khởi tạo **static field** và **static initializer block** trong từng lớp chạy theo **thứ tự văn bản của lớp đó**, khi chúng được thực thi như một phần của quá trình khởi tạo.
+When initializing a class, the JVM must initialize required superclasses first; in modern Java, superinterfaces declaring default methods can also be part of the required initialization chain. Afterward, **static field** initializers and **static initializer blocks** within each class run in **textual order of that class**, as they execute as part of initialization.
 
-Ví dụ lớp:
+Example class:
 
 ~~~java
 class Counter {
@@ -62,20 +62,20 @@ class Counter {
 }
 ~~~
 
-Đây là đoạn Java minh họa, chưa phải chương trình độc lập có **main**. Lần khởi tạo **Counter** sẽ in:
+This is an illustrative Java snippet, not a standalone program with **main**. Initializing **Counter** prints:
 
 ~~~text
 static field
 static block
 ~~~
 
-Những lần gọi constructor của **Counter** về sau không tự chạy lại hai dòng static. Nếu chưa có hoạt động thực sự khiến lớp khởi tạo, chỉ việc một tên lớp xuất hiện trong mã nguồn không bảo đảm các dòng đã xuất hiện.
+Subsequent constructor calls on **Counter** do not re-run those two static lines. If no activity has occurred that actually triggers class initialization, merely mentioning a class name in source code does not guarantee those lines have run.
 
-### 3.1. Khác biệt giữa “đã nạp” và “đã khởi tạo”
+### 3.1. Difference Between "Loaded" and "Initialized"
 
-Chương trình Java 17 sau cho thấy tham chiếu hằng compile-time và việc nạp không yêu cầu khởi tạo ngay, trong khi đọc một trường static không phải hằng lại có thể kích hoạt initialization.
+The following Java 17 program shows that referencing a compile-time constant and loading a class do not require immediate initialization, whereas reading a non-constant static field triggers initialization.
 
-Tạo file **LoadingVsInitializing.java**:
+Create file **LoadingVsInitializing.java**:
 
 ~~~java
 public class LoadingVsInitializing {
@@ -104,7 +104,7 @@ public class LoadingVsInitializing {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 17 LoadingVsInitializing.java
@@ -121,49 +121,49 @@ value=9
 again=9
 ~~~
 
-Giải thích từng điểm:
+Point-by-point explanation:
 
-1. **Marker.CONSTANT** là constant variable với giá trị biết được ở compile time; ở ví dụ này đọc hằng không bắt buộc khởi tạo **Marker**.
-2. **Class.forName(name, false, loader)** yêu cầu tìm/nạp lớp theo API nhưng cờ **false** chỉ rõ không khởi tạo lớp chỉ bởi thao tác này. Biểu thức **Marker.class** cũng không buộc chạy static initialization của **Marker**.
-3. Đọc **Marker.value** khiến lớp được khởi tạo; lệnh **init()** chạy rồi in đúng một lần.
-4. Lần đọc **Marker.value** tiếp theo chỉ lấy giá trị 9 đã được tính.
+1. **Marker.CONSTANT** is a constant variable whose value is known at compile time; in this example reading the constant does not force initialization of **Marker**.
+2. **Class.forName(name, false, loader)** asks to locate/load the class via API, while the **false** flag explicitly specifies not initializing the class solely from this operation. Nor does the expression **Marker.class** force static initialization of **Marker** to run.
+3. Reading **Marker.value** causes the class to initialize; **init()** runs and prints once.
+4. The next read of **Marker.value** simply retrieves the already computed value 9.
 
-Điểm cần nhớ với AOP: nếu pointcut nhắm vào **class initialization**, advice tương ứng không được suy diễn là chạy lúc lớp đơn thuần được nhắc tên, lúc reflection chỉ nạp lớp, hay mỗi lần đọc một trường. Nó gắn với **sự kiện khởi tạo lớp được công cụ hỗ trợ**, và sự kiện này có thời điểm xác định theo ngữ nghĩa JVM.
+Takeaway for AOP: if a pointcut targets **class initialization**, the corresponding advice must not be assumed to run merely when the class is named, when reflection only loads the class, or on every field read. It is tied to **the class-initialization event supported by the tool**, which occurs at a well-defined moment under JVM semantics.
 
-## 4. Object creation: từ cấp phát đến constructor hoàn tất
+## 4. Object Creation: From Allocation to Constructor Completion
 
-Đối với một biểu thức tạo đối tượng Java thông thường, nên hình dung các giai đoạn:
+For a standard Java object creation expression, visualize these stages:
 
-1. **Đánh giá biểu thức tạo và đối số** theo quy tắc đánh giá của Java; nếu việc đánh giá đối số thất bại, có thể chưa có đối tượng để khởi tạo.
-2. **Đảm bảo lớp cần thiết đã được khởi tạo** trước khi thực sự sử dụng theo quy tắc JVM.
-3. **Cấp phát vùng nhớ cho instance**, các trường instance nhận giá trị mặc định: số bằng 0, boolean bằng false, reference bằng null...
-4. **Chạy chuỗi constructor** qua lời gọi **this(...)** hoặc **super(...)**; mỗi cấp trong hệ kế thừa thực hiện các bước khởi tạo thích hợp.
-5. **Khởi tạo instance field và initializer block** trong lớp liên quan theo thứ tự văn bản tại vị trí được ngôn ngữ xác định.
-6. **Thực thi thân constructor** sau các bước cần thiết; khi thành công, caller nhận reference đến đối tượng đã xây dựng xong theo lời gọi đó.
+1. **Evaluate the creation expression and arguments** according to Java evaluation rules; if argument evaluation fails, there may not even be an object to initialize.
+2. **Ensure required classes are initialized** before actual use per JVM rules.
+3. **Allocate memory for the instance**, with instance fields taking default values: 0 for numbers, false for boolean, null for references, etc.
+4. **Run the constructor chain** via **this(...)** or **super(...)** calls; each level in the inheritance hierarchy performs its appropriate initialization steps.
+5. **Initialize instance fields and initializer blocks** in the respective class in textual order at the language-defined point.
+6. **Execute the constructor body** after the prerequisite steps; upon success, the caller receives a reference to the object built by that call.
 
-Bản mô tả trên là **sơ đồ sư phạm**, không phải danh sách instruction hay mốc join point phổ quát cho mọi weaver. Khi nghiên cứu thứ tự rất chi tiết, cần dựa vào đặc tả ngôn ngữ và quy ước của công cụ AOP cụ thể.
+The description above is a **pedagogical diagram**, not an instruction list or universal join point milestone for every weaver. When studying fine-grained ordering, rely on the language specification and the conventions of the specific AOP tool.
 
-### 4.1. Khác biệt giữa cấp phát và khởi tạo thành công
+### 4.1. Difference Between Allocation and Successful Initialization
 
-Có một đối tượng đã được cấp phát không có nghĩa mọi bất biến của đối tượng đều đúng. Trong quá trình constructor, nhiều trường có thể còn giá trị mặc định; superclass đã chạy một phần, trong khi subclass chưa chạy khối khởi tạo riêng.
+Having an allocated object does not mean all of its invariants hold. During constructor execution, many fields may still hold default values; the superclass may have partially run while the subclass has not yet run its own initializer blocks.
 
-Đây là lý do advice chạy ở giai đoạn rất sớm **không nên tự ý truy cập trạng thái con**, gọi phương thức có thể bị override, hoặc đăng ký reference chưa hoàn tất vào một registry dùng chung.
+This is why advice running at a very early stage **must not freely access subclass state**, invoke overridable methods, or register an incomplete reference into a shared registry.
 
-Một phương thức có thể được dispatch động đến subclass dù constructor của superclass đang chạy. Nếu method bị override dựa vào trường chỉ được khởi tạo sau này, kết quả có thể bất ngờ. Weaving không loại bỏ quy tắc dispatch này.
+A method can dynamically dispatch to a subclass even while the superclass constructor is running. If an overridden method depends on a field initialized only later, results can be unexpected. Weaving does not eliminate these dispatch rules.
 
-### 4.2. Constructor chaining: this(...) khác super(...)
+### 4.2. Constructor Chaining: `this(...)` Differs From `super(...)`
 
-- **this(...)** chuyển sang constructor khác trong cùng lớp. Nó không có nghĩa tạo thêm một đối tượng khác.
-- **super(...)** gọi constructor superclass trong quá trình xây dựng đối tượng hiện tại.
-- Một lần **new Child()** có thể khiến nhiều constructor thực thi do chuỗi **this/super**, nhưng kết quả là **một instance Child**, trừ các thao tác cấp phát khác do mã chủ động thực hiện.
+- **this(...)** delegates to another constructor in the same class. It does not create another object.
+- **super(...)** invokes a superclass constructor while building the current object.
+- A single **new Child()** can cause multiple constructors to execute due to the **this/super** chain, yet the result is **one Child instance**, aside from other allocations explicitly performed by code.
 
-Ở Java 17, lời gọi constructor tường minh dạng **this(...)**/**super(...)** nằm ở vị trí được ngôn ngữ quy định. Khi tham gia một vòng đời tạo đối tượng có aspect, cần phân biệt **constructor được gọi từ biểu thức new** với các constructor được thực thi do chaining.
+In Java 17, explicit **this(...)**/**super(...)** constructor calls appear at language-specified positions. When participating in an aspect-advised creation lifecycle, distinguish **the constructor called by the `new` expression** from constructors executed due to chaining.
 
-## 5. Ví dụ Java 17: thứ tự superclass, subclass, static và instance
+## 5. Java 17 Example: Superclass, Subclass, Static, and Instance Order
 
-Chương trình sau có hai lớp lồng nhau **Parent** và **Child**. Mỗi lớp có static field initializer, static block, instance field initializer, instance block và constructor. Lớp con có hai constructor nối nhau qua **this("default")**.
+The following program has two nested classes **Parent** and **Child**. Each class has a static field initializer, static block, instance field initializer, instance block, and constructor. The subclass has two constructors chained via **this("default")**.
 
-Tạo file **InitializationOrderDemo.java**:
+Create file **InitializationOrderDemo.java**:
 
 ~~~java
 public class InitializationOrderDemo {
@@ -225,14 +225,14 @@ public class InitializationOrderDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 17 InitializationOrderDemo.java
 java InitializationOrderDemo
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 main: begin
@@ -258,15 +258,15 @@ Child.constructor arg=explicit
 main: end
 ~~~
 
-Giải thích:
+Explanation:
 
-- Trước lần tạo **Child** đầu tiên, **Parent** được khởi tạo ở phần static rồi đến **Child**. Trong mỗi lớp, static field initializer và static block chạy theo thứ tự khai báo.
-- Tạo **Child** gọi chuỗi constructor; phần instance của **Parent** chạy trước thân **Parent()**, rồi phần instance của **Child** chạy trước thân **Child(String)**.
-- **Child()** ủy quyền cho **Child("default")**. Khi constructor nhận tham số kết thúc, điều khiển quay lại thân **Child()**, vì thế dòng **Child.constructor no-args** nằm sau dòng **Child.constructor arg=default**.
-- Ở lần tạo thứ hai, các dòng static không lặp; các dòng instance và constructor lặp vì đó là **một đối tượng mới**.
-- Kết quả này quan sát **quy tắc khởi tạo Java thuần**, chưa áp dụng aspect. Việc thêm advice có thể tạo thêm dòng hoặc tác dụng phụ tại một số giai đoạn, tùy bộ dệt và pointcut.
+- Before creating the first **Child**, **Parent** initializes its static parts and then **Child** does. Within each class, static field initializers and static blocks run in declaration order.
+- Creating **Child** invokes the constructor chain; **Parent**'s instance initialization runs before **Parent()**'s body, then **Child**'s instance initialization runs before **Child(String)**'s body.
+- **Child()** delegates to **Child("default")**. When the parameterized constructor finishes, control returns to **Child()**'s body, so **Child.constructor no-args** appears after **Child.constructor arg=default**.
+- On the second creation, static lines do not repeat; instance and constructor lines repeat because that is **a new object**.
+- This output observes **pure Java initialization rules**, without any aspect applied yet. Adding advice can produce additional lines or side effects at certain stages, depending on the weaver and pointcuts.
 
-Sơ đồ của lần **new Child()** đầu:
+Diagram of the first **new Child()**:
 
 ~~~text
 main: first object
@@ -278,86 +278,86 @@ Class initialization
 Object initialization
     Parent: instance field → instance block → Parent()
     Child:  instance field → instance block → Child(String)
-    Child:  phần thân còn lại của Child()
+    Child:  remaining body of Child()
     ↓
-Quay lại caller
+Return to caller
 ~~~
 
-Sơ đồ thứ hai:
+Second diagram:
 
 ~~~text
 main: second object
     ↓
-Không chạy lại static initializers đã hoàn tất
+Already-completed static initializers do not re-run
     ↓
 Parent instance initialization + Parent()
     ↓
 Child instance initialization + Child(String)
     ↓
-Quay lại caller
+Return to caller
 ~~~
 
-Các log từ **traceValue** chỉ để nhìn rõ tiến trình; thứ tự thực sự còn phụ thuộc mã khác chạy trong initializer, constructor và superclass. Không nên suy ra rằng class initializer của mọi lớp trong toàn chương trình có một thứ tự toàn cục duy nhất, bất kể luồng và quan hệ phụ thuộc.
+The **traceValue** logs merely make the progress visible; real ordering also depends on other code running inside initializers, constructors, and superclasses. Do not infer that class initializers across the entire program have a single global order regardless of threads and dependencies.
 
-## 6. Các loại join point liên quan đến khởi tạo
+## 6. Join Point Kinds Related to Initialization
 
-Điều quan trọng nhất của bài là **mỗi loại join point mô tả một thời điểm khác nhau**. Trong các mô hình AOP có hỗ trợ điểm vòng đời chi tiết, có thể gặp các nhóm sau.
+The most important point of this lesson is that **each join point kind describes a different moment**. In AOP models supporting fine-grained lifecycle points, you may encounter the following groups.
 
-| Loại join point | Nhắm vào điều gì? | Điểm nhìn | Trạng thái đối tượng |
+| Join point kind | What does it target? | Point of view | Object state |
 |---|---|---|---|
-| **Class/static initialization** | Thực thi initializer ở mức lớp | Lớp đang được khởi tạo | Không gắn với một target instance cụ thể |
-| **Constructor call** | Một lời gọi tạo đối tượng tại phía caller | Ranh giới nơi yêu cầu đối tượng mới | Có thể chỉ quan sát reference sau khi lời gọi tạo thành công |
-| **Constructor execution** | Thực thi phần constructor cụ thể | Bên trong constructor được chọn | Đối tượng có thể chưa hoàn tất tất cả bước của subclass |
-| **Object pre-initialization** | Khoảng trước phần khởi tạo instance của một lớp trong chuỗi xây dựng | Vòng đời đối tượng trước giai đoạn khởi tạo của lớp đó | Không được giả định trường instance đã hợp lệ |
-| **Object initialization** | Giai đoạn thực hiện khởi tạo instance của lớp trong chuỗi constructor | Vòng đời object | Trạng thái thay đổi dần; chưa nhất thiết có đủ bất biến tại mọi điểm |
-| **Field set/get** | Thao tác gán/đọc một trường, nếu mô hình hỗ trợ | Vị trí truy cập trường | Không đồng nhất với toàn bộ sự kiện constructor/initialization |
+| **Class/static initialization** | Execution of class-level initializers | Class being initialized | Not tied to a specific target instance |
+| **Constructor call** | A creation call on the caller side | Boundary where a new object is requested | May observe the reference only after the creation call succeeds |
+| **Constructor execution** | Execution of a specific constructor | Inside the selected constructor | Object may not have completed all subclass steps |
+| **Object pre-initialization** | Span before a class's instance initialization in the construction chain | Object lifecycle prior to that class's initialization phase | Instance fields must not be assumed valid |
+| **Object initialization** | Phase running a class's instance initialization during the constructor chain | Object lifecycle | State evolves progressively; invariants may not all hold at every point |
+| **Field set/get** | Assignment/read operation on a field, if supported by the model | Field access site | Not identical to the whole constructor/initialization event |
 
-**Tính khả dụng phụ thuộc công cụ.** Một mô hình AOP chỉ intercept lời gọi interface thường không có đủ các join point trên. Một số ngôn ngữ/bộ dệt chi tiết còn phân biệt **constructor call** từ biểu thức tạo đối tượng với lời gọi **this/super** trong chuỗi constructor. Không được suy luận rằng mọi constructor chaining đều tạo thêm một constructor-call join point giống như **new**.
+**Availability depends on the tool.** An AOP model that only intercepts interface calls typically lacks all of the join points above. Some detailed languages/weavers also distinguish a **constructor call** from an object-creation expression versus **this/super** calls within a constructor chain. Do not infer that every constructor chaining step emits another constructor-call join point just like **new**.
 
-### 6.1. Constructor call: ai đang yêu cầu đối tượng?
+### 6.1. Constructor Call: Who Is Requesting the Object?
 
-Đây là góc nhìn từ mã caller, chẳng hạn:
+This is the view from caller code, such as:
 
 ~~~java
 Child value = new Child();
 ~~~
 
-Một pointcut nhắm vào lời gọi constructor có thể dùng để quan sát **vị trí yêu cầu đối tượng**, đối số tại biên gọi và kết quả reference khi lời gọi thành công, nếu ngôn ngữ AOP cung cấp những khả năng đó.
+A pointcut targeting constructor calls can observe **the site requesting the object**, arguments at the call boundary, and the resulting reference when the call succeeds, if the AOP language provides those capabilities.
 
-Khi có nhiều nơi gọi **new Child()**, một pointcut chọn call site có thể chỉ bao phủ một số caller hoặc một vùng mã xác định. Chặn một factory duy nhất cũng tương tự về góc nhìn: nó quan sát lời gọi qua factory, nhưng không tự bảo đảm quan sát lệnh **new** viết trực tiếp ở nơi khác.
+When there are multiple **new Child()** sites, a pointcut selecting call sites may cover only certain callers or a specific code region. Intercepting a single factory has a similar viewpoint: it observes calls through the factory, but does not automatically guarantee observing **new** written directly elsewhere.
 
-**Thận trọng:** constructor call không phải là sự kiện static initialization và cũng không phải toàn bộ hoạt động bên trong constructor. Không nên mô tả nó là “phương thức constructor chuẩn bị chạy tại thân constructor” mà bỏ qua phía caller.
+**Caution:** a constructor call is neither a static initialization event nor the whole activity inside the constructor. Do not describe it as "the constructor method preparing to run at the constructor body" while ignoring the caller side.
 
-### 6.2. Constructor execution: constructor nào thực sự chạy?
+### 6.2. Constructor Execution: Which Constructor Actually Runs?
 
-Điểm thực thi constructor tập trung vào constructor được thực hiện. Trong một chuỗi **Child() → Child(String) → Parent()**, nhiều thân constructor có thể thực thi trên **cùng một đối tượng**.
+A constructor-execution point focuses on the constructor being executed. In a **Child() → Child(String) → Parent()** chain, multiple constructor bodies can execute on **the same object**.
 
-Nếu advice đếm mỗi constructor execution là một đối tượng mới, số đếm có thể bị tăng sai. Đếm **số lượt thực thi constructor** không nhất thiết bằng **số instance được tạo**.
+If advice counts every constructor execution as a new object, the count can be inflated erroneously. Counting **constructor execution passes** does not necessarily equal **created instances**.
 
-Mặt khác, advice gắn với execution cần biết thời điểm chính xác công cụ coi là “bắt đầu thực thi”: một số mô hình không bao quát các bước **this/super** theo cùng cách như phần thân constructor. Khi cần theo dõi toàn bộ vòng đời, chọn constructor execution đơn thuần có thể chưa đủ.
+On the other hand, advice tied to execution must know the exact point the tool defines as "execution starts": some models do not treat **this/super** steps the same way as the constructor body. When full lifecycle tracking is needed, selecting plain constructor execution alone may not suffice.
 
-### 6.3. Object pre-initialization và object initialization
+### 6.3. Object Pre-Initialization and Object Initialization
 
-Hai khái niệm này cần được hiểu là **các giai đoạn vòng đời**, không phải tên khác của constructor call.
+These two concepts must be understood as **lifecycle phases**, not synonyms for constructor call.
 
-Một mô hình chi tiết như AspectJ phân biệt:
+A detailed model like AspectJ distinguishes:
 
-- **Pre-initialization:** khoảng trước khi phần khởi tạo instance của một lớp chạy, gắn với quá trình bắt đầu chuỗi constructor và bước chuẩn bị đi lên superclass.
-- **Initialization:** khoảng khởi tạo một lớp trong quá trình tạo object, bao gồm các initializer instance và đường constructor liên quan sau khi superclass phù hợp đã được xử lý.
+- **Pre-initialization:** the span before a class's instance initialization runs, tied to starting the constructor chain and progressing up to the superclass.
+- **Initialization:** the phase initializing a class during object creation, covering instance initializers and the corresponding constructor path after the appropriate superclass has been handled.
 
-Những mô tả này phụ thuộc định nghĩa hình thức của từng ngôn ngữ AOP; ở ví dụ cụ thể, phạm vi một join point có thể chứa các join point khác. Nếu công cụ chỉ hỗ trợ method execution thì không thể tự lấy các điểm này bằng cách đổi tên pointcut.
+These descriptions depend on the formal definition of each AOP language; in concrete examples, the scope of one join point may enclose other join points. If a tool only supports method execution, you cannot obtain these points merely by renaming a pointcut.
 
-**Không nên ghi một thứ tự advice tuyệt đối** như “pre-initialization → initialization → constructor execution” cho mọi công cụ hoặc mọi chuỗi constructor. Hãy xác minh thứ tự lồng nhau, advice precedence và phạm vi do công cụ định nghĩa.
+**Do not treat an absolute advice order** like "pre-initialization → initialization → constructor execution" as universal across every tool or constructor chain. Verify nesting order, advice precedence, and tool-defined scopes.
 
-### 6.4. Static initialization là join point của lớp, không phải của đối tượng
+### 6.4. Static Initialization Is a Class Join Point, Not an Object Join Point
 
-Khi khởi tạo lớp, có thể chưa có object nào được tạo. Vì vậy advice tại điểm này không thể mặc nhiên yêu cầu **this** của một target object để đọc trường instance.
+During class initialization, no object may have been created yet. Therefore, advice at this point cannot assume **this** of a target object is available to read instance fields.
 
-Một bộ dệt cho phép can thiệp static initializer có thể nhận biết class đang khởi tạo; nhưng chính sự kiện đó không đồng nghĩa được gọi lại mỗi lần **new**. Nếu đặt logic kiểm toán “mỗi đơn hàng được tạo” tại static initialization của lớp đơn hàng, kết quả sẽ sai quy mô ngay từ thiết kế.
+A weaver allowing interception of static initializers can identify the class being initialized; however, that event itself does not repeat on every **new**. Placing audit logic for "every created order" on the order class's static initialization will be wrong in scale by design.
 
-## 7. Cách đọc mô hình pointcut và advice tại các thời điểm khác nhau
+## 7. Reading Pointcut and Advice Models at Different Points
 
-Giả sử cần quan sát lớp **Child** và việc tạo instance của nó. Sau đây là **giả mã AOP độc lập công cụ**, không phải mã Java để biên dịch:
+Suppose we want to observe class **Child** and its instance creations. Below is **tool-independent AOP pseudocode**, not Java code to compile:
 
 ~~~text
 aspect ConstructionTrace
@@ -384,168 +384,168 @@ aspect ConstructionTrace
 end
 ~~~
 
-Ý nghĩa logic:
+Logical meaning:
 
-- **static-initialization of Child** hướng đến khởi tạo lớp Child. Nếu lớp đã khởi tạo từ trước thì một lần tạo object sau không tạo thêm sự kiện khởi tạo lớp.
-- **constructor-call Child(...)** quan sát biên caller yêu cầu Child, không có nghĩa quan sát mọi lời gọi **this/super** theo cùng kiểu.
-- **constructor-execution Child(...)** có thể quan sát từng constructor được thực thi, kể cả các constructor trong chuỗi theo quy tắc của mô hình.
-- **after-returning constructor-call** chỉ chạy khi thao tác tạo từ điểm caller quan sát trả về thành công; nếu constructor ném ngoại lệ, không có reference mới được trả về theo đường đó.
+- **static-initialization of Child** targets initializing the `Child` type. If the class was already initialized earlier, creating another object later does not emit another class-initialization event.
+- **constructor-call Child(...)** observes the caller boundary requesting `Child`; it does not imply observing every **this/super** call in the exact same way.
+- **constructor-execution Child(...)** can observe each executed constructor, including constructors in the chain per the model's rules.
+- **after-returning constructor-call** runs only when the observed caller creation completes normally; if a constructor throws an exception, no new reference is returned along that path.
 
-Giả mã này **không dự đoán chính xác thứ tự các dòng** nếu chưa xác định điểm weave, cách xử lý chuỗi constructor và precedence của các advice. Sự an toàn nằm ở chỗ phân biệt vai trò từng điểm; trong hệ thống thực, kiểm tra thứ tự bằng một chương trình nhỏ có thiết lập weaver cụ thể.
+This pseudocode **does not predict the exact line order** without specifying weave points, constructor-chain handling, and advice precedence. Its safety lies in separating each point's role; in a real system, verify ordering with a small program under the specific weaver setup.
 
-### 7.1. Đếm số đối tượng đúng chỗ
+### 7.1. Counting Objects in the Right Place
 
-Bài toán: mỗi instance được tạo thành công cần tăng một counter đúng một lần.
+Problem: each successfully created instance must increment a counter exactly once.
 
-- Counter gắn với **static initialization** chỉ tăng theo số lần lớp được khởi tạo, không theo số object.
-- Counter gắn với **mọi constructor execution** có nguy cơ tính cả các bước **this(...)** hoặc nhiều constructor liên quan đến cùng object.
-- Counter gắn với **constructor call từ những vị trí được chọn** có thể đếm thành công tại biên caller; nhưng có thể bỏ sót những lệnh tạo ngoài phạm vi pointcut.
-- Một điểm theo dõi gắn với **hoàn tất khởi tạo object** được ngôn ngữ AOP hỗ trợ có thể thích hợp hơn; vẫn phải kiểm tra ý nghĩa “một lần” theo ranh giới lớp/superclass và quy tắc chọn.
+- A counter attached to **static initialization** increments only with class initializations, not objects.
+- A counter attached to **every constructor execution** risks counting **this(...)** steps or multiple constructors belonging to the same object.
+- A counter attached to **constructor call from selected sites** can count successes at those caller boundaries, yet may miss creations outside pointcut scope.
+- An observation point attached to **object initialization completion** supported by the AOP language may be better suited; you must still verify what "once" means across class/superclass boundaries and selection rules.
 
-Trường hợp muốn số lượng **đối tượng sống trong bộ nhớ tại thời điểm hiện tại** là vấn đề khác: “đã tạo thành công” không đồng nghĩa “còn sống”, và việc theo dõi lifetime/GC không thể suy ra chỉ từ constructor advice.
+Counting **live objects currently in memory** is a different problem altogether: "successfully created" does not mean "still alive", and lifetime/GC tracking cannot be inferred solely from constructor advice.
 
-## 8. Thứ tự advice so với thứ tự khởi tạo Java
+## 8. Advice Order vs. Java Initialization Order
 
-Có hai lớp quy tắc cần giữ riêng:
+Keep two rule layers separate:
 
-1. **Quy tắc nền của ngôn ngữ:** superclass được xử lý trước phần instance subclass; static initialization có trình tự riêng; constructor chaining chạy theo quy định Java.
-2. **Quy tắc của mô hình AOP:** pointcut chọn join point nào, advice được dệt ở đâu, và advice chạy trước/sau/bao quanh với precedence nào.
+1. **Underlying language rules:** superclass runs before subclass instance parts; static initialization has its own sequence; constructor chaining follows Java rules.
+2. **AOP model rules:** which join points the pointcut selects, where advice is woven, and with what precedence advice runs before/after/around.
 
-Một phép đo tại constructor call có thể bắt đầu trước khi một constructor execution join point được thực hiện; nhưng thứ tự tương đối với initialization của lớp, đánh giá đối số, hoặc các advice khác cần xác định trong công cụ tương ứng. Bộ dệt có thể tạo cấu trúc lồng nhau, nên nhật ký thường có dạng:
+Measurement at a constructor call may begin before a constructor execution join point runs; yet relative ordering with class initialization, argument evaluation, or other advice must be verified in the corresponding tool. A weaver can create nested structures, so logs often look like:
 
 ~~~text
-before của một biên gọi
-    trước/gần điểm thực thi được chọn
-        hành vi khởi tạo gốc
-    sau điểm thực thi được chọn
-after của một biên gọi
+before of a call boundary
+    before/near selected execution point
+        original initialization behavior
+    after selected execution point
+after of a call boundary
 ~~~
 
-Đây là **sơ đồ ý tưởng**, không phải stdout chuẩn chung của mọi hệ thống AOP.
+This is a **conceptual diagram**, not universal stdout across all AOP systems.
 
-### 8.1. Advice after có nhiều ngữ nghĩa
+### 8.1. "After" Advice Has Multiple Semantics
 
-Đừng dùng một từ “after” cho mọi trạng thái mà không phân biệt:
+Do not use a single word "after" for every state without distinguishing:
 
-| Kiểu hành vi | Khi nào có ý nghĩa? | Rủi ro nếu hiểu sai |
+| Behavior kind | When does it make sense? | Risk if misunderstood |
 |---|---|---|
-| **Before** | Trước join point mà mô hình định nghĩa | Object có thể chưa hợp lệ |
-| **After returning** | Join point kết thúc theo đường bình thường | Dễ nhầm với “giao dịch nghiệp vụ đã commit” |
-| **After throwing** | Join point hoàn tất bằng ngoại lệ | Phải hiểu throwable ở ranh giới nào |
-| **After/finally** | Khi rời join point theo ngữ nghĩa hỗ trợ, kể cả thành công/lỗi | Có thể ghi “đã tạo” dù constructor thất bại |
-| **Around** | Bao lấy và có thể điều phối join point | Có thể bỏ qua, lặp hoặc thay đổi ngữ nghĩa xây dựng object |
+| **Before** | Before the join point as defined by the model | Object may not yet be valid |
+| **After returning** | Join point terminates via normal path | Easy to confuse with "business transaction committed" |
+| **After throwing** | Join point terminates with an exception | Must know which boundary's throwable is seen |
+| **After/finally** | When leaving the join point per supported semantics, whether success or error | May log "created" even when constructor failed |
+| **Around** | Wraps and may coordinate the join point | Can skip, repeat, or alter object construction semantics |
 
-Một callback chạy khi rời constructor không chứng minh toàn bộ quá trình tạo object đã hoàn tất nếu vẫn còn constructor trong chuỗi phía ngoài phải chạy. Nếu mục tiêu là “đối tượng hoàn tất xây dựng”, hãy chọn **đúng ranh giới** và thử nghiệm ca constructor chaining.
+A callback running upon exiting a constructor does not prove the entire object creation finished if outer constructors in the chain still have to run. If the goal is "object completed construction", choose **the right boundary** and test constructor-chaining cases.
 
-### 8.2. Thứ tự nhiều aspect không được suy từ tên file
+### 8.2. Ordering Across Multiple Aspects Must Not Be Inferred From File Names
 
-Giả sử cả **ValidationTrace** và **ConstructionMetric** cùng chọn constructor. Nếu mọi advice đều có side effect, thứ tự chúng chạy có thể làm thay đổi log, metric và cả kết quả nếu một advice ném ngoại lệ.
+Suppose both **ValidationTrace** and **ConstructionMetric** match a constructor. If both pieces of advice have side effects, their execution order can alter logs, metrics, and even outcomes if one advice throws an exception.
 
-Không có quy tắc chung “file nào được biên dịch trước sẽ chạy advice trước”. Precedence/order là phần thuộc ngữ nghĩa và cấu hình công cụ. Khi cần bảo đảm, khai báo thứ tự hợp lệ theo công cụ và viết kiểm thử xác minh đúng hành vi kỳ vọng.
+There is no universal rule that "whichever file compiles first runs advice first". Precedence/order is part of tool semantics and configuration. When guarantees are required, declare valid ordering per tool rules and write tests verifying expected behavior.
 
-## 9. Sơ đồ so sánh ba quan sát khác nhau trên một thao tác new
+## 9. Diagram Comparing Three Distinct Observations on One `new` Operation
 
-Xét một caller:
+Consider a caller:
 
 ~~~java
 Child child = new Child();
 ~~~
 
-Có thể đặt các điểm quan sát khái niệm ở ba phạm vi:
+Conceptual observation points can be placed at three scopes:
 
 ~~~text
 CALLER
    │
-   ├─ A. constructor-call boundary (nếu cơ chế hỗ trợ)
+   ├─ A. constructor-call boundary (if supported by the mechanism)
    │       │
-   │       ├─ Class initialization, khi lớp chưa initialized
+   │       ├─ Class initialization, if the class is not yet initialized
    │       │
-   │       └─ Cấp phát và chuỗi constructor của một object
+   │       └─ Allocation and constructor chain of one object
    │               ├─ B. pre-initialization / initialization
-   │               │       của các lớp trong chuỗi
+   │               │       of classes in the chain
    │               └─ C. constructor-execution
-   │                       của các constructor được thực thi
+   │                       of executed constructors
    │
-   └─ Caller nhận Child reference nếu thành công
+   └─ Caller receives Child reference on success
 ~~~
 
-**Sơ đồ chỉ thể hiện phạm vi quan sát, không áp đặt rằng A luôn xảy ra trước static initializer trong mọi hình thức biểu diễn join point.** Một bộ dệt có thể mô tả các biên và điểm thực thi theo thứ tự riêng, phù hợp với ngữ nghĩa cụ thể.
+**The diagram only shows observation scopes and does not mandate that A always precedes static initializers in every join point representation.** A weaver may define boundaries and execution points in its own order consistent with its specific semantics.
 
-Dưới góc nhìn thiết kế:
+From a design perspective:
 
-- A giúp gắn hành vi theo **vị trí yêu cầu** một đối tượng.
-- B giúp quan sát **vòng đời khởi tạo** ở cấp object/class.
-- C giúp gắn hành vi theo **constructor được thực thi**.
+- A lets you attach behavior by **where an object is requested**.
+- B lets you observe the **initialization lifecycle** at object/class level.
+- C lets you attach behavior by **which constructor is executed**.
 
-Nếu policy nhằm bảo đảm “mọi object thuộc kiểu X đều được khởi tạo hợp lệ”, chặn một số caller chưa chắc đủ. Nếu policy nhằm ghi lại “caller nào yêu cầu tạo object”, quan sát thân constructor có thể thiếu ngữ cảnh caller mong muốn.
+If the policy aims to guarantee "every object of type X is validly initialized", intercepting a few callers may not suffice. If the policy aims to record "which caller requested object creation", observing the constructor body may lack the desired caller context.
 
-## 10. Tình huống đặc biệt: constructor thất bại
+## 10. Special Case: Constructor Failure
 
-Một constructor có thể ném ngoại lệ trước khi hoàn tất. Khi đó:
+A constructor can throw an exception before completing. When that happens:
 
-- Không có reference đã xây dựng thành công được trả về từ biểu thức **new** cho caller.
-- Một số initializer hoặc constructor của superclass/subclass có thể đã thực thi một phần và tạo side effect.
-- Advice kiểu finally ở điểm đã đi qua vẫn có thể chạy, tùy join point và điểm cắt.
-- Advice **after-returning** ở một ranh giới không hoàn tất bình thường không nên bị hiểu như đã ghi nhận tạo thành công.
+- No successfully constructed reference is returned from the **new** expression to the caller.
+- Some initializers or superclass/subclass constructors may have partially executed and caused side effects.
+- Finally-style advice at points already entered may still run, depending on the join point and cut points.
+- **After-returning** advice at a boundary that did not complete normally should not be treated as recording successful creation.
 
-Giả sử nghiệp vụ ghi sự kiện “khởi tạo thành công” ở advice after-finally. Nếu constructor ném lỗi, event đó trở thành dữ liệu sai. Cần dùng điều kiện thành công và điểm quan sát phù hợp, thường là ranh giới **trả về object đã khởi tạo thành công** theo cơ chế hỗ trợ.
+Suppose the business requirement logs "successfully created" in after-finally advice. If the constructor throws an error, that event becomes false data. Use success conditions and an appropriate observation point—typically the boundary **returning a successfully initialized object** as supported by the mechanism.
 
-Ngược lại, để thu thập metric “có bao nhiêu lượt thử tạo object, kể cả lỗi”, một điểm ghi ở phía caller trước khi tạo hoặc advice before có thể hợp lý hơn, miễn nó thực sự bao phủ các lượt thử mong muốn.
+Conversely, to collect a metric of "how many attempts to create an object, including failures", recording on the caller side prior to creation or in before advice can make sense, provided it genuinely covers the intended attempts.
 
-Không nên dùng một counter duy nhất cho cả “bắt đầu tạo”, “constructor đã chạy” và “đối tượng tạo xong”. Ba chỉ số này đo ba sự kiện khác nhau.
+Do not use a single counter for "started creation", "constructor ran", and "object finished creating". Those three metrics measure three different events.
 
-## 11. Tình huống đặc biệt: lớp khởi tạo thất bại
+## 11. Special Case: Class Initialization Failure
 
-Static field initializer hoặc static block có thể ném lỗi. Trong Java, lỗi khởi tạo có các quy tắc lan truyền và trạng thái lớp riêng; ví dụ một ngoại lệ không phải Error phát sinh trong static initialization có thể được bọc dưới **ExceptionInInitializerError**; các lần dùng lớp đã đánh dấu khởi tạo lỗi có thể gặp **NoClassDefFoundError**.
+A static field initializer or static block can throw an error. In Java, initialization failures follow specific propagation and class-state rules; for example, a non-Error exception thrown during static initialization can be wrapped in **ExceptionInInitializerError**; subsequent uses of a class marked erroneous can encounter **NoClassDefFoundError**.
 
-Từ góc nhìn AOP:
+From an AOP standpoint:
 
-- Advice quanh một static initializer **không được giả định lớp luôn khởi tạo thành công**.
-- Việc advisor hoặc advice **chạm đến chính lớp chưa khởi tạo xong** có thể tạo phụ thuộc vòng hoặc quan sát trạng thái chưa ổn định.
-- Phải phân biệt lỗi của bộ dệt/agent, lỗi trong static initializer gốc và lỗi do advice được thêm vào.
-- Nếu advice ghi metric, hãy dùng nhãn biểu thị **started**, **succeeded** hoặc **failed**, thay vì một nhãn “initialized” không rõ tình trạng.
+- Advice around a static initializer **must not assume the class always initializes successfully**.
+- An advisor or advice **touching the very class that has not finished initializing** can create circular dependencies or observe unstable state.
+- Distinguish weaver/agent errors, errors in the original static initializer, and errors caused by added advice.
+- If advice records metrics, use labels indicating **started**, **succeeded**, or **failed**, instead of an ambiguous "initialized" label.
 
-Khác với lỗi constructor của một instance, lỗi khởi tạo lớp có thể ảnh hưởng **các lần sử dụng cùng định nghĩa lớp về sau**. Đây là lý do advice trong class initialization nên có ít side effect và ít phụ thuộc vòng đời lớp khác nhất có thể.
+Unlike an instance constructor failure, a class initialization failure can affect **future uses of that same class definition**. That is why advice in class initialization should have as few side effects and cross-class lifecycle dependencies as possible.
 
-## 12. Tính an toàn của advice trong giai đoạn khởi tạo
+## 12. Safety of Advice During Initialization
 
-Giai đoạn khởi tạo nhạy cảm vì target có thể ở trạng thái chưa ổn định. Những điều sau cần được xem xét trước khi gắn advice:
+Initialization is sensitive because the target may be in an unstable state. Consider the following before attaching advice:
 
-### 12.1. Không phát tán đối tượng chưa hoàn tất
+### 12.1. Do Not Leak an Incomplete Object
 
-Nếu một constructor hoặc advice đưa **this** vào một registry, callback, executor hay listener công khai trước khi khởi tạo xong, mã khác có thể nhìn thấy các trường ở giá trị mặc định hoặc bất biến chưa được thiết lập. Hiện tượng này thường được gọi là **this escape**.
+If a constructor or advice publishes **this** into a public registry, callback, executor, or listener before initialization finishes, other code can observe fields at default values or unestablished invariants. This phenomenon is commonly called **this escape**.
 
-Advice ghi thông tin kỹ thuật nên tránh tham chiếu đến object qua nhiều luồng hoặc gọi mã bên ngoài khi object còn xây dựng dở. Nếu chỉ cần biết kiểu, chữ ký constructor hay thời gian, hãy ưu tiên metadata ít rủi ro thay vì đọc toàn bộ trạng thái.
+Telemetry/logging advice should avoid passing object references across threads or invoking external code while the object is half-built. If you only need the type, constructor signature, or timing, prefer low-risk metadata rather than reading full object state.
 
-### 12.2. Không dựa vào method override trong constructor
+### 12.2. Do Not Rely on Method Overrides Inside Constructors
 
-Khi superclass constructor gọi một phương thức có thể override, Java có thể dispatch đến override của subclass, ngay cả lúc trường instance subclass chưa khởi tạo. Một advice tại constructor execution gọi thêm một phương thức có thể override có thể tạo đường gọi nhạy cảm tương tự.
+When a superclass constructor invokes an overridable method, Java can dispatch to a subclass override even while subclass instance fields are uninitialized. Advice at constructor execution that calls another overridable method can create a similarly fragile call path.
 
-Không nên dùng lời gọi đó để “xác thực object đã sẵn sàng” nếu target chưa hoàn tất.
+Do not use such a call to "verify the object is ready" while the target is still incomplete.
 
-### 12.3. Kiểm soát reentrancy
+### 12.3. Control Reentrancy
 
-Advice có thể tạo đối tượng mới, ghi log, khởi tạo một helper hoặc nạp một lớp khác. Những hành động đó có thể khớp lại với cùng pointcut và khiến advice chạy lồng nhau.
+Advice may create new objects, log, initialize helpers, or load other classes. Those actions can re-match the same pointcut and cause nested advice execution.
 
-Ví dụ một aspect theo dõi **mọi constructor** nhưng chính bộ ghi log của aspect cũng tạo object; nếu không loại trừ phần hạ tầng quan sát hoặc không giới hạn phù hợp, điểm can thiệp có thể phát sinh rất nhiều lần ngoài dự kiến.
+For example, an aspect monitoring **all constructors** whose own logger also creates objects can trigger far more join points than expected unless observation infrastructure is excluded or properly bounded.
 
-### 12.4. An toàn đa luồng
+### 12.4. Thread Safety
 
-Class initialization có cơ chế đồng bộ của JVM; nhưng **advice của bạn vẫn phải tuân theo chính sách đồng bộ đối với trạng thái mà nó chia sẻ**. Khi nhiều object cùng được tạo trên nhiều luồng, advice tại constructor có thể chạy đồng thời. Một biến đếm dùng chung với phép tăng không nguyên tử có thể sai.
+Class initialization has JVM synchronization; however, **your advice must still follow synchronization policies for any state it shares**. When multiple objects are created concurrently on multiple threads, constructor advice can run concurrently. A shared counter incremented non-atomically can be wrong.
 
-Nếu cần metric số lần, dùng cấu trúc an toàn luồng phù hợp và xác định rõ event đếm là trước, sau hay thành công.
+If a count metric is needed, use an appropriate thread-safe structure and define clearly whether the event counts before, after, or on success.
 
-### 12.5. Độ ổn định của công cụ
+### 12.5. Tool Stability
 
-Static initialization và constructor có thể xuất hiện trong nhiều thư viện hạ tầng, kể cả chính thư viện logging/tracing. Pointcut quá rộng dễ tạo tác động dây chuyền, chi phí khởi động lớn hoặc vòng lặp instrumentation.
+Static initialization and constructors appear across many infrastructure libraries, including logging/tracing libraries themselves. An overly broad pointcut easily triggers cascading effects, heavy startup cost, or instrumentation loops.
 
-Hãy chọn tập kiểu rõ ràng, thử trên đường khởi động thật, và kiểm tra sự tương thích giữa cơ chế weaving với class loader cũng như những dạng class mà công cụ hỗ trợ.
+Choose an explicit set of types, test along real startup paths, and check compatibility between the weaving mechanism, class loaders, and the class forms supported by the tool.
 
-## 13. Những giới hạn khi chỉ dùng proxy hoặc factory
+## 13. Limitations When Using Only Proxies or Factories
 
-Một proxy thông thường làm việc bằng cách nhận **lời gọi phương thức** qua đối tượng đại diện. Với constructor, vấn đề là **đối tượng phải được tạo trước khi có một instance proxy của nó** theo nhiều thiết kế proxy phổ biến.
+A typical proxy works by receiving **method calls** through an intermediary object. With constructors, the issue is that **the object must be created before a proxy instance for it exists** under many common proxy designs.
 
-Một điểm chặn ở factory:
+A factory interception point:
 
 ~~~java
 interface Factory<T> {
@@ -562,120 +562,120 @@ static <T> T observeCreation(Factory<T> factory) {
 }
 ~~~
 
-Đây là **đoạn mã minh họa**, chưa phải chương trình Java độc lập. Caller có thể gọi **observeCreation(() -> new Child())** để bao quanh một đường tạo object. Lời gọi đó ghi begin/end của **factory boundary**; nó không chứng minh static initializer, constructor execution hay object pre-initialization đã được dệt.
+This is an **illustrative code snippet**, not a standalone Java program. Callers can invoke **observeCreation(() -> new Child())** to wrap one object creation path. That call logs begin/end of the **factory boundary**; it does not prove static initializers, constructor execution, or object pre-initialization were woven.
 
-Những giới hạn cần nhớ:
+Limitations to remember:
 
-1. Nếu code tạo đối tượng **trực tiếp** bằng new mà không đi qua factory, interceptor tại factory không quan sát được đường đó.
-2. Factory có thể trả về một object có sẵn hoặc lấy từ pool; một lượt gọi factory chưa chắc tương đương một lần cấp phát/khởi tạo object.
-3. Nếu khởi tạo lớp xảy ra trước khi factory được gọi, thời gian đo tại factory không bao gồm class initialization trước đó.
-4. Chặn một phương thức **init()** tự đặt tên không đồng nghĩa chặn ngữ nghĩa khởi tạo object của Java.
-5. Với bytecode weaving có join point constructor/static initialization thực sự, tập điểm có thể khác, nhưng phải xác minh tính tương thích của bộ dệt và đường thực thi.
+1. If code creates an object **directly** with `new` without going through the factory, a factory interceptor does not observe that path.
+2. A factory may return an existing or pooled object; one factory call does not necessarily equal one object allocation/initialization.
+3. If class initialization occurred before the factory was called, timing measured at the factory excludes that prior class initialization.
+4. Intercepting a custom-named **init()** method does not mean intercepting Java's object-initialization semantics.
+5. With bytecode weaving that truly has constructor/static-initialization join points, the point set can differ, yet weaver compatibility and execution paths must still be verified.
 
-Đây là khác biệt cơ bản giữa **chặn một API tạo đối tượng** và **can thiệp vào ngữ nghĩa khởi tạo của ngôn ngữ**.
+This is the fundamental difference between **intercepting an object-creation API** and **intervening in language-level initialization semantics**.
 
-## 14. Nên đặt concern nào ở giai đoạn nào?
+## 14. Which Concern Belongs at Which Stage?
 
-| Nhu cầu | Điểm quan sát đáng cân nhắc | Lý do và điều kiện |
+| Need | Observation point to consider | Rationale and conditions |
 |---|---|---|
-| Đo chi phí khởi tạo lớp | Join point class/static initialization nếu hỗ trợ | Đếm theo vòng đời lớp; không suy ra số object |
-| Đo thời gian tạo instance theo một API công khai | Biên constructor call hoặc factory nếu bao phủ đúng caller | Gắn với lượt yêu cầu, có thể lấy thời điểm nhận reference |
-| Theo dõi constructor nào hoạt động | Constructor execution | Phân biệt overload/chaining; không mặc định mỗi execution là một object |
-| Kiểm tra trạng thái sau khi tạo instance thành công | Biên hoàn tất khởi tạo theo mô hình được hỗ trợ | Tránh đọc trạng thái quá sớm |
-| Thu metric cho cả lần thử tạo thất bại | Before ở biên yêu cầu + advice lỗi thích hợp | Tách attempted/succeeded/failed |
-| Áp dụng quy tắc miền khi object hình thành | Constructor, factory hoặc đối tượng cộng tác rõ ràng | Quy tắc bất biến nên hiện rõ trong thiết kế miền |
-| Tự động ghi dấu nhiều vùng của chương trình | Pointcut phù hợp ở các join point được bộ dệt hỗ trợ | Kiểm tra coverage, thứ tự, khả năng tránh reentrancy |
+| Measure class initialization cost | Class/static initialization join point if supported | Counts per class lifecycle; do not infer object counts |
+| Measure instance creation time through a public API | Constructor-call boundary or factory if covering the right callers | Tied to requests; can capture when reference is received |
+| Track which constructors run | Constructor execution | Distinguishes overloads/chaining; do not assume one execution per object |
+| Validate state after successful instance creation | Initialization completion boundary per supported model | Avoid reading state too early |
+| Collect metrics including failed creation attempts | Before at request boundary + appropriate failure advice | Separate attempted/succeeded/failed |
+| Enforce domain rules as an object takes shape | Constructor, factory, or explicit collaborator | Invariant rules should be explicit in domain design |
+| Automatically trace many parts of a program | Appropriate pointcuts on weaver-supported join points | Verify coverage, order, and reentrancy avoidance |
 
-AOP hữu ích nhất khi concern thực sự xuyên cắt nhiều nơi, có phạm vi chọn ổn định và có khả năng xác minh. Đưa toàn bộ logic nghiệp vụ khởi tạo sang aspect có thể khiến object trông như đã hoàn tất trong mã gốc nhưng thực tế phụ thuộc vào advice ẩn, khó kiểm thử hơn.
+AOP is most useful when a concern genuinely cuts across many places, has a stable selection scope, and is verifiable. Moving all business initialization logic into aspects can make an object appear complete in source code while actually depending on hidden advice, making testing harder.
 
-## 15. Quy trình kiểm tra thứ tự thực thi khi dùng AOP
+## 15. Procedure for Verifying Execution Order When Using AOP
 
-Bắt đầu từ ví dụ Java thuần đã kiểm chứng. Sau khi có bộ dệt cụ thể, thêm aspect với phạm vi **rất hẹp**, chẳng hạn chỉ một lớp và một loại constructor, rồi làm theo các bước:
+Start from a verified pure-Java example. Once you have a specific weaver, add an aspect with a **very narrow** scope—such as a single class and a single constructor—and follow these steps:
 
-1. **Ghi baseline:** lưu stdout/các assertion của chương trình Java trước khi dệt. Xác định rõ lần tạo thứ nhất, thứ hai, trường hợp **this(...)** và superclass.
-2. **Đặc tả từng pointcut:** chọn đúng nhóm static initialization, constructor call, constructor execution hay initialization; ghi rõ có được công cụ hỗ trợ không.
-3. **Thêm một advice một lần:** chạy lại, xác định điểm xuất hiện của thông điệp advice trong trace.
-4. **Thử constructor chaining:** so sánh số sự kiện với số instance và số thân constructor được gọi.
-5. **Thử đường lỗi:** cho constructor hoặc initializer thất bại theo kịch bản kiểm thử riêng; xác nhận after-returning/after-throwing/finally đúng nghĩa.
-6. **Thử nhiều aspect:** thêm precedence có chủ đích; kiểm tra thứ tự cũng như kết quả.
-7. **Thử đường ngoài phạm vi:** tạo đối tượng qua caller khác hoặc qua factory/proxy khác, phát hiện đường đi không được quan sát.
-8. **Kiểm tra side effect:** đảm bảo advice không làm object bị phát tán sớm, tăng metric hai lần, ném lỗi mới hoặc thay đổi chức năng ngoài yêu cầu.
+1. **Record baseline:** save stdout/assertions of the Java program before weaving. Clearly identify first creation, second creation, **this(...)** cases, and superclass behavior.
+2. **Specify each pointcut:** choose the right group among static initialization, constructor call, constructor execution, or initialization; note explicitly whether the tool supports it.
+3. **Add one advice at a time:** re-run and identify where the advice output appears in the trace.
+4. **Test constructor chaining:** compare event counts against instance counts and invoked constructor bodies.
+5. **Test failure paths:** force constructors or initializers to fail in dedicated test cases; confirm after-returning/after-throwing/finally semantics.
+6. **Test multiple aspects:** add intentional precedence; verify both order and outcomes.
+7. **Test out-of-scope paths:** create objects via other callers or other factories/proxies to uncover unobserved paths.
+8. **Check side effects:** ensure advice does not leak objects early, double-increment metrics, throw new errors, or alter unintended functionality.
 
-Với dệt mã ở compile/load time, chỉ chạy bài kiểm thử trên đúng artifact và JVM/configuration có bộ dệt hoạt động. Gọi thủ công hàm của aspect trong một unit test **không chứng minh** advice đã được áp dụng tại join point thực tế.
+With compile-time or load-time weaving, only run tests against the exact artifact and JVM/configuration with the weaver active. Manually calling an aspect method in a unit test **does not prove** advice was applied at actual join points.
 
-### 15.1. Ma trận kiểm thử tối thiểu
+### 15.1. Minimum Test Matrix
 
-| Tình huống | Kỳ vọng cần viết thành assertion |
+| Scenario | Expectation to write as an assertion |
 |---|---|
-| Lần sử dụng active đầu của lớp | Static initialization đúng phạm vi, đúng số lần |
-| Lần tạo instance thứ hai | Không chạy lại static, có khởi tạo instance |
-| Constructor có **this(...)** | Không nhầm các constructor execution với các object mới |
-| Constructor của superclass | Phần superclass trước phần instance subclass theo Java |
-| Constructor ném ngoại lệ | Không ghi sự kiện “tạo thành công” sai |
-| Caller không thuộc pointcut | Không kích hoạt advice ngoài phạm vi |
-| Hai aspect cùng áp dụng | Thứ tự ổn định và kết quả đúng |
-| Nhiều luồng cùng tạo object | Metric và trạng thái chia sẻ an toàn |
-| Class loader khác | Hiểu đúng danh tính lớp và vòng đời khởi tạo độc lập |
+| First active use of the class | Static initialization within expected scope and count |
+| Second instance creation | Static does not re-run; instance initialization runs |
+| Constructor with **this(...)** | Do not confuse multiple constructor executions with new objects |
+| Superclass constructor | Superclass parts precede subclass instance parts per Java |
+| Constructor throws exception | No false "created successfully" event recorded |
+| Caller outside pointcut | Does not trigger out-of-scope advice |
+| Two aspects both apply | Stable ordering and correct outcomes |
+| Multiple threads creating objects concurrently | Metrics and shared state remain thread-safe |
+| Different class loader | Correctly understands class identity and independent initialization lifecycle |
 
-## 16. Câu hỏi vận dụng
+## 16. Applied Questions
 
-**Câu 1.** Một điểm đo static initializer ghi nhận 1 lần, nhưng đã có 300 instance được tạo. Có lỗi không?
+**Question 1.** A static-initializer probe recorded 1 event, while 300 instances were created. Is something broken?
 
-**Đáp:** Không nhất thiết. Static initialization đo vòng đời lớp, còn constructor/object initialization gắn với các lượt tạo instance. Đếm khác nhau là đúng nếu metric được định nghĩa khác nhau.
+**Answer:** Not necessarily. Static initialization measures class lifecycle, while constructor/object initialization tracks instance creations. Different counts are right when metrics are defined differently.
 
-**Câu 2.** **new Child()** gọi tiếp **this("default")** và **super()**. Nếu instrument ba constructor execution liên quan, có phải đã tạo ba object?
+**Question 2.** **new Child()** forwards to **this("default")** and **super()**. If we instrument the three related constructor executions, were three objects created?
 
-**Đáp:** Không. Nhiều constructor nằm trong quá trình tạo cùng một instance; phải phân biệt số lần thực thi constructor với số object cấp phát.
+**Answer:** No. Multiple constructors execute while constructing the same instance; distinguish constructor execution counts from allocated object counts.
 
-**Câu 3.** Chỉ gọi **Class.forName(typeName, false, loader)** có chắc chạy khối static chưa?
+**Question 3.** Does calling **Class.forName(typeName, false, loader)** guarantee the static block has run?
 
-**Đáp:** Không; tham số **false** yêu cầu không kích hoạt khởi tạo chỉ vì thao tác này.
+**Answer:** No; the **false** parameter asks not to trigger initialization solely due to this operation.
 
-**Câu 4.** Một advice before tại constructor đọc toàn bộ trường subclass và gửi **this** sang một luồng khác. Rủi ro gì?
+**Question 4.** A before-constructor advice reads all subclass fields and sends **this** to another thread. What is the risk?
 
-**Đáp:** Các trường có thể còn giá trị mặc định/chưa hợp lệ; object escape khỏi quá trình xây dựng khiến luồng khác quan sát trạng thái chưa hoàn tất.
+**Answer:** Fields may still have default/invalid values; the object escapes construction, allowing another thread to observe incomplete state.
 
-**Câu 5.** Muốn thống kê số lần caller yêu cầu tạo object qua một factory. Nên chặn static initialization hay biên factory?
+**Question 5.** You want to count how many times callers request object creation via a factory. Should you intercept static initialization or the factory boundary?
 
-**Đáp:** Biên factory; đồng thời cần nhớ một lần gọi factory có thể trả về object sẵn có thay vì cấp phát mới. Tên metric phải phản ánh sự kiện thực đo.
+**Answer:** The factory boundary; also remember a factory call may return an existing object rather than allocating a new one. Metric names must reflect the actual measured event.
 
-**Câu 6.** Một pointcut constructor-call không ghi log khi object được tạo tại nơi khác. Điều này có chứng minh weaver không hoạt động?
+**Question 6.** A constructor-call pointcut logs nothing when objects are created elsewhere. Does this prove the weaver is broken?
 
-**Đáp:** Chưa. Có thể pointcut chỉ bao phủ một tập caller, hoặc đường thực thi không đi qua cơ chế chặn. Cần kiểm tra phạm vi điểm chọn và cơ chế weave cụ thể.
+**Answer:** Not yet. The pointcut may cover only a subset of callers, or the execution path may bypass the interception mechanism. Check selection scope and the specific weaving mechanism.
 
-**Câu 7.** Đọc một **static final int** là hằng compile-time luôn phải khởi tạo lớp khai báo nó?
+**Question 7.** Does reading a **static final int** that is a compile-time constant always initialize the declaring class?
 
-**Đáp:** Không. Quy tắc constant variable của Java có thể khiến giá trị được dùng mà không khởi tạo lớp.
+**Answer:** No. Java's constant variable rules allow the value to be used without initializing the class.
 
-## 17. Sơ đồ ghi nhớ toàn bộ bài
+## 17. Summary Diagram for the Entire Lesson
 
 ~~~text
 CLASS LIFECYCLE
     load ──► link ──► initialize class (static field/block)
                              │
-                             │ thường trước lần new đầu tiên
+                             │ usually before the first new
                              ▼
 OBJECT LIFECYCLE
-    yêu cầu tạo object ──► cấp phát, giá trị mặc định
+    request object ──► allocate, default values
                              │
                              ▼
-                  chuỗi constructor super / this
+                  super / this constructor chain
                              │
                              ▼
                   instance initializer + constructor body
                              │
                              ▼
-                     object tạo thành công
+                     object created successfully
                              │
                              ▼
-                     caller nhận reference
+                     caller receives reference
 ~~~
 
-**AOP có thể nhìn các mốc khác nhau của sơ đồ trên** nếu công cụ hỗ trợ: static initialization ở cấp lớp, constructor call từ phía caller, constructor execution ở phía callee, các giai đoạn pre-initialization/initialization ở vòng đời instance. Không có một điểm “khởi tạo” duy nhất đại diện cho mọi sự kiện.
+**AOP can observe different milestones in the diagram above** if the tool supports them: static initialization at the class level, constructor call on the caller side, constructor execution on the callee side, and pre-initialization/initialization phases in the instance lifecycle. There is no single "initialization" point representing every event.
 
-Muốn triển khai đúng, hãy chỉ rõ **sự kiện nào cần quan sát, pointcut chọn loại join point nào, bộ dệt thực sự hỗ trợ đến đâu, advice chạy vào thời điểm nào, object đã có trạng thái gì và tác dụng phụ nào được phép**. Trình tự gốc của Java là cơ sở để đánh giá kết quả sau khi dệt; lời khẳng định về thứ tự advice cần kiểm chứng theo cơ chế AOP đang dùng.
+To implement correctly, specify **which event to observe, which join point kind the pointcut selects, how far the weaver actually supports it, when advice runs, what state the object holds, and which side effects are allowed**. Original Java ordering is the baseline for evaluating post-weaving results; claims about advice ordering must be verified against the AOP mechanism in use.
 
-## Tài liệu đối chiếu
+## Reference Materials
 
-- [Java Language Specification, Java SE 17, Chapter 12 — Execution](https://docs.oracle.com/javase/specs/jls/se17/html/jls-12.html): phân biệt loading, linking, class initialization và object creation.
-- [AspectJ Programming Guide — Join Points](https://eclipse.dev/aspectj/doc/released/progguide/semantics-joinPoints.html): một ví dụ mô hình AOP có định nghĩa tường minh constructor call/execution, static initialization, pre-initialization và initialization; không được suy rộng mọi khả năng đó sang mọi công cụ AOP.
+- [Java Language Specification, Java SE 17, Chapter 12 — Execution](https://docs.oracle.com/javase/specs/jls/se17/html/jls-12.html): distinguishes loading, linking, class initialization, and object creation.
+- [AspectJ Programming Guide — Join Points](https://eclipse.dev/aspectj/doc/released/progguide/semantics-joinPoints.html): an example AOP model explicitly defining constructor call/execution, static initialization, pre-initialization, and initialization; do not extrapolate all those capabilities to every AOP tool.

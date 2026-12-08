@@ -1,366 +1,366 @@
-# WAF, bot control và request size limit
+# WAF, bot control, and request size limits
 
-API Gateway và edge là lớp đầu tiên nhìn thấy lưu lượng từ Internet. Lớp này có thể chặn request rõ ràng độc hại, giảm bot tự động, giới hạn kích thước request và bảo vệ ứng dụng khỏi burst trước khi request tiêu thụ tài nguyên backend. Tuy nhiên, một WAF bật mặc định hoặc một giới hạn body đặt riêng ở gateway chưa đủ bảo vệ API nếu policy không hiểu endpoint, nếu có đường gọi bypass edge hoặc nếu ứng dụng xử lý request khác với cách WAF đã phân tích.
+The API Gateway and edge form the first layer that sees Internet traffic. This layer can block clearly malicious requests, mitigate automated bots, cap request sizes, and protect the application from bursts before requests consume backend resources. However, an out-of-the-box WAF or a body limit set solely at the gateway is insufficient to protect APIs if policies do not understand endpoints, if paths exist to bypass the edge, or if the application parses requests differently from how the WAF analyzed them.
 
-Trong module `SECURITY_API_SECURITY`, bảo mật API được thiết kế theo từng endpoint, đối tượng dữ liệu và luồng nghiệp vụ. Vì vậy, WAF, bot control và request size limit cần được xây dựng dựa trên contract của API, độ nhạy cảm của operation và chi phí xử lý. Edge giảm bề mặt tấn công và lọc sớm; service vẫn phải xác thực, phân quyền, validate dữ liệu và bảo vệ invariant nghiệp vụ.
+In the `SECURITY_API_SECURITY` module, API security is designed around individual endpoints, data objects, and business flows. Therefore, WAF, bot control, and request size limits must be built on the API contract, operation sensitivity, and processing cost. The edge reduces the attack surface and filters early; the service must still authenticate, authorize, validate data, and enforce business invariants.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích vai trò và giới hạn của Web Application Firewall (WAF) trong kiến trúc API.
-- Thiết kế WAF rule theo route, method, content type và API schema.
-- Sử dụng managed rules và OWASP Core Rule Set có kiểm soát false positive.
-- Phân biệt bot automation, traffic bất thường và người dùng hợp lệ có hành vi khác thường.
-- Kết hợp rate limit, bot signals, challenge và identity-aware controls.
-- Đặt giới hạn request line, header, body, multipart, decompression và thời gian đọc.
-- Đồng bộ request size limit giữa CDN, gateway, reverse proxy và application.
-- Nhận diện parser differential, request smuggling và đường bypass edge.
-- Kiểm thử, giám sát và vận hành policy WAF/bot/size limit an toàn.
+- Explain the role and limitations of a Web Application Firewall (WAF) in API architecture.
+- Design WAF rules tailored by route, method, content type, and API schema.
+- Use managed rules and the OWASP Core Rule Set with controlled false positives.
+- Distinguish malicious bot automation, anomalous traffic, and legitimate users exhibiting unusual behavior.
+- Combine rate limits, bot signals, challenges, and identity-aware controls.
+- Configure limits on request lines, headers, bodies, multipart uploads, decompression, and read durations.
+- Synchronize request size limits across CDN, gateway, reverse proxy, and application layers.
+- Identify parser differentials, request smuggling, and edge-bypass paths.
+- Safely test, monitor, and operate WAF, bot, and size-limit policies.
 
-## 1. WAF và edge security trong kiến trúc API
+## 1. WAF and edge security in API architecture
 
-### 1.1. WAF là gì?
+### 1.1. What is a WAF?
 
-Web Application Firewall (WAF) phân tích HTTP request/response và áp dụng rule để phát hiện hoặc chặn một số dạng tấn công web. Tùy sản phẩm và cấu hình, WAF có thể kiểm tra:
+A Web Application Firewall (WAF) inspects HTTP requests/responses and applies rules to detect or block certain web attack patterns. Depending on the product and configuration, a WAF can inspect:
 
-- Method, path, query string và HTTP version.
-- Header, cookie và một số thuộc tính của request.
-- Content-Type, body và cấu trúc payload được hỗ trợ.
-- Pattern thường gặp của SQL injection, cross-site scripting, path traversal hoặc protocol abuse.
-- IP/network reputation, request rate, bot signals và hành vi theo session.
-- Một phần schema/API contract như method, path, field hoặc content type hợp lệ.
+- Method, path, query string, and HTTP version.
+- Headers, cookies, and specific request attributes.
+- Content-Type, body, and supported payload structures.
+- Common patterns of SQL injection, cross-site scripting, path traversal, or protocol abuse.
+- IP/network reputation, request rates, bot signals, and session behavior.
+- Portions of the schema/API contract such as valid methods, paths, fields, or content types.
 
-WAF thường được triển khai ở CDN, edge proxy, load balancer hoặc API Gateway. Nó có thể chặn request trước khi tới ứng dụng, giúp tiết kiệm CPU, connection pool, database và chi phí downstream.
+A WAF is typically deployed at the CDN, edge proxy, load balancer, or API Gateway. It can block requests before they reach the application, saving CPU, connection pools, database capacity, and downstream costs.
 
-### 1.2. WAF không thay thế bảo mật trong service
+### 1.2. A WAF does not replace in-service security
 
-WAF không hiểu đầy đủ quyền nghiệp vụ của từng user và object. Một request có thể vượt qua WAF nhưng vẫn là BOLA, BFLA hoặc lạm dụng business flow. Ví dụ:
+A WAF does not fully understand the business permissions of each user and object. A request can pass through the WAF and still constitute BOLA, BFLA, or business-flow abuse. For example:
 
-- User gọi `GET /orders/123` với cú pháp hoàn toàn hợp lệ nhưng không sở hữu order 123.
-- Client có quyền gọi `POST /refunds` nhưng yêu cầu hoàn tiền vượt số tiền đã thanh toán.
-- Một người tự động hóa hàng nghìn lần claim coupon với payload không chứa pattern độc hại.
-- Một API key hợp lệ được dùng từ botnet để tiêu thụ quota.
+- A user calls `GET /orders/123` with completely valid syntax, yet does not own order 123.
+- A client is permitted to call `POST /refunds`, yet requests a refund exceeding the amount paid.
+- An attacker automates thousands of coupon claims using payloads containing no malicious syntax patterns.
+- A valid API key is used from a botnet to exhaust quota.
 
-WAF không thể thay thế:
+A WAF cannot replace:
 
-- Authentication và kiểm tra token/session.
-- Function, object và property-level authorization.
-- Validation theo schema và business rule phía server.
-- Idempotency, transaction, concurrency control và quota nghiệp vụ.
-- SSRF destination validation trong outbound HTTP client.
-- Output filtering và bảo vệ dữ liệu nhạy cảm.
+- Authentication and token/session validation.
+- Function-, object-, and property-level authorization.
+- Server-side schema and business-rule validation.
+- Idempotency, transactions, concurrency control, and business quotas.
+- SSRF destination validation in outbound HTTP clients.
+- Output filtering and sensitive data protection.
 
-Hãy xem WAF là một lớp phòng thủ bổ sung, không phải nơi quyết định cuối cùng một người dùng được phép làm gì.
+Treat the WAF as an additional defensive layer, not the final authority on what a user is allowed to do.
 
-### 1.3. Vị trí của WAF và edge controls
+### 1.3. Placement of WAF and edge controls
 
 ```mermaid
 flowchart LR
-    C[Browser / Mobile / Partner] --> D[CDN và DDoS Protection]
-    D --> W[WAF và Bot Management]
+    C[Browser / Mobile / Partner] --> D[CDN and DDoS Protection]
+    D --> W[WAF and Bot Management]
     W --> G[API Gateway: Route, Authn, Rate Limit]
     G --> S[Application: Authz, Validation, Business Rules]
     S --> Q[Database / Queue / External Services]
 ```
 
-Mỗi lớp có trách nhiệm riêng:
+Each layer has distinct responsibilities:
 
-| Lớp | Trách nhiệm tiêu biểu | Ví dụ kiểm soát |
+| Layer | Typical responsibility | Example controls |
 |---|---|---|
-| CDN/network edge | Hấp thụ lưu lượng lớn và giảm traffic không cần thiết | DDoS protection, geo/network policy theo rủi ro, cache |
-| WAF | Phân tích HTTP và chặn pattern tấn công | Managed rules, protocol validation, API schema rules |
-| Bot management | Đánh giá khả năng automation và hành vi | Reputation, velocity, challenge, session signals |
-| API Gateway | Định tuyến và áp policy theo client/route | Authentication integration, rate limit, quota, request size |
-| Application | Quyết định quyền và tính hợp lệ của nghiệp vụ | BOLA/BFLA, schema validation, state transition |
-| Data/downstream | Bảo vệ tính toàn vẹn và capacity | Constraints, transaction, queue limit, timeout |
+| CDN/network edge | Absorb volumetric traffic and reduce unnecessary load | DDoS protection, risk-based geo/network policies, caching |
+| WAF | Analyze HTTP traffic and block attack patterns | Managed rules, protocol validation, API schema rules |
+| Bot management | Assess automation likelihood and behavior | Reputation, velocity, challenges, session signals |
+| API Gateway | Route traffic and enforce per-client/route policies | Authentication integration, rate limits, quotas, request size |
+| Application | Decide permissions and business validity | BOLA/BFLA checks, schema validation, state transitions |
+| Data/downstream | Protect integrity and capacity | Constraints, transactions, queue limits, timeouts |
 
-Không phải hệ thống nào cũng cần một sản phẩm WAF riêng. CDN, ingress hoặc gateway có thể cung cấp một phần tính năng. Điều cần thiết là xác định policy nào đang chạy ở đâu, ai sở hữu và liệu traffic có thể bỏ qua lớp đó không.
+Not every system needs a standalone WAF product. A CDN, ingress, or gateway may provide part of this functionality. What matters is knowing which policy runs where, who owns it, and whether traffic can bypass that layer.
 
-## 2. Xây dựng WAF policy theo API contract
+## 2. Building WAF policies from the API contract
 
-### 2.1. Bắt đầu từ route và operation
+### 2.1. Start from routes and operations
 
-Không áp một rule giống nhau cho mọi endpoint. Mỗi operation có method, content type, kích thước payload và hành vi hợp lệ khác nhau.
+Do not apply identical rules across all endpoints. Each operation has different valid methods, content types, payload sizes, and behavior.
 
-Ví dụ:
+Examples:
 
-| Endpoint | Request hợp lệ thường gặp | Rủi ro cần chú ý |
+| Endpoint | Common valid request | Risks to watch |
 |---|---|---|
-| `GET /catalog` | Query ngắn, không body | Scraping, burst, query abuse |
-| `POST /auth/login` | JSON nhỏ với username/password | Credential stuffing, enumeration, bot |
-| `POST /files` | Multipart với giới hạn file cụ thể | File quá lớn, content giả, archive bomb |
-| `POST /reports/export` | JSON filter nhỏ, xử lý tốn tài nguyên | Expensive query, concurrency và quota |
-| `PATCH /accounts/{id}` | JSON với tập field được phép | Mass assignment, injection, property abuse |
-| `POST /webhooks/provider` | Payload theo schema nhà cung cấp | Signature validation, replay, body size |
+| `GET /catalog` | Short query, no body | Scraping, bursts, query abuse |
+| `POST /auth/login` | Small JSON with username/password | Credential stuffing, enumeration, bots |
+| `POST /files` | Multipart with specific file limits | Oversized files, spoofed content, archive bombs |
+| `POST /reports/export` | Small filter JSON, resource-heavy execution | Expensive queries, concurrency, and quotas |
+| `PATCH /accounts/{id}` | JSON with an allowed field set | Mass assignment, injection, property abuse |
+| `POST /webhooks/provider` | Payload matching provider schema | Signature validation, replay, body size |
 
-Với từng route, xác định:
+For each route, determine:
 
-1. Method được phép và method cần từ chối.
-2. Content-Type và content encoding được hỗ trợ.
-3. Kích thước request line, header, body và từng file.
-4. Schema, field, kiểu dữ liệu và độ sâu tối đa nếu WAF hỗ trợ.
-5. Mức độ nhạy cảm và chi phí backend của operation.
-6. Client type: browser, mobile, partner, webhook hay workload nội bộ.
-7. Policy rate/bot và cách xử lý false positive.
+1. Allowed methods and methods to reject.
+2. Supported Content-Types and content encodings.
+3. Request line, header, body, and per-file size limits.
+4. Schema, fields, data types, and maximum depth if supported by the WAF.
+5. Sensitivity and backend cost of the operation.
+6. Client types: browser, mobile, partner, webhook, or internal workload.
+7. Rate/bot policies and how false positives are handled.
 
-### 2.2. Positive security model và negative security model
+### 2.2. Positive security model vs. negative security model
 
-**Negative security model** tìm pattern được xem là xấu, ví dụ chuỗi giống SQL injection hoặc script. Managed WAF rules thường dùng nhiều heuristic theo hướng này. Ưu điểm là triển khai nhanh và bao phủ nhiều pattern đã biết; nhược điểm là có false positive và không thể hiểu mọi ngữ cảnh nghiệp vụ.
+A **negative security model** looks for patterns considered bad, such as strings resembling SQL injection or scripts. Managed WAF rules rely heavily on heuristics of this type. Its advantage is fast deployment and broad coverage of known patterns; its drawback is false positives and inability to understand all business semantics.
 
-**Positive security model** định nghĩa điều gì được phép: method, path, content type, field, kích thước, định dạng và schema hợp lệ. Ví dụ endpoint nhận JSON chỉ cho phép `application/json`, tối đa 64 KB, các field `name`, `email`, `message` và không nhận field ngoài contract.
+A **positive security model** defines what is allowed: valid methods, paths, content types, fields, sizes, formats, and schemas. For example, a JSON endpoint accepts only `application/json`, up to 64 KB, containing `name`, `email`, and `message`, rejecting unexpected fields outside the contract.
 
-Hai mô hình nên bổ trợ nhau. Managed rules phát hiện pattern tấn công phổ biến; positive rules giới hạn request vào contract API. Một chuỗi có vẻ độc hại trong field tìm kiếm có thể là dữ liệu hợp lệ, nhưng request chứa method lạ hoặc body vượt kích thước vẫn có thể bị từ chối theo contract.
+The two models should complement each other. Managed rules detect common attack patterns; positive rules constrain requests to the API contract. A seemingly suspicious string in a search field may be valid input, whereas a request with an unexpected method or oversized body can still be rejected per contract.
 
-### 2.3. Dùng OpenAPI/schema để tạo policy
+### 2.3. Using OpenAPI/schemas to generate policies
 
-Nếu API có OpenAPI contract được duy trì, có thể dùng nó làm đầu vào để kiểm tra:
+If an API has a maintained OpenAPI contract, it can serve as input to validate:
 
-- Route và HTTP method có được định nghĩa không.
-- Request Content-Type có phù hợp không.
-- Field bắt buộc, kiểu dữ liệu, enum và giới hạn string/array.
-- Kích thước payload hoặc giới hạn số item có thể suy ra từ schema.
-- Response contract và các header được công bố.
+- Whether the route and HTTP method are defined.
+- Whether the request Content-Type matches.
+- Required fields, data types, enums, and string/array bounds.
+- Payload size or item-count caps derivable from the schema.
+- Response contracts and published headers.
 
-WAF có thể không hỗ trợ đầy đủ OpenAPI hoặc chỉ hỗ trợ một tập con. Không giả định schema validation ở WAF tương đương validation trong ứng dụng. Phải giữ server-side validation là nguồn quyết định cuối cùng và kiểm tra sự khác nhau giữa schema runtime và schema được deploy ở edge.
+A WAF may not support full OpenAPI specifications or may support only a subset. Do not assume WAF schema validation equals in-application validation. Keep server-side validation as the final source of truth and monitor drift between the runtime schema and what is deployed at the edge.
 
-### 2.4. Method, path và content type
+### 2.4. Methods, paths, and content types
 
-Chỉ cho phép method mà route cần. Ví dụ endpoint tạo đơn có thể nhận `POST`; không cần tự động cho `PUT`, `DELETE`, `TRACE` hoặc method mở rộng khác. Nếu có `OPTIONS` cho CORS preflight, xử lý nó theo CORS policy riêng.
+Allow only the methods a route requires. For example, an order creation endpoint might accept `POST`; do not automatically enable `PUT`, `DELETE`, `TRACE`, or extended methods. If `OPTIONS` is needed for CORS preflight, handle it under a dedicated CORS policy.
 
-Giới hạn Content-Type theo route. Endpoint JSON không nên nhận `text/plain`, XML hoặc multipart nếu không có use case. Endpoint upload cần định nghĩa loại media được chấp nhận và vẫn xác minh nội dung thực tế trong application vì header do client khai báo có thể giả mạo.
+Restrict Content-Type per route. A JSON endpoint should not accept `text/plain`, XML, or multipart unless there is a valid use case. Upload endpoints must define accepted media types and still verify actual content inside the application, because client-declared headers can be spoofed.
 
-Không chỉ kiểm tra đuôi file hoặc `Content-Type` để kết luận file an toàn. Cần kiểm tra signature/magic bytes, giải nén an toàn, antivirus/sandbox khi phù hợp và lưu file ngoài web root hoặc trong object storage có policy riêng.
+Do not rely solely on file extensions or `Content-Type` to judge file safety. Verify signatures/magic bytes, extract archives safely, run antivirus/sandboxing when appropriate, and store files outside the web root or in object storage with isolated policies.
 
-## 3. Managed rules và OWASP Core Rule Set
+## 3. Managed rules and the OWASP Core Rule Set
 
 ### 3.1. Managed WAF rules
 
-Managed rule group thường cung cấp tập rule được nhà cung cấp cập nhật để phát hiện các pattern phổ biến như:
+Managed rule groups typically provide vendor-updated rulesets to detect common patterns such as:
 
-- SQL injection và XSS.
-- Local/remote file inclusion hoặc path traversal.
-- Protocol anomalies và malformed request.
-- Known exploit patterns cho một số framework hoặc platform.
-- Bad bot/reputation signals tùy sản phẩm.
+- SQL injection and XSS.
+- Local/remote file inclusion or path traversal.
+- Protocol anomalies and malformed requests.
+- Known exploit patterns for specific frameworks or platforms.
+- Bad bot/reputation signals depending on the product.
 
-Ưu điểm là giảm công sức tự viết rule và nhận cập nhật khi threat pattern thay đổi. Nhược điểm là rule có thể chặn request hợp lệ, phụ thuộc cách parser của WAF và có thể không hiểu business semantics của API.
+Their advantage is reducing rule-authoring effort and receiving updates as threat patterns evolve. Their disadvantage is that rules can block legitimate requests, depend on how the WAF parses requests, and may lack awareness of API business semantics.
 
 ### 3.2. OWASP Core Rule Set (CRS)
 
-OWASP Core Rule Set là bộ rule phổ biến có thể dùng với các WAF tương thích như ModSecurity. CRS giúp phát hiện nhiều dạng tấn công web thường gặp, nhưng cần tuning theo ứng dụng và phiên bản rule set.
+The OWASP Core Rule Set is a widely used ruleset compatible with WAFs such as ModSecurity. CRS helps detect many common web attacks, though it requires tuning to the specific application and ruleset version.
 
-Không bật block mode trên production mà chưa quan sát false positive. Một quy trình an toàn thường gồm:
+Never enable block mode in production without observing false positives first. A safe rollout process typically includes:
 
-1. Chọn phiên bản CRS và ghi nhận cấu hình đang dùng.
-2. Chạy detection/logging hoặc chế độ phù hợp để thu thập match.
-3. Phân tích rule ID, route, field và request hợp lệ bị match.
-4. Điều chỉnh bằng exclusion hẹp cho đúng route/parameter/rule.
-5. Chạy regression tests và kiểm tra không mở rộng ngoại lệ quá mức.
-6. Chuyển sang block theo từng nhóm route hoặc theo giai đoạn.
-7. Theo dõi tỷ lệ block, false positive và thay đổi sau khi cập nhật rule.
+1. Select the CRS version and record the active configuration.
+2. Run in detection/logging mode or an appropriate observation mode to collect matches.
+3. Analyze matched rule IDs, routes, fields, and legitimate requests triggered.
+4. Apply narrow exclusions scoped to the exact route, parameter, and rule.
+5. Run regression tests and verify exceptions are not overly broad.
+6. Transition to blocking mode in phases or per route group.
+7. Monitor block rates, false positives, and behavioral changes after rule updates.
 
-### 3.3. Tuning false positive có kiểm soát
+### 3.3. Controlled false-positive tuning
 
-Khi request hợp lệ bị WAF chặn, không tắt toàn bộ rule group hoặc allowlist toàn bộ IP một cách vội vàng. Trước tiên, xác định:
+When legitimate requests are blocked by the WAF, do not hastily disable an entire rule group or allowlist whole IP ranges. First determine:
 
-- Rule ID nào match và dữ liệu nào kích hoạt.
-- Route/method nào bị ảnh hưởng.
-- Field đó có thực sự cần chấp nhận nội dung như vậy không.
-- Có thể sửa client contract hoặc encode input đúng cách không.
-- Nếu cần exclusion, có thể giới hạn ở một parameter, route và rule ID không.
+- Which rule ID matched and which data triggered it.
+- Which route/method is affected.
+- Whether that field genuinely needs to accept such content.
+- Whether the client contract can be adjusted or input properly encoded.
+- If an exclusion is needed, whether it can be scoped to a single parameter, route, and rule ID.
 
-Ví dụ, field `search` có thể cần ký tự đặc biệt để truy vấn. Exclusion nên áp dụng đúng field và route, không tắt kiểm tra SQLi cho mọi request. Ghi rõ lý do, owner, thời hạn review và test tái hiện cho mỗi exclusion.
+For example, a `search` field may require special characters for querying. The exclusion should apply strictly to that field and route rather than disabling SQLi inspection for all requests. Record the rationale, owner, review date, and reproducible test for every exclusion.
 
 ### 3.4. Virtual patching
 
-WAF có thể tạm chặn một pattern khai thác đã biết trong lúc đội ứng dụng chuẩn bị bản vá. Đây là virtual patching. Nó giúp giảm exposure nhưng không sửa lỗi trong code và không bảo đảm mọi biến thể payload đều bị chặn.
+A WAF can temporarily block a known exploit pattern while the application team prepares a patch. This is virtual patching. It reduces exposure, but it does not fix the underlying code bug and does not guarantee all payload variants are blocked.
 
-Với virtual patching:
+For virtual patching:
 
-- Xác định CVE/bug, route và điều kiện khai thác cụ thể.
-- Tạo rule hẹp, kiểm tra payload hợp lệ và biến thể bypass.
-- Theo dõi block event và lỗi người dùng.
-- Ghi nhận thời hạn gỡ rule sau khi ứng dụng đã vá và kiểm thử.
-- Không dùng WAF rule như lý do trì hoãn bản vá dependency hoặc code.
+- Identify the specific CVE/bug, route, and exploitation conditions.
+- Craft a narrow rule and test both valid payloads and bypass variants.
+- Monitor block events and user errors.
+- Record a deadline to remove the rule once the application is patched and tested.
+- Never treat a WAF rule as a reason to delay code or dependency patching.
 
-## 4. API-aware WAF và protocol validation
+## 4. API-aware WAF and protocol validation
 
-### 4.1. Kiểm tra HTTP protocol
+### 4.1. HTTP protocol checks
 
-Edge có thể từ chối request có:
+The edge can reject requests exhibiting:
 
-- Method không hợp lệ hoặc không được route hỗ trợ.
-- Request target quá dài hoặc malformed.
-- Header name/value không hợp lệ, header trùng lặp theo cách gây mơ hồ.
-- Content-Length sai định dạng hoặc xung đột với Transfer-Encoding.
-- Content-Type/Content-Encoding không được hỗ trợ.
-- Body bị cắt, vượt giới hạn hoặc không khớp framing.
+- Invalid methods or methods unsupported by the route.
+- Overly long or malformed request targets.
+- Invalid header names/values or ambiguous duplicate headers.
+- Malformed `Content-Length` or conflicts with `Transfer-Encoding`.
+- Unsupported `Content-Type`/`Content-Encoding`.
+- Truncated, oversized, or improperly framed bodies.
 
-Parser ở WAF, proxy và application phải hiểu request framing nhất quán. Sự khác nhau trong cách diễn giải `Content-Length`, `Transfer-Encoding`, duplicate header hoặc HTTP/2-to-HTTP/1 translation có thể tạo request smuggling hoặc request desynchronization.
+Parsers in the WAF, proxy, and application must interpret request framing consistently. Discrepancies in handling `Content-Length`, `Transfer-Encoding`, duplicate headers, or HTTP/2-to-HTTP/1 translation can lead to request smuggling or request desynchronization.
 
-### 4.2. Request smuggling và parser differential
+### 4.2. Request smuggling and parser differentials
 
-Request smuggling có thể xảy ra khi front-end và back-end không đồng ý về ranh giới request. Ví dụ một lớp ưu tiên `Content-Length`, lớp khác ưu tiên `Transfer-Encoding`; hoặc các lớp xử lý duplicate header khác nhau.
+Request smuggling occurs when front-end and back-end components disagree on request boundaries—for example, when one layer prioritizes `Content-Length` while another prioritizes `Transfer-Encoding`, or when layers handle duplicate headers differently.
 
-Biện pháp:
+Mitigations:
 
-- Dùng phiên bản gateway/proxy/server được cập nhật và cấu hình protocol an toàn.
-- Từ chối request có framing mơ hồ, duplicate/conflicting length headers hoặc cú pháp bất thường.
-- Chuẩn hóa request khi proxy và không chuyển tiếp framing không tin cậy nguyên trạng.
-- Đồng bộ HTTP/2, HTTP/1.1 và upstream protocol behavior.
-- Không cho truy cập trực tiếp backend để bypass parser ở edge.
-- Kiểm thử bằng công cụ và kịch bản an toàn trong môi trường staging có kiểm soát.
+- Run up-to-date gateway/proxy/server versions with hardened protocol settings.
+- Reject requests with ambiguous framing, duplicate/conflicting length headers, or anomalous syntax.
+- Normalize requests at the proxy and never forward untrusted framing verbatim.
+- Align HTTP/2, HTTP/1.1, and upstream protocol behavior.
+- Block direct backend access that bypasses edge parsers.
+- Test using safe tools and scenarios in controlled staging environments.
 
-Không cố xử lý request framing mơ hồ bằng cách tự đoán ý định client. Từ chối request là lựa chọn an toàn hơn.
+Never try to handle ambiguous request framing by guessing the client's intent. Rejecting the request is the safer option.
 
-### 4.3. Header và cookie policy
+### 4.3. Header and cookie policies
 
-WAF có thể giới hạn số lượng header, tổng header bytes, kích thước cookie và một số header được phép. Hãy tránh giới hạn quá thấp khiến OAuth/JWT hoặc cookie hợp lệ bị cắt; đồng thời không cho header vô hạn làm cạn bộ nhớ.
+The WAF can cap header count, total header bytes, cookie sizes, and allowed header names. Avoid setting limits so low that valid OAuth/JWT tokens or cookies are truncated; simultaneously, never allow unbounded headers that exhaust memory.
 
-Không tin `X-Forwarded-For`, `Forwarded`, `X-Original-URL` hoặc header định tuyến nếu chúng đến trực tiếp từ client. Edge phải xóa/ghi đè các header forwarding theo trusted proxy chain. Nếu backend tin header do client tự đặt, attacker có thể bypass policy IP hoặc route.
+Do not trust `X-Forwarded-For`, `Forwarded`, `X-Original-URL`, or routing headers when they arrive directly from clients. The edge must strip or overwrite forwarding headers according to the trusted proxy chain. If the backend trusts client-supplied headers, attackers can bypass IP or route policies.
 
-## 5. Bot control và automation defense
+## 5. Bot control and automation defense
 
-### 5.1. Bot không phải lúc nào cũng độc hại
+### 5.1. Bots are not always malicious
 
-Bot là client tự động. Có bot hợp lệ như search crawler, monitoring agent, webhook sender hoặc integration partner. Bot độc hại có thể dùng để:
+A bot is an automated client. Legitimate bots include search crawlers, monitoring agents, webhook senders, and integration partners. Malicious bots may be used for:
 
-- Credential stuffing và password spraying.
-- Scraping dữ liệu hoặc thu thập inventory.
-- Giữ vé/chỗ, claim coupon hoặc tạo tài khoản hàng loạt.
-- Spam form, OTP, comment hoặc review.
-- Dò endpoint, fuzz payload hoặc tìm API không được công bố.
-- Tạo request tốn CPU, database hoặc chi phí third-party.
+- Credential stuffing and password spraying.
+- Data scraping or inventory harvesting.
+- Seat/ticket hoarding, coupon claiming, or bulk account creation.
+- Form, OTP, comment, or review spam.
+- Endpoint enumeration, payload fuzzing, or discovering unpublished APIs.
+- Generating requests that consume CPU, database capacity, or third-party costs.
 
-Policy cần phân loại bot theo identity, purpose và quyền truy cập. Không chặn mọi automation chỉ vì User-Agent không giống browser.
+Policies must classify bots by identity, purpose, and access rights. Do not block all automation simply because a `User-Agent` does not look like a browser.
 
-### 5.2. Kết hợp nhiều tín hiệu
+### 5.2. Combining multiple signals
 
-Bot detection nên kết hợp nhiều nhóm tín hiệu:
+Bot detection should combine multiple signal categories:
 
-| Nhóm | Tín hiệu | Hạn chế |
+| Category | Signals | Limitations |
 |---|---|---|
-| Network | IP reputation, ASN, proxy/VPN, datacenter source | NAT, mobile carrier và VPN doanh nghiệp có thể dùng chung IP |
-| Request behavior | Velocity, burst, nhịp request, endpoint sequence, error ratio | Người dùng hợp lệ có thể retry hoặc thao tác nhanh |
-| Session/account | Account age, login history, verification state, session consistency | Account thật có thể bị chiếm hoặc tự động hóa |
-| Client/browser | Header consistency, cookie, JavaScript/browser signals | Có thể bị giả lập; không phải bằng chứng danh tính |
-| Device | Tính nhất quán thiết bị và phiên | Có rủi ro quyền riêng tư và false positive |
-| Business outcome | Tỷ lệ claim, checkout, hủy, refund, failed login | Cần baseline và ngữ cảnh nghiệp vụ |
-| Identity | API client ID, mTLS identity, signed token, partner registration | Credential hợp lệ vẫn có thể bị lạm dụng hoặc đánh cắp |
+| Network | IP reputation, ASN, proxy/VPN, datacenter origin | NAT, mobile carriers, and corporate VPNs share IPs |
+| Request behavior | Velocity, bursts, cadence, endpoint sequence, error ratio | Legitimate users may retry or act rapidly |
+| Session/account | Account age, login history, verification state, session consistency | Real accounts can be compromised or automated |
+| Client/browser | Header consistency, cookies, JavaScript/browser signals | Can be emulated; not proof of identity |
+| Device | Device and session consistency | Privacy risks and false positives |
+| Business outcome | Claim, checkout, cancel, refund, and failed login rates | Requires baselines and business context |
+| Identity | API client ID, mTLS identity, signed tokens, partner registration | Valid credentials can still be abused or stolen |
 
-Không dựa vào `User-Agent`, `Referer` hoặc một IP duy nhất. Với partner API, client identity được xác thực bằng OAuth client credentials, mTLS hoặc cơ chế phù hợp có giá trị hơn header tự khai báo.
+Do not rely solely on `User-Agent`, `Referer`, or a single IP. For partner APIs, client identities authenticated with OAuth client credentials, mTLS, or equivalent mechanisms carry far greater assurance than self-declared headers.
 
 ### 5.3. Progressive friction
 
-Áp dụng mức ma sát tăng dần theo rủi ro:
+Apply escalating friction commensurate with risk:
 
-1. **Rủi ro thấp:** cho phép request theo quota bình thường.
-2. **Rủi ro tăng:** giảm tốc độ, áp concurrency limit hoặc yêu cầu đăng nhập.
-3. **Rủi ro trung bình:** yêu cầu challenge như CAPTCHA hoặc xác minh bổ sung.
-4. **Rủi ro cao:** tạm dừng operation nhạy cảm, step-up authentication hoặc review.
-5. **Có bằng chứng lạm dụng:** thu hồi credential/session hoặc chặn theo quy trình incident response.
+1. **Low risk:** allow requests under normal quotas.
+2. **Elevated risk:** throttle velocity, apply concurrency limits, or require login.
+3. **Medium risk:** require a challenge such as CAPTCHA or additional verification.
+4. **High risk:** pause sensitive operations, require step-up authentication, or trigger review.
+5. **Confirmed abuse:** revoke credentials/sessions or block under incident response procedures.
 
-Challenge cần được gắn với session/request context, có thời hạn và xác minh ở server. Không chấp nhận `captchaPassed=true` do client tự gửi. CAPTCHA tăng chi phí automation nhưng có thể bị giải qua dịch vụ bên ngoài, browser thật hoặc người thật; nó không thay thế authentication, authorization và quota.
+Challenges must be bound to the session/request context, time-limited, and verified server-side. Never accept a client-supplied flag like `captchaPassed=true`. CAPTCHAs raise automation costs but can be solved via external solver services, real browsers, or human labor; they do not replace authentication, authorization, and quotas.
 
-### 5.4. Phân loại và cho phép bot hợp lệ
+### 5.4. Classifying and allowing legitimate bots
 
-Bot hợp lệ nên có danh tính hoặc cách xác minh riêng:
+Legitimate bots should have distinct identities or verification methods:
 
-- Partner dùng client credential hoặc mTLS identity.
-- Webhook xác minh chữ ký, timestamp và event ID.
-- Monitoring agent dùng credential có scope hẹp và route riêng.
-- Search crawler được phép chỉ trên nội dung công khai theo policy rõ ràng.
+- Partners use client credentials or mTLS identities.
+- Webhooks verify signatures, timestamps, and event IDs.
+- Monitoring agents use narrow-scoped credentials and dedicated routes.
+- Search crawlers are permitted only on public content under explicit policy.
 
-Không allowlist bot chỉ bằng User-Agent vì header này có thể bị giả mạo. Nếu dùng IP allowlist, cần xác minh nguồn IP chính thức, cập nhật khi provider thay đổi và vẫn yêu cầu authentication phù hợp.
+Do not allowlist bots by `User-Agent` alone, as it is trivially spoofed. If using IP allowlists, verify official IP sources, update them when providers change, and still enforce appropriate authentication.
 
-### 5.5. Fairness và false positive
+### 5.5. Fairness and false positives
 
-Nhiều người dùng có thể chung IP qua NAT, mạng di động, trường học hoặc doanh nghiệp. Một người dùng có thể đổi IP liên tục hoặc dùng VPN. Vì vậy, chặn toàn bộ IP có thể ảnh hưởng lớn tới người dùng hợp lệ.
+Many users share IPs via NAT, mobile networks, universities, or corporate networks. A single user may also rotate IPs frequently or use a VPN. Consequently, blocking entire IPs can heavily impact legitimate users.
 
-Hãy đo:
+Measure:
 
-- Tỷ lệ challenge và challenge completion.
-- Tỷ lệ block được xác nhận là bot độc hại.
-- Tỷ lệ khiếu nại hoặc support ticket do block nhầm.
-- Khác biệt theo client type, khu vực mạng và endpoint.
-- Tác động của policy tới conversion và hoàn tất nghiệp vụ.
+- Challenge issuance and challenge completion rates.
+- Share of blocks confirmed as malicious bots.
+- Complaints or support tickets caused by false-positive blocks.
+- Variance across client types, network regions, and endpoints.
+- Policy impact on conversion and business completion.
 
-Chỉ thu thập device/browser signals trong phạm vi cần thiết, có mục đích, quyền truy cập và thời hạn lưu rõ ràng.
+Collect device/browser signals only to the extent necessary, with a clear purpose, access controls, and retention limits.
 
-## 6. Rate limit và bot control theo route
+## 6. Per-route rate limiting and bot control
 
-Bot control và rate limit thường phối hợp nhưng không giống nhau. Rate limit giới hạn số request hoặc cost trong một khoảng thời gian; bot control đánh giá xác suất automation và chọn hành động phù hợp.
+Bot control and rate limiting complement each other but are not identical. Rate limiting caps request counts or costs over a window; bot control evaluates automation probability and selects an appropriate response.
 
-Ví dụ policy:
+Example policies:
 
-| Route | Policy gợi ý | Lý do |
+| Route | Suggested policy | Rationale |
 |---|---|---|
-| `POST /auth/login` | Limit theo account, source network và client; phát hiện credential stuffing; challenge theo risk | Bảo vệ account và authentication capacity |
-| `POST /auth/otp` | Cooldown theo destination/account, network và global provider budget | Ngăn spam và chi phí SMS |
-| `GET /catalog` | Edge cache, per-client/network rate và scrape detection | Bảo vệ dữ liệu công khai và backend |
-| `POST /events/{id}/reserve` | Authenticated identity, per-account quota, concurrency và event capacity | Ngăn giữ chỗ tự động |
-| `POST /reports/export` | Tenant quota, cost units, concurrent job limit | Bảo vệ database và worker |
-| `POST /webhooks/{provider}` | Provider identity/signature, replay protection, bounded retry | Cho phép automation hợp lệ có kiểm soát |
+| `POST /auth/login` | Limit by account, source network, and client; detect credential stuffing; risk-based challenges | Protects accounts and authentication capacity |
+| `POST /auth/otp` | Cooldown per destination/account, network, and global provider budget | Prevents spam and SMS costs |
+| `GET /catalog` | Edge caching, per-client/network rate limits, and scrape detection | Protects public data and backend |
+| `POST /events/{id}/reserve` | Authenticated identity, per-account quota, concurrency, and event capacity | Prevents automated hoarding |
+| `POST /reports/export` | Tenant quotas, cost units, concurrent job limits | Protects database and workers |
+| `POST /webhooks/{provider}` | Provider identity/signature, replay protection, bounded retries | Permits controlled legitimate automation |
 
-Không áp một ngưỡng chung như 100 request/phút cho mọi route. Một request export có thể tốn tài nguyên bằng hàng nghìn request đọc cache; một lần gửi OTP có thể tạo chi phí ngay cả khi chỉ có một request.
+Do not apply a uniform threshold like 100 requests/minute across all routes. One export request can cost as much as thousands of cached reads; a single OTP send incurs real cost even on one request.
 
-## 7. Request size limit: giới hạn ở nhiều lớp
+## 7. Request size limits: multi-layer enforcement
 
-### 7.1. Vì sao cần giới hạn kích thước?
+### 7.1. Why size limits matter
 
-Request quá lớn có thể làm cạn memory, disk, connection, parser CPU hoặc queue capacity. Attacker có thể gửi:
+Oversized requests can exhaust memory, disk, connections, parser CPU, or queue capacity. Attackers may send:
 
-- Body lớn hơn mức ứng dụng cần.
-- Header/cookie cực dài hoặc số lượng header quá nhiều.
-- JSON lồng sâu, array rất lớn hoặc string dài bất thường.
-- Multipart chứa nhiều file hoặc field nhỏ với tổng overhead lớn.
-- Archive nén nhỏ nhưng giải nén thành dữ liệu rất lớn.
-- Chunked body kéo dài, gửi rất chậm hoặc không kết thúc.
-- GraphQL query/batch chứa quá nhiều operation.
+- Bodies larger than the application expects.
+- Extremely long headers/cookies or excessive header counts.
+- Deeply nested JSON, huge arrays, or abnormally long strings.
+- Multipart payloads with many small files or fields creating high overhead.
+- Small compressed archives that expand into massive payloads.
+- Long-running, trickle-fed, or unterminated chunked bodies.
+- GraphQL queries/batches containing excessive operations.
 
-Không chỉ đặt `max body size`. Cần giới hạn request line, header count/bytes, body bytes, file bytes, số part, field count, nesting depth, thời gian đọc và concurrency.
+Do not configure only `max body size`. Limit request lines, header counts/bytes, body bytes, file bytes, part counts, field counts, nesting depth, read durations, and concurrency.
 
-### 7.2. Phân biệt các loại giới hạn
+### 7.2. Distinguishing limit types
 
-| Giới hạn | Nội dung | Ví dụ policy minh họa |
+| Limit | Scope | Illustrative policy example |
 |---|---|---|
-| Request line/target | Method, path và query string | Giới hạn vài KB theo contract |
-| Header | Tổng bytes, số header, mỗi header và cookie | Giới hạn tổng header và cookie |
-| Body | Tổng request payload | JSON API 64 KB hoặc 256 KB tùy endpoint |
-| File | Kích thước từng file | Upload ảnh tối đa 10 MB/file |
-| Multipart | Tổng body, số part và field | Tối đa 5 file và 20 field |
-| Decompressed body | Kích thước sau giải nén | Hard cap độc lập với compressed bytes |
-| JSON complexity | Độ sâu, số phần tử, string length | Giới hạn nesting và array size |
-| Read duration | Thời gian client gửi hết body | Header/body timeout và minimum data rate |
-| Concurrency | Số request upload/parse đồng thời | Giới hạn theo instance/tenant |
+| Request line/target | Method, path, and query string | Cap at a few KB per contract |
+| Header | Total bytes, header count, individual headers, and cookies | Cap total headers and cookies |
+| Body | Total request payload | JSON API capped at 64 KB or 256 KB per endpoint |
+| File | Individual file size | Image upload capped at 10 MB/file |
+| Multipart | Total body, part count, and field count | Maximum 5 files and 20 fields |
+| Decompressed body | Size after decompression | Hard cap independent of compressed bytes |
+| JSON complexity | Depth, element count, string length | Cap nesting and array size |
+| Read duration | Time for client to send full body | Header/body timeouts and minimum data rate |
+| Concurrency | Simultaneous upload/parse requests | Cap per instance/tenant |
 
-Các con số trên chỉ là ví dụ để minh họa cách đặt policy. Giá trị thực tế phải dựa trên API contract, nhu cầu sản phẩm, memory budget, proxy limits và downstream capacity.
+These numbers are illustrative examples only. Actual limits must reflect the API contract, product requirements, memory budget, proxy limits, and downstream capacity.
 
-### 7.3. Giới hạn ở edge trước khi buffer body
+### 7.3. Enforcing limits at the edge before buffering bodies
 
-Edge nên từ chối request vượt giới hạn càng sớm càng tốt, trước khi proxy buffer toàn bộ body vào RAM hoặc disk. Với body streaming, gateway cần có cơ chế đếm byte và dừng stream khi vượt hard cap.
+The edge should reject oversized requests as early as possible, before proxies buffer the entire body into RAM or disk. For streaming bodies, the gateway needs a byte counter that aborts the stream as soon as the hard cap is exceeded.
 
-Không chỉ tin `Content-Length`: request có thể dùng chunked transfer hoặc không khai báo độ dài trước. Hãy enforce limit trên số byte thực tế đã nhận. Nếu HTTP/2 được chuyển sang HTTP/1.1 upstream, kiểm tra cách gateway tạo framing mới và đảm bảo không có parser disagreement.
+Do not trust `Content-Length` alone: requests can use chunked transfer encoding or omit length upfront. Enforce limits on actual bytes received. When HTTP/2 is translated to HTTP/1.1 upstream, verify how the gateway constructs new framing and ensure no parser disagreement arises.
 
-### 7.4. Đồng bộ giới hạn giữa các lớp
+### 7.4. Aligning limits across layers
 
-Giả sử CDN cho phép 20 MB, gateway 10 MB và application 5 MB. Người dùng có thể nhận lỗi khác nhau tùy route hoặc đường đi; request có thể đã tiêu tốn tài nguyên ở edge trước khi bị backend từ chối.
+Suppose the CDN permits 20 MB, the gateway 10 MB, and the application 5 MB. Users may encounter different errors depending on the route or path; requests may consume edge resources only to be rejected by the backend.
 
-Đặt policy theo một bảng chung:
+Document policies in a shared table:
 
-| Route | Edge max body | Application max body | Ghi chú |
+| Route | Edge max body | Application max body | Notes |
 |---|---:|---:|---|
-| `POST /auth/login` | 16 KB | 16 KB | JSON nhỏ |
-| `POST /orders` | 128 KB | 128 KB | Giới hạn item count và field length |
-| `POST /files` | 12 MB | 12 MB | Giới hạn file và multipart parts |
-| `POST /webhooks/{provider}` | 256 KB | 256 KB | Theo schema provider |
+| `POST /auth/login` | 16 KB | 16 KB | Small JSON |
+| `POST /orders` | 128 KB | 128 KB | Cap item count and field length |
+| `POST /files` | 12 MB | 12 MB | Cap file size and multipart parts |
+| `POST /webhooks/{provider}` | 256 KB | 256 KB | Per provider schema |
 
-Đây là số minh họa. Edge và application cần thống nhất hoặc edge có thể đặt mức thấp hơn để bảo vệ sớm, miễn contract công bố rõ. Không để application chấp nhận lớn hơn edge nếu client cần gửi payload đó; cũng không để edge cho phép quá lớn so với memory/processing budget của service.
+These figures are illustrative. The edge and application should align, or the edge may enforce a tighter cap for early protection provided the contract is clearly published. Never let the application accept larger payloads than the edge if clients require that size; equally, never let the edge allow payloads that exceed the service's memory/processing budget.
 
-### 7.5. Trả lỗi đúng semantics
+### 7.5. Returning proper error semantics
 
-Khi request vượt kích thước được phép, thường trả `413 Content Too Large` (trước đây thường được gọi là Payload Too Large). Response nên ngắn và không phản chiếu body:
+When a request exceeds the permitted size, typically return `413 Content Too Large` (formerly known as Payload Too Large). Keep the response brief and do not echo the body:
 
 ```http
 HTTP/1.1 413 Content Too Large
@@ -375,73 +375,73 @@ Content-Type: application/problem+json
 }
 ```
 
-Nếu header hoặc request line quá lớn khiến request không thể parse an toàn, edge có thể từ chối sớm bằng response phù hợp hoặc đóng kết nối theo khả năng protocol. Không đưa raw header/body vào error response.
+If headers or the request line are too large to parse safely, the edge can reject early with an appropriate status or close the connection as dictated by protocol capabilities. Do not include raw headers or bodies in error responses.
 
-## 8. Upload, multipart và decompression safety
+## 8. Upload, multipart, and decompression safety
 
-### 8.1. Multipart có nhiều kích thước cần giới hạn
+### 8.1. Multiple dimensions of multipart limits
 
-Với `multipart/form-data`, cần giới hạn:
+For `multipart/form-data`, limit:
 
-- Tổng request body.
-- Kích thước từng file.
-- Tổng số file/part.
-- Kích thước từng field và tổng field bytes.
-- Độ dài filename và header part.
-- Thời gian upload và số upload đồng thời.
+- Total request body size.
+- Individual file size.
+- Total number of files/parts.
+- Individual field size and total field bytes.
+- Filename length and part headers.
+- Upload duration and concurrent uploads.
 
-Không chỉ dựa vào kích thước file riêng lẻ. Một request có thể chứa hàng nghìn part nhỏ, tạo overhead parser lớn. Filename do client cung cấp không được dùng trực tiếp làm đường dẫn lưu file.
+Do not rely solely on individual file size. A single request can contain thousands of tiny parts, generating heavy parser overhead. Never use client-provided filenames directly as storage paths.
 
-### 8.2. Kiểm tra nội dung file ở application
+### 8.2. Checking file content in the application
 
-WAF có thể chặn một số file type hoặc pattern, nhưng không phải antivirus đầy đủ. Application nên:
+A WAF can block certain file types or patterns, but it is not a full antivirus solution. The application should:
 
-- Allowlist loại file theo nghiệp vụ.
-- Kiểm tra magic bytes và parse định dạng bằng thư viện được cập nhật.
-- Đổi tên file bằng ID do server tạo.
-- Lưu ngoài web root hoặc bucket private.
-- Không thực thi file upload.
-- Quét malware/sandbox khi rủi ro và use case yêu cầu.
-- Giới hạn archive entry count, nesting, expanded bytes và path traversal trong archive.
-- Cấp URL tải xuống có authorization và thời hạn phù hợp.
+- Allowlist file types based on business needs.
+- Check magic bytes and parse formats using up-to-date libraries.
+- Rename files with server-generated IDs.
+- Store files outside the web root or in private buckets.
+- Prevent uploaded files from being executed.
+- Scan for malware/sandbox when risk and use cases require it.
+- Cap archive entry counts, nesting depth, expanded bytes, and block path traversal inside archives.
+- Issue download URLs with proper authorization and short expirations.
 
-### 8.3. Decompression bomb
+### 8.3. Decompression bombs
 
-Một payload nén nhỏ có thể giải nén thành dữ liệu rất lớn. Nếu gateway hoặc application tự giải nén trước khi kiểm tra giới hạn, attacker có thể tiêu thụ memory/CPU vượt mức.
+A small compressed payload can expand into enormous data. If the gateway or application decompresses automatically before checking limits, attackers can exhaust memory/CPU.
 
-Đặt giới hạn cho cả compressed bytes và decompressed bytes; giới hạn tỷ lệ nén, số entry và thời gian giải nén. Chỉ chấp nhận Content-Encoding cần thiết. Nếu WAF không giải nén hoặc không hiểu format, không giả định nó đã kiểm tra nội dung sau giải nén.
+Cap both compressed bytes and decompressed bytes; restrict compression ratios, entry counts, and decompression duration. Accept only necessary `Content-Encoding` values. If the WAF does not decompress or understand a format, do not assume it has inspected the decompressed content.
 
-## 9. Slow request và resource exhaustion
+## 9. Slow requests and resource exhaustion
 
-Request nhỏ vẫn có thể làm cạn tài nguyên nếu client gửi từng byte rất chậm hoặc giữ connection mở. Các kiểu tấn công thường được gọi là slow client/slow request.
+Small requests can still exhaust resources if clients send bytes very slowly or hold connections open. These are commonly known as slow client/slow request attacks.
 
-Biện pháp ở edge/proxy:
+Edge/proxy mitigations:
 
-- Header timeout và body/read timeout.
-- Minimum data rate hoặc giới hạn thời gian upload tổng.
-- Max concurrent connections theo nguồn và global capacity.
-- Connection idle timeout và keep-alive limit.
-- Giới hạn số request trên một connection nếu phù hợp protocol.
-- Queue và buffer có giới hạn.
-- Backpressure và load shedding khi upstream quá tải.
+- Header timeouts and body/read timeouts.
+- Minimum data rates or total upload duration caps.
+- Max concurrent connections per source and globally.
+- Connection idle timeouts and keep-alive limits.
+- Capping requests per connection where appropriate for the protocol.
+- Bounded queues and buffers.
+- Backpressure and load shedding when upstreams are overloaded.
 
-Timeout phải phù hợp với loại client và payload. Upload lớn qua mạng di động có thể cần thời gian dài hơn request JSON nhỏ; vì vậy, có thể đặt profile riêng theo route thay vì một timeout duy nhất.
+Timeouts must fit the client type and payload. Large uploads over mobile networks may take longer than small JSON requests; define per-route profiles rather than a single global timeout.
 
-## 10. Ví dụ cấu hình tại edge và application
+## 10. Example configurations at edge and application
 
-### 10.1. Nginx minh họa
+### 10.1. Illustrative Nginx configuration
 
-Ví dụ sau minh họa một số directive phổ biến; cần điều chỉnh theo phiên bản, kiến trúc và route thực tế:
+The following example illustrates common directives; adjust them to your version, architecture, and actual routes:
 
 ```nginx
 http {
-    # Giới hạn kích thước request body mặc định.
+    # Default request body size limit.
     client_max_body_size 1m;
 
-    # Giới hạn kích thước và số lượng buffer cho request header lớn.
+    # Limit buffer size and count for large request headers.
     large_client_header_buffers 4 8k;
 
-    # Giới hạn thời gian chờ client gửi header/body.
+    # Timeout waiting for client headers/body.
     client_header_timeout 10s;
     client_body_timeout 15s;
 
@@ -463,13 +463,13 @@ http {
 }
 ```
 
-Các directive ở trên không phải một cấu hình hoàn chỉnh cho production. `client_max_body_size` giới hạn body ở Nginx; `large_client_header_buffers` kiểm soát buffer cho request line/header lớn. `client_body_timeout` giới hạn thời gian giữa hai lần đọc liên tiếp từ client, không phải tổng thời gian tối đa để tải xong body; cần thêm request deadline hoặc giới hạn upload duration ở lớp phù hợp. Cần bổ sung TLS, upstream trust, logging, rate limiting và policy route cụ thể.
+These directives are not a complete production configuration. `client_max_body_size` caps body size in Nginx; `large_client_header_buffers` controls buffers for large request lines/headers. `client_body_timeout` limits the interval between two successive reads from the client, not the maximum total time to upload the body; add a request deadline or upload duration limit at the appropriate layer. TLS, upstream trust, logging, rate limiting, and route-specific policies must also be configured.
 
-Không đặt `client_max_body_size` lớn toàn cục chỉ để một upload endpoint hoạt động. Tách location hoặc virtual host với giới hạn theo use case; application vẫn phải enforce cùng giới hạn.
+Do not set a large global `client_max_body_size` just to accommodate a single upload endpoint. Separate locations or virtual hosts with per-use-case limits; the application must still enforce the same caps.
 
 ### 10.2. Spring Boot multipart limits
 
-Với endpoint upload dùng Servlet multipart, có thể cấu hình giới hạn ở application:
+For upload endpoints using Servlet multipart, limits can be set in the application:
 
 ```yaml
 spring:
@@ -480,181 +480,181 @@ spring:
       file-size-threshold: 1MB
 ```
 
-`max-file-size` giới hạn mỗi file; `max-request-size` giới hạn tổng multipart request; `file-size-threshold` ảnh hưởng ngưỡng lưu tạm trong memory/disk tùy container. Đây không phải giới hạn thay thế cho gateway, request header, JSON nesting hoặc decompression.
+`max-file-size` limits each file; `max-request-size` limits the total multipart request; `file-size-threshold` determines when temporary buffering spills from memory to disk depending on the container. These do not replace gateway, request header, JSON nesting, or decompression limits.
 
-Đặt storage tạm ở volume có quota và quyền hạn phù hợp. Đảm bảo file tạm được dọn khi upload lỗi hoặc client ngắt kết nối. Kiểm tra cách servlet container xử lý multipart trước khi controller được gọi.
+Place temporary storage on a volume with appropriate quotas and permissions. Ensure temporary files are cleaned up on upload errors or client disconnects. Verify how the servlet container handles multipart requests before the controller is invoked.
 
-### 10.3. Giới hạn JSON trong application
+### 10.3. JSON limits in the application
 
-Body size limit không ngăn JSON có cấu trúc quá sâu hoặc mảng quá lớn nếu tổng byte vẫn dưới giới hạn. Cần cấu hình parser để giới hạn nesting depth, token/string length và số phần tử khi thư viện hỗ trợ; đồng thời kiểm tra collection size và business constraints sau parse.
+Body size limits do not prevent deeply nested JSON or huge arrays if total bytes remain below the cap. Configure parsers to limit nesting depth, token/string length, and element count where supported by the library; also validate collection sizes and business constraints after parsing.
 
-Không deserialize payload lớn hoặc phức tạp thành object graph không giới hạn. Với endpoint batch, giới hạn số item và tổng cost, không chỉ số HTTP request.
+Do not deserialize large or complex payloads into unbounded object graphs. For batch endpoints, limit the item count and total cost, not merely the HTTP request count.
 
-## 11. Xử lý WAF false positive và thay đổi policy
+## 11. Handling WAF false positives and policy changes
 
-### 11.1. Triển khai theo giai đoạn
+### 11.1. Phased deployment
 
-Một quy trình rollout có thể gồm:
+A rollout workflow can include:
 
-1. Inventory route, client và payload hợp lệ.
-2. Bật rule ở detection/log mode trong staging hoặc canary.
-3. Thu thập match và phân loại false positive.
-4. Điều chỉnh rule/exclusion hẹp, bổ sung contract validation.
-5. Kiểm thử regression, performance và request size boundary.
-6. Chuyển từng nhóm route sang block mode.
-7. Theo dõi 4xx, conversion, latency và support signal.
-8. Có rollback nhanh về policy version trước nếu phát hiện tác động ngoài dự kiến.
+1. Inventory routes, clients, and valid payloads.
+2. Enable rules in detection/logging mode in staging or canary.
+3. Collect matches and classify false positives.
+4. Tune narrow rules/exclusions and strengthen contract validation.
+5. Test regressions, performance, and request size boundaries.
+6. Transition route groups to block mode incrementally.
+7. Monitor 4xx rates, conversions, latency, and support signals.
+8. Maintain fast rollback to the previous policy version if unexpected impact occurs.
 
-### 11.2. Quản lý exclusion
+### 11.2. Managing exclusions
 
-Mỗi exclusion cần có:
+Every exclusion must specify:
 
-- Rule ID và route/method cụ thể.
-- Parameter hoặc header được miễn kiểm tra nếu cần.
-- Lý do nghiệp vụ và bằng chứng false positive.
-- Owner và thời điểm tạo.
-- Thời hạn review hoặc điều kiện gỡ.
-- Regression test bảo đảm không mở rộng bypass.
+- Specific rule ID and route/method.
+- Parameter or header exempted from inspection if needed.
+- Business justification and evidence of the false positive.
+- Owner and creation timestamp.
+- Review expiration or removal condition.
+- Regression tests ensuring no bypass expansion.
 
-Không tạo exclusion toàn bộ path `/api/*` hoặc tắt một nhóm rule cho mọi client chỉ để xử lý một field. Không allowlist IP cố định nếu vấn đề thực sự nằm ở payload parser.
+Never create exclusions for `/api/*` broadly or disable an entire rule group for all clients just to accommodate one field. Do not allowlist static IPs if the real issue lies in payload parsing.
 
-### 11.3. Fail-open hay fail-closed?
+### 11.3. Fail-open or fail-closed?
 
-Nếu WAF hoặc bot service không sẵn sàng, hệ thống cần policy theo mức độ rủi ro:
+If the WAF or bot service becomes unavailable, the system needs risk-based policies:
 
-- Với endpoint công khai, ít nhạy cảm và có giới hạn downstream khác, có thể dùng fallback rate limit local trong thời gian ngắn.
-- Với login, OTP, payment, admin hoặc operation tạo chi phí lớn, nên fail closed hoặc giảm chức năng an toàn nếu không đánh giá được request.
-- Nếu edge inspection bị bỏ qua do lỗi, cần cảnh báo ngay và có giới hạn capacity khác bảo vệ backend.
-- Không để chế độ fail-open tồn tại lâu mà không có owner và thời hạn.
+- For low-sensitivity public endpoints with downstream protections, a short-lived local fallback rate limit may be used.
+- For login, OTP, payment, admin, or high-cost operations, fail closed or safely degrade functionality if requests cannot be evaluated.
+- If edge inspection is bypassed due to failure, alert immediately and ensure alternative capacity limits protect the backend.
+- Never allow fail-open mode to persist without an owner and deadline.
 
-Quyết định phải dựa trên tác động của block nhầm và tác động của cho phép traffic không được kiểm tra. Không có một chế độ duy nhất phù hợp với mọi route.
+The decision must weigh the impact of false blocks against the impact of permitting uninspected traffic. No single mode suits every route.
 
-## 12. Tránh bypass WAF và edge policy
+## 12. Preventing WAF and edge policy bypasses
 
-WAF chỉ bảo vệ request đi qua nó. Hãy rà soát:
+A WAF only protects traffic that passes through it. Audit for:
 
-- Direct origin access qua IP hoặc hostname phụ.
-- API version cũ hoặc route alias chưa có policy.
-- Internal endpoint bị expose qua ingress khác.
-- WebSocket, GraphQL, gRPC hoặc streaming route có pipeline riêng.
-- Upload đi qua object storage presigned URL và không qua WAF.
-- Alternate port/listener hoặc domain staging.
-- IPv4/IPv6 listener không có cùng policy.
-- HTTP/2/HTTP/3 path và protocol downgrade ở upstream.
-- Gateway route rewrite khiến WAF và application nhìn path khác nhau.
+- Direct origin access via IP or secondary hostnames.
+- Legacy API versions or route aliases missing policies.
+- Internal endpoints exposed through alternative ingresses.
+- WebSocket, GraphQL, gRPC, or streaming routes on separate pipelines.
+- Direct uploads via presigned object storage URLs bypassing the WAF.
+- Alternate ports/listeners or exposed staging domains.
+- IPv4/IPv6 listeners lacking identical policies.
+- HTTP/2/HTTP/3 paths and upstream protocol downgrades.
+- Gateway route rewrites causing the WAF and application to see different paths.
 
-Origin nên chỉ nhận traffic từ edge/gateway được phép bằng network ACL, private listener hoặc gateway-to-origin authentication. Nếu presigned upload bỏ qua WAF, size/type/quota phải được ràng buộc trong signed policy và kiểm tra lại sau upload.
+Origins should accept traffic only from authorized edges/gateways via network ACLs, private listeners, or gateway-to-origin authentication. If presigned uploads bypass the WAF, size/type/quota constraints must be bound in the signed policy and verified post-upload.
 
-## 13. Kiểm thử WAF, bot control và request size limit
+## 13. Testing WAF, bot control, and request size limits
 
-Kiểm thử cần bao gồm cả payload độc hại đã biết và request hợp lệ gần ranh giới giới hạn. Mọi thử nghiệm tấn công nên thực hiện trong staging hoặc môi trường được cho phép.
+Testing must include both known malicious payloads and valid requests near boundary limits. Perform all attack simulations only in staging or authorized environments.
 
-| Nhóm kiểm thử | Kịch bản | Kết quả mong đợi |
+| Test category | Scenario | Expected result |
 |---|---|---|
-| Managed rules | Payload test đại diện SQLi/XSS/path traversal | Rule phát hiện/chặn theo policy mà không làm lộ dữ liệu |
-| False positive | Field tìm kiếm chứa ký tự hợp lệ giống pattern | Request hợp lệ được xử lý sau tuning hẹp |
-| API method | Gọi method không được contract hỗ trợ | Bị từ chối ở edge hoặc application |
-| Content-Type | Gửi XML/text vào endpoint chỉ nhận JSON | Bị từ chối rõ ràng |
-| API schema | Thiếu field, field lạ hoặc kiểu dữ liệu sai | Bị chặn theo schema nếu có; application vẫn validate |
-| Header size | Header/cookie vượt giới hạn | Bị từ chối trước khi cạn tài nguyên |
-| Body size | Payload đúng giới hạn và vượt một byte | Boundary hoạt động nhất quán; vượt limit nhận 413 |
-| Chunked body | Body chunked vượt giới hạn không khai báo Content-Length | Byte counter vẫn chặn đúng |
-| Slow upload | Gửi body rất chậm hoặc giữ connection | Timeout/minimum rate bảo vệ worker và connection |
-| Multipart | Nhiều part nhỏ, file quá lớn, field quá dài | Enforce part count, file và total size |
-| Archive bomb | Compressed body nhỏ, expanded size lớn | Decompression limit dừng xử lý |
-| JSON complexity | Nesting sâu, array lớn hoặc string cực dài | Parser/validation từ chối trước khi tốn tài nguyên quá mức |
-| Bot automation | Nhiều tài khoản/IP gửi chuỗi thao tác lặp | Identity, velocity và business signals được kết hợp |
-| Legitimate bot | Partner webhook/monitoring agent đã đăng ký | Được xác minh bằng identity và policy hẹp |
-| Shared NAT | Nhiều user hợp lệ dùng chung IP | Không block toàn bộ chỉ dựa trên IP |
-| Challenge | Challenge giả, hết hạn hoặc replay | Server từ chối challenge không hợp lệ |
-| Direct origin | Gọi origin bỏ qua CDN/gateway | Kết nối bị chặn hoặc policy tương đương vẫn được áp dụng |
-| IPv6/bypass | Gọi qua IPv6 hoặc alternate hostname | Không có đường đi thiếu WAF policy |
-| Parser differential | Request framing mơ hồ/duplicate length header | Edge từ chối; không có request desynchronization |
-| WAF outage | WAF/bot service timeout | Hành vi fail-open/closed theo route policy và có alert |
-| Policy rollout | Rule update tạo false positive | Canary phát hiện; rollback hoạt động |
+| Managed rules | Representative SQLi/XSS/path traversal test payloads | Rules detect/block per policy without leaking data |
+| False positives | Search field containing valid characters resembling patterns | Valid requests succeed after narrow tuning |
+| API methods | Call methods unsupported by the contract | Rejected at edge or application |
+| Content-Type | Send XML/text to a JSON-only endpoint | Explicitly rejected |
+| API schema | Missing fields, unexpected fields, or wrong data types | Blocked by schema if enabled; application still validates |
+| Header size | Oversized headers/cookies | Rejected before exhausting resources |
+| Body size | Payload exactly at limit and one byte over | Boundary works consistently; over-limit receives 413 |
+| Chunked body | Chunked body exceeding limit without Content-Length | Byte counter still blocks accurately |
+| Slow upload | Trickle-feed body or hold connection open | Timeouts/minimum rates protect workers and connections |
+| Multipart | Many small parts, oversized file, overly long field | Enforces part count, file size, and total size |
+| Archive bomb | Small compressed body, huge expanded size | Decompression limits halt processing |
+| JSON complexity | Deep nesting, huge arrays, or ultra-long strings | Parser/validation rejects before excessive resource consumption |
+| Bot automation | Multiple accounts/IPs repeating scripted flows | Identity, velocity, and business signals combine appropriately |
+| Legitimate bots | Registered partner webhooks/monitoring agents | Verified via identity and narrow policies |
+| Shared NAT | Multiple valid users sharing an IP | Not blocked solely on IP |
+| Challenges | Forged, expired, or replayed challenges | Server rejects invalid challenges |
+| Direct origin | Call origin bypassing CDN/gateway | Connection blocked or equivalent policies still enforced |
+| IPv6/bypass | Call via IPv6 or alternate hostname | No paths lack WAF policy |
+| Parser differential | Ambiguous framing or duplicate length headers | Edge rejects; no request desynchronization |
+| WAF outage | WAF/bot service timeout | Fail-open/closed matches route policy and triggers alerts |
+| Policy rollout | Rule update causes false positives | Canary detects; rollback succeeds |
 
-### 13.1. Kiểm thử boundary size
+### 13.1. Size boundary testing
 
-Với giới hạn body là `N` bytes, test tối thiểu:
+For a body limit of `N` bytes, test at minimum:
 
-- `N - 1` bytes: request được chấp nhận nếu payload hợp lệ.
-- `N` bytes: request được chấp nhận nếu đúng contract.
-- `N + 1` bytes: request bị từ chối với status phù hợp.
-- Chunked body có tổng bytes vượt `N`.
-- Body bị cắt giữa chừng hoặc client ngắt kết nối.
-- Compressed body có expanded size vượt giới hạn.
+- `N - 1` bytes: request accepted if payload is valid.
+- `N` bytes: request accepted if matching contract.
+- `N + 1` bytes: request rejected with the appropriate status.
+- Chunked body whose total bytes exceed `N`.
+- Truncated body or mid-stream client disconnect.
+- Compressed body whose expanded size exceeds the limit.
 
-Kiểm tra ở edge và application để xác nhận không có khoảng lệch khiến một lớp buffer quá nhiều trước khi lớp khác từ chối.
+Verify at both the edge and the application to confirm no mismatch allows one layer to buffer excessively before another rejects.
 
-## 14. Logging, metrics và incident response
+## 14. Logging, metrics, and incident response
 
-### 14.1. Metrics WAF
+### 14.1. WAF metrics
 
-Theo dõi:
+Monitor:
 
-- Request được allow/block theo route, method, rule group và action.
-- Rule ID match, anomaly score nếu sản phẩm sử dụng và top false-positive routes.
-- Tỷ lệ 403/413/429/5xx và thay đổi sau policy rollout.
-- Request size distribution, header bytes, body bytes và upload duration.
-- Direct-origin attempt và traffic không đi qua edge.
-- WAF latency, inspection timeout, capacity và service availability.
+- Allowed/blocked requests by route, method, rule group, and action.
+- Rule ID matches, anomaly scores if used by the product, and top false-positive routes.
+- 403/413/429/5xx rates and changes after policy rollouts.
+- Request size distributions, header bytes, body bytes, and upload durations.
+- Direct-origin attempts and traffic bypassing the edge.
+- WAF latency, inspection timeouts, capacity, and service availability.
 
-### 14.2. Metrics bot
+### 14.2. Bot metrics
 
-- Bot/challenge/allow/block rate theo route và client type.
-- Challenge completion và false positive.
-- Login failure, account creation, OTP send, scraping và reservation velocity.
-- Partner identity và credential anomaly.
-- Tác động tới conversion, checkout completion và support ticket.
+- Bot/challenge/allow/block rates by route and client type.
+- Challenge completion and false-positive rates.
+- Login failures, account creations, OTP sends, scraping, and reservation velocity.
+- Partner identity and credential anomalies.
+- Impact on conversion, checkout completion, and support tickets.
 
-### 14.3. Metrics request size và resource
+### 14.3. Request size and resource metrics
 
-- Số request bị từ chối vì request line/header/body/file size.
-- Upload duration, concurrent upload, temporary disk usage và parser CPU.
-- Decompression ratio và expanded bytes.
-- Queue depth, connection count, worker saturation và memory pressure.
-- Tỷ lệ request bị timeout hoặc client disconnect.
+- Rejections due to request line/header/body/file size.
+- Upload duration, concurrent uploads, temporary disk usage, and parser CPU.
+- Decompression ratios and expanded bytes.
+- Queue depth, connection count, worker saturation, and memory pressure.
+- Timeout and client disconnect rates.
 
-### 14.4. Logging an toàn
+### 14.4. Safe logging
 
-Log có thể ghi request ID, route template, method, rule ID, action, size, client identity đã chuẩn hóa và lý do từ chối. Không log raw Authorization header, cookie, API key, password hoặc toàn bộ body. Với payload bị WAF chặn, lưu mẫu đã redaction hoặc fingerprint nếu cần điều tra và có quyền truy cập/retention phù hợp.
+Logs may capture request ID, route template, method, rule ID, action, size, normalized client identity, and rejection reason. Never log raw `Authorization` headers, cookies, API keys, passwords, or entire bodies. For blocked WAF payloads, retain redacted samples or fingerprints if needed for investigation with proper access controls and retention.
 
-Không dùng raw URL/query hoặc user ID làm metric label có cardinality không giới hạn. Dùng route template, policy ID và error category.
+Never use raw URLs/queries or user IDs as unbounded-cardinality metric labels. Use route templates, policy IDs, and error categories.
 
-### 14.5. Phản ứng khi WAF/bot control bị lạm dụng hoặc cấu hình sai
+### 14.5. Responding to WAF/bot control abuse or misconfiguration
 
-1. Xác định route, rule, client và phạm vi request bị ảnh hưởng.
-2. Phân biệt tấn công thật, burst hợp lệ, bot hợp lệ và false positive.
-3. Điều chỉnh policy hẹp hoặc bật challenge/limit bổ sung theo risk.
-4. Nếu backend đang quá tải, dùng concurrency limit, load shedding và bảo vệ downstream.
-5. Nếu origin bị bypass, chặn direct path và xác minh IPv4/IPv6/listener phụ.
-6. Kiểm tra request size, parser và upload storage để xác định tài nguyên đã tiêu thụ.
-7. Ghi lại policy version, thay đổi và kết quả; thêm regression tests trước rollout tiếp theo.
+1. Identify affected routes, rules, clients, and request scope.
+2. Distinguish real attacks, legitimate bursts, legitimate bots, and false positives.
+3. Apply narrow policy adjustments or enable risk-based challenges/limits.
+4. If the backend is overloaded, apply concurrency limits, load shedding, and downstream protection.
+5. If the origin is bypassed, close direct paths and check IPv4/IPv6/secondary listeners.
+6. Inspect request size, parser, and upload storage metrics to quantify resource consumption.
+7. Record policy versions, changes, and outcomes; add regression tests before the next rollout.
 
-## 15. Checklist trước khi phát hành
+## 15. Pre-release checklist
 
-- [ ] Mỗi route có method, content type, schema và resource cost rõ ràng.
-- [ ] WAF managed rules/CRS được bật theo giai đoạn và có quy trình tuning false positive.
-- [ ] Exclusion giới hạn theo rule, route và parameter; có owner và review date.
-- [ ] Positive security rules kiểm soát method, path, content type và request schema khi khả thi.
-- [ ] WAF được xem là lớp bổ sung; application vẫn thực hiện authentication, authorization và validation.
-- [ ] Bot control kết hợp network, identity, session, behavior và business signals.
-- [ ] Bot hợp lệ có identity/registration; không allowlist chỉ bằng User-Agent.
-- [ ] Challenge được xác minh ở server và có expiry/replay protection.
-- [ ] Rate limit, quota và concurrency được đặt theo route/client/tenant/resource.
-- [ ] Request line, header, cookie, body, file, multipart và JSON complexity có giới hạn.
-- [ ] Chunked body được đếm byte thực tế; không chỉ tin Content-Length.
-- [ ] Compressed và decompressed size đều được giới hạn.
-- [ ] Upload có file type validation, safe storage, malware/archive controls khi phù hợp.
-- [ ] Header/body timeout, slow-client protection và queue/buffer có giới hạn.
-- [ ] Edge và application thống nhất request size contract.
-- [ ] WAF, gateway và backend parse request framing nhất quán; request mơ hồ bị từ chối.
-- [ ] Direct origin, IPv6, alternate domain, WebSocket/GraphQL/gRPC và presigned upload đã được rà soát.
-- [ ] WAF/bot outage có fail-open/closed policy theo mức rủi ro và alert.
-- [ ] Có boundary tests N-1/N/N+1, chunked, multipart, decompression và parser differential.
-- [ ] Có metrics cho false positive, bot challenge, 413, resource saturation và policy rollout.
-- [ ] Log đã redaction credential, cookie, PII và body nhạy cảm.
+- [ ] Every route has clear methods, content types, schemas, and resource costs.
+- [ ] WAF managed rules/CRS are rolled out in phases with a false-positive tuning process.
+- [ ] Exclusions are scoped to rule, route, and parameter with an owner and review date.
+- [ ] Positive security rules constrain methods, paths, content types, and request schemas where feasible.
+- [ ] The WAF is treated as a supplemental layer; the application still enforces authentication, authorization, and validation.
+- [ ] Bot control combines network, identity, session, behavior, and business signals.
+- [ ] Legitimate bots use verified identities/registrations; never allowlist solely by `User-Agent`.
+- [ ] Challenges are verified server-side with expiry and replay protection.
+- [ ] Rate limits, quotas, and concurrency are set per route/client/tenant/resource.
+- [ ] Request lines, headers, cookies, bodies, files, multipart uploads, and JSON complexity are capped.
+- [ ] Chunked bodies are counted by actual bytes received; never trust `Content-Length` alone.
+- [ ] Both compressed and decompressed sizes are capped.
+- [ ] Uploads enforce file type validation, safe storage, and malware/archive controls where appropriate.
+- [ ] Header/body timeouts, slow-client protection, and bounded queues/buffers are configured.
+- [ ] Edge and application align on the request size contract.
+- [ ] WAF, gateway, and backend parse request framing consistently; ambiguous requests are rejected.
+- [ ] Direct origin, IPv6, alternate domains, WebSocket/GraphQL/gRPC, and presigned uploads are audited.
+- [ ] WAF/bot outages have risk-based fail-open/closed policies and alerts.
+- [ ] Boundary tests cover `N-1`/`N`/`N+1`, chunked, multipart, decompression, and parser differentials.
+- [ ] Metrics track false positives, bot challenges, 413s, resource saturation, and policy rollouts.
+- [ ] Logs redact credentials, cookies, PII, and sensitive bodies.
 
-## Kết luận
+## Conclusion
 
-WAF, bot control và request size limit giúp edge giảm request độc hại, automation và payload gây quá tải trước khi chúng chạm tới ứng dụng. Hiệu quả phụ thuộc vào việc policy hiểu API contract, được áp dụng nhất quán trên mọi đường truy cập và có quy trình tuning/giám sát rõ ràng. Kết hợp managed rules với positive security, bot signals nhiều lớp, giới hạn kích thước theo từng route và validation phía application tạo thành lớp phòng thủ thực tế hơn so với chỉ bật WAF mặc định hoặc đặt một giới hạn body chung.
+WAFs, bot controls, and request size limits help the edge filter malicious requests, automation, and overloading payloads before they hit the application. Their effectiveness depends on policies understanding the API contract, consistent enforcement across all access paths, and clear tuning and monitoring workflows. Combining managed rules with positive security, multi-signal bot detection, per-route size caps, and application-side validation provides far stronger defense than turning on a default WAF or setting a single global body limit.

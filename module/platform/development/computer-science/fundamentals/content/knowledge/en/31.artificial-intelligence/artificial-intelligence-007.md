@@ -1,43 +1,43 @@
-# Khái quát hóa, quá khớp và sai khác phân phối dữ liệu
+# Generalization, Overfitting, and Distribution Shift
 
-Một mô hình học máy có thể đạt độ chính xác rất cao trên dữ liệu đã dùng để huấn luyện nhưng lại dự đoán sai khi gặp người dùng mới, thời điểm mới hoặc thiết bị mới. Nguyên nhân có thể xuất phát từ **quá khớp**: mô hình đã học quá sát các ví dụ trong tập huấn luyện. Tuy nhiên, ngay cả một mô hình được đánh giá đúng cách lúc phát triển vẫn có thể giảm chất lượng sau triển khai vì **phân phối dữ liệu thực tế đã thay đổi**.
+A machine learning model can achieve very high accuracy on the data used to train it yet predict poorly when encountering new users, new time periods, or new devices. The cause may be **overfitting**: the model fit the training examples too tightly. However, even a model properly evaluated during development can degrade after deployment because the **real-world data distribution has changed**.
 
-Ba khái niệm cần phân biệt:
+Three concepts to distinguish:
 
-- **Khái quát hóa (generalization):** khả năng áp dụng quy luật học được cho các trường hợp chưa từng thấy, trong điều kiện đánh giá được xác định rõ.
-- **Quá khớp (overfitting):** mô hình phù hợp quá mức với đặc điểm riêng, nhiễu hoặc sự trùng lặp của dữ liệu huấn luyện, nên sai số ngoài tập huấn luyện lớn hơn kỳ vọng.
-- **Sai khác phân phối dữ liệu (distribution shift):** dữ liệu tại nơi hoặc thời điểm sử dụng có phân phối khác dữ liệu dùng để phát triển hay đánh giá mô hình.
+- **Generalization:** the ability to apply learned patterns to unseen cases under clearly defined evaluation conditions.
+- **Overfitting:** a model conforms excessively to idiosyncrasies, noise, or duplicates in training data, causing error outside the training set to exceed expectations.
+- **Distribution shift:** data at the place or time of use follows a different distribution than the data used to develop or evaluate the model.
 
-Đây là chủ đề trung tâm của **trí tuệ nhân tạo**, đồng thời gắn với tư duy tính toán, biểu diễn thông tin, xác suất, thuật toán tối ưu, độ phức tạp, cơ sở dữ liệu và cách vận hành một chương trình trong môi trường thực.
+This is a central topic in **artificial intelligence**, connected to computational thinking, information representation, probability, optimization algorithms, complexity, databases, and operating a program in real environments.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Định nghĩa rõ hiệu năng trên tập huấn luyện, tập đánh giá và phân phối triển khai.
-2. Phân biệt học thiếu, học phù hợp và quá khớp; đọc được dấu hiệu từ đường cong học.
-3. Chia dữ liệu và thiết kế quy trình huấn luyện để tránh rò rỉ thông tin.
-4. Phân biệt thay đổi dữ liệu đầu vào, tỷ lệ nhãn và quan hệ giữa đầu vào với nhãn.
-5. Đề xuất cách phát hiện, phân tích nguyên nhân và phản ứng khi mô hình giảm chất lượng sau triển khai.
+1. Clearly define performance on training sets, evaluation sets, and deployment distributions.
+2. Distinguish underfitting, appropriate fitting, and overfitting; read signs from learning curves.
+3. Split data and design training pipelines to avoid information leakage.
+4. Distinguish shifts in input data, label proportions, and the relationship between inputs and labels.
+5. Propose ways to detect, diagnose causes of, and respond to post-deployment model degradation.
 
-## 1. Khái quát hóa: từ các ví dụ đã thấy đến trường hợp chưa thấy
+## 1. Generalization: From Seen Examples to Unseen Cases
 
-### 1.1. Mô hình học điều gì?
+### 1.1. What Does a Model Learn?
 
-Xét mô hình phân loại email thành `spam` và `không spam`. Mỗi email được biến thành một vector đặc trưng `x` (ví dụ: tần suất một số từ, thông tin tiêu đề, số đường liên kết), kèm nhãn đúng `y`. Tập huấn luyện là:
+Consider an email classifier distinguishing `spam` from `not spam`. Each email is converted into a feature vector `x` (e.g., frequencies of certain words, header info, link counts) paired with true label `y`. The training set is:
 
 \[
 D_{\text{train}}=\{(x_1,y_1),\ldots,(x_n,y_n)\}.
 \]
 
-Thuật toán học máy chọn tham số `\theta` để tạo hàm dự đoán `f_\theta(x)`. Một cách thông dụng là giảm **rủi ro thực nghiệm**, tức trung bình hàm mất mát trên dữ liệu đã thu thập:
+A machine learning algorithm chooses parameters `\theta` to form predictor `f_\theta(x)`. A common approach minimizes **empirical risk**, the average loss across collected data:
 
 \[
 \widehat{R}_{\text{train}}(\theta)
 =\frac{1}{n}\sum_{i=1}^{n}\ell(f_\theta(x_i),y_i).
 \]
 
-Hàm mất mát `\ell` đo mức sai của một dự đoán. Với hồi quy có thể dùng bình phương sai số, còn với phân loại xác suất thường dùng cross-entropy. Việc giảm hàm mất mát là **bài toán tối ưu**; thuật toán như gradient descent chỉ tìm tham số trên dữ liệu được cung cấp, không tự bảo đảm dự đoán đúng với thế giới bên ngoài.
+The loss function `\ell` measures how wrong a prediction is. Regression may use squared error, while probabilistic classification commonly uses cross-entropy. Minimizing loss is an **optimization problem**; algorithms like gradient descent only optimize over provided data and do not automatically guarantee accuracy in the outside world.
 
-Điều ta thực sự cần là hiệu năng trên **phân phối mục tiêu** `P_{\text{target}}(X,Y)`:
+What we truly care about is performance on the **target distribution** `P_{\text{target}}(X,Y)`:
 
 \[
 R_{\text{target}}(\theta)
@@ -45,214 +45,214 @@ R_{\text{target}}(\theta)
 \left[\ell(f_\theta(X),Y)\right].
 \]
 
-Trong thực tế không biết chính xác kỳ vọng này, nên phải **ước lượng bằng dữ liệu độc lập, đại diện cho mục đích sử dụng**. Nói rằng mô hình “khái quát tốt” luôn gắn với một phạm vi: loại người dùng nào, thiết bị nào, giai đoạn nào và điều kiện nào.
+In practice this expectation is unknown, so it must be **estimated using independent data representative of the intended use**. Saying a model "generalizes well" is always tied to a scope: which users, which devices, which period, and which conditions.
 
-### 1.2. Khoảng cách khái quát hóa
+### 1.2. Generalization Gap
 
-Khi tập kiểm tra độc lập và đến từ cùng một phân phối như tập huấn luyện, ta có thể quan sát một đại lượng mô tả:
+When the test set is independent and drawn from the same distribution as the training set, we can observe a descriptive quantity:
 
 \[
 \text{Generalization gap}
 \approx \widehat{R}_{\text{test}}-\widehat{R}_{\text{train}}.
 \]
 
-Nếu dùng **hàm mất mát** (càng thấp càng tốt), khoảng cách dương lớn có thể là dấu hiệu quá khớp. Nếu dùng **độ chính xác** (càng cao càng tốt), người ta thường so sánh theo chiều ngược lại: `Accuracy_{\text{train}}-Accuracy_{\text{test}}`.
+With **loss** (lower is better), a large positive gap can signal overfitting. With **accuracy** (higher is better), comparisons run in reverse: `Accuracy_{\text{train}}-Accuracy_{\text{test}}`.
 
-Đây chỉ là **ước lượng**, không phải đại lượng bất biến: nó phụ thuộc cách chọn mẫu, kích thước tập, nhiễu nhãn và phép đo. Một lần đo với vài chục ví dụ có thể dao động mạnh. Hơn nữa, khoảng cách nhỏ không nhất thiết có nghĩa mô hình tốt: nếu cả huấn luyện và kiểm tra đều rất kém, mô hình có thể đang **học thiếu**.
+This is only an **estimate**, not an invariant constant: it depends on sampling, set size, label noise, and the metric itself. A measurement on a few dozen examples can fluctuate sharply. Moreover, a small gap does not automatically mean a good model: if both train and test scores are poor, the model may be **underfitting**.
 
-### 1.3. Ba tập dữ liệu có vai trò khác nhau
+### 1.3. Three Datasets Have Distinct Roles
 
-| Tập | Mục đích | Có dùng để cập nhật mô hình hoặc chọn cấu hình? |
+| Set | Purpose | Used to Update Model or Select Configurations? |
 |---|---|---|
-| **Train** | Học tham số mô hình, thống kê tiền xử lý và cách biểu diễn đặc trưng | Có |
-| **Validation** | Chọn siêu tham số, kiến trúc, ngưỡng quyết định và thời điểm dừng | Có thể dùng để **chọn**, nhưng tránh coi đó là đánh giá cuối cùng |
-| **Test** | Ước lượng chất lượng cuối cùng của quy trình đã được chốt | Không dùng để tiếp tục điều chỉnh mô hình |
+| **Train** | Learn model parameters, preprocessing stats, and feature representations | Yes |
+| **Validation** | Select hyperparameters, architectures, decision thresholds, and stopping points | Used for **selection**, but avoid treating it as final evaluation |
+| **Test** | Estimate final quality of the locked pipeline | Do not use to continue tuning the model |
 
-Một lỗi thường gặp là thử hàng chục biến thể trên test rồi báo cáo kết quả cao nhất. Khi đó test đã trở thành một tập dùng để **lựa chọn**, khiến ước lượng bị lạc quan. Nếu tiếp tục tinh chỉnh nhiều lần theo test, cần một tập kiểm tra cuối cùng thực sự độc lập hoặc quy trình đánh giá mới.
+A common mistake is trying dozens of variants on test and reporting the highest score. Test then becomes a **selection** set, biasing the estimate upward. If tuning continues repeatedly against test, a truly independent final test set or a new evaluation protocol is needed.
 
-**Giả định cùng phân phối (IID)** thường xuất hiện trong lý thuyết học máy: các ví dụ được lấy độc lập và cùng phân phối. Tuy nhiên, dữ liệu từ một người dùng, một thiết bị, một doanh nghiệp hay nhiều thời điểm liên tiếp có thể liên quan với nhau, vi phạm giả định độc lập. Khi đó việc chia ngẫu nhiên theo từng dòng có thể làm kết quả trở nên quá lạc quan.
+The **independent and identically distributed (IID)** assumption frequently appears in machine learning theory. Yet data from the same user, device, business, or consecutive timestamps can be correlated, violating independence. Random row-wise splitting can then produce overly optimistic results.
 
-## 2. Học thiếu, học phù hợp và quá khớp
+## 2. Underfitting, Appropriate Fitting, and Overfitting
 
-Ví dụ: dự đoán mức tiêu thụ điện của tòa nhà theo nhiệt độ, số người và thời điểm.
+Example: predicting building electricity consumption from temperature, occupancy, and time of day.
 
-- **Học thiếu (underfitting):** mô hình chỉ dùng một giá trị trung bình, bỏ qua quy luật quan trọng; sai số cao ngay cả trên train.
-- **Học phù hợp:** mô hình nắm được quan hệ có ích giữa nhiệt độ, mức sử dụng tòa nhà và điện năng; sai số trên train và dữ liệu mới đều hợp lý.
-- **Quá khớp:** mô hình ghi nhớ các ngày bất thường, mã thiết bị riêng hoặc nhiễu đo; điểm train rất đẹp nhưng sai số trên ngày mới lớn.
+- **Underfitting:** the model predicts just a constant average, missing key relationships; error is high even on train.
+- **Appropriate fitting:** the model captures useful relationships among temperature, occupancy, and electricity usage; errors on train and new days are both reasonable.
+- **Overfitting:** the model memorizes unusual days, specific sensor IDs, or measurement noise; train score looks great, yet error on new days is high.
 
-| Tình huống minh họa | Accuracy trên train | Accuracy trên validation | Cách diễn giải ban đầu |
+| Illustrative Case | Train Accuracy | Validation Accuracy | Initial Interpretation |
 |---|---:|---:|---|
-| Mô hình A | 63% | 61% | Có thể học thiếu nếu bài toán có thể đạt tốt hơn |
-| Mô hình B | 91% | 88% | Khoảng cách tương đối nhỏ, chất lượng khá |
-| Mô hình C | 99% | 70% | Dấu hiệu quá khớp hoặc lỗi trong thiết kế đánh giá |
-| Mô hình D | 98% | 97% | Rất tốt trên phép chia hiện tại, **chưa** bảo đảm sẽ tốt sau triển khai |
+| Model A | 63% | 61% | Possible underfitting if higher performance is achievable |
+| Model B | 91% | 88% | Relatively small gap, decent quality |
+| Model C | 99% | 70% | Sign of overfitting or evaluation design flaw |
+| Model D | 98% | 97% | Very strong on current split; **not** yet guaranteed post-deployment |
 
-Các con số chỉ minh họa. Muốn kết luận, còn phải biết dữ liệu có cân bằng nhãn không, validation có đại diện không, có rò rỉ dữ liệu không và mức bất định của phép đo.
+Numbers are illustrative only. Reaching firm conclusions also requires checking class balance, validation representativeness, absence of leakage, and measurement uncertainty.
 
-### 2.1. Đường cong học gợi ý điều gì?
+### 2.1. What Do Learning Curves Suggest?
 
-Một cách phân tích là theo dõi loss trên train và validation qua các epoch:
+One diagnostic tracks train and validation loss across epochs:
 
-| Giai đoạn | Training loss | Validation loss | Diễn giải |
+| Stage | Training Loss | Validation Loss | Interpretation |
 |---|---:|---:|---|
-| Đầu | 0,90 | 0,94 | Mô hình còn học kém |
-| Giữa | 0,48 | 0,52 | Cả hai cùng giảm |
-| Gần tốt nhất | 0,32 | 0,40 | Validation đang tốt |
-| Về sau | 0,18 | 0,58 | Train tiếp tục cải thiện nhưng validation xấu đi |
+| Early | 0.90 | 0.94 | Model still learning poorly |
+| Middle | 0.48 | 0.52 | Both decreasing |
+| Near optimal | 0.32 | 0.40 | Validation performing well |
+| Later | 0.18 | 0.58 | Train keeps improving while validation worsens |
 
-Khi train loss tiếp tục giảm còn validation loss bắt đầu tăng một cách nhất quán, đó là **dấu hiệu quá khớp theo thời gian huấn luyện**. Có thể dùng **early stopping**: chọn checkpoint ở thời điểm validation tốt nhất, với một chính sách dừng được định trước.
+When training loss keeps falling while validation loss begins rising consistently, that signals **overfitting over training time**. **Early stopping** can save the checkpoint at the best validation point under a predefined stopping policy.
 
-Không nên phán đoán chỉ từ một epoch nhiễu; cần nhìn xu hướng, kích thước tập validation và độ ổn định giữa các lần chạy. Cũng không nên nhầm **loss** với **accuracy**: loss đo cả độ tự tin của dự đoán, còn accuracy chỉ xét nhãn cuối cùng.
+Do not judge from a single noisy epoch; inspect trends, validation set size, and stability across runs. Nor should **loss** be confused with **accuracy**: loss reflects prediction confidence, whereas accuracy only checks final predicted labels.
 
-### 2.2. Vì sao mô hình quá khớp?
+### 2.2. Why Do Models Overfit?
 
-Một số nguồn gốc phổ biến:
+Common sources:
 
-1. **Mô hình quá linh hoạt so với dữ liệu hiện có.** Cây quyết định sâu có thể chia đến những nhóm chỉ chứa một vài mẫu; mạng lớn có nhiều khả năng ghi nhớ.
-2. **Dữ liệu ít, nhiều nhiễu hoặc nhãn sai.** Mô hình học cả những chi tiết ngẫu nhiên.
-3. **Đặc trưng không ổn định.** Ví dụ ID của chiến dịch tương quan với nhãn trong quá khứ nhưng không phản ánh cơ chế cần dự đoán.
-4. **Huấn luyện quá lâu** mà không kiểm soát kết quả trên validation.
-5. **Chọn thử quá nhiều mô hình trên cùng validation.** Các quyết định lặp lại có thể phù hợp quá mức với chính tập validation.
-6. **Rò rỉ dữ liệu.** Thông tin không được phép xuất hiện tại thời điểm dự đoán lọt vào mô hình, tạo điểm số cao giả tạo.
+1. **Model too flexible for available data.** Deep decision trees can isolate leaves with only a few samples; large networks have high memorization capacity.
+2. **Small, noisy, or mislabeled data.** The model fits random quirks.
+3. **Unstable features.** E.g., campaign IDs correlated with past labels without reflecting the underlying mechanism.
+4. **Training too long** without checking validation performance.
+5. **Testing too many models on the same validation set.** Repeated choices can overfit validation itself.
+6. **Data leakage.** Information unavailable at prediction time enters the model, producing artificially inflated scores.
 
-**Năng lực mô hình lớn không tự động đồng nghĩa quá khớp.** Hiện tượng phụ thuộc kiến trúc, thuật toán tối ưu, regularization, lượng và chất dữ liệu. Vì vậy nên kiểm chứng bằng dữ liệu độc lập thay vì quyết định dựa vào số tham số của mô hình.
+**Large model capacity does not automatically mean overfitting.** Behavior depends on architecture, optimizer, regularization, and data quantity and quality. Verify on independent data rather than judging solely by parameter count.
 
-### 2.3. Bias–variance: cách nhìn hữu ích, nhưng có giới hạn
+### 2.3. Bias–Variance: A Useful View, With Limits
 
-Trong hồi quy bình phương sai số dưới các giả định cổ điển, sai số kỳ vọng có thể phân tích thành các phần liên quan đến:
+In squared-error regression under classical assumptions, expected error decomposes into terms related to:
 
 \[
 \text{Expected error}
 =\text{Bias}^2+\text{Variance}+\text{Irreducible noise}.
 \]
 
-- **Bias cao:** mô hình có xu hướng dự đoán lệch có hệ thống vì giả định quá đơn giản.
-- **Variance cao:** dự đoán nhạy mạnh với thay đổi trong tập huấn luyện.
-- **Nhiễu không thể loại bỏ:** thông tin quan sát được không xác định hoàn toàn kết quả.
+- **High bias:** model predictions miss systematically due to overly simplistic assumptions.
+- **High variance:** predictions swing strongly with changes in the training sample.
+- **Irreducible noise:** observed inputs do not completely determine outcomes.
 
-Mô hình thiếu linh hoạt thường liên quan bias cao; mô hình quá khớp có thể liên quan variance cao. Tuy nhiên, đây là cách diễn giải **dưới các giả định cụ thể**, không phải một phương trình áp dụng nguyên xi cho mọi mô hình, mọi hàm mất mát hay mọi chế độ huấn luyện hiện đại.
+Inflexible models often associate with high bias; overfitted models can associate with high variance. However, this interpretation holds **under specific assumptions**, not as a universal equation verbatim for all models, loss functions, or modern training regimes.
 
-## 3. Cách cải thiện khả năng khái quát hóa
+## 3. Ways to Improve Generalization
 
-Một giải pháp tốt cần phù hợp nguyên nhân. Ví dụ, tăng độ phức tạp có thể giúp học thiếu nhưng làm tình trạng quá khớp nặng thêm; thêm regularization có thể giúp quá khớp nhưng gây học thiếu.
+Good remedies match root causes. Increasing complexity can help underfitting yet worsen overfitting; adding regularization can curb overfitting yet cause underfitting.
 
-| Biện pháp | Ý tưởng | Điều cần thận trọng |
+| Measure | Idea | Caveat |
 |---|---|---|
-| Thu thập thêm dữ liệu **đúng đối tượng** | Giảm phụ thuộc vào các ví dụ riêng lẻ | Nhiều bản ghi trùng lặp không tương đương nhiều thông tin độc lập |
-| Regularization như L2/L1 | Phạt hoặc hạn chế một số dạng độ phức tạp của tham số | Phải chọn hệ số bằng validation; quá mạnh có thể học thiếu |
-| Early stopping | Ngừng huấn luyện khi validation không còn cải thiện | Validation phải độc lập và theo dõi nhất quán |
-| Giảm độ sâu cây, giảm số đặc trưng không cần thiết | Hạn chế sự phù hợp với nhiễu | Có thể làm mất tín hiệu có ích |
-| Data augmentation | Tạo biến thể bảo toàn nhãn theo giả định của miền | Biến đổi sai có thể làm nhãn trở nên không còn đúng |
-| Cross-validation phù hợp | Ước lượng độ ổn định trên nhiều phép chia | Phải giữ nhóm/thời gian; CV không tự sửa sai khác với môi trường triển khai |
-| Dọn nhãn, kiểm tra dữ liệu | Loại lỗi nhãn và lỗi xử lý | Không được “dọn” chỉ dựa vào nhãn test để nâng điểm |
-| Điều chỉnh mô hình và mục tiêu | Chọn loss/metric đúng với bài toán | Accuracy cao chưa chắc tốt với lớp hiếm hoặc chi phí lỗi bất đối xứng |
+| Collect more **relevant** data | Reduces reliance on individual examples | Duplicate records do not equal independent information |
+| Regularization such as L2/L1 | Penalizes or constrains certain parameter complexity | Coefficient must be tuned via validation; too strong causes underfitting |
+| Early stopping | Stop training when validation stops improving | Validation must be independent and tracked consistently |
+| Limit tree depth, prune unneeded features | Reduces fitting to noise | May discard useful signal |
+| Data augmentation | Generate label-preserving variations per domain assumptions | Wrong transforms can invalidate labels |
+| Appropriate cross-validation | Estimate stability across multiple splits | Must respect groups/time; CV alone does not fix mismatch with production |
+| Clean labels, audit data | Remove label and processing errors | Never "clean" using test labels to boost scores |
+| Align model and objective | Pick loss/metric matching the task | High accuracy may mislead on rare classes or asymmetric error costs |
 
-Ví dụ với phân loại gian lận chỉ có `1%` giao dịch gian lận: mô hình luôn dự đoán “không gian lận” đạt **99% accuracy** nhưng bỏ sót toàn bộ giao dịch gian lận. Cần xem thêm **precision, recall, F1, PR-AUC**, ma trận nhầm lẫn và chi phí của false positive/false negative. Nếu dùng xác suất để ra quyết định, có thể cần kiểm tra **calibration**: trong nhóm dự đoán xác suất `0,8`, sự kiện có thực sự xảy ra gần `80%` hay không.
+For example, in fraud detection with only `1%` fraudulent transactions, a model always predicting "not fraud" gets **99% accuracy** while missing every fraudulent case. Inspect **precision, recall, F1, PR-AUC**, confusion matrices, and false-positive/false-negative costs. When decisions rely on probabilities, also check **calibration**: among cases predicted at `0.8`, does the event actually occur near `80%` of the time?
 
-## 4. Rò rỉ dữ liệu: một nguồn kết quả tốt giả tạo
+## 4. Data Leakage: A Source of Artificially Good Results
 
-**Data leakage** xảy ra khi quá trình học hoặc đánh giá được tiếp cận thông tin không hợp lệ với nhiệm vụ dự đoán thực tế.
+**Data leakage** happens when training or evaluation accesses information invalid for the real prediction task.
 
-Có ít nhất ba dạng rất thường gặp:
+At least three forms appear frequently:
 
-**Rò rỉ từ tương lai.** Dự đoán khách hàng có hủy dịch vụ trong 30 ngày tới nhưng dùng đặc trưng “ngày hoàn tất hủy”, chỉ tồn tại sau khi sự kiện diễn ra. Mô hình có thể đoán rất đúng trong tập dữ liệu lịch sử, nhưng không thể sử dụng đặc trưng đó ở thời điểm dự đoán.
+**Look-ahead (future) leakage.** Predicting whether a customer cancels service within 30 days using the feature "cancellation completion date," which exists only after cancellation occurs. The model predicts accurately on historical logs yet cannot use that feature at prediction time.
 
-**Rò rỉ giữa các tập dữ liệu.** Các bản sao gần giống của cùng một ảnh hoặc nhiều bản ghi của cùng bệnh nhân xuất hiện cả train và test. Điểm test lúc này có thể phản ánh khả năng nhận ra đối tượng quen thuộc thay vì khái quát sang đối tượng mới.
+**Cross-split leakage.** Near-duplicate copies of the same photo or multiple records of the same patient appear in both train and test. Test scores then reflect recognizing familiar entities instead of generalizing to new ones.
 
-**Rò rỉ trong tiền xử lý.** Tính trung bình và độ lệch chuẩn để chuẩn hóa **trên toàn bộ dữ liệu** trước khi chia train/test, hoặc chọn đặc trưng dựa vào tương quan với nhãn trên toàn bộ tập. Như vậy, thông tin của test đã ảnh hưởng quy trình học.
+**Preprocessing leakage.** Computing means and standard deviations for normalization **across the entire dataset** before splitting train/test, or selecting features by label correlation over the full dataset. Test information thus influences learning.
 
-Ví dụ cần tránh:
+Example to avoid:
 
 ~~~python
-# SAI: scaler đã học thống kê cả từ tập sẽ dùng để kiểm tra.
+# WRONG: scaler learned statistics including data reserved for testing.
 X_scaled = scaler.fit_transform(X_all)
 X_train, X_test = split(X_scaled)
 
-# ĐÚNG VỀ NGUYÊN TẮC: tách trước, chỉ fit trên train.
+# RIGHT IN PRINCIPLE: split first, fit only on train.
 X_train, X_test = split(X_all)
 X_train_scaled = scaler.fit_transform(X_train)
 X_test_scaled = scaler.transform(X_test)
 ~~~
 
-Đoạn trên là **mã giả**: `split` và `scaler` phải được định nghĩa khi triển khai. Trong Python thực tế, nên dùng `Pipeline` để các bước tiền xử lý được fit **bên trong từng lần huấn luyện hoặc từng fold**. Với các phép biến đổi có dùng nhãn (ví dụ target encoding), phải thiết kế cẩn thận để không sử dụng nhãn của chính hàng đang cần dự đoán.
+The snippet above is **pseudocode**: `split` and `scaler` must be defined in real code. In real Python, use `Pipeline` so preprocessing steps are fit **inside each training run or fold**. For label-dependent transforms (such as target encoding), design carefully so no row's own label leaks into its features.
 
-Rò rỉ dữ liệu có thể làm kết quả trông giống quá khớp hoặc thậm chí che giấu quá khớp bằng một điểm test rất cao. Trước khi tối ưu mô hình, hãy xác minh **điều gì có thể biết ở thời điểm dự đoán**.
+Leakage can mimic overfitting or even mask overfitting behind a very high test score. Before optimizing a model, verify **what is knowable at prediction time**.
 
-## 5. Sai khác phân phối: khi môi trường sử dụng không còn giống dữ liệu phát triển
+## 5. Distribution Shift: When Deployment No Longer Matches Development Data
 
-Giả sử mô hình đã được đánh giá đúng, các tập tách độc lập và kết quả kiểm tra rất tốt. Khi hệ thống triển khai cho khu vực khác hoặc sau vài tháng, dữ liệu có thể thay đổi.
+Suppose a model was properly evaluated, splits are independent, and test scores look strong. When deployed in another region or a few months later, data may change.
 
-Ta phân biệt:
+Distinguish:
 
-- `P_{\text{train}}(X,Y)`: phân phối sinh ra dữ liệu huấn luyện.
-- `P_{\text{test}}(X,Y)`: phân phối của tập kiểm tra được dùng để đánh giá.
-- `P_{\text{target}}(X,Y)`: phân phối của tình huống thực tế cần phục vụ.
+- `P_{\text{train}}(X,Y)`: distribution generating training data.
+- `P_{\text{test}}(X,Y)`: distribution of the test set used for evaluation.
+- `P_{\text{target}}(X,Y)`: distribution of the real environment being served.
 
-**Sai khác phân phối** là khi `P_{\text{target}}(X,Y)` khác đáng kể `P_{\text{train}}(X,Y)` ở khía cạnh ảnh hưởng nhiệm vụ. Lưu ý: ngay cả nếu `P_{\text{train}}` và `P_{\text{test}}` giống nhau, điều đó không chứng minh chúng giống `P_{\text{target}}`.
+**Distribution shift** means `P_{\text{target}}(X,Y)` differs significantly from `P_{\text{train}}(X,Y)` in ways that affect the task. Note: even if `P_{\text{train}}` and `P_{\text{test}}` match, that does not prove they match `P_{\text{target}}`.
 
-Hai cách phân tích một phân phối chung là:
+Two factorizations of a joint distribution are:
 
 \[
 P(X,Y)=P(Y\mid X)P(X)=P(X\mid Y)P(Y).
 \]
 
-Từ đó nhận diện các dạng thay đổi:
+From these we identify common shift forms:
 
-| Dạng | Thành phần thay đổi | Ví dụ | Giải thích quan trọng |
+| Form | What Changes | Example | Key Clarification |
 |---|---|---|---|
-| **Covariate shift** | `P(X)` thay đổi, giả định `P(Y\mid X)` giữ nguyên | Tỷ lệ người dùng điện thoại tăng, nhưng quan hệ giữa từng đặc trưng và nhãn vẫn giữ | Cùng một mô hình có thể gặp nhiều dữ liệu thuộc các vùng đặc trưng khác trước |
-| **Label/prior shift** | `P(Y)` thay đổi, thường giả định `P(X\mid Y)` giữ nguyên | Tỷ lệ email spam tăng trong khi đặc trưng của từng lớp tương đối ổn định | Cần xem lại tỷ lệ lớp, calibration và ngưỡng quyết định |
-| **Concept shift/drift** | `P(Y\mid X)` thay đổi | Hành vi lừa đảo thay đổi: cùng một mẫu hành vi giờ có nguy cơ khác | Quan hệ mà mô hình đã học có thể không còn đúng |
-| **Out-of-distribution (OOD)** | Đầu vào nằm ngoài hoặc rất ít được đại diện trong dữ liệu học | Hệ thống đọc ảnh từ loại cảm biến hoàn toàn mới | Có thể thiếu cơ sở để suy luận hoặc ước lượng rủi ro |
+| **Covariate shift** | `P(X)` changes, assuming `P(Y\mid X)` stays constant | Mobile user share rises while feature-to-label relation holds | The model encounters inputs from feature regions rarer during training |
+| **Label / prior shift** | `P(Y)` changes, typically assuming `P(X\mid Y)` stays constant | Spam prevalence rises while class-conditional characteristics stay stable | Revisit class priors, calibration, and decision thresholds |
+| **Concept shift / drift** | `P(Y\mid X)` changes | Fraud tactics evolve: the same behavior pattern now carries different risk | Relationships the model learned may no longer hold |
+| **Out-of-distribution (OOD)** | Inputs lie outside or sparsely covered by training data | System reads images from an entirely new sensor type | Inference or risk estimation may lack basis |
 
-Các nhãn phân loại trên mô tả những **giả định cụ thể**, không phải nhóm luôn tách biệt. Thực tế `P(X)`, `P(Y)` và `P(Y\mid X)` có thể cùng thay đổi. “Data drift” thường là cách nói rộng về thay đổi thống kê đầu vào; “concept drift” nhấn mạnh thay đổi quan hệ dự đoán. Không nên mặc định bất cứ thay đổi của `P(X)` nào cũng làm accuracy giảm, hoặc mọi giảm accuracy đều do distribution shift.
+These categories describe **specific assumptions**, not mutually exclusive buckets. In reality `P(X)`, `P(Y)`, and `P(Y\mid X)` can shift together. "Data drift" is often used broadly for input-statistic changes; "concept drift" emphasizes changes in the predictive relation. Never assume every shift in `P(X)` lowers accuracy, nor that every accuracy drop stems from distribution shift.
 
-### 5.1. Ví dụ số: cùng hiệu năng từng nhóm, hiệu năng tổng thể vẫn giảm
+### 5.1. Numeric Example: Subgroup Performance Unchanged, Overall Performance Drops
 
-Một mô hình phân loại hoạt động trên **máy tính để bàn** và **điện thoại**. Giả sử accuracy trên mỗi nhóm giữ nguyên ở hai giai đoạn:
+A classifier runs on **desktop** and **mobile**. Suppose accuracy within each group remains constant across two periods:
 
-- Máy tính để bàn: `95%`.
-- Điện thoại: `70%`.
+- Desktop: `95%`.
+- Mobile: `70%`.
 
-Nhưng tỷ lệ người dùng theo thiết bị thay đổi:
+Yet the device share shifts:
 
-| Giai đoạn | Tỷ lệ máy tính | Tỷ lệ điện thoại | Accuracy chung |
+| Period | Desktop Share | Mobile Share | Overall Accuracy |
 |---|---:|---:|---:|
-| Lúc đánh giá | 90% | 10% | `0,9 × 95% + 0,1 × 70% = 92,5%` |
-| Sau triển khai | 40% | 60% | `0,4 × 95% + 0,6 × 70% = 80,0%` |
+| During evaluation | 90% | 10% | `0.9 × 95% + 0.1 × 70% = 92.5%` |
+| Post-deployment | 40% | 60% | `0.4 × 95% + 0.6 × 70% = 80.0%` |
 
-Hiệu năng từng nhóm **không đổi** trong ví dụ này, nhưng accuracy chung giảm từ **92,5% xuống 80,0%** vì tỷ lệ các nhóm thay đổi. Điều này cho thấy vì sao báo cáo một con số tổng hợp có thể bỏ qua vấn đề: mô hình vốn yếu trên điện thoại và tác động của điểm yếu ấy tăng lên khi nhóm này chiếm tỷ trọng lớn.
+Per-group performance **did not change** in this example, yet overall accuracy fell from **92.5% to 80.0%** because subgroup proportions shifted. This shows why reporting a single aggregate metric can hide issues: the model was already weak on mobile, and that weakness mattered far more once mobile traffic dominated.
 
-Đây là ví dụ về **thay đổi thành phần quần thể**. Chỉ từ bảng trên, chưa đủ để kết luận `P(Y\mid X)` có giữ nguyên với *mọi đặc trưng* hay không; để khẳng định covariate shift theo định nghĩa đầy đủ, cần kiểm tra giả định đó. Sự phân rã theo nhóm giúp **định vị vấn đề**, không tự nhận diện được toàn bộ cơ chế phân phối.
+This illustrates **population composition shift**. The table alone does not prove `P(Y\mid X)` remained constant for *all features*; asserting full covariate shift requires checking that assumption. Subgroup breakdown helps **localize the issue**, without automatically identifying the entire distributional mechanism.
 
-### 5.2. Sai khác phân phối khác quá khớp như thế nào?
+### 5.2. How Distribution Shift Differs from Overfitting
 
-| Câu hỏi | Quá khớp | Sai khác phân phối |
+| Question | Overfitting | Distribution Shift |
 |---|---|---|
-| Dấu hiệu điển hình | Train tốt, validation/test độc lập cùng bối cảnh kém | Test thời điểm phát triển tốt, chất lượng trên bối cảnh triển khai có thể giảm |
-| Nguyên nhân trực tiếp | Mô hình học cả nhiễu và chi tiết riêng của dữ liệu phát triển | Dữ liệu hoặc mối quan hệ sinh nhãn của môi trường mới thay đổi |
-| Cách phát hiện | So sánh train/validation, learning curve, phân tích rò rỉ | So sánh các giai đoạn, phân nhóm và theo dõi hiệu năng có nhãn |
-| Hướng xử lý | Thêm dữ liệu phù hợp, regularization, đơn giản hóa, đánh giá đúng | Cập nhật dữ liệu đại diện, hiệu chỉnh, tái huấn luyện hoặc thay đổi chính sách |
+| Typical symptom | Strong train score, weak independent validation/test in same context | Strong development test score, degraded performance in deployment context |
+| Direct cause | Model fit noise and specifics of development data | Data or label-generating relationship changed in the new environment |
+| Detection | Compare train/validation, learning curves, audit leakage | Compare periods, segment subgroups, monitor labeled performance |
+| Response | Add relevant data, regularize, simplify, fix evaluation | Refresh representative data, recalibrate, retrain, or adjust policies |
 
-Hai vấn đề có thể xuất hiện **đồng thời**. Chẳng hạn mô hình ghi nhớ các mã chiến dịch trong train và còn gặp các loại chiến dịch hoàn toàn mới khi triển khai.
+Both issues can occur **simultaneously**. For example, a model might memorize campaign IDs in train while also encountering completely new campaign types in production.
 
-## 6. Thiết kế đánh giá phản ánh nơi mô hình sẽ hoạt động
+## 6. Designing Evaluations That Reflect Where the Model Will Operate
 
-### 6.1. Chọn phép chia theo bản chất bài toán
+### 6.1. Choosing Splits by Problem Nature
 
-| Tình huống triển khai | Cách chia dữ liệu phù hợp | Điều phải phòng tránh |
+| Deployment Scenario | Appropriate Data Split | What to Avoid |
 |---|---|---|
-| Phân loại các mẫu độc lập trong cùng quần thể | Chia ngẫu nhiên, có thể stratify theo nhãn | Trùng lặp, lệch nhóm hiếm |
-| Dự đoán tương lai từ lịch sử | Chia **theo thời gian**, train ở quá khứ, test ở tương lai | Để dữ liệu tương lai lọt vào tính đặc trưng quá khứ |
-| Dự đoán cho **người dùng/bệnh nhân mới** | Chia theo **nhóm đối tượng**, một nhóm không xuất hiện ở cả train và test | Nhiều bản ghi một đối tượng rơi sang các tập khác nhau |
-| Nhận diện thiết bị hay địa điểm chưa gặp | Giữ lại một số thiết bị/địa điểm làm test | Chỉ đánh giá trên những thiết bị quen thuộc |
-| Dữ liệu rất ít, cần chọn siêu tham số | Cross-validation với cách nhóm/chia thời gian hợp lý; có thể nested CV | Tối ưu nhiều lần trên cùng fold rồi báo cáo như test độc lập |
+| Classify independent samples from the same population | Random split, optionally stratified by label | Duplicates, skewed rare groups |
+| Predict the future from history | Split **by time**, train on past, test on future | Letting future data enter past feature computation |
+| Predict for **new users/patients** | Split by **entity group**, no entity in both train and test | Multiple rows of one entity split across sets |
+| Recognize unseen devices or locations | Hold out specific devices/locations as test | Evaluating only on familiar devices |
+| Very small data needing hyperparameter tuning | Group/time-aware cross-validation; optionally nested CV | Repeatedly tuning on the same folds and reporting as independent test |
 
-Phép chia dữ liệu là một **mô hình thu nhỏ của tình huống triển khai**. Nếu ngày mai sẽ dự đoán trên người dùng cũ thì đánh giá theo người dùng mới có thể đo một năng lực khác; nếu mục tiêu là người dùng mới, chia ngẫu nhiên từng bản ghi là sai trọng tâm.
+A data split is a **miniature model of deployment**. If tomorrow's predictions target existing users, evaluating only on brand-new users measures a different capability; if the goal is new users, random row splitting misses the mark.
 
-### 6.2. Pipeline Python: tách theo thời gian trước khi chuẩn hóa
+### 6.2. Python Pipeline: Chronological Split Before Scaling
 
-Ví dụ dưới đây tạo dữ liệu giả lập theo thứ tự thời gian, có thay đổi phân phối đặc trưng về giai đoạn sau. `Pipeline` bảo đảm `StandardScaler` chỉ được fit trên tập huấn luyện trong quá trình `fit`. Thư viện cần có: `numpy` và `scikit-learn`.
+The example below generates synthetic time-ordered data with a feature shift later on. `Pipeline` ensures `StandardScaler` is fit only on training data during `fit`. Required libraries: `numpy` and `scikit-learn`.
 
 ~~~python
 import numpy as np
@@ -265,16 +265,16 @@ rng = np.random.default_rng(42)
 n = 600
 time_index = np.arange(n)
 
-# 2 đặc trưng; phân phối X thay đổi từ thời điểm 400.
+# 2 features; X distribution shifts from index 400 onward.
 X = rng.normal(size=(n, 2))
 X[time_index >= 400, 0] += 1.0
 
-# Quy luật tạo nhãn trong mô phỏng này được giữ nguyên.
+# Label-generating rule in this simulation stays unchanged.
 score = 1.5 * X[:, 0] - 1.0 * X[:, 1] - 0.3
 probability = 1 / (1 + np.exp(-score))
 y = rng.binomial(1, probability)
 
-# Dữ liệu đã theo thứ tự thời gian: 350 train, 125 val, 125 test.
+# Data already time-ordered: 350 train, 125 val, 125 test.
 train_end, val_end = 350, 475
 X_train, y_train = X[:train_end], y[:train_end]
 X_val, y_val = X[train_end:val_end], y[train_end:val_end]
@@ -299,84 +299,84 @@ print(
 )
 ~~~
 
-**Điểm cần hiểu trong ví dụ:**
+**Key takeaways from the example:**
 
-- Mô hình học trên các dòng `0–349`, đánh giá phát triển trên `350–474`, rồi kiểm tra trên `475–599`. Không dùng dữ liệu tương lai để fit bộ chuẩn hóa.
-- Từ thời điểm `400`, đặc trưng thứ nhất thay đổi phân phối. Quy luật sinh nhãn `P(Y\mid X)` trong mô phỏng được giữ nguyên, nhưng các điểm sau đó xuất hiện ở vùng đặc trưng khác trước.
-- `Balanced accuracy` lấy trung bình recall trên các lớp, hữu ích khi tỷ lệ nhãn có thể thay đổi. Chỉ số này không thay thế việc phân tích precision, recall, tỷ lệ lớp và chi phí lỗi.
-- Ví dụ giữ nguyên cấu hình để minh họa tách dữ liệu. Trong dự án thực, các lựa chọn về mô hình và ngưỡng chỉ nên thực hiện trên train/validation; **test cuối cùng được dùng sau khi đã chốt**.
-- Một lần chia thời gian đơn lẻ chỉ cho một ước lượng. **Rolling/forward validation** trên nhiều cửa sổ thời gian giúp kiểm tra tính ổn định hơn; cần tránh chồng lấn giữa cửa sổ đặc trưng và nhãn tương lai nếu nhãn có độ trễ.
+- The model learns on rows `0–349`, evaluates development on `350–474`, and tests on `475–599`. No future data is used to fit the scaler.
+- From index `400`, the first feature shifts in distribution. The label rule `P(Y\mid X)` stays fixed in the simulation, yet later points fall into a different feature region.
+- `Balanced accuracy` averages recall across classes, useful when class proportions may shift. It does not replace analyzing precision, recall, class prevalence, and error costs.
+- The example keeps one fixed setup to illustrate chronological splitting. In real projects, model and threshold choices belong on train/validation; the **final test is used only after locking**.
+- A single temporal split yields just one estimate. **Rolling/forward validation** across multiple windows tests stability better; avoid overlap between feature windows and future labels if labels are delayed.
 
-Mã mô phỏng giúp hiểu phương pháp, không phải bằng chứng rằng mỗi lần thay đổi `P(X)` chắc chắn dẫn đến giảm độ chính xác.
+Simulation code clarifies methodology; it is not proof that every shift in `P(X)` necessarily lowers accuracy.
 
-### 6.3. Đánh giá nhiều chiều, kể cả độ bất định
+### 6.3. Multi-Dimensional Evaluation, Including Uncertainty
 
-Khi so sánh mô hình, cần chọn chỉ số theo nhiệm vụ:
+When comparing models, choose metrics suited to the task:
 
-- **Phân loại:** precision, recall, F1, ROC-AUC hoặc PR-AUC; các chỉ số không hoàn toàn thay thế nhau.
-- **Hồi quy:** MAE, RMSE hoặc hàm mất mát đặc thù cho bài toán.
-- **Dự đoán xác suất:** log loss, Brier score và biểu đồ calibration.
-- **Hệ thống sử dụng thật:** chi phí sai dự đoán, độ trễ, bộ nhớ, tỷ lệ phản hồi thành công và chất lượng theo nhóm đối tượng.
+- **Classification:** precision, recall, F1, ROC-AUC, or PR-AUC; metrics are not fully interchangeable.
+- **Regression:** MAE, RMSE, or domain-specific loss functions.
+- **Probability prediction:** log loss, Brier score, and calibration plots.
+- **Production systems:** error costs, latency, memory, successful response rate, and subgroup quality.
 
-Báo cáo nên có **kích thước mẫu** và mức bất định, ví dụ khoảng tin cậy nếu phương pháp ước lượng phù hợp. Accuracy `95%` trên `20` ví dụ có ý nghĩa khác hẳn `95%` trên `200.000` ví dụ. Với dữ liệu theo nhóm hoặc thời gian, cách tính khoảng tin cậy phải xét sự phụ thuộc; bootstrap ngẫu nhiên từng hàng có thể đánh giá quá thấp độ bất định.
+Reports should include **sample sizes** and uncertainty estimates, such as confidence intervals when estimation assumptions fit. `95%` accuracy on `20` examples means something very different from `95%` on `200,000` examples. For grouped or temporal data, confidence intervals must account for dependence; naive row-wise bootstrapping can underestimate uncertainty.
 
-## 7. Theo dõi sai khác phân phối sau triển khai
+## 7. Monitoring Distribution Shift Post-Deployment
 
-Trong hệ thống thực, đầu vào đi qua nhiều thành phần: trình duyệt hoặc thiết bị gửi dữ liệu qua mạng, dịch vụ xử lý đặc trưng, cơ sở dữ liệu lưu lịch sử, mô hình dự đoán và chương trình ra quyết định. Một thay đổi kỹ thuật ở bất kỳ bước nào cũng có thể làm chất lượng giảm.
+In real systems, inputs pass through many components: browsers or devices sending data over networks, feature services, databases storing history, prediction models, and decision logic. A technical change at any step can degrade quality.
 
-### 7.1. Theo dõi nhiều lớp tín hiệu
+### 7.1. Monitoring Multiple Signal Layers
 
-| Lớp theo dõi | Tín hiệu ví dụ | Ý nghĩa và giới hạn |
+| Monitoring Layer | Example Signals | Meaning and Limits |
 |---|---|---|
-| **Chất lượng dữ liệu** | Kiểu dữ liệu, schema, tỷ lệ null, giá trị ngoài miền, bản ghi trùng | Bắt lỗi pipeline trước khi phân tích mô hình |
-| **Thống kê đầu vào** | Tỷ lệ thiết bị, trung bình, phân vị, phân phối biến phân loại | Phát hiện thay đổi `P(X)` quan sát được |
-| **Đầu ra mô hình** | Tỷ lệ các nhãn dự đoán, phân phối điểm số, độ tự tin | Cho tín hiệu sớm nhưng **không** chứng minh chất lượng thực |
-| **Chất lượng có nhãn** | Recall, false positive rate, MAE, calibration theo thời gian/nhóm | Cần nhãn thực đáng tin, có thể đến muộn |
-| **Vận hành** | Độ trễ, lỗi dịch vụ, phiên bản mô hình/đặc trưng, loại thiết bị | Loại trừ nguyên nhân kỹ thuật không thuộc học máy |
+| **Data quality** | Types, schemas, null rates, out-of-range values, duplicate records | Catches pipeline bugs before analyzing the model |
+| **Input statistics** | Device shares, means, quantiles, categorical distributions | Detects observable shifts in `P(X)` |
+| **Model outputs** | Predicted label rates, score distributions, confidence | Gives early signals yet **does not** prove true accuracy |
+| **Labeled quality** | Recall, false positive rate, MAE, calibration over time/groups | Needs trustworthy ground-truth labels, which may arrive late |
+| **Operations** | Latency, service errors, model/feature versions, device types | Rules out non-ML engineering causes |
 
-Có thể đo khác biệt phân phối bằng những phép kiểm tra như **Kolmogorov–Smirnov** cho biến số, **chi-square** cho bảng tần suất phù hợp hoặc chỉ số **Population Stability Index (PSI)** trên các khoảng giá trị. Các thước đo như **Jensen–Shannon divergence** hay **Wasserstein distance** cũng có thể hữu ích tùy kiểu dữ liệu.
+Distribution differences can be quantified using tests like **Kolmogorov–Smirnov** for numeric variables, **chi-square** for appropriate frequency tables, or **Population Stability Index (PSI)** across bins. Metrics like **Jensen–Shannon divergence** or **Wasserstein distance** can also help depending on data type.
 
-Không có ngưỡng chung kiểu “PSI trên một mức cố định thì chắc chắn phải tái huấn luyện” áp dụng được cho mọi lĩnh vực. Độ nhạy của phép đo còn phụ thuộc cỡ mẫu, cách chia bins, tương quan giữa đặc trưng, mức nhiễu, nhiều phép kiểm định và hậu quả của sự thay đổi. Một thay đổi lớn ở đặc trưng vô ích có thể không làm giảm chất lượng, trong khi thay đổi nhỏ ở đặc trưng quyết định có thể rất quan trọng.
+There is no universal threshold like "PSI above X always requires retraining" across all domains. Test sensitivity depends on sample size, binning, feature correlations, noise, multiple testing, and impact of change. A large shift in an irrelevant feature may leave accuracy untouched, while a small shift in a decisive feature can matter greatly.
 
-### 7.2. Nhãn có thể đến muộn
+### 7.2. Labels May Arrive Late
 
-Với dự đoán khách hàng có rời dịch vụ trong 30 ngày, **hôm nay chưa biết nhãn đúng** của dự đoán mới. Vì vậy có hai nhịp theo dõi:
+When predicting 30-day customer churn, **today we do not yet know the true label** for new predictions. Thus monitoring runs on two cadences:
 
-1. **Ngay khi dự đoán:** quan sát độ đầy đủ của dữ liệu, phiên bản pipeline, phân phối đặc trưng/điểm số và lỗi kỹ thuật.
-2. **Khi nhãn đến hạn:** đo chất lượng thực tế trên các dự đoán đã đủ thời gian quan sát, tách theo thời điểm đưa ra dự đoán, nhóm người dùng và phiên bản mô hình.
+1. **At prediction time:** inspect data completeness, pipeline versions, feature/score distributions, and technical errors.
+2. **When labels mature:** measure actual quality on predictions old enough to verify, segmented by prediction timestamp, user group, and model version.
 
-Nếu chỉ nhìn tỷ lệ dự đoán “rời dịch vụ” rồi suy ra mô hình đang đúng hoặc sai, ta đã nhầm **phân phối đầu ra dự đoán** với **độ chính xác được kiểm chứng**.
+Inferring from predicted "churn" rate alone that a model is right or wrong confuses **predicted output distribution** with **verified accuracy**.
 
-### 7.3. Quy trình điều tra khi hiệu năng giảm
+### 7.3. Investigation Workflow When Performance Drops
 
 ~~~mermaid
 flowchart TD
-    A[Phát hiện chất lượng hoặc dữ liệu bất thường] --> B{Có lỗi dữ liệu hay pipeline?}
-    B -->|Có| C[Sửa nguồn dữ liệu, schema, thời gian và phiên bản]
-    B -->|Không| D[Đánh giá trên dữ liệu có nhãn hợp lệ]
+    A[Quality or data anomaly detected] --> B{Data or pipeline bug?}
+    B -->|Yes| C[Fix data source, schema, timing, and versions]
+    B -->|No| D[Evaluate on valid labeled data]
     C --> D
-    D --> E{Chất lượng giảm thật và có ý nghĩa?}
-    E -->|Chưa rõ| F[Thu thập thêm bằng chứng, phân tích độ bất định]
-    E -->|Có| G[Phân tích theo thời gian, nhóm và đặc trưng]
-    G --> H{Nguyên nhân chủ đạo?}
-    H -->|Thay đổi tỷ lệ nhóm| I[Đánh giá lại mẫu, trọng số, ngưỡng]
-    H -->|Quan hệ X-Y thay đổi| J[Thu thập nhãn mới và cập nhật mô hình]
-    H -->|Thiếu vùng dữ liệu| K[Bổ sung dữ liệu đại diện hoặc cơ chế từ chối]
-    I --> L[Kiểm tra độc lập trước khi triển khai]
+    D --> E{Real and meaningful drop?}
+    E -->|Unclear| F[Gather more evidence, analyze uncertainty]
+    E -->|Yes| G[Analyze by time, group, and feature]
+    G --> H{Dominant cause?}
+    H -->|Group proportion shift| I[Re-evaluate sampling, weights, thresholds]
+    H -->|X-Y relationship changed| J[Collect new labels and update model]
+    H -->|Missing data region| K[Add representative data or abstention mechanism]
+    I --> L[Independent validation before rollout]
     J --> L
     K --> L
-    L --> M[Triển khai có giám sát và khả năng quay lại]
+    L --> M[Monitored rollout with rollback capability]
 ~~~
 
-**Tái huấn luyện không phải phản ứng mặc định.** Nếu lỗi là đơn vị nhiệt độ bị chuyển từ °C sang °F, cần sửa và kiểm tra pipeline. Nếu chất lượng giảm chỉ vì tỷ trọng người dùng điện thoại tăng, có thể cần thêm dữ liệu di động hoặc sửa thiết kế sản phẩm. Nếu cơ chế gian lận thực sự thay đổi, việc học lại từ các trường hợp mới có nhãn có thể là bước quan trọng.
+**Retraining is not the default reflex.** If temperature units flipped from °C to °F, fix and verify the pipeline. If overall accuracy fell solely because mobile traffic grew, you may need more mobile data or product adjustments. If fraud mechanisms genuinely changed, learning from newly labeled cases may be essential.
 
-Khi quyết định triển khai mô hình mới, cần so sánh bằng **tập kiểm tra độc lập gần với môi trường hiện tại**, đánh giá theo nhóm, xem độ trễ và cơ chế quay lại phiên bản trước. Nếu thích hợp, dùng **shadow deployment** (mô hình chạy thử nhưng không điều khiển quyết định) hoặc phát hành cho một tỷ lệ nhỏ lưu lượng để kiểm tra an toàn vận hành.
+When rolling out a new model, compare on an **independent test set close to the current environment**, check subgroups, verify latency, and prepare rollback. Where appropriate, use **shadow deployment** (running the model without driving decisions) or canary rollouts to a small traffic slice to validate operational safety.
 
-## 8. Các kỹ thuật đối phó với sai khác phân phối
+## 8. Techniques for Handling Distribution Shift
 
-Tùy dạng thay đổi, có thể áp dụng những hướng sau:
+Depending on the shift type, several approaches apply:
 
-**Tái lấy mẫu hoặc đặt trọng số.** Nếu giả định covariate shift đúng, hỗ trợ giữa hai phân phối có đủ chồng lấn và có thể ước lượng tỉ số mật độ, một cách điều chỉnh mục tiêu train là:
+**Resampling or importance weighting.** If covariate shift holds, supports overlap sufficiently, and density ratios can be estimated, one adjustment to the training objective is:
 
 \[
 w(x)=\frac{p_{\text{target}}(x)}{p_{\text{train}}(x)},
@@ -386,73 +386,73 @@ w(x)=\frac{p_{\text{target}}(x)}{p_{\text{train}}(x)},
 w(x_i)\ell(f_\theta(x_i),y_i).
 \]
 
-Ý tưởng là cho các ví dụ xuất hiện nhiều trong môi trường mục tiêu trọng số lớn hơn. Tuy nhiên, nếu `p_{\text{train}}(x)` gần bằng `0` ở vùng `p_{\text{target}}(x)` đáng kể, trọng số có thể rất lớn hoặc không xác định. Kỹ thuật này dễ bị **variance cao** và không tự sửa được việc `P(Y\mid X)` đã thay đổi.
+The idea is weighting examples more heavily if they appear more frequently in the target environment. However, if `p_{\text{train}}(x)` is near `0` where `p_{\text{target}}(x)` is substantial, weights can explode or become undefined. This technique suffers from **high variance** and does not fix changes in `P(Y\mid X)`.
 
-**Cập nhật tỷ lệ lớp hoặc ngưỡng quyết định.** Nếu có bằng chứng về label shift với những giả định thích hợp, hệ thống có thể cần điều chỉnh prior, xác suất dự đoán hoặc ngưỡng ra quyết định. Việc chọn ngưỡng phải xét chi phí lỗi và dữ liệu có nhãn; không nên chỉ hiệu chỉnh cho tỷ lệ lớp cũ.
+**Updating class priors or decision thresholds.** With evidence of label shift under suitable assumptions, a system may adjust priors, predicted probabilities, or decision thresholds. Threshold selection must consider error costs and labeled data rather than optimizing only for old class ratios.
 
-**Bổ sung dữ liệu đại diện và tái huấn luyện.** Khi hành vi thực sự đổi, cần dữ liệu mới có nhãn phản ánh bối cảnh cần phục vụ. Nên giữ dữ liệu kiểm tra độc lập sau cập nhật và giám sát việc mô hình mới làm giảm chất lượng trên nhóm cũ.
+**Adding representative data and retraining.** When underlying behavior genuinely shifts, new labeled data reflecting the target context is needed. Maintain an independent post-update evaluation set and watch for regressions on older cohorts.
 
-**Domain adaptation và học bền vững.** Có thể tìm đặc trưng ít nhạy với miền, huấn luyện trên nhiều miền hoặc dùng kỹ thuật thích ứng với miền mục tiêu. Tuy nhiên, thuật toán không thể bù đắp hoàn toàn cho thiếu thông tin hoặc các quy luật mâu thuẫn; cần đánh giá trực tiếp trên miền sẽ sử dụng.
+**Domain adaptation and robust learning.** One can seek domain-invariant features, train across multiple domains, or apply target-adaptation techniques. Still, algorithms cannot fully compensate for missing information or conflicting rules; evaluate directly on the intended domain.
 
-**Phát hiện OOD và từ chối dự đoán.** Với đầu vào quá khác dữ liệu học, một hệ thống có thể yêu cầu kiểm tra thủ công, chuyển sang quy trình an toàn hoặc báo chưa đủ tin cậy. Điểm softmax cao không tự chứng minh đầu vào nằm trong phân phối quen thuộc, nên cơ chế phát hiện OOD phải được kiểm tra riêng.
+**OOD detection and abstention.** For inputs far outside training data, a system can trigger manual review, fall back to a safe workflow, or report insufficient confidence. High softmax scores do not prove an input is in-distribution, so OOD detectors must be tested separately.
 
-Các cách trên là lựa chọn kỹ thuật phụ thuộc bằng chứng. Hiệu quả thực tế được xác nhận bằng phép đánh giá phù hợp, không chỉ bằng việc một thuật toán có tên “chống drift”.
+These approaches are evidence-driven engineering options. Practical effectiveness is confirmed by proper evaluation, not by calling an algorithm "drift-resistant."
 
-## 9. Tình huống tổng hợp: dự đoán đơn hàng giao chậm
+## 9. Integrated Case Study: Predicting Late Order Delivery
 
-Một nền tảng thương mại điện tử huấn luyện mô hình dự đoán một đơn có đến trễ hay không. Tập lịch sử chủ yếu gồm đơn giao trong nội thành vào ngày thường.
+An e-commerce platform trains a model to predict whether an order will arrive late. Historical data consists mainly of weekday urban deliveries.
 
-**Giai đoạn phát triển:** Mô hình đạt `98%` trên train và `84%` trên validation chia theo thời gian. Chênh lệch này gợi ý quá khớp hoặc thay đổi giữa hai giai đoạn, nhưng chỉ từ hai con số không thể kết luận nguyên nhân. Cần kiểm tra đặc trưng được dùng, dữ liệu có trùng lặp, độ khó của từng giai đoạn và sai số theo nhóm.
+**Development phase:** The model achieves `98%` on train and `84%` on a time-split validation set. This gap suggests overfitting or temporal change between periods, though two numbers alone cannot prove the cause. Inspect features used, duplicate records, period difficulty, and subgroup errors.
 
-**Sau triển khai:** Nền tảng mở rộng sang huyện ngoại thành và thời điểm cao điểm mua sắm. Tỷ lệ đơn ở khoảng cách xa và số lượng đơn trong ngày cùng tăng. Đây là tín hiệu `P(X)` thay đổi. Nếu quan hệ giữa khoảng cách, tải đơn và khả năng trễ cũng thay đổi do nhà vận chuyển quá tải, `P(Y\mid X)` có thể đã đổi.
+**Post-deployment:** The platform expands to suburban districts and peak shopping seasons. Long-distance orders and daily order volumes surge together. This signals a shift in `P(X)`. If the relationship between distance, order load, and lateness also shifts due to carrier overload, `P(Y\mid X)` may have shifted as well.
 
-**Kiểm tra rò rỉ:** Mô hình có được sử dụng trường `actual_delivery_time` (thời gian giao thực tế) khi dự đoán trước lúc giao không? Nếu có, đây là một đặc trưng biết **sau sự kiện**, phải loại khỏi dữ liệu huấn luyện và thiết kế lại phép đánh giá.
+**Leakage check:** Did the model use `actual_delivery_time` when predicting before dispatch? If so, that is a **post-event** feature that must be removed from training and evaluation redesigned.
 
-**Hành động có cơ sở:** Tách train/validation/test theo thời gian; loại các đặc trưng hậu nghiệm; đánh giá riêng nội thành, ngoại thành, ngày thường và cao điểm; thu thập thêm đơn có nhãn ở vùng mới; kiểm tra calibration và recall với lớp “trễ”; so sánh mô hình sửa đổi trên một giai đoạn tương lai được giữ độc lập. Sau triển khai, theo dõi dữ liệu ngay và đo chất lượng khi nhãn “đến trễ” đã xác định.
+**Grounded actions:** Split train/validation/test chronologically; drop post-event features; evaluate separately for urban, suburban, weekday, and peak segments; gather labeled orders from new regions; inspect calibration and recall for the "late" class; compare the revised model on an independent future period. After deployment, monitor input data immediately and measure quality once "late" labels mature.
 
-Ví dụ này thể hiện ba vấn đề có thể chồng lên nhau: **khả năng khái quát hóa của mô hình ban đầu**, **rò rỉ trong quy trình tạo đặc trưng** và **phân phối của đơn hàng thay đổi**. Quy trình điều tra đúng giúp chọn biện pháp sửa phù hợp.
+This example shows three overlapping issues: **initial model generalization**, **leakage in feature pipelines**, and **changing order distributions**. Proper investigation leads to matching fixes.
 
-## 10. Liên hệ với các nền tảng khoa học máy tính
+## 10. Connection to Computer Science Foundations
 
-| Nền tảng | Liên hệ với bài học |
+| Foundation | Connection to This Lesson |
 |---|---|
-| **Tư duy tính toán** | Phân rã vấn đề thành nguồn dữ liệu, đặc trưng, nhãn, tiêu chí tối ưu và điều kiện triển khai; kiểm tra các giả định |
-| **Biểu diễn thông tin** | Cách mã hóa ảnh, văn bản, thời gian, người dùng và giá trị thiếu quyết định tín hiệu mô hình có thể học |
-| **Xác suất và thống kê** | Dùng phân phối `P(X,Y)`, kỳ vọng mất mát, ước lượng và khoảng tin cậy để giải thích khác biệt giữa train và môi trường mục tiêu |
-| **Thuật toán và tối ưu** | Giảm training loss không tương đương giảm rủi ro mục tiêu; regularization, early stopping và lựa chọn siêu tham số kiểm soát quy trình học |
-| **Cấu trúc dữ liệu và độ phức tạp** | Số đặc trưng, kích thước tập, batch, bộ nhớ và thuật toán tìm tham số ảnh hưởng khả năng huấn luyện và đánh giá |
-| **Cơ sở dữ liệu** | Quản lý nguồn gốc bản ghi, thời gian phát sinh, thời gian có thể sử dụng, phiên bản đặc trưng và nhãn; truy vấn sai dễ tạo leakage |
-| **Hệ điều hành** | Hạn chế CPU, GPU, RAM và thời gian phản hồi buộc chọn mô hình đáp ứng chi phí tài nguyên thực tế |
-| **Mạng và hệ thống phân tán** | Thời điểm dữ liệu đến khác thời điểm sự kiện xảy ra, độ trễ, mất gói và thay đổi giao thức có thể làm dữ liệu đầu vào sai hoặc thiếu |
+| **Computational thinking** | Decomposing problems into data sources, features, labels, optimization criteria, and deployment conditions; checking assumptions |
+| **Information representation** | How encoding images, text, timestamps, users, and missing values determines signals the model can learn |
+| **Probability and statistics** | Using `P(X,Y)`, expected risk, estimators, and confidence intervals to explain gaps between train and target environments |
+| **Algorithms and optimization** | Lower training loss does not equal lower target risk; regularization, early stopping, and hyperparameters steer learning |
+| **Data structures and complexity** | Feature count, dataset size, batches, memory, and search algorithms shape training and evaluation feasibility |
+| **Databases** | Tracking record provenance, event time, availability time, feature versions, and labels; flawed joins cause leakage |
+| **Operating systems** | CPU, GPU, RAM, and latency limits constrain model selection to practical resource budgets |
+| **Networks and distributed systems** | Arrival time differing from event time, latency, packet loss, and protocol changes can corrupt or drop inputs |
 
-Một quy trình có thể được hình dung:
+A lifecycle pipeline can be pictured as:
 
 ~~~mermaid
 flowchart LR
-    A[Nguồn dữ liệu] --> B[Kiểm tra schema và thời gian]
-    B --> C[Tách train / validation / test]
-    C --> D[Pipeline tiền xử lý và huấn luyện]
-    D --> E[Đánh giá độc lập và phân nhóm]
-    E --> F[Triển khai mô hình đã chốt]
-    F --> G[Theo dõi dữ liệu và hiệu năng]
-    G -->|Bằng chứng thay đổi| A
+    A[Data sources] --> B[Verify schema and timestamps]
+    B --> C[Split train / validation / test]
+    C --> D[Preprocessing and training pipeline]
+    D --> E[Independent and subgroup evaluation]
+    E --> F[Deploy locked model]
+    F --> G[Monitor data and performance]
+    G -->|Evidence of change| A
 ~~~
 
-**Lưu ý:** Trong hoạt động triển khai, tập test cuối cùng phải được quản lý độc lập để tránh vòng lặp `G → A` khiến việc học lại vô tình sử dụng nhãn test cũ làm dữ liệu huấn luyện. Sơ đồ mô tả chu kỳ cải tiến tổng thể; mỗi chu kỳ cần xác định rõ dữ liệu và mục đích của từng tập.
+**Note:** In production operations, the final test set must be governed independently so the `G → A` feedback loop does not accidentally fold old test labels into training data. The diagram illustrates the overall improvement cycle; each cycle must clearly define data and purpose for every split.
 
-Cũng cần lưu **phiên bản của mô hình, mã tiền xử lý, bộ đặc trưng, tập huấn luyện và giao thức đánh giá**. Nếu một ngày accuracy giảm, thông tin này giúp phân biệt mô hình thay đổi, dữ liệu thay đổi hay lỗi vận hành. Đó là nơi những kỹ thuật quản lý cấu hình, kiểm thử và quan sát hệ thống kết nối trực tiếp với học máy.
+Always track **versions of models, preprocessing code, feature sets, training datasets, and evaluation protocols**. If accuracy drops one day, this lineage distinguishes model changes, data changes, and operational bugs. This is where configuration management, testing, and observability connect directly to machine learning.
 
-## 11. Một quy trình thực hành có thể áp dụng
+## 11. A Practical Workflow You Can Apply
 
-Khi nhận nhiệm vụ xây dựng hoặc kiểm tra một mô hình học máy, có thể đi theo trình tự sau:
+When tasked with building or auditing a machine learning model, follow this sequence:
 
-1. **Xác định bối cảnh sử dụng:** dự đoán cho ai, lúc nào, nhãn có nghĩa gì và hậu quả của từng loại lỗi.
-2. **Xác định đơn vị độc lập:** một đơn hàng, một khách hàng hay một thiết bị; nhận diện các nhóm và các mốc thời gian liên quan.
-3. **Thiết kế chia dữ liệu trước khi mô hình hóa:** nếu dự đoán tương lai, đánh giá ở giai đoạn sau; nếu dự đoán cho đối tượng mới, giữ riêng nhóm đối tượng.
-4. **Làm sạch và biến đổi dữ liệu đúng thời điểm:** loại thông tin hậu nghiệm; fit tiền xử lý chỉ trên train và tái hiện quy trình bằng pipeline.
-5. **Chọn mô hình và điều chỉnh cấu hình trên validation:** theo dõi cả chỉ số chung, từng nhóm, learning curve và mức bất định.
-6. **Đánh giá cuối bằng test độc lập:** báo cáo phạm vi mà kết quả có thể khái quát, không chỉ con số tốt nhất.
-7. **Theo dõi sau triển khai:** kiểm tra chất lượng dữ liệu, tỷ lệ nhóm, đầu ra, nhãn trễ và độ ổn định của hệ thống.
-8. **Điều tra nguyên nhân khi có thay đổi:** lỗi pipeline, quá khớp, mẫu không đại diện hay quan hệ `P(Y\mid X)` thay đổi; chỉ sau đó mới chọn cách xử lý.
+1. **Define deployment context:** who is being predicted for, when, what labels mean, and error consequences.
+2. **Identify the independent unit:** an order, customer, or device; recognize relevant groups and timestamps.
+3. **Design splits before modeling:** if predicting the future, evaluate on a later period; if predicting for new entities, isolate entity groups.
+4. **Clean and transform data with proper timing:** exclude post-event data; fit preprocessing only on train and reproduce via pipelines.
+5. **Select models and tune configs on validation:** check aggregate metrics, subgroups, learning curves, and uncertainty.
+6. **Run final evaluation on independent test:** report the scope over which results generalize, not only the peak number.
+7. **Monitor post-deployment:** watch data quality, subgroup shares, outputs, delayed labels, and system stability.
+8. **Investigate root causes on change:** pipeline bugs, overfitting, unrepresentative samples, or shifted `P(Y\mid X)`; only then choose an intervention.
 
-**Kết luận:** Học máy không chỉ là tối thiểu hóa sai số trên một bảng dữ liệu. Cần bảo đảm cách lấy mẫu, biểu diễn, huấn luyện và đánh giá phản ánh nhiệm vụ mà mô hình sẽ phục vụ. **Khái quát hóa** nói về khả năng hoạt động trên trường hợp mới; **quá khớp** phản ánh việc học quá sát dữ liệu phát triển; còn **sai khác phân phối** cảnh báo rằng ngay cả quy luật từng hữu ích cũng có thể được kiểm tra trong một bối cảnh khác. Khi kết hợp cách chia dữ liệu đúng, đánh giá độc lập, phát hiện rò rỉ và giám sát sau triển khai, chúng ta mới có cơ sở để tin vào chất lượng của một hệ thống AI.
+**Conclusion:** Machine learning is more than minimizing errors on a table. Sampling, representation, training, and evaluation must match the task the model will actually serve. **Generalization** captures performance on new cases; **overfitting** reflects fitting development data too tightly; **distribution shift** warns that even once-valid patterns can be tested in a different context. Combining proper splits, independent evaluation, leakage audits, and post-deployment monitoring gives us solid grounds to trust an AI system's quality.

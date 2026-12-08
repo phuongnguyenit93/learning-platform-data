@@ -1,24 +1,24 @@
-# Thiết kế hợp thành
+# Compositional Design
 
-Một ngôn ngữ chuyên biệt cho lĩnh vực (Domain-Specific Language — DSL) thường bắt đầu bằng một số cấu trúc nhỏ như literal, expression, function, rule, query hoặc action. Khi kết hợp những cấu trúc này theo các quy tắc nhất quán, người dùng có thể mô tả một quy trình hoặc chính sách lớn mà vẫn giữ chương trình dễ đọc, tái sử dụng và kiểm tra. **Thiết kế hợp thành (compositional design)** là cách xây dựng DSL sao cho các thành phần nhỏ có thể kết hợp thành thành phần lớn hơn, đồng thời ý nghĩa của toàn bộ chương trình có thể được hiểu từ ý nghĩa và quan hệ của các phần cấu thành.
+A Domain-Specific Language (DSL) often begins with a few small constructs such as literals, expressions, functions, rules, queries, or actions. When these constructs are combined according to consistent rules, users can describe a large process or policy while keeping programs readable, reusable, and testable. **Compositional design** is a way of building a DSL so that small components can combine into larger ones, and the meaning of the entire program can be understood from the meanings and relationships of its constituent parts.
 
-Một DSL có tính hợp thành tốt không yêu cầu người dùng viết lại cùng một logic trong nhiều nơi. Một biểu thức có thể được đặt trong một function; function có thể được dùng trong rule; rule có thể được nhóm thành policy; policy có thể được gọi trong workflow. Mỗi lớp có một contract rõ ràng về input, output, kiểu dữ liệu, phạm vi và side effect.
+A DSL with good composability does not force users to rewrite the same logic in multiple places. An expression can be placed inside a function; a function can be used in a rule; rules can be grouped into a policy; a policy can be invoked in a workflow. Each layer has a clear contract regarding inputs, outputs, data types, scope, and side effects.
 
-Hợp thành không đơn giản là cho phép lồng nhiều cú pháp. Nếu các thành phần có semantics mơ hồ, phụ thuộc thứ tự ngầm hoặc thay đổi trạng thái toàn cục, việc ghép chúng có thể tạo hành vi khó dự đoán. Thiết kế cần quy định cách truyền dữ liệu, đánh giá biểu thức, xử lý lỗi, quản lý scope, kiểm soát quyền và xác định thứ tự thực thi.
+Composition is not simply allowing arbitrary syntactic nesting. If components have ambiguous semantics, implicit order dependencies, or mutate global state, combining them can produce unpredictable behavior. The design must specify data passing, expression evaluation, error handling, scope management, permission control, and execution order.
 
-Bài học này trình bày nguyên tắc hợp thành, cấu trúc ngôn ngữ theo lớp, expression và function composition, module và namespace, rule và policy, query và pipeline, workflow và sub-workflow, grammar và AST, type system, scope, error propagation, side effect, tối ưu, khả năng mở rộng và các ví dụ thiết kế DSL theo hướng hợp thành.
+This lesson covers composition principles, layered language structure, expression and function composition, modules and namespaces, rules and policies, queries and pipelines, workflows and sub-workflows, grammar and AST, type system, scope, error propagation, side effects, optimization, extensibility, and examples of compositional DSL design.
 
-## 1. Hợp thành là gì?
+## 1. What Is Composition?
 
-Hợp thành là quá trình tạo một cấu trúc lớn bằng cách kết hợp các cấu trúc nhỏ theo một quy tắc xác định.
+Composition is the process of creating a larger structure by combining smaller structures according to well-defined rules.
 
-Ví dụ, hai expression có thể được kết hợp bằng toán tử cộng:
+For example, two expressions can be combined with the addition operator:
 
 ~~~text
 subtotal + tax
 ~~~
 
-Một expression lớn có thể được đặt trong function:
+A larger expression can be placed inside a function:
 
 ~~~text
 function totalPrice(subtotal: Decimal, tax: Decimal): Decimal {
@@ -26,7 +26,7 @@ function totalPrice(subtotal: Decimal, tax: Decimal): Decimal {
 }
 ~~~
 
-Function có thể được sử dụng trong một rule:
+A function can be used in a rule:
 
 ~~~text
 rule isHighValueOrder(order) {
@@ -34,7 +34,7 @@ rule isHighValueOrder(order) {
 }
 ~~~
 
-Rule có thể được dùng trong workflow:
+A rule can be used in a workflow:
 
 ~~~text
 if isHighValueOrder(order) {
@@ -42,41 +42,41 @@ if isHighValueOrder(order) {
 }
 ~~~
 
-Mỗi cấu trúc được xây dựng từ cấu trúc nhỏ hơn. Nếu contract của từng cấu trúc rõ ràng, người đọc có thể hiểu toàn bộ chương trình bằng cách lần theo các thành phần.
+Each construct is built from smaller constructs. If each construct's contract is clear, readers can understand the entire program by tracing its parts.
 
-### 1.1. Composition và reuse
+### 1.1. Composition vs. Reuse
 
-Reuse là sử dụng lại một thành phần đã có. Composition là kết hợp nhiều thành phần để tạo hành vi mới. Hai khái niệm liên quan nhưng không giống nhau.
+Reuse means using an existing component again. Composition means combining multiple components to produce new behavior. The two concepts are related but not identical.
 
-Một function có thể được reuse nhiều lần. Khi kết hợp function validateCustomer, calculatePrice và reserveInventory thành một workflow, đó là composition.
+A function can be reused many times. Combining `validateCustomer`, `calculatePrice`, and `reserveInventory` into a workflow is composition.
 
-### 1.2. Composition và inheritance
+### 1.2. Composition vs. Inheritance
 
-Inheritance tạo quan hệ kế thừa giữa các type hoặc class. Composition kết hợp các thành phần qua interface hoặc contract. Trong DSL, composition thường giúp mô hình hóa nghiệp vụ linh hoạt hơn việc tạo một hệ thống type kế thừa sâu.
+Inheritance establishes an inheritance relationship between types or classes. Composition combines components through interfaces or contracts. In DSLs, composition usually models business logic more flexibly than creating a deep type inheritance hierarchy.
 
-### 1.3. Composition và configuration
+### 1.3. Composition vs. Configuration
 
-Configuration chọn hoặc nối các thành phần có sẵn. Composition có thể diễn ra ở cấp cú pháp, AST, runtime hoặc deployment. Ví dụ, cấu hình pipeline nối các task đã khai báo thành một đồ thị thực thi.
+Configuration selects or wires available components. Composition can happen at the syntax, AST, runtime, or deployment level. For example, pipeline configuration wires declared tasks into an execution graph.
 
-### 1.4. Tính cục bộ của ý nghĩa
+### 1.4. Locality of Meaning
 
-Một nguyên tắc quan trọng là ý nghĩa của một thành phần nên được hiểu từ contract của nó và các input được truyền vào. Nếu một function thay đổi kết quả dựa trên global variable không được khai báo, composition sẽ khó phân tích và kiểm thử.
+An important principle is that a component's meaning should be understood from its contract and its passed inputs. If a function changes its result based on undeclared global variables, composition becomes hard to analyze and test.
 
-### 1.5. Tính đóng
+### 1.5. Closure
 
-Một tập cấu trúc có tính đóng nếu kết quả của một phép kết hợp vẫn có thể được dùng như input của cùng loại cấu trúc. Ví dụ, nếu mọi arithmetic expression đều trả về một expression có type xác định, có thể lồng chúng trong biểu thức lớn hơn.
+A set of constructs satisfies closure if the result of combining them can still be used as an input to the same kind of construct. For example, if every arithmetic expression returns an expression with a defined type, they can be nested inside larger expressions.
 
-## 2. Vì sao DSL cần thiết kế hợp thành?
+## 2. Why Does a DSL Need Compositional Design?
 
-DSL thường phục vụ một miền có nhiều quy tắc và quy trình liên kết. Nếu không có composition, chương trình dễ trở thành một tập khai báo rời rạc hoặc một đoạn script lớn khó bảo trì.
+DSLs often serve domains with many interconnected rules and processes. Without composition, programs easily turn into disconnected declarations or large scripts that are hard to maintain.
 
-### 2.1. Giảm lặp logic
+### 2.1. Reducing Logic Duplication
 
-Một predicate như isEligibleCustomer có thể được dùng trong nhiều rule. Nếu logic bị sao chép, các bản sao có thể dần khác nhau khi chính sách thay đổi.
+A predicate such as `isEligibleCustomer` can be used across multiple rules. If logic is duplicated, copies can gradually diverge as policies change.
 
-### 2.2. Tăng khả năng đọc
+### 2.2. Improving Readability
 
-Một workflow có thể mô tả ở cấp nghiệp vụ:
+A workflow can be described at a business level:
 
 ~~~text
 validateOrder(order)
@@ -85,35 +85,35 @@ collectPayment(order)
 arrangeDelivery(order)
 ~~~
 
-Người đọc không cần xem toàn bộ chi tiết của từng function ngay lập tức.
+Readers do not need to inspect every detail of each function immediately.
 
-### 2.3. Tăng khả năng kiểm thử
+### 2.3. Improving Testability
 
-Mỗi thành phần nhỏ có thể được test riêng. Sau đó test composition để xác minh các thành phần phối hợp đúng.
+Each small component can be tested independently. Then composition is tested to verify that components coordinate properly.
 
-### 2.4. Tạo abstraction theo miền
+### 2.4. Creating Domain Abstractions
 
-DSL có thể cung cấp abstraction như pricing policy, approval flow hoặc data mapping. Người dùng kết hợp các abstraction này mà không phải thao tác trực tiếp với chi tiết hạ tầng.
+A DSL can provide abstractions such as pricing policies, approval flows, or data mappings. Users combine these abstractions without manipulating infrastructure details directly.
 
-### 2.5. Hỗ trợ mở rộng
+### 2.5. Supporting Extensibility
 
-Khi thêm một rule hoặc action mới, hệ thống có thể kết hợp nó vào module hoặc workflow hiện có nếu contract tương thích.
+When adding a new rule or action, the system can compose it into existing modules or workflows if contracts are compatible.
 
-### 2.6. Tạo cơ sở cho phân tích tĩnh
+### 2.6. Enabling Static Analysis
 
-Khi thành phần có type và dependency rõ, compiler có thể kiểm tra type mismatch, dependency cycle, capability thiếu và cấu hình không hợp lệ trước khi chạy.
+When components have clear types and dependencies, the compiler can detect type mismatches, dependency cycles, missing capabilities, and invalid configurations before execution.
 
-## 3. Các nguyên tắc thiết kế hợp thành
+## 3. Principles of Compositional Design
 
-### 3.1. Thành phần nhỏ, một trách nhiệm
+### 3.1. Small, Single-Responsibility Components
 
-Mỗi thành phần nên có mục đích rõ. Function tính thuế không nên đồng thời gửi email, ghi database và thay đổi trạng thái đơn hàng.
+Each component should have a clear purpose. A tax calculation function should not simultaneously send emails, write to the database, and change order status.
 
-### 3.2. Contract rõ ràng
+### 3.2. Clear Contracts
 
-Một component cần mô tả:
-- Tên và phiên bản.
-- Input type.
+A component should describe:
+- Name and version.
+- Input types.
 - Output type.
 - Preconditions.
 - Postconditions.
@@ -122,33 +122,33 @@ Một component cần mô tả:
 - Error behavior.
 - Resource constraints.
 
-### 3.3. Kết hợp qua interface
+### 3.3. Composing Through Interfaces
 
-Thành phần nên tương tác qua type hoặc interface công khai thay vì phụ thuộc vào implementation nội bộ.
+Components should interact through public types or interfaces rather than depending on internal implementations.
 
-### 3.4. Explicit data flow
+### 3.4. Explicit Data Flow
 
-Dữ liệu nên được truyền qua tham số, context hoặc output có tên. Tránh phụ thuộc vào biến toàn cục hoặc ambient state không rõ nguồn.
+Data should be passed via parameters, context, or named outputs. Avoid relying on global variables or ambient state with unclear origins.
 
-### 3.5. Semantics ổn định
+### 3.5. Stable Semantics
 
-Cùng một cấu trúc với cùng input và context cần có hành vi xác định theo contract. Nếu thứ tự khai báo hoặc thứ tự load ảnh hưởng kết quả, cần công bố điều đó rõ ràng.
+The same construct with the same inputs and context must behave deterministically per contract. If declaration order or load order affects results, declare this explicitly.
 
-### 3.6. Composition không che giấu lỗi
+### 3.6. Composition Does Not Hide Errors
 
-Nếu một thành phần thất bại, parent cần nhận được kết quả lỗi hoặc diagnostic rõ ràng. Không chuyển lỗi thành giá trị mặc định tùy tiện.
+If a component fails, the parent must receive a clear error result or diagnostic. Never convert errors into arbitrary default values.
 
-### 3.7. Side effect có ranh giới
+### 3.7. Bounded Side Effects
 
-Pure expression nên được ưu tiên cho tính toán. Side effect nên được khai báo qua action hoặc capability để runtime có thể kiểm tra quyền, retry và audit.
+Pure expressions should be preferred for computation. Side effects should be declared through actions or capabilities so the runtime can enforce permissions, retries, and auditing.
 
-### 3.8. Có thể quan sát
+### 3.8. Observability
 
-Mỗi thành phần có thể có identity, trace span hoặc diagnostic location để truy nguyên lỗi từ composition về thành phần nguồn.
+Each component can have an identity, trace span, or diagnostic location to trace errors from a composition back to the originating component.
 
-## 4. Các lớp composition trong DSL
+## 4. Composition Layers in a DSL
 
-Một DSL có thể tổ chức thành nhiều lớp trừu tượng.
+A DSL can be organized into multiple abstraction layers.
 
 ~~~text
 Literal and Variable
@@ -172,41 +172,41 @@ Workflow and Module
 Application Configuration
 ~~~
 
-Đây là mô hình minh họa. DSL cụ thể có thể có ít hoặc nhiều lớp hơn.
+This is an illustrative model. A concrete DSL may have fewer or more layers.
 
-### 4.1. Expression layer
+### 4.1. Expression Layer
 
-Biểu thức tạo ra giá trị. Các expression có thể được kết hợp bằng toán tử, function call và conditional.
+Expressions produce values. Expressions can be combined using operators, function calls, and conditionals.
 
-### 4.2. Function layer
+### 4.2. Function Layer
 
-Function đóng gói một phép tính hoặc hành vi có contract. Function có thể gọi function khác nếu dependency hợp lệ.
+Functions encapsulate a calculation or behavior with a contract. Functions can call other functions if dependencies are valid.
 
-### 4.3. Rule layer
+### 4.3. Rule Layer
 
-Rule đặt tên cho một điều kiện hoặc quyết định. Rule có thể dùng predicate và function.
+Rules name a condition or decision. Rules can use predicates and functions.
 
-### 4.4. Policy layer
+### 4.4. Policy Layer
 
-Policy kết hợp nhiều rule để đưa ra quyết định. Cần semantics về precedence, deny/allow và default behavior.
+Policies combine multiple rules to reach a higher-level decision. Precedence, deny/allow, and default behavior semantics are required.
 
-### 4.5. Query layer
+### 4.5. Query Layer
 
-Query kết hợp source, filter, join, grouping, projection và ordering thành một pipeline dữ liệu.
+Queries combine sources, filters, joins, grouping, projections, and ordering into a data pipeline.
 
-### 4.6. Workflow layer
+### 4.6. Workflow Layer
 
-Workflow kết hợp step, event, state, guard và action thành quy trình dài hạn.
+Workflows combine steps, events, states, guards, and actions into long-running processes.
 
-### 4.7. Module layer
+### 4.7. Module Layer
 
-Module gom các thành phần có liên quan, quản lý namespace và public interface.
+Modules group related components, manage namespaces, and expose public interfaces.
 
-## 5. Expression composition
+## 5. Expression Composition
 
-Expression composition là cách tạo biểu thức lớn từ literal, variable, operator, function call và expression khác.
+Expression composition is how larger expressions are constructed from literals, variables, operators, function calls, and other expressions.
 
-### 5.1. Arithmetic composition
+### 5.1. Arithmetic Composition
 
 ~~~text
 let subtotal = unitPrice * quantity
@@ -214,9 +214,9 @@ let tax = subtotal * taxRate
 let total = subtotal + tax
 ~~~
 
-Mỗi biểu thức có type và kết quả riêng. Compiler có thể kiểm tra phép nhân, cộng và conversion.
+Each expression has its own type and result. The compiler can check multiplication, addition, and conversions.
 
-### 5.2. Boolean composition
+### 5.2. Boolean Composition
 
 ~~~text
 let isEligible =
@@ -225,7 +225,7 @@ let isEligible =
   and order.total >= minimumOrder
 ~~~
 
-Các predicate nhỏ có thể được đặt tên:
+Small predicates can be named:
 
 ~~~text
 predicate isActive(customer) {
@@ -247,9 +247,9 @@ predicate isEligible(customer, order) {
 }
 ~~~
 
-### 5.3. Conditional composition
+### 5.3. Conditional Composition
 
-Một conditional expression có thể trả về giá trị và được lồng trong expression khác:
+A conditional expression can return a value and be nested inside another expression:
 
 ~~~text
 let shippingFee =
@@ -258,11 +258,11 @@ let shippingFee =
   else baseFee + distanceFee
 ~~~
 
-Hai nhánh cần có type tương thích để expression có một output type xác định.
+Both branches must have compatible types so the expression has a single definite output type.
 
-### 5.4. Function composition
+### 5.4. Function Composition
 
-Có thể kết hợp function theo kiểu output của function trước là input của function sau:
+Functions can be composed such that the output of the preceding function is the input of the next:
 
 ~~~text
 function normalizeEmail(value: String): String {
@@ -276,9 +276,9 @@ function validateEmail(value: String): Boolean {
 let valid = validateEmail(normalizeEmail(input.email))
 ~~~
 
-### 5.5. Pipeline operator
+### 5.5. Pipeline Operator
 
-Một DSL có thể hỗ trợ cú pháp pipeline để làm rõ thứ tự:
+A DSL can support pipeline syntax to make ordering clear:
 
 ~~~text
 input.email
@@ -287,17 +287,17 @@ input.email
   |> validateEmail
 ~~~
 
-Cần định nghĩa rõ cách truyền giá trị, cách xử lý nhiều tham số và cách lan truyền lỗi.
+Value passing, handling multiple parameters, and error propagation must be clearly defined.
 
-### 5.6. Associativity và evaluation order
+### 5.6. Associativity and Evaluation Order
 
-Với toán tử cộng số học, phép kết hợp có thể được xác định theo associativity. Với function có side effect, thay đổi thứ tự gọi có thể làm đổi kết quả. DSL cần phân biệt expression thuần và action có side effect.
+For arithmetic addition, grouping can be defined by associativity. For functions with side effects, changing call order can alter results. The DSL must distinguish pure expressions from side-effecting actions.
 
-## 6. Function composition và higher-order function
+## 6. Function Composition and Higher-Order Functions
 
-Function là một abstraction quan trọng để composition.
+Functions are a key abstraction for composition.
 
-### 6.1. Function contract
+### 6.1. Function Contract
 
 ~~~text
 function calculateTax(
@@ -308,11 +308,11 @@ function calculateTax(
 }
 ~~~
 
-Contract cho biết input, output và logic. Nếu function thuần, nó không đọc hoặc thay đổi trạng thái bên ngoài.
+The contract specifies inputs, output, and logic. If the function is pure, it neither reads nor modifies external state.
 
-### 6.2. Higher-order function
+### 6.2. Higher-Order Functions
 
-Higher-order function nhận function khác làm input hoặc trả về function:
+A higher-order function accepts another function as input or returns a function:
 
 ~~~text
 function applyToItems(
@@ -323,11 +323,11 @@ function applyToItems(
 }
 ~~~
 
-Cú pháp minh họa cho phép function type. Một DSL không cần hỗ trợ higher-order function nếu miền không cần khả năng này.
+The illustrative syntax allows function types. A DSL does not need to support higher-order functions if the domain does not require them.
 
-### 6.3. Map, filter và reduce
+### 6.3. Map, Filter, and Reduce
 
-Các thao tác collection là các phép composition phổ biến:
+Collection operations are common composition operations:
 
 ~~~text
 let activePrices =
@@ -339,40 +339,40 @@ let total =
   activePrices.reduce(0, (sum, price) => sum + price)
 ~~~
 
-Mỗi stage nhận collection từ stage trước. Type checker có thể suy ra kiểu phần tử qua từng bước.
+Each stage receives a collection from the previous stage. The type checker can infer element types across steps.
 
-### 6.4. Function decorator hoặc wrapper
+### 6.4. Function Decorators or Wrappers
 
-Có thể bọc function để thêm behavior như logging, retry hoặc caching:
+Functions can be wrapped to add behavior such as logging, retries, or caching:
 
 ~~~text
 let reliableLookup = withRetry(customerLookup)
 let cachedLookup = withCache(reliableLookup)
 ~~~
 
-Wrapper cần giữ contract và quy định rõ behavior khi function lỗi hoặc bị cancel.
+Wrappers must preserve the contract and clearly define behavior on function failure or cancellation.
 
-### 6.5. Partial application
+### 6.5. Partial Application
 
-Một function có nhiều tham số có thể được cố định một phần:
+A multi-parameter function can have some arguments fixed:
 
 ~~~text
 let calculateVat10 = calculateTax(rate = 0.10)
 ~~~
 
-Partial application hữu ích khi một chính sách được tái sử dụng với một cấu hình cố định. DSL cần quy định cách resolve named argument và default.
+Partial application is useful when a policy is reused with a fixed configuration. The DSL needs to specify how named arguments and defaults are resolved.
 
-### 6.6. Giới hạn function composition
+### 6.6. Limits of Function Composition
 
-Không phải function nào cũng có thể kết hợp tùy ý. Function bất đồng bộ, function trả lỗi và function có side effect cần contract riêng.
+Not all functions can be composed arbitrarily. Asynchronous functions, functions returning errors, and functions with side effects require dedicated contracts.
 
-## 7. Composition với kiểu dữ liệu
+## 7. Composition with Data Types
 
-Type system giúp xác định những thành phần nào có thể kết hợp an toàn.
+A type system helps determine which components can compose safely.
 
-### 7.1. Type compatibility
+### 7.1. Type Compatibility
 
-Nếu function A trả Decimal và function B nhận Decimal, output của A có thể truyền vào B.
+If function A returns `Decimal` and function B accepts `Decimal`, A's output can be passed to B.
 
 ~~~text
 function subtotal(order: Order): Decimal
@@ -381,11 +381,11 @@ function calculateTax(amount: Decimal): Decimal
 let tax = calculateTax(subtotal(order))
 ~~~
 
-Nếu A trả String nhưng B nhận Decimal, compiler cần báo lỗi hoặc yêu cầu conversion tường minh.
+If A returns `String` while B expects `Decimal`, the compiler must report an error or require an explicit conversion.
 
-### 7.2. Generic type
+### 7.2. Generic Types
 
-Generic cho phép tạo component có thể dùng với nhiều type:
+Generics allow creating components usable across multiple types:
 
 ~~~text
 function first<T>(items: List<T>): T? {
@@ -397,11 +397,11 @@ function first<T>(items: List<T>): T? {
 }
 ~~~
 
-Generic giúp composition mà không phải tạo function riêng cho từng loại record.
+Generics enable composition without creating separate functions for every record type.
 
-### 7.3. Union và result type
+### 7.3. Union and Result Types
 
-Một function có thể trả success hoặc failure:
+A function can return success or failure:
 
 ~~~text
 type Result<T, E> =
@@ -409,42 +409,42 @@ type Result<T, E> =
   | Failure(E)
 ~~~
 
-Function tiếp theo có thể map success hoặc propagate failure. Cách biểu diễn này làm rõ lỗi trong composition.
+The next function can map success or propagate failure. This representation makes errors explicit in composition.
 
-### 7.4. Optional type
+### 7.4. Optional Types
 
-Nếu function A trả T? thì function B nhận T cần xử lý trường hợp null. DSL có thể cung cấp map, flatMap hoặc null-safe operator.
+If function A returns `T?`, a function B expecting `T` must handle the `null` case. The DSL can provide `map`, `flatMap`, or null-safe operators.
 
-### 7.5. Structural và nominal typing
+### 7.5. Structural vs. Nominal Typing
 
-Structural typing cho phép kết hợp type dựa trên field và shape. Nominal typing yêu cầu type identity hoặc declaration tương thích. Lựa chọn ảnh hưởng khả năng reuse và ranh giới domain.
+Structural typing lets types compose based on fields and shape. Nominal typing requires compatible type identities or declarations. This choice affects reusability and domain boundaries.
 
-### 7.6. Refinement type
+### 7.6. Refinement Types
 
-Một type có constraint như PositiveDecimal hoặc EmailAddress giúp compiler và validator biết miền giá trị. Component có thể yêu cầu type đã được refine thay vì lặp lại kiểm tra.
+Types with constraints such as `PositiveDecimal` or `EmailAddress` inform the compiler and validators of the valid value domain. Components can require refined types instead of repeating checks.
 
-### 7.7. Type inference
+### 7.7. Type Inference
 
-Type inference giảm annotation nhưng cần giới hạn để diagnostics dễ hiểu và compile time dự đoán được. Với composition sâu, error message nên chỉ ra vị trí nơi hai contract không tương thích.
+Type inference reduces annotations, though it must be bounded so diagnostics remain understandable and compile times predictable. In deep compositions, error messages should pinpoint where two contracts are incompatible.
 
-## 8. Module và namespace composition
+## 8. Module and Namespace Composition
 
-Module gom các thành phần liên quan và cung cấp public interface cho phần còn lại của chương trình.
+Modules group related components and expose a public interface to the rest of the program.
 
-### 8.1. Module boundary
+### 8.1. Module Boundaries
 
-Một module có thể chứa:
-- Type.
-- Function.
-- Predicate.
-- Rule.
-- Query.
-- Policy.
-- Workflow.
-- Constant.
-- Import.
+A module can contain:
+- Types.
+- Functions.
+- Predicates.
+- Rules.
+- Queries.
+- Policies.
+- Workflows.
+- Constants.
+- Imports.
 
-Ví dụ:
+For example:
 
 ~~~text
 module Pricing {
@@ -454,9 +454,9 @@ module Pricing {
 }
 ~~~
 
-### 8.2. Import và export
+### 8.2. Import and Export
 
-Module khác có thể import public symbol:
+Other modules can import public symbols:
 
 ~~~text
 module Checkout {
@@ -465,11 +465,11 @@ module Checkout {
 }
 ~~~
 
-Chỉ symbol được export mới là public contract. Implementation detail có thể được giữ private.
+Only exported symbols form the public contract. Implementation details can remain private.
 
-### 8.3. Namespace
+### 8.3. Namespaces
 
-Namespace giúp tránh tên trùng:
+Namespaces avoid name collisions:
 
 ~~~text
 Pricing.calculate
@@ -477,29 +477,29 @@ Tax.calculate
 Shipping.calculate
 ~~~
 
-Tên đầy đủ làm rõ domain của operation.
+Qualified names clarify an operation's domain.
 
-### 8.4. Dependency graph
+### 8.4. Dependency Graph
 
-Module dependency tạo thành graph. Compiler cần phát hiện cycle hoặc định nghĩa semantics cho dependency cycle nếu có. Cycle không kiểm soát làm khó incremental compilation và initialization order.
+Module dependencies form a graph. The compiler must detect cycles or define semantics for dependency cycles if permitted. Uncontrolled cycles complicate incremental compilation and initialization order.
 
-### 8.5. Versioned module
+### 8.5. Versioned Modules
 
-Module có thể có version và dependency constraint. Một project cần biết đang dùng version nào và migration nào cần thiết khi nâng cấp.
+Modules can carry versions and dependency constraints. A project needs to know which version it uses and what migrations are required when upgrading.
 
-### 8.6. Public API stability
+### 8.6. Public API Stability
 
-Thay đổi private implementation không nên buộc mọi consumer sửa code. Thay đổi public type hoặc function contract cần compatibility policy.
+Changes to private implementations should not force consumers to edit code. Changes to public types or function contracts require a compatibility policy.
 
-### 8.7. Module composition và package
+### 8.7. Module Composition and Packages
 
-Nhiều module có thể được đóng gói thành package. Package manifest ghi dependency, version, export, capability và target runtime.
+Multiple modules can be bundled into a package. The package manifest records dependencies, versions, exports, capabilities, and target runtime.
 
-## 9. Rule và policy composition
+## 9. Rule and Policy Composition
 
-Rule biểu diễn điều kiện hoặc quyết định. Policy kết hợp nhiều rule để đưa ra kết quả ở cấp cao hơn.
+Rules express conditions or decisions. Policies combine multiple rules to produce higher-level outcomes.
 
-### 9.1. Predicate composition
+### 9.1. Predicate Composition
 
 ~~~text
 predicate isLargeOrder(order) {
@@ -516,9 +516,9 @@ predicate needsManualReview(order, customer) {
 }
 ~~~
 
-### 9.2. Rule set
+### 9.2. Rule Sets
 
-Một rule set có thể gom các rule theo mục tiêu:
+A rule set can group rules by objective:
 
 ~~~text
 ruleSet orderValidation {
@@ -529,7 +529,7 @@ ruleSet orderValidation {
 }
 ~~~
 
-### 9.3. Policy composition
+### 9.3. Policy Composition
 
 ~~~text
 policy approveOrder(order, actor) {
@@ -544,28 +544,28 @@ policy approveOrder(order, actor) {
 
 ### 9.4. Precedence
 
-Nếu nhiều rule cùng match, policy cần quy tắc:
+If multiple rules match simultaneously, a policy needs rules such as:
 - First match.
 - Highest priority.
 - Explicit deny overrides allow.
 - Collect all decisions.
 - Reject ambiguity.
 
-Không nên để thứ tự load file hoặc iteration order quyết định quyền.
+File load order or iteration order should never determine permissions.
 
 ### 9.5. Explainability
 
-Policy engine nên trả decision cùng lý do hoặc rule ID đã match. Điều này giúp debug và audit.
+The policy engine should return the decision along with the reasons or matched rule IDs. This aids debugging and auditing.
 
-### 9.6. Policy versioning
+### 9.6. Policy Versioning
 
-Một policy được dùng để phê duyệt hoặc truy cập dữ liệu nên có version. Audit record cần biết version nào tạo ra quyết định.
+A policy used for approvals or data access should be versioned. Audit records must identify which version produced a decision.
 
-## 10. Query composition
+## 10. Query Composition
 
-Query DSL thường có các operator có thể ghép thành pipeline xử lý dữ liệu.
+A query DSL often has operators that can be chained into data-processing pipelines.
 
-### 10.1. Source, filter và projection
+### 10.1. Source, Filter, and Projection
 
 ~~~text
 from Order
@@ -577,9 +577,9 @@ select {
 }
 ~~~
 
-Source xác định tập dữ liệu, filter giảm tập và projection chọn output shape.
+The source specifies the dataset, the filter narrows it, and the projection selects the output shape.
 
-### 10.2. Join composition
+### 10.2. Join Composition
 
 ~~~text
 from Order as order
@@ -593,7 +593,7 @@ select {
 }
 ~~~
 
-### 10.3. Grouping và aggregation
+### 10.3. Grouping and Aggregation
 
 ~~~text
 from Order
@@ -606,11 +606,11 @@ select {
 }
 ~~~
 
-### 10.4. Query as value
+### 10.4. Queries as Values
 
-Nếu query plan có type, một query có thể được truyền vào function hoặc kết hợp với query khác. DSL cần định nghĩa query có eager hay lazy execution.
+If a query plan is typed, a query can be passed into functions or composed with other queries. The DSL must specify whether query execution is eager or lazy.
 
-### 10.5. Pipeline composition
+### 10.5. Pipeline Composition
 
 ~~~text
 let report =
@@ -621,19 +621,19 @@ let report =
     .sortBy(result => result.revenue, DESC)
 ~~~
 
-### 10.6. Pushdown optimization
+### 10.6. Pushdown Optimization
 
-Query pipeline có thể được optimizer chuyển filter hoặc projection xuống database. Chỉ thực hiện rewrite khi giữ nguyên null semantics, ordering và error behavior.
+A query pipeline can have filters or projections pushed down to the database by an optimizer. Perform rewrites only when null semantics, ordering, and error behavior are preserved.
 
-### 10.7. Resource contract
+### 10.7. Resource Contracts
 
-Query component cần giới hạn row count, execution time, memory và data scope. Composition nhiều query có thể tạo chi phí lớn hơn từng query riêng.
+Query components need limits on row count, execution time, memory, and data scope. Composing multiple queries can cost more than each individual query.
 
-## 11. Workflow và pipeline composition
+## 11. Workflow and Pipeline Composition
 
-Workflow kết hợp các step thành một tiến trình. Mỗi step có input/output và có thể có dependency, retry hoặc event.
+Workflows combine steps into a process. Each step has inputs/outputs and may have dependencies, retries, or events.
 
-### 11.1. Step composition
+### 11.1. Step Composition
 
 ~~~text
 workflow processOrder(order) {
@@ -658,13 +658,13 @@ workflow processOrder(order) {
 }
 ~~~
 
-### 11.2. Sequence composition
+### 11.2. Sequence Composition
 
-Sequence đảm bảo step sau chỉ bắt đầu khi step trước đạt điều kiện hoàn tất.
+Sequencing ensures a subsequent step starts only after the previous step meets its completion condition.
 
-### 11.3. Parallel composition
+### 11.3. Parallel Composition
 
-Một số step độc lập có thể chạy song song:
+Independent steps can run in parallel:
 
 ~~~text
 parallel {
@@ -674,9 +674,9 @@ parallel {
 }
 ~~~
 
-Cần định nghĩa join condition, failure propagation và cancellation.
+Join conditions, failure propagation, and cancellation must be defined.
 
-### 11.4. Conditional composition
+### 11.4. Conditional Composition
 
 ~~~text
 if order.requiresApproval {
@@ -686,32 +686,32 @@ if order.requiresApproval {
 }
 ~~~
 
-### 11.5. Sub-workflow
+### 11.5. Sub-Workflows
 
-Workflow lớn có thể gọi workflow con:
+A large workflow can invoke sub-workflows:
 
 ~~~text
 call paymentWorkflow(order)
 call fulfillmentWorkflow(order)
 ~~~
 
-Parent cần quy định cách nhận completion, failure, cancellation và output từ child.
+The parent must specify how completion, failure, cancellation, and outputs are received from children.
 
 ### 11.6. Compensation
 
-Nếu một step tạo side effect rồi step sau thất bại, workflow có thể chạy compensation tương ứng. Compensation là action nghiệp vụ riêng và có thể thất bại.
+If one step creates side effects and a later step fails, the workflow can run corresponding compensation. Compensation is a distinct business action and can itself fail.
 
-### 11.7. Composition và transaction boundary
+### 11.7. Composition and Transaction Boundaries
 
-Không giả định cả workflow nằm trong một database transaction. Mỗi step có thể commit riêng và cần idempotency, retry, timeout và recovery.
+Do not assume an entire workflow sits inside a single database transaction. Each step may commit separately and requires idempotency, retries, timeouts, and recovery.
 
-## 12. Grammar và AST composition
+## 12. Grammar and AST Composition
 
-Thiết kế hợp thành cần được hỗ trợ ở tầng ngữ pháp và cấu trúc nội bộ.
+Compositional design needs support at both the grammar and internal structure levels.
 
-### 12.1. Grammar theo lớp
+### 12.1. Layered Grammar
 
-Một grammar có thể định nghĩa expression từ các production nhỏ:
+A grammar can define expressions from smaller productions:
 
 ~~~text
 Expression
@@ -724,26 +724,26 @@ Expression
    | ParenthesizedExpression
 ~~~
 
-Mỗi production tham chiếu production khác, tạo cấu trúc lồng nhau.
+Each production references other productions, forming a nested structure.
 
-### 12.2. Precedence và associativity
+### 12.2. Precedence and Associativity
 
-Grammar cần quy định precedence của toán tử và associativity. Nếu không, expression như a + b * c có thể bị diễn giải khác nhau giữa parser hoặc runtime.
+The grammar must specify operator precedence and associativity. Otherwise, expressions like `a + b * c` may be interpreted differently across parsers or runtimes.
 
-### 12.3. AST node contract
+### 12.3. AST Node Contract
 
-Mỗi AST node có thể chứa:
+Each AST node can hold:
 - Node kind.
 - Source range.
-- Child node.
-- Static type sau analysis.
-- Symbol binding.
+- Child nodes.
+- Static type after analysis.
+- Symbol bindings.
 - Metadata.
-- Diagnostic attachment.
+- Attached diagnostics.
 
-### 12.4. Reusable node interface
+### 12.4. Reusable Node Interfaces
 
-Compiler có thể định nghĩa interface chung cho expression:
+The compiler can define a common interface for expressions:
 
 ~~~text
 interface Expression {
@@ -752,59 +752,59 @@ interface Expression {
 }
 ~~~
 
-Các node literal, call và binary expression cùng tuân theo contract. Visitor hoặc pattern matching có thể xử lý từng loại.
+Literal, call, and binary expression nodes all conform to this contract. Visitors or pattern matching can handle each kind.
 
-### 12.5. AST transformation
+### 12.5. AST Transformations
 
-Optimizer có thể thay một subtree bằng subtree tương đương. Transformation cần giữ source mapping, type correctness và semantics.
+An optimizer can replace a subtree with an equivalent subtree. Transformations must preserve source mappings, type correctness, and semantics.
 
-### 12.6. IR composition
+### 12.6. IR Composition
 
-Intermediate representation có thể gồm instruction, block, function và module. Các lớp này được kết hợp thành chương trình target.
+Intermediate representation can consist of instructions, blocks, functions, and modules. These layers compose into the target program.
 
-### 12.7. Error recovery
+### 12.7. Error Recovery
 
-Nếu một child node lỗi parse, parent node cần có representation cho missing hoặc invalid child để parser tiếp tục và tạo diagnostic. Không nên tạo AST không hợp lệ mà không đánh dấu.
+If a child node fails to parse, the parent node needs a representation for missing or invalid children so the parser can continue and emit diagnostics. Never fabricate invalid ASTs without marking them.
 
-## 13. Scope, name resolution và dependency
+## 13. Scope, Name Resolution, and Dependencies
 
-Composition cần xác định tên nào có thể được nhìn thấy ở đâu.
+Composition must determine which names are visible where.
 
-### 13.1. Lexical scope
+### 13.1. Lexical Scope
 
-Biến khai báo trong block chỉ tồn tại trong phạm vi được định nghĩa. Điều này tránh tên cục bộ vô tình ảnh hưởng component khác.
+Variables declared inside a block exist only within their defined scope. This prevents local names from accidentally affecting other components.
 
-### 13.2. Parameter scope
+### 13.2. Parameter Scope
 
-Function nhận dữ liệu qua parameter. Không nên dựa vào biến từ caller trừ khi DSL có semantics closure được đặc tả rõ.
+Functions receive data through parameters. Do not rely on caller variables unless the DSL has explicitly specified closure semantics.
 
-### 13.3. Module scope
+### 13.3. Module Scope
 
-Symbol public được import theo namespace. Symbol private chỉ có thể dùng trong module định nghĩa.
+Public symbols are imported via namespaces. Private symbols can only be used within their defining module.
 
 ### 13.4. Shadowing
 
-Nếu scope con khai báo tên trùng scope cha, DSL cần quy định shadowing có được phép và cách resolve. Diagnostic có thể cảnh báo shadowing gây nhầm lẫn.
+If an inner scope declares a name matching an outer scope, the DSL must specify whether shadowing is allowed and how it resolves. Diagnostics can warn about confusing shadowing.
 
-### 13.5. Dependency cycle
+### 13.5. Dependency Cycles
 
-Nếu function A gọi B và B gọi A, DSL cần hỗ trợ recursion có giới hạn hoặc từ chối cycle. Module cycle cũng cần policy riêng.
+If function A calls B and B calls A, the DSL must either support bounded recursion or reject cycles. Module cycles also require a dedicated policy.
 
-### 13.6. Initialization order
+### 13.6. Initialization Order
 
-Nếu module có constant hoặc state khởi tạo, thứ tự dependency cần xác định. Ưu tiên khai báo thuần và initialization xác định để tránh side effect trong quá trình load.
+If modules have constants or initialized state, dependency order must be deterministic. Prefer pure declarations and deterministic initialization to avoid side effects during loading.
 
-## 14. Error composition và kết quả
+## 14. Error Composition and Results
 
-Một thành phần có thể thành công hoặc thất bại. Composition cần quy tắc lan truyền và xử lý lỗi.
+A component can succeed or fail. Composition needs rules for error propagation and handling.
 
-### 14.1. Fail fast
+### 14.1. Fail Fast
 
-Fail fast dừng ngay khi một thành phần lỗi. Phù hợp khi bước sau không thể chạy nếu bước trước không thành công.
+Fail fast stops immediately when a component errors. Suitable when subsequent steps cannot run unless the preceding step succeeds.
 
-### 14.2. Accumulating validation
+### 14.2. Accumulating Validation
 
-Validation có thể thu thập nhiều lỗi độc lập thay vì dừng ở lỗi đầu tiên:
+Validation can collect multiple independent errors instead of stopping at the first error:
 
 ~~~text
 let result = validateAll([
@@ -814,48 +814,48 @@ let result = validateAll([
 ])
 ~~~
 
-### 14.3. Result type
+### 14.3. Result Types
 
 ~~~text
 Result<Price, PricingError>
 ~~~
 
-Function composition có thể map success hoặc propagate failure. Cần tránh bỏ qua error một cách vô tình.
+Function composition can map success or propagate failure. Avoid silently ignoring errors.
 
-### 14.4. Error context
+### 14.4. Error Context
 
-Khi lỗi đi qua nhiều lớp, thêm context như function name, rule ID, workflow step và source location. Không thay thế root cause bằng một thông báo chung.
+As errors pass through layers, attach context such as function name, rule ID, workflow step, and source location. Do not replace the root cause with a generic message.
 
-### 14.5. Recovery boundary
+### 14.5. Recovery Boundaries
 
-Một workflow có thể xử lý lỗi ở step cụ thể bằng retry hoặc compensation. Lỗi không được xử lý cần lan đến parent hoặc execution supervisor.
+A workflow can handle errors at a specific step using retries or compensation. Unhandled errors must propagate to the parent or execution supervisor.
 
-### 14.6. Diagnostic aggregation
+### 14.6. Diagnostic Aggregation
 
-Có thể gộp nhiều diagnostic theo severity và source range, nhưng vẫn giữ code và location gốc để người dùng điều tra.
+Multiple diagnostics can be grouped by severity and source range while preserving original codes and locations for investigation.
 
-## 15. Pure composition và side effects
+## 15. Pure Composition vs. Side Effects
 
-Một trong những quyết định quan trọng nhất là phân biệt tính toán thuần với hành động làm thay đổi hệ thống.
+One of the most important decisions is separating pure computation from actions that mutate the system.
 
-### 15.1. Pure function
+### 15.1. Pure Functions
 
-Pure function không đọc hoặc thay đổi trạng thái bên ngoài và cùng input luôn trả cùng output. Nó dễ cache, test và composition.
+Pure functions neither read nor mutate external state and always return the same output for the same input. They are easy to cache, test, and compose.
 
-### 15.2. Side-effecting action
+### 15.2. Side-Effecting Actions
 
-Action có thể:
-- Ghi database.
-- Gửi message.
-- Gọi payment provider.
-- Tạo file.
-- Thay đổi workflow state.
+Actions may:
+- Write to a database.
+- Send messages.
+- Call a payment provider.
+- Create files.
+- Change workflow state.
 
-Action cần permission, timeout, retry, idempotency và audit.
+Actions require permissions, timeouts, retries, idempotency, and auditing.
 
-### 15.3. Effect declaration
+### 15.3. Effect Declarations
 
-DSL có thể khai báo effect của function:
+A DSL can declare function effects:
 
 ~~~text
 function calculateTotal(order): Decimal
@@ -865,73 +865,73 @@ action reserveStock(order): Reservation
   effects: inventory.write
 ~~~
 
-Compiler hoặc runtime có thể kiểm tra nơi gọi có đủ capability hay không.
+The compiler or runtime can verify whether the call site holds sufficient capabilities.
 
-### 15.4. Effect composition
+### 15.4. Effect Composition
 
-Nếu function A gọi action B, effect của A phải bao gồm effect cần thiết hoặc khai báo dependency tương ứng. Không nên che giấu side effect trong function có vẻ thuần.
+If function A calls action B, A's effect signature must include the necessary effect or declare the corresponding dependency. Do not hide side effects inside seemingly pure functions.
 
 ### 15.5. Ordering
 
-Hai action có side effect không nhất thiết có thể đổi thứ tự. Composition cần thể hiện dependency và thứ tự thực thi.
+Two side-effecting actions cannot necessarily be reordered. Composition must express dependencies and execution order.
 
 ### 15.6. Idempotency
 
-Khi workflow retry, action có thể chạy lại. Side effect nên có idempotency key hoặc semantics chống trùng.
+When a workflow retries, actions may re-execute. Side effects should carry idempotency keys or deduplication semantics.
 
-### 15.7. Transaction
+### 15.7. Transactions
 
-Composition của nhiều action không tự động atomic. Cần xác định commit boundary, compensation và recovery.
+Composing multiple actions is not automatically atomic. Commit boundaries, compensation, and recovery must be defined.
 
-## 16. Composition và tính xác định
+## 16. Composition and Determinism
 
-Tính xác định giúp người dùng dự đoán kết quả khi kết hợp component.
+Determinism helps users predict outcomes when combining components.
 
-### 16.1. Deterministic evaluation
+### 16.1. Deterministic Evaluation
 
-Cùng input, context và version cần tạo cùng kết quả nếu DSL hứa semantics deterministic.
+Identical inputs, context, and versions must yield identical results if the DSL promises deterministic semantics.
 
-### 16.2. Không phụ thuộc iteration order ngầm
+### 16.2. Avoid Implicit Iteration Order
 
-Nếu collection không có ordering contract, không nên dựa vào thứ tự phần tử khi tạo output hoặc quyết định business.
+If a collection has no ordering contract, do not rely on element order when producing outputs or making business decisions.
 
-### 16.3. Clock và random
+### 16.3. Clock and Randomness
 
-Time và random nên được truyền qua execution context hoặc capability rõ ràng nếu cần reproducibility.
+Time and randomness should be passed through execution context or explicit capabilities if reproducibility is required.
 
-### 16.4. External data
+### 16.4. External Data
 
-Function gọi API có thể nhận response khác nhau. Ghi lại dependency result hoặc snapshot khi cần replay.
+Functions calling APIs may receive varying responses. Record dependency results or snapshots when replay is required.
 
-### 16.5. Parallel composition
+### 16.5. Parallel Composition
 
-Các nhánh song song cần độc lập hoặc có synchronization rõ. Race condition có thể khiến output thay đổi giữa các lần chạy.
+Parallel branches must be independent or have clear synchronization. Race conditions can cause outputs to vary across runs.
 
-### 16.6. Version pinning
+### 16.6. Version Pinning
 
-Composition phụ thuộc module version và policy version. Artifact cần ghi dependency version để kết quả có thể được tái lập.
+Composition depends on module versions and policy versions. Artifacts should record dependency versions so results remain reproducible.
 
-## 17. Composition trong thiết kế syntax
+## 17. Composition in Syntax Design
 
-Cú pháp cần giúp người dùng nhận ra cách ghép cấu trúc mà không tạo quá nhiều trường hợp đặc biệt.
+Syntax should help users see how constructs compose without introducing excessive special cases.
 
-### 17.1. Consistent nesting
+### 17.1. Consistent Nesting
 
-Nếu block được dùng cho function, rule và workflow, cách viết block nên nhất quán. Tuy nhiên, semantics của mỗi block vẫn cần khác biệt rõ.
+If blocks are used for functions, rules, and workflows, block syntax should be consistent. However, each block's semantics must remain distinct.
 
-### 17.2. Named composition
+### 17.2. Named Composition
 
-Tên có ý nghĩa nghiệp vụ giúp che chi tiết triển khai:
+Business-meaningful names hide implementation details:
 
 ~~~text
 let eligible = customerEligibility(order, customer)
 ~~~
 
-Tốt hơn việc lặp lại một biểu thức dài ở nhiều nơi.
+This is better than repeating a long expression in multiple places.
 
-### 17.3. Fluent syntax
+### 17.3. Fluent Syntax
 
-Fluent syntax nối operation theo chuỗi:
+Fluent syntax chains operations sequentially:
 
 ~~~text
 orders
@@ -941,11 +941,11 @@ orders
   .map(summarize)
 ~~~
 
-Cần đảm bảo mỗi operation trả type phù hợp cho operation tiếp theo.
+Ensure each operation returns a type suitable for the next operation.
 
-### 17.4. Declarative composition
+### 17.4. Declarative Composition
 
-Declarative syntax mô tả kết quả mong muốn và quan hệ:
+Declarative syntax describes desired outcomes and relationships:
 
 ~~~text
 report MonthlyRevenue {
@@ -955,87 +955,87 @@ report MonthlyRevenue {
 }
 ~~~
 
-Runtime hoặc compiler quyết định cách thực thi.
+The runtime or compiler decides how to execute it.
 
-### 17.5. Embedded composition
+### 17.5. Embedded Composition
 
-DSL có thể nhúng expression trong một host language hoặc ngược lại. Cần xác định ranh giới parser, type conversion, error và security.
+A DSL can embed expressions inside a host language or vice versa. Parser boundaries, type conversions, errors, and security must be clearly defined.
 
-### 17.6. Không lạm dụng cú pháp đặc biệt
+### 17.6. Do Not Overuse Special Syntax
 
-Nếu mọi feature đều có một cách lồng riêng, người học phải nhớ quá nhiều quy tắc. Ưu tiên một số composition mechanism nhất quán.
+If every feature has its own nesting style, learners must memorize too many rules. Prefer a few consistent composition mechanisms.
 
-## 18. Composition và tối ưu compiler
+## 18. Composition and Compiler Optimization
 
-Compiler có thể tận dụng cấu trúc hợp thành để phân tích và tối ưu chương trình.
+The compiler can leverage compositional structure to analyze and optimize programs.
 
-### 18.1. Constant folding
+### 18.1. Constant Folding
 
-Biểu thức thuần có constant input có thể được tính trước:
+Pure expressions with constant inputs can be evaluated ahead of time:
 
 ~~~text
 let taxRate = 0.1 + 0.05
 ~~~
 
-Compiler có thể thay bằng constant nếu numeric semantics cho phép.
+The compiler can replace this with a constant if numeric semantics permit.
 
-### 18.2. Common subexpression elimination
+### 18.2. Common Subexpression Elimination
 
-Nếu cùng một pure expression được tính nhiều lần trong cùng context, compiler có thể tính một lần và tái sử dụng.
+If the same pure expression is evaluated multiple times in the same context, the compiler can compute it once and reuse the result.
 
 ### 18.3. Inlining
 
-Function nhỏ có thể được inline để giảm call overhead. Nhưng inlining làm tăng code size và có thể ảnh hưởng debugging hoặc compilation time.
+Small functions can be inlined to reduce call overhead. However, inlining increases code size and can affect debugging or compilation times.
 
-### 18.4. Dead code elimination
+### 18.4. Dead Code Elimination
 
-Component không ảnh hưởng output hoặc side effect có thể bị loại bỏ nếu semantics cho phép. Không được xóa expression có effect hoặc exception behavior quan sát được.
+Components that affect neither outputs nor side effects can be removed if semantics allow. Do not remove expressions with observable effects or exception behavior.
 
-### 18.5. Query pushdown
+### 18.5. Query Pushdown
 
-Query composition có thể được chuyển thành một plan thực thi tại database. Optimizer cần giữ semantics của null, order, collation và limit.
+Query compositions can be transformed into an execution plan run at the database. The optimizer must preserve null, ordering, collation, and limit semantics.
 
 ### 18.6. Parallelization
 
-Các subtree độc lập có thể được đánh giá song song. Cần phân tích dependency, side effect và resource budget trước khi chạy.
+Independent subtrees can be evaluated in parallel. Analyze dependencies, side effects, and resource budgets before executing concurrently.
 
-### 18.7. Incremental recomputation
+### 18.7. Incremental Recomputation
 
-Nếu một input thay đổi, chỉ recompute các node phụ thuộc. Dependency graph chính xác giúp tránh tính lại toàn bộ composition.
+If one input changes, only recompute dependent nodes. An accurate dependency graph avoids recomputing the entire composition.
 
-## 19. Thiết kế API để hỗ trợ composition
+## 19. Designing APIs to Support Composition
 
-DSL thường cần API host hoặc extension function. Contract của API quyết định mức độ kết hợp an toàn.
+DSLs often require host APIs or extension functions. API contracts determine how safely components compose.
 
-### 19.1. Small interface
+### 19.1. Small Interfaces
 
-API nên có trách nhiệm rõ, input/output type và error contract. Tránh expose một service container tổng quát.
+APIs should have clear responsibilities, input/output types, and error contracts. Avoid exposing a monolithic general-purpose service container.
 
-### 19.2. Composable result
+### 19.2. Composable Results
 
-API có thể trả Result, Optional hoặc typed value để component tiếp theo xử lý theo contract.
+APIs can return `Result`, `Optional`, or typed values so subsequent components process them by contract.
 
-### 19.3. Async contract
+### 19.3. Async Contracts
 
-Function bất đồng bộ nên thể hiện rõ Future, Task hoặc Async result. DSL cần quy định await, cancellation và timeout.
+Asynchronous functions should explicitly indicate `Future`, `Task`, or `Async` results. The DSL must specify awaiting, cancellation, and timeouts.
 
-### 19.4. Resource ownership
+### 19.4. Resource Ownership
 
-Nếu API trả stream, file handle hoặc cursor, phải xác định ai đóng resource và lifetime của nó.
+If an API returns a stream, file handle, or cursor, define who closes the resource and what its lifetime is.
 
-### 19.5. Capability
+### 19.5. Capabilities
 
-API có side effect cần capability được cấp cho execution. Composition không được tự nâng quyền khi gọi component con.
+APIs with side effects require capabilities granted to the execution. Composition must not elevate privileges when invoking child components.
 
 ### 19.6. Versioning
 
-Extension API có version. Module cần khai báo version tương thích để tránh compile thành công nhưng runtime thiếu method.
+Extension APIs are versioned. Modules must declare compatible versions to avoid compiling cleanly only to miss methods at runtime.
 
-## 20. Ví dụ hoàn chỉnh: composition cho quy trình đặt hàng
+## 20. Complete Example: Composition for an Order Placement Process
 
-Giả sử một hệ thống cần kiểm tra đơn, tính giá, giữ hàng, thu tiền và giao hàng.
+Suppose a system needs to validate an order, calculate price, reserve inventory, collect payment, and arrange delivery.
 
-### 20.1. Domain types
+### 20.1. Domain Types
 
 ~~~text
 record Order {
@@ -1059,7 +1059,7 @@ record PriceResult {
 }
 ~~~
 
-### 20.2. Function thuần
+### 20.2. Pure Functions
 
 ~~~text
 function calculateSubtotal(order: Order): Decimal {
@@ -1090,7 +1090,7 @@ function calculatePrice(order: Order): PriceResult {
 }
 ~~~
 
-### 20.3. Validation composition
+### 20.3. Validation Composition
 
 ~~~text
 function validateOrder(order): ValidationResult {
@@ -1102,7 +1102,7 @@ function validateOrder(order): ValidationResult {
 }
 ~~~
 
-### 20.4. Action components
+### 20.4. Action Components
 
 ~~~text
 action reserveInventory(order): Reservation
@@ -1110,9 +1110,9 @@ action collectPayment(order, price): PaymentReceipt
 action arrangeShipment(order, reservation): Shipment
 ~~~
 
-Các action được expose qua capability có scope và idempotency.
+Actions are exposed through scoped, idempotent capabilities.
 
-### 20.5. Workflow composition
+### 20.5. Workflow Composition
 
 ~~~text
 workflow placeOrder(order) {
@@ -1131,29 +1131,29 @@ workflow placeOrder(order) {
 }
 ~~~
 
-Đây là pseudocode đồng bộ để minh họa cách ghép. Runtime thực tế có thể dùng state machine bất đồng bộ và lưu checkpoint giữa các action.
+This is synchronous pseudocode illustrating composition. A real runtime may use an asynchronous state machine and persist checkpoints between actions.
 
-### 20.6. Failure behavior
+### 20.6. Failure Behavior
 
-- Validation fail: không gọi action.
-- Inventory unavailable: trả business rejection hoặc retry theo policy.
-- Payment timeout: dùng idempotency key và reconcile provider.
-- Shipment fail sau payment: chạy compensation hoặc chuyển manual handling.
-- Duplicate request: dùng order request ID để tránh tạo đơn lặp.
+- Validation fails: do not invoke actions.
+- Inventory unavailable: return a business rejection or retry according to policy.
+- Payment timeout: use an idempotency key and reconcile with the provider.
+- Shipment fails after payment: run compensation or route to manual handling.
+- Duplicate request: use the order request ID to avoid creating duplicate orders.
 
-### 20.7. Tách composition khỏi implementation
+### 20.7. Separating Composition from Implementation
 
-Function calculatePrice có thể được thay đổi mà workflow vẫn dùng cùng contract PriceResult. Inventory provider có thể đổi implementation nhưng action reserveInventory giữ contract ổn định.
+`calculatePrice` can change internally while the workflow still uses the same `PriceResult` contract. The inventory provider can swap implementations while `reserveInventory` keeps a stable contract.
 
-### 20.8. Kiểm thử composition
+### 20.8. Testing Composition
 
-Test từng function, từng action adapter và workflow end-to-end. Kiểm tra cả thứ tự action, không gọi action khi validation fail và behavior khi dependency lỗi.
+Test each function, each action adapter, and the end-to-end workflow. Verify action ordering, that actions are not called when validation fails, and behavior when dependencies error.
 
-## 21. Ví dụ: composition cho policy truy cập
+## 21. Example: Composition for Access Policies
 
-Một policy lớn có thể được tạo từ predicate nhỏ.
+A large policy can be constructed from small predicates.
 
-### 21.1. Predicate cơ bản
+### 21.1. Basic Predicates
 
 ~~~text
 predicate isActive(user) {
@@ -1169,7 +1169,7 @@ predicate hasRole(user, role) {
 }
 ~~~
 
-### 21.2. Rule
+### 21.2. Rules
 
 ~~~text
 predicate canReadCustomer(user, customer) {
@@ -1196,108 +1196,107 @@ policy customerAccess(user, customer, action) {
 }
 ~~~
 
-### 21.4. Explain decision
+### 21.4. Explaining Decisions
 
-Decision result có thể gồm:
-- Allow hoặc deny.
-- Policy ID và version.
-- Rule ID đã match.
+A decision result can include:
+- Allow or deny.
+- Policy ID and version.
+- Matched rule ID.
 - Reason code.
 - Correlation ID.
 
-### 21.5. Test composition
+### 21.5. Testing Composition
 
-Test predicate riêng, sau đó test policy khi nhiều predicate kết hợp. Đảm bảo default deny vẫn hoạt động khi thêm role hoặc rule mới.
+Test predicates individually, then test the policy when multiple predicates combine. Ensure default deny still holds when new roles or rules are added.
 
-## 22. Những lỗi thiết kế hợp thành thường gặp
+## 22. Common Compositional Design Mistakes
 
-**Thành phần quá lớn.** Function vừa tính toán vừa ghi dữ liệu và gửi notification khó test và tái sử dụng. Hãy tách pure calculation khỏi action.
+**Oversized components.** Functions that simultaneously compute, persist data, and send notifications are hard to test and reuse. Separate pure calculations from actions.
 
-**Contract không rõ.** Component nhận context ngầm hoặc trả output không có type rõ khiến consumer phải đoán. Hãy khai báo input/output và error behavior.
+**Unclear contracts.** Components that read implicit context or return untyped outputs force consumers to guess. Declare inputs/outputs and error behavior.
 
-**Global state.** Kết quả component phụ thuộc biến toàn cục thay đổi theo execution khác. Hãy truyền context tường minh và cô lập state.
+**Global state.** Component results depending on global variables modified by other executions. Pass context explicitly and isolate state.
 
-**Composition quá sâu.** Nhiều lớp wrapper và function call làm khó trace và diagnostics. Hãy giữ abstraction cần thiết và cung cấp source mapping.
+**Overly deep composition.** Too many wrapper layers and function calls obscure traces and diagnostics. Keep only needed abstractions and provide source mappings.
 
-**Side effect bị che giấu.** Function có tên như calculateTotal nhưng âm thầm ghi database. Hãy khai báo effect và dùng action cho thao tác thay đổi hệ thống.
+**Hidden side effects.** Functions named like `calculateTotal` that silently write to a database. Declare effects and use actions for state-mutating operations.
 
-**Thứ tự ngầm.** Rule hoặc action cùng match nhưng kết quả phụ thuộc thứ tự load. Hãy định nghĩa precedence hoặc từ chối ambiguity.
+**Implicit ordering.** Rules or actions matching together whose outcomes depend on load order. Define precedence or reject ambiguity.
 
-**Type conversion tự động quá rộng.** Component có thể nhận dữ liệu sai nghĩa chỉ vì coercion. Hãy dùng conversion tường minh cho boundary quan trọng.
+**Overly broad automatic type conversions.** Components receiving semantically wrong data due to coercion. Use explicit conversions at important boundaries.
 
-**Error bị nuốt.** Một component trả default khi lỗi khiến parent tưởng thành công. Hãy dùng Result hoặc diagnostic rõ.
+**Swallowed errors.** A component returning a default on failure tricks the parent into assuming success. Use `Result` types or clear diagnostics.
 
-**Module phụ thuộc vòng.** Dependency cycle gây khó load và build. Hãy tách contract chung hoặc thay đổi module boundary.
+**Circular module dependencies.** Dependency cycles complicate loading and building. Extract shared contracts or adjust module boundaries.
 
-**Tối ưu làm đổi semantics.** Reordering expression có side effect hoặc floating-point có thể đổi kết quả. Chỉ tối ưu khi chứng minh tương đương.
+**Optimizations altering semantics.** Reordering expressions with side effects or floating-point math can change outcomes. Optimize only when equivalence is proven.
 
-**Composition không có resource budget.** Ghép nhiều query hoặc async call có thể tạo tải quá lớn. Hãy giới hạn concurrency, output và execution time.
+**Composition without resource budgets.** Chaining many queries or async calls can create excessive load. Limit concurrency, output size, and execution time.
 
-**Public API quá rộng.** Consumer phụ thuộc implementation detail. Hãy export interface tối thiểu và version contract.
+**Overly broad public APIs.** Consumers depend on internal details. Export minimal interfaces and version contracts.
 
-## 23. Quy trình thiết kế DSL theo hướng hợp thành
+## 23. Process for Compositional DSL Design
 
-Có thể triển khai theo trình tự:
+Implementation can follow these steps:
 
-1. **Xác định miền:** liệt kê khái niệm và hành vi cốt lõi.
-2. **Chọn đơn vị nhỏ:** literal, expression, function, rule, query, action hoặc step.
-3. **Định nghĩa contract:** input, output, type, error, effect và resource.
-4. **Thiết kế composition operator:** function call, pipeline, block, module import hoặc workflow dependency.
-5. **Định nghĩa semantics:** evaluation order, precedence, scope, null và error propagation.
-6. **Thiết kế type system:** kiểm tra component có thể kết hợp hay không.
-7. **Xây AST và IR:** biểu diễn composition rõ ràng và giữ source mapping.
-8. **Thiết kế module boundary:** public/private, dependency và version.
-9. **Xử lý effect:** capability, transaction, retry và idempotency.
-10. **Kiểm thử:** unit, composition, property, integration và performance test.
-11. **Quan sát:** trace, diagnostic, dependency graph và execution identity.
-12. **Tiến hóa:** version contract và giữ compatibility khi thêm component.
+1. **Identify the domain:** list core concepts and behaviors.
+2. **Select small units:** literals, expressions, functions, rules, queries, actions, or steps.
+3. **Define contracts:** inputs, outputs, types, errors, effects, and resources.
+4. **Design composition operators:** function calls, pipelines, blocks, module imports, or workflow dependencies.
+5. **Define semantics:** evaluation order, precedence, scope, nulls, and error propagation.
+6. **Design the type system:** check whether components can compose.
+7. **Build AST and IR:** represent composition clearly and preserve source mappings.
+8. **Design module boundaries:** public/private visibility, dependencies, and versioning.
+9. **Handle effects:** capabilities, transactions, retries, and idempotency.
+10. **Test:** unit, composition, property, integration, and performance tests.
+11. **Observe:** traces, diagnostics, dependency graphs, and execution identities.
+12. **Evolve:** version contracts and preserve compatibility when adding components.
 
-## 24. Kiểm thử tính hợp thành
+## 24. Testing Composability
 
-Một component chạy đúng riêng lẻ chưa chứng minh composition của nó đúng.
+Verifying a component works in isolation does not prove its composition works.
 
-### 24.1. Unit test
+### 24.1. Unit Tests
 
-Kiểm tra từng function, predicate, query operator hoặc action adapter theo contract.
+Test each function, predicate, query operator, or action adapter against its contract.
 
-### 24.2. Composition test
+### 24.2. Composition Tests
 
-Kết hợp hai hoặc nhiều component và kiểm tra output, error và effect. Test cả component có type tương thích lẫn trường hợp type mismatch.
+Combine two or more components and verify outputs, errors, and effects. Test both type-compatible components and type-mismatch cases.
 
-### 24.3. Property-based test
+### 24.3. Property-Based Tests
 
-Kiểm tra tính chất tổng quát:
-- Composition của pure function giữ tính deterministic.
-- Filter không tạo record ngoài input.
-- Mapping bảo toàn invariant đã công bố.
-- Policy default deny.
-- Retry action không tạo side effect trùng khi idempotency được đảm bảo.
+Verify general invariants:
+- Composition of pure functions preserves determinism.
+- Filters never invent records absent from inputs.
+- Mappings preserve published invariants.
+- Policies default to deny.
+- Retrying actions produces no duplicate side effects when idempotency is guaranteed.
 
-### 24.4. Order test
+### 24.4. Order Tests
 
-Với component có side effect, xác minh thứ tự thực thi và cancellation.
+For side-effecting components, verify execution order and cancellation.
 
-### 24.5. Error propagation test
+### 24.5. Error Propagation Tests
 
-Kiểm tra lỗi từ child được chuyển lên parent đúng error type và giữ context.
+Verify child errors propagate to parents with the right error types and preserved context.
 
-### 24.6. Module compatibility test
+### 24.6. Module Compatibility Tests
 
-Test consumer với module version cũ và mới theo compatibility policy.
+Test consumers against old and new module versions according to the compatibility policy.
 
-### 24.7. Resource test
+### 24.7. Resource Tests
 
-Composition nhiều query, function hoặc workflow cần test memory, concurrency, timeout và output limit.
+Compositions of multiple queries, functions, or workflows must test memory, concurrency, timeouts, and output limits.
 
-### 24.8. Determinism test
+### 24.8. Determinism Tests
 
-Chạy cùng input và context nhiều lần, so sánh output nếu semantics yêu cầu deterministic.
+Run identical inputs and contexts multiple times and compare outputs if semantics require determinism.
 
-## 25. Kết luận
+## 25. Conclusion
 
-Thiết kế hợp thành giúp DSL phát triển từ những cấu trúc nhỏ thành chương trình lớn có thể đọc, kiểm tra, tái sử dụng và mở rộng. Expression, function, rule, policy, query, workflow và module đều có thể là những đơn vị composition nếu chúng có contract rõ ràng và semantics nhất quán.
+Compositional design helps a DSL grow from small constructs into large programs that remain readable, verifiable, reusable, and extensible. Expressions, functions, rules, policies, queries, workflows, and modules can all act as units of composition when they have clear contracts and consistent semantics.
 
-Một DSL hợp thành tốt cần type system để kiểm tra tương thích, scope và module boundary để kiểm soát dependency, error model để lan truyền thất bại, effect model để phân biệt tính toán thuần với side effect và resource policy để kiểm soát chi phí. Compiler có thể phân tích AST/IR và tối ưu composition, nhưng mọi rewrite phải giữ nguyên semantics.
+A well-composed DSL needs a type system to check compatibility, scopes and module boundaries to control dependencies, an error model to propagate failures, an effect model to distinguish pure computation from side effects, and a resource policy to control costs. The compiler can analyze the AST/IR and optimize compositions, provided every rewrite preserves semantics.
 
-Hãy bắt đầu từ các thành phần nhỏ có trách nhiệm rõ, truyền dữ liệu qua contract tường minh và kết hợp chúng bằng những quy tắc ổn định. Khi người dùng có thể hiểu một chương trình lớn bằng cách hiểu từng thành phần và cách chúng phối hợp, DSL sẽ dễ học, dễ kiểm thử và dễ tiến hóa hơn.
-
+Start from small components with clear responsibilities, pass data through explicit contracts, and combine them with stable rules. When users can understand a large program by understanding its individual parts and how they fit together, the DSL becomes easier to learn, test, and evolve.

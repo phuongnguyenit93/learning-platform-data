@@ -1,10 +1,10 @@
-# Giới hạn tài nguyên
+# Resource Limits
 
-Một DSL (Domain-Specific Language) thường được thiết kế để mô tả cấu hình, truy vấn, workflow, chính sách hoặc quy trình xây dựng phần mềm. Đầu vào DSL có thể do developer viết, được sinh tự động, được tải từ repository bên ngoài hoặc do người dùng gửi qua API. Dù cú pháp hợp lệ, một chương trình DSL vẫn có thể yêu cầu quá nhiều CPU, bộ nhớ, thời gian, I/O hoặc tài nguyên bên ngoài. Nếu hệ thống không giới hạn mức sử dụng, một file có thể làm parser treo, compiler hết bộ nhớ, evaluator chạy vô hạn, plugin chiếm CPU hoặc query làm cạn database connection.
+A DSL (Domain-Specific Language) is often designed to describe configurations, queries, workflows, policies, or software build pipelines. DSL input may be written by developers, auto-generated, fetched from external repositories, or submitted by users via an API. Even when syntactically valid, a DSL program can still demand excessive CPU, memory, time, I/O, or external resources. Without usage limits, a single file can hang the parser, exhaust compiler memory, run an evaluator indefinitely, let a plugin saturate CPU, or cause a query to exhaust database connections.
 
-Trong chương **Bảo mật DSL**, **giới hạn tài nguyên (resource limits)** là những ràng buộc được áp dụng để giới hạn lượng tài nguyên mà một lần phân tích, biên dịch, đánh giá hoặc thực thi DSL được phép tiêu thụ. Mục tiêu là giữ hệ thống ổn định, ngăn từ chối dịch vụ (denial of service), bảo vệ các tenant dùng chung nền tảng và bảo đảm một tác vụ không thể chiếm toàn bộ năng lực của process hoặc máy chủ.
+In **DSL Security**, **resource limits** are constraints enforced to cap the resources a single DSL parse, compile, evaluation, or execution may consume. The goal is to keep the system stable, prevent denial of service, protect tenants sharing the platform, and ensure no single task can monopolize process or server capacity.
 
-Ví dụ, một DSL xử lý biểu thức có thể áp dụng các giới hạn:
+For example, an expression-processing DSL might apply these limits:
 
 ~~~text
 resourcePolicy "untrusted-input" {
@@ -18,144 +18,144 @@ resourcePolicy "untrusted-input" {
 }
 ~~~
 
-Đây là cú pháp minh họa. Các giá trị thực tế cần được chọn theo workload, runtime, số lượng người dùng đồng thời và mức độ tin cậy của đầu vào. Không có một bộ giới hạn phù hợp cho mọi DSL.
+This syntax is illustrative. Real values must be chosen based on workload, runtime, concurrent users, and input trust level. No single set of limits fits every DSL.
 
-Giới hạn tài nguyên cần được thực thi ở nhiều lớp: trước khi parse, trong parser, khi xây AST, trong semantic analysis, khi evaluate expression, khi chạy plugin, khi sinh output và khi gọi backend. Một giới hạn chỉ được ghi trong tài liệu hoặc chỉ kiểm tra sau khi tác vụ hoàn tất sẽ không bảo vệ được hệ thống.
+Resource limits must be enforced across multiple layers: before parsing, inside the parser, during AST construction, in semantic analysis, when evaluating expressions, when running plugins, when generating output, and when calling backends. A limit documented only in specs or checked only after task completion will not protect the system.
 
-## 1. Tài nguyên là gì?
+## 1. What Are Resources?
 
-Tài nguyên là năng lực mà một tác vụ sử dụng trong quá trình xử lý. Với DSL, những loại quan trọng gồm:
+Resources are the capacity a task consumes during processing. For a DSL, key resource types include:
 
-| Tài nguyên | Ví dụ | Rủi ro khi không giới hạn |
+| Resource | Examples | Risk without limits |
 |---|---|---|
-| CPU time | Parse, type-check, evaluate | Một tác vụ chiếm CPU kéo dài |
-| Wall-clock time | Tổng thời gian xử lý | Request giữ worker và connection quá lâu |
-| Memory | Token, AST, symbol table, cache | Process hết bộ nhớ |
-| Input size | Source file, request payload | Đầu vào rất lớn làm tăng chi phí xử lý |
-| Structural complexity | Độ sâu, số node, số reference | Stack overflow hoặc xử lý tăng mạnh |
-| Concurrency | Số tác vụ đồng thời | Thread pool hoặc worker queue bị cạn |
-| I/O | File, network, database | Chờ vô hạn hoặc tạo tải lớn lên dependency |
-| Output size | Generated code, diagnostics, result | Disk, memory hoặc response bị chiếm dụng |
-| External quota | API calls, cloud resources | Hết quota hoặc phát sinh chi phí |
-| Persistent storage | Cache, artifact, log | Disk đầy và dịch vụ suy giảm |
+| CPU time | Parsing, type-checking, evaluating | One task saturates CPU for extended periods |
+| Wall-clock time | Total processing duration | Requests hold workers and connections too long |
+| Memory | Tokens, AST, symbol table, caches | Process runs out of memory |
+| Input size | Source files, request payloads | Huge inputs inflate processing cost |
+| Structural complexity | Depth, node count, reference count | Stack overflow or sharp processing spikes |
+| Concurrency | Concurrent tasks | Thread pools or worker queues exhausted |
+| I/O | Files, network, databases | Indefinite waits or heavy load on dependencies |
+| Output size | Generated code, diagnostics, results | Disk, memory, or responses consumed |
+| External quotas | API calls, cloud resources | Quota exhaustion or unexpected costs |
+| Persistent storage | Caches, artifacts, logs | Disk full and service degradation |
 
-Không nên chỉ đo một loại tài nguyên. Một tác vụ có thể dùng ít CPU nhưng giữ hàng nghìn connection đang chờ network; một file source nhỏ có thể tạo ra AST rất lớn; một query ngắn có thể kích hoạt database scan trên hàng tỷ bản ghi.
+Never measure just one resource type. A task may use little CPU while holding thousands of connections waiting on network I/O; a tiny source file can expand into a huge AST; a short query can trigger a database scan over billions of records.
 
-### 1.1. CPU time và wall-clock time
+### 1.1. CPU Time vs. Wall-Clock Time
 
-CPU time đo thời gian CPU thực sự chạy tác vụ. Wall-clock time đo khoảng thời gian từ lúc bắt đầu đến lúc kết thúc, bao gồm cả thời gian chờ I/O, lock hoặc scheduler.
+CPU time measures actual CPU execution spent on the task. Wall-clock time measures elapsed time from start to finish, including waiting on I/O, locks, or the scheduler.
 
-Hai giới hạn này bổ sung cho nhau:
+These two limits complement each other:
 
-- CPU budget ngăn computation quá tốn kém.
-- Wall-clock deadline ngăn request giữ tài nguyên quá lâu.
+- CPU budgets prevent overly expensive computation.
+- Wall-clock deadlines prevent requests from holding resources too long.
 
-Một compiler có thể dùng CPU liên tục khi giải quyết biểu thức phức tạp. Một plugin có thể gần như không dùng CPU nhưng chờ network vô hạn. Chỉ dùng CPU limit sẽ không xử lý được trường hợp thứ hai.
+A compiler can burn CPU continuously solving complex expressions. A plugin can use almost no CPU while hanging indefinitely on a network wait. A CPU limit alone will not catch the second case.
 
-### 1.2. Bộ nhớ
+### 1.2. Memory
 
-Bộ nhớ được dùng cho source text, token, AST, symbol table, type information, cache, intermediate representation và output. Một cấu trúc có thể tạo nhiều object nhỏ, gây áp lực garbage collector hoặc fragmentation dù kích thước source không quá lớn.
+Memory is used for source text, tokens, ASTs, symbol tables, type information, caches, intermediate representations, and outputs. A structure can allocate many small objects, creating garbage collector pressure or fragmentation even when source size is modest.
 
-### 1.3. Tài nguyên bên ngoài
+### 1.3. External Resources
 
-DSL có thể yêu cầu database query, HTTP call, package download, file access hoặc tạo cloud resource. Những thao tác này tiêu thụ quota và năng lực của hệ thống khác. Resource policy cần bao gồm cả dependency bên ngoài, không chỉ process cục bộ.
+A DSL may issue database queries, HTTP calls, package downloads, file accesses, or cloud resource creations. These operations consume quotas and capacity on other systems. Resource policies must cover external dependencies, not just local processes.
 
-## 2. Vì sao giới hạn tài nguyên thuộc về bảo mật DSL?
+## 2. Why Do Resource Limits Belong in DSL Security?
 
-Một hệ thống có thể bị từ chối dịch vụ mà không cần khai thác lỗi memory corruption hoặc thực thi mã trái phép. Chỉ cần đầu vào làm hệ thống tiêu tốn quá nhiều thời gian hoặc bộ nhớ cũng đủ khiến người dùng khác không thể sử dụng dịch vụ.
+A system can suffer denial of service without exploiting memory corruption or arbitrary code execution. Simply supplying input that forces excessive time or memory consumption is enough to deny service to other users.
 
-Các mục tiêu bảo mật chính:
+Key security objectives:
 
-- **Availability:** giữ dịch vụ sẵn sàng khi nhận đầu vào xấu hoặc workload bất thường.
-- **Isolation:** ngăn một tenant ảnh hưởng tài nguyên của tenant khác.
-- **Predictability:** bảo đảm tác vụ có giới hạn chi phí và thời gian.
-- **Cost control:** tránh API call, compute hoặc cloud resource phát sinh ngoài dự kiến.
-- **Containment:** khi một tác vụ vượt giới hạn, dừng nó mà không làm sập process chủ.
-- **Fairness:** phân phối worker, CPU và quota theo chính sách.
+- **Availability:** keep the service responsive under bad inputs or abnormal workloads.
+- **Isolation:** prevent one tenant from impacting another tenant's resources.
+- **Predictability:** ensure tasks have bounded cost and duration.
+- **Cost control:** prevent unexpected API calls, compute usage, or cloud spending.
+- **Containment:** when a task exceeds limits, terminate it without crashing the host process.
+- **Fairness:** allocate workers, CPU, and quotas according to policy.
 
-### 2.1. Denial of service qua đầu vào DSL
+### 2.1. Denial of Service via DSL Input
 
-Kẻ tấn công có thể gửi:
+An attacker can submit:
 
-- File cực lớn.
-- Cấu trúc lồng nhau rất sâu.
-- Biểu thức gây backtracking hoặc tính toán bùng nổ.
-- Nhiều import/include tạo đồ thị dependency lớn.
-- Macro mở rộng lặp lại.
-- Query trả về lượng dữ liệu khổng lồ.
-- Workflow tạo quá nhiều task hoặc vòng lặp.
+- Extremely large files.
+- Very deeply nested structures.
+- Expressions causing backtracking or combinatorial blowup.
+- Numerous imports/includes creating huge dependency graphs.
+- Repeatedly expanding macros.
+- Queries returning massive datasets.
+- Workflows spawning too many tasks or loops.
 
-Mỗi đầu vào có thể hợp lệ theo grammar nhưng không hợp lý về chi phí. Parser và evaluator cần có giới hạn độc lập với kiểm tra cú pháp.
+Each input may be valid per the grammar yet unreasonable in cost. Parsers and evaluators need limits independent of syntax checking.
 
-### 2.2. Resource exhaustion không chỉ do người dùng ác ý
+### 2.2. Resource Exhaustion Is Not Only Malicious
 
-Lỗi generator, recursive macro, dependency cycle, cache miss hoặc cấu hình sai cũng có thể gây cạn tài nguyên. Resource limits bảo vệ cả trước bug và workload ngoài dự kiến.
+Generator bugs, recursive macros, dependency cycles, cache misses, or misconfigurations can also exhaust resources. Resource limits protect against both bugs and unexpected workloads.
 
-### 2.3. Shared service và multi-tenancy
+### 2.3. Shared Services and Multi-Tenancy
 
-Trong dịch vụ chạy DSL cho nhiều khách hàng, một tenant không nên có thể tiêu thụ hết CPU hoặc memory của worker pool. Cần giới hạn theo request, user, tenant và toàn hệ thống.
+In a multi-tenant DSL service, one tenant must not be able to consume all CPU or memory in the worker pool. Enforce limits per request, per user, per tenant, and system-wide.
 
-## 3. Threat model và ranh giới tin cậy
+## 3. Threat Model and Trust Boundaries
 
-Trước khi chọn giới hạn, cần xác định ai có thể gửi DSL và tác vụ chạy ở đâu.
+Before choosing limits, determine who can submit DSLs and where tasks run.
 
-Nguồn đầu vào có thể là:
+Input sources can include:
 
-- Source code trong repository nội bộ.
-- File cấu hình do người dùng tải lên.
-- Request gửi tới API công khai.
-- Plugin hoặc extension của bên thứ ba.
-- Module được tải từ registry.
-- DSL được sinh từ form hoặc công cụ AI.
-- Event hoặc message được xử lý tự động.
+- Source code in internal repositories.
+- User-uploaded configuration files.
+- Requests sent to public APIs.
+- Third-party plugins or extensions.
+- Modules fetched from registries.
+- DSLs generated from forms or AI tools.
+- Automatically processed events or messages.
 
-Mức độ tin cậy khác nhau. Source trong repository được review vẫn có thể có lỗi; file do người dùng gửi phải được coi là không đáng tin cậy; plugin bên thứ ba cần sandbox riêng.
+Trust levels vary. Reviewed repository source can still contain bugs; user-submitted files must be treated as untrusted; third-party plugins require dedicated sandboxes.
 
-### 3.1. Xác định asset cần bảo vệ
+### 3.1. Identifying Assets to Protect
 
-Asset có thể gồm:
+Assets may include:
 
-- CPU và memory của compiler service.
-- Worker và queue dùng chung.
-- Database connection pool.
-- Package registry và artifact store.
-- Cloud account quota.
-- File system và disk.
+- CPU and memory of compiler services.
+- Shared workers and queues.
+- Database connection pools.
+- Package registries and artifact stores.
+- Cloud account quotas.
+- Filesystems and disk.
 - Network bandwidth.
-- Secret và dữ liệu tenant khác.
+- Secrets and other tenants' data.
 
-### 3.2. Xác định attacker capability
+### 3.2. Identifying Attacker Capabilities
 
-Kẻ tấn công có thể:
+An attacker can:
 
-- Chọn nội dung DSL tùy ý.
-- Gửi nhiều request song song.
-- Tạo file có cấu trúc bất thường.
-- Chọn reference hoặc function mà DSL cho phép.
-- Tải module hoặc plugin từ nguồn bên ngoài nếu policy mở.
-- Lặp lại request để khai thác retry hoặc cache.
+- Choose arbitrary DSL content.
+- Send many parallel requests.
+- Craft structurally pathological files.
+- Reference any allowed symbols or functions in the DSL.
+- Fetch external modules or plugins if policy allows.
+- Replay requests to exploit retries or caches.
 
-Không nên giả định attacker chỉ gửi một file nhỏ và chạy một lần.
+Never assume an attacker will send only one small file and run it once.
 
-### 3.3. Ranh giới thực thi
+### 3.3. Enforcement Boundaries
 
-Resource limits cần được áp dụng tại các ranh giới:
+Resource limits must be enforced at key boundaries:
 
-1. API gateway nhận request.
-2. Queue nhận job.
-3. Parser và compiler process.
-4. Evaluator hoặc runtime.
-5. Plugin process.
-6. Backend query hoặc build tool.
-7. External service và cloud provider.
+1. API gateway receiving requests.
+2. Queues accepting jobs.
+3. Parser and compiler processes.
+4. Evaluators or runtimes.
+5. Plugin processes.
+6. Backend query or build tools.
+7. External services and cloud providers.
 
-Nếu parser được giới hạn nhưng plugin chạy trong cùng process với quyền không giới hạn, toàn bộ hệ thống vẫn dễ bị ảnh hưởng.
+If the parser is bounded yet plugins run in-process with unbounded privileges, the whole system remains exposed.
 
-## 4. Resource budget và quota
+## 4. Resource Budgets and Quotas
 
-**Resource budget** là ngân sách tài nguyên dành cho một tác vụ hoặc một phạm vi. **Quota** là giới hạn tổng lượng sử dụng trong một khoảng thời gian hoặc một phạm vi quản lý.
+A **resource budget** is the resource allowance allocated to a single task or scope. A **quota** is the cap on aggregate usage over a time window or administrative scope.
 
-Ví dụ:
+Example:
 
 ~~~text
 resourcePolicy "api-request" {
@@ -174,170 +174,170 @@ quota "tenant-standard" {
 }
 ~~~
 
-### 4.1. Per-operation budget
+### 4.1. Per-Operation Budgets
 
-Một request parse, compile hoặc evaluate có thể nhận budget riêng. Budget nên được tạo ở đầu request và truyền xuyên suốt các bước để tổng chi phí không vượt giới hạn.
+A parse, compile, or evaluate request receives its own budget. The budget should be created at request entry and passed through every stage so total cost never exceeds the limit.
 
-### 4.2. Per-tenant quota
+### 4.2. Per-Tenant Quotas
 
-Tenant quota giới hạn tổng sử dụng của một khách hàng trong khoảng thời gian. Nó giúp tránh một tenant chiếm tài nguyên dùng chung.
+Tenant quotas cap total consumption by a customer over a period. They prevent one tenant from starving shared resources.
 
-### 4.3. Global quota
+### 4.3. Global Quotas
 
-Global quota bảo vệ toàn dịch vụ, ví dụ tổng số job đang chạy hoặc số kết nối tới database. Ngay cả khi mỗi tenant nằm trong quota riêng, tổng request vẫn có thể vượt năng lực hệ thống.
+Global quotas protect the entire service—such as total running jobs or database connections. Even when every tenant stays within its own quota, aggregate load can exceed system capacity.
 
-### 4.4. Burst và sustained rate
+### 4.4. Burst and Sustained Rates
 
-Rate limit có thể cho phép một burst ngắn nhưng giới hạn tốc độ trung bình dài hạn. Token bucket hoặc leaky bucket là những mô hình phổ biến để điều tiết request.
+Rate limits can allow short bursts while capping long-term average throughput. Token bucket or leaky bucket models are common mechanisms for throttling requests.
 
-### 4.5. Budget phải được trừ nhất quán
+### 4.5. Budgets Must Deduct Consistently
 
-Nếu parser và evaluator tự tạo budget riêng, tổng chi phí có thể vượt chính sách. Một execution context nên giữ deadline và budget dùng chung; mỗi stage chỉ tiêu thụ phần còn lại.
+If the parser and evaluator each create separate budgets, total cost can exceed policy. One execution context should carry the shared deadline and budget; each stage consumes from the remaining allowance.
 
-## 5. Giới hạn kích thước đầu vào
+## 5. Input Size Limits
 
-Giới hạn đầu tiên nên được áp dụng trước khi parser đọc toàn bộ source. Input size lớn làm tăng memory, CPU, token count và output.
+The first line of defense must trigger before the parser reads the entire source. Large inputs inflate memory, CPU, token counts, and outputs.
 
-Các loại kích thước cần xem xét:
+Size dimensions to consider:
 
-- Số byte của request body.
-- Số byte của từng file.
-- Tổng kích thước tất cả file trong một project.
-- Số file import.
-- Kích thước archive sau giải nén.
-- Độ dài một token hoặc literal.
-- Kích thước string và collection trong runtime.
+- Request body bytes.
+- Individual file bytes.
+- Total bytes across all files in a project.
+- Number of imported files.
+- Uncompressed archive size.
+- Length of a single token or literal.
+- Runtime string and collection sizes.
 
-### 5.1. Giới hạn byte thay vì chỉ ký tự
+### 5.1. Measure Bytes, Not Only Characters
 
-UTF-8 có thể dùng nhiều byte cho một ký tự. Nếu giới hạn network payload hoặc file, byte count là đại lượng phù hợp hơn.
+UTF-8 can use multiple bytes per character. When capping network payloads or files, byte count is the more appropriate metric.
 
-### 5.2. Giới hạn tổng project
+### 5.2. Cap Total Project Size
 
-Một project có thể chứa nhiều file nhỏ. Giới hạn từng file không ngăn được tổng project rất lớn. Cần cả per-file limit và total workspace limit.
+A project can contain many small files. Per-file caps alone will not prevent an enormous total project. Enforce both per-file limits and total workspace limits.
 
-### 5.3. Archive expansion
+### 5.3. Archive Expansion
 
-File nén nhỏ có thể giải nén thành lượng dữ liệu rất lớn. Khi nhận ZIP hoặc archive, cần giới hạn:
+Small compressed files can decompress into huge payloads. When accepting ZIP or archive uploads, cap:
 
-- Kích thước archive.
-- Tổng kích thước sau giải nén.
-- Số entry.
-- Độ sâu thư mục.
-- Tỷ lệ nén bất thường.
-- Symbolic link hoặc path entry không hợp lệ.
+- Compressed archive size.
+- Total uncompressed size.
+- Entry count.
+- Directory depth.
+- Abnormal compression ratios.
+- Invalid symlinks or path entries.
 
-### 5.4. Giới hạn độ dài token và literal
+### 5.4. Cap Token and Literal Lengths
 
-Một identifier, string literal, numeric literal hoặc regex pattern cực dài có thể làm lexer hoặc parser tiêu tốn tài nguyên. Nên có giới hạn riêng phù hợp grammar.
+An extremely long identifier, string literal, numeric literal, or regex pattern can bog down the lexer or parser. Set dedicated limits suited to the grammar.
 
-### 5.5. Reject sớm
+### 5.5. Reject Early
 
-Nếu request vượt maxSourceBytes, API nên từ chối trước khi đọc hoặc parse toàn bộ payload. Error response cần có mã ổn định và không echo lại toàn bộ nội dung lớn.
+If a request exceeds `maxSourceBytes`, the API should reject it before reading or parsing the entire payload. Error responses must use stable codes and avoid echoing large contents.
 
-## 6. Giới hạn trong lexer và parser
+## 6. Limits in the Lexer and Parser
 
-Parser thường là điểm đầu tiên biến source text thành cấu trúc nội bộ. Những giới hạn cần xem xét:
+The parser is typically the first stage converting source text into internal structures. Limits to enforce:
 
-- Tổng số token.
-- Độ dài token tối đa.
-- Độ sâu nested block.
-- Số lượng delimiter chưa đóng.
-- Số lượng comment.
-- Số lượng error recovery.
-- Số node parse tree.
-- Số lượng diagnostic.
+- Total token count.
+- Maximum token length.
+- Nested block depth.
+- Unclosed delimiter count.
+- Comment count.
+- Error recovery count.
+- Parse tree node count.
+- Diagnostic count.
 
-### 6.1. Giới hạn nesting depth
+### 6.1. Nesting Depth Limits
 
-Source lồng nhau sâu có thể làm recursive descent parser vượt call stack:
+Deeply nested source can overflow a recursive descent parser's call stack:
 
 ~~~text
 (((((((((((( expression ))))))))))))
 ~~~
 
-Parser nên đếm nesting depth và từ chối khi vượt giới hạn. Nếu parser dùng recursion, giới hạn cần thấp hơn mức có thể gây stack overflow trong runtime.
+The parser should count nesting depth and reject when exceeded. If the parser uses recursion, the depth limit must stay safely below what triggers runtime stack overflow.
 
-### 6.2. Iterative parsing
+### 6.2. Iterative Parsing
 
-Với grammar cho phép nesting sâu, parser có thể dùng explicit stack thay vì recursive call. Tuy nhiên, iterative parsing không loại bỏ nhu cầu giới hạn depth; nó chỉ giúp kiểm soát stack memory tốt hơn.
+For grammars permitting deep nesting, parsers can use explicit stacks instead of recursive calls. However, iterative parsing does not eliminate the need for depth limits; it simply manages stack memory better.
 
-### 6.3. Token count
+### 6.3. Token Counts
 
-Một file có thể gồm hàng triệu token nhỏ. Giới hạn source bytes không đủ để dự đoán số object token, nhất là khi token object có overhead đáng kể.
+A file can contain millions of tiny tokens. Source byte limits alone do not predict token object counts, especially when token objects carry significant overhead.
 
-### 6.4. Error recovery
+### 6.4. Error Recovery
 
-Parser có thể tiếp tục sau lỗi để tạo nhiều diagnostics. Nhưng input lỗi hàng loạt có thể khiến parser phát ra hàng trăm nghìn lỗi. Cần giới hạn số diagnostic và số lần recovery.
+A parser may continue after errors to report multiple diagnostics. Yet malformed inputs en masse can cause parsers to emit hundreds of thousands of errors. Cap diagnostic counts and recovery attempts.
 
-### 6.5. Parse timeout
+### 6.5. Parse Timeouts
 
-Parser nên nhận deadline hoặc cancellation token. Nếu parser library không hỗ trợ cancellation trực tiếp, có thể chạy nó trong worker process có thể terminate khi hết deadline.
+Parsers should accept deadlines or cancellation tokens. If a parser library lacks direct cancellation support, run it inside a worker process that can be terminated when the deadline expires.
 
-## 7. Giới hạn kích thước và độ phức tạp AST
+## 7. AST Size and Complexity Limits
 
-AST có thể lớn hơn source nhiều lần vì mỗi node chứa object header, reference, type metadata và source location.
+An AST can be many times larger than source text because each node stores object headers, references, type metadata, and source locations.
 
-Các giới hạn:
+Limits:
 
-- Tổng số AST node.
-- Số child trên mỗi node.
-- Độ sâu AST.
-- Số declaration.
-- Số attribute hoặc block.
-- Số reference.
-- Số symbol trong scope.
-- Kích thước metadata và annotation.
+- Total AST node count.
+- Children per node.
+- AST depth.
+- Declaration count.
+- Attribute or block count.
+- Reference count.
+- Symbols per scope.
+- Metadata and annotation sizes.
 
-### 7.1. Fan-out
+### 7.1. Fan-Out
 
-Một node có hàng trăm nghìn child có thể gây memory spike hoặc khiến visitor xử lý lâu. Giới hạn số phần tử trong list, block hoặc argument list.
+A single node with hundreds of thousands of children can spike memory or slow down visitors. Cap element counts in lists, blocks, and argument lists.
 
-### 7.2. AST expansion
+### 7.2. AST Expansion
 
-Macro, template hoặc desugaring có thể làm AST tăng mạnh sau parse. Cần budget riêng cho AST sau expansion, không chỉ đếm node source ban đầu.
+Macros, templates, or desugaring can drastically expand the AST after parsing. Enforce a separate budget for post-expansion ASTs rather than counting only initial source nodes.
 
-### 7.3. Source mapping
+### 7.3. Source Mapping
 
-Source range và origin metadata có ích cho diagnostics nhưng có thể tiêu tốn bộ nhớ nếu mỗi node giữ nhiều bản sao. Có thể dùng shared source table hoặc compact representation.
+Source spans and origin metadata help diagnostics but consume memory if every node holds duplicated copies. Use shared source tables or compact representations.
 
-### 7.4. Streaming và lazy representation
+### 7.4. Streaming and Lazy Representations
 
-Với định dạng lớn, streaming parser hoặc lazy node có thể giảm peak memory. Tuy nhiên, nếu semantic analysis cần toàn bộ symbol graph, vẫn cần giới hạn tổng dữ liệu và số reference.
+For large formats, streaming parsers or lazy nodes can reduce peak memory. Still, if semantic analysis needs the full symbol graph, total data and reference counts must remain bounded.
 
-## 8. Giới hạn trong semantic analysis và name resolution
+## 8. Limits in Semantic Analysis and Name Resolution
 
-Sau parsing, compiler thường xây symbol table, resolve reference, kiểm tra kiểu và phân tích dependency. Những bước này có thể có chi phí lớn.
+After parsing, compilers typically build symbol tables, resolve references, type-check, and analyze dependencies. These phases can be costly.
 
-### 8.1. Số declaration và symbol
+### 8.1. Declaration and Symbol Counts
 
-Giới hạn số module, declaration, function, type, variable và symbol trong một scope. Một file có thể khai báo rất nhiều tên ngắn và làm symbol table tăng mạnh.
+Cap modules, declarations, functions, types, variables, and symbols per scope. A file can declare thousands of short names and bloat the symbol table.
 
-### 8.2. Lookup complexity
+### 8.2. Lookup Complexity
 
-Nếu name resolution dùng tìm kiếm tuyến tính trong danh sách lớn, nhiều reference có thể tạo chi phí gần O(n²). Dùng map hoặc index phù hợp và đặt giới hạn reference.
+If name resolution performs linear scans over large lists, many references can yield near-$O(n^2)$ cost. Use appropriate maps or indexes and cap references.
 
-### 8.3. Dependency graph
+### 8.3. Dependency Graphs
 
-Một graph có nhiều node và edge tiêu tốn memory. Cần giới hạn số node, edge, component và độ sâu traversal.
+Graphs with many nodes and edges consume memory. Limit node counts, edge counts, components, and traversal depth.
 
-### 8.4. Cycle detection
+### 8.4. Cycle Detection
 
-Cycle detection thường có thể chạy O(V + E), nhưng graph quá lớn vẫn tốn tài nguyên. Dùng thuật toán có độ phức tạp rõ và budget cho traversal.
+Cycle detection typically runs in $O(V + E)$, yet huge graphs still consume resources. Use algorithms with predictable complexity and traversal budgets.
 
-### 8.5. Type inference
+### 8.5. Type Inference
 
-Một số hệ kiểu có thể tạo constraint graph lớn. Type inference cần giới hạn số constraint, số lần rewrite và thời gian giải. Khi không hội tụ trong budget, trả diagnostic thay vì tiếp tục vô hạn.
+Some type systems can build large constraint graphs. Type inference must limit constraint count, rewrite steps, and solving time. If it does not converge within budget, emit a diagnostic rather than running endlessly.
 
-### 8.6. Overload resolution
+### 8.6. Overload Resolution
 
-Nếu một function có hàng nghìn overload hoặc expression có nhiều candidate, việc thử từng tổ hợp có thể rất tốn kém. Cần giới hạn candidate count và quy tắc disambiguation rõ.
+If a function has thousands of overloads or an expression has many candidates, testing combinations can be very expensive. Cap candidate counts and define clear disambiguation rules.
 
-## 9. Giới hạn đệ quy, macro và template expansion
+## 9. Limits on Recursion, Macros, and Template Expansion
 
-DSL có thể hỗ trợ macro, template, include, module composition hoặc function đệ quy. Các tính năng này làm source ngắn hơn nhưng có thể mở rộng thành cấu trúc rất lớn.
+A DSL may support macros, templates, includes, module composition, or recursive functions. These features shorten source text yet can expand into enormous structures.
 
-Ví dụ macro tự gọi:
+Example self-calling macro:
 
 ~~~text
 macro repeatBlock() {
@@ -345,37 +345,37 @@ macro repeatBlock() {
 }
 ~~~
 
-Nếu compiler mở rộng macro không có giới hạn, nó có thể chạy mãi hoặc cạn bộ nhớ.
+If the compiler expands macros unboundedly, it can run forever or exhaust memory.
 
-### 9.1. Expansion depth
+### 9.1. Expansion Depth
 
-Đặt giới hạn số lần macro hoặc template được mở rộng lồng nhau.
+Set a limit on nested macro or template expansions.
 
-### 9.2. Expansion count
+### 9.2. Expansion Count
 
-Giới hạn tổng số macro invocation hoặc số node được sinh ra. Depth thấp vẫn có thể tạo fan-out rất lớn nếu mỗi macro gọi nhiều macro con.
+Cap total macro invocations or generated nodes. Shallow depth can still cause massive fan-out if each macro invokes multiple child macros.
 
-### 9.3. Include/import count
+### 9.3. Include/Import Counts
 
-Giới hạn số file và module được load trong một compilation unit. Kiểm tra duplicate import và cycle để tránh đọc lại cùng tài nguyên không cần thiết.
+Limit how many files and modules are loaded in one compilation unit. Check for duplicate imports and cycles to avoid reloading the same resources unnecessarily.
 
-### 9.4. Recursive function
+### 9.4. Recursive Functions
 
-Nếu DSL cho phép recursion, cần xác định runtime có hỗ trợ hay không, có giới hạn call depth, step count hoặc gas hay không. Nếu recursion không cần thiết cho domain, có thể loại bỏ khỏi ngôn ngữ.
+If the DSL permits recursion, define whether the runtime supports it and whether call depth, step count, or gas limits apply. If recursion is unnecessary for the domain, omit it from the language.
 
-### 9.5. Template amplification
+### 9.5. Template Amplification
 
-Một template nhỏ có thể được áp dụng cho hàng nghìn phần tử. Cần tính chi phí theo số lần instantiate và kích thước kết quả.
+A small template can be instantiated across thousands of items. Account for cost by instantiation count and output size.
 
-### 9.6. Expansion provenance
+### 9.6. Expansion Provenance
 
-Khi vượt giới hạn, diagnostics nên chỉ ra macro hoặc template nào tạo ra phần mở rộng lớn, kèm source location gốc và call chain. Điều này giúp sửa nguyên nhân mà không phải in toàn bộ AST.
+When a limit is exceeded, diagnostics should identify which macro or template triggered the massive expansion, along with original source locations and call chain. This helps fix the cause without dumping the entire AST.
 
-## 10. Giới hạn trong evaluator và runtime
+## 10. Limits in the Evaluator and Runtime
 
-Nếu DSL cho phép expression hoặc workflow được đánh giá, cần giới hạn chi phí thực thi.
+If the DSL allows evaluating expressions or workflows, execution cost must be bounded.
 
-Các budget thường dùng:
+Common budgets:
 
 - Maximum evaluation steps.
 - Maximum call depth.
@@ -388,9 +388,9 @@ Các budget thường dùng:
 - Memory budget.
 - External call count.
 
-### 10.1. Step counter
+### 10.1. Step Counters
 
-Evaluator có thể trừ một đơn vị budget cho mỗi operation hoặc nhóm operation:
+The evaluator can deduct one budget unit per operation or group of operations:
 
 ~~~text
 evaluate(node, context):
@@ -401,11 +401,11 @@ evaluate(node, context):
     return evaluateNode(node, context)
 ~~~
 
-Step counter có thể kiểm soát computation thuần. Chi phí từng operation có thể khác nhau, vì vậy một số runtime dùng weighted cost thay vì mỗi node chỉ tính một bước.
+Step counters control pure computation. Operation costs vary, so some runtimes use weighted costs instead of charging one step per node.
 
-### 10.2. Gas model
+### 10.2. Gas Models
 
-Gas là mô hình tính phí cho computation theo trọng số. Operation đơn giản có thể tốn ít gas; operation như regex, sorting hoặc external call có thể tốn nhiều hơn.
+Gas is a weighted cost model for computation. Simple operations cost little gas; operations like regexes, sorting, or external calls cost more.
 
 ~~~text
 resourcePolicy "workflow" {
@@ -419,11 +419,11 @@ resourcePolicy "workflow" {
 }
 ~~~
 
-Gas hữu ích khi muốn giới hạn chi phí logic độc lập với tốc độ CPU của máy. Nó cần được thiết kế ổn định và không được xem là phép đo thời gian chính xác.
+Gas is useful for bounding logical cost independently of machine CPU speed. It must be designed consistently and should not be mistaken for an exact time measurement.
 
-### 10.3. Loop iteration
+### 10.3. Loop Iterations
 
-Loop cần giới hạn số vòng lặp hoặc kích thước input:
+Loops must cap iteration counts or input sizes:
 
 ~~~text
 for item in input.items limit 1000 {
@@ -431,169 +431,169 @@ for item in input.items limit 1000 {
 }
 ~~~
 
-Nếu số phần tử lớn hơn giới hạn, runtime cần từ chối hoặc áp dụng semantics được định nghĩa rõ. Không nên âm thầm bỏ phần tử nếu điều đó làm sai kết quả nghiệp vụ.
+If item count exceeds the limit, the runtime must reject or apply clearly defined semantics. Never silently drop items if doing so corrupts business results.
 
-### 10.4. Call depth
+### 10.4. Call Depth
 
-Call depth giới hạn chuỗi function call và recursion. Runtime nên phát hiện trước khi stack overflow.
+Call depth bounds function call chains and recursion. The runtime should catch breaches before stack overflow occurs.
 
-### 10.5. Collection growth
+### 10.5. Collection Growth
 
-Một expression có thể tạo list hoặc map rất lớn. Cần giới hạn số phần tử, tổng byte và số lần copy.
+An expression can construct huge lists or maps. Cap element count, total bytes, and copy counts.
 
-### 10.6. String concatenation
+### 10.6. String Concatenation
 
-Nối chuỗi lặp có thể tạo nhiều bản sao trung gian. Runtime có thể dùng builder hoặc rope, nhưng vẫn cần giới hạn tổng độ dài output.
+Repeated concatenation can allocate many intermediate copies. Runtimes can use builders or ropes, yet still need to cap total output length.
 
-## 11. Giới hạn cho biểu thức tốn kém
+## 11. Limits on Expensive Expressions
 
-Không phải mọi biểu thức có cùng chi phí.
+Not all expressions carry the same cost.
 
-Các operation cần chú ý:
+Operations needing attention:
 
-- Regex với pattern phức tạp.
-- Sorting collection lớn.
-- Join hoặc cross product.
-- Recursive traversal.
-- JSONPath hoặc XPath.
+- Regexes with complex patterns.
+- Sorting large collections.
+- Joins or cross products.
+- Recursive traversals.
+- JSONPath or XPath.
 - Full-text search.
 - Compression/decompression.
-- Cryptographic operation lặp nhiều lần.
-- Function do plugin cung cấp.
+- Repeated cryptographic operations.
+- Plugin-supplied functions.
 
-### 11.1. Regular expression và ReDoS
+### 11.1. Regular Expressions and ReDoS
 
-Một regex có thể gây catastrophic backtracking trên chuỗi đầu vào được chọn có chủ đích. Đây là dạng Regular Expression Denial of Service (ReDoS).
+A regex can cause catastrophic backtracking on carefully chosen input strings. This is Regular Expression Denial of Service (ReDoS).
 
-Biện pháp:
+Mitigations:
 
-- Giới hạn độ dài pattern và input.
-- Dùng regex engine có complexity bảo đảm nếu phù hợp.
-- Đặt timeout hoặc cancellation nếu engine hỗ trợ.
-- Tránh pattern có cấu trúc backtracking nguy hiểm.
-- Không cho người dùng không tin cậy cung cấp regex tùy ý nếu domain không cần.
+- Cap pattern length and input length.
+- Use regex engines with guaranteed complexity bounds when appropriate.
+- Enforce timeouts or cancellation if supported by the engine.
+- Avoid patterns with dangerous backtracking constructs.
+- Do not let untrusted users supply arbitrary regexes if the domain does not require it.
 
 ### 11.2. Sorting
 
-Sort thường có chi phí O(n log n), nhưng có thể tiêu tốn memory cho collection và comparator. Giới hạn số phần tử và tránh comparator có side effect hoặc thực thi code tùy ý.
+Sorting typically costs $O(n \log n)$, yet can consume memory for collections and comparators. Cap element counts and avoid comparators with side effects or arbitrary code execution.
 
-### 11.3. Nested loops và cross product
+### 11.3. Nested Loops and Cross Products
 
-Hai collection có kích thước n và m khi tạo cross product có thể sinh n × m phần tử. Cần ước lượng output cardinality trước khi materialize.
+Two collections of sizes $n$ and $m$ in a cross product can yield $n \times m$ items. Estimate output cardinality before materializing.
 
-### 11.4. Query expression
+### 11.4. Query Expressions
 
-DSL truy vấn có thể cho phép filter, join, aggregation và sort. Giới hạn AST depth, join count, page size, scan budget và query timeout; đồng thời dựa vào query planner của database để đánh giá execution plan khi cần.
+A query DSL may allow filters, joins, aggregations, and sorts. Cap AST depth, join count, page size, scan budget, and query timeout; also consult the database query planner to evaluate execution plans when needed.
 
-## 12. Giới hạn cho I/O và external calls
+## 12. Limits on I/O and External Calls
 
-Một DSL có thể gọi file system, HTTP endpoint, database, package registry hoặc cloud API. Các thao tác này cần budget riêng.
+A DSL may access filesystems, HTTP endpoints, databases, package registries, or cloud APIs. These operations require dedicated budgets.
 
-### 12.1. Timeout
+### 12.1. Timeouts
 
-Mỗi external call cần timeout hữu hạn. Không để request chờ vô thời hạn khi dependency không phản hồi.
+Every external call needs a finite timeout. Never let requests wait indefinitely when a dependency fails to respond.
 
-### 12.2. Tổng thời gian I/O
+### 12.2. Total I/O Duration
 
-Nhiều call riêng lẻ có timeout ngắn vẫn có thể làm tổng request kéo dài. Cần một deadline chung và truyền phần thời gian còn lại tới từng dependency.
+Many individual calls with short timeouts can still stretch total request time. Maintain a shared deadline and pass remaining time down to each dependency.
 
-### 12.3. Call count
+### 12.3. Call Counts
 
-Giới hạn số request HTTP, database query, file open hoặc registry lookup trong một execution.
+Cap HTTP requests, database queries, file opens, or registry lookups per execution.
 
-### 12.4. Response size
+### 12.4. Response Sizes
 
-Giới hạn số byte nhận về. External service có thể trả response rất lớn hoặc không đúng content length dự kiến.
+Cap received bytes. External services can return huge responses or misreport content length.
 
-### 12.5. Retry budget
+### 12.5. Retry Budgets
 
-Retry có thể nhân số request lên nhiều lần. Đặt giới hạn số lần retry, backoff và tổng thời gian. Không retry lỗi validation hoặc lỗi không thể phục hồi.
+Retries can multiply request counts. Cap retry attempts, backoff, and total time. Never retry validation errors or non-recoverable failures.
 
-### 12.6. Connection pool
+### 12.6. Connection Pools
 
-Giới hạn connection đồng thời và thời gian chờ lấy connection. Khi pool đầy, request cần fail hoặc queue có giới hạn thay vì tạo thêm connection vô hạn.
+Cap concurrent connections and connection acquisition wait times. When pools are full, requests must fail or wait in bounded queues instead of spawning unlimited connections.
 
-### 12.7. SSRF và network scope
+### 12.7. SSRF and Network Scope
 
-Nếu DSL cho phép URL hoặc HTTP call, resource policy cần đi cùng network policy: allowlist host, cấm địa chỉ nội bộ nhạy cảm nếu không cần, giới hạn redirect và kiểm tra DNS resolution theo threat model. Chỉ giới hạn số call không ngăn được request tới endpoint nguy hiểm.
+If the DSL allows URLs or HTTP calls, resource policies must pair with network policies: host allowlists, blocking sensitive internal addresses when unneeded, redirect limits, and DNS checks per the threat model. Limiting call count alone will not prevent requests to dangerous endpoints.
 
-## 13. Giới hạn cho file system và module loading
+## 13. Limits on Filesystem and Module Loading
 
-DSL compiler có thể đọc file import, template, schema hoặc package. File access cần được giới hạn theo workspace và policy.
+A DSL compiler may read imported files, templates, schemas, or packages. File access must be restricted to the workspace and policy.
 
-### 13.1. Workspace boundary
+### 13.1. Workspace Boundaries
 
-Chỉ cho phép đọc những path thuộc workspace hoặc vùng được cấp. Resolve path sau khi canonicalize để tránh path traversal và symlink escape.
+Permit reading only paths inside the workspace or granted area. Resolve paths after canonicalization to prevent path traversal and symlink escapes.
 
-### 13.2. File count và total bytes
+### 13.2. File Count and Total Bytes
 
-Giới hạn số file được mở và tổng bytes đọc trong một lần compile.
+Cap the number of opened files and total bytes read during a compilation.
 
-### 13.3. Include depth và cycle
+### 13.3. Include Depth and Cycles
 
-Đặt giới hạn include depth và phát hiện cycle. Cùng một file được import nhiều lần nên có cache hoặc deduplication theo semantics của ngôn ngữ.
+Enforce include depth limits and cycle detection. Importing the same file multiple times should use caching or deduplication per language semantics.
 
-### 13.4. Symlink
+### 13.4. Symlinks
 
-Symlink có thể trỏ ra ngoài workspace. Chính sách cần xác định có cho phép symlink không, và nếu có thì phải kiểm tra target sau khi resolve.
+Symlinks can point outside the workspace. Policy must define whether symlinks are allowed and, if so, verify targets after resolution.
 
-### 13.5. File descriptor
+### 13.5. File Descriptors
 
-Đóng file handle sau khi đọc và giới hạn số file mở đồng thời. Leak file descriptor có thể làm process không mở được file mới.
+Close file handles after reading and cap simultaneously open files. File descriptor leaks can prevent the process from opening new files.
 
-### 13.6. Package download
+### 13.6. Package Downloads
 
-Package loader cần giới hạn kích thước download, số dependency, dependency depth, archive expansion và thời gian tải. Nên pin version và checksum để tránh nội dung thay đổi ngoài dự kiến.
+Package loaders must cap download size, dependency count, dependency depth, archive expansion, and download duration. Pin versions and checksums to prevent unexpected content changes.
 
-## 14. Giới hạn cho plugin và extension
+## 14. Limits on Plugins and Extensions
 
-Plugin có thể mở rộng DSL bằng function, rule, backend hoặc generator. Vì plugin có thể chạy code riêng, nó cần được xem là một ranh giới tin cậy.
+Plugins can extend a DSL with functions, rules, backends, or generators. Because plugins can run custom code, they must be treated as a trust boundary.
 
-### 14.1. Plugin có thể tiêu thụ tài nguyên nào?
+### 14.1. Which Resources Can a Plugin Consume?
 
-- CPU và memory.
-- Thread và process.
-- File system.
+- CPU and memory.
+- Threads and processes.
+- Filesystem.
 - Network.
-- Database connection.
-- Log và output.
-- Compiler context hoặc shared cache.
+- Database connections.
+- Logs and outputs.
+- Compiler contexts or shared caches.
 
-### 14.2. In-process plugin
+### 14.2. In-Process Plugins
 
-Plugin chạy cùng process có thể chia sẻ memory và thread với host. Timeout ở một callback không bảo đảm dừng được code đang chạy. Nếu plugin bị treo hoặc cấp phát quá nhiều memory, process chủ có thể bị ảnh hưởng.
+Plugins running in the same process share memory and threads with the host. A timeout on a callback does not guarantee stopping executing code. If a plugin hangs or allocates excessive memory, the host process can be impacted.
 
-In-process plugin chỉ phù hợp khi trust level cao và API có kiểm soát. Với plugin không tin cậy, nên dùng process isolation hoặc sandbox phù hợp.
+In-process plugins suit only high-trust scenarios with controlled APIs. For untrusted plugins, use process isolation or appropriate sandboxes.
 
-### 14.3. Out-of-process plugin
+### 14.3. Out-of-Process Plugins
 
-Plugin chạy trong process riêng giúp host có thể:
+Running plugins in separate processes allows the host to:
 
-- Giới hạn memory và CPU.
-- Đặt timeout.
-- Terminate process.
-- Giới hạn file/network access.
-- Giám sát output và exit code.
+- Limit memory and CPU.
+- Enforce timeouts.
+- Terminate processes.
+- Restrict file/network access.
+- Monitor output and exit codes.
 
-Chi phí IPC và serialization tăng lên, nhưng ranh giới lỗi và tài nguyên rõ hơn.
+IPC and serialization overhead increase, but failure and resource boundaries are much clearer.
 
-### 14.4. Capability-based access
+### 14.4. Capability-Based Access
 
-Chỉ cấp cho plugin capability cần thiết, ví dụ đọc AST hoặc ghi một output directory. Không truyền toàn bộ host context nếu plugin không cần.
+Grant plugins only required capabilities, such as reading an AST or writing one output directory. Never pass the entire host context if the plugin does not need it.
 
-### 14.5. Plugin budget
+### 14.5. Plugin Budgets
 
-Mỗi plugin có thể nhận budget riêng và budget tổng của compilation. Một plugin không được tiêu thụ toàn bộ budget khiến plugin khác không chạy.
+Each plugin can receive its own budget alongside the overall compilation budget. One plugin must not consume the entire budget and starve other plugins.
 
-### 14.6. Plugin output
+### 14.6. Plugin Outputs
 
-Giới hạn số diagnostic, generated file, kích thước file, log line và metadata mà plugin có thể tạo.
+Cap diagnostic counts, generated files, file sizes, log lines, and metadata a plugin can emit.
 
-## 15. Giới hạn cho concurrency và scheduling
+## 15. Limits on Concurrency and Scheduling
 
-Một tác vụ đơn lẻ có thể nằm trong budget nhưng nhiều tác vụ đồng thời vẫn làm hệ thống quá tải.
+A single task may fit its budget yet many concurrent tasks can still overload the system.
 
-Các giới hạn cần có:
+Required limits:
 
 - Maximum concurrent requests.
 - Maximum active compiler jobs.
@@ -602,33 +602,33 @@ Các giới hạn cần có:
 - Per-tenant concurrency.
 - Per-plugin concurrency.
 - Database connection pool size.
-- CPU share hoặc container quota.
+- CPU shares or container quotas.
 
-### 15.1. Bounded queue
+### 15.1. Bounded Queues
 
-Queue không giới hạn có thể tích lũy hàng triệu job khi tốc độ nhận cao hơn tốc độ xử lý. Bounded queue cần quy định khi đầy: reject, backpressure hoặc trả trạng thái retryable.
+Unbounded queues can accumulate millions of jobs when arrival rates exceed processing rates. Bounded queues must specify behavior when full: reject, apply backpressure, or return a retryable status.
 
 ### 15.2. Backpressure
 
-Backpressure làm chậm producer khi consumer không theo kịp. API có thể trả 429 hoặc 503 cùng Retry-After khi capacity tạm thời hết.
+Backpressure slows producers when consumers fall behind. APIs can return `429` or `503` with `Retry-After` when capacity is temporarily exhausted.
 
-### 15.3. Fair scheduling
+### 15.3. Fair Scheduling
 
-Scheduler có thể phân phối worker theo tenant hoặc priority. Cần tránh một tenant có nhiều job nhỏ chiếm hết slot.
+Schedulers can allocate workers by tenant or priority. Prevent a tenant submitting many small jobs from monopolizing all slots.
 
-### 15.4. Priority abuse
+### 15.4. Priority Abuse
 
-Nếu caller tự đặt priority, họ có thể luôn chọn mức cao nhất. Priority nên được xác định từ policy hoặc role đáng tin cậy.
+If callers set their own priority, they may always choose the highest tier. Priority must come from trusted policies or roles.
 
-### 15.5. Head-of-line blocking
+### 15.5. Head-of-Line Blocking
 
-Một job lớn chạy trên worker đồng bộ có thể làm các job nhỏ phải chờ. Có thể tách queue theo workload class hoặc dùng scheduler có khả năng chia sẻ công bằng.
+A large job running on a shared worker can stall small jobs. Separate queues by workload class or use schedulers supporting fair sharing.
 
-## 16. Giới hạn output và diagnostics
+## 16. Output and Diagnostic Limits
 
-Output cũng là tài nguyên. Compiler có thể sinh code, manifest, artifact, report hoặc diagnostics. Một đầu vào lỗi có thể tạo số lượng lỗi rất lớn; một generator có thể sinh file cực lớn.
+Output is also a resource. Compilers can emit code, manifests, artifacts, reports, or diagnostics. Invalid input can produce massive error counts; a generator can emit huge files.
 
-Các giới hạn:
+Limits:
 
 - Maximum output bytes.
 - Maximum generated files.
@@ -638,43 +638,43 @@ Các giới hạn:
 - Maximum response rows.
 - Maximum serialization depth.
 
-### 16.1. Diagnostic cap
+### 16.1. Diagnostic Caps
 
-Khi vượt giới hạn, compiler có thể dừng thêm diagnostics và phát một diagnostic tổng hợp:
+When exceeded, the compiler can stop adding diagnostics and emit a summary diagnostic:
 
 ~~~text
 error DSL000: Too many diagnostics; further messages were suppressed.
 ~~~
 
-Không nên giữ vô hạn diagnostic trong memory chỉ để báo mọi lỗi.
+Never retain unbounded diagnostics in memory just to report every error.
 
-### 16.2. Output cap
+### 16.2. Output Caps
 
-Nếu generator vượt output budget, không nên ghi một nửa artifact rồi để consumer tưởng file hoàn chỉnh. Có thể sinh vào temporary location, kiểm tra size, sau đó atomically publish khi thành công.
+If a generator exceeds its output budget, do not write half an artifact and let consumers mistake it for complete. Write into a temporary location, verify size, and atomically publish on success.
 
-### 16.3. Streaming output
+### 16.3. Streaming Output
 
-Streaming giảm peak memory khi output lớn. Nhưng cần giới hạn tổng bytes, tốc độ ghi và thời gian; streaming không làm output vô hạn trở nên an toàn.
+Streaming reduces peak memory for large outputs. However, still limit total bytes, write rate, and duration; streaming does not make unbounded output safe.
 
-### 16.4. Log volume
+### 16.4. Log Volume
 
-Plugin hoặc parser có thể ghi log liên tục. Giới hạn số byte hoặc số dòng và rate-limit log theo component.
+Plugins or parsers can log continuously. Cap byte or line counts and rate-limit logs per component.
 
-## 17. Giới hạn cho query DSL và database
+## 17. Limits for Query DSLs and Databases
 
-Một DSL truy vấn có thể tạo câu lệnh hợp lệ nhưng rất tốn kém. Resource controls cần áp dụng cả ở DSL runtime lẫn database.
+A query DSL can produce valid yet extremely expensive statements. Resource controls must apply at both the DSL runtime and the database.
 
-### 17.1. Result limit
+### 17.1. Result Limits
 
-Giới hạn số hàng trả về và kích thước response. Pagination cần có max page size.
+Cap returned rows and response size. Pagination must have a maximum page size.
 
-### 17.2. Query timeout
+### 17.2. Query Timeouts
 
-Đặt statement timeout hoặc driver timeout. Timeout ở ứng dụng cần được propagate để database có thể hủy query nếu driver hỗ trợ.
+Enforce statement timeouts or driver timeouts. Application timeouts should propagate so the database cancels the query when supported by the driver.
 
-### 17.3. Query complexity
+### 17.3. Query Complexity
 
-Giới hạn:
+Limit:
 
 - Join count.
 - Subquery depth.
@@ -684,77 +684,77 @@ Giới hạn:
 - Recursive query depth.
 - Collection parameter size.
 
-### 17.4. Scan và index policy
+### 17.4. Scan and Index Policies
 
-Một số hệ thống có thể kiểm tra execution plan hoặc yêu cầu index cho query quan trọng. Tuy nhiên, execution plan phụ thuộc statistics và trạng thái database, nên không nên coi một heuristic đơn giản là bằng chứng đầy đủ.
+Some systems inspect execution plans or require indexes for critical queries. However, execution plans depend on statistics and database state, so a simple heuristic should not be treated as complete proof.
 
-### 17.5. Connection budget
+### 17.5. Connection Budgets
 
-Giới hạn query concurrency và connection pool. Một request không nên mở nhiều connection song song không cần thiết.
+Limit query concurrency and connection pools. A single request should not open unnecessary parallel connections.
 
-### 17.6. Read/write budget
+### 17.6. Read/Write Budgets
 
-Có thể tách quyền và quota đọc/ghi. Một API tìm kiếm không nên vô tình cho phép query DSL phát sinh update hoặc delete.
+Separate read and write permissions and quotas. A search API must never accidentally let a query DSL trigger updates or deletes.
 
-## 18. Giới hạn cho build DSL và code generation
+## 18. Limits for Build DSLs and Code Generation
 
-Build DSL có thể định nghĩa task, dependency, source set, compiler option và generator. Một build file có thể tạo hàng nghìn task hoặc kích hoạt download và process execution.
+A build DSL can define tasks, dependencies, source sets, compiler options, and generators. One build file can create thousands of tasks or trigger downloads and process executions.
 
-### 18.1. Task count
+### 18.1. Task Counts
 
-Giới hạn số task và dependency edge được tạo.
+Limit created tasks and dependency edges.
 
-### 18.2. Dependency graph
+### 18.2. Dependency Graphs
 
-Phát hiện cycle, giới hạn graph size và tránh tính toán lại dependency không cần thiết.
+Detect cycles, limit graph size, and avoid redundant dependency recomputation.
 
-### 18.3. External process
+### 18.3. External Processes
 
-Giới hạn số process đồng thời, thời gian chạy, memory và output. Không để child process thừa kế credential hoặc quyền không cần thiết.
+Limit concurrent processes, execution time, memory, and output. Never let child processes inherit unnecessary credentials or privileges.
 
-### 18.4. Cache
+### 18.4. Caches
 
-Cache có thể tăng tốc nhưng cần giới hạn dung lượng và tránh cache key collision. Cache entry phải được xác định bởi input, toolchain và dependency version phù hợp.
+Caches speed up builds yet need storage limits and protection against cache key collisions. Cache entries must be keyed by appropriate inputs, toolchain, and dependency versions.
 
-### 18.5. Artifact size
+### 18.5. Artifact Sizes
 
-Giới hạn kích thước package, số file và tổng artifact storage. Xử lý đúng khi build vượt quota.
+Cap package size, file count, and total artifact storage. Handle quota-exceeded build failures cleanly.
 
 ### 18.6. Reproducibility
 
-Resource limit không thay thế reproducible build. Pin toolchain, dependency và environment giúp workload có chi phí dễ dự đoán hơn.
+Resource limits do not replace reproducible builds. Pinning toolchains, dependencies, and environments makes workload costs more predictable.
 
-## 19. Giới hạn cho deployment DSL và cloud resource
+## 19. Limits for Deployment DSLs and Cloud Resources
 
-DSL triển khai có thể tạo service, database, queue, storage, network rule và nhiều cloud resource. Một file cấu hình sai có thể tạo tài nguyên hàng loạt và gây chi phí lớn.
+Deployment DSLs can create services, databases, queues, storage, network rules, and cloud resources. One misconfigured file can spawn mass resources and generate huge costs.
 
-### 19.1. Resource count
+### 19.1. Resource Counts
 
-Giới hạn số resource mỗi deployment, mỗi project và mỗi tenant.
+Cap resources per deployment, per project, and per tenant.
 
-### 19.2. Cost budget
+### 19.2. Cost Budgets
 
-Có thể đặt budget chi phí ước lượng, nhưng cần ghi rõ dữ liệu giá và giả định. Cost estimate không phải số tiền thực tế được bảo đảm.
+Estimated cost budgets can be set, while documenting pricing data and assumptions clearly. Cost estimates are not guaranteed actual charges.
 
-### 19.3. Quota preflight
+### 19.3. Quota Preflight
 
-Trước khi apply, kiểm tra quota provider như CPU, IP, volume hoặc service count. State có thể đổi giữa preflight và apply nên vẫn phải xử lý lỗi quota khi triển khai.
+Before applying, check provider quotas such as CPU, IPs, volumes, or service counts. State can change between preflight and apply, so quota failures during deployment must still be handled.
 
-### 19.4. Destructive operation
+### 19.4. Destructive Operations
 
-Giới hạn hoặc yêu cầu approval cho thao tác xóa, replace hoặc mở rộng phạm vi tác động. Resource count nhỏ vẫn có thể gây hậu quả lớn nếu xóa database production.
+Limit or require approvals for deletions, replacements, or blast-radius expansions. A small resource count can still cause major damage if deleting a production database.
 
-### 19.5. Rollback và partial apply
+### 19.5. Rollbacks and Partial Applies
 
-Một deployment có thể thành công một phần. Tool cần ghi lại resource đã tạo/cập nhật, hỗ trợ resume hoặc cleanup có kiểm soát và không retry action không idempotent một cách mù quáng.
+A deployment can partially succeed. Tools must record created/updated resources, support controlled resume or cleanup, and avoid blindly retrying non-idempotent actions.
 
-## 20. Cancellation và deadline propagation
+## 20. Cancellation and Deadline Propagation
 
-Khi tác vụ vượt budget hoặc người dùng hủy request, hệ thống cần dừng công việc đang chạy và giải phóng tài nguyên.
+When a task exceeds its budget or a user cancels a request, the system must stop running work and release resources.
 
-### 20.1. Cancellation token
+### 20.1. Cancellation Tokens
 
-Một execution context có thể chứa cancellation token được truyền qua parser, compiler, evaluator và backend.
+An execution context can hold a cancellation token passed through parser, compiler, evaluator, and backends.
 
 ~~~text
 compile(source, context):
@@ -767,91 +767,91 @@ compile(source, context):
     return generator.emit(model, context)
 ~~~
 
-Mỗi stage và vòng lặp dài cần kiểm tra cancellation tại các điểm an toàn.
+Every stage and long-running loop must check cancellation at safe points.
 
-### 20.2. Deadline propagation
+### 20.2. Deadline Propagation
 
-Nếu request có deadline 5 giây, mỗi external call phải dùng phần thời gian còn lại thay vì đặt timeout 5 giây mới cho từng call. Nếu không, chuỗi 10 dependency có thể kéo dài rất lâu.
+If a request has a 5-second deadline, each external call must use the remaining time rather than setting a fresh 5-second timeout per call. Otherwise, a chain of 10 dependencies can drag on far too long.
 
 ### 20.3. Cleanup
 
-Khi cancel, cần:
+On cancellation:
 
-- Đóng file handle.
-- Hủy database statement nếu có thể.
-- Dừng child process.
-- Giải phóng lock.
-- Thu hồi temporary file.
-- Hủy timer và subscription.
-- Đánh dấu job state phù hợp.
+- Close file handles.
+- Cancel database statements where possible.
+- Terminate child processes.
+- Release locks.
+- Delete temporary files.
+- Cancel timers and subscriptions.
+- Mark job state appropriately.
 
-### 20.4. Cancellation không luôn tức thời
+### 20.4. Cancellation Is Not Always Instantaneous
 
-Một native library hoặc plugin không hỗ trợ interruption có thể tiếp tục chạy. Với code không tin cậy, process isolation giúp host terminate toàn bộ worker khi deadline hết.
+A native library or plugin lacking interruption support may keep running. For untrusted code, process isolation lets the host terminate the entire worker when the deadline expires.
 
-## 21. Process isolation, sandbox và operating system controls
+## 21. Process Isolation, Sandboxing, and Operating System Controls
 
-Resource limits trong ứng dụng có thể bị bỏ qua nếu plugin hoặc native code có thể cấp phát memory hoặc tạo thread trực tiếp. Hệ điều hành hoặc runtime isolation cung cấp lớp giới hạn mạnh hơn.
+Application-level resource limits can be bypassed if plugins or native code allocate memory or spawn threads directly. Operating system or runtime isolation provides stronger enforcement.
 
-Các cơ chế có thể dùng tùy nền tảng:
+Mechanisms depend on the platform:
 
-- Container CPU và memory limits.
-- cgroups hoặc job objects.
-- Process memory limit.
-- CPU time limit.
-- File descriptor limit.
-- Process/thread count limit.
-- Filesystem namespace hoặc read-only mount.
-- Network namespace và egress policy.
-- Syscall filter.
-- User namespace và non-root execution.
-- WebAssembly runtime fuel và memory limits.
+- Container CPU and memory limits.
+- cgroups or job objects.
+- Process memory limits.
+- CPU time limits.
+- File descriptor limits.
+- Process/thread count limits.
+- Filesystem namespaces or read-only mounts.
+- Network namespaces and egress policies.
+- Syscall filters.
+- User namespaces and non-root execution.
+- WebAssembly runtime fuel and memory limits.
 
-### 21.1. Container không tự động là sandbox hoàn chỉnh
+### 21.1. Containers Are Not Automatically Complete Sandboxes
 
-Container chia sẻ kernel với host. Cần cấu hình privilege, capabilities, mounts, network và runtime security đúng cách. Không chạy plugin không tin cậy với quyền root hoặc host filesystem rộng.
+Containers share the host kernel. Configure privileges, capabilities, mounts, networking, and runtime security properly. Never run untrusted plugins as root or with broad host filesystem access.
 
 ### 21.2. WebAssembly
 
-Wasm runtime có thể cung cấp memory limit, fuel metering và import capabilities. Tuy nhiên, host functions được expose vẫn có thể tạo external side effect; cần giới hạn chúng riêng.
+Wasm runtimes can provide memory limits, fuel metering, and import capabilities. However, exposed host functions can still cause external side effects and must be bounded separately.
 
-### 21.3. Worker process
+### 21.3. Worker Processes
 
-Worker process có thể chạy một compilation hoặc plugin job riêng. Supervisor theo dõi CPU, memory và deadline rồi terminate worker khi vượt budget.
+A worker process can run an isolated compilation or plugin job. A supervisor monitors CPU, memory, and deadlines, terminating the worker if budgets are exceeded.
 
-### 21.4. Isolation boundary
+### 21.4. Isolation Boundaries
 
-Không chia sẻ secret, file descriptor hoặc network credential với worker nếu nó không cần. Sandbox cần cấp đúng input, output directory và capability tối thiểu.
+Do not share secrets, file descriptors, or network credentials with a worker if unneeded. Sandboxes should grant only exact inputs, output directories, and minimal capabilities.
 
-## 22. Fairness và multi-tenant isolation
+## 22. Fairness and Multi-Tenant Isolation
 
-Một dịch vụ DSL dùng chung cần đảm bảo tenant không chiếm tài nguyên của nhau.
+A shared DSL service must ensure tenants do not monopolize each other's resources.
 
-### 22.1. Per-tenant accounting
+### 22.1. Per-Tenant Accounting
 
-Ghi nhận CPU, memory peak, job duration, queue time, external calls và storage theo tenant.
+Track CPU, peak memory, job duration, queue time, external calls, and storage per tenant.
 
-### 22.2. Concurrency quota
+### 22.2. Concurrency Quotas
 
-Giới hạn số job đồng thời của mỗi tenant. Một tenant có thể có quota khác theo plan hoặc role, nhưng mức cao hơn vẫn phải nằm trong global capacity.
+Limit concurrent jobs per tenant. Tenants may have differing quotas by plan or role, yet higher tiers must still fit within global capacity.
 
-### 22.3. Fair queue
+### 22.3. Fair Queues
 
-Scheduler có thể lấy job luân phiên theo tenant hoặc dùng weighted fair queue. Tránh để tenant gửi nhiều request liên tục chiếm toàn bộ queue.
+Schedulers can pull jobs round-robin across tenants or use weighted fair queues. Avoid letting one tenant flooding small requests fill the entire queue.
 
-### 22.4. Noisy neighbor
+### 22.4. Noisy Neighbors
 
-Noisy neighbor là tenant có workload bất thường làm ảnh hưởng tenant khác. Metrics theo tenant, quota và isolation giúp phát hiện và giới hạn ảnh hưởng.
+A noisy neighbor is a tenant whose abnormal workload degrades other tenants. Per-tenant metrics, quotas, and isolation help detect and contain impact.
 
-### 22.5. Cache isolation
+### 22.5. Cache Isolation
 
-Cache dùng chung cần key có namespace tenant hoặc đảm bảo dữ liệu không bị lẫn. Cache hit không nên làm lộ artifact hoặc metadata của tenant khác.
+Shared caches need tenant-namespaced keys or strict isolation guarantees. Cache hits must never expose another tenant's artifacts or metadata.
 
-## 23. Resource limits phải là policy đáng tin cậy
+## 23. Resource Limits Must Be Trusted Policy
 
-Không nên để người gửi DSL tự nâng giới hạn của chính tác vụ của họ.
+Never allow DSL submitters to raise limits for their own tasks.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ~~~text
 resourcePolicy {
@@ -860,138 +860,138 @@ resourcePolicy {
 }
 ~~~
 
-Nếu policy này được chấp nhận trực tiếp từ input không tin cậy, giới hạn không còn tác dụng.
+If this policy is accepted directly from untrusted input, limits become ineffective.
 
-### 23.1. Trusted policy source
+### 23.1. Trusted Policy Sources
 
-Resource policy nên đến từ:
+Resource policies must originate from:
 
 - Server configuration.
-- Tenant plan được xác thực.
-- Administrator policy.
-- Platform quota.
-- Execution profile được allowlist.
+- Authenticated tenant plans.
+- Administrator policies.
+- Platform quotas.
+- Allowlisted execution profiles.
 
-DSL source có thể yêu cầu một profile, nhưng server phải kiểm tra caller có quyền dùng profile đó.
+DSL source may request a profile, yet the server must verify the caller is permitted to use that profile.
 
-### 23.2. Hard limit và soft limit
+### 23.2. Hard Limits vs. Soft Limits
 
-- Hard limit: vượt ngưỡng thì từ chối hoặc dừng tác vụ.
-- Soft limit: phát cảnh báo, giảm priority hoặc yêu cầu approval.
+- Hard limit: exceeding the threshold rejects or terminates the task.
+- Soft limit: triggers alerts, lowers priority, or requires approval.
 
-Soft limit hữu ích cho observability và capacity planning, nhưng không thay thế hard limit cho tài nguyên có thể gây sập hệ thống.
+Soft limits help observability and capacity planning, yet do not replace hard limits for resources that can crash the system.
 
-### 23.3. Default deny cho khả năng đắt đỏ
+### 23.3. Default Deny for Expensive Capabilities
 
-Nếu DSL hỗ trợ network, arbitrary code, recursive evaluation hoặc large export, hãy yêu cầu capability rõ ràng thay vì bật cho mọi input.
+If the DSL supports networking, arbitrary code, recursive evaluation, or large exports, require explicit capabilities rather than enabling them for all inputs.
 
-### 23.4. Policy version
+### 23.4. Policy Versioning
 
-Gắn version policy vào execution record để giải thích vì sao cùng một source có thể bị từ chối ở môi trường hoặc thời điểm khác nhau.
+Attach policy versions to execution records to explain why the same source might be rejected in different environments or at different times.
 
-## 24. Chọn giới hạn phù hợp
+## 24. Choosing Appropriate Limits
 
-Không nên chọn con số tùy ý mà không đo workload. Quy trình thiết kế:
+Do not pick arbitrary numbers without measuring workloads. Design process:
 
-1. Thu thập workload hợp lệ đại diện.
-2. Đo CPU, memory, source size, AST nodes và wall-clock time.
-3. Xác định mức tối đa nghiệp vụ thực sự cần.
-4. Thêm headroom có kiểm soát.
-5. Chạy stress test và adversarial input.
-6. Chọn hard limit và soft threshold.
-7. Theo dõi false rejection và resource exhaustion.
-8. Điều chỉnh policy theo version.
+1. Collect representative valid workloads.
+2. Measure CPU, memory, source size, AST nodes, and wall-clock time.
+3. Determine the actual business maximum required.
+4. Add controlled headroom.
+5. Run stress tests and adversarial inputs.
+6. Set hard limits and soft thresholds.
+7. Monitor false rejections and resource exhaustion.
+8. Tune policies with versioning.
 
-### 24.1. Giới hạn theo workload class
+### 24.1. Limits by Workload Class
 
-Parser interactive, batch compiler, plugin build và public API có đặc tính khác nhau. Có thể định nghĩa profile riêng:
+Interactive parsers, batch compilers, plugin builds, and public APIs have different profiles. Define dedicated profiles:
 
-| Profile | Mục tiêu | Chính sách thường thấy |
+| Profile | Goal | Typical policy |
 |---|---|---|
-| Interactive | Phản hồi nhanh cho editor | Deadline ngắn, input nhỏ |
-| CI build | Compile project lớn | CPU/memory cao hơn, timeout rõ |
-| Untrusted API | Xử lý input bên ngoài | Giới hạn chặt, sandbox |
-| Batch analysis | Xử lý nhiều file | Queue và total budget |
-| Plugin execution | Chạy extension | Process isolation và capability |
+| Interactive | Fast editor feedback | Short deadline, small inputs |
+| CI build | Compile large projects | Higher CPU/memory, explicit timeout |
+| Untrusted API | Process external inputs | Tight limits, sandboxed |
+| Batch analysis | Process many files | Queues and total budgets |
+| Plugin execution | Run extensions | Process isolation and capabilities |
 
-### 24.2. Relative limit và absolute limit
+### 24.2. Relative vs. Absolute Limits
 
-Absolute limit là số cụ thể như 128 MiB. Relative limit có thể là phần trăm memory hoặc CPU được cấp cho worker. Cần kết hợp để tránh giới hạn không phù hợp khi container size thay đổi.
+Absolute limits are fixed numbers like `128 MiB`. Relative limits can be a percentage of container CPU or memory allocated to a worker. Combine both so limits stay sensible when container sizes change.
 
 ### 24.3. Headroom
 
-Đặt giới hạn sát mức tiêu thụ bình thường có thể gây lỗi ngẫu nhiên do garbage collection, cache hoặc khác biệt runtime. Headroom cần dựa trên số liệu, không phải phỏng đoán.
+Setting limits right at normal consumption can cause random failures from garbage collection, caches, or runtime variance. Headroom must be data-driven, not guessed.
 
-### 24.4. Limit composition
+### 24.4. Limit Composition
 
-Một request có thể chịu nhiều giới hạn đồng thời: per-operation, per-tenant, per-worker và global. Khi bất kỳ hard limit nào bị vượt, hệ thống phải có hành vi rõ.
+A single request may be subject to multiple simultaneous limits: per-operation, per-tenant, per-worker, and global. When any hard limit is breached, system behavior must be explicit.
 
-## 25. Xử lý khi vượt giới hạn
+## 25. Handling Limit Breaches
 
-Khi tác vụ vượt resource budget, hệ thống cần kết thúc theo cách có kiểm soát.
+When a task exceeds its resource budget, the system must terminate it in a controlled manner.
 
-Các kết quả có thể gồm:
+Possible outcomes:
 
-- Reject trước khi bắt đầu.
-- Stop processing và trả resource-limit diagnostic.
-- Cancel external operation.
-- Terminate worker process.
-- Đưa job vào trạng thái failed hoặc cancelled.
-- Yêu cầu user giảm input hoặc chọn profile khác nếu được phép.
+- Reject before starting.
+- Stop processing and return a resource-limit diagnostic.
+- Cancel external operations.
+- Terminate the worker process.
+- Transition the job to `failed` or `cancelled`.
+- Prompt the user to reduce input or select another permitted profile.
 
-### 25.1. Error classification
+### 25.1. Error Classification
 
-Phân biệt:
+Distinguish:
 
-- InputTooLarge.
-- NestingLimitExceeded.
-- AstNodeLimitExceeded.
-- EvaluationBudgetExceeded.
-- CpuLimitExceeded.
-- WallClockTimeout.
-- MemoryLimitExceeded.
-- ExternalCallQuotaExceeded.
-- OutputLimitExceeded.
-- TenantQuotaExceeded.
+- `InputTooLarge`.
+- `NestingLimitExceeded`.
+- `AstNodeLimitExceeded`.
+- `EvaluationBudgetExceeded`.
+- `CpuLimitExceeded`.
+- `WallClockTimeout`.
+- `MemoryLimitExceeded`.
+- `ExternalCallQuotaExceeded`.
+- `OutputLimitExceeded`.
+- `TenantQuotaExceeded`.
 
-Mã lỗi ổn định giúp client hiểu có nên sửa input, retry sau hay liên hệ administrator.
+Stable error codes tell clients whether to shrink input, retry later, or contact an administrator.
 
-### 25.2. Không retry tự động mọi lỗi
+### 25.2. Do Not Automatically Retry Every Error
 
-Input vượt hard limit sẽ không tự hết khi retry. Rate limit có thể retry sau Retry-After; timeout do dependency tạm thời có thể retry có giới hạn. Client cần phân biệt retryable và non-retryable.
+Inputs exceeding hard limits will not succeed on retry. Rate limits can retry after `Retry-After`; temporary dependency timeouts can retry within bounds. Clients must distinguish retryable from non-retryable errors.
 
-### 25.3. Không trả stack trace
+### 25.3. Never Return Stack Traces
 
-Resource exhaustion có thể phát sinh exception từ runtime. API công khai nên trả diagnostic đã chuẩn hóa, không trả stack trace hoặc thông tin nội bộ.
+Resource exhaustion can raise runtime exceptions. Public APIs must return normalized diagnostics without stack traces or internal details.
 
-### 25.4. Partial output
+### 25.4. Partial Output
 
-Nếu tác vụ bị dừng giữa chừng, output tạm không nên bị coi là artifact hoàn chỉnh. Dùng temporary directory và publish atomically khi job thành công.
+If a task stops midway, partial output must not be mistaken for a complete artifact. Use temporary directories and publish atomically once the job succeeds.
 
-## 26. Observability và resource accounting
+## 26. Observability and Resource Accounting
 
-Không thể quản lý giới hạn hiệu quả nếu không biết tác vụ tiêu thụ gì.
+You cannot manage limits effectively without knowing what tasks consume.
 
-Metrics hữu ích:
+Useful metrics:
 
 - Source bytes.
 - Token count.
-- AST node count và depth.
+- AST node count and depth.
 - Symbol/reference count.
 - Macro expansion count.
-- Evaluation steps hoặc gas.
+- Evaluation steps or gas.
 - CPU time.
 - Wall-clock duration.
 - Peak memory.
-- External call count và latency.
-- Query duration và rows returned.
+- External call count and latency.
+- Query duration and rows returned.
 - Generated output bytes.
 - Queue wait time.
-- Cancellation và limit-exceeded count.
+- Cancellation and limit-exceeded counts.
 
-### 26.1. Metrics theo stage
+### 26.1. Per-Stage Metrics
 
-Ghi nhận thời gian và tài nguyên ở từng stage:
+Track time and resource consumption across stages:
 
 ~~~mermaid
 flowchart LR
@@ -1003,71 +1003,71 @@ flowchart LR
     F --> G[Output]
 ~~~
 
-Nếu parse chiếm 80% CPU, cần xem lexer/parser; nếu evaluate tốn thời gian, cần xem expression hoặc external call. Tổng thời gian đơn lẻ không đủ để tìm bottleneck.
+If parsing uses 80% of CPU, inspect the lexer/parser; if evaluation dominates time, inspect expressions or external calls. Total duration alone cannot pinpoint bottlenecks.
 
-### 26.2. Cardinality và privacy
+### 26.2. Cardinality and Privacy
 
-Không gắn raw source, secret hoặc dữ liệu cá nhân vào metric label. Label có cardinality cao như request ID có thể làm metrics backend quá tải.
+Never attach raw source, secrets, or personal data to metric labels. High-cardinality labels like request IDs can overload metrics backends.
 
-### 26.3. Audit
+### 26.3. Auditing
 
-Với tác vụ vượt quota hoặc plugin bị terminate, audit record có thể lưu tenant, policy version, resource category, thời điểm và job ID. Tránh lưu toàn bộ input nhạy cảm.
+For quota breaches or terminated plugins, audit records can store tenant, policy version, resource category, timestamp, and job ID. Avoid storing full sensitive inputs.
 
-### 26.4. Alert
+### 26.4. Alerts
 
-Alert có thể dựa trên:
+Alerts can trigger on:
 
-- Tỷ lệ resource limit exceeded tăng đột biến.
-- Worker memory gần ngưỡng.
-- Queue backlog tăng.
-- CPU saturation kéo dài.
-- External dependency timeout.
-- Tenant sử dụng quota bất thường.
+- Spikes in resource-limit-exceeded rates.
+- Worker memory nearing thresholds.
+- Growing queue backlogs.
+- Sustained CPU saturation.
+- External dependency timeouts.
+- Anomalous tenant quota consumption.
 
-### 26.5. Capacity planning
+### 26.5. Capacity Planning
 
-Metrics lịch sử giúp dự đoán số worker, memory, CPU và storage cần thiết. Capacity planning cần xét peak concurrency và phân bố workload, không chỉ average.
+Historical metrics help forecast needed workers, memory, CPU, and storage. Capacity planning must consider peak concurrency and workload distributions, not just averages.
 
-## 27. Kiểm thử resource limits
+## 27. Testing Resource Limits
 
-Resource policy cần được kiểm tra bằng test có chủ đích. Mục tiêu là xác nhận giới hạn được enforce, không làm hỏng process chủ và tạo kết quả có thể dự đoán.
+Resource policies must be tested intentionally. The goal is confirming limits are enforced without crashing the host process and producing predictable results.
 
-### 27.1. Boundary tests
+### 27.1. Boundary Tests
 
-Với giới hạn N:
+For a limit $N$:
 
-- Input có kích thước N được xử lý theo contract.
-- Input N+1 bị từ chối hoặc dừng theo policy.
-- Giá trị rỗng và giá trị sát biên được xử lý đúng.
-- Unicode nhiều byte được tính đúng theo đơn vị.
+- Inputs of size $N$ succeed per contract.
+- Inputs of size $N+1$ are rejected or stopped per policy.
+- Empty and near-boundary values are handled properly.
+- Multi-byte Unicode is measured in the proper units.
 
-### 27.2. Depth tests
+### 27.2. Depth Tests
 
-Sinh nested expression tăng dần để xác nhận parser dừng tại depth limit và không stack overflow.
+Generate progressively deeper nested expressions to confirm the parser halts at the depth limit without stack overflow.
 
-### 27.3. Expansion tests
+### 27.3. Expansion Tests
 
-Tạo macro hoặc template có fan-out lớn. Xác nhận expansion count được kiểm tra trước khi memory tăng không kiểm soát.
+Create macros or templates with large fan-out. Confirm expansion counts are checked before memory grows uncontrollably.
 
-### 27.4. Timeout tests
+### 27.4. Timeout Tests
 
-Dùng operation chậm có thể kiểm soát để xác nhận deadline được truyền qua parser/evaluator/external call và worker được giải phóng sau timeout.
+Use controllable slow operations to confirm deadlines propagate through parser/evaluator/external calls and workers are released after timeout.
 
-### 27.5. Memory tests
+### 27.5. Memory Tests
 
-Chạy worker trong memory limit riêng và xác nhận host process vẫn sống khi worker bị terminate. Theo dõi temporary file và child process sau khi dừng.
+Run workers under dedicated memory limits and confirm the host process survives when a worker is terminated. Verify temporary files and child processes are cleaned up after termination.
 
-### 27.6. Concurrency tests
+### 27.6. Concurrency Tests
 
-Gửi nhiều request đồng thời từ một tenant và nhiều tenant. Xác nhận per-tenant fairness, queue cap và global capacity.
+Send many concurrent requests from single and multiple tenants. Confirm per-tenant fairness, queue caps, and global capacity.
 
 ### 27.7. Fuzzing
 
-Fuzz parser, deserializer, macro expansion và expression evaluator để tìm input gây crash hoặc resource spike. Fuzz test nên chạy trong sandbox với giới hạn chặt.
+Fuzz parsers, deserializers, macro expansion, and expression evaluators to uncover crash-inducing or resource-spiking inputs. Fuzz tests should run inside tightly bounded sandboxes.
 
-## 28. Ví dụ thiết kế resource policy cho một DSL service
+## 28. Example: Designing a Resource Policy for a DSL Service
 
-Giả sử một API nhận DSL do khách hàng gửi để kiểm tra và sinh manifest. Service có thể định nghĩa policy phía server:
+Suppose an API accepts customer-submitted DSLs to validate and generate manifests. The service can define a server-side policy:
 
 ~~~yaml
 profile: untrusted-dsl
@@ -1098,35 +1098,35 @@ output:
   maxOutputBytes: 2097152
 ~~~
 
-Các con số chỉ để minh họa. Một triển khai thực tế cần đo workload và xác định mức phù hợp.
+Numbers are illustrative. Real deployments must measure workloads and choose suitable values.
 
-### 28.1. Request admission
+### 28.1. Request Admission
 
-API gateway kiểm tra request body size, authentication, tenant quota và rate limit trước khi đưa job vào queue.
+The API gateway verifies request body size, authentication, tenant quotas, and rate limits before enqueuing the job.
 
-### 28.2. Worker isolation
+### 28.2. Worker Isolation
 
-Job chạy trong worker process/container với CPU, memory, filesystem và network policy giới hạn. Worker nhận một execution budget đã xác thực.
+Jobs run in worker processes/containers with bounded CPU, memory, filesystem, and network policies. Workers receive an authenticated execution budget.
 
-### 28.3. Compiler enforcement
+### 28.3. Compiler Enforcement
 
-Lexer, parser, analyzer và evaluator tiêu thụ chung budget. Mỗi stage kiểm tra deadline và cancellation.
+Lexer, parser, analyzer, and evaluator share a single budget. Each stage checks deadlines and cancellation.
 
-### 28.4. External access
+### 28.4. External Access
 
-Nếu DSL cần resolve module, worker chỉ được truy cập registry allowlist và bị giới hạn download bytes, dependency count và timeout.
+If the DSL resolves modules, workers may access only allowlisted registries under download byte caps, dependency caps, and timeouts.
 
-### 28.5. Output publication
+### 28.5. Output Publication
 
-Generated files được ghi vào temporary directory. Khi compile hoàn tất và tổng output nằm trong giới hạn, service mới publish artifact.
+Generated files are written to a temporary directory. Only when compilation completes within output limits does the service publish the artifact.
 
 ### 28.6. Accounting
 
-Service ghi lại duration, CPU, peak memory, token count, AST nodes và limit status theo job/tenant. Raw DSL và secret không được đưa vào metric label.
+The service records duration, CPU, peak memory, token count, AST nodes, and limit status per job/tenant. Raw DSL and secrets are excluded from metric labels.
 
-## 29. Ví dụ: giới hạn evaluator cho expression DSL
+## 29. Example: Bounding an Expression DSL Evaluator
 
-Giả sử DSL hỗ trợ arithmetic, list, function call và loop. Runtime có thể dùng budget:
+Suppose a DSL supports arithmetic, lists, function calls, and loops. The runtime can apply a budget:
 
 ~~~text
 executionPolicy {
@@ -1139,7 +1139,7 @@ executionPolicy {
 }
 ~~~
 
-Evaluator minh họa:
+Illustrative evaluator:
 
 ~~~java
 Value evaluate(Node node, Context context) {
@@ -1161,23 +1161,23 @@ Value evaluate(Node node, Context context) {
 }
 ~~~
 
-Đây là pseudocode. Runtime thật cần bảo đảm mọi đường thực thi, kể cả function built-in và plugin callback, đều tiêu thụ budget phù hợp.
+This is pseudocode. Real runtimes must ensure every execution path—including built-in functions and plugin callbacks—consumes budget appropriately.
 
-### 29.1. Built-in function
+### 29.1. Built-in Functions
 
-Một built-in sort có thể tính cost dựa trên số phần tử. Regex function có thể cần cost lớn hơn và timeout riêng. Nếu một function không thể được đo hoặc dừng, không nên expose nó cho input không tin cậy.
+A built-in sort can charge cost proportional to element count. Regex functions may require higher cost and dedicated timeouts. If a function cannot be metered or interrupted, do not expose it to untrusted input.
 
-### 29.2. Function call và recursion
+### 29.2. Function Calls and Recursion
 
-Trước khi gọi function, tăng call depth; khi function kết thúc, giảm depth trong finally hoặc cơ chế tương đương để không làm sai trạng thái khi có exception.
+Increment call depth before calling a function; decrement depth in a `finally` block or equivalent so exceptions never corrupt state.
 
-### 29.3. Collection allocation
+### 29.3. Collection Allocations
 
-Trước khi tạo collection, kiểm tra expected size nếu có thể. Với generator lazy, vẫn cần giới hạn số phần tử được consume để tránh một consumer lặp vô hạn.
+Check expected size before allocating collections when possible. For lazy generators, still bound consumed elements so a consumer cannot loop infinitely.
 
-## 30. Ví dụ: resource limits cho query DSL
+## 30. Example: Resource Limits for a Query DSL
 
-Một Query DSL nhận filter động có thể đặt:
+A query DSL accepting dynamic filters can enforce:
 
 ~~~text
 queryPolicy "interactive-search" {
@@ -1192,27 +1192,27 @@ queryPolicy "interactive-search" {
 }
 ~~~
 
-Khi build query, compiler kiểm tra cấu trúc AST. Khi execute, runtime áp dụng parameter limit, statement timeout, result limit và connection quota.
+When building queries, the compiler checks AST structure. At execution, the runtime enforces parameter limits, statement timeouts, result caps, and connection quotas.
 
-### 30.1. Giới hạn trước execution
+### 30.1. Pre-Execution Limits
 
-AST có quá nhiều join có thể bị từ chối trước khi gửi tới database. Điều này tiết kiệm connection và giúp thông báo lỗi rõ.
+An AST with too many joins can be rejected before hitting the database. This preserves connections and yields clear error messages.
 
-### 30.2. Giới hạn tại database
+### 30.2. Database-Side Limits
 
-Application timeout không phải lúc nào cũng dừng query phía database. Dùng statement timeout hoặc cancellation API của driver khi được hỗ trợ.
+Application timeouts do not always halt database-side query execution. Use driver statement timeouts or cancellation APIs where supported.
 
-### 30.3. Giới hạn result
+### 30.3. Result Limits
 
-Không tải toàn bộ hàng vào memory rồi mới cắt. Dùng LIMIT, cursor hoặc streaming có giới hạn để database và ứng dụng không tạo kết quả khổng lồ.
+Never load all rows into memory and slice afterward. Use `LIMIT`, cursors, or bounded streaming so neither database nor application constructs huge results.
 
-### 30.4. Query plan
+### 30.4. Query Plans
 
-Với query quan trọng, có thể kiểm tra execution plan hoặc cost estimate trong môi trường phù hợp. Không thực thi mọi query của người dùng với quyền hoặc chi phí không giới hạn chỉ vì AST hợp lệ.
+For critical queries, inspect execution plans or cost estimates in suitable environments. Never run arbitrary user queries with unbounded permissions or cost simply because the AST is valid.
 
-## 31. Ví dụ: resource limits cho build DSL
+## 31. Example: Resource Limits for a Build DSL
 
-Một build DSL có thể định nghĩa task graph:
+A build DSL can define a task graph:
 
 ~~~text
 buildPolicy "ci" {
@@ -1226,87 +1226,87 @@ buildPolicy "ci" {
 }
 ~~~
 
-### 31.1. Task graph
+### 31.1. Task Graphs
 
-Giới hạn node và edge trước khi scheduler bắt đầu chạy. Phát hiện cycle và từ chối graph không hợp lệ.
+Cap nodes and edges before the scheduler starts. Detect cycles and reject invalid graphs.
 
-### 31.2. Parallel execution
+### 31.2. Parallel Execution
 
-Max parallel tasks bảo vệ CPU và memory. Scheduler có thể điều chỉnh concurrency theo loại task thay vì chỉ dựa vào số lượng.
+Max parallel tasks protects CPU and memory. Schedulers can tune concurrency by task type rather than raw count alone.
 
-### 31.3. Child process
+### 31.3. Child Processes
 
-Mỗi process cần timeout, output cap và resource limit. Khi task bị cancel, process con cũng cần được terminate.
+Each process requires a timeout, output cap, and resource limits. When a task is canceled, child processes must also be terminated.
 
-### 31.4. Cache và artifact
+### 31.4. Caches and Artifacts
 
-Giới hạn cache eviction, artifact retention và tổng disk usage. Không để build thất bại vì disk đầy mà không có diagnostics.
+Bound cache eviction, artifact retention, and total disk usage. Never let builds fail from full disks without clear diagnostics.
 
-## 32. Những lỗi thiết kế thường gặp
+## 32. Common Design Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ giới hạn file size | AST hoặc expansion vẫn có thể rất lớn | Giới hạn token, node, depth và expansion |
-| Chỉ dùng timeout | Memory có thể tăng vọt trước deadline | Kết hợp time và memory limit |
-| Chỉ đo CPU | I/O có thể chờ vô hạn | Có wall-clock deadline và I/O timeout |
-| Parser đệ quy không giới hạn | Stack overflow | Depth limit và parser stack có kiểm soát |
-| Macro không có expansion cap | AST amplification | Giới hạn depth, invocation và generated nodes |
-| Retry vô hạn | Tăng tải lên dependency | Retry budget và backoff |
-| Queue không giới hạn | Backlog chiếm memory và tăng latency | Bounded queue và backpressure |
-| Plugin chạy chung process không kiểm soát | Plugin có thể làm sập host | Process isolation và capability |
-| Cho caller tự nâng quota | Resource policy mất tác dụng | Policy từ nguồn tin cậy |
-| Chỉ có quota per-tenant | Tổng tải vẫn vượt global capacity | Per-tenant và global limit |
-| Chỉ giới hạn output sau khi tạo xong | Memory/disk đã bị tiêu thụ | Streaming có cap hoặc temporary output |
-| Không truyền cancellation | Worker tiếp tục chạy sau khi request kết thúc | Deadline và cancellation propagation |
-| Dùng mock để kiểm tra timeout | Không phản ánh driver hoặc OS thật | Integration tests trong sandbox |
-| Không đo resource usage | Không biết limit có phù hợp | Metrics theo stage và workload |
-| Log toàn bộ input khi lỗi | Tốn storage và có thể lộ secret | Diagnostic cap và redaction |
-| Coi container là bảo vệ tuyệt đối | Quyền host hoặc network vẫn có thể rộng | Hardening sandbox và least privilege |
+| Limiting file size only | ASTs or expansions can still blow up | Cap tokens, nodes, depth, and expansions |
+| Using timeouts only | Memory can spike before the deadline | Combine time and memory limits |
+| Measuring CPU only | I/O can hang indefinitely | Enforce wall-clock deadlines and I/O timeouts |
+| Unbounded recursive parsers | Stack overflow | Depth limits and controlled parser stacks |
+| Macros without expansion caps | AST amplification | Cap depth, invocations, and generated nodes |
+| Infinite retries | Amplified load on dependencies | Retry budgets and backoff |
+| Unbounded queues | Backlogs exhaust memory and raise latency | Bounded queues and backpressure |
+| Uncontrolled in-process plugins | Plugins can crash the host | Process isolation and capabilities |
+| Letting callers raise their own quotas | Resource policies become ineffective | Derive policies from trusted sources |
+| Per-tenant quotas only | Aggregate load exceeds global capacity | Enforce both per-tenant and global limits |
+| Capping output only after creation | Memory/disk already consumed | Bounded streaming or temporary outputs |
+| Not propagating cancellation | Workers keep running after request ends | Propagate deadlines and cancellation |
+| Testing timeouts with mocks only | Fails to reflect real drivers or OS | Integration tests in sandboxes |
+| Not measuring resource usage | Unknown whether limits fit | Per-stage and per-workload metrics |
+| Logging entire inputs on error | Wastes storage and can leak secrets | Diagnostic caps and redaction |
+| Treating containers as absolute protection | Host privileges or networks may remain broad | Sandbox hardening and least privilege |
 
-## 33. Quy trình thiết kế resource limits cho DSL
+## 33. Process for Designing DSL Resource Limits
 
-Một quy trình thực tế có thể gồm:
+A practical process may include:
 
-1. **Xác định nguồn input:** repository, API, plugin, registry hoặc generated source.
-2. **Xác định tài nguyên cần bảo vệ:** CPU, memory, I/O, worker, database, network và storage.
-3. **Lập threat model:** attacker có thể chọn input, concurrency và external dependency nào?
-4. **Đo workload hợp lệ:** source size, token count, AST size, compile time và peak memory.
-5. **Đặt admission limits:** request size, file count, rate và queue capacity.
-6. **Đặt parser limits:** token, depth, node và diagnostics.
-7. **Đặt semantic limits:** symbols, references, graph size và inference steps.
-8. **Đặt runtime budget:** gas, loop, recursion, memory và deadline.
-9. **Đặt external limits:** timeout, response size, call count và retry budget.
-10. **Cô lập plugin:** process, container hoặc Wasm sandbox cùng capability.
-11. **Đặt output limits:** file count, bytes, logs và diagnostics.
-12. **Thiết kế fairness:** per-tenant quota, global quota và scheduler.
-13. **Định nghĩa exceed behavior:** reject, cancel, terminate, retry hoặc approval.
-14. **Instrument:** metrics theo stage, tenant và policy version.
-15. **Kiểm thử boundary và adversarial input:** stress, fuzz, timeout và concurrency.
-16. **Điều chỉnh có kiểm soát:** version policy và review false rejection.
+1. **Identify input sources:** repositories, APIs, plugins, registries, or generated source.
+2. **Identify resources to protect:** CPU, memory, I/O, workers, databases, networks, and storage.
+3. **Build a threat model:** which inputs, concurrency, and external dependencies can an attacker control?
+4. **Measure valid workloads:** source sizes, token counts, AST sizes, compile times, and peak memory.
+5. **Set admission limits:** request sizes, file counts, rates, and queue capacities.
+6. **Set parser limits:** tokens, depth, nodes, and diagnostics.
+7. **Set semantic limits:** symbols, references, graph sizes, and inference steps.
+8. **Set runtime budgets:** gas, loops, recursion, memory, and deadlines.
+9. **Set external limits:** timeouts, response caps, call counts, and retry budgets.
+10. **Isolate plugins:** processes, containers, or Wasm sandboxes with capabilities.
+11. **Set output limits:** file counts, bytes, logs, and diagnostics.
+12. **Design fairness:** per-tenant quotas, global quotas, and schedulers.
+13. **Define breach behavior:** reject, cancel, terminate, retry, or require approval.
+14. **Instrument:** metrics per stage, tenant, and policy version.
+15. **Test boundaries and adversarial inputs:** stress, fuzzing, timeouts, and concurrency.
+16. **Tune under control:** version policies and review false rejections.
 
-Giới hạn cần được ghi rõ trong contract API hoặc tài liệu DSL. Client nên biết kích thước, thời gian hoặc quota tối đa để có thể chia nhỏ tác vụ phù hợp.
+Limits should be documented in API contracts or DSL documentation. Clients should know maximum sizes, durations, and quotas so they can split tasks appropriately.
 
-## 34. Tiêu chí của một resource policy tốt
+## 34. Criteria for a Good Resource Policy
 
-Một resource policy tốt bảo vệ hệ thống mà vẫn cho phép workload hợp lệ hoàn thành. Nó có phạm vi rõ, được lấy từ nguồn tin cậy, có thể quan sát và có hành vi xác định khi vượt ngưỡng.
+A good resource policy protects the system while still letting valid workloads finish. It has clear scope, comes from trusted sources, is observable, and behaves deterministically on breach.
 
-Các câu hỏi quan trọng:
+Key questions:
 
-- Đầu vào đến từ ai và mức độ tin cậy nào?
-- Có giới hạn byte, file count, token count và archive expansion không?
-- Parser có giới hạn nesting, token, AST node và error recovery không?
-- Macro, import và template có expansion cap không?
-- Semantic analysis có giới hạn symbol, reference, graph và inference không?
-- Evaluator có step/gas budget, call depth và loop limit không?
-- Regex, sorting, join và collection growth có được kiểm soát không?
-- External call có timeout, response cap và retry budget không?
-- Plugin có process isolation và capability tối thiểu không?
-- Queue, worker, connection và concurrency có giới hạn không?
-- Output và diagnostics có byte/count cap không?
-- Per-tenant quota có kết hợp global capacity limit không?
-- Cancellation có được truyền xuyên suốt và cleanup đầy đủ không?
-- Resource policy có đến từ server hoặc administrator đáng tin cậy không?
-- Khi vượt giới hạn, lỗi có phân loại và retry semantics rõ không?
-- Metrics có cho biết stage nào tiêu thụ tài nguyên và tenant nào vượt quota không?
+- Who supplies the input and at what trust level?
+- Are byte, file count, token count, and archive expansion limits enforced?
+- Does the parser cap nesting, tokens, AST nodes, and error recovery?
+- Do macros, imports, and templates have expansion caps?
+- Does semantic analysis cap symbols, references, graphs, and inference?
+- Does the evaluator enforce step/gas budgets, call depth, and loop limits?
+- Are regexes, sorting, joins, and collection growth controlled?
+- Do external calls have timeouts, response caps, and retry budgets?
+- Do plugins run with process isolation and minimal capabilities?
+- Are queues, workers, connections, and concurrency bounded?
+- Do outputs and diagnostics enforce byte/count caps?
+- Are per-tenant quotas combined with global capacity limits?
+- Is cancellation propagated end-to-end with complete cleanup?
+- Do resource policies come from trusted servers or administrators?
+- Are limit-breach errors clearly classified with explicit retry semantics?
+- Do metrics reveal which stages consume resources and which tenants hit quotas?
 
-Giới hạn tài nguyên là một phần của thiết kế bảo mật DSL, bởi một ngôn ngữ an toàn cần kiểm soát cả điều gì được phép diễn đạt lẫn chi phí để xử lý và thực thi điều đó. Khi input, parser, AST, semantic analysis, evaluator, plugin, I/O, output và concurrency đều có budget phù hợp, hệ thống có thể từ chối workload bất thường sớm, cô lập lỗi và giữ năng lực phục vụ cho các tác vụ khác. Resource policy cần được đo lường, enforce ở đúng ranh giới và cập nhật theo workload thực tế để duy trì cả availability lẫn khả năng sử dụng.
+Resource limits are an integral part of DSL security design because a secure language must govern both what can be expressed and the cost to process and execute it. When inputs, parsers, ASTs, semantic analysis, evaluators, plugins, I/O, outputs, and concurrency all carry appropriate budgets, the system can reject abnormal workloads early, isolate faults, and preserve capacity for other tasks. Resource policies must be measured, enforced at proper boundaries, and tuned against real workloads to sustain both availability and usability.

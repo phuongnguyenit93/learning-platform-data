@@ -1,10 +1,10 @@
-# HyperLogLog cho ước lượng số phần tử phân biệt
+# HyperLogLog for Distinct Element Count Estimation
 
-## 1. Bài toán đếm số phần tử phân biệt
+## 1. The Distinct Element Counting Problem
 
-Một dịch vụ có thể nhận hàng tỷ sự kiện mỗi ngày và cần biết có bao nhiêu người dùng khác nhau, bao nhiêu địa chỉ IP đã truy cập hoặc bao nhiêu sản phẩm được xem. Đây là bài toán **đếm cardinality**: đếm số phần tử phân biệt trong một luồng hoặc một tập dữ liệu.
+A service may receive billions of events per day and need to know how many distinct users, distinct IP addresses, or distinct products were viewed. This is the **cardinality counting** problem: counting the number of distinct elements in a stream or dataset.
 
-Cách trực tiếp là đưa mọi khóa vào một set:
+The straightforward approach puts every key into a set:
 
 ~~~python
 unique_users = set()
@@ -14,45 +14,45 @@ for event in events:
 count = len(unique_users)
 ~~~
 
-Kết quả chính xác, nhưng bộ nhớ tăng theo số ID phân biệt. Nếu cardinality lên tới hàng trăm triệu hoặc hàng tỷ, tập hợp có thể chiếm nhiều RAM hơn ngân sách của dịch vụ.
+The result is exact, yet memory grows with the number of distinct IDs. If cardinality reaches hundreds of millions or billions, the set can consume more RAM than the service's budget.
 
-**HyperLogLog (HLL)** là cấu trúc dữ liệu xác suất dùng một số lượng nhỏ register để ước lượng cardinality. Nó không giữ danh sách ID; thay vào đó, HLL quan sát các mẫu bit của giá trị băm và tổng hợp thông tin thành một ước lượng.
+**HyperLogLog (HLL)** is a probabilistic data structure that uses a small number of registers to estimate cardinality. It does not retain the list of IDs; instead, HLL observes bit patterns of hash values and aggregates that information into an estimate.
 
-Đánh đổi chính:
+Key trade-offs:
 
-- Bộ nhớ tăng theo số register m, không tăng tuyến tính theo số phần tử đã thấy.
-- Sai số chuẩn tương đối giảm xấp xỉ theo \(1/\sqrt{m}\).
-- HLL hỗ trợ hợp nhất các bản tóm tắt để đếm hợp của nhiều luồng.
-- Kết quả là ước lượng thống kê, không phải số đếm chính xác.
+- Memory scales with register count m, not linearly with the number of seen elements.
+- Relative standard error decreases approximately as \(1/\sqrt{m}\).
+- HLL supports merging summaries to count the union of multiple streams.
+- The output is a statistical estimate, not an exact count.
 
-Trong module **COMPUTER_SCIENCE_DATA_STRUCTURES**, người học xây dựng nền tảng qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; trọng tâm là bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Bài thuộc chương **Cấu trúc xác suất** này tập trung vào HyperLogLog và cách dùng nó để ước lượng số phần tử phân biệt với bộ nhớ nhỏ.
+In the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, learners build foundations across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs; the focus is on invariants, operations, and time/space complexity to select the right structure. This lesson in the **Probabilistic Structures** chapter focuses on HyperLogLog and how to use it to estimate distinct counts in small memory.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao số bit 0 đứng đầu của hash cung cấp thông tin về cardinality.
-2. Mô tả cách chia hash thành register index và phần rank.
-3. Cập nhật register bằng phép lấy maximum.
-4. Giải thích harmonic estimator và hiệu chỉnh cardinality nhỏ.
-5. Ước lượng sai số chuẩn từ số register.
-6. Cài đặt HLL có add, estimate và merge.
-7. Nêu các giả định về hash, giới hạn xóa và cách kiểm thử với tập chính xác.
+1. Explain why leading 0 bits of a hash carry information about cardinality.
+2. Describe how a hash is split into a register index and a rank.
+3. Update registers using the maximum operation.
+4. Explain the harmonic estimator and small-cardinality correction.
+5. Estimate standard error from register count.
+6. Implement HLL with `add`, `estimate`, and `merge`.
+7. State hashing assumptions, deletion limitations, and testing against exact sets.
 
-## 2. Vì sao hash cho biết quy mô của tập?
+## 2. Why Do Hashes Reveal Set Scale?
 
-Giả sử hàm băm phân bố đều trên chuỗi bit. Khi đó:
+Assume a hash function produces uniformly distributed bit strings. Then:
 
-- Xác suất bit đầu tiên bằng 0 xấp xỉ 1/2.
-- Xác suất hai bit đầu đều bằng 0 xấp xỉ 1/4.
-- Xác suất ba bit đầu đều bằng 0 xấp xỉ 1/8.
-- Xác suất có r bit 0 liên tiếp ở đầu xấp xỉ \(2^{-r}\).
+- Probability the first bit is 0 is approximately 1/2.
+- Probability the first two bits are 0 is approximately 1/4.
+- Probability the first three bits are 0 is approximately 1/8.
+- Probability of r consecutive leading 0 bits is approximately \(2^{-r}\).
 
-Một hash có nhiều bit 0 đứng đầu là sự kiện hiếm. Nếu quan sát được một chuỗi có r bit 0 đứng đầu, ta có trực giác rằng đã thử đủ nhiều phần tử để gặp một mẫu hiếm như vậy.
+A hash with many leading 0 bits is a rare event. Observing a string with r leading 0 bits gives the intuition that enough distinct elements were hashed to encounter such a rare pattern.
 
-Với n phần tử phân biệt được băm độc lập, số bit 0 đứng đầu lớn nhất quan sát được thường có quy mô gần \(\log_2 n\). HLL cải thiện ước lượng thô này bằng cách chia hash vào nhiều nhóm và kết hợp nhiều quan sát.
+With n distinct elements hashed independently, the maximum number of leading 0 bits observed typically scales around \(\log_2 n\). HLL refines this rough estimator by partitioning hashes across many buckets and combining observations.
 
-### 2.1. Ví dụ trực giác
+### 2.1. Intuitive Example
 
-Giả sử phần hash được quan sát có các chuỗi:
+Suppose the observed hash portions contain:
 
 ~~~text
 1010...
@@ -62,138 +62,138 @@ Giả sử phần hash được quan sát có các chuỗi:
 0000...
 ~~~
 
-Số bit 0 đứng đầu lần lượt là 0, 2, 3, 0, 4. Giá trị lớn nhất là 4. Một nhóm có nhiều quan sát hơn thường có cơ hội gặp chuỗi hiếm với nhiều số 0 đầu hơn.
+Leading 0 counts are 0, 2, 3, 0, and 4 respectively. The maximum is 4. A group with more observations has a higher chance of encountering rare strings with more leading zeros.
 
-Không nên dùng duy nhất giá trị lớn nhất của toàn bộ hash để ước lượng chính xác; một ngoại lệ hiếm có thể làm kết quả dao động mạnh. HLL chia dữ liệu thành nhiều register để lấy nhiều ước lượng cục bộ rồi kết hợp chúng.
+You should not rely solely on a single global maximum across all hashes; one rare outlier can swing the estimate wildly. HLL splits data across many registers to gather multiple local observations and combine them.
 
-## 3. Chia hash thành register index và rank
+## 3. Splitting a Hash into Register Index and Rank
 
-HLL dùng một hash có b chiều rộng bit. Trong ví dụ này, b = 64.
+HLL uses a hash of width b bits. In this example, b = 64.
 
-Chọn precision p, với:
+Choose precision p, giving:
 
 \[
 m=2^p
 \]
 
-register.
+registers.
 
-Mỗi hash được chia thành hai phần:
+Each hash is divided into two parts:
 
-1. p bit đầu dùng làm chỉ số register.
-2. b − p bit còn lại dùng để đo rank, tức số bit 0 đứng đầu cộng 1.
+1. The first p bits serve as the register index.
+2. The remaining b − p bits measure rank, i.e., the number of leading 0 bits plus 1.
 
-Với hash h:
+For hash h:
 
 \[
-index(h)=\text{giá trị nguyên của p bit đầu}
+index(h)=\text{integer value of the first p bits}
 \]
 
 \[
-rank(h)=\text{số bit 0 đầu của phần còn lại}+1.
+rank(h)=\text{number of leading 0 bits in the remainder}+1.
 \]
 
-Nếu phần còn lại toàn bit 0, rank bằng b − p + 1.
+If the remainder is all 0 bits, rank equals b − p + 1.
 
-### 3.1. Ví dụ với hash 8 bit
+### 3.1. Example with an 8-Bit Hash
 
-Để dễ nhìn, giả sử b = 8 và p = 2:
+For illustration, suppose b = 8 and p = 2:
 
 ~~~text
 Hash:          10 000101
                ^^ ^^^^^^
                |     |
-               |     +-- suffix dùng tính rank
-               +-------- index register
+               |     +-- suffix used to compute rank
+               +-------- register index
 
 index = binary(10) = 2
 suffix = 000101
 rank = 3 + 1 = 4
 ~~~
 
-Ta cập nhật register số 2 bằng maximum giữa giá trị cũ và rank mới.
+We update register 2 with the maximum of its old value and the new rank.
 
-### 3.2. Vì sao cần nhiều register?
+### 3.2. Why Are Multiple Registers Needed?
 
-Hai phần tử có thể rơi vào cùng một register. Mỗi register giữ rank lớn nhất đã thấy trong nhóm đó. Nhiều register cung cấp nhiều quan sát độc lập hơn, giảm phương sai của ước lượng.
+Two elements can map to the same register. Each register stores the largest rank observed in that group. More registers provide more independent observations, reducing the variance of the estimate.
 
-Nếu chỉ có một register, một hash bất thường có thể chi phối toàn bộ kết quả. Khi có m register, ta kết hợp thông tin của nhiều nhóm.
+With only one register, one unusual hash can dominate the entire output. With m registers, information from many groups is combined.
 
-## 4. Bất biến của HyperLogLog
+## 4. HyperLogLog Invariants
 
-Với m register \(M[0],M[1],\ldots,M[m-1]\), HLL chuẩn giữ các bất biến:
+Given m registers \(M[0],M[1],\ldots,M[m-1]\), standard HLL maintains these invariants:
 
-1. Số register luôn bằng \(m=2^p\).
-2. Register chỉ tăng hoặc giữ nguyên khi thêm phần tử.
-3. \(M[j]\) là rank lớn nhất của các hash đã được gán vào register j.
-4. Mỗi phần tử được chuẩn hóa và băm bằng cùng một quy tắc.
-5. Các bản HLL muốn merge phải có cùng precision và cấu hình hash.
-6. Register có miền giá trị hợp lệ theo số bit suffix.
+1. Register count always equals \(m=2^p\).
+2. Registers only increase or stay the same when adding elements.
+3. \(M[j]\) is the largest rank among hashes assigned to register j.
+4. Every element is normalized and hashed under the exact same rule.
+5. HLL instances to be merged must share the same precision and hash configuration.
+6. Register values stay within the valid domain defined by suffix bit count.
 
-Thao tác thêm phần tử chỉ thay đổi một register:
+Adding an element modifies at most one register:
 
 \[
 M[index]\leftarrow\max(M[index],rank).
 \]
 
-HLL không lưu phần tử gốc, nên không thể tìm lại ID hoặc xóa riêng một ID từ các register.
+HLL does not store original elements, so you cannot retrieve IDs or delete an individual ID from registers.
 
-## 5. Cập nhật register bằng maximum
+## 5. Updating Registers with Maximum
 
-Với mỗi phần tử x:
+For each element x:
 
-1. Tính hash ổn định h(x).
-2. Lấy p bit đầu để tìm register j.
-3. Tính rank của phần suffix.
-4. Cập nhật \(M[j]=\max(M[j],rank)\).
+1. Compute stable hash h(x).
+2. Take the first p bits to get register index j.
+3. Compute the rank of the suffix.
+4. Update \(M[j]=\max(M[j],rank)\).
 
-Ví dụ:
+Example:
 
 ~~~text
-Register 2 hiện tại = 3
-Phần tử A cho index=2, rank=4
-Register 2 mới = max(3, 4) = 4
+Current register 2 = 3
+Element A gives index=2, rank=4
+New register 2 = max(3, 4) = 4
 
-Phần tử B cho index=2, rank=2
-Register 2 vẫn = max(4, 2) = 4
+Element B gives index=2, rank=2
+Register 2 remains = max(4, 2) = 4
 ~~~
 
-Phép maximum khiến trạng thái chỉ tăng. Thêm lại cùng một phần tử không làm register giảm hoặc thay đổi kết quả đã ghi nhận; HLL có tính chất idempotent theo phép thêm trùng.
+The maximum operation makes state monotonically non-decreasing. Adding the same element again never reduces a register or alters the recorded result; HLL is idempotent with respect to duplicate insertions.
 
-## 6. Ước lượng cardinality từ các register
+## 6. Estimating Cardinality from Registers
 
-Một register có rank lớn cho thấy nhóm của nó có thể đã nhận nhiều phần tử. Ta chuyển rank thành giá trị \(2^{-M[j]}\), rồi lấy trung bình điều hòa (harmonic mean) của các register.
+A register with a high rank suggests its group has seen many elements. We convert each rank to \(2^{-M[j]}\) and take the harmonic mean across registers.
 
-Đặt:
+Let:
 
 \[
 Z=\sum_{j=0}^{m-1}2^{-M[j]}.
 \]
 
-Ước lượng thô:
+Raw estimate:
 
 \[
 E=\alpha_m\frac{m^2}{Z}.
 \]
 
-Trong đó \(\alpha_m\) là hằng số hiệu chỉnh phụ thuộc số register:
+Where \(\alpha_m\) is a bias-correction constant depending on register count:
 
 | m | \(\alpha_m\) |
 | ---: | ---: |
 | 16 | 0.673 |
 | 32 | 0.697 |
 | 64 | 0.709 |
-| từ 128 trở lên | \(0.7213/(1+1.079/m)\) |
+| 128 and above | \(0.7213/(1+1.079/m)\) |
 
-### 6.1. Vì sao dùng trung bình điều hòa?
+### 6.1. Why Use the Harmonic Mean?
 
-Trung bình điều hòa làm các giá trị nhỏ có ảnh hưởng lớn hơn so với trung bình cộng thông thường. Đây là lựa chọn phù hợp với đại lượng \(2^{-rank}\), vốn giảm rất nhanh khi rank tăng.
+The harmonic mean gives smaller values greater weight than an ordinary arithmetic mean. This fits the quantity \(2^{-rank}\), which shrinks exponentially as rank increases.
 
-Nếu dùng trung bình cộng trực tiếp trên rank, một số register có giá trị lớn có thể chi phối quá mạnh. HLL dùng estimator đã hiệu chỉnh để kết hợp thông tin ổn định hơn.
+Taking a direct arithmetic mean over ranks would let a few unusually large registers skew the result too heavily. HLL uses this calibrated estimator to combine observations more stably.
 
-### 6.2. Ví dụ tính Z
+### 6.2. Example Computing Z
 
-Giả sử có bốn register:
+Suppose there are four registers:
 
 ~~~text
 M = [1, 2, 2, 3]
@@ -203,111 +203,111 @@ Z = 2^-1 + 2^-2 + 2^-2 + 2^-3
   = 1.125
 ~~~
 
-Với m = 4, ví dụ chỉ minh họa phép tính Z; công thức alpha tiêu chuẩn được hiệu chỉnh cho các số register hợp lệ lớn hơn, không nên dùng m = 4 như cấu hình HLL chuẩn.
+With m = 4, this example only illustrates computing Z; standard alpha formulas are calibrated for larger valid register counts, so m = 4 should not be used as a standard HLL configuration.
 
-## 7. Cardinality nhỏ và Linear Counting
+## 7. Small Cardinalities and Linear Counting
 
-Khi số phần tử nhỏ so với số register, nhiều register vẫn bằng 0. Ước lượng thô có thể có bias đáng kể.
+When item count is small relative to register count, many registers remain 0. The raw estimate can suffer significant bias.
 
-Gọi V là số register vẫn bằng 0. Linear counting ước lượng cardinality bằng:
+Let V be the number of registers still equal to 0. Linear counting estimates cardinality as:
 
 \[
 E_{LC}=m\ln\frac{m}{V}.
 \]
 
-Trực giác: nếu hash phân bố đều, một phần tử mới có xác suất 1/m rơi vào một register. Khi số phần tử còn nhỏ, tỷ lệ register trống cung cấp ước lượng tốt cho số phần tử đã thấy.
+Intuition: if hashes distribute uniformly, a new element hits a given register with probability 1/m. When counts are small, the fraction of empty registers provides a good estimate of seen items.
 
-HLL cổ điển thường dùng linear counting trong vùng cardinality nhỏ, ví dụ khi ước lượng thô không vượt quá \(2.5m\) và còn register trống. Các biến thể HLL++ dùng hiệu chỉnh bias và ngưỡng thực nghiệm tinh vi hơn.
+Classical HLL typically switches to linear counting in the small-cardinality regime, e.g., when the raw estimate does not exceed \(2.5m\) and empty registers exist. HLL++ variants employ finer empirical bias corrections and switching thresholds.
 
-### 7.1. Ví dụ
+### 7.1. Example
 
-Giả sử m = 1.024 register và còn V = 1.000 register bằng 0:
+Suppose m = 1,024 registers and V = 1,000 registers remain 0:
 
 \[
 E_{LC}=1024\ln(1024/1000)\approx24.3.
 \]
 
-Ước lượng cho thấy cardinality vào khoảng 24, phù hợp với việc phần lớn register vẫn trống.
+The estimate puts cardinality around 24, matching the fact that most registers are still empty.
 
-### 7.2. Khi không còn register trống
+### 7.2. When No Empty Registers Remain
 
-Nếu V = 0, công thức linear counting không xác định. Khi đó dùng estimator chính hoặc hiệu chỉnh khác. Không được chia cho 0 hoặc áp dụng log cho V = 0.
+If V = 0, the linear counting formula is undefined. Use the main estimator or another correction. Never divide by 0 or take `log` when V = 0.
 
-## 8. Sai số tương đối và số register
+## 8. Relative Error and Register Count
 
-Với HLL cổ điển và hash đủ tốt, sai số chuẩn tương đối (relative standard error, RSE) xấp xỉ:
+For classical HLL with a good hash function, the relative standard error (RSE) is approximately:
 
 \[
 RSE\approx\frac{1.04}{\sqrt{m}}.
 \]
 
-Vì \(m=2^p\):
+Since \(m=2^p\):
 
 \[
 RSE\approx\frac{1.04}{2^{p/2}}.
 \]
 
-Bảng tham khảo:
+Reference table:
 
-| Precision p | Register m | RSE xấp xỉ |
+| Precision p | Registers m | Approx. RSE |
 | ---: | ---: | ---: |
 | 8 | 256 | 6.5% |
-| 10 | 1.024 | 3.25% |
-| 12 | 4.096 | 1.625% |
-| 14 | 16.384 | 0.8125% |
-| 16 | 65.536 | 0.40625% |
+| 10 | 1,024 | 3.25% |
+| 12 | 4,096 | 1.625% |
+| 14 | 16,384 | 0.8125% |
+| 16 | 65,536 | 0.40625% |
 
-Muốn giảm RSE khoảng một nửa, cần tăng số register lên khoảng bốn lần. Vì m là lũy thừa của hai, tăng p thêm 2 sẽ tăng m gấp bốn.
+To halve RSE, you must quadruple the register count. Since m is a power of two, increasing p by 2 quadruples m.
 
-### 8.1. RSE không phải giới hạn tuyệt đối
+### 8.1. RSE Is Not an Absolute Bound
 
-RSE mô tả độ lệch chuẩn tương đối của estimator trong mô hình thống kê. Nó không có nghĩa mọi kết quả đều nằm trong khoảng ±RSE quanh cardinality thật.
+RSE describes the relative standard deviation of the estimator in a statistical model. It does not mean every single result falls within ±RSE of the true cardinality.
 
-Nếu giả sử phân phối gần chuẩn ở vùng hoạt động phù hợp, khoảng ±1.96 RSE thường được dùng như khoảng tham khảo xấp xỉ 95%. Đây không phải bảo đảm tuyệt đối cho mọi đầu vào hoặc mọi cấu hình.
+Assuming an approximately normal distribution in the typical operating range, ±1.96 RSE is often used as an approximate 95% reference interval. This is not an absolute guarantee across all inputs or configurations.
 
-### 8.2. Chọn precision theo ngân sách
+### 8.2. Choosing Precision from a Budget
 
-Nếu muốn RSE mục tiêu r:
+For a target RSE r:
 
 \[
 m\gtrsim\left(\frac{1.04}{r}\right)^2.
 \]
 
-Sau đó chọn m là lũy thừa của hai gần nhất nhưng không nhỏ hơn giá trị cần thiết; precision là \(p=\log_2 m\).
+Then pick m as the nearest power of two no smaller than the required value; precision is \(p=\log_2 m\).
 
-Ví dụ muốn RSE khoảng 2%:
+For example, targeting RSE around 2%:
 
 \[
 m\gtrsim(1.04/0.02)^2=2704.
 \]
 
-Chọn m = 4.096, tức p = 12, cho RSE xấp xỉ 1.625%.
+Pick m = 4,096, i.e., p = 12, giving an approximate RSE of 1.625%.
 
-## 9. Cardinality rất lớn và hiệu chỉnh miền hash
+## 9. Very Large Cardinalities and Hash-Space Correction
 
-Hash b bit chỉ có \(2^b\) giá trị khác nhau. Khi cardinality tiến gần miền hash, va chạm hash trở nên đáng kể và estimator cần hiệu chỉnh.
+A b-bit hash has only \(2^b\) distinct values. As cardinality approaches the hash space size, hash collisions become significant and the estimator requires correction.
 
-Với hash b bit, một hiệu chỉnh miền lớn thường được viết:
+For a b-bit hash, a large-range correction is often written:
 
 \[
 E_{large}=-2^b\ln\left(1-\frac{E}{2^b}\right).
 \]
 
-Hiệu chỉnh này chỉ có nghĩa khi \(0\le E<2^b\). Nếu estimator thô đạt hoặc vượt miền hash, cấu trúc đã tiến tới giới hạn biểu diễn và không thể cung cấp cardinality lớn hơn một cách đáng tin cậy từ hash b bit đó.
+This correction is meaningful only when \(0\le E<2^b\). Once the raw estimator reaches or exceeds the hash space, the structure hits its representation limit and cannot reliably estimate larger cardinalities from that b-bit hash.
 
-Với hash 64 bit, vùng hiệu chỉnh lớn thường được xét khi estimator thô vượt khoảng \(2^{64}/30\). Hệ thống production nên dùng thư viện HLL đã được kiểm chứng để xử lý bias và giới hạn miền chính xác theo phiên bản thuật toán.
+With a 64-bit hash, large-range correction is typically triggered once the raw estimate exceeds roughly \(2^{64}/30\). Production systems should use proven HLL libraries to handle bias and range limits faithfully per algorithm version.
 
-## 10. Hợp nhất nhiều HyperLogLog
+## 10. Merging Multiple HyperLogLogs
 
-Một ưu điểm quan trọng của HLL là có thể merge hai sketch cùng cấu hình bằng phép maximum theo từng register:
+A major strength of HLL is merging two sketches of identical configuration by taking the element-wise maximum per register:
 
 \[
 M_{A\cup B}[j]=\max(M_A[j],M_B[j]).
 \]
 
-Sketch sau merge ước lượng cardinality của hợp hai tập A ∪ B, kể cả khi A và B có phần tử trùng nhau.
+The merged sketch estimates the cardinality of the union A ∪ B, even when A and B share overlapping elements.
 
-### 10.1. Ví dụ
+### 10.1. Example
 
 ~~~text
 HLL A registers = [1, 4, 2, 3]
@@ -316,65 +316,65 @@ HLL B registers = [2, 2, 5, 3]
 Merged registers = [2, 4, 5, 3]
 ~~~
 
-Không cần biết hai tập có bao nhiêu phần tử trùng nhau. Register max giữ lại quan sát mạnh nhất từ cả hai luồng.
+You do not need to know how many items the two sets share. Register-wise max retains the strongest observation from either stream.
 
-### 10.2. Tính chất merge
+### 10.2. Merge Properties
 
-Phép merge theo maximum có ba tính chất:
+Register-wise maximum has three algebraic properties:
 
-- Giao hoán: merge(A, B) = merge(B, A).
-- Kết hợp: merge(merge(A, B), C) = merge(A, merge(B, C)).
-- Lũy đẳng: merge(A, A) = A.
+- Commutative: `merge(A, B) = merge(B, A)`.
+- Associative: `merge(merge(A, B), C) = merge(A, merge(B, C))`.
+- Idempotent: `merge(A, A) = A`.
 
-Nhờ đó, hệ thống phân tán có thể gộp các HLL theo cây hoặc theo batch mà không phụ thuộc thứ tự gộp.
+Because of this, distributed systems can merge HLLs hierarchically in trees or batches regardless of merge order.
 
-### 10.3. Điều kiện merge
+### 10.3. Merge Conditions
 
-Chỉ merge trực tiếp khi các sketch có cùng:
+Merge directly only when sketches share:
 
-- Precision p và số register.
-- Độ rộng hash.
-- Hàm băm, phiên bản và quy tắc chuẩn hóa đầu vào.
-- Cách tách bit index/rank.
+- Precision p and register count.
+- Hash width.
+- Hash function, version, and input normalization rules.
+- Bit-splitting convention for index/rank.
 
-Nếu khác precision hoặc hash configuration, register không còn cùng ý nghĩa. Cần chuyển đổi có quy tắc hoặc xây lại từ dữ liệu gốc; không chỉ ghép hai mảng register bất kỳ.
+If precision or hash configuration differs, registers no longer have the same meaning. You need a principled conversion or a rebuild from raw data; never blindly combine arbitrary register arrays.
 
-## 11. Những thao tác HLL hỗ trợ và không hỗ trợ
+## 11. Operations HLL Supports and Does Not Support
 
-| Thao tác | HLL chuẩn |
+| Operation | Standard HLL |
 | --- | --- |
-| Thêm phần tử | Có |
-| Ước lượng cardinality | Có |
-| Merge để ước lượng hợp | Có, cùng cấu hình |
-| Kiểm tra một ID cụ thể có trong tập không | Không |
-| Liệt kê các ID đã thêm | Không |
-| Xóa riêng một ID | Không |
-| Lấy giao chính xác của hai tập | Không |
-| Ước lượng giao từ các cardinality | Có thể dùng inclusion-exclusion, nhưng sai số có thể lớn |
+| Add element | Yes |
+| Estimate cardinality | Yes |
+| Merge to estimate union | Yes, with identical configuration |
+| Check whether a specific ID is in the set | No |
+| Enumerate added IDs | No |
+| Delete an individual ID | No |
+| Get exact intersection of two sets | No |
+| Estimate intersection from cardinalities | Possible via inclusion-exclusion, though error can be large |
 
-HLL là bộ đếm cardinality, không phải set, membership filter hay cơ sở dữ liệu.
+HLL is a cardinality estimator, not a set, membership filter, or database.
 
-### 11.1. Vì sao không thể xóa?
+### 11.1. Why Cannot We Delete?
 
-Một register chỉ giữ rank lớn nhất đã quan sát. Nếu phần tử tạo rank lớn nhất bị xóa, HLL không biết rank lớn thứ hai trước đó là bao nhiêu vì thông tin đó đã bị bỏ.
+A register keeps only the maximum rank observed. If the element that produced the maximum rank is deleted, HLL does not know what the second-largest rank was because that history was discarded.
 
-Do đó, không thể giảm một register khi xóa một ID. Cách thực tế là giữ HLL theo bucket thời gian rồi bỏ bucket hết hạn, hoặc rebuild từ dữ liệu còn hiệu lực.
+Hence, you cannot decrement a register when deleting an ID. Practical approaches maintain HLLs in time buckets and drop expired buckets, or rebuild from active data.
 
-### 11.2. Ước lượng giao và sai số
+### 11.2. Estimating Intersection and Error Amplification
 
-Có thể dùng:
+You can write:
 
 \[
 |A\cap B|=|A|+|B|-|A\cup B|.
 \]
 
-Nếu có HLL cho A, B và A ∪ B, ta thay các cardinality bằng ước lượng. Tuy nhiên, sai số từ ba ước lượng cộng/trừ có thể khuếch đại, đặc biệt khi giao nhỏ so với hai tập. Không nên xem kết quả này là chính xác hoặc ổn định khi hai tập gần rời nhau.
+If you have HLLs for A, B, and A ∪ B, you can plug in their estimates. However, errors from three summed/subtracted estimates can amplify, especially when the intersection is small relative to the two sets. Do not treat this result as exact or stable when sets are nearly disjoint.
 
-## 12. Cài đặt HyperLogLog bằng Python
+## 12. Implementing HyperLogLog in Python
 
-Ta dùng hash BLAKE2b 64 bit có domain tag cố định. Đầu vào hỗ trợ str, bytes và số nguyên; mỗi kiểu được thêm prefix để tránh việc cùng một chuỗi byte vô tình đại diện cho hai kiểu dữ liệu khác nhau.
+We use a 64-bit BLAKE2b hash with a fixed domain tag. Inputs accept `str`, `bytes`, and integers; each type gets a prefix so identical byte payloads never collide across types.
 
-Các register được lưu bằng bytearray. Đây là cách gọn hơn list số nguyên Python, dù thư viện tối ưu hơn có thể pack nhiều register vào ít bit hơn.
+Registers are stored in a `bytearray`. This is more compact than a Python list of integers, though optimized libraries can bit-pack registers into even fewer bits.
 
 ~~~python
 import hashlib
@@ -387,7 +387,7 @@ class HyperLogLog:
 
     def __init__(self, precision=12):
         if type(precision) is not int or not 4 <= precision <= 16:
-            raise ValueError("precision phải là số nguyên từ 4 đến 16")
+            raise ValueError("precision must be an integer from 4 to 16")
 
         self.precision = precision
         self.register_count = 1 << precision
@@ -402,7 +402,7 @@ class HyperLogLog:
             return b"bytes:" + value
         if isinstance(value, int) and not isinstance(value, bool):
             return b"int:" + str(value).encode("ascii")
-        raise TypeError("item phải là str, bytes hoặc int")
+        raise TypeError("item must be str, bytes, or int")
 
     @classmethod
     def _hash64(cls, value):
@@ -460,11 +460,11 @@ class HyperLogLog:
 
     def merge(self, other):
         if not isinstance(other, HyperLogLog):
-            raise TypeError("other phải là HyperLogLog")
+            raise TypeError("other must be HyperLogLog")
         if self.precision != other.precision:
-            raise ValueError("không thể merge HLL khác precision")
+            raise ValueError("cannot merge HLL with different precision")
         if self.HASH_ID != other.HASH_ID:
-            raise ValueError("không thể merge HLL khác hash configuration")
+            raise ValueError("cannot merge HLL with different hash configuration")
 
         for index, value in enumerate(other.registers):
             if value > self.registers[index]:
@@ -478,32 +478,32 @@ class HyperLogLog:
 
     def validate(self):
         if len(self.registers) != self.register_count:
-            raise AssertionError("số register không khớp precision")
+            raise AssertionError("register count does not match precision")
         if any(
             value > self.suffix_bits + 1
             for value in self.registers
         ):
-            raise AssertionError("register rank vượt miền hợp lệ")
+            raise AssertionError("register rank out of valid bounds")
         return True
 ~~~
 
-### 12.1. Cách tính rank
+### 12.1. How Rank Is Computed
 
-Với suffix dài q bit:
+For a q-bit suffix:
 
-- Nếu suffix bằng 0, có q bit 0 đầu nên rank = q + 1.
-- Nếu suffix khác 0 và có bit 1 cao nhất ở vị trí tương ứng với bit_length L, số bit 0 đầu là q − L.
-- Vì rank cộng 1, ta có q - suffix.bit_length() + 1.
+- If suffix equals 0, there are q leading 0 bits, so `rank = q + 1`.
+- If suffix is non-zero with its highest 1 bit corresponding to `bit_length` L, the number of leading 0 bits is `q − L`.
+- Since rank adds 1, we get `q - suffix.bit_length() + 1`.
 
-Đây là lý do code dùng bit_length() thay vì chuyển suffix thành chuỗi nhị phân.
+That is why the code uses `bit_length()` instead of converting the suffix into a binary string.
 
-### 12.2. Vì sao hash phải ổn định?
+### 12.2. Why Must Hashes Be Stable?
 
-HLL phân chia bit hash thành index và rank. Nếu hai máy dùng hash khác nhau, cùng một ID có thể cập nhật các register khác nhau; merge khi đó không còn biểu diễn hợp của hai tập theo cùng một phép ánh xạ.
+HLL splits hash bits into index and rank. If two machines use different hashes, the same ID updates different registers; merging then fails to represent the union under a single consistent mapping.
 
-Không dùng hash() mặc định của Python làm hash bền vững giữa các tiến trình vì hash của chuỗi có thể được random hóa. Dùng cùng thuật toán, domain tag và quy tắc encode khi tạo mọi sketch cần merge.
+Never use Python's default `hash()` as a persistent hash across processes because string hashes can be randomized. Use the same algorithm, domain tag, and encoding rules when building any sketches meant to merge.
 
-## 13. Ví dụ sử dụng và kiểm tra
+## 13. Usage and Testing Example
 
 ~~~python
 users = HyperLogLog(precision=12)
@@ -514,12 +514,12 @@ estimate = users.estimate()
 assert estimate > 0
 assert users.validate()
 
-# Thêm trùng không làm thay đổi register.
+# Duplicate insertions do not alter registers.
 before = users.copy()
 users.add("u1")
 assert users.registers == before.registers
 
-# Merge hai luồng; kết quả biểu diễn hợp của hai tập.
+# Merge two streams; result represents the union of both sets.
 region_a = HyperLogLog(precision=12)
 region_b = HyperLogLog(precision=12)
 
@@ -533,11 +533,11 @@ assert region_a.validate()
 assert region_a.estimate() > 0
 ~~~
 
-Không kiểm tra estimate == 5, vì HLL là estimator. Trong test chức năng, kiểm tra bất biến register và tính chất merge; trong test thống kê, so sánh sai số trên nhiều tập dữ liệu và nhiều quy mô.
+Do not assert `estimate == 5`, because HLL is an estimator. In functional tests, verify register invariants and merge properties; in statistical tests, evaluate error across multiple datasets and scales.
 
-## 14. Đối chiếu với set chính xác
+## 14. Comparing Against an Exact Set
 
-Khi kiểm thử, giữ một set chính xác song song làm oracle:
+When testing, maintain an exact set alongside as an oracle:
 
 ~~~python
 exact = set()
@@ -559,27 +559,27 @@ else:
     relative_error = 0.0
 ~~~
 
-Set chính xác chỉ dùng để kiểm thử hoặc khi quy mô đủ nhỏ. Không nên giữ set song song trong production nếu mục tiêu của HLL là tiết kiệm bộ nhớ.
+Exact sets are only for testing or small scales. Never maintain a parallel exact set in production if HLL's goal is saving memory.
 
-### 14.1. Bộ dữ liệu kiểm thử
+### 14.1. Test Datasets
 
-Nên thử nhiều quy mô và kiểu dữ liệu:
+Test multiple scales and data patterns:
 
-- Không có phần tử.
-- Một phần tử.
-- Nhiều phần tử trùng lặp.
-- Chuỗi, bytes và số nguyên.
-- Cardinality nhỏ so với m.
-- Cardinality quanh m và lớn hơn m nhiều lần.
-- Hai luồng rời nhau.
-- Hai luồng trùng một phần hoặc trùng hoàn toàn.
-- Hash có cùng cấu hình và trường hợp cố ý thử merge sai precision.
+- Empty input.
+- Single element.
+- Heavy duplicates.
+- Strings, bytes, and integers.
+- Cardinalities small compared to m.
+- Cardinalities near m and many times larger than m.
+- Disjoint streams.
+- Partially overlapping or completely identical streams.
+- Matching hash configs and deliberately mismatched precision merge attempts.
 
-Sai số của một lần chạy không đủ để đánh giá chất lượng. Lặp qua nhiều bộ dữ liệu/seed hoặc nhiều tập khóa độc lập và xem phân phối sai số.
+Error from a single run is insufficient to judge quality. Iterate over multiple datasets/seeds or independent key sets and inspect the error distribution.
 
-## 15. HLL trong hệ thống phân tán
+## 15. HLL in Distributed Systems
 
-Một mô hình phổ biến:
+A common architecture:
 
 ~~~text
           Event stream
@@ -600,129 +600,129 @@ Một mô hình phổ biến:
        cardinality estimate
 ~~~
 
-Mỗi worker xử lý một phần dữ liệu và cập nhật HLL cục bộ. Coordinator lấy maximum theo từng register để tạo sketch của hợp.
+Each worker processes a slice of data and updates a local HLL. A coordinator takes the element-wise maximum across registers to build the union sketch.
 
-### 15.1. Không cần dữ liệu phân vùng rời nhau
+### 15.1. Disjoint Partitioning Is Not Required
 
-Nếu cùng một user xuất hiện ở nhiều worker, register max vẫn xử lý đúng cho cardinality của hợp. HLL không cộng số đếm từng worker nên không đếm trùng ID chỉ vì chúng xuất hiện ở nhiều nơi.
+If the same user hits multiple workers, register-wise max still properly estimates the union's cardinality. HLL never sums per-worker counts, so it never double-counts IDs appearing in multiple places.
 
-### 15.2. Merge lặp lại an toàn
+### 15.2. Safe Repeated Merging
 
-Do merge lũy đẳng, nhận lại cùng một sketch hai lần không làm register tăng thêm sau lần đầu. Tính chất này hữu ích cho xử lý message có thể gửi lại, miễn là sketch có cùng cấu hình.
+Because merging is idempotent, receiving the same sketch twice does not raise registers after the first merge. This property is valuable under at-least-once message delivery, provided sketches share configuration.
 
-## 16. Cửa sổ thời gian và dữ liệu hết hạn
+## 16. Time Windows and Data Expiration
 
-HLL hỗ trợ thêm và merge, nhưng không hỗ trợ xóa một phần tử riêng lẻ. Nếu cần cardinality trong 24 giờ gần nhất:
+HLL supports adding and merging, not deleting individual elements. If you need cardinality over the last 24 hours:
 
-1. Chia thời gian thành các bucket, ví dụ mỗi giờ một HLL.
-2. Mỗi bucket chỉ nhận sự kiện thuộc khoảng giờ đó.
-3. Khi truy vấn, merge các HLL thuộc cửa sổ 24 giờ.
-4. Khi bucket cũ hết hạn, bỏ toàn bộ sketch của bucket đó.
+1. Divide time into buckets, e.g., one HLL per hour.
+2. Each bucket receives only events belonging to that hour.
+3. On query, merge HLLs falling within the 24-hour window.
+4. When an old bucket expires, drop that bucket's entire sketch.
 
-Không thể lấy HLL tổng trừ HLL của giờ cũ để khôi phục các register còn lại. Phép max không có phép trừ đảo ngược.
+You cannot subtract an old hour's HLL from a total HLL to recover the remaining registers. Maximum has no inverse subtraction.
 
-Độ phân giải cửa sổ phụ thuộc kích thước bucket. Bucket nhỏ cho biên thời gian chính xác hơn nhưng cần lưu nhiều sketch hơn.
+Window granularity depends on bucket size. Smaller buckets give sharper time boundaries at the cost of storing more sketches.
 
-## 17. Bộ nhớ và hiệu năng
+## 17. Memory and Performance
 
-Với m register:
+With m registers:
 
-- Cập nhật một phần tử: O(1) phép hash và một lần cập nhật register.
-- Ước lượng cardinality: O(m).
-- Merge hai HLL: O(m).
-- Bộ nhớ register: O(m), không phụ thuộc trực tiếp cardinality n.
+- Add one element: O(1) hash evaluation and one register update.
+- Estimate cardinality: O(m).
+- Merge two HLLs: O(m).
+- Register memory: O(m), independent of cardinality n.
 
-Nếu mỗi register cần r bit, payload lý thuyết khoảng:
+If each register needs r bits, theoretical payload is around:
 
 \[
-Memory\approx m\cdot r\text{ bit}.
+Memory\approx m\cdot r\text{ bits}.
 \]
 
-Với hash 64 bit và precision p trong khoảng thông dụng, rank tối đa có thể biểu diễn bằng một số bit nhỏ; nhiều thư viện dùng register packed để tiết kiệm RAM.
+With a 64-bit hash and typical precision p, maximum rank fits in a small number of bits; many libraries bit-pack registers to save RAM.
 
-Ví dụ Python dùng bytearray nên dùng xấp xỉ m byte cho register, chưa tính object overhead. Một triển khai C/C++ có thể pack register thành ít bit hơn.
+The Python example uses a `bytearray`, taking roughly m bytes for registers excluding object overhead. A C/C++ implementation can pack registers into fewer bits.
 
-### 17.1. Chi phí hash
+### 17.1. Hashing Cost
 
-Big-O cập nhật là O(1) khi số bit hash cố định, nhưng thời gian thực tế phụ thuộc:
+Update Big-O is O(1) for fixed hash width, yet actual runtime depends on:
 
-- Độ dài khóa cần hash.
-- Thuật toán hash.
-- Cách chuẩn hóa dữ liệu đầu vào.
-- Chi phí gọi hàm và truy cập register.
+- Length of keys being hashed.
+- Hash algorithm.
+- Input normalization rules.
+- Function call and register access overhead.
 
-Nếu khóa là chuỗi rất dài, chi phí hash tăng theo độ dài chuỗi. Không nên diễn giải O(1) là thời gian không phụ thuộc kích thước payload.
+For very long string keys, hashing scales with string length. Never interpret O(1) as runtime independent of payload size.
 
-## 18. HLL cổ điển, HLL++ và sparse representation
+## 18. Classical HLL, HLL++, and Sparse Representation
 
-HLL cổ điển dùng register cố định ngay từ đầu. Điều này đơn giản và dễ merge, nhưng khi cardinality rất nhỏ, phần lớn register bằng 0.
+Classical HLL allocates fixed registers upfront. That is simple and easy to merge, yet for very small cardinalities most registers sit at 0.
 
-Các triển khai HLL++ thường bổ sung:
+HLL++ implementations typically add:
 
-- Sparse representation cho cardinality nhỏ, lưu các quan sát thưa thay vì cấp phát trạng thái dense ngay.
-- Bias correction được hiệu chỉnh thực nghiệm.
-- Linear counting hoặc ngưỡng chuyển đổi thích hợp.
-- Cách encode register và serialize tối ưu.
+- Sparse representation for small cardinalities, storing sparse observations rather than immediately allocating dense state.
+- Empirically calibrated bias correction.
+- Linear counting or tuned transition thresholds.
+- Optimized register encoding and serialization.
 
-Sparse representation giúp giảm bộ nhớ lúc dữ liệu còn ít. Khi số phần tử tăng, sketch có thể chuyển sang dense registers.
+Sparse representation cuts memory when data is small. As items grow, the sketch promotes to dense registers.
 
-Không nên giả định mọi thư viện gọi là HyperLogLog đều dùng cùng một estimator hoặc serialize tương thích. Hãy kiểm tra tài liệu thư viện, precision, hash function và version trước khi merge dữ liệu giữa hệ thống.
+Do not assume every library called HyperLogLog uses the exact same estimator or compatible serialization. Check library docs, precision, hash function, and version before merging data across systems.
 
-## 19. So sánh HyperLogLog với các lựa chọn khác
+## 19. Comparing HyperLogLog with Alternatives
 
-| Cấu trúc | Đếm distinct | Lưu phần tử | Xóa riêng phần tử | Merge |
+| Structure | Distinct Count | Stores Elements | Delete Individual Element | Merge |
 | --- | --- | --- | --- | --- |
-| Set/hash set | Chính xác | Có | Có | Hợp set chính xác |
-| Sort + unique | Chính xác | Cần lưu/đọc dữ liệu | Theo batch | Có thể gộp dữ liệu rồi unique |
-| Linear Counting | Xấp xỉ | Không | Không | Có biến thể |
-| HyperLogLog | Xấp xỉ | Không | Không | Register-wise max |
-| Bloom Filter | Không trả cardinality trực tiếp | Không | Không ở bản chuẩn | OR bit array nếu cùng cấu hình |
+| Set / hash set | Exact | Yes | Yes | Exact set union |
+| Sort + unique | Exact | Must store/read data | Batch | Merge raw data then unique |
+| Linear Counting | Approximate | No | No | Has variants |
+| HyperLogLog | Approximate | No | No | Register-wise max |
+| Bloom Filter | Does not return cardinality directly | No | Not in standard version | Bitwise OR if same config |
 
-Nếu dữ liệu nhỏ hoặc cần kết quả chính xác, set thường đơn giản hơn. HLL hữu ích khi cardinality lớn, bộ nhớ bị giới hạn và sai số thống kê có thể chấp nhận.
+If data is small or exact results are required, a set is usually simpler. HLL shines when cardinality is huge, memory is tight, and statistical error is acceptable.
 
-## 20. Các lỗi thường gặp
+## 20. Common Pitfalls
 
-| Lỗi | Hậu quả | Cách tránh |
+| Pitfall | Consequence | How to Avoid |
 | --- | --- | --- |
-| Nghĩ HLL lưu danh sách ID | Không thể truy xuất phần tử gốc | Giữ kho dữ liệu riêng nếu cần liệt kê |
-| Dùng hash không ổn định giữa worker | Merge không còn cùng không gian hash | Cố định hash algorithm và encoding |
-| Đảo phần index và suffix | Register/rank sai | Quy định rõ p bit đầu làm index |
-| Tính rank sai khi suffix bằng 0 | Rank vượt hoặc thiếu một đơn vị | Xử lý suffix 0 riêng |
-| Cộng rank vào register | Ước lượng tăng theo số lần lặp | Dùng maximum |
-| Dùng trung bình cộng thay estimator | Sai phân phối ước lượng | Dùng estimator HLL phù hợp |
-| Bỏ linear counting ở cardinality nhỏ | Bias lớn khi nhiều register trống | Dùng hiệu chỉnh small-range |
-| Chia cho số register trống khi V = 0 | Lỗi số học | Chỉ dùng linear counting khi V > 0 |
-| Merge HLL khác precision | Register không cùng ý nghĩa | Kiểm tra precision trước merge |
-| Merge khác hash function | Hợp sketch không hợp lệ | Kiểm tra hash/version/encoding |
-| Coi RSE là giới hạn tuyệt đối | Cam kết sai độ chính xác | Nêu rõ sai số chuẩn và xác suất |
-| Xóa một ID bằng cách giảm register | Có thể làm mất quan sát của ID khác | Rebuild hoặc dùng bucket thời gian |
-| Trừ HLL để tạo cửa sổ trượt | Không thể đảo phép max | Merge bucket còn hiệu lực |
-| Dùng HLL để đếm giao nhỏ | Sai số bị khuếch đại khi trừ | Dùng phương pháp phù hợp và báo độ bất định |
-| Bỏ qua hash collision | Ước lượng cardinality lớn bị sai | Chọn hash đủ rộng và hiểu miền hash |
+| Thinking HLL stores an ID list | Cannot retrieve original elements | Keep a separate store if enumeration is needed |
+| Unstable hashes across workers | Merge no longer shares hash space | Fix hash algorithm and encoding |
+| Swapping index and suffix bits | Wrong register/rank | Consistently use leading p bits as index |
+| Wrong rank when suffix is 0 | Rank off by one | Handle zero suffix explicitly |
+| Adding rank to registers | Estimate inflates on duplicates | Use maximum |
+| Using arithmetic mean instead of estimator | Wrong estimate distribution | Use proper HLL estimator |
+| Skipping linear counting at small cardinality | Large bias when many registers are empty | Apply small-range correction |
+| Dividing by zero empty registers when V = 0 | Arithmetic error | Use linear counting only when V > 0 |
+| Merging HLLs with different precisions | Registers lose aligned meaning | Check precision before merge |
+| Merging different hash functions | Invalid sketch union | Verify hash/version/encoding |
+| Treating RSE as an absolute bound | False accuracy promises | State standard error and probability clearly |
+| Deleting an ID by decrementing registers | Can erase observations of other IDs | Rebuild or use time buckets |
+| Subtracting HLLs for sliding windows | Cannot invert max | Merge active buckets |
+| Using HLL to count small intersections | Subtraction amplifies error | Use suitable methods and report uncertainty |
+| Ignoring hash collisions | Large cardinality estimates break | Choose wide enough hash and know hash range |
 
-## 21. Mini project: đếm người dùng phân biệt theo ngày
+## 21. Mini Project: Daily Distinct User Counter
 
-**Bối cảnh:** Một nền tảng nhận sự kiện từ nhiều worker và cần hiển thị số người dùng phân biệt theo ngày. Mỗi worker tạo HLL riêng; hệ thống tổng hợp theo ngày và giữ lịch sử nhiều tuần.
+**Context:** A platform receives events from multiple workers and needs to display daily distinct users. Each worker maintains its own HLL; the system aggregates per day and retains multi-week history.
 
-### 21.1. Yêu cầu
+### 21.1. Requirements
 
-- Chuẩn hóa user ID thành kiểu và encoding thống nhất.
-- Mỗi worker duy trì một HLL cho bucket ngày hiện tại.
-- Các worker dùng cùng precision và hash version.
-- Coordinator merge các HLL trong ngày.
-- Dashboard hiển thị estimated cardinality và precision/RSE.
-- Giữ bucket theo ngày để hỗ trợ truy vấn lịch sử và cửa sổ thời gian.
+- Normalize user IDs to uniform type and encoding.
+- Each worker keeps one HLL for the current day bucket.
+- All workers share identical precision and hash version.
+- Coordinator merges daily HLLs.
+- Dashboard displays estimated cardinality alongside precision/RSE.
+- Retain daily buckets for historical queries and time windows.
 
-### 21.2. Bất biến
+### 21.2. Invariants
 
-- Mọi sketch dùng cùng precision và hash configuration.
-- Register chỉ tăng trong một bucket.
-- Merge dùng maximum theo từng register.
-- Mỗi bucket chỉ nhận sự kiện trong khoảng thời gian đã định.
-- Không xóa register riêng khi user rời hệ thống.
-- Dashboard đánh dấu kết quả là estimate.
+- Every sketch uses identical precision and hash configuration.
+- Registers only increase within a bucket.
+- Merge uses element-wise maximum per register.
+- Each bucket accepts only events within its designated time interval.
+- Never decrement individual registers when users leave the system.
+- Dashboard labels results as estimates.
 
-### 21.3. Ví dụ
+### 21.3. Example
 
 ~~~python
 worker_a = HyperLogLog(precision=12)
@@ -742,172 +742,172 @@ daily_unique_users_estimate = daily.estimate()
 assert daily_unique_users_estimate > 0
 ~~~
 
-Hợp của hai worker có sáu ID phân biệt trong ví dụ. Kết quả HLL chỉ là ước lượng quanh sáu; không viết assertion bằng chính xác sáu.
+The union across both workers has six distinct IDs in this example. HLL produces an estimate near six; never assert exact equality to six.
 
-### 21.4. Tiêu chí hoàn thành
+### 21.4. Completion Criteria
 
-Project đạt yêu cầu khi:
+The project is complete when:
 
-- Mỗi worker tạo sketch cùng cấu hình.
-- Coordinator merge đúng bằng register-wise maximum.
-- ID xuất hiện ở nhiều worker không bị cộng trùng như tổng counter.
-- Có bucket theo ngày để xử lý dữ liệu hết hạn.
-- Dashboard công bố precision và sai số chuẩn dự kiến.
-- Có kiểm thử so sánh với set chính xác trên nhiều cardinality.
+- Every worker produces sketches with identical configuration.
+- Coordinator merges via register-wise maximum.
+- IDs seen by multiple workers are not double-counted like summed counters.
+- Daily buckets handle data expiration.
+- Dashboard publishes precision and expected standard error.
+- Tests compare against exact sets across multiple cardinalities.
 
-## 22. Bài tập tự luyện và gợi ý
+## 22. Practice Exercises and Hints
 
-### Bài 1 — Cardinality
+### Exercise 1 — Cardinality
 
-Một luồng có các ID a, b, a, c, b, d. Cardinality chính xác là bao nhiêu?
+A stream has IDs a, b, a, c, b, d. What is the exact cardinality?
 
-**Gợi ý:** 4.
+**Hint:** 4.
 
-### Bài 2 — Hash prefix
+### Exercise 2 — Hash Prefix
 
-Vì sao HLL cần hàm băm phân bố gần đều?
+Why does HLL require a nearly uniformly distributed hash function?
 
-**Gợi ý:** Các xác suất bit 0 đầu phải gần \(2^{-r}\) để rank phản ánh quy mô.
+**Hint:** Leading-zero probabilities must stay close to \(2^{-r}\) so rank reflects scale.
 
-### Bài 3 — Số register
+### Exercise 3 — Register Count
 
-Precision p = 10 tạo ra bao nhiêu register?
+How many registers does precision p = 10 create?
 
-**Gợi ý:** \(2^{10}=1024\).
+**Hint:** \(2^{10}=1024\).
 
-### Bài 4 — Chia hash
+### Exercise 4 — Splitting the Hash
 
-Với hash 64 bit và p = 12, suffix còn bao nhiêu bit?
+With a 64-bit hash and p = 12, how many bits remain for the suffix?
 
-**Gợi ý:** 64 − 12 = 52 bit.
+**Hint:** 64 − 12 = 52 bits.
 
-### Bài 5 — Rank
+### Exercise 5 — Rank
 
-Suffix 8 bit là 00010110. Rank bằng bao nhiêu?
+An 8-bit suffix is `00010110`. What is the rank?
 
-**Gợi ý:** Có 3 bit 0 đầu, nên rank = 4.
+**Hint:** There are 3 leading 0 bits, so rank = 4.
 
-### Bài 6 — Suffix toàn 0
+### Exercise 6 — All-Zero Suffix
 
-Suffix dài q bit và bằng 0 thì rank là bao nhiêu?
+A q-bit suffix is all zeros; what is the rank?
 
-**Gợi ý:** q + 1.
+**Hint:** q + 1.
 
-### Bài 7 — Register update
+### Exercise 7 — Register Update
 
-Register hiện bằng 5, phần tử mới cho rank 3. Giá trị mới là gì?
+A register currently equals 5, and a new item produces rank 3. What is the new value?
 
-**Gợi ý:** max(5,3) = 5.
+**Hint:** `max(5, 3) = 5`.
 
-### Bài 8 — Estimator
+### Exercise 8 — Estimator
 
-HLL dùng tổng nào để tính estimator harmonic?
+Which sum does HLL use to compute the harmonic estimator?
 
-**Gợi ý:** \(Z=\sum_j2^{-M[j]}\).
+**Hint:** \(Z=\sum_j2^{-M[j]}\).
 
-### Bài 9 — Linear counting
+### Exercise 9 — Linear Counting
 
-m = 1024 và V = 1000. Công thức ước lượng nhỏ là gì?
+m = 1024 and V = 1000. What is the small-range estimation formula?
 
-**Gợi ý:** \(m\ln(m/V)\).
+**Hint:** \(m\ln(m/V)\).
 
-### Bài 10 — Register trống
+### Exercise 10 — Empty Registers
 
-V = 0 có thể dùng linear counting không?
+When V = 0, can linear counting be used?
 
-**Gợi ý:** Không; log(m/0) không xác định.
+**Hint:** No; `log(m/0)` is undefined.
 
-### Bài 11 — Sai số chuẩn
+### Exercise 11 — Standard Error
 
-Nếu m tăng gấp bốn, RSE thay đổi thế nào?
+If m quadruples, how does RSE change?
 
-**Gợi ý:** Giảm khoảng một nửa.
+**Hint:** Roughly halves.
 
-### Bài 12 — Precision
+### Exercise 12 — Precision
 
-Muốn m = 4096, precision p bằng bao nhiêu?
+To get m = 4096, what must precision p be?
 
-**Gợi ý:** 12.
+**Hint:** 12.
 
-### Bài 13 — Merge
+### Exercise 13 — Merge
 
-Hai register có giá trị 3 và 7. Sau merge là bao nhiêu?
+Two corresponding registers hold 3 and 7. What is the merged value?
 
-**Gợi ý:** 7.
+**Hint:** 7.
 
-### Bài 14 — Merge trùng
+### Exercise 14 — Merging Duplicates
 
-Một ID xuất hiện ở cả hai worker. Merge có đếm nó hai lần không?
+An ID appears on both workers. Does merging count it twice?
 
-**Gợi ý:** Không; merge register bằng maximum, ước lượng cardinality của hợp.
+**Hint:** No; register-wise max estimates the cardinality of the union.
 
-### Bài 15 — Idempotence
+### Exercise 15 — Idempotence
 
-Merge cùng một HLL hai lần có làm register tăng sau lần đầu không?
+Does merging the same HLL twice raise registers after the first merge?
 
-**Gợi ý:** Không; max(M,M) = M.
+**Hint:** No; `max(M, M) = M`.
 
-### Bài 16 — Xóa
+### Exercise 16 — Deletion
 
-Vì sao không thể giảm một register khi xóa một ID?
+Why cannot you decrement a register when deleting an ID?
 
-**Gợi ý:** HLL không lưu rank lớn thứ hai hoặc danh sách phần tử đã tạo register đó.
+**Hint:** HLL stores neither the second-largest rank nor the list of elements that produced that register.
 
-### Bài 17 — Hash configuration
+### Exercise 17 — Hash Configuration
 
-Hai HLL cùng precision nhưng khác hash function có merge trực tiếp được không?
+Can two HLLs with identical precision but different hash functions merge directly?
 
-**Gợi ý:** Không; các register không đại diện cùng ánh xạ.
+**Hint:** No; registers do not represent the same mapping.
 
-### Bài 18 — Sliding window
+### Exercise 18 — Sliding Windows
 
-Muốn đếm distinct 24 giờ gần nhất, có thể làm gì?
+To count distinct elements over the past 24 hours, what can you do?
 
-**Gợi ý:** Dùng HLL theo bucket thời gian, merge bucket còn trong cửa sổ.
+**Hint:** Maintain time-bucketed HLLs and merge buckets inside the window.
 
-### Bài 19 — RSE
+### Exercise 19 — RSE
 
-RSE có phải bảo đảm mọi lần chạy sai không quá 1.04/sqrt(m) không?
+Does RSE guarantee every run errs by at most `1.04/sqrt(m)`?
 
-**Gợi ý:** Không; đó là sai số chuẩn tương đối xấp xỉ.
+**Hint:** No; it is an approximate relative standard error.
 
-### Bài 20 — Chọn cấu trúc
+### Exercise 20 — Structure Selection
 
-Nếu cần liệt kê tất cả user ID phân biệt, HLL có đáp ứng không?
+If you need to list all distinct user IDs, can HLL satisfy that?
 
-**Gợi ý:** Không; cần set hoặc kho dữ liệu chính xác.
+**Hint:** No; an exact set or data store is required.
 
-## 23. Checklist và tổng kết
+## 23. Checklist and Summary
 
-Trước khi triển khai HyperLogLog, hãy kiểm:
+Before deploying HyperLogLog, verify:
 
-1. **Cardinality:** có thật sự chỉ cần số phần tử phân biệt?
-2. **Precision:** m = 2^p có phù hợp ngân sách RAM và RSE?
-3. **Hash:** hàm băm có ổn định, đủ rộng và phân bố tốt?
-4. **Encoding:** cùng một ID có cùng byte representation trên mọi worker?
-5. **Index:** p bit đầu được dùng thống nhất làm register index?
-6. **Rank:** suffix 0 có được xử lý thành q + 1?
-7. **Update:** register dùng maximum, không cộng dồn?
-8. **Estimator:** có xử lý cardinality nhỏ và miền hash lớn?
-9. **Merge:** precision/hash/version có khớp?
-10. **Delete:** có chiến lược bucket/rebuild thay vì giảm register?
-11. **Window:** bucket thời gian có đúng biên và vòng đời?
-12. **Error:** dashboard có phân biệt estimate với exact count?
-13. **Test:** đã đối chiếu với set chính xác trên nhiều cardinality?
-14. **Memory:** đã tính overhead triển khai thật?
-15. **Serialization:** version và cấu hình có được lưu cùng sketch?
+1. **Cardinality:** do you truly need only the distinct element count?
+2. **Precision:** does `m = 2^p` fit your RAM budget and target RSE?
+3. **Hash:** is the hash stable, wide enough, and well distributed?
+4. **Encoding:** does the same ID produce identical bytes on every worker?
+5. **Index:** are the first p bits consistently used as register index?
+6. **Rank:** is a zero suffix handled as q + 1?
+7. **Update:** do registers use maximum rather than addition?
+8. **Estimator:** are small cardinalities and large hash ranges handled?
+9. **Merge:** do precision, hash, and version match?
+10. **Delete:** is a bucket/rebuild strategy in place rather than decrementing registers?
+11. **Window:** do time buckets have clear boundaries and lifecycles?
+12. **Error:** does the dashboard distinguish estimates from exact counts?
+13. **Test:** has it been validated against exact sets across multiple cardinalities?
+14. **Memory:** is actual runtime overhead accounted for?
+15. **Serialization:** are version and configuration persisted with the sketch?
 
-### Những điểm cần nhớ
+### Key Takeaways
 
-- HyperLogLog ước lượng số phần tử phân biệt bằng cách quan sát rank của hash.
-- p bit đầu chọn một trong \(m=2^p\) register; suffix còn lại quyết định rank.
-- Mỗi register giữ rank lớn nhất bằng phép maximum.
-- Estimator HLL dùng tổng \(Z=\sum 2^{-M[j]}\) và hệ số \(\alpha_m\).
-- Linear counting cải thiện vùng cardinality nhỏ khi còn register trống.
-- Sai số chuẩn tương đối xấp xỉ \(1.04/\sqrt m\).
-- Merge dùng maximum theo từng register và ước lượng cardinality của hợp.
-- HLL không liệt kê, kiểm tra membership hoặc xóa riêng ID.
-- Hash, precision và encoding phải nhất quán giữa các worker.
-- HLL phù hợp khi cần cardinality lớn với bộ nhớ nhỏ và chấp nhận sai số thống kê.
+- HyperLogLog estimates distinct element counts by observing hash ranks.
+- The leading p bits select one of \(m=2^p\) registers; the remaining suffix determines rank.
+- Each register maintains the maximum rank via `max`.
+- The HLL estimator uses the sum \(Z=\sum 2^{-M[j]}\) and constant \(\alpha_m\).
+- Linear counting improves small-cardinality accuracy when empty registers remain.
+- Relative standard error is approximately \(1.04/\sqrt m\).
+- Merging takes register-wise maximum and estimates union cardinality.
+- HLL cannot enumerate, test membership, or delete individual IDs.
+- Hashing, precision, and encoding must remain consistent across workers.
+- HLL fits when large cardinalities must fit in small memory and statistical error is acceptable.
 
-**Kết luận:** HyperLogLog biến các mẫu bit hiếm của hash thành một ước lượng cardinality gọn. Nó chia hash vào nhiều register, giữ rank lớn nhất ở mỗi register và kết hợp chúng bằng estimator đã hiệu chỉnh. Tăng số register làm sai số chuẩn giảm theo \(1/\sqrt m\), đổi lại bộ nhớ tăng tuyến tính theo m. Khả năng merge bằng phép maximum giúp HLL phù hợp với luồng phân tán, nhưng cấu trúc không thể liệt kê hoặc xóa riêng phần tử. Hãy chọn precision theo ngân sách sai số, giữ hash configuration nhất quán và dùng dữ liệu chính xác làm oracle khi kiểm thử.
+**Conclusion:** HyperLogLog turns rare hash bit patterns into a compact cardinality estimate. It splits hashes across multiple registers, retains the maximum rank per register, and combines them through a calibrated estimator. Increasing registers reduces standard error as \(1/\sqrt m\) while increasing memory linearly in m. Max-based merging makes HLL well suited to distributed streams, though the structure cannot enumerate or delete individual elements. Choose precision from your error budget, keep hash configurations consistent, and use exact data as an oracle during testing.

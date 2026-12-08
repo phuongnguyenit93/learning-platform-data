@@ -1,55 +1,55 @@
-# Tính ổn định, tại chỗ và khả năng thích nghi
+# Stability, In-Place Execution, and Adaptivity
 
-Khi chọn thuật toán **sắp xếp so sánh (comparison sorting)**, độ phức tạp thời gian O(n log n) hay O(n²) chưa nói hết đặc điểm của thuật toán. Ba tính chất có ảnh hưởng trực tiếp đến dữ liệu và chi phí thực tế là:
+When choosing a **comparison sorting** algorithm, time complexity such as O(n log n) or O(n²) does not tell the whole story about its behavior. Three properties that directly affect data and practical cost are:
 
-- **Tính ổn định (stability):** các phần tử **có khóa so sánh bằng nhau** có giữ nguyên thứ tự tương đối như lúc đầu không?
-- **Tính tại chỗ (in-place):** thuật toán cần bao nhiêu **bộ nhớ phụ** ngoài vùng dữ liệu phải sắp xếp?
-- **Khả năng thích nghi (adaptivity):** thuật toán có tận dụng mức độ **đã có thứ tự** của đầu vào để giảm công việc không?
+- **Stability:** do elements with **equal comparison keys** preserve their original relative order?
+- **In-place execution:** how much **auxiliary memory** does the algorithm require beyond the data region to be sorted?
+- **Adaptivity:** does the algorithm exploit how **already ordered** the input is to reduce work?
 
-Đây là **ba thuộc tính khác nhau**. Một thuật toán có thể vừa ổn định vừa tại chỗ và thích nghi; thuật toán khác có thể tại chỗ nhưng không ổn định; một thuật toán khác ổn định và thích nghi nhưng dùng thêm bộ nhớ. Không thể suy ra hai tính chất còn lại chỉ từ một tính chất.
+These are **three distinct properties**. An algorithm can be stable, in-place, and adaptive all at once; another can be in-place but unstable; another can be stable and adaptive while using extra memory. You cannot deduce the other two properties from any single property alone.
 
-## 1. Vì sao tính ổn định quan trọng?
+## 1. Why Does Stability Matter?
 
-Giả sử dữ liệu là các bản ghi `(điểm, mã)` và ta muốn sắp xếp theo **điểm tăng dần**, không dùng mã để phá hòa:
-
-```text
-Đầu vào:       (80,A), (90,B), (80,C), (70,D)
-Khóa so sánh:  điểm
-Ổn định:       (70,D), (80,A), (80,C), (90,B)
-```
-
-Hai bản ghi `(80,A)` và `(80,C)` có **cùng khóa 80**; `A` xuất hiện trước `C` trong đầu vào, nên sắp xếp ổn định phải giữ `A` trước `C` ở kết quả. Nếu thuật toán trả `(70,D), (80,C), (80,A), (90,B)`, các khóa đã tăng dần nhưng kết quả **không ổn định**.
-
-**Định nghĩa chính xác:** với hai vị trí đầu vào `i < j` có `key(A[i]) = key(A[j])`, thuật toán ổn định phải giữ phần tử xuất phát từ `i` đứng trước phần tử xuất phát từ `j` trong đầu ra. Tính ổn định nói về thứ tự **giữa các phần tử bằng nhau theo comparator**, chứ không nói phần tử ở nguyên chỉ số cũ hay nhóm dữ liệu đã được sắp xếp hoàn toàn.
-
-### Sắp xếp nhiều tiêu chí bằng nhiều lượt
-
-Ví dụ cần sắp xếp nhân viên theo **phòng ban tăng dần**, và trong mỗi phòng ban theo **thời điểm đăng ký tăng dần**. Có thể:
-
-1. Sắp xếp **ổn định** theo thời điểm đăng ký (tiêu chí phụ).
-2. Sắp xếp **ổn định** theo phòng ban (tiêu chí chính).
-
-Lượt thứ hai đặt các nhân viên cùng phòng ban vào một nhóm, nhưng nhờ tính ổn định, thứ tự đăng ký đã có ở lượt thứ nhất vẫn giữ trong nhóm. **Nếu lượt sắp xếp cuối không ổn định**, quy tắc này có thể bị phá.
-
-Cách khác là dùng một comparator so sánh trực tiếp cặp `(phòng ban, thời điểm)`. Khi đã dùng comparator tổng hợp có quy tắc phá hòa, khái niệm “bằng nhau” để xét stability sẽ là bằng nhau theo **toàn bộ comparator**, không chỉ theo phòng ban.
-
-### Ví dụ một thuật toán có thể làm mất ổn định
-
-Selection sort cơ bản tìm phần tử nhỏ nhất trong đoạn chưa sắp xếp rồi **hoán đổi trực tiếp** với vị trí đầu đoạn. Xét ba bản ghi:
+Suppose the data consists of `(score, id)` records and we want to sort by **score ascending**, without using the ID as a tie-breaker:
 
 ```text
-Đầu vào:      (2,A), (2,B), (1,C)
-Lượt đầu:     đổi (2,A) với (1,C)
-Sau đổi:      (1,C), (2,B), (2,A)
+Input:           (80,A), (90,B), (80,C), (70,D)
+Comparison key:  score
+Stable:          (70,D), (80,A), (80,C), (90,B)
 ```
 
-Mảng kết quả có khóa tăng dần nhưng `B` đứng trước `A`, dù ban đầu `A` đứng trước `B`. Do đó **selection sort dùng swap như trên không ổn định**. Đây là phản ví dụ cụ thể; không cần khẳng định mọi thuật toán “chọn phần tử nhỏ nhất” đều bất ổn định, vì có thể thiết kế phiên bản dịch chuyển ổn định với chi phí khác.
+The two records `(80,A)` and `(80,C)` have the **same key 80**; `A` appeared before `C` in the input, so a stable sort must keep `A` before `C` in the output. If an algorithm returns `(70,D), (80,C), (80,A), (90,B)`, the keys are ascending, yet the result is **unstable**.
 
-## 2. Sắp xếp tại chỗ (in-place) là gì?
+**Precise definition:** for any two input positions `i < j` with `key(A[i]) = key(A[j])`, a stable algorithm must keep the element originating from `i` before the element originating from `j` in the output. Stability concerns the order **among elements that compare equal under the comparator**, not whether elements stay at their old indices or whether groups are fully sorted.
 
-Trong phân tích thuật toán, thuật ngữ **in-place** thường dùng khi lượng **bộ nhớ phụ** chỉ là **O(1)** so với kích thước `n` của mảng đầu vào. Mảng đầu vào đã được cung cấp không tính là bộ nhớ phụ; một vài biến chỉ số, biến tạm để đổi chỗ cũng chỉ chiếm lượng không đổi.
+### Multi-Criteria Sorting via Multiple Passes
 
-Ví dụ, đổi chỗ hai vị trí của mảng:
+Suppose we need to sort employees by **department ascending**, and within each department by **registration time ascending**. We can:
+
+1. Perform a **stable** sort by registration time (secondary criterion).
+2. Perform a **stable** sort by department (primary criterion).
+
+The second pass places employees of the same department together, and thanks to stability, the registration order from the first pass is preserved within each group. **If the final pass is unstable**, this rule can be broken.
+
+Another approach is using a single comparator that directly compares the `(department, time)` pair. Once a composite comparator with a tie-breaking rule is used, "equality" for stability refers to equality under the **entire comparator**, not just department.
+
+### Example of an Algorithm That Can Lose Stability
+
+Basic selection sort finds the smallest element in the unsorted region and **swaps it directly** with the start of that region. Consider three records:
+
+```text
+Input:       (2,A), (2,B), (1,C)
+First pass:  swap (2,A) with (1,C)
+After swap:  (1,C), (2,B), (2,A)
+```
+
+The resulting array has ascending keys, yet `B` precedes `A` even though `A` originally preceded `B`. Therefore, **selection sort using swaps like this is unstable**. This is a concrete counterexample; there is no need to claim every "select minimum" algorithm is unstable, since a shift-based version can be designed to be stable at a different cost.
+
+## 2. What Is In-Place Sorting?
+
+In algorithm analysis, the term **in-place** is typically used when the amount of **auxiliary memory** is only **O(1)** relative to the size `n` of the input array. The provided input array itself does not count as auxiliary memory; a few index variables and a temporary variable for swapping take only constant space.
+
+For example, swapping two array positions:
 
 ```text
 temp <- A[i]
@@ -57,53 +57,53 @@ A[i] <- A[j]
 A[j] <- temp
 ```
 
-Chỉ cần một biến `temp`, nên bước đổi chỗ là tại chỗ. Nếu thuật toán dành thêm một mảng `buffer` dài `n` để lưu kết quả, bộ nhớ phụ là **O(n)** và không được gọi là O(1) tại chỗ theo nghĩa chặt chẽ.
+Only one `temp` variable is needed, so the swap step is in-place. If an algorithm allocates an additional `buffer` array of length `n` to store results, its auxiliary space is **O(n)** and it is not called O(1) in-place in the strict sense.
 
-**Ba điều cần phân biệt:**
+**Three things to distinguish:**
 
-- **Sửa trực tiếp mảng** không đủ để chứng minh in-place: thuật toán vẫn có thể vừa sửa mảng vừa cấp một vùng phụ dài `n`.
-- **Sử dụng đệ quy** có thể tiêu tốn bộ nhớ ngăn xếp lời gọi. Một phép phân hoạch quicksort có thể dùng O(1) biến phụ, nhưng quicksort đệ quy thông thường còn tốn bộ nhớ stack: thường O(log n) khi chia cân đối, có thể O(n) trong trường hợp xấu. Không nên tuyên bố toàn bộ phiên bản đệ quy ấy dùng O(1) bộ nhớ.
-- **Tạo bản sao đầu vào để giữ dữ liệu gốc** là chi phí của quy trình tổng thể. Trong ví dụ Java ở phần sau, các lệnh `clone()` chỉ giúp chạy ba thuật toán độc lập trên cùng dữ liệu ban đầu; chúng **không nằm bên trong** bản thân `insertionSort` hoặc `selectionSort`.
+- **Mutating the array directly** is not enough to prove in-place execution: an algorithm can still mutate the array while allocating an auxiliary buffer of length `n`.
+- **Using recursion** can consume call-stack memory. A quicksort partition may use O(1) auxiliary variables, but standard recursive quicksort also consumes stack space: typically O(log n) when splits are balanced, and potentially O(n) in the worst case. Do not claim such a recursive implementation uses O(1) memory overall.
+- **Copying the input to preserve original data** is a cost of the surrounding workflow. In the Java example below, the `clone()` calls merely allow running three algorithms independently on the same initial data; they are **not inside** `insertionSort` or `selectionSort` themselves.
 
-### Ví dụ so sánh merge sort và heap sort
+### Comparing Merge Sort and Heap Sort
 
-**Merge sort thông thường trên mảng:** chia dãy, sắp hai nửa rồi gộp. Khi gộp, cách cài đặt đơn giản và phổ biến dùng bộ đệm phụ có kích thước O(n). Merge sort có thể ổn định nếu khi hai khóa bằng nhau nó lấy phần tử từ **nửa trái trước**, nhưng phiên bản dùng bộ đệm ấy không phải sắp xếp tại chỗ O(1).
+**Standard array merge sort:** splits the sequence, sorts both halves, then merges them. When merging, the simple and common implementation uses an auxiliary buffer of size O(n). Merge sort can be stable if, when two keys are equal, it takes the element from the **left half first**, but that buffer-based version is not O(1) in-place.
 
-**Heap sort:** xây dựng heap ngay trên mảng rồi nhiều lần chuyển phần tử lớn nhất về cuối, dùng O(1) bộ nhớ phụ trong cách cài đặt heap sort mảng không đệ quy. Heap sort thông thường **không ổn định** vì các phép hoán đổi không bảo toàn thứ tự ban đầu của các khóa bằng nhau.
+**Heap sort:** builds a heap directly in the array and repeatedly moves the largest element to the end, using O(1) auxiliary memory in a non-recursive array heap sort implementation. Standard heap sort is **unstable** because swaps do not preserve the original order of equal keys.
 
-Không nên kết luận “ổn định thì không thể tại chỗ”: **insertion sort** là ví dụ cơ bản vừa ổn định vừa tại chỗ. Cũng có các biến thể sắp xếp ổn định tại chỗ phức tạp hơn.
+Do not conclude "if it is stable, it cannot be in-place": **insertion sort** is a fundamental example that is both stable and in-place. There are also more complex in-place stable sorting variants.
 
-## 3. Khả năng thích nghi (adaptive) với dữ liệu đã có thứ tự
+## 3. Adaptivity to Already Ordered Data
 
-Một thuật toán **thích nghi** nếu mức độ có thứ tự sẵn của đầu vào làm giảm lượng công việc so với trường hợp dữ liệu lộn xộn. Việc “có vẻ chạy nhanh trên máy này” không đủ để định nghĩa khả năng thích nghi; nên mô tả được công việc giảm dựa trên một thuộc tính của đầu vào, chẳng hạn:
+An algorithm is **adaptive** if the degree of pre-existing order in the input reduces the amount of work compared to scrambled data. Simply "seeming fast on this machine" does not define adaptivity; the reduced work should be explainable in terms of an input property, such as:
 
-- **Số nghịch thế (inversions)**: cặp chỉ số `i < j` mà `A[i] > A[j]` theo khóa. Mảng tăng dần có 0 nghịch thế; mảng gồm `n` khóa phân biệt giảm dần có `n(n-1)/2` nghịch thế.
-- **Các đoạn chạy đã có thứ tự (runs)**: các đoạn liên tiếp vốn đã tăng hoặc giảm. Thuật toán tận dụng các runs có thể làm ít thao tác hơn khi dữ liệu gần được sắp xếp.
-- **Khoảng cách di chuyển** của phần tử so với vị trí đúng của nó.
+- **Inversions:** pairs of indices `i < j` where `A[i] > A[j]` by key. An ascending array has 0 inversions; a descending array of `n` distinct keys has `n(n-1)/2` inversions.
+- **Pre-existing ordered runs:** contiguous segments that are already ascending or descending. Algorithms that exploit runs can perform fewer operations when data is nearly sorted.
+- **Displacement distance** of elements from their final sorted positions.
 
-Không có nghĩa **mọi thuật toán sắp xếp** đều tự động thích nghi. Một selection sort cơ bản vẫn so sánh gần như cùng số cặp, bất kể đầu vào đã tăng dần hay đảo ngược. Trái lại, insertion sort thường làm ít dịch chuyển khi dữ liệu gần có thứ tự.
+Not **every sorting algorithm** is automatically adaptive. Basic selection sort compares nearly the same number of pairs regardless of whether the input is ascending or reversed. By contrast, insertion sort generally performs fewer shifts when data is nearly ordered.
 
-### Insertion sort và số nghịch thế
+### Insertion Sort and Inversions
 
-Với insertion sort dùng dịch chuyển, mỗi lần chèn `A[i]` vào đoạn đầu đã sắp, các phần tử **lớn hơn** khóa đang chèn bị dịch sang phải. Mỗi lần dịch một phần tử lớn hơn qua phần tử đang chèn tương ứng với việc xử lý một nghịch thế. Vì thế có thể phân tích thời gian của insertion sort là **O(n + I)** với `I` là số nghịch thế:
+In shift-based insertion sort, each time `A[i]` is inserted into the sorted prefix, elements **greater than** the inserted key are shifted right. Each shift of a larger element past the inserted element corresponds to resolving one inversion. Hence insertion sort's running time can be analyzed as **O(n + I)** where `I` is the number of inversions:
 
-- Dãy đã tăng dần: `I=0`, thời gian **O(n)**.
-- Dãy gần tăng dần: `I` nhỏ, thời gian gần tuyến tính.
-- Dãy giảm dần với khóa phân biệt: `I=n(n-1)/2`, thời gian **O(n²)**.
+- Ascending sequence: `I=0`, time **O(n)**.
+- Nearly ascending sequence: small `I`, nearly linear time.
+- Descending sequence with distinct keys: `I=n(n-1)/2`, time **O(n²)**.
 
-Đối với insertion sort dạng thông thường, best case là O(n), worst case là O(n²). Điều này không mâu thuẫn với cận dưới **Ω(n log n) trong trường hợp xấu nhất** cho thuật toán sắp xếp so sánh tổng quát: cận dưới nói về **mọi đầu vào trong trường hợp xấu nhất**, không cấm một thuật toán chạy nhanh trên đầu vào đặc biệt.
+For standard insertion sort, best case is O(n) and worst case is O(n²). This does not contradict the **Ω(n log n) worst-case lower bound** for general comparison sorting: the lower bound applies to **all inputs in the worst case**, and does not forbid an algorithm from running faster on special inputs.
 
-### Bubble sort có tối ưu thoát sớm
+### Bubble Sort with Early-Exit Optimization
 
-Một bubble sort chỉ đổi chỗ khi khóa trái **lớn hơn** khóa phải có thể ổn định. Nếu thêm biến `swapped` và dừng ngay sau lượt quét không có đổi chỗ, nó chạy O(n) trên mảng đã sắp xếp. Nếu **không có kiểm tra thoát sớm**, phiên bản lặp cố định có thể vẫn làm O(n²) phép so sánh ngay cả trên mảng có thứ tự.
+A bubble sort that only swaps when the left key is **greater than** the right key can be stable. If a `swapped` flag is added to stop immediately after a pass with no swaps, it runs in O(n) on an already sorted array. Without an **early-exit check**, a fixed-pass version can still perform O(n²) comparisons even on an ordered array.
 
-Điều này cho thấy **khả năng thích nghi phụ thuộc phiên bản cụ thể**, không chỉ phụ thuộc tên thuật toán.
+This shows that **adaptivity depends on the specific implementation**, not just the algorithm's name.
 
-## 4. Insertion sort: ổn định, tại chỗ và thích nghi
+## 4. Insertion Sort: Stable, In-Place, and Adaptive
 
-Insertion sort duy trì đoạn đầu mảng đã được sắp xếp, rồi lần lượt lấy phần tử tiếp theo và **chèn** vào vị trí thích hợp trong đoạn ấy.
+Insertion sort maintains a sorted prefix at the start of the array, then takes each next element in turn and **inserts** it into the appropriate position within that prefix.
 
-Giả mã cho mảng bản ghi có khóa `KEY(x)`:
+Pseudocode for an array of records with key `KEY(x)`:
 
 ```text
 ALGORITHM STABLE_INSERTION_SORT(A)
@@ -123,17 +123,17 @@ ALGORITHM STABLE_INSERTION_SORT(A)
 END ALGORITHM
 ```
 
-Điều kiện trong vòng `WHILE` là **`>`**, không phải `>=`. Nhờ vậy, khi gặp bản ghi có khóa **bằng** khóa của `chosen`, vòng lặp dừng và chèn `chosen` **sau** những bản ghi bằng khóa đã đứng trước nó. Đây chính là điểm quyết định tính ổn định.
+The condition in the `WHILE` loop is **`>`**, not `>=`. As a result, when encountering a record whose key **equals** `chosen`'s key, the loop stops and inserts `chosen` **after** any equal-key records that preceded it. This is what determines stability.
 
-**Bất biến:** ngay trước lượt `i`, đoạn `A[0..i-1]` đã được sắp xếp theo khóa và giữ nguyên thứ tự tương đối của các khóa bằng nhau từ đầu vào. Thao tác dịch những phần tử có khóa lớn hơn sang phải và chèn `chosen` giữ tính sắp xếp lẫn ổn định. Khi `i=n`, toàn bộ mảng thỏa điều kiện.
+**Invariant:** right before pass `i`, the slice `A[0..i-1]` is sorted by key and preserves the relative order of equal keys from the input. Shifting larger-key elements right and inserting `chosen` preserves both sortedness and stability. When `i=n`, the entire array satisfies the condition.
 
-Vòng ngoài chạy `n-1` lượt, vòng trong luôn giảm `j` cho đến khi dừng, nên thuật toán kết thúc. Mỗi lượt chỉ dùng biến `chosen` và `j`: **O(1) bộ nhớ phụ**. Có thể phân tích số lần dịch là đúng số nghịch thế liên quan đến các phần tử đang chèn, nên thời gian O(n+I), worst case O(n²).
+The outer loop runs `n-1` passes, and the inner loop always decrements `j` until stopping, so the algorithm terminates. Each pass only uses variables `chosen` and `j`: **O(1) auxiliary memory**. The number of shifts equals the exact number of inversions involving the inserted elements, giving O(n+I) time and O(n²) worst case.
 
-**Biên:** mảng rỗng hoặc một phần tử không vào vòng ngoài, nên kết quả giữ nguyên. Những phần tử có khóa trùng nhau giữ thứ tự. Với dữ liệu tăng dần, vòng trong kiểm tra một lần rồi dừng ở mỗi lượt. Với dữ liệu giảm dần, gần như mọi phần tử mới phải được dịch về đầu.
+**Boundaries:** an empty or single-element array never enters the outer loop, so the result stays unchanged. Duplicate keys keep their order. On ascending data, the inner loop checks once and stops on each pass. On descending data, nearly every new element must be shifted all the way to the front.
 
-## 5. Selection sort cơ bản: tại chỗ nhưng không ổn định và không thích nghi
+## 5. Basic Selection Sort: In-Place, Yet Unstable and Non-Adaptive
 
-Selection sort chọn phần tử nhỏ nhất ở đoạn chưa sắp và đổi chỗ trực tiếp với đầu đoạn:
+Selection sort picks the smallest element in the unsorted region and swaps it directly with the front of that region:
 
 ```text
 ALGORITHM SELECTION_SORT_BY_SWAP(A)
@@ -153,17 +153,17 @@ ALGORITHM SELECTION_SORT_BY_SWAP(A)
 END ALGORITHM
 ```
 
-**Bất biến:** sau `i` lượt, `A[0..i-1]` chứa `i` khóa nhỏ nhất đã ở đúng vị trí theo thứ tự không giảm. Tuy nhiên, các lần **SWAP** có thể đẩy một bản ghi bằng khóa qua bản ghi khác bằng khóa như ví dụ `(2,A),(2,B),(1,C)`; vì vậy phiên bản này **không ổn định**.
+**Invariant:** after `i` passes, `A[0..i-1]` contains the `i` smallest keys already in non-decreasing order at their final positions. However, **SWAP** operations can move one equal-key record past another equal-key record as in `[(2,A),(2,B),(1,C)]`; thus this version is **unstable**.
 
-Nó chỉ cần các biến chỉ số và biến tạm khi đổi chỗ, tức O(1) bộ nhớ phụ. Số so sánh khóa vẫn là `n(n-1)/2` trong bản cơ bản, **kể cả khi đầu vào đã sắp xếp**, nên không thích nghi theo mức độ có thứ tự của dữ liệu. Thời gian là Θ(n²), thường có ít lần hoán đổi hơn bubble sort nhưng điều đó không làm tổng số so sánh giảm.
+It only needs index variables and a temporary variable when swapping, i.e., O(1) auxiliary memory. The number of key comparisons remains `n(n-1)/2` in the basic version, **even when the input is already sorted**, so it does not adapt to pre-existing order. Time complexity is Θ(n²); it usually performs fewer swaps than bubble sort, though that does not reduce the total number of comparisons.
 
-Đặc biệt, **việc tránh swap khi `minIndex == i`** chỉ giảm thao tác ghi; không biến selection sort cơ bản thành thuật toán thích nghi về số lần so sánh.
+Specifically, **skipping the swap when `minIndex == i`** only reduces writes; it does not make basic selection sort adaptive in terms of comparisons.
 
-## 6. Java 17+: so sánh ba thuật toán trên cùng dữ liệu
+## 6. Java 17+: Comparing Three Algorithms on the Same Data
 
-Chương trình dưới đây cho thấy **insertion sort ổn định**, **selection sort dùng swap không ổn định** và **`Arrays.sort` trên mảng đối tượng với comparator bảo đảm ổn định** theo hợp đồng API Java. Đồng thời đếm số lần so sánh khóa trong insertion sort trên các mảng số nguyên có mức độ có thứ tự khác nhau.
+The program below demonstrates **stable insertion sort**, **unstable swap-based selection sort**, and **`Arrays.sort` on an object array with a comparator guaranteed stable** by the Java API contract. It also counts key comparisons in insertion sort on integer arrays with varying degrees of pre-existing order.
 
-Tạo tệp **`SortPropertiesDemo.java`**:
+Create file **`SortPropertiesDemo.java`**:
 
 ```java
 import java.util.Arrays;
@@ -206,7 +206,7 @@ public class SortPropertiesDemo {
             int j = i - 1;
 
             while (j >= 0) {
-                comparisons++; // Chỉ đếm lần so sánh hai giá trị.
+                comparisons++; // Count only comparisons between two values.
                 if (a[j] <= chosen) {
                     break;
                 }
@@ -268,14 +268,14 @@ public class SortPropertiesDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```bash
 javac SortPropertiesDemo.java
 java SortPropertiesDemo
 ```
 
-Kết quả chính xác:
+Exact output:
 
 ```text
 insertion=[(1,C), (2,A), (2,B), (3,D)]
@@ -287,107 +287,107 @@ reverseComparisons=15
 almostSorted=[1, 2, 3, 4, 5, 6]
 ```
 
-**Đọc kết quả:**
+**Reading the output:**
 
-- Bản ghi `A` và `B` đều có `key=2`. Insertion sort và `Arrays.sort` giữ `A` trước `B`; selection sort đổi thành `B` trước `A` sau khi hoán đổi `C` về đầu.
-- Các lệnh `clone()` chỉ sao chép mảng **để giữ dữ liệu ban đầu cho từng lần trình diễn**. Vì mỗi bản sao được tạo trước khi gọi thuật toán, việc so sánh kết quả không lẫn với tác động của thuật toán đã chạy trước. Khi phân tích riêng hàm `insertionSort`/`selectionSort`, hai hàm vẫn dùng O(1) bộ nhớ phụ.
-- Bộ đếm `insertionComparisons` đếm **so sánh hai giá trị số nguyên**, không đếm phép kiểm tra chỉ số `j>=0`. Với dãy tăng dần dài 6 có 5 so sánh; đảo ngược có `1+2+3+4+5=15`; dãy gần sắp chỉ có một nghịch thế nên đếm 6.
-- `StringBuilder` trong hàm `show` và `Arrays.toString` dùng bộ nhớ để **hiển thị** dữ liệu, không thuộc thuật toán sắp xếp đang được phân tích.
-- Lời gọi `Arrays.sort(library, Comparator.comparingInt(Item::key))` chỉ so sánh trường `key`. Vì overload sắp xếp mảng **đối tượng** của Java có tính ổn định, hai phần tử bằng khóa giữ thứ tự. Không nên suy rộng bảo đảm này cho mọi cấu trúc/kiểu dữ liệu hoặc mọi thuật toán sắp xếp.
+- Records `A` and `B` both have `key=2`. Insertion sort and `Arrays.sort` keep `A` before `B`; selection sort turns it into `B` before `A` after swapping `C` to the front.
+- The `clone()` calls merely copy the array **to preserve the initial data for each demonstration**. Because each copy is created before invoking an algorithm, comparing results is unaffected by previously run algorithms. When analyzing `insertionSort`/`selectionSort` on their own, both functions still use O(1) auxiliary memory.
+- The `insertionComparisons` counter counts **comparisons between two integer values**, not the index check `j>=0`. A length-6 ascending sequence makes 5 comparisons; reversed makes `1+2+3+4+5=15`; nearly sorted has only one inversion and counts 6.
+- `StringBuilder` in `show` and `Arrays.toString` use memory to **display** data, not as part of the sorting algorithms being analyzed.
+- Calling `Arrays.sort(library, Comparator.comparingInt(Item::key))` compares only the `key` field. Because Java's **object** array sort overload is stable, equal-key elements keep their order. Do not generalize this guarantee to every data structure/type or every sorting algorithm.
 
-## 7. Bảng so sánh các thuật toán sắp xếp phổ biến
+## 7. Comparison Table of Common Sorting Algorithms
 
-Các đặc tính trong bảng áp dụng cho **phiên bản tiêu chuẩn được nêu**, không phủ nhận sự tồn tại của các biến thể khác:
+The properties in the table apply to the **specified standard versions**, without ruling out the existence of other variants:
 
-| Thuật toán / phiên bản | Ổn định? | Tại chỗ O(1) phụ? | Thích nghi? | Thời gian điển hình |
+| Algorithm / Version | Stable? | O(1) Auxiliary In-Place? | Adaptive? | Typical Time |
 | --- | --- | --- | --- | --- |
-| **Insertion sort** (dịch khi `>`) | Có | Có | Có, theo số nghịch thế | Best O(n), worst O(n²). |
-| **Selection sort** (tìm min rồi swap) | Không | Có | Không trong bản cơ bản | Θ(n²) so sánh. |
-| **Bubble sort** (đổi khi `>`, có dừng sớm) | Có | Có | Có ở trường hợp đã có thứ tự | Best O(n), worst O(n²). |
-| **Heap sort** trên mảng | Không trong bản thông dụng | Có | Không trong bản thông dụng | O(n log n) worst-case. |
-| **Merge sort** với bộ đệm gộp thông dụng | Có nếu lấy từ nửa trái khi bằng khóa | Không, thường O(n) phụ | Bản chuẩn không khai thác nhiều tính có thứ tự | O(n log n). |
-| **Quicksort** phân hoạch và đệ quy thông dụng | Không | Phân hoạch O(1), nhưng còn stack đệ quy | Không mặc định | Trung bình O(n log n), worst O(n²). |
-| **Sắp xếp khai thác runs** (ví dụ kiểu TimSort) | Có ở các triển khai ổn định | Thường dùng bộ nhớ phụ tăng theo kích thước | Có thể khai thác các runs | Phụ thuộc thuật toán và cấu trúc đầu vào. |
+| **Insertion sort** (shift on `>`) | Yes | Yes | Yes, by inversion count | Best O(n), worst O(n²). |
+| **Selection sort** (find min then swap) | No | Yes | No in basic version | Θ(n²) comparisons. |
+| **Bubble sort** (swap on `>`, early exit) | Yes | Yes | Yes for ordered cases | Best O(n), worst O(n²). |
+| **Heap sort** on array | No in common version | Yes | No in common version | O(n log n) worst-case. |
+| **Merge sort** with common merge buffer | Yes if taking from left half on tie | No, typically O(n) auxiliary | Standard version does not heavily exploit order | O(n log n). |
+| **Quicksort** common partition and recursion | No | O(1) partition, plus recursion stack | Not by default | Average O(n log n), worst O(n²). |
+| **Run-exploiting sort** (e.g., TimSort-style) | Yes in stable implementations | Typically uses auxiliary memory growing with size | Can exploit runs | Depends on algorithm and input structure. |
 
-**Lưu ý về thuật ngữ in-place:** nhiều tài liệu gọi quicksort là “in-place” vì thao tác phân hoạch diễn ra trực tiếp trên mảng mà không cần mảng đệm O(n). Theo nghĩa **O(1) bộ nhớ phụ tính cả stack** của bài này, quicksort đệ quy thông thường không thỏa. Vì vậy luôn nói rõ **có tính stack đệ quy hay không** khi so sánh bộ nhớ.
+**Note on the term in-place:** many sources call quicksort "in-place" because partitioning happens directly on the array without an O(n) buffer array. Under this article's definition of **O(1) auxiliary memory including the stack**, standard recursive quicksort does not qualify. Always clarify **whether the recursion stack is counted** when comparing memory.
 
-**Lưu ý về tính thích nghi:** khi bản triển khai tận dụng các đoạn runs sẵn có, chi phí có thể giảm đáng kể trên dữ liệu gần được sắp xếp, nhưng không phải mọi merge sort hay mọi quicksort đều tự động thích nghi. Không được suy ra đặc điểm một phiên bản thư viện chỉ từ tên thuật toán.
+**Note on adaptivity:** when an implementation exploits existing runs, cost can drop significantly on nearly sorted data, yet not every merge sort or quicksort is automatically adaptive. Do not infer a library implementation's properties solely from an algorithm name.
 
-## 8. Ba thuộc tính có liên hệ nhưng không thay thế nhau
+## 8. Three Related but Non-Interchangeable Properties
 
-- Một thuật toán **ổn định** không tự động **nhanh**, cũng không tự động dùng ít bộ nhớ. Insertion sort ổn định nhưng có thể O(n²); merge sort ổn định với bộ đệm thường O(n log n) nhưng tốn O(n) bộ nhớ phụ.
-- Một thuật toán **tại chỗ** không tự động **ổn định**. Selection sort và heap sort phổ biến là những phản ví dụ.
-- Một thuật toán **thích nghi** không nhất thiết **tại chỗ**. Các kỹ thuật dựa trên runs có thể dùng bộ đệm để gộp dữ liệu.
-- Một thuật toán **không thích nghi** vẫn có thể phù hợp nhờ bảo đảm worst-case, ít bộ nhớ hoặc thao tác ghi ít. Ví dụ selection sort có O(n²) so sánh, nhưng trong bản chọn–đổi chỗ mỗi lượt chỉ cần tối đa một swap; điều này có thể hữu ích nếu số lần ghi đắt hơn so sánh và dữ liệu nhỏ.
-- Thuộc tính còn phụ thuộc **bộ so sánh (comparator)**. Nếu comparator đưa một tiêu chí phụ vào phép so sánh, hai bản ghi tưởng như “bằng” theo một trường chưa chắc được coi là bằng theo comparator thực tế.
+- A **stable** algorithm is not automatically **fast**, nor does it automatically use little memory. Insertion sort is stable yet can be O(n²); buffered stable merge sort is typically O(n log n) yet costs O(n) auxiliary memory.
+- An **in-place** algorithm is not automatically **stable**. Common selection sort and heap sort are counterexamples.
+- An **adaptive** algorithm is not necessarily **in-place**. Run-based techniques may use buffers to merge data.
+- A **non-adaptive** algorithm can still be suitable thanks to worst-case guarantees, low memory, or fewer writes. For instance, selection sort makes O(n²) comparisons, yet the select-and-swap version performs at most one swap per pass; this can be useful when writes are costlier than comparisons and data is small.
+- Properties also depend on the **comparator**. If a comparator includes a secondary criterion, two records that appear "equal" on one field might not be treated as equal by the actual comparator.
 
-Trong lựa chọn thực tế, cần hỏi trước: dữ liệu có bản ghi trùng khóa và cần giữ thứ tự không; có được phép thay đổi đầu vào không; bộ nhớ phụ cho phép là bao nhiêu; dữ liệu gần sắp xếp hay hoàn toàn ngẫu nhiên; có yêu cầu worst-case không; và quy mô `n` thế nào.
+In practical selection, ask first: does the data have duplicate keys whose order must be kept; may the input be mutated; how much auxiliary memory is allowed; is the data nearly sorted or random; is a worst-case guarantee required; and what is the scale of `n`?
 
-## 9. Cách kiểm thử ba tính chất
+## 9. How to Test the Three Properties
 
-### Kiểm thử tính ổn định
+### Testing Stability
 
-Không thể kiểm tra stability bằng mảng số nguyên trùng nhau thuần túy mà không đánh dấu danh tính từng phần tử, vì hai số 2 nhìn giống nhau. Hãy dùng bản ghi `(key, originalId)`; sau sắp xếp, kiểm tra:
+You cannot verify stability with a plain integer array containing duplicates without tagging element identities, because two 2s look identical. Use `(key, originalId)` records; after sorting, check:
 
-1. Các khóa phải không giảm.
-2. Trong mỗi nhóm có cùng khóa, `originalId` hoặc **vị trí xuất hiện ban đầu** phải tăng theo thứ tự ban đầu.
+1. Keys must be non-decreasing.
+2. Within each group sharing the same key, `originalId` or **original arrival position** must increase in the original order.
 
-Ví dụ `[(2,A),(2,B),(1,C)]` đủ để phát hiện selection sort dùng swap không ổn định.
+The example `[(2,A),(2,B),(1,C)]` is enough to catch unstable swap-based selection sort.
 
-### Kiểm thử bộ nhớ phụ
+### Testing Auxiliary Memory
 
-Không suy ra in-place chỉ bằng việc mảng đầu vào bị sửa. Cần kiểm tra hoặc phân tích mã: có cấp mảng `n` phần tử không, có thêm cấu trúc như stack/queue hoặc collection cỡ `n` không, đệ quy sâu bao nhiêu. Chi phí chỉ số, biến tạm cố định là O(1), còn bản sao `clone()` dài `n` là O(n).
+Do not infer in-place simply from the input array being modified. Inspect or analyze the code: does it allocate an `n`-element array, does it add structures like a stack/queue or collection of size `n`, and how deep is recursion? Fixed index and temporary variables cost O(1), whereas a `clone()` copy of length `n` costs O(n).
 
-### Kiểm thử khả năng thích nghi
+### Testing Adaptivity
 
-So sánh số phép so sánh/di chuyển cho các đầu vào **cùng độ dài**: tăng dần, gần sắp xếp, đảo ngược, có các runs dài. Đừng chỉ đo thời gian một lần, vì JIT, bộ nhớ đệm và nhiễu môi trường có thể che mất bản chất thuật toán.
+Compare comparison/move counts across inputs of the **same length**: ascending, nearly sorted, reversed, and containing long runs. Do not rely on a single wall-clock timing measurement, because JIT compilation, CPU caches, and environmental noise can obscure algorithmic behavior.
 
-Trong chương trình minh họa, ba mảng đều dài 6 nhưng số so sánh lần lượt là **5, 6, 15**; điều này phản ánh rõ khả năng insertion sort tận dụng đầu vào đã có thứ tự.
+In the demonstration program, all three arrays have length 6, yet comparison counts are **5, 6, 15** respectively; this clearly reflects insertion sort's ability to leverage pre-existing order.
 
-## 10. Sai lầm thường gặp
+## 10. Common Pitfalls
 
-1. **Gọi “ổn định” là “không đổi vị trí phần tử”.** Stability chỉ yêu cầu giữ **thứ tự tương đối của các phần tử bằng khóa**, không giữ nguyên mọi chỉ số.
-2. **Nhầm bằng nhau của bản ghi với bằng nhau của khóa.** Hai đối tượng khác nhau có thể bằng nhau theo comparator dùng để sắp xếp.
-3. **Dùng `>=` trong vòng dịch insertion sort** rồi tuyên bố ổn định. Điều kiện này có thể đẩy bản ghi cũ có khóa bằng nhau ra sau bản ghi mới.
-4. **Nghĩ swap tại chỗ đồng nghĩa ổn định.** Selection sort dùng swap là ví dụ không ổn định.
-5. **Bỏ qua stack đệ quy** khi công bố O(1) bộ nhớ phụ cho một thuật toán đệ quy.
-6. **Cho rằng cứ sửa mảng đầu vào là in-place.** Thuật toán vẫn có thể cấp thêm mảng đệm O(n).
-7. **Tuyên bố merge sort thông thường luôn tại chỗ.** Cài đặt gộp chuẩn trên mảng thường dùng bộ đệm O(n), dù có các biến thể đặc biệt.
-8. **Gắn tính thích nghi cho mọi phiên bản có cùng tên.** Bubble sort phải có tối ưu dừng sớm mới đạt O(n) ở dãy đã sắp trong cách cài đặt được mô tả.
-9. **Nhầm best case và worst case.** Insertion sort O(n) trên dãy đã sắp nhưng vẫn O(n²) trên dãy đảo ngược.
-10. **Xét một ví dụ rồi suy ra thuộc tính cho mọi đầu vào.** Tính ổn định là bảo đảm **với mọi đầu vào hợp lệ**; muốn bác bỏ chỉ cần một phản ví dụ, muốn chứng minh phải dựa trên bất biến/cơ chế thuật toán.
-11. **Cho rằng Java `Arrays.sort` nào cũng có cùng bảo đảm.** Cần phân biệt overload cho mảng đối tượng với comparator và các overload cho mảng kiểu nguyên thủy; stability không có cùng ý nghĩa quan sát đối với các giá trị nguyên thủy trùng nhau.
-12. **Chỉ ghi O(n log n) mà bỏ yêu cầu thực tế.** Có thể cần giữ thứ tự phụ, giảm bộ nhớ hoặc tận dụng dữ liệu đã gần sắp xếp hơn là chỉ tối ưu worst-case thời gian.
+1. **Calling "stable" "does not change element positions."** Stability only requires preserving the **relative order of equal-key elements**, not keeping every index unchanged.
+2. **Confusing record equality with key equality.** Two distinct objects can be equal according to the comparator used for sorting.
+3. **Using `>=` in insertion sort's shift loop** and claiming stability. That condition can push an older equal-key record behind a newer one.
+4. **Assuming in-place swap implies stability.** Swap-based selection sort is an unstable example.
+5. **Ignoring the recursion stack** when reporting O(1) auxiliary memory for a recursive algorithm.
+6. **Assuming any algorithm that mutates the input array is in-place.** It might still allocate an O(n) buffer array.
+7. **Claiming standard merge sort is always in-place.** Standard array merge implementations typically use an O(n) buffer, even though specialized variants exist.
+8. **Attributing adaptivity to every version sharing a name.** Bubble sort requires an early-exit optimization to achieve O(n) on sorted arrays in the described implementation.
+9. **Confusing best case with worst case.** Insertion sort is O(n) on sorted sequences yet remains O(n²) on reversed sequences.
+10. **Testing one example and generalizing a property to all inputs.** Stability is a guarantee **for all valid inputs**; disproving it takes only one counterexample, while proving it requires an invariant/mechanism argument.
+11. **Assuming every Java `Arrays.sort` overload carries the same guarantee.** Distinguish the object-array overload with comparator from primitive-array overloads; stability has no standard observable meaning for duplicate primitive values.
+12. **Writing only O(n log n) while ignoring practical requirements.** Preserving secondary order, limiting memory, or exploiting nearly sorted data may matter more than optimizing worst-case time alone.
 
-## 11. Bài tập tự luyện có lời giải
+## 11. Practice Exercises with Solutions
 
-**Bài 1.** Sau sắp xếp tăng dần theo `score`, dữ liệu `[(3,X),(1,Y),(3,Z),(2,T)]` phải có dạng nào nếu thuật toán ổn định? **Lời giải:** `[(1,Y),(2,T),(3,X),(3,Z)]`. Hai bản ghi có khóa 3 giữ thứ tự `X` trước `Z`.
+**Exercise 1.** After stably sorting `[(3,X),(1,Y),(3,Z),(2,T)]` ascending by `score`, what must the result look like? **Solution:** `[(1,Y),(2,T),(3,X),(3,Z)]`. The two records with key 3 keep `X` before `Z`.
 
-**Bài 2.** Với dãy `[(2,A),(2,B),(1,C)]`, phiên bản selection sort hoán đổi min với đầu đoạn có ổn định không? **Lời giải:** không; sau swap đầu tiên thành `[(1,C),(2,B),(2,A)]`, đảo thứ tự `A` và `B` dù khóa bằng nhau.
+**Exercise 2.** On `[(2,A),(2,B),(1,C)]`, is the version of selection sort that swaps the minimum with the start of the slice stable? **Solution:** No; after the first swap it becomes `[(1,C),(2,B),(2,A)]`, reversing `A` and `B` despite equal keys.
 
-**Bài 3.** Vì sao insertion sort dịch khi `A[j] > chosen` mà không dịch khi bằng nhau? **Lời giải:** dừng ngay trước bản ghi bằng khóa cũ để chèn bản ghi mới sau nó, giữ thứ tự tương đối ban đầu và do đó ổn định.
+**Exercise 3.** Why does insertion sort shift when `A[j] > chosen` and not when equal? **Solution:** It stops right after the older equal-key record so the new record is inserted after it, preserving original relative order and thus stability.
 
-**Bài 4.** Một thuật toán sửa trực tiếp `A`, nhưng tạo thêm `int[] buffer = new int[A.length]`. Có phải O(1) in-place không? **Lời giải:** không. Bộ đệm có kích thước O(n), dù `A` vẫn bị sửa.
+**Exercise 4.** An algorithm modifies `A` directly, yet also allocates `int[] buffer = new int[A.length]`. Is it O(1) in-place? **Solution:** No. The buffer has size O(n), even though `A` is modified.
 
-**Bài 5.** Mảng số nguyên tăng dần dài 6 có bao nhiêu nghịch thế? Mảng giảm dần `[6,5,4,3,2,1]` có bao nhiêu? **Lời giải:** lần lượt `0` và `6·5/2=15`. Insertion sort có lượng dịch chuyển tăng tương ứng theo số nghịch thế.
+**Exercise 5.** How many inversions are in an ascending integer array of length 6? How many in the descending array `[6,5,4,3,2,1]`? **Solution:** `0` and `6·5/2=15`, respectively. Insertion sort's shifts grow in proportion to the inversion count.
 
-**Bài 6.** Merge sort thông dụng dùng một mảng phụ dài `n` và ưu tiên nửa trái khi hai khóa bằng nhau. Nó có ổn định không, có tại chỗ O(1) không? **Lời giải:** ổn định nếu hai nửa cũng được sắp ổn định và cách gộp luôn lấy từ nửa trái khi hòa; **không** tại chỗ theo nghĩa O(1) vì dùng đệm O(n).
+**Exercise 6.** Standard merge sort uses an auxiliary array of length `n` and prefers the left half when two keys are equal. Is it stable, and is it O(1) in-place? **Solution:** Stable if both halves are also stably sorted and merging always draws from the left half on ties; **not** O(1) in-place because it uses an O(n) buffer.
 
-**Bài 7.** Bubble sort chỉ hoán đổi khi `left.key > right.key`, nhưng luôn chạy đủ số lượt cố định kể cả khi mảng đã sắp. Nó ổn định không, thích nghi với dãy đã sắp không? **Lời giải:** ổn định vì không đảo thứ tự hai phần tử bằng khóa; nhưng nếu không có dừng sớm, bản này không tận dụng tốt dãy đã sắp về số lượt so sánh.
+**Exercise 7.** Bubble sort only swaps when `left.key > right.key`, yet always runs a fixed number of passes even when the array is already sorted. Is it stable, and is it adaptive to sorted arrays? **Solution:** Stable because it never reorders equal-key elements; however, without early exit, this version does not exploit sorted arrays in comparison count.
 
-**Bài 8.** Muốn sắp xếp theo `department` rồi theo `registrationTime` bằng hai lần sắp ổn định, cần chạy khóa nào trước? **Lời giải:** sắp ổn định theo tiêu chí phụ `registrationTime` trước, rồi sắp ổn định theo tiêu chí chính `department`. Lượt sau giữ trật tự của lượt trước trong từng nhóm cùng phòng ban.
+**Exercise 8.** To sort by `department` and then by `registrationTime` using two stable sorts, which key must be run first? **Solution:** Stably sort by the secondary criterion `registrationTime` first, then stably sort by the primary criterion `department`. The second pass preserves the first pass's order within each department group.
 
-**Bài 9.** Một phiên bản quicksort dùng đệ quy trên các đoạn con. Có được báo chắc chắn O(1) tổng bộ nhớ phụ vì bước partition dùng O(1) không? **Lời giải:** không. Phải tính stack đệ quy; độ sâu và cấu trúc chia quyết định bộ nhớ phụ tổng.
+**Exercise 9.** A quicksort variant recurses on subranges. Can you reliably report O(1) total auxiliary memory simply because the partition step uses O(1)? **Solution:** No. You must account for the recursion stack; its depth and split structure determine total auxiliary memory.
 
-## 12. Checklist chọn thuật toán sắp xếp
+## 12. Sorting Algorithm Selection Checklist
 
-Khi nhận một bài toán sắp xếp, hãy trả lời:
+When given a sorting problem, answer:
 
-1. **Khóa so sánh là gì?** Khi hai phần tử “bằng nhau” theo khóa, có cần giữ thứ tự xuất hiện của chúng không?
-2. **Đầu vào có được sửa không?** Thuật toán có được cấp O(n) vùng phụ hay phải giới hạn O(1) (tính cả stack)?
-3. **Dữ liệu vốn có thứ tự tới đâu?** Có nhiều runs, ít nghịch thế hoặc gần tăng dần không?
-4. **Thời gian cần bảo đảm ở mức nào?** Best-case, trung bình hay worst-case quan trọng?
-5. **Độ lớn dữ liệu và chi phí ghi/so sánh ra sao?** Dữ liệu nhỏ có thể hợp insertion sort; dữ liệu lớn cần đánh giá thuật toán và API phù hợp.
-6. **Có thể xác minh không?** Thử khóa trùng với nhãn phân biệt, mảng rỗng, một phần tử, dãy đã sắp, đảo ngược và nhiều giá trị bằng nhau.
+1. **What is the comparison key?** When two elements are "equal" by key, must their arrival order be preserved?
+2. **May the input be mutated?** May the algorithm allocate O(n) auxiliary space, or is it constrained to O(1) (including the stack)?
+3. **How ordered is the data already?** Are there many runs, few inversions, or is it nearly ascending?
+4. **What time guarantee is needed?** Do best-case, average-case, or worst-case bounds matter?
+5. **What are the data size and write/comparison costs?** Small data may suit insertion sort; large data requires evaluating appropriate algorithms and APIs.
+6. **Can it be verified?** Test duplicate keys with distinct tags, empty arrays, single-element arrays, sorted arrays, reversed arrays, and many equal values.
 
-**Ghi nhớ:** *ổn định* nói về **thứ tự tương đối khi bằng khóa**; *tại chỗ* nói về **bộ nhớ phụ**; *thích nghi* nói về **khả năng tận dụng thứ tự sẵn có của dữ liệu**. Xét ba thuộc tính riêng biệt mới giúp chọn đúng thuật toán sắp xếp cho yêu cầu thực tế.
+**Remember:** *stability* concerns **relative order on equal keys**; *in-place* concerns **auxiliary memory**; *adaptivity* concerns **the ability to leverage existing order in the data**. Evaluating all three properties separately helps you pick the right sorting algorithm for real requirements.

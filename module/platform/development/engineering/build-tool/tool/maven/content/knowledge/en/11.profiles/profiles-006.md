@@ -1,10 +1,10 @@
-# Maven Profiles: Nhiều profile cùng hoạt động và xung đột giá trị cấu hình
+# Maven Profiles: Multiple Active Profiles and Configuration Value Conflicts
 
-## 1. Khi nhiều profile cùng được bật, Maven làm gì?
+## 1. When Multiple Profiles Are Enabled Together, What Does Maven Do?
 
-Trong Apache Maven, một **build profile** là tập điều chỉnh có điều kiện cho mô hình dự án (*Project Object Model* — POM). Profile có thể thay đổi `properties`, dependencies, plugin executions, repositories và những thành phần cấu hình được Maven cho phép. Profile hữu ích để bật kiểm thử tích hợp, cấu hình phát hành hoặc bổ sung công cụ phân tích, nhưng cũng dễ tạo **xung đột** khi hai profile cùng định nghĩa một tham số với các giá trị khác nhau.
+In Apache Maven, a **build profile** is a set of conditional adjustments to the Project Object Model (POM). A profile can modify `properties`, dependencies, plugin executions, repositories, and other Maven-allowed configuration elements. Profiles are useful for enabling integration tests, release configurations, or extra analysis tools, but they can easily create **conflicts** when two profiles define the same parameter with different values.
 
-Ví dụ, POM có hai profile:
+For example, suppose a POM has two profiles:
 
 ```xml
 <profiles>
@@ -23,45 +23,45 @@ Ví dụ, POM có hai profile:
 </profiles>
 ```
 
-Đây là **fragment POM** cần nằm bên trong `<project>`, không phải một tệp POM độc lập. Nếu chạy:
+This is a **POM fragment** that must sit inside `<project>`, not a standalone POM file. If you run:
 
 ```bash
 mvn package -P dev,qa
 ```
 
-Maven tạo **một mô hình POM hiệu lực (effective POM)** với tác dụng của cả hai profile đang hoạt động; nó không tự chạy một lượt build cho `dev` rồi lượt thứ hai cho `qa`. Khi cùng gán `app.message`, Maven phải chọn giá trị hiệu lực. Quy tắc của **những profile trong cùng POM** là: **profile được khai báo sau trong file** có ưu tiên khi cùng ghi một giá trị đơn; trong ví dụ, `qa` thắng và `app.message=QA`.
+Maven constructs **one effective POM** combining the effects of both active profiles; it does not run one build pass for `dev` and a second pass for `qa`. When both assign `app.message`, Maven must select an effective value. The rule for **profiles within the same POM** is: **the profile declared later in the file** takes precedence when writing the same single value; in this example, `qa` wins and `app.message=QA`.
 
-Mục tiêu của bài:
+Lesson objectives:
 
-1. Nhận diện tất cả cách kích hoạt profile: `-P`, `settings.xml`, `activeByDefault`, activation theo property/JDK/OS/file.
-2. Dự đoán kết quả xung đột scalar property khi **nhiều profile cùng active trong một POM**, không nhầm **thứ tự `-P`** với **thứ tự khai báo XML**.
-3. Hiểu điểm khác nhau giữa **ghi đè giá trị đơn** và **hợp nhất danh sách/plugin configuration**.
-4. Kiểm tra profile nào thực sự active, giá trị nào được dùng, và artifact cuối bằng Maven Help Plugin.
-5. Xây dựng ví dụ Java 17 đầy đủ, tạo JAR và quan sát tác động của `local`, `dev`, `qa`, `audit`.
-6. Tổ chức profiles để build trên máy phát triển và CI nhất quán, tránh cấu hình release sai do merge ngầm.
+1. Identify all ways profiles can be activated: `-P`, `settings.xml`, `activeByDefault`, and property/JDK/OS/file activation.
+2. Predict scalar property conflict outcomes when **multiple profiles are active simultaneously in one POM**, without confusing **`-P` order** with **XML declaration order**.
+3. Understand the difference between **overriding a single value** and **merging lists/plugin configurations**.
+4. Verify which profiles are actually active, which values are used, and the final artifact using the Maven Help Plugin.
+5. Build a complete Java 17 example, produce a JAR, and observe the effects of `local`, `dev`, `qa`, and `audit`.
+6. Organize profiles so builds on developer machines and CI remain consistent, avoiding wrong release configurations caused by implicit merges.
 
-Phần thực hành lấy **Maven 3.9.x và JDK 17+** làm ngữ cảnh. Một số tính năng và cách kiểm tra profile trong Maven 4 khác với Maven 3; không đồng nhất chúng khi viết pipeline.
+The hands-on section assumes **Maven 3.9.x and JDK 17+**. Certain features and profile inspection behaviors in Maven 4 differ from Maven 3; do not treat them as identical when writing pipelines.
 
-## 2. Các cách kích hoạt profile có thể xảy ra đồng thời
+## 2. Profile Activation Mechanisms That Can Occur Simultaneously
 
-| Cơ chế | Ví dụ | Lưu ý |
+| Mechanism | Example | Notes |
 | --- | --- | --- |
-| Bật tường minh bằng CLI | `-P dev,qa` | Đây là danh sách profile ID; có thể bật nhiều ID |
-| Được bật trong settings | `<activeProfiles><activeProfile>company</activeProfile></activeProfiles>` | Có thể đến từ user/global `settings.xml` |
-| Hoạt động mặc định | `<activeByDefault>true</activeByDefault>` | Có thể tắt khi một profile khác trong cùng POM được kích hoạt |
-| Activation theo property | `-Ddemo.target=qa` | Có thể hoạt động song song với `-P dev` |
-| Activation theo JDK | `<jdk>[17,)</jdk>` | Xét JDK Maven đang chạy; không tự cài JDK |
-| Activation theo OS | `<os><family>Windows</family></os>` | Có thể khác giữa máy cá nhân và Linux CI |
-| Activation theo file | `<file><exists>...</exists></file>` | File chỉ có trên một máy có thể làm build khác |
-| Điều kiện đặc biệt | Activation theo packaging ở các bản Maven hỗ trợ | Cần đối chiếu Maven version đang sử dụng |
+| Explicit CLI activation | `-P dev,qa` | A list of profile IDs; multiple IDs can be enabled |
+| Enabled in settings | `<activeProfiles><activeProfile>company</activeProfile></activeProfiles>` | Can come from user/global `settings.xml` |
+| Active by default | `<activeByDefault>true</activeByDefault>` | Can turn off when another profile in the same POM is activated |
+| Property activation | `-Ddemo.target=qa` | Can activate alongside `-P dev` |
+| JDK activation | `<jdk>[17,)</jdk>` | Checks the JDK running Maven; does not install JDKs |
+| OS activation | `<os><family>Windows</family></os>` | Can differ between personal laptops and Linux CI |
+| File activation | `<file><exists>...</exists></file>` | A file existing on only one machine can alter the build |
+| Special conditions | Packaging activation in supported Maven versions | Check against the Maven version in use |
 
-Maven profiles được khai báo tại **POM của project**, **user settings** (`~/.m2/settings.xml`) hoặc **global settings** của Maven. Settings profile có **phạm vi cấu hình hạn chế hơn**: chủ yếu `activation`, `properties`, `repositories` và `pluginRepositories`; không thể tùy ý khai báo `build/plugins` như trong POM profile.
+Maven profiles are declared in the **project POM**, **user settings** (`~/.m2/settings.xml`), or Maven **global settings**. Settings profiles have a **more restricted configuration scope**: primarily `activation`, `properties`, `repositories`, and `pluginRepositories`; they cannot arbitrarily declare `build/plugins` like POM profiles.
 
-Một build có thể đồng thời có profile `dev` được bật bởi `-P`, profile `qa` được kích hoạt do property, và profile repository được active từ settings. Việc chỉ nhìn thấy `-P dev` trên terminal **không đủ** để kết luận chỉ có một profile đang active.
+A single build can simultaneously have `dev` enabled via `-P`, `qa` activated via a property, and a repository profile active from settings. Merely seeing `-P dev` in the terminal is **not enough** to conclude that only one profile is active.
 
-### 2.1. Điều kiện activation theo property
+### 2.1. Property Activation Condition
 
-Ví dụ **fragment profile**:
+Example **profile fragment**:
 
 ```xml
 <profile>
@@ -78,9 +78,9 @@ Ví dụ **fragment profile**:
 </profile>
 ```
 
-Chạy `mvn package -Ddemo.target=qa` có thể kích hoạt `qa` mà không cần `-P qa`. Nếu chạy đồng thời `-P dev -Ddemo.target=qa`, cả `dev` lẫn `qa` có thể active. Biến điều khiển activation (`demo.target`) và biến do profile định nghĩa (`app.message`) là hai mục khác nhau; cách tách này giúp tránh thiết kế activation tự tham chiếu, khó kiểm soát.
+Running `mvn package -Ddemo.target=qa` can activate `qa` without `-P qa`. Running `-P dev -Ddemo.target=qa` simultaneously can activate both `dev` and `qa`. The variable controlling activation (`demo.target`) and the variable defined by the profile (`app.message`) are distinct items; separating them avoids self-referential activation designs that are hard to control.
 
-### 2.2. `activeByDefault` không phải điều kiện luôn đúng
+### 2.2. `activeByDefault` Is Not an Always-True Condition
 
 ```xml
 <profile>
@@ -94,26 +94,26 @@ Chạy `mvn package -Ddemo.target=qa` có thể kích hoạt `qa` mà không c�
 </profile>
 ```
 
-Khi không profile nào khác trong **cùng POM** được kích hoạt, `local` có thể active mặc định. Nếu cùng POM có một profile `audit` được bật bằng `-P audit`, `local` bị vô hiệu hóa dù `audit` hoàn toàn không khai báo `app.message`. Khi đó giá trị `app.message` có thể quay về giá trị nền ngoài `<profiles>`.
+When no other profile in the **same POM** is activated, `local` can be active by default. If the same POM has an `audit` profile enabled via `-P audit`, `local` is disabled even though `audit` does not declare `app.message` at all. In that case, `app.message` may revert to the baseline value outside `<profiles>`.
 
-**Khuyến nghị:** các giá trị nền bắt buộc cho build nên có ở `<properties>` ngoài profiles. Đừng chỉ định nghĩa toàn bộ giá trị nền trong `activeByDefault`, vì việc bật một profile phụ có thể khiến chúng biến mất.
+**Recommendation:** mandatory baseline values for the build should be placed in `<properties>` outside profiles. Do not define all baseline values solely inside `activeByDefault`, because enabling an auxiliary profile can make them vanish.
 
-### 2.3. `-P` không phải danh sách ưu tiên
+### 2.3. `-P` Is Not a Priority List
 
-Hai lệnh:
+The two commands:
 
 ```bash
 mvn validate -P dev,qa
 mvn validate -P qa,dev
 ```
 
-kích hoạt **cùng hai ID**. Đảo vị trí tên trong CLI không phải cách đổi ưu tiên của các profile **cùng một POM**. Để thay đổi kết quả xung đột `app.message` trong ví dụ đầu, bạn phải thay đổi cấu trúc/giá trị POM hoặc không kích hoạt đồng thời các profile đó — không dùng thủ thuật đảo `-P`.
+activate **the exact same two IDs**. Reordering names on the CLI is not a way to change precedence between profiles in the **same POM**. To change the outcome of the `app.message` conflict in the first example, you must change the POM structure/values or avoid activating both profiles together — do not rely on reordering `-P`.
 
-## 3. Quy tắc merge khi có nhiều active profiles
+## 3. Merge Rules When Multiple Profiles Are Active
 
-### 3.1. Giá trị đơn cùng tên: profile khai báo sau thắng trong cùng POM
+### 3.1. Single Values with the Same Name: Later-Declared Profile Wins Within the Same POM
 
-Giả sử có một property nền:
+Suppose there is a baseline property:
 
 ```xml
 <properties>
@@ -121,57 +121,57 @@ Giả sử có một property nền:
 </properties>
 ```
 
-và hai profile đã giới thiệu ở phần 1, với `qa` được khai báo **sau** `dev`. Trong cùng POM:
+and the two profiles introduced in Section 1, with `qa` declared **after** `dev`. Within the same POM:
 
-| Profile active | Giá trị `app.message` |
+| Active Profiles | Value of `app.message` |
 | --- | --- |
-| Không có profile ghi đè | `BASE` |
-| Chỉ `dev` | `DEV` |
-| Chỉ `qa` | `QA` |
+| No overriding profile | `BASE` |
+| Only `dev` | `DEV` |
+| Only `qa` | `QA` |
 | `dev`, `qa` | `QA` |
 | `qa`, `dev` | `QA` |
 
-Bảng này **giả định không có override khác** từ CLI, settings hoặc những điều kiện bổ sung. Tài liệu Maven mô tả: khi nhiều profile được kích hoạt trong **cùng POM hoặc cùng external file**, profile **được định nghĩa sau** có ưu tiên cao hơn với phần tử trùng. Đây là thứ tự trong **XML**, không phải thứ tự kích hoạt.
+This table **assumes no other overrides** from CLI, settings, or additional conditions. Maven documentation states: when multiple profiles are activated in the **same POM or same external file**, the profile **defined later** takes precedence for overlapping elements. This is **XML order**, not activation order.
 
-Nếu đổi chỗ hai block `<profile>` trong POM, kết quả có thể đổi dù lệnh build vẫn y nguyên. Vì vậy với cấu hình production, việc dựa vào “profile sau thắng” để giải quyết hai môi trường loại trừ nhau là một lỗi thiết kế tiềm ẩn.
+If you swap the order of two `<profile>` blocks in the POM, the outcome can change even if the build command stays identical. Therefore, for production configs, relying on "later profile wins" to resolve mutually exclusive environments is a latent design bug.
 
-### 3.2. Không trùng key: tác dụng có thể cùng tồn tại
+### 3.2. Non-Overlapping Keys: Effects Can Coexist
 
-Nếu `dev` đặt `app.message=DEV` còn `audit` chỉ đặt `audit.enabled=true`, bật `-P dev,audit` có thể tạo đồng thời `app.message=DEV` và `audit.enabled=true`. Hai profile được **kết hợp**, không nhất thiết chọn một.
+If `dev` sets `app.message=DEV` and `audit` only sets `audit.enabled=true`, running `-P dev,audit` can produce both `app.message=DEV` and `audit.enabled=true`. The two profiles are **combined**, not mutually exclusive.
 
-Cách phân nhóm profile tốt:
+A clean way to group profiles:
 
-- **Một trục môi trường:** `dev`, `qa`, `prod`; thông thường nên chọn **một** giá trị môi trường.
-- **Các trục chức năng:** `audit`, `coverage`, `integration-tests`, `static-analysis`; có thể bật kèm môi trường và lý tưởng là không ghi đè các property môi trường.
+- **One environment axis:** `dev`, `qa`, `prod`; normally select **one** environment value.
+- **Functional axes:** `audit`, `coverage`, `integration-tests`, `static-analysis`; can be enabled alongside an environment and ideally do not override environment properties.
 
-Maven **không mặc định từ chối** lệnh `-P dev,prod` chỉ vì tên gợi ý mâu thuẫn. Nếu muốn bảo vệ deploy, phải có quy tắc/pipeline kiểm tra tổ hợp profile được phép.
+Maven **does not reject `-P dev,prod` by default** just because the names look contradictory. If you want to safeguard deployments, add pipeline rules/checks verifying allowed profile combinations.
 
-### 3.3. `-D` là một nguồn override khác trong ngữ cảnh plugin
+### 3.3. `-D` Is Another Override Source in Plugin Contexts
 
 ```bash
 mvn package -P dev,qa -Dapp.message=CLI
 ```
 
-Trong **Maven Resources Plugin**, user property `-Dapp.message=CLI` có thể được dùng để thay thế `@app.message@` khi filter resource, dù active POM profiles cùng khai báo `app.message`. Với ví dụ thực hành dưới đây, giá trị cuối trong resource là `CLI`.
+In the **Maven Resources Plugin**, the user property `-Dapp.message=CLI` can be used to substitute `@app.message@` during resource filtering, even when active POM profiles also declare `app.message`. In the hands-on example below, the final value in the resource is `CLI`.
 
-**Không khái quát hóa** rằng `-D` luôn thay thế mọi trường model của POM. Cách nội suy và thứ tự ưu tiên tùy vào loại trường và plugin. Ví dụ resource filtering minh họa một trường hợp cụ thể, không phải phép chỉnh sửa bất kỳ tọa độ `groupId:artifactId:version`.
+**Do not overgeneralize** that `-D` always replaces every field in the POM model. Interpolation and precedence order depend on the field type and plugin. The resource filtering example illustrates a specific case, not arbitrary editing of coordinates like `groupId:artifactId:version`.
 
-### 3.4. Plugin configuration và collections có quy tắc phức tạp hơn
+### 3.4. Plugin Configurations and Collections Have More Complex Rules
 
-Không phải mọi phần tử trong profile đều là scalar property. Hãy phân biệt:
+Not every element inside a profile is a scalar property. Distinguish:
 
-| Dạng cấu hình | Điều xảy ra khi active cùng lúc | Kiểm tra |
+| Configuration Type | What Happens When Active Together | How to Verify |
 | --- | --- | --- |
-| `properties` cùng key | Giá trị trùng được override theo thứ tự thích hợp | `help:evaluate`, effective POM, output thực tế |
-| Plugins khác ID | Có thể cùng được bổ sung vào build | Effective POM, plugin log |
-| Cùng plugin (`groupId:artifactId`) | Cấu hình plugin được merge theo model/XML | Effective POM và goal đã chạy |
-| Plugin executions | Xem execution ID, phase, goals, cấu hình kế thừa | Effective POM và log |
-| Dependencies | Được kết hợp theo quy tắc model/khóa dependency | Effective POM, `dependency:tree` |
-| Repositories | Danh sách, ID, nguồn settings/POM và mirror ảnh hưởng thứ tự | Effective settings/POM, resolver log |
-| `build.finalName` | Giá trị đơn có thể bị profile khác thay thế | Effective POM và tên artifact |
-| Cấu hình XML plugin | Có thể override/append từng phần, không phải xóa sạch cả plugin | Effective POM và plugin output |
+| `properties` with same key | Overlapping values are overridden in appropriate order | `help:evaluate`, effective POM, actual output |
+| Plugins with different IDs | Both can be added to the build | Effective POM, plugin logs |
+| Same plugin (`groupId:artifactId`) | Plugin configuration merges per model/XML rules | Effective POM and executed goals |
+| Plugin executions | Check execution ID, phase, goals, inherited config | Effective POM and logs |
+| Dependencies | Combined per model rules/dependency keys | Effective POM, `dependency:tree` |
+| Repositories | Lists, IDs, settings/POM sources, and mirrors affect order | Effective settings/POM, resolver logs |
+| `build.finalName` | Single value can be replaced by another profile | Effective POM and artifact filename |
+| Plugin XML configuration | Can override/append partially, not wipe out the whole plugin | Effective POM and plugin output |
 
-Ví dụ hai profile cùng chạm **một plugin** (cả hai là fragment trong `<plugins>` của từng profile):
+Example of two profiles touching **the same plugin** (both are fragments inside `<plugins>` of each profile):
 
 ```xml
 <!-- profile fast -->
@@ -196,23 +196,23 @@ Ví dụ hai profile cùng chạm **một plugin** (cả hai là fragment trong 
 </plugin>
 ```
 
-Khi cả `fast` và `full` active, Maven hợp nhất cấu hình theo định danh plugin và cấu trúc XML. Tham số `skipTests` cùng key có thể bị thay thế; `trimStackTrace` chỉ xuất hiện một phía vẫn có thể được giữ lại. **Không** suy ra “profile thắng” sẽ làm biến mất mọi plugin và execution còn lại. Cần xem **effective POM** và chạy chính test goal để xác nhận hành vi.
+When both `fast` and `full` are active, Maven merges the configuration by plugin identity and XML structure. The shared `skipTests` parameter can be replaced; `trimStackTrace`, present only on one side, may still be preserved. **Do not** assume the "winning profile" wipes out all other plugins and executions. Inspect the **effective POM** and run the test goal itself to confirm behavior.
 
-Một số cấu hình plugin hỗ trợ thuộc tính merge như `combine.self="override"` hoặc `combine.children="append"` trong ngữ cảnh phù hợp. Chúng không phải công tắc chung để định nghĩa lại thứ tự mọi profiles; chỉ dùng khi hiểu model và plugin cụ thể.
+Some plugin configurations support merge attributes such as `combine.self="override"` or `combine.children="append"` in applicable contexts. These are not universal switches to redefine ordering across all profiles; use them only when you understand the model and specific plugin.
 
-## 4. Ví dụ Java 17 hoàn chỉnh: bốn profile có thể kiểm nghiệm
+## 4. Complete Java 17 Example: Four Testable Profiles
 
-Tạo ứng dụng JAR đọc một file `.properties` đã được Maven **filter tại build time**. Chúng ta dùng:
+Create a JAR application that reads a `.properties` file **filtered by Maven at build time**. We use:
 
-- `local`: `activeByDefault`, ghi đè `message=LOCAL`, `mode=local`.
-- `dev`: đặt `message=DEV`, `mode=dev`.
-- `qa`: được khai báo **sau `dev`**, đặt `message=QA`, `mode=qa`; có thêm activation qua `-Ddemo.target=qa`.
-- `audit`: chỉ đặt `audit=true`.
-- POM ngoài profile đặt nền `BASE`, `base`, `false`.
+- `local`: `activeByDefault`, overrides `message=LOCAL`, `mode=local`.
+- `dev`: sets `message=DEV`, `mode=dev`.
+- `qa`: declared **after `dev`**, sets `message=QA`, `mode=qa`; also has activation via `-Ddemo.target=qa`.
+- `audit`: only sets `audit=true`.
+- POM outside profiles sets baseline `BASE`, `base`, `false`.
 
-Java đọc dữ liệu đã được đóng vào JAR; đầu ra sẽ minh họa quy tắc merge mà không phụ thuộc thư viện ngoài.
+Java reads data packaged into the JAR; the output illustrates merge rules without external library dependencies.
 
-### 4.1. Cấu trúc thư mục
+### 4.1. Directory Structure
 
 ```text
 profile-conflict-demo/
@@ -228,9 +228,9 @@ profile-conflict-demo/
             └── build-info.properties
 ```
 
-Yêu cầu JDK 17+ và Maven 3.9.x. Các plugin Maven được lấy từ repository khi máy chưa cache; không cần tự tạo `target` trước.
+Requires JDK 17+ and Maven 3.9.x. Maven plugins are fetched from the repository if not yet cached; there is no need to create `target` manually beforehand.
 
-### 4.2. Tệp pom.xml đầy đủ
+### 4.2. Complete pom.xml File
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -333,16 +333,16 @@ Yêu cầu JDK 17+ và Maven 3.9.x. Các plugin Maven được lấy từ reposi
 </project>
 ```
 
-**Giải thích cấu trúc:**
+**Structure explanation:**
 
-1. Các giá trị nền `BASE`, `base`, `false` luôn có trong POM, kể cả khi `local` không được kích hoạt. Vì `activeByDefault` có thể tắt, đây là phần đặc biệt quan trọng.
-2. `qa` được khai báo sau `dev` trong cùng POM. Khi cả hai active, `qa` override hai property trùng là `demo.message` và `demo.mode`.
-3. `audit` định nghĩa property khác, nên có thể bổ sung cùng `dev` hoặc `qa`.
-4. Activation `<name>demo.target</name><value>qa</value>` kích hoạt `qa` khi user property tương ứng có giá trị `qa`. `demo.target` **không phải** một trong hai property bị override.
-5. Maven Resources Plugin được giới hạn filtering cho file text `build-info.properties`, không filter nhầm file nhị phân. Không nên bật filtering với ảnh, file JAR hoặc tài liệu binary.
-6. Maven JAR Plugin đặt `Main-Class`, cho phép chạy `java -jar` vì ứng dụng không có thư viện runtime bên ngoài.
+1. Baseline values `BASE`, `base`, `false` always exist in the POM, even when `local` is not activated. Because `activeByDefault` can turn off, this is especially important.
+2. `qa` is declared after `dev` in the same POM. When both are active, `qa` overrides the two colliding properties `demo.message` and `demo.mode`.
+3. `audit` defines a different property, so it can supplement `dev` or `qa`.
+4. Activation `<name>demo.target</name><value>qa</value>` activates `qa` when the corresponding user property equals `qa`. `demo.target` **is not** one of the two overridden properties.
+5. The Maven Resources Plugin restricts filtering to the text file `build-info.properties` to avoid mistakenly filtering binary files. Never enable filtering on images, JARs, or binary documents.
+6. The Maven JAR Plugin sets `Main-Class`, allowing `java -jar` since the application has no external runtime dependencies.
 
-### 4.3. Tệp src/main/resources/build-info.properties
+### 4.3. The src/main/resources/build-info.properties File
 
 ```properties
 message=@demo.message@
@@ -350,11 +350,11 @@ mode=@demo.mode@
 audit=@audit.enabled@
 ```
 
-Maven Resources Plugin hỗ trợ delimiter `@...@`. Trong phase `process-resources`, các placeholder được thay bằng giá trị hiệu lực của property, rồi file được copy vào `target/classes/build-info.properties`. Phase `package` đưa resource đó vào JAR.
+The Maven Resources Plugin supports the `@...@` delimiter. During `process-resources`, placeholders are replaced with effective property values, and the file is copied to `target/classes/build-info.properties`. The `package` phase packages that resource into the JAR.
 
-Các giá trị minh họa đều là ASCII, vì vậy Java `Properties.load(InputStream)` đọc và in ổn định. Với resource chứa Unicode/placeholder đặc biệt của framework, cần kiểm tra encoding và delimiter/filtering tương ứng.
+The sample values are all ASCII, so Java's `Properties.load(InputStream)` reads and prints them reliably. For resources containing Unicode or framework-specific placeholders, verify encoding and delimiter/filtering configuration accordingly.
 
-### 4.4. Tệp src/main/java/com/example/profiledemo/Main.java
+### 4.4. The src/main/java/com/example/profiledemo/Main.java File
 
 ```java
 package com.example.profiledemo;
@@ -386,11 +386,11 @@ public final class Main {
 }
 ```
 
-Đây là mã Java đầy đủ, không phải pseudocode. Tên `package` và thư mục `com/example/profiledemo` khớp nhau. Ứng dụng chỉ đọc dữ liệu đã filter trong JAR; nó không truy cập POM hay biết trực tiếp tên Maven profile tại runtime.
+This is complete Java code, not pseudocode. The `package` name and `com/example/profiledemo` directory match. The application only reads filtered data from the JAR; it does not access the POM or directly know Maven profile names at runtime.
 
-### 4.5. Build mặc định
+### 4.5. Default Build
 
-Tại thư mục `profile-conflict-demo/`:
+In `profile-conflict-demo/`:
 
 ```bash
 java -version
@@ -400,7 +400,7 @@ mvn clean package
 java -jar target/profile-conflict-demo-1.0.0.jar
 ```
 
-Vì chưa kích hoạt profile nào khác, `local` active mặc định. **Stdout chính xác của dòng `java -jar`** (không tính log Maven):
+Since no other profile is activated, `local` is active by default. **Exact stdout of the `java -jar` line** (excluding Maven logs):
 
 ```text
 message=LOCAL
@@ -408,9 +408,9 @@ mode=local
 audit=false
 ```
 
-`mvn clean package` sẽ tạo `target/classes/build-info.properties`, `target/classes/com/example/profiledemo/Main.class` và `target/profile-conflict-demo-1.0.0.jar`.
+`mvn clean package` generates `target/classes/build-info.properties`, `target/classes/com/example/profiledemo/Main.class`, and `target/profile-conflict-demo-1.0.0.jar`.
 
-### 4.6. Chỉ dev
+### 4.6. Only dev
 
 ```bash
 mvn clean package -P dev
@@ -425,9 +425,9 @@ mode=dev
 audit=false
 ```
 
-Bật `dev` làm `local` activeByDefault tắt trong cùng POM. `audit.enabled` lấy giá trị nền `false`.
+Enabling `dev` disables `local` activeByDefault in the same POM. `audit.enabled` takes the baseline value `false`.
 
-### 4.7. Chỉ qa
+### 4.7. Only qa
 
 ```bash
 mvn clean package -P qa
@@ -442,7 +442,7 @@ mode=qa
 audit=false
 ```
 
-### 4.8. Cùng active dev và qa
+### 4.8. Both dev and qa Active Together
 
 ```bash
 mvn clean package -P dev,qa
@@ -457,14 +457,14 @@ mode=qa
 audit=false
 ```
 
-Đảo thứ tự tên:
+Reversing the order of names:
 
 ```bash
 mvn clean package -P qa,dev
 java -jar target/profile-conflict-demo-1.0.0.jar
 ```
 
-**Stdout vẫn là:**
+**Stdout is still:**
 
 ```text
 message=QA
@@ -472,9 +472,9 @@ mode=qa
 audit=false
 ```
 
-Tại sao? Vì `qa` được **khai báo sau `dev` trong POM**, không phải vì thứ tự CLI. Nếu đổi chỗ hai block profile trong POM, với cùng tập active profiles kết quả có thể đổi.
+Why? Because `qa` is **declared after `dev` in the POM**, not because of CLI order. If you swap the two profile blocks in the POM, the output can change for the same active profile set.
 
-### 4.9. Dev kết hợp audit
+### 4.9. dev Combined with audit
 
 ```bash
 mvn clean package -P dev,audit
@@ -489,9 +489,9 @@ mode=dev
 audit=true
 ```
 
-Hai profile tác động tới các key riêng, nên cấu hình được kết hợp, không loại trừ nhau.
+Both profiles affect distinct keys, so their configurations combine rather than excluding one another.
 
-### 4.10. Chỉ audit: tác dụng bất ngờ của activeByDefault
+### 4.10. Only audit: Unexpected Side Effect of activeByDefault
 
 ```bash
 mvn clean package -P audit
@@ -506,9 +506,9 @@ mode=base
 audit=true
 ```
 
-**Không phải `message=LOCAL`**: `audit` được kích hoạt đã khiến `local` activeByDefault không được áp dụng. Hai property `demo.message` và `demo.mode` trở về giá trị nền trong POM. Đây là một lý do mạnh để **không đặt toàn bộ giá trị mặc định cần thiết trong profile activeByDefault**.
+**Not `message=LOCAL`**: activating `audit` prevented `local` activeByDefault from applying. `demo.message` and `demo.mode` reverted to the baseline values in the POM. This is a strong reason **not to put all required default values inside an activeByDefault profile**.
 
-### 4.11. Dev, qa, audit cùng lúc
+### 4.11. dev, qa, and audit Together
 
 ```bash
 mvn clean package -P dev,qa,audit
@@ -523,9 +523,9 @@ mode=qa
 audit=true
 ```
 
-`qa` thắng trên hai key trùng với `dev`, nhưng `audit` vẫn phát huy tác dụng của nó.
+`qa` wins on the two keys shared with `dev`, while `audit` still applies its own effect.
 
-### 4.12. Kích hoạt qa bằng -D trong khi dev được bật bằng -P
+### 4.12. Activating qa via -D While dev Is Enabled via -P
 
 ```bash
 mvn clean package -P dev -Ddemo.target=qa
@@ -540,9 +540,9 @@ mode=qa
 audit=false
 ```
 
-`qa` được bật do activation property và `dev` được bật tường minh; cả hai cùng active. Trong **cùng POM**, không có quy tắc “profile được bật qua `-P` luôn mạnh hơn profile tự kích hoạt”.
+`qa` is enabled via property activation and `dev` is explicitly enabled; both are active simultaneously. Within the **same POM**, there is no rule that "a profile enabled via `-P` always overrides an auto-activated profile".
 
-### 4.13. Override message trực tiếp khi filter resource
+### 4.13. Overriding message Directly During Resource Filtering
 
 ```bash
 mvn clean package -P dev,qa -Ddemo.message=CLI
@@ -557,13 +557,13 @@ mode=qa
 audit=false
 ```
 
-Tại resource filtering, user property `-Ddemo.message=CLI` được dùng thay giá trị `QA` từ POM. Điều này **không** có nghĩa Maven tắt profile `dev` hoặc `qa`; nó chỉ thay giá trị được cung cấp cho plugin trong ngữ cảnh này.
+During resource filtering, the user property `-Ddemo.message=CLI` is used instead of `QA` from the POM. This does **not** mean Maven disabled `dev` or `qa`; it simply alters the value supplied to the plugin in this context.
 
-### 4.14. Bảng kết quả toàn bộ bài thực hành
+### 4.14. Complete Results Table for the Lab
 
-Giả định không có settings/profile môi trường bên ngoài làm thay đổi mẫu:
+Assuming no external settings/environment profiles altering the sample:
 
-| Lệnh build | Active POM profiles | message | mode | audit |
+| Build Command | Active POM Profiles | message | mode | audit |
 | --- | --- | --- | --- | --- |
 | `mvn clean package` | `local` | LOCAL | local | false |
 | `mvn clean package -P dev` | `dev` | DEV | dev | false |
@@ -576,13 +576,13 @@ Giả định không có settings/profile môi trường bên ngoài làm thay �
 | `mvn clean package -P dev -Ddemo.target=qa` | `dev`, `qa` | QA | qa | false |
 | `mvn clean package -P dev,qa -Ddemo.message=CLI` | `dev`, `qa` | CLI | qa | false |
 
-**Chú ý:** mỗi trường hợp cần chạy **lại** `mvn clean package` trước `java -jar`. JAR đã tạo không đổi thông điệp chỉ vì sau đó bạn dùng profile khác mà không build lại.
+**Note:** for each case, you must run `mvn clean package` **again** before `java -jar`. An already built JAR will not change its message just because you later pass a different profile without rebuilding.
 
-## 5. Chẩn đoán thực tế: active-profiles, effective-pom và kết quả build
+## 5. Practical Diagnostics: active-profiles, effective-pom, and Build Outputs
 
-### 5.1. Xem chính xác profile nào active
+### 5.1. Seeing Exactly Which Profiles Are Active
 
-Dùng Maven Help Plugin:
+Use the Maven Help Plugin:
 
 ```bash
 mvn help:active-profiles
@@ -591,40 +591,40 @@ mvn help:active-profiles -P dev,qa
 mvn help:active-profiles -P dev -Ddemo.target=qa
 ```
 
-Goal `help:active-profiles` cho biết profile active và thường kèm nguồn khai báo. Trong ví dụ, lệnh cuối phải có `dev` lẫn `qa` từ POM. **Thứ tự xuất hiện trong danh sách output không phải bằng chứng về thứ tự ưu tiên**: chỉ cho biết danh sách profile được kích hoạt.
+`help:active-profiles` shows active profiles and usually their declaration source. In the example, the final command must list both `dev` and `qa` from the POM. **Appearance order in the output list is not proof of precedence order**: it only shows which profiles were activated.
 
-### 5.2. Xem POM hiệu lực sau khi áp dụng profiles
+### 5.2. Viewing the Effective POM After Profiles Apply
 
 ```bash
 mvn help:effective-pom -P dev,qa -Doutput=effective-pom.xml
 ```
 
-File kết quả giúp thấy `demo.message=QA`, `demo.mode=qa`, `audit.enabled=false`, các plugins và phiên bản sau khi hợp nhất. Với plugin Help hỗ trợ, có thể dùng `-Dverbose` để gợi ý nguồn của những phần tử trong effective POM.
+The resulting file reveals `demo.message=QA`, `demo.mode=qa`, `audit.enabled=false`, plugins, and merged versions. On supported Help Plugin versions, `-Dverbose` can hint at the source of elements in the effective POM.
 
-Để xem nhanh một property:
+To quickly check one property:
 
 ```bash
 mvn help:evaluate -q -Dexpression=demo.message -DforceStdout -P dev,qa
 ```
 
-Với POM mẫu và không override ngoài, giá trị cần thấy là `QA`. Nếu dùng CLI `-Ddemo.message=CLI`, hãy kiểm tra **cả file filtered resource**, vì chính plugin và user properties quyết định giá trị được ghi vào artifact.
+With the sample POM and no external overrides, the expected value is `QA`. When using CLI `-Ddemo.message=CLI`, inspect **the filtered resource file as well**, because plugins and user properties determine what is written into the artifact.
 
-### 5.3. Kiểm tra settings hiệu lực
+### 5.3. Inspecting Effective Settings
 
 ```bash
 mvn help:effective-settings
 ```
 
-Cần cân nhắc thông tin nhạy cảm trong settings khi chia sẻ output. Đối chiếu user `~/.m2/settings.xml`, global settings, flags `-s` và `-gs` nếu có, cũng như Maven Wrapper/IDE/CI. Settings profile cùng ID với một POM profile có quy tắc ưu tiên riêng; **không suy diễn đơn giản theo vị trí XML giữa hai file khác nhau**.
+Be mindful of sensitive data in settings when sharing output. Cross-check user `~/.m2/settings.xml`, global settings, `-s` and `-gs` flags if used, as well as Maven Wrapper/IDE/CI. A settings profile with the same ID as a POM profile follows its own precedence rules; **do not infer simply from XML position across two different files**.
 
-### 5.4. Kiểm tra artifact thực tế
+### 5.4. Inspecting the Actual Artifact
 
 ```bash
 jar tf target/profile-conflict-demo-1.0.0.jar
 java -jar target/profile-conflict-demo-1.0.0.jar
 ```
 
-Archive phải có `com/example/profiledemo/Main.class`, `build-info.properties` và `META-INF/MANIFEST.MF`. Xem `target/classes/build-info.properties` trước khi đóng gói cũng giúp xác định giá trị đã filter:
+The archive must contain `com/example/profiledemo/Main.class`, `build-info.properties`, and `META-INF/MANIFEST.MF`. Inspecting `target/classes/build-info.properties` before packaging also confirms the filtered values:
 
 ```text
 message=QA
@@ -632,39 +632,39 @@ mode=qa
 audit=false
 ```
 
-Đây là **output minh họa sau `mvn clean package -P dev,qa`**, không phải file nguồn ban đầu. Trên Windows có thể dùng `Get-Content .\target\classes\build-info.properties` trong PowerShell; trên Linux/macOS dùng `cat target/classes/build-info.properties`.
+This is **illustrative output after `mvn clean package -P dev,qa`**, not the original source file. On Windows PowerShell, use `Get-Content .\target\classes\build-info.properties`; on Linux/macOS, use `cat target/classes/build-info.properties`.
 
-## 6. Tắt một profile đã tự active
+## 6. Disabling a Profile That Activated Automatically
 
-Chỉ bỏ tên `qa` khỏi `-P` có thể không đủ nếu nó vẫn được bật nhờ `-Ddemo.target=qa`, settings hoặc điều kiện kích hoạt khác.
+Simply omitting `qa` from `-P` may not be enough if it is still enabled by `-Ddemo.target=qa`, settings, or another activation condition.
 
-Chẳng hạn:
+For example:
 
 ```bash
 mvn help:active-profiles -P dev -Ddemo.target=qa
 ```
 
-Trong ví dụ, cả `dev` và `qa` có thể active.
+In the example, both `dev` and `qa` can be active.
 
-Maven hỗ trợ deactivate bằng tiền tố phủ định `!` hoặc `-`. Để tránh các shell hiểu `!` theo cách riêng, có thể dùng cú pháp:
+Maven supports deactivation via the `!` or `-` negation prefix. To avoid shells interpreting `!` specially, use the syntax:
 
 ```bash
 mvn help:active-profiles -Ddemo.target=qa -P=-qa
 ```
 
-Muốn bật `dev` đồng thời tắt `qa` trong cùng lệnh:
+To enable `dev` while simultaneously disabling `qa` in the same command:
 
 ```bash
 mvn help:active-profiles -Ddemo.target=qa -P=dev,-qa
 ```
 
-Luôn dùng `help:active-profiles` để xác minh kết quả với đúng Maven version và shell của bạn. Với Maven 4, cách xử lý ID profile không tồn tại và cú pháp *optional profile* có khác Maven 3; không nên chuyển nguyên flags giữa hai version mà chưa kiểm tra tài liệu.
+Always run `help:active-profiles` to verify the outcome on your exact Maven version and shell. In Maven 4, handling of nonexistent profile IDs and *optional profile* syntax differs from Maven 3; do not port flags blindly between versions without checking documentation.
 
-## 7. Settings, parent POM và multi-module làm xung đột khó nhìn hơn
+## 7. Settings, Parent POMs, and Multi-Module Builds Make Conflicts Harder to Spot
 
-### 7.1. Profiles từ settings.xml
+### 7.1. Profiles from settings.xml
 
-User/global `settings.xml` cho phép các profile ảnh hưởng đến **properties** và **repositories**. Ví dụ **fragment minh họa**:
+User/global `settings.xml` allows profiles to affect **properties** and **repositories**. **Illustrative fragment**:
 
 ```xml
 <profiles>
@@ -683,104 +683,104 @@ User/global `settings.xml` cho phép các profile ảnh hưởng đến **proper
 </activeProfiles>
 ```
 
-URL dùng domain ví dụ `.invalid`, không phải repository thật. Nếu settings profile này active, nó có thể đóng góp repository khi Maven resolve dependencies. Khi settings profile có **cùng ID** với POM profile, tài liệu Maven Settings Reference mô tả settings có thể ưu tiên đối với profile trùng ID. Tuy nhiên settings không có đầy đủ khả năng khai báo `build/plugins` như POM, và quy tắc merge repositories/phần tử lặp có sắc thái riêng.
+The URL uses the example `.invalid` domain, not a real repository. If this settings profile is active, it can contribute repositories when Maven resolves dependencies. When a settings profile shares **the same ID** as a POM profile, the Maven Settings Reference notes that settings can take precedence for that matching profile ID. However, settings cannot declare `build/plugins` fully like a POM, and merging repositories/repeating elements has its own nuances.
 
-**Cách xử lý đúng:** xem `help:active-profiles`, `help:effective-settings` và `help:effective-pom` cùng lúc. Không áp quy tắc “profile khai báo sau trong một POM” để phán đoán tất cả dữ liệu từ settings và POM.
+**Correct approach:** inspect `help:active-profiles`, `help:effective-settings`, and `help:effective-pom` together. Do not apply the "later-declared profile in one POM" rule to predict all data coming from both settings and the POM.
 
-### 7.2. Parent và child: định nghĩa profile không được kế thừa nguyên vẹn
+### 7.2. Parent and Child: Profile Definitions Are Not Inherited Verbatim
 
-Trong Maven, **tác dụng của active profiles** có thể được kế thừa như cấu hình model sau khi profile đã được áp dụng, nhưng **block định nghĩa profile** không đơn giản được chuyển nguyên từ parent xuống child. Nếu parent và child cùng có profile ID `qa`, chúng không mặc nhiên là một profile duy nhất có một activation toàn cục.
+In Maven, **the effects of active profiles** can be inherited as model configuration after profiles are applied, but **profile definition blocks** are not simply copied verbatim from parent to child. If parent and child both have profile ID `qa`, they do not automatically become a single profile with one global activation.
 
-Điều này quan trọng với reactor multi-module: lệnh `mvn -P qa package` ở root có thể có tác dụng khác nhau theo POM của từng module. Khi điều tra, hãy xem **effective POM theo module**, không chỉ xem POM root.
+This matters in multi-module reactors: running `mvn -P qa package` at the root can produce different effects across each module's POM. When investigating, inspect the **effective POM per module**, not just the root POM.
 
-### 7.3. Repositories và thứ tự tra cứu
+### 7.3. Repositories and Lookup Order
 
-Repositories đóng góp từ settings, POM, parent, profiles và mirrors tuân theo thứ tự và quy tắc ID riêng của Maven Resolver. Trong trường hợp có nhiều repositories trùng ID hoặc khác URL, không thể kết luận chỉ dựa vào “profile cuối thắng”. Xem `effective-settings`, `effective-pom` và log resolver; bảo đảm repository IDs không xung đột và mirror đúng.
+Repositories contributed by settings, POMs, parents, profiles, and mirrors follow Maven Resolver's own ordering and ID rules. When multiple repositories share an ID or have different URLs, you cannot conclude solely from "last profile wins". Inspect `effective-settings`, `effective-pom`, and resolver logs; ensure repository IDs do not collide and mirrors are configured properly.
 
-### 7.4. Profile tự kích hoạt do máy build
+### 7.4. Profiles Auto-Activated by the Build Machine
 
-Một developer chạy Maven bằng JDK 21, người khác bằng JDK 17; Windows/Linux cũng có thể nhận OS activation khác nhau. Có thể còn file chỉ tồn tại trên một laptop, user settings khác hoặc `.mvn/maven.config` thêm các flags. Vì vậy build cùng command “trông giống nhau” vẫn có tập active profiles khác nhau.
+One developer runs Maven on JDK 21, another on JDK 17; Windows/Linux can also trigger different OS activations. There may also be files present on only one laptop, different user settings, or `.mvn/maven.config` injecting flags. Consequently, builds with "identical-looking" commands can end up with different sets of active profiles.
 
-Cấu hình CI đáng tin cần ghi rõ Maven/JDK versions, settings/mirror hợp lệ, flags `-P/-D`, và xác nhận profile active. Không dựa vào file vô tình tồn tại trong home directory hay local repository của người phát triển.
+Reliable CI configurations must pin Maven/JDK versions, valid settings/mirrors, `-P/-D` flags, and log active profiles. Never rely on files that happen to exist in a developer's home directory or local repository.
 
-## 8. Thiết kế profile giảm xung đột
+## 8. Designing Profiles to Reduce Conflicts
 
-**Nguyên tắc 1 — một môi trường tại một thời điểm.** Nếu `dev`, `qa`, `prod` cùng định nghĩa endpoint, build mode hoặc plugin khác nhau, nên xem đó là **những lựa chọn loại trừ**. Pipeline release cần kiểm tra không có `dev` và `prod` cùng active. Maven không tự chặn tổ hợp đó.
+**Principle 1 — one environment at a time.** If `dev`, `qa`, and `prod` define different endpoints, build modes, or plugins, treat them as **mutually exclusive choices**. Release pipelines should verify that `dev` and `prod` are never active together. Maven does not block that combination by default.
 
-**Nguyên tắc 2 — tác vụ bổ sung nên độc lập.** `audit`, `coverage`, `integration-tests` có thể được thiết kế như các profile cộng thêm, tránh ghi đè các key xác định môi trường. Bài mẫu cho thấy `audit` kết hợp được với `dev` hoặc `qa` mà không đè message.
+**Principle 2 — auxiliary tasks should be independent.** `audit`, `coverage`, and `integration-tests` can be designed as additive profiles that avoid overriding environment-defining keys. The sample shows `audit` combines cleanly with `dev` or `qa` without overwriting the message.
 
-**Nguyên tắc 3 — có giá trị nền ngoài activeByDefault.** Đặt property bắt buộc trong `<properties>` cấp POM; nếu profile local bị tắt do bật một profile khác, build vẫn có trạng thái rõ ràng.
+**Principle 3 — keep baseline values outside activeByDefault.** Put mandatory properties in POM-level `<properties>`; if a local profile turns off when another profile is enabled, the build still has a well-defined state.
 
-**Nguyên tắc 4 — không rely vào merge ngầm cho production.** Dù profile khai báo sau thắng trên scalar property, điều này không đảm bảo kết quả an toàn khi cấu hình plugin, dependency hay repository cũng mâu thuẫn. Thêm bước kiểm tra tổ hợp trong script/pipeline hoặc rules thích hợp.
+**Principle 4 — do not rely on implicit merges for production.** Even though the later-declared profile wins for scalar properties, that does not guarantee safe results when plugin configs, dependencies, or repositories also conflict. Add pipeline combination checks or appropriate rules.
 
-**Nguyên tắc 5 — tránh secrets trong POM, CLI và filtered resources.** Credentials nên được quản lý qua CI secret store hoặc settings được bảo vệ; CLI `-Dsecret=...` có thể lộ trong process list, history/log, còn resource filtering có thể đưa secret trực tiếp vào JAR. Những giá trị thay đổi theo môi trường deploy nên cân nhắc cung cấp lúc runtime thay vì build ra nhiều artifact khác nhau.
+**Principle 5 — keep secrets out of POMs, CLI, and filtered resources.** Credentials should be managed via a CI secret store or protected settings; CLI `-Dsecret=...` can leak in process lists and shell history/logs, while resource filtering embeds secrets straight into the JAR. Values that change per deployment environment should generally be supplied at runtime rather than building separate artifacts.
 
-**Nguyên tắc 6 — giữ phiên bản plugin/tool ổn định.** Ghim plugin versions, dùng Maven Wrapper/CI toolchain phù hợp và thử các tổ hợp profile được hỗ trợ. Chuyển vị trí profile trong POM là một **thay đổi behavior**, không chỉ là sắp xếp XML cho đẹp.
+**Principle 6 — keep plugin/tool versions stable.** Pin plugin versions, use the Maven Wrapper/CI toolchain properly, and test supported profile combinations. Reordering profiles in a POM is a **behavioral change**, not merely formatting XML neatly.
 
-## 9. Bảng lỗi thường gặp
+## 9. Common Errors Table
 
-| Triệu chứng | Nguyên nhân có thể | Cách khắc phục |
+| Symptom | Possible Cause | How to Fix |
 | --- | --- | --- |
-| `-P dev,qa` cho giá trị QA dù dev ở đầu | `qa` được khai báo sau trong POM | Xem thứ tự profile và effective POM |
-| Đổi `-P dev,qa` thành `-P qa,dev` mà giá trị không đổi | Thứ tự CLI không quyết định thứ tự ưu tiên trong cùng POM | Đừng dùng đảo CLI để sửa xung đột |
-| `-P audit` làm mất property LOCAL | `local` activeByDefault bị tắt | Đặt default bắt buộc ngoài profile |
-| Chỉ bật dev nhưng QA cũng active | Activation theo property/settings/JDK/OS/file | `help:active-profiles` rồi loại bỏ trigger |
-| Resource trong JAR không theo POM như dự đoán | User property `-D`, filter bổ sung, build cũ | Kiểm tra flags và `target/classes/*.properties` |
-| Plugin chạy hai lần hoặc goal chạy ngoài ý muốn | Merge plugin executions, ID/phase khác nhau | Đọc effective POM và log goal |
-| Test bị skip ở môi trường không mong muốn | Profiles cùng chỉnh Surefire/Failsafe config | Kiểm tra `skipTests`, `maven.test.skip`, executions |
-| Hai máy build khác nhau | Settings, Maven/JDK, profile tự kích hoạt khác nhau | So sánh active profiles và effective settings |
-| Dependency được tải từ repo lạ | Repository profile hoặc mirror có hiệu lực | Kiểm tra repositories, IDs, mirror, resolver log |
-| Child module khác root mặc dù cùng `-P qa` | Profile definitions và inheritance theo từng POM | Xem effective POM riêng cho mỗi module |
-| `mvn validate` thành công nhưng artifact sai | Phase validate chưa chạy resource/package | Chạy `clean package` hoặc `clean verify` và đọc artifact |
-| Profile cùng ID giữa POM và settings cho kết quả khó hiểu | Quy tắc ưu tiên nguồn và phạm vi khác nhau | Kiểm tra cả settings và POM effective |
-| Tắt QA khỏi `-P` nhưng QA vẫn chạy | QA đang active bằng điều kiện khác | Dùng deactivate tường minh, kiểm tra với Help Plugin |
+| `-P dev,qa` produces QA even though dev is first | `qa` is declared later in the POM | Check profile order and effective POM |
+| Changing `-P dev,qa` to `-P qa,dev` does not change the value | CLI order does not dictate precedence within the same POM | Do not reorder CLI flags to fix conflicts |
+| `-P audit` loses the LOCAL property | `local` activeByDefault was disabled | Put mandatory defaults outside profiles |
+| Only dev was enabled yet QA is also active | Property/settings/JDK/OS/file activation | Run `help:active-profiles` and remove the trigger |
+| Resource in JAR does not match POM as expected | `-D` user property, extra filter, stale build | Check flags and `target/classes/*.properties` |
+| Plugin runs twice or unexpected goal executes | Merged plugin executions, different IDs/phases | Read effective POM and goal logs |
+| Tests are skipped in an unexpected environment | Profiles both edit Surefire/Failsafe config | Check `skipTests`, `maven.test.skip`, executions |
+| Two machines build differently | Settings, Maven/JDK, or auto-activated profiles differ | Compare active profiles and effective settings |
+| Dependencies downloaded from an unexpected repo | Active repository profile or mirror | Check repositories, IDs, mirrors, resolver logs |
+| Child module differs from root despite same `-P qa` | Profile definitions and inheritance are per POM | View effective POM per module |
+| `mvn validate` succeeds but artifact is wrong | `validate` phase does not run resources/package | Run `clean package` or `clean verify` and inspect artifact |
+| Same profile ID in POM and settings gives confusing results | Source precedence and scopes differ | Check both effective settings and effective POM |
+| Removed QA from `-P` yet QA still runs | QA is active via another condition | Use explicit deactivation, check with Help Plugin |
 
-## 10. Tự kiểm tra kiến thức
+## 10. Knowledge Self-Check
 
-**Câu 1:** `dev` được khai báo trước `qa` trong cùng POM, cả hai cùng đặt `app.message`. Lệnh `-P qa,dev` cho giá trị nào?  
-**Đáp án:** `QA` (nếu không có override khác), vì `qa` được khai báo sau; thứ tự CLI không làm `dev` thắng.
+**Question 1:** `dev` is declared before `qa` in the same POM, and both set `app.message`. Which value does `-P qa,dev` produce?  
+**Answer:** `QA` (assuming no other overrides), because `qa` is declared later; CLI order does not make `dev` win.
 
-**Câu 2:** POM có `local` activeByDefault và `audit` chỉ định một property khác. Vì sao `-P audit` có thể khiến message đổi từ LOCAL sang BASE?  
-**Đáp án:** `audit` active làm `local` activeByDefault tắt. Property quay về giá trị nền ngoài profiles.
+**Question 2:** A POM has `local` activeByDefault and `audit` sets a different property. Why can `-P audit` change the message from LOCAL to BASE?  
+**Answer:** Active `audit` disables `local`'s activeByDefault. The property reverts to the baseline value outside profiles.
 
-**Câu 3:** `dev` và `audit` có các key khác nhau; Maven chỉ chọn một profile?  
-**Đáp án:** Không. Tác dụng của cả hai có thể cùng có mặt trong effective model.
+**Question 3:** `dev` and `audit` set different keys; does Maven pick only one profile?  
+**Answer:** No. The effects of both can coexist in the effective model.
 
-**Câu 4:** `qa` active qua `-Ddemo.target=qa` và bạn chạy thêm `-P dev`. QA có tự tắt?  
-**Đáp án:** Không. Cả hai có thể active; phải kiểm tra `help:active-profiles`.
+**Question 4:** `qa` activates via `-Ddemo.target=qa` and you also pass `-P dev`. Does QA automatically turn off?  
+**Answer:** No. Both can be active; check `help:active-profiles`.
 
-**Câu 5:** Hai profiles định nghĩa hai plugins khác nhau, profile sau có xóa plugin của profile trước?  
-**Đáp án:** Không thể suy ra như vậy. Build/plugin lists được merge theo cấu trúc model, không chỉ last-wins toàn bộ.
+**Question 5:** Two profiles define two different plugins; does the later profile delete the earlier profile's plugin?  
+**Answer:** You cannot infer that. Build/plugin lists merge according to model structure, not simple whole-section last-wins.
 
-**Câu 6:** `-Ddemo.message=CLI` trong ví dụ thì stdout của JAR sau build là gì ở dòng message?  
-**Đáp án:** `message=CLI` do Maven Resources Plugin dùng user property khi filter.
+**Question 6:** With `-Ddemo.message=CLI` in the example, what is the JAR stdout on the message line after building?  
+**Answer:** `message=CLI` because the Maven Resources Plugin uses the user property during filtering.
 
-**Câu 7:** Có thể suy ra toàn bộ thứ tự plugin goals chỉ từ `help:active-profiles` không?  
-**Đáp án:** Không. Cần effective POM và log build; danh sách active profiles không phải lịch goal.
+**Question 7:** Can you deduce the entire order of plugin goals solely from `help:active-profiles`?  
+**Answer:** No. You need the effective POM and build logs; the active-profiles list is not a goal schedule.
 
-**Câu 8:** Parent và child đều có profile tên QA; định nghĩa profile có tự kế thừa nguyên vẹn?  
-**Đáp án:** Không. Tác dụng profile đã active có thể được kế thừa vào model, nhưng định nghĩa và activation không tự thành một profile toàn cục.
+**Question 8:** Both parent and child have a profile named QA; is the profile definition inherited intact?  
+**Answer:** No. Active profile effects can be inherited into the model, but definitions and activations do not automatically become a single global profile.
 
-**Câu 9:** Máy bạn và CI dùng cùng `-P qa` nhưng output khác nhau. Cần xem gì?  
-**Đáp án:** Settings, implicit activation, flags từ IDE/`.mvn/maven.config`, JDK/Maven versions, parent profiles và filtered artifact.
+**Question 9:** Your machine and CI pass the same `-P qa` yet produce different outputs. What should you inspect?  
+**Answer:** Settings, implicit activations, flags from IDE/`.mvn/maven.config`, JDK/Maven versions, parent profiles, and the filtered artifact.
 
-**Câu 10:** Có thể chỉ sắp xếp profile `prod` ở cuối POM để bảo đảm không ai build `dev,prod` sai không?  
-**Đáp án:** Không. Cần quy tắc pipeline kiểm tra lựa chọn môi trường; quy tắc merge không thay thế việc bảo vệ build release.
+**Question 10:** Can simply placing the `prod` profile at the end of the POM guarantee nobody accidentally builds `dev,prod` incorrectly?  
+**Answer:** No. You need pipeline rules validating environment selection; merge order does not replace release build safeguards.
 
-## 11. Checklist thực hành và vận hành
+## 11. Practice and Operations Checklist
 
-1. Xác định profile **môi trường loại trừ** và profile **chức năng cộng thêm**, đặt ID dễ hiểu.
-2. Đặt properties bắt buộc ở cấp POM ngoài profiles hoặc định nghĩa yêu cầu cấu hình rõ.
-3. Không xem `activeByDefault` là luôn active; thử cả trường hợp chỉ bật profile phụ.
-4. Với property trùng trong cùng POM, kiểm tra **thứ tự khai báo XML**; không dựa vào thứ tự `-P`.
-5. Với plugin/dependency/repository, kiểm tra **merge model** và output thay vì áp quy tắc scalar cho mọi cấu trúc.
-6. Chạy `help:active-profiles` và `help:effective-pom` bằng **cùng tập flags** như build.
-7. Xác minh `settings.xml`, Maven/JDK versions và profile activation từ CI/IDE khi kết quả khác nhau.
-8. Chạy `mvn clean verify` với tổ hợp profile được hỗ trợ; đọc artifact/test results.
-9. Không đưa secrets vào POM, CLI công khai hoặc filtered resource.
-10. Với release, chặn tổ hợp profile môi trường mâu thuẫn và ghi nhận configuration dùng để tạo artifact.
+1. Identify **mutually exclusive environment** profiles vs. **additive functional** profiles, using clear IDs.
+2. Place mandatory properties at POM level outside profiles or define explicit configuration requirements.
+3. Never treat `activeByDefault` as always active; test enabling only an auxiliary profile as well.
+4. For colliding properties within the same POM, check **XML declaration order**; do not rely on `-P` order.
+5. For plugins/dependencies/repositories, inspect the **merged model** and outputs rather than applying scalar rules to every structure.
+6. Run `help:active-profiles` and `help:effective-pom` with the **exact same flags** as the build.
+7. Verify `settings.xml`, Maven/JDK versions, and profile activations from CI/IDE when results differ.
+8. Run `mvn clean verify` for supported profile combinations; inspect artifacts and test results.
+9. Keep secrets out of POMs, public CLI flags, and filtered resources.
+10. For releases, block conflicting environment profile combinations and record the configuration used to build the artifact.
 
-## 12. Tài liệu chính thức
+## 12. Official Documentation
 
 - [Maven — Introduction to Build Profiles](https://maven.apache.org/guides/introduction/introduction-to-profiles.html)
 - [Maven — POM Reference](https://maven.apache.org/pom.html)

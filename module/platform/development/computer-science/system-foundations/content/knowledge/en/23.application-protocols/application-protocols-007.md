@@ -1,20 +1,20 @@
-# Proxy xuôi, reverse proxy, gateway và cân bằng tải
+# Forward Proxies, Reverse Proxies, Gateways, and Load Balancing
 
-Khi một ứng dụng gửi request qua mạng, request không nhất thiết đi thẳng từ client đến máy chủ cung cấp dịch vụ. Một thành phần trung gian có thể nhận request, kiểm tra, thay đổi một số thông tin, chọn đích đến, chuyển tiếp dữ liệu hoặc từ chối request. Thành phần đó có thể là proxy, gateway hoặc load balancer.
+When an application sends a request over a network, the request does not necessarily travel directly from the client to the server hosting the service. An intermediary component may receive the request, inspect it, modify certain information, pick a destination, forward data, or reject the request. That component can be a proxy, gateway, or load balancer.
 
-Ba vai trò thường gặp:
+Three common roles:
 
-- **Proxy xuôi (forward proxy):** đại diện cho client khi truy cập dịch vụ bên ngoài. Máy chủ đích thường nhìn thấy proxy là bên kết nối trực tiếp.
-- **Reverse proxy:** đứng trước một hoặc nhiều máy chủ backend, nhận request thay cho chúng rồi chuyển request đến backend phù hợp.
-- **Gateway:** điểm trung gian thực hiện chính sách hoặc chuyển đổi giữa các dịch vụ, giao thức hay miền tin cậy. Trong hệ thống web, API gateway thường cung cấp định tuyến API, xác thực, giới hạn tốc độ và quan sát request.
+- **Forward proxy:** acts on behalf of clients when accessing external services. The destination server typically sees the proxy as the directly connecting peer.
+- **Reverse proxy:** sits in front of one or more backend servers, accepts requests on their behalf, and forwards requests to an appropriate backend.
+- **Gateway:** an intermediary enforcing policies or translating between services, protocols, or trust domains. In web systems, an API gateway typically provides API routing, authentication, rate limiting, and request observability.
 
-**Cân bằng tải (load balancing)** phân phối request hoặc kết nối đến nhiều backend để tăng khả năng phục vụ, cải thiện độ sẵn sàng hoặc sử dụng tài nguyên hiệu quả. Load balancer thường được triển khai như một reverse proxy, nhưng khái niệm cân bằng tải mô tả chức năng phân phối tải; reverse proxy mô tả vị trí và vai trò trung gian trong đường đi request.
+**Load balancing** distributes requests or connections across multiple backends to increase serving capacity, improve availability, or utilize resources efficiently. A load balancer is often implemented as a reverse proxy, yet load balancing describes the distribution function while reverse proxy describes the intermediary position and role along the request path.
 
-Bài học này đi từ mô hình proxy đến gateway, phân biệt cân bằng tải tầng 4 và tầng 7, các thuật toán chọn backend, health check, TLS termination, session affinity, retry/timeout và bảo vệ danh tính client. Người học sẽ phân tích một request từ Internet đến dịch vụ nội bộ, đọc cấu hình reverse proxy cơ bản và nhận diện các lỗi vận hành thường gặp.
+This lesson moves from proxy models to gateways, distinguishes Layer 4 and Layer 7 load balancing, backend selection algorithms, health checks, TLS termination, session affinity, retries/timeouts, and protecting client identity. Learners will trace a request from the Internet to an internal service, read a basic reverse proxy configuration, and identify common operational pitfalls.
 
-## 1. Thành phần trung gian trong đường đi request
+## 1. Intermediaries on the request path
 
-Một giao tiếp web đơn giản có thể gồm:
+Simple web communication may look like:
 
     Client / Browser
           |
@@ -28,7 +28,7 @@ Một giao tiếp web đơn giản có thể gồm:
           v
       Application
 
-Trong triển khai thực tế, giữa client và application có thể có nhiều lớp:
+In real deployments, several layers may sit between the client and the application:
 
     Browser / Mobile App
           |
@@ -47,38 +47,38 @@ Trong triển khai thực tế, giữa client và application có thể có nhi�
           v
        Database
 
-Không phải hệ thống nào cũng có tất cả các lớp. Một sản phẩm có thể kết hợp reverse proxy, WAF và load balancer trong cùng tiến trình hoặc thiết bị. Điều cần phân biệt là chức năng đang thực hiện:
+Not every system includes all these layers. A single product may combine reverse proxy, WAF, and load balancer inside the same process or appliance. What matters is distinguishing the function being performed:
 
-- Nhận request thay cho backend.
-- Đại diện client đi ra Internet.
-- Chọn một backend trong pool.
-- Áp dụng chính sách API hoặc bảo mật.
-- Chuyển đổi giao thức hoặc định dạng.
+- Receiving requests on behalf of backends.
+- Representing clients going out to the Internet.
+- Selecting a backend from a pool.
+- Enforcing API or security policies.
+- Translating protocols or formats.
 
-### 1.1. Proxy là gì?
+### 1.1. What is a proxy?
 
-Proxy là một thành phần trung gian nhận yêu cầu từ một phía rồi thực hiện hoặc chuyển tiếp yêu cầu đến phía còn lại. Proxy có thể hoạt động ở nhiều tầng:
+A proxy is an intermediary that receives requests from one side and performs or forwards them to the other side. Proxies can operate at various layers:
 
-- TCP proxy chuyển tiếp kết nối hoặc byte stream.
-- HTTP proxy hiểu request, method, URL, header và có thể xử lý nội dung.
-- SOCKS proxy chuyển tiếp kết nối ở mức tổng quát hơn, không nhất thiết hiểu HTTP.
-- Proxy ứng dụng có thể hiểu giao thức cụ thể như HTTP, gRPC hoặc giao thức database.
+- TCP proxies forward connections or byte streams.
+- HTTP proxies understand requests, methods, URLs, headers, and can inspect or transform content.
+- SOCKS proxies forward connections more generally, without necessarily understanding HTTP.
+- Application proxies can understand specific protocols such as HTTP, gRPC, or database protocols.
 
-Proxy có thể kết thúc kết nối từ client rồi tạo một kết nối mới đến server. Vì vậy, client và server có thể không có một kết nối TCP trực tiếp với nhau.
+A proxy may terminate the connection from a client and establish a new connection to the server. Thus, the client and server may not share a direct TCP connection with one another.
 
-### 1.2. Gateway là gì?
+### 1.2. What is a gateway?
 
-Gateway là điểm trung gian kết nối các hệ thống hoặc miền mạng và áp dụng quy tắc chuyển tiếp. Từ gateway có nhiều nghĩa:
+A gateway is an intermediary connecting systems or network domains and applying forwarding rules. The term gateway has several meanings:
 
-- **Default network gateway:** router mà host gửi gói tin đến khi đích nằm ngoài subnet cục bộ.
-- **Application gateway:** thành phần trung gian hiểu giao thức ứng dụng và chuyển request giữa các dịch vụ.
-- **API gateway:** cổng vào cho API, thường định tuyến theo host/path/method, xác thực, giới hạn tốc độ, ghi log và chuyển đổi request/response.
+- **Default network gateway:** the router a host sends packets to when destinations lie outside the local subnet.
+- **Application gateway:** an intermediary understanding application protocols and forwarding requests between services.
+- **API gateway:** an entry point for APIs, typically handling host/path/method routing, authentication, rate limiting, logging, and request/response transformation.
 
-Trong bài học này, gateway chủ yếu nói về application gateway và API gateway. Default network gateway là khái niệm định tuyến IP ở tầng mạng, không đồng nghĩa API gateway.
+In this lesson, gateway primarily refers to application gateways and API gateways. A default network gateway is an IP-layer routing concept, not synonymous with an API gateway.
 
-## 2. Proxy xuôi (forward proxy)
+## 2. Forward proxies
 
-Forward proxy nằm về phía client. Client được cấu hình gửi request đến proxy; proxy thay mặt client kết nối đến máy chủ đích.
+A forward proxy sits on the client side. Clients are configured to send requests to the proxy; the proxy connects to destination servers on the clients' behalf.
 
     Client A ----+
                 |
@@ -86,50 +86,50 @@ Forward proxy nằm về phía client. Client được cấu hình gửi request
                 |
     Client C ---+
 
-Máy chủ đích thường thấy địa chỉ kết nối của proxy ở tầng mạng. Proxy có thể biết client gốc nếu client cung cấp thông tin phù hợp hoặc proxy thêm metadata theo một giao thức được tin cậy.
+The destination server normally sees the proxy's network-layer address. The proxy knows the original client if the client connects directly or provides metadata under a trusted protocol.
 
-### 2.1. Các mục đích sử dụng
+### 2.1. Common uses
 
-- **Kiểm soát truy cập Internet:** tổ chức có thể chỉ cho phép truy cập một số domain hoặc dịch vụ.
-- **Lọc nội dung và chính sách:** chặn malware, domain độc hại hoặc nội dung không phù hợp với chính sách.
-- **Ghi nhận hoạt động:** lưu log kết nối, thời điểm, user hoặc nhóm truy cập theo chính sách quyền riêng tư.
-- **Ẩn địa chỉ client ở phía origin:** origin thấy kết nối đến từ proxy; điều này không bảo đảm ẩn danh hoàn toàn vì request có thể chứa metadata nhận dạng.
-- **Cache nội dung:** proxy có thể lưu response có thể cache để giảm tải mạng hoặc origin.
-- **Kết nối qua mạng trung gian:** client đi qua proxy để truy cập tài nguyên trong một mạng khác.
+- **Internet access control:** organizations may permit access only to specific domains or services.
+- **Content and policy filtering:** blocking malware, malicious domains, or policy-violating content.
+- **Activity logging:** recording connections, timestamps, users, or access groups per privacy policy.
+- **Hiding client addresses from origins:** the origin sees connections coming from the proxy; this does not guarantee complete anonymity because requests may carry identifying metadata.
+- **Content caching:** proxies can store cacheable responses to save network bandwidth or reduce origin load.
+- **Bridging intermediate networks:** clients traverse the proxy to reach resources inside another network.
 
-### 2.2. HTTP proxy và HTTPS CONNECT
+### 2.2. HTTP proxy and HTTPS CONNECT
 
-Với HTTP proxy thông thường, client gửi request đến proxy và chỉ rõ đích đến theo quy tắc proxy.
+With a plain HTTP proxy, the client sends requests to the proxy explicitly specifying the target per proxy rules.
 
-Với HTTPS, một cách phổ biến là dùng phương thức CONNECT để yêu cầu proxy tạo tunnel TCP đến host và port đích. Sau khi tunnel được thiết lập, TLS handshake giữa client và origin diễn ra bên trong tunnel. Proxy chuyển tiếp byte TLS mà không cần giải mã nội dung.
+For HTTPS, a common approach uses the `CONNECT` method to ask the proxy to establish a TCP tunnel to the target host and port. Once the tunnel is established, the TLS handshake between the client and origin runs inside the tunnel. The proxy forwards TLS bytes without decrypting the contents.
 
-Mô hình:
+Model:
 
     Client -- CONNECT example.com:443 --> Proxy
     Client <-- 200 Connection Established -- Proxy
     Client ===== TLS tunnel through proxy ===== Origin
 
-Nếu proxy thực hiện TLS inspection, nó có thể kết thúc TLS từ client rồi tạo TLS khác đến origin. Việc này cần certificate được client tin cậy, chính sách rõ ràng và cân nhắc quyền riêng tư, bảo mật đầu cuối.
+If the proxy performs TLS inspection, it terminates TLS from the client and opens another TLS session to the origin. This requires certificates trusted by the client, clear policies, and careful consideration of privacy and end-to-end security.
 
 ### 2.3. SOCKS proxy
 
-SOCKS proxy cung cấp cơ chế chuyển tiếp kết nối, thường không phân tích nội dung HTTP. Client yêu cầu proxy kết nối đến địa chỉ và port đích; proxy mở kết nối rồi chuyển dữ liệu hai chiều.
+A SOCKS proxy provides connection forwarding, typically without parsing HTTP payloads. The client asks the proxy to connect to a destination address and port; the proxy opens the connection and relays data bidirectionally.
 
-SOCKS có thể dùng cho nhiều ứng dụng TCP và, tùy phiên bản/cấu hình, UDP. Nó không tự cung cấp mã hóa nội dung; nếu cần bảo mật dữ liệu, ứng dụng vẫn cần TLS hoặc cơ chế mã hóa riêng.
+SOCKS can serve many TCP applications and, depending on version/configuration, UDP. It does not inherently encrypt content; if data confidentiality is needed, applications still require TLS or their own encryption.
 
-### 2.4. Rủi ro của forward proxy
+### 2.4. Risks of forward proxies
 
-- Open proxy cho phép người ngoài lợi dụng hạ tầng để phát tán spam hoặc che giấu nguồn lưu lượng.
-- Proxy có thể nhìn thấy metadata và, nếu TLS inspection được bật, nội dung giải mã.
-- Cấu hình lọc sai có thể chặn nhầm dịch vụ hợp lệ.
-- Proxy có thể trở thành điểm nghẽn hoặc điểm lỗi tập trung.
-- Nếu thông tin xác thực proxy bị lộ, người khác có thể dùng tài nguyên hoặc truy cập mạng nội bộ qua proxy.
+- Open proxies allow outsiders to abuse infrastructure to send spam or conceal traffic sources.
+- Proxies can observe metadata and, if TLS inspection is enabled, decrypted content.
+- Misconfigured filters can accidentally block legitimate services.
+- A proxy can become a bottleneck or single point of failure.
+- If proxy credentials leak, outsiders may consume resources or pivot into internal networks through the proxy.
 
-Forward proxy cần xác thực client, giới hạn đích đến, giới hạn tài nguyên, bảo vệ log và giám sát lưu lượng bất thường.
+Forward proxies require client authentication, destination restrictions, resource limits, log protection, and anomalous traffic monitoring.
 
-## 3. Reverse proxy
+## 3. Reverse proxies
 
-Reverse proxy nằm về phía server. Client gửi request đến reverse proxy như thể đó là website hoặc API đích. Proxy chọn backend rồi chuyển request đến backend đó.
+A reverse proxy sits on the server side. Clients send requests to the reverse proxy as though it were the target website or API. The proxy selects a backend and forwards the request to it.
 
     Client 1 ----+
                 |
@@ -137,59 +137,59 @@ Reverse proxy nằm về phía server. Client gửi request đến reverse proxy
                 |                        +----> Backend B
     Client 3 ---+                        +----> Backend C
 
-Client thường chỉ cần biết hostname công khai của reverse proxy. Địa chỉ và cấu trúc backend có thể được giữ kín trong mạng nội bộ.
+Clients typically need to know only the public hostname of the reverse proxy. Backend addresses and internal topology can remain hidden on internal networks.
 
-### 3.1. Vì sao đặt reverse proxy trước backend?
+### 3.1. Why place a reverse proxy in front of backends?
 
-- **Ẩn topology backend:** client không cần biết địa chỉ từng server nội bộ.
-- **TLS termination:** xử lý TLS tại một điểm tập trung.
-- **Routing:** chọn backend theo hostname, path, header hoặc thông tin request.
-- **Load balancing:** phân phối kết nối hoặc request đến nhiều instance.
-- **Caching:** lưu response phù hợp để giảm số lần gọi backend.
-- **Compression:** nén response nếu phù hợp.
-- **Security boundary:** giới hạn cổng backend, áp dụng allowlist, WAF hoặc rate limit.
-- **Observability:** ghi access log, latency, status code và trace context.
+- **Hiding backend topology:** clients do not need addresses of individual internal servers.
+- **TLS termination:** handles TLS at a centralized point.
+- **Routing:** selects backends based on hostname, path, headers, or request attributes.
+- **Load balancing:** distributes connections or requests across multiple instances.
+- **Caching:** stores eligible responses to reduce backend calls.
+- **Compression:** compresses responses where appropriate.
+- **Security boundary:** limits exposed backend ports, applies allowlists, WAF, or rate limiting.
+- **Observability:** records access logs, latency, status codes, and trace context.
 
-### 3.2. Reverse proxy có thể chuyển tiếp nhiều giao thức
+### 3.2. Reverse proxies can forward multiple protocols
 
-Reverse proxy có thể xử lý:
+A reverse proxy may handle:
 
-- HTTP/1.1 và HTTP/2.
-- HTTP/3 qua QUIC/UDP nếu sản phẩm hỗ trợ.
-- WebSocket với cơ chế nâng cấp kết nối.
-- gRPC qua HTTP/2.
-- TCP hoặc UDP proxy cho dịch vụ không phải HTTP.
+- HTTP/1.1 and HTTP/2.
+- HTTP/3 over QUIC/UDP if supported by the product.
+- WebSockets via connection upgrade mechanisms.
+- gRPC over HTTP/2.
+- TCP or UDP proxying for non-HTTP services.
 
-Khả năng cụ thể phụ thuộc sản phẩm, phiên bản và cấu hình. Một reverse proxy chỉ hỗ trợ HTTP không tự động proxy được mọi giao thức TCP/UDP.
+Specific capabilities depend on the product, version, and configuration. An HTTP-only reverse proxy cannot automatically proxy arbitrary TCP/UDP protocols.
 
-### 3.3. Reverse proxy và backend
+### 3.3. Reverse proxies and backends
 
-Reverse proxy thường tạo kết nối riêng đến backend. Vì vậy:
+A reverse proxy typically creates a separate connection to the backend. Therefore:
 
-- TCP connection từ client kết thúc tại proxy.
-- Proxy tạo một kết nối upstream mới đến backend.
-- Backend có thể thấy IP của proxy là peer ở tầng TCP.
-- Proxy có thể chuyển tiếp IP client gốc trong header hoặc giao thức metadata riêng.
-- Timeout và keep-alive giữa client-proxy có thể khác với proxy-backend.
+- The client's TCP connection terminates at the proxy.
+- The proxy opens a new upstream connection to the backend.
+- The backend sees the proxy's IP as its TCP peer.
+- The proxy may forward the original client IP via headers or a dedicated metadata protocol.
+- Timeouts and keep-alive settings between client-proxy can differ from proxy-backend.
 
-Điều này quan trọng khi thiết kế giới hạn kết nối, logging, rate limit và xác thực danh tính client.
+This matters when designing connection limits, logging, rate limiting, and client identity verification.
 
-## 4. Forward proxy và reverse proxy khác nhau ra sao?
+## 4. How do forward proxies and reverse proxies differ?
 
-| Tiêu chí | Forward proxy | Reverse proxy |
+| Criterion | Forward proxy | Reverse proxy |
 |---|---|---|
-| Đứng về phía | Client | Server |
-| Đại diện cho | Một hoặc nhiều client | Một hoặc nhiều backend |
-| Client biết gì? | Thường biết và cấu hình proxy | Thường chỉ biết hostname dịch vụ |
-| Đích kết nối | Origin bên ngoài hoặc tài nguyên được phép | Backend do proxy chọn |
-| Mục đích phổ biến | Kiểm soát truy cập outbound, lọc, cache | Routing inbound, TLS, bảo vệ và phân phối tải |
-| Ví dụ | Proxy Internet của doanh nghiệp | Proxy trước web server hoặc API |
+| Positioned on behalf of | Client | Server |
+| Represents | One or more clients | One or more backends |
+| What does the client know? | Usually knows and configures the proxy | Usually knows only the service hostname |
+| Connection destination | External origins or permitted resources | Backend selected by the proxy |
+| Common purposes | Outbound access control, filtering, caching | Inbound routing, TLS, protection, load distribution |
+| Example | Enterprise Internet proxy | Proxy in front of web servers or APIs |
 
-Tên gọi được xác định bởi vai trò trong đường đi request, không phải chỉ bởi phần mềm. Cùng một sản phẩm proxy có thể được cấu hình làm forward proxy hoặc reverse proxy.
+The name is determined by role along the request path, not solely by software. The same proxy software can be configured as either a forward proxy or a reverse proxy.
 
-## 5. API gateway và application gateway
+## 5. API gateways and application gateways
 
-API gateway là một dạng gateway ở tầng ứng dụng, thường là điểm vào chung cho nhiều API hoặc microservice. Nó có thể thực hiện nhiều chức năng trước khi chuyển request đến dịch vụ đích.
+An API gateway is an application-layer gateway, typically serving as a unified entry point for multiple APIs or microservices. It can execute multiple functions before forwarding requests to target services.
 
     Mobile App / Browser / Partner
                  |
@@ -200,45 +200,45 @@ API gateway là một dạng gateway ở tầng ứng dụng, thường là đi�
        Users    Orders   Payments
        Service  Service  Service
 
-### 5.1. Chức năng thường có
+### 5.1. Common functions
 
-- **Request routing:** định tuyến theo host, path, HTTP method, header hoặc version.
-- **Authentication:** xác minh token, API key hoặc thông tin xác thực.
-- **Authorization:** kiểm tra client/user có quyền gọi API hay không.
-- **Rate limiting:** giới hạn số request theo user, key, IP hoặc tenant.
-- **Quota:** giới hạn tổng mức sử dụng trong một khoảng thời gian.
-- **Request/response transformation:** đổi header, path, payload hoặc định dạng khi cần.
-- **Protocol translation:** chuyển đổi giữa các giao thức được hỗ trợ.
-- **Aggregation:** gọi nhiều backend và tổng hợp kết quả cho một request client.
-- **Observability:** ghi log, metrics và trace.
-- **Version routing:** chuyển request đến phiên bản API hoặc service phù hợp.
+- **Request routing:** routing by host, path, HTTP method, header, or version.
+- **Authentication:** verifying tokens, API keys, or credentials.
+- **Authorization:** checking whether a client/user has permission to invoke an API.
+- **Rate limiting:** capping requests by user, key, IP, or tenant.
+- **Quotas:** capping total usage over a time window.
+- **Request/response transformation:** rewriting headers, paths, payloads, or formats as needed.
+- **Protocol translation:** converting between supported protocols.
+- **Aggregation:** calling multiple backends and combining results for a single client request.
+- **Observability:** emitting logs, metrics, and traces.
+- **Version routing:** directing requests to the matching API or service version.
 
-### 5.2. API gateway không thay thế backend authorization
+### 5.2. An API gateway does not replace backend authorization
 
-Gateway có thể xác minh token và chặn request không hợp lệ ở biên. Tuy nhiên, service vẫn cần kiểm tra quyền trên tài nguyên mà nó sở hữu. Ví dụ, gateway biết người dùng đã đăng nhập nhưng service đơn hàng phải xác minh người dùng có quyền xem đơn hàng cụ thể hay không.
+A gateway can validate tokens and reject invalid requests at the edge. However, individual services must still enforce permissions on the resources they own. For instance, the gateway knows a user is logged in, while the orders service must verify whether that user is allowed to view a specific order.
 
-Nếu chỉ dựa vào gateway, một request nội bộ hoặc đường gọi service-to-service có thể bỏ qua chính sách. Authorization nên được đặt tại ranh giới sở hữu dữ liệu, đồng thời gateway có thể áp dụng lớp kiểm soát chung.
+Relying solely on the gateway means internal calls or service-to-service traffic could bypass policy. Authorization belongs at the data ownership boundary, while the gateway enforces shared edge controls.
 
 ### 5.3. Gateway aggregation
 
-Một endpoint trên mobile app có thể cần thông tin hồ sơ, đơn hàng gần nhất và trạng thái thanh toán. Gateway có thể gọi nhiều service rồi kết hợp kết quả.
+A mobile app endpoint might need profile details, recent orders, and payment status. The gateway can query multiple services and combine the responses.
 
-Ưu điểm:
+Advantages:
 
-- Client cần ít round trip hơn.
-- Có thể giảm độ phức tạp điều phối ở client.
-- Gateway có thể định dạng response theo nhu cầu từng client.
+- Fewer round trips for the client.
+- Reduced orchestration complexity on the client.
+- Gateway can tailor response shapes to specific client needs.
 
-Chi phí:
+Costs:
 
-- Gateway trở thành nơi có logic tổng hợp và dependency đến nhiều backend.
-- Một backend chậm có thể kéo dài latency toàn request.
-- Cần timeout riêng cho từng nhánh và quy tắc xử lý partial failure.
-- Aggregation quá nhiều có thể biến gateway thành một monolith mới.
+- Gateway accumulates aggregation logic and dependencies on multiple backends.
+- One slow backend can stretch overall request latency.
+- Requires per-branch timeouts and partial failure policies.
+- Excessive aggregation can turn the gateway into a new monolith.
 
-### 5.4. Gateway và default network gateway
+### 5.4. Gateway vs. default network gateway
 
-API gateway hiểu request ứng dụng như HTTP method, path hoặc token. Default network gateway là next hop ở tầng IP để chuyển packet ra khỏi subnet. Một hệ thống có thể cần cả hai:
+An API gateway understands application requests such as HTTP methods, paths, or tokens. A default network gateway is an IP-layer next hop forwarding packets outside a subnet. A system can involve both:
 
     Application request
           |
@@ -251,11 +251,11 @@ API gateway hiểu request ứng dụng như HTTP method, path hoặc token. Def
           v
        Network
 
-Không nên dùng hai thuật ngữ thay thế nhau.
+Never use these two terms interchangeably.
 
-## 6. Load balancing là gì?
+## 6. What is load balancing?
 
-Load balancing phân phối công việc đến nhiều backend hoặc worker. Trong hệ thống web, load balancer thường nhận kết nối hoặc request rồi chọn một backend trong pool.
+Load balancing distributes work across multiple backends or workers. In web systems, a load balancer receives connections or requests and selects a backend from a pool.
 
     Clients
        |
@@ -266,232 +266,232 @@ Load balancing phân phối công việc đến nhiều backend hoặc worker. T
        +--------> Backend 2
        +--------> Backend 3
 
-Các mục tiêu:
+Goals:
 
-- Tăng tổng throughput bằng cách sử dụng nhiều instance.
-- Tránh một backend nhận quá nhiều request.
-- Duy trì dịch vụ khi một instance lỗi hoặc cần bảo trì.
-- Phân phối request theo năng lực khác nhau của backend.
-- Hỗ trợ mở rộng ngang bằng cách thêm hoặc bớt instance.
+- Increase aggregate throughput by utilizing multiple instances.
+- Prevent any single backend from receiving excessive requests.
+- Maintain service availability when an instance fails or undergoes maintenance.
+- Distribute requests according to differing backend capacities.
+- Support horizontal scaling by adding or removing instances.
 
-Load balancing không tự động làm ứng dụng có khả năng mở rộng. Nếu mọi backend vẫn phụ thuộc một database đơn lẻ, một cache trung tâm hoặc một dịch vụ ngoài có giới hạn, nút thắt chỉ chuyển sang nơi khác.
+Load balancing does not automatically make an application scalable. If all backends still depend on a single database, central cache, or rate-limited external service, the bottleneck simply shifts elsewhere.
 
 ### 6.1. Backend pool
 
-Một backend pool là tập các đích mà load balancer có thể chọn. Mỗi backend có thể được mô tả bằng:
+A backend pool is the set of destinations a load balancer can choose from. Each backend may be described by:
 
-- Địa chỉ IP hoặc hostname và port.
-- Trọng số hoặc capacity.
-- Trạng thái health.
-- Khu vực hoặc availability zone.
-- Nhãn phiên bản hoặc nhóm dịch vụ.
-- Giới hạn kết nối và chính sách timeout.
+- IP address or hostname and port.
+- Weight or capacity.
+- Health status.
+- Region or availability zone.
+- Version label or service group.
+- Connection limits and timeout policies.
 
-Pool có thể được cấu hình tĩnh hoặc cập nhật động từ service discovery/orchestrator.
+Pools can be statically configured or dynamically updated via service discovery/orchestrators.
 
-### 6.2. Active-active và active-passive
+### 6.2. Active-active vs. active-passive
 
-**Active-active:** nhiều backend cùng nhận tải bình thường. Nếu một backend lỗi, tải có thể được phân phối sang những backend còn lại.
+**Active-active:** multiple backends serve traffic concurrently under normal operation. If one backend fails, traffic shifts to the remaining backends.
 
-**Active-passive:** một backend chính nhận tải, backend dự phòng chờ tiếp quản khi chính gặp sự cố hoặc theo quy trình chuyển đổi.
+**Active-passive:** a primary backend handles traffic while a standby backend waits to take over during failures or planned failover.
 
-Active-active thường khai thác tài nguyên tốt hơn nhưng đòi hỏi dữ liệu và trạng thái ứng dụng được thiết kế phù hợp. Active-passive có thể đơn giản hơn ở một số hệ thống nhưng tài nguyên dự phòng có thể ít được sử dụng và quá trình failover vẫn cần kiểm thử.
+Active-active generally utilizes resources better but requires application data and state to be designed accordingly. Active-passive can be simpler in some systems, though standby capacity sits idle and failover still requires testing.
 
-### 6.3. Load balancer không phải lúc nào cũng là reverse proxy
+### 6.3. A load balancer is not always a reverse proxy
 
-Một load balancer L4 có thể phân phối TCP/UDP flow mà không giải mã HTTP. Nó có thể dùng NAT, direct server return hoặc cơ chế mạng khác. Một reverse proxy L7 thường kết thúc giao thức ứng dụng rồi tạo kết nối upstream mới.
+An L4 load balancer can distribute TCP/UDP flows without decrypting HTTP. It may use NAT, direct server return, or other network mechanisms. An L7 reverse proxy typically terminates the application protocol and opens a new upstream connection.
 
-Hai vai trò có thể nằm trong cùng một sản phẩm, nhưng cách xử lý kết nối, TLS, header và request khác nhau.
+Both roles may coexist in one product, yet their handling of connections, TLS, headers, and requests differs.
 
-## 7. Cân bằng tải tầng 4 và tầng 7
+## 7. Layer 4 vs. Layer 7 load balancing
 
-**Layer 4 (L4)** hoạt động dựa trên thông tin vận chuyển như địa chỉ IP, port và giao thức TCP/UDP. **Layer 7 (L7)** hiểu giao thức ứng dụng như HTTP và có thể định tuyến theo hostname, path, method, header hoặc cookie.
+**Layer 4 (L4)** operates on transport metadata such as IP addresses, ports, and TCP/UDP protocols. **Layer 7 (L7)** understands application protocols such as HTTP and can route by hostname, path, method, headers, or cookies.
 
-| Tiêu chí | L4 load balancing | L7 load balancing |
+| Criterion | L4 load balancing | L7 load balancing |
 |---|---|---|
-| Thông tin dùng để chọn đích | IP, port, protocol, flow | Host, path, method, header, cookie, nội dung ứng dụng được phép phân tích |
-| Hiểu HTTP | Không cần | Có |
-| Định tuyến theo URL | Không | Có |
-| TLS | Có thể chuyển tiếp TLS hoặc xử lý theo chế độ hỗ trợ | Có thể kết thúc TLS để đọc HTTP, hoặc dùng passthrough theo cấu hình |
-| Chi phí xử lý | Thường thấp hơn | Thường cao hơn do phân tích giao thức |
-| Khả năng áp dụng chính sách API | Hạn chế | Phong phú hơn |
-| Ví dụ | Chọn server TCP theo flow | Chuyển /api/orders đến Orders service |
+| Info used to pick target | IP, port, protocol, flow | Host, path, method, header, cookie, permitted application payload |
+| Understands HTTP | Not required | Yes |
+| URL-based routing | No | Yes |
+| TLS | Can forward TLS or handle per supported mode | Can terminate TLS to inspect HTTP, or use passthrough per config |
+| Processing cost | Typically lower | Typically higher due to protocol parsing |
+| API policy enforcement | Limited | Richer |
+| Example | Pick TCP server per flow | Route `/api/orders` to Orders service |
 
 ### 7.1. L4 load balancing
 
-L4 load balancer thường chọn backend khi một flow hoặc kết nối được thiết lập. Nó không cần đọc HTTP request body hay URL. Điều này phù hợp với:
+An L4 load balancer typically picks a backend when a flow or connection is established. It does not need to inspect HTTP request bodies or URLs. This suits:
 
-- Dịch vụ TCP không phải HTTP.
-- Database proxy ở mức kết nối.
-- Một số workload game hoặc streaming.
-- Phân phối kết nối TLS passthrough khi không cần giải mã tại load balancer.
+- Non-HTTP TCP services.
+- Connection-level database proxying.
+- Certain gaming or streaming workloads.
+- TLS passthrough distribution when decryption at the load balancer is unwanted.
 
-Vì L4 thường không biết request nào đang nằm trong một kết nối HTTP keep-alive, nó không thể phân phối từng HTTP request độc lập nếu nhiều request dùng cùng một TCP connection.
+Because L4 is generally unaware of individual requests inside an HTTP keep-alive connection, it cannot distribute separate HTTP requests independently if multiple requests share one TCP connection.
 
 ### 7.2. L7 load balancing
 
-L7 proxy có thể đọc HTTP request sau khi kết thúc TLS hoặc khi nhận HTTP không mã hóa. Nó có thể chọn backend theo:
+An L7 proxy can read HTTP requests after terminating TLS or over plaintext HTTP. It can select backends by:
 
-- Hostname, ví dụ api.example.test.
-- Path, ví dụ /orders hoặc /payments.
+- Hostname, e.g., `api.example.test`.
+- Path, e.g., `/orders` or `/payments`.
 - HTTP method.
-- Header hoặc cookie.
-- Query parameter trong trường hợp chính sách cho phép.
-- Phiên bản API hoặc thông tin tenant.
+- Headers or cookies.
+- Query parameters where policy permits.
+- API version or tenant metadata.
 
-L7 routing linh hoạt nhưng cần bảo vệ parser, chuẩn hóa URL và xử lý các header không tin cậy. Việc giải mã TLS và phân tích request cũng tiêu tốn CPU, bộ nhớ và có thể tăng latency.
+L7 routing is flexible but requires hardening parsers, normalizing URLs, and sanitizing untrusted headers. Decrypting TLS and parsing requests also consume CPU, memory, and can add latency.
 
-### 7.3. TLS passthrough và TLS termination
+### 7.3. TLS passthrough vs. TLS termination
 
-Với TLS passthrough, load balancer chuyển tiếp luồng TLS mà không giải mã nội dung. Nó có thể định tuyến dựa trên IP/port hoặc một số metadata handshake như SNI nếu sản phẩm hỗ trợ, nhưng không đọc được path HTTP bên trong TLS.
+With TLS passthrough, the load balancer forwards the TLS stream without decrypting contents. It may route using IP/port or handshake metadata such as SNI if supported, but cannot read HTTP paths inside TLS.
 
-Với TLS termination, proxy kết thúc phiên TLS từ client, giải mã HTTP rồi có thể chọn backend theo nội dung request. Proxy có thể tạo kết nối TLS mới đến backend để mã hóa tiếp trên chặng nội bộ.
+With TLS termination, the proxy terminates the client's TLS session, decrypts HTTP, and can pick backends from request contents. The proxy can open a new TLS connection to the backend to encrypt the internal hop.
 
-Không nên mặc định rằng mạng nội bộ luôn đáng tin cậy hoặc không cần TLS. Quyết định mã hóa upstream phụ thuộc threat model, yêu cầu compliance và cách quản lý certificate.
+Never assume internal networks are always trustworthy or need no TLS. The decision to encrypt upstream traffic depends on threat models, compliance requirements, and certificate management.
 
-## 8. Thuật toán chọn backend
+## 8. Backend selection algorithms
 
-Load balancer có thể chọn backend bằng nhiều thuật toán. Không có thuật toán tối ưu cho mọi workload.
+Load balancers offer multiple backend selection algorithms. No single algorithm is optimal for every workload.
 
 ### 8.1. Round robin
 
-Round robin chọn lần lượt từng backend theo vòng:
+Round robin cycles sequentially through backends:
 
     Request 1 -> Backend A
     Request 2 -> Backend B
     Request 3 -> Backend C
     Request 4 -> Backend A
 
-Ưu điểm:
+Advantages:
 
-- Đơn giản và dễ dự đoán.
-- Phân phối số request tương đối đều nếu request có chi phí gần nhau.
-- Ít cần trạng thái tải động.
+- Simple and predictable.
+- Distributes request counts fairly evenly if requests have similar costs.
+- Minimal dynamic load state needed.
 
-Hạn chế:
+Limitations:
 
-- Không xét thời gian xử lý hoặc số request đang chạy.
-- Backend có capacity khác nhau có thể bị phân phối không phù hợp.
-- Request có thời lượng khác nhau có thể tạo imbalance dù số request bằng nhau.
+- Ignores processing duration or in-flight request counts.
+- Backends with unequal capacities may be unevenly utilized.
+- Varying request durations can create imbalance despite equal request counts.
 
 ### 8.2. Weighted round robin
 
-Weighted round robin gán trọng số cho backend. Backend có capacity lớn hơn nhận nhiều request hơn.
+Weighted round robin assigns weights to backends. Higher-capacity backends receive more requests.
 
-Ví dụ:
+Example:
 
-| Backend | Weight | Tỷ lệ request mục tiêu gần đúng |
+| Backend | Weight | Approximate target request share |
 |---|---:|---:|
 | A | 5 | 50% |
 | B | 3 | 30% |
 | C | 2 | 20% |
 
-Trọng số có thể dựa trên CPU, RAM, cấu hình máy hoặc capacity đã đo. Nếu workload thay đổi hoặc backend bị giới hạn bởi tài nguyên khác, weight tĩnh có thể không còn phù hợp.
+Weights can reflect CPU, RAM, machine specs, or measured capacity. If workloads shift or backends become bottlenecked on another resource, static weights may become inaccurate.
 
 ### 8.3. Least connections
 
-Least connections chọn backend có ít kết nối đang hoạt động nhất. Cách này hữu ích khi thời gian sống của kết nối khác nhau, chẳng hạn WebSocket hoặc request dài.
+Least connections picks the backend with the fewest active connections. This helps when connection lifetimes vary, such as WebSockets or long-running requests.
 
-Tuy nhiên, số kết nối không luôn phản ánh lượng công việc:
+However, connection counts do not always reflect workload:
 
-- Một kết nối có thể rất nhàn rỗi.
-- Một kết nối có thể đang chạy truy vấn nặng.
-- Backend có capacity khác nhau.
-- HTTP/2 multiplex nhiều request trên một connection.
+- An open connection might be completely idle.
+- One connection might be executing a heavy query.
+- Backends may differ in capacity.
+- HTTP/2 multiplexes many requests over a single connection.
 
-Do đó, least connections là tín hiệu gần đúng, không phải phép đo chính xác CPU load hoặc request cost.
+Thus, least connections is an approximate signal, not an exact measurement of CPU load or request cost.
 
 ### 8.4. Least response time
 
-Least response time chọn backend dựa trên độ trễ quan sát được, có thể kết hợp số kết nối hoặc trọng số. Cần làm mượt số đo và tránh phản ứng quá mạnh với một vài request bất thường.
+Least response time selects backends based on observed latency, optionally combined with active connections or weights. Measurements must be smoothed to avoid overreacting to isolated spikes.
 
-Nếu thuật toán chỉ chuyển tải sang backend vừa có response nhanh, nó có thể tạo vòng phản hồi khiến một backend nhận tải tăng đột ngột. Cần có smoothing, giới hạn và health signal phù hợp.
+If an algorithm aggressively shifts traffic onto whichever backend just responded fastest, it can induce feedback loops that overload that backend suddenly. Smoothing, caps, and health signals are needed.
 
-### 8.5. Random và power of two choices
+### 8.5. Random and power of two choices
 
-Random chọn backend ngẫu nhiên. Một biến thể gọi là power of two choices lấy ngẫu nhiên hai backend rồi chọn backend có tải thấp hơn theo một metric. Cách này có thể đạt phân phối tốt với chi phí trạng thái thấp hơn việc tìm backend tốt nhất trong toàn pool.
+Random picks a backend at random. A variant called power of two choices samples two random backends and picks the one with lower load per a chosen metric. This achieves good distribution with lower state overhead than scanning the best backend across the entire pool.
 
-### 8.6. IP hash và consistent hashing
+### 8.6. IP hash and consistent hashing
 
-IP hash dùng địa chỉ client hoặc một khóa khác để chọn backend ổn định. Consistent hashing ánh xạ khóa lên vòng hash để giảm số lượng key phải chuyển backend khi pool thay đổi.
+IP hash uses the client address or another key to deterministically select a backend. Consistent hashing maps keys onto a hash ring to minimize how many keys move when the pool changes.
 
-Các cách này hữu ích khi muốn giữ cache locality hoặc affinity theo user/key. Tuy nhiên:
+These approaches help preserve cache locality or per-user/key affinity. However:
 
-- Client sau NAT có thể có cùng địa chỉ IP.
-- Địa chỉ client có thể thay đổi.
-- Một key nóng có thể dồn tải vào một backend.
-- Thêm/bớt backend vẫn làm một phần key được ánh xạ lại.
-- Consistent hashing không bảo đảm backend luôn khỏe hoặc tải luôn cân bằng.
+- Clients behind NAT may share the same IP address.
+- Client IP addresses may change.
+- A hot key can overload a single backend.
+- Adding/removing backends still remaps a fraction of keys.
+- Consistent hashing does not guarantee backends stay healthy or evenly loaded.
 
-## 9. Session affinity và trạng thái ứng dụng
+## 9. Session affinity and application state
 
-**Session affinity** (sticky session) cố gắng gửi request của cùng client/session đến cùng backend trong một khoảng thời gian. Cách thực hiện có thể dùng cookie, source IP hash hoặc token định tuyến.
+**Session affinity** (sticky sessions) attempts to route requests from the same client/session to the same backend for a duration. Implementations may use cookies, source IP hashing, or routing tokens.
 
-Sticky session có thể cần thiết nếu ứng dụng giữ session state trong bộ nhớ cục bộ của backend. Nhưng nó làm giảm tính linh hoạt:
+Sticky sessions can be necessary if an application stores session state in local backend memory. However, they reduce flexibility:
 
-- Backend đó có thể quá tải trong khi backend khác rảnh.
-- Nếu backend lỗi, session cục bộ có thể mất.
-- Client đổi mạng hoặc cookie hết hạn có thể được đưa sang backend khác.
-- Việc triển khai rolling update và scale-in phức tạp hơn.
+- One backend can become overloaded while others sit idle.
+- If a backend crashes, local session state may be lost.
+- Clients switching networks or expiring cookies may jump to a different backend.
+- Rolling updates and scale-in become harder to manage.
 
-Một thiết kế thường dễ mở rộng hơn là giữ ứng dụng stateless ở tầng web và lưu session trong kho dùng chung hoặc token có chữ ký. Dù vậy, kho session dùng chung lại trở thành dependency cần mở rộng và bảo vệ.
+A more scalable design keeps the web tier stateless and stores sessions in a shared store or signed tokens. Even then, the shared session store becomes a dependency that must be scaled and secured.
 
-### 9.1. Sticky session không thay thế tính nhất quán
+### 9.1. Sticky sessions do not replace consistency
 
-Nếu một người dùng gửi request đến hai backend khác nhau, dữ liệu nghiệp vụ vẫn cần được lưu ở hệ thống dữ liệu có quy tắc consistency rõ ràng. Affinity chỉ điều hướng request; nó không làm các bản sao dữ liệu tự đồng bộ.
+If a user's requests hit two different backends, business data still needs to live in a data system with clear consistency rules. Affinity only steers requests; it does not keep local data copies synchronized.
 
-## 10. Health check và loại backend khỏi pool
+## 10. Health checks and removing backends from the pool
 
-Load balancer cần biết backend nào có thể nhận request. **Health check** kiểm tra trạng thái backend và cập nhật pool.
+A load balancer needs to know which backends can serve requests. **Health checks** monitor backend status and update the pool.
 
-### 10.1. Active health check
+### 10.1. Active health checks
 
-Load balancer chủ động gửi probe theo chu kỳ:
+The load balancer proactively sends periodic probes:
 
-- TCP connect để kiểm tra cổng có nhận kết nối.
-- HTTP GET đến endpoint health.
-- Kiểm tra response status hoặc body.
-- Kiểm tra một dependency quan trọng nếu endpoint được thiết kế phù hợp.
+- TCP connect to verify the port accepts connections.
+- HTTP GET to a health endpoint.
+- Checking response status or body.
+- Verifying a critical dependency if the endpoint is designed appropriately.
 
-Health endpoint nên phản ánh khả năng phục vụ theo mục tiêu. Nếu kiểm tra mọi dependency bên ngoài trong một probe, một sự cố phụ thuộc có thể khiến toàn bộ instance bị đánh dấu unhealthy và tạo hiệu ứng dây chuyền.
+Health endpoints should reflect readiness according to their purpose. Checking every external dependency inside a single probe can cause a dependency hiccup to mark all instances unhealthy, triggering a cascading failure.
 
-### 10.2. Passive health check
+### 10.2. Passive health checks
 
-Passive health check suy luận tình trạng từ request thật:
+Passive health checks infer health from live traffic:
 
-- Tỷ lệ lỗi tăng.
-- Kết nối upstream bị reset.
-- Timeout liên tục.
-- Latency vượt ngưỡng.
+- Rising error rates.
+- Upstream connection resets.
+- Repeated timeouts.
+- Latency exceeding thresholds.
 
-Passive check phản ánh traffic thực nhưng có thể phát hiện lỗi sau khi một số client đã chịu ảnh hưởng. Nó thường được kết hợp với active check.
+Passive checks reflect real traffic, though they detect failures after some clients have already been impacted. They are often paired with active checks.
 
-### 10.3. Threshold và recovery
+### 10.3. Thresholds and recovery
 
-Một probe thất bại đơn lẻ không nhất thiết phải loại backend ngay. Load balancer có thể dùng:
+A single failed probe should not immediately eject a backend. Load balancers typically configure:
 
-- Số lần lỗi liên tiếp để đánh dấu unhealthy.
-- Số lần thành công liên tiếp để đưa backend trở lại.
-- Khoảng thời gian giữa các probe.
-- Timeout của probe.
-- Slow start khi backend vừa phục hồi.
+- Consecutive failures before marking unhealthy.
+- Consecutive successes before restoring a backend.
+- Interval between probes.
+- Probe timeout.
+- Slow start when a backend recovers.
 
-Nếu threshold quá nhạy, backend có thể bị loại và thêm lại liên tục (flapping). Nếu quá lỏng, request tiếp tục được gửi đến backend đã lỗi.
+If thresholds are too sensitive, backends can flap in and out of the pool continuously. If too lenient, requests keep hitting failing backends.
 
-### 10.4. Draining và graceful shutdown
+### 10.4. Draining and graceful shutdown
 
-Khi triển khai phiên bản mới hoặc scale-in, backend nên được đưa vào trạng thái draining:
+During new deployments or scale-in, a backend should enter a draining state:
 
-1. Ngừng nhận kết nối hoặc request mới.
-2. Cho request đang chạy hoàn tất trong một khoảng thời gian.
-3. Đóng kết nối còn lại theo chính sách.
-4. Sau đó mới dừng tiến trình hoặc container.
+1. Stop accepting new connections or requests.
+2. Allow in-flight requests to finish within a grace period.
+3. Close remaining connections per policy.
+4. Only then stop the process or container.
 
-Với WebSocket hoặc request streaming dài, thời gian draining cần được thiết kế riêng. Nếu dừng backend ngay lập tức, client có thể mất kết nối và phải kết nối lại.
+For WebSockets or long streaming requests, draining durations need dedicated planning. Terminating a backend abruptly drops client connections and forces reconnects.
 
-## 11. TLS termination và bảo vệ kết nối upstream
+## 11. TLS termination and protecting upstream connections
 
-Reverse proxy thường là nơi kết thúc TLS từ client. Proxy giữ certificate và private key cho hostname công khai, giải mã request rồi chuyển tiếp đến backend.
+Reverse proxies commonly terminate TLS from clients. The proxy holds the certificate and private key for the public hostname, decrypts requests, and forwards them to backends.
 
 ### 11.1. TLS termination
 
@@ -501,276 +501,276 @@ Reverse proxy thường là nơi kết thúc TLS từ client. Proxy giữ certif
       v
     Reverse Proxy
       |
-      | HTTP hoặc HTTPS / TLS session 2
+      | HTTP or HTTPS / TLS session 2
       v
     Backend
 
-Lợi ích:
+Benefits:
 
-- Tập trung quản lý certificate và cấu hình TLS.
-- Giảm công việc TLS trên backend.
-- Cho phép L7 routing, WAF, auth hoặc cache sau khi giải mã.
-- Có thể dùng một hostname công khai cho nhiều backend.
+- Centralized management of certificates and TLS configuration.
+- Offloads TLS work from backends.
+- Enables L7 routing, WAF, auth, or caching after decryption.
+- Allows sharing one public hostname across multiple backends.
 
-Rủi ro:
+Risks:
 
-- Proxy trở thành nơi xử lý dữ liệu plaintext.
-- Private key tập trung cần được bảo vệ nghiêm ngặt.
-- Nếu upstream dùng HTTP không mã hóa qua mạng không tin cậy, dữ liệu có thể bị nghe lén hoặc sửa đổi.
-- Certificate hết hạn hoặc cấu hình cipher sai có thể làm dịch vụ không truy cập được.
+- The proxy handles plaintext data.
+- Centralized private keys must be strictly protected.
+- If upstream uses unencrypted HTTP over untrusted networks, traffic can be sniffed or altered.
+- Expired certificates or misconfigured ciphers can make the service unreachable.
 
 ### 11.2. Re-encryption
 
-Với re-encryption, proxy kết thúc TLS từ client rồi tạo một phiên TLS mới đến backend. Cách này bảo vệ dữ liệu trên cả hai chặng.
+With re-encryption, the proxy terminates client TLS and opens a new TLS session to the backend. This protects data across both hops.
 
-Khi kết nối upstream bằng TLS, proxy nên xác minh certificate backend và hostname/SAN theo đúng cấu hình. Chỉ bật TLS mà bỏ qua xác minh certificate có thể mã hóa đường truyền nhưng không xác minh đúng danh tính server.
+When connecting upstream with TLS, the proxy should verify the backend certificate and hostname/SAN per configuration. Enabling TLS without certificate verification encrypts the wire without authenticating server identity.
 
 ### 11.3. Mutual TLS
 
-Mutual TLS (mTLS) yêu cầu cả client và server xác thực certificate. Trong kiến trúc proxy:
+Mutual TLS (mTLS) requires both client and server to authenticate certificates. In proxy architectures:
 
-- Client có thể xác thực proxy bằng certificate server.
-- Proxy có thể xác thực backend bằng certificate backend.
-- Backend có thể xác thực proxy bằng certificate client.
-- Proxy có thể xác thực client gốc nếu TLS đầu cuối hoặc cơ chế identity riêng được thiết kế phù hợp.
+- Clients can authenticate the proxy using the server certificate.
+- Proxies can authenticate backends using backend certificates.
+- Backends can authenticate the proxy using a client certificate.
+- Proxies can authenticate original clients if end-to-end TLS or dedicated identity mechanisms are designed appropriately.
 
-Nếu proxy kết thúc TLS từ client, backend thường không trực tiếp xác thực certificate của client ban đầu. Proxy phải chuyển identity đã xác minh qua một kênh đáng tin cậy, đồng thời backend chỉ tin header identity từ proxy đã xác thực.
+When a proxy terminates client TLS, backends usually do not verify the original client's certificate directly. The proxy must pass verified identity over a trusted channel, and backends must trust identity headers only from authenticated proxies.
 
-## 12. Chuyển tiếp địa chỉ client gốc
+## 12. Forwarding the original client address
 
-Khi reverse proxy tạo kết nối mới đến backend, địa chỉ peer ở tầng TCP thường là địa chỉ của proxy. Nếu ứng dụng cần biết IP client gốc để ghi log, rate limit hoặc kiểm tra chính sách, proxy phải chuyển tiếp thông tin đó theo một cơ chế được tin cậy.
+When a reverse proxy opens a new connection to a backend, the TCP peer address is the proxy's address. If the application needs the original client IP for logging, rate limiting, or policy checks, the proxy must forward it via a trusted mechanism.
 
 ### 12.1. X-Forwarded-For
 
-Header X-Forwarded-For thường mang danh sách địa chỉ IP qua các proxy:
+The `X-Forwarded-For` header typically carries a list of IP addresses through proxies:
 
     X-Forwarded-For: 198.51.100.24, 203.0.113.10
 
-Địa chỉ đầu tiên có thể là client gốc; các địa chỉ tiếp theo được thêm bởi proxy tiếp theo. Cách diễn giải chính xác phụ thuộc topology và quy tắc tin cậy.
+The first address may represent the original client; subsequent addresses are appended by successive proxies. Exact interpretation depends on topology and trust rules.
 
 ### 12.2. Forwarded
 
-Header Forwarded được chuẩn hóa trong HTTP và có thể chứa các tham số như for, by, host và proto. Ví dụ minh họa:
+The `Forwarded` header is standardized in HTTP and can carry parameters such as `for`, `by`, `host`, and `proto`. Illustrative example:
 
 ~~~http
 Forwarded: for=198.51.100.24;proto=https;host=app.example.test
 ~~~
 
-Các header này là dữ liệu do request mang theo. Client có thể tự gửi một header giả nếu proxy biên không loại bỏ hoặc ghi đè header không đáng tin cậy.
+These headers are request-borne data. A client can forge them unless edge proxies strip or overwrite untrusted headers.
 
-### 12.3. Quy tắc trust proxy
+### 12.3. Trusted proxy rules
 
-Backend không nên tin mọi giá trị X-Forwarded-For hoặc Forwarded nhận được từ bất kỳ peer nào.
+Backends must not blindly trust `X-Forwarded-For` or `Forwarded` values from arbitrary peers.
 
-Một quy trình an toàn:
+A safe workflow:
 
-1. Chỉ cho phép backend nhận kết nối từ reverse proxy hoặc mạng proxy được kiểm soát.
-2. Proxy biên xóa header forwarding do client tự gửi, rồi ghi giá trị client thực tế mà nó quan sát.
-3. Mỗi proxy đáng tin cậy thêm metadata theo quy ước thống nhất.
-4. Backend chỉ phân tích chuỗi từ số hop hoặc dải proxy đã cấu hình tin cậy.
-5. Không dùng một header tùy ý làm căn cứ duy nhất cho quyết định bảo mật quan trọng.
+1. Allow backends to accept connections only from controlled reverse proxies or proxy networks.
+2. Edge proxies strip client-supplied forwarding headers and record the actual client address they observe.
+3. Each trusted proxy appends metadata under a consistent convention.
+4. Backends parse chains only across configured trusted hop counts or proxy CIDRs.
+5. Never rely on an arbitrary header as the sole basis for critical security decisions.
 
-Nếu ứng dụng tin nhầm IP giả, kẻ tấn công có thể vượt rate limit theo IP, giả mạo audit log hoặc bypass allowlist.
+If an application trusts spoofed IPs, attackers can evade IP rate limits, falsify audit logs, or bypass allowlists.
 
 ### 12.4. PROXY protocol
 
-Một số load balancer dùng PROXY protocol để truyền metadata kết nối gốc ở đầu stream trước dữ liệu ứng dụng. Backend phải được cấu hình rõ ràng để đọc giao thức này; nếu backend không hỗ trợ mà vẫn nhận PROXY header, nó có thể phân tích nhầm byte đầu tiên thành dữ liệu ứng dụng.
+Some load balancers use the PROXY protocol to transmit original connection metadata at the start of a stream prior to application data. Backends must be explicitly configured to parse it; if a backend does not support it while receiving a PROXY header, it will misparse initial bytes as application data.
 
-PROXY protocol không phải HTTP header và không tự xác thực nguồn gửi. Chỉ bật trên listener được bảo vệ để tránh client giả metadata.
+PROXY protocol is not an HTTP header and does not self-authenticate its sender. Enable it only on protected listeners so clients cannot spoof metadata.
 
-## 13. Timeout, retry và connection pooling
+## 13. Timeouts, retries, and connection pooling
 
-Proxy và gateway tạo thêm một chặng kết nối, nên cần xác định timeout cho từng giai đoạn:
+Proxies and gateways introduce an extra hop, requiring timeouts at each stage:
 
 - DNS resolution.
-- TCP connect đến backend.
+- TCP connect to backend.
 - TLS handshake.
-- Chờ byte đầu tiên của response.
-- Thời gian đọc response.
-- Thời gian ghi request hoặc upload.
-- Tổng deadline của request.
+- Waiting for first response byte.
+- Response read duration.
+- Request write or upload duration.
+- Overall request deadline.
 
-### 13.1. Vì sao timeout cần có?
+### 13.1. Why are timeouts needed?
 
-Nếu backend treo mà proxy không đặt timeout, kết nối có thể chiếm socket, memory buffer và worker trong thời gian dài. Nhiều request như vậy có thể làm cạn tài nguyên dù backend không tạo ra kết quả.
+If a backend hangs without proxy timeouts, connections tie up sockets, memory buffers, and workers for long periods. Enough stalled requests can exhaust resources even when backends produce no output.
 
-Timeout phải phù hợp với loại request. Một API tra cứu ngắn có thể có deadline vài giây; một upload hoặc stream dài cần chính sách khác. Không nên đặt một timeout duy nhất cho mọi endpoint.
+Timeouts must fit the request type. A quick lookup API might have a few-second deadline; large uploads or streams need different policies. Never apply a single uniform timeout to every endpoint.
 
-### 13.2. Retry
+### 13.2. Retries
 
-Proxy có thể thử backend khác khi kết nối thất bại hoặc gặp lỗi tạm thời. Nhưng retry có thể làm tình hình xấu hơn:
+A proxy may try another backend on connection failures or transient errors. Yet retries can worsen outages:
 
-- Backend đã nhận và thực hiện request nhưng response bị mất; retry có thể tạo thao tác trùng.
-- Nhiều tầng retry nhân số lần gọi lên backend.
-- Khi backend quá tải, retry làm tăng tải và kéo dài sự cố.
-- Retry request không idempotent có thể gây tạo đơn hàng hoặc thanh toán lặp.
+- The backend already processed the request and the response got lost; retrying can duplicate actions.
+- Multi-layer retries multiply calls hitting backends.
+- Under backend overload, retries amplify traffic and prolong incidents.
+- Retrying non-idempotent requests can duplicate orders or payments.
 
-Chỉ retry những lỗi được xác định là có thể thử lại, giới hạn số lần và thời gian tổng, dùng backoff cùng jitter khi phù hợp, và ưu tiên idempotent request hoặc idempotency key.
+Retry only explicitly retryable errors, cap attempt counts and total duration, apply backoff with jitter where appropriate, and favor idempotent requests or idempotency keys.
 
-### 13.3. Timeout và deadline end-to-end
+### 13.3. End-to-end timeouts and deadlines
 
-Giả sử client cho phép tổng cộng 3 giây. Nếu gateway chờ backend 3 giây rồi lại chờ thêm một service khác 3 giây, tổng latency có thể vượt deadline của client.
+Suppose a client allows 3 seconds total. If a gateway waits 3 seconds on one backend and then another 3 seconds on a second service, total latency exceeds the client's deadline.
 
-Deadline nên được truyền hoặc quản lý nhất quán qua các service. Mỗi tầng cần dành một phần ngân sách thời gian cho xử lý và trả response, tránh tiếp tục công việc khi client đã bỏ request.
+Deadlines should be propagated or managed consistently across services. Each layer should reserve budget for processing and returning responses, avoiding wasted work after the client has timed out.
 
-### 13.4. Connection pooling và keep-alive
+### 13.4. Connection pooling and keep-alive
 
-Proxy có thể giữ sẵn kết nối upstream để tái sử dụng, giảm chi phí TCP handshake và TLS handshake. Nhưng pool cần giới hạn:
+Proxies can keep upstream connections pooled for reuse, cutting TCP and TLS handshake overhead. Pools need limits:
 
-- Số kết nối tối đa đến mỗi backend.
-- Số request đồng thời trên mỗi connection theo giao thức.
-- Thời gian idle trước khi đóng.
-- Chính sách khi backend thay đổi địa chỉ hoặc certificate.
+- Maximum connections per backend.
+- Concurrent requests per connection per protocol.
+- Idle timeout before closing.
+- Policies when backend addresses or certificates rotate.
 
-HTTP/2 có thể multiplex nhiều stream trên một TCP connection. Điều đó giảm số kết nối nhưng một số vấn đề của TCP hoặc connection-level congestion có thể ảnh hưởng nhiều stream cùng lúc.
+HTTP/2 can multiplex multiple streams over one TCP connection. That cuts connection counts, though TCP-level issues or connection congestion can affect all shared streams at once.
 
-## 14. Circuit breaker và outlier detection
+## 14. Circuit breakers and outlier detection
 
-**Circuit breaker** ngăn hệ thống tiếp tục gọi một dependency đang lỗi trong một khoảng thời gian. Một mô hình phổ biến có ba trạng thái:
+A **circuit breaker** prevents the system from repeatedly calling a failing dependency for a period of time. A common model has three states:
 
-- Closed: request được phép đi qua; bộ đếm lỗi được theo dõi.
-- Open: tạm từ chối hoặc fail fast để bảo vệ hệ thống.
-- Half-open: cho một số request thử đi qua để kiểm tra backend đã phục hồi chưa.
+- Closed: requests flow through; error counters are tracked.
+- Open: requests are rejected immediately (fail fast) to protect the system.
+- Half-open: a limited number of probe requests are allowed through to check if the backend has recovered.
 
-Circuit breaker thường được đặt ở client library, service mesh hoặc gateway tùy kiến trúc. Nó khác health check:
+Circuit breakers typically live in client libraries, service meshes, or gateways depending on architecture. They differ from health checks:
 
-- Health check kiểm tra backend có đáp ứng probe hay không.
-- Circuit breaker dựa trên kết quả gọi dependency để kiểm soát việc tiếp tục gửi request.
+- Health checks verify whether a backend responds to probes.
+- Circuit breakers act on live dependency call outcomes to control further traffic.
 
-**Outlier detection** có thể tạm loại backend có tỷ lệ lỗi hoặc latency bất thường so với các backend khác. Cần đặt ngưỡng và thời gian ejection hợp lý; nếu quá nhạy, backend có thể bị loại liên tục và tải dồn lên số còn lại.
+**Outlier detection** temporarily ejects backends exhibiting anomalous error rates or latencies compared to peers. Thresholds and ejection durations must be tuned carefully; overly aggressive settings cause continuous flapping and concentrate load onto remaining backends.
 
-## 15. Caching ở reverse proxy và gateway
+## 15. Caching at reverse proxies and gateways
 
-Reverse proxy có thể cache response để giảm tải backend và latency. Cache phù hợp với nội dung có thể dùng lại và có quy tắc freshness rõ ràng.
+Reverse proxies can cache responses to cut backend load and latency. Caching fits reusable content with clear freshness rules.
 
-### 15.1. Cache key
+### 15.1. Cache keys
 
-Cache key thường được xây dựng từ URL và có thể gồm host, method hoặc một số request header. Nếu response thay đổi theo ngôn ngữ, encoding hoặc header khác, cache phải xét các biến thể phù hợp.
+Cache keys are typically built from the URL and optionally host, method, or selected request headers. If responses vary by language, encoding, or other headers, caches must account for those variants.
 
-HTTP dùng header Vary để chỉ ra request header nào ảnh hưởng đến representation. Cache không tuân thủ đúng Vary có thể trả nội dung sai cho client.
+HTTP uses the `Vary` header to declare which request headers affect representations. Caches ignoring `Vary` can serve wrong content to clients.
 
-### 15.2. Nội dung riêng tư
+### 15.2. Private content
 
-Không nên cache tùy tiện response chứa dữ liệu cá nhân hoặc dữ liệu theo quyền của người dùng. Cache cần tôn trọng Cache-Control, Authorization, Cookie và chính sách của ứng dụng.
+Never casually cache responses containing personal data or user-scoped permissions. Caches must respect `Cache-Control`, `Authorization`, `Cookie`, and application policies.
 
-Một lỗi nguy hiểm là dùng cache key không phân biệt user/tenant trong khi response phụ thuộc danh tính. Khi đó, dữ liệu của một người dùng có thể bị trả cho người khác.
+A dangerous mistake is building cache keys without user/tenant isolation when responses depend on identity. One user's data could then be served to another user.
 
 ### 15.3. Cache invalidation
 
-Khi dữ liệu backend thay đổi, cache có thể còn bản cũ đến khi TTL hết hạn hoặc được invalidated. Thiết kế cần xác định:
+When backend data changes, caches may hold stale entries until TTL expires or invalidation occurs. Design should clarify:
 
-- TTL theo loại dữ liệu.
-- Cách purge hoặc cập nhật cache.
-- Có chấp nhận stale response hay không.
-- Cache stampede khi nhiều request cùng làm miss.
-- Cách phân biệt cache hit, miss và bypass.
+- Per-data-type TTLs.
+- Purge or refresh mechanisms.
+- Whether stale responses are acceptable.
+- Cache stampede mitigation when many requests miss simultaneously.
+- Distinguishing cache hits, misses, and bypasses.
 
-Cache tăng hiệu năng nhưng thêm một bản dữ liệu có vòng đời riêng; cần hiểu consistency và quyền truy cập.
+Caching boosts performance while introducing another data copy with its own lifecycle; understand its consistency and access implications.
 
-## 16. Bảo mật tại proxy và gateway
+## 16. Security at proxies and gateways
 
-Proxy là ranh giới quan trọng vì nó nhận dữ liệu từ client và chuyển dữ liệu vào backend. Một số rủi ro cần xử lý:
+Proxies form a critical security boundary because they receive external client input and forward it into backends. Key risks to address:
 
-### 16.1. Open proxy và access control
+### 16.1. Open proxies and access control
 
-Forward proxy không nên cho phép mọi địa chỉ Internet dùng tự do. Reverse proxy không nên để backend quản trị hoặc cổng nội bộ bị truy cập trực tiếp từ Internet nếu kiến trúc yêu cầu chỉ qua proxy.
+Forward proxies must not allow open Internet access to arbitrary users. Reverse proxies must not leave admin backends or internal ports directly reachable from the Internet if architecture dictates proxy-only access.
 
-Dùng firewall/security group, xác thực, allowlist, network policy và giới hạn tài nguyên để kiểm soát đường truy cập.
+Use firewalls/security groups, authentication, allowlists, network policies, and resource limits to control access paths.
 
 ### 16.2. Host header injection
 
-HTTP Host hoặc :authority có thể ảnh hưởng routing, URL tuyệt đối được tạo trong response và link reset password. Nếu ứng dụng tin host tùy ý, kẻ tấn công có thể tạo link độc hại hoặc route đến virtual host không mong muốn.
+HTTP `Host` or `:authority` can influence routing, generated absolute URLs, and password reset links. If applications trust arbitrary host headers, attackers can forge malicious links or route to unintended virtual hosts.
 
-Proxy và backend nên xác thực hostname được phép, đặt canonical host rõ ràng và tránh xây dựng URL bảo mật từ header không đáng tin cậy.
+Proxies and backends should validate allowed hostnames, configure explicit canonical hosts, and avoid building security-sensitive URLs from untrusted headers.
 
 ### 16.3. Request smuggling
 
-Request smuggling có thể xảy ra khi proxy và backend diễn giải ranh giới request khác nhau, ví dụ bất đồng về Content-Length và Transfer-Encoding hoặc xử lý header không nhất quán.
+Request smuggling can arise when proxies and backends disagree on request boundaries—such as conflicting `Content-Length` and `Transfer-Encoding` or inconsistent header handling.
 
-Biện pháp giảm rủi ro:
+Risk mitigations:
 
-- Dùng phiên bản proxy/backend được cập nhật.
-- Chuẩn hóa hoặc từ chối request có framing mơ hồ.
-- Không chuyển tiếp header hop-by-hop sai cách.
-- Cấu hình parser và protocol version nhất quán.
-- Kiểm thử đường đi qua toàn bộ proxy chain, không chỉ backend riêng lẻ.
+- Run updated proxy/backend versions.
+- Normalize or reject requests with ambiguous framing.
+- Avoid improperly forwarding hop-by-hop headers.
+- Align parser configuration and protocol versions.
+- Test traffic across the full proxy chain, not backends in isolation.
 
-### 16.4. SSRF qua gateway
+### 16.4. SSRF through gateways
 
-Nếu gateway nhận URL đích từ client rồi tự fetch, nó có thể trở thành điểm SSRF (Server-Side Request Forgery). Kẻ tấn công có thể thử khiến gateway truy cập metadata endpoint, localhost hoặc dịch vụ nội bộ.
+If a gateway accepts target URLs from clients and fetches them directly, it can become an SSRF (Server-Side Request Forgery) vector. Attackers may coerce the gateway into accessing metadata endpoints, localhost, or internal services.
 
-Giới hạn scheme, hostname, IP range và redirect; kiểm tra lại địa chỉ sau DNS resolution; chặn private/link-local ranges khi không được phép; và kiểm soát egress ở tầng mạng.
+Restrict schemes, hostnames, IP ranges, and redirects; re-verify resolved IPs after DNS lookup; block private/link-local ranges when disallowed; and enforce network-level egress controls.
 
-### 16.5. Rate limiting và giới hạn tài nguyên
+### 16.5. Rate limiting and resource limits
 
-Rate limit có thể áp dụng theo IP, user, API key, tenant hoặc route. Nếu dùng IP client từ forwarding header mà không xác minh trust chain, client có thể giả IP để né giới hạn.
+Rate limits can key off IP, user, API key, tenant, or route. Relying on client IPs from forwarding headers without validating trust chains lets attackers spoof IPs to bypass limits.
 
-Ngoài request rate, cần giới hạn:
+Beyond request rates, limit:
 
 - Concurrent connections.
 - Request body size.
 - Header size.
 - Upload duration.
-- Response buffer.
-- Số request đang chờ backend.
-- Timeout và tổng thời gian xử lý.
+- Response buffering.
+- Queued requests awaiting backends.
+- Timeouts and total processing time.
 
-Rate limit không thay thế xác thực và authorization. Một người dùng được xác thực vẫn có thể gửi request không được phép hoặc vượt quota.
+Rate limiting does not replace authentication and authorization. An authenticated user can still issue unauthorized requests or exceed quotas.
 
-## 17. Observability cho proxy, gateway và load balancer
+## 17. Observability for proxies, gateways, and load balancers
 
-Proxy là một chặng trong request path, vì vậy cần quan sát được thời gian và kết quả ở cả hai phía.
+Proxies sit directly on the request path, requiring visibility into timings and outcomes on both sides.
 
-### 17.1. Access log
+### 17.1. Access logs
 
-Một access log hữu ích có thể ghi:
+A useful access log captures:
 
-- Thời điểm và request ID.
-- Client IP đã xác minh và địa chỉ peer trực tiếp.
-- Host, method, path đã chuẩn hóa.
-- Status code trả cho client.
-- Upstream/backend được chọn.
+- Timestamp and request ID.
+- Verified client IP and direct peer address.
+- Normalized host, method, and path.
+- Status code returned to the client.
+- Selected upstream/backend.
 - Upstream status code.
-- Request time và upstream response time.
-- Bytes gửi/nhận.
-- Cache status nếu có.
-- TLS version hoặc thông tin kết nối cần thiết, không ghi secret.
+- Request duration and upstream response time.
+- Bytes sent/received.
+- Cache status if applicable.
+- TLS version or connection metadata, without logging secrets.
 
-Không nên ghi toàn bộ Authorization header, cookie, token hoặc payload nhạy cảm vào log. Log cần có retention, quyền truy cập và quy trình xóa phù hợp.
+Never log full `Authorization` headers, cookies, tokens, or sensitive payloads. Logs need proper retention, access controls, and deletion policies.
 
 ### 17.2. Metrics
 
-Các metrics thường cần:
+Essential metrics include:
 
-- Request rate theo route/status.
-- Error rate ở proxy và upstream.
+- Request rate by route/status.
+- Proxy and upstream error rates.
 - p50/p95/p99 latency.
-- Số kết nối active/idle.
-- Queue depth và số request đang chờ.
-- Số backend healthy/unhealthy.
-- Retry count, timeout count và circuit breaker state.
-- Cache hit/miss ratio.
+- Active/idle connection counts.
+- Queue depth and pending requests.
+- Healthy/unhealthy backend counts.
+- Retry counts, timeout counts, and circuit breaker states.
+- Cache hit/miss ratios.
 - TLS handshake failures.
-- CPU, memory và file descriptor của proxy.
+- Proxy CPU, memory, and file descriptors.
 
-Nếu chỉ nhìn CPU của proxy, có thể bỏ lỡ backend đang chậm hoặc queue đang tăng. Cần theo dõi cả proxy và backend.
+Looking solely at proxy CPU can miss slow backends or growing queues. Monitor both proxies and backends.
 
 ### 17.3. Distributed tracing
 
-Trace context cho phép theo dõi một request qua gateway và nhiều service. Gateway nên chuyển tiếp hoặc tạo trace context theo chuẩn đang dùng, đồng thời tránh tin các giá trị trace header tùy ý để làm quyết định bảo mật.
+Trace context tracks a request across gateways and multiple services. Gateways should propagate or initiate trace context per active standards, while never trusting arbitrary trace headers for security decisions.
 
-Một trace có thể cho thấy:
+A trace might reveal:
 
     Client -> Edge Proxy -> API Gateway
                          |-> User Service
                          |-> Order Service
                          |-> Payment Service
 
-Nếu gateway mất 800 ms nhưng service chỉ xử lý 50 ms, phần còn lại có thể nằm ở queue, connection pool, DNS, TLS hoặc aggregation. Trace giúp tách các khoảng thời gian này.
+If the gateway takes 800 ms while services take 50 ms, the remainder may lie in queuing, connection pools, DNS, TLS, or aggregation. Traces isolate these intervals.
 
-## 18. Ví dụ cấu hình reverse proxy với Nginx
+## 18. Example reverse proxy configuration with Nginx
 
-Ví dụ dưới đây minh họa HTTP reverse proxy đơn giản với hai backend. Đây là cấu hình học tập; triển khai thật cần điều chỉnh TLS, header, timeout, logging, health check và bảo mật theo môi trường.
+The example below illustrates a simple HTTP reverse proxy with two backends. This is an educational configuration; real deployments require tuning TLS, headers, timeouts, logging, health checks, and security for the environment.
 
 ~~~nginx
 upstream app_backend {
@@ -799,234 +799,233 @@ server {
 }
 ~~~
 
-### 18.1. Đọc cấu hình
+### 18.1. Reading the configuration
 
-- upstream định nghĩa nhóm backend có thể nhận request.
-- least_conn chọn backend có ít kết nối đang hoạt động hơn theo thuật toán của Nginx.
-- proxy_pass chuyển request đến nhóm upstream.
-- proxy_set_header đặt metadata để backend biết host, IP client và scheme gốc theo cấu hình.
-- Các timeout giới hạn thời gian cho những giai đoạn upstream tương ứng.
+- `upstream` defines the backend pool eligible to receive requests.
+- `least_conn` selects the backend with fewer active connections per Nginx's algorithm.
+- `proxy_pass` forwards requests to the upstream group.
+- `proxy_set_header` sets metadata so backends know the original host, client IP, and scheme per configuration.
+- Timeout directives bound durations for the corresponding upstream stages.
 
-Trong cấu hình này, listener dùng HTTP để tập trung giải thích routing. Không dùng HTTP công khai cho dữ liệu nhạy cảm. Với HTTPS, cần cấu hình certificate, TLS protocol/cipher phù hợp và chuyển tiếp upstream bằng HTTPS nếu mạng backend cần mã hóa.
+In this configuration, the listener uses HTTP to keep focus on routing. Never use plaintext HTTP publicly for sensitive data. For HTTPS, configure certificates, secure TLS protocols/ciphers, and encrypt upstream connections with HTTPS if backend networks require encryption.
 
-### 18.2. Cẩn trọng với X-Forwarded-For
+### 18.2. Caution with X-Forwarded-For
 
-Biến proxy_add_x_forwarded_for thường nối địa chỉ peer hiện tại vào chuỗi X-Forwarded-For đã có. Nếu Nginx là proxy biên trực tiếp nhận kết nối Internet, cần xác định cách loại bỏ header giả do client gửi hoặc cấu hình real IP chỉ tin các proxy phía trước đã biết.
+`$proxy_add_x_forwarded_for` appends the current peer address to any existing `X-Forwarded-For` header. If Nginx is the edge proxy directly receiving Internet connections, configure how forged client headers are stripped or use real-IP directives trusting only known upstream proxies.
 
-Nếu Nginx nằm sau CDN hoặc load balancer khác, chỉ khai báo dải địa chỉ của lớp đó là trusted proxy. Không tin mọi nguồn gửi header forwarding.
+If Nginx sits behind a CDN or another load balancer, list only that layer's address ranges as trusted proxies. Never trust forwarding headers from arbitrary sources.
 
-### 18.3. WebSocket
+### 18.3. WebSockets
 
-WebSocket bắt đầu bằng HTTP Upgrade trong HTTP/1.1. Proxy cần chuyển tiếp các header Upgrade/Connection theo đúng cấu hình và giữ kết nối đủ lâu cho phiên WebSocket. Timeout idle, heartbeat và draining phải phù hợp với kết nối dài.
+WebSockets start with an HTTP Upgrade in HTTP/1.1. Proxies must properly forward `Upgrade`/`Connection` headers and keep connections open long enough for WebSocket sessions. Idle timeouts, heartbeats, and draining must match long-lived connections.
 
-### 18.4. Health check
+### 18.4. Health checks
 
-Khả năng active health check phụ thuộc phiên bản và module Nginx được dùng. Một số tính năng health check chủ động thuộc Nginx Plus hoặc module bên ngoài; không nên giả định mọi bản Nginx OSS đều có cùng chức năng. Có thể kết hợp orchestrator/service discovery hoặc công cụ giám sát để loại backend.
+Active health check support depends on the Nginx version and modules used. Certain active health check features belong to Nginx Plus or third-party modules; do not assume every Nginx OSS build shares identical capabilities. Orchestrators, service discovery, or external monitors can be paired to remove unhealthy backends.
 
-## 19. Ví dụ API gateway định tuyến theo path
+## 19. Example API gateway routing by path
 
-Giả sử một hostname công khai có ba API:
+Suppose one public hostname serves three APIs:
 
-| Path | Backend | Chính sách |
+| Path | Backend | Policy |
 |---|---|---|
-| /users/ | User Service | Xác thực token, giới hạn theo user |
-| /orders/ | Order Service | Xác thực và kiểm tra quyền đơn hàng |
-| /payments/ | Payment Service | Xác thực mạnh, idempotency key và audit |
+| `/users/` | User Service | Token authentication, per-user rate limit |
+| `/orders/` | Order Service | Authentication and order ownership check |
+| `/payments/` | Payment Service | Strong authentication, idempotency keys, and audit |
 
-Gateway có thể định tuyến theo path, nhưng service vẫn chịu trách nhiệm kiểm tra quyền trên dữ liệu của mình.
+The gateway can route by path, yet each service remains responsible for checking permissions on its own data.
 
-Một request:
+A request:
 
     POST /orders/123/cancel
           |
           v
     API Gateway
-      - kiểm tra token
-      - áp dụng rate limit
-      - gắn request ID
+      - verify token
+      - enforce rate limit
+      - attach request ID
           |
           v
     Order Service
-      - kiểm tra quyền sở hữu đơn 123
-      - kiểm tra trạng thái đơn
-      - thực hiện nghiệp vụ
+      - verify ownership of order 123
+      - verify order status
+      - execute business logic
           |
           v
     Response
 
-Nếu gateway chỉ xác minh token mà không kiểm tra quyền sở hữu tài nguyên ở Order Service, người dùng có thể thử thay ID để truy cập đơn hàng của người khác. Đây là lỗi authorization ở cấp đối tượng.
+If the gateway verifies only the token without Order Service checking resource ownership, users might alter IDs to access someone else's orders. That is an object-level authorization flaw.
 
-## 20. Xử lý sự cố và failure scenarios
+## 20. Failure handling and failure scenarios
 
-### 20.1. Một backend bị lỗi
+### 20.1. A backend fails
 
-1. Health check hoặc passive signal phát hiện lỗi.
-2. Load balancer đánh dấu backend unhealthy.
-3. Request mới được gửi đến backend còn khỏe.
-4. Hệ thống cảnh báo nếu capacity còn lại không đủ.
-5. Sau khi backend phục hồi, slow start hoặc threshold tránh đưa tải trở lại quá nhanh.
+1. Health checks or passive signals detect the failure.
+2. The load balancer marks the backend unhealthy.
+3. New requests route to remaining healthy backends.
+4. Alerts fire if remaining capacity is insufficient.
+5. Once the backend recovers, slow start or thresholds prevent slamming it with full traffic immediately.
 
-Nếu chỉ còn một backend khỏe, tải tăng có thể làm backend đó cũng quá tải. Failover không thay thế capacity planning.
+If only one healthy backend remains, surging load can overload it too. Failover does not replace capacity planning.
 
-### 20.2. Proxy bị lỗi
+### 20.2. A proxy fails
 
-Nếu proxy là điểm vào duy nhất, proxy có thể trở thành single point of failure. Các cách giảm rủi ro:
+If a proxy is the sole entry point, it becomes a single point of failure. Mitigations:
 
-- Chạy nhiều proxy instance ở các failure domain khác nhau.
-- Dùng load balancer hoặc DNS/anycast phù hợp để đưa client đến instance khỏe.
-- Giữ cấu hình và certificate đồng bộ.
-- Kiểm thử failover và quá trình rollout.
-- Theo dõi capacity khi một instance mất.
+- Run multiple proxy instances across distinct failure domains.
+- Use suitable load balancers or DNS/anycast to steer clients to healthy instances.
+- Keep configurations and certificates synchronized.
+- Test failover and rollout procedures.
+- Monitor capacity when an instance drops.
 
-Nhiều proxy instance nhưng cùng phụ thuộc một control plane, một zone hoặc một certificate store lỗi vẫn có thể tạo failure domain chung.
+Multiple proxy instances sharing one broken control plane, zone, or certificate store still share a single failure domain.
 
-### 20.3. Backend chậm nhưng chưa lỗi
+### 20.3. A backend is slow but not failing
 
-Backend vẫn trả response nhưng latency tăng. Nếu load balancer chỉ kiểm tra TCP connect, nó có thể tiếp tục gửi request đến backend chậm.
+The backend still returns responses, yet latency climbs. If a load balancer checks only TCP connect, it keeps sending requests to the slow backend.
 
-Có thể kết hợp latency metrics, passive health, outlier detection, concurrency limit và circuit breaker. Cần tránh loại backend chỉ vì một spike ngắn.
+Combine latency metrics, passive health, outlier detection, concurrency limits, and circuit breakers. Avoid ejecting backends over brief transient spikes.
 
-### 20.4. Retry storm
+### 20.4. Retry storms
 
-Khi một backend lỗi, nhiều proxy hoặc client cùng retry, tạo thêm request vào backend còn lại. Tải tăng làm backend còn lại chậm, dẫn đến retry tiếp và có thể gây cascading failure.
+When one backend fails, many proxies or clients retry concurrently, piling extra requests onto remaining backends. Higher load slows remaining backends, triggering further retries and risking cascading failure.
 
-Giảm rủi ro bằng:
+Mitigate via:
 
-- Giới hạn retry và tổng deadline.
-- Exponential backoff cùng jitter.
-- Retry budget theo tỷ lệ traffic.
-- Circuit breaker và load shedding.
-- Không retry request không an toàn nếu thiếu idempotency.
+- Retry limits and overall deadlines.
+- Exponential backoff with jitter.
+- Traffic-proportional retry budgets.
+- Circuit breakers and load shedding.
+- Never retrying unsafe requests without idempotency.
 
-### 20.5. Gateway trở thành bottleneck
+### 20.5. Gateway becomes a bottleneck
 
-Gateway xử lý mọi request nên có thể bị giới hạn bởi CPU TLS, parsing, logging đồng bộ, policy engine hoặc aggregation.
+Because the gateway handles every request, it can bottleneck on TLS CPU, parsing, synchronous logging, policy engines, or aggregation.
 
-Đo từng giai đoạn, scale gateway theo capacity, giảm công việc đồng bộ trên request path và tránh đưa logic nghiệp vụ nặng vào gateway.
+Measure each stage, scale gateways to capacity, offload synchronous work off the request path, and avoid embedding heavy business logic inside gateways.
 
-## 21. Các mô hình triển khai phổ biến
+## 21. Common deployment patterns
 
 ### 21.1. Edge reverse proxy
 
-Một nhóm reverse proxy nhận toàn bộ traffic Internet, kết thúc TLS, áp dụng WAF/rate limit rồi chuyển request vào mạng dịch vụ.
+A tier of reverse proxies receives all Internet traffic, terminates TLS, enforces WAF/rate limits, and forwards requests into the service network.
 
-Phù hợp khi cần một điểm kiểm soát inbound tập trung. Cần bảo vệ proxy khỏi quá tải và tránh để backend bị truy cập trực tiếp ngoài chính sách.
+Suitable when a centralized inbound control point is needed. Protect proxies from overload and prevent backends from bypassing policy via direct access.
 
-### 21.2. API gateway trước microservices
+### 21.2. API gateway in front of microservices
 
-Một API gateway nhận request từ web/mobile/partner rồi route đến nhiều microservice. Gateway có thể cung cấp auth chung, quota và version routing.
+An API gateway receives requests from web/mobile/partners and routes to multiple microservices. It can provide unified auth, quotas, and version routing.
 
-Phù hợp khi có nhiều API và cần chính sách truy cập nhất quán. Cần giữ gateway đủ mỏng, tránh biến nó thành nơi chứa toàn bộ logic nghiệp vụ.
+Suitable when multiple APIs require consistent access policies. Keep the gateway thin to avoid turning it into a repository for business logic.
 
 ### 21.3. Internal load balancing
 
-Service A gọi Service B thông qua internal load balancer hoặc service discovery. Traffic không nhất thiết đi qua edge proxy công khai.
+Service A calls Service B via an internal load balancer or service discovery. Traffic does not need to traverse the public edge proxy.
 
-Mô hình này giúp phân phối tải nội bộ và triển khai service-to-service. Cần có identity, authorization và observability cho traffic nội bộ.
+This supports internal load distribution and service-to-service communication. Maintain identity, authorization, and observability for internal traffic too.
 
 ### 21.4. Service mesh
 
-Service mesh thường dùng proxy sidecar hoặc ambient data plane để xử lý traffic service-to-service, mTLS, telemetry và policy. Control plane phân phối cấu hình và identity.
+A service mesh typically uses sidecar proxies or an ambient data plane to handle service-to-service traffic, mTLS, telemetry, and policy. A control plane distributes configuration and identity.
 
-Service mesh có thể dùng các proxy như Envoy ở data plane, nhưng không đồng nghĩa mọi API gateway đều là service mesh. Gateway thường quản lý north-south traffic hoặc API entry point; mesh tập trung vào giao tiếp east-west giữa các service, dù ranh giới triển khai có thể chồng lấn.
+Service meshes often run proxies like Envoy in the data plane, though not every API gateway is a service mesh. Gateways typically manage north-south traffic or API entry points; meshes focus on east-west service communication, even though deployment boundaries can overlap.
 
-## 22. Chọn giải pháp phù hợp
+## 22. Choosing the right component
 
-| Nhu cầu | Thành phần thường cân nhắc |
+| Need | Component typically considered |
 |---|---|
-| Kiểm soát client truy cập Internet | Forward proxy |
-| Ẩn backend và kết thúc TLS inbound | Reverse proxy |
-| Chia request giữa nhiều backend HTTP | L7 load balancer / reverse proxy |
-| Phân phối TCP/UDP flow không cần hiểu HTTP | L4 load balancer |
-| Xác thực, quota, versioning và routing API | API gateway |
-| Giao tiếp nội bộ có mTLS và telemetry nhất quán | Service mesh hoặc internal proxy |
-| Cache nội dung công khai | CDN hoặc reverse proxy cache |
+| Control client Internet access | Forward proxy |
+| Hide backends and terminate inbound TLS | Reverse proxy |
+| Distribute HTTP requests across backends | L7 load balancer / reverse proxy |
+| Distribute TCP/UDP flows without parsing HTTP | L4 load balancer |
+| API auth, quotas, versioning, and routing | API gateway |
+| Internal communication with mTLS and uniform telemetry | Service mesh or internal proxy |
+| Cache public content | CDN or reverse proxy cache |
 
-Khi lựa chọn, xem xét số lượng protocol, mức độ cần đọc nội dung request, latency budget, yêu cầu bảo mật, khả năng vận hành, health discovery, khả năng mở rộng và chi phí.
+When choosing, weigh protocol count, request inspection needs, latency budget, security requirements, operability, health discovery, scalability, and cost.
 
-## 23. Thực hành: xây dựng đường đi request
+## 23. Practice: designing a request path
 
-Thiết kế một dịch vụ web có hostname công khai, hai instance backend và một API nội bộ.
+Design a web service with a public hostname, two backend instances, and an internal API.
 
-### Phần A — Vẽ kiến trúc
+### Part A — Draw the architecture
 
-1. Vẽ client, DNS, reverse proxy/load balancer và hai backend.
-2. Thêm API gateway nếu có nhiều nhóm API.
-3. Đánh dấu nơi kết thúc TLS và nơi tạo TLS upstream.
-4. Đánh dấu ranh giới mạng công khai và mạng nội bộ.
-5. Chỉ ra đường health check và đường metrics/logging.
+1. Draw clients, DNS, reverse proxy/load balancer, and two backends.
+2. Add an API gateway if multiple API groups exist.
+3. Mark where TLS terminates and where upstream TLS starts.
+4. Mark the boundary between public and internal networks.
+5. Indicate health check paths and metrics/logging pipelines.
 
-### Phần B — Chọn thuật toán
+### Part B — Select algorithms
 
-1. Dùng round robin khi backend có capacity gần nhau và request tương tự.
-2. Thử weighted round robin nếu một backend có capacity lớn hơn.
-3. Thử least connections nếu workload có kết nối dài.
-4. Thử consistent hashing nếu cần affinity hoặc cache locality.
-5. Ghi rõ trade-off và trường hợp thuật toán không phù hợp.
+1. Use round robin when backends have similar capacities and uniform request costs.
+2. Try weighted round robin if one backend has greater capacity.
+3. Try least connections if workloads hold long-lived connections.
+4. Try consistent hashing if affinity or cache locality is required.
+5. Document trade-offs and scenarios where the chosen algorithm fits poorly.
 
-### Phần C — Thiết kế failure handling
+### Part C — Design failure handling
 
-1. Đặt active health check và threshold.
-2. Xác định thời gian timeout connect, response và tổng deadline.
-3. Chỉ retry lỗi an toàn, giới hạn số lần và dùng backoff.
-4. Định nghĩa draining khi rollout.
-5. Xác định hành vi khi toàn bộ backend unhealthy.
+1. Set active health checks and thresholds.
+2. Define connect, response, and overall deadline timeouts.
+3. Retry only safe/eligible errors with attempt limits and backoff.
+4. Define draining during rollouts.
+5. Define behavior when all backends are unhealthy.
 
-### Phần D — Bảo mật và identity
+### Part D — Security and identity
 
-1. Chỉ cho backend nhận traffic từ proxy được phép.
-2. Xóa/ghi lại forwarding headers tại proxy biên.
-3. Cấu hình trusted proxy chain.
-4. Xác minh certificate upstream nếu dùng TLS.
-5. Xác thực và authorization tại gateway và service theo trách nhiệm.
-6. Giới hạn request body, header, connection và rate.
+1. Allow backends to accept traffic only from permitted proxies.
+2. Strip/rewrite forwarding headers at edge proxies.
+3. Configure trusted proxy chains.
+4. Verify upstream certificates when using TLS.
+5. Enforce authentication and authorization at gateways and services by responsibility.
+6. Bound request body, header, connection, and rate limits.
 
-### Phần E — Kiểm thử
+### Part E — Testing
 
-- Gửi request bình thường và xác nhận backend được chọn.
-- Dừng một backend rồi quan sát health state và traffic.
-- Tăng latency backend để quan sát timeout/outlier.
-- Gửi header X-Forwarded-For giả và kiểm tra proxy có ghi đè đúng không.
-- Kiểm tra request có thể retry mà không tạo thao tác trùng.
-- Theo dõi access log, metrics và trace qua nhiều chặng.
+- Send normal requests and confirm backend selection.
+- Stop one backend and observe health status and traffic shifting.
+- Inject backend latency to observe timeouts/outliers.
+- Send spoofed `X-Forwarded-For` headers and verify the proxy overwrites them properly.
+- Test retryable requests without causing duplicate operations.
+- Follow access logs, metrics, and traces across hops.
 
-## 24. Những nhầm lẫn thường gặp
+## 24. Common misconceptions
 
-- **Forward proxy và reverse proxy không được phân biệt bằng phần mềm.** Vai trò phụ thuộc proxy đại diện cho client hay backend.
-- **API gateway không phải default network gateway.** Một bên hiểu giao thức ứng dụng, bên kia chuyển packet ở tầng IP.
-- **Load balancer không nhất thiết là L7 reverse proxy.** L4 có thể phân phối TCP/UDP flow mà không giải mã HTTP.
-- **L4 không thể route theo path HTTP khi không giải mã nội dung.** Nó thường chọn backend ở mức flow/connection.
-- **Round robin không cân bằng thời gian xử lý.** Nó chỉ luân phiên lựa chọn backend.
-- **Least connections không đo chính xác CPU.** Một connection có thể nhàn rỗi hoặc rất nặng.
-- **Health check thành công không chứng minh mọi API hoạt động tốt.** Probe cần phản ánh đúng mục tiêu và không tạo dependency cascade.
-- **TLS termination không đồng nghĩa TLS đầu cuối.** Có thể cần re-encryption hoặc mTLS ở chặng upstream.
-- **X-Forwarded-For không tự đáng tin.** Backend chỉ nên tin metadata từ proxy chain được xác minh.
-- **Sticky session không thay thế lưu trạng thái dùng chung.** Backend lỗi có thể làm mất session cục bộ.
-- **Retry không phải lúc nào cũng an toàn.** Request đã được xử lý có thể bị thực hiện lặp.
-- **Cache có thể làm lộ dữ liệu nếu cache key không xét danh tính.** Response riêng tư cần chính sách rõ ràng.
-- **Thêm gateway không tự động tăng độ sẵn sàng.** Gateway có thể trở thành bottleneck hoặc single point of failure.
-- **Proxy không thay thế authorization ở service.** Service phải kiểm tra quyền trên tài nguyên nó sở hữu.
+- **Forward proxies and reverse proxies are not distinguished by software.** Roles depend on whether the proxy represents clients or backends.
+- **An API gateway is not a default network gateway.** One understands application protocols, while the other forwards IP packets.
+- **A load balancer is not necessarily an L7 reverse proxy.** L4 can distribute TCP/UDP flows without decrypting HTTP.
+- **L4 cannot route by HTTP path without decrypting content.** It normally selects backends per flow/connection.
+- **Round robin does not balance processing time.** It only alternates backend selection.
+- **Least connections does not accurately measure CPU.** A connection can be idle or extremely heavy.
+- **Passing health checks does not prove every API works.** Probes should match intended readiness without triggering dependency cascades.
+- **TLS termination is not end-to-end TLS.** Re-encryption or mTLS may be needed on upstream hops.
+- **X-Forwarded-For is not inherently trustworthy.** Backends should trust metadata only from verified proxy chains.
+- **Sticky sessions do not replace shared state storage.** Failing backends can wipe local sessions.
+- **Retries are not always safe.** Already-processed requests can execute twice.
+- **Caches can leak data if cache keys ignore identity.** Private responses require explicit policies.
+- **Adding a gateway does not automatically raise availability.** Gateways can become bottlenecks or single points of failure.
+- **Proxies do not replace service-level authorization.** Services must verify permissions on resources they own.
 
-## 25. Tự kiểm tra
+## 25. Self-check
 
-1. Forward proxy đại diện cho ai và reverse proxy đại diện cho ai?
-2. Vì sao client thường không cần biết địa chỉ backend khi dùng reverse proxy?
-3. API gateway khác default network gateway như thế nào?
-4. Load balancing khác reverse proxy ở bản chất chức năng nào?
-5. L4 và L7 load balancing khác nhau về thông tin định tuyến ra sao?
-6. Round robin và weighted round robin phù hợp với loại backend nào?
-7. Vì sao least connections không phải metric hoàn hảo cho tải backend?
-8. Consistent hashing hỗ trợ cache locality và affinity như thế nào?
-9. Health check chủ động và thụ động khác nhau ra sao?
-10. Draining giúp triển khai backend mới an toàn như thế nào?
-11. TLS termination khác re-encryption và TLS passthrough ở đâu?
-12. Vì sao backend không nên tin mọi giá trị X-Forwarded-For?
-13. Retry có thể tạo duplicate operation và retry storm như thế nào?
-14. Circuit breaker khác health check như thế nào?
-15. Cache key và Vary ảnh hưởng tính riêng tư của response ra sao?
-16. Request smuggling và SSRF có thể phát sinh ở proxy/gateway như thế nào?
-17. Cần đo những metrics nào để xác định proxy hay backend là bottleneck?
-18. Khi nào nên dùng API gateway, internal load balancer hoặc service mesh?
+1. Who does a forward proxy represent and who does a reverse proxy represent?
+2. Why do clients typically not need backend addresses when using a reverse proxy?
+3. How does an API gateway differ from a default network gateway?
+4. How does load balancing differ functionally from a reverse proxy?
+5. How do L4 and L7 load balancing differ in routing information?
+6. What types of backends suit round robin vs. weighted round robin?
+7. Why is least connections not a perfect metric for backend load?
+8. How does consistent hashing support cache locality and affinity?
+9. How do active and passive health checks differ?
+10. How does draining enable safer backend deployments?
+11. How does TLS termination differ from re-encryption and TLS passthrough?
+12. Why should backends not trust arbitrary `X-Forwarded-For` values?
+13. How can retries cause duplicate operations and retry storms?
+14. How does a circuit breaker differ from a health check?
+15. How do cache keys and `Vary` affect response privacy?
+16. How can request smuggling and SSRF arise at proxies/gateways?
+17. Which metrics distinguish whether the proxy or backend is the bottleneck?
+18. When should you choose an API gateway, internal load balancer, or service mesh?
 
-Khi trả lời được các câu hỏi này, người học có thể mô tả đường đi của request qua proxy và gateway, chọn cơ chế cân bằng tải theo đặc điểm workload, giải thích health check/TLS/trust proxy, và thiết kế timeout, retry, cache cùng chính sách bảo mật phù hợp cho một hệ thống dịch vụ.
-
+Being able to answer these questions allows learners to trace request paths through proxies and gateways, pick load-balancing strategies suited to workloads, explain health checks/TLS/trusted proxies, and design appropriate timeouts, retries, caching, and security policies for service architectures.

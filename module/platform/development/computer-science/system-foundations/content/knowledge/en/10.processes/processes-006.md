@@ -1,136 +1,136 @@
-# Zombie, tiến trình mồ côi và trách nhiệm của trình quản lý tiến trình
+# Zombies, Orphan Processes, and Process Manager Responsibilities
 
-## 1. Vì sao cần quản lý tiến trình đã kết thúc?
+## 1. Why Must Terminated Processes Be Managed?
 
-Một tiến trình có thể tạo tiến trình con, chờ nó hoàn thành rồi tiếp tục công việc. Nhưng tiến trình cha và tiến trình con không nhất thiết kết thúc cùng lúc. Tiến trình con có thể kết thúc trước khi cha thu nhận kết quả; ngược lại, cha có thể kết thúc trong khi con vẫn đang chạy.
+A process can create a child process, wait for it to finish, and then continue its work. However, the parent process and child process do not necessarily terminate at the same time. The child process may terminate before the parent collects its result; conversely, the parent may exit while the child is still running.
 
-Hai tình huống thường gặp trong hệ điều hành kiểu Unix:
+Two common situations in Unix-like operating systems:
 
-- **Zombie process (tiến trình zombie)**: tiến trình con đã kết thúc, nhưng tiến trình cha chưa thu nhận trạng thái kết thúc bằng thao tác wait.
-- **Orphan process (tiến trình mồ côi)**: tiến trình cha kết thúc khi tiến trình con vẫn còn tồn tại. Kernel chuyển quyền quản lý quan hệ cha-con sang một tiến trình nhận nuôi phù hợp.
+- **Zombie process**: a child process has terminated, but the parent process has not yet collected its termination status via a wait operation.
+- **Orphan process**: the parent process terminates while the child process still exists. The kernel transfers management of the parent-child relationship to an appropriate adopting process.
 
-Hai khái niệm mô tả những trạng thái khác nhau. Zombie đã kết thúc và chỉ còn thông tin chờ thu nhận; orphan vẫn có thể đang chạy bình thường. Một tiến trình mồ côi về sau cũng có thể kết thúc và trở thành zombie dưới tiến trình nhận nuôi nếu tiến trình đó không thu nhận trạng thái kết thúc.
+The two concepts describe different states. A zombie has already terminated and only leaves behind status awaiting collection; an orphan can still be running normally. An orphaned process may also later terminate and become a zombie under its adopting process if that process fails to collect its termination status.
 
-Chủ đề này thuộc chương Tiến trình của Computer Science System Foundations. Nó kết nối vòng đời tiến trình, bảng tiến trình, tín hiệu, system call, tiến trình PID 1, trình giám sát dịch vụ và cách vận hành container.
+This topic belongs to the Processes chapter of Computer Science System Foundations. It connects process lifecycle, the process table, signals, system calls, PID 1, service supervisors, and container operations.
 
-## 2. Vòng đời tiến trình và quan hệ cha-con
+## 2. Process Lifecycle and Parent-Child Relationships
 
-Khi một tiến trình gọi `fork()` trên Unix, kernel tạo một tiến trình con. Hai tiến trình có PID riêng và có quan hệ parent-child. Tiến trình con có thể thực thi chương trình khác bằng `exec()`, rồi kết thúc bằng `exit()` hoặc do tín hiệu.
+When a process calls `fork()` on Unix, the kernel creates a child process. The two processes have distinct PIDs and a parent-child relationship. The child process can execute a different program via `exec()`, and then terminate via `exit()` or due to a signal.
 
-Một vòng đời khái quát:
+A generalized lifecycle:
 
 ~~~mermaid
 flowchart TD
-    A["Child được tạo"] --> B{"Tiến trình nào kết thúc trước?"}
-    B -->|"Child kết thúc trước"| C["Child đã exit"]
-    C --> D{"Parent đã wait chưa?"}
-    D -->|"Đã wait"| E["Reaped: thu hồi bản ghi"]
-    D -->|"Chưa wait"| F["Zombie: giữ exit status và PID"]
-    F --> G["Parent hoặc adopter gọi wait"]
+    A["Child is created"] --> B{"Which process terminates first?"}
+    B -->|"Child terminates first"| C["Child has exited"]
+    C --> D{"Has parent waited yet?"}
+    D -->|"Already waited"| E["Reaped: record reclaimed"]
+    D -->|"Not yet waited"| F["Zombie: keeps exit status and PID"]
+    F --> G["Parent or adopter calls wait"]
     G --> E
-    B -->|"Parent kết thúc trước"| H["Kernel reparent child"]
-    H --> I["Child tiếp tục chạy dưới parent mới"]
+    B -->|"Parent terminates first"| H["Kernel reparents child"]
+    H --> I["Child continues running under new parent"]
     I --> C
 ~~~
 
-Sơ đồ thể hiện hai trục độc lập:
+The diagram shows two independent axes:
 
-- Trạng thái thực thi cho biết tiến trình đang chạy, sẵn sàng, bị chặn hay đã kết thúc.
-- Quan hệ cha-con cho biết tiến trình nào có trách nhiệm thu nhận trạng thái kết thúc của tiến trình con.
+- Execution state indicates whether the process is running, ready, blocked, or terminated.
+- Parent-child relationship indicates which process is responsible for collecting the child's termination status.
 
-Orphan không phải là một trạng thái CPU giống Ready hoặc Blocked. Nó mô tả việc tiến trình không còn cha ban đầu. Zombie là một trạng thái kết thúc đang chờ được thu nhận.
+Orphan is not a CPU state like Ready or Blocked. It describes a process that no longer has its original parent. Zombie is a terminated state waiting to be reaped.
 
-## 3. Zombie process là gì?
+## 3. What Is a Zombie Process?
 
-Khi một tiến trình con kết thúc, kernel đã giải phóng phần lớn tài nguyên thực thi của nó như không gian địa chỉ, các mapping bộ nhớ và tài nguyên đang sử dụng. Tuy nhiên, kernel giữ lại một bản ghi nhỏ chứa thông tin cần thiết để tiến trình cha thu nhận:
+When a child process terminates, the kernel releases most of its execution resources, such as its address space, memory mappings, and active resources. However, the kernel keeps a small record containing the information needed for the parent process to collect:
 
-- PID của tiến trình con.
-- Trạng thái kết thúc hoặc thông tin về tín hiệu khiến tiến trình dừng.
-- Mã thoát (exit status).
-- Một số thông tin thống kê và accounting cần thiết.
+- PID of the child process.
+- Termination status or information about the signal that stopped the process.
+- Exit status.
+- Certain required statistics and accounting information.
 
-Trong Linux, bản ghi này thường được thể hiện bằng trạng thái `Z` hoặc `defunct` trong công cụ quan sát tiến trình. Tiến trình zombie không còn được scheduler chọn chạy và không tiếp tục thực thi mã lệnh.
+In Linux, this record is typically shown as state `Z` or `defunct` in process inspection tools. A zombie process is no longer selected by the scheduler to run and executes no further instructions.
 
-Kernel giữ lại thông tin đó vì cha có thể cần biết con đã kết thúc thành công hay thất bại. Nếu xóa ngay mọi dấu vết, cha sẽ không thể thu nhận mã thoát bằng `wait()` hoặc `waitpid()`.
+The kernel retains this information because the parent may need to know whether the child succeeded or failed. If every trace were erased immediately, the parent could not retrieve the exit code with `wait()` or `waitpid()`.
 
-### 3.1. Khi nào tiến trình trở thành zombie?
+### 3.1. When Does a Process Become a Zombie?
 
-Ví dụ:
+Example:
 
 ~~~text
 Parent                         Child
   |                              |
   |----------- fork ------------>|
   |                              |
-  |                         thực thi công việc
+  |                         executes work
   |                              |
   |                         exit(7)
   |                              |
-  |                       đã kết thúc
+  |                         terminated
   |                              |
-  |<------ chưa có wait ----------|
+  |<------- no wait yet ---------|
   |
-  |  Kernel giữ PID và exit status
-  |  Child xuất hiện ở trạng thái zombie
+  |  Kernel retains PID and exit status
+  |  Child appears in zombie state
   |
   |----------- wait ------------>|
-  |<------- status = 7 -----------|
+  |<------- status = 7 ----------|
   |
-  |  Kernel thu hồi bản ghi zombie
+  |  Kernel reclaims zombie record
 ~~~
 
-Zombie tồn tại trong khoảng thời gian từ lúc con kết thúc đến lúc một tiến trình có quyền thu nhận trạng thái của nó gọi thao tác wait phù hợp. Nếu cha đang chờ bằng `wait()` ngay khi con kết thúc, zombie có thể chỉ tồn tại rất ngắn hoặc không dễ quan sát.
+A zombie exists from the time the child terminates until a process authorized to collect its status invokes an appropriate wait operation. If the parent is already waiting via `wait()` when the child exits, the zombie may exist only very briefly or not be easily observed.
 
-### 3.2. Zombie không phải tiến trình đang chạy nền
+### 3.2. A Zombie Is Not a Background Running Process
 
-Một zombie:
+A zombie:
 
-- Không thực thi lệnh.
-- Không tiêu thụ CPU như một tiến trình runnable.
-- Không giữ toàn bộ bộ nhớ và file descriptor như tiến trình đang chạy.
-- Vẫn giữ một mục nhận dạng trong bảng quản lý tiến trình và một PID cho đến khi được thu nhận.
+- Executes no instructions.
+- Consumes no CPU like a runnable process.
+- Does not hold the full memory and file descriptors of a running process.
+- Still occupies an identification entry in the process management table and a PID until reaped.
 
-Do đó, một zombie đơn lẻ thường không gây tải CPU đáng kể. Nhưng số lượng zombie lớn có thể chiếm các PID và mục quản lý tiến trình, khiến hệ thống khó tạo thêm tiến trình mới.
+Therefore, a single zombie typically causes no noticeable CPU load. However, a large number of zombies can consume PIDs and process management entries, making it difficult for the system to create new processes.
 
-## 4. Vì sao zombie cần được thu hồi?
+## 4. Why Must Zombies Be Reaped?
 
-Kernel không thể tự ý bỏ mã thoát của tiến trình con ngay khi nó kết thúc vì cha có thể cần thông tin đó. Trách nhiệm thu nhận thường thuộc về cha hoặc tiến trình được kernel giao quyền nhận nuôi sau khi cha kết thúc.
+The kernel cannot arbitrarily discard a child process's exit code as soon as it terminates because the parent may need that information. Collection responsibility normally belongs to the parent or the process assigned adoption authority by the kernel after the parent exits.
 
-Nếu cha không gọi `wait()` và không bật cơ chế tự thu hồi trạng thái con như `SA_NOCLDWAIT`:
+If the parent does not call `wait()` and does not enable automatic child status reclamation such as `SA_NOCLDWAIT`:
 
-1. Con kết thúc và chuyển thành zombie.
-2. Kernel giữ lại PID và trạng thái kết thúc.
-3. Zombie tiếp tục tồn tại trong khi cha còn sống và chưa thu nhận nó.
-4. Nhiều zombie tích lũy có thể làm cạn không gian PID hoặc giới hạn số tiến trình.
+1. The child terminates and becomes a zombie.
+2. The kernel retains the PID and termination status.
+3. The zombie continues to exist while the parent remains alive and has not reaped it.
+4. Many accumulated zombies can exhaust the PID space or process count limits.
 
-Đây là lỗi quản lý vòng đời, không phải bằng chứng rằng kernel không thể kết thúc tiến trình. Con đã kết thúc; ứng dụng chỉ chưa hoàn thành giao thức thu nhận trạng thái.
+This is a lifecycle management bug, not evidence that the kernel cannot terminate the process. The child has already terminated; the application simply has not completed the status collection protocol.
 
-### 4.1. Zombie và rò rỉ tài nguyên
+### 4.1. Zombies and Resource Leaks
 
-Zombie thường giữ ít tài nguyên hơn tiến trình đang chạy, nhưng một chương trình tạo hàng nghìn tiến trình con và không thu nhận chúng vẫn có thể gây cạn PID. Điều này có thể làm các lệnh `fork()` hoặc tạo tiến trình mới thất bại với lỗi như `EAGAIN` khi đạt giới hạn hệ thống hoặc giới hạn tài nguyên.
+Zombies typically retain fewer resources than running processes, yet a program that creates thousands of child processes without reaping them can still exhaust PIDs. This can cause `fork()` or new process creation calls to fail with errors such as `EAGAIN` when hitting system limits or resource limits.
 
-Không nên nhầm zombie với:
+Do not confuse zombies with:
 
-- Tiến trình bị treo ở trạng thái uninterruptible sleep (`D` trong Linux).
-- Tiến trình đang chờ I/O.
-- Tiến trình chạy nền bị mất terminal.
-- Tiến trình orphan còn đang hoạt động.
+- Processes stuck in uninterruptible sleep (`D` in Linux).
+- Processes waiting for I/O.
+- Background processes that lost their terminal.
+- Still-active orphan processes.
 
-Các trạng thái này có nguyên nhân và cách xử lý khác nhau.
+These states have different causes and remedies.
 
-## 5. Trách nhiệm của tiến trình cha: wait và waitpid
+## 5. Parent Process Responsibility: `wait` and `waitpid`
 
-Trong Unix/POSIX, tiến trình cha thu nhận trạng thái kết thúc của con bằng các system call như:
+In Unix/POSIX, the parent process collects a child's termination status using system calls such as:
 
-- `wait()`: chờ một tiến trình con kết thúc và thu nhận trạng thái của một con phù hợp.
-- `waitpid()`: chọn PID hoặc nhóm tiến trình con cụ thể, có thể dùng tùy chọn không chờ.
-- `waitid()`: cung cấp cách chọn tiến trình và nhận thông tin trạng thái chi tiết hơn trên nền tảng hỗ trợ.
+- `wait()`: waits for a child process to terminate and collects the status of a matching child.
+- `waitpid()`: selects a specific child PID or process group, and can use non-blocking options.
+- `waitid()`: provides process selection and more detailed status information on supported platforms.
 
-Khi một lời gọi wait thành công thu nhận tiến trình con đã kết thúc, kernel có thể xóa bản ghi zombie và giải phóng PID để tái sử dụng.
+When a wait call succeeds in reaping a terminated child process, the kernel can delete the zombie record and release the PID for reuse.
 
-### 5.1. Thu nhận mã thoát
+### 5.1. Collecting the Exit Code
 
-Ví dụ C đơn giản:
+Simple C example:
 
 ~~~c
 #include <sys/types.h>
@@ -148,11 +148,11 @@ int main(void) {
     }
 
     if (pid == 0) {
-        /* Tiến trình con */
+        /* Child process */
         _exit(7);
     }
 
-    /* Tiến trình cha */
+    /* Parent process */
     int status;
     if (waitpid(pid, &status, 0) < 0) {
         perror("waitpid");
@@ -169,21 +169,21 @@ int main(void) {
 }
 ~~~
 
-`waitpid(pid, &status, 0)` chờ tiến trình con có PID đã chọn. Khi thành công, cha đọc trạng thái bằng các macro như `WIFEXITED`, `WEXITSTATUS`, `WIFSIGNALED` và `WTERMSIG`.
+`waitpid(pid, &status, 0)` waits for the child process with the selected PID. Upon success, the parent reads the status using macros such as `WIFEXITED`, `WEXITSTATUS`, `WIFSIGNALED`, and `WTERMSIG`.
 
-Ví dụ dùng `_exit()` trong tiến trình con để kết thúc trực tiếp mà không flush lại các buffer thư viện C đã được sao chép từ cha sau `fork()`. Trong chương trình thực tế, cần chọn `exit()` hay `_exit()` theo việc con có cần thực hiện cleanup của runtime hay không.
+The example uses `_exit()` in the child process to exit directly without re-flushing C library buffers copied from the parent after `fork()`. In real programs, choose `exit()` or `_exit()` depending on whether the child needs to perform runtime cleanup.
 
-### 5.2. wait không đồng nghĩa với giết tiến trình con
+### 5.2. `wait` Does Not Mean Killing the Child Process
 
-`wait()` và `waitpid()` thu nhận trạng thái của tiến trình con đã kết thúc. Chúng không tự gửi tín hiệu để dừng một tiến trình con đang chạy.
+`wait()` and `waitpid()` collect the status of a child process that has already terminated. They do not themselves send a signal to stop a running child process.
 
-Nếu cha muốn yêu cầu con kết thúc, có thể dùng giao thức điều khiển riêng, chẳng hạn gửi `SIGTERM`, chờ một khoảng thời gian, rồi cân nhắc `SIGKILL` nếu con không dừng. Sau khi con thực sự kết thúc, cha vẫn cần thu nhận trạng thái bằng wait.
+If the parent wants to request a child to terminate, it can use a separate control protocol, such as sending `SIGTERM`, waiting for a period, and then considering `SIGKILL` if the child does not stop. After the child actually terminates, the parent still needs to collect its status via wait.
 
-## 6. Thu nhận không chặn và xử lý nhiều tiến trình con
+## 6. Non-Blocking Reaping and Handling Multiple Child Processes
 
-Một server hoặc worker có thể tạo nhiều tiến trình con. Nếu gọi `waitpid(child_pid, ..., 0)` cho từng con theo thứ tự, cha có thể bị chặn chờ một con lâu trong khi những con khác đã kết thúc và đang trở thành zombie.
+A server or worker may create multiple child processes. If it calls `waitpid(child_pid, ..., 0)` for each child sequentially, the parent may block waiting on a slow child while other children have already terminated and are becoming zombies.
 
-Với `WNOHANG`, `waitpid()` có thể trả về ngay nếu chưa có tiến trình con nào phù hợp đã kết thúc:
+With `WNOHANG`, `waitpid()` can return immediately if no matching child process has terminated yet:
 
 ~~~c
 #include <errno.h>
@@ -195,420 +195,420 @@ for (;;) {
     pid = waitpid(-1, &status, WNOHANG);
 
     if (pid > 0) {
-        /* Đã thu nhận một tiến trình con */
+        /* Reaped a child process */
         handle_child_status(pid, status);
         continue;
     }
 
     if (pid == 0) {
-        /* Có con nhưng chưa có con nào sẵn sàng để thu nhận */
+        /* Children exist, but none are ready to be reaped */
         break;
     }
 
     if (errno == EINTR) {
-        /* Bị gián đoạn bởi signal, thử lại */
+        /* Interrupted by signal, retry */
         continue;
     }
 
     if (errno == ECHILD) {
-        /* Không còn tiến trình con phù hợp */
+        /* No matching child processes remain */
         break;
     }
 
-    /* Lỗi khác */
+    /* Other error */
     handle_wait_error(errno);
     break;
 }
 ~~~
 
-Đoạn mã là mẫu xử lý; chương trình đầy đủ cần include `errno.h`, định nghĩa các hàm xử lý và phối hợp với cơ chế event loop hoặc signal.
+This snippet is a handling pattern; a complete program must include `errno.h`, define the handler functions, and integrate with an event loop or signal mechanism.
 
-Với `WNOHANG`, kết quả dương là PID của child vừa được thu nhận; 0 nghĩa là có child phù hợp nhưng chưa có trạng thái cần thu nhận ngay; -1 báo lỗi, chẳng hạn `EINTR` hoặc `ECHILD`. Khi dùng tùy chọn khác như `WUNTRACED` hoặc `WCONTINUED`, wait còn có thể báo trạng thái dừng hoặc tiếp tục, không chỉ kết thúc.
+With `WNOHANG`, a positive result is the PID of the child just reaped; `0` means matching children exist but none have status ready to collect immediately; `-1` reports an error such as `EINTR` or `ECHILD`. When using other options such as `WUNTRACED` or `WCONTINUED`, wait can also report stopped or continued statuses, not only termination.
 
-`waitpid(-1, ...)` chọn bất kỳ tiến trình con nào của tiến trình gọi. Vòng lặp tiếp tục thu nhận cho đến khi không còn con đã kết thúc có thể thu nhận ngay. Cách này tránh để sót nhiều zombie khi nhiều con kết thúc gần nhau.
+`waitpid(-1, ...)` selects any child process of the calling process. The loop continues reaping until no terminated children remain immediately reapable. This approach avoids leaving multiple zombies behind when several children exit close together.
 
-### 6.1. SIGCHLD
+### 6.1. `SIGCHLD`
 
-Trên Unix, kernel thường gửi tín hiệu `SIGCHLD` cho cha khi một tiến trình con thay đổi trạng thái, bao gồm kết thúc. Cha có thể dùng tín hiệu này để biết rằng nên gọi `waitpid()` và thu nhận trạng thái.
+On Unix, the kernel normally sends the `SIGCHLD` signal to the parent when a child process changes state, including termination. The parent can use this signal to know it should call `waitpid()` and collect status.
 
-Một handler tối giản có thể đặt cờ hoặc đánh thức event loop. Việc thu nhận thường được thực hiện bằng cách gọi `waitpid(-1, ..., WNOHANG)` lặp lại cho đến khi không còn con đã kết thúc.
+A minimal handler can set a flag or wake an event loop. Reaping is typically performed by repeatedly calling `waitpid(-1, ..., WNOHANG)` until no terminated children remain.
 
-Không nên giả định mỗi tiến trình con kết thúc sẽ tương ứng đúng một lần handler được chạy. Signal chuẩn có thể được gộp (coalesce), nên một thông báo có thể đại diện cho nhiều thay đổi trạng thái. Vì vậy, sau khi nhận SIGCHLD, cha nên thu nhận tất cả con đang chờ, không chỉ một con.
+Do not assume each terminated child process corresponds to exactly one invocation of the handler. Standard signals can coalesce, so a single notification may represent multiple state changes. Therefore, upon receiving `SIGCHLD`, the parent should reap all waiting children, not just one.
 
-### 6.2. An toàn trong signal handler
+### 6.2. Safety Inside Signal Handlers
 
-Signal handler chạy trong ngữ cảnh bất đồng bộ. Không nên gọi các hàm thư viện tùy ý, cấp phát bộ nhớ, ghi log phức tạp hoặc thao tác trên mutex thông thường bên trong handler vì có thể gây deadlock hoặc hành vi không an toàn.
+Signal handlers execute in an asynchronous context. You should not call arbitrary library functions, allocate memory, perform complex logging, or operate on ordinary mutexes inside a handler because doing so can cause deadlocks or unsafe behavior.
 
-Một mẫu thường dùng:
+A common pattern:
 
-1. Handler chỉ đặt một cờ kiểu `volatile sig_atomic_t` hoặc ghi một byte vào self-pipe bằng thao tác async-signal-safe.
-2. Event loop nhận biết có thay đổi trạng thái con.
-3. Event loop gọi `waitpid()` và xử lý kết quả ở ngữ cảnh bình thường.
+1. The handler only sets a `volatile sig_atomic_t` flag or writes one byte into a self-pipe using an async-signal-safe operation.
+2. The event loop detects that child status changed.
+3. The event loop calls `waitpid()` and processes results in normal execution context.
 
-Trên Linux, chương trình có thể dùng `signalfd` hoặc tích hợp tín hiệu với `epoll` theo thiết kế phù hợp. Dù chọn cách nào, vẫn cần xử lý khả năng nhiều con kết thúc trước khi event loop thu nhận.
+On Linux, programs can use `signalfd` or integrate signals with `epoll` according to an appropriate design. Whichever approach is chosen, you must still handle the possibility of multiple children exiting before the event loop reaps them.
 
-### 6.3. SA_NOCLDWAIT và SIG_IGN
+### 6.3. `SA_NOCLDWAIT` and `SIG_IGN`
 
-Một số hệ Unix cung cấp tùy chọn để kernel tự động thu hồi trạng thái con khi con kết thúc, chẳng hạn `SA_NOCLDWAIT`. Một số nền tảng cũng định nghĩa hành vi tự thu hồi khi đặt disposition của `SIGCHLD` thành `SIG_IGN`.
+Some Unix systems provide options for the kernel to automatically reclaim child status when a child terminates, such as `SA_NOCLDWAIT`. Some platforms also define automatic reaping behavior when setting the disposition of `SIGCHLD` to `SIG_IGN`.
 
-Chi tiết khác nhau giữa các hệ điều hành và chuẩn. Nếu ứng dụng cần mã thoát hoặc nguyên nhân kết thúc, không nên bật chế độ tự thu hồi làm mất khả năng thu nhận thông tin đó. Hãy đọc tài liệu của nền tảng trước khi dùng.
+Details vary across operating systems and standards. If an application needs exit codes or termination reasons, do not enable automatic reaping modes that discard the ability to collect that information. Read the platform documentation before using them.
 
-## 7. Orphan process là gì?
+## 7. What Is an Orphan Process?
 
-Một tiến trình orphan xuất hiện khi tiến trình cha kết thúc trong khi tiến trình con vẫn còn tồn tại. Con không tự động bị kết thúc chỉ vì cha của nó đã thoát.
+An orphan process arises when the parent process exits while the child process still exists. A child is not automatically terminated simply because its parent exited.
 
-Kernel phải duy trì một quan hệ cha hợp lệ để:
+The kernel must maintain a valid parent relationship to:
 
-- Gửi thông báo trạng thái con kết thúc đến một tiến trình có thể thu nhận.
-- Cho phép một tiến trình quản lý nhận biết và thu hồi tiến trình con đã kết thúc.
-- Duy trì thông tin tiến trình nhất quán khi tiến trình cha biến mất.
+- Deliver child termination notifications to a process capable of reaping.
+- Allow a supervising process to recognize and reclaim terminated child processes.
+- Maintain consistent process information when the parent disappears.
 
-Vì vậy, kernel **reparent** tiến trình con: thay đổi quan hệ parent của nó sang một tiến trình nhận nuôi phù hợp. Trên nhiều hệ Unix, tiến trình nhận nuôi mặc định là tiến trình init ở PID 1 trong PID namespace tương ứng; trên Linux, một tiến trình đã đăng ký làm child subreaper cũng có thể được chọn trước PID 1.
+Therefore, the kernel **reparents** the child process: changing its parent relationship to a suitable adopting process. On many Unix systems, the default adopter is the init process at PID 1 in the corresponding PID namespace; on Linux, a process registered as a child subreaper can also be chosen ahead of PID 1.
 
-### 7.1. Orphan vẫn có thể tiếp tục chạy
+### 7.1. An Orphan Can Continue Running
 
-Ví dụ:
+Example:
 
 ~~~text
 Parent
   |
   | fork()
   v
-Child --------------------> tiếp tục chạy
+Child --------------------> continues running
   ^
   |
 Parent exit()
   |
   v
-Kernel reparent Child
+Kernel reparents Child
   |
   v
-Init hoặc subreaper nhận nuôi
+Init or subreaper adopts
 ~~~
 
-Tiến trình con có thể tiếp tục thực hiện công việc, đọc/ghi tệp, giao tiếp mạng hoặc chờ sự kiện. Nó chỉ mất quan hệ với cha ban đầu và được gắn với một parent mới.
+The child process can continue doing work, reading/writing files, communicating over the network, or waiting for events. It merely loses its relationship with its original parent and is attached to a new parent.
 
-Orphan không đồng nghĩa với zombie:
+Orphan does not mean zombie:
 
-| Đặc điểm | Orphan | Zombie |
+| Characteristic | Orphan | Zombie |
 |---|---|---|
-| Tiến trình còn thực thi không? | Có thể còn chạy hoặc chờ | Không |
-| Đã gọi exit chưa? | Chưa nhất thiết | Đã kết thúc |
-| Cần được thu nhận bằng wait không? | Khi nó kết thúc | Đang chờ được thu nhận |
-| Quan hệ cha | Đã được chuyển sang parent nhận nuôi | Parent có trách nhiệm thu nhận trạng thái |
+| Is the process still executing? | May still be running or waiting | No |
+| Has it called exit? | Not necessarily | Already terminated |
+| Must it be reaped via wait? | When it terminates | Currently waiting to be reaped |
+| Parent relationship | Transferred to an adopting parent | Parent is responsible for collecting status |
 
-### 7.2. Orphan về sau cũng có thể thành zombie
+### 7.2. An Orphan Can Later Become a Zombie
 
-Nếu tiến trình orphan tiếp tục chạy rồi kết thúc, kernel giữ lại exit status của nó cho tiến trình nhận nuôi. Nếu init hoặc subreaper không gọi wait phù hợp, tiến trình này cũng có thể trở thành zombie.
+If an orphaned process continues running and then exits, the kernel retains its exit status for the adopting process. If `init` or the subreaper fails to call `wait` properly, this process can also become a zombie.
 
-Điều đó cho thấy việc reparent không tự giải quyết mọi vấn đề. Nó chuyển trách nhiệm thu nhận sang một tiến trình quản lý khác; tiến trình đó cũng phải thực hiện đúng giao thức wait.
+This shows that reparenting does not solve everything automatically. It transfers collection responsibility to another supervising process; that process must also execute the wait protocol properly.
 
-## 8. Reparenting: kernel chuyển giao trách nhiệm như thế nào?
+## 8. Reparenting: How the Kernel Transfers Responsibility
 
-Khi parent kết thúc, kernel tìm một tiến trình nhận nuôi phù hợp trong phạm vi PID namespace và quy tắc của hệ điều hành. Trên Linux, tiến trình có thuộc tính child subreaper gần nhất trong cây tiến trình có thể được chọn; nếu không có, tiến trình init của PID namespace sẽ nhận nuôi.
+When a parent exits, the kernel finds a suitable adopting process within the PID namespace and operating system rules. On Linux, the nearest ancestor process with the child subreaper attribute in the process tree can be chosen; if none exists, the init process of the PID namespace adopts it.
 
-Khi con kết thúc sau đó:
+When the child later exits:
 
-1. Kernel ghi nhận trạng thái kết thúc của con.
-2. Kernel thông báo cho parent mới theo cơ chế của hệ điều hành.
-3. Parent mới có thể gọi `wait()` hoặc `waitpid()` để thu nhận.
-4. Khi thu nhận thành công, bản ghi zombie và PID được giải phóng.
+1. The kernel records the child's termination status.
+2. The kernel notifies the new parent according to OS mechanisms.
+3. The new parent can call `wait()` or `waitpid()` to reap it.
+4. Upon successful reaping, the zombie record and PID are released.
 
-Reparenting do kernel thực hiện. Ứng dụng không thể tự sửa PPID của một tiến trình tùy ý bằng cách gán một biến; parent-child là quan hệ được kernel quản lý.
+Reparenting is performed by the kernel. Applications cannot arbitrarily alter a process's PPID by assigning a variable; parent-child is a kernel-managed relationship.
 
-### 8.1. PID 1 và init
+### 8.1. PID 1 and `init`
 
-Trong hệ Unix truyền thống, tiến trình init là tiến trình đầu tiên của user space và có PID 1. Nó khởi tạo các dịch vụ hệ thống và nhận nuôi các tiến trình orphan theo cơ chế của hệ điều hành.
+In traditional Unix systems, the `init` process is the first user-space process and has PID 1. It initializes system services and adopts orphaned processes per OS mechanisms.
 
-Trên các bản phân phối Linux phổ biến, `systemd` thường đóng vai trò init của hệ thống. Các hệ thống khác có thể dùng init implementation khác. Vai trò quan trọng ở đây là có một tiến trình tồn tại đủ lâu để tiếp nhận và thu nhận các tiến trình con mồ côi.
+On popular Linux distributions, `systemd` commonly serves as the system init. Other systems may use different init implementations. The key role here is having a process that lives long enough to accept and reap orphaned child processes.
 
-PID 1 có ý nghĩa đặc biệt trong kernel. Nó không chỉ là một chương trình user space có tên “init”; nó là gốc của cây tiến trình trong PID namespace và có trách nhiệm quản lý các tiến trình được chuyển giao cho nó.
+PID 1 has special meaning in the kernel. It is not merely a user-space program named "init"; it is the root of the process tree in the PID namespace and is responsible for managing processes handed over to it.
 
-### 8.2. Child subreaper trên Linux
+### 8.2. Child Subreaper on Linux
 
-Một tiến trình có thể đăng ký làm **child subreaper** bằng `prctl(PR_SET_CHILD_SUBREAPER, 1)`. Khi một tiến trình hậu duệ bị mồ côi do parent trực tiếp kết thúc, kernel có thể chuyển nó cho subreaper gần nhất thay vì đưa thẳng lên PID 1.
+A process can register itself as a **child subreaper** via `prctl(PR_SET_CHILD_SUBREAPER, 1)`. When a descendant process is orphaned because its direct parent exits, the kernel can transfer it to the nearest subreaper rather than routing it straight to PID 1.
 
-Subreaper hữu ích cho:
+Subreapers are useful for:
 
-- Trình giám sát chạy nhiều tiến trình con hoặc cháu.
-- Runtime quản lý workload nhiều tầng.
-- Container init cần thu nhận tiến trình con được tạo gián tiếp.
+- Supervisors running multiple child or grandchild processes.
+- Runtimes managing multi-level workloads.
+- Container inits that must reap indirectly created child processes.
 
-Subreaper không tự động thu nhận mọi tiến trình đang chạy. Nó trở thành parent của các tiến trình được reparent; khi các tiến trình đó kết thúc, nó phải gọi wait để thu nhận trạng thái.
+A subreaper does not automatically reap every running process. It becomes the parent of reparented processes; when those processes terminate, it must call `wait` to collect their status.
 
-## 9. Ai chịu trách nhiệm? Phân biệt kernel, parent và service manager
+## 9. Who Is Responsible? Distinguishing Kernel, Parent, and Service Manager
 
-Từ “process manager” có thể chỉ nhiều thành phần. Cần phân biệt vai trò để tránh nghĩ rằng scheduler tự động dọn mọi zombie.
+The term "process manager" can refer to several components. Roles must be distinguished to avoid thinking the scheduler automatically cleans up every zombie.
 
-### 9.1. Kernel: quản lý trạng thái và quan hệ tiến trình
+### 9.1. Kernel: Managing Process State and Relationships
 
-Kernel chịu trách nhiệm:
+The kernel is responsible for:
 
-- Cấp PID và duy trì cấu trúc quản lý tiến trình.
-- Thực hiện `fork`, `exec`, `exit` và các chuyển trạng thái.
-- Giải phóng phần lớn tài nguyên khi tiến trình kết thúc.
-- Giữ thông tin kết thúc cho đến khi được thu nhận.
-- Gửi tín hiệu trạng thái như SIGCHLD theo quy tắc nền tảng.
-- Reparent tiến trình con khi parent kết thúc.
-- Thực hiện wait system call và thu hồi bản ghi zombie.
+- Assigning PIDs and maintaining process management structures.
+- Executing `fork`, `exec`, `exit`, and state transitions.
+- Releasing most resources when a process terminates.
+- Retaining termination info until reaped.
+- Delivering status signals such as `SIGCHLD` per platform rules.
+- Reparenting child processes when a parent exits.
+- Executing wait system calls and reclaiming zombie records.
 
-Kernel cung cấp cơ chế và bảo đảm tính nhất quán của quan hệ tiến trình. Nó không biết ứng dụng muốn xử lý mã thoát của con theo nghiệp vụ nào.
+The kernel provides the mechanisms and guarantees consistency of process relationships. It does not know how the application wants to handle a child's exit code in business logic.
 
-### 9.2. Parent process: thu nhận tiến trình con trực tiếp
+### 9.2. Parent Process: Reaping Direct Child Processes
 
-Chương trình tạo tiến trình con chịu trách nhiệm thiết kế vòng đời của chúng:
+A program that creates child processes is responsible for designing their lifecycle:
 
-- Gọi wait khi con kết thúc.
-- Xử lý mã thoát hoặc tín hiệu kết thúc.
-- Thu nhận tất cả con nếu nhiều con kết thúc cùng lúc.
-- Không để handler SIGCHLD bỏ sót sự kiện.
-- Quyết định chính sách retry, restart hoặc báo lỗi dựa trên trạng thái con.
+- Call `wait` when children terminate.
+- Handle exit codes or terminating signals.
+- Reap all children if multiple terminate simultaneously.
+- Avoid letting `SIGCHLD` handlers miss events.
+- Decide retry, restart, or error-reporting policies based on child status.
 
-Nếu parent kết thúc trước, trách nhiệm thu nhận các hậu duệ mồ côi được chuyển sang subreaper hoặc init theo quy tắc của hệ điều hành.
+If the parent exits first, responsibility for reaping orphaned descendants transfers to a subreaper or `init` under OS rules.
 
-### 9.3. Init và service supervisor: giám sát tiến trình dài hạn
+### 9.3. Init and Service Supervisor: Monitoring Long-Lived Processes
 
-Một **service manager** hoặc **process supervisor** như systemd, runit, s6 hoặc supervisord có thể khởi chạy, giám sát, khởi động lại và dừng các dịch vụ. Nó cũng có thể thu nhận tiến trình con được giao cho nó.
+A **service manager** or **process supervisor** such as systemd, runit, s6, or supervisord can start, monitor, restart, and stop services. It can also reap child processes assigned to it.
 
-Các nhiệm vụ thường gồm:
+Typical responsibilities include:
 
-- Khởi chạy dịch vụ theo cấu hình và thứ tự phụ thuộc.
-- Theo dõi PID, trạng thái thoát và tín hiệu.
-- Thu nhận tiến trình con đã kết thúc.
-- Khởi động lại dịch vụ theo chính sách.
-- Dừng nhóm tiến trình khi dịch vụ bị stop.
-- Ghi log và trạng thái phục vụ vận hành.
+- Launching services per configuration and dependency order.
+- Tracking PIDs, exit statuses, and signals.
+- Reaping terminated child processes.
+- Restarting services according to policy.
+- Stopping process groups when a service is stopped.
+- Recording logs and operational status.
 
-Service manager không thay thế kernel scheduler. Scheduler quyết định tiến trình hoặc luồng nào được cấp CPU; service manager quản lý vòng đời và chính sách của các dịch vụ.
+A service manager does not replace the kernel scheduler. The scheduler decides which process or thread is assigned the CPU; the service manager manages service lifecycles and policies.
 
-| Thành phần | Trách nhiệm chính | Có tự động thu nhận mọi zombie trong hệ thống không? |
+| Component | Primary responsibility | Automatically reaps all zombies in the system? |
 |---|---|---|
-| Kernel | Quản lý tiến trình, PID, exit, wait và reparenting | Chỉ khi có tiến trình parent/subreaper/init gọi wait hoặc cơ chế tự thu hồi được bật |
-| Parent process | Thu nhận trạng thái các con trực tiếp | Có trách nhiệm với các con mà nó tạo |
-| Init/subreaper | Nhận nuôi tiến trình mồ côi và thu nhận khi chúng kết thúc | Trong phạm vi tiến trình được reparent cho nó |
-| Service supervisor | Giám sát dịch vụ và tiến trình thuộc workload | Theo cấu hình và phạm vi quản lý |
-| CPU scheduler | Lập lịch CPU cho tiến trình/luồng runnable | Không; zombie không còn runnable |
+| Kernel | Manages processes, PIDs, `exit`, `wait`, and reparenting | Only when a parent/subreaper/init calls `wait` or auto-reap is enabled |
+| Parent process | Collects status of direct children | Responsible for children it created |
+| Init/subreaper | Adopts orphan processes and reaps them when they exit | Within the scope of processes reparented to it |
+| Service supervisor | Monitors services and workload processes | According to configuration and management scope |
+| CPU scheduler | Schedules runnable processes/threads onto CPUs | No; zombies are no longer runnable |
 
-## 10. Vì sao container cần một init process?
+## 10. Why Do Containers Need an Init Process?
 
-Container Linux thường chạy trong PID namespace riêng. Tiến trình được khởi chạy đầu tiên trong namespace đó nhìn thấy PID 1 bên trong container, dù PID của nó ở host có thể khác.
+Linux containers typically run inside their own PID namespace. The first process started in that namespace sees PID 1 inside the container, even though its PID on the host may differ.
 
-PID 1 trong container có vai trò đặc biệt:
+PID 1 in a container has special roles:
 
-- Nhận các tiến trình con mồ côi trong PID namespace.
-- Thu nhận trạng thái của tiến trình con đã kết thúc.
-- Có thể chuyển tiếp tín hiệu dừng đến workload.
-- Giúp container kết thúc sạch khi các tiến trình con đã được xử lý.
+- Receiving orphaned child processes inside the PID namespace.
+- Collecting status of terminated child processes.
+- Forwarding stop signals to the workload.
+- Helping the container shut down cleanly once child processes have been handled.
 
-Nếu ứng dụng chính trong container tạo tiến trình con nhưng không wait, zombie có thể tích lũy trong namespace. Nếu ứng dụng chính kết thúc, các tiến trình còn lại có thể được chuyển cho PID 1 của namespace; nếu PID 1 không xử lý chúng, container có thể giữ lại tiến trình zombie hoặc không dừng như mong đợi.
+If the main application in a container creates child processes without waiting, zombies can accumulate in the namespace. If the main application exits, remaining processes can be handed over to PID 1 of the namespace; if PID 1 does not handle them, the container may retain zombie processes or fail to stop as expected.
 
-### 10.1. Tiny init như tini hoặc dumb-init
+### 10.1. Tiny Init Such as `tini` or `dumb-init`
 
-Các công cụ nhỏ như `tini` hoặc `dumb-init` thường được dùng làm init process trong container. Chúng chạy ứng dụng chính làm tiến trình con, chuyển tiếp tín hiệu phù hợp và thu nhận các tiến trình con đã kết thúc.
+Small utilities such as `tini` or `dumb-init` are commonly used as the init process in containers. They run the main application as a child process, forward signals appropriately, and reap terminated child processes.
 
 ~~~text
 Container PID namespace
 
 PID 1: tini / dumb-init
   |
-  +---- PID 2: ứng dụng chính
+  +---- PID 2: main application
   |        |
   |        +---- worker process
   |        +---- helper process
   |
-  +---- nhận nuôi tiến trình mồ côi
-  +---- wait để thu nhận tiến trình đã kết thúc
+  +---- adopts orphaned processes
+  +---- waits to reap terminated processes
 ~~~
 
-Tiny init đặc biệt hữu ích khi ứng dụng không được thiết kế để làm PID 1 hoặc không tự thu nhận mọi tiến trình con gián tiếp. Việc dùng init nhỏ không sửa được mọi lỗi vòng đời bên trong ứng dụng; parent vẫn nên wait các child trực tiếp của mình.
+A tiny init is especially helpful when an application is not designed to act as PID 1 or does not itself reap all indirect child processes. Using a tiny init does not fix every lifecycle bug inside the application; the parent should still wait for its own direct children.
 
-### 10.2. PID namespace và PID trên host
+### 10.2. PID Namespaces and Host PIDs
 
-PID có tính cục bộ theo namespace. Một tiến trình có thể có PID 1 trong container nhưng có PID khác khi nhìn từ host. Khi chẩn đoán, cần xác định đang xem danh sách tiến trình ở namespace nào.
+PIDs are local to a namespace. A process can have PID 1 inside a container while having a different PID when viewed from the host. When diagnosing, determine which namespace's process list you are viewing.
 
-Một tiến trình có thể được hiển thị là zombie bên trong container và cũng có thể được quan sát từ host với PID tương ứng trong namespace bên ngoài. Không nên giả định PID trong container luôn trùng PID trên host.
+A process may appear as a zombie inside a container and can also be observed from the host with its corresponding PID in the outer namespace. Never assume container PIDs always match host PIDs.
 
-## 11. Daemon và kỹ thuật double-fork
+## 11. Daemons and the Double-Fork Technique
 
-Trong Unix truyền thống, daemon là tiến trình chạy nền, thường không gắn với terminal điều khiển. Một kỹ thuật cổ điển để daemon hóa là:
+In traditional Unix, a daemon is a background process, typically detached from a controlling terminal. A classic technique to daemonize is:
 
-1. Fork lần thứ nhất.
-2. Parent ban đầu thoát để child được reparent.
-3. Child gọi `setsid()` để tạo session mới và tách khỏi terminal điều khiển.
-4. Fork lần thứ hai để daemon không thể trở thành session leader và vô tình nhận controlling terminal.
-5. Đóng hoặc chuyển hướng các file descriptor không cần thiết.
+1. Fork a first time.
+2. Have the original parent exit so the child is reparented.
+3. Have the child call `setsid()` to create a new session and detach from the controlling terminal.
+4. Fork a second time so the daemon cannot be a session leader and accidentally acquire a controlling terminal.
+5. Close or redirect unnecessary file descriptors.
 
-Double-fork dựa vào reparenting và lịch sử quản lý terminal của Unix. Nó không phải cách duy nhất hoặc luôn cần thiết trong hệ thống hiện đại.
+Double-fork relies on reparenting and Unix terminal management history. It is not the only way or always necessary in modern systems.
 
-Ngày nay, service manager như systemd thường khởi chạy và giám sát dịch vụ trực tiếp. Dịch vụ có thể chạy ở foreground trong phạm vi quản lý của supervisor thay vì tự daemonize. Cách này giúp manager theo dõi PID, thu nhận trạng thái, gửi tín hiệu và quản lý log chính xác hơn.
+Today, service managers like systemd normally launch and monitor services directly. A service can run in the foreground under supervisor management rather than daemonizing itself. This lets the manager track PIDs, reap status, send signals, and manage logs more accurately.
 
-Nếu chương trình tự daemonize trong khi service manager cũng mong đợi theo dõi tiến trình foreground, manager có thể mất dấu tiến trình thực tế hoặc áp dụng chính sách restart sai. Cần tuân thủ kiểu khởi chạy mà service manager cấu hình.
+If a program self-daemonizes while the service manager expects to monitor a foreground process, the manager can lose track of the actual process or apply restart policies incorrectly. Follow the launch style configured by the service manager.
 
-## 12. Chẩn đoán zombie và orphan trên Linux
+## 12. Diagnosing Zombies and Orphans on Linux
 
-Các công cụ dòng lệnh giúp quan sát trạng thái tiến trình:
+Command-line tools help inspect process states:
 
 ~~~bash
 ps -eo pid,ppid,stat,etime,cmd
 ~~~
 
-Một số trường thường dùng:
+Commonly used fields:
 
-- `PID`: định danh tiến trình trong PID namespace đang quan sát.
-- `PPID`: PID của parent hiện tại.
-- `STAT`: trạng thái; `Z` biểu thị zombie.
-- `ETIME`: thời gian từ khi tiến trình được tạo.
-- `CMD`: tên lệnh hoặc command line.
+- `PID`: process identifier in the observed PID namespace.
+- `PPID`: PID of the current parent.
+- `STAT`: state; `Z` denotes zombie.
+- `ETIME`: elapsed time since the process was created.
+- `CMD`: command name or command line.
 
-Lọc zombie:
+Filtering zombies:
 
 ~~~bash
 ps -eo pid,ppid,stat,cmd | awk '$3 ~ /^Z/ { print }'
 ~~~
 
-Quan sát một PID:
+Inspecting one PID:
 
 ~~~bash
 ps -o pid,ppid,stat,cmd -p 1234
 ~~~
 
-### 12.1. Quy trình điều tra
+### 12.1. Investigation Procedure
 
-1. Xác định PID zombie và PPID hiện tại.
-2. Kiểm tra parent còn tồn tại không.
-3. Xác định chương trình nào đã tạo child và có gọi wait hay không.
-4. Kiểm tra cách chương trình xử lý SIGCHLD và nhiều child kết thúc đồng thời.
-5. Nếu tiến trình được reparent, xác định init hoặc subreaper đang nhận nuôi.
-6. Kiểm tra log và chính sách của service manager nếu workload được quản lý như dịch vụ.
-7. Sửa parent hoặc supervisor để thu nhận child đúng cách; sau đó xác minh số zombie không tiếp tục tăng.
+1. Identify the zombie PID and its current PPID.
+2. Check whether the parent still exists.
+3. Identify which program spawned the child and whether it calls `wait`.
+4. Check how the program handles `SIGCHLD` and multiple children terminating concurrently.
+5. If the process was reparented, identify the `init` or subreaper that adopted it.
+6. Check logs and service manager policies if the workload is managed as a service.
+7. Fix the parent or supervisor to reap children properly; then verify zombie counts stop growing.
 
-### 12.2. Có nên kill zombie không?
+### 12.2. Should You Kill a Zombie?
 
-Không thể kết thúc zombie bằng cách gửi SIGKILL như với tiến trình đang chạy, vì zombie đã kết thúc rồi. Gửi signal đến PID zombie không giải quyết nguyên nhân khiến bản ghi còn tồn tại.
+You cannot terminate a zombie by sending `SIGKILL` as with a running process, because the zombie has already terminated. Sending a signal to a zombie PID does not address why the record still exists.
 
-Cách xử lý là làm cho parent thu nhận trạng thái bằng wait. Nếu parent bị lỗi hoặc không thể sửa trực tiếp, có thể cần khởi động lại parent/service theo quy trình vận hành; khi parent kết thúc, kernel sẽ reparent zombie và tiến trình nhận nuôi có thể thu nhận nó.
+The remedy is to have the parent collect status via `wait`. If the parent is buggy or cannot be fixed directly, you may need to restart the parent/service per operational procedures; when the parent exits, the kernel reparents the zombie and the adopting process can reap it.
 
-Không nên kill bừa tiến trình cha trên hệ thống đang chạy. Parent có thể đang quản lý nhiều workload; dừng nó có thể làm các tiến trình con trở thành orphan hoặc gây gián đoạn dịch vụ. Hãy xác định đúng service và chính sách restart trước khi can thiệp.
+Do not indiscriminately kill a parent process on a running system. The parent may manage multiple workloads; stopping it can orphan other child processes or disrupt services. Verify the right service and restart policy before intervening.
 
-## 13. Windows quản lý tiến trình đã kết thúc khác Unix
+## 13. Windows Manages Terminated Processes Differently from Unix
 
-Khái niệm zombie và `wait()` thường gắn với mô hình tiến trình Unix/POSIX. Windows dùng mô hình đối tượng kernel và handle, vì vậy không có trạng thái zombie tương đương theo cùng cách.
+The concepts of zombies and `wait()` are tied to the Unix/POSIX process model. Windows uses a kernel object and handle model, so it has no equivalent zombie state in the same sense.
 
-Khi một tiến trình Windows kết thúc:
+When a Windows process terminates:
 
-- Kernel đánh dấu process object ở trạng thái signaled.
-- Thread và phần lớn tài nguyên thực thi được giải phóng.
-- Một tiến trình khác có handle hợp lệ có thể chờ bằng `WaitForSingleObject()` hoặc API tương ứng.
-- Process object được giải phóng khi các tham chiếu/handle liên quan được đóng và không còn tham chiếu cần thiết.
+- The kernel sets the process object to the signaled state.
+- Threads and most execution resources are freed.
+- Another process holding a valid handle can wait via `WaitForSingleObject()` or equivalent APIs.
+- The process object is freed once associated references/handles are closed and no required references remain.
 
-Parent process có thể giữ process handle do `CreateProcess()` trả về, chờ con kết thúc rồi gọi `CloseHandle()` để giải phóng handle. Nếu không đóng handle, ứng dụng có thể làm rò rỉ handle và giữ process object tồn tại lâu hơn cần thiết.
+A parent process can hold the process handle returned by `CreateProcess()`, wait for the child to exit, and then call `CloseHandle()` to release the handle. Failing to close handles leaks handles and keeps the process object alive longer than necessary.
 
-Windows không dùng quy tắc reparent orphan sang PID 1 như Unix. Quan hệ cha-con và việc quản lý vòng đời được biểu diễn bằng process handle, process ID và các cơ chế như Job Object. Nếu muốn bảo đảm các tiến trình thuộc một workload được kết thúc cùng nhau, ứng dụng có thể dùng Job Object với chính sách phù hợp.
+Windows does not use a rule that reparents orphans to PID 1 like Unix. Parent-child relationships and lifecycle management are expressed via process handles, process IDs, and mechanisms like Job Objects. To ensure processes belonging to a workload terminate together, an application can use a Job Object with an appropriate policy.
 
-| Khía cạnh | Unix/POSIX | Windows |
+| Aspect | Unix/POSIX | Windows |
 |---|---|---|
-| Thu nhận kết thúc | `wait`, `waitpid`, `waitid` | Chờ process handle, đọc exit code |
-| Trạng thái zombie | Có, khi con đã kết thúc nhưng chưa được thu nhận | Không có trạng thái zombie tương đương |
-| Quan hệ orphan | Kernel reparent sang subreaper/init theo nền tảng | Không áp dụng mô hình reparent PID 1 như Unix |
-| Thu hồi bản ghi | Wait hoặc cơ chế tự thu hồi được hỗ trợ | Đóng các handle/tham chiếu phù hợp |
-| Quản lý nhóm tiến trình | Process group, session, supervisor | Job Object và cơ chế quản lý tiến trình |
+| Collecting termination | `wait`, `waitpid`, `waitid` | Wait on process handle, read exit code |
+| Zombie state | Yes, when child terminated but not yet reaped | No equivalent zombie state |
+| Orphan relationship | Kernel reparents to subreaper/init per platform | Does not apply Unix PID 1 reparenting model |
+| Record reclamation | `wait` or supported auto-reap mechanism | Close relevant handles/references |
+| Process group management | Process group, session, supervisor | Job Object and process management mechanisms |
 
-Không nên áp dụng máy móc hướng dẫn `waitpid()` của Linux cho Windows. Cần dùng đúng API và mô hình vòng đời của hệ điều hành mục tiêu.
+Do not mechanically apply Linux `waitpid()` advice to Windows. Use the proper APIs and lifecycle model of the target operating system.
 
-## 14. Các lỗi lập trình thường tạo zombie
+## 14. Programming Mistakes That Commonly Create Zombies
 
-### 14.1. Tạo child nhưng không bao giờ wait
+### 14.1. Spawning Children and Never Waiting
 
-Parent gọi `fork()` nhiều lần nhưng không gọi `wait()` hoặc `waitpid()`. Khi child kết thúc, zombie tích lũy.
+The parent calls `fork()` repeatedly without calling `wait()` or `waitpid()`. When children exit, zombies accumulate.
 
-**Cách khắc phục:** xác định nơi sở hữu từng child và bảo đảm có đường thu nhận trạng thái, kể cả khi parent xử lý lỗi hoặc shutdown.
+**Fix:** define where each child is owned and guarantee a status collection path, including during parent error handling or shutdown.
 
-### 14.2. Chỉ thu nhận một child sau SIGCHLD
+### 14.2. Reaping Only One Child After `SIGCHLD`
 
-Nhiều child có thể kết thúc gần nhau nhưng SIGCHLD bị gộp. Nếu handler chỉ gọi wait một lần, những child còn lại vẫn có thể là zombie.
+Multiple children can exit close together while `SIGCHLD` coalesces. If the handler calls `wait` only once, the remaining children can stay zombies.
 
-**Cách khắc phục:** sau khi nhận tín hiệu, lặp `waitpid(-1, ..., WNOHANG)` cho đến khi không còn child đã kết thúc để thu nhận.
+**Fix:** after receiving the signal, loop `waitpid(-1, ..., WNOHANG)` until no terminated children remain to reap.
 
-### 14.3. Chờ sai PID và bỏ sót child khác
+### 14.3. Waiting on the Wrong PID and Missing Other Children
 
-Parent chờ một child cụ thể trong thời gian dài, trong khi child khác đã kết thúc. Nếu ứng dụng cần quản lý nhiều child, chiến lược chờ phải phù hợp với mô hình đồng thời của nó.
+The parent waits on one specific child for a long time while other children have exited. If an application manages multiple children, its wait strategy must fit its concurrency model.
 
-**Cách khắc phục:** dùng event loop, WNOHANG hoặc một worker quản lý child để thu nhận tất cả trạng thái hoàn tất mà ứng dụng sở hữu.
+**Fix:** use an event loop, `WNOHANG`, or a child-management worker to reap all completion statuses the application owns.
 
-### 14.4. Gọi wait trong signal handler không an toàn
+### 14.4. Calling `wait` in an Unsafe Signal Handler
 
-Handler gọi các hàm thư viện không async-signal-safe, dùng mutex hoặc cấp phát bộ nhớ, dẫn đến deadlock hay lỗi khó tái hiện.
+The handler invokes non-async-signal-safe library functions, uses mutexes, or allocates memory, causing deadlocks or hard-to-reproduce bugs.
 
-**Cách khắc phục:** handler chỉ đánh dấu sự kiện hoặc đánh thức event loop; thực hiện logic phức tạp trong ngữ cảnh bình thường.
+**Fix:** have the handler only mark an event or wake the event loop; run complex logic in normal execution context.
 
-### 14.5. Nghĩ rằng orphan sẽ tự kết thúc
+### 14.5. Assuming Orphans Will Exit on Their Own
 
-Parent kết thúc và chương trình giả định child cũng dừng. Trên Unix, child thường tiếp tục chạy và được reparent.
+The parent exits and the program assumes children also stop. On Unix, children normally keep running and are reparented.
 
-**Cách khắc phục:** thiết kế tín hiệu shutdown, timeout và chính sách dừng workload rõ ràng. Nếu cần quản lý nhiều tiến trình như một nhóm, dùng process group, session, cgroup hoặc service manager phù hợp.
+**Fix:** design clear shutdown signals, timeouts, and workload stop policies. To manage multiple processes as a unit, use an appropriate process group, session, cgroup, or service manager.
 
-### 14.6. Dùng PID 1 container không có khả năng thu nhận child
+### 14.6. Running a Container PID 1 That Cannot Reap Children
 
-Một ứng dụng được chạy trực tiếp làm PID 1 nhưng không xử lý child kết thúc. Zombie tích lũy trong PID namespace và có thể làm container gặp lỗi tạo tiến trình.
+An application runs directly as PID 1 without handling terminated children. Zombies accumulate in the PID namespace and can cause container process creation failures.
 
-**Cách khắc phục:** ứng dụng tự xử lý wait đúng cách hoặc chạy dưới một init nhỏ có khả năng reaping và chuyển tiếp tín hiệu.
+**Fix:** have the application handle `wait` properly itself, or run under a tiny init capable of reaping and signal forwarding.
 
-## 15. Thiết kế shutdown và giám sát tiến trình con
+## 15. Designing Child Process Shutdown and Supervision
 
-Một chương trình quản lý nhiều child nên có quy trình shutdown có trật tự:
+A program managing multiple children should follow an orderly shutdown procedure:
 
-1. Ngừng nhận công việc mới.
-2. Gửi tín hiệu yêu cầu child dừng nhẹ nhàng, thường là SIGTERM trên Unix.
-3. Chờ child trong một khoảng thời gian đã định.
-4. Thu nhận những child đã kết thúc trong khi chờ.
-5. Với child không dừng sau thời hạn, áp dụng chính sách cưỡng chế như SIGKILL nếu phù hợp.
-6. Tiếp tục wait cho đến khi các child đã kết thúc được thu nhận.
-7. Đóng các pipe, socket và tài nguyên giám sát còn lại.
+1. Stop accepting new work.
+2. Send a signal requesting children to stop gracefully, typically `SIGTERM` on Unix.
+3. Wait for children for a defined timeout period.
+4. Reap children that exit while waiting.
+5. For children that do not stop after the deadline, apply a forced policy such as `SIGKILL` if appropriate.
+6. Continue waiting until terminated children are reaped.
+7. Close remaining pipes, sockets, and monitoring resources.
 
-Sơ đồ khái quát:
+Generalized diagram:
 
 ~~~mermaid
 flowchart TD
-    A["Bắt đầu shutdown"] --> B["Ngừng nhận công việc mới"]
-    B --> C["Gửi yêu cầu dừng nhẹ nhàng"]
-    C --> D["Wait và thu nhận child"]
-    D --> E{"Còn child đang chạy?"}
-    E -->|Không| G["Đóng tài nguyên và thoát"]
-    E -->|Có, chưa hết hạn| D
-    E -->|Có, đã hết hạn| F["Áp dụng chính sách force-stop"]
+    A["Begin shutdown"] --> B["Stop accepting new work"]
+    B --> C["Send graceful stop request"]
+    C --> D["Wait and reap children"]
+    D --> E{"Any children still running?"}
+    E -->|No| G["Close resources and exit"]
+    E -->|Yes, before deadline| D
+    E -->|Yes, deadline expired| F["Apply force-stop policy"]
     F --> D
 ~~~
 
-Quy trình này giúp parent không bỏ lại zombie và cho child cơ hội hoàn tất cleanup. Nếu ứng dụng chỉ gọi SIGKILL rồi thoát ngay, các child có thể trở thành orphan và việc dừng chúng phụ thuộc chính sách quản lý bên ngoài.
+This procedure prevents the parent from leaving zombies behind and gives children a chance to finish cleanup. If an application simply calls `SIGKILL` and exits immediately, children can become orphans and stopping them depends on external management policies.
 
-### 15.1. Không nhầm restart với reaping
+### 15.1. Do Not Confuse Restarting with Reaping
 
-Service manager có thể khởi động lại một dịch vụ khi tiến trình chính thoát. Nhưng restart chính sách dịch vụ và thu nhận trạng thái child là hai việc liên quan nhưng khác nhau:
+A service manager can restart a service when the main process exits. Yet service restart policies and reaping child status are two related but distinct concerns:
 
-- Reaping giải phóng bản ghi tiến trình đã kết thúc.
-- Restart tạo một tiến trình mới theo chính sách giám sát.
+- Reaping frees the terminated process record.
+- Restarting creates a new process according to monitoring policy.
 
-Một supervisor có thể làm cả hai, nhưng cấu hình restart không thay thế việc quản lý child process đúng cách bên trong ứng dụng hoặc init.
+A supervisor may do both, but restart configuration does not replace proper child process management inside the application or init.
 
-## 16. Tự kiểm tra
+## 16. Self-Check
 
-1. Zombie process khác orphan process như thế nào?
-2. Vì sao kernel giữ lại PID và exit status sau khi child kết thúc?
-3. Zombie có tiêu thụ CPU không? Nó còn giữ những thông tin gì?
-4. `wait()` và `waitpid()` giải quyết vấn đề nào?
-5. Vì sao `waitpid(-1, ..., WNOHANG)` thường được gọi trong vòng lặp sau SIGCHLD?
-6. SIGCHLD có bảo đảm mỗi child kết thúc tạo đúng một lần handler không?
-7. Vì sao không nên gọi hàm thư viện tùy ý trong signal handler?
-8. Khi parent kết thúc trước child, kernel xử lý quan hệ cha-con như thế nào?
-9. PID 1 và child subreaper có vai trò gì?
-10. Vì sao container thường cần một init process nhỏ?
-11. Service manager khác CPU scheduler ở điểm nào?
-12. Có thể kill một zombie để xóa nó không? Vì sao?
-13. Windows giải phóng process object theo cách nào khác Unix?
-14. Vì sao shutdown cần vừa gửi tín hiệu dừng vừa thu nhận trạng thái child?
+1. How does a zombie process differ from an orphan process?
+2. Why does the kernel retain the PID and exit status after a child terminates?
+3. Does a zombie consume CPU? What information does it still retain?
+4. What problem do `wait()` and `waitpid()` solve?
+5. Why is `waitpid(-1, ..., WNOHANG)` commonly called in a loop after `SIGCHLD`?
+6. Does `SIGCHLD` guarantee that each terminated child produces exactly one handler invocation?
+7. Why should you not call arbitrary library functions inside a signal handler?
+8. When a parent exits before its child, how does the kernel handle the parent-child relationship?
+9. What roles do PID 1 and a child subreaper play?
+10. Why do containers often need a tiny init process?
+11. How does a service manager differ from the CPU scheduler?
+12. Can you kill a zombie to remove it? Why or why not?
+13. How does Windows free a process object differently from Unix?
+14. Why does shutdown need both sending stop signals and reaping child status?
 
-**Gợi ý trả lời:** Zombie đã kết thúc nhưng chưa được wait; orphan còn tồn tại sau khi parent kết thúc và được reparent; kernel giữ PID/status để parent thu nhận; zombie không chạy CPU nhưng giữ bản ghi tiến trình; wait thu nhận trạng thái; SIGCHLD có thể bị gộp nên phải drain mọi child đã kết thúc; signal handler cần tuân thủ async-signal-safe; kernel reparent sang subreaper hoặc init; PID 1 trong namespace nhận nuôi orphan; container init reaps child và chuyển tiếp tín hiệu; scheduler cấp CPU còn service manager quản lý vòng đời dịch vụ; zombie đã kết thúc nên phải được parent/init wait chứ không thể kill như tiến trình đang chạy; Windows dùng process handle và process object; shutdown cần dừng workload và thu nhận các tiến trình đã kết thúc.
+**Answer hints:** A zombie has terminated without being waited on; an orphan survives after parent exit and is reparented; the kernel keeps PID/status so the parent can reap it; a zombie uses no CPU but retains a process record; `wait` collects status; `SIGCHLD` can coalesce so all exited children must be drained; signal handlers must stay async-signal-safe; the kernel reparents to a subreaper or init; PID 1 in a namespace adopts orphans; a container init reaps children and forwards signals; the scheduler allocates CPU while a service manager manages service lifecycles; a zombie has already exited so the parent/init must wait on it rather than killing it like a live process; Windows uses process handles and process objects; shutdown must stop workloads and reap terminated processes.
 
-## 17. Kết luận
+## 17. Conclusion
 
-Zombie và orphan mô tả hai vấn đề khác nhau trong vòng đời tiến trình. Zombie là tiến trình con đã kết thúc nhưng trạng thái của nó chưa được parent hoặc tiến trình nhận nuôi thu nhận; orphan là tiến trình còn tồn tại sau khi parent kết thúc và được kernel reparent sang subreaper hoặc init phù hợp. Kernel quản lý PID, trạng thái và reparenting, còn parent có trách nhiệm gọi wait để thu nhận child trực tiếp. Init, child subreaper và service supervisor tiếp nhận trách nhiệm đối với tiến trình được chuyển giao, đặc biệt trong PID namespace của container. Hiểu rõ các vai trò này giúp tránh zombie tích lũy, quản lý shutdown đúng cách và vận hành dịch vụ ổn định.
+Zombies and orphans describe two distinct issues in the process lifecycle. A zombie is a child process that has terminated yet its status has not been reaped by its parent or adopting process; an orphan is a process still alive after its parent exited and reparented by the kernel to an appropriate subreaper or init. The kernel manages PIDs, states, and reparenting, while the parent is responsible for calling `wait` to reap direct children. Init, child subreapers, and service supervisors assume responsibility for handed-over processes, especially in container PID namespaces. Understanding these roles prevents zombie accumulation, enables clean shutdowns, and keeps services reliable.

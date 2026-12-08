@@ -1,22 +1,22 @@
-# Những công việc Netty thực hiện thay cho Java NIO trực tiếp
+# What Netty Does for You Compared to Direct Java NIO
 
-Khi lập trình server TCP bất đồng bộ bằng Java NIO thuần, bạn phải tự quản lý `Selector`, `SelectionKey`, các `SocketChannel` không chặn, bộ đệm, hàng đợi ghi và trình tự phát sự kiện. **Netty xây dựng sẵn một mô hình Reactor cùng hạ tầng xử lý I/O**, để ứng dụng tập trung vào giao thức, luồng dữ liệu và nghiệp vụ. Nhưng Netty không thể thay ứng dụng quyết định một bản tin kết thúc ở đâu, xử lý lỗi ra sao hoặc có thể nhận bao nhiêu dữ liệu.
+When programming an asynchronous TCP server with plain Java NIO, you must manually manage `Selector`, `SelectionKey`, non-blocking `SocketChannel`s, buffers, write queues, and event-dispatch sequences. **Netty provides a built-in Reactor model along with an I/O processing infrastructure**, letting the application focus on protocol, data flow, and business logic. Yet Netty cannot decide on the application's behalf where a message ends, how errors are handled, or how much data may be accepted.
 
-Trong module `RUNTIME_NETWORK_ENGINE_NETTY`, việc phân biệt **Netty lo phần nào** với **lập trình viên vẫn phải chịu trách nhiệm phần nào** là bước quan trọng để xây dựng client/server bất đồng bộ đúng cách, tận dụng `EventLoop`, `Channel`, pipeline handler, codec, `ByteBuf`, backpressure, TLS và kiểm thử `EmbeddedChannel`.
+In the `RUNTIME_NETWORK_ENGINE_NETTY` module, distinguishing **what Netty handles** from **what the developer remains responsible for** is a crucial step in building asynchronous clients/servers properly—leveraging `EventLoop`, `Channel`, pipeline handlers, codecs, `ByteBuf`, backpressure, TLS, and `EmbeddedChannel` testing.
 
-## 1. Ôn lại: những việc cần làm khi dùng Java NIO thuần
+## 1. Recap: What Must Be Done with Plain Java NIO
 
-Java NIO cho phép làm việc với socket ở chế độ **non-blocking**:
+Java NIO allows working with sockets in **non-blocking** mode:
 
-- `ServerSocketChannel` mở cổng lắng nghe và chấp nhận kết nối.
-- `SocketChannel` đại diện một kết nối TCP; `read()` và `write()` có thể xử lý **một phần** dữ liệu, hoặc tạm thời không xử lý được byte nào.
-- `Selector` theo dõi nhiều channel trên một luồng và trả về các `SelectionKey` có trạng thái sẵn sàng: `OP_ACCEPT`, `OP_CONNECT`, `OP_READ`, `OP_WRITE`.
-- `ByteBuffer` chứa dữ liệu đọc/ghi. Lập trình viên phải giữ đúng `position`, `limit`, `flip()`, `compact()` và bộ đệm dở dang cho mỗi kết nối.
+- `ServerSocketChannel` opens a listening port and accepts connections.
+- `SocketChannel` represents a TCP connection; `read()` and `write()` can process **partial** data, or temporarily transfer zero bytes.
+- `Selector` monitors many channels on one thread and returns `SelectionKey`s with ready states: `OP_ACCEPT`, `OP_CONNECT`, `OP_READ`, `OP_WRITE`.
+- `ByteBuffer` holds read/write data. The developer must correctly track `position`, `limit`, `flip()`, `compact()`, and incomplete buffers for each connection.
 
-Một vòng lặp Reactor rút gọn có thể hình dung như sau:
+An abbreviated Reactor loop can be visualized like this:
 
 ~~~java
-// Pseudocode: minh họa trách nhiệm; các hàm handle... do ứng dụng tự viết.
+// Pseudocode: illustrates responsibilities; handle... methods are written by the application.
 Selector selector = Selector.open();
 ServerSocketChannel server = ServerSocketChannel.open();
 server.configureBlocking(false);
@@ -24,13 +24,13 @@ server.bind(new InetSocketAddress(9000));
 server.register(selector, SelectionKey.OP_ACCEPT);
 
 while (running) {
-    selector.select(); // Chờ kênh có sự kiện I/O sẵn sàng.
+    selector.select(); // Wait for channels with ready I/O events.
 
     Iterator<SelectionKey> iterator =
             selector.selectedKeys().iterator();
     while (iterator.hasNext()) {
         SelectionKey key = iterator.next();
-        iterator.remove(); // Phải loại khỏi tập selectedKeys.
+        iterator.remove(); // Must remove from selectedKeys set.
 
         if (!key.isValid()) {
             continue;
@@ -49,42 +49,42 @@ while (running) {
 }
 ~~~
 
-Đoạn trên mới chỉ là **khung điều phối**. Các hàm `handle...` chưa được định nghĩa vì mỗi hàm thực tế có nhiều việc khó cần giải quyết:
+The snippet above is only the **dispatch skeleton**. The `handle...` functions are left undefined because each real handler has tricky details to solve:
 
-1. `accept()` có thể trả `null` trong chế độ không chặn; socket con phải được cấu hình và đăng ký vào `Selector` phù hợp.
-2. `read()` trả số byte đã đọc, `0` nếu hiện chưa có dữ liệu, hoặc `-1` khi peer kết thúc chiều gửi; mỗi trường hợp có cách xử lý riêng.
-3. TCP là **luồng byte**, vì vậy một lần đọc có thể chứa nửa thông điệp hoặc nhiều thông điệp. Ứng dụng phải tích lũy byte và tách frame trước khi parse.
-4. `write()` có thể ghi chưa hết `ByteBuffer`. Phần còn lại phải nằm trong hàng đợi để tiếp tục khi channel có thể ghi.
-5. Chỉ nên bật quan tâm `OP_WRITE` lúc **còn dữ liệu chờ ghi**: socket thường ở trạng thái có thể ghi, nên theo dõi `OP_WRITE` liên tục có thể khiến vòng `select` thức dậy và quay CPU vô ích.
-6. Khi có lỗi hoặc peer đóng, phải hủy key, đóng socket, giải phóng tài nguyên, đồng thời tránh xử lý tiếp một key không hợp lệ.
-7. Có thể phải tự thực hiện TLS bằng `SSLEngine`, quản lý các vòng `wrap/unwrap`, handshake và bộ đệm phù hợp.
-8. Khi ứng dụng chạy nhiều thread, cập nhật `interestOps`/đăng ký channel từ thread khác cần được phối hợp với `selector.wakeup()` và cơ chế quản lý tác vụ an toàn.
+1. `accept()` can return `null` in non-blocking mode; the child socket must be configured and registered with the appropriate `Selector`.
+2. `read()` returns bytes read, `0` if no data is currently available, or `-1` when the peer closes its send direction; each case needs its own handling.
+3. TCP is a **byte stream**, so one read may contain half a message or multiple messages. The application must accumulate bytes and split frames before parsing.
+4. `write()` may fail to write an entire `ByteBuffer`. The remainder must stay in a queue to continue when the channel becomes writable.
+5. Enable `OP_WRITE` interest only while **data remains waiting to be written**: sockets are usually writable, so monitoring `OP_WRITE` continuously can wake `select` and spin CPU unnecessarily.
+6. On errors or peer closure, cancel keys, close sockets, release resources, and avoid continuing to process an invalid key.
+7. You may have to implement TLS manually with `SSLEngine`, managing `wrap/unwrap` cycles, handshakes, and appropriate buffers.
+8. When the application uses multiple threads, updating `interestOps`/registering channels from another thread must coordinate with `selector.wakeup()` and thread-safe task management.
 
-Đây là công việc mà một ứng dụng mạng lớn dễ phải viết đi viết lại và dễ phát sinh lỗi khó tái hiện. Netty cung cấp các thành phần tiêu chuẩn để xử lý phần lớn **hạ tầng vận chuyển, vòng lặp sự kiện và điều phối handler**.
+This is work a large network application easily ends up rewriting and debugging for hard-to-reproduce bugs. Netty supplies standard components to handle most of **transport plumbing, the event loop, and handler dispatch**.
 
-## 2. Bản đồ tương ứng: Java NIO thuần và Netty
+## 2. Correspondence Map: Plain Java NIO vs. Netty
 
-| Công việc | Với Java NIO trực tiếp | Netty cung cấp |
+| Task | Direct Java NIO | Provided by Netty |
 | --- | --- | --- |
-| Tạo client/server | Mở `SocketChannel`, `ServerSocketChannel`, cấu hình non-blocking, `bind()/connect()` | `Bootstrap`, `ServerBootstrap` và các tùy chọn channel |
-| Chọn transport | Dùng các channel/socket và `Selector` tương ứng | `NioSocketChannel`, `NioServerSocketChannel`; có thể chọn transport khác như epoll/kqueue khi hỗ trợ |
-| Theo dõi readiness | Tự tạo `Selector`, đăng ký/hủy `SelectionKey`, điều chỉnh `interestOps` | `EventLoopGroup` và `EventLoop` điều phối đăng ký, đọc, ghi và sự kiện |
-| Chấp nhận kết nối | Tự xử lý `OP_ACCEPT` rồi tạo trạng thái cho mỗi socket | `ServerBootstrap` giao kết nối mới vào child `Channel` và khởi tạo pipeline |
-| Phân phối sự kiện | Tự kiểm tra `isReadable/isWritable` và gọi phương thức tương ứng | Callback `channelActive`, `channelRead`, `channelInactive`, `channelWritabilityChanged`, v.v. |
-| Ghi một phần / hàng đợi outbound | Tự lưu phần `ByteBuffer` chưa ghi, đăng ký `OP_WRITE`, flush khi có thể | `Channel.write()/flush()/writeAndFlush()` cùng outbound buffer và I/O transport |
-| Buffer ứng dụng | Tự tổ chức `ByteBuffer`, trạng thái `flip/compact` và vòng đời dữ liệu | `ByteBuf`, `ByteBufAllocator`, buffer heap/direct/composite, tùy chọn pooling |
-| Gắn bộ xử lý | Tự xây dispatcher và chuỗi xử lý request | `ChannelPipeline`, `ChannelHandler`, `ChannelHandlerContext` |
-| Tách bản tin | Tự tích lũy byte và viết state machine cho framing | Các codec như `LineBasedFrameDecoder`, `LengthFieldBasedFrameDecoder`, `ByteToMessageDecoder` |
-| Kết quả bất đồng bộ | Tự theo dõi trạng thái kết nối/ghi và thông báo hoàn tất | `ChannelFuture`, `ChannelPromise`, listener |
-| Đọc và ghi theo tải | Tự áp dụng chính sách pause/resume và giới hạn bộ đệm | `AUTO_READ`, `Channel.isWritable()`, `WriteBufferWaterMark` và sự kiện liên quan |
-| SSL/TLS | Tự phối hợp `SSLEngine` với đọc/ghi non-blocking | `SslHandler` và `SslContext` khi ứng dụng cấu hình TLS |
-| Kiểm thử handler | Phải xây bộ giả lập hoặc chạy socket thực | `EmbeddedChannel` để kiểm thử pipeline trong bộ nhớ |
+| Creating client/server | Open `SocketChannel`, `ServerSocketChannel`, configure non-blocking, `bind()/connect()` | `Bootstrap`, `ServerBootstrap`, and channel options |
+| Choosing transport | Use corresponding channels/sockets and `Selector` | `NioSocketChannel`, `NioServerSocketChannel`; other transports like epoll/kqueue selectable where supported |
+| Monitoring readiness | Create `Selector`, register/cancel `SelectionKey`, adjust `interestOps` | `EventLoopGroup` and `EventLoop` coordinate registration, reads, writes, and events |
+| Accepting connections | Handle `OP_ACCEPT` manually and create per-socket state | `ServerBootstrap` dispatches new connections into child `Channel`s and initializes pipelines |
+| Dispatching events | Check `isReadable/isWritable` manually and call corresponding methods | Callbacks `channelActive`, `channelRead`, `channelInactive`, `channelWritabilityChanged`, etc. |
+| Partial writes / outbound queue | Store unwritten `ByteBuffer` portions manually, register `OP_WRITE`, flush when possible | `Channel.write()/flush()/writeAndFlush()` with outbound buffer and transport I/O |
+| Application buffers | Manage `ByteBuffer`, `flip/compact` states, and data lifecycle manually | `ByteBuf`, `ByteBufAllocator`, heap/direct/composite buffers, optional pooling |
+| Attaching processors | Build dispatcher and request-processing chain manually | `ChannelPipeline`, `ChannelHandler`, `ChannelHandlerContext` |
+| Splitting messages | Accumulate bytes and write framing state machine manually | Codecs such as `LineBasedFrameDecoder`, `LengthFieldBasedFrameDecoder`, `ByteToMessageDecoder` |
+| Asynchronous results | Track connect/write state and completion notifications manually | `ChannelFuture`, `ChannelPromise`, listeners |
+| Load-based read and write | Implement pause/resume policies and buffer limits manually | `AUTO_READ`, `Channel.isWritable()`, `WriteBufferWaterMark`, and related events |
+| SSL/TLS | Coordinate `SSLEngine` with non-blocking read/write manually | `SslHandler` and `SslContext` when application configures TLS |
+| Testing handlers | Build mocks or run real sockets | `EmbeddedChannel` to test pipelines in memory |
 
-**Giới hạn của bảng:** Netty cung cấp **cơ chế**, không tự chọn **chính sách**. Ví dụ, Netty có `LengthFieldBasedFrameDecoder` nhưng ứng dụng vẫn phải quy định vị trí/độ rộng length field, byte order, giới hạn frame và cách từ chối đầu vào không hợp lệ. Netty có write-buffer watermark nhưng ứng dụng vẫn phải quyết định tạm dừng nguồn dữ liệu nào khi peer nhận quá chậm.
+**Scope of the table:** Netty provides **mechanisms**, not automatic **policies**. For example, Netty offers `LengthFieldBasedFrameDecoder`, yet the application must still specify length-field offset/width, byte order, frame limits, and how invalid input is rejected. Netty provides write-buffer watermarks, yet the application must still decide which data source to pause when a peer reads too slowly.
 
-## 3. Reactor do Netty quản lý: EventLoop, Channel và pipeline
+## 3. Reactor Managed by Netty: EventLoop, Channel, and Pipeline
 
-Với NIO transport, mỗi `NioEventLoop` dùng một luồng xử lý và một `Selector` để đợi các sự kiện I/O, rồi đưa chúng vào vòng đời `Channel`. Một `EventLoop` thường quản lý **nhiều** connection; còn một `Channel` thường được gắn với **một EventLoop** cho suốt vòng đời hoạt động của nó.
+With the NIO transport, each `NioEventLoop` uses one processing thread and one `Selector` to wait for I/O events, then feeds them into the `Channel` lifecycle. One `EventLoop` typically manages **many** connections; one `Channel` is typically bound to **one EventLoop** for its active lifetime.
 
 ~~~text
                       ServerBootstrap
@@ -94,7 +94,7 @@ Với NIO transport, mỗi `NioEventLoop` dùng một luồng xử lý và một
                             |
                          accept()
                             |
-                  đăng ký child Channel
+                  register child Channel
                             |
                    worker EventLoopGroup
                        /           \
@@ -104,18 +104,18 @@ Với NIO transport, mỗi `NioEventLoop` dùng một luồng xử lý và một
                 |        |           |
            pipeline A pipeline B  pipeline C
 
-     Mỗi pipeline: decoder -> business handler -> encoder
+     Each pipeline: decoder -> business handler -> encoder
 ~~~
 
-Sơ đồ thể hiện **vai trò**, không hàm ý mọi kết nối phải được phân vào EventLoop khác nhau. Nhiều `Channel` có thể cùng chia sẻ một worker EventLoop; một server thông thường có một boss group để accept và worker group để xử lý các kết nối đã được chấp nhận.
+The diagram illustrates **roles**, not implying that every connection must be assigned to a different EventLoop. Many `Channel`s can share a single worker EventLoop; a typical server has a boss group for accepting and a worker group for handling accepted connections.
 
-- **`EventLoopGroup`** là tập các event loop, quản lý worker thread và phân công channel.
-- **`Channel`** là abstraction cho socket/transport; phía server có **listening channel**, mỗi client tạo một **accepted child channel**.
-- **`ChannelPipeline`** chứa các handler theo thứ tự, thực hiện decode, xác thực, logic, encode, logging và các bước khác.
-- **`ChannelHandlerContext`** cho phép handler chuyển tiếp inbound, ghi outbound, truy cập `Channel` và điều khiển pipeline.
-- **`ChannelFuture`** biểu diễn kết quả một thao tác bất đồng bộ như `connect()`, `bind()`, `writeAndFlush()` hoặc `close()`.
+- **`EventLoopGroup`** is a collection of event loops, managing worker threads and assigning channels.
+- **`Channel`** is the abstraction for a socket/transport; on the server side there is a **listening channel**, and each client produces an **accepted child channel**.
+- **`ChannelPipeline`** holds ordered handlers that perform decoding, authentication, business logic, encoding, logging, and other steps.
+- **`ChannelHandlerContext`** lets handlers forward inbound events, write outbound data, access the `Channel`, and manipulate the pipeline.
+- **`ChannelFuture`** represents the result of an asynchronous operation such as `connect()`, `bind()`, `writeAndFlush()`, or `close()`.
 
-### Luồng inbound và outbound
+### Inbound and Outbound Flow
 
 ~~~text
 TCP bytes
@@ -132,17 +132,17 @@ TCP bytes
 TCP bytes outbound
 ~~~
 
-Pipeline hỗ trợ handler inbound/outbound đi qua theo hướng thích hợp. Cụ thể, khi business handler gọi `ctx.writeAndFlush(...)`, outbound event bắt đầu từ **vị trí handler đó** và đi ngược về các outbound handler đứng **trước nó**. Đó là lý do cần đặt `StringEncoder` phía trước business handler trong ví dụ bên dưới. Nếu gọi `channel.writeAndFlush(...)` thì outbound đi từ đuôi pipeline.
+The pipeline routes inbound and outbound handlers in their respective directions. Specifically, when the business handler calls `ctx.writeAndFlush(...)`, the outbound event starts from **that handler's position** and travels backward through outbound handlers placed **before it**. That is why `StringEncoder` is placed ahead of the business handler in the example below. Calling `channel.writeAndFlush(...)` starts outbound traversal from the tail of the pipeline.
 
-Một event loop xử lý tuần tự callback của các channel mà nó quản lý, giúp giảm việc khóa trạng thái socket giữa nhiều thread. Tuy nhiên, **một handler chặn EventLoop cũng làm chậm các kết nối khác trên cùng event loop**. Việc truy vấn database đồng bộ, sleep hoặc đợi `Future.sync()` phải được chuyển sang cơ chế bất đồng bộ/executor thích hợp.
+An event loop processes callbacks for its managed channels sequentially, reducing the need to lock socket state across threads. However, **a handler that blocks the EventLoop also slows down other connections on that same event loop**. Synchronous database queries, sleeps, or waiting on `Future.sync()` must be moved to appropriate asynchronous mechanisms or executors.
 
-Netty cũng có các transport khác, chẳng hạn Linux epoll hoặc macOS/BSD kqueue khi có hỗ trợ. Khi đổi transport, những abstraction như `Channel`, `EventLoop` và pipeline vẫn giữ mô hình chính, nhưng không nên cho rằng **mọi transport** bên dưới đều dùng chính `java.nio.channels.Selector`.
+Netty also offers other transports, such as Linux epoll or macOS/BSD kqueue where supported. When switching transports, abstractions like `Channel`, `EventLoop`, and pipeline keep the same core model, though you should not assume **every transport** underneath uses `java.nio.channels.Selector` itself.
 
-## 4. Ví dụ: server TCP theo dòng với Java Netty
+## 4. Example: Line-Based TCP Server with Java Netty
 
-Giả sử server nhận từng lệnh văn bản kết thúc bằng `\n` và phản hồi `ACK: <lệnh>\n`. Với NIO thuần, ta phải tự giữ các mảnh bytes, tìm ký tự xuống dòng, gom/ghi phần còn lại và quản lý readiness. Với Netty, chỉ cần chọn các handler đáp ứng giao thức dòng và viết nghiệp vụ.
+Suppose a server receives text commands terminated by `\n` and replies `ACK: <command>\n`. With plain NIO, we would have to hold byte fragments, scan for newlines, buffer/write partial sends, and manage readiness manually. With Netty, we just pick handlers matching the line protocol and write the business logic.
 
-Ví dụ dùng Netty 4.x, chạy trên main thread và sử dụng NIO transport:
+Example using Netty 4.x, running on the main thread and using the NIO transport:
 
 ~~~java
 import io.netty.bootstrap.ServerBootstrap;
@@ -187,7 +187,7 @@ public final class NettyLineServer {
                     }
                 });
 
-            // Chỉ chặn luồng main để chạy vòng đời server.
+            // Only block the main thread to run server lifecycle.
             ChannelFuture bindFuture = bootstrap.bind(9000).sync();
             Channel serverChannel = bindFuture.channel();
             serverChannel.closeFuture().sync();
@@ -214,57 +214,57 @@ public final class NettyLineServer {
         @Override
         public void exceptionCaught(
                 ChannelHandlerContext ctx, Throwable cause) {
-            // Ứng dụng thật nên ghi log có ngữ cảnh và kiểm soát thông tin.
+            // Real apps should log with context and control exposure.
             ctx.close();
         }
     }
 }
 ~~~
 
-Điều gì đã được Netty xử lý trong ví dụ này?
+What has Netty handled in this example?
 
-1. `ServerBootstrap` tạo listening channel, accept client, phân công child channel cho worker group và gọi `initChannel()` cho từng kết nối.
-2. `NioEventLoopGroup` vận hành cơ chế NIO readiness. Ta không viết `Selector.select()`, không lặp các `SelectionKey` và không tự đăng ký `OP_READ/OP_WRITE`.
-3. `LineBasedFrameDecoder` tích lũy byte cho đến khi đủ một dòng. Nếu client gửi `"PI"` rồi `"NG\n"`, handler nghiệp vụ chỉ nhận chuỗi `"PING"` sau khi đủ delimiter. Nếu một lần đọc có `"PING\nPONG\n"`, handler được gọi cho hai thông điệp.
-4. `StringDecoder` chuyển một frame UTF-8 thành `String`. `StringEncoder` chuyển response `String` thành `ByteBuf` để Netty gửi ra socket.
-5. `ctx.writeAndFlush()` ghi vào pipeline, để Netty quản lý outbound buffer, các lượt write chưa hoàn tất và sự kiện có thể ghi. `ChannelFuture` cho biết thao tác ghi ở Netty thành công/thất bại; nó **không chứng minh client đã xử lý phản hồi**.
-6. Khi ứng dụng dừng, `shutdownGracefully()` cho phép Netty kết thúc các event loop; `sync()` được dùng tại **main thread**, không đặt trong handler của EventLoop.
+1. `ServerBootstrap` creates the listening channel, accepts clients, assigns child channels to the worker group, and calls `initChannel()` per connection.
+2. `NioEventLoopGroup` drives NIO readiness. We do not write `Selector.select()`, iterate `SelectionKey`s, or manually register `OP_READ/OP_WRITE`.
+3. `LineBasedFrameDecoder` accumulates bytes until a full line arrives. If a client sends `"PI"` then `"NG\n"`, the business handler only receives `"PING"` once the delimiter arrives. If one read contains `"PING\nPONG\n"`, the handler is invoked for two messages.
+4. `StringDecoder` turns a UTF-8 frame into a `String`. `StringEncoder` turns the response `String` into a `ByteBuf` for Netty to send over the socket.
+5. `ctx.writeAndFlush()` writes into the pipeline, letting Netty manage the outbound buffer, partial writes, and writable readiness. `ChannelFuture` reports whether Netty's write operation succeeded/failed; it **does not prove the client processed the response**.
+6. When shutting down, `shutdownGracefully()` lets Netty terminate its event loops; `sync()` is called on the **main thread**, not inside an EventLoop handler.
 
-**Tự kiểm tra ví dụ:** Hãy thử gửi hai dòng `HELLO\nWORLD\n` trên một kết nối TCP. Server trả hai dòng riêng biệt nhờ `LineBasedFrameDecoder` và việc thêm `\n` vào response. Một lời gọi `channelRead()` không có nghĩa một dòng đã đủ; decoder chịu trách nhiệm ghép và tách.
+**Self-test the example:** Try sending two lines `HELLO\nWORLD\n` over one TCP connection. The server returns two separate lines thanks to `LineBasedFrameDecoder` and appending `\n` in the response. One `channelRead()` call does not mean a line is complete; the decoder handles reassembly and splitting.
 
-**Chú ý:** Ở đây `LineBasedFrameDecoder(8192)` áp giới hạn độ dài frame để không giữ vô hạn dữ liệu nếu peer không gửi xuống dòng; nên xử lý lỗi frame quá dài theo chính sách của giao thức. `StringDecoder` không có nghĩa mọi giao thức đều hợp UTF-8: protocol nhị phân cần codec khác.
+**Note:** Here `LineBasedFrameDecoder(8192)` caps frame length so unbounded data is not buffered if a peer never sends a newline; handle oversized-frame errors per protocol policy. `StringDecoder` does not mean every protocol is valid UTF-8: binary protocols need different codecs.
 
-## 5. Những việc Netty vẫn yêu cầu ứng dụng tự quyết định
+## 5. Things Netty Still Requires the Application to Decide
 
-Netty giải quyết phần đáng kể của I/O plumbing, nhưng **không tự hiểu nghiệp vụ và hợp đồng giao thức**:
+Netty handles substantial I/O plumbing, but **does not automatically understand business semantics or protocol contracts**:
 
-| Phần việc còn lại | Ví dụ quyết định của ứng dụng |
+| Remaining work | Example application decisions |
 | --- | --- |
-| Quy tắc thông điệp | Mỗi lệnh kết thúc bằng newline, có length-prefix hay có header nhị phân? |
-| Kiểm tra payload | Dữ liệu có đúng định dạng, encoding, schema, version, quyền truy cập và giới hạn kích thước? |
-| Bảo mật | Có dùng TLS không, chứng chỉ lấy từ đâu, xác thực peer và quyền truy cập thế nào? |
-| Chính sách lỗi | Cú pháp sai cần phản hồi lỗi, bỏ request hay đóng connection? |
-| Flow control | Khi peer nhận chậm, nên dừng đọc, hoãn producer, drop message hay từ chối request? |
-| Hoàn tất nghiệp vụ | Request xử lý thành công theo ngữ nghĩa nghiệp vụ khi nào, có cần ACK ở tầng ứng dụng? |
-| Nhiệm vụ nặng | Chuyển xử lý CPU/DB chậm khỏi EventLoop; định nghĩa timeout, cancellation và giới hạn concurrency |
-| Vòng đời | Idle timeout, heartbeat, reconnect, graceful shutdown, xử lý peer half-close và cleanup |
+| Message rules | Is each command newline-terminated, length-prefixed, or binary-header framed? |
+| Payload validation | Does data match format, encoding, schema, version, permissions, and size limits? |
+| Security | Is TLS used, where do certificates come from, how are peer authentication and authorization enforced? |
+| Error policy | Should malformed syntax return an error response, drop the request, or close the connection? |
+| Flow control | When a peer reads slowly, should reading pause, producers slow down, messages drop, or requests reject? |
+| Business completion | When is a request considered successful in business terms, and is an application-layer ACK needed? |
+| Heavy tasks | Offload slow CPU/DB work off the EventLoop; define timeouts, cancellation, and concurrency limits |
+| Lifecycle | Idle timeouts, heartbeats, reconnects, graceful shutdown, peer half-close handling, and cleanup |
 
-### ByteBuf: Netty giúp cấp phát, nhưng ownership vẫn quan trọng
+### ByteBuf: Netty Helps Allocate, Yet Ownership Still Matters
 
-`ByteBuf` thay `ByteBuffer` ở nhiều API Netty để cung cấp reader/writer index riêng, thao tác tiện hơn, hỗ trợ pooling và reference counting cho các dạng buffer phù hợp. Thường không cần thủ công `flip()/compact()` khi handler đọc/ghi `ByteBuf`.
+`ByteBuf` replaces `ByteBuffer` in many Netty APIs to offer separate reader/writer indices, convenient operations, pooling support, and reference counting for appropriate buffer types. Manual `flip()/compact()` is usually unnecessary when handlers read/write `ByteBuf`.
 
-Tuy vậy, **không được coi mọi `ByteBuf` tự giải phóng**:
+However, **never assume every `ByteBuf` frees itself automatically**:
 
-- `SimpleChannelInboundHandler<ByteBuf>` mặc định tự release message sau khi `channelRead0()` kết thúc.
-- Nếu dùng `ChannelInboundHandlerAdapter` nhận `ByteBuf` mà không chuyển tiếp, thường phải tự `ReferenceCountUtil.release(msg)` khi xong.
-- Khi cần giữ `ByteBuf` sau callback để xử lý bất đồng bộ, phải quản lý ownership bằng `retain()`/`release()` cân bằng; có thể sao chép dữ liệu khi phù hợp.
-- Buffer đã chuyển quyền sở hữu vào `ctx.writeAndFlush(buf)` không được tự `release()` thêm ngay lập tức.
+- `SimpleChannelInboundHandler<ByteBuf>` by default auto-releases the message after `channelRead0()` finishes.
+- If using `ChannelInboundHandlerAdapter` and receiving a `ByteBuf` without forwarding it, you must usually call `ReferenceCountUtil.release(msg)` when done.
+- When retaining a `ByteBuf` beyond a callback for asynchronous work, manage ownership with balanced `retain()`/`release()`; copy data when appropriate.
+- A buffer whose ownership has been transferred to `ctx.writeAndFlush(buf)` must not be manually `release()`d again immediately.
 
-Netty làm **cơ chế quản lý bộ nhớ** tốt hơn, nhưng không thể biết ứng dụng giữ reference vượt vòng đời nào. Rò rỉ `ByteBuf` vẫn có thể làm tăng direct memory và gây sự cố.
+Netty improves **memory-management mechanisms**, yet cannot know which references the application holds past a lifecycle boundary. `ByteBuf` leaks can still grow direct memory and cause failures.
 
-### Backpressure: có công cụ, nhưng vẫn cần chính sách
+### Backpressure: Tools Exist, Yet Policy Is Still Needed
 
-Outbound buffer không thể tăng vô hạn khi client nhận chậm. Netty có `WriteBufferWaterMark` và `Channel.isWritable()` để cho biết khả năng tiếp nhận thêm dữ liệu outbound theo watermark. Handler có thể phản ứng trong `channelWritabilityChanged()`:
+Outbound buffers cannot grow infinitely when a client reads slowly. Netty provides `WriteBufferWaterMark` and `Channel.isWritable()` to signal capacity to accept more outbound data relative to watermarks. Handlers can react inside `channelWritabilityChanged()`:
 
 ~~~java
 @Override
@@ -272,26 +272,26 @@ public void channelWritabilityChanged(ChannelHandlerContext ctx)
         throws Exception {
     boolean canSendMore = ctx.channel().isWritable();
 
-    // Cập nhật trạng thái producer của ứng dụng:
-    // canSendMore == false: tạm dừng hoặc giới hạn sinh thêm dữ liệu.
-    // canSendMore == true: có thể tiếp tục theo chính sách hàng đợi.
+    // Update the application's producer state:
+    // canSendMore == false: pause or throttle generating more data.
+    // canSendMore == true: may resume according to queue policy.
     updateApplicationProducer(canSendMore);
 
     super.channelWritabilityChanged(ctx);
 }
 ~~~
 
-`updateApplicationProducer` ở đây là hàm minh họa do ứng dụng tự xây dựng. `isWritable()` **không** xác nhận socket luôn ghi ngay được, và watermark **không** tự giới hạn mọi hàng đợi ở tầng ứng dụng. Nếu cần điều khiển inbound, có thể cân nhắc `AUTO_READ` hoặc `ChannelConfig.setAutoRead(false)`, sau đó chủ động `read()` khi sẵn sàng, kèm cơ chế khôi phục đọc an toàn.
+`updateApplicationProducer` here is an illustrative method written by the application. `isWritable()` does **not** confirm the socket can always write immediately, and watermarks do **not** automatically bound every application-layer queue. If inbound control is needed, consider `AUTO_READ` or `ChannelConfig.setAutoRead(false)`, then actively call `read()` when ready, paired with a safe mechanism to resume reading.
 
-### TLS và các protocol khác
+### TLS and Other Protocols
 
-Với Java NIO thuần, triển khai TLS không chặn thường phải phối hợp `SSLEngine`, trạng thái handshake và các byte đã mã hóa/giải mã. Netty có `SslContext` và `SslHandler` để tích hợp TLS vào pipeline; tuy nhiên bạn vẫn phải cấu hình chứng chỉ/trust, chính sách xác thực và xử lý lỗi handshake. **Không thêm `SslHandler` thì Netty TCP server thông thường vẫn truyền dữ liệu không mã hóa.**
+With plain Java NIO, non-blocking TLS typically requires coordinating `SSLEngine`, handshake state, and encrypted/decrypted byte buffers. Netty provides `SslContext` and `SslHandler` to integrate TLS into the pipeline; however, you must still configure certificates/trust, verification policies, and handshake error handling. **Without adding `SslHandler`, a normal Netty TCP server still transmits unencrypted data.**
 
-Với UDP, Netty có `DatagramChannel` và các kiểu message datagram; nhưng ý nghĩa transport vẫn khác TCP (UDP giữ ranh giới datagram, không tự bảo đảm thứ tự hay truyền lại). Netty trừu tượng hóa thao tác I/O, không thay đổi các bảo đảm cơ bản của TCP/UDP.
+For UDP, Netty provides `DatagramChannel` and datagram message types; however, transport semantics still differ from TCP (UDP preserves datagram boundaries, without automatic ordering or retransmission). Netty abstracts I/O operations without changing the underlying guarantees of TCP/UDP.
 
-## 6. Kiểm thử pipeline mà không mở cổng mạng
+## 6. Testing Pipelines Without Opening Network Ports
 
-`EmbeddedChannel` kiểm thử trình tự inbound → decoder → business handler → encoder → outbound trực tiếp trong bộ nhớ. Với handler `LineReplyHandler` của ví dụ trên, có thể kiểm thử một dòng bị chia qua hai lần đưa dữ liệu vào và hai dòng đến cùng lúc:
+`EmbeddedChannel` tests the sequence inbound → decoder → business handler → encoder → outbound directly in memory. With the `LineReplyHandler` above, you can test a line split across two writes and two lines arriving together:
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -308,7 +308,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class NettyLineServerTest {
     @Test
-    void ghepMangTinVaTachHaiDong() {
+    void mergesFragmentAndSplitsTwoLines() {
         EmbeddedChannel ch = new EmbeddedChannel(
             new LineBasedFrameDecoder(8192),
             new StringDecoder(StandardCharsets.UTF_8),
@@ -319,7 +319,7 @@ class NettyLineServerTest {
         try {
             ch.writeInbound(Unpooled.copiedBuffer(
                     "PI", StandardCharsets.UTF_8));
-            assertNull(ch.readOutbound()); // Chưa có newline.
+            assertNull(ch.readOutbound()); // No newline yet.
 
             ch.writeInbound(Unpooled.copiedBuffer(
                     "NG\nHELLO\n", StandardCharsets.UTF_8));
@@ -345,37 +345,37 @@ class NettyLineServerTest {
 }
 ~~~
 
-Phần kiểm thử xác minh **framing và thứ tự xử lý pipeline**. Nó không kiểm chứng TCP thật, `Selector`, lỗi mạng, TLS handshake hoặc hiệu năng dưới tải; những thứ đó cần kiểm thử tích hợp bằng client/server thật và công cụ đo phù hợp. Trong ví dụ, test chủ động `release()` các `ByteBuf` lấy từ outbound của `EmbeddedChannel` để tránh leak.
+This test verifies **framing and pipeline processing order**. It does not verify real TCP, `Selector`, network errors, TLS handshakes, or performance under load; those require integration tests with real clients/servers and proper measurement tools. In the example, the test explicitly calls `release()` on the `ByteBuf`s retrieved from `EmbeddedChannel` outbound to avoid leaks.
 
-## 7. Khi nào nên dùng Netty, khi nào có thể dùng NIO thuần?
+## 7. When to Use Netty vs. Plain NIO?
 
-| Tiêu chí | Java NIO thuần | Netty |
+| Criterion | Plain Java NIO | Netty |
 | --- | --- | --- |
-| Học cơ chế readiness/Reactor | Rất trực quan vì chạm trực tiếp `Selector`, `SelectionKey` | Thấy cơ chế qua `EventLoop` và abstraction |
-| Làm demo cực nhỏ chỉ cần đọc/ghi | Có thể đủ nếu chủ động kiểm soát vòng lặp | Có thêm dependency/khái niệm cần học |
-| Server nhiều kết nối, nhiều loại codec | Tự xây dispatcher, buffer, framing, quản lý lỗi | Có bootstrap, pipeline, codec và future sẵn |
-| Cần TLS, idle timeout, đo đạc, kiểm thử logic I/O | Tự tích hợp và duy trì nhiều thành phần | Có handler/công cụ hỗ trợ, vẫn cần cấu hình đúng |
-| Cần hiệu năng ổn định | Tùy rất nhiều vào chất lượng implementation | Có các tối ưu và transport lựa chọn, vẫn phải đo trên workload thực tế |
+| Learning readiness/Reactor mechanics | Very direct since you touch `Selector` and `SelectionKey` directly | Mechanics visible through `EventLoop` and abstractions |
+| Tiny demo needing only basic read/write | Can suffice if you actively control the loop | Adds dependency/concepts to learn |
+| Multi-connection server, multiple codecs | Build dispatcher, buffers, framing, error handling manually | Built-in bootstrap, pipeline, codecs, and futures |
+| Needing TLS, idle timeouts, metrics, I/O logic testing | Integrate and maintain many parts yourself | Supporting handlers/tools available, still must configure properly |
+| Needing stable performance | Depends heavily on implementation quality | Optimizations and transport choices available, still must measure on real workload |
 
-Chọn Netty **không phải** là bảo đảm ứng dụng sẽ luôn nhanh hơn NIO thuần; kết quả phụ thuộc cách cấu hình, giao thức, cấp phát bộ nhớ, số lượng kết nối và tính chất nghiệp vụ. Giá trị lớn của Netty là giảm khối lượng hạ tầng I/O mà đội ngũ phải tự duy trì, đồng thời cung cấp các điểm mở rộng nhất quán.
+Choosing Netty **is not** a guarantee that the application will always be faster than plain NIO; results depend on configuration, protocol, memory allocation, connection count, and business logic. Netty's major value is reducing the amount of I/O infrastructure a team must maintain itself while offering consistent extension points.
 
-### Lỗi thường gặp khi chuyển từ NIO sang Netty
+### Common Mistakes When Moving from NIO to Netty
 
-1. **Viết lại `Selector.select()` trong handler.** Netty đã điều phối readiness; handler chỉ cần phản ứng với event và chuyển dữ liệu đúng pipeline.
-2. **Nghĩ `channelRead()` = một request TCP.** TCP vẫn là luồng byte. Muốn nhận thông điệp, phải có framing decoder phù hợp.
-3. **Gọi `sync()`/`await()` ngay trong EventLoop.** Các lệnh này có thể gây chặn hoặc deadlock; hãy dùng listener hoặc callback bất đồng bộ. `sync()` tại main thread để giữ server chạy là trường hợp khác.
-4. **Xử lý nghiệp vụ nặng trong `channelRead()`.** Một EventLoop có thể phục vụ nhiều kết nối, nên hành vi chặn ảnh hưởng đến các connection khác.
-5. **Quên giới hạn frame và buffer.** Decoder chỉ hữu ích khi được cấu hình ngưỡng phù hợp; watermark không thay thế quota/timeout nghiệp vụ.
-6. **Quên `ByteBuf` reference counting.** Không release khi sở hữu thì leak, release khi Netty đã nhận ownership thì có thể gây lỗi sử dụng buffer đã giải phóng.
-7. **Cho rằng Netty tự mã hóa TLS, xác thực hoặc reconnect.** Các tính năng này cần thêm handler, cấu hình và chính sách cụ thể.
-8. **Tin rằng write future success là peer đã xử lý.** Cần xây ACK/response ở tầng giao thức nếu phải chứng minh xử lý nghiệp vụ.
+1. **Rewriting `Selector.select()` inside handlers.** Netty already coordinates readiness; handlers just react to events and pass data along the pipeline.
+2. **Thinking `channelRead()` = one TCP request.** TCP is still a byte stream. To receive messages, install a suitable framing decoder.
+3. **Calling `sync()`/`await()` inside an EventLoop.** These can block or deadlock; use listeners or async callbacks. Calling `sync()` on the main thread to keep the server running is a different case.
+4. **Running heavy business logic inside `channelRead()`.** One EventLoop may serve many connections, so blocking affects other connections.
+5. **Forgetting frame and buffer limits.** Decoders help only when configured with proper thresholds; watermarks do not replace business quotas/timeouts.
+6. **Forgetting `ByteBuf` reference counting.** Failing to release when owning causes leaks; releasing after Netty took ownership can cause use-after-free errors.
+7. **Assuming Netty automatically enables TLS encryption, auth, or reconnect.** These features require adding specific handlers, configuration, and policies.
+8. **Believing write future success means the peer processed it.** Build protocol-level ACKs/responses if business confirmation is needed.
 
-## 8. Tình huống ứng dụng và câu hỏi tự kiểm tra
+## 8. Application Scenario and Self-Check Questions
 
-Một hệ thống nhận lệnh thiết bị có 20.000 kết nối TCP, các gói tin nhị phân có header độ dài 4 byte và payload tối đa 256 KiB. Nếu dùng NIO thuần, đội ngũ phải tự xử lý `Selector`, số byte đọc chưa đủ, ghi dở, timeout, đóng kết nối và các hàng đợi. Dùng Netty, đội ngũ có thể chọn `ServerBootstrap` + worker `EventLoopGroup`, thêm `LengthFieldBasedFrameDecoder`, rồi tập trung vào kiểm tra payload, phân quyền thiết bị và phân phối tác vụ. Đồng thời phải định nghĩa timeout, giới hạn số lượng request đang xử lý, cơ chế backpressure và ứng xử khi peer gửi header sai hoặc ngắt giữa frame.
+A device-command ingestion system has 20,000 TCP connections, with binary packets having a 4-byte length header and up to 256 KiB payload. Using plain NIO, the team would manually manage `Selector`, partial reads, partial writes, timeouts, connection closes, and queues. Using Netty, the team can choose `ServerBootstrap` + a worker `EventLoopGroup`, add `LengthFieldBasedFrameDecoder`, and focus on payload validation, device authorization, and task dispatch. They must also define timeouts, in-flight request limits, backpressure mechanisms, and behavior when a peer sends an invalid header or disconnects mid-frame.
 
-Câu hỏi: *Netty đã có `LengthFieldBasedFrameDecoder`, vậy có cần hiểu TCP stream và cấu trúc frame không?* **Có.** Decoder cần đúng các tham số header/length/giới hạn do **giao thức của bạn** quy định; đưa sai tham số có thể khiến đọc nhầm ranh giới và chờ dữ liệu vô hạn hoặc từ chối frame hợp lệ.
+Question: *Netty already has `LengthFieldBasedFrameDecoder`, so do we still need to understand TCP streams and frame structure?* **Yes.** The decoder needs accurate header/length/limit parameters defined by **your protocol**; supplying wrong parameters can misread boundaries and hang waiting forever or reject valid frames.
 
-Câu hỏi: *Netty đã có `ChannelFuture`, vậy có cần ACK ứng dụng không?* **Có nếu cần biết nghiệp vụ đã hoàn thành.** Future báo trạng thái thao tác bất đồng bộ trong Netty, còn ACK ứng dụng xác nhận hành vi ở tầng giao thức.
+Question: *Netty already has `ChannelFuture`, so do we still need application ACKs?* **Yes, if you need to know business processing finished.** The future reports asynchronous operation status inside Netty, whereas an application ACK confirms behavior at the protocol layer.
 
-**Ghi nhớ:** Netty đảm nhận bootstrap, mô hình Reactor/EventLoop, Channel lifecycle, điều phối pipeline, outbound buffering, codec có thể cấu hình và các API bất đồng bộ. Ứng dụng vẫn chịu trách nhiệm về framing, bảo mật, giới hạn tài nguyên, ownership `ByteBuf`, chính sách backpressure và nghiệp vụ. Hiểu ranh giới trách nhiệm này giúp dùng Netty để giảm mã I/O phải tự viết, trong khi vẫn giữ được tính đúng đắn và khả năng vận hành của hệ thống.
+**Remember:** Netty handles bootstrapping, the Reactor/EventLoop model, Channel lifecycle, pipeline dispatch, outbound buffering, configurable codecs, and asynchronous APIs. The application remains responsible for framing, security, resource bounds, `ByteBuf` ownership, backpressure policies, and business logic. Understanding this boundary of responsibility helps use Netty to cut boilerplate I/O code while preserving correctness and operability.

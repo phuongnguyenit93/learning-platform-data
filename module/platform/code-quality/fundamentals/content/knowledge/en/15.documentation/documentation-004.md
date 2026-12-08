@@ -1,163 +1,163 @@
-# Bình luận lý do thay vì diễn lại từng câu lệnh
+# Commenting Rationale Instead of Narrating Every Statement
 
-## 1. Bình luận có ích khi cung cấp thông tin mà mã nguồn chưa nói được
+## 1. Comments Add Value When They Provide Information Source Code Cannot Express
 
-Người đọc thường hiểu một câu lệnh Java nhanh hơn khi biết tên biến, kiểu dữ liệu và luồng điều khiển. Chẳng hạn, nhìn thấy `remainingAttempts--`, họ có thể nhận ra số lần thử còn lại đang giảm. Bình luận `// Giảm số lần thử còn lại` chỉ lặp lại điều đã thể hiện trong mã. Nó tăng số chữ cần đọc nhưng không bổ sung kiến thức.
+Readers usually understand a Java statement faster through variable names, data types, and control flow. For instance, seeing `remainingAttempts--`, they can recognize that the remaining retry count is being decremented. A comment `// Decrement remaining attempts` merely repeats what is already visible in the code. It adds words to read without adding knowledge.
 
-Điều khó hơn thường là những câu hỏi **vì sao**: tại sao chỉ thử lại hai lần? Vì sao giao dịch timeout được để ở trạng thái chờ thay vì đánh dấu thất bại? Vì sao một nhánh phải chạy trước nhánh khác? Vì sao vẫn chấp nhận một trường JSON cũ dù đã có trường mới? Những câu trả lời này có thể xuất phát từ quy tắc nghiệp vụ, ràng buộc tương thích, kinh nghiệm xử lý sự cố hoặc một đánh đổi kỹ thuật đã được kiểm chứng. Nếu không được ghi nhận, người đến sau dễ "dọn sạch" đoạn mã và vô tình làm hỏng một cam kết quan trọng.
+What is harder are the **why** questions: why retry only twice? Why leave a timed-out transaction in a pending state instead of marking it failed? Why must one branch execute before another? Why keep accepting an old JSON field even though a new field exists? The answers may stem from business rules, compatibility constraints, incident lessons, or verified technical trade-offs. If unrecorded, someone coming later can easily "clean up" that code and accidentally break an important commitment.
 
-Trong module `CODE_QUALITY_FUNDAMENTALS`, mục tiêu là **hiểu những thuộc tính quyết định mã nguồn có đáng tin cậy, dễ hiểu và dễ thay đổi hay không**. Ở chương **Tài liệu**, bài này tập trung vào nguyên tắc: **ưu tiên viết bình luận giải thích lý do, giả định và ràng buộc không hiển nhiên, thay vì diễn lại từng câu lệnh**.
+In the `CODE_QUALITY_FUNDAMENTALS` module, the goal is to **understand the properties that determine whether source code is reliable, understandable, and easy to change**. Within the **Documentation** chapter, this lesson focuses on the principle: **prefer writing comments that explain rationale, assumptions, and non-obvious constraints rather than narrating each statement**.
 
-Một bình luận tốt giúp người đọc phân biệt **điều có thể thay đổi tùy ý** với **điều phải giữ vì một cam kết nào đó**. Nhưng bình luận không thể cứu một cấu trúc quá rối, không thay thế được kiểm thử và không thể làm cho hành vi sai trở thành đúng chỉ bằng lời giải thích.
+A good comment helps readers distinguish **what can be changed freely** from **what must be preserved due to a specific commitment**. However, comments cannot rescue a tangled structure, cannot replace tests, and cannot make wrong behavior right merely by explaining it.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện bình luận chỉ tường thuật mã, bình luận giải thích lý do và tài liệu hợp đồng công khai.
-- Viết bình luận có đủ ngữ cảnh cho quyết định bất thường, ràng buộc tương thích, tính nhất quán và xử lý lỗi.
-- Chọn khi nào nên đổi tên, trích xuất phương thức, viết test hoặc tài liệu thiết kế thay vì thêm bình luận.
-- Viết Javadoc và bình luận Java sao cho chúng không mâu thuẫn với hành vi thật.
-- Review và cập nhật bình luận như một phần của thay đổi mã nguồn.
+- Distinguish comments that merely narrate code from comments that explain rationale and public contract docs.
+- Write comments with sufficient context for unusual decisions, compatibility constraints, consistency, and error handling.
+- Choose when to rename, extract a method, write a test, or write design docs instead of adding comments.
+- Write Javadoc and Java comments so they do not contradict real behavior.
+- Review and update comments as part of source code changes.
 
-## 2. Phân biệt “what”, “how”, “why” và “contract”
+## 2. Distinguishing "What", "How", "Why", and "Contract"
 
-Bình luận thường bị đánh giá chỉ theo độ dài hoặc số lượng. Cách hữu ích hơn là xem **nó mang loại thông tin gì và người đọc có lấy được thông tin ấy từ code không**.
+Comments are often judged solely by length or quantity. A more useful approach is to check **what kind of information they carry and whether readers can get that information directly from the code**.
 
-| Loại thông tin | Câu hỏi | Nguồn thể hiện tốt |
+| Information Type | Question | Best Place to Express It |
 | --- | --- | --- |
-| **What — đang làm gì** | Đây là phép kiểm tra, phép cộng hay lời gọi nào? | Tên hàm, tên biến, kiểu dữ liệu và cấu trúc |
-| **How — thực hiện thế nào** | Thuật toán, dữ liệu và các bước xử lý ra sao? | Mã nguồn, test, tài liệu thuật toán khi thực sự phức tạp |
-| **Why — vì sao lựa chọn như vậy** | Ràng buộc, đánh đổi, sự cố hay quy tắc ngầm nào khiến cách này cần thiết? | Bình luận ngắn, tài liệu quyết định, tham chiếu được kiểm chứng |
-| **Contract — bên gọi có thể dựa vào điều gì** | Đầu vào hợp lệ, đầu ra, ngoại lệ, tác dụng phụ, trạng thái nào? | Chữ ký, kiểu dữ liệu, Javadoc, API spec và contract test |
+| **What — what it is doing** | Which check, addition, or call is this? | Method names, variable names, data types, and structure |
+| **How — how it works** | What are the algorithm, data, and processing steps? | Source code, tests, algorithm docs when genuinely complex |
+| **Why — why chosen** | Which constraint, trade-off, incident, or implicit rule makes this necessary? | Short comments, decision records, verified references |
+| **Contract — what callers rely on** | What are valid inputs, outputs, exceptions, side effects, states? | Signatures, data types, Javadoc, API specs, and contract tests |
 
-Nguyên tắc “bình luận lý do” **không có nghĩa cấm mô tả hành vi**. Public API vẫn cần Javadoc về những gì bên gọi được phép kỳ vọng, nhất là nơi kiểu Java chưa diễn đạt hết hành vi. Một thuật toán khó cũng có thể cần chú thích về bất biến, cách chia pha hoặc trường hợp biên. Nhưng ở **bên trong thân phương thức**, nơi code đã nói rõ từng bước, bình luận tường thuật sẽ nhanh trở thành nhiễu.
+The "comment the why" rule **does not ban describing behavior**. Public APIs still need Javadoc stating what callers are allowed to expect, especially where Java types cannot fully express behavior. A tricky algorithm may also need annotations about invariants, phase splits, or edge cases. Yet **inside a method body**, where code clearly states every step, narrative comments quickly become noise.
 
-Ví dụ:
+Example:
 
 ```java
-// Tăng biến index lên 1.
+// Increment index by 1.
 index++;
 
-// Kiểm tra tổng tiền có lớn hơn hoặc bằng ngưỡng.
+// Check if subtotal is greater than or equal to threshold.
 if (subtotal.compareTo(freeShippingThreshold) >= 0) {
-    // Đặt phí giao hàng bằng 0.
+    // Set shipping fee to 0.
     fee = BigDecimal.ZERO;
 }
 ```
 
-Những câu trên có thể bị xóa mà người đọc không mất thông tin nào. Trong khi đó:
+Those sentences can be deleted without the reader losing any information. Meanwhile:
 
 ```java
-// Quy tắc khuyến mãi hiện tại tính cả giá trị đúng bằng ngưỡng;
-// việc đổi >= thành > sẽ thu phí sai cho đơn ở đúng ranh giới.
+// Current promo rule includes values equal to the threshold;
+// changing >= to > will overcharge orders right at the boundary.
 if (subtotal.compareTo(freeShippingThreshold) >= 0) {
     fee = BigDecimal.ZERO;
 }
 ```
 
-Bình luận thứ hai làm rõ **điểm biên cần giữ**, nhưng cũng phải cân nhắc: một test tên `freeAtExactThreshold` có thể là bằng chứng mạnh và bền hơn. Có thể giữ bình luận nếu quyết định biên thường bị hiểu nhầm; không cần lặp lại những gì test và tên đã giải thích đủ rõ.
+The second comment clarifies the **boundary that must be preserved**, though it is also worth considering: a test named `freeAtExactThreshold` can be stronger, longer-lasting evidence. Keep the comment if the boundary decision is commonly misunderstood; there is no need to repeat what tests and names already explain clearly enough.
 
-## 3. Dấu hiệu bình luận chỉ kể lại mã nguồn
+## 3. Signs a Comment Only Narrates Source Code
 
-### 3.1. Bình luận lặp nguyên câu lệnh
+### 3.1. Comments Repeating Statements Verbatim
 
 ```java
-// Lấy người dùng theo ID.
+// Find user by ID.
 User user = userRepository.findById(userId);
 
-// Kiểm tra người dùng có null không.
+// Check if user is null.
 if (user == null) {
-    // Trả về false.
+    // Return false.
     return false;
 }
 ```
 
-Những bình luận này tạo thêm một lớp văn bản phải duy trì. Nếu đổi implementation sang `Optional<User>`, bình luận cũ có thể sai hoặc trở nên lạc chỗ. Cách tốt hơn là dùng tên và luồng xử lý đủ rõ, đồng thời xác định hợp đồng "không tìm thấy" ở ranh giới thích hợp.
+These comments create an extra layer of text to maintain. If the implementation switches to `Optional<User>`, the old comments can become wrong or out of place. A better approach is clear naming and control flow, plus defining the "not found" contract at the appropriate boundary.
 
-### 3.2. Bình luận che tên gọi mơ hồ
+### 3.2. Comments Masking Vague Names
 
 ```java
-// d là số ngày khách hàng đã là thành viên.
+// d is the number of days the customer has been a member.
 if (d > 30 && !f) {
     // ...
 }
 ```
 
-Nếu có thể đổi `d` thành `membershipDays` và `f` thành `hasActivePromotion`, người đọc sẽ hiểu ngay tại mọi nơi sử dụng, không chỉ tại một dòng chú thích. Bình luận chỉ cần giữ lại những điều **không thể đoán chính xác từ tên**, ví dụ “khuyến mãi không được cộng dồn theo điều khoản hợp đồng”.
+If `d` can be renamed to `membershipDays` and `f` to `hasActivePromotion`, readers understand immediately at every usage site, not just at one comment line. Comments only need to retain what **cannot be accurately guessed from names**, such as "promotions cannot stack per contract terms".
 
-### 3.3. Bình luận mô tả điều mong muốn, không phải điều đang xảy ra
+### 3.3. Comments Describing Wishful Thinking Instead of Reality
 
 ```java
-// Luôn xử lý thanh toán đúng một lần.
+// Always processes payment exactly once.
 gateway.charge(request);
 ```
 
-Lời khẳng định này không chứng minh lời gọi `charge` có idempotency. Nếu client thử lại sau timeout, gateway có thể thực hiện hai giao dịch. Một bình luận khẳng định bảo đảm không có thật **nguy hiểm hơn việc không có bình luận**, vì nó gây tự tin sai.
+This assertion does not prove the `charge` call is idempotent. If the client retries after a timeout, the gateway may execute two transactions. A comment asserting a non-existent guarantee is **more dangerous than having no comment**, because it creates false confidence.
 
-Những tuyên bố về an toàn, tính nguyên tử, tính nhất quán hoặc đồng thời phải được **thực thi bằng thiết kế và kiểm chứng bằng test phù hợp**, không chỉ viết thành comment.
+Claims about safety, atomicity, consistency, or concurrency must be **enforced by design and verified by appropriate tests**, not merely written in a comment.
 
-### 3.4. Bình luận thừa dễ lỗi thời
+### 3.4. Redundant Comments Go Stale Easily
 
-Càng có nhiều lời diễn giải chi tiết từng câu lệnh, càng nhiều chỗ cần cập nhật khi refactor. Đoạn mã có thể thay đổi nhưng người sửa quên sửa chú thích; người đọc sau đó phải lựa chọn tin code hay tin comment. Hãy giảm số thông tin được sao chép ở nhiều nơi mà không có cách kiểm chứng.
+The more detailed line-by-line explanations exist, the more places must be updated during a refactor. Code may change while the author forgets to update the comment; later readers must choose whether to trust code or comment. Reduce duplicated information across places that have no verification check.
 
-**Câu hỏi thực hành:** Nếu xóa bình luận này, người đọc có mất một lý do, giả định, ràng buộc hoặc hợp đồng quan trọng không? Nếu không, nhiều khả năng bình luận nên được xóa hoặc thông tin nên được chuyển sang tên/kiểu rõ hơn.
+**Practical question:** If I delete this comment, does the reader lose an important rationale, assumption, constraint, or contract? If not, the comment should likely be deleted or its information moved into clearer names/types.
 
-## 4. Những tình huống nên ghi rõ “vì sao”
+## 4. Situations Where You Should Explicitly State "Why"
 
-Không phải mọi quyết định đều cần một bình luận. Ưu tiên những nơi **hành vi trông bất thường** hoặc **người sửa có nguy cơ chọn một cách có vẻ hợp lý nhưng thực tế sai**.
+Not every decision needs a comment. Prioritize places where **behavior looks unusual** or **someone editing might choose an approach that seems reasonable yet is actually wrong**.
 
-| Tình huống | Điều bình luận có giá trị nên nói | Điều không nên chỉ nói |
+| Situation | What a Valuable Comment Should Say | What Not to Just Say |
 | --- | --- | --- |
-| Quy tắc nghiệp vụ khó suy ra | Ai/điều kiện nào quyết định thứ tự ưu tiên hoặc ranh giới | “Kiểm tra điều kiện đầu tiên” |
-| Tương thích ngược | Client/phiên bản cũ nào cần hợp đồng này, khi nào có thể bỏ | “Để tương thích” không có phạm vi |
-| Lỗi bên thứ ba | Giới hạn đã được xác nhận và giải pháp vòng tránh | “Hack vì SDK lỗi” |
-| Tính đồng thời | Bất biến phải giữ, vì sao cần lock/giao dịch/khóa duy nhất | “Khóa để tránh lỗi” |
-| Timeout/retry | Vì sao không được kết luận thành công hoặc thất bại khi thiếu phản hồi | “Retry nếu có lỗi” |
-| Hiệu năng | Phép đo nào cho thấy đường đi này có ảnh hưởng, đánh đổi gì | “Dùng map cho nhanh” |
-| Bảo mật/quyền | Ranh giới tin cậy và nguy cơ nếu bỏ kiểm tra | “Kiểm tra security” |
-| Dữ liệu lịch sử | Tại sao vẫn đọc định dạng cũ và tiêu chí xóa đường hỗ trợ | “Đọc dữ liệu legacy” |
-| Vận hành | Vì sao phải ghi trạng thái/audit trước một tác dụng phụ | “Ghi log” |
-| Quy tắc thời gian | Múi giờ, mốc tính, có tính đúng tại deadline hay không | “Kiểm tra ngày” |
+| Hard-to-infer business rule | Who/which condition decides priority order or boundary | "Check first condition" |
+| Backward compatibility | Which legacy clients/versions need this contract and when it can be removed | "For compatibility" with no scope |
+| Third-party bug | Confirmed limitation and workaround | "Hack because SDK is buggy" |
+| Concurrency | Invariant to preserve, why lock/transaction/unique key is needed | "Lock to avoid errors" |
+| Timeout/retry | Why success or failure cannot be concluded when response is missing | "Retry on error" |
+| Performance | Which measurement shows this path matters and what trade-off is made | "Use map for speed" |
+| Security/authorization | Trust boundary and risk if the check is skipped | "Security check" |
+| Historical data | Why old formats are still read and criteria for removing support | "Read legacy data" |
+| Operations | Why state/audit must be persisted before a side effect | "Write log" |
+| Time rules | Timezone, reference point, whether exact deadline is inclusive | "Check date" |
 
-Ví dụ minh họa một ràng buộc tương thích:
+Example illustrating a compatibility constraint:
 
 ```java
-// Mobile 2.x vẫn gửi "customer_id"; trong giai đoạn chuyển đổi,
-// API phải chấp nhận cả hai tên. Chỉ bỏ alias sau khi xác nhận
-// các phiên bản được hỗ trợ không còn sử dụng trường cũ.
+// Mobile 2.x still sends "customer_id"; during the transition window,
+// the API must accept both names. Remove the alias only after confirming
+// supported versions no longer use the legacy field.
 String customerId = firstNonBlank(
         payload.get("customerId"),
         payload.get("customer_id"));
 ```
 
-Ở đây, `firstNonBlank` là hàm minh họa cho quy tắc chọn giá trị, không có implementation trong ví dụ. Đoạn code production còn phải định nghĩa cách xử lý khi **cả hai trường cùng có nhưng khác nhau**; nếu không, việc chọn tùy thứ tự có thể che dữ liệu mâu thuẫn. Bình luận giúp giải thích vì sao alias còn tồn tại; test contract phải bảo vệ cách đọc dữ liệu cũ.
+Here, `firstNonBlank` is an illustrative function for the value-selection rule, with no implementation shown in the example. Production code must also define how to handle cases where **both fields are present with different values**; otherwise order-based selection can hide conflicting data. The comment explains why the alias exists; contract tests must guard reading the legacy data.
 
-## 5. Ví dụ Java xuyên suốt: bình luận quyết định về deadline, không tường thuật phép so sánh
+## 5. End-to-End Java Example: Commenting a Deadline Decision Instead of Narrating Comparisons
 
-### 5.1. Yêu cầu và điểm dễ hiểu sai
+### 5.1. Requirement and Easy-to-Misunderstand Details
 
-Giả sử một hệ thống có chính sách **hoàn trả trong vòng 72 giờ kể từ thời điểm thanh toán đã được xác nhận**. Theo quyết định nghiệp vụ **giả định của bài học**, yêu cầu được tạo **đúng tại thời điểm hết hạn** vẫn hợp lệ; sau thời điểm đó thì không.
+Suppose a system has a policy allowing **refunds within 72 hours from the moment payment is confirmed**. Under the **hypothetical business decision for this lesson**, a request created **exactly at expiration time** is still valid; after that moment, it is not.
 
-Hai chi tiết không hiển nhiên:
+Two non-obvious details:
 
-1. Mốc bắt đầu là **thời điểm đã xác nhận thanh toán**, không phải lúc người dùng bấm nút đặt hàng.
-2. Ranh giới **bao gồm** đúng thời điểm hết hạn; đổi phép so sánh từ `isAfter` sang `!isBefore` ở sai chỗ có thể đảo quy tắc.
+1. The starting point is **when payment was captured/confirmed**, not when the user clicked the order button.
+2. The boundary **includes** the exact expiration timestamp; swapping `isAfter` to `!isBefore` in the wrong place can invert the rule.
 
-Một phiên bản có nhiều comment tường thuật:
+A version filled with narrative comments:
 
 ```java
-// Tạo duration 72 giờ.
+// Create 72-hour duration.
 Duration window = Duration.ofHours(72);
-// Cộng thời gian vào thời điểm thanh toán.
+// Add duration to payment timestamp.
 Instant deadline = capturedAt.plus(window);
-// Kiểm tra evaluatedAt có sau deadline không.
+// Check if evaluatedAt is after deadline.
 return !evaluatedAt.isAfter(deadline);
 ```
 
-Những câu này mô tả cú pháp. Chúng không nói vì sao mốc thanh toán được chọn hoặc tại sao có dấu bằng ở ranh giới.
+These sentences describe syntax. They do not explain why payment capture time was chosen or why the boundary is inclusive.
 
-### 5.2. Ví dụ có hợp đồng rõ và một bình luận thật sự giải thích lý do
+### 5.2. Example With a Clear Contract and One Comment Explaining Rationale
 
-Đặt mã Java 17+ sau trong tệp `RefundWindowPolicy.java`:
+Place the following Java 17+ code in `RefundWindowPolicy.java`:
 
 ```java
 import java.time.Duration;
@@ -170,14 +170,14 @@ public final class RefundWindowPolicy {
     private RefundWindowPolicy() {}
 
     /**
-     * Kiểm tra yêu cầu hoàn trả có nằm trong cửa sổ 72 giờ
-     * từ lúc giao dịch được xác nhận thu tiền hay không.
+     * Checks whether a refund request falls within the 72-hour window
+     * from when payment capture was confirmed.
      *
-     * @param capturedAt mốc xác nhận thu tiền
-     * @param evaluatedAt mốc đánh giá yêu cầu hoàn trả
-     * @return true nếu evaluatedAt thuộc đoạn [capturedAt, capturedAt + 72 giờ]
-     * @throws NullPointerException nếu một mốc thời gian là null
-     * @throws IllegalArgumentException nếu evaluatedAt trước capturedAt
+     * @param capturedAt timestamp of confirmed payment capture
+     * @param evaluatedAt timestamp when the refund request is evaluated
+     * @return true if evaluatedAt is in [capturedAt, capturedAt + 72 hours]
+     * @throws NullPointerException if either timestamp is null
+     * @throws IllegalArgumentException if evaluatedAt precedes capturedAt
      */
     public static boolean isRefundRequestWithinWindow(
             Instant capturedAt, Instant evaluatedAt) {
@@ -191,24 +191,24 @@ public final class RefundWindowPolicy {
 
         Instant deadline = capturedAt.plus(WINDOW);
 
-        // Chính sách áp dụng cho cả yêu cầu đến đúng deadline.
-        // Dùng isAfter để chỉ loại trừ các yêu cầu đến MUỘN HƠN mốc này.
+        // Policy applies inclusively to requests arriving right on the deadline.
+        // Using isAfter excludes only requests arriving LATER than this mark.
         return !evaluatedAt.isAfter(deadline);
     }
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- Tên `capturedAt` nói rõ mốc bắt đầu, thay vì `createdAt` chung chung.
-- Kiểu `Instant` tách mốc thời gian khỏi thời lượng `Duration`.
-- Javadoc diễn đạt **hợp đồng công khai**: dữ liệu vào, đoạn thời gian được chấp nhận, ngoại lệ.
-- Bình luận trong thân phương thức giải thích **vì sao dùng biên bao gồm**, điểm người sửa có thể làm khác đi nếu chỉ nhìn toán tử.
-- Code tự diễn đạt các bước cộng thời gian và so sánh, nên không cần diễn lại từng câu lệnh.
+- The name `capturedAt` clarifies the starting point instead of a generic `createdAt`.
+- The `Instant` type separates a point in time from `Duration`.
+- Javadoc expresses the **public contract**: inputs, accepted interval, exceptions.
+- The comment inside the method body explains **why an inclusive boundary is used**, something a modifier might otherwise change if looking only at the operator.
+- The code self-expresses adding time and comparing, so statement-by-statement narration is unnecessary.
 
-**Giới hạn của ví dụ:** cửa sổ `Duration.ofHours(72)` là đúng 72 giờ theo trục thời gian liên tục, không mặc nhiên bằng “ba ngày lịch” ở mọi múi giờ và tình huống đổi giờ mùa. Nếu nghiệp vụ quy định ngày làm việc, thời gian mở cửa hoặc ngày lịch địa phương, cần mô hình khác. Việc dùng `Instant.plus` với giá trị cực hạn cũng có thể ném lỗi do tràn phạm vi thời gian.
+**Limitation of the example:** the `Duration.ofHours(72)` window is exactly 72 hours on a continuous timeline, which does not inherently equal "three calendar days" across all timezones and daylight saving shifts. If the business specifies working days, opening hours, or local calendar dates, a different model is required. Using `Instant.plus` with extreme values can also throw errors due to time-range overflow.
 
-### 5.3. Test diễn đạt quy tắc chính xác hơn bình luận đơn lẻ
+### 5.3. Tests Express the Rule More Precisely Than a Standalone Comment
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -256,171 +256,171 @@ class RefundWindowPolicyTest {
 }
 ```
 
-Test tạo bằng chứng thực thi cho hợp đồng tại biên. Nếu ai đó đổi `!evaluatedAt.isAfter(deadline)` thành `evaluatedAt.isBefore(deadline)`, ca đúng deadline sẽ thất bại. Bình luận giúp người đọc hiểu quyết định; test giúp **phát hiện sự thay đổi phá quyết định**. Chúng bổ trợ, không thay thế hoàn toàn cho nhau.
+Tests create executable evidence for the contract at the boundary. If someone changes `!evaluatedAt.isAfter(deadline)` to `evaluatedAt.isBefore(deadline)`, the exact-deadline case fails. Comments help readers understand the decision; tests help **detect changes that break the decision**. They complement rather than completely replace each other.
 
-## 6. Javadoc là tài liệu hợp đồng, không phải nơi chép code
+## 6. Javadoc Is Contract Documentation, Not a Place to Transcribe Code
 
-Bình luận nội bộ thường giải thích lý do của một lựa chọn. **Javadoc cho API công khai** cần cung cấp thông tin bên gọi phải biết để sử dụng đúng. Vì vậy Javadoc có thể mô tả *what* và *contract*, miễn là nó cung cấp nội dung chưa tự suy ra đầy đủ từ tên và kiểu dữ liệu.
+Internal comments typically explain the rationale behind a choice. **Javadoc for public APIs** needs to provide what callers must know to use it properly. Thus Javadoc can describe *what* and *contract*, provided it gives details not already fully deducible from names and types.
 
-Ví dụ:
+Example:
 
 ```java
 /**
- * Tìm hóa đơn đã lưu theo mã.
+ * Looks up a stored invoice by ID.
  *
- * <p>Không tìm thấy là kết quả bình thường và trả Optional.empty().
- * Lỗi truy cập cơ sở dữ liệu không được chuyển thành Optional.empty().
+ * <p>Not found is a normal outcome and returns Optional.empty().
+ * Database access errors are never converted into Optional.empty().
  *
- * @param invoiceId mã hóa đơn không được null hoặc rỗng
- * @return hóa đơn nếu tồn tại
- * @throws IllegalArgumentException nếu mã rỗng
+ * @param invoiceId invoice identifier; must not be null or blank
+ * @return the invoice if it exists
+ * @throws IllegalArgumentException if the ID is blank
  */
 Optional<Invoice> findById(String invoiceId);
 ```
 
-Đoạn trên là **phác thảo hợp đồng**; `Invoice` và implementation cần được định nghĩa riêng. Nó hữu ích vì phân biệt rõ “không tìm thấy” với “đọc dữ liệu thất bại”. Nếu thiếu điều này, người gọi có thể coi mọi `Optional.empty()` là không có hóa đơn và âm thầm bỏ qua sự cố.
+This snippet is a **contract outline**; `Invoice` and the implementation must be defined separately. It is helpful because it distinguishes "not found" from "data read failed". Without this, callers might treat every `Optional.empty()` as a missing invoice and silently ignore failures.
 
-Một số thông tin Javadoc thường đáng ghi:
+Information commonly worth documenting in Javadoc:
 
-| Đặc điểm API | Thông tin có giá trị |
+| API Characteristic | Valuable Information |
 | --- | --- |
-| Đầu vào | Ý nghĩa, đơn vị, giá trị hợp lệ, `null` có chấp nhận không |
-| Kết quả | Điều gì được xác nhận, thiếu dữ liệu biểu diễn ra sao |
-| Ngoại lệ | Điều kiện ném ngoại lệ và cách caller phản ứng |
-| Tác dụng phụ | Ghi database, phát sự kiện, tác động hệ thống ngoài |
-| Thread safety | Có an toàn khi gọi đồng thời hay cần đồng bộ không |
-| Bất đồng bộ | Khi nào trả về, kết quả là “đã nhận” hay “đã hoàn tất” |
-| Tính lặp an toàn | Gọi lại với cùng request ID có ý nghĩa gì |
-| Tương thích | Hành vi cũ nào vẫn được hỗ trợ và giới hạn của nó |
+| Inputs | Meaning, units, valid values, whether `null` is accepted |
+| Results | What is confirmed, how missing data is represented |
+| Exceptions | Trigger conditions and how callers should react |
+| Side effects | Database writes, event emissions, external system impact |
+| Thread safety | Whether concurrent calls are safe or require synchronization |
+| Asynchronous behavior | When it returns, whether the result means "accepted" or "completed" |
+| Idempotency | What re-calling with the same request ID means |
+| Compatibility | Which legacy behavior remains supported and its limits |
 
-Với public API, ví dụ sử dụng nhỏ có thể hữu ích hơn nhiều dòng diễn giải câu lệnh nội bộ. Nhưng đừng biến Javadoc thành một bản sao của implementation: thay đổi thuật toán không làm đổi hợp đồng thì không nên buộc phải sửa toàn bộ tài liệu.
+For public APIs, small usage examples can be more useful than many lines explaining internal statements. Do not turn Javadoc into a mirror of the implementation: algorithm changes that do not alter the contract should not force rewriting all documentation.
 
-### 6.1. Lưu ý về comment trong Java
+### 6.1. Notes on Java Comment Forms
 
-- `// ...` phù hợp với một lý do ngắn gần quyết định.
-- `/* ... */` có thể phù hợp với ghi chú nhiều dòng nhưng không nên dùng để giải thích cả phương thức vốn có thể tách thành các phần rõ nghĩa.
-- `/** ... */` dùng cho Javadoc và có ý nghĩa ở hợp đồng API; hỗ trợ các thẻ `@param`, `@return`, `@throws`...
-- Bình luận nhiều dòng đặt ở một vị trí cố định có thể bị tách khỏi code trong refactor; review cần kiểm tra nó còn đúng với phạm vi sau sửa.
+- `// ...` suits a short rationale right next to a decision.
+- `/* ... */` can suit multi-line notes, but should not be used to explain an entire method that could be split into meaningful parts.
+- `/** ... */` is for Javadoc and carries API contract meaning; supports tags like `@param`, `@return`, `@throws`.
+- Multi-line comments placed at a fixed spot can get separated from their code during refactoring; reviews must verify they still match the scope after edits.
 
-Không phải phương thức private nào cũng cần Javadoc, cũng không phải API công khai nào cũng cần bình luận dài. Hãy xem **có những cam kết không hiển nhiên nào người gọi phải biết**.
+Not every private method needs Javadoc, nor does every public API need long comments. Ask **what non-obvious commitments the caller must know**.
 
-## 7. Ghi nhận quyết định kỹ thuật: đủ ngữ cảnh, đủ bằng chứng
+## 7. Recording Technical Decisions: Enough Context, Enough Evidence
 
-Một lý do đôi khi lớn hơn một dòng code. Ví dụ: nhóm giữ lại một adapter cũ vì ứng dụng di động có lịch cập nhật dài; nhóm chọn cơ chế outbox để tránh mất sự kiện giữa thao tác ghi và publish; hoặc nhóm giữ một truy vấn SQL phức tạp vì cách đơn giản hơn gây tăng tải đã được đo.
+Some rationales are larger than a single line of code. For instance: the team keeps an older adapter because mobile apps have long update cycles; the team picks an outbox pattern to avoid losing events between a write and a publish; or the team keeps a complex SQL query because a simpler approach caused measured load increases.
 
-Bình luận nên giải thích ngắn gọn ở nơi hành vi xuất hiện, nhưng **chi tiết dài** có thể nằm trong issue, ADR (*Architecture Decision Record*), runbook hoặc tài liệu thiết kế. Một cách làm thực dụng là tạo mối liên hệ rõ giữa code và quyết định.
+Comments should briefly explain at the point where behavior occurs, while **longer details** can live in an issue, ADR (*Architecture Decision Record*), runbook, or design document. A practical habit is creating a clear link between code and decision.
 
-### 7.1. Cấu trúc cho một bình luận quyết định có giá trị
+### 7.1. Structure for a Valuable Decision Comment
 
-Cân nhắc bốn thành phần, chỉ viết những phần thực sự cần:
+Consider four parts, writing only what is genuinely needed:
 
-1. **Bối cảnh:** tình huống hoặc ràng buộc nào khiến cách viết hiện tại không hiển nhiên?
-2. **Lý do:** nguy cơ hay cam kết nào cần bảo vệ?
-3. **Giới hạn:** khi nào cách xử lý này còn đúng; giả định nào có thể thay đổi?
-4. **Điểm xác minh:** test, issue, số đo hoặc tài liệu nào giúp người sau kiểm tra lại?
+1. **Context:** what situation or constraint makes the current code non-obvious?
+2. **Reason:** what risk or commitment needs protection?
+3. **Limits:** when does this handling remain valid; which assumptions might change?
+4. **Verification point:** which test, issue, metric, or document helps someone later re-verify it?
 
-Ví dụ **giả định** về giới hạn từ một bên thứ ba:
+**Hypothetical** example regarding a third-party limitation:
 
 ```java
-// Đối tác A có thể gửi callback trùng trong cửa sổ retry (theo hợp đồng
-// tích hợp hiện tại). Phải khử trùng lặp theo eventId đã lưu bền vững;
-// chỉ bỏ logic này khi hợp đồng mới bảo đảm hành vi khác và có test đối ứng.
+// Partner A may send duplicate callbacks within the retry window (per current
+// integration contract). Must deduplicate using durably stored eventId;
+// remove this logic only when a new contract guarantees different behavior with matching tests.
 eventRepository.recordIfAbsent(eventId, eventPayload);
 ```
 
-Ví dụ này **không tự chứng minh** `recordIfAbsent` thật sự nguyên tử dưới concurrency: cần constraint và transaction phù hợp trong implementation. Bình luận nêu lý do cần bảo vệ; test tích hợp kiểm tra ranh giới thực thi. Trong dự án thật, nếu có số phiên bản hợp đồng đối tác hoặc đường dẫn tài liệu nội bộ ổn định, nên liên kết để người sau xác minh.
+This example **does not prove by itself** that `recordIfAbsent` is truly atomic under concurrency: proper constraints and transactions are needed in the implementation. The comment explains why protection is needed; integration tests verify the execution boundary. In a real project, if a partner contract version number or stable internal doc link exists, link to it so later maintainers can verify.
 
-### 7.2. Comment, issue và ADR dùng cho việc khác nhau
+### 7.2. Comments, Issues, and ADRs Serve Different Purposes
 
-| Nơi ghi | Thông tin phù hợp | Hạn chế |
+| Where Recorded | Suitable Information | Limitations |
 | --- | --- | --- |
-| Bình luận cạnh code | Lý do tại điểm quyết định, điều kiện biên, cảnh báo sửa đổi | Không phù hợp lịch sử dài hoặc nhiều phương án |
-| Javadoc/API spec | Cam kết dành cho caller, tham số, kết quả, lỗi | Không nên lệ thuộc chi tiết implementation |
-| Test có tên và fixture rõ | Ví dụ thực thi của hành vi và trường hợp biên | Test không giải thích đủ mọi bối cảnh kinh doanh |
-| Issue / ticket | Sự cố, trao đổi, bằng chứng, người xử lý | Liên kết có thể mất hoặc quyền truy cập thay đổi |
-| ADR | Quyết định kiến trúc, phương án loại bỏ, đánh đổi và bối cảnh | Cần được liên kết khi thay đổi làm nó không còn đúng |
-| Runbook | Cách quan sát, đối soát, khôi phục khi có sự cố | Cần cập nhật theo hệ thống đang chạy |
+| Comment next to code | Rationale at the decision point, boundary conditions, edit warnings | Unsuitable for long history or multiple alternatives |
+| Javadoc/API spec | Promises for callers, parameters, results, errors | Should not depend on implementation details |
+| Well-named tests & fixtures | Executable examples of behavior and edge cases | Tests do not explain all business context |
+| Issue / ticket | Incidents, discussion, evidence, assignee | Links can break or access permissions change |
+| ADR | Architectural decisions, rejected options, trade-offs, and context | Must be linked when changes invalidate it |
+| Runbook | How to observe, reconcile, recover during incidents | Must be updated alongside the running system |
 
-Không cần ghi mọi phép gán biến thành ADR. Chỉ tạo tài liệu đủ nặng tương xứng với **tầm ảnh hưởng và độ khó đảo ngược** của quyết định.
+Do not turn every variable assignment into an ADR. Create documentation heavy enough to match the **impact and reversibility difficulty** of the decision.
 
-## 8. Bình luận quanh lỗi, retry và đồng thời cần chính xác đặc biệt
+## 8. Comments Around Errors, Retries, and Concurrency Must Be Especially Accurate
 
-Những bình luận ở mã liên quan dữ liệu và tác dụng phụ có ảnh hưởng lớn tới độ tin cậy. Một cách diễn đạt cẩu thả dễ làm người đọc quyết định sai khi có sự cố.
+Comments on code dealing with data and side effects heavily influence reliability. Careless phrasing easily causes readers to make wrong decisions during incidents.
 
-### 8.1. Timeout không tự chứng minh thất bại
+### 8.1. Timeouts Do Not Prove Failure
 
-Bình luận nguy hiểm:
+Dangerous comment:
 
 ```java
-// Timeout nghĩa là giao dịch chưa xử lý.
+// Timeout means the transaction was not processed.
 catch (GatewayTimeoutException e) {
     return PaymentStatus.FAILED;
 }
 ```
 
-Gateway có thể đã thu tiền rồi mất phản hồi. Trong ví dụ nghiệp vụ thanh toán, nếu hệ thống có cơ chế đối soát, một bình luận đúng hơn phải làm rõ:
+The gateway might have captured the funds and then lost the response. In a payment domain example, if the system has a reconciliation mechanism, a more accurate comment must clarify:
 
 ```java
-// Timeout không xác định được cổng thanh toán đã thực hiện giao dịch hay chưa.
-// Giữ trạng thái chờ đối soát; thử lại chỉ qua cơ chế idempotency đã xác nhận.
+// Timeout cannot determine whether the payment gateway processed the transaction.
+// Keep pending reconciliation status; retry only via verified idempotency mechanism.
 catch (GatewayTimeoutException e) {
     return PaymentStatus.PENDING_RECONCILIATION;
 }
 ```
 
-Đoạn code là **minh họa một nhánh**; `PaymentStatus` và `GatewayTimeoutException` được giả định tồn tại trong ứng dụng. Để an toàn thật, trạng thái chờ phải được lưu bền vững, có quy trình đối soát, và khóa idempotency phải được phía nhận thực thi. Bình luận không thể thay thế các cơ chế ấy.
+The snippet **illustrates a branch**; `PaymentStatus` and `GatewayTimeoutException` are assumed to exist in the application. For real safety, the pending state must be durably persisted, a reconciliation process must exist, and idempotency keys must be enforced by the receiver. A comment cannot substitute for those mechanisms.
 
-### 8.2. Thứ tự thao tác và tính nguyên tử
+### 8.2. Operation Order and Atomicity
 
-Bình luận:
+Comment:
 
 ```java
-// Ghi đơn hàng trước khi phát sự kiện để tránh mất dữ liệu.
+// Save order before publishing event to prevent data loss.
 repository.save(order);
 messagePublisher.publish(order.createdEvent());
 ```
 
-Câu này có thể gây hiểu nhầm: nếu `save` thành công và tiến trình dừng trước `publish`, **sự kiện vẫn có thể mất**. Nếu nghiệp vụ yêu cầu sự kiện không thất lạc, có thể cần transactional outbox hoặc chiến lược phục hồi tương đương, cùng test khởi động lại tiến trình.
+This sentence can mislead: if `save` succeeds and the process crashes before `publish`, **the event can still be lost**. If business requirements forbid losing events, a transactional outbox or equivalent recovery strategy may be needed, along with process-restart tests.
 
-Bình luận giá trị ở đây phải nói rõ **bất biến và cơ chế bảo đảm**, không tự ca ngợi thứ tự câu lệnh là an toàn. Ví dụ khi đã thật sự triển khai outbox:
+A valuable comment here must state the **invariant and guarantee mechanism**, rather than praising statement order as safe. For example, once an outbox is genuinely implemented:
 
 ```java
-// Lưu đơn và bản ghi outbox trong cùng transaction để worker có thể
-// phát lại sự kiện sau restart. Consumer vẫn phải xử lý trùng an toàn.
+// Persist order and outbox record in the same transaction so a worker can
+// republish the event after a restart. Consumers must still handle duplicates safely.
 orderRepository.save(order);
 outboxRepository.append(order.createdEvent());
 ```
 
-Đoạn trên chỉ minh họa hai lời gọi **giả định đang nằm trong một transaction chung**. Nếu ranh giới transaction không tồn tại hoặc không bao phủ cả hai, bình luận trở thành sai. Tính đúng đắn phải được chứng minh bằng cấu hình giao dịch, thiết kế lưu trữ và kiểm thử tích hợp.
+The snippet above only illustrates two calls **assuming they share a single transaction**. If the transaction boundary does not exist or does not cover both, the comment becomes false. Correctness must be proven by transaction configuration, storage design, and integration tests.
 
-### 8.3. Ghi lý do của điều kiện bảo mật
+### 8.3. Documenting Reasons for Security Conditions
 
-Một nhánh có thể phải kiểm tra quyền **trước khi** truy vấn hoặc trả dữ liệu để không lộ sự tồn tại của tài nguyên cho người không có quyền. Bình luận có thể nói rõ mục tiêu bảo vệ, nhưng không nên chứa bí mật, token, khóa API, hoặc diễn đạt những chi tiết khai thác không cần thiết.
+A branch may have to check permissions **before** querying or returning data so the existence of a resource is not leaked to unauthorized users. Comments can state the protection goal, but must never contain secrets, tokens, API keys, or unnecessary exploitation details.
 
-Ví dụ:
+Example:
 
 ```java
-// Kiểm tra phạm vi truy cập trước khi dựng response vì nội dung
-// và cả sự tồn tại của tài nguyên đều thuộc ranh giới phân quyền.
+// Check access scope before building response because both the content
+// and the existence of the resource belong to the authorization boundary.
 authorization.requireAccess(currentUser, documentId);
 Document document = documentRepository.load(documentId);
 ```
 
-Việc lựa chọn trả 403 hay 404 vẫn phụ thuộc hợp đồng bảo mật cụ thể; cần kiểm thử không lộ thông tin qua các đường lỗi khác. Comment chỉ làm rõ lý do, không chứng minh hệ thống đã chặn hết rò rỉ.
+Choosing between returning 403 or 404 still depends on the specific security contract; tests are needed to ensure info does not leak via other error paths. Comments only clarify the rationale; they do not prove the system has plugged all leaks.
 
-## 9. Khi mã khó đọc, hãy sửa mã trước khi viết bình luận dài
+## 9. When Code Is Hard to Read, Fix the Code Before Writing Long Comments
 
-Bình luận thường được dùng làm “miếng vá” cho tên gọi mơ hồ hoặc một phương thức làm quá nhiều việc.
+Comments are often used as a "band-aid" for vague names or a method doing too much.
 
 ```java
-// s là tổng tiền chưa thuế; f là có ưu đãi.
-// Nếu f thì kiểm tra s lớn hơn 100 và tiếp tục ...
+// s is subtotal before tax; f indicates promotion eligibility.
+// If f then check s greater than 100 and continue ...
 if (f && s.compareTo(LIMIT) > 0) {
     // ...
 }
 ```
 
-Nếu có thể đổi thành:
+If this can be changed to:
 
 ```java
 boolean eligibleForPromotion =
@@ -432,11 +432,11 @@ if (eligibleForPromotion) {
 }
 ```
 
-thì nhiều bình luận trở nên không cần thiết. Sau khi tên đã đủ rõ, vẫn cần kiểm thử và có thể cần một câu giải thích **vì sao ngưỡng không bao gồm giá trị bằng** nếu đó là quyết định bất thường.
+then many comments become unnecessary. Once names are clear enough, tests are still needed, and a sentence explaining **why the threshold excludes equality** may still be worthwhile if that is an unusual decision.
 
-### 9.1. Khi nào trích xuất phương thức có ích?
+### 9.1. When Is Extracting a Method Helpful?
 
-Một khối xử lý nhiều bước có thể rõ hơn nếu tách thành các phương thức theo trách nhiệm:
+A multi-step block can become clearer when split into methods by responsibility:
 
 ```java
 validateOrder(command);
@@ -444,182 +444,182 @@ reserveInventory(command);
 recordAcceptedOrder(command);
 ```
 
-Nhưng tách thành `part1()`, `part2()`, `part3()` hoặc tạo nhiều lớp chỉ để né bình luận không tự làm mã tốt hơn. Tên phương thức phải truyền đạt **quy tắc hoặc ý định thực**, và việc chia tách không được làm mất transaction, thứ tự hoặc tính nhất quán.
+However, splitting into `part1()`, `part2()`, `part3()` or creating many classes merely to avoid comments does not automatically improve code. Method names must convey **real rules or intent**, and splitting must not break transactions, ordering, or consistency.
 
-### 9.2. Khi nào bình luận vẫn cần thiết?
+### 9.2. When Are Comments Still Necessary?
 
-- Một thuật toán tiêu chuẩn nhưng khó nhận ra có thể hưởng lợi từ tên thuật toán, bất biến và tham chiếu nguồn đáng tin cậy.
-- Một giải pháp vòng tránh tương thích có thể có tên rõ mà **lý do chưa thể bỏ** vẫn cần bình luận.
-- Một quyết định ưu tiên điều kiện có thể nằm trong bảng quyết định; bình luận ngắn liên kết với bảng có ích nếu logic trông trái trực giác.
-- Một tối ưu có cấu trúc khó hơn bình thường có thể cần liên kết với phép đo để tránh bị “đơn giản hóa” rồi làm xấu hiệu năng.
-- Một đường khôi phục dữ liệu có thể cần giải thích tại sao chấp nhận trạng thái trung gian và ai chịu trách nhiệm xử lý tiếp.
+- A standard yet hard-to-recognize algorithm can benefit from naming the algorithm, invariants, and referencing a reliable source.
+- A compatibility workaround may have clear names yet **why it cannot be removed yet** still needs a comment.
+- A condition-priority rule might live in a decision table; a short comment linking to the table helps if the logic looks counter-intuitive.
+- An optimization with a trickier structure than usual may need a link to measurements to prevent someone from "simplifying" it and hurting performance.
+- A data recovery path may need to explain why an intermediate state is accepted and who owns follow-up handling.
 
-**Không lấy độ dài bình luận làm mục tiêu.** Thông tin giúp người sửa ra quyết định đúng mới là giá trị cần tối ưu.
+**Do not optimize for comment length.** Information that helps the editor make the right decision is the value to optimize for.
 
-## 10. TODO, FIXME và workaround: ghi điều kiện hoàn tất, không để lại lời hứa mơ hồ
+## 10. TODO, FIXME, and Workarounds: State Completion Criteria, Not Vague Promises
 
-Các ghi chú `TODO` hoặc `FIXME` có thể hữu ích khi còn công việc có chủ đích. Nhưng `// TODO: fix later`, `// HACK` hay `// optimize someday` không cho người khác biết lỗi nào, độ nghiêm trọng ra sao hoặc khi nào có thể gỡ bỏ.
+`TODO` or `FIXME` notes can be useful when intentional follow-up work remains. Yet `// TODO: fix later`, `// HACK`, or `// optimize someday` fails to tell anyone which bug, how severe, or when it can be removed.
 
-Thay vì:
+Instead of:
 
 ```java
 // TODO: remove old stuff.
 useLegacyCustomerField(payload);
 ```
 
-Có thể viết, nếu đã có kế hoạch thật:
+You can write, if a real plan exists:
 
 ```java
-// TODO(COMPAT-42): bỏ alias customer_id khi các phiên bản client
-// còn hỗ trợ đã chuyển sang customerId; kiểm tra metric sử dụng
-// trước khi xóa và cập nhật contract test cho đường chuyển đổi.
+// TODO(COMPAT-42): remove customer_id alias once all supported client
+// versions have migrated to customerId; verify usage metrics before
+// deleting and update contract tests for the transition path.
 useLegacyCustomerField(payload);
 ```
 
-`COMPAT-42` trong ví dụ là **mã công việc giả định**. Không tạo mã ticket giả trong dự án thật; dùng liên kết hoặc định danh đã có. Nếu chưa có kế hoạch chính thức, ghi thẳng rủi ro và người cần xác nhận, không bịa một thời điểm gỡ bỏ.
+`COMPAT-42` in the example is a **hypothetical work item ID**. Never invent fake ticket IDs in real projects; use existing links or identifiers. If no formal plan exists yet, state the risk and who must confirm directly, rather than inventing a removal date.
 
-### 10.1. Phân biệt workaround có chủ đích với lỗi chưa sửa
+### 10.1. Distinguish Intentional Workarounds From Unfixed Bugs
 
-| Loại ghi chú | Khi có ích | Thông tin tối thiểu |
+| Note Type | When Useful | Minimum Information |
 | --- | --- | --- |
-| `TODO` | Công việc được hoãn có kiểm soát | Điều kiện cần làm, lý do hoãn, nguồn theo dõi |
-| `FIXME` | Khiếm khuyết đã biết cần sửa | Hậu quả, điều kiện kích hoạt, liên kết lỗi và mức ưu tiên |
-| Workaround | Phải đi đường vòng do hạn chế đã xác nhận | Hạn chế cụ thể, rủi ro, điều kiện gỡ bỏ |
-| Compatibility note | Duy trì hành vi cũ cho caller/dữ liệu còn được hỗ trợ | Đối tượng phụ thuộc, cách đo khi có thể dừng |
-| Performance note | Cấu trúc phức tạp do bottleneck đã đo | Workload, giả thuyết, kết quả hoặc nơi tìm báo cáo |
+| `TODO` | Controlled deferred work | Condition to act, reason for deferring, tracking reference |
+| `FIXME` | Known defect needing repair | Consequence, trigger condition, bug link, and priority |
+| Workaround | Forced detour due to confirmed limitation | Specific limitation, risk, removal condition |
+| Compatibility note | Preserving old behavior for supported callers/data | Dependent audience, how to measure when safe to stop |
+| Performance note | Complex structure due to measured bottleneck | Workload, hypothesis, results, or where to find report |
 
-Không nên để TODO trở thành giải pháp thay thế việc sửa một lỗi nghiêm trọng đang gây mất tiền hoặc dữ liệu. Bình luận có thể ghi lại nợ kỹ thuật, nhưng **việc chấp nhận rủi ro phải có chủ sở hữu và quy trình ưu tiên phù hợp**.
+Never let a TODO substitute for fixing a critical bug causing financial or data loss. Comments can document technical debt, but **accepting risk must have an owner and proper prioritization process**.
 
-## 11. Bình luận là dữ liệu cần bảo trì cùng hành vi
+## 11. Comments Are Data That Must Be Maintained With Behavior
 
-Bình luận có thể **lỗi thời** trong nhiều cách: ngưỡng đã đổi, API cũ không còn được hỗ trợ, SDK đã sửa bug, test đã thay, hoặc lời giải thích thiết kế ban đầu không còn đúng.
+Comments can go **stale** in many ways: thresholds change, legacy APIs are sunset, an SDK fixes a bug, tests change, or the original design explanation no longer holds.
 
-Một quy trình tốt khi sửa code:
+A good workflow when modifying code:
 
-1. **Đọc lý do hiện có:** nhận diện điều kiện, sự cố hoặc cam kết đã thúc đẩy thiết kế.
-2. **Xác minh lý do còn hiệu lực:** xem hợp đồng được duyệt, test liên quan và dữ liệu vận hành nếu thay đổi phụ thuộc vào chúng.
-3. **Đổi code và bình luận trong cùng thay đổi:** không để comment nói về nhánh đã bị xóa hoặc kết quả cũ.
-4. **Cập nhật test và tài liệu hợp đồng:** nếu thay đổi hành vi có chủ đích, diễn đạt rõ sự thay đổi.
-5. **Xóa bình luận không còn cần:** khi tên/kiểu/tách phương thức đã thể hiện đủ hoặc lý do không còn tồn tại.
-6. **Giữ lịch sử ở nơi phù hợp:** nếu bối cảnh dài còn giá trị, liên kết tới tài liệu quyết định thay vì nhồi cả lịch sử vào thân hàm.
+1. **Read existing rationale:** identify conditions, incidents, or commitments that drove the design.
+2. **Verify the rationale still holds:** check approved contracts, related tests, and operational data if the change depends on them.
+3. **Update code and comments in the same change:** do not leave comments describing deleted branches or old results.
+4. **Update tests and contract docs:** if behavior changed intentionally, express the change clearly.
+5. **Delete unneeded comments:** when names/types/method extraction express enough or the reason no longer exists.
+6. **Keep history in the right place:** if long context still has value, link to a decision doc instead of stuffing entire history into a method body.
 
-### 11.1. Bình luận và code mâu thuẫn: tin điều gì?
+### 11.1. Comment and Code Contradict: Which Do You Trust?
 
-Khi thấy:
+When you see:
 
 ```java
-// Không bao gồm đúng deadline.
+// Excludes exact deadline.
 return !evaluatedAt.isAfter(deadline);
 ```
 
-Code hiện tại **bao gồm** deadline, còn bình luận nói ngược lại. Không nên chọn một phía chỉ từ cảm giác. Cần kiểm tra hợp đồng đã xác nhận, các test biên, quyết định nghiệp vụ và hành vi thực của hệ thống. Sau đó sửa logic hoặc sửa bình luận (hoặc cả hai) cho thống nhất.
+Current code **includes** the deadline, while the comment says the opposite. Do not pick a side by gut feeling. Check the confirmed contract, boundary tests, business decisions, and actual system behavior. Then fix the logic or fix the comment (or both) so they align.
 
-Một bình luận sai có thể nằm rất lâu vì không được compiler kiểm tra. Vì thế **review comment là review một phần của hợp đồng tri thức**, không chỉ sửa chính tả.
+A wrong comment can linger for a long time because the compiler does not check it. Hence **reviewing comments is reviewing part of the knowledge contract**, not just proofreading spelling.
 
-### 11.2. Khi nào comment chứa số đo?
+### 11.2. When Do Comments Include Measurements?
 
-Ví dụ:
+Example:
 
 ```java
-// Với workload lọc hàng chục nghìn bản ghi, benchmark đã ghi nhận
-// linear search chiếm phần đáng kể CPU; giữ index này cho đường nóng.
-// Xem báo cáo hiệu năng của bản phát hành tương ứng trước khi đổi.
+// On workloads filtering tens of thousands of records, benchmarks showed
+// linear search taking substantial CPU; keep this index on the hot path.
+// Check the corresponding release performance report before changing.
 Map<String, Account> accountById = buildIndex(accounts);
 ```
 
-Đây là **mẫu bình luận**, không phải tuyên bố về một phép đo đã chạy trong bài học. Trong code thật, cần liên kết đến báo cáo đo có phiên bản, dữ liệu, môi trường và kết quả cụ thể. Tránh các câu không thể kiểm chứng như “nhanh hơn 100 lần” khi không biết workload, JVM hay cách đo.
+This is a **comment template**, not a claim about a benchmark run in this lesson. In real code, link to a measurement report with version, dataset, environment, and concrete results. Avoid unverifiable claims like "100x faster" without knowing the workload, JVM, or measurement method.
 
-Nếu tối ưu không còn đem lại lợi ích hoặc chi phí bộ nhớ đã thay đổi, bình luận và thiết kế phải được xem lại.
+If the optimization no longer delivers benefit or memory costs have changed, both the comment and design must be revisited.
 
-## 12. Quy trình review bình luận bằng những câu hỏi cụ thể
+## 12. Comment Review Process Using Concrete Questions
 
-Trong một pull request, hãy đọc comment như người sẽ bảo trì đoạn mã sau vài tháng.
+In a pull request, read comments as someone who will maintain the code months later.
 
-| Câu hỏi review | Cách đánh giá |
+| Review Question | How to Evaluate |
 | --- | --- |
-| Bình luận có nói điều mã chưa tự thể hiện không? | Nếu chỉ lặp cú pháp, cân nhắc xóa hoặc đổi tên code |
-| Có nêu lý do của quyết định bất thường không? | Nêu ràng buộc, hậu quả khi thay đổi hoặc điều kiện ngoại lệ |
-| Có khẳng định điều đã được kiểm chứng không? | Nếu nói “nguyên tử”, “không trùng”, “luôn đúng”, yêu cầu bằng chứng |
-| Có đủ ngữ cảnh để kiểm tra lại không? | Khi cần, liên kết test, hợp đồng, issue hoặc ADR thật |
-| Đúng với phiên bản code sau thay đổi không? | So từng nhánh và từng điểm biên với chú thích |
-| Có lộ thông tin nhạy cảm không? | Không đưa token, thông tin cá nhân hoặc bí mật vào comment |
-| Bình luận có quá dài vì thiết kế khó hiểu không? | Cân nhắc tách trách nhiệm, tên/kiểu có ý nghĩa |
-| Có mô tả giá trị biên và thứ tự ưu tiên không? | Với logic dễ hiểu sai, bổ sung test để bảo vệ |
-| Javadoc có thể được caller tin không? | Tham số, kết quả, lỗi và tác dụng phụ phải khớp hành vi thực |
-| Có TODO vô chủ hoặc vô hạn không? | Làm rõ rủi ro, người theo dõi hoặc điều kiện hoàn tất |
+| Does the comment say something code doesn't already show? | If it just repeats syntax, consider deleting or renaming code |
+| Does it explain why an unusual decision was made? | States constraints, impact of change, or exception conditions |
+| Does it claim something that was verified? | If it says "atomic", "deduplicated", "always true", demand evidence |
+| Is there enough context to re-verify? | When needed, links to real tests, contracts, issues, or ADRs |
+| Accurate for the code version after changes? | Compare every branch and boundary against the annotation |
+| Any sensitive info leaked? | No tokens, personal data, or secrets in comments |
+| Is the comment long because the design is hard to follow? | Consider splitting responsibilities, meaningful names/types |
+| Are boundary values and precedence described? | For error-prone logic, add tests to protect them |
+| Can callers trust the Javadoc? | Parameters, results, errors, and side effects match real behavior |
+| Any ownerless or open-ended TODOs? | Clarify risk, owner, or completion criteria |
 
-Một góp ý review cụ thể hơn “comment chưa tốt” là:
+A review note more actionable than "comment isn't good" is:
 
-> “Bình luận nói timeout nghĩa là giao dịch thất bại, nhưng cổng thanh toán có thể đã xử lý trước khi mất phản hồi. Cần làm rõ hợp đồng trạng thái chưa xác định và test đối soát; không nên chỉ đổi câu chữ.”
+> "The comment says timeout means the transaction failed, but the payment gateway may have processed it before the response was lost. Clarify the unknown-state contract and add reconciliation tests; don't just reword the text."
 
-Điều quan trọng là người review nhận ra **nguy cơ thiết kế nằm sau lời bình luận**, không chỉ tối ưu cách viết tiếng Việt.
+What matters is that the reviewer spots the **design risk behind the comment**, not just polishing prose phrasing.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-### Bài 1 — Xóa bình luận tường thuật
+### Exercise 1 — Removing Narrative Comments
 
-Cho đoạn sau:
+Given the snippet:
 
 ```java
-// Đặt total bằng 0.
+// Set total to 0.
 BigDecimal total = BigDecimal.ZERO;
-// Lặp qua các sản phẩm.
+// Loop through items.
 for (LineItem item : items) {
-    // Cộng tiền của sản phẩm vào tổng.
+    // Add item price to total.
     total = total.add(item.price());
 }
 ```
 
-Hãy xóa những bình luận không bổ sung thông tin. Sau đó giải thích vì sao vẫn cần kiểm tra xem `price()` có thực sự là tổng tiền dòng hàng hay chỉ là giá một đơn vị. Có nên đổi tên hoặc sửa phép tính trước khi viết comment không?
+Delete comments that add no information. Then explain why you still need to verify whether `price()` is truly the line-item subtotal or just a unit price. Should you rename or fix the calculation before writing a comment?
 
-### Bài 2 — Thêm lý do cho biên ngày
+### Exercise 2 — Adding Rationale for a Date Boundary
 
-Một API cho phép hủy đặt phòng đến đúng 18:00 theo múi giờ của địa điểm lưu trú. Code đang dùng `localTime.isAfter(deadline)` để từ chối, nhưng người sửa định đổi sang `!localTime.isBefore(deadline)`.
+An API allows cancelling a hotel booking up to 18:00 in the property's timezone. Code currently uses `localTime.isAfter(deadline)` to reject, and an editor plans to change it to `!localTime.isBefore(deadline)`.
 
-Hãy viết bình luận hoặc Javadoc làm rõ **đúng 18:00 có được hủy hay không**, phân biệt `LocalTime` với mốc thời gian thực khi có múi giờ, và đề xuất hai test tại đúng deadline và sau deadline.
+Write a comment or Javadoc clarifying **whether exactly 18:00 can be cancelled**, distinguish `LocalTime` from an actual instant when timezones are involved, and propose two tests at the exact deadline and after the deadline.
 
-### Bài 3 — Bình luận tạo tự tin sai
+### Exercise 3 — Comments Creating False Confidence
 
-Đoạn code:
+Snippet:
 
 ```java
-// Giao dịch đảm bảo chỉ gửi email đúng một lần.
+// Transaction guarantees email is sent only once.
 emailClient.send(message);
 ```
 
-Hãy phân tích vì sao lời khẳng định chưa có cơ sở khi mạng timeout hoặc service restart. Viết lại một chú thích trung thực về **điều chưa được bảo đảm** và nêu cần kiểm thử/tái thiết kế gì để có yêu cầu chống gửi trùng.
+Analyze why the claim is ungrounded when network timeouts or service restarts occur. Rewrite an honest comment about **what is not yet guaranteed** and state what tests/redesign are needed to achieve deduplication.
 
-### Bài 4 — Tương thích API lâu dài
+### Exercise 4 — Long-Term API Compatibility
 
-Một serializer vẫn xuất field `customer_id` dù API mới dùng `customerId`. Một lập trình viên muốn xóa field cũ vì “không theo naming convention”.
+A serializer still outputs the field `customer_id` even though the new API uses `customerId`. A developer wants to delete the old field because it "doesn't follow naming conventions".
 
-Hãy viết bình luận ngắn giải thích ràng buộc tương thích, điều kiện có thể gỡ field cũ, đồng thời đề xuất contract test cho client cũ. Nếu không biết client nào còn phụ thuộc, bình luận nên thể hiện sự chưa chắc chắn ra sao?
+Write a short comment explaining the compatibility constraint and conditions to remove the old field, and propose a contract test for legacy clients. If it is unknown which clients still depend on it, how should the comment express that uncertainty?
 
-### Bài 5 — TODO có thể hành động
+### Exercise 5 — Actionable TODO
 
-Cho ghi chú `// TODO: optimize this` cạnh đoạn code xử lý 20 bản ghi mỗi request. Hãy mô tả bằng chứng cần có trước khi tối ưu, viết lại ghi chú theo dạng **giả thuyết, phép đo và ngưỡng xem xét** hoặc quyết định xóa TODO nếu chưa có vấn đề thực.
+Given `// TODO: optimize this` next to code processing 20 records per request. Describe the evidence needed before optimizing, rewrite the note in the form of **hypothesis, measurement, and revisit threshold**, or decide to delete the TODO if no real problem exists.
 
-### Bài 6 — Comment sai sau refactor
+### Exercise 6 — Stale Comment After Refactoring
 
-Một phương thức đã đổi từ đọc database trực tiếp sang gọi API đối tác, nhưng Javadoc vẫn cam kết “trả `Optional.empty()` khi không có bản ghi; mọi lỗi I/O đều được thử lại ba lần”. API mới có thể timeout và chưa xác định kết quả.
+A method changed from reading the database directly to calling a partner API, yet its Javadoc still promises "returns `Optional.empty()` when no record exists; all I/O errors are retried three times". The new API can time out with an indeterminate outcome.
 
-Hãy xác định tài liệu nào đang sai, điều gì phải hỏi bên cung cấp mới, các trạng thái caller cần phân biệt và test nào chứng minh hợp đồng đã cập nhật.
+Identify which documentation is wrong, what must be asked of the new provider, which states callers need to distinguish, and which tests prove the updated contract.
 
-### Bài 7 — Comment hay kiểm thử?
+### Exercise 7 — Comment or Test?
 
-Trong mã có bình luận “không bao giờ cho phép tồn kho âm”, nhưng cập nhật được thực hiện bằng chuỗi đọc rồi ghi không có ràng buộc đồng thời. Hãy đề xuất thay đổi thiết kế dữ liệu, loại kiểm thử cần bổ sung và một bình luận ngắn giải thích **vì sao dùng cập nhật nguyên tử/constraint** thay vì chỉ lặp lại tên phương thức.
+Code has a comment "never allow negative inventory", yet updates are performed via a read-then-write sequence without concurrency constraints. Propose a data design change, the type of test to add, and a short comment explaining **why atomic updates/constraints are used** rather than repeating the method name.
 
-Với mỗi bài, hãy trả lời theo ba tiêu chí: **thông tin code đã tự thể hiện**, **lý do/hợp đồng còn thiếu**, và **cách xác minh điều được bình luận thực sự đúng**.
+For each exercise, answer along three criteria: **what the code already expresses**, **what rationale/contract is missing**, and **how to verify the commented claim is actually true**.
 
-## 14. Ghi nhớ
+## 14. Takeaways
 
-- **Mã nguồn nên nói rõ nó làm gì** bằng tên, kiểu và luồng xử lý; bình luận không nên chỉ thuật lại câu lệnh.
-- **Bình luận có giá trị nói rõ vì sao**: ràng buộc nghiệp vụ, tương thích, xử lý lỗi, thứ tự ưu tiên, giải pháp vòng tránh hoặc đánh đổi kỹ thuật.
-- **Javadoc công khai là ngoại lệ quan trọng của quy tắc “chỉ viết why”**: nó còn phải mô tả hợp đồng đầu vào, kết quả, lỗi và tác dụng phụ mà caller có quyền dựa vào.
-- **Không dùng comment để thay cơ chế đúng đắn**: idempotency, transaction, quyền truy cập, phục hồi và tính đồng thời cần được thực thi, kiểm thử và quan sát.
-- **Nếu phải giải thích từng dòng, hãy xem lại code**: tên rõ, phương thức có trách nhiệm, kiểu miền nghiệp vụ và test thường hiệu quả hơn một lớp bình luận dài.
-- **TODO phải có ý nghĩa vận hành**: nêu lý do, rủi ro, điều kiện hoàn tất và nơi theo dõi khi cần, không chỉ để lại lời hứa “sửa sau”.
-- **Bình luận phải được bảo trì** cùng code và tài liệu. Một chú thích sai có thể làm hại tính đáng tin cậy nhiều hơn việc thiếu chú thích.
-- **Test và bình luận bổ trợ nhau**: bình luận giúp hiểu lựa chọn, test giúp phát hiện khi hành vi đã được cam kết bị thay đổi.
+- **Source code should clearly state what it does** through names, types, and control flow; comments should not just narrate statements.
+- **Valuable comments state why**: business constraints, compatibility, error handling, precedence order, workarounds, or technical trade-offs.
+- **Public Javadoc is an important exception to the "only write why" rule**: it must also describe the input, result, error, and side-effect contract callers have a right to rely on.
+- **Do not use comments to replace correctness mechanisms**: idempotency, transactions, access control, recovery, and concurrency must be enforced, tested, and observed.
+- **If you have to explain every line, revisit the code**: clear names, single-purpose methods, domain types, and tests are usually more effective than a layer of long comments.
+- **TODOs must be operationally meaningful**: state reason, risk, completion criteria, and tracking reference when needed, not just a "fix later" promise.
+- **Comments must be maintained** alongside code and docs. A wrong annotation can harm reliability more than a missing one.
+- **Tests and comments complement each other**: comments help understand choices; tests detect when committed behavior is changed.
 
-Một bình luận tốt là câu trả lời cho câu hỏi mà người bảo trì sẽ phải đặt ra: **“Nếu cách này trông kỳ lạ hoặc phức tạp hơn cần thiết, điều gì sẽ bị phá vỡ nếu tôi thay đổi nó?”** Khi lời giải thích đủ chính xác, có thể kiểm chứng và đặt đúng chỗ, tài liệu trở thành một phần hữu ích của mã nguồn **đáng tin cậy, dễ hiểu và dễ thay đổi**.
+A good comment answers the question a future maintainer will have to ask: **"If this looks strange or more complex than necessary, what will break if I change it?"** When the explanation is accurate, verifiable, and placed appropriately, documentation becomes a useful part of **reliable, understandable, and changeable** source code.

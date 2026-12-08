@@ -1,87 +1,87 @@
-# Tạo tình huống tái hiện tối thiểu cho lỗi tương tác aspect
+# Creating a Minimal Reproducible Example for Aspect Interaction Bugs
 
-## 1. Mục tiêu và vấn đề cần giải quyết
+## 1. Goal and Problem to Solve
 
-Khi nhiều aspect cùng tác động lên một join point, lỗi có thể chỉ xuất hiện **khi các aspect hoạt động đồng thời**, dù từng aspect chạy đúng khi đứng riêng. Ví dụ: một aspect ghi dấu vết bao quanh một aspect thử lại thao tác; kết quả nghiệp vụ thành công nhưng hệ thống vẫn ghi nhận lỗi, tạo hai bản ghi theo dõi hoặc thực hiện tác dụng phụ nhiều lần.
+When multiple aspects affect the same join point, bugs may appear **only when those aspects run together**, even though each aspect behaves properly in isolation. For example: a tracing aspect wraps a retry aspect; the business outcome succeeds, yet the system still logs an error, creates two trace records, or executes side effects multiple times.
 
-**Tình huống tái hiện tối thiểu** (minimal reproducible example, MRE) là chương trình nhỏ nhất vẫn tái hiện **đúng triệu chứng cần điều tra**, có bước chạy, đầu vào, điều kiện môi trường, kết quả thực tế và kết quả mong đợi rõ ràng. “Tối thiểu” không có nghĩa là xóa hết mọi chi tiết: phải giữ các điều kiện làm phát sinh tương tác aspect.
+A **minimal reproducible example** (MRE) is the smallest program that still reproduces **the exact symptom under investigation**, with explicit run steps, inputs, environment conditions, actual output, and expected output. "Minimal" does not mean deleting every detail: you must retain the conditions that trigger the aspect interaction.
 
-Sau bài này, bạn có thể:
-- Xác định join point, pointcut, advice, thứ tự bao quanh và cơ chế áp dụng aspect liên quan trực tiếp đến lỗi.
-- Rút một ca lỗi lớn thành ví dụ nhỏ, độc lập, có hành vi quan sát được và kết quả xác định.
-- Tách tác động của từng aspect, thay đổi **một biến mỗi lần**, rồi chứng minh điều kiện cần để lỗi xảy ra.
-- Phân biệt lỗi logic advice với sai lệch do proxy, weaving, pointcut, lớp tải động hoặc dữ liệu chia sẻ.
-- Chuyển MRE thành kiểm thử hồi quy sau khi sửa.
+After this lesson, you will be able to:
+- Identify the join points, pointcuts, advice, wrapping order, and aspect application mechanism directly involved in the bug.
+- Reduce a large failure into a small, standalone example with observable behavior and deterministic output.
+- Isolate each aspect's effect, changing **one variable at a time**, and prove the necessary conditions for the bug.
+- Distinguish advice logic bugs from discrepancies caused by proxies, weaving, pointcuts, dynamic class loading, or shared state.
+- Turn the MRE into a regression test after fixing.
 
-**Phạm vi:** kiến thức AOP nói chung. Ví dụ chạy bằng JDK dynamic proxy để minh họa rõ chuỗi around-interceptor; những hệ AOP dùng compile-time weaving hoặc load-time weaving có cách bắt join point và cấu hình thứ tự riêng. Không mặc định một cơ chế đại diện cho mọi hệ AOP.
+**Scope:** general AOP knowledge. The example runs with JDK dynamic proxies to clearly illustrate an around-interceptor chain; AOP systems using compile-time or load-time weaving have their own join point interception and ordering configurations. Do not assume one mechanism represents every AOP system.
 
-## 2. Bản đồ các thành phần gây tương tác
+## 2. Map of Interaction-Causing Components
 
-| Thành phần | Câu hỏi chẩn đoán | Triệu chứng thường gặp |
+| Component | Diagnostic Question | Common Symptoms |
 | --- | --- | --- |
-| **Join point** | Chính xác lời gọi, thực thi, truy cập hay sự kiện nào được can thiệp? | Đặt log ở sai điểm; sự kiện bị ghi hai lần. |
-| **Pointcut** | Hai mẫu chọn điểm cắt có giao nhau ngoài dự kiến không? | Advice chạy cả ở hàm phụ, logger hoặc hàm được gọi lồng nhau. |
-| **Advice** | Before, after, after-returning, after-throwing hay around? | Nuốt/đổi ngoại lệ; thay giá trị trả về; bỏ qua thao tác đích. |
-| **Thứ tự/precedence** | Aspect nào nằm ngoài, aspect nào nằm trong chuỗi gọi? | Một lần thử lại tạo hai trace; hành vi sau lỗi khác nhau. |
-| **Proceed/continuation** | Advice around gọi tiếp mấy lần, trong nhánh nào? | Target chạy 0, 1 hoặc nhiều lần; lặp vô hạn; mất ngoại lệ gốc. |
-| **State và vòng đời** | Dữ liệu lưu ở aspect instance, theo đối tượng, thread hay lời gọi? | Rò trạng thái giữa các yêu cầu; lỗi phụ thuộc thứ tự chạy test. |
-| **Cơ chế áp dụng** | Proxy, compile-time weaving, load-time weaving hay mô hình khác? | Một lời gọi không được chặn; cùng mã nhưng khác hành vi khi chạy. |
+| **Join point** | Which exact call, execution, access, or event is intercepted? | Logs placed at wrong point; events recorded twice. |
+| **Pointcut** | Do two selection patterns overlap unexpectedly? | Advice runs on helpers, loggers, or nested calls too. |
+| **Advice** | Before, after, after-returning, after-throwing, or around? | Swallows/alters exceptions; replaces return values; skips target. |
+| **Order/precedence** | Which aspect sits outside, which sits inside the call chain? | One retry produces two traces; post-error behavior differs. |
+| **Proceed/continuation** | How many times and in which branches does around continue? | Target runs 0, 1, or many times; infinite loop; lost original exception. |
+| **State and lifecycle** | Is data stored per aspect instance, per object, per thread, or per call? | State leaks across requests; test order sensitivity. |
+| **Application mechanism** | Proxy, compile-time weaving, load-time weaving, or another model? | A call goes unintercepted; identical code behaves differently at runtime. |
 
-Trong around advice, **lồng nhau khác với chạy lần lượt**:
+In around advice, **nesting differs from sequential execution**:
 
 ~~~text
-TRACE ngoài RETRY:                 RETRY ngoài TRACE:
+TRACE outside RETRY:               RETRY outside TRACE:
 TRACE.before                      RETRY.begin
   RETRY.begin                       TRACE.before
     target()                          target()
-    retry nếu lỗi                   TRACE.error nếu lỗi
-    target() lần nữa                RETRY.repeat
+    retry on error                    TRACE.error on error
+    target() again                  RETRY.repeat
 TRACE.after                          TRACE.before
-                                       target() lần nữa
+                                       target() again
                                      TRACE.after
 ~~~
 
-Đây là hai cấu trúc có thể quan sát khác nhau ngay cả khi kết quả trả về giống nhau. Quy tắc precedence thực tế phụ thuộc công cụ AOP; cần ghi cấu hình và bằng chứng, không suy luận từ thứ tự các tệp, tên class hay vị trí khai báo.
+These are two observably different structures even when return values match. Actual precedence rules depend on the AOP tool; record config and evidence rather than inferring from file order, class names, or declaration order.
 
-## 3. Quy trình thu nhỏ lỗi có thể kiểm chứng
+## 3. Verifiable Bug-Minimization Workflow
 
-### Bước 1 — Đóng băng triệu chứng và hợp đồng mong đợi
+### Step 1 — Freeze Symptom and Expected Contract
 
-Viết một câu mô tả có thể đo được, chẳng hạn:
+Write a measurable statement, for example:
 
-> Với **một lời gọi nghiệp vụ**, nếu lần đầu ném lỗi tạm thời rồi lần thử lại thành công, kết quả phải là “OK”, target thực thi đúng hai lần và trace cấp yêu cầu chỉ bắt đầu **một lần**, không phát sinh cảnh báo lỗi cuối cùng.
+> For **one business call**, if the first attempt throws a transient error and the retry succeeds, the return value must be "OK", the target executes exactly twice, and the request-level trace starts only **once**, emitting no final error alert.
 
-Ghi đồng thời **kết quả thực tế**, không chỉ mô tả “aspect lỗi”. Chọn ít nhất một tín hiệu cho mỗi loại: thứ tự sự kiện, số lần gọi target, giá trị trả về, ngoại lệ, tác dụng phụ và thời điểm xuất hiện. Phân biệt *một yêu cầu logic* với *một lần thực thi vật lý*.
+Record the **actual result** alongside it, not merely "aspect broken." Choose at least one signal for each dimension: event order, target call count, return value, exceptions, side effects, and timing. Distinguish *one logical request* from *one physical execution*.
 
-### Bước 2 — Chụp điều kiện tái hiện
+### Step 2 — Capture Reproduction Conditions
 
-Ghi phiên bản JDK, hệ AOP/phiên bản và cách kích hoạt, đường biên đối tượng được chặn, cấu hình pointcut, precedence, loại weaving/proxy, các tùy chọn chạy và đầu vào. Với lỗi phụ thuộc chạy song song, ghi rõ số luồng, cách phối hợp, có hay không trạng thái tĩnh và vòng đời đối tượng. Không đưa dịch vụ ngoài, mạng hay thời gian thực vào MRE nếu chúng không phải điều kiện gây lỗi.
+Record JDK version, AOP engine/version and activation mode, intercepted object boundary, pointcut configs, precedence, weaving/proxy kind, launch flags, and inputs. For concurrency-dependent bugs, record thread count, coordination, static state presence, and object lifecycles. Omit external services, networks, or wall-clock dependencies from the MRE unless they are part of the failure condition.
 
-### Bước 3 — Giữ lại lát cắt nhỏ nhất
+### Step 3 — Keep Only the Smallest Slice
 
-Bắt đầu với **một target**, **một phương thức**, **hai aspect thật sự va chạm** và **một ca gọi**. Tách phụ thuộc bên ngoài thành giả lập xác định, dùng sự kiện lưu trong bộ nhớ thay cho log phân tán. Xóa từng phần và chạy lại sau mỗi lần xóa; thành phần nào xóa khiến lỗi biến mất là manh mối quan trọng. Giữ lại các phần bắt buộc cho cơ chế interception, ví dụ interface nếu đang dùng JDK proxy.
+Start with **one target**, **one method**, **the two colliding aspects**, and **one invocation case**. Replace external dependencies with deterministic stubs, using in-memory event lists instead of distributed logging. Delete pieces one by one and rerun after each deletion; whichever removal makes the bug vanish is a crucial clue. Retain parts required by the interception mechanism—for instance, an interface if using JDK proxies.
 
-### Bước 4 — Xây ma trận cô lập
+### Step 4 — Build an Isolation Matrix
 
-Chạy theo cùng một đầu vào và điều kiện đặt lại trạng thái:
+Run with the same input and reset state between runs:
 
-1. Không aspect: xác nhận target và phép thử lỗi tạm thời hoạt động theo thiết kế.
-2. Chỉ aspect A: xác nhận hành vi riêng của A.
-3. Chỉ aspect B: xác nhận hành vi riêng của B.
-4. A ngoài B: ghi chuỗi sự kiện và kết quả.
-5. B ngoài A (nếu cấu hình cho phép): chỉ đổi thứ tự, ghi lại cùng các quan sát.
+1. No aspects: verify the target and transient-error simulation work as designed.
+2. Aspect A only: verify A's standalone behavior.
+3. Aspect B only: verify B's standalone behavior.
+4. A outside B: record event sequence and outcome.
+5. B outside A (if config allows): change only order, record the same observations.
 
-Nếu lỗi chỉ xảy ra ở một tổ hợp, bạn đã thu hẹp được nguyên nhân. Nếu lỗi xuất hiện cả khi chỉ có A, xem lại chính A và giả định ban đầu. Nếu không tái hiện, kiểm tra sự khác nhau giữa bản tối thiểu và chương trình gốc: điểm cắt, kiểu join point, cơ chế áp dụng, lớp tải động, đối tượng bị chặn và vòng đời.
+If the bug occurs in only one combination, you have narrowed down the cause. If it occurs with A alone, re-examine A and initial assumptions. If it does not reproduce, check differences between the minimal slice and the original program: pointcuts, join point kinds, application mechanisms, dynamically loaded classes, intercepted objects, and lifecycles.
 
-### Bước 5 — Biến mô tả thành bằng chứng
+### Step 5 — Turn the Description into Evidence
 
-MRE phải có mã đầy đủ, lệnh chạy, stdout/ngoại lệ mong đợi, biểu đồ thứ tự hoặc danh sách sự kiện và tiêu chí PASS/FAIL. Chốt **một giả thuyết mỗi lượt**: ví dụ “đặt TRACE vào trong RETRY khiến TRACE quan sát hai attempt, nên ghi một lỗi tạm thời đã được khôi phục”.
+The MRE must have complete code, run commands, expected stdout/exceptions, an order diagram or event list, and PASS/FAIL criteria. State **one hypothesis per round**: e.g., "placing TRACE inside RETRY makes TRACE observe both attempts, logging a recovered transient failure."
 
-## 4. MRE Java 17+: hai hành vi quanh một lời gọi
+## 4. Java 17+ MRE: Two Behaviors Around One Call
 
-Tình huống giả định có hai aspect theo ngữ nghĩa: **TRACE** theo dõi một yêu cầu và **RETRY** thử lại một lần khi gặp IllegalStateException. Target thất bại xác định ở lần thực thi đầu tiên và thành công ở lần thứ hai. Chuỗi around được tạo bằng JDK dynamic proxy và danh sách interceptor để ta **kiểm soát chính xác thứ tự**, không phụ thuộc trình biên dịch AOP bên ngoài.
+Consider two semantic aspects: **TRACE** tracks a request and **RETRY** retries once on `IllegalStateException`. The target fails deterministically on the first execution and succeeds on the second. The around chain is built with a JDK dynamic proxy and an explicit interceptor list so we **control exact ordering** without external AOP compiler dependencies.
 
-Lưu mã sau thành **AspectInteractionRepro.java**:
+Save the code below as **AspectInteractionRepro.java**:
 
 ~~~java
 import java.lang.reflect.InvocationTargetException;
@@ -185,14 +185,14 @@ public class AspectInteractionRepro {
 }
 ~~~
 
-Biên dịch và chạy bằng **JDK 17 trở lên**, trong thư mục chứa tệp:
+Compile and run on **JDK 17 or later**, in the directory containing the file:
 
 ~~~bash
 javac AspectInteractionRepro.java
 java AspectInteractionRepro
 ~~~
 
-Stdout đã được kiểm tra với JDK 21 (mã chỉ dùng tính năng có ở Java 17):
+Stdout verified on JDK 21 (code uses Java 17 features only):
 
 ~~~text
 TRACE then RETRY => OK
@@ -203,72 +203,72 @@ retry.begin | trace.before | target:1 | trace.error | retry.repeat | trace.befor
 trace.before count=2
 ~~~
 
-**Giải thích theo từng tầng:**
+**Layer-by-layer explanation:**
 
-- **ServiceImpl.execute()** tăng bộ đếm và phát lỗi ở attempt 1; attempt 2 trả “OK”. Mỗi scenario tạo ServiceImpl mới nên kết quả không phụ thuộc lần chạy trước.
-- **Proceed** biểu diễn continuation: gọi nó sẽ đi tới interceptor tiếp theo hoặc target. Một advice around có thể gọi continuation nhiều lần; trong ví dụ, RETRY gọi lại đúng một lần khi nhận lỗi quy định.
-- **TRACE** bao quanh toàn bộ continuation của nó. Nếu TRACE nằm ngoài RETRY, lỗi tạm thời được RETRY xử lý bên trong và TRACE chỉ thấy kết quả cuối cùng.
-- Nếu **RETRY nằm ngoài TRACE**, mỗi attempt tạo một lượt đi qua TRACE. TRACE ghi trace.error cho attempt đầu dù yêu cầu cuối cùng thành công; trace.before xuất hiện hai lần.
-- **Proxy.newProxyInstance** là một cách hiện thực interception qua interface, phù hợp để cô lập logic tương tác. Nó không tự thực hiện pointcut weaving lên mọi join point và không chứng minh những giới hạn của một hệ weaving khác.
+- **`ServiceImpl.execute()`** increments its counter and throws on attempt 1; attempt 2 returns `"OK"`. Each scenario creates a fresh `ServiceImpl` so runs do not depend on prior runs.
+- **`Proceed`** represents continuation: calling it advances to the next interceptor or the target. An `around` advice can invoke continuation multiple times; here `RETRY` calls it a second time upon catching the specified error.
+- **`TRACE`** wraps its entire continuation. When `TRACE` sits outside `RETRY`, the transient error is handled internally by `RETRY` and `TRACE` sees only the final outcome.
+- When **`RETRY` sits outside `TRACE`**, each attempt passes through `TRACE`. `TRACE` records `trace.error` for the first attempt even though the overall request succeeds; `trace.before` occurs twice.
+- **`Proxy.newProxyInstance`** implements interface-based interception, well suited for isolating ordering logic. It does not perform pointcut weaving across arbitrary join points and does not prove the limits of a different weaving system.
 
-Trong hợp đồng “TRACE đếm một lần cho mỗi yêu cầu logic”, tình huống thứ hai là **triệu chứng lỗi có thể tái hiện**: cùng kết quả “OK” nhưng thừa một trace và một bản ghi lỗi đã được phục hồi. Nếu yêu cầu thực tế là “một trace cho mỗi attempt”, tình huống thứ hai lại hợp lệ. Vì thế trước khi sửa cần xác nhận **ngữ nghĩa mong đợi**, không gọi mọi kết quả khác nhau là bug.
+Under the contract "TRACE counts once per logical request," the second case is **a reproducible bug symptom**: identical `"OK"` outcome, yet an extra trace and a logged recovered error. If the actual requirement is "one trace per attempt," the second case is valid instead. Therefore, confirm **intended semantics** before labeling any difference a bug.
 
-**Giới hạn chủ ý của ví dụ:** Đây là môi trường một luồng, interface proxy, exception đã định trước và thứ tự chain do mã đặt trực tiếp. Không kiểm tra recursion, gọi nội bộ trên cùng đối tượng, phương thức không qua proxy, weaving bytecode hay race condition; nếu đó là phần gây lỗi thật thì MRE kế tiếp phải giữ lại cơ chế tương ứng.
+**Intentional limitations of the example:** Single-threaded environment, interface proxy, predetermined exception, and chain order hard-coded directly. It does not test recursion, self-calls on the same object, non-proxied methods, bytecode weaving, or race conditions; if any of those are the real trigger, the next MRE must retain that corresponding mechanism.
 
-## 5. Đọc bằng chứng và khoanh vùng nguyên nhân
+## 5. Reading Evidence and Isolating the Root Cause
 
-Đầu tiên đối chiếu **trạng thái kết thúc** và **đường đi**. Chỉ kiểm tra giá trị “OK” sẽ bỏ sót lỗi tương tác, bởi hai nhánh đều thành công. Đếm số lần target và advice chạy; ghi số lần continuation được gọi. Nếu hệ thống có metric hoặc thông báo lỗi, phân biệt lỗi attempt đã được phục hồi với lỗi cuối cùng của lời gọi logic.
+First compare **final state** and **execution path**. Checking only the `"OK"` return value misses the interaction bug because both branches succeed. Count target and advice executions; record continuation invocation counts. If the system emits metrics or error alerts, distinguish recovered attempt errors from logical-call failures.
 
-Một bảng quan sát tối thiểu cho ví dụ:
+Minimal observation table for the example:
 
-| Biến thể | Giá trị trả về | Target thực thi | TRACE bắt đầu | TRACE ghi lỗi | Đạt hợp đồng trace/yêu cầu? |
+| Variant | Return Value | Target Executions | TRACE Starts | TRACE Errors | Meets Trace/Request Contract? |
 | --- | --- | ---: | ---: | ---: | --- |
-| TRACE ngoài RETRY | OK | 2 | 1 | 0 | Có |
-| RETRY ngoài TRACE | OK | 2 | 2 | 1 | Không |
+| TRACE outside RETRY | OK | 2 | 1 | 0 | Yes |
+| RETRY outside TRACE | OK | 2 | 2 | 1 | No |
 
-**Giả thuyết được chứng minh ở cấp MRE:** Thứ tự lồng around thay đổi phạm vi mà TRACE quan sát. TRACE ngoài RETRY thấy một yêu cầu đã phục hồi; TRACE trong RETRY nhìn từng attempt, bao gồm exception trung gian. Đây là lời giải thích cho kết quả thử nghiệm, **chưa tự động chứng minh** một ứng dụng thực tế dùng cùng precedence hay cùng cơ chế proxy.
+**Hypothesis proved at MRE level:** Around nesting order alters the scope `TRACE` observes. `TRACE` outside `RETRY` sees one recovered request; `TRACE` inside `RETRY` sees individual attempts, including intermediate exceptions. This explains the experiment's result; **it does not automatically prove** a production app uses the same precedence or proxy mechanism.
 
-Để đi từ MRE về ứng dụng, so sánh bằng chứng tại từng ranh giới: lời gọi đi qua proxy hay mã đã woven, điểm cắt thực sự khớp bao nhiêu lần, thứ tự before/around/after, số lần proceed, xử lý ngoại lệ trước/sau advice, và đối tượng/thread nào giữ state.
+To bridge back from the MRE to the application, compare evidence at each boundary: whether calls pass through proxies or woven code, how many times pointcuts actually match, `before`/`around`/`after` order, `proceed` counts, exception handling before/after advice, and which objects/threads hold state.
 
-## 6. Mở rộng MRE theo nhóm lỗi tương tác
+## 6. Extending MREs by Interaction Bug Category
 
-### 6.1. Hai pointcut chồng lên nhau
+### 6.1. Two Overlapping Pointcuts
 
-Triệu chứng: một phương thức nhận hai advice cùng nhiệm vụ; hoặc advice A ghi log bằng một phương thức cũng bị pointcut B chặn. Thu nhỏ bằng cách khai báo **một join point mong đợi** và **một join point không mong đợi**, rồi in mỗi lần match với tên phương thức và loại join point. Chứng minh lỗi mất đi khi siết điều kiện pointcut, không chỉ khi tắt cả aspect.
+Symptom: one method receives two advices doing the same job; or advice A logs via a method also intercepted by pointcut B. Minimize by declaring **one expected join point** and **one unexpected join point**, printing every match with method name and join point kind. Prove the bug disappears when tightening pointcut predicates, not just when disabling the whole aspect.
 
-Không đánh đồng **call** (vị trí thực hiện lời gọi) với **execution** (thân phương thức bắt đầu chạy): các mô hình AOP hỗ trợ những kiểu join point khác nhau. Nếu hệ chỉ chặn thông qua proxy, một lời gọi không đi qua proxy có thể không được can thiệp; kết luận phải gắn với cơ chế cụ thể.
+Do not equate **call** (call site) with **execution** (method body start): AOP models support different join point kinds. If a system only intercepts via proxies, calls bypassing the proxy may go unintercepted; conclusions must match the exact mechanism.
 
-### 6.2. Around không chuyển tiếp, chuyển tiếp nhiều lần hoặc chuyển sai ngữ cảnh
+### 6.2. Around Not Forwarding, Forwarding Multiple Times, or Forwarding Wrong Context
 
-Ghi sự kiện ở trước/sau mỗi lần gọi continuation và ở điểm vào target. Dùng counter xác định, không dựa vào thời gian chờ. Trường hợp “target không chạy” có thể do advice trả sớm; “target chạy hai lần” có thể là retry có chủ ý hoặc bug. Chỉ sửa sau khi đối chiếu hợp đồng nghiệp vụ và khả năng chạy lặp an toàn (*idempotency*).
+Record events before/after every continuation call and at target entry. Use deterministic counters rather than sleep delays. "Target did not run" may come from advice returning early; "target ran twice" may be intentional retry or a bug. Fix only after checking business contracts and safe repeatability (*idempotency*).
 
-Các lỗi dễ bỏ sót: gọi tiếp hai lần rồi trả kết quả lần đầu; bắt Throwable nhưng đổi thành lỗi khác; return ở nhánh cuối mà bỏ cleanup; advice gọi chính phương thức thuộc pointcut của nó gây tái nhập/reentrancy. Với recursion, đặt giới hạn sâu trong bản chẩn đoán và ghi dấu vết theo depth để tránh tràn stack.
+Easy-to-miss bugs: calling continuation twice and returning the first result; catching `Throwable` and swapping it for another error; returning in a tail branch while skipping cleanup; advice calling a method matching its own pointcut, causing reentrancy. For recursion, add a depth cap in diagnostics and log depth to prevent stack overflows.
 
-### 6.3. Thứ tự và xử lý ngoại lệ
+### 6.3. Ordering and Exception Handling
 
-Tạo target ném chính xác một loại ngoại lệ. Đặt A ngoài B rồi B ngoài A, ghi **loại lỗi, thông điệp, cause và nơi bắt lỗi**. Phân biệt before/after-returning/after-throwing với around: một advice “sau khi ném lỗi” chỉ thấy lỗi thực sự đi qua ranh giới của nó; lỗi đã được advice bên trong xử lý có thể không xuất hiện ở tầng ngoài.
+Have the target throw one exact exception type. Place A outside B and then B outside A, recording **error type, message, cause, and catch site**. Distinguish before/after-returning/after-throwing from around: an "after throwing" advice sees only errors that actually cross its boundary; errors handled by an inner advice may never reach outer layers.
 
-Nếu một aspect chuyển đổi exception và aspect khác quyết định retry theo type, thay thứ tự có thể thay kết quả nghiệp vụ, không riêng việc ghi log. MRE nên giữ đúng exception type và quy tắc chuyển đổi tối thiểu.
+If one aspect translates exceptions and another retries by type, changing order can alter business outcomes, not just logs. Keep the exact exception type and minimal translation rules in the MRE.
 
-### 6.4. Trạng thái, thread và lifecycle
+### 6.4. State, Threads, and Lifecycle
 
-Kiểm tra ba trường hợp riêng: lời gọi tuần tự cùng instance, lời gọi tuần tự trên instance mới và nhiều lời gọi song song. Mỗi test reset state hoặc tạo đối tượng mới có chủ ý. Nếu chuyển sang song song mới lỗi, dùng công cụ đồng bộ có điểm chờ kiểm soát (ví dụ CountDownLatch), ghi thread và request id; không dựng race bằng sleep ngẫu nhiên rồi coi lúc PASS lúc FAIL là đủ bằng chứng.
+Test three separate cases: sequential calls on the same instance, sequential calls on fresh instances, and concurrent calls. Reset state or instantiate fresh objects intentionally per test. If bugs appear only under concurrency, use deterministic synchronization barriers (such as `CountDownLatch`) and log thread and request IDs; do not simulate races with random `sleep` calls and treat flaky PASS/FAIL runs as sufficient proof.
 
-Tránh suy diễn rằng context theo thread tự động được truyền qua mọi kiểu tác vụ bất đồng bộ. Nếu aspect dùng ThreadLocal hoặc dữ liệu per-request, MRE phải thể hiện **ranh giới chuyển thread** và quy tắc dọn dẹp.
+Avoid assuming thread-local context propagates automatically across all async tasks. If aspects use `ThreadLocal` or per-request data, the MRE must include **thread-handoff boundaries** and cleanup rules.
 
-### 6.5. Cơ chế chặn không khớp kỳ vọng
+### 6.5. Interception Mechanism Mismatching Expectations
 
-Phân biệt cụ thể:
-- **Proxy interception:** một lời gọi phải đi qua đối tượng proxy để được áp dụng; kiểu proxy quyết định những phương thức nào được hỗ trợ. Gọi trực tiếp đối tượng gốc hoặc gọi nội bộ bỏ qua proxy có thể không kích hoạt advice.
-- **Compile-time weaving:** mã được biến đổi khi biên dịch; cần giữ lệnh biên dịch, đường classpath và chứng cứ aspect đã được weave.
-- **Load-time weaving:** mã được biến đổi khi class load; cần giữ cấu hình/agent tương ứng và thông tin classloader. Class đã được tải trước thời điểm áp dụng hoặc tải qua loader khác có thể cho kết quả khác, tùy công cụ.
-- **Những hệ AOP khác:** xác nhận tập join point và cơ chế precedence thực tế từ chính công cụ đang dùng; không áp đặt quy tắc của một hệ lên hệ khác.
+Distinguish explicitly:
+- **Proxy interception:** calls must pass through the proxy object to apply advice; proxy type dictates supported methods. Direct target calls or internal self-calls bypassing the proxy may skip advice.
+- **Compile-time weaving:** code is transformed at compile time; preserve build commands, classpath, and proof the aspect was woven.
+- **Load-time weaving:** code is transformed at class load time; preserve agent/config and classloader info. Classes loaded beforehand or under different loaders may behave differently depending on the tool.
+- **Other AOP systems:** verify actual join point sets and precedence mechanisms from your specific tool; do not impose rules from one system onto another.
 
-Nếu nghi ngờ vấn đề weaving hoặc classloader, ví dụ proxy ở mục 4 chỉ giúp kiểm chứng **logic thứ tự**, không thay thế được bài tái hiện chạy bằng engine thật. Giữ riêng hai MRE: một bản minh họa logic, một bản sát công nghệ để xác nhận nguyên nhân trong môi trường đích.
+When suspecting weaving or classloader issues, the Section 4 proxy example verifies **ordering logic** only and cannot replace a reproducer using the real engine. Keep two MREs separate: one illustrating logic, one matching the target technology to confirm the root cause in the target environment.
 
-## 7. Chuẩn hóa phép thử hồi quy
+## 7. Standardizing Regression Tests
 
-Từ mã chạy bằng tay, viết assertion dựa trên **chuỗi sự kiện chính xác** và các thuộc tính của hợp đồng. Với tình huống ở mục 4, biến thể đáp ứng “một trace cho mỗi yêu cầu” có chuỗi sự kiện kỳ vọng:
+From manual runs, write assertions on the **exact event sequence** and contract properties. For Section 4, the variant meeting "one trace per request" has expected sequence:
 
 ~~~text
 trace.before
@@ -279,48 +279,48 @@ target:2
 trace.after
 ~~~
 
-Đừng chỉ assert kết quả trả về, vì cả hai thứ tự đều trả “OK”. Có thể thêm assertion: số sự kiện “target:” là 2, số “trace.before” là 1, không có “trace.error”, và toàn bộ chuỗi bằng danh sách kỳ vọng. Một khi sửa cấu hình hoặc mã aspect, chạy kiểm thử này cùng bản dùng cơ chế AOP thực tế để phát hiện thứ tự thay đổi trở lại.
+Do not assert only the return value, since both orders return `"OK"`. Add assertions: `"target:"` event count is 2, `"trace.before"` count is 1, zero `"trace.error"` events, and the full sequence equals the expected list. Once you fix configuration or aspect code, run this test alongside a test using the real AOP mechanism to catch order regressions.
 
-Với ứng dụng nhiều thread, kiểm thử cần đồng bộ được các thời điểm thiết yếu, có timeout **để phát hiện treo**, ghi bất biến về số lượt xử lý và trạng thái cuối; một lần chạy ngẫu nhiên thành công chưa chứng minh không có race.
+For multi-threaded applications, tests must synchronize critical points, enforce timeouts **to detect hangs**, and assert invariants on execution counts and final state; one lucky run does not prove race freedom.
 
-## 8. Hồ sơ MRE có thể chuyển giao
+## 8. Handing Off a Complete MRE Report
 
-Một ca tái hiện tốt cho người khác phải tự đủ thông tin. Có thể dùng khung điền sau trong báo cáo lỗi thực tế (đây là khung báo cáo, không phải phần cần điền khi đọc bài):
+A good MRE shared with others must be self-contained. Use the following template in real bug reports (this is a reporting template, not an exercise to fill out while reading):
 
-| Trường | Nội dung cần ghi |
+| Field | Information to Record |
 | --- | --- |
-| **Tuyên bố lỗi** | Điều kiện đầu vào, kết quả mong đợi và một khác biệt quan sát được. |
-| **Môi trường** | JDK, engine AOP + phiên bản, loại weaving/proxy, config cần thiết. |
-| **Tệp tối thiểu** | Target, các aspect, mã kích hoạt và test/assertion. |
-| **Cách chạy** | Lệnh build/chạy sao chép được; biến môi trường hay tham số bắt buộc. |
-| **Kết quả mong đợi** | stdout, số lần target/advice, kiểu ngoại lệ/tác dụng phụ. |
-| **Kết quả thực tế** | Chuỗi sự kiện đầy đủ, dấu hiệu lỗi; không bỏ attempt trung gian. |
-| **Ma trận cô lập** | Không aspect; chỉ A; chỉ B; A+B; đổi thứ tự nếu có thể. |
-| **Giới hạn tái hiện** | Cơ chế đã thay bằng mô phỏng, điều kiện đã loại bỏ, độ ổn định. |
+| **Bug statement** | Input conditions, expected result, and one observable discrepancy. |
+| **Environment** | JDK, AOP engine + version, weaving/proxy mode, required config. |
+| **Minimal files** | Target, interacting aspects, trigger code, and tests/assertions. |
+| **How to run** | Copyable build/run commands; required env vars or flags. |
+| **Expected result** | Stdout, target/advice counts, exception types/side effects. |
+| **Actual result** | Full event sequence, failure signs; do not omit intermediate attempts. |
+| **Isolation matrix** | No aspects; A only; B only; A+B; reversed order if possible. |
+| **Reproduction limits** | Mechanisms replaced with mocks, omitted conditions, determinism level. |
 
-Khi chia sẻ, loại bỏ thông tin nhạy cảm, phụ thuộc hạ tầng không cần thiết và dữ liệu ngẫu nhiên. Mỗi tệp/thiết lập còn lại phải có lý do rõ ràng: bỏ nó thì lỗi biến mất, môi trường không chạy, hoặc bằng chứng không còn phân biệt được các giả thuyết.
+Before sharing, strip sensitive data, unnecessary infrastructure dependencies, and random inputs. Every remaining file/setting should have a clear reason: removing it makes the bug disappear, prevents running, or removes evidence distinguishing hypotheses.
 
-## 9. Sai lầm thường gặp và cách sửa
+## 9. Common Mistakes and How to Fix Them
 
-1. **Giữ cả ứng dụng lớn:** lỗi có thể do hàng chục thành phần; thu nhỏ từng phụ thuộc và chạy lại sau mỗi bước.
-2. **Xóa đúng điều kiện gây lỗi:** loại bỏ một aspect, kiểu join point, state, precedence hay classloader khiến MRE hết lỗi nhưng cũng hết ý nghĩa. Ghi lý do cần giữ từng phần.
-3. **Chỉ nhìn kết quả cuối:** hai chain cùng trả “OK”, song một chain sinh cảnh báo và trace thừa. Quan sát cả event trace, exception và số lần gọi.
-4. **Cho rằng thứ tự khai báo là thứ tự chạy:** thứ tự thực tế phải được chứng minh bằng trace và cấu hình precedence của engine.
-5. **Trộn retry với logic nghiệp vụ không idempotent:** chạy lại có thể tạo thanh toán, ghi dữ liệu hoặc gửi thông báo hai lần; chọn tác dụng phụ giả trong MRE để không gây hậu quả thực.
-6. **Dùng sleep để giả lập race:** kết quả không ổn định và khó quy trách nhiệm; đồng bộ bằng tín hiệu có kiểm soát.
-7. **Thử qua proxy rồi kết luận về weaving:** hai cơ chế có tập join point khác nhau. Đưa điều kiện công nghệ gốc trở lại trước khi chốt nguyên nhân.
-8. **Không reset state giữa các ca:** bộ đếm, cache, static field hoặc context còn sót làm sai ma trận so sánh.
-9. **Không có tiêu chí fail rõ:** một MRE hữu ích phải phân biệt được chạy đúng/sai chỉ từ lệnh và output/assertion.
-10. **Sửa và đo nhiều biến cùng lúc:** chỉ thay một điều kiện (thứ tự, pointcut, quy tắc ngoại lệ, state), ghi kết quả rồi mới thử biến tiếp theo.
+1. **Keeping the whole large application:** bugs may involve dozens of components; strip dependencies incrementally and rerun after each step.
+2. **Deleting the exact condition causing the bug:** removing an aspect, join point kind, state, precedence, or classloader makes the bug vanish along with the MRE's usefulness. Document why each kept piece matters.
+3. **Inspecting only final return values:** both chains return `"OK"`, yet one emits extra alerts and traces. Inspect event traces, exceptions, and call counts.
+4. **Assuming declaration order is execution order:** actual order must be proven via traces and engine precedence config.
+5. **Mixing retries with non-idempotent business logic:** retrying can double payments, writes, or notifications; use fake side effects in MREs to avoid real impact.
+6. **Using `sleep` to simulate races:** results become flaky and hard to attribute; synchronize with controlled signals.
+7. **Testing via proxy and concluding about weaving:** the two mechanisms have different join point sets. Restore original technology conditions before locking in root cause.
+8. **Failing to reset state between cases:** leftover counters, caches, static fields, or contexts corrupt the comparison matrix.
+9. **Lacking clear failure criteria:** a useful MRE separates pass from fail directly from command output/assertions.
+10. **Changing and measuring multiple variables at once:** change only one condition (order, pointcut, exception rules, state), record results, then test the next variable.
 
-## 10. Checklist hoàn tất bài tái hiện
+## 10. Reproducer Completion Checklist
 
-- [ ] Một câu mô tả triệu chứng, hợp đồng mong đợi và tín hiệu sai có thể kiểm tra.
-- [ ] Đủ target, các aspect đang tương tác, join point và cơ chế áp dụng để lỗi vẫn tái hiện.
-- [ ] Tất cả đầu vào và trạng thái khởi đầu xác định; lệnh chạy và phiên bản phụ thuộc được ghi.
-- [ ] Có baseline, từng aspect riêng, hai aspect cùng chạy và phép đổi thứ tự khi phù hợp.
-- [ ] Thu được chuỗi sự kiện, số lần proceed/target và ngoại lệ hoặc giá trị trả về tương ứng.
-- [ ] Chỉ ra rõ thành phần tối thiểu khiến kết quả đổi, không suy diễn vượt cơ chế đã thử.
-- [ ] Có assertion hồi quy về **hành vi cần bảo vệ**, bao gồm tác dụng phụ quan trọng.
+- [ ] One sentence describing symptom, expected contract, and checkable failure signal.
+- [ ] Sufficient target, interacting aspects, join points, and application mechanism so the bug still reproduces.
+- [ ] All inputs and initial state deterministic; run commands and dependency versions recorded.
+- [ ] Baseline, each aspect individually, both aspects together, and swapped order tested where applicable.
+- [ ] Collected event sequence, `proceed`/target counts, and corresponding exceptions or return values.
+- [ ] Clearly identified the minimal component that flips the outcome without extrapolating beyond tested mechanisms.
+- [ ] Added regression assertions on **protected behavior**, including critical side effects.
 
-**Kết luận kỹ thuật:** MRE hiệu quả giữ nguyên *quan hệ tương tác* giữa aspect nhưng loại bỏ biến số không cần thiết. Trong ví dụ, bằng chứng không nằm ở kết quả “OK” mà ở phạm vi trace quan sát từng attempt hay cả yêu cầu logic. Khi gắn lại engine AOP và loại join point thật, chuỗi sự kiện xác định giúp tìm đúng pointcut, precedence hoặc advice cần sửa và bảo vệ bản sửa bằng kiểm thử hồi quy.
+**Technical conclusion:** an effective MRE preserves the *interaction relationship* among aspects while stripping unnecessary variables. In the example, the evidence lies not in `"OK"` but in whether trace scope observes individual attempts or the entire logical request. When reattached to the real AOP engine and join point kinds, deterministic event sequences pinpoint the exact pointcut, precedence, or advice to fix and guard that fix with regression tests.

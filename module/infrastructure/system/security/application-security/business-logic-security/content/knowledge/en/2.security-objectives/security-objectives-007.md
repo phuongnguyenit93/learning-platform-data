@@ -1,135 +1,135 @@
-# Traceability of business changes — Khả năng truy vết thay đổi nghiệp vụ
+# Traceability of business changes
 
-Một đơn hàng đang được ghi nhận là đã phê duyệt với tổng tiền 900.000 đồng. Chỉ nhìn bản ghi hiện tại, nhóm vận hành không biết số tiền này đã có từ lúc gửi duyệt hay được sửa sau đó; ai đã sửa; quyết định phê duyệt có áp dụng cho nội dung hiện tại không; và một tác vụ thanh toán chạy nền có liên quan đến yêu cầu nào của người dùng.
+An order is currently recorded as approved for a total of 900,000 VND. Looking only at the current record, operations staff cannot tell whether this amount existed when submitted for approval or was edited afterward; who edited it; whether the approval decision applies to the current content; or which user request a background payment job relates to.
 
-**Traceability of business changes**, hay khả năng truy vết thay đổi nghiệp vụ, giúp nối trạng thái hiện tại với những hành động đã tạo ra nó. Mục tiêu là có bằng chứng đủ tin cậy để tái dựng diễn biến, xác định chủ thể và đối chiếu thay đổi với quy tắc nghiệp vụ.
+**Traceability of business changes** connects current state to the actions that produced it. The goal is having trustworthy evidence to reconstruct what happened, identify actors, and check changes against business rules.
 
-Trong chương **Security Objectives**, bài học này đặt truy vết vào bối cảnh bảo vệ quy trình phê duyệt, giá, quyền trên đối tượng, transaction và idempotency. Trọng tâm là thiết kế lịch sử thay đổi có ý nghĩa nghiệp vụ, thay vì chỉ thu thập thật nhiều dòng log kỹ thuật.
+In the **Security Objectives** chapter, this lesson places traceability in the context of protecting approval workflows, pricing, object-level permissions, transactions, and idempotency. The focus is designing meaningful business change histories rather than merely collecting massive volumes of technical log lines.
 
-## 1. Truy vết cần trả lời được những gì?
+## 1. What must traceability answer?
 
-Với một thay đổi quan trọng, hệ thống nên có khả năng trả lời:
+For an important change, the system should be able to answer:
 
-- **Ai khởi xướng và ai thực thi?** Một người dùng, tác vụ định kỳ, dịch vụ tích hợp hay người thao tác thay mặt người khác?
-- **Đối tượng nào bị thay đổi?** Thuộc tổ chức nào, phiên bản nào và có liên quan đến quyết định nào trước đó?
-- **Thay đổi có ý nghĩa gì?** Sửa giá, gửi duyệt, phê duyệt, thu hồi phê duyệt, khởi tạo thanh toán hay xác nhận khoản thu?
-- **Trước và sau khác nhau thế nào?** Trường nào thay đổi, nội dung được duyệt là bản nào và tác động tài chính là bao nhiêu?
-- **Vì sao được thực hiện?** Theo chính sách hoặc quyết định nào; có lý do nghiệp vụ hay cơ chế đặc biệt nào không?
-- **Khi nào và theo quan hệ nào?** Sự kiện xảy ra trong chuỗi xử lý nào; nguyên nhân trực tiếp là lệnh hay sự kiện nào?
-- **Kết quả thật sự là gì?** Thay đổi đã commit, bị từ chối, đã rollback hay đang chờ xác minh tác động bên ngoài?
+- **Who initiated and who executed?** A user, scheduled job, integrated service, or someone acting on another's behalf?
+- **Which object changed?** Which organization does it belong to, which version, and how does it relate to prior decisions?
+- **What did the change mean?** Editing price, submitting for approval, approving, revoking approval, initiating payment, or confirming capture?
+- **How do before and after differ?** Which fields changed, which content revision was approved, and what is the financial impact?
+- **Why was it performed?** Under which policy or decision; was there a business reason or special override mechanism?
+- **When and in what causal chain?** Which processing chain did the event occur in; what command or event was the direct cause?
+- **What was the real outcome?** Did the change commit, get rejected, roll back, or wait to verify external effects?
 
-Không phải mọi loại dữ liệu đều cần ghi cùng mức chi tiết. Phạm vi nên dựa trên tài sản và quy tắc cần bảo vệ: tiền, giá, hạn mức, quyền truy cập, trạng thái phê duyệt và các quyết định làm thay đổi quyền lợi.
+Not every type of data needs the same level of detail. Scope should follow the assets and rules needing protection: money, prices, limits, access permissions, approval states, and entitlement-altering decisions.
 
-### 1.1. Phân biệt các loại dấu vết
+### 1.1. Distinguishing types of trails
 
-| Loại thông tin | Mục đích chính | Ví dụ | Giới hạn khi dùng riêng lẻ |
+| Information type | Primary purpose | Example | Limitation when used alone |
 | --- | --- | --- | --- |
-| Log kỹ thuật | Chẩn đoán hoạt động chương trình | Gọi repository mất 20 ms, kết nối thất bại | Có thể không cho biết ý nghĩa nghiệp vụ hoặc trạng thái đã commit |
-| Distributed trace | Theo dõi đường xử lý qua thành phần | Request đi qua API, order-service và payment-service | Một span thành công không tự chứng minh khoản thu hoặc thay đổi dữ liệu hợp lệ |
-| Audit nghiệp vụ | Ghi nhận hành động và thay đổi có ý nghĩa | Người X duyệt bản nội dung Y theo chính sách Z | Cần bảo đảm tính đầy đủ, liên kết và bảo vệ bản ghi |
-| Lịch sử phiên bản | Lưu các bản nội dung qua thời gian | Đơn có bản nội dung 7 và 8 | Hai snapshot chưa chắc giải thích ai thay đổi hoặc vì sao |
-| Security event | Theo dõi hành vi liên quan bảo mật | Bị từ chối vì không có quyền trên đối tượng | Một lần thử bị chặn khác với một thay đổi nghiệp vụ đã xảy ra |
+| Technical logs | Diagnose program execution | Repository call took 20 ms, connection failed | May not reveal business meaning or committed state |
+| Distributed traces | Follow execution path across components | Request flowed through API, order-service, payment-service | A successful span does not prove valid capture or data change |
+| Business audit | Record meaningful actions and changes | User X approved content revision Y under policy Z | Must ensure completeness, linkage, and record protection |
+| Version history | Store content revisions over time | Order has content revisions 7 and 8 | Two snapshots do not necessarily explain who changed them or why |
+| Security events | Track security-relevant behavior | Denied due to missing object permission | A blocked attempt differs from an actual business change |
 
-Các loại dấu vết hỗ trợ nhau. Không nên coi `HTTP 200`, một span kết thúc hoặc một dòng “approve success” ghi trước commit là bằng chứng đủ rằng nghiệp vụ đã hoàn tất.
+Different trail types complement one another. Never treat `HTTP 200`, a finished span, or an `"approve success"` line logged before commit as sufficient proof that a business operation completed.
 
-Truy vết cũng không tự đồng nghĩa với chống chối bỏ tuyệt đối. Một bản ghi gắn với tài khoản cho biết hành động được hệ thống quy cho tài khoản đó theo cơ chế xác thực; nó chưa chứng minh ý định của một con người, cũng không loại trừ tài khoản bị chiếm quyền hoặc thông tin xác thực bị dùng chung.
+Traceability also does not automatically equal absolute non-repudiation. A record bound to an account shows the action was attributed to that account by authentication mechanisms; it does not prove a human's intent, nor does it rule out account takeover or shared credentials.
 
-## 2. Ví dụ xuyên suốt: sửa giá sau phê duyệt
+## 2. Running example: editing price after approval
 
-Giả sử hệ thống quản lý đơn hàng áp dụng các quy tắc:
+Suppose an order management system enforces these rules:
 
-1. Giá và tổng tiền có thẩm quyền được xác định ở máy chủ.
-2. Đơn phải được duyệt trước khi thanh toán.
-3. Người tạo không được tự duyệt đơn của mình theo chính sách của tổ chức.
-4. Phê duyệt gắn với một phiên bản nội dung cụ thể.
-5. Sửa nội dung ảnh hưởng đến quyết định duyệt phải làm mất hiệu lực phê duyệt cũ hoặc bị từ chối theo chính sách.
-6. Một nghĩa vụ thanh toán không được thu trùng do retry.
+1. Authoritative prices and totals are determined on the server.
+2. Orders must be approved before payment.
+3. Creators cannot self-approve their own orders per organization policy.
+4. Approvals bind to a specific content revision.
+5. Editing content that affects the approval decision must invalidate the old approval or be rejected by policy.
+6. One payment obligation must not be charged twice due to retries.
 
-Hệ thống phân biệt **aggregate version**, tức phiên bản thay đổi của đơn, với **content revision**, tức phiên bản nội dung mà quyết định phê duyệt tham chiếu. Hai số này có thể tăng theo những quy tắc khác nhau.
+The system distinguishes **aggregate version** (the order's mutation version) from **content revision** (the content version referenced by approval decisions). These two numbers may increment according to different rules.
 
-Một lịch sử hợp lệ có thể là:
+A valid history might look like:
 
-| Phiên bản đơn sau thay đổi | Phiên bản nội dung | Hành động | Kết quả có ý nghĩa |
+| Order version after change | Content revision | Action | Meaningful outcome |
 | --- | --- | --- | --- |
-| 12 | 7 | Gửi duyệt | Nội dung 7 có tổng 1.000.000 VND đang chờ duyệt |
-| 13 | 7 | Người được phép phê duyệt | Phê duyệt có hiệu lực với nội dung 7 |
-| 14 | 8 | Người có quyền sửa giá | Tổng đổi thành 900.000 VND; phê duyệt cũ mất hiệu lực; đơn trở về nháp |
-| 15 | 8 | Gửi duyệt lại | Nội dung 8 đang chờ quyết định mới |
-| 16 | 8 | Người được phép phê duyệt | Quyết định mới gắn với nội dung 8 |
+| 12 | 7 | Submit for approval | Content 7 with total 1,000,000 VND awaits approval |
+| 13 | 7 | Authorized user approves | Approval valid for content 7 |
+| 14 | 8 | Authorized user edits price | Total changes to 900,000 VND; old approval invalidated; order returns to draft |
+| 15 | 8 | Resubmit for approval | Content 8 awaits new decision |
+| 16 | 8 | Authorized user approves | New decision bound to content 8 |
 
-Nếu chỉ lưu `updatedBy`, `updatedAt` và trạng thái hiện tại, phần lớn thông tin trên bị mất sau những lần cập nhật tiếp theo.
+Storing only `updatedBy`, `updatedAt`, and current status loses most of the information above after subsequent updates.
 
-Nếu lịch sử cho thấy đơn đổi từ phiên bản 13 sang 14 nhưng vẫn giữ phê duyệt cho nội dung 7 rồi được thanh toán theo nội dung 8, có cơ sở để kiểm tra một vi phạm cụ thể. Nếu thiếu lịch sử liên kết, việc phát hiện và đánh giá vi phạm khó hơn nhiều.
+If history shows the order moved from version 13 to 14 yet kept approval for content 7 and was then paid under content 8, there is concrete basis to investigate a specific violation. Without linked history, detecting and evaluating violations becomes far harder.
 
-Audit giúp điều tra và phát hiện sai lệch. Các guard chuyển trạng thái và kiểm tra quyền vẫn phải chủ động chặn thay đổi trái phép; ghi lại một lần sửa giá sai không làm cho việc sửa giá đó trở nên an toàn.
+Audits aid investigation and divergence detection. State transition guards and permission checks must still proactively block unauthorized changes; logging an improper price edit does not make that edit safe.
 
-## 3. Viết invariant cho chính cơ chế truy vết
+## 3. Writing invariants for the traceability mechanism itself
 
-Một hệ thống audit có thể tồn tại nhưng vẫn không đáp ứng mục tiêu. Cần đặt yêu cầu có thể kiểm chứng cho nó.
+An audit system can exist yet fail its purpose. Testable requirements should be set for it too.
 
-| Mã | Invariant truy vết | Dấu hiệu vi phạm |
+| Code | Traceability invariant | Violation symptom |
 | --- | --- | --- |
-| T1 | Mọi thay đổi nghiệp vụ nằm trong phạm vi bắt buộc đều có dấu vết chuẩn tương ứng | Đơn thay đổi qua API quản trị nhưng không có lịch sử |
-| T2 | Thay đổi commit và bản ghi audit bắt buộc được gắn kết theo cơ chế nguyên tử đã thiết kế | Trạng thái đổi nhưng mất audit khi hệ thống log ngừng hoạt động |
-| T3 | Không có sự kiện chuẩn khẳng định thay đổi đã commit nếu transaction đã rollback | Có bản ghi `ORDER_APPROVED` thành công nhưng đơn chưa bao giờ được duyệt |
-| T4 | Chủ thể, tổ chức và nguồn thay đổi lấy từ ngữ cảnh đáng tin tương ứng | Client tự gửi `approvedBy=admin` và được ghi thành người duyệt thật |
-| T5 | Có thể liên kết thay đổi với phiên bản, thao tác và nguyên nhân liên quan | Biết ai gọi API nhưng không biết bản nội dung nào được duyệt |
-| T6 | Retry và việc gửi lại sự kiện không làm lịch sử chuẩn hiểu sai số thay đổi thực tế | Một quyết định bị ghi thành hai lần phê duyệt độc lập |
-| T7 | Quyền sửa, xóa, đọc và xuất audit được giới hạn theo chính sách | Người sửa giá có thể xóa luôn dấu vết hoặc xem dữ liệu tổ chức khác |
-| T8 | Bản ghi còn đọc hiểu và tra cứu được trong thời hạn lưu đã xác định | Dữ liệu còn tồn tại nhưng mất schema hoặc mất bản nội dung được tham chiếu |
+| T1 | Every business change in mandatory scope has a corresponding canonical trail | Order altered via admin API with no history |
+| T2 | Committed changes and mandatory audit records are bound by the designed atomic mechanism | State changes while audit is lost when logging system goes down |
+| T3 | No canonical event claims a change committed if the transaction rolled back | `ORDER_APPROVED` success record exists, yet order was never approved |
+| T4 | Actor, organization, and change source come from matching trusted context | Client sends `approvedBy=admin` and is logged as the real approver |
+| T5 | Changes can be linked to versions, operations, and related causes | Know who called the API, but not which content revision was approved |
+| T6 | Retries and event redelivery do not distort real change counts in canonical history | One decision recorded as two independent approvals |
+| T7 | Permissions to edit, delete, read, and export audits are policy-restricted | Price editor can delete trails or view another organization's data |
+| T8 | Records remain readable and queryable throughout the defined retention window | Data remains, yet schema or referenced content version is lost |
 
-“Dấu vết chuẩn” ở đây là nguồn mà hệ thống dùng để ghi nhận sự kiện nghiệp vụ đã xác lập. Một sự kiện có thể được sao chép sang nhiều hệ thống; những bản sao ấy không phải những thay đổi nghiệp vụ mới.
+"Canonical trail" here means the source the system uses to record established business events. An event may be replicated to multiple systems; those replicas are not new business changes.
 
-Một lệnh cũng có thể tạo nhiều sự kiện có ý nghĩa. Không nên áp đặt “mỗi request chỉ có một audit event” cho mọi trường hợp. Điều cần có là cách nhận diện các sự kiện và liên hệ chúng với cùng thao tác hoặc thay đổi nghiệp vụ.
+One command can also produce multiple meaningful events. Do not enforce "one audit event per request" across every case. What is needed is identifying events and linking them to the same business operation or change.
 
-## 4. Chọn đơn vị ghi nhận theo ý nghĩa nghiệp vụ
+## 4. Choosing recording units by business meaning
 
-### 4.1. Ghi hành động thay vì chỉ ghi câu SQL
+### 4.1. Record actions instead of only SQL statements
 
-Dòng “bảng orders được cập nhật” không đủ giải thích quyết định. Một sự kiện như `ORDER_APPROVED` hoặc `ORDER_COMMERCIAL_TERMS_CHANGED` rõ ý nghĩa hơn vì nó mô tả hành động trong ngôn ngữ nghiệp vụ.
+A line saying "table orders was updated" does not explain a decision. An event such as `ORDER_APPROVED` or `ORDER_COMMERCIAL_TERMS_CHANGED` is clearer because it describes the action in business language.
 
-Ví dụ, một lần sửa giá có thể đồng thời:
+For example, one price edit might simultaneously:
 
 ```text
-Đổi tổng tiền: 1.000.000 → 900.000 VND.
-Tăng phiên bản nội dung: 7 → 8.
-Chuyển trạng thái: APPROVED → DRAFT.
-Làm mất hiệu lực tham chiếu phê duyệt cho nội dung 7.
+Change total: 1,000,000 → 900,000 VND.
+Increment content revision: 7 → 8.
+Transition state: APPROVED → DRAFT.
+Invalidate approval reference for content 7.
 ```
 
-Có thể biểu diễn bằng một sự kiện bao gồm các thay đổi liên quan, hoặc nhiều sự kiện được liên kết theo cùng một thao tác. Mô hình cần cho phép hiểu rằng đây là kết quả của cùng quyết định sửa điều khoản thương mại, thay vì các dòng cập nhật rời rạc không rõ nguyên nhân.
+This can be represented by a single event encompassing related changes, or multiple events linked by the same operation. The model must make clear these stemmed from one decision to amend commercial terms, rather than disconnected update rows of unclear origin.
 
-### 4.2. Chỉ lưu trạng thái trước và sau chưa luôn đủ
+### 4.2. Storing before and after states alone is not always enough
 
-Hai snapshot giúp biết dữ liệu đã thay đổi thế nào. Nhưng để trả lời vì sao, có thể cần thêm loại hành động, lý do, chủ thể, phiên bản chính sách, lệnh nguồn và dữ liệu mà người duyệt thực sự nhìn thấy.
+Two snapshots show how data changed. Yet answering *why* may also require action type, reason, actor, policy version, originating command, and what the approver actually saw.
 
-Nếu dùng tham chiếu đến một bản nội dung thay vì lưu toàn bộ snapshot, bản đó phải còn tồn tại, được bảo vệ và có thể truy xuất trong thời hạn cần đối chiếu. Tham chiếu tới một bản ghi có thể bị sửa đè không giữ được ý nghĩa lịch sử.
+If referencing a content version instead of storing full snapshots inline, that version must persist, remain protected, and stay retrievable across the reconciliation window. Referencing an overwritable record does not preserve historical meaning.
 
-### 4.3. Xử lý batch và thay đổi bù rõ ràng
+### 4.3. Handling batches and compensating changes clearly
 
-Một lệnh cập nhật hàng loạt nên có định danh cấp lệnh và liên kết tới từng kết quả cần truy vết. Nếu batch cho phép thành công một phần, audit phải phản ánh đúng các đối tượng thực sự commit, không chỉ ghi “batch thành công”.
+A bulk update command should carry a command-level identifier linked to each traceable outcome. If batches permit partial success, audits must accurately reflect which objects actually committed, rather than merely recording "batch succeeded."
 
-Nếu hủy hoặc sửa một quyết định cũ, hãy ghi sự kiện mới như `APPROVAL_REVOKED` hoặc `ORDER_PRICE_CORRECTED`, tham chiếu tới quyết định liên quan. Việc âm thầm chỉnh lại lịch sử làm mất khả năng tái dựng điều đã xảy ra.
+When canceling or correcting an old decision, record a new event such as `APPROVAL_REVOKED` or `ORDER_PRICE_CORRECTED`, referencing the related decision. Silently editing past history destroys the ability to reconstruct what happened.
 
-Tác vụ đồng bộ, script vận hành và công cụ quản trị cũng nằm trong phạm vi nếu chúng thay đổi các dữ liệu được bảo vệ. Nếu một đường thay đổi đi trực tiếp vào cơ sở dữ liệu, cần thiết kế cách ghi nhận riêng và thừa nhận giới hạn quy kết khi chỉ biết tài khoản kỹ thuật dùng chung.
+Sync jobs, operational scripts, and admin tools are also in scope if they mutate protected data. If a change path accesses the database directly, design dedicated recording mechanisms and acknowledge attribution limits when only a shared technical account is known.
 
-## 5. Thiết kế nội dung một audit event
+## 5. Designing the contents of an audit event
 
-Không có schema duy nhất phù hợp mọi hệ thống. Tuy nhiên, một sự kiện thay đổi quan trọng thường cần các nhóm thông tin sau.
+No single schema fits every system. However, a critical change event typically needs the following groups of information.
 
-| Nhóm | Trường minh họa | Ý nghĩa |
+| Group | Illustrative fields | Meaning |
 | --- | --- | --- |
-| Nhận diện sự kiện | `eventId`, `eventType`, `schemaVersion` | Phân biệt sự kiện, loại hành động và cách giải nghĩa payload |
-| Phạm vi | `tenantId`, `aggregateType`, `aggregateId` | Xác định tổ chức và đối tượng nghiệp vụ |
-| Phiên bản | `aggregateVersionBefore`, `aggregateVersionAfter`, `contentRevision` | Liên kết thay đổi với trạng thái và nội dung được quyết định |
-| Chủ thể | Người khởi xướng, dịch vụ thực thi, tham chiếu ủy quyền | Phân biệt người yêu cầu với thành phần thực hiện |
-| Liên kết xử lý | `operationId`, `requestId`, `correlationId`, `causationId` | Nối retry, request, chuỗi dịch vụ và nguyên nhân trực tiếp |
-| Thời gian | `occurredAt`, thời điểm nhận hoặc công bố nếu cần | Phân biệt mốc thời gian và độ trễ xử lý |
-| Kết quả | Loại kết quả phù hợp với sự kiện | Phân biệt đã commit, bị từ chối và tác động chưa rõ |
-| Thay đổi | Giá trị trước/sau hoặc tham chiếu snapshot | Giải thích tác động nghiệp vụ thực tế |
-| Quyết định | Mã lý do, tham chiếu chính sách, ngữ cảnh cần thiết | Hỗ trợ đối chiếu tại sao hành động được chấp thuận |
+| Event identity | `eventId`, `eventType`, `schemaVersion` | Distinguish event, action type, and payload interpretation |
+| Scope | `tenantId`, `aggregateType`, `aggregateId` | Identify organization and business object |
+| Versioning | `aggregateVersionBefore`, `aggregateVersionAfter`, `contentRevision` | Tie change to state and decided content |
+| Actor | Initiator, executing service, delegation reference | Distinguish requester from executing component |
+| Processing links | `operationId`, `requestId`, `correlationId`, `causationId` | Connect retries, requests, service chains, and direct cause |
+| Timing | `occurredAt`, receive or publish times if needed | Distinguish event times and processing lag |
+| Outcome | Result type suited to the event | Distinguish committed, denied, and unknown effects |
+| Changes | Before/after values or snapshot reference | Explain actual business impact |
+| Decision | Reason code, policy reference, necessary context | Support verifying why action was permitted |
 
-Ví dụ sự kiện chuẩn cho một phê duyệt đã commit:
+Example canonical event for a committed approval:
 
 ```json
 {
@@ -175,89 +175,89 @@ Ví dụ sự kiện chuẩn cho một phê duyệt đã commit:
 }
 ```
 
-Trong ví dụ, số tiền được biểu diễn bằng chuỗi thập phân và có tiền tệ đi kèm để tránh cách hiểu mơ hồ. Hệ thống cần thống nhất quy ước biểu diễn số, thời gian và giá trị rỗng.
+In this example, money is represented as a decimal string paired with currency to avoid ambiguity. The system must standardize conventions for numbers, timestamps, and null values.
 
-`occurredAt` có thể là thời điểm service tạo sự kiện trong lúc xử lý. Nó không tự là thời điểm commit chính xác của cơ sở dữ liệu. Nếu cần mốc commit, phải lấy từ một cơ chế có ngữ nghĩa tương ứng, thay vì đặt tên `committedAt` cho kết quả gọi đồng hồ trước khi transaction hoàn tất.
+`occurredAt` may be when the service constructed the event during processing. It is not automatically the exact database commit time. If commit time is required, obtain it from a mechanism with matching semantics rather than naming a pre-transaction clock read `committedAt`.
 
-`outcome=COMMITTED` chỉ được xem là sự thật nghiệp vụ sau khi transaction chứa bản ghi đã commit. Không được phát một bản khẳng định tương tự ra ngoài trước commit rồi bỏ mặc nó khi transaction rollback.
+`outcome=COMMITTED` may only be treated as business truth once the containing transaction has committed. Never emit a similar assertion externally before commit and leave it dangling if the transaction rolls back.
 
-### 5.1. Lưu đủ ngữ cảnh nhưng tránh sao chép tràn lan
+### 5.1. Store enough context without indiscriminate copying
 
-Audit có thể cần số tiền, trạng thái và tham chiếu bản nội dung để giải thích quyết định. Điều đó không có nghĩa phải lưu toàn bộ request, response, chứng từ và mọi dữ liệu cá nhân vào mỗi sự kiện.
+Audits may need amounts, states, and content-version references to explain decisions. That does not mean storing full requests, responses, documents, and all personal data inside every event.
 
-Không nên ghi mật khẩu, token truy cập hoặc khóa bí mật. Với dữ liệu nhạy cảm cần cho đối chiếu, chọn trường có mục đích rõ ràng, áp dụng quyền đọc phù hợp và quản lý thời hạn lưu.
+Never log passwords, access tokens, or secret keys. For sensitive data needed in reconciliation, select purpose-built fields, apply proper read permissions, and manage retention periods.
 
-Một mã băm của snapshot có thể giúp kiểm tra sự khớp nhau với bản nội dung đang có. Chỉ mã băm, khi không còn bản nội dung tương ứng, không cho biết những dữ liệu cần đọc để giải thích quyết định.
+A hash of a snapshot can verify consistency with an existing content revision. A hash alone, once the corresponding content is gone, cannot tell readers the facts needed to explain a decision.
 
-## 6. Danh tính, lý do và quan hệ nhân quả phải đáng tin
+## 6. Identities, reasons, and causal relationships must be trustworthy
 
-### 6.1. Phân biệt người khởi xướng với dịch vụ thực thi
+### 6.1. Distinguishing the initiator from the executing service
 
-Một yêu cầu thanh toán có thể do người mua gửi, được order-service tiếp nhận rồi payment-service thực hiện sau vài giây. Nếu chỉ ghi `actor=payment-service`, dấu vết mất người khởi xướng. Nếu chỉ ghi người mua, dấu vết mất thông tin thành phần thực thi.
+A payment request may be submitted by a buyer, accepted by `order-service`, and executed seconds later by `payment-service`. Logging only `actor=payment-service` loses the initiator. Logging only the buyer loses the executing component.
 
-Với thao tác thay mặt người khác hoặc hỗ trợ vận hành, cần giữ được các danh tính và quan hệ ủy quyền theo thiết kế. Không nên ghi đè người thực hiện thành người được đại diện rồi mất dấu việc ủy quyền.
+For operations performed on someone's behalf or for operational support, preserve both identities and delegation links per design. Do not overwrite the executor with the represented user and lose track of delegation.
 
-Danh tính lấy từ ngữ cảnh xác thực và kênh dịch vụ đã được kiểm tra. Trường `actorId`, `approvedBy` hoặc header do client có thể tự đặt không được tự trở thành căn cứ quy kết.
+Obtain identities from authenticated contexts and verified service channels. Client-editable `actorId`, `approvedBy`, or header fields must never become attribution evidence.
 
-Địa chỉ IP, user-agent hoặc thiết bị có thể là ngữ cảnh hỗ trợ điều tra, nhưng chúng không tự chứng minh danh tính con người. Nếu dùng thông tin từ proxy, phải xác định ranh giới proxy nào đáng tin.
+IP addresses, user-agents, or devices provide helpful investigative context, yet do not prove human identity. When reading proxy headers, define which proxy boundaries are trusted.
 
-### 6.2. Mỗi loại định danh trả lời một câu hỏi
+### 6.2. Each identifier type answers a different question
 
-| Định danh | Câu hỏi nó hỗ trợ |
+| Identifier | Question it helps answer |
 | --- | --- |
-| `eventId` | Đây có phải cùng một sự kiện đang được gửi lại không? |
-| `operationId` | Những lần xử lý này có thuộc cùng một thao tác logic không? |
-| `requestId` | Dấu vết nào thuộc cùng một lần nhận request? |
-| `correlationId` | Những hoạt động nào thuộc cùng luồng liên quan? |
-| `causationId` | Lệnh hoặc sự kiện nào trực tiếp dẫn tới sự kiện này? |
-| `aggregateId` và phiên bản | Đối tượng đã chuyển từ bản nào sang bản nào? |
+| `eventId` | Is this the same event being redelivered? |
+| `operationId` | Do these attempts belong to the same logical operation? |
+| `requestId` | Which trails belong to the same request invocation? |
+| `correlationId` | Which activities belong to the same related flow? |
+| `causationId` | Which command or event directly led to this event? |
+| `aggregateId` and version | Which version did the object transition from and to? |
 
-Một retry có thể có `requestId` mới nhưng cùng `operationId`. Cùng một `correlationId` có thể bao gồm nhiều hành động, nhiều đối tượng và nhiều kết quả; không nên dùng nó như khóa duy nhất của một thay đổi.
+A retry may carry a fresh `requestId` yet share the same `operationId`. One `correlationId` may span many actions, objects, and outcomes; never use it as a unique key for a single mutation.
 
-Định danh do bên ngoài gửi có thể hữu ích để liên kết, nhưng không phải bằng chứng phân quyền. Cần kiểm tra định dạng, phạm vi và cách ghi nhận; các định danh có thẩm quyền trong hệ thống phải có cơ chế tạo hoặc xác minh phù hợp.
+Externally supplied identifiers can help link traces, yet are not proof of authorization. Validate format, scope, and recording rules; authoritative internal identifiers require proper generation or verification mechanisms.
 
-### 6.3. Lý do giải thích quyết định không thay thế kiểm tra quyền
+### 6.3. Decision reasons do not replace authorization checks
 
-Một ghi chú như “khách hàng quan trọng” có thể là lời khai của người thao tác. Nó không chứng minh người đó được phép giảm giá hoặc bỏ qua phê duyệt.
+A note saying "VIP customer" may simply be the operator's assertion. It does not prove the operator was allowed to discount prices or bypass approval.
 
-Nên phân biệt lý do nghiệp vụ do người dùng cung cấp với kết quả kiểm tra của hệ thống và tham chiếu chính sách. Dữ liệu tự do cần được ghi theo cấu trúc và hiển thị an toàn để tránh giả mạo dòng log hoặc chèn nội dung khi người vận hành đọc lại.
+Separate user-provided business reasons from system verification outcomes and policy references. Free-form text must be structured and safely displayed to prevent log injection or markup tampering when operators review it.
 
-Lưu phiên bản chính sách chỉ hữu ích cho việc đối chiếu nếu còn biết phiên bản đó có nội dung gì. Với quyết định cần giải thích lâu dài, cần bảo tồn chính sách hoặc các dữ liệu quyết định liên quan theo thời hạn đã chọn.
+Storing policy versions only helps reconciliation if what that version contained remains known. For decisions needing long-term explanation, preserve policies or relevant decision inputs for the chosen retention window.
 
-## 7. Gắn thay đổi và audit bằng transaction
+## 7. Binding changes and audits with transactions
 
-### 7.1. Hai thứ tự ghi dễ tạo lịch sử sai
+### 7.1. Two write orderings prone to false histories
 
 ```text
-Cách A:
-Cập nhật đơn và commit.
-Gửi audit tới hệ thống khác.
-Nếu bước gửi thất bại → thay đổi có thật nhưng thiếu dấu vết bắt buộc.
+Approach A:
+Update order and commit.
+Send audit to another system.
+If send fails → real change occurred without mandatory trail.
 
-Cách B:
-Gửi audit khẳng định thành công tới hệ thống khác.
-Cập nhật đơn.
-Nếu transaction rollback → có dấu vết thành công nhưng thay đổi không tồn tại.
+Approach B:
+Send success-claiming audit to another system.
+Update order.
+If transaction rolls back → success trail exists for a nonexistent change.
 ```
 
-Đổi thứ tự giữa hai lần ghi độc lập không tạo ra tính nguyên tử.
+Swapping the order of two independent writes does not create atomicity.
 
-Khi trạng thái nghiệp vụ và audit chuẩn nằm trong cùng cơ sở dữ liệu có transaction phù hợp, một thiết kế có thể là:
+When business state and canonical audits reside in the same database with proper transactions, a design can be:
 
 ```text
 BEGIN
-  Kiểm tra quyền và điều kiện nghiệp vụ.
-  Cập nhật trạng thái đơn với cơ chế chống xung đột.
-  Ghi audit_event bất biến cho thay đổi đó.
-  Ghi outbox_message nếu cần chuyển sự kiện sang hệ thống khác.
+  Verify permissions and business preconditions.
+  Update order state with conflict protection.
+  Write immutable audit_event for that change.
+  Write outbox_message if event must propagate to other systems.
 COMMIT
 ```
 
-Với thay đổi được quy định bắt buộc có audit, nếu ghi audit chuẩn thất bại thì transaction thay đổi phải thất bại theo hợp đồng này. Đây là quyết định thiết kế cho loại thay đổi đó, không phải yêu cầu rằng mọi dòng log debug đều phải làm dừng nghiệp vụ.
+For changes mandated to have audits, if writing the canonical audit fails, the mutating transaction must fail under this contract. This is a design choice for those change types, not a demand that every debug log line halt business operations.
 
-### 7.2. Minh họa service Java
+### 7.2. Java service illustration
 
-Đoạn sau minh họa quan hệ giữa cập nhật, audit và outbox. Các repository phải dùng chung transaction và nguồn dữ liệu tương ứng. `OperationContext` đã được thiết lập, kiểm tra phạm vi và nội dung ở ranh giới tiếp nhận lệnh; không phải metadata được tin trực tiếp từ client.
+The snippet below illustrates the link between updates, audits, and outboxes. Repositories must share the same transaction and corresponding data source. `OperationContext` was already established, scoped, and validated at the command boundary; it is not metadata trusted straight from the client.
 
 ```java
 @Transactional
@@ -292,71 +292,71 @@ public ApprovalResult approve(
 }
 ```
 
-Trong hợp đồng minh họa này:
+In this illustrative contract:
 
-- `requireCanApproveCurrentRevision` kiểm tra quyền theo đối tượng, trạng thái chờ duyệt, chính sách không tự duyệt, hạn mức và phiên bản nội dung.
-- `approveCurrentContent` thực hiện chuyển trạng thái hợp lệ, ghi tham chiếu nội dung được duyệt và tăng phiên bản aggregate theo quy ước của mô hình.
-- `updateIfVersionMatches` chỉ cập nhật nếu phiên bản hiện tại còn khớp, đồng thời giữ đúng phạm vi tổ chức. Mọi đường cập nhật cùng aggregate phải tuân thủ giao thức phiên bản tương thích.
-- Snapshot sau thay đổi phải phản ánh đúng những giá trị được lưu. Nếu phiên bản hoặc thời gian do cơ sở dữ liệu sinh, phải lấy giá trị thực tế theo cơ chế lưu trữ trước khi lập dấu vết tương ứng.
-- Lỗi xung đột, lỗi audit hoặc lỗi outbox phải làm rollback transaction theo cấu hình ứng dụng.
+- `requireCanApproveCurrentRevision` checks object permissions, pending-approval status, no self-approval policy, limits, and content revision.
+- `approveCurrentContent` performs the valid state transition, records the approved content reference, and increments the aggregate version per model conventions.
+- `updateIfVersionMatches` updates only if the current version still matches while enforcing tenant scope. All update paths on the same aggregate must obey compatible versioning protocols.
+- Post-change snapshots must reflect exact persisted values. If versions or timestamps are database-generated, retrieve real values per the storage mechanism before constructing corresponding trails.
+- Conflict errors, audit errors, or outbox errors must roll back the transaction per application configuration.
 
-Đoạn mã tập trung vào tính gắn kết của audit. Nếu hạn mức hoặc quyền nằm ở dữ liệu khác có thể đổi đồng thời, cần cơ chế phối hợp bổ sung để giữ các invariant đó; kiểm tra phiên bản đơn không tự bảo vệ mọi bảng liên quan.
+This snippet focuses on audit coupling. If limits or permissions live in other concurrently mutable records, extra coordination is needed to preserve those invariants; checking the order version alone does not protect all related tables.
 
-### 7.3. Outbox giúp chuyển sự kiện sau commit
+### 7.3. Outboxes forward events after commit
 
-Outbox lưu thông điệp cần công bố trong cùng transaction với thay đổi. Một publisher đọc các thông điệp đã commit rồi gửi sang broker hoặc kho audit tập trung.
+An outbox stores messages to publish in the same transaction as the mutation. A publisher reads committed messages and forwards them to a broker or central audit store.
 
-Nhờ đó, lỗi tạm thời của hệ thống đích không nhất thiết làm mất sự kiện: thông điệp vẫn còn để gửi lại. Tuy nhiên, cần cơ chế retry, theo dõi tồn đọng, dung lượng và xử lý lỗi kéo dài.
+Thus, transient destination failures need not lose events: messages stay available for retry. However, retry mechanisms, backlog monitoring, capacity limits, and persistent-error handling are still required.
 
-Bảng outbox thường có trạng thái gửi, số lần thử hoặc thời hạn dọn dẹp. Nó không mặc nhiên thay thế kho audit được lưu theo chính sách. Nếu xóa outbox sau khi gửi, audit chuẩn hoặc bản lưu cần thiết vẫn phải còn ở nơi được thiết kế.
+Outbox tables typically track delivery status, attempt counts, or cleanup TTLs. They do not implicitly replace policy-retained audit stores. If outbox rows are purged after delivery, canonical audits or required archives must remain intact where designed.
 
-### 7.4. Ghi nhận lần thử bị từ chối khác với thay đổi đã commit
+### 7.4. Recording denied attempts differs from committed changes
 
-Một sự kiện `APPROVAL_DENIED` có thể cần tồn tại dù transaction xử lý nghiệp vụ rollback. Nếu ghi nó trong chính transaction đã rollback, nó cũng bị mất.
+An `APPROVAL_DENIED` event may need to persist even when the business transaction rolls back. Writing it inside the rolled-back transaction loses it too.
 
-Cần một đường ghi nhận lần thử có ngữ nghĩa riêng, chẳng hạn cơ chế security event độc lập sau khi đã xác định kết quả. Nếu đường đó không có cùng bảo đảm giao nhận với audit chuẩn, cần biết giới hạn và theo dõi mất sự kiện tương ứng.
+A separate attempt-recording path with its own semantics is needed, such as an independent security event mechanism triggered after outcome determination. If that path lacks the same delivery guarantees as canonical audits, know its limits and monitor event loss accordingly.
 
-Không nên tạo một transaction phụ khẳng định `ORDER_APPROVED` chỉ để bản ghi đó sống sót qua rollback. Lần thử và sự thật thay đổi phải được phân biệt rõ.
+Never open a secondary transaction claiming `ORDER_APPROVED` just so that record survives a rollback. Attempts and actual committed mutations must stay clearly separated.
 
-## 8. Retry, đồng thời và thứ tự lịch sử
+## 8. Retries, concurrency, and historical ordering
 
-### 8.1. Một thao tác có thể có nhiều lần thử
+### 8.1. One operation may have multiple attempts
 
-Giả sử phê duyệt đã commit nhưng client mất response rồi gửi lại. Hệ thống có thể ghi hai lần tiếp nhận request và một kết quả trả lại từ idempotency, nhưng chỉ có một quyết định phê duyệt nghiệp vụ nếu thao tác không được thực hiện thêm.
+Suppose an approval committed, yet the client lost the response and retried. The system may log two request receipts and one idempotency replay, while only one business approval decision exists if the operation did not execute again.
 
 ```text
-Request A → operation X → phê duyệt commit → event E.
-Mất response.
-Request B → operation X → trả kết quả đã xác lập.
+Request A → operation X → approval commits → event E.
+Response lost.
+Request B → operation X → returns already-established result.
 ```
 
-Không tạo thêm một sự kiện độc lập mang ý nghĩa “đơn lại được phê duyệt lần nữa” chỉ vì request B được nhận. Nếu cần quan sát retry, dùng sự kiện lần thử hoặc loại sự kiện phản ánh đúng việc trả lại kết quả cũ.
+Never create a second independent event meaning "order approved again" simply because Request B arrived. To observe retries, use attempt events or event types accurately reflecting replay of an existing result.
 
-Idempotency theo khóa không thay thế kiểm tra trạng thái hoặc invariant nghiệp vụ. Hai khóa khác nhau vẫn không được biến một nghĩa vụ đã hoàn tất thành hai lần thu tiền hợp lệ.
+Key-based idempotency does not replace state checks or business invariants. Two distinct keys must still never turn a fulfilled obligation into two valid charges.
 
-### 8.2. Publisher có thể gửi cùng sự kiện nhiều lần
+### 8.2. Publishers can deliver the same event multiple times
 
-Một publisher có thể gửi thành công rồi dừng trước khi đánh dấu đã gửi. Sau khi chạy lại, nó gửi tiếp cùng sự kiện. Vì vậy, consumer cần nhận diện sự kiện đã xử lý bằng định danh ổn định hoặc cơ chế tương đương.
+A publisher may send successfully and crash before marking sent. Upon restart, it sends the same event again. Therefore, consumers must recognize already-processed events using stable identifiers or equivalent mechanisms.
 
-Nếu consumer ghi vào một kho cục bộ, việc ghi dấu đã xử lý và cập nhật projection cần có tính nguyên tử phù hợp; nếu hai bước độc lập, lỗi ở giữa vẫn có thể tạo mất hoặc lặp tác động.
+If a consumer writes to a local store, marking processed and updating projections need proper atomicity; if those two steps are independent, mid-way failures can still drop or duplicate effects.
 
-Không nên gọi toàn bộ chuỗi là “exactly once” chỉ vì có `eventId`. Điều cần kiểm chứng là gửi lại cùng sự kiện không tạo thêm một thay đổi hay một bản ghi chuẩn bị hiểu là sự kiện mới.
+Do not label the whole pipeline "exactly once" merely because `eventId` exists. What must be proven is that redelivering the same event produces no extra mutation or canonical record mistaken for a new event.
 
-### 8.3. Không dùng timestamp làm nguồn thứ tự duy nhất
+### 8.3. Do not use timestamps as the sole ordering source
 
-Đồng hồ giữa các máy có thể lệch. Sự kiện phát sinh trước có thể được nhận sau vì hàng đợi hoặc retry. Nhiều sự kiện có thể có cùng độ phân giải thời gian.
+Clocks across machines can drift. Earlier events can arrive later due to queues or retries. Multiple events can share identical clock resolution.
 
-Đối với cùng một aggregate, phiên bản hoặc số thứ tự có quy tắc rõ ràng giúp tái dựng chuyển đổi. Với nhiều aggregate hoặc nhiều dịch vụ, cần thêm quan hệ nhân quả và định danh thao tác; không nên suy ra một thứ tự toàn cục chắc chắn chỉ bằng cách sắp xếp thời gian.
+Within a single aggregate, explicit versions or sequence numbers reconstruct transitions cleanly. Across multiple aggregates or services, add causal links and operation identifiers; do not deduce a strict global order solely by sorting timestamps.
 
-Nếu một thay đổi aggregate tạo nhiều sự kiện, cần có thứ tự sự kiện trong thay đổi hoặc cách diễn giải tương ứng. Ràng buộc duy nhất trên cặp `(aggregateId, aggregateVersion)` chỉ phù hợp nếu mô hình thật sự quy định một sự kiện chuẩn cho mỗi phiên bản; không phải quy tắc chung.
+If one aggregate mutation produces multiple events, define intra-mutation event ordering or interpretation rules. A unique constraint on `(aggregateId, aggregateVersion)` fits only if the model strictly defines one canonical event per version; it is not a universal rule.
 
-Kho audit tập trung có thể cập nhật chậm hơn trạng thái nghiệp vụ. Khi điều tra, cần biết độ trễ công bố, số thông điệp tồn và nguồn chuẩn để phân biệt “chưa được chuyển tới” với “không được ghi”.
+Central audit stores may lag behind operational business state. During investigations, know publish lag, backlog counts, and the authoritative source to distinguish "not yet delivered" from "never recorded."
 
-## 9. Truy vết tác động qua nhiều dịch vụ và hệ thống ngoài
+## 9. Tracing effects across multiple services and external systems
 
-Một transaction cơ sở dữ liệu cục bộ không tự bao phủ nhà cung cấp thanh toán bên ngoài. Vì vậy, không thể chỉ có một nhãn “thanh toán thành công” cho mọi giai đoạn.
+A local database transaction cannot span external payment providers. Therefore, there cannot be a single "payment succeeded" label for all stages.
 
-Một chuỗi sự kiện có thể gồm:
+An event sequence might consist of:
 
 ```text
 PAYMENT_REQUESTED
@@ -365,109 +365,109 @@ PAYMENT_REQUESTED
 → ORDER_PAYMENT_RECORDED
 ```
 
-Nếu request tới nhà cung cấp timeout, kết quả có thể chưa rõ. Hệ thống có thể cần trạng thái và sự kiện như `PAYMENT_RECONCILIATION_REQUIRED`, rồi truy vấn hoặc đối soát trước khi kết luận.
+If a provider request times out, the outcome may be unclear. The system may need states and events like `PAYMENT_RECONCILIATION_REQUIRED`, followed by querying or reconciling before concluding.
 
-Các sự kiện phải mô tả đúng điều nguồn ghi biết được:
+Events must accurately describe what the writer knows:
 
-- `PAYMENT_REQUESTED` không có nghĩa tiền đã được thu.
-- Timeout không tự chứng minh nhà cung cấp chưa xử lý.
-- Callback đã nhận không tự chứng minh callback hợp lệ hoặc đã áp dụng vào trạng thái đơn.
-- `ORDER_PAYMENT_RECORDED` phản ánh thay đổi cục bộ; cần liên kết với khoản thu hoặc bằng chứng xác nhận phù hợp.
+- `PAYMENT_REQUESTED` does not mean money was captured.
+- A timeout does not prove the provider did not process it.
+- A received callback does not prove the callback was valid or applied to order state.
+- `ORDER_PAYMENT_RECORDED` reflects a local change; link it to the matching capture or verification evidence.
 
-Để nối chuỗi, có thể cần định danh nghĩa vụ thanh toán, lần thử, khóa idempotency có phạm vi, tham chiếu giao dịch nhà cung cấp, sự kiện nguồn và định danh thao tác nội bộ. Không nên dùng chung một trường cho mọi loại định danh nếu chúng có ý nghĩa khác nhau.
+Connecting the chain may require identifiers for the payment obligation, attempt, scoped idempotency key, provider transaction reference, source event, and internal operation ID. Avoid overloading one field for different identifier types with distinct meanings.
 
-Callback lặp là tình huống bình thường trong nhiều thiết kế giao nhận. Có thể ghi nhận lần nhận lặp phục vụ vận hành, nhưng không được biến nó thành khoản thu hoặc thay đổi trạng thái lần hai. Một sự kiện bị bỏ qua do đã xử lý cũng cần được diễn giải đúng, thay vì mặc định đó là một cuộc tấn công.
+Duplicate callbacks are normal in many delivery designs. Duplicate deliveries can be logged for operations, yet must never become a second capture or second state mutation. An event skipped as already processed must also be interpreted accurately rather than assumed to be an attack.
 
-Nếu quy trình dùng hành động bù, chẳng hạn hoàn tiền sau khi không thể hoàn tất đơn, lịch sử nên giữ cả khoản thu ban đầu và khoản hoàn liên quan. Hành động bù không làm cho sự kiện ban đầu chưa từng xảy ra.
+If a workflow uses compensating actions—such as refunding after failing to fulfill an order—history should retain both the original capture and the related refund. Compensation does not erase the fact that the original event occurred.
 
-## 10. Bảo vệ chính dữ liệu audit
+## 10. Protecting the audit data itself
 
-### 10.1. Giới hạn sửa và xóa
+### 10.1. Restricting updates and deletions
 
-Một chính sách thường dùng là ứng dụng chỉ được thêm audit event, còn quyền sửa hoặc xóa được giới hạn cho cơ chế quản trị có kiểm soát. Cần xem xét cả tài khoản vận hành, tài khoản cơ sở dữ liệu, bản sao và công cụ quản trị.
+A common policy lets the application only append audit events, restricting updates or deletions to controlled administrative mechanisms. Review operations accounts, database accounts, replicas, and admin tools alike.
 
-Chỉ đặt tên bảng là `immutable_audit_log` không tạo ra tính bất biến. Các ràng buộc, quyền truy cập và cơ chế lưu trữ phải thực thi mục tiêu đó.
+Merely naming a table `immutable_audit_log` does not create immutability. Constraints, access privileges, and storage mechanisms must enforce that objective.
 
-Với mức bảo vệ cao hơn, có thể dùng bản sao độc lập, cơ chế lưu giữ chống sửa trong phạm vi cấu hình tương ứng, chữ ký hoặc chuỗi băm. Các biện pháp cần được đánh giá theo người có khả năng sửa dữ liệu, giữ khóa hoặc quản trị nơi lưu.
+For stronger protection, use independent replicas, tamper-resistant retention storage within configured scope, signatures, or hash chains. Evaluate measures against who can alter data, hold keys, or administer storage.
 
-Một chuỗi băm không tự phát hiện được mọi sửa đổi nếu cùng tác nhân có thể viết lại toàn bộ chuỗi và giá trị đối chiếu. Cần một điểm kiểm chứng hoặc ranh giới tin cậy phù hợp. Chữ ký giúp kiểm tra nguồn hoặc tính toàn vẹn theo mô hình khóa; nó không tự chứng minh nội dung nghiệp vụ đã được kiểm tra đúng.
+A hash chain does not automatically detect all tampering if the same actor can rewrite the entire chain and reference values. An external verification anchor or trust boundary is required. Signatures verify origin or integrity per the key model; they do not by themselves prove business content was validated properly.
 
-### 10.2. Audit cũng chứa dữ liệu nghiệp vụ nhạy cảm
+### 10.2. Audits also contain sensitive business data
 
-Giá trước và sau, hạn mức, nhận xét duyệt hoặc danh tính người liên quan có thể nhạy cảm. Quyền đọc lịch sử nên có phạm vi theo tổ chức, đối tượng và loại dữ liệu, thay vì cho mọi tài khoản hỗ trợ xem toàn bộ.
+Before/after prices, limits, approval comments, or participant identities can be sensitive. History read permissions should be scoped by organization, object, and data type, rather than letting every support account view everything.
 
-Export audit, truy vấn điều tra và truy cập đặc quyền cũng cần dấu vết phù hợp. API xem lịch sử phải tránh việc người dùng đổi `aggregateId` rồi đọc được thay đổi của tổ chức khác.
+Audit exports, investigative queries, and privileged access also need appropriate trails. History-viewing APIs must prevent users from changing `aggregateId` to read another organization's changes.
 
-### 10.3. Thời hạn lưu và khả năng đọc hiểu là một phần thiết kế
+### 10.3. Retention and readability are part of design
 
-Thời hạn lưu phụ thuộc nhu cầu nghiệp vụ và chính sách áp dụng cho hệ thống. Cần quy định nơi lưu, khả năng khôi phục, cách dọn dữ liệu, và cách giữ các liên kết tới nội dung hoặc chính sách được tham chiếu.
+Retention periods depend on business needs and policies applicable to the system. Specify storage locations, recoverability, purging methods, and preserving links to referenced content or policies.
 
-`schemaVersion` giúp biết payload được viết theo cấu trúc nào. Khi đổi schema, cần giữ khả năng đọc dữ liệu cũ hoặc chuyển đổi có kiểm soát; không được diễn giải lại lịch sử theo định nghĩa mới mà không biết sự khác biệt.
+`schemaVersion` indicates which structure wrote a payload. When changing schemas, retain ability to read old records or perform controlled migrations; never reinterpret old history under new definitions without knowing the difference.
 
-Các mốc thời gian nên có múi giờ hoặc quy ước UTC rõ ràng. Việc hiển thị giờ địa phương có thể thực hiện ở lớp đọc, trong khi giá trị gốc vẫn được giữ với ngữ nghĩa thống nhất.
+Timestamps should carry explicit time zones or UTC conventions. Local-time display can happen in the read layer while keeping raw values semantically uniform.
 
-## 11. Dùng lịch sử để điều tra một thay đổi đáng ngờ
+## 11. Using history to investigate a suspicious change
 
-Giả sử có phản ánh: “Đơn được duyệt 1.000.000 đồng nhưng thanh toán 900.000 đồng.” Một trình tự điều tra có thể là:
+Suppose someone reports: "The order was approved for 1,000,000 VND yet paid for 900,000 VND." An investigation sequence could be:
 
-1. Xác định đúng tổ chức, đơn hàng, nghĩa vụ thanh toán và nội dung đang xét.
-2. Lấy các thay đổi chuẩn của đơn, đối chiếu phiên bản và tìm đoạn lịch sử liên quan.
-3. Tìm quyết định duyệt: người duyệt, nội dung được xem, số tiền, chính sách và quyền áp dụng.
-4. Kiểm tra thay đổi giá hoặc số lượng sau quyết định đó, cùng việc làm mất hiệu lực phê duyệt.
-5. Theo định danh thao tác và quan hệ nhân quả sang các sự kiện thanh toán.
-6. Đối chiếu khoản thu thực tế, retry, callback lặp và tình trạng đối soát.
-7. Kiểm tra nguồn audit, độ trễ công bố và những đường thay đổi có thể chưa được bao phủ.
+1. Identify the exact organization, order, payment obligation, and content under review.
+2. Fetch canonical order mutations, check versions, and locate the relevant history slice.
+3. Locate the approval decision: approver, viewed content, amount, policy, and applied permissions.
+4. Check price or quantity changes after that decision, along with approval invalidation.
+5. Follow operation IDs and causal links to payment events.
+6. Reconcile actual captures, retries, duplicate callbacks, and reconciliation status.
+7. Check audit sources, publish lag, and any mutation paths that might lack coverage.
 
-Nếu phiên bản 14 làm mất hiệu lực quyết định cho nội dung 7 và phiên bản 16 đã có quyết định mới cho nội dung 8, chênh lệch có thể là kết quả hợp lệ. Nếu không có quyết định mới mà vẫn thanh toán nội dung 8, cần xem xét vi phạm invariant.
+If version 14 invalidated the decision for content 7 and version 16 created a new decision for content 8, the difference may be a valid outcome. If payment proceeded under content 8 with no new decision, investigate an invariant violation.
 
-Không có bản ghi ở một dashboard chưa đủ để kết luận hành động không xảy ra. Có thể projection chưa cập nhật, bộ lọc sai hoặc một đường ghi bị thiếu audit. Ngược lại, một dòng log tự do khẳng định thành công cũng chưa đủ chứng minh trạng thái đã commit.
+Absence of a record on a dashboard is not enough to conclude an action did not occur. Projections may lag, filters may be wrong, or a write path may lack auditing. Conversely, a free-form log line claiming success does not prove committed state.
 
-Báo cáo điều tra nên phân biệt sự kiện đã được xác nhận, suy luận dựa trên liên kết và phần chưa đủ bằng chứng. Khả năng truy vết tốt giúp giảm phần chưa rõ; nó không cho phép điền những thông tin hệ thống chưa từng ghi nhận.
+Investigation reports should separate confirmed facts, inferences based on links, and gaps lacking evidence. Strong traceability shrinks unknowns; it never authorizes filling in facts the system never recorded.
 
-## 12. Kiểm thử truy vết bằng tình huống lỗi thực tế
+## 12. Testing traceability with realistic failure scenarios
 
-Không chỉ kiểm tra “có gọi hàm ghi log”. Cần kiểm tra quan hệ giữa trạng thái nghiệp vụ, dấu vết chuẩn và việc chuyển sự kiện.
+Do not only test "was the logger called?" Verify relationships among business state, canonical trails, and event propagation.
 
-| Tình huống | Cách tạo điều kiện | Thuộc tính cần xác minh |
+| Scenario | How to trigger | Properties to verify |
 | --- | --- | --- |
-| Thay đổi hợp lệ | Phê duyệt đúng chủ thể, trạng thái và revision | Trạng thái commit và audit tham chiếu đúng nội dung |
-| Sai quyền | Gọi duyệt trên đơn ngoài phạm vi | Không có thay đổi; sự kiện từ chối không bị ghi thành thành công |
-| Giả danh tính | Gửi `actorId` hoặc `approvedBy` khác trong payload | Audit dùng danh tính có thẩm quyền từ máy chủ |
-| Sửa giá | Đổi tổng tiền sau duyệt theo chính sách cho phép | Lịch sử chứa thay đổi và việc mất hiệu lực phê duyệt liên quan |
-| Xung đột phiên bản | Hai thao tác tranh cùng phiên bản đơn | Chỉ thay đổi thực sự commit có sự kiện chuẩn tương ứng |
-| Audit insert lỗi | Làm thao tác ghi audit bắt buộc thất bại | Thay đổi nghiệp vụ rollback theo hợp đồng nguyên tử |
-| Outbox insert lỗi | Làm thao tác ghi outbox bắt buộc thất bại | Không commit một thay đổi thiếu thông điệp bắt buộc |
-| Transaction rollback | Phát sinh lỗi sau khi đã tạo đối tượng event trong bộ nhớ | Không xuất hiện sự kiện chuẩn khẳng định thay đổi đã commit |
-| Mất response | Commit rồi client gửi lại cùng thao tác | Một thay đổi nghiệp vụ; các lần thử được liên kết đúng |
-| Gửi trùng sự kiện | Publisher gửi lại cùng `eventId` | Consumer không tạo tác động hoặc sự kiện chuẩn mới ngoài ý nghĩa thật |
-| Đích audit ngừng hoạt động | Dừng consumer hoặc hệ thống nhận | Dữ liệu cục bộ và outbox giữ bảo đảm đã chọn; có thể phục hồi chuyển tiếp |
-| Dừng sau khi gửi | Publisher dừng trước khi đánh dấu đã gửi | Việc gửi lại được xử lý, không mất liên kết hoặc nhân đôi ý nghĩa |
-| Tác động bên ngoài chưa rõ | Nhà cung cấp xử lý nhưng phản hồi timeout | Lịch sử phản ánh chưa rõ và các bước đối soát, không khẳng định sai |
-| Đường quản trị hoặc batch | Sửa cùng dữ liệu qua công cụ khác | Vẫn có chủ thể, phạm vi và dấu vết theo hợp đồng |
-| Đọc hoặc sửa audit trái phép | Dùng tài khoản ngoài phạm vi | Không tiết lộ hoặc cho sửa lịch sử ngoài quyền |
-| Dữ liệu lịch sử cũ | Đọc sự kiện schema cũ sau khi nâng cấp | Vẫn giải nghĩa đúng và truy xuất được tham chiếu cần thiết |
+| Valid change | Approve with right actor, state, and revision | State commits and audit references exact content |
+| Wrong permission | Attempt approval on out-of-scope order | No change; denial event is not marked success |
+| Spoofed identity | Send different `actorId` or `approvedBy` in payload | Audit uses authoritative server identity |
+| Price edit | Change total after approval under allowed policy | History contains edit and corresponding approval invalidation |
+| Version conflict | Two operations race for the same order version | Only the truly committed change gets a canonical event |
+| Audit insert fails | Force mandatory audit write to fail | Business mutation rolls back per atomic contract |
+| Outbox insert fails | Force mandatory outbox write to fail | Mutation does not commit without mandatory message |
+| Transaction rollback | Throw error after constructing event object in memory | No canonical event claiming change committed appears |
+| Lost response | Commit then client resends same operation | One business change; attempts linked accurately |
+| Duplicate event delivery | Publisher resends same `eventId` | Consumer creates no extra effect or misleading canonical event |
+| Audit destination down | Stop consumer or receiving system | Local data and outbox preserve chosen guarantee; forwarding recovers |
+| Crash after send | Publisher crashes before marking sent | Redelivery handled without losing links or duplicating meaning |
+| Unclear external effect | Provider processes but response times out | History reflects unknown outcome and reconciliation steps, not false claims |
+| Admin or batch paths | Edit same data via another tool | Still captures actor, scope, and trail per contract |
+| Unauthorized audit read or edit | Use out-of-scope account | No disclosure or modification of out-of-scope history |
+| Old historical data | Read old-schema events after upgrade | Still parsed accurately and referenced snapshots remain accessible |
 
-Unit test có thể xác minh nội dung sự kiện được tạo từ trạng thái và chủ thể đúng. Integration test cần cho các bảo đảm rollback, cập nhật có điều kiện, ràng buộc định danh và việc dùng chung transaction. Kiểm thử publisher, consumer và tác động bên ngoài cần quan sát được retry, lỗi giữa chừng và sự nhất quán sau phục hồi.
+Unit tests can verify event contents built from right state and actors. Integration tests are needed for rollback guarantees, conditional updates, identity constraints, and shared transactions. Publisher, consumer, and external-effect tests must observe retries, mid-flight failures, and post-recovery consistency.
 
-Khi kiểm tra bất đồng bộ, phải có điều kiện chờ hoàn tất hoặc giới hạn quan sát phù hợp. Kiểm tra quá sớm rồi kết luận thiếu sự kiện có thể nhầm độ trễ với mất dữ liệu; chờ vô hạn lại che mất việc pipeline đã dừng.
+When testing asynchronously, use proper completion-wait conditions or observation timeouts. Checking too early and concluding missing events confuses lag with data loss; waiting forever hides stalled pipelines.
 
-Ngoài test, cần theo dõi các tín hiệu vận hành như số thông điệp tồn, tuổi thông điệp cũ nhất, số sự kiện bị từ chối do schema, lỗi ghi audit và khoảng trống phiên bản cần giải thích. Cách phát hiện khoảng trống phải dựa trên quy tắc phiên bản thật của mô hình, vì không phải mọi số phiên bản đều nhất thiết có một loại audit event duy nhất.
+Beyond tests, track operational signals such as backlog count, oldest message age, schema-rejected events, audit write errors, and version gaps needing explanation. Gap detection must follow the model's real versioning rules, since not every version number necessarily produces a single uniform audit event type.
 
-## 13. Cách áp dụng khi thiết kế một chức năng thay đổi dữ liệu
+## 13. Applying traceability when designing a data-mutating feature
 
-Với chức năng nhạy cảm như sửa giá, phê duyệt, điều chỉnh hạn mức hoặc xác nhận thanh toán, có thể đi theo trình tự:
+For sensitive features like editing prices, approving, adjusting limits, or confirming payments, follow this sequence:
 
-1. **Chọn thay đổi bắt buộc truy vết:** nêu rõ tài sản, quy tắc và các đường ghi nằm trong phạm vi.
-2. **Định nghĩa ý nghĩa sự kiện:** điều gì là lần thử, điều gì là thay đổi đã commit, điều gì là tác động bên ngoài chưa xác nhận?
-3. **Xác định chủ thể có thẩm quyền:** người khởi xướng, dịch vụ thực thi và quan hệ ủy quyền nếu có.
-4. **Liên kết phiên bản và nội dung:** biết quyết định áp dụng cho bản nào, và những trường nào cần lưu để giải thích thay đổi.
-5. **Chọn bảo đảm lưu trữ:** transaction cho thay đổi và audit bắt buộc, outbox khi cần chuyển tiếp, cơ chế chống xử lý trùng tương ứng.
-6. **Bao phủ retry và cạnh tranh:** giữ định danh thao tác ổn định, phân biệt lần nhận request và sự kiện nghiệp vụ.
-7. **Bảo vệ và duy trì lịch sử:** phân quyền, hạn chế sửa xóa, quản lý schema, thời hạn lưu và khả năng đối chiếu tham chiếu.
-8. **Kiểm thử thất bại giữa các bước:** không chỉ chứng minh luồng thành công, mà còn chứng minh không mất dấu hoặc tạo bằng chứng sai khi rollback, timeout và gửi lại.
+1. **Select changes requiring mandatory traceability:** name assets, rules, and all write paths in scope.
+2. **Define event semantics:** what counts as an attempt, a committed change, and an unconfirmed external effect?
+3. **Establish authoritative actors:** initiator, executing service, and delegation relationships if any.
+4. **Bind versions and content:** know which revision a decision applies to, and which fields must be stored to explain changes.
+5. **Choose persistence guarantees:** transactions for mandatory mutations and audits, outboxes for propagation, and matching deduplication.
+6. **Cover retries and concurrency:** keep operation IDs stable, distinguishing request attempts from business events.
+7. **Protect and maintain history:** enforce permissions, limit edits/deletes, manage schemas, retention, and reference resolution.
+8. **Test mid-step failures:** prove not only happy paths, but also that rollbacks, timeouts, and retries never lose trails or create false evidence.
 
-Một yêu cầu cụ thể có thể là:
+A concrete requirement might be:
 
-> Mỗi quyết định phê duyệt đã commit phải có audit chuẩn gắn với người thực hiện, tổ chức, phiên bản nội dung, số tiền và chính sách liên quan. Bản ghi audit và thay đổi trạng thái được commit nguyên tử. Retry của cùng thao tác không tạo quyết định mới; mọi lần chuyển tiếp sự kiện giữ nguyên định danh để có thể nhận diện việc gửi lại.
+> Every committed approval decision must have a canonical audit bound to the actor, organization, content revision, amount, and relevant policy. The audit record and state change commit atomically. Retries of the same operation create no new decision; every event forwarding preserves the identifier so redeliveries are recognizable.
 
-Khả năng truy vết có giá trị khi có thể nối một thay đổi thực tế với chủ thể, nguyên nhân, nội dung và kết quả đáng tin. Các guard nghiệp vụ ngăn lạm dụng; lịch sử được thiết kế đúng giúp chứng minh điều đã xảy ra, phát hiện sai lệch và xử lý sự cố trên cơ sở bằng chứng.
+Traceability adds value when actual changes connect reliably to actors, causes, content, and outcomes. Business guards prevent abuse; properly designed history proves what happened, detects divergence, and supports evidence-based incident response.

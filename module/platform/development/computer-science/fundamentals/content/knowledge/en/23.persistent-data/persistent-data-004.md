@@ -1,8 +1,8 @@
-# Mô hình quan hệ: bảng, hàng, cột, khóa và ràng buộc
+# The Relational Model: Tables, Rows, Columns, Keys, and Constraints
 
-## 1. Tại sao dữ liệu bền vững cần có cấu trúc?
+## 1. Why Does Persistent Data Need Structure?
 
-Một nền tảng học tập có thể lưu thông tin về **học viên**, **khóa học** và **lượt đăng ký**. Ban đầu ta có thể viết tất cả vào một tệp văn bản:
+A learning platform can store information about **students**, **courses**, and **enrollments**. Initially we might write everything into a plain text file:
 
 ~~~text
 ST001 | Nguyễn An   | CS101 | Cơ sở khoa học máy tính | 8.5
@@ -10,47 +10,47 @@ ST002 | Trần Bình   | CS101 | Cơ sở khoa học máy tính | 9.0
 ST001 | Nguyễn An   | OS201 | Hệ điều hành           | 7.5
 ~~~
 
-Cách này dễ xem, nhưng đặt ra nhiều câu hỏi:
+This approach is easy to eyeball, yet it raises immediate questions:
 
-- Nếu học viên đổi tên, phải sửa bao nhiêu dòng?
-- Nếu hai học viên cùng tên, làm sao biết dòng nào thuộc người nào?
-- Có thể đăng ký một khóa học **chưa tồn tại** không?
-- Điều gì xảy ra nếu nhập điểm **12.5** trong thang 0–10?
-- Có thể thêm khóa học **chưa có người đăng ký** không?
-- Khi hai yêu cầu ghi cùng lúc, làm sao giữ dữ liệu nhất quán?
-- Sau khi tắt chương trình, các thông tin có còn tồn tại và truy vấn được không?
+- If a student changes their name, how many lines must be edited?
+- If two students share the same name, how do we tell which line belongs to whom?
+- Can someone enroll in a course that **does not yet exist**?
+- What happens if a score of **12.5** is entered on a 0–10 scale?
+- Can we add a course that has **no enrollments yet**?
+- When two write requests arrive concurrently, how is data kept consistent?
+- After shutting down the program, does the information still persist and remain queryable?
 
-**Mô hình quan hệ (relational model)** cung cấp một cách tổ chức dữ liệu thành những **quan hệ** có cấu trúc, định nghĩa **thuộc tính**, **khóa** và **ràng buộc**. Cơ sở dữ liệu quan hệ cùng hệ quản trị cơ sở dữ liệu (DBMS) giúp duy trì cấu trúc đó khi chương trình lưu, cập nhật và truy vấn dữ liệu.
+The **relational model** provides a way to organize data into structured **relations**, defining **attributes**, **keys**, and **constraints**. A relational database paired with a database management system (DBMS) helps maintain that structure as programs store, update, and query data.
 
-Bài thuộc chương **Dữ liệu bền vững** của module **COMPUTER_SCIENCE_FUNDAMENTALS**. Nội dung kết nối khái niệm toán học về tập hợp, logic vị từ và quan hệ với cách tổ chức dữ liệu của chương trình, cấu trúc dữ liệu, hệ điều hành, lưu trữ, API và cơ sở dữ liệu trong các bài toán thực tế.
+This lesson belongs to the **Persistent Data** chapter of the **COMPUTER_SCIENCE_FUNDAMENTALS** module. It connects mathematical concepts of sets, predicate logic, and relations to how programs organize data, data structures, operating systems, storage, APIs, and databases in real-world problems.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **quan hệ, bộ, thuộc tính, miền giá trị, lược đồ và thể hiện**.
-2. Phân biệt mô hình quan hệ toán học với cách SQL dùng **bảng và hàng**.
-3. Xác định **khóa ứng viên, siêu khóa, khóa chính, khóa thay thế, khóa tự nhiên và khóa ghép**.
-4. Hiểu **khóa ngoại** và tính toàn vẹn tham chiếu.
-5. Sử dụng **NOT NULL, UNIQUE, PRIMARY KEY, FOREIGN KEY, CHECK, DEFAULT** đúng vai trò.
-6. Thiết kế các mối quan hệ **một–một, một–nhiều, nhiều–nhiều**.
-7. Nhận biết **NULL**, logic ba giá trị và những bẫy trong SQL.
-8. Mô hình hóa dữ liệu học viên–khóa học–đăng ký bằng các câu lệnh SQL.
-9. Giải thích vì sao chuẩn hóa giúp giảm **lặp dữ liệu và bất thường cập nhật**.
-10. Phân biệt ràng buộc logic, chỉ mục vật lý, giao dịch và xác thực ở tầng ứng dụng.
-11. Đề xuất một quy trình thiết kế, kiểm thử và tiến hóa lược đồ cơ sở dữ liệu.
+1. Explain **relations, tuples, attributes, domains, schemas, and instances**.
+2. Distinguish the mathematical relational model from SQL's use of **tables and rows**.
+3. Identify **candidate keys, superkeys, primary keys, alternate keys, natural keys, and composite keys**.
+4. Understand **foreign keys** and referential integrity.
+5. Apply **NOT NULL, UNIQUE, PRIMARY KEY, FOREIGN KEY, CHECK, DEFAULT** in their proper roles.
+6. Design **one-to-one, one-to-many, and many-to-many** relationships.
+7. Recognize **NULL**, three-valued logic, and SQL pitfalls.
+8. Model student–course–enrollment data using SQL statements.
+9. Explain why normalization reduces **data redundancy and update anomalies**.
+10. Distinguish logical constraints, physical indexes, transactions, and application-layer validation.
+11. Propose a process for designing, testing, and evolving a database schema.
 
-### 1.2. Phạm vi các ví dụ
+### 1.2. Scope of Examples
 
-Các ví dụ SQL hoàn chỉnh trong bài hướng tới **PostgreSQL**, dùng một số cú pháp như `BIGSERIAL`, `TIMESTAMPTZ` và `RETURNING`. Nhiều ý tưởng cũng có trong chuẩn SQL và DBMS khác, nhưng cú pháp, quy tắc `NULL`, tính năng `CHECK`, hành động tham chiếu, chỉ mục và giao dịch có thể khác theo hệ thống hoặc phiên bản.
+Complete SQL examples in this lesson target **PostgreSQL**, using syntax such as `BIGSERIAL`, `TIMESTAMPTZ`, and `RETURNING`. Many concepts appear in standard SQL and other DBMSs as well, though exact syntax, `NULL` rules, `CHECK` behavior, referential actions, indexes, and transactions vary by system or version.
 
-**Không mặc định rằng mọi đoạn SQL PostgreSQL chạy nguyên văn trên SQLite, MySQL, SQL Server hay Oracle.** Khi triển khai thật, phải kiểm tra tài liệu của DBMS đang sử dụng.
+**Never assume every PostgreSQL snippet runs verbatim on SQLite, MySQL, SQL Server, or Oracle.** In real deployments, consult the documentation of your specific DBMS.
 
-## 2. Mô hình quan hệ: từ tập hợp đến bảng
+## 2. The Relational Model: From Sets to Tables
 
-Trong mô hình quan hệ cổ điển, một **quan hệ (relation)** có thể xem là một tập các **bộ (tuples)** trên các **thuộc tính (attributes)** xác định.
+In the classic relational model, a **relation** can be viewed as a set of **tuples** over defined **attributes**.
 
-Ví dụ quan hệ `Students`:
+Example relation `Students`:
 
 | student_id | student_code | full_name |
 | --- | --- | --- |
@@ -58,53 +58,53 @@ Ví dụ quan hệ `Students`:
 | 2 | ST002 | Trần Bình |
 | 3 | ST003 | Lê Chi |
 
-Ở góc nhìn đơn giản:
+In simple terms:
 
-- **Quan hệ:** tập thông tin `Students`.
-- **Thuộc tính:** `student_id`, `student_code`, `full_name`.
-- **Bộ:** một dòng đầy đủ, chẳng hạn `(1, "ST001", "Nguyễn An")`.
-- **Miền giá trị:** loại giá trị hợp lệ cho từng thuộc tính; ví dụ mã học viên là chuỗi theo quy tắc của tổ chức.
-- **Lược đồ:** định nghĩa tên quan hệ, thuộc tính, miền/kiểu và các ràng buộc.
+- **Relation:** the collection `Students`.
+- **Attributes:** `student_id`, `student_code`, `full_name`.
+- **Tuple:** one complete row, such as `(1, "ST001", "Nguyễn An")`.
+- **Domain:** the set of valid values for each attribute; e.g., student codes are strings matching institutional rules.
+- **Schema:** definition of the relation name, attributes, domains/types, and constraints.
 
-### 2.1. Mô tả bằng ký hiệu
+### 2.1. Symbolic Notation
 
-Một lược đồ quan hệ có thể được viết:
+A relation schema can be written:
 
 \[
 Students(student\_id,\ student\_code,\ full\_name).
 \]
 
-Quan hệ ở một thời điểm nhất định là một tập các bộ phù hợp với lược đồ. Nếu dùng ký hiệu toán học:
+A relation at a specific point in time is a set of tuples conforming to the schema. In mathematical notation:
 
 \[
 Students\subseteq D_{id}\times D_{code}\times D_{name}.
 \]
 
-Ở đây `D` là các miền giá trị tương ứng. Điều này nêu lên ý tưởng rằng mọi bộ phải có thuộc tính đúng miền và tuân các ràng buộc được định nghĩa.
+Here each `D` denotes the corresponding domain. This highlights that every tuple must carry domain-valid attributes and obey defined constraints.
 
-### 2.2. Khác biệt quan trọng với bảng SQL
+### 2.2. Crucial Differences from SQL Tables
 
-**Quan hệ toán học là một tập**, nên không chứa hai bộ giống hệt nhau và không có thứ tự dòng cố hữu. **Kết quả bảng/truy vấn SQL** thường dùng **bag/multiset semantics**, nên có thể chứa các hàng trùng nếu không ràng buộc hoặc không dùng `DISTINCT`.
+A **mathematical relation is a set**, so it contains no two identical tuples and has no inherent row ordering. **SQL tables and query results** typically follow **bag/multiset semantics**, meaning duplicate rows can appear unless constrained or filtered with `DISTINCT`.
 
-Ví dụ:
+For example:
 
 ~~~sql
 SELECT course_id
 FROM enrollments;
 ~~~
 
-Có thể trả nhiều dòng `course_id` giống nhau vì nhiều học viên đăng ký cùng khóa. Đây là hành vi bình thường của SQL, không phải lỗi mô hình.
+This can return multiple identical `course_id` rows because many students enroll in the same course. That is normal SQL behavior, not a modeling bug.
 
-Muốn danh sách giá trị `course_id` khác nhau:
+To get distinct `course_id` values:
 
 ~~~sql
 SELECT DISTINCT course_id
 FROM enrollments;
 ~~~
 
-### 2.3. Thứ tự dòng không được bảo đảm
+### 2.3. Row Order Is Not Guaranteed
 
-Khi xem một bảng bằng công cụ, dữ liệu có thể trông như được lưu theo thứ tự tăng dần ID. Nhưng truy vấn SQL **không bảo đảm thứ tự dòng** nếu thiếu `ORDER BY`.
+When viewing a table in a GUI tool, data may look sorted by ascending ID. Yet an SQL query **does not guarantee row order** without `ORDER BY`.
 
 ~~~sql
 SELECT student_code, full_name
@@ -112,35 +112,35 @@ FROM students
 ORDER BY student_code;
 ~~~
 
-Việc một bảng có chỉ mục hoặc khóa chính **không thay thế** cho `ORDER BY` khi ứng dụng yêu cầu thứ tự kết quả.
+Having an index or primary key on a table **does not substitute** for `ORDER BY` when an application requires ordered results.
 
-### 2.4. Tên cột và vị trí cột
+### 2.4. Column Names vs. Column Positions
 
-Mô hình logic dựa trên ý nghĩa của **thuộc tính được đặt tên**; ứng dụng không nên phụ thuộc mù quáng vào “cột thứ ba là email”. Trong SQL, kết quả truy vấn có **thứ tự cột** theo danh sách `SELECT`; điều này khác chuyện dòng có thứ tự.
+The logical model relies on the meaning of **named attributes**; applications should not blindly rely on "column 3 is email." In SQL, query results do carry a **column order** matching the `SELECT` list, which is distinct from row ordering.
 
-Hạn chế dựa vào `SELECT *` trong các hợp đồng API và thay đổi lược đồ lâu dài: thêm cột mới có thể làm ứng dụng nhận nhiều dữ liệu hơn hoặc thay đổi hình dạng kết quả.
+Avoid relying on `SELECT *` in API contracts and long-lived schemas: adding a column later can return unexpected data or alter result shapes.
 
-## 3. Lược đồ (schema) và dữ liệu hiện có (instance)
+## 3. Schema vs. Instance
 
-**Schema** mô tả điều gì **có thể** tồn tại và những quy tắc nó phải thỏa. **Instance** là tập dữ liệu **hiện đang tồn tại** tại một thời điểm.
+A **schema** describes what **can** exist and which rules it must satisfy. An **instance** is the dataset **currently existing** at a point in time.
 
-Ví dụ lược đồ đơn giản:
+Simple schema example:
 
 ~~~text
 Student:
-  student_id: số nguyên, không NULL, duy nhất
-  student_code: chuỗi, không NULL, duy nhất
-  full_name: chuỗi, không NULL
+  student_id: integer, non-NULL, unique
+  student_code: string, non-NULL, unique
+  full_name: string, non-NULL
 ~~~
 
-Tại thời điểm A:
+At time A:
 
 ~~~text
 (1, ST001, Nguyễn An)
 (2, ST002, Trần Bình)
 ~~~
 
-Tại thời điểm B, sau khi thêm học viên:
+At time B, after adding a student:
 
 ~~~text
 (1, ST001, Nguyễn An)
@@ -148,35 +148,35 @@ Tại thời điểm B, sau khi thêm học viên:
 (3, ST003, Lê Chi)
 ~~~
 
-**Lược đồ không đổi** trong ví dụ; **instance đổi** vì có thêm bộ dữ liệu.
+**The schema stayed unchanged** here; **the instance changed** because another tuple was added.
 
-### 3.1. Schema quan hệ khác schema namespace của DBMS
+### 3.1. Relational Schema vs. DBMS Schema Namespace
 
-Trong PostgreSQL, từ `schema` cũng có nghĩa là **không gian tên** chứa bảng, view, hàm... Ví dụ `public.students`. Cần phân biệt:
+In PostgreSQL, the word `schema` also refers to a **namespace** containing tables, views, functions, etc.—for instance `public.students`. Distinguish:
 
-- **Relational schema:** định nghĩa cấu trúc logic của quan hệ.
-- **PostgreSQL schema namespace:** nhóm tên đối tượng ở mức DBMS.
+- **Relational schema:** logical definition of a relation's structure.
+- **PostgreSQL schema namespace:** DBMS-level grouping of object names.
 
-Hai cách dùng liên quan nhưng không hoàn toàn đồng nghĩa.
+Both meanings relate yet are not strictly synonymous.
 
-### 3.2. DDL và DML
+### 3.2. DDL and DML
 
-- **DDL (Data Definition Language):** định nghĩa/thay đổi cấu trúc, ví dụ `CREATE TABLE`, `ALTER TABLE`.
-- **DML (Data Manipulation Language):** thao tác dữ liệu, ví dụ `INSERT`, `UPDATE`, `DELETE` và thường thảo luận `SELECT` trong nhóm thao tác truy vấn.
+- **DDL (Data Definition Language):** defines or alters structure, e.g., `CREATE TABLE`, `ALTER TABLE`.
+- **DML (Data Manipulation Language):** manipulates data, e.g., `INSERT`, `UPDATE`, `DELETE`, often discussed alongside `SELECT` queries.
 
-Một ứng dụng có thể chạy hàng triệu lệnh DML mà không cần đổi schema. Ngược lại, một thay đổi DDL có thể cần kế hoạch migration nếu dữ liệu cũ phải đáp ứng ràng buộc mới.
+An application can run millions of DML statements without touching the schema. Conversely, a DDL change may need a migration plan if existing rows must satisfy new constraints.
 
-## 4. Bảng, hàng, cột và ý nghĩa nghiệp vụ
+## 4. Tables, Rows, Columns, and Business Meaning
 
-Một bảng quan hệ trong DBMS thường biểu diễn **một loại thực thể** hoặc **mối quan hệ giữa các thực thể**.
+A relational table in a DBMS typically represents **one entity type** or **a relationship among entities**.
 
-Ví dụ:
+Examples:
 
-- `students`: học viên.
-- `courses`: khóa học.
-- `enrollments`: mối quan hệ một học viên đăng ký một khóa học.
+- `students`: students.
+- `courses`: courses.
+- `enrollments`: the relationship of a student enrolling in a course.
 
-### 4.1. Đặt tên theo ý nghĩa
+### 4.1. Meaningful Naming
 
 ~~~text
 students
@@ -198,71 +198,71 @@ enrollments
   score
 ~~~
 
-Một **hàng** trong `students` đại diện một học viên; một **hàng** trong `enrollments` đại diện một sự kiện hoặc trạng thái đăng ký của **một cặp học viên–khóa học** theo quy tắc thiết kế.
+One **row** in `students` represents one student; one **row** in `enrollments` represents an enrollment event or state for **one student–course pair** per design rules.
 
-Không nên tạo một bảng `data` chứa đủ thứ trường không liên quan chỉ vì mọi dữ liệu đều có thể lưu dưới dạng văn bản.
+Never create a catch-all `data` table full of unrelated columns merely because everything can be stuffed into text.
 
-### 4.2. Thuộc tính phải có ngữ nghĩa xác định
+### 4.2. Attributes Need Explicit Semantics
 
-Tên `date` không nói rõ là ngày sinh, ngày ghi danh hay ngày hoàn thành. Tên `registered_at` và `completed_at` giúp người đọc hiểu các sự kiện khác nhau.
+A column named `date` fails to specify birth date, enrollment date, or completion date. Names like `registered_at` and `completed_at` clearly express distinct events.
 
-Cần nêu **đơn vị** và **quy tắc** cho giá trị: `score` từ 0 đến 10 hay 0 đến 100, `duration` tính giây hay mili-giây, `amount` tính VND hay USD.
+Specify **units** and **rules** for values: is `score` 0–10 or 0–100, `duration` seconds or milliseconds, `amount` VND or USD?
 
-### 4.3. Cột không nên gom nhiều nghĩa
+### 4.3. Columns Should Not Mix Multiple Meanings
 
-Một cột `contact` chứa lúc là email, lúc là số điện thoại, lúc là địa chỉ thường gây khó khăn cho validation và truy vấn. Tốt hơn nên phân tách thuộc tính hoặc mô hình hóa loại liên hệ rõ ràng.
+A `contact` column holding an email in one row, a phone number in another, and a street address in a third complicates validation and queries. Split attributes cleanly or model contact types explicitly.
 
-Nếu dùng JSON cho dữ liệu biến đổi, vẫn phải xác định những quy tắc toàn vẹn mà ứng dụng hoặc DB phải thực thi. **Dùng cột JSON không làm các yêu cầu về khóa, tính đúng hoặc phạm vi dữ liệu biến mất.**
+If using JSON for variable data, you must still specify which integrity rules the application or DB enforces. **Adding a JSON column does not make key, correctness, or range requirements disappear.**
 
-## 5. Miền giá trị, kiểu dữ liệu và tính nguyên tử
+## 5. Domains, Data Types, and Atomicity
 
-Trong mô hình quan hệ, một thuộc tính nhận giá trị từ **miền** phù hợp. DBMS dùng **data types** và constraints để biểu diễn một phần miền đó.
+In the relational model, an attribute draws values from an appropriate **domain**. DBMSs use **data types** and constraints to approximate part of that domain.
 
-| Thuộc tính | Kiểu SQL minh họa | Quy tắc bổ sung |
+| Attribute | Illustrative SQL type | Additional rules |
 | --- | --- | --- |
-| `student_id` | `BIGINT` | Khóa chính, không âm theo quy ước nếu cần |
-| `student_code` | `VARCHAR(30)` | Không NULL, duy nhất |
-| `full_name` | `VARCHAR(200)` | Không NULL, tránh chuỗi trắng |
-| `email` | `TEXT` | Không NULL, kiểm tra định dạng theo yêu cầu |
-| `enrolled_at` | `TIMESTAMPTZ` | Thời điểm đăng ký |
-| `score` | `NUMERIC(4,2)` | Có thể NULL, nếu có nằm trong [0, 10] |
-| `status` | `TEXT` | Một giá trị trong tập trạng thái cho phép |
+| `student_id` | `BIGINT` | Primary key, non-negative by convention if desired |
+| `student_code` | `VARCHAR(30)` | Non-NULL, unique |
+| `full_name` | `VARCHAR(200)` | Non-NULL, disallow blank strings |
+| `email` | `TEXT` | Non-NULL, format validation per requirements |
+| `enrolled_at` | `TIMESTAMPTZ` | Enrollment timestamp |
+| `score` | `NUMERIC(4,2)` | Nullable; if present, in [0, 10] |
+| `status` | `TEXT` | One of the permitted status values |
 
-### 5.1. Kiểu dữ liệu chưa thể diễn đạt tất cả quy tắc
+### 5.1. Data Types Cannot Express Every Rule
 
-`NUMERIC(4,2)` giới hạn cách lưu một số có phần thập phân, **không tự khẳng định điểm nằm từ 0 đến 10**. Cần thêm `CHECK (score BETWEEN 0 AND 10)` theo hợp đồng.
+`NUMERIC(4,2)` bounds storage precision, **not that scores lie between 0 and 10**. Add `CHECK (score BETWEEN 0 AND 10)` per contract.
 
-`VARCHAR(30)` giới hạn độ dài theo quy tắc kiểu, nhưng **không tự kiểm tra** mã học viên có tiền tố `ST` hoặc có thực sự được cấp cho người đó không.
+`VARCHAR(30)` bounds length by type rules, yet **cannot verify** that student codes start with `ST` or genuinely belong to that person.
 
-### 5.2. Tính nguyên tử phụ thuộc góc nhìn
+### 5.2. Atomicity Depends on Perspective
 
-Trong chuẩn hóa, **1NF** thường được dạy là mỗi ô chứa một giá trị nguyên tử theo miền đã chọn, thay vì danh sách nhiều giá trị trộn trong một ô.
+In normalization, **1NF** is commonly taught as each cell holding a single atomic value from its domain rather than packing a multi-value list into one cell.
 
-Ví dụ một cột `course_codes` chứa:
+For example, a `course_codes` column containing:
 
 ~~~text
 "CS101,OS201,DB301"
 ~~~
 
-là biểu diễn không thuận lợi khi cần ràng buộc mỗi mã khóa học với bảng `courses` và tìm mọi người đăng ký một khóa. Một bảng `enrollments` riêng thể hiện quan hệ nhiều–nhiều rõ hơn.
+is awkward when enforcing foreign keys against `courses` or finding everyone enrolled in a course. A separate `enrollments` table expresses many-to-many relationships cleanly.
 
-Tuy nhiên, “nguyên tử” là khái niệm **tương đối với miền và thao tác cần hỗ trợ**. Một địa chỉ có thể được coi là chuỗi đơn lẻ đối với một ứng dụng chỉ cần hiển thị, nhưng phải phân tách nếu cần truy vấn theo tỉnh/thành hoặc mã bưu chính.
+However, "atomic" is **relative to the domain and required operations**. An address can be treated as a single string if an app only displays it, yet should be decomposed if queried by province or postal code.
 
-### 5.3. Chọn kiểu dữ liệu theo phép toán
+### 5.3. Pick Data Types Based on Operations
 
-- Số nguyên cho ID/đếm khi thích hợp.
-- `NUMERIC` cho điểm/số tiền cần quy tắc thập phân chính xác.
-- `TIMESTAMPTZ` cho thời điểm theo cách lưu/hiển thị múi giờ của PostgreSQL.
-- `DATE` cho ngày không có thời gian.
-- `BOOLEAN` cho điều kiện đúng/sai nếu không cần trạng thái bổ sung.
+- Integers for IDs/counts where appropriate.
+- `NUMERIC` for grades/money needing exact decimal arithmetic.
+- `TIMESTAMPTZ` for instants in PostgreSQL's timezone-aware representation.
+- `DATE` for calendar dates without time-of-day.
+- `BOOLEAN` for true/false conditions needing no extra states.
 
-Tránh lưu mọi thứ ở `TEXT` rồi phụ thuộc vào ứng dụng tự parse: DB mất một phần khả năng kiểm tra miền, sắp xếp số học và tối ưu truy vấn.
+Avoid storing everything as `TEXT` and parsing in application code: the DB loses domain checks, numeric ordering, and query optimizations.
 
-## 6. Khóa: cách nhận diện một hàng mà không nhập nhằng
+## 6. Keys: Identifying a Row Unambiguously
 
-Một **khóa** dùng để nhận diện các bộ/hàng một cách duy nhất theo các quy tắc đã đặt.
+A **key** uniquely identifies tuples/rows under defined rules.
 
-Giả sử:
+Suppose:
 
 | student_id | student_code | full_name |
 | --- | --- | --- |
@@ -270,13 +270,13 @@ Giả sử:
 | 2 | ST002 | Nguyễn An |
 | 3 | ST003 | Trần Bình |
 
-`full_name` **không** phải thuộc tính nhận diện đáng tin vì hai học viên có thể cùng tên. `student_id` và `student_code` có thể được đặt ràng buộc duy nhất.
+`full_name` is **not** a reliable identifier because two students can share the same name. Both `student_id` and `student_code` can carry uniqueness constraints.
 
-### 6.1. Siêu khóa (superkey)
+### 6.1. Superkey
 
-**Superkey** là một tập thuộc tính có thể xác định duy nhất mỗi bộ trong mọi trạng thái hợp lệ của quan hệ.
+A **superkey** is any set of attributes capable of uniquely identifying every tuple across all valid relation states.
 
-Nếu `student_id` là khóa duy nhất, các tập:
+If `student_id` is unique, these sets:
 
 ~~~text
 {student_id}
@@ -284,24 +284,24 @@ Nếu `student_id` là khóa duy nhất, các tập:
 {student_id, student_code}
 ~~~
 
-đều có thể là superkey. Nhưng những tập thêm thuộc tính không cần thiết thường **không tối thiểu**.
+are all superkeys. Sets with redundant attributes are **not minimal**.
 
-### 6.2. Khóa ứng viên (candidate key)
+### 6.2. Candidate Key
 
-**Candidate key** là một **superkey tối thiểu**: bỏ bất cứ thuộc tính nào khỏi tập đó thì tập còn lại không còn bảo đảm tính duy nhất theo các ràng buộc đã cho.
+A **candidate key** is a **minimal superkey**: removing any attribute from the set destroys the uniqueness guarantee under the given constraints.
 
-Nếu cả `student_id` và `student_code` đều duy nhất, không NULL:
+If both `student_id` and `student_code` are unique and non-NULL:
 
 ~~~text
 {student_id}   : candidate key
 {student_code} : candidate key
 ~~~
 
-Bộ `{student_id, full_name}` không tối thiểu nên không phải candidate key trong tình huống đó.
+The set `{student_id, full_name}` is not minimal, so it is not a candidate key here.
 
-### 6.3. Khóa chính (primary key)
+### 6.3. Primary Key
 
-Trong số các candidate key, thiết kế chọn một để làm **PRIMARY KEY**. Ví dụ:
+Among the candidate keys, the design designates one as the **PRIMARY KEY**. For example:
 
 ~~~sql
 CREATE TABLE students_minimal (
@@ -311,70 +311,70 @@ CREATE TABLE students_minimal (
 );
 ~~~
 
-Ở đây `student_id` là primary key; `student_code` là một candidate key khác do quy tắc `NOT NULL UNIQUE` áp dụng. Trong PostgreSQL, primary key bảo đảm các thành phần khóa **không NULL** và **duy nhất**.
+Here `student_id` is the primary key; `student_code` is another candidate key enforced via `NOT NULL UNIQUE`. In PostgreSQL, a primary key guarantees key components are **non-NULL** and **unique**.
 
-### 6.4. Khóa thay thế (alternate key)
+### 6.4. Alternate Key
 
-Candidate key **không được chọn làm primary key** thường gọi là alternate key. Với ví dụ trên, `student_code` là alternate key.
+A candidate key **not chosen as the primary key** is often called an alternate key. Above, `student_code` is an alternate key.
 
-Đừng nhầm **alternate key** với **surrogate key**: surrogate là khóa nhân tạo/không xuất phát trực tiếp từ ý nghĩa nghiệp vụ.
+Do not confuse **alternate key** with **surrogate key**: a surrogate key is an artificial key not derived directly from business meaning.
 
-### 6.5. Khóa không phải “cột thường có tên id”
+### 6.5. A Key Is Not "Any Column Named `id`"
 
-Một cột `id` không tự trở thành khóa nếu không có ràng buộc phù hợp. Ngược lại, một khóa có thể gồm **nhiều cột**, và cột tên `student_code` vẫn là khóa ứng viên nếu mang quy tắc duy nhất theo miền.
+A column named `id` does not automatically become a key without proper constraints. Conversely, a key can span **multiple columns**, and `student_code` remains a candidate key if governed by domain uniqueness rules.
 
-Tên gọi chỉ gợi ý; **ràng buộc của schema mới là điều bảo đảm**.
+Column names only hint; **schema constraints enforce**.
 
-## 7. Khóa tự nhiên, khóa thay thế nhân tạo và khóa ghép
+## 7. Natural Keys, Surrogate Keys, and Composite Keys
 
-### 7.1. Khóa tự nhiên (natural key)
+### 7.1. Natural Key
 
-Một **natural key** đến từ thuộc tính có ý nghĩa nghiệp vụ, ví dụ `student_code` khi trường bảo đảm mã học viên luôn duy nhất và ổn định.
+A **natural key** derives from an attribute with business meaning—for instance `student_code` if the school guarantees codes remain unique and stable.
 
-Lợi ích: có ý nghĩa khi đọc dữ liệu và khi đồng bộ từ hệ thống nghiệp vụ. Rủi ro: quy tắc có thể thay đổi, mã có thể được cấp lại, có thể chứa dữ liệu nhạy cảm hoặc không ổn định đủ làm khóa chính.
+Pros: meaningful when reading data and syncing with business systems. Cons: rules may change, codes might be reassigned, or they may expose sensitive data or lack stability for a primary key.
 
-### 7.2. Khóa nhân tạo (surrogate key)
+### 7.2. Surrogate Key
 
-Một **surrogate key** là định danh được hệ thống tạo ra, ví dụ số `student_id` tăng tự động hoặc UUID.
+A **surrogate key** is a system-generated identifier, such as an auto-incrementing `student_id` or UUID.
 
 ~~~sql
 student_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY
 ~~~
 
-Đây là cú pháp PostgreSQL minh họa cách tạo ID; khóa vẫn cần ràng buộc primary key. ID được sinh ra **không tự mang ý nghĩa nghiệp vụ**.
+This PostgreSQL syntax illustrates ID generation; the column still needs the primary key constraint. Generated IDs **carry no intrinsic business meaning**.
 
-### 7.3. Vì sao vẫn cần UNIQUE trên mã tự nhiên?
+### 7.3. Why Still Put `UNIQUE` on Natural Codes?
 
-Nếu bảng dùng `student_id` làm surrogate PK, ứng dụng **vẫn phải** đặt `UNIQUE(student_code)` khi quy tắc nghiệp vụ cấm hai học viên có cùng mã.
+If a table uses `student_id` as a surrogate PK, the design **still must** declare `UNIQUE(student_code)` when business rules forbid two students sharing a code.
 
-Surrogate PK bảo vệ tính duy nhất của ID nhân tạo; nó **không ngăn** trùng những thuộc tính nghiệp vụ nếu không có ràng buộc riêng.
+A surrogate PK enforces uniqueness of the synthetic ID; it **does not prevent** duplicate business attributes without explicit constraints.
 
-### 7.4. Khóa ghép (composite key)
+### 7.4. Composite Key
 
-Một hàng đăng ký có thể được nhận diện bằng **cặp** (`student_id`, `course_id`):
+An enrollment row can be identified by the **pair** (`student_id`, `course_id`):
 
 ~~~sql
 PRIMARY KEY (student_id, course_id)
 ~~~
 
-Ý nghĩa: một học viên có **tối đa một lượt đăng ký cho một khóa học** theo mô hình này.
+Meaning: a student has **at most one enrollment per course** in this model.
 
-Ví dụ:
+Examples:
 
-| student_id | course_id | Hợp lệ cùng tồn tại? |
+| student_id | course_id | Allowed to coexist? |
 | --- | --- | --- |
-| 1 | 100 | Có |
-| 1 | 101 | Có |
-| 2 | 100 | Có |
-| 1 | 100 | **Không**, trùng cặp khóa |
+| 1 | 100 | Yes |
+| 1 | 101 | Yes |
+| 2 | 100 | Yes |
+| 1 | 100 | **No**, duplicate key pair |
 
-Chỉ đặt `UNIQUE(student_id)` sẽ sai nếu một học viên được đăng ký nhiều khóa. Chỉ đặt `UNIQUE(course_id)` cũng sai nếu một khóa có nhiều học viên.
+Using `UNIQUE(student_id)` alone would fail when one student takes multiple courses. Using `UNIQUE(course_id)` alone would fail when a course has multiple students.
 
-### 7.5. Khi nghiệp vụ cho phép học lại nhiều lần
+### 7.5. When Business Rules Allow Retakes
 
-Nếu học viên có thể đăng ký **cùng khóa nhiều lượt**, khóa ghép hai cột trên không còn phù hợp cho việc lưu mọi lượt.
+If a student can enroll in the **same course multiple times**, that two-column composite key can no longer represent multiple attempts.
 
-Có thể dùng:
+Options include:
 
 ~~~text
 enrollment_id (surrogate primary key)
@@ -384,13 +384,13 @@ attempt_no
 UNIQUE(student_id, course_id, attempt_no)
 ~~~
 
-Hoặc thiết kế một khóa ghép ba cột khi phù hợp. **Chọn khóa dựa trên quy tắc nghiệp vụ**, không chỉ vì ví dụ mã ngắn.
+Or a three-column composite key where appropriate. **Choose keys from business rules**, not short example snippets.
 
-## 8. Khóa ngoại (foreign key) và tính toàn vẹn tham chiếu
+## 8. Foreign Keys and Referential Integrity
 
-Một **foreign key (FK)** định nghĩa rằng giá trị cột hoặc nhóm cột ở bảng con phải **tham chiếu một giá trị khóa phù hợp** trong bảng cha, theo quy tắc `NULL` và hành động tham chiếu của DBMS.
+A **foreign key (FK)** declares that values in a child column or column group must **reference an existing matching key value** in a parent table, subject to the DBMS's `NULL` and referential action rules.
 
-Ví dụ:
+Example:
 
 ~~~text
 students
@@ -419,133 +419,133 @@ enrollments
 +------------+-----------+
 ~~~
 
-Trong `enrollments`:
+In `enrollments`:
 
-- `student_id` tham chiếu `students.student_id`.
-- `course_id` tham chiếu `courses.course_id`.
+- `student_id` references `students.student_id`.
+- `course_id` references `courses.course_id`.
 
-Nếu cố chèn `(student_id=999, course_id=100)` nhưng không có học viên 999, FK phải từ chối thao tác theo ràng buộc đang có hiệu lực.
+Trying to insert `(student_id=999, course_id=100)` when student 999 does not exist must be rejected by the active FK constraint.
 
-### 8.1. Foreign key khác primary key
+### 8.1. Foreign Keys Differ from Primary Keys
 
-- **Primary key:** xác định duy nhất một hàng **trong chính bảng ấy**.
-- **Foreign key:** tham chiếu hàng phù hợp **ở bảng khác hoặc cùng bảng**.
+- **Primary key:** uniquely identifies one row **inside its own table**.
+- **Foreign key:** references a matching row **in another table or the same table**.
 
-Một giá trị FK có thể lặp lại ở nhiều hàng: nhiều học viên cùng thuộc một khóa, hoặc một học viên đăng ký nhiều khóa. FK không mặc định là duy nhất.
+An FK value can repeat across many child rows: many students take one course, and one student takes many courses. FKs are not unique by default.
 
-### 8.2. Khóa ngoại có thể gồm nhiều cột
+### 8.2. Composite Foreign Keys
 
-Giả sử bảng cha có khóa `(country_code, region_code)`, bảng con có thể tham chiếu **cả hai**:
+If a parent table has key `(country_code, region_code)`, a child table can reference **both**:
 
 ~~~sql
 FOREIGN KEY (country_code, region_code)
 REFERENCES regions(country_code, region_code)
 ~~~
 
-Những cột tham chiếu phải phù hợp với một khóa duy nhất/được DBMS cho phép ở phía cha. Với FK ghép cho phép `NULL`, quy tắc `MATCH SIMPLE` mặc định phổ biến có thể khiến ràng buộc không kiểm tra khi một thành phần ở phía con là `NULL`; cần cân nhắc `NOT NULL` hoặc `MATCH FULL` theo DBMS và ngữ nghĩa mong muốn.
+Referenced parent columns must match a unique key accepted by the DBMS. With nullable composite FKs, the common default `MATCH SIMPLE` skips checking if any child component is `NULL`; consider `NOT NULL` or `MATCH FULL` depending on your DBMS and intended semantics.
 
-### 8.3. FK có thể tham chiếu cùng bảng
+### 8.3. Self-Referencing Foreign Keys
 
-Một cấu trúc cây như `employees(manager_id)` có thể có FK `manager_id` trỏ lại `employees(employee_id)`. Nhân viên cấp cao nhất có thể có `manager_id=NULL` nếu mô hình cho phép.
+A hierarchy like `employees(manager_id)` can place an FK on `manager_id` pointing back to `employees(employee_id)`. The top executive may have `manager_id=NULL` if allowed.
 
-Điều này biểu diễn **quan hệ đệ quy**, nhưng FK chỉ bảo đảm manager tồn tại; nó **không tự ngăn chu trình quản lý** nếu nghiệp vụ cấm vòng lặp A quản lý B rồi B quản lý A.
+This models a **recursive relationship**, yet the FK only guarantees the referenced manager exists; it **does not prevent management cycles** (A manages B while B manages A) if forbidden by business rules.
 
-### 8.4. Foreign key không phải JOIN
+### 8.4. Foreign Keys Are Not `JOIN`
 
-FK là **ràng buộc toàn vẹn**. `JOIN` là **phép kết hợp dữ liệu khi truy vấn**. SQL có thể JOIN hai bảng không khai báo FK, nhưng nếu quan hệ thật cần tính toàn vẹn tham chiếu thì khai báo FK giúp DB ngăn dữ liệu mồ côi.
+An FK is an **integrity constraint**. `JOIN` is a **query operation** combining rows. SQL can join two tables with no declared FK, yet if the domain requires referential integrity, declaring FKs lets the DB reject orphan records at write time.
 
-## 9. Ràng buộc (constraints): các quy tắc dữ liệu không được vi phạm
+## 9. Constraints: Data Rules That Must Never Be Violated
 
-**Constraint** là quy tắc DBMS kiểm tra khi dữ liệu được tạo hoặc thay đổi, theo thời điểm và hợp đồng của từng loại ràng buộc.
+A **constraint** is a rule checked by the DBMS when data is inserted or modified, following the timing and contract of each constraint type.
 
-| Ràng buộc | Tác dụng | Lưu ý |
+| Constraint | Purpose | Notes |
 | --- | --- | --- |
-| **NOT NULL** | Cột không được chứa `NULL` | Không cấm chuỗi rỗng `''` nếu không có quy tắc riêng |
-| **UNIQUE** | Ngăn những giá trị hoặc bộ giá trị trùng theo ngữ nghĩa DB | Cách xử lý `NULL` có quy tắc riêng |
-| **PRIMARY KEY** | Nhận diện duy nhất hàng, không NULL | Mỗi bảng SQL có tối đa một khai báo PK, có thể ghép nhiều cột |
-| **FOREIGN KEY** | Giữ tham chiếu tới hàng cha hợp lệ | Có thể có hành động khi cha bị xóa/sửa khóa |
-| **CHECK** | Điều kiện kiểm tra ở mức hàng hoặc biểu thức hỗ trợ | Trong SQL, biểu thức `UNKNOWN` có thể được chấp nhận |
-| **DEFAULT** | Giá trị áp dụng khi cột bị bỏ qua hoặc dùng `DEFAULT` | **Không phải** phép kiểm tra toàn vẹn |
-| **EXCLUDE** (PostgreSQL) | Ngăn các cặp hàng vi phạm quan hệ loại trừ được khai báo | Khả năng chuyên biệt; dùng khi cần quy tắc hơn UNIQUE |
+| **NOT NULL** | Disallows `NULL` in column | Does not forbid empty string `''` without an explicit rule |
+| **UNIQUE** | Prevents duplicate values or tuples per DB rules | `NULL` handling follows DB-specific rules |
+| **PRIMARY KEY** | Uniquely identifies rows, non-NULL | At most one PK per SQL table, though it may be composite |
+| **FOREIGN KEY** | Enforces reference to a valid parent row | May define actions when parent rows are deleted/updated |
+| **CHECK** | Row-level check condition over supported expressions | In SQL, `UNKNOWN` results may still be accepted |
+| **DEFAULT** | Value used when column is omitted or `DEFAULT` specified | **Not** an integrity check |
+| **EXCLUDE** (PostgreSQL) | Forbids row pairs violating a declared exclusion relation | Specialized feature for rules beyond `UNIQUE` |
 
-### 9.1. NOT NULL không kiểm tra tính hữu ích của chuỗi
+### 9.1. `NOT NULL` Does Not Check String Meaningfulness
 
 ~~~sql
 full_name VARCHAR(200) NOT NULL
 ~~~
 
-Đoạn này cấm `NULL` nhưng vẫn có thể chấp nhận `''` hoặc `'   '`. Nếu nghiệp vụ cấm tên chỉ gồm khoảng trắng:
+This forbids `NULL` yet accepts `''` or `'   '`. If whitespace-only names are forbidden:
 
 ~~~sql
 full_name VARCHAR(200) NOT NULL
     CHECK (length(btrim(full_name)) > 0)
 ~~~
 
-Hàm `btrim` thuộc PostgreSQL. Cần xác định cách xử lý Unicode whitespace theo yêu cầu thật; ví dụ này chỉ xử lý loại ký tự trắng mà hàm mặc định loại bỏ.
+`btrim` is PostgreSQL-specific. Decide how Unicode whitespace should be handled in real applications; this example strips the whitespace characters handled by `btrim`'s default behavior.
 
-### 9.2. UNIQUE và giá trị rỗng
+### 9.2. `UNIQUE` and Missing Values
 
 ~~~sql
 email TEXT NOT NULL UNIQUE
 ~~~
 
-Nếu email luôn bắt buộc, kết hợp `NOT NULL` với `UNIQUE` thể hiện rõ hai quy tắc:
+When emails are required, combining `NOT NULL` and `UNIQUE` expresses two rules clearly:
 
-- Mọi học viên phải có email.
-- Không có hai hàng có cùng email **theo phép so sánh duy nhất của DB**.
+- Every student must have an email.
+- No two rows share the same email **under DB uniqueness comparison rules**.
 
-Nếu chỉ đặt `UNIQUE(email)` mà cho phép `NULL`, PostgreSQL theo mặc định **có thể cho nhiều hàng mang `NULL`**. Muốn xử lý khác phải dùng tính năng phù hợp hoặc thiết kế ràng buộc riêng.
+With only `UNIQUE(email)` allowing `NULL`, PostgreSQL by default **permits multiple rows with `NULL`**. If different behavior is needed, use appropriate features or constraints.
 
-### 9.3. CHECK có thể nhận UNKNOWN
+### 9.3. `CHECK` Can Accept `UNKNOWN`
 
 ~~~sql
 score NUMERIC(4,2)
     CHECK (score BETWEEN 0 AND 10)
 ~~~
 
-Với `score=NULL`, phép `BETWEEN` cho kết quả `UNKNOWN` theo logic SQL; ràng buộc `CHECK` thông thường **không bác bỏ giá trị UNKNOWN**. Muốn bắt buộc có điểm, cần thêm `NOT NULL` hoặc điều kiện tường minh phù hợp.
+When `score=NULL`, `BETWEEN` evaluates to `UNKNOWN` under SQL three-valued logic; standard `CHECK` constraints **do not reject `UNKNOWN`**. To require a score, add `NOT NULL` or an explicit rule.
 
-### 9.4. DEFAULT không có nghĩa cột luôn hợp lệ
+### 9.4. `DEFAULT` Does Not Mean Values Are Validated
 
 ~~~sql
 status TEXT NOT NULL DEFAULT 'enrolled'
 ~~~
 
-Giá trị mặc định được dùng khi `INSERT` bỏ qua cột hoặc nêu `DEFAULT`. Nhưng nếu gửi `status='unknown'`, khai báo trên **không tự cấm** trạng thái đó. Cần `CHECK (status IN (...))` hoặc cấu trúc bảng tham chiếu/mô hình trạng thái thích hợp.
+The default applies when `INSERT` omits the column or uses `DEFAULT`. Passing `status='unknown'` **is not blocked** by this declaration. Add `CHECK (status IN (...))` or a lookup table/status model.
 
-### 9.5. Constraint được đặt tên giúp sửa lỗi và migration
+### 9.5. Naming Constraints Aids Debugging and Migrations
 
 ~~~sql
 CONSTRAINT enrollments_score_range
     CHECK (score IS NULL OR score BETWEEN 0 AND 10)
 ~~~
 
-Khi DB báo vi phạm, tên constraint giúp đọc log và biết quy tắc nào thất bại. Đặt tên có chủ đích cũng hữu ích khi viết migration thay đổi/rút một constraint.
+When the DB raises a violation, named constraints clarify logs by pinpointing which rule failed. Explicit names also simplify future `ALTER TABLE` migrations dropping or altering constraints.
 
-### 9.6. Không phải mọi quy tắc nghiệp vụ diễn đạt được bằng CHECK
+### 9.6. Not Every Business Rule Fits in `CHECK`
 
-Ví dụ “tổng tín chỉ đăng ký của học viên trong kỳ không vượt 24” phụ thuộc **nhiều hàng và nhiều bảng**. Một `CHECK` thông thường trên từng hàng không tự diễn đạt an toàn quy tắc đó.
+"A student's total enrolled credits this term may not exceed 24" spans **multiple rows and tables**. Standard row-level `CHECK` constraints cannot enforce that safely alone.
 
-Có thể cần **transaction, khóa, trigger, bảng tổng hợp và mức cô lập phù hợp**, hoặc tái thiết kế dữ liệu để ràng buộc trở thành một phép kiểm tra nguyên tử.
+You may need **transactions, locks, triggers, summary tables, and suitable isolation levels**, or schema redesign turning the rule into an atomic check.
 
-## 10. Lược đồ PostgreSQL hoàn chỉnh cho nền tảng học tập
+## 10. Complete PostgreSQL Schema for a Learning Platform
 
-Ta thiết kế ba bảng:
+We design three tables:
 
-- `students`: học viên.
-- `courses`: khóa học.
-- `enrollments`: bản ghi đăng ký, **một cặp học viên–khóa học duy nhất**.
+- `students`: students.
+- `courses`: courses.
+- `enrollments`: enrollment records, **unique per student–course pair**.
 
-**Quy ước nghiệp vụ của ví dụ:**
+**Business rules for this example:**
 
-1. `student_code`, `course_code` và `email` là duy nhất.
-2. Điểm nằm từ **0 đến 10**, có tối đa hai chữ số thập phân.
-3. Trạng thái đăng ký thuộc `enrolled`, `completed`, `cancelled`.
-4. Khi `completed`, phải có `score` và `completed_at`.
-5. Khi chưa `completed`, điểm và thời điểm hoàn thành phải để `NULL`.
-6. Không cho xóa học viên hoặc khóa học nếu vẫn có hàng `enrollments` tham chiếu trong ví dụ cơ bản.
+1. `student_code`, `course_code`, and `email` are unique.
+2. Scores range from **0 to 10**, with up to two decimal digits.
+3. Enrollment statuses belong to `enrolled`, `completed`, `cancelled`.
+4. When `completed`, both `score` and `completed_at` must be non-NULL.
+5. When not `completed`, both `score` and `completed_at` must be `NULL`.
+6. Prevent deleting a student or course while referenced by `enrollments` in this basic example.
 
-### 10.1. Tạo bảng học viên
+### 10.1. Creating the `students` Table
 
 ~~~sql
 CREATE TABLE students (
@@ -563,17 +563,17 @@ CREATE TABLE students (
 );
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- `BIGSERIAL` là kiểu khai báo thuận tiện của PostgreSQL dùng sequence để cấp giá trị mặc định; không phải một kiểu số mang tính tương đương trên mọi DBMS.
-- `PRIMARY KEY` đảm bảo `student_id` duy nhất, không NULL.
-- `UNIQUE` trên `student_code` và `email` duy trì những quy tắc nghiệp vụ riêng.
-- `DEFAULT now()` điền thời điểm khi không cung cấp `registered_at`.
-- `CHECK` loại bỏ chuỗi tên rỗng/toàn dấu cách theo hàm được dùng.
+- `BIGSERIAL` is a convenient PostgreSQL declaration backed by a sequence for defaults; it is not universally identical across all DBMSs.
+- `PRIMARY KEY` keeps `student_id` unique and non-NULL.
+- `UNIQUE` on `student_code` and `email` enforces their business uniqueness rules.
+- `DEFAULT now()` populates registration time when omitted.
+- `CHECK` rejects empty/whitespace-only names per function behavior.
 
-**Lưu ý:** độ duy nhất của email dạng `TEXT` có thể chịu quy tắc collation/cách so sánh của DB; bài này **không giả định** đã xử lý toàn bộ trường hợp email viết hoa/thường hoặc quy chuẩn hóa Unicode. Một hệ thống thật cần chính sách canonicalization và uniqueness rõ ràng.
+**Note:** `TEXT` email uniqueness depends on DB collation/comparison rules; this example **does not assume** full handling of case folding or Unicode normalization. Production systems need explicit email canonicalization and uniqueness policies.
 
-### 10.2. Tạo bảng khóa học
+### 10.2. Creating the `courses` Table
 
 ~~~sql
 CREATE TABLE courses (
@@ -591,9 +591,9 @@ CREATE TABLE courses (
 );
 ~~~
 
-Ở đây `credits` là số tín chỉ theo miền **1..15**; ràng buộc này chỉ phục vụ ví dụ. Nếu sản phẩm không dùng tín chỉ mà dùng số giờ, cần mô hình miền khác.
+Here `credits` lies in **1..15** for illustration. If your product uses study hours instead of credits, adjust the domain model accordingly.
 
-### 10.3. Tạo bảng đăng ký
+### 10.3. Creating the `enrollments` Table
 
 ~~~sql
 CREATE TABLE enrollments (
@@ -641,17 +641,17 @@ CREATE TABLE enrollments (
 );
 ~~~
 
-**Điểm chính:**
+**Key points:**
 
-- `PRIMARY KEY(student_id, course_id)` bảo đảm không có hai lượt đăng ký cho cùng cặp trong thiết kế này.
-- Hai FK ngăn tham chiếu tới học viên/khóa học không tồn tại.
-- `status` có `NOT NULL` và `CHECK` để không lọt trạng thái khác.
-- Khi `completed`, hai cột liên quan phải được cấp giá trị hợp lệ.
-- Khi `enrolled` hoặc `cancelled`, `score` và `completed_at` đều `NULL`.
-- `ON DELETE RESTRICT` ngăn xóa bản ghi cha còn được tham chiếu trong ví dụ.
-- `NUMERIC(4,2)` và `CHECK` tạo phép lưu/kiểm tra điểm theo hợp đồng DB. Nếu nghiệp vụ cần lưu giá trị chính xác từ đầu vào, cũng phải thống nhất quy tắc làm tròn tại tầng ứng dụng.
+- `PRIMARY KEY(student_id, course_id)` prevents duplicate enrollments for the same pair in this design.
+- Both FKs prevent references to nonexistent students or courses.
+- `status` carries `NOT NULL` and `CHECK` preventing invalid statuses.
+- When `completed`, both related columns must hold valid values.
+- When `enrolled` or `cancelled`, `score` and `completed_at` are both `NULL`.
+- `ON DELETE RESTRICT` forbids deleting parent rows while referenced in this example.
+- `NUMERIC(4,2)` plus `CHECK` stores/checks scores under DB rules. If exact input rounding matters, align rounding rules in the application layer too.
 
-### 10.4. Các bảng gắn với nhau thế nào?
+### 10.4. How the Tables Connect
 
 ~~~text
 students                              courses
@@ -674,24 +674,24 @@ students                              courses
        +------------------------------------------+
 ~~~
 
-Đây là quan hệ **nhiều–nhiều giữa học viên và khóa học**, được triển khai bằng **bảng trung gian** có hai quan hệ một–nhiều.
+This models a **many-to-many relationship between students and courses**, implemented via a **junction table** with two one-to-many links.
 
-### 10.5. Điều gì vẫn chưa được schema bảo đảm?
+### 10.5. What Has the Schema Not Guaranteed Yet?
 
-Dù có nhiều constraint, schema trên chưa xác nhận:
+Even with these constraints, the schema above does not verify:
 
-- Người gọi API có quyền ghi điểm cho học viên nào.
-- `completed_at` có hợp lý so với `enrolled_at` hay không.
-- Email có đúng định dạng/đã được xác minh sở hữu.
-- Không có khóa học bị trùng nghĩa nhưng khác `course_code`.
-- Các thay đổi đồng thời có đáp ứng quy tắc nghiệp vụ phức tạp không.
-- Cần lịch sử nhiều lượt học lại hay nhiều lần sửa điểm hay không.
+- Whether an API caller is authorized to enter scores for a given student.
+- Whether `completed_at` makes sense relative to `enrolled_at`.
+- Whether emails have valid formatting or verified ownership.
+- Whether two courses duplicate the same curriculum under different `course_code`s.
+- Whether concurrent changes satisfy complex cross-row rules.
+- Whether retakes or score-edit history need tracking.
 
-**Constraint bảo vệ những quy tắc đã được định nghĩa, không tự thay thế phân tích yêu cầu nghiệp vụ.**
+**Constraints enforce declared rules; they never replace business requirements analysis.**
 
-## 11. Chèn dữ liệu: INSERT phải tôn trọng toàn bộ ràng buộc
+## 11. Inserting Data: `INSERT` Must Respect Every Constraint
 
-### 11.1. Tạo hai học viên
+### 11.1. Creating Two Students
 
 ~~~sql
 INSERT INTO students (student_code, full_name, email)
@@ -701,11 +701,11 @@ VALUES
 RETURNING student_id, student_code;
 ~~~
 
-`student_id` và `registered_at` được cấp giá trị mặc định theo khai báo PostgreSQL.
+`student_id` and `registered_at` receive default values per PostgreSQL declarations.
 
-**Đừng dự đoán chắc hai ID là 1 và 2** nếu DB từng có thao tác trước đó hoặc sequence đã thay đổi. Sequence có thể có khoảng trống và không mang ý nghĩa “số bản ghi liên tục”.
+**Never assume the two IDs are definitely 1 and 2** if the DB saw earlier activity or rolled-back sequences. Sequences can leave gaps and do not measure contiguous row counts.
 
-### 11.2. Tạo hai khóa học
+### 11.2. Creating Two Courses
 
 ~~~sql
 INSERT INTO courses (course_code, title, credits)
@@ -715,9 +715,9 @@ VALUES
 RETURNING course_id, course_code;
 ~~~
 
-### 11.3. Tạo một đăng ký theo mã nghiệp vụ
+### 11.3. Enrolling by Business Codes
 
-Để không đoán `student_id`, `course_id` cụ thể, có thể chọn bằng những mã được bảo đảm duy nhất:
+To avoid guessing `student_id` and `course_id`, look them up by unique business codes:
 
 ~~~sql
 INSERT INTO enrollments (student_id, course_id)
@@ -728,47 +728,47 @@ WHERE s.student_code = 'ST001'
   AND c.course_code = 'CS101';
 ~~~
 
-Nếu đúng cả hai bản ghi đã tồn tại, `SELECT` tạo một cặp và `INSERT` thêm một lượt đăng ký với `status='enrolled'`, `score=NULL` theo giá trị mặc định/quy tắc ví dụ.
+When both parent records exist, `SELECT` produces one pair and `INSERT` creates an enrollment with `status='enrolled'` and `score=NULL` per defaults/rules.
 
-**Điểm cần kiểm soát:** nếu không tìm thấy một trong hai mã, câu `INSERT ... SELECT` này có thể thêm **0 dòng mà không báo lỗi FK**. Hệ thống nghiệp vụ cần kiểm tra số dòng bị ảnh hưởng hoặc sử dụng một giao thức có xác thực sự tồn tại rõ ràng.
+**Check needed:** if either code is missing, `INSERT ... SELECT` inserts **0 rows with no FK error**. Application code should check rows affected or validate existence explicitly.
 
-### 11.4. Thử chèn trùng
+### 11.4. Testing Duplicate Insertion
 
-Chạy lại cùng truy vấn có thể vi phạm:
+Running the same query again violates:
 
 ~~~text
 enrollments_pk
 PRIMARY KEY (student_id, course_id)
 ~~~
 
-Đây là **lỗi bảo vệ quy tắc “một đăng ký cho một cặp”**, không phải DBMS làm việc sai.
+This error **enforces the "one enrollment per pair" rule**, not a DBMS malfunction.
 
-### 11.5. Thử chèn FK không tồn tại
+### 11.5. Testing a Nonexistent FK
 
 ~~~sql
--- Giả sử không có student_id = -100
+-- Assuming no student_id = -100 exists
 INSERT INTO enrollments (student_id, course_id)
 VALUES (-100, -200);
 ~~~
 
-Trên schema đang có, câu lệnh phải thất bại vì ít nhất một FK không hợp lệ. Không dùng các giá trị giả định như `-100` làm khóa thật. Nếu không biết chắc trạng thái DB, đây chỉ là **thí nghiệm kỳ vọng** chứ không phải kết quả đã chạy.
+On the current schema, this fails because at least one FK is invalid. Never use dummy values like `-100` as real keys. Unless DB contents are verified, treat this as an **expected behavior test**, not an observed output.
 
-### 11.6. Thử chèn điểm vượt miền
+### 11.6. Testing Out-of-Range Scores
 
 ~~~sql
--- Nếu các ID tương ứng có tồn tại,
--- đây vẫn là dữ liệu không hợp lệ vì score > 10:
+-- Even if those IDs exist,
+-- this remains invalid because score > 10:
 INSERT INTO enrollments
     (student_id, course_id, status, score, completed_at)
 VALUES
     (1, 1, 'completed', 12.50, now());
 ~~~
 
-Bất kể có vi phạm FK hay trùng PK trong một DB cụ thể hay không, giá trị `12.50` **không thỏa** `enrollments_score_range`. Muốn thực nghiệm riêng constraint điểm, cần chọn cặp FK có thật và chưa đăng ký. Một lệnh có nhiều vi phạm **không bảo đảm** DB sẽ báo đúng loại lỗi nào đầu tiên.
+Regardless of whether PK/FK also trigger in a given DB, `12.50` **violates** `enrollments_score_range`. To isolate score-constraint testing, use existing parent IDs for an unused pair. When one statement violates multiple constraints, the DBMS **does not guarantee** which error fires first.
 
-## 12. Cập nhật và xóa: UPDATE/DELETE cũng phải giữ tính toàn vẹn
+## 12. Updating and Deleting: `UPDATE`/`DELETE` Must Also Preserve Integrity
 
-### 12.1. Đánh dấu hoàn thành bài học
+### 12.1. Marking a Course Completed
 
 ~~~sql
 UPDATE enrollments AS e
@@ -783,9 +783,9 @@ WHERE e.student_id = s.student_id
   AND c.course_code = 'CS101';
 ~~~
 
-Câu lệnh thay đổi **đồng thời các thuộc tính của một hàng** trong một `UPDATE`. Nếu chỉ cập nhật `status='completed'` mà không điền điểm/thời điểm, constraint `enrollments_completion_consistency` sẽ từ chối.
+This updates **all related attributes of the row together** in a single `UPDATE`. Setting only `status='completed'` without filling score/timestamp gets rejected by `enrollments_completion_consistency`.
 
-### 12.2. Thử chuyển sang trạng thái không hợp lệ
+### 12.2. Testing an Invalid Status Transition
 
 ~~~sql
 UPDATE enrollments
@@ -793,18 +793,18 @@ SET status = 'passed'
 WHERE student_id = 1 AND course_id = 1;
 ~~~
 
-Nếu hàng tồn tại và bị cập nhật, `'passed'` không thuộc tập trạng thái cho phép. Nếu không có hàng khớp, số hàng cập nhật bằng 0; **không có vi phạm constraint chỉ từ một lệnh không đụng hàng nào**.
+If a matching row exists, `'passed'` fails the allowed-status check. If no row matches, 0 rows are affected; **no constraint fires when an UPDATE touches zero rows**.
 
-### 12.3. Xóa học viên còn được tham chiếu
+### 12.3. Deleting a Referenced Student
 
 ~~~sql
 DELETE FROM students
 WHERE student_code = 'ST001';
 ~~~
 
-Khi còn `enrollments` tham chiếu học viên, `ON DELETE RESTRICT` bảo vệ tính toàn vẹn tham chiếu và ngăn việc xóa đó. Trong một thiết kế muốn xóa học viên, phải quyết định rõ xử lý đăng ký liên quan như thế nào trước.
+While `enrollments` still references the student, `ON DELETE RESTRICT` preserves referential integrity and blocks deletion. If deletion is desired in a design, decide explicitly how dependent enrollments should be handled first.
 
-### 12.4. Xóa và cập nhật phải có điều kiện phù hợp
+### 12.4. Deletes and Updates Need Proper Predicates
 
 ~~~sql
 DELETE FROM enrollments
@@ -812,11 +812,11 @@ WHERE student_id = 1
   AND course_id = 1;
 ~~~
 
-Không nên viết `DELETE FROM enrollments;` trong code ứng dụng nếu không thực sự muốn xóa **toàn bộ** bảng. Trong vận hành, các thao tác phá hủy cần xác nhận điều kiện, backup, transaction và quyền truy cập phù hợp.
+Never run `DELETE FROM enrollments;` in application code unless wiping the **entire** table intentionally. In operations, destructive changes need verified predicates, backups, transactions, and strict permissions.
 
-## 13. Truy vấn các quan hệ bằng SELECT và JOIN
+## 13. Querying Relations with `SELECT` and `JOIN`
 
-### 13.1. Chọn những thuộc tính cần thiết
+### 13.1. Selecting Needed Attributes
 
 ~~~sql
 SELECT student_code, full_name
@@ -824,9 +824,9 @@ FROM students
 ORDER BY student_code;
 ~~~
 
-Đây là một **projection ở mức trực giác**: yêu cầu hai cột từ bảng. Tuy nhiên, cần nhớ `SELECT` trong SQL mặc định có thể giữ các hàng trùng, còn projection toán học của quan hệ dùng ngữ nghĩa tập hợp.
+This is an intuitive **projection** requesting two columns. Remember SQL `SELECT` keeps duplicates by default, whereas relational algebra projection uses set semantics.
 
-### 13.2. Lọc học viên bằng predicate
+### 13.2. Filtering Students with a Predicate
 
 ~~~sql
 SELECT student_code, full_name
@@ -834,9 +834,9 @@ FROM students
 WHERE student_code = 'ST001';
 ~~~
 
-`WHERE` diễn đạt **điều kiện chọn**. Cách DB thực thi có thể dùng index hoặc quét bảng; mô hình logic của truy vấn không tự quyết định thuật toán vật lý.
+`WHERE` expresses the **selection predicate**. Execution may scan an index or scan the table; the logical query does not dictate the physical algorithm.
 
-### 13.3. JOIN ba bảng
+### 13.3. Joining Three Tables
 
 ~~~sql
 SELECT
@@ -854,9 +854,9 @@ JOIN courses AS c
 ORDER BY s.student_code, c.course_code;
 ~~~
 
-`JOIN` dùng khóa để kết nối thông tin phân bố ở ba bảng. Vì ràng buộc FK có hiệu lực, mỗi hàng `enrollments` hợp lệ đều có hàng cha tương ứng; ứng dụng không cần chép lặp toàn bộ tên học viên và tên khóa học vào mọi lượt đăng ký.
+`JOIN` connects normalized data across three tables via keys. Because FKs hold, every valid `enrollments` row has matching parents; there is no need to duplicate student names and course titles in every enrollment row.
 
-### 13.4. Đếm số học viên đăng ký mỗi khóa, kể cả khóa trống
+### 13.4. Counting Enrollments per Course, Including Empty Courses
 
 ~~~sql
 SELECT
@@ -870,9 +870,9 @@ GROUP BY c.course_id, c.course_code, c.title
 ORDER BY c.course_code;
 ~~~
 
-`LEFT JOIN` giữ cả các hàng `courses` không có đăng ký; `COUNT(e.student_id)` đếm những hàng con thực có, nên cho **0** với khóa trống. Nếu dùng `COUNT(*)` với cùng `LEFT JOIN`, một hàng không có match vẫn có một hàng kết quả ghép với `NULL` và có thể bị đếm thành 1.
+`LEFT JOIN` preserves `courses` with zero enrollments; `COUNT(e.student_id)` counts non-NULL child keys, returning **0** for empty courses. Using `COUNT(*)` with `LEFT JOIN` counts the NULL-padded unmatched row as 1.
 
-### 13.5. Điểm trung bình khóa học đã hoàn thành
+### 13.5. Average Score of Completed Courses
 
 ~~~sql
 SELECT
@@ -887,19 +887,19 @@ GROUP BY c.course_id, c.course_code
 ORDER BY c.course_code;
 ~~~
 
-Điều kiện `e.status='completed'` được đặt ở **`ON`**, giúp giữ khóa học chưa có lượt hoàn thành trong kết quả. `AVG` bỏ qua `NULL`; nếu không có điểm đủ điều kiện, kết quả trung bình thường là `NULL` thay vì 0.
+Placing `e.status='completed'` inside **`ON`** keeps courses with zero completions in the result. `AVG` ignores `NULL`; with no eligible scores, the average is typically `NULL` rather than 0.
 
-### 13.6. JOIN không thay cho ràng buộc
+### 13.6. `JOIN` Does Not Replace Constraints
 
-Một truy vấn `JOIN` đúng vẫn có thể chạy khi schema không khai báo FK, nhưng dữ liệu mồ côi sẽ bị loại khỏi **INNER JOIN**, khiến báo cáo bỏ sót sự kiện mà không báo lỗi. Khai báo FK giúp hạn chế nguồn sai lệch ngay từ thao tác ghi.
+A valid `JOIN` query runs even if the schema omits FKs, yet orphan rows silently vanish from an **INNER JOIN**, dropping events from reports with zero warnings. Declaring FKs catches bad links at write time.
 
-## 14. Quan hệ một–một, một–nhiều, nhiều–nhiều
+## 14. One-to-One, One-to-Many, and Many-to-Many Relationships
 
-**Cardinality** mô tả số hàng liên quan hợp lệ giữa các loại thực thể.
+**Cardinality** describes valid related row counts across entity types.
 
-### 14.1. Một–nhiều (1:N)
+### 14.1. One-to-Many (1:N)
 
-Ví dụ một `department` có nhiều `employees`, mỗi employee thuộc một department:
+For example, one `department` has many `employees`, each employee in one department:
 
 ~~~text
 departments (1) ------ (N) employees
@@ -907,11 +907,11 @@ departments (1) ------ (N) employees
                          department_id (FK)
 ~~~
 
-Đặt FK `department_id` ở bảng `employees`, thường `NOT NULL` nếu mọi employee bắt buộc thuộc một phòng ban.
+Place FK `department_id` in `employees`, usually `NOT NULL` if every employee must belong to a department.
 
-### 14.2. Một–một (1:1)
+### 14.2. One-to-One (1:1)
 
-Ví dụ mỗi học viên có tối đa một bản ghi thiết lập hồ sơ mở rộng:
+For example, each student has at most one extended profile row:
 
 ~~~sql
 CREATE TABLE student_profiles (
@@ -924,53 +924,53 @@ CREATE TABLE student_profiles (
 );
 ~~~
 
-Ở đây `student_id` vừa là PK của `student_profiles`, vừa là FK tới `students`. Một học viên có **tối đa một profile**, và mỗi profile phải thuộc một học viên tồn tại.
+Here `student_id` is both PK of `student_profiles` and FK to `students`. Each student has **at most one profile**, and every profile belongs to an existing student.
 
-Schema này **không bắt buộc mọi học viên đều có profile**. Nó biểu diễn **0 hoặc 1 profile trên mỗi student**. Muốn “chính xác một profile cho mỗi student” cần thiết kế thêm quy trình/ràng buộc phù hợp.
+This schema **does not force every student to have a profile**—it models **0 or 1 profile per student**. Enforcing "exactly one profile per student" takes extra processes or constraints.
 
-### 14.3. Nhiều–nhiều (N:M)
+### 14.3. Many-to-Many (N:M)
 
-Một học viên đăng ký nhiều khóa và một khóa có nhiều học viên. Cấu trúc dùng **bảng trung gian**:
+A student takes many courses and a course has many students. Use a **junction table**:
 
 ~~~text
 students (1) -- (N) enrollments (N) -- (1) courses
 ~~~
 
-Bảng trung gian có thể chứa thuộc tính của chính **mối quan hệ**, như `enrolled_at`, `status`, `score`.
+The junction table can hold attributes belonging to the **relationship itself**, such as `enrolled_at`, `status`, and `score`.
 
-### 14.4. Một FK đơn lẻ không biểu diễn đủ nhiều–nhiều
+### 14.4. A Single FK Cannot Express Many-to-Many
 
-Nếu thêm `course_id` trực tiếp vào `students`, mỗi học viên chỉ lưu **một** khóa theo cấu trúc đơn trị đó. Nếu thêm cột `course_1,course_2,course_3`, schema bị giới hạn số khóa và khó ràng buộc/truy vấn. Bảng trung gian phù hợp hơn.
+Adding `course_id` directly to `students` stores only **one** course per student. Adding `course_1, course_2, course_3` caps course counts arbitrarily and complicates constraints and queries. A junction table fits cleanly.
 
-### 14.5. Cardinality khác optionality
+### 14.5. Cardinality vs. Optionality
 
-- `0..1`: có thể không có hoặc tối đa một.
-- `1..1`: bắt buộc đúng một.
-- `0..N`: có thể không có hoặc nhiều.
-- `1..N`: bắt buộc ít nhất một.
+- `0..1`: optional, at most one.
+- `1..1`: mandatory, exactly one.
+- `0..N`: zero or many.
+- `1..N`: mandatory, at least one.
 
-Một FK `NOT NULL` bảo đảm hàng con **có tham chiếu cha**, không tự bảo đảm mỗi hàng cha có ít nhất một hàng con. Cần đọc hướng của quan hệ khi dịch yêu cầu nghiệp vụ sang ràng buộc.
+A `NOT NULL` FK ensures each child **references a parent**, not that every parent has at least one child. Read relationship direction carefully when translating business rules into constraints.
 
-## 15. NULL và logic ba giá trị trong SQL
+## 15. `NULL` and Three-Valued Logic in SQL
 
-**NULL** thường biểu diễn thông tin vắng mặt/chưa biết/không áp dụng theo ngữ cảnh, không tự đồng nghĩa số 0 hoặc chuỗi rỗng. Trong SQL, so sánh với `NULL` dùng **logic ba giá trị**:
+**NULL** denotes missing/unknown/not-applicable information depending on context, never zero or an empty string. SQL comparisons involving `NULL` follow **three-valued logic**:
 
 - `TRUE`.
 - `FALSE`.
 - `UNKNOWN`.
 
-### 15.1. Không so sánh NULL bằng dấu bằng
+### 15.1. Never Compare `NULL` Using `=`
 
 ~~~sql
--- Không đúng nếu mục tiêu là tìm hàng score đang NULL:
+-- Incorrect when trying to find rows with NULL score:
 SELECT *
 FROM enrollments
 WHERE score = NULL;
 ~~~
 
-Biểu thức `score = NULL` tạo `UNKNOWN` theo quy tắc SQL, và `WHERE` chỉ giữ những hàng điều kiện là `TRUE`.
+`score = NULL` evaluates to `UNKNOWN` per SQL rules, and `WHERE` retains only `TRUE` rows.
 
-Cách đúng:
+Correct form:
 
 ~~~sql
 SELECT *
@@ -978,11 +978,11 @@ FROM enrollments
 WHERE score IS NULL;
 ~~~
 
-### 15.2. TRUE, FALSE và UNKNOWN khác nhau ra sao?
+### 15.2. How `TRUE`, `FALSE`, and `UNKNOWN` Behave
 
-Một vài ví dụ khái niệm:
+Conceptual examples:
 
-| Biểu thức | Giá trị |
+| Expression | Value |
 | --- | --- |
 | `5 = 5` | TRUE |
 | `5 = 7` | FALSE |
@@ -993,14 +993,14 @@ Một vài ví dụ khái niệm:
 | `TRUE OR UNKNOWN` | TRUE |
 | `FALSE AND UNKNOWN` | FALSE |
 
-### 15.3. CHECK và WHERE xử lý UNKNOWN khác nhau
+### 15.3. `CHECK` and `WHERE` Treat `UNKNOWN` Differently
 
-- `WHERE` lọc, chỉ giữ hàng khi biểu thức đánh giá `TRUE`.
-- `CHECK` theo ngữ nghĩa SQL chấp nhận điều kiện đánh giá **TRUE hoặc UNKNOWN**, từ chối **FALSE**.
+- `WHERE` filters rows, keeping only those evaluating to `TRUE`.
+- `CHECK` in SQL semantics accepts conditions evaluating to **TRUE or UNKNOWN**, rejecting only **FALSE**.
 
-Vì vậy chỉ viết `CHECK(score BETWEEN 0 AND 10)` không cấm `NULL`. Nếu cần điểm bắt buộc với mọi hàng, dùng thêm `NOT NULL` hoặc một ràng buộc không cho NULL phù hợp với nghiệp vụ.
+Hence `CHECK(score BETWEEN 0 AND 10)` alone allows `NULL`. Add `NOT NULL` or an explicit non-null rule when required.
 
-### 15.4. NOT IN với NULL là bẫy
+### 15.4. `NOT IN` with `NULL` Is a Classic Trap
 
 ~~~sql
 SELECT student_id
@@ -1011,9 +1011,9 @@ WHERE student_id NOT IN (
 );
 ~~~
 
-Nếu tập con có `NULL`, kết quả `NOT IN` có thể trở thành `UNKNOWN` cho những giá trị tưởng rằng nên được chọn, dẫn đến kết quả bất ngờ.
+If the subquery returns any `NULL`, `NOT IN` evaluates to `UNKNOWN` for rows you expected to match, returning zero rows unexpectedly.
 
-Khi kiểm tra “không tồn tại hàng liên quan”, `NOT EXISTS` với predicate liên kết phù hợp thường dễ lập luận hơn:
+To test "no matching related row exists," `NOT EXISTS` with a correlated predicate is usually easier to reason about:
 
 ~~~sql
 SELECT s.student_id
@@ -1025,13 +1025,13 @@ WHERE NOT EXISTS (
 );
 ~~~
 
-Truy vấn này tìm học viên **không có đăng ký**, không phụ thuộc một cột con nullable trong tập `NOT IN`.
+This finds students **with no enrollments** safely regardless of nullable columns elsewhere.
 
-## 16. Hành vi khi xóa hoặc sửa khóa cha: RESTRICT, CASCADE, SET NULL
+## 16. Behavior on Parent Delete or Key Change: `RESTRICT`, `CASCADE`, `SET NULL`
 
-Khi một hàng cha bị xóa hoặc khóa tham chiếu của nó đổi, DB cần biết phải xử lý các hàng con ra sao.
+When a parent row is deleted or its referenced key changes, the DB needs rules for child rows.
 
-### 16.1. RESTRICT hoặc NO ACTION
+### 16.1. `RESTRICT` or `NO ACTION`
 
 ~~~sql
 FOREIGN KEY (course_id)
@@ -1039,11 +1039,11 @@ REFERENCES courses(course_id)
 ON DELETE RESTRICT
 ~~~
 
-Trong ví dụ, nếu khóa học vẫn có học viên đăng ký, thao tác xóa khóa bị ngăn.
+If any student is enrolled, deleting the course is blocked.
 
-**RESTRICT và NO ACTION có khác biệt về thời điểm kiểm tra trong một số DBMS và chế độ constraint**; không nên tuyên bố chúng hoàn toàn đồng nghĩa trên mọi hệ thống.
+**`RESTRICT` and `NO ACTION` differ in check timing in some DBMSs and deferred-constraint modes**; never claim they are universally identical.
 
-### 16.2. CASCADE
+### 16.2. `CASCADE`
 
 ~~~sql
 FOREIGN KEY (student_id)
@@ -1051,9 +1051,9 @@ REFERENCES students(student_id)
 ON DELETE CASCADE
 ~~~
 
-Theo chính sách này, xóa một hàng cha có thể **xóa những hàng con phụ thuộc**. Nó hữu ích với dữ liệu phụ được phép mất theo cha, như một profile tạm, nhưng rất nguy hiểm nếu dùng cho **lịch sử thanh toán, điểm số hoặc dữ liệu kiểm toán** cần lưu giữ.
+Deleting a parent row **deletes dependent child rows**. This fits subordinate data meant to vanish with the parent (like a temporary profile) yet is hazardous for **payment history, grades, or audit logs** that must be retained.
 
-### 16.3. SET NULL
+### 16.3. `SET NULL`
 
 ~~~sql
 manager_id BIGINT NULL
@@ -1061,56 +1061,56 @@ manager_id BIGINT NULL
     ON DELETE SET NULL
 ~~~
 
-Ví dụ một quản lý bị xóa thì `manager_id` của người dưới quyền có thể chuyển thành `NULL` nếu nghiệp vụ cho phép. Nếu cột là `NOT NULL`, chính sách này có thể xung đột; phải thiết kế nhất quán.
+If a manager is deleted, subordinates' `manager_id` becomes `NULL` when permitted. This conflicts if the child column is `NOT NULL`; design consistently.
 
-### 16.4. ON UPDATE
+### 16.4. `ON UPDATE`
 
-FK cũng có thể khai báo hành động khi **giá trị khóa cha thay đổi**, ví dụ `ON UPDATE CASCADE`. Với surrogate key ổn định, thông thường ứng dụng không có lý do đổi khóa chính; nếu chọn natural key có thể thay đổi, cần đặc biệt suy nghĩ về tác động tới các bảng con.
+FKs can also specify actions when **parent key values change**, e.g., `ON UPDATE CASCADE`. With stable surrogate keys, primary keys rarely change; if using mutable natural keys, think carefully about cascading updates across child tables.
 
-### 16.5. Lựa chọn là quyết định về vòng đời dữ liệu
+### 16.5. Referential Actions Are Lifecycle Decisions
 
-| Loại dữ liệu | Chính sách thường đáng cân nhắc | Cần kiểm tra |
+| Data type | Common policy to evaluate | Checks needed |
 | --- | --- | --- |
-| Bản ghi nghiệp vụ lâu dài | RESTRICT/NO ACTION, lưu history | Retention, kiểm toán, GDPR/quy định phù hợp |
-| Bản ghi phụ hoàn toàn lệ thuộc | CASCADE có thể hợp lý | Đã xác nhận xóa dây chuyền là mong muốn |
-| Quan hệ tùy chọn | SET NULL có thể hợp lý | Ý nghĩa trạng thái không còn liên kết |
-| Khóa có thể đổi | ON UPDATE rõ ràng | Tác động tới mọi FK và hệ thống ngoài |
+| Long-lived business records | `RESTRICT`/`NO ACTION`, keep history | Retention, auditing, GDPR/regulatory compliance |
+| Purely dependent sub-records | `CASCADE` can fit | Confirm cascading deletion is genuinely desired |
+| Optional relationships | `SET NULL` can fit | Meaning of an unlinked state |
+| Mutable keys | Explicit `ON UPDATE` | Impact across all FKs and external systems |
 
-Không có một hành động tham chiếu luôn đúng. Cần mô tả **kết quả nghiệp vụ** trước khi chọn câu lệnh.
+No referential action is universally best. Define the **business outcome** before writing DDL.
 
-## 17. Phụ thuộc hàm: nền tảng để suy luận về khóa và chuẩn hóa
+## 17. Functional Dependencies: Foundation for Reasoning About Keys and Normalization
 
-Trong thiết kế quan hệ, **phụ thuộc hàm (functional dependency, FD)** `X → Y` nói rằng: trong mọi trạng thái dữ liệu hợp lệ, **hai hàng có cùng giá trị thuộc tính X thì phải có cùng giá trị thuộc tính Y**.
+In relational design, a **functional dependency (FD)** `X → Y` states: in every valid database state, **two rows sharing the same value for X must share the same value for Y**.
 
-Viết ngắn:
+Notation:
 
 \[
 X\rightarrow Y.
 \]
 
-Trong bảng học viên nếu mã học viên luôn duy nhất:
+In `students`, if student codes are always unique:
 
 \[
 student\_code\rightarrow full\_name,\ email.
 \]
 
-Nghĩa là một giá trị mã học viên xác định một bộ giá trị tên/email tại một thời điểm theo quy tắc nghiệp vụ, **không có nghĩa tên/email là hằng số không bao giờ đổi qua thời gian**.
+This means a given student code determines one name/email at a given time under business rules—**not that names/emails are immutable constants forever**.
 
-### 17.1. FD là quy tắc ngữ nghĩa, không chỉ dữ liệu hiện tại
+### 17.1. FDs Are Semantic Rules, Not Just Current Data
 
-Nếu hai dòng tình cờ có tên khác nhau, ta có thể quan sát sự khác biệt, nhưng để quyết định `student_code` là khóa phải dựa trên **quy tắc nghiệp vụ** chứ không chỉ vì dữ liệu mẫu hôm nay chưa có dòng trùng.
+Even if two sample rows happen to differ, deciding `student_code` is a key rests on **business rules**, not merely the absence of duplicates today.
 
-Ngược lại, nếu mọi học viên đang có tên khác nhau trong dữ liệu thử, điều đó **không chứng minh** `full_name` xác định duy nhất một người trong mọi trạng thái hợp lệ.
+Conversely, even if all students in sample data have distinct names, that **does not prove** `full_name` uniquely identifies a person across all valid states.
 
-### 17.2. Khóa ứng viên dưới góc nhìn FD
+### 17.2. Candidate Keys Through the Lens of FDs
 
-Một tập thuộc tính `K` là superkey khi `K` xác định tất cả thuộc tính khác trong lược đồ theo các FD/ràng buộc hợp lệ. Nó là candidate key nếu **không có tập con thực sự** nào của `K` cũng là superkey.
+An attribute set `K` is a superkey if `K` functionally determines every other attribute in the schema under valid FDs/constraints. It is a candidate key if **no proper subset** of `K` is also a superkey.
 
-Ví dụ cặp `(student_id, course_id)` xác định `status, enrolled_at, score` khi nghiệp vụ chỉ cho một đăng ký cho mỗi cặp.
+For example, `(student_id, course_id)` determines `status, enrolled_at, score` when business rules allow one enrollment per pair.
 
-### 17.3. Phụ thuộc bộ phận
+### 17.3. Partial Dependencies
 
-Giả sử bảng:
+Consider table:
 
 ~~~text
 enrollments_bad(
@@ -1122,7 +1122,7 @@ enrollments_bad(
 )
 ~~~
 
-Có các phụ thuộc theo nghiệp vụ:
+Business FDs:
 
 \[
 student\_id\rightarrow student\_name,
@@ -1136,24 +1136,24 @@ course\_id\rightarrow course\_title,
 (student\_id,course\_id)\rightarrow score.
 \]
 
-Nếu khóa của bảng là cặp `(student_id, course_id)`, tên học viên chỉ phụ thuộc **một phần** khóa, còn tiêu đề khóa học phụ thuộc phần còn lại. Đây là dấu hiệu thiết kế lưu trùng dữ liệu và là động cơ để tách bảng.
+Because the table's key is `(student_id, course_id)`, `student_name` depends on only **part** of the key, and `course_title` on the other part. This signals redundant storage and motivates splitting tables.
 
-### 17.4. Phụ thuộc bắc cầu
+### 17.4. Transitive Dependencies
 
-Nếu trong một bảng nhân viên:
+In an employee table:
 
 ~~~text
 employee_id -> department_id
 department_id -> department_name
 ~~~
 
-thì `employee_id` xác định `department_name` **thông qua** `department_id`. Lưu `department_name` trên mọi hàng nhân viên có thể khiến thay tên phòng ban phải cập nhật rất nhiều dòng.
+`employee_id` determines `department_name` **through** `department_id`. Storing `department_name` on every employee row forces bulk updates whenever a department renames.
 
-Chuẩn hóa giúp tách những quy tắc phụ thuộc thành các bảng rõ ràng, dù các trường hợp cần denormalization có chủ đích vẫn có thể tồn tại khi có biện pháp duy trì tính nhất quán.
+Normalization separates these dependencies into distinct tables, though intentional denormalization remains valid when backed by consistency mechanisms.
 
-## 18. Ba loại bất thường: cập nhật, chèn và xóa
+## 18. Three Anomaly Types: Update, Insert, and Delete
 
-Cùng xem một bảng dữ liệu “gộp tất cả”:
+Inspect an "all-in-one" table:
 
 | student_id | student_name | course_id | course_title | score |
 | --- | --- | --- | --- | --- |
@@ -1161,19 +1161,19 @@ Cùng xem một bảng dữ liệu “gộp tất cả”:
 | 2 | Trần Bình | 10 | CS căn bản | 9.0 |
 | 1 | Nguyễn An | 20 | Hệ điều hành | 7.5 |
 
-### 18.1. Update anomaly
+### 18.1. Update Anomaly
 
-Nếu `course_title` của khóa 10 đổi thành “Nền tảng CS”, phải cập nhật **mọi dòng đăng ký khóa 10**. Nếu quên một dòng, cùng `course_id=10` có thể gắn với hai tiêu đề khác nhau.
+If `course_title` for course 10 changes to "CS Fundamentals," **every enrollment row for course 10** must be updated. Missing even one row leaves `course_id=10` with two conflicting titles.
 
-### 18.2. Insert anomaly
+### 18.2. Insert Anomaly
 
-Muốn tạo một khóa học mới **chưa có học viên**, không có dòng đăng ký tự nhiên để lưu trong bảng ghép. Có thể buộc chèn những giá trị giả/NULL ở cột học viên, làm lược đồ phức tạp và khó bảo toàn khóa.
+To add a brand-new course **with no students yet**, there is no enrollment row to place it in. You might be tempted to insert fake/NULL student IDs, complicating schemas and breaking keys.
 
-### 18.3. Delete anomaly
+### 18.3. Delete Anomaly
 
-Nếu xóa **lượt đăng ký cuối cùng** của khóa 20, và thông tin khóa học chỉ nằm ở bảng ghép, tiêu đề “Hệ điều hành” cũng bị mất dù khóa học vẫn phải tồn tại.
+Deleting the **last enrollment** of course 20—if course data lives nowhere else—destroys the title "Operating Systems" even though the course still exists.
 
-### 18.4. Thiết kế tách bảng giải quyết thế nào?
+### 18.4. How Separating Tables Solves This
 
 ~~~text
 students(student_id, student_name, ...)
@@ -1181,50 +1181,50 @@ courses(course_id, course_title, ...)
 enrollments(student_id, course_id, score, ...)
 ~~~
 
-Tên học viên lưu một nơi, thông tin khóa học lưu một nơi, đăng ký lưu ở bảng nối. Một thay đổi tên/tiêu đề không đòi ghi đè mọi đăng ký.
+Student names live in one place, course details in one place, and enrollments in the junction table. Renaming a student or course never requires touching every enrollment.
 
-Đây là một lý do quan trọng của **chuẩn hóa (normalization)**: giảm lặp thông tin và bất thường, giúp mỗi sự kiện/thực thể có một nơi giữ sự thật theo quy tắc đã chọn.
+This is a primary motivation for **normalization**: reducing redundancy and anomalies so each fact lives in one authoritative location per design rules.
 
-## 19. 1NF, 2NF, 3NF và BCNF: hiểu mục tiêu trước khi học thuộc định nghĩa
+## 19. 1NF, 2NF, 3NF, and BCNF: Understand Goals Before Memorizing Definitions
 
-Những **dạng chuẩn (normal forms)** là các điều kiện logic về cấu trúc quan hệ, phụ thuộc và khóa. Trong bài nhập môn, ta tập trung trực giác và những điều kiện cần phân biệt.
+**Normal forms** are logical conditions on relation structure, FDs, and keys. At an introductory level, focus on intuition and distinguishing criteria.
 
-### 19.1. Dạng chuẩn thứ nhất (1NF)
+### 19.1. First Normal Form (1NF)
 
-Ở cách dạy nền tảng, mỗi hàng có cùng tập thuộc tính theo schema, và mỗi giá trị thuộc miền đơn trị phù hợp, không chứa những nhóm lặp như `course1/course2/course3` hay danh sách mã khóa trong một ô khi cần thao tác từng phần tử như quan hệ.
+As commonly taught at fundamentals level, every row holds the same attributes per schema, with each value drawn from a single-valued domain rather than repeating groups like `course1/course2/course3` or comma-separated lists packed into one cell when relational operations apply per element.
 
-Thiết kế không thuận lợi:
+Awkward design:
 
 ~~~text
 students(student_id, course_code_1, course_code_2, course_code_3)
 ~~~
 
-Vì số khóa học có thể tăng ngoài ba, rất khó thêm FK riêng cho danh sách mở rộng và khó truy vấn tất cả lượt đăng ký.
+If a student takes more than three courses, adding FKs per slot and querying across all enrollments becomes painful.
 
-### 19.2. Dạng chuẩn thứ hai (2NF)
+### 19.2. Second Normal Form (2NF)
 
-Theo cách diễn giải quen thuộc, một quan hệ ở 1NF đạt 2NF khi mọi thuộc tính không thuộc khóa ứng viên **phụ thuộc đầy đủ vào toàn bộ mỗi khóa ứng viên**, không chỉ một tập con thích hợp của khóa ấy.
+Commonly stated: a 1NF relation is in 2NF when every non-prime attribute (outside every candidate key) is **fully functionally dependent on the whole of every candidate key**, not a proper subset of one.
 
-Ví dụ bảng `enrollments_bad` có khóa ghép `(student_id, course_id)` nhưng chứa `student_name` chỉ phụ thuộc `student_id` ⇒ dễ xuất hiện **phụ thuộc bộ phận**.
+For example, `enrollments_bad` has composite key `(student_id, course_id)` while holding `student_name` dependent only on `student_id` ⇒ a **partial dependency**.
 
-Tách `students` và `courses` giúp các thuộc tính này ở nơi thích hợp.
+Splitting out `students` and `courses` puts those attributes in their rightful tables.
 
-### 19.3. Dạng chuẩn thứ ba (3NF)
+### 19.3. Third Normal Form (3NF)
 
-Một cách phát biểu dựa trên FD: với mỗi phụ thuộc hàm không tầm thường `X→A`, ít nhất một trong các điều kiện đúng:
+FD-based definition: for every non-trivial functional dependency `X→A`, at least one holds:
 
-- `X` là **superkey**; hoặc
-- `A` là một **prime attribute**, tức thuộc ít nhất một candidate key.
+- `X` is a **superkey**; or
+- `A` is a **prime attribute**, i.e., belongs to at least one candidate key.
 
-Trực giác thường dạy là tránh đặt thuộc tính không khóa phụ thuộc bắc cầu vào khóa thông qua một thuộc tính không khóa khác.
+Intuitively, avoid non-key attributes transitively depending on a key through another non-key attribute.
 
-Ví dụ:
+Example:
 
 ~~~text
 employees(employee_id, department_id, department_name)
 ~~~
 
-Nếu `department_id → department_name` và một nhân viên thuộc một phòng ban, thường nên tách:
+Since `department_id → department_name` and each employee belongs to one department, split into:
 
 ~~~text
 departments(department_id, department_name)
@@ -1233,44 +1233,44 @@ employees(employee_id, department_id)
 
 ### 19.4. BCNF
 
-**Boyce–Codd Normal Form (BCNF)** yêu cầu, với mọi phụ thuộc hàm không tầm thường `X→Y`, `X` phải là superkey.
+**Boyce–Codd Normal Form (BCNF)** requires that for every non-trivial FD `X→Y`, `X` must be a superkey.
 
-BCNF **mạnh hơn 3NF**. Có các quan hệ đạt 3NF nhưng chưa BCNF, nhất là khi có nhiều candidate key chồng lấp. Không nên đồng nhất hai định nghĩa.
+BCNF is **stricter than 3NF**. Relations can satisfy 3NF while violating BCNF, especially with overlapping candidate keys. Never conflate the two definitions.
 
-### 19.5. Chuẩn hóa có đánh đổi
+### 19.5. Normalization Has Trade-Offs
 
-Chuẩn hóa tốt cho **tính toàn vẹn, khả năng cập nhật và giảm lặp**, nhưng truy vấn có thể cần thêm `JOIN`. Hệ thống phân tích dữ liệu có thể cố ý denormalize một số trường để tăng tốc đọc, đổi lại cần cơ chế duy trì nhất quán.
+Normalization strengthens **integrity, updatability, and non-redundancy**, though queries may need more `JOIN`s. Analytical pipelines may intentionally denormalize certain columns for read speed, accepting the burden of maintaining consistency.
 
-Lựa chọn đúng không phải “càng nhiều bảng càng tốt” hoặc “một bảng lớn luôn nhanh hơn”, mà là dựa vào **ngữ nghĩa, phụ thuộc dữ liệu, ràng buộc và workload**.
+The right goal is neither "as many tables as possible" nor "one giant table is always faster"—it is matching **semantics, data dependencies, constraints, and workload**.
 
-## 20. Chọn các bảng từ yêu cầu nghiệp vụ
+## 20. Deriving Tables from Business Requirements
 
-Quy trình thiết kế cơ bản:
+Basic design workflow:
 
-1. Ghi lại **các thực thể**: học viên, khóa học, giảng viên, chương trình...
-2. Xác định **thuộc tính** của từng thực thể và miền giá trị.
-3. Xác định **định danh ổn định** và các candidate key.
-4. Xác định **mối quan hệ** giữa thực thể và số lượng cho phép.
-5. Đặt **foreign keys** và quy tắc xóa/cập nhật.
-6. Xác định những thuộc tính thuộc **mối quan hệ** (điểm/đăng ký) thay vì thuộc riêng thực thể.
-7. Kiểm tra **bất thường chèn/xóa/sửa** và chuẩn hóa nơi cần.
-8. Xác định những ràng buộc DB làm được và những bất biến cần transaction/quy trình bổ sung.
-9. Dùng dữ liệu ví dụ và các tình huống biên để thử lại thiết kế.
-10. Chỉ sau đó mới cân nhắc chỉ mục, phân vùng và tối ưu vật lý.
+1. List the **entities**: students, courses, instructors, programs...
+2. Identify **attributes** and valid value domains for each entity.
+3. Choose **stable identifiers** and candidate keys.
+4. Determine **relationships** and allowed cardinalities.
+5. Add **foreign keys** and delete/update actions.
+6. Place **relationship attributes** (scores/timestamps) on the relationship table rather than individual entities.
+7. Check for **insert/update/delete anomalies** and normalize where appropriate.
+8. Separate DB-enforceable constraints from invariants needing transactions/workflows.
+9. Test the design against sample data and edge cases.
+10. Only then tune indexes, partitioning, and physical storage.
 
-### 20.1. Hãy hỏi “một học viên có thể làm gì?”
+### 20.1. Ask "What Can a Student Do?"
 
-Một số câu hỏi thay đổi schema:
+Questions that reshape schemas:
 
-- Học viên có thể đổi `student_code` không?
-- Có thể có nhiều email hay không?
-- Một khóa học có nhiều phiên bản/nhiều lớp học ở các kỳ khác nhau không?
-- Học viên được đăng ký khóa học bao nhiêu lần?
-- Điểm cuối cùng có thay thế điểm cũ hay cần giữ lịch sử?
-- Đăng ký bị hủy có được phục hồi không?
-- Xóa tài khoản có được phép xóa điểm/kiểm toán không?
+- Can a student change their `student_code`?
+- Can one student have multiple emails?
+- Can a course run multiple sections/offerings across different terms?
+- How many times can a student enroll in one course?
+- Does a final score overwrite prior scores, or must grade history be kept?
+- Can a cancelled enrollment be reinstated?
+- When deleting an account, must grades/audit trails remain?
 
-Ví dụ nếu khóa học có nhiều **lớp mở theo kỳ**, quan hệ có thể phải là:
+For instance, if courses run multiple **term offerings**, the structure may become:
 
 ~~~text
 courses(course_id, ...)
@@ -1278,39 +1278,39 @@ course_offerings(offering_id, course_id, semester, ...)
 enrollments(student_id, offering_id, ...)
 ~~~
 
-Khi đó đăng ký gắn với **lần mở lớp**, không chỉ với danh mục khóa học. Đây là thay đổi ngữ nghĩa, không đơn thuần thêm một cột vào bảng cũ.
+Enrollment now binds to a **course offering**, not just the catalog course. That is a semantic shift, not simply adding a column.
 
-### 20.2. Bảng chứa trạng thái hay lịch sử sự kiện?
+### 20.2. State Tables vs. Event/History Tables
 
-Hai mô hình khác nhau:
+Two modeling styles:
 
-- **State table:** mỗi cặp học viên–khóa học có một hàng chứa trạng thái mới nhất.
-- **Event/history table:** mỗi thay đổi có một hàng sự kiện riêng, như `enrolled`, `submitted`, `graded`, `cancelled`.
+- **State table:** one row per student–course pair showing latest state.
+- **Event/history table:** one row per event, e.g., `enrolled`, `submitted`, `graded`, `cancelled`.
 
-State table thuận lợi cho truy vấn trạng thái hiện tại. History table thuận lợi cho kiểm toán/dòng thời gian, nhưng cần cách tổng hợp trạng thái và kiểm soát thứ tự/duplicate. Có thể dùng **cả hai** nếu duy trì quan hệ nhất quán giữa chúng.
+State tables make querying current state easy. History tables excel for auditing and timelines, yet require deriving current state and handling ordering/duplicates. Both can coexist if kept consistent.
 
-### 20.3. Không dùng timestamp làm khóa nếu không có lý do mạnh
+### 20.3. Avoid Timestamps as Primary Keys Without Strong Cause
 
-Hai sự kiện có thể xảy ra trong cùng một độ phân giải thời gian; hệ thống phân tán có clock skew, retry và đồng hồ bị chỉnh. Một timestamp đơn lẻ thường không phải định danh toàn cục đáng tin. Nên dùng ID/khóa có quy tắc rõ và đặt ràng buộc trên dữ liệu nghiệp vụ.
+Two events can fall within the same clock resolution; distributed systems suffer clock skew, retries, and NTP adjustments. A lone timestamp is rarely a reliable global identifier. Use well-defined IDs/keys and business constraints.
 
-## 21. Ràng buộc khai báo và ràng buộc xuyên hàng
+## 21. Declarative vs. Cross-Row Constraints
 
-Một số bất biến nằm trong một hàng:
+Some invariants live inside a single row:
 
-- `score` trong 0..10.
-- `credits` trong 1..15.
-- `status` thuộc tập cho phép.
+- `score` in 0..10.
+- `credits` in 1..15.
+- `status` in an allowed set.
 
-Chúng phù hợp với `CHECK` theo dữ liệu tại hàng trong PostgreSQL.
+These map naturally to row-level `CHECK` constraints in PostgreSQL.
 
-Một số bất biến phụ thuộc **nhiều hàng**:
+Other invariants span **multiple rows**:
 
-- Một học viên chỉ có tối đa 5 khóa đang đăng ký.
-- Tổng tín chỉ hoạt động không quá 24.
-- Hai buổi học của cùng học viên không được trùng lịch.
-- Số ghế đăng ký không vượt sức chứa một lớp.
+- A student has at most 5 active course enrollments.
+- Total active credits never exceed 24.
+- Two sessions for the same student must not overlap in schedule.
+- Total enrolled students never exceeds class capacity.
 
-### 21.1. Kiểm tra COUNT rồi INSERT không tự an toàn khi đồng thời
+### 21.1. Check-Then-Insert Is Not Concurrency-Safe by Itself
 
 Pseudo-code:
 
@@ -1319,7 +1319,7 @@ if count_enrollments(student) < 5:
     insert_enrollment(student, course)
 ~~~
 
-Nếu hai request chạy cùng lúc:
+If two requests run concurrently:
 
 ~~~text
 Request A: COUNT = 4
@@ -1328,13 +1328,13 @@ Request A: INSERT => 5
 Request B: INSERT => 6
 ~~~
 
-Cả hai cùng thấy điều kiện “dưới 5” trước khi cùng ghi. Đây là một dạng **race condition / write skew** tùy mô hình transaction và dữ liệu.
+Both saw "under 5" before writing. Depending on isolation level and schema, this causes a **race condition / write skew**.
 
-### 21.2. Giữ bất biến bằng transaction/locking đúng cách
+### 21.2. Preserving Cross-Row Invariants Properly
 
-Một cách thiết kế có thể **khóa một hàng đại diện học viên hoặc một bản ghi quota** theo cách nhất quán trước khi kiểm tra–cập nhật, hoặc dùng mức cô lập giao dịch/điều kiện cập nhật nguyên tử phù hợp.
+Designs may **lock a parent student row or quota row** consistently before checking and inserting, or apply suitable isolation levels and atomic conditional updates.
 
-Ví dụ ý tưởng PostgreSQL:
+Conceptual PostgreSQL sketch:
 
 ~~~sql
 BEGIN;
@@ -1344,42 +1344,42 @@ FROM students
 WHERE student_id = 42
 FOR UPDATE;
 
--- Sau khi khóa hàng đại diện student, kiểm tra số đăng ký,
--- rồi INSERT nếu hợp lệ; mọi đường ghi cùng nghiệp vụ
--- phải dùng cùng giao thức khóa để bảo toàn quy tắc.
+-- After locking the student row, check enrollment count,
+-- then INSERT if valid; every write path enforcing this rule
+-- must obey the same locking protocol.
 
 COMMIT;
 ~~~
 
-Đây **không phải một thủ tục hoàn chỉnh**: kiểm tra và chèn còn phải được cài đặt trong transaction, có xử lý lỗi/deadlock và các đường ghi khác cũng phải tuân protocol. Nếu một đường ghi bỏ qua khóa, bất biến có thể bị phá.
+This is **not a complete procedure**: count checks, inserts, error/deadlock retries, and consistent locking across every write path are still required. Any path bypassing the lock can break the invariant.
 
-### 21.3. Khi có thể, ưu tiên invariant khai báo
+### 21.3. Prefer Declarative Invariants Whenever Possible
 
-Ràng buộc `UNIQUE(student_id, course_id)` ngăn duplicate ở mức DB ngay cả khi hai request cùng cố đăng ký cặp ấy. Cách này thường chắc chắn hơn việc:
+`UNIQUE(student_id, course_id)` prevents duplicates at the DB level even when two requests race on the same pair. That is far stronger than:
 
 ~~~text
-SELECT ... để xem đã có chưa
-nếu chưa thì INSERT
+SELECT ... to check if absent
+if absent then INSERT
 ~~~
 
-với hai transaction cạnh tranh. Kiểm tra trước vẫn có thể hữu ích cho UX, nhưng **không thay UNIQUE** làm nguồn bảo vệ cuối.
+under competing transactions. Pre-checks still help UX, yet **never replace `UNIQUE`** as the authoritative guard.
 
-### 21.4. Trigger có lợi và rủi ro riêng
+### 21.4. Triggers Carry Pros and Risks
 
-Trigger có thể cập nhật dữ liệu phụ hoặc kiểm tra những điều kiện khó diễn đạt bằng `CHECK`. Nhưng trigger có thể:
+Triggers can update derived data or check conditions hard to express in `CHECK`. Yet triggers can:
 
-- Tạo tác dụng phụ không thấy ngay trong câu SQL gọi.
-- Có chi phí chạy trên nhiều hàng.
-- Cần thiết kế chống recursion/cycle.
-- Vẫn phải giải quyết concurrency/isolation phù hợp.
+- Create hidden side effects invisible in calling SQL.
+- Add per-row overhead on bulk writes.
+- Require guarding against recursion/cycles.
+- Still demand proper concurrency/isolation design.
 
-Không nên chọn trigger chỉ vì muốn né việc phân tích mô hình dữ liệu và transaction.
+Never reach for triggers just to avoid analyzing data models and transactions.
 
-## 22. Giao dịch (transaction) và ACID: bao bọc các thay đổi có liên quan
+## 22. Transactions and ACID: Wrapping Related Changes Together
 
-Một **transaction** nhóm các thao tác để DB quản lý cùng một đơn vị nhất quán theo hợp đồng.
+A **transaction** groups operations so the DB manages them as one consistent unit under a contract.
 
-Ví dụ thao tác đăng ký:
+Example enrollment step:
 
 ~~~sql
 BEGIN;
@@ -1387,73 +1387,73 @@ BEGIN;
 INSERT INTO enrollments (student_id, course_id)
 VALUES (1, 100);
 
--- Có thể còn các bước cập nhật nghiệp vụ khác,
--- theo schema và quy tắc đã kiểm chứng.
+-- Additional validated business updates may follow
+-- according to the schema and domain rules.
 
 COMMIT;
 ~~~
 
-Nếu một bước thất bại và transaction được rollback, các thay đổi thuộc giao dịch thường không được commit theo cơ chế atomic của DB.
+If any step fails and the transaction rolls back, transaction changes are undone atomically per DB mechanics.
 
-### 22.1. ACID ở mức khái niệm
+### 22.1. ACID Conceptually
 
-- **Atomicity:** các thay đổi trong transaction được nhìn như một đơn vị nguyên tử về commit/rollback.
-- **Consistency:** transaction đưa DB từ trạng thái hợp lệ sang trạng thái hợp lệ **nếu các ràng buộc và logic nghiệp vụ được thiết kế đúng**. DB không tự biết mọi quy tắc chưa được khai báo.
-- **Isolation:** các transaction đồng thời quan sát/tương tác theo mức cô lập và quy tắc DBMS.
-- **Durability:** dữ liệu đã commit được giữ qua những lỗi thuộc phạm vi cam kết của hệ thống.
+- **Atomicity:** transaction changes commit or roll back as one indivisible unit.
+- **Consistency:** transactions transition the DB from one valid state to another **if constraints and business logic are designed properly**. The DB cannot infer undeclared rules.
+- **Isolation:** concurrent transactions observe and interact under DBMS isolation rules.
+- **Durability:** committed data survives failures within the system's guaranteed scope.
 
-Các tính chất này có chi tiết triển khai và phạm vi lỗi khác nhau theo DBMS/cấu hình, không nên coi mọi transaction mặc định serializable hoặc mọi replica lập tức đồng bộ.
+Exact behaviors and failure models depend on DBMS and configuration; never assume every transaction is automatically serializable or every replica updates instantaneously.
 
-### 22.2. Atomicity khác idempotency
+### 22.2. Atomicity Differs from Idempotency
 
-Atomicity: một transaction commit hoặc rollback theo đơn vị thay đổi.
+Atomicity: one transaction commits or rolls back its unit of work.
 
-Idempotency: thực hiện lại **cùng một yêu cầu nghiệp vụ** không lặp tác dụng phụ theo hợp đồng.
+Idempotency: re-executing **the same business request** does not duplicate side effects under the contract.
 
-Một transaction có thể commit **hai lần** nếu client retry hai request khác nhau mà không có deduplication, dù từng transaction riêng đều atomic.
+A transaction can commit **twice** if a client retries and no deduplication exists, even though each individual transaction was atomic.
 
-### 22.3. Foreign key trong transaction
+### 22.3. Foreign Keys Inside Transactions
 
-DB có thể kiểm tra FK ngay sau câu lệnh hoặc tại thời điểm khác khi constraint có thể trì hoãn theo hệ DBMS. Ví dụ trong PostgreSQL, một số FK có thể khai báo `DEFERRABLE` để kiểm tra ở thời điểm phù hợp trong transaction.
+Depending on DBMS and constraint modes, FKs are checked immediately per statement or deferred. In PostgreSQL, certain FKs can be declared `DEFERRABLE` to check at an appropriate point within a transaction.
 
-Không được dựa vào “rồi sẽ thêm hàng cha sau” nếu constraint hiện tại **không cho phép** thứ tự thao tác ấy.
+Never assume "I'll insert the parent later in the transaction" unless constraints are explicitly configured to permit that order.
 
-### 22.4. Commit không có nghĩa mọi nơi đã thấy dữ liệu
+### 22.4. Commit Does Not Mean All Downstream Systems See the Change
 
-Trong hệ thống có cache ứng dụng, read replica, event stream hoặc search index, một transaction được commit ở primary DB không tự chứng minh những hệ thống phụ đã cập nhật. Cần định nghĩa **consistency model** và cơ chế đồng bộ/phát sự kiện riêng khi mở rộng kiến trúc.
+When pairing a primary DB with app caches, read replicas, event streams, or search indexes, committing on the primary DB does not prove downstream copies have updated. Define explicit **consistency models** and event/sync mechanisms as architecture grows.
 
-## 23. Chỉ mục (index) là cấu trúc truy cập, không phải khóa logic
+## 23. Indexes Are Access Structures, Not Logical Keys
 
-**Index** giúp DBMS tìm hàng hiệu quả hơn cho một số kiểu truy vấn, nhưng khác khái niệm **ràng buộc khóa**.
+An **index** helps a DBMS locate rows efficiently for specific query shapes; it is distinct from a **logical key constraint**.
 
-| Khái niệm | Bảo đảm chính | Chi phí/ảnh hưởng |
+| Concept | Primary guarantee | Cost / impact |
 | --- | --- | --- |
-| PRIMARY KEY | Duy nhất, không NULL | PostgreSQL thường tạo chỉ mục duy nhất để thực thi |
-| UNIQUE | Duy nhất theo quy tắc SQL/DB | PostgreSQL thường tạo unique index |
-| FOREIGN KEY | Giá trị con có hàng cha hợp lệ | Không mặc nhiên là index trên phía con ở PostgreSQL |
-| Index thông thường | Tăng tốc một số phép tìm/lọc/sắp xếp/join | Thêm dung lượng và chi phí ghi/cập nhật |
-| CHECK | Giá trị thỏa biểu thức hợp lệ | Không tự tạo index để tăng tốc `SELECT` |
+| `PRIMARY KEY` | Unique, non-NULL | PostgreSQL typically creates a unique index to enforce it |
+| `UNIQUE` | Unique per SQL/DB rules | PostgreSQL typically creates a unique index |
+| `FOREIGN KEY` | Child value matches valid parent | Does not auto-create a child index in PostgreSQL |
+| Plain index | Speeds specific lookups/filters/sorts/joins | Adds storage and write/update overhead |
+| `CHECK` | Row values satisfy expression | Does not create an index to accelerate `SELECT` |
 
-### 23.1. Có PK chưa chắc query mọi cột đều nhanh
+### 23.1. Having a PK Does Not Make Queries on Every Column Fast
 
-Một PK trên `student_id` hỗ trợ nhiều truy vấn theo ID, nhưng tìm theo `full_name` có thể cần index khác nếu dữ liệu lớn và workload phù hợp.
+A PK on `student_id` accelerates ID lookups, yet searching by `full_name` may need another index if tables grow large and queries justify it.
 
-### 23.2. Foreign key không tự tạo index phía con trong PostgreSQL
+### 23.2. Foreign Keys Do Not Auto-Create Child Indexes in PostgreSQL
 
-Trong schema mẫu, `enrollments` có PK ghép `(student_id, course_id)`. Chỉ mục PK có thể hỗ trợ điều kiện bắt đầu bằng `student_id` tốt trong nhiều tình huống. Nhưng truy vấn chỉ lọc theo `course_id` có thể cần **một index riêng**:
+In our sample schema, `enrollments` has composite PK `(student_id, course_id)`. That PK index helps conditions filtering first on `student_id`. Filtering solely by `course_id`, however, may benefit from a **dedicated index**:
 
 ~~~sql
 CREATE INDEX enrollments_course_id_idx
 ON enrollments (course_id);
 ~~~
 
-Tạo index có thể giúp kiểm tra FK khi xóa/sửa cha và một số truy vấn theo `course_id`, nhưng cũng chiếm dung lượng và làm thao tác ghi thêm chi phí. **Không phải mọi index đều đáng tạo**.
+This index speeds up `course_id` queries and FK checks when modifying/deleting parent `courses`, while adding storage and write cost. **Not every index is worth creating**.
 
-### 23.3. Unique index và business uniqueness
+### 23.3. Unique Indexes and Business Uniqueness
 
-Trong PostgreSQL, có thể dùng **unique index** với biểu thức để thực thi những quy tắc như email không phân biệt chữ hoa/thường trong một phạm vi ứng dụng nhất định, ví dụ biểu thức `lower(email)`. Tuy nhiên, canonicalization của email và Unicode/collation không đơn giản; cần xác định quy tắc nghiệp vụ và khả năng DB hỗ trợ trước khi áp dụng.
+In PostgreSQL, **expression-based unique indexes** such as `lower(email)` can enforce case-insensitive email uniqueness within an app scope. Yet email canonicalization and Unicode/collation rules are subtle; clarify business rules and DB capabilities first.
 
-### 23.4. Kiểm tra kế hoạch thực thi
+### 23.4. Inspecting Query Execution Plans
 
 ~~~sql
 EXPLAIN
@@ -1462,125 +1462,125 @@ FROM enrollments
 WHERE course_id = 100;
 ~~~
 
-`EXPLAIN` cho thấy kế hoạch ước lượng của PostgreSQL. Dùng `EXPLAIN ANALYZE` sẽ **thực thi truy vấn**, nên cần chú ý tác dụng phụ nếu áp lên lệnh thay đổi dữ liệu, quyền và môi trường thử nghiệm. Trên bảng nhỏ, DB có thể chọn sequential scan dù có index, và đó không nhất thiết là sai.
+`EXPLAIN` shows PostgreSQL's estimated plan. `EXPLAIN ANALYZE` actually **executes the statement**, so watch out for side effects on modifying queries, permissions, and test vs. production data. On tiny tables, sequential scans may beat indexes legitimately.
 
-### 23.5. Tối ưu vật lý sau mô hình logic
+### 23.5. Physical Tuning Follows Logical Modeling
 
-Thứ tự hợp lý thường là:
+A sensible sequence:
 
-1. Xác định đúng dữ liệu và ràng buộc.
-2. Viết truy vấn đúng.
-3. Đo workload và thống kê.
-4. Thêm/điều chỉnh index khi có bằng chứng.
-5. Kiểm tra chi phí ghi, dung lượng và thời gian migration.
+1. Get entities, keys, and constraints right first.
+2. Write correct queries.
+3. Measure workloads and statistics.
+4. Add or tune indexes backed by evidence.
+5. Check write overhead, disk footprint, and migration impact.
 
-Một chỉ mục nhanh không sửa được **thiết kế sai quan hệ hoặc thiếu ràng buộc toàn vẹn**.
+A fast index never fixes a **broken relational design or missing integrity constraints**.
 
-## 24. Ràng buộc ở DB và kiểm tra ở ứng dụng bổ sung cho nhau
+## 24. DB Constraints and Application Checks Complement Each Other
 
-Ứng dụng có thể kiểm tra:
+Application code may validate:
 
 ~~~python
 if not student_code:
-    raise ValueError("Mã học viên không được rỗng")
+    raise ValueError("student_code cannot be empty")
 ~~~
 
-Điều này giúp đưa thông báo gần người dùng. Nhưng **chỉ kiểm tra ở API không đủ** nếu dữ liệu còn được ghi bởi batch script, dịch vụ khác, job queue, admin console hoặc hai request đồng thời.
+This gives crisp user-facing errors. Yet **API-only checks fall short** whenever batch scripts, sibling services, job queues, admin consoles, or concurrent requests also write to the DB.
 
-### 24.1. DB là lớp bảo vệ cuối cho những invariant có thể khai báo
+### 24.1. The DB Is the Last Line of Defense for Declarable Invariants
 
-- `NOT NULL` bảo vệ việc thiếu giá trị bắt buộc.
-- `UNIQUE` ngăn trùng khóa nghiệp vụ.
-- `FOREIGN KEY` ngăn tham chiếu mồ côi.
-- `CHECK` ngăn giá trị ngoài miền theo biểu thức.
-- Transaction giúp kết hợp nhiều thao tác nhất quán theo quy tắc cô lập.
+- `NOT NULL` blocks missing mandatory values.
+- `UNIQUE` prevents duplicate business keys.
+- `FOREIGN KEY` prevents orphan references.
+- `CHECK` rejects out-of-domain row values.
+- Transactions keep multi-step operations consistent under chosen isolation.
 
-### 24.2. Ứng dụng vẫn cần nhiều việc khác
+### 24.2. Application Logic Still Carries Vital Responsibilities
 
-- Authorization: người nào có quyền thay đổi điểm của học viên nào?
-- Input normalization và thông báo lỗi thân thiện.
-- Các quy tắc nghiệp vụ liên bảng/ngoài DB.
-- Rate limit, chống abuse, logging và observability.
-- Các giao dịch liên quan nhiều dịch vụ với eventual consistency.
+- Authorization: who is permitted to change a given student's score?
+- Input normalization and friendly error formatting.
+- Cross-table or external-system business rules.
+- Rate limiting, abuse defense, logging, and observability.
+- Cross-service workflows with eventual consistency.
 
-### 24.3. Không coi client-side validation là rào chắn bảo mật
+### 24.3. Never Treat Client-Side Validation as Security
 
-JavaScript form có thể cảnh báo điểm ngoài 0..10, nhưng request HTTP có thể được gửi từ công cụ khác. Server và DB vẫn cần kiểm tra theo hợp đồng.
+JavaScript forms may warn about scores outside 0..10, yet HTTP clients can submit arbitrary requests directly. Server and DB must both enforce contracts.
 
-### 24.4. Thông báo lỗi phải tránh rò rỉ dữ liệu
+### 24.4. Avoid Leaking Data Through Error Messages
 
-Khi DB báo unique violation, API có thể trả thông báo phù hợp, nhưng không nên tự động lộ mọi chi tiết schema hoặc dữ liệu của người dùng khác. Ví dụ “email đã được dùng” có thể tiết lộ sự tồn tại tài khoản trong một số luồng xác thực; cần thiết kế thông điệp theo mô hình an toàn sản phẩm.
+When a unique constraint fires, return an appropriate error without leaking internal schema details or other users' private records. Saying "email already registered" can leak account existence in certain auth flows; align error messages with your security model.
 
-## 25. Thay đổi lược đồ (schema migration) khi dữ liệu đã tồn tại
+## 25. Schema Migrations When Data Already Exists
 
-Sau một thời gian, sản phẩm có thể yêu cầu thêm `birth_date` hoặc tách bảng `course_offerings`. Không thể chỉ sửa một câu `CREATE TABLE` trong tài liệu rồi mong dữ liệu đang chạy tự đổi.
+Over time, products add `birth_date` or split out `course_offerings`. You cannot just edit `CREATE TABLE` in docs and expect live production rows to transform magically.
 
-### 25.1. Migration là thay đổi có kiểm soát
+### 25.1. Migrations Are Controlled Changes
 
-Một kế hoạch có thể gồm:
+A structured plan includes:
 
-1. Kiểm tra schema/data hiện tại và yêu cầu mới.
-2. Xác định những hàng cũ có thể vi phạm constraint mới.
-3. Thêm cột/bảng hoặc ràng buộc theo lộ trình thích hợp.
-4. **Backfill** dữ liệu cũ nếu cần.
-5. Cập nhật ứng dụng theo giai đoạn tương thích.
-6. Bật ràng buộc mạnh hơn sau khi dữ liệu sạch.
-7. Có phương án theo dõi lỗi và rollback/forward-fix rõ ràng.
+1. Audit current schema, live data, and new requirements.
+2. Identify existing rows that would violate new constraints.
+3. Add new columns/tables/constraints in safe stages.
+4. **Backfill** historical rows where needed.
+5. Roll out compatible application versions incrementally.
+6. Tighten stricter constraints once data is clean.
+7. Define monitoring and clear rollback or forward-fix plans.
 
-### 25.2. Thêm cột bắt buộc khi bảng đã có hàng
+### 25.2. Adding a Mandatory Column to a Populated Table
 
-Giả sử muốn thêm `country_code` bắt buộc nhưng dữ liệu cũ chưa có giá trị:
+Suppose you need a required `country_code` column while old rows lack values:
 
 ~~~sql
 ALTER TABLE students
 ADD COLUMN country_code CHAR(2);
 ~~~
 
-Ở bước đầu, cột có thể cho `NULL` để triển khai tương thích. Sau khi backfill hợp lệ và cập nhật luồng ghi mới, có thể tiến tới ràng buộc:
+Initially allow `NULL` for compatible rollouts. After backfilling valid codes and updating writers, tighten the constraint:
 
 ~~~sql
 ALTER TABLE students
 ALTER COLUMN country_code SET NOT NULL;
 ~~~
 
-Đây là **mẫu ý tưởng**, không phải script triển khai hoàn chỉnh. Với bảng lớn, thời gian khóa, cách kiểm tra constraint, replication và phiên bản PostgreSQL có thể ảnh hưởng vận hành; cần thử ở môi trường phù hợp trước khi chạy production.
+This illustrates the **concept**, not a production rollout script. On large tables, lock times, constraint validation phases, replication, and PostgreSQL version features matter; test in staging first.
 
-### 25.3. Đổi kiểu khóa có thể ảnh hưởng tất cả FK
+### 25.3. Changing Key Types Impacts Every FK
 
-Nếu một bảng rất lớn dùng `student_code` làm PK rồi muốn đổi sang `student_id`, phải xem toàn bộ bảng con, index, API, event và hệ thống tích hợp đã tham chiếu khóa cũ. Thay đổi định danh là một bài toán **migration dữ liệu và hợp đồng**, không chỉ đổi tên cột.
+Switching a huge table's PK from `student_code` to `student_id` touches child tables, indexes, APIs, events, and integrations referencing the old key. Identifier changes are **data and contract migrations**, not mere column renames.
 
-### 25.4. Bản ghi cũ và ngữ nghĩa mới
+### 25.4. Old Records Under New Semantics
 
-Nếu trước đây cho điểm 0..100, giờ muốn 0..10, không được chỉ thêm `CHECK(score BETWEEN 0 AND 10)` và bỏ qua việc chuyển đổi dữ liệu hiện có. Cần xác nhận cách ánh xạ, làm tròn, lịch sử điểm và báo cáo trước khi chuyển miền giá trị.
+If scores previously ran 0..100 and now become 0..10, never simply slap on `CHECK(score BETWEEN 0 AND 10)` ignoring existing data. Specify conversion formulas, rounding, grade history, and reporting behavior before shifting value domains.
 
-## 26. Mô hình quan hệ và dữ liệu bền vững trong hệ thống thực
+## 26. Relational Modeling and Persistence in Real Systems
 
-Mô hình quan hệ mô tả **tổ chức logic** và những ràng buộc; còn tính bền vững khi mất điện, crash hay lỗi thiết bị cần **hệ thống lưu trữ và transaction log** phù hợp.
+The relational model governs **logical structure** and integrity rules; surviving power loss, crashes, or hardware failures requires **storage engines and transaction logs**.
 
-### 26.1. Một hàng hợp lệ có thể còn chưa được commit
+### 26.1. Valid Rows Can Still Be Uncommitted
 
-Trong một transaction đang mở, một thao tác `INSERT` có thể thỏa PK/FK/CHECK nhưng chưa được commit. Một transaction khác sẽ nhìn thấy hay không phụ thuộc isolation và trạng thái giao dịch.
+Inside an open transaction, an `INSERT` may pass PK/FK/CHECK checks before committing. Whether another transaction sees it depends on isolation rules and transaction status.
 
-### 26.2. Commit là một mốc hợp đồng, không phải một vị trí vật lý đơn giản
+### 26.2. Commit Is a Contract Boundary, Not a Naive Disk Offset
 
-DBMS thường dùng các cơ chế như **write-ahead logging (WAL)**, page cache, checkpoint và phục hồi để duy trì tính nhất quán/bền vững theo cấu hình.
+DBMSs typically rely on **write-ahead logging (WAL)**, buffer pools, checkpoints, and recovery algorithms to guarantee consistency and durability per configuration.
 
-Không nên hình dung mỗi `INSERT` luôn tức thì ghi một hàng đúng vị trí ổ đĩa rồi `COMMIT` chỉ là “đóng file”. DB có thể sửa nhiều page, tạo log và ghi vào lưu trữ theo lịch riêng.
+Never picture `INSERT` writing directly to a fixed disk slot and `COMMIT` simply "closing the file." Engines modify multiple pages, emit log records, and flush storage asynchronously or in coordinated batches.
 
-### 26.3. Backup và restore vẫn cần dù DB có khóa và transaction
+### 26.3. Backups and Restores Remain Essential Despite Keys and Transactions
 
-PK, FK và ACID không bảo vệ khỏi mọi rủi ro như thao tác xóa hợp lệ nhưng sai nghiệp vụ, mất toàn bộ hệ thống lưu trữ, lỗi quản trị hoặc ransomware. Cần backup, phục hồi thử nghiệm và các biện pháp bảo vệ thích hợp.
+PKs, FKs, and ACID cannot protect against valid-but-mistaken deletions, total storage loss, admin blunders, or ransomware. Maintain tested backups, restore drills, and operational safeguards.
 
-### 26.4. Mô hình quan hệ có thể liên hệ nhiều tầng hệ thống
+### 26.4. Mapping Layers from App Input to Persistence
 
 ~~~text
-Đầu vào ứng dụng
+Application input
       |
       v
 Validation / Authorization
       |
       v
-Transaction SQL
+SQL Transaction
       |
       v
 Relational constraints (PK/FK/CHECK/UNIQUE)
@@ -1592,25 +1592,25 @@ DBMS execution (indexes, locks, MVCC...)
 WAL / buffer pool / OS / storage
       |
       v
-Data durability theo hợp đồng
+Data durability per contract
 ~~~
 
-Thiết kế bảng/khóa thuộc tầng **logic**, còn index, lock, buffer và WAL thuộc các cơ chế **thực thi**. Cả hai đều quan trọng nhưng giải quyết những câu hỏi khác nhau.
+Table/key design sits at the **logical layer**, while indexes, locks, buffers, and WAL belong to **physical execution**. Both matter yet answer different questions.
 
-## 27. Ca thiết kế mở rộng: phiên mở lớp, học lại và lịch sử điểm
+## 27. Extended Design Case: Offerings, Retakes, and Grade History
 
-Một nền tảng học tập lớn hơn có thể cần phân biệt:
+A growing learning platform may distinguish:
 
-- **Course (khóa học trong danh mục):** “Hệ điều hành căn bản”.
-- **Offering (lần mở lớp):** “Hệ điều hành căn bản, kỳ 1 năm 2027”.
-- **Enrollment (đăng ký lớp):** học viên A đăng ký lần mở lớp này.
-- **Assessment (bài đánh giá):** bài kiểm tra cuối kỳ của một offering.
-- **Submission (lượt nộp):** học viên gửi một bài làm cụ thể.
-- **Grade (điểm):** kết quả chấm lượt nộp hoặc kết quả tổng hợp.
+- **Course (catalog entry):** "Intro to Operating Systems."
+- **Offering (scheduled term/section):** "Intro to OS, Term 1 2027."
+- **Enrollment:** student A enrolls in that offering.
+- **Assessment:** an exam or assignment inside an offering.
+- **Submission:** one attempt submitted by a student.
+- **Grade:** evaluation result for a submission or overall offering.
 
-Nếu chỉ có `courses` và `enrollments(student_id,course_id)`, việc một học viên học lại khóa vào năm khác có thể vi phạm khóa ghép. Cần làm rõ **thực thể mà đăng ký thuộc về**.
+With only `courses` and `enrollments(student_id, course_id)`, a student retaking a course next year would collide with the composite key. Clarify **which entity enrollment belongs to**.
 
-### 27.1. Một mô hình logic đề xuất
+### 27.1. Proposed Logical Model
 
 ~~~text
 courses
@@ -1649,9 +1649,9 @@ submissions
   UNIQUE(assessment_id, student_id, attempt_no)
 ~~~
 
-Đây là **một lựa chọn mô hình**, chưa phải schema đầy đủ về học viên chỉ được nộp bài khi đang đăng ký offering. Quy tắc đó liên quan **chuỗi tham chiếu** giữa submission → assessment → offering và enrollment, cần một ràng buộc/giao dịch thích hợp.
+This is **one modeling option**, not yet a complete constraint set ensuring only students enrolled in an offering can submit to its assessments. Enforcing that cross-table path (`submission → assessment → offering` matching `enrollment`) takes extra composite FKs or transactional checks.
 
-### 27.2. DDL cho lần mở lớp
+### 27.2. DDL for Course Offerings
 
 ~~~sql
 CREATE TABLE course_offerings (
@@ -1667,9 +1667,9 @@ CREATE TABLE course_offerings (
 );
 ~~~
 
-Ý nghĩa: cùng một khóa học có thể có nhiều lớp nếu khác kỳ hoặc mã lớp; không có hai hàng trùng bộ `(course_id,term_code,section_code)`.
+Meaning: one catalog course can open multiple sections across terms, while forbidding duplicate `(course_id, term_code, section_code)` rows.
 
-### 27.3. DDL đăng ký theo offering
+### 27.3. DDL for Offering Enrollments
 
 ~~~sql
 CREATE TABLE offering_enrollments (
@@ -1688,257 +1688,257 @@ CREATE TABLE offering_enrollments (
 );
 ~~~
 
-Một học viên có thể đăng ký **hai offering khác nhau của cùng một course** mà không bị PK này cấm. Nếu nghiệp vụ lại cấm đăng ký hai lớp của cùng course **trong cùng kỳ**, cần một quy tắc bổ sung; PK trên hai cột không tự thực thi điều đó.
+A student can enroll in **two different offerings of the same course** under this PK. If business rules forbid taking two sections of the same course **in the same term**, add an explicit constraint or rule; this two-column PK alone permits it.
 
-### 27.4. Tại sao không gộp student_name, course_title vào offering_enrollments?
+### 27.4. Why Not Embed `student_name` and `course_title` in `offering_enrollments`?
 
-Nếu gộp tên vào mọi lượt đăng ký, có nguy cơ update anomaly khi đổi tên hoặc tiêu đề. Giữ FK đến `students` và `course_offerings` giúp xác định thông tin tại nguồn.
+Embedding mutable display names on every enrollment invites update anomalies when names or titles change. Keeping FKs to `students` and `course_offerings` keeps authoritative attributes in one place.
 
-Nếu cần **lưu lịch sử tên/tiêu đề đúng tại thời điểm giao dịch**, phải xác định đó là dữ liệu *snapshot/audit* có ý nghĩa riêng, không chỉ “lặp thừa”. Có thể giữ bản ghi bất biến chuyên biệt và quy tắc lịch sử; chuẩn hóa không có nghĩa cấm mọi bản sao phục vụ pháp lý/kiểm toán.
+If you truly need **exact historical snapshots of names/titles at transaction time**, treat them explicitly as *snapshot/audit* columns with clear rules rather than accidental duplication. Normalization does not forbid deliberate legal/audit snapshots.
 
-### 27.5. Một migration phải xét dữ liệu cũ
+### 27.5. Migrations Must Account for Historical Data
 
-Khi chuyển từ `enrollments(student_id,course_id)` sang `offering_enrollments(student_id,offering_id)`:
+Transitioning from `enrollments(student_id, course_id)` to `offering_enrollments(student_id, offering_id)`:
 
-1. Xác định mọi đăng ký cũ thuộc offering nào.
-2. Tạo bản ghi `course_offerings` tương ứng.
-3. Backfill `offering_id` cho lượt đăng ký.
-4. Kiểm tra FK/UNIQUE và những dòng không ánh xạ được.
-5. Đổi code đọc/ghi sang schema mới theo giai đoạn tương thích.
-6. Xác nhận không mất lịch sử hoặc làm thay đổi ý nghĩa điểm trước khi bỏ cấu trúc cũ.
+1. Determine which offering each legacy enrollment belongs to.
+2. Create matching `course_offerings` rows.
+3. Backfill `offering_id` on enrollments.
+4. Check FK/UNIQUE integrity and unmapped rows.
+5. Roll out compatible application code reading/writing the new schema.
+6. Confirm zero lost history or altered grade semantics before dropping legacy structures.
 
-**Sửa mô hình dữ liệu là thay đổi hợp đồng nghiệp vụ**, không chỉ thêm bảng.
+**Altering a data model alters the business contract**, not just a table diagram.
 
-## 28. Kiểm thử ràng buộc bằng bảng ca hợp lệ và không hợp lệ
+## 28. Testing Constraints with Valid and Invalid Case Tables
 
-Một thiết kế tốt cần nói rõ DB **phải chấp nhận** và **phải từ chối** loại dữ liệu nào.
+Strong designs explicitly state what the DB **must accept** and **must reject**.
 
-### 28.1. Các ca tối thiểu
+### 28.1. Minimum Test Matrix
 
-| Ca | Dữ liệu/thao tác | Kết quả mong đợi |
+| Case | Data / operation | Expected outcome |
 | --- | --- | --- |
-| 1 | Thêm học viên có mã mới, email mới | Chấp nhận |
-| 2 | Thêm học viên có `student_code` đã tồn tại | Từ chối bởi UNIQUE |
-| 3 | Thêm học viên có `full_name=NULL` | Từ chối bởi NOT NULL |
-| 4 | Thêm học viên có `full_name='   '` | Từ chối theo CHECK của ví dụ |
-| 5 | Thêm khóa học có `credits=0` | Từ chối theo CHECK |
-| 6 | Thêm đăng ký với student/course có thật | Chấp nhận nếu cặp mới |
-| 7 | Thêm lại cùng cặp student/course | Từ chối bởi PRIMARY KEY |
-| 8 | Đăng ký tham chiếu student không có thật | Từ chối bởi FK |
-| 9 | Đăng ký `status='invalid'` | Từ chối bởi CHECK |
-| 10 | Đăng ký `status='completed'` nhưng `score=NULL` | Từ chối bởi CHECK nhất quán |
-| 11 | Đăng ký `status='completed'` có `score=8.5`, timestamp | Chấp nhận nếu cặp mới |
-| 12 | Điểm `score=12.5` | Từ chối bởi CHECK thang điểm |
-| 13 | Xóa course còn được enrollments tham chiếu | Từ chối theo RESTRICT |
-| 14 | Truy vấn `WHERE score = NULL` | Không lấy hàng score NULL theo ý định |
-| 15 | Truy vấn `WHERE score IS NULL` | Lấy các hàng score NULL |
-| 16 | Dùng LEFT JOIN + COUNT(e.student_id) với course trống | Đếm 0 lượt đăng ký |
+| 1 | Insert student with fresh code and email | Accepted |
+| 2 | Insert student with existing `student_code` | Rejected by UNIQUE |
+| 3 | Insert student with `full_name=NULL` | Rejected by NOT NULL |
+| 4 | Insert student with `full_name='   '` | Rejected by example CHECK |
+| 5 | Insert course with `credits=0` | Rejected by CHECK |
+| 6 | Insert enrollment with existing student & course | Accepted if new pair |
+| 7 | Re-insert identical student/course pair | Rejected by PRIMARY KEY |
+| 8 | Insert enrollment referencing missing student | Rejected by FK |
+| 9 | Insert enrollment with `status='invalid'` | Rejected by CHECK |
+| 10 | Insert `status='completed'` with `score=NULL` | Rejected by consistency CHECK |
+| 11 | Insert `status='completed'`, `score=8.5`, timestamp | Accepted if new pair |
+| 12 | Insert `score=12.5` | Rejected by score-range CHECK |
+| 13 | Delete course still referenced by enrollments | Rejected by RESTRICT |
+| 14 | Query `WHERE score = NULL` | Fails to return NULL-score rows as intended |
+| 15 | Query `WHERE score IS NULL` | Returns NULL-score rows |
+| 16 | `LEFT JOIN` + `COUNT(e.student_id)` on empty course | Returns 0 enrollments |
 
-**Tiền điều kiện quan trọng:** mỗi ca phải được cô lập đủ để một lỗi khác không chặn trước. Ví dụ muốn thử lỗi điểm, cần tạo trước student, course hợp lệ và chọn cặp chưa đăng ký; không được kết luận “CHECK score đã được thử” nếu lệnh thực tế thất bại từ lỗi FK.
+**Critical precondition:** isolate each failure test so an unrelated rule does not trigger first. To verify the score `CHECK`, insert valid parents for an un-enrolled pair first; never claim "the score CHECK passed testing" if the statement failed on an FK error instead.
 
-### 28.2. Transaction cho thí nghiệm
+### 28.2. Transactions for Experiments
 
-Trong môi trường thử nghiệm hỗ trợ và phù hợp, có thể bao các thao tác bằng transaction:
+In supportive test setups, wrap experiments in transactions:
 
 ~~~sql
 BEGIN;
 
--- Thiết lập fixture / thực hiện test.
--- Quan sát kết quả và mã lỗi của DBMS.
+-- Set up fixtures / execute test.
+-- Observe DBMS outcomes and error codes.
 
 ROLLBACK;
 ~~~
 
-Trong PostgreSQL, khi một câu lệnh SQL thất bại bên trong transaction thông thường, transaction có thể rơi vào trạng thái aborted cho tới khi rollback hoặc rollback về savepoint phù hợp. Không thể nối vô hạn những lệnh cố ý gây lỗi vào cùng transaction rồi mong các lệnh sau vẫn chạy như không có gì xảy ra.
+In PostgreSQL, once any SQL error occurs inside a plain transaction, the transaction enters an aborted state until rolled back (or rolled back to a `SAVEPOINT`). You cannot run a string of intentional error cases inside one plain transaction expecting subsequent statements to run normally.
 
-Nếu cần thử nhiều ca lỗi độc lập, dùng mỗi ca một transaction hoặc `SAVEPOINT`/`ROLLBACK TO SAVEPOINT` theo cách tổ chức test.
+Run separate transactions per negative test or use `SAVEPOINT`/`ROLLBACK TO SAVEPOINT`.
 
-### 28.3. Ràng buộc ở DB không chứng minh mọi hành vi
+### 28.3. DB Constraints Do Not Verify Everything
 
-Một DB có FK/PK/UNIQUE đúng vẫn có thể bị lỗi nghiệp vụ nếu:
+A DB with flawless PK/FK/UNIQUE rules can still fail business correctness if:
 
-- Application không kiểm tra quyền.
-- Ghi nhầm đúng một học viên nhưng sai người.
-- Lấy điểm từ request không đáng tin.
-- Cập nhật trạng thái ở sai thời điểm.
-- Hai transaction cùng đạt các điều kiện riêng lẻ nhưng phá invariant tổng hợp.
-- Transaction hoàn tất ở primary, read replica chưa kịp phản ánh.
+- The app skips authorization checks.
+- It records a valid grade under the wrong student.
+- It trusts unverified client-supplied scores.
+- It updates states at invalid workflow moments.
+- Concurrent transactions pass individual checks yet violate a cross-row invariant.
+- Commits succeed on the primary before read replicas catch up.
 
-Kiểm thử **ràng buộc lược đồ**, **dịch vụ**, **giao dịch đồng thời** và **tính bền vững/khôi phục** trả lời những câu hỏi khác nhau.
+Testing **schema constraints**, **service logic**, **concurrency**, and **durability/recovery** answers four separate classes of questions.
 
-### 28.4. Thiết kế test theo đặc tả trước khi tối ưu
+### 28.4. Specify Tests Before Optimizing
 
-Trước khi thêm index, denormalize hoặc cache, hãy viết ra:
+Before adding indexes, denormalization, or caches, list:
 
-- Những giá trị bị cấm.
-- Những định danh phải duy nhất.
-- Những mối quan hệ phải tồn tại.
-- Những thay đổi phải nguyên tử.
-- Những hàng được phép xóa và tác động dây chuyền.
-- Những truy vấn/đếm phải cho kết quả đúng khi bảng trống.
-- Những trường hợp hai request cùng ghi.
+- Forbidden values.
+- Required unique identifiers.
+- Required referential links.
+- Atomic state transitions.
+- Deletable rows and cascade expectations.
+- Aggregations/queries that must behave accurately on empty tables.
+- Concurrent write races.
 
-Đây là nền tảng để **đo đúng hiệu năng mà không đánh đổi tính toàn vẹn**.
+That foundation lets you **benchmark performance safely without trading away integrity**.
 
-## 29. Bài tập thực hành có đáp án và giải thích
+## 29. Practice Exercises with Answers and Explanations
 
-Các bài tập sử dụng **PostgreSQL** hoặc mô hình quan hệ đã giới thiệu. Một số đề giả định các bảng `students`, `courses`, `enrollments` đã được tạo theo mục 10. Hãy tự suy luận về **tính hợp lệ của dữ liệu** trước khi đọc lời giải.
+Exercises use **PostgreSQL** or the relational model introduced above. Several assume `students`, `courses`, and `enrollments` from section 10. Reason through **data validity** before checking the solutions.
 
-### Bài 1. Quan hệ và bảng có hoàn toàn đồng nghĩa không?
+### Exercise 1. Are Relations and Tables Identical?
 
-**Đề:** Một quan hệ toán học có thể chứa hai bộ giống hệt nhau không? Một kết quả `SELECT` trong SQL có thể chứa hai hàng giống nhau không?
+**Prompt:** Can a mathematical relation contain two identical tuples? Can an SQL `SELECT` output contain two identical rows?
 
-**Lời giải:** Quan hệ cổ điển là **tập hợp**, nên không chứa hai bộ hoàn toàn giống nhau. SQL thường dùng **bag semantics**, nên `SELECT` không có `DISTINCT` có thể trả hàng trùng.
+**Solution:** A classical relation is a **set**, so no duplicates exist. SQL uses **bag semantics** by default, so `SELECT` without `DISTINCT` can return duplicate rows.
 
-### Bài 2. Instance hay schema?
+### Exercise 2. Instance or Schema?
 
-**Đề:** Thêm một học viên mới vào `students` có thay đổi schema không?
+**Prompt:** Does inserting a new student into `students` change the schema?
 
-**Lời giải:** Không, nếu chỉ `INSERT` vào bảng hiện có. **Instance** thay đổi, **schema** vẫn giữ tên cột, kiểu và ràng buộc cũ.
+**Solution:** No, if merely running `INSERT` on the existing table. The **instance** changes while the **schema** (columns, types, constraints) remains unchanged.
 
-### Bài 3. Cột có thứ tự không?
+### Exercise 3. Are Columns Ordered?
 
-**Đề:** Bảng có cột `student_code,full_name`. Dùng `SELECT full_name,student_code` có hợp lệ không?
+**Prompt:** A table defines columns `student_code, full_name`. Is `SELECT full_name, student_code` valid?
 
-**Lời giải:** Có. SQL cho phép chỉ định **thứ tự cột kết quả** trong `SELECT`. Mô hình logic dựa trên ý nghĩa thuộc tính, không buộc ứng dụng truy cập “cột thứ mấy” ở bảng.
+**Solution:** Yes. SQL lets queries specify **output column order** in `SELECT`. The logical model identifies attributes by name rather than forcing callers to rely on physical column positions.
 
-### Bài 4. Thứ tự hàng
+### Exercise 4. Row Order
 
-**Đề:** Có thể kết luận `SELECT * FROM students` luôn trả theo `student_id` tăng dần vì `student_id` là primary key không?
+**Prompt:** Can you conclude `SELECT * FROM students` always returns rows sorted by ascending `student_id` because `student_id` is the primary key?
 
-**Lời giải:** **Không.** Không có `ORDER BY` thì thứ tự hàng không được bảo đảm. Dùng `ORDER BY student_id` khi cần.
+**Solution:** **No.** Without `ORDER BY`, row order is never guaranteed. Specify `ORDER BY student_id` whenever ordering is needed.
 
-### Bài 5. Siêu khóa và khóa ứng viên
+### Exercise 5. Superkeys and Candidate Keys
 
-**Đề:** Cho `students(student_id,student_code,full_name)` với cả `student_id` và `student_code` duy nhất, không NULL. `{student_id,full_name}` có phải candidate key không?
+**Prompt:** Given `students(student_id, student_code, full_name)` where both `student_id` and `student_code` are unique and non-NULL, is `{student_id, full_name}` a candidate key?
 
-**Lời giải:** Không, vì `{student_id}` một mình đã đủ duy nhất, nên tập hai thuộc tính **không tối thiểu**. Nó vẫn có thể là **superkey**.
+**Solution:** No, because `{student_id}` alone already guarantees uniqueness, making `{student_id, full_name}` **non-minimal**. It is still a **superkey**.
 
-### Bài 6. Hai candidate key
+### Exercise 6. Two Candidate Keys
 
-**Đề:** Nếu `student_id` và `student_code` đều duy nhất, không NULL, một bảng có thể có hai candidate key không? Nó có thể có hai khai báo PRIMARY KEY không?
+**Prompt:** If both `student_id` and `student_code` are unique and non-NULL, can a table have two candidate keys? Can it declare two `PRIMARY KEY`s?
 
-**Lời giải:** Có thể có **nhiều candidate key**; trong SQL mỗi bảng có **tối đa một PRIMARY KEY constraint**, dù constraint ấy có thể gồm nhiều cột. Candidate key không chọn làm PK là alternate key.
+**Solution:** A table can have **multiple candidate keys**; each SQL table can have **at most one `PRIMARY KEY` constraint**, though that key may span multiple columns. Unchosen candidate keys are alternate keys.
 
-### Bài 7. Tên người có là khóa không?
+### Exercise 7. Are People's Names Keys?
 
-**Đề:** Hiện tại mọi học viên trong DB đều có tên khác nhau. Có nên dùng `full_name` làm primary key?
+**Prompt:** Right now every student in the DB has a distinct name. Should `full_name` become the primary key?
 
-**Lời giải:** Không nên nếu nghiệp vụ không bảo đảm tên luôn duy nhất và ổn định. Hai người có thể trùng tên và một người có thể đổi tên. Khóa cần dựa trên **quy tắc đúng trong mọi trạng thái hợp lệ**, không chỉ dữ liệu mẫu.
+**Solution:** No, unless business rules guarantee names remain unique and unchanging across time. Two students can share a name, and people change names. Keys must hold across **every valid state**, not just current sample rows.
 
-### Bài 8. Surrogate PK có đủ ngăn trùng mã học viên không?
+### Exercise 8. Does a Surrogate PK Stop Duplicate Business Codes?
 
-**Đề:** Bảng có `student_id BIGSERIAL PRIMARY KEY`. Hai hàng mang cùng `student_code='ST001'` có tự bị chặn không?
+**Prompt:** A table has `student_id BIGSERIAL PRIMARY KEY`. Are two rows both having `student_code='ST001'` blocked automatically?
 
-**Lời giải:** Không, nếu không có ràng buộc thêm. PK nhân tạo chỉ bảo đảm uniqueness của `student_id`. Muốn cấm trùng mã, thêm `NOT NULL UNIQUE(student_code)` hoặc ràng buộc tương đương đúng miền.
+**Solution:** No, not without another constraint. A synthetic PK guarantees uniqueness of `student_id` only. Add `NOT NULL UNIQUE(student_code)` or a matching domain constraint.
 
-### Bài 9. Khóa ghép đăng ký
+### Exercise 9. Composite Key for Enrollments
 
-**Đề:** Một học viên có thể đăng ký nhiều khóa; mỗi khóa có nhiều học viên; một cặp học viên–khóa chỉ xuất hiện tối đa một lần. Nên chọn khóa nào cho bảng trung gian?
+**Prompt:** A student takes many courses; each course has many students; each student–course pair occurs at most once. Which key fits the junction table?
 
-**Lời giải:** `PRIMARY KEY(student_id,course_id)` là một lựa chọn trực tiếp. Mỗi cột riêng không duy nhất, nhưng **cặp** là duy nhất.
+**Solution:** `PRIMARY KEY(student_id, course_id)` is a direct choice. Neither column alone is unique, yet the **pair** is unique.
 
-### Bài 10. Học lại khóa nhiều lần
+### Exercise 10. Retaking a Course Multiple Times
 
-**Đề:** Nếu học viên có thể học lại cùng course qua nhiều kỳ, `PRIMARY KEY(student_id,course_id)` có còn biểu diễn đúng mọi lượt đăng ký không?
+**Prompt:** If students can retake the same course across terms, does `PRIMARY KEY(student_id, course_id)` still represent all enrollments?
 
-**Lời giải:** Không. Có thể dùng `offering_id` hoặc `attempt_no` theo nghiệp vụ, ví dụ `UNIQUE(student_id,course_id,attempt_no)` kèm surrogate PK; hoặc khóa `(student_id,offering_id)` nếu đăng ký gắn với lần mở lớp.
+**Solution:** No. Use `offering_id` or `attempt_no` per domain rules—such as `UNIQUE(student_id, course_id, attempt_no)` with a surrogate PK, or `(student_id, offering_id)` if enrollment attaches to scheduled offerings.
 
-### Bài 11. FK có tự duy nhất không?
+### Exercise 11. Is an FK Automatically Unique?
 
-**Đề:** Cột `enrollments.course_id` có FK tới `courses.course_id`. Nhiều học viên có được dùng cùng một `course_id` không?
+**Prompt:** `enrollments.course_id` has an FK to `courses.course_id`. Can multiple students share the same `course_id`?
 
-**Lời giải:** Có. FK yêu cầu khóa học **tồn tại**, không tự yêu cầu cột ở phía con phải duy nhất.
+**Solution:** Yes. The FK requires the referenced course to **exist**, not that the child column be unique.
 
-### Bài 12. Chèn khóa ngoại mồ côi
+### Exercise 12. Orphan Foreign Key Insertion
 
-**Đề:** `students` không chứa `student_id=-1`. Cố chèn đăng ký trỏ tới -1 có hợp lệ nếu FK đang hoạt động không?
+**Prompt:** `students` contains no `student_id=-1`. Is inserting an enrollment pointing to -1 valid while the FK is active?
 
-**Lời giải:** Không. Ràng buộc **REFERENCES students(student_id)** phải ngăn tham chiếu mồ côi theo điều kiện áp dụng.
+**Solution:** No. **`REFERENCES students(student_id)`** blocks orphan references under active constraint rules.
 
-### Bài 13. Quan hệ một–nhiều
+### Exercise 13. One-to-Many Relationship
 
-**Đề:** Mỗi nhân viên thuộc một phòng ban, một phòng ban có nhiều nhân viên. FK nên nằm trong bảng nào?
+**Prompt:** Each employee belongs to one department; one department has many employees. Which table holds the FK?
 
-**Lời giải:** Thường đặt `department_id` ở `employees`, tham chiếu `departments(department_id)`. Dùng `NOT NULL` nếu mọi nhân viên bắt buộc thuộc một phòng ban.
+**Solution:** Usually `department_id` sits in `employees`, referencing `departments(department_id)`. Mark it `NOT NULL` if every employee must belong to a department.
 
-### Bài 14. Một–một tùy chọn
+### Exercise 14. Optional One-to-One
 
-**Đề:** `student_profiles.student_id` vừa PK vừa FK tới `students.student_id`. Nó có bảo đảm mọi học viên bắt buộc có profile không?
+**Prompt:** `student_profiles.student_id` is both PK and FK to `students.student_id`. Does that force every student to have a profile?
 
-**Lời giải:** Không. Nó bảo đảm **một profile thuộc một học viên tồn tại**, và **tối đa một profile cho mỗi học viên**. Có thể vẫn có học viên không có profile.
+**Solution:** No. It guarantees **every profile belongs to an existing student** and **at most one profile per student**. Some students may have no profile.
 
-### Bài 15. Nhiều–nhiều và thuộc tính quan hệ
+### Exercise 15. Many-to-Many and Relationship Attributes
 
-**Đề:** Điểm số một học viên đạt trong một khóa nên nằm ở `students`, `courses` hay `enrollments`?
+**Prompt:** Should a student's course score live in `students`, `courses`, or `enrollments`?
 
-**Lời giải:** Thường nằm ở **`enrollments`**, vì nó phụ thuộc vào **cặp học viên–khóa học**, không chỉ học viên hoặc chỉ khóa học. Nếu cần nhiều bài/attempt, phải mở rộng mô hình.
+**Solution:** In **`enrollments`**, because it depends on the **student–course pair**, not solely the student or solely the course. Multiple attempts/assessments would expand the model further.
 
-### Bài 16. NOT NULL và chuỗi rỗng
+### Exercise 16. `NOT NULL` and Empty Strings
 
-**Đề:** `full_name TEXT NOT NULL` có ngăn `full_name=''` hoặc `full_name='   '` không?
+**Prompt:** Does `full_name TEXT NOT NULL` block `full_name=''` or `full_name='   '`?
 
-**Lời giải:** Không. `NOT NULL` chỉ cấm `NULL`. Muốn không để tên trống/chuỗi trắng, thêm validation hoặc `CHECK` phù hợp.
+**Solution:** No. `NOT NULL` forbids only `NULL`. Add validation or a `CHECK` constraint to reject empty or whitespace-only strings.
 
-### Bài 17. CHECK và NULL
+### Exercise 17. `CHECK` and `NULL`
 
-**Đề:** `CHECK(score BETWEEN 0 AND 10)` có cấm `score=NULL` trong PostgreSQL không?
+**Prompt:** Does `CHECK(score BETWEEN 0 AND 10)` forbid `score=NULL` in PostgreSQL?
 
-**Lời giải:** Không. Với `NULL`, biểu thức có thể là `UNKNOWN`, và `CHECK` chấp nhận `TRUE` hoặc `UNKNOWN`. Nếu bắt buộc có điểm, cần `NOT NULL` hoặc quy tắc khác.
+**Solution:** No. For `NULL`, the expression evaluates to `UNKNOWN`, and `CHECK` permits `TRUE` or `UNKNOWN`. Add `NOT NULL` or another rule when scores are mandatory.
 
-### Bài 18. UNIQUE và NULL
+### Exercise 18. `UNIQUE` and `NULL`
 
-**Đề:** Trong PostgreSQL với `email TEXT UNIQUE` và **không có NOT NULL**, nhiều hàng `email=NULL` có thể cùng tồn tại theo mặc định không?
+**Prompt:** In PostgreSQL with `email TEXT UNIQUE` and **no `NOT NULL`**, can multiple rows carry `email=NULL` by default?
 
-**Lời giải:** Có. PostgreSQL mặc định thường coi những giá trị `NULL` là phân biệt cho `UNIQUE`. Muốn bắt buộc email, dùng `NOT NULL`; nếu cần uniqueness theo cách xử lý NULL khác, phải chọn tính năng/constraint phù hợp với phiên bản.
+**Solution:** Yes. PostgreSQL treats distinct `NULL` values as distinct for standard `UNIQUE` constraints by default. Add `NOT NULL` when required, or check version-specific unique options if different `NULL` semantics are wanted.
 
-### Bài 19. DEFAULT
+### Exercise 19. `DEFAULT`
 
-**Đề:** `status TEXT NOT NULL DEFAULT 'enrolled'` có cấm người dùng chèn `status='invalid'` không?
+**Prompt:** Does `status TEXT NOT NULL DEFAULT 'enrolled'` stop users from inserting `status='invalid'`?
 
-**Lời giải:** Không. `DEFAULT` chỉ cấp giá trị khi không nhập cột hoặc dùng `DEFAULT`. Phải thêm `CHECK(status IN (...))` hoặc quy tắc khóa ngoại tới bảng trạng thái thích hợp.
+**Solution:** No. `DEFAULT` supplies a value only when omitted or requested via `DEFAULT`. Add `CHECK(status IN (...))` or an FK to a status lookup table.
 
-### Bài 20. Tính nhất quán trạng thái
+### Exercise 20. Status Consistency
 
-**Đề:** Theo schema mục 10, `status='completed', score=NULL, completed_at=now()` có hợp lệ không?
+**Prompt:** Under section 10's schema, is `status='completed', score=NULL, completed_at=now()` valid?
 
-**Lời giải:** Không. `enrollments_completion_consistency` yêu cầu khi hoàn thành phải có **cả điểm và thời điểm hoàn thành**.
+**Solution:** No. `enrollments_completion_consistency` requires **both score and completion timestamp** when `completed`.
 
-### Bài 21. Điểm ngoài miền
+### Exercise 21. Out-of-Range Score
 
-**Đề:** `score=12.50` có phù hợp với `NUMERIC(4,2)` nhưng vi phạm ràng buộc điểm trong mẫu không?
+**Prompt:** Does `score=12.50` fit `NUMERIC(4,2)` yet violate the example's score rule?
 
-**Lời giải:** `NUMERIC(4,2)` có thể biểu diễn 12.50, nhưng `CHECK(score IS NULL OR score BETWEEN 0 AND 10)` cấm giá trị trên 10. **Kiểu lưu** và **miền nghiệp vụ** là hai lớp quy tắc.
+**Solution:** `NUMERIC(4,2)` can represent 12.50, while `CHECK(score IS NULL OR score BETWEEN 0 AND 10)` forbids values above 10. **Storage type** and **business domain** are distinct constraint layers.
 
-### Bài 22. Cập nhật nhiều cột một lần
+### Exercise 22. Updating Multiple Columns Together
 
-**Đề:** Muốn chuyển trạng thái đăng ký sang `completed`, vì sao câu `UPDATE` chỉ thay `status` có thể thất bại?
+**Prompt:** When transitioning an enrollment to `completed`, why can an `UPDATE` changing only `status` fail?
 
-**Lời giải:** Vì ràng buộc nhất quán còn yêu cầu `score` và `completed_at` khác NULL. Cần cập nhật các cột liên quan trong **một câu UPDATE hoặc quy trình transaction hợp lệ** để không phá constraint.
+**Solution:** Because the consistency constraint requires `score` and `completed_at` to become non-NULL simultaneously. Update all related columns in **one `UPDATE` statement or valid workflow** so constraints hold.
 
-### Bài 23. RESTRICT và CASCADE
+### Exercise 23. `RESTRICT` vs. `CASCADE`
 
-**Đề:** Đã có lượt đăng ký tham chiếu khóa học. `ON DELETE RESTRICT` khác `ON DELETE CASCADE` thế nào?
+**Prompt:** Enrollments reference a course. How does `ON DELETE RESTRICT` differ from `ON DELETE CASCADE`?
 
-**Lời giải:** RESTRICT ngăn xóa hàng cha khi còn tham chiếu; CASCADE có thể xóa các hàng con tương ứng. Chọn dựa trên **vòng đời dữ liệu/retention**, không chỉ vì câu lệnh xóa chạy nhanh hơn.
+**Solution:** `RESTRICT` blocks deleting the referenced parent row; `CASCADE` deletes dependent child rows automatically. Choose based on **data lifecycle and retention**, not deletion convenience.
 
-### Bài 24. LEFT JOIN đếm 0
+### Exercise 24. Counting 0 with `LEFT JOIN`
 
-**Đề:** Có một khóa chưa ai đăng ký. Vì sao dùng `COUNT(e.student_id)` thay vì `COUNT(*)` trong một `LEFT JOIN` để đếm đăng ký?
+**Prompt:** A course has zero enrollments. Why use `COUNT(e.student_id)` instead of `COUNT(*)` in a `LEFT JOIN` query counting enrollments?
 
-**Lời giải:** Hàng cha vẫn được giữ với các cột con `NULL`. `COUNT(e.student_id)` chỉ đếm giá trị **khác NULL**, nên cho 0 với khóa trống; `COUNT(*)` đếm cả hàng kết quả ghép ấy và có thể cho 1.
+**Solution:** The unmatched parent row still appears padded with `NULL` child columns. `COUNT(e.student_id)` counts only **non-NULL** keys, yielding 0; `COUNT(*)` counts the padded row itself and returns 1.
 
-### Bài 25. Điều kiện sau LEFT JOIN
+### Exercise 25. Filtering Child Rows in `LEFT JOIN`
 
-**Đề:** Muốn giữ cả khóa không có lượt `completed`, nên đặt `e.status='completed'` trong `ON` hay trong `WHERE` của truy vấn LEFT JOIN thông thường?
+**Prompt:** To retain courses with zero `completed` enrollments, should `e.status='completed'` sit in `ON` or in `WHERE` in a typical `LEFT JOIN`?
 
-**Lời giải:** Thường đặt **trong `ON`** để lọc hàng con mà vẫn giữ khóa học không có match. Nếu đặt `WHERE e.status='completed'`, các hàng có `e.status=NULL` sẽ bị loại, làm mất hiệu ứng giữ đầy đủ hàng cha.
+**Solution:** Put it **in `ON`** so non-matching courses remain with NULL child columns. Putting `WHERE e.status='completed'` filters out `e.status IS NULL`, turning the query into an effective inner join.
 
-### Bài 26. Tìm hàng NULL
+### Exercise 26. Finding `NULL` Rows
 
-**Đề:** Viết truy vấn tìm lượt đăng ký chưa có điểm.
+**Prompt:** Write a query finding enrollments without a score yet.
 
-**Lời giải:**
+**Solution:**
 
 ~~~sql
 SELECT student_id, course_id, status
@@ -1946,13 +1946,13 @@ FROM enrollments
 WHERE score IS NULL;
 ~~~
 
-Không dùng `score = NULL`; SQL dùng `IS NULL`.
+Never write `score = NULL`; SQL uses `IS NULL`.
 
-### Bài 27. NOT EXISTS
+### Exercise 27. `NOT EXISTS`
 
-**Đề:** Viết truy vấn tìm học viên chưa có bất kỳ lượt đăng ký nào.
+**Prompt:** Write a query finding students with zero enrollments.
 
-**Lời giải:**
+**Solution:**
 
 ~~~sql
 SELECT s.student_id, s.student_code
@@ -1964,13 +1964,13 @@ WHERE NOT EXISTS (
 );
 ~~~
 
-`NOT EXISTS` kiểm tra không tồn tại hàng liên quan; cách này không phụ thuộc bẫy `NOT IN` khi tập con chứa `NULL`.
+`NOT EXISTS` tests absence directly without falling into `NOT IN` traps when subqueries yield `NULL`.
 
-### Bài 28. Đếm đăng ký theo khóa
+### Exercise 28. Counting Enrollments per Course
 
-**Đề:** Viết truy vấn trả mã khóa học và số lượt đăng ký, kể cả khóa trống.
+**Prompt:** Write a query returning each course code and its enrollment count, including empty courses.
 
-**Lời giải:**
+**Solution:**
 
 ~~~sql
 SELECT
@@ -1983,13 +1983,13 @@ GROUP BY c.course_id, c.course_code
 ORDER BY c.course_code;
 ~~~
 
-`LEFT JOIN` giữ khóa trống, `COUNT(e.student_id)` cho 0 khi không có hàng đăng ký.
+`LEFT JOIN` preserves empty courses, and `COUNT(e.student_id)` yields 0 when no enrollment row exists.
 
-### Bài 29. Quan hệ và thứ tự
+### Exercise 29. Relations and Ordering
 
-**Đề:** Muốn xem danh sách khóa học theo mã giảm dần, thêm điều kiện gì?
+**Prompt:** To view courses in descending order of course code, what clause is needed?
 
-**Lời giải:**
+**Solution:**
 
 ~~~sql
 SELECT course_code, title
@@ -1997,246 +1997,243 @@ FROM courses
 ORDER BY course_code DESC;
 ~~~
 
-Nếu có yêu cầu phân trang ổn định, còn cần xét **thứ tự phá hòa** bằng các thuộc tính duy nhất trong `ORDER BY`.
+For stable pagination, also include unique **tie-breaker columns** in `ORDER BY`.
 
-### Bài 30. Phụ thuộc bộ phận
+### Exercise 30. Partial Dependencies
 
-**Đề:** Bảng `registration(student_id, course_id, student_name, course_title, score)` có khóa ghép `(student_id,course_id)`. Thuộc tính nào có thể chỉ phụ thuộc một phần khóa?
+**Prompt:** `registration(student_id, course_id, student_name, course_title, score)` has composite key `(student_id, course_id)`. Which attributes depend only on part of the key?
 
-**Lời giải:** `student_name` phụ thuộc `student_id`, `course_title` phụ thuộc `course_id` theo giả định nghiệp vụ; đây là dấu hiệu **partial dependency** và lặp dữ liệu, nên tách thông tin thực thể.
+**Solution:** `student_name` depends on `student_id` and `course_title` depends on `course_id` under business rules; this reveals **partial dependencies** and redundancy, calling for splitting entity tables.
 
-### Bài 31. Phụ thuộc bắc cầu
+### Exercise 31. Transitive Dependencies
 
-**Đề:** `employee_id→department_id` và `department_id→department_name`. Vì sao lưu `department_name` ở mọi hàng nhân viên có thể gây bất thường?
+**Prompt:** `employee_id→department_id` and `department_id→department_name`. Why can storing `department_name` on every employee row cause anomalies?
 
-**Lời giải:** Đổi tên phòng ban phải sửa nhiều dòng; nếu một dòng không được sửa, cùng `department_id` có nhiều tên. Nên tách bảng `departments` và tham chiếu bằng FK.
+**Solution:** Renaming a department requires updating many employee rows; missing one leaves the same `department_id` carrying conflicting names. Extract a `departments` table referenced by FK.
 
-### Bài 32. 3NF và BCNF
+### Exercise 32. 3NF and BCNF
 
-**Đề:** BCNF có yêu cầu mạnh hơn 3NF không? Có thể một quan hệ ở 3NF nhưng chưa BCNF không?
+**Prompt:** Is BCNF stricter than 3NF? Can a relation satisfy 3NF yet fail BCNF?
 
-**Lời giải:** **Có.** BCNF yêu cầu mọi determinant `X` của FD không tầm thường `X→Y` phải là superkey; 3NF cho phép thêm trường hợp thuộc tính phụ thuộc là **prime attribute**. Vì vậy có quan hệ đạt 3NF nhưng chưa BCNF.
+**Solution:** **Yes.** BCNF requires every determinant `X` in a non-trivial FD `X→Y` to be a superkey; 3NF additionally permits cases where the dependent attribute is a **prime attribute**. Thus a relation can meet 3NF while failing BCNF.
 
-### Bài 33. Đếm rồi chèn đồng thời
+### Exercise 33. Concurrent Check-Then-Insert
 
-**Đề:** Hai transaction cùng đọc “học viên có 4 đăng ký” rồi cùng chèn một đăng ký khác. Quy tắc “tối đa 5” có tự được bảo đảm bằng hai câu query ấy không?
+**Prompt:** Two transactions both read "student has 4 enrollments" and both insert another enrollment. Do those two queries automatically enforce a "max 5" rule?
 
-**Lời giải:** Không. Cả hai có thể nhìn cùng trạng thái cũ và cùng chèn thành 6 đăng ký. Cần cơ chế transaction/locking/isolation hoặc điều kiện cập nhật nguyên tử phù hợp, được áp dụng nhất quán trên mọi đường ghi.
+**Solution:** No. Both see the stale count and insert, yielding 6 enrollments. Use consistent transaction locking/isolation or atomic conditional updates across all write paths.
 
-### Bài 34. Transaction và idempotency
+### Exercise 34. Transactions and Idempotency
 
-**Đề:** Một request đã commit transaction rồi response bị mất, client retry. Tính atomic của từng transaction có tự ngăn ghi trùng không?
+**Prompt:** A request commits its transaction, then its response drops and the client retries. Does transaction atomicity alone prevent duplicate writes?
 
-**Lời giải:** Không. Atomicity không đồng nghĩa idempotency. Cần khóa nghiệp vụ/`request_id`, ràng buộc UNIQUE, upsert hoặc quy trình giao dịch tránh lặp side effects theo hợp đồng.
+**Solution:** No. Atomicity is not idempotency. Use business/`request_id` keys, `UNIQUE` constraints, upserts, or idempotent transaction handling per contract.
 
-### Bài 35. Foreign key và index
+### Exercise 35. Foreign Keys and Indexes
 
-**Đề:** PostgreSQL có FK từ `enrollments.course_id` tới `courses.course_id`. Có chắc một index đơn cột `enrollments(course_id)` tự xuất hiện không?
+**Prompt:** PostgreSQL has an FK from `enrollments.course_id` to `courses.course_id`. Does a single-column index on `enrollments(course_id)` appear automatically?
 
-**Lời giải:** Không. FK bảo vệ tham chiếu; PostgreSQL không tự tạo index phía con chỉ vì khai FK. Có thể cân nhắc index theo truy vấn và thao tác xóa/sửa ở bảng cha.
+**Solution:** No. An FK enforces referential integrity; PostgreSQL does not auto-create child-side indexes merely because an FK was declared. Evaluate creating one based on query patterns and parent deletes/updates.
 
-### Bài 36. Khi nào cần migration?
+### Exercise 36. When Are Migrations Needed?
 
-**Đề:** Bảng `students` đã có hàng, muốn thêm `country_code NOT NULL` nhưng không biết giá trị cũ. Có thể chỉ thêm cột NOT NULL ngay mà không có kế hoạch không?
+**Prompt:** A populated `students` table needs `country_code NOT NULL`, while historical rows lack values. Can you simply add a `NOT NULL` column directly with no plan?
 
-**Lời giải:** Cần đánh giá. Có thể thêm cột nullable trước, backfill hợp lệ, cập nhật code ghi, rồi đặt `NOT NULL` khi dữ liệu đáp ứng. Thời gian khóa và cú pháp tùy DBMS/phiên bản.
+**Solution:** Evaluate carefully. Typically add a nullable column first, backfill valid values, update writers, and then set `NOT NULL` once clean. Lock behavior and syntax depend on DBMS/version.
 
-### Bài 37. Khóa học và lần mở lớp
+### Exercise 37. Courses and Offerings
 
-**Đề:** Cùng `course_code=CS101` mở hai lớp trong hai kỳ khác nhau, học viên đăng ký cả hai. Khóa `(student_id,course_id)` có đủ lưu cả hai đăng ký không?
+**Prompt:** `CS101` runs two classes across two terms, and a student takes both. Does `(student_id, course_id)` suffice to store both enrollments?
 
-**Lời giải:** Không. Nên biểu diễn **course_offerings** và gắn enrollment với `offering_id`, hoặc dùng khóa đủ phân biệt các lần mở lớp theo nghiệp vụ.
+**Solution:** No. Model **course_offerings** and attach enrollments to `offering_id`, or use a key distinguishing offerings per domain rules.
 
-### Bài 38. Xóa một khóa học có lịch sử điểm
+### Exercise 38. Deleting a Course with Grade History
 
-**Đề:** Có nên dùng `ON DELETE CASCADE` trên mọi bảng liên quan để xóa khóa học nhanh hơn không?
+**Prompt:** Should you put `ON DELETE CASCADE` on every related table just to make deleting courses easy?
 
-**Lời giải:** Không nên tự động. Có thể làm mất lịch sử điểm, chứng nhận hoặc kiểm toán. Cần mô tả retention, quyền xóa, archiving và hành động tham chiếu cho từng loại dữ liệu.
+**Solution:** Not blindly. Cascading deletes can destroy grade records, certificates, or audit history. Check retention rules, permissions, archiving, and referential policies per data type.
 
-### Bài 39. Cấu trúc JSON và quan hệ
+### Exercise 39. JSON Columns and Relational Integrity
 
-**Đề:** Nếu lưu mọi đăng ký của học viên vào một mảng JSON trong `students`, có còn cần quan tâm khóa và ràng buộc không?
+**Prompt:** If a student's enrollments sit inside a JSON array on `students`, do keys and constraints still matter?
 
-**Lời giải:** **Vẫn cần.** JSON có thể là lựa chọn hợp lệ cho dữ liệu biến đổi nhưng không tự bảo đảm mỗi mã khóa tồn tại, không trùng, hoặc đồng bộ khi hai request cùng sửa. Nếu nghiệp vụ cần query/constraint quan hệ mạnh, bảng trung gian thường tự nhiên hơn.
+**Solution:** **Yes.** JSON suits flexible data, yet it does not automatically verify course codes exist, stay unique, or update safely under concurrent edits. When strong relational queries/constraints matter, a junction table is more natural.
 
-### Bài 40. Tính đúng trước tối ưu
+### Exercise 40. Correctness Before Optimization
 
-**Đề:** Một bảng gộp lớn giúp truy vấn ít JOIN hơn nhưng có rủi ro cập nhật sai tên khóa học. Có nên giữ thiết kế ấy chỉ vì SELECT hiện nhanh hơn một lần benchmark không?
+**Prompt:** One wide denormalized table avoids `JOIN`s yet risks inconsistent course titles on updates. Should you keep it solely because a `SELECT` benchmark ran faster once?
 
-**Lời giải:** Chưa thể kết luận. Cần bảo đảm **mô hình và tính đúng dữ liệu**, đo workload thật, và nếu denormalize có chủ đích phải có cơ chế duy trì nhất quán. Một benchmark đọc nhanh không bù cho dữ liệu sai.
+**Solution:** Insufficient evidence. Ensure **modeling and data correctness**, benchmark realistic mixed workloads, and—if denormalizing deliberately—build consistency mechanisms. Fast reads never excuse corrupt data.
 
-## 30. Những ngộ nhận phổ biến
+## 30. Common Misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “Quan hệ toán học và bảng SQL là một khái niệm hoàn toàn giống nhau.” | Quan hệ cổ điển là **tập** các bộ; SQL thường có **bag semantics** và `NULL`. |
-| “Một bảng SQL không thể có hai hàng giống nhau.” | Không có PK/UNIQUE phù hợp, các hàng có thể trùng. |
-| “Dữ liệu được lưu theo đúng thứ tự nhìn thấy trên màn hình.” | Thứ tự hàng truy vấn chỉ được bảo đảm bằng `ORDER BY` phù hợp. |
-| “Schema là toàn bộ dữ liệu hiện có.” | Schema mô tả cấu trúc/ràng buộc; instance là dữ liệu tại thời điểm xét. |
-| “Cột kiểu TEXT có thể lưu mọi thứ nên không cần type/constraint.” | DB mất khả năng kiểm tra nhiều quy tắc miền và phép toán nếu lạm dụng chuỗi. |
-| “Mọi cột tên id đều tự là primary key.” | Cần khai báo và thực thi ràng buộc PK/UNIQUE thích hợp. |
-| “Một bảng chỉ có tối đa một candidate key.” | Có thể có nhiều candidate key; chỉ có một khai báo PRIMARY KEY. |
-| “Siêu khóa và khóa ứng viên là một.” | Candidate key là **siêu khóa tối thiểu**. |
-| “Full name không trùng trong dữ liệu mẫu nên là khóa tốt.” | Khóa dựa trên quy tắc duy nhất và ổn định trong mọi trạng thái hợp lệ. |
-| “Surrogate key tự bảo đảm các mã nghiệp vụ không trùng.” | Phải đặt UNIQUE trên thuộc tính nghiệp vụ khi cần. |
-| “Primary key chỉ có đúng một cột.” | Có thể là **khóa ghép nhiều cột**. |
-| “UNIQUE(student_id) thích hợp cho bảng đăng ký nhiều khóa.” | Nó sẽ cấm một học viên đăng ký nhiều khóa; thường cần UNIQUE/PK trên **cặp student–course**. |
-| “Foreign key luôn duy nhất ở bảng con.” | FK kiểm tra tham chiếu; nhiều hàng con có thể tham chiếu một hàng cha. |
-| “Foreign key có thể tham chiếu bất cứ cột nào ở bảng cha.” | Phía cha cần một khóa duy nhất/được DBMS chấp nhận để bảo toàn tham chiếu. |
-| “Foreign key giống JOIN.” | FK là constraint khi ghi; JOIN là phép truy vấn kết hợp dữ liệu. |
-| “Có FK nên mọi hàng cha phải có ít nhất một hàng con.” | FK ngăn con tham chiếu cha không tồn tại; không bắt buộc cha có con. |
-| “NOT NULL cấm chuỗi rỗng và khoảng trắng.” | Nó chỉ cấm `NULL`; cần CHECK/validation bổ sung. |
-| “UNIQUE luôn chỉ cho phép tối đa một NULL.” | PostgreSQL mặc định có thể cho nhiều NULL; quy tắc tùy DB/constraint. |
-| “CHECK(score BETWEEN 0 AND 10) cấm NULL.” | `CHECK` thường chấp nhận `UNKNOWN`; dùng NOT NULL khi cần. |
-| “DEFAULT status chỉ cho phép đúng một trạng thái.” | DEFAULT cấp giá trị khi không đưa vào; CHECK/FK mới giới hạn miền. |
-| “`score = NULL` tìm các hàng chưa có điểm.” | Dùng `IS NULL`; phép bằng với NULL cho UNKNOWN. |
-| “NULL nghĩa 0 hoặc chuỗi rỗng.” | NULL là dấu hiệu vắng thông tin theo ngữ nghĩa được định nghĩa, không đồng nhất với giá trị số/chuỗi. |
-| “ON DELETE CASCADE luôn tiện hơn RESTRICT.” | CASCADE có thể xóa lịch sử quan trọng; phải xét vòng đời dữ liệu. |
-| “LEFT JOIN + COUNT(*) luôn trả 0 với cha không có con.” | Hàng cha vẫn xuất hiện một dòng ghép NULL; dùng `COUNT(non_null_child_key)` để đếm con. |
-| “WHERE và ON luôn tương đương khi lọc bảng con sau LEFT JOIN.” | WHERE có thể loại hàng cha không có match; ON giữ ý nghĩa LEFT JOIN. |
-| “Tách bảng bao giờ cũng làm truy vấn nhanh hơn.” | Chuẩn hóa bảo vệ tính toàn vẹn/giảm lặp; hiệu năng phụ thuộc query và index. |
-| “Chuẩn hóa nghĩa là thêm càng nhiều bảng càng tốt.” | Phải dựa vào FD, khóa và bất thường thực tế, không chia tùy tiện. |
-| “1NF chỉ có thể lưu số hoặc chuỗi đơn giản.” | Tính nguyên tử phụ thuộc miền và thao tác ứng dụng; phải tránh nhóm lặp sai ngữ nghĩa. |
-| “3NF và BCNF là một.” | BCNF đặt điều kiện chặt hơn về determinant là superkey. |
-| “SELECT rồi INSERT đủ ngăn hai request cùng tạo duplicate.” | Race vẫn có thể xảy ra; cần UNIQUE/transaction để bảo vệ tại DB. |
-| “CHECK từng hàng tự ngăn tổng tín chỉ nhiều hàng vượt 24.” | Quy tắc liên hàng cần transaction/thiết kế phù hợp. |
-| “Giao dịch tự biết mọi quy tắc nghiệp vụ.” | DB chỉ bảo đảm những constraint và logic đã được thiết kế/thực thi đúng. |
-| “ACID là exactly-once khi client retry.” | Atomic transaction không tự tạo idempotency giữa các request. |
-| “Có FK thì PostgreSQL tự tạo index ở cột con.” | PostgreSQL không tự lập index phía con chỉ vì FK, dù có thể đáng tạo. |
-| “Một index là một khóa nghiệp vụ.” | Index thường là cấu trúc vật lý phục vụ truy vấn; uniqueness cần constraint/unique index đúng. |
-| “Thêm index luôn cải thiện mọi thao tác.” | Index có overhead dung lượng và ghi, cần đo workload. |
-| “Client-side validation bảo vệ DB tuyệt đối.” | Các đường ghi khác hoặc concurrency có thể vượt qua; DB constraint vẫn quan trọng. |
-| “Gắn NOT NULL vào bảng cũ luôn không cần migration.” | Dữ liệu cũ có thể không thỏa; cần kiểm tra/backfill và lộ trình. |
-| “COMMIT nghĩa mọi read replica/cache lập tức cập nhật.” | Replica và hệ thống phụ có consistency/độ trễ riêng theo hợp đồng. |
-| “PK/FK thay thế backup.” | Constraint không chữa xóa nhầm hợp lệ, hỏng storage hay thảm họa. |
-| “Cứ dùng JSON thì không cần khóa, quan hệ và toàn vẹn.” | Định dạng lưu trữ không làm các bất biến nghiệp vụ biến mất. |
+| "Mathematical relations and SQL tables are identical." | Classical relations are **sets** of tuples; SQL uses **bag semantics** and `NULL`. |
+| "An SQL table cannot contain identical rows." | Without PK/`UNIQUE` constraints, duplicate rows can exist. |
+| "Data is stored in the exact order shown on screen." | Query row order is guaranteed only by an explicit `ORDER BY`. |
+| "Schema means all current data." | Schema defines structure/constraints; instance is the current dataset. |
+| "`TEXT` columns store everything, so types/constraints aren't needed." | Overusing strings sacrifices DB range checks, numeric ordering, and query optimizations. |
+| "Any column named `id` is automatically a primary key." | Requires declaring and enforcing PK/`UNIQUE` constraints. |
+| "A table has at most one candidate key." | A table can have many candidate keys, though only one `PRIMARY KEY` declaration. |
+| "Superkeys and candidate keys are the same." | A candidate key is a **minimal superkey**. |
+| "Names are unique in sample data, so `full_name` is a good key." | Keys require guaranteed uniqueness and stability across all valid states. |
+| "A surrogate key automatically prevents duplicate business codes." | Add `UNIQUE` on business attributes explicitly when required. |
+| "A primary key has only one column." | Keys can be **composite across multiple columns**. |
+| "`UNIQUE(student_id)` fits a multi-course enrollment table." | That limits each student to one enrollment total; normally use PK/`UNIQUE` on **(student, course)**. |
+| "Foreign keys are always unique in the child table." | FKs enforce parent existence; many child rows can reference one parent. |
+| "An FK can reference any arbitrary parent column." | The parent target must be a unique key accepted by the DBMS. |
+| "Foreign keys are the same as `JOIN`." | FKs are write-time constraints; `JOIN` is a query operation. |
+| "Having an FK forces every parent row to have at least one child." | FKs prevent orphans referencing missing parents; they do not force parents to have children. |
+| "`NOT NULL` forbids empty and whitespace-only strings." | It forbids only `NULL`; add `CHECK`/validation for blank strings. |
+| "`UNIQUE` always allows at most one `NULL`." | PostgreSQL permits multiple `NULL`s by default; behavior depends on DB and constraint settings. |
+| "`CHECK(score BETWEEN 0 AND 10)` forbids `NULL`." | `CHECK` permits `UNKNOWN`; add `NOT NULL` when required. |
+| "`DEFAULT status` restricts the column to one allowed value." | `DEFAULT` supplies omitted values; `CHECK`/FK enforces allowed sets. |
+| "`score = NULL` finds rows lacking scores." | Use `IS NULL`; equality with `NULL` yields `UNKNOWN`. |
+| "`NULL` means 0 or empty string." | `NULL` represents missing/undefined value per SQL semantics, not zero or blank text. |
+| "`ON DELETE CASCADE` is always handier than `RESTRICT`." | `CASCADE` can wipe vital history; decide by data lifecycle. |
+| "`LEFT JOIN + COUNT(*)` always returns 0 for childless parents." | Unmatched parents still form one NULL-padded row; count `COUNT(non_null_child_key)` instead. |
+| "`WHERE` and `ON` are interchangeable for child filters in `LEFT JOIN`." | `WHERE` filters out unmatched parent rows; `ON` preserves `LEFT JOIN` behavior. |
+| "Splitting tables always speeds up queries." | Normalization protects integrity and reduces redundancy; performance depends on queries and indexes. |
+| "Normalization means adding as many tables as possible." | Base splits on FDs, keys, and real anomalies—never arbitrary fragmentation. |
+| "1NF forbids anything except numbers or simple strings." | Atomicity depends on domain and operations; avoid unnormalized repeating groups. |
+| "3NF and BCNF are identical." | BCNF strictly requires every non-trivial FD determinant to be a superkey. |
+| "`SELECT` then `INSERT` stops duplicate requests." | Races still slip through; enforce `UNIQUE`/transactions inside the DB. |
+| "Row-level `CHECK` enforces a 24-credit cross-row cap." | Multi-row invariants need transactions or schema design. |
+| "Transactions know all business rules automatically." | DBs enforce only explicitly designed constraints and logic. |
+| "ACID gives automatic exactly-once on client retries." | Atomicity does not create cross-request idempotency. |
+| "Declaring an FK in PostgreSQL auto-creates a child index." | PostgreSQL does not auto-index child FK columns, though indexing may be worthwhile. |
+| "An index is a business key." | Plain indexes are physical query structures; uniqueness requires constraints/unique indexes. |
+| "Adding indexes always improves all performance." | Indexes consume disk and slow writes; benchmark workloads. |
+| "Client-side validation protects the DB completely." | Other writers or concurrent calls bypass UI forms; DB constraints remain vital. |
+| "Adding `NOT NULL` to an existing table needs no migration." | Legacy rows may violate it; plan auditing and backfills. |
+| "`COMMIT` updates every read replica and cache instantly." | Replicas and caches have independent consistency models and lag. |
+| "PK/FK replace backups." | Constraints never recover valid mistaken deletes, hardware failures, or disasters. |
+| "Storing JSON removes key, relationship, and integrity needs." | Storage formats never erase business invariants. |
 
-## 31. Checklist thiết kế quan hệ từ một yêu cầu thực tế
+## 31. Checklist for Relational Design from Real Requirements
 
-Dùng checklist này khi review một lược đồ mới:
+Review any new schema against these questions:
 
-1. **Thực thể là gì?** Học viên, khóa học, lớp mở, bài nộp hay sự kiện?
-2. **Mối quan hệ nào cần một bảng riêng?** N:M hoặc quan hệ có thuộc tính riêng?
-3. **Mỗi bảng biểu diễn đúng một loại sự thật theo mô hình đã chọn chưa?**
-4. **Mỗi cột có tên, ý nghĩa và đơn vị rõ không?**
-5. **Miền giá trị đã rõ chưa?** Mã, số nguyên, số thập phân, thời điểm, trạng thái?
-6. **Kiểu SQL có tương ứng với miền không?**
-7. **Cột nào bắt buộc NOT NULL?**
-8. **Chuỗi rỗng/toàn khoảng trắng có hợp lệ không?**
-9. **Những tập thuộc tính nào là superkey và candidate key?**
-10. **PRIMARY KEY chọn từ candidate key theo lý do nào?**
-11. **Có khóa nghiệp vụ khác cần UNIQUE không?**
-12. **Khóa ghép có phản ánh đúng độ duy nhất của mối quan hệ không?**
-13. **Natural key có ổn định và phù hợp quyền riêng tư không?**
-14. **Dùng surrogate PK có làm quên ràng buộc khóa nghiệp vụ không?**
-15. **Foreign keys đã khai đủ cho các tham chiếu bắt buộc chưa?**
-16. **FK ghép/NULL handling có đúng với optionality không?**
-17. **Đã xác định 0..1, 1..1, 0..N, 1..N theo từng hướng chưa?**
-18. **ON DELETE/ON UPDATE có phản ánh vòng đời dữ liệu không?**
-19. **CHECK có ngăn mọi giá trị ngoài miền trong phạm vi hàng không?**
-20. **Có CHECK nào vô tình chấp nhận NULL do UNKNOWN không?**
-21. **DEFAULT có bị nhầm với validation không?**
-22. **Có điều kiện liên bảng/liên hàng cần transaction không?**
-23. **Bảng có cột nhiều giá trị/nhóm lặp cần tách không?**
-24. **Có phụ thuộc bộ phận hoặc bắc cầu gây update anomaly không?**
-25. **Các yêu cầu lịch sử/snapshot có được mô hình hóa riêng không?**
-26. **Đã kiểm tra insert/update/delete anomaly chưa?**
-27. **Có quy tắc tính điểm/đăng ký cần version hoặc idempotency không?**
-28. **Các thao tác đồng thời có thể phá bất biến không?**
-29. **Transaction isolation/locking đã được chọn phù hợp chưa?**
-30. **Những truy vấn cần ORDER BY để có kết quả ổn định chưa?**
-31. **LEFT JOIN/COUNT/NULL đã được kiểm tra với bảng trống chưa?**
-32. **Các truy vấn có cần index thêm ngoài PK/UNIQUE không?**
-33. **Index mới có chi phí ghi/dung lượng bao nhiêu?**
-34. **Migrations có xử lý dữ liệu cũ, backfill và rollback/forward-fix không?**
-35. **Ứng dụng có kiểm tra quyền người dùng trước khi thay đổi dữ liệu không?**
-36. **Có ca test cho mỗi constraint và mỗi lỗi nghiệp vụ không?**
-37. **Có test đồng thời cho những thao tác có nguy cơ race không?**
-38. **Có nguồn backup, kiểm tra phục hồi và theo dõi lỗi lưu trữ không?**
-39. **Có tài liệu hóa phiên bản DBMS, collation, cách xử lý NULL và những cú pháp riêng không?**
-40. **Đã phân biệt tối ưu vật lý với tính đúng mô hình logic chưa?**
+1. **What are the entities?** Students, courses, offerings, submissions, events?
+2. **Which relationships need dedicated tables?** N:M links or relationships carrying attributes?
+3. **Does each table represent one clear kind of fact under your model?**
+4. **Does every column have a clear name, meaning, and unit?**
+5. **Are domains specified?** Codes, integers, decimals, timestamps, enums?
+6. **Do SQL types align with those domains?**
+7. **Which columns must be `NOT NULL`?**
+8. **Are empty/whitespace-only strings permitted?**
+9. **Which attribute sets are superkeys and candidate keys?**
+10. **Why was a particular candidate key picked as `PRIMARY KEY`?**
+11. **Do other business identifiers need `UNIQUE`?**
+12. **Do composite keys reflect the true uniqueness of the relationship?**
+13. **Are natural keys stable and privacy-safe?**
+14. **Did using a surrogate PK make you forget uniqueness constraints on business codes?**
+15. **Are foreign keys declared for all required references?**
+16. **Does composite FK / `NULL` handling match optionality?**
+17. **Are `0..1`, `1..1`, `0..N`, `1..N` verified in both directions?**
+18. **Do `ON DELETE`/`ON UPDATE` match data retention lifecycles?**
+19. **Do `CHECK` constraints enforce all single-row domain rules?**
+20. **Could any `CHECK` accept `NULL` unintentionally due to `UNKNOWN`?**
+21. **Is `DEFAULT` ever confused with validation?**
+22. **Do cross-table or cross-row rules need explicit transactions?**
+23. **Do any tables hold repeating groups or multi-value columns needing extraction?**
+24. **Are there partial or transitive dependencies causing update anomalies?**
+25. **Are historical/audit snapshot needs modeled explicitly?**
+26. **Did you test for insert, update, and delete anomalies?**
+27. **Do grading/enrollment updates need versioning or idempotency?**
+28. **Can concurrent operations break cross-row invariants?**
+29. **Are transaction isolation levels and locking chosen appropriately?**
+30. **Do queries needing stable order include `ORDER BY`?**
+31. **Are `LEFT JOIN`, `COUNT`, and `NULL` cases tested on empty tables?**
+32. **Do query shapes need extra indexes beyond PK/`UNIQUE`?**
+33. **What write/storage overhead do new indexes add?**
+34. **Do migrations handle legacy data, backfills, and rollback/forward-fix plans?**
+35. **Does application code enforce authorization before mutating rows?**
+36. **Are there tests for every constraint and business-error path?**
+37. **Are concurrency tests run for racy operations?**
+38. **Are backups, restore drills, and storage error monitoring in place?**
+39. **Are DBMS version, collations, `NULL` rules, and dialect features documented?**
+40. **Have physical optimizations been kept distinct from logical correctness?**
 
-## 32. Bảng thuật ngữ cốt lõi
+## 32. Core Glossary
 
-| Thuật ngữ | Ý nghĩa ngắn |
+| Term | Brief meaning |
 | --- | --- |
-| **Relational model** | Mô hình dữ liệu dựa trên quan hệ, thuộc tính, bộ và các ràng buộc |
-| **Relation** | Tập các tuple phù hợp với lược đồ theo mô hình cổ điển |
-| **Tuple** | Một bộ giá trị trên các thuộc tính của quan hệ |
-| **Attribute** | Thuộc tính của một quan hệ, tương ứng ý nghĩa cột |
-| **Domain** | Tập giá trị hợp lệ cho một thuộc tính theo đặc tả |
-| **Relation schema** | Định nghĩa tên quan hệ, thuộc tính, miền và ràng buộc |
-| **Instance** | Tập dữ liệu đang tồn tại ở một thời điểm |
-| **Table** | Cấu trúc SQL biểu diễn dữ liệu dạng hàng/cột trong DBMS |
-| **Row** | Hàng dữ liệu trong bảng SQL |
-| **Column** | Cột có tên/kiểu/constraints trong bảng |
-| **Bag semantics** | Kết quả có thể chứa hàng trùng, khác ngữ nghĩa tập hợp cổ điển |
-| **SQL** | Ngôn ngữ khai báo truy vấn và thao tác dữ liệu quan hệ theo hệ DBMS |
-| **DBMS** | Hệ thống quản lý lưu trữ, truy vấn, transaction và ràng buộc dữ liệu |
-| **DDL** | Các câu lệnh định nghĩa/thay đổi cấu trúc dữ liệu |
-| **DML** | Các câu lệnh thao tác dữ liệu theo thuật ngữ thông dụng |
-| **Constraint** | Quy tắc DB kiểm tra tính hợp lệ của dữ liệu |
-| **Superkey** | Tập thuộc tính xác định duy nhất mỗi tuple |
-| **Candidate key** | Superkey tối thiểu theo tập thuộc tính |
-| **Primary key (PK)** | Candidate key được chọn để định danh hàng, không NULL |
-| **Alternate key** | Candidate key không được chọn làm PK |
-| **Natural key** | Khóa gắn với thuộc tính có ý nghĩa nghiệp vụ |
-| **Surrogate key** | Định danh được tạo ra không trực tiếp mang ý nghĩa nghiệp vụ |
-| **Composite key** | Khóa gồm từ hai thuộc tính trở lên |
-| **Foreign key (FK)** | Ràng buộc tham chiếu từ hàng con tới khóa hợp lệ ở bảng cha |
-| **Referential integrity** | Tính toàn vẹn của quan hệ tham chiếu giữa các bảng |
-| **UNIQUE** | Ràng buộc về tính duy nhất theo quy tắc DB |
-| **NOT NULL** | Không cho cột mang giá trị NULL |
-| **CHECK** | Kiểm tra điều kiện logic của giá trị/hàng theo khả năng DB |
-| **DEFAULT** | Giá trị mặc định khi không cung cấp cột hoặc dùng DEFAULT |
-| **NULL** | Dấu hiệu thiếu/không xác định giá trị theo ngữ nghĩa SQL |
-| **Three-valued logic** | Logic SQL với TRUE, FALSE, UNKNOWN |
-| **Cardinality** | Số lượng quan hệ hợp lệ như 1:1, 1:N, N:M |
-| **Optionality** | Có bắt buộc có liên kết không: 0..1, 1..1, 0..N, 1..N |
-| **Junction table** | Bảng trung gian mô hình hóa liên hệ nhiều–nhiều |
-| **JOIN** | Phép kết hợp các hàng từ nhiều bảng theo điều kiện |
-| **LEFT JOIN** | Kết hợp giữ toàn bộ hàng phía trái ngay cả khi không khớp |
-| **DISTINCT** | Loại bớt những hàng trùng trong kết quả SQL |
-| **WHERE** | Điều kiện lọc hàng trong truy vấn |
-| **GROUP BY** | Nhóm các hàng để tính toán/aggregate |
-| **Functional dependency** | Quy tắc `X→Y`, X xác định Y trong mọi trạng thái hợp lệ |
-| **Normalization** | Thiết kế lại cấu trúc theo phụ thuộc/khóa để giảm lặp và bất thường |
-| **1NF** | Dạng chuẩn thứ nhất theo điều kiện thuộc tính/giá trị phù hợp |
-| **2NF** | Dạng chuẩn loại bỏ phụ thuộc bộ phận sai lệch theo khóa ứng viên |
-| **3NF** | Dạng chuẩn với điều kiện FD dựa trên superkey/prime attribute |
-| **BCNF** | Dạng chuẩn mạnh hơn, mọi determinant của FD không tầm thường là superkey |
-| **Update anomaly** | Một thay đổi phải sửa nhiều dòng, có nguy cơ không nhất quán |
-| **Insert anomaly** | Không thể thêm một sự thật độc lập nếu thiếu sự thật khác |
-| **Delete anomaly** | Xóa một sự kiện vô tình làm mất một sự thật khác |
-| **Transaction** | Nhóm thao tác DB được quản lý như một đơn vị commit/rollback |
+| **Relational model** | Data model built on relations, attributes, tuples, and constraints |
+| **Relation** | Set of tuples conforming to a schema in the classical model |
+| **Tuple** | One ordered tuple/row of values across a relation's attributes |
+| **Attribute** | Named property of a relation, corresponding to a column |
+| **Domain** | Set of permitted values for an attribute per specification |
+| **Relation schema** | Definition of relation name, attributes, domains, and constraints |
+| **Instance** | Dataset currently stored at a point in time |
+| **Table** | SQL structure representing row/column data inside a DBMS |
+| **Row** | Single record/tuple inside an SQL table |
+| **Column** | Named/typed/constrained attribute slot in a table |
+| **Bag semantics** | Multiset results permitting duplicate rows, unlike mathematical sets |
+| **SQL** | Declarative language for querying and manipulating relational data per DBMS |
+| **DBMS** | Software system managing storage, queries, transactions, and constraints |
+| **DDL** | Statements defining or modifying data structures |
+| **DML** | Statements manipulating data in common terminology |
+| **Constraint** | DB-enforced rule checking data validity |
+| **Superkey** | Attribute set uniquely identifying each tuple |
+| **Candidate key** | Minimal superkey |
+| **Primary key (PK)** | Chosen candidate key identifying rows, non-NULL |
+| **Alternate key** | Candidate key not selected as PK |
+| **Natural key** | Key formed from attributes with business meaning |
+| **Surrogate key** | Generated identifier carrying no direct business meaning |
+| **Composite key** | Key spanning two or more attributes |
+| **Foreign key (FK)** | Referential constraint from child row to valid parent key |
+| **Referential integrity** | Consistency of references across related tables |
+| **UNIQUE** | Uniqueness constraint governed by DB comparison rules |
+| **NOT NULL** | Constraint disallowing `NULL` values |
+| **CHECK** | Row-level logical predicate constraint per DBMS support |
+| **DEFAULT** | Value applied when omitted or specified via `DEFAULT` |
+| **NULL** | Marker for missing or undefined values in SQL semantics |
+| **Three-valued logic** | SQL truth system with `TRUE`, `FALSE`, `UNKNOWN` |
+| **Cardinality** | Multiplicity of valid links, e.g., 1:1, 1:N, N:M |
+| **Optionality** | Whether links are required or optional: 0..1, 1..1, 0..N, 1..N |
+| **Junction table** | Associative table modeling a many-to-many relationship |
+| **JOIN** | Operation combining rows from multiple tables on predicates |
+| **LEFT JOIN** | Join retaining all left-side rows even without right-side matches |
+| **DISTINCT** | Keyword removing duplicate rows in SQL output |
+| **WHERE** | Row filtering predicate in queries |
+| **GROUP BY** | Grouping rows for aggregation |
+| **Functional dependency** | Rule `X→Y` where X determines Y across all valid states |
+| **Normalization** | Structuring relations via FDs and keys to reduce redundancy/anomalies |
+| **1NF** | First normal form requiring atomic domain values without repeating groups |
+| **2NF** | Second normal form eliminating partial dependencies on candidate keys |
+| **3NF** | Third normal form based on superkey determinants or prime targets |
+| **BCNF** | Stronger normal form requiring every non-trivial FD determinant to be a superkey |
+| **Update anomaly** | Having to edit many rows for one fact, risking inconsistency |
+| **Insert anomaly** | Inability to record an independent fact without unrelated facts |
+| **Delete anomaly** | Deleting one fact accidentally erases another unrelated fact |
+| **Transaction** | Group of DB operations managed as one commit/rollback unit |
 | **ACID** | Atomicity, Consistency, Isolation, Durability |
-| **Isolation level** | Quy tắc DB cho phép các transaction đồng thời quan sát/ảnh hưởng nhau |
-| **MVCC** | Multi-Version Concurrency Control, cách DB quản lý phiên bản để điều phối truy cập |
-| **Index** | Cấu trúc vật lý hỗ trợ truy vấn và một số constraint |
-| **Query plan** | Kế hoạch thực thi được DBMS chọn cho một truy vấn |
-| **Migration** | Quy trình thay đổi schema/dữ liệu có kiểm soát khi hệ thống tiến hóa |
-| **Backfill** | Điền/chuyển dữ liệu cũ để đáp ứng lược đồ mới |
-| **WAL** | Write-ahead logging, cơ chế ghi log trước nhằm hỗ trợ phục hồi theo DBMS |
-| **Durability** | Bảo đảm dữ liệu commit tồn tại qua lỗi thuộc phạm vi đã cam kết |
-| **Idempotency** | Thực hiện lại cùng yêu cầu không lặp side effect theo hợp đồng |
-| **Denormalization** | Sao chép/gộp dữ liệu có chủ đích để phục vụ mục tiêu nhất định, phải giữ nhất quán |
-| **Primary / replica** | Các vai trò nguồn ghi và bản sao dữ liệu trong kiến trúc DB tùy cấu hình |
+| **Isolation level** | Rules governing how concurrent transactions observe/affect each other |
+| **MVCC** | Multi-Version Concurrency Control, managing row versions for concurrency |
+| **Index** | Physical access structure accelerating queries and enforcing some constraints |
+| **Query plan** | Execution strategy chosen by a DBMS for a query |
+| **Migration** | Controlled schema/data evolution workflow as systems change |
+| **Backfill** | Populating historical rows to satisfy new schema rules |
+| **WAL** | Write-ahead logging, recording changes ahead to support recovery |
+| **Durability** | Guarantee committed data survives failures within system scope |
+| **Idempotency** | Re-executing identical requests without repeating side effects |
+| **Denormalization** | Deliberately duplicating/merging data for specific goals while keeping consistency |
+| **Primary / replica** | Write-accepting primary and read/standby replica roles per DB architecture |
 
-## 33. Tổng kết: dữ liệu đúng bắt đầu từ mô hình và ràng buộc
+## 33. Summary: Correct Data Begins with Models and Constraints
 
-**Mô hình quan hệ** tổ chức dữ liệu theo các quan hệ có lược đồ rõ ràng. Ở mức thực hành SQL, chúng được biểu diễn thành **bảng, hàng và cột**, nhưng cần nhớ sự khác biệt giữa **quan hệ toán học dạng tập** và **bảng/kết quả SQL có thể chứa hàng trùng và giá trị NULL**.
+The **relational model** organizes data into relations with explicit schemas. In SQL practice, these appear as **tables, rows, and columns**, though remember the distinction between **set-based mathematical relations** and **SQL tables/results that can contain duplicates and `NULL`**.
 
-**Khóa** trả lời câu hỏi “hàng này là ai?”: candidate key diễn đạt tính duy nhất tối thiểu; primary key là khóa được chọn; khóa ghép định danh theo nhiều thuộc tính; surrogate key hỗ trợ định danh nhân tạo nhưng không thay ràng buộc duy nhất của mã nghiệp vụ. **Khóa ngoại** trả lời câu hỏi “hàng này đang tham chiếu tới ai?”, giúp ngăn tham chiếu không hợp lệ.
+**Keys** answer "who is this row?": candidate keys express minimal uniqueness; the primary key is the chosen identifier; composite keys identify combinations; surrogate keys provide artificial IDs without replacing uniqueness rules on business codes. **Foreign keys** answer "whom does this row reference?", blocking invalid links.
 
-**Constraints** như NOT NULL, UNIQUE, PRIMARY KEY, FOREIGN KEY và CHECK đưa nhiều quy tắc trực tiếp xuống DBMS, giúp dữ liệu không phụ thuộc hoàn toàn vào một đường ghi từ ứng dụng. Nhưng những quy tắc liên hàng, phân quyền, tính đúng khi nhiều transaction chạy và độ bền sau lỗi vẫn cần **thiết kế giao dịch, API, lưu trữ và vận hành** phù hợp.
+**Constraints** such as `NOT NULL`, `UNIQUE`, `PRIMARY KEY`, `FOREIGN KEY`, and `CHECK` enforce rules inside the DBMS itself so integrity does not depend solely on one application endpoint. Still, cross-row rules, authorization, concurrency correctness, and failure durability require sound **transactions, APIs, storage, and operations**.
 
-Ba bài học thực hành quan trọng nhất:
+Three crucial practical takeaways:
 
-1. **Mô hình hóa đúng sự thật nghiệp vụ:** học viên, khóa học, lần mở lớp và đăng ký là những khái niệm khác nhau; khóa và cardinality phải thể hiện đúng chúng.
-2. **Đặt ràng buộc tại nơi có thể bảo vệ tất cả đường ghi:** không chỉ kiểm tra bằng biểu mẫu rồi hy vọng không có race hoặc thao tác dữ liệu khác.
-3. **Tối ưu sau khi bảo đảm tính đúng:** chuẩn hóa giảm bất thường; index và cấu trúc vật lý giúp truy vấn nhưng không sửa được một schema sai ngữ nghĩa.
+1. **Model business truths accurately:** students, courses, offerings, and enrollments are distinct concepts; keys and cardinalities must mirror them.
+2. **Place constraints where every write path is guarded:** never check only in a UI form and hope races or scripts never happen.
+3. **Optimize only after correctness holds:** normalization prevents anomalies; indexes and physical layout speed up queries without ever repairing a semantically broken schema.
 
-Nguyên tắc kết thúc bài học: **“Mỗi bảng biểu diễn một loại sự thật rõ ràng; mỗi khóa nhận diện điều cần nhận diện; mỗi khóa ngoại nối những sự thật có quan hệ; mỗi ràng buộc bảo vệ một điều kiện mà dữ liệu hợp lệ luôn phải thỏa.”**
-
-
-
+Closing principle: **"Each table represents one clear kind of fact; each key identifies what needs identifying; each foreign key links related truths; each constraint protects a condition valid data must always obey."**

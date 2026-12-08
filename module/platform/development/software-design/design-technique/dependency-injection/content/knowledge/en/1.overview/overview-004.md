@@ -1,75 +1,75 @@
-# Tách việc xây dựng đồ thị đối tượng khỏi việc thực hiện nghiệp vụ
+# Separating Object Graph Construction from Business Execution
 
-Trong một ứng dụng Java, một chức năng hiếm khi hoạt động độc lập. Chẳng hạn, xử lý đơn hàng cần cổng thanh toán, nơi lưu đơn hàng và có thể cả dịch vụ gửi thông báo. Những đối tượng này lại có thể phụ thuộc vào HTTP client, cấu hình hoặc kết nối cơ sở dữ liệu. Tập hợp các đối tượng cùng những quan hệ phụ thuộc giữa chúng được gọi là **đồ thị đối tượng** (object graph).
+In a Java application, a feature rarely operates in isolation. For instance, order processing requires a payment gateway, an order store, and possibly a notification service. Those objects in turn may depend on an HTTP client, configuration, or database connections. The collection of objects along with the dependency relationships among them is called an **object graph**.
 
-Một nguyên tắc cốt lõi của **Dependency Injection (DI)** là: **mã thực hiện nghiệp vụ nhận các đối tượng cộng tác đã được chuẩn bị sẵn; mã khởi tạo ứng dụng chịu trách nhiệm chọn, tạo và nối các đối tượng đó với nhau**. Đây là cách ứng dụng Inversion of Control (IoC) vào việc quản lý phụ thuộc. Ta có thể thực hành nguyên tắc này bằng Java thuần, chưa cần DI container.
+A core principle of **Dependency Injection (DI)** is: **business execution code receives pre-assembled collaborating objects; application startup code is responsible for selecting, creating, and wiring those objects together**. This is how Inversion of Control (IoC) is applied to dependency management. We can practice this principle in plain Java without needing a DI container yet.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt giai đoạn *xây dựng/lắp ghép đồ thị đối tượng* với giai đoạn *thực hiện nghiệp vụ*.
-- Xác định vị trí đặt mã khởi tạo (composition root) và dùng constructor injection để nối các phụ thuộc.
-- Hiểu vì sao cách tách này giúp kiểm thử, thay thế triển khai và quản lý vòng đời dễ hơn.
-- Nhận diện lỗi thiết kế thường gặp khi đối tượng nghiệp vụ tự tạo hoặc tự tìm dịch vụ mà nó cần.
+- Distinguish the *object graph construction/wiring* phase from the *business execution* phase.
+- Identify where to place initialization code (the composition root) and use constructor injection to wire dependencies.
+- Understand why this separation makes testing, swapping implementations, and lifecycle management easier.
+- Recognize common design mistakes when a business object creates or looks up the services it needs on its own.
 
-## 1. Hai công việc khác nhau thường bị trộn vào một lớp
+## 1. Two Different Jobs Often Mixed into One Class
 
-Giả sử có chức năng thanh toán đơn hàng. Lớp CheckoutService cần một PaymentGateway để thu tiền và một OrderRepository để lưu kết quả.
+Suppose there is an order checkout feature. `CheckoutService` needs a `PaymentGateway` to charge money and an `OrderRepository` to save the result.
 
-Cách viết sau khiến CheckoutService tự quyết định cả **sử dụng** lẫn **tạo** phụ thuộc:
+The following way of writing makes `CheckoutService` decide both **using** and **creating** its dependencies:
 
 ~~~java
 final class CheckoutService {
     private final PaymentGateway paymentGateway = new DemoPaymentGateway();
     private final OrderRepository orderRepository = new InMemoryOrderRepository();
 
-    // Phương thức checkout(...) sẽ gọi hai đối tượng ở trên.
+    // The checkout(...) method will invoke the two objects above.
 }
 ~~~
 
-Đoạn mã này minh họa vấn đề thiết kế, không phải một triển khai thanh toán hoàn chỉnh. CheckoutService đang biết các lớp triển khai cụ thể và gắn chặt với cách tạo chúng. Khi muốn dùng cổng thanh toán thật, thay bộ lưu trữ hoặc đưa đối tượng giả vào kiểm thử, ta phải sửa chính lớp xử lý nghiệp vụ.
+This snippet illustrates the design issue, not a complete payment implementation. `CheckoutService` knows the concrete implementation classes and is tightly coupled to how they are created. When you want to use a real payment gateway, swap storage, or pass fake objects for testing, you have to modify the business-processing class itself.
 
-Việc trộn hai trách nhiệm còn gây ra các hệ quả khác:
+Mixing the two responsibilities also leads to other consequences:
 
-- **Cấu hình bị phân tán:** địa chỉ API, thông tin kết nối và chính sách retry có nguy cơ xuất hiện rải rác trong các service.
-- **Vòng đời khó kiểm soát:** nhiều nơi có thể tự tạo client hoặc kết nối đắt đỏ, dù ứng dụng chỉ cần dùng chung một phiên bản.
-- **Lỗi lắp ghép xuất hiện muộn:** thiếu cấu hình hoặc tạo phụ thuộc sai có thể chỉ lộ ra khi người dùng thực hiện một thao tác cụ thể.
-- **Kiểm thử phụ thuộc vào hạ tầng:** service gắn trực tiếp với mạng hoặc cơ sở dữ liệu sẽ khó kiểm thử logic riêng của nó.
+- **Scattered configuration:** API endpoints, connection details, and retry policies risk appearing across multiple services.
+- **Hard-to-control lifecycles:** multiple places might instantiate expensive clients or connections on their own, even though the application only needs to share a single instance.
+- **Late wiring errors:** missing configuration or invalid dependency instantiation may only surface when a user performs a specific action.
+- **Tests tied to infrastructure:** a service bound directly to the network or database becomes difficult to test for its own logic.
 
-**Tách trách nhiệm** nghĩa là CheckoutService chỉ mô tả nó *cần khả năng gì* và *dùng những khả năng đó thế nào*. Phần khởi động ứng dụng quyết định *đưa triển khai nào vào*.
+**Separating responsibilities** means `CheckoutService` only describes *what capabilities it needs* and *how it uses those capabilities*. The application startup layer decides *which implementations to provide*.
 
-## 2. Đồ thị đối tượng, composition root và luồng nghiệp vụ
+## 2. Object Graph, Composition Root, and Business Flow
 
-Hãy xem hai giai đoạn khác nhau về thời điểm và trách nhiệm:
+Consider two phases that differ in timing and responsibility:
 
-| Giai đoạn | Câu hỏi cần trả lời | Công việc điển hình |
+| Phase | Questions to answer | Typical tasks |
 | --- | --- | --- |
-| **Khởi tạo và lắp ghép** | Dùng triển khai nào? Ai sở hữu? Tạo một hay nhiều phiên bản? | Đọc cấu hình, tạo adapter, nối dependency qua constructor, quyết định scope và vòng đời |
-| **Thực hiện nghiệp vụ** | Khi có yêu cầu, cần kiểm tra và thao tác gì? | Kiểm tra đầu vào, gọi cộng tác viên qua interface, xử lý kết quả và quy tắc nghiệp vụ |
+| **Initialization and wiring** | Which implementation to use? Who owns it? Create one or multiple instances? | Read configuration, create adapters, wire dependencies via constructors, decide scope and lifecycle |
+| **Business execution** | Given a request, what checks and operations are needed? | Validate input, call collaborators through interfaces, handle results and business rules |
 
-**Composition root** là nơi tập trung việc lắp ghép các đối tượng ở ranh giới khởi động ứng dụng. Với chương trình console, đó thường là phương thức main; với ứng dụng web, đó có thể là mã bootstrap do ứng dụng hoặc framework điều phối.
+The **composition root** is the centralized place where objects are wired together at the application startup boundary. In a console program, that is usually the `main` method; in a web application, it may be bootstrap code coordinated by the application or framework.
 
 ~~~mermaid
 flowchart TB
-    subgraph Build["Khởi tạo: composition root"]
-        Root["main / bootstrap"] -->|"tạo"| Gateway["PaymentGateway implementation"]
-        Root -->|"tạo"| Repo["OrderRepository implementation"]
+    subgraph Build["Initialization: composition root"]
+        Root["main / bootstrap"] -->|"creates"| Gateway["PaymentGateway implementation"]
+        Root -->|"creates"| Repo["OrderRepository implementation"]
         Root -->|"constructor injection"| Service["CheckoutService"]
-        Gateway -.->|"được truyền vào"| Service
-        Repo -.->|"được truyền vào"| Service
+        Gateway -.->|"passed into"| Service
+        Repo -.->|"passed into"| Service
     end
 
-    Request["Yêu cầu checkout"] -->|"gọi checkout(order)"| Service
+    Request["Checkout request"] -->|"calls checkout(order)"| Service
     Service -->|"charge(order)"| Gateway
     Service -->|"save(order, receipt)"| Repo
 ~~~
 
-Các đường ở phần *khởi tạo* thể hiện ai tạo và nối đối tượng. Những lời gọi charge và save ở phần *thực thi* thể hiện đối tượng đã có sẵn được sử dụng ra sao. Phân biệt được hai loại quan hệ này sẽ giúp tránh đưa mã lắp ghép vào giữa luồng nghiệp vụ.
+The edges in the *initialization* section show who creates and wires objects. The `charge` and `save` calls in the *execution* section show how already-provided objects are used. Distinguishing these two kinds of relationships helps keep wiring code out of the business flow.
 
-**Đồ thị đối tượng có tính bắc cầu.** Ví dụ, CheckoutService cần PaymentGateway; HttpPaymentGateway lại cần HttpClient; HttpClient có thể cần cấu hình TLS. Composition root cần bảo đảm toàn bộ chuỗi phụ thuộc được cung cấp hợp lệ, dù CheckoutService chỉ biết interface PaymentGateway.
+**An object graph is transitive.** For example, `CheckoutService` needs `PaymentGateway`; `HttpPaymentGateway` in turn needs `HttpClient`; `HttpClient` may need TLS configuration. The composition root must ensure the entire dependency chain is validly supplied, even though `CheckoutService` only knows the `PaymentGateway` interface.
 
-## 3. Constructor injection với Java thuần
+## 3. Constructor Injection with Plain Java
 
-Ví dụ dưới đây là chương trình Java 17+ hoàn chỉnh. Các record Order và Receipt biểu diễn dữ liệu; hai interface định nghĩa khả năng cộng tác; CheckoutService không tự tạo PaymentGateway hoặc OrderRepository.
+The example below is a complete Java 17+ program. The `Order` and `Receipt` records represent data; two interfaces define collaboration capabilities; `CheckoutService` does not create `PaymentGateway` or `OrderRepository` itself.
 
 ~~~java
 import java.util.HashMap;
@@ -87,7 +87,7 @@ interface OrderRepository {
     void save(Order order, Receipt receipt);
 }
 
-// Phần nghiệp vụ: nhận phụ thuộc từ bên ngoài.
+// Business layer: receives dependencies from outside.
 final class CheckoutService {
     private final PaymentGateway paymentGateway;
     private final OrderRepository orderRepository;
@@ -103,7 +103,7 @@ final class CheckoutService {
 
     Receipt checkout(Order order) {
         if (order == null || order.amountInCents() <= 0) {
-            throw new IllegalArgumentException("Số tiền phải lớn hơn 0");
+            throw new IllegalArgumentException("Amount must be greater than 0");
         }
 
         Receipt receipt = paymentGateway.charge(order);
@@ -112,7 +112,7 @@ final class CheckoutService {
     }
 }
 
-// Adapter mô phỏng để chạy ví dụ, KHÔNG thu tiền thật.
+// Simulated adapter to run the example; does NOT charge real money.
 final class DemoPaymentGateway implements PaymentGateway {
     @Override
     public Receipt charge(Order order) {
@@ -120,7 +120,7 @@ final class DemoPaymentGateway implements PaymentGateway {
     }
 }
 
-// Bộ lưu trữ trong bộ nhớ để chạy ví dụ.
+// In-memory store to run the example.
 final class InMemoryOrderRepository implements OrderRepository {
     private final Map<String, Receipt> receipts = new HashMap<>();
 
@@ -134,7 +134,7 @@ final class InMemoryOrderRepository implements OrderRepository {
     }
 }
 
-// Composition root: chọn triển khai, tạo và nối đồ thị đối tượng.
+// Composition root: selects implementations, creates, and wires the object graph.
 public class Main {
     public static void main(String[] args) {
         PaymentGateway gateway = new DemoPaymentGateway();
@@ -153,47 +153,47 @@ public class Main {
 }
 ~~~
 
-Lưu đoạn mã vào Main.java, sau đó chạy:
+Save the code to `Main.java`, then run:
 
 ~~~bash
 javac Main.java
 java Main
 ~~~
 
-Kết quả minh họa:
+Sample output:
 
 ~~~text
 demo-ORD-001
 demo-ORD-001
 ~~~
 
-Hãy nhìn rõ ranh giới trách nhiệm:
+Notice the clear responsibility boundary:
 
-1. **Main tạo đối tượng** DemoPaymentGateway và InMemoryOrderRepository, rồi truyền chúng vào constructor của CheckoutService. Đây là lúc đồ thị đối tượng được lắp ghép.
-2. **CheckoutService sử dụng đối tượng** qua interface: xác thực số tiền, gọi charge, lưu receipt. Nó không biết cổng thanh toán được tạo từ đâu.
-3. **Muốn thay triển khai**, composition root có thể truyền một lớp khác cài đặt PaymentGateway hoặc OrderRepository mà không cần sửa thuật toán checkout.
+1. **`Main` creates the objects** `DemoPaymentGateway` and `InMemoryOrderRepository`, then passes them into `CheckoutService`'s constructor. This is when the object graph is wired.
+2. **`CheckoutService` uses the objects** through interfaces: validates the amount, calls `charge`, saves the receipt. It does not know where the payment gateway was created.
+3. **To swap implementations**, the composition root can pass a different class implementing `PaymentGateway` or `OrderRepository` without modifying the checkout algorithm.
 
-Constructor injection cũng làm cho các phụ thuộc **bắt buộc** trở nên rõ ràng: muốn tạo CheckoutService thì phải cung cấp đủ hai đối tượng. Kiểm tra null ngay trong constructor giúp phát hiện lỗi lắp ghép tại thời điểm khởi tạo.
+Constructor injection also makes **required** dependencies explicit: creating `CheckoutService` requires providing both objects. Checking for `null` directly in the constructor helps catch wiring errors at initialization time.
 
-Trong ví dụ này, DemoPaymentGateway không gọi API thanh toán và InMemoryOrderRepository không ghi cơ sở dữ liệu. Chúng chỉ giúp quan sát cấu trúc DI. Đưa vào môi trường thực tế sẽ cần adapter có hành vi đúng, xử lý lỗi và bảo đảm tính nhất quán dữ liệu theo yêu cầu hệ thống.
+In this example, `DemoPaymentGateway` does not call a payment API and `InMemoryOrderRepository` does not write to a database. They merely serve to observe the DI structure. Deploying to a real environment will require adapters with proper behavior, error handling, and data consistency guarantees according to system requirements.
 
-## 4. Không cần DI container để thực hiện Inversion of Control
+## 4. No DI Container Needed to Practice Inversion of Control
 
-DI là **cách cung cấp phụ thuộc** cho một đối tượng; DI container là **công cụ có thể tự động hóa** việc tạo, nối và quản lý các phụ thuộc đó.
+DI is **a way of supplying dependencies** to an object; a DI container is **a tool that can automate** creating, wiring, and managing those dependencies.
 
-Trong ví dụ trên:
+In the example above:
 
-- CheckoutService khai báo các hợp đồng nó cần bằng interface và constructor.
-- Main lựa chọn các triển khai và cung cấp chúng.
-- Quyền quyết định cách tạo dependency đã chuyển ra khỏi lớp nghiệp vụ. Đây là biểu hiện của IoC trong việc lắp ghép đối tượng.
+- `CheckoutService` declares the contracts it needs via interfaces and its constructor.
+- `Main` selects the implementations and provides them.
+- Authority over how dependencies are created has moved out of the business class. This is an expression of IoC in object wiring.
 
-Về sau, container có thể đọc cấu hình hoặc metadata để thực hiện bước lắp ghép tương tự. Tuy nhiên, container không tự biến một thiết kế phụ thuộc chặt thành thiết kế tốt. Hiểu và thực hành composition root bằng Java thuần trước sẽ giúp bạn nhận ra container thực sự đang làm gì.
+Later on, a container can read configuration or metadata to perform a similar wiring step. However, a container does not turn a tightly coupled design into a good one on its own. Understanding and practicing a composition root in plain Java first helps you see what a container is actually doing.
 
-**Không phải mọi toán tử new đều sai.** Service vẫn có thể tạo một giá trị nghiệp vụ ngắn hạn, chẳng hạn new Order(...) hoặc một đối tượng kết quả thuần dữ liệu. Điều cần tách ra là việc lựa chọn, cấu hình và quản lý **các dịch vụ cộng tác** có phụ thuộc và vòng đời riêng, đặc biệt là client mạng, repository, adapter hoặc service khác.
+**Not every `new` operator is wrong.** A service can still create short-lived business values, such as `new Order(...)` or a pure data result object. What needs to be separated is selecting, configuring, and managing **collaborating services** that have their own dependencies and lifecycles—especially network clients, repositories, adapters, or other services.
 
-## 5. Kiểm thử nghiệp vụ mà không khởi động hạ tầng
+## 5. Testing Business Logic Without Starting Infrastructure
 
-Vì CheckoutService nhận hai interface qua constructor, ta có thể đưa các fake đơn giản vào để xác minh hành vi. Ví dụ sau dùng lại Order, Receipt, CheckoutService, PaymentGateway và OrderRepository trong Main.java.
+Because `CheckoutService` receives two interfaces via its constructor, we can pass simple fakes to verify behavior. The following example reuses `Order`, `Receipt`, `CheckoutService`, `PaymentGateway`, and `OrderRepository` from `Main.java`.
 
 ~~~java
 final class FakePaymentGateway implements PaymentGateway {
@@ -232,7 +232,7 @@ public class CheckoutServiceTest {
                 || !order.equals(gateway.chargedOrder)
                 || !order.equals(repository.savedOrder)
                 || !receipt.equals(repository.savedReceipt)) {
-            throw new AssertionError("Checkout không gọi đúng phụ thuộc");
+            throw new AssertionError("Checkout did not invoke dependencies correctly");
         }
 
         System.out.println("PASS");
@@ -240,71 +240,71 @@ public class CheckoutServiceTest {
 }
 ~~~
 
-Lưu vào CheckoutServiceTest.java trong cùng thư mục, rồi chạy:
+Save to `CheckoutServiceTest.java` in the same directory, then run:
 
 ~~~bash
 javac Main.java CheckoutServiceTest.java
 java CheckoutServiceTest
 ~~~
 
-Kết quả: PASS.
+Output: `PASS`.
 
-Phép thử chỉ kiểm tra **quy tắc điều phối của CheckoutService**: gọi cổng thanh toán đúng một lần, truyền đúng đơn hàng và lưu đúng biên nhận. Không cần HTTP, database hay DI framework. Đây là lợi ích trực tiếp của việc tách mã dựng đồ thị đối tượng khỏi mã thực hiện nghiệp vụ.
+The test checks only **the coordination rules of `CheckoutService`**: calling the payment gateway once, passing the right order, and saving the right receipt. No HTTP, database, or DI framework is needed. This is a direct benefit of separating object graph construction from business execution code.
 
-Bài kiểm thử trên không chứng minh rằng adapter thanh toán thật hoặc repository thật hoạt động đúng. Các thành phần ấy cần kiểm thử tích hợp riêng. Đồng thời, thao tác thu tiền rồi lưu đơn có thể gặp lỗi ở giữa; chiến lược giao dịch, idempotency hoặc xử lý bù trừ là những vấn đề nghiệp vụ cần giải quyết độc lập với kỹ thuật DI.
+The test above does not prove that a real payment adapter or real repository works correctly. Those components require separate integration tests. At the same time, charging and then saving an order can fail partway through; transaction strategies, idempotency, or compensating actions are business concerns that must be solved independently of DI.
 
-## 6. Scope và vòng đời thuộc về phần lắp ghép
+## 6. Scope and Lifecycle Belong to the Wiring Layer
 
-Khi tạo đối tượng ở composition root, ta cũng phải quyết định **bao lâu một phiên bản được sử dụng** và **ai chịu trách nhiệm giải phóng tài nguyên**.
+When creating objects at the composition root, we must also decide **how long an instance is used** and **who is responsible for releasing resources**.
 
-| Kiểu vòng đời | Ví dụ phù hợp | Điều cần lưu ý |
+| Lifecycle pattern | Suitable example | Points to note |
 | --- | --- | --- |
-| Dùng chung trong thời gian ứng dụng chạy | Service không giữ trạng thái thay đổi, client dùng chung được | Phải an toàn khi có nhiều luồng cùng truy cập |
-| Một đối tượng cho mỗi yêu cầu | Request context hoặc dữ liệu gắn với một request | Không giữ request context trong đối tượng sống lâu hơn request |
-| Tạo mới cho mỗi thao tác | Bộ tích lũy trạng thái riêng của một tác vụ | Tránh vô tình chia sẻ trạng thái giữa các thao tác |
+| Shared for the application's lifetime | Stateless services without mutable state, safely shareable clients | Must be thread-safe when accessed concurrently by multiple threads |
+| One object per request | Request context or data tied to a single request | Do not retain a request context inside an object that outlives the request |
+| Created fresh per operation | A dedicated state accumulator for a single task | Avoid accidentally sharing state between operations |
 
-Trong Java thuần, composition root có thể tạo và truyền đối tượng theo từng nhu cầu; với hệ thống lớn, DI container thường hỗ trợ các scope tương tự. **Scope không phải thuộc tính vốn có của interface**: cùng một interface có thể được cung cấp bằng đối tượng dùng chung hoặc đối tượng tạo riêng, tùy cách lắp ghép.
+In plain Java, the composition root can create and pass objects as needed; in larger systems, DI containers typically support similar scopes. **Scope is not an inherent property of an interface**: the same interface can be backed by a shared object or a freshly created object depending on how it is wired.
 
-Ví dụ Main tạo một InMemoryOrderRepository rồi chia sẻ nó với CheckoutService. Phiên bản dùng HashMap trong bài chỉ phù hợp với ví dụ console chạy đơn luồng; nếu nhiều request đồng thời dùng chung thì phải xét an toàn luồng hoặc thay triển khai lưu trữ thích hợp.
+The `Main` example creates one `InMemoryOrderRepository` and shares it with `CheckoutService`. The `HashMap`-backed version in the lesson is only suitable for a single-threaded console example; if concurrent requests share it, thread safety must be addressed or an appropriate storage implementation substituted.
 
-Nếu dependency giữ tài nguyên như file, socket hay kết nối, nơi sở hữu việc tạo nó cần quy định rõ thời điểm đóng. Với tài nguyên AutoCloseable do composition root tạo, có thể sử dụng try-with-resources ở ranh giới vòng đời tương ứng. Service không nên tự ý đóng một đối tượng dùng chung mà nó chỉ được truyền vào để sử dụng.
+If a dependency holds resources such as files, sockets, or connections, the place that owns its creation must clearly specify when it is closed. For `AutoCloseable` resources created by the composition root, `try-with-resources` can be used at the corresponding lifecycle boundary. A service should not arbitrarily close a shared object that was merely passed to it for use.
 
-## 7. Những cách viết làm mờ ranh giới
+## 7. Coding Patterns That Blur the Boundary
 
-| Dấu hiệu | Vấn đề | Hướng xử lý |
+| Sign | Problem | Remedy |
 | --- | --- | --- |
-| Trong service có new ConcreteRepository(...) hoặc tự khởi tạo HTTP client | Nghiệp vụ quyết định triển khai hạ tầng | Truyền dependency từ composition root qua constructor |
-| Trong mỗi phương thức có ServiceLocator.get(PaymentGateway.class) | Phụ thuộc bị ẩn, khó nhìn thấy khi đọc constructor | Khai báo PaymentGateway thành tham số constructor |
-| Service nhận DI container rồi tự gọi container.get(...) | Service vẫn phải biết cơ chế lắp ghép | Chỉ dùng container ở vùng bootstrap hoặc cấu hình |
-| Mọi lớp đều giữ một đối tượng trạng thái dùng chung | Dễ rò rỉ dữ liệu giữa request, lỗi đồng thời | Chọn scope dựa trên trạng thái và vòng đời thật |
-| Constructor có quá nhiều dependency không liên quan | Có thể lớp đang gánh nhiều trách nhiệm | Xem lại ranh giới nghiệp vụ trước khi thêm cơ chế DI |
-| Tạo vòng phụ thuộc A → B → A | Đồ thị khó hoặc không thể khởi tạo theo constructor | Điều chỉnh phân chia trách nhiệm, trích xuất hợp đồng phù hợp |
+| `new ConcreteRepository(...)` or instantiating an HTTP client inside a service | Business logic decides infrastructure implementation | Pass the dependency from the composition root via constructor |
+| `ServiceLocator.get(PaymentGateway.class)` inside each method | Dependency is hidden, hard to see when reading the constructor | Declare `PaymentGateway` as a constructor parameter |
+| Service receives the DI container and calls `container.get(...)` itself | Service still has to know the wiring mechanism | Use the container only in the bootstrap or configuration layer |
+| Every class holds a shared stateful object | Risk of data leakage across requests, concurrency bugs | Choose scope based on actual state and lifecycle |
+| Constructor has too many unrelated dependencies | The class may be carrying too many responsibilities | Revisit business boundaries before adding DI machinery |
+| Creating a dependency cycle `A → B → A` | Graph is difficult or impossible to construct via constructors | Adjust responsibility division and extract appropriate contracts |
 
-Một lỗi tinh vi khác là **biến composition root thành nơi xử lý nghiệp vụ**. Main nên tạo, cấu hình, nối đối tượng và chuyển quyền điều khiển cho tầng ứng dụng. Nó không nên tự tính phí, xác nhận đơn hay thực hiện các quy tắc mà CheckoutService phải phụ trách.
+Another subtle mistake is **turning the composition root into a place that executes business logic**. `Main` should create, configure, wire objects, and hand control over to the application layer. It should not calculate fees, confirm orders, or execute rules that `CheckoutService` is supposed to handle.
 
-Cũng không nhất thiết phải xây dựng *toàn bộ* đối tượng ngay khi ứng dụng khởi động. Một số dependency có thể được tạo trễ hoặc tạo theo yêu cầu. Ranh giới vẫn giữ nguyên: mã điều phối vòng đời đảm nhận việc tạo, còn mã nghiệp vụ tiêu thụ dependency qua hợp đồng rõ ràng.
+Nor is it necessary to construct *every* object right at application startup. Some dependencies can be created lazily or on demand. The boundary remains the same: lifecycle-coordinating code handles creation, while business code consumes dependencies through clear contracts.
 
-## 8. Cách áp dụng khi tách một service đang có
+## 8. How to Refactor an Existing Service
 
-1. **Liệt kê dependency thực sự:** xem service đang tạo các adapter, repository, client nào và mỗi đối tượng có phụ thuộc bắc cầu gì.
-2. **Xác định hợp đồng cần dùng:** khai báo interface hoặc kiểu trừu tượng phù hợp ở ranh giới nghiệp vụ; tránh thiết kế interface chỉ để che mọi lớp một cách máy móc.
-3. **Chuyển dependency sang constructor:** truyền các đối tượng bắt buộc, lưu bằng trường final, kiểm tra null khi cần.
-4. **Tạo và nối tại composition root:** chọn triển khai cho môi trường chạy, cấu hình và quyết định scope/vòng đời tại đây.
-5. **Thử bằng fake hoặc stub:** xác minh một tình huống nghiệp vụ mà không bật network/database; sau đó kiểm thử adapter thật ở mức tích hợp.
-6. **Rà lại ranh giới:** lớp nghiệp vụ không còn tự tìm hoặc khởi tạo hạ tầng; mã bootstrap không chứa quy tắc nghiệp vụ.
+1. **List actual dependencies:** inspect which adapters, repositories, and clients the service creates and what transitive dependencies each object has.
+2. **Identify required contracts:** declare interfaces or suitable abstract types at the business boundary; avoid mechanically creating interfaces just to wrap every class.
+3. **Move dependencies to the constructor:** pass required objects, store them in `final` fields, and check for `null` as needed.
+4. **Create and wire at the composition root:** choose implementations for the runtime environment, configure them, and decide scope/lifecycle here.
+5. **Verify with fakes or stubs:** test a business scenario without starting network/database; then test real adapters at the integration level.
+6. **Review the boundary:** the business class no longer looks up or instantiates infrastructure; bootstrap code contains no business rules.
 
-### Tự kiểm tra
+### Self-Check
 
-**Tình huống A:** CheckoutService cần PaymentGateway và nhận nó qua constructor. Trong checkout(), service tạo một Receipt từ dữ liệu trả về. Có vi phạm DI không?
+**Scenario A:** `CheckoutService` needs `PaymentGateway` and receives it through its constructor. Inside `checkout()`, the service creates a `Receipt` from the returned data. Does this violate DI?
 
-Không. Việc tạo một giá trị dữ liệu phục vụ nghiệp vụ khác với việc tự chọn và khởi tạo một dịch vụ hạ tầng có vòng đời độc lập.
+No. Creating a data value for business processing differs from choosing and instantiating an infrastructure service with an independent lifecycle.
 
-**Tình huống B:** Một HttpPaymentGateway dùng chung có trạng thái mutable chứa thông tin đơn hàng vừa xử lý. Composition root tạo duy nhất một phiên bản cho tất cả request. Vấn đề có thể là gì?
+**Scenario B:** A shared `HttpPaymentGateway` has mutable state holding information about the most recently processed order. The composition root creates a single instance for all requests. What problem could happen?
 
-Các request có thể ghi đè trạng thái của nhau. Cần làm cho adapter an toàn khi dùng chung hoặc chuyển trạng thái theo request vào đối tượng có scope thích hợp. DI giúp quản lý vòng đời, nhưng không tự bảo đảm an toàn luồng.
+Requests can overwrite each other's state. Either make the adapter safe for sharing or move per-request state into an object with an appropriate scope. DI helps manage lifecycle, but does not automatically guarantee thread safety.
 
-**Tình huống C:** Đổi từ DemoPaymentGateway sang RealPaymentGateway có nên buộc phải sửa CheckoutService không?
+**Scenario C:** Should switching from `DemoPaymentGateway` to `RealPaymentGateway` force modifying `CheckoutService`?
 
-Không, nếu hai lớp cùng tuân theo hợp đồng PaymentGateway và các điều kiện nghiệp vụ cần thiết. Sự thay đổi thường thuộc về phần cấu hình/lắp ghép và các bài kiểm thử tích hợp tương ứng.
+No, provided both classes adhere to the `PaymentGateway` contract and the necessary business conditions. Changes typically belong in the configuration/wiring layer and the corresponding integration tests.
 
-**Nguyên tắc cần giữ:** composition root trả lời câu hỏi **“Các đối tượng được tạo, nối và quản lý như thế nào?”**; service nghiệp vụ trả lời câu hỏi **“Các đối tượng đã được cung cấp phối hợp ra sao để hoàn thành yêu cầu?”**. Khi hai trách nhiệm này rõ ràng, constructor injection, quản lý scope và việc mở rộng sang DI container trở nên dễ hiểu và dễ kiểm chứng.
+**Rule to keep:** the composition root answers **"How are objects created, connected, and managed?"**; a business service answers **"How do the provided objects collaborate to fulfill a request?"** When these two responsibilities are clear, constructor injection, scope management, and scaling up to a DI container become easy to understand and verify.

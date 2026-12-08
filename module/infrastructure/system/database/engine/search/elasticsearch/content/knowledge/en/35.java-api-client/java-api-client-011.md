@@ -1,20 +1,20 @@
-# Logging, metric, retry và đóng tài nguyên khi ứng dụng dừng
+# Logging, Metrics, Retries, and Closing Resources on Application Shutdown
 
-Elasticsearch Java API Client thường được dùng lâu dài trong backend service, worker và ứng dụng Spring Boot. Khi chạy production, việc gọi API thành công chỉ là một phần của yêu cầu vận hành. Ứng dụng còn cần ghi log đủ để điều tra lỗi, xuất metric để theo dõi latency và tỷ lệ thất bại, retry có giới hạn khi lỗi tạm thời, đồng thời giải phóng connection pool khi process dừng.
+The Elasticsearch Java API Client typically runs long-lived inside backend services, workers, and Spring Boot applications. In production, successfully calling APIs is only part of operational readiness. Applications must also log enough detail to investigate failures, export metrics to track latency and failure rates, perform bounded retries for transient faults, and release connection pools cleanly when the process shuts down.
 
-Một cấu hình tốt cần phân biệt lỗi ở tầng transport với lỗi HTTP/API, không ghi credential hoặc dữ liệu nhạy cảm vào log, tránh retry các request không an toàn và chỉ có một thành phần chịu trách nhiệm đóng transport. Java API Client thường được xây trên một `ElasticsearchTransport` dùng chung; transport này sở hữu low-level REST client và connection pool.
+A sound configuration distinguishes transport-layer failures from HTTP/API errors, keeps credentials and sensitive data out of logs, avoids retrying unsafe requests, and assigns a single owner responsible for closing the transport. The Java API Client is built on a shared `ElasticsearchTransport`; this transport owns the low-level REST client and connection pool.
 
-## 1. Các lớp cần quan sát
+## 1. Layers to Observe
 
-Khi request đi từ ứng dụng đến Elasticsearch, có thể quan sát theo ba lớp:
+As requests travel from the application to Elasticsearch, they can be observed across three layers:
 
-| Lớp | Nội dung cần theo dõi | Ví dụ |
+| Layer | What to monitor | Examples |
 |---|---|---|
-| Application/API | Operation, thời gian xử lý, số document, kết quả nghiệp vụ | Search, index, bulk, reindex |
-| HTTP transport | Kết nối, node failover, timeout, response status và lỗi I/O | Connection reset, socket timeout, node bị đánh dấu lỗi |
-| Elasticsearch cluster | CPU, heap, thread pool, shard, indexing/search/merge và rejection | Search queue tăng, write rejection, shard recovery |
+| Application/API | Operation, processing duration, document counts, business outcome | Search, index, bulk, reindex |
+| HTTP transport | Connections, node failovers, timeouts, response statuses, and I/O errors | Connection reset, socket timeout, node marked failed |
+| Elasticsearch cluster | CPU, heap, thread pools, shards, indexing/search/merge, and rejections | Growing search queue, write rejections, shard recovery |
 
-Java client giúp quan sát request ở phía ứng dụng. Các API node/cluster stats và monitoring của Elasticsearch cung cấp góc nhìn phía server. Hai phía cần được đối chiếu theo timestamp và correlation ID để xác định request chậm do client, network, proxy hay cluster.
+The Java client provides visibility from the application side. Elasticsearch node/cluster stats and monitoring APIs provide the server-side view. Both sides should be correlated by timestamp and correlation ID to tell whether slow requests stem from the client, network, proxy, or cluster.
 
 ```mermaid
 flowchart TD
@@ -29,18 +29,18 @@ flowchart TD
     H --> I
 ```
 
-## 2. Logging request ở tầng ứng dụng
+## 2. Application-Layer Request Logging
 
-Nên ghi log tại service method bao quanh operation, nơi ứng dụng biết mục đích nghiệp vụ và có thể bổ sung correlation ID. Log hữu ích thường gồm:
+Log inside the service method wrapping the operation, where the application knows the business intent and can attach a correlation ID. Useful log fields typically include:
 
-- Tên operation: `search`, `index`, `bulk`, `delete` hoặc `cluster_health`.
-- Index alias hoặc nhóm tài nguyên đã được chuẩn hóa.
-- Thời gian xử lý phía client và `took` do Elasticsearch trả về.
-- Số hit hoặc số item trong bulk, nếu phù hợp.
-- `timed_out`, shard failure hoặc trạng thái partial result.
-- HTTP/API error class và correlation ID.
+- Operation name: `search`, `index`, `bulk`, `delete`, or `cluster_health`.
+- Normalized index alias or resource group.
+- Client-side elapsed duration and server-reported `took`.
+- Hit count or bulk item count, where appropriate.
+- `timed_out`, shard failures, or partial result status.
+- HTTP/API error class and correlation ID.
 
-Ví dụ với SLF4J:
+Example with SLF4J:
 
 ```java
 import org.slf4j.Logger;
@@ -73,11 +73,11 @@ public class ProductSearchService {
 }
 ```
 
-`requestId` nên được tạo hoặc truyền từ tầng HTTP/message consumer và đưa vào MDC nếu hệ thống đã dùng structured logging. Không ghi toàn bộ query DSL, document `_source`, password, API key, bearer token hoặc header `Authorization` vào log mặc định. Query có thể chứa thông tin cá nhân, dữ liệu khách hàng hoặc điều kiện nghiệp vụ nhạy cảm.
+`requestId` should be generated or propagated from the HTTP/message consumer layer and placed in MDC if the system uses structured logging. Do not write full Query DSL, document `_source`, passwords, API keys, bearer tokens, or `Authorization` headers into default logs. Queries can contain personal data, customer records, or sensitive business criteria.
 
-### Log lỗi mà không làm mất stack trace
+### Logging errors without losing stack traces
 
-Lỗi I/O thường biểu hiện qua `IOException`, còn lỗi HTTP/API được Java API Client biểu diễn bằng exception tương ứng, thường là `ElasticsearchException` hoặc lớp runtime liên quan:
+I/O failures typically surface as `IOException`, whereas HTTP/API errors are represented by the Java API Client's corresponding exception, usually `ElasticsearchException` or a related runtime class:
 
 ```java
 try {
@@ -95,15 +95,15 @@ try {
 }
 ```
 
-Log exception kèm stack trace ở tầng chịu trách nhiệm xử lý lỗi. Tránh log lặp cùng một exception ở mọi tầng rồi làm nhiễu hệ thống. Nếu exception chứa request/response body hoặc URL có tham số nhạy cảm, cần kiểm tra chính sách redact trước khi gửi log đến hệ thống tập trung.
+Log exceptions with stack traces at the layer responsible for handling the failure. Avoid logging the same exception repeatedly at every layer, which creates log noise. If an exception carries request/response bodies or URLs with sensitive parameters, verify redaction policies before shipping logs to centralized storage.
 
 ### HTTP wire logging
 
-Low-level HTTP client có thể hỗ trợ trace request/response để điều tra sự cố đặc biệt. Chế độ wire/trace có thể ghi header, payload và thông tin nhạy cảm; chỉ bật trong môi trường kiểm thử hoặc cửa sổ điều tra có kiểm soát, giới hạn thời gian và bảo đảm redact. Không bật verbose HTTP logging thường trực ở production.
+Low-level HTTP clients can support request/response tracing for special incident investigations. Wire/trace logging can expose headers, payloads, and sensitive values; enable it only in test environments or tightly controlled, time-boxed investigation windows with redaction guarantees. Never leave verbose HTTP logging enabled continuously in production.
 
-## 3. Theo dõi lỗi node ở low-level REST client
+## 3. Tracking Node Failures in the Low-Level REST Client
 
-Khi dùng `RestClient` cổ điển, có thể cấu hình `FailureListener` để nhận thông báo node bị đánh dấu lỗi sau một request thất bại:
+When using the classic `RestClient`, you can configure a `FailureListener` to receive notifications when a node is marked dead after a failed request:
 
 ```java
 import org.elasticsearch.client.Node;
@@ -121,24 +121,24 @@ RestClient restClient = RestClient.builder(
  .build();
 ```
 
-Listener này hữu ích để phát hiện node endpoint gặp lỗi kết nối hoặc request failure theo cơ chế low-level client. Nó không thay thế log ở tầng operation và không phải một hệ thống health check toàn diện. Cần tránh ghi thông tin nhạy cảm trong object/node description nếu môi trường có hostname nội bộ cần bảo vệ.
+This listener helps detect node endpoints encountering connection or request failures at the low-level client layer. It does not replace operation-level logs and is not a comprehensive health-checking system. Avoid logging sensitive details inside node descriptions if internal hostnames must be protected.
 
-REST client có cơ chế chọn node và xử lý một số lỗi kết nối bằng cách thử node khác khi có nhiều endpoint. `setMaxRetryTimeoutMillis` giới hạn tổng thời gian client dành cho các lần thử ở tầng low-level. Cơ chế này không đồng nghĩa mọi HTTP status hoặc mọi thao tác nghiệp vụ đều được retry an toàn. Ứng dụng vẫn cần xử lý lỗi trả về và quyết định retry ở tầng nghiệp vụ.
+The REST client includes node selection and handles certain connection errors by trying another node when multiple endpoints are configured. `setMaxRetryTimeoutMillis` caps the total time spent across low-level retry attempts. This mechanism does not mean all HTTP statuses or business operations are safely retried; the application must still handle returned errors and govern business-level retries.
 
-## 4. Metrics phía ứng dụng với Micrometer
+## 4. Application-Side Metrics with Micrometer
 
-Metrics giúp theo dõi xu hướng và đặt cảnh báo. Các metric cơ bản cho Java client gồm:
+Metrics help track trends and set alerts. Essential metrics for a Java client include:
 
-| Metric | Ý nghĩa | Dùng để phát hiện |
+| Metric | Meaning | Used to detect |
 |---|---|---|
-| Request count | Số request theo operation và outcome | Tăng/giảm tải bất thường |
-| Request duration | Thời gian client chờ operation hoàn tất | Latency tăng, timeout |
-| Error count | Số lỗi theo nhóm lỗi | Lỗi mạng, API, timeout hoặc rejection |
-| Retry count | Số lần retry ở tầng ứng dụng | Endpoint/cluster không ổn định hoặc tải quá cao |
-| Bulk item failure | Số item thất bại trong bulk response | Partial write failure |
-| In-flight requests | Số request đang chạy đồng thời | Concurrency cao, pool hoặc server quá tải |
+| Request count | Request volume by operation and outcome | Abnormal traffic spikes or drops |
+| Request duration | Client-side time waiting for operation completion | Rising latency, timeouts |
+| Error count | Failures by error group | Network, API, timeout, or rejection errors |
+| Retry count | Application-layer retry attempts | Unstable endpoints/cluster or overload |
+| Bulk item failure | Failed items inside bulk responses | Partial write failures |
+| In-flight requests | Currently active concurrent requests | High concurrency, pool or server saturation |
 
-Với Spring Boot, Micrometer thường đã được tích hợp qua Actuator và registry tương ứng. Có thể dùng `MeterRegistry` để đo thời gian một search:
+With Spring Boot, Micrometer is typically already wired via Actuator and a configured registry. You can use `MeterRegistry` to time a search:
 
 ```java
 import co.elastic.clients.elasticsearch._types.ElasticsearchException;
@@ -178,27 +178,27 @@ public SearchResponse<Product> search(SearchRequest request)
 }
 ```
 
-`SearchRequest` và `Product` là kiểu của ứng dụng. Ví dụ đo thời gian bao gồm thời gian gọi client và chờ response ở phía ứng dụng; nó không giống hoàn toàn `response.took()`, vốn là thời gian Elasticsearch xử lý request phía server. Theo dõi cả hai giúp phân biệt server execution với network/serialization/client overhead.
+`SearchRequest` and `Product` are application types. The example measures total time calling the client and awaiting the response on the application side; this differs from `response.took()`, which measures server-side execution time in Elasticsearch. Tracking both distinguishes server execution from network, serialization, and client-side overhead.
 
-### Chọn metric tag có cardinality thấp
+### Choosing low-cardinality metric tags
 
-Tag metric cần có số lượng giá trị hữu hạn. Ví dụ phù hợp:
+Metric tags must have a small, bounded set of values. Good examples:
 
 - `operation`: `search`, `index`, `bulk`, `delete`.
 - `outcome`: `success`, `partial`, `io_error`, `api_error`.
-- `cluster`: một tên môi trường/cluster ổn định đã được cấu hình.
+- `cluster`: a stable configured environment or cluster name.
 
-Không dùng các giá trị thay đổi theo từng request làm tag như `requestId`, user ID, document ID, query text, URL đầy đủ hoặc tên index được tạo động. Những tag cardinality cao có thể làm tăng số time series, bộ nhớ và chi phí của monitoring backend. Nếu cần truy vết một request cụ thể, dùng trace/log thay vì metric label.
+Never use per-request changing values as tags—such as `requestId`, user IDs, document IDs, query text, full URLs, or dynamically generated index names. High-cardinality tags explode time-series counts, memory usage, and monitoring backend costs. Use traces and logs to inspect individual requests.
 
-### Histogram và percentile
+### Histograms and percentiles
 
-Timer có thể được cấu hình để xuất histogram hoặc percentile theo khả năng của registry. Trong Spring Boot, cấu hình metric distribution qua `MeterFilter` hoặc property tương ứng của Micrometer. Nên theo dõi p50, p95, p99 cùng throughput và error rate; giá trị trung bình có thể che giấu một nhóm request rất chậm.
+Timers can be configured to publish histograms or percentiles depending on registry capabilities. In Spring Boot, configure metric distributions via `MeterFilter` or Micrometer properties. Track p50, p95, and p99 alongside throughput and error rates; averages alone can hide a tail of very slow requests.
 
-Không bật percentile histogram cho mọi tag kết hợp nếu cardinality lớn. Chọn operation quan trọng và bucket phù hợp với SLO của ứng dụng.
+Do not enable percentile histograms across high-cardinality tag combinations. Select critical operations and buckets aligned with your service SLOs.
 
-## 5. Kết hợp với metrics phía Elasticsearch
+## 5. Correlating with Elasticsearch-Side Metrics
 
-Metrics ở phía client không cho biết đầy đủ nguyên nhân trong cluster. Khi latency tăng, cần đối chiếu với node stats:
+Client-side metrics do not reveal the full cause inside the cluster. When latency climbs, inspect node stats:
 
 ```http
 GET _nodes/stats/jvm,process,fs,thread_pool,indices
@@ -206,67 +206,67 @@ GET _cluster/health
 GET _cat/thread_pool?v
 ```
 
-Một số tín hiệu thường dùng:
+Common correlations:
 
-| Phía ứng dụng | Phía Elasticsearch cần đối chiếu |
+| Application side | Elasticsearch side to inspect |
 |---|---|
-| Search latency p95/p99 tăng | Search thread pool queue/rejected, CPU, heap, shard count |
-| Bulk latency và item failures tăng | Write/bulk thread pool, indexing pressure, ingest pipeline, disk I/O |
-| Timeout hoặc I/O error tăng | Node availability, network, GC pause, transport/HTTP logs và proxy |
-| Retry count tăng | Node failures, cluster health, shard relocation và server rejection |
-| In-flight requests tăng liên tục | Request concurrency, pool wait, search/write queue và giới hạn ứng dụng |
+| Search latency p95/p99 climbs | Search thread pool queue/rejected, CPU, heap, shard count |
+| Bulk latency and item failures climb | Write/bulk thread pool, indexing pressure, ingest pipelines, disk I/O |
+| Timeouts or I/O errors climb | Node availability, network, GC pauses, transport/HTTP logs, and proxies |
+| Retry count climbs | Node failures, cluster health, shard relocations, and server rejections |
+| In-flight requests climb steadily | Request concurrency, pool wait, search/write queues, and application limits |
 
-Không gom metric client và server thành một con số duy nhất. Ghi rõ nguồn đo và đơn vị thời gian để biết latency là thời gian client quan sát hay thời gian server xử lý.
+Do not collapse client and server metrics into a single number. Record the measurement source and time unit clearly so you know whether latency reflects client-observed duration or server processing time.
 
-## 6. Retry: phân biệt lỗi tạm thời và lỗi không thể tự hết
+## 6. Retries: Distinguishing Transient Errors from Non-Recoverable Ones
 
-Retry có thể giúp request vượt qua sự cố ngắn hạn, nhưng retry sai cách sẽ khuếch đại tải và tạo dữ liệu trùng. Cần phân loại lỗi trước khi quyết định:
+Retries help requests survive brief disruptions, but improper retries amplify load and create duplicate data. Classify errors before deciding:
 
-| Lỗi | Hành động thường phù hợp |
+| Error | Usually appropriate action |
 |---|---|
-| `400` / request validation hoặc mapping error | Không retry; sửa request hoặc mapping |
-| `401` authentication | Không retry liên tục; kiểm tra credential, token và rotation |
-| `403` authorization | Không retry; sửa role/privilege |
-| `404` index/document không tồn tại | Xử lý theo nghiệp vụ; không retry mù quáng |
-| `409` version/conflict | Đọc trạng thái và xử lý conflict theo logic ứng dụng |
-| `429` rejected/too many requests | Có thể retry có giới hạn với backoff, đồng thời giảm concurrency |
-| `502`, `503`, `504` | Có thể là lỗi upstream tạm thời; retry bounded nếu operation an toàn |
-| `IOException`, connection reset hoặc timeout | Có thể retry nếu còn deadline và operation có tính idempotent |
+| `400` / request validation or mapping error | Do not retry; fix request or mapping |
+| `401` authentication | Do not retry continuously; check credentials, tokens, and rotation |
+| `403` authorization | Do not retry; fix roles/privileges |
+| `404` missing index/document | Handle per business logic; do not retry blindly |
+| `409` version/conflict | Read state and resolve conflict per application logic |
+| `429` rejected/too many requests | Bounded retry with backoff while reducing concurrency |
+| `502`, `503`, `504` | Possibly transient upstream failure; bounded retry if operation is safe |
+| `IOException`, connection reset, or timeout | Retry if deadline remains and the operation is idempotent |
 
-Danh sách trên là hướng dẫn phân loại, không phải quy tắc tuyệt đối cho mọi endpoint. Ví dụ, một `404` có thể là lỗi cấu hình hoặc là kết quả hợp lệ của thao tác kiểm tra tồn tại. Hãy dựa vào API và nghiệp vụ cụ thể.
+This list is a classification guide, not an absolute rule for every endpoint. For example, a `404` may be a configuration mistake or a valid outcome of an existence check. Base decisions on the specific API and business flow.
 
-### Exponential backoff và jitter
+### Exponential backoff and jitter
 
-Không retry liên tiếp với khoảng nghỉ cố định ngắn vì nhiều client có thể đồng loạt gửi lại cùng lúc. Exponential backoff tăng thời gian chờ theo số lần thử; jitter thêm độ ngẫu nhiên để phân tán các lần retry.
+Never retry immediately on a fixed short interval because multiple clients can stampede together. Exponential backoff lengthens delays across attempts; jitter adds randomness to spread retry bursts out.
 
-Ví dụ chiến lược:
+Example formula:
 
 ```text
 delay = min(maxDelay, baseDelay * 2^(attempt - 1))
 wait  = random(0, delay)
 ```
 
-Một cấu hình minh họa có thể dùng `baseDelay = 100 ms`, `maxDelay = 2 s`, tối đa 3–5 lần thử và một overall deadline theo SLO của request. Giá trị thật phải được benchmark và phối hợp với timeout ở HTTP client, gateway và upstream.
+An illustrative configuration might use `baseDelay = 100 ms`, `maxDelay = 2 s`, at most 3–5 attempts, and an overall deadline matching the request SLO. Real parameters should be benchmarked and coordinated with timeouts on HTTP clients, gateways, and upstreams.
 
-Retry phải có giới hạn số lần thử và tổng thời gian. Khi hết deadline, trả lỗi cho caller hoặc đưa message vào retry queue/dead-letter flow theo kiến trúc ứng dụng.
+Retries must cap both attempt counts and total elapsed time. Once the deadline expires, return an error to the caller or route the message to a retry queue/dead-letter flow according to application architecture.
 
-### Idempotency trước khi retry thao tác ghi
+### Idempotency before retrying write operations
 
-Timeout không chứng minh server chưa thực hiện thao tác. Client có thể mất response sau khi Elasticsearch đã ghi thành công. Nếu gửi lại một request tạo document mới với ID ngẫu nhiên, có thể sinh bản ghi trùng.
+A timeout does not prove the server did not execute the operation. The client may lose the response after Elasticsearch wrote successfully. Resending a request that creates a new document with a random ID can produce duplicate records.
 
-Một số cách giảm rủi ro:
+Ways to reduce risk:
 
-- Dùng document ID ổn định theo khóa nghiệp vụ khi phù hợp.
-- Dùng `create` khi cần phát hiện document ID đã tồn tại.
-- Với update, thiết kế operation có thể chạy lặp mà không làm sai trạng thái.
-- Ghi nhận idempotency key ở tầng ứng dụng hoặc message consumer.
-- Với bulk, chỉ retry các item thất bại có thể retry; không gửi lại toàn bộ batch thành công.
+- Use deterministic document IDs derived from business keys when appropriate.
+- Use `create` when you need to detect an already existing document ID.
+- For updates, design operations so repeated runs do not corrupt state.
+- Record idempotency keys in the application layer or message consumer.
+- For bulk requests, retry only retryable failed items; never resend already succeeded items in the batch.
 
-Không phải mọi thao tác ghi đều idempotent. Ví dụ tăng một bộ đếm bằng script có thể chạy hai lần và tạo giá trị sai nếu retry sau timeout mà không xác minh trạng thái.
+Not every write is idempotent. For instance, incrementing a counter via script can run twice and produce wrong values if retried after a timeout without verifying state.
 
-## 7. Xử lý Bulk API và partial failure
+## 7. Handling Bulk API and Partial Failures
 
-Bulk API có thể trả HTTP thành công cho toàn bộ request nhưng một hoặc nhiều item bên trong thất bại. Vì vậy, cần kiểm tra `errors()` và từng item:
+The Bulk API can return an HTTP success for the overall request while one or more items inside fail. Always inspect `errors()` and every item:
 
 ```java
 BulkResponse response = client.bulk(bulkRequest);
@@ -286,34 +286,34 @@ if (response.errors()) {
 }
 ```
 
-Không log document source hoặc nội dung lỗi chứa dữ liệu nhạy cảm nếu chưa redact. Với từng item lỗi:
+Do not log document sources or error messages containing sensitive data unless redacted. For each failed item:
 
-- Lỗi mapping/validation: đưa vào dead-letter hoặc sửa dữ liệu; không retry nguyên trạng.
-- `429` hoặc lỗi tạm thời: retry item đó với backoff và giới hạn số lần.
-- `409` conflict: xử lý theo semantics của create/update và version.
-- Lỗi index không tồn tại hoặc quyền truy cập: sửa cấu hình hoặc phân quyền trước khi gửi lại.
+- Mapping/validation errors: route to dead-letter or fix data; do not retry raw payload.
+- `429` or transient errors: retry that item with bounded backoff.
+- `409` conflict: handle per create/update and versioning semantics.
+- Missing index or permission errors: fix configuration or privileges before resending.
 
-Giữ lại document ID, operation type và trạng thái lỗi đã được redact để có thể điều tra. Không chỉ kiểm tra HTTP status của Bulk API rồi coi toàn bộ batch thành công.
+Retain the redacted document ID, operation type, and error status for investigation. Never check only the Bulk API's HTTP status and treat the whole batch as successful.
 
-## 8. Kết hợp retry với circuit breaker và backpressure
+## 8. Combining Retries with Circuit Breakers and Backpressure
 
-Khi Elasticsearch quá tải, retry có thể khiến tải tăng nhanh hơn năng lực xử lý. Circuit breaker tạm ngừng gọi downstream sau khi tỷ lệ lỗi hoặc latency vượt ngưỡng, cho hệ thống thời gian hồi phục. Backpressure giới hạn số request đang chờ hoặc tốc độ producer gửi bulk.
+When Elasticsearch is overloaded, retries can add load faster than the cluster recovers. A circuit breaker pauses downstream calls once error rates or latencies cross a threshold, giving the system time to stabilize. Backpressure bounds pending requests or throttles bulk producer rates.
 
-Một luồng xử lý thường dùng:
+A common handling flow:
 
-1. Giới hạn concurrency ở application worker hoặc request layer.
-2. Khi gặp lỗi tạm thời, retry với backoff và jitter trong deadline.
-3. Khi lỗi vượt ngưỡng, mở circuit breaker và trả lỗi nhanh hoặc đưa công việc vào queue.
-4. Sau thời gian cool-down, cho phép một số request probe để xác định dịch vụ đã hồi phục.
-5. Khi cluster ổn định, tăng tải dần thay vì phát lại toàn bộ backlog cùng lúc.
+1. Bound concurrency at application worker or request layers.
+2. On transient errors, retry with backoff and jitter within the deadline.
+3. When failures exceed the threshold, open the circuit breaker and fail fast or enqueue work.
+4. After a cool-down period, allow probe requests to test whether the service recovered.
+5. Once the cluster stabilizes, ramp load gradually instead of replaying the entire backlog at once.
 
-Circuit breaker không thay thế timeout và retry; cả ba cần được cấu hình thống nhất. Nếu gateway timeout sau 5 giây nhưng client retry trong 30 giây, request có thể tiếp tục chạy sau khi caller đã bỏ cuộc và làm tăng tải nền.
+Circuit breakers do not replace timeouts and retries; all three must be tuned together. If an upstream gateway times out in 5 seconds while a client keeps retrying for 30 seconds, requests keep running after callers gave up and add background load.
 
-## 9. Đóng transport và quản lý vòng đời client
+## 9. Closing the Transport and Managing Client Lifecycle
 
-`ElasticsearchClient` sử dụng `ElasticsearchTransport`; với `RestClientTransport`, low-level `RestClient` quản lý connection pool và HTTP resources. Tạo một client dùng chung trong vòng đời ứng dụng, không tạo/đóng client cho từng request.
+`ElasticsearchClient` uses `ElasticsearchTransport`; with `RestClientTransport`, the low-level `RestClient` manages connection pools and HTTP resources. Create one shared client for the application lifecycle; never create/close a client per request.
 
-Ví dụ chương trình độc lập:
+Standalone program example:
 
 ```java
 RestClient restClient = RestClient.builder(
@@ -334,11 +334,11 @@ try {
 }
 ```
 
-Trong cách sở hữu này, transport chịu trách nhiệm đóng low-level client bên dưới. Không đóng cùng tài nguyên từ nhiều nơi hoặc gọi `close()` sau mỗi request.
+Under this ownership model, the transport is responsible for closing the underlying low-level client. Do not close the same resource from multiple places or call `close()` after every request.
 
 ### Spring Boot singleton bean
 
-Trong Spring Boot, đăng ký transport như singleton bean và để Spring đóng khi application context dừng:
+In Spring Boot, register the transport as a singleton bean and let Spring close it when the application context stops:
 
 ```java
 @Configuration
@@ -364,24 +364,24 @@ public class ElasticsearchConfiguration {
 }
 ```
 
-Trong production, bổ sung CA, API key, timeout và metrics vào cấu hình tạo `RestClient`. Chỉ transport bean sở hữu trách nhiệm đóng tài nguyên; `ElasticsearchClient` bean sử dụng transport nhưng không tự đóng nó.
+In production, add CA trust, API key, timeouts, and metrics when building `RestClient`. Only the transport bean owns closing the resource; the `ElasticsearchClient` bean uses the transport without closing it itself.
 
-### Đóng client khi ứng dụng dừng
+### Closing the client on application shutdown
 
-Một quy trình shutdown an toàn nên:
+A safe shutdown sequence should:
 
-1. Đưa ứng dụng ra khỏi load balancer/readiness để không nhận request mới.
-2. Dừng consumer, scheduler và producer tạo thêm request Elasticsearch.
-3. Chờ các request đang chạy hoàn tất trong thời gian grace period.
-4. Hoàn tất hoặc hủy tác vụ async theo chính sách; đóng các PIT đang mở nếu ứng dụng sở hữu chúng.
-5. Đóng `ElasticsearchTransport` đúng một lần.
-6. Ghi log kết quả shutdown và để process kết thúc.
+1. Remove the application from load balancers/readiness probes so no new traffic arrives.
+2. Stop consumers, schedulers, and producers generating new Elasticsearch requests.
+3. Wait for in-flight requests to complete within a grace period.
+4. Complete or cancel async tasks per policy; close any open PITs owned by the application.
+5. Close `ElasticsearchTransport` exactly once.
+6. Log the shutdown outcome and allow the process to exit.
 
-Không đóng transport khi `CompletableFuture` hoặc request đồng bộ vẫn đang dùng connection pool. Nếu thời gian chờ shutdown hết hạn, cần có chính sách rõ ràng cho request còn lại thay vì để tài nguyên tiếp tục sống ngoài vòng đời process.
+Do not close the transport while `CompletableFuture` calls or synchronous requests are still using the connection pool. If the shutdown grace period expires, apply an explicit policy for remaining requests rather than leaving resources dangling outside the process lifecycle.
 
-## 10. Async operation và shutdown
+## 10. Async Operations and Shutdown
 
-`ElasticsearchAsyncClient` dùng chung transport. Khi gửi request bất đồng bộ, cần theo dõi cả thời gian hoàn tất và lỗi trong callback:
+`ElasticsearchAsyncClient` shares the transport. When dispatching asynchronous requests, monitor both completion latency and errors in callbacks:
 
 ```java
 CompletableFuture<SearchResponse<Product>> future =
@@ -403,55 +403,55 @@ future.whenComplete((response, error) -> {
 });
 ```
 
-Ví dụ giả định `asyncClient` và `requestFailureCounter` đã được cấu hình. Trong thực tế, ghi nhận metric duration từ lúc gửi đến lúc future hoàn tất, phân loại exception và bảo đảm callback không log dữ liệu nhạy cảm.
+The snippet assumes `asyncClient` and `requestFailureCounter` are configured. In practice, record duration from submission to future completion, classify exceptions, and ensure callbacks never log sensitive data.
 
-Khi shutdown, ngừng tạo future mới và chờ các future đang chạy trong giới hạn thời gian. Không gọi `transport.close()` ngay sau khi submit request vì thao tác async có thể chưa hoàn tất.
+During shutdown, stop creating new futures and wait for running futures within a bounded timeout. Do not call `transport.close()` immediately after submitting requests because async operations may still be in progress.
 
-## 11. Cảnh báo và SLO gợi ý
+## 11. Recommended Alerts and SLOs
 
-Không nên cảnh báo chỉ dựa vào một request lỗi đơn lẻ. Nên kết hợp error rate, latency percentile và throughput trong một cửa sổ thời gian:
+Do not alert on a single failed request. Combine error rates, latency percentiles, and throughput over a time window:
 
-| Tín hiệu | Cảnh báo gợi ý | Điều tra tiếp |
+| Signal | Suggested alert | Next investigation |
 |---|---|---|
-| Search p95/p99 vượt SLO liên tục | Latency degradation | Query, shard fan-out, search queue, CPU/heap |
-| Tỷ lệ `429` tăng | Rejection/backpressure | Bulk concurrency, write/search pool và indexing pressure |
-| I/O error hoặc timeout tăng | Transport instability | Node failure, network, proxy và server logs |
-| Retry rate tăng liên tục | Downstream không ổn định hoặc tải quá cao | Failure listener, cluster health, node stats |
-| Bulk item failure tăng | Partial write failure | Phân loại item error, mapping và quyền |
-| In-flight request không giảm | Request bị treo hoặc concurrency vượt năng lực | Client timeout, socket timeout, server task và pool |
-| Shutdown không hoàn tất trong grace period | Request/future còn sống hoặc consumer chưa dừng | In-flight tracking, PIT cleanup và thứ tự shutdown |
+| Search p95/p99 persistently exceeds SLO | Latency degradation | Queries, shard fan-out, search queues, CPU/heap |
+| Rising `429` rate | Rejection/backpressure | Bulk concurrency, write/search pools, and indexing pressure |
+| Rising I/O errors or timeouts | Transport instability | Node failures, network, proxies, and server logs |
+| Persistently elevated retry rate | Unstable downstream or overload | Failure listener, cluster health, node stats |
+| Rising Bulk item failures | Partial write failures | Classify item errors, mappings, and permissions |
+| In-flight requests not draining | Hung requests or concurrency exceeding capacity | Client timeouts, socket timeouts, server tasks, and pools |
+| Shutdown fails to finish within grace period | Active requests/futures or unstopped consumers | In-flight tracking, PIT cleanup, and shutdown ordering |
 
-Ngưỡng cụ thể phải dựa trên baseline và SLO của service. Tách cảnh báo cho lỗi authentication/authorization khỏi lỗi transport để tránh retry tự động khi credential hoặc quyền sai.
+Specific thresholds must be grounded in your service's baseline and SLOs. Separate alerts for authentication/authorization errors from transport errors so automated systems do not retry bad credentials or missing permissions.
 
-## 12. Các lỗi vận hành thường gặp
+## 12. Common Operational Mistakes
 
-| Sai lầm | Hậu quả | Cách làm phù hợp |
+| Mistake | Consequence | Proper practice |
 |---|---|---|
-| Log toàn bộ request/response | Lộ API key, dữ liệu cá nhân hoặc payload lớn | Log metadata, request ID và error class đã redact |
-| Dùng query/user ID làm metric tag | Cardinality tăng mạnh | Chỉ dùng tag có tập giá trị nhỏ; dùng trace/log cho chi tiết |
-| Retry mọi exception | Lặp request sai và khuếch đại tải | Phân loại lỗi, bounded retry và deadline |
-| Retry write sau timeout mà không có idempotency | Document trùng hoặc update lặp | ID ổn định và xác minh trạng thái trước khi retry |
-| Chỉ kiểm tra HTTP status của Bulk API | Bỏ sót item lỗi trong response | Kiểm tra `errors()` và từng item |
-| Tạo client trong mỗi request | Tốn handshake, socket và thread; dễ rò rỉ pool | Dùng singleton client/transport |
-| Đóng cả RestClient và transport từ nhiều nơi | Double-close và quản lý vòng đời khó hiểu | Chỉ định một owner đóng transport |
-| Đóng transport ngay khi nhận SIGTERM | Request/future đang chạy bị lỗi | Drain in-flight rồi mới đóng |
-| Bật wire logging thường trực | Lộ dữ liệu và tăng log volume | Chỉ bật có thời hạn trong môi trường kiểm soát |
+| Logging full requests/responses | Leaks API keys, PII, or huge payloads | Log redacted metadata, request IDs, and error classes |
+| Using query/user IDs as metric tags | Explodes cardinality | Use only small-cardinality tags; use traces/logs for specifics |
+| Retrying every exception | Repeats invalid requests and amplifies load | Classify errors, bound retries, and enforce deadlines |
+| Retrying writes after timeout without idempotency | Duplicate documents or double updates | Use stable IDs and verify state before retrying |
+| Checking only Bulk API HTTP status | Misses item-level failures in responses | Inspect `errors()` and every item |
+| Creating a client per request | Wastes handshakes, sockets, and threads; leaks pools | Share a singleton client/transport |
+| Closing both `RestClient` and transport from multiple places | Double-close and confusing lifecycle ownership | Designate one owner to close the transport |
+| Closing transport immediately on `SIGTERM` | Breaks in-flight requests/futures | Drain in-flight work before closing |
+| Leaving wire logging permanently enabled | Exposes sensitive data and inflates log volume | Enable only for time-boxed troubleshooting in controlled environments |
 
-## 13. Checklist production
+## 13. Production Checklist
 
-- [ ] Log operation, request ID, elapsed time và outcome; redact credential/payload nhạy cảm.
-- [ ] Theo dõi request count, latency p95/p99, error rate, retry và in-flight requests.
-- [ ] Dùng metric tag cardinality thấp; không tag request ID hoặc document ID.
-- [ ] Đối chiếu client metrics với Elasticsearch node/cluster stats.
-- [ ] Ghi nhận node failure bằng listener nếu dùng low-level REST client.
-- [ ] Phân loại 4xx, 429, 5xx, IOException và timeout trước khi retry.
-- [ ] Dùng exponential backoff, jitter, max attempts và overall deadline.
-- [ ] Thiết kế idempotency cho thao tác ghi có thể được retry.
-- [ ] Kiểm tra từng item trong Bulk response.
-- [ ] Giới hạn concurrency và có backpressure/circuit breaker khi cần.
-- [ ] Dùng một transport/client dùng chung trong application lifetime.
-- [ ] Chỉ định một owner đóng transport và không double-close.
-- [ ] Dừng nhận request mới, drain in-flight và hoàn tất async trước shutdown.
-- [ ] Đóng PIT và các tài nguyên phụ thuộc trước khi đóng transport.
+- [ ] Log operation, request ID, elapsed time, and outcome; redact credentials and sensitive payloads.
+- [ ] Track request counts, p95/p99 latencies, error rates, retries, and in-flight requests.
+- [ ] Use low-cardinality metric tags; never tag by request ID or document ID.
+- [ ] Correlate client metrics with Elasticsearch node/cluster stats.
+- [ ] Record node failures with a listener if using the low-level REST client.
+- [ ] Classify 4xx, 429, 5xx, `IOException`, and timeouts before retrying.
+- [ ] Use exponential backoff, jitter, max attempts, and an overall deadline.
+- [ ] Ensure idempotency for write operations that may be retried.
+- [ ] Inspect every item in Bulk responses.
+- [ ] Bound concurrency and apply backpressure/circuit breakers where needed.
+- [ ] Share one transport/client across the application lifetime.
+- [ ] Assign one owner to close the transport and avoid double-closing.
+- [ ] Stop accepting new requests, drain in-flight work, and finish async tasks before shutdown.
+- [ ] Close PITs and dependent resources before closing the transport.
 
-Logging, metrics, retry và shutdown là các phần của cùng một vòng đời kết nối. Log cần đủ ngữ cảnh nhưng không làm lộ dữ liệu; metrics cần đo latency và lỗi với cardinality thấp; retry phải có giới hạn và chỉ áp dụng khi operation an toàn; transport cần được tái sử dụng và đóng sau khi ứng dụng đã drain request. Khi các quy tắc này được thực hiện nhất quán, Java API Client dễ vận hành và điều tra sự cố hơn trong production.
+Logging, metrics, retries, and shutdown are all parts of the same connection lifecycle. Logs need enough context without leaking data; metrics must measure latency and errors with low cardinality; retries must be bounded and applied only when operations are safe; and the transport must be reused and closed only after the application has drained active requests. Applied consistently, these practices make the Java API Client far easier to operate and troubleshoot in production.

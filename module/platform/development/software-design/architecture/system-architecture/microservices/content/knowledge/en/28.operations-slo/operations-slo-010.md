@@ -1,313 +1,313 @@
-# Đo thời gian phát hiện, khôi phục và hiệu quả vận hành
+# Measuring Time to Detect, Recovery Time, and Operational Effectiveness
 
-**Nhóm kiến thức:** Vận hành và SLO trong System Architecture, Software Design và Microservices.
+**Knowledge area:** Operations and SLOs in System Architecture, Software Design, and Microservices.
 
-Một hệ thống có thể đạt thông lượng cao nhưng vẫn gây gián đoạn nghiêm trọng nếu đội ngũ phát hiện sự cố quá muộn, cảnh báo đến sai người, thiếu cách cô lập lỗi hoặc không biết khi nào giao dịch của người dùng thật sự phục hồi. Ngược lại, một hệ thống có các sự cố nhỏ được phát hiện và xử lý nhanh có thể có trải nghiệm tốt hơn, miễn là đo lường đúng mức ảnh hưởng và ngăn lỗi tái diễn.
+A system can hit high throughput yet still cause severe disruptions if teams detect incidents too late, route alerts to the wrong people, lack fault isolation, or cannot tell when user transactions have truly recovered. Conversely, a system experiencing small incidents detected and mitigated rapidly can deliver a far better experience—provided impact is measured accurately and recurrences are prevented.
 
-Để cải thiện khả năng vận hành, các đội thường đo **MTTD** (Mean Time To Detect), **MTTA** (Mean Time To Acknowledge), thời gian **mitigation**, **MTTR** (Mean Time To Recover/Restore/Resolve theo quy ước), tỷ lệ phát hiện tự động, chất lượng alert, thời lượng người dùng chịu ảnh hưởng và nỗ lực trực vận hành. Những con số này chỉ có ý nghĩa khi tất cả mọi người thống nhất **mốc bắt đầu, mốc kết thúc, nguồn chứng cứ, đơn vị, mẫu số và cách xử lý dữ liệu thiếu**.
+To improve operational effectiveness, teams commonly measure **MTTD** (Mean Time To Detect), **MTTA** (Mean Time To Acknowledge), time to **mitigate**, **MTTR** (Mean Time To Recover/Restore/Resolve by convention), automated detection coverage, alert quality, user-impact duration, and on-call toil. These numbers carry meaning only when everyone agrees on **start anchors, end anchors, evidence sources, units, denominators, and missing-data rules**.
 
-Bài học này thiết kế một quy trình đo lường sự cố có thể áp dụng cho microservices: dựng timeline, chọn SLI/SLO, đánh giá cảnh báo, đo khôi phục và tác động nghiệp vụ, viết dashboard, tính toán bằng SQL và Java, cải thiện runbook, diễn tập sự cố, phân tích postmortem và tránh những KPI tạo động cơ sai.
+This lesson designs an incident-measurement framework tailored to microservices: building timelines, selecting SLIs/SLOs, evaluating alerts, measuring recovery and business impact, building dashboards, calculating via SQL and Java, sharpening runbooks, running incident drills, analyzing postmortems, and avoiding KPIs that create perverse incentives.
 
-## 1. Đo điều gì để đưa ra quyết định tốt hơn?
+## 1. What Should We Measure to Make Better Decisions?
 
-Bắt đầu bằng những câu hỏi vận hành thật:
+Start from real operational questions:
 
-1. **Người dùng bắt đầu chịu ảnh hưởng khi nào?** Có thể là lần đầu giao dịch thất bại, tỷ lệ request tốt giảm hoặc một hàng đợi bắt đầu trễ deadline.
-2. **Hệ thống phát hiện khi nào?** Alert tự động, synthetic probe, log, đối soát dữ liệu hay khách hàng báo?
-3. **Ai nhận trách nhiệm và khi nào?** Alert được tạo, gửi thành công, ACK và bắt đầu điều tra là các mốc khác nhau.
-4. **Khi nào tác động giảm?** Tắt feature flag, chuyển traffic, rollback, giảm concurrency hay xử lý dependency lỗi?
-5. **Khi nào hành vi người dùng phục hồi?** Pod Running không bảo đảm checkout thành công hoặc dữ liệu đã đúng.
-6. **Khi nào nguyên nhân gốc được sửa?** Có thể vài ngày sau khi hệ thống đã được khôi phục bằng workaround an toàn.
-7. **Tác động rộng đến đâu?** Bao nhiêu request, tenant, user journey, business transaction và bản ghi dữ liệu bị ảnh hưởng?
-8. **Cải tiến nào có thể rút ngắn lần sự cố sau?** Số liệu phải dẫn đến thay đổi đo được.
+1. **When did users begin feeling impact?** First failed transaction, drop in good-request ratio, or a queue missing its deadline?
+2. **When did the system detect it?** Automated alert, synthetic probe, log, data reconciliation, or customer report?
+3. **Who took ownership and when?** Alert fired, notification delivered, ACK, and investigation start are distinct milestones.
+4. **When did impact drop?** Disabling a feature flag, shifting traffic, rolling back, throttling concurrency, or fixing a broken dependency?
+5. **When did user-facing behavior recover?** Pod Running does not guarantee checkout succeeds or data is accurate.
+6. **When was the root cause fixed?** Possibly days after safe workarounds restored service.
+7. **How wide was the impact?** How many requests, tenants, user journeys, business transactions, and data records were affected?
+8. **What improvements will shorten the next incident?** Metrics must drive measurable change.
 
-Mục tiêu không phải có dashboard “toàn màu xanh”, mà là giảm **mức độ và thời lượng tác động tới người dùng**, đồng thời làm phản ứng của đội ngũ đáng tin cậy và có thể lặp lại.
+The goal is not an "all-green" dashboard, but shrinking **severity and duration of user impact** while making team response reliable and repeatable.
 
-## 2. Phân biệt event, alert, incident và user impact
+## 2. Distinguishing Events, Alerts, Incidents, and User Impact
 
-| Khái niệm | Định nghĩa | Ví dụ |
+| Concept | Definition | Example |
 |---|---|---|
-| **Event** | Một trạng thái hoặc thay đổi quan sát được | Pod restart, request 500 |
-| **Signal** | Metric, log, trace hoặc probe phản ánh hoạt động | Checkout success rate giảm |
-| **Alert** | Chính sách phát thông báo khi một điều kiện được thỏa | Error-budget burn vượt ngưỡng |
-| **Incident** | Tình huống cần phối hợp ứng phó theo mức tác động/rủi ro | Thanh toán liên tục thất bại |
-| **User impact** | Trải nghiệm hoặc dữ liệu người dùng bị suy giảm | Giao dịch không hoàn thành |
-| **Mitigation** | Hành động giảm đáng kể tác động trước khi sửa tận gốc | Rollback canary, tắt feature flag |
-| **Restoration** | Dịch vụ trở lại trạng thái phục vụ theo hợp đồng | Good checkout ratio đạt lại mức cho phép |
-| **Resolution** | Vấn đề được xử lý/đóng theo quy trình | Bug được sửa và follow-up hoàn thành |
-| **Root cause** | Cơ chế hoặc tập điều kiện gây sự cố | Retry storm làm cạn DB pool |
+| **Event** | Observable state or change | Pod restart, HTTP 500 request |
+| **Signal** | Metric, log, trace, or probe reflecting behavior | Checkout success rate drops |
+| **Alert** | Policy firing a notification when a condition holds | Error-budget burn exceeds threshold |
+| **Incident** | Situation requiring coordinated response per impact/risk | Payments continuously failing |
+| **User impact** | Degraded user experience or data | Transactions failing to complete |
+| **Mitigation** | Action significantly reducing impact prior to root fix | Canary rollback, flag disabled |
+| **Restoration** | Service returns to contract-compliant serving | Good checkout ratio back in bounds |
+| **Resolution** | Issue handled/closed per workflow | Bug fixed and follow-ups complete |
+| **Root cause** | Mechanism or set of conditions causing the incident | Retry storm exhausting DB pool |
 
-Không phải alert nào cũng là incident. Một spike CPU có thể bình thường; một lỗi business logic âm thầm có thể không có alert nào. Nếu chỉ tính incident được hệ thống alert mở, đội vận hành có thể vô tình **bỏ sót những sự cố không phát hiện tự động** và tạo ra MTTD thấp giả.
+Not every alert is an incident. A CPU spike can be benign; a silent business-logic bug might trigger zero alerts. Counting only alert-opened incidents can accidentally **omit undetected outages** and produce an artificially low MTTD.
 
-Khi ghi sự cố, nên lưu dịch vụ, severity, phạm vi, người phụ trách, nguồn phát hiện, loại lỗi, các mốc và bằng chứng. Không coi việc ticket được đóng là bằng chứng người dùng đã phục hồi.
+When logging incidents, record service, severity, scope, owner, detection source, failure category, timestamps, and evidence. Never treat ticket closure as proof of user recovery.
 
-## 3. Timeline chuẩn cho một sự cố
+## 3. Standard Timeline for an Incident
 
 ~~~mermaid
 flowchart LR
-    A["T0: bắt đầu tác động"] --> B["T1: phát hiện"]
-    B --> C["T2: nhận trách nhiệm / ACK"]
-    C --> D["T3: giảm tác động"]
-    D --> E["T4: khôi phục mức phục vụ"]
-    E --> F["T5: xử lý nguyên nhân và đóng"]
+    A["T0: impact starts"] --> B["T1: detected"]
+    B --> C["T2: acknowledged / ACK"]
+    C --> D["T3: mitigated"]
+    D --> E["T4: service restored"]
+    E --> F["T5: root cause fixed and closed"]
 ~~~
 
-Một bộ thời lượng có thể định nghĩa như sau:
+Durations can be defined as:
 
 ~~~text
 Time to detect       = T1 - T0
-Time to acknowledge  = T2 - thời điểm alert được chọn
+Time to acknowledge  = T2 - chosen alert timestamp
 Time to mitigate     = T3 - T0
 Time to restore      = T4 - T0
 Post-restoration     = T5 - T4
 ~~~
 
-Có tổ chức định nghĩa time-to-mitigate từ lúc detect thay vì impact start; có tổ chức định nghĩa MTTR từ lúc incident declared. Những cách đo đó đều có thể hữu ích khi ghi rõ, nhưng **không trộn số đo khác định nghĩa trong cùng báo cáo**.
+Some organizations anchor time-to-mitigate at detection rather than impact start; others anchor MTTR at incident declaration. Both are valid if documented explicitly, yet **never mix metrics with differing definitions in the same report**.
 
-Các mốc bổ sung giúp tìm nút thắt:
-- firstSignalAt, alertFiredAt, notificationDeliveredAt.
-- acknowledgedAt, investigationStartedAt.
-- mitigationStartedAt, mitigationEffectiveAt.
-- restoredAt, recoveryConfirmedAt.
-- backlogClearedAt, dataReconciledAt.
-- closedAt, permanentFixDeployedAt.
+Additional milestones expose bottlenecks:
+- `firstSignalAt`, `alertFiredAt`, `notificationDeliveredAt`.
+- `acknowledgedAt`, `investigationStartedAt`.
+- `mitigationStartedAt`, `mitigationEffectiveAt`.
+- `restoredAt`, `recoveryConfirmedAt`.
+- `backlogClearedAt`, `dataReconciledAt`.
+- `closedAt`, `permanentFixDeployedAt`.
 
-Một incident không có alert sẽ không có mốc MTTA. Giá trị thiếu phải là **NULL/unknown/not applicable**, không tự điền 0 để làm trung bình đẹp hơn.
+An incident with no alert has no MTTA. Missing values must be **NULL/unknown/not applicable**, never filled with 0 to flatter averages.
 
-## 4. MTTD: thời gian phát hiện
+## 4. MTTD: Mean Time To Detect
 
-**MTTD – Mean Time To Detect** thường là trung bình thời gian từ khi tác động bắt đầu đến khi tín hiệu đáng tin đầu tiên được nhận biết theo quy ước:
+**MTTD – Mean Time To Detect** typically averages elapsed time from impact start to the first reliable detection signal per convention:
 
 \[
 MTTD = \frac{\sum_{i=1}^{N}(t_{\mathrm{detected},i}-t_{\mathrm{impactStart},i})}{N}
 \]
 
-N là số sự cố trong phạm vi có đủ mốc và hợp lệ. Cần công bố cả tổng số incident lẫn số có dữ liệu để tránh thiên lệch.
+`N` is the count of in-scope incidents with valid timestamps. Publish both total incident count and measured-data count to expose selection bias.
 
-Ví dụ: một bug deploy lúc 09:00, lỗi checkout bắt đầu lúc 09:04, alert phát lúc 09:06 và người trực mở dashboard lúc 09:08. Nếu detect là first reliable alert, time to detect = 2 phút. Nếu detect chỉ tính khi con người nhận ra, time to detect = 4 phút. Không nên nói cả hai đều là MTTD mà không ghi định nghĩa.
+Example: a bug deploys at 09:00, checkout errors start at 09:04, an alert fires at 09:06, and on-call opens the dashboard at 09:08. If detection anchors on first reliable alert, time to detect = 2 minutes. If it anchors on human awareness, time to detect = 4 minutes. Never call both MTTD without specifying the definition.
 
-### 4.1. T0 có thể không chính xác tuyệt đối
+### 4.1. T0 May Not Be Exact to the Second
 
-Với HTTP 5xx, có thể lấy request đầu tiên xấu hoặc điểm SLI lệch rõ. Với lỗi dữ liệu âm thầm, hệ thống có thể chỉ biết lỗi phát sinh trong khoảng 09:00–10:00 vì job đối soát chạy mỗi giờ.
+For HTTP 5xx, you can use the first bad request or clear SLI drop. For silent data bugs, you may only know corruption began between 09:00 and 10:00 because hourly reconciliation caught it.
 
-Các nguồn ước lượng T0:
-- Metric good/bad events trong bucket thời gian.
-- Synthetic probe đầu tiên lỗi và lần cuối cùng còn tốt.
-- Log request, trace và sự kiện nghiệp vụ.
-- Dữ liệu reconciliation với record sớm nhất sai.
-- Thời điểm phát hành config/code được xác minh có liên quan.
-- Dữ liệu từ hệ thống đối tác hoặc báo cáo khách hàng.
+Sources for estimating T0:
+- Good/bad event metrics in time buckets.
+- First failing synthetic probe and last passing probe.
+- Request logs, traces, and business events.
+- Earliest corrupted record from reconciliation.
+- Verified release timestamp of an implicated config/code change.
+- Partner system timestamps or customer reports.
 
-Nếu thời điểm bắt đầu chỉ có thể nằm trong một khoảng, hãy lưu **độ bất định và cách ước lượng**, không bịa mốc chính xác đến từng giây. Đối với lỗi được phát hiện trước khi ảnh hưởng người dùng bằng canary, nên theo dõi **near miss/prevented incident** riêng; không tính thời lượng âm để kéo MTTD xuống.
+When start time lies only within an interval, store **uncertainty bounds and estimation method** rather than inventing second-level precision. For defects caught by canaries prior to user impact, track **near misses / prevented incidents** separately; never feed negative durations into MTTD to drag averages down.
 
-### 4.2. T1 khác với lúc alert hiển thị
+### 4.2. T1 Differs from When the Pager Rings
 
-Alert có thể được chờ thêm nhiều phút để xác nhận điều kiện, bị routing sai, bị suppression hoặc không đến được thiết bị on-call. Nên lưu riêng:
-- Tín hiệu đầu tiên thể hiện lỗi.
+Alerts can wait multiple minutes to confirm conditions, misroute, be suppressed, or fail delivery to on-call devices. Track separately:
+- First signal showing degradation.
 - Alert rule fired.
-- Pager nhận/đưa thông báo.
-- Người trực ACK.
-- Người trực bắt đầu điều tra.
+- Pager received/delivered notification.
+- Responder ACKed.
+- Responder began investigating.
 
-Chúng giúp phân biệt **vấn đề quan sát** với **vấn đề chuyển thông báo** hoặc **vấn đề phối hợp**.
+This separates **observability gaps** from **notification-delivery delays** or **coordination bottlenecks**.
 
-## 5. MTTA: nhận trách nhiệm sự cố
+## 5. MTTA: Acknowledging Incident Ownership
 
-**MTTA – Mean Time To Acknowledge** thường đo từ lúc alert phát/gửi đến khi người trực ACK:
+**MTTA – Mean Time To Acknowledge** typically measures from alert fired/delivered to responder ACK:
 
 \[
 MTTA = \frac{\sum_i(t_{\mathrm{ack},i}-t_{\mathrm{alert},i})}{N_{\mathrm{ack}}}
 \]
 
-Nếu alert fired 10:00, notification delivered 10:01, ACK 10:04 thì time-to-ACK là 4 phút tính từ fired hoặc 3 phút tính từ delivered. Chính sách đo phải chọn một mốc rõ ràng.
+If an alert fires at 10:00, delivers at 10:01, and is ACKed at 10:04, time-to-ACK is 4 minutes from fired or 3 minutes from delivered. Measurement policy must pick one clear anchor.
 
-**ACK không phải là khắc phục.** Một người có thể bấm ACK trong 10 giây nhưng chờ thêm 30 phút mới có dữ liệu điều tra hoặc quyền rollback. Vì thế nên theo dõi thêm:
-- Thời gian từ ACK đến bắt đầu triage.
-- Tỷ lệ page sai người.
-- Số lần escalation và handoff.
-- Tỷ lệ alert không được ACK.
-- Thời gian đến quyết định mitigation đầu tiên.
+**ACK is not remediation.** Someone can click ACK in 10 seconds and wait 30 minutes for triage data or rollback permissions. Also track:
+- Time from ACK to triage start.
+- Misrouted page rate.
+- Escalation and handoff counts.
+- Unacknowledged alert rate.
+- Time to first mitigation decision.
 
-Nếu chỉ ép người trực ACK càng nhanh càng tốt, MTTA có thể giảm mà tác động người dùng không thay đổi.
+Pressuring responders solely to click ACK faster shrinks MTTA without helping users at all.
 
-## 6. Thời gian mitigation: giảm tác động trước khi sửa tận gốc
+## 6. Time to Mitigate: Reducing Impact Before Root Fix
 
-Mitigation có thể là:
-- Dừng rollout hoặc rollback image/config.
-- Tắt tính năng có thể tắt an toàn.
-- Chuyển traffic khỏi region hỏng.
-- Giảm concurrency để bảo vệ dependency.
-- Cô lập tenant hoặc tác vụ gây tải bất thường.
-- Tắt chức năng tùy chọn trong khi giữ chức năng cốt lõi.
-- Tạm chuyển sang chế độ chỉ đọc nếu hợp đồng cho phép.
+Mitigations include:
+- Halting rollouts or rolling back images/configs.
+- Turning off safely toggleable features.
+- Shifting traffic out of a failing region.
+- Throttling concurrency to protect dependencies.
+- Isolating noisy tenants or abnormal jobs.
+- Disabling optional features while preserving core flows.
+- Switching temporarily to read-only mode if contracts allow.
 
-Ví dụ một sự cố:
-- 10:00 checkout lỗi 80%.
-- 10:05 phát hiện.
-- 10:10 tắt nhánh tính năng lỗi, tỷ lệ lỗi giảm còn 20%.
-- 10:20 phục hồi đường thanh toán, lỗi trở lại baseline.
+Example timeline:
+- 10:00 checkout fails 80%.
+- 10:05 detected.
+- 10:10 broken feature branch disabled; error rate drops to 20%.
+- 10:20 payment path restored; errors return to baseline.
 
-Mốc 10:10 là **first meaningful mitigation**, nhưng chưa phải restored. Nếu chọn time to mitigate từ impactStart, kết quả là 10 phút; time to restore là 20 phút.
+10:10 is **first meaningful mitigation**, not yet restored. Anchoring time-to-mitigate at `impactStart` yields 10 minutes; time-to-restore is 20 minutes.
 
-Hãy định nghĩa mitigation là **khi tác động thực sự giảm** theo metric/đánh giá đã định, không chỉ khi lệnh rollback bắt đầu chạy. Có thể lưu nhiều mitigation event với phạm vi giảm tác động ở từng giai đoạn.
+Define mitigation as **when impact measurably drops** per agreed metrics/criteria, not merely when a rollback command starts executing. Multiple mitigation events can be logged with per-stage impact reductions.
 
-## 7. MTTR: chữ R có thể có nhiều nghĩa
+## 7. MTTR: "R" Carries Multiple Meanings
 
-| Tên đầy đủ | Kết thúc tại | Mục đích |
+| Full Name | Ends At | Purpose |
 |---|---|---|
-| Mean Time To **Respond** | Bắt đầu phản ứng | Hiệu quả paging/triage |
-| Mean Time To **Repair** | Thành phần được sửa | Thời gian sửa tài nguyên |
-| Mean Time To **Restore/Recover** | Dịch vụ phục vụ lại theo hợp đồng | Phục hồi đối với người dùng |
-| Mean Time To **Resolve** | Ticket/incident được đóng | Quy trình xử lý toàn bộ |
+| Mean Time To **Respond** | Response begins | Paging/triage efficiency |
+| Mean Time To **Repair** | Component fixed | Resource repair duration |
+| Mean Time To **Restore/Recover** | Service serving per contract | User-facing recovery |
+| Mean Time To **Resolve** | Ticket/incident closed | End-to-end administrative cycle |
 
-Trong bài này, **MTTRestore** là trung bình khoảng từ impact start đến restored, nhằm tránh mơ hồ.
+In this lesson, **MTTRestore** denotes the mean interval from impact start to restored to eliminate ambiguity.
 
 \[
 MTTRestore = \frac{\sum_{i=1}^{N}(t_{\mathrm{restored},i}-t_{\mathrm{impactStart},i})}{N}
 \]
 
-Cần nhấn mạnh: rollback làm checkout bình thường sau 12 phút, còn code fix được merge sau hai ngày. Thời gian phục hồi tác động là 12 phút; thời gian sửa tận gốc không nên gộp vào metric đó.
+Emphasize: a rollback restores checkout in 12 minutes while the permanent code fix merges two days later. User-impact recovery is 12 minutes; permanent fix lead time does not belong inside that metric.
 
-### 7.1. Phục hồi phải dựa trên trải nghiệm, không dựa trên Pod Running
+### 7.1. Recovery Must Rest on Experience, Not Pod Running
 
-Những trạng thái sau chưa đủ chứng minh restored:
-- Container khởi động được nhưng readiness không đạt.
-- API trả HTTP 200 nhưng payload sai.
-- Consumer chạy lại nhưng tồn 100.000 message quá hạn.
-- Giao dịch mới thành công nhưng giao dịch cũ chưa được đối soát.
-- Region A khỏe nhưng region B vẫn lỗi.
-- Cache vẫn trả dữ liệu stale vượt giới hạn được phép.
+These states do not prove restored:
+- Containers booted yet fail readiness.
+- APIs return HTTP 200 with wrong payloads.
+- Consumers run again while 100,000 overdue messages sit queued.
+- New transactions succeed while prior ones remain unreconciled.
+- Region A looks healthy while Region B still fails.
+- Caches keep serving data stale beyond allowed limits.
 
-Restoration nên được xác nhận qua **SLI và critical user journey**. Nếu cần cửa sổ xác minh (ví dụ SLI ổn định trong nhiều phút với đủ traffic), ghi rõ quy tắc và có thể lưu cả mốc first-healthy lẫn confirmed-recovery.
+Verify restoration via **SLIs and critical user journeys**. Where an observation window is required (e.g., SLIs stable over several minutes of real traffic), state the rule and store both `first-healthy` and `confirmed-recovery` if helpful.
 
-### 7.2. Một sự cố tái phát sau vài phút
+### 7.2. An Incident Flapping Back After Minutes
 
-Nếu trạng thái healthy kéo dài 30 giây rồi lỗi trở lại, có nên coi là hai incident? Cần chính sách ổn định, ví dụ recovery confirmation window hoặc liên kết các pha lỗi cùng nguyên nhân. Không tách/gộp tùy ý chỉ để cải thiện MTTR.
+If healthy status holds for 30 seconds and breaks again, is that two separate incidents? Establish clear stability rules, such as a recovery confirmation window or merging phases sharing one root cause. Never split or merge outages arbitrarily just to polish MTTR.
 
-## 8. Tính mean, median, tail và quy mô mẫu
+## 8. Mean, Median, Tail, and Sample Size
 
-Giả sử năm thời gian khôi phục: 5, 6, 8, 10, 180 phút.
+Suppose five recovery times: 5, 6, 8, 10, 180 minutes.
 
 ~~~text
-Mean   = (5 + 6 + 8 + 10 + 180) / 5 = 41,8 phút
-Median = 8 phút
-Max    = 180 phút
+Mean   = (5 + 6 + 8 + 10 + 180) / 5 = 41.8 minutes
+Median = 8 minutes
+Max    = 180 minutes
 ~~~
 
-Mean cho thấy sự cố dài ảnh hưởng đáng kể đến tổng thời gian; median cho biết incident điển hình. Cả hai đều hữu ích. Khi đủ mẫu, thêm p75, p90, p95; với rất ít sự cố, percentile cao không đáng tin để diễn giải như xu hướng.
+Mean highlights how long outages dominate total downtime; median reflects the typical incident. Both are valuable. With sufficient samples, add p75, p90, and p95; with tiny counts, high percentiles cannot reliably represent trends.
 
-Một báo cáo nên ghi:
-- Mean, median, max và count.
-- Số incident có/thiếu timestamp hợp lệ.
-- Incident còn mở trong kỳ.
-- Severity và dịch vụ/critical journey.
-- Nguồn phát hiện và nhóm nguyên nhân.
-- Phạm vi tác động và business impact.
+Reports should state:
+- Mean, median, max, and count.
+- Count of incidents with valid vs. missing timestamps.
+- Incidents still open at period close.
+- Severity and service/critical journey.
+- Detection source and root-cause category.
+- Scope and business impact.
 
-**Survivorship/censoring bias:** nếu chỉ tính incident đã đóng trong tháng và bỏ một incident kéo dài chưa phục hồi, trung bình có thể thấp giả. Cần báo incident còn mở và thời gian tác động tính đến cuối kỳ, không tự gán restoredAt.
+**Survivorship/censoring bias:** counting only closed incidents within a month while dropping an ongoing 8-hour outage artificially lowers averages. Report open incidents separately with impact elapsed through period end, never fabricating `restoredAt`.
 
-## 9. Tính toán ví dụ ba sự cố
+## 9. Worked Calculation Across Three Incidents
 
-| ID | Impact start | Detected/alert | ACK | Mitigation | Restored |
+| ID | Impact Start | Detected/Alert | ACK | Mitigation | Restored |
 |---|---|---|---|---|---|
 | INC-101 | 09:00 | 09:03 | 09:05 | 09:12 | 09:20 |
 | INC-102 | 13:00 | 13:10 | 13:12 | 13:20 | 13:30 |
 | INC-103 | 17:00 | 17:02 | 17:03 | 17:07 | 17:10 |
 
-Giả sử trong ví dụ detectedAt = alertFiredAt cho cả ba, ta có:
+Assuming `detectedAt = alertFiredAt` for all three in this example:
 
-| ID | Detect | ACK | Mitigate từ impact | Restore |
+| ID | Detect | ACK | Mitigate from Impact | Restore |
 |---|---:|---:|---:|---:|
-| INC-101 | 3 phút | 2 phút | 12 phút | 20 phút |
-| INC-102 | 10 phút | 2 phút | 20 phút | 30 phút |
-| INC-103 | 2 phút | 1 phút | 7 phút | 10 phút |
-| **Mean** | **5 phút** | **1,67 phút** | **13 phút** | **20 phút** |
+| INC-101 | 3 min | 2 min | 12 min | 20 min |
+| INC-102 | 10 min | 2 min | 20 min | 30 min |
+| INC-103 | 2 min | 1 min | 7 min | 10 min |
+| **Mean** | **5 min** | **1.67 min** | **13 min** | **20 min** |
 
 ~~~text
-MTTD = (3 + 10 + 2) / 3 = 5 phút
-MTTA = (2 + 2 + 1) / 3 ≈ 1,67 phút
-MTTM = (12 + 20 + 7) / 3 = 13 phút
-MTTRestore = (20 + 30 + 10) / 3 = 20 phút
+MTTD = (3 + 10 + 2) / 3 = 5 minutes
+MTTA = (2 + 2 + 1) / 3 ≈ 1.67 minutes
+MTTM = (12 + 20 + 7) / 3 = 13 minutes
+MTTRestore = (20 + 30 + 10) / 3 = 20 minutes
 ~~~
 
-Đây là dữ liệu minh họa, không phải ngưỡng chuẩn. Nếu INC-102 ảnh hưởng toàn bộ thanh toán trong khi hai incident còn lại chỉ liên quan một tenant thử nghiệm, kết quả mean chưa phản ánh độ rộng tác động. Cần phân tích theo severity/scope.
+These numbers are illustrative, not benchmark targets. If INC-102 broke all global payments while the other two hit a single test tenant, simple means obscure impact breadth. Slice by severity and scope.
 
-Lưu timestamp có timezone hoặc dạng **Instant UTC**; không trừ chuỗi giờ địa phương nếu incident đi qua nửa đêm hoặc timezone. Đồng bộ đồng hồ và lưu nguyên gốc của từng mốc khi có chỉnh sửa.
+Store timestamps with timezones or as **UTC Instants**; never subtract local clock strings across midnight or timezone boundaries. Synchronize clocks and keep original audit logs when timestamps are refined.
 
-## 10. SLI, SLO và error budget
+## 10. SLIs, SLOs, and Error Budgets
 
-**SLI** là phép đo hành vi dịch vụ, ví dụ tỷ lệ request tốt, độ trễ, độ tươi mới dữ liệu hoặc tỷ lệ job hoàn thành đúng hạn.
+An **SLI** measures service behavior, such as good request ratio, latency, data freshness, or timely job completion.
 
-**SLO** là mục tiêu cho một SLI trong cửa sổ xác định, ví dụ tỷ lệ checkout tốt đạt ít nhất 99,9% trong 30 ngày.
+An **SLO** targets an SLI over a window, e.g., checkout good ratio >= 99.9% over 30 days.
 
-**Error budget** là tỷ lệ/số lượng lỗi cho phép tương ứng với mục tiêu đó. Ví dụ:
+An **error budget** is the allowable miss fraction/count matching that target. For example:
 
 \[
 SLI = \frac{\mathrm{Good\ eligible\ attempts}}{\mathrm{All\ eligible\ attempts}}
 \]
 
-Định nghĩa **eligible** và **good** phải được chốt theo nghiệp vụ. HTTP 4xx do người dùng nhập sai không nhất thiết là lỗi dịch vụ; HTTP 200 nhưng payment không được ghi có thể là bad event.
+Definitions of **eligible** and **good** must follow business rules. Client-input 4xx errors are not necessarily service failures; HTTP 200 responses failing to record payments can be bad events.
 
-Với SLO=99,9%:
-
-~~~text
-Allowed bad fraction = 1 - 0,999 = 0,001 = 0,1%
-~~~
-
-Nếu minh họa availability theo thời gian liên tục với tháng 30 ngày:
+With SLO = 99.9%:
 
 ~~~text
-30 ngày = 43.200 phút
-43.200 × 0,001 = 43,2 phút tương đương downtime
+Allowed bad fraction = 1 - 0.999 = 0.001 = 0.1%
 ~~~
 
-Đây là **phép quy đổi đơn giản**. Nếu SLI theo request, error budget tương ứng số request xấu trên tổng request đủ điều kiện và phụ thuộc lưu lượng. Năm phút outage giờ cao điểm có thể tiêu hao budget nhiều hơn năm phút giờ ít traffic.
+Illustrating continuous time-based availability over a 30-day month:
 
-### 10.1. MTTD/MTTR không thay thế SLO
+~~~text
+30 days = 43,200 minutes
+43,200 × 0.001 = 43.2 minutes equivalent downtime
+~~~
 
-Một tháng có 2 sự cố, tháng khác có 40 sự cố. Dù MTTD và MTTR trung bình đều giống nhau, mức độ ảnh hưởng tới người dùng rất khác. Do đó cần đo đồng thời:
-- Availability/latency/data correctness SLI.
-- Error budget consumed/remaining.
-- Incident count và severity.
-- Thời gian phát hiện/khôi phục.
-- Phạm vi tác động.
+This is a **simple time conversion**. For request-based SLIs, error budgets count bad requests over eligible requests and scale with traffic. Five minutes of outage at peak burns far more budget than five quiet overnight minutes.
 
-Ngược lại, SLO đạt trong một tháng ít sự cố không chứng minh hệ thống phát hiện tốt một lỗi hiếm khi xảy ra.
+### 10.1. MTTD/MTTR Do Not Replace SLOs
 
-## 11. Burn rate: cảnh báo theo tốc độ tiêu hao budget
+One month has 2 incidents; another has 40. Even if mean MTTD and MTTR look identical, user experience differs drastically. Measure concurrently:
+- Availability/latency/data-correctness SLIs.
+- Error budget consumed and remaining.
+- Incident counts and severities.
+- Detection and recovery durations.
+- Impact breadth.
 
-**Burn rate** thể hiện tốc độ lỗi so với mức lỗi cho phép để tiêu đều budget:
+Conversely, passing an SLO in a quiet month does not prove the system detects rare defects rapidly.
+
+## 11. Burn Rate: Alerting on Budget Consumption Speed
+
+**Burn rate** expresses error speed relative to the steady pace allowed across the SLO window:
 
 ~~~text
 Burn rate = observed bad-event fraction
             / allowed bad-event fraction
 ~~~
 
-Ví dụ allowed bad fraction=0,001; observed bad fraction=0,01:
+Example with allowed bad fraction = 0.001 and observed bad fraction = 0.01:
 
 ~~~text
-Burn rate = 0,01 / 0,001 = 10
+Burn rate = 0.01 / 0.001 = 10
 ~~~
 
-Burn rate=10 trong cửa sổ xét nghĩa là budget đang được tiêu nhanh gấp 10 lần mức đều tương ứng. Nó không nói trực tiếp incident sẽ kéo dài bao lâu.
+Burn rate 10 over the evaluated window means budget is burning 10 times faster than the uniform allowance. It does not predict how long the incident will last.
 
-Alert có thể kết hợp **cửa sổ ngắn và dài** nhằm phát hiện các đợt lỗi lớn nhanh mà không page liên tục vì spike ngắn. Cần cân nhắc tổng sample, traffic, missing series và độ tin cậy của metric. API chỉ vài request/giờ có thể cần synthetic probe hoặc tín hiệu khác thay vì dùng tỷ lệ lỗi 5 phút với mẫu rất nhỏ.
+Alerts can pair **short and long windows** to catch major outages fast without paging continuously on brief spikes. Account for sample counts, traffic levels, missing series, and metric reliability. An API serving only a few requests/hour may need synthetic probes or state alerts rather than noisy 5-minute ratios on tiny denominators.
 
-Không nên đặt một burn-rate threshold “chuẩn” cho mọi dịch vụ. Ngưỡng page phụ thuộc SLO, thời gian quan sát, mức nghiêm trọng và việc có hành động ngay hay không.
+Never impose one universal burn-rate threshold across all services. Paging thresholds depend on SLOs, observation durations, severity, and immediate actionability.
 
-## 12. Cảnh báo tốt phải có hành động cụ thể
+## 12. Good Alerts Specify Concrete Actions
 
-Một alert nên trả lời:
+An alert should answer:
 
-- Dịch vụ, môi trường, region và SLI nào đang bị ảnh hưởng?
-- Điều kiện nào đã vượt ngưỡng, bao lâu và có bao nhiêu mẫu?
-- Có dashboard, trace, deployment marker hoặc runbook liên quan không?
-- Ai là người trực chịu trách nhiệm, escalation tiếp theo ra sao?
-- Bước triage đầu tiên nên làm gì?
-- Có thể dừng rollout, rollback hoặc tắt tính năng an toàn không?
-- Điều kiện nào xác nhận restored?
+- Which service, environment, region, and SLI are impacted?
+- Which threshold was crossed, for how long, and over how many samples?
+- Which dashboards, traces, deployment markers, or runbooks link to it?
+- Who is on-call and what is the escalation path?
+- What is the first triage step?
+- Can we safely halt rollouts, roll back, or toggle a feature off?
+- What confirms restoration?
 
-Ví dụ alert:
+Example alert:
 
 ~~~text
 Checkout availability budget burn HIGH
@@ -315,43 +315,43 @@ Checkout availability budget burn HIGH
 service: checkout
 environment: production
 region: ap-southeast-1
-bad-event ratio: 2,6% trong cửa sổ quan sát
-allowed bad fraction: 0,1%
+bad-event ratio: 2.6% in observation window
+allowed bad fraction: 0.1%
 primary on-call: checkout-oncall
 
 First action:
-- Xác nhận SLI/synthetic theo region, cohort và version.
-- Kiểm tra deploy/config gần nhất.
-- Kiểm tra Payment timeout và DB pool wait.
-- Dùng runbook để dừng rollout hoặc giảm tác động an toàn.
+- Verify SLI/synthetics by region, cohort, and version.
+- Check latest deploys/configs.
+- Check Payment timeouts and DB pool waits.
+- Follow runbook to halt rollout or safely mitigate impact.
 ~~~
 
-Số liệu chỉ minh họa. Tránh đưa token, dữ liệu cá nhân hoặc payload thô vào alert. Chỉ dẫn xử lý nên cụ thể nhưng không khuyến khích tắt TLS, mở quyền admin hoặc xóa dữ liệu để chữa nhanh.
+Numbers are illustrative. Keep tokens, personal data, and raw payloads out of alerts. Guidance must be specific without ever encouraging disabling TLS, opening broad admin privileges, or deleting data as quick fixes.
 
-### 12.1. Page, ticket và informational event
+### 12.1. Page, Ticket, and Informational Events
 
-**Page** khi cần phản ứng ngay để giảm tác động hiện tại, có người trực và hành động khả thi.
+**Page** when immediate action is required to curb active impact, with an on-call responder and feasible steps.
 
-**Ticket** khi vấn đề chưa cần phản ứng tức thì nhưng cần sửa theo kế hoạch.
+**Ticket** when an issue requires planned work without urgent after-hours response.
 
-**Informational event** khi lưu sự kiện thay đổi trạng thái phục vụ phân tích, không cần làm phiền on-call.
+**Informational event** when logging state transitions for analysis without interrupting on-call.
 
-Cảnh báo CPU >80% có thể hữu ích trong một số tình huống, nhưng nếu CPU cao vẫn phục vụ trong SLO và không có nguy cơ saturation, việc page liên tục có thể gây noise. Ưu tiên cảnh báo kết quả người dùng và saturation có liên hệ rõ.
+`CPU > 80%` alerts help in select cases, yet if SLIs hold and saturation is absent, repeated paging creates noise. Prioritize user-outcome signals and clear saturation triggers.
 
-## 13. Đo chất lượng alert
+## 13. Measuring Alert Quality
 
-| Chỉ số | Ý nghĩa | Thực hành |
+| Metric | Meaning | Practice |
 |---|---|---|
-| **Detection coverage** | Tỷ lệ incident thật có cảnh báo đúng | Cần danh sách incident từ nhiều nguồn |
-| **Precision** | Bao nhiêu page có hành động hợp lý | Phân loại false/true actionable page |
-| **Recall** | Bao nhiêu incident thuộc phạm vi page được phát hiện | Không bỏ sót lỗi âm thầm |
-| **False-page rate** | Mức nhiễu làm phiền on-call | Xem theo rule và người nhận |
-| **Pages per shift** | Gánh nặng trực theo ca | Không chỉ tổng theo tháng |
-| **Escalation rate** | Bao nhiêu alert phải chuyển nhóm | Phát hiện ownership sai |
-| **Repeated pages per incident** | Một sự cố gây bao nhiêu alert | Giảm duplication |
-| **Time to actionable context** | Từ page đến có thông tin định vị | Cải thiện dashboard/runbook |
+| **Detection coverage** | Share of real incidents caught by proper alerts | Cross-reference incidents from all sources |
+| **Precision** | Fraction of pages prompting reasonable action | Classify true vs. false actionable pages |
+| **Recall** | Fraction of page-worthy incidents alerted | Avoid missing silent outages |
+| **False-page rate** | Noise disturbing on-call | Slice by rule and recipient |
+| **Pages per shift** | Shift interruption load | Track per shift, not just monthly totals |
+| **Escalation rate** | Fraction of alerts transferred across teams | Exposes broken ownership routing |
+| **Repeated pages per incident** | How many alerts one incident spawned | Drive deduplication |
+| **Time to actionable context** | From page to locating diagnostic signals | Sharpen dashboards and runbooks |
 
-Công thức minh họa:
+Illustrative formulas:
 
 ~~~text
 Precision = actionable true-positive pages / all pages in scope
@@ -359,180 +359,180 @@ Recall = alerted incidents requiring a page
          / all incidents requiring a page in scope
 ~~~
 
-Đội cần định nghĩa nhất quán “actionable” và “incident requiring a page” để người đánh giá không tùy tiện đổi nhãn. Một sự cố sinh 20 page không trở thành 20 incident.
+Define "actionable" and "incident requiring a page" consistently so reviewers do not shift labels arbitrarily. One incident spawning 20 pages is still 1 incident, not 20.
 
-**Alert fatigue** làm việc phát hiện nhanh trở nên khó khăn: người trực phải xử lý nhiều thông báo ít giá trị, dễ bỏ qua tín hiệu quan trọng. Mục tiêu giảm noise phải đi kèm bảo vệ recall để không giảm phiền nhiễu bằng cách tắt mọi cảnh báo.
+**Alert fatigue** slows real detection: responders drowning in low-value notifications easily overlook critical signals. Cut noise while protecting recall—never achieve quiet shifts by shutting off vital alerts.
 
-## 14. Synthetic monitoring và business SLI
+## 14. Synthetic Monitoring and Business SLIs
 
-Nhiều lỗi không làm HTTP 5xx tăng:
-- API trả 200 nhưng giao dịch chưa được ghi.
-- Payment callback bị mất.
-- Order event không được phát ra broker.
-- Cache hiển thị trạng thái sai.
-- Đối soát tài chính không khớp.
-- Queue vẫn nhận message nhưng không hoàn thành đúng deadline.
+Many failures leave HTTP 5xx untouched:
+- API returns 200 without persisting the transaction.
+- Payment callback gets dropped.
+- Order event never publishes to the broker.
+- Cache serves stale state.
+- Financial reconciliation mismatches.
+- Queues accept messages yet miss completion deadlines.
 
-Nên kết hợp:
+Combine:
 
-1. **Black-box synthetic:** chạy hành trình đại diện từ phía ngoài, ví dụ login, tìm kiếm, checkout thử có kiểm soát.
-2. **White-box telemetry:** lỗi ứng dụng, saturation, dependency timeout, consumer lag.
-3. **Business events:** thành công theo nghiệp vụ, transaction state, đơn hoàn tất đúng hạn.
-4. **Reconciliation:** phát hiện thiếu/sai record khi API/log đều có vẻ bình thường.
-5. **Client-side telemetry:** đo trải nghiệm theo thiết bị, quốc gia, region và CDN.
+1. **Black-box synthetics:** exercise representative journeys from outside—login, search, controlled test checkout.
+2. **White-box telemetry:** app errors, saturation, dependency timeouts, consumer lag.
+3. **Business events:** business-defined successes, transaction states, on-time order completions.
+4. **Reconciliation:** catches missing/corrupted records when APIs and logs look healthy.
+5. **Client-side telemetry:** captures experience by device, country, region, and CDN.
 
-Synthetic phải dùng dữ liệu thử, không gây giao dịch thực ngoài ý muốn. Nếu probe chạy mỗi 60 giây, lỗi xảy ra ngay sau probe tốt có thể chờ gần 60 giây mới được nhìn thấy. Thêm quy tắc “ba lần liên tiếp thất bại” có thể giảm nhiễu nhưng làm TTD dài hơn. Chọn tần suất theo SLO, rủi ro và chi phí.
+Synthetics must use isolated test data and never generate real charges or shipments. If probes run every 60 seconds, an outage starting right after a green probe waits nearly 60 seconds to be noticed. Requiring "three consecutive failures" cuts noise while lengthening TTD. Tune cadence to SLO, risk, and cost.
 
-## 15. Phân loại sự cố để báo cáo công bằng
+## 15. Categorizing Incidents for Fair Reporting
 
-Nên nhóm incident theo:
+Group incidents by:
 
 - Service/critical journey: checkout, login, search, payment, inventory.
-- Severity dựa trên tác động nghiệp vụ, không dựa vào độ khó sửa.
-- Region, tenant, cohort hoặc tỷ lệ request bị ảnh hưởng.
-- Nguồn phát hiện: SLO alert, synthetic, reconciliation, customer support.
-- Nhóm nguyên nhân: code deploy, config, capacity, dependency, data correctness, security, provider.
-- Cơ chế phục hồi: rollback, feature flag, traffic shift, manual workaround, failover, data repair.
-- Incident xảy ra giờ cao điểm hay ít traffic.
-- Mức chắc chắn của các timestamp: observed, estimated, unknown.
+- Severity based on business impact, not fix difficulty.
+- Region, tenant, cohort, or share of impacted requests.
+- Detection source: SLO alert, synthetic, reconciliation, customer support.
+- Root-cause family: code deploy, config, capacity, dependency, data correctness, security, provider.
+- Recovery mechanism: rollback, feature flag, traffic shift, manual workaround, failover, data repair.
+- Peak vs. off-peak occurrence.
+- Timestamp quality: observed, estimated, unknown.
 
-Ví dụ tổng MTTR=25 phút có thể che: median cho lỗi config=8 phút, median lỗi data migration=90 phút, incident nhà cung cấp mất quyền điều khiển trực tiếp. Kết luận hữu ích là cải tiến từng loại, không ép một con số cho tất cả.
+An aggregate MTTR of 25 minutes can hide: config-error median = 8 minutes, data-migration median = 90 minutes, external provider outages outside direct control. Improve each category rather than forcing one number onto everything.
 
-Tránh dùng MTTR thô để xếp hạng cá nhân/nhóm khi hệ thống, scope và mức khó rất khác nhau. Mục tiêu là tìm **điểm nghẽn có thể sửa**.
+Never use raw MTTR to rank individuals or teams whose systems, scopes, and complexity differ sharply. Target **fixable bottlenecks**.
 
-## 16. Phạm vi tác động: không chỉ đo số phút
+## 16. Impact Scope: Beyond Measuring Minutes
 
-Một outage 20 phút ảnh hưởng 100% checkout khác với 20 phút lỗi 1% người dùng thử nghiệm. Nên ghi thêm:
+A 20-minute outage breaking 100% of checkouts differs vastly from 20 minutes impacting 1% of beta users. Record:
 
-- Bad requests/eligible attempts.
-- Số lượng giao dịch thất bại và số giao dịch cần retry.
-- Số tenant hoặc người dùng bị ảnh hưởng nếu có thể đếm đáng tin.
-- Message age, backlog và số công việc xử lý muộn.
-- Bản ghi dữ liệu sai/cần đối soát.
-- Thời lượng tác động theo region hoặc nhóm đối tượng.
-- Ước lượng customer-minutes/user-minutes nếu phương pháp đủ rõ.
-- Mức mất doanh thu hoặc chi phí nghiệp vụ khi có cơ sở dữ liệu.
+- Bad requests / eligible attempts.
+- Failed transactions and retried transactions.
+- Impacted tenants or users where reliably measurable.
+- Message age, backlogs, and late jobs.
+- Corrupted/unreconciled data records.
+- Impact duration by region or segment.
+- Estimated customer-minutes/user-minutes when methodology is sound.
+- Revenue or business cost backed by solid data.
 
-Không tự suy số người dùng duy nhất từ số request. Một user gửi nhiều request có thể làm số request cao nhưng số user thấp. Tránh xây bảng chứa PII thô nếu chỉ cần kết quả tổng hợp.
+Never infer unique users directly from request counts. One user retrying boosts requests while user count stays small. Avoid storing raw PII tables when aggregates suffice.
 
-Với SLI theo request, **số bad events và error budget tiêu hao** thường phản ánh impact tốt hơn công thức uptime đơn giản.
+For request-based SLIs, **bad event counts and error budget burned** reflect impact far better than naive uptime percentages.
 
-## 17. RTO, RPO khác với MTTR
+## 17. How RTO and RPO Differ from MTTR
 
-**RTO – Recovery Time Objective** là mục tiêu thời gian khôi phục theo kế hoạch liên tục kinh doanh/DR.
+**RTO – Recovery Time Objective** is the target recovery time in business continuity/DR plans.
 
-**RPO – Recovery Point Objective** là mục tiêu mức mất dữ liệu tối đa tính theo khoảng thời gian.
+**RPO – Recovery Point Objective** is the maximum acceptable data-loss window measured in time.
 
-**MTTRestore** là thống kê những lần phục hồi đã xảy ra.
+**MTTRestore** is the historical average across past recoveries.
 
-| Khái niệm | Loại | Ví dụ |
+| Concept | Type | Example |
 |---|---|---|
-| RTO | Mục tiêu khôi phục | Trong 60 phút |
-| RPO | Mục tiêu dữ liệu | Không mất quá 5 phút dữ liệu |
-| MTTRestore | Thống kê thực | Mean 22 phút cho incident được đo |
-| Recovery drill time | Kết quả diễn tập | DB failover sau 18 phút |
-| Availability SLO | Mục tiêu phục vụ | 99,9% good requests |
+| RTO | Recovery target | Within 60 minutes |
+| RPO | Data-loss target | Lose at most 5 minutes of data |
+| MTTRestore | Observed metric | Mean 22 minutes for measured incidents |
+| Recovery drill time | Exercise result | DB failover completed in 18 minutes |
+| Availability SLO | Service target | 99.9% good requests |
 
-MTTR trung bình dưới RTO không bảo đảm mọi incident đạt RTO. Một sự cố 4 giờ vẫn có thể bị che bởi nhiều sự cố 2 phút. RTO đạt nhưng RPO không đạt vẫn có thể là thất bại nghiêm trọng.
+Average MTTR below RTO does not guarantee every incident meets RTO; one 4-hour outage can hide behind many 2-minute blips. Meeting RTO while breaching RPO remains a severe failure.
 
-Chỉ có snapshot backup chưa đủ để chứng minh RPO; cần thử restore và kiểm tra **dữ liệu thật có thể sử dụng**. Đừng ghi restoredAt khi DB chỉ khởi động mà giao dịch vẫn lỗi hoặc dữ liệu còn không nhất quán.
+Holding backup snapshots alone never proves RPO; run test restores and verify **usable business data**. Never stamp `restoredAt` when the DB merely booted while transactions still fail or data stays inconsistent.
 
-## 18. Phân biệt khôi phục và sửa nguyên nhân
+## 18. Distinguishing Recovery from Root-Cause Fix
 
 ~~~text
 Triage
    |
-Mitigation: giảm phạm vi người dùng chịu lỗi
+Mitigation: shrink impacted user scope
    |
-Restoration: SLI/journey trở lại mức phục vụ
+Restoration: SLIs/journeys return to service level
    |
-Permanent fix: sửa cơ chế gốc
+Permanent fix: cure underlying mechanism
    |
-Prevention: test, runbook, alert, kiến trúc mới
+Prevention: tests, runbooks, alerts, architecture updates
 ~~~
 
-Khi có rollback an toàn, không nhất thiết phải chờ tìm đủ root cause mới giảm tác động. Sau khi restored, vẫn cần điều tra nguyên nhân để giảm sự cố tái diễn.
+When a safe rollback exists, never wait to uncover the full root cause before mitigating impact. After restoration, continue root-cause work to prevent recurrences.
 
-Theo dõi action item với owner, deadline và cách xác minh, không chỉ số bài postmortem đã tạo. Một mục “cải thiện monitoring” không có tiêu chí cụ thể sẽ khó kiểm chứng. Một mục tốt: “Synthetic checkout phát cảnh báo trong bài diễn tập dưới ngưỡng TTD đã duyệt mà không tăng false pages quá ngân sách”.
+Track action items with owners, deadlines, and verification criteria—never count postmortems written alone. "Improve monitoring" lacks verifiable criteria; better: "Synthetic checkout fires alert in drill under approved TTD without raising false pages above budget."
 
-## 19. Runbook: giảm phụ thuộc vào trí nhớ người trực
+## 19. Runbooks: Removing Dependence on On-Call Memory
 
-Ví dụ runbook:
+Example runbook:
 
 ~~~markdown
-# Runbook: Checkout SLO giảm
+# Runbook: Checkout SLO Degradation
 
-## Tín hiệu
-- Checkout good-event ratio giảm
-- Error-budget burn tăng
-- Payment timeout, DB pool wait hoặc retries tăng
+## Signals
+- Checkout good-event ratio drops
+- Error-budget burn rises
+- Payment timeouts, DB pool waits, or retries climb
 
 ## Triage
-1. Xác nhận tác động bằng SLI và synthetic.
-2. So sánh theo region, version, tenant và dependency.
-3. Kiểm tra deploy/config gần nhất.
-4. Xác định bottleneck từ trace, metric và log.
+1. Confirm impact via SLIs and synthetics.
+2. Slice by region, version, tenant, and dependency.
+3. Check latest deploys/configs.
+4. Locate bottleneck via traces, metrics, and logs.
 
 ## Mitigation
-- Dừng rollout nghi vấn.
-- Rollback nếu tương thích schema và dữ liệu.
-- Tắt feature flag tùy chọn nếu an toàn.
-- Giảm concurrency hoặc chuyển traffic theo chính sách.
+- Halt suspect rollout.
+- Roll back if compatible with schemas and data.
+- Disable optional feature flags if safe.
+- Cap concurrency or shift traffic per policy.
 
 ## Recovery verification
-- Critical journey và SLO trở lại ngưỡng.
-- Backlog/retry/data consistency được kiểm tra riêng.
-- Đủ thời gian và số mẫu xác nhận phục hồi.
+- Critical journeys and SLOs return within bounds.
+- Backlogs/retries/data consistency verified separately.
+- Observation time and sample volume sufficient to confirm recovery.
 
 ## Escalation
-- Checkout on-call, Payment/DB/platform owner.
-- Quy tắc gọi incident commander và truyền thông.
+- Checkout on-call, Payment/DB/platform owners.
+- Rules for invoking incident commander and communications.
 ~~~
 
-Runbook phải có quyền thực thi phù hợp; một lệnh đòi cluster-admin mà on-call không được cấp có thể kéo dài mitigation. Không mở quyền tùy tiện để “chữa” nhanh. Định kỳ diễn tập và sửa đường dẫn, ví dụ lệnh rollback cũng phải xét schema DB, config và secret đã thay.
+Runbooks must match responder permissions; a step requiring `cluster-admin` that on-call lacks stalls mitigation. Never grant reckless standing privileges just for "speed." Periodically drill and update paths—for instance, verifying rollbacks remain compatible with altered DB schemas, configs, and rotated secrets.
 
-## 20. Những thay đổi kiến trúc làm giảm thời gian tác động
+## 20. Architectural Changes That Shrink Impact Time
 
-| Kỹ thuật | Khâu chủ yếu được cải thiện | Đánh đổi cần xem xét |
+| Technique | Stage Primarily Improved | Trade-Offs to Weigh |
 |---|---|---|
-| User-centric SLI và synthetic | Detection | False page, chi phí probe |
-| Distributed tracing và correlation ID | Triage | Instrumentation, sampling |
-| Deployment/config marker | Triage | Cần version có thể truy vết |
-| Canary + auto-stop rollout | Giảm phạm vi tác động | Cần guardrail đáng tin |
-| Feature flag/kill switch | Mitigation | Có thể không đảo ngược side effect |
-| Blue/green và rollback | Restore | DB/schema/secret có thể không tương thích |
-| Circuit breaker/bulkhead | Cô lập lỗi | Fallback không được làm sai nghiệp vụ |
-| Multi-zone và failover | Restore khi hạ tầng lỗi | RTO/RPO, replication, split-brain |
-| Idempotency, outbox, DLQ | Khôi phục dữ liệu và backlog | Hợp đồng retry và replay |
-| Runbook/on-call ownership | Triage và mitigation | Cần diễn tập, bảo trì |
-| Data reconciliation | Phát hiện lỗi âm thầm | Có độ trễ và chi phí |
+| User-centric SLIs and synthetics | Detection | False pages, probe cost |
+| Distributed tracing and correlation IDs | Triage | Instrumentation overhead, sampling |
+| Deployment/config markers | Triage | Requires traceable versioning |
+| Canary + auto-stop rollouts | Containment | Requires trustworthy guardrails |
+| Feature flags/kill switches | Mitigation | May not reverse side effects |
+| Blue/green and rollbacks | Restoration | DB/schema/secret incompatibilities |
+| Circuit breakers/bulkheads | Fault isolation | Fallbacks must preserve business logic |
+| Multi-zone and failovers | Infra-failure restoration | RTO/RPO, replication, split-brain |
+| Idempotency, outbox, DLQs | Data and backlog recovery | Retry and replay contracts |
+| Runbooks/on-call ownership | Triage and mitigation | Requires drills and maintenance |
+| Data reconciliation | Catching silent corruption | Latency lag and operational cost |
 
-**Ưu tiên theo dữ liệu:** Nếu 80% thời lượng sự cố nằm trước detect, thêm alert có chất lượng. Nếu detect trong 1 phút nhưng rollback mất 90 phút, đầu tư đường khôi phục. Nếu restored nhanh nhưng lỗi tái diễn hàng tuần, cải thiện phòng ngừa.
+**Prioritize from data:** if 80% of incident duration occurs before detection, sharpen alerts. If detection takes 1 minute yet rollback takes 90 minutes, invest in recovery paths. If restoration is fast yet outages repeat weekly, invest in prevention.
 
-## 21. Dashboard vận hành nên trả lời gì?
+## 21. What Should Operational Dashboards Answer?
 
-Một dashboard hiện trạng nên trả lời lần lượt:
+A live operational dashboard should answer sequentially:
 
-1. Có user impact ngay bây giờ không? SLI, latency p95/p99, success rate, message freshness.
-2. Phạm vi ở đâu? Region, version, tenant/cohort được phép.
-3. Incident nào đang mở? Severity, owner, timeline.
-4. Thay đổi gần nhất? Deploy, flag, config, DB migration, network policy.
-5. Dependency nào đang nghẽn? Connection pool, queue age, retry, saturation.
-6. Đường phục hồi khả dụng? Runbook, rollback version, traffic shift.
-7. Hệ thống có đủ quan sát để xác nhận restored không?
+1. Are users impacted right now? SLIs, p95/p99 latency, success rates, message freshness.
+2. Where is the scope? Regions, versions, permitted tenant/cohort slices.
+3. Which incidents are open? Severity, owner, timeline.
+4. What changed recently? Deploys, flags, configs, DB migrations, network policies.
+5. Which dependency is choked? Connection pools, queue age, retries, saturation.
+6. What recovery paths exist? Runbooks, rollback revisions, traffic shifts.
+7. Is observability healthy enough to verify restoration?
 
-Một báo cáo xu hướng tháng nên thể hiện thêm:
-- Incident count và số còn mở.
-- MTTD, MTTA, MTTM, MTTRestore theo service/severity.
-- Mean/median/tail và số mẫu thiếu.
-- Error budget consumed, outage/business impact.
-- Alert precision/recall/pages per shift.
-- Repeated incidents và action items đã kiểm chứng.
-- RTO/RPO drill result và toil.
+Monthly trend reports should also show:
+- Incident counts and still-open incidents.
+- MTTD, MTTA, MTTM, MTTRestore by service/severity.
+- Mean/median/tail plus missing-sample counts.
+- Error budget consumed and outage/business impact.
+- Alert precision/recall and pages per shift.
+- Repeat incidents and verified action items.
+- RTO/RPO drill results and toil.
 
-Đừng lẫn dashboard khẩn cấp với báo cáo thành tích. Trong incident, **cần hành động rõ** quan trọng hơn biểu đồ đẹp.
+Never confuse emergency dashboards with executive scorecards. During outages, **clear next actions** beat pretty charts.
 
-## 22. Thiết kế incident record có thể tính toán
+## 22. Designing a Computable Incident Record
 
 ~~~json
 {
@@ -555,41 +555,41 @@ Một báo cáo xu hướng tháng nên thể hiện thêm:
 }
 ~~~
 
-Đây là schema minh họa; trong thực tế có thể cần nhiều impact intervals hoặc nhiều mitigation. Mỗi mốc phải có bằng chứng:
-- Metric query hoặc synthetic result.
-- Alert/pager event ID.
-- Người xác nhận.
-- Deployment/config revision.
-- Recovery verification query.
-- Phương pháp ước lượng nếu timestamp không được quan sát trực tiếp.
+This schema is illustrative; real outages may require multiple impact intervals or mitigations. Every milestone needs supporting evidence:
+- Metric queries or synthetic results.
+- Alert/pager event IDs.
+- Confirming operator.
+- Deployment/config revisions.
+- Recovery verification queries.
+- Estimation methodology when timestamps were not directly observed.
 
-Giữ audit khi sửa mốc hoặc severity. Không lưu secret, PII hoặc raw payload trong incident record chỉ để có “bằng chứng đầy đủ”.
+Audit edits to timestamps or severities. Never store secrets, PII, or raw payloads in incident records under the guise of "full evidence."
 
-## 23. Một incident có nhiều pha tác động
+## 23. Multi-Phase Incidents
 
 ~~~text
-10:00 Checkout lỗi 50% tại region A
-10:05 Alert
-10:10 Rollback làm lỗi giảm còn 15%
-10:20 Một vùng traffic vẫn lỗi
-10:30 Giao dịch mới hồi phục
-11:00 Backlog giao dịch cũ xử lý hết
-11:15 Data reconciliation xác nhận kết quả
+10:00 Checkout fails 50% in region A
+10:05 Alert fires
+10:10 Rollback trims errors to 15%
+10:20 One traffic slice still fails
+10:30 New transactions recover
+11:00 Old transaction backlog drains
+11:15 Data reconciliation confirms results
 ~~~
 
-Có thể ghi các mốc:
+Milestones can capture:
 - First meaningful mitigation: 10:10.
 - Online traffic restored: 10:30.
 - Backlog cleared: 11:00.
 - Data reconciled: 11:15.
 
-Nếu có nhiều interval, lưu từng khoảng với scope/tỷ lệ tác động thay vì một biến outageDuration đơn giản. Một tác vụ trả HTTP 200 trở lại lúc 10:30 chưa chắc có nghĩa mọi khách hàng bị ảnh hưởng trước đó đã được khôi phục dữ liệu.
+When multiple intervals occur, store each interval with its scope/impact ratio instead of one naive `outageDuration` scalar. APIs returning HTTP 200 again at 10:30 does not prove earlier affected customers have clean data.
 
-Điều kiện nào là restored phụ thuộc vào **SLO và hợp đồng nghiệp vụ**. Có thể báo nhiều mốc, không cần ép mọi tình trạng vào một chữ “resolved”.
+Exact restoration rules follow **SLOs and business contracts**. Report multiple milestones rather than cramming everything into one "resolved" label.
 
-## 24. SQL minh họa tính MTTD và MTTRestore
+## 24. Illustrative SQL for Computing MTTD and MTTRestore
 
-Giả sử bảng PostgreSQL **incidents** có các cột incident_id, service, severity, impact_start_at, detected_at, alert_at, acknowledged_at, restored_at, kiểu thời gian TIMESTAMPTZ.
+Assume a PostgreSQL table **`incidents`** with columns `incident_id`, `service`, `severity`, `impact_start_at`, `detected_at`, `alert_at`, `acknowledged_at`, and `restored_at` typed `TIMESTAMPTZ`.
 
 ~~~sql
 WITH measured AS (
@@ -627,11 +627,11 @@ GROUP BY service
 ORDER BY service;
 ~~~
 
-**Giới hạn của ví dụ:** trước khi tổng hợp, cần kiểm tra timestamp trống, trật tự không hợp lệ và dữ liệu nhập tay. PostgreSQL AVG bỏ NULL; cần có số mẫu để người xem biết thiếu dữ liệu bao nhiêu. Sự cố đang mở không có restoredAt phải được báo riêng thay vì bị biến thành sự cố 0 phút.
+**Limitations of this example:** validate null timestamps, inverted orderings, and manual entries before aggregating. PostgreSQL `AVG` skips `NULL`; include measured counts so readers spot missing data. Open incidents lacking `restored_at` must be reported separately rather than coerced to 0 minutes.
 
-Ngoài ra, cần chọn cohort theo **impactStartAt** hoặc **restoredAt** và ghi rõ. Incident kéo dài qua ranh giới tháng sẽ khác kết quả tùy phương pháp nhóm. Khi tính tác động trong một tháng, hãy cắt các khoảng impact theo cửa sổ thay vì chỉ dựa tháng bắt đầu.
+Also pick cohorts explicitly by `impact_start_at` or `restored_at` and document it. Incidents spanning month boundaries shift numbers depending on grouping. When measuring monthly impact duration, clip intervals to the window rather than grouping strictly by start month.
 
-## 25. Java 21: tính khoảng thời gian an toàn
+## 25. Java 21: Computing Durations Safely
 
 ~~~java
 import java.time.Duration;
@@ -678,9 +678,9 @@ record IncidentTimeline(
 }
 ~~~
 
-Đây là ví dụ đơn giản: nếu mốc thiếu hoặc đảo thứ tự, không tạo Duration âm và không mặc định 0. Trong production, cần phân biệt **missing** với **invalid** cùng reason code để không làm mất dấu lỗi dữ liệu.
+This is a simple example: missing or inverted timestamps never yield negative `Duration`s or default to 0. Production systems should distinguish **missing** from **invalid** with explicit reason codes so data errors do not vanish silently.
 
-### 25.1. Unit test
+### 25.1. Unit Test
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -725,18 +725,18 @@ final class IncidentTimelineTest {
 }
 ~~~
 
-**Đồng hồ:** Dùng monotonic clock như System.nanoTime để đo khoảng thời gian trong cùng tiến trình; không trừ nanoTime của hai tiến trình khác nhau. Incident timeline xuyên service cần timestamp UTC từ nguồn có đồng bộ thời gian, lưu clock uncertainty và origin khi cần.
+**Clocks:** use monotonic clocks like `System.nanoTime()` for intra-process elapsed time; never subtract `nanoTime` across different processes. Cross-service timelines require UTC timestamps from time-synchronized sources, recording clock uncertainty and origins where needed.
 
-## 26. PromQL minh họa SLI và burn rate
+## 26. Illustrative PromQL for SLIs and Burn Rate
 
-Giả sử ứng dụng xuất hai counter đã được thiết kế theo business definition:
+Suppose the app exports two counters designed around business definitions:
 
 ~~~text
 checkout_attempts_total{result="good"}
 checkout_attempts_total{result="bad"}
 ~~~
 
-Tỷ lệ bad attempts trong 5 phút:
+Bad-attempt ratio over 5 minutes:
 
 ~~~promql
 sum(rate(checkout_attempts_total{result="bad"}[5m]))
@@ -744,7 +744,7 @@ sum(rate(checkout_attempts_total{result="bad"}[5m]))
 sum(rate(checkout_attempts_total{result=~"good|bad"}[5m]))
 ~~~
 
-Với allowed bad fraction=0,001, burn rate:
+With allowed bad fraction = 0.001, burn rate:
 
 ~~~promql
 (
@@ -754,249 +754,249 @@ Với allowed bad fraction=0,001, burn rate:
 ) / 0.001
 ~~~
 
-Tên metric và label chỉ là ví dụ. Query production phải xử lý denominator quá nhỏ hoặc bằng 0, missing series, reset counter, scrape gap, tỷ lệ traffic theo region và điều kiện tối thiểu số mẫu. Không coi tình trạng "No Data" mặc nhiên là khỏe.
+Metric names and labels are illustrative. Production queries must handle tiny or zero denominators, missing series, counter resets, scrape gaps, regional traffic shares, and minimum sample guards. Never treat "No Data" as healthy by default.
 
-Khi alert có điều kiện chờ qua nhiều evaluation cycles, alertFiredAt muộn hơn thời điểm lỗi đầu tiên. Vì vậy **không dùng alertFiredAt làm T0 và T1 cùng lúc** khi tính MTTD.
+When alerts wait across multiple evaluation cycles, `alertFiredAt` trails the first failure onset. Never use `alertFiredAt` as both T0 and T1 when computing MTTD.
 
-## 27. Instrumentation trong microservices
+## 27. Instrumentation in Microservices
 
-Một hệ thống quan sát có thể kết hợp:
+Observability stacks combine:
 
-**Metrics:** good/bad-event ratio, p95/p99, saturation, DB pool wait, rate limit, retry attempts, circuit breaker, consumer lag, queue age, error-budget burn.
+**Metrics:** good/bad-event ratios, p95/p99, saturation, DB pool waits, rate limits, retry attempts, circuit breakers, consumer lag, queue age, error-budget burn.
 
-**Logs:** service, environment, version, traceId, action result và mã lỗi có cấu trúc; tránh log raw token hoặc PII.
+**Logs:** service, environment, version, `traceId`, action outcome, and structured error codes; avoid raw tokens or PII.
 
-**Traces:** các span xuyên HTTP/gRPC, message broker, database; xem đường tới hạn, fan-out và dependency bị chậm.
+**Traces:** spans across HTTP/gRPC, message brokers, and databases exposing critical paths, fan-out, and slow dependencies.
 
-**Business events:** OrderCreated, PaymentConfirmed, InvoiceGenerated, JobCompleted; kiểm tra số lượng và tính đúng của quá trình xử lý.
+**Business events:** `OrderCreated`, `PaymentConfirmed`, `InvoiceGenerated`, `JobCompleted` verifying throughput and correctness.
 
-**Change markers:** image digest, deployment revision, feature flag và schema/config version, kèm thời điểm.
+**Change markers:** image digests, deployment revisions, feature flags, and schema/config versions with timestamps.
 
-Một API có thể khỏe trong dashboard HTTP nhưng consumer đã kẹt. Hãy dùng SLI về **freshness** của event và giới hạn deadline xử lý thay vì chỉ theo CPU, Pod Running hoặc message received.
+An API can look healthy on HTTP dashboards while consumers stall. Use SLIs for event **freshness** and processing deadlines rather than relying solely on CPU, Pod Running, or messages received.
 
-Tăng log/tracing không kiểm soát có thể làm tốn tài nguyên và lộ dữ liệu; dùng sampling, retention, phân quyền và nhãn metric có cardinality hợp lý.
+Unbounded logging/tracing consumes resources and risks leaking data; enforce sampling, retention, access controls, and bounded metric-label cardinality.
 
-## 28. Sự cố hàng đợi: phục hồi consumer khác với phục hồi nghiệp vụ
+## 28. Queue Incidents: Consumer Recovery Differs from Business Recovery
 
-Ví dụ:
-- 09:00 consumer dừng tiến triển, backlog bắt đầu tăng.
-- 09:05 tuổi message vượt ngưỡng.
-- 09:07 alert tới on-call.
-- 09:12 worker restart thành công.
-- 09:15 throughput tăng nhưng backlog vẫn lớn.
-- 09:40 backlog trở lại mức freshness cho phép.
+Example:
+- 09:00 consumer stalls; backlog begins growing.
+- 09:05 message age crosses threshold.
+- 09:07 alert pages on-call.
+- 09:12 worker restarts successfully.
+- 09:15 throughput rises, yet backlog stays large.
+- 09:40 backlog returns within allowed freshness.
 
-Nếu SLO là **90% event xử lý trong 2 phút**, restoredAt có thể gắn với mốc freshness phục hồi, không phải Pod Ready lúc 09:12. Nên lưu:
+If the SLO is **90% of events processed within 2 minutes**, `restoredAt` aligns with freshness recovery rather than Pod Ready at 09:12. Record:
 - Processing resumed.
 - Queue age restored.
 - Backlog cleared.
-- Dữ liệu đã đối soát nếu cần.
+- Data reconciled if needed.
 
-Scale worker để xử lý backlog phải giới hạn concurrency để không nghẽn DB. Nếu tăng replica gây rebalance liên tục hoặc gửi retry storm, một thao tác khôi phục có thể tạo incident thứ hai.
+Scaling workers to drain backlogs must bound concurrency so DBs do not choke. If adding replicas triggers endless rebalances or retry storms, recovery itself spawns a second incident.
 
-## 29. Lỗi dữ liệu âm thầm cần đo thời gian phát hiện riêng
+## 29. Silent Data Bugs Need Dedicated Detection Timers
 
-Một lỗi kiểu:
-- PaymentCompleted phát trước khi DB commit.
-- Số dư cập nhật sai đơn vị.
-- Order event bị mất nhưng HTTP trả 200.
-- Dữ liệu được ghi vào sai tenant.
-- Report không đầy đủ trong nhiều giờ.
+Bugs like:
+- `PaymentCompleted` emitted before DB commit.
+- Balances updated in wrong units.
+- Order events lost while HTTP returns 200.
+- Data written to the wrong tenant.
+- Reports incomplete for hours.
 
-Có thể không làm 5xx tăng. Cần invariant và reconciliation:
-- Order được commit ↔ event đã xuất bản.
-- Payment gateway xác nhận ↔ trạng thái nội bộ.
-- Đơn hàng có transition hợp lệ trong state machine.
-- Số tiền/đơn vị khớp hợp đồng.
-- Job hoặc event hoàn thành trước deadline.
+may not raise 5xx at all. Enforce invariants and reconciliation:
+- Committed order ↔ emitted event.
+- Payment gateway confirmation ↔ internal ledger state.
+- Valid state-machine transitions per order.
+- Totals/units match contract.
+- Jobs/events complete ahead of deadlines.
 
-Nếu reconciliation chạy hàng giờ, MTTD có giới hạn theo chu kỳ kiểm tra. Muốn phát hiện sớm hơn, đưa các invariant quan trọng gần đường xử lý, thêm tín hiệu event missing hoặc tăng cadence có kiểm soát.
+If reconciliation runs hourly, MTTD is bounded by that check interval. To detect sooner, push critical invariants closer to the hot path, emit missing-event signals, or carefully tighten cadence.
 
-Một bản fix dừng ghi sai dữ liệu mới khác với việc sửa record đã sai. Ghi **bad writes stopped**, **online service restored** và **data reconciled** riêng khi nghiệp vụ yêu cầu.
+A fix stopping new bad writes differs from repairing already-corrupted rows. Track **bad writes stopped**, **online service restored**, and **data reconciled** separately when business rules require it.
 
-## 30. Hiệu quả on-call và toil
+## 30. On-Call Effectiveness and Toil
 
-Đội có thể đạt MTTA ngắn nhưng bị hàng chục page vô ích mỗi đêm. Đo thêm:
-- Pages per on-call shift và tỷ lệ ngoài giờ.
-- Tỷ lệ page cần hành động.
-- Escalation và số lần chuyển nhóm.
-- Thời gian từ page đến thông tin hữu ích đầu tiên.
-- Số lỗi lặp cùng nguyên nhân.
-- Số thao tác thủ công cần cho rollback.
-- Giờ công dành cho toil so với cải tiến lâu dài.
-- Số runbook đã diễn tập và còn chính xác.
-- Tỷ lệ action item hoàn thành **và được xác minh**.
+A team can hit low MTTA while enduring dozens of useless overnight pages. Also measure:
+- Pages per on-call shift and after-hours share.
+- Actionable page ratio.
+- Escalations and cross-team handoffs.
+- Time from page to first useful diagnostic signal.
+- Recurring failures sharing the same cause.
+- Manual steps required to roll back.
+- Hours spent on toil versus long-term improvements.
+- Rehearsed and accurate runbooks.
+- Action items completed **and verified**.
 
-**Toil** là công việc vận hành lặp lại, chủ yếu thủ công, mang tính phản ứng và có xu hướng tăng theo quy mô. Không phải mọi thao tác thủ công đều xấu; những thao tác phá hủy hoặc nhạy cảm có thể cần phê duyệt. Mục tiêu là tự động hóa ở nơi giúp **giảm rủi ro và thời lượng tác động**, không chạy automation mù.
+**Toil** is repetitive, largely manual, reactive operational work that scales with system size. Not every manual step is bad; destructive or sensitive operations may warrant human approval. Automate where it **cuts risk and impact duration**, avoiding blind automation.
 
-### 30.1. Self-healing không tự động có nghĩa reliability tốt
+### 30.1. Self-Healing Does Not Automatically Equal Reliability
 
-Một Pod tự restart 50 lần/ngày có thể không tạo incident lớn, nhưng nó chỉ ra bug hoặc resource limit không phù hợp. Theo dõi:
-- Restart count và lý do.
-- User impact mỗi lần restart.
-- Idempotency khi message được xử lý lại.
-- Tần suất tự phục hồi vượt mức.
-- Chi phí và tải downstream do autoscaling/retry.
-- Có action item xử lý nguyên nhân tái diễn hay không.
+A Pod auto-restarting 50 times/day might avoid major outages yet still points to bugs or mis-sized resource limits. Track:
+- Restart counts and reasons.
+- User impact per restart.
+- Idempotency on reprocessed messages.
+- Excessive self-healing frequency.
+- Downstream load and cost from autoscaling/retries.
+- Whether recurring causes have owned action items.
 
-Một hệ thống restart nhanh nhưng thường xuyên gây timeout không nên được đánh giá là “vận hành hiệu quả” chỉ vì restoration time thấp.
+A system restarting fast while triggering constant timeouts should not score as "operationally effective" merely for short restoration times.
 
-## 31. Postmortem: học từ timeline, không đổ lỗi cá nhân
+## 31. Postmortems: Learn from Timelines, Never Blame Individuals
 
-Một postmortem nên trả lời:
-1. Điều gì xảy ra với người dùng và dữ liệu?
-2. Timeline nào được chứng minh bằng metric, log, deploy và pager?
-3. Vì sao tín hiệu phát hiện không xuất hiện sớm hơn?
-4. Hành động nào giảm tác động và mất bao lâu để thực hiện?
-5. Những điều kiện hệ thống/quy trình nào làm lỗi lan rộng?
-6. Phương án rollback, data migration và recovery path có vấn đề gì?
-7. Cần thay đổi test, alert, runbook hoặc kiến trúc nào?
-8. Ai sở hữu, deadline và điều kiện kiểm chứng của từng action item?
+A postmortem should answer:
+1. What happened to users and data?
+2. Which timeline is proven by metrics, logs, deploys, and pager records?
+3. Why did detection signals not surface earlier?
+4. Which action mitigated impact and how long did it take?
+5. Which systemic/process conditions let the failure spread?
+6. What flaws existed in rollbacks, data migrations, and recovery paths?
+7. Which tests, alerts, runbooks, or architectural designs must change?
+8. Who owns each action item, its deadline, and its verification criteria?
 
-Tránh kết luận kiểu “người trực phản ứng sai” mà không hỏi vì sao dashboard thiếu dữ liệu, quyền rollback không đủ hoặc quy trình lệnh lỗi. Tập trung vào điều kiện cho phép một quyết định sai xảy ra và xây rào cản có thể kiểm chứng.
+Avoid concluding "on-call reacted poorly" without asking why dashboards lacked data, rollback permissions were missing, or command workflows were error-prone. Focus on conditions enabling bad choices and build verifiable guardrails.
 
-## 32. Game day và diễn tập phục hồi
+## 32. Game Days and Recovery Drills
 
-| Kịch bản | Detection mong đợi | Mitigation/restore cần thử | Metric |
+| Scenario | Expected Detection | Mitigation/Restore to Test | Metric |
 |---|---|---|---|
-| Kill một replica | Readiness/traffic redistribution | Tự thay instance | User impact và thời gian |
-| Payment API chậm | SLI burn, downstream timeout | Circuit breaker, deadline | TTD, retry amplification |
-| DB pool cạn | Pool wait và error rate | Giảm concurrency/rollback | Thời gian triage |
-| Mất một zone | Synthetic theo vùng | Traffic shift/failover | RTO thực |
-| Kafka consumer kẹt | Queue age/lag | Xử lý poison/restart | Freshness restored |
-| Cấu hình mới lỗi | Canary SLI | Dừng rollout, rollback revision | Thời gian và phạm vi |
-| Backup cần restore | Drill theo mất dữ liệu | Restore/validate/reconcile | RTO và RPO thực |
+| Kill one replica | Readiness/traffic redistribution | Self-replacement | User impact and duration |
+| Slow Payment API | SLI burn, downstream timeouts | Circuit breaker, deadlines | TTD, retry amplification |
+| DB pool exhausted | Pool waits and error rates | Cap concurrency/rollback | Triage duration |
+| Lose one zone | Regional synthetics | Traffic shift/failover | Actual RTO |
+| Kafka consumer stuck | Queue age/lag | Handle poison/restart | Freshness restored |
+| Bad new config | Canary SLI | Halt rollout, revert revision | Time and scope |
+| Backup restore needed | Data-loss drill | Restore/validate/reconcile | Actual RTO and RPO |
 
-Diễn tập phải có owner, phạm vi, blast radius, điều kiện dừng, quyền thực thi và phương án phục hồi. Không tạo sự cố trong production ngoài quy trình đã được duyệt.
+Drills require owners, scopes, blast-radius caps, stop conditions, execution authority, and recovery plans. Never inject outages into production outside approved procedures.
 
-**Lưu ý:** khi đội chủ động tạo lỗi đúng thời điểm, không thể coi detection latency của game day là bằng chứng MTTD production cho sự cố bất ngờ. Ghi rõ kết quả diễn tập và kiểm tra khả năng lặp.
+**Note:** when teams intentionally inject faults on schedule, game-day detection speed never proves production MTTD for unexpected outages. Record drill conditions and repeatability explicitly.
 
-## 33. Case study: checkout suy giảm sau deployment
+## 33. Case Study: Post-Deployment Checkout Degradation
 
-Giả sử:
-- 10:00 deploy v2 bắt đầu.
-- 10:04 checkout error rate tăng.
-- 10:06 SLO alert fired.
-- 10:07 notification delivered.
-- 10:09 on-call ACK và triage.
-- 10:12 phát hiện retry storm theo version mới.
-- 10:13 dừng rollout và bắt đầu rollback.
-- 10:17 rollback có hiệu lực, lỗi giảm.
-- 10:21 checkout SLO trở lại ngưỡng sau xác minh.
-- 10:35 backlog giao dịch cũ được xử lý và đối soát.
+Suppose:
+- 10:00 v2 deploy starts.
+- 10:04 checkout error rate climbs.
+- 10:06 SLO alert fires.
+- 10:07 notification delivers.
+- 10:09 on-call ACKs and triages.
+- 10:12 retry storm spotted on new revision.
+- 10:13 rollout halted and rollback begins.
+- 10:17 rollback takes effect; errors drop.
+- 10:21 checkout SLO verified back in bounds.
+- 10:35 old transaction backlog finishes processing and reconciling.
 
-Nếu detectedAt=10:06, impactStart=10:04, alertAt=10:06, ACK=10:09:
+Given `detectedAt=10:06`, `impactStart=10:04`, `alertAt=10:06`, `ACK=10:09`:
 
 ~~~text
-Time to detect      = 2 phút
-Time to ACK         = 3 phút
-Time to mitigate    = 13 phút (từ 10:04 đến 10:17)
-Time to restore     = 17 phút (từ 10:04 đến 10:21)
-Backlog clear delay = 31 phút (từ 10:04 đến 10:35)
+Time to detect      = 2 minutes
+Time to ACK         = 3 minutes
+Time to mitigate    = 13 minutes (10:04 to 10:17)
+Time to restore     = 17 minutes (10:04 to 10:21)
+Backlog clear delay = 31 minutes (10:04 to 10:35)
 ~~~
 
-Không kết luận incident restored lúc 10:13 chỉ vì lệnh rollback đã được gửi. Cũng không dùng thời điểm merge fix ngày hôm sau làm mốc phục hồi người dùng.
+Do not mark the incident restored at 10:13 merely because rollback started. Nor should merging a fix the next day count as user recovery time.
 
-Cải tiến phù hợp:
-- Retry budget và backoff cho Payment.
-- Trace/metric theo version.
-- Canary guardrail tự dừng rollout.
-- Runbook rollback có điều kiện dữ liệu tương thích.
-- Điều kiện restored bao gồm dữ liệu/backlog khi SLO yêu cầu.
+Appropriate improvements:
+- Payment retry budget and backoff.
+- Version-sliced traces/metrics.
+- Canary guardrails auto-halting rollouts.
+- Rollback runbooks checking data compatibility.
+- Restoration criteria covering data/backlogs where SLOs require them.
 
-## 34. Kịch bản đặc biệt: online đã khỏe nhưng dữ liệu vẫn sai
+## 34. Special Scenario: Online Traffic Healthy While Data Remains Broken
 
-Một bản mới làm tăng tỷ lệ ghi sai đơn. Rollback lúc 15:00 khiến giao dịch mới đúng, nhưng 3.000 bản ghi sai từ trước cần xử lý đến 16:30.
+A new release spikes corrupted order writes. Rolling back at 15:00 fixes new transactions, yet 3,000 corrupted records take until 16:30 to repair.
 
-Nếu chỉ dựa HTTP success rate, hệ thống “khỏe” lúc 15:00. Nếu SLO bao gồm **tính đúng của trạng thái đơn hàng**, tác động có thể chưa chấm dứt. Nên ghi:
+By HTTP success rate alone, the system looks "healthy" at 15:00. When SLOs cover **order-state correctness**, impact is not over. Log:
 - New traffic restored: 15:00.
 - Bad writes stopped: 15:00.
 - Existing records reconciled: 16:30.
-- Customer remediation completed: mốc khác nếu cần.
+- Customer remediation completed: separate timestamp if needed.
 
-Có thể quản lý hai mục tiêu restoration riêng, nhưng phải giải thích rõ: phục hồi online, phục hồi dữ liệu và đóng incident là ba trạng thái khác nhau.
+Two restoration targets can coexist, provided reports clearly distinguish online recovery, data recovery, and incident closure.
 
-## 35. Những sai lầm đo lường thường gặp
+## 35. Common Measurement Mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Đặt impactStart = alertAt | MTTD gần 0 giả tạo | Ước lượng từ SLI/synthetic/record |
-| Chỉ tính incident được alert phát hiện | Bỏ lỗi âm thầm | Thu nhận cả incident từ support/reconciliation |
-| Gộp Restore và Resolve | Metric phụ thuộc thời gian đóng ticket | Mốc rõ theo user journey |
-| Chỉ tính incident đã đóng | Bỏ outage dài đang mở | Báo censoring và open incidents |
-| Chỉ báo mean | Sự cố tail bị che hoặc số đo lệch | Median/max/count và phân nhóm |
-| Tách outage để giảm trung bình | KPI sai | Quy tắc gộp/tách nhất quán |
-| Hạ severity khi xử lý khó | So sánh lệch | Severity theo tác động |
-| ACK thật nhanh nhưng không triage | MTTA đẹp, người dùng không hưởng lợi | Đo mitigation/restoration |
-| Tắt nhiều alert để giảm noise | Recall giảm, MTTD tăng | Đo precision và recall |
-| Chỉ đo HTTP 5xx | Bỏ lỗi giao dịch 200 sai | Business SLI và reconciliation |
-| Xem Pod Running là restored | Backlog/data vẫn lỗi | Recovery verification |
-| MTTR dưới RTO nghĩa là luôn đạt | Một outage dài vẫn vượt RTO | Phân phối, max, RTO violations |
-| Drill chỉ ở staging rất nhẹ | Kết quả quá lạc quan | Tải, dữ liệu, failure mode đại diện |
-| Không lưu nguồn timestamp | Không audit được | Evidence và cách ước lượng |
-| Tự động restart liên tục được khen là tốt | Lỗi lặp bị che | Theo dõi recurrence/toil |
-| Chỉ so sánh các nhóm bằng một KPI | Không phản ánh scope khác nhau | SLO, impact và incident cohort |
+| Setting `impactStart = alertAt` | Artificial ~0 MTTD | Estimate from SLIs/synthetics/records |
+| Counting only alert-detected incidents | Misses silent failures | Include support/reconciliation incidents |
+| Mixing Restore and Resolve | Metrics skew on ticket-closing habits | Anchor clearly on user journeys |
+| Counting only closed incidents | Hides long open outages | Report censoring and open incidents |
+| Reporting only means | Tail outages hidden or metrics skewed | Add medians, max, counts, cohorts |
+| Splitting outages to shrink averages | Distorted KPIs | Consistent merge/split rules |
+| Downgrading severity when hard to fix | Skewed comparisons | Base severity on impact |
+| Fast ACK with slow triage | Pretty MTTA, zero user benefit | Measure mitigation and restoration |
+| Disabling alerts blindly to cut noise | Recall drops, MTTD rises | Track both precision and recall |
+| Measuring only HTTP 5xx | Misses broken 200 transactions | Business SLIs and reconciliation |
+| Treating Pod Running as restored | Backlogs/data still broken | Recovery verification criteria |
+| Mean MTTR < RTO means always compliant | Single long outage still breaches RTO | Check distributions, max, RTO breaches |
+| Drilling only on ultra-light staging | Overly optimistic metrics | Representative load, data, failure modes |
+| Dropping timestamp sources | Unaudiable reports | Log evidence and estimation methods |
+| Praising frequent auto-restarts | Masks chronic defects | Track recurrences and toil |
+| Comparing teams by a single raw KPI | Ignores differing scopes | Pair SLOs, impact, and incident cohorts |
 
-## 36. Bài tập thực hành
+## 36. Practice Exercises
 
-**Bài A — timeline:** Với ba sự cố ở phần 9, tính MTTD, MTTA, thời gian mitigation và restore. Thử thay định nghĩa detectedAt từ alert fired thành thời điểm con người xác nhận rồi giải thích vì sao hai báo cáo không thể ghép.
+**Exercise A — Timeline:** Using the three incidents in Section 9, compute MTTD, MTTA, mitigation time, and restore time. Switch `detectedAt` from alert fired to human acknowledgment and explain why the two reports cannot be merged.
 
-**Bài B — incident còn mở:** Trong tháng có bốn sự cố restored sau 5, 10, 30, 60 phút và một sự cố vẫn mở sau 8 giờ. Tính mean chỉ trên incident đã đóng; giải thích thiên lệch và cách báo cáo mẫu chưa hoàn tất.
+**Exercise B — Open incidents:** In a month, four incidents restore after 5, 10, 30, and 60 minutes while one remains open after 8 hours. Compute the mean over closed incidents only; explain the bias and how to report incomplete samples.
 
-**Bài C — SLI:** API checkout trả 200 nhưng Payment callback mất. Thiết kế good-event SLI và synthetic journey có thể phát hiện lỗi, nêu nguồn T0 và điều kiện recovery.
+**Exercise C — SLI:** Checkout API returns 200 while Payment callbacks drop. Design a good-event SLI and synthetic journey that catch the failure, identifying T0 sources and recovery criteria.
 
-**Bài D — alert quality:** Một ca có 50 page, chỉ 5 page cần hành động. Tính precision trong phạm vi quy ước, đề xuất giảm noise mà vẫn bảo vệ recall và cách kiểm chứng sau thay đổi.
+**Exercise D — Alert quality:** A shift sees 50 pages with only 5 actionable. Compute precision under convention, propose ways to cut noise while safeguarding recall, and describe post-change validation.
 
-**Bài E — RTO/RPO:** DB có RTO 60 phút và RPO 5 phút. Diễn tập restore sau 40 phút nhưng mất 12 phút thay đổi dữ liệu. Đánh giá từng mục tiêu và kế hoạch kiểm tra record cuối cùng.
+**Exercise E — RTO/RPO:** A DB has 60-minute RTO and 5-minute RPO. A restore drill completes in 40 minutes yet loses 12 minutes of data changes. Evaluate both objectives and plan verification of the final committed records.
 
-**Bài F — queue:** Consumer dừng lúc 09:00, restart lúc 09:10, backlog hết lúc 09:45. Định nghĩa restored khi SLO yêu cầu event xử lý trong 2 phút; phân biệt process resumed và freshness restored.
+**Exercise F — Queue:** A consumer stalls at 09:00, restarts at 09:10, and clears backlog at 09:45. Define `restored` when the SLO requires events processed within 2 minutes; distinguish process resumed from freshness restored.
 
-**Bài G — SQL:** Viết query nhóm MTTD/MTTR theo service và severity, báo count valid/invalid/unknown. Xử lý incident qua ranh giới tháng và những incident chưa restored.
+**Exercise G — SQL:** Write a query grouping MTTD/MTTR by service and severity, reporting valid/invalid/unknown counts. Handle incidents crossing month boundaries and unrestored incidents.
 
-**Bài H — runbook:** Viết runbook cho DB pool cạn gồm SLI, trace, triage, mitigation, rollback, xác nhận restored và escalation.
+**Exercise H — Runbook:** Write a runbook for DB pool exhaustion covering SLIs, traces, triage, mitigation, rollback, restoration verification, and escalation.
 
-**Bài I — game day:** Thiết kế bài diễn tập Payment API latency tăng 10 lần, xác định deadline và guardrail, điểm dừng, rollback và cách ghi dữ liệu TTD/MTTM mà không giả vờ tương đương production.
+**Exercise I — Game day:** Design a drill injecting 10× Payment API latency; define deadlines, guardrails, abort points, rollback, and how to log TTD/MTTM without pretending equivalence to production.
 
-**Bài J — dữ liệu sai:** Một incident ghi sai số dư trong 3 giờ, được phát hiện qua đối soát lúc 15:00, ngăn ghi sai lúc 15:10, sửa record xong lúc 16:30. Chọn mốc restored cho online SLO và data correctness SLO.
+**Exercise J — Corrupted data:** An incident writes wrong balances for 3 hours, caught by reconciliation at 15:00, bad writes stopped at 15:10, and records repaired at 16:30. Choose `restored` timestamps for the online SLO and data-correctness SLO.
 
-**Bài K — thực thi cải tiến:** Phân tích 12 incident, 8 incident phát hiện muộn do thiếu synthetic. Thiết kế thay đổi, metric bảo vệ false pages, thử trong game day và cách so sánh hai cohort sau triển khai.
+**Exercise K — Executing improvements:** Review 12 incidents where 8 detected late due to missing synthetics. Design the fix, false-page guardrail metrics, game-day validation, and before/after cohort comparison.
 
-**Bài L — bền vững vận hành:** On-call có MTTA thấp nhưng 30 page mỗi ca và phải restart thủ công. Thiết kế kế hoạch giảm toil, nâng chất lượng alert, thêm auto-recovery có giới hạn và theo dõi recurrence.
+**Exercise L — Operational sustainability:** On-call hits low MTTA yet endures 30 pages per shift and manual restarts. Plan toil reduction, alert quality improvements, bounded auto-recovery, and recurrence tracking.
 
-## 37. Checklist áp dụng cho dự án
+## 37. Project Adoption Checklist
 
-1. **Xác định critical user journey** và good/bad events.
-2. **Đặt SLO và error budget** có owner và cửa sổ tính rõ ràng.
-3. **Định nghĩa incident** và severity trước khi dùng KPI.
-4. **Thống nhất mốc timeline**: impact, detect, alert, ACK, mitigate, restore, close.
-5. **Lưu timestamp có timezone**, nguồn bằng chứng và độ bất định nếu cần.
-6. **Tách khôi phục online, backlog và dữ liệu** nếu nghiệp vụ yêu cầu.
-7. **Dùng alert có hành động**, routing và escalation rõ, kèm runbook.
-8. **Đo alert precision/recall** bằng incident đến từ nhiều nguồn.
-9. **Instrument metrics/logs/traces/business events** và deployment/config markers.
-10. **Báo cả mean, median, max, count và missing data**.
-11. **Xem incident còn mở** để không làm đẹp kết quả.
-12. **So theo cohort** service, severity, region, failure mode.
-13. **Theo dõi SLO/error-budget impact** cùng MTTD/MTTR.
-14. **Chuẩn bị đường rollback, failover, feature flag và quyền thực thi**.
-15. **Diễn tập sự cố đáng kể** theo RTO/RPO và SLO.
-16. **Chuyển postmortem thành action item có owner, hạn và test xác nhận**.
-17. **Theo dõi toil, recurrence và pages per shift** để bảo vệ hiệu quả trực.
-18. **Bảo vệ dữ liệu nhạy cảm** trong alert, ticket và dashboard.
-19. **Ghi version định nghĩa metric** khi thay rule hoặc cách nhóm incident.
-20. **Đánh giá lại thường xuyên** khi traffic, dependency hoặc kiến trúc thay đổi.
+1. **Identify critical user journeys** and good/bad events.
+2. **Set SLOs and error budgets** with clear owners and windows.
+3. **Define incidents** and severities before tracking KPIs.
+4. **Standardize timeline milestones:** impact, detect, alert, ACK, mitigate, restore, close.
+5. **Store timezone-aware timestamps**, evidence sources, and uncertainty where needed.
+6. **Separate online, backlog, and data recovery** where business rules require.
+7. **Use actionable alerts**, explicit routing, escalation, and runbooks.
+8. **Measure alert precision/recall** across incidents from all sources.
+9. **Instrument metrics/logs/traces/business events** plus deployment/config markers.
+10. **Report mean, median, max, counts, and missing data.**
+11. **Include open incidents** so metrics are never artificially brightened.
+12. **Slice by cohort:** service, severity, region, failure mode.
+13. **Track SLO/error-budget impact** alongside MTTD/MTTR.
+14. **Prepare rollback, failover, feature-flag paths, and permissions.**
+15. **Drill significant failure modes** against RTO/RPO and SLOs.
+16. **Turn postmortems into owned, deadlined, test-verified action items.**
+17. **Watch toil, recurrence, and pages per shift** to protect on-call health.
+18. **Protect sensitive data** across alerts, tickets, and dashboards.
+19. **Version metric definitions** whenever rules or incident grouping change.
+20. **Re-evaluate regularly** as traffic, dependencies, or architecture evolve.
 
-## 38. Ghi nhớ
+## 38. Key Takeaways
 
-- **MTTD** đo thời gian từ tác động đến phát hiện; **MTTA** đo tiếp nhận cảnh báo; **time to mitigate** đo lúc tác động giảm; **time to restore** đo khi hành vi phục vụ được khôi phục.
-- **MTTR có nhiều cách hiểu** (Respond/Repair/Restore/Recover/Resolve). Muốn so sánh, luôn ghi công thức và mốc.
-- **Mean không đủ**; cần median, tail, số sự cố, phạm vi, severity và incident chưa hoàn tất.
-- **SLI/SLO và error budget** phản ánh người dùng, còn timeline giúp tìm nút thắt vận hành. Hai nhóm metric bổ trợ nhau.
-- **Alert chất lượng** phải đến đúng người, có hành động, đủ coverage nhưng ít noise; đo precision, recall và gánh nặng ca trực.
-- **Mitigation khác restoration; restoration khác permanent fix.** Backlog và data reconciliation có thể có timeline riêng.
-- **RTO/RPO là mục tiêu**, MTTR và drill result là số liệu thực; bảo đảm cả tính sẵn sàng lẫn tính đúng dữ liệu.
-- **Runbook, canary, rollback, circuit breaker, failover, tracing và synthetic** là đòn bẩy làm ngắn thời gian tác động.
-- **Postmortem/game day** chuyển dữ liệu thời gian thành thay đổi được kiểm chứng, tránh KPI hình thức.
-- **Chỉ khẳng định phục hồi khi critical journey và SLO hồi phục thật**, không chỉ khi alert tắt hoặc Pod đã Running.
+- **MTTD** measures impact-to-detection; **MTTA** measures alert acknowledgment; **time to mitigate** marks impact reduction; **time to restore** marks service behavior recovery.
+- **MTTR has multiple meanings** (Respond/Repair/Restore/Recover/Resolve). To compare numbers, always state exact formulas and anchors.
+- **Means are insufficient**; include medians, tails, incident counts, scope, severity, and unfinished incidents.
+- **SLIs/SLOs and error budgets** reflect users, while timelines pinpoint operational bottlenecks. Both metric families complement each other.
+- **Quality alerts** reach the right owner, drive action, achieve coverage with low noise; measure precision, recall, and shift load.
+- **Mitigation differs from restoration; restoration differs from permanent fix.** Backlogs and data reconciliation may follow distinct timelines.
+- **RTO/RPO are targets**, whereas MTTR and drill timings are actual measurements; safeguard both availability and data correctness.
+- **Runbooks, canaries, rollbacks, circuit breakers, failovers, tracing, and synthetics** are levers that shrink impact duration.
+- **Postmortems and game days** convert timing data into verified system improvements, avoiding performative KPIs.
+- **Declare recovery only once critical journeys and SLOs truly recover**, never merely because alerts cleared or Pods report Running.
 
-Hiệu quả vận hành của một hệ thống phân tán không được quyết định bởi việc có bao nhiêu dashboard. Nó thể hiện ở khả năng **biết người dùng đang chịu ảnh hưởng gì, phát hiện đúng và đủ sớm, giảm tác động an toàn, khôi phục đúng hợp đồng dữ liệu, rồi dùng bằng chứng của mỗi incident để ngăn lỗi tái diễn**.
+Operational effectiveness in distributed systems is never judged by dashboard count. It shows in the ability to **know what users are experiencing, detect accurately and early, mitigate impact safely, recover in line with data contracts, and use evidence from every incident to prevent recurrence**.

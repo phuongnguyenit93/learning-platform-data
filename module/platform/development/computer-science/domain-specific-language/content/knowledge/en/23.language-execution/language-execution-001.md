@@ -1,10 +1,10 @@
-# Engine thực thi
+# Execution Engine
 
-Trong một ngôn ngữ miền đặc thù (Domain-Specific Language — DSL), chương trình được viết bằng cú pháp gần với lĩnh vực sử dụng, chẳng hạn quy tắc nghiệp vụ, workflow, truy vấn dữ liệu, cấu hình hạ tầng hoặc mô hình quy trình. Sau khi văn bản được phân tích và kiểm tra, hệ thống cần một thành phần có thể thực hiện các chỉ thị đó. Thành phần này được gọi là **engine thực thi** (*execution engine*).
+In a Domain-Specific Language (DSL), programs are written in a syntax close to the target domain, such as business rules, workflows, data queries, infrastructure configuration, or process models. After the text is parsed and validated, the system needs a component that can carry out those instructions. This component is called an **execution engine**.
 
-Engine thực thi tiếp nhận chương trình DSL đã được phân tích, xác định cách diễn giải các cấu trúc, quản lý trạng thái chạy, gọi các thao tác được phép và trả về kết quả hoặc lỗi. Nó là cầu nối giữa mô hình khai báo của DSL và các dịch vụ, dữ liệu, tài nguyên hoặc hành động thực tế của hệ thống.
+The execution engine receives a parsed DSL program, determines how to interpret its constructs, manages runtime state, invokes permitted operations, and returns results or errors. It serves as the bridge between the declarative model of the DSL and the actual services, data, resources, or actions of the system.
 
-Ví dụ, một DSL workflow có thể mô tả:
+For example, a workflow DSL might describe:
 
 ~~~text
 workflow ProcessOrder(order: Order) {
@@ -19,44 +19,44 @@ workflow ProcessOrder(order: Order) {
 }
 ~~~
 
-Engine thực thi phải hiểu cấu trúc workflow, đánh giá điều kiện, gọi đúng action, truyền đúng dữ liệu, xử lý lỗi và xác định workflow kết thúc khi nào. Nếu `reserveInventory` thất bại, engine cần áp dụng chính sách lỗi đã định nghĩa; nếu hai bước được khai báo song song, engine cần quản lý lịch chạy và trạng thái hoàn tất của chúng.
+The execution engine must understand the workflow structure, evaluate conditions, invoke the appropriate actions, pass the right data, handle errors, and determine when the workflow completes. If `reserveInventory` fails, the engine needs to apply the defined error policy; if two steps are declared in parallel, the engine needs to manage their execution schedule and completion state.
 
-Engine không chỉ là vòng lặp đọc từng câu lệnh. Trong một hệ thống DSL hoàn chỉnh, nó thường gồm bộ nạp chương trình, bộ xác thực, interpreter hoặc virtual machine, môi trường thực thi, bộ điều phối tác vụ, lớp tích hợp dịch vụ, cơ chế quản lý trạng thái, xử lý lỗi, bảo mật và công cụ quan sát. Cách tổ chức phụ thuộc vào loại DSL: engine tính biểu thức có thể rất nhỏ, trong khi engine workflow dài hạn cần lưu trạng thái bền vững, retry và phục hồi sau sự cố.
+An engine is not just a loop reading one statement at a time. In a complete DSL system, it typically consists of a program loader, verifier, interpreter or virtual machine, execution environment, task scheduler, service integration layer, state management mechanism, error handling, security, and observability tools. Its organization depends on the type of DSL: an expression evaluation engine can be very small, whereas a long-running workflow engine needs durable state persistence, retries, and crash recovery.
 
-## 1. Engine thực thi là gì?
+## 1. What is an Execution Engine?
 
-Engine thực thi là runtime chịu trách nhiệm biến một biểu diễn DSL đã được chấp nhận thành hành vi cụ thể. Đầu vào của engine thường là AST, IR, bytecode hoặc một mô hình đã được biên dịch; đầu ra có thể là giá trị, trạng thái mới, sự kiện, artifact hoặc kết quả của một workflow.
+An execution engine is the runtime responsible for turning an accepted DSL representation into concrete behavior. The engine's input is typically an AST, IR, bytecode, or a compiled model; its output can be a value, a new state, events, artifacts, or the result of a workflow.
 
-Một engine có thể thực hiện các công việc sau:
+An engine may perform the following tasks:
 
-- Nạp và kiểm tra phiên bản chương trình, schema và dependency.
-- Tạo execution context cho một lần chạy.
-- Đánh giá biểu thức và điều kiện.
-- Điều khiển luồng bằng sequence, branch, loop, call và return.
-- Gọi function, action, connector hoặc dịch vụ bên ngoài.
-- Quản lý biến, scope, giá trị và trạng thái workflow.
-- Điều phối tác vụ đồng bộ, bất đồng bộ hoặc song song.
-- Áp dụng transaction, retry, timeout và compensation theo hợp đồng.
-- Phát diagnostic, execution trace, event và kết quả cuối.
-- Áp dụng quyền truy cập, giới hạn tài nguyên và chính sách an toàn.
+- Load and verify the program version, schema, and dependencies.
+- Create an execution context for a single run.
+- Evaluate expressions and conditions.
+- Control flow using sequence, branch, loop, call, and return.
+- Invoke functions, actions, connectors, or external services.
+- Manage variables, scopes, values, and workflow state.
+- Orchestrate synchronous, asynchronous, or parallel tasks.
+- Apply transactions, retries, timeouts, and compensation according to the contract.
+- Emit diagnostics, execution traces, events, and final results.
+- Enforce access permissions, resource limits, and safety policies.
 
-### Phân biệt engine, interpreter và compiler
+### Distinguishing Engine, Interpreter, and Compiler
 
-Các khái niệm này có liên quan nhưng không đồng nghĩa:
+These concepts are related but not synonymous:
 
-| Thành phần | Vai trò chính | Ví dụ |
+| Component | Primary Role | Example |
 |---|---|---|
-| Compiler | Chuyển DSL sang AST/IR/bytecode/mã đích và kiểm tra tĩnh. | Biên dịch workflow thành IR. |
-| Interpreter | Đọc một biểu diễn chương trình và đánh giá trực tiếp. | Duyệt AST để thực hiện từng node. |
-| Virtual machine (VM) | Thực thi một tập lệnh trung gian có quy tắc và trạng thái máy xác định. | Chạy bytecode của DSL. |
-| Execution engine | Điều phối toàn bộ quá trình thực thi và các dịch vụ runtime. | Quản lý context, interpreter, action, scheduler và trạng thái. |
-| Runtime library | Cung cấp kiểu dữ liệu, hàm và dịch vụ mà chương trình dùng khi chạy. | `Money`, `Date`, `OrderRepository`. |
+| Compiler | Translates DSL to AST/IR/bytecode/target code and performs static checks. | Compiles a workflow into IR. |
+| Interpreter | Reads a program representation and evaluates it directly. | Traverses an AST to execute each node. |
+| Virtual machine (VM) | Executes an intermediate instruction set with defined machine rules and state. | Runs DSL bytecode. |
+| Execution engine | Orchestrates the entire execution process and runtime services. | Manages context, interpreter, actions, scheduler, and state. |
+| Runtime library | Provides data types, functions, and services used by the program at runtime. | `Money`, `Date`, `OrderRepository`. |
 
-Một engine có thể chứa interpreter, VM hoặc gọi mã đã được compiler sinh. Vì vậy, khi nói engine thực thi, cần nhìn vào toàn bộ runtime chứ không chỉ thuật toán đánh giá biểu thức.
+An engine may contain an interpreter, a VM, or invoke compiler-generated code. Therefore, when referring to an execution engine, one must look at the entire runtime rather than just the expression evaluation algorithm.
 
-## 2. Vị trí của engine trong kiến trúc DSL
+## 2. Position of the Engine in DSL Architecture
 
-Một kiến trúc tổng quát có thể được chia thành hai giai đoạn: chuẩn bị chương trình và thực thi chương trình.
+A general architecture can be divided into two phases: program preparation and program execution.
 
 ~~~mermaid
 flowchart TD
@@ -74,40 +74,40 @@ flowchart TD
     J --> K
 ~~~
 
-Engine thường nhận một chương trình đã được xác thực. Tuy nhiên, với DSL tương tác hoặc DSL có dữ liệu động, một số kiểm tra vẫn có thể diễn ra lúc chạy. Ví dụ, compiler có thể xác nhận `order` có kiểu `Order`, còn engine phải kiểm tra đối tượng `Order#O100` thực tế có tồn tại và người gọi có quyền thao tác hay không.
+The engine typically receives an already validated program. However, for interactive DSLs or DSLs with dynamic data, some checks may still take place at runtime. For example, the compiler can confirm that `order` has type `Order`, while the engine must check whether the actual `Order#O100` object exists and whether the caller has permission to operate on it.
 
-### Giai đoạn chuẩn bị
+### Preparation Phase
 
-Trước khi chạy, hệ thống có thể:
+Before running, the system may:
 
-1. Đọc source và dependency.
-2. Phân tích cú pháp thành AST.
-3. Phân giải tên và kiểm tra kiểu.
-4. Kiểm tra ràng buộc miền và quyền cần thiết.
-5. Hạ cấp AST thành IR hoặc bytecode.
-6. Tạo executable artifact gắn với phiên bản compiler và dependency.
+1. Read the source and dependencies.
+2. Parse syntax into an AST.
+3. Resolve names and check types.
+4. Check domain constraints and required permissions.
+5. Lower the AST into IR or bytecode.
+6. Produce an executable artifact bound to compiler and dependency versions.
 
-### Giai đoạn thực thi
+### Execution Phase
 
-Engine thường:
+The engine typically:
 
-1. Nạp executable artifact.
-2. Xác thực input và tạo execution context.
-3. Khởi tạo trạng thái và frame.
-4. Đánh giá instruction hoặc node theo semantics DSL.
-5. Điều phối action và tác vụ bất đồng bộ.
-6. Ghi nhận kết quả, lỗi và sự kiện.
-7. Hoàn tất, tạm dừng hoặc lưu trạng thái để tiếp tục sau.
+1. Loads the executable artifact.
+2. Validates inputs and creates an execution context.
+3. Initializes state and frames.
+4. Evaluates instructions or nodes according to DSL semantics.
+5. Dispatches actions and asynchronous tasks.
+6. Records results, errors, and events.
+7. Completes, suspends, or persists state to resume later.
 
-Việc tách hai giai đoạn giúp compiler và runtime có thể phát triển độc lập. Một chương trình có thể được compile một lần và thực thi nhiều lần với các context khác nhau, nếu artifact không phụ thuộc vào dữ liệu chạy cụ thể.
+Separating these two phases allows the compiler and runtime to evolve independently. A program can be compiled once and executed many times with different contexts, provided the artifact does not depend on run-specific data.
 
-## 3. Các mô hình xây dựng engine
+## 3. Engine Construction Models
 
-Không có một mô hình thực thi phù hợp với mọi DSL. Lựa chọn phụ thuộc vào độ phức tạp ngôn ngữ, yêu cầu hiệu năng, khả năng mở rộng, độ an toàn và nhu cầu debug.
+No single execution model fits every DSL. The choice depends on language complexity, performance requirements, extensibility, safety, and debugging needs.
 
-### Interpreter trên AST
+### AST Interpreter
 
-Interpreter duyệt trực tiếp AST và xử lý từng loại node. Ví dụ, khi gặp `AddExpr`, interpreter đánh giá hai toán hạng rồi thực hiện phép cộng.
+The interpreter traverses the AST directly and handles each node type. For example, when encountering an `AddExpr`, the interpreter evaluates both operands and performs addition.
 
 ~~~text
 evaluate(node, context):
@@ -120,31 +120,31 @@ evaluate(node, context):
             return add(a, b)
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Dễ triển khai và phù hợp với DSL nhỏ.
-- AST có thể giữ source span để diagnostic trực tiếp.
-- Dễ mở rộng khi thêm loại node.
-- Không cần bước sinh bytecode riêng.
+- Easy to implement and suitable for small DSLs.
+- The AST can retain source spans for direct diagnostics.
+- Easy to extend when adding new node types.
+- No separate bytecode generation step required.
 
-Hạn chế:
+Limitations:
 
-- Việc dispatch node lặp lại có thể tốn chi phí.
-- AST thường chứa nhiều metadata không cần cho runtime.
-- Khó tối ưu sâu nếu interpreter xử lý trực tiếp cấu trúc cấp cao.
-- Cần thiết kế cẩn thận để tránh đệ quy quá sâu.
+- Repeated node dispatching can incur overhead.
+- ASTs often contain metadata unnecessary for runtime.
+- Hard to deeply optimize if the interpreter operates directly on high-level structures.
+- Requires careful design to avoid excessive recursion depth.
 
-### Interpreter trên IR
+### IR Interpreter
 
-Compiler chuyển AST sang IR có cấu trúc đơn giản hơn. Interpreter chỉ cần hiểu tập lệnh IR, chẳng hạn `LOAD`, `CALL`, `JUMP_IF_FALSE`, `STORE` và `RETURN`.
+The compiler lowers the AST into an IR with a simpler structure. The interpreter only needs to understand the IR instruction set, such as `LOAD`, `CALL`, `JUMP_IF_FALSE`, `STORE`, and `RETURN`.
 
-IR giúp chuẩn hóa nhiều cú pháp DSL về một số thao tác cốt lõi. Nó cũng tạo ranh giới rõ giữa ngôn ngữ nguồn và engine.
+IR helps normalize diverse DSL syntax into a core set of operations. It also creates a clear boundary between the source language and the engine.
 
-### Virtual machine
+### Virtual Machine
 
-VM thực thi bytecode hoặc instruction stream trên một máy trừu tượng. VM thường quản lý program counter, operand stack, call stack, local variables và heap hoặc value store.
+A VM executes bytecode or an instruction stream on an abstract machine. The VM typically manages a program counter, operand stack, call stack, local variables, and a heap or value store.
 
-Ví dụ bytecode khái niệm:
+Conceptual bytecode example:
 
 ~~~text
 LOAD_LOCAL 0
@@ -156,21 +156,21 @@ CALL_ACTION "approveOrder", 1
 RETURN
 ~~~
 
-VM phù hợp khi DSL có nhiều chương trình, cần runtime thống nhất hoặc muốn kiểm soát instruction và tài nguyên. Đổi lại, cần thiết kế bytecode format, verifier, debugger và phiên bản tương thích.
+A VM is suitable when the DSL has many programs, requires a unified runtime, or needs fine-grained control over instructions and resources. In return, it requires designing a bytecode format, verifier, debugger, and version compatibility.
 
-### Sinh mã sang ngôn ngữ chủ
+### Code Generation to a Host Language
 
-Compiler có thể sinh Java, JavaScript, SQL hoặc một ngôn ngữ khác. Engine khi đó có thể đóng vai trò quản lý việc biên dịch, nạp class/module, cung cấp runtime library và thu thập kết quả.
+The compiler can generate Java, JavaScript, SQL, or another language. The engine can then manage compilation, class/module loading, providing the runtime library, and collecting results.
 
-Ưu điểm là tận dụng compiler và runtime của nền tảng đích. Hạn chế là semantics DSL có thể bị ảnh hưởng bởi khác biệt của ngôn ngữ chủ, stack trace có thể khó ánh xạ và việc sandbox mã sinh cần được xem xét kỹ.
+The advantage is leveraging the target platform's compiler and runtime. Limitations include DSL semantics being affected by host language differences, stack traces being harder to map, and the need to carefully sandbox generated code.
 
-### Mô hình lai
+### Hybrid Model
 
-Một hệ thống có thể dùng interpreter cho development, compile thành bytecode cho production, hoặc thực thi biểu thức bằng interpreter nhưng giao action cho service runtime. Mô hình lai cho phép cân bằng tốc độ phát triển và hiệu năng.
+A system can use an interpreter for development, compile to bytecode for production, or evaluate expressions with an interpreter while delegating actions to a service runtime. A hybrid model balances development speed and performance.
 
-## 4. Kiến trúc bên trong của execution engine
+## 4. Internal Architecture of an Execution Engine
 
-Một engine thực tế thường được chia thành các thành phần có hợp đồng riêng.
+A real-world engine is typically divided into components with distinct contracts.
 
 ~~~mermaid
 flowchart TB
@@ -188,51 +188,51 @@ flowchart TB
     D --> M[Tracing and metrics]
 ~~~
 
-### Program loader
+### Program Loader
 
-Nạp executable artifact, kiểm tra format version, dependency và cấu hình runtime. Loader có thể đọc artifact từ file, memory cache hoặc remote repository.
+Loads the executable artifact, checks format version, dependencies, and runtime configuration. The loader may read artifacts from files, an in-memory cache, or a remote repository.
 
 ### Verifier
 
-Kiểm tra artifact có hợp lệ trước khi chạy: instruction có opcode được hỗ trợ, jump target nằm trong phạm vi, stack usage hợp lệ, type metadata tương thích và các action được tham chiếu có thể được resolve.
+Checks that the artifact is valid before execution: instructions have supported opcodes, jump targets are within bounds, stack usage is valid, type metadata is compatible, and referenced actions can be resolved.
 
-### Execution session
+### Execution Session
 
-Đại diện cho một lần chạy. Nó quản lý execution ID, input, context, trạng thái, cancellation token, deadline, trace và kết quả.
+Represents a single run. It manages the execution ID, inputs, context, status, cancellation token, deadline, trace, and result.
 
-### Evaluator hoặc VM
+### Evaluator or VM
 
-Thực hiện semantics của biểu thức và instruction. Đây là phần chịu trách nhiệm xác định cách các node hoặc opcode chuyển trạng thái máy.
+Implements the semantics of expressions and instructions. This is the component responsible for determining how nodes or opcodes transition machine state.
 
-### Value và scope manager
+### Value and Scope Manager
 
-Quản lý giá trị runtime, biến cục bộ, binding, closure, object reference và kiểu động nếu có.
+Manages runtime values, local variables, bindings, closures, object references, and dynamic types if applicable.
 
-### Control-flow manager
+### Control-Flow Manager
 
-Quản lý branch, loop, function call, return, exception, workflow transition và các trạng thái điều khiển.
+Manages branches, loops, function calls, returns, exceptions, workflow transitions, and control states.
 
-### Action dispatcher
+### Action Dispatcher
 
-Chuyển lời gọi DSL thành thao tác của host runtime hoặc connector. Dispatcher kiểm tra chữ ký, quyền, timeout và cách truyền dữ liệu.
+Translates DSL calls into operations on the host runtime or connectors. The dispatcher checks signatures, permissions, timeouts, and data marshaling.
 
 ### Scheduler
 
-Quản lý tác vụ bất đồng bộ, timer, queue, retry và các nhánh chạy song song.
+Manages asynchronous tasks, timers, queues, retries, and parallel execution branches.
 
-### State store
+### State Store
 
-Giữ trạng thái execution. Với tác vụ ngắn, state có thể nằm trong memory; với workflow dài hạn, state thường cần được lưu bền vững.
+Holds execution state. For short tasks, state may live in memory; for long-running workflows, state usually needs durable persistence.
 
-### Error, cancellation và observability
+### Error, Cancellation, and Observability
 
-Quản lý exception, timeout, hủy chạy, diagnostic, trace, log và metrics. Các thành phần này giúp engine có thể vận hành và gỡ lỗi trong môi trường thực tế.
+Manages exceptions, timeouts, run cancellation, diagnostics, traces, logs, and metrics. These components allow the engine to be operated and debugged in real environments.
 
-## 5. Vòng đời một lần thực thi
+## 5. Lifecycle of an Execution
 
-Engine cần một lifecycle rõ ràng để phân biệt lúc chuẩn bị, đang chạy, tạm dừng và kết thúc.
+The engine needs a clear lifecycle to distinguish between preparation, running, suspension, and termination.
 
-Một lifecycle khái quát:
+A general lifecycle:
 
 ~~~mermaid
 stateDiagram-v2
@@ -251,54 +251,54 @@ stateDiagram-v2
     Cancelled --> [*]
 ~~~
 
-Các trạng thái thực tế có thể nhiều hơn, nhưng cần tránh trạng thái mơ hồ như vừa `Completed` vừa `Running`.
+Actual states may be more numerous, but ambiguous states such as being both `Completed` and `Running` must be avoided.
 
 ### Created
 
-Execution request đã được nhận và được gán ID. Chưa có action nghiệp vụ nào được thực hiện.
+The execution request has been received and assigned an ID. No business actions have been performed yet.
 
 ### Validating
 
-Engine xác thực executable, input, quyền và các điều kiện runtime ban đầu.
+The engine validates the executable, inputs, permissions, and initial runtime conditions.
 
 ### Ready
 
-Context và trạng thái ban đầu đã được tạo. Engine có thể bắt đầu thực thi.
+The context and initial state have been created. The engine can begin execution.
 
 ### Running
 
-Interpreter hoặc VM đang xử lý instruction, gọi action hoặc chờ scheduler phân phối công việc.
+The interpreter or VM is processing instructions, invoking actions, or waiting for the scheduler to dispatch work.
 
 ### Suspended
 
-Execution đang chờ sự kiện, timer, callback, approval hoặc tài nguyên. Với workflow dài hạn, trạng thái cần được checkpoint để có thể tiếp tục sau khi process khởi động lại.
+The execution is waiting for an event, timer, callback, approval, or resource. For long-running workflows, state needs to be checkpointed so it can resume after a process restart.
 
-### Completed, Failed và Cancelled
+### Completed, Failed, and Cancelled
 
-- `Completed`: chương trình kết thúc theo đường đi bình thường.
-- `Failed`: lỗi không được xử lý hoặc chính sách lỗi quyết định dừng execution.
-- `Cancelled`: execution được hủy theo yêu cầu hoặc deadline.
+- `Completed`: the program finished via a normal path.
+- `Failed`: an unhandled error occurred or an error policy decided to stop execution.
+- `Cancelled`: the execution was cancelled by request or deadline.
 
-Các trạng thái kết thúc nên bất biến, trừ khi hệ thống có mô hình compensation hoặc trạng thái hậu xử lý riêng.
+Terminal states should be immutable, unless the system has a compensation model or separate post-processing states.
 
-## 6. Execution context
+## 6. Execution Context
 
-**Execution context** là tập thông tin mà chương trình có thể đọc trong một lần chạy. Nó tạo ranh giới giữa chương trình DSL và môi trường host.
+The **execution context** is the set of information a program can read during a run. It establishes the boundary between the DSL program and the host environment.
 
-Context có thể gồm:
+The context may include:
 
 - Input parameters.
-- Biến và scope runtime.
-- Principal hoặc danh tính người gọi.
-- Tenant và security claims.
-- Clock, timezone và locale.
-- Correlation ID và execution ID.
-- Dependency versions hoặc snapshot ID.
-- Cancellation token và deadline.
-- Service registry và các capability được cấp.
-- Trace context và metadata kiểm toán.
+- Runtime variables and scopes.
+- Principal or caller identity.
+- Tenant and security claims.
+- Clock, timezone, and locale.
+- Correlation ID and execution ID.
+- Dependency versions or snapshot IDs.
+- Cancellation token and deadline.
+- Service registry and granted capabilities.
+- Trace context and audit metadata.
 
-Ví dụ mô hình:
+Conceptual model example:
 
 ~~~java
 record ExecutionContext(
@@ -312,21 +312,21 @@ record ExecutionContext(
 ) {}
 ~~~
 
-Đây chỉ là mô hình khái niệm. Hệ thống thực tế nên tránh một map không kiểu cho mọi thứ nếu cần kiểm tra chặt chẽ. Có thể tách `ExecutionIdentity`, `RuntimeEnvironment`, `InputBindings`, `ServiceCapabilities` và `ExecutionControl` thành các kiểu riêng.
+This is only a conceptual model. Real systems should avoid an untyped map for everything if strict checking is needed. `ExecutionIdentity`, `RuntimeEnvironment`, `InputBindings`, `ServiceCapabilities`, and `ExecutionControl` can be separated into distinct types.
 
-### Không dùng global mutable state cho context
+### Do Not Use Global Mutable State for Context
 
-Nếu nhiều execution dùng chung một biến toàn cục có thể thay đổi, dữ liệu của execution này có thể ảnh hưởng execution khác. Context nên được tạo riêng cho mỗi lần chạy hoặc chia sẻ qua các thành phần bất biến và được kiểm soát.
+If multiple executions share a global mutable variable, data from one execution can affect another. The context should be created per run or shared only through immutable, controlled components.
 
-### Context propagation
+### Context Propagation
 
-Khi engine gọi tác vụ bất đồng bộ hoặc chuyển thread, execution ID, tenant, principal, trace context và cancellation token cần được truyền đúng. Không nên dựa vào thread-local nếu tác vụ có thể chuyển sang thread khác mà không có cơ chế propagation.
+When the engine invokes asynchronous tasks or switches threads, the execution ID, tenant, principal, trace context, and cancellation token must be propagated properly. One should not rely on thread-locals if a task can migrate to another thread without a propagation mechanism.
 
-## 7. Giá trị và môi trường biến
+## 7. Values and Variable Environment
 
-Interpreter hoặc VM cần một mô hình giá trị runtime nhất quán. DSL có thể hỗ trợ số, chuỗi, boolean, ngày giờ, collection, entity reference, function và giá trị null.
+The interpreter or VM needs a consistent runtime value model. A DSL may support numbers, strings, booleans, date-times, collections, entity references, functions, and null values.
 
-Một tập kiểu khái niệm:
+A conceptual type set:
 
 ~~~text
 Value =
@@ -343,13 +343,13 @@ Value =
   | DomainValue
 ~~~
 
-### Value semantics
+### Value Semantics
 
-Đặc tả cần quy định equality, conversion, arithmetic, null handling và cách biểu diễn số. Ví dụ, `Money` có thể chứa amount và currency; cộng hai giá trị khác currency có thể bị từ chối thay vì tự động chuyển đổi.
+The specification must define equality, conversion, arithmetic, null handling, and numeric representation. For example, `Money` may contain an amount and currency; adding two values with different currencies may be rejected instead of automatically converted.
 
-### Environment và scope frame
+### Environment and Scope Frames
 
-Mỗi block hoặc function call có thể tạo một frame chứa binding cục bộ. Frame có liên kết đến frame cha để lookup biến theo lexical scope.
+Each block or function call can create a frame holding local bindings. The frame links to its parent frame to look up variables via lexical scope.
 
 ~~~text
 Environment
@@ -358,63 +358,63 @@ Environment
     parentFrame
 ~~~
 
-Khi rời block, frame được pop hoặc trở nên không còn nhìn thấy. Closure có thể giữ frame hoặc các binding được capture theo semantics DSL.
+When exiting a block, the frame is popped or becomes no longer visible. Closures may retain the frame or captured bindings according to DSL semantics.
 
-### Phân biệt biến và tham chiếu entity
+### Distinguishing Variables and Entity References
 
-Một biến `order` có thể chứa object reference đến entity được lưu trong repository. Việc đọc `order.total` có thể chỉ truy cập object đã có trong memory hoặc kích hoạt lazy loading. Engine cần quy định điều gì xảy ra khi entity không tồn tại, quyền truy cập bị từ chối hoặc dữ liệu đã lỗi thời.
+A variable `order` may hold an object reference to an entity stored in a repository. Reading `order.total` may simply access an object already in memory or trigger lazy loading. The engine needs to define what happens when the entity does not exist, access is denied, or data is stale.
 
-## 8. Đánh giá biểu thức
+## 8. Expression Evaluation
 
-Engine thực thi biểu thức theo quy tắc ngữ nghĩa của DSL. Với AST, evaluator thường có một nhánh xử lý cho mỗi loại expression; với VM, các phép toán tương ứng với opcode.
+The engine evaluates expressions according to the semantic rules of the DSL. With an AST, the evaluator typically has a handler branch for each expression kind; with a VM, operations correspond to opcodes.
 
-### Literal và tên
+### Literals and Names
 
-Literal tạo giá trị trực tiếp. Name expression tra binding trong environment hoặc symbol đã được resolve.
+Literals produce values directly. Name expressions look up bindings in the environment or resolved symbols.
 
 ~~~text
 evaluate(NumberLiteral(42)) -> Decimal(42)
 evaluate(Name("threshold")) -> environment.lookup("threshold")
 ~~~
 
-Nếu tên chưa được phân giải tĩnh, engine có thể phát runtime error. Tuy nhiên, với DSL có static analysis, phần lớn lỗi tên nên được phát hiện trước khi chạy.
+If a name has not been statically resolved, the engine may raise a runtime error. However, for DSLs with static analysis, most name errors should be caught before running.
 
-### Phép toán
+### Operations
 
-Với biểu thức `a + b`, evaluator:
+For the expression `a + b`, the evaluator:
 
-1. Đánh giá `a` theo thứ tự được quy định.
-2. Đánh giá `b`.
-3. Kiểm tra kiểu hoặc dispatch phép cộng phù hợp.
-4. Trả giá trị hoặc phát lỗi.
+1. Evaluates `a` in the specified order.
+2. Evaluates `b`.
+3. Checks types or dispatches the appropriate addition operation.
+4. Returns a value or raises an error.
 
-Thứ tự này quan trọng nếu một biểu thức có tác dụng phụ. DSL có thể cấm side effect trong expression hoặc quy định thứ tự từ trái sang phải.
+This order matters if an expression has side effects. A DSL can forbid side effects in expressions or specify left-to-right evaluation order.
 
-### Short-circuit logic
+### Short-Circuit Logic
 
-Với `A and B`, DSL có thể quy định nếu `A` là false thì không đánh giá `B`. Điều này vừa ảnh hưởng hiệu năng vừa ảnh hưởng tác dụng phụ và lỗi. Engine phải thực thi đúng semantics; không được tối ưu thành đánh giá cả hai vế nếu điều đó làm thay đổi hành vi.
+For `A and B`, a DSL may specify that if `A` is false, `B` is not evaluated. This affects both performance and side effects or errors. The engine must implement the exact semantics; it must not optimize by evaluating both sides if that changes behavior.
 
-### Property access
+### Property Access
 
-`order.customer.name` có thể yêu cầu nhiều lần truy cập thuộc tính. Engine cần xác định:
+`order.customer.name` may require multiple property accesses. The engine needs to define:
 
-- `null` ở một bước được xử lý thế nào.
-- Thuộc tính có thể lazy-load không.
-- Mỗi lần truy cập có thể gọi service không.
-- Có kiểm tra quyền theo từng thuộc tính không.
-- Getter có được phép có tác dụng phụ không.
+- How `null` at an intermediate step is handled.
+- Whether properties can lazy-load.
+- Whether each access can invoke a service.
+- Whether permissions are checked per property.
+- Whether getters are allowed to have side effects.
 
-### Function call
+### Function Calls
 
-Lời gọi hàm cần kiểm tra số lượng và kiểu đối số, tạo frame hoặc invocation context, thực thi thân hàm và trả kết quả. Engine phải quản lý recursion depth, call stack và giới hạn thời gian nếu chương trình có thể đệ quy.
+Function calls must verify argument count and types, create a frame or invocation context, execute the function body, and return the result. The engine must manage recursion depth, the call stack, and time limits if programs can recurse.
 
-## 9. Điều khiển luồng
+## 9. Control Flow
 
-Engine cần thực thi các cấu trúc điều khiển được DSL hỗ trợ.
+The engine needs to execute the control-flow constructs supported by the DSL.
 
 ### Sequence
 
-Các câu lệnh trong sequence thường chạy theo thứ tự khai báo. Nếu một câu lệnh thất bại, engine cần áp dụng chính sách dừng, bắt lỗi hoặc tiếp tục.
+Statements in a sequence typically execute in declared order. If one statement fails, the engine must apply its policy to stop, catch the error, or continue.
 
 ~~~text
 validateOrder(order);
@@ -422,7 +422,7 @@ reserveInventory(order);
 createShipment(order);
 ~~~
 
-### Conditional branch
+### Conditional Branch
 
 ~~~text
 if order.total >= approvalThreshold {
@@ -432,7 +432,7 @@ if order.total >= approvalThreshold {
 }
 ~~~
 
-Engine đánh giá điều kiện một lần theo semantics được quy định rồi thực thi nhánh tương ứng. Với điều kiện có trạng thái thay đổi, cần xác định liệu giá trị có được tính lại khi quay lại node hay không.
+The engine evaluates the condition once according to the specified semantics and then executes the corresponding branch. For conditions involving mutable state, it is necessary to define whether the value is recomputed when revisiting a node.
 
 ### Loop
 
@@ -442,31 +442,31 @@ for each item in order.items {
 }
 ~~~
 
-Engine cần quản lý iterator, biến vòng lặp, giới hạn số lần lặp và hành vi khi collection thay đổi trong lúc duyệt. Với vòng lặp không có giới hạn tĩnh, có thể cần instruction budget hoặc timeout.
+The engine needs to manage the iterator, loop variable, iteration limits, and behavior if the collection is mutated during traversal. For loops without static bounds, an instruction budget or timeout may be needed.
 
-### Function call và return
+### Function Call and Return
 
-Khi gọi function, engine tạo invocation frame, gán tham số, chạy thân hàm rồi khôi phục caller frame. Return kết thúc invocation hiện tại và chuyển giá trị trả về cho caller.
+When calling a function, the engine creates an invocation frame, binds parameters, runs the function body, and restores the caller frame. Return terminates the current invocation and passes the return value to the caller.
 
-### Exception và control transfer
+### Exceptions and Control Transfer
 
-Các cấu trúc như `try/catch`, `throw`, `break`, `continue` hoặc `cancel` cần được biểu diễn rõ trong control-flow model. Engine phải xác định thứ tự unwind frame, giải phóng tài nguyên và thực hiện cleanup.
+Constructs such as `try/catch`, `throw`, `break`, `continue`, or `cancel` need to be clearly represented in the control-flow model. The engine must define the frame unwinding order, resource release, and cleanup execution.
 
-## 10. Action dispatcher và tích hợp hệ thống chủ
+## 10. Action Dispatcher and Host System Integration
 
-DSL thường cung cấp cú pháp nghiệp vụ nhưng dựa vào host application để thực hiện hành động thật. **Action dispatcher** ánh xạ lời gọi DSL đến implementation được đăng ký.
+DSLs often provide business-oriented syntax while relying on the host application to perform real actions. The **action dispatcher** maps DSL calls to registered implementations.
 
-Ví dụ DSL:
+DSL example:
 
 ~~~text
 reserveInventory(order);
 ~~~
 
-Runtime có thể ánh xạ `reserveInventory` đến một service adapter gọi hệ thống kho.
+The runtime can map `reserveInventory` to a service adapter that calls the inventory system.
 
-### Action descriptor
+### Action Descriptor
 
-Một action có thể được đăng ký cùng metadata:
+An action can be registered with metadata:
 
 ~~~text
 ActionDescriptor
@@ -479,36 +479,36 @@ ActionDescriptor
   effectCategory
 ~~~
 
-Metadata giúp compiler hoặc engine kiểm tra chữ ký, quyền và chính sách thực thi trước khi gọi implementation.
+Metadata helps the compiler or engine check signatures, permissions, and execution policies before invoking the implementation.
 
-### Binding action
+### Action Binding
 
-Action có thể được bind theo tên, symbol ID hoặc registry key. Nên dùng identity ổn định thay vì chỉ tra chuỗi tên mỗi lần chạy, đặc biệt khi có namespace, version hoặc overload.
+Actions can be bound by name, symbol ID, or registry key. Stable identities should be used rather than only looking up string names at runtime, especially when namespaces, versions, or overloads exist.
 
-### Kiểm tra đối số
+### Argument Checking
 
-Trước khi dispatch, engine cần xác nhận số lượng và kiểu đối số. Nếu action nhận `Order` nhưng expression trả `Customer`, engine nên phát lỗi có source span của lời gọi và thông tin chữ ký mong đợi.
+Before dispatching, the engine needs to confirm argument count and types. If an action expects `Order` but an expression yields `Customer`, the engine should emit an error with the call's source span and expected signature information.
 
-### Host function và capability
+### Host Functions and Capabilities
 
-Không nên cho DSL gọi tùy ý mọi phương thức của host process. Engine nên chỉ công bố một tập function/action được cho phép, gắn capability và kiểm tra quyền trước khi thực thi.
+A DSL should not be allowed to arbitrarily call any method on the host process. The engine should expose only an allowed set of functions/actions, attach capabilities, and check permissions before execution.
 
-## 11. Đồng bộ và bất đồng bộ
+## 11. Synchronous and Asynchronous Execution
 
-Một số action hoàn tất ngay; một số action chờ mạng, timer, người dùng hoặc hệ thống khác. Engine cần mô hình hóa rõ hai kiểu này.
+Some actions complete immediately; others wait on network calls, timers, users, or external systems. The engine needs to model both types clearly.
 
-### Synchronous action
+### Synchronous Action
 
-Lời gọi đồng bộ trả kết quả trước khi engine tiếp tục câu lệnh tiếp theo.
+A synchronous call returns its result before the engine proceeds to the next statement.
 
 ~~~text
 customer = loadCustomer(customerId);
 validateCustomer(customer);
 ~~~
 
-### Asynchronous action
+### Asynchronous Action
 
-Một action bất đồng bộ có thể trả future, promise hoặc một handle tác vụ. Engine có thể chờ kết quả mà không chiếm một thread trong suốt thời gian chờ.
+An asynchronous action can return a future, promise, or task handle. The engine can wait for the result without occupying a thread for the entire wait duration.
 
 ~~~text
 payment = await authorizePayment(order);
@@ -517,26 +517,26 @@ if payment.accepted {
 }
 ~~~
 
-DSL cần quy định `await` có thể xuất hiện ở đâu, exception được truyền như thế nào và cancellation được xử lý ra sao.
+The DSL needs to specify where `await` may appear, how exceptions propagate, and how cancellation is handled.
 
-### Callback và event
+### Callbacks and Events
 
-Một workflow có thể tạm dừng để chờ sự kiện:
+A workflow can suspend to wait for an event:
 
 ~~~text
 wait for event ManagerApproved(order.id)
     timeout 2 days;
 ~~~
 
-Engine cần lưu trạng thái chờ, subscription hoặc correlation key, deadline và cách resume khi event đến. Nếu process khởi động lại, trạng thái này cần được khôi phục.
+The engine needs to persist the waiting state, subscription or correlation key, deadline, and how to resume when the event arrives. If the process restarts, this state must be recovered.
 
-### Không chặn thread không cần thiết
+### Avoiding Unnecessary Thread Blocking
 
-Nếu một workflow chờ nhiều dịch vụ ngoài, giữ một thread cho mỗi execution có thể tiêu tốn tài nguyên. Scheduler bất đồng bộ giúp engine quản lý nhiều execution với ít thread hơn, nhưng cần bảo đảm context propagation và thứ tự xử lý state.
+If a workflow waits on multiple external services, holding one thread per execution can consume excessive resources. An asynchronous scheduler allows the engine to manage many executions with fewer threads, while ensuring context propagation and proper state ordering.
 
-## 12. Thực thi song song
+## 12. Parallel Execution
 
-DSL có thể mô tả các nhánh độc lập chạy đồng thời:
+A DSL can describe independent branches running concurrently:
 
 ~~~text
 parallel {
@@ -549,36 +549,36 @@ join all;
 createShipment(order);
 ~~~
 
-Engine cần xác định semantics của `parallel` và `join`.
+The engine needs to define the semantics of `parallel` and `join`.
 
-Các chính sách thường gặp:
+Common policies include:
 
-- **Join all:** chờ tất cả nhánh hoàn tất.
-- **First completed:** tiếp tục khi nhánh đầu tiên hoàn tất.
-- **First successful:** tiếp tục khi có nhánh thành công đầu tiên.
-- **Quorum:** chờ một số lượng nhánh tối thiểu thành công.
-- **Fail fast:** hủy các nhánh còn lại khi một nhánh lỗi.
-- **Collect all errors:** chờ tất cả rồi tổng hợp lỗi.
+- **Join all:** wait for all branches to finish.
+- **First completed:** proceed when the first branch finishes.
+- **First successful:** proceed when the first branch succeeds.
+- **Quorum:** wait for a minimum number of branches to succeed.
+- **Fail fast:** cancel remaining branches when one branch fails.
+- **Collect all errors:** wait for all branches and aggregate errors.
 
-### Race condition
+### Race Conditions
 
-Nếu các nhánh cùng sửa một đối tượng hoặc collection, thứ tự xen kẽ có thể làm kết quả khác nhau. Engine cần dùng transaction, lock, immutable data hoặc quy tắc merge để kiểm soát xung đột.
+If branches mutate the same object or collection, interleaving order can produce different results. The engine needs transactions, locks, immutable data, or merge rules to control conflicts.
 
-### Giới hạn concurrency
+### Concurrency Limits
 
-Không nên tạo số lượng thread hoặc task không giới hạn từ một chương trình DSL. Engine cần giới hạn số nhánh đồng thời, queue depth, thời gian chờ và lượng bộ nhớ.
+An unlimited number of threads or tasks should not be spawned from a DSL program. The engine needs to cap concurrent branches, queue depth, wait time, and memory usage.
 
-### Hủy nhánh
+### Branch Cancellation
 
-Khi một nhánh thất bại hoặc workflow bị hủy, các nhánh còn lại có thể cần cancellation. Cancellation là tín hiệu hợp tác; một action host không hỗ trợ hủy có thể vẫn tiếp tục chạy. Engine phải ghi nhận trạng thái thực tế và xử lý tác dụng phụ có thể đã xảy ra.
+When one branch fails or the workflow is cancelled, remaining branches may need cancellation. Cancellation is a cooperative signal; a host action that does not support cancellation may keep running. The engine must record actual state and handle side effects that may have already occurred.
 
-## 13. Quản lý trạng thái workflow
+## 13. Workflow State Management
 
-Với DSL workflow, engine thường duy trì trạng thái qua nhiều bước và có thể qua nhiều process restart.
+For workflow DSLs, the engine typically maintains state across multiple steps and potentially across multiple process restarts.
 
-### Execution state
+### Execution State
 
-Một execution record có thể chứa:
+An execution record may contain:
 
 ~~~text
 ExecutionState
@@ -595,35 +595,35 @@ ExecutionState
   updatedAt
 ~~~
 
-Các trường cụ thể phụ thuộc engine. Điều quan trọng là state phải đủ để tiếp tục đúng semantics sau khi pause hoặc restart.
+Specific fields depend on the engine. What matters is that state is sufficient to resume with exact semantics after a pause or restart.
 
-### In-memory và durable execution
+### In-Memory and Durable Execution
 
-**In-memory execution** giữ state trong bộ nhớ process. Nó phù hợp với tác vụ ngắn, có thể chạy lại nếu process chết hoặc không cần phục hồi.
+**In-memory execution** keeps state in process memory. It suits short tasks that can be rerun if the process dies or do not require recovery.
 
-**Durable execution** lưu checkpoint và state bền vững. Nó phù hợp với workflow kéo dài hàng giờ hoặc hàng ngày, chờ approval hoặc event ngoài.
+**Durable execution** persists checkpoints and state reliably. It suits workflows spanning hours or days, waiting for approvals or external events.
 
 ### Checkpoint
 
-Checkpoint ghi lại trạng thái tại một điểm an toàn. Khi resume, engine nạp checkpoint, xác minh program version và dependency, rồi tiếp tục từ node hoặc instruction kế tiếp.
+A checkpoint records state at a safe point. On resume, the engine loads the checkpoint, verifies the program version and dependencies, and continues from the next node or instruction.
 
-Checkpoint không nên lưu object Java tùy ý mà không có schema/version. Nên dùng state model có thể serialize, xác định rõ kiểu và tương thích phiên bản.
+Checkpoints should not serialize arbitrary Java objects without a schema/version. A serializable state model with explicit types and version compatibility should be used.
 
-### Program version khi resume
+### Program Version on Resume
 
-Nếu workflow bắt đầu bằng version `v3` nhưng khi resume version hiện tại đã là `v4`, engine cần chính sách:
+If a workflow started on version `v3` but the current version is `v4` upon resume, the engine needs a policy:
 
-- Tiếp tục bằng executable version `v3` đã pin.
-- Thực hiện migration state sang `v4` bằng quy tắc rõ ràng.
-- Từ chối resume và yêu cầu xử lý thủ công.
+- Continue using the pinned `v3` executable.
+- Migrate state to `v4` using explicit rules.
+- Reject resume and require manual handling.
 
-Không nên tự động chạy phần còn lại của workflow bằng code mới nếu state được tạo theo semantics cũ.
+Remaining workflow steps should not automatically execute under new code if the state was created under old semantics.
 
-## 14. Transaction và quản lý tác dụng phụ
+## 14. Transactions and Side-Effect Management
 
-Engine có thể điều phối các action thay đổi trạng thái hoặc tương tác với hệ thống bên ngoài. Cần xác định ranh giới transaction và hành vi khi một bước thất bại.
+The engine may orchestrate actions that mutate state or interact with external systems. Transaction boundaries and failure behavior must be defined.
 
-### Transaction cục bộ
+### Local Transactions
 
 ~~~text
 transaction {
@@ -632,17 +632,17 @@ transaction {
 }
 ~~~
 
-Nếu các thao tác dùng cùng một database transaction, engine có thể commit tất cả hoặc rollback khi lỗi.
+If operations share a single database transaction, the engine can commit them all or roll back on error.
 
-### Distributed transaction và saga
+### Distributed Transactions and Sagas
 
-Một workflow có thể gọi nhiều dịch vụ độc lập:
+A workflow may call multiple independent services:
 
-1. Giữ hàng.
-2. Thu tiền.
-3. Tạo vận đơn.
+1. Reserve inventory.
+2. Capture payment.
+3. Create shipment.
 
-Không phải hệ thống nào cũng hỗ trợ transaction phân tán nguyên tử. Engine có thể dùng saga: mỗi action có một compensation tương ứng để xử lý khi bước sau thất bại.
+Not all systems support atomic distributed transactions. The engine can use a saga: each action has a corresponding compensation to run when a later step fails.
 
 ~~~text
 saga {
@@ -656,38 +656,38 @@ saga {
 }
 ~~~
 
-Compensation là một hành động nghiệp vụ mới, không nhất thiết hoàn tác chính xác mọi tác dụng phụ đã xảy ra. DSL cần quy định thứ tự compensation, xử lý khi compensation thất bại và cách vận hành tiếp theo.
+Compensation is a new business action, not necessarily an exact undo of every side effect that occurred. The DSL needs to specify compensation ordering, handling when compensation fails, and subsequent operational steps.
 
 ### Idempotency
 
-Một action có thể được gọi lại do retry hoặc phục hồi sau sự cố. Engine nên truyền execution ID hoặc idempotency key để service adapter có thể nhận diện yêu cầu trùng nếu hợp đồng action hỗ trợ.
+An action may be called again due to retries or crash recovery. The engine should pass an execution ID or idempotency key so the service adapter can recognize duplicate requests if the action contract supports it.
 
-Không nên giả định mọi action đều idempotent. Gửi email, thu tiền hoặc tạo vận đơn có thể tạo tác dụng phụ lặp nếu retry không được thiết kế đúng.
+Not every action should be assumed idempotent. Sending emails, charging payments, or creating shipments can cause duplicate side effects if retries are not properly designed.
 
-## 15. Xử lý lỗi và exception
+## 15. Error Handling and Exceptions
 
-Engine cần một mô hình lỗi thống nhất cho lỗi DSL, lỗi dữ liệu, lỗi action và lỗi hạ tầng.
+The engine needs a unified error model for DSL errors, data errors, action errors, and infrastructure errors.
 
-### Nhóm lỗi
+### Error Categories
 
-| Nhóm | Ví dụ | Cách xử lý thường gặp |
+| Category | Example | Typical Handling |
 |---|---|---|
-| Program error | Opcode không hợp lệ, lỗi runtime invariant | Dừng execution và ghi lỗi hệ thống. |
-| Input error | Thiếu tham số hoặc sai kiểu | Từ chối trước khi chạy hoặc phát validation error. |
-| DSL evaluation error | Chia cho 0, null dereference | Có thể catch theo semantics DSL hoặc dừng. |
-| Action failure | Dịch vụ kho từ chối giữ hàng | Retry, branch lỗi hoặc compensation theo policy. |
-| Timeout | Dịch vụ hoặc workflow quá thời hạn | Hủy, retry hoặc chuyển trạng thái timeout. |
-| Authorization error | Principal không có capability | Từ chối action và ghi audit. |
-| Infrastructure error | Database hoặc message broker không khả dụng | Retry có giới hạn hoặc đánh dấu failed. |
-| Cancellation | Người dùng hoặc hệ thống yêu cầu hủy | Dừng an toàn và xử lý tác dụng phụ đang chạy. |
+| Program error | Invalid opcode, runtime invariant failure | Halt execution and log system error. |
+| Input error | Missing parameter or wrong type | Reject before running or emit validation error. |
+| DSL evaluation error | Division by zero, null dereference | Catch per DSL semantics or halt. |
+| Action failure | Inventory service refuses reservation | Retry, error branch, or compensation per policy. |
+| Timeout | Service or workflow exceeds deadline | Cancel, retry, or transition to timeout state. |
+| Authorization error | Principal lacks capability | Reject action and record audit. |
+| Infrastructure error | Database or message broker unavailable | Bounded retry or mark failed. |
+| Cancellation | User or system requests cancellation | Stop safely and handle in-flight side effects. |
 
-### Error propagation
+### Error Propagation
 
-Nếu một function ném exception, engine cần xác định exception được truyền lên caller, được bắt tại `try/catch`, được chuyển thành workflow failure hay được chuyển đến error handler toàn cục.
+If a function throws an exception, the engine must determine whether it propagates to the caller, is caught at a `try/catch`, turns into a workflow failure, or routes to a global error handler.
 
-### Error boundary
+### Error Boundary
 
-Một workflow có thể định nghĩa boundary:
+A workflow can define boundaries:
 
 ~~~text
 try {
@@ -700,54 +700,54 @@ try {
 }
 ~~~
 
-Engine phải xác định loại lỗi được match, thứ tự handler và hành vi nếu handler cũng thất bại.
+The engine must determine which error types match, handler ordering, and behavior if a handler itself fails.
 
-### Retry policy
+### Retry Policy
 
-Retry policy có thể quy định số lần thử, khoảng chờ, backoff, loại lỗi có thể retry và deadline. Chỉ retry lỗi phù hợp; không nên retry lỗi validation hoặc authorization như thể đó là lỗi mạng tạm thời.
+A retry policy can specify attempt counts, wait intervals, backoff, retryable error types, and deadlines. Only retry appropriate errors; validation or authorization errors should not be retried as if they were transient network failures.
 
-### Error source location
+### Error Source Location
 
-Execution error nên giữ source span của action hoặc expression gây lỗi, cùng call stack DSL. Nếu action gọi service bên ngoài, có thể lưu mã lỗi từ service và correlation ID riêng.
+Execution errors should retain the source span of the offending action or expression, along with the DSL call stack. If an action invokes an external service, the service error code and correlation ID can be recorded separately.
 
-## 16. Timeout, cancellation và giới hạn tài nguyên
+## 16. Timeouts, Cancellation, and Resource Limits
 
-DSL có thể cho phép vòng lặp vô hạn, đệ quy sâu hoặc tạo nhiều tác vụ. Engine cần bảo vệ process và các dịch vụ host.
+A DSL may permit infinite loops, deep recursion, or spawning many tasks. The engine must protect the process and host services.
 
-### Deadline và timeout
+### Deadlines and Timeouts
 
-Deadline có thể áp dụng cho toàn execution; timeout có thể áp dụng riêng cho từng action. Khi deadline toàn cục hết hạn, engine có thể gửi cancellation đến các tác vụ đang chạy và đánh dấu execution là timed out.
+A deadline can apply to the entire execution; timeouts can apply individually to each action. When the global deadline expires, the engine can send cancellations to running tasks and mark the execution as timed out.
 
-### Instruction budget
+### Instruction Budget
 
-VM có thể đếm số instruction đã thực hiện. Khi vượt giới hạn, engine dừng chương trình với lỗi resource limit. Cách này hữu ích để ngăn script chạy quá lâu.
+A VM can count executed instructions. When the limit is exceeded, the engine stops the program with a resource limit error. This is useful for preventing runaway scripts.
 
-### Giới hạn khác
+### Other Limits
 
 - Maximum recursion depth.
 - Maximum loop iterations.
 - Maximum parallel tasks.
-- Maximum memory hoặc collection size.
+- Maximum memory or collection size.
 - Maximum output/event count.
 - Maximum external calls.
 - Maximum execution duration.
 - Maximum serialized state size.
 
-### Cooperative cancellation
+### Cooperative Cancellation
 
-Engine có thể kiểm tra cancellation token tại các điểm an toàn như giữa instruction, trước action hoặc trong scheduler. Action host dài hạn cần hỗ trợ cancellation riêng nếu muốn dừng thực sự.
+The engine can check the cancellation token at safe points such as between instructions, before actions, or within the scheduler. Long-running host actions need their own cancellation support to truly stop.
 
-### Giới hạn không thay thế sandbox
+### Limits Do Not Replace Sandboxing
 
-Instruction budget và timeout giúp kiểm soát tài nguyên nhưng không đủ để cô lập mã không tin cậy. Engine vẫn cần kiểm soát quyền truy cập file, mạng, process, reflection, class loading và các API host.
+Instruction budgets and timeouts help control resources but are insufficient to isolate untrusted code. The engine still needs to restrict file, network, process, reflection, class loading, and host API access.
 
-## 17. Bảo mật và sandbox
+## 17. Security and Sandboxing
 
-DSL có thể được viết bởi người dùng nghiệp vụ, khách hàng hoặc plugin bên ngoài. Engine phải giả định chương trình có thể chứa hành vi không mong muốn và giới hạn những gì nó được phép làm.
+DSLs may be written by business users, customers, or external plugins. The engine must assume programs can contain unwanted behavior and restrict what they are permitted to do.
 
-### Capability-based execution
+### Capability-Based Execution
 
-Thay vì cấp toàn bộ quyền của host process, engine cung cấp tập capability cụ thể:
+Instead of granting full host process permissions, the engine provides a specific set of capabilities:
 
 ~~~text
 ExecutionCapabilities
@@ -757,169 +757,169 @@ ExecutionCapabilities
   emitAuditEvent
 ~~~
 
-Một execution chỉ có thể gọi action được cấp. Dispatcher kiểm tra capability trước khi gọi host service.
+An execution can only invoke granted actions. The dispatcher checks capabilities before calling host services.
 
-### Principle of least privilege
+### Principle of Least Privilege
 
-Mỗi chương trình chỉ nên nhận quyền tối thiểu cần thiết. Một policy chỉ đọc dữ liệu không cần quyền gửi email hoặc ghi database. Quyền nên được gắn với principal, tenant, môi trường và mục tiêu action.
+Each program should receive only the minimum permissions needed. A read-only policy does not need permissions to send emails or write to databases. Permissions should be tied to principal, tenant, environment, and action target.
 
-### Không thực thi mã tùy ý
+### No Arbitrary Code Execution
 
-Không nên triển khai DSL bằng cách ghép văn bản người dùng vào `eval`, shell command hoặc source code rồi chạy trực tiếp nếu không có sandbox mạnh và kiểm soát đầy đủ. Một interpreter hoặc VM có tập instruction giới hạn thường dễ kiểm soát hơn.
+A DSL should not be implemented by interpolating user text into `eval`, shell commands, or source code and running it directly without strong sandboxing and full controls. An interpreter or VM with a restricted instruction set is typically easier to govern.
 
-### Resource isolation
+### Resource Isolation
 
-Engine có thể giới hạn CPU, memory, thread, I/O, network call và thời gian chạy. Với môi trường nhiều tenant, quota cần được áp dụng theo execution hoặc tenant để một chương trình không chiếm hết tài nguyên của hệ thống.
+The engine can limit CPU, memory, threads, I/O, network calls, and execution duration. In multi-tenant environments, quotas should be enforced per execution or per tenant so one program cannot exhaust system resources.
 
-### Data access control
+### Data Access Control
 
-Quyền cần được kiểm tra tại thời điểm action hoặc data access thực hiện, không chỉ khi compile. Quyền có thể thay đổi giữa lúc tạo workflow và lúc chạy.
+Permissions need to be checked when the action or data access executes, not just at compile time. Permissions may change between workflow creation and execution time.
 
 ### Audit
 
-Các thao tác nhạy cảm cần ghi nhận ai chạy, chương trình/version nào được dùng, action nào được gọi, tài nguyên nào bị tác động và kết quả ra sao. Audit record cần tuân theo chính sách bảo vệ dữ liệu.
+Sensitive operations need to record who ran them, which program/version was used, which actions were called, which resources were affected, and what the outcome was. Audit records must adhere to data protection policies.
 
-## 18. Scheduler và quản lý tác vụ
+## 18. Scheduler and Task Management
 
-Scheduler quyết định khi nào một execution hoặc task được tiếp tục. Nó đặc biệt quan trọng với workflow bất đồng bộ và engine xử lý nhiều execution đồng thời.
+The scheduler decides when an execution or task resumes. It is particularly important for asynchronous workflows and engines handling many concurrent executions.
 
 ### Queue
 
-Một execution có thể được đưa vào queue trước khi chạy. Queue giúp giới hạn concurrency, áp dụng priority và phân phối công việc cho nhiều worker.
+An execution can be placed into a queue before running. Queues help limit concurrency, apply priorities, and distribute work across multiple workers.
 
 ### Timer
 
-DSL có thể yêu cầu chờ đến một thời điểm hoặc trong một khoảng thời gian. Scheduler cần quản lý timer bền vững nếu workflow phải sống qua process restart.
+A DSL may require waiting until a point in time or for a duration. The scheduler must manage durable timers if workflows must survive process restarts.
 
-### Event subscription
+### Event Subscription
 
-Workflow có thể chờ event theo correlation key. Scheduler hoặc event router cần bảo đảm event được chuyển đến đúng execution và xử lý duplicate theo semantics đã chọn.
+A workflow may wait for an event by correlation key. The scheduler or event router must ensure events are delivered to the right execution and handle duplicates according to chosen semantics.
 
-### Fairness và priority
+### Fairness and Priority
 
-Nếu execution có priority, engine cần quy định cách xử lý khi nhiều task cùng mức. Nếu không, một task có thể bị starvation. Fair scheduling hoặc quota theo tenant có thể giúp hệ thống công bằng hơn.
+If executions have priorities, the engine needs rules for handling multiple tasks at the same level. Otherwise, a task could suffer starvation. Fair scheduling or per-tenant quotas can keep the system equitable.
 
-### Worker pool
+### Worker Pool
 
-Worker pool giới hạn số task đồng thời. Kích thước pool cần dựa trên loại công việc: CPU-bound và I/O-bound có đặc tính khác nhau. Không nên tạo thread mới cho mỗi DSL execution mà không có giới hạn.
+A worker pool caps concurrent tasks. Pool sizing should reflect the nature of the work: CPU-bound and I/O-bound workloads have different characteristics. A new thread should not be spawned unboundedly for every DSL execution.
 
-## 19. Engine thực thi cho các loại DSL khác nhau
+## 19. Execution Engines for Different Types of DSLs
 
-Kiến trúc engine phụ thuộc loại DSL và semantics mà ngôn ngữ cung cấp.
+Engine architecture depends on the DSL kind and the semantics the language provides.
 
-| Loại DSL | Trọng tâm engine | Ví dụ năng lực |
+| DSL Type | Engine Focus | Example Capabilities |
 |---|---|---|
-| Expression DSL | Đánh giá biểu thức và kiểu giá trị | Arithmetic, boolean, function call. |
-| Rule DSL | Match điều kiện và chọn rule | Agenda, priority, conflict resolution. |
-| Workflow DSL | Điều phối trạng thái qua nhiều bước | Wait, retry, timer, event, compensation. |
-| Query DSL | Tạo và thực thi truy vấn | Query plan, parameter binding, result streaming. |
-| Configuration DSL | Chuyển cấu hình thành resource hoặc action | Validation, dependency ordering, apply/rollback. |
-| Model transformation DSL | Duyệt và biến đổi mô hình | Transformation passes, traceability, transaction. |
-| Infrastructure DSL | Provision và quản lý tài nguyên | Plan, apply, drift detection, state backend. |
-| Simulation DSL | Chạy mô hình theo thời gian hoặc sự kiện | Clock, random seed, event queue, reproducibility. |
+| Expression DSL | Expression and value-type evaluation | Arithmetic, booleans, function calls. |
+| Rule DSL | Condition matching and rule selection | Agenda, priority, conflict resolution. |
+| Workflow DSL | Multi-step state orchestration | Wait, retry, timer, event, compensation. |
+| Query DSL | Query planning and execution | Query plan, parameter binding, result streaming. |
+| Configuration DSL | Translating configuration into resources or actions | Validation, dependency ordering, apply/rollback. |
+| Model transformation DSL | Traversing and transforming models | Transformation passes, traceability, transactions. |
+| Infrastructure DSL | Provisioning and managing resources | Plan, apply, drift detection, state backend. |
+| Simulation DSL | Running models over time or events | Clock, random seed, event queue, reproducibility. |
 
-### Rule engine
+### Rule Engine
 
-Rule engine thường cần cơ chế match dữ kiện, agenda, priority, activation và xử lý xung đột. Engine cần xác định rule được chạy một lần hay nhiều lần khi dữ kiện thay đổi.
+A rule engine typically needs fact matching, an agenda, priorities, activations, and conflict resolution. The engine must define whether a rule fires once or multiple times when facts change.
 
-### Workflow engine
+### Workflow Engine
 
-Workflow engine cần state persistence, scheduler, event correlation, timeout, retry, versioning và recovery. Nó thường quản lý execution dài hạn thay vì chỉ trả một giá trị.
+A workflow engine requires state persistence, a scheduler, event correlation, timeouts, retries, versioning, and recovery. It typically manages long-running executions rather than returning a single value.
 
-### Query engine
+### Query Engine
 
-Query engine cần parser, logical plan, optimizer, physical plan, connector và result streaming. Một query có thể chạy trên database hoặc nhiều nguồn dữ liệu.
+A query engine requires a parser, logical plan, optimizer, physical plan, connectors, and result streaming. A query may run against a database or multiple data sources.
 
-### Configuration/infrastructure engine
+### Configuration/Infrastructure Engine
 
-Engine có thể tạo execution plan từ desired state, so sánh với actual state rồi áp dụng thay đổi. Nó cần dependency ordering, rollback hoặc reconciliation và quản lý quyền trên tài nguyên.
+The engine can build an execution plan from desired state, compare it against actual state, and apply changes. It needs dependency ordering, rollback or reconciliation, and resource permission management.
 
-## 20. Phiên bản chương trình và tương thích runtime
+## 20. Program Versioning and Runtime Compatibility
 
-Một executable artifact cần gắn với phiên bản ngôn ngữ, compiler và runtime tương thích.
+An executable artifact must be bound to compatible language, compiler, and runtime versions.
 
-### Program identity
+### Program Identity
 
-Có thể định danh chương trình bằng:
+A program can be identified by:
 
 - Program ID.
-- Program version hoặc content hash.
+- Program version or content hash.
 - DSL language version.
 - Compiler/IR version.
 - Dependency fingerprint.
 - Runtime capability requirements.
 
-### Runtime compatibility check
+### Runtime Compatibility Check
 
-Trước khi chạy, engine cần kiểm tra artifact có yêu cầu opcode, type hoặc runtime capability mà engine hiện tại không hỗ trợ hay không. Không nên cố chạy artifact sai phiên bản rồi để lỗi xuất hiện giữa workflow.
+Before running, the engine must check whether the artifact requires opcodes, types, or runtime capabilities unsupported by the current engine. It should not attempt to run a mismatched artifact and fail mid-workflow.
 
-### Workflow đang chạy khi chương trình được cập nhật
+### In-Flight Workflows When a Program Updates
 
-Một workflow có thể đã chạy bằng version cũ trong khi version mới được publish. Engine cần chính sách pin version, migration hoặc dừng. Các execution đã bắt đầu thường nên giữ version rõ ràng để có thể giải thích và replay.
+A workflow may already be running under an old version when a new version is published. The engine needs a policy for version pinning, migration, or termination. Already-started executions should generally retain an explicit version so they can be explained and replayed.
 
 ### Migration
 
-Nếu cần chuyển state sang version mới, migration phải xác định cách đổi tên biến, chuyển node hiện tại, ánh xạ trạng thái và xử lý các action đã hoàn tất. Không phải mọi workflow đều có thể migrate an toàn.
+If state needs to move to a new version, migration must define how variables are renamed, current nodes are mapped, states are translated, and completed actions are handled. Not every workflow can be safely migrated.
 
-## 21. Persistence và phục hồi sau sự cố
+## 21. Persistence and Crash Recovery
 
-Engine workflow dài hạn cần phục hồi sau process crash, mất kết nối hoặc triển khai phiên bản mới.
+Long-running workflow engines must recover from process crashes, connection drops, or new version deployments.
 
-### Durable state
+### Durable State
 
-Trạng thái cần lưu đủ để tiếp tục:
+Persisted state must be sufficient to resume:
 
-- Execution status và current node.
-- Biến và dữ liệu cần thiết.
-- Các action đã hoàn tất và kết quả.
-- Các task đang chờ hoặc timer.
-- Retry counter và deadline.
-- Program version và dependency snapshot.
-- Correlation ID và metadata cần cho audit.
+- Execution status and current node.
+- Necessary variables and data.
+- Completed actions and their results.
+- Pending tasks or timers.
+- Retry counters and deadlines.
+- Program version and dependency snapshot.
+- Correlation IDs and audit metadata.
 
-### Checkpoint frequency
+### Checkpoint Frequency
 
-Checkpoint sau mỗi bước giúp phục hồi chính xác nhưng tăng I/O. Checkpoint thưa giảm chi phí nhưng có thể phải chạy lại nhiều công việc sau sự cố. Cần cân bằng theo độ dài workflow và mức độ tác dụng phụ.
+Checkpointing after every step enables accurate recovery but increases I/O. Infrequent checkpoints reduce overhead but may require re-running more work after a crash. A balance is needed based on workflow length and side-effect severity.
 
-### At-least-once và exactly-once
+### At-Least-Once and Exactly-Once
 
-Một worker có thể thực hiện action rồi crash trước khi ghi nhận hoàn tất. Khi khôi phục, engine không biết action đã thành công hay chưa và có thể gọi lại. Nhiều hệ thống thực tế cung cấp at-least-once delivery; exactly-once end-to-end rất khó nếu action bên ngoài không hỗ trợ idempotency hoặc transaction chung.
+A worker may execute an action and crash before recording completion. On recovery, the engine does not know whether the action succeeded and may invoke it again. Many practical systems provide at-least-once delivery; end-to-end exactly-once is very difficult if external actions do not support idempotency or shared transactions.
 
-Engine nên mô tả guarantee thực tế và thiết kế action adapter để xử lý duplicate. Không nên tuyên bố exactly-once chỉ vì state store có transaction.
+The engine should state its actual guarantees and design action adapters to handle duplicates. Exactly-once should not be claimed simply because the state store uses transactions.
 
-### Recovery procedure
+### Recovery Procedure
 
-Khi worker khởi động lại, engine có thể:
+When a worker restarts, the engine can:
 
-1. Đọc execution đang hoạt động.
-2. Xác minh program version và schema state.
-3. Xác định action nào đã commit và action nào còn pending.
-4. Khôi phục timer/event subscription.
-5. Tiếp tục từ checkpoint an toàn.
-6. Phát hiện execution không thể phục hồi và chuyển sang trạng thái cần can thiệp.
+1. Read active executions.
+2. Verify program versions and state schemas.
+3. Determine which actions have committed and which remain pending.
+4. Restore timers/event subscriptions.
+5. Resume from a safe checkpoint.
+6. Detect unrecoverable executions and transition them to a state requiring intervention.
 
-## 22. Kết quả, sự kiện và execution trace
+## 22. Outputs, Events, and Execution Traces
 
-Engine có thể tạo nhiều loại đầu ra:
+An engine can produce several kinds of outputs:
 
-- Giá trị trả về của chương trình.
-- Trạng thái workflow cuối.
-- Sự kiện nghiệp vụ.
-- Kết quả từng action.
-- Diagnostic hoặc lỗi runtime.
-- Execution trace và audit record.
+- Program return value.
+- Final workflow state.
+- Business events.
+- Individual action results.
+- Diagnostics or runtime errors.
+- Execution traces and audit records.
 
-### Return value
+### Return Value
 
-Với expression DSL hoặc function DSL, kết quả có thể là một giá trị có kiểu.
+For an expression DSL or function DSL, the result may be a typed value.
 
-### Event output
+### Event Output
 
-Một workflow có thể phát `OrderApproved` hoặc `ShipmentCreated`. Engine cần xác định event được phát khi nào, có nằm trong transaction hay không và cách xử lý publish failure.
+A workflow may emit `OrderApproved` or `ShipmentCreated`. The engine needs to specify when events are emitted, whether they participate in transactions, and how publish failures are handled.
 
-### Execution trace
+### Execution Trace
 
-Trace có thể ghi nhận:
+A trace can record:
 
 ~~~text
 Execution E-100
@@ -931,74 +931,74 @@ Execution E-100
   6. Complete workflow
 ~~~
 
-Trace giúp hiểu đường đi thực tế của chương trình. Trong môi trường nhiều tenant, cần tránh ghi trực tiếp dữ liệu nhạy cảm vào trace nếu không cần thiết.
+Traces help explain the actual path taken by a program. In multi-tenant environments, directly logging sensitive data into traces should be avoided unless necessary.
 
-### Correlation và causation
+### Correlation and Causation
 
-Execution ID liên kết log và state của cùng một lần chạy. Correlation ID có thể liên kết nhiều execution thuộc cùng một nghiệp vụ. Causation ID giúp xác định event hoặc action nào đã kích hoạt bước tiếp theo.
+The Execution ID links logs and state for a single run. A Correlation ID can link multiple executions belonging to the same business process. A Causation ID helps identify which event or action triggered the next step.
 
-## 23. Observability: log, metrics và tracing
+## 23. Observability: Logs, Metrics, and Tracing
 
-Một engine cần được quan sát khi chạy trong môi trường thật. Chỉ log “execution failed” thường không đủ để tìm nguyên nhân.
+An engine must be observable when running in production. Logging only "execution failed" is rarely enough to diagnose the root cause.
 
 ### Logging
 
-Log nên chứa execution ID, program/version, node hoặc action, trạng thái, duration và mã lỗi. Không nên ghi toàn bộ input hoặc secret một cách mặc định.
+Logs should include execution ID, program/version, node or action, status, duration, and error code. Full inputs or secrets should not be logged by default.
 
 ### Metrics
 
-Các metrics hữu ích:
+Useful metrics include:
 
-- Số execution đang chạy, chờ, thành công và thất bại.
-- Thời gian thực thi tổng và theo action.
-- Queue wait time và scheduler delay.
-- Số lần retry, timeout và cancellation.
-- Số instruction hoặc node đã xử lý.
-- Memory và CPU usage.
-- Số action call và lỗi theo connector.
-- Độ trễ checkpoint và persistence.
+- Counts of running, waiting, succeeded, and failed executions.
+- Total execution time and per-action duration.
+- Queue wait time and scheduler delay.
+- Retry, timeout, and cancellation counts.
+- Number of instructions or nodes processed.
+- Memory and CPU usage.
+- Action calls and errors by connector.
+- Checkpoint and persistence latency.
 
-### Distributed tracing
+### Distributed Tracing
 
-Nếu action gọi nhiều service, trace có thể tạo span cho từng bước và truyền trace context qua connector. Điều này giúp phân biệt thời gian engine xử lý với thời gian chờ dịch vụ ngoài.
+If actions invoke multiple services, tracing can create spans for each step and propagate trace context across connectors. This separates engine processing time from external service wait time.
 
-### DSL-level trace
+### DSL-Level Trace
 
-Trace nên dùng tên rule, workflow, action và source location của DSL. Stack trace Java hoặc stack trace của host runtime vẫn hữu ích cho lỗi implementation, nhưng không thay thế góc nhìn của người viết DSL.
+Traces should use DSL rule, workflow, and action names along with source locations. Host runtime or Java stack traces remain useful for implementation bugs, but do not replace the DSL author's perspective.
 
-## 24. Debugger cho engine thực thi
+## 24. Debugger for an Execution Engine
 
-Debugger giúp người dùng quan sát và điều khiển execution ở mức khái niệm của DSL.
+A debugger helps users inspect and control execution at the DSL's conceptual level.
 
-Các khả năng phổ biến:
+Common capabilities include:
 
-- Breakpoint tại rule, action, statement hoặc node workflow.
-- Step over, step into và step out.
-- Pause, resume và cancel.
-- Xem giá trị biến và scope hiện tại.
-- Xem node hoặc instruction tiếp theo.
-- Xem call stack DSL.
-- Xem các nhánh điều kiện và rule đã match.
-- Xem action request/response theo quyền.
-- Điều hướng từ runtime error về source span.
+- Breakpoints at rules, actions, statements, or workflow nodes.
+- Step over, step into, and step out.
+- Pause, resume, and cancel.
+- Inspecting variable values and current scopes.
+- Viewing the next node or instruction.
+- Viewing the DSL call stack.
+- Viewing evaluated condition branches and matched rules.
+- Inspecting action requests/responses subject to permissions.
+- Navigating from runtime errors back to source spans.
 
-### Breakpoint theo source mapping
+### Breakpoints via Source Mapping
 
-Nếu engine chạy IR hoặc bytecode, breakpoint cần ánh xạ source location sang instruction range. Một câu lệnh DSL có thể sinh nhiều instruction; breakpoint nên dừng ở ranh giới phù hợp và hiển thị source statement gốc.
+If the engine runs IR or bytecode, breakpoints need to map source locations to instruction ranges. One DSL statement may compile into multiple instructions; breakpoints should stop at appropriate boundaries and show the original source statement.
 
-### Debug execution bất đồng bộ
+### Debugging Asynchronous Execution
 
-Với workflow chờ event, debugger cần hiển thị trạng thái `Suspended`, nguyên nhân chờ, deadline và subscription. Khi event đến, debugger tiếp tục trace từ điểm resume.
+For workflows waiting on events, the debugger needs to display the `Suspended` status, wait reason, deadline, and subscriptions. When an event arrives, the debugger resumes tracing from the resumption point.
 
-### Điều khiển có kiểm soát
+### Controlled Debugging
 
-Pause hoặc step có thể làm thay đổi timing của hệ thống. Debugger production cần quyền truy cập và chính sách rõ ràng, đặc biệt khi execution có tác dụng phụ.
+Pausing or stepping can alter system timing. Production debugging requires strict access controls and policies, especially when executions have side effects.
 
-## 25. Thiết kế API của execution engine
+## 25. Execution Engine API Design
 
-API engine nên tách thao tác chuẩn bị chương trình khỏi thao tác tạo execution.
+The engine API should separate program preparation operations from execution creation operations.
 
-Ví dụ API khái niệm:
+Conceptual API example:
 
 ~~~java
 interface ExecutionEngine {
@@ -1018,23 +1018,23 @@ interface ExecutionEngine {
 }
 ~~~
 
-`ExecutionHandle` có thể cung cấp future, stream event hoặc ID để truy vấn trạng thái. Với engine workflow bền vững, `start` có thể trả về ngay execution ID thay vì chờ toàn bộ workflow kết thúc.
+`ExecutionHandle` can provide a future, event stream, or ID to query status. For durable workflow engines, `start` can return an execution ID immediately rather than waiting for the whole workflow to complete.
 
-### Execution options
+### Execution Options
 
-Options có thể gồm deadline, priority, locale, timezone, resource budget, trace level và policy version. Các tùy chọn ảnh hưởng semantics phải được xác định và ghi nhận.
+Options may include deadline, priority, locale, timezone, resource budget, trace level, and policy version. Options that affect semantics must be explicitly defined and recorded.
 
-### API action registry
+### Action Registry API
 
-Host application có thể đăng ký action descriptor và implementation. Engine cần kiểm tra registry phù hợp với program artifact trước khi chạy, đặc biệt khi action version thay đổi.
+The host application can register action descriptors and implementations. The engine must verify that the registry matches the program artifact before running, especially when action versions change.
 
-### Tách API quản trị
+### Separating Administrative APIs
 
-Các thao tác xem trace, retry, resume, terminate hoặc sửa state nên có API quản trị riêng với quyền kiểm soát chặt chẽ. Không nên để một chương trình DSL tự cấp quyền cho chính nó.
+Operations to view traces, retry, resume, terminate, or edit state should have separate administrative APIs with strict access controls. A DSL program should not be able to grant permissions to itself.
 
-## 26. Ví dụ interpreter biểu thức bằng Java
+## 26. Java Expression Interpreter Example
 
-Giả sử DSL hỗ trợ literal số, biến và phép cộng. Có thể mô hình hóa AST:
+Suppose a DSL supports numeric literals, variables, and addition. The AST can be modeled as:
 
 ~~~java
 sealed interface Expr
@@ -1047,7 +1047,7 @@ record NameExpr(String name) implements Expr {}
 record AddExpr(Expr left, Expr right) implements Expr {}
 ~~~
 
-Một evaluator đơn giản:
+A simple evaluator:
 
 ~~~java
 final class ExpressionEvaluator {
@@ -1076,15 +1076,15 @@ final class ExpressionEvaluator {
 }
 ~~~
 
-Đây là interpreter tối giản để minh họa. Engine thực tế cần xử lý kiểu giá trị phong phú hơn, scope lồng nhau, source span, diagnostic có cấu trúc, giới hạn recursion và cancellation. Nếu DSL có nhiều kiểu số, phép cộng cũng cần dispatch theo type system thay vì giả định mọi giá trị đều là `BigDecimal`.
+This is a minimal illustrative interpreter. A real engine needs to handle richer value types, nested scopes, source spans, structured diagnostics, recursion limits, and cancellation. If the DSL has multiple numeric types, addition also needs to dispatch according to the type system rather than assuming every value is `BigDecimal`.
 
-### Mở rộng thành execution context
+### Extending to an Execution Context
 
-Thay vì truyền map biến trực tiếp, có thể dùng `Environment` quản lý frame cha–con, function binding và runtime values. Cách này giúp hỗ trợ block scope, function call và closure mà không làm evaluator phụ thuộc vào cấu trúc map đơn giản.
+Instead of passing a variable map directly, an `Environment` can manage parent-child frames, function bindings, and runtime values. This supports block scopes, function calls, and closures without tying the evaluator to a simple map structure.
 
-## 27. Ví dụ engine thực thi workflow
+## 27. Workflow Execution Engine Example
 
-Giả sử workflow:
+Suppose a workflow:
 
 ~~~text
 workflow OrderFulfillment(order: Order) {
@@ -1105,220 +1105,220 @@ workflow OrderFulfillment(order: Order) {
 }
 ~~~
 
-Engine có thể thực hiện theo trình tự:
+The engine can execute it in sequence:
 
-1. Kiểm tra `OrderFulfillment` đã được compile và version tương thích.
-2. Xác thực input `order` và quyền thực thi.
-3. Tạo execution ID, context và state ban đầu.
+1. Verify `OrderFulfillment` is compiled and version-compatible.
+2. Validate the `order` input and execution permissions.
+3. Create the execution ID, context, and initial state.
 4. Dispatch `validateOrder`.
-5. Dispatch `reserveInventory` với retry policy tối đa ba lần.
-6. Ghi nhận kết quả giữ hàng.
-7. Dispatch `capturePayment` trong error boundary.
-8. Nếu payment bị từ chối, chạy nhánh catch, giải phóng hàng và từ chối đơn.
-9. Nếu payment thành công, tạo shipment.
-10. Phát event `OrderFulfilled` theo semantics publish đã định nghĩa.
-11. Đánh dấu execution hoàn tất và lưu kết quả.
+5. Dispatch `reserveInventory` with a retry policy of up to three attempts.
+6. Record the inventory reservation result.
+7. Dispatch `capturePayment` within the error boundary.
+8. If payment is declined, run the catch branch, release inventory, and reject the order.
+9. If payment succeeds, create the shipment.
+10. Emit the `OrderFulfilled` event according to defined publish semantics.
+11. Mark the execution completed and store the result.
 
-Trong workflow thật, mỗi action có thể là một dịch vụ bên ngoài. Engine cần xử lý timeout, retry, duplicate, process crash và khả năng compensation. Một dòng DSL không nhất thiết tương ứng với một transaction duy nhất.
+In real workflows, each action may be an external service. The engine needs to handle timeouts, retries, duplicates, process crashes, and compensation capabilities. One DSL line does not necessarily correspond to a single transaction.
 
-## 28. Hiệu năng của engine
+## 28. Engine Performance
 
-Hiệu năng phụ thuộc vào chi phí dispatch, biểu diễn giá trị, allocation, call host service, scheduling và persistence.
+Performance depends on dispatch overhead, value representation, allocations, host service calls, scheduling, and persistence.
 
-### Giảm chi phí dispatch
+### Reducing Dispatch Overhead
 
-VM có thể dùng opcode compact hoặc dispatch table. Interpreter AST có thể dùng visitor, pattern matching hoặc node-specific evaluator. Cần đo workload thực tế trước khi chọn kỹ thuật.
+A VM can use compact opcodes or dispatch tables. An AST interpreter can use visitors, pattern matching, or node-specific evaluators. Actual workloads should be measured before choosing a technique.
 
-### Compile trước
+### Ahead-of-Time Compilation
 
-Nếu cùng chương trình được chạy nhiều lần, compile AST sang IR/bytecode một lần rồi tái sử dụng có thể giảm chi phí chuẩn bị. Artifact phải được version hóa và xác minh.
+If the same program runs many times, compiling the AST to IR/bytecode once and reusing it reduces preparation cost. Artifacts must be versioned and verified.
 
-### Cache runtime metadata
+### Caching Runtime Metadata
 
-Engine có thể cache action descriptor, resolved symbol hoặc property accessor nếu dependency và quyền được quản lý đúng. Không cache kết quả phụ thuộc dữ liệu động chỉ vì lookup metadata có thể cache.
+The engine can cache action descriptors, resolved symbols, or property accessors if dependencies and permissions are properly managed. Results depending on dynamic data should not be cached simply because metadata lookups are cacheable.
 
-### Streaming và backpressure
+### Streaming and Backpressure
 
-Với DSL xử lý nhiều bản ghi hoặc event, engine nên hỗ trợ streaming và backpressure thay vì nạp toàn bộ dữ liệu vào memory. Consumer chậm cần làm producer giảm tốc hoặc buffer có giới hạn.
+For DSLs processing many records or events, the engine should support streaming and backpressure rather than loading all data into memory. Slow consumers should slow down producers or apply bounded buffering.
 
 ### Batching
 
-Nhiều action cùng loại có thể được gom thành batch nếu semantics cho phép. Batching giảm network round trips nhưng cần xác định thứ tự, lỗi từng phần tử và cách retry.
+Multiple actions of the same kind can be grouped into batches if semantics allow. Batching reduces network round trips, but ordering, per-item errors, and retry behavior must be defined.
 
 ### Profiling
 
-Profiler nên phân biệt thời gian evaluator, scheduler, persistence và service call. Nếu 95% thời gian chờ database, tối ưu dispatch AST sẽ không cải thiện đáng kể tổng latency.
+Profilers should separate evaluator time, scheduler time, persistence time, and service call time. If 95% of time is spent waiting on the database, optimizing AST dispatch will not meaningfully improve overall latency.
 
-## 29. Tính xác định và khả năng tái lập
+## 29. Determinism and Reproducibility
 
-Engine nên làm rõ điều kiện để cùng chương trình và cùng input tạo cùng hành vi. Kết quả có thể phụ thuộc clock, random seed, thứ tự collection, dữ liệu ngoài hoặc lịch chạy song song.
+The engine should clarify the conditions under which the same program and same inputs produce the same behavior. Results can depend on clocks, random seeds, collection ordering, external data, or parallel scheduling.
 
-Để tăng khả năng tái lập:
+To improve reproducibility:
 
-- Ghi nhận program version và dependency fingerprint.
-- Truyền clock và random seed qua execution context khi cần.
-- Quy định thứ tự đánh giá và conflict resolution.
-- Dùng snapshot dữ liệu hoặc ghi nhận version đã đọc.
-- Ghi execution trace và action result cần thiết.
-- Không dựa vào thứ tự của collection không có thứ tự.
-- Xác định semantics của concurrency và event ordering.
+- Record program version and dependency fingerprints.
+- Pass clock and random seed through the execution context when needed.
+- Specify evaluation order and conflict resolution.
+- Use data snapshots or record read versions.
+- Record execution traces and necessary action results.
+- Do not rely on the ordering of unordered collections.
+- Define concurrency and event ordering semantics.
 
-Không phải DSL nào cũng cần deterministic execution hoàn toàn. DSL mô phỏng có thể cần ngẫu nhiên; workflow phân tán có thể có nhiều lịch hợp lệ. Trong trường hợp đó, engine cần lưu đủ thông tin để giải thích hoặc tái hiện lần chạy cụ thể.
+Not every DSL requires fully deterministic execution. Simulation DSLs may need randomness; distributed workflows may have multiple valid schedules. In such cases, the engine needs to store enough information to explain or reproduce a specific run.
 
-## 30. Tương tác với cache và artifact
+## 30. Interaction with Caches and Artifacts
 
-Engine thường dùng artifact cache để tránh load/compile lại chương trình. Runtime result cache hoặc memoization có thể được sử dụng riêng cho các phép tính thuần.
+Engines typically use an artifact cache to avoid reloading/recompiling programs. Runtime result caches or memoization can be used separately for pure computations.
 
-### Executable artifact cache
+### Executable Artifact Cache
 
-Key có thể gồm source fingerprint, compiler version, language version, target và dependency fingerprint. Engine chỉ nạp artifact nếu verifier xác nhận tương thích.
+Keys can include source fingerprint, compiler version, language version, target, and dependency fingerprint. The engine only loads an artifact if the verifier confirms compatibility.
 
-### Không cache toàn bộ execution một cách tùy tiện
+### Do Not Arbitrarily Cache Whole Executions
 
-Execution có tác dụng phụ, đọc dữ liệu động hoặc phụ thuộc quyền. Việc trả lại kết quả của lần chạy trước có thể bỏ qua hành động cần thực hiện. Chỉ cache kết quả của phép tính có hợp đồng rõ ràng về purity, dependency và freshness.
+Executions have side effects, read dynamic data, or depend on permissions. Returning a previous run's result could skip required actions. Only cache computation results that have explicit contracts for purity, dependencies, and freshness.
 
-### Cache và program version
+### Caching and Program Versions
 
-Một execution nên gắn với executable version cụ thể. Nếu chương trình được cập nhật trong lúc execution đang chạy, engine không nên âm thầm thay instruction còn lại bằng version mới trừ khi có cơ chế migration được thiết kế rõ.
+An execution should bind to a specific executable version. If a program is updated while an execution is running, the engine should not silently swap remaining instructions to the new version unless an explicit migration mechanism is designed.
 
-## 31. Kiểm thử engine thực thi
+## 31. Testing an Execution Engine
 
-Engine cần được kiểm thử ở nhiều cấp: semantics của biểu thức, control flow, action integration, persistence, concurrency và khả năng phục hồi.
+An engine needs testing at multiple levels: expression semantics, control flow, action integration, persistence, concurrency, and recoverability.
 
-### Unit test cho evaluator
+### Evaluator Unit Tests
 
-Kiểm tra literal, variable lookup, arithmetic, comparison, short-circuit, null handling và type error.
+Test literals, variable lookups, arithmetic, comparisons, short-circuiting, null handling, and type errors.
 
-### Control-flow test
+### Control-Flow Tests
 
-Kiểm tra branch, loop, function call, recursion, return, exception và cancellation.
+Test branches, loops, function calls, recursion, returns, exceptions, and cancellation.
 
-### Action dispatch test
+### Action Dispatch Tests
 
-Xác nhận đúng action được gọi, đúng tham số, capability được kiểm tra và timeout/retry được áp dụng.
+Verify that the right action is called with the right parameters, capabilities are checked, and timeouts/retries are applied.
 
-### Workflow integration test
+### Workflow Integration Tests
 
-Chạy một workflow hoàn chỉnh với fake service hoặc test environment. Kiểm tra state transition, event output và kết quả cuối.
+Run a complete workflow with fake services or a test environment. Verify state transitions, event outputs, and final results.
 
-### Persistence and recovery test
+### Persistence and Recovery Tests
 
-Checkpoint execution, dừng process mô phỏng, khởi động lại engine và xác nhận workflow resume đúng node, không lặp tác dụng phụ ngoài hợp đồng.
+Checkpoint an execution, simulate a process stop, restart the engine, and verify the workflow resumes at the right node without repeating side effects outside the contract.
 
-### Concurrency test
+### Concurrency Tests
 
-Chạy nhiều execution và nhiều branch song song, kiểm tra race condition, quota, isolation và state consistency.
+Run multiple executions and parallel branches simultaneously; check for race conditions, quotas, isolation, and state consistency.
 
-### Security test
+### Security Tests
 
-Thử gọi action không có capability, truy cập dữ liệu tenant khác, vượt resource budget và thực hiện API host không được phép. Engine phải từ chối tại ranh giới runtime.
+Attempt to call actions without capabilities, access another tenant's data, exceed resource budgets, and invoke unauthorized host APIs. The engine must reject them at the runtime boundary.
 
-### Differential test
+### Differential Tests
 
-Nếu có AST interpreter và VM bytecode, chạy cùng chương trình trên hai engine và so sánh kết quả quan sát được. Đây là cách phát hiện khác biệt semantics giữa hai backend.
+If both an AST interpreter and a bytecode VM exist, run the same program on both engines and compare observable results. This detects semantic discrepancies between backends.
 
-## 32. Ví dụ bộ kiểm thử cho workflow
+## 32. Example Test Suite for a Workflow
 
-Với workflow `OrderFulfillment`, có thể xây dựng các tình huống:
+For `OrderFulfillment`, the following scenarios can be constructed:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
-| Đơn hợp lệ, payment thành công | Giữ hàng, thu tiền, tạo shipment, phát event và complete. |
-| Validate thất bại | Dừng trước khi gọi action tiếp theo. |
-| Reserve thất bại tạm thời | Retry theo giới hạn và backoff. |
-| Reserve thất bại vĩnh viễn | Chuyển execution sang failed hoặc error branch. |
-| Payment bị từ chối | Chạy compensation/nhánh từ chối theo đặc tả. |
-| Shipment service timeout | Áp dụng timeout/retry policy; không tạo event hoàn tất sai. |
-| Execution bị cancel | Ngừng các bước tiếp theo và xử lý action đang chạy theo hợp đồng. |
-| Process crash sau action | Recovery không lặp tác dụng phụ nếu action có idempotency guarantee. |
-| Principal thiếu quyền | Từ chối trước action nhạy cảm và ghi audit. |
-| Program version thay đổi | Execution tiếp tục theo version đã pin hoặc migration được phê duyệt. |
+| Valid order, payment succeeds | Reserve inventory, capture payment, create shipment, emit event, and complete. |
+| Validation fails | Stop before calling subsequent actions. |
+| Inventory reservation fails transiently | Retry according to limits and backoff. |
+| Inventory reservation fails permanently | Transition execution to failed or error branch. |
+| Payment is declined | Run compensation/rejection branch per specification. |
+| Shipment service times out | Apply timeout/retry policy; do not emit false completion event. |
+| Execution is cancelled | Halt subsequent steps and handle in-flight actions per contract. |
+| Process crashes after action | Recovery does not repeat side effects if action has idempotency guarantees. |
+| Principal lacks permissions | Reject before sensitive action and record audit. |
+| Program version changes | Execution continues under pinned version or approved migration. |
 
-Các test cần xác nhận cả state cuối, action call count, event trace và diagnostic, không chỉ kiểm tra một giá trị trả về.
+Tests must verify final state, action call counts, event traces, and diagnostics—not just a single return value.
 
-## 33. Những lỗi thiết kế thường gặp
+## 33. Common Design Pitfalls
 
-**Đồng nhất engine với interpreter.** Engine còn quản lý context, action, scheduler, persistence, security và lifecycle. Chỉ có evaluator là chưa đủ cho workflow production.
+**Equating the engine with the interpreter.** The engine also manages context, actions, scheduling, persistence, security, and lifecycle. An evaluator alone is insufficient for production workflows.
 
-**Để semantics phụ thuộc vào host runtime một cách ngầm định.** Thứ tự đánh giá, số học, null, exception và concurrency phải được DSL định nghĩa.
+**Letting semantics implicitly depend on the host runtime.** Evaluation order, arithmetic, nulls, exceptions, and concurrency must be defined by the DSL.
 
-**Cho phép DSL gọi tùy ý API host.** Điều này làm mất ranh giới bảo mật và khiến chương trình khó kiểm soát. Nên dùng action registry và capability.
+**Allowing the DSL to call arbitrary host APIs.** This breaks security boundaries and makes programs hard to govern. Use an action registry and capabilities instead.
 
-**Dùng global mutable state giữa các execution.** Dữ liệu có thể rò rỉ giữa người dùng hoặc tenant. Context và state cần ownership rõ ràng.
+**Using global mutable state across executions.** Data can leak across users or tenants. Context and state require clear ownership.
 
-**Không giới hạn tài nguyên.** Vòng lặp vô hạn, recursion sâu hoặc task fan-out có thể làm cạn CPU, memory và thread.
+**Failing to limit resources.** Infinite loops, deep recursion, or task fan-out can exhaust CPU, memory, and threads.
 
-**Retry mọi lỗi.** Lỗi validation hoặc authorization thường không thể khắc phục bằng retry; retry action có tác dụng phụ có thể tạo thao tác trùng.
+**Retrying every error.** Validation or authorization errors typically cannot be resolved by retrying; retrying actions with side effects can cause duplicate operations.
 
-**Giả định transaction phân tán là nguyên tử.** Nhiều service không cùng một database transaction. Cần saga, compensation hoặc semantics lỗi rõ ràng.
+**Assuming distributed transactions are atomic.** Multiple services do not share a single database transaction. Sagas, compensation, or clear failure semantics are required.
 
-**Không lưu program version trong execution.** Workflow đang chạy có thể tiếp tục bằng semantics khác sau khi publish phiên bản mới.
+**Not storing the program version in the execution.** An in-flight workflow might continue under different semantics after a new version is published.
 
-**Không quản lý trạng thái chờ bền vững.** Workflow dài hạn có thể mất timer, subscription hoặc current node sau restart.
+**Not managing waiting state durably.** Long-running workflows can lose timers, subscriptions, or the current node after a restart.
 
-**Không truyền context qua async boundary.** Principal, tenant, trace và cancellation có thể bị mất khi task đổi thread.
+**Not propagating context across async boundaries.** Principal, tenant, trace, and cancellation can be lost when tasks switch threads.
 
-**Không ánh xạ lỗi về source DSL.** Người dùng chỉ thấy stack trace nội bộ mà không biết rule hoặc action nào gây lỗi.
+**Not mapping errors back to DSL source.** Users only see internal stack traces without knowing which rule or action caused the error.
 
-**Tuyên bố exactly-once thiếu cơ sở.** Action ngoài có thể đã thành công trước khi worker crash; cần idempotency và recovery protocol.
+**Making unsubstantiated exactly-once claims.** External actions may have succeeded before a worker crashed; idempotency and recovery protocols are required.
 
-**Tối ưu trước khi đo.** Giảm chi phí AST dispatch không có ích nếu bottleneck là network hoặc persistence.
+**Optimizing before measuring.** Reducing AST dispatch overhead does not help if the bottleneck is networking or persistence.
 
-## 34. Quy trình thiết kế execution engine
+## 34. Execution Engine Design Process
 
-Một quy trình thực tế có thể gồm:
+A practical process may include:
 
-1. **Xác định loại DSL:** expression, rule, workflow, query, configuration hay model transformation.
-2. **Đặc tả semantics:** giá trị, thứ tự đánh giá, control flow, lỗi, tác dụng phụ và concurrency.
-3. **Chọn execution model:** AST interpreter, IR interpreter, VM, generated code hoặc mô hình lai.
-4. **Định nghĩa runtime values:** kiểu dữ liệu, equality, null, conversion và entity reference.
-5. **Thiết kế execution context:** input, principal, tenant, clock, services, deadline và trace.
-6. **Thiết kế control-flow model:** sequence, branch, loop, call, return, exception và suspension.
-7. **Thiết kế action registry:** chữ ký, capability, timeout, retry và effect category.
-8. **Thiết kế scheduler:** queue, worker pool, timer, event và concurrency limits.
-9. **Quản lý state:** frame, execution state, checkpoint, persistence và version pinning.
-10. **Xử lý transaction:** commit, rollback, saga, compensation và idempotency.
-11. **Bảo mật:** sandbox, least privilege, resource budget và tenant isolation.
-12. **Observability:** log, metrics, trace, source mapping và debugger.
-13. **Kiểm thử:** evaluator, workflow, failure, recovery, concurrency và security.
-14. **Đo hiệu năng:** profile evaluator, scheduler, connector và persistence trên workload thực tế.
+1. **Identify the DSL type:** expression, rule, workflow, query, configuration, or model transformation.
+2. **Specify semantics:** values, evaluation order, control flow, errors, side effects, and concurrency.
+3. **Choose the execution model:** AST interpreter, IR interpreter, VM, generated code, or hybrid.
+4. **Define runtime values:** data types, equality, null, conversions, and entity references.
+5. **Design execution context:** inputs, principal, tenant, clock, services, deadline, and trace.
+6. **Design control-flow model:** sequence, branch, loop, call, return, exception, and suspension.
+7. **Design action registry:** signatures, capabilities, timeout, retry, and effect categories.
+8. **Design scheduler:** queues, worker pools, timers, events, and concurrency limits.
+9. **Manage state:** frames, execution state, checkpoints, persistence, and version pinning.
+10. **Handle transactions:** commit, rollback, sagas, compensation, and idempotency.
+11. **Enforce security:** sandboxing, least privilege, resource budgets, and tenant isolation.
+12. **Add observability:** logs, metrics, traces, source mapping, and debugger.
+13. **Test:** evaluator, workflow, failures, recovery, concurrency, and security.
+14. **Measure performance:** profile evaluator, scheduler, connectors, and persistence on realistic workloads.
 
-## 35. Checklist cho một engine mới
+## 35. Checklist for a New Engine
 
-Trước khi đưa engine vào sử dụng, cần trả lời:
+Before putting an engine into use, answer:
 
-- Engine nhận AST, IR, bytecode hay artifact nào?
-- Artifact được version hóa và xác minh trước khi chạy ra sao?
-- Ngữ nghĩa expression và control flow có được định nghĩa đầy đủ không?
-- Execution context chứa những đầu vào và capability nào?
-- Biến, scope, closure và runtime value được quản lý thế nào?
-- Action được resolve và dispatch bằng identity nào?
-- Quyền được kiểm tra ở thời điểm nào?
-- Async, parallel, timer và event được điều phối ra sao?
-- Có giới hạn CPU, memory, recursion, task và thời gian không?
-- Lỗi, retry, timeout, cancellation và compensation hoạt động thế nào?
-- Execution state có cần durable persistence không?
-- Workflow resume bằng program version nào?
-- Action có idempotency contract không?
-- Diagnostic có ánh xạ về source DSL không?
-- Log, trace và audit có đủ để điều tra nhưng không lộ dữ liệu nhạy cảm không?
-- Engine được kiểm thử bằng các backend hoặc interpreter khác nhau như thế nào?
+- Does the engine consume an AST, IR, bytecode, or another artifact?
+- How are artifacts versioned and verified before running?
+- Are expression and control-flow semantics fully defined?
+- What inputs and capabilities does the execution context contain?
+- How are variables, scopes, closures, and runtime values managed?
+- By what identity are actions resolved and dispatched?
+- At what point are permissions checked?
+- How are async, parallel, timers, and events orchestrated?
+- Are there limits on CPU, memory, recursion, tasks, and duration?
+- How do errors, retries, timeouts, cancellation, and compensation work?
+- Does execution state require durable persistence?
+- Which program version does a workflow resume on?
+- Do actions have idempotency contracts?
+- Do diagnostics map back to DSL source?
+- Are logs, traces, and audits sufficient for investigation without exposing sensitive data?
+- How is the engine tested across different backends or interpreters?
 
-## 36. Kết quả cần có sau khi thiết kế engine thực thi
+## 36. Expected Deliverables After Designing an Execution Engine
 
-Một thiết kế execution engine đầy đủ thường tạo ra:
+A complete execution engine design typically produces:
 
-- **Execution model:** AST interpreter, IR interpreter, VM, generated code hoặc kiến trúc lai.
-- **Runtime architecture:** loader, verifier, evaluator, value manager, dispatcher, scheduler và state store.
-- **Execution lifecycle:** created, validating, ready, running, suspended, completed, failed và cancelled.
-- **Execution context:** input, scope, principal, tenant, clock, service capabilities, deadline và trace context.
-- **Semantics runtime:** expression evaluation, control flow, function call, exception và concurrency.
-- **Action contract:** chữ ký, quyền, timeout, retry, side effects và idempotency.
-- **State/persistence model:** checkpoint, durable execution, version pinning và recovery.
-- **Failure model:** error propagation, cancellation, compensation và operational recovery.
-- **Security model:** sandbox, least privilege, resource quota và isolation.
-- **Observability model:** log, metrics, distributed trace, DSL trace và debugger.
-- **Test strategy:** evaluator, integration, recovery, concurrency, security và differential testing.
-- **Performance strategy:** profiling, batching, streaming, cache và giới hạn tài nguyên.
+- **Execution model:** AST interpreter, IR interpreter, VM, generated code, or hybrid architecture.
+- **Runtime architecture:** loader, verifier, evaluator, value manager, dispatcher, scheduler, and state store.
+- **Execution lifecycle:** created, validating, ready, running, suspended, completed, failed, and cancelled.
+- **Execution context:** inputs, scopes, principal, tenant, clock, service capabilities, deadline, and trace context.
+- **Runtime semantics:** expression evaluation, control flow, function calls, exceptions, and concurrency.
+- **Action contract:** signatures, permissions, timeouts, retries, side effects, and idempotency.
+- **State/persistence model:** checkpoints, durable execution, version pinning, and recovery.
+- **Failure model:** error propagation, cancellation, compensation, and operational recovery.
+- **Security model:** sandboxing, least privilege, resource quotas, and isolation.
+- **Observability model:** logs, metrics, distributed traces, DSL traces, and debugger.
+- **Test strategy:** evaluator, integration, recovery, concurrency, security, and differential testing.
+- **Performance strategy:** profiling, batching, streaming, caching, and resource limits.
 
-Engine thực thi là thành phần biến semantics của DSL thành hành vi thực tế. Một engine đáng tin cậy cần xác định rõ cách đánh giá biểu thức, điều khiển luồng, quản lý context, gọi action, xử lý bất đồng bộ và duy trì trạng thái. Với workflow dài hạn hoặc hệ thống phân tán, nó còn phải giải quyết persistence, retry, compensation, versioning và phục hồi sau sự cố. Khi runtime có ranh giới bảo mật, giới hạn tài nguyên, diagnostic gắn với source DSL và khả năng quan sát đầy đủ, chương trình DSL mới có thể được thực thi an toàn, dự đoán được và vận hành ổn định trong ứng dụng thực tế.
+The execution engine is the component that turns DSL semantics into actual behavior. A reliable engine must clearly define how to evaluate expressions, control flow, manage context, invoke actions, handle asynchrony, and maintain state. For long-running workflows or distributed systems, it must also address persistence, retries, compensation, versioning, and crash recovery. Only when the runtime has security boundaries, resource limits, diagnostics tied to DSL source, and full observability can DSL programs be executed safely, predictably, and reliably in production applications.

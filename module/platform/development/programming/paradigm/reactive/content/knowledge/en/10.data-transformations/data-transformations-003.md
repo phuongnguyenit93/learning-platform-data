@@ -1,46 +1,46 @@
-# Loại bỏ phần tử trùng lặp toàn luồng hoặc liền kề
+# Deduplicating Stream-Wide or Adjacent Elements
 
-Trong một luồng sự kiện, cùng một thông tin có thể xuất hiện nhiều lần. Một hệ thống nhận thông báo đơn hàng có thể nhận lại cùng `eventId` do cơ chế retry; cảm biến có thể gửi liên tiếp nhiều lần cùng một trạng thái; một nguồn hợp nhất dữ liệu có thể phát lại bản ghi đã gặp trước đó. Loại bỏ phần tử trùng lặp giúp pipeline giảm xử lý dư thừa, nhưng cần xác định rõ “trùng” nghĩa là gì và phạm vi so sánh kéo dài bao lâu.
+In an event stream, the same information can appear multiple times. An order notification system might receive the same `eventId` again due to retry mechanisms; a sensor might emit the same state repeatedly in succession; a data-merging source might re-emit a previously seen record. Deduplication helps a pipeline reduce redundant processing, but you must clearly define what "duplicate" means and how long the comparison scope lasts.
 
-Trong Project Reactor, hai toán tử thường dùng cho mục đích này là `distinct()` và `distinctUntilChanged()`. `distinct()` loại bỏ một khóa đã xuất hiện ở bất kỳ vị trí nào trước đó trong subscription. `distinctUntilChanged()` chỉ loại bỏ phần tử có khóa giống phần tử liền trước. Hai toán tử có kết quả khác nhau khi một giá trị xuất hiện lại sau một giá trị khác.
+In Project Reactor, the two operators commonly used for this purpose are `distinct()` and `distinctUntilChanged()`. `distinct()` drops a key that has already appeared anywhere earlier in the subscription. `distinctUntilChanged()` only drops an element whose key matches the immediately preceding element. The two operators produce different results when a value reappears after a different value.
 
-Chủ đề này thuộc chương **Biến đổi dữ liệu** của REACTIVE_PROGRAMMING. Module học tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams; đồng thời thực hành Mono, Flux, kết hợp toán tử, scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Khi biến đổi dữ liệu, hãy chọn khóa định danh phù hợp, hiểu chi phí trạng thái mà toán tử giữ lại và kiểm thử cả dữ liệu lẫn thứ tự phát.
+This topic belongs to the **Data Transformations** chapter of REACTIVE_PROGRAMMING. The module teaches reactive thinking through asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure; it also practices `Mono`, `Flux`, operator composition, schedulers, error handling, and pipeline testing in the Java ecosystem. When transforming data, choose an appropriate identifying key, understand the state cost retained by the operator, and test both the data and emission order.
 
-## Trùng lặp toàn luồng và trùng lặp liền kề
+## Stream-Wide Duplicates vs. Adjacent Duplicates
 
-Xét luồng đầu vào sau:
+Consider the following input stream:
 
 ```text
 Input:  A ── B ── A ── C ── C ── B ── A ──|
 ```
 
-Nếu loại bỏ trùng lặp trên toàn luồng, lần xuất hiện đầu tiên của mỗi giá trị được giữ lại:
+If duplicates are removed across the entire stream, the first occurrence of each value is kept:
 
 ```text
 distinct():
         A ── B ───────── C ───────────────|
 ```
 
-Nếu chỉ loại bỏ phần tử trùng với phần tử đứng ngay trước, một giá trị xuất hiện lại sau giá trị khác vẫn được phát:
+If only elements matching the immediately preceding element are removed, a value reappearing after another value is still emitted:
 
 ```text
 distinctUntilChanged():
         A ── B ── A ── C ───── B ── A ────|
 ```
 
-Trong ví dụ, hai `C` liên tiếp được gộp thành một. `A` thứ hai vẫn được giữ vì phần tử ngay trước nó là `B`; `B` ở gần cuối cũng được giữ vì ngay trước nó là `C`.
+In this example, the two consecutive `C`s are collapsed into one. The second `A` is still kept because the element immediately before it is `B`; the `B` near the end is also kept because immediately before it is `C`.
 
-| Tiêu chí | `distinct()` | `distinctUntilChanged()` |
+| Criterion | `distinct()` | `distinctUntilChanged()` |
 |---|---|---|
-| Phạm vi so sánh | Tất cả khóa đã gặp trong subscription | Chỉ khóa của phần tử trước đó |
+| Comparison scope | All keys seen so far in the subscription | Only the key of the immediately preceding element |
 | `A, B, A` | `A, B` | `A, B, A` |
-| Trạng thái cần giữ | Tập hợp các khóa đã gặp | Một khóa gần nhất |
-| Bộ nhớ | Tăng theo số khóa duy nhất | Thường là hằng số theo số phần tử |
-| Phù hợp với | Khử sự kiện hoặc định danh đã xử lý trong toàn bộ phạm vi subscription | Gộp các lần phát liên tiếp cùng trạng thái hoặc cùng giá trị |
+| State retained | Set of all keys seen so far | One most recent key |
+| Memory | Grows with the number of unique keys | Typically constant with respect to element count |
+| Suited for | Deduplicating events or identifiers already processed across the entire subscription scope | Collapsing consecutive emissions with the same state or same value |
 
-## `distinct()` loại bỏ khóa đã xuất hiện ở bất kỳ vị trí nào
+## `distinct()` Drops Keys That Have Appeared Anywhere Before
 
-`Flux.distinct()` so sánh các phần tử theo `equals()` và `hashCode()` của đối tượng. Phần tử đầu tiên được phát; những phần tử bằng một phần tử đã gặp trước đó sẽ bị loại bỏ.
+`Flux.distinct()` compares elements using the object's `equals()` and `hashCode()`. The first occurrence is emitted; subsequent elements equal to one seen earlier are dropped.
 
 ```java
 import reactor.core.publisher.Flux;
@@ -52,7 +52,7 @@ values
     .subscribe(System.out::println);
 ```
 
-Kết quả:
+Output:
 
 ```text
 A
@@ -61,11 +61,11 @@ C
 D
 ```
 
-`distinct()` không sắp xếp lại dữ liệu. Nó giữ lần xuất hiện đầu tiên theo thứ tự nguồn và bỏ các lần xuất hiện tiếp theo của cùng một giá trị. Nếu nguồn phát `A, B, A`, kết quả là `A, B`, không phải `A, B, A`.
+`distinct()` does not sort the data. It keeps the first occurrence in source order and drops subsequent occurrences of the same value. If the source emits `A, B, A`, the result is `A, B`, not `A, B, A`.
 
-### Xác định trùng lặp bằng khóa
+### Identifying Duplicates by Key
 
-Trong ứng dụng thực tế, hai object khác nhau có thể biểu diễn cùng một sự kiện nghiệp vụ. Ta thường muốn so sánh theo một khóa ổn định thay vì toàn bộ object. `distinct(keySelector)` nhận hàm trích xuất khóa:
+In real applications, two different objects may represent the same business event. We often want to compare by a stable key instead of the entire object. `distinct(keySelector)` accepts a key extraction function:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -76,22 +76,22 @@ Flux<OrderEvent> uniqueEvents = incomingEvents()
     .distinct(OrderEvent::eventId);
 ```
 
-Ở đây, hai `OrderEvent` được xem là trùng nếu có cùng `eventId`, dù `orderId` hoặc `status` khác nhau. Đây là lựa chọn phù hợp khi `eventId` là định danh duy nhất của sự kiện và nguồn có thể gửi lại cùng sự kiện.
+Here, two `OrderEvent` instances are considered duplicates if they share the same `eventId`, even if `orderId` or `status` differs. This is the right choice when `eventId` is the unique identifier of the event and the source may resend the same event.
 
-Khóa phải phản ánh đúng quy tắc nghiệp vụ. Nếu dùng `orderId` thay cho `eventId`, mọi sự kiện của cùng một đơn hàng sẽ bị xem là trùng, kể cả `ORDER_CREATED`, `PAYMENT_CONFIRMED` và `ORDER_SHIPPED`. Hãy phân biệt định danh sự kiện với định danh thực thể.
+The key must reflect the right business rule. If you use `orderId` instead of `eventId`, all events for the same order will be treated as duplicates, including `ORDER_CREATED`, `PAYMENT_CONFIRMED`, and `ORDER_SHIPPED`. Distinguish event identifiers from entity identifiers.
 
-Có thể chuẩn hóa khóa trước khi so sánh. Ví dụ, nếu mã thiết bị không phân biệt chữ hoa/chữ thường:
+You can normalize the key before comparing. For example, if device codes are case-insensitive:
 
 ```java
 Flux<DeviceEvent> uniqueByDeviceCode = deviceEvents()
     .distinct(event -> event.deviceCode().toUpperCase(Locale.ROOT));
 ```
 
-`Locale.ROOT` giúp chuẩn hóa theo quy tắc ổn định, không phụ thuộc locale của máy chạy. Chỉ chuẩn hóa khi hợp đồng dữ liệu xác nhận các dạng chữ đó đại diện cho cùng một khóa.
+`Locale.ROOT` ensures normalization follows a stable rule independent of the host machine's locale. Only normalize when the data contract confirms those casing variants represent the same key.
 
-## `distinctUntilChanged()` chỉ so sánh phần tử liền trước
+## `distinctUntilChanged()` Only Compares the Immediately Preceding Element
 
-`distinctUntilChanged()` giữ phần tử đầu tiên, sau đó chỉ phát phần tử nếu nó khác phần tử ngay trước theo quy tắc so sánh:
+`distinctUntilChanged()` keeps the first element, then only emits an element if it differs from the immediately preceding element according to the comparison rule:
 
 ```java
 Flux<String> states = Flux.just(
@@ -103,7 +103,7 @@ states
     .subscribe(System.out::println);
 ```
 
-Kết quả:
+Output:
 
 ```text
 IDLE
@@ -111,11 +111,11 @@ RUNNING
 IDLE
 ```
 
-Khi trạng thái chuyển từ `RUNNING` về `IDLE`, giá trị `IDLE` được phát lại vì nó khác trạng thái liền trước. Toán tử này phù hợp cho luồng trạng thái giao diện, tín hiệu cảm biến hoặc các cập nhật lặp liên tiếp không làm thay đổi trạng thái.
+When the state transitions from `RUNNING` back to `IDLE`, the value `IDLE` is emitted again because it differs from the immediately preceding state. This operator is well suited for UI state streams, sensor signals, or consecutive repeated updates that do not change state.
 
-### So sánh theo khóa với `distinctUntilChanged(keySelector)`
+### Key-Based Comparison with `distinctUntilChanged(keySelector)`
 
-`distinctUntilChanged(keySelector)` cho phép xác định phần nào của object quyết định tính liên tiếp:
+`distinctUntilChanged(keySelector)` lets you specify which part of an object determines consecutive equality:
 
 ```java
 record SensorReading(String sensorId, double temperature) {}
@@ -124,33 +124,33 @@ Flux<SensorReading> readings = sensorReadings()
     .distinctUntilChanged(SensorReading::temperature);
 ```
 
-Ví dụ này chỉ phát một số đo nếu nhiệt độ khác số đo liền trước. Nếu cảm biến gửi `21.5, 21.5, 21.7, 21.5`, kết quả giữ `21.5, 21.7, 21.5`. Nó không loại bỏ lần quay lại `21.5` vì giữa hai lần đó có `21.7`.
+This example only emits a reading if the temperature differs from the immediately preceding reading. If a sensor sends `21.5, 21.5, 21.7, 21.5`, the result keeps `21.5, 21.7, 21.5`. It does not suppress the return to `21.5` because `21.7` appeared in between.
 
-Đối với sự kiện có nhiều thuộc tính, hãy chọn khóa hoặc giá trị tổng hợp phù hợp. Ví dụ, nếu chỉ quan tâm trạng thái đơn hàng thay đổi liên tiếp:
+For events with multiple attributes, choose an appropriate key or composite value. For example, if you only care about consecutive changes in order status:
 
 ```java
 Flux<OrderEvent> stateChanges = orderEvents()
     .distinctUntilChanged(OrderEvent::status);
 ```
 
-Lưu ý: đoạn mã này so sánh trạng thái giữa mọi sự kiện liền kề trong một subscription. Nếu luồng chứa sự kiện của nhiều đơn hàng xen kẽ, một trạng thái `PAID` của đơn hàng A có thể được phát lại sau `CREATED` của đơn hàng B. Khi cần so sánh riêng theo từng đơn hàng, phải phân nhóm theo `orderId` hoặc xây dựng trạng thái gần nhất cho từng khóa; `distinctUntilChanged(status)` đơn thuần không duy trì một giá trị gần nhất cho từng thực thể.
+Note: this code compares status across all adjacent events within a single subscription. If the stream interleaves events from multiple orders, a `PAID` status for order A may still be emitted after `CREATED` for order B. When you need to compare per order, you must group by `orderId` or maintain the latest state per key; plain `distinctUntilChanged(status)` does not maintain a separate latest value per entity.
 
-### Tùy chỉnh cách xác định hai khóa bằng nhau
+### Customizing How Two Keys Are Considered Equal
 
-Có thể truyền comparator cho `distinctUntilChanged` khi phép so sánh không phải `equals()` mặc định:
+You can pass a comparator to `distinctUntilChanged` when the comparison is not the default `equals()`:
 
 ```java
 Flux<String> normalized = Flux.just("ready", "READY", "Ready", "busy", "BUSY")
     .distinctUntilChanged(String::equalsIgnoreCase);
 ```
 
-Kết quả là `ready`, `busy`. Comparator nhận khóa trước và khóa hiện tại; trả về `true` nghĩa là hai khóa được xem như giống nhau nên phần tử hiện tại bị bỏ. Nếu cần quy tắc phức tạp, hãy cân nhắc trích xuất khóa đã chuẩn hóa để biểu đạt ý định rõ ràng hơn.
+The result is `ready`, `busy`. The comparator receives the previous key and the current key; returning `true` means the two keys are considered equal so the current element is dropped. If you need complex rules, consider extracting a normalized key to express intent more clearly.
 
-## So sánh object: `equals()` và `hashCode()` phải nhất quán
+## Comparing Objects: `equals()` and `hashCode()` Must Be Consistent
 
-Khi gọi `distinct()` không truyền key selector, Reactor dựa vào hợp đồng bằng nhau của Java. Nếu một class không override `equals()` và `hashCode()`, hai object có cùng nội dung vẫn có thể bị xem là khác nhau vì phép so sánh mặc định thường dựa trên identity.
+When calling `distinct()` without a key selector, Reactor relies on Java's equality contract. If a class does not override `equals()` and `hashCode()`, two objects with identical contents may still be treated as distinct because the default comparison is usually identity-based.
 
-Ví dụ dùng `record`:
+Example using a `record`:
 
 ```java
 record ProductCode(String value) {}
@@ -164,26 +164,26 @@ Flux<ProductCode> codes = Flux.just(
 codes.distinct().subscribe(System.out::println);
 ```
 
-`record` tự sinh `equals()` và `hashCode()` dựa trên các thành phần record, nên hai `ProductCode("P-01")` được xem là bằng nhau. Với class thông thường, cần triển khai hai phương thức này nhất quán: nếu `equals()` trả về `true`, `hashCode()` phải trả về cùng giá trị.
+A `record` automatically generates `equals()` and `hashCode()` based on its record components, so the two `ProductCode("P-01")` instances are considered equal. For regular classes, you must implement these two methods consistently: if `equals()` returns `true`, `hashCode()` must return the same value.
 
-Không nên dùng object mutable làm khóa nếu các thuộc tính tham gia `equals()`/`hashCode()` có thể thay đổi sau khi phần tử được đưa vào tập hợp. Thay đổi khóa có thể làm phép tra cứu trong hash set không còn hoạt động như mong muốn. Khóa bất biến như UUID, mã sự kiện hoặc record chỉ chứa dữ liệu bất biến thường an toàn hơn.
+Do not use mutable objects as keys if the fields participating in `equals()`/`hashCode()` can change after an element has been added to the set. Mutating a key can break hash-set lookups. Immutable keys such as UUIDs, event IDs, or records containing only immutable data are generally safer.
 
-## Vòng đời trạng thái và chi phí bộ nhớ
+## State Lifecycle and Memory Cost
 
-`distinct()` cần nhớ những khóa đã xuất hiện trong suốt subscription hiện tại. Với luồng hữu hạn có kích thước nhỏ, chi phí này thường chấp nhận được. Với luồng vô hạn, tập khóa có thể tăng không giới hạn nếu liên tục có khóa mới:
+`distinct()` needs to remember every key seen throughout the current subscription. For small finite streams, this cost is usually acceptable. For infinite streams, the key set can grow without bound if new keys keep arriving:
 
 ```text
-Nguồn liên tục:  id-1, id-2, id-3, id-4, ...
-Trạng thái distinct: {id-1, id-2, id-3, id-4, ...}
+Continuous source: id-1, id-2, id-3, id-4, ...
+distinct state:    {id-1, id-2, id-3, id-4, ...}
 ```
 
-Nếu mỗi sự kiện có một ID mới, `distinct()` sẽ giữ gần như tất cả ID đã gặp cho đến khi subscription kết thúc. Vì vậy, dùng `distinct()` trên stream dài hạn có thể trở thành nguồn giữ heap. Trước khi chọn toán tử, hãy xác định phạm vi khử trùng lặp: toàn bộ phiên, một cửa sổ thời gian, một batch hay chỉ các phần tử liên tiếp.
+If every event has a new ID, `distinct()` will retain nearly every ID encountered until the subscription ends. Therefore, using `distinct()` on a long-lived stream can become a source of heap retention. Before choosing the operator, define the deduplication scope: the entire session, a time window, a batch, or only adjacent elements.
 
-Ngược lại, `distinctUntilChanged()` chỉ cần lưu khóa của phần tử gần nhất để so sánh với phần tử kế tiếp. Trạng thái phụ trợ của nó thường có kích thước hằng số theo số phần tử, phù hợp hơn cho stream vô hạn nếu yêu cầu nghiệp vụ chỉ là bỏ các lần phát liên tiếp giống nhau.
+In contrast, `distinctUntilChanged()` only needs to store the key of the most recent element to compare with the next element. Its auxiliary state is typically constant in size relative to the number of elements, making it better suited for infinite streams when the business requirement is only to drop consecutive identical emissions.
 
-### Tùy chỉnh kho khóa của `distinct`
+### Customizing the Key Store of `distinct`
 
-Reactor cho phép tùy chỉnh kho dùng để lưu khóa thông qua overload `distinct` nhận `keySelector`, `storeSupplier`, `distinctPredicate` và `cleanup`. Điều này hữu ích khi cần chọn cấu trúc lưu trữ hoặc cách kiểm tra riêng:
+Reactor lets you customize the store used to keep keys via the `distinct` overload accepting `keySelector`, `storeSupplier`, `distinctPredicate`, and `cleanup`. This is useful when you need to choose a custom storage structure or check mechanism:
 
 ```java
 Flux<OrderEvent> unique = orderEvents()
@@ -195,35 +195,35 @@ Flux<OrderEvent> unique = orderEvents()
     );
 ```
 
-Trong ví dụ, `HashSet` lưu các `eventId`; `Set::add` trả về `true` nếu khóa mới được thêm và `false` nếu khóa đã tồn tại; `Set::clear` dọn kho khi subscription kết thúc. Cần import `java.util.HashSet` và `java.util.Set`. Cấu trúc này vẫn phải lưu mọi khóa duy nhất trong phạm vi subscription, nên không tự giải quyết nguy cơ tăng bộ nhớ. Overload tùy chỉnh chỉ cho phép thay đổi cách lưu và kiểm tra; giới hạn phạm vi dedup vẫn cần được thiết kế riêng.
+In this example, `HashSet` stores the `eventId` values; `Set::add` returns `true` if the new key was added and `false` if the key already existed; `Set::clear` cleans up the store when the subscription ends. You need to import `java.util.HashSet` and `java.util.Set`. This structure still has to store every unique key within the subscription scope, so it does not by itself eliminate the risk of memory growth. The custom overload only lets you change how keys are stored and checked; bounding the deduplication scope still needs to be designed separately.
 
-## Phạm vi theo subscription và vị trí trong pipeline
+## Per-Subscription Scope and Position in the Pipeline
 
-Trạng thái của các toán tử dedup được tạo cho subscription. Hai Subscriber độc lập đăng ký vào cùng một pipeline có thể có hai tập khóa riêng; mỗi bên thực hiện dedup trên dữ liệu mà subscription của nó quan sát.
+Deduplication operator state is created per subscription. Two independent Subscribers subscribing to the same pipeline can each have their own key set; each side deduplicates over the data observed by its own subscription.
 
-Vị trí đặt toán tử cũng làm thay đổi phạm vi chia sẻ. Nếu dedup trước khi multicast, các Subscriber cùng nhận một kết quả đã khử trùng lặp ở upstream. Nếu dedup sau khi chia sẻ, mỗi Subscriber có trạng thái dedup riêng:
+Where you place the operator also changes the sharing scope. If you deduplicate before multicasting, Subscribers share a single deduplicated result from upstream. If you deduplicate after sharing, each Subscriber maintains its own deduplication state:
 
 ```java
 Flux<Event> source = eventSource();
 
-// Một lần dedup ở upstream trước khi chia sẻ kết quả
+// Single upstream deduplication before sharing results
 Flux<Event> sharedUnique = source
     .distinct(Event::eventId)
     .publish()
     .refCount(1);
 
-// Mỗi Subscriber tự giữ trạng thái dedup riêng ở downstream
+// Each Subscriber maintains its own downstream deduplication state
 Flux<Event> sharedThenUnique = source
     .publish()
     .refCount(1)
     .distinct(Event::eventId);
 ```
 
-Trong trường hợp đầu, một subscription upstream thực hiện dedup rồi phân phối kết quả. Trong trường hợp sau, mỗi subscription downstream có thể duy trì tập khóa riêng. Nếu số Subscriber lớn, điều này có thể làm tổng bộ nhớ dedup tăng theo số bên nhận. Hãy đặt toán tử ở ranh giới phù hợp với ý nghĩa nghiệp vụ và vòng đời chia sẻ.
+In the first case, a single upstream subscription performs deduplication and distributes the result. In the second case, each downstream subscription can maintain its own set of keys. If the number of Subscribers is large, this can multiply total deduplication memory by the number of receivers. Place the operator at the boundary that matches your business semantics and sharing lifecycle.
 
-## Dedup trong cửa sổ hoặc theo thời gian
+## Deduplicating Within Windows or Over Time
 
-`distinct()` mặc định có phạm vi toàn subscription, không tự xóa khóa sau một khoảng thời gian. Nếu chỉ muốn loại bỏ sự kiện lặp trong một khoảng thời gian hoặc một batch, hãy biểu diễn phạm vi đó rõ ràng. Một cách đơn giản với luồng hữu hạn là chia thành cửa sổ rồi áp dụng `distinct` trong từng cửa sổ:
+By default, `distinct()` has subscription-wide scope and does not automatically expire keys after a period of time. If you only want to remove repeated events within a time interval or a batch, express that scope explicitly. A simple approach for bounded chunks is splitting into batches and applying `distinct` inside each batch:
 
 ```java
 Flux<Event> perBatchUnique = eventSource()
@@ -232,9 +232,9 @@ Flux<Event> perBatchUnique = eventSource()
         .distinct(Event::eventId));
 ```
 
-Ví dụ chia nguồn thành batch tối đa 100 phần tử và khử trùng lặp trong từng batch. Cùng một `eventId` có thể xuất hiện lại ở batch kế tiếp. `flatMap` có thể làm thay đổi thứ tự tương đối giữa các batch nếu xử lý bất đồng bộ; nếu cần giữ thứ tự batch, cân nhắc `concatMap`.
+This example splits the source into batches of at most 100 elements and deduplicates within each batch. The same `eventId` can reappear in the next batch. `flatMap` may alter relative order between batches if processing is asynchronous; if batch order must be preserved, consider `concatMap`.
 
-Với phạm vi thời gian, có thể kết hợp `window(Duration)` và dedup bên trong từng cửa sổ:
+For a time-based scope, you can combine `window(Duration)` and deduplicate inside each window:
 
 ```java
 Flux<Event> uniquePerMinute = eventSource()
@@ -242,11 +242,11 @@ Flux<Event> uniquePerMinute = eventSource()
     .flatMap(window -> window.distinct(Event::eventId));
 ```
 
-Mỗi cửa sổ có tập khóa riêng, vì vậy khóa cũ không bị giữ mãi sau khi cửa sổ kết thúc. Cần xem xét cách cửa sổ được mở, đóng và phát dữ liệu; `flatMap` cho phép các cửa sổ xử lý xen kẽ, nên nếu thứ tự đầu ra là yêu cầu bắt buộc, dùng cách kết hợp bảo toàn thứ tự phù hợp. Cũng cần quyết định event time hay processing time được dùng để xác định cửa sổ nếu dữ liệu có thể đến muộn.
+Each window has its own key set, so old keys are not retained forever after the window closes. You should consider how windows are opened, closed, and emitted; `flatMap` allows windows to be processed concurrently/interleaved, so if output order is a strict requirement, use an order-preserving combination approach. Also decide whether event time or processing time defines the window if data can arrive late.
 
-## Kết hợp với các toán tử khác
+## Combining with Other Operators
 
-Dedup thường được đặt gần bước chuẩn hóa dữ liệu hoặc trước các side effect tốn kém. Ví dụ, chuẩn hóa mã sự kiện rồi loại bỏ ID trùng trước khi ghi database:
+Deduplication is often placed near data normalization or before expensive side effects. For example, normalize event codes and then remove duplicate IDs before writing to a database:
 
 ```java
 Flux<Event> persisted = eventSource()
@@ -255,9 +255,9 @@ Flux<Event> persisted = eventSource()
     .concatMap(repository::save);
 ```
 
-`map` chuẩn hóa dữ liệu; `distinct` loại bỏ các ID đã gặp trong subscription; `concatMap` ghi lần lượt để giữ thứ tự xử lý. Tuy nhiên, `distinct` chỉ có phạm vi subscription hiện tại. Nếu ứng dụng khởi động lại hoặc có nhiều instance cùng xử lý sự kiện, dedup trong bộ nhớ không bảo đảm tính duy nhất toàn hệ thống. Với yêu cầu chống xử lý trùng bền vững, cần idempotency key, unique constraint hoặc kho dedup dùng chung ở tầng lưu trữ.
+`map` normalizes the data; `distinct` drops IDs already seen in the subscription; `concatMap` writes sequentially to preserve processing order. However, `distinct` only applies within the current subscription. If the application restarts or multiple instances process events concurrently, in-memory deduplication does not guarantee system-wide uniqueness. For durable duplicate prevention, you need an idempotency key, a unique constraint, or a shared deduplication store at the persistence layer.
 
-Nếu chỉ muốn bỏ các lần phát liên tiếp cùng trạng thái trước khi cập nhật UI:
+If you only want to drop consecutive emissions of the same state before updating a UI:
 
 ```java
 Flux<Status> visibleChanges = statusSource()
@@ -265,11 +265,11 @@ Flux<Status> visibleChanges = statusSource()
     .distinctUntilChanged();
 ```
 
-Đặt `distinctUntilChanged` sau chuẩn hóa giúp các biểu diễn tương đương như `"ready"` và `"READY"` được xem là cùng trạng thái nếu `normalizeStatus` đưa chúng về cùng một dạng.
+Placing `distinctUntilChanged` after normalization ensures equivalent representations such as `"ready"` and `"READY"` are treated as the same state if `normalizeStatus` maps them to the same form.
 
-## Kiểm thử bằng `StepVerifier`
+## Testing with `StepVerifier`
 
-Kiểm thử cần xác nhận phần tử được giữ, phần tử bị loại và tín hiệu kết thúc. Với `distinct()`, kiểm tra trùng lặp ở nhiều vị trí; với `distinctUntilChanged()`, kiểm tra giá trị lặp lại sau một giá trị khác vẫn được phát:
+Tests should verify kept elements, dropped elements, and terminal signals. For `distinct()`, test duplicates at various positions; for `distinctUntilChanged()`, verify that a value repeated after a different value is still emitted:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -299,34 +299,34 @@ class DistinctOperatorsTest {
 }
 ```
 
-Có thể kiểm tra khóa tùy chỉnh bằng một test khác để chắc rằng hai object có cùng `eventId` chỉ tạo một đầu ra, kể cả khi các trường khác khác nhau. Nếu dùng comparator, hãy thêm trường hợp biên như chữ hoa/chữ thường hoặc giá trị gần bằng nhau để kiểm chứng quy tắc nghiệp vụ.
+You can test a custom key with another test to confirm that two objects sharing the same `eventId` produce only one output, even when other fields differ. If using a comparator, add edge cases such as letter casing or nearly equal values to verify the business rule.
 
-Với dedup theo cửa sổ, cần kiểm thử cả hai phía ranh giới: cùng một ID lặp trong một cửa sổ phải bị loại, còn cùng ID ở cửa sổ tiếp theo có được phát lại hay không phải đúng với yêu cầu. Dùng virtual time cho cửa sổ dựa trên thời gian để test nhanh và ổn định.
+For windowed deduplication, test both sides of the boundary: the same ID repeated within one window must be dropped, while whether the same ID in the next window is emitted again must match the requirement. Use virtual time for time-based windows to keep tests fast and deterministic.
 
-## Những lỗi thiết kế thường gặp
+## Common Design Mistakes
 
-**Dùng `distinct()` cho luồng vô hạn mà không xét bộ nhớ.** Tập khóa đã gặp tăng theo số giá trị duy nhất. Nếu phạm vi nghiệp vụ chỉ là các phần tử liền kề, `distinctUntilChanged()` thường phù hợp hơn.
+**Using `distinct()` on an infinite stream without considering memory.** The set of seen keys grows with the number of unique values. If the business scope is only adjacent elements, `distinctUntilChanged()` is usually more appropriate.
 
-**Dùng `distinctUntilChanged()` khi cần khử trùng lặp toàn luồng.** Với `A, B, A`, toán tử này vẫn phát cả hai `A`. Hãy chọn `distinct()` hoặc phạm vi dedup khác nếu cần loại bỏ lần xuất hiện sau.
+**Using `distinctUntilChanged()` when stream-wide deduplication is needed.** For `A, B, A`, this operator still emits both `A`s. Choose `distinct()` or another deduplication scope if later occurrences must be removed.
 
-**Chọn sai khóa.** Dùng `orderId` để khử trùng lặp `OrderEvent` có thể làm mất các chuyển trạng thái hợp lệ của cùng đơn hàng. Chọn `eventId` nếu mục tiêu là loại bỏ bản gửi lại của cùng sự kiện.
+**Choosing the wrong key.** Using `orderId` to deduplicate `OrderEvent` can drop valid state transitions for the same order. Choose `eventId` if the goal is to eliminate redeliveries of the same event.
 
-**Dựa vào identity của object.** Hai object cùng dữ liệu không nhất thiết bằng nhau nếu class không định nghĩa `equals()`/`hashCode()`. Dùng record bất biến hoặc key selector rõ ràng.
+**Relying on object identity.** Two objects with identical data are not necessarily equal if the class does not define `equals()`/`hashCode()`. Use immutable records or an explicit key selector.
 
-**Dùng khóa mutable.** Thay đổi trường tham gia `hashCode()` sau khi đã lưu vào tập khóa có thể làm hành vi tra cứu sai lệch. Ưu tiên khóa bất biến.
+**Using mutable keys.** Mutating a field participating in `hashCode()` after it has been stored in the key set can corrupt lookup behavior. Prefer immutable keys.
 
-**Cho rằng dedup trong Reactor bảo đảm duy nhất xuyên nhiều instance.** Trạng thái toán tử chỉ tồn tại trong subscription và bộ nhớ của tiến trình. Yêu cầu chống trùng bền vững cần idempotency hoặc ràng buộc ở tầng lưu trữ.
+**Assuming Reactor deduplication guarantees uniqueness across multiple instances.** Operator state exists only within the subscription and process memory. Durable duplicate protection requires idempotency or constraints at the persistence layer.
 
-**Đặt dedup sai phía ranh giới chia sẻ.** Đặt trước hay sau `publish()` ảnh hưởng số lần xử lý và số tập khóa được giữ. Hãy chọn vị trí theo phạm vi chia sẻ mong muốn.
+**Placing deduplication on the wrong side of a sharing boundary.** Placing it before or after `publish()` affects how many times processing occurs and how many key sets are kept. Choose the placement according to the desired sharing scope.
 
-## Tự kiểm tra
+## Self-Check
 
-1. Với đầu vào `A, B, A, C, C, B`, kết quả của `distinct()` và `distinctUntilChanged()` khác nhau thế nào?
-2. Vì sao `distinct()` có thể làm tăng heap khi áp dụng cho một Flux vô hạn có nhiều khóa mới?
-3. Một luồng sự kiện đơn hàng cần loại bỏ bản gửi lại của cùng sự kiện nhưng vẫn giữ các trạng thái khác nhau của một đơn hàng. Nên chọn khóa nào?
-4. Khi nào `distinctUntilChanged(keySelector)` phù hợp hơn `distinct(keySelector)`?
-5. Nếu dedup được đặt trước `publish()` thay vì sau `publish()`, trạng thái dedup được chia sẻ ra sao?
-6. Vì sao dedup trong một subscription không thay thế unique constraint hoặc idempotency ở database?
-7. Làm thế nào kiểm thử rằng một ID có thể xuất hiện lại ở cửa sổ kế tiếp nhưng chỉ một lần trong mỗi cửa sổ?
+1. Given input `A, B, A, C, C, B`, how do the outputs of `distinct()` and `distinctUntilChanged()` differ?
+2. Why can `distinct()` increase heap usage when applied to an infinite `Flux` with many new keys?
+3. An order event stream needs to remove redeliveries of the same event while still preserving different statuses of an order. Which key should you choose?
+4. When is `distinctUntilChanged(keySelector)` more suitable than `distinct(keySelector)`?
+5. If deduplication is placed before `publish()` instead of after `publish()`, how is the deduplication state shared?
+6. Why does deduplication within a single subscription not replace a unique constraint or idempotency in the database?
+7. How do you test that an ID can reappear in the next window while appearing at most once within each window?
 
-Khi xác định đúng phạm vi so sánh, khóa nghiệp vụ và vòng đời trạng thái, bạn có thể chọn `distinct()` để loại bỏ khóa đã gặp toàn luồng hoặc `distinctUntilChanged()` để gộp các lần phát liền kề, đồng thời kiểm soát chi phí bộ nhớ và tránh loại bỏ nhầm sự kiện hợp lệ.
+When you define the comparison scope, business key, and state lifecycle accurately, you can choose `distinct()` to eliminate previously seen keys across the stream or `distinctUntilChanged()` to collapse adjacent duplicates, while keeping memory cost under control and avoiding dropping valid events.

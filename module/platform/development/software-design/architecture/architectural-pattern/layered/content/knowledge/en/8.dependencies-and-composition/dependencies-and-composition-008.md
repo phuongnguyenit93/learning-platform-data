@@ -1,16 +1,16 @@
-# Kiểm soát phụ thuộc trực tiếp, bắc cầu và chu trình giữa các module
+# Controlling Direct, Transitive, and Cyclic Dependencies Across Modules
 
-> Chương: **Tổ chức phụ thuộc và lắp ráp ứng dụng**
+> Chapter: **Dependency Organization and Application Composition**
 
-Trong module **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED**, chúng ta học cách tổ chức phần mềm theo kiến trúc phân tầng. Khi hệ thống được chia thành nhiều package hoặc module, cần kiểm soát module nào được phép sử dụng module nào. Bài này tập trung vào ba dạng quan hệ thường gặp: phụ thuộc trực tiếp, phụ thuộc bắc cầu và phụ thuộc tạo thành chu trình. Hiểu rõ các quan hệ này giúp giữ ranh giới kiến trúc ổn định, giảm ảnh hưởng lan truyền khi thay đổi và tránh việc một module vô tình dựa vào chi tiết của module khác.
+In the **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED** module, we learn how to organize software with layered architecture. When a system is split into multiple packages or modules, we must control which module is allowed to use which module. This lesson focuses on three common relationship types: direct dependencies, transitive dependencies, and cyclic dependencies. Understanding these relationships helps keep architectural boundaries stable, reduces ripple effects during changes, and prevents one module from accidentally relying on another module's internals.
 
-## 1. Phụ thuộc giữa các module là gì?
+## 1. What Are Dependencies Between Modules?
 
-Một module là một đơn vị tổ chức mã nguồn có ranh giới và trách nhiệm tương đối rõ. Tùy dự án, module có thể là Gradle/Maven subproject, Java Platform Module System (JPMS) module, hoặc một nhóm package được quản lý theo quy ước kiến trúc.
+A module is a source-code organizational unit with relatively clear boundaries and responsibilities. Depending on the project, a module can be a Gradle/Maven subproject, a Java Platform Module System (JPMS) module, or a group of packages governed by architectural conventions.
 
-Module A phụ thuộc module B khi mã nguồn hoặc quá trình thực thi của A cần khả năng, kiểu dữ liệu hay thành phần do B cung cấp. Ví dụ, `orders-application` sử dụng entity và quy tắc của `orders-domain`, nên Application có phụ thuộc vào Domain.
+Module A depends on module B when A's source code or execution requires capabilities, data types, or components provided by B. For example, `orders-application` uses entities and rules from `orders-domain`, so Application has a dependency on Domain.
 
-Có thể biểu diễn phụ thuộc bằng đồ thị có hướng:
+Dependencies can be represented by a directed graph:
 
 ```mermaid
 flowchart LR
@@ -21,22 +21,22 @@ flowchart LR
     D --> C
 ```
 
-Mũi tên đi từ module sử dụng tới module mà nó cần. Trong sơ đồ này, Application dùng Domain; adapter persistence triển khai các hợp đồng mà Application công bố; module bootstrap lắp ráp các thành phần. Không có đường phụ thuộc ngược từ Domain lên Application hoặc từ Application sang adapter cụ thể.
+Arrows point from the consuming module to the module it needs. In this diagram, Application uses Domain; the persistence adapter implements contracts published by Application; the bootstrap module wires components. There is no reverse dependency edge from Domain up to Application or from Application to concrete adapters.
 
-Đồ thị phụ thuộc có thể được xem ở nhiều mức:
+The dependency graph can be viewed at multiple levels:
 
-- **Package/class:** một class import hoặc gọi class ở package khác.
-- **Build module:** một Gradle/Maven project khai báo dependency tới project khác.
-- **Java module (JPMS):** `module-info.java` khai báo module cần đọc bằng `requires`.
-- **Runtime:** một thành phần cần thư viện hoặc dịch vụ khác khi ứng dụng chạy.
+- **Package/class:** one class imports or calls a class in another package.
+- **Build module:** a Gradle/Maven project declares a dependency on another project.
+- **Java module (JPMS):** `module-info.java` declares readable modules using `requires`.
+- **Runtime:** a component needs another library or service when the application runs.
 
-Các mức này có liên quan nhưng không hoàn toàn giống nhau. Một class có thể import package khác trong cùng build module; một build dependency có thể kéo thêm thư viện bắc cầu; và một module có thể cần một dịch vụ runtime mà không trực tiếp gọi class của nó.
+These levels are related yet not identical. A class may import another package within the same build module; a build dependency may pull in transitive libraries; and a module may require a runtime service without directly calling its classes.
 
-## 2. Phụ thuộc trực tiếp
+## 2. Direct Dependencies
 
-**Phụ thuộc trực tiếp (direct dependency)** tồn tại khi module A khai báo rõ rằng nó cần module B. Trong Java, điều này thường thể hiện qua import các kiểu của B cùng khai báo dependency trong cấu hình build hoặc `requires` trong `module-info.java`.
+A **direct dependency** exists when module A explicitly declares that it needs module B. In Java, this usually appears through importing B's types along with declaring the dependency in build configuration or `requires` in `module-info.java`.
 
-Ví dụ, Application cần kiểu `Order` từ Domain:
+For example, Application needs the `Order` type from Domain:
 
 ```java
 package com.example.orders.application;
@@ -50,7 +50,7 @@ public class CancelOrderService {
 }
 ```
 
-Với Gradle, module Application có thể khai báo project dependency trực tiếp:
+With Gradle, the Application module can declare a direct project dependency:
 
 ```groovy
 dependencies {
@@ -58,7 +58,7 @@ dependencies {
 }
 ```
 
-Với JPMS, module Application có thể khai báo:
+With JPMS, the Application module can declare:
 
 ```java
 module com.example.orders.application {
@@ -66,13 +66,13 @@ module com.example.orders.application {
 }
 ```
 
-Khai báo trực tiếp làm rõ hợp đồng kiến trúc: Application thực sự cần Domain để biên dịch và hoạt động. Khi xem cấu hình module, người đọc có thể biết dependency nào là chủ ý của module.
+Explicit declaration clarifies the architectural contract: Application genuinely needs Domain to compile and operate. When inspecting module configuration, readers can see which dependencies are intentional for the module.
 
-Một nguyên tắc thực tế là nếu mã nguồn của module A trực tiếp sử dụng kiểu từ module C, hãy khai báo dependency trực tiếp tới C theo cơ chế build đang dùng. Đừng dựa vào việc C tình cờ xuất hiện trong dependency graph do một module khác kéo vào. Nếu B thay đổi cấu hình export dependency, A có thể không còn biên dịch được dù mã nguồn A không đổi.
+A practical rule is that if module A's source code directly uses types from module C, declare a direct dependency on C according to the build mechanism in use. Do not rely on C accidentally appearing in the dependency graph because another module pulled it in. If B changes its dependency export configuration, A may fail to compile even though A's source code did not change.
 
-## 3. Phụ thuộc bắc cầu
+## 3. Transitive Dependencies
 
-**Phụ thuộc bắc cầu (transitive dependency)** xuất hiện khi A phụ thuộc B, còn B lại phụ thuộc C. Khi đó C nằm trên đường phụ thuộc của A, dù A không trực tiếp khai báo C:
+A **transitive dependency** occurs when A depends on B, and B in turn depends on C. Then C lies on A's dependency path, even though A does not directly declare C:
 
 ```mermaid
 flowchart LR
@@ -80,20 +80,20 @@ flowchart LR
     B --> C[Module C]
 ```
 
-Ví dụ:
+For example:
 
-- `orders-application` phụ thuộc `orders-domain`.
-- `orders-domain` sử dụng thư viện `money-types`.
-- Đồ thị có đường A → B → C, nên `money-types` là dependency bắc cầu trên đường của Application.
+- `orders-application` depends on `orders-domain`.
+- `orders-domain` uses the `money-types` library.
+- The graph has path A → B → C, so `money-types` is a transitive dependency on Application's path.
 
-Cần phân biệt **có mặt trong dependency graph** với **được phép sử dụng trực tiếp trong mã nguồn**. Build tool quyết định dependency bắc cầu có được đưa vào compile classpath hoặc runtime classpath của module tiêu thụ hay không. Điều này phụ thuộc cấu hình và scope, không phải mọi hệ thống đều xử lý giống nhau.
+Distinguish **being present in the dependency graph** from **being permitted for direct use in source code**. Build tools determine whether transitive dependencies are placed on the consuming module's compile classpath or runtime classpath. This depends on configuration and scope, and not every system handles it the same way.
 
-Với Gradle `java-library`, hai cấu hình thường gặp là:
+With Gradle's `java-library`, two common configurations are:
 
-- `api`: dependency là một phần của API công khai của module và được đưa vào compile classpath của consumer.
-- `implementation`: dependency phục vụ triển khai nội bộ; consumer không cần nhìn thấy nó trên compile classpath chỉ vì phụ thuộc vào module hiện tại, dù dependency vẫn có thể cần ở runtime.
+- `api`: the dependency is part of the module's public API and is placed on the consumer's compile classpath.
+- `implementation`: the dependency serves internal implementation; consumers do not need to see it on their compile classpath merely because they depend on the current module, even though the dependency may still be needed at runtime.
 
-Ví dụ:
+Example:
 
 ```groovy
 plugins {
@@ -106,9 +106,9 @@ dependencies {
 }
 ```
 
-Nếu public method của Application trả về `Order` thuộc Domain, kiểu đó xuất hiện trong API công khai và consumer cần đọc được kiểu `Order`; khi dùng Gradle Java Library, `api` có thể là cấu hình phù hợp. Nếu Spring chỉ được dùng bên trong implementation của Application và không xuất hiện trong chữ ký API công khai, `implementation` thường phù hợp hơn.
+If a public method of Application returns `Order` from Domain, that type appears in the public API and consumers must be able to read `Order`; when using Gradle Java Library, `api` can be the appropriate configuration. If Spring is used only inside Application's implementation and does not appear in public API signatures, `implementation` is usually better suited.
 
-Trong JPMS, `requires` tạo quan hệ readability trực tiếp; `requires transitive` cho phép module phụ thuộc vào module hiện tại cũng đọc được module được khai báo bắc cầu. Chỉ nên dùng `requires transitive` khi kiểu từ module kia thực sự là một phần của API công khai và consumer cần quyền đọc nó.
+In JPMS, `requires` creates a direct readability relationship; `requires transitive` lets modules depending on the current module also read the transitively declared module. Use `requires transitive` only when types from that other module are truly part of the public API and consumers need read access to them.
 
 ```java
 module com.example.orders.application {
@@ -118,25 +118,25 @@ module com.example.orders.application {
 }
 ```
 
-Ví dụ trên minh họa ý nghĩa của `requires transitive`; tên module và cấu hình thực tế phải khớp module descriptor của thư viện được dùng.
+The example above illustrates the meaning of `requires transitive`; actual module names and configuration must match the module descriptors of the libraries used.
 
-### Vì sao phụ thuộc bắc cầu cần được kiểm soát?
+### Why Must Transitive Dependencies Be Controlled?
 
-Phụ thuộc bắc cầu có thể làm module tiêu thụ vô tình dựa vào thư viện mà nó không trực tiếp lựa chọn. Một thư viện tưởng như không liên quan có thể xuất hiện trong classpath, ảnh hưởng phiên bản, tăng kích thước gói triển khai hoặc gây xung đột phiên bản.
+Transitive dependencies can cause a consuming module to unintentionally rely on libraries it did not directly choose. A seemingly unrelated library can enter the classpath, affect versions, bloat deployment artifacts, or cause version conflicts.
 
-Rủi ro kiến trúc lớn hơn xuất hiện khi kiểu dữ liệu của một dependency bắc cầu bị rò rỉ qua API công khai. Consumer bắt đầu import kiểu đó và phụ thuộc vào nó. Khi module trung gian thay thư viện hoặc không còn export dependency, nhiều consumer có thể phải sửa theo.
+A larger architectural risk arises when data types of a transitive dependency leak through a public API. Consumers start importing that type and depending on it. When the intermediate module swaps libraries or stops exporting the dependency, many consumers may have to be edited as well.
 
-Để kiểm soát, hãy:
+To maintain control:
 
-- Giữ kiểu của thư viện triển khai bên trong module sở hữu nó.
-- Dùng kiểu thuộc về domain/application cho hợp đồng công khai.
-- Chỉ export hoặc khai báo dependency bắc cầu khi consumer thực sự cần kiểu đó.
-- Khai báo dependency trực tiếp nếu mã nguồn module đang sử dụng nó trực tiếp.
-- Xem dependency report khi thêm hoặc nâng cấp thư viện để hiểu đường nào đã kéo dependency vào.
+- Keep implementation library types internal to the module owning them.
+- Use domain/application-owned types for public contracts.
+- Only export or transitively declare dependencies when consumers genuinely need those types.
+- Declare a direct dependency if module source code uses it directly.
+- Inspect dependency reports when adding or upgrading libraries to understand which path pulled a dependency in.
 
-## 4. Phụ thuộc tạo thành chu trình
+## 4. Cyclic Dependencies
 
-**Phụ thuộc chu trình (cyclic dependency)** xảy ra khi một chuỗi module quay lại chính module ban đầu. Ví dụ:
+A **cyclic dependency** occurs when a chain of modules loops back to the starting module. For example:
 
 ```mermaid
 flowchart LR
@@ -145,37 +145,37 @@ flowchart LR
     C --> A
 ```
 
-Application gọi persistence để lưu đơn; persistence gọi reporting để tạo báo cáo; reporting lại gọi Application để lấy trạng thái nghiệp vụ. Ba module tạo thành chu trình.
+Application calls persistence to save orders; persistence calls reporting to build reports; reporting in turn calls Application to fetch business state. Three modules form a cycle.
 
-Một chu trình trực tiếp cũng có thể xảy ra:
+A direct cycle can also occur:
 
 ```mermaid
 flowchart LR
     A[Module A] <--> B[Module B]
 ```
 
-Khi A cần B và B cũng cần A, không còn một hướng phụ thuộc rõ ràng giữa hai ranh giới. Việc thay đổi một module có thể buộc module kia thay đổi theo; kiểm thử và tái sử dụng từng module trở nên khó khăn.
+When A needs B and B also needs A, there is no longer a clear dependency direction between the two boundaries. Changing one module can force the other to change; testing and reusing individual modules becomes difficult.
 
-Trong build system, project dependency cycle thường bị Gradle hoặc Maven từ chối hoặc gây task graph không thể thực thi. Với JPMS, đồ thị module được giải quyết phải không có chu trình `requires`. Ở mức package/class trong cùng một build module, chu trình có thể vẫn biên dịch được, nhưng thường làm kiến trúc khó hiểu và có thể ngăn việc tách module sau này.
+In build systems, project dependency cycles are typically rejected by Gradle or Maven or result in an unexecutable task graph. With JPMS, the resolved module graph must have no `requires` cycles. At the package/class level within the same build module, cycles may still compile, yet they usually make the architecture hard to understand and can block future module extraction.
 
-Không phải mọi lời gọi qua lại lúc chạy đều tự động là chu trình phụ thuộc mã nguồn. Ví dụ, một callback có thể được truyền qua interface để module gọi lại mà không import implementation của nhau. Cần xem dependency graph của mã nguồn và hợp đồng, không chỉ xem trình tự runtime.
+Not every back-and-forth call at runtime is automatically a source-code dependency cycle. For example, a callback can be passed via an interface so modules call back without importing each other's implementations. Examine the source-code dependency graph and contracts, not just the runtime sequence.
 
-## 5. Vì sao chu trình làm kiến trúc khó duy trì?
+## 5. Why Do Cycles Make Architecture Hard to Maintain?
 
-Chu trình gây ra nhiều vấn đề:
+Cycles cause several problems:
 
-- **Ranh giới trách nhiệm mờ:** khó xác định module nào sở hữu một quy tắc hoặc dữ liệu.
-- **Thay đổi lan truyền:** sửa API của A có thể ảnh hưởng B, rồi quay lại A hoặc các module khác trong vòng phụ thuộc.
-- **Khó kiểm thử độc lập:** muốn khởi tạo A có thể phải dựng B; muốn kiểm thử B lại cần A.
-- **Khó tái sử dụng và triển khai:** không thể lấy một module ra dùng riêng nếu nó cần module nằm ở phía phụ thuộc ngược.
-- **Khó phân tầng:** module có thể gọi xuyên qua ranh giới, khiến hướng từ presentation/application/domain/infrastructure mất rõ ràng.
-- **Build và phát hành phức tạp:** một thay đổi nhỏ có thể kéo theo biên dịch hoặc phát hành nhiều module cùng lúc.
+- **Blurred responsibility boundaries:** hard to determine which module owns a rule or piece of data.
+- **Cascading changes:** editing A's API can affect B, then loop back to A or other modules in the dependency ring.
+- **Hard to test independently:** initializing A may require setting up B; testing B requires A.
+- **Hard to reuse and deploy:** one module cannot be extracted for standalone use if it depends on a module on the reverse side.
+- **Hard to layer:** modules can call across boundaries, making the direction across presentation/application/domain/infrastructure unclear.
+- **Complex builds and releases:** a small change can trigger recompiling or releasing multiple modules together.
 
-Một chu trình đôi khi là dấu hiệu các module đang được chia theo kỹ thuật hoặc theo folder mà chưa phản ánh đúng quyền sở hữu nghiệp vụ. Trước khi thêm interface để chữa triệu chứng, hãy xác định vì sao hai module cần biết về nhau.
+A cycle is sometimes a sign that modules were split by technical aspect or folder rather than reflecting true business ownership. Before adding an interface to treat the symptom, identify why the two modules need to know about each other.
 
-## 6. Cách phá chu trình bằng cách đảo hướng phụ thuộc
+## 6. How to Break Cycles by Inverting Dependency Direction
 
-Giả sử `orders-application` cần ghi đơn vào database, nhưng `orders-persistence` lại cần gọi Application để lấy quy tắc hoặc trạng thái. Thay vì để hai module phụ thuộc lẫn nhau, hãy xác định khả năng mà Application cần và đặt một port ở phía Application.
+Suppose `orders-application` needs to write orders to a database, yet `orders-persistence` needs to call Application for rules or state. Instead of letting the two modules depend on each other, identify the capability Application needs and place a port on the Application side.
 
 ```mermaid
 flowchart TD
@@ -186,17 +186,17 @@ flowchart TD
     B --> P
 ```
 
-Ở đây:
+Here:
 
-1. Application định nghĩa interface `OrderStore` theo nhu cầu của ca sử dụng.
-2. Persistence adapter phụ thuộc Application để triển khai interface đó.
-3. Application gọi interface trong runtime; adapter thực hiện SQL/JPA.
-4. Bootstrap lắp ráp Application và adapter bằng Spring hoặc cơ chế DI khác.
+1. Application defines the `OrderStore` interface per use case needs.
+2. Persistence adapter depends on Application to implement that interface.
+3. Application calls the interface at runtime; the adapter executes SQL/JPA.
+4. Bootstrap wires Application and adapter using Spring or another DI mechanism.
 
-Ví dụ:
+Example:
 
 ```java
-// Trong orders-application
+// In orders-application
 public interface OrderStore {
     Optional<Order> findById(UUID id);
     void save(Order order);
@@ -204,7 +204,7 @@ public interface OrderStore {
 ```
 
 ```java
-// Trong orders-persistence
+// In orders-persistence
 @Repository
 public class JpaOrderStore implements OrderStore {
     private final SpringDataOrderRepository repository;
@@ -225,24 +225,24 @@ public class JpaOrderStore implements OrderStore {
 }
 ```
 
-Đây là ví dụ minh họa; mapping và transaction cần được thiết kế phù hợp với dự án. Điểm chính là interface thuộc về phía sử dụng khả năng lưu trữ, còn adapter triển khai nó. Application không import class JPA cụ thể.
+This is an illustrative example; mappings and transactions must be designed to fit the project. The key point is that the interface belongs to the side using the storage capability, while the adapter implements it. Application does not import concrete JPA classes.
 
-## 7. Các chiến lược khác để xử lý chu trình
+## 7. Other Strategies to Handle Cycles
 
-Không phải chu trình nào cũng nên được giải quyết bằng một interface mới. Tùy nguyên nhân, có thể chọn một trong các cách sau:
+Not every cycle should be resolved with a new interface. Depending on the cause, choose among the following approaches:
 
-| Chiến lược | Khi phù hợp | Lưu ý |
+| Strategy | When Appropriate | Notes |
 |---|---|---|
-| Đảo hướng phụ thuộc bằng port | Module nghiệp vụ cần khả năng do hạ tầng cung cấp | Hợp đồng phải diễn đạt nhu cầu của bên gọi |
-| Trích xuất module hợp đồng nhỏ | Hai module cần dùng chung một kiểu hoặc giao thức ổn định | Module mới chỉ chứa khái niệm thực sự dùng chung, tránh thành `common` chứa mọi thứ |
-| Chuyển điều phối lên module cấp cao hơn | Hai module không cần gọi trực tiếp nhau; một use case có thể điều phối cả hai | Module cấp thấp không nên biết về workflow phía trên |
-| Dùng event hoặc callback qua abstraction | Hai phần cần phối hợp nhưng không nên phụ thuộc trực tiếp | Cần xử lý thứ tự, lỗi, retry và tính nhất quán |
-| Gộp module | Hai module luôn thay đổi cùng nhau và ranh giới hiện tại không có giá trị | Đừng giữ ranh giới chỉ vì đã tạo folder hoặc project |
-| Loại bỏ dependency không cần thiết | Phụ thuộc xuất hiện do import/helper hoặc tiện ích dùng chung không phù hợp | Di chuyển chức năng về module sở hữu đúng trách nhiệm |
+| Invert dependency with a port | A business module needs a capability provided by infrastructure | Contract must express the caller's needs |
+| Extract a small contract module | Two modules need to share a stable type or protocol | New module contains only genuinely shared concepts, avoiding becoming a `common` catch-all |
+| Lift orchestration to a higher-level module | Two modules do not need to call each other directly; one use case can orchestrate both | Lower-level modules should not know about upper workflows |
+| Use events or callbacks via abstractions | Two parts must coordinate without depending directly on each other | Must handle ordering, errors, retries, and consistency |
+| Merge modules | Two modules always change together and the current boundary has no value | Do not keep a boundary merely because folders or projects were created |
+| Remove unnecessary dependencies | Dependency arose from improper imports/helpers or shared utilities | Move functionality back to the module owning the right responsibility |
 
-### Trích xuất hợp đồng dùng chung
+### Extracting a Shared Contract
 
-Nếu cả `orders-application` và `orders-reporting` cần một kiểu `OrderSummary`, có thể tạo module `orders-contracts` chỉ chứa kiểu dữ liệu và interface thực sự ổn định:
+If both `orders-application` and `orders-reporting` need an `OrderSummary` type, an `orders-contracts` module can be created containing only genuinely stable data types and interfaces:
 
 ```mermaid
 flowchart TD
@@ -250,21 +250,21 @@ flowchart TD
     B[orders-reporting] --> C
 ```
 
-Hai module cùng phụ thuộc vào hợp đồng. Module hợp đồng không nên phụ thuộc ngược vào hai module tiêu thụ. Nếu `orders-contracts` bắt đầu chứa logic, helper và kiểu dữ liệu của mọi miền, nó sẽ trở thành điểm tập trung phụ thuộc và làm giảm giá trị của việc tách module.
+Both modules depend on the contract. The contract module should not depend backward on the two consuming modules. If `orders-contracts` starts accumulating logic, helpers, and data types from every domain, it becomes a dependency hub and reduces the value of modularization.
 
-### Chuyển điều phối lên trên
+### Lifting Orchestration Upward
 
-Nếu module A cần một kết quả từ B và B cần một hành động từ A chỉ vì workflow đang bị chia sai chỗ, có thể chuyển trình tự đó lên một module application hoặc bootstrap cấp cao hơn. Module này phụ thuộc vào cả A và B, rồi gọi API công khai của từng module. Hai module bên dưới không cần biết nhau.
+If module A needs a result from B and B needs an action from A merely because a workflow was split in the wrong place, that sequence can be lifted to a higher-level application or bootstrap module. This module depends on both A and B, calling each module's public API. The two underlying modules do not need to know each other.
 
-## 8. Kiểm soát dependency bắc cầu trong Gradle và JPMS
+## 8. Inspecting Transitive Dependencies in Gradle and JPMS
 
-Với Gradle, có thể xem dependency graph của một module bằng:
+With Gradle, a module's dependency graph can be inspected using:
 
 ```shell
 ./gradlew :orders-application:dependencies --configuration compileClasspath
 ```
 
-Để tìm lý do một dependency xuất hiện, dùng `dependencyInsight`:
+To find why a dependency appears, use `dependencyInsight`:
 
 ```shell
 ./gradlew :orders-application:dependencyInsight \
@@ -272,13 +272,15 @@ Với Gradle, có thể xem dependency graph của một module bằng:
   --configuration runtimeClasspath
 ```
 
-Các lệnh này giúp xác định module nào kéo thư viện vào, phiên bản nào được chọn và đường phụ thuộc liên quan. Khi dùng Maven, có thể xem dependency tree bằng `mvn dependency:tree`.
+These commands identify which module pulls in a library, which version is resolved, and the associated dependency path. When using Maven, the dependency tree can be inspected with `mvn dependency:tree`.
 
-Với JPMS, xem `module-info.java` để hiểu module nào khai báo `requires`, `requires transitive`, `exports` và `opens`. Không nên dùng `requires transitive` chỉ để làm cho consumer biên dịch qua một kiểu tình cờ xuất hiện; hãy xem kiểu đó có thực sự là phần của API công khai không.
+With JPMS, inspect `module-info.java` to understand which modules declare `requires`, `requires transitive`, `exports`, and `opens`. Do not use `requires transitive` merely to make consumers compile against an accidentally exposed type; check whether that type is truly part of the public API.
 
-## 9. Tự động kiểm tra quy tắc kiến trúc
+## 9. Automatically Checking Architecture Rules
 
-Review thủ công có ích nhưng khó phát hiện mọi phụ thuộc khi dự án lớn. Có thể dùng ArchUnit để kiểm tra quy tắc ở mức package/class. Ví dụ, nếu cấu trúc package tương ứng với các module logic:
+Manual review is helpful yet struggles to catch every dependency as projects grow. ArchUnit enables writing architecture checks in Java and running them like normal tests. The tool analyzes compiled bytecode to inspect dependency relationships among classes, packages, and modules within the imported scope.
+
+With JUnit 5, add the `archunit-junit5` test dependency to the module containing architecture tests, using a version compatible with the project's JDK and JUnit suite. Then create a test:
 
 ```java
 @Test
@@ -291,35 +293,35 @@ void domainMustNotDependOnApplicationOrInfrastructure() {
 }
 ```
 
-Quy tắc này ngăn Domain phụ thuộc ngược vào Application hoặc Infrastructure. Có thể bổ sung quy tắc tương tự để Presentation không phụ thuộc persistence adapter, hoặc để Application không import SDK của nhà cung cấp.
+This rule prevents Domain from depending backward on Application or Infrastructure. Similar rules can be added so Presentation does not depend on persistence adapters, or Application does not import provider SDKs.
 
-ArchUnit kiểm tra dependency ở mức class/package; nó không thay thế hoàn toàn việc kiểm tra project graph của Gradle/Maven hoặc readability graph của JPMS. Dùng đúng công cụ cho đúng mức ranh giới:
+ArchUnit checks dependencies at the class/package level; it does not completely replace checking Gradle/Maven project graphs or JPMS readability graphs. Use the right tool for the right boundary level:
 
-- Build tool kiểm tra dependency giữa các project/module và task graph.
-- JPMS kiểm soát module readability và package được export.
-- ArchUnit kiểm soát quy tắc phụ thuộc giữa class/package trong code đã biên dịch.
-- Review API công khai để phát hiện kiểu của dependency nội bộ bị rò rỉ.
+- Build tools check dependencies between projects/modules and the task graph.
+- JPMS enforces module readability and exported packages.
+- ArchUnit enforces dependency rules between classes/packages in compiled code.
+- Review public APIs to catch internal dependency types leaking out.
 
-## 10. Checklist khi thiết kế module
+## 10. Module Design Checklist
 
-Khi thêm hoặc sửa một dependency, hãy kiểm tra:
+When adding or modifying a dependency, verify:
 
-1. Module này cần khả năng nào từ module kia? Có thể mô tả bằng một API nhỏ không?
-2. Đây là dependency trực tiếp hay chỉ xuất hiện bắc cầu qua module khác?
-3. Mã nguồn có đang dùng kiểu từ dependency bắc cầu mà không khai báo trực tiếp không?
-4. Kiểu của thư viện triển khai có bị lộ qua public API không?
-5. Có đường đi nào quay lại module ban đầu tạo thành chu trình không?
-6. Hướng phụ thuộc có phù hợp với trách nhiệm của Presentation, Application, Domain và Infrastructure không?
-7. Có thể dùng port, module hợp đồng, chuyển điều phối lên trên hoặc loại bỏ dependency không cần thiết không?
-8. Quy tắc này có thể được kiểm tra tự động bằng build tool, JPMS hoặc ArchUnit không?
+1. Which capability does this module need from the other module? Can it be described with a small API?
+2. Is this a direct dependency or only appearing transitively via another module?
+3. Does source code use types from a transitive dependency without declaring a direct dependency?
+4. Are implementation library types exposed through public APIs?
+5. Is there any path looping back to the starting module forming a cycle?
+6. Does the dependency direction fit the responsibilities of Presentation, Application, Domain, and Infrastructure?
+7. Can a port, contract module, upward orchestration shift, or removal of unnecessary dependencies be used?
+8. Can this rule be checked automatically via build tools, JPMS, or ArchUnit?
 
-Nếu một module cần một dependency, hãy khai báo rõ ràng và giới hạn phần API được công khai. Nếu một chu trình xuất hiện, hãy xem lại quyền sở hữu trách nhiệm và hướng phụ thuộc trước khi thêm lớp trung gian. Mục tiêu là đồ thị module dễ hiểu, có hướng rõ và không chứa chu trình ngoài ý muốn.
+If a module needs a dependency, declare it explicitly and limit what API is made public. If a cycle appears, revisit responsibility ownership and dependency direction before adding intermediate layers. The goal is a module graph that is easy to understand, clearly directed, and free of unintended cycles.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Phụ thuộc trực tiếp là quan hệ được module khai báo rõ; phụ thuộc bắc cầu xuất hiện qua một đường phụ thuộc trung gian.
-- Việc dependency bắc cầu có xuất hiện trên compile classpath hay không phụ thuộc build tool và cấu hình như Gradle `api`/`implementation` hoặc JPMS `requires transitive`.
-- Nếu mã nguồn sử dụng trực tiếp một module, hãy khai báo dependency trực tiếp thay vì dựa vào dependency bắc cầu tình cờ.
-- Chu trình làm mờ ranh giới, tăng ảnh hưởng thay đổi và thường gây vấn đề cho build hoặc khả năng tách module.
-- Có thể phá chu trình bằng Dependency Inversion, module hợp đồng nhỏ, chuyển điều phối lên trên, event/callback, gộp module hợp lý hoặc bỏ dependency thừa.
-- Dùng Gradle/Maven, JPMS và ArchUnit để kiểm tra ở đúng mức; không dựa vào tên folder để kết luận đồ thị phụ thuộc đã đúng.
+- A direct dependency is a relationship explicitly declared by a module; a transitive dependency arises through an intermediate dependency path.
+- Whether a transitive dependency appears on the compile classpath depends on the build tool and configurations such as Gradle `api`/`implementation` or JPMS `requires transitive`.
+- If source code uses a module directly, declare a direct dependency rather than relying on an accidental transitive dependency.
+- Cycles blur boundaries, increase change impact, and often cause issues for builds or module extraction.
+- Cycles can be broken with Dependency Inversion, small contract modules, lifting orchestration upward, events/callbacks, sensible module merging, or dropping redundant dependencies.
+- Use Gradle/Maven, JPMS, and ArchUnit to verify at the right level; do not rely solely on folder names to conclude the dependency graph is sound.

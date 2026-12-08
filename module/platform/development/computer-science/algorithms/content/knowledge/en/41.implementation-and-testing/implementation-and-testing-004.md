@@ -1,67 +1,67 @@
-# Sai số số thực và phép so sánh theo yêu cầu bài toán
+# Floating-Point Precision and Problem-Driven Comparisons
 
-Số thực trong toán học là một miền vô hạn, nhưng `double` của Java chỉ biểu diễn được **một tập hữu hạn các giá trị nhị phân**. Vì thế tính toán trên `double` có thể khác kết quả đại số chính xác: `0.1 + 0.2 == 0.3` trả `false`, nhiều số nguyên lớn khác nhau cùng được làm tròn thành một `double`, việc trừ hai số gần nhau gây mất chữ số có nghĩa, và quan hệ “gần bằng với sai số ε” **không** nhất thiết bắc cầu. Chọn sai phép so sánh có thể làm hỏng binary search, sort, hình học tính toán, mô phỏng và kiểm thử thuật toán.
+Real numbers in mathematics form an infinite domain, whereas Java's `double` can represent only **a finite set of binary values**. Consequently, `double` arithmetic can diverge from exact algebra: `0.1 + 0.2 == 0.3` evaluates to `false`, many distinct large integers round to the same `double`, subtracting two nearly equal numbers causes catastrophic cancellation, and "close within tolerance ε" is **not** necessarily transitive. Picking the wrong comparison breaks binary search, sorting, computational geometry, simulations, and algorithm testing.
 
-Bài **“Sai số số thực và phép so sánh theo yêu cầu bài toán”**, thuộc nhóm **Cài đặt và kiểm thử** của Computer Science Algorithms, hướng dẫn phân loại yêu cầu so sánh trước khi viết code: **chính xác theo giá trị rời rạc**, **chính xác theo dữ liệu decimal**, **gần đúng theo một sai số có đơn vị**, **thứ tự toàn phần để sort**, hoặc **dấu của một biểu thức đại số**. Bài giải thích mô hình IEEE 754 binary64, ULP, sai số làm tròn, hủy chữ số, absolute/relative tolerance, NaN/Infinity/negative zero, so sánh phân số chính xác bằng `BigInteger`, định hướng hình học chính xác trên tọa độ `long`, và phép cộng bù Neumaier.
+This lesson, **"Floating-Point Precision and Problem-Driven Comparisons"**, belongs to **Implementation and Testing** in Computer Science Algorithms. It guides you to classify comparison requirements before coding: **exact discrete values**, **exact decimal data**, **approximate values within a unit-aware tolerance**, **a total order for sorting**, or **the exact sign of an algebraic expression**. It explains IEEE 754 binary64, ULP, rounding error, cancellation, absolute/relative tolerance, NaN/Infinity/negative zero, exact rational comparison via `BigInteger`, exact geometric orientation on `long` coordinates, and Neumaier compensated summation.
 
-Cuối bài có **chương trình Java 17+ chạy độc lập** và stdout đã kiểm chứng. Bộ test so sánh dấu của 15.625 bộ ba điểm lưới và 4.000 bộ điểm cực trị với oracle `BigDecimal`; so 5.184 cặp phân số nhỏ và 3.202 cặp phân số cực trị với oracle khác; kiểm tra 20.000 cặp `double` về tính đối xứng của phép gần bằng, cùng NaN, Infinity, `-0.0`, ULP, comparator, sai số khi cộng và các input không hợp lệ.
+At the end is a **standalone Java 17+ program** with verified stdout. The test suite checks the orientation sign of 15,625 grid point triples and 4,000 extreme point triples against a `BigDecimal` oracle; compares 5,184 small fraction pairs and 3,202 extreme fraction pairs against an independent oracle; verifies symmetry of approximate equality across 20,000 `double` pairs, along with NaN, Infinity, `-0.0`, ULP, comparator transitivity, summation loss, and invalid-input rejection.
 
-## 1. Bài toán cần “đúng” theo nghĩa nào?
+## 1. What Does "Correct" Mean for the Problem?
 
-Trước khi chọn `==`, `Double.compare`, phép so dung sai ε hay số học chính xác, phải trả lời **đề bài yêu cầu tính đúng kiểu gì**:
+Before choosing `==`, `Double.compare`, an ε-tolerance check, or exact arithmetic, answer **what kind of correctness the problem requires**:
 
-| Tình huống | Đối tượng | Tiêu chuẩn thường phù hợp |
+| Scenario | Subject | Typically Appropriate Standard |
 | --- | --- | --- |
-| So sánh hai ID nguyên `long` | Rời rạc, chính xác | `==` hoặc `Long.compare` |
-| So thứ tự hai phân số a/b, c/d với a,b,c,d nguyên | Hữu tỉ chính xác | `BigInteger` nhân chéo có xử lý dấu mẫu |
-| Tính hướng quay của ba điểm có tọa độ nguyên | Dấu định thức chính xác | Tích có hướng dùng số nguyên đủ lớn |
-| So hai kết quả mô phỏng gần đúng | Số đo/tính toán gần đúng | Sai số tuyệt đối, tương đối hoặc cận phân tích phù hợp |
-| Sắp xếp `double` để binary search hoặc TreeMap | Thứ tự nhất quán, bắc cầu | `Double.compare`, có chính sách NaN/-0.0 |
-| Tiền tệ với giá trị nhập từ chữ số thập phân | Decimal với quy tắc làm tròn | `BigDecimal(String)` hoặc đơn vị nhỏ nhất |
-| Kiểm thử nghiệm số | Xấp xỉ kết quả tham chiếu | Chọn sai số theo đơn vị, điều kiện bài và tính ổn định |
+| Comparing two integer `long` IDs | Discrete, exact | `==` or `Long.compare` |
+| Ordering two rationals a/b, c/d with integer a,b,c,d | Exact rational | `BigInteger` cross-multiplication with denominator-sign normalization |
+| Orientation of three points with integer coordinates | Exact determinant sign | Cross product in sufficiently wide integers |
+| Comparing two approximate simulation outputs | Measured/approximate quantities | Appropriate absolute, relative, or analytical bound |
+| Sorting `double`s for binary search or `TreeMap` | Consistent, transitive order | `Double.compare`, with explicit NaN/`-0.0` policy |
+| Currency entered from decimal digits | Decimal with rounding rules | `BigDecimal(String)` or smallest integer unit |
+| Testing numerical solutions | Approximating a reference result | Choose tolerance by units, conditioning, and stability |
 
-“Dùng EPS cho tất cả phép so” là sai lầm phổ biến. Trong nhiều bài, kết quả phải exact; trong nhiều bài khác, `==` lại quá chặt vì lỗi làm tròn.
+"Use EPS for every comparison" is a widespread mistake. In many problems, results must be exact; in others, `==` is overly strict because of rounding error.
 
-## 2. IEEE 754 binary64 của Java lưu được gì?
+## 2. What Does Java's IEEE 754 binary64 Store?
 
-Kiểu `double` thường theo định dạng **IEEE 754 binary64**: 1 bit dấu, 11 bit số mũ và 52 bit phần fraction được lưu; với số chuẩn hóa, có thêm bit 1 đầu ẩn nên **độ chính xác significand là 53 bit nhị phân**.
+Java `double` uses **IEEE 754 binary64**: 1 sign bit, 11 exponent bits, and 52 stored fraction bits; for normal numbers, an implicit leading 1 bit gives **53 binary bits of significand precision**.
 
 ~~~text
 double finite normal:
   (-1)^sign × (1.fraction_52_bits) × 2^exponent
 
-Số chữ số thập phân có nghĩa thường khoảng 15–17.
+Typically about 15–17 significant decimal digits.
 ~~~
 
-Không phải mọi số thập phân hữu hạn đều có biểu diễn nhị phân hữu hạn. Ví dụ `0.5` chính xác vì bằng 1/2, còn `0.1` có khai triển nhị phân vô hạn nên phải làm tròn.
+Not every finite decimal fraction has a finite binary representation. For example, `0.5` is exact because it equals 1/2, whereas `0.1` has an infinite repeating binary expansion and must be rounded.
 
-`float` dùng binary32, ít bit chính xác hơn; `double` có phạm vi/độ chính xác lớn hơn nhưng **không là số thực toán học có vô hạn chữ số**. Chuyển từ `float` sang `double` không phục hồi thông tin đã mất ở bước nhập hoặc tính bằng `float`.
+`float` uses binary32 with fewer precision bits; `double` offers wider range and precision but **is not an infinite-precision real number**. Casting from `float` to `double` cannot recover precision already lost during input or `float` arithmetic.
 
-## 3. Ví dụ 0.1 + 0.2 và chuyện “in trông đúng”
+## 3. The `0.1 + 0.2` Example and "Printing Looks Right"
 
-Chạy Java:
+Running in Java:
 
 ~~~java
 System.out.println(0.1 + 0.2 == 0.3);
 System.out.println(0.1 + 0.2);
 ~~~
 
-Cho:
+Outputs:
 
 ~~~text
 false
 0.30000000000000004
 ~~~
 
-Biểu diễn gần đúng của các toán hạng 0.1, 0.2 và 0.3 được làm tròn độc lập; sau phép cộng và làm tròn, bit kết quả không trùng bit của literal 0.3.
+The approximate representations of 0.1, 0.2, and 0.3 are rounded independently; after addition and rounding, the resulting bit pattern differs from the literal `0.3`.
 
-Có trường hợp Java in gọn một số khiến ta **không nhìn thấy hết sai số**: `Double.toString` thường chọn biểu diễn decimal ngắn đủ để khi parse lại có cùng giá trị double. Do đó không dùng chữ số hiển thị làm bằng chứng hai số có cùng giá trị thực toán học.
+Sometimes Java prints a compact string that **hides the error**: `Double.toString` picks the shortest decimal representation that parses back to the exact same `double`. Thus never use displayed digits as proof that two values are mathematically equal.
 
-Điều cần sửa không phải Java mà là **mô hình dữ liệu và tiêu chuẩn so sánh**. Nếu đại lượng vốn là giá trị decimal exact, dùng `BigDecimal` hoặc số nguyên đơn vị nhỏ nhất; nếu là kết quả đo/tính gần đúng, chọn dung sai có cơ sở.
+The fix is not Java itself, but **your data model and comparison criterion**. If a quantity is an exact decimal value, use `BigDecimal` or integer smallest units; if it is an approximate measurement or numerical computation, choose a justified tolerance.
 
-## 4. Đơn vị sai số và giới hạn nguyên chính xác
+## 4. Unit Error and Exact Integer Bounds
 
-Với binary64, **mọi số nguyên có độ lớn không quá 2^53 đều biểu diễn chính xác**. Từ ngoài vùng này, không phải mọi số nguyên liên tiếp đều còn là các giá trị `double` phân biệt.
+In binary64, **every integer with magnitude at most 2^53 is represented exactly**. Beyond this boundary, not all consecutive integers remain distinct `double` values.
 
 ~~~text
 2^53 = 9007199254740992
@@ -73,29 +73,29 @@ Long.compare(a,b)    = 1
 Double.compare((double)a,(double)b) = 0
 ~~~
 
-Tại vùng đó, bước cách giữa các số `double` lân cận có thể đã bằng 2 thay vì 1. Đừng ép timestamp nanosecond, ID nguyên, số tiền đơn vị nhỏ, số lượng bản ghi hoặc chỉ số chính xác sang double chỉ để so.
+In that region, the spacing between adjacent `double`s can already be 2 rather than 1. Never cast nanosecond timestamps, integer IDs, minor currency units, record counts, or exact indices to `double` just to compare them.
 
-Một số nguyên vượt 2^53 vẫn có thể biểu diễn chính xác nếu nó phù hợp bước nhảy binary64; điểm quan trọng là **không phải tất cả số nguyên liên tiếp** đều được biểu diễn. Không kết luận mọi số lớn hơn 2^53 đều sai.
+An integer above 2^53 can still be exact if it aligns with binary64 spacing; the crucial fact is that **not every consecutive integer** is representable. Do not falsely claim that every integer above 2^53 is inaccurate.
 
-## 5. Mô hình làm tròn và machine epsilon
+## 5. Rounding Model and Machine Epsilon
 
-Với phép toán cơ bản trên các số chuẩn hóa, không overflow hoặc underflow đáng kể, thường phân tích:
+For basic operations on normal numbers without overflow or significant underflow, numerical analysis often models:
 
 ~~~text
 fl(a op b) = (a op b) × (1 + delta),
 |delta| <= u.
 
-Với round-to-nearest binary64:
-  u khoảng 2^-53.
+With binary64 round-to-nearest:
+  u is about 2^-53.
 ~~~
 
-Ở đây `fl` là kết quả được làm tròn, `u` là unit roundoff. Đây là mô hình sai số cục bộ **dưới giả thiết phù hợp**, không phải một định lý áp cho mọi giá trị bao gồm NaN, Infinity, phép chia zero hay mất chính xác tuyệt đối ở vùng rất gần 0.
+Here `fl` denotes the rounded result and `u` is unit roundoff. This is a local error model **under proper assumptions**, not a theorem covering NaN, Infinity, division by zero, or total precision loss very close to 0.
 
-Java `Math.ulp(1.0)` trả **2^-52**, là khoảng cách tới số double lớn hơn kế tiếp ở quanh 1.0. Cần phân biệt `ulp(1.0)` với **unit roundoff u=2^-53**; chúng không phải cùng khái niệm.
+Java's `Math.ulp(1.0)` returns **2^-52**, the distance to the next larger `double` around 1.0. Distinguish `ulp(1.0)` from **unit roundoff u=2^-53**; they are not the same quantity.
 
-## 6. ULP và khoảng cách giữa số double thay đổi theo độ lớn
+## 6. ULP and Spacing Between `double`s Scales with Magnitude
 
-**ULP (unit in the last place)** thể hiện bước cách biểu diễn quanh một giá trị. Java cung cấp:
+**ULP (unit in the last place)** represents the spacing around a value. Java provides:
 
 ~~~java
 Math.ulp(1.0);
@@ -103,15 +103,15 @@ Math.nextUp(1.0);
 Math.nextDown(1.0);
 ~~~
 
-Ở gần 1, bước cách lớn hơn thường xấp xỉ 2^-52. Ở các số lớn, ULP cũng lớn; gần zero là các **subnormal** với bước nhảy rất nhỏ (số dương nhỏ nhất là 2^-1074).
+Near 1, the step upward is roughly 2^-52. At large magnitudes, ULP grows proportionally; near zero lie **subnormals** with tiny steps (smallest positive `double` is 2^-1074).
 
-Vì ULP biến thiên, một ngưỡng tuyệt đối 1e-9 có thể **quá rộng** với kết quả nhỏ và **quá chặt** với kết quả rất lớn. Ngược lại, nếu chỉ cho phép vài ULP thì kết quả có sai số thuật toán tích lũy qua nhiều phép tính có thể vẫn không đạt dù ứng dụng chấp nhận được.
+Because ULP varies, a fixed absolute threshold like `1e-9` can be **far too loose** for tiny results and **impossibly tight** for very large results. Conversely, allowing only a few ULPs can wrongly reject results whose accumulated algorithmic error across many steps is acceptable to the application.
 
-ULP là công cụ phân tích, không phải đáp án chung cho mọi câu hỏi về tính gần đúng. Phải xuất phát từ mức sai số của **đề bài**, không chọn “4 ULP” hoặc “EPS 1e-9” vì thấy thường gặp.
+ULP is an analysis tool, not a universal answer to every approximation question. Derive tolerances from the **problem's error requirements**, rather than picking "4 ULP" or "EPS 1e-9" by habit.
 
-## 7. Sai số tuyệt đối và tương đối
+## 7. Absolute and Relative Error
 
-Hai cách đo phổ biến:
+Two standard metrics:
 
 ~~~text
 Absolute error:
@@ -119,68 +119,68 @@ Absolute error:
 
 Relative error:
     |computed - reference| / |reference|,
-    khi reference khác 0.
+    when reference is nonzero.
 ~~~
 
-Ví dụ phép đo tọa độ theo mét có sai số thực tế 0.001 m, ta có thể chọn ngưỡng tuyệt đối theo đơn vị mét. Nếu kết quả có giá trị khoảng 10^12, sai số tuyệt đối 1 có thể nhỏ về tương đối nhưng lớn nếu bài toán đo tiền chính xác từng đơn vị.
+For example, if coordinates in meters have physical error 0.001 m, an absolute threshold in meters is appropriate. If a result is around 10^12, an absolute error of 1 is tiny relatively, yet huge if the problem tracks exact currency units.
 
-**Relative error không ổn định gần 0** vì mẫu số nhỏ hoặc bằng 0. Vì thế nhiều bài sử dụng kết hợp sai số tuyệt đối và tương đối.
+**Relative error is unstable near 0** because the denominator is tiny or zero. Hence many applications combine absolute and relative tolerances.
 
-Không nên tính một tỷ lệ rồi mặc nhiên xem nó vô hại với zero, NaN hoặc Infinity. Mỗi đại lượng cần chính sách về miền giá trị.
+Never divide to form a ratio assuming zero, NaN, or Infinity are harmless. Every quantity needs a domain policy.
 
-## 8. Một hợp đồng gần bằng rõ ràng
+## 8. A Clear Approximate-Equality Contract
 
-Chương trình Java dùng:
+The Java program uses:
 
 ~~~text
-close(a,b; absTol,relTol) đúng nếu:
+close(a,b; absTol,relTol) holds if:
 
 a == b
-hoặc
+or
 |a-b| <= max(
     absTol,
     relTol * max(|a|, |b|)
 ).
 
-Các trường hợp NaN hoặc vô cực khác nhau
-được xử lý riêng trước khi tính.
+NaN or differing infinities
+are handled separately beforehand.
 ~~~
 
-`absTol` có cùng **đơn vị vật lý** với a,b. `relTol` không có đơn vị và điều chỉnh theo độ lớn hai số. Dạng `max(...)` làm việc tốt cho nhiều bài so xấp xỉ; một số API khác dùng `absTol + relTol*scale`, nhưng đó là **hợp đồng khác**, phải thống nhất với bài và test.
+`absTol` carries the same **physical units** as a,b. `relTol` is dimensionless and scales with the larger magnitude. Using `max(...)` works cleanly for many approximate comparisons; some APIs use `absTol + relTol*scale`, which is a **different contract** and must align with problem specs and tests.
 
-Ví dụ gần zero: `a=0`, `b=0.75e-9`, `absTol=1e-9`, `relTol=0` thì close=true. Với số cỡ 10^12, chọn `relTol=1e-12` cho dung sai cỡ 1 đơn vị; dùng chỉ `absTol=1e-9` sẽ quá chặt.
+Near zero: `a=0`, `b=0.75e-9`, `absTol=1e-9`, `relTol=0` gives `close=true`. Near 10^12, choosing `relTol=1e-12` allows roughly 1 unit of slack, whereas `absTol=1e-9` alone would be too strict.
 
-Ngưỡng ε phải **được chọn theo ý nghĩa đại lượng**, số phép toán, và mức sai lệch có thể chấp nhận. Không có EPS vạn năng phù hợp mọi chương trình.
+Tolerance ε must **reflect the quantity's meaning**, operation count, and acceptable deviation. There is no universal EPS valid for every program.
 
-## 9. Vì sao close xử lý NaN/Infinity trước?
+## 9. Why `close` Handles NaN/Infinity First
 
-Trong IEEE 754:
+In IEEE 754:
 
-- `Double.NaN == Double.NaN` là `false`.
-- `Double.POSITIVE_INFINITY == Double.POSITIVE_INFINITY` là `true`.
-- Vô cực và số hữu hạn không có chênh lệch hữu hạn.
-- `Double.POSITIVE_INFINITY - Double.POSITIVE_INFINITY` là NaN, không thể đưa thẳng vào một phép kiểm khoảng cách.
-- `+0.0 == -0.0` là `true` trong phép so primitive `==`.
+- `Double.NaN == Double.NaN` is `false`.
+- `Double.POSITIVE_INFINITY == Double.POSITIVE_INFINITY` is `true`.
+- Infinity and a finite number have no finite difference.
+- `Double.POSITIVE_INFINITY - Double.POSITIVE_INFINITY` produces NaN, unsuitable for direct distance comparison.
+- `+0.0 == -0.0` is `true` under primitive `==`.
 
-Bản hàm `close` **trả false nếu một vế là NaN**, **trả true nếu hai vế `==`** (bao gồm cùng dấu Infinity), và chỉ tính dung sai khi cả hai vế khác nhau nhưng hữu hạn. Đây là một **quy ước API cụ thể**; bài toán không muốn chấp nhận Infinity có thể từ chối dữ liệu không hữu hạn ngay từ đầu.
+Our `close` implementation **returns false if either side is NaN**, **returns true if `a == b`** (including matching-sign infinities), and evaluates tolerance only when both values are distinct and finite. This is a **specific API convention**; problems forbidding infinities should reject non-finite inputs upfront.
 
-Từ chối `absTol` âm/NaN/Infinity và `relTol` ngoài [0,1) giúp tránh những tham số khiến câu so sánh vô nghĩa. Không được kiểm `a==b` trước khi kiểm tính hợp lệ của tolerance rồi vô tình chấp nhận tolerance sai.
+Rejecting negative/NaN/infinite `absTol` and `relTol` outside `[0,1)` prevents meaningless tolerances. Never evaluate `a==b` before validating tolerance parameters and accidentally accept invalid tolerances.
 
-## 10. Overflow khi tính hiệu hai double
+## 10. Overflow When Subtracting Two `double`s
 
-Khi `a=-Double.MAX_VALUE`, `b=Double.MAX_VALUE`, hiệu thực toán học có độ lớn vượt phạm vi double hữu hạn, nên trong Java:
+When `a=-Double.MAX_VALUE` and `b=Double.MAX_VALUE`, their mathematical difference exceeds the finite `double` range, so in Java:
 
 ~~~text
 Math.abs(a-b) = Infinity.
 ~~~
 
-Điều đó không tự động là bug trong `close`: với `relTol<1`, hai giá trị khác dấu và có độ lớn cực lớn phải được coi là cách xa nhau. Trong code, ngưỡng `max(absTol,relTol*scale)` hữu hạn nên so Infinity ≤ bound là false, đúng với hợp đồng đã chọn.
+This is not automatically a bug in `close`: for `relTol<1`, two huge values of opposite signs are genuinely far apart. In code, `max(absTol,relTol*scale)` is finite, so `Infinity <= limit` evaluates to `false`, matching the contract.
 
-Tuy nhiên, nếu một ứng dụng cần **giá trị khoảng cách số học chính xác** chứ không chỉ predicate gần bằng, phải dùng số học biểu diễn rộng hơn hoặc thiết kế tránh overflow. Không nên áp công thức tính hiệu một cách máy móc khi đầu vào có thể cực trị.
+However, if an application needs the **exact arithmetic difference** rather than an approximate-equality predicate, use wider precision or overflow-safe reformulation. Never compute differences mechanically on extreme inputs.
 
-## 11. Gần bằng không bắc cầu
+## 11. Approximate Equality Is Not Transitive
 
-Với EPS tuyệt đối 1e-9:
+With absolute EPS = 1e-9:
 
 ~~~text
 a = 0.
@@ -192,33 +192,33 @@ close(b,c)=true.
 close(a,c)=false.
 ~~~
 
-Vì vậy quan hệ “hai số cách nhau ≤EPS” **không phải một quan hệ tương đương**: thiếu tính bắc cầu. Nó có thể phù hợp để đánh giá độ lệch một kết quả số, nhưng **không dùng làm quy tắc bằng nhau trong Set/Map hay so sánh sắp xếp**.
+Therefore "within ≤EPS" is **not an equivalence relation**: it lacks transitivity. It works for judging numerical deviation, yet **must never serve as equality in Sets/Maps or sorting comparators**.
 
-Không thể tự khắc phục bằng cách đặt EPS nhỏ hơn: miễn EPS>0, ta có thể xây ba số cách nhau vừa đủ để tái tạo phản ví dụ.
+Shrinking EPS cannot fix this: for any EPS>0, three numbers spaced just right reproduce the counterexample.
 
-Nếu đề yêu cầu phân nhóm theo độ gần nhau, phải **định nghĩa thuật toán phân cụm hoặc bucket** với ngữ nghĩa cụ thể, không mặc nhiên coi close là equality bắc cầu.
+If grouping by proximity is required, **define an explicit clustering or bucketing algorithm** with clear semantics rather than assuming `close` is transitive.
 
-## 12. Vì sao comparator kiểu EPS có thể làm sort sai?
+## 12. Why an EPS Comparator Breaks Sorting
 
-Một comparator thường gặp nhưng lỗi:
+A common but broken comparator:
 
 ~~~java
-// Chỉ là ví dụ SAI cho việc sort.
+// WRONG example for sorting.
 int compare(double a,double b) {
     if (Math.abs(a-b) <= EPS) return 0;
     return a < b ? -1 : 1;
 }
 ~~~
 
-Nó xem a và b “bằng nhau” nhưng không nhất thiết xem a và c cùng quan hệ phù hợp với b và c. Comparator của Java phải có **hợp đồng thứ tự**, gồm tính phản đối xứng của dấu, tính bắc cầu và nhất quán của lớp tương đương comparator.
+It treats a and b as "equal" without guaranteeing consistent ordering with respect to c. Java's `Comparator` must satisfy a **strict weak ordering**: antisymmetry, transitivity, and transitivity of equivalence.
 
-Nếu không, `Arrays.sort`/`Collections.sort` có thể trả kết quả không mong muốn hoặc trong một số dữ liệu phát hiện comparator vi phạm hợp đồng. `TreeMap`/`TreeSet` dùng comparator để xác định các key có bị xem là trùng, có thể làm mất key hợp lệ.
+Violating this contract can cause `Arrays.sort`/`Collections.sort` to misorder elements or throw on detecting a contract violation. `TreeMap`/`TreeSet` use comparator equality to deduplicate keys and can silently drop valid keys.
 
-**Giải pháp:** để sort các `double`, dùng `Double.compare(a,b)` hoặc `Comparator.comparingDouble(...)` với chính sách NaN/Infinity đã được chấp nhận. Sau khi sort, áp predicate gần bằng **ở tầng đánh giá**, không dùng nó để thay thế thứ tự toàn phần.
+**Solution:** to sort `double`s, use `Double.compare(a,b)` or `Comparator.comparingDouble(...)` with an agreed NaN/Infinity policy. Apply approximate-equality predicates **at evaluation time**, never in place of a total order.
 
-## 13. Double.compare và sự khác nhau với toán tử ==
+## 13. `Double.compare` vs. the `==` Operator
 
-`Double.compare` xác định một thứ tự tổng cho các giá trị `double` theo quy tắc của Java, trong đó **-0.0 nhỏ hơn +0.0** và **NaN được sắp sau cả +Infinity**. Các giá trị NaN được xem bằng nhau trong phép compare.
+`Double.compare` defines a total order over Java `double` values where **`-0.0` is less than `+0.0`** and **`NaN` orders above `+Infinity`**. All `NaN` values compare equal under `Double.compare`.
 
 ~~~text
 -0.0 == +0.0                  -> true.
@@ -228,13 +228,13 @@ Double.NaN == Double.NaN     -> false.
 Double.compare(NaN,NaN)      -> 0.
 ~~~
 
-Điều này có chủ ý: thứ tự phục vụ sort và cấu trúc key có thể khác quan hệ `==` primitive. Nếu ứng dụng muốn **coi hai zero là cùng một key**, cần chuẩn hóa `-0.0` về `+0.0` trước khi lập khóa hoặc thiết kế comparator nhất quán.
+This is intentional: total ordering for sorting and map keys differs from primitive `==`. If an application wants **both zeros treated as the same key**, normalize `-0.0` to `+0.0` before keying or build a consistent comparator.
 
-`Double.doubleToLongBits` chuyển NaN về dạng bit canonical, còn `Double.doubleToRawLongBits` bảo toàn payload NaN. Dùng bit-level equality chỉ khi bài thực sự hỏi **bit pattern**, không phải giá trị thực xấp xỉ.
+`Double.doubleToLongBits` canonicalizes NaN bit patterns, whereas `Double.doubleToRawLongBits` preserves NaN payloads. Use bit-level equality only when the problem explicitly inspects **bit patterns**, not approximate real values.
 
-## 14. So sánh chính xác với các giá trị decimal
+## 14. Exact Comparisons with Decimal Values
 
-Nếu bài toán là tiền tệ hay số thập phân được nhập từ văn bản, dùng:
+For currency or decimal numbers parsed from text, use:
 
 ~~~java
 BigDecimal a = new BigDecimal("0.1");
@@ -249,13 +249,13 @@ Stdout:
 0.3
 ~~~
 
-**Tránh `new BigDecimal(0.1)`** nếu muốn giá trị decimal 0.1 do người dùng gõ: constructor từ double chuyển đúng **giá trị nhị phân đã xấp xỉ**, có thể có đuôi decimal dài. `BigDecimal.valueOf(0.1)` dùng biểu diễn decimal chuẩn của số double hiện có; tiện khi nguồn bắt buộc là double nhưng **không thể khôi phục dữ liệu chính xác đã mất trước đó**.
+**Avoid `new BigDecimal(0.1)`** when you mean the user-typed decimal 0.1: the `double` constructor converts the **already-approximated binary value**, producing a long decimal tail. `BigDecimal.valueOf(0.1)` uses the `double`'s canonical string representation; convenient if input is already a `double`, though it **cannot restore precision lost earlier**.
 
-`BigDecimal.equals` phân biệt scale (ví dụ `1.0` và `1.00` có thể không equals), còn `compareTo` so theo giá trị số. Khi bài hỏi bằng nhau về số lượng, cân nhắc `compareTo()==0` với quy tắc scale do nghiệp vụ quy định.
+`BigDecimal.equals` distinguishes scale (e.g., `1.0` and `1.00` are not equal), while `compareTo` compares numeric value. When comparing numeric equality, consider `compareTo()==0` alongside domain-defined scale rules.
 
-## 15. Phép chia BigDecimal và quy tắc làm tròn
+## 15. `BigDecimal` Division and Rounding Rules
 
-Dùng decimal không có nghĩa phép chia luôn kết thúc hữu hạn: 1/3 có vô hạn chữ số decimal. Do đó:
+Using decimal does not make every division terminate: 1/3 has infinitely many decimal digits. Thus:
 
 ~~~java
 BigDecimal one = new BigDecimal("1");
@@ -265,73 +265,73 @@ BigDecimal q = one.divide(
     three, 10, RoundingMode.HALF_EVEN);
 ~~~
 
-Bước này **cố ý làm tròn tới 10 chữ số sau dấu phẩy**. Trong các bài tính toán tài chính, quy tắc làm tròn (`HALF_EVEN`, `HALF_UP`, xuống, lên...) và thời điểm làm tròn phải đến từ đề/chuẩn nghiệp vụ.
+This step **deliberately rounds to 10 decimal places**. In financial calculations, the rounding mode (`HALF_EVEN`, `HALF_UP`, floor, ceiling...) and rounding point must come from business or problem specifications.
 
-Nếu gọi `one.divide(three)` không cho độ chính xác hoặc rounding phù hợp, Java có thể ném `ArithmeticException` do khai triển thập phân không kết thúc. Không nên bắt ngoại lệ rồi lặng lẽ trả 0 hoặc cắt ngẫu nhiên.
+Calling `one.divide(three)` without precision or rounding throws `ArithmeticException` on non-terminating expansions. Never catch it and silently return 0 or truncate arbitrarily.
 
-## 16. So sánh phân số hữu tỉ chính xác
+## 16. Exact Comparison of Rational Fractions
 
-Bài cho hai phân số a/b và c/d, với b,d khác 0, muốn so lớn/nhỏ chính xác. Nếu dùng double:
+Given two fractions a/b and c/d with b,d nonzero, compare them accurately. Using `double`:
 
 ~~~text
-(double)a/b so với (double)c/d
+(double)a/b vs (double)c/d
 ~~~
 
-có thể không phân biệt các phân số rất gần nhau, làm mất thứ tự toán học. Đặc biệt, `a` và `c` có thể là `long` lớn không còn biểu diễn chính xác khi cast.
+can fail to distinguish very close fractions, losing mathematical ordering. In particular, `a` and `c` may be large `long`s no longer represented exactly when cast.
 
-Giải pháp nguyên học là **nhân chéo**:
+The integer-arithmetic solution is **cross-multiplication**:
 
 ~~~text
-Sau khi chuẩn hóa mẫu số dương:
-a/b < c/d  khi và chỉ khi  a*d < c*b.
+After normalizing denominators to be positive:
+a/b < c/d  if and only if  a*d < c*b.
 ~~~
 
-Không nhân trực tiếp bằng `long` nếu |a|,|b|,|c|,|d| lớn vì `a*d` có thể overflow. Bản code chuyển sang `BigInteger` **trước khi nhân**, chuẩn hóa mẫu âm bằng `negate` trên BigInteger, rồi so `a*d` với `c*b`.
+Do not multiply directly in `long` when |a|,|b|,|c|,|d| are large because `a*d` can overflow. The code converts to `BigInteger` **before multiplying**, normalizes negative denominators via `negate` on `BigInteger`, and then compares `a*d` with `c*b`.
 
-Phương pháp này exact với mọi `long` hợp lệ kể cả `Long.MIN_VALUE`, không có tolerance. Mẫu số 0 bị từ chối, không gán ý nghĩa vô cực tùy tiện cho một phân số không hợp lệ.
+This method is exact for every valid `long`, including `Long.MIN_VALUE`, with no tolerance. Zero denominators are rejected instead of assigning arbitrary infinite meanings to an invalid fraction.
 
-## 17. Chứng minh phép nhân chéo và xử lý mẫu âm
+## 17. Proof of Cross-Multiplication and Handling Negative Denominators
 
-Nếu b>0 và d>0, nhân cả hai vế của bất đẳng thức `a/b < c/d` với tích dương b*d **không đổi chiều dấu**, được a*d<c*b.
+If b>0 and d>0, multiplying both sides of `a/b < c/d` by the positive product b*d **preserves the inequality sign**, yielding a*d<c*b.
 
-Nếu một mẫu âm, thay `a/b` thành `(-a)/(-b)` trước. Nhưng `-Long.MIN_VALUE` overflow trong `long`; do đó code tạo `BigInteger.valueOf` rồi mới negate, bảo toàn dấu đúng.
+If a denominator is negative, replace `a/b` with `(-a)/(-b)` first. However, `-Long.MIN_VALUE` overflows in `long`; therefore the code constructs `BigInteger.valueOf` first and then negates, preserving signs accurately.
 
-Ví dụ:
+Example:
 
 ~~~text
-1/3 và 2/6:
+1/3 and 2/6:
 1*6 = 6.
 2*3 = 6.
-Kết quả compare = 0, exact.
+Compare result = 0, exact.
 
--1/-3 và 1/3:
-cả hai cùng 1/3, compare = 0.
+-1/-3 and 1/3:
+both equal 1/3, compare = 0.
 ~~~
 
-Không cần rút gọn phân số bằng gcd trước khi so, dù rút gọn có thể giảm kích thước của BigInteger trong một số workload. Tính đúng phụ thuộc chuẩn hóa dấu và phép nhân không overflow.
+Reducing fractions by gcd before comparing is unnecessary, although reduction can shrink `BigInteger` sizes in some workloads. Correctness depends on sign normalization and overflow-free multiplication.
 
-## 18. Hình học: orientation của ba điểm nguyên
+## 18. Geometry: Orientation of Three Integer Points
 
-Với A(ax,ay), B(bx,by), C(cx,cy), dấu của tích có hướng:
+For A(ax,ay), B(bx,by), C(cx,cy), the sign of the cross product is:
 
 ~~~text
 cross = (bx-ax)*(cy-ay)
       - (by-ay)*(cx-ax).
 
-cross > 0: A->B->C ngược chiều kim đồng hồ.
-cross < 0: thuận chiều kim đồng hồ.
-cross = 0: thẳng hàng.
+cross > 0: A->B->C counterclockwise.
+cross < 0: clockwise.
+cross = 0: collinear.
 ~~~
 
-Đây là predicate nền tảng của convex hull, giao đoạn, phân loại điểm trên đường thẳng và nhiều bài hình học. Nếu tọa độ nguyên long, phép trừ bx-ax **có thể overflow ngay trước khi nhân**, và tích của hai hiệu có thể cần hơn 64 bit.
+This is the foundational predicate for convex hulls, segment intersection, point-on-line classification, and many geometric algorithms. With `long` integer coordinates, the subtraction `bx-ax` **can overflow before multiplication**, and the product of two differences can require more than 64 bits.
 
-**Không đủ** chỉ cast tích thành double sau khi đã tính hiệu bằng long; overflow đã xảy ra. Bản Java chuyển từng tọa độ sang BigInteger **trước khi trừ**, tạo các vector bằng subtract, tính cross bằng multiply/subtract rồi lấy signum exact.
+**It is insufficient** to cast products to `double` after subtracting in `long`; overflow has already occurred. The Java implementation converts each coordinate to `BigInteger` **before subtracting**, forms vectors via `subtract`, computes the cross product with `multiply`/`subtract`, and returns exact `signum`.
 
-Vì bài hỏi **dấu của định thức**, ta không cần biết giá trị decimal xấp xỉ; tính exact tránh việc một số rất nhỏ về tương đối bị làm tròn thành 0.
+Because the problem asks for **the sign of the determinant**, an approximate decimal value is not needed; exact arithmetic prevents a relatively tiny nonzero determinant from rounding to 0.
 
-## 19. Ví dụ hình học ở giới hạn long
+## 19. Geometry Example at `long` Limits
 
-Chọn:
+Choose:
 
 ~~~text
 A = (Long.MIN_VALUE, Long.MIN_VALUE).
@@ -339,64 +339,64 @@ B = (Long.MAX_VALUE, Long.MIN_VALUE).
 C = (Long.MIN_VALUE, Long.MAX_VALUE).
 ~~~
 
-Vector AB nằm ngang theo chiều x dương rất lớn; AC thẳng đứng theo chiều y dương rất lớn. Tích có hướng thực phải dương:
+Vector AB runs horizontally along a huge positive x-direction; AC runs vertically along a huge positive y-direction. The true cross product must be positive:
 
 ~~~text
 orientation(A,B,C)=+1.
 ~~~
 
-Hiệu Long.MAX_VALUE - Long.MIN_VALUE **không vừa long**. Tích độ lớn còn vượt xa giới hạn long. Dùng `BigInteger` giữ chính xác và trả +1 như stdout.
+The difference `Long.MAX_VALUE - Long.MIN_VALUE` **does not fit in `long`**. The product magnitude exceeds `long` limits by far. Using `BigInteger` preserves exactness and returns +1 as shown in stdout.
 
-Nếu tọa độ đầu vào vốn là `double` do đo đạc hoặc phép tính trước đó, không thể tùy ý cast sang long rồi tuyên bố đã khôi phục tính đúng hình học. Khi dữ liệu đã xấp xỉ, cần **robust geometric predicates** thích hợp với mô hình input đó, ví dụ adaptive precision hoặc exact arithmetic trên biểu diễn nhị phân đầu vào.
+If input coordinates are already `double`s from measurements or prior floating-point steps, you cannot arbitrarily cast them to `long` and claim geometric exactness is restored. When inputs are already approximate, **robust geometric predicates** suited to that input model are needed, such as adaptive precision or exact arithmetic over the binary input values.
 
-## 20. Sai số khi cộng dồn và tính không kết hợp
+## 20. Accumulation Error and Non-Associativity
 
-Phép cộng thực có tính kết hợp, nhưng phép cộng `double` sau làm tròn **không bảo đảm tính kết hợp**:
+Real addition is associative, whereas `double` addition after rounding **does not guarantee associativity**:
 
 ~~~text
 (1e16 + 1) - 1e16
-  trong double có thể thành 0.
+  in double can become 0.
 
 1e16 + (1 - 1e16)
-  cũng có thể mất chữ số nhỏ tùy thứ tự.
+  can also lose small digits depending on order.
 ~~~
 
-Ví dụ kinh điển:
+Classic example:
 
 ~~~text
 terms = [1e16, 1, -1e16].
 
-Tổng toán học = 1.
-Cộng tuần tự double = 0.
+Mathematical sum = 1.
+Sequential double sum = 0.
 ~~~
 
-Khi cộng `1e16 + 1`, số 1 quá nhỏ so với khoảng cách ULP tại 1e16 nên bị **hấp thụ**. Khi trừ `1e16`, sai số làm tròn đã có không được hồi phục.
+When adding `1e16 + 1`, the value 1 is too small relative to the ULP spacing at `1e16` and gets **absorbed**. Subtracting `1e16` afterward cannot recover the lost rounding error.
 
-Vì thế kết quả một tổng double có thể phụ thuộc **thứ tự dữ liệu**. Điều này ảnh hưởng song song hóa, reduce trong streams, kiểm thử snapshot và thuật toán tích lũy hàng triệu số có nhiều độ lớn khác nhau.
+Thus a `double` sum can depend on **data ordering**. This affects parallelization, stream reductions, snapshot tests, and algorithms summing millions of values across wide scales.
 
-## 21. Hủy chữ số có nghĩa (catastrophic cancellation)
+## 21. Catastrophic Cancellation
 
-Nếu trừ hai giá trị rất gần nhau, kết quả thực là hiệu nhỏ. Sai số tuyệt đối nhỏ có sẵn trong mỗi toán hạng có thể trở thành **sai số tương đối lớn** trong hiệu.
+Subtracting two nearly equal values yields a small true difference. Small pre-existing absolute errors in each operand can become a **huge relative error** in the difference.
 
 ~~~text
 a ≈ b,
-a-b là một số rất nhỏ.
+a-b is a very small number.
 
-Sai số trước phép trừ:
+Errors prior to subtraction:
  a = a_true + err_a.
  b = b_true + err_b.
 
-Hiệu tính được chứa:
+Computed difference contains:
  (a_true-b_true)+(err_a-err_b).
 ~~~
 
-Khi a_true≈b_true, phần `err_a-err_b` có thể cùng cỡ hoặc lớn hơn hiệu thực. Không thể chữa hoàn toàn bằng EPS ở bước so sánh cuối: cần **thiết kế công thức số ổn định** ngay từ đầu.
+When a_true≈b_true, the `err_a-err_b` term can match or exceed the true difference. No final EPS check can fully cure this: a **numerically stable formula** is needed from the start.
 
-Các kỹ thuật gồm biến đổi biểu thức tránh trừ hai số gần nhau, dùng log1p/expm1 cho một số công thức đặc biệt, compensated summation, nâng độ chính xác, hoặc dùng số học exact khi đầu vào rời rạc.
+Techniques include algebraic reformulation to avoid subtracting nearby values, `log1p`/`expm1` for specific formulas, compensated summation, higher precision, or exact arithmetic when inputs are discrete.
 
-## 22. Cộng bù Neumaier để giảm mất thông tin
+## 22. Neumaier Compensated Summation to Reduce Information Loss
 
-Bản Java triển khai một dạng **Neumaier compensated summation**: giữ `sum` và một `correction` bổ sung phần sai số có thể khôi phục khi cộng.
+The Java implementation uses a form of **Neumaier compensated summation**: maintaining `sum` plus a `correction` term capturing recoverable low-order rounding error.
 
 ~~~text
 sum=0, correction=0.
@@ -410,156 +410,156 @@ for each x:
 answer=sum+correction.
 ~~~
 
-Với `[1e16,1,-1e16]`, phép cộng thường cho 0 còn Neumaier cho **1**. Trên 10.000 lần lặp bộ ba (30.000 số), test xác nhận cộng thường cho 0, phép cộng bù cho **10.000**.
+On `[1e16,1,-1e16]`, naive addition yields 0 while Neumaier gives **1**. Across 10,000 repetitions of the triple (30,000 terms), the test confirms naive addition yields 0 while compensated summation yields **10,000**.
 
-Neumaier là kỹ thuật **giảm sai số**, không biến double thành exact arithmetic trong mọi điều kiện. Code từ chối NaN/Infinity ở đầu vào, và ném ArithmeticException khi tổng trung gian hoặc correction vượt phạm vi hữu hạn. Một bài toán có tổng toán học hữu hạn nhưng trung gian double overflow có thể vẫn cần **thiết kế cách cộng khác**.
+Neumaier **reduces error**; it does not turn `double` into exact arithmetic under all conditions. The code rejects NaN/Infinity inputs and throws `ArithmeticException` if an intermediate sum or correction overflows finite bounds. A problem whose mathematical sum is finite yet overflows intermediate `double`s may still require **a different summation strategy**.
 
-## 23. Khi nào dùng phép so số thực trực tiếp?
+## 23. When to Use Direct Floating-Point Equality?
 
-Không phải lúc nào `==` cũng sai. Nếu bài toán hỏi hai biến có cùng **giá trị double đang lưu** hay không, `a==b` là phép so có ngữ nghĩa xác định (trừ NaN theo chuẩn). Nếu dữ liệu là kết quả từ cùng một nhánh phép tính và hai bên cùng biểu diễn, việc exact equality có thể là hợp đồng phù hợp.
+`==` is not always wrong. If a problem asks whether two variables hold the exact same **stored `double` value**, `a==b` has well-defined semantics (except NaN per standard). When data originates from the same computational path and identical representation, exact equality can be the right contract.
 
-Ví dụ nhị phân tìm một sentinel `Double.POSITIVE_INFINITY` có thể kiểm bằng `==`, hoặc cần phân biệt NaN thì dùng `Double.isNaN`. Nếu bài hỏi **bit pattern**, dùng API bit-level thích hợp.
+For example, checking a sentinel like `Double.POSITIVE_INFINITY` can use `==`, or distinguishing NaN uses `Double.isNaN`. If the problem asks about **bit patterns**, use the appropriate bit-level API.
 
-Nhưng với hai **đường tính khác nhau** ra cùng một đại lượng thực về mặt toán học, `==` có thể không phù hợp do các bước làm tròn khác nhau. Khi ấy dùng định lượng sai số, phân tích số hoặc exact arithmetic theo miền bài toán.
+However, for two **different computational paths** producing the same mathematical quantity, `==` may fail due to differing rounding steps. In that case, use error bounds, numerical analysis, or domain-appropriate exact arithmetic.
 
-## 24. Chọn tolerance từ yêu cầu cụ thể
+## 24. Choosing Tolerance from Specific Requirements
 
-Một số nguyên tắc:
+Guidelines:
 
-1. **Đơn vị:** nếu tọa độ tính bằng mét và yêu cầu lệch dưới 1 mm, absolute tolerance có thể xoay quanh 0.001 m, nếu error budget cho phép.
-2. **Quy mô:** nếu so kết quả tích lũy cỡ 10^12, relative tolerance có thể phù hợp hơn absolute tolerance rất nhỏ.
-3. **Gần zero:** cần absolute floor để tránh tỷ lệ vô nghĩa khi reference≈0.
-4. **Thuật toán:** số bước, tình trạng hủy chữ số và điều kiện bài toán có thể khuếch đại lỗi; EPS phải đủ bao phủ lỗi dự kiến, không tùy tiện.
-5. **An toàn:** trong hình học exact, phân số nguyên, so thứ tự sort, dùng tolerance có thể phá bất biến cần exact; khi đó chọn representation/algorithm khác.
-6. **Miền hợp lệ:** quy định trước NaN/Infinity/-0.0, input overflow, underflow.
+1. **Units:** if coordinates are in meters and deviation must stay under 1 mm, absolute tolerance can be centered around 0.001 m, provided the error budget allows it.
+2. **Scale:** when comparing accumulated values around 10^12, relative tolerance is usually more suitable than a tiny absolute tolerance.
+3. **Near zero:** include an absolute floor to avoid meaningless ratios when reference≈0.
+4. **Algorithm:** step count, cancellation, and problem conditioning can amplify errors; EPS must cover expected error rather than being arbitrary.
+5. **Safety:** in exact geometry, integer rationals, or sorting orders, tolerances can break required exact invariants; choose another representation or algorithm instead.
+6. **Valid domain:** specify NaN/Infinity/`-0.0`, input overflow, and underflow behavior upfront.
 
-Nếu đề bài nêu chấp nhận sai số tuyệt đối ≤10^-6 **hoặc** tương đối ≤10^-6, cần xem “hoặc” áp thế nào: quy tắc max trong demo là một diễn giải phù hợp, còn tổng abs+rel có thể cho tiêu chuẩn khác. **Sao chép đúng hợp đồng của đề**, không tự suy diễn.
+If a problem states "accept absolute error ≤10^-6 **or** relative error ≤10^-6," verify how "or" applies: the demo's `max` rule matches one interpretation, whereas `abs + rel` defines another criterion. **Follow the problem's exact contract**, without guessing.
 
-## 25. Rounding, scaling và công thức số ổn định
+## 25. Rounding, Scaling, and Numerically Stable Formulas
 
-Đôi khi hai thuật toán đều đúng về toán nhưng một công thức ổn định hơn. Ví dụ giải phương trình bậc hai với b lớn có thể gây cancellation ở `-b ± sqrt(discriminant)`. Công thức chọn dấu rồi lấy nghiệm còn lại qua tích hai nghiệm có thể giảm sai số, khi điều kiện cho phép.
+Sometimes two mathematically equivalent algorithms differ in numerical stability. For example, solving a quadratic equation with large `b` can cause cancellation in `-b ± sqrt(discriminant)`. Selecting the non-canceling sign first and obtaining the second root via the product of roots reduces error under valid conditions.
 
-Khi lấy trung bình hai số rất lớn, `(a+b)/2` có thể overflow dù trung bình hữu hạn; một số dạng `a/2+b/2` tránh overflow nhưng có kiểu sai số khác, còn `a+(b-a)/2` lại có thể overflow ở hiệu khi a,b trái dấu. Không có phép biến đổi duy nhất tối ưu mọi miền.
+When averaging two huge numbers, `(a+b)/2` can overflow despite a finite mean; `a/2+b/2` avoids overflow with a different rounding profile, while `a+(b-a)/2` can overflow in the difference when `a` and `b` have opposite signs. No single transformation is optimal across every domain.
 
-Với các phép cộng nhiều phần tử, có thể dùng pairwise summation hoặc compensated summation; với các phép tính cần exact decimal, dùng BigDecimal theo rounding policy; với bài integer, giữ dữ liệu nguyên và sử dụng BigInteger khi bậc phép toán lớn.
+For multi-term sums, use pairwise or compensated summation; for exact decimals, use `BigDecimal` with an explicit rounding policy; for integer problems, stay in integer arithmetic and switch to `BigInteger` when intermediate degrees grow large.
 
-**Mục tiêu là giảm sai số trong quá trình tính**, chứ không chỉ thêm EPS ở dòng `if` sau cùng.
+**The goal is reducing error during computation**, not merely slapping an EPS onto the final `if`.
 
-## 26. Bài toán binary search và điều kiện đơn điệu
+## 26. Binary Search and Monotonicity Conditions
 
-Binary search cần một **predicate đơn điệu** theo tham số. Nếu so bằng EPS theo một cách làm biến dạng bất đẳng thức, miền true/false có thể không còn tương ứng với lời giải mong muốn.
+Binary search requires a **monotone predicate** in the parameter. Using EPS comparisons in a way that distorts inequalities can break the true/false boundary relative to the desired solution.
 
-Ví dụ tìm số nguyên nhỏ nhất thỏa `f(x) >= T` thì phải so đúng theo yêu cầu: nếu f(x) là số nguyên exact, tránh chuyển sang double. Nếu f(x) là nghiệm số gần đúng, cần biết error bound để không quyết định sai ngay gần ranh giới.
+For example, when finding the smallest integer satisfying `f(x) >= T`, compare according to the specification: if `f(x)` is an exact integer, avoid converting to `double`. If `f(x)` is an approximate numerical output, know its error bound so you do not misclassify near the boundary.
 
-Khi binary search trên double để tìm nghiệm thực, thường dừng theo số lần lặp cố định hoặc tiêu chí về **độ rộng khoảng và sai số giá trị**, và đảm bảo cập nhật hai đầu không bị kẹt do mid làm tròn trùng một đầu. `Math.nextUp/nextDown` giúp nhận diện khi không còn giá trị double nằm giữa.
+When binary searching on `double` for a real root, stop after a fixed iteration count or by criteria on **interval width and function error**, ensuring endpoints do not stall when `mid` rounds to an endpoint. `Math.nextUp`/`nextDown` help detect when no `double` remains strictly between endpoints.
 
-Không dùng `while (left != right)` cho mọi bài binary search số thực vì rounding có thể làm vòng lặp không tiến.
+Do not use `while (left != right)` blindly in floating-point binary search because rounding can prevent the loop from advancing.
 
-## 27. Vì sao bài toán hình học hay lỗi nhất?
+## 27. Why Are Geometry Problems Most Prone to Bugs?
 
-Trong convex hull, ba điểm gần thẳng hàng có cross thật rất nhỏ so với độ lớn tọa độ. Nếu dùng cross kiểu double và so với EPS cố định, một phép làm tròn có thể đổi dấu của cross, dẫn tới:
+In convex hull, three nearly collinear points have a true cross product tiny relative to coordinate scale. Computing the cross product in `double` with a fixed EPS can let rounding flip the sign, causing:
 
-- Loại nhầm một đỉnh trên hull.
-- Đảo chiều đoạn, tạo đa giác sai.
-- Giao đoạn bị xem là không giao hoặc ngược lại.
-- Comparator góc trong phép sort không nhất quán.
+- Mistakenly dropping a hull vertex.
+- Inverting segment orientation, producing an invalid polygon.
+- Treating intersecting segments as disjoint or vice versa.
+- Inconsistent angular sorting comparators.
 
-Nếu tọa độ là **số nguyên** và miền cho phép, `BigInteger` orientation là phép so chính xác đáng tin; nếu tọa độ là **floating-point** từ dữ liệu đo, có thể cần predicate adaptive precision, khoảng sai số được kiểm chứng hoặc quy tắc hình học với tolerance xuất phát từ đơn vị.
+If coordinates are **integers** within range, `BigInteger` orientation is reliable and exact; if coordinates are **floating-point** measurements, you may need adaptive-precision predicates, verified error intervals, or geometric rules with unit-derived tolerances.
 
-Không được thay mọi `cross==0` bằng `abs(cross)<EPS` mà không đánh giá quy mô và tính nhất quán toàn cục của thuật toán.
+Never replace every `cross==0` with `abs(cross)<EPS` without evaluating scale and global algorithmic consistency.
 
-## 28. Cách thiết kế oracle kiểm thử số học
+## 28. Designing Arithmetic Testing Oracles
 
-Bài toán so sánh số thực cần test không chỉ ví dụ “đẹp” mà cả trường hợp cực biên và **oracle độc lập**.
+Floating-point comparison tests need not just "nice" examples, but extreme boundaries and **independent oracles**.
 
-Chương trình Java dùng hai cách tính khác nhau:
+The Java program pairs two distinct implementations:
 
-- `orientation` dùng `BigInteger` và trả dấu của hiệu hai tích.
-- `independentOrientation` dùng `BigDecimal` với tọa độ long được chuyển **chính xác**, tạo hai vector rồi so tích bằng `compareTo`.
-- `compareFractions` dùng BigInteger nhân chéo.
-- `independentFraction` dùng BigDecimal nhân chéo với mẫu đã chuẩn hóa, không chia ra double.
-- `close` được kiểm về tính đối xứng và hợp đồng edge cases, **không** thử ép tính bắc cầu vì tính chất ấy là sai.
+- `orientation` uses `BigInteger` and returns the sign of the difference of two products.
+- `independentOrientation` uses `BigDecimal` with **exact** conversion of `long` coordinates, builds vectors, and compares products via `compareTo`.
+- `compareFractions` uses `BigInteger` cross-multiplication.
+- `independentFraction` uses `BigDecimal` cross-multiplication with normalized denominators, without dividing into `double`.
+- `close` is checked for symmetry and edge-case contracts, **not** forced to satisfy transitivity since transitivity is false.
 
-Mục đích của oracle là **độc lập đường biểu diễn số học** để tăng khả năng phát hiện lỗi. Hai oracle BigDecimal và BigInteger đều thực hiện số học exact trên dữ liệu nguyên long, nhưng dùng lớp/cách cài khác nhau.
+The purpose of an oracle is **independent arithmetic representation** to maximize bug detection. Both `BigDecimal` and `BigInteger` perform exact arithmetic on `long` inputs while using different classes and operations.
 
-## 29. Kiểm thử 15.625 bộ ba điểm lưới
+## 29. Testing 15,625 Grid Point Triples
 
-Tọa độ mỗi điểm chọn trong `{-2,-1,0,1,2}` ở cả x và y. Có **25 điểm lưới** có thể chọn; một bộ ba A,B,C có:
-
-~~~text
-25 × 25 × 25 = 15625 bộ.
-~~~
-
-Cho phép trùng điểm và thẳng hàng. Mỗi bộ được tính orientation bằng BigInteger, rồi đối chiếu dấu với oracle BigDecimal. Điều này bắt các lỗi:
-
-- Sai dấu của cross product.
-- Nhầm thứ tự A,B,C.
-- Quên trừ tọa độ gốc.
-- Xử lý thẳng hàng/cùng điểm sai.
-- Kiểu so sánh khác -1/0/+1 khi cross thật có dấu.
-
-Ngoài lưới nhỏ, bộ test có **4.000 bộ tọa độ cực trị** lấy xen kẽ từ Long.MIN/MAX, ±(2^53+1), 0, ±1 và long ngẫu nhiên toàn miền, đối chiếu cùng oracle. Kết quả cả hai nhóm **PASS**.
-
-## 30. Kiểm thử 5.184 phân số nhỏ và 3.202 bộ cực trị
-
-Bộ test exhaustive chọn a và c trong [-4,4], b và d trong `[-4,4]` nhưng khác 0. Số phân số ứng viên:
+Each coordinate is chosen from `{-2,-1,0,1,2}` in both x and y. There are **25 grid points**; a triple A,B,C has:
 
 ~~~text
-9 lựa chọn tử số × 8 lựa chọn mẫu số = 72.
-72 × 72 = 5184 cặp so.
+25 × 25 × 25 = 15625 triples.
 ~~~
 
-Mọi cặp được tính bằng BigInteger rồi so với BigDecimal nhân chéo. Test chứa mẫu âm, phân số âm, các phân số bằng nhau có biểu diễn khác và nhiều trường hợp tử bằng 0.
+Coincident and collinear points are included. Each triple's `BigInteger` orientation is compared against the `BigDecimal` oracle. This catches bugs such as:
 
-Thêm 4.000 lượt sinh từ danh sách long cực trị, loại những cặp có mẫu số 0; có **3.202** trường hợp hợp lệ được chạy. Đây là con số **đã quan sát theo seed 5382026**, không phải dự đoán xác suất.
+- Wrong sign of the cross product.
+- Swapped order of A, B, C.
+- Forgetting to subtract the origin point.
+- Wrong handling of collinear/coincident points.
+- Comparisons returning values other than −1/0/+1 when cross has a sign.
 
-Kết quả chính xác của `1/3` so với `2/6` bằng **0**. Không chuyển phân số sang double để quyết định khi yêu cầu chính xác theo toán học.
+Beyond the small grid, the suite tests **4,000 extreme coordinate triples** alternating values from `Long.MIN/MAX`, `±(2^53+1)`, 0, ±1, and full-range random `long`s against the same oracle. Both groups **PASS**.
 
-## 31. Kiểm thử tolerance và comparator
+## 30. Testing 5,184 Small Fractions and 3,202 Extreme Cases
 
-Phép `close` của bài được thiết kế **đối xứng**: dùng `max(|a|,|b|)` làm scale thay vì chỉ scale theo b. Test sinh **20.000 cặp bit pattern double** ngẫu nhiên, bao gồm khả năng xuất hiện NaN/Infinity/subnormal, rồi kiểm:
+The exhaustive test chooses `a` and `c` in `[-4,4]`, and `b` and `d` in `[-4,4]` excluding 0. Candidate fractions:
+
+~~~text
+9 numerator choices × 8 denominator choices = 72.
+72 × 72 = 5184 comparison pairs.
+~~~
+
+Every pair is evaluated in `BigInteger` and checked against `BigDecimal` cross-multiplication. Tests cover negative denominators, negative fractions, equivalent fractions with distinct representations, and many zero numerators.
+
+Another 4,000 draws from extreme `long` values filter out zero denominators, executing **3,202** valid cases. This count is **observed under seed 5382026**, not a probabilistic estimate.
+
+The exact comparison of `1/3` vs. `2/6` is **0**. Never convert fractions to `double` to decide order when mathematical exactness is required.
+
+## 31. Testing Tolerance and Comparators
+
+The lesson's `close` function is designed to be **symmetric**: it scales by `max(|a|,|b|)` rather than only `b`. The test generates **20,000 random `double` bit-pattern pairs**, including possible NaN/Infinity/subnormal patterns, and checks:
 
 ~~~text
 close(a,b,absTol,relTol)
   == close(b,a,absTol,relTol).
 ~~~
 
-Có test riêng khẳng định `close` **không bắc cầu**, `-0.0` và `+0.0` được coi gần bằng, cùng Infinity được chấp nhận theo hợp đồng nhưng NaN không gần bất cứ gì.
+Dedicated tests confirm `close` is **not transitive**, `-0.0` and `+0.0` are close, matching infinities satisfy the contract, and NaN is not close to anything.
 
-Đối với comparator sort, test một tập gồm NaN, ±Infinity, ±0, số âm/dương và giá trị hữu hạn lớn; kiểm tra tính bắc cầu của `Double.compare` trên các bộ ba rồi sort và xác nhận không giảm. Đây là cách kiểm đặc tính **thứ tự**, khác hẳn việc kiểm sai số số thực.
+For the sorting comparator, tests construct an array containing NaN, ±Infinity, ±0, negative/positive values, and huge finite values; check transitivity of `Double.compare` across all triples, sort, and verify nondecreasing order. This checks **ordering properties**, distinct from floating-point rounding error.
 
-Test cũng xác nhận `Math.ulp(1.0)==2^-52` và `Math.nextUp(1.0)>1.0`.
+Tests also verify `Math.ulp(1.0)==2^-52` and `Math.nextUp(1.0)>1.0`.
 
-## 32. Kiểm thử mất mát khi cộng và input lỗi
+## 32. Testing Summation Loss and Invalid Inputs
 
-Chương trình tạo 30.000 số bằng cách lặp 10.000 lần bộ ba:
+The program builds 30,000 numbers by repeating 10,000 times the triple:
 
 ~~~text
 [1e16, 1, -1e16].
 ~~~
 
-Tổng exact phải là 10.000. Cộng tuần tự bằng double thu **0**, Neumaier thu **10.000** trong lần chạy. Đây là ví dụ có chủ đích để lộ absorption/cancellation, không phải khẳng định mọi dãy sẽ được Neumaier tính exact.
+The exact sum is 10,000. Sequential `double` addition produces **0**, while Neumaier produces **10,000** in the run. This example is crafted specifically to expose absorption/cancellation, not to claim Neumaier computes every sequence exactly.
 
-Bộ test còn bắt buộc các input sau bị từ chối:
+The test suite also requires rejecting these invalid inputs:
 
-- Absolute tolerance âm hoặc NaN.
-- Relative tolerance bằng 1 hoặc Infinity.
-- Mẫu số phân số bằng 0.
-- Mảng cộng null hoặc chứa NaN.
-- Tổng hai Double.MAX_VALUE làm overflow.
+- Negative or NaN absolute tolerance.
+- Relative tolerance equal to 1 or Infinity.
+- Zero fraction denominator.
+- Null summation array or array containing NaN.
+- Sum of two `Double.MAX_VALUE`s causing overflow.
 
-Những trường hợp này là một phần của **hợp đồng API** chứ không phải góc phụ có thể bỏ qua. Nếu đổi chính sách chấp nhận Infinity/NaN phải sửa test tương ứng.
+These checks are part of the **API contract**, not optional corner cases. Changing policy on Infinity/NaN requires updating the corresponding tests.
 
-## 33. Java 17+ hoàn chỉnh
+## 33. Complete Java 17+ Program
 
-Lưu toàn bộ mã thành **FloatingComparisonLesson.java**. Mã chỉ dùng thư viện chuẩn Java, không đọc file bên ngoài hay yêu cầu dependency. Các thành phần:
+Save the full code as **FloatingComparisonLesson.java**. It uses only the Java standard library, reading no external files and requiring no external dependencies. Components:
 
-1. `close(a,b,absTol,relTol)`: phép gần bằng đối xứng có kiểm tham số, NaN/Infinity và signed zero.
-2. `compareFractions(a,b,c,d)`: chính xác với phân số có số nguyên long, nhân chéo BigInteger và chuẩn hóa mẫu.
-3. `orientation(A,B,C)`: định thức BigInteger cho tọa độ nguyên long, trả dấu -1/0/+1.
-4. `neumaierSum(values)`: phép cộng bù trên các double hữu hạn, có báo lỗi khi overflow.
-5. Hai oracle dùng BigDecimal, cùng bộ test exhaustive/random và input lỗi.
-6. `main`: các phản ví dụ trực quan, chạy `verify`, in stdout đã quan sát.
+1. `close(a,b,absTol,relTol)`: symmetric approximate equality validating tolerances, NaN/Infinity, and signed zero.
+2. `compareFractions(a,b,c,d)`: exact for `long` fractions via `BigInteger` cross-multiplication and denominator normalization.
+3. `orientation(A,B,C)`: `BigInteger` determinant for `long` coordinates, returning sign −1/0/+1.
+4. `neumaierSum(values)`: compensated summation on finite `double`s, throwing on overflow.
+5. Two `BigDecimal` oracles, plus exhaustive/random and invalid-input tests.
+6. `main`: clear counterexamples, calls `verify`, prints observed stdout.
 
 ~~~java
 import java.math.*;
@@ -896,14 +896,14 @@ public final class FloatingComparisonLesson {
 }
 ~~~
 
-Lệnh biên dịch và chạy:
+Compile and run commands:
 
 ~~~bash
 javac FloatingComparisonLesson.java
 java FloatingComparisonLesson
 ~~~
 
-**Stdout thực tế từ lần chạy Java:**
+**Actual stdout from running Java:**
 
 ~~~text
 0.1+0.2 == 0.3: false
@@ -926,94 +926,94 @@ NaN, infinity, zero, ULP, sorting: PASS
 Compensated sum and bad inputs: PASS
 ~~~
 
-Khi thực hiện qua JShell để kiểm thử, môi trường shell có thể in một diagnostic BOM ở đầu hoặc dòng stderr lúc thoát; các dòng trên là **stdout do chương trình in** và tất cả phép kiểm bên trong đã hoàn thành trước các dòng PASS. Nếu dùng lệnh `javac`/`java` trên một file UTF-8 Java như hướng dẫn, không cần chèn BOM vào đầu file.
+When executed via JShell for testing, the shell environment may print a diagnostic BOM at the start or a stderr line on exit; the lines above are **stdout printed by the program** and all internal checks completed before the PASS lines. When compiling and running a UTF-8 Java source file with `javac`/`java` as instructed, no BOM needs to be prepended to the file.
 
-## 34. Checklist lỗi phổ biến khi cài đặt
+## 34. Common Implementation Mistakes Checklist
 
-1. **Dùng `==` để so hai đường tính floating khác nhau** dù đề chỉ yêu cầu gần đúng.
-2. **Dùng EPS cho hai số nguyên exact**, khiến các giá trị khác nhau thành bằng nhau.
-3. **Chọn EPS tuyệt đối cố định** mà không quan tâm đơn vị/độ lớn dữ liệu.
-4. **Dùng sai số tương đối gần zero** mà không có absolute floor.
-5. **Không xét NaN**, để phép so khác nhau trả false theo cách khó đoán.
-6. **Không xét ±Infinity**, làm phép trừ ra NaN/Infinity rồi so sai.
-7. **Nhầm -0.0 và +0.0 trong Double.compare và `==`**.
-8. **Xem close như quan hệ tương đương**, dù nó không bắc cầu.
-9. **Dùng epsilon comparator cho Array.sort hoặc TreeMap**, vi phạm contract.
-10. **Dùng comparator bằng `a-b` rồi ép int**, sai với số lớn và overflow.
-11. **Chuyển long ID hoặc tọa độ nguyên sang double trước khi so**, mất phân biệt sau 2^53.
-12. **Dùng `long` nhân chéo hai phân số cực lớn**, overflow.
-13. **Đổi dấu Long.MIN_VALUE trong long**, overflow ở giá trị cực tiểu.
-14. **Tính hiệu vector bằng long rồi mới đổi sang BigInteger**, overflow đã xảy ra.
-15. **Dùng EPS mặc định cho orientation nguyên exact**, biến cross khác 0 thành 0.
-16. **Giữ BigDecimal(double) khi muốn decimal từ chuỗi**, nhận giá trị nhị phân đã làm tròn.
-17. **Không chỉ định RoundingMode cho phép chia decimal vô hạn**, gặp ArithmeticException.
-18. **Dùng BigDecimal.equals cho equality số học mà bỏ qua scale**, gây kết quả không mong muốn.
-19. **Dùng ULP như sai số tuyệt đối cố định toàn miền**, không xét biến thiên theo độ lớn.
-20. **Nhầm machine epsilon 2^-52 và unit roundoff 2^-53**.
-21. **Cho rằng mọi số nguyên >2^53 đều không biểu diễn được**, phát biểu sai.
-22. **Không kiểm tra overflow/underflow**, giả định mọi kết quả đều hữu hạn và normal.
-23. **Cộng số nhỏ vào số rất lớn rồi trừ số lớn**, mất contribution do absorption.
-24. **Cho rằng đổi thứ tự cộng không đổi kết quả double**, quên non-associativity.
-25. **Dùng sai số ở dòng if để che một thuật toán số không ổn định**, thay vì sửa công thức.
-26. **Kiểm thử chỉ trên số nhỏ dương và phân số dễ chia**, bỏ extreme.
-27. **Không có oracle độc lập**, để hai bản code cùng mắc một lỗi.
-28. **Sử dụng test gần bằng để kiểm hợp đồng thứ tự của comparator**, sai mục tiêu test.
-29. **Cho rằng compensated summation luôn exact**, trong khi nó chỉ giảm sai số với giả thiết phù hợp.
-30. **Áp cùng epsilon cho tọa độ mét, tiền và góc đo bằng radian**, không thống nhất đơn vị.
-31. **Không tính tới sai số sinh ra trước bước hiện tại**, ví dụ dữ liệu đã được cast float.
-32. **Không phân biệt roundoff, truncation, modeling error và measurement error**.
-33. **Dùng so close để quyết định một ranh giới luật/đếm rời rạc**, thay vì so exact theo hợp đồng.
-34. **Coi toàn bộ NaN payload có cùng bit pattern**, trong khi `Double.compare` chỉ là thứ tự theo quy tắc Java.
-35. **Không kiểm tra tính đơn điệu khi binary search số thực**, có thể kẹt ở mid không đổi.
+1. **Using `==` to compare two different floating-point calculation paths** even when only approximate equality is required.
+2. **Using EPS on two exact integers**, causing distinct values to compare equal.
+3. **Picking a fixed absolute EPS** regardless of units or data scale.
+4. **Using relative error near zero** without an absolute floor.
+5. **Ignoring NaN**, letting comparisons silently return false unpredictably.
+6. **Ignoring ±Infinity**, subtracting infinities to get NaN/Infinity and miscomparing.
+7. **Confusing `-0.0` and `+0.0` between `Double.compare` and `==`**.
+8. **Treating `close` as an equivalence relation**, even though it is not transitive.
+9. **Using an epsilon comparator in `Arrays.sort` or `TreeMap`**, violating the contract.
+10. **Using `a-b` cast to `int` in comparators**, failing on large values and overflow.
+11. **Converting `long` IDs or integer coordinates to `double` before comparing**, losing distinctness past 2^53.
+12. **Using `long` to cross-multiply huge fractions**, causing overflow.
+13. **Negating `Long.MIN_VALUE` in `long`**, overflowing at the minimum value.
+14. **Computing vector differences in `long` before converting to `BigInteger`**, after overflow already happened.
+15. **Using a default EPS for exact integer orientation**, turning a nonzero cross product into 0.
+16. **Using `BigDecimal(double)` when an exact decimal from text was intended**, getting the rounded binary value.
+17. **Omitting `RoundingMode` on non-terminating decimal division**, hitting `ArithmeticException`.
+18. **Using `BigDecimal.equals` for numeric equality while ignoring scale**, producing unexpected results.
+19. **Treating ULP as a fixed absolute error across the whole domain**, ignoring magnitude scaling.
+20. **Confusing machine epsilon `2^-52` with unit roundoff `2^-53`**.
+21. **Claiming every integer `>2^53` is unrepresentable**, which is false.
+22. **Omitting overflow/underflow checks**, assuming all results remain finite and normal.
+23. **Adding a small number to a huge number and subtracting the huge number**, losing the contribution to absorption.
+24. **Assuming reordering additions does not change `double` results**, forgetting non-associativity.
+25. **Adding tolerance to an `if` to mask a numerically unstable algorithm**, instead of fixing the formula.
+26. **Testing only small positive numbers and neat fractions**, missing extremes.
+27. **Lacking an independent oracle**, letting two implementations share one bug.
+28. **Using approximate equality to test comparator ordering contracts**, testing the wrong property.
+29. **Assuming compensated summation is always exact**, when it only reduces error under suitable assumptions.
+30. **Applying the same epsilon to meter coordinates, money, and radian angles**, ignoring units.
+31. **Ignoring error introduced upstream**, such as prior casts to `float`.
+32. **Conflating roundoff, truncation, modeling error, and measurement error**.
+33. **Using `close` to decide discrete counts or rule boundaries**, instead of exact comparison per contract.
+34. **Assuming all NaN payloads share one bit pattern**, while `Double.compare` merely defines Java's total order.
+35. **Failing to check monotonicity in floating-point binary search**, risking stalling at an unchanging midpoint.
 
-## 35. Bài tập tự luyện
+## 35. Practice Exercises
 
-**Bài 1 — Biểu diễn:** tại sao 0.5 exact trong binary còn 0.1 không? In `0.1+0.2` và giải thích `==0.3` trả false.
+**Exercise 1 — Representation:** Why is `0.5` exact in binary while `0.1` is not? Print `0.1+0.2` and explain why `==0.3` returns `false`.
 
-**Bài 2 — Mốc 2^53:** tính `Long.compare(9007199254740993L,9007199254740992L)` và so sau khi cast cả hai sang double.
+**Exercise 2 — The 2^53 Threshold:** Compute `Long.compare(9007199254740993L,9007199254740992L)` and compare after casting both to `double`.
 
-**Bài 3 — Abs/rel:** với a=0,b=1e-10 và a=1e12,b=1e12+1, chọn absolute/relative tolerance có ý nghĩa rồi giải thích hai kết quả.
+**Exercise 3 — Abs/Rel:** For `a=0, b=1e-10` and `a=1e12, b=1e12+1`, select meaningful absolute/relative tolerances and explain both outcomes.
 
-**Bài 4 — Không bắc cầu:** dựng ba số a,b,c với close(a,b), close(b,c) true nhưng close(a,c) false; giải thích vì sao không dùng nó làm comparator.
+**Exercise 4 — Non-Transitivity:** Construct three numbers a,b,c with `close(a,b)` and `close(b,c)` true yet `close(a,c)` false; explain why it must not be used as a comparator.
 
-**Bài 5 — Comparator:** sắp mảng có -0.0,+0.0,NaN,±Infinity bằng Double.compare, so với `==` của các cặp đặc biệt.
+**Exercise 5 — Comparator:** Sort an array containing `-0.0`, `+0.0`, `NaN`, and `±Infinity` with `Double.compare`, comparing against `==` on special pairs.
 
-**Bài 6 — Fraction:** so exact hai phân số `1/3` và `2/6`, rồi thử mẫu âm và Long.MIN_VALUE. Tại sao phép nhân long trực tiếp nguy hiểm?
+**Exercise 6 — Fractions:** Compare `1/3` and `2/6` exactly, then test negative denominators and `Long.MIN_VALUE`. Why is direct `long` multiplication dangerous?
 
-**Bài 7 — Orientation:** tính dấu cross cho ba điểm nguyên và chứng minh vì sao chuyển sang BigInteger phải xảy ra **trước phép trừ**.
+**Exercise 7 — Orientation:** Compute the cross-product sign for three integer points and prove why conversion to `BigInteger` must happen **before subtraction**.
 
-**Bài 8 — Geometry oracle:** xây mọi bộ ba điểm từ 5×5 vị trí, dùng hai cách số học chính xác khác nhau để kiểm dấu orientation.
+**Exercise 8 — Geometry Oracle:** Enumerate all triples from a 5×5 grid and use two distinct exact arithmetic approaches to check orientation signs.
 
-**Bài 9 — Signed zero:** mô tả `-0.0 == +0.0`, `Double.compare(-0.0,+0.0)` và khi nào cần chuẩn hóa zero trong Map.
+**Exercise 9 — Signed Zero:** Describe `-0.0 == +0.0`, `Double.compare(-0.0,+0.0)`, and when zero must be normalized in a Map.
 
-**Bài 10 — Decimal:** tạo BigDecimal từ "0.1"+"0.2" và so kết quả với `new BigDecimal(0.1)`, `BigDecimal.valueOf(0.1)`.
+**Exercise 10 — Decimal:** Build `BigDecimal` from `"0.1"+"0.2"` and compare against `new BigDecimal(0.1)` and `BigDecimal.valueOf(0.1)`.
 
-**Bài 11 — Rounding:** tính 1/3 bằng BigDecimal với 10 chữ số thập phân và RoundingMode.HALF_EVEN; thử phép chia không kèm rounding.
+**Exercise 11 — Rounding:** Compute 1/3 with `BigDecimal` to 10 decimal places and `RoundingMode.HALF_EVEN`; also try division without rounding.
 
-**Bài 12 — Summation:** trên `[1e16,1,-1e16]`, so naive/Kahan/Neumaier. Thử hoán vị và giải thích Kahan không nhất thiết sửa mọi trường hợp.
+**Exercise 12 — Summation:** On `[1e16,1,-1e16]`, compare naive, Kahan, and Neumaier summation. Permute terms and explain why Kahan does not necessarily fix every case.
 
-**Bài 13 — ULP:** in `Math.ulp(1.0)`, `Math.ulp(1e16)`, `Math.nextUp(1.0)` và so độ lớn bước nhảy.
+**Exercise 13 — ULP:** Print `Math.ulp(1.0)`, `Math.ulp(1e16)`, `Math.nextUp(1.0)` and compare step sizes.
 
-**Bài 14 — Infinity:** thiết kế bảng quyết định cho `close` với hai Infinity cùng dấu, khác dấu, Infinity và finite, và NaN.
+**Exercise 14 — Infinity:** Design a decision table for `close` with matching-sign infinities, opposite-sign infinities, Infinity vs. finite, and NaN.
 
-**Bài 15 — Binary search:** xác định điều kiện dừng của phép tìm nghiệm số thực khi midpoint làm tròn bằng một đầu khoảng.
+**Exercise 15 — Binary Search:** Specify termination criteria for real-valued root finding when midpoint rounds to an interval endpoint.
 
-**Bài 16 — Predicate theo đề:** cho yêu cầu “tính tổng tiền chính xác từng cent”, “đo nhiệt độ chấp nhận ±0.1°C” và “sort 1 triệu double chứa NaN”; chọn kiểu số và phép so phù hợp.
+**Exercise 16 — Problem-Driven Predicates:** For "sum money exact to the cent," "measure temperature within ±0.1°C," and "sort 1 million `double`s containing NaN," pick numeric types and comparisons.
 
-**Bài 17 — Differential test:** tạo 4.000 bộ tọa độ long cực trị ngẫu nhiên, so dấu cross từ BigInteger với oracle BigDecimal exact.
+**Exercise 17 — Differential Test:** Generate 4,000 random extreme `long` coordinate triples and compare `BigInteger` cross signs against an exact `BigDecimal` oracle.
 
-**Bài 18 — Phân tích rủi ro:** trong một dự án tính toán, liệt kê dữ liệu nào **exact** và dữ liệu nào **approximate**, ngưỡng chấp nhận lỗi ở mỗi bước và các edge case phải test.
+**Exercise 18 — Risk Analysis:** In a numerical project, list which quantities are **exact** and which are **approximate**, the acceptable error budget at each step, and edge cases to test.
 
-## 36. Tóm tắt và quy trình quyết định
+## 36. Summary and Decision Workflow
 
-Trước khi viết một phép so số thực, hãy hỏi theo đúng thứ tự:
+Before writing a floating-point comparison, ask in order:
 
-1. **Giá trị là nguyên/rời rạc hay đại lượng đo gần đúng?** Nếu chính xác, giữ kiểu nguyên và dùng BigInteger/BigDecimal khi cần.
-2. **Đề bài đòi equality hay error budget?** Nếu gần đúng, ghi cụ thể sai số theo đơn vị và mức độ lớn.
-3. **Cần sort/heap/tree/binary search không?** Nếu cần thứ tự, dùng comparator bắc cầu nhất quán; tránh epsilon-equality làm comparator.
-4. **Có NaN, Infinity, -0.0 và giá trị cực trị không?** Chính sách xử lý phải được kiểm thử.
-5. **Có nguy cơ overflow ở phép trung gian trước so sánh không?** Chuyển sang biểu diễn rộng hơn **trước khi trừ/nhân**, không chỉ ở kết quả cuối.
-6. **Sai số tích lũy có thể khuếch đại qua phép trừ gần nhau hoặc tổng lớn không?** Dùng công thức ổn định, pairwise/compensated sum hoặc exact arithmetic khi phù hợp.
-7. **Có oracle độc lập kiểm thử không?** So exact bằng kiểu số khác, test boundary/tie/NaN/extreme và đánh giá đúng hợp đồng.
+1. **Is the quantity integer/discrete or an approximate measurement?** If exact, keep integer types and use `BigInteger`/`BigDecimal` when needed.
+2. **Does the problem require exact equality or an error budget?** If approximate, specify tolerance with units and scale.
+3. **Is sorting/heap/tree/binary search involved?** If ordering is needed, use a consistent transitive comparator; avoid epsilon-equality as a comparator.
+4. **Can NaN, Infinity, `-0.0`, or extreme values occur?** Handling policies must be tested.
+5. **Can intermediate operations overflow before comparing?** Widen **before subtracting or multiplying**, not just on the final result.
+6. **Can accumulated error grow through near-cancellation or large sums?** Use stable formulas, pairwise/compensated summation, or exact arithmetic where appropriate.
+7. **Is there an independent oracle?** Cross-check exact arithmetic with another numeric type, test boundaries/ties/NaN/extremes, and evaluate against the contract.
 
-**Kết luận:** So sánh số thực không phải chọn một `EPS` rồi dùng mọi nơi. Độ đúng xuất phát từ **ngữ nghĩa đề bài**: khi dữ liệu là exact, giữ exact; khi kết quả là approximate, xác định sai số có đơn vị và quy tắc NaN/Infinity; khi cấu trúc dữ liệu cần thứ tự, bảo đảm comparator bắc cầu; khi biểu thức có nguy cơ overflow/cancellation, chọn biểu diễn và công thức số ổn định. Một phép so chỉ đáng tin khi cả **mô hình số, thuật toán và bộ kiểm thử** cùng tuân theo hợp đồng ấy.
+**Conclusion:** Floating-point comparison is not picking one `EPS` and using it everywhere. Correctness flows from **problem semantics**: keep exact data exact; for approximate outputs, specify unit-aware tolerances and NaN/Infinity rules; when data structures require ordering, ensure a transitive comparator; when expressions risk overflow or cancellation, choose stable representations and formulas. A comparison is trustworthy only when **the numeric model, algorithm, and test suite** all uphold that same contract.

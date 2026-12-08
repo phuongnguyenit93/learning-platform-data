@@ -1,24 +1,24 @@
-# Ràng buộc đầu vào
+# Input Constraints
 
-Trong một hệ thống có API và dữ liệu được mô tả bằng ngôn ngữ miền chuyên biệt (Domain-Specific Language, DSL), **ràng buộc đầu vào (input constraints)** là những điều kiện quy định dữ liệu nào được phép đi vào hệ thống, dữ liệu đó phải có cấu trúc và kiểu gì, nằm trong giới hạn nào và phải thỏa mãn những quy tắc nghiệp vụ nào. Ràng buộc giúp hệ thống từ chối dữ liệu không hợp lệ ngay tại ranh giới phù hợp, bảo vệ tính nhất quán của mô hình và làm cho hành vi API có thể dự đoán.
+In a system whose APIs and data are described using a Domain-Specific Language (DSL), **input constraints** are the conditions specifying which data is allowed to enter the system, what structure and types that data must have, within what bounds it must lie, and which business rules it must satisfy. Constraints allow the system to reject invalid data right at the appropriate boundary, protect model consistency, and make API behavior predictable.
 
-Một API có thể nhận dữ liệu từ JSON body, query parameter, path parameter, header, form, file upload hoặc message từ một hệ thống khác. Dù nguồn nào, dữ liệu đều cần được kiểm tra trước khi sử dụng. Ví dụ, trường quantity có thể bắt buộc là số nguyên dương, email phải đúng định dạng, startDate không được sau endDate, và customerId phải tham chiếu đến một khách hàng tồn tại mà người gọi có quyền sử dụng.
+An API can receive data from a JSON body, query parameters, path parameters, headers, forms, file uploads, or messages from another system. Regardless of the source, data must be checked before use. For example, a `quantity` field might be required to be a positive integer, `email` must match the email format, `startDate` must not be after `endDate`, and `customerId` must reference an existing customer that the caller has permission to use.
 
-Ràng buộc đầu vào không chỉ là kiểm tra kiểu dữ liệu. Một contract tốt kết hợp cấu trúc, requiredness, miền giá trị, định dạng, quan hệ giữa các trường, quy tắc miền, giới hạn tài nguyên và quyền truy cập. DSL API và dữ liệu nên biểu diễn các điều kiện này theo cách rõ ràng, có thể kiểm tra tĩnh, sinh schema hoặc mã validation và dùng nhất quán ở nhiều điểm tiếp nhận dữ liệu.
+Input constraints are more than type checking. A strong contract combines structure, requiredness, value ranges, formats, relationships across fields, domain rules, resource limits, and access permissions. An API and data DSL should express these conditions clearly so they can be checked statically, generate schemas or validation code, and be applied consistently across multiple data ingress points.
 
-## 1. Vì sao cần ràng buộc đầu vào?
+## 1. Why Are Input Constraints Needed?
 
-Dữ liệu đầu vào thường đến từ client, người dùng, hệ thống tích hợp hoặc tệp bên ngoài. Không thể mặc định dữ liệu đó luôn đúng. Một request sai có thể gây:
+Input data typically originates from clients, users, integrated systems, or external files. Such data cannot be assumed to always be correct. An invalid request can cause:
 
-- Lỗi runtime do ép kiểu hoặc truy cập trường không tồn tại.
-- Dữ liệu thiếu hoặc sai định dạng được lưu vào database.
-- Vi phạm bất biến nghiệp vụ.
-- Tính toán sai do giá trị ngoài phạm vi.
-- Tấn công injection hoặc vượt giới hạn tài nguyên.
-- Khó truy vết vì lỗi chỉ xuất hiện ở một bước xử lý sâu.
-- Khác biệt hành vi giữa API, batch import và message consumer.
+- Runtime errors from type casting or accessing non-existent fields.
+- Missing or malformed data stored in the database.
+- Violations of business invariants.
+- Incorrect calculations caused by out-of-range values.
+- Injection attacks or resource-limit exhaustion.
+- Difficult troubleshooting because errors surface only in a deep processing step.
+- Behavioral divergence across APIs, batch imports, and message consumers.
 
-Ví dụ một API tạo đơn hàng:
+Example of an order-creation API:
 
 ~~~json
 {
@@ -30,39 +30,39 @@ Ví dụ một API tạo đơn hàng:
 }
 ~~~
 
-Các điều kiện đầu vào có thể gồm:
+Input conditions may include:
 
-- customerId là chuỗi không rỗng và tham chiếu đến khách hàng hợp lệ.
-- items phải có ít nhất một phần tử.
-- Mỗi productId phải tồn tại và được phép bán.
-- quantity là số nguyên lớn hơn 0, không vượt giới hạn mua.
-- deliveryDate phải là ngày hợp lệ và nằm trong khoảng có thể giao.
-- Người gọi có quyền tạo đơn cho customer đã chỉ định.
+- `customerId` is a non-empty string referencing a valid customer.
+- `items` must contain at least one element.
+- Each `productId` must exist and be eligible for sale.
+- `quantity` is an integer greater than 0, not exceeding the purchase limit.
+- `deliveryDate` must be a valid date within a deliverable window.
+- The caller is authorized to place orders for the specified customer.
 
-Nếu không có contract, mỗi service có thể tự kiểm tra theo cách khác nhau. Một DSL có thể tập trung hóa các ràng buộc để tạo ra API schema, validator, form metadata, tài liệu và test cases nhất quán.
+Without a contract, each service may validate differently. A DSL can centralize constraints to generate consistent API schemas, validators, form metadata, documentation, and test cases.
 
-## 2. Ràng buộc đầu vào là một phần của API contract
+## 2. Input Constraints as Part of the API Contract
 
-API contract mô tả cách client tương tác với server: endpoint, method, dữ liệu gửi, dữ liệu trả về, lỗi, xác thực và semantics. Input constraints là phần xác định miền dữ liệu hợp lệ của request.
+An API contract describes how clients interact with the server: endpoints, methods, sent data, returned data, errors, authentication, and semantics. Input constraints are the part that defines the valid data domain of a request.
 
-Một contract đầu vào thường mô tả:
+An input contract typically describes:
 
-| Thành phần | Câu hỏi cần trả lời |
+| Component | Question to answer |
 |---|---|
-| Shape | Request là object, array, scalar hay file? |
-| Requiredness | Trường có bắt buộc xuất hiện không? |
-| Type | Giá trị thuộc kiểu nào? |
-| Nullability | Có chấp nhận null không? |
-| Cardinality | Collection có tối thiểu/tối đa bao nhiêu phần tử? |
-| Range | Số hoặc ngày nằm trong giới hạn nào? |
-| Format | Chuỗi phải theo định dạng nào? |
-| Enumeration | Giá trị được chọn từ tập nào? |
-| Relationship | Các trường có quan hệ gì với nhau? |
-| Domain rule | Giá trị có hợp lệ trong nghiệp vụ không? |
-| Access | Người gọi có quyền sử dụng giá trị đó không? |
-| Resource limit | Kích thước, độ sâu hoặc số lượng có giới hạn không? |
+| Shape | Is the request an object, array, scalar, or file? |
+| Requiredness | Must the field appear? |
+| Type | What type does the value belong to? |
+| Nullability | Is `null` accepted? |
+| Cardinality | What are the minimum/maximum elements in a collection? |
+| Range | Within what bounds must numbers or dates fall? |
+| Format | What format must a string conform to? |
+| Enumeration | From which set is the value selected? |
+| Relationship | What relationships hold between fields? |
+| Domain rule | Is the value valid within the business domain? |
+| Access | Does the caller have permission to use that value? |
+| Resource limit | Are size, depth, or counts bounded? |
 
-Ví dụ khai báo DSL minh họa:
+Illustrative DSL declaration example:
 
 ~~~text
 api POST "/orders" {
@@ -79,42 +79,42 @@ api POST "/orders" {
 }
 ~~~
 
-Cú pháp chỉ mang tính minh họa. DSL thực tế có thể dùng annotation, block constraint hoặc schema declaration. Điều quan trọng là contract có thể được đọc và kiểm tra mà không cần suy luận từ implementation.
+The syntax is illustrative only. An actual DSL may use annotations, constraint blocks, or schema declarations. What matters is that the contract can be read and verified without inferring it from the implementation.
 
-## 3. Các lớp ràng buộc
+## 3. Constraint Layers
 
-Có thể chia ràng buộc thành nhiều lớp để xác định nơi kiểm tra phù hợp:
+Constraints can be divided into layers to determine the right place to check each one:
 
-1. **Structural constraints:** cấu trúc object, trường và collection.
-2. **Type constraints:** kiểu dữ liệu và khả năng chuyển đổi.
-3. **Presence constraints:** required, optional, nullable và default.
-4. **Value constraints:** min, max, length, pattern, enum và range.
-5. **Cross-field constraints:** quan hệ giữa nhiều trường trong cùng request.
-6. **Domain constraints:** quy tắc nghiệp vụ phụ thuộc mô hình hoặc trạng thái hệ thống.
-7. **Authorization constraints:** người gọi có quyền thao tác trên dữ liệu được tham chiếu.
-8. **Resource constraints:** giới hạn kích thước, độ sâu, số lượng và thời gian xử lý.
+1. **Structural constraints:** object, field, and collection structure.
+2. **Type constraints:** data types and convertibility.
+3. **Presence constraints:** required, optional, nullable, and default.
+4. **Value constraints:** `min`, `max`, length, pattern, enum, and range.
+5. **Cross-field constraints:** relationships among multiple fields in the same request.
+6. **Domain constraints:** business rules depending on the model or system state.
+7. **Authorization constraints:** whether the caller has permission to act on the referenced data.
+8. **Resource constraints:** limits on size, depth, count, and processing time.
 
-Các lớp này thường được thực hiện ở những tầng khác nhau. Parser hoặc deserializer xử lý cấu trúc và kiểu; validator kiểm tra giá trị; domain service kiểm tra bất biến nghiệp vụ; authorization layer kiểm tra quyền; API gateway hoặc transport layer giới hạn kích thước request.
+These layers are typically enforced at different tiers. Parsers or deserializers handle structure and types; validators check values; domain services check business invariants; the authorization layer checks permissions; the API gateway or transport layer bounds request sizes.
 
-Không nên gom mọi lỗi thành một thông báo chung như “Invalid request”. Hệ thống cần xác định điều kiện nào thất bại và trả lỗi đủ cụ thể để client có thể sửa.
+Do not collapse all errors into a generic message like "Invalid request." The system must identify which condition failed and return an error specific enough for the client to fix.
 
-## 4. Ràng buộc kiểu dữ liệu
+## 4. Data Type Constraints
 
-Type constraint xác định giá trị phải thuộc kiểu nào. Ví dụ:
+A type constraint specifies what type a value must belong to. Examples:
 
-- String: chuỗi ký tự.
-- Integer: số nguyên.
-- Decimal: số thập phân chính xác theo precision/scale.
-- Boolean: true hoặc false.
-- LocalDate: ngày không có timezone.
-- Instant: thời điểm tuyệt đối.
-- UUID: định danh theo chuẩn UUID.
-- Enum: một giá trị trong tập lựa chọn.
-- Object: cấu trúc có các trường đã định nghĩa.
-- List<T>: danh sách phần tử kiểu T.
-- Map<K,V>: ánh xạ khóa K sang giá trị V.
+- `String`: sequence of characters.
+- `Integer`: whole number.
+- `Decimal`: exact decimal per precision/scale.
+- `Boolean`: `true` or `false`.
+- `LocalDate`: date without timezone.
+- `Instant`: absolute point in time.
+- `UUID`: identifier per UUID standard.
+- `Enum`: a value from a set of choices.
+- `Object`: structure with defined fields.
+- `List<T>`: list of elements of type `T`.
+- `Map<K,V>`: mapping from keys `K` to values `V`.
 
-Ví dụ:
+Example:
 
 ~~~text
 input RegisterUser {
@@ -126,30 +126,30 @@ input RegisterUser {
 }
 ~~~
 
-Type checker của DSL có thể xác nhận khai báo hợp lệ và generator có thể tạo validator tương ứng. Khi nhận JSON, deserializer phải xác định cách chuyển token JSON thành kiểu trong model.
+The DSL type checker can verify that the declaration is valid, and the generator can produce the corresponding validator. When receiving JSON, the deserializer must define how JSON tokens convert to model types.
 
-Không nên coi mọi số JSON là cùng một kiểu. Giá trị 1, 1.0 và "1" có thể có semantics khác nhau. Contract cần nói rõ có chấp nhận chuỗi số hoặc chuyển đổi tự động hay không.
+Do not treat all JSON numbers as the same type. The values `1`, `1.0`, and `"1"` can have different semantics. The contract must state whether numeric strings or automatic conversions are accepted.
 
-## 5. Required, optional và nullable
+## 5. Required, Optional, and Nullable
 
-Ba khái niệm này cần được phân biệt:
+These three concepts must be distinguished:
 
-- **Required:** trường phải xuất hiện trong request.
-- **Optional:** trường có thể không xuất hiện.
-- **Nullable:** trường có thể xuất hiện với giá trị null.
+- **Required:** the field must appear in the request.
+- **Optional:** the field may be omitted.
+- **Nullable:** the field may appear with a `null` value.
 
-Một trường có thể optional nhưng không nullable: client có thể bỏ trường, nhưng nếu gửi thì phải gửi giá trị hợp lệ. Một trường required và nullable phải xuất hiện nhưng giá trị có thể là null.
+A field can be optional yet non-nullable: the client can omit the field, but if sent, must supply a valid value. A required and nullable field must appear, though its value may be `null`.
 
-Bảng minh họa:
+Illustrative table:
 
-| Khai báo | Trường không xuất hiện | Trường có giá trị null | Trường có giá trị hợp lệ |
+| Declaration | Field omitted | Field has value `null` | Field has valid value |
 |---|---|---|---|
-| required, non-null | Lỗi | Lỗi | Chấp nhận |
-| optional, non-null | Chấp nhận | Lỗi | Chấp nhận |
-| required, nullable | Lỗi | Chấp nhận | Chấp nhận |
-| optional, nullable | Chấp nhận | Chấp nhận | Chấp nhận |
+| required, non-null | Error | Error | Accepted |
+| optional, non-null | Accepted | Error | Accepted |
+| required, nullable | Error | Accepted | Accepted |
+| optional, nullable | Accepted | Accepted | Accepted |
 
-Ví dụ DSL:
+DSL example:
 
 ~~~text
 input ProfileUpdate {
@@ -160,11 +160,11 @@ input ProfileUpdate {
 }
 ~~~
 
-Cú pháp minh họa cần được hiểu theo quy tắc của DSL. Một số ngôn ngữ dùng dấu hỏi cho optional hoặc T? cho nullable. Cần tránh dùng một ký hiệu cho cả hai ý nghĩa nếu điều đó làm client không biết nên bỏ trường hay gửi null.
+The illustrative syntax should be read according to the DSL's rules. Some languages use a question mark for optional or `T?` for nullable. Avoid using a single notation for both meanings if doing so leaves clients unsure whether to omit the field or send `null`.
 
-## 6. Default value
+## 6. Default Values
 
-Default value được áp dụng khi trường không được cung cấp theo quy tắc đã định. Ví dụ:
+A default value is applied when a field is not supplied according to a defined rule. Example:
 
 ~~~text
 input SearchRequest {
@@ -174,35 +174,35 @@ input SearchRequest {
 }
 ~~~
 
-Khi không có page, hệ thống dùng 1. Nhưng cần quy định default có được áp dụng khi client gửi null hay không. Thông thường, missing và explicit null là hai trạng thái khác nhau.
+When `page` is absent, the system uses `1`. However, it must be specified whether the default applies when the client sends `null`. Typically, missing and explicit `null` are two distinct states.
 
-Default nên:
+Defaults should:
 
-- Có kiểu phù hợp với trường.
-- Được công bố trong schema hoặc tài liệu nếu client cần biết.
-- Có tính xác định.
-- Được áp dụng tại một tầng thống nhất.
-- Được lưu vào normalized request nếu ảnh hưởng kết quả.
-- Có version nếu thay đổi default làm thay đổi semantics API.
+- Have a type compatible with the field.
+- Be published in the schema or documentation if clients need to know them.
+- Be deterministic.
+- Be applied at a single consistent layer.
+- Be recorded into the normalized request if they affect results.
+- Be versioned if changing a default alters API semantics.
 
-Tránh default phụ thuộc vào thời gian hoặc trạng thái toàn cục mà không được inject rõ ràng. Ví dụ default createdAt = now() nên được áp dụng ở service/domain layer với clock được kiểm soát nếu cần replay.
+Avoid defaults that depend on current time or global state without explicit injection. For example, a default `createdAt = now()` should be applied at the service/domain layer with a controlled clock if replayability is needed.
 
-## 7. Ràng buộc miền giá trị số
+## 7. Numeric Range Constraints
 
-Số thường cần giới hạn để tránh dữ liệu vô nghĩa hoặc lỗi tính toán.
+Numbers typically require limits to prevent nonsensical data or calculation errors.
 
-Các ràng buộc thường gặp:
+Common constraints:
 
-- min: giá trị nhỏ nhất.
-- max: giá trị lớn nhất.
-- exclusiveMin và exclusiveMax: giới hạn không bao gồm biên.
-- multipleOf: giá trị phải là bội của một số.
-- precision: tổng số chữ số.
-- scale: số chữ số sau dấu thập phân.
-- positive, nonNegative, negative.
-- finite: không chấp nhận NaN hoặc infinity nếu kiểu runtime có thể biểu diễn.
+- `min`: minimum value.
+- `max`: maximum value.
+- `exclusiveMin` and `exclusiveMax`: bounds excluding the endpoints.
+- `multipleOf`: value must be a multiple of a given number.
+- `precision`: total number of digits.
+- `scale`: number of digits after the decimal point.
+- `positive`, `nonNegative`, `negative`.
+- `finite`: rejects `NaN` or infinity if the runtime type can represent them.
 
-Ví dụ:
+Example:
 
 ~~~text
 input ProductPrice {
@@ -212,24 +212,24 @@ input ProductPrice {
 }
 ~~~
 
-Với số tiền, Decimal thường phù hợp hơn floating-point. Nếu yêu cầu hai chữ số thập phân, có thể quy định scale 2 hoặc multipleOf 0.01. Cần quyết định giá trị có nhiều chữ số thập phân được từ chối, làm tròn hay chuẩn hóa. Làm tròn âm thầm có thể khiến tổng tiền khác với giá trị client gửi.
+For monetary amounts, `Decimal` is usually more suitable than floating-point. If two decimal places are required, `scale 2` or `multipleOf 0.01` can be specified. It must be decided whether values with more decimal places are rejected, rounded, or normalized. Silent rounding can make the total differ from what the client submitted.
 
-Ràng buộc số cần xác định đơn vị. 100 có thể là đồng, phần trăm, giây hoặc byte. Một kiểu miền như Money<VND>, Percentage hoặc Duration giảm nguy cơ nhầm đơn vị.
+Numeric constraints need explicit units. `100` could be currency units, percent, seconds, or bytes. A domain type such as `Money<VND>`, `Percentage`, or `Duration` reduces unit confusion.
 
-## 8. Ràng buộc chuỗi
+## 8. String Constraints
 
-Chuỗi thường có các điều kiện:
+Strings commonly have the following conditions:
 
-- minLength và maxLength.
-- pattern hoặc regular expression.
-- format như email, URI, UUID hoặc mã bưu chính.
-- allowedValues hoặc enum.
-- Không được rỗng hoặc chỉ chứa whitespace.
-- Chuẩn hóa Unicode hoặc khoảng trắng.
-- Prefix/suffix hoặc quy tắc ký tự.
-- Chính sách phân biệt chữ hoa/thường.
+- `minLength` and `maxLength`.
+- `pattern` or regular expression.
+- `format` such as email, URI, UUID, or postal code.
+- `allowedValues` or enum.
+- Not empty or whitespace-only.
+- Unicode or whitespace normalization.
+- Prefix/suffix or character rules.
+- Case-sensitivity policy.
 
-Ví dụ:
+Example:
 
 ~~~text
 input CreateAccount {
@@ -241,38 +241,38 @@ input CreateAccount {
 }
 ~~~
 
-minLength cần xác định đếm theo byte, Unicode code point, UTF-16 code unit hay grapheme cluster. Người dùng nhìn thấy một ký tự có thể gồm nhiều code point. Đếm byte UTF-8 không giống đếm ký tự hiển thị.
+`minLength` must specify whether it counts bytes, Unicode code points, UTF-16 code units, or grapheme clusters. One visible user character may consist of multiple code points. Counting UTF-8 bytes is not the same as counting displayed characters.
 
-Regex cũng cần giới hạn độ phức tạp hoặc dùng engine an toàn để tránh biểu thức gây backtracking quá mức. Không nên dùng regex đơn giản để thay thế parser cho một ngôn ngữ con phức tạp.
+Regexes also need complexity limits or safe engines to prevent expressions that cause excessive backtracking. Do not use a simple regex as a substitute for a parser of a complex sub-language.
 
-## 9. Format và validation chuyên biệt
+## 9. Formats and Specialized Validation
 
-Format constraint kiểm tra chuỗi có biểu diễn đúng một định dạng đã biết hay không. Ví dụ:
+Format constraints check whether a string properly represents a known format. Examples:
 
 - Email.
 - URI/URL.
 - UUID.
-- Date và date-time.
+- Date and date-time.
 - Phone number.
 - IP address.
 - Locale.
 - Currency code.
-- Mã quốc gia.
-- Mã định danh theo nghiệp vụ.
+- Country code.
+- Business-specific identifiers.
 
-Format validation không nhất thiết xác nhận giá trị có thật hoặc có thể sử dụng. Một chuỗi có thể đúng cấu trúc email nhưng mailbox không tồn tại. Một URL có thể hợp lệ về cú pháp nhưng không truy cập được.
+Format validation does not necessarily confirm that a value is real or usable. A string may be structurally valid as an email while the mailbox does not exist. A URL may be syntactically valid yet unreachable.
 
-Nên phân biệt:
-- **Syntactic format:** hình dạng chuỗi hợp lệ.
-- **Existence check:** tài nguyên hoặc định danh có tồn tại.
-- **Reachability check:** dịch vụ có truy cập được.
-- **Business eligibility:** giá trị có được phép dùng trong nghiệp vụ.
+Distinguish:
+- **Syntactic format:** valid string shape.
+- **Existence check:** whether the resource or identifier exists.
+- **Reachability check:** whether the service is reachable.
+- **Business eligibility:** whether the value is allowed for use in the business process.
 
-Các kiểm tra ngoài hệ thống thường tốn thời gian và dễ thay đổi, nên không nên nhúng tất cả vào validator cấu trúc chạy đồng bộ.
+External checks are often slow and volatile, so they should not all be embedded inside synchronous structural validators.
 
-## 10. Enum và tập giá trị cho phép
+## 10. Enums and Allowed Value Sets
 
-Enum giới hạn trường vào một tập giá trị đã biết:
+An enum restricts a field to a known set of values:
 
 ~~~text
 enum OrderStatus {
@@ -287,23 +287,23 @@ input UpdateOrder {
 }
 ~~~
 
-Enum giúp phát hiện typo và tạo completion trong IDE. Tuy nhiên, khi API thêm enum value mới, client cũ có thể không xử lý được. Cần xác định client có được yêu cầu bỏ qua giá trị không biết, giữ raw string hay phải nâng version.
+Enums catch typos and enable IDE completion. However, when an API adds a new enum value, older clients may fail to handle it. It must be decided whether clients are required to ignore unknown values, preserve raw strings, or upgrade versions.
 
-Với tập giá trị có thể thay đổi thường xuyên, có thể dùng reference data thay vì enum đóng. Ví dụ danh sách loại sản phẩm được quản trị trong database. Khi đó validation phải kiểm tra code có tồn tại và đang active tại thời điểm xử lý.
+For value sets that change frequently, reference data can be used instead of a closed enum. For example, a list of product categories managed in a database. Validation must then verify that the code exists and is active at processing time.
 
-## 11. Ràng buộc collection
+## 11. Collection Constraints
 
-List hoặc array cần giới hạn cardinality và nội dung:
+Lists or arrays need cardinality and content constraints:
 
-- minItems, maxItems.
-- uniqueItems.
-- Kiểu của từng phần tử.
-- Ràng buộc lồng nhau.
-- Giới hạn số phần tử null.
-- Thứ tự có ý nghĩa hay không.
-- Có cho phép collection rỗng không.
+- `minItems`, `maxItems`.
+- `uniqueItems`.
+- Type of each element.
+- Nested constraints.
+- Limits on null elements.
+- Whether order is meaningful.
+- Whether empty collections are allowed.
 
-Ví dụ:
+Example:
 
 ~~~text
 input BulkUpdate {
@@ -312,13 +312,13 @@ input BulkUpdate {
 }
 ~~~
 
-Nếu collection cần unique, cần định nghĩa equality của phần tử. Với object, uniqueness có thể dựa trên toàn bộ object hoặc một khóa như id. Không nên mặc định hai object có cùng ID là trùng nếu contract không nói rõ.
+If a collection requires uniqueness, element equality must be defined. For objects, uniqueness might be based on the whole object or on a key such as `id`. Do not assume two objects with the same ID are duplicates unless the contract states so.
 
-Ràng buộc collection cần được kiểm tra trước khi xử lý hàng loạt để tránh thực hiện một phần rồi mới phát hiện phần tử cuối không hợp lệ. Với batch rất lớn, có thể cần streaming validation và báo lỗi theo lô.
+Collection constraints should be checked before batch processing to avoid executing part of a batch only to discover the last element is invalid. For very large batches, streaming validation and batch-level error reporting may be necessary.
 
-## 12. Ràng buộc object lồng nhau
+## 12. Nested Object Constraints
 
-Request thường chứa object lồng nhau. Mỗi object con có schema và constraints riêng.
+Requests often contain nested objects. Each child object has its own schema and constraints.
 
 ~~~text
 input CreateOrder {
@@ -341,24 +341,24 @@ input OrderItem {
 }
 ~~~
 
-Validator cần đi qua cấu trúc lồng nhau và tạo path chính xác cho lỗi, ví dụ items[2].quantity. Nếu object con có thể null, cần xác định có chạy nested validation hay không.
+Validators must traverse nested structures and produce accurate error paths, such as `items[2].quantity`. If a child object can be `null`, specify whether nested validation runs.
 
-Một schema tái sử dụng như Address giúp nhiều API dùng cùng quy tắc. Tuy nhiên, không nên ép tất cả ngữ cảnh dùng chung một input model nếu yêu cầu nghiệp vụ khác nhau. Địa chỉ giao hàng có thể bắt buộc phone number trong khi địa chỉ thanh toán thì không.
+A reusable schema like `Address` lets multiple APIs share rules. However, do not force all contexts onto the same input model if business requirements differ. A shipping address may require a phone number while a billing address does not.
 
-## 13. Ràng buộc giữa nhiều trường
+## 13. Cross-Field Constraints
 
-Một số điều kiện chỉ có thể kiểm tra khi xem nhiều trường cùng lúc.
+Some conditions can only be verified by examining multiple fields together.
 
-Ví dụ:
+Examples:
 
-- startDate phải trước endDate.
-- password và confirmPassword phải giống nhau.
-- Nếu paymentMethod = CARD, trường cardToken phải có.
-- Nếu deliveryType = PICKUP, deliveryAddress không được gửi.
-- minPrice không được lớn hơn maxPrice.
-- Chỉ được gửi một trong hai trường email hoặc phone.
+- `startDate` must be before `endDate`.
+- `password` and `confirmPassword` must match.
+- If `paymentMethod = CARD`, `cardToken` must be present.
+- If `deliveryType = PICKUP`, `deliveryAddress` must not be sent.
+- `minPrice` must not exceed `maxPrice`.
+- Only one of `email` or `phone` may be sent.
 
-DSL có thể biểu diễn:
+A DSL can express this:
 
 ~~~text
 input BookingRequest {
@@ -382,22 +382,22 @@ constraints {
 }
 ~~~
 
-Cross-field constraints nên được gắn với input object hoặc một validator có tên, không nên đặt rải rác trong controller. Lỗi cần trỏ tới trường hoặc nhóm trường phù hợp.
+Cross-field constraints should be attached to the input object or a named validator rather than scattered across controllers. Errors should point to the relevant field or group of fields.
 
-## 14. Điều kiện phụ thuộc và one-of
+## 14. Dependencies and One-Of Conditions
 
-Một số request có các nhóm trường loại trừ hoặc phụ thuộc lẫn nhau.
+Some requests have mutually exclusive or interdependent groups of fields.
 
-Các dạng phổ biến:
+Common patterns:
 
-- **Required together:** nếu A có thì B cũng phải có.
-- **One-of:** phải cung cấp đúng một trong A, B hoặc C.
-- **At-least-one:** phải cung cấp ít nhất một trường.
-- **Mutually exclusive:** không được cung cấp đồng thời hai trường.
-- **Conditional required:** trường bắt buộc khi điều kiện khác đúng.
-- **Dependent schema:** cấu trúc object thay đổi theo discriminator.
+- **Required together:** if A is present, B must also be present.
+- **One-of:** exactly one of A, B, or C must be provided.
+- **At-least-one:** at least one field must be provided.
+- **Mutually exclusive:** two fields must not be provided simultaneously.
+- **Conditional required:** a field is required when another condition holds.
+- **Dependent schema:** object structure varies by discriminator.
 
-Ví dụ:
+Example:
 
 ~~~text
 input ContactRequest {
@@ -410,7 +410,7 @@ constraints {
 }
 ~~~
 
-Đối với payload đa hình, có thể dùng discriminator:
+For polymorphic payloads, a discriminator can be used:
 
 ~~~text
 input PaymentMethod {
@@ -424,23 +424,23 @@ input PaymentMethod {
 }
 ~~~
 
-Khi kind = CARD, validator áp dụng schema CardPayment. Cách này an toàn hơn một object có hàng chục trường optional mà không rõ trường nào có ý nghĩa trong từng trường hợp.
+When `kind = CARD`, the validator applies the `CardPayment` schema. This approach is safer than an object with dozens of optional fields where it is unclear which fields apply in each case.
 
-## 15. Ràng buộc tham chiếu và tính tồn tại
+## 15. Reference and Existence Constraints
 
-Một trường có thể đúng kiểu nhưng vẫn tham chiếu đến tài nguyên không tồn tại.
+A field may have the right type yet reference a non-existent resource.
 
-Ví dụ customerId là UUID hợp lệ nhưng không có customer tương ứng. Đây là reference constraint hoặc existence constraint.
+For example, `customerId` is a valid UUID, but no corresponding customer exists. This is a reference constraint or existence constraint.
 
-Có thể phân biệt:
+We can distinguish:
 
-- **Format:** ID có hình dạng hợp lệ.
-- **Existence:** bản ghi tồn tại.
-- **State:** bản ghi đang ở trạng thái cho phép.
-- **Relationship:** tài nguyên thuộc đúng parent hoặc tenant.
-- **Authorization:** caller có quyền truy cập tài nguyên.
+- **Format:** the ID has a valid shape.
+- **Existence:** the record exists.
+- **State:** the record is in an allowed state.
+- **Relationship:** the resource belongs to the right parent or tenant.
+- **Authorization:** the caller has permission to access the resource.
 
-Ví dụ:
+Example:
 
 ~~~text
 input CreateInvoice {
@@ -454,46 +454,46 @@ domainConstraints {
 }
 ~~~
 
-Các kiểm tra này thường cần truy vấn dữ liệu và phải được thực hiện trong service/domain layer. Nếu kiểm tra tồn tại ở API layer rồi mới ghi database, dữ liệu có thể thay đổi giữa hai thời điểm. Database foreign key hoặc transaction constraint vẫn cần thiết để bảo vệ tính toàn vẹn.
+These checks usually require querying data and must be performed in the service/domain layer. If existence is checked at the API layer before writing to the database, data could change between those two points in time. Database foreign keys or transactional constraints remain necessary to protect integrity.
 
-## 16. Ràng buộc nghiệp vụ (domain constraints)
+## 16. Domain Constraints
 
-Domain constraint biểu diễn bất biến hoặc quy tắc nghiệp vụ mà dữ liệu phải thỏa mãn.
+Domain constraints express business invariants or rules that data must satisfy.
 
-Ví dụ:
-- Số lượng đặt không vượt tồn kho có thể phân bổ.
-- Ngày bắt đầu hợp đồng không nằm sau ngày kết thúc.
-- Tài khoản không được giao dịch khi bị khóa.
-- Hạn mức tín dụng còn đủ cho giao dịch mới.
-- Một mã coupon chỉ áp dụng cho sản phẩm đủ điều kiện.
-- Tổng các dòng phân bổ phải bằng tổng yêu cầu.
+Examples:
+- Order quantity does not exceed allocatable inventory.
+- Contract start date is not after end date.
+- Locked accounts cannot transact.
+- Available credit limit suffices for the new transaction.
+- A coupon code applies only to eligible products.
+- Sum of allocation lines must equal the requested total.
 
-Những điều kiện này có thể phụ thuộc vào trạng thái hiện tại của hệ thống, không chỉ request body. Vì vậy, validator thuần trên DTO không thể thay thế domain service.
+These conditions may depend on the current system state, not only the request body. Therefore, pure DTO validators cannot replace domain services.
 
-Một cách tổ chức:
+One way to organize this:
 
-1. Validate shape và kiểu.
-2. Validate giá trị độc lập.
-3. Load aggregate/domain state cần thiết.
-4. Kiểm tra bất biến nghiệp vụ trong transaction phù hợp.
-5. Thực hiện command nếu mọi điều kiện còn đúng.
+1. Validate shape and types.
+2. Validate independent values.
+3. Load necessary aggregates/domain state.
+4. Check business invariants inside an appropriate transaction.
+5. Execute the command if all conditions still hold.
 
-Không nên gọi domain rule trước khi xác thực và phân quyền đối với resource cần đọc.
+Do not invoke domain rules before authenticating and authorizing access to the resources to be read.
 
-## 17. Ràng buộc database và tính toàn vẹn
+## 17. Database Constraints and Integrity
 
-Validation ở API giúp trả lỗi thân thiện, nhưng database vẫn cần bảo vệ dữ liệu vì có thể có nhiều đường ghi: API, batch, migration, admin tool hoặc message consumer.
+API validation helps return friendly errors, but the database still needs to protect data because there can be multiple write paths: APIs, batches, migrations, admin tools, or message consumers.
 
-Các ràng buộc database thường gồm:
+Database constraints typically include:
 
-- NOT NULL.
-- CHECK.
-- UNIQUE.
-- PRIMARY KEY.
-- FOREIGN KEY.
-- Exclusion hoặc constraint đặc thù của database.
+- `NOT NULL`.
+- `CHECK`.
+- `UNIQUE`.
+- `PRIMARY KEY`.
+- `FOREIGN KEY`.
+- Database-specific exclusion or custom constraints.
 
-Ví dụ SQL:
+SQL example:
 
 ~~~sql
 CREATE TABLE order_item (
@@ -504,37 +504,37 @@ CREATE TABLE order_item (
 );
 ~~~
 
-API validation và database constraints có mục đích khác nhau:
-- API validation phát hiện lỗi sớm và giải thích cho client.
-- Domain validation kiểm tra quy tắc nghiệp vụ.
-- Database constraints bảo vệ trạng thái lưu trữ trước race condition và các đường ghi khác.
+API validation and database constraints serve different purposes:
+- API validation catches errors early and explains them to clients.
+- Domain validation checks business rules.
+- Database constraints protect stored state against race conditions and other write paths.
 
-Không nên chỉ dựa vào API validation cho uniqueness. Hai request đồng thời có thể cùng vượt qua kiểm tra “chưa tồn tại” rồi cùng insert. Unique constraint ở database là hàng rào cuối cùng; lỗi constraint cần được chuyển thành response có ý nghĩa.
+Do not rely solely on API validation for uniqueness. Two concurrent requests could both pass a "does not exist yet" check and both insert. A database unique constraint is the final line of defense; constraint errors should be translated into meaningful responses.
 
-## 18. Chuẩn hóa dữ liệu (normalization)
+## 18. Data Normalization
 
-Normalization chuyển dữ liệu về dạng chuẩn trước khi so sánh, lưu hoặc xử lý. Ví dụ:
+Normalization converts data into a canonical form before comparison, storage, or processing. Examples:
 
-- Trim khoảng trắng đầu/cuối.
-- Chuẩn hóa Unicode.
-- Chuẩn hóa mã quốc gia thành chữ hoa.
-- Chuẩn hóa email theo policy.
-- Chuẩn hóa số điện thoại về E.164.
-- Chuẩn hóa timezone hoặc timestamp.
-- Chuyển enum alias về canonical value.
+- Trim leading/trailing whitespace.
+- Normalize Unicode.
+- Normalize country codes to uppercase.
+- Normalize emails per policy.
+- Normalize phone numbers to E.164.
+- Normalize timezones or timestamps.
+- Map enum aliases to canonical values.
 
-Cần phân biệt normalization với validation. Validation xác định dữ liệu có hợp lệ không; normalization biến biểu diễn hợp lệ thành dạng chuẩn.
+Distinguish normalization from validation. Validation determines whether data is valid; normalization converts a valid representation into a standard form.
 
-Ví dụ:
+Example:
 
 ~~~text
 raw username: "  Linh_Nguyen  "
 normalized:   "Linh_Nguyen"
 ~~~
 
-Không phải trường nào cũng nên tự động lowercase hoặc trim. Password có thể phân biệt khoảng trắng; mã định danh có thể phân biệt hoa thường theo nghiệp vụ. Nếu normalization làm thay đổi dữ liệu người dùng gửi, nên công bố semantics và có thể trả normalized value trong response.
+Not every field should be automatically lowercased or trimmed. Passwords may treat whitespace as significant; business identifiers may be case-sensitive. If normalization alters user-submitted data, publish the semantics and consider returning the normalized value in the response.
 
-Một pipeline thường là:
+A typical pipeline is:
 
 ~~~mermaid
 flowchart TD
@@ -546,53 +546,53 @@ flowchart TD
     F --> G[Execute command]
 ~~~
 
-Thứ tự cụ thể phụ thuộc contract. Ví dụ, kiểm tra độ dài có thể cần chạy sau normalization nếu giới hạn áp dụng cho giá trị chuẩn hóa.
+The exact order depends on the contract. For instance, length checks may need to run after normalization if limits apply to the normalized value.
 
-## 19. Coercion và chuyển đổi kiểu
+## 19. Coercion and Type Conversion
 
-Coercion là chuyển giá trị từ kiểu này sang kiểu khác một cách tự động. Ví dụ chuyển chuỗi "42" thành integer 42 hoặc chuỗi ngày thành LocalDate.
+Coercion is automatically converting a value from one type to another, such as converting the string `"42"` to integer `42` or a date string to `LocalDate`.
 
-Coercion tiện cho client nhưng có thể tạo mơ hồ:
-- "01" có thể là số 1 hoặc mã có số 0 đầu.
-- 1.9 chuyển sang integer bằng cách truncate hay reject?
-- "true" có phân biệt hoa thường không?
-- Chuỗi rỗng có được coi là null không?
-- Timestamp không timezone được diễn giải theo timezone nào?
+Coercion is convenient for clients, but can introduce ambiguity:
+- Could `"01"` be the number `1` or a code with a leading zero?
+- Does converting `1.9` to an integer truncate or reject?
+- Is `"true"` case-sensitive?
+- Is an empty string treated as `null`?
+- Which timezone interprets a timestamp without a timezone?
 
-Một API contract tốt nên chọn policy rõ:
-- Strict: từ chối kiểu không đúng.
-- Controlled coercion: chỉ cho phép các chuyển đổi an toàn đã công bố.
-- Lenient: chấp nhận nhiều dạng và chuẩn hóa, nhưng phải tránh mơ hồ.
+A good API contract picks an explicit policy:
+- Strict: reject incorrect types.
+- Controlled coercion: allow only published, safe conversions.
+- Lenient: accept multiple forms and normalize, while avoiding ambiguity.
 
-Đối với ID, mã bưu chính, số tài khoản hoặc mã sản phẩm, thường nên giữ kiểu string thay vì chuyển thành số, vì số 0 đầu có thể có ý nghĩa.
+For IDs, postal codes, account numbers, or product codes, keep them as strings rather than converting to numbers, because leading zeros may be meaningful.
 
-## 20. Thứ tự xử lý và pipeline validation
+## 20. Processing Order and Validation Pipelines
 
-Validation có thể được tổ chức thành pipeline:
+Validation can be organized into a pipeline:
 
-1. Kiểm tra transport: method, content type, request size.
-2. Parse payload: JSON/XML/form hoặc binary envelope.
-3. Kiểm tra schema và cấu trúc.
-4. Chuyển đổi kiểu theo policy.
-5. Áp dụng default và normalization.
-6. Kiểm tra value constraints.
-7. Kiểm tra cross-field constraints.
-8. Xác thực danh tính và quyền truy cập.
-9. Kiểm tra domain constraints trong transaction.
-10. Thực hiện command và ghi dữ liệu.
+1. Check transport: method, content type, request size.
+2. Parse payload: JSON/XML/form or binary envelope.
+3. Check schema and structure.
+4. Convert types per policy.
+5. Apply defaults and normalization.
+6. Check value constraints.
+7. Check cross-field constraints.
+8. Authenticate identity and check access permissions.
+9. Check domain constraints inside a transaction.
+10. Execute command and persist data.
 
-Không phải mọi hệ thống áp dụng đúng thứ tự này. Authentication thường cần xảy ra trước khi đọc resource nhạy cảm; authorization có thể phụ thuộc vào dữ liệu đã parse. Điểm quan trọng là pipeline phải có thứ tự xác định, tránh chạy domain lookup trên payload chưa được giới hạn kích thước hoặc xác thực cấu trúc.
+Not every system follows this exact sequence. Authentication often needs to occur before reading sensitive resources; authorization may depend on parsed data. The key is that the pipeline must have a deterministic order, avoiding domain lookups on payloads whose size and structure have not been checked.
 
-Có thể dừng ở lỗi đầu tiên để tiết kiệm tài nguyên, hoặc thu thập nhiều lỗi độc lập trong một lần. Với form validation, trả nhiều lỗi thường hữu ích. Với dữ liệu rất lớn hoặc thao tác nhạy cảm, fail-fast có thể phù hợp hơn.
+Processing can stop at the first error to save resources, or collect multiple independent errors in one pass. For form validation, returning multiple errors is usually helpful. For very large data or sensitive operations, fail-fast may be more appropriate.
 
-## 21. Validation fail-fast và collect-all
+## 21. Fail-Fast and Collect-All Validation
 
-Hai chiến lược phổ biến:
+Two common strategies:
 
-- **Fail-fast:** dừng ngay khi gặp lỗi đầu tiên.
-- **Collect-all:** tiếp tục kiểm tra các trường độc lập và trả nhiều lỗi.
+- **Fail-fast:** stop immediately upon encountering the first error.
+- **Collect-all:** continue checking independent fields and return multiple errors.
 
-Ví dụ collect-all:
+Collect-all example:
 
 ~~~json
 {
@@ -611,26 +611,26 @@ Ví dụ collect-all:
 }
 ~~~
 
-Collect-all giúp người dùng sửa nhiều trường cùng lúc. Tuy nhiên, không nên chạy mọi validator bất kể trạng thái. Nếu parse một trường thất bại, validator phụ thuộc vào giá trị đã parse có thể không an toàn.
+Collect-all lets users fix multiple fields at once. However, do not run every validator regardless of state. If parsing a field fails, validators depending on the parsed value may not be safe to execute.
 
-Có thể chia validator thành các nhóm độc lập và phụ thuộc. Chỉ chạy cross-field validator khi các trường cần thiết đã có giá trị hợp lệ.
+Validators can be split into independent and dependent groups. Only run cross-field validators once the required fields have valid values.
 
-## 22. Error model cho ràng buộc đầu vào
+## 22. Error Model for Input Constraints
 
-Lỗi validation nên có cấu trúc ổn định, không chỉ là một chuỗi tự do.
+Validation errors should have a stable structure, not just a free-form string.
 
-Một error item có thể gồm:
+An error item may include:
 
-- path: đường dẫn đến trường.
-- code: mã lỗi ổn định.
-- message: thông điệp đọc được.
-- rejectedValue: giá trị bị từ chối nếu an toàn để hiển thị.
-- constraint: tên hoặc loại ràng buộc.
-- expected: điều kiện mong đợi.
-- source: body, query, path, header hoặc file.
-- correlationId: mã truy vết request.
+- `path`: path to the field.
+- `code`: stable error code.
+- `message`: human-readable message.
+- `rejectedValue`: rejected value if safe to display.
+- `constraint`: name or kind of constraint.
+- `expected`: expected condition.
+- `source`: body, query, path, header, or file.
+- `correlationId`: request tracing ID.
 
-Ví dụ response:
+Response example:
 
 ~~~json
 {
@@ -655,68 +655,68 @@ Ví dụ response:
 }
 ~~~
 
-Mã lỗi nên ổn định hơn message vì message có thể được dịch hoặc chỉnh sửa. Client có thể dùng code để đánh dấu trường, còn người dùng đọc message.
+Error codes should be more stable than messages because messages may be localized or revised. Clients can use codes to highlight fields while users read messages.
 
-Không nên phản hồi stack trace, SQL error, tên bảng hoặc chi tiết nội bộ. Cũng cần tránh echo password, token hoặc dữ liệu nhạy cảm trong rejectedValue.
+Do not return stack traces, SQL errors, table names, or internal details. Also avoid echoing passwords, tokens, or sensitive data in `rejectedValue`.
 
-## 23. HTTP status và validation error
+## 23. HTTP Statuses and Validation Errors
 
-Các API thường dùng:
-- 400 Bad Request cho request không thể parse hoặc không đáp ứng contract.
-- 422 Unprocessable Content cho payload có cú pháp hợp lệ nhưng vi phạm quy tắc nội dung, nếu API chọn semantics này.
-- 401 Unauthorized khi chưa xác thực.
-- 403 Forbidden khi không có quyền.
-- 404 Not Found khi resource được tham chiếu không tồn tại hoặc API muốn che giấu sự tồn tại.
-- 409 Conflict khi request xung đột với trạng thái hiện tại.
-- 413 Content Too Large khi request vượt giới hạn kích thước.
-- 415 Unsupported Media Type khi content type không được hỗ trợ.
+APIs typically use:
+- `400 Bad Request` for requests that cannot be parsed or fail to meet the contract.
+- `422 Unprocessable Content` for payloads that are syntactically valid but violate content rules, if the API adopts these semantics.
+- `401 Unauthorized` when unauthenticated.
+- `403 Forbidden` when lacking permission.
+- `404 Not Found` when a referenced resource does not exist or the API wishes to conceal its existence.
+- `409 Conflict` when the request conflicts with current state.
+- `413 Content Too Large` when the request exceeds size limits.
+- `415 Unsupported Media Type` when the content type is unsupported.
 
-Điều quan trọng là chọn convention nhất quán và tài liệu hóa. Không nên dùng 400 cho mọi lỗi nghiệp vụ, vì client cần phân biệt request sai cấu trúc với xung đột trạng thái hoặc thiếu quyền.
+What matters is picking a consistent convention and documenting it. Do not use `400` for every business error, because clients need to distinguish malformed requests from state conflicts or missing permissions.
 
-## 24. Ràng buộc ở body, path, query và header
+## 24. Constraints on Body, Path, Query, and Headers
 
-Mỗi nguồn request có đặc điểm riêng.
+Each request source has its own characteristics.
 
-### 24.1. Path parameter
+### 24.1. Path parameters
 
-Path thường chứa định danh hoặc segment:
+Paths typically hold identifiers or segments:
 
 ~~~text
 GET /customers/{customerId}
 ~~~
 
-customerId cần format hợp lệ. Sau đó service kiểm tra tồn tại và quyền truy cập.
+`customerId` needs a valid format. Afterward, the service checks existence and access permissions.
 
-### 24.2. Query parameter
+### 24.2. Query parameters
 
-Query thường chứa filter, pagination và sorting:
+Queries typically hold filters, pagination, and sorting:
 
 ~~~text
 GET /orders?page=1&pageSize=50&status=PAID
 ~~~
 
-Cần giới hạn page >= 1, pageSize trong phạm vi cho phép, sort field thuộc whitelist và filter enum hợp lệ. Không nên ghép trực tiếp sort field vào SQL.
+Bound `page >= 1`, keep `pageSize` within allowed limits, restrict sort fields to an allowlist, and validate filter enums. Never concatenate sort fields directly into SQL.
 
-### 24.3. Header
+### 24.3. Headers
 
-Header có thể chứa locale, idempotency key, version hoặc conditional request token. Cần kiểm tra format và kích thước, đồng thời phân biệt header do proxy quản lý với header do client kiểm soát.
+Headers can hold locale, idempotency keys, versions, or conditional request tokens. Validate formats and sizes, while distinguishing proxy-managed headers from client-controlled headers.
 
 ### 24.4. Body
 
-Body thường chứa object hoặc collection phức tạp. Cần schema validation, giới hạn nesting, kích thước, số phần tử và quy tắc cross-field.
+Bodies typically hold complex objects or collections. Require schema validation, nesting caps, size limits, element limits, and cross-field rules.
 
-Một DSL có thể khai báo ràng buộc theo từng nguồn để tránh nhầm trường cùng tên nhưng semantics khác nhau.
+A DSL can declare constraints per source to avoid confusing fields with identical names but different semantics.
 
-## 25. Create, replace và partial update
+## 25. Create, Replace, and Partial Update
 
-Input constraints có thể khác nhau theo loại thao tác.
+Input constraints can differ by operation type.
 
-- **Create:** trường bắt buộc cần có để tạo object hợp lệ.
-- **Replace (PUT):** thường mô tả trạng thái đầy đủ mới; trường thiếu có thể được hiểu là bị xóa hoặc default tùy contract.
-- **Partial update (PATCH):** chỉ các trường được gửi mới thay đổi; trường thiếu thường giữ nguyên.
-- **Command/action:** payload mô tả một hành động, không nhất thiết là snapshot object.
+- **Create:** required fields must be present to construct a valid object.
+- **Replace (PUT):** typically describes the complete new state; omitted fields may be treated as cleared or defaulted per contract.
+- **Partial update (PATCH):** only sent fields change; omitted fields generally remain unchanged.
+- **Command/action:** payload describes an action, not necessarily an object snapshot.
 
-Ví dụ:
+Example:
 
 ~~~text
 input CreateUser {
@@ -730,36 +730,36 @@ input PatchUser {
 }
 ~~~
 
-Trong PATCH, cần phân biệt:
-- Không gửi email: giữ nguyên.
-- Gửi email: null: xóa email nếu được phép.
-- Gửi email: chuỗi rỗng: chuỗi rỗng, có thể bị từ chối.
+In `PATCH`, distinguish:
+- Omitting `email`: keep existing.
+- Sending `email: null`: clear email if allowed.
+- Sending `email: ""` (empty string): empty string, which may be rejected.
 
-Không nên tái sử dụng nguyên schema Create cho PATCH bằng cách biến tất cả trường thành optional mà không xác định semantics của null và default.
+Do not reuse a Create schema as-is for PATCH simply by making every field optional without defining `null` and default semantics.
 
-## 26. Ràng buộc file upload và binary input
+## 26. File Upload and Binary Input Constraints
 
-File upload cần các giới hạn riêng:
+File uploads require dedicated limits:
 
-- Kích thước tối đa.
-- Số lượng file.
-- Phần mở rộng cho phép.
-- MIME type khai báo.
-- Nội dung thực tế hoặc magic bytes.
-- Tên file và ký tự path.
-- Giới hạn giải nén.
-- Virus/malware scanning theo môi trường.
-- Storage quota và retention.
+- Maximum size.
+- Number of files.
+- Allowed extensions.
+- Declared MIME type.
+- Actual content or magic bytes.
+- File name and path characters.
+- Extraction limits.
+- Virus/malware scanning per environment.
+- Storage quota and retention.
 
-Không nên tin Content-Type hoặc tên phần mở rộng do client gửi. Server cần kiểm tra nội dung thực tế khi phù hợp.
+Do not trust client-supplied `Content-Type` or file extensions. The server should inspect actual content when appropriate.
 
-Đối với archive, cần chống zip bomb và path traversal. Khi giải nén, đường dẫn đầu ra phải nằm trong vùng storage được cấp. Với file lớn, streaming validation có thể tránh giữ toàn bộ file trong memory.
+For archives, defend against zip bombs and path traversal. When extracting, output paths must stay within the allocated storage area. For large files, streaming validation avoids holding the entire file in memory.
 
-## 27. Ràng buộc kích thước và tài nguyên
+## 27. Size and Resource Constraints
 
-Một request có thể hợp lệ về schema nhưng vẫn quá tốn tài nguyên. Ví dụ array có hàng triệu phần tử, string rất lớn hoặc object lồng sâu hàng nghìn cấp.
+A request can be schema-valid yet still consume excessive resources. Examples include arrays with millions of items, huge strings, or objects nested thousands of levels deep.
 
-Các giới hạn nên gồm:
+Limits should include:
 
 - Maximum request body size.
 - Maximum string length.
@@ -769,35 +769,35 @@ Các giới hạn nên gồm:
 - Maximum file upload size.
 - Maximum batch size.
 - Maximum validation time.
-- Rate limit theo caller hoặc tenant.
-- Giới hạn số external lookup trong một request.
+- Rate limits per caller or tenant.
+- Maximum number of external lookups per request.
 
-Các giới hạn cần được áp dụng sớm ở transport/parser để tránh phải parse toàn bộ payload quá lớn trước khi từ chối. API gateway, web server và application validator có thể cùng áp dụng các lớp limit khác nhau.
+Limits must be enforced early at transport/parser layers to avoid parsing an oversized payload completely before rejecting it. API gateways, web servers, and application validators can apply complementary layers of limits.
 
-## 28. Ràng buộc bảo mật và chống injection
+## 28. Security Constraints and Injection Prevention
 
-Input validation là một phần của bảo mật, nhưng không phải cơ chế duy nhất. Một chuỗi đúng pattern vẫn có thể chứa nội dung nguy hiểm nếu được đưa vào SQL, shell, HTML hoặc template không an toàn.
+Input validation is part of security, but not the only mechanism. A string matching a pattern can still carry dangerous content if passed unsafely into SQL, shell commands, HTML, or templates.
 
-Nguyên tắc:
+Principles:
 
-- Dùng parameterized query cho SQL.
-- Không nối chuỗi input vào shell command.
-- Escape output theo ngữ cảnh HTML/JavaScript/URL.
-- Validate allowlist cho enum và identifier.
-- Giới hạn path và file access.
-- Kiểm tra authorization trên resource reference.
-- Giới hạn payload và nested structure.
-- Không log secret hoặc token.
-- Không tin client tự khai báo tenant/role.
-- Tách dữ liệu người dùng khỏi expression hoặc code thực thi.
+- Use parameterized queries for SQL.
+- Never concatenate input strings into shell commands.
+- Escape output according to HTML/JavaScript/URL context.
+- Validate allowlists for enums and identifiers.
+- Restrict paths and file access.
+- Check authorization on resource references.
+- Bound payloads and nested structures.
+- Do not log secrets or tokens.
+- Do not trust client-declared tenant/role values.
+- Separate user data from executable expressions or code.
 
-Ví dụ, sortBy nên chỉ chấp nhận một trong các field được công bố như createdAt, amount, status. Nếu nhận bất kỳ chuỗi nào rồi đưa vào câu SQL, input có thể tạo SQL injection.
+For example, `sortBy` should only accept published fields such as `createdAt`, `amount`, or `status`. Accepting arbitrary strings and interpolating them into SQL creates SQL injection vulnerabilities.
 
-## 29. Ràng buộc theo tenant và quyền sở hữu
+## 29. Tenant and Ownership Constraints
 
-Một ID hợp lệ và tồn tại không có nghĩa caller được phép sử dụng nó. Trong hệ thống multi-tenant, cần xác nhận resource thuộc tenant phù hợp.
+An existing, valid ID does not imply the caller is allowed to use it. In multi-tenant systems, confirm the resource belongs to the appropriate tenant.
 
-Ví dụ:
+Example:
 
 ~~~text
 input UpdateProject {
@@ -811,32 +811,32 @@ authorization {
 }
 ~~~
 
-Tenant ID thường nên lấy từ identity/context đã xác thực, không tin một trường client gửi trong body. Nếu API cho phép chỉ định tenant thay mặt người khác, phải kiểm tra quyền tương ứng.
+Tenant IDs should generally come from the authenticated identity/context rather than trusting a field sent in the body. If an API allows acting on behalf of another tenant, verify the corresponding permissions.
 
-Không nên chỉ kiểm tra resource tồn tại rồi trả lỗi khác nhau cho mọi trường hợp nếu điều đó làm lộ resource của tenant khác. Có thể cần trả cùng một response cho “không tồn tại” và “không được phép xem” tùy threat model.
+Do not check resource existence and return distinct errors for every case if doing so leaks another tenant's resources. Returning the same response for "does not exist" and "not permitted to view" may be needed depending on the threat model.
 
-## 30. Ràng buộc bất đồng bộ và external validation
+## 30. Asynchronous Constraints and External Validation
 
-Một số validation cần gọi hệ thống ngoài:
-- Kiểm tra mã coupon còn hiệu lực.
-- Kiểm tra tài khoản thanh toán.
-- Kiểm tra địa chỉ giao hàng.
-- Kiểm tra hạn mức.
-- Kiểm tra tên người dùng chưa được sử dụng.
+Some validations require calling external systems:
+- Checking whether a coupon code is still valid.
+- Checking a payment account.
+- Validating a shipping address.
+- Checking credit/quota limits.
+- Checking whether a username is not yet taken.
 
-Các kiểm tra này có độ trễ và có thể thất bại do network. Cần phân biệt:
-- Invalid: dữ liệu chắc chắn không hợp lệ.
-- Unavailable: chưa thể xác minh do dịch vụ phụ thuộc không sẵn sàng.
-- Conflict: dữ liệu hợp lệ nhưng trạng thái đã thay đổi.
-- Unauthorized: caller không có quyền.
+These checks incur latency and can fail due to network issues. Distinguish:
+- Invalid: data is definitively invalid.
+- Unavailable: cannot verify yet because a dependent service is unavailable.
+- Conflict: data is valid, but state has changed.
+- Unauthorized: caller lacks permission.
 
-Nếu kiểm tra uniqueness bằng một query trước insert, vẫn có race condition. Database unique constraint hoặc reservation/transaction là cơ chế quyết định cuối cùng.
+Checking uniqueness with a query prior to insert still leaves a race condition. Database unique constraints or reservations/transactions are the final arbiter.
 
-Không nên biến một dependency outage thành validation error 400. Client không thể sửa payload để khắc phục lỗi dịch vụ ngoài.
+Do not turn a dependency outage into a `400` validation error. Clients cannot fix their payload to resolve an external service failure.
 
-## 31. Constraint composition và tái sử dụng
+## 31. Constraint Composition and Reuse
 
-DSL có thể cho phép định nghĩa reusable constraint:
+A DSL can allow defining reusable constraints:
 
 ~~~text
 constraint PositiveQuantity {
@@ -856,7 +856,7 @@ input OrderItem {
 }
 ~~~
 
-Reusable constraint giảm lặp và giúp nhiều API áp dụng cùng semantics. Có thể kết hợp nhiều constraint:
+Reusable constraints reduce duplication and let multiple APIs share semantics. Multiple constraints can be composed:
 
 ~~~text
 input CreateUser {
@@ -868,13 +868,13 @@ input CreateUser {
 }
 ~~~
 
-Cần định nghĩa thứ tự thực thi, cách kết hợp lỗi và cách override. Nếu một constraint dùng cho nhiều ngữ cảnh nhưng có giới hạn khác nhau, có thể tham số hóa thay vì tạo nhiều bản sao gần giống.
+Execution order, error combination, and overriding rules must be defined. If a constraint is shared across contexts with different limits, parameterize it instead of creating near-duplicate copies.
 
-Không nên cho phép override làm yếu constraint bảo mật hoặc bất biến cốt lõi một cách vô tình.
+Do not allow overrides to inadvertently weaken security constraints or core invariants.
 
-## 32. Constraint metadata và sinh schema
+## 32. Constraint Metadata and Schema Generation
 
-Một DSL có thể sinh JSON Schema, OpenAPI hoặc metadata form từ input declaration. Ví dụ:
+A DSL can generate JSON Schema, OpenAPI, or form metadata from input declarations. Example:
 
 ~~~text
 input CreateProduct {
@@ -884,7 +884,7 @@ input CreateProduct {
 }
 ~~~
 
-Có thể ánh xạ thành schema tương đương:
+Can map to an equivalent schema:
 
 ~~~json
 {
@@ -909,42 +909,42 @@ Có thể ánh xạ thành schema tương đương:
 }
 ~~~
 
-Không phải mọi domain constraint đều có thể biểu diễn trong JSON Schema. Ví dụ kiểm tra tồn kho hoặc quyền sở hữu cần runtime context. Generator cần phân biệt static schema constraints với runtime validation rules, tránh tuyên bố schema đã mô tả toàn bộ hành vi khi chưa đủ.
+Not every domain constraint can be expressed in JSON Schema. For example, inventory checks or ownership checks require runtime context. Generators must distinguish static schema constraints from runtime validation rules, avoiding claiming that the schema describes all behavior when it does not.
 
-## 33. Unknown fields và forward compatibility
+## 33. Unknown Fields and Forward Compatibility
 
-Khi request chứa trường không được định nghĩa, API cần chọn policy:
+When a request contains undefined fields, the API must choose a policy:
 
-- **Reject unknown fields:** từ chối để phát hiện typo và tránh dữ liệu ngoài ý muốn.
-- **Ignore unknown fields:** bỏ qua để hỗ trợ client mới gửi extension tới server cũ.
-- **Preserve unknown fields:** giữ lại trong extension map hoặc metadata nếu contract hỗ trợ.
+- **Reject unknown fields:** reject to catch typos and prevent unintended data.
+- **Ignore unknown fields:** ignore to support newer clients sending extensions to older servers.
+- **Preserve unknown fields:** keep in an extension map or metadata if the contract supports it.
 
-Reject giúp contract chặt chẽ và an toàn. Ignore có thể hữu ích cho compatibility nhưng typo có thể bị bỏ qua âm thầm. Preserve phù hợp với hệ thống plugin/extensible nhưng cần giới hạn kích thước và namespace.
+Rejecting keeps contracts strict and safe. Ignoring can aid compatibility, though typos may pass silently. Preserving fits plugin/extensible systems, but requires size and namespace limits.
 
-Policy có thể khác nhau theo endpoint và version. Với các command nhạy cảm, reject unknown fields thường dễ kiểm soát hơn.
+Policies can vary by endpoint and version. For sensitive commands, rejecting unknown fields is generally easier to govern.
 
-## 34. Versioning của input contract
+## 34. Versioning Input Contracts
 
-Input schema thay đổi theo thời gian. Một API cần quản lý compatibility khi:
-- Thêm trường bắt buộc.
-- Đổi kiểu.
-- Giảm max hoặc tăng min.
-- Thay enum value.
-- Đổi default.
-- Thay semantics của null.
-- Thêm cross-field constraint.
-- Thay format hoặc normalization.
-- Loại bỏ field cũ.
+Input schemas change over time. An API must manage compatibility when:
+- Adding required fields.
+- Changing types.
+- Decreasing `max` or increasing `min`.
+- Changing enum values.
+- Changing defaults.
+- Changing `null` semantics.
+- Adding cross-field constraints.
+- Changing formats or normalization.
+- Removing old fields.
 
-Thêm trường optional thường tương thích hơn thêm trường required. Nhưng thay đổi default có thể làm client cũ tạo kết quả khác dù request không đổi.
+Adding optional fields is usually more compatible than adding required fields. However, changing a default can cause older clients to produce different outcomes even with an unchanged request.
 
-Có thể dùng API version, schema version hoặc media type version. Cần ghi rõ version nào được chọn và validator nào áp dụng. Nếu version được chọn từ header/path, kiểm tra format và hỗ trợ version trước khi parse body theo schema tương ứng.
+API versions, schema versions, or media-type versions can be used. Specify which version is selected and which validator applies. If version is selected from a header/path, validate the format and support of the version before parsing the body against the corresponding schema.
 
-## 35. Error localization và trải nghiệm client
+## 35. Error Localization and Client Experience
 
-Thông báo validation nên dễ hiểu, có thể dịch và không phụ thuộc ngôn ngữ nội bộ của server.
+Validation messages should be understandable, translatable, and independent of the server's internal language.
 
-Một error code ổn định có thể có message theo locale:
+A stable error code can have localized messages:
 
 ~~~json
 {
@@ -954,18 +954,18 @@ Một error code ổn định có thể có message theo locale:
 }
 ~~~
 
-Client có thể:
-- Hiển thị lỗi cạnh field.
-- Focus trường đầu tiên có lỗi.
-- Hiển thị lỗi cấp form cho cross-field constraint.
-- Dùng code để chọn hướng dẫn phù hợp.
-- Gửi correlation ID cho support.
+Clients can:
+- Display errors next to fields.
+- Focus the first field with an error.
+- Display form-level errors for cross-field constraints.
+- Use the code to select appropriate guidance.
+- Send the correlation ID to support.
 
-Path format cần thống nhất. Có thể dùng JSON Pointer, dot notation hoặc một format riêng được tài liệu hóa. Với collection, path cần chỉ rõ index hoặc item key.
+Path formats must be consistent. JSON Pointer, dot notation, or a documented custom format can be used. For collections, paths must specify the index or item key.
 
-## 36. Ví dụ Java: model và validation
+## 36. Java Example: Models and Validation
 
-Một DTO Java có thể biểu diễn cấu trúc request:
+A Java DTO can represent request structure:
 
 ~~~java
 record CreateOrderRequest(
@@ -980,7 +980,7 @@ record OrderItemRequest(
 ) {}
 ~~~
 
-Một số validation framework hỗ trợ annotation cho constraint phổ biến. Cross-field rule có thể được triển khai bằng class-level validator:
+Validation frameworks support annotations for common constraints. Cross-field rules can be implemented via class-level validators:
 
 ~~~java
 record DateRange(
@@ -995,11 +995,11 @@ boolean isValid(DateRange range) {
 }
 ~~~
 
-Ví dụ minh họa cần được điều chỉnh theo framework thực tế. Annotation validation thường xử lý cấu trúc và giá trị độc lập; domain rules cần repository, transaction hoặc authorization context nên được giữ trong service/domain layer.
+Illustrative examples must be adapted to the actual framework. Annotation validation typically handles structure and independent values; domain rules requiring repositories, transactions, or authorization context should remain in the service/domain layer.
 
-## 37. Ví dụ: pipeline API với input constraints
+## 37. Example: API Pipeline with Input Constraints
 
-Một endpoint tạo booking có thể dùng contract:
+A booking-creation endpoint can use a contract:
 
 ~~~text
 api POST "/bookings" {
@@ -1028,185 +1028,185 @@ api POST "/bookings" {
 }
 ~~~
 
-Quy trình xử lý:
+Processing steps:
 
-1. Kiểm tra content type và request size.
-2. Parse JSON thành input model.
-3. Kiểm tra required fields và types.
-4. Áp dụng default/normalization theo contract.
-5. Kiểm tra min/max và cross-field constraints.
-6. Xác thực caller và quyền với customer.
-7. Kiểm tra availability trong transaction.
-8. Tạo booking.
-9. Trả response hoặc structured error.
+1. Check content type and request size.
+2. Parse JSON into the input model.
+3. Check required fields and types.
+4. Apply defaults/normalization per contract.
+5. Check min/max and cross-field constraints.
+6. Authenticate caller and check permission for customer.
+7. Check availability inside a transaction.
+8. Create the booking.
+9. Return response or structured error.
 
-today() cần có timezone nghiệp vụ rõ. availability có thể thay đổi đồng thời, nên phải được kiểm tra và giữ chỗ trong một transaction hoặc cơ chế đồng bộ phù hợp.
+`today()` requires an explicit business timezone. Availability can change concurrently, so it must be verified and reserved inside a transaction or appropriate synchronization mechanism.
 
-## 38. Kiểm thử ràng buộc đầu vào
+## 38. Testing Input Constraints
 
-Một constraint cần test cả trường hợp hợp lệ, không hợp lệ và giá trị biên.
+A constraint needs testing for valid cases, invalid cases, and boundary values.
 
-### 38.1. Kiểm thử kiểu và presence
+### 38.1. Type and presence tests
 
-- Trường required bị thiếu.
-- Trường optional bị thiếu.
-- Trường nullable nhận null.
-- Trường non-null nhận null.
-- Kiểu JSON không đúng.
-- Coercion được cho phép và bị từ chối.
+- Required field omitted.
+- Optional field omitted.
+- Nullable field receives `null`.
+- Non-null field receives `null`.
+- Wrong JSON type.
+- Permitted and rejected coercions.
 
-### 38.2. Kiểm thử boundary
+### 38.2. Boundary tests
 
-Với min 1 và max 10, kiểm tra:
-- 0: invalid.
-- 1: valid.
-- 10: valid.
-- 11: invalid.
+With `min 1` and `max 10`, test:
+- `0`: invalid.
+- `1`: valid.
+- `10`: valid.
+- `11`: invalid.
 
-Với exclusive boundary, kiểm tra chính giá trị biên và các giá trị sát biên. Với Decimal, kiểm tra precision/scale và rounding.
+For exclusive bounds, test the boundary value itself and values adjacent to it. For `Decimal`, test precision/scale and rounding.
 
-### 38.3. Kiểm thử string và Unicode
+### 38.3. String and Unicode tests
 
-- Chuỗi rỗng.
-- Chỉ có whitespace.
-- Ký tự Unicode.
+- Empty string.
+- Whitespace-only.
+- Unicode characters.
 - Combining characters.
 - Emoji.
-- Chuỗi vượt max length.
-- Regex input gây tốn CPU.
-- Chuỗi có dấu hoặc normalization form khác nhau.
+- Strings exceeding max length.
+- CPU-expensive regex inputs.
+- Accented strings or differing normalization forms.
 
-### 38.4. Kiểm thử collection và nested object
+### 38.4. Collection and nested object tests
 
-- Collection rỗng.
-- Ít hơn minItems.
-- Nhiều hơn maxItems.
-- Phần tử trùng.
-- Phần tử null.
-- Nested object thiếu field.
-- Lỗi tại index cụ thể.
+- Empty collection.
+- Fewer than `minItems`.
+- More than `maxItems`.
+- Duplicate elements.
+- `null` elements.
+- Nested object missing fields.
+- Errors at specific indices.
 
-### 38.5. Kiểm thử cross-field và domain
+### 38.5. Cross-field and domain tests
 
-- Ngày bắt đầu bằng ngày kết thúc.
-- Giá min lớn hơn max.
-- One-of không có trường nào.
-- One-of có nhiều trường.
-- Reference không tồn tại.
-- Resource thuộc tenant khác.
-- Trạng thái thay đổi giữa validation và commit.
+- Start date equals end date.
+- Min price greater than max price.
+- One-of with no fields provided.
+- One-of with multiple fields provided.
+- Non-existent reference.
+- Resource belonging to another tenant.
+- State changing between validation and commit.
 
-### 38.6. Kiểm thử lỗi và security
+### 38.6. Error and security tests
 
-- Error code ổn định.
-- Path trỏ đúng field.
-- Không lộ secret hoặc stack trace.
-- Request quá lớn bị từ chối sớm.
-- Unknown field theo đúng policy.
-- SQL/shell injection không thay đổi query hoặc command.
-- Authorization được áp dụng trước khi trả dữ liệu nhạy cảm.
+- Stable error codes.
+- Paths pointing to exact fields.
+- No leaked secrets or stack traces.
+- Oversized requests rejected early.
+- Unknown fields handled per policy.
+- SQL/shell injections do not alter queries or commands.
+- Authorization enforced before returning sensitive data.
 
-## 39. Property-based và fuzz testing
+## 39. Property-Based and Fuzz Testing
 
-Ngoài test case viết tay, có thể dùng property-based testing để tạo nhiều input và kiểm tra invariant.
+Beyond handwritten test cases, property-based testing can generate diverse inputs and verify invariants.
 
-Ví dụ:
-- Với mọi quantity hợp lệ, quantity luôn lớn hơn 0.
-- Normalization không làm thay đổi giá trị đã ở dạng chuẩn.
-- Parse rồi serialize một input hợp lệ giữ semantics.
-- Validator không crash với chuỗi Unicode hoặc cấu trúc lồng sâu trong giới hạn.
-- Mọi input vượt maxItems đều bị từ chối.
-- Cùng input và cùng context tạo cùng kết quả validation.
+Examples:
+- For any valid `quantity`, `quantity` is always greater than 0.
+- Normalization does not alter values already in canonical form.
+- Parsing and serializing a valid input preserves semantics.
+- Validators do not crash on Unicode strings or deep nesting within limits.
+- Every input exceeding `maxItems` is rejected.
+- Same input and same context produce the same validation result.
 
-Fuzz testing hữu ích cho parser, regex, deserializer và nested structure. Cần giới hạn thời gian, memory và kích thước dữ liệu để test không trở thành denial-of-service trong chính pipeline CI.
+Fuzz testing is useful for parsers, regexes, deserializers, and nested structures. Bound execution time, memory, and data sizes so tests do not become a denial-of-service in the CI pipeline itself.
 
-## 40. Hiệu năng và thứ tự validation
+## 40. Performance and Validation Order
 
-Validation cũng tiêu tốn tài nguyên. Một request có hàng nghìn phần tử và mỗi phần tử gọi một API ngoài có thể tạo ra hàng nghìn request phụ.
+Validation also consumes resources. A request with thousands of elements where each element calls an external API can trigger thousands of sub-requests.
 
-Tối ưu có thể gồm:
+Optimizations may include:
 
-- Kiểm tra kích thước và cấu trúc trước.
-- Dùng validator thuần, không I/O cho constraint đơn giản.
-- Batch lookup cho reference.
-- Deduplicate các ID trước khi query.
-- Cache reference data có version/TTL phù hợp.
-- Giới hạn concurrency.
-- Dừng sớm khi request vượt quota.
-- Không chạy cross-field validator nếu prerequisite field không hợp lệ.
-- Giới hạn số lỗi được trả về cho payload rất lớn.
+- Check size and structure first.
+- Use pure, I/O-free validators for simple constraints.
+- Batch lookups for references.
+- Deduplicate IDs before querying.
+- Cache reference data with appropriate version/TTL.
+- Limit concurrency.
+- Stop early when a request exceeds quotas.
+- Do not run cross-field validators if prerequisite fields are invalid.
+- Cap the number of errors returned for very large payloads.
 
-Không nên đánh đổi tính đúng đắn để giảm chi phí. Ví dụ cache trạng thái tồn kho có thể stale; nếu quyết định cuối phụ thuộc tồn kho, cần kiểm tra lại trong transaction hoặc reservation.
+Do not trade correctness for lower cost. For example, cached inventory status can be stale; if the final decision depends on inventory, re-verify inside a transaction or reservation.
 
-## 41. Ràng buộc trong batch và message processing
+## 41. Constraints in Batch and Message Processing
 
-Input không chỉ đến từ HTTP. Batch import, event stream và message queue cũng cần validation.
+Inputs do not come only from HTTP. Batch imports, event streams, and message queues also need validation.
 
-Với batch:
-- Có thể validate từng record và trả report theo dòng.
-- Cần quy định all-or-nothing hay partial success.
-- Giới hạn số record mỗi batch.
-- Ghi nhận source file, row number và error code.
+For batches:
+- Records can be validated individually with per-row reports.
+- Specify all-or-nothing vs. partial success.
+- Limit records per batch.
+- Record source file, row number, and error code.
 
-Với message:
-- Kiểm tra schema version.
-- Kiểm tra event ID và idempotency.
-- Validate envelope trước payload.
-- Xử lý message không hợp lệ bằng dead-letter queue theo policy.
-- Không retry vô hạn message có lỗi dữ liệu cố định.
+For messages:
+- Check schema version.
+- Check event ID and idempotency.
+- Validate envelope before payload.
+- Route invalid messages to a dead-letter queue per policy.
+- Do not infinitely retry messages with permanent data errors.
 
-Dùng chung schema và domain validator giúp API và message consumer có semantics nhất quán, nhưng error transport có thể khác nhau.
+Sharing schemas and domain validators gives APIs and message consumers consistent semantics, even though error transports differ.
 
-## 42. Phân biệt validation với authorization và business conflict
+## 42. Distinguishing Validation from Authorization and Business Conflict
 
-Các khái niệm có liên quan nhưng khác nhau:
+These concepts are related yet distinct:
 
-| Loại | Ví dụ | Kết quả thường gặp |
+| Category | Example | Typical outcome |
 |---|---|---|
-| Validation | quantity phải >= 1 | Request không hợp lệ |
-| Authorization | Caller không được sửa order này | Từ chối quyền |
-| Domain invariant | Không thể hủy đơn đã giao | Hành động không hợp lệ theo trạng thái |
-| Conflict | Version của resource đã thay đổi | Cần refresh hoặc retry có kiểm soát |
-| Dependency failure | Dịch vụ kiểm tra bên ngoài không phản hồi | Tạm thời không thể xử lý |
+| Validation | `quantity` must be >= 1 | Invalid request |
+| Authorization | Caller cannot modify this order | Permission denied |
+| Domain invariant | Cannot cancel a delivered order | Action invalid for current state |
+| Conflict | Resource version has changed | Must refresh or retry with control |
+| Dependency failure | External verification service did not respond | Temporarily unable to process |
 
-Một số hệ thống gọi tất cả là validation, nhưng phân biệt chúng giúp API trả status và hướng khắc phục chính xác. Không nên báo “field invalid” khi vấn đề thực chất là caller không có quyền hoặc dữ liệu đã bị thay đổi bởi request khác.
+Some systems lump all of these under validation, but distinguishing them helps the API return accurate statuses and remediation steps. Do not report "field invalid" when the actual issue is lack of permission or data modified by another request.
 
-## 43. Quy trình triển khai input constraints trong DSL
+## 43. Workflow for Implementing Input Constraints in a DSL
 
-Có thể triển khai theo các bước:
+Can be implemented in steps:
 
-1. **Mô hình hóa input:** xác định request shape, nguồn dữ liệu và kiểu.
-2. **Định nghĩa presence:** required, optional, nullable và default.
-3. **Định nghĩa value constraints:** range, length, format, enum và cardinality.
-4. **Định nghĩa cross-field rules:** điều kiện phụ thuộc và one-of.
-5. **Tách domain rules:** xác định điều kiện cần database hoặc context.
-6. **Tách authorization:** xác định resource ownership và caller permission.
-7. **Định nghĩa normalization/coercion:** chỉ rõ chuyển đổi được phép.
-8. **Định nghĩa error contract:** path, code, message và HTTP semantics.
-9. **Sinh schema/validator:** tái sử dụng DSL metadata khi có thể.
-10. **Đặt giới hạn tài nguyên:** body, collection, depth, timeout và batch.
-11. **Tích hợp database constraints:** bảo vệ tính toàn vẹn ở tầng lưu trữ.
-12. **Version hóa contract:** quản lý thay đổi requiredness, type, default và semantics.
-13. **Kiểm thử:** boundary, Unicode, nested, cross-field, security và concurrency.
-14. **Quan sát production:** theo dõi tỷ lệ lỗi theo code mà không log dữ liệu nhạy cảm.
+1. **Model inputs:** identify request shapes, data sources, and types.
+2. **Define presence:** required, optional, nullable, and defaults.
+3. **Define value constraints:** range, length, format, enum, and cardinality.
+4. **Define cross-field rules:** dependent conditions and one-of rules.
+5. **Separate domain rules:** identify conditions requiring database or context.
+6. **Separate authorization:** identify resource ownership and caller permissions.
+7. **Define normalization/coercion:** specify allowed conversions.
+8. **Define error contract:** path, code, message, and HTTP semantics.
+9. **Generate schemas/validators:** reuse DSL metadata where possible.
+10. **Set resource limits:** body, collection, depth, timeout, and batch.
+11. **Integrate database constraints:** protect integrity at the storage layer.
+12. **Version the contract:** manage changes to requiredness, types, defaults, and semantics.
+13. **Test:** boundaries, Unicode, nesting, cross-field, security, and concurrency.
+14. **Observe production:** monitor error rates by code without logging sensitive data.
 
-## 44. Nguyên tắc thiết kế
+## 44. Design Principles
 
-- **Công bố contract rõ ràng:** client cần biết cấu trúc và miền giá trị được chấp nhận.
-- **Phân biệt missing, null và default:** ba trạng thái này có semantics khác nhau.
-- **Dùng kiểu miền phù hợp:** tiền tệ, ngày giờ và định danh không nên bị giản lược tùy tiện.
-- **Định nghĩa biên inclusive/exclusive:** min/max cần có quy tắc rõ.
-- **Tách format khỏi existence:** chuỗi đúng cú pháp chưa chắc tham chiếu đến tài nguyên thật.
-- **Tách validation khỏi authorization:** hợp lệ không đồng nghĩa được phép sử dụng.
-- **Đặt domain invariant đúng tầng:** kiểm tra trong transaction khi trạng thái có thể thay đổi đồng thời.
-- **Chuẩn hóa có chủ đích:** không biến đổi dữ liệu nhạy cảm hoặc có ý nghĩa khoảng trắng âm thầm.
-- **Kiểm soát coercion:** tránh chuyển đổi mơ hồ như chuỗi sang số hoặc thời gian thiếu timezone.
-- **Giới hạn kích thước sớm:** bảo vệ parser, validator và downstream service.
-- **Trả lỗi có cấu trúc:** code ổn định, path chính xác và message dễ hiểu.
-- **Dùng database constraint làm hàng rào cuối:** API validation không loại bỏ race condition.
-- **Version hóa thay đổi contract:** đặc biệt required field, enum, default và null semantics.
-- **Tái sử dụng constraint nhưng giữ đúng ngữ cảnh:** schema chung không nên xóa khác biệt nghiệp vụ.
-- **Test cả trường hợp biên và đồng thời:** dữ liệu hợp lệ tại thời điểm kiểm tra có thể không còn hợp lệ khi commit.
-- **Không coi validation là cơ chế bảo mật duy nhất:** parameterized query, escaping và authorization vẫn cần thiết.
+- **Publish clear contracts:** clients need to know the accepted structure and value domain.
+- **Distinguish missing, null, and default:** these three states have different semantics.
+- **Use appropriate domain types:** currency, date/time, and identifiers should not be arbitrarily simplified.
+- **Define inclusive/exclusive bounds:** `min`/`max` need clear rules.
+- **Separate format from existence:** a syntactically valid string does not guarantee a real resource.
+- **Separate validation from authorization:** valid data does not imply permission to use it.
+- **Place domain invariants at the right tier:** check inside transactions when state can change concurrently.
+- **Normalize intentionally:** do not silently alter sensitive data or whitespace-significant fields.
+- **Control coercion:** avoid ambiguous conversions like string-to-number or timezone-less times.
+- **Bound sizes early:** protect parsers, validators, and downstream services.
+- **Return structured errors:** stable codes, accurate paths, and understandable messages.
+- **Use database constraints as the final guard:** API validation does not eliminate race conditions.
+- **Version contract changes:** especially required fields, enums, defaults, and `null` semantics.
+- **Reuse constraints while preserving context:** shared schemas should not erase business differences.
+- **Test both boundary and concurrency cases:** data valid at check time may no longer be valid at commit time.
+- **Do not treat validation as the sole security mechanism:** parameterized queries, escaping, and authorization remain essential.
 
-Ràng buộc đầu vào biến dữ liệu bên ngoài thành một contract có thể kiểm tra trước khi hệ thống sử dụng. Khi DSL mô tả rõ kiểu, presence, miền giá trị, cấu trúc lồng nhau, quan hệ giữa trường và quy tắc miền; khi pipeline phân biệt validation, authorization và conflict; đồng thời error model, resource limits, database constraints và kiểm thử được thiết kế nhất quán, API có thể từ chối dữ liệu sai sớm, giải thích được lý do và giữ cho dữ liệu nội bộ đáng tin cậy.
+Input constraints turn external data into a verifiable contract before the system consumes it. When a DSL clearly describes types, presence, value domains, nested structures, cross-field relationships, and domain rules; when the pipeline distinguishes validation, authorization, and conflict; and when the error model, resource limits, database constraints, and tests are designed consistently, the API can reject bad data early, explain why, and keep internal data trustworthy.

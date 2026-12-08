@@ -1,52 +1,52 @@
-# Phân biệt kiểm tra đầu vào với xác nhận quy tắc nghiệp vụ
+# Distinguishing Input Validation from Business Rule Validation
 
-Trong một ca sử dụng, hệ thống thường phải kiểm tra dữ liệu trước khi thực hiện hành động. Tuy nhiên, không phải mọi kiểm tra đều cùng một loại. Một chuỗi ngày sai định dạng là lỗi đầu vào; một ngày giao hàng nằm ngoài thời gian phục vụ là quyết định nghiệp vụ; một đơn hàng đã giao không thể bị hủy là invariant của domain. Đặt các kiểm tra này đúng chỗ giúp hệ thống dễ hiểu, tránh lặp quy tắc và bảo vệ nghiệp vụ dù yêu cầu đến từ HTTP, message, batch job hay một giao diện khác.
+In a use case, the system often has to check data before performing an action. However, not all checks are of the same kind. A malformed date string is an input error; a delivery date outside service hours is a business decision; a shipped order that cannot be cancelled is a domain invariant. Placing these checks in the right places makes the system easier to understand, avoids duplicating rules, and protects the business regardless of whether the request arrives from HTTP, a message, a batch job, or another interface.
 
-Trong Domain-Driven Design (DDD), **input validation** xác nhận dữ liệu nhận vào có cấu trúc và định dạng hợp lệ; **business rule validation** xác nhận hành động có được phép theo chính sách và trạng thái nghiệp vụ hay không. Application layer điều phối các bước của use case, còn domain model bảo vệ invariant và hành vi cốt lõi. Adapter ở rìa hệ thống chuyển đổi dữ liệu giao tiếp thành kiểu dữ liệu mà application/domain hiểu được.
+In Domain-Driven Design (DDD), **input validation** verifies that incoming data has a valid structure and format; **business rule validation** verifies whether an action is permitted according to business policies and current state. The application layer coordinates the steps of the use case, while the domain model protects invariants and core behavior. Adapters at the edge of the system convert communication data into types that the application and domain understand.
 
-## 1. Hai câu hỏi khác nhau khi kiểm tra dữ liệu
+## 1. Two Different Questions When Checking Data
 
-Khi nhận một yêu cầu, hãy tách hai câu hỏi:
+When receiving a request, separate two questions:
 
-1. **Dữ liệu có thể được hiểu và sử dụng không?** Ví dụ: trường bắt buộc có mặt, số lượng là số nguyên dương, email đúng định dạng, ngày có thể parse.
-2. **Với dữ liệu đó và trạng thái hiện tại, nghiệp vụ có cho phép hành động không?** Ví dụ: khách hàng có đủ điều kiện đăng ký khóa học, đơn hàng có thể hủy, tồn kho có đủ để giữ hàng.
+1. **Can the data be understood and used?** For example: required fields are present, quantity is a positive integer, email matches format, date can be parsed.
+2. **Given that data and the current state, does the business allow the action?** For example: is the student eligible to enroll in the course, can the order be cancelled, is inventory sufficient to reserve?
 
-Hai nhóm kiểm tra thường được gọi chung là validation, nhưng chúng có mục đích và vị trí khác nhau.
+Both groups of checks are often lumped together as validation, yet they serve different purposes and belong in different places.
 
-| Loại kiểm tra | Mục tiêu | Ví dụ | Nơi thường thực hiện |
+| Check type | Goal | Example | Typical location |
 |---|---|---|---|
-| Input / structural validation | Xác nhận hình dạng và định dạng dữ liệu | Thiếu `courseId`, email sai định dạng, page size âm | HTTP/message adapter hoặc application boundary |
-| Semantic input validation | Xác nhận giá trị đầu vào có ý nghĩa cơ bản | Số lượng phải lớn hơn 0, khoảng ngày bắt đầu trước ngày kết thúc | Value Object hoặc application boundary tùy ngữ nghĩa |
-| Business rule validation | Xác nhận hành động phù hợp chính sách và ngữ cảnh | Khóa học đã đóng đăng ký, khách hàng vượt giới hạn mua | Domain model, domain policy và application orchestration |
-| Invariant enforcement | Bảo đảm trạng thái domain luôn hợp lệ | Không cho aggregate có số lượng âm hoặc chuyển trạng thái sai | Entity, Value Object, Aggregate Root; có thể bổ sung database constraint |
-| Authorization | Xác nhận actor có quyền thực hiện hành động | Chỉ quản lý lớp mới được mở đăng ký | Security/application boundary và domain authorization policy nếu là quy tắc nghiệp vụ |
+| Input / structural validation | Verify data shape and format | Missing `courseId`, malformed email, negative page size | HTTP/message adapter or application boundary |
+| Semantic input validation | Verify incoming values make basic sense | Quantity must be > 0, start date before end date | Value Object or application boundary depending on semantics |
+| Business rule validation | Verify action fits policy and context | Course registration closed, customer exceeded purchase limit | Domain model, domain policy, and application orchestration |
+| Invariant enforcement | Ensure domain state always stays valid | Prevent negative quantity on aggregate or invalid state transition | Entity, Value Object, Aggregate Root; optionally backed by DB constraints |
+| Authorization | Verify actor has permission to act | Only class manager can open registration | Security/application boundary, and domain authorization policy if a business rule |
 
-Ranh giới giữa semantic validation và business rule đôi khi phụ thuộc bối cảnh. Chẳng hạn `quantity > 0` là điều kiện dữ liệu cơ bản của `Quantity`; `quantity <= 5` có thể là giới hạn mua theo chính sách; `availableStock >= quantity` là quyết định phụ thuộc trạng thái tồn kho. Hãy đặt tên và mô hình hóa theo ý nghĩa thay vì chỉ dựa vào việc tất cả đều trả về lỗi.
+The boundary between semantic validation and business rules sometimes depends on context. For instance, `quantity > 0` is a basic data condition of `Quantity`; `quantity <= 5` might be a policy-driven purchase limit; `availableStock >= quantity` is a decision dependent on inventory state. Name and model them according to their meaning rather than just noting that all of them return errors.
 
-## 2. Input validation: kiểm tra dữ liệu trước khi thực hiện use case
+## 2. Input Validation: Checking Data Before Executing the Use Case
 
-Input validation kiểm tra dữ liệu được gửi vào có thể được diễn giải đúng và đáp ứng hợp đồng đầu vào hay không. Nó thường tập trung vào:
+Input validation checks whether incoming data can be interpreted properly and satisfies the input contract. It usually focuses on:
 
-- Trường bắt buộc có được cung cấp không?
-- Kiểu dữ liệu có đúng không?
-- Chuỗi có đúng định dạng hoặc độ dài cho phép không?
-- Giá trị có nằm trong giới hạn cấu trúc đã công bố không?
-- Enum hoặc mã lựa chọn có thuộc tập giá trị được hỗ trợ không?
-- Các trường có quan hệ cấu trúc hợp lệ không, ví dụ ngày bắt đầu không sau ngày kết thúc?
+- Are required fields provided?
+- Are data types correct?
+- Do strings match the expected format or allowed length?
+- Do values fall within published structural bounds?
+- Do enums or option codes belong to the supported value set?
+- Do fields have valid structural relationships, such as start date not after end date?
 
-Ví dụ một request đăng ký khóa học có thể yêu cầu `studentId`, `courseId` và `email`. Nếu `courseId` bị thiếu hoặc `email` không thể parse theo hợp đồng, adapter có thể từ chối trước khi gọi use case.
+For example, a course enrollment request may require `studentId`, `courseId`, and `email`. If `courseId` is missing or `email` cannot be parsed per the contract, the adapter can reject it before invoking the use case.
 
-### 2.1. Kiểm tra ở rìa hệ thống
+### 2.1. Checking at the System Edge
 
-HTTP controller hoặc message consumer là nơi đầu vào bên ngoài đi vào ứng dụng. Adapter biết cấu trúc giao thức như JSON field, header, path parameter hoặc message schema. Vì vậy, nó phù hợp để kiểm tra:
+An HTTP controller or message consumer is where external input enters the application. The adapter knows protocol structures such as JSON fields, headers, path parameters, or message schemas. Therefore, it is well suited to check:
 
-- JSON có parse được không.
-- Field có đúng kiểu và đúng format không.
-- Header hoặc path parameter có được cung cấp không.
-- Payload có vượt giới hạn kích thước hay không.
-- Giá trị enum có nằm trong hợp đồng API hay không.
+- Whether JSON can be parsed.
+- Whether fields have the right types and formats.
+- Whether headers or path parameters are provided.
+- Whether the payload exceeds size limits.
+- Whether enum values belong to the API contract.
 
-Ví dụ Spring MVC:
+Spring MVC example:
 
 ```java
 public record EnrollRequest(
@@ -76,13 +76,13 @@ public class EnrollmentController {
 }
 ```
 
-Các annotation `@NotBlank`, `@Email` và `@Valid` kiểm tra hợp đồng payload. Controller chuyển request DTO thành command của application. Nó không nên tự quyết định khóa học đã đủ chỗ hay học viên có được đăng ký hay không.
+The `@NotBlank`, `@Email`, and `@Valid` annotations check the payload contract. The controller converts the request DTO into an application command. It should not decide on its own whether the course has available seats or whether the student is eligible to enroll.
 
-### 2.2. Kiểm tra cấu trúc không thay thế domain validation
+### 2.2. Structural Validation Does Not Replace Domain Validation
 
-Một request có thể hoàn toàn hợp lệ về định dạng nhưng vẫn không hợp lệ về nghiệp vụ.
+A request can be completely valid in format yet still invalid according to business rules.
 
-Ví dụ:
+For example:
 
 ```json
 {
@@ -92,35 +92,35 @@ Ví dụ:
 }
 ```
 
-Payload có đủ field và email hợp lệ. Tuy nhiên:
+The payload has all required fields and a valid email. However:
 
-- Khóa học có thể đã đóng đăng ký.
-- Học viên có thể đã ghi danh khóa học này.
-- Học viên có thể chưa hoàn thành khóa tiên quyết.
-- Khóa học có thể đã hết chỗ.
-- Học viên có thể không thuộc tổ chức được phép tham gia.
+- The course may have already closed registration.
+- The student may already be enrolled in this course.
+- The student may not have completed the prerequisite course.
+- The course may be full.
+- The student may not belong to an eligible organization.
 
-Các điều kiện này phụ thuộc dữ liệu và chính sách nghiệp vụ. Chúng cần được kiểm tra ở application/domain, không thể được xác nhận chỉ bằng annotation trên request DTO.
+These conditions depend on persisted state and business policies. They must be checked in the application/domain and cannot be verified solely through annotations on a request DTO.
 
-### 2.3. Không đưa mọi quy tắc vào Bean Validation
+### 2.3. Do Not Put Every Rule into Bean Validation
 
-Bean Validation hoặc các thư viện validation tương tự rất hữu ích cho ràng buộc dữ liệu cục bộ. Nhưng không nên dùng chúng để truy cập repository, kiểm tra trạng thái aggregate hoặc gọi dịch vụ ngoài.
+Bean Validation or similar validation libraries are useful for local data constraints. However, they should not be used to query repositories, inspect aggregate state, or call external services.
 
-Ví dụ, annotation tùy chỉnh `@CourseHasAvailableSeat` có thể trông tiện, nhưng nếu validator phải truy cập database thì:
+For example, a custom `@CourseHasAvailableSeat` annotation might look convenient, but if the validator has to query the database:
 
-- Quy tắc bị ẩn trong cơ chế validation của framework.
-- Có thể chạy trước khi application bắt đầu transaction.
-- Có thể kiểm tra một snapshot đã lỗi thời.
-- Khó phân biệt lỗi định dạng với quyết định nghiệp vụ.
-- Một message consumer hoặc batch job có thể không chạy cùng validator.
+- The rule becomes hidden inside the framework's validation mechanism.
+- It may run before the application starts a transaction.
+- It may inspect a stale snapshot.
+- It becomes hard to distinguish format errors from business decisions.
+- A message consumer or batch job might not run the same validator.
 
-Các điều kiện phụ thuộc trạng thái cần được kiểm tra trong use case và được bảo vệ tại điểm thay đổi trạng thái.
+State-dependent conditions must be checked within the use case and protected at the point of state mutation.
 
-## 3. Semantic validation và Value Object
+## 3. Semantic Validation and Value Objects
 
-Không phải mọi kiểm tra giá trị đều nên nằm ở controller. Nếu một giá trị có ý nghĩa riêng trong domain và phải luôn tuân theo một số điều kiện, hãy mô hình hóa nó thành Value Object.
+Not all value checks belong in the controller. If a value has distinct meaning in the domain and must always obey certain conditions, model it as a Value Object.
 
-Ví dụ `Quantity`:
+For example, `Quantity`:
 
 ```java
 public record Quantity(int value) {
@@ -132,9 +132,9 @@ public record Quantity(int value) {
 }
 ```
 
-`Quantity` đảm bảo mọi instance đều là số lượng dương. HTTP adapter có thể kiểm tra chuỗi hoặc kiểu JSON; domain vẫn bảo vệ điều kiện này vì `Quantity` cũng có thể được tạo từ message, batch job hoặc test.
+`Quantity` guarantees that every instance is a positive quantity. The HTTP adapter may check string format or JSON types; the domain still protects this condition because `Quantity` may also be constructed from a message, a batch job, or a test.
 
-Một ví dụ khác là `EmailAddress`:
+Another example is `EmailAddress`:
 
 ```java
 public final class EmailAddress {
@@ -159,11 +159,11 @@ public final class EmailAddress {
 }
 ```
 
-Việc kiểm tra định dạng ở đây chỉ minh họa; định dạng email thực tế phức tạp hơn regex đơn giản. Điểm quan trọng là Value Object bảo vệ một giá trị miền có ý nghĩa, thay vì để mọi caller tự trim và kiểm tra theo cách riêng.
+Format checking here is illustrative; real-world email validation is more complex than a simple regex. The key point is that the Value Object protects a meaningful domain value, rather than forcing every caller to trim and validate it in its own way.
 
-### 3.1. Đưa lỗi đầu vào về kiểu dữ liệu có ý nghĩa
+### 3.1. Converting Raw Inputs into Meaningful Types
 
-Application command có thể chứa chuỗi thô vì đó là dữ liệu được chuyển từ adapter. Khi bắt đầu use case, application chuyển chuỗi thành các kiểu miền:
+An application command may hold raw strings because that is data passed from an adapter. At the start of the use case, the application converts raw strings into domain types:
 
 ```java
 public EnrollmentId execute(EnrollStudentCommand command) {
@@ -175,29 +175,29 @@ public EnrollmentId execute(EnrollStudentCommand command) {
 }
 ```
 
-Nếu hệ thống muốn gom tất cả lỗi định dạng trước khi gọi use case, adapter có thể kiểm tra cấu trúc trước. Tuy nhiên, Value Object vẫn phải bảo vệ invariant của chính nó để không phụ thuộc vào một caller duy nhất.
+If the system wants to collect all format errors before calling the use case, the adapter can check structural validity beforehand. However, the Value Object must still protect its own invariants so it never relies on a single caller.
 
-### 3.2. Không lạm dụng Value Object cho mọi field
+### 3.2. Do Not Overuse Value Objects for Every Field
 
-Một field đơn giản không nhất thiết cần một class mới. Hãy tạo Value Object khi nó có quy tắc, thuật ngữ, phép so sánh hoặc hành vi riêng có ý nghĩa. Tránh tạo wrapper chỉ để đổi tên `String` mà không mang thêm bảo đảm hay ngữ nghĩa.
+A simple field does not necessarily require a new class. Create a Value Object when it carries dedicated rules, ubiquitous terminology, equality semantics, or meaningful behavior. Avoid creating wrappers solely to rename `String` without adding guarantees or semantics.
 
-## 4. Business rule validation: xác nhận hành động theo nghiệp vụ
+## 4. Business Rule Validation: Confirming an Action Under Business Rules
 
-Business rule validation kiểm tra một hành động có được phép trong bối cảnh domain hiện tại không. Kết quả có thể phụ thuộc vào:
+Business rule validation verifies whether an action is allowed in the current domain context. The outcome may depend on:
 
-- Trạng thái của aggregate.
-- Quy tắc của domain hoặc subdomain.
-- Quan hệ giữa nhiều đối tượng.
-- Thời gian và effective date của chính sách.
-- Quyền và vai trò của actor.
-- Tài nguyên có giới hạn như chỗ, tồn kho hoặc hạn mức.
-- Lịch sử hành động và các điều kiện tiên quyết.
+- Aggregate state.
+- Domain or subdomain rules.
+- Relationships across multiple objects.
+- Time and policy effective dates.
+- Actor permissions and roles.
+- Limited resources such as seats, inventory, or quotas.
+- Action history and prerequisites.
 
-Ví dụ use case ghi danh cần xác nhận khóa học còn mở, học viên chưa đăng ký, đủ điều kiện tiên quyết và còn chỗ. Các điều kiện này không thể xác định chỉ từ payload.
+For instance, the enrollment use case needs to confirm the course is still open, the student is not yet enrolled, prerequisites are satisfied, and seats remain available. These conditions cannot be determined from the payload alone.
 
-### 4.1. Quy tắc nội tại thuộc Aggregate
+### 4.1. Intrinsic Rules Belong to the Aggregate
 
-Nếu quy tắc bảo vệ trạng thái bên trong một aggregate, hãy đặt nó trong hành vi của Aggregate Root.
+If a rule protects state inside an aggregate, place it inside the Aggregate Root's behavior.
 
 ```java
 public final class CourseOffering {
@@ -218,106 +218,106 @@ public final class CourseOffering {
 }
 ```
 
-`CourseOffering` bảo vệ invariant số lượng ghi danh không vượt sức chứa và chỉ cho phép ghi danh khi trạng thái mở. Application không nên tự tăng `enrolledCount` sau khi kiểm tra bằng getter.
+`CourseOffering` protects the invariants that enrolled count does not exceed capacity and enrollment is only allowed while registration is open. The application should not increment `enrolledCount` itself after checking via getters.
 
-Tuy nhiên, nếu nhiều request đồng thời cùng ghi danh vào chỗ cuối cùng, kiểm tra trong một object chưa đủ. Repository/adapter cần optimistic locking, pessimistic locking, conditional update hoặc constraint phù hợp để bảo vệ thay đổi đồng thời. Domain method xác định quy tắc; persistence boundary bảo đảm các transaction không cùng vượt qua điều kiện dựa trên snapshot cũ.
+However, if multiple concurrent requests enroll into the last available seat, checking inside a single in-memory object is not enough. The repository/adapter needs optimistic locking, pessimistic locking, conditional updates, or appropriate constraints to protect concurrent writes. The domain method defines the rule; the persistence boundary ensures concurrent transactions do not both pass the check on a stale snapshot.
 
-### 4.2. Quy tắc cần phối hợp nhiều đối tượng
+### 4.2. Rules Requiring Coordination Across Multiple Objects
 
-Một quyết định có thể cần thông tin từ nhiều aggregate. Ví dụ ghi danh khóa học cần kiểm tra:
+A decision may need information from multiple aggregates. For example, course enrollment may need to check:
 
-- `Student` có đang hoạt động không?
-- `CourseOffering` có mở và còn chỗ không?
-- Học viên đã hoàn thành các khóa tiên quyết chưa?
-- Tài khoản có bị khóa do nghĩa vụ chưa thanh toán không?
+- Is `Student` active?
+- Is `CourseOffering` open and does it have available seats?
+- Has the student completed the prerequisite courses?
+- Is the account blocked due to unpaid obligations?
 
-Application service có thể tải dữ liệu cần thiết qua các repository/port và gọi domain policy hoặc domain service để đánh giá. Sau đó nó điều phối các hành vi thay đổi trạng thái.
+The application service can load the necessary data through repositories/ports and invoke a domain policy or domain service to evaluate eligibility. Afterward, it coordinates state-mutating behaviors.
 
-Không nên đặt toàn bộ quyết định vào controller hoặc một validator của framework. Cũng không nên biến application service thành một khối `if/else` khổng lồ nếu các quy tắc có ý nghĩa riêng và cần được domain expert xác nhận.
+Do not place the entire decision inside a controller or a framework validator. Also avoid turning the application service into a massive `if/else` block if the rules have distinct business meaning and need to be reviewed with domain experts.
 
-## 5. Phân biệt kiểm tra trước với bảo vệ tại thời điểm thay đổi
+## 5. Distinguishing Pre-Checks from Protection at Mutation Time
 
-Một lỗi thiết kế phổ biến là kiểm tra điều kiện một lần rồi cho rằng điều kiện đó vẫn đúng khi ghi dữ liệu. Trạng thái có thể thay đổi giữa lúc kiểm tra và lúc commit.
+A common design mistake is checking a condition once and assuming it still holds when writing data. State can change between the check and the commit.
 
-Ví dụ, application kiểm tra khóa học còn một chỗ. Trước khi nó lưu ghi danh, một request khác đã chiếm chỗ cuối cùng. Đây là **time-of-check to time-of-use (TOCTOU)**: trạng thái tại lúc kiểm tra khác trạng thái tại lúc sử dụng.
+For example, the application checks that the course has one seat left. Before it saves the enrollment, another request claims that last seat. This is **time-of-check to time-of-use (TOCTOU)**: the state at check time differs from the state at use time.
 
 ```mermaid
 sequenceDiagram
     participant A as Use case A
     participant B as Use case B
     participant DB as Database
-    A->>DB: Đọc còn 1 chỗ
-    B->>DB: Đọc còn 1 chỗ
-    A->>A: Kiểm tra còn chỗ
-    B->>B: Kiểm tra còn chỗ
-    A->>DB: Ghi danh
-    B->>DB: Ghi danh
-    Note over A,DB: Nếu không có cơ chế đồng thời, sức chứa có thể bị vượt
+    A->>DB: Read 1 seat remaining
+    B->>DB: Read 1 seat remaining
+    A->>A: Check seat availability
+    B->>B: Check seat availability
+    A->>DB: Enroll
+    B->>DB: Enroll
+    Note over A,DB: Without concurrency control, capacity can be exceeded
 ```
 
-Do đó cần phân biệt:
+Therefore, distinguish between:
 
-- **Pre-check:** kiểm tra sớm để đưa ra phản hồi thân thiện hoặc tránh thực hiện công việc không cần thiết.
-- **Authoritative check:** kiểm tra có thẩm quyền ngay tại transaction hoặc thao tác nguyên tử bảo vệ invariant.
+- **Pre-check:** an early check to give friendly feedback or avoid unnecessary work.
+- **Authoritative check:** the authoritative check right inside the transaction or atomic operation that protects the invariant.
 
-Pre-check có thể hữu ích cho trải nghiệm người dùng nhưng không thay thế authoritative check. Khi ghi danh, cập nhật tồn kho hoặc giữ hạn mức, điều kiện cần được bảo vệ bằng cơ chế đồng thời phù hợp.
+Pre-checks are helpful for user experience, but they never replace authoritative checks. When enrolling, updating inventory, or reserving quotas, conditions must be protected by an appropriate concurrency mechanism.
 
-## 6. Tổ chức validation trong một Use Case
+## 6. Organizing Validation Inside a Use Case
 
-Một use case thường đi qua nhiều bước kiểm tra, nhưng cần giữ ranh giới trách nhiệm rõ ràng.
+A use case often passes through several validation steps, while keeping clear responsibility boundaries.
 
 ```mermaid
 flowchart TD
-    A[Nhận request] --> B[Kiểm tra cấu trúc và định dạng]
-    B -->|Không hợp lệ| X[Trả lỗi đầu vào]
-    B -->|Hợp lệ| C[Chuyển thành command và Value Object]
-    C --> D[Application tải dữ liệu cần thiết]
-    D --> E[Kiểm tra quyền và điều kiện use case]
-    E -->|Không đạt| Y[Trả lỗi ứng dụng/nghiệp vụ]
-    E -->|Đạt| F[Domain policy và Aggregate kiểm tra quy tắc]
-    F -->|Không hợp lệ| Z[Giữ nguyên trạng thái và trả lỗi nghiệp vụ]
-    F -->|Hợp lệ| G[Lưu trong transaction]
-    G --> H[Trả kết quả use case]
+    A[Receive request] --> B[Check structure and format]
+    B -->|Invalid| X[Return input error]
+    B -->|Valid| C[Convert to command and Value Objects]
+    C --> D[Application loads required data]
+    D --> E[Check permissions and use case preconditions]
+    E -->|Not met| Y[Return application/business error]
+    E -->|Met| F[Domain policy and Aggregate check rules]
+    F -->|Invalid| Z[Keep state unchanged and return business error]
+    F -->|Valid| G[Persist within transaction]
+    G --> H[Return use case result]
 ```
 
-Một trình tự thực tế:
+A practical sequence:
 
-1. Adapter parse request/message và kiểm tra schema.
-2. Adapter chuyển payload thành command/query.
-3. Application chuyển dữ liệu thô thành kiểu miền cần thiết.
-4. Application kiểm tra điều kiện điều phối và quyền truy cập.
-5. Application tải aggregate qua repository/port.
-6. Domain policy hoặc aggregate đánh giá và thực thi quy tắc nghiệp vụ.
-7. Repository lưu thay đổi trong transaction; constraint/locking bảo vệ các invariant liên quan.
-8. Adapter chuyển kết quả hoặc lỗi thành định dạng giao tiếp.
+1. Adapter parses the request/message and validates schema.
+2. Adapter converts payload into a command/query.
+3. Application converts raw data into required domain types.
+4. Application checks orchestration preconditions and access permissions.
+5. Application loads aggregates via repositories/ports.
+6. Domain policy or aggregate evaluates and enforces business rules.
+7. Repository saves changes inside a transaction; constraints/locking protect relevant invariants.
+8. Adapter maps the outcome or error into the communication format.
 
-Không phải use case nào cũng cần đủ tám bước. Hãy giữ đúng các bước cần thiết và tránh tạo thêm lớp chỉ để tuân theo sơ đồ.
+Not every use case needs all eight steps. Keep only the necessary steps and avoid introducing extra layers just to mirror a diagram.
 
-## 7. Ví dụ tổng hợp: ghi danh khóa học
+## 7. Comprehensive Example: Enrolling in a Course
 
-Giả sử nền tảng đào tạo cho phép học viên đăng ký một khóa học. Quy tắc gồm:
+Suppose a training platform allows students to enroll in a course. The rules are:
 
-- Payload phải có `studentId`, `courseId` và email hợp lệ.
-- Học viên phải đang hoạt động.
-- Khóa học phải trong thời gian mở đăng ký.
-- Học viên phải hoàn thành khóa tiên quyết.
-- Học viên chưa ghi danh khóa này.
-- Số học viên không được vượt sức chứa.
+- Payload must have `studentId`, `courseId`, and a valid email.
+- The student must be active.
+- The course must be within its open registration window.
+- The student must have completed prerequisites.
+- The student must not already be enrolled in this course.
+- Student count must not exceed capacity.
 
-### 7.1. Phân loại các điều kiện
+### 7.1. Classifying the Conditions
 
-| Điều kiện | Loại | Nơi xử lý gợi ý |
+| Condition | Kind | Suggested handling location |
 |---|---|---|
-| `studentId` không được thiếu | Input validation | Request DTO / adapter |
-| Email đúng định dạng | Input validation / Value Object | Adapter và `EmailAddress` |
-| Số lượng chỗ không âm | Invariant | `CourseOffering` và persistence constraint |
-| Học viên đang hoạt động | Business rule | Domain policy hoặc application/domain model |
-| Đã hoàn thành khóa tiên quyết | Business rule | Domain policy dựa trên kết quả học tập |
-| Khóa học đang mở đăng ký | Business rule và trạng thái aggregate | `CourseOffering` |
-| Chưa ghi danh trùng | Business rule và uniqueness constraint | Application/domain và database |
-| Actor có quyền ghi danh thay học viên | Authorization | Application/security policy |
+| `studentId` must not be missing | Input validation | Request DTO / adapter |
+| Email format is valid | Input validation / Value Object | Adapter and `EmailAddress` |
+| Seat count is non-negative | Invariant | `CourseOffering` and persistence constraint |
+| Student is active | Business rule | Domain policy or application/domain model |
+| Prerequisites completed | Business rule | Domain policy based on academic records |
+| Course is open for registration | Business rule and aggregate state | `CourseOffering` |
+| No duplicate enrollment | Business rule and uniqueness constraint | Application/domain and database |
+| Actor has permission to enroll on behalf of student | Authorization | Application/security policy |
 
-### 7.2. Command của application
+### 7.2. Application Command
 
 ```java
 public record EnrollStudentCommand(
@@ -328,9 +328,9 @@ public record EnrollStudentCommand(
 ) {}
 ```
 
-Command biểu đạt ý định của use case, không phải HTTP request. Một message consumer cũng có thể tạo command tương tự mà không cần Spring MVC.
+The Command expresses the use case intent, not an HTTP request. A message consumer can construct the same command without Spring MVC.
 
-### 7.3. Application service điều phối
+### 7.3. Coordinating Application Service
 
 ```java
 public final class EnrollStudentService implements EnrollStudentUseCase {
@@ -375,9 +375,9 @@ public final class EnrollStudentService implements EnrollStudentUseCase {
 }
 ```
 
-Đây là pseudo-code minh họa ranh giới, chưa thể hiện đầy đủ transaction và concurrency handling. Trong triển khai thực tế, tăng số chỗ và tạo enrollment phải nằm trong một transaction cục bộ nếu cùng database; cần unique constraint cho cặp student/course nếu không cho ghi danh trùng và optimistic/pessimistic locking hoặc cập nhật nguyên tử cho capacity. Nếu các aggregate nằm ở dịch vụ khác nhau, cần quy trình reservation/saga thay vì giả định một transaction bao trùm.
+This is pseudo-code illustrating boundaries, and does not yet show full transaction and concurrency handling. In a real implementation, incrementing seats and creating the enrollment must happen within one local transaction if in the same database; a unique constraint is needed on the student/course pair if duplicate enrollments are disallowed, along with optimistic/pessimistic locking or atomic updates for capacity. If the aggregates live in different services, a reservation/saga workflow is needed instead of assuming a single enclosing transaction.
 
-### 7.4. Domain policy trả kết quả có lý do
+### 7.4. Domain Policy Returning a Decision with Reasons
 
 ```java
 public record EnrollmentDecision(
@@ -390,25 +390,25 @@ public interface EnrollmentEligibilityPolicy {
 }
 ```
 
-Policy có thể kiểm tra trạng thái học viên và điều kiện tiên quyết. Aggregate `CourseOffering` vẫn phải tự bảo vệ trạng thái mở và sức chứa khi thực hiện `enrollOne()`. Không nên dựa vào policy đã chạy trước đó để bỏ qua invariant ở thời điểm thay đổi.
+The policy can verify student status and prerequisites. The `CourseOffering` Aggregate must still protect its own open status and capacity when executing `enrollOne()`. Do not rely on the policy having run earlier to skip invariants at mutation time.
 
-## 8. Một lỗi có thể có nhiều cách biểu diễn
+## 8. Different Errors Can Have Different Representations
 
-Không nên dùng một kiểu lỗi chung cho tất cả trường hợp. Mỗi lỗi cần đủ thông tin để caller hiểu và quyết định hành động tiếp theo.
+Do not use one generic error type for every case. Each error should carry enough information for the caller to understand it and decide what to do next.
 
-| Lỗi | Ví dụ | Cách biểu diễn gợi ý |
+| Error | Example | Suggested representation |
 |---|---|---|
-| Payload sai | Thiếu `courseId`, email sai định dạng | Validation error gắn field và mã lỗi |
-| Kiểu miền không hợp lệ | `Quantity` bằng 0 | Value Object exception hoặc validation result |
-| Không tìm thấy aggregate | Không có học viên theo ID | Application not found error |
-| Không đủ điều kiện | Chưa hoàn thành khóa tiên quyết | Business rejection với reason code |
-| Trạng thái không cho phép | Khóa học đã đóng | Domain exception hoặc domain result |
-| Xung đột đồng thời | Chỗ cuối đã bị request khác giữ | Conflict/retry result theo chính sách |
-| Lỗi hạ tầng | Database timeout | Infrastructure error, không chuyển thành validation error |
+| Invalid payload | Missing `courseId`, malformed email | Validation error with field and error code |
+| Invalid domain type | `Quantity` equals 0 | Value Object exception or validation result |
+| Aggregate not found | No student with ID | Application not found error |
+| Ineligible | Prerequisite not completed | Business rejection with reason code |
+| State not permitted | Course is closed | Domain exception or domain result |
+| Concurrency conflict | Last seat claimed by another request | Conflict/retry result per policy |
+| Infrastructure failure | Database timeout | Infrastructure error, not turned into a validation error |
 
-### 8.1. Validation error có thể gom nhiều lỗi
+### 8.1. Validation Errors Can Collect Multiple Field Failures
 
-Với lỗi cấu trúc, người dùng thường muốn biết nhiều field sai cùng lúc. Adapter có thể trả danh sách:
+For structural errors, users often want to know about multiple invalid fields at once. The adapter can return a list:
 
 ```json
 {
@@ -420,89 +420,89 @@ Với lỗi cấu trúc, người dùng thường muốn biết nhiều field sa
 }
 ```
 
-Không nhất thiết phải dừng ở lỗi đầu tiên nếu có thể kiểm tra độc lập các field. Tuy nhiên, tránh chạy business rule sâu khi dữ liệu cấu trúc chưa đủ để diễn giải.
+You do not always have to stop at the first error when fields can be checked independently. However, avoid running deep business rules when structural data is insufficient to interpret the request.
 
-### 8.2. Business rejection có thể trả nhiều lý do
+### 8.2. Business Rejections Can Return Multiple Reasons
 
-Một hồ sơ có thể chưa đủ điều kiện vì nhiều lý do. Nếu nghiệp vụ cho phép hiển thị tất cả lý do, decision object có thể chứa `reasonCodes`. Nếu các điều kiện phụ thuộc lẫn nhau hoặc cần bảo mật, chỉ trả lý do phù hợp. Không tiết lộ dữ liệu nhạy cảm hoặc quy tắc chống gian lận chi tiết cho actor không có quyền.
+An application might fail eligibility for several reasons. If the business allows displaying all reasons, the decision object can include `reasonCodes`. If conditions depend on each other or require confidentiality, return only the appropriate reasons. Do not disclose sensitive data or detailed anti-fraud rules to unauthorized actors.
 
-### 8.3. Không biến lỗi hạ tầng thành lỗi người dùng
+### 8.3. Do Not Turn Infrastructure Errors into User Errors
 
-Database timeout không có nghĩa là người dùng nhập sai. Nếu bắt mọi exception rồi trả `400 Bad Request`, client sẽ không biết cần sửa payload hay thử lại sau. Giữ phân loại lỗi chính xác giúp monitoring, retry và hỗ trợ vận hành hoạt động đúng.
+A database timeout does not mean the user typed invalid input. If every exception is caught and turned into `400 Bad Request`, the client will not know whether to fix the payload or retry later. Keeping error classifications accurate helps monitoring, retries, and operational support work properly.
 
-## 9. Fail-fast hay gom nhiều lỗi?
+## 9. Fail-Fast or Collect-All-Errors?
 
-Không có một chiến lược duy nhất cho mọi bước.
+There is no single strategy for every step.
 
-**Fail-fast** phù hợp khi:
+**Fail-fast** fits when:
 
-- Không thể tiếp tục nếu thiếu một dữ liệu nền tảng.
-- Điều kiện đầu tiên làm cho các kiểm tra tiếp theo vô nghĩa.
-- Có nguy cơ thực hiện thao tác tốn kém hoặc không an toàn nếu tiếp tục.
-- Quy tắc yêu cầu từ chối ngay, ví dụ actor không có quyền.
+- Execution cannot continue if foundational data is missing.
+- The first condition renders subsequent checks meaningless.
+- Continuing risks performing expensive or unsafe operations.
+- Policy requires immediate rejection, such as an unauthorized actor.
 
-**Collect-all-errors** phù hợp khi:
+**Collect-all-errors** fits when:
 
-- Các lỗi đầu vào độc lập và có thể kiểm tra cùng lúc.
-- Người dùng có thể sửa nhiều field trong một lần.
-- Giao diện cần hiển thị tất cả trường sai.
-- Việc thu thập không gây side effect hoặc truy cập dữ liệu nhạy cảm không cần thiết.
+- Input errors are independent and can be checked simultaneously.
+- The user can fix multiple fields in one submission.
+- The UI needs to display all invalid fields at once.
+- Collecting errors causes no side effects or unnecessary access to sensitive data.
 
-Ví dụ, có thể báo đồng thời email sai định dạng và tên bị thiếu. Nhưng nếu `customerId` không tồn tại, không nên tiếp tục truy vấn hạn mức tín dụng như thể customer đã hợp lệ.
+For example, you can report both a malformed email and a missing name simultaneously. But if `customerId` does not exist, do not proceed to query credit limits as though the customer were valid.
 
-## 10. Validation, side effect và transaction
+## 10. Validation, Side Effects, and Transactions
 
-Một use case có thể gồm cả kiểm tra và thay đổi trạng thái. Hãy tránh tạo side effect trước khi các điều kiện cần thiết đã được xác nhận.
+A use case may combine checks and state mutations. Avoid causing side effects before the required conditions have been confirmed.
 
-Ví dụ quy trình đặt hàng:
+For example, an order placement workflow:
 
-1. Kiểm tra cấu trúc request.
-2. Tải khách hàng và sản phẩm.
-3. Kiểm tra chính sách giá và khả năng đáp ứng.
-4. Giữ tồn kho và hạn mức.
-5. Tạo đơn hàng.
-6. Lưu thay đổi và ghi outbox event.
+1. Validate request structure.
+2. Load customer and products.
+3. Check pricing policy and fulfillment eligibility.
+4. Reserve inventory and credit quota.
+5. Create the order.
+6. Persist changes and record outbox events.
 
-Nếu bước 4 đã giữ tồn kho nhưng bước 5 thất bại, các thay đổi cùng database cần rollback trong một transaction. Nếu tồn kho và đơn hàng nằm ở các dịch vụ khác nhau, cần reservation và compensation. Không gửi email, publish message hoặc gọi dịch vụ ngoài trước khi transaction được commit nếu hành động đó phải phản ánh một thay đổi đã được chấp nhận.
+If step 4 reserved inventory but step 5 failed, changes within the same database must roll back in one transaction. If inventory and orders live in separate services, reservation and compensation are needed. Do not send emails, publish messages, or call external services before the transaction commits if those actions must reflect an accepted change.
 
-### 10.1. Validation trước transaction không đủ cho dữ liệu biến động
+### 10.1. Pre-Transaction Validation Is Not Enough for Volatile Data
 
-Có thể kiểm tra sớm để cải thiện trải nghiệm, nhưng điều kiện có thể thay đổi cần được xác nhận lại trong transaction ghi. Ví dụ, màn hình hiển thị “còn 1 chỗ” không đảm bảo chỗ vẫn còn khi người dùng bấm đăng ký.
+You can check early to improve user experience, but conditions that can change concurrently must be re-verified inside the write transaction. For example, a screen showing "1 seat left" does not guarantee that seat will still exist when the user clicks enroll.
 
-### 10.2. Đừng giữ transaction khi chờ người dùng hoặc hệ thống ngoài
+### 10.2. Do Not Hold Transactions While Waiting on Users or External Systems
 
-Nếu quy trình cần phê duyệt thủ công hoặc chờ thanh toán, không giữ transaction database mở trong thời gian dài. Hãy lưu trạng thái chờ, giữ tài nguyên theo thời hạn nếu cần, sau đó tiếp tục qua một use case mới khi nhận kết quả.
+If a process requires manual approval or awaiting payment, do not hold a database transaction open for a long time. Save a pending state, hold resources with an expiration if needed, and resume via a new use case when the outcome arrives.
 
-## 11. Authorization không phải input validation
+## 11. Authorization Is Not Input Validation
 
-Một request có `studentId` hợp lệ không có nghĩa actor được phép đăng ký thay học viên đó. Xác thực danh tính (authentication), phân quyền (authorization) và kiểm tra dữ liệu là các vấn đề riêng.
+A request with a valid `studentId` does not mean the actor is allowed to enroll on behalf of that student. Authentication, authorization, and data validation are separate concerns.
 
-- Authentication xác định actor là ai.
-- Authorization xác định actor có quyền thực hiện hành động hoặc truy cập tài nguyên không.
-- Input validation xác định payload có hợp lệ về cấu trúc và giá trị cơ bản không.
-- Business rule validation xác định hành động có được phép theo nghiệp vụ không.
+- Authentication determines who the actor is.
+- Authorization determines whether the actor has permission to perform the action or access the resource.
+- Input validation determines whether the payload is valid in structure and basic values.
+- Business rule validation determines whether the action is allowed by business rules.
 
-Một số quy tắc quyền truy cập thuần kỹ thuật có thể được xử lý ở security layer. Nếu quyền là một phần của nghiệp vụ, ví dụ chỉ người quản lý học viên mới có quyền xác nhận miễn điều kiện tiên quyết, hãy mô hình hóa quyết định đó bằng policy hoặc application service phù hợp.
+Some purely technical access rules can be handled in the security layer. If permission is part of the business domain—for example, only a student advisor can approve waiving a prerequisite—model that decision with an appropriate policy or application service.
 
-Không tin `requestedBy` hoặc `customerId` từ payload như bằng chứng quyền. Actor cần được lấy từ security context đã xác thực và được chuyển vào use case dưới dạng một kiểu độc lập với framework.
+Do not trust `requestedBy` or `customerId` from the payload as proof of authorization. The actor must come from the authenticated security context and be passed into the use case as a framework-independent type.
 
-## 12. Ánh xạ lỗi ra API
+## 12. Mapping Errors to an API
 
-HTTP adapter chuyển các lỗi nội bộ thành response theo hợp đồng API. Một hướng ánh xạ tham khảo:
+The HTTP adapter translates internal errors into responses according to the API contract. A reference mapping:
 
-| Trường hợp | HTTP status thường dùng |
+| Case | Commonly used HTTP status |
 |---|---|
-| Payload sai định dạng hoặc thiếu field | `400 Bad Request` |
-| Dữ liệu đúng cấu trúc nhưng không xử lý được theo nội dung | `422 Unprocessable Content` nếu API chọn semantics này |
-| Aggregate không tồn tại | `404 Not Found` |
-| Xung đột trạng thái hoặc tài nguyên vừa bị chiếm | `409 Conflict` |
-| Không có quyền | `403 Forbidden` hoặc `404` theo chính sách bảo mật |
-| Lỗi phụ thuộc tạm thời | `503 Service Unavailable` |
-| Lỗi không dự kiến | `500 Internal Server Error` |
+| Malformed payload or missing field | `400 Bad Request` |
+| Well-structured data that cannot be processed semantically | `422 Unprocessable Content` if the API adopts these semantics |
+| Aggregate does not exist | `404 Not Found` |
+| State conflict or resource just claimed | `409 Conflict` |
+| Unauthorized / lacking permission | `403 Forbidden` or `404` per security policy |
+| Transient dependency failure | `503 Service Unavailable` |
+| Unexpected failure | `500 Internal Server Error` |
 
-Ánh xạ cụ thể phụ thuộc hợp đồng public. Domain không nên biết `HttpStatus` hoặc `ResponseEntity`; nó trả domain error hoặc decision. Adapter mới quyết định mã HTTP, cấu trúc JSON và thông điệp an toàn.
+Specific mappings depend on the public contract. The domain should not know about `HttpStatus` or `ResponseEntity`; it returns domain errors or decisions. The adapter decides the HTTP status code, JSON structure, and safe message.
 
-Ví dụ:
+For example:
 
 ```java
 @RestControllerAdvice
@@ -521,107 +521,107 @@ public class EnrollmentErrorHandler {
 }
 ```
 
-Không trả stack trace hoặc thông tin nội bộ cho client. Với lỗi nghiệp vụ, dùng mã ổn định để frontend có thể xử lý; thông điệp hiển thị có thể được dịch ở presentation layer.
+Never return stack traces or internal details to clients. For business errors, use stable error codes so the frontend can handle them; display messages can be localized at the presentation layer.
 
-## 13. Kiểm thử input validation và business rule riêng biệt
+## 13. Testing Input Validation and Business Rules Separately
 
-Hai nhóm kiểm tra cần những loại test khác nhau.
+The two groups of checks require different kinds of tests.
 
-### 13.1. Test input validation
+### 13.1. Testing Input Validation
 
-- Thiếu field bắt buộc.
-- Chuỗi rỗng hoặc chỉ có khoảng trắng.
-- Sai định dạng email/ngày/mã định danh.
-- Kiểu JSON không đúng.
-- Số lượng, page size hoặc độ dài vượt giới hạn.
-- Nhiều field sai cùng lúc được trả đúng danh sách lỗi.
+- Missing required fields.
+- Empty or whitespace-only strings.
+- Invalid email/date/identifier formats.
+- Incorrect JSON types.
+- Quantities, page sizes, or lengths exceeding limits.
+- Multiple invalid fields returned together in the error list.
 
-Các test này thường đặt ở adapter/controller boundary hoặc command parsing boundary.
+These tests typically reside at the adapter/controller boundary or command parsing boundary.
 
-### 13.2. Test domain/business rules
+### 13.2. Testing Domain/Business Rules
 
-- Khóa học đóng đăng ký thì từ chối.
-- Học viên chưa hoàn thành prerequisite thì không đủ điều kiện.
-- Học viên đã ghi danh thì không tạo enrollment thứ hai.
-- Hủy đơn ở trạng thái không cho phép phải thất bại.
-- Policy chọn đúng kết quả theo hạng khách hàng và thời điểm.
-- Aggregate không thể chuyển sang trạng thái sai dù caller khác nhau.
+- Closed course registration rejects enrollment.
+- Student without completed prerequisites is ineligible.
+- Already-enrolled student does not get a second enrollment.
+- Cancelling an order in a disallowed state fails.
+- Policy selects the right outcome based on customer tier and timestamp.
+- Aggregate cannot transition into an invalid state regardless of caller.
 
-Các test này nên gọi trực tiếp Value Object, policy hoặc aggregate mà không cần HTTP framework.
+These tests should invoke Value Objects, policies, or aggregates directly without needing an HTTP framework.
 
-### 13.3. Integration test và concurrency test
+### 13.3. Integration Tests and Concurrency Tests
 
-Nếu rule phụ thuộc database, uniqueness, version hoặc trạng thái có thể thay đổi đồng thời, cần integration test với database phù hợp. Ví dụ hai request cùng đăng ký chỗ cuối cùng: chỉ một request được thành công. Unit test một aggregate đơn lẻ không chứng minh được bảo đảm đồng thời của database.
+If a rule depends on the database, uniqueness, versions, or concurrently mutable state, integration tests with an appropriate database are required. For example, two requests concurrently enrolling for the last seat: only one may succeed. A unit test on an isolated in-memory aggregate cannot prove database concurrency guarantees.
 
-### 13.4. Test rằng adapter không chứa business rule
+### 13.4. Testing That Adapters Do Not Contain Business Rules
 
-Một cách kiểm tra hữu ích là gọi cùng use case qua HTTP adapter và message consumer, sau đó xác nhận cả hai đều nhận cùng quyết định nghiệp vụ. Nếu một đường vào bỏ qua quy tắc vì controller mới là nơi kiểm tra, kiến trúc đang đặt logic sai chỗ.
+A useful test is invoking the same use case via an HTTP adapter and a message consumer, and verifying that both receive the same business decision. If one entry point bypasses a rule because only the controller checked it, the architecture has placed the logic in the wrong spot.
 
-## 14. Sai lầm thường gặp
+## 14. Common Mistakes
 
-**Đặt mọi validation ở controller.** Các caller khác như batch job và message consumer có thể bỏ qua quy tắc. Controller chỉ nên xử lý hợp đồng giao thức và chuyển đổi đầu vào.
+**Putting all validation in the controller.** Other callers such as batch jobs and message consumers can bypass rules. Controllers should only handle protocol contracts and input mapping.
 
-**Đặt mọi validation trong domain.** Kiểm tra JSON parse được hay header có mặt là trách nhiệm adapter. Không đưa khái niệm HTTP vào domain.
+**Putting all validation in the domain.** Checking whether JSON parses or a header is present is an adapter responsibility. Do not introduce HTTP concepts into the domain.
 
-**Nhầm dữ liệu hợp lệ với hành động được phép.** Payload có thể đúng định dạng nhưng khách hàng không đủ điều kiện hoặc tài nguyên đã hết. Cần kiểm tra business rules theo trạng thái hiện tại.
+**Confusing valid data with a permitted action.** A payload can be properly formatted while the customer is ineligible or the resource is exhausted. Business rules must be checked against current state.
 
-**Dùng annotation validation để truy vấn database.** Validator phụ thuộc hạ tầng và có thể kiểm tra snapshot lỗi thời. Điều kiện phụ thuộc trạng thái cần được xác nhận trong use case/transaction.
+**Using validation annotations to query the database.** Validators become coupled to infrastructure and may inspect stale snapshots. State-dependent conditions must be confirmed within the use case/transaction.
 
-**Chỉ pre-check rồi không kiểm tra lúc ghi.** Trạng thái có thể thay đổi giữa kiểm tra và commit. Cần authoritative check, constraint hoặc locking.
+**Doing only a pre-check without checking at write time.** State can change between the check and commit. Authoritative checks, constraints, or locking are required.
 
-**Để application service chứa tất cả nhánh nghiệp vụ.** Use case nên điều phối; invariant thuộc aggregate và quyết định có ý nghĩa riêng có thể thuộc policy/domain service.
+**Letting the application service hold all business branches.** The use case should orchestrate; invariants belong to aggregates and decisions with distinct meaning can belong to policies/domain services.
 
-**Dùng một exception chung cho mọi lỗi.** Người gọi không thể phân biệt payload sai, nghiệp vụ từ chối, dữ liệu không tồn tại và lỗi hạ tầng. Phân loại lỗi theo ý nghĩa.
+**Using one generic exception for all errors.** Callers cannot distinguish invalid payloads, business rejections, missing data, and infrastructure errors. Classify errors by meaning.
 
-**Trả danh sách rỗng khi database gặp lỗi.** Điều này biến sự cố thành kết quả nghiệp vụ giả và che giấu lỗi vận hành.
+**Returning an empty list when the database fails.** This turns an outage into a fake business outcome and hides operational failures.
 
-**Tin actor hoặc tenant từ payload.** Dữ liệu client gửi không chứng minh quyền. Lấy actor từ security context đã xác thực và kiểm tra quyền ở boundary phù hợp.
+**Trusting actor or tenant from the payload.** Client-sent data does not prove authority. Extract the actor from the authenticated security context and check permissions at the appropriate boundary.
 
-**Kiểm tra quyền nhưng không kiểm tra invariant.** Actor được phép không có nghĩa hành động luôn hợp lệ. Ví dụ quản lý được phép hủy đơn nhưng đơn đã hoàn tất có thể không còn được hủy.
+**Checking permissions without checking invariants.** An authorized actor does not mean the action is always valid. For instance, a manager may be authorized to cancel orders, yet a completed order might no longer be cancellable.
 
-## 15. Quy trình phân tích validation cho một use case
+## 15. Workflow for Analyzing Validation in a Use Case
 
-1. **Viết ý định use case.** Xác định actor muốn làm gì và kết quả mong muốn.
-2. **Liệt kê dữ liệu đầu vào.** Ghi rõ field bắt buộc, kiểu, format và giới hạn cấu trúc.
-3. **Xác định Value Object.** Tìm các giá trị miền có invariant riêng như tiền, số lượng, mã định danh hoặc địa chỉ.
-4. **Liệt kê business rules.** Ghi các điều kiện phụ thuộc trạng thái, chính sách, quan hệ hoặc thời gian.
-5. **Xác định invariant owner.** Quy tắc nào thuộc aggregate nào? Có invariant trải qua nhiều aggregate không?
-6. **Xác định quyền truy cập.** Actor là ai và được phép thực hiện hành động nào?
-7. **Chọn thời điểm kiểm tra.** Phân biệt pre-check với kiểm tra có thẩm quyền trong transaction hoặc thao tác nguyên tử.
-8. **Định nghĩa lỗi và lý do.** Chọn error code, loại lỗi và khả năng retry phù hợp.
-9. **Xác định side effect.** Đảm bảo không lưu hoặc phát sự kiện trước khi quyết định được chấp nhận theo transaction.
-10. **Viết test theo từng lớp.** Test adapter/input, domain rules, application orchestration và concurrency/integration.
+1. **State the use case intent.** Define what the actor wants to do and the expected outcome.
+2. **List input data.** Specify required fields, types, formats, and structural limits.
+3. **Identify Value Objects.** Find domain values with their own invariants such as money, quantity, identifiers, or addresses.
+4. **List business rules.** Document conditions depending on state, policy, relationships, or time.
+5. **Identify invariant owners.** Which rule belongs to which aggregate? Are there invariants spanning multiple aggregates?
+6. **Define access permissions.** Who is the actor and what actions are they permitted to perform?
+7. **Choose check timing.** Distinguish pre-checks from authoritative checks inside a transaction or atomic operation.
+8. **Define errors and reasons.** Choose error codes, error types, and appropriate retryability.
+9. **Identify side effects.** Ensure nothing is saved or published before the decision is accepted within the transaction.
+10. **Write tests per layer.** Test adapter/input, domain rules, application orchestration, and concurrency/integration.
 
-## 16. Checklist đánh giá
+## 16. Evaluation Checklist
 
-Trước khi hoàn tất use case, hãy kiểm tra:
+Before finishing a use case, verify:
 
-- Input validation có giới hạn ở cấu trúc, định dạng và giá trị cơ bản không?
-- Các giá trị miền quan trọng có Value Object để bảo vệ invariant riêng không?
-- Business rules có được mô tả bằng thuật ngữ domain rõ ràng không?
-- Quy tắc nội tại có nằm trong aggregate/value object phù hợp không?
-- Quyết định phối hợp nhiều đối tượng có policy/domain service rõ ràng không?
-- Application service có điều phối thay vì chứa toàn bộ quy tắc không?
-- Authorization có được phân biệt với validation và business rule không?
-- Điều kiện phụ thuộc trạng thái có được xác nhận lại tại thời điểm ghi không?
-- Các invariant đồng thời có constraint, locking hoặc atomic operation phù hợp không?
-- Lỗi đầu vào, nghiệp vụ, not found, conflict và hạ tầng có được phân loại riêng không?
-- API response có mã lỗi ổn định và không tiết lộ dữ liệu nhạy cảm không?
-- Test bao phủ cả đường vào HTTP/message và các trạng thái nghiệp vụ quan trọng không?
+- Is input validation limited to structure, format, and basic values?
+- Do important domain values have Value Objects protecting their own invariants?
+- Are business rules described in clear domain terminology?
+- Do intrinsic rules reside in the appropriate aggregate/value object?
+- Do decisions coordinating multiple objects have explicit policies/domain services?
+- Does the application service orchestrate rather than hold all business rules?
+- Is authorization distinguished from validation and business rules?
+- Are state-dependent conditions re-confirmed at write time?
+- Do concurrent invariants have appropriate constraints, locking, or atomic operations?
+- Are input, business, not-found, conflict, and infrastructure errors classified separately?
+- Do API responses use stable error codes and avoid leaking sensitive data?
+- Do tests cover both HTTP/message entry points and critical business states?
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Phân biệt input validation với business rule validation bằng ví dụ đăng ký khóa học.
-2. Vì sao email sai định dạng và học viên chưa hoàn thành khóa tiên quyết thuộc hai nhóm kiểm tra khác nhau?
-3. Khi nào một kiểm tra nên được đặt trong Value Object?
-4. Vì sao invariant của aggregate không nên chỉ được kiểm tra ở controller?
-5. Phân biệt pre-check với authoritative check và giải thích vấn đề TOCTOU.
-6. Vì sao annotation validation không phù hợp để kiểm tra tồn kho hoặc sức chứa trong database?
-7. Application service nên phối hợp các repository và policy như thế nào?
-8. Authorization khác business rule validation ở điểm nào?
-9. Khi nào nên gom nhiều lỗi đầu vào và khi nào nên fail-fast?
-10. Vì sao cần integration/concurrency test cho quy tắc giới hạn tài nguyên?
+1. Distinguish input validation from business rule validation using the course enrollment example.
+2. Why do a malformed email and an uncompleted prerequisite course belong to two different check categories?
+3. When should a check be placed inside a Value Object?
+4. Why should aggregate invariants not be checked only in a controller?
+5. Distinguish a pre-check from an authoritative check and explain the TOCTOU problem.
+6. Why are validation annotations unsuitable for checking inventory or capacity in the database?
+7. How should an application service coordinate repositories and policies?
+8. How does authorization differ from business rule validation?
+9. When should multiple input errors be collected, and when should you fail-fast?
+10. Why are integration/concurrency tests required for resource-limit rules?
 
-## Kết luận
+## Conclusion
 
-Input validation bảo đảm dữ liệu có thể được hiểu theo hợp đồng đầu vào; business rule validation xác định hành động có được phép theo trạng thái và chính sách nghiệp vụ; invariant bảo vệ trạng thái domain luôn hợp lệ. Adapter kiểm tra cấu trúc giao tiếp, Value Object bảo vệ giá trị miền, Aggregate và Policy thực thi quy tắc, còn Application layer điều phối use case và xử lý kết quả. Với dữ liệu có thể thay đổi đồng thời, kiểm tra sớm cần được bổ sung bằng xác nhận có thẩm quyền tại thời điểm ghi. Khi phân biệt đúng các loại kiểm tra và đặt chúng đúng ranh giới, hệ thống dễ kiểm thử, nhất quán qua nhiều cách gọi và giải thích lỗi rõ ràng hơn.
+Input validation ensures data can be interpreted according to the input contract; business rule validation determines whether an action is permitted by current state and business policies; invariants protect domain state so it always remains valid. Adapters check communication structure, Value Objects protect domain values, Aggregates and Policies enforce rules, and the Application layer coordinates the use case and handles outcomes. For concurrently mutable data, early checks must be complemented by authoritative confirmation at write time. When check types are properly distinguished and placed at the right boundaries, the system becomes easier to test, consistent across entry points, and clearer when explaining errors.

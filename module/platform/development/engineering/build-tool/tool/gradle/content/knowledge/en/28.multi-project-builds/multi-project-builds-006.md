@@ -1,8 +1,8 @@
-# Đưa quy ước chung vào convention plugin thay cho cấu hình chéo trong Gradle
+# Moving Shared Conventions into a Convention Plugin Instead of Cross-Project Configuration in Gradle
 
-## 1. Bài toán: nhiều project Java có cùng cấu hình nhưng khó bảo trì
+## 1. The Problem: Multiple Java Projects Share Configuration That Is Hard to Maintain
 
-Giả sử một repository có nhiều Gradle subprojects:
+Suppose a repository has several Gradle subprojects:
 
 ~~~text
 workspace/
@@ -12,38 +12,38 @@ workspace/
 └── settings.gradle.kts
 ~~~
 
-Mỗi module đều cần Java 17, encoding UTF-8, một số quy định cho `JavaCompile`, cấu hình test logging và có thể cả Checkstyle, JaCoCo hoặc Maven publishing. Nhóm phát triển thường bắt đầu bằng hai cách:
+Every module needs Java 17, UTF-8 encoding, certain `JavaCompile` settings, test logging configuration, and possibly Checkstyle, JaCoCo, or Maven publishing. Development teams usually start in one of two ways:
 
-1. Sao chép cùng cấu hình vào `api/build.gradle.kts`, `core/build.gradle.kts`, `app/build.gradle.kts`.
-2. Đặt một `subprojects { ... }` hoặc `allprojects { ... }` thật lớn trong **root** `build.gradle.kts` để tự cấu hình mọi module.
+1. Copy the same configuration into `api/build.gradle.kts`, `core/build.gradle.kts`, and `app/build.gradle.kts`.
+2. Put one huge `subprojects { ... }` or `allprojects { ... }` block in the **root** `build.gradle.kts` to configure every module automatically.
 
-Cách 1 làm cấu hình trùng lặp. Cách 2 nhìn có vẻ tập trung hơn nhưng khiến **root project trực tiếp can thiệp vào mutable state của project khác**. Khi số module tăng, cấu hình chéo khó truy nguồn, tạo coupling lúc configuration và có thể xung đột với các tính năng như Configuration on Demand hoặc **Isolated Projects**.
+Approach 1 duplicates configuration. Approach 2 looks centralized, but causes the **root project to reach directly into the mutable state of other projects**. As the module count grows, cross-project configuration becomes hard to trace, creates configuration-time coupling, and can conflict with features like Configuration on Demand or **Isolated Projects**.
 
-**Giải pháp nên ưu tiên:** đóng các quy ước dùng chung vào **convention plugin**, rồi để **từng subproject tự áp dụng plugin** bằng `plugins { id("...") }`. Phần riêng của mỗi module vẫn ở build script của chính nó.
+**The preferred solution:** package shared conventions into a **convention plugin**, then let **each subproject apply the plugin itself** via `plugins { id("...") }`. Each module's unique parts stay in its own build script.
 
-Bài học thuộc nhóm **Build nhiều dự án** của module Build Tool Gradle, tập trung vào cách **thay cấu hình chéo bằng convention plugin**, không chỉ hướng dẫn viết một plugin cho vui. Cuối bài có project Java 17 đa module chạy được, quy trình chuyển đổi từ `subprojects`, diagnostics và bài tập thực hành.
+This lesson belongs to the **Multi-Project Builds** section of the Build Tool Gradle module, focusing on **replacing cross-project configuration with a convention plugin**, not just writing a plugin for its own sake. It includes a runnable multi-module Java 17 project, a step-by-step migration guide from `subprojects`, diagnostics, and practice exercises.
 
-### 1.1. Kết quả học tập
+### 1.1. Learning outcomes
 
-Sau bài học, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-- Giải thích **cross-project configuration**, mutable Project state và vì sao `subprojects/allprojects` có thể gây hidden configuration.
-- Phân biệt **một convention plugin** với Gradle core plugin, external plugin, version catalog, `buildSrc` và included build `build-logic`.
-- Tạo một **precompiled Kotlin DSL script plugin** trong `build-logic/src/main/kotlin`.
-- Đăng ký plugin để các modules tìm thấy bằng `pluginManagement { includeBuild("build-logic") }`.
-- Áp dụng plugin trong **từng module** bằng `plugins { id("acme.java-conventions") }`.
-- Đặt quy ước Java toolchain, compiler release, encoding và test task trong plugin, không cấu hình chéo từ root.
-- Giữ `api`/`implementation`, application `mainClass` và dependencies riêng ở đúng project.
-- Chạy project Java 17 gồm `:api`, `:core` và `:app` không có third-party runtime dependency; đọc stdout chính xác.
-- Biết khi nào cần dùng `kotlin-dsl`, buildSrc, included build hoặc binary plugin.
-- Phân biệt **Configuration Cache**, **Isolated Projects**, parallel execution và build performance.
-- Kiểm tra plugin discovery, task configuration và hành vi sau khi migration.
+- Explain **cross-project configuration**, mutable `Project` state, and why `subprojects`/`allprojects` can cause hidden configuration.
+- Distinguish **a convention plugin** from Gradle core plugins, external plugins, version catalogs, `buildSrc`, and included builds (`build-logic`).
+- Create a **precompiled Kotlin DSL script plugin** in `build-logic/src/main/kotlin`.
+- Register the plugin so modules can find it via `pluginManagement { includeBuild("build-logic") }`.
+- Apply the plugin in **each module** via `plugins { id("acme.java-conventions") }`.
+- Configure Java toolchain, compiler release, encoding, and test tasks inside the plugin without cross-configuring from root.
+- Keep `api`/`implementation`, application `mainClass`, and module-specific dependencies in the right projects.
+- Run a Java 17 project consisting of `:api`, `:core`, and `:app` with no third-party runtime dependencies and verify exact stdout.
+- Know when to use `kotlin-dsl`, `buildSrc`, an included build, or a binary plugin.
+- Distinguish **Configuration Cache**, **Isolated Projects**, parallel execution, and build performance.
+- Verify plugin discovery, task configuration, and post-migration behavior.
 
-## 2. Nắm khái niệm Gradle build và Project trước khi refactor
+## 2. Understanding Gradle Builds and Projects Before Refactoring
 
-### 2.1. Một build có nhiều project
+### 2.1. One build contains multiple projects
 
-`settings.gradle.kts` là điểm khai báo cấu trúc của multi-project build:
+`settings.gradle.kts` is where the structure of a multi-project build is declared:
 
 ~~~kotlin
 rootProject.name = "multi-project-demo"
@@ -51,7 +51,7 @@ rootProject.name = "multi-project-demo"
 include(":api", ":core", ":app")
 ~~~
 
-Sau đó Gradle có các project paths:
+Gradle then has the project paths:
 
 ~~~text
 :
@@ -60,20 +60,20 @@ Sau đó Gradle có các project paths:
 :app
 ~~~
 
-`:api:compileJava` là task `compileJava` trong project `:api`, khác `:core:compileJava` và `:app:compileJava`.
+`:api:compileJava` is task `compileJava` inside project `:api`, distinct from `:core:compileJava` and `:app:compileJava`.
 
-- **Project** có plugins, extensions, tasks, configurations, dependencies, repositories và properties riêng.
-- **Root project** là một project trong cùng build, không phải “owner có quyền cấu hình tùy ý mọi project mà không gây coupling”.
-- **Included build** là một build khác tham gia composite build; khác với subproject được đưa vào bằng `include(...)`.
-- **Build logic** là code cấu hình Gradle, có thể nằm trong build scripts hoặc được đóng vào plugins.
+- **Project**: has its own plugins, extensions, tasks, configurations, dependencies, repositories, and properties.
+- **Root project**: is one project within the same build, not an “owner permitted to arbitrarily mutate every project without coupling”.
+- **Included build**: is another build participating in a composite build; distinct from a subproject added via `include(...)`.
+- **Build logic**: code configuring Gradle, which can reside in build scripts or be packaged into plugins.
 
-Cấu hình của một project nên được thực hiện **trong project đó** thông qua plugin hoặc build script mà nó áp dụng.
+A project's configuration should happen **inside that project** via the plugins or build script it applies.
 
-### 2.2. Configuration phase là nơi cross-project coupling nảy sinh
+### 2.2. The configuration phase is where cross-project coupling originates
 
-Một build Gradle có initialization, configuration và execution. `subprojects { ... }` trong root build script được chạy lúc configuration để tác động các project con.
+A Gradle build has initialization, configuration, and execution phases. `subprojects { ... }` in the root build script executes during configuration to mutate child projects.
 
-Nếu root script viết:
+If the root script writes:
 
 ~~~kotlin
 subprojects {
@@ -83,15 +83,15 @@ subprojects {
 }
 ~~~
 
-thì root build script đang cấu hình **tasks của các project khác**. Đoạn trên là **ví dụ anti-pattern**, có thể cần import `JavaCompile` và có thể vẫn hoạt động trong một số build thông thường. Vấn đề không chỉ là syntax, mà là **ai sửa state của ai**.
+then the root build script is configuring **tasks belonging to other projects**. The snippet above is an **anti-pattern example**—it may require importing `JavaCompile` and may still work in ordinary builds. The issue is not merely syntax, but **who mutates whose state**.
 
-Một subproject mở file `core/build.gradle.kts` sẽ không nhìn thấy toàn bộ logic bị root “tiêm” vào. Cấu hình có thể phụ thuộc vào thứ tự áp plugin, callbacks và thông tin từ project khác.
+A developer opening `core/build.gradle.kts` will not see all the logic root “injected” into it. Configuration can end up depending on plugin application order, callbacks, and state from other projects.
 
-## 3. Vì sao không tiếp tục dùng subprojects/allprojects cho quy ước?
+## 3. Why Stop Using `subprojects`/`allprojects` for Conventions?
 
-### 3.1. Ví dụ trước khi migration
+### 3.1. Pre-migration example
 
-Một root `build.gradle.kts` cũ có thể trông như sau:
+An older root `build.gradle.kts` might look like:
 
 ~~~kotlin
 import org.gradle.api.plugins.JavaPluginExtension
@@ -116,45 +116,45 @@ subprojects {
 }
 ~~~
 
-Đây là **mẫu cũ để phân tích và thay thế**, không phải cấu hình nên copy vào bài lab cuối. Nó đặt Java plugin và quy ước cho mọi subproject, kể cả module không phải Java trong tương lai.
+This is an **old pattern to analyze and replace**, not configuration to copy into the final lab. It forces the Java plugin and rules onto every subproject, including future non-Java modules.
 
-### 3.2. Vấn đề thực tế
+### 3.2. Practical problems
 
-| Vấn đề | Hậu quả |
+| Problem | Consequence |
 | --- | --- |
-| **Hidden configuration** | Xem `core/build.gradle.kts` không biết cấu hình nào đến từ root |
-| **Không có opt-in rõ** | Module mới có thể bị áp Java rules dù nó là docs/tooling/native project |
-| **Coupling lúc configuration** | Root tham chiếu/đổi state project con, khó phân tách configuration |
-| **Thứ tự apply/plugin** | Có thể cần `plugins.withId`/`afterEvaluate` để đợi plugin khác |
-| **Khó tái sử dụng** | Copy block root sang repo khác vẫn phụ thuộc project structure |
-| **Khó test độc lập** | Build logic không có plugin ID/điểm kiểm thử rõ ràng |
-| **Khó quy định ownership** | Team module không biết mình đang bị root chỉnh những task nào |
-| **Isolated Projects** | Cross-project mutable state access vi phạm constraints của chế độ này |
-| **Configuration avoidance** | Eager lookups/callbacks không tốt có thể buộc cấu hình tasks sớm |
+| **Hidden configuration** | Reading `core/build.gradle.kts` does not reveal what configuration came from root |
+| **No explicit opt-in** | New modules get Java rules even if they are docs/tooling/native projects |
+| **Configuration-time coupling** | Root references/mutates child state, making configuration hard to decouple |
+| **Plugin/apply ordering** | May require `plugins.withId`/`afterEvaluate` to wait for other plugins |
+| **Hard to reuse** | Copying the root block to another repo still depends on project structure |
+| **Hard to test independently** | Build logic has no clear plugin ID or test entrypoint |
+| **Unclear ownership** | Module teams do not know which of their tasks root is modifying |
+| **Isolated Projects** | Cross-project mutable state access violates this mode's constraints |
+| **Configuration avoidance** | Poorly written eager lookups/callbacks can force early task configuration |
 
-Không phải một `subprojects { }` nhỏ sẽ luôn làm build thông thường **fail**. Gradle vẫn hỗ trợ cú pháp đó. Khuyến nghị là **không dùng nó làm cơ chế chia sẻ quy ước**, bởi coupling tiềm ẩn và giới hạn khả năng tối ưu hóa.
+A small `subprojects { }` block will not always cause a standard build to **fail**. Gradle still supports the syntax. The recommendation is **not to use it as the mechanism for sharing conventions**, because of implicit coupling and optimization limits.
 
-### 3.3. allprojects khác subprojects thế nào?
+### 3.3. How does `allprojects` differ from `subprojects`?
 
-- `allprojects { ... }` tác động root project **và** các subprojects.
-- `subprojects { ... }` tác động các descendants mà callback áp dụng.
-- Cả hai là cách cấu hình scope rộng từ một project owner.
-- Không có nghĩa “dùng `allprojects` cho đồng nhất sẽ tự tốt hơn `subprojects`”.
+- `allprojects { ... }` affects the root project **and** subprojects.
+- `subprojects { ... }` affects descendants to which the callback applies.
+- Both configure a broad scope from an owning project.
+- Using `allprojects` “for uniformity” is not automatically better than `subprojects`.
 
-Nếu root chính nó không có Java source, việc ép `java` cho root có thể tạo tasks không cần thiết, gây nhiễu `tasks`/`build`/`check`. Convention plugin cho phép **module nào cần thì tự apply**.
+If root itself has no Java sources, forcing `java` onto root creates unneeded tasks and clutters `tasks`/`build`/`check`. Convention plugins let **only the modules that need it opt in**.
 
-## 4. Convention plugin là gì?
+## 4. What Is a Convention Plugin?
 
-Một **convention plugin** là Gradle plugin chứa các quyết định, defaults và quy ước dùng chung của tổ chức/build. Nó có thể:
+A **convention plugin** is a Gradle plugin encapsulating an organization's or build's shared decisions, defaults, and conventions. It can:
 
-- Áp dụng core plugin `java`, `java-library`, `application` hoặc plugin bên ngoài.
-- Đặt Java toolchain/release/encoding.
-- Cấu hình JUnit/Test, JaCoCo/Checkstyle, archives, compiler options.
-- Cấu hình các default dependencies hay version constraints hợp lệ.
-- Thêm tasks/checks/extensions phục vụ chính sách build.
-- Kết nối các task outputs và verification logic vào lifecycle tasks.
+- Apply core plugins like `java`, `java-library`, `application`, or external plugins.
+- Set Java toolchain/release/encoding.
+- Configure JUnit/Test, JaCoCo/Checkstyle, archives, and compiler options.
+- Configure valid default dependencies or version constraints.
+- Add tasks, checks, or extensions supporting build policies.
+- Wire task outputs and verification logic into lifecycle tasks.
 
-Khi một subproject ghi:
+When a subproject writes:
 
 ~~~kotlin
 plugins {
@@ -162,23 +162,23 @@ plugins {
 }
 ~~~
 
-nó **tự yêu cầu** quy ước. Build script cho thấy rõ module đang áp policy nào. Plugin chỉ tác động state của **project đã apply nó**, không cần root tự gọi `project(":core").tasks...` để sửa module khác.
+it **explicitly requests** the conventions. The build script makes clear which policies the module applies. The plugin mutates only the state of the **project that applied it**, without root calling `project(":core").tasks...` to alter another module.
 
-### 4.1. Convention không phải “bắt buộc không được override”
+### 4.1. Convention does not mean “forbidden to override”
 
-Từ “convention” thường diễn đạt **giá trị mặc định có thể điều chỉnh**. Tuy nhiên một plugin cũng có thể enforce policy nếu team cần, ví dụ bắt buộc tests chạy trên JDK17.
+The word “convention” typically conveys **adjustable defaults**. However, a plugin can also enforce a policy if the team requires it—for example, mandating that tests run on JDK 17.
 
-Phân biệt:
+Distinguish:
 
-- **Default**: cung cấp fallback và cho phép module override qua `Property.convention(...)`.
-- **Enforced rule**: cấu hình hoặc validation được thiết kế để từ chối override sai.
-- **Per-module decision**: điều không dùng chung, ví dụ application main class hoặc dependency cụ thể, nên nằm tại module.
+- **Default**: supplies a fallback and lets modules override via `Property.convention(...)`.
+- **Enforced rule**: configuration or validation designed to reject invalid overrides.
+- **Per-module decision**: non-shared details, such as an application's main class or module-specific dependencies, belong in the module.
 
-Không đưa mọi thứ vào convention plugin rồi khóa toàn bộ build. Mục tiêu là **giảm trùng lặp nhưng giữ kiến trúc dễ đọc**.
+Do not cram everything into a convention plugin and lock down the entire build. The goal is **reducing duplication while keeping architecture readable**.
 
-### 4.2. Convention plugin khác version catalog
+### 4.2. Convention plugin vs. version catalog
 
-`gradle/libs.versions.toml` lưu **aliases và versions** của libraries/plugins, ví dụ:
+`gradle/libs.versions.toml` stores **aliases and versions** of libraries/plugins, for example:
 
 ~~~toml
 [versions]
@@ -188,43 +188,43 @@ junit = "5.11.4"
 junit-jupiter = { module = "org.junit.jupiter:junit-jupiter", version.ref = "junit" }
 ~~~
 
-Version catalog **không tự áp plugin hay dependencies vào mọi subproject**. Nó giúp build scripts nói “dependency nào và version nào”; convention plugin nói “khi module thuộc loại Java library, áp những cấu hình nào”.
+A version catalog **does not automatically apply plugins or dependencies to every subproject**. It lets build scripts say “which dependency and which version”; a convention plugin says “when a module is a Java library, apply these configurations”.
 
-Hai cơ chế bổ sung nhau:
+The two mechanisms complement each other:
 
 ~~~text
-Version catalog: tên/version được công khai thống nhất
-Convention plugin: cách project được cấu hình
-Subproject: quyết định áp plugin gì + dependencies riêng
+Version catalog: standardized, published names/versions
+Convention plugin: how a project is configured
+Subproject: decides which plugins to apply + module-specific dependencies
 ~~~
 
-### 4.3. Convention plugin khác binary plugin
+### 4.3. Convention plugin vs. binary plugin
 
-- **Precompiled script plugin**: file `*.gradle.kts` hoặc `*.gradle` được Gradle compile thành plugin, tốt cho quy ước DSL vừa phải.
-- **Binary plugin**: class `Plugin<Project>` bằng Java/Kotlin/Groovy, hữu ích khi logic phức tạp, nhiều custom task types, APIs, test và publishing.
-- **External plugin**: plugin từ plugin repository; có thể được áp **bên trong convention plugin** nếu có đúng dependency/classpath.
-- **Core plugin**: `java`, `java-library`, `application` có sẵn trong Gradle distribution.
+- **Precompiled script plugin**: a `*.gradle.kts` or `*.gradle` file compiled by Gradle into a plugin; great for moderate DSL conventions.
+- **Binary plugin**: a `Plugin<Project>` class in Java/Kotlin/Groovy; useful when logic is complex with custom task types, APIs, tests, and publishing.
+- **External plugin**: a plugin from a plugin repository; can be applied **inside a convention plugin** if placed properly on its dependency classpath.
+- **Core plugin**: `java`, `java-library`, `application` built into the Gradle distribution.
 
-Bài lab dùng **precompiled Kotlin DSL script plugin** vì đây là cách ngắn, rõ và phổ biến để gom shared build logic.
+The lab uses a **precompiled Kotlin DSL script plugin** because it is concise, clear, and widely used for consolidating shared build logic.
 
-## 5. Chọn buildSrc hay included build build-logic?
+## 5. Choosing `buildSrc` vs. Included Build `build-logic`
 
-Có hai vị trí thường dùng để giữ convention plugins.
+There are two common places to keep convention plugins.
 
-| Đặc điểm | `buildSrc` | Included build `build-logic` |
+| Characteristic | `buildSrc` | Included Build `build-logic` |
 | --- | --- | --- |
-| Cơ chế | Gradle tự nhận diện thư mục đặc biệt ở root | Root build đăng ký composite/included plugin build |
-| Build file riêng | `buildSrc/build.gradle.kts` | `build-logic/build.gradle.kts` |
-| Plugins source | `buildSrc/src/main/kotlin/*.gradle.kts` | `build-logic/src/main/kotlin/*.gradle.kts` |
-| Thêm vào build chính | Tự động, không cần `includeBuild` | Dùng `pluginManagement { includeBuild("build-logic") }` để resolve plugin IDs |
-| Classpath | Build logic classes rộng rãi có trên main buildscript classpath | Plugin được đưa vào khi resolution từ included plugin build |
-| Tính modular | Dễ bắt đầu, ít setup | Boundary rõ hơn cho build logic riêng |
-| Khi sửa build logic | Có thể invalidate configuration của nhiều scripts | Cũng có cost rebuild/cache invalidation; có thể modular hóa |
-| Dùng khi | Project nhỏ/đang học | Multi-project lớn, nhiều convention plugins |
+| Mechanism | Gradle auto-recognizes a special directory at root | Root build registers a composite/included plugin build |
+| Own build file | `buildSrc/build.gradle.kts` | `build-logic/build.gradle.kts` |
+| Plugin sources | `buildSrc/src/main/kotlin/*.gradle.kts` | `build-logic/src/main/kotlin/*.gradle.kts` |
+| Adding to main build | Automatic, no `includeBuild` needed | Uses `pluginManagement { includeBuild("build-logic") }` to resolve plugin IDs |
+| Classpath | Build-logic classes broadly placed on main buildscript classpath | Plugins resolved as requested from the included plugin build |
+| Modularity | Easy to start, minimal setup | Clearer boundary for isolated build logic |
+| Editing build logic | Can invalidate configuration of many scripts | Also incurs rebuild/cache invalidation; easier to modularize |
+| When to use | Small/learning projects | Large multi-projects, multiple convention plugins |
 
-**Không có một lựa chọn tuyệt đối.** Một dự án nhỏ có thể dùng `buildSrc` hiệu quả. Với bài học “thay cấu hình chéo trong multi-project”, `build-logic` là ví dụ chính vì giúp thấy một build riêng, plugin ID rõ và không cần root chạm state subprojects.
+**Neither choice is absolute.** A small project can use `buildSrc` effectively. For a lesson on “replacing cross-project configuration in multi-project builds”, `build-logic` serves as the primary example because it shows an explicit separate build, clear plugin IDs, and no need for root to touch subproject state.
 
-### 5.1. Included build không phải subproject
+### 5.1. An included build is not a subproject
 
 ~~~kotlin
 pluginManagement {
@@ -232,19 +232,19 @@ pluginManagement {
 }
 ~~~
 
-Lệnh này đăng ký build chứa plugins để Gradle **resolve plugin IDs** trong `plugins { }`. Nó **khác**:
+This registers the plugin-containing build so Gradle **resolves plugin IDs** in `plugins { }`. It is **different from**:
 
 ~~~kotlin
 include(":build-logic")
 ~~~
 
-Dòng thứ hai biến build-logic thành subproject của main build, **không phải** cấu hình khuyến nghị để plugin compilation/publishing trong ví dụ này.
+The second line turns `build-logic` into a subproject of the main build, which is **not** the recommended setup for plugin compilation/publishing in this example.
 
-Với một build `build-logic` riêng, nó có `settings.gradle.kts`/`build.gradle.kts`, classpath và dependency resolution riêng. Không tự giả định catalog/repositories của root được chia sẻ hoàn toàn sang included build.
+Because `build-logic` is a separate build, it has its own `settings.gradle.kts`/`build.gradle.kts`, classpath, and dependency resolution. Do not assume root's catalogs/repositories are automatically shared into the included build.
 
-## 6. Kiến trúc mục tiêu của bài thực hành
+## 6. Target Architecture of the Practice Lab
 
-Chúng ta sẽ tạo:
+We will create:
 
 ~~~text
 convention-plugin-lab/
@@ -267,22 +267,22 @@ convention-plugin-lab/
     └── src/main/java/demo/app/Main.java
 ~~~
 
-**Chủ ý của ví dụ:**
+**Design intent of the example:**
 
-- `build-logic` là included build tạo một plugin **`acme.java-conventions`**.
-- Cả `:api`, `:core` và `:app` tự apply plugin đó.
-- `:api`, `:core` là Java libraries, áp riêng `java-library`.
-- `:app` là application, áp riêng `application` và đặt `mainClass`.
-- Cả ba modules dùng Java 17 toolchain, `options.release=17`, UTF-8, cùng Test-task defaults từ plugin.
-- Chỉ dùng **project dependencies** trong main build; không cần Maven Central cho application runtime.
-- `:core` khai báo `api(project(":api"))` vì return type công khai dùng `Message`.
-- `:app` chỉ cần `implementation(project(":core"))`.
-- Không có root `subprojects`/`allprojects` block.
-- Có Java `main` chạy được và stdout chính xác.
+- `build-logic` is an included build producing a plugin **`acme.java-conventions`**.
+- `:api`, `:core`, and `:app` each apply that plugin themselves.
+- `:api` and `:core` are Java libraries, applying `java-library` individually.
+- `:app` is an application, applying `application` individually and setting `mainClass`.
+- All three modules share Java 17 toolchain, `options.release=17`, UTF-8, and Test-task defaults from the plugin.
+- Main build uses only **project dependencies**; no Maven Central needed for application runtime.
+- `:core` declares `api(project(":api"))` because its public return type uses `Message`.
+- `:app` needs only `implementation(project(":core"))`.
+- No root `subprojects`/`allprojects` blocks.
+- Runnable Java `main` with exact stdout.
 
-## 7. settings.gradle.kts của root build
+## 7. `settings.gradle.kts` of the Root Build
 
-Tạo `settings.gradle.kts` ở root:
+Create `settings.gradle.kts` at root:
 
 ~~~kotlin
 pluginManagement {
@@ -294,41 +294,41 @@ rootProject.name = "convention-plugin-lab"
 include(":api", ":core", ":app")
 ~~~
 
-Giải thích:
+Explanation:
 
-1. `pluginManagement` được khai báo đầu settings để Gradle biết nguồn giải quyết plugins.
-2. `includeBuild("build-logic")` đưa plugins từ included build vào plugin resolution.
-3. `rootProject.name` đặt tên root.
-4. `include(...)` tạo đúng ba **subprojects** của main build.
-5. Không có lệnh `apply(plugin=...)` nào tự gán Java convention cho tất cả project; từng module sẽ opt-in.
+1. `pluginManagement` is declared at the top of settings so Gradle knows where to resolve plugins.
+2. `includeBuild("build-logic")` exposes plugins from the included build to plugin resolution.
+3. `rootProject.name` names the root.
+4. `include(...)` registers exactly three **subprojects** of the main build.
+5. No `apply(plugin=...)` forces Java conventions onto every project; each module opts in.
 
-Với plugins bên ngoài, `pluginManagement.repositories` có thể cần cấu hình `gradlePluginPortal()`/mirror doanh nghiệp. Trong bài lab, plugin `acme.java-conventions` đến từ included build và plugin Java là core plugin có sẵn.
+For external plugins, `pluginManagement.repositories` may need `gradlePluginPortal()` or a corporate mirror. In this lab, `acme.java-conventions` comes from the included build and Java plugins are built-in core plugins.
 
-### 7.1. Root build.gradle.kts có cần không?
+### 7.1. Is root `build.gradle.kts` needed?
 
-Với bài lab này **không cần**. Root chỉ chịu trách nhiệm settings và cấu trúc; mỗi subproject tự áp plugin và dependencies. Có thể tạo `build.gradle.kts` rỗng nếu quy trình repository mong muốn, nhưng không cần ép root có logic cấu hình chéo.
+For this lab, **no**. Root only owns settings and topology; each subproject applies its own plugins and dependencies. You can create an empty `build.gradle.kts` if repository conventions expect one, but never force cross-project configuration logic into root.
 
-Root không phải nơi duy nhất chứa “cấu hình chung”; **cấu hình chung nay nằm trong plugin code**, còn root settings là nơi quyết định topology.
+Root is no longer the sole holder of “shared configuration”; **shared configuration now lives in plugin code**, while root settings defines topology.
 
-## 8. Included build: build-logic/settings.gradle.kts
+## 8. Included Build: `build-logic/settings.gradle.kts`
 
-Tạo:
+Create:
 
 ~~~kotlin
 rootProject.name = "build-logic"
 ~~~
 
-Tên build giúp nhận diện nó trong logs/tooling. Nó có lifecycle/configuration riêng và không biến `build-logic` thành `:build-logic` của main build.
+Naming the build helps identify it in logs and tooling. It has its own lifecycle/configuration and does not turn `build-logic` into `:build-logic` of the main build.
 
-### 8.1. Plugin repository của included build
+### 8.1. Plugin repository for the included build
 
-Một included build có thể cần repository cho plugin/tooling dependencies của chính nó. Trong `build-logic/build.gradle.kts` sẽ có `gradlePluginPortal()`, ngay cả khi main application không có external runtime dependencies.
+An included build may need repositories for its own plugin/tooling dependencies. `build-logic/build.gradle.kts` includes `gradlePluginPortal()`, even when the main application has no external runtime dependencies.
 
-Nếu tổ chức chặn Internet, configure plugin repository mirror/caches ở môi trường nội bộ. Không mặc định “không có library dependency” nghĩa **Gradle distribution/Kotlin DSL tooling** không cần resolve hoặc đã được cache trên mọi máy.
+If your organization restricts Internet access, configure plugin repository mirrors/caches for your internal environment. Do not assume “no library dependencies” means **Gradle distribution / Kotlin DSL tooling** never needs resolution or is pre-cached on every machine.
 
-## 9. build-logic/build.gradle.kts
+## 9. `build-logic/build.gradle.kts`
 
-Tạo file:
+Create the file:
 
 ~~~kotlin
 plugins {
@@ -340,29 +340,29 @@ repositories {
 }
 ~~~
 
-**Cú pháp đặc biệt:** ``kotlin-dsl`` ở đây là Kotlin DSL backtick plugin accessor. Trong nội dung Markdown, dòng hiển thị trong code block phải là backticks quanh tên `kotlin-dsl` (không phải quotes hay string `"kotlin-dsl"`).
+**Special syntax:** `` `kotlin-dsl` `` here is the Kotlin DSL backtick plugin accessor. In the rendered Markdown code block, it must appear with backticks around `kotlin-dsl` (not quotes or a string `"kotlin-dsl"`).
 
-Plugin `kotlin-dsl` thêm hỗ trợ biên dịch **precompiled Kotlin script plugins** từ `src/main/kotlin`. Gradle compile các script đó thành plugin classes và tạo plugin IDs từ filename.
+The `kotlin-dsl` plugin adds support for compiling **precompiled Kotlin script plugins** from `src/main/kotlin`. Gradle compiles those scripts into plugin classes and derives plugin IDs from filenames.
 
-**Không dùng** `id("org.jetbrains.kotlin.jvm")` chỉ để tạo Java convention plugin; `kotlin-dsl` là plugin phù hợp cho build logic Kotlin DSL của Gradle.
+**Do not use** `id("org.jetbrains.kotlin.jvm")` alone just to author a Java convention plugin; `kotlin-dsl` is the right plugin for Gradle Kotlin DSL build logic.
 
-### 9.1. Có cần gradlePlugin block không?
+### 9.1. Is a `gradlePlugin` block needed?
 
-**Không** cho ví dụ precompiled script plugin này. Khi dùng `kotlin-dsl`, Gradle tạo plugin implementation và ID từ file `acme.java-conventions.gradle.kts`. Với binary plugin tự viết, có thể cần khai báo `gradlePlugin { plugins { ... } }` hoặc cơ chế đăng ký tương ứng; đó là workflow khác.
+**No** for this precompiled script plugin example. With `kotlin-dsl`, Gradle generates the plugin implementation and ID from `acme.java-conventions.gradle.kts`. For hand-written binary plugins, you may need `gradlePlugin { plugins { ... } }` or equivalent registration; that is a different workflow.
 
-### 9.2. Vì sao chưa có dependency ngoài?
+### 9.2. Why are there no external dependencies yet?
 
-Convention plugin của bài chỉ áp dụng **core Java plugin** và APIs Gradle chuẩn, nên không cần `implementation("some.external.plugin:...")`. Nếu sau này thêm một external Gradle plugin trong precompiled script, phải đặt artifact plugin implementation lên classpath của `build-logic`; xem mục 17.
+This lesson's convention plugin only applies the **core Java plugin** and standard Gradle APIs, so it needs no `implementation("some.external.plugin:...")`. If you later apply an external Gradle plugin inside a precompiled script, that plugin's implementation artifact must be on `build-logic`'s classpath; see section 20.
 
-## 10. Convention plugin: acme.java-conventions.gradle.kts
+## 10. Convention Plugin: `acme.java-conventions.gradle.kts`
 
-Đường file phải chính xác:
+The file path must be exact:
 
 ~~~text
 build-logic/src/main/kotlin/acme.java-conventions.gradle.kts
 ~~~
 
-Nội dung **đầy đủ**:
+**Complete** content:
 
 ~~~kotlin
 import org.gradle.api.tasks.compile.JavaCompile
@@ -395,36 +395,36 @@ tasks.withType<Test>().configureEach {
 }
 ~~~
 
-Đây là một **precompiled script plugin** áp dụng cho **Project** (file suffix `.gradle.kts`, không phải `.settings.gradle.kts`). Nó đã:
+This is a **precompiled script plugin** targeting **Project** (suffix `.gradle.kts`, not `.settings.gradle.kts`). It:
 
-1. Áp dụng Gradle core plugin `java` vào **project đang apply convention**.
-2. Thiết lập Java toolchain 17.
-3. Thiết lập `JavaCompile.options.release` 17 để kiểm soát Java source/JDK API target và class.major=61.
-4. Thiết lập source encoding UTF-8 cho JavaCompile.
-5. Cấu hình mọi `Test` task trong project với heap 512 MiB và chỉ in FAILED/SKIPPED events cùng full stacktrace format.
-6. Sử dụng `tasks.withType<...>().configureEach` để tránh eager iteration và bao gồm Test tasks được thêm sau.
-7. Không tham chiếu root/subproject khác.
-8. Không tự thêm test framework/dependencies vào mọi project; phần nào thật sự có JUnit tests sẽ khai báo JUnit và `useJUnitPlatform()` đúng nơi hoặc tách một test convention plugin.
+1. Applies the core Gradle `java` plugin to **the project applying the convention**.
+2. Sets the Java 17 toolchain.
+3. Sets `JavaCompile.options.release` to 17 to control Java source/JDK API targets and class major version 61.
+4. Sets source encoding to UTF-8 for `JavaCompile`.
+5. Configures every `Test` task in the project with a 512 MiB heap and logs only FAILED/SKIPPED events with full stacktrace format.
+6. Uses `tasks.withType<...>().configureEach` to avoid eager iteration and cover `Test` tasks added later.
+7. Never references root or other subprojects.
+8. Does not inject test frameworks/dependencies into every project; modules that actually have JUnit tests declare JUnit and `useJUnitPlatform()` where appropriate, or use a separate test convention plugin.
 
-### 10.1. Plugin ID đến từ filename
+### 10.1. Plugin ID comes from the filename
 
-Vì file mang tên:
+Because the file is named:
 
 ~~~text
 acme.java-conventions.gradle.kts
 ~~~
 
-và **không có `package` declaration**, Gradle cung cấp plugin ID:
+and has **no `package` declaration**, Gradle generates the plugin ID:
 
 ~~~text
 acme.java-conventions
 ~~~
 
-Nếu file chỉ mang tên `java-conventions.gradle.kts`, plugin ID tương ứng là `java-conventions`. Nếu dùng package declaration, prefix ID có thể thay theo package. Trong bài lab, luôn thống nhất filename và plugin ID ở cả ba modules.
+If the file were named simply `java-conventions.gradle.kts`, the plugin ID would be `java-conventions`. Adding a `package` declaration changes the ID prefix according to the package. In the lab, keep the filename and plugin ID consistent across all three modules.
 
-### 10.2. Plugin áp dụng cho project nào?
+### 10.2. Which project does the plugin apply to?
 
-Khi `:core` có:
+When `:core` has:
 
 ~~~kotlin
 plugins {
@@ -432,25 +432,25 @@ plugins {
 }
 ~~~
 
-script được execute với **Project `:core` làm target**; `tasks`/`java`/`plugins` bên trong là của `:core`. Cùng plugin apply ở `:api` thì chạy với Project `:api`. Đây là khác biệt cốt lõi so với root duyệt toàn bộ subprojects và chỉnh state từ ngoài.
+the script executes with **Project `:core` as its target**; `tasks`, `java`, and `plugins` inside it belong to `:core`. Applying the same plugin in `:api` runs it with Project `:api` as target. That is the core difference from root iterating over all subprojects and mutating their state from outside.
 
-### 10.3. Vì sao apply core Java plugin ở đây?
+### 10.3. Why apply the core Java plugin here?
 
-Convention đặt toolchain và tasks cho Java projects nên chủ động `plugins { id("java") }`. Sau đó module có thể áp plugin chuyên biệt:
+The convention configures Java toolchains and tasks, so it explicitly declares `plugins { id("java") }`. Modules can then apply specialized plugins:
 
-- `java-library` khi có API consumers.
-- `application` khi có `mainClass`/distribution.
-- Có thể chỉ dùng Java plugin nếu module là Java project không cần library/application features.
+- `java-library` when there are API consumers.
+- `application` when there is a `mainClass`/distribution.
+- Or just the Java plugin if a module is a plain Java project needing neither library nor application features.
 
-Những plugin chuyên biệt áp Java support theo chính sách Gradle, việc áp `java` thêm một lần không tạo hai hệ Java tasks. Tuy nhiên điều quan trọng là **các modules tự nói rõ vai trò** qua chính plugin block.
+Specialized plugins apply Java support per Gradle's model, and applying `java` once more does not create duplicate Java task suites. Importantly, **each module states its role clearly** in its own `plugins` block.
 
-### 10.4. Không áp Java convention cho thư mục build-logic
+### 10.4. Do not apply the Java convention to `build-logic`
 
-`build-logic` là một build chứa plugins, dùng `kotlin-dsl`. Không dùng `allprojects { apply(plugin="acme.java-conventions") }` để tự gán Java convention cho nó. Build-logic có toolchain/requirements riêng của Gradle plugin compilation.
+`build-logic` is a build holding plugins and uses `kotlin-dsl`. Do not use `allprojects { apply(plugin="acme.java-conventions") }` to force Java conventions onto it. `build-logic` has its own Gradle plugin compilation toolchain and requirements.
 
-## 11. api/build.gradle.kts và Java record
+## 11. `api/build.gradle.kts` and the Java Record
 
-Tạo `api/build.gradle.kts`:
+Create `api/build.gradle.kts`:
 
 ~~~kotlin
 plugins {
@@ -459,9 +459,9 @@ plugins {
 }
 ~~~
 
-Không còn lặp lại `java.toolchain`, `options.release`, `options.encoding` hoặc Test logging.
+No repetition of `java.toolchain`, `options.release`, `options.encoding`, or test logging.
 
-Tạo `api/src/main/java/demo/api/Message.java`:
+Create `api/src/main/java/demo/api/Message.java`:
 
 ~~~java
 package demo.api;
@@ -470,17 +470,17 @@ public record Message(String value) {
 }
 ~~~
 
-`record` là Java feature phù hợp JDK17. Project `:api` là một thư viện đơn giản công bố public type `Message`.
+`record` is a Java feature valid on JDK 17. Project `:api` is a simple library exposing the public type `Message`.
 
-**Không cần external dependency** nên `api/build.gradle.kts` không có `repositories` và `dependencies`. Nếu library có dependencies thật, chỉ khai báo các dependency đặc thù của module tại đây.
+**No external dependencies are needed**, so `api/build.gradle.kts` omits `repositories` and `dependencies`. When a library has real dependencies, declare only module-specific dependencies here.
 
-### 11.1. Vì sao có cả java-library và convention?
+### 11.1. Why apply both `java-library` and the convention?
 
-`java-library` nói **module này là Java library** với `api` và `implementation` scopes, outgoing compile/runtime variants. `acme.java-conventions` nói **mọi Java module áp convention dùng các defaults của team**. Không nên buộc application module thành `java-library` chỉ vì muốn chia sẻ compiler options.
+`java-library` says **this module is a Java library** with `api` and `implementation` scopes plus outgoing compile/runtime variants. `acme.java-conventions` says **every Java module adopting the convention gets the team's defaults**. Do not turn an application module into a `java-library` just to share compiler options.
 
-## 12. core/build.gradle.kts và Java code
+## 12. `core/build.gradle.kts` and Java Code
 
-Tạo `core/build.gradle.kts`:
+Create `core/build.gradle.kts`:
 
 ~~~kotlin
 plugins {
@@ -493,9 +493,9 @@ dependencies {
 }
 ~~~
 
-`api(project(":api"))` thể hiện `:core` công bố public API có kiểu `Message` thuộc `:api`. Không phải dùng `implementation` chỉ để giữ mọi dependency “ẩn”; consumer compile phải biết public type đó.
+`api(project(":api"))` declares that `:core`'s public API exposes the `Message` type from `:api`. Do not use `implementation` just to keep all dependencies “hidden”; consumers compiling against it must see that public type.
 
-Tạo `core/src/main/java/demo/core/Greeter.java`:
+Create `core/src/main/java/demo/core/Greeter.java`:
 
 ~~~java
 package demo.core;
@@ -512,16 +512,16 @@ public final class Greeter {
 }
 ~~~
 
-Cấu hình này:
+With this setup:
 
-- `:core:compileJava` dùng Java17 toolchain và `--release 17` từ convention.
-- Compile classpath của `:core` chứa `:api` vì đã khai báo dependency.
-- Public return type `Message` khiến `api(project(":api"))` phù hợp.
-- Không cần root build script can thiệp vào `:core`.
+- `:core:compileJava` uses the Java 17 toolchain and `--release 17` from the convention.
+- `:core`'s compile classpath includes `:api` via the declared dependency.
+- Public return type `Message` makes `api(project(":api"))` appropriate.
+- No root build script intervention in `:core` is needed.
 
-### 12.1. Nếu sửa core thành implementation?
+### 12.1. What if `:core` used `implementation` instead?
 
-Nếu thay:
+If you change it to:
 
 ~~~kotlin
 dependencies {
@@ -529,11 +529,11 @@ dependencies {
 }
 ~~~
 
-core vẫn compile được, nhưng consumer `:app` có thể không thấy `Message` trên compile classpath dù dùng public API của `Greeter`. Đây là lỗi **dependency graph/contract**, không phải lỗi convention plugin. Convention plugin không nên tự suy đoán mọi project dependencies thành `api`.
+`core` still compiles, yet consumer `:app` may not see `Message` on its compile classpath even though it calls `Greeter`'s public API. That is a **dependency graph/contract** error, not a convention plugin bug. A convention plugin should not guess and turn every project dependency into `api`.
 
-## 13. app/build.gradle.kts và Main.java
+## 13. `app/build.gradle.kts` and `Main.java`
 
-Tạo `app/build.gradle.kts`:
+Create `app/build.gradle.kts`:
 
 ~~~kotlin
 plugins {
@@ -550,14 +550,14 @@ application {
 }
 ~~~
 
-Những phần riêng của `:app` vẫn ở chính module:
+Module-specific parts of `:app` remain inside the module itself:
 
-- Nó là ứng dụng, không phải library.
-- Nó có dependency tới `:core`.
-- Nó định nghĩa entry point `demo.app.Main`.
-- Nó tự apply convention Java17; không cần root cấu hình thay.
+- It is an application, not a library.
+- It depends on `:core`.
+- It defines entry point `demo.app.Main`.
+- It applies the Java 17 convention itself; root does not configure it on its behalf.
 
-Tạo `app/src/main/java/demo/app/Main.java`:
+Create `app/src/main/java/demo/app/Main.java`:
 
 ~~~java
 package demo.app;
@@ -576,35 +576,35 @@ public final class Main {
 }
 ~~~
 
-`Message` đến từ `:api` nhưng app chỉ khai báo `implementation(project(":core"))`: compile của app nhận API dependency qua `:core` vì core dùng `api(project(":api"))`.
+`Message` comes from `:api`, yet app declares only `implementation(project(":core"))`: app compilation receives the API dependency via `:core` because core uses `api(project(":api"))`.
 
-### 13.1. Không cần version catalog hay Maven Central cho demo
+### 13.1. No version catalog or Maven Central needed for the demo
 
-`:app`, `:core` và `:api` chỉ có project dependencies. Vì vậy main build **không** cần `mavenCentral()` để resolve Java library jars. Tuy nhiên lần đầu thực thi `kotlin-dsl` build logic có thể cần Gradle distribution/tooling dependencies từ plugin portal hoặc cache.
+`:app`, `:core`, and `:api` have only project dependencies. Therefore, the main build **does not** require `mavenCentral()` to resolve Java library JARs. However, running `kotlin-dsl` build logic for the first time may require Gradle distribution/tooling dependencies from the plugin portal or cache.
 
-### 13.2. Java source names và packages phải trùng
+### 13.2. Java source paths and package names must match
 
-Project không compile nếu đặt `Main.java` vào `demo/main/Main.java` nhưng khai báo `package demo.app` rồi cấu hình wrong path/script convention. Java file path convention trong ví dụ đúng `src/main/java/demo/app/Main.java`; `application.mainClass` đúng `demo.app.Main`.
+The project will not compile if `Main.java` is placed in `demo/main/Main.java` while declaring `package demo.app` with mismatched path/script conventions. The standard Java path in the example is `src/main/java/demo/app/Main.java`, and `application.mainClass` is `demo.app.Main`.
 
-## 14. Chạy dự án hoàn chỉnh
+## 14. Running the Complete Project
 
-Đứng tại root `convention-plugin-lab` và dùng Gradle **tương thích JDK17 và Kotlin DSL**.
+Stand at the `convention-plugin-lab` root and use a Gradle version **compatible with JDK 17 and Kotlin DSL**.
 
-Nếu project mới **chưa có Wrapper**, dùng Gradle đã cài:
+If a new project **lacks a Wrapper**, use installed Gradle:
 
 ~~~bash
 gradle :app:run --quiet
 ~~~
 
-**Stdout chính xác của Java application:**
+**Exact stdout of the Java application:**
 
 ~~~text
 Hello, Gradle!
 ~~~
 
-Đây là output của `demo.app.Main`, không bao gồm task logs. Plugin `application` tự cấu hình `run` với main runtime classpath, chứa classes của `:app`, `:core` và `:api`.
+This is the output of `demo.app.Main`, excluding task logs. The `application` plugin configures `run` with the main runtime classpath containing classes from `:app`, `:core`, and `:api`.
 
-### 14.1. Các lệnh hữu ích
+### 14.1. Useful commands
 
 ~~~bash
 gradle :api:compileJava
@@ -614,11 +614,11 @@ gradle :app:run
 gradle :app:build
 ~~~
 
-`:app:compileJava` không cần bạn chạy thủ công `:core:compileJava` trước: Gradle xác định task dependencies qua project dependency graph.
+`:app:compileJava` does not require you to run `:core:compileJava` manually first: Gradle derives task dependencies from the project dependency graph.
 
-`:app:build` có thể chạy tasks `jar`/`test`/`check` phù hợp; vì demo **không tạo `src/test`**, Test task có thể báo `NO-SOURCE`. Đó không phải “đã kiểm thử logic bằng JUnit”.
+`:app:build` runs `jar`/`test`/`check` tasks as applicable; since the demo **has no `src/test`**, the `Test` task reports `NO-SOURCE`. That does not mean “logic has been tested with JUnit”.
 
-### 14.2. Dùng Wrapper nếu repo đã có
+### 14.2. Using the Wrapper if the repo already has one
 
 Linux/macOS:
 
@@ -634,9 +634,9 @@ gradlew.bat --version
 gradlew.bat :app:run --quiet
 ~~~
 
-Nếu repo **chưa có `gradlew`/`gradlew.bat`**, cần tạo Wrapper bằng Gradle đã cài và commit đúng files. Đừng chạy `./gradlew` rồi kết luận plugin lỗi chỉ vì script chưa tồn tại.
+If the repo **does not yet have `gradlew`/`gradlew.bat`**, generate the Wrapper with installed Gradle and commit all Wrapper files. Do not run `./gradlew` and blame the plugin when the script simply does not exist yet.
 
-### 14.3. Kiểm tra Gradle configuration thực tế
+### 14.3. Inspecting actual Gradle configuration
 
 ~~~bash
 gradle :api:tasks --all
@@ -645,25 +645,25 @@ gradle :app:tasks --all
 gradle -q javaToolchains
 ~~~
 
-Task `javaToolchains` mô tả các JDK Gradle tìm thấy. Nếu `java.toolchain.languageVersion=17` không có JDK phù hợp và chưa cấu hình provisioning, Gradle sẽ báo **không tìm được toolchain**, không phải plugin ID sai.
+The `javaToolchains` task reports JDKs discovered by Gradle. If `java.toolchain.languageVersion=17` finds no matching JDK and provisioning is not configured, Gradle reports **no matching toolchain found**, not an invalid plugin ID.
 
-### 14.4. Kiểm tra bytecode
+### 14.4. Inspecting bytecode
 
 ~~~bash
 gradle :app:classes
 javap -verbose -classpath app/build/classes/java/main demo.app.Main
 ~~~
 
-Tìm:
+Look for:
 
 ~~~text
 minor version: 0
 major version: 61
 ~~~
 
-`options.release.set(17)` từ convention plugin yêu cầu javac tạo class.major61. `javap -verbose` còn in nhiều metadata, nên trích đoạn trên **không phải toàn bộ stdout**. Hãy kiểm tra bản javac/JDK và tasks nếu bytecode không phải61.
+`options.release.set(17)` from the convention plugin instructs `javac` to emit class major version 61. `javap -verbose` prints extensive metadata, so the snippet above is **not the full stdout**. Check the `javac`/JDK version and tasks if bytecode major version is not 61.
 
-### 14.5. Kiểm tra dependency graph
+### 14.5. Inspecting the dependency graph
 
 ~~~bash
 gradle :core:dependencies --configuration compileClasspath
@@ -671,7 +671,7 @@ gradle :app:dependencies --configuration compileClasspath
 gradle :app:dependencies --configuration runtimeClasspath
 ~~~
 
-Bạn nên thấy về mặt logic:
+Logically you should see:
 
 ~~~text
 :core compileClasspath
@@ -686,11 +686,11 @@ Bạn nên thấy về mặt logic:
        project :api
 ~~~
 
-Đây là **sơ đồ diễn giải**, không phải output Gradle từng ký tự. Ý chính: dependency graph vẫn được mô hình qua `project(":...")`, **không** bằng cách đọc tasks/configurations của project khác để tự nối classpaths.
+This is a **conceptual diagram**, not character-for-character Gradle output. Key point: the dependency graph is still modeled via `project(":...")`, **not** by reading another project's tasks/configurations to splice classpaths together manually.
 
-## 15. Chạy Java 17 độc lập bằng javac và java
+## 15. Running Java 17 Independently with `javac` and `java`
 
-Các lệnh sau kiểm tra mã nguồn Java không phụ thuộc Gradle. Chúng **không chứng minh Gradle convention plugin được áp đúng**; để xác minh plugin cần chạy `gradle :app:run` và Gradle diagnostics.
+The following commands check the Java source code independently of Gradle. They **do not prove the Gradle convention plugin was applied properly**; to verify the plugin, run `gradle :app:run` and Gradle diagnostics.
 
 ### 15.1. Linux/macOS
 
@@ -709,7 +709,7 @@ javac --release 17 -cp out/api:out/core -d out/app \
 java -cp out/api:out/core:out/app demo.app.Main
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 Hello, Gradle!
@@ -730,28 +730,28 @@ javac --release 17 -cp "out\api;out\core" -d out\app app\src\main\java\demo\app\
 java -cp "out\api;out\core;out\app" demo.app.Main
 ~~~
 
-Stdout tương ứng:
+Corresponding stdout:
 
 ~~~text
 Hello, Gradle!
 ~~~
 
-`javac --release 17` yêu cầu compiler JDK17 trở lên có hỗ trợ release17. Windows classpath separator là `;`, trong khi Linux/macOS là `:`.
+`javac --release 17` requires a JDK 17+ compiler supporting release 17. The Windows classpath separator is `;`, whereas Linux/macOS uses `:`.
 
-### 15.3. Vì sao không dùng java -jar của app ngay?
+### 15.3. Why not run `java -jar` on app right away?
 
-Plugin `application` có task `run` và distribution tasks. `jar` thông thường không tự tạo executable manifest Main-Class và không gói mọi runtime dependencies vào một JAR. Nếu muốn test binary distribution, dùng `installDist`/`distZip` rồi chạy script từ distribution:
+The `application` plugin provides the `run` task and distribution tasks. A plain `jar` neither generates an executable `Main-Class` manifest attribute by default nor bundles all runtime dependencies into one JAR. To test the binary distribution, use `installDist`/`distZip` and run the generated start script:
 
 ~~~bash
 gradle :app:installDist
 ./app/build/install/app/bin/app
 ~~~
 
-Đường dẫn minh họa theo application distribution default. Nếu module đổi application name hoặc paths, inspect output thật trước khi chạy. `java -jar app/build/libs/app.jar` **không nhất thiết chạy** như `:app:run`, đó là khác biệt packaging chứ không phải convention plugin sai.
+Paths reflect the default application distribution. If a module changes `applicationName` or paths, inspect the actual output before running. `java -jar app/build/libs/app.jar` **will not necessarily run** like `:app:run`—that is a packaging difference, not a broken convention plugin.
 
-## 16. Before/after: điều gì thực sự thay đổi?
+## 16. Before/After: What Actually Changed?
 
-### 16.1. Trước migration
+### 16.1. Before migration
 
 ~~~text
 root/build.gradle.kts
@@ -763,9 +763,9 @@ root/build.gradle.kts
            +-- changes :app project
 ~~~
 
-Module scripts không nói rõ policy được áp như thế nào.
+Module scripts do not reveal how policies are applied.
 
-### 16.2. Sau migration
+### 16.2. After migration
 
 ~~~text
 root/settings.gradle.kts
@@ -783,71 +783,71 @@ root/settings.gradle.kts
              API source   core source    mainClass
 ~~~
 
-Plugin code **không** chạy một lần để cấu hình cả ba project. Nó được áp dụng cho **mỗi project tự chọn**, trong target context của project đó.
+Plugin code **does not** run once to configure all three projects. It is applied to **each project that opts in**, within that project's own target context.
 
-### 16.3. Bảng đối chiếu
+### 16.3. Comparison table
 
-| Khía cạnh | Cross-project config từ root | Convention plugin |
+| Aspect | Cross-Project Config from Root | Convention Plugin |
 | --- | --- | --- |
-| Nơi định nghĩa logic chung | Root `build.gradle.kts` | `build-logic/src/main/kotlin/*.gradle.kts` |
-| Nơi quyết định module opt-in | Root duyệt project collection | `plugins { id("...") }` ở module |
-| Target Project được sửa | Project con, từ script của root | Project đã tự apply plugin |
-| Nhìn vào module script | Có thể không thấy policy | Thấy plugin ID rõ |
-| Kiểm thử logic | Root build integration | Plugin/consumer functional tests |
-| Reuse giữa builds | Copy root block hoặc script plugin | Included build hoặc published plugin |
-| Isolated Projects | Cross-project mutations có thể vi phạm | Local target plugin thích hợp hơn |
-| Customizations | Nhiều if/path conditions ở root | Module-specific config cạnh plugin application |
+| Where shared logic lives | Root `build.gradle.kts` | `build-logic/src/main/kotlin/*.gradle.kts` |
+| Where module opt-in is decided | Root iterates project collection | `plugins { id("...") }` in each module |
+| Target `Project` modified | Child projects, from root script | The project that applied the plugin |
+| Reading module script | Policy may be hidden | Plugin ID clearly visible |
+| Testing logic | Root build integration | Plugin/consumer functional tests |
+| Reuse across builds | Copy root block or script plugin | Included build or published plugin |
+| Isolated Projects | Cross-project mutations can violate constraints | Local target plugin fits better |
+| Customizations | Many `if`/path conditionals in root | Module-specific config next to plugin application |
 
-### 16.4. Đưa gì vào convention?
+### 16.4. What belongs in a convention?
 
-Nên đưa:
+Should include:
 
-- Java toolchain/release/encoding policy dùng chung.
-- Test JVM options, logging defaults, JUnit setup nếu cùng test framework.
-- Checkstyle/SpotBugs/JaCoCo, license/formatting conventions (khi có plugin/deps đúng).
-- Archive reproducibility/copy defaults phù hợp.
-- Shared task types và verification hooks.
+- Shared Java toolchain/release/encoding policy.
+- Test JVM options, logging defaults, and JUnit setup if sharing a test framework.
+- Checkstyle/SpotBugs/JaCoCo, license/formatting conventions (with proper plugins/deps).
+- Suitable archive reproducibility/copy defaults.
+- Shared task types and verification hooks.
 
-Không nên đưa:
+Should NOT include:
 
-- `application.mainClass` chung cho mọi Java module.
-- Module-specific project dependencies không liên quan mọi module.
-- API dependencies của chỉ một library.
-- Secret credentials hard-code.
-- Đường dẫn thư mục local của một developer.
-- Logic lấy mutable state của `project(":other")` để chỉnh task của other project.
+- A shared `application.mainClass` for every Java module.
+- Module-specific project dependencies unrelated to all modules.
+- API dependencies of just one library.
+- Hard-coded secret credentials.
+- Local filesystem paths of a single developer.
+- Logic reading mutable state of `project(":other")` to mutate another project's tasks.
 
-## 17. Quy trình migration từng bước, tránh làm hỏng build lớn
+## 17. Step-by-Step Migration Process Without Breaking Large Builds
 
-### 17.1. Bước 1: kiểm kê, không copy nguyên root block
+### 17.1. Step 1: inventory, do not copy the root block verbatim
 
-Xem root `subprojects { }`/`allprojects { }` và phân loại từng thao tác:
+Inspect root `subprojects { }` / `allprojects { }` and categorize every operation:
 
-| Loại thao tác | Đưa về đâu? |
+| Operation Kind | Where Should It Move? |
 | --- | --- |
-| Java compile/test policy chung | `java-conventions` plugin |
-| Library API/publish policy | `java-library-conventions` plugin |
+| Shared Java compile/test policy | `java-conventions` plugin |
+| Library API/publishing policy | `java-library-conventions` plugin |
 | Application runtime/distribution policy | `application-conventions` plugin |
 | Repository resolution policy | `settings.gradle.kts`/`dependencyResolutionManagement` |
 | Version aliases | Version catalog |
-| Dependency giữa modules | `dependencies { api/implementation(project(":...")) }` ở consumer |
-| Metadata aggregate/reports | Root aggregate task/variant artifact collection được mô hình rõ |
-| Secret CI credentials | CI secrets + Providers, không hard-code |
-| Chỉ một module cần khác | Trong module build script/extension |
+| Cross-module dependencies | `dependencies { api/implementation(project(":...")) }` in consumer |
+| Aggregate metadata/reports | Explicitly modeled root aggregate task / variant artifact collection |
+| CI secret credentials | CI secrets + Providers, never hard-coded |
+| Single-module exception | Inside that module's build script/extension |
 
-Không đưa tất cả logic vào một plugin duy nhất nếu có nhiều loại module. Hãy **cắt theo trách nhiệm** thay vì chỉ đổi chỗ của giant block.
+Do not dump all logic into one plugin if you have diverse module types. **Slice by responsibility** instead of merely relocating a giant block.
 
-### 17.2. Bước 2: tạo included build
+### 17.2. Step 2: create the included build
 
-Tạo `build-logic/settings.gradle.kts`, `build-logic/build.gradle.kts` và `src/main/kotlin/...gradle.kts`.
+Create `build-logic/settings.gradle.kts`, `build-logic/build.gradle.kts`, and `src/main/kotlin/...gradle.kts`.
 
-### 17.3. Bước 3: đăng ký plugin resolution
+### 17.3. Step 3: register plugin resolution
 
-Trong root `settings.gradle.kts`, thêm `pluginManagement { includeBuild("build-logic") }`. Không dùng `include(":build-logic")` để thay thế.
+In root `settings.gradle.kts`, add `pluginManagement { includeBuild("build-logic") }`. Do not use `include(":build-logic")` instead.
 
-### 17.4. Bước 4: áp plugin ở một module thử nghiệm
+### 17.4. Step 4: apply the plugin in a pilot module
 
-Chuyển một module nhỏ như `:api` sang:
+Migrate a small module like `:api` to:
 
 ~~~kotlin
 plugins {
@@ -856,26 +856,26 @@ plugins {
 }
 ~~~
 
-Kiểm:
+Verify:
 
 ~~~bash
 gradle :api:compileJava --stacktrace
 gradle :api:tasks --all
 ~~~
 
-Rồi so compiler target, Java toolchain, Test task defaults với trước migration. Không đổi đồng thời Gradle Wrapper, JDK, plugin versions nếu không cần.
+Then compare compiler target, Java toolchain, and `Test` task defaults against pre-migration behavior. Do not simultaneously change Gradle Wrapper, JDK, or plugin versions unnecessarily.
 
-### 17.5. Bước 5: chuyển các modules còn lại
+### 17.5. Step 5: migrate remaining modules
 
-Chuyển `:core`, `:app`. Sau mỗi bước compile/run task của module; nếu app dùng APIs từ library, kiểm consumer compilation.
+Migrate `:core` and `:app`. After each step, compile/run the module's tasks; if app uses APIs from libraries, verify consumer compilation.
 
-### 17.6. Bước 6: xóa cấu hình chéo cũ
+### 17.6. Step 6: remove old cross-project configuration
 
-**Chỉ sau khi modules đã áp plugin**, xóa root `subprojects`/`allprojects` rules tương đương. Nếu giữ cả hai, plugin có thể bị root override hoặc task options được cấu hình hai lần, làm debug rất khó.
+**Only after modules apply the plugin**, delete the equivalent root `subprojects`/`allprojects` rules. Keeping both lets root override the plugin or configure task options twice, making debugging very hard.
 
-Không dùng một `allprojects` khác để “tự động áp convention plugin” rồi tuyên bố đã tách coupling. Quyết định apply cần chuyển về từng module hoặc một cơ chế isolated lifecycle được thiết kế rõ và hỗ trợ plugin resolution.
+Do not write another `allprojects` block to “automatically apply the convention plugin” and claim coupling has been removed. The apply decision should live in each module, or in a well-designed isolated lifecycle mechanism that properly supports plugin resolution.
 
-### 17.7. Bước 7: chạy regression build
+### 17.7. Step 7: run a regression build
 
 ~~~bash
 gradle clean :app:build
@@ -883,57 +883,57 @@ gradle :app:run --quiet
 gradle :app:dependencies --configuration compileClasspath
 ~~~
 
-So những điều quan trọng trước/sau: Java release, dependencies, tasks, artifact contents, smoke tests, test reports và build warnings. Build thành công **không chứng minh** policy không thay đổi; cần kiểm chính output.
+Compare critical properties before and after: Java release, dependencies, tasks, artifact contents, smoke tests, test reports, and build warnings. Build success alone **does not prove** policy stayed identical; inspect the actual outputs.
 
-### 17.8. Bước 8: kiểm Configuration Cache và Isolated Projects nếu phù hợp
+### 17.8. Step 8: check Configuration Cache and Isolated Projects where applicable
 
 ~~~bash
 gradle :app:run --configuration-cache
 gradle :app:run --configuration-cache
 ~~~
 
-Lần thứ hai có thể reuse configuration nếu inputs không đổi, plugins/tasks đáp ứng constraints và Gradle version hỗ trợ. **Không bảo đảm** mọi build tự cache được chỉ vì đã chuyển thành convention plugin.
+The second invocation can reuse configuration if inputs have not changed, plugins/tasks satisfy constraints, and the Gradle version supports it. There is **no guarantee** every build becomes cacheable merely by moving logic into a convention plugin.
 
-Với Gradle release có hỗ trợ Isolated Projects:
+On a Gradle release supporting Isolated Projects:
 
 ~~~bash
 gradle help --isolated-projects
 ~~~
 
-Chế độ **Isolated Projects** vẫn đang ở giai đoạn incubating trên các bản Gradle hiện đại; cần đọc tài liệu/limitations của **đúng version**. Nếu lỗi còn từ plugin bên ngoài hay code ở module, xem report rồi sửa từng vi phạm. Không bật flag không được bản Gradle đang dùng hỗ trợ.
+**Isolated Projects** remains incubating in modern Gradle releases; check documentation/limitations for **your exact version**. If errors come from external plugins or module scripts, inspect the report and fix each violation. Do not pass flags unsupported by your Gradle version.
 
-## 18. Configuration Cache và Isolated Projects khác nhau thế nào?
+## 18. How Do Configuration Cache and Isolated Projects Differ?
 
 ### 18.1. Configuration Cache
 
-**Configuration Cache** lưu kết quả cấu hình/task graph khi inputs phù hợp để tái sử dụng ở lần build sau, tránh lặp configuration work.
+**Configuration Cache** stores the configured task graph when inputs permit so subsequent builds can reuse it and skip repeating configuration work.
 
-Một convention plugin có thể thân thiện với Configuration Cache nếu:
+A convention plugin can be Configuration-Cache-friendly when:
 
-- Task properties dùng Providers/typed properties đúng.
-- Không đọc `Project`/`Gradle`/script objects trái phép trong task execution.
-- Không capture mutable configuration state trong task actions.
-- Inputs và outputs được khai báo rõ.
+- Task properties use Providers/typed properties properly.
+- Task execution does not improperly read `Project`/`Gradle`/script objects.
+- Task actions do not capture mutable configuration state.
+- Inputs and outputs are declared explicitly.
 
-Nhưng **chỉ đóng code vào plugin không tự làm mọi custom task cache-compatible**. Nếu plugin vẫn dùng `doLast { project... }` sai cách, lỗi vẫn còn.
+However, **merely moving code into a plugin does not make every custom task cache-compatible**. If the plugin still misuses `doLast { project... }`, the error remains.
 
 ### 18.2. Isolated Projects
 
-**Isolated Projects** nhằm tách mutable configuration state giữa các Project để cho phép song song hóa configuration và tối ưu caching ở quy mô lớn. Những truy cập như:
+**Isolated Projects** isolates mutable configuration state between `Project`s to enable parallel configuration and large-scale caching optimizations. Accesses like:
 
 ~~~kotlin
 project(":core").tasks.named("compileJava") {
-    // Root đang sửa tasks của :core từ context khác.
+    // Root is mutating :core's tasks from another context.
 }
 ~~~
 
-là ví dụ cross-project mutable state access nên tránh. Trong mô hình plugin local, logic được thực thi trên project apply plugin, không cần truy cập Project objects của siblings.
+are cross-project mutable state accesses to avoid. In the local-plugin model, logic runs on the project applying the plugin, with no need to touch sibling `Project` objects.
 
-Lưu ý: Isolated Projects khác Configuration Cache. Một build có thể reuse Configuration Cache trong những điều kiện nhất định mà chưa vượt qua các ràng buộc isolation chặt hơn. Gradle documentation và API có thể thay đổi theo release khi tính năng incubating.
+Note: Isolated Projects is distinct from Configuration Cache. A build may pass Configuration Cache under certain conditions yet still fail stricter isolation constraints. Gradle documentation and APIs may evolve across releases while the feature is incubating.
 
-### 18.3. Quan hệ dependency không phải cross-project mutation
+### 18.3. Dependency relationships are not cross-project mutation
 
-Cấu hình:
+Configuration:
 
 ~~~kotlin
 dependencies {
@@ -941,32 +941,32 @@ dependencies {
 }
 ~~~
 
-là **khai báo dependency hợp lệ**. Nó khác việc đọc/sửa:
+is a **valid dependency declaration**. It differs from reading or mutating:
 
 ~~~kotlin
 project(":core").tasks.configureEach {
-    // Chỉnh mutable tasks của project khác.
+    // Mutating another project's mutable tasks.
 }
 ~~~
 
-Đừng loại bỏ project dependencies để “đạt isolation”; mục tiêu là dùng Gradle's dependency/variant model thay cho mutation trực tiếp qua Project references.
+Do not strip out project dependencies to “achieve isolation”; the goal is using Gradle's dependency/variant model instead of direct mutations via `Project` references.
 
-### 18.4. Ưu tiên Provider và task outputs
+### 18.4. Prefer `Provider` and task outputs
 
-Thay vì một project lấy absolute path từ `otherProject.buildDir`, hãy:
+Instead of one project reading an absolute path from `otherProject.buildDir`:
 
-- Dùng project dependency với outgoing variant/artifact nếu cần tiêu thụ binary.
-- Dùng typed task input nối với output provider nếu trong cùng target project.
-- Với shared data/aggregate reports, thiết kế artifact variant hoặc dedicated aggregation task thay vì chọc vào internal tasks của siblings.
-- Nếu cần shared external state, xem Build Services và providers đúng phạm vi.
+- Use a project dependency with an outgoing variant/artifact when consuming binaries.
+- Use a typed task input wired to an output provider within the same target project.
+- For shared data or aggregate reports, design artifact variants or a dedicated aggregation task instead of reaching into sibling internal tasks.
+- If shared external state is needed, look into Build Services and properly scoped providers.
 
-Không tự lấy `rootProject.version` từ subproject chỉ để gom version policy nếu Isolated Projects constraints cấm đọc mutable Project state. Nên dùng version catalog, gradle.properties/provider hoặc file input được định nghĩa từ scope phù hợp.
+Do not read `rootProject.version` from a subproject just to centralize version policy if Isolated Projects forbids reading mutable `Project` state. Use a version catalog, `gradle.properties`/provider, or a file input defined in the right scope.
 
-## 19. Dùng convention cho cả library, application và tests
+## 19. Conventions for Libraries, Applications, and Tests
 
-### 19.1. Một plugin chung không đủ cho mọi vai trò
+### 19.1. One general plugin is not enough for every role
 
-Bài lab dùng một `acme.java-conventions` làm **base**. Trong repository thật, có thể tạo ba plugins:
+The lab uses a single `acme.java-conventions` as a **base**. In a real repository, you might create three plugins:
 
 ~~~text
 build-logic/src/main/kotlin/
@@ -975,17 +975,17 @@ build-logic/src/main/kotlin/
 └── acme.java-application-conventions.gradle.kts
 ~~~
 
-Vai trò:
+Roles:
 
 - `acme.java-conventions`: Java toolchain, compile/release, Test defaults.
-- `acme.java-library-conventions`: áp `java-library`, library publication/ABI policy.
-- `acme.java-application-conventions`: áp `application`, distribution/runnable app defaults.
+- `acme.java-library-conventions`: applies `java-library`, library publication/ABI policies.
+- `acme.java-application-conventions`: applies `application`, distribution/runnable app defaults.
 
-Precompiled script plugins có thể được **compose**. Thiết kế composition nên được kiểm bằng một consumer build, đặc biệt nếu mix external plugins.
+Precompiled script plugins can be **composed**. Composition designs should be tested via a consumer build, especially when mixing external plugins.
 
-### 19.2. Ví dụ plugin library (fragment minh họa)
+### 19.2. Library plugin example (illustrative fragment)
 
-Tạo file `acme.java-library-conventions.gradle.kts` trong `build-logic/src/main/kotlin`:
+Create `acme.java-library-conventions.gradle.kts` in `build-logic/src/main/kotlin`:
 
 ~~~kotlin
 plugins {
@@ -994,7 +994,7 @@ plugins {
 }
 ~~~
 
-Khi plugin IDs nằm trong cùng plugin build, composition cho phép mỗi module chỉ apply library convention:
+When both plugin IDs live in the same plugin build, composition lets each library module apply only the library convention:
 
 ~~~kotlin
 plugins {
@@ -1002,9 +1002,9 @@ plugins {
 }
 ~~~
 
-**Chú ý về phạm vi:** Đây là ví dụ mở rộng **thay thế cách apply hai plugins riêng** ở project lab. Đừng vừa đổi `:api` sang library convention vừa giữ một root cross-project block nữa; khi migrate, chỉ một nguồn chịu trách nhiệm chung.
+**Scope note:** This is an extension example **replacing the two separate plugin applications** in the lab project. Do not switch `:api` to the library convention while still leaving a root cross-project block active; when migrating, only one source should own shared responsibilities.
 
-### 19.3. Application convention (fragment minh họa)
+### 19.3. Application convention (illustrative fragment)
 
 ~~~kotlin
 plugins {
@@ -1013,7 +1013,7 @@ plugins {
 }
 ~~~
 
-File `acme.java-application-conventions.gradle.kts` sẽ tạo plugin ID tương ứng. App vẫn nên giữ:
+`acme.java-application-conventions.gradle.kts` generates the corresponding plugin ID. App should still keep:
 
 ~~~kotlin
 application {
@@ -1021,23 +1021,23 @@ application {
 }
 ~~~
 
-trong `app/build.gradle.kts` trừ khi tất cả apps cùng entry point — trường hợp hiếm.
+inside `app/build.gradle.kts`, unless all apps share the exact same entry point—which is rare.
 
-### 19.4. Test convention không nên ép mọi module thêm JUnit
+### 19.4. Test conventions should not force JUnit onto every module
 
-Nếu cùng team đều dùng JUnit Jupiter, có thể tạo riêng `acme.java-test-conventions` áp `useJUnitPlatform()`, thêm JUnit dependencies/version platform theo chính sách. Nhưng nếu có module không chứa tests hoặc dùng TestNG/JUnit4, ép JUnit Platform cho tất cả có thể tạo lỗi discovery/engine.
+If the whole team uses JUnit Jupiter, you can create a separate `acme.java-test-conventions` applying `useJUnitPlatform()` and adding JUnit dependencies/platform versions per policy. However, if some modules have no tests or use TestNG/JUnit 4, forcing JUnit Platform everywhere can cause discovery/engine issues.
 
-Thực hành tốt:
+Good practice:
 
-- Base plugin thiết lập JDK/compiler.
-- Test plugin thiết lập JUnit/coverage khi cần.
-- Library plugin định nghĩa API/publishing.
-- Application plugin định nghĩa distribution/run.
-- Mỗi subproject áp những convention plugins **phù hợp vai trò**.
+- Base plugin sets JDK/compiler defaults.
+- Test plugin sets JUnit/coverage where needed.
+- Library plugin defines API/publishing.
+- Application plugin defines distribution/run.
+- Each subproject applies the convention plugins **matching its role**.
 
-### 19.5. Hãy giữ per-project dependency riêng
+### 19.5. Keep per-project dependencies local
 
-Không nên đưa:
+Do not put:
 
 ~~~kotlin
 dependencies {
@@ -1045,17 +1045,17 @@ dependencies {
 }
 ~~~
 
-vào một base convention plugin áp mọi module. Plugin sẽ buộc mọi project phụ thuộc `:api`, có thể tạo circular dependencies hoặc khiến app phải có `java-library` để nhận `api` bucket.
+into a base convention plugin applied by every module. The plugin would force every project to depend on `:api`, risking circular dependencies or forcing `app` to need `java-library` for the `api` bucket.
 
-Dependency modules nên được đặt tại nơi **người tiêu thụ thật sự** cần chúng.
+Module dependencies belong where **the actual consumer** needs them.
 
-## 20. External plugin trong precompiled script plugin
+## 20. External Plugins Inside Precompiled Script Plugins
 
-Giả sử muốn đưa Checkstyle/SpotBugs/Shadow vào convention.
+Suppose you want to include Checkstyle, SpotBugs, or Shadow in a convention.
 
-### 20.1. Core plugin không cần implementation dependency ngoài
+### 20.1. Core plugins need no external implementation dependencies
 
-`java`, `java-library`, `application`, `checkstyle` và `jacoco` là core Gradle plugins. Trong precompiled script plugin:
+`java`, `java-library`, `application`, `checkstyle`, and `jacoco` are core Gradle plugins. Inside a precompiled script plugin:
 
 ~~~kotlin
 plugins {
@@ -1064,11 +1064,11 @@ plugins {
 }
 ~~~
 
-Không cần khai báo một version riêng cho core plugins.
+You do not declare a separate version for core plugins.
 
-### 20.2. External plugin cần dependency trong plugin build
+### 20.2. External plugins require a dependency in the plugin build
 
-Với external plugin, ví dụ minh họa plugin `com.example.quality` (tên **giả**, không khẳng định có artifact thật), **đừng** viết trực tiếp:
+For an external plugin—illustrated with `com.example.quality` (a **fictional** name, not claiming a real artifact exists)—**do not** write directly:
 
 ~~~kotlin
 plugins {
@@ -1076,18 +1076,18 @@ plugins {
 }
 ~~~
 
-trong precompiled script plugin. Precompiled script plugins không hỗ trợ cú pháp `version` trong `plugins { }`; version phải đến từ dependency classpath của **build-logic**.
+inside a precompiled script plugin. Precompiled script plugins do not support `version` syntax inside `plugins { }`; the version must come from **`build-logic`'s dependency classpath**.
 
-Dạng thiết kế đúng:
+Correct design:
 
 ~~~kotlin
-// build-logic/build.gradle.kts — minh họa cú pháp
+// build-logic/build.gradle.kts — syntax illustration
 dependencies {
     implementation("com.example:quality-gradle-plugin:1.2.3")
 }
 ~~~
 
-Và trong precompiled script plugin:
+And inside the precompiled script plugin:
 
 ~~~kotlin
 plugins {
@@ -1095,23 +1095,23 @@ plugins {
 }
 ~~~
 
-**Hai tọa độ trên là placeholders mang ý nghĩa học thuật?** Không sử dụng để chạy: chúng chỉ minh họa pattern, không phải artifact thật của bài lab. Khi áp dụng production, cần thay bằng plugin artifact/ID chính xác từ official documentation, pin version và kiểm plugin's Gradle compatibility.
+**The two coordinates above are illustrative placeholders.** Do not try to run them: they demonstrate the pattern, not real artifacts in this lab. In production, substitute exact plugin artifacts/IDs from official documentation, pin versions, and check the plugin's Gradle compatibility.
 
-### 20.3. Tại sao cần phân biệt pluginMarker và implementation artifact?
+### 20.3. Why distinguish plugin markers from implementation artifacts?
 
-Plugin Portal có thể resolve plugin marker module, trong khi `build-logic dependencies { implementation(...) }` thường dùng **implementation artifact coordinates** thực tế của plugin. Không giả định marker coordinates và implementation coordinates luôn giống nhau.
+The Plugin Portal resolves plugin marker modules, whereas `build-logic` `dependencies { implementation(...) }` typically requires the plugin's actual **implementation artifact coordinates**. Do not assume marker coordinates and implementation coordinates are always identical.
 
-Gradle có thể báo:
+Gradle can report:
 
 ~~~text
 Plugin [id: 'com.example.quality'] was not found
 ~~~
 
-ngay cả khi plugin dependency bạn thêm có vẻ đúng tên. Kiểm tra JAR/plugin descriptors và plugin documentation.
+even when the plugin dependency you added looks right by name. Check the JAR/plugin descriptors and plugin documentation.
 
-## 21. Version catalog trong included build: lưu ý scope riêng
+## 21. Version Catalogs in an Included Build: Scope Caveat
 
-Một cấu trúc có:
+A layout with:
 
 ~~~text
 gradle/libs.versions.toml
@@ -1119,9 +1119,9 @@ build-logic/settings.gradle.kts
 build-logic/build.gradle.kts
 ~~~
 
-không có nghĩa included build `build-logic` **tự nhìn thấy** version catalog `libs` của root build. Nó là một build riêng.
+does not mean the included build `build-logic` **automatically sees** the root build's `libs` version catalog. It is a separate build.
 
-Nếu muốn dùng chung catalog file, có thể đăng ký **tường minh** trong `build-logic/settings.gradle.kts`:
+To share the catalog file, register it **explicitly** in `build-logic/settings.gradle.kts`:
 
 ~~~kotlin
 dependencyResolutionManagement {
@@ -1133,25 +1133,25 @@ dependencyResolutionManagement {
 }
 ~~~
 
-Đây là **snippet nâng cao**, chỉ áp dụng khi file TOML thật sự tồn tại; không có trong project runnable của mục 6–14.
+This is an **advanced snippet**, applicable only when the TOML file actually exists; it is absent from the runnable project in sections 6–14.
 
-### 21.1. Precompiled plugin và plugin alias
+### 21.1. Precompiled plugins and plugin aliases
 
-Không nên giả định `alias(libs.plugins.somePlugin)` hoạt động trực tiếp trong `plugins { }` của một precompiled script plugin y hệt build script consumer. Plugin IDs trong precompiled script cần có implementation classpath và cơ chế resolution phù hợp.
+Do not assume `alias(libs.plugins.somePlugin)` works directly inside `plugins { }` of a precompiled script plugin identically to a consumer build script. Plugin IDs in precompiled scripts require an implementation classpath and appropriate resolution mechanism.
 
-Nếu muốn sử dụng versions từ catalog cho external Gradle plugin dependencies, có thể xử lý trong `build-logic/build.gradle.kts` hoặc custom plugin registration theo tài liệu Gradle/Kotlin DSL. Đừng đặt version trong `plugins { }` của precompiled script plugin.
+To use catalog versions for external Gradle plugin dependencies, handle them in `build-logic/build.gradle.kts` or custom plugin registration per Gradle/Kotlin DSL documentation. Never place `version` inside `plugins { }` of a precompiled script plugin.
 
-### 21.2. Central repository policy
+### 21.2. Centralized repository policy
 
-`dependencyResolutionManagement.repositories` của main settings dùng để quản lý **module dependencies của main build**. Included build `build-logic` có repositories của riêng nó để tải plugin implementation dependencies. Nếu CI chặn network, phải cấu hình cả hai scopes/mirrors phù hợp.
+`dependencyResolutionManagement.repositories` in main settings manages **module dependencies of the main build**. Included build `build-logic` has its own repositories for fetching plugin implementation dependencies. If CI blocks network access, configure mirrors/caches appropriately for both scopes.
 
-Tránh cấu hình mâu thuẫn vừa `dependencyResolutionManagement.repositoriesMode=FAIL_ON_PROJECT_REPOS` vừa để convention plugin tự thêm `repositories { mavenCentral() }` trong từng subproject. Nếu repos được quản lý tập trung ở settings, convention không nên tự thêm project repos.
+Avoid conflicting configurations that combine `dependencyResolutionManagement.repositoriesMode=FAIL_ON_PROJECT_REPOS` with a convention plugin that adds `repositories { mavenCentral() }` to every subproject. When repositories are centralized in settings, conventions must not add project-level repos.
 
-## 22. Defaults, overrides và policy rõ ràng
+## 22. Defaults, Overrides, and Clear Policy
 
-### 22.1. Vì sao set(17) có thể được module override?
+### 22.1. Why can `set(17)` be overridden by a module?
 
-Trong bài lab:
+In the lab:
 
 ~~~kotlin
 java {
@@ -1161,11 +1161,11 @@ java {
 }
 ~~~
 
-Đây là cấu hình tường minh. Một module khác có thể thay đổi Java toolchain bằng script chạy sau, tùy cách extensions/properties được configure. Nếu **team bắt buộc** mọi module target17, cần cân nhắc kiểm tra policy/validation chứ không chỉ tin vào một assignment.
+This is an explicit assignment. Another module could alter the Java toolchain in a script running afterward, depending on how extensions/properties are configured. If the **team mandates** that every module target 17, enforce policy/validation checks rather than relying solely on a single assignment.
 
-### 22.2. Cho phép custom values qua extension
+### 22.2. Exposing customizable values via an extension
 
-Trong precompiled script plugin, có thể khai báo managed extension:
+In a precompiled script plugin, you can declare a managed extension:
 
 ~~~kotlin
 import org.gradle.api.provider.Property
@@ -1184,9 +1184,9 @@ tasks.withType<Test>().configureEach {
 }
 ~~~
 
-**Đây là fragment nâng cao**, không phải một project độc lập. Giả định Java plugin đã tạo `Test` tasks và type `Test` import phù hợp.
+**This is an advanced fragment**, not a standalone project. It assumes the Java plugin has created `Test` tasks and `Test` is imported properly.
 
-Module có thể override:
+A module can override it:
 
 ~~~kotlin
 teamQuality {
@@ -1194,9 +1194,9 @@ teamQuality {
 }
 ~~~
 
-Cách này tốt hơn hard-code `if (project.name=="integration") ...` trong plugin cho mọi project. Mặc dù dùng `Property.convention(...)` đem đến default rõ ràng, chú ý khi nào `get()` được gọi; tránh snapshot giá trị quá sớm trước khi consumer có cơ hội cấu hình.
+This is far better than hardcoding `if (project.name=="integration") ...` across projects inside the plugin. While `Property.convention(...)` supplies a clear default, watch when `.get()` is called; avoid snapshotting the value too early before the consumer has a chance to configure it.
 
-### 22.3. Không biến convention thành “bảng ngoại lệ theo tên project”
+### 22.3. Do not turn conventions into a “per-project-name exception table”
 
 Anti-pattern:
 
@@ -1208,13 +1208,13 @@ when (project.name) {
 }
 ~~~
 
-Đây là đoạn minh họa không độc lập. Nếu số nhánh tăng, hãy tạo **role-specific plugins** hoặc exposed extension phù hợp. Điều kiện theo tên project cứng khiến plugin khó tái sử dụng khi rename module.
+This is a non-standalone illustrative snippet. As branches multiply, create **role-specific plugins** or expose appropriate extensions. Branching on hardcoded project names makes plugins brittle when modules are renamed.
 
-## 23. Testing convention plugins: unit, functional, consumer
+## 23. Testing Convention Plugins: Unit, Functional, Consumer
 
-### 23.1. Kiểm qua một consumer project thật
+### 23.1. Verify via a real consumer project
 
-Dự án mẫu của mục 6–14 đã là consumer integration test tự nhiên:
+The sample project in sections 6–14 already acts as a natural consumer integration test:
 
 ~~~bash
 gradle :api:compileJava
@@ -1222,17 +1222,17 @@ gradle :core:compileJava
 gradle :app:run --quiet
 ~~~
 
-Nếu `:app:run` in `Hello, Gradle!` và `javap` cho major61, ta đã kiểm được:
+If `:app:run` prints `Hello, Gradle!` and `javap` reports major 61, we have verified:
 
-- Plugin ID resolve qua included build.
-- Convention áp dụng Java toolchain/compiler release cho module.
-- Module-specific Java library/application plugins vẫn hoạt động.
-- Project dependencies compile/runtime đúng.
-- Source Java 17 chạy được.
+- The plugin ID resolves via the included build.
+- The convention applies the Java toolchain/compiler release to the modules.
+- Module-specific `java-library`/`application` plugins still work.
+- Project dependencies compile and run properly.
+- Java 17 sources execute cleanly.
 
-### 23.2. Test plugin “có được apply đúng chỗ không”
+### 23.2. Verify the plugin “applies only where intended”
 
-Kiểm source scripts:
+Inspect the source scripts:
 
 ~~~text
 api/build.gradle.kts  -> acme.java-conventions + java-library
@@ -1240,52 +1240,52 @@ core/build.gradle.kts -> acme.java-conventions + java-library
 app/build.gradle.kts  -> acme.java-conventions + application
 ~~~
 
-Đây là **bằng chứng opt-in** rõ ràng; module khác không apply plugin thì không bị “root tiêm” cấu hình.
+This provides clear **opt-in evidence**; another module that does not apply the plugin is not “injected” with configuration by root.
 
 ### 23.3. Gradle TestKit
 
-Với convention plugin phát triển lâu dài, có thể viết **functional tests bằng Gradle TestKit**:
+For long-lived convention plugins, you can write **functional tests using Gradle TestKit**:
 
-1. Tạo một temporary consumer build.
-2. Viết `settings.gradle.kts`/`build.gradle.kts` áp plugin.
-3. Chạy `GradleRunner` để test plugin resolution/configuration.
-4. Kiểm task output/compiler settings/expected failures.
-5. Chạy test với Configuration Cache khi plugin hỗ trợ.
-6. Test cả module áp convention và module không áp.
-7. Với external plugin integration, pin các Gradle/JDK versions được hỗ trợ.
+1. Create a temporary consumer build.
+2. Write `settings.gradle.kts`/`build.gradle.kts` applying the plugin.
+3. Run `GradleRunner` to test plugin resolution and configuration.
+4. Assert task outputs, compiler settings, and expected failures.
+5. Run tests with Configuration Cache when supported by the plugin.
+6. Test both a module that applies the convention and one that does not.
+7. When integrating external plugins, pin supported Gradle and JDK versions.
 
-TestKit tests của plugin build không thay thế integration tests của application, nhưng phát hiện regressions khi plugin logic đổi.
+TestKit tests on the plugin build do not replace application integration tests, but they catch regressions whenever plugin logic changes.
 
-### 23.4. Bài kiểm tra negative case
+### 23.4. Negative-case check
 
-Cố ý tạo một module `docs` không apply `acme.java-conventions`, hoặc thêm một `customTask` không liên quan Java. Nó không nên tự có `compileJava` từ root cross-project rules.
+Intentionally create a `docs` module without applying `acme.java-conventions`, or add an unrelated `customTask`. It should not automatically acquire `compileJava` from root cross-project rules.
 
-Nếu vẫn có, tìm root script, init scripts hoặc plugin khác đang apply Java trên module; chưa chắc refactor đã hoàn tất.
+If it still does, check the root script, init scripts, or other plugins applying Java to that module; the refactoring is not finished yet.
 
-## 24. Hiệu năng: không hứa “chuyển plugin là build nhanh ngay”
+## 24. Performance: Do Not Promise “Switching to Plugins Makes Builds Instantly Faster”
 
-### 24.1. Có thể cải thiện gì?
+### 24.1. What can improve?
 
-- Module scripts ít trùng lặp và trách nhiệm rõ hơn.
-- Không còn root cần sửa Project objects của tất cả modules lúc configuration.
-- Dễ dùng lazy task configuration (như `configureEach`).
-- Phù hợp hơn với Isolated Projects và các tối ưu configuration theo khả năng Gradle release.
-- Có một nơi review shared defaults.
-- Build logic có thể được test/version hóa riêng.
+- Module scripts have less duplication and clearer responsibilities.
+- Root no longer mutates `Project` objects of all modules during configuration.
+- Lazy task configuration (like `configureEach`) is easier to adopt consistently.
+- Better alignment with Isolated Projects and configuration optimizations per Gradle release capabilities.
+- A single place to review shared defaults.
+- Build logic can be tested and versioned independently.
 
-### 24.2. Những chi phí vẫn tồn tại
+### 24.2. Costs that still remain
 
-- Precompiled script plugins cần được **compile** trong `build-logic`.
-- Khi build logic thay đổi, nhiều consumers có thể phải reconfigure/recompile scripts.
-- External plugin classpath có thể làm plugin build lớn hơn.
-- Plugin dùng `tasks.all`/`afterEvaluate`/Project accesses sai vẫn gây configuration overhead.
-- Configuration Cache invalidation không biến mất chỉ vì đổi tên từ block sang plugin.
+- Precompiled script plugins must be **compiled** inside `build-logic`.
+- When build logic changes, many consumers may need to reconfigure or recompile scripts.
+- External plugin classpaths can enlarge the plugin build.
+- Plugins that misuse `tasks.all`/`afterEvaluate`/`Project` accesses still cause configuration overhead.
+- Configuration Cache invalidations do not vanish simply by renaming a block to a plugin.
 
-Vì vậy benchmark với cùng Gradle Wrapper, JDK, tasks và caches. Đừng chỉ so hai lần đầu tiên khi build logic compilation đang warming up.
+Therefore, benchmark with the same Gradle Wrapper, JDK, tasks, and caches. Do not compare just the first two runs while build-logic compilation is warming up.
 
-### 24.3. configureEach vs all
+### 24.3. `configureEach` vs. `all`
 
-Nên ưu tiên:
+Prefer:
 
 ~~~kotlin
 tasks.withType<JavaCompile>().configureEach {
@@ -1293,7 +1293,7 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ~~~
 
-thay vì eager API:
+over the eager API:
 
 ~~~kotlin
 tasks.withType<JavaCompile>().all {
@@ -1301,149 +1301,149 @@ tasks.withType<JavaCompile>().all {
 }
 ~~~
 
-`configureEach` trì hoãn configuration đến khi task được realized, có ích cho task configuration avoidance. Cần tránh các calls như `tasks.getByName(...)`/`tasks.create(...)` ở những nơi không cần eager behavior.
+`configureEach` defers configuration until a task is realized, aiding task configuration avoidance. Avoid calls like `tasks.getByName(...)`/`tasks.create(...)` where eager behavior is unnecessary.
 
-## 25. Những lỗi thường gặp và cách sửa
+## 25. Common Errors and How to Fix Them
 
-### Lỗi 1. Plugin ID không tìm thấy
+### Error 1. Plugin ID not found
 
 ~~~text
 Plugin [id: 'acme.java-conventions'] was not found
 ~~~
 
-Kiểm `pluginManagement { includeBuild("build-logic") }`, file path `src/main/kotlin`, filename/plugin ID và build-logic compilation logs. Đừng tự thêm `version "1.0"` vào plugin ID của included build khi không cần.
+Check `pluginManagement { includeBuild("build-logic") }`, the `src/main/kotlin` path, filename/plugin ID, and `build-logic` compilation logs. Do not add `version "1.0"` to an included build's plugin ID unnecessarily.
 
-### Lỗi 2. Viết include(":build-logic")
+### Error 2. Writing `include(":build-logic")`
 
-Sai mô hình included plugin build.
+Wrong model for an included plugin build.
 
-**Sửa:** `pluginManagement.includeBuild("build-logic")`; giữ `include(":api", ":core", ":app")` cho main subprojects.
+**Fix:** `pluginManagement.includeBuild("build-logic")`; keep `include(":api", ":core", ":app")` for main subprojects.
 
-### Lỗi 3. Quên kotlin-dsl
+### Error 3. Forgetting `kotlin-dsl`
 
-`build-logic` có file `*.gradle.kts` trong `src/main/kotlin` nhưng không cấu hình plugin development build.
+`build-logic` has `*.gradle.kts` files in `src/main/kotlin` without configuring the plugin development build.
 
-**Sửa:** Apply ``kotlin-dsl`` trong `build-logic/build.gradle.kts`.
+**Fix:** Apply `` `kotlin-dsl` `` in `build-logic/build.gradle.kts`.
 
-### Lỗi 4. Dùng plugin ID khác filename
+### Error 4. Using a plugin ID different from the filename
 
-File `acme.java-conventions.gradle.kts` nhưng consumer ghi `id("company.java-conventions")`.
+File is `acme.java-conventions.gradle.kts`, yet the consumer writes `id("company.java-conventions")`.
 
-**Sửa:** Thống nhất ID theo filename/package.
+**Fix:** Align the ID with the filename/package.
 
-### Lỗi 5. External plugin không có trên classpath
+### Error 5. External plugin missing from classpath
 
-Precompiled plugin gọi `id("com.vendor.plugin")` nhưng `build-logic.dependencies` không có artifact plugin implementation.
+Precompiled plugin calls `id("com.vendor.plugin")`, yet `build-logic` dependencies lack the plugin implementation artifact.
 
-**Sửa:** Xác minh tọa độ artifact và thêm `implementation(...)` vào plugin build đúng version; không nhét version vào `plugins` của precompiled script.
+**Fix:** Verify the artifact coordinates and add `implementation(...)` to the plugin build with the right version; never put `version` inside `plugins` of a precompiled script.
 
-### Lỗi 6. Toolchain 17 không có
+### Error 6. Toolchain 17 unavailable
 
 ~~~text
 No matching toolchains found for languageVersion=17
 ~~~
 
-**Sửa:** Cài JDK17 phù hợp, cấu hình detection/provisioning đúng hoặc kiểm `javaToolchains`. Không phải lỗi do root không có `subprojects`.
+**Fix:** Install an appropriate JDK 17, configure detection/provisioning properly, or check `javaToolchains`. This is not caused by root lacking `subprojects`.
 
-### Lỗi 7. App không có task run
+### Error 7. App lacks the `run` task
 
-`app/build.gradle.kts` chỉ có Java convention mà không áp `application`.
+`app/build.gradle.kts` applies only the Java convention without `application`.
 
-**Sửa:** Apply `id("application")` và đặt `application.mainClass` tại app.
+**Fix:** Apply `id("application")` and set `application.mainClass` in app.
 
-### Lỗi 8. Library không nhận api(...)
+### Error 8. Library does not recognize `api(...)`
 
-`:core` chỉ apply Java core/convention, không apply `java-library`.
+`:core` applies only core Java or the convention without `java-library`.
 
-**Sửa:** Apply `id("java-library")` ở module library hoặc role-specific library convention.
+**Fix:** Apply `id("java-library")` in library modules or use a role-specific library convention.
 
-### Lỗi 9. Core compile nhưng app không tìm Message
+### Error 9. Core compiles, yet app cannot find `Message`
 
-`:core` khai báo `implementation(project(":api"))` dù public return type là `Message`.
+`:core` declared `implementation(project(":api"))` even though its public return type is `Message`.
 
-**Sửa:** Dùng `api(project(":api"))` để xuất đúng compile contract.
+**Fix:** Use `api(project(":api"))` to expose the proper compile contract.
 
-### Lỗi 10. Giữ root subprojects block
+### Error 10. Leaving the root `subprojects` block in place
 
-Sau migration, root vẫn cấu hình `options.release`/Test/Java plugin cho các modules.
+After migrating, root still configures `options.release`/Test/Java plugin across modules.
 
-**Sửa:** Xóa những rules trùng sau khi xác minh plugin áp đúng; tránh hai nguồn config ghi đè nhau.
+**Fix:** Delete redundant rules after verifying the plugin applies properly; avoid two config sources overriding each other.
 
-### Lỗi 11. Convention tự tham chiếu project(":other").tasks
+### Error 11. Convention references `project(":other").tasks`
 
-Nó lại gây cross-project mutable state access.
+Reintroduces cross-project mutable state access.
 
-**Sửa:** Chỉ config target project, dùng dependencies/variants/providers để truyền artifact/data.
+**Fix:** Configure only the target project; use dependencies/variants/providers to pass artifacts or data.
 
-### Lỗi 12. rootProject.version bị đọc từ subproject
+### Error 12. Reading `rootProject.version` from a subproject
 
-Có thể vi phạm Isolated Projects khi đọc mutable state.
+Can violate Isolated Projects by reading mutable state.
 
-**Sửa:** Dùng Gradle property/provider/file hoặc cơ chế metadata phù hợp thay vì truy Project khác.
+**Fix:** Use a Gradle property/provider/file or suitable metadata mechanism instead of accessing another `Project`.
 
-### Lỗi 13. included build không thấy libs catalog
+### Error 13. Included build cannot see the `libs` catalog
 
-`build-logic` là build riêng nên root `libs` không tự có mặt.
+`build-logic` is a separate build, so root `libs` is not automatically present.
 
-**Sửa:** Import catalog rõ trong build-logic settings nếu cần, và đọc giới hạn của precompiled script plugin accessors.
+**Fix:** Explicitly import the catalog in `build-logic` settings if needed, and note limitations of precompiled script plugin accessors.
 
-### Lỗi 14. RepositoriesMode.FAIL_ON_PROJECT_REPOS xung đột
+### Error 14. `RepositoriesMode.FAIL_ON_PROJECT_REPOS` conflict
 
-Root settings quản lý repositories, nhưng convention plugin thêm `mavenCentral()` vào từng project.
+Root settings manages repositories centrally, yet the convention plugin adds `mavenCentral()` to each project.
 
-**Sửa:** Đưa repository policy vào settings và tránh project-level repos trong plugin.
+**Fix:** Put repository policy in settings and avoid project-level repos inside the plugin.
 
-### Lỗi 15. Bật Isolated Projects mà build fail
+### Error 15. Enabling Isolated Projects causes the build to fail
 
-Plugin khác hoặc module script vẫn truy mutable state của project khác; hoặc Gradle version chưa hỗ trợ flag.
+Other plugins or module scripts still touch mutable state of another project, or the Gradle version does not yet support the flag.
 
-**Sửa:** Đọc error report theo version, sửa các cross-project accesses; convention không tự bảo đảm toàn build tương thích.
+**Fix:** Inspect the version-specific error report and eliminate cross-project accesses; conventions alone do not guarantee the entire build is compatible.
 
-### Lỗi 16. Dùng afterEvaluate cho mọi thứ
+### Error 16. Using `afterEvaluate` for everything
 
-Plugin đợi đến cuối configuration mới sửa tasks, gây ordering khó hiểu và có thể cản task avoidance.
+The plugin waits until the end of configuration to modify tasks, causing confusing ordering and hindering task avoidance.
 
-**Sửa:** Dùng `plugins.withId(...)` khi cần phản ứng plugin khác, và `tasks.named`/`configureEach`/Provider APIs.
+**Fix:** Use `plugins.withId(...)` when reacting to other plugins, plus `tasks.named`/`configureEach`/Provider APIs.
 
-### Lỗi 17. Dùng apply(from="...") và nghĩ giống precompiled plugin
+### Error 17. Using `apply(from="...")` assuming it equals a precompiled plugin
 
-Script plugin thường có phạm vi/cache/test khác, không có cùng plugin ID/type safety/classpath workflow.
+Legacy script plugins differ in scope, caching, and testing, and lack plugin IDs, type safety, and classpath workflows.
 
-**Sửa:** Khi logic dùng chung dài hạn, ưu tiên convention precompiled/binary plugin.
+**Fix:** For long-term shared logic, prefer precompiled or binary convention plugins.
 
-### Lỗi 18. Áp một library convention cho application
+### Error 18. Applying a library convention to an application
 
-Làm app có các publishing/library scopes không cần thiết, khó phân vai.
+Gives the application unneeded publishing/library scopes and muddies roles.
 
-**Sửa:** Base Java convention + role-specific plugins.
+**Fix:** Base Java convention + role-specific plugins.
 
-### Lỗi 19. Đưa mọi dependencies vào base plugin
+### Error 19. Putting all dependencies in the base plugin
 
-Mọi module tự nhận `implementation(project(":api"))` hoặc JUnit dù không cần, có nguy cơ circular deps.
+Every module automatically gets `implementation(project(":api"))` or JUnit unnecessarily, risking circular dependencies.
 
-**Sửa:** Chỉ đưa dependencies thật sự chung và giữ module-specific deps trong module.
+**Fix:** Keep only genuinely universal dependencies in shared conventions and leave module-specific deps in each module.
 
-### Lỗi 20. Kết luận plugin pass vì Gradle help pass
+### Error 20. Concluding the plugin passes because `gradle help` passed
 
-`gradle help` không chứng minh compile/test/run behavior.
+`gradle help` does not prove compilation, testing, or runtime behavior.
 
-**Sửa:** Build consumer modules, javap bytecode, đọc dependency graph, chạy smoke test.
+**Fix:** Build consumer modules, inspect bytecode with `javap`, check the dependency graph, and run smoke tests.
 
-### Lỗi 21. So thời gian build lần đầu rồi kết luận chậm hơn
+### Error 21. Comparing first-run timing and concluding it is slower
 
-Included plugin build chưa có caches.
+The included plugin build had no warm caches yet.
 
-**Sửa:** Tách cold build và warm build, benchmark trên cùng điều kiện.
+**Fix:** Separate cold builds from warm builds and benchmark under identical conditions.
 
-### Lỗi 22. Thay Gradle, JDK, plugins cùng lúc
+### Error 22. Upgrading Gradle, JDK, and plugins at the same time
 
-Khó biết regression đến từ migration hay version compatibility.
+Hard to tell whether a regression came from the migration or version compatibility.
 
-**Sửa:** Refactor cấu trúc trước, pin versions, kiểm regression; upgrade có bước riêng.
+**Fix:** Refactor structure first, pin versions, check for regressions; handle upgrades in a separate step.
 
-## 26. Mười tám bài tập thực hành có đáp án
+## 26. Eighteen Practice Exercises with Answers
 
-### Bài 1. Chỉ ra cấu hình chéo
+### Exercise 1. Identify cross-project configuration
 
 ~~~kotlin
 subprojects {
@@ -1453,155 +1453,155 @@ subprojects {
 }
 ~~~
 
-**Đáp án:** Root script đang cấu hình mutable tasks của subprojects. Mẫu được khuyên thay bằng convention plugin được mỗi module apply.
+**Answer:** The root script is configuring mutable tasks of subprojects. The recommended replacement is a convention plugin applied by each module.
 
-### Bài 2. Mục tiêu của convention
+### Exercise 2. Scope of the convention
 
-Team muốn Java17 cho `:api` và `:core`, nhưng không muốn áp Java plugin cho `:docs`.
+The team wants Java 17 for `:api` and `:core`, but does not want the Java plugin applied to `:docs`.
 
-**Đáp án:** Chỉ `:api` và `:core` apply `acme.java-conventions`; `:docs` không apply nếu không cần.
+**Answer:** Only `:api` and `:core` apply `acme.java-conventions`; `:docs` does not apply it unless needed.
 
-### Bài 3. Plugin ID từ filename
+### Exercise 3. Plugin ID from filename
 
-File là `build-logic/src/main/kotlin/acme.java-conventions.gradle.kts`, không có package. ID là gì?
+The file is `build-logic/src/main/kotlin/acme.java-conventions.gradle.kts`, with no `package` declaration. What is the ID?
 
-**Đáp án:** `acme.java-conventions`.
+**Answer:** `acme.java-conventions`.
 
-### Bài 4. includeBuild hay include?
+### Exercise 4. `includeBuild` or `include`?
 
-Cần cho Gradle resolve plugin `acme.java-conventions` của build-logic.
+Gradle needs to resolve the `acme.java-conventions` plugin from `build-logic`.
 
-**Đáp án:** `pluginManagement { includeBuild("build-logic") }` ở root settings, không phải `include(":build-logic")`.
+**Answer:** `pluginManagement { includeBuild("build-logic") }` in root settings, not `include(":build-logic")`.
 
-### Bài 5. build-logic plugin gì?
+### Exercise 5. Which plugin in `build-logic`?
 
-`build-logic/build.gradle.kts` phải apply plugin gì để biên dịch precompiled Kotlin DSL scripts?
+Which plugin must `build-logic/build.gradle.kts` apply to compile precompiled Kotlin DSL scripts?
 
-**Đáp án:** ``kotlin-dsl``.
+**Answer:** `` `kotlin-dsl` ``.
 
-### Bài 6. API và implementation
+### Exercise 6. `api` vs. `implementation`
 
-`:core` public method trả `demo.api.Message`. Nó nên dùng dependency scope nào tới `:api`?
+A public method in `:core` returns `demo.api.Message`. Which dependency scope should it use toward `:api`?
 
-**Đáp án:** `api(project(":api"))` trong Java Library module.
+**Answer:** `api(project(":api"))` in the Java Library module.
 
-### Bài 7. Application plugin
+### Exercise 7. Application plugin
 
-`:app` áp Java convention và có Main.java nhưng không có `:app:run`.
+`:app` applies the Java convention and has `Main.java`, yet `:app:run` does not exist.
 
-**Đáp án:** Apply `id("application")` và cấu hình `mainClass.set("demo.app.Main")`.
+**Answer:** Apply `id("application")` and configure `mainClass.set("demo.app.Main")`.
 
-### Bài 8. Java17 compile target
+### Exercise 8. Java 17 compile target
 
-Plugin có `JavaCompile.options.release.set(17)`. Class file major thông thường của Java17 là gì?
+The plugin has `JavaCompile.options.release.set(17)`. What is the standard class file major version for Java 17?
 
-**Đáp án:** 61.
+**Answer:** 61.
 
-### Bài 9. App stdout
+### Exercise 9. App stdout
 
-Với project runnable giữ nguyên, chạy:
+With the runnable project intact, execute:
 
 ~~~bash
 gradle :app:run --quiet
 ~~~
 
-**Đáp án:**
+**Answer:**
 
 ~~~text
 Hello, Gradle!
 ~~~
 
-### Bài 10. Có cần internet cho Java source của demo?
+### Exercise 10. Does the demo's Java source require Internet access?
 
-**Đáp án:** Main build chỉ có project dependencies nên không cần download application library. Nhưng Gradle distribution và Kotlin DSL/plugin build có thể cần repositories/cache trong lần chuẩn bị đầu.
+**Answer:** The main build has only project dependencies, so it needs no application library downloads. However, the Gradle distribution and Kotlin DSL/plugin build may need repositories/caches during initial setup.
 
-### Bài 11. Cấu hình chung nhưng có override
+### Exercise 11. Shared defaults with overrides
 
-Team muốn heap test 512m mặc định, app integration test cần 768m.
+The team wants 512m test heap by default, while app integration tests need 768m.
 
-**Đáp án:** Convention plugin có thể expose `Property<String>` với `convention("512m")`, app override qua extension; hoặc module config đúng task sau khi apply, tùy policy.
+**Answer:** The convention plugin can expose a `Property<String>` with `convention("512m")`, overridden by app via an extension; or the module can configure the specific task after applying, per team policy.
 
-### Bài 12. Caching
+### Exercise 12. Caching
 
-Chuyển root block vào convention plugin có tự đảm bảo Configuration Cache pass không?
+Does moving a root block into a convention plugin automatically guarantee Configuration Cache passes?
 
-**Đáp án:** Không. Custom tasks/actions phải đáp ứng Configuration Cache constraints và inputs/outputs; test bằng `--configuration-cache`.
+**Answer:** No. Custom tasks/actions must still satisfy Configuration Cache constraints and inputs/outputs; test with `--configuration-cache`.
 
-### Bài 13. Isolated Projects
+### Exercise 13. Isolated Projects
 
-Một plugin áp ở `:app` gọi `project(":core").tasks.named(...)` để đổi compiler options. Có tốt không?
+A plugin applied in `:app` calls `project(":core").tasks.named(...)` to change compiler options. Is that good?
 
-**Đáp án:** Không. Nó truy cập mutable state của project khác; dùng convention plugin apply ở `:core` hoặc mô hình dependency/variant thay thế.
+**Answer:** No. It accesses another project's mutable state; use a convention plugin applied in `:core` or an appropriate dependency/variant model instead.
 
-### Bài 14. buildSrc hay build-logic?
+### Exercise 14. `buildSrc` or `build-logic`?
 
-Một repo nhỏ chỉ có vài custom build helpers, muốn setup nhanh.
+A small repo has just a few custom build helpers and wants fast setup.
 
-**Đáp án:** `buildSrc` có thể đủ. Repo nhiều modules có thể chọn included build `build-logic` cho boundary plugin rõ; kiểm build cost thực tế.
+**Answer:** `buildSrc` may be sufficient. A repo with many modules can choose included build `build-logic` for clearer plugin boundaries; measure actual build costs.
 
-### Bài 15. Version catalog
+### Exercise 15. Version catalog
 
-`libs.versions.toml` có tự áp Java plugin và Test logging cho mọi module?
+Does `libs.versions.toml` automatically apply the Java plugin and Test logging to every module?
 
-**Đáp án:** Không. Version catalog quản lý aliases/versions; convention plugin thực hiện cấu hình.
+**Answer:** No. A version catalog manages aliases/versions; a convention plugin performs configuration.
 
-### Bài 16. Repositories
+### Exercise 16. Repositories
 
-Root settings đang `FAIL_ON_PROJECT_REPOS`, convention plugin thêm `mavenCentral()` vào project.
+Root settings uses `FAIL_ON_PROJECT_REPOS`, while the convention plugin adds `mavenCentral()` to projects.
 
-**Đáp án:** Sẽ xung đột policy; giữ module repositories trong `dependencyResolutionManagement` settings khi muốn centralized control.
+**Answer:** This violates the policy; keep module repositories in `dependencyResolutionManagement` in settings when centralized control is desired.
 
-### Bài 17. External plugin
+### Exercise 17. External plugin
 
-Precompiled script plugin viết `id("com.vendor.quality") version "1.0"`. Vấn đề gì?
+A precompiled script plugin writes `id("com.vendor.quality") version "1.0"`. What is wrong?
 
-**Đáp án:** Version syntax không được hỗ trợ ở plugins block của precompiled script plugin; đưa đúng implementation artifact version vào `build-logic.dependencies` và áp ID không kèm version.
+**Answer:** `version` syntax is unsupported in the `plugins` block of a precompiled script plugin; add the plugin implementation artifact version to `build-logic` dependencies and apply the ID without a version.
 
-### Bài 18. Migration hoàn tất chưa?
+### Exercise 18. Is migration complete?
 
-Subprojects đã apply `acme.java-conventions` nhưng root vẫn có `subprojects { apply(plugin="java"); ... }`.
+Subprojects already apply `acme.java-conventions`, yet root still keeps `subprojects { apply(plugin="java"); ... }`.
 
-**Đáp án:** Chưa. Hai nguồn cấu hình còn chồng lên nhau; cần xóa cấu hình chéo cũ sau khi kiểm regressions.
+**Answer:** Not yet. Two configuration sources still overlap; delete the old cross-project configuration after checking for regressions.
 
-## 27. Checklist kiến trúc và release quality
+## 27. Architecture and Release Quality Checklist
 
-| Hạng mục | Điều kiện đạt |
+| Item | Passing Criterion |
 | --- | --- |
-| Subproject ownership | Mỗi module tự apply plugins và khai dependencies riêng |
-| Cấu hình chung | Có convention plugin thay root `subprojects/allprojects` để chỉnh state |
-| Plugin discovery | `pluginManagement.includeBuild("build-logic")` đúng và plugin ID resolve |
+| Subproject ownership | Each module applies its own plugins and declares its own dependencies |
+| Shared configuration | Convention plugin replaces root `subprojects`/`allprojects` state mutation |
+| Plugin discovery | `pluginManagement.includeBuild("build-logic")` is right and plugin ID resolves |
 | Build logic layout | `build-logic/settings.gradle.kts`, `build.gradle.kts`, `src/main/kotlin/*.gradle.kts` |
-| Precompiled support | `kotlin-dsl` applied và repositories phù hợp |
-| Java17 | Toolchain/release/encoding đặt trong convention và được kiểm thật |
-| Project roles | Library dùng `java-library`, app dùng `application` |
-| Compile API | `api(project(":api"))` xuất type công khai đúng |
-| Dependency graph | `:app` dùng `implementation(project(":core"))` và transitive API |
-| Source/run test | `:app:run --quiet` có stdout chính xác |
-| Task laziness | `tasks.withType.configureEach`, không eager mutation không cần thiết |
-| Configuration Cache | Kiểm thử riêng bằng `--configuration-cache` |
-| Isolated Projects | Không truy mutable Project state của modules khác, xét version limitations |
-| Plugin external deps | Pin implementation artifacts trong build-logic nếu dùng plugins bên ngoài |
-| Version catalog | Có chính sách import riêng cho included build nếu cần |
-| Repositories | Không thêm project repos trái settings policy |
-| Migration | Xóa rules cũ sau khi chuyển từng module và kiểm regressions |
-| Tests | Có consumer integration/functional tests cho convention |
-| Dự án lớn | Chia base/library/app/test conventions theo vai trò, tránh giant plugin |
+| Precompiled support | `kotlin-dsl` applied and suitable repositories configured |
+| Java 17 | Toolchain/release/encoding set in convention and verified |
+| Project roles | Libraries use `java-library`, apps use `application` |
+| Compile API | `api(project(":api"))` exposes public types properly |
+| Dependency graph | `:app` uses `implementation(project(":core"))` and transitive API |
+| Source/run test | `:app:run --quiet` produces exact stdout |
+| Task laziness | `tasks.withType.configureEach`, no unnecessary eager mutation |
+| Configuration Cache | Tested explicitly with `--configuration-cache` |
+| Isolated Projects | No accessing mutable `Project` state of other modules, accounting for version limits |
+| External plugin deps | Implementation artifacts pinned in `build-logic` when using external plugins |
+| Version catalog | Explicit import policy for included build if needed |
+| Repositories | No project-level repos added against settings policy |
+| Migration | Old rules removed after migrating each module and verifying regressions |
+| Tests | Consumer integration/functional tests exist for the convention |
+| Large projects | Split base/library/app/test conventions by role, avoiding a giant plugin |
 
-**Kết luận:** Trong **Gradle multi-project build**, `subprojects { }`/`allprojects { }` để áp quy ước chung có thể tạo hidden configuration và cross-project coupling. Chuyển logic dùng chung vào **convention plugin** cho phép mỗi project tự opt-in, vẫn có một nguồn cấu hình Java toolchain/compile/test thống nhất, đồng thời mở đường cho testability, lazy configuration và khả năng tương thích tốt hơn với **Isolated Projects**. Mô hình đầy đủ: **root settings khai báo topology và plugin resolution; build-logic định nghĩa convention; từng module tự áp plugin và khai dependency/role của mình**.
+**Conclusion:** In a **Gradle multi-project build**, using `subprojects { }` / `allprojects { }` to apply shared conventions causes hidden configuration and cross-project coupling. Moving shared logic into a **convention plugin** lets each project opt in explicitly while maintaining a single source of truth for Java toolchain/compile/test configuration, paving the way for testability, lazy configuration, and better compatibility with **Isolated Projects**. The complete model: **root settings declares topology and plugin resolution; `build-logic` defines conventions; each module applies its plugins and declares its own dependencies and role**.
 
-## 28. Tài liệu tham khảo chính thức
+## 28. Official Reference Documentation
 
-- [Gradle — Sharing Build Logic Between Subprojects](https://docs.gradle.org/current/userguide/sharing_build_logic_between_subprojects.html) — `buildSrc`/`build-logic` và khuyến nghị tránh `subprojects/allprojects`.
-- [Gradle — Convention Plugins](https://docs.gradle.org/current/userguide/implementing_gradle_plugins_convention.html) — mục đích và cách triển khai conventions.
-- [Gradle — Precompiled Script Plugins](https://docs.gradle.org/current/userguide/implementing_gradle_plugins_precompiled.html) — `kotlin-dsl`, plugin ID từ filename, external plugin classpath.
-- [Gradle — Isolated Projects](https://docs.gradle.org/current/userguide/isolated_projects.html) — constraints, caveats và migration từ cross-project access.
-- [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html) — yêu cầu cho task/plugin và kiểm cache reuse.
-- [Gradle — Multi-Project Builds](https://docs.gradle.org/current/userguide/multi_project_builds.html) — settings `include`, project paths và dependencies.
-- [Gradle — Composite Builds](https://docs.gradle.org/current/userguide/composite_builds.html) — included builds và build logic boundaries.
-- [Gradle — Plugins](https://docs.gradle.org/current/userguide/plugins.html) — core vs community vs custom plugins, plugin resolution.
-- [Gradle — Task Configuration Avoidance](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html) — `configureEach` và lazy tasks.
-- [Gradle — Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html) — API/implementation scopes và consumer variants.
+- [Gradle — Sharing Build Logic Between Subprojects](https://docs.gradle.org/current/userguide/sharing_build_logic_between_subprojects.html) — `buildSrc`/`build-logic` and guidance to avoid `subprojects`/`allprojects`.
+- [Gradle — Convention Plugins](https://docs.gradle.org/current/userguide/implementing_gradle_plugins_convention.html) — purpose and implementation of conventions.
+- [Gradle — Precompiled Script Plugins](https://docs.gradle.org/current/userguide/implementing_gradle_plugins_precompiled.html) — `kotlin-dsl`, plugin IDs from filenames, external plugin classpaths.
+- [Gradle — Isolated Projects](https://docs.gradle.org/current/userguide/isolated_projects.html) — constraints, caveats, and migrating away from cross-project access.
+- [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html) — task/plugin requirements and checking cache reuse.
+- [Gradle — Multi-Project Builds](https://docs.gradle.org/current/userguide/multi_project_builds.html) — settings `include`, project paths, and dependencies.
+- [Gradle — Composite Builds](https://docs.gradle.org/current/userguide/composite_builds.html) — included builds and build-logic boundaries.
+- [Gradle — Plugins](https://docs.gradle.org/current/userguide/plugins.html) — core vs. community vs. custom plugins, plugin resolution.
+- [Gradle — Task Configuration Avoidance](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html) — `configureEach` and lazy tasks.
+- [Gradle — Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html) — API/implementation scopes and consumer variants.
 - [Gradle — Application Plugin](https://docs.gradle.org/current/userguide/application_plugin.html) — `run`, `mainClass`, distribution tasks.
-- [Gradle — Toolchains](https://docs.gradle.org/current/userguide/toolchains.html) — Java languageVersion và compiler release.
-- [Gradle — Version Catalogs](https://docs.gradle.org/current/userguide/version_catalogs.html) — cấu trúc TOML và catalog scopes.
+- [Gradle — Toolchains](https://docs.gradle.org/current/userguide/toolchains.html) — Java `languageVersion` and compiler release.
+- [Gradle — Version Catalogs](https://docs.gradle.org/current/userguide/version_catalogs.html) — TOML structure and catalog scopes.
 - [Gradle — Testing Plugins](https://docs.gradle.org/current/userguide/testing_gradle_plugins.html) — Gradle TestKit/functional tests.

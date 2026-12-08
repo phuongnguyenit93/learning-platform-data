@@ -1,14 +1,14 @@
-# Đo thời gian từng giai đoạn trước khi tối ưu Apache Ant
+# Timing Each Stage Before Optimizing Apache Ant
 
-Một lần chạy **Apache Ant** chậm không có nghĩa mọi phần của build đều chậm. Thời gian có thể tập trung ở bước biên dịch Java, chạy kiểm thử, sao chép tài nguyên, tạo JAR, tải dependency hoặc một lệnh bên ngoài do Ant gọi. Nếu chưa đo, việc chỉnh sửa `build.xml` theo cảm giác rất dễ tốn công mà không cải thiện được thời gian hoàn thành.
+A slow **Apache Ant** run does not mean every part of the build is slow. Time may be concentrated in Java compilation, test execution, resource copying, JAR creation, dependency downloading, or an external command invoked by Ant. Without measuring first, tweaking `build.xml` by guesswork can easily waste effort without improving completion time.
 
-Nguyên tắc của bài học là **xác lập số liệu ban đầu, xác định giai đoạn tốn thời gian, chỉ tối ưu phần có tác động lớn rồi đo lại trong cùng điều kiện**. Đây là cách tiếp cận phù hợp cả khi xây dựng một dự án Java nhỏ trên máy cá nhân lẫn khi phân tích một pipeline Ant chạy trong CI.
+The principle of this lesson is **establishing a baseline, identifying the time-consuming stage, optimizing only the high-impact part, and re-measuring under the same conditions**. This approach applies both when building a small Java project on a local machine and when analyzing an Ant pipeline running in CI.
 
-## 1. Hiểu đúng những gì đang được đo
+## 1. Understanding What Is Being Measured
 
-Trong Ant, một file build thường gồm các **target** chứa những **task**. Target có thể phụ thuộc vào target khác bằng `depends`, nên lời gọi đến một target cuối cùng có thể kích hoạt nhiều giai đoạn liên tiếp.
+In Ant, a build file typically consists of **targets** containing **tasks**. Targets can depend on other targets via `depends`, so invoking a single final target can trigger multiple sequential stages.
 
-Ví dụ luồng build:
+Example build flow:
 
 ```mermaid
 flowchart LR
@@ -18,21 +18,21 @@ flowchart LR
     D --> E[deploy]
 ```
 
-Mỗi giai đoạn có thể chứa nhiều công việc nhỏ. Chẳng hạn `compile` dùng `<javac>`; `test` dùng `<junit>` hoặc `<exec>`; `package` dùng `<jar>` hoặc `<zip>`; `deploy` có thể gọi `<copy>`, `<scp>` hay một script bên ngoài. Để phân tích đúng, cần phân biệt các loại số đo:
+Each stage can contain multiple smaller tasks. For instance, `compile` uses `<javac>`; `test` uses `<junit>` or `<exec>`; `package` uses `<jar>` or `<zip>`; `deploy` might invoke `<copy>`, `<scp>`, or an external script. To analyze accurately, you need to distinguish between types of metrics:
 
-| Chỉ số | Diễn giải | Dùng để làm gì? |
+| Metric | Interpretation | What is it used for? |
 |---|---|---|
-| **Thời gian toàn build** (*wall-clock time*) | Thời gian thực từ lúc bắt đầu lệnh Ant đến lúc lệnh kết thúc | Đánh giá trải nghiệm thực tế của người chạy hoặc CI |
-| **Thời gian target** | Khoảng thời gian Ant thực thi một target được chọn | Xác định giai đoạn chiếm nhiều thời gian |
-| **Thời gian task** | Khoảng thời gian task cụ thể thực hiện | Phân biệt `javac`, `copy`, `jar` hoặc lệnh ngoài bên trong cùng target |
-| **Thời gian CPU** | Thời gian CPU sử dụng, khác thời gian đồng hồ khi chờ I/O | Hỗ trợ nhận diện tác vụ thiên về xử lý CPU hay chờ dữ liệu |
-| **Số lượng công việc** | Số file biên dịch, số test, số file được copy, kích thước đầu vào/đầu ra | Giải thích vì sao thời gian thay đổi giữa các lần đo |
+| **Total build time** (*wall-clock time*) | Elapsed real time from when the Ant command starts until it finishes | Evaluating the actual experience of the user or CI |
+| **Target time** | Duration Ant spends executing a selected target | Identifying which stage takes the most time |
+| **Task time** | Duration a specific task takes to execute | Distinguishing `javac`, `copy`, `jar`, or external commands within the same target |
+| **CPU time** | CPU time consumed, which differs from wall-clock time when waiting on I/O | Helping distinguish CPU-bound work from I/O-bound waiting |
+| **Work volume** | Number of compiled files, number of tests, copied files, input/output sizes | Explaining why execution time varies between runs |
 
-**Lưu ý:** `Total time` trong log Ant là thời gian tổng quát của lần chạy Ant; đó không phải danh sách thời gian của từng giai đoạn. Ngoài công việc của các target, số đo ở mức tiến trình còn có thể bao gồm khởi động JVM, đọc buildfile, cấu hình task và những chi phí khác. Vì vậy không nên coi tổng mọi số đo con lúc nào cũng khớp tuyệt đối với `Total time`.
+**Note:** `Total time` in the Ant log is the overall duration of the Ant run; it is not a breakdown of each stage's duration. Beyond target execution, process-level measurements can also include JVM startup, buildfile parsing, task configuration, and other overhead. Therefore, do not expect the sum of all sub-measurements to always match `Total time` exactly.
 
-## 2. Bắt đầu từ một buildfile có các giai đoạn rõ ràng
+## 2. Starting from a Buildfile with Clear Stages
 
-Xét một dự án Java đơn giản với cấu trúc:
+Consider a simple Java project with the following structure:
 
 ```text
 ant-demo/
@@ -42,11 +42,11 @@ ant-demo/
 │       └── Main.java
 ├── resources/
 │   └── app.properties
-├── build/                    # Sinh ra khi build
-└── dist/                     # Sinh ra khi đóng gói
+├── build/                    # Generated during build
+└── dist/                     # Generated during packaging
 ```
 
-File `build.xml` sau chia các bước thành target để dễ nhận diện khi đo:
+The following `build.xml` splits steps into targets so they are easy to identify when measuring:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -85,39 +85,39 @@ File `build.xml` sau chia các bước thành target để dễ nhận diện kh
 </project>
 ```
 
-Ở đây, `package` phụ thuộc vào `compile` và `copy-resources`, còn hai target này đều phụ thuộc vào `prepare`. Trong cùng một lượt thực thi project, Ant chỉ cần chạy target phụ thuộc `prepare` một lần. Khi đo, ta cần biết những target nào **thực sự đã được thực hiện**, không chỉ biết tên target truyền trên dòng lệnh.
+Here, `package` depends on `compile` and `copy-resources`, and both of those targets depend on `prepare`. Within the same project execution, Ant only needs to run the shared dependency target `prepare` once. When measuring, you need to know which targets **actually executed**, not just the target name passed on the command line.
 
-Chạy lần lượt hai tình huống:
+Run two scenarios in sequence:
 
 ```bash
-# Build từ đầu: xóa kết quả cũ rồi chạy các giai đoạn cần thiết
+# Clean build from scratch: remove old outputs then run the required stages
 ant -f build.xml clean package
 
-# Build lặp lại: giữ kết quả đầu ra từ lần trước
+# Repeated build: keep outputs from the previous run
 ant -f build.xml package
 ```
 
-Hai lần chạy đại diện cho hai loại tải công việc khác nhau. Lần đầu phải biên dịch và tạo lại artifact; lần thứ hai có thể gần như không phải biên dịch nếu mã nguồn và đầu ra không thay đổi. **Không dùng số đo build lặp lại để kết luận rằng thời gian build sạch đã được cải thiện.**
+These two runs represent two different workloads. The first must compile and recreate artifacts; the second may compile almost nothing if source files and outputs have not changed. **Do not use repeated-build timings to conclude that clean-build time has improved.**
 
-## 3. Đo tổng thời gian của lệnh Ant
+## 3. Measuring Total Time of the Ant Command
 
-Đo mức tổng thể trước sẽ cho biết độ trễ mà người dùng hoặc pipeline thực sự cảm nhận. Giữ nguyên target, dữ liệu và điều kiện đo khi so sánh.
+Measuring at the overall level first reveals the latency that users or pipelines actually experience. Keep targets, inputs, and measurement conditions constant when comparing.
 
-### Trên Linux hoặc macOS
+### On Linux or macOS
 
-Có thể sử dụng công cụ `time` của hệ điều hành:
+You can use the operating system's `time` utility:
 
 ```bash
 time ant -f build.xml clean package
 ```
 
-Với môi trường có `/usr/bin/time` hỗ trợ tùy chọn POSIX `-p`:
+In environments where `/usr/bin/time` supports the POSIX `-p` option:
 
 ```bash
 /usr/bin/time -p ant -f build.xml clean package
 ```
 
-Ví dụ output minh họa:
+Illustrative output example:
 
 ```text
 BUILD SUCCESSFUL
@@ -128,15 +128,15 @@ user 18.12
 sys 1.65
 ```
 
-- `real`: thời gian thực người dùng phải chờ; đây thường là chỉ số cần ưu tiên khi đánh giá tốc độ build.
-- `user`: thời gian CPU thực hiện mã ở không gian người dùng.
-- `sys`: thời gian CPU dành cho thao tác hệ thống.
+- `real`: actual elapsed time the user waits; this is usually the primary metric when evaluating build speed.
+- `user`: CPU time spent executing user-space code.
+- `sys`: CPU time spent on system calls.
 
-`user + sys` không nhất thiết bằng `real`: chương trình có thể chờ I/O, sử dụng nhiều luồng/tiến trình hoặc chịu ảnh hưởng của lập lịch CPU. Định dạng của lệnh `time` có thể khác nhau tùy shell và hệ điều hành.
+`user + sys` does not necessarily equal `real`: a program may wait on I/O, use multiple threads/processes, or be affected by CPU scheduling. The output format of `time` can vary by shell and operating system.
 
-### Trên Windows PowerShell
+### On Windows PowerShell
 
-Sử dụng đồng hồ của .NET để đo thời gian thực và đồng thời kiểm tra mã thoát:
+Use the .NET stopwatch to measure wall-clock time while also checking the exit code:
 
 ```powershell
 $timer = [System.Diagnostics.Stopwatch]::StartNew()
@@ -150,13 +150,13 @@ if ($exitCode -ne 0) {
 }
 ```
 
-Đo cả **trạng thái thành công**. Một build thất bại trước giai đoạn kiểm thử có thể nhanh bất thường, nhưng đó không phải cải thiện hiệu năng hợp lệ. Thời gian của build lỗi không nên trộn vào nhóm số đo của build hoàn thành thành công.
+Record the **success status** as well. A build that fails before the test stage may finish unusually fast, but that is not a valid performance improvement. Timings from failed builds should not be mixed with measurements from successful builds.
 
-## 4. Đo theo target và task bằng listener của Ant
+## 4. Measuring by Target and Task with an Ant Listener
 
-Chỉ số toàn build cho biết *chậm bao nhiêu* nhưng chưa cho biết *chậm ở đâu*. Ant hỗ trợ cơ chế **BuildListener** để nhận sự kiện như `targetStarted`, `targetFinished`, `taskStarted` và `taskFinished`. Một listener ghi thời gian giúp quan sát các giai đoạn mà không cần chèn lệnh đo vào từng target.
+Total build metrics tell you *how slow* it is, but not *where* it is slow. Ant supports the **BuildListener** mechanism to receive events such as `targetStarted`, `targetFinished`, `taskStarted`, and `taskFinished`. A timing listener lets you observe stages without inserting measurement commands into every target.
 
-Với bản phân phối Ant có lớp `org.apache.tools.ant.listener.ProfileLogger`, có thể chạy:
+With an Ant distribution that includes `org.apache.tools.ant.listener.ProfileLogger`, you can run:
 
 ```bash
 ant -f build.xml \
@@ -164,42 +164,42 @@ ant -f build.xml \
     clean package
 ```
 
-Trên Windows PowerShell, viết gọn trên một dòng để tránh nhầm ký tự xuống dòng của shell:
+On Windows PowerShell, write it on a single line to avoid shell line-continuation issues:
 
 ```powershell
 ant -f build.xml -listener org.apache.tools.ant.listener.ProfileLogger clean package
 ```
 
-`-listener` yêu cầu Ant nạp listener theo tên lớp. Khi listener khả dụng, nhật ký có thêm dữ liệu thời gian liên quan đến target/task mà listener ghi nhận. **Cách trình bày và độ chi tiết phụ thuộc phiên bản Ant và lớp listener**; đừng phụ thuộc vào một chuỗi output cố định để phân tích. Nếu xuất hiện lỗi không tìm thấy lớp listener, hãy kiểm tra phiên bản và classpath của bản Ant đang dùng, hoặc dùng cách đo thay thế ở phần tiếp theo.
+`-listener` instructs Ant to load a listener by class name. When the listener is available, the log includes additional timing data for the targets/tasks recorded by the listener. **Formatting and granularity depend on the Ant version and listener class**; do not rely on a fixed output string format for parsing. If a class-not-found error occurs for the listener, check your Ant version and classpath, or use the alternative measurement methods in the next section.
 
-Ví dụ bảng dữ liệu đã trích từ một lần build (số liệu giả định để thực hành phân tích):
+Example data table extracted from a build run (hypothetical numbers for analysis practice):
 
-| Target | Thời gian | Tín hiệu |
+| Target | Duration | Signal |
 |---|---:|---|
-| `clean` | 0,3 s | Xóa output cũ |
-| `prepare` | 0,1 s | Tạo thư mục |
-| `compile` | 8,9 s | Biên dịch Java chiếm phần lớn |
-| `copy-resources` | 0,4 s | Sao chép tài nguyên |
-| `package` | 1,1 s | Tạo JAR |
-| **Toàn lệnh** | **11,6 s** | Bao gồm chi phí khác ngoài thời gian các target |
+| `clean` | 0.3 s | Removes old output |
+| `prepare` | 0.1 s | Creates directories |
+| `compile` | 8.9 s | Java compilation accounts for the majority |
+| `copy-resources` | 0.4 s | Copies resources |
+| `package` | 1.1 s | Creates JAR |
+| **Full command** | **11.6 s** | Includes overhead outside target durations |
 
-Trong tình huống này, `compile` là ứng viên cần khảo sát trước: 8,9 giây trên tổng 11,6 giây. Tối ưu `mkdir` chỉ tiết kiệm được một phần rất nhỏ, dù bản thân bước đó có thể dễ chỉnh sửa hơn.
+In this scenario, `compile` is the first candidate to investigate: 8.9 seconds out of 11.6 seconds total. Optimizing `mkdir` would save only a tiny fraction, even if that step is easier to modify.
 
-### Khi không có profiling listener
+### When No Profiling Listener Is Available
 
-Có thể đo riêng một target bằng lệnh bên ngoài, ví dụ:
+You can measure a single target with an external command, for example:
 
 ```bash
 time ant -f build.xml compile
 ```
 
-Tuy nhiên, **số đo này có thể bao gồm các target `depends`**, cộng thêm chi phí khởi động Ant/JVM. Nó phản ánh thời gian để hoàn thành yêu cầu `compile` từ một trạng thái nhất định, không mặc nhiên là thời gian thuần của riêng task `<javac>`. Không lấy các số đo chạy Ant độc lập rồi cộng lại như thể đó là thời gian của một lượt build chung.
+However, **this measurement may include `depends` targets**, plus Ant/JVM startup overhead. It reflects the time to fulfill the `compile` request from a given state, not necessarily the pure duration of the `<javac>` task alone. Do not add up timings from separate Ant invocations as if they represent a single combined build run.
 
-Nếu cần thông tin chi tiết đến từng task mà không có listener sẵn, có thể triển khai một `BuildListener` tùy biến để lưu thời điểm bắt đầu/kết thúc bằng đồng hồ đơn điệu như `System.nanoTime()`. Cách này phù hợp với dự án lớn cần đo thường xuyên, nhưng nên ưu tiên công cụ có sẵn để tránh tạo thêm chi phí bảo trì.
+If task-level detail is needed without a built-in listener, you can implement a custom `BuildListener` to record start/end timestamps using a monotonic clock such as `System.nanoTime()`. This fits large projects that require frequent profiling, though built-in tools should be preferred to avoid extra maintenance overhead.
 
-## 5. Gắn mốc thời gian trong `build.xml` khi cần quan sát cục bộ
+## 5. Adding Timestamps in `build.xml` for Local Observation
 
-Đối với một đoạn công việc cụ thể, Ant có task `<tstamp>` để ghi **mốc thời gian** vào property:
+For a specific block of work, Ant provides the `<tstamp>` task to record a **timestamp** into a property:
 
 ```xml
 <target name="compile" depends="prepare">
@@ -221,87 +221,87 @@ Nếu cần thông tin chi tiết đến từng task mà không có listener s�
 </target>
 ```
 
-Ví dụ output minh họa:
+Illustrative output example:
 
 ```text
 [echo] compile: 2026-11-13 09:15:10.120 -> 2026-11-13 09:15:14.650
 ```
 
-Hiệu giữa hai mốc là khoảng 4,53 giây trong ví dụ. `<tstamp>` giúp quan sát diễn tiến nhưng **không tự tính duration**. Mốc đồng hồ có thể bị ảnh hưởng khi giờ hệ thống thay đổi, còn property trong Ant thường không bị ghi đè sau khi đã đặt giá trị. Vì vậy hãy dùng **tên property khác nhau** cho đầu và cuối; nếu cần đo độ chính xác cao hoặc một đoạn chạy lặp nhiều lần, hãy dùng timer đơn điệu ở listener/script thay vì cố cập nhật cùng một property.
+The difference between the two timestamps is approximately 4.53 seconds in this example. `<tstamp>` helps observe progression, but it **does not compute duration automatically**. Wall-clock timestamps can be affected if the system clock changes, and Ant properties are generally immutable once set. Therefore, use **distinct property names** for start and end; if you need high-precision timing or repeated measurements in a loop, use a monotonic timer in a listener or script rather than trying to overwrite the same property.
 
-Khi task thất bại và Ant dừng target, mốc cuối có thể không được in. Đây cũng là lý do đo qua sự kiện `taskFinished`/`targetFinished` hoặc qua tiến trình bên ngoài thường thuận tiện hơn cho chẩn đoán lỗi.
+If a task fails and Ant aborts the target, the end timestamp may not be printed. This is another reason why measuring via `taskFinished`/`targetFinished` events or an external process is often more convenient for failure diagnostics.
 
-## 6. Phân biệt clean build, incremental build và no-op build
+## 6. Distinguishing Clean Build, Incremental Build, and No-op Build
 
-Một phép đo hiệu năng chỉ có ý nghĩa khi chỉ rõ **trạng thái đầu vào**.
+A performance measurement is only meaningful when the **input state** is explicitly specified.
 
-| Kiểu chạy | Điều kiện | Ý nghĩa của số đo |
+| Run type | Condition | Meaning of the measurement |
 |---|---|---|
-| **Clean build** | Xóa output được sinh ra, sau đó thực hiện build | Đánh giá chi phí tạo kết quả từ đầu |
-| **Incremental build** | Giữ output và thay đổi một phần mã nguồn/tài nguyên | Đánh giá chi phí build trong quá trình phát triển |
-| **No-op build** | Không thay đổi input và output đã hợp lệ | Đánh giá phần chi phí còn lại khi hầu hết task không có việc mới |
+| **Clean build** | Generated outputs are deleted, then the build runs | Evaluates the cost of producing outputs from scratch |
+| **Incremental build** | Outputs are kept and a portion of source/resources is modified | Evaluates build cost during active development |
+| **No-op build** | No inputs have changed and existing outputs are already valid | Evaluates remaining overhead when most tasks have no new work |
 
-Ví dụ quy trình tách trường hợp:
+Example workflow separating the cases:
 
 ```bash
-# Clean build: đo toàn bộ chuỗi clean + package
+# Clean build: measures the full clean + package sequence
 ant -f build.xml clean package
 
-# No-op build: không sửa file sau lần trước
+# No-op build: no files modified since the previous run
 ant -f build.xml package
 
-# Incremental build: sửa một file .java có kiểm soát,
-# sau đó chạy lại đúng target và ghi thời gian
+# Incremental build: modify one .java file in a controlled way,
+# then re-run the same target and record the time
 ant -f build.xml package
 ```
 
-Task `<javac>` trong Ant có thể dựa trên thời điểm sửa đổi và sự tồn tại của `.class` để chọn file cần biên dịch. Các task khác như `<copy>` và `<jar>` cũng có hành vi cập nhật phụ thuộc input/output. Không nên giả định **mọi lần chạy đều thực hiện lượng công việc bằng nhau** chỉ vì gọi cùng một target.
+Ant's `<javac>` task can rely on modification timestamps and the presence of `.class` files to select which files need compilation. Other tasks such as `<copy>` and `<jar>` also have update behavior based on inputs and outputs. Do not assume **every run performs the same amount of work** simply because the same target is invoked.
 
-Đối với phép đo clean build, lưu ý lệnh `ant clean package` có thêm thời gian xóa đầu ra. Nếu muốn đo riêng thời gian tạo artifact *sau khi đã clean*, hãy chạy `clean` như bước chuẩn bị nằm **ngoài đồng hồ đo** rồi mới bấm giờ `package`:
+For clean-build measurements, note that `ant clean package` includes the time spent deleting outputs. If you want to measure only artifact creation *after cleaning*, run `clean` as a preparation step **outside the timer** and only time `package`:
 
 ```bash
 ant -f build.xml clean
 time ant -f build.xml package
 ```
 
-Hai cách đo này trả lời hai câu hỏi khác nhau:
+These two measurements answer two different questions:
 
-- `time ant clean package`: mất bao lâu để thực hiện toàn bộ quy trình, kể cả dọn dẹp?
-- `ant clean` rồi `time ant package`: riêng phần dựng artifact từ trạng thái sạch mất bao lâu?
+- `time ant clean package`: how long does the entire process take, including cleanup?
+- `ant clean` followed by `time ant package`: how long does building artifacts from a clean state take on its own?
 
-Khi ghi báo cáo, chọn một định nghĩa rõ ràng và dùng nhất quán trước/sau tối ưu.
+When reporting, pick a clear definition and apply it consistently before and after optimization.
 
-## 7. Thiết kế phép đo để số liệu đáng tin cậy
+## 7. Designing Measurements for Reliable Data
 
-Một lần chạy có thể bị nhiễu do hệ điều hành, quá trình chạy nền, bộ nhớ đệm, tải CPU, đĩa và mạng. Vì vậy nên **đo nhiều lần** với cùng cách chuẩn bị và cùng workload.
+A single run can be noisy due to the operating system, background processes, caches, CPU load, disk, and network. Therefore, **measure multiple runs** with identical setup and workload.
 
-### 7.1. Giữ điều kiện ổn định
+### 7.1. Keeping Conditions Stable
 
-Trước khi đo, ghi lại:
+Before measuring, record:
 
-1. **Phiên bản công cụ:** phiên bản Ant, JDK, hệ điều hành và công cụ được task bên ngoài gọi.
-2. **Lệnh và buildfile:** `-f`, target, property `-D...`, các option JVM và classpath liên quan.
-3. **Trạng thái đầu vào:** clean/incremental/no-op, số file Java, số test, kích thước tài nguyên, trạng thái dependency.
-4. **Máy chạy:** CPU, RAM, loại ổ đĩa và mức tải nền; nếu đo trên CI thì ghi tên runner và điều kiện tài nguyên.
-5. **Yếu tố môi trường:** truy cập mạng, proxy, kho dependency, antivirus, I/O đĩa và các tiến trình khác.
+1. **Tool versions:** Ant version, JDK version, OS, and tools invoked by external tasks.
+2. **Command and buildfile:** `-f`, targets, `-D...` properties, JVM options, and relevant classpath.
+3. **Input state:** clean/incremental/no-op, number of Java files, number of tests, resource size, dependency state.
+4. **Execution machine:** CPU, RAM, disk type, and background load; if measured on CI, record the runner name and resource constraints.
+5. **Environmental factors:** network access, proxy, dependency repository, antivirus, disk I/O, and other processes.
 
-Nếu thay đổi đồng thời JDK, số test và cấu hình máy, ta không thể quy cải thiện thời gian một cách tin cậy cho riêng chỉnh sửa của `build.xml`.
+If you change the JDK, test count, and machine configuration at the same time, you cannot reliably attribute timing improvements to `build.xml` changes alone.
 
-### 7.2. Đo lặp lại và dùng trung vị
+### 7.2. Repeated Runs and Using the Median
 
-Ví dụ chạy năm lượt cùng một kịch bản và thu được:
+Suppose five runs of the same scenario produce:
 
 ```text
-Lần 1: 20,1 giây
-Lần 2: 19,9 giây
-Lần 3: 22,8 giây
-Lần 4: 20,0 giây
-Lần 5: 19,8 giây
+Run 1: 20.1 seconds
+Run 2: 19.9 seconds
+Run 3: 22.8 seconds
+Run 4: 20.0 seconds
+Run 5: 19.8 seconds
 ```
 
-Sắp xếp: `19,8; 19,9; 20,0; 20,1; 22,8`. **Trung vị là 20,0 giây**. Giá trị 22,8 giây có thể do một tác vụ nền hoặc I/O chậm bất thường. Trung vị hữu ích vì ít bị kéo lệch bởi các lượt quá chậm hoặc quá nhanh; đồng thời vẫn cần giữ và xem xét toàn bộ số liệu nếu độ biến động lớn.
+Sorted: `19.8; 19.9; 20.0; 20.1; 22.8`. **The median is 20.0 seconds**. The 22.8-second value may have been caused by a background task or an unusually slow I/O spike. The median is useful because it is less skewed by outlier slow or fast runs; at the same time, keep and inspect all data points if variance is high.
 
-Có thể đo lặp một **no-op build** trong PowerShell:
+You can repeatedly measure a **no-op build** in PowerShell:
 
 ```powershell
 $results = foreach ($run in 1..5) {
@@ -322,148 +322,148 @@ $results = foreach ($run in 1..5) {
 $results | Format-Table -AutoSize
 ```
 
-Đoạn script cố ý **không `clean`** nên phù hợp khảo sát build lặp lại từ cùng tập nguồn đã có output. Để đo clean build nhiều lần, mỗi lượt phải thiết lập lại trạng thái sạch bằng cùng một cách, chẳng hạn gọi `clean` trước phần được bấm giờ hoặc đưa `clean` vào lệnh đo theo định nghĩa đã chọn.
+This script intentionally **does not run `clean`**, making it suitable for inspecting repeated builds from the same source set with existing outputs. To measure a clean build multiple times, each iteration must reset to a clean state in the exact same way—either by calling `clean` before the timed section or by including `clean` in the timed command according to your chosen definition.
 
-### 7.3. Tránh chi phí của phép đo làm sai kết luận
+### 7.3. Avoiding Measurement Overhead That Distorts Conclusions
 
-Chạy Ant với `-verbose` hoặc `-debug` có thể tạo rất nhiều dòng log và làm tăng I/O. Những chế độ này có ích để **chẩn đoán** nhưng khi so sánh hiệu năng hãy giữ **cùng mức log** giữa baseline và kết quả tối ưu. Với task tạo hàng nghìn file, việc in chi tiết từng file đôi khi trở thành một phần đáng kể của thời gian chạy.
+Running Ant with `-verbose` or `-debug` can generate massive log output and increase I/O. These modes are useful for **diagnosis**, but when comparing performance, keep the **same log level** between the baseline and the optimized result. For tasks processing thousands of files, printing per-file details can sometimes become a significant fraction of runtime.
 
-Nếu công việc kết nối dịch vụ ngoài, thời gian có thể phụ thuộc latency mạng hoặc tải server. Hãy ghi thêm các chỉ số có liên quan (số yêu cầu, dung lượng truyền, trạng thái cache) để tránh gán nhầm nguyên nhân cho Ant.
+If work connects to external services, timing may depend on network latency or server load. Record relevant supporting metrics (request count, transfer volume, cache status) to avoid misattributing the cause to Ant.
 
-## 8. Xác định giai đoạn có tác động lớn nhất
+## 8. Identifying the Highest-Impact Stage
 
-Giả sử một lần build có dữ liệu sau (chỉ là ví dụ):
+Suppose a build produces the following data (for illustration only):
 
-| Giai đoạn | Thời gian | Tỷ trọng gần đúng so với tổng 20,7 s |
+| Stage | Time | Approximate share of 20.7 s total |
 |---|---:|---:|
-| Chuẩn bị | 0,2 s | 1% |
-| Biên dịch | 4,6 s | 22% |
-| Kiểm thử | 14,2 s | 69% |
-| Đóng gói | 0,9 s | 4% |
-| Phần còn lại | 0,8 s | 4% |
-| **Tổng** | **20,7 s** | **100%** |
+| Prepare | 0.2 s | 1% |
+| Compile | 4.6 s | 22% |
+| Test | 14.2 s | 69% |
+| Package | 0.9 s | 4% |
+| Remaining overhead | 0.8 s | 4% |
+| **Total** | **20.7 s** | **100%** |
 
-Khi target `test` chiếm gần 69% thời gian, có cơ sở để khảo sát kiểm thử trước. Điều đó **chưa chứng minh** nguyên nhân là do framework test: thời gian có thể đến từ khởi tạo ứng dụng, tạo cơ sở dữ liệu thử nghiệm, ghi file, chờ mạng hoặc test cụ thể. Cần tiếp tục đo bên trong giai đoạn đó trước khi thay đổi cách chạy.
+When the `test` target accounts for nearly 69% of the time, there is a strong basis to investigate testing first. That **does not yet prove** the test framework itself is the cause: the time might come from application startup, test database creation, file writes, network waits, or specific slow tests. Continue measuring inside that stage before changing how it runs.
 
-Một phép tính đơn giản giúp tránh kỳ vọng quá mức:
+A simple calculation helps avoid unrealistic expectations:
 
 \[
 T_{\text{new}} \approx T_{\text{other}} + T_{\text{optimized stage,new}}
 \]
 
-Ví dụ giảm 20% thời gian kiểm thử từ `14,2 s` xuống khoảng `11,36 s` sẽ tiết kiệm khoảng `2,84 s`. Nếu các phần khác không đổi, tổng build mới gần `17,86 s`, tức nhanh hơn khoảng `13,7%` so với `20,7 s`. Ngược lại, dù loại bỏ hoàn toàn bước chuẩn bị `0,2 s`, mức tiết kiệm tối đa cũng chưa tới 1% tổng thời gian.
+For example, reducing test time by 20% from `14.2 s` to around `11.36 s` saves roughly `2.84 s`. If all other parts remain unchanged, the new total build is close to `17.86 s`, about `13.7%` faster than `20.7 s`. Conversely, even completely eliminating the `0.2 s` prepare step saves less than 1% of total time at most.
 
-Đây là lý do cần ưu tiên **giai đoạn chiếm thời gian đáng kể và có thể tối ưu an toàn**, không ưu tiên chỉ vì một task trông có vẻ phức tạp trong XML.
+This is why you should prioritize **stages that take significant time and can be optimized safely**, rather than optimizing simply because a task looks complex in XML.
 
-### Đọc kết quả khi các target chạy song song
+### Interpreting Results When Targets Run in Parallel
 
-Nếu build dùng `<parallel>` hoặc task tự tạo nhiều luồng/tiến trình, các khoảng thời gian có thể chồng lên nhau. Tổng thời gian của từng task/nhánh có thể **lớn hơn thời gian thực của toàn build**. Khi đó:
+If a build uses `<parallel>` or a task spawns multiple threads/processes, durations can overlap. The sum of individual task or branch durations may be **greater than the wall-clock time of the entire build**. In that case:
 
-- Dùng wall-clock time của cả build để đánh giá kết quả cuối cùng.
-- Xem thời gian của từng nhánh để tìm công việc chậm hoặc đoạn phải chờ.
-- Không cộng thẳng các khoảng thời gian chồng lắp để tính tổng.
-- Xác định nhánh quyết định thời điểm kết thúc (*critical path*) trước khi tối ưu.
+- Use the wall-clock time of the whole build to evaluate the final outcome.
+- Inspect per-branch durations to spot slow work or waiting points.
+- Do not directly add overlapping intervals to compute the total.
+- Identify the branch determining completion time (*critical path*) before optimizing.
 
-Ví dụ hai task chạy đồng thời, một task mất 8 giây và task còn lại 5 giây: tổng thời gian của hai task là 13 giây nhưng đoạn song song, nếu không có chi phí khác, có thể kết thúc sau khoảng 8 giây. Giảm task 5 giây xuống 3 giây sẽ ít ảnh hưởng đến wall-clock nếu task 8 giây vẫn quyết định thời điểm hoàn tất.
+For example, if two tasks run concurrently—one taking 8 seconds and the other 5 seconds—the sum of the two task durations is 13 seconds, while the parallel section, barring other overhead, can finish in around 8 seconds. Reducing the 5-second task to 3 seconds will have little effect on wall-clock time if the 8-second task still determines overall completion.
 
-## 9. Từ số liệu đến giả thuyết tối ưu
+## 9. From Metrics to Optimization Hypotheses
 
-Chỉ **sau khi** biết giai đoạn chậm, mới chọn cách điều tra và cải thiện tương ứng:
+Only **after** identifying the slow stage should you choose the corresponding investigation and improvement path:
 
-| Kết quả đo | Câu hỏi kiểm tra trước khi sửa | Hướng tối ưu có thể thử |
+| Measurement finding | Diagnostic questions before editing | Possible optimization direction |
 |---|---|---|
-| `compile` chậm | Có bao nhiêu file `.java` thực sự được biên dịch? Build no-op có chạy lại `javac`? | Kiểm tra điều kiện cập nhật và đường dẫn output; hạn chế biên dịch lại không cần thiết |
-| `test` chậm | Test nào chậm? Có chờ dịch vụ hoặc dùng tài nguyên chung? | Tách nhóm test, cải thiện khởi tạo fixture; chỉ cân nhắc song song khi test độc lập |
-| `copy-resources` chậm | Có copy lại hàng nghìn file không đổi? Ổ đĩa có chậm? | Chỉ copy file cần thiết, thu hẹp `fileset`, tránh thao tác thừa |
-| `package` chậm | Archive có chứa file không cần thiết hoặc quá lớn? | Điều chỉnh nội dung đóng gói và đường dẫn đầu vào theo yêu cầu sản phẩm |
-| `<exec>` chậm | Thời gian nằm trong Ant hay trong chương trình được gọi? | Đo công cụ con; tối ưu tại nơi thực hiện công việc thực sự |
-| CI chậm, local nhanh | CI runner, network, cache, JDK, filesystem có khác local? | Chuẩn hóa môi trường, đo riêng thời gian tải dependency và khởi tạo |
+| `compile` is slow | How many `.java` files are actually compiled? Does a no-op build re-run `javac`? | Check up-to-date conditions and output paths; avoid unnecessary recompilation |
+| `test` is slow | Which tests are slow? Are they waiting on services or sharing resources? | Split test groups, improve fixture setup; consider parallelism only when tests are independent |
+| `copy-resources` is slow | Are thousands of unchanged files being re-copied? Is the disk slow? | Copy only needed files, narrow the `fileset`, eliminate redundant operations |
+| `package` is slow | Does the archive contain unnecessary files or is it overly large? | Adjust packaged contents and input paths according to product requirements |
+| `<exec>` is slow | Is the time spent inside Ant or inside the invoked program? | Measure the child tool; optimize where the real work happens |
+| Slow on CI, fast locally | Do the CI runner, network, cache, JDK, or filesystem differ from local? | Standardize the environment; separately measure dependency downloads and initialization |
 
-Mọi thay đổi phải giữ nguyên **tính đúng đắn của kết quả build**. Giảm thời gian bằng cách bỏ test quan trọng, bỏ đóng gói file bắt buộc hoặc dùng artifact cũ không hợp lệ không phải là một tối ưu thành công.
+Every change must preserve the **correctness of build outputs**. Reducing time by skipping important tests, omitting required files from packaging, or reusing stale invalid artifacts is not a successful optimization.
 
-Một cách làm có kiểm soát:
+A controlled workflow:
 
-1. Ghi giả thuyết cụ thể: “`compile` chậm vì biên dịch lại mọi file nguồn trong no-op build”.
-2. Thu thập bằng chứng: log `<javac>`, số file biên dịch, trạng thái output và thời gian target.
-3. Chỉ thay đổi một nhóm cấu hình có liên quan.
-4. Chạy lại cùng kịch bản, kiểm tra build thành công và artifact vẫn đúng.
-5. So sánh trung vị, mức dao động và thời gian target trước/sau.
+1. Write a specific hypothesis: "`compile` is slow because every source file is recompiled during a no-op build."
+2. Gather evidence: `<javac>` logs, compiled file count, output state, and target duration.
+3. Change only one related group of configurations.
+4. Re-run the same scenario, verify the build succeeds, and check that artifacts remain valid.
+5. Compare medians, variance, and before/after target times.
 
-Nếu kết quả không cải thiện hoặc độ dao động lớn hơn mức thay đổi, hãy giữ kết luận ở mức **chưa đủ bằng chứng**, tiếp tục đo trong điều kiện ổn định hơn trước khi quyết định giữ sửa đổi.
+If results do not improve or variance exceeds the change magnitude, treat the conclusion as **insufficient evidence** and continue measuring under more stable conditions before deciding to keep the change.
 
-## 10. Mẫu báo cáo baseline và so sánh sau tối ưu
+## 10. Baseline and Post-Optimization Comparison Report Template
 
-Một bản ghi ngắn giúp mọi người tái hiện phép đo:
+A concise record helps anyone reproduce the measurement:
 
 ```text
-Dự án: ant-demo
-Máy chạy: CI runner Linux, 4 vCPU, JDK 21
-Ant: ghi chính xác phiên bản từ môi trường đã sử dụng
+Project: ant-demo
+Runner: Linux CI runner, 4 vCPU, JDK 21
+Ant: record exact version from the environment used
 Buildfile: build.xml
-Lệnh: ant -f build.xml clean package
-Loại build: clean, bao gồm thời gian clean
-Số lượt: 5, đều BUILD SUCCESSFUL
-Mức log: mặc định; cùng cấu hình ở cả hai nhóm
+Command: ant -f build.xml clean package
+Build type: clean, including clean duration
+Runs: 5, all BUILD SUCCESSFUL
+Log level: default; identical configuration for both groups
 
-Baseline (giây): 20.1, 19.9, 22.8, 20.0, 19.8
-Trung vị baseline: 20.0 s
+Baseline (seconds): 20.1, 19.9, 22.8, 20.0, 19.8
+Baseline median: 20.0 s
 
-Giả thuyết: bước copy-resources làm việc lại với dữ liệu không đổi
-Thay đổi: giới hạn fileset về đúng tài nguyên cần đóng gói
+Hypothesis: copy-resources re-processes unchanged data
+Change: narrow fileset to only the resources required for packaging
 
-Sau tối ưu (giây): 17.5, 17.4, 17.6, 17.3, 17.5
-Trung vị sau tối ưu: 17.5 s
-Chênh lệch: giảm 2.5 s (~12.5%)
-Xác nhận: build thành công; nội dung artifact cần thiết vẫn đầy đủ
+Post-optimization (seconds): 17.5, 17.4, 17.6, 17.3, 17.5
+Post-optimization median: 17.5 s
+Difference: 2.5 s reduction (~12.5%)
+Verification: build succeeded; required artifact contents remain complete
 ```
 
-Số liệu trên **là ví dụ giả định**, không phải kết quả thực nghiệm của dự án `ant-demo`. Trong một báo cáo thật, ghi số liệu profiler của từng target để giải thích phần thời gian tiết kiệm đã xuất hiện ở đâu. Nếu thời gian `copy-resources` giảm rất ít nhưng tổng build giảm mạnh, có thể còn yếu tố khác tác động; cần kiểm tra trước khi kết luận.
+The numbers above **are hypothetical examples**, not experimental results from `ant-demo`. In a real report, include profiler numbers for each target to explain where the saved time came from. If `copy-resources` barely dropped while total build time fell sharply, another factor may be at play; verify before drawing conclusions.
 
-### Mẫu bảng theo dõi từng giai đoạn
+### Per-Stage Tracking Table Template
 
-| Giai đoạn | Baseline (s) | Sau thay đổi (s) | Chênh lệch | Ghi chú |
+| Stage | Baseline (s) | After change (s) | Difference | Notes |
 |---|---:|---:|---:|---|
-| `prepare` | — | — | — | Điền trung vị từ các lượt đo cùng điều kiện |
-| `compile` | — | — | — | Ghi số lượng file được biên dịch |
-| `test` | — | — | — | Ghi số lượng test và kết quả |
-| `package` | — | — | — | Ghi kích thước và nội dung artifact |
-| **Wall-clock toàn build** | **—** | **—** | **—** | Chỉ tính các lượt build thành công |
+| `prepare` | — | — | — | Fill in median across runs under identical conditions |
+| `compile` | — | — | — | Record number of compiled files |
+| `test` | — | — | — | Record number of tests and results |
+| `package` | — | — | — | Record artifact size and contents |
+| **Full build wall-clock** | **—** | **—** | **—** | Count successful builds only |
 
-Không bắt buộc dùng công cụ phân tích phức tạp; ngay cả bảng thời gian từng target cùng vài lượt đo lặp đã đủ để ngăn nhiều quyết định tối ưu sai hướng.
+Complex profiling tools are not mandatory; even a per-target timing table combined with several repeated runs is enough to prevent many misguided optimization decisions.
 
-## 11. Lỗi thường gặp khi đo hiệu năng Ant
+## 11. Common Pitfalls When Measuring Ant Performance
 
-### Chỉ nhìn `Total time` rồi sửa task bất kỳ
+### Looking Only at `Total time` and Tweaking Random Tasks
 
-`Total time` không chỉ ra giai đoạn chậm. Trước tiên hãy bổ sung số đo target/task để thấy công việc nào chiếm thời gian lớn nhất.
+`Total time` does not point out the slow stage. Add target/task timing first to see which work accounts for the largest share.
 
-### So sánh clean build với incremental build
+### Comparing a Clean Build Against an Incremental Build
 
-Hai workload khác nhau không thể dùng trực tiếp để kết luận thay đổi buildfile tốt hơn. Hãy đo cùng một loại build và ghi rõ cách thiết lập lại trạng thái đầu vào.
+Two different workloads cannot be compared directly to conclude that a buildfile change is better. Measure the same build type and explicitly document how input state is reset.
 
-### Cộng thời gian của nhiều lệnh Ant chạy riêng
+### Summing Timings from Multiple Separate Ant Commands
 
-Mỗi lệnh có chi phí khởi động và có thể kích hoạt lại target `depends`; cache và output cũng có thể thay đổi. Tổng các phép đo độc lập không đại diện chính xác cho một lần gọi `ant package`. Nên profile một lượt build đầy đủ để thấy ranh giới của các giai đoạn.
+Each command incurs startup overhead and may re-trigger `depends` targets; caches and outputs may also differ. The sum of independent measurements does not accurately represent a single `ant package` call. Profile a full build run to observe stage boundaries.
 
-### Lấy một lượt nhanh nhất làm chuẩn
+### Treating the Single Fastest Run as the Benchmark
 
-Một lượt nhanh bất thường có thể nhờ cache hoặc ít công việc hơn. Dùng nhiều lượt và xem trung vị cùng mức dao động; giải thích các giá trị khác biệt nếu có.
+An unusually fast run may result from warm caches or less work. Run multiple iterations and examine the median alongside variance; investigate anomalous values if present.
 
-### Đo trong chế độ debug rồi so sánh với chế độ thường
+### Measuring in Debug Mode and Comparing Against Normal Mode
 
-Log quá chi tiết làm thay đổi chi phí I/O. Giữ cùng chế độ logging ở cả hai nhóm. Tách các lần chạy dùng để chẩn đoán với các lần chạy dùng để kết luận hiệu năng.
+Overly verbose logging alters I/O cost. Keep the same logging level in both groups. Separate diagnostic runs from runs used to draw performance conclusions.
 
-### Bỏ qua tính đúng đắn của artifact
+### Ignoring Artifact Correctness
 
-Lệnh chạy nhanh nhưng thiếu `.class`, resource, file JAR hoặc test vẫn chưa đáp ứng mục tiêu build. Mỗi lần đánh giá sau tối ưu cần có kết quả `BUILD SUCCESSFUL` và cách kiểm tra đầu ra phù hợp dự án.
+A fast command that produces missing `.class` files, resources, JAR contents, or skipped tests fails the build's purpose. Every post-optimization evaluation should confirm `BUILD SUCCESSFUL` and run appropriate output checks.
 
-### Không phân biệt thời gian Ant và công cụ bên ngoài
+### Failing to Separate Ant Time from External Tool Time
 
-Khi `<exec>` gọi compiler, package manager, script hoặc trình triển khai, thời gian quan sát được thuộc toàn bộ lời gọi ấy. Muốn tìm phần chậm thật sự, cần lấy thêm timing của công cụ con, thay vì vội tối ưu câu lệnh `<exec>` trong XML.
+When `<exec>` invokes a compiler, package manager, script, or deployer, the observed time covers the entire invocation. To find the actual bottleneck, capture timing from the child tool instead of prematurely optimizing the `<exec>` element in XML.
 
-## 12. Bài tập tự thực hành
+## 12. Practice Exercise
 
-Giả sử bạn chạy `ant -f build.xml clean package` và ghi được các thời gian giả định:
+Suppose you run `ant -f build.xml clean package` and record the following hypothetical timings:
 
 ```text
 clean          0.6 s
@@ -471,21 +471,21 @@ prepare        0.2 s
 compile        7.8 s
 copy-resources 0.3 s
 package        1.0 s
-Toàn lệnh     10.4 s
+Full command  10.4 s
 ```
 
-Hãy tự trả lời:
+Answer for yourself:
 
-1. Target nào nên được điều tra đầu tiên nếu mục tiêu là giảm thời gian clean build?
-2. Có thể kết luận rằng chỉ sửa `<javac>` sẽ giúp giảm gần 7,8 giây hay chưa?
-3. Nếu chạy lần thứ hai thấy `compile` chỉ còn `0,1 s`, nên ghi đây là cải thiện do sửa code hay do build lặp lại?
-4. Nếu chuyển một số task sang song song, có nên cộng thời gian từng task để tính thời gian tổng?
+1. Which target should be investigated first if the goal is to reduce clean build time?
+2. Can you conclude that modifying `<javac>` alone will save nearly 7.8 seconds?
+3. If a second run shows `compile` taking only `0.1 s`, should this be recorded as a code-fix improvement or a repeated build effect?
+4. If several tasks are moved to run in parallel, should you sum individual task times to calculate the total duration?
 
-**Gợi ý phân tích:**
+**Analysis hints:**
 
-- `compile` chiếm nhiều thời gian nhất, nên bắt đầu khảo sát số file được biên dịch, classpath và chi phí biên dịch thực tế.
-- Chưa thể khẳng định có thể tiết kiệm toàn bộ 7,8 giây; phải tìm được nguyên nhân cụ thể và xác minh bằng phép đo sau thay đổi.
-- Lần thứ hai có thể là incremental/no-op build; cần giữ cùng trạng thái đầu vào khi so sánh hai phiên bản buildfile.
-- Trong luồng song song, các khoảng thời gian có thể chồng lắp; đánh giá bằng wall-clock của toàn lệnh và đường găng thực thi.
+- `compile` takes the most time, so start by inspecting the number of compiled files, classpath, and actual compilation cost.
+- You cannot yet claim the entire 7.8 seconds can be saved; you must identify the specific root cause and verify with post-change measurements.
+- The second run may be an incremental or no-op build; maintain identical input states when comparing two buildfile versions.
+- In a parallel flow, durations overlap; evaluate using the full command's wall-clock time and the execution critical path.
 
-Sau khi có kết quả thực hành, thử bổ sung profiling listener hoặc mốc thời gian để quan sát riêng `compile` và `package`. Lặp lại phép đo với clean build và no-op build, ghi rõ điều kiện mỗi lượt. Nhờ vậy, trước khi tối ưu, bạn đã có **baseline có thể kiểm chứng**, biết **giai đoạn nào tiêu tốn thời gian** và có cách xác nhận rằng thay đổi tiếp theo thực sự giúp build nhanh hơn.
+Once you have practice results, try adding a profiling listener or timestamps to observe `compile` and `package` individually. Repeat measurements for both clean builds and no-op builds, documenting the conditions of each run. This way, before optimizing, you establish a **verifiable baseline**, know **which stage consumes the time**, and have a reliable method to confirm that subsequent changes genuinely make the build faster.

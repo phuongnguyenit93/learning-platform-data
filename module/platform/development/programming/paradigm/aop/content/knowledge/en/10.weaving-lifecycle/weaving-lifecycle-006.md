@@ -1,37 +1,37 @@
-# Ảnh hưởng đến đóng gói, triển khai và tính lặp lại của bản dựng
+# Impact on Packaging, Deployment, and Build Reproducibility
 
-## 1. Vì sao thời điểm weaving ảnh hưởng cả quá trình phát hành?
+## 1. Why Does Weaving Timing Affect the Entire Release Process?
 
-Trong **lập trình hướng khía cạnh (Aspect-Oriented Programming — AOP)**, **aspect** đóng gói mối quan tâm cắt ngang; **pointcut** lựa chọn các *join point* có thể can thiệp; **advice** định nghĩa hành vi chạy tại chúng. **Weaving (dệt)** là cách kết hợp aspect với chương trình mục tiêu để advice được thực thi ở các join point phù hợp.
+In **Aspect-Oriented Programming (AOP)**, an **aspect** encapsulates a cross-cutting concern; a **pointcut** selects interceptable *join points*; **advice** defines behavior running at them. **Weaving** is how aspects are combined with the target program so that advice executes at matching join points.
 
-Thời điểm weaving không chỉ quyết định “gắn advice lúc nào”, mà còn tác động trực tiếp đến:
+Weaving timing determines not only "when advice is attached," but also directly impacts:
 
-- **Artifact phát hành:** class/JAR đã được dệt hay JAR gốc đi kèm runtime weaver, agent hoặc proxy?
-- **Dependency và đóng gói:** công cụ weaving, thư viện runtime, cấu hình pointcut, phiên bản JDK và classloader nào bắt buộc hiện diện?
-- **Thời điểm kiểm tra:** lỗi pointcut/bytecode được phát hiện lúc build, nạp class hay khi một lời gọi thật đi qua interceptor?
-- **Cách triển khai và rollback:** có cần rebuild artifact, đổi agent/flags hoặc tái tạo chuỗi proxy không?
-- **Tính tái lập:** cần cố định những inputs nào để hai lần build cho cùng bytes và hai môi trường chạy cho cùng hành vi advice?
+- **Release artifacts:** are woven classes/JARs shipped, or a raw JAR accompanied by a runtime weaver, agent, or proxies?
+- **Dependencies and packaging:** which weaving tool, runtime library, pointcut config, JDK version, and classloader must be present?
+- **Verification timing:** are pointcut/bytecode errors caught at build time, class-load time, or when a real call traverses an interceptor?
+- **Deployment and rollback:** do you need to rebuild artifacts, change agents/flags, or recreate proxy chains?
+- **Reproducibility:** which inputs must be pinned so two builds yield identical bytes and two runtime environments yield equivalent advice behavior?
 
-Một phân biệt then chốt:
+A key distinction:
 
-> **Reproducible build**: cùng những đầu vào được kiểm soát tạo artifact cuối giống nhau theo tiêu chí đã công bố. **Reproducible deployment**: cùng artifact cùng môi trường/cấu hình can thiệp tạo phạm vi và hành vi advice tương đương.
+> **Reproducible build**: identical controlled inputs produce identical final artifacts according to published criteria. **Reproducible deployment**: identical artifacts with identical environment/interception configuration produce equivalent advice scope and behavior.
 
-Hai mục tiêu liên quan, nhưng **một JAR có cùng SHA-256 không tự bảo đảm advice chạy giống nhau** khi agent, proxy wiring hoặc runtime config khác.
+The two goals are related, yet **two JARs with the same SHA-256 do not automatically guarantee advice runs identically** when agents, proxy wiring, or runtime configs differ.
 
-Bài học chỉ trình bày **AOP/Aspect tổng quát và nâng cao**, tập trung vào các thời điểm weaving và hậu quả kiến trúc. Mọi ví dụ Java chạy độc lập bằng JDK 17+, không cần một hệ AOP chuyên biệt.
+This lesson covers **general and advanced AOP/Aspects**, focusing on weaving timings and architectural consequences. All Java examples run standalone on JDK 17+ without requiring a specialized AOP engine.
 
-## 2. Bốn mô hình cần phân biệt
+## 2. Four Models to Distinguish
 
-| Mô hình | Khi nào kết hợp/can thiệp | Thứ được triển khai |
+| Model | When Behavior Is Combined/Intercepted | What Is Deployed |
 | --- | --- | --- |
-| **Compile-time weaving (CTW)** | Trong bước biên dịch/build | Artifact thường đã chứa mã được dệt |
-| **Post-compile/binary weaving** | Sau compile, trước runtime | Artifact raw và artifact woven là hai trạng thái phải quản lý |
-| **Load-time weaving (LTW)** | Khi JVM nạp hoặc định nghĩa class | Có thể là raw bytecode cùng runtime weaver/agent/config |
-| **Runtime proxy/interceptor** | Khi lời gọi thực đi qua wrapper | Target bytecode có thể nguyên trạng, hành vi nằm ở chuỗi proxy |
+| **Compile-time weaving (CTW)** | During the compilation/build step | Artifacts typically already contain woven code |
+| **Post-compile/binary weaving** | After compile, before runtime | Raw artifact and woven artifact are two states to manage |
+| **Load-time weaving (LTW)** | When the JVM loads or defines classes | Can be raw bytecode alongside runtime weaver/agent/config |
+| **Runtime proxy/interceptor** | When actual calls traverse a wrapper | Target bytecode can remain intact; behavior lives in the proxy chain |
 
-Các công nghệ JVM còn có thể cung cấp **retransformation/redefinition** đối với class đã được định nghĩa, tùy khả năng agent/JVM. Đây là một cơ chế khác LTW thông thường và khác proxy.
+JVM technologies may also provide **retransformation/redefinition** for already-defined classes, depending on agent/JVM capabilities. This is a distinct mechanism from ordinary LTW and from proxies.
 
-Sơ đồ tổng quan:
+Overview diagram:
 
 ~~~text
 CTW:
@@ -48,14 +48,14 @@ Runtime proxy:
 source -> javac -> app.jar -> create proxy -> intercept -> target
 ~~~
 
-Hai điều dễ nhầm:
+Two common confusions:
 
-1. **Dệt tĩnh không có nghĩa advice chạy lúc build.** Việc kết hợp diễn ra sớm; advice vẫn chạy khi join point xuất hiện trong chương trình đang thực thi.
-2. **LTW không đồng nghĩa proxy.** LTW thường biến đổi class bytecode trong quá trình nạp, còn proxy định tuyến lời gọi qua một đối tượng trung gian và không nhất thiết sửa bytecode target.
+1. **Static weaving does not mean advice runs at build time.** Composition occurs early; advice still runs when join points occur in the executing program.
+2. **LTW is not synonymous with proxies.** LTW typically transforms class bytecode during loading, whereas a proxy routes calls through an intermediary object without necessarily modifying target bytecode.
 
-## 3. Compile-time weaving: mọi thứ quan trọng diễn ra trong build
+## 3. Compile-Time Weaving: Everything Critical Happens in the Build
 
-Với CTW, compiler/weaver kết hợp mã nghiệp vụ và aspect rồi tạo ra class hoặc artifact mang hành vi AOP. Khi phát hành, bản build đã chứa logic can thiệp ở những nơi công cụ thực sự hỗ trợ và đã dệt.
+With CTW, the compiler/weaver combines business code and aspects and produces classes or artifacts carrying AOP behavior. When released, the build already contains interception logic wherever the tool actually supports and wove it.
 
 ~~~text
 pinned source + pinned dependencies + aspect definitions
@@ -69,32 +69,32 @@ pinned source + pinned dependencies + aspect definitions
                     release.jar
 ~~~
 
-**Ảnh hưởng đến đóng gói:**
+**Packaging impact:**
 
-- Artifact cuối là sản phẩm của **compiler cộng weaver**, không chỉ riêng `javac`.
-- Runtime có thể vẫn cần thư viện hỗ trợ advice do công cụ sử dụng, dù quá trình dệt đã xong.
-- Ký hoặc hash JAR cần thực hiện **sau** mọi bước biến đổi bytecode và packaging cuối.
-- Có thể test ngay trên class/JAR đã dệt, tạo chứng cứ cụ thể cho bản phát hành.
+- The final artifact is the product of **compiler plus weaver**, not `javac` alone.
+- Runtime may still require advice support libraries used by the tool, even after weaving finishes.
+- Signing or hashing the JAR must happen **after** all bytecode transformations and final packaging.
+- Testing can run directly on the woven classes/JAR, yielding concrete evidence for the release.
 
-**Ảnh hưởng đến triển khai:**
+**Deployment impact:**
 
-- Thay đổi định nghĩa aspect hoặc pointcut thường dẫn đến **rebuild/redeploy** các artifact liên quan.
-- Nếu build đã dệt sai, đổi cấu hình runtime thường không thể tự sửa phần bytecode đã kết hợp, trừ khi công nghệ còn cung cấp cơ chế khác.
-- Stack trace và debugging có thể phản ánh mã đã biến đổi; cần source mappings và symbol phù hợp.
-- Đã dệt một số join point **không bảo đảm** các loại join point khác được can thiệp.
+- Modifying aspect or pointcut definitions typically leads to **rebuilding/redeploying** impacted artifacts.
+- If a build was woven incorrectly, changing runtime config usually cannot fix the already-combined bytecode unless the technology provides another mechanism.
+- Stack traces and debugging may reflect transformed code; proper source mappings and symbols are needed.
+- Weaving some join points **does not guarantee** other join point kinds were intercepted.
 
-**Ảnh hưởng đến reproducibility:**
+**Reproducibility impact:**
 
-- Weaver version, transformation order, input classpath, generated metadata và output packaging đều là đầu vào cần kiểm soát.
-- Cùng source nhưng khác weaver hoặc cờ weaving có thể tạo class khác.
-- Một công cụ không tất định có thể tạo bytecode khác ngay khi source không đổi.
-- Unit test chỉ chạy raw code chưa đủ: **integration test trên woven artifact cuối** mới chứng minh advice được kích hoạt.
+- Weaver version, transformation order, input classpath, generated metadata, and output packaging are all inputs that must be controlled.
+- Identical source with a different weaver or weaving flags can emit different classes.
+- A non-deterministic tool can emit different bytecode even when source is unchanged.
+- Unit tests running only raw code are insufficient: **integration tests on the final woven artifact** prove advice is triggered.
 
-Không nói CTW “luôn chạy nhanh hơn” những mô hình khác: advice vẫn gây runtime overhead; JIT, logging, I/O, số join point và cách tổ chức đều ảnh hưởng hiệu năng.
+Do not claim CTW "is always faster" than other models: advice still incurs runtime overhead; JIT, logging, I/O, join point counts, and implementation all affect performance.
 
-## 4. Binary weaving: bảo vệ ranh giới raw và woven
+## 4. Binary Weaving: Guarding the Raw vs. Woven Boundary
 
-Trong **post-compile weaving**, class đã biên dịch được đưa qua một bước biến đổi khác:
+In **post-compile weaving**, compiled classes pass through another transformation step:
 
 ~~~text
 source -> javac -> build/raw-classes/
@@ -110,56 +110,56 @@ source -> javac -> build/raw-classes/
                     release.jar
 ~~~
 
-Giữ riêng hai loại output mang lại lợi ích lớn:
+Keeping the two output types separate brings major benefits:
 
-- Biết chính xác **đầu vào dệt** và **kết quả dệt**, thuận lợi khi so bytecode.
-- Không vô tình dùng class đã woven làm raw input ở lần build sau.
-- Có thể chạy test với raw classes và woven classes để cô lập bug do instrumentation.
-- Dễ truy nguyên class nào được dệt, công cụ nào dệt và version nào.
-- Giảm nguy cơ **dệt lặp** nếu một pipeline package tiếp tục instrument bytecode đã biến đổi.
+- Knowing precisely the **weaving input** and **weaving output**, aiding bytecode comparison.
+- Avoiding accidentally feeding woven classes as raw input into the next build.
+- Running tests against both raw and woven classes to isolate instrumentation bugs.
+- Tracing easily which classes were woven, by which tool, and which version.
+- Reducing the risk of **double weaving** if a packaging pipeline further instruments already-transformed bytecode.
 
-Một pipeline rủi ro:
+A risky pipeline:
 
 ~~~text
 compile -> output/
 weave output/ -> output/
 package output/
-lần build sau dùng lại output/ như raw input -> weave lại
+next build reuses output/ as raw input -> weaves again
 ~~~
 
-Lần weave thứ hai có thể bị từ chối, bỏ qua hoặc chèn trùng, **phụ thuộc công cụ**. Không mặc định “dệt lần hai luôn gây advice chạy gấp đôi” hay “weaver luôn idempotent”.
+The second weave pass may be rejected, skipped, or insert duplicates, **depending on the tool**. Do not assume "weaving twice always doubles advice execution" or "weavers are always idempotent."
 
-### Vị trí signing và shading
+### Placement of Signing and Shading
 
-Nếu JAR có chữ ký integrity, sửa class entries **sau khi ký** có thể làm chữ ký không hợp lệ. Cần hoàn tất weaving, shading, relocation và archive packaging trước khi ký artifact phát hành cuối.
+If a JAR carries integrity signatures, modifying class entries **after signing** can invalidate the signatures. Complete all weaving, shading, relocation, and archive packaging before signing the final release artifact.
 
-Các công cụ đổi tên package/class hoặc gom thư viện thành uber-JAR có thể thay signature mà pointcut phụ thuộc. Thứ tự “weave rồi relocate” hay “relocate rồi weave” phải do pipeline quyết định và được test trên artifact thực, không có một thứ tự chung phù hợp mọi công cụ.
+Tools that rename packages/classes or merge libraries into an uber-JAR can alter signatures that pointcuts depend on. Whether to "weave then relocate" or "relocate then weave" must be decided by the pipeline and tested on the actual artifact; there is no single order fitting every tool.
 
-## 5. Load-time weaving: chính deployment trở thành một phần weaving
+## 5. Load-Time Weaving: Deployment Itself Becomes Part of Weaving
 
-**Load-time weaving (LTW)** thường biến đổi class bytecode trước hoặc trong khi JVM định nghĩa class. Ứng dụng có thể phát hành bytecode gốc nhưng runtime cần đủ thành phần để weaving xảy ra.
+**Load-time weaving (LTW)** typically transforms class bytecode before or while the JVM defines classes. The application may ship original bytecode, yet runtime needs all components in place for weaving to occur.
 
-| Đầu vào runtime | Câu hỏi kiểm soát |
+| Runtime Input | Control Question |
 | --- | --- |
-| Weaver/agent binary | Có đúng version và checksum đã duyệt? |
-| Aspect/pointcut config | Có cùng policy và phạm vi class? |
-| JVM version và options | Có hỗ trợ bytecode và khả năng instrumentation cần thiết? |
-| Classloader | Class mục tiêu do loader nào định nghĩa? |
-| Load order | Transformer có được đăng ký **trước** lúc class mục tiêu load? |
-| Module system | Có hạn chế quyền truy cập/biến đổi class? |
-| Các agent khác | Có policy chồng lấn hay transformer chain khác? |
-| Startup lifecycle | Class nào load sớm, class nào load lazy? |
-| Error policy | Khi weaving thất bại, ứng dụng fail-open hay fail-closed? |
+| Weaver/agent binary | Is it the exact approved version and checksum? |
+| Aspect/pointcut config | Does it have the same policy and class scope? |
+| JVM version and options | Does it support the bytecode and required instrumentation capabilities? |
+| Classloader | Which loader defines the target class? |
+| Load order | Was the transformer registered **before** target classes loaded? |
+| Module system | Are there access/transformation restrictions on classes? |
+| Other agents | Are there overlapping policies or differing transformer chains? |
+| Startup lifecycle | Which classes load early, and which load lazily? |
+| Error policy | When weaving fails, does the app fail-open or fail-closed? |
 
-**Cùng app.jar SHA-256 nhưng agent version khác** có thể tạo behavior khác. Vì vậy, bộ manifest triển khai cần ghi không chỉ app artifact hash mà còn **weaver/agent/config và những JVM flags liên quan**.
+**The same `app.jar` SHA-256 with a different agent version** can produce different behavior. Therefore, deployment manifests should record not only the app artifact hash, but also **weaver/agent/config and relevant JVM flags**.
 
-Nếu agent được bật sau khi class mục tiêu đã định nghĩa, LTW thông thường có thể bỏ lỡ class ấy. Một số cơ chế instrumentation hỗ trợ retransformation/redefinition của class đã load, nhưng có quyền và hạn chế riêng; **không coi chúng là LTW tự động**.
+If an agent is enabled after target classes are already defined, ordinary LTW may miss those classes. Some instrumentation mechanisms support retransformation/redefinition of loaded classes, but carry their own permissions and limits; **do not treat them as automatic LTW**.
 
-Một vấn đề khác là **classloader identity**. Class cùng tên từ hai loaders có thể là hai runtime classes độc lập. Nếu một máy load qua loader A còn máy khác qua loader B, weaving scope và kiểm tra điểm can thiệp có thể khác nhau dù artifact file có cùng nội dung.
+Another issue is **classloader identity**. Classes with the same name from two loaders can be two independent runtime classes. If one host loads via loader A and another via loader B, weaving scope and interception checks can differ even with identical artifact contents.
 
-## 6. Runtime proxy/interceptor: JAR không đổi vẫn có thể đổi advice
+## 6. Runtime Proxy/Interceptor: Advice Can Change Even When the JAR Does Not
 
-Một hệ thống có thể tạo proxy ở runtime và chuyển lời gọi qua handler:
+A system can create proxies at runtime and route calls through a handler:
 
 ~~~text
 Caller -> Proxy / Interceptor -> Target method
@@ -168,48 +168,48 @@ Caller -> Proxy / Interceptor -> Target method
         before / after / around behavior
 ~~~
 
-**Điều kiện tiên quyết:** caller phải giữ **tham chiếu proxy** ở ranh giới muốn can thiệp. Caller gọi thẳng target sẽ bỏ qua proxy đó; lời gọi nội bộ qua `this.otherMethod()` có thể cũng không đi qua wrapper.
+**Prerequisite:** the caller must hold the **proxy reference** at the boundary to be intercepted. Callers invoking the target directly will bypass that proxy; internal calls via `this.otherMethod()` may also bypass the wrapper.
 
-Những yếu tố làm behavior khác dù JAR không đổi:
+Factors causing behavior to differ even with an unchanged JAR:
 
-- Runtime flag cho phép hoặc vô hiệu advice.
-- Đường tạo proxy khác nhau giữa hai môi trường.
-- Cấu hình interceptor chain và thứ tự ưu tiên khác.
-- Caller vô tình giữ target thay vì proxy.
-- Hai proxy cùng chức năng bọc nhau, làm advice chạy lặp.
-- Pointcut runtime có điều kiện theo metadata hoặc trạng thái.
-- Phiên bản thư viện tạo proxy hoặc policy config được nạp từ bên ngoài khác nhau.
+- Runtime flags enabling or disabling advice.
+- Differing proxy-creation paths across environments.
+- Differing interceptor chain configs and precedence orders.
+- Callers accidentally holding the raw target instead of the proxy.
+- Two proxies with the same responsibility wrapping each other, causing repeated advice execution.
+- Runtime pointcuts with conditions on metadata or state.
+- Different versions of the proxy-generating library or externally loaded policy configs.
 
-Không phải mọi proxy được bật/tắt động tùy ý: nếu handler đọc config một lần lúc startup, đổi config ở runtime có thể chưa có tác dụng.
+Not every proxy can be toggled dynamically at will: if the handler reads config once at startup, changing config at runtime may have no effect.
 
-**Proxy và weaving không cùng độ phủ.** Một engine bytecode có thể can thiệp method execution bên trong target khi class được dệt, còn proxy thông thường chỉ thấy lời gọi đi qua wrapper. Việc có `private`, `final`, `static`, constructor, field access hoặc exception-handler join point phụ thuộc mô hình công cụ cụ thể. Không kết luận rằng “mọi AOP đều nhìn được mọi method”.
+**Proxies and weaving do not share the same coverage.** A bytecode engine can intercept method execution inside the target when the class is woven, whereas a typical proxy only sees calls passing through the wrapper. Support for `private`, `final`, `static`, constructors, field access, or exception-handler join points depends on the specific tool model. Do not conclude that "all AOP sees every method."
 
-## 7. Reproducible build và reproducible deployment khác nhau ra sao?
+## 7. How Reproducible Builds and Reproducible Deployments Differ
 
-### 7.1. Tái lập inputs
+### 7.1. Reproducible Inputs
 
-Hai bản build dùng cùng source commit, dependencies và công cụ. Đây chỉ là **điều kiện đầu vào**; output vẫn có thể khác vì timestamp, file ordering, nondeterministic bytecode generation hoặc build metadata.
+Two builds use the same source commit, dependencies, and tools. That is only the **input condition**; outputs can still differ due to timestamps, file ordering, nondeterministic bytecode generation, or build metadata.
 
-### 7.2. Tái lập từng byte
+### 7.2. Byte-for-Byte Reproducibility
 
-Hai artifact độc lập có cùng chuỗi byte; do đó SHA-256 giống hệt. Muốn đạt được phải kiểm soát:
+Two independent artifacts share the exact same byte sequence, hence identical SHA-256 hashes. Achieving this requires controlling:
 
-1. Tên và phiên bản compiler/JDK.
-2. Cờ biên dịch như `--release` và debug info.
-3. Encoding, line endings, generated source, generated resources.
-4. Dependency versions/checksums và classpath/module path.
-5. Weaver version, cấu hình, thứ tự transformation.
-6. Các file class/asset được đưa vào archive.
-7. Thứ tự ZIP/JAR entries và timestamps.
-8. Manifest, module metadata, version string, host path và build time.
-9. Công cụ shading/relocation, compression và signing.
-10. Build cache và độ sạch của thư mục output.
+1. Compiler/JDK name and version.
+2. Compilation flags such as `--release` and debug info.
+3. Encoding, line endings, generated sources, and generated resources.
+4. Dependency versions/checksums and classpath/module path.
+5. Weaver version, configuration, and transformation ordering.
+6. Class files and assets included in the archive.
+7. ZIP/JAR entry ordering and timestamps.
+8. Manifest, module metadata, version strings, host paths, and build times.
+9. Shading/relocation tools, compression, and signing.
+10. Build caches and cleanliness of output directories.
 
-**Hash bằng nhau** chứng minh bytes của hai artifact được so là giống nhau, không chứng minh runtime config giống nhau. **Hash khác nhau** không tự khẳng định behavior khác; khác timestamp cũng có thể đổi hash.
+**Matching hashes** prove the bytes of the two compared artifacts match, not that runtime configs match. **Differing hashes** do not automatically prove behavior differs; differing timestamps alone can alter the hash.
 
-### 7.3. Tái lập behavior khi triển khai
+### 7.3. Reproducible Behavior at Deployment
 
-Giả sử app JAR hash H xuất hiện trên cả hai máy:
+Suppose an app JAR with hash H appears on two machines:
 
 ~~~text
 Environment A:
@@ -220,49 +220,49 @@ Environment B:
   app.jar hash = H
   auditProxy.enabled = true
 
-Build bytes: giống
-Audit behavior: khác
+Build bytes: identical
+Audit behavior: different
 ~~~
 
-Tương tự, LTW với agent version khác hoặc class loading order khác có thể thay đổi tập join point thực sự được instrument. Vì vậy, deployment release nên gắn một **bộ thông tin gồm app hash + runtime toolchain + AOP policy/configuration**, thay vì chỉ app hash.
+Similarly, LTW with a different agent version or different class-loading order can change the set of classes actually instrumented. Therefore, deployment releases should attach a **tuple of app hash + runtime toolchain + AOP policy/configuration**, rather than just the app hash.
 
-## 8. Kiểm soát determinism của bản dựng
+## 8. Controlling Build Determinism
 
-| Nhóm input | Cần cố định/kiểm tra |
+| Input Group | What Must Be Pinned/Checked |
 | --- | --- |
-| Source | Commit, source generator, encoding và line ending |
-| Dependency | Phiên bản/checksum cụ thể, không dùng phiên bản trôi nổi |
-| JDK/compiler | Phiên bản exact, target bytecode, compilation flags |
+| Source | Commit, source generators, encoding, and line endings |
+| Dependencies | Exact versions/checksums, no floating versions |
+| JDK/compiler | Exact version, bytecode target, compilation flags |
 | Weaver | Binary, policy, transformation order, module filters |
-| Raw/woven boundary | Không trộn output giữa các bước |
-| Archive | Stable entry order, timestamp, manifest, resource processing |
-| Generated metadata | Tránh current time, machine name, username, random UUID |
-| Code signing | Ký artifact cuối, ghi nhận signing process và timestamping |
-| Build runner | Locale, OS/tool behavior khi có ảnh hưởng |
-| Tests | So artifact cuối và chạy integration tests thật |
+| Raw/woven boundary | No mixing of outputs between steps |
+| Archive | Stable entry ordering, timestamps, manifest, resource processing |
+| Generated metadata | Avoid current time, machine name, username, random UUIDs |
+| Code signing | Sign final artifact; record signing process and timestamping |
+| Build runner | Locale and OS/tool behavior when impactful |
+| Tests | Compare final artifacts and run real integration tests |
 
-Có thể hướng tới **hermetic build**: mọi input ảnh hưởng output đều khai báo, không tự lấy latest dependency hoặc đọc file ngẫu nhiên ở máy builder.
+You can aim for a **hermetic build**: every input affecting output is declared, without implicitly pulling latest dependencies or reading arbitrary files from the builder machine.
 
-### Determinism khác idempotence
+### Determinism Differs from Idempotence
 
-- **Deterministic weaving:** cùng input và điều kiện có kết quả tương đương theo tiêu chí xác định.
-- **Idempotent weaving:** áp dụng lại không tạo thêm side effect/instrumentation ngoài hợp đồng.
-- **Byte-for-byte reproducible:** bytes của artifact cuối giống nhau.
-- **Behavior reproducible:** cùng điều kiện triển khai tạo behavior advice tương đương.
+- **Deterministic weaving:** identical inputs and conditions yield equivalent results under defined criteria.
+- **Idempotent weaving:** re-applying adds no extra side effects/instrumentation beyond the contract.
+- **Byte-for-byte reproducible:** final artifact bytes are identical.
+- **Behavior reproducible:** identical deployment conditions yield equivalent advice behavior.
 
-Một weaver deterministic chưa chắc idempotent khi feed output đã dệt làm input; một weaver idempotent về behavior chưa chắc tạo ZIP bytes giống nhau nếu metadata archive khác.
+A deterministic weaver is not necessarily idempotent when fed woven output as input; a behaviorally idempotent weaver does not necessarily produce identical ZIP bytes if archive metadata differs.
 
-## 9. Ví dụ Java 17: cùng JAR nhưng hai chế độ AOP qua proxy
+## 9. Java 17 Example: Same JAR, Two AOP Modes via Proxy
 
-Ví dụ độc lập dùng JDK dynamic proxy để minh họa **ảnh hưởng của runtime config tới behavior**, không giả làm ví dụ bytecode weaving.
+A standalone example using JDK dynamic proxies to illustrate **the impact of runtime config on behavior**, not pretending to be a bytecode weaving example.
 
-- `LedgerCore` là mã nghiệp vụ.
-- `auditProxy(...)` chạy audit trước/sau, giữ nguyên kết quả và ngoại lệ gốc.
-- `--audit` bật proxy cho caller.
-- Cùng source biên dịch hai lần, đóng JAR với timestamps được cố định, rồi so SHA-256.
-- Dùng cùng artifact chạy một lần ở chế độ thường, một lần ở chế độ audit.
+- `LedgerCore` is the business code.
+- `auditProxy(...)` runs before/after audit logic, preserving original results and exceptions.
+- `--audit` enables the proxy for the caller.
+- The same source is compiled twice, packaged into JARs with pinned timestamps, and SHA-256 hashes are compared.
+- The identical artifact is run once in plain mode and once in audit mode.
 
-Tạo file `PackagingAopDemo.java`:
+Create `PackagingAopDemo.java`:
 
 ~~~java
 import java.lang.reflect.InvocationTargetException;
@@ -321,9 +321,9 @@ public final class PackagingAopDemo {
 }
 ~~~
 
-### 9.1. Lệnh biên dịch và đóng JAR
+### 9.1. Compile and JAR Packaging Commands
 
-Trong **Windows PowerShell**, từ thư mục chứa `PackagingAopDemo.java`, chạy các lệnh sau với JDK 17+:
+In **Windows PowerShell**, from the directory containing `PackagingAopDemo.java`, run the following with JDK 17+:
 
 ~~~powershell
 New-Item -ItemType Directory -Force out-a,out-b | Out-Null
@@ -349,9 +349,9 @@ java -jar app-a.jar
 java -jar app-b.jar --audit
 ~~~
 
-Đây là ví dụ với source được giữ cố định và hai thư mục output mới, cùng công cụ build. Tùy chọn `jar --date` đã được kiểm tra trực tiếp trong môi trường chạy thử; không nên suy ra chỉ dùng tùy chọn này thì mọi dự án hoặc phiên bản JDK đều có reproducible JAR. Với dự án thật, còn phải cố định các inputs đã nêu trong mục 8.
+This example uses pinned source, two clean output directories, and the same build tools. The `jar --date` option was directly verified in the test environment; do not infer that using this option alone yields reproducible JARs for every project or JDK version. In real projects, the inputs listed in Section 8 must also be pinned.
 
-Đầu ra đã được kiểm chứng khi chạy thử:
+Output verified during test execution:
 
 ~~~text
 SHA256_EQUAL true
@@ -369,19 +369,19 @@ AUDIT throwing IllegalArgumentException
 CALLER units must be positive
 ~~~
 
-### 9.2. Phân tích kết quả
+### 9.2. Result Analysis
 
-**`SHA256_EQUAL true`:** trong thí nghiệm cụ thể, hai JAR có cùng bytes. Điều này kiểm tra khả năng tái lập của recipe này với cùng môi trường, **không chứng minh mọi weaver hoặc build pipeline khác đều deterministic**.
+**`SHA256_EQUAL true`:** in this specific experiment, both JARs have identical bytes. This checks the reproducibility of this recipe in the same environment, **not proving every weaver or other build pipeline is deterministic**.
 
-**`MODE PLAIN`:** caller giữ target gốc, không có audit wrapper. `book(2)` trả `OK:2`; `book(0)` ném `IllegalArgumentException` theo hợp đồng.
+**`MODE PLAIN`:** caller holds the original target without an audit wrapper. `book(2)` returns `OK:2`; `book(0)` throws `IllegalArgumentException` per contract.
 
-**`MODE AUDIT`:** caller giữ proxy, nên advice chạy trước/sau ở nhánh thành công và ghi lỗi ở nhánh exceptional. Handler bóc `InvocationTargetException` để caller vẫn nhận exception gốc. Logic nghiệp vụ không bị đổi.
+**`MODE AUDIT`:** caller holds the proxy, so advice runs before/after on the success branch and logs the error on the exceptional branch. The handler unwraps `InvocationTargetException` so the caller still receives the original exception. Business logic is unchanged.
 
-**Kết luận:** hai artifact được build cùng bytes, nhưng runtime arguments tạo **hai chế độ advice**. Đây là demo **proxy runtime**, không phải bytecode weaving; nó chứng minh rằng reproducible build và reproducible aspect behavior không đồng nhất.
+**Conclusion:** both artifacts were built with identical bytes, yet runtime arguments create **two advice modes**. This is a **runtime proxy** demo, not bytecode weaving; it demonstrates that reproducible builds and reproducible aspect behavior are not identical.
 
-## 10. Khi dùng weaving thật, pipeline cần bổ sung gì?
+## 10. When Using Real Weaving, What Must the Pipeline Add?
 
-Nếu sử dụng CTW/binary weaving thật, một pipeline hợp lý về ý niệm:
+If using real CTW/binary weaving, a conceptually sound pipeline:
 
 ~~~text
 pinned source / dependencies / toolchain
@@ -399,78 +399,78 @@ pinned source / dependencies / toolchain
        hash / sign / publish
 ~~~
 
-Đây là **pseudocode quy trình**, không phải cú pháp của một weaver cụ thể. Các nguyên tắc:
+This is **workflow pseudocode**, not syntax of a specific weaver. Principles:
 
-- **Không ký artifact rồi tiếp tục sửa bytecode** mà không cập nhật xác thực integrity.
-- **Không test chỉ trên raw classes** rồi kết luận woven artifact tương đương.
-- **Không đưa woven output trở lại bước weaving khác** nếu thiếu hợp đồng dệt lặp rõ.
-- **Không ghi hash raw.jar** như thể đó là hash bản đã instrument.
-- **Không bỏ qua runtime support dependencies** mà advice đã được dệt cần đến.
+- **Do not sign an artifact and then modify bytecode** without updating integrity verification.
+- **Do not test only on raw classes** and conclude the woven artifact behaves identically.
+- **Do not feed woven output back into another weaving step** without a clear reweaving contract.
+- **Do not record `raw.jar`'s hash** as if it were the instrumented artifact's hash.
+- **Do not omit runtime support dependencies** needed by woven advice.
 
-Với LTW, phần artifact có thể không chứa mã chèn nhưng deployment phải kèm agent/config và test classloading; với proxy, deployment phải kèm interceptor/wiring policy.
+With LTW, the artifact may not contain injected code, yet deployment must include the agent/config and classloading tests; with proxies, deployment must include interceptor/wiring policies.
 
-## 11. Uber-JAR, shading, ký JAR và multi-release JAR
+## 11. Uber-JARs, Shading, JAR Signing, and Multi-Release JARs
 
-### 11.1. Dependency và uber-JAR
+### 11.1. Dependencies and Uber-JARs
 
-Khi gom các dependencies thành một JAR lớn, class files và resources từ nhiều nguồn có thể bị trộn. Nếu một thư viện đã được woven trước đó, bước weaving tổng có thể xử lý lại phần ấy hoặc áp thêm policy chồng lấn.
+When bundling dependencies into one fat JAR, class files and resources from multiple sources can mix. If a library was already woven beforehand, an overarching weaving step might reprocess it or layer overlapping policies.
 
-Vì vậy, phải biết **thư viện đầu vào raw hay woven**, và một chủ sở hữu rõ cho từng bước instrument. Nếu có nhiều version cùng class, cần quy tắc resolution rõ ràng.
+Therefore, track **whether input libraries are raw or woven**, and assign a clear owner for each instrumentation step. If multiple versions of the same class exist, enforce clear resolution rules.
 
-### 11.2. Shading/relocation
+### 11.2. Shading/Relocation
 
-Một công cụ relocation có thể thay tên package/class mà pointcut dùng để match. Việc weaving trước hay sau relocation có thể chọn tập join point khác nhau.
+A relocation tool can rename packages/classes that pointcuts match against. Weaving before vs. after relocation can select different join point sets.
 
-Kiểm thử phải chạy trên **artifact cuối sau relocation**, không chỉ dựa vào pointcut từng đúng ở source tree.
+Tests must run on the **final artifact after relocation**, rather than relying on pointcuts that matched in the source tree.
 
-### 11.3. Ký và checksum
+### 11.3. Signing and Checksums
 
-Nếu archive được ký trước khi một công cụ viết lại class entries, chữ ký của entry đã thay có thể không còn hợp lệ. Mọi bước biến đổi cần hoàn tất trước khi ký bản phát hành cuối. Với LTW, JAR trên disk có thể không đổi nhưng **bytecode được định nghĩa trong runtime** đã qua transformation; nên cần chính sách tin cậy cho cả artifact lẫn agent.
+If an archive is signed before a tool rewrites class entries, signatures for altered entries may become invalid. All transformations must finish before signing the final release. With LTW, the JAR on disk may stay unchanged while **runtime-defined bytecode** undergoes transformation; therefore, trust policies are needed for both artifacts and agents.
 
-### 11.4. Multi-release JAR
+### 11.4. Multi-Release JARs
 
-JAR có thể chứa các class variants ở `META-INF/versions/...`. Một phiên bản JVM có thể chọn implementation khác phiên bản khác. Nếu chỉ weaving class ở root mà bỏ qua versioned entries được dùng trên JDK khác, AOP coverage có thể khác giữa các môi trường. Phải test những JDK được hỗ trợ với artifact cuối.
+A JAR can hold class variants under `META-INF/versions/...`. One JVM version may pick a different implementation from another. If only root classes are woven while versioned entries used on another JDK are skipped, AOP coverage can differ across environments. Test all supported JDKs against the final artifact.
 
-## 12. Runtime classloader, module và agent lifecycle
+## 12. Runtime Classloaders, Modules, and Agent Lifecycle
 
-Với LTW/instrumentation, hai máy có thể khác:
+With LTW/instrumentation, two machines can differ in:
 
 - Runtime JDK/JVM version.
-- Classloader định nghĩa class.
-- Module exports/opens hoặc chính sách truy cập.
-- Thứ tự đăng ký transformer.
-- Thứ tự class được nạp.
-- Những agent khác cùng chạy.
-- Trạng thái class đã được định nghĩa trước khi agent cài.
-- Quy tắc lỗi khi bytecode transformation không thành công.
+- Classloader defining the class.
+- Module exports/opens or access policies.
+- Transformer registration order.
+- Class loading order.
+- Other co-running agents.
+- State of classes defined before the agent installed.
+- Failure policy when bytecode transformation fails.
 
-Nếu lỗi chỉ xuất hiện trên production, đừng vội kết luận source khác. So **hash app artifact** và **launch flags + agent/version/config** trước, rồi quan sát load order và classloader identity.
+If a bug appears only in production, do not jump to assuming the source differs. Compare the **app artifact hash** and **launch flags + agent/version/config** first, then observe load order and classloader identity.
 
-Đối với agent runtime, không được giả định `-javaagent` đã được bật thì **mọi class** đều được weaving. Phải xác minh đúng target class nằm trong scope, classloading/transformer chạy ở thời điểm phù hợp, và join point thật tạo advice event đúng kỳ vọng.
+For runtime agents, do not assume `-javaagent` being enabled means **every class** is woven. Verify that target classes fall within scope, classloading/transformers execute at the right time, and real join points produce the expected advice events.
 
-## 13. Reproducible release cần lưu thông tin gì?
+## 13. What Should a Reproducible Release Record?
 
-Một release manifest hữu ích:
+A useful release manifest:
 
-| Trường | Lý do |
+| Field | Purpose |
 | --- | --- |
-| `applicationArtifactSha256` | Xác thực bytes của JAR phát hành |
-| `sourceRevision` | Xác định nguồn build |
-| `compilerJdkVersion` | Tái tạo bytecode input |
-| `dependencyLockAndChecksums` | Loại trừ thay dependency ngầm |
-| `weaverVersion` / `agentVersion` | Tái hiện instrumentation |
-| `aspectPolicyVersion` | Khóa tập pointcut/advice |
-| `rawAndWovenArtifactIdentity` | Truy vết transformation |
-| `jvmOptions` | Tái hiện quyền/module/classloading setup |
-| `runtimeWiringVersion` | Tái hiện proxy/interceptor graph |
-| `integrationTestResult` | Chứng minh behavior trên release artifact |
-| `packageAndSigningMetadata` | Đối chiếu integrity và nguồn phát hành |
+| `applicationArtifactSha256` | Verifies bytes of the released JAR |
+| `sourceRevision` | Identifies build source |
+| `compilerJdkVersion` | Reproduces input bytecode |
+| `dependencyLockAndChecksums` | Rules out silent dependency changes |
+| `weaverVersion` / `agentVersion` | Reproduces instrumentation |
+| `aspectPolicyVersion` | Pins the pointcut/advice set |
+| `rawAndWovenArtifactIdentity` | Traces transformation |
+| `jvmOptions` | Reproduces permissions/modules/classloading setup |
+| `runtimeWiringVersion` | Reproduces proxy/interceptor graph |
+| `integrationTestResult` | Proves behavior on the release artifact |
+| `packageAndSigningMetadata` | Cross-checks integrity and release provenance |
 
-Một **SBOM** hoặc provenance record hỗ trợ theo dõi công cụ/dependencies, nhưng **không tự chứng minh các pointcut hoạt động**. Cần test integration hoặc sentinel join point trong môi trường tương đương thật.
+An **SBOM** or provenance record helps track tools/dependencies, yet **does not prove pointcuts work**. Integration tests or sentinel join points in a production-equivalent environment are needed.
 
-### Release identity không chỉ là JAR hash
+### Release Identity Is More Than a JAR Hash
 
-Có thể mô hình hóa release như một bộ giá trị:
+A release can be modeled as a tuple:
 
 ~~~text
 DeploymentIdentity = (
@@ -484,139 +484,139 @@ DeploymentIdentity = (
 )
 ~~~
 
-Danh sách là mô hình kiểm soát AOP, chưa bao gồm mọi input nghiệp vụ ngoài như database, external APIs, secrets và network. Nhưng nó tốt hơn hẳn cách coi “rollback app.jar” là rollback đầy đủ.
+This list models AOP controls and does not yet include external business inputs like databases, external APIs, secrets, and networks. Still, it is far better than treating "rollback `app.jar`" as a complete rollback.
 
-## 14. Rollback, canary và drift giữa các môi trường
+## 14. Rollback, Canary, and Cross-Environment Drift
 
-### CTW/binary weaving
+### CTW/Binary Weaving
 
-Rollback thường cần đúng **woven artifact** của release cũ. Nếu bản cũ được biên dịch từ raw source nhưng dùng một weaver mới, nó có thể không phải bản cũ về mặt bytecode; đừng gọi đây là rollback nguyên trạng.
+Rollback usually requires the exact **woven artifact** of the previous release. If the old version is compiled from raw source using a newer weaver, its bytecode may no longer match the old build; do not call that an exact rollback.
 
 ### LTW
 
-Rollback app JAR nhưng không rollback agent/policy có thể để lại hành vi mới. Một class đã load dưới transformer cũ có thể không tự phục hồi chỉ vì file config thay đổi; lifecycle thường cần restart hoặc cơ chế redefinition được hỗ trợ.
+Rolling back the app JAR without rolling back the agent/policy can leave new behavior active. A class loaded under the old transformer may not revert just because a config file changed; lifecycle usually requires a restart or a supported redefinition mechanism.
 
-### Runtime proxy
+### Runtime Proxy
 
-Rollback runtime config/handler và bảo đảm caller vẫn nhận proxy đúng. Cùng application JAR nhưng policy `auditEnabled` khác có thể có AOP behavior khác; không coi checksum ứng dụng giống là đã xác nhận rollout hoàn tất.
+Roll back runtime config/handlers and ensure callers still receive the right proxies. The same application JAR with a different `auditEnabled` policy can exhibit different AOP behavior; do not treat matching application checksums as confirming rollout completion.
 
-### Canary/staging
+### Canary/Staging
 
-Canary chỉ có ý nghĩa kiểm tra AOP khi **agent, flags, config, đường gọi và version artifact** phù hợp mục tiêu. Tránh staging không bật weaving trong khi production có weaving rồi dùng staging làm bằng chứng mọi join point đều đúng.
+Canary testing meaningfully validates AOP only when **agent, flags, config, call paths, and artifact version** match production goals. Avoid disabling weaving in staging while enabling it in production and then treating staging as proof that all join points are sound.
 
-### Các dấu hiệu drift
+### Drift Symptoms
 
-| Triệu chứng | Cần kiểm tra |
+| Symptom | What to Check |
 | --- | --- |
-| Audit thiếu trên một node | Proxy bypass, agent không khởi động, pointcut không match |
-| Audit xuất hiện hai lần | Double weaving, proxy lồng, pointcut chồng lấn |
-| JAR khác hash dù source không đổi | Timestamp, metadata, file order, compiler/weaver |
-| JAR giống hash nhưng trace khác | Agent, policy, classloader, runtime flag |
-| Startup lỗi ở một JVM | Bytecode verifier, module/classfile compatibility |
-| Rollback không khôi phục behavior | Runtime config/agent/proxy graph chưa rollback |
-| Thêm shading làm advice biến mất | Pointcut theo tên không còn match |
-| Advice chỉ chạy sau restart | Class load timing hoặc config chỉ áp dụng ở startup |
+| Audit missing on one node | Proxy bypass, agent failed to start, pointcut didn't match |
+| Audit appears twice | Double weaving, nested proxies, overlapping pointcuts |
+| JAR hash differs despite unchanged source | Timestamps, metadata, file order, compiler/weaver |
+| JAR hash matches yet traces differ | Agent, policy, classloader, runtime flags |
+| Startup fails on one JVM | Bytecode verifier, module/classfile compatibility |
+| Rollback fails to restore behavior | Runtime config/agent/proxy graph not rolled back |
+| Adding shading makes advice vanish | Name-based pointcut no longer matches |
+| Advice only runs after restart | Class load timing or startup-only config |
 
-## 15. Chiến lược kiểm thử ba lớp
+## 15. Three-Layer Testing Strategy
 
-### Lớp A — kiểm thử tính tái lập của build
+### Layer A — Build Reproducibility Tests
 
-1. Build sạch cùng nguồn trong **hai workspace độc lập**.
-2. Cố định compiler, dependencies, weaver và cờ cấu hình.
-3. Chuẩn hóa metadata JAR/ZIP, resource order và generated files.
-4. So SHA-256 của **artifact cuối**.
-5. Nếu khác, so archive entries, manifest, class bytes và transform logs để tìm nguyên nhân.
-6. Không sửa artifact đầu ra thủ công cho “khớp hash” mà bỏ qua nguyên nhân.
+1. Clean-build the same source in **two independent workspaces**.
+2. Pin compiler, dependencies, weaver, and configuration flags.
+3. Normalize JAR/ZIP metadata, resource ordering, and generated files.
+4. Compare SHA-256 of the **final artifact**.
+5. If they differ, compare archive entries, manifest, class bytes, and transform logs to find the root cause.
+6. Never manually patch output artifacts to "match hashes" while ignoring the cause.
 
-### Lớp B — kiểm thử hành vi AOP
+### Layer B — AOP Behavior Tests
 
-1. Một join point được chọn chạy advice đúng số lần.
-2. Join point không được chọn không tạo event.
-3. Advice quan sát bảo toàn return value và exception gốc.
-4. Kiểm thứ tự nhiều advice.
-5. Kiểm overload, generic/bridge nếu liên quan, call vs execution.
-6. Kiểm self-invocation và đường gọi trực tiếp bỏ qua proxy.
-7. Nếu có retry/cache, đếm số lần target thật chạy.
-8. Nếu có LTW, kiểm class loading và agent startup.
+1. A selected join point executes advice the exact right number of times.
+2. Unselected join points emit no events.
+3. Observation advice preserves return values and original exceptions.
+4. Verify ordering of multiple advice.
+5. Test overloads, generics/bridges if relevant, and call vs. execution.
+6. Test self-invocation and direct calls bypassing proxies.
+7. With retries/caching, count actual target executions.
+8. With LTW, test class loading and agent startup.
 
-### Lớp C — kiểm thử deployment
+### Layer C — Deployment Tests
 
-1. Chạy artifact cuối dưới JVM/agent/config release thật.
-2. Test canary, restart, rollback với toàn bộ deployment tuple.
-3. Kiểm đường thất bại khi agent thiếu, class không dệt hoặc pointcut không match.
-4. Đánh giá fail-open/fail-closed nếu instrumentation liên quan chính sách bắt buộc.
-5. Đo performance và overhead dưới tải đại diện.
-6. Xác minh không ghi thông tin nhạy cảm vào logs/metrics khi thêm advice.
+1. Run the final artifact under actual release JVM/agent/config.
+2. Test canary, restart, and rollback across the full deployment tuple.
+3. Check failure paths when the agent is missing, classes are unwoven, or pointcuts miss.
+4. Evaluate fail-open/fail-closed if instrumentation backs mandatory policies.
+5. Measure performance and overhead under representative load.
+6. Verify no sensitive data is written to logs/metrics when advice is added.
 
-**Một unit test gọi trực tiếp method advice không chứng minh weaver/proxy đã kích hoạt advice ở join point thật.** Tương tự, hash JAR trùng không chứng minh object graph runtime tạo proxy đúng.
+**A unit test calling an advice method directly does not prove the weaver/proxy triggers advice at real join points.** Likewise, matching JAR hashes do not prove the runtime object graph creates proxies properly.
 
-## 16. Những ví dụ chẩn đoán
+## 16. Diagnostic Scenarios
 
-**Tình huống A — cùng source, khác JAR hash:** source không đổi nhưng hai máy có JDK/manifest timestamps khác. Cần pin toolchain và chuẩn hóa packaging. Nếu còn bytecode weaving, phải kiểm cả weaver version và transformation order. Hash khác không tự nói rằng advice sai.
+**Scenario A — same source, different JAR hash:** source is unchanged yet two machines have different JDK/manifest timestamps. Pin the toolchain and normalize packaging. If bytecode weaving is involved, check weaver version and transformation order too. Different hashes do not automatically mean advice is wrong.
 
-**Tình huống B — cùng JAR, khác audit log:** một máy truyền `--audit`, máy khác không. Đây là runtime policy drift, không phải lỗi reproducible build. Demo Java 17 chứng minh điều này.
+**Scenario B — same JAR, different audit logs:** one machine passes `--audit`, another does not. This is runtime policy drift, not a reproducible build bug. The Java 17 demo demonstrates this.
 
-**Tình huống C — một JAR woven được dệt lại sau package:** cần kiểm soát raw/woven boundary và chỉ có một chủ sở hữu weaving. Không mặc định mọi weaver luôn từ chối dệt lặp.
+**Scenario C — a woven JAR gets woven again after packaging:** enforce the raw/woven boundary and assign a single weaving owner. Do not assume every weaver rejects double weaving.
 
-**Tình huống D — LTW bỏ sót class:** class đã load trước khi transformer được đăng ký, hoặc classloader/module ngoài scope. Chỉnh startup/agent configuration và test trên deployment đúng, không chỉ copy lại JAR.
+**Scenario D — LTW misses classes:** classes loaded before transformer registration, or out-of-scope classloaders/modules. Fix startup/agent config and test on the real deployment rather than merely re-copying the JAR.
 
-**Tình huống E — signer chạy trước weaver:** JAR cuối có class entries đã sửa sau ký. Cần ký sau mọi transformation và xác minh integrity bản phát hành.
+**Scenario E — signer runs before weaver:** final JAR has class entries modified after signing. Sign after all transformations and verify release integrity.
 
-**Tình huống F — cùng woven artifact nhưng một node chạy JDK khác:** cần kiểm module/classfile compatibility, multi-release JAR variants và runtime dependencies. Artifact identity không loại bỏ các điều kiện runtime.
+**Scenario F — same woven artifact, one node runs a different JDK:** check module/classfile compatibility, multi-release JAR variants, and runtime dependencies. Artifact identity does not eliminate runtime requirements.
 
-## 17. Những sai lầm thường gặp
+## 17. Common Mistakes
 
-1. **“CTW nghĩa là advice chạy khi compile.”** Không: chỉ việc kết hợp diễn ra ở build, advice vẫn thực thi tại join point runtime.
-2. **“LTW là proxy.”** Không: một bên biến đổi class lúc nạp, bên kia có thể chỉ định tuyến qua wrapper.
-3. **“JAR hash giống thì AOP behavior cũng giống.”** Không nếu runtime agent, flags, classloader hoặc proxy policy khác.
-4. **“Source giống thì chắc chắn bit-for-bit reproducible.”** Không nếu timestamp, metadata, generated files hoặc toolchain khác.
-5. **“Đổi hash chứng minh nghiệp vụ đổi.”** Không nhất thiết; thay metadata đóng gói cũng ảnh hưởng checksum.
-6. **“Raw classes và woven classes có thể lưu chung không cần phân biệt.”** Dễ gây dệt lại và build không tái lập.
-7. **“Ký JAR rồi thay bytecode không sao.”** Class entry thay đổi có thể phá signature.
-8. **“Có agent thì mọi class đều được instrument.”** Phải xác minh scope, classloader, load order và capability.
-9. **“Tắt agent là class đã load tự quay về bytecode ban đầu.”** Không có bảo đảm chung.
-10. **“Proxy thấy mọi self-invocation và private method.”** Không đúng trong nhiều mô hình proxy thông thường.
-11. **“Shading không ảnh hưởng pointcut.”** Đổi tên class có thể đổi matching.
-12. **“Một test advice pass là đủ.”** Phải test artifact và đường gọi thật.
-13. **“Chỉ cần pin `javac`.”** Weaver, dependencies, config, packaging/signing cũng ảnh hưởng bytes.
-14. **“Weaver chạy hai lần luôn tạo double advice.”** Tùy công cụ và cách xử lý input đã dệt.
-15. **“Benchmark raw JAR đại diện cho woven JAR.”** Không khi advice gây chi phí ở runtime.
-16. **“Rollback JAR là rollback cả AOP.”** Runtime agent/proxy policy có thể vẫn ở version khác.
+1. **"CTW means advice runs at compile time."** No: only composition happens at build time; advice still executes at runtime join points.
+2. **"LTW is a proxy."** No: one transforms classes at load time, the other may only route through a wrapper.
+3. **"Identical JAR hashes mean identical AOP behavior."** Not if runtime agents, flags, classloaders, or proxy policies differ.
+4. **"Identical source guarantees bit-for-bit reproducibility."** Not if timestamps, metadata, generated files, or toolchains differ.
+5. **"A changed hash proves business logic changed."** Not necessarily; altering packaging metadata also changes checksums.
+6. **"Raw and woven classes can share one folder without distinction."** Easily causes re-weaving and irreproducible builds.
+7. **"Signing a JAR then modifying bytecode is fine."** Modifying class entries can break signatures.
+8. **"With an agent present, every class is instrumented."** Scope, classloaders, load order, and capabilities must be verified.
+9. **"Disabling the agent reverts loaded classes to original bytecode."** No general guarantee.
+10. **"Proxies see all self-invocations and private methods."** False in many standard proxy models.
+11. **"Shading doesn't affect pointcuts."** Renaming classes can alter matching.
+12. **"One passing advice test is enough."** Test the real artifact and real call paths.
+13. **"Only `javac` needs pinning."** Weaver, dependencies, config, and packaging/signing also affect bytes.
+14. **"Running a weaver twice always produces double advice."** Depends on the tool and how it handles woven input.
+15. **"Benchmarks on raw JAR represent woven JAR."** Not when advice incurs runtime cost.
+16. **"Rolling back the JAR rolls back all of AOP."** Runtime agents/proxy policies may remain on another version.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-**Câu 1.** Dệt tĩnh xong trước khi ứng dụng chạy. Advice có còn chạy ở runtime không?  
-**Trả lời:** Có. Dệt là công việc kết hợp; advice chạy lúc join point thực thi.
+**Question 1.** Static weaving finishes before the app runs. Does advice still run at runtime?  
+**Answer:** Yes. Weaving is composition work; advice executes when join points run.
 
-**Câu 2.** Vì sao binary weaving nên tách hai folder raw/woven?  
-**Trả lời:** Để truy vết input/output, tránh dệt lặp ngoài ý định và tạo build sạch, dễ tái lập.
+**Question 2.** Why should binary weaving separate raw and woven folders?  
+**Answer:** To trace inputs/outputs, prevent unintended double weaving, and produce clean, reproducible builds.
 
-**Câu 3.** Tại sao hai máy chạy cùng `app.jar` vẫn có audit khác nhau?  
-**Trả lời:** Runtime flags, proxy registration, agent, config hoặc classloading có thể khác.
+**Question 3.** Why can two machines running the same `app.jar` produce different audit output?  
+**Answer:** Runtime flags, proxy registration, agents, configs, or classloading may differ.
 
-**Câu 4.** Hai JAR khác hash có chắc behavior khác nhau?  
-**Trả lời:** Không; metadata hoặc timestamps khác cũng thay bytes. Cần test hành vi.
+**Question 4.** If two JARs have different hashes, does their behavior definitely differ?  
+**Answer:** No; differing metadata or timestamps also change bytes. Test behavior directly.
 
-**Câu 5.** Đổi chữ ký JAR sau weaving có được không?  
-**Trả lời:** Nên ký artifact cuối sau tất cả bước biến đổi; không nên sửa entry đã ký rồi tin integrity vẫn hợp lệ.
+**Question 5.** Can you alter a JAR signature after weaving?  
+**Answer:** Sign the final artifact after all transformation steps; do not modify signed entries and trust integrity remains valid.
 
-**Câu 6.** Vì sao `jar --date` chưa đủ để bảo đảm reproducible build toàn dự án?  
-**Trả lời:** Còn JDK/compiler, dependencies, file order, generated metadata, weaver và nhiều yếu tố khác.
+**Question 6.** Why is `jar --date` insufficient to guarantee project-wide reproducible builds?  
+**Answer:** JDK/compiler, dependencies, file ordering, generated metadata, weaver, and many other factors also matter.
 
-**Câu 7.** Nếu LTW agent chạy sau khi class được định nghĩa thì điều gì có thể xảy ra?  
-**Trả lời:** Class có thể không được dệt bởi cơ chế load-time thông thường; cần đánh giá riêng retransformation hoặc startup order.
+**Question 7.** If an LTW agent runs after a class is defined, what can happen?  
+**Answer:** The class may not be woven by normal load-time mechanisms; evaluate retransformation or startup ordering separately.
 
-**Câu 8.** Khi rollback LTW deployment, chỉ rollback JAR có đủ không?  
-**Trả lời:** Không. Phải đồng bộ agent, aspect config, JVM options và classload lifecycle liên quan.
+**Question 8.** When rolling back an LTW deployment, is rolling back just the JAR enough?  
+**Answer:** No. Synchronize the agent, aspect config, JVM options, and related classload lifecycles.
 
-**Câu 9.** Demo Java chạy `PLAIN` và `AUDIT` từ hai JAR cùng checksum chứng minh điều gì?  
-**Trả lời:** Artifact bytes giống nhau nhưng runtime proxy policy tạo khác biệt về hành vi AOP.
+**Question 9.** What does the Java demo running `PLAIN` and `AUDIT` from two JARs with identical checksums prove?  
+**Answer:** Artifact bytes are identical, yet runtime proxy policies create differences in AOP behavior.
 
-**Câu 10.** Điều gì bổ sung cho bằng chứng hash khi xác minh AOP?  
-**Trả lời:** Integration tests trên artifact cuối, xác minh pointcut khớp đúng, advice chạy đúng số lần và không đổi result/exception ngoài hợp đồng.
+**Question 10.** What complements hash evidence when verifying AOP?  
+**Answer:** Integration tests on the final artifact verifying pointcuts match properly, advice runs the right number of times, and results/exceptions remain within contract.
 
-## 19. Tổng kết
+## 19. Summary
 
-**Các thời điểm weaving khác nhau tạo những yêu cầu đóng gói, triển khai và tái lập khác nhau.** CTW và binary weaving thường đưa behavior vào artifact đã biến đổi; LTW chuyển phần kết hợp sang lifecycle class loading; runtime proxy/interceptor áp dụng advice trên các đường gọi qua wrapper mà không cần sửa target bytecode.
+**Different weaving timings impose different packaging, deployment, and reproducibility requirements.** CTW and binary weaving typically bake behavior into transformed artifacts; LTW shifts composition into the class-loading lifecycle; runtime proxies/interceptors apply advice on wrapper call paths without modifying target bytecode.
 
-Để **bản dựng tái lập**, phải pin source, JDK, dependencies, weaver, policy, transformation order và metadata đóng gói rồi hash/ký artifact cuối. Để **triển khai tái lập**, còn cần đồng bộ agent/runtime config, classloader, flags, proxy registration và đường gọi thật. Hai chứng cứ bổ sung cho nhau là **artifact provenance/checksum** và **integration test hành vi advice**. Khi quản lý đầy đủ cả hai, có thể phát hành, đối soát, canary và rollback AOP một cách dự đoán được, thay vì chỉ dựa vào việc source code không đổi.
+For **reproducible builds**, pin source, JDK, dependencies, weaver, policy, transformation order, and packaging metadata, then hash/sign the final artifact. For **reproducible deployments**, also align agent/runtime config, classloaders, flags, proxy registration, and actual call paths. Two complementary forms of evidence are **artifact provenance/checksums** and **integration tests of advice behavior**. When both are thoroughly managed, AOP can be released, audited, canaried, and rolled back predictably instead of assuming unchanging source code is enough.

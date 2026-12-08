@@ -1,13 +1,13 @@
-# Constructor quá nhiều tham số và lớp gánh quá nhiều trách nhiệm
+# Constructors with too many parameters and classes carrying too many responsibilities
 
-## 1. Vấn đề thật sự không phải là một con số
+## 1. The real issue is not a number
 
-Trong **Dependency Injection (DI)**, constructor injection làm các dependency bắt buộc xuất hiện rõ trong chữ ký của lớp. Đây là ưu điểm lớn: khi nhìn vào `new CheckoutService(...)`, ta biết đối tượng cần những cộng tác viên nào để hoạt động. Nhưng chính sự minh bạch ấy đôi khi cho thấy một vấn đề: constructor nhận quá nhiều thứ không liên quan, vì lớp đang đảm nhận quá nhiều trách nhiệm.
+In **Dependency Injection (DI)**, constructor injection makes required dependencies visible directly in a class's signature. This is a major advantage: looking at `new CheckoutService(...)`, we know which collaborators the object needs in order to operate. Yet that very transparency sometimes reveals a problem: the constructor accepts too many unrelated things because the class is taking on too many responsibilities.
 
-Xét một dịch vụ đặt hàng có constructor như sau:
+Consider an ordering service with a constructor like this:
 
 ```java
-// Đoạn code minh họa dấu hiệu thiết kế, không phải chương trình độc lập.
+// Code snippet illustrating a design smell, not a standalone program.
 CheckoutService(
         OrderStore orders,
         DiscountPolicy discounts,
@@ -21,26 +21,26 @@ CheckoutService(
 }
 ```
 
-Tám tham số **không tự động chứng minh** thiết kế sai. Một lớp orchestration có thể cần phối hợp nhiều use case một cách chính đáng. Ngược lại, một lớp chỉ có ba tham số vẫn có thể ôm nhiều việc, nếu các tham số ấy là những “siêu service” làm đủ thứ.
+Eight parameters **do not automatically prove** the design is wrong. An orchestration class may legitimately need to coordinate several steps of a use case. Conversely, a class with only three parameters can still do too much if those parameters are "super services" handling everything.
 
-**Câu hỏi quan trọng:** tại sao lớp phải biết từng dependency đó, những thay đổi nghiệp vụ nào buộc ta sửa lớp, và liệu có thể tách các phần hành vi có tính gắn kết (*cohesion*) cao thành những thành phần nhỏ hơn không?
+**The key question:** why must the class know each of those dependencies, which business changes force us to edit the class, and can cohesive subsets of behavior be extracted into smaller components?
 
-Đây là bài trong chương **Lỗi thiết kế** của module **Dependency Injection**, tập trung vào **Inversion of Control (IoC)**, constructor injection và composition root. Ta sẽ nhận diện mùi thiết kế, thực hành cải tiến bằng **Java thuần**, giữ khả năng kiểm thử độc lập, rồi xem xét scope và vòng đời trước khi mở rộng sang DI container.
+This lesson is in the **Design Errors** chapter of the **Dependency Injection** module, focusing on **Inversion of Control (IoC)**, constructor injection, and the composition root. We will identify the design smell, practice refactoring in **plain Java**, preserve independent testability, and examine scope and lifecycle before moving to a DI container.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Đánh giá một constructor dài mà không dựa vào ngưỡng tham số cứng nhắc.
-2. Phân biệt **độ phức tạp của việc lắp ghép** với **lớp có quá nhiều trách nhiệm**.
-3. Nhận ra các cách “làm ngắn constructor” nhưng giấu dependency, như service locator, `Dependencies` object tổng hợp hoặc builder dùng sai chỗ.
-4. Refactor theo trách nhiệm, giữ constructor rõ ràng và một composition root dễ kiểm tra.
-5. Dùng test double để bảo toàn hành vi trong quá trình tách lớp, quản lý đúng ownership/scope cho dependency.
+1. Evaluate a long constructor without relying on a rigid parameter threshold.
+2. Distinguish **wiring complexity** from **a class holding too many responsibilities**.
+3. Recognize ways of "shortening a constructor" that merely hide dependencies, such as a service locator, an omnibus `Dependencies` object, or a misplaced builder.
+4. Refactor by responsibility while keeping constructors explicit and the composition root easy to test.
+5. Use test doubles to preserve behavior while splitting classes, and manage ownership/scope properly for dependencies.
 
-## 2. Constructor injection làm lộ vấn đề thay vì gây ra vấn đề
+## 2. Constructor injection exposes the problem rather than causing it
 
-DI giải quyết việc **ai tạo và cung cấp dependency**. Nó không bảo đảm lớp sử dụng dependency có trách nhiệm hợp lý. Constructor injection có thể biến một thiết kế nhiều phụ thuộc ẩn thành một chữ ký dài:
+DI solves **who creates and supplies dependencies**. It does not guarantee that the class using those dependencies has well-scoped responsibilities. Constructor injection can turn a design with many hidden dependencies into a long signature:
 
 ```java
-// Trước: dependency bị ẩn dưới các lời gọi new và lookup.
+// Before: dependencies are hidden behind new calls and lookups.
 final class HiddenCheckoutService {
     private final PaymentGateway payments = new RealPaymentGateway();
     private final AuditLog audit = ServiceLocator.auditLog();
@@ -48,50 +48,50 @@ final class HiddenCheckoutService {
 }
 ```
 
-Đoạn code trên là phác thảo, không biên dịch độc lập vì chưa định nghĩa các lớp hạ tầng. Dù constructor rỗng, service vẫn phụ thuộc hạ tầng thanh toán và audit. Sau khi đưa dependency lên constructor, sự phụ thuộc đó **trở nên nhìn thấy được**, giúp phát hiện vùng thiết kế cần cải thiện.
+The snippet above is a sketch and does not compile standalone because the infrastructure classes are undefined. Even with an empty constructor, the service still depends on payment and audit infrastructure. Once dependencies are moved into the constructor, that coupling **becomes visible**, helping uncover design areas that need improvement.
 
-**Không nên “sửa” một constructor dài bằng cách đưa dependency trở lại `new`, static getter hay service locator.** Cách ấy chỉ dời sự phức tạp ra khỏi chữ ký công khai và khiến unit test phải chuẩn bị hạ tầng thật hoặc dùng thủ thuật reflection/static mocking.
+**Do not "fix" a long constructor by pushing dependencies back into `new`, static getters, or a service locator.** That only moves complexity out of the public signature and forces unit tests to set up real infrastructure or resort to reflection/static mocking tricks.
 
-### 2.1. Tách hai loại độ phức tạp
+### 2.1. Separating two kinds of complexity
 
-| Loại độ phức tạp | Biểu hiện | Nơi nên xử lý |
+| Complexity type | Symptom | Where it should be handled |
 | --- | --- | --- |
-| **Composition complexity** | Hệ thống có nhiều bean, adapter, factory và cấu hình khác nhau | Composition root, module lắp ghép, factory hoặc DI container |
-| **Responsibility complexity** | Một lớp vừa tính giá, thu tiền, gửi email, truy vấn DB, tạo file và ghi audit | Thiết kế trách nhiệm của lớp/use case |
-| **Configuration complexity** | Nhiều timeout, retry, endpoint, cờ tính năng cùng được truyền bằng giá trị rời rạc | Cấu hình có tên, value object phù hợp, validation |
-| **Lifecycle complexity** | Một lớp giữ resource có scope khác nhau, tự mở/đóng nhiều client | Ownership, scope và các ranh giới vòng đời |
+| **Composition complexity** | The system has many beans, adapters, factories, and configurations | Composition root, wiring modules, factories, or DI container |
+| **Responsibility complexity** | One class calculates prices, charges payments, sends emails, queries the DB, generates files, and records audits | Class/use-case responsibility design |
+| **Configuration complexity** | Many timeouts, retries, endpoints, and feature flags passed as scattered values | Named configuration, appropriate value objects, validation |
+| **Lifecycle complexity** | One class holds resources with different scopes and opens/closes multiple clients itself | Ownership, scopes, and lifecycle boundaries |
 
-Một DI container có thể giảm chi phí **lắp ghép** nhưng không tự chữa **lớp ôm quá nhiều trách nhiệm**. Ngược lại, việc tách một lớp có thể khiến composition root có thêm một vài dòng `new`; điều đó hoàn toàn chấp nhận được nếu đồ thị phụ thuộc rõ hơn và dễ kiểm thử hơn.
+A DI container can reduce the cost of **wiring**, but it cannot cure **a class taking on too many responsibilities**. Conversely, splitting a class may add a few `new` lines to the composition root; that is completely acceptable if the dependency graph becomes clearer and easier to test.
 
-## 3. Nhận diện constructor dài cần xem xét
+## 3. Identifying a long constructor that warrants review
 
-Đừng bắt đầu bằng câu hỏi “bao nhiêu tham số là quá nhiều?”; hãy nhìn vào tác động của danh sách tham số:
+Do not start by asking "how many parameters are too many?"; look at the impact of the parameter list:
 
-| Dấu hiệu | Điều cần điều tra |
+| Signal | What to investigate |
 | --- | --- |
-| Có nhiều dependency thuộc các mảng nghiệp vụ khác nhau | Class có đang vi phạm nguyên tắc một lý do thay đổi (SRP) không? |
-| Test một nhánh nhỏ phải dựng nhiều mock không liên quan | Dependency nào chỉ phục vụ những phần trách nhiệm khác? |
-| Thêm tính năng mới thường phải sửa constructor và nhiều test cũ | Class có đang là điểm tập trung các thay đổi không? |
-| Constructor chứa nhiều `boolean`, số và chuỗi ít ngữ nghĩa | Có nên tạo value object cấu hình có tên thay vì thêm tham số rời rạc? |
-| Dùng cùng một dependency ở mọi bước và các dependency khác chỉ ở một bước | Có thể trích xuất cộng tác viên có trách nhiệm riêng không? |
-| Nhiều overload/builder chỉ để tạo các tổ hợp hợp lệ khác nhau | Invariant của object có rõ không? Có phải đang gộp nhiều chế độ sử dụng? |
-| Lớp vừa lắp ghép adapter vừa điều hành nghiệp vụ | Có thể đưa việc chọn/tạo adapter về composition root không? |
-| Constructor nhận cả singleton, stream, transaction/request context | Scope có tương thích và ownership có rõ không? |
+| Multiple dependencies belong to unrelated business areas | Is the class violating the Single Responsibility Principle (SRP)? |
+| Testing a small branch requires setting up many unrelated mocks | Which dependencies serve only other parts of the class's responsibilities? |
+| Adding a new feature repeatedly requires modifying the constructor and many old tests | Has the class become a magnet for changes? |
+| Constructor has many low-meaning `boolean`s, numbers, and strings | Should a named configuration value object be created instead of adding loose parameters? |
+| One dependency is used in every step while others are used in only one step | Can a collaborator with its own responsibility be extracted? |
+| Multiple overloads/builders exist just to build different valid combinations | Are the object's invariants clear? Are multiple usage modes being merged? |
+| The class both assembles adapters and orchestrates business logic | Can adapter selection/creation move to the composition root? |
+| The constructor receives singletons, streams, and transaction/request contexts together | Are the scopes compatible and is ownership clear? |
 
-Một số **heuristic** (chẳng hạn từ 6–8 dependency trở lên thì review) có thể dùng để tạo tín hiệu trong code review, nhưng **không phải luật cứng**. Các mẫu như application orchestrator hoặc bộ cấu hình có những nhu cầu thật sự khác nhau. Quan trọng là đánh giá bằng **cohesion, lý do thay đổi, khả năng kiểm thử và vòng đời**, không chạy theo một con số.
+Certain **heuristics** (such as reviewing classes with 6–8 or more dependencies) can serve as a prompt during code review, but they are **not hard rules**. Patterns like application orchestrators or configuration objects have genuinely different needs. What matters is evaluating **cohesion, reasons to change, testability, and lifecycle**, rather than chasing a number.
 
-### 3.1. Single Responsibility Principle không có nghĩa “mỗi lớp một phương thức”
+### 3.1. Single Responsibility Principle does not mean "one method per class"
 
-**Single Responsibility Principle (SRP)** gợi ý một module nên có một lý do thay đổi có ý nghĩa, thường gắn với một nhóm tác nhân hoặc quyết định nghiệp vụ. Một `QuoteCalculator` có thể có nhiều phương thức để tính giá và kiểm tra quy tắc liên quan mà vẫn gắn kết tốt. Ngược lại, một `CheckoutService` chỉ có một phương thức `checkout` vẫn có thể vi phạm SRP nếu bên trong vừa triển khai công thức thuế, quản lý retry HTTP, định dạng email và ghi file.
+The **Single Responsibility Principle (SRP)** suggests a module should have one meaningful reason to change, typically tied to one group of actors or business decisions. A `QuoteCalculator` may have several methods to calculate prices and check related rules while remaining cohesive. Conversely, a `CheckoutService` with a single `checkout` method can still violate SRP if internally it implements tax formulas, manages HTTP retries, formats emails, and writes files.
 
-Tách lớp theo **trách nhiệm thay đổi cùng nhau** tốt hơn tách cứng theo số phương thức hoặc số dòng.
+Splitting classes by **responsibilities that change together** is better than splitting mechanically by method count or line count.
 
-## 4. Ví dụ trước refactor: mọi thứ nằm trong checkout
+## 4. Before-refactor example: everything inside checkout
 
-Giả sử phiên bản đầu tiên vừa tính giảm giá/thuế, vừa chọn gateway, gửi receipt và ghi audit. Dù dùng constructor injection, class có thể trở thành điểm tập trung của nhiều thay đổi:
+Suppose the first version calculates discounts/taxes, chooses the gateway, sends receipts, and writes audit logs. Even with constructor injection, the class can become a focal point for many changes:
 
 ```java
-// Phác thảo thiết kế cũ, các kiểu interface không được định nghĩa ở đây.
+// Sketch of the old design; interface types are not defined here.
 final class OverloadedCheckoutService {
     private final DiscountPolicy discounts;
     private final TaxPolicy taxes;
@@ -121,23 +121,23 @@ final class OverloadedCheckoutService {
         this.clock = clock;
     }
 
-    // checkout(...) vừa tính giá, kiểm tra tồn kho, thanh toán,
-    // lưu đơn, gửi receipt, ghi audit và xử lý thời điểm.
+    // checkout(...) calculates pricing, checks inventory, processes payment,
+    // saves the order, sends the receipt, writes the audit, and handles timestamps.
 }
 ```
 
-Danh sách trên đáng xem xét vì nhiều **lý do thay đổi độc lập** đang hội tụ:
+The list above warrants review because multiple **independent reasons to change** converge here:
 
-- Đổi công thức giảm giá hoặc cách làm tròn thuế.
-- Thay logic tồn kho hoặc quyền giữ hàng.
-- Thay giao thức thanh toán/retry/idempotency.
-- Đổi định dạng/kênh gửi receipt.
-- Đổi cơ chế audit/quan sát.
-- Đổi cách ghi đơn hoặc timestamp.
+- Changing discount formulas or tax rounding rules.
+- Changing inventory logic or stock reservation rules.
+- Changing payment protocols, retries, or idempotency.
+- Changing receipt formatting or delivery channels.
+- Changing auditing or observability mechanisms.
+- Changing order persistence or timestamp handling.
 
-Nếu mọi thay đổi đều sửa `OverloadedCheckoutService`, review khó tập trung và regression test dễ phình to. Việc service có tám trường `final` không giải quyết gánh nặng về trách nhiệm.
+If every change edits `OverloadedCheckoutService`, reviews lose focus and regression tests bloat. Having eight `final` fields does not solve the responsibility burden.
 
-### 4.1. Bản đồ trách nhiệm trước khi tách
+### 4.1. Responsibility map before splitting
 
 ```mermaid
 flowchart TD
@@ -150,27 +150,27 @@ flowchart TD
     Stock["InventoryGateway"]
     Time["Clock"]
 
-    Old -->|"tính giá"| Pricing
-    Old -->|"thu tiền"| Pay
-    Old -->|"lưu"| Store
-    Old -->|"gửi thông báo"| Receipt
-    Old -->|"ghi audit"| Audit
-    Old -->|"giữ tồn kho"| Stock
-    Old -->|"đọc thời gian"| Time
+    Old -->|"calculates price"| Pricing
+    Old -->|"charges payment"| Pay
+    Old -->|"saves"| Store
+    Old -->|"sends notification"| Receipt
+    Old -->|"records audit"| Audit
+    Old -->|"reserves inventory"| Stock
+    Old -->|"reads time"| Time
 ```
 
-Đây là sơ đồ **mùi thiết kế**: nó giúp đặt câu hỏi chứ chưa phải bằng chứng bắt buộc phải tách tất cả thành các service nhỏ. Ví dụ, nếu việc giữ tồn kho luôn phải phối hợp với thanh toán theo một giao thức nhất quán, ta cần định nghĩa ranh giới transaction/process phù hợp thay vì tách tùy tiện.
+This is a **design smell** diagram: it helps ask questions rather than serving as automatic proof that everything must be split into tiny services. For instance, if reserving inventory must always coordinate with payment under a consistent protocol, we must define appropriate transaction/process boundaries rather than splitting arbitrarily.
 
-## 5. Refactor theo trách nhiệm: giảm coupling, không giấu nó
+## 5. Refactoring by responsibility: reduce coupling, do not hide it
 
-Ta chọn một phạm vi học tập nhỏ nhưng đủ thực tế:
+Let us pick a small yet realistic learning scope:
 
-1. **`QuoteCalculator`** thực hiện quy tắc giảm giá và thuế, không gửi thanh toán.
-2. **`CheckoutService`** điều phối các bước tính tổng, charge, lưu đơn, gửi receipt. Nó không chứa công thức giá hoặc mã audit.
-3. **`AuditedReceiptSender`** bọc một `ReceiptSender` và ghi audit khi gửi thành công. Việc quan sát này có trách nhiệm riêng, dùng cùng hợp đồng gửi receipt.
-4. **Composition root** tạo tất cả instance, chọn chính sách giảm giá/thuế và inject lớp bọc ngoài cùng.
+1. **`QuoteCalculator`** executes discount and tax rules without sending payments.
+2. **`CheckoutService`** orchestrates calculating the total, charging, saving the order, and sending the receipt. It contains no pricing formulas or audit code.
+3. **`AuditedReceiptSender`** wraps a `ReceiptSender` and writes an audit record upon successful delivery. This observability concern has its own responsibility using the same receipt-sending contract.
+4. **Composition root** creates all instances, selects discount/tax policies, and injects the outermost wrapper.
 
-Chúng ta cố ý **không** tạo một class mới chỉ để bọc riêng `PaymentGateway` và `OrderStore`, vì với ví dụ nhỏ điều đó có thể chỉ làm tăng số lớp trung gian. Sau refactor, `CheckoutService` còn bốn dependency: mỗi dependency có vai trò rõ ràng trong quy trình checkout.
+We intentionally **do not** create a new class just to wrap `PaymentGateway` and `OrderStore` together, because in a small example that would only add indirection layers. After refactoring, `CheckoutService` has four dependencies: each plays a clear role in the checkout workflow.
 
 ```mermaid
 flowchart TB
@@ -185,31 +185,31 @@ flowchart TB
     CoreReceipt["ConsoleReceiptSender"]
     Audit["AuditLog"]
 
-    Root -->|"tạo/lắp ghép"| Quotes
-    Root -->|"tạo/lắp ghép"| Checkout
-    Root -->|"tạo/lắp ghép"| Decorated
-    Quotes -.->|"sử dụng"| Discount
-    Quotes -.->|"sử dụng"| Tax
-    Checkout -.->|"tính giá"| Quotes
-    Checkout -.->|"thu tiền"| Gateway
-    Checkout -.->|"lưu đơn"| Store
-    Checkout -.->|"gửi receipt"| Decorated
-    Decorated -.->|"delegate"| CoreReceipt
-    Decorated -.->|"record"| Audit
+    Root -->|"creates/wires"| Quotes
+    Root -->|"creates/wires"| Checkout
+    Root -->|"creates/wires"| Decorated
+    Quotes -.->|"uses"| Discount
+    Quotes -.->|"uses"| Tax
+    Checkout -.->|"calculates price"| Quotes
+    Checkout -.->|"charges payment"| Gateway
+    Checkout -.->|"saves order"| Store
+    Checkout -.->|"sends receipt"| Decorated
+    Decorated -.->|"delegates"| CoreReceipt
+    Decorated -.->|"records"| Audit
 ```
 
-Trong cách này, **đồ thị đối tượng có thể không ít node hơn**, nhưng **mỗi node chứa trách nhiệm rõ hơn**. Đó là dấu hiệu refactor tốt hơn là chỉ giảm tham số bằng mọi giá.
+In this approach, **the object graph may not have fewer nodes**, yet **each node holds a clearer responsibility**. That is a better sign of refactoring than merely reducing parameter counts at any cost.
 
-## 6. Mã hoàn chỉnh sau refactor (Java thuần)
+## 6. Complete code after refactoring (plain Java)
 
-Ví dụ sau mô phỏng thanh toán bằng cách in ra console, không thực hiện giao dịch thật. Dùng tiền ở đơn vị **cent** với kiểu `long` để tránh lỗi biểu diễn của `double` trong ví dụ. Quy tắc tính thuế/giảm giá ở đây cố ý đơn giản và không đại diện cho luật thuế thực tế.
+The following example simulates payment by printing to the console and performs no real transactions. Monetary amounts use **cents** with type `long` to avoid `double` representation errors in the example. The tax/discount rules here are intentionally simple and do not represent real tax law.
 
-Tạo file **`App.java`** (JDK 11 trở lên):
+Create file **`App.java`** (JDK 11 or later):
 
 ```java
 import java.util.Objects;
 
-// 1. Hợp đồng cho chính sách giá.
+// 1. Contracts for pricing policies.
 interface DiscountPolicy {
     long discountCents(long subtotalCents);
 }
@@ -218,7 +218,7 @@ interface TaxPolicy {
     long taxCents(long amountAfterDiscountCents);
 }
 
-// 2. Thành phần chuyên trách tính giá.
+// 2. Component dedicated to price calculation.
 final class QuoteCalculator {
     private final DiscountPolicy discounts;
     private final TaxPolicy taxes;
@@ -245,7 +245,7 @@ final class QuoteCalculator {
     }
 }
 
-// 3. Các cổng hạ tầng mà checkout sử dụng.
+// 3. Infrastructure ports used by checkout.
 interface PaymentGateway {
     void charge(String orderId, long amountCents);
 }
@@ -262,7 +262,7 @@ interface AuditLog {
     void record(String event);
 }
 
-// 4. Decorator chỉ chịu trách nhiệm quan sát việc gửi receipt.
+// 4. Decorator solely responsible for observing receipt delivery.
 final class AuditedReceiptSender implements ReceiptSender {
     private final ReceiptSender delegate;
     private final AuditLog audit;
@@ -279,7 +279,7 @@ final class AuditedReceiptSender implements ReceiptSender {
     }
 }
 
-// 5. Orchestrator chỉ điều phối các bước của một use case.
+// 5. Orchestrator coordinating only the steps of one use case.
 final class CheckoutService {
     private final QuoteCalculator quotes;
     private final PaymentGateway payments;
@@ -302,10 +302,10 @@ final class CheckoutService {
             throw new IllegalArgumentException("orderId is blank");
         }
 
-        // Mã giá thay đổi độc lập với quy trình này.
+        // Pricing code changes independently of this workflow.
         long due = quotes.totalCents(subtotalCents);
 
-        // Đây chỉ là quy trình minh họa, chưa có giao dịch phân tán.
+        // This is only an illustrative workflow, without distributed transactions.
         payments.charge(orderId, due);
         orders.save(orderId, due);
         receipts.send(orderId, due);
@@ -322,7 +322,7 @@ final class ConsoleReceiptSender implements ReceiptSender {
 
 public final class App {
     public static void main(String[] args) {
-        // Composition root: chọn chính sách và hiện thực hạ tầng.
+        // Composition root: chooses policies and infrastructure implementations.
         DiscountPolicy discount = subtotal -> subtotal / 10; // 10%
         TaxPolicy tax = discounted -> discounted / 20;       // 5%
         QuoteCalculator quotes = new QuoteCalculator(discount, tax);
@@ -345,14 +345,14 @@ public final class App {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac App.java
 java App
 ```
 
-Kết quả minh họa:
+Illustrative output:
 
 ```text
 CHARGE O-100: 9450
@@ -362,29 +362,29 @@ AUDIT receipt.sent:O-100
 TOTAL 9450
 ```
 
-Phép tính là **10.000 − 1.000 giảm giá = 9.000**, sau đó **5% của 9.000 = 450 thuế**, tổng **9.450 cent**. Tham số của `CheckoutService` còn bốn đối tượng thay vì danh sách bảy/tám cộng tác viên chi tiết của bản phác thảo cũ.
+The calculation is **10,000 − 1,000 discount = 9,000**, then **5% of 9,000 = 450 tax**, totaling **9,450 cents**. `CheckoutService` now takes four objects instead of the seven/eight granular collaborators in the old sketch.
 
-### 6.1. Vì sao đây không chỉ là bọc bớt tham số?
+### 6.1. Why is this not just wrapping parameters to make the list shorter?
 
-`QuoteCalculator` là một abstraction có nội dung nghiệp vụ thực: nó kiểm tra các quy tắc tiền tệ và thực hiện phép tính. Nếu cần đổi công thức giảm giá/thuế, người bảo trì tập trung ở chính sách giá hoặc calculator; `CheckoutService` không cần biết chi tiết.
+`QuoteCalculator` is an abstraction with real business content: it validates monetary rules and performs the calculation. When discount/tax formulas need to change, maintainers focus on the pricing policies or calculator; `CheckoutService` does not need to know the details.
 
-`AuditedReceiptSender` có **cùng contract** với `ReceiptSender`; nó thêm một hành vi quan sát cho thao tác gửi receipt. Nếu không muốn audit, root có thể inject trực tiếp `ConsoleReceiptSender`. Đây là **Decorator** được lắp bằng DI, không phải một container “chứa tất cả dependency” vô nghĩa.
+`AuditedReceiptSender` shares **the same contract** as `ReceiptSender`; it adds an observational behavior to sending receipts. If auditing is not desired, the root can inject `ConsoleReceiptSender` directly. This is a **Decorator** wired via DI, not a meaningless "hold-all-dependencies" container.
 
-`CheckoutService` vẫn điều phối một quy trình có nhiều bước. Điều đó có thể hợp lý vì các bước thuộc cùng use case checkout. Nếu tương lai phát sinh nhiều biến thể quy trình, yêu cầu retry hay ranh giới transaction phức tạp, ta tiếp tục xem lại thiết kế dựa trên **lý do thay đổi thực tế** chứ không mặc định tách thêm mọi lệnh thành một service.
+`CheckoutService` still orchestrates a multi-step workflow. That makes sense because those steps belong to the same checkout use case. If future workflow variations, retry policies, or complex transaction boundaries emerge, we revisit the design based on **actual reasons to change** rather than blindly splitting every statement into its own service.
 
-### 6.2. Giới hạn nghiệp vụ của ví dụ thanh toán
+### 6.2. Business limitations of the payment example
 
-Ví dụ trên **không có giao dịch nguyên tử** bao trùm việc charge qua gateway, lưu đơn và gửi receipt. Nếu `payments.charge` thành công nhưng `orders.save` thất bại, hệ thống có thể đã thu tiền mà chưa lưu đơn. Nếu `receipts.send` thất bại sau khi lưu, việc retry toàn bộ `checkout` có thể thu tiền hai lần.
+The example above **has no atomic transaction** spanning gateway charging, order persistence, and receipt delivery. If `payments.charge` succeeds while `orders.save` fails, the system may have collected money without saving the order. If `receipts.send` fails after saving, retrying the entire `checkout` could double-charge the customer.
 
-Đây là vấn đề **consistency và idempotency** của quy trình thanh toán, không phải lỗi được DI tự giải quyết. Hệ thống thực cần thiết kế khóa idempotency, trạng thái đơn, outbox/event hoặc cơ chế bù trừ phù hợp. **Đừng tăng số lượng lớp chỉ để che một ranh giới giao dịch chưa được giải quyết.**
+This is a **consistency and idempotency** problem in the payment workflow, not an issue DI solves on its own. Real systems need idempotency keys, order states, outbox/events, or proper compensation mechanisms. **Do not increase the number of classes merely to mask an unresolved transaction boundary.**
 
-Ngoài ra, `AuditedReceiptSender` gọi `audit.record` sau khi gửi receipt. Nếu audit ném exception thì caller có thể nhận lỗi **dù receipt đã được gửi thành công**. Chính sách “audit bắt buộc” hay “telemetry best effort” cần được xác định rõ theo contract; ví dụ chỉ minh họa cách tách trách nhiệm, chưa cung cấp bảo đảm delivery chính thức.
+Additionally, `AuditedReceiptSender` calls `audit.record` after sending the receipt. If auditing throws an exception, the caller may receive an error **even though the receipt was already sent successfully**. Whether "auditing is mandatory" or "telemetry is best-effort" must be explicitly defined in the contract; the example only illustrates separating responsibilities and does not provide formal delivery guarantees.
 
-## 7. Unit test tập trung sau khi tách trách nhiệm
+## 7. Focused unit tests after splitting responsibilities
 
-Constructor injection giúp test có thể tạo đúng thành phần cần kiểm tra bằng fake hoặc lambda, không dựng cả ứng dụng hay DI container. Quan trọng hơn, sau refactor có thể test **công thức giá** riêng và **thứ tự điều phối** riêng.
+Constructor injection allows tests to instantiate the exact component under test using fakes or lambdas, without booting the entire application or a DI container. More importantly, after refactoring, **pricing formulas** and **orchestration order** can be tested separately.
 
-Tạo file **`AppTest.java`** cạnh `App.java`:
+Create file **`AppTest.java`** next to `App.java`:
 
 ```java
 import java.util.ArrayList;
@@ -422,7 +422,7 @@ public final class AppTest {
     static void testCheckoutWorkflow() {
         List<String> calls = new ArrayList<>();
 
-        // Giá được kiểm tra riêng; workflow test dùng quy tắc rất đơn giản.
+        // Pricing is tested separately; the workflow test uses very simple rules.
         QuoteCalculator quotes = new QuoteCalculator(
             subtotal -> 100,
             discounted -> 50);
@@ -485,7 +485,7 @@ public final class AppTest {
             checkout.checkout(" ", 100);
             throw new AssertionError("expected validation failure");
         } catch (IllegalArgumentException expected) {
-            // Đúng: không gọi dependency khi ID không hợp lệ.
+            // Correct: do not invoke dependencies when ID is invalid.
         }
         check(calls.isEmpty(), "invalid input triggered side effects");
     }
@@ -498,31 +498,31 @@ public final class AppTest {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac App.java AppTest.java
 java AppTest
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 PASS
 ```
 
-Test không cần database, mock framework hoặc DI container. Cùng constructor của `CheckoutService` được dùng tại composition root và trong test. Test `QuoteCalculator` xác minh **quy tắc tính**; test `CheckoutService` xác minh **phối hợp phụ thuộc**; hai mục tiêu không bị lẫn vào nhau.
+Tests require no database, mock framework, or DI container. The same `CheckoutService` constructor is used at both the composition root and in tests. Testing `QuoteCalculator` verifies **calculation rules**; testing `CheckoutService` verifies **dependency coordination**; the two concerns are not tangled together.
 
-**Giới hạn:** Các test trên chỉ kiểm tra logic Java thuần, không chứng minh thanh toán thực tế an toàn khi mạng timeout hay DB lỗi giữa chừng. Điều đó cần integration test và thiết kế idempotency/transaction riêng.
+**Limitation:** These tests only check plain Java logic and do not prove real payments are safe against network timeouts or mid-flight DB errors. That requires integration tests and dedicated idempotency/transaction design.
 
-## 8. Những cách sửa giả làm constructor ngắn
+## 8. Fake fixes that merely shorten the constructor
 
-Một số kỹ thuật nhìn bề ngoài làm danh sách tham số ngắn đi nhưng thực chất che dependency.
+Some techniques make the parameter list look shorter on the surface while actually hiding dependencies.
 
-### 8.1. “God Dependencies” object
+### 8.1. "God Dependencies" object
 
 ```java
-// Phác thảo anti-pattern.
+// Sketch of an anti-pattern.
 final class AllDependencies {
     OrderStore orders;
     PaymentGateway payments;
@@ -530,24 +530,24 @@ final class AllDependencies {
     DiscountPolicy discounts;
     TaxPolicy taxes;
     AuditLog audit;
-    // ... thêm mọi thứ ứng dụng có
+    // ... adds everything the application has
 }
 
 final class CheckoutService {
     CheckoutService(AllDependencies everything) {
-        // service có thể tìm bất kỳ dependency nào trong "everything"
+        // the service can fetch any dependency inside "everything"
     }
 }
 ```
 
-Constructor chỉ còn một tham số nhưng **độ phụ thuộc thực tế không giảm**. Test vẫn phải biết object `AllDependencies` có những trường nào, các lớp có thể truy cập hạ tầng không cần thiết và việc thêm dependency mới không còn khiến constructor bộc lộ thay đổi trách nhiệm.
+The constructor is down to one parameter, yet **actual coupling has not decreased**. Tests still must know which fields `AllDependencies` contains, classes can access unneeded infrastructure, and adding a new dependency no longer forces the constructor to expose a change in responsibility.
 
-Đây khác với **parameter object có nghĩa**, chẳng hạn `RetryOptions(maxAttempts, timeout)`: những cấu hình ấy cùng diễn đạt một khái niệm có invariant và có thể được validate như một đơn vị.
+This differs from a **meaningful parameter object**, such as `RetryOptions(maxAttempts, timeout)`: those settings together express a single concept with invariants and can be validated as one unit.
 
 ### 8.2. Service locator
 
 ```java
-// Phác thảo anti-pattern.
+// Sketch of an anti-pattern.
 final class CheckoutService {
     void checkout(String id) {
         PaymentGateway payment = GlobalServices.get(PaymentGateway.class);
@@ -556,12 +556,12 @@ final class CheckoutService {
 }
 ```
 
-Lớp phụ thuộc container/registry toàn cục mà constructor không hề công khai. Unit test khó thay riêng một collaborator, và lỗi binding có thể chỉ xuất hiện khi chạy nhánh nghiệp vụ. **DI container không đồng nghĩa với việc consumer tự gọi container để tìm dependency**.
+The class depends on a global container/registry that the constructor never discloses. Unit tests cannot easily swap an individual collaborator, and missing-binding errors may surface only when executing a specific business branch. **Using a DI container does not mean consumers call the container themselves to find dependencies.**
 
-### 8.3. Builder cho mọi service
+### 8.3. Builder for every service
 
 ```java
-// Không nhất thiết tốt hơn chỉ vì không có constructor nhiều tham số:
+// Not necessarily better just because there is no multi-parameter constructor:
 new CheckoutServiceBuilder()
     .orders(orders)
     .payment(payments)
@@ -572,67 +572,67 @@ new CheckoutServiceBuilder()
     .build();
 ```
 
-Đây là phác thảo cách gọi. Builder hữu ích khi xây **value object cấu hình có nhiều trường tùy chọn** hoặc khi thứ tự nhiều giá trị cùng kiểu dễ gây nhầm lẫn. Nhưng nếu sáu đối tượng trên phản ánh sáu trách nhiệm không liên quan, builder chỉ di chuyển danh sách tham số sang dạng gọi nối tiếp. Hơn nữa, builder phải kiểm tra trường bắt buộc trước `build` để tránh tạo object chưa hợp lệ.
+This is a usage sketch. A builder is useful when constructing **a configuration value object with many optional fields** or when the ordering of multiple values of the same type is error-prone. However, if those six objects reflect six unrelated responsibilities, a builder merely converts the parameter list into chained calls. Moreover, the builder must validate required fields before `build` to avoid creating an invalid object.
 
-### 8.4. Optional dependency và `null`
+### 8.4. Optional dependencies and `null`
 
-Một constructor chứa nhiều tham số nullable có thể khiến test truyền `null` hàng loạt:
+A constructor containing many nullable parameters can force tests to pass strings of `null`s:
 
 ```java
-// Khó hiểu: null có nghĩa gì với từng tham số?
+// Hard to read: what does null mean for each parameter?
 new CheckoutService(repo, payment, null, null, null, true);
 ```
 
-Khi một khả năng thật sự tùy chọn, cân nhắc chọn **Null Object** có ý nghĩa (`NoOpAuditLog` nếu được phép), một cấu hình được định nghĩa rõ hoặc tách các chế độ nghiệp vụ có hợp đồng khác nhau. Không nên tự động coi `null` là “tắt tính năng” cho mọi dependency bắt buộc; nó có thể che lỗi lắp ghép.
+When a capability is genuinely optional, consider a meaningful **Null Object** (`NoOpAuditLog` if permitted), a well-defined configuration, or splitting business modes that have distinct contracts. Do not automatically treat `null` as "disable feature" for every required dependency; it can mask wiring errors.
 
-## 9. Khi nào nên giữ constructor dài?
+## 9. When should a long constructor be kept?
 
-Không phải mọi danh sách dài đều cần tách lớp ngay. Hãy cân nhắc giữ nếu:
+Not every long parameter list requires splitting the class right away. Consider keeping it if:
 
-- Các tham số đều phục vụ **một lý do thay đổi thống nhất** và được dùng thường xuyên trong hành vi chính.
-- Các cộng tác viên có vòng đời và vai trò rõ, không làm service phụ thuộc hạ tầng cụ thể quá mức.
-- Việc chia nhỏ chỉ tạo các lớp ủy quyền một dòng, làm tăng độ gián tiếp mà không tạo abstraction có ý nghĩa.
-- Unit test vẫn cô lập được hành vi quan trọng và các thay đổi không làm test cũ liên tục sửa theo.
+- All parameters serve **a unified reason to change** and are used consistently in the primary behavior.
+- Collaborators have clear lifecycles and roles, without overly coupling the service to concrete infrastructure.
+- Splitting would only produce one-line delegating classes, increasing indirection without creating a meaningful abstraction.
+- Unit tests can still isolate key behaviors and changes do not continually force unrelated old tests to be edited.
 
-Ngược lại, cần ưu tiên refactor khi lớp thường bị sửa vì những lý do **độc lập**, vừa xử lý nghiệp vụ vừa biết chi tiết tạo kết nối/file/gateway, hoặc test mỗi quy tắc phải mô phỏng gần như toàn bộ ứng dụng.
+Conversely, prioritize refactoring when the class is frequently modified for **independent reasons**, mixes business logic with creating connections/files/gateways, or when testing a single rule requires mocking nearly the whole application.
 
-**Đánh giá theo thay đổi thực tế:** một orchestration service có 5–6 dependency rõ ràng có thể tốt hơn một “manager” có 2 dependency nhưng mỗi dependency là một object truy cập toàn bộ hệ thống.
+**Judge by real changes:** an orchestration service with 5–6 clear dependencies can be better than a "manager" with 2 dependencies where each dependency is an object exposing the entire system.
 
-## 10. Refactor dần trong dự án đang chạy
+## 10. Incremental refactoring in a live project
 
-Không nhất thiết viết lại toàn bộ lớp nhiều trách nhiệm trong một pull request. Một quy trình có kiểm soát:
+You do not need to rewrite an entire multi-responsibility class in one pull request. A controlled process:
 
-1. **Đo hiện trạng:** liệt kê mỗi dependency, phương thức nào dùng nó và vì sao thay đổi. Phân biệt dependency với dữ liệu theo lời gọi, tùy chọn cấu hình và resource cần quản lý vòng đời.
-2. **Bảo vệ hành vi hiện có:** thêm unit test hoặc characterization test cho luồng xử lý, lỗi và kết quả nghiệp vụ quan trọng.
-3. **Xác định cụm hành vi cohesive:** ví dụ tính giảm giá/thuế có invariant riêng nên có thể gom vào `QuoteCalculator`.
-4. **Trích xuất abstraction vừa đủ:** di chuyển logic, inject cộng tác viên cần thiết vào thành phần mới. Tránh tạo interface cho mọi class nếu không cần thay thế hoặc tạo seam kiểm thử.
-5. **Lắp ghép tại composition root:** root quyết định hiện thực và thứ tự tạo; consumer cấp cao nhận collaborator mới qua constructor. Trong refactor chuyển tiếp, có thể giữ lớp façade/use case ngoài cùng để bảo toàn API công khai.
-6. **Chạy lại test và xem hành vi:** kiểm tra thứ tự thao tác, exception, idempotency và resource cleanup, không chỉ kiểm tra code biên dịch.
-7. **Xóa dependency không còn dùng:** tránh giữ constructor tham số cũ hoặc các wrapper tạm mãi mãi sau khi refactor.
+1. **Measure the current state:** list each dependency, which methods use it, and why it changes. Distinguish dependencies from per-call data, configuration options, and lifecycle-managed resources.
+2. **Protect existing behavior:** add unit tests or characterization tests for key flows, errors, and business outcomes.
+3. **Identify cohesive clusters of behavior:** for example, discount/tax calculation has its own invariants and can be grouped into `QuoteCalculator`.
+4. **Extract just enough abstraction:** move the logic and inject needed collaborators into the new component. Avoid creating an interface for every class when substitution or a testing seam is not needed.
+5. **Wire at the composition root:** the root decides implementations and creation order; high-level consumers accept the new collaborator via constructor. During transitional refactoring, an outer façade/use case can be kept to preserve the public API.
+6. **Re-run tests and inspect behavior:** check operation ordering, exceptions, idempotency, and resource cleanup—not just whether the code compiles.
+7. **Remove unused dependencies:** avoid keeping legacy constructor parameters or temporary wrappers around indefinitely after refactoring.
 
-### 10.1. Ma trận “dependency nào được dùng ở đâu?”
+### 10.1. A "which dependency is used where?" matrix
 
-Trước khi tách, một bảng nhỏ có thể gợi ý ranh giới:
+Before splitting, a small table can suggest boundaries:
 
-| Bước nghiệp vụ | Discount | Tax | Payment | Store | Receipt | Audit |
+| Business step | Discount | Tax | Payment | Store | Receipt | Audit |
 | --- | --- | --- | --- | --- | --- | --- |
-| Tính tổng | Có | Có | Không | Không | Không | Không |
-| Thu tiền | Không | Không | Có | Không | Không | Không |
-| Lưu đơn | Không | Không | Không | Có | Không | Không |
-| Gửi/xác nhận | Không | Không | Không | Không | Có | Có |
+| Calculate total | Yes | Yes | No | No | No | No |
+| Charge payment | No | No | Yes | No | No | No |
+| Save order | No | No | No | Yes | No | No |
+| Send/confirm | No | No | No | No | Yes | Yes |
 
-Trong ví dụ, **Discount và Tax** được dùng cùng nhau trong bước tính giá, tạo một nhóm có nghĩa. **Receipt và Audit** cùng tham gia quá trình gửi/xác nhận, nên Decorator phù hợp. **Payment và Store** vẫn là hai cổng riêng trong orchestration; không có lý do đủ mạnh để gộp hai cổng đó chỉ nhằm giảm số tham số.
+In the example, **Discount and Tax** are used together in the pricing step, forming a meaningful group. **Receipt and Audit** both participate in sending/confirming, so a Decorator fits well. **Payment and Store** remain two separate ports in the orchestration; there is no strong reason to merge them merely to reduce parameter count.
 
-Đây không phải thuật toán tự động phát hiện SRP; cần kết hợp hiểu biết domain, consistency boundary và thực tế thay đổi của sản phẩm.
+This is not an automatic SRP-detection algorithm; it must be combined with domain understanding, consistency boundaries, and how the product actually evolves.
 
-## 11. Quan hệ giữa constructor dài, scope và tài nguyên
+## 11. Relationship between long constructors, scope, and resources
 
-Một constructor dài còn có thể che một vấn đề khác: **lớp đang nhận các resource thuộc vòng đời khác nhau**.
+A long constructor can also conceal another issue: **the class is accepting resources belonging to different lifecycles**.
 
-Giả sử `CheckoutService` được tạo một lần khi ứng dụng chạy, nhưng constructor lại nhận một `Connection` cụ thể của request hoặc một `InputStream` đọc cho một giao dịch:
+Suppose `CheckoutService` is created once at application startup, yet its constructor receives a request-specific `Connection` or an `InputStream` read for a single transaction:
 
 ```java
-// Thiết kế nguy hiểm khi CheckoutService là singleton:
+// Dangerous design when CheckoutService is a singleton:
 final class BadCheckoutService {
     private final java.io.InputStream requestBody;
 
@@ -642,15 +642,15 @@ final class BadCheckoutService {
 }
 ```
 
-Stream có thể đã đóng sau request đầu tiên, nhưng singleton vẫn giữ tham chiếu. Đây là lỗi **captive dependency / scope mismatch**. Rút constructor từ tám tham số xuống một không chữa được lỗi này.
+The stream may already be closed after the first request, yet the singleton still retains the reference. This is a **captive dependency / scope mismatch** bug. Shrinking an eight-parameter constructor down to one parameter does not fix it.
 
-Phân biệt rõ:
+Distinguish clearly:
 
-- **Dependency sống dài:** `PaymentGateway`, `OrderStore`, `QuoteCalculator` có thể được root tạo và inject vào service trong scope ứng dụng nếu implementation cho phép dùng chung.
-- **Dữ liệu một lần gọi:** `orderId` và `subtotalCents` nên truyền vào `checkout(...)`.
-- **Resource sống ngắn:** stream, transaction hoặc connection có thể cần factory/provider hoặc được truyền tại ranh giới thao tác với hợp đồng ownership rõ.
+- **Long-lived dependencies:** `PaymentGateway`, `OrderStore`, `QuoteCalculator` can be created by the root and injected into an application-scoped service if the implementations allow sharing.
+- **Per-call data:** `orderId` and `subtotalCents` should be passed into `checkout(...)`.
+- **Short-lived resources:** streams, transactions, or connections may need a factory/provider or be passed at the operation boundary with a clear ownership contract.
 
-Ví dụ factory cho stream theo thao tác:
+Example of a per-operation stream factory:
 
 ```java
 interface InputFactory {
@@ -665,7 +665,7 @@ final class UploadImporter {
     }
 
     long countBytes() throws java.io.IOException {
-        // Factory được inject; stream mới thuộc thao tác này.
+        // The factory is injected; the new stream belongs to this operation.
         try (java.io.InputStream in = inputs.open()) {
             long count = 0;
             while (in.read() != -1) {
@@ -677,88 +677,88 @@ final class UploadImporter {
 }
 ```
 
-**Không tự đóng dependency dùng chung chỉ vì nó được inject.** Composition root hoặc owner được chỉ định đóng tài nguyên sống dài khi mọi consumer đã ngừng sử dụng. Với `InputFactory`, hợp đồng `open()` trong ví dụ quy định **bên gọi sở hữu stream trả về**, vì vậy `try-with-resources` nằm ngay ở thao tác. DI container sau này hỗ trợ scope/lifecycle, nhưng không tự sửa việc sử dụng resource đã hết hạn hoặc đóng hai lần.
+**Do not close a shared dependency merely because it was injected.** The composition root or designated owner closes long-lived resources once all consumers have stopped using them. With `InputFactory`, the `open()` contract in the example specifies that **the caller owns the returned stream**, so `try-with-resources` sits right at the operation. A DI container later helps with scope/lifecycle, but it cannot automatically fix using expired resources or double-closing them.
 
-### 11.1. Singleton không đồng nghĩa với thread-safe
+### 11.1. Singleton does not mean thread-safe
 
-Sau refactor, các thành phần như `QuoteCalculator` chứa hai trường `final`. Việc ấy giúp tránh thay lại tham chiếu, nhưng không tự bảo đảm các implementation `DiscountPolicy`, `TaxPolicy` hoặc `PaymentGateway` an toàn khi dùng đồng thời. Nếu composition root chia sẻ một instance giữa nhiều request, phải xem trạng thái mutable, luồng thực thi và hợp đồng concurrency.
+After refactoring, components like `QuoteCalculator` hold two `final` fields. That prevents reassigning references, but does not guarantee that the `DiscountPolicy`, `TaxPolicy`, or `PaymentGateway` implementations are safe under concurrent use. If the composition root shares one instance across requests, you must examine mutable state, execution threads, and concurrency contracts.
 
-Ngược lại, không nên giấu state theo request vào trường của singleton để bớt tham số `checkout(...)`. Đó là cách tạo race giữa các request và có thể làm lộ dữ liệu giữa luồng.
+Conversely, do not hide per-request state in a singleton's fields just to reduce `checkout(...)` parameters. That creates races across requests and can leak data between threads.
 
-## 12. Thẩm định thiết kế qua thay đổi nghiệp vụ
+## 12. Validating the design against business changes
 
-Giả sử nhóm sản phẩm đưa ra bốn yêu cầu:
+Suppose the product team raises four requests:
 
-| Yêu cầu | Thành phần nên xem xét đầu tiên | Vì sao? |
+| Request | First component to inspect | Why? |
 | --- | --- | --- |
-| Tăng giảm giá từ 10% lên một quy tắc theo hạng thành viên | `DiscountPolicy` hoặc cấu hình chọn strategy | Công thức riêng của pricing |
-| Chuyển từ console receipt sang email | `ReceiptSender` implementation và composition root | Không cần sửa tính giá hoặc workflow |
-| Ghi thêm sự kiện quan sát sau khi gửi receipt | `AuditedReceiptSender` / `AuditLog` | Trách nhiệm quan sát tại ranh giới gửi |
-| Thanh toán bị timeout, cần chống thu trùng | `PaymentGateway` + quy trình checkout/idempotency | Tác động consistency và trạng thái xử lý, không chỉ đổi adapter |
+| Change discount from 10% to a tier-based rule | `DiscountPolicy` or strategy selection configuration | Pricing-specific formula |
+| Switch from console receipts to email | `ReceiptSender` implementation and composition root | No need to modify pricing or workflow |
+| Record an observability event after sending a receipt | `AuditedReceiptSender` / `AuditLog` | Observability responsibility at the delivery boundary |
+| Payment times out; prevent double charging | `PaymentGateway` + checkout/idempotency workflow | Affects consistency and processing state, not just swapping an adapter |
 
-Nếu thay đổi thứ nhất yêu cầu sửa cả `CheckoutService` lẫn ba test không liên quan, vẫn có thể còn coupling sai. Ngược lại, yêu cầu thứ tư **có thể cần** sửa orchestrator, vì idempotency liên quan thứ tự và trạng thái của toàn use case. Refactor tốt không có nghĩa “từ nay orchestrator không bao giờ thay đổi”.
+If the first change forces edits to both `CheckoutService` and three unrelated tests, improper coupling likely remains. By contrast, the fourth request **may legitimately require** modifying the orchestrator, because idempotency concerns ordering and state across the whole use case. Good refactoring does not mean "from now on, the orchestrator never changes."
 
-## 13. Bảng lỗi thiết kế và cách nhận biết
+## 13. Design-error table and how to spot them
 
-| Mùi thiết kế | Tác động | Hướng xử lý |
+| Design smell | Impact | Direction to fix |
 | --- | --- | --- |
-| Constructor có nhiều dependency thuộc những lý do thay đổi độc lập | Class dễ thành điểm tập trung thay đổi | Phân tích trách nhiệm; trích xuất cộng tác viên cohesive |
-| Cố giảm số tham số bằng `AllDependencies` | Che dependency, giảm khả năng đọc và test | Giữ dependency cụ thể trong constructor |
-| Service dùng service locator hoặc tự `new` adapter | Khó test, phụ thuộc chi tiết hạ tầng | Constructor injection và composition root |
-| Builder chỉ bọc một class quá tải | Không giải quyết trách nhiệm | Xem lại SRP trước khi chọn cú pháp tạo |
-| Trộn nhiều flag nullable với dependency bắt buộc | Object dễ khởi tạo thiếu, khó hiểu API | Value object cấu hình có nghĩa; validate invariant |
-| Test một nhánh phải mock mọi dependency | Class có thể đang làm quá nhiều việc | Tách logic theo use case/bước nghiệp vụ |
-| Tách quá mức thành nhiều wrapper một dòng | Tăng độ gián tiếp, khó truy vết | Chỉ tạo abstraction có hành vi và ranh giới rõ |
-| Trộn singleton với connection/request context | Use-after-close, rò trạng thái | Factory/provider hoặc parameter theo thao tác |
-| Consumer đóng tài nguyên được inject và dùng chung | Double close, consumer khác bị lỗi | Xác định ownership tại root hoặc contract |
-| Tạo một mega-facade để “chỉ còn một dependency” | Facade thành God Object | Chỉ dùng façade khi nó cung cấp một contract cohesive |
-| Bọc thanh toán, lưu DB và gửi email mà không xét failure | Có thể double charge hoặc trạng thái mâu thuẫn | Thiết kế consistency, idempotency, transaction riêng |
+| Constructor has many dependencies belonging to independent reasons to change | Class easily becomes a change bottleneck | Analyze responsibilities; extract cohesive collaborators |
+| Trying to reduce parameter count with `AllDependencies` | Hides dependencies, hurts readability and testability | Keep specific dependencies in the constructor |
+| Service uses a service locator or instantiates adapters with `new` | Hard to test, coupled to infrastructure details | Constructor injection and composition root |
+| Builder merely wraps an overloaded class | Does not solve responsibility issues | Revisit SRP before choosing creation syntax |
+| Mixing many nullable flags with required dependencies | Object easily initialized incompletely; confusing API | Meaningful configuration value objects; validate invariants |
+| Testing one branch requires mocking every dependency | The class may be doing too much | Split logic by use case / business step |
+| Over-splitting into many one-line wrappers | Increases indirection, hard to trace | Only create abstractions with clear behavior and boundaries |
+| Mixing singletons with connections/request contexts | Use-after-close, state leakage | Factory/provider or per-operation parameters |
+| Consumer closes an injected, shared resource | Double close, other consumers break | Define ownership at root or in contract |
+| Creating a mega-facade "to have only one dependency" | Facade becomes a God Object | Use a façade only when it offers a cohesive contract |
+| Wrapping payment, DB save, and email without failure handling | Risks double charges or inconsistent state | Design consistency, idempotency, and transactions separately |
 
-## 14. Bài tập thực hành
+## 14. Practice exercises
 
-**Bài 1 — Đếm trách nhiệm, không đếm tham số.** Một `InvoiceService` nhận `InvoiceRepository`, `TaxPolicy`, `PdfRenderer`, `MailSender` và `Clock`. Nó tính thuế, tạo PDF, gửi email và cập nhật trạng thái. Hãy nêu ít nhất ba lý do thay đổi khác nhau và đề xuất ranh giới trích xuất.
+**Exercise 1 — Count responsibilities, not parameters.** An `InvoiceService` receives `InvoiceRepository`, `TaxPolicy`, `PdfRenderer`, `MailSender`, and `Clock`. It calculates taxes, renders PDFs, sends emails, and updates statuses. Name at least three distinct reasons to change and propose extraction boundaries.
 
-*Gợi ý:* tách phần tính hóa đơn/thuế, tạo tài liệu và gửi thông báo nếu chúng có hợp đồng riêng; orchestrator vẫn có thể phối hợp một use case phát hành hóa đơn.
+*Hint:* Separate invoice/tax calculation, document generation, and notification sending if they have distinct contracts; the orchestrator can still coordinate an invoice-issuance use case.
 
-**Bài 2 — Chọn giữa parameter object và God Dependencies.** So sánh `RetryOptions(maxAttempts, timeoutMillis)` với `AllServices(repository, gateway, logger, clock, sender)`. Tại sao một cái có thể hữu ích còn cái kia che phụ thuộc?
+**Exercise 2 — Choosing between a parameter object and God Dependencies.** Compare `RetryOptions(maxAttempts, timeoutMillis)` with `AllServices(repository, gateway, logger, clock, sender)`. Why can one be helpful while the other hides dependencies?
 
-*Gợi ý:* `RetryOptions` là một khái niệm cấu hình cohesive với invariant; `AllServices` là túi chứa các cộng tác viên không liên quan.
+*Hint:* `RetryOptions` is a cohesive configuration concept with invariants; `AllServices` is a bag holding unrelated collaborators.
 
-**Bài 3 — Tìm chỗ dành cho dữ liệu theo thao tác.** `ReportService` có constructor nhận repository, file path của từng báo cáo, ID người dùng và một clock. Những tham số nào có thể nên chuyển sang `generate(context, reportPath)` và vì sao?
+**Exercise 3 — Finding the right place for per-operation data.** `ReportService` has a constructor taking a repository, each report's file path, a user ID, and a clock. Which parameters should likely move to `generate(context, reportPath)` and why?
 
-*Gợi ý:* repository và clock thường ổn định theo service; đường dẫn báo cáo và user ID thay đổi từng lời gọi. Xác thực actor/context theo ranh giới tin cậy.
+*Hint:* Repository and clock are usually stable per service; report path and user ID change per call. Validate actor/context at the trust boundary.
 
-**Bài 4 — Refactor và kiểm thử.** Dùng mẫu `CheckoutService` ở mục 6, thêm một `FixedFeeTaxPolicy` và một fake `PaymentGateway`. Viết test chứng minh chỉ đổi chính sách thuế mà không sửa `CheckoutService`.
+**Exercise 4 — Refactor and test.** Using the `CheckoutService` pattern in Section 6, add a `FixedFeeTaxPolicy` and a fake `PaymentGateway`. Write a test proving you can swap only the tax policy without modifying `CheckoutService`.
 
-*Gợi ý:* inject implementation mới vào `QuoteCalculator`; test gọi `totalCents` với input cố định, sau đó test workflow vẫn gọi payment với tổng được tính.
+*Hint:* Inject the new implementation into `QuoteCalculator`; test `totalCents` with fixed inputs, then verify the workflow test calls payment with the computed total.
 
-**Bài 5 — Nhận diện vấn đề consistency.** Trong `CheckoutService.checkout`, thanh toán thành công nhưng lưu đơn thất bại. Việc tách `QuoteCalculator` có giải quyết lỗi này chưa? Cần thiết kế gì bổ sung?
+**Exercise 5 — Identify consistency issues.** In `CheckoutService.checkout`, payment succeeds but saving the order fails. Did extracting `QuoteCalculator` solve this error? What additional design is needed?
 
-*Gợi ý:* chưa. Đây là vấn đề giao dịch xuyên các ranh giới và idempotency; cần định nghĩa trạng thái, retry và bảo đảm theo yêu cầu nghiệp vụ.
+*Hint:* Not yet. This is a cross-boundary transaction and idempotency issue; states, retries, and guarantees must be defined per business requirements.
 
-**Bài 6 — Resource theo request.** Một singleton `ImageService` nhận một `InputStream` trong constructor rồi xử lý nhiều lần. Hãy đề xuất lại API, chủ sở hữu resource và cách test.
+**Exercise 6 — Per-request resources.** A singleton `ImageService` receives an `InputStream` in its constructor and processes multiple times. Propose a revised API, resource owner, and testing approach.
 
-*Gợi ý:* stream thuộc một thao tác; inject factory tạo stream hoặc truyền stream theo phương thức với hợp đồng đóng tường minh. Test bằng `ByteArrayInputStream`.
+*Hint:* The stream belongs to one operation; inject a stream-creating factory or pass the stream as a method parameter with an explicit closing contract. Test using `ByteArrayInputStream`.
 
-**Bài 7 — Có cần tách tiếp?** Một orchestration service chỉ nhận bốn collaborator và mỗi collaborator có một trách nhiệm ổn định. Test đơn vị đã độc lập. Đồng nghiệp muốn tạo thêm hai lớp wrapper chỉ để giảm bốn tham số xuống hai. Bạn sẽ hỏi điều gì trước khi đồng ý?
+**Exercise 7 — Should we split further?** An orchestration service takes only four collaborators, each with a stable responsibility. Unit tests are already isolated. A colleague wants to add two wrapper classes just to reduce four parameters down to two. What questions would you ask before agreeing?
 
-*Gợi ý:* hai wrapper đại diện khái niệm nghiệp vụ nào, giảm lý do thay đổi gì, tạo contract mới nào và có giảm coupling thực chất không?
+*Hint:* What business concepts do the two wrappers represent, what reasons to change do they isolate, what new contracts do they introduce, and do they genuinely reduce coupling?
 
-## 15. Checklist code review
+## 15. Code review checklist
 
-1. **Constructor có công khai đúng dependency bắt buộc?** Có dependency ẩn trong `new`, static getter hoặc service locator?
-2. **Nhóm dependency có cùng lý do thay đổi không?** Có thể chỉ ra trách nhiệm chính của mỗi cộng tác viên?
-3. **Lớp có đang chứa nhiều workflow không liên quan?** Có bước nào nên thành component có contract riêng?
-4. **Có đang giảm tham số bằng “túi dependency” không?** Object mới có invariant hoặc ý nghĩa domain thật không?
-5. **Dữ liệu theo request có bị đưa vào constructor singleton không?** Cần chuyển sang tham số phương thức?
-6. **Constructor có kiểm tra invariant nhưng tránh I/O/side effect?** Có dễ tạo trong unit test?
-7. **Composition root đã sở hữu việc lắp ghép?** Service nghiệp vụ có tự chọn implementation hoặc đọc biến môi trường?
-8. **Scope/ownership có tương thích?** Có resource ngắn hạn hoặc dùng chung bị giữ/đóng sai?
-9. **Test có thể tập trung vào từng quy tắc?** Có cần dựng hàng chục mock cho một phép tính đơn giản?
-10. **Sau refactor có còn bảo toàn consistency và exception semantics?** Có risk thu trùng, mất thông báo hoặc che lỗi?
+1. **Does the constructor publicly declare the right required dependencies?** Are any dependencies hidden in `new`, static getters, or a service locator?
+2. **Do the dependencies share a cohesive reason to change?** Can you state the primary responsibility of each collaborator?
+3. **Is the class holding multiple unrelated workflows?** Should any step become a component with its own contract?
+4. **Are parameters being reduced via a "dependency bag"?** Does the new object have genuine invariants or domain meaning?
+5. **Is per-request data being passed into a singleton constructor?** Should it become a method parameter?
+6. **Does the constructor validate invariants while avoiding I/O and side effects?** Is it easy to instantiate in unit tests?
+7. **Does the composition root own wiring?** Does business logic choose implementations or read environment variables itself?
+8. **Are scopes and ownership compatible?** Are short-lived or shared resources held or closed improperly?
+9. **Can tests focus on individual rules?** Does testing a simple calculation require setting up a dozen mocks?
+10. **After refactoring, are consistency and exception semantics preserved?** Is there risk of double charging, dropped notifications, or swallowed errors?
 
-## 16. Ghi nhớ
+## 16. Takeaways
 
-**Một constructor dài là tín hiệu để xem xét thiết kế, không phải bản án.** Constructor injection không tạo ra trách nhiệm thừa; nó làm **dependency trở nên hiển nhiên**. Nếu một lớp vừa tính giá, thao tác hạ tầng, gửi thông báo và xử lý nhiều chính sách không liên quan, hãy xem lại ranh giới trách nhiệm thay vì đưa dependency vào service locator, `AllDependencies` hoặc builder cho đẹp chữ ký.
+**A long constructor is a signal to examine the design, not a verdict.** Constructor injection does not create extra responsibilities; it makes **dependencies obvious**. If a class calculates prices, operates infrastructure, sends notifications, and handles unrelated policies all at once, revisit responsibility boundaries rather than pushing dependencies into a service locator, `AllDependencies`, or a builder just to make the signature look neat.
 
-Refactor tốt tách **hành vi có tính gắn kết**, để mỗi component công khai dependency cần thiết và có thể được kiểm thử bằng Java thuần. **Composition root** vẫn chịu trách nhiệm chọn và lắp ghép các hiện thực; có thể chấp nhận nhiều dòng wiring hơn để đổi lấy code nghiệp vụ rõ ràng. Cuối cùng, đừng quên **scope, ownership, exception và tính nhất quán giao dịch**: DI container có thể tự động hóa việc tạo/lắp ghép, nhưng không thể thay thế các quyết định thiết kế cốt lõi ấy.
+Good refactoring extracts **cohesive behavior**, so each component exposes the dependencies it needs and can be tested in plain Java. The **composition root** remains responsible for choosing and wiring implementations; more wiring lines are an acceptable trade for clearer business code. Finally, do not overlook **scope, ownership, exceptions, and transactional consistency**: a DI container can automate creation and wiring, but it cannot substitute for those core design decisions.

@@ -1,14 +1,14 @@
-# Ngăn lộ chi tiết kỹ thuật qua phản hồi lỗi
+# Preventing Technical Detail Leakage Through Error Responses
 
-Khi một request thất bại, ứng dụng web cần cho người dùng biết điều gì đã xảy ra và họ có thể làm gì tiếp theo. Tuy nhiên, phản hồi lỗi cũng có thể vô tình tiết lộ cấu trúc bên trong của hệ thống: stack trace, câu SQL, tên bảng, đường dẫn máy chủ, tên lớp, phiên bản thư viện, thông tin cấu hình hoặc dữ liệu nhạy cảm.
+When a request fails, a web application needs to tell users what happened and what they can do next. However, error responses can also accidentally disclose internal system structure: stack traces, SQL queries, table names, server paths, class names, library versions, configuration details, or sensitive data.
 
-Trong mô hình **Model–View–Controller (MVC)**, lỗi có thể phát sinh ở nhiều nơi: binding dữ liệu trong Controller, quy tắc nghiệp vụ trong Model, truy vấn ở repository, tích hợp dịch vụ bên ngoài hoặc quá trình render View. Một thiết kế tốt cần chuyển lỗi nội bộ thành phản hồi phù hợp với người dùng và giao thức, đồng thời giữ đủ thông tin chẩn đoán ở kênh nội bộ có kiểm soát.
+In the **Model–View–Controller (MVC)** pattern, errors can arise in many places: data binding in the Controller, business rules in the Model, queries in repositories, external service integrations, or View rendering. Good design turns internal errors into responses suited to users and protocols while keeping full diagnostic data in a controlled internal channel.
 
-Nguyên tắc quan trọng là **phản hồi công khai và chẩn đoán nội bộ phục vụ hai mục đích khác nhau**. Người dùng cần mã lỗi ổn định, thông điệp dễ hiểu và cách tiếp tục. Đội phát triển cần exception, stack trace, trace ID và ngữ cảnh kỹ thuật để điều tra. Không nên gửi toàn bộ dữ liệu chẩn đoán nội bộ cho trình duyệt hoặc API client.
+The key principle is that **public responses and internal diagnostics serve two different purposes**. Users need stable error codes, understandable messages, and ways to proceed. Developers need exceptions, stack traces, trace IDs, and technical context to investigate. Never send full internal diagnostic data to browsers or API clients.
 
-## 1. Vì sao phản hồi lỗi có thể làm lộ hệ thống?
+## 1. Why Error Responses Can Expose the System
 
-Một số ứng dụng trong quá trình phát triển trả trực tiếp thông tin exception về client:
+Some applications during development return raw exception details directly to the client:
 
 ~~~text
 HTTP 500 Internal Server Error
@@ -24,87 +24,87 @@ at com.example.shop.web.RegistrationController.submit(...)
 ...
 ~~~
 
-Thông tin này có thể cho biết:
+This information can reveal:
 
-- Ứng dụng dùng Java, Hibernate và một loại cơ sở dữ liệu cụ thể.
-- Tên schema hoặc bảng nội bộ.
-- Tên package, lớp và phương thức trong mã nguồn.
-- Đường dẫn thực thi và cấu trúc tầng của ứng dụng.
-- Truy vấn hoặc dữ liệu liên quan đến thao tác thất bại.
+- That the application uses Java, Hibernate, and a specific database engine.
+- Internal schema or table names.
+- Source code package, class, and method names.
+- Execution paths and application layering.
+- Queries or data involved in the failed operation.
 
-Kẻ tấn công có thể dùng các chi tiết đó để thu hẹp phạm vi dò tìm, xác định công nghệ và tìm điểm yếu đã biết. Ngay cả khi không có lỗ hổng trực tiếp, thông tin nội bộ vẫn có thể hỗ trợ các cuộc tấn công tiếp theo.
+Attackers can use those details to narrow reconnaissance, identify technologies, and look for known vulnerabilities. Even without a direct flaw, internal information can assist follow-up attacks.
 
-Không chỉ lỗi 500 mới nguy hiểm. Thông báo validation, lỗi đăng nhập, lỗi không tìm thấy tài nguyên hoặc lỗi tích hợp cũng có thể tiết lộ dữ liệu nếu ứng dụng trả nguyên văn thông tin từ exception hoặc hệ thống bên ngoài.
+And it is not only `500` errors that pose risks. Validation notices, login failures, missing-resource errors, or integration errors can also leak data if the application returns verbatim information from exceptions or external systems.
 
-## 2. Phân loại thông tin trước khi trả lỗi
+## 2. Classify Information Before Returning Errors
 
-Trước khi thiết kế error response, hãy phân biệt thông tin nào dành cho client và thông tin nào chỉ dành cho hệ thống nội bộ.
+Before designing an error response, distinguish what belongs to the client from what belongs strictly to internal systems.
 
-| Loại thông tin | Có thể trả cho client? | Ví dụ |
+| Information Type | Safe to Return to Client? | Example |
 |---|---|---|
-| HTTP status | Có | 400, 401, 403, 404, 409, 500 |
-| Mã lỗi công khai ổn định | Có | ORDER_NOT_FOUND, VALIDATION_FAILED |
-| Thông điệp hướng dẫn người dùng | Có | “Thông tin nhập chưa hợp lệ.” |
-| Tên trường bị lỗi | Có, nếu an toàn | email, quantity |
-| Stack trace | Không | Tên lớp, phương thức, số dòng |
-| Câu SQL và tên bảng | Không | select từ customer_account |
-| Đường dẫn file hoặc thư mục máy chủ | Không | Đường dẫn cấu hình nội bộ |
-| Hostname, IP nội bộ, topology | Không | Tên node, địa chỉ database |
-| Biến môi trường và cấu hình | Không | Database URL, secret key |
-| Token, cookie, mật khẩu, OTP | Không | Authorization header, session ID |
-| Dữ liệu cá nhân không liên quan | Không | Email người khác, thông tin thanh toán |
-| Trace ID ngẫu nhiên | Có thể | Mã để tra cứu với bộ phận hỗ trợ |
+| HTTP status | Yes | 400, 401, 403, 404, 409, 500 |
+| Stable public error code | Yes | ORDER_NOT_FOUND, VALIDATION_FAILED |
+| User-guiding message | Yes | "Submitted information is invalid." |
+| Invalid field name | Yes, if safe | email, quantity |
+| Stack trace | No | Class names, methods, line numbers |
+| SQL queries and table names | No | select from customer_account |
+| Server file or directory paths | No | Internal configuration paths |
+| Hostnames, internal IPs, topology | No | Node names, database addresses |
+| Environment variables and config | No | Database URL, secret key |
+| Tokens, cookies, passwords, OTPs | No | Authorization header, session ID |
+| Unrelated personal data | No | Another user's email, payment details |
+| Random trace ID | May be | Reference code for support lookup |
 
-Thông điệp dành cho người dùng nên mô tả vấn đề ở mức cần thiết. Ví dụ “Không thể hoàn tất thao tác lúc này. Vui lòng thử lại sau.” an toàn hơn việc hiển thị nguyên văn lỗi kết nối database.
+User-facing messages should describe the problem at the appropriate level. For example, "Unable to complete the operation right now. Please try again later." is safer than displaying a verbatim database connection error.
 
-Mã lỗi công khai cần ổn định và không chứa chi tiết triển khai. Không nên dùng tên exception Java làm mã lỗi API vì việc đổi framework hoặc refactor lớp nội bộ sẽ làm thay đổi hợp đồng bên ngoài.
+Public error codes must be stable and contain no implementation details. Do not use Java exception names as API error codes because changing frameworks or refactoring internal classes will break external contracts.
 
-## 3. Tách phản hồi công khai khỏi chẩn đoán nội bộ
+## 3. Separating Public Responses from Internal Diagnostics
 
-Một xử lý lỗi thường có hai đầu ra:
+Error handling typically produces two outputs:
 
-1. **Phản hồi công khai:** HTTP status, mã lỗi, thông điệp an toàn, trường bị lỗi nếu phù hợp và trace ID.
-2. **Chẩn đoán nội bộ:** exception gốc, stack trace, nguyên nhân sâu, thông tin truy vấn đã được làm sạch và ngữ cảnh request cần thiết.
+1. **Public response:** HTTP status, error code, safe message, invalid fields if appropriate, and trace ID.
+2. **Internal diagnostics:** original exception, stack trace, deep cause, sanitized query details, and necessary request context.
 
 ~~~mermaid
 flowchart TD
     R[Request] --> C[Controller / Use case]
     C -->|Exception| H[Exception Handler]
-    H --> S[Phân loại và ánh xạ lỗi]
-    S --> P[Phản hồi an toàn cho client]
-    S --> L[Log / tracing nội bộ]
-    P --> U[Trình duyệt hoặc API client]
-    L --> O[Hệ thống quan sát có kiểm soát]
+    H --> S[Classify and map error]
+    S --> P[Safe client response]
+    S --> L[Internal log / tracing]
+    P --> U[Browser or API client]
+    L --> O[Controlled observability system]
 ~~~
 
-Exception handler là ranh giới phù hợp để chuyển exception thành phản hồi. Handler không nên đưa exception message, cause hoặc stack trace vào response chỉ vì chúng có sẵn.
+An exception handler is the right boundary to convert exceptions into responses. The handler should not include exception messages, causes, or stack traces in responses merely because they are available.
 
-Kênh log nội bộ cũng cần bảo vệ. Không phải cứ thông tin không trả cho client thì có thể ghi nguyên vẹn vào log. Stack trace hoặc câu SQL có thể chứa tham số, email, token hay dữ liệu cá nhân. Hãy giới hạn quyền truy cập, thời gian lưu và nội dung nhạy cảm được ghi.
+Internal log channels must also be protected. Just because information is withheld from clients does not mean it can be logged raw. Stack traces or SQL queries can contain parameters, emails, tokens, or personal data. Restrict access permissions, retention periods, and sensitive logged content.
 
-## 4. Dùng HTTP status đúng với loại lỗi
+## 4. Use HTTP Statuses Matching the Error Category
 
-Status code giúp client hiểu nhóm lỗi và chọn hành động tiếp theo. Không nên trả 200 cho mọi trường hợp chỉ vì server đã tạo được một trang thông báo lỗi.
+Status codes help clients understand the error category and choose the next action. Never return `200` for every case just because the server generated an error page.
 
-| Status | Ý nghĩa thường dùng | Ví dụ trong MVC |
+| Status | Common Meaning | Example in MVC |
 |---|---|---|
-| 400 Bad Request | Request không hợp lệ hoặc sai cấu trúc | JSON sai định dạng, tham số không thể chuyển kiểu |
-| 401 Unauthorized | Chưa xác thực hoặc thông tin xác thực không hợp lệ | Session hết hạn, thiếu credential |
-| 403 Forbidden | Đã xác thực nhưng không được phép | Người dùng không có quyền thực hiện thao tác |
-| 404 Not Found | Không tìm thấy tài nguyên hoặc route | Không có đơn hàng với định danh yêu cầu |
-| 405 Method Not Allowed | Route tồn tại nhưng HTTP method không được hỗ trợ | Gửi POST đến endpoint chỉ cho GET |
-| 409 Conflict | Xung đột với trạng thái hiện tại | Đơn đã giao nên không thể hủy |
-| 422 Unprocessable Content | Nội dung hiểu được nhưng không đáp ứng điều kiện xử lý | Một số API dùng cho lỗi validation/nghiệp vụ |
-| 429 Too Many Requests | Gửi quá nhiều request | Vượt giới hạn thử đăng nhập |
-| 500 Internal Server Error | Lỗi không dự kiến ở máy chủ | Lỗi lập trình hoặc lỗi hạ tầng không được xử lý riêng |
-| 503 Service Unavailable | Dịch vụ tạm thời không sẵn sàng | Phụ thuộc quan trọng đang bảo trì hoặc quá tải |
+| 400 Bad Request | Invalid or malformed request | Invalid JSON, unconvertible parameter type |
+| 401 Unauthorized | Unauthenticated or invalid credentials | Expired session, missing credentials |
+| 403 Forbidden | Authenticated but not permitted | User lacks permission to perform action |
+| 404 Not Found | Resource or route not found | No order with requested ID |
+| 405 Method Not Allowed | Route exists but HTTP method unsupported | Sending POST to a GET-only endpoint |
+| 409 Conflict | Conflict with current state | Order already shipped so cannot cancel |
+| 422 Unprocessable Content | Understandable content failing processing rules | Some APIs use this for validation/business errors |
+| 429 Too Many Requests | Too many requests sent | Login attempt limit exceeded |
+| 500 Internal Server Error | Unexpected server error | Programming bug or unhandled infrastructure failure |
+| 503 Service Unavailable | Service temporarily unavailable | Critical dependency under maintenance or overloaded |
 
-Việc chọn 400 hay 422 cho validation phụ thuộc hợp đồng API. Với biểu mẫu HTML, máy chủ có thể trả lại trang form cùng status 400 hoặc status phù hợp với quy ước ứng dụng. Điều quan trọng là status và nội dung phản hồi phải nhất quán.
+Choosing `400` or `422` for validation depends on the API contract. For HTML forms, the server may return the form page with `400` or another status per application convention. What matters is consistency between status and response content.
 
-Đôi khi ứng dụng trả 404 cho một tài nguyên mà người dùng không được phép biết có tồn tại hay không, thay vì 403. Đây là quyết định chống dò tìm tài nguyên; cần áp dụng nhất quán và không để thông điệp khác nhau tiết lộ sự tồn tại.
+Sometimes applications return `404` for a resource a user is not allowed to know exists, instead of `403`. That is an anti-enumeration choice; apply it consistently and do not let differing messages reveal existence.
 
-## 5. Không trả trực tiếp exception message
+## 5. Do Not Return Exception Messages Directly
 
-Đoạn mã sau dễ gây rò rỉ:
+The following snippet easily leaks data:
 
 ~~~java
 @ExceptionHandler(Exception.class)
@@ -115,9 +115,9 @@ public ResponseEntity<String> handle(Exception ex) {
 }
 ~~~
 
-Exception message có thể chứa SQL, tên file, URL nội bộ, dữ liệu request hoặc chi tiết từ dịch vụ bên ngoài. Một số thư viện đưa cả tham số truy vấn hoặc giá trị đầu vào vào thông báo lỗi.
+Exception messages can contain SQL, filenames, internal URLs, request data, or details from external services. Some libraries include query parameters or input values directly inside error messages.
 
-Không nên sửa bằng cách chỉ cắt chuỗi hoặc thay một vài từ nhạy cảm. Cách an toàn hơn là ánh xạ loại lỗi sang thông điệp đã được định nghĩa trước:
+Do not try to fix this merely by substring trimming or replacing a few sensitive words. A safer way is mapping error types to predefined messages:
 
 ~~~java
 public record ApiError(String code, String message) {}
@@ -130,66 +130,66 @@ public ResponseEntity<ApiError> handleUnexpected(
             .status(HttpStatus.INTERNAL_SERVER_ERROR)
             .body(new ApiError(
                     "INTERNAL_ERROR",
-                    "Đã xảy ra lỗi. Vui lòng thử lại sau."
+                    "An error occurred. Please try again later."
             ));
 }
 ~~~
 
-Ví dụ trên minh họa nội dung công khai. Trong ứng dụng thật, handler cần ghi nhận lỗi nội bộ bằng trace ID và log an toàn; phần đó được trình bày ở các mục sau.
+This example illustrates public output. In a real application, the handler must record the internal failure with a trace ID and safe logging; that is covered in subsequent sections.
 
-## 6. Dùng mã lỗi ổn định thay cho tên exception
+## 6. Use Stable Error Codes Instead of Exception Names
 
-Một ứng dụng có thể có nhiều exception nội bộ:
+An application can have many internal exceptions:
 
-- OrderNotFoundException
-- OrderAlreadyShippedException
-- InventoryUnavailableException
-- PaymentGatewayTimeoutException
-- DataIntegrityViolationException
+- `OrderNotFoundException`
+- `OrderAlreadyShippedException`
+- `InventoryUnavailableException`
+- `PaymentGatewayTimeoutException`
+- `DataIntegrityViolationException`
 
-Không nên trả nguyên tên lớp hoặc package cho client. Thay vào đó, định nghĩa mã lỗi công khai theo ý nghĩa của hợp đồng:
+Do not return raw class or package names to clients. Instead, define public error codes matching contract semantics:
 
-| Exception nội bộ | Mã lỗi công khai | Thông điệp an toàn |
+| Internal Exception | Public Error Code | Safe Message |
 |---|---|---|
-| OrderNotFoundException | ORDER_NOT_FOUND | Không tìm thấy đơn hàng. |
-| OrderAlreadyShippedException | ORDER_CANNOT_BE_CANCELLED | Đơn hàng hiện không thể hủy. |
-| InventoryUnavailableException | ITEM_UNAVAILABLE | Sản phẩm hiện không đủ số lượng. |
-| PaymentGatewayTimeoutException | PAYMENT_TEMPORARILY_UNAVAILABLE | Chưa thể xác nhận thanh toán. Vui lòng kiểm tra lại trạng thái đơn trước khi thử lại. |
-| Lỗi không dự kiến | INTERNAL_ERROR | Đã xảy ra lỗi. Vui lòng thử lại sau. |
+| `OrderNotFoundException` | `ORDER_NOT_FOUND` | Order not found. |
+| `OrderAlreadyShippedException` | `ORDER_CANNOT_BE_CANCELLED` | Order cannot be cancelled right now. |
+| `InventoryUnavailableException` | `ITEM_UNAVAILABLE` | Product currently lacks sufficient quantity. |
+| `PaymentGatewayTimeoutException` | `PAYMENT_TEMPORARILY_UNAVAILABLE` | Payment could not be confirmed yet. Please check order status before retrying. |
+| Unexpected error | `INTERNAL_ERROR` | An error occurred. Please try again later. |
 
-Mã lỗi ổn định giúp client hiển thị thông điệp, ghi nhận analytics hoặc quyết định có cho phép thử lại mà không phụ thuộc vào exception class. Tránh mã hóa thông tin nhạy cảm hoặc ID người dùng vào error code.
+Stable error codes let clients show messages, log analytics, or decide whether to allow retries without coupling to exception classes. Avoid encoding sensitive information or user IDs into error codes.
 
-## 7. Chuẩn hóa lỗi API bằng Problem Details
+## 7. Standardizing API Errors with Problem Details
 
-Với API HTTP, có thể dùng định dạng Problem Details theo RFC 9457 (kế thừa RFC 7807). Định dạng này cung cấp các trường chuẩn:
+For HTTP APIs, RFC 9457 Problem Details (succeeding RFC 7807) can be used. This format provides standard fields:
 
-- type: URI định danh loại vấn đề.
-- title: tiêu đề ngắn.
-- status: HTTP status.
-- detail: mô tả an toàn cho trường hợp cụ thể.
-- instance: URI tham chiếu đến lần xảy ra vấn đề.
+- `type`: URI identifying the problem type.
+- `title`: short summary.
+- `status`: HTTP status.
+- `detail`: safe explanation for the specific occurrence.
+- `instance`: URI referencing the specific problem occurrence.
 
-Ứng dụng có thể thêm extension fields như code hoặc traceId, miễn là không làm lộ thông tin nội bộ.
+Applications can add extension fields such as `code` or `traceId`, provided they do not expose internal details.
 
-Ví dụ phản hồi:
+Response example:
 
 ~~~json
 {
   "type": "https://api.example.com/problems/order-not-found",
-  "title": "Không tìm thấy đơn hàng",
+  "title": "Order not found",
   "status": 404,
-  "detail": "Đơn hàng không tồn tại hoặc bạn không có quyền truy cập.",
+  "detail": "The order does not exist or you do not have permission to access it.",
   "instance": "/api/orders/ORD-1001",
   "code": "ORDER_NOT_FOUND",
   "traceId": "8f1c4c2d9a6e"
 }
 ~~~
 
-Instance nên là đường dẫn đã được kiểm soát, không chứa query string có thể mang dữ liệu nhạy cảm. Không đưa stack trace, câu SQL, exception message hoặc request body vào extension fields.
+`instance` should be a controlled path, omitting query strings that could carry sensitive data. Do not place stack traces, SQL queries, exception messages, or request bodies in extension fields.
 
-### 7.1. Ví dụ với Spring Framework
+### 7.1. Spring Framework Example
 
-Spring Framework 6 hỗ trợ ProblemDetail. Có thể dùng @RestControllerAdvice để ánh xạ exception:
+Spring Framework 6 supports `ProblemDetail`. `@RestControllerAdvice` can map exceptions:
 
 ~~~java
 @RestControllerAdvice
@@ -202,12 +202,12 @@ public class ApiExceptionHandler {
     ) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
                 HttpStatus.NOT_FOUND,
-                "Đơn hàng không tồn tại hoặc bạn không có quyền truy cập."
+                "The order does not exist or you do not have permission to access it."
         );
         problem.setType(URI.create(
                 "https://api.example.com/problems/order-not-found"
         ));
-        problem.setTitle("Không tìm thấy đơn hàng");
+        problem.setTitle("Order not found");
         problem.setInstance(URI.create(request.getRequestURI()));
         problem.setProperty("code", "ORDER_NOT_FOUND");
         problem.setProperty("traceId", TraceIds.current());
@@ -226,9 +226,9 @@ public class ApiExceptionHandler {
 
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
                 HttpStatus.INTERNAL_SERVER_ERROR,
-                "Đã xảy ra lỗi. Vui lòng thử lại sau."
+                "An error occurred. Please try again later."
         );
-        problem.setTitle("Lỗi máy chủ");
+        problem.setTitle("Server error");
         problem.setProperty("code", "INTERNAL_ERROR");
         problem.setProperty("traceId", traceId);
 
@@ -239,22 +239,22 @@ public class ApiExceptionHandler {
 }
 ~~~
 
-TraceIds và logUnexpected là các thành phần minh họa cần được triển khai theo cơ chế tracing/logging của ứng dụng. Trong code thực tế, có thể dùng MDC hoặc tracing framework để lấy trace ID. Handler không dùng exception.getMessage() làm detail.
+`TraceIds` and `logUnexpected` are illustrative components to be implemented using your application's tracing/logging setup. In real code, MDC or a tracing framework retrieves the trace ID. The handler does not use `exception.getMessage()` as `detail`.
 
-Nếu dùng Spring Boot hoặc Spring Framework phiên bản cũ hơn, cách tạo Problem Details và cấu hình hỗ trợ có thể khác. Hãy kiểm tra phiên bản đang dùng thay vì sao chép annotation hoặc API không tương thích.
+On older Spring Boot or Spring Framework versions, creating Problem Details and supporting configuration may differ. Check your project's version documentation instead of copying incompatible annotations or APIs.
 
-## 8. Xử lý lỗi cho View HTML và API JSON
+## 8. Handling Errors for HTML Views and JSON APIs
 
-Một ứng dụng MVC có thể phục vụ cả HTML và JSON. Hai kênh cần phản hồi khác nhau:
+An MVC app can serve both HTML and JSON. Both channels need different error responses:
 
-- HTML thường trả một trang lỗi có bố cục, thông điệp và hướng dẫn quay lại.
-- API trả JSON theo hợp đồng lỗi ổn định, kèm HTTP status.
+- HTML usually returns an error page with layout, message, and back-navigation guidance.
+- APIs return JSON matching a stable error contract with HTTP status.
 
-Không nên trả trang HTML lỗi 500 cho client đang chờ JSON, hoặc trả nguyên JSON nội bộ vào trình duyệt như một trang không có ngữ cảnh.
+Do not return an HTML 500 error page to a client waiting for JSON, or dump raw internal JSON into a browser as a contextless page.
 
-### 8.1. Trang lỗi HTML
+### 8.1. HTML Error Pages
 
-Với Spring MVC, có thể dùng @ControllerAdvice hoặc error controller để trả View:
+With Spring MVC, `@ControllerAdvice` or an error controller can return a View:
 
 ~~~java
 @ControllerAdvice(basePackages = "com.example.web.html")
@@ -266,7 +266,7 @@ public class HtmlExceptionHandler {
         view.setStatus(HttpStatus.NOT_FOUND);
         view.addObject(
                 "message",
-                "Không tìm thấy nội dung bạn yêu cầu."
+                "The requested content was not found."
         );
         view.addObject("traceId", TraceIds.current());
         return view;
@@ -281,7 +281,7 @@ public class HtmlExceptionHandler {
         view.setStatus(HttpStatus.INTERNAL_SERVER_ERROR);
         view.addObject(
                 "message",
-                "Đã xảy ra lỗi. Vui lòng thử lại sau."
+                "An error occurred. Please try again later."
         );
         view.addObject("traceId", traceId);
         return view;
@@ -289,100 +289,100 @@ public class HtmlExceptionHandler {
 }
 ~~~
 
-Ví dụ này minh họa trang lỗi HTML. Nếu cùng ứng dụng có REST controller, nên tổ chức advice theo package hoặc loại controller để không vô tình chuyển lỗi API thành View. Có thể dùng các advice riêng cho HTML và API, hoặc một chiến lược xử lý có xét Accept header.
+This example illustrates HTML error pages. If the same app includes REST controllers, organize advices by package or controller type so API errors are not accidentally turned into Views. Separate advices can be used for HTML and API, or a strategy honoring `Accept` headers.
 
-Template lỗi chỉ hiển thị thông điệp đã được kiểm soát:
+Error templates render only controlled messages:
 
 ~~~html
 <main>
-    <h1>Không thể hoàn tất yêu cầu</h1>
+    <h1>Unable to complete request</h1>
     <p th:text="${message}">
-        Đã xảy ra lỗi. Vui lòng thử lại sau.
+        An error occurred. Please try again later.
     </p>
     <p>
-        Mã hỗ trợ:
+        Support code:
         <code th:text="${traceId}">trace-id</code>
     </p>
 </main>
 ~~~
 
-Dùng cơ chế escape mặc định của template engine. Không đưa exception hoặc stack trace vào model của View.
+Use the template engine's default escaping. Never place exceptions or stack traces in the View's model.
 
-### 8.2. Phản hồi JSON
+### 8.2. JSON Responses
 
-REST controller có thể dùng @RestControllerAdvice riêng để trả Problem Details. Nếu framework hỗ trợ content negotiation, cần kiểm tra cả request có Accept: application/json, Accept: text/html và trường hợp client không gửi Accept.
+REST controllers can use a separate `@RestControllerAdvice` to return Problem Details. If the framework supports content negotiation, test requests with `Accept: application/json`, `Accept: text/html`, and requests with no `Accept` header.
 
-## 9. Ánh xạ các lỗi đã biết một cách cụ thể
+## 9. Map Known Errors Specifically
 
-Không nên dùng một handler tổng quát cho mọi exception nếu ứng dụng có thể phân biệt các trường hợp phổ biến. Ánh xạ cụ thể giúp status và thông điệp chính xác hơn.
+Do not use one generic handler for every exception if the application can distinguish common cases. Specific mapping yields more accurate statuses and messages.
 
-| Tình huống | Xử lý phù hợp |
+| Scenario | Appropriate Handling |
 |---|---|
-| Không tìm thấy đơn hàng | 404 và mã ORDER_NOT_FOUND |
-| Đơn không thể hủy do đã giao | 409 và mã ORDER_CANNOT_BE_CANCELLED |
-| Form thiếu email | Trả form với lỗi trường hoặc 400/422 cho API |
-| Chưa đăng nhập | 401 hoặc redirect đến trang đăng nhập theo kênh |
-| Không có quyền | 403 hoặc 404 theo chính sách chống dò tìm |
-| Dịch vụ thanh toán tạm thời lỗi | 503 hoặc lỗi nghiệp vụ được định nghĩa rõ; không tiết lộ endpoint nội bộ |
-| Lỗi không dự kiến | 500 với thông điệp chung và trace ID |
+| Order not found | 404 and code `ORDER_NOT_FOUND` |
+| Order cannot be cancelled because shipped | 409 and code `ORDER_CANNOT_BE_CANCELLED` |
+| Form missing email | Return form with field error, or 400/422 for API |
+| Unauthenticated | 401 or redirect to login page per channel |
+| Insufficient permissions | 403 or 404 per anti-enumeration policy |
+| Payment service temporarily failing | 503 or clearly defined business error; do not leak internal endpoint |
+| Unexpected error | 500 with generic message and trace ID |
 
-Đối với timeout thanh toán, không nên mặc định cho client thử lại ngay nếu không biết giao dịch đã được xử lý hay chưa. Phản hồi cần hướng dẫn kiểm tra trạng thái giao dịch hoặc dùng cơ chế idempotency phù hợp để tránh tạo thanh toán trùng.
+For payment timeouts, do not let clients retry immediately by default without knowing whether the transaction succeeded. Responses should guide checking transaction status or use proper idempotency mechanisms to avoid duplicate payments.
 
-## 10. Validation error không được phản chiếu dữ liệu nhạy cảm
+## 10. Validation Errors Must Not Reflect Sensitive Data
 
-Lỗi validation thường cần chỉ ra trường nào cần sửa. Tuy nhiên, không nên trả lại toàn bộ rejected value một cách vô điều kiện.
+Validation errors usually need to indicate which field requires fixing. However, do not unconditionally echo back every rejected value.
 
-Ví dụ response an toàn:
+Safe response example:
 
 ~~~json
 {
   "type": "https://api.example.com/problems/validation",
-  "title": "Dữ liệu chưa hợp lệ",
+  "title": "Invalid data",
   "status": 400,
   "code": "VALIDATION_FAILED",
   "fieldErrors": [
     {
       "field": "email",
       "code": "EMAIL_INVALID",
-      "message": "Vui lòng nhập địa chỉ email hợp lệ."
+      "message": "Please enter a valid email address."
     },
     {
       "field": "password",
       "code": "PASSWORD_POLICY",
-      "message": "Mật khẩu chưa đáp ứng yêu cầu."
+      "message": "Password does not meet requirements."
     }
   ]
 }
 ~~~
 
-Không cần gửi lại giá trị mật khẩu, OTP, token hoặc dữ liệu thanh toán. Với trường văn bản thông thường, nếu cần giữ dữ liệu đã nhập, hãy cân nhắc việc render lại qua form object và escape đầu ra. Với các trường bí mật, yêu cầu người dùng nhập lại.
+Never echo back passwords, OTPs, tokens, or payment values. For ordinary text fields, when preserving entered input is needed, consider re-rendering through a form object with escaped output. For secret fields, require the user to re-enter them.
 
-Thông điệp validation nên được định nghĩa trước hoặc tạo từ mã lỗi ổn định. Không nên đưa nội dung exception binding hoặc giá trị client tự gửi trực tiếp vào thông điệp mà chưa kiểm soát.
+Validation messages should be predefined or derived from stable error codes. Never pass raw binding exception text or client-supplied values straight into messages unchecked.
 
-## 11. Logging nội bộ an toàn
+## 11. Safe Internal Logging
 
-Không trả stack trace cho client không có nghĩa là bỏ qua lỗi. Đội phát triển cần đủ thông tin để điều tra mà không ghi thừa dữ liệu nhạy cảm.
+Withholding stack traces from clients does not mean ignoring errors. Developers need enough information to investigate without recording excessive sensitive data.
 
-Một bản ghi lỗi có cấu trúc có thể gồm:
+A structured error log entry can include:
 
 - Timestamp.
-- Trace ID hoặc correlation ID.
-- Mã lỗi nội bộ hoặc công khai.
+- Trace ID or correlation ID.
+- Internal or public error code.
 - Exception class.
-- Tên use case hoặc route đã chuẩn hóa.
-- HTTP method và status.
-- Thời gian xử lý.
-- Thông tin định danh đã được giảm thiểu hoặc giả danh hóa nếu cần.
+- Normalized use-case or route name.
+- HTTP method and status.
+- Processing duration.
+- Minimized or pseudonymized identifiers if needed.
 
-Không nên ghi:
+Do not log:
 
-- Password, OTP, session ID, access token, refresh token.
-- Cookie hoặc Authorization header.
-- Toàn bộ request body nếu có dữ liệu cá nhân hoặc thanh toán.
-- Secret, connection string hoặc biến môi trường.
-- SQL parameter có chứa dữ liệu người dùng mà không được làm sạch.
+- Passwords, OTPs, session IDs, access tokens, refresh tokens.
+- Cookies or `Authorization` headers.
+- Full request bodies if they contain personal or payment data.
+- Secrets, connection strings, or environment variables.
+- Unsanitized SQL parameters containing user data.
 
-### 11.1. Ví dụ ghi log với trace ID
+### 11.1. Logging with Trace ID Example
 
 ~~~java
 private static final Logger log =
@@ -398,11 +398,11 @@ private void logUnexpected(Exception exception, String traceId) {
 }
 ~~~
 
-Ví dụ này ghi stack trace vào log nội bộ. Chỉ dùng khi hệ thống logging có quyền truy cập và thời hạn lưu phù hợp; cần kiểm tra exception và thư viện có đưa dữ liệu nhạy cảm vào message hay SQL hay không. Với một số lỗi chứa thông tin nhạy cảm, cần log đã làm sạch hoặc chỉ ghi metadata cùng trace ID.
+This example logs the stack trace into internal logs. Use only when the logging system has proper access controls and retention limits; verify whether exceptions or libraries embed sensitive data in messages or SQL. For certain errors holding sensitive info, log sanitized details or metadata plus trace ID only.
 
-### 11.2. Dùng MDC hoặc tracing context
+### 11.2. Using MDC or Tracing Context
 
-MDC (Mapped Diagnostic Context) giúp gắn trace ID vào các log trong cùng ngữ cảnh xử lý:
+MDC (Mapped Diagnostic Context) attaches the trace ID to logs within the same execution context:
 
 ~~~java
 try {
@@ -413,15 +413,15 @@ try {
 }
 ~~~
 
-Đây là ví dụ rút gọn cho Servlet filter đồng bộ. Với async request hoặc reactive stack, context có thể không tự truyền qua thread; nên dùng cơ chế context propagation của framework hoặc tracing library. Luôn xóa MDC trong finally để tránh dữ liệu request này rò sang request khác khi thread được tái sử dụng.
+This is a simplified example for synchronous Servlet filters. For async requests or reactive stacks, context may not automatically cross threads; use the framework's or tracing library's context propagation mechanism. Always clear MDC in `finally` to prevent data from one request leaking into another when threads are reused.
 
-Nếu nhận correlation ID từ header client gửi lên, cần kiểm tra định dạng và giới hạn độ dài; không tin một giá trị tùy ý để đưa vào log vì có thể gây log injection hoặc làm sai lệch truy vết. Có thể tạo ID mới ở gateway hoặc ứng dụng và chỉ chấp nhận ID upstream từ nguồn đáng tin cậy.
+If accepting a correlation ID from a client header, validate format and enforce length limits; never trust arbitrary values in logs because doing so risks log injection or skewed tracing. Generate new IDs at the gateway or application and only trust upstream IDs from verified sources.
 
-## 12. Không để cấu hình development xuất hiện ở production
+## 12. Keep Development Configurations Out of Production
 
-Framework thường có chế độ hiển thị lỗi chi tiết phục vụ phát triển. Cấu hình đó có thể hữu ích trên máy lập trình nhưng nguy hiểm nếu triển khai ra môi trường thật.
+Frameworks often offer detailed error-display modes for development. Those settings are helpful on developer machines yet dangerous in production.
 
-Với Spring Boot, cần xem xét các thuộc tính:
+In Spring Boot, review these properties:
 
 ~~~properties
 server.error.include-message=never
@@ -430,20 +430,20 @@ server.error.include-stacktrace=never
 server.error.include-exception=false
 ~~~
 
-Các thuộc tính này giúp hạn chế nội dung lỗi mặc định mà Spring Boot đưa vào error response. Tên và hành vi chính xác có thể khác theo phiên bản; hãy kiểm tra tài liệu của phiên bản dự án. Chúng cũng không thay thế exception handler tùy chỉnh: handler tự tạo vẫn có thể vô tình trả stack trace hoặc exception message.
+These properties restrict default error content Spring Boot includes in error responses. Exact names and behavior can vary by version; consult your project's version docs. They also do not replace custom exception handlers: custom handlers can still accidentally return stack traces or exception messages.
 
-Một số nguyên tắc cấu hình:
+Configuration guidelines:
 
-- Production không bật trang lỗi developer hoặc debug endpoint công khai.
-- Không hiển thị stack trace qua error page, actuator hoặc endpoint nội bộ chưa được bảo vệ.
-- Không đưa secret vào cấu hình có thể bị serialize ra error response.
-- Reverse proxy và API gateway cũng cần cấu hình trang lỗi an toàn.
-- Không gửi header tiết lộ phiên bản server/framework nếu không cần thiết.
-- Dùng cấu hình môi trường rõ ràng và kiểm tra cấu hình hiệu lực khi deploy.
+- Do not enable developer error pages or public debug endpoints in production.
+- Never expose stack traces via error pages, actuator, or unprotected internal endpoints.
+- Keep secrets out of config objects that could serialize into error responses.
+- Configure reverse proxies and API gateways with safe error pages as well.
+- Omit headers revealing server/framework versions unless necessary.
+- Use explicit environment configs and verify effective settings on deployment.
 
-## 13. Error page của Jakarta Servlet
+## 13. Jakarta Servlet Error Pages
 
-Với ứng dụng Servlet truyền thống, có thể khai báo trang lỗi trong web.xml:
+For traditional Servlet apps, error pages can be declared in `web.xml`:
 
 ~~~xml
 <error-page>
@@ -457,76 +457,76 @@ Với ứng dụng Servlet truyền thống, có thể khai báo trang lỗi tro
 </error-page>
 ~~~
 
-Servlet container có thể cung cấp các error attributes như:
+The Servlet container may provide error attributes such as:
 
-- jakarta.servlet.error.status_code
-- jakarta.servlet.error.request_uri
-- jakarta.servlet.error.exception
-- jakarta.servlet.error.exception_type
-- jakarta.servlet.error.message
+- `jakarta.servlet.error.status_code`
+- `jakarta.servlet.error.request_uri`
+- `jakarta.servlet.error.exception`
+- `jakarta.servlet.error.exception_type`
+- `jakarta.servlet.error.message`
 
-Các thuộc tính này hữu ích cho xử lý nội bộ, nhưng không nên đưa nguyên văn vào JSP. Trang lỗi chỉ nên dùng status và thông điệp đã được kiểm soát. Đường dẫn request cũng cần tránh query string nhạy cảm.
+These attributes help internal handling, but should not be rendered verbatim into JSPs. Error pages should use only the status and controlled messages. Request URIs must also avoid exposing sensitive query strings.
 
-Nếu ứng dụng gọi sendError, container có thể chuyển đến error page đã cấu hình. Hãy kiểm tra response status thực tế và bảo đảm error page không ghi đè status thành 200.
+If the app calls `sendError`, the container may dispatch to the configured error page. Check the actual response status and ensure the error page does not overwrite the status back to `200`.
 
-## 14. Tránh lỗi thứ cấp trong quá trình xử lý lỗi
+## 14. Avoiding Secondary Errors During Error Handling
 
-Error handler cũng là mã ứng dụng và có thể tự phát sinh lỗi. Một số tình huống cần chú ý:
+Error handlers are application code too and can fail themselves. Watch out for:
 
-- Error template truy cập database hoặc lazy entity rồi lại lỗi.
-- Handler gọi dịch vụ ngoài để lấy thông điệp nhưng dịch vụ đó cũng đang lỗi.
-- Log appender không hoạt động hoặc làm request chậm đáng kể.
-- Response đã được commit một phần nên không thể thay status hoặc body.
-- Handler bắt Exception rồi trả 200, khiến monitoring không nhận ra thất bại.
-- Handler trả lại chính exception message trong một trường detail.
+- Error templates accessing the database or lazy entities and failing again.
+- Handlers calling an external service to fetch messages when that service is also down.
+- Failing log appenders slowing requests down significantly.
+- Partially committed responses where status or body can no longer be changed.
+- Handlers catching `Exception` and returning `200`, hiding failures from monitoring.
+- Handlers placing the raw exception message inside a `detail` field.
 
-Trang lỗi nên phụ thuộc tối thiểu vào database và các dịch vụ ngoài. Hãy giữ template lỗi đơn giản, dữ liệu đầu vào ít và cơ chế fallback tối thiểu nếu chính error handler thất bại.
+Error pages should have minimal dependence on databases and external services. Keep error templates simple, require minimal input data, and provide minimal fallbacks if the error handler itself fails.
 
-Nếu response đã được gửi một phần, ứng dụng có thể không thể thay bằng JSON hoặc trang lỗi mới. Trong trường hợp đó, ghi log với trace ID và kết thúc xử lý phù hợp; không cố ghi nối một error document vào body đã bắt đầu.
+If a response is already partially committed, the app may be unable to swap in JSON or a new error page. In that case, log with trace ID and end processing cleanly; do not append an error document onto an already started body.
 
-## 15. Bảo vệ thông tin trong URL, header và metadata
+## 15. Protecting Information in URLs, Headers, and Metadata
 
-Ngay cả khi body lỗi an toàn, các phần khác của HTTP response có thể làm lộ dữ liệu:
+Even when the error body is safe, other parts of an HTTP response can leak data:
 
-- URL redirect có thể chứa token hoặc dữ liệu người dùng.
-- Location header có thể trỏ đến hostname nội bộ.
-- Header debug có thể chứa tên node, phiên bản hoặc đường dẫn.
-- Cookie có thể bị phản hồi lại trong log hoặc error report.
-- instance trong Problem Details có thể chứa query string nhạy cảm.
+- Redirect URLs may contain tokens or user data.
+- `Location` headers may point to internal hostnames.
+- Debug headers may reveal node names, versions, or file paths.
+- Cookies may be echoed in logs or error reports.
+- `instance` in Problem Details may contain sensitive query strings.
 
-Hãy dùng URL tương đối hoặc hostname công khai đã được cấu hình, không lấy host tùy ý từ header request để xây dựng link lỗi. Chỉ đưa các header cần thiết vào phản hồi và tránh phản chiếu dữ liệu client không được kiểm soát.
+Use relative URLs or configured public hostnames; never read arbitrary host headers from requests to build error links. Include only required headers in responses and avoid reflecting uncontrolled client inputs.
 
-## 16. Kiểm thử để xác nhận không lộ chi tiết kỹ thuật
+## 16. Testing to Confirm No Technical Details Leak
 
-Một trang lỗi có thể trông đúng khi xem bằng mắt nhưng response vẫn chứa stack trace trong HTML comment, script, JSON metadata hoặc header. Vì vậy, cần kiểm tra nội dung phản hồi thực tế.
+An error page might look fine visually while the response still contains a stack trace inside HTML comments, scripts, JSON metadata, or headers. Therefore, inspect actual response contents.
 
-### 16.1. Kiểm thử status và hợp đồng lỗi
+### 16.1. Testing Status and Error Contract
 
-- Lỗi không tìm thấy trả đúng 404.
-- Lỗi xung đột nghiệp vụ trả đúng 409.
-- Lỗi không dự kiến trả 500.
-- API trả đúng content type và cấu trúc Problem Details.
-- Mã lỗi công khai ổn định và không phụ thuộc tên exception.
+- Not-found errors return `404`.
+- Business conflict errors return `409`.
+- Unexpected errors return `500`.
+- APIs return the right content type and Problem Details structure.
+- Public error codes are stable and independent of exception names.
 
-### 16.2. Kiểm thử không rò rỉ thông tin
+### 16.2. Testing Against Information Leakage
 
-Tạo một exception có thông điệp giả lập chứa dấu hiệu nội bộ, ví dụ:
+Create an exception with a simulated message containing internal markers, e.g.:
 
 ~~~text
 SECRET_MARKER database.internal.local /srv/app/config/password
 ~~~
 
-Gửi request gây lỗi và xác minh response không chứa:
+Send an error-triggering request and verify the response does not contain:
 
-- SECRET_MARKER.
-- database.internal.local.
-- Đường dẫn /srv/app/config/password.
-- Stack trace hoặc tên package nội bộ.
-- SQL, tên bảng hoặc thông tin cấu hình.
+- `SECRET_MARKER`.
+- `database.internal.local`.
+- Path `/srv/app/config/password`.
+- Stack traces or internal package names.
+- SQL, table names, or configuration details.
 
-Đồng thời xác minh thông điệp công khai và trace ID vẫn xuất hiện đúng.
+Also verify that the public message and trace ID still appear properly.
 
-### 16.3. Ví dụ với MockMvc
+### 16.3. Example with MockMvc
 
 ~~~java
 @WebMvcTest(OrderApiController.class)
@@ -554,7 +554,7 @@ class ApiErrorResponseTest {
                 ))
                 .andExpect(jsonPath("$.code").value("INTERNAL_ERROR"))
                 .andExpect(jsonPath("$.detail")
-                        .value("Đã xảy ra lỗi. Vui lòng thử lại sau."))
+                        .value("An error occurred. Please try again later."))
                 .andExpect(content().string(
                         not(containsString("SECRET_MARKER"))
                 ))
@@ -565,51 +565,51 @@ class ApiErrorResponseTest {
 }
 ~~~
 
-Đây là ví dụ kiểm thử minh họa; tên endpoint, service và cấu hình content type cần khớp dự án. Ngoài body, nên kiểm tra header, redirect location và HTML response nếu ứng dụng có nhiều kênh.
+This is an illustrative test; endpoint names, services, and content-type configurations should match your project. Besides the body, verify headers, redirect locations, and HTML responses if the app serves multiple channels.
 
-### 16.4. Kiểm thử theo môi trường
+### 16.4. Testing by Environment
 
-Chạy kiểm thử với cấu hình production hoặc cấu hình tương đương để xác minh:
+Run tests with production configuration or equivalent settings to verify:
 
-- Stack trace không xuất hiện.
-- Message và binding details không bị đưa ra ngoài ngoài chủ đích.
-- Whitelabel/developer error page bị tắt nếu không phù hợp.
-- Logging nội bộ vẫn ghi nhận được lỗi và trace ID.
-- Error handler hoạt động khi database hoặc dịch vụ ngoài không khả dụng.
+- Stack traces do not appear.
+- Messages and binding details are not exposed unintentionally.
+- Whitelabel/developer error pages are disabled if inappropriate.
+- Internal logging still captures errors and trace IDs.
+- Error handlers work even when the database or external services are down.
 
-## 17. Quy trình thiết kế và xử lý lỗi an toàn
+## 17. Process for Safe Error Design and Handling
 
-Khi bổ sung một luồng lỗi mới, có thể làm theo trình tự:
+When adding a new error flow, follow this sequence:
 
-1. **Xác định nguyên nhân:** lỗi binding, validation, nghiệp vụ, phân quyền, không tìm thấy hay lỗi kỹ thuật.
-2. **Chọn status code:** theo ý nghĩa HTTP và hợp đồng của endpoint.
-3. **Định nghĩa mã lỗi công khai:** ổn định, không chứa tên lớp hoặc thông tin nội bộ.
-4. **Viết thông điệp an toàn:** nói đủ để người dùng hiểu bước tiếp theo.
-5. **Chọn kênh phản hồi:** View HTML, redirect, JSON hoặc Problem Details.
-6. **Ghi chẩn đoán nội bộ:** trace ID, exception và ngữ cảnh đã làm sạch.
-7. **Kiểm tra dữ liệu nhạy cảm:** body, header, URL, cookie, log và error metadata.
-8. **Kiểm thử phản hồi:** status, content type, schema và các chuỗi không được phép xuất hiện.
-9. **Kiểm tra cấu hình production:** tắt debug detail và xác minh gateway/error page.
+1. **Identify the cause:** binding, validation, business, authorization, not-found, or technical error.
+2. **Choose the status code:** based on HTTP semantics and the endpoint contract.
+3. **Define a public error code:** stable, without class names or internal details.
+4. **Write a safe message:** tell users just enough to understand the next step.
+5. **Select response channel:** HTML View, redirect, JSON, or Problem Details.
+6. **Log internal diagnostics:** trace ID, exception, and sanitized context.
+7. **Check sensitive data:** body, headers, URL, cookies, logs, and error metadata.
+8. **Test responses:** status, content type, schema, and forbidden strings absent.
+9. **Check production settings:** disable debug details and verify gateway/error pages.
 
-Đối với thao tác có thể tạo tác dụng phụ như thanh toán hoặc tạo đơn, cần thêm idempotency và cơ chế kiểm tra trạng thái trước khi hướng dẫn client thử lại.
+For side-effecting operations like payments or order creation, add idempotency and status checks before instructing clients to retry.
 
-## 18. Checklist review phản hồi lỗi
+## 18. Error Response Review Checklist
 
-- [ ] Client chỉ nhận status, mã lỗi và thông điệp đã được kiểm soát.
-- [ ] Không trả stack trace, exception message hoặc cause chain.
-- [ ] Không trả SQL, tên bảng, đường dẫn máy chủ, hostname hoặc cấu hình.
-- [ ] Không trả password, OTP, cookie, token hoặc dữ liệu cá nhân không cần thiết.
-- [ ] HTML và JSON có chiến lược xử lý lỗi phù hợp từng kênh.
-- [ ] Mã lỗi công khai không phụ thuộc tên exception nội bộ.
-- [ ] Status code phản ánh đúng loại lỗi.
-- [ ] Validation response không phản chiếu trường bí mật hoặc rejected value nhạy cảm.
-- [ ] Trace ID được tạo/xác thực an toàn và có thể dùng để tra log.
-- [ ] Log nội bộ có quyền truy cập, retention và redaction phù hợp.
-- [ ] Error page không phụ thuộc database hoặc dịch vụ dễ lỗi.
-- [ ] Cấu hình production không hiển thị debug details.
-- [ ] Reverse proxy và gateway không trả trang lỗi chi tiết.
-- [ ] Test xác minh cả thông tin cần có và thông tin không được phép xuất hiện.
+- [ ] Clients receive only controlled status, error codes, and messages.
+- [ ] No stack traces, exception messages, or cause chains returned.
+- [ ] No SQL, table names, server paths, hostnames, or configurations returned.
+- [ ] No passwords, OTPs, cookies, tokens, or unnecessary personal data returned.
+- [ ] HTML and JSON have channel-appropriate error handling strategies.
+- [ ] Public error codes do not depend on internal exception names.
+- [ ] Status codes accurately reflect error categories.
+- [ ] Validation responses do not reflect secret fields or sensitive rejected values.
+- [ ] Trace IDs are safely generated/validated and usable to look up logs.
+- [ ] Internal logs have appropriate access control, retention, and redaction.
+- [ ] Error pages do not depend on databases or failure-prone services.
+- [ ] Production configuration hides debug details.
+- [ ] Reverse proxies and gateways do not return detailed error pages.
+- [ ] Tests verify both required info and forbidden strings.
 
-## Kết luận
+## Conclusion
 
-Ngăn lộ chi tiết kỹ thuật qua phản hồi lỗi là việc giữ ranh giới giữa thông tin công khai và chẩn đoán nội bộ. Trong MVC, Controller hoặc exception handler cần phân loại lỗi, chọn HTTP status, mã lỗi và View/JSON phù hợp; log nội bộ giữ thông tin điều tra với quyền truy cập và redaction thích hợp. Không trả stack trace, SQL, đường dẫn máy chủ, cấu hình, token hoặc exception message cho client. Hãy dùng mã lỗi ổn định, trace ID, Problem Details cho API khi phù hợp, cấu hình production an toàn và kiểm thử nội dung response thực tế. Cách tổ chức này giúp người dùng nhận được hướng dẫn rõ ràng trong khi đội phát triển vẫn có dữ liệu cần thiết để tìm nguyên nhân.
+Preventing technical detail leakage through error responses means maintaining a boundary between public information and internal diagnostics. In MVC, Controllers or exception handlers classify errors and select appropriate HTTP statuses, error codes, and View/JSON formats; internal logs retain investigative context with proper access controls and redaction. Never return stack traces, SQL, server paths, configurations, tokens, or raw exception messages to clients. Use stable error codes, trace IDs, Problem Details for APIs when appropriate, safe production configuration, and tests checking actual response contents. This organization gives users clear guidance while giving developers the data needed to diagnose root causes.

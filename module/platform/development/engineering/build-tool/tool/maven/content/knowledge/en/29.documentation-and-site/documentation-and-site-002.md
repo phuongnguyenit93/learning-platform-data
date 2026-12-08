@@ -1,16 +1,16 @@
-# Maven Site Plugin và vòng đời site: tạo tài liệu, báo cáo và xuất bản an toàn
+# Maven Site Plugin and the Site Lifecycle: Generating Documentation, Reports, and Publishing Safely
 
-## 1. Maven Site giải quyết vấn đề gì?
+## 1. What Problem Does Maven Site Solve?
 
-Một dự án Maven có thể build JAR thành công nhưng vẫn thiếu tài liệu cho người dùng, người bảo trì hoặc hệ thống CI: cách chạy ứng dụng, hướng dẫn phát triển, cấu trúc module, dependency graph, báo cáo Javadoc, tình trạng kiểm thử hay thông tin liên hệ. **Apache Maven Site Plugin** giúp biến tài liệu nguồn và các báo cáo được cấu hình thành một **website tĩnh** thống nhất.
+A Maven project can build a JAR successfully yet still lack documentation for users, maintainers, or CI systems: how to run the application, developer guides, module structure, dependency graph, Javadoc reports, test status, or contact information. **Apache Maven Site Plugin** turns source documentation and configured reports into a unified **static website**.
 
-Khác với `maven-compiler-plugin` tạo class files hay `maven-jar-plugin` tạo JAR, Site Plugin không phải công cụ chạy ứng dụng. Nó kết hợp ba thành phần:
+Unlike `maven-compiler-plugin`, which produces class files, or `maven-jar-plugin`, which builds a JAR, Site Plugin is not an application runtime tool. It combines three components:
 
-1. **Doxia** đọc các định dạng tài liệu như Markdown, APT, FML hoặc XDoc và chuyển chúng thành nội dung HTML.
-2. **Doxia Sitetools/Site Renderer** áp dụng giao diện (**skin**), menu, banner, liên kết và trang trí chung từ `site.xml`.
-3. **Maven Reporting** điều phối những reporting goals được khai báo trong `<reporting>` của POM, ví dụ thông tin dependencies, project summary, Javadoc hoặc báo cáo kiểm thử khi đã cấu hình đúng.
+1. **Doxia** reads document formats such as Markdown, APT, FML, or XDoc and converts them into HTML content.
+2. **Doxia Sitetools/Site Renderer** applies the theme (**skin**), menus, banners, links, and shared layout from `site.xml`.
+3. **Maven Reporting** orchestrates reporting goals declared in the POM's `<reporting>` section, such as dependency info, project summary, Javadoc, or test reports when properly configured.
 
-Kết quả mặc định thường nằm trong:
+The default output typically resides in:
 
 ~~~text
 target/site/
@@ -18,31 +18,31 @@ target/site/
 ├── guide.html
 ├── css/
 ├── images/
-└── ... các báo cáo HTML được tạo theo cấu hình
+└── ... HTML reports generated according to configuration
 ~~~
 
-**Điểm quan trọng:** sinh site ở `target/site` chỉ tạo **file trên máy build**. Đưa những file đó lên website công cộng, máy chủ nội bộ hay Git-based hosting là một **bước xuất bản riêng**, cần cấu hình đích, quyền và kiểm soát thông tin.
+**Important point:** generating a site in `target/site` only creates **files on the build machine**. Putting those files onto a public website, internal server, or Git-based hosting is a **separate publishing step** that requires destination configuration, permissions, and information control.
 
-Bài học này phân biệt **ba lifecycle của Maven**, bốn phase trong **site lifecycle**, các goal của Site Plugin, cách viết tài liệu bằng Markdown và `site.xml`, cách cấu hình báo cáo, rồi hướng dẫn preview, stage, deploy và kiểm chứng CI. Ví dụ sử dụng **Maven 3.x + Java 17** và **không cần server deploy thực**.
+This lesson distinguishes **Maven's three lifecycles**, the four phases in the **site lifecycle**, Site Plugin goals, how to write documentation with Markdown and `site.xml`, how to configure reports, and then guides through preview, stage, deploy, and CI verification. Examples use **Maven 3.x + Java 17** and **do not require a real deploy server**.
 
-## 2. Maven có ba lifecycle: default, clean và site
+## 2. Maven Has Three Lifecycles: default, clean, and site
 
-Maven không có một chuỗi phase duy nhất. Ba lifecycle quan trọng là:
+Maven does not have a single phase chain. The three important lifecycles are:
 
-| Lifecycle | Mục đích | Các phase thường dùng |
+| Lifecycle | Purpose | Commonly used phases |
 | --- | --- | --- |
-| **default** | Build và kiểm thử artifact ứng dụng. | `validate`, `compile`, `test`, `package`, `verify`, `install`, `deploy`... |
-| **clean** | Dọn sản phẩm build trước đó. | `pre-clean`, `clean`, `post-clean`. |
-| **site** | Sinh và có thể xuất bản website tài liệu. | `pre-site`, `site`, `post-site`, `site-deploy`. |
+| **default** | Build and test application artifacts. | `validate`, `compile`, `test`, `package`, `verify`, `install`, `deploy`... |
+| **clean** | Clean outputs from previous builds. | `pre-clean`, `clean`, `post-clean`. |
+| **site** | Generate and optionally publish the documentation website. | `pre-site`, `site`, `post-site`, `site-deploy`. |
 
-Đừng lẫn `deploy` của **default lifecycle** với `site-deploy` của **site lifecycle**:
+Do not confuse `deploy` of the **default lifecycle** with `site-deploy` of the **site lifecycle**:
 
-- `mvn deploy` mặc định xuất bản **artifact POM/JAR/WAR** lên artifact repository theo `<distributionManagement><repository>` và quy trình tương ứng.
-- `mvn site-deploy` thực thi **site lifecycle tới phase site-deploy**, có thể xuất bản **HTML site** tới địa chỉ `<distributionManagement><site>`.
-- Một dự án có thể dùng repository lưu JAR và host website ở **hai hệ thống hoàn toàn khác nhau**.
-- `mvn site` **không tương đương** với `mvn deploy`, cũng **không tự đẩy HTML** ra mạng.
+- `mvn deploy` by default publishes **POM/JAR/WAR artifacts** to an artifact repository per `<distributionManagement><repository>` and its corresponding workflow.
+- `mvn site-deploy` executes the **site lifecycle up to the `site-deploy` phase**, which can publish the **HTML site** to the address in `<distributionManagement><site>`.
+- A project may use one repository to store JARs and host the website on **two completely different systems**.
+- `mvn site` **is not equivalent** to `mvn deploy`, nor does it **automatically push HTML** over the network.
 
-### Sơ đồ ba lifecycle
+### Three-Lifecycle Diagram
 
 ~~~text
 Maven default:
@@ -54,77 +54,77 @@ Maven clean:
 Maven site:
   pre-site -> site -> post-site -> site-deploy
                          |
-                         +-- Khi dừng ở phase "site" thì chưa deploy
+                         +-- Stopping at the "site" phase does not deploy yet
 ~~~
 
-Mỗi lifecycle có semantics riêng. Khi gõ `mvn site`, Maven chạy các phase site lifecycle **từ đầu đến site**, không tự chạy `post-site` hay `site-deploy`. Khi gõ `mvn site-deploy`, Maven chạy qua các phase **đến site-deploy**, bao gồm các phase trước đó.
+Each lifecycle has its own semantics. When you type `mvn site`, Maven runs the site lifecycle phases **from the beginning up to `site`**, without automatically running `post-site` or `site-deploy`. When you type `mvn site-deploy`, Maven runs through the phases **up to `site-deploy`**, including the preceding phases.
 
-**Không lấy tên goal trùng phase làm bằng chứng chúng là cùng một thao tác.** `site:site` là một **plugin goal**, còn `site` là một **lifecycle phase**. Chúng có liên hệ do Maven binding, nhưng không hoàn toàn tương đương về các phase đã được thực thi.
+**Do not treat a goal name matching a phase name as proof that they are the same operation.** `site:site` is a **plugin goal**, whereas `site` is a **lifecycle phase**. They are related through Maven binding, but are not completely equivalent in terms of the phases executed.
 
-## 3. Bốn phase của site lifecycle
+## 3. Four Phases of the Site Lifecycle
 
 ### `pre-site`
 
-Dành cho những bước cần trước khi sinh site: chuẩn bị tài liệu do công cụ khác tạo, xác nhận nội dung, sinh dữ liệu đầu vào, hoặc kiểm tra điều kiện môi trường. Maven core **không bắt buộc phải chạy một goal riêng** ở phase này nếu POM không bind gì thêm.
+Intended for steps needed before generating the site: preparing documentation generated by other tools, validating content, generating input data, or checking environment prerequisites. Maven core **does not require running a separate goal** in this phase if the POM binds nothing extra.
 
-**Ví dụ ý tưởng:** một plugin được cấu hình sinh tài liệu API dạng nguồn Doxia trước khi Site Plugin render. Đừng tự cho rằng `mvn site` luôn biên dịch Java hay chạy test trong phase này.
+**Conceptual example:** a plugin is configured to generate API documentation in Doxia source format before Site Plugin renders it. Do not assume `mvn site` always compiles Java or runs tests in this phase.
 
 ### `site`
 
-Là phase tạo website. Trong Maven 3, phase này được binding tới goal của Maven Site Plugin để render tài liệu và báo cáo theo POM. Đầu ra mặc định nằm dưới `${project.reporting.outputDirectory}`, thông thường **`target/site`**.
+The phase that creates the website. In Maven 3, this phase is bound to a Maven Site Plugin goal to render documentation and reports according to the POM. Default output resides under `${project.reporting.outputDirectory}`, typically **`target/site`**.
 
-Maven xử lý nội dung trong `src/site` (nếu có), áp `site.xml`, chạy reporting goals và tạo HTML. Những report plugins khác nhau có thể yêu cầu source, class files hoặc kết quả test đã tồn tại. **`mvn site` không đồng nghĩa đã chạy `mvn test` hoặc `mvn verify`**.
+Maven processes content in `src/site` (if present), applies `site.xml`, runs reporting goals, and generates HTML. Different report plugins may require source files, class files, or existing test results. **`mvn site` does not mean `mvn test` or `mvn verify` was executed**.
 
 ### `post-site`
 
-Dành cho công việc **sau khi sinh site nhưng trước khi publish**, chẳng hạn kiểm tra broken links, thêm metadata đã duyệt, audit HTML, hoặc chuẩn bị gói upload. Nếu không có goal được bind thì phase này không tự sinh thêm công việc.
+Intended for work **after site generation but before publishing**, such as checking broken links, adding approved metadata, auditing HTML, or preparing an upload bundle. If no goal is bound, this phase produces no extra work.
 
-**Cần chú ý:** thông thường `mvn site` dừng **trước post-site**. Muốn kiểm chứng riêng cả post-site mà không deploy có thể dùng `mvn post-site`, nhưng chỉ khi biết các goal đã bind ở đó và chúng không tạo side effects ngoài ý muốn.
+**Note:** normally `mvn site` stops **before `post-site`**. To verify `post-site` as well without deploying, you can run `mvn post-site`, but only if you know which goals are bound there and that they produce no unintended side effects.
 
 ### `site-deploy`
 
-Phase thực hiện công việc xuất bản site. Với binding của site lifecycle, Maven Site Plugin có goal `site:deploy`, dùng đích site URL trong `<distributionManagement>` và giao thức được Maven Wagon/provider hỗ trợ.
+The phase that performs site publishing. With the site lifecycle binding, Maven Site Plugin provides the `site:deploy` goal, using the site URL destination in `<distributionManagement>` and a protocol supported by Maven Wagon/provider.
 
-**Đây là thao tác có thể ghi dữ liệu ra hệ thống ngoài.** Không dùng `mvn site-deploy` chỉ để xem site trên máy, không chạy trên repository/job chưa được phép publish.
+**This operation can write data to external systems.** Do not use `mvn site-deploy` just to preview the site locally, and do not run it on repositories/jobs not authorized to publish.
 
-### Bảng ghi nhớ
+### Quick Reference Table
 
-| Lệnh | Điều gì xảy ra? | Có publish site không? |
+| Command | What happens? | Publishes the site? |
 | --- | --- | --- |
-| `mvn site` | Chạy site lifecycle tới phase `site`. | **Không**. |
-| `mvn post-site` | Chạy tới `post-site`, gồm sinh site trước đó. | **Không**, trừ side effects tùy biến ở các goal đã bind. |
-| `mvn site-deploy` | Chạy site lifecycle tới `site-deploy`. | **Có thể có**, nếu đích/credentials/protocol hợp lệ. |
-| `mvn site:site` | Gọi trực tiếp Site Plugin goal. | **Không**. |
-| `mvn site:deploy` | Gọi trực tiếp goal deploy trên output site đã có. | **Có thể có**, không tự là quy trình build/site đầy đủ. |
-| `mvn clean site` | Dọn `target`, sau đó sinh site mới. | **Không**. |
-| `mvn verify site` | Chạy build/test/verify rồi sinh site trong cùng lệnh Maven. | **Không**. |
+| `mvn site` | Runs site lifecycle up to phase `site`. | **No**. |
+| `mvn post-site` | Runs up to `post-site`, including prior site generation. | **No**, unless custom bound goals have side effects. |
+| `mvn site-deploy` | Runs site lifecycle up to `site-deploy`. | **Possibly yes**, if destination/credentials/protocol are valid. |
+| `mvn site:site` | Invokes Site Plugin goal directly. | **No**. |
+| `mvn site:deploy` | Invokes deploy goal directly on existing site output. | **Possibly yes**, not automatically a full build/site flow. |
+| `mvn clean site` | Cleans `target`, then generates a fresh site. | **No**. |
+| `mvn verify site` | Runs build/test/verify then generates site in the same Maven command. | **No**. |
 
-**Cẩn trọng với `mvn post-site`:** lệnh không tự thực thi default lifecycle `verify`; nếu có reporting goal cần kết quả test thì hãy chủ động tạo các kết quả đó trước.
+**Be careful with `mvn post-site`:** the command does not automatically execute default lifecycle `verify`; if a reporting goal needs test results, proactively generate those results beforehand.
 
-## 4. Site Plugin: các goal liên quan nhưng không giống nhau
+## 4. Site Plugin: Related Goals That Are Not Identical
 
-| Goal | Vai trò | Khi dùng |
+| Goal | Role | When to use |
 | --- | --- | --- |
-| **`site:site`** | Sinh site cho project. | Gọi trực tiếp nếu không cần những execution ở `pre-site`. |
-| **`site:run`** | Dựng web server để preview, render theo yêu cầu. | Vòng lặp chỉnh sửa tài liệu trên máy phát triển. |
-| **`site:stage`** | Tạo cây site staging **cục bộ** theo site URL và cấu trúc module. | Kiểm tra liên kết/cây URL trước publish. |
-| **`site:stage-deploy`** | Gửi site đến một URL staging/mock dùng Wagon. | Chỉ khi môi trường staging được phép ghi. |
-| **`site:deploy`** | Đẩy site tới địa chỉ đã cấu hình trong distributionManagement. | Bước phát hành có phê duyệt. |
-| **`site:effective-site`** | Hiển thị site descriptor hiệu lực sau inheritance/interpolation. | Chẩn đoán menu/skin/site inheritance. |
-| **`site:attach-descriptor`** | Gắn descriptor vào artifacts được install/deploy để hỗ trợ site inheritance. | Site chung cho nhiều module/parent theo thiết kế. |
-| **`site:jar`** | Đóng gói website thành JAR để lưu trữ/phân phối dưới dạng artifact. | Khi tổ chức muốn lưu site qua artifact repository. |
+| **`site:site`** | Generates the site for a project. | Invoke directly if executions in `pre-site` are not needed. |
+| **`site:run`** | Starts a web server for preview, rendering on demand. | Documentation editing loop on a developer machine. |
+| **`site:stage`** | Builds a **local** staging site tree matching the site URL and module structure. | Checking links/URL tree before publishing. |
+| **`site:stage-deploy`** | Sends the site to a staging/mock URL using Wagon. | Only when the staging environment is permitted for writes. |
+| **`site:deploy`** | Pushes the site to the address configured in `distributionManagement`. | Approved release step. |
+| **`site:effective-site`** | Displays the effective site descriptor after inheritance/interpolation. | Diagnosing menu/skin/site inheritance. |
+| **`site:attach-descriptor`** | Attaches the descriptor to installed/deployed artifacts to support site inheritance. | Shared site for multiple modules/parents by design. |
+| **`site:jar`** | Packages the website into a JAR for archiving/distributing as an artifact. | When an organization wants to store the site via an artifact repository. |
 
-`site:stage` **không phải deploy production**, nhưng nó cần dữ liệu URL/structure phù hợp; thường dùng sau `mvn site`, đặc biệt hữu ích với site đa module. `site:stage-deploy` khác vì có thể gửi nội dung tới một **đích staging từ xa**. Không coi hai goal này là từ đồng nghĩa.
+`site:stage` **is not a production deploy**, though it requires appropriate URL/structure data; it is typically used after `mvn site` and is especially useful for multi-module sites. `site:stage-deploy` differs because it can send content to a **remote staging destination**. Do not treat these two goals as synonyms.
 
-Một số goal phụ thuộc phiên bản Site Plugin; hãy đối chiếu đúng **plugin version** mà dự án pin trong POM. Ví dụ dưới dùng **Maven Site Plugin 3.12.1** thuộc nhánh ổn định của Maven 3, không khẳng định là bản mới nhất hiện tại.
+Some goals depend on the Site Plugin version; check the exact **plugin version** pinned by the project in the POM. The examples below use **Maven Site Plugin 3.12.1** from the stable Maven 3 branch, without claiming it is the latest version available today.
 
-## 5. Phân biệt `<build>` với `<reporting>`
+## 5. Distinguishing `<build>` from `<reporting>`
 
-Đây là nguồn nhầm lẫn phổ biến khi thêm báo cáo.
+This is a common source of confusion when adding reports.
 
 ### `<build><plugins>`
 
-Khai báo plugin tham gia **quy trình build**, có thể bind executions vào phases và cấu hình goals. Ví dụ Site Plugin được chốt version:
+Declares plugins participating in the **build workflow**, allowing executions to be bound to phases and goals to be configured. For example, Site Plugin with a pinned version:
 
 ~~~xml
 <build>
@@ -138,11 +138,11 @@ Khai báo plugin tham gia **quy trình build**, có thể bind executions vào p
 </build>
 ~~~
 
-Đây là **đoạn POM minh họa**, không phải file độc lập. Site Plugin dùng để render site; việc khai báo nó ở build không tự động làm `mvn test` sinh HTML.
+This is an **illustrative POM snippet**, not a standalone file. Site Plugin is used to render the site; declaring it in `build` does not automatically cause `mvn test` to generate HTML.
 
 ### `<reporting><plugins>`
 
-Khai báo **report plugins** để Site Plugin biết những báo cáo nào cần render vào website:
+Declares **report plugins** so Site Plugin knows which reports to render into the website:
 
 ~~~xml
 <reporting>
@@ -165,25 +165,25 @@ Khai báo **report plugins** để Site Plugin biết những báo cáo nào c�
 </reporting>
 ~~~
 
-**`maven-project-info-reports-plugin`** tạo trang tổng quan dự án, dependencies và plugins bằng metadata từ POM. Các reports được chọn **không tự trở thành dependencies của ứng dụng** và cũng không thay runtime classpath.
+**`maven-project-info-reports-plugin`** creates project summary, dependencies, and plugins pages using metadata from the POM. Selected reports **do not automatically become application dependencies** and do not alter the runtime classpath.
 
-Lựa chọn `<reportSets>` tránh chạy tất cả reporting goals một cách vô ý; hữu ích khi một report plugin có **aggregate** và **non-aggregate** goals với chi phí/đầu ra khác nhau.
+Selecting `<reportSets>` avoids accidentally running all reporting goals; this is useful when a report plugin has **aggregate** and **non-aggregate** goals with different costs/outputs.
 
-Nếu muốn thêm **Javadoc**, **JXR**, **Surefire Report**, **Checkstyle**, **PMD** hoặc **JaCoCo** lên site, phải chọn report plugin tương ứng và cấu hình goal/phạm vi phù hợp. Đừng giả định mọi thứ tự xuất hiện chỉ vì Java project có tests.
+If you want to add **Javadoc**, **JXR**, **Surefire Report**, **Checkstyle**, **PMD**, or **JaCoCo** to the site, you must choose the corresponding report plugin and configure the appropriate goal/scope. Do not assume everything appears automatically just because a Java project has tests.
 
-## 6. Một dự án Java 17 hoàn chỉnh để thử site lifecycle
+## 6. A Complete Java 17 Project to Test the Site Lifecycle
 
-Bài thực hành tạo một project Maven đơn module, có:
+This hands-on lab creates a single-module Maven project with:
 
-- Mã Java 17 đơn giản và một JUnit Jupiter test.
-- Trang chủ **Markdown** và trang hướng dẫn.
-- `site.xml` khai báo navigation và **skin**.
-- Project Info reports tạo summary/dependencies/plugins.
-- `maven-site-plugin:3.12.1`, `maven-fluido-skin:1.11.2` và `maven-project-info-reports-plugin:3.5.0` được pin để tránh mặc định thay đổi.
+- Simple Java 17 code and one JUnit Jupiter test.
+- A **Markdown** homepage and a guide page.
+- `site.xml` declaring navigation and a **skin**.
+- Project Info reports generating summary/dependencies/plugins.
+- `maven-site-plugin:3.12.1`, `maven-fluido-skin:1.11.2`, and `maven-project-info-reports-plugin:3.5.0` pinned to avoid shifting defaults.
 
-**Yêu cầu chạy:** Maven 3.x thích hợp, JDK 17+ và Maven repository truy cập được các artifact đã chốt. Ví dụ không deploy lên mạng và không dùng dữ liệu bí mật.
+**Requirements to run:** compatible Maven 3.x, JDK 17+, and a Maven repository able to reach the pinned artifacts. The example does not deploy over the network and does not use secret data.
 
-Cấu trúc project:
+Project structure:
 
 ~~~text
 site-lifecycle-demo/
@@ -200,9 +200,9 @@ site-lifecycle-demo/
             └── guide.md
 ~~~
 
-**Không thêm `target/site` vào source control như một bản tài liệu nguồn.** Đây là output được tạo từ POM và `src/site`; CI có thể giữ làm artifact để duyệt hoặc publish có kiểm soát.
+**Do not commit `target/site` to source control as a documentation source.** It is output generated from the POM and `src/site`; CI can retain it as an artifact for review or controlled publishing.
 
-### 6.1. `pom.xml` đầy đủ
+### 6.1. Complete `pom.xml`
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -217,7 +217,7 @@ site-lifecycle-demo/
     <packaging>jar</packaging>
 
     <name>Site Lifecycle Demo</name>
-    <description>Ví dụ Maven Site và báo cáo dự án</description>
+    <description>Maven Site and project reports example</description>
 
     <properties>
         <maven.compiler.release>17</maven.compiler.release>
@@ -275,19 +275,19 @@ site-lifecycle-demo/
 </project>
 ~~~
 
-### Vì sao POM này hữu ích?
+### Why Is This POM Useful?
 
-1. `project.build.sourceEncoding=UTF-8` và `project.reporting.outputEncoding=UTF-8` giảm nguy cơ lỗi dấu tiếng Việt khi đọc Markdown hoặc ghi HTML.
-2. Site Plugin được khai báo **ở build/plugins** với version cố định.
-3. Reporting Plugin nằm **ở reporting/plugins** với ba goals cụ thể, không phải ở application dependencies.
-4. JUnit Jupiter có scope `test` để không đưa thư viện kiểm thử vào runtime artifact.
-5. Compiler/Surefire Plugin được pin để khi `mvn verify` chạy, kết quả không phụ thuộc phiên bản plugin mặc định từ môi trường.
-6. **POM không có `<distributionManagement><site>`**, vì bài học chỉ tạo site nội bộ; lệnh `mvn site` an toàn hơn việc vô ý publish từ một demo.
-7. POM cũng không bind `site:site` vào phase `package`: site lifecycle đã là một lifecycle riêng; người dùng chủ động chọn khi nào tạo tài liệu.
+1. `project.build.sourceEncoding=UTF-8` and `project.reporting.outputEncoding=UTF-8` reduce the risk of corrupted Vietnamese diacritics when reading Markdown or writing HTML.
+2. Site Plugin is declared **in `build/plugins`** with a fixed version.
+3. Reporting Plugin resides **in `reporting/plugins`** with three specific goals, not in application dependencies.
+4. JUnit Jupiter has `test` scope so the testing library is not included in the runtime artifact.
+5. Compiler/Surefire Plugins are pinned so that when `mvn verify` runs, results do not depend on environment default plugin versions.
+6. **The POM has no `<distributionManagement><site>`**, because the lesson only builds a local site; `mvn site` is safer than accidentally publishing from a demo.
+7. The POM also does not bind `site:site` to the `package` phase: the site lifecycle is a separate lifecycle; users explicitly choose when to generate documentation.
 
-Các plugin và skin versions chỉ là **baseline được chốt cho bài học**, không phải khẳng định chúng mới nhất. Khi áp dụng dự án thật, cần chọn những versions được tổ chức hỗ trợ và kiểm chứng compatibility giữa Site Plugin, skin, Doxia, reporting plugins và Maven/JDK.
+Plugin and skin versions are only a **pinned baseline for the lesson**, not a claim that they are the latest. When applying to a real project, choose versions supported by your organization and verify compatibility among Site Plugin, skin, Doxia, reporting plugins, and Maven/JDK.
 
-## 7. Java 17 và unit test cho dự án mẫu
+## 7. Java 17 and Unit Test for the Sample Project
 
 ### 7.1. `src/main/java/vn/example/site/SiteGreeting.java`
 
@@ -308,20 +308,20 @@ public final class SiteGreeting {
 }
 ~~~
 
-Class không có dependencies ngoài JDK. Khi chạy:
+The class has no dependencies outside the JDK. When running:
 
 ~~~bash
 mvn -B -ntp clean verify
 java -cp target/classes vn.example.site.SiteGreeting
 ~~~
 
-stdout **chính xác của riêng lệnh Java** là:
+the **exact stdout of the Java command alone** is:
 
 ~~~text
 Maven Site: OK
 ~~~
 
-`mvn verify` **không tự gọi main**. Lệnh Java cuối chạy class đã biên dịch từ `target/classes`; phần tạo HTML site là bước khác.
+`mvn verify` **does not automatically invoke `main`**. The final Java command runs the compiled class from `target/classes`; HTML site generation is a separate step.
 
 ### 7.2. `src/test/java/vn/example/site/SiteGreetingTest.java`
 
@@ -340,13 +340,13 @@ class SiteGreetingTest {
 }
 ~~~
 
-Unit test này chạy trong default lifecycle tại phase `test` qua Surefire. Chạy `mvn site` riêng **không bảo đảm test đã được chạy**; nếu muốn site có những báo cáo dựa vào test results, hãy chạy default lifecycle trước.
+This unit test runs in the default lifecycle during the `test` phase via Surefire. Running `mvn site` alone **does not guarantee tests were executed**; if you want the site to include reports based on test results, run the default lifecycle first.
 
-**Một số report plugins** có thể đọc kết quả test, phân tích classes, source files hoặc bytecode; khi cần, cấu hình đúng plugin và thứ tự build, không coi tất cả report goals chỉ đọc POM.
+**Some report plugins** may read test results, analyze classes, source files, or bytecode; when needed, configure the proper plugin and build order rather than assuming all report goals only read the POM.
 
-## 8. Site descriptor: `src/site/site.xml`
+## 8. Site Descriptor: `src/site/site.xml`
 
-Tạo file:
+Create the file:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -362,116 +362,116 @@ Tạo file:
     </skin>
 
     <body>
-        <menu name="Tài liệu">
-            <item name="Trang chủ" href="index.html"/>
-            <item name="Hướng dẫn" href="guide.html"/>
+        <menu name="Documentation">
+            <item name="Home" href="index.html"/>
+            <item name="Guide" href="guide.html"/>
         </menu>
         <menu ref="reports"/>
     </body>
 </site>
 ~~~
 
-### Giải thích
+### Explanation
 
-- `site.xml` mô tả **navigation, skin và presentation**, không phải source content của trang chủ.
-- `<skin>` xác định artifact skin được tải để render HTML. Với Site Plugin 3.12.1, **Fluido Skin 1.11.2** thuộc dòng 1.x tương thích, không trộn bừa với Fluido Skin 2.1.0 được thiết kế cho các Site Plugin mới hơn.
-- `<menu name="Tài liệu">` chứa links tới các trang do người viết tạo.
-- `<menu ref="reports"/>` để Site Renderer chèn menu của các report đã sinh. Nếu không có báo cáo phù hợp, không nên kỳ vọng menu chứa những trang chưa được tạo.
-- `href="index.html"` và `href="guide.html"` liên hệ trực tiếp tới những Markdown files trong mục tiếp theo, **không dùng đuôi `.md` trong link HTML đầu ra**.
-- XML dùng `UTF-8` để giữ tên menu tiếng Việt; cần kiểm tra build trên môi trường CI với encoding phù hợp.
+- `site.xml` describes **navigation, skin, and presentation**, not the homepage source content.
+- `<skin>` specifies the skin artifact downloaded to render HTML. For Site Plugin 3.12.1, **Fluido Skin 1.11.2** belongs to the compatible 1.x line; do not blindly mix it with Fluido Skin 2.1.0, which is designed for newer Site Plugins.
+- `<menu name="Documentation">` holds links to author-created pages.
+- `<menu ref="reports"/>` lets Site Renderer insert the menu of generated reports. If no suitable reports exist, do not expect the menu to contain pages that were not generated.
+- `href="index.html"` and `href="guide.html"` correspond directly to the Markdown files in the next section; **do not use the `.md` extension in output HTML links**.
+- XML uses `UTF-8` to preserve Unicode menu names; check CI builds with appropriate encoding.
 
-**Không dùng placeholder `${reports}` cũ** trong site.xml; cú pháp menu reference `ref="reports"` rõ ràng hơn và là cách được tài liệu Site Plugin khuyến nghị.
+**Do not use the legacy `${reports}` placeholder** in `site.xml`; the `ref="reports"` menu reference syntax is clearer and is the approach recommended by Site Plugin documentation.
 
-Với site đa module, có thể thêm `<menu ref="modules"/>` nếu các module sites thực sự được tạo và staging/deployment URLs cấu hình đúng. Đừng thêm links tới module chưa tồn tại.
+For multi-module sites, you can add `<menu ref="modules"/>` if module sites are actually generated and staging/deployment URLs are configured properly. Do not add links to nonexistent modules.
 
-## 9. Trang chủ Markdown: `src/site/markdown/index.md`
+## 9. Markdown Homepage: `src/site/markdown/index.md`
 
 ~~~markdown
 # Site Lifecycle Demo
 
-Trang tài liệu được sinh từ Markdown bằng Maven Site Plugin.
+Documentation page generated from Markdown by Maven Site Plugin.
 
-## Bắt đầu
+## Getting Started
 
-Ứng dụng Java 17 in ra thông báo `Maven Site: OK`.
+The Java 17 application prints the message `Maven Site: OK`.
 
-Để kiểm tra mã nguồn:
+To check the source code:
 
 ```bash
 mvn clean verify
 java -cp target/classes vn.example.site.SiteGreeting
 ```
 
-## Điều hướng
+## Navigation
 
-- [Hướng dẫn chạy](guide.html)
-- Các báo cáo project nằm trong menu **Project Reports** nếu được tạo.
+- [Usage guide](guide.html)
+- Project reports are located in the **Project Reports** menu if generated.
 
-## Phạm vi
+## Scope
 
-Website này là tài liệu tĩnh, không phải ứng dụng web server
-và không cần publish lên máy chủ để xem nội bộ.
+This website is static documentation, not a web server application,
+and does not need to be published to a server for local viewing.
 ~~~
 
-**Đây là nội dung nguyên văn của một file `.md`**, không phải lệnh shell và không cần copy các dấu `~~~markdown` bao ngoài vào file. Doxia đọc Markdown tại `src/site/markdown/index.md` và tạo **`target/site/index.html`**.
+**This is the verbatim content of an `.md` file**, not shell commands, and you should not copy the outer `~~~markdown` fences into the file. Doxia reads Markdown at `src/site/markdown/index.md` and creates **`target/site/index.html`**.
 
-Dùng Markdown headings/link/code fences giúp nội dung dễ đọc trong cả repository và website. Với cú pháp Markdown nâng cao (tables, Mermaid, plugins mở rộng...), hãy kiểm tra Doxia parser của phiên bản Site Plugin thực tế; **không mặc định mọi extension của GitHub Flavored Markdown đều được hỗ trợ y hệt**.
+Using Markdown headings/links/code fences keeps content readable in both the repository and the website. For advanced Markdown syntax (tables, Mermaid, extended plugins...), check the Doxia parser of the actual Site Plugin version; **do not assume every GitHub Flavored Markdown extension is supported identically**.
 
-## 10. Trang thứ hai: `src/site/markdown/guide.md`
+## 10. Second Page: `src/site/markdown/guide.md`
 
 ~~~markdown
-# Hướng dẫn sử dụng
+# Usage Guide
 
-## Yêu cầu
+## Requirements
 
-- Java 17 hoặc mới hơn.
-- Maven tương thích với những plugin đã được chốt trong `pom.xml`.
+- Java 17 or newer.
+- Maven compatible with the plugins pinned in `pom.xml`.
 
-## Lệnh chạy
+## Run Commands
 
 ```bash
 mvn clean verify site
 java -cp target/classes vn.example.site.SiteGreeting
 ```
 
-## Kết quả
+## Output
 
-Lệnh Java in:
+The Java command prints:
 
 ```text
 Maven Site: OK
 ```
 
-## Kiểm tra tài liệu
+## Checking the Documentation
 
-Mở file `target/site/index.html` hoặc dùng một local HTTP server
-để xem trang chủ, menu và các báo cáo.
+Open `target/site/index.html` or use a local HTTP server
+to inspect the homepage, menu, and reports.
 
-Quay về [trang chủ](index.html).
+Return to [home](index.html).
 ~~~
 
-Doxia chuyển file thành `target/site/guide.html`. Các liên kết tới `index.html`/`guide.html` được viết theo **đường dẫn đầu ra**. Không dùng `<a href="src/site/markdown/guide.md">` vì cấu trúc source không phải cấu trúc website sau render.
+Doxia converts the file to `target/site/guide.html`. Links to `index.html`/`guide.html` are written using **output paths**. Do not use `<a href="src/site/markdown/guide.md">` because the source structure is not the rendered website structure.
 
-**Khi xem bằng `file://`, một số CSS/scripts hoặc link tương đối có thể khác so với host HTTP.** Có thể dùng `site:run` hoặc một static HTTP server cục bộ để kiểm tra hành vi trang trong môi trường gần thực tế, nhưng không cần deploy production.
+**When viewing via `file://`, some CSS/scripts or relative links may behave differently than on an HTTP host.** You can use `site:run` or a local static HTTP server to test page behavior in a near-real environment, without needing production deployment.
 
-## 11. Sinh site lần đầu và kiểm tra đầu ra
+## 11. Generating the Site for the First Time and Verifying Output
 
-Ở thư mục root chứa POM:
+In the root directory containing the POM:
 
 ~~~bash
 mvn --version
 mvn -B -ntp clean verify site
 ~~~
 
-Lệnh trên thực thi:
+This command executes:
 
-1. **`clean`** dọn output build cũ.
-2. **`verify`** chạy default lifecycle (trong đó có compile, unit test, package và những goals đã bind).
-3. **`site`** chạy site lifecycle tới phase `site` để sinh HTML.
+1. **`clean`** cleans old build outputs.
+2. **`verify`** runs the default lifecycle (including compile, unit tests, package, and bound goals).
+3. **`site`** runs the site lifecycle up to the `site` phase to generate HTML.
 
-**Không giả định Maven chạy site ngay sau mỗi `mvn verify`** khi người dùng không yêu cầu phase `site` hoặc không cấu hình execution tương ứng.
+**Do not assume Maven runs `site` automatically after every `mvn verify`** when the user has not requested the `site` phase or configured a corresponding execution.
 
-Những file cần kiểm tra:
+Files to verify:
 
 ~~~text
 target/classes/vn/example/site/SiteGreeting.class
@@ -479,12 +479,12 @@ target/surefire-reports/...
 target/site/index.html
 target/site/guide.html
 target/site/css/...
-target/site/... các Project Info reports
+target/site/... Project Info reports
 ~~~
 
-Dấu `...` ở đây có nghĩa **nhiều file thực tế tùy phiên bản/report configuration**, không phải tên file phải được tạo. Việc có CSS/images còn phụ thuộc skin và output được render.
+The `...` here means **multiple actual files depending on version/report configuration**, not a literal filename that must be created. Whether CSS/images exist also depends on the skin and rendered output.
 
-### Lệnh kiểm tra file tối thiểu
+### Minimal File Verification Commands
 
 **Linux/macOS:**
 
@@ -502,74 +502,74 @@ Test-Path target\site\guide.html
 Get-ChildItem target\site
 ~~~
 
-Trên PowerShell, `Test-Path` trả **`True`** khi file tồn tại; đây là điều kiện kiểm tra, không phải log Maven cố định. Nếu báo `False`, xem `mvn site` có thật sự thành công không và các file có được đặt đúng đường dẫn `src/site/markdown` hay không.
+In PowerShell, `Test-Path` returns **`True`** when the file exists; this is a verification condition, not a fixed Maven log. If it reports `False`, check whether `mvn site` actually succeeded and whether the files were placed under the right `src/site/markdown` path.
 
-**Không lấy thông báo `BUILD SUCCESS` làm bằng chứng mọi trang đều có nội dung đúng.** Cần mở trang, kiểm tra menu, tiêu đề, các link và dữ liệu báo cáo.
+**Do not take `BUILD SUCCESS` as proof that all pages have the right content.** You need to open the pages and inspect menus, titles, links, and report data.
 
-## 12. `mvn site` khác với `mvn site:site` thế nào?
+## 12. How Does `mvn site` Differ from `mvn site:site`?
 
-Một lệnh dùng **tên phase**:
+One command uses a **phase name**:
 
 ~~~bash
 mvn -B -ntp site
 ~~~
 
-Maven đi qua các phase trước đó trong **site lifecycle**, bao gồm `pre-site`, rồi gọi goal được bind tại phase `site`.
+Maven walks through preceding phases in the **site lifecycle**, including `pre-site`, and then invokes the goal bound to the `site` phase.
 
-Một lệnh gọi trực tiếp goal:
+A command invoking the goal directly:
 
 ~~~bash
 mvn -B -ntp site:site
 ~~~
 
-thì Maven yêu cầu Site Plugin chạy goal `site`. Nó **không tự chạy những goals chỉ được bind ở `pre-site`**.
+asks Site Plugin directly to run the `site` goal. It **does not automatically run goals bound only to `pre-site`**.
 
-Trong POM demo chưa bind công việc ở `pre-site`, hai lệnh có thể tạo site tương tự. Nhưng trong dự án thật có bước chuẩn bị tài liệu, sinh API docs hoặc kiểm tra dữ liệu ở `pre-site`, gọi trực tiếp `site:site` có thể bỏ qua những bước này.
+In the demo POM, where nothing is bound to `pre-site`, the two commands may produce a similar site. However, in a real project that has documentation preparation, API docs generation, or data checks in `pre-site`, calling `site:site` directly may skip those steps.
 
-### Khi chạy goal trực tiếp, lưu ý prefix resolution
+### When Running a Goal Directly, Watch Out for Prefix Resolution
 
-Nếu không pin plugin version, Maven có thể chọn Site Plugin version qua pluginManagement, parent hoặc cơ chế resolve khác. POM demo pin `3.12.1` ở build/plugins, nên cả lệnh phase và goal gắn với project sẽ dùng version được cấu hình.
+If a plugin version is not pinned, Maven may resolve the Site Plugin version via `pluginManagement`, a parent POM, or other resolution mechanisms. The demo POM pins `3.12.1` in `build/plugins`, so both the phase command and the project-bound goal use the configured version.
 
-Khi cần kiểm chứng chính xác plugin, gọi goal với **tọa độ đầy đủ**:
+When you need to verify the exact plugin, invoke the goal with its **full coordinates**:
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-site-plugin:3.12.1:site
 ~~~
 
-**Không lấy phiên bản từ ví dụ khác làm mặc định cho dự án của mình**. Với Site Plugin 4.x/migration mới, các yêu cầu và defaults có thể khác; xem migration guide trước khi đổi major version.
+**Do not take versions from other examples as defaults for your own project.** For Site Plugin 4.x/newer migrations, requirements and defaults may differ; check the migration guide before changing major versions.
 
-## 13. `mvn site` không tự biên dịch hoặc chạy unit test
+## 13. `mvn site` Does Not Automatically Compile or Run Unit Tests
 
-Đây là hiểu nhầm có hậu quả thực tế. Site lifecycle độc lập với default lifecycle. Khi chạy:
+This is a misconception with real consequences. The site lifecycle is independent of the default lifecycle. When running:
 
 ~~~bash
 mvn -B -ntp site
 ~~~
 
-Maven **không mặc nhiên chạy** toàn bộ `compile`, `test`, `package` và `verify`. Một report plugin có thể đọc POM mà không cần build, nhưng báo cáo Javadoc/JXR/Test/Coverage có thể cần source, compiled classes hoặc test output.
+Maven **does not implicitly run** all of `compile`, `test`, `package`, and `verify`. A report plugin may read the POM without building, while Javadoc/JXR/Test/Coverage reports may require sources, compiled classes, or test outputs.
 
-Vì vậy, với site có báo cáo dựa trên trạng thái build:
+Therefore, for a site containing reports based on build state:
 
 ~~~bash
 mvn -B -ntp clean verify site
 ~~~
 
-là lựa chọn minh bạch. Điều này vẫn **không deploy** site. Trong CI nhiều jobs, nếu `verify` và `site` chạy ở hai job khác nhau, phải chuyển đủ reports/artifacts một cách rõ ràng; một job sạch không tự đọc được `target/surefire-reports` của job trước.
+is a transparent choice. This still **does not deploy** the site. In multi-job CI pipelines, if `verify` and `site` run in two different jobs, all necessary reports/artifacts must be transferred explicitly; a clean job cannot automatically read `target/surefire-reports` from a previous job.
 
-### Các câu hỏi trước khi gọi site trong CI
+### Questions Before Calling `site` in CI
 
-- Project cần những báo cáo nào? Chúng lấy dữ liệu từ POM, source, class files hay test results?
-- Test có thật sự chạy, hay `-DskipTests`/profile đang bỏ qua?
-- Các report plugins có tương thích JDK/Maven/Site Plugin đang dùng không?
-- Có report aggregate nhiều modules không? Nó có chạy sai phạm vi/lặp nhiều lần không?
-- CI giữ lại `target/site` như artifact hay publish tới site host?
-- Nội dung được generate có vô tình chứa credentials, internal URLs hoặc metadata không được phép công khai?
+- Which reports does the project need? Do they pull data from the POM, sources, class files, or test results?
+- Did tests actually run, or did `-DskipTests`/a profile skip them?
+- Are the report plugins compatible with the JDK/Maven/Site Plugin in use?
+- Are there multi-module aggregate reports? Could they run at the wrong scope or repeat multiple times?
+- Does CI retain `target/site` as an artifact or publish it to a site host?
+- Could generated content accidentally contain credentials, internal URLs, or metadata not allowed to be public?
 
-**Đừng dùng Site Plugin làm công cụ sửa lỗ hổng chất lượng ứng dụng.** Site render các tài liệu/báo cáo; muốn fail build theo rule chất lượng cần cấu hình các plugin/gates tương ứng và chạy chúng ở đúng phase.
+**Do not use Site Plugin as a tool to fix application quality gaps.** Site renders documentation/reports; to fail a build on quality rules, configure the corresponding plugins/gates and run them in the appropriate phase.
 
-## 14. `src/site`: Doxia nhận những loại tài liệu nào?
+## 14. `src/site`: What Document Types Does Doxia Accept?
 
-Các thư mục theo định dạng thường gặp:
+Common format directories:
 
 ~~~text
 src/site/
@@ -588,13 +588,13 @@ src/site/
     └── custom.css
 ~~~
 
-**APT** (*Almost Plain Text*) là định dạng tài liệu cũ phổ biến của Maven; **FML** thường dùng cho FAQ; **XDoc** là XML của Doxia; **Markdown** được Site Plugin hỗ trợ trong các phiên bản 3.x phù hợp. Các nguồn này được map về thư mục site output, ví dụ `src/site/apt/design.apt` có thể thành `target/site/design.html`.
+**APT** (*Almost Plain Text*) is Maven's older documentation format; **FML** is commonly used for FAQs; **XDoc** is Doxia's XML format; **Markdown** is supported by Site Plugin in compatible 3.x versions. These sources map to the site output directory—for example, `src/site/apt/design.apt` can become `target/site/design.html`.
 
-**Không đặt hai file nguồn có cùng đích HTML** như `apt/index.apt` và `markdown/index.md` mà không có chiến lược xử lý: cả hai cùng hướng tới `index.html`, dễ ghi đè hoặc tạo hành vi khó dự đoán.
+**Do not place two source files with the same HTML target**, such as `apt/index.apt` and `markdown/index.md`, without a handling strategy: both target `index.html`, which easily causes overwrites or unpredictable behavior.
 
-### Static resources
+### Static Resources
 
-Những file được lưu dưới `src/site/resources` thường được đưa vào cây output mà không qua Markdown parser. Ví dụ:
+Files stored under `src/site/resources` are typically copied into the output tree without going through the Markdown parser. For example:
 
 ~~~text
 src/site/resources/images/flow.png
@@ -603,17 +603,17 @@ src/site/resources/images/flow.png
 target/site/images/flow.png
 ~~~
 
-Trong Markdown có thể tham chiếu ảnh theo đường dẫn tương ứng với HTML đã render. **Không coi `src/site/resources` là nơi nhét configuration secrets**; file static có thể xuất hiện trên website sau publish.
+In Markdown, you can reference the image using the path relative to the rendered HTML. **Do not treat `src/site/resources` as a place to stash configuration secrets**; static files can appear on the website after publishing.
 
-### Site renderer không phải trình duyệt
+### Site Renderer Is Not a Browser
 
-Doxia chuyển markup sang HTML; nó không bảo đảm thực thi JavaScript, chụp screenshot hay kiểm tra đường link ngoài. Một site sinh thành công vẫn có thể chứa link 404, ảnh mất hoặc nội dung sai. Cần một bước **post-generation QA** phù hợp.
+Doxia converts markup to HTML; it does not guarantee JavaScript execution, screenshot capture, or external link checking. A site that builds successfully may still contain 404 links, missing images, or incorrect content. An appropriate **post-generation QA** step is needed.
 
-## 15. Report Plugin: cấu hình đúng mục tiêu, tránh report chạy thừa
+## 15. Report Plugin: Configure Specific Targets to Avoid Redundant Reports
 
-Project Info Reports Plugin có nhiều reports: `summary`, `dependencies`, `plugins`, `team`, `scm`, `licenses`, `modules`, `dependency-management`... Tùy mục tiêu dự án, không phải report nào cũng có metadata hữu ích.
+Project Info Reports Plugin has many reports: `summary`, `dependencies`, `plugins`, `team`, `scm`, `licenses`, `modules`, `dependency-management`... Depending on project goals, not every report has useful metadata.
 
-Trong POM demo, `<reportSets>` giới hạn ba report:
+In the demo POM, `<reportSets>` restricts to three reports:
 
 ~~~xml
 <reporting>
@@ -636,44 +636,44 @@ Trong POM demo, `<reportSets>` giới hạn ba report:
 </reporting>
 ~~~
 
-Đây là **đoạn trích từ POM chạy được**, không phải file thứ hai cần tạo.
+This is an **excerpt from the runnable POM**, not a second file to create.
 
-### Vì sao `<reportSets>` có giá trị?
+### Why Is `<reportSets>` Valuable?
 
-- Khi thêm report plugin mà không chọn goals, site generation có thể chạy **mọi reporting goal** của plugin, mất thời gian hoặc cần cấu hình thêm.
-- Một số plugin cung cấp cả report đơn module và report aggregate; nếu không chọn cụ thể có thể tạo outputs trùng/không phù hợp.
-- Có thể cấu hình nhiều reportSets khác nhau nếu report plugin hỗ trợ những tham số độc lập.
-- **Reporting configuration** tách khỏi **build plugin executions**. Một report nhìn đẹp trên website không tự động fail build khi chất lượng code giảm.
+- When adding a report plugin without selecting goals, site generation may run **all reporting goals** of the plugin, taking extra time or requiring additional configuration.
+- Some plugins provide both single-module and aggregate reports; failing to select explicitly can create duplicate/unsuitable outputs.
+- Multiple different `reportSets` can be configured if a report plugin supports independent parameters.
+- **Reporting configuration** is separate from **build plugin executions**. A nice-looking report on the website does not automatically fail the build when code quality drops.
 
-Ví dụ **Maven Javadoc Plugin** có thể được khai báo trong `<reporting>` để tạo API docs, nhưng cần kiểm tra `reportSets` để tránh chạy aggregate Javadoc sai phạm vi. Với coverage như JaCoCo, báo cáo có thể yêu cầu agent/traces từ quá trình test; chỉ thêm một goal báo cáo không sinh dữ liệu coverage.
+For example, **Maven Javadoc Plugin** can be declared in `<reporting>` to generate API docs, but you should check `reportSets` to avoid running aggregate Javadoc at the wrong scope. For coverage such as JaCoCo, the report may require agent/traces from the test run; adding a report goal alone does not produce coverage data.
 
-## 16. Javadoc, Surefire report và code-quality reports
+## 16. Javadoc, Surefire Report, and Code-Quality Reports
 
-Một site dự án thực tế thường muốn nhiều nhóm report:
+A real project site often wants several groups of reports:
 
-| Nhóm | Ví dụ plugin | Điều kiện nguồn dữ liệu |
+| Group | Example plugin | Data source requirements |
 | --- | --- | --- |
-| Thông tin project | Maven Project Info Reports Plugin | POM metadata/dependency resolution. |
-| API docs | Maven Javadoc Plugin | Source Java, classpath/JDK tương thích. |
-| Test results | Maven Surefire Report Plugin | Báo cáo được Surefire tạo; cấu hình report phù hợp. |
-| Source cross-reference | Maven JXR Plugin | Source code và index. |
-| Static analysis | Maven PMD/Checkstyle/SpotBugs integrations | Plugin config, source/compiled classes tùy công cụ. |
-| Coverage | JaCoCo Maven Plugin | Coverage execution data từ test run và goal report. |
+| Project info | Maven Project Info Reports Plugin | POM metadata/dependency resolution. |
+| API docs | Maven Javadoc Plugin | Java sources, compatible classpath/JDK. |
+| Test results | Maven Surefire Report Plugin | Reports generated by Surefire; proper report configuration. |
+| Source cross-reference | Maven JXR Plugin | Source code and index. |
+| Static analysis | Maven PMD/Checkstyle/SpotBugs integrations | Plugin config, sources/compiled classes depending on tool. |
+| Coverage | JaCoCo Maven Plugin | Coverage execution data from test run and report goal. |
 
-**Lưu ý về test reports:** `mvn site` không chạy tests theo default lifecycle; báo cáo Surefire không thể dự đoán “vừa tạo xong” nếu chưa có test run. Dùng `mvn verify site` khi muốn site phản ánh kết quả test hiện tại.
+**Note on test reports:** `mvn site` does not run tests in the default lifecycle; the Surefire report cannot assume "just ran" if no test run occurred. Use `mvn verify site` when you want the site to reflect current test results.
 
-**Lưu ý về chất lượng:** Site Plugin render báo cáo. Nó không tự áp threshold như “line coverage >= 80%”. Muốn chặn PR, cấu hình check/verify goals của plugin phù hợp trong default lifecycle và báo lỗi rõ.
+**Note on quality:** Site Plugin renders reports. It does not automatically enforce thresholds such as "line coverage >= 80%". To block PRs, configure check/verify goals of the appropriate plugins in the default lifecycle and fail clearly.
 
-**Lưu ý về bản quyền/dữ liệu:** Một báo cáo dependency hoặc SCM có thể hiển thị GAV nội bộ, repository URL và thông tin nhóm. Cần phân loại dữ liệu trước khi đưa site lên hosting công khai.
+**Note on licensing/data:** A dependency or SCM report may display internal GAVs, repository URLs, and team details. Classify data before putting a site onto public hosting.
 
-## 17. Site descriptor inheritance và multi-module
+## 17. Site Descriptor Inheritance and Multi-Module
 
-Một reactor nhiều module có thể có:
+A multi-module reactor might look like:
 
 ~~~text
 parent/
 ├── pom.xml                packaging pom; modules: api, app
-├── src/site/site.xml       điều hướng chung, nếu có
+├── src/site/site.xml       shared navigation, if any
 ├── api/
 │   ├── pom.xml
 │   └── src/site/...
@@ -682,16 +682,16 @@ parent/
     └── src/site/...
 ~~~
 
-Có hai mối quan hệ phải phân biệt:
+Two relationships must be distinguished:
 
-1. `<modules>` trong parent aggregator quyết định tập Maven projects được build.
-2. `<parent>` trong child xác định cấu hình POM được **kế thừa**, trong đó có những site/report settings khi được tổ chức đúng.
+1. `<modules>` in the parent aggregator determines the set of Maven projects to build.
+2. `<parent>` in a child defines inherited POM configuration, including site/report settings when structured properly.
 
-Tài liệu site descriptor có thể được kế thừa theo cơ chế riêng của Maven Site. Với Maven 3.x, khi một parent packaging `pom` cần **đính kèm site descriptor để các module khác dùng**, có thể phải bind rõ goal **`site:attach-descriptor`**; đừng giả định Maven tự attach như một số cấu hình cũ.
+Site descriptor documents can be inherited through Maven Site's own mechanism. With Maven 3.x, when a `pom`-packaged parent needs to **attach its site descriptor for other modules to use**, you may need to explicitly bind **`site:attach-descriptor`**; do not assume Maven auto-attaches it as in some older setups.
 
-### Vấn đề links giữa module sites
+### The Issue of Links Between Module Sites
 
-Khi chạy `mvn site` ở reactor đa module, mỗi module có thể sinh ra:
+When running `mvn site` in a multi-module reactor, each module can generate:
 
 ~~~text
 parent/target/site/
@@ -699,72 +699,72 @@ parent/api/target/site/
 parent/app/target/site/
 ~~~
 
-**Đây là đường dẫn trong workspace**, không nhất thiết giống cấu trúc URL thực khi site được deploy. Vì vậy một link “module A → module B” có thể nhìn như hỏng khi mở `target/site/index.html` của từng module trực tiếp.
+**These are workspace paths**, not necessarily matching the actual URL layout when the site is deployed. Thus, a "module A → module B" link may appear broken when opening each module's `target/site/index.html` directly.
 
-`site:stage` tạo cây staging **theo site deployment URL**, giúp kiểm tra relative links giữa các module đúng hơn. Cần cấu hình site URL ở `distributionManagement` và chạy sinh site trước khi staging. Đừng dùng một site staging sai base URL để kết luận link trên host production chắc chắn đúng.
+`site:stage` creates a staging tree **according to the site deployment URL**, helping verify relative links between modules more accurately. You must configure the site URL in `distributionManagement` and run site generation before staging. Do not use a staging site with the wrong base URL to conclude that links on the production host are definitely valid.
 
-### Site của parent và child không phải một HTML duy nhất
+### Parent and Child Sites Are Not a Single HTML Page
 
-Một parent `pom` có thể sinh **site riêng** và các child mỗi module cũng có site. Nếu muốn một trang tổng hợp toàn reactor, cần thiết kế report aggregates, site structure và deployment tree. Không phải cứ có `<modules>` là Site Plugin tự gom toàn bộ nội dung và mọi báo cáo vào một trang `index.html` duy nhất.
+A `pom` parent can generate its **own site**, and each child module also has a site. If you want a single reactor-wide summary page, you need to design aggregate reports, site structure, and deployment tree. Simply having `<modules>` does not cause Site Plugin to merge all content and reports into a single `index.html` page.
 
-## 18. `site:stage`: khi cần kiểm tra cấu trúc URL trước khi publish
+## 18. `site:stage`: When You Need to Check URL Structure Before Publishing
 
-Sau khi sinh site:
+After generating the site:
 
 ~~~bash
 mvn -B -ntp site
 ~~~
 
-một dự án có **site URL được cấu hình đúng** có thể stage:
+a project with a **properly configured site URL** can stage:
 
 ~~~bash
 mvn -B -ntp site:stage
 ~~~
 
-Tùy plugin version/configuration, output staging mặc định nằm dưới một thư mục như **`target/staging`**. Mục đích là **tạo cây site cục bộ mô phỏng vị trí deploy**, không upload production.
+Depending on plugin version/configuration, staging output defaults to a directory such as **`target/staging`**. The goal is to **create a local site tree simulating the deployment location**, not to upload to production.
 
-**Trong POM demo ở mục 6 không có `distributionManagement/site`**. Vì vậy **đừng chạy `site:stage` và kỳ vọng có đủ layout/URL của production**: ví dụ chưa biết sẽ publish ở đâu. Nếu muốn thực hành staging, hãy tạo một biến thể POM riêng có site URL được duyệt, không sử dụng URL giả như đích thật.
+**The demo POM in section 6 has no `distributionManagement/site`**. Therefore, **do not run `site:stage` expecting a full production layout/URL**: the example does not yet define where it will be published. If you want to practice staging, create a separate POM variant with an approved site URL rather than using a fake URL as a real target.
 
-### Kiểm chứng staging
+### Verifying Staging
 
-- Site root và child module locations có đúng convention không?
-- Links giữa modules có trỏ đúng khi mở từ staging root?
-- CSS/images có đường dẫn tương đối phù hợp không?
-- Có links tới `/latest` hoặc version path chưa được tạo không?
-- Site descriptors của parent/children đã kế thừa đúng chưa?
-- Thư mục staging có vô tình chứa file từ build trước không?
-- Có phần nào chứa dữ liệu không được phép xuất bản?
+- Do the site root and child module locations follow the convention?
+- Do links between modules point accurately when opened from the staging root?
+- Do CSS/images have proper relative paths?
+- Are there links to `/latest` or version paths that have not been created yet?
+- Are parent/child site descriptors inherited properly?
+- Does the staging directory accidentally contain files from a previous build?
+- Does any section contain data not allowed to be published?
 
-Nếu staging thành công vẫn phải kiểm tra **permission/network/protocol** của đích deploy thật và quy trình review. Stage **không thay thế** sự xác nhận production deployment.
+Even if staging succeeds, you still must verify **permissions/network/protocol** of the real deploy target and follow the review process. Staging **does not replace** verification of production deployment.
 
-## 19. Phân biệt `site:run` với `site:site`
+## 19. Distinguishing `site:run` from `site:site`
 
-`site:run` khởi động một **local Jetty-based server** để preview site nhanh hơn trong quá trình soạn tài liệu. Nó có thể render nội dung theo yêu cầu khi bạn truy cập trang, giúp vòng lặp viết–xem bớt thời gian hơn build toàn bộ site mỗi lần.
+`site:run` starts a **local Jetty-based server** to preview the site faster while authoring documentation. It can render content on demand as you visit pages, making the edit-preview loop faster than rebuilding the entire site each time.
 
 ~~~bash
 mvn site:run
 ~~~
 
-Lệnh thường **giữ process chạy** cho đến khi bạn dừng nó; không phải command build batch lý tưởng trong CI. Để biết port và URL preview chính xác, đọc log Site Plugin và tham số `site:run` của version đang dùng; **không mặc định port luôn rảnh hoặc là 8080**.
+The command usually **keeps the process running** until you stop it; it is not an ideal batch build command in CI. To find the exact preview port and URL, read the Site Plugin log and `site:run` parameters for the version in use; **do not assume the port is always free or is 8080**.
 
-Trong dự án demo, bạn cũng có thể chạy:
+In the demo project, you can also run:
 
 ~~~bash
 mvn -B -ntp site
 ~~~
 
-rồi xem output static HTML dưới `target/site`. Chạy một static HTTP server tùy chọn là bước bên ngoài Maven Site Plugin, không phải bằng chứng `site:run` đã làm đúng.
+and inspect the static HTML output under `target/site`. Running an optional static HTTP server is a step outside Maven Site Plugin, not proof that `site:run` worked properly.
 
-### Hai kiểu lỗi khi preview
+### Two Types of Preview Errors
 
-- **Server port conflict:** có process khác đang listen trên port preview. Đổi cổng theo parameter version Site Plugin hỗ trợ, hoặc dừng đúng process mà bạn sở hữu; không kill ngẫu nhiên service của người khác.
-- **Link `file://` khác HTTP:** trình duyệt có thể xử lý đường dẫn, font hoặc JavaScript khác khi mở file trực tiếp. Kiểm tra site qua HTTP cục bộ và staging layout nếu mục tiêu là hosting.
+- **Server port conflict:** another process is listening on the preview port. Change the port via the parameter supported by your Site Plugin version, or stop only the process you own; do not randomly kill someone else's service.
+- **`file://` links differ from HTTP:** browsers may handle paths, fonts, or JavaScript differently when opening files directly. Test the site over local HTTP and staging layout if hosting is the goal.
 
-**Không mở preview server lên internet** bằng cách bind public interface khi chỉ cần localhost; preview không có nghĩa đã được harden để trở thành website production.
+**Do not expose the preview server to the Internet** by binding a public interface when only localhost is needed; preview does not mean it has been hardened as a production website.
 
-## 20. Đích deploy đặt ở đâu và ai cấp quyền?
+## 20. Where Is the Deploy Target Placed and Who Grants Access?
 
-Trong POM của dự án **đã được phép publish**, site deployment URL được khai báo dưới:
+In the POM of a project **authorized to publish**, the site deployment URL is declared under:
 
 ~~~xml
 <distributionManagement>
@@ -775,221 +775,221 @@ Trong POM của dự án **đã được phép publish**, site deployment URL đ
 </distributionManagement>
 ~~~
 
-**Đây chỉ là cấu hình minh họa, không phải URL thật hoặc mục tiêu được phép ghi.** Với `scp`, cần Maven Wagon provider phù hợp và quyền SSH/hosting. Với `file:` protocol có thể ghi vào filesystem; với các host khác có thể dùng một cơ chế publish riêng như SCM Publish, static hosting CI artifact hoặc object storage adapter.
+**This is only an illustrative configuration, not a real URL or writable target.** With `scp`, you need an appropriate Maven Wagon provider and SSH/hosting permissions. With the `file:` protocol, it can write to the filesystem; with other hosts, you may use a dedicated publish mechanism such as SCM Publish, static hosting CI artifacts, or an object storage adapter.
 
-**Không nhầm** `<distributionManagement><repository>` để deploy JAR với `<distributionManagement><site>` để deploy website. Hai phần này có thể có ID, URL, credentials và access control hoàn toàn khác nhau.
+**Do not confuse** `<distributionManagement><repository>` for deploying JARs with `<distributionManagement><site>` for deploying websites. These two sections can have completely different IDs, URLs, credentials, and access controls.
 
-Trong `settings.xml`, Maven có thể tìm credentials qua `<server><id>project-docs</id>...` khi Wagon cần authentication. **Không hardcode password/token vào `pom.xml`, site.xml, Markdown hoặc source control.** Dùng secret store và quyền tối thiểu cho CI, với môi trường staging và production tách biệt.
+In `settings.xml`, Maven can look up credentials via `<server><id>project-docs</id>...` when Wagon requires authentication. **Do not hardcode passwords/tokens in `pom.xml`, `site.xml`, Markdown, or source control.** Use a secret store and least-privilege permissions for CI, keeping staging and production environments separate.
 
-### Vì sao `site-deploy` là một quyết định riêng?
+### Why Is `site-deploy` a Separate Decision?
 
-Lệnh:
+The command:
 
 ~~~bash
 mvn site-deploy
 ~~~
 
-chạy tới phase có thể **ghi nội dung lên server website**. Trước khi gọi, phải biết:
+runs up to the phase that can **write content onto the website server**. Before invoking it, you must know:
 
-1. Địa chỉ deploy có đúng môi trường (staging/production) không?
-2. Site đã được generate và kiểm tra nội dung chưa?
-3. Credentials từ CI secret store có quyền chính xác và được redaction trong logs không?
-4. Site được publish theo version path hay ghi đè trang hiện tại?
-5. Có rollback, backup và cách xác minh hash/file sau upload không?
-6. Việc publish có được phê duyệt cho commit/tag/branch này không?
+1. Does the deploy address match the right environment (staging/production)?
+2. Has the site been generated and its content inspected?
+3. Do credentials from the CI secret store have the right permissions and get redacted in logs?
+4. Is the site published under a versioned path or overwriting the current pages?
+5. Are there rollback, backup, and post-upload hash/file verification procedures?
+6. Is publishing approved for this commit/tag/branch?
 
-**Không chạy `mvn site-deploy` trong dự án demo**, vì mục tiêu bài tập chỉ là sinh HTML và kiểm tra local.
+**Do not run `mvn site-deploy` in the demo project**, because the exercise goal is only to generate HTML and inspect locally.
 
-## 21. Phát hành site trong CI có kiểm soát
+## 21. Controlled Site Publishing in CI
 
-Quy trình đề xuất:
+Recommended workflow:
 
 ~~~text
-1. Checkout commit/tag đã được xác nhận
-2. Chọn đúng JDK và Maven (mvn --version)
-3. Resolve dependencies từ repository/mirror được duyệt
+1. Check out confirmed commit/tag
+2. Select the right JDK and Maven (mvn --version)
+3. Resolve dependencies from an approved repository/mirror
 4. mvn -B -ntp clean verify site
    - Java compile/unit tests
    - reporting goals
-   - Doxia render src/site => target/site
-5. Kiểm tra HTML đầu ra, link, report completeness và encoding
-6. Scan nội dung để tránh lộ secret/internal metadata
-7. Lưu target/site làm CI artifact để review
-8. Nếu site nhiều module: staging đúng URL và kiểm tra module links
-9. Review/approval theo chính sách phát hành
-10. Publish qua site-deploy hoặc hệ thống hosting phù hợp
-11. Xác minh URL, nội dung và rollback plan
+   - Doxia renders src/site => target/site
+5. Verify output HTML, links, report completeness, and encoding
+6. Scan content to avoid leaking secrets/internal metadata
+7. Archive target/site as a CI artifact for review
+8. If multi-module site: stage with proper URL and check module links
+9. Review/approval per release policy
+10. Publish via site-deploy or appropriate hosting system
+11. Verify URL, content, and rollback plan
 ~~~
 
-**Không trộn tự động publish vào mọi pull request**. Một pull request chưa được review có thể chứa tài liệu chưa chính xác hoặc lộ thông tin nội bộ; nên sinh site và đăng artifact preview riêng, rồi mới cho branch/tag được phép đẩy lên production host.
+**Do not mix automatic publishing into every pull request.** An unreviewed pull request may contain inaccurate documentation or leak internal information; generate the site and upload a preview artifact separately, and only allow authorized branches/tags to push to the production host.
 
-Đối với CI có các jobs riêng:
-- Job build/test có thể tạo reports.
-- Job site có thể cần nhận reports/source hoặc chạy `verify site` riêng.
-- Job deploy nhận đúng artifact site đã QA, không âm thầm build lại từ một commit khác.
-- Job deploy dùng **environment protection**, scoped secrets và quyền ghi hạn chế.
+For CI with separate jobs:
+- The build/test job may generate reports.
+- The site job may need to receive reports/sources or run `verify site` separately.
+- The deploy job receives the exact QA-approved site artifact, without silently rebuilding from another commit.
+- The deploy job uses **environment protection**, scoped secrets, and restricted write permissions.
 
-Nên ghi **commit SHA, POM version, Maven/JDK versions và thời điểm xuất bản** theo chính sách, nhưng không nhúng access token hay secret vào HTML.
+You should record the **commit SHA, POM version, Maven/JDK versions, and publish timestamp** per policy, but never embed access tokens or secrets in HTML.
 
-## 22. Các dấu hiệu site đã sinh nhưng chưa đủ chất lượng
+## 22. Signs That a Site Was Generated But Does Not Meet Quality Standards
 
-Tạo được `target/site/index.html` là một bước, chưa phải kiểm chứng hoàn chỉnh. Các lỗi phổ biến:
+Generating `target/site/index.html` is a step, not complete verification. Common flaws:
 
-- Có index.html nhưng **menu trỏ `guide.md`** thay vì `guide.html`.
-- Nội dung trang tài liệu có **dấu tiếng Việt bị lỗi** do encoding không đồng bộ.
-- Site chứa menu **Project Reports** nhưng báo cáo mong đợi bị skip vì cấu hình sai `<reporting>`.
-- Site có link tới module khác nhưng bản build local chưa có staging layout.
-- Javadoc là bản cũ vì job site không chạy lại compile/generate.
-- Test report được sinh từ `target/surefire-reports` cũ; CI không chạy tests mới.
-- CSS/image không tải do asset không nằm trong `src/site/resources`.
-- Site vô tình có `.env`, token, internal repository URL hoặc thông tin không được phép công bố.
-- Skin/version của Doxia không tương thích, render lỗi dù `pom.xml` hợp lệ.
-- Site được publish từ branch khác với source code đã kiểm chứng.
+- `index.html` exists, but **the menu points to `guide.md`** instead of `guide.html`.
+- Documentation page content has **corrupted Vietnamese diacritics** due to mismatched encoding.
+- Site contains the **Project Reports** menu, but expected reports were skipped due to misconfigured `<reporting>`.
+- Site has links to other modules, but the local build lacks a staging layout.
+- Javadoc is stale because the site job did not re-run compile/generate.
+- Test report was generated from stale `target/surefire-reports`; CI did not run fresh tests.
+- CSS/images fail to load because assets are not under `src/site/resources`.
+- Site accidentally includes `.env`, tokens, internal repository URLs, or unpublished information.
+- Incompatible Doxia skin/version causes rendering errors even though `pom.xml` is valid.
+- Site was published from a different branch than the verified source code.
 
-**Checklist QA site tối thiểu:**
+**Minimum site QA checklist:**
 
-1. File chính trong `target/site` tồn tại và có nội dung đúng.
-2. Điều hướng `index.html`, `guide.html` hoạt động trong HTTP/staging.
-3. Project Info reports có những trang được cấu hình.
-4. Titles/menu/skin render rõ ràng, không broken images/CSS.
-5. Encoding tiếng Việt đúng ở cả source và output.
-6. Dữ liệu report khớp POM/dependency graph sau build.
-7. CI test results phù hợp commit hiện tại.
-8. Không lộ secret/internal-only data khi publish công khai.
-9. Với đa module, stage và kiểm tra cross-module links.
-10. Chỉ deploy sau phê duyệt và có thể truy vết/rollback.
+1. Main files in `target/site` exist and contain accurate content.
+2. Navigation for `index.html` and `guide.html` works in HTTP/staging.
+3. Project Info reports include the configured pages.
+4. Titles/menus/skin render clearly, with no broken images/CSS.
+5. Vietnamese encoding is correct in both source and output.
+6. Report data matches the POM/dependency graph after the build.
+7. CI test results correspond to the current commit.
+8. No secrets/internal-only data are leaked when publishing publicly.
+9. For multi-module sites, stage and verify cross-module links.
+10. Deploy only after approval, with traceability/rollback available.
 
-## 23. Khi `mvn site` báo lỗi: cách chẩn đoán có thứ tự
+## 23. When `mvn site` Fails: Ordered Diagnosis
 
-### Lỗi A — Không thấy `target/site/index.html`
+### Error A — `target/site/index.html` Not Found
 
-Kiểm tra:
-- File nguồn `src/site/markdown/index.md` có nằm đúng vị trí không?
-- `mvn site` có được gọi thành công, hay lệnh dừng ở `mvn test`?
-- Site Plugin có `siteDirectory` hoặc `outputDirectory` override khác mặc định không?
-- Có file `index.apt` và `index.md` cùng target output gây xung đột không?
-- Doxia parser cho định dạng được sử dụng có được bật không?
+Check:
+- Is the source file `src/site/markdown/index.md` in the right location?
+- Was `mvn site` invoked successfully, or did the command stop at `mvn test`?
+- Does Site Plugin override `siteDirectory` or `outputDirectory` from defaults?
+- Do `index.apt` and `index.md` both target the same output, causing a conflict?
+- Is the Doxia parser for the used format enabled?
 
-### Lỗi B — Site Plugin/skin không resolve được
+### Error B — Site Plugin/Skin Cannot Be Resolved
 
-Thường do repository/mirror/offline cache, version không tồn tại hoặc phiên bản plugin/skin không tương thích. Kiểm tra đúng GAV và tài liệu **versions đã pin**, không chạy `latest` chỉ để “cho qua”.
+Usually caused by repository/mirror/offline cache issues, nonexistent versions, or incompatible plugin/skin versions. Verify exact GAVs and documentation for **pinned versions**; do not switch to `latest` just to "make it pass".
 
-**Không giải quyết bằng cách thêm repository HTTP không tin cậy hoặc bỏ TLS verification**. Kiểm tra network, Maven settings và artifact source được phép.
+**Do not fix this by adding untrusted HTTP repositories or disabling TLS verification**. Check network, Maven settings, and approved artifact sources.
 
-### Lỗi C — XML `site.xml` không hợp lệ
+### Error C — Invalid `site.xml`
 
-Kiểm tra namespace/XSD version của site descriptor, đóng đủ tags, escaping XML đúng và chọn skin thực sự tồn tại. Nếu thêm raw HTML/JS vào XML, dùng quy tắc escape/CDATA phù hợp; không paste trực tiếp ký tự đặc biệt làm hỏng XML.
+Check the site descriptor namespace/XSD version, properly closed tags, valid XML escaping, and whether the selected skin actually exists. If adding raw HTML/JS into XML, use proper escaping/CDATA rules; do not paste special characters directly and break XML.
 
-Có thể xem descriptor hiệu lực bằng:
+You can inspect the effective descriptor via:
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-site-plugin:3.12.1:effective-site
 ~~~
 
-Goal này giúp quan sát **site descriptor sau inheritance**, không tự chứng minh toàn bộ HTML render đúng.
+This goal lets you inspect the **site descriptor after inheritance**, though it does not prove all HTML renders properly.
 
-### Lỗi D — Reporting Plugin không chạy
+### Error D — Reporting Plugin Does Not Run
 
-Kiểm tra:
-- Plugin có nằm dưới `<reporting><plugins>` và tên goals đúng không?
-- Có `<reportSets>` vô tình bỏ goal mong muốn không?
-- Plugin version có tương thích Site Plugin/Doxia/JDK không?
-- Report cần source/classes/test data được tạo trước chưa?
-- `generateReports` có bị tắt không?
+Check:
+- Is the plugin under `<reporting><plugins>`, and are goal names correct?
+- Does `<reportSets>` accidentally exclude the desired goal?
+- Is the plugin version compatible with Site Plugin/Doxia/JDK?
+- Have required sources/classes/test data been generated beforehand?
+- Is `generateReports` disabled?
 
-Đừng nhầm `build/plugins` và `reporting/plugins`.
+Do not confuse `build/plugins` with `reporting/plugins`.
 
-### Lỗi E — `NoSuchMethodError` hoặc `ClassNotFoundException` trong report generation
+### Error E — `NoSuchMethodError` or `ClassNotFoundException` During Report Generation
 
-Một nhóm plugin/reporting library dùng các version Doxia/Sitetools/API khác nhau có thể gây lỗi linkage. Xem full Maven error stack, versions của Site Plugin, report plugins và skin, rồi chọn tổ hợp tương thích. **Không sửa code ứng dụng nếu lỗi nằm trong class realm của report plugin**.
+A group of plugins/reporting libraries using different versions of Doxia/Sitetools/APIs can cause linkage errors. Inspect the full Maven error stack and versions of Site Plugin, report plugins, and skin, then select a compatible combination. **Do not modify application code if the error lies inside the report plugin's class realm**.
 
-### Lỗi F — `site:stage` không có link module đúng
+### Error F — `site:stage` Does Not Have Correct Module Links
 
-Kiểm tra `distributionManagement/site` URL, cấu trúc module và có chạy `mvn site` trước hay chưa. Link trong staging không nhất thiết giống local `target/site` của module. Đừng sửa thủ công mọi HTML output nếu nguyên nhân là base URLs/site descriptor.
+Check the `distributionManagement/site` URL, module structure, and whether `mvn site` ran beforehand. Links in staging do not necessarily match each module's local `target/site`. Do not manually edit every HTML output if the root cause lies in base URLs or the site descriptor.
 
-### Lỗi G — `site:deploy` thất bại
+### Error G — `site:deploy` Fails
 
-Phân biệt:
-- Site URL không có hoặc sai.
-- Protocol Wagon provider không hỗ trợ.
-- Credential `<server><id>` không khớp site ID.
-- Host/network/SSH permission không phù hợp.
-- Hệ thống đích không cho ghi.
-- Quota/rate limit hoặc hosting policy chặn upload.
+Distinguish:
+- Missing or wrong site URL.
+- Unsupported Wagon protocol provider.
+- `<server><id>` credentials do not match the site ID.
+- Insufficient host/network/SSH permissions.
+- Target system does not allow writes.
+- Quota/rate limit or hosting policy blocks uploads.
 
-**Không retry ghi đè mù** nếu không biết deploy đã ghi được một phần hay chưa. Đối chiếu trạng thái host và sử dụng cơ chế publish atomic/staging/rollback theo hạ tầng.
+**Do not blindly retry overwriting** without knowing whether the deploy wrote partial files. Check the host state and use atomic/staging/rollback publishing mechanisms per infrastructure.
 
-## 24. `maven-site-plugin` không thay mọi công cụ tài liệu khác
+## 24. `maven-site-plugin` Does Not Replace All Other Documentation Tools
 
-Site Plugin phù hợp khi:
-- Dự án đã dùng Maven.
-- Cần tài liệu cùng lifecycle với POM/dependencies.
-- Muốn báo cáo Maven trong một giao diện thống nhất.
-- Muốn tạo HTML tĩnh cho CI artifact hoặc hosting của tổ chức.
+Site Plugin fits well when:
+- The project already uses Maven.
+- Documentation needs to share lifecycle alignment with the POM/dependencies.
+- You want Maven reports in one unified interface.
+- You want static HTML for a CI artifact or organizational hosting.
 
-Nhưng Site Plugin **không tự thay thế**:
+However, Site Plugin **does not replace**:
 - OpenAPI/Swagger spec generation.
-- API reference được công cụ khác tạo (chỉ có thể tích hợp output).
-- Static analysis quality gates trong `verify`.
+- API references generated by external tools (it can only integrate their output).
+- Static analysis quality gates during `verify`.
 - Security scanning/secret scanning.
-- CI approval hoặc deployment orchestration.
-- Search engine/documentation hosting/CDN.
+- CI approval or deployment orchestration.
+- Search engines/documentation hosting/CDN.
 - Automated broken-link/accessibility testing.
 
-Chọn đúng vai trò của từng công cụ. Nếu tổ chức dùng MkDocs, Docusaurus hoặc Sphinx làm tài liệu chính, vẫn có thể giữ Site Plugin cho Maven-specific reports hoặc kết hợp output, nhưng phải tránh **hai nguồn nội dung site trùng nhau và hai hệ thống publish cùng một URL**.
+Choose the right role for each tool. If an organization uses MkDocs, Docusaurus, or Sphinx for primary documentation, you can still keep Site Plugin for Maven-specific reports or combine outputs, while avoiding **two conflicting site content sources and two systems publishing to the same URL**.
 
-## 25. Vấn đề hiệu năng, ổn định và đa ngôn ngữ
+## 25. Performance, Stability, and Multilingual Considerations
 
-### Hiệu năng
+### Performance
 
-- Chọn reporting goals cần thiết; không bắt tất cả plugins tạo mọi report.
-- Tránh report aggregate nhiều lần ở từng module.
-- Nếu report đòi dependency resolution lớn hoặc source cross-reference, dự trù thời gian build.
-- Giữ plugin/cache versions ổn định và tách bước deploy khỏi build nếu cần review.
-- Site Plugin 3.12.1 `site:site` **không đánh dấu thread-safe**; đừng mặc định chạy `mvn -T ... site` sẽ song song an toàn. Xem warnings và tài liệu version phù hợp.
+- Select only needed reporting goals; do not force every plugin to generate all reports.
+- Avoid running aggregate reports repeatedly in every module.
+- If a report requires heavy dependency resolution or source cross-referencing, budget build time accordingly.
+- Keep plugin/cache versions stable and separate deployment from builds if review is needed.
+- Site Plugin 3.12.1 `site:site` **is not marked thread-safe**; do not assume running `mvn -T ... site` in parallel is safe. Check warnings and documentation for your version.
 
-### Encoding và ngôn ngữ
+### Encoding and Languages
 
-- Dùng UTF-8 cho `src/site` và site output.
-- Nếu tạo tài liệu tiếng Việt, kiểm tra font/encoding và ký tự HTML thực tế.
-- Site Plugin có tham số `locales` theo version; khi đa ngôn ngữ, cần mô hình thư mục/translation phù hợp, không chỉ thay property rồi kỳ vọng mọi Markdown tự dịch.
-- Một số report plugins có localization khác với tài liệu thủ công; kiểm tra UX thống nhất.
+- Use UTF-8 for `src/site` and site output.
+- If authoring Vietnamese documentation, verify fonts/encoding and actual rendered HTML characters.
+- Site Plugin has a `locales` parameter depending on version; for multilingual sites, you need a proper directory/translation structure rather than changing a property and expecting Markdown to translate itself.
+- Some report plugins have localization different from manually written documentation; check for consistent UX.
 
-### Tính tái lập
+### Reproducibility
 
-Site output có thể mang **ngày build, timestamps hoặc nội dung lấy từ dependency metadata**. Nếu tổ chức yêu cầu reproducible outputs, cần kiểm soát từng nguồn không xác định và so sánh artifact site. **Cùng một site trông giống nhau không bảo đảm SHA-256 giống nhau** nếu metadata khác.
+Site output may carry **build dates, timestamps, or content pulled from dependency metadata**. If an organization requires reproducible outputs, control every nondeterministic source and compare site artifacts. **Two sites that look alike do not guarantee identical SHA-256 hashes** if metadata differs.
 
-Không nhúng secret từ CI environment vào template hay filtered Doxia content. Khóa việc publish vào chỉ những bản build/commit đã được phê duyệt.
+Do not embed secrets from the CI environment into templates or filtered Doxia content. Restrict publishing to approved builds/commits only.
 
-## 26. Bài tập củng cố
+## 26. Reinforcement Exercises
 
-**Bài 1 — nắm lifecycle.** Vẽ ba lifecycle `clean`, `default`, `site`. Giải thích vì sao `mvn site` không tự chạy unit test và không deploy.
+**Exercise 1 — Understand lifecycles.** Sketch the three lifecycles `clean`, `default`, and `site`. Explain why `mvn site` does not automatically run unit tests and does not deploy.
 
-**Bài 2 — tự dựng site.** Tạo đúng `pom.xml`, `SiteGreeting.java`, `SiteGreetingTest.java`, `site.xml`, `index.md`, `guide.md` trong mục 6–10. Chạy `mvn -B -ntp clean verify site`; xác nhận source Java được test, hai trang HTML tồn tại.
+**Exercise 2 — Build a site yourself.** Create the exact `pom.xml`, `SiteGreeting.java`, `SiteGreetingTest.java`, `site.xml`, `index.md`, and `guide.md` from sections 6–10. Run `mvn -B -ntp clean verify site`; verify that the Java source is tested and both HTML pages exist.
 
-**Bài 3 — stdout.** Chạy `java -cp target/classes vn.example.site.SiteGreeting`; kết quả chính xác là **Maven Site: OK**. Phân biệt stdout này với log từ `mvn site`.
+**Exercise 3 — Stdout.** Run `java -cp target/classes vn.example.site.SiteGreeting`; the exact output is **Maven Site: OK**. Distinguish this stdout from `mvn site` logs.
 
-**Bài 4 — thay menu.** Thêm một Markdown page `faq.md` và menu link `faq.html` trong `site.xml`. Xác nhận Doxia tạo đúng HTML và menu không chứa broken link.
+**Exercise 4 — Modify the menu.** Add a Markdown page `faq.md` and a menu link `faq.html` in `site.xml`. Verify that Doxia generates the HTML properly and the menu has no broken links.
 
-**Bài 5 — báo cáo.** Giữ `reportSets` chỉ gồm `summary`, `dependencies`, `plugins`. Mở site và xác nhận các report mong đợi thực sự xuất hiện; thử bỏ một report goal rồi so output.
+**Exercise 5 — Reports.** Keep `reportSets` to only `summary`, `dependencies`, and `plugins`. Open the site and verify that the expected reports actually appear; try removing one report goal and compare outputs.
 
-**Bài 6 — build và site.** So `mvn test`, `mvn verify`, `mvn site`, `mvn verify site`, và `mvn site:site`. Lập bảng phase/goal nào chạy; ghi rõ các bước không thể tự suy từ tên lệnh.
+**Exercise 6 — Build and site.** Compare `mvn test`, `mvn verify`, `mvn site`, `mvn verify site`, and `mvn site:site`. Make a table of which phases/goals run; clearly note steps that cannot be inferred from the command name alone.
 
-**Bài 7 — site descriptor.** Dùng `site:effective-site` để kiểm tra `name`, skin và menu từ file `site.xml`. Giải thích vì sao `site.xml` khác `pom.xml` và vì sao `ref="reports"` cần cấu hình reporting.
+**Exercise 7 — Site descriptor.** Use `site:effective-site` to inspect `name`, skin, and menus from `site.xml`. Explain why `site.xml` differs from `pom.xml` and why `ref="reports"` requires reporting configuration.
 
-**Bài 8 — multi-module.** Phác thảo parent + hai modules, mỗi module có `target/site`. Chỉ ra lý do links có thể hỏng khi mở HTML local và khi nào cần `site:stage` với site URL đã biết.
+**Exercise 8 — Multi-module.** Outline a parent + two modules, each with `target/site`. Explain why links can break when opening local HTML and when `site:stage` with a known site URL is needed.
 
-**Bài 9 — hosting.** Trên giấy, thiết kế `<distributionManagement><site>` và credential ID trong `settings.xml` (không điền secret thật). Phân biệt `site:deploy`, `site:stage`, `site:stage-deploy`, và default `deploy`.
+**Exercise 9 — Hosting.** On paper, design `<distributionManagement><site>` and a credential ID in `settings.xml` (without filling in real secrets). Distinguish `site:deploy`, `site:stage`, `site:stage-deploy`, and default `deploy`.
 
-**Bài 10 — CI.** Thiết kế pipeline chỉ cho preview site trên PR, chỉ publish trên branch/tag được duyệt. Liệt kê report completeness, secret scanning, version/JDK provenance và rollback trước production deploy.
+**Exercise 10 — CI.** Design a pipeline that only previews the site on PRs and only publishes on approved branches/tags. List report completeness, secret scanning, version/JDK provenance, and rollback before production deploy.
 
-### Tổng kết
+### Summary
 
-**Maven Site Plugin biến tài liệu từ `src/site` và reporting goals thành website tĩnh trong `target/site`.** Site lifecycle là một lifecycle riêng gồm **`pre-site → site → post-site → site-deploy`**. `mvn site` chỉ sinh site; `mvn site-deploy` mới đi tới bước có thể publish. `site:site`, `site:run`, `site:stage` và `site:deploy` là những plugin goals với phạm vi khác nhau, không nên coi chúng là các cách viết khác của một lệnh.
+**Maven Site Plugin turns documentation from `src/site` and reporting goals into a static website in `target/site`.** The site lifecycle is a separate lifecycle consisting of **`pre-site → site → post-site → site-deploy`**. `mvn site` only generates the site; `mvn site-deploy` reaches the step that can publish. `site:site`, `site:run`, `site:stage`, and `site:deploy` are plugin goals with different scopes and should not be treated as alternate spellings of the same command.
 
-Khi tạo tài liệu, đặt Markdown dưới `src/site/markdown`, giao diện/menu trong `src/site/site.xml`, chọn skin tương thích và cấu hình reports trong `<reporting>`. Muốn reports dựa vào kết quả test/compiled classes mới nhất, hãy chạy **`mvn clean verify site`**. Kiểm tra HTML/links/encoding và dữ liệu nhạy cảm trước khi publish; dùng staging và đích deploy được duyệt nếu làm site đa module hoặc site production.
+When creating documentation, put Markdown under `src/site/markdown`, layout/menus in `src/site/site.xml`, choose a compatible skin, and configure reports in `<reporting>`. To base reports on the latest test results and compiled classes, run **`mvn clean verify site`**. Inspect HTML/links/encoding and sensitive data before publishing; use staging and an approved deploy destination for multi-module or production sites.
 
-### Tài liệu chính thức
+### Official Documentation
 
 - [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html)
 - [Apache Maven Core — Lifecycles Reference (Maven 3)](https://maven.apache.org/ref/3-LATEST/maven-core/lifecycles.html)

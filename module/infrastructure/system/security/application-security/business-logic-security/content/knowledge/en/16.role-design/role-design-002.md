@@ -1,155 +1,155 @@
-# Role hierarchy — Thiết kế phân cấp vai trò an toàn
+# Role hierarchy — Designing safe role hierarchies
 
-## 1. Phân cấp vai trò là mô hình năng lực, không phải sơ đồ chức danh
+## 1. Role hierarchy is a capability model, not a job-title chart
 
-Một hệ thống có thể có nhiều vai trò cần chung một phần quyền. Người lập lệnh chi và người duyệt lệnh chi đều cần đọc hồ sơ, nhưng trách nhiệm tạo và trách nhiệm phê duyệt phải được kiểm soát độc lập. Phân cấp vai trò giúp tái sử dụng phần quyền chung mà không phải lặp lại toàn bộ cấu hình.
+A system may have multiple roles that need to share a subset of permissions. Both a payment preparer and a payment approver need to read records, but creation responsibility and approval responsibility must be controlled independently. Role hierarchy helps reuse shared permissions without repeating the entire configuration.
 
-**Role hierarchy** là quan hệ khai báo một vai trò được nhận các quyền của vai trò khác theo ngữ nghĩa được hệ thống xác định.
+**Role hierarchy** is a relationship declaring that one role receives the permissions of another role according to semantics defined by the system.
 
-Nó không mặc nhiên là sơ đồ tổ chức. Một trưởng phòng không nhất thiết cần quyền sửa mọi giao dịch của nhân viên. Người quản trị tài khoản cũng không tự cần quyền duyệt hoặc thực hiện thanh toán.
+It is not inherently an organizational chart. A department manager does not necessarily need permission to edit every employee transaction. An account administrator also does not inherently need permission to approve or execute payments.
 
-Trong bảo vệ logic nghiệp vụ, một hierarchy tốt phải giúp trả lời:
+In protecting business logic, a good hierarchy must help answer:
 
-- Vai trò này có những năng lực nào, kể cả quyền nhận gián tiếp?
-- Năng lực đó được cấp trong phạm vi đối tượng nào?
-- Có làm một chủ thể kiểm soát nhiều bước xung đột trong cùng quy trình không?
-- Thay một cạnh kế thừa sẽ mở hoặc thu hồi quyền của những ai?
-- Điều gì ngăn người được sửa hierarchy dùng nó để tự nâng quyền?
+- Which capabilities does this role have, including indirectly received permissions?
+- Within which object scope are those capabilities granted?
+- Does it let a single subject control multiple conflicting steps in the same workflow?
+- Changing an inheritance edge will grant or revoke permissions for whom?
+- What prevents someone authorized to edit the hierarchy from using it to elevate their own privileges?
 
-Nếu chỉ sắp role thành các mức `USER < MANAGER < ADMIN`, hệ thống dễ biến một mô hình thuận tiện thành đường bỏ qua quyền theo đối tượng, bước phê duyệt và các bất biến nghiệp vụ.
+If roles are simply ordered into levels like `USER < MANAGER < ADMIN`, the system easily turns a convenience model into a bypass around object-level permissions, approval steps, and business invariants.
 
-## 2. Ngữ nghĩa của một quan hệ phân cấp
+## 2. Semantics of a hierarchy relationship
 
-### 2.1. Quy ước chiều
+### 2.1. Direction convention
 
-Trong bài này:
+In this lesson:
 
 ```text
 ROLE_SENIOR → ROLE_BASE
 ```
 
-nghĩa là `ROLE_SENIOR` nhận quyền của `ROLE_BASE`.
+means `ROLE_SENIOR` receives the permissions of `ROLE_BASE`.
 
-Ví dụ:
+For example:
 
 ```text
 REPORT_EXPORTER → REPORT_READER
 ```
 
-Người được gán `REPORT_EXPORTER` có thể nhận quyền đọc từ `REPORT_READER` cùng quyền xuất báo cáo được khai báo riêng. Người chỉ có `REPORT_READER` không đi ngược quan hệ để nhận quyền xuất.
+A person assigned `REPORT_EXPORTER` can receive read permissions from `REPORT_READER` along with separately declared report-export permissions. A person with only `REPORT_READER` does not traverse the relationship in reverse to receive export permissions.
 
-Từ “senior” ở đây mô tả quan hệ năng lực trong mô hình, không khẳng định người có vai trò đó có chức danh cao hơn hoặc được quản lý mọi người giữ vai trò nền.
+The word “senior” here describes a capability relationship in the model; it does not assert that the role holder has a higher job title or may manage everyone holding the base role.
 
-### 2.2. Quyền hiệu lực của một vai trò
+### 2.2. Effective permissions of a role
 
-Với đồ thị vai trò không chứa điều kiện trên cạnh, có thể biểu diễn:
+For a role graph with no conditions on edges, this can be expressed as:
 
 ```text
 EffectivePermissions(role) =
     DirectPermissions(role)
-    hợp với quyền trực tiếp của mọi role mà role đó nhận kế thừa
+    union direct permissions of every role from which that role inherits
 ```
 
-Quan hệ có tính bắc cầu: nếu A nhận từ B và B nhận từ C thì A có thể nhận quyền của C. Một vai trò luôn có quyền trực tiếp của chính nó; không cần lưu một cạnh tự trỏ để thể hiện điều đó.
+The relationship is transitive: if A receives from B and B receives from C, then A can receive C's permissions. A role always has its own direct permissions; there is no need to store a self-loop edge to represent that.
 
-Quan hệ phân cấp được thiết kế như một thứ tự bộ phận: không phải mọi cặp vai trò đều phải so sánh được. Vai trò lập lệnh và vai trò kiểm toán có thể cùng nhận quyền đọc nhưng không vai trò nào cần bao trùm vai trò kia.
+The hierarchy is designed as a partial order: not every pair of roles must be comparable. A preparer role and an auditor role can both receive read permissions without either role needing to subsume the other.
 
-Hai vai trò tình cờ có cùng tập permission không tự trở thành cùng một vai trò hoặc tự tạo quan hệ hai chiều. Chúng có thể khác mục đích quản trị, người sở hữu hoặc quy trình cấp quyền.
+Two roles that happen to have the same permission set do not automatically become the same role or create a bidirectional relationship. They may differ in governance purpose, owner, or grant workflow.
 
-### 2.3. Hierarchy có thể là DAG
+### 2.3. A hierarchy can be a DAG
 
-Một vai trò có thể nhận quyền từ nhiều vai trò nền. Do đó mô hình phù hợp thường là đồ thị có hướng không chu trình, không nhất thiết là một cây chỉ có một cha cho mỗi nút.
+A role can receive permissions from multiple base roles. Therefore, the appropriate model is usually a directed acyclic graph rather than necessarily a tree with only one parent per node.
 
 ```mermaid
 flowchart TD
-    P[PAYMENT_PREPARER] -->|nhận quyền từ| E[PAYMENT_DRAFT_EDITOR]
-    P -->|nhận quyền từ| S[PAYMENT_SUBMITTER]
-    E -->|nhận quyền từ| R[PAYMENT_READER]
-    S -->|nhận quyền từ| R
-    A[PAYMENT_APPROVER] -->|nhận quyền từ| R
-    U[PAYMENT_AUDITOR] -->|nhận quyền từ| R
+    P[PAYMENT_PREPARER] -->|inherits permissions from| E[PAYMENT_DRAFT_EDITOR]
+    P -->|inherits permissions from| S[PAYMENT_SUBMITTER]
+    E -->|inherits permissions from| R[PAYMENT_READER]
+    S -->|inherits permissions from| R
+    A[PAYMENT_APPROVER] -->|inherits permissions from| R
+    U[PAYMENT_AUDITOR] -->|inherits permissions from| R
 ```
 
-Ở nhánh hình thoi, `PAYMENT_PREPARER` tới `PAYMENT_READER` qua hai đường. Điều này không tạo hai lần quyền đọc, hai hạn mức hoặc hai người độc lập.
+In this diamond branch, `PAYMENT_PREPARER` reaches `PAYMENT_READER` via two paths. That does not create double read permission, double limits, or two independent people.
 
-## 3. Tách bốn mô hình dễ bị trộn lẫn
+## 3. Separating four commonly confused models
 
-| Mô hình | Điều nó biểu diễn | Điều không tự suy ra |
+| Model | What it represents | What it does not imply |
 | --- | --- | --- |
-| Cấu trúc tổ chức | Đơn vị, người quản lý, quan hệ báo cáo | Quản lý tổ chức được dùng mọi quyền vận hành của cấp dưới |
-| Phân cấp vai trò | Vai trò nào nhận năng lực từ vai trò nào | Vai trò bao trùm được bỏ qua điều kiện nghiệp vụ |
-| Cây tài nguyên hoặc phạm vi | Đối tượng thuộc tenant, đơn vị hoặc vùng dữ liệu nào | Có quyền ở một vùng đồng nghĩa có quyền ở vùng khác |
-| Quản trị cấp quyền | Ai được gán role, sửa role hoặc sửa hierarchy | Người cấp role được tự dùng quyền nghiệp vụ của role đó |
+| Organizational structure | Units, managers, reporting lines | Org managers may use all operational permissions of subordinates |
+| Role hierarchy | Which role receives capabilities from which role | Encompassing role may bypass business conditions |
+| Resource or scope tree | Which tenant, unit, or data region an object belongs to | Having permission in one region implies permission in another |
+| Permission administration | Who may assign roles, edit roles, or edit hierarchy | Role grantor may use the business permissions of that role |
 
-Một người quản trị quyền có thể được phép cấp `PAYMENT_APPROVER` cho người khác theo quy trình, nhưng không được tự duyệt lệnh chi. Đây là lý do không nên bắt mọi quyền quản trị phải nằm ở một role “cao nhất” nhận toàn bộ quyền vận hành.
+A permission administrator may be allowed to grant `PAYMENT_APPROVER` to others through a workflow, yet not be allowed to self-approve payment orders. This is why all administrative permissions should not be forced into a single “highest” role that inherits all operational permissions.
 
-Tương tự, quản lý đơn vị A có thể cần quyền tổng hợp báo cáo của A mà không cần quyền chỉnh sửa từng giao dịch. Cần thiết kế theo nhiệm vụ thực tế, không sao chép nguyên sơ đồ tổ chức thành cạnh kế thừa.
+Similarly, a manager of unit A may need permission to view aggregated reports for A without needing permission to edit individual transactions. Design around actual tasks rather than copying an org chart verbatim into inheritance edges.
 
-## 4. Bắt đầu từ hành động nghiệp vụ
+## 4. Starting from business actions
 
-Trước khi tạo role, hãy liệt kê những hành động có ý nghĩa trong state machine.
+Before creating roles, list the meaningful actions in the state machine.
 
-Với lệnh chi:
+For a payment order:
 
 ```text
 DRAFT → PENDING_APPROVAL → APPROVED → EXECUTING → PAID
 ```
 
-Những permission có thể gồm:
+Permissions may include:
 
-| Permission | Ý định nghiệp vụ |
+| Permission | Business intent |
 | --- | --- |
-| `PAYMENT_READ_SUMMARY` | Đọc thông tin tóm tắt trong phạm vi được phép |
-| `PAYMENT_CREATE_DRAFT` | Tạo bản nháp |
-| `PAYMENT_EDIT_DRAFT` | Chỉnh nội dung được phép sửa của bản nháp |
-| `PAYMENT_SUBMIT` | Gửi đúng phiên bản nội dung để duyệt |
-| `PAYMENT_APPROVE` | Ra quyết định chấp nhận theo điều kiện phê duyệt |
-| `PAYMENT_REJECT` | Ra quyết định từ chối |
-| `PAYMENT_REQUEST_EXECUTION` | Yêu cầu nhận thực thi một lệnh đã đủ điều kiện |
-| `PAYMENT_EXECUTE_ACCEPTED_COMMAND` | Dịch vụ xử lý đúng command đã được nhận hợp lệ |
-| `PAYMENT_AUDIT_READ` | Đọc bằng chứng kiểm tra trong phạm vi |
-| `PAYMENT_RECORD_FINDING` | Ghi phát hiện kiểm tra |
-| `ROLE_ASSIGN`, `ROLE_REVOKE`, `ROLE_HIERARCHY_CHANGE` | Những hành động quản trị quyền riêng biệt |
+| `PAYMENT_READ_SUMMARY` | Read summary information within permitted scope |
+| `PAYMENT_CREATE_DRAFT` | Create a draft |
+| `PAYMENT_EDIT_DRAFT` | Edit editable content of a draft |
+| `PAYMENT_SUBMIT` | Submit the exact content version for approval |
+| `PAYMENT_APPROVE` | Record approval decision under approval conditions |
+| `PAYMENT_REJECT` | Record rejection decision |
+| `PAYMENT_REQUEST_EXECUTION` | Request execution claim for an eligible order |
+| `PAYMENT_EXECUTE_ACCEPTED_COMMAND` | Service processes an accepted valid command |
+| `PAYMENT_AUDIT_READ` | Read inspection evidence within scope |
+| `PAYMENT_RECORD_FINDING` | Record an inspection finding |
+| `ROLE_ASSIGN`, `ROLE_REVOKE`, `ROLE_HIERARCHY_CHANGE` | Separate permission-administration actions |
 
-Không dùng một permission `PAYMENT_UPDATE` cho cả sửa số tiền, phê duyệt, bỏ khóa, đổi người nhận và đánh dấu đã thanh toán. Các hành động đó có điều kiện, thẩm quyền và tác động khác nhau.
+Do not use a single `PAYMENT_UPDATE` permission for editing amount, approving, unlocking, changing recipient, and marking as paid. Those actions have different preconditions, authorities, and effects.
 
-Hierarchy chỉ có thể tái sử dụng một mô hình permission đã có nghĩa rõ ràng. Nếu permission nền quá rộng, thêm nhiều tầng role không làm nó an toàn hơn.
+A hierarchy can only reuse a permission model that already has clear semantics. If base permissions are overly broad, adding more role layers will not make them safer.
 
-## 5. Xây vai trò theo trách nhiệm có thể giải thích
+## 5. Building roles around explainable responsibilities
 
-Một bộ vai trò minh họa:
+An illustrative role set:
 
-| Vai trò | Quyền trực tiếp đáng chú ý | Nhận quyền từ |
+| Role | Notable direct permissions | Inherits permissions from |
 | --- | --- | --- |
-| `PAYMENT_READER` | Đọc tóm tắt | Không |
-| `PAYMENT_DRAFT_EDITOR` | Tạo và sửa bản nháp | `PAYMENT_READER` |
-| `PAYMENT_SUBMITTER` | Gửi duyệt | `PAYMENT_READER` |
-| `PAYMENT_PREPARER` | Không nhất thiết có quyền trực tiếp bổ sung | Draft editor và submitter |
-| `PAYMENT_APPROVER` | Duyệt và từ chối | `PAYMENT_READER` |
-| `PAYMENT_RELEASER` | Yêu cầu thực thi | `PAYMENT_READER` |
-| `PAYMENT_AUDITOR` | Đọc bằng chứng, ghi phát hiện | `PAYMENT_READER` |
-| `PAYMENT_EXECUTION_WORKER` | Xử lý command đã nhận | Không mặc định nhận role của con người |
-| `ROLE_ADMINISTRATOR` | Những hành động quản trị quyền được giới hạn | Không mặc định nhận quyền thanh toán |
+| `PAYMENT_READER` | Read summary | None |
+| `PAYMENT_DRAFT_EDITOR` | Create and edit draft | `PAYMENT_READER` |
+| `PAYMENT_SUBMITTER` | Submit for approval | `PAYMENT_READER` |
+| `PAYMENT_PREPARER` | Not necessarily additional direct permissions | Draft editor and submitter |
+| `PAYMENT_APPROVER` | Approve and reject | `PAYMENT_READER` |
+| `PAYMENT_RELEASER` | Request execution | `PAYMENT_READER` |
+| `PAYMENT_AUDITOR` | Read evidence, record findings | `PAYMENT_READER` |
+| `PAYMENT_EXECUTION_WORKER` | Process accepted command | Does not inherit human roles by default |
+| `ROLE_ADMINISTRATOR` | Bounded permission-administration actions | Does not inherit payment permissions by default |
 
-Việc tách draft editor và submitter chỉ hữu ích nếu chúng có nhu cầu phân công hoặc tái sử dụng thực tế. Không tạo thêm role chỉ để đồ thị trông cân đối.
+Splitting draft editor and submitter is only useful if they have real assignment or reuse needs. Do not create extra roles just to make the graph look symmetrical.
 
-Vai trò nên có người sở hữu, mô tả nhiệm vụ, phạm vi sử dụng dự kiến và quy trình cấp hoặc thu hồi. Một tên như `POWER_USER` hoặc `SUPER_FINANCE` không đủ để người rà soát hiểu mức rủi ro.
+A role should have an owner, task description, intended usage scope, and grant/revocation workflow. A name like `POWER_USER` or `SUPER_FINANCE` does not give reviewers enough information to understand the risk level.
 
-### 5.1. Vai trò nền nên ổn định và hẹp
+### 5.1. Base roles should be stable and narrow
 
-Nếu nhiều vai trò cần đọc tóm tắt, dùng một role đọc làm nền có thể hợp lý. Không đưa quyền phê duyệt hoặc thay đổi người nhận vào role đọc chỉ để giảm số cấu hình lặp.
+If many roles need to read summaries, using a read role as a base can make sense. Do not put approval or recipient-modification permissions into a read role just to reduce repeated configuration.
 
-Quyền được đặt càng thấp trong hierarchy càng có nhiều khả năng lan tới các vai trò nhận kế thừa. Vì vậy thay đổi role nền cần được coi là thay đổi quyền của toàn bộ tập người chịu ảnh hưởng.
+The lower a permission is placed in the hierarchy, the more likely it is to propagate to inheriting roles. Therefore, changing a base role must be treated as a permission change for the entire affected user set.
 
-### 5.2. Không cần một role bao trùm mọi nhánh
+### 5.2. One role does not need to subsume every branch
 
-Một hierarchy có nhiều đỉnh độc lập là bình thường. Không phải lúc nào cũng cần `SUPER_ADMIN` nằm trên vận hành, kiểm toán, quản trị quyền và quản lý khóa.
+A hierarchy having multiple independent tops is normal. There does not always need to be a `SUPER_ADMIN` sitting above operations, audit, permission administration, and key management.
 
-Nếu có quyền khẩn cấp, nên quản lý như một cơ chế đặc biệt với phạm vi, thời hạn, bằng chứng sử dụng và kiểm tra độc lập phù hợp. Không biến nó thành role mặc định để mọi tính năng đều có một đường bỏ qua kiểm tra.
+If emergency access exists, it should be managed as a special mechanism with appropriate scope, duration, usage evidence, and independent oversight. Do not turn it into a default role that gives every feature a check-bypass path.
 
-## 6. Scope thuộc assignment, không được đánh rơi khi kế thừa
+## 6. Scope belongs to the assignment and must not be dropped during inheritance
 
-Một assignment thường cần nhiều hơn `user_id` và `role_id`:
+An assignment typically needs more than `user_id` and `role_id`:
 
 ```text
 RoleAssignment = {
@@ -165,13 +165,13 @@ RoleAssignment = {
 }
 ```
 
-Người có `PAYMENT_APPROVER` ở đơn vị A nhận quyền đọc và duyệt theo phạm vi A. Vai trò nền `PAYMENT_READER` không làm quyền đọc trở thành toàn tenant nếu assignment không cho phép.
+A person holding `PAYMENT_APPROVER` in unit A receives read and approve permissions scoped to A. The base role `PAYMENT_READER` does not make read access tenant-wide if the assignment does not allow it.
 
-Nếu người đó có thêm một assignment ở B với hạn mức khác, hai nguồn cần giữ nguyên gói điều kiện riêng. Không lấy phạm vi A từ một nguồn rồi ghép với hạn mức cao của nguồn B.
+If that person has another assignment in B with a different limit, both sources must preserve their own condition bundles. Do not take scope A from one source and combine it with the higher limit of source B.
 
-### 6.1. Tránh role explosion
+### 6.1. Avoiding role explosion
 
-Nếu mỗi đơn vị, hạn mức, ca làm và khoảng ngày đều tạo một role riêng, số role sẽ tăng nhanh:
+If every unit, limit, shift, and date range creates a separate role, the number of roles grows rapidly:
 
 ```text
 APPROVER_A_10M_MORNING
@@ -180,112 +180,112 @@ APPROVER_B_10M_TEMPORARY
 ...
 ```
 
-Một cách thiết kế rõ hơn là giữ role theo năng lực nghiệp vụ, còn đơn vị, hạn mức hoặc thời hạn là thuộc tính assignment và policy ngữ cảnh. Cần giới hạn những thuộc tính có thể cấu hình và nguồn được phép cấp chúng.
+A cleaner design is to keep roles aligned to business capabilities, while unit, limit, or duration are attributes on the assignment and context policy. Configurable attributes and the sources allowed to grant them must be bounded.
 
-Không đi sang cực ngược lại bằng một role `EMPLOYEE` với hàng trăm ngoại lệ ẩn. Role vẫn cần mô tả được trách nhiệm có ý nghĩa.
+Do not swing to the opposite extreme with a single `EMPLOYEE` role full of hundreds of hidden exceptions. A role must still describe a meaningful responsibility.
 
-### 6.2. Scope chồng lấn phải được hiểu đúng
+### 6.2. Overlapping scopes must be understood accurately
 
-Hai assignment không chỉ xung đột khi chuỗi `scope_id` bằng nhau. Quyền trên toàn đơn vị A có thể bao phủ một nhóm con A1. Kiểm tra phân tách cần xét phạm vi giao nhau theo mô hình tài nguyên, không chỉ so sánh hai ID.
+Two assignments do not conflict only when their `scope_id` strings are equal. Permission over all of unit A can cover a subgroup A1. Separation checks must consider intersecting scopes according to the resource model, not merely compare two IDs.
 
-## 7. Phân tách nhiệm vụ phải được kiểm tra trên quyền hiệu lực
+## 7. Separation of duties must be checked on effective permissions
 
-### 7.1. Không giấu quyền xung đột trong một role tổng hợp
+### 7.1. Do not hide conflicting permissions inside a composite role
 
-Giả sử có:
+Suppose we have:
 
 ```text
 PAYMENT_MANAGER → PAYMENT_PREPARER
 PAYMENT_MANAGER → PAYMENT_APPROVER
 ```
 
-Nếu chính sách cấm một chủ thể giữ năng lực lập và duyệt trong cùng phạm vi, việc chỉ gán một role `PAYMENT_MANAGER` không làm hết xung đột.
+If policy forbids a subject from holding preparation and approval capabilities within the same scope, assigning just one `PAYMENT_MANAGER` role does not eliminate the conflict.
 
-Phải kiểm tra quyền hoặc nhóm nhiệm vụ hiệu lực sau khi mở rộng hierarchy. Kiểm tra tên role gán trực tiếp sẽ bỏ sót trường hợp này.
+Effective permissions or duty groups must be checked after expanding the hierarchy. Checking only directly assigned role names will miss this case.
 
-Các nhóm nhiệm vụ như maker, checker và auditor cần được định nghĩa từ những hành động có nghĩa rõ ràng. Không để một role mới vượt kiểm tra chỉ vì người tạo quên gắn một nhãn mô tả tùy ý.
+Duty groups such as maker, checker, and auditor must be defined from actions with clear semantics. Do not let a new role bypass checks simply because its creator forgot to attach an arbitrary descriptive label.
 
-### 7.2. Phân tách tĩnh và động
+### 7.2. Static and dynamic separation
 
-| Cách kiểm soát | Đánh giá điều gì? | Ví dụ |
+| Control | What does it evaluate? | Example |
 | --- | --- | --- |
-| Phân tách tĩnh | Tổ hợp năng lực không được cùng cấp trong phạm vi | Không cấp đồng thời maker và checker ở cùng đơn vị |
-| Phân tách động | Chủ thể có được làm hành động trên đối tượng cụ thể không? | Người tạo lệnh không được duyệt chính lệnh đó |
-| Giới hạn kích hoạt phiên | Những role nào được dùng trong một phiên theo chính sách | Chỉ kích hoạt một trong hai năng lực xung đột |
+| Static separation | Incompatible capability combinations cannot be granted together within scope | Do not grant both maker and checker in the same unit |
+| Dynamic separation | Can the subject perform the action on the specific object? | Order creator cannot approve that same order |
+| Session activation limits | Which roles can be used within one session under policy | Activate only one of two conflicting capabilities |
 
-Giới hạn phiên không tạo thêm một con người độc lập. Dùng hai phiên hoặc hai tài khoản của cùng chủ thể không được vượt quy tắc không tự phê duyệt.
+Session limits do not create an additional independent person. Using two sessions or two accounts belonging to the same subject must not bypass the no-self-approval rule.
 
-Một chính sách phân tách tĩnh có thể đánh giá bảo thủ trên các năng lực có thể nhận từ hierarchy, thay vì dựa vào một deny tạm thời để chấp nhận cấu trúc xung đột. Cần nêu rõ chính sách đó để người quản trị hiểu vì sao một thay đổi bị chặn.
+A static separation policy may conservatively evaluate capabilities reachable through the hierarchy, rather than relying on a temporary deny to tolerate a conflicting structure. Such a policy must be stated clearly so administrators understand why a change is blocked.
 
-### 7.3. Role cao không bỏ qua state machine
+### 7.3. Higher roles do not bypass the state machine
 
-Có quyền `PAYMENT_APPROVE` vẫn phải kiểm tra hồ sơ đang chờ duyệt, đúng vòng, đúng nội dung, còn thời hạn và không có xung đột chủ thể.
+Holding `PAYMENT_APPROVE` still requires checking that the record is awaiting approval, in the right round, on the exact content, within validity, and free of subject conflicts.
 
-Có quyền yêu cầu thực thi vẫn phải bảo đảm phê duyệt còn dùng được và cùng payment intent không tạo hai lần chi. Hierarchy quyết định nguồn năng lực; transaction, idempotency và bất biến nghiệp vụ bảo vệ việc sử dụng năng lực đó.
+Holding permission to request execution still requires ensuring the approval remains usable and the same payment intent does not create two disbursements. The hierarchy determines capability origin; transactions, idempotency, and business invariants protect the use of that capability.
 
-## 8. Quyền dùng role khác với quyền quản lý role
+## 8. Permission to use a role differs from permission to manage roles
 
-Không suy ra các điều sau nếu chưa có rule quản trị riêng:
+Do not infer the following without dedicated administrative rules:
 
-- Có role A thì được gán A cho người khác.
-- Nhận quyền từ role B thì được sửa B.
-- Được gán các role cơ bản thì được gán mọi role nhận kế thừa từ chúng.
-- Được sửa một role cục bộ thì được nối nó với bất kỳ role quản trị nào.
+- Having role A allows assigning A to others.
+- Inheriting permissions from role B allows editing B.
+- Being allowed to assign base roles allows assigning all roles that inherit from them.
+- Being allowed to edit a local role allows connecting it to any administrative role.
 
-Quản trị quyền cần một phạm vi cho phép riêng, chẳng hạn:
+Permission administration needs its own permitted scope, such as:
 
 ```text
-Được gán những role nào?
-Cho chủ thể nào?
-Trong đơn vị nào?
-Với hạn mức và thời hạn tối đa nào?
-Có được tự gán không?
-Thay đổi nào cần người phê duyệt độc lập?
+Which roles may be assigned?
+To which subjects?
+In which units?
+With what maximum limits and duration?
+Is self-assignment allowed?
+Which changes require an independent approver?
 ```
 
-Người cấp quyền không nhất thiết phải có quyền sử dụng mọi năng lực được cấp. Điều quan trọng là họ có quyền quản trị trong một phạm vi được kiểm soát, không phải lấy toàn bộ quyền sử dụng của mình làm khuôn duy nhất cho việc cấp quyền.
+A permission grantor does not necessarily have permission to exercise every capability they grant. What matters is that they hold administrative authority within a controlled scope, rather than treating their own operational permissions as the sole template for granting.
 
-### 8.1. Sửa hierarchy là một đường cấp quyền
+### 8.1. Editing the hierarchy is a permission-granting path
 
-Một người không được gán `ROLE_ADMINISTRATOR` nhưng có thể sửa role đang giữ để nhận quyền từ nó vẫn có thể tự nâng quyền.
+A person who cannot directly assign `ROLE_ADMINISTRATOR` but can edit a role they hold to inherit from it can still escalate their privileges.
 
-Cần bảo vệ cả tập role được phép sửa, tập role được phép tham chiếu và mức mở rộng quyền hiệu lực. Kiểm tra tên role ở một đầu cạnh là chưa đủ.
+Controls must protect the set of editable roles, the set of referenceable roles, and the extent of effective permission expansion. Checking only the role name at one end of an edge is insufficient.
 
-Với role template dùng chung nhiều tenant, quyền sửa template phải được tách khỏi quyền quản trị role cục bộ. Một quản trị viên của tenant A không được dùng thay đổi template để ảnh hưởng tenant B.
+For role templates shared across multiple tenants, permission to edit templates must be separated from local role administration. An administrator of tenant A must not be able to use a template change to affect tenant B.
 
-## 9. Đồ thị hợp lệ cần những ràng buộc nào?
+## 9. What constraints does a valid graph need?
 
-### 9.1. Không có chu trình
+### 9.1. No cycles
 
 ```text
 ROLE_A → ROLE_B → ROLE_C → ROLE_A
 ```
 
-Mô hình trong bài từ chối chu trình và cạnh tự trỏ. Chu trình làm mất ý nghĩa phân cấp, gây khó truy nguyên và có thể làm thuật toán mở rộng quyền lặp vô hạn hoặc trả kết quả không đầy đủ.
+The model in this lesson rejects cycles and self-loop edges. Cycles destroy hierarchy semantics, make attribution hard to trace, and can cause permission-expansion algorithms to loop infinitely or return incomplete results.
 
-Ngay cả khi có thể định nghĩa phép hợp tập quyền cho một đồ thị có chu trình, đó không phải lý do để âm thầm chấp nhận một cấu hình trái mô hình quản trị đã công bố.
+Even if set union could be defined over a cyclic graph, that is no reason to silently accept a configuration that violates the published governance model.
 
-### 9.2. Cạnh phải ở đúng catalog và đúng loại nút
+### 9.2. Edges must belong to the right catalog and node types
 
-Một cạnh role không được trỏ sang một nhóm, tài nguyên hoặc role ở tenant khác chỉ vì ID có cùng định dạng.
+A role edge must not point to a group, resource, or role in another tenant merely because IDs share the same format.
 
-Cơ sở dữ liệu nên có ràng buộc tham chiếu và duy nhất phù hợp, chẳng hạn không lưu trùng cùng cạnh trong một catalog. Kiểm tra ứng dụng và ràng buộc dữ liệu cần cùng diễn đạt một mô hình.
+The database should enforce appropriate referential and uniqueness constraints, such as disallowing duplicate identical edges within a catalog. Application checks and data constraints should express the same model.
 
-### 9.3. Đồ thị phải có giới hạn vận hành
+### 9.3. The graph must have operational bounds
 
-Giới hạn số role, cạnh hoặc độ sâu có thể giúp kiểm soát thời gian phân giải và khả năng rà soát. Nếu vượt giới hạn hoặc dữ liệu lỗi, không trả quyền từ một phần đồ thị đã duyệt như một kết quả đầy đủ.
+Bounds on the number of roles, edges, or depth can help control resolution time and reviewability. If bounds are exceeded or data is corrupt, do not return permissions from a partially traversed graph as a complete result.
 
-Với catalog thuần về tập permission, có thể kiểm tra và biên dịch đồ thị theo revision trước khi dùng. Đường nhận hành động vẫn phải biết snapshot đang dùng có hiệu lực theo hợp đồng thu hồi hay không.
+For a catalog purely about permission sets, the graph can be validated and compiled by revision before use. Action-handling paths must still know whether the active snapshot is valid under the revocation contract.
 
-### 9.4. Cạnh dư thừa và đường thay thế
+### 9.4. Redundant edges and alternative paths
 
-Nếu A nhận B, B nhận C và A cũng nhận C trực tiếp, cạnh A → C có thể không thêm permission mới nhưng vẫn là một đường quản trị tồn tại.
+If A inherits B, B inherits C, and A also inherits C directly, the edge A → C may add no new permissions yet still remain an existing governance path.
 
-Gỡ cạnh trực tiếp A → C không làm mất quyền C nếu còn đường qua B. Công cụ phân tích thay đổi cần phân biệt thay đổi cấu trúc với thay đổi quyền hiệu lực.
+Removing the direct edge A → C does not revoke C's permissions if the path through B remains. Change-analysis tools must distinguish structural changes from effective-permission changes.
 
-## 10. Tính tập permission của một role: ví dụ Java
+## 10. Computing a role's permission set: Java example
 
-Đoạn mã sau chỉ dành cho catalog mà các cạnh role không mang scope, thời hạn hoặc điều kiện theo đường. Scope và điều kiện assignment được áp dụng riêng khi cấp quyền trên đối tượng.
+The following snippet applies only to a catalog where role edges carry no per-path scope, duration, or conditions. Scope and assignment conditions are applied separately when authorizing on an object.
 
 ```java
 public Set<Permission> permissionsForOneRole(
@@ -316,70 +316,70 @@ public Set<Permission> permissionsForOneRole(
 }
 ```
 
-Các kiểu dữ liệu và import cần được triển khai trong ứng dụng cụ thể. `requireValidAndComplete()` giả định kiểm tra được catalog đúng phạm vi, không chu trình và không có tham chiếu lỗi; tập `visited` không thay thế việc xác nhận dữ liệu hợp lệ.
+Data types and imports must be implemented in the concrete application. `requireValidAndComplete()` assumes the catalog has been verified for correct scope, acyclicity, and absence of broken references; the `visited` set does not replace input data validation.
 
-Trong mô hình thuần này, đi tới cùng role qua hai đường cho cùng permission và không tạo thêm điều kiện theo đường, nên có thể khử trùng theo role ID.
+In this pure model, reaching the same role via two paths yields the same permissions and adds no per-path conditions, so deduplicating by role ID is safe.
 
-Nếu cạnh hoặc đường mang giới hạn khác nhau, thuật toán chỉ đánh dấu role đã thăm có thể làm mất ngữ nghĩa. Khi đó cần bộ phân giải giữ các gói điều kiện và nguồn quyền, không tái sử dụng hàm này như một bộ cấp quyền hoàn chỉnh.
+If edges or paths carry distinct limits, an algorithm that merely marks roles as visited can lose semantics. In that case, a resolver that preserves condition bundles and permission provenance is needed, rather than reusing this function as a complete authorization engine.
 
-Kết quả của hàm cũng không phải câu trả lời cuối cho “người này được duyệt lệnh này không”. Vẫn phải kiểm tra assignment còn hiệu lực, tenant, scope, đối tượng, điều kiện ngữ cảnh và bất biến của action.
+The function's output is also not the final answer to “may this person approve this order.” Valid assignment, tenant, scope, object, context conditions, and action invariants must still be verified.
 
-## 11. Phân tích tác động trước khi sửa hierarchy
+## 11. Impact analysis before editing the hierarchy
 
-Giả sử thêm cạnh:
+Suppose we add the edge:
 
 ```text
 ROLE_X → PAYMENT_APPROVER
 ```
 
-Tập chịu ảnh hưởng không chỉ gồm người được gán `ROLE_X`. Mọi role nhận kế thừa từ `ROLE_X`, cùng những người nhận các role đó qua assignment hoặc nhóm, đều có thể được thêm quyền phê duyệt.
+The affected set does not consist only of users assigned `ROLE_X`. Every role inheriting from `ROLE_X`, along with users receiving those roles via assignments or groups, can also gain approval permissions.
 
-Một bản phân tích nên chỉ ra:
+An impact analysis should identify:
 
-- Quyền hiệu lực nào được thêm hoặc gỡ trên từng role chịu ảnh hưởng.
-- Những nhóm nhiệm vụ xung đột nào mới xuất hiện.
-- Assignment và phạm vi chủ thể nào chịu tác động.
-- Có quyền nhạy cảm hoặc quyền quản trị được đưa vào role thường không.
-- Các role bảo vệ hoặc ranh giới catalog có bị vượt không.
-- Cache, token hoặc bản tổng hợp nào có thể còn quyền cũ.
+- Which effective permissions are added or removed on each affected role.
+- Which new conflicting duty combinations emerge.
+- Which assignments and subject scopes are impacted.
+- Whether sensitive or administrative permissions are introduced into regular roles.
+- Whether protected roles or catalog boundaries are crossed.
+- Which caches, tokens, or projections might still hold stale permissions.
 
-Nếu thay đổi cần phê duyệt, bằng chứng phê duyệt phải gắn với nội dung thay đổi và revision nền. Không dùng một quyết định duyệt thay đổi cũ cho một bản đồ thị mới đã khác.
+If the change requires approval, approval evidence must bind to the exact change content and base revision. Do not reuse an old change approval for a different new graph revision.
 
-### 11.1. Refactor role có thể vô tình cấp thêm quyền
+### 11.1. Role refactoring can accidentally grant extra permissions
 
-Ví dụ trước thay đổi:
+For example, before the change:
 
 ```text
 PAYMENT_READER: READ
-PAYMENT_APPROVER: APPROVE, nhận READ từ PAYMENT_READER
+PAYMENT_APPROVER: APPROVE, inherits READ from PAYMENT_READER
 ```
 
-Nếu chuyển `APPROVE` xuống `PAYMENT_READER` để giảm cấu hình lặp, mọi người đọc đều trở thành người có năng lực duyệt. Đây là mở quyền, dù người sửa mô tả thay đổi là “dọn cấu hình”.
+Moving `APPROVE` down into `PAYMENT_READER` to reduce duplicate configuration turns every reader into someone with approval capability. That is a privilege expansion, even if the editor describes the change as “configuration cleanup.”
 
-Khi refactor, so sánh quyền hiệu lực trước và sau, không chỉ kiểm tra tên role hoặc số cạnh còn tương tự.
+When refactoring, compare effective permissions before and after rather than checking only that role names or edge counts look similar.
 
-## 12. Cập nhật hierarchy trong transaction
+## 12. Updating the hierarchy inside a transaction
 
-### 12.1. Cuộc đua tạo chu trình
+### 12.1. Cycle-creation race
 
 ```text
-Ban đầu chưa có cạnh giữa A và B.
-T1 kiểm tra thêm A → B là hợp lệ.
-T2 kiểm tra thêm B → A là hợp lệ.
-T1 và T2 cùng commit.
+Initially, no edge exists between A and B.
+T1 checks that adding A → B is valid.
+T2 checks that adding B → A is valid.
+T1 and T2 both commit.
 ```
 
-Nếu hai transaction chỉ đọc đồ thị rồi ghi cạnh riêng mà không có giao thức đồng bộ, kết quả có thể chứa chu trình dù từng lần kiểm tra đều thấy an toàn.
+If two transactions merely read the graph and write separate edges without a synchronization protocol, the result can contain a cycle even though each check individually saw a safe state.
 
-Một thiết kế đơn giản là khóa bản ghi đầu catalog trước khi sửa graph. Mọi thay đổi graph, permission và assignment cục bộ ảnh hưởng đến các bất biến được kiểm tra phải tuân theo giao thức tương ứng.
+A simple design is to lock the catalog head record before modifying the graph. All graph, permission, and local assignment changes affecting the checked invariants must follow the corresponding protocol.
 
-Đây là cách đồng bộ thô, có chi phí thông lượng. Nó hữu ích để làm rõ tính đúng đắn; hệ thống lớn có thể chọn cơ chế khác nhưng vẫn phải bảo vệ cùng bất biến.
+This is coarse synchronization with a throughput cost. It is useful for clarifying correctness; larger systems may choose another mechanism while still protecting the same invariants.
 
-### 12.2. Ví dụ service Java
+### 12.2. Java service example
 
-Ví dụ dưới đây quản lý một catalog cục bộ của tenant. Nó không tự cập nhật role template toàn cục và không tạo transaction chung với IAM bên ngoài.
+The example below manages a tenant-local catalog. It does not automatically update global role templates and does not form a shared transaction with an external IAM system.
 
-Các repository, bộ phân tích và kiểu dữ liệu là thành phần minh họa cần triển khai. Constructor injection được lược bỏ.
+Repositories, analyzers, and data types are illustrative components to be implemented. Constructor injection is omitted.
 
 ```java
 @Service
@@ -478,205 +478,205 @@ public class RoleHierarchyManagementService {
 }
 ```
 
-Các dependency `final` phải được khởi tạo bằng constructor. Với Spring transaction qua proxy thông thường, lời gọi phải đi qua bean được quản lý để annotation có hiệu lực. Các repository liên quan phải dùng đúng transaction manager của ví dụ.
+The `final` dependencies must be initialized via a constructor. With standard Spring proxy-based transactions, the call must pass through a managed bean for the annotation to take effect. Involved repositories must use the same transaction manager as the example.
 
-Khóa đầu catalog chỉ có ý nghĩa nếu mọi đường thay đổi dữ liệu mà bất biến phụ thuộc tuân thủ giao thức đã chọn. Một công cụ SQL quản trị hoặc một đường import bỏ khóa có thể phá bảo đảm này.
+Locking the catalog head only holds meaning if every path modifying data on which the invariants depend follows the chosen protocol. An administrative SQL tool or an import path that skips the lock can break this guarantee.
 
-Ví dụ thực hiện phân tích tác động trong vùng được bảo vệ để giữ mô hình dễ hiểu. Nếu dữ liệu lớn, có thể chuẩn bị kế hoạch ngoài transaction rồi xác minh revision và các phụ thuộc trước commit; khi có thay đổi cạnh tranh, phải phân tích lại thay vì dùng một kế hoạch cũ.
+The example performs impact analysis inside the protected region to keep the model clear. For large datasets, a plan can be prepared outside the transaction and then the revision and dependencies verified before commit; when concurrent changes occur, re-analyze rather than using a stale plan.
 
-### 12.3. Vai trò của outbox và audit
+### 12.3. Role of outbox and audit
 
-Audit, thay cạnh, tăng revision và outbox bắt buộc được ghi cùng transaction cục bộ. Nếu ghi một thành phần bắt buộc thất bại, không coi thay đổi hierarchy là đã hoàn tất.
+Audit records, edge changes, revision increments, and outbox entries must be written in the same local transaction. If writing any mandatory component fails, do not treat the hierarchy change as completed.
 
-Outbox có thể thông báo cho cache hoặc bộ biên dịch policy, nhưng event đến muộn không tự đáp ứng yêu cầu thu hồi tức thời. Đường cấp quyền phải có hợp đồng phiên bản hoặc độ trễ rõ ràng.
+The outbox can notify caches or policy compilers, but delayed events do not automatically satisfy immediate-revocation requirements. The authorization path must have an explicit version or staleness contract.
 
-Lần thử bị từ chối có thể cần audit riêng vì transaction thay đổi bị rollback sẽ không giữ các bản ghi nằm trong chính transaction đó.
+Rejected attempts may need a separate audit path because a rolled-back change transaction will not retain records written inside that same transaction.
 
-## 13. Thu hồi, xóa role và các đường kế thừa thay thế
+## 13. Revocation, role deletion, and alternative inheritance paths
 
-### 13.1. Gỡ cạnh không đồng nghĩa mất permission
+### 13.1. Removing an edge does not equal losing permissions
 
-Nếu A nhận C qua cả B và D, gỡ A → B vẫn để đường A → D → C. Công cụ quản trị nên hiển thị nguồn quyền còn lại thay vì chỉ báo đã xóa một cạnh.
+If A inherits C through both B and D, removing A → B still leaves the path A → D → C. Administrative tools should display remaining permission sources rather than merely reporting that an edge was deleted.
 
-Tương tự, gỡ assignment trực tiếp không làm mất quyền nếu chủ thể còn nhận role qua nhóm hoặc assignment khác.
+Similarly, removing a direct assignment does not revoke permissions if the subject still receives the role through a group or another assignment.
 
-### 13.2. Xóa role cần xử lý tham chiếu
+### 13.2. Deleting a role requires handling references
 
-Trước khi xóa hoặc ngừng dùng một role, cần biết:
+Before deleting or retiring a role, know:
 
-- Role nào đang nhận kế thừa từ nó.
-- Những assignment, nhóm và quy trình nào đang tham chiếu nó.
-- Các command đã được nhận có phụ thuộc vào bằng chứng cấp quyền cũ không.
-- Lịch sử quyết định sẽ được giải thích bằng revision nào.
+- Which roles inherit from it.
+- Which assignments, groups, and workflows reference it.
+- Whether accepted commands depend on historical grant evidence.
+- Which revision will explain historical decisions.
 
-Không tái sử dụng ID role cũ cho một nhiệm vụ khác rồi diễn giải lại lịch sử. Có thể giữ trạng thái ngừng sử dụng hoặc lịch sử revision phù hợp thay vì xóa mất ngữ nghĩa đã dùng.
+Do not reuse an old role ID for a different task and reinterpret history. Retain a retired status or appropriate revision history rather than erasing the semantics that were used.
 
-### 13.3. Role hết hiệu lực và command đã nhận
+### 13.3. Expired/revoked roles and already-accepted commands
 
-Một request mới sau thu hồi cần được đánh giá theo quyền hiện tại. Một command đã được nhận hợp lệ trước đó có thể có hợp đồng tiếp tục, hủy hoặc đánh giá lại riêng.
+A new request after revocation must be evaluated against current permissions. A valid command accepted earlier may have its own continuation, cancellation, or re-evaluation contract.
 
-Không dùng token role cũ để cấp quyền mới; cũng không tự đưa một khoản thanh toán đang chưa rõ kết quả về trạng thái cho phép chi lại chỉ vì role đã bị thu hồi.
+Do not use stale role tokens to grant new permissions; likewise, do not automatically revert an in-flight payment with an unknown outcome to a state that allows re-disbursement merely because the role was revoked.
 
-## 14. Token, cache và rollout hierarchy
+## 14. Tokens, caches, and hierarchy rollout
 
-### 14.1. Tập role trong token là một snapshot
+### 14.1. Role sets in tokens are snapshots
 
-Thêm hoặc gỡ cạnh không làm token đã phát hành tự thay đổi. Nếu service tự mở rộng role theo catalog mới, hành vi có thể khác service đang tin một tập permission đã được đóng gói từ trước.
+Adding or removing edges does not automatically alter already-issued tokens. If a service expands roles against a new catalog, its behavior may differ from a service trusting a pre-packaged permission set.
 
-Cần xác định nguồn có thẩm quyền cho role assignment, hierarchy revision và thời điểm kiểm tra. Nếu dùng bản sao quyền, giới hạn độ trễ thu hồi phải được nêu đúng với cơ chế thực tế.
+Identify the authoritative source for role assignments, hierarchy revisions, and check timing. If permission replicas are used, revocation delay bounds must be stated accurately for the actual mechanism.
 
-### 14.2. Cache cần bao phủ phụ thuộc gián tiếp
+### 14.2. Caches must cover indirect dependencies
 
-Thay quyền của role nền có thể ảnh hưởng nhiều role phía trên. Invalidation chỉ theo người được gán trực tiếp role nền sẽ bỏ sót người nhận gián tiếp.
+Changing a base role's permissions can affect many roles above it. Invalidating only by users directly assigned the base role will miss indirect holders.
 
-Có thể dùng revision của catalog, theo dõi quan hệ phụ thuộc hoặc một cơ chế khác. TTL ngắn giúp giảm thời gian cũ nhưng không phải bằng chứng thu hồi tức thời.
+Catalog revisions, dependency tracking, or another mechanism can be used. A short TTL reduces staleness duration but is not proof of immediate revocation.
 
-### 14.3. Triển khai thay đổi an toàn
+### 14.3. Safe rollout of changes
 
-Một quy trình có thể gồm:
+A workflow may consist of:
 
-1. Kiểm tra cấu trúc graph, quyền nhạy cảm và xung đột nhiệm vụ.
-2. So sánh quyền hiệu lực trước và sau trên các assignment chịu ảnh hưởng.
-3. Xác nhận phê duyệt thay đổi gắn với đúng revision và nội dung.
-4. Ghi thay đổi và revision nguyên tử.
-5. Cập nhật bộ biên dịch hoặc cache, theo dõi việc dùng revision cũ.
-6. Kiểm tra các quyết định thực tế và chuẩn bị phương án khôi phục cấu hình.
+1. Check graph structure, sensitive permissions, and separation of duties.
+2. Compare effective permissions before and after across affected assignments.
+3. Verify change approval bound to the exact revision and content.
+4. Write the change and revision atomically.
+5. Update the compiler or cache, and monitor usage of old revisions.
+6. Verify actual decisions and prepare a configuration rollback plan.
 
-Có thể chạy bộ đánh giá mới song song để so sánh quyết định, nhưng không thực hiện nghiệp vụ hai lần. Nếu cần khôi phục cấu hình, đó là một thay đổi quyền mới có audit; không xóa dấu vết revision đã được áp dụng.
+A new evaluator can be run in shadow/parallel mode to compare decisions, without executing business operations twice. If configuration needs to be rolled back, that is a new audited permission change; do not erase the trace of the revision that was applied.
 
-## 15. Các lỗi thiết kế điển hình
+## 15. Typical design mistakes
 
-### 15.1. Dùng số thứ tự role làm mức quyền
+### 15.1. Using role ordinals as permission levels
 
 ```java
-// Mô hình nguy hiểm nếu coi mọi role nằm trên cùng một trục.
+// Dangerous model if every role is assumed to sit on a single axis.
 if (userRole.ordinal() >= Role.MANAGER.ordinal()) {
     approvePayment();
 }
 ```
 
-Vai trò kiểm toán, vận hành và quản trị quyền thường không so sánh được trên một trục cao thấp duy nhất. Thứ tự enum là chi tiết chương trình, không phải chính sách nghiệp vụ.
+Audit, operations, and permission-administration roles are usually not comparable on a single high–low axis. Enum order is a program detail, not business policy.
 
-Hãy yêu cầu action cụ thể rồi đánh giá các role hỗ trợ, scope và điều kiện cần thiết.
+Require a specific action and evaluate the supporting roles, scope, and necessary conditions.
 
-### 15.2. Role quản lý tự nhận mọi quyền của cấp dưới
+### 15.2. Management roles automatically inheriting all subordinate permissions
 
-Một người quản lý có thể cần xem tổng hợp hoặc phân công công việc nhưng không cần trực tiếp thực hiện toàn bộ các thao tác nhạy cảm. Tự động kế thừa theo quan hệ nhân sự có thể phá phân tách nhiệm vụ.
+A manager may need to view summaries or assign work without needing to directly perform every sensitive operation. Automatic inheritance along HR reporting lines can break separation of duties.
 
-### 15.3. Dùng một role gộp để né kiểm tra tổ hợp
+### 15.3. Using a bundled role to bypass combination checks
 
-Nếu hệ thống chỉ cấm gán đồng thời hai tên role, người quản trị có thể tạo role mới nhận cả hai rồi gán một lần. Chính sách cần đánh giá năng lực hiệu lực và phạm vi chịu tác động.
+If the system only forbids assigning two role names simultaneously, an administrator can create a new role inheriting both and assign it once. Policy must evaluate effective capabilities and impacted scope.
 
-### 15.4. Sửa role nền để mở quyền hàng loạt
+### 15.4. Modifying a base role to grant permissions in bulk
 
-Người có quyền sửa một role phổ biến thêm permission nhạy cảm vào đó, khiến nhiều chủ thể nhận quyền gián tiếp. Cần bảo vệ quyền sửa role nền và phân tích tác động trước khi áp dụng.
+Someone authorized to edit a widely used role adds a sensitive permission to it, causing many subjects to receive it indirectly. Protect edit permissions on base roles and perform impact analysis before applying changes.
 
-### 15.5. Phụ thuộc vào tên hoặc prefix role
+### 15.5. Relying on role names or prefixes
 
-Quy tắc như “mọi role bắt đầu bằng `ADMIN_` được làm tất cả” tạo ra ngữ nghĩa ẩn. Nếu người dùng có thể đặt tên hoặc import role, tên trở thành một đường nâng quyền.
+Rules like “any role starting with `ADMIN_` can do everything” create hidden semantics. If users can name or import roles, the name becomes a privilege escalation path.
 
-Role cần ID ổn định và permission được khai báo rõ; chuỗi tên chỉ nên phục vụ định danh quản trị hoặc hiển thị theo thiết kế.
+Roles need stable IDs and explicitly declared permissions; name strings should serve only administrative identification or display as designed.
 
-### 15.6. Chỉ bảo vệ giao diện cấp quyền
+### 15.6. Protecting only the permission-granting UI
 
-Import, API quản trị, job đồng bộ IAM và script vận hành đều có thể thay role hoặc assignment. Mọi đường thay đổi phải tuân thủ cùng bất biến về catalog, chu trình, phạm vi và phân tách nhiệm vụ.
+Imports, administrative APIs, IAM sync jobs, and operational scripts can all modify roles or assignments. Every mutation path must enforce the same invariants for catalog, acyclicity, scope, and separation of duties.
 
-## 16. Kiểm thử hierarchy và các đường lạm dụng
+## 16. Testing the hierarchy and abuse paths
 
-### 16.1. Kiểm thử cấu trúc và quyền hiệu lực
+### 16.1. Structural and effective-permission tests
 
-| Tình huống | Kết quả cần chứng minh |
+| Scenario | Outcome to prove |
 | --- | --- |
-| Role nhận quyền từ một role nền | Có đúng quyền nền theo chiều đã khai báo |
-| Chỉ được gán role nền | Không nhận ngược quyền riêng của role phía trên |
-| Nhận quyền qua nhiều tầng | Đủ quyền bắc cầu, không làm rơi scope assignment |
-| Đồ thị hình thoi có hai đường đến role đọc | Một permission đọc, không cộng hạn mức hoặc số chủ thể |
-| Hai role độc lập cùng nhận quyền đọc | Không tự có quan hệ bao trùm giữa hai role |
-| Thêm cạnh tự trỏ hoặc chu trình | Bị từ chối, graph và revision không thay đổi |
-| Tham chiếu role khác tenant hoặc catalog | Không tạo cạnh vượt ranh giới |
-| Cạnh trùng | Hành vi nhất quán, không tạo bản ghi hoặc quyền nhân đôi |
-| Graph vượt giới hạn hoặc không đầy đủ | Không cấp quyền từ kết quả phân giải một phần |
+| Role inherits from a base role | Has exact base permissions in the declared direction |
+| Only assigned the base role | Does not inherit permissions from higher roles in reverse |
+| Multi-level inheritance | Full transitive permissions without dropping assignment scope |
+| Diamond graph with two paths to read role | Single read permission, no doubled limits or subjects |
+| Two independent roles both inherit read permission | No automatic subsumption between the two roles |
+| Adding self-loop or cycle | Rejected; graph and revision unchanged |
+| Referencing role in another tenant or catalog | No cross-boundary edge created |
+| Duplicate edge | Consistent behavior; no duplicate records or permissions |
+| Graph exceeding bounds or incomplete | Does not grant permissions from partial resolution |
 
-### 16.2. Kiểm thử phạm vi và phân tách nhiệm vụ
+### 16.2. Scope and separation-of-duties tests
 
-1. Người có role duyệt tại A không duyệt payment tại B.
-2. Hạn mức từ assignment ở B không được ghép với scope A.
-3. Role tổng hợp nhận maker và checker bị xử lý đúng theo chính sách xung đột tĩnh.
-4. Người có cả năng lực tạo và duyệt không tự duyệt hồ sơ của mình khi chính sách động cấm.
-5. Hai tài khoản hoặc hai phiên của cùng chủ thể không tạo hai người độc lập.
-6. Role auditor không tự có quyền sửa giao dịch để đóng phát hiện.
-7. Role quản trị quyền không tự có quyền vận hành thanh toán.
-8. Trạng thái sai, approval hết hiệu lực hoặc command trùng vẫn bị chặn dù chủ thể có role nhận nhiều quyền.
+1. A person with an approval role in A cannot approve payments in B.
+2. Limits from an assignment in B cannot be combined with scope A.
+3. A composite role inheriting both maker and checker is handled properly under static conflict policy.
+4. A person holding both creation and approval capabilities cannot self-approve their own record when dynamic policy forbids it.
+5. Two accounts or two sessions of the same subject do not create two independent people.
+6. An auditor role does not inherently grant permission to edit transactions to close findings.
+7. A permission-administration role does not inherently grant payment-operation permissions.
+8. Invalid state, expired approval, or duplicate command is still blocked even if the subject holds a highly inheriting role.
 
-### 16.3. Kiểm thử quyền quản trị hierarchy
+### 16.3. Hierarchy administration tests
 
-| Tình huống | Kết quả cần chứng minh |
+| Scenario | Outcome to prove |
 | --- | --- |
-| Người chỉ được gán role thử sửa cạnh | Không có quyền quản trị tương ứng |
-| Quản trị viên cục bộ nối role thường với role hệ thống được bảo vệ | Không mở rộng quyền ngoài phạm vi được ủy nhiệm |
-| Tự thêm cạnh khiến role đang giữ nhận quyền quản trị | Bị chặn hoặc yêu cầu quy trình độc lập đúng chính sách |
-| Phê duyệt thay đổi dựa trên revision cũ | Không áp dụng cho impact mới chưa được duyệt |
-| Thêm permission nhạy cảm vào role nền | Tác động gián tiếp được phát hiện và kiểm soát |
-| Đổi tên role thành prefix quản trị | Không tự sinh quyền mới |
+| Person only assigned a role tries to edit edges | Lacks corresponding administrative permission |
+| Local administrator connects regular role to protected system role | Does not expand permissions beyond delegated scope |
+| Self-adding edge so held role inherits administrative permissions | Blocked or requires independent workflow per policy |
+| Change approval based on stale revision | Not applied to new unapproved impact |
+| Adding sensitive permission to base role | Indirect impact detected and controlled |
+| Renaming role to an admin prefix | Does not generate new permissions |
 
-### 16.4. Kiểm thử concurrency
+### 16.4. Concurrency tests
 
-Dùng hai transaction độc lập và barrier hoặc latch, không dựa vào `sleep` để hy vọng tái hiện cuộc đua.
+Use two independent transactions and a barrier or latch, rather than relying on `sleep` to hope a race reproduces.
 
 ```text
-A. T1 thêm A → B, T2 đồng thời thêm B → A.
-   Kết quả: không thể commit một chu trình; bên đi sau phải kiểm tra
-   trên revision hợp lệ sau thay đổi cạnh tranh.
+A. T1 adds A → B, T2 concurrently adds B → A.
+   Outcome: cannot commit a cycle; the trailing transaction must validate
+   against the valid revision after the competing change.
 
-B. T1 sửa hierarchy để thêm năng lực checker cho role X.
-   T2 đồng thời gán X cho người đang có năng lực maker ở cùng scope.
-   Kết quả: giao thức đồng bộ không để tổ hợp bị cấm cùng commit.
+B. T1 edits hierarchy to add checker capability to role X.
+   T2 concurrently assigns X to a person already holding maker in the same scope.
+   Outcome: synchronization protocol prevents forbidden combination from co-committing.
 
-C. T1 gỡ một đường nhận quyền, T2 dùng đường thay thế còn hợp lệ.
-   Kết quả: quyết định phản ánh đúng nguồn quyền thực sự còn lại.
+C. T1 removes one inheritance path, T2 uses a remaining valid alternative path.
+   Outcome: decision accurately reflects the truly remaining permission source.
 ```
 
-Nếu membership từ nguồn ngoài không tham gia giao thức khóa cục bộ, test và mô tả phải phản ánh giới hạn nhất quán đó. Không dùng mô hình transaction một cơ sở dữ liệu để khẳng định bảo đảm tức thời trên IAM bên ngoài.
+If membership from an external source does not participate in the local locking protocol, tests and documentation must reflect that consistency limit. Do not use a single-database transaction model to claim immediate guarantees over external IAM.
 
-### 16.5. Kiểm thử lỗi, retry và cache
+### 16.5. Failure, retry, and cache tests
 
-- Ghi cạnh xong nhưng audit hoặc outbox bắt buộc lỗi: toàn bộ transaction rollback.
-- Commit thành công nhưng response mất: cùng key trả receipt cũ, không tăng revision thêm.
-- Cùng key nhưng đổi role nguồn, role nhận hoặc approval reference: xung đột theo fingerprint.
-- Gỡ một cạnh nhưng còn đường gián tiếp: quyền còn đúng theo mô hình, công cụ không báo nhầm đã thu hồi hoàn toàn.
-- Thêm deny hoặc thu hồi permission trong khi cache cũ còn tồn tại: hệ thống đáp ứng đúng hợp đồng version và độ trễ thu hồi.
-- Consumer hoặc batch dùng token cũ: không tạo quyền mới ngoài hợp đồng đã định nghĩa.
+- Edge written but mandatory audit or outbox fails: entire transaction rolls back.
+- Commit succeeds but response is lost: same key returns the original receipt without advancing revision again.
+- Same key but changed source role, receiving role, or approval reference: conflict by fingerprint.
+- Removing one edge while an indirect path remains: permissions remain per model; tools do not falsely report full revocation.
+- Adding deny or revoking permission while stale cache exists: system satisfies version and revocation-delay contract.
+- Consumer or batch uses stale token: creates no new permissions outside the defined contract.
 
-Kiểm tra cả dữ liệu graph, revision, assignment chịu ảnh hưởng, audit và quyết định thực tế. Mock repository không chứng minh được hành vi khóa, unique constraint hoặc ranh giới commit của cơ sở dữ liệu thật.
+Verify graph data, revision, affected assignments, audit logs, and actual decisions. Mocking a repository does not prove real database locking, unique constraints, or commit boundaries.
 
-## 17. Checklist quyết định thiết kế
+## 17. Design decision checklist
 
-| Câu hỏi | Dấu hiệu thiết kế rõ ràng |
+| Question | Sign of a clear design |
 | --- | --- |
-| Cạnh role có nghĩa gì? | Chiều nhận quyền được mô tả và test nhất quán |
-| Role mô tả trách nhiệm gì? | Có danh sách action và người sở hữu cụ thể |
-| Vì sao cần quan hệ kế thừa này? | Tái sử dụng năng lực hợp lý, không chỉ vì chức danh |
-| Scope được giữ ở đâu? | Assignment và policy không làm rơi tenant hoặc giới hạn |
-| Quyền xung đột được tìm thế nào? | Tính trên năng lực hiệu lực và scope giao nhau |
-| Ai được sửa hierarchy? | Quyền quản trị và phạm vi tham chiếu role được giới hạn |
-| Thay đổi ảnh hưởng ai? | Có phân tích các role và chủ thể nhận quyền gián tiếp |
-| Điều gì giữ graph hợp lệ khi có concurrency? | Có giao thức khóa, version hoặc cơ chế tương đương |
-| Thu hồi có hiệu lực khi nào? | Token, cache và command đã nhận có hợp đồng rõ ràng |
-| Có giải thích được quyết định cũ không? | Giữ revision, nguồn quyền và audit cần thiết |
+| What does a role edge mean? | Inheritance direction is documented and tested consistently |
+| What responsibility does a role describe? | Has an explicit action list and concrete owner |
+| Why is this inheritance relationship needed? | Reasonable capability reuse, not just job titles |
+| Where is scope preserved? | Assignments and policies do not drop tenant or limits |
+| How are conflicting permissions found? | Computed over effective capabilities and intersecting scopes |
+| Who can edit the hierarchy? | Administrative permissions and referenceable role scopes are bounded |
+| Who is affected by a change? | Impact analysis covers roles and subjects receiving indirect permissions |
+| What keeps the graph valid under concurrency? | Locking protocol, versioning, or equivalent mechanism |
+| When does revocation take effect? | Tokens, caches, and accepted commands have explicit contracts |
+| Can historical decisions be explained? | Retains revision, permission provenance, and necessary audit |
 
-## 18. Bài tập thiết kế
+## 18. Design exercise
 
-Thiết kế role hierarchy cho quy trình lệnh chi nhiều đơn vị với các trách nhiệm đọc, chuẩn bị, duyệt, yêu cầu thực thi, xử lý command và kiểm toán. Có một nhóm quản trị quyền riêng, không được mặc nhiên dùng quyền thanh toán.
+Design a role hierarchy for a multi-unit payment-order workflow with responsibilities for reading, preparing, approving, requesting execution, processing commands, and auditing. There is a separate permission-administration team that must not inherently use payment permissions.
 
-Hãy mô tả:
+Describe:
 
-1. Role nào nhận quyền từ role nào và vì sao quan hệ đó phục vụ một nhu cầu thực tế?
-2. Những role nào không nên có quan hệ bao trùm, dù chức danh ngoài đời có cấp cao thấp?
-3. Assignment giới hạn tenant, đơn vị, hạn mức và thời hạn như thế nào?
-4. Xung đột maker-checker được phát hiện ra sao nếu xuất hiện qua một role tổng hợp?
-5. Ai được sửa cạnh và cơ chế nào chặn tự nâng quyền bằng hierarchy?
-6. Khi thêm một permission vào role nền, cách xác định toàn bộ chủ thể chịu ảnh hưởng là gì?
-7. Hai thay đổi cạnh tranh được ngăn tạo chu trình hoặc tổ hợp nhiệm vụ bị cấm như thế nào?
-8. Token, cache và lệnh đã nhận được xử lý ra sao sau khi gỡ một cạnh hoặc thu hồi role?
+1. Which role inherits permissions from which role, and why that relationship serves a real need?
+2. Which roles should not have a subsumption relationship, even if real-world job titles have seniority levels?
+3. How do assignments bound tenant, unit, limits, and duration?
+4. How are maker–checker conflicts detected if introduced through a composite role?
+5. Who may edit edges and what mechanism blocks self-escalation via the hierarchy?
+6. When adding a permission to a base role, how is the entire set of affected subjects determined?
+7. How are two competing changes prevented from creating a cycle or a forbidden duty combination?
+8. How are tokens, caches, and accepted commands handled after removing an edge or revoking a role?
 
-Một thiết kế đạt yêu cầu phải cho thấy hierarchy giúp tái sử dụng năng lực mà vẫn giữ rõ phạm vi, trách nhiệm độc lập và những điều kiện nghiệp vụ bắt buộc tại điểm sử dụng quyền.
+A satisfactory design must demonstrate that the hierarchy enables capability reuse while preserving clear scopes, independent responsibilities, and mandatory business conditions at the point of permission use.

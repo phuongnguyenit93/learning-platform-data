@@ -1,44 +1,44 @@
-# Tạo source set bổ sung và nối vào task kiểm tra, đóng gói trong dự án Java Gradle
+# Creating additional source sets and wiring them into verification and packaging tasks in a Gradle Java project
 
-## 1. Bối cảnh, mục tiêu và kết quả cần đạt
+## 1. Context, objectives, and expected outcomes
 
-Trong dự án Java dùng Gradle, hai thư mục **src/main/java** và **src/test/java** thường đủ cho ứng dụng đơn giản. Nhưng một dự án có thể cần thêm **integration tests**, **contract tests**, **functional tests**, một bộ **CLI hỗ trợ vận hành** hoặc một tập mã nguồn dùng để đóng gói riêng. Những phần này không nhất thiết nên trộn với source production hoặc unit tests.
+In a Gradle Java project, the two directories **`src/main/java`** and **`src/test/java`** are usually enough for simple applications. However, a project may also need **integration tests**, **contract tests**, **functional tests**, an **operational CLI toolset**, or a separate set of sources packaged independently. Those parts should not necessarily be mixed with production sources or unit tests.
 
-**Source set bổ sung** cho phép Gradle quản lý một nhóm Java source và resources riêng, có **compile classpath**, **runtime classpath**, các configuration khai báo dependency, output directory và các task biên dịch/xử lý resources riêng. Tuy nhiên, **tạo source set mới chưa đủ để Gradle tự chạy integration tests hoặc đưa output đó vào artifact**. Người viết build phải nối source set vào **Test/JavaExec/Jar** và vào lifecycle task **check/assemble** theo mục đích.
+An **additional source set** lets Gradle manage a dedicated group of Java sources and resources with its own **compile classpath**, **runtime classpath**, dependency declaration configurations, output directories, and compile/resource-processing tasks. Nevertheless, **creating a new source set is not enough for Gradle to automatically run integration tests or include its output in an artifact**. The build author must wire the source set into **`Test`/`JavaExec`/`Jar`** tasks and into lifecycle tasks **`check`/`assemble`** as intended.
 
-Bài này thuộc nhóm **Dự án Java**, tập trung vào đúng yêu cầu: **Tạo source set bổ sung và nối vào task kiểm tra, đóng gói**.
+This lesson belongs to **Java Projects** and focuses specifically on: **Creating additional source sets and wiring them into verification and packaging tasks**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Hiểu **SourceSet**, **SourceSetContainer**, **SourceDirectorySet** và **SourceSetOutput**.
-2. Phân biệt source set mặc định **main**, **test** với source set tự thêm như **integrationTest** và **tools**.
-3. Biết những task/configurations Gradle tạo theo quy ước, và những task **không** được tạo tự động.
-4. Cấu hình **compileClasspath/runtimeClasspath** để source bổ sung dùng được production code nhưng không đưa test code vào production classpath.
-5. Khai báo JUnit Jupiter riêng cho **integrationTestImplementation/integrationTestRuntimeOnly**, đăng ký task **integrationTest** và nối nó vào **check**.
-6. Tạo một **toolsJar** từ source set **tools**, nối nó vào **assemble** và kiểm tra artifact bên trong **build/libs**.
-7. Hiểu vì sao **jar** thông thường chỉ chứa **main output**, còn output bổ sung phải được đóng gói có chủ đích.
-8. Chạy ví dụ đầy đủ **Java 17 + Gradle Groovy DSL** với main, unit test, integration test, tools và resources.
-9. Thực hiện lệnh **javac --release 17**/**java** để xác minh phần Java độc lập, đồng thời dùng Gradle Wrapper kiểm tra task graph/packaging.
-10. Khắc phục lỗi **cannot find symbol**, **No tests found**, thiếu launcher, classpath không đủ, task chưa nối **check/assemble**, duplicate entries và lỗi publication.
+1. Understand **`SourceSet`**, **`SourceSetContainer`**, **`SourceDirectorySet`**, and **`SourceSetOutput`**.
+2. Distinguish the default **`main`** and **`test`** source sets from custom ones like **`integrationTest`** and **`tools`**.
+3. Know which tasks/configurations Gradle creates by convention, and which tasks are **not** created automatically.
+4. Configure **`compileClasspath`/`runtimeClasspath`** so additional sources can use production code without leaking test code into the production classpath.
+5. Declare JUnit Jupiter separately for **`integrationTestImplementation`/`integrationTestRuntimeOnly`**, register the **`integrationTest`** task, and wire it into **`check`**.
+6. Build a **`toolsJar`** from the **`tools`** source set, wire it into **`assemble`**, and inspect artifacts inside **`build/libs`**.
+7. Understand why **`jar`** normally contains only **`main` output**, whereas additional outputs must be packaged intentionally.
+8. Run a complete **Java 17 + Gradle Groovy DSL** example with main, unit tests, integration tests, tools, and resources.
+9. Run standalone **`javac --release 17`**/**`java`** commands to verify the Java layer while using the Gradle Wrapper to inspect task graphs and packaging.
+10. Troubleshoot **`cannot find symbol`**, **`No tests found`**, missing launchers, insufficient classpaths, tasks not wired into **`check`/`assemble`**, duplicate entries, and publication errors.
 
-## 2. Source set là gì?
+## 2. What is a source set?
 
-Một **source set** là tập mã nguồn và resources phục vụ một phần của chương trình JVM. Java plugin tạo sẵn source sets:
+A **source set** is a collection of source code and resources serving one part of a JVM program. The Java plugin pre-creates two source sets:
 
-- **main**: mã production và tài nguyên production.
-- **test**: mã unit test và resources phục vụ test.
+- **`main`**: production code and production resources.
+- **`test`**: unit test code and test resources.
 
-Source set biết các thông tin như:
+A source set knows details such as:
 
-- **java.srcDirs**: thư mục chứa Java source.
-- **resources.srcDirs**: thư mục resource.
-- **compileClasspath**: classpath cần khi biên dịch Java source của set đó.
-- **runtimeClasspath**: classpath cần khi chạy mã của set đó.
-- **output.classesDirs**: output class directories.
-- **output.resourcesDir** và **output**: output Java classes cùng resources đã xử lý.
-- **annotationProcessorPath**: processor path dành riêng cho source set nếu cần annotation processing.
+- **`java.srcDirs`**: directories containing Java sources.
+- **`resources.srcDirs`**: resource directories.
+- **`compileClasspath`**: classpath needed when compiling Java sources of that set.
+- **`runtimeClasspath`**: classpath needed when running code of that set.
+- **`output.classesDirs`**: output class directories.
+- **`output.resourcesDir`** and **`output`**: output Java classes together with processed resources.
+- **`annotationProcessorPath`**: dedicated processor path for the source set when annotation processing is needed.
 
-Ở mức ý tưởng:
+Conceptually:
 
 ~~~text
 SourceSet: integrationTest
@@ -49,22 +49,22 @@ SourceSet: integrationTest
     +-- compileClasspath
     +-- runtimeClasspath
     |
-    +-- Gradle tự tạo compileIntegrationTestJava
-    +-- Gradle tự tạo processIntegrationTestResources
-    +-- Gradle tự tạo integrationTestClasses
+    +-- Gradle auto-creates compileIntegrationTestJava
+    +-- Gradle auto-creates processIntegrationTestResources
+    +-- Gradle auto-creates integrationTestClasses
     |
     +-- build/classes/java/integrationTest
     +-- build/resources/integrationTest
     |
-    +-- Cần tự đăng ký Test task integrationTest
-    +-- Cần tự nối vào check nếu CI phải chạy suite này
+    +-- Must manually register Test task integrationTest
+    +-- Must manually wire into check if CI should run this suite
 ~~~
 
-**Source set không phải subproject, plugin, variant hay task**. Một project có thể có nhiều source sets; một build có thể có nhiều projects; một source set có thể phục vụ nhiều task.
+**A source set is not a subproject, plugin, variant, or task.** One project can have multiple source sets; one build can have multiple projects; and one source set can feed multiple tasks.
 
-## 3. Những gì Java plugin tạo tự động
+## 3. What the Java plugin creates automatically
 
-Khi áp dụng:
+When applying:
 
 ~~~groovy
 plugins {
@@ -72,20 +72,20 @@ plugins {
 }
 ~~~
 
-Gradle tạo source sets **main**, **test** và các task/configurations theo quy ước. Với source set tự tạo **integrationTest**, Java plugin cũng đăng ký nhiều task liên quan đến biên dịch và xử lý resources.
+Gradle creates the **`main`** and **`test`** source sets along with tasks and configurations by convention. For a custom **`integrationTest`** source set, the Java plugin likewise registers tasks for compilation and resource processing.
 
-| Source set | Java source mặc định | Compile Java task | Resources task | Tổng hợp classes |
+| Source set | Default Java source | Compile Java task | Resources task | Aggregate classes |
 | --- | --- | --- | --- | --- |
-| **main** | src/main/java | **compileJava** | **processResources** | **classes** |
-| **test** | src/test/java | **compileTestJava** | **processTestResources** | **testClasses** |
-| **integrationTest** | src/integrationTest/java | **compileIntegrationTestJava** | **processIntegrationTestResources** | **integrationTestClasses** |
-| **tools** | src/tools/java | **compileToolsJava** | **processToolsResources** | **toolsClasses** |
+| **`main`** | `src/main/java` | **`compileJava`** | **`processResources`** | **`classes`** |
+| **`test`** | `src/test/java` | **`compileTestJava`** | **`processTestResources`** | **`testClasses`** |
+| **`integrationTest`** | `src/integrationTest/java` | **`compileIntegrationTestJava`** | **`processIntegrationTestResources`** | **`integrationTestClasses`** |
+| **`tools`** | `src/tools/java` | **`compileToolsJava`** | **`processToolsResources`** | **`toolsClasses`** |
 
-Tên được tạo theo **source set name**, với **main** và **test** có các quy ước truyền thống. Tên bạn chọn quyết định các task mà Gradle sẽ tạo; source set **intTest** sinh tên dạng **compileIntTestJava**, khác **compileIntegrationTestJava**.
+Names are derived from the **source set name**, with **`main`** and **`test`** following traditional conventions. The name you choose dictates the tasks Gradle creates; source set **`intTest`** produces names like **`compileIntTestJava`**, distinct from **`compileIntegrationTestJava`**.
 
-### 3.1. Configuration tự tạo khi thêm source set
+### 3.1. Configurations created automatically when adding a source set
 
-Một source set **integrationTest** thông thường có các configurations như:
+An **`integrationTest`** source set typically gets configurations such as:
 
 ~~~text
 integrationTestImplementation
@@ -96,7 +96,7 @@ integrationTestCompileClasspath
 integrationTestRuntimeClasspath
 ~~~
 
-Tương tự với **tools**:
+Similarly for **`tools`**:
 
 ~~~text
 toolsImplementation
@@ -107,17 +107,17 @@ toolsCompileClasspath
 toolsRuntimeClasspath
 ~~~
 
-**...Implementation** và **...RuntimeOnly** là nơi khai báo dependencies. **...CompileClasspath** và **...RuntimeClasspath** là configurations có vai trò resolve để Gradle lấy dependency graph/artifacts.
+**`...Implementation`** and **`...RuntimeOnly`** are where you declare dependencies. **`...CompileClasspath`** and **`...RuntimeClasspath`** are resolvable configurations Gradle uses to resolve dependency graphs/artifacts.
 
-**Không nhầm** tên configuration với tên task. Không thể chạy **./gradlew integrationTestImplementation** như một task để tải dependencies. Thay vào đó, chọn task compile/test hoặc báo cáo:
+**Do not confuse** configuration names with task names. You cannot run **`./gradlew integrationTestImplementation`** as a task to download dependencies. Instead, run a compile/test task or a report:
 
 ~~~bash
 ./gradlew dependencies --configuration integrationTestRuntimeClasspath
 ~~~
 
-### 3.2. Điều Java plugin không tự tạo
+### 3.2. What the Java plugin does not create automatically
 
-Chỉ viết:
+Merely writing:
 
 ~~~groovy
 sourceSets {
@@ -125,42 +125,42 @@ sourceSets {
 }
 ~~~
 
-**không đủ** để có một **Test task integrationTest** đúng classpath, không nối suite đó vào **check**, và không làm **jar** tự đóng gói classes của integrationTest.
+**is not enough** to get an **`integrationTest` `Test` task** with the right classpath, does not attach that suite to **`check`**, and does not make **`jar`** automatically package `integrationTest` classes.
 
-Để chạy integration tests, phải đăng ký một task kiểu **Test** (hoặc sử dụng JVM Test Suite plugin) với:
+To run integration tests, you must register a task of type **`Test`** (or use the JVM Test Suite plugin) with:
 
-- **testClassesDirs**: những compiled test classes cần thực thi;
-- **classpath**: output và libraries để forked test JVM chạy;
-- framework tương ứng, ví dụ **useJUnitPlatform()** cho JUnit 5.
+- **`testClassesDirs`**: compiled test class directories to execute;
+- **`classpath`**: outputs and libraries for the forked test JVM;
+- the matching test framework, e.g., **`useJUnitPlatform()`** for JUnit 5.
 
-Để nối vào pipeline, phải cấu hình **check.dependsOn(...)**. Để đóng gói source bổ sung, phải cấu hình task **Jar/Zip/War** hoặc plugin/variant phù hợp và nối vào **assemble** khi thật sự muốn artifact đó nằm trong bước đóng gói.
+To connect into the pipeline, configure **`check.dependsOn(...)`**. To package extra sources, configure a **`Jar`/`Zip`/`War`** task or matching plugin/variant and wire it into **`assemble`** when that artifact genuinely belongs in the assembly step.
 
-## 4. Phân biệt main, test, integrationTest và tools
+## 4. Distinguishing `main`, `test`, `integrationTest`, and `tools`
 
-Bốn source sets trong ví dụ sẽ có các trách nhiệm:
+The four source sets in the example each have distinct responsibilities:
 
-| Source set | Mục đích | Có nên vào JAR production? | Cách dùng |
+| Source set | Purpose | Should it go into production JAR? | How it is used |
 | --- | --- | --- | --- |
-| **main** | API và logic sản phẩm | Có, mặc định | **jar**, **run**, **compileJava** |
-| **test** | Unit tests | Không | Task **test** |
-| **integrationTest** | Kiểm tra sự phối hợp và resource fixture | Không | Task **integrationTest**, gắn **check** |
-| **tools** | CLI/hỗ trợ vận hành được đóng gói riêng | Chỉ trong JAR riêng theo thiết kế | **runTools**, **toolsJar**, gắn **assemble** |
+| **`main`** | Production API and logic | Yes, by default | **`jar`**, **`run`**, **`compileJava`** |
+| **`test`** | Unit tests | No | **`test`** task |
+| **`integrationTest`** | Integration checks and fixture resources | No | **`integrationTest`** task, attached to **`check`** |
+| **`tools`** | CLI/operational helpers packaged separately | Only in its own dedicated JAR by design | **`runTools`**, **`toolsJar`**, attached to **`assemble`** |
 
-**Source set không quyết định có đóng gói hay không một cách thần kỳ.** Task đóng gói lấy file collection nào thì chứa output của collection đó. Java plugin cấu hình JAR mặc định lấy **sourceSets.main.output**. Muốn thêm output khác phải chỉ rõ **from(...)** hoặc tạo archive task khác.
+**A source set does not magically decide packaging.** A packaging task includes whichever file collections it is configured with. The Java plugin configures the default JAR to take **`sourceSets.main.output`**. To add other outputs, explicitly specify **`from(...)`** or create a separate archive task.
 
-### 4.1. Khi nào thêm source set thay vì subproject?
+### 4.1. When to add a source set vs. a subproject?
 
-**Thêm source set** khi mã thuộc cùng module/ownership/version nhưng có vòng đời và classpath khác, ví dụ integration tests hoặc CLI nội bộ.
+**Add a source set** when code belongs to the same module/ownership/version yet has a different lifecycle and classpath, such as integration tests or an internal CLI.
 
-**Thêm subproject** khi phần mã có API, nhiệm vụ phát hành, dependency graph, ownership hoặc versioning độc lập; ví dụ thư viện API được nhiều ứng dụng dùng, công cụ build cần xuất bản riêng hoặc bộ integration tests rất lớn.
+**Add a subproject** when code has an independent API, publishing goal, dependency graph, ownership, or versioning—for example, a shared API library used across applications, a separately published tool, or a very large integration test suite.
 
-**Dùng JVM Test Suite plugin** khi mục tiêu chủ yếu là thêm các test suites và muốn Gradle mô hình hóa suites/targets/dependencies mà không phải nối thủ công mọi Test task.
+**Use the JVM Test Suite plugin** when the main goal is adding test suites and you want Gradle to model suites/targets/dependencies without manually wiring every `Test` task.
 
-**Dùng Java Test Fixtures plugin** khi cần chia sẻ test helpers cho các module khác qua variant/capability test fixtures. Đừng biến source set **integrationTest** thành một dependency public chỉ vì nó có class files.
+**Use the Java Test Fixtures plugin** when sharing test helpers across modules via test-fixture variants/capabilities. Do not turn **`integrationTest`** into a public dependency just because it contains class files.
 
-## 5. Tạo source set mới bằng Groovy DSL
+## 5. Creating a new source set with Groovy DSL
 
-Ví dụ tối giản:
+Minimal example:
 
 ~~~groovy
 plugins {
@@ -178,25 +178,25 @@ sourceSets {
 }
 ~~~
 
-Gradle mặc định nhận đường dẫn **src/integrationTest/java** và **src/integrationTest/resources** theo convention; hai dòng **srcDir** ở đây có tính minh họa, hữu ích khi nhóm muốn cấu hình path tường minh.
+Gradle already maps **`src/integrationTest/java`** and **`src/integrationTest/resources`** by convention; the two **`srcDir`** lines here are illustrative and helpful when a team prefers explicit paths.
 
-Với **sourceSets.main.output**:
+With **`sourceSets.main.output`**:
 
-- **compileClasspath += ...** cho phép code integrationTest tham chiếu các class production.
-- **runtimeClasspath += ...** cho phép integration test JVM nạp được class production khi chạy.
-- **+=** bổ sung file collection vào classpath vốn đã có, **không ghi đè** dependencies mặc định của source set.
+- **`compileClasspath += ...`** allows `integrationTest` code to reference production classes.
+- **`runtimeClasspath += ...`** allows the integration test JVM to load production classes at runtime.
+- **`+=`** appends the file collection to the existing classpath, **without overwriting** the source set's default dependencies.
 
-**Không nên** viết:
+**Do not** write:
 
 ~~~groovy
 sourceSets.integrationTest.compileClasspath = sourceSets.main.output
 ~~~
 
-nếu mục tiêu chỉ là bổ sung production classes. Gán bằng **=** có thể làm mất classpath chứa dependencies của integrationTest và gây lỗi compiler không tìm thấy JUnit hay thư viện khác.
+if the goal is simply to add production classes. Assigning with **`=`** wipes out the classpath containing `integrationTest`'s dependencies and causes compiler errors unable to find JUnit or other libraries.
 
-### 5.1. Thư mục source có thể đổi tên
+### 5.1. Source directories can be renamed
 
-Nếu project dùng cấu trúc khác, ví dụ **integration-tests/src/java**:
+If a project uses another layout, such as **`integration-tests/src/java`**:
 
 ~~~groovy
 sourceSets {
@@ -209,15 +209,15 @@ sourceSets {
 }
 ~~~
 
-Đây là **cấu hình thay thế** cho bài lab, không chạy đồng thời với cấu hình dùng **src/integrationTest/**. **setSrcDirs** thay toàn bộ danh sách source directories; **srcDir** bổ sung một đường dẫn. Nếu dùng cả hai mà không hiểu thứ tự có thể giữ lại hoặc xóa nhầm thư mục cần compile.
+This is an **alternative configuration** for the lab; do not run it simultaneously with the configuration using **`src/integrationTest/`**. **`setSrcDirs`** replaces the entire list of source directories; **`srcDir`** appends a path. Mixing both without understanding order can accidentally retain or drop directories that should be compiled.
 
-Không đưa **src/main/java** vào tập **integrationTest.java.srcDirs** chỉ để integration test nhìn thấy production code; làm vậy compile có thể lặp source và tạo classes trùng. Dùng **sourceSets.main.output** trên classpath thay vì biên dịch lại source main.
+Never add **`src/main/java`** to **`integrationTest.java.srcDirs`** just so integration tests can see production code; doing so recompiles sources twice and produces duplicate classes. Put **`sourceSets.main.output`** on the classpath instead of recompiling main sources.
 
-## 6. Kết nối dependencies giữa source sets
+## 6. Connecting dependencies between source sets
 
-### 6.1. Dependencies của mỗi source set là độc lập
+### 6.1. Each source set's dependencies are independent
 
-Mặc định source set bổ sung có configurations của chính nó. Muốn dùng JUnit Jupiter trong integration tests, cần khai báo:
+By default, an additional source set has its own configurations. To use JUnit Jupiter in integration tests, declare:
 
 ~~~groovy
 dependencies {
@@ -226,7 +226,7 @@ dependencies {
 }
 ~~~
 
-Không đủ khi chỉ có:
+Having only:
 
 ~~~groovy
 dependencies {
@@ -234,11 +234,11 @@ dependencies {
 }
 ~~~
 
-vì **testImplementation** thuộc source set **test**; nó không tự thành dependency của **integrationTest** nếu bạn chưa cấu hình kế thừa.
+is insufficient because **`testImplementation`** belongs to the **`test`** source set; it does not automatically become a dependency of **`integrationTest`** unless inheritance is configured.
 
-### 6.2. Kế thừa dependency scopes khi hợp lý
+### 6.2. Inheriting dependency scopes when appropriate
 
-Khi integration tests cần những dependencies mà production code sử dụng, có thể cấu hình:
+When integration tests need the dependencies used by production code, you can configure:
 
 ~~~groovy
 configurations {
@@ -247,9 +247,9 @@ configurations {
 }
 ~~~
 
-Đây là cách đã được tài liệu Gradle hướng dẫn. Nó có nghĩa dependencies trong **implementation** cũng được khai báo gián tiếp cho integration test compile/runtime scope, và dependencies trong **runtimeOnly** được đưa vào runtime scope tương ứng.
+This is the approach documented by Gradle. It means dependencies in **`implementation`** are also declared indirectly for the integration test compile/runtime scopes, and **`runtimeOnly`** dependencies enter the corresponding runtime scope.
 
-Nếu integration tests thật sự cần toàn bộ unit test dependencies, có thể thay/điều chỉnh thành:
+If integration tests genuinely need all unit test dependencies, you can replace/adjust to:
 
 ~~~groovy
 configurations {
@@ -257,27 +257,27 @@ configurations {
 }
 ~~~
 
-**Không bắt buộc** phải kế thừa testImplementation. Việc thừa hưởng mọi test utility có thể kéo nhiều libraries không cần thiết vào integration suite, tăng thời gian resolve và tạo khó khăn về version.
+Inheriting `testImplementation` is **not mandatory**. Inheriting every unit-test utility can pull unneeded libraries into the integration suite, slowing resolution and creating version issues.
 
-**extendsFrom** kế thừa dependency declarations và ràng buộc liên quan theo API, **không trộn hai source sets thành một** và không làm **integrationTest** tự chạy. Khi source set cần class production, bạn vẫn phải nối main output trên compile/runtime classpath nếu dùng cách kiểm thử trực tiếp.
+**`extendsFrom`** inherits dependency declarations and related API constraints; it **does not merge two source sets into one** and does not automatically execute **`integrationTest`**. When the source set needs production classes, you still wire main output onto compile/runtime classpaths if testing directly.
 
-### 6.3. Hạn chế classpath leakage
+### 6.3. Limiting classpath leakage
 
-Không dùng:
+Do not use:
 
 ~~~groovy
 sourceSets.integrationTest.runtimeClasspath += configurations.testRuntimeClasspath
 ~~~
 
-nếu chỉ cần một vài thư viện test cụ thể. Lấy toàn bộ runtimeClasspath của unit tests có thể đưa unit-test classes/libraries không cần sang integrationTest và che việc thiếu dependency trực tiếp. Hãy mô hình hóa dependencies theo source set hoặc kế thừa phạm vi thật sự phù hợp.
+if you only need a few specific test libraries. Pulling the entire unit-test `runtimeClasspath` drags unnecessary unit-test classes/libraries into `integrationTest` and masks missing direct dependencies. Model dependencies per source set or inherit only the genuinely appropriate scope.
 
-Trong monorepo, đừng cho **toolsImplementation** kế thừa **testImplementation** chỉ vì một công cụ hỗ trợ cần dùng API của app. Đó là hai loại công việc khác nhau.
+In a monorepo, do not make **`toolsImplementation`** extend **`testImplementation`** merely because a helper tool uses the app's API. Those are two different concerns.
 
-## 7. Nối source set integrationTest vào task Test
+## 7. Wiring the `integrationTest` source set into a `Test` task
 
-### 7.1. Đăng ký task test tùy chỉnh
+### 7.1. Registering a custom test task
 
-Sau khi đã định nghĩa **sourceSets.integrationTest**:
+Once **`sourceSets.integrationTest`** is defined:
 
 ~~~groovy
 def integrationTestTask = tasks.register('integrationTest', Test) {
@@ -292,17 +292,17 @@ def integrationTestTask = tasks.register('integrationTest', Test) {
 }
 ~~~
 
-Các dòng quan trọng:
+Key lines:
 
-- **tasks.register** đăng ký task lazily, trả một **TaskProvider**.
-- **testClassesDirs** là những output directories chứa compiled test classes. Không đặt thành thư mục source Java.
-- **classpath** có compiled integrationTest classes, resources, main output và libraries đã khai báo.
-- **useJUnitPlatform()** bật JUnit Platform cho JUnit Jupiter tests.
-- **shouldRunAfter(test)** ưu tiên integration tests sau unit tests khi cả hai được chọn trong task graph. Nó **không tự thêm test task vào graph**.
+- **`tasks.register`** registers the task lazily, returning a **`TaskProvider`**.
+- **`testClassesDirs`** points to output directories containing compiled test classes. Never set it to the Java source directory.
+- **`classpath`** includes compiled `integrationTest` classes, resources, main output, and declared libraries.
+- **`useJUnitPlatform()`** enables JUnit Platform for JUnit Jupiter tests.
+- **`shouldRunAfter(test)`** prefers running integration tests after unit tests when both are scheduled in the task graph. It **does not automatically add the `test` task to the graph**.
 
-Với Gradle 9.x, phải đặc biệt cẩn thận cấu hình **testClassesDirs** và **classpath** cho custom Test tasks; không giả định mọi Test task đều tự dùng source set **test** như legacy versions.
+With Gradle 9.x, be especially careful to configure **`testClassesDirs`** and **`classpath`** on custom `Test` tasks; do not assume every `Test` task automatically defaults to the **`test`** source set as in legacy versions.
 
-### 7.2. Nối vào check lifecycle task
+### 7.2. Wiring into the `check` lifecycle task
 
 ~~~groovy
 tasks.named('check') {
@@ -310,23 +310,23 @@ tasks.named('check') {
 }
 ~~~
 
-Từ đó:
+From there:
 
 ~~~text
 check
   |
-  +-- test                   # Java plugin nối sẵn
+  +-- test                   # wired by Java plugin
   |
-  +-- integrationTest        # do bạn nối thêm
+  +-- integrationTest        # wired by you
         |
         +-- compileIntegrationTestJava
         +-- processIntegrationTestResources
         +-- integrationTestClasses
 ~~~
 
-**check** là lifecycle task kiểm tra chất lượng. Nếu CI chạy **./gradlew check**, integrationTest sẽ có mặt trong graph. Nếu chỉ chạy **./gradlew test**, integrationTest **không** tự chạy vì đó là một task riêng.
+**`check`** is the quality verification lifecycle task. If CI runs **`./gradlew check`**, `integrationTest` will be in the graph. If you run only **`./gradlew test`**, `integrationTest` will **not** run automatically because it is a separate task.
 
-Task dependencies có thể được Gradle suy ra từ built-by file collections như source set outputs. Để làm quan hệ rõ ràng trong build phức tạp, có thể khai báo:
+Task dependencies can be inferred by Gradle from built-by file collections like source set outputs. To make the relationship explicit in complex builds, you can declare:
 
 ~~~groovy
 tasks.named('integrationTest', Test) {
@@ -334,31 +334,31 @@ tasks.named('integrationTest', Test) {
 }
 ~~~
 
-Đây là cấu hình **bổ sung, không thay thế** testClassesDirs/classpath. Trong lab đầy đủ sẽ có dependency này để dễ hiểu.
+This is an **addition, not a replacement** for `testClassesDirs`/`classpath`. The complete lab includes this dependency for clarity.
 
-### 7.3. shouldRunAfter khác dependsOn/mustRunAfter
+### 7.3. `shouldRunAfter` vs. `dependsOn`/`mustRunAfter`
 
-| Cấu hình | Ý nghĩa |
+| Configuration | Meaning |
 | --- | --- |
-| **dependsOn(test)** | Chọn integrationTest thì test được đưa vào graph như dependency |
-| **shouldRunAfter(test)** | Nếu cả hai cùng được chạy, ưu tiên test chạy trước; không tự thêm task test |
-| **mustRunAfter(test)** | Khi cả hai được chọn, áp thứ tự mạnh hơn; không tự thêm task |
-| **check.dependsOn(integrationTest)** | Chọn check thì integrationTest được đưa vào graph |
-| **test.finalizedBy(integrationTest)** | Có thể lên lịch finalizer; thường không phù hợp làm quality gate thay check |
+| **`dependsOn(test)`** | Selecting `integrationTest` pulls `test` into the graph as a dependency |
+| **`shouldRunAfter(test)`** | If both run, prefers `test` first; does not pull `test` in on its own |
+| **`mustRunAfter(test)`** | When both are selected, enforces a stricter ordering; does not add tasks |
+| **`check.dependsOn(integrationTest)`** | Selecting `check` pulls `integrationTest` into the graph |
+| **`test.finalizedBy(integrationTest)`** | Schedules a finalizer; usually unsuitable as a quality gate instead of `check` |
 
-Đối với integration tests thường lâu hơn unit tests, **shouldRunAfter(test)** giúp có cơ hội phát hiện unit test failure sớm mà vẫn cho scheduler linh hoạt hơn **mustRunAfter**. Không nhầm **shouldRunAfter** với bảo đảm test task sẽ luôn được thực thi trong mọi lệnh.
+Because integration tests are typically slower than unit tests, **`shouldRunAfter(test)`** catches unit test failures early while leaving the scheduler more flexible than **`mustRunAfter`**. Do not mistake **`shouldRunAfter`** for a guarantee that `test` will always execute on every command.
 
-### 7.4. Test task có thể SKIPPED hoặc NO-SOURCE
+### 7.4. A `Test` task can be `SKIPPED` or `NO-SOURCE`
 
-Một task **integrationTest** tồn tại trong danh sách tasks không đồng nghĩa có test case. Nếu **src/integrationTest/java** rỗng, Gradle có thể báo **NO-SOURCE** ở compile hoặc **NO-SOURCE/SKIPPED** với test task. Nếu classes có nhưng JUnit engine/launcher thiếu, test task có thể fail hoặc không phát hiện test như bạn mong đợi.
+Having an **`integrationTest`** task in the task list does not mean tests exist. If **`src/integrationTest/java`** is empty, Gradle may report **`NO-SOURCE`** on compile or **`NO-SOURCE`/`SKIPPED`** on the test task. If classes exist while the JUnit engine/launcher is missing, the test task may fail or discover zero tests.
 
-Phải kiểm tra cả **compiled classes**, **testClassesDirs**, **classpath**, **useJUnitPlatform**, **JUnit Engine** và **Launcher**. Không dùng một trạng thái BUILD SUCCESSFUL để kết luận mọi integration test đã chạy, nếu báo cáo test cho thấy 0 tests.
+Verify **compiled classes**, **`testClassesDirs`**, **`classpath`**, **`useJUnitPlatform`**, **JUnit Engine**, and **Launcher**. Never treat `BUILD SUCCESSFUL` alone as proof that integration tests ran if the test report shows 0 tests.
 
-## 8. Nối source set bổ sung vào đóng gói
+## 8. Wiring an additional source set into packaging
 
-### 8.1. jar mặc định chỉ dùng main
+### 8.1. Default `jar` uses only `main`
 
-Java plugin thường cấu hình:
+The Java plugin typically configures:
 
 ~~~text
 jar
@@ -366,33 +366,33 @@ jar
    -> build/libs/<project>-<version>.jar
 ~~~
 
-**test**, **integrationTest** và **tools** không được tự đóng gói vào JAR chính chỉ vì source sets đó tồn tại.
+**`test`**, **`integrationTest`**, and **`tools`** are not automatically packaged into the main JAR simply because those source sets exist.
 
-Điều này quan trọng cho bảo mật và maintainability:
+This matters for security and maintainability:
 
-- Không đưa test source, fixture credentials hoặc test resources vào production artifact.
-- Không làm CLI nội bộ xuất hiện trong JAR chính nếu nó không thuộc API production.
-- Không biến những dependency chỉ dùng để test thành runtime dependencies của người dùng thư viện.
-- Không làm JAR chứa duplicate classes/resources ngoài ý muốn.
+- Prevents test sources, fixture credentials, or test resources from leaking into production artifacts.
+- Keeps internal CLIs out of the main JAR when they do not belong to the production API.
+- Prevents test-only dependencies from turning into runtime dependencies for library consumers.
+- Avoids unintended duplicate classes/resources inside the JAR.
 
-### 8.2. Tạo JAR riêng từ một source set
+### 8.2. Building a separate JAR from a source set
 
-Nếu có source set **tools**:
+Given a **`tools`** source set:
 
 ~~~groovy
 def toolsJarTask = tasks.register('toolsJar', Jar) {
     group = 'build'
-    description = 'Đóng gói mã tools riêng'
+    description = 'Packages tools code separately'
     archiveClassifier.set('tools')
     from(sourceSets.tools.output)
 }
 ~~~
 
-**sourceSets.tools.output** bao gồm compiled classes và processed resources của tools. Task Jar nhận file collection gắn với source set output; Gradle có thể suy ra dependencies build inputs. Nếu muốn rõ ràng, thêm **dependsOn(tasks.named('toolsClasses'))**.
+**`sourceSets.tools.output`** contains compiled classes and processed resources of `tools`. The `Jar` task receives a file collection attached to the source set output; Gradle can infer the build input dependencies. To be explicit, add **`dependsOn(tasks.named('toolsClasses'))`**.
 
-**archiveClassifier.set('tools')** khiến output có tên như **source-set-lab-1.0.0-tools.jar** khi project name/version tương ứng. Nó **không** tự gồm application main JAR hay external runtime dependencies; đây không phải fat/uber JAR.
+**`archiveClassifier.set('tools')`** names the output **`source-set-lab-1.0.0-tools.jar`** under matching project name/version. It does **not** include the main JAR or external runtime dependencies; this is not a fat/uber JAR.
 
-### 8.3. Nối toolsJar vào assemble
+### 8.3. Wiring `toolsJar` into `assemble`
 
 ~~~groovy
 tasks.named('assemble') {
@@ -400,32 +400,32 @@ tasks.named('assemble') {
 }
 ~~~
 
-Theo Java plugin lifecycle:
+In the Java plugin lifecycle:
 
 ~~~text
 build
   |
   +-- check
   |     +-- test
-  |     +-- integrationTest (do bạn nối)
+  |     +-- integrationTest (wired by you)
   |
   +-- assemble
         +-- jar           (sourceSets.main.output)
-        +-- toolsJar      (sourceSets.tools.output; do bạn nối)
+        +-- toolsJar      (sourceSets.tools.output; wired by you)
 ~~~
 
-**build** thường phụ thuộc **check** và **assemble**, nên một lệnh **./gradlew build** có thể thực hiện cả integration tests và tạo toolsJar nếu những nối task trên đã được thiết lập.
+**`build`** depends on **`check`** and **`assemble`**, so a single **`./gradlew build`** runs integration tests and creates `toolsJar` once these task wirings are in place.
 
-Đừng nhầm:
+Do not confuse:
 
-- **tasks.register('toolsJar', Jar)** tạo một task có thể chạy trực tiếp;
-- **assemble.dependsOn(toolsJar)** làm đóng gói bổ sung nằm trong lifecycle assemble;
-- **check.dependsOn(integrationTest)** làm kiểm tra bổ sung nằm trong lifecycle check;
-- **publishing** là một hệ thống khác: tạo toolsJar không tự publish artifact đó.
+- **`tasks.register('toolsJar', Jar)`** creates a task runnable directly;
+- **`assemble.dependsOn(toolsJar)`** makes the extra packaging part of the `assemble` lifecycle;
+- **`check.dependsOn(integrationTest)`** makes the extra verification part of the `check` lifecycle;
+- **`publishing`** is a separate system: building `toolsJar` does not publish it automatically.
 
-### 8.4. Thêm vào JAR chính: có thể, nhưng phải có lý do
+### 8.4. Adding into the main JAR: possible, but requires justification
 
-Nếu thật sự cần đưa tools output vào JAR production:
+If you truly need `tools` output inside the production JAR:
 
 ~~~groovy
 tasks.named('jar', Jar) {
@@ -433,25 +433,25 @@ tasks.named('jar', Jar) {
 }
 ~~~
 
-Đây là **phương án thay thế** so với toolsJar riêng; **không áp dụng đồng thời vào lab** nếu muốn giữ hai JAR tách biệt. Merging có thể dẫn đến:
+This is an **alternative** to a separate `toolsJar`; **do not apply it simultaneously in the lab** if you want two distinct JARs. Merging can lead to:
 
 - Class/resource name collisions;
-- Cần chính sách **duplicatesStrategy** khi có file trùng;
-- Runtime dependency của tools không được đóng gói tự động chỉ bằng **from(tools.output)**;
-- Artifact production chứa mã vận hành hoặc tài nguyên không nên công khai.
+- Needing a **`duplicatesStrategy`** policy when files collide;
+- Runtime dependencies of `tools` not being packaged automatically by **`from(tools.output)`** alone;
+- Production artifacts shipping operational code or resources that should not be public.
 
-**Tuyệt đối tránh thêm sourceSets.integrationTest.output vào JAR chính** nếu nó chứa test code, test fixtures, dữ liệu giả hoặc credentials. Chỉ đóng gói tài nguyên/test utilities khi có mục đích và kiểm soát rõ.
+**Strictly avoid adding `sourceSets.integrationTest.output` into the main JAR** if it holds test code, test fixtures, mock data, or credentials. Only package test resources/utilities intentionally under strict control.
 
-### 8.5. Một JAR bổ sung không tự tạo variant/publishing
+### 8.5. An extra JAR does not automatically create a variant/publication
 
-**toolsJar** là một archive task. Nó không tự trở thành outgoing variant của Java component và cũng không tự được xuất bản bằng **maven-publish**. Nếu người tiêu dùng bên ngoài phải chọn một artifact tools riêng, cần:
+**`toolsJar`** is an archive task. It does not automatically become an outgoing variant of the Java component and is not automatically published by **`maven-publish`**. If external consumers must select a dedicated `tools` artifact, you must:
 
-- Cấu hình **MavenPublication** và artifact nếu chỉ muốn thêm một classifier artifact;
-- Hoặc tạo **feature variant/consumable configuration** có attributes, capabilities và dependencies khi cần variant-aware resolution;
-- Kiểm tra Gradle Module Metadata/POM và hành vi của consumers;
-- Không tự coi việc task có output trong **build/libs** là artifact đã được publish.
+- Configure **`MavenPublication`** and `artifact` if only adding a classified artifact;
+- Or create a **feature variant/consumable configuration** with attributes, capabilities, and dependencies when variant-aware resolution is required;
+- Inspect Gradle Module Metadata/POM and consumer behavior;
+- Never assume an artifact emitted into **`build/libs`** is already published.
 
-Ví dụ **chỉ minh họa publishing**, yêu cầu thêm plugin **maven-publish** và repositories/credentials phù hợp:
+Example **illustrative publishing snippet** only (requires **`maven-publish`** plus suitable repositories/credentials):
 
 ~~~groovy
 publishing {
@@ -464,26 +464,26 @@ publishing {
 }
 ~~~
 
-Không dùng snippet publishing này trong lab chính, vì lab chỉ kiểm tra local assemble. Nó có thể thêm classifier artifact vào publication, nhưng không tự diễn đạt một feature variant đầy đủ cho dependency resolution của consumer Gradle.
+Do not use this publishing snippet in the main lab, as the lab checks only local `assemble`. It attaches a classified artifact to the publication, without automatically defining a full feature variant for Gradle consumer dependency resolution.
 
-## 9. Ví dụ hoàn chỉnh Java 17: source sets integrationTest và tools
+## 9. Complete Java 17 example: `integrationTest` and `tools` source sets
 
-Bài thực hành tạo **một project Java** với hai source sets bổ sung:
+This lab creates **a Java project** with two additional source sets:
 
-- **integrationTest**: JUnit 5 test, kiểm tra class production và một fixture resource;
-- **tools**: Java CLI dùng class production và một tool resource, đóng gói ra **toolsJar** riêng.
+- **`integrationTest`**: JUnit 5 test verifying production classes and a resource fixture;
+- **`tools`**: Java CLI using production classes and a tool resource, packaged into a separate **`toolsJar`**.
 
-Project sử dụng **application** plugin để có task **run** cho main source set, Java 17 toolchain, JUnit Jupiter dependency từ Maven Central và Gradle Groovy DSL.
+The project uses the **`application`** plugin for a **`run`** task on `main`, a Java 17 toolchain, JUnit Jupiter dependencies from Maven Central, and Gradle Groovy DSL.
 
-### 9.1. Cấu trúc thư mục
+### 9.1. Directory tree
 
 ~~~text
 source-set-lab/
 ├── settings.gradle
 ├── build.gradle
-├── gradlew                    # Wrapper được sinh một lần
-├── gradlew.bat                # Wrapper được sinh một lần
-├── gradle/wrapper/...         # Wrapper được sinh một lần
+├── gradlew                    # Wrapper generated once
+├── gradlew.bat                # Wrapper generated once
+├── gradle/wrapper/...         # Wrapper generated once
 └── src/
     ├── main/
     │   └── java/demo/
@@ -499,9 +499,9 @@ source-set-lab/
         └── resources/tool.properties
 ~~~
 
-Chọn Gradle Wrapper tương thích với JDK đang chạy Gradle và Java 17 toolchain. Nếu bắt đầu từ repo mới không có Wrapper, dùng Gradle CLI đã được cài để chạy **gradle wrapper**, sau đó commit **gradlew**, **gradlew.bat** và **gradle/wrapper/**. Không cần tạo **src/main/resources** nếu project không có resource production.
+Choose a Gradle Wrapper compatible with the JDK running Gradle and the Java 17 toolchain. Starting from a fresh repo without a Wrapper, run **`gradle wrapper`** with an installed Gradle CLI, then commit **`gradlew`**, **`gradlew.bat`**, and **`gradle/wrapper/`**. You do not need to create **`src/main/resources`** if the project has no production resources.
 
-### 9.2. settings.gradle
+### 9.2. `settings.gradle`
 
 ~~~groovy
 dependencyResolutionManagement {
@@ -515,9 +515,9 @@ dependencyResolutionManagement {
 rootProject.name = 'source-set-lab'
 ~~~
 
-**mavenCentral()** dùng để tải JUnit dependencies. **FAIL_ON_PROJECT_REPOS** giúp tránh thêm repository trong build.gradle không kiểm soát. Lab không sử dụng external Gradle plugin; **application** là core plugin, nên không cần plugin portal để giải quyết một plugin bên ngoài.
+**`mavenCentral()`** downloads JUnit dependencies. **`FAIL_ON_PROJECT_REPOS`** prevents uncontrolled repository declarations inside `build.gradle`. The lab uses no external Gradle plugins; **`application`** is a core plugin, so no plugin portal is needed to resolve an external plugin.
 
-### 9.3. build.gradle — cấu hình hoàn chỉnh
+### 9.3. `build.gradle` — complete configuration
 
 ~~~groovy
 plugins {
@@ -537,7 +537,7 @@ application {
     mainClass = 'demo.Main'
 }
 
-// Tạo 2 source sets ngoài main và test.
+// Create 2 additional source sets beyond main and test.
 sourceSets {
     integrationTest {
         java.srcDir 'src/integrationTest/java'
@@ -556,7 +556,7 @@ sourceSets {
     }
 }
 
-// Kế thừa dependency của production khi phù hợp.
+// Inherit production dependencies where appropriate.
 configurations {
     integrationTestImplementation.extendsFrom implementation
     integrationTestRuntimeOnly.extendsFrom runtimeOnly
@@ -565,7 +565,7 @@ configurations {
     toolsRuntimeOnly.extendsFrom runtimeOnly
 }
 
-// Mỗi test source set có dependency JUnit riêng.
+// Each test source set declares its own JUnit dependencies.
 dependencies {
     testImplementation 'org.junit.jupiter:junit-jupiter:5.11.4'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.11.4'
@@ -579,7 +579,7 @@ tasks.named('test', Test) {
 }
 
 def integrationTestTask = tasks.register('integrationTest', Test) {
-    description = 'Chạy integration tests'
+    description = 'Runs integration tests'
     group = 'verification'
 
     testClassesDirs = sourceSets.integrationTest.output.classesDirs
@@ -596,7 +596,7 @@ tasks.named('check') {
 
 def toolsJarTask = tasks.register('toolsJar', Jar) {
     group = 'build'
-    description = 'Đóng gói riêng source set tools'
+    description = 'Packages tools source set separately'
     archiveClassifier.set('tools')
 
     from(sourceSets.tools.output)
@@ -609,29 +609,29 @@ tasks.named('assemble') {
 
 tasks.register('runTools', JavaExec) {
     group = 'application'
-    description = 'Chạy CLI từ source set tools'
+    description = 'Runs CLI from tools source set'
     mainClass.set('demo.tools.ToolMain')
     classpath = sourceSets.tools.runtimeClasspath
     dependsOn(tasks.named('toolsClasses'))
 }
 ~~~
 
-Đây là **toàn bộ build.gradle** cho lab, không phải một phần phụ thuộc vào file plugin custom khác.
+This is the **entire `build.gradle`** for the lab, not a fragment depending on another custom plugin file.
 
-Giải thích các mối nối chính:
+Explanation of key wirings:
 
-1. **application** áp dụng các khả năng Java plugin và tạo **run**, **jar**, **check**, **assemble**, **build** cùng những task liên quan.
-2. **sourceSets.integrationTest** và **sourceSets.tools** tạo model riêng; chúng không tự đưa mã vào main.
-3. **compileClasspath += sourceSets.main.output** giúp compilation của hai source sets phụ nhìn thấy **demo.Greeting**.
-4. **runtimeClasspath += sourceSets.main.output** cung cấp production classes/resources khi chạy integration tests hoặc ToolMain.
-5. **configurations.extendsFrom** chỉ chia sẻ dependency declarations từ production scopes, không nhập mã nguồn vào nhau.
-6. **integrationTestImplementation** và **integrationTestRuntimeOnly** thêm JUnit riêng cho integrationTest, không dựa vào việc testImplementation sẽ tự được kế thừa.
-7. **integrationTestTask** cung cấp test class dirs, classpath và framework; sau đó **check.dependsOn(integrationTestTask)** biến suite thành quality gate.
-8. **toolsJarTask** đóng gói **tools.output**, đặt classifier **tools** và nối vào **assemble**.
-9. **runTools** chạy ToolMain bằng tools.runtimeClasspath; nó không yêu cầu Java application plugin phải biết mainClass của tools.
-10. **shouldRunAfter** chỉ ưu tiên thứ tự giữa unit/integration test khi chúng cùng được chọn; không thêm phụ thuộc giữa hai test suites.
+1. **`application`** applies Java plugin capabilities and creates **`run`**, **`jar`**, **`check`**, **`assemble`**, **`build`**, and related tasks.
+2. **`sourceSets.integrationTest`** and **`sourceSets.tools`** create separate models; they do not inject code into `main`.
+3. **`compileClasspath += sourceSets.main.output`** lets compilation of both additional source sets see **`demo.Greeting`**.
+4. **`runtimeClasspath += sourceSets.main.output`** supplies production classes/resources when running integration tests or `ToolMain`.
+5. **`configurations.extendsFrom`** shares only dependency declarations from production scopes; it does not merge source code.
+6. **`integrationTestImplementation`** and **`integrationTestRuntimeOnly`** add JUnit separately for `integrationTest`, without assuming `testImplementation` is inherited automatically.
+7. **`integrationTestTask`** sets test class dirs, classpath, and framework; then **`check.dependsOn(integrationTestTask)`** turns the suite into a quality gate.
+8. **`toolsJarTask`** packages **`tools.output`**, assigns classifier **`tools`**, and wires into **`assemble`**.
+9. **`runTools`** runs `ToolMain` with `tools.runtimeClasspath`; it does not require the Java `application` plugin to know `tools`'s `mainClass`.
+10. **`shouldRunAfter`** only prefers running integration tests after unit tests when both are selected; it adds no dependency between the two suites.
 
-### 9.4. src/main/java/demo/Greeting.java
+### 9.4. `src/main/java/demo/Greeting.java`
 
 ~~~java
 package demo;
@@ -646,9 +646,9 @@ public final class Greeting {
 }
 ~~~
 
-Class **Greeting** là mã production của source set main, được cả unit test, integration test và tools sử dụng.
+Class **`Greeting`** is production code of the `main` source set, shared by unit tests, integration tests, and tools.
 
-### 9.5. src/main/java/demo/Main.java
+### 9.5. `src/main/java/demo/Main.java`
 
 ~~~java
 package demo;
@@ -663,9 +663,9 @@ public final class Main {
 }
 ~~~
 
-**Main** là entrypoint của application plugin. Task **run** dùng **application.mainClass** để khởi chạy.
+**`Main`** is the entry point of the `application` plugin. The **`run`** task uses **`application.mainClass`** to launch it.
 
-### 9.6. src/test/java/demo/GreetingTest.java
+### 9.6. `src/test/java/demo/GreetingTest.java`
 
 ~~~java
 package demo;
@@ -682,9 +682,9 @@ class GreetingTest {
 }
 ~~~
 
-Task **test** do Java plugin tạo dùng **src/test/java** và **testImplementation/testRuntimeOnly** trong build.gradle. Đây là unit test, **không phải** integrationTest chỉ vì class name kết thúc bằng Test.
+The **`test`** task created by the Java plugin uses **`src/test/java`** and **`testImplementation`/`testRuntimeOnly`** in `build.gradle`. This is a unit test, **not** an `integrationTest` merely because of its class name suffix.
 
-### 9.7. src/integrationTest/java/demo/integration/FlowIntegrationTest.java
+### 9.7. `src/integrationTest/java/demo/integration/FlowIntegrationTest.java`
 
 ~~~java
 package demo.integration;
@@ -719,26 +719,26 @@ class FlowIntegrationTest {
 }
 ~~~
 
-Điểm kiểm chứng:
+Verification points:
 
-- **demo.Greeting** đến từ **sourceSets.main.output** trên integrationTest compile/runtime classpaths.
-- **org.junit.jupiter.api.Test** đến từ **integrationTestImplementation**.
-- **/flow/status.txt** đến từ **processIntegrationTestResources**, được cung cấp trên runtimeClasspath của integrationTest.
-- **assertNotNull** giúp lỗi resource rõ ràng nếu thiếu; **try-with-resources** đóng InputStream.
-- **readAllBytes()** và **strip()** được Java 17 hỗ trợ.
-- Unit-test task **test** không tự quét **src/integrationTest/java**; test này thuộc riêng task integrationTest.
+- **`demo.Greeting`** comes from **`sourceSets.main.output`** on `integrationTest` compile/runtime classpaths.
+- **`org.junit.jupiter.api.Test`** comes from **`integrationTestImplementation`**.
+- **`/flow/status.txt`** comes from **`processIntegrationTestResources`**, placed on `integrationTest`'s `runtimeClasspath`.
+- **`assertNotNull`** gives a clear error if the resource is missing; **`try-with-resources`** closes the `InputStream`.
+- **`readAllBytes()`** and **`strip()`** are supported in Java 17.
+- The unit-test **`test`** task does not scan **`src/integrationTest/java`**; this test belongs exclusively to the `integrationTest` task.
 
-### 9.8. src/integrationTest/resources/flow/status.txt
+### 9.8. `src/integrationTest/resources/flow/status.txt`
 
-Nội dung file UTF-8, một dòng:
+UTF-8 file content, single line:
 
 ~~~text
 PING-OK
 ~~~
 
-Gradle sẽ copy/process resource đó vào output resources của integrationTest. Trong runtime classpath, đường dẫn resource **/flow/status.txt** tương ứng với **flow/status.txt** ở thư mục resource root.
+Gradle copies/processes that resource into `integrationTest`'s resource output. On the runtime classpath, resource path **`/flow/status.txt`** corresponds to **`flow/status.txt`** relative to the resource root.
 
-### 9.9. src/tools/java/demo/tools/ToolMain.java
+### 9.9. `src/tools/java/demo/tools/ToolMain.java`
 
 ~~~java
 package demo.tools;
@@ -775,17 +775,17 @@ public final class ToolMain {
 }
 ~~~
 
-**ToolMain** thuộc source set **tools**, không thuộc main. Khi biên dịch nó, class **Greeting** có sẵn nhờ **tools.compileClasspath += main.output**. Khi chạy nó, **Greeting** và tool.properties có sẵn nhờ tools.runtimeClasspath.
+**`ToolMain`** belongs to the **`tools`** source set, not `main`. When compiling it, **`Greeting`** is available via **`tools.compileClasspath += main.output`**. When running it, **`Greeting`** and `tool.properties` are available via `tools.runtimeClasspath`.
 
-### 9.10. src/tools/resources/tool.properties
+### 9.10. `src/tools/resources/tool.properties`
 
 ~~~properties
 mode=DEMO
 ~~~
 
-File dùng ký tự ASCII nên **Properties.load(InputStream)** đọc đúng không cần quan tâm charset đặc biệt. Nếu thay bằng nội dung Unicode phức tạp, nên xem cơ chế đọc properties theo định dạng/cách mã hóa mong muốn, thay vì giả định Properties.load(InputStream) dùng UTF-8.
+The file uses ASCII characters, so **`Properties.load(InputStream)`** reads it cleanly without special charset concerns. If replaced with complex Unicode text, configure reading properties with the intended encoding/Reader rather than assuming `Properties.load(InputStream)` uses UTF-8.
 
-### 9.11. Lệnh chạy trên Linux/macOS
+### 9.11. Commands to run on Linux/macOS
 
 ~~~bash
 ./gradlew --version
@@ -802,67 +802,67 @@ File dùng ký tự ASCII nên **Properties.load(InputStream)** đọc đúng kh
 ./gradlew -q runTools
 ~~~
 
-**Dòng stdout chính xác của Java Main qua task run:**
+**Exact stdout line from Java `Main` via `run`:**
 
 ~~~text
 APP=Xin chào, Gradle!
 ~~~
 
-**Dòng stdout chính xác của Java ToolMain qua task runTools:**
+**Exact stdout line from Java `ToolMain` via `runTools`:**
 
 ~~~text
 TOOL[DEMO] Xin chào, Tools!
 ~~~
 
-Gradle vẫn có thể in thêm log task, daemon, cảnh báo và thông báo thành công. Hai block trên là **stdout do Java source in**, không phải toàn bộ console output của lệnh Gradle.
+Gradle may still print task logs, daemon messages, warnings, and success banners. Those two blocks are **the stdout printed by Java code**, not the entire console output of the Gradle command.
 
-Sau **./gradlew clean build**, với mã và JUnit dependencies có thể resolve, unit test và integration test đều được chạy do **check**, và cả hai JAR được tạo do **assemble**.
+After **`./gradlew clean build`**, with code and JUnit dependencies resolvable, both unit tests and integration tests are run by **`check`**, and both JARs are created by **`assemble`**.
 
-Với một lần build thành công, các artifact mong đợi là:
+On a successful build, expected artifacts are:
 
 ~~~text
 build/libs/source-set-lab-1.0.0.jar
 build/libs/source-set-lab-1.0.0-tools.jar
 ~~~
 
-Để xem contents:
+To inspect contents:
 
 ~~~bash
 jar tf build/libs/source-set-lab-1.0.0.jar
 jar tf build/libs/source-set-lab-1.0.0-tools.jar
 ~~~
 
-JAR chính nên có **demo/Main.class**, **demo/Greeting.class**, còn tools JAR nên có **demo/tools/ToolMain.class** và **tool.properties**. Đừng yêu cầu danh sách in đúng thứ tự vì JAR có thể chứa manifest/directory entries và thứ tự tùy công cụ.
+The main JAR should contain **`demo/Main.class`** and **`demo/Greeting.class`**, while the tools JAR should contain **`demo/tools/ToolMain.class`** and **`tool.properties`**. Do not require exact line ordering since JARs may include manifest/directory entries and tool-dependent ordering.
 
-**Không nên thấy FlowIntegrationTest.class hay GreetingTest.class trong production JAR hoặc tools JAR.** Nếu thấy, hãy xem task Jar có vô tình lấy **sourceSets.test.output** hoặc **sourceSets.integrationTest.output** không.
+**Neither `FlowIntegrationTest.class` nor `GreetingTest.class` should appear in the production JAR or tools JAR.** If they do, check whether a `Jar` task accidentally included **`sourceSets.test.output`** or **`sourceSets.integrationTest.output`**.
 
-### 9.12. Chạy hai JAR bằng Java launcher
+### 9.12. Running both JARs with the Java launcher
 
-**JAR chính** không nhất thiết có manifest **Main-Class** để chạy bằng **java -jar** chỉ vì Gradle biết **application.mainClass**. Dùng classpath và tên main class tường minh:
+**The main JAR** does not automatically get a **`Main-Class`** manifest to run with **`java -jar`** merely because Gradle knows **`application.mainClass`**. Use an explicit classpath and main class name:
 
 ~~~bash
 java -cp build/libs/source-set-lab-1.0.0.jar demo.Main
 ~~~
 
-Kết quả:
+Result:
 
 ~~~text
 APP=Xin chào, Gradle!
 ~~~
 
-**ToolMain cần cả tools JAR và main JAR** vì tools JAR không chứa Greeter:
+**`ToolMain` needs both the tools JAR and the main JAR** because the tools JAR does not contain `Greeting`:
 
 ~~~bash
 java -cp "build/libs/source-set-lab-1.0.0.jar:build/libs/source-set-lab-1.0.0-tools.jar" demo.tools.ToolMain
 ~~~
 
-Kết quả:
+Result:
 
 ~~~text
 TOOL[DEMO] Xin chào, Tools!
 ~~~
 
-Dấu **:** là phân tách classpath trên Linux/macOS. Đừng dùng lệnh **java -jar tools.jar** và mong nó tự tìm main JAR; classifier không tự thiết lập runtime classpath hoặc manifest Main-Class.
+Colon **`:`** is the classpath separator on Linux/macOS. Do not run **`java -jar tools.jar`** expecting it to discover the main JAR automatically; a classifier does not configure a runtime classpath or manifest `Main-Class`.
 
 ### 9.13. Windows PowerShell
 
@@ -884,11 +884,11 @@ jar tf build\libs\source-set-lab-1.0.0-tools.jar
 java -cp "build\libs\source-set-lab-1.0.0.jar;build\libs\source-set-lab-1.0.0-tools.jar" demo.tools.ToolMain
 ~~~
 
-Trên Windows, dấu phân tách classpath là **;**. Nếu PowerShell hiển thị dấu tiếng Việt sai, kiểm tra cấu hình terminal/encoding mà không sửa sai classpath hoặc source.
+On Windows, the classpath separator is **`;`**. If PowerShell displays Vietnamese accents improperly, adjust terminal/encoding settings without breaking classpath or source files.
 
-### 9.14. Kiểm chứng Java 17 bằng javac/java độc lập
+### 9.14. Verifying Java 17 standalone with `javac`/`java`
 
-Để kiểm tra Java source code production và tools mà không phụ thuộc Gradle tasks, chạy tại thư mục project.
+To verify production and tools Java code without relying on Gradle tasks, run from the project directory.
 
 Linux/macOS:
 
@@ -906,7 +906,7 @@ java -cp out demo.Main
 java -cp out demo.tools.ToolMain
 ~~~
 
-Stdout theo thứ tự:
+Stdout in order:
 
 ~~~text
 APP=Xin chào, Gradle!
@@ -926,27 +926,27 @@ java -cp out demo.Main
 java -cp out demo.tools.ToolMain
 ~~~
 
-**Các lệnh javac trên cố ý không biên dịch các file JUnit**, vì JUnit classes cần external JAR classpath. Để xác minh integration test compilation, test execution, source sets, classpath wiring và packaging, dùng **Gradle Wrapper** như mục 9.11/9.13. Không coi bài test javac độc lập là bằng chứng cho configuration Gradle đã đúng.
+**The `javac` commands above intentionally skip compiling JUnit files**, because JUnit classes require external JAR classpaths. To verify integration test compilation, test execution, source sets, classpath wiring, and packaging, use the **Gradle Wrapper** as in sections 9.11/9.13. Do not treat standalone `javac` compilation as proof that Gradle build configuration is right.
 
-## 10. Kiểm chứng source sets, classpaths và task graph
+## 10. Verifying source sets, classpaths, and task graph
 
-### 10.1. Task sourceSets
+### 10.1. `sourceSets` task
 
-Java plugin cung cấp báo cáo:
+The Java plugin provides a report:
 
 ~~~bash
 ./gradlew sourceSets
 ~~~
 
-Nó mô tả các source sets và thông tin liên quan. Khi gặp lỗi đặt tên thư mục, đối chiếu directory thực tế với output của report.
+It describes all source sets and related details. When encountering directory naming bugs, compare actual directories against the report output.
 
-### 10.2. Danh sách task
+### 10.2. Task listing
 
 ~~~bash
 ./gradlew tasks --all
 ~~~
 
-Kiểm tra các task:
+Check for these tasks:
 
 ~~~text
 compileJava
@@ -965,9 +965,9 @@ assemble
 build
 ~~~
 
-Danh sách này mô tả **những task mà lab có**. Chúng không phải tất cả đều được thực thi mỗi khi bạn gọi **tasks --all**; đó là task discovery, không phải task execution.
+This list shows **which tasks exist in the lab**. They are not all executed when running **`tasks --all`**; that command performs task discovery, not task execution.
 
-### 10.3. Dependency reports theo source set
+### 10.3. Dependency reports per source set
 
 ~~~bash
 ./gradlew dependencies --configuration integrationTestCompileClasspath
@@ -977,16 +977,16 @@ Danh sách này mô tả **những task mà lab có**. Chúng không phải tấ
 ./gradlew dependencies --configuration runtimeClasspath
 ~~~
 
-Theo thiết kế:
+By design:
 
-- **integrationTestCompileClasspath** có JUnit và main output theo cách source set được cấu hình.
-- **integrationTestRuntimeClasspath** có integrationTest output, main output, JUnit API/engine/launcher và dependencies cần thiết.
-- **toolsCompileClasspath/toolsRuntimeClasspath** phục vụ ToolMain, không cần có JUnit.
-- **runtimeClasspath** của main không cần đưa integrationTest hoặc tools outputs vào.
+- **`integrationTestCompileClasspath`** has JUnit and main output per source set setup.
+- **`integrationTestRuntimeClasspath`** has integrationTest output, main output, JUnit API/engine/launcher, and required dependencies.
+- **`toolsCompileClasspath`/`toolsRuntimeClasspath`** serve `ToolMain` and do not need JUnit.
+- `main`'s **`runtimeClasspath`** must not include `integrationTest` or `tools` outputs.
 
-Lưu ý **dependencies report** chủ yếu mô tả dependency graph, không luôn liệt kê rõ file directories như **sourceSets.main.output** đã thêm bằng **+=**. Khi cần xem từng file path, kiểm tra **JavaCompile.classpath** hoặc **JavaExec/Test.classpath** phù hợp, tránh in thông tin nhạy cảm trên CI.
+Note that the **`dependencies` report** primarily displays the dependency graph and does not always list file directories like **`sourceSets.main.output`** added via **`+=`**. When inspecting individual file paths, inspect **`JavaCompile.classpath`** or **`JavaExec`/`Test.classpath`** appropriately, avoiding printing sensitive info in CI.
 
-### 10.4. Dry run để đọc task graph
+### 10.4. Dry run to read the task graph
 
 ~~~bash
 ./gradlew check --dry-run
@@ -994,18 +994,18 @@ Lưu ý **dependencies report** chủ yếu mô tả dependency graph, không lu
 ./gradlew build --dry-run
 ~~~
 
-**--dry-run** cho phép quan sát tasks được lên lịch mà không chạy actions bình thường. Dùng nó để xác nhận:
+**`--dry-run`** lets you observe scheduled tasks without running normal actions. Use it to verify:
 
-- **check** có integrationTest;
-- **assemble** có toolsJar;
-- **build** có cả hai nhánh check và assemble;
-- task compile/process classes của source set có trong graph khi cần.
+- **`check`** includes `integrationTest`;
+- **`assemble`** includes `toolsJar`;
+- **`build`** includes both `check` and `assemble` branches;
+- compile/resource/classes tasks for the source sets are in the graph when needed.
 
-**--dry-run không chứng minh JUnit thực sự chạy hoặc JAR có nội dung đúng.** Phải chạy build thực và kiểm tra reports/artifacts. Thứ tự console không phải một API ổn định để ứng dụng phụ thuộc.
+**`--dry-run` does not prove JUnit actually executes or JARs have the right contents.** Run a real build and inspect reports/artifacts. Console line order is not a stable API to depend on.
 
 ### 10.5. Test reports
 
-Java Test task thường tạo test results và HTML reports dưới **build/test-results/** và **build/reports/tests/** theo tên task:
+Java `Test` tasks write test results and HTML reports under **`build/test-results/`** and **`build/reports/tests/`** named after the task:
 
 ~~~text
 build/test-results/test/
@@ -1014,15 +1014,15 @@ build/reports/tests/test/
 build/reports/tests/integrationTest/
 ~~~
 
-Đường dẫn có thể thay nếu người dùng cấu hình report destinations khác. Đây là chứng cứ hữu ích để phân biệt “task có trong graph” với “JUnit thực sự phát hiện và chạy test”.
+Paths can change if custom report destinations are configured. These are valuable evidence to distinguish "task was in the graph" from "JUnit actually discovered and ran tests."
 
-**Đừng đánh đồng** báo cáo test task **test** với **integrationTest**; chúng dùng source sets, classpath và reports riêng. Nếu CI thu thập JUnit XML, phải bao gồm cả hai đường dẫn nếu tổ chức muốn nhìn thấy integration test results.
+**Do not conflate** the **`test`** report with **`integrationTest`**; they use separate source sets, classpaths, and reports. If CI collects JUnit XML, include both paths so integration test results are visible.
 
-## 11. JVM Test Suite plugin: phương án khác cho integration tests
+## 11. JVM Test Suite plugin: alternative for integration tests
 
-Gradle hiện hành cung cấp **JVM Test Suite plugin** để khai báo test suites ở mức cao, thay vì tự tạo từng SourceSet và Test task. Tài liệu mô tả phần này là **incubating** trong một số phiên bản; nên kiểm tra Gradle Wrapper/project plugin version trước khi migrate.
+Modern Gradle offers the **JVM Test Suite plugin** to declare test suites at a high level instead of creating every `SourceSet` and `Test` task manually. Documentation marks portions as **incubating** in some versions; check your Gradle Wrapper/plugin version before migrating.
 
-Một đoạn **minh họa phương án thay thế**:
+An **illustrative alternative snippet**:
 
 ~~~groovy
 plugins {
@@ -1059,34 +1059,34 @@ tasks.named('check') {
 }
 ~~~
 
-**Đây không phải khối để dán vào lab mục 9**, vì sẽ tạo cấu hình/task có cùng tên **integrationTest** với cách làm thủ công. Chọn **một** trong hai mô hình cho cùng suite, không đồng thời dùng cả hai.
+**Do not paste this block into the section 9 lab**, because it creates configurations/tasks named **`integrationTest`** colliding with the manual setup. Choose **one** model per suite, never both at once.
 
-Ưu điểm của JVM Test Suite:
+Advantages of JVM Test Suite:
 
-- Tạo source set, test task và model suite/target theo quy ước;
-- DSL cho framework như **useJUnitJupiter()**;
-- Khai báo dependencies của suite theo model thống nhất;
-- Dễ mở rộng thêm functional/contract suites khi Gradle version/plugin hỗ trợ.
+- Creates source sets, test tasks, and suite/target models by convention;
+- DSL for test frameworks like **`useJUnitJupiter()`**;
+- Declares suite dependencies in a unified model;
+- Scales cleanly to functional/contract suites where supported by the Gradle version/plugin.
 
-Nhưng nếu bạn cần **source set tools và một JAR riêng**, bạn vẫn phải thiết kế task **Jar/JavaExec** hoặc plugin khác để đóng gói đúng. JVM Test Suite không biến mọi custom source set thành artifact trong assemble.
+However, if you need a **`tools` source set and a separate JAR**, you still must design **`Jar`/`JavaExec`** tasks or another plugin for proper packaging. JVM Test Suite does not turn arbitrary custom source sets into `assemble` artifacts.
 
-### 11.1. Manual SourceSet vs JVM Test Suite
+### 11.1. Manual SourceSet vs. JVM Test Suite
 
-| Tiêu chí | Source set + Test task thủ công | JVM Test Suite |
+| Criterion | Manual SourceSet + Test task | JVM Test Suite |
 | --- | --- | --- |
-| Kiểm soát Java/resources dirs | Cao | Có DSL sources riêng |
-| Tự cấu hình testClassesDirs/classpath | Có | Plugin thường làm thay |
-| Tích hợp framework/dependencies | Tự cấu hình | DSL tích hợp |
-| Nối check | Vẫn cần quyết định | Vẫn cần nối nếu muốn quality gate |
-| Dùng cho toolsJar | Rất trực tiếp | Không thay thế Jar task |
-| Dễ hiểu Gradle internals | Tốt cho học tập | Tốt cho build suites lớn |
-| Mức độ ổn định API | API Java SourceSet lâu đời | Kiểm tra lifecycle/incubating theo Gradle version |
+| Control over Java/resource dirs | High | Dedicated `sources` DSL |
+| Manual `testClassesDirs`/`classpath` setup | Yes | Handled largely by plugin |
+| Framework/dependency integration | Manual configuration | Built-in DSL |
+| Wiring to `check` | Still needs decision | Still needs wiring as a quality gate |
+| Suitability for `toolsJar` | Very direct | Does not replace `Jar` task |
+| Learning Gradle internals | Great for learning | Great for large multi-suite builds |
+| API stability | Long-standing Java SourceSet API | Check lifecycle/incubating status per Gradle version |
 
-Lab chọn **manual SourceSet** để thấy rõ compile/test/packaging wiring, không vì JVM Test Suite là sai.
+The lab uses **manual SourceSet** to expose compile/test/packaging wiring clearly, not because JVM Test Suite is wrong.
 
-## 12. Source set và phiên bản Java/toolchain
+## 12. Source sets and Java versions/toolchains
 
-Java plugin cho phép cấu hình toolchain:
+The Java plugin allows configuring a toolchain:
 
 ~~~groovy
 java {
@@ -1096,9 +1096,9 @@ java {
 }
 ~~~
 
-Trong lab, compilation của main/test/integrationTest/tools dùng Java compile tasks do cùng Java plugin quản lý, nên thông thường cùng toolchain convention. Nếu một source set phải target Java khác, hãy cấu hình **JavaCompile** task tương ứng một cách rõ ràng và kiểm tra API/bytecode compatibility.
+In the lab, compilation for `main`/`test`/`integrationTest`/`tools` uses Java compile tasks managed by the same Java plugin, so they share the toolchain convention. If one source set must target another Java version, configure the corresponding **`JavaCompile`** task explicitly and verify API/bytecode compatibility.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~groovy
 tasks.named('compileToolsJava', JavaCompile) {
@@ -1106,39 +1106,39 @@ tasks.named('compileToolsJava', JavaCompile) {
 }
 ~~~
 
-**options.release = 17** chỉ phù hợp khi compiler JDK hỗ trợ **--release 17**; nó không tự tải JDK hoặc làm một tool được viết cho Java 21 chạy trên Java 17. Trong lab chính, Java toolchain 17 đã đủ nên không cần thêm override này.
+**`options.release = 17`** only works when the JDK compiler supports **`--release 17`**; it neither downloads a JDK nor makes Java 21 code run on Java 17. In the main lab, the Java 17 toolchain is already enough, so no extra override is needed.
 
-### 12.1. Java source set không tự cấp quyền truy cập test internals
+### 12.1. A Java source set does not automatically grant access to test internals
 
-Source set **integrationTest** trong lab nhìn thấy production output. Nó không tự nhìn thấy **src/test/java** classes. Nếu integration tests cần chia sẻ utility với unit tests, cân nhắc:
+The **`integrationTest`** source set in the lab sees production output. It does not automatically see **`src/test/java`** classes. If integration tests need shared helpers with unit tests, consider:
 
-- Tách các helpers thành **test fixtures**;
-- Tạo source set helpers riêng với scope/lifecycle rõ;
-- Hoặc đưa helper vào thư viện kiểm thử độc lập.
+- Extracting helpers into **test fixtures**;
+- Creating a separate helpers source set with clear scope/lifecycle;
+- Or moving shared helpers into an independent testing library.
 
-Đừng đưa sourceSets.test.output vào mọi integrationTest runtimeClasspath chỉ để nhanh chóng hết lỗi import; điều đó có thể làm integration tests phụ thuộc quá nhiều vào private unit-test helpers và giảm khả năng cô lập.
+Do not dump `sourceSets.test.output` onto every `integrationTest` `runtimeClasspath` just to silence import errors quickly; that couples integration tests tightly to private unit-test helpers and reduces isolation.
 
-### 12.2. Java module system và module-info.java
+### 12.2. Java Module System and `module-info.java`
 
-Nếu production dùng **module-info.java** (JPMS), source set bổ sung có thể cần cấu hình **module path**, **--patch-module**, **--add-reads** hoặc cách test như black-box module riêng. Mô hình classpath của lab không dùng JPMS nên chạy như Java classpath app thông thường.
+If production uses **`module-info.java`** (JPMS), additional source sets may require configuring **module path**, **`--patch-module`**, **`--add-reads`**, or testing as separate black-box modules. The lab's classpath model does not use JPMS and runs as a standard Java classpath app.
 
-Không tự suy rằng thêm **sourceSets.main.output** vào compileClasspath luôn đủ cho mọi JPMS case. Với integration tests kiểu black-box, có thể build artifact production và gọi nó như external process/API thay vì truy cập internal packages.
+Do not assume adding **`sourceSets.main.output`** to `compileClasspath` suffices for every JPMS case. For black-box integration tests, you can build the production artifact and invoke it as an external process/API instead of touching internal packages.
 
-## 13. Đóng gói: JAR, distribution, publishing và variants
+## 13. Packaging: JAR, distribution, publishing, and variants
 
-### 13.1. assemble không đồng nghĩa publish
+### 13.1. `assemble` does not mean `publish`
 
-**assemble** xây dựng artifacts cần thiết trong local build. **publish** (nếu áp dụng maven-publish) upload publications vào một repository. Kết nối **toolsJar** với **assemble** không làm Gradle tự đưa toolsJar vào Maven publication.
+**`assemble`** builds required artifacts locally. **`publish`** (when `maven-publish` is applied) uploads publications to a repository. Wiring **`toolsJar`** into **`assemble`** does not cause Gradle to automatically add `toolsJar` to a Maven publication.
 
-Nếu cần publish công cụ, thiết kế publication/artifact một cách riêng và kiểm tra repository credentials/metadata. Đừng thêm file test vào publication vì build local đã sinh nó.
+If tools must be published, design a dedicated publication/artifact and verify repository credentials/metadata. Never include test files in publications simply because local builds generated them.
 
-### 13.2. Application distributions không tự gom mọi source set
+### 13.2. Application distributions do not automatically bundle every source set
 
-Application plugin thường tạo distributions cho production application dựa trên main application và dependencies của nó. **toolsJar** được tạo thêm bởi assemble nhưng **không tự được chèn vào application distribution hoặc start scripts**.
+The Application plugin builds distributions for the main production application and its dependencies. **`toolsJar`** built by `assemble` is **not automatically injected into the application distribution or start scripts**.
 
-Nếu muốn phân phối tool CLI, bạn cần cấu hình distribution riêng, start script riêng, hoặc một plugin/structure phù hợp. Đừng giả định vì **build/libs** có hai JAR nên **installDist** tự chứa đầy đủ và chạy được cả hai entrypoints.
+To distribute the tools CLI, configure a separate distribution, separate start script, or suitable plugin/layout. Never assume that because **`build/libs`** has two JARs, **`installDist`** automatically includes and launches both entry points.
 
-### 13.3. Fat JAR khác toolsJar
+### 13.3. Fat JAR vs. `toolsJar`
 
 Task:
 
@@ -1149,26 +1149,26 @@ tasks.register('toolsJar', Jar) {
 }
 ~~~
 
-chỉ lấy output của tools. Nó **không** trộn JARs từ runtimeClasspath. Muốn đóng gói dependency JAR vào cùng artifact cần một chiến lược uber JAR/shadow có kiểm soát, xử lý duplicate resources, licenses, service descriptors và bytecode compatibility. Không nên tự dùng **zipTree** bừa bãi để kéo cả JUnit và production dependencies vào một JAR.
+packages only `tools` outputs. It does **not** merge JARs from `runtimeClasspath`. Bundling dependency JARs into one archive requires a controlled uber-JAR/shadow strategy handling duplicate resources, licenses, service descriptors, and bytecode compatibility. Do not carelessly use **`zipTree`** to pull JUnit and production dependencies into one JAR.
 
-### 13.4. Variants và capabilities
+### 13.4. Variants and capabilities
 
-Java Library Plugin công bố các variants như **apiElements/runtimeElements** cho main Java component. Tạo **toolsJar** không tự công bố một variant mới với capability cho tools. Nếu modules khác cần tiêu thụ tools artifact qua variant-aware dependency resolution, nên đăng ký **feature variant** hoặc consumable configuration đúng attributes/capabilities/metadata.
+The Java Library Plugin exposes variants like **`apiElements`/`runtimeElements`** for the main Java component. Creating **`toolsJar`** does not automatically publish a new variant with a capability for `tools`. If other modules need to consume the `tools` artifact via variant-aware dependency resolution, register a **feature variant** or consumable configuration with matching attributes/capabilities/metadata.
 
-Không nhầm **source set**, **variant** và **artifact**:
+Do not confuse **source set**, **variant**, and **artifact**:
 
-- Source set tổ chức source/classes/resources;
-- Task Jar lấy output tạo artifact;
-- Variant mô tả một cách sử dụng của component và có thể chứa artifact cùng metadata/dependencies;
-- Publication xuất bản artifact/metadata cho consumer ngoài build.
+- A source set organizes sources/classes/resources;
+- A `Jar` task packages outputs into an artifact;
+- A variant describes one usage of a component and can carry artifacts plus metadata/dependencies;
+- A publication publishes artifacts/metadata for external consumers.
 
-Một source set có thể phục vụ nhiều tasks và artifacts; một variant có thể chọn nhiều artifact sets, không nhất thiết 1:1.
+One source set can feed multiple tasks and artifacts; one variant can select multiple artifact sets, not necessarily 1:1.
 
-## 14. Test reports, coverage và CI quality gates
+## 14. Test reports, coverage, and CI quality gates
 
-### 14.1. check là quality gate chung
+### 14.1. `check` is the shared quality gate
 
-Sau khi cấu hình:
+After configuring:
 
 ~~~groovy
 tasks.named('check') {
@@ -1176,108 +1176,108 @@ tasks.named('check') {
 }
 ~~~
 
-CI chạy **./gradlew check** sẽ lựa chọn cả unit tests và integration tests. Nếu integration test thất bại, build mặc định có exit code không thành công, trừ khi tổ chức cố tình thay đổi **ignoreFailures**, điều thường không nên cho quality gate.
+CI running **`./gradlew check`** executes both unit tests and integration tests. If an integration test fails, the build exits with a non-zero status by default unless **`ignoreFailures`** was intentionally altered—which is normally undesirable for a quality gate.
 
-**Không chạy integration tests một cách ngầm định** khi chỉ yêu cầu **:app:run** hoặc **jar** nếu không có dependency nghiệp vụ tương ứng. Tách lifecycle giúp developer có thể chạy nhanh phần mình cần, trong khi CI vẫn chạy check đầy đủ.
+**Do not run integration tests implicitly** when requesting only **`:app:run`** or **`jar`** unless there is a genuine build dependency. Keeping lifecycles separate lets developers iterate fast on what they need while CI runs full checks.
 
-### 14.2. Report HTML và XML
+### 14.2. HTML and XML reports
 
-Khi CI thu thập reports, cấu hình thu thập:
+When CI collects test reports, configure collection of:
 
 ~~~text
 build/test-results/test/*.xml
 build/test-results/integrationTest/*.xml
 ~~~
 
-Dấu **\*** chỉ là glob pattern minh họa, không phải đường dẫn file cố định. Mỗi Test task tạo reports riêng nếu được chạy và reports được bật.
+The **`*`** is an illustrative glob pattern, not a literal filename. Each `Test` task writes its own reports when executed and reports are enabled.
 
-Không giả định **integrationTest** có 0 tests nhưng BUILD SUCCESSFUL là một trạng thái chấp nhận được. Kiểm tra số test cases và outcome thực tế. Trong Gradle hiện đại, test framework runtime dependencies/launcher cần khai báo tường minh; dựa vào dependency bị leak từ Gradle có thể lỗi khi nâng version.
+Never assume **`integrationTest`** having 0 tests with `BUILD SUCCESSFUL` is acceptable. Check actual test counts and outcomes. In modern Gradle, test framework runtime dependencies/launchers must be declared explicitly; relying on leaked Gradle internal dependencies can break upon upgrading.
 
-### 14.3. JaCoCo không tự tổng hợp mọi Test task
+### 14.3. JaCoCo does not automatically aggregate every `Test` task
 
-Nếu dự án dùng **jacoco**, task báo cáo **jacocoTestReport** thường gắn với Test task mặc định hoặc cấu hình cụ thể. Một custom task **integrationTest** có thể cần cấu hình coverage, destination execution data hoặc report aggregation riêng.
+If the project uses **`jacoco`**, **`jacocoTestReport`** normally attaches to the default `Test` task or specific configuration. A custom **`integrationTest`** task may need its own coverage settings, execution data destination, or report aggregation.
 
-Đừng xem coverage report mặc định là đã bao gồm integration tests khi chưa kiểm tra source file/execution data. Nếu muốn aggregate cả unit và integration coverage, hãy cấu hình JaCoCo reporting/aggregation tương ứng và bảo đảm các tasks đã chạy.
+Do not assume default coverage reports include integration tests without verifying source files and execution data. To aggregate both unit and integration coverage, configure JaCoCo reporting/aggregation accordingly and ensure all tasks ran.
 
-### 14.4. Integration tests thường cần tài nguyên ngoài
+### 14.4. Integration tests often need external resources
 
-Khi integration tests cần database, HTTP server hoặc Docker:
+When integration tests require databases, HTTP servers, or Docker:
 
-- Cấu hình tài nguyên riêng cho mỗi test suite/run;
-- Giảm phụ thuộc vào port cố định hoặc shared mutable state;
-- Dùng timeout, health check, cleanup;
-- Không commit credentials trong **src/integrationTest/resources**;
-- Cân nhắc Gradle Build Service hoặc orchestration của CI để quản lý tài nguyên đắt đỏ;
-- Giữ **maxParallelForks** và parallelism hợp lý;
-- Phân biệt **source set wiring** với **external service lifecycle**.
+- Provision isolated resources per test suite/run;
+- Minimize reliance on hardcoded ports or shared mutable state;
+- Use timeouts, health checks, and cleanup;
+- Never commit credentials inside **`src/integrationTest/resources`**;
+- Consider Gradle Build Services or CI orchestration to manage expensive resources;
+- Tune **`maxParallelForks`** and parallelism responsibly;
+- Distinguish **source set wiring** from **external service lifecycles**.
 
-Tạo source set mới chỉ giúp tổ chức code/gradle tasks; nó không tự khởi động database hoặc bảo đảm test isolation.
+Adding a new source set organizes code and Gradle tasks; it does not start databases or guarantee test isolation on its own.
 
-## 15. Những lỗi dễ mắc và cách xử lý
+## 15. Common mistakes and troubleshooting
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách sửa |
+| Symptom | Possible cause | Fix |
 | --- | --- | --- |
-| **compileIntegrationTestJava cannot find symbol Greeting** | Thiếu main output trên integrationTest compileClasspath | **compileClasspath += sourceSets.main.output** |
-| JUnit **org.junit.jupiter.api.Test** không được tìm thấy | Thiếu integrationTestImplementation hoặc source set tạo sau dependencies block | Khai báo source set trước dependencies, thêm JUnit đúng config |
-| **ClassNotFoundException** khi chạy integrationTest | runtimeClasspath thiếu main output/JUnit runtime | Nối main.output và integrationTestRuntimeOnly, kiểm tra dependencies |
-| **No tests found for given includes** | TestClassesDirs sai, test class không được compile hoặc pattern không khớp | Kiểm tra sourceSet.output.classesDirs, task Test, test filters |
-| Task **integrationTest** không tồn tại | Chỉ tạo source set, chưa đăng ký Test task | **tasks.register('integrationTest', Test)** |
-| Task tồn tại nhưng **check** không chạy nó | Chưa **check.dependsOn** | Nối task provider vào check |
-| JUnit tests không phát hiện | Thiếu useJUnitPlatform hoặc Engine/Launcher | **useJUnitPlatform()**, khai báo JUnit dependencies |
-| **toolsJar** không được tạo khi assemble | Chưa nối vào assemble | **assemble.dependsOn(toolsJar)** |
-| toolsJar không chứa ToolMain | **from** sai source set output hoặc toolsClasses chưa compile | **from(sourceSets.tools.output)**, kiểm tra toolsClasses |
-| toolsJar không chứa tool.properties | Resource đặt sai thư mục hoặc processToolsResources sai | Đặt **src/tools/resources/tool.properties**, kiểm tra task/resources |
-| **java -jar tools.jar** lỗi | Thiếu Main-Class/thiếu main JAR/classpath | Dùng **java -cp main.jar:tools.jar demo.tools.ToolMain** |
-| **NoClassDefFoundError demo/Greeting** khi chạy toolsJar đơn lẻ | toolsJar không chứa main classes | Thêm main jar vào runtime classpath, không giả là fat JAR |
-| Main JAR chứa integration tests | jar task lấy nhầm integrationTest.output | Giữ **jar** trên main, tạo archive riêng nếu cần |
-| **Duplicate entry** khi đóng JAR | Trộn outputs có class/resource trùng | Tách outputs, sửa tên file, chỉ dùng duplicatesStrategy có chủ đích |
-| Test resources không đọc được | Resource path dùng thiếu dấu / hoặc không nằm trong classpath | Kiểm tra resource root, **getResourceAsStream("/flow/status.txt")** |
-| Unit tests và integration tests dùng chung dependencies ngoài ý muốn | extendsFrom quá rộng | Giới hạn declarations theo source set, giảm coupling |
-| Integration tests chạy trước unit tests | Không đặt ưu tiên, scheduler khác mong đợi | **shouldRunAfter(test)** khi cùng được chọn |
-| Compiler JDK version không phù hợp | Toolchain chưa có/không provision | Cài/cấu hình Java 17 toolchain và Gradle Wrapper tương thích |
-| CI chỉ có unit-test report | Không chạy check hoặc không thu thập integrationTest reports | Nối check, collect cả hai test XML directories |
-| Gradle **UP-TO-DATE** làm test/compile không in log | Inputs/outputs không đổi, task không cần chạy lại | Kiểm tra task outcome; **--rerun-tasks** chỉ khi cần điều tra |
-| toolsJar không có trên Maven repo | assemble khác publish, chưa thêm publication | Cấu hình MavenPublication/artifact/feature phù hợp |
-| IntelliJ báo integrationTest là production sources | IDE import chưa nhận diện test source set | Reimport Gradle, đánh dấu test roots theo IDE plugin |
-| Việc đổi classpath không có hiệu lực | Thay vì cộng đã overwrite hoặc chỉnh sai source set | Kiểm tra **sourceSets** report và **+=** trên classpaths |
+| **`compileIntegrationTestJava cannot find symbol Greeting`** | Main output missing on `integrationTest` `compileClasspath` | **`compileClasspath += sourceSets.main.output`** |
+| JUnit **`org.junit.jupiter.api.Test`** not found | Missing `integrationTestImplementation` or source set declared after `dependencies` block | Declare source set before `dependencies`, add JUnit in right config |
+| **`ClassNotFoundException`** when running `integrationTest` | `runtimeClasspath` lacks main output or JUnit runtime | Wire `main.output` and `integrationTestRuntimeOnly`, inspect deps |
+| **`No tests found for given includes`** | Wrong `testClassesDirs`, test not compiled, or filter mismatch | Check `sourceSet.output.classesDirs`, `Test` task, test filters |
+| **`integrationTest`** task does not exist | Created source set without registering `Test` task | **`tasks.register('integrationTest', Test)`** |
+| Task exists yet **`check`** skips it | Missing **`check.dependsOn`** | Wire task provider into `check` |
+| JUnit tests not discovered | Missing `useJUnitPlatform` or Engine/Launcher | **`useJUnitPlatform()`**, declare JUnit dependencies |
+| **`toolsJar`** not built during `assemble` | Not wired into `assemble` | **`assemble.dependsOn(toolsJar)`** |
+| `toolsJar` missing `ToolMain` | Wrong `from` source set output or `toolsClasses` not built | **`from(sourceSets.tools.output)`**, check `toolsClasses` |
+| `toolsJar` missing `tool.properties` | Resource in wrong folder or `processToolsResources` issue | Put at **`src/tools/resources/tool.properties`**, inspect task/resources |
+| **`java -jar tools.jar`** fails | Missing `Main-Class`/main JAR/classpath | Use **`java -cp main.jar:tools.jar demo.tools.ToolMain`** |
+| **`NoClassDefFoundError demo/Greeting`** running `toolsJar` alone | `toolsJar` does not contain main classes | Include main JAR on runtime classpath; not a fat JAR |
+| Main JAR contains integration tests | `jar` task accidentally took `integrationTest.output` | Keep **`jar`** on `main`, build separate archive if needed |
+| **`Duplicate entry`** when building JAR | Merged outputs with overlapping classes/resources | Separate outputs, rename files, use `duplicatesStrategy` only intentionally |
+| Test resources fail to load | Missing leading `/` in resource path or missing from classpath | Verify resource root, **`getResourceAsStream("/flow/status.txt")`** |
+| Unit and integration tests unintentionally share dependencies | Overly broad `extendsFrom` | Scope declarations per source set, reduce coupling |
+| Integration tests run before unit tests | No ordering preference, scheduler differs from expectations | **`shouldRunAfter(test)`** when both are selected |
+| Wrong compiler JDK version | Toolchain missing/unprovisioned | Install/configure Java 17 toolchain and matching Gradle Wrapper |
+| CI has only unit-test reports | Did not run `check` or missed `integrationTest` reports | Wire `check`, collect both test XML directories |
+| Gradle **`UP-TO-DATE`** hides compile/test output | Inputs/outputs unchanged, task skipped re-run | Check task outcomes; use **`--rerun-tasks`** only to investigate |
+| `toolsJar` missing from Maven repo | `assemble` differs from `publish`, missing publication | Configure `MavenPublication`/artifact/feature appropriately |
+| IntelliJ marks `integrationTest` as production sources | IDE import did not recognize test source set | Reimport Gradle, configure test roots per IDE plugin |
+| Classpath changes have no effect | Overwrote instead of appending, or edited wrong source set | Inspect **`sourceSets`** report and use **`+=`** on classpaths |
 
-### 15.1. Checklist chẩn đoán theo thứ tự
+### 15.1. Ordered diagnostic checklist
 
 ~~~text
-Source set bổ sung không hoạt động?
+Additional source set not working?
            |
            v
-1. Đang dùng đúng Gradle Wrapper và project root?
+1. Using the right Gradle Wrapper and project root?
            |
            v
-2. sourceSets có integrationTest/tools như mong muốn?
+2. Does sourceSets list integrationTest/tools as expected?
            |
            v
-3. Java/resources directories có file đúng package/path?
+3. Do Java/resource dirs have files at valid packages/paths?
            |
            v
-4. compileClasspath có main.output và dependencies cần thiết?
+4. Does compileClasspath include main.output and required deps?
            |
            v
-5. runtimeClasspath có output, main.output và runtime libraries?
+5. Does runtimeClasspath include output, main.output, and runtime libs?
            |
            v
-6. compile...Java / process...Resources / ...Classes chạy tốt?
+6. Do compile...Java / process...Resources / ...Classes succeed?
            |
            v
-7. Custom Test/JavaExec/Jar task có classpath/from đúng?
+7. Do custom Test/JavaExec/Jar tasks have proper classpath/from?
            |
            v
-8. check/assemble có dependsOn task bổ sung?
+8. Do check/assemble dependOn the additional tasks?
            |
            v
-9. Test reports/JAR contents/stdout có đúng thực tế?
+9. Do test reports / JAR contents / stdout match reality?
            |
            v
-10. CI cache, toolchain và external services có được cấu hình?
+10. Are CI caches, toolchains, and external services configured?
 ~~~
 
-### 15.2. Các lệnh cụ thể
+### 15.2. Specific commands
 
 ~~~bash
 ./gradlew --version
@@ -1292,74 +1292,74 @@ Source set bổ sung không hoạt động?
 jar tf build/libs/source-set-lab-1.0.0-tools.jar
 ~~~
 
-Không xóa **~/.gradle**, thay đổi repository hoặc tắt test quality gate chỉ vì một task không chạy. Bắt đầu bằng kiểm tra source set name, task classpath và dependency graph; xác định nguyên nhân trước khi dùng **clean**/**--rerun-tasks**.
+Do not delete **`~/.gradle`**, alter repositories, or disable test quality gates merely because a task did not run. Start by checking the source set name, task classpath, and dependency graph; diagnose the cause before reaching for **`clean`**/**`--rerun-tasks`**.
 
-## 16. Những hiểu lầm cần tránh
+## 16. Misconceptions to avoid
 
-| Hiểu lầm | Sự thật |
+| Misconception | Reality |
 | --- | --- |
-| “Thêm sourceSets.integrationTest thì tự có integrationTest task.” | Compile/classes tasks được tạo; Test task phải cấu hình riêng hoặc dùng JVM Test Suite. |
-| “Có testImplementation là integrationTest dùng được JUnit.” | Không tự kế thừa; khai báo integrationTestImplementation hoặc extendsFrom có chủ đích. |
-| “Nguồn main phải thêm vào integrationTest.java.srcDirs.” | Không; dùng main.output trên compile/runtime classpaths. |
-| “runtimeClasspath = main.output là đủ.” | Dùng **+=** để giữ output và dependencies của chính source set. |
-| “shouldRunAfter(test) khiến test luôn chạy trước integrationTest.” | Chỉ ưu tiên khi cả hai được chọn; không tự thêm dependency. |
-| “check tự chạy tất cả các Test tasks trong build.” | Không; cần dependsOn hoặc plugin wiring phù hợp. |
-| “assemble tự đóng gói mọi source set.” | Không; cần archive task và assemble.dependsOn. |
-| “JAR tools có classifier là tự chạy được.” | Không; cần runtime classpath, Main-Class/entrypoint và dependencies phù hợp. |
-| “toolsJar là một Gradle variant.” | Nó chỉ là archive task cho tới khi mô hình hóa publication/variant. |
-| “Test reports mặc định bao trùm mọi test source set.” | Mỗi Test task tạo results riêng; CI cần thu thập đúng. |
-| “sourceSet là subproject.” | Một project có thể có nhiều source sets; subproject là Project riêng. |
-| “Java toolchain được cài ngay khi ghi JavaVersion.of(17).” | Toolchain có thể yêu cầu JDK đã cài hoặc provisioning được cấu hình. |
-| “Đóng gói integrationTest classes vào main JAR là tiện.” | Có thể lộ test code/fixtures/secrets và làm artifact không đúng vai trò. |
-| “build thành công chứng minh 100% tests đã chạy.” | Phải xem task outcomes và report test counts, không chỉ exit code. |
+| "Adding `sourceSets.integrationTest` automatically creates an `integrationTest` task." | Compile/classes tasks are created; the `Test` task must be registered manually or via JVM Test Suite. |
+| "Having `testImplementation` lets `integrationTest` use JUnit." | Not inherited automatically; declare `integrationTestImplementation` or use `extendsFrom` intentionally. |
+| "Main sources must be added to `integrationTest.java.srcDirs`." | No; put `main.output` on compile/runtime classpaths. |
+| "`runtimeClasspath = main.output` is enough." | Use **`+=`** to preserve the source set's own output and dependencies. |
+| "`shouldRunAfter(test)` forces `test` to always run before `integrationTest`." | Only orders them when both are selected; does not add a task dependency. |
+| "`check` automatically runs all `Test` tasks in the build." | No; requires `dependsOn` or plugin wiring. |
+| "`assemble` automatically packages every source set." | No; requires an archive task and `assemble.dependsOn`. |
+| "A `tools`-classified JAR runs standalone." | No; requires runtime classpath, `Main-Class`/entry point, and dependencies. |
+| "`toolsJar` is a Gradle variant." | It is only an archive task until modeled as a publication/variant. |
+| "Default test reports cover all test source sets." | Each `Test` task writes its own results; CI must collect all of them. |
+| "A `sourceSet` is a subproject." | One project can have many source sets; a subproject is a separate `Project`. |
+| "A Java toolchain is installed just by writing `JavaVersion.of(17)`." | Toolchains require an installed JDK or configured provisioning. |
+| "Packaging `integrationTest` classes into the main JAR is convenient." | Can leak test code/fixtures/secrets and corrupt artifact purpose. |
+| "A passing build proves 100% of tests ran." | Inspect task outcomes and report test counts, not just exit code. |
 
-## 17. Bài tập thực hành
+## 17. Practice exercises
 
-### Bài 1 — Đổi tên source set
+### Exercise 1 — Renaming a source set
 
-Đổi **integrationTest** thành **intTest** trong **sourceSets** rồi cập nhật:
+Rename **`integrationTest`** to **`intTest`** inside **`sourceSets`** and update:
 
-- **intTestImplementation**;
-- **intTestRuntimeOnly**;
-- **compileIntTestJava**, **intTestClasses**;
-- **sourceSets.intTest.output.classesDirs**;
-- **sourceSets.intTest.runtimeClasspath**.
+- **`intTestImplementation`**;
+- **`intTestRuntimeOnly`**;
+- **`compileIntTestJava`**, **`intTestClasses`**;
+- **`sourceSets.intTest.output.classesDirs`**;
+- **`sourceSets.intTest.runtimeClasspath`**.
 
-Nếu giữ task chạy tên **integrationTest** cũng được; tên task **Test** không nhất thiết phải trùng tên source set. Vì sao Gradle tạo compilation tasks theo source set name nhưng custom Test task do bạn đặt tên?
+Keeping the execution task named **`integrationTest`** also works; the **`Test`** task name does not have to match the source set name. Why does Gradle name compilation tasks after the source set while you name the custom `Test` task yourself?
 
-### Bài 2 — Bỏ main output
+### Exercise 2 — Removing main output
 
-Tạm xóa:
+Temporarily remove:
 
 ~~~groovy
 compileClasspath += sourceSets.main.output
 ~~~
 
-khỏi source set integrationTest rồi chạy **compileIntegrationTestJava**. Vì sao import **demo.Greeting** lỗi? Khôi phục và giải thích khác nhau giữa việc nối **compiled main output** với việc copy **src/main/java** vào integrationTest source dirs.
+from the `integrationTest` source set and run **`compileIntegrationTestJava`**. Why does importing **`demo.Greeting`** fail? Restore it and explain the difference between wiring **compiled main output** vs. copying **`src/main/java`** into `integrationTest` source dirs.
 
-### Bài 3 — Bỏ runtime classpath
+### Exercise 3 — Removing runtime classpath
 
-Tạm bỏ:
+Temporarily remove:
 
 ~~~groovy
 runtimeClasspath += sourceSets.main.output
 ~~~
 
-khỏi integrationTest rồi chạy **integrationTest**. Nếu compilation vẫn thành công, tại sao runtime có thể không nạp được class production? Khôi phục dòng cấu hình.
+from `integrationTest` and run **`integrationTest`**. If compilation still succeeds, why does runtime fail to load the production class? Restore the configuration line.
 
-### Bài 4 — Bỏ JUnit runtime launcher
+### Exercise 4 — Removing the JUnit runtime launcher
 
-Tạm xóa:
+Temporarily remove:
 
 ~~~groovy
 integrationTestRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.11.4'
 ~~~
 
-Thử **integrationTest** trên Gradle hiện hành. Ghi nhận lỗi hoặc warning về JUnit Platform runtime/launcher nếu xảy ra, rồi khôi phục. Đừng chỉ thêm JUnit vào testImplementation của source set test để sửa integrationTest.
+Try **`integrationTest`** on current Gradle. Note any error or warning regarding JUnit Platform runtime/launcher, then restore it. Do not add JUnit to `testImplementation` of the `test` source set to fix `integrationTest`.
 
-### Bài 5 — Không nối check
+### Exercise 5 — Unwired from `check`
 
-Tạm xóa:
+Temporarily remove:
 
 ~~~groovy
 tasks.named('check') {
@@ -1367,77 +1367,77 @@ tasks.named('check') {
 }
 ~~~
 
-Chạy **check --dry-run**. Vì sao **integrationTest** không nằm trong graph mặc dù task vẫn tồn tại? Khôi phục dependsOn trước khi dùng CI.
+Run **`check --dry-run`**. Why is **`integrationTest`** absent from the graph even though the task still exists? Restore `dependsOn` before using in CI.
 
-### Bài 6 — Không nối assemble
+### Exercise 6 — Unwired from `assemble`
 
-Bỏ **assemble.dependsOn(toolsJarTask)**, chạy **clean assemble** và kiểm tra **build/libs**. Vì sao default main JAR vẫn được tạo nhưng toolsJar có thể không có? Khôi phục nối task.
+Remove **`assemble.dependsOn(toolsJarTask)`**, run **`clean assemble`**, and inspect **`build/libs`**. Why is the default main JAR built while `toolsJar` may be missing? Restore the task wiring.
 
-### Bài 7 — Kiểm tra nội dung artifact
+### Exercise 7 — Inspecting artifact contents
 
-Chạy **clean build**, sau đó:
+Run **`clean build`**, then:
 
 ~~~bash
 jar tf build/libs/source-set-lab-1.0.0.jar
 jar tf build/libs/source-set-lab-1.0.0-tools.jar
 ~~~
 
-Liệt kê những class/resource thuộc main và tools; kiểm tra không có JUnit test classes trong hai JARs. Nếu cố tình thêm **from(sourceSets.integrationTest.output)** vào JAR chính, vì sao đó có thể là một lỗi chất lượng hoặc bảo mật?
+List classes/resources belonging to `main` and `tools`; confirm neither JAR contains JUnit test classes. If you deliberately added **`from(sourceSets.integrationTest.output)`** to the main JAR, why could that be a quality or security defect?
 
-### Bài 8 — Thêm resource riêng
+### Exercise 8 — Adding a dedicated resource
 
-Thêm file **src/tools/resources/version.txt** và cập nhật ToolMain đọc resource đó. Vì sao cần **processToolsResources** và tools runtimeClasspath, còn **compileToolsJava** không trực tiếp biên dịch file .txt?
+Add **`src/tools/resources/version.txt`** and update `ToolMain` to read it. Why are **`processToolsResources`** and `tools` `runtimeClasspath` needed, while **`compileToolsJava`** does not directly compile the `.txt` file?
 
-### Bài 9 — Thử hướng JVM Test Suite
+### Exercise 9 — Trying JVM Test Suite
 
-Tạo một branch thử nghiệm, chuyển integrationTest từ manual source set + Test task sang **JVM Test Suite**. Giữ **toolsJar** theo cách hiện tại. So sánh số dòng cấu hình, API compatibility và điểm nào vẫn phải cấu hình để nối check/assemble.
+Create an experimental branch and migrate `integrationTest` from a manual source set + `Test` task to **JVM Test Suite**. Keep **`toolsJar`** as is. Compare line counts, API compatibility, and what still needs wiring into `check`/`assemble`.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-check questions
 
-1. Source set là gì? Nó khác Project và Task như thế nào?
-2. Java plugin tạo mặc định những source sets nào?
-3. Tạo **sourceSets.integrationTest** làm xuất hiện những compile/resource/classes tasks nào?
-4. Vì sao không tự có một **Test task integrationTest** được nối vào **check**?
-5. **compileClasspath += sourceSets.main.output** giải quyết vấn đề gì?
-6. Vì sao dùng **+=** an toàn hơn gán bằng **=** khi chỉ thêm main output?
-7. **integrationTestImplementation** có tự kế thừa **testImplementation** không?
-8. Khi nào nên dùng **extendsFrom implementation** hoặc **extendsFrom testImplementation**?
-9. Hai property bắt buộc cần đặc biệt chú ý trên custom Test task là gì?
-10. **useJUnitPlatform()** giải quyết phần nào khi dùng JUnit 5?
-11. **shouldRunAfter** có tự làm task dependency không?
-12. Khi nào **check** chạy integrationTest?
-13. **jar** mặc định đóng gói output source set nào?
-14. **toolsJar** được tạo khi nào và vì sao cần **assemble.dependsOn**?
-15. Vì sao toolsJar không chạy độc lập nếu ToolMain dùng Greeting?
-16. **archiveClassifier** quyết định điều gì, và không quyết định điều gì?
-17. **build** khác **publish** ở điểm nào?
-18. **JVM Test Suite** có thay thế Jar task cho tools source set không?
-19. Nếu muốn dùng Java 17 nhưng Gradle báo toolchain không tìm thấy, nên kiểm tra gì?
-20. Để chắc integrationTest thực sự chạy, nên đọc thông tin nào ngoài BUILD SUCCESSFUL?
+1. What is a source set? How does it differ from a `Project` and a `Task`?
+2. Which source sets does the Java plugin create by default?
+3. Creating **`sourceSets.integrationTest`** introduces which compile/resource/classes tasks?
+4. Why isn't an **`integrationTest` `Test` task** automatically created and wired into **`check`**?
+5. What problem does **`compileClasspath += sourceSets.main.output`** solve?
+6. Why is **`+=`** safer than **`=`** when merely adding main output?
+7. Does **`integrationTestImplementation`** automatically inherit **`testImplementation`**?
+8. When should you use **`extendsFrom implementation`** vs. **`extendsFrom testImplementation`**?
+9. Which two mandatory properties need careful configuration on a custom `Test` task?
+10. What does **`useJUnitPlatform()`** configure when using JUnit 5?
+11. Does **`shouldRunAfter`** create a task dependency on its own?
+12. When does **`check`** execute `integrationTest`?
+13. Which source set output does **`jar`** package by default?
+14. When is **`toolsJar`** built and why is **`assemble.dependsOn`** needed?
+15. Why doesn't `toolsJar` run standalone when `ToolMain` uses `Greeting`?
+16. What does **`archiveClassifier`** determine, and what does it not determine?
+17. How does **`build`** differ from **`publish`**?
+18. Does **JVM Test Suite** replace a `Jar` task for the `tools` source set?
+19. If you want Java 17 and Gradle reports missing toolchains, what should you inspect?
+20. To confirm `integrationTest` actually ran, what should you check besides `BUILD SUCCESSFUL`?
 
-**Đáp án gợi ý:** (1) nhóm Java source/resources/classpaths/output trong một project; (2) main/test; (3) compileIntegrationTestJava, processIntegrationTestResources, integrationTestClasses và configs liên quan; (4) Java plugin chỉ tự wiring test mặc định, custom suite phải cấu hình; (5) cho integration code tham chiếu production classes; (6) giữ classpath mặc định và dependencies; (7) không; (8) khi thật sự cần chia sẻ dependency scope đã xác định; (9) testClassesDirs và classpath; (10) chọn JUnit Platform để chạy Jupiter; (11) không; (12) khi check.dependsOn(integrationTestTask); (13) main.output; (14) task có thể chạy trực tiếp, muốn assemble chạy thì thêm dependency; (15) class Greeting nằm ở main JAR, cần cả hai trên classpath; (16) tên classifier của artifact, không thêm runtime dependencies/manifest/variant; (17) build tạo local outputs, publish đẩy publication tới repo; (18) không; (19) JDK/toolchain/Gradle version/provisioning; (20) test reports, test counts và task outcomes.
+**Suggested answers:** (1) a group of Java sources/resources/classpaths/outputs within a project; (2) `main`/`test`; (3) `compileIntegrationTestJava`, `processIntegrationTestResources`, `integrationTestClasses`, and related configs; (4) the Java plugin wires only default `test`, custom suites require explicit configuration; (5) lets integration code reference production classes; (6) preserves existing classpath and dependencies; (7) no; (8) when sharing an explicitly intended dependency scope; (9) `testClassesDirs` and `classpath`; (10) selects JUnit Platform to run Jupiter; (11) no; (12) when `check.dependsOn(integrationTestTask)`; (13) `main.output`; (14) the task can run directly, add dependency if `assemble` must build it; (15) `Greeting` lives in the main JAR, so both are needed on the classpath; (16) the artifact classifier suffix, does not add runtime dependencies/manifest/variant; (17) `build` creates local outputs, `publish` uploads publications to a repo; (18) no; (19) JDK/toolchain/Gradle version/provisioning; (20) test reports, test counts, and task outcomes.
 
-## 19. Checklist trước khi đưa source set mới vào CI
+## 19. Checklist before bringing a new source set into CI
 
-- [ ] Source set có tên rõ, đúng thư mục Java/resources và package.
-- [ ] Compile/runtime classpaths chứa production output khi cần, không copy production source để biên dịch hai lần.
-- [ ] Dependencies được khai báo ở đúng **<sourceSet>Implementation**/**<sourceSet>RuntimeOnly**.
-- [ ] Không để unit-test dependencies lan sang integrationTest nếu không cần.
-- [ ] Custom Test task có **testClassesDirs**, **classpath**, **useJUnitPlatform()** đúng.
-- [ ] **check** đã phụ thuộc integrationTest nếu CI phải coi nó là quality gate.
-- [ ] **shouldRunAfter** chỉ dùng để ưu tiên thứ tự, không thay dependsOn.
-- [ ] Custom JavaExec task có mainClass, runtimeClasspath và output classes.
-- [ ] JAR mặc định chứa main output; JAR riêng lấy đúng **sourceSets.tools.output**.
-- [ ] **assemble** đã nối toolsJar nếu archive đó phải được build cùng các artifacts.
-- [ ] JARs không chứa mã kiểm thử, resources nhạy cảm hoặc duplicate entries.
-- [ ] Không nhầm thêm archive task với công bố Gradle variant/publication.
-- [ ] Gradle Wrapper/JDK 17 toolchain đủ và phù hợp với CI runner.
-- [ ] CI thu thập XML/HTML reports cho cả test và integrationTest.
-- [ ] Test suite report thực sự có test cases; không chỉ nhìn task xuất hiện.
-- [ ] Configuration cache/build cache và test isolation được kiểm tra theo yêu cầu của dự án.
-- [ ] Khi áp dụng với Kotlin/Android/JPMS, kiểm tra plugin-specific source-set/variant/module-path APIs thay vì sao chép nguyên mẫu Java thuần.
+- [ ] Source set has a clear name, valid Java/resource directories, and matching packages.
+- [ ] Compile/runtime classpaths include production output where needed without copying production sources to compile twice.
+- [ ] Dependencies are declared in the proper **`<sourceSet>Implementation`**/**`<sourceSet>RuntimeOnly`**.
+- [ ] Unit-test dependencies do not leak into `integrationTest` unnecessarily.
+- [ ] Custom `Test` task has proper **`testClassesDirs`**, **`classpath`**, and **`useJUnitPlatform()`**.
+- [ ] **`check`** depends on `integrationTest` if CI treats it as a quality gate.
+- [ ] **`shouldRunAfter`** is used strictly for ordering preference, never as a substitute for `dependsOn`.
+- [ ] Custom `JavaExec` task has proper `mainClass`, `runtimeClasspath`, and output classes.
+- [ ] Default JAR contains `main` output; separate JAR takes **`sourceSets.tools.output`**.
+- [ ] **`assemble`** depends on `toolsJar` if that archive must be produced alongside main artifacts.
+- [ ] JARs contain no test code, sensitive resources, or duplicate entries.
+- [ ] Adding an archive task is not confused with publishing a Gradle variant/publication.
+- [ ] Gradle Wrapper and Java 17 toolchain are available and compatible with CI runners.
+- [ ] CI collects XML/HTML reports for both `test` and `integrationTest`.
+- [ ] Test suite reports confirm real executed test cases, not merely task presence.
+- [ ] Configuration cache/build cache and test isolation are verified per project requirements.
+- [ ] When applying to Kotlin/Android/JPMS, consult plugin-specific source-set/variant/module-path APIs instead of copying pure-Java snippets verbatim.
 
-## 20. Tài liệu Gradle chính thức
+## 20. Official Gradle Documentation
 
 - [Gradle — Building Java & JVM Projects](https://docs.gradle.org/current/userguide/building_java_projects.html)
 - [Gradle — Testing in Java & JVM Projects](https://docs.gradle.org/current/userguide/java_testing.html)
@@ -1451,4 +1451,4 @@ Tạo một branch thử nghiệm, chuyển integrationTest từ manual source s
 - [Gradle — Managing Dependencies of JVM Projects](https://docs.gradle.org/current/userguide/dependency_management_for_java_projects.html)
 - [Gradle — Gradle Module Metadata](https://docs.gradle.org/current/userguide/publishing_gradle_module_metadata.html)
 
-**Ghi nhớ:** Thêm source set mới trong Java Gradle build tạo **một hệ thống source, resources, classpaths và compile tasks riêng**. Nhưng việc đưa nó vào quy trình của dự án phải được **wiring rõ ràng**: test source set cần **Test task + check.dependsOn**, artifact source set cần **Jar task + assemble.dependsOn**, còn runtime cần **JavaExec hoặc classpath đúng**. Giữ ranh giới giữa production, unit test, integration test và tools giúp classpath sạch, test reports đáng tin, JAR không lẫn mã không cần thiết và CI có quality gate đầy đủ.
+**Key takeaways:** Adding a new source set in a Gradle Java build creates **a dedicated system of sources, resources, classpaths, and compile tasks**. Bringing it into the project workflow requires **explicit wiring**: test source sets need a **`Test` task + `check.dependsOn`**, artifact source sets need a **`Jar` task + `assemble.dependsOn`**, and execution needs **`JavaExec` or the right classpath**. Maintaining clean boundaries among production, unit tests, integration tests, and tools keeps classpaths clean, test reports reliable, JARs free of stray code, and CI quality gates complete.

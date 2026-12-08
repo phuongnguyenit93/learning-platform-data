@@ -1,27 +1,27 @@
-# Xây dựng ứng dụng máy khách, máy chủ với xử lý lỗi đầu vào và mạng
+# Building a Client–Server Application with Input and Network Error Handling
 
-> **Chương:** Thực hành nền tảng  
-> **Học phần:** COMPUTER_SCIENCE_FUNDAMENTALS  
-> **Trọng tâm:** Kết hợp biểu diễn dữ liệu, logic kiểm tra điều kiện, thuật toán xử lý và giao tiếp mạng để xây dựng ứng dụng có thể vận hành khi dữ liệu không hợp lệ hoặc kết nối gặp sự cố.
+> **Chapter:** Fundamentals Practice  
+> **Course:** COMPUTER_SCIENCE_FUNDAMENTALS  
+> **Focus:** Combining data representation, conditional validation logic, processing algorithms, and network communication to build an application that operates reliably when inputs are invalid or connections fail.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt vai trò **máy khách (client)**, **máy chủ (server)**, giao thức HTTP và kết nối TCP.
-2. Định nghĩa hợp đồng API gồm đường dẫn, phương thức, định dạng JSON, các ràng buộc dữ liệu và mã trạng thái HTTP.
-3. Viết một chương trình máy chủ nhận yêu cầu, kiểm tra đầu vào, tính toán và trả phản hồi có cấu trúc.
-4. Viết máy khách gửi yêu cầu, đặt thời gian chờ, phân biệt lỗi dữ liệu với lỗi mạng và xử lý phản hồi không như mong đợi.
-5. Áp dụng giới hạn kích thước, thông báo lỗi an toàn, kiểm thử điều kiện biên và kiểm tra khi máy chủ không hoạt động.
-6. Giải thích vì sao timeout, thử lại, lưu trạng thái và tính lũy đẳng ảnh hưởng đến độ tin cậy của ứng dụng phân tán.
+1. Distinguish the roles of **client**, **server**, HTTP protocol, and TCP connections.
+2. Define an API contract covering paths, methods, JSON structure, data constraints, and HTTP status codes.
+3. Implement a server that receives requests, validates inputs, computes statistics, and returns structured responses.
+4. Implement a client that sends requests, configures timeouts, separates data errors from network errors, and handles unexpected responses.
+5. Apply payload size limits, safe error messages, boundary tests, and offline-server checks.
+6. Explain how timeouts, retries, state persistence, and idempotency impact distributed application reliability.
 
-**Sản phẩm:** một ứng dụng Python gồm hai chương trình độc lập: máy chủ HTTP nhận danh sách điểm, tính thống kê; máy khách dòng lệnh gửi danh sách điểm và hiển thị kết quả hoặc lỗi rõ ràng. Chỉ dùng **thư viện chuẩn Python 3.10+**.
+**Deliverable:** a Python application comprising two independent programs: an HTTP server accepting a list of scores and computing statistics, and a CLI client sending scores and displaying results or clear errors. Uses **only the Python 3.10+ standard library**.
 
-## 1. Tình huống thực tế và phân rã bài toán
+## 1. Practical Scenario and Problem Decomposition
 
-Một lớp học có ứng dụng đơn giản: người dùng nhập các điểm số, chương trình trả số lượng, tổng điểm, điểm thấp nhất, cao nhất và trung bình. Thay vì tính ngay trên giao diện, ta đặt logic tính ở máy chủ; máy khách chịu trách nhiệm thu thập dữ liệu và hiển thị kết quả.
+A classroom needs a small utility: the user enters scores, and the program returns the count, total, minimum, maximum, and average. Rather than computing locally in the UI, we place computation on the server; the client collects input and displays results or errors.
 
-**Ví dụ giao diện dòng lệnh:**
+**CLI example:**
 
 ```text
 > python client.py 80 90 100
@@ -32,87 +32,87 @@ Cao nhất: 100
 Trung bình: 90.0
 ```
 
-Các vấn đề mới xuất hiện ngay khi hai chương trình liên lạc qua mạng:
+New issues emerge immediately once two programs talk over a network:
 
-- Người dùng nhập `120` hoặc `"mười"` thì ai kiểm tra?
-- Máy khách gửi JSON sai cú pháp hoặc sai cấu trúc thì máy chủ làm gì?
-- Nếu máy chủ đang tắt, cổng sai hoặc kết nối mất giữa chừng thì máy khách báo gì?
-- Nếu quá thời gian chờ, máy khách có biết yêu cầu đã được xử lý hay chưa?
-- Nếu một yêu cầu dài hàng trăm MB được gửi đến, máy chủ có nên đọc hết vào RAM?
-- Nếu máy chủ trả HTML, văn bản hỏng hoặc lỗi HTTP, máy khách có được giả sử đó là dữ liệu thành công?
+- If a user enters `120` or `"ten"`, who validates it?
+- If a client sends malformed JSON or invalid structure, what does the server do?
+- If the server is down, the port is wrong, or the connection drops mid-transfer, what does the client report?
+- If a request times out, does the client know whether the server processed it?
+- If a request carries hundreds of megabytes, should the server read it all into RAM?
+- If the server returns HTML, garbled text, or an HTTP error, may the client assume it is valid data?
 
-Đây là bài thực hành về **hợp đồng dữ liệu, kiểm tra ở ranh giới tin cậy và xử lý lỗi**, chứ không chỉ về câu lệnh gửi yêu cầu HTTP.
+This is a practice exercise in **data contracts, validation at trust boundaries, and error handling**, not merely issuing an HTTP request.
 
-### 1.1. Sơ đồ giao tiếp
+### 1.1. Communication Diagram
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant C as Máy khách Python
-    participant S as Máy chủ HTTP
+    participant U as User
+    participant C as Python Client
+    participant S as HTTP Server
 
-    U->>C: Nhập điểm 80 90 100
-    C->>C: Kiểm tra số lượng và phạm vi
+    U->>C: Enter scores 80 90 100
+    C->>C: Validate count and range
     C->>S: POST /v1/analyze + JSON
-    S->>S: Kiểm tra HTTP, JSON và quy tắc điểm
-    S->>S: Tính count, total, min, max, average
-    S-->>C: HTTP 200 + JSON kết quả
-    C->>C: Kiểm tra phản hồi
-    C-->>U: Hiển thị kết quả
+    S->>S: Validate HTTP, JSON, and score rules
+    S->>S: Compute count, total, min, max, average
+    S-->>C: HTTP 200 + JSON result
+    C->>C: Validate response
+    C-->>U: Display output
 ```
 
-Khi thành công, yêu cầu đi theo các tầng logic:
+On success, a request traverses these logical layers:
 
 ```text
-Nhập từ bàn phím
+Keyboard input
     ↓
-Kiểm tra ở máy khách
+Client-side validation
     ↓
-Đối tượng Python → chuỗi JSON → byte UTF-8
+Python object → JSON string → UTF-8 bytes
     ↓
-HTTP request truyền qua TCP đến 127.0.0.1:8000
+HTTP request over TCP to 127.0.0.1:8000
     ↓
-Máy chủ đọc byte → giải mã JSON → kiểm tra dữ liệu
+Server reads bytes → decodes JSON → validates payload
     ↓
-Thuật toán thống kê → JSON response
+Statistics algorithm → JSON response
     ↓
-Máy khách nhận, phân tích và hiển thị
+Client receives, validates, and displays
 ```
 
-Trên cùng máy tính, `127.0.0.1` là địa chỉ **loopback**. Máy khách và máy chủ vẫn là hai tiến trình độc lập giao tiếp bằng giao thức mạng, dù không cần Internet.
+On the same machine, `127.0.0.1` is the **loopback** address. Client and server remain two separate processes communicating via network protocols even without Internet access.
 
-### 1.2. Phân biệt lớp vận chuyển và hợp đồng ứng dụng
+### 1.2. Distinguishing Transport Layer and Application Contract
 
-| Thành phần | Vai trò | Ví dụ trong bài |
+| Layer / Element | Role | Example in This Lesson |
 |---|---|---|
-| TCP | Cung cấp luồng byte tin cậy, có thứ tự khi kết nối hoạt động | Kết nối tới cổng 8000 |
-| HTTP | Định nghĩa phương thức, đường dẫn, header, trạng thái và phần thân | `POST /v1/analyze` |
-| UTF-8 | Chuyển chuỗi văn bản thành byte | Phần thân JSON |
-| JSON | Biểu diễn dữ liệu trao đổi có cấu trúc | `{"scores":[80,90,100]}` |
-| Quy tắc nghiệp vụ | Quy định đầu vào hợp lệ và kết quả mong đợi | Điểm là số nguyên từ 0 đến 100 |
-| Xử lý lỗi | Phân biệt lỗi phía người gửi, mạng và máy chủ | `422`, timeout, `500` |
+| TCP | Reliable, ordered byte stream while connection is up | Connecting to port 8000 |
+| HTTP | Defines method, path, headers, status code, and body | `POST /v1/analyze` |
+| UTF-8 | Encodes text strings into bytes | JSON body |
+| JSON | Represents structured exchange data | `{"scores":[80,90,100]}` |
+| Business rules | Defines valid inputs and expected results | Scores are integers from 0 to 100 |
+| Error handling | Separates sender errors, network failures, and server errors | `422`, timeout, `500` |
 
-**TCP không quy định ý nghĩa của các byte.** Đó là lý do hai phía cần thống nhất HTTP và JSON. Ngược lại, JSON hợp lệ về cú pháp chưa chắc là dữ liệu **hợp lệ về nghiệp vụ**.
+**TCP assigns no meaning to bytes.** That is why both sides must agree on HTTP and JSON. Conversely, syntactically valid JSON is not necessarily **business-valid data**.
 
-## 2. Đặc tả hợp đồng API trước khi lập trình
+## 2. Specifying the API Contract Before Coding
 
-Bản đầu không có tài khoản, không lưu điểm vào cơ sở dữ liệu và không chia sẻ dữ liệu qua nhiều thiết bị. Máy chủ chỉ nhận dữ liệu, tính thống kê và trả kết quả. Phạm vi rõ ràng giúp ta tập trung vào giao tiếp và xử lý lỗi.
+Version 1 has no user accounts, no database storage, and no multi-device sync. The server simply receives input, computes statistics, and returns output. Narrow scope keeps the focus on communication and error handling.
 
-### 2.1. Yêu cầu gửi thống kê
+### 2.1. Analysis Request Specification
 
-| Thuộc tính | Giá trị |
+| Attribute | Value |
 |---|---|
-| Phương thức | `POST` |
-| Đường dẫn | `/v1/analyze` |
-| Header | `Content-Type: application/json`; yêu cầu có `Content-Length` |
-| Mã hóa phần thân | JSON UTF-8 |
-| Cấu trúc | Đối tượng có đúng một khóa `scores` |
-| Giá trị `scores` | Mảng chứa **1 đến 1.000 số nguyên** |
-| Mỗi điểm | Số nguyên từ 0 đến 100, bao gồm cả hai đầu |
-| Kích thước phần thân | Tối đa **16 KiB** theo byte |
-| Kết quả | Số lượng, tổng, nhỏ nhất, lớn nhất và trung bình |
+| Method | `POST` |
+| Path | `/v1/analyze` |
+| Headers | `Content-Type: application/json`; `Content-Length` required |
+| Body encoding | UTF-8 JSON |
+| Structure | Object containing exactly one key `scores` |
+| `scores` value | Array of **1 to 1,000 integers** |
+| Each score | Integer from 0 to 100, inclusive |
+| Body size limit | Maximum **16 KiB** in bytes |
+| Output | Count, total, minimum, maximum, and average |
 
-Ví dụ HTTP rút gọn:
+Abbreviated HTTP example:
 
 ```http
 POST /v1/analyze HTTP/1.1
@@ -123,9 +123,9 @@ Content-Length: 22
 {"scores":[80,90,100]}
 ```
 
-Độ dài `Content-Length` tính bằng **số byte của phần thân**, không phải số ký tự Unicode. Giá trị này thường được thư viện HTTP của máy khách tính tự động; ví dụ trên minh họa cấu trúc thông điệp.
+`Content-Length` counts **body bytes**, not Unicode characters. Client HTTP libraries typically compute this header automatically; the example illustrates the wire format.
 
-**Phản hồi thành công:**
+**Success response:**
 
 ```json
 {
@@ -140,39 +140,39 @@ Content-Length: 22
 }
 ```
 
-Với `scores=[0]`, kết quả là `count=1`, `total=0`, `minimum=0`, `maximum=0` và `average=0.0`. Mảng rỗng bị từ chối nên không xảy ra phép chia cho 0.
+For `scores=[0]`, output is `count=1`, `total=0`, `minimum=0`, `maximum=0`, and `average=0.0`. Empty arrays are rejected so division by zero never occurs.
 
-### 2.2. Quy tắc lỗi của API
+### 2.2. API Error Rules
 
-Máy chủ trả cùng một cấu trúc lỗi cho các trường hợp được xử lý:
+The server returns a consistent JSON error structure for handled errors:
 
 ```json
 {
   "ok": false,
   "error": {
     "code": "INVALID_SCORES",
-    "message": "scores phải là mảng 1..1000 số nguyên từ 0 đến 100"
+    "message": "scores must be an array of 1..1000 integers from 0 to 100"
   }
 }
 ```
 
-| Mã HTTP | Khi nào dùng trong bài | Mã lỗi minh họa |
+| HTTP Code | When Used Here | Illustrative Error Code |
 |---|---|---|
-| `200 OK` | Đầu vào hợp lệ, đã tính xong | Không có lỗi |
-| `400 Bad Request` | `Content-Length` sai hoặc phần thân không phải JSON UTF-8 hợp lệ | `BAD_REQUEST`, `INVALID_JSON` |
-| `404 Not Found` | Đường dẫn không tồn tại | `NOT_FOUND` |
-| `408 Request Timeout` | Quá thời gian đọc thân yêu cầu | `READ_TIMEOUT` |
-| `411 Length Required` | Thiếu `Content-Length` | `LENGTH_REQUIRED` |
-| `413 Content Too Large` | Phần thân quá 16 KiB | `BODY_TOO_LARGE` |
-| `415 Unsupported Media Type` | `Content-Type` không phải `application/json` | `UNSUPPORTED_MEDIA_TYPE` |
-| `422 Unprocessable Content` | JSON đúng cú pháp nhưng vi phạm cấu trúc hoặc quy tắc điểm | `INVALID_SCORES` |
-| `500 Internal Server Error` | Lỗi bất ngờ trong quá trình xử lý phía máy chủ | `INTERNAL_ERROR` |
+| `200 OK` | Valid input, computation finished | No error |
+| `400 Bad Request` | Invalid `Content-Length` or body not valid UTF-8 JSON | `BAD_REQUEST`, `INVALID_JSON` |
+| `404 Not Found` | Unknown path | `NOT_FOUND` |
+| `408 Request Timeout` | Timed out reading request body | `READ_TIMEOUT` |
+| `411 Length Required` | Missing `Content-Length` | `LENGTH_REQUIRED` |
+| `413 Content Too Large` | Body exceeds 16 KiB | `BODY_TOO_LARGE` |
+| `415 Unsupported Media Type` | `Content-Type` is not `application/json` | `UNSUPPORTED_MEDIA_TYPE` |
+| `422 Unprocessable Content` | Valid JSON syntax violating schema or score rules | `INVALID_SCORES` |
+| `500 Internal Server Error` | Unexpected server processing failure | `INTERNAL_ERROR` |
 
-HTTP `4xx` thường phản ánh yêu cầu không đáp ứng hợp đồng; `5xx` biểu thị phía máy chủ không xử lý thành công. **Lỗi kết nối hoặc timeout ở máy khách có thể không kèm bất kỳ mã HTTP nào** vì máy khách chưa nhận được phản hồi HTTP hoàn chỉnh.
+HTTP `4xx` usually indicates the request violated the contract; `5xx` indicates the server failed to fulfill a request. **Client connection or timeout errors may come with no HTTP code at all** because no complete HTTP response arrived.
 
-### 2.3. Các bất biến và tiêu chí chấp nhận
+### 2.3. Invariants and Acceptance Criteria
 
-Trong lời giải minh họa, mọi phản hồi `200` phải thỏa:
+In this illustrative solution, every `200` response must satisfy:
 
 \[
 \text{count}=\lvert scores\rvert,\quad
@@ -184,13 +184,13 @@ Trong lời giải minh họa, mọi phản hồi `200` phải thỏa:
 \qquad 0\le \text{minimum}\le\text{maximum}\le100.
 \]
 
-Mọi đầu vào được máy chủ chấp nhận có từ 1 đến 1.000 điểm nguyên hợp lệ; `total` có giá trị từ 0 đến 100.000. Do có giới hạn này, thuật toán `O(n)` và bộ nhớ cho phần dữ liệu đầu vào cũng có giới hạn rõ ràng.
+Every accepted input contains 1 to 1,000 valid integer scores; `total` ranges from 0 to 100,000. Because of these bounds, the `O(n)` algorithm and input memory have clear upper limits.
 
-Khi đầu vào không hợp lệ, máy chủ **không tính kết quả từ một phần dữ liệu** rồi trả `200`; nó trả lỗi mô tả điều kiện bị vi phạm. Điều này giúp máy khách biết khi nào kết quả đáng tin cậy.
+When input is invalid, the server **must not compute partial results** and return `200`; it returns an error stating the violated constraint. This lets the client know when results can be trusted.
 
-## 3. Cài đặt máy chủ HTTP
+## 3. Implementing the HTTP Server
 
-Tạo tệp `server.py` ở một thư mục thực hành riêng khi chạy ví dụ. Toàn bộ mã dưới đây có thể chạy bằng Python 3.10+ và chỉ dùng thư viện chuẩn.
+Create `server.py` in a dedicated practice directory when running the example. All code below runs on Python 3.10+ using only the standard library.
 
 ```python
 # server.py
@@ -200,25 +200,25 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HOST = "127.0.0.1"
 PORT = 8000
-MAX_BODY = 16 * 1024       # 16 KiB, tính theo byte
+MAX_BODY = 16 * 1024       # 16 KiB in bytes
 MAX_SCORES = 1000
-READ_TIMEOUT = 5.0         # giây
+READ_TIMEOUT = 5.0         # seconds
 
 
 def analyze(payload: object) -> dict:
-    """Kiểm tra dữ liệu nghiệp vụ và tính thống kê."""
+    """Validate business data and compute statistics."""
     if not isinstance(payload, dict) or set(payload) != {"scores"}:
-        raise ValueError("Yêu cầu phải là object có đúng khóa scores")
+        raise ValueError("Request must be an object with exact key scores")
 
     scores = payload["scores"]
     if not isinstance(scores, list) or not (1 <= len(scores) <= MAX_SCORES):
-        raise ValueError("scores phải chứa từ 1 đến 1000 phần tử")
+        raise ValueError("scores must contain 1 to 1000 elements")
 
     for index, value in enumerate(scores):
-        # bool là lớp con của int trong Python, nên cần so kiểu chính xác.
+        # bool is a subclass of int in Python, so check exact type.
         if type(value) is not int or not (0 <= value <= 100):
             raise ValueError(
-                f"scores[{index}] phải là số nguyên từ 0 đến 100"
+                f"scores[{index}] must be an integer from 0 to 100"
             )
 
     total = sum(scores)
@@ -232,7 +232,7 @@ def analyze(payload: object) -> dict:
 
 
 class Handler(BaseHTTPRequestHandler):
-    # HTTP/1.0 đóng kết nối sau mỗi phản hồi trong ví dụ này.
+    # HTTP/1.0 closes the connection after each response in this example.
     protocol_version = "HTTP/1.0"
 
     def send_json(self, status: int, payload: dict) -> None:
@@ -259,27 +259,27 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/health":
             self.send_json(200, {"ok": True})
         else:
-            self.send_problem(404, "NOT_FOUND", "Không có đường dẫn này")
+            self.send_problem(404, "NOT_FOUND", "Endpoint not found")
 
     def do_POST(self) -> None:
         try:
             self.handle_analyze()
         except (BrokenPipeError, ConnectionResetError):
-            # Máy khách có thể đóng kết nối trước khi nhận phản hồi.
-            self.log_message("Máy khách đã ngắt kết nối")
+            # Client may close connection before receiving response.
+            self.log_message("Client disconnected")
         except Exception:
-            # Không đưa chi tiết lỗi nội bộ hoặc traceback vào JSON.
-            self.log_error("Lỗi bất ngờ khi xử lý yêu cầu")
+            # Never expose internal details or tracebacks in JSON.
+            self.log_error("Unexpected error while handling request")
             try:
                 self.send_problem(
-                    500, "INTERNAL_ERROR", "Không thể xử lý yêu cầu"
+                    500, "INTERNAL_ERROR", "Unable to process request"
                 )
             except (BrokenPipeError, ConnectionResetError, OSError):
                 pass
 
     def handle_analyze(self) -> None:
         if self.path != "/v1/analyze":
-            self.send_problem(404, "NOT_FOUND", "Không có đường dẫn này")
+            self.send_problem(404, "NOT_FOUND", "Endpoint not found")
             return
 
         media_type = (
@@ -289,14 +289,14 @@ class Handler(BaseHTTPRequestHandler):
         if media_type != "application/json":
             self.send_problem(
                 415, "UNSUPPORTED_MEDIA_TYPE",
-                "Chỉ nhận application/json",
+                "Only application/json is accepted",
             )
             return
 
         header = self.headers.get("Content-Length")
         if header is None:
             self.send_problem(
-                411, "LENGTH_REQUIRED", "Thiếu Content-Length"
+                411, "LENGTH_REQUIRED", "Missing Content-Length"
             )
             return
 
@@ -304,18 +304,18 @@ class Handler(BaseHTTPRequestHandler):
             length = int(header)
         except ValueError:
             self.send_problem(
-                400, "BAD_REQUEST", "Content-Length không hợp lệ"
+                400, "BAD_REQUEST", "Invalid Content-Length"
             )
             return
 
         if length < 0:
             self.send_problem(
-                400, "BAD_REQUEST", "Content-Length không hợp lệ"
+                400, "BAD_REQUEST", "Invalid Content-Length"
             )
             return
         if length > MAX_BODY:
             self.send_problem(
-                413, "BODY_TOO_LARGE", "Phần thân vượt 16 KiB"
+                413, "BODY_TOO_LARGE", "Body exceeds 16 KiB"
             )
             return
 
@@ -324,13 +324,13 @@ class Handler(BaseHTTPRequestHandler):
             raw = self.rfile.read(length)
         except socket.timeout:
             self.send_problem(
-                408, "READ_TIMEOUT", "Đọc yêu cầu quá thời gian"
+                408, "READ_TIMEOUT", "Request body read timed out"
             )
             return
 
         if len(raw) != length:
             self.send_problem(
-                400, "BAD_REQUEST", "Đã nhận thiếu dữ liệu"
+                400, "BAD_REQUEST", "Incomplete request body received"
             )
             return
 
@@ -338,7 +338,7 @@ class Handler(BaseHTTPRequestHandler):
             payload = json.loads(raw.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError):
             self.send_problem(
-                400, "INVALID_JSON", "Phần thân phải là JSON UTF-8"
+                400, "INVALID_JSON", "Body must be valid UTF-8 JSON"
             )
             return
 
@@ -353,47 +353,47 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     with ThreadingHTTPServer((HOST, PORT), Handler) as server:
-        print(f"Máy chủ đang nghe tại http://{HOST}:{PORT}")
+        print(f"Server listening at http://{HOST}:{PORT}")
         try:
             server.serve_forever()
         except KeyboardInterrupt:
-            print("\nĐã dừng máy chủ.")
+            print("\nServer stopped.")
 ```
 
-### 3.1. Vì sao phải kiểm tra ở máy chủ?
+### 3.1. Why Must the Server Validate Inputs?
 
-Máy khách có thể là chương trình khác, phiên bản lỗi hoặc một công cụ gửi HTTP trực tiếp. Do đó, kiểm tra trên giao diện **không phải ranh giới tin cậy**. Máy chủ luôn phải tự xác minh:
+A client could be another program, a buggy version, or an HTTP tool hitting the API directly. Hence UI validation is **not a trust boundary**. The server must always verify:
 
-- Đường dẫn và phương thức có đúng API đã công bố không?
-- Kiểu nội dung có phải JSON không và kích thước yêu cầu có nằm trong giới hạn?
-- JSON có đúng cấu trúc `{"scores":[...]}` không?
-- Mỗi giá trị có thật sự là số nguyên trong phạm vi cho phép không?
+- Do path and method match the published API?
+- Is the content type JSON and request size within limits?
+- Does the JSON match `{"scores":[...]}`?
+- Is every value genuinely an integer in the allowed range?
 
-Trong Python, `isinstance(True, int)` trả `True`, nên kiểm tra `type(value) is int` ngăn chuỗi JSON `true` bị hiểu là điểm 1. Tương tự, JSON `90.0` là số thực, không được chấp nhận theo hợp đồng này, dù giá trị toán học bằng 90.
+In Python, `isinstance(True, int)` is `True`, so `type(value) is int` prevents JSON `true` from being treated as score 1. Similarly, JSON `90.0` is a float and is rejected under this contract even though its numerical value is 90.
 
-### 3.2. Vì sao cần giới hạn phần thân?
+### 3.2. Why Cap Body Size?
 
-Nếu cứ gọi `read()` mà không giới hạn, một yêu cầu quá lớn có thể chiếm nhiều bộ nhớ và tài nguyên xử lý. Ở ví dụ này, máy chủ:
+Calling unbounded `read()` lets an oversized request exhaust memory and processing time. Here, the server:
 
-1. Bắt buộc `Content-Length`.
-2. Từ chối ngay nếu giá trị lớn hơn 16 KiB.
-3. Chỉ đọc số byte đã khai báo.
-4. Đặt timeout để tránh chờ vô hạn khi bên gửi không truyền đủ byte.
-5. Kiểm tra tiếp giới hạn số lượng phần tử và khoảng giá trị nghiệp vụ.
+1. Requires `Content-Length`.
+2. Rejects payloads above 16 KiB immediately.
+3. Reads only the declared byte count.
+4. Enforces a timeout to avoid waiting forever if a sender stalls mid-body.
+5. Validates element count and business value bounds next.
 
-**Lưu ý phạm vi:** `http.server` là công cụ phù hợp cho học tập và thử nghiệm cục bộ; nó không tự cung cấp đầy đủ các lớp bảo vệ, xác thực, TLS, giám sát và vận hành của một dịch vụ công khai. Ví dụ chỉ lắng nghe `127.0.0.1`, không mở máy chủ ra Internet.
+**Scope note:** `http.server` suits learning and local experiments; it does not provide full authentication, TLS, monitoring, or operational hardening needed by public services. The example listens only on `127.0.0.1`, never exposing the server to the Internet.
 
-### 3.3. Vì sao cần `Content-Length` của phản hồi?
+### 3.3. Why Send `Content-Length` in Responses?
 
-HTTP truyền **byte**, không truyền “một đối tượng Python”. Nếu máy khách đọc phản hồi HTTP, nó cần biết ranh giới phần thân. Trong ví dụ, máy chủ gửi `Content-Length` bằng đúng số byte JSON sau khi mã hóa UTF-8. Việc tính theo byte cũng tránh nhầm lẫn khi thông báo lỗi chứa tiếng Việt có dấu.
+HTTP transmits **bytes**, not "Python objects". To parse an HTTP response, the client needs body boundaries. Here, the server sets `Content-Length` to the exact UTF-8-encoded JSON byte length. Counting bytes avoids mismatches when error messages contain accented Vietnamese characters.
 
-### 3.4. Vì sao phân biệt lỗi dự kiến và lỗi nội bộ?
+### 3.4. Why Separate Expected Errors from Internal Errors?
 
-Lỗi như `scores[2]=120` là dữ liệu từ người gửi, nên phản hồi `422` nêu rõ vị trí sai. Một ngoại lệ bất ngờ trong mã phía máy chủ thuộc nhóm `500`. Không nên gửi traceback hoặc thông tin nội bộ cho máy khách. Việc phát hiện lỗi và trả mã phù hợp giúp ứng dụng bên gửi quyết định nên sửa dữ liệu, chờ hay báo sự cố.
+Errors like `scores[2]=120` stem from sender data, so `422` identifies the bad field. An unexpected server exception falls under `500`. Never return tracebacks or internal details to clients. Detecting errors and returning structured codes lets senders decide whether to fix data, wait, or report an incident.
 
-## 4. Cài đặt máy khách có xử lý lỗi
+## 4. Implementing a Client with Error Handling
 
-Tạo tệp `client.py` cùng thư mục. Chương trình nhận điểm trên dòng lệnh, kiểm tra sơ bộ, gửi JSON qua HTTP, đặt timeout và phân loại phản hồi.
+Create `client.py` in the same directory. It accepts CLI scores, validates locally, sends JSON over HTTP, enforces a timeout, and classifies responses.
 
 ```python
 # client.py
@@ -412,17 +412,17 @@ TIMEOUT = 3.0
 def read_json_limited(response):
     raw = response.read(MAX_RESPONSE + 1)
     if len(raw) > MAX_RESPONSE:
-        raise ValueError("Phản hồi vượt giới hạn")
+        raise ValueError("Response exceeds size limit")
     return json.loads(raw.decode("utf-8"))
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Gửi điểm đến dịch vụ thống kê"
+        description="Send scores to the statistics service"
     )
     parser.add_argument(
         "scores", type=int, nargs="+",
-        help="Danh sách điểm nguyên từ 0 đến 100",
+        help="List of integer scores from 0 to 100",
     )
     parser.add_argument("--url", default=DEFAULT_URL)
     args = parser.parse_args()
@@ -430,7 +430,7 @@ def main() -> int:
     if len(args.scores) > 1000 or any(
         not 0 <= score <= 100 for score in args.scores
     ):
-        parser.error("Nhập 1..1000 điểm nguyên trong khoảng 0..100")
+        parser.error("Provide 1..1000 integer scores in range 0..100")
 
     body = json.dumps({"scores": args.scores}).encode("utf-8")
     request = Request(
@@ -447,7 +447,7 @@ def main() -> int:
         with urlopen(request, timeout=TIMEOUT) as response:
             payload = read_json_limited(response)
     except HTTPError as exc:
-        # HTTPError là một loại URLError, nên phải bắt trước.
+        # HTTPError subclasses URLError, so catch it first.
         try:
             error_payload = read_json_limited(exc)
             if not isinstance(error_payload, dict):
@@ -455,22 +455,22 @@ def main() -> int:
             details = error_payload.get("error", {})
             if not isinstance(details, dict):
                 details = {}
-            message = details.get("message", "Máy chủ từ chối yêu cầu")
+            message = details.get("message", "Server rejected request")
             code = details.get("code", "HTTP_ERROR")
         except (ValueError, UnicodeDecodeError, OSError):
             code = "HTTP_ERROR"
-            message = "Không đọc được thông báo lỗi từ máy chủ"
+            message = "Unable to read error details from server"
 
         print(
-            f"Lỗi HTTP {exc.code} ({code}): {message}",
+            f"HTTP Error {exc.code} ({code}): {message}",
             file=sys.stderr,
         )
         return 2
     except (URLError, TimeoutError, ConnectionError, HTTPException) as exc:
-        print(f"Lỗi mạng hoặc quá thời gian chờ: {exc}", file=sys.stderr)
+        print(f"Network or timeout error: {exc}", file=sys.stderr)
         return 3
     except (ValueError, UnicodeDecodeError) as exc:
-        print(f"Phản hồi máy chủ không hợp lệ: {exc}", file=sys.stderr)
+        print(f"Invalid server response: {exc}", file=sys.stderr)
         return 4
 
     if (
@@ -478,13 +478,13 @@ def main() -> int:
         or payload.get("ok") is not True
         or not isinstance(payload.get("data"), dict)
     ):
-        print("Phản hồi thành công sai cấu trúc", file=sys.stderr)
+        print("Malformed success response structure", file=sys.stderr)
         return 4
 
     data = payload["data"]
     required = {"count", "total", "minimum", "maximum", "average"}
     if not required.issubset(data):
-        print("Phản hồi thiếu trường thống kê", file=sys.stderr)
+        print("Response missing statistics fields", file=sys.stderr)
         return 4
 
     print(f"Số lượng: {data['count']}")
@@ -499,54 +499,54 @@ if __name__ == "__main__":
     sys.exit(main())
 ```
 
-Chương trình máy khách dùng các mã thoát để phân biệt trạng thái:
+The client uses exit codes to distinguish outcomes:
 
-| Mã thoát | Ý nghĩa |
+| Exit Code | Meaning |
 |---:|---|
-| 0 | Nhận kết quả thành công và đã hiển thị |
-| 2 | Máy chủ trả lỗi HTTP; `argparse` cũng dùng mã 2 cho lỗi đối số dòng lệnh |
-| 3 | Không kết nối được, mất kết nối hoặc quá thời gian chờ |
-| 4 | Phản hồi thành công có JSON hỏng, vượt giới hạn hoặc thiếu cấu trúc yêu cầu |
+| 0 | Result received and displayed successfully |
+| 2 | Server returned HTTP error; `argparse` also uses exit code 2 for CLI argument errors |
+| 3 | Could not connect, connection dropped, or timed out |
+| 4 | 2xx response contained broken JSON, exceeded limit, or lacked required structure |
 
-Khi đối số dòng lệnh không phải số nguyên, `argparse` tự đưa ra thông báo lỗi và kết thúc trước khi gửi yêu cầu. Khi điểm nằm ngoài `0..100`, kiểm tra sơ bộ cũng từ chối ngay. **Tuy nhiên máy chủ vẫn kiểm tra đầy đủ** vì dữ liệu mạng không thể được tin cậy chỉ dựa trên kiểm tra ở một máy khách.
+When CLI arguments are not integers, `argparse` prints an error and exits before making any network call. When scores lie outside `0..100`, local validation rejects them immediately. **Yet the server still validates completely** because network inputs cannot be trusted based on client checks alone.
 
-### 4.1. Phân biệt các loại lỗi khi gửi yêu cầu
+### 4.1. Distinguishing Error Categories on Request
 
-**Lỗi đầu vào:** như `"abc"` hoặc `101`, người dùng có thể sửa trước khi gửi.
+**Input errors:** such as `"abc"` or `101`, fixable by the user before sending.
 
-**Lỗi HTTP có phản hồi:** máy khách kết nối được và nhận mã `400`, `422` hoặc `500`. Thư viện `urllib.request` phát sinh `HTTPError` với mã HTTP. Máy khách đọc thông báo lỗi JSON nếu có.
+**HTTP error responses:** the client connected and received `400`, `422`, or `500`. `urllib.request` raises `HTTPError` with the status code. The client parses the JSON error message if available.
 
-**Lỗi mạng:** máy chủ tắt, không có tiến trình nghe cổng, mất kết nối, sai địa chỉ hoặc sự cố DNS. Thường được biểu diễn bằng `URLError`, `TimeoutError`, `ConnectionError` hoặc ngoại lệ giao thức `HTTPException` (chẳng hạn phản hồi bị cắt giữa chừng). Máy khách có thể **không nhận được phản hồi HTTP hoàn chỉnh nào**.
+**Network errors:** server offline, nothing listening on the port, connection dropped, bad address, or DNS failure. Typically surfaced as `URLError`, `TimeoutError`, `ConnectionError`, or protocol `HTTPException` (e.g., truncated response). The client may **receive no complete HTTP response at all**.
 
-**Phản hồi sai cấu trúc:** yêu cầu đã gửi được nhưng máy chủ hoặc một thành phần trung gian trả dữ liệu không đúng hợp đồng. Máy khách không nên dùng các khóa trong JSON khi chưa kiểm tra tối thiểu sự tồn tại và kiểu dữ liệu mong đợi.
+**Malformed responses:** the request went through, yet the server or an intermediary returned off-contract data. The client must not read JSON keys without verifying minimal existence and expected types.
 
-Đoạn mã minh họa đã kiểm tra các khóa thống kê trước khi hiển thị. Trong ứng dụng thực, có thể tiến thêm một bước: kiểm tra chính xác kiểu số, miền giá trị, quan hệ giữa các thống kê và `Content-Type` phản hồi để chống dữ liệu sai từ dịch vụ phụ thuộc.
+The sample client checks required statistics keys before printing. Production apps can go further: verify exact numeric types, ranges, relationships between metrics, and response `Content-Type` to guard against corrupt upstream responses.
 
-## 5. Chạy ứng dụng từng bước
+## 5. Running the Application Step by Step
 
-### 5.1. Chuẩn bị
+### 5.1. Preparation
 
-Cần Python 3.10 trở lên trên máy có thể mở hai cửa sổ terminal. Tạo hai tệp `server.py` và `client.py` từ các khối mã tương ứng ở mục 3 và 4. Không cần cài gói Python từ bên ngoài.
+You need Python 3.10+ on a machine supporting two terminal windows. Create `server.py` and `client.py` from Sections 3 and 4. No third-party Python packages are required.
 
-**Terminal A — chạy máy chủ:**
+**Terminal A — start server:**
 
 ```bash
 python server.py
 ```
 
-Dòng hiển thị dự kiến:
+Expected line:
 
 ```text
-Máy chủ đang nghe tại http://127.0.0.1:8000
+Server listening at http://127.0.0.1:8000
 ```
 
-**Terminal B — gửi yêu cầu:**
+**Terminal B — send request:**
 
 ```bash
 python client.py 80 90 100
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 Số lượng: 3
@@ -556,33 +556,33 @@ Cao nhất: 100
 Trung bình: 90.0
 ```
 
-Kiểm tra endpoint sức khỏe bằng trình duyệt tại địa chỉ `http://127.0.0.1:8000/health`. Kết quả JSON dự kiến là `{"ok":true}`.
+Check the health endpoint in a browser at `http://127.0.0.1:8000/health`. Expected JSON is `{"ok":true}`.
 
-### 5.2. Kiểm tra từ phía máy khách
+### 5.2. Testing from the Client Side
 
-**Nhập số ngoài phạm vi:**
+**Out-of-range score:**
 
 ```bash
 python client.py 80 105
 ```
 
-Máy khách sẽ báo lỗi đối số vì 105 vượt giới hạn, không gửi yêu cầu mạng.
+The client rejects 105 locally as an argument error without sending a network request.
 
-**Thử sai cổng để mô phỏng không kết nối được:**
+**Wrong port to simulate unreachable server:**
 
 ```bash
 python client.py --url http://127.0.0.1:9999/v1/analyze 80 90
 ```
 
-Nếu không có dịch vụ nào nghe ở cổng 9999, máy khách báo lỗi kết nối và trả mã thoát 3. Đây là **kịch bản có điều kiện**, không bảo đảm cổng 9999 luôn đóng trên mọi máy.
+If nothing listens on port 9999, the client reports a connection error and exits with code 3. This is a **conditional scenario**, not guaranteed if port 9999 happens to be open on your machine.
 
-**Mô phỏng máy chủ ngừng hoạt động:** dừng Terminal A bằng `Ctrl+C`, sau đó chạy lại máy khách với địa chỉ mặc định. Máy khách phải hiển thị thông báo lỗi mạng; không được giả vờ rằng tổng điểm đã được tính ở máy chủ.
+**Simulating server shutdown:** stop Terminal A with `Ctrl+C`, then rerun the client against the default URL. The client must report a network error and never pretend totals were computed.
 
-### 5.3. Kiểm tra trực tiếp API
+### 5.3. Testing the API Directly
 
-Để kiểm tra máy chủ độc lập với `client.py`, có thể dùng một công cụ gửi HTTP như `curl` hoặc trình kiểm thử API.
+To test the server independently of `client.py`, use an HTTP tool such as `curl` or an API client.
 
-Ví dụ trong terminal Bash:
+Example in Bash:
 
 ```bash
 curl -i -X POST http://127.0.0.1:8000/v1/analyze \
@@ -590,42 +590,42 @@ curl -i -X POST http://127.0.0.1:8000/v1/analyze \
   --data '{"scores":[80,90,100]}'
 ```
 
-Công cụ sẽ hiển thị mã `200` và JSON thống kê. Với Windows PowerShell, cú pháp trích dẫn và cách gọi `curl.exe` có thể khác; cần điều chỉnh dấu nháy cho shell đang sử dụng.
+It prints `200` and the statistics JSON. In Windows PowerShell, quoting syntax and `curl.exe` invocation differ; adjust quotes for your shell.
 
-Gửi `{"scores":[80,true]}` hoặc `{"scores":[101]}` với header JSON hợp lệ phải tạo phản hồi `422`. Gửi văn bản không phải JSON phải tạo `400`. Gửi `Content-Type: text/plain` phải tạo `415`. Những ca này chứng minh việc kiểm tra ở **máy chủ** hoạt động ngay cả khi không thông qua máy khách mẫu.
+Sending `{"scores":[80,true]}` or `{"scores":[101]}` with a valid JSON header must return `422`. Non-JSON text must return `400`. Sending `Content-Type: text/plain` must return `415`. These verify that **server-side validation** enforces rules even when bypassing the sample client.
 
-## 6. Thiết kế bộ kiểm thử có chủ đích
+## 6. Designing Purposeful Test Suites
 
-### 6.1. Ma trận kiểm thử hợp đồng
+### 6.1. Contract Test Matrix
 
-| Mã | Tình huống | Dự kiến |
+| ID | Scenario | Expected |
 |---|---|---|
-| T01 | `{"scores":[80,90,100]}` | `200`; tổng 270, trung bình 90.0 |
-| T02 | `{"scores":[0]}` | `200`; mọi chỉ số thống kê là 0, count=1 |
+| T01 | `{"scores":[80,90,100]}` | `200`; total 270, average 90.0 |
+| T02 | `{"scores":[0]}` | `200`; all metrics 0, count=1 |
 | T03 | `{"scores":[100,100]}` | `200`; min=max=average=100 |
 | T04 | `{"scores":[]}` | `422 INVALID_SCORES` |
 | T05 | `{"scores":[101]}` | `422 INVALID_SCORES` |
 | T06 | `{"scores":[-1]}` | `422 INVALID_SCORES` |
-| T07 | `{"scores":[true]}` | `422 INVALID_SCORES`; Boolean không phải điểm |
-| T08 | `{"scores":[90.0]}` | `422 INVALID_SCORES`; yêu cầu số nguyên |
-| T09 | `{"scores":"90"}` | `422 INVALID_SCORES`; sai kiểu |
-| T10 | `{"scores":[70],"other":1}` | `422 INVALID_SCORES`; sai cấu trúc |
-| T11 | Phần thân `{"scores":[` | `400 INVALID_JSON` |
+| T07 | `{"scores":[true]}` | `422 INVALID_SCORES`; Boolean is not a score |
+| T08 | `{"scores":[90.0]}` | `422 INVALID_SCORES`; integer required |
+| T09 | `{"scores":"90"}` | `422 INVALID_SCORES`; wrong type |
+| T10 | `{"scores":[70],"other":1}` | `422 INVALID_SCORES`; invalid structure |
+| T11 | Body `{"scores":[` | `400 INVALID_JSON` |
 | T12 | `Content-Type: text/plain` | `415 UNSUPPORTED_MEDIA_TYPE` |
-| T13 | Phần thân vượt 16 KiB theo `Content-Length` | `413 BODY_TOO_LARGE` |
-| T14 | Thiếu `Content-Length` khi gửi POST | `411 LENGTH_REQUIRED` |
+| T13 | Body > 16 KiB per `Content-Length` | `413 BODY_TOO_LARGE` |
+| T14 | Missing `Content-Length` on POST | `411 LENGTH_REQUIRED` |
 | T15 | `POST /v1/unknown` | `404 NOT_FOUND` |
 | T16 | `GET /health` | `200`; `{"ok":true}` |
-| T17 | Máy chủ tắt, không có dịch vụ tại địa chỉ đích | Máy khách báo lỗi mạng, mã thoát 3 |
-| T18 | Máy chủ chấp nhận kết nối nhưng không trả phản hồi trong 3 giây | Máy khách báo timeout, mã thoát 3 |
-| T19 | Máy chủ thử nghiệm trả JSON sai cú pháp với mã `200` | Máy khách báo phản hồi không hợp lệ, mã thoát 4 |
-| T20 | Máy chủ thử nghiệm trả JSON thiếu trường `average` với mã `200` | Máy khách báo thiếu trường, mã thoát 4 |
+| T17 | Server down, no listener at target | Client reports network error, exit code 3 |
+| T18 | Server accepts connection but sends no reply within 3s | Client reports timeout, exit code 3 |
+| T19 | Test server returns malformed JSON with `200` | Client reports invalid response, exit code 4 |
+| T20 | Test server returns JSON missing `average` with `200` | Client reports missing fields, exit code 4 |
 
-Các ca T18–T20 cần **máy chủ thử nghiệm hoặc bộ giả lập phản hồi**. Không thể bảo đảm tạo ra chúng chỉ bằng cách chạy chương trình máy chủ bình thường trong bài.
+Cases T18–T20 require **a test server or response mock**. You cannot reliably trigger them solely with the normal lesson server.
 
-### 6.2. Bất biến cần kiểm tra ở kết quả thành công
+### 6.2. Invariants to Verify on Success Outputs
 
-Với mọi mảng điểm được chấp nhận:
+For every accepted score array:
 
 \[
 1\le count\le1000,\quad
@@ -637,7 +637,7 @@ minimum\le average\le maximum,\quad
 average=\frac{total}{count}.
 \]
 
-Có thể đối chiếu thống kê với phép tính trực tiếp của Python cho đầu vào nhỏ:
+Compare statistics against direct Python calculations on small inputs:
 
 ```python
 def reference(scores: list[int]) -> dict:
@@ -650,100 +650,100 @@ def reference(scores: list[int]) -> dict:
     }
 ```
 
-Hàm tham chiếu chỉ được gọi khi dữ liệu đã bảo đảm không rỗng và mọi phần tử hợp lệ. Kiểm thử nên so sánh tất cả trường của phản hồi với kết quả này. Với giá trị trung bình dạng số thực trong hệ thống phức tạp, nên xác định quy tắc làm tròn hoặc sai số cho phép; ở ví dụ này cả hai phía tính trực tiếp cùng biểu thức Python.
+This reference function is called only after confirming non-empty valid data. Tests should compare every response field against it. For floating-point averages in complex systems, define rounding rules or tolerance; here both sides compute the exact same Python expression.
 
-### 6.3. Kiểm thử mạng khác kiểm thử thuật toán
+### 6.3. Network Testing Differs from Algorithm Testing
 
-Một kết quả thống kê đúng không chứng minh hệ thống hoạt động đúng khi mạng có sự cố. Bộ kiểm thử cần phân biệt:
+Accurate statistics do not prove the system handles network failures properly. Test suites must distinguish:
 
-- **Đúng dữ liệu:** giá trị tính ra chính xác khi nhận đầu vào hợp lệ.
-- **Đúng hợp đồng:** trạng thái, header và hình dạng JSON đúng như tài liệu.
-- **Đúng khi lỗi:** không dùng kết quả giả, không đọc phản hồi hỏng như kết quả thành công và không chờ vô hạn.
-- **Giới hạn tài nguyên:** dữ liệu dài hơn giới hạn bị từ chối trước khi xử lý nghiệp vụ.
-- **Tính tương thích:** máy khách và máy chủ cùng phiên bản hợp đồng `/v1`.
+- **Data correctness:** exact calculations on valid inputs.
+- **Contract compliance:** status codes, headers, and JSON shapes match documentation.
+- **Failure correctness:** no fabricated outputs, no treating broken replies as success, no infinite hangs.
+- **Resource bounds:** oversized bodies rejected prior to business processing.
+- **Compatibility:** client and server share the `/v1` contract version.
 
-Có thể sử dụng các thư viện hoặc công cụ kiểm thử tự động trong dự án thật, nhưng cần duy trì bài kiểm thử độc lập cho **mỗi phía** và vài bài kiểm thử tích hợp cả hai chương trình.
+Automated test libraries can be used in real projects, while maintaining standalone tests for **each side** plus integration tests spanning both programs.
 
-## 7. Hiểu lỗi mạng và chính sách thử lại
+## 7. Understanding Network Failures and Retry Policies
 
-### 7.1. Timeout không cho biết chắc máy chủ có xử lý hay chưa
+### 7.1. A Timeout Does Not Tell Whether the Server Processed the Request
 
-Giả sử máy khách gửi yêu cầu, máy chủ tính xong nhưng kết nối bị ngắt trước khi phản hồi đến. Máy khách thấy timeout; nó **không thể suy ra** yêu cầu chắc chắn chưa được thực thi.
+Suppose the client sends a request, the server finishes computing, and the connection drops before the reply arrives. The client observes a timeout; it **cannot deduce** the request was never executed.
 
 ```mermaid
 sequenceDiagram
-    participant C as Máy khách
-    participant S as Máy chủ
-    C->>S: POST yêu cầu
-    S->>S: Xử lý xong
-    S--xC: Phản hồi bị mất / kết nối ngắt
-    Note over C: Timeout: chưa biết kết quả phía máy chủ
+    participant C as Client
+    participant S as Server
+    C->>S: POST request
+    S->>S: Processing complete
+    S--xC: Response lost / connection dropped
+    Note over C: Timeout: server outcome is unknown
 ```
 
-Đối với dịch vụ tính thống kê **không thay đổi trạng thái**, gửi lại cùng dữ liệu có thể tính ra cùng kết quả và không nhân đôi một thao tác ghi. Tuy nhiên, nếu dịch vụ được mở rộng thành “lưu điểm”, “tạo hóa đơn” hoặc “chuyển tiền”, gửi lại sau timeout có thể tạo tác động lặp.
+For a **stateless** statistics endpoint, resending the same data yields the same result without duplicating a write. However, if extended to "save score", "create invoice", or "transfer money", retrying after a timeout can create duplicate side effects.
 
-**Tính lũy đẳng (idempotency)** nghĩa là thực hiện cùng một yêu cầu nhiều lần có cùng hiệu ứng trạng thái như thực hiện một lần. Tính chất này cần xem theo **ngữ nghĩa thao tác**, không chỉ theo tên phương thức HTTP.
+**Idempotency** means executing the same request multiple times produces the same state effect as executing it once. This property depends on **operation semantics**, not merely the HTTP verb.
 
-Trong ứng dụng minh họa, máy khách **không tự động thử lại**; đây là lựa chọn giúp người học quan sát lỗi mạng riêng. Khi bổ sung thử lại trong tương lai, cần xác định yêu cầu nào an toàn để thử lại, giới hạn số lần, áp dụng thời gian chờ tăng dần và tránh gây tải lớn cho máy chủ.
+The sample client **does not retry automatically**, allowing learners to observe network errors directly. When adding retries later, define which requests are safe to retry, cap retry counts, apply backoff delays, and avoid overloading the server.
 
-### 7.2. Chọn timeout thế nào?
+### 7.2. Choosing a Timeout
 
-- Timeout quá ngắn khiến yêu cầu hợp lệ trên mạng chậm dễ bị coi là thất bại.
-- Timeout quá dài khiến người dùng phải đợi lâu khi dịch vụ không phản hồi.
-- Timeout cần căn cứ độ trễ thực tế, khối lượng dữ liệu, trải nghiệm người dùng và cam kết của dịch vụ.
+- Too short causes valid requests on slow networks to fail prematurely.
+- Too long forces users to wait excessively when a service is unresponsive.
+- Base timeouts on real latency, payload sizes, UX expectations, and service SLAs.
 
-Ví dụ dùng `TIMEOUT=3.0` giây ở máy khách và `READ_TIMEOUT=5.0` giây cho giai đoạn máy chủ chờ thân yêu cầu. Các giá trị là **tham số minh họa**, không phải cấu hình tối ưu cho mọi ứng dụng.
+The sample uses client `TIMEOUT=3.0` seconds and server `READ_TIMEOUT=5.0` seconds for reading request bodies. These are **illustrative parameters**, not universal optimal values.
 
-Lưu ý: tham số `timeout` của `urlopen` bảo vệ các thao tác chờ socket, không phải trong mọi trường hợp là một **hạn chót tổng duy nhất** cho toàn bộ yêu cầu, từ kết nối tới đọc xong phản hồi. Nếu có yêu cầu nghiêm ngặt về thời gian toàn tác vụ, cần cơ chế deadline thích hợp.
+Note: `urlopen`'s `timeout` guards individual socket waits, not necessarily a **single end-to-end deadline** covering connection setup through full response read. If strict total latency bounds are required, use an explicit deadline mechanism.
 
-### 7.3. Không phải lỗi nào cũng nên thử lại
+### 7.3. Not Every Error Should Be Retried
 
-| Kết quả | Cách xử lý thường hợp lý |
+| Outcome | Usually Sensible Handling |
 |---|---|
-| `422`: điểm ngoài phạm vi | Sửa dữ liệu; gửi lại y nguyên không giải quyết được |
-| `400`: JSON hỏng | Sửa định dạng; không lặp lại vô ích |
-| `401/403` nếu có xác thực ở phiên bản sau | Kiểm tra quyền truy cập; không gửi lại vô hạn |
-| `429` nếu máy chủ áp dụng giới hạn tốc độ | Tôn trọng thời gian chờ/thông tin `Retry-After` nếu có |
-| `500/503` | Có thể thử lại có giới hạn nếu thao tác an toàn và dịch vụ cho phép |
-| Timeout/mất kết nối | Phải xét liệu thao tác có thể đã được thực hiện, trước khi thử lại |
+| `422`: score out of range | Fix data; resending unchanged will never succeed |
+| `400`: malformed JSON | Fix formatting; do not loop uselessly |
+| `401/403` if auth is added later | Check credentials/permissions; do not retry indefinitely |
+| `429` if server rate-limits | Respect wait window / `Retry-After` if provided |
+| `500/503` | Bounded retries may help if operation is safe and permitted |
+| Timeout / disconnect | Assess whether the operation may already have executed before retrying |
 
-Sự khác biệt giữa **lỗi dữ liệu**, **lỗi máy chủ** và **lỗi mạng** quyết định hành động tiếp theo. Trộn mọi lỗi thành “Có lỗi xảy ra” khiến cả người dùng lẫn hệ thống giám sát khó xử lý.
+Distinguishing **data errors**, **server errors**, and **network errors** guides the next step. Collapsing all failures into "Something went wrong" leaves both users and operators blind.
 
-## 8. Giới hạn của ứng dụng minh họa và hướng nâng cấp
+## 8. Limitations of the Demo App and Upgrade Paths
 
-Bản thực hành dùng một kết nối HTTP cục bộ và một phép tính không lưu trạng thái. Nó đủ để làm rõ ranh giới giữa hai tiến trình, nhưng chưa phải nền tảng dịch vụ hoàn chỉnh.
+This practice uses local HTTP and stateless computation. It clarifies boundaries between two processes, though it is not a full production service platform.
 
-| Khía cạnh | Bản thực hành | Nếu chuyển thành dịch vụ thực tế |
+| Aspect | Practice Version | Real Service Upgrade |
 |---|---|---|
-| Mạng | HTTP qua loopback | HTTPS/TLS, cấu hình địa chỉ và cổng phù hợp |
-| Xác thực | Chưa có | Xác thực và phân quyền cho dữ liệu nhạy cảm |
-| Lưu trữ | Không ghi dữ liệu | Cơ sở dữ liệu, giao dịch và chính sách sao lưu |
-| Quy mô | Giới hạn 1.000 điểm/yêu cầu | Hàng đợi, phân trang/lô, kiểm soát tải |
-| Tính đồng thời | `ThreadingHTTPServer` cho nhiều kết nối | Kiểm soát số kết nối, giới hạn tài nguyên, quản lý luồng |
-| Lỗi | Mã HTTP + JSON cấu trúc đơn giản | Log có mã truy vết, đo lường và cảnh báo |
-| Hợp đồng | `/v1/analyze` | Quản lý phiên bản, tài liệu API và kiểm thử tương thích |
-| An toàn đầu vào | Giới hạn body và quy tắc điểm | Bảo vệ thêm ở proxy, giới hạn tốc độ và kiểm soát abuse |
+| Network | Plain HTTP over loopback | HTTPS/TLS, proper bind host and port configuration |
+| Authentication | None | Authentication and authorization for sensitive data |
+| Storage | No persistence | Database, transactions, and backup policies |
+| Scale | 1,000 scores per request limit | Queues, pagination/batching, load shedding |
+| Concurrency | `ThreadingHTTPServer` for multiple connections | Connection limits, resource caps, worker pools |
+| Errors | HTTP codes + simple JSON | Logs with trace IDs, metrics, and alerting |
+| Contract | `/v1/analyze` | API versioning, specs, compatibility tests |
+| Input safety | Body size cap and score rules | Reverse-proxy limits, rate limiting, abuse controls |
 
-Có một số tình huống triển khai cần xử lý kỹ hơn: HTTP/1.1 giữ kết nối, truyền phần thân theo từng khối (*chunked transfer*), yêu cầu song song, mạng chậm và quá trình máy chủ dừng đột ngột. Mã trong bài cố ý dùng HTTP/1.0, bắt buộc `Content-Length` và chỉ mở loopback để tập trung vào hợp đồng dữ liệu và những lỗi phổ biến nhất.
+Real deployments must handle HTTP/1.1 keep-alive, chunked transfer encoding, concurrent requests, slowloris clients, and graceful server shutdown. The code intentionally uses HTTP/1.0, requires `Content-Length`, and binds only loopback to highlight data contracts and common errors.
 
-**Liên hệ cấu trúc dữ liệu và độ phức tạp:** hàm `analyze` duyệt danh sách nhiều lượt qua `sum`, `min`, `max`; tổng thời gian vẫn là `O(n)`, với `n` là số điểm, và bộ nhớ bổ sung cho phần tính toán thống kê là `O(1)` nếu không tính danh sách đã phân tích từ JSON. Việc nhận JSON cần bộ nhớ `O(n)` theo số phần tử và bị giới hạn bởi `MAX_BODY`. Khi cần xử lý luồng dữ liệu cực lớn, có thể cập nhật tổng, cực trị và số lượng trong **một lượt**, nhưng định dạng, cách phân mảnh dữ liệu và giới hạn tài nguyên vẫn phải được thiết kế rõ.
+**Data structures and complexity connection:** `analyze` passes over the list via `sum`, `min`, and `max`; total time remains `O(n)` in score count `n`, with `O(1)` auxiliary space for computing metrics beyond the parsed JSON list. Parsing JSON requires `O(n)` memory bounded by `MAX_BODY`. For huge streams, sum, extrema, and count can be updated in a **single pass**, provided framing and resource caps are well defined.
 
-## 9. Bài thực hành tự làm
+## 9. Hands-On Practice
 
-### Bài A — Thêm phép tính và kiểm tra đầu vào
+### Exercise A — Adding a Metric and Input Validation
 
-Bổ sung trường `passing_count` là số điểm **lớn hơn hoặc bằng 50**. Hãy cập nhật:
+Add `passing_count` counting scores **greater than or equal to 50**. Update:
 
-1. Hợp đồng phản hồi thành công.
-2. Hàm `analyze` và điều kiện bất biến của kết quả.
-3. Kiểm tra phía máy khách nếu cần.
-4. Ít nhất năm ca thử, bao gồm `0`, `49`, `50` và `100`.
+1. Success response contract.
+2. `analyze` function and output invariants.
+3. Client-side checks if needed.
+4. At least five test cases, including `0`, `49`, `50`, and `100`.
 
-**Gợi ý bất biến:** `0 ≤ passing_count ≤ count`. Với `scores=[49,50,100]`, `passing_count=2`.
+**Invariant hint:** `0 ≤ passing_count ≤ count`. For `scores=[49,50,100]`, `passing_count=2`.
 
-### Bài B — Phản hồi dữ liệu đầu vào sai
+### Exercise B — Testing Invalid Inputs Directly
 
-Dùng công cụ gửi HTTP trực tiếp để kiểm tra máy chủ với các JSON:
+Use an HTTP tool to test the server with these JSON payloads:
 
 ```json
 {"scores":[90,"80"]}
@@ -757,55 +757,55 @@ Dùng công cụ gửi HTTP trực tiếp để kiểm tra máy chủ với các
 {"scores":[80],"note":"hello"}
 ```
 
-Hãy ghi lại mã HTTP, mã lỗi JSON và nguyên nhân. Giải thích vì sao không thể chỉ kiểm tra đầu vào trên máy khách.
+Record the HTTP code, JSON error code, and reason. Explain why input validation cannot live solely in the client.
 
-### Bài C — Lỗi mạng và thử lại có giới hạn
+### Exercise C — Network Errors and Bounded Retries
 
-Sửa máy khách theo yêu cầu mới: nếu gặp **lỗi kết nối tạm thời hoặc timeout**, được thử lại tối đa hai lần sau lần gửi đầu tiên. Chờ lần lượt một khoảng ngắn trước khi thử lại, đồng thời ghi ra số lần thử. Không thử lại lỗi `400` hoặc `422`.
+Modify the client for a new requirement: on **transient connection errors or timeouts**, retry up to two times after the initial attempt. Wait briefly between attempts and log the attempt count. Never retry `400` or `422`.
 
-Trước khi lập trình, hãy trả lời:
+Before coding, answer:
 
-- Vì sao việc thử lại tương đối an toàn với endpoint thống kê hiện tại?
-- Nếu cùng endpoint lưu điểm vào cơ sở dữ liệu, cần bổ sung gì để tránh ghi trùng?
-- Làm thế nào bảo đảm người dùng không phải chờ vô hạn?
-- Cần kiểm thử kịch bản máy chủ xử lý xong nhưng phản hồi bị mất như thế nào?
+- Why is retrying relatively safe for the current statistics endpoint?
+- If the same endpoint saved scores to a database, what must be added to avoid duplicate writes?
+- How do you guarantee the user does not wait forever?
+- How would you test the scenario where the server finished processing yet the response was dropped?
 
-### Bài D — Thiết kế chức năng có lưu trạng thái
+### Exercise D — Designing a Stateful Feature
 
-Giả sử chuyển thành API `POST /v1/submissions` để **lưu một lần nộp điểm**. Hãy đề xuất cấu trúc bản ghi, mã định danh, cơ chế xác nhận lưu thành công và cách xử lý yêu cầu trùng lặp sau timeout. Phân biệt rõ:
+Suppose we switch to `POST /v1/submissions` to **save a score submission**. Propose a record schema, identifier, save confirmation mechanism, and duplicate-handling strategy after timeouts. Clearly distinguish:
 
-- Bản ghi trong bộ nhớ và bản ghi đã lưu bền vững;
-- Máy khách thấy timeout và máy chủ đã lưu thành công;
-- Người dùng chủ động tạo một lần nộp mới và máy khách tự gửi lại cùng yêu cầu do mạng lỗi.
+- An in-memory record vs. a durably persisted record;
+- A client timeout vs. a completed server save;
+- A user intentionally submitting again vs. a client retrying the same request after a network drop.
 
-Đây là bước chuyển từ dịch vụ **không trạng thái** sang dịch vụ có cơ sở dữ liệu, giao dịch và yêu cầu về tính nhất quán.
+This marks the shift from a **stateless** service to a stateful one requiring databases, transactions, and consistency guarantees.
 
-### Tiêu chí tự đánh giá
+### Self-Assessment Criteria
 
-| Tiêu chí | Đạt khi |
+| Criterion | Met When |
 |---|---|
-| Hợp đồng API | Có phương thức, đường dẫn, JSON, giới hạn và mã lỗi rõ |
-| Máy chủ | Không tin đầu vào, kiểm tra kiểu và số lượng, luôn trả lỗi có cấu trúc cho trường hợp dự kiến |
-| Máy khách | Kiểm tra đầu vào, đặt timeout, phân biệt lỗi HTTP với lỗi mạng |
-| Tính đúng | Có kiểm thử min, max, tổng, trung bình và điều kiện biên |
-| Tài nguyên | Có giới hạn phần thân và phản hồi để tránh đọc vô hạn |
-| Độ tin cậy | Giải thích đúng ý nghĩa timeout và nguy cơ khi thử lại yêu cầu có tác động phụ |
-| Tích hợp | Biết chạy độc lập hai tiến trình và kiểm tra lúc máy chủ tắt |
+| API Contract | Clear method, path, JSON schema, bounds, and error codes |
+| Server | Untrusted inputs validated for types and counts; structured errors returned for expected failures |
+| Client | Validates inputs, sets timeouts, separates HTTP errors from network errors |
+| Correctness | Tests min, max, total, average, and boundary conditions |
+| Resource limits | Caps request and response bodies to prevent unbounded reads |
+| Reliability | Explains timeout ambiguity and side-effect risks on retries |
+| Integration | Runs two separate processes and tests offline-server behavior |
 
-## 10. Các lỗi tư duy thường gặp
+## 10. Common Thinking Errors
 
-- **Cho rằng kết nối TCP đồng nghĩa dữ liệu đã hợp lệ.** TCP truyền byte; hợp đồng JSON và nghiệp vụ phải kiểm tra riêng.
-- **Chỉ kiểm tra ở máy khách.** Bất kỳ bên gửi nào cũng có thể gửi yêu cầu trực tiếp tới API.
-- **Chỉ bắt lỗi JSON sai cú pháp.** `{"scores":[true]}` là JSON đúng cú pháp nhưng sai quy tắc điểm.
-- **Quên giới hạn kích thước.** Một phần thân rất lớn có thể làm cạn bộ nhớ hoặc thời gian xử lý.
-- **Bỏ qua timeout.** Máy khách có thể mắc kẹt khi đầu bên kia không phản hồi.
-- **Coi timeout là “máy chủ chưa làm gì”.** Yêu cầu có thể đã được xử lý và phản hồi bị mất.
-- **Gửi lại mọi yêu cầu một cách tự động.** Hành động ghi dữ liệu có thể xảy ra nhiều lần nếu không có cơ chế chống trùng.
-- **Nhầm số ký tự với số byte.** `Content-Length` phản ánh byte được truyền, đặc biệt quan trọng với UTF-8.
-- **Trả lỗi nội bộ thô cho người dùng.** Traceback có thể lộ thông tin không cần thiết; mã lỗi công khai nên ổn định và dễ xử lý.
+- **Assuming a TCP connection means valid data.** TCP delivers bytes; JSON and business contracts must be validated separately.
+- **Validating only on the client.** Any caller can send requests directly to the API.
+- **Catching only JSON syntax errors.** `{"scores":[true]}` is syntactically valid JSON that violates score rules.
+- **Forgetting size limits.** Huge payloads can exhaust memory or CPU time.
+- **Omitting timeouts.** Clients can hang indefinitely when the peer stops responding.
+- **Equating timeout with "server did nothing".** The request may have executed and the reply was lost.
+- **Retrying every request automatically.** State-mutating actions can execute multiple times without deduplication.
+- **Confusing character count with byte count.** `Content-Length` counts transmitted bytes, critical for UTF-8.
+- **Returning raw internal errors to users.** Tracebacks leak unnecessary internals; public error codes should be stable and actionable.
 
-## Kết luận thực hành
+## Practice Conclusion
 
-Một ứng dụng máy khách – máy chủ có chất lượng cần hơn một phép tính đúng: hai phía phải thống nhất hợp đồng dữ liệu, kiểm tra dữ liệu qua ranh giới mạng, biểu diễn lỗi chính xác và biết điều gì **chưa chắc xảy ra** khi kết nối thất bại. Bài thực hành đã kết nối biểu diễn byte/JSON, giao thức TCP/HTTP, logic kiểm tra, thuật toán tuyến tính, giới hạn tài nguyên và các tình huống lỗi thực tế trong cùng một chương trình.
+A quality client–server application needs more than accurate arithmetic: both sides must share a data contract, validate across network boundaries, represent errors cleanly, and recognize what **may or may not have happened** when connections fail. This lab brought together byte/JSON representation, TCP/HTTP protocols, validation logic, linear algorithms, resource limits, and real failure modes in a single working program.
 
-Từ nền tảng này, bạn có thể tiến tới các ứng dụng nhiều người dùng, có cơ sở dữ liệu và yêu cầu tin cậy cao hơn, nơi những câu hỏi về tính lũy đẳng, giao dịch, trạng thái và xử lý đồng thời trở thành một phần quan trọng của thiết kế.
+From this foundation, you can advance to multi-user applications backed by databases with stricter reliability demands, where idempotency, transactions, state management, and concurrency become central design concerns.

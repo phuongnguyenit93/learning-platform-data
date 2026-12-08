@@ -1,24 +1,24 @@
-# Maven Parent POM: relativePath và cách tìm parent từ hệ thống tệp hoặc repository
+# Maven Parent POM: `relativePath` and Locating Parents from Filesystem or Repository
 
-## 1. Vấn đề cần giải quyết
+## 1. The Problem to Solve
 
-Trong Maven, một dự án con có thể khai báo `<parent>` để **kế thừa cấu hình** từ một POM cha: phiên bản Java, properties, `dependencyManagement`, `pluginManagement`, cấu hình build và các thành phần được phép kế thừa. Trước khi Maven biết toàn bộ cấu hình của dự án con, nó phải **tìm, đọc và xác thực đúng POM cha**.
+In Maven, a child project can declare `<parent>` to **inherit configuration** from a parent POM: Java version, properties, `dependencyManagement`, `pluginManagement`, build configuration, and inheritable elements. Before Maven knows the child project's full configuration, it must **locate, read, and validate the right parent POM**.
 
-`<relativePath>` là gợi ý cho Maven tìm file POM cha trong **bản checkout trên máy hiện tại**. Nếu không tìm được POM phù hợp ở vị trí đó, Maven có thể phân giải parent theo tọa độ `groupId:artifactId:version` thông qua **local Maven repository** và **remote repositories**. Vì vậy cần hiểu cả đường dẫn file, tọa độ Maven và thứ tự phân giải.
+`<relativePath>` is a hint telling Maven to look for the parent POM file in the **checkout on the current machine**. If no matching POM is found at that path, Maven can resolve the parent by its `groupId:artifactId:version` coordinates via the **local Maven repository** and **remote repositories**. Thus, you need to understand file paths, Maven coordinates, and resolution order alike.
 
-Bài này tập trung vào Maven **3.x**, với ghi chú riêng về khác biệt Maven 4. Ví dụ hoàn chỉnh dùng Java 17+ và một dự án cha–con có thể build trên Windows, Linux hoặc macOS.
+This lesson focuses on Maven **3.x**, with dedicated notes on differences in Maven 4. The complete example uses Java 17+ and a parent–child project buildable on Windows, Linux, or macOS.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao thiếu `relativePath` có nghĩa khác với `<relativePath/>`.
-2. Chọn đường dẫn cha chính xác trong cấu trúc thư mục lồng nhau hoặc nằm ngang.
-3. Hiểu vì sao Maven chỉ nhận POM cục bộ khi **tọa độ của nó khớp** `<parent>`.
-4. Phân biệt lấy parent từ workspace, cache `~/.m2/repository` và repository từ xa.
-5. Tự xây dựng và kiểm tra dự án kế thừa POM, xử lý `Non-resolvable parent POM` hoặc cảnh báo `parent.relativePath`.
+1. Explain why omitting `relativePath` means something different from `<relativePath/>`.
+2. Choose the right parent path in nested or sibling directory layouts.
+3. Understand why Maven only accepts a local POM when **its coordinates match** `<parent>`.
+4. Distinguish resolving a parent from the workspace, the `~/.m2/repository` cache, and remote repositories.
+5. Build and inspect a POM inheritance project yourself, resolving `Non-resolvable parent POM` or `parent.relativePath` warnings.
 
-## 2. Một parent được khai báo bằng những thông tin nào?
+## 2. What Information Declares a Parent?
 
-Một POM con thường có fragment:
+A child POM typically includes a fragment:
 
 ~~~xml
 <parent>
@@ -29,65 +29,65 @@ Một POM con thường có fragment:
 </parent>
 ~~~
 
-Ba trường **`groupId`, `artifactId`, `version`** chỉ rõ *parent nào* được yêu cầu. `relativePath` chỉ rõ *nơi nên thử tìm file parent đó trong hệ thống tệp*. Nó không thay thế ba tọa độ trên. Khi Maven đọc một POM tại vị trí được gợi ý, parent trong file đó phải có tọa độ phù hợp; chỉ trùng tên file `pom.xml` là chưa đủ.
+The three fields **`groupId`, `artifactId`, `version`** specify *which parent* is required. `relativePath` specifies *where to try looking for that parent file on the filesystem*. It does not replace those three coordinates. When Maven reads a POM at the hinted location, the POM in that file must have matching coordinates; merely having the filename `pom.xml` is not enough.
 
-Trong các dự án Maven thông thường, parent POM sử dụng **`<packaging>pom</packaging>`** vì mục đích của nó là quản lý mô hình và cấu hình, không tạo JAR từ mã nguồn của root. Project con có thể dùng `jar`, `war` hoặc packaging khác tùy nhiệm vụ.
+In typical Maven projects, the parent POM uses **`<packaging>pom</packaging>`** because its purpose is managing the model and configuration rather than producing a JAR from root sources. Child projects can use `jar`, `war`, or other packaging as needed.
 
-**Khác biệt với dependency:** `<parent>` phục vụ *kế thừa mô hình build*. Một dependency trong `<dependencies>` phục vụ bổ sung thư viện cho chương trình. Maven phải giải quyết parent rất sớm để dựng **effective POM**; parent không được chọn đơn giản như một thư viện runtime thông thường.
+**Difference from a dependency:** `<parent>` is for *build model inheritance*. A dependency inside `<dependencies>` adds a library for the program. Maven must resolve the parent very early to construct the **effective POM**; a parent is not resolved like an ordinary runtime library.
 
-## 3. Thuật toán tìm parent trong Maven 3.x
+## 3. Parent Resolution Algorithm in Maven 3.x
 
-Đối với trường hợp phổ biến với **Maven 3**, có thể hình dung như sau:
+For common cases in **Maven 3**, you can visualize the flow as:
 
 ~~~text
-Maven đọc POM con
+Maven reads child POM
        |
        v
-Đọc <parent>: groupId, artifactId, version
+Read <parent>: groupId, artifactId, version
        |
        v
-relativePath có giá trị không?
-       | có                         | rỗng
-       v                             v
-Thử POM tại đường dẫn          Bỏ bước tìm POM
-tương đối trên hệ thống tệp    trên hệ thống tệp
+Does relativePath have a value?
+       | yes                        | empty
+       v                            v
+Try POM at relative path       Skip filesystem parent
+on the filesystem              lookup step
        |
        v
-POM tồn tại và GAV khớp?
-       | có             | không
-       v                 |
-Chấp nhận parent         v
-từ file cục bộ       Tra parent theo tọa độ
-                         |
-                         v
-                  Local Maven repository
-                         |
-                         v (nếu chưa có hoặc cần kiểm tra)
-                  Remote repositories đã cấu hình
-                         |
-                         v
-                  Đọc parent / báo lỗi
+Does POM exist and GAV match?
+       | yes            | no
+       v                |
+Accept parent           v
+from local file     Look up parent by coordinates
+                        |
+                        v
+                 Local Maven repository
+                        |
+                        v (if missing or update needed)
+                 Configured remote repositories
+                        |
+                        v
+                 Read parent / report error
 ~~~
 
-Sơ đồ mô tả **trình tự ưu tiên thông dụng của Maven 3**, không phải mọi chi tiết bộ phân giải trong từng phiên bản Maven hay cấu hình reactor. Điểm quan trọng: **`relativePath` không buộc Maven dùng một POM sai tọa độ**. Nếu file ở vị trí đó thiếu hoặc GAV không khớp, Maven tiếp tục tìm theo tọa độ qua cơ chế repository; khi không phân giải được thì build dừng.
+This diagram shows the **typical Maven 3 precedence order**, not every internal resolver detail across every Maven version or reactor configuration. The crucial point: **`relativePath` does not force Maven to accept a POM with mismatched coordinates**. If the file at that path is missing or its GAV does not match, Maven falls back to looking it up by coordinates through the repository mechanism; if resolution fails, the build stops.
 
-Các vị trí cần phân biệt:
+Locations to distinguish:
 
-| Nơi tìm | Bản chất | Cách nhận biết |
+| Lookup Location | Nature | How to Recognize |
 | --- | --- | --- |
-| Đường dẫn `relativePath` | File trong source checkout; ví dụ `../pom.xml` | Dễ thay đổi khi bạn checkout/di chuyển project |
-| **Local Maven repository** | Kho artifact đã cài hoặc tải về; mặc định `~/.m2/repository` | File parent nằm dưới đường dẫn dựa trên groupId/artifactId/version |
-| **Remote repository** | Kho Maven truy cập qua mạng (Maven Central, kho tổ chức, mirror…) | Có thể yêu cầu cấu hình repository, chứng thực hoặc proxy |
+| `relativePath` path | File inside source checkout; e.g., `../pom.xml` | Can easily shift when checking out or moving projects |
+| **Local Maven repository** | Installed or downloaded artifact store; default `~/.m2/repository` | Parent file sits under a path derived from groupId/artifactId/version |
+| **Remote repository** | Network-accessible Maven repository (Maven Central, org repo, mirror...) | May require repository config, authentication, or proxy |
 
-**`~/.m2/repository` không phải cùng khái niệm với `relativePath`.** Đường dẫn đến POM ngay trong workspace là lựa chọn phục vụ phát triển một checkout. Local repository là cache/kho artifact Maven, có thể dùng cả khi source của parent không nằm trên máy.
+**`~/.m2/repository` is not the same concept as `relativePath`.** Pointing to a POM directly in the workspace is a choice suited to developing within one checkout. The local repository is a Maven artifact cache/store that works even when the parent's source is not on the machine.
 
-### Cần biết thêm về Maven 4
+### What to Know About Maven 4
 
-Tài liệu chính thức của Maven nêu rõ: với **Maven 3**, `<relativePath/>` bỏ tra cứu parent trên hệ thống tệp và tìm bằng repositories; **Maven 4** còn có khả năng tra parent trong các project của build/reactor. Vì thế phần mô tả chi tiết dưới đây nhắm Maven 3.x; không suy đoán thứ tự nội bộ của Maven 4 giống hệt. Luôn xem phiên bản bằng `mvn -version`.
+Official Maven documentation explicitly notes: in **Maven 3**, `<relativePath/>` skips filesystem parent lookup and resolves via repositories; **Maven 4** also adds the capability to look up parents across projects in the build/reactor. Therefore, the detailed descriptions below target Maven 3.x; do not assume Maven 4's internal order is identical. Always check the version with `mvn -version`.
 
-## 4. Ba cách viết relativePath và kết quả khác nhau
+## 4. Three Ways to Write `relativePath` and Their Different Outcomes
 
-### 4.1. Bỏ hoàn toàn phần tử relativePath
+### 4.1. Omitting the `relativePath` element completely
 
 ~~~xml
 <parent>
@@ -97,23 +97,23 @@ Tài liệu chính thức của Maven nêu rõ: với **Maven 3**, `<relativePat
 </parent>
 ~~~
 
-Trong **Maven 3**, không khai báo `relativePath` có nghĩa Maven dùng giá trị **mặc định `../pom.xml`**. Maven tìm một POM ở thư mục cha của thư mục chứa POM con. Nếu file có tọa độ khớp thì lấy làm parent ngay; nếu không, Maven phân giải theo repository.
+In **Maven 3**, omitting `relativePath` means Maven uses the **default value `../pom.xml`**. Maven looks for a POM in the parent directory of the directory containing the child POM. If that file has matching coordinates, Maven uses it as the parent immediately; otherwise, Maven resolves via repositories.
 
-Tình huống điển hình:
+Typical layout:
 
 ~~~text
 training-parent/
 ├── pom.xml                # parent
 └── app/
-    ├── pom.xml            # child, mặc định ../pom.xml
+    ├── pom.xml            # child, defaults to ../pom.xml
     └── src/main/java/
 ~~~
 
-Ở đây `../pom.xml` được tính **từ vị trí `app/pom.xml`**, không phải từ thư mục hiện tại của terminal.
+Here `../pom.xml` is resolved **from the location of `app/pom.xml`**, not from the terminal's current working directory.
 
-### 4.2. Khai báo relativePath cụ thể
+### 4.2. Declaring an explicit `relativePath`
 
-Khi thư mục parent **không nằm ngay trên project con**, phải chỉ rõ đường dẫn hợp lý. Ví dụ:
+When the parent directory **is not directly above the child project**, specify the proper path. Example:
 
 ~~~text
 workspace/
@@ -123,7 +123,7 @@ workspace/
     └── pom.xml
 ~~~
 
-Trong `application/pom.xml`:
+In `application/pom.xml`:
 
 ~~~xml
 <parent>
@@ -134,11 +134,11 @@ Trong `application/pom.xml`:
 </parent>
 ~~~
 
-Maven thử POM ở `workspace/parent-config/pom.xml`. Hãy đối chiếu GAV trong file đó với `<parent>`. Đường dẫn có thể đi lên nhiều cấp, ví dụ `../../build/parent/pom.xml`, miễn kết quả trỏ đến file POM mong muốn.
+Maven checks the POM at `workspace/parent-config/pom.xml`. Ensure the GAV in that file matches `<parent>`. The path can climb multiple levels, e.g., `../../build/parent/pom.xml`, as long as it resolves to the intended POM file.
 
-**Đường dẫn tương đối không phụ thuộc việc bạn chạy `mvn` từ thư mục nào.** Nếu gọi `mvn -f application/pom.xml validate` ở `workspace/`, `relativePath` vẫn được hiểu từ `application/pom.xml`.
+**The relative path does not depend on which directory you run `mvn` from.** If you invoke `mvn -f application/pom.xml validate` inside `workspace/`, `relativePath` is still evaluated relative to `application/pom.xml`.
 
-### 4.3. relativePath rỗng: <relativePath/>
+### 4.3. Empty `relativePath`: `<relativePath/>`
 
 ~~~xml
 <parent>
@@ -149,24 +149,24 @@ Maven thử POM ở `workspace/parent-config/pom.xml`. Hãy đối chiếu GAV t
 </parent>
 ~~~
 
-Trong **Maven 3**, phần tử rỗng có nghĩa **không dùng gợi ý filesystem parent**; Maven phân giải parent bằng tọa độ từ repository. Cách viết `<relativePath></relativePath>` cũng có nội dung rỗng, nhưng dạng tự đóng `<relativePath/>` thường rõ ràng hơn.
+In **Maven 3**, an empty element means **do not use a filesystem parent hint**; Maven resolves the parent by coordinates from repositories. Writing `<relativePath></relativePath>` also has empty content, though the self-closing `<relativePath/>` form is clearer.
 
-Trường hợp này có ích với **parent được phát hành độc lập**, ví dụ parent POM của một framework, tổ chức hoặc bộ build dùng chung. Bạn muốn dùng bản parent đã phát hành theo `groupId:artifactId:version`, tránh Maven vô tình đọc một `../pom.xml` không liên quan.
+This form is useful for **independently published parents**, such as a framework, organization, or shared build parent POM. You want the released parent matching `groupId:artifactId:version`, avoiding accidentally reading an unrelated `../pom.xml`.
 
-Điểm cần nhớ: **rỗng khác với không khai báo**. Không khai báo = thử `../pom.xml`. Rỗng = bỏ bước đó trong Maven 3.
+Key point to remember: **empty is different from omitted**. Omitted = try `../pom.xml`. Empty = skip that step in Maven 3.
 
-| Cách viết trong `<parent>` | Maven 3 tìm trong filesystem | Khi thích hợp |
+| Syntax inside `<parent>` | Maven 3 Filesystem Lookup | When Appropriate |
 | --- | --- | --- |
-| Không có `relativePath` | `../pom.xml` | Parent ở thư mục ngay phía trên |
-| `<relativePath>../pom.xml</relativePath>` | `../pom.xml` | Muốn ghi rõ mặc định |
-| `<relativePath>../parent-config/pom.xml</relativePath>` | Đường dẫn tự chọn | Parent ở sibling/nhiều cấp |
-| `<relativePath/>` | Bỏ bước này | Parent phải được phân giải qua repository |
+| No `relativePath` | `../pom.xml` | Parent sits in the directory directly above |
+| `<relativePath>../pom.xml</relativePath>` | `../pom.xml` | Wanting to write the default explicitly |
+| `<relativePath>../parent-config/pom.xml</relativePath>` | Custom path | Parent is in a sibling or multi-level location |
+| `<relativePath/>` | Skips this step | Parent must be resolved via repository |
 
-## 5. Ví dụ hoàn chỉnh: parent ngay trên child
+## 5. Complete Example: Parent Directly Above Child
 
-Ví dụ này minh họa **parent trên hệ thống tệp**. Không cần cài parent vào `~/.m2/repository` trước khi build child nếu file parent hợp lệ nằm đúng vị trí.
+This example illustrates a **parent on the filesystem**. You do not need to install the parent into `~/.m2/repository` before building the child if a valid parent file sits in the expected location.
 
-### 5.1. Cấu trúc project
+### 5.1. Project Structure
 
 ~~~text
 training-parent/
@@ -181,7 +181,7 @@ training-parent/
                         └── Main.java
 ~~~
 
-### 5.2. POM cha: training-parent/pom.xml
+### 5.2. Parent POM: `training-parent/pom.xml`
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -213,11 +213,11 @@ training-parent/
 </project>
 ~~~
 
-Parent đặt phiên bản Java qua `maven.compiler.release` và phiên bản Compiler Plugin. Các cấu hình build này có thể được project con kế thừa. Parent có `packaging=pom` nên bản thân parent không mặc định tạo một JAR.
+The parent sets the Java version via `maven.compiler.release` and the Compiler Plugin version. These build configurations can be inherited by the child project. Because the parent has `packaging=pom`, the parent itself does not produce a JAR by default.
 
-Ví dụ root này **không khai báo `<modules>`**: việc kế thừa của child vẫn hoạt động, dù parent không phải aggregator. Điều này giúp thấy rõ inheritance là quan hệ do `<parent>` trong child khai báo.
+This root example **does not declare `<modules>`**: child inheritance still works even though the parent is not an aggregator. This highlights that inheritance is a relationship declared by `<parent>` in the child.
 
-### 5.3. POM con: training-parent/app/pom.xml
+### 5.3. Child POM: `training-parent/app/pom.xml`
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -238,9 +238,9 @@ Ví dụ root này **không khai báo `<modules>`**: việc kế thừa của ch
 </project>
 ~~~
 
-Ở đây child **không khai báo `groupId` và `version` riêng**, vì hai giá trị đó được kế thừa từ parent. Artifact con sẽ có tọa độ `org.example.training:demo-app:1.0.0`. Parent được tìm qua mặc định `../pom.xml`, trỏ đến `training-parent/pom.xml`.
+Here the child **does not declare its own `groupId` and `version`**, because those two values are inherited from the parent. The child artifact will have coordinates `org.example.training:demo-app:1.0.0`. The parent is found via the default `../pom.xml`, pointing to `training-parent/pom.xml`.
 
-### 5.4. Mã nguồn: training-parent/app/src/main/java/org/example/Main.java
+### 5.4. Source Code: `training-parent/app/src/main/java/org/example/Main.java`
 
 ~~~java
 package org.example;
@@ -252,7 +252,7 @@ public class Main {
 }
 ~~~
 
-Đây là chương trình Java hoàn chỉnh. Dùng **JDK 17+**, Maven 3.x với kết nối repository khi plugin chưa được cache. Tại thư mục **training-parent/** chạy:
+This is a complete Java program. Use **JDK 17+**, Maven 3.x with repository access if plugins are not yet cached. Inside **`training-parent/`**, run:
 
 ~~~bash
 java -version
@@ -262,44 +262,44 @@ mvn -f app/pom.xml clean package
 java -cp app/target/demo-app-1.0.0.jar org.example.Main
 ~~~
 
-**Stdout của dòng chạy Java (không tính log Maven):**
+**Stdout of the Java execution line (excluding Maven logs):**
 
 ~~~text
 Parent resolved; Java 17 build OK
 ~~~
 
-Giải thích kết quả:
+Explanation of results:
 
-1. Maven đọc `app/pom.xml` rồi tra `../pom.xml` — file parent trong cùng checkout.
-2. Maven xác nhận GAV của parent là `org.example.training:training-parent:1.0.0`, khớp `<parent>`.
-3. Child thừa hưởng các properties và cấu hình Compiler Plugin; phase `compile` biên dịch `Main.java` nhắm Java 17.
-4. Phase `package` tạo `app/target/demo-app-1.0.0.jar`. Vì ví dụ không khai báo `Main-Class` trong manifest, lệnh chạy sử dụng `java -cp` với main class đầy đủ thay vì mặc định `java -jar`.
+1. Maven reads `app/pom.xml` and looks up `../pom.xml` — the parent file in the same checkout.
+2. Maven confirms the parent's GAV is `org.example.training:training-parent:1.0.0`, matching `<parent>`.
+3. The child inherits properties and Compiler Plugin configuration; the `compile` phase compiles `Main.java` targeting Java 17.
+4. The `package` phase produces `app/target/demo-app-1.0.0.jar`. Because the example does not declare `Main-Class` in the manifest, the run command uses `java -cp` with the full main class name instead of `java -jar`.
 
-**Kết quả không phụ thuộc parent đã được `mvn install` hay chưa**, miễn file parent có mặt tại vị trí phù hợp và các plugin cần thiết tải được. Parent trong workspace không có nghĩa Maven sẽ build cả source của một aggregator; ví dụ chỉ build child được chỉ định bởi `-f`.
+**The result does not depend on whether the parent has been `mvn install`ed**, as long as the parent file is present at the appropriate path and required plugins can be downloaded. Having the parent in the workspace does not mean Maven builds all sources of an aggregator; this example only builds the child specified by `-f`.
 
-## 6. Thử chuyển từ đường dẫn local sang repository
+## 6. Experimenting with Switching from a Local Path to a Repository
 
-Giả sử vẫn dùng cấu trúc parent–child ở trên. Hãy làm hai bước tách biệt để thấy được khác biệt.
+Assume we keep the same parent–child structure above. Perform two separate steps to see the difference.
 
-### 6.1. Cài parent POM vào local Maven repository
+### 6.1. Install the Parent POM into the Local Maven Repository
 
-Tại thư mục `training-parent/`, chạy:
+In `training-parent/`, run:
 
 ~~~bash
 mvn -f pom.xml install
 ~~~
 
-Với parent có `packaging=pom` và không có module, phase `install` đưa POM (và metadata liên quan) vào local repository. Theo cấu hình mặc định, file POM sẽ nằm ở vị trí có dạng:
+For a parent with `packaging=pom` and no modules, the `install` phase places the POM (and related metadata) into the local repository. Under default configuration, the POM file will reside at a path like:
 
 ~~~text
 ~/.m2/repository/org/example/training/training-parent/1.0.0/training-parent-1.0.0.pom
 ~~~
 
-Trên Windows, thư mục repository mặc định là `C:\Users\<ten-tai-khoan>\.m2\repository`. Nếu `settings.xml` đã đặt `<localRepository>` riêng hoặc lệnh Maven dùng tùy chọn thay đổi repository, đường dẫn thực tế có thể khác. Đây là **bản artifact POM đã cài**, không phải file gốc tại `training-parent/pom.xml`.
+On Windows, the default repository directory is `C:\Users\<account-name>\.m2\repository`. If `settings.xml` specifies a custom `<localRepository>` or the Maven command passes an option overriding the repository path, the actual path may differ. This is the **installed POM artifact**, not the original file at `training-parent/pom.xml`.
 
-### 6.2. Sửa duy nhất fragment parent của child
+### 6.2. Edit Only the Child's `<parent>` Fragment
 
-Trong `app/pom.xml`, dùng:
+In `app/pom.xml`, use:
 
 ~~~xml
 <parent>
@@ -310,36 +310,36 @@ Trong `app/pom.xml`, dùng:
 </parent>
 ~~~
 
-Đây là fragment thay thế **bên trong POM con**, không phải file POM đầy đủ mới. Bây giờ Maven 3 **không dùng file `../pom.xml` để tìm parent** và phân giải theo tọa độ qua repository. Nếu parent 1.0.0 đã được `install` vào local repository đúng chỗ, lệnh:
+This is a replacement fragment **inside the child POM**, not a complete new POM file. Now Maven 3 **does not use `../pom.xml` to locate the parent** and instead resolves it by coordinates via the repository. If parent 1.0.0 was properly `install`ed into the local repository, the commands:
 
 ~~~bash
 mvn -f app/pom.xml clean package
 java -cp app/target/demo-app-1.0.0.jar org.example.Main
 ~~~
 
-vẫn chạy được và stdout vẫn là:
+still succeed, and stdout remains:
 
 ~~~text
 Parent resolved; Java 17 build OK
 ~~~
 
-Điều này cho thấy **cùng GAV có thể được phân giải qua hai nguồn khác nhau**. Nếu chưa cài parent, Maven có thể cố tìm trong remote repositories được cấu hình; với GAV minh họa `org.example.training:training-parent:1.0.0`, đừng giả định có một artifact thật trên Maven Central.
+This demonstrates that **the same GAV can be resolved from two different sources**. If the parent has not been installed, Maven will try searching configured remote repositories; with the illustrative GAV `org.example.training:training-parent:1.0.0`, do not assume a real artifact exists on Maven Central.
 
-Để xác minh rõ hơn tác động của repository, có thể tạo một local repository tách biệt bằng tùy chọn `-Dmaven.repo.local=...` hoặc dùng môi trường sạch. Thao tác đó thay đổi nơi Maven cache cả plugin, vì vậy cần chuẩn bị sẵn plugin hoặc mạng. Không xóa toàn bộ `~/.m2/repository` chỉ để thử một bài học.
+To verify repository impact even more clearly, you can use an isolated local repository via `-Dmaven.repo.local=...` or a clean environment. Doing so also changes where Maven caches plugins, so ensure plugins or network access are available. Do not delete your entire `~/.m2/repository` just to test a lesson.
 
-### 6.3. Tại sao parent POM phải được install/deploy khi dùng repository?
+### 6.3. Why Must a Parent POM Be Installed/Deployed When Using Repositories?
 
-Nếu child yêu cầu parent qua repository, Maven cần tìm **artifact POM đúng tọa độ và phiên bản**. File parent chỉ có trong source checkout nhưng không nằm ở đường dẫn `relativePath` được dùng, cũng chưa được cài/phát hành, thì Maven 3 có thể không phân giải được.
+If a child requests its parent via a repository, Maven must find a **POM artifact matching the coordinates and version**. If the parent file only exists in a source checkout that is neither at the configured `relativePath` nor installed/published, Maven 3 will fail to resolve it.
 
-- **`mvn install`** trên parent: đưa bản POM vào **local repository của máy đang build**.
-- **`mvn deploy`** trên parent: phát hành POM lên **remote repository** đã cấu hình, để máy đồng đội/CI tải được.
-- **Build trong cùng checkout** với `relativePath` chính xác: Maven có thể dùng file parent trực tiếp mà không cần phát hành trước.
+- **`mvn install`** on the parent: puts the POM into the **local repository of the current build machine**.
+- **`mvn deploy`** on the parent: publishes the POM to the configured **remote repository** so teammates and CI can download it.
+- **Building in the same checkout** with an accurate `relativePath`: Maven can use the parent file directly without publishing it beforehand.
 
-Một POM đã được install vào máy lập trình viên **không tự xuất hiện** trên CI hoặc máy khác. Nếu project cần build độc lập với source parent, hãy bảo đảm parent POM có thể lấy từ repository được các môi trường truy cập, và phiên bản được phát hành phù hợp.
+A POM installed on a developer's machine **does not automatically exist** on CI or other machines. If a project must build independently of the parent's source checkout, ensure the parent POM is retrievable from a repository accessible to all environments and published at the appropriate version.
 
-## 7. Phân giải qua local repository và remote repositories
+## 7. Resolving via Local Repository and Remote Repositories
 
-Khi Maven không dùng được parent trên filesystem, bộ phân giải phải tìm artifact POM bằng tọa độ:
+When Maven cannot resolve the parent from the filesystem, the resolver must find the POM artifact by coordinates:
 
 ~~~text
 org.example.training:training-parent:1.0.0
@@ -347,26 +347,26 @@ org.example.training:training-parent:1.0.0
                   v
 Local Maven repository (~/.m2/repository)
                   |
-            nếu không có
+             if absent
                   v
-Remote repositories/mirror được cấu hình
+Configured remote repositories/mirrors
                   |
-         có artifact POM hợp lệ?
-             | có        | không
-             v            v
-          Cache và      Non-resolvable
-          dùng parent    parent POM
+         valid POM artifact found?
+             | yes       | no
+             v           v
+          Cache and     Non-resolvable
+          use parent    parent POM
 ~~~
 
-Đây là luồng **khái quát**, còn việc kiểm tra cập nhật metadata, cache và SNAPSHOT phụ thuộc phiên bản, repository policies và cài đặt Maven.
+This is an **overview flow**; metadata update checks, caching, and SNAPSHOT handling depend on Maven version, repository policies, and settings.
 
-**Local repository** mặc định ở `~/.m2/repository`, với cấu trúc thư mục theo groupId/artifactId/version. Nó có thể chứa parent được cài bằng `mvn install` hoặc được tải từ server. Khi parent là **release** đã cache, Maven có thể dùng bản đã có; một version cố định không có nghĩa Maven tự động phát hiện bạn vừa sửa file nguồn parent ngoài workspace.
+The **local repository** defaults to `~/.m2/repository`, with a directory structure based on groupId/artifactId/version. It can hold parents installed via `mvn install` or downloaded from a server. When a parent is a cached **release**, Maven can reuse the cached copy; a fixed release version does not cause Maven to automatically detect edits you just made to a parent source file outside the workspace.
 
-**Remote repositories** có thể gồm Maven Central và kho riêng của tổ chức. Parent tự phát triển thường không tồn tại trên Central; cần phát hành qua repository quản lý nội bộ hoặc có cách khác để truy cập POM.
+**Remote repositories** may include Maven Central and organization-internal repositories. Custom internal parents generally do not exist on Central; they must be published to an internal managed repository or otherwise made accessible.
 
-### 7.1. Chọn repository bằng settings.xml
+### 7.1. Configuring Repositories via `settings.xml`
 
-Trong Maven 3, user settings thường ở `~/.m2/settings.xml`; trên Windows là thư mục `.m2` thuộc user profile. Cấu hình dưới đây chỉ minh họa một repository nội bộ. URL `repo.example.org` là **địa chỉ ví dụ**, không phải server hoạt động:
+In Maven 3, user settings typically live at `~/.m2/settings.xml`; on Windows, inside the `.m2` directory under the user profile. The configuration below only illustrates an internal repository. The URL `repo.example.org` is an **example address**, not a live server:
 
 ~~~xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0"
@@ -390,26 +390,26 @@ Trong Maven 3, user settings thường ở `~/.m2/settings.xml`; trên Windows l
 </settings>
 ~~~
 
-File trên là **một ví dụ settings độc lập**; khi áp dụng phải hòa vào `settings.xml` hiện có, tránh ghi đè cấu hình khác. Một repository profile chỉ có tác dụng khi **được kích hoạt**. Doanh nghiệp có thể dùng mirror/repository manager thay vì khai báo trực tiếp từng repository.
+The file above is a **standalone settings example**; when applying it, merge it into your existing `settings.xml` to avoid overwriting other settings. A repository profile only takes effect when **activated**. Enterprises may use a mirror/repository manager instead of declaring individual repositories directly.
 
-Thông tin đăng nhập (nếu có) nên nằm trong phần `<servers>` của settings với ID khớp repository/mirror, được bảo vệ theo quy trình quản lý thông tin nhạy cảm; **không ghi mật khẩu trực tiếp vào POM được commit**. Nếu parent không tải được, ngoài GAV và URL cần kiểm tra active profile, mirror, proxy, xác thực và quyền truy cập.
+Credentials (if any) belong in the `<servers>` section of settings with an ID matching the repository/mirror, protected under proper secrets management; **never put passwords directly into committed POMs**. If a parent fails to download, check not only GAV and URL, but also active profiles, mirrors, proxies, authentication, and permissions.
 
-**Một lưu ý về thứ tự bootstrap:** Maven cần phân giải parent để xây dựng effective POM của child; không thể trông chờ một cấu hình chỉ được kế thừa từ **chính parent chưa tải được** sẽ luôn “tự cứu” quá trình tải parent ấy. Khi phụ thuộc repository riêng, cấu hình môi trường/build ban đầu (chẳng hạn active settings profile hoặc mirror) phải đủ để tìm parent.
+**A note on bootstrap ordering:** Maven must resolve the parent in order to construct the child's effective POM; you cannot expect a repository setting inherited **solely from that still-unloaded parent** to "bootstrap" downloading the parent itself. When relying on a private repository, initial environment/build settings (such as an active settings profile or mirror) must suffice to locate the parent.
 
-### 7.2. Offline, SNAPSHOT và version release
+### 7.2. Offline Mode, SNAPSHOTs, and Release Versions
 
-- `mvn -o -f app/pom.xml validate` bật **offline mode**: không tải parent mới từ remote. Lệnh chỉ thành công nếu những artifact/plugin cần thiết đã có trong local repository hoặc parent được tìm theo đường local hợp lệ.
-- `mvn -U -f app/pom.xml validate` yêu cầu Maven cập nhật thông tin cần thiết, đặc biệt liên quan SNAPSHOT và trạng thái kiểm tra remote. Nó **không** sửa sai tọa độ `groupId/artifactId/version` hay tự phát hành parent chưa có.
-- Bản `1.0.0-SNAPSHOT` có quy tắc cập nhật metadata/checksum khác một release `1.0.0`. Nếu nội dung parent thay đổi nhưng vẫn dùng version release cũ đã công bố, giải pháp tốt là **phát hành version mới và cập nhật child**, thay vì ghi đè một release bất biến.
-- Tùy chọn `-Dmaven.repo.local=<duong-dan>` chỉ đổi **local repository** cho lệnh Maven; nó không thay đổi `relativePath` hoặc tọa độ parent.
+- `mvn -o -f app/pom.xml validate` enables **offline mode**: does not fetch new parents from remotes. The command only succeeds if required artifacts/plugins are already in the local repository or the parent is resolved via a valid local path.
+- `mvn -U -f app/pom.xml validate` forces Maven to check for updates, particularly regarding SNAPSHOTs and remote check states. It **does not** fix wrong `groupId/artifactId/version` coordinates or publish a missing parent.
+- `1.0.0-SNAPSHOT` has different metadata/checksum update rules than a `1.0.0` release. If the parent's content changes while keeping an already-published release version, the proper fix is to **publish a new version and update the child**, rather than overwriting an immutable release.
+- `-Dmaven.repo.local=<path>` only changes the **local repository** for that Maven invocation; it does not alter `relativePath` or parent coordinates.
 
-## 8. Inheritance và aggregation là hai quan hệ khác nhau
+## 8. Inheritance and Aggregation Are Two Different Relationships
 
-**Inheritance** được khai báo ở POM **con** bằng `<parent>`. Nó giải thích vì sao con nhận các properties, dependencyManagement, pluginManagement và cấu hình build từ parent. Đó là quan hệ mà `relativePath` hỗ trợ.
+**Inheritance** is declared in the **child** POM via `<parent>`. It explains why the child receives properties, `dependencyManagement`, `pluginManagement`, and build settings from the parent. That is the relationship `relativePath` supports.
 
-**Aggregation** được khai báo ở POM **root** bằng `<modules>`; nó cho Maven biết các module nào nằm trong cùng **reactor build**. Một root POM có thể đồng thời làm parent và aggregator, nhưng **không bắt buộc**.
+**Aggregation** is declared in the **root** POM via `<modules>`; it tells Maven which modules belong to the same **reactor build**. A root POM can serve as both parent and aggregator, though **it is not mandatory**.
 
-Ví dụ một aggregator có:
+Example of an aggregator:
 
 ~~~xml
 <packaging>pom</packaging>
@@ -419,19 +419,19 @@ Ví dụ một aggregator có:
 </modules>
 ~~~
 
-Đây là fragment trong root POM. Nếu mỗi module tự khai báo parent hoặc các cấu hình riêng, reactor có thể build cả các module khi chạy ở root. Tuy nhiên:
+This is a fragment in the root POM. If each module declares its own parent or configuration, the reactor can still build all modules when run from the root. However:
 
-- Chỉ thêm `<modules>` ở root **không tự tạo quan hệ kế thừa** trong POM con.
-- Chỉ thêm `<parent>` ở POM con **không tự khiến root build con** khi chạy `mvn package` tại root không có `<modules>`.
-- `<relativePath>` là đường từ **child tới parent POM** để kế thừa; nó không phải mục thay thế cho `<module>`, cũng không dùng để khai báo thư viện dependency.
+- Simply adding `<modules>` at the root **does not automatically create an inheritance relationship** in child POMs.
+- Simply adding `<parent>` in a child POM **does not automatically make the root build the child** when running `mvn package` at a root without `<modules>`.
+- `<relativePath>` is the path from **child to parent POM** for inheritance; it is not a replacement for `<module>`, nor is it used to declare library dependencies.
 
-Ví dụ ở phần 5 không có `<modules>` mà vẫn build child bằng `mvn -f app/pom.xml clean package`, chứng minh inheritance có thể độc lập với aggregation.
+The example in section 5 has no `<modules>` and still builds the child with `mvn -f app/pom.xml clean package`, proving that inheritance works independently of aggregation.
 
-## 9. Những trường hợp đường dẫn và tọa độ không khớp
+## 9. Cases Where Path and Coordinates Do Not Match
 
-### Trường hợp A: POM nằm đúng chỗ nhưng version sai
+### Case A: POM Exists at the Path, but Version Is Wrong
 
-Child yêu cầu:
+The child requests:
 
 ~~~xml
 <parent>
@@ -441,124 +441,124 @@ Child yêu cầu:
 </parent>
 ~~~
 
-Nhưng file `../pom.xml` thực sự khai báo `<version>2.0.0</version>`. Maven **không được tự chọn 2.0.0** chỉ vì file nằm đúng chỗ: nó cần parent 1.0.0. Tùy phiên bản Maven, log có thể cảnh báo `'parent.relativePath' points at wrong local POM` trước khi thử repository.
+However, `../pom.xml` actually declares `<version>2.0.0</version>`. Maven **must not arbitrarily pick 2.0.0** just because the file sits at that path: it needs parent 1.0.0. Depending on the Maven version, the log may warn `'parent.relativePath' points at wrong local POM` before trying repositories.
 
-Nếu bạn thực sự muốn 2.0.0, cập nhật `<parent><version>2.0.0</version>` và xác minh tính tương thích. Nếu project yêu cầu 1.0.0, dùng đúng POM local của bản đó hoặc bảo đảm 1.0.0 có trong repository. Đừng sửa ngẫu nhiên `relativePath` để “che” việc sai version.
+If you truly want 2.0.0, update `<parent><version>2.0.0</version>` and verify compatibility. If the project requires 1.0.0, place the matching local POM there or ensure 1.0.0 exists in a repository. Do not randomly alter `relativePath` to "hide" a version mismatch.
 
-### Trường hợp B: Đường dẫn trỏ nhầm một POM khác
+### Case B: Path Points to the Wrong POM
 
-Cây thư mục:
+Directory tree:
 
 ~~~text
 workspace/
-├── pom.xml                   # aggregator khác
-├── parent-config/pom.xml     # parent mong muốn
+├── pom.xml                   # a different aggregator
+├── parent-config/pom.xml     # desired parent
 └── application/pom.xml       # child
 ~~~
 
-Nếu child bỏ `relativePath`, mặc định `../pom.xml` trỏ đến `workspace/pom.xml`. File này có thể khác GAV parent mong muốn; Maven cảnh báo rồi tra repository. Cách sửa phù hợp là:
+If the child omits `relativePath`, the default `../pom.xml` points to `workspace/pom.xml`. That file may have a different GAV than the desired parent; Maven warns and falls back to repository lookup. The proper fix is:
 
 ~~~xml
 <relativePath>../parent-config/pom.xml</relativePath>
 ~~~
 
-với điều kiện GAV trong `parent-config/pom.xml` khớp `<parent>`. Nếu đó là parent đã phát hành độc lập và không cần đọc POM trong checkout, có thể chọn `<relativePath/>`.
+provided the GAV in `parent-config/pom.xml` matches `<parent>`. If that parent is published independently and should not be read from the checkout, choose `<relativePath/>`.
 
-### Trường hợp C: POM local được sửa nhưng child vẫn dùng bản từ repository
+### Case C: Local POM Was Edited, but Child Still Uses Repository Version
 
-Có thể child chứa `<relativePath/>` nên Maven 3 bỏ qua file parent local dù file đó tồn tại. Khi ấy child dùng bản cache/repository theo GAV. Kiểm tra lựa chọn của bạn: muốn thử thay đổi parent ngay trong checkout thì dùng `relativePath` đúng, muốn ổn định theo bản đã phát hành thì giữ rỗng và tăng/phát hành version khi thay đổi.
+The child likely contains `<relativePath/>`, causing Maven 3 to ignore the local parent file even though it exists. In that case, the child uses the cached/repository artifact matching the GAV. Check your intent: to test local parent edits within the checkout, set the right `relativePath`; to remain pinned to released versions, keep it empty and bump/publish a new version when changing the parent.
 
-### Trường hợp D: Dự án build trên máy bạn nhưng CI lỗi
+### Case D: Project Builds on Your Machine, but CI Fails
 
-Trên máy bạn có thể đã chạy `mvn install` cho parent hoặc có file parent bên cạnh child. CI checkout chỉ mỗi child hoặc có local repository trống. Vì vậy lỗi `Non-resolvable parent POM` trên CI không có nghĩa Maven đang tìm sai tên: CI có thể **thiếu parent tại cả filesystem lẫn repository được phép truy cập**.
+Your machine may have already run `mvn install` for the parent or has the parent file sitting beside the child. CI may check out only the child or start with an empty local repository. Thus, a `Non-resolvable parent POM` error in CI does not mean Maven is looking up the wrong name: CI may **lack the parent in both the filesystem and any accessible repository**.
 
-Giải pháp tùy cách thiết kế: checkout đúng cấu trúc parent–child, phát hành parent POM lên repository có thể truy cập từ CI, hoặc cấu hình settings/mirror và credentials phù hợp. Không dựa vào local repository cá nhân như một phần của build có thể tái lập.
+The solution depends on the design: check out the full parent–child layout, publish the parent POM to a CI-accessible repository, or configure appropriate settings/mirrors and credentials. Do not rely on a personal local repository as part of a reproducible build.
 
-## 10. Cách chẩn đoán theo từng bước
+## 10. Step-by-Step Troubleshooting
 
-1. **Ghi lại Maven version** với `mvn -version`; thuật toán tìm parent có khác biệt giữa Maven 3 và 4.
-2. **Mở đúng POM con**; xem `<parent>`, ba tọa độ và giá trị `<relativePath>`. Xác định rõ không có phần tử hay phần tử rỗng.
-3. **Tính đường dẫn từ POM con**, không từ thư mục terminal. Kiểm tra file ở đó tồn tại, có `packaging=pom` và GAV đúng hay không.
-4. **Nếu lookup qua repository**, kiểm tra parent GAV đã được install/deploy, repository URL có đúng, settings profile có active và mirror/credentials hoạt động. Với local repository mặc định, kiểm tra đường dẫn tương ứng theo GAV.
-5. **Chạy Maven ở chế độ báo lỗi rõ hơn**, nhưng chỉ sau khi hiểu vị trí POM:
+1. **Record the Maven version** with `mvn -version`; parent lookup behavior has differences between Maven 3 and 4.
+2. **Open the exact child POM**; check `<parent>`, its three coordinates, and `<relativePath>`. Note clearly whether the element is omitted or empty.
+3. **Evaluate the path starting from the child POM**, not from the terminal's working directory. Verify whether the file there exists, has `packaging=pom`, and has the right GAV.
+4. **If looking up via a repository**, check whether the parent GAV has been installed/deployed, whether the repository URL is right, whether settings profiles are active, and whether mirrors/credentials work. For the default local repository, check the directory matching the GAV.
+5. **Run Maven with clearer error output**, but only after verifying POM location:
 
 ~~~bash
 mvn -f app/pom.xml validate -e
 mvn -f app/pom.xml validate -X
 ~~~
 
-`-e` in stack trace khi cần; `-X` in debug log rất dài, hữu ích để xem repository/model resolution. Trong ví dụ, chạy các lệnh từ root `training-parent/`. Khi parent không phân giải được, ngay cả `validate` cũng có thể dừng, vì Maven phải dựng model trước.
+`-e` prints stack traces when needed; `-X` prints very verbose debug logs, helpful for inspecting repository/model resolution. In the example, run these from `training-parent/`. When a parent cannot be resolved, even `validate` will stop because Maven must build the model first.
 
-6. **Sau khi parent phân giải thành công**, kiểm tra POM hiệu lực:
+6. **Once the parent resolves successfully**, inspect the effective POM:
 
 ~~~bash
 mvn -f app/pom.xml help:effective-pom -Doutput=effective-pom.xml
 ~~~
 
-Mở file output thực tế để tìm `groupId`, `version`, `maven.compiler.release` và plugin mà child thừa hưởng. File output có thể được ghi theo thư mục module/cách gọi plugin; không giả định vị trí trước khi xem log. Help Plugin có thể cần Internet trong lần dùng đầu.
+Open the actual output file to verify `groupId`, `version`, `maven.compiler.release`, and plugins inherited by the child. Where the output file is written can depend on the module directory/plugin invocation; do not assume its path without checking the log. The Help Plugin may require internet access on first run.
 
-7. Nếu cần xem cấu hình Maven về repository và active profile, sử dụng `mvn help:effective-settings` trong một Maven project đã dựng được model; khi child còn lỗi phân giải parent, hãy kiểm tra trực tiếp `settings.xml` hoặc chạy goal tại một project độc lập hợp lệ.
+7. If you need to inspect Maven's repository settings and active profiles, run `mvn help:effective-settings` inside a Maven project whose model can already be built; while the child still fails parent resolution, inspect `settings.xml` directly or run the goal in a valid standalone project.
 
-### Bảng lỗi và cách khắc phục
+### Error and Remediation Table
 
-| Lỗi / hiện tượng | Nguyên nhân thường gặp | Xử lý có mục tiêu |
+| Error / Symptom | Common Cause | Targeted Fix |
 | --- | --- | --- |
-| `Non-resolvable parent POM` | Không có parent đúng GAV tại path hoặc repository | Đối chiếu GAV, relativePath, local cache và remote |
-| `parent.relativePath points at wrong local POM` | File tại relativePath là POM khác hoặc sai version | Trỏ đúng file, sửa GAV nếu chủ đích, hoặc bỏ local lookup |
-| `parent.relativePath points at no local POM` | Không có đường dẫn phù hợp hoặc đã dùng relativePath rỗng, kèm lỗi repo | Nếu parent ở checkout, sửa path; nếu parent phát hành, kiểm tra repository |
-| Parent version không đúng dù file tồn tại | `<parent><version>` khác version trong POM local | Đồng bộ version/đường dẫn, không ép Maven chấp nhận POM sai |
-| `Could not find artifact ... :pom:...` | Parent POM chưa install/deploy hoặc repo không chứa version | Install/deploy đúng POM và GAV, cấu hình repository |
-| `401 Unauthorized` / `403 Forbidden` | Repository yêu cầu quyền truy cập | Kiểm tra credentials trong settings, server ID và quyền |
-| `Unknown host` / timeout / TLS error | Mạng, DNS, proxy, chứng chỉ hoặc mirror có vấn đề | Kiểm tra mạng, proxy, CA/JDK và cấu hình repo |
-| Build offline không tìm được parent | Parent chưa có trong local repo và không có POM local được dùng | Chuẩn bị cache hoặc build online, kiểm tra relativePath |
-| Chạy từ thư mục khác tưởng relativePath đổi | Nhầm base path của `relativePath` với working directory | Tính từ POM con; dùng `-f` và đường dẫn nhất quán |
-| Thay parent POM local nhưng không thấy thay đổi | Child dùng `<relativePath/>` hoặc bản parent từ cache | Kiểm tra cách resolve; phát hành version mới khi dùng repo |
-| Build root thành công nhưng child lẻ thất bại | Reactor có đủ parent/module nhưng checkout độc lập không có POM cần thiết | Bảo đảm parent đã phát hành hoặc đường dẫn checkout phù hợp |
-| Build child được nhưng chạy `mvn package` ở root không tạo child JAR | Root chỉ có `<parent>`/packaging POM và không có `<modules>` | Thêm aggregation nếu muốn build module từ root; không nhầm inheritance |
-| Lỗi vòng lặp kế thừa / model không hợp lệ | Parent tham chiếu vòng về child hoặc cấu trúc POM sai | Kiểm tra các `<parent>` liên tiếp và phá vòng phụ thuộc |
+| `Non-resolvable parent POM` | No parent with matching GAV at path or repository | Cross-check GAV, `relativePath`, local cache, and remotes |
+| `parent.relativePath points at wrong local POM` | File at `relativePath` is a different POM or wrong version | Point to right file, update GAV if intentional, or disable local lookup |
+| `parent.relativePath points at no local POM` | Invalid path or empty `relativePath`, plus repository failure | If parent is in checkout, fix path; if published, check repository |
+| Parent version wrong even though file exists | `<parent><version>` differs from local POM's version | Sync version/path; do not try to force Maven to accept a mismatched POM |
+| `Could not find artifact ... :pom:...` | Parent POM not installed/deployed or repo lacks that version | Install/deploy the right POM and GAV; configure repository |
+| `401 Unauthorized` / `403 Forbidden` | Repository requires authentication | Check credentials in settings, server ID, and permissions |
+| `Unknown host` / timeout / TLS error | Network, DNS, proxy, certificate, or mirror issue | Check network, proxy, CA/JDK truststore, and repo config |
+| Offline build cannot find parent | Parent missing from local repo and no usable local POM | Populate cache or build online; check `relativePath` |
+| Running from another directory makes `relativePath` seem broken | Confused `relativePath` base path with working directory | Compute relative to child POM; use `-f` and paths consistently |
+| Edited local parent POM but see no changes | Child uses `<relativePath/>` or cached repository parent | Check resolution mode; publish a new version when using repositories |
+| Root build succeeds, standalone child build fails | Reactor contains parent/modules, but standalone checkout lacks needed POMs | Ensure parent is published or checkout layout includes required files |
+| Child builds, but `mvn package` at root produces no child JAR | Root only serves as `<parent>`/POM packaging and lacks `<modules>` | Add aggregation if wanting to build modules from root; do not confuse with inheritance |
+| Inheritance cycle / invalid model error | Parent circularly references child or malformed POM structure | Trace consecutive `<parent>` tags and break the cycle |
 
-**Không “sửa” bằng cách xóa toàn bộ `~/.m2/repository`** như bước đầu tiên. Việc đó làm mất cache của nhiều dự án, phải tải lại plugin/dependency và không xử lý được lỗi GAV hay `relativePath`. Khoanh vùng chính xác parent artifact, metadata và repository đang dùng trước.
+**Do not "fix" issues by wiping the entire `~/.m2/repository`** as a first step. That destroys caches across projects, forces re-downloading plugins/dependencies, and does not fix GAV or `relativePath` mistakes. Isolate the exact parent artifact, metadata, and active repository first.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-**Câu 1.** Trong `app/pom.xml` không có phần tử `relativePath`. Parent nằm ở đâu nếu cấu trúc là `root/app/pom.xml`?  
-**Đáp án:** Maven 3 thử `root/pom.xml` (tương đương `../pom.xml` tính từ child POM), kiểm tra GAV rồi mới dùng repository khi cần.
+**Question 1.** `app/pom.xml` has no `relativePath` element. Where is the parent expected if the layout is `root/app/pom.xml`?  
+**Answer:** Maven 3 tries `root/pom.xml` (equivalent to `../pom.xml` relative to the child POM), validates GAV, and falls back to repositories if needed.
 
-**Câu 2.** Ghi `<relativePath/>` khác bỏ phần tử ra sao?  
-**Đáp án:** Bỏ phần tử dùng mặc định `../pom.xml`; rỗng bỏ tìm parent filesystem trong Maven 3 và tra theo tọa độ qua repository.
+**Question 2.** How does writing `<relativePath/>` differ from omitting the element?  
+**Answer:** Omitting uses the default `../pom.xml`; empty skips filesystem parent lookup in Maven 3 and resolves by coordinates via repositories.
 
-**Câu 3.** Parent nằm ở `workspace/parent-config/pom.xml`, child ở `workspace/application/pom.xml`. Viết relativePath thế nào?  
-**Đáp án:** `<relativePath>../parent-config/pom.xml</relativePath>`.
+**Question 3.** Parent is at `workspace/parent-config/pom.xml`, child is at `workspace/application/pom.xml`. How do you write `relativePath`?  
+**Answer:** `<relativePath>../parent-config/pom.xml</relativePath>`.
 
-**Câu 4.** Đúng vị trí relativePath nhưng parent `version=2.0.0` trong khi child yêu cầu `1.0.0`. Maven có kế thừa 2.0.0 không?  
-**Đáp án:** Không, file ở đường local không thỏa GAV; Maven cần tìm parent 1.0.0 theo repository hoặc đổi cấu hình child có chủ đích.
+**Question 4.** `relativePath` points to the right file, yet the parent has `version=2.0.0` while the child asks for `1.0.0`. Does Maven inherit 2.0.0?  
+**Answer:** No, the local file fails the GAV check; Maven must find parent 1.0.0 via repositories or you must update the child configuration intentionally.
 
-**Câu 5.** Parent đã được `mvn install` trên laptop, còn CI có local repo trống và `<relativePath/>`. Điều gì xảy ra?  
-**Đáp án:** CI cần tải parent từ một remote repository được cấu hình và có quyền truy cập; nếu không có, phân giải parent thất bại.
+**Question 5.** The parent was `mvn install`ed on a laptop, while CI has an empty local repo and `<relativePath/>`. What happens?  
+**Answer:** CI must download the parent from a configured, accessible remote repository; if unavailable there, parent resolution fails.
 
-**Câu 6.** Root có `<modules>` trỏ tới app, nhưng app không có `<parent>`. App có kế thừa properties của root không?  
-**Đáp án:** Không mặc định. `<modules>` thiết lập aggregation; inheritance cần `<parent>` trong child.
+**Question 6.** Root has `<modules>` pointing to `app`, but `app` has no `<parent>`. Does `app` inherit properties from root?  
+**Answer:** Not by default. `<modules>` sets up aggregation; inheritance requires `<parent>` in the child.
 
-**Câu 7.** Có thể dùng parent POM từ remote nhưng vẫn tham chiếu dependency trong POM con không?  
-**Đáp án:** Có. Parent xác định cấu hình build được kế thừa; dependency của child là các artifact phục vụ compile/runtime/test. Hai cơ chế có mục đích khác nhau.
+**Question 7.** Can a project use a parent POM from a remote repository while still referencing dependencies in the child POM?  
+**Answer:** Yes. The parent defines inheritable build configuration; the child's dependencies are artifacts for compile/runtime/test. The two mechanisms serve different purposes.
 
-## 12. Checklist khi cấu hình parent cho dự án thực tế
+## 12. Checklist When Configuring a Parent in Real Projects
 
-- Parent POM có packaging `pom` và tọa độ **groupId:artifactId:version** ổn định, có thể kiểm tra rõ ràng.
-- Child khai báo chính xác ba tọa độ trong `<parent>`, không cố dùng `relativePath` để thay thế.
-- Nếu parent nằm trong cùng checkout, dùng `../pom.xml` mặc định hoặc path tùy chỉnh **tính từ child POM**.
-- Nếu parent được phát hành độc lập, cân nhắc `<relativePath/>` để tránh chọn nhầm parent trong filesystem, và bảo đảm repo có bản POM đã phát hành.
-- Không nhầm `relativePath` với `<modules>`, dependency path, hay đường dẫn local Maven repository.
-- Kiểm tra build độc lập trên CI/môi trường sạch: parent phải có trong đúng checkout hoặc repository/mirror truy cập được; không phụ thuộc cache cá nhân.
-- Khi thay đổi parent đã phát hành, cập nhật version và theo dõi compatibility; không dựa vào việc ghi đè release cũ.
-- Sau khi phân giải thành công, xem effective POM để xác nhận các properties, dependencyManagement/pluginManagement và cấu hình kế thừa thực sự có hiệu lực.
+- The parent POM has `pom` packaging and stable, clearly verifiable **groupId:artifactId:version** coordinates.
+- The child declares the exact three coordinates in `<parent>`, without trying to use `relativePath` as a substitute.
+- If the parent lives in the same checkout, use the default `../pom.xml` or a custom path **relative to the child POM**.
+- If the parent is published independently, consider `<relativePath/>` to avoid picking up an unintended parent on the filesystem, and ensure the repository holds the published POM.
+- Do not confuse `relativePath` with `<modules>`, dependency paths, or the local Maven repository path.
+- Test standalone builds on CI/clean environments: the parent must exist in the checkout or an accessible repository/mirror; do not rely on personal local caches.
+- When changing a published parent, bump the version and track compatibility; do not rely on overwriting an old release.
+- After resolution succeeds, inspect the effective POM to confirm that inherited properties, `dependencyManagement`/`pluginManagement`, and configuration are actually active.
 
-## Tài liệu chính thức
+## Official Documentation
 
-1. [Apache Maven — POM Reference: Inheritance và relativePath](https://maven.apache.org/pom.html)
+1. [Apache Maven — POM Reference: Inheritance and relativePath](https://maven.apache.org/pom.html)
 2. [Apache Maven — Introduction to the POM](https://maven.apache.org/guides/introduction/introduction-to-the-pom.html)
 3. [Apache Maven — Parent model, Maven 3](https://maven.apache.org/ref/3-LATEST/xref/org/apache/maven/model/Parent.html)
 4. [Apache Maven — Setting up Multiple Repositories](https://maven.apache.org/guides/mini/guide-multiple-repositories.html)
 5. [Apache Maven — Using Mirrors for Repositories](https://maven.apache.org/guides/mini/guide-mirror-settings.html)
-6. [Apache Maven — Configuring Maven và localRepository](https://maven.apache.org/guides/mini/guide-configuring-maven.html)
+6. [Apache Maven — Configuring Maven and localRepository](https://maven.apache.org/guides/mini/guide-configuring-maven.html)
 7. [Apache Maven Help Plugin — effective-pom](https://maven.apache.org/plugins/maven-help-plugin/effective-pom-mojo.html)

@@ -1,177 +1,177 @@
-# Chạy kiểm tra phù hợp sau từng bước có ý nghĩa
+# Running Appropriate Checks After Every Meaningful Step
 
-Một nhóm phát triển quyết định tái cấu trúc lớp tính phí giao hàng vì quy tắc bị trộn với việc xử lý đơn hàng. Lập trình viên đổi tên một số phương thức, tách logic vào lớp mới, thay cách khởi tạo service rồi chạy **toàn bộ test một lần ở cuối**. Khi nhiều ca kiểm thử thất bại, rất khó xác định bước nào đã làm thay đổi hành vi. Người sửa có thể phải lần lại cả một chuỗi chỉnh sửa lớn, trong khi mỗi thay đổi riêng lẻ vốn khá đơn giản.
+A development team decides to refactor a shipping-fee calculation class because rules are tangled with order processing. Developers rename several methods, extract logic into a new class, change how services are instantiated, and then run **all tests once at the end**. When multiple test cases fail, it is very hard to pinpoint which step altered behavior. The author may have to trace back through a long chain of edits, even though each individual edit was simple.
 
-Một cách khác là thực hiện những **bước nhỏ có ý nghĩa**, sau mỗi bước chạy **kiểm tra phù hợp với phạm vi và rủi ro**. Khi test đỏ, ta biết lỗi có thể xuất hiện ở khoảng thay đổi gần nhất. Khi test xanh, ta có thêm bằng chứng rằng một phần hợp đồng vẫn được giữ nguyên. Việc này giúp refactor dễ kiểm soát mà không phải chờ chạy bộ kiểm thử toàn hệ thống sau từng dòng mã.
+An alternative is taking **small, meaningful steps**, running **checks matched to the scope and risk** after each step. When tests turn red, the bug likely lies in the most recent edit. When tests stay green, you gain incremental evidence that part of the contract remains intact. This keeps refactoring controlled without waiting for a full system suite after every single line.
 
-Trong chương **Tái cấu trúc** của `CODE_QUALITY_FUNDAMENTALS`, bài học này tập trung vào cách lựa chọn và tổ chức kiểm tra trong quá trình refactoring: **biên dịch, kiểm thử đơn vị, tích hợp, hợp đồng, toàn hệ thống, phân tích tĩnh và những phép đo chuyên biệt**. Mục tiêu của module là hiểu những thuộc tính làm mã nguồn **đáng tin cậy, dễ hiểu và dễ thay đổi**; một vòng lặp refactor có kiểm chứng giúp duy trì các thuộc tính đó khi cấu trúc bên trong thay đổi.
+In the **Refactoring** chapter of `CODE_QUALITY_FUNDAMENTALS`, this lesson focuses on selecting and structuring checks during refactoring: **compilation, unit tests, integration, contract, end-to-end, static analysis, and specialized measurements**. The module's goal is understanding the properties that make source code **reliable, understandable, and easy to change**; a verified refactoring loop sustains those properties while internal structure shifts.
 
-Sau bài học, bạn có thể định nghĩa một bước refactor có ý nghĩa, thiết lập baseline đáng tin cậy, chọn kiểm tra theo thay đổi, dừng và chẩn đoán khi kết quả đỏ, tổ chức các đợt kiểm tra rộng hơn tại mốc phù hợp và giải thích **điều một lần kiểm tra xanh thực sự chứng minh**.
+After this lesson, you will be able to define a meaningful refactoring step, establish a reliable baseline, pick checks matching each change, pause and diagnose when checks turn red, schedule broader checks at key milestones, and explain **what a green check actually proves**.
 
-## 1. Refactoring là thay cấu trúc, không tự ý đổi hợp đồng hành vi
+## 1. Refactoring Changes Structure, Never Arbitrarily Changing Behavioral Contracts
 
-**Refactoring (tái cấu trúc)** là thay đổi cấu trúc nội bộ của mã để cải thiện khả năng đọc, bảo trì hoặc thiết kế **mà không cố ý thay đổi hành vi bên ngoài đang được cam kết**.
+**Refactoring** means altering internal code structure to improve readability, maintainability, or design **without intentionally changing committed external behavior**.
 
-Những thay đổi thường được xem là refactor:
+Changes typically considered refactorings:
 
-- Đổi tên một biến hoặc phương thức cho rõ nghĩa, giữ tương thích với nơi dùng liên quan.
-- Trích xuất một phép tính vào phương thức thuần.
-- Chuyển quy tắc nghiệp vụ từ controller sang service phù hợp.
-- Thay hai bản sao cùng chính sách bằng một lớp chính sách có chủ sở hữu rõ.
-- Chia một lớp quá nhiều trách nhiệm thành các thành phần có hợp đồng nhỏ hơn.
+- Renaming a variable or method for clarity while maintaining compatibility with callers.
+- Extracting a calculation into a pure method.
+- Moving business rules from controllers into appropriate services.
+- Replacing two copies of the same policy with one clearly owned policy class.
+- Splitting an over-burdened class into components with narrower contracts.
 
-Những thay đổi **không còn là refactor thuần túy** nếu cố ý đổi hành vi:
+Changes that are **no longer pure refactorings** if they intentionally alter behavior:
 
-- Thay ngưỡng miễn phí vận chuyển từ 300.000 thành 350.000 VND.
-- Đổi phản hồi HTTP `404` thành `403` khi hợp đồng công khai chưa cho phép.
-- Cho phép hủy đơn ở trạng thái trước đây bị từ chối.
-- Thay thứ tự lưu đơn và gửi xác nhận dẫn đến thời điểm/tác dụng phụ khác.
+- Raising the free-shipping threshold from 300,000 to 350,000 VND.
+- Changing an HTTP `404` response to `403` without public contract authorization.
+- Allowing order cancellation in a status previously rejected.
+- Reordering order persistence and confirmation sending in a way that alters timing/side effects.
 
-Một pull request có thể gồm cả refactor và thay đổi chức năng, nhưng nên **tách chúng thành những bước dễ phân biệt**. Khi test thất bại, ta cần biết đó là lỗi ngoài ý muốn của refactor hay thay đổi mong đợi theo yêu cầu mới.
+A pull request can contain both refactoring and functional changes, yet you should **separate them into clearly distinguishable steps**. When a test fails, you need to know whether it is an unintended refactoring bug or expected behavior under a new requirement.
 
-### 1.1. “Giữ nguyên hành vi” gồm những gì?
+### 1.1. What Does "Preserving Behavior" Include?
 
-Hành vi quan sát được không chỉ là giá trị trả về. Tùy hợp đồng API, cần bảo vệ:
+Observable behavior is not just return values. Depending on the API contract, protect:
 
-| Khía cạnh | Ví dụ cần giữ |
+| Aspect | Examples to Preserve |
 | --- | --- |
-| **Giá trị và công thức** | Phí tại hai phía ngưỡng 300.000 VND |
-| **Lỗi và điều kiện từ chối** | Tổng tiền âm tiếp tục bị từ chối đúng loại lỗi đã cam kết |
-| **Tác dụng phụ** | Không gửi email hai lần; không ghi đơn khi kiểm tra thất bại |
-| **Thứ tự thực thi** | Lưu dữ liệu thành công trước khi công bố sự kiện |
-| **Trạng thái** | Chuyển trạng thái hợp lệ và bất biến được duy trì |
-| **Hợp đồng API** | Tên trường JSON, mã trạng thái, nghĩa của giá trị |
-| **Quyền và bảo mật** | Không xuất hiện đường truy cập bỏ qua phân quyền |
-| **Tài nguyên** | Connection/stream được đóng hoặc trả đúng vòng đời |
-| **Đồng thời** | Các lời gọi chồng lấn vẫn giữ bất biến nghiệp vụ |
-| **Đặc tính phi chức năng đã cam kết** | Ngưỡng độ trễ, bộ nhớ hoặc khả năng chịu tải quan trọng |
+| **Values and formulas** | Fees on both sides of the 300,000 VND threshold |
+| **Errors and rejection conditions** | Negative totals continue throwing the committed error type |
+| **Side effects** | No duplicate emails; no order persisted when validation fails |
+| **Execution order** | Persist data successfully before publishing events |
+| **State** | Valid state transitions and invariants maintained |
+| **API contracts** | JSON field names, status codes, value semantics |
+| **Permissions and security** | No new path bypassing authorization |
+| **Resources** | Connections/streams closed or returned cleanly per lifecycle |
+| **Concurrency** | Overlapping calls still maintain business invariants |
+| **Committed non-functional properties** | Critical latency, memory, or throughput limits |
 
-Không phải lúc nào cũng cần chạy mọi loại test để bảo vệ tất cả hàng trên. **Loại kiểm tra phải tương ứng với phần hành vi mà bước refactor có khả năng ảnh hưởng.**
+You do not always need to run every test type to guard all rows above. **Check types must match the parts of behavior a refactoring step can affect.**
 
-## 2. Thế nào là “một bước có ý nghĩa”?
+## 2. What Is a "Meaningful Step"?
 
-Một bước refactor có ý nghĩa là **một thay đổi đủ nhỏ để hiểu được ý định và xác định phạm vi tác động, nhưng đủ hoàn chỉnh để kiểm chứng một hợp đồng cụ thể**.
+A meaningful refactoring step is **a change small enough to grasp its intent and impact scope, yet complete enough to verify a concrete contract**.
 
-Ví dụ:
+Examples:
 
-- Trích xuất điều kiện tính phí thành `shippingFeeVnd(...)`, cập nhật nơi gọi và kiểm tra kết quả.
-- Đưa điều kiện ấy sang `ShippingFeePolicy`, cập nhật constructor/caller, biên dịch và chạy test liên quan.
-- Thay repository giả bằng adapter JDBC, rồi chạy test tích hợp về truy vấn.
-- Chuyển một chuỗi thao tác đồng bộ sang `CompletableFuture`, rồi kiểm tra thứ tự, lỗi và kết quả bất đồng bộ.
+- Extract fee condition into `shippingFeeVnd(...)`, update call sites, and verify outputs.
+- Move that condition into `ShippingFeePolicy`, update constructors/callers, compile, and run relevant tests.
+- Swap a fake repository for a JDBC adapter, then run query integration tests.
+- Convert a synchronous sequence to `CompletableFuture`, then test ordering, errors, and async outcomes.
 
-Ngược lại, **gõ một dấu chấm phẩy** chưa phải một bước độc lập đáng chạy cả hệ thống test. Một đoạn mã chưa biên dịch xong cũng không phải mốc thích hợp để kết luận chất lượng.
+Conversely, **typing a single semicolon** is not a standalone step worth running system suites. Half-written code that fails to compile is not a valid quality milestone either.
 
-Có thể dùng ba câu hỏi để chọn kích thước bước:
+Three questions help size steps:
 
-1. **Mục tiêu thay đổi có thể diễn đạt bằng một câu không?** Ví dụ “trích xuất quy tắc phí mà không đổi công thức”.
-2. **Có thể kiểm tra bước đó bằng bằng chứng rõ không?** Compile, test kết quả biên, test hợp đồng?
-3. **Nếu kiểm tra đỏ, có thể khoanh vùng vào thay đổi vừa làm không?**
+1. **Can the goal be stated in one sentence?** E.g., "extract fee rule without altering formula."
+2. **Can the step be verified with clear evidence?** Compile, boundary output tests, contract tests?
+3. **If checks turn red, can the fault be isolated to the edit just made?**
 
-Nếu sau một bước bạn phải giải thích “đã đổi 12 thứ liên quan nên chưa biết lỗi ở đâu”, bước đó có thể quá lớn.
+If after one step you must explain "I changed 12 related things so I'm not sure where the bug is", that step was likely too big.
 
-### 2.1. Vòng lặp ngắn và có điểm dừng
+### 2.1. Short Loop With Stopping Points
 
 ```mermaid
 flowchart TD
-    A["Xác định một thay đổi cấu trúc nhỏ"] --> B["Sửa mã trong phạm vi rõ"]
-    B --> C["Chạy kiểm tra phù hợp"]
-    C --> D{"Kết quả đạt?"}
-    D -->|"Không"| E["Dừng mở rộng thay đổi; tìm nguyên nhân"]
-    E --> F["Sửa hoặc hoàn tác bước vừa làm"]
+    A["Identify one small structural change"] --> B["Edit code within clear scope"]
+    B --> C["Run appropriate checks"]
+    C --> D{"Passed?"}
+    D -->|"No"| E["Stop expanding changes; find root cause"]
+    E --> F["Fix or revert the step just taken"]
     F --> C
-    D -->|"Có"| G["Xem diff, ghi nhận checkpoint"]
-    G --> H{"Còn bước refactor?"}
-    H -->|"Có"| A
-    H -->|"Không"| I["Chạy kiểm tra rộng, review và hoàn tất"]
+    D -->|"Yes"| G["Review diff, record checkpoint"]
+    G --> H{"More refactoring steps?"}
+    H -->|"Yes"| A
+    H -->|"No"| I["Run broad checks, review, and finish"]
 ```
 
-**Điểm quan trọng:** Khi một kiểm tra liên quan thất bại, không nên tiếp tục thêm hàng loạt refactor rồi hy vọng mọi thứ sẽ xanh ở cuối. Hãy xác định nguyên nhân trước khi làm thay đổi vùng lỗi thêm lớn.
+**Crucial point:** When a relevant check fails, do not keep piling on more refactorings hoping everything turns green at the end. Find the cause before enlarging the broken area.
 
-“Ghi nhận checkpoint” có thể là một commit nhỏ, một thay đổi được lưu rõ trong lịch sử làm việc hoặc một mốc dễ hoàn tác. Không cần tạo commit sau từng lần đổi tên biến, nhưng nên có các mốc có thể hiểu và phục hồi.
+"Recording a checkpoint" can be a small commit, a clearly saved working state, or an easy-to-revert milestone. You do not need to commit every variable rename, yet keep understandable, recoverable checkpoints.
 
-## 3. Thiết lập baseline trước khi bắt đầu
+## 3. Establish a Baseline Before Starting
 
-**Baseline** là trạng thái và kết quả kiểm chứng ban đầu mà ta có thể so sánh với các bước sau.
+A **baseline** is the initial state and verification result against which later steps are compared.
 
-Trước khi refactor, nên xác định:
+Before refactoring, determine:
 
-- Mã hiện có **biên dịch được không**?
-- Những test liên quan **đang xanh, đỏ hay bị bỏ qua**?
-- Các quy tắc hành vi hiện hành là gì, đặc biệt ở giá trị biên và đường lỗi?
-- Có kiểm tra tích hợp hoặc môi trường nào cần chuẩn bị không?
-- Có cảnh báo hoặc lỗi phân tích tĩnh **đã tồn tại từ trước** không?
-- Những thành phần nào sẽ bị ảnh hưởng khi thay cấu trúc?
+- Does current code **compile**?
+- Which relevant tests are **green, red, or skipped**?
+- What are active behavioral rules, especially at boundary values and error paths?
+- Are integration checks or environments needed?
+- Are there **pre-existing** static analysis warnings or errors?
+- Which components will structural changes affect?
 
-### 3.1. Vì sao baseline đỏ làm khó đánh giá?
+### 3.1. Why Does a Red Baseline Complicate Evaluation?
 
-Giả sử trước khi refactor đã có một integration test thỉnh thoảng timeout. Sau khi trích xuất một phương thức, test đó lại đỏ. Nếu không có baseline, rất dễ kết luận lỗi vừa được đưa vào; cũng có thể sai lầm ngược lại: bỏ qua lỗi mới vì “test này vốn flaky”.
+Suppose an integration test occasionally timed out before refactoring. After extracting a method, that test fails again. Without a baseline, it is easy to blame the new edit; or make the opposite mistake: ignoring a real new bug because "that test is flaky anyway".
 
-Vì vậy, cần ghi nhận **tên test, loại lỗi, mức ổn định, cấu hình và commit**. Nếu kiểm tra cần thiết vốn đang đỏ, phải xác định cách làm rõ hoặc cô lập nguyên nhân trước khi dựa vào kết quả của nó. Không thể kết luận refactor an toàn chỉ từ một test đã mất khả năng phát tín hiệu.
+Therefore, record **test names, failure types, stability, configuration, and commit**. If a critical check is already red, isolate or clarify its cause before relying on its signal. You cannot conclude a refactoring is safe from a test that lost signal fidelity.
 
-### 3.2. Kiểm thử đặc trưng cho mã cũ
+### 3.2. Characterization Tests for Legacy Code
 
-Với mã legacy thiếu tài liệu, có thể viết **characterization tests** để ghi nhận hành vi quan sát được trước khi đổi cấu trúc. Ví dụ:
+For under-documented legacy code, write **characterization tests** capturing observed behavior before restructuring. Examples:
 
-- Tại `subtotalVnd = 299_999`, phí là bao nhiêu?
-- Khi `subtotalVnd = 300_000`, điều kiện có bao gồm ngưỡng không?
-- `vip = true` có làm phí bằng 0 không?
-- Khi tổng tiền âm, API trả giá trị hay ném exception?
-- Khi một thành phần phụ thuộc lỗi, bên gọi có phát sinh tác dụng phụ nào không?
+- At `subtotalVnd = 299_999`, what is the fee?
+- At `subtotalVnd = 300_000`, does the condition include the threshold?
+- Does `vip = true` set the fee to 0?
+- When subtotal is negative, does the API return a value or throw an exception?
+- When a dependency fails, does the caller produce any side effects?
 
-**Cảnh báo:** Characterization test có thể ghi nhận cả **bug hiện tại**. Trước khi coi một hành vi là hợp đồng cần giữ, cần đối chiếu với yêu cầu và người sở hữu nghiệp vụ. Nếu một hành vi sai cần được sửa, tách việc sửa bug khỏi refactor và cập nhật test theo kỳ vọng đúng.
+**Warning:** Characterization tests can capture **existing bugs**. Before treating a behavior as a contract to preserve, cross-check requirements and business owners. If buggy behavior needs fixing, separate the bug fix from refactoring and update tests to right expectations.
 
-## 4. Chọn kiểm tra theo phạm vi thay đổi, không theo thói quen
+## 4. Choose Checks by Change Scope, Not Habit
 
-Không có một bộ lệnh duy nhất tối ưu cho mọi bước refactor. Cách chọn tốt là nhìn vào **bán kính tác động** và **loại rủi ro**.
+No single command set is optimal for every refactoring step. Pick checks based on **blast radius** and **risk type**.
 
-| Bước thay đổi | Kiểm tra ngay sau bước | Kiểm tra bổ sung tại mốc thích hợp |
+| Change Step | Immediate Check After Step | Supplementary Check at Appropriate Milestone |
 | --- | --- | --- |
-| Đổi tên biến local, trích xuất biểu thức thuần | Compile + unit test trực tiếp, xem diff | Test rộng trước merge nếu có liên quan |
-| Đổi chữ ký phương thức hoặc constructor | Compile những caller liên quan + unit test | Integration/contract nếu là API dùng bên ngoài module |
-| Trích xuất policy tính phí | Unit test giá trị biên, lỗi và consumer | Integration test xác minh cách lắp ghép thực |
-| Thay adapter JDBC hoặc cách quản lý transaction | Integration test với database đại diện | Test concurrent update, migration, system test liên quan |
-| Đổi DTO/serialization hoặc mapping lỗi HTTP | Kiểm tra compile + contract test | Integration/E2E cho luồng tiêu thụ API |
-| Đổi thứ tự thao tác hoặc chuyển sang bất đồng bộ | Test thứ tự, lỗi, cancellation và tác dụng phụ | Integration/concurrency/system test theo rủi ro |
-| Refactor xử lý đường dẫn, upload, phân quyền | Test validation/authorization, kiểm tra tĩnh phù hợp | Security/integration test ở ranh giới thật |
-| Tối ưu cache, thuật toán hoặc phân trang | Unit test hành vi và trường hợp biên | Benchmark/profiling với dữ liệu đại diện, test tải nếu cần |
-| Chuyển ownership của stream/connection/executor | Test close/shutdown trên thành công và lỗi | Integration, metrics pool/thread/handle |
-| Chỉnh cấu hình hoặc dependency được load runtime | Build và kiểm tra cấu hình/khởi động | Smoke test trên môi trường mục tiêu |
+| Rename local variable, extract pure expression | Compile + direct unit tests, read diff | Broad tests pre-merge if relevant |
+| Change method or constructor signature | Compile affected callers + unit tests | Integration/contract if public cross-module API |
+| Extract fee policy | Unit tests for boundaries, errors, consumers | Integration tests verifying real wiring |
+| Swap JDBC adapter or transaction handling | Integration tests against representative DB | Concurrent update, migration, related system tests |
+| Change DTO/serialization or HTTP error mapping | Compile + contract tests | Integration/E2E for API consumption flows |
+| Reorder operations or convert to async | Tests for ordering, errors, cancellation, side effects | Integration/concurrency/system tests per risk |
+| Refactor path handling, uploads, authorization | Validation/authorization tests, fitting static checks | Security/integration tests at real boundaries |
+| Optimize cache, algorithm, or pagination | Behavioral unit tests and edge cases | Benchmarks/profiling on representative data, load tests if needed |
+| Transfer ownership of stream/connection/executor | Close/shutdown tests on success and error | Integration, pool/thread/handle metrics |
+| Adjust runtime-loaded config or dependencies | Build and config/startup checks | Smoke tests in target environment |
 
-**Biên dịch thường là bước rẻ và hữu ích**, nhưng không kiểm tra được sai công thức, lỗi SQL, thứ tự bất đồng bộ hoặc quyền truy cập. Ngược lại, chạy E2E đầy đủ sau một lần trích xuất helper nhỏ có thể tốn nhiều thời gian mà không cho thêm bằng chứng tương xứng.
+**Compiling is cheap and helpful**, yet it catches neither wrong formulas, SQL mistakes, async ordering bugs, nor permission leaks. Conversely, running full E2E after every small helper extraction wastes time without proportional evidence.
 
-### 4.1. Hai vòng kiểm tra bổ sung nhau
+### 4.1. Two Complementary Verification Loops
 
-Có thể chia kiểm tra thành:
+Checks can be split into:
 
-- **Vòng nhanh (inner loop):** compiler, unit test tập trung, linter/format hoặc phân tích tĩnh gần vùng thay đổi. Dùng sau từng bước có ý nghĩa để có phản hồi sớm.
-- **Vòng rộng (outer loop):** nhiều unit test hơn, integration/contract tests, E2E trọng yếu, kiểm tra hiệu năng hoặc an ninh khi phù hợp. Dùng tại mốc thay đổi ranh giới, trước merge, trước release và trong CI theo chính sách.
+- **Inner loop (fast):** compiler, focused unit tests, linters/formatters, or static checks near the edit. Run after each meaningful step for quick feedback.
+- **Outer loop (broad):** broader unit suites, integration/contract tests, key E2E flows, performance or security checks when relevant. Run at boundary milestones, before merge, before release, and in CI per policy.
 
 ```mermaid
 flowchart LR
-    STEP["Bước refactor nhỏ"] --> FAST["Kiểm tra nhanh<br/>compile + test liên quan"]
-    FAST --> CHECK{"Đạt?"}
-    CHECK -->|"Không"| FIX["Khoanh vùng và sửa"]
+    STEP["Small refactoring step"] --> FAST["Fast checks<br/>compile + relevant tests"]
+    FAST --> CHECK{"Passed?"}
+    CHECK -->|"No"| FIX["Isolate and fix"]
     FIX --> FAST
-    CHECK -->|"Có"| NEXT["Bước tiếp theo"]
-    NEXT --> MILESTONE["Mốc ranh giới / chuẩn bị merge"]
-    MILESTONE --> BROAD["Bộ test rộng và kiểm tra chuyên biệt"]
+    CHECK -->|"Yes"| NEXT["Next step"]
+    NEXT --> MILESTONE["Boundary milestone / ready to merge"]
+    MILESTONE --> BROAD["Broad test suite and specialized checks"]
 ```
 
-**Vòng nhanh không thay thế vòng rộng.** Nó giúp phát hiện lỗi gần nơi phát sinh; vòng rộng phát hiện sự tương tác giữa nhiều thành phần mà kiểm tra cục bộ không quan sát được.
+**The inner loop does not replace the outer loop.** It catches bugs close to where they arose; the outer loop catches multi-component interactions invisible to local tests.
 
-## 5. Ví dụ Java 17 xuyên suốt: tách quy tắc phí giao hàng từng bước
+## 5. Running Java 17 Example: Extracting Shipping Fee Rules Step by Step
 
-Giả sử một ứng dụng báo giá có quy tắc:
+Suppose a quoting app has these rules:
 
-- Khách VIP được miễn phí giao hàng.
-- Khách thường có tổng tiền hàng từ **300.000 VND** được miễn phí.
-- Khách thường có tổng tiền hàng dưới ngưỡng phải trả **30.000 VND**.
-- Tổng tiền hàng âm là không hợp lệ.
-- Phương thức trả **tổng tiền hàng cộng phí**; chưa lưu đơn hoặc thực hiện thanh toán.
+- VIP customers get free shipping.
+- Regular customers with merchandise subtotal from **300,000 VND** get free shipping.
+- Regular customers below threshold pay **30,000 VND**.
+- Negative subtotal is invalid.
+- The method returns **subtotal plus fee**; no order persistence or payment yet.
 
-Ta muốn tách chính sách phí ra khỏi lớp tính tổng để sau này có thể kiểm thử và tái sử dụng. **Mục đích là tái cấu trúc, không đổi bất kỳ ngưỡng hay điều kiện nghiệp vụ nào.**
+We want to extract the fee policy out of the total-calculation class so it can be tested and reused later. **The goal is refactoring, without changing any business thresholds or conditions.**
 
-### 5.1. Trạng thái ban đầu
+### 5.1. Initial State
 
 ```java
 final class QuoteTotals {
@@ -191,9 +191,9 @@ final class QuoteTotals {
 }
 ```
 
-Lớp này nhỏ, nhưng một tính năng mới có thể cần dùng cùng chính sách phí ở checkout. Ta chưa vội thay đổi hai luồng; trước hết hãy **bảo vệ hành vi hiện tại**.
+The class is small, yet a new feature may need the same fee policy in checkout. Do not rush to edit both flows yet; first **protect existing behavior**.
 
-### 5.2. Bước 0 — Ghi nhận baseline và thêm test biên
+### 5.2. Step 0 — Establish Baseline and Add Boundary Tests
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -234,21 +234,21 @@ class QuoteTotalsTest {
 }
 ```
 
-Các test JUnit 5 xác nhận **đường thành công, ranh giới và lỗi đầu vào**. Việc kiểm tra nội dung exception trong ví dụ thể hiện ta muốn giữ đúng một thông điệp hiện hữu. Trong dự án thật, chỉ nên khóa chặt thông điệp nếu nó là một phần hợp đồng cần giữ; nhiều API chỉ cam kết mã lỗi hoặc kiểu exception.
+JUnit 5 tests confirm **happy path, boundary, and input errors**. Asserting the exception message in this example reflects wanting to keep the exact existing message. In real projects, lock messages only if part of a committed contract; many APIs commit only error codes or exception types.
 
-**Kiểm tra phù hợp tại mốc này:** compile dự án/những nguồn liên quan và chạy `QuoteTotalsTest`. Nếu baseline thất bại vì hành vi hiện tại đã khác, cần tìm hiểu trước khi trích xuất.
+**Appropriate check at this point:** compile the project/relevant sources and run `QuoteTotalsTest`. If the baseline fails because current behavior already differs, investigate before extracting.
 
-Ví dụ trong **dự án Gradle có cấu hình JUnit 5 và test filter phù hợp**, một lệnh minh họa là:
+For example, in a **Gradle project configured with JUnit 5 and suitable test filters**, an illustrative command is:
 
 ```bash
 ./gradlew test --tests '*QuoteTotalsTest'
 ```
 
-Đây là **lệnh tham khảo trong nội dung học**, không phải lệnh đã chạy trên repository của bài. Nếu dự án dùng Maven hoặc một cấu trúc build khác, dùng lệnh tương ứng. Không nên suy đoán cấu hình build chỉ từ tên folder.
+This is a **reference command for study**, not a command executed on a repository in this lesson. If your project uses Maven or another build layout, run its equivalent. Never guess build setups from folder names alone.
 
-### 5.3. Bước 1 — Trích xuất phương thức thuần trong cùng lớp
+### 5.3. Step 1 — Extract a Pure Method Inside the Same Class
 
-Trước khi tạo một lớp mới, ta có thể tách quyết định phí thành một phương thức riêng:
+Before creating a new class, separate the fee decision into its own method:
 
 ```java
 final class QuoteTotals {
@@ -270,21 +270,21 @@ final class QuoteTotals {
 }
 ```
 
-**Phạm vi thay đổi:**
+**Change scope:**
 
-- Logic điều kiện chuyển từ thân `totalVnd` sang một helper private.
-- Không đổi ngưỡng, mức phí, thứ tự kiểm tra tổng âm hay kiểu kết quả.
-- Chưa đổi constructor, dependency, cơ sở dữ liệu hay API công khai.
+- Conditional logic moves from `totalVnd` body into a private helper.
+- No changes to threshold, fee rate, negative-subtotal validation order, or return type.
+- No changes to constructors, dependencies, database, or public API.
 
-**Kiểm tra phù hợp:** compile + chạy lại `QuoteTotalsTest`; sau đó xem diff để xác nhận không vô tình sửa `>=` thành `>`.
+**Appropriate checks:** compile + re-run `QuoteTotalsTest`; then inspect the diff to verify `>=` did not accidentally flip to `>`.
 
-Nếu test ở `300_000` thất bại, lỗi được khoanh vùng ngay trong bước vừa trích xuất. Không cần đợi thêm nhiều refactor mới điều tra.
+If the `300_000` test fails, the bug is immediately isolated to the extraction just performed. No need to wait through more refactorings to investigate.
 
-**Bằng chứng sau bước 1:** Trong phạm vi những đầu vào được kiểm thử, việc trích xuất vẫn giữ các kết quả đã quan sát. Nó chưa chứng minh mọi giá trị `long` đều tương đương, và chưa kiểm tra bất kỳ thay đổi liên module nào.
+**Evidence after Step 1:** Within tested inputs, extraction preserved observed results. It has not proven equivalence across all `long` values, nor checked any cross-module changes.
 
-### 5.4. Bước 2 — Chuyển chính sách sang một lớp riêng
+### 5.4. Step 2 — Move Policy Into a Dedicated Class
 
-Tiếp theo, tạo `ShippingFeePolicy`:
+Next, create `ShippingFeePolicy`:
 
 ```java
 final class ShippingFeePolicy {
@@ -300,7 +300,7 @@ final class ShippingFeePolicy {
 }
 ```
 
-Để lớp tính tổng dùng chính sách mới mà vẫn giữ cách khởi tạo cũ:
+Have the total calculator use the new policy while retaining the old constructor:
 
 ```java
 import java.util.Objects;
@@ -323,22 +323,22 @@ final class QuoteTotals {
 }
 ```
 
-Ở phiên bản này:
+In this version:
 
-- `QuoteTotals.totalVnd` tiếp tục nhận `long` và `boolean`, trả `long`; constructor không tham số vẫn còn.
-- `ShippingFeePolicy` sở hữu quy tắc kiểm tra tổng âm và tính phí.
-- `QuoteTotals` chỉ phối hợp chính sách với phép cộng tổng.
-- Khi tổng tiền âm, chính sách ném exception **trước khi** phép cộng diễn ra, như phiên bản đầu.
-- Tên lớp và phương thức trở nên có trách nhiệm rõ hơn nhưng **đã có thay đổi về cách lắp ghép object**.
+- `QuoteTotals.totalVnd` still takes `long` and `boolean` and returns `long`; the no-arg constructor stays.
+- `ShippingFeePolicy` owns negative-subtotal checking and fee calculation.
+- `QuoteTotals` coordinates the policy with total addition.
+- When subtotal is negative, the policy throws **before** addition occurs, matching the initial version.
+- Class and method names clarify responsibilities, yet **object wiring has changed**.
 
-**Kiểm tra ngay sau bước 2:**
+**Immediate checks after Step 2:**
 
-1. Compile để tìm nơi gọi hoặc import chưa hợp lệ.
-2. Chạy `QuoteTotalsTest` để xác nhận hợp đồng cũ.
-3. Thêm/chạy `ShippingFeePolicyTest` trực tiếp cho quy tắc mới.
-4. Nếu thay đổi thêm cấu hình dependency injection của ứng dụng, cần kiểm tra cách lắp ghép ở mức component/integration phù hợp.
+1. Compile to spot invalid call sites or imports.
+2. Run `QuoteTotalsTest` to verify the old contract.
+3. Add/run `ShippingFeePolicyTest` directly for the new rule.
+4. If the edit changed application DI configuration, check assembly at the appropriate component/integration level.
 
-Một bài test trực tiếp cho chính sách:
+Direct policy test:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -364,11 +364,11 @@ class ShippingFeePolicyTest {
 }
 ```
 
-**Chú ý về tổ chức mã:** Ba phiên bản `QuoteTotals` ở các bước 0, 1, 2 là **những lát cắt theo thời gian**, không phải ba định nghĩa cùng đặt vào một package. Khi thực hành, chỉ giữ **phiên bản hiện tại** của lớp và các test tương ứng.
+**Note on code organization:** The three versions of `QuoteTotals` in steps 0, 1, and 2 are **snapshots over time**, not three definitions placed together in one package. When practicing, keep only the **current version** of the class and matching tests.
 
-### 5.5. Bước 3 — Cho thêm consumer dùng chung chính sách
+### 5.5. Step 3 — Connect Another Consumer to the Shared Policy
 
-Giả sử checkout cũng cần cùng chính sách và trước đây tự sao chép ngưỡng. Ta đưa phần phụ thuộc chung vào một constructor:
+Suppose checkout needs the same policy and previously duplicated the threshold. Inject the shared dependency via constructor:
 
 ```java
 import java.util.Objects;
@@ -387,7 +387,7 @@ final class CheckoutTotals {
 }
 ```
 
-Một test consumer cho hai phép tính:
+Consumer test for both calculators:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -407,248 +407,248 @@ class ConsumersUsePolicyTest {
 }
 ```
 
-**Điều cần kiểm tra tăng lên** vì bây giờ có hai nơi sử dụng:
+**Verification needs grow** because two consumers now depend on it:
 
-- Biên dịch các consumer, kiểm tra đúng chữ ký và constructor.
-- Chạy unit test của chính sách và cả hai consumer.
-- Nếu controller/service thực tế có DI hoặc factory riêng, chạy integration test xác nhận đối tượng thật đã nhận đúng policy.
-- Nếu báo giá và checkout là hai API công khai, cân nhắc contract/API tests để chắc rằng các phản hồi vẫn giữ ý nghĩa trước refactor.
+- Compile consumers, checking signatures and constructors.
+- Run unit tests for the policy and both consumers.
+- If real controllers/services use DI or factories, run integration tests confirming real instances receive the right policy.
+- If quote and checkout are public APIs, consider contract/API tests ensuring responses retain pre-refactoring meanings.
 
-Tại bước này, một bài unit test tạo object bằng `new` có thể xanh trong khi cấu hình ứng dụng thật vẫn chọn nhầm bean hoặc dùng một policy cũ. Đó là ví dụ rõ về lý do **mở rộng phạm vi kiểm tra khi bước refactor vượt ranh giới thành phần**.
+At this step, a unit test instantiating objects via `new` may pass while live app wiring still injects the wrong bean or an old policy. That clearly illustrates why **check scope expands when refactoring crosses component boundaries**.
 
-### 5.6. Bước 4 — Kiểm tra rộng tại mốc hoàn tất
+### 5.6. Step 4 — Broad Verification at Completion Milestone
 
-Khi các bước nhỏ đã xanh, trước khi kết luận refactor hoàn thành, cần xét phạm vi thay đổi thực tế:
+Once small steps are green, before declaring refactoring done, examine real change scope:
 
-- Compile toàn bộ module hoặc những module phụ thuộc.
-- Chạy toàn bộ unit test liên quan và bộ kiểm tra tĩnh/quality gate được dự án quy định.
-- Chạy integration test lắp ghép các consumer với policy thật nếu wiring thay đổi.
-- Chạy contract test nếu API, serialization hoặc consumer bên ngoài có thể bị tác động.
-- Chọn E2E kiểm tra hành trình báo giá–checkout quan trọng nếu đó là rủi ro của thay đổi.
-- Review diff cuối: không còn bản sao ngưỡng trái chủ đích, không sửa nhầm chính sách, không thêm công việc ngoài phạm vi.
+- Compile the whole module or dependent modules.
+- Run relevant unit suites and project-mandated static checks / quality gates.
+- Run integration tests wiring consumers with real policies if wiring changed.
+- Run contract tests if APIs, serialization, or external consumers could be affected.
+- Run key E2E checks covering quote–checkout journeys if that is a change risk.
+- Review the final diff: no stray duplicated thresholds remain, no accidental policy edits, no out-of-scope edits.
 
-Nếu không có thay đổi ở database hoặc giao thức bên ngoài, **không nhất thiết phải chạy tất cả bài test database và E2E sau từng bước nhỏ**. Tuy nhiên, CI trước merge cần đáp ứng các quality gate và chính sách test của dự án.
+If database or external protocols did not change, **you do not need to run all DB and E2E suites after every small step**. However, pre-merge CI must satisfy project quality gates and test policies.
 
-### 5.7. Bảng checkpoint cho ví dụ
+### 5.7. Checkpoint Table for the Example
 
-| Mốc | Thay đổi | Kiểm tra trọng tâm | Kết luận có thể rút ra |
+| Milestone | Change | Focus Checks | Valid Conclusion |
 | --- | --- | --- | --- |
-| **Baseline** | Chưa refactor; mô tả hành vi hiện có | Compile, `QuoteTotalsTest` biên và lỗi | Có một mốc hành vi để so sánh |
-| **Bước 1** | Trích xuất helper private | Compile + test `QuoteTotals` | Điều kiện và đầu ra quan sát được chưa đổi ở ca test |
-| **Bước 2** | Tách `ShippingFeePolicy` và kết nối vào `QuoteTotals` | Compile + test policy, test consumer; integration nếu đổi wiring | Quy tắc được tách mà kết quả cũ vẫn được bảo vệ |
-| **Bước 3** | Chuyển checkout sang cùng policy | Compile + test hai consumer + kiểm tra cấu hình | Hai consumer được kiểm chứng về cách dùng chung trong phạm vi test |
-| **Hoàn tất** | Tập hợp các bước refactor đã xanh | Bộ test rộng theo rủi ro, static analysis, review CI | Có bằng chứng rộng hơn về tác động của thay đổi |
+| **Baseline** | No refactoring yet; describe existing behavior | Compile, `QuoteTotalsTest` boundaries & errors | Behavioral reference established |
+| **Step 1** | Extract private helper | Compile + `QuoteTotals` tests | Conditions and observed outputs unchanged on test cases |
+| **Step 2** | Extract `ShippingFeePolicy` and wire into `QuoteTotals` | Compile + policy tests, consumer tests; integration if wiring changed | Rule separated while old outputs stay protected |
+| **Step 3** | Migrate checkout to shared policy | Compile + both consumers' tests + config check | Both consumers verified sharing policy within test scope |
+| **Completion** | All refactoring steps green | Broad risk-based suites, static analysis, CI review | Broader evidence of change impact established |
 
-**Quan trọng:** “Test xanh” không tự có nghĩa “100% hành vi được bảo toàn”. Kết luận luôn phụ thuộc **phạm vi test, dữ liệu test và môi trường**.
+**Important:** "Green tests" never automatically equals "100% behavior preserved". Conclusions always depend on **test scope, test data, and environment**.
 
-## 6. Nếu một kiểm tra thất bại thì làm gì?
+## 6. What to Do If a Check Fails?
 
-Việc chạy kiểm tra sau mỗi bước chỉ có giá trị nếu nhóm **phản ứng có kỷ luật với kết quả đỏ**.
+Running checks after every step pays off only if the team **responds with discipline to red results**.
 
-### 6.1. Dừng mở rộng phạm vi
+### 6.1. Stop Expanding Scope
 
-Khi một unit test tập trung thất bại sau khi trích xuất helper, trước tiên nên:
+When a focused unit test fails right after extracting a helper, first:
 
-1. Giữ nguyên hoặc ghi nhận diff của bước vừa làm.
-2. Xác định test nào thất bại, input nào và kỳ vọng nào bị vi phạm.
-3. So sánh đường đi dữ liệu và điều kiện **trước/sau bước đó**.
-4. Sửa nguyên nhân hoặc hoàn tác chính bước đang làm.
-5. Chạy lại kiểm tra cần thiết để xác nhận.
-6. Chỉ tiếp tục bước mới khi trạng thái đạt hoặc rủi ro còn lại được ghi nhận và xử lý theo quy trình cho phép.
+1. Preserve or note the diff of the step just taken.
+2. Identify which test failed, with which input, and which expectation broke.
+3. Compare data paths and conditions **before vs. after that step**.
+4. Fix the root cause or revert just that step.
+5. Re-run required checks to confirm.
+6. Advance to the next step only once passing, or when remaining risks are documented and handled per process.
 
-Đừng vừa sửa lỗi vừa tranh thủ “làm sạch thêm” các lớp lân cận; điều đó thường khiến vùng cần điều tra lớn hơn.
+Never mix fixing a failure with "cleaning up" neighboring classes further; that usually widens the investigation area.
 
-### 6.2. Phân loại kết quả đỏ
+### 6.2. Classifying Red Results
 
-| Hiện tượng | Cách điều tra phù hợp |
+| Symptom | Appropriate Investigation |
 | --- | --- |
-| **Lỗi compile** | Kiểm tra chữ ký, import, generic, quyền truy cập, kiểu trả về và caller chịu tác động |
-| **Unit test biên đỏ** | So sánh toán tử `> / >=`, giá trị hằng, phép làm tròn và thứ tự validation |
-| **Test thứ tự/tác dụng phụ đỏ** | Kiểm tra việc di chuyển code có đổi thời điểm ghi dữ liệu, gửi sự kiện hoặc transaction không |
-| **Integration test đỏ** | Kiểm tra wiring, cấu hình, schema, query, connection hoặc hợp đồng với phụ thuộc thật |
-| **Contract test đỏ** | Kiểm tra sự thay đổi JSON, status code, trường bắt buộc và ngữ nghĩa mà consumer dùng |
-| **Kiểm tra tĩnh đỏ** | Xem cảnh báo mới hay cũ, quy tắc áp dụng và nguy cơ thực tế; không tự động suppression |
-| **Test flaky** | So với baseline, kiểm tra dữ liệu chia sẻ, đồng hồ, lịch luồng và dependency; không tự xem là PASS |
-| **Lỗi môi trường** | Xác minh môi trường test, quyền, service, version; phân biệt hạ tầng với hồi quy của mã |
-| **Benchmark xấu đi** | Kiểm tra workload, độ nhiễu, warm-up, số lần đo và sự thay đổi thật trong đường nóng |
+| **Compile error** | Check signatures, imports, generics, visibility, return types, and affected callers |
+| **Boundary unit test red** | Compare `> / >=` operators, constants, rounding, and validation order |
+| **Ordering/side-effect test red** | Check whether moving code shifted write timing, event emission, or transactions |
+| **Integration test red** | Check wiring, config, schemas, queries, connections, or real dependency contracts |
+| **Contract test red** | Check JSON changes, status codes, required fields, and consumer semantics |
+| **Static check red** | Inspect whether warning is new or baseline, applied rule, real risk; avoid blind suppression |
+| **Flaky test** | Compare with baseline, check shared state, clocks, thread scheduling, dependencies; never mark PASS |
+| **Environment error** | Verify test environment, permissions, services, versions; separate infra failures from code regressions |
+| **Benchmark degradation** | Check workload, noise, warm-up, sample counts, and real hot-path changes |
 
-Trong một số trường hợp, lỗi không do bước vừa làm. Nhưng đây phải là **kết luận sau khi có bằng chứng**, không phải mặc định khi test gây khó chịu.
+Sometimes a failure was not caused by the latest step. Yet that must be an **evidence-backed conclusion**, not a default excuse when tests annoy you.
 
-### 6.3. Không “sửa test cho xanh” bằng cách bỏ mất hợp đồng
+### 6.3. Never "Fix Tests to Turn Green" by Dropping the Contract
 
-Những cách làm dễ làm suy yếu bằng chứng:
+Practices that undermine evidence:
 
-- Đổi expected value theo kết quả sai mới mà không có thay đổi yêu cầu.
-- Thêm `@Disabled` cho test đang đỏ chỉ để qua CI.
-- Tăng timeout mãi để che một race condition hoặc deadlock.
-- Thay toàn bộ integration test bằng mock rồi cho rằng đã kiểm chứng database.
-- Bỏ assertion về tác dụng phụ vì nó khó ổn định.
-- Thêm `@SuppressWarnings` mà không hiểu warning mới.
+- Changing expected values to match new wrong output without a requirements change.
+- Adding `@Disabled` to red tests just to pass CI.
+- Raising timeouts indefinitely to hide race conditions or deadlocks.
+- Replacing all integration tests with mocks and claiming the DB is verified.
+- Deleting side-effect assertions because they are tricky to stabilize.
+- Adding `@SuppressWarnings` without understanding new warnings.
 
-Nếu **hợp đồng cố ý đổi**, hãy ghi đó là thay đổi chức năng, cập nhật test theo đặc tả mới và kiểm tra tác động đến consumer. Nếu chỉ refactor, test đỏ ở hành vi cũ là tín hiệu cần điều tra.
+If the **contract intentionally changed**, label it a functional change, update tests to the new spec, and assess consumer impact. If only refactoring, a red test on old behavior is a signal to investigate.
 
-## 7. Không phải test nào cũng chạy ở cùng nhịp
+## 7. Not All Checks Run at the Same Cadence
 
-Tốc độ phản hồi quan trọng: một vòng refactor có kiểm tra mất vài giây khuyến khích nhóm làm từng bước; nếu mỗi lần đều mất nửa giờ, người sửa có xu hướng gom rất nhiều chỉnh sửa trước khi thử.
+Feedback speed matters: a check cycle taking seconds encourages small steps; if every check takes half an hour, authors tend to batch huge edits before testing.
 
-Tuy vậy, **chỉ chọn test nhanh** sẽ bỏ sót các lỗi ở ranh giới.
+Still, **running only fast tests** misses boundary bugs.
 
-### 7.1. Một cách phân lớp thực dụng
+### 7.1. A Pragmatic Cadence Layering
 
-| Nhịp | Kiểm tra thường dùng | Mục tiêu |
+| Cadence | Typical Checks | Goal |
 | --- | --- | --- |
-| **Sau bước nhỏ có ý nghĩa** | Compile, focused unit test, kiểm tra format/lint liên quan | Phản hồi nhanh và khoanh vùng lỗi |
-| **Sau khi đổi ranh giới** | Integration, contract, concurrency hoặc security test đúng ranh giới | Xác minh những thành phần vừa được kết nối lại |
-| **Sau một nhóm bước ổn định** | Tập unit test lớn hơn, static analysis của module, test component | Tìm tác động lan rộng trước khi tích lũy thêm thay đổi |
-| **Trước merge/qua CI** | Các quality gate bắt buộc và bộ kiểm thử rộng theo chính sách | Bằng chứng đủ rộng để review và tích hợp |
-| **Trước/sau triển khai khi phù hợp** | Smoke test, kiểm tra health/metrics, canary hoặc giám sát hành vi | Phát hiện vấn đề cấu hình và môi trường thực |
+| **After a meaningful small step** | Compile, focused unit tests, relevant lint/format checks | Fast feedback and fault localization |
+| **After changing a boundary** | Integration, contract, concurrency, or security tests at that boundary | Verify re-wired components |
+| **After a stable group of steps** | Larger unit suites, module static analysis, component tests | Catch wider ripples before piling on edits |
+| **Before merge / CI gate** | Mandatory quality gates and policy-defined broad suites | Broad evidence for review and integration |
+| **Pre/post-deployment when warranted** | Smoke tests, health/metric checks, canary, behavior monitoring | Catch live configuration and environment issues |
 
-**Không có quy tắc cứng** như “sau mỗi ba dòng phải chạy full test” hay “chỉ cần chạy test một lần khi tạo PR”. Mốc phù hợp là mốc mà **một loại hợp đồng hoặc ranh giới vừa có khả năng bị thay đổi**.
+**There is no rigid rule** like "run full tests every three lines" or "run tests once at PR time". The right trigger is whenever **a type of contract or boundary could just have changed**.
 
-### 7.2. Test selection có thể bỏ sót
+### 7.2. Test Selection Can Miss Things
 
-Một công cụ chọn test dựa trên file thay đổi hoặc quan hệ phụ thuộc có thể giảm thời gian đáng kể. Tuy nhiên, kết quả phụ thuộc độ chính xác của đồ thị và cấu hình:
+A test-selection tool using changed files or import graphs can save substantial time. However, accuracy depends on graph completeness and configuration:
 
-- Reflection và dependency injection runtime có thể tạo phụ thuộc khó thấy.
-- SQL, migration, config, schema và resource file có thể không nằm trong import graph.
-- Một thay đổi của thư viện chung có thể ảnh hưởng nhiều module mà bộ lọc đơn giản không bắt hết.
-- Plugin build, generated code và cấu hình môi trường có thể thay hành vi gián tiếp.
+- Reflection and runtime DI create dependencies invisible statically.
+- SQL, migrations, config, schemas, and resource files may sit outside import graphs.
+- Changing a shared library can affect modules missed by simple filters.
+- Build plugins, generated code, and environment settings alter behavior indirectly.
 
-Vì vậy, **test tập trung là bước phản hồi sớm, không phải lý do mặc nhiên bỏ toàn bộ kiểm tra tích hợp trước mốc cuối**.
+Thus, **focused tests give early feedback, not an excuse to skip broader integration checks at final milestones**.
 
-### 7.3. Tránh ghép mọi kiểm tra vào một nút “Test”
+### 7.3. Avoid Lumping All Checks Into One "Test" Button
 
-Lý tưởng là kết quả CI cho biết:
+Ideally, CI results distinguish:
 
-- Biên dịch hay type check thất bại?
-- Đơn vị nào, test case nào đỏ?
-- Integration test gặp lỗi hạ tầng hay assertion?
-- Contract nào không còn tương thích?
-- Kiểm tra security/static analysis nào báo phát hiện mới?
-- Có test nào bị bỏ qua hoặc vô hiệu hóa?
+- Did compilation or type checking fail?
+- Which unit and test case failed?
+- Did integration tests hit infrastructure errors or assertion failures?
+- Which contract broke compatibility?
+- Which security/static analysis rule raised new findings?
+- Were any tests skipped or disabled?
 
-Phản hồi **cụ thể và dễ quy trách nhiệm** giúp sửa nhanh hơn một dòng tổng kết mơ hồ “Build failed”.
+**Specific, actionable** feedback leads to faster fixes than a vague "Build failed".
 
-## 8. Kiểm tra chất lượng ngoài unit test: chọn đúng lúc
+## 8. Quality Checks Beyond Unit Tests: Pick the Right Moment
 
-Refactor có thể vô tình tác động các đặc tính mà test giá trị trả về không thấy được.
+Refactoring can accidentally affect properties invisible to return-value tests.
 
-### 8.1. Cơ sở dữ liệu và transaction
+### 8.1. Databases and Transactions
 
-Nếu đổi nơi mở `Connection`, chuyển truy vấn sang repository hoặc thay transaction boundary, phải kiểm tra:
+If changing where `Connection` opens, moving queries to repositories, or shifting transaction boundaries, verify:
 
-- Query thật hoạt động với schema và version được hỗ trợ.
-- Connection được trả pool khi thành công và khi exception.
-- Không ghi một phần dữ liệu trái hợp đồng sau lỗi.
-- Ràng buộc database và các cập nhật cạnh tranh vẫn đúng.
-- Migration không làm dữ liệu lịch sử không đọc được.
+- Real queries work on supported schemas and versions.
+- Connections return to pools on both success and exceptions.
+- No partial data writes violate error contracts.
+- Database constraints and concurrent updates hold.
+- Migrations do not make historical data unreadable.
 
-**Unit test dùng fake repository không đủ** để chứng minh những điều trên; cần integration test đúng ranh giới.
+**Unit tests with fake repositories cannot prove these**; run integration tests at the real boundary.
 
-### 8.2. Bất đồng bộ và thứ tự xử lý
+### 8.2. Async and Processing Order
 
-Nếu chuyển:
+Switching:
 
 ```java
 store.save(order);
 sender.sendConfirmation(order);
 ```
 
-sang một pipeline `CompletableFuture`, dù code ngắn hơn, có thể thay đổi **khi nào** thông báo được gửi và **khi nào** phương thức trả về.
+into a `CompletableFuture` pipeline, though shorter, can change **when** notifications go out and **when** the method returns.
 
-Cần kiểm tra:
+Verify:
 
-- Bước gửi chỉ bắt đầu sau khi lưu hoàn tất thành công.
-- Nếu lưu lỗi, có gửi nhầm thông báo không?
-- Nếu gửi lỗi, trạng thái đã lưu có được xử lý phù hợp không?
-- Ai quan sát exception từ future, ai chịu trách nhiệm retry?
-- Khi bị hủy hoặc timeout, có tác dụng phụ nào đã xảy ra?
-- Có chia sẻ trạng thái mutable không an toàn giữa các task không?
+- Sending starts only after saving completes successfully.
+- If saving fails, is a wrong notification sent?
+- If sending fails, is saved state handled appropriately?
+- Who observes future exceptions, and who handles retries?
+- On cancellation or timeout, did any side effects occur?
+- Is any unsafe mutable state shared across tasks?
 
-Khi kiểm thử nhiều luồng, ưu tiên cơ chế đồng bộ thử nghiệm như `CountDownLatch` hoặc future với timeout thay vì cố tạo thứ tự bằng `Thread.sleep`. Một lần test concurrent xanh không chứng minh tuyệt đối không có race; cần chọn bất biến và workload phù hợp.
+When testing multithreading, prefer deterministic synchronization tools like `CountDownLatch` or futures with timeouts over `Thread.sleep`. One passing concurrent test run never proves zero race conditions; pick suitable invariants and workloads.
 
-### 8.3. Bảo mật và quyền truy cập
+### 8.3. Security and Access Control
 
-Nếu refactor đưa kiểm tra quyền từ controller xuống service, hãy chắc rằng **mọi đường gọi** (HTTP, job, queue, test helper) vẫn đi qua nơi có thẩm quyền. Test nên bao gồm người được phép và người không được phép, cũng như trường hợp tài nguyên thuộc tenant khác.
+If refactoring moves permission checks from controllers down into services, ensure **every entry path** (HTTP, jobs, queues, test helpers) still goes through authorized checkpoints. Tests should cover allowed users, denied users, and cross-tenant resources.
 
-Biên dịch và unit test thuần của hàm tính giá **không phải bằng chứng** rằng refactor giữ được các ranh giới xác thực/ủy quyền.
+Compiling and pure pricing unit tests **are not evidence** that authentication/authorization boundaries survived refactoring.
 
-### 8.4. Hiệu năng và tài nguyên
+### 8.4. Performance and Resources
 
-Nếu thay vòng lặp bằng stream, thêm cache, tăng cấp phát object hoặc đổi cách phân trang, test kết quả có thể xanh trong khi độ trễ/heap tăng.
+Swapping loops for streams, adding caches, raising object allocations, or changing pagination can leave result tests green while latency or heap spikes.
 
-Khi hiệu năng là yêu cầu, cần:
+When performance matters, you need:
 
-- Xác định workload và dữ liệu đại diện.
-- Đo baseline trước refactor.
-- So sánh sau refactor trong điều kiện có thể tái hiện.
-- Theo dõi percentile latency, throughput, allocation hoặc tài nguyên phù hợp.
-- Tránh kết luận từ một lần đo thiếu warm-up hoặc tải khác nhau.
+- Representative workloads and data.
+- Pre-refactoring baseline measurements.
+- Post-refactoring comparisons under reproducible conditions.
+- Tracking percentile latency, throughput, allocations, or relevant resources.
+- Avoiding conclusions from un-warmed runs or mismatched loads.
 
-Một phương thức có ít dòng hơn chưa chắc nhanh hơn. Ngược lại, cải thiện readability có thể chấp nhận chi phí nhỏ về CPU nếu vẫn đáp ứng SLA và giá trị bảo trì lớn hơn. Cần quyết định theo hợp đồng và dữ liệu đo.
+Shorter methods are not automatically faster. Conversely, readability gains can justify tiny CPU costs if SLAs remain satisfied and maintenance gains outweigh them. Decide based on contracts and measurements.
 
-## 9. Chạy kiểm tra không có nghĩa chỉ nhìn trạng thái xanh/đỏ
+## 9. Running Checks Means More Than Watching Green/Red
 
-Một bước kiểm chứng có ích gồm ít nhất bốn phần:
+A useful verification note includes at least four parts:
 
-1. **Phép kiểm tra:** Compile, test, static analysis, kiểm tra hợp đồng hoặc phép đo nào?
-2. **Phạm vi:** Tệp, module, consumer, database, môi trường và dữ liệu nào?
-3. **Kết quả:** Pass, fail, skip, timeout, flaky, cảnh báo mới hay baseline cũ?
-4. **Kết luận giới hạn:** Bằng chứng đó cho phép tin vào điều gì, và còn điều gì chưa kiểm chứng?
+1. **Check:** Which compile, test, static analysis, contract check, or measurement?
+2. **Scope:** Which files, modules, consumers, databases, environments, and datasets?
+3. **Result:** Pass, fail, skip, timeout, flaky, new warnings vs. baseline?
+4. **Bounded conclusion:** What does this evidence support trusting, and what remains unverified?
 
-Ví dụ:
+Example:
 
-> “Sau khi trích xuất `ShippingFeePolicy`, compiler và các unit test về ngưỡng phí đều xanh. Điều này hỗ trợ kết luận rằng phép tính và những trường hợp biên đã test được giữ nguyên. Chúng ta vẫn cần integration test xác nhận checkout thực dùng đúng policy.”
+> "After extracting `ShippingFeePolicy`, compilation and fee-threshold unit tests are green. This supports concluding the calculation and tested edge cases stayed intact. We still need integration tests confirming live checkout wires the right policy."
 
-Đây là nhận xét có giá trị hơn “Em chạy test rồi, ổn” vì giúp reviewer thấy được **phạm vi bằng chứng**.
+This is far more valuable than "Ran tests, looks good", because reviewers see **the scope of evidence**.
 
-### 9.1. Tách kết quả từ nguồn khác nhau
+### 9.1. Separate Results From Different Sources
 
-Đừng cộng đơn giản “100 unit test + 1 integration test = 101 bằng chứng cùng loại”. Các loại test trả lời câu hỏi khác nhau:
+Never casually add "100 unit tests + 1 integration test = 101 equal pieces of evidence". Different test types answer different questions:
 
-- Unit test: một quy tắc hoặc hành vi cô lập đúng ở các ca đã chọn.
-- Integration test: các thành phần thật phối hợp tại ranh giới đã chọn.
-- Contract test: provider và consumer thống nhất kỳ vọng giao tiếp.
-- System/E2E test: một hành trình đã lắp ghép hoạt động theo kịch bản.
-- Static analysis: một tập quy tắc phân tích đã cấu hình không phát hiện vi phạm tương ứng.
-- Performance test: một phép đo trên workload và môi trường đã xác định.
+- Unit tests: an isolated rule or behavior holds on selected cases.
+- Integration tests: real components collaborate properly at a chosen boundary.
+- Contract tests: provider and consumer agree on communication expectations.
+- System/E2E tests: an assembled journey works per scenario.
+- Static analysis: configured analysis rules found no matching violations.
+- Performance tests: measurements under specified workloads and environments.
 
-**Số lượng test không thay thế chất lượng assertion hay độ đại diện.**
+**Test count never replaces assertion quality or representativeness.**
 
-### 9.2. Coverage và mutation testing chỉ là tín hiệu bổ sung
+### 9.2. Coverage and Mutation Testing Are Supplementary Signals
 
-**Coverage** cho biết phần mã được thực thi theo tiêu chí như line/branch coverage; nó không đảm bảo test sẽ phát hiện kết quả sai. Một test chỉ gọi `policy.feeVnd(...)` mà không assert có thể tăng coverage nhưng không bảo vệ hợp đồng.
+**Coverage** shows which code executed by line/branch metrics; it does not guarantee assertions detect wrong outputs. A test merely calling `policy.feeVnd(...)` with no assertions boosts coverage while protecting zero contracts.
 
-**Mutation testing** có thể giúp đánh giá sức mạnh test: đổi có chủ đích `>=` thành `>` rồi xem test ngưỡng có phát hiện sai khác hay không. Nhưng chi phí chạy và tập phép biến đổi có giới hạn. Không cần chạy mutation test sau từng lần đổi tên biến; nó hữu ích hơn khi cần củng cố bộ test ở phần logic rủi ro.
+**Mutation testing** helps gauge test strength: deliberately flipping `>=` to `>` to see if boundary tests catch the difference. Yet runtime cost and supported mutators are limited. You do not need mutation testing after every variable rename; it shines when hardening tests on risky business logic.
 
-## 10. Cách thiết kế checkpoint cho một pull request
+## 10. Designing Checkpoints for a Pull Request
 
-Một pull request refactor có thể được chia thành những mốc dễ review:
+A refactoring pull request can structure reviewable milestones:
 
-| Checkpoint | Nội dung | Điều kiện trước khi sang mốc sau |
+| Checkpoint | Contents | Gate Before Moving On |
 | --- | --- | --- |
-| **C0 – Baseline** | Test ghi nhận hành vi cũ, nêu các bất biến và lỗi đã biết | Phạm vi và kết quả baseline rõ |
-| **C1 – Cấu trúc nhỏ** | Rename/extract private method, không đổi API công khai | Compile và focused tests đạt |
-| **C2 – Tách trách nhiệm** | Tạo policy/port và nối caller | Compile, unit tests, static analysis liên quan đạt |
-| **C3 – Ranh giới thực** | Lắp ghép DI/adapter hoặc cập nhật consumer | Integration/contract tests phù hợp đạt |
-| **C4 – Hoàn tất** | Dọn mã dư, tài liệu, review diff | Bộ kiểm tra rộng/CI đạt; không có regression chưa giải thích |
-| **C5 – Sau triển khai nếu cần** | Quan sát các chỉ số vận hành của luồng được ảnh hưởng | Không có dấu hiệu lệch hợp đồng/rủi ro mới trong phạm vi theo dõi |
+| **C0 – Baseline** | Tests recording old behavior, invariants, known bugs | Baseline scope and results clear |
+| **C1 – Minor structure** | Rename/extract private methods, no public API changes | Compile and focused tests pass |
+| **C2 – Split responsibility** | Create policy/port and connect callers | Compile, unit tests, relevant static analysis pass |
+| **C3 – Real boundaries** | Wire DI/adapters or update consumers | Appropriate integration/contract tests pass |
+| **C4 – Completion** | Cleanup, docs, diff review | Broad CI suites pass; zero unexplained regressions |
+| **C5 – Post-deploy if needed** | Monitor operational metrics of affected flows | No contract drift or new risk signals in monitored window |
 
-Không nhất thiết mọi PR có đủ sáu mốc. Một refactor local nhỏ có thể chỉ cần C0, C1 và C4; một thay đổi transaction hoặc API công khai có thể cần C3 và C5 quan trọng hơn.
+Not every PR needs all six milestones. A small local refactoring may only need C0, C1, and C4; transaction or public API edits lean heavily on C3 and C5.
 
-### 10.1. Tách refactor khỏi thay đổi chức năng
+### 10.1. Separating Refactoring From Functional Changes
 
-Ví dụ nhóm muốn đổi ngưỡng miễn phí từ 300.000 sang 350.000 VND:
+For example, the team wants to raise the free threshold from 300,000 to 350,000 VND:
 
-- **Mốc refactor:** Đưa điều kiện hiện tại `>= 300_000` vào `ShippingFeePolicy`; các test cũ vẫn xanh.
-- **Mốc thay đổi nghiệp vụ:** Cập nhật chính sách thành `>= 350_000` và cập nhật test theo yêu cầu mới.
-- **Mốc tích hợp:** Xác nhận báo giá và checkout đều áp dụng đúng chính sách mới, dữ liệu phản hồi hợp đồng và cấu hình đúng.
+- **Refactoring milestone:** Move current `>= 300_000` condition into `ShippingFeePolicy`; old tests stay green.
+- **Business-change milestone:** Update policy to `>= 350_000` and update tests per new requirements.
+- **Integration milestone:** Confirm both quote and checkout apply the new policy, response data matches contract, and config is right.
 
-Cách tách này giúp reviewer nhận biết **khi nào hành vi được chủ động đổi** và dễ phát hiện sai khác ngoài yêu cầu hơn.
+This split lets reviewers see **exactly when behavior intentionally changed** and makes out-of-scope deviations easier to spot.
 
-### 10.2. Commit nhỏ và khả năng quay lại
+### 10.2. Small Commits and Reversibility
 
-Các checkpoint đạt kiểm tra có thể được ghi thành những commit có ý nghĩa, ví dụ:
+Checkpoints passing checks can become meaningful commits, e.g.:
 
 ```text
 test: characterize shipping fee boundaries
@@ -657,174 +657,174 @@ refactor: move shipping rule into policy
 refactor: wire checkout to shipping policy
 ```
 
-Đây là **ví dụ tên commit**, không phải lệnh thay đổi repository. Khi xử lý nhánh làm việc chung, cần chú ý không hoàn tác thay đổi của người khác. Một commit quá lớn làm việc đối chiếu diff, tìm regression hoặc revert riêng lẻ khó hơn; quá nhiều commit vụn không mang ý nghĩa cũng có thể gây nhiễu.
+These are **commit message examples**, not commands mutating any repository. When working on shared branches, be careful not to undo others' work. Overly huge commits hinder diff comparison, bisecting regressions, and targeted reverts; tiny meaningless commits create noise too.
 
-## 11. Kiểm tra tự động trong CI và trách nhiệm của người review
+## 11. Automated Checks in CI and Reviewer Responsibilities
 
-Kiểm tra cục bộ giúp phản hồi nhanh, nhưng CI có vai trò tạo **môi trường và chính sách kiểm chứng chung** trước khi tích hợp.
+Local checks give fast feedback, while CI enforces **a shared verification environment and policy** prior to integration.
 
-Một pipeline minh họa:
+Illustrative pipeline:
 
 ```mermaid
 flowchart LR
-    PR["Pull request refactor"] --> BUILD["Compile / type checking"]
-    BUILD --> STATIC["Static analysis theo chính sách"]
+    PR["Refactoring pull request"] --> BUILD["Compile / type checking"]
+    BUILD --> STATIC["Policy-based static analysis"]
     STATIC --> UNIT["Unit tests"]
     UNIT --> INT["Integration + contract tests"]
-    INT --> E2E["E2E trọng yếu nếu cần"]
-    E2E --> REVIEW["Review diff, rủi ro và bằng chứng"]
+    INT --> E2E["Key E2E if needed"]
+    E2E --> REVIEW["Review diff, risks, and evidence"]
 ```
 
-Trong thực tế, nhiều bước có thể chạy **song song** để tiết kiệm thời gian. Thứ tự trong sơ đồ chỉ minh họa những nhóm kiểm chứng cần xem xét, không phải yêu cầu bắt buộc tuần tự cho mọi dự án.
+In practice, many steps run **in parallel** to save time. The diagram's sequence illustrates verification groups to consider, not a strict sequential mandate for all projects.
 
-### 11.1. Một báo cáo PR hữu ích cần nêu gì?
+### 11.1. What Should a Useful PR Report State?
 
-- **Mục tiêu refactor:** Đổi cấu trúc nào, vì sao, hành vi nào cần giữ?
-- **Ranh giới ảnh hưởng:** Những module, API, adapter, schema và consumer nào liên quan?
-- **Các checkpoint:** Mỗi bước chính đã được kiểm chứng bằng gì?
-- **Kết quả cụ thể:** Compile/test/static check nào đạt; phần nào chưa chạy và lý do?
-- **Rủi ro còn lại:** Test thiếu, môi trường không đại diện, hành vi concurrent chưa bao phủ?
-- **Dữ liệu so sánh:** Nếu liên quan hiệu năng/tài nguyên, baseline và kết quả sau?
-- **Kế hoạch triển khai:** Nếu có thay đổi runtime, cần kiểm soát rollout/rollback và theo dõi gì?
+- **Refactoring goal:** Which structure changed, why, and which behavior must stay?
+- **Affected boundaries:** Which modules, APIs, adapters, schemas, and consumers?
+- **Checkpoints:** How was each major step verified?
+- **Concrete results:** Which compile/test/static checks passed; what did not run and why?
+- **Remaining risks:** Missing tests, non-representative environments, uncovered concurrency?
+- **Comparison data:** If performance/resources are involved, baseline and post results?
+- **Rollout plan:** If runtime behavior is touched, what rollout/rollback controls and monitoring apply?
 
-Không nên chỉ đưa một ảnh chụp dấu xanh nếu không biết đó là test của commit nào, phạm vi nào hoặc có test bị skip hay không.
+Never post just a screenshot of green checkmarks without knowing which commit, scope, or skipped tests they represent.
 
-### 11.2. Reviewer không chỉ kiểm tra “đã chạy test chưa?”
+### 11.2. Reviewers Check More Than "Did Tests Run?"
 
-Reviewer còn cần xét:
+Reviewers should also ask:
 
-1. Điều kiện nghiệp vụ có được chuyển **nguyên nghĩa** không?
-2. Một đường lỗi hoặc tác dụng phụ có bị bỏ sót không?
-3. Có tạo một abstraction dùng chung sai giữa hai trách nhiệm độc lập không?
-4. Test có assert hành vi hay chỉ gọi phương thức để tăng coverage?
-5. Tên và vị trí mới có giúp hiểu trách nhiệm rõ hơn không?
-6. Có ranh giới runtime nào bị thay đổi mà kiểm tra tập trung chưa bao phủ không?
+1. Were business conditions transferred **with exact semantics**?
+2. Was any error path or side effect dropped?
+3. Was a wrong shared abstraction forced between independent responsibilities?
+4. Do tests assert behavior, or merely execute methods for coverage?
+5. Do new names and locations clarify responsibilities?
+6. Did any runtime boundary change without coverage from focused checks?
 
-**Kiểm thử tự động và review bổ sung cho nhau**. Test kiểm tra những điều đã được đặc tả và quan sát; review có thể nhận ra giả thiết bị bỏ qua hoặc thay đổi kiến trúc không hợp lý.
+**Automated checks and reviews complement each other.** Tests verify specified and observed behaviors; reviews catch omitted assumptions and unsound architectural shifts.
 
-## 12. Những sai lầm thường gặp khi kiểm tra trong quá trình refactor
+## 12. Common Mistakes When Checking During Refactoring
 
-### 12.1. Chỉ chạy toàn bộ test một lần ở cuối
+### 12.1. Running All Tests Once at the End
 
-Khi hàng chục bước đã tích lũy, lỗi khó khoanh vùng. Hãy chạy kiểm tra đủ nhanh ở những checkpoint có ý nghĩa; bộ test rộng vẫn cần tại các mốc quan trọng.
+After dozens of accumulated steps, bugs are hard to isolate. Run fast-enough checks at meaningful checkpoints; broad suites remain essential at key milestones.
 
-### 12.2. Chạy full E2E sau mọi thay đổi nhỏ
+### 12.2. Running Full E2E After Every Minor Edit
 
-Điều này có thể làm vòng phản hồi chậm không cần thiết. Hãy ưu tiên compile và test liên quan khi sửa cục bộ, rồi chạy E2E cho ranh giới/hành trình có rủi ro và theo quy trình CI.
+This slows feedback needlessly. Favor compilation and relevant tests during local edits, running E2E for risky boundaries/journeys and CI gates.
 
-### 12.3. Đánh đồng compile xanh với hành vi đúng
+### 12.3. Equating Green Compilation With Right Behavior
 
-`javac` phát hiện lỗi cú pháp/kiểu và một số hợp đồng cấu trúc, nhưng không biết phép tính phí đúng hay quyền truy cập đã được kiểm soát.
+`javac` catches syntax/type errors and some structural contracts, yet it does not know if fee math is right or access control holds.
 
-### 12.4. Bỏ qua test đỏ vì “đang refactor thôi”
+### 12.4. Ignoring Red Tests Because "We're Still Refactoring"
 
-Nếu refactor được kỳ vọng không đổi hành vi, một test hợp lệ đỏ là tín hiệu phải điều tra. Không nên tiếp tục thêm thay đổi khi chưa biết tại sao.
+If refactoring is expected to preserve behavior, a valid red test signals something to investigate. Do not stack further edits without understanding why.
 
-### 12.5. Sửa test theo kết quả mới mà chưa kiểm tra yêu cầu
+### 12.5. Changing Tests to Match New Outputs Without Checking Requirements
 
-Đây có thể là cách vô tình biến một regression thành hành vi được chấp nhận. Nếu có yêu cầu mới, hãy tách mốc thay đổi chức năng và nêu căn cứ.
+This accidentally legitimizes regressions as accepted behavior. If requirements changed, separate the functional milestone and document rationale.
 
-### 12.6. Kiểm thử quá phụ thuộc chi tiết triển khai
+### 12.6. Over-Coupling Tests to Implementation Details
 
-Test kiểm tra số lần gọi từng helper private có thể đỏ khi refactor đúng dù hành vi bên ngoài giữ nguyên. Ưu tiên kiểm tra kết quả, lỗi và tác dụng phụ theo **hợp đồng quan sát được**; kiểm tra tương tác khi số lần/thứ tự thật sự là yêu cầu.
+Tests asserting private helper invocation counts break during valid refactorings even when external behavior holds. Prioritize outcomes, errors, and side effects per **observable contracts**; test interactions only when counts/order are true requirements.
 
-### 12.7. Bỏ qua đường lỗi và giá trị biên
+### 12.7. Skipping Error Paths and Boundary Values
 
-Một test với `subtotal = 500_000` sẽ xanh dù dùng `>` hay `>=`. Cần ca ở `299_999` và `300_000` để bảo vệ điểm dễ bị thay đổi nhầm.
+A test with `subtotal = 500_000` stays green whether using `>` or `>=`. You need `299_999` and `300_000` to guard spots easily flipped by mistake.
 
-### 12.8. Dựa hoàn toàn vào mock khi đổi adapter thật
+### 12.8. Relying Solely on Mocks When Changing Real Adapters
 
-Mock có thể xác nhận một lời gọi được thực hiện, nhưng không chứng minh SQL, transaction, JSON mapping hoặc cấu hình thực hoạt động. Phải chọn integration/contract tests phù hợp.
+Mocks confirm a call occurred, not that real SQL, transactions, JSON mapping, or configs work. Choose matching integration/contract tests.
 
-### 12.9. Dùng `Thread.sleep` làm bằng chứng thứ tự
+### 12.9. Using `Thread.sleep` as Proof of Ordering
 
-Ngủ một khoảng thời gian không khẳng định công việc khác đã hoàn tất. Dùng tín hiệu, future, latch hoặc sự kiện có hợp đồng rõ khi kiểm thử bất đồng bộ.
+Sleeping never guarantees another task finished. Use explicit signals, futures, latches, or contracted events when testing async flows.
 
-### 12.10. Đánh dấu xanh dù test bị skip hoặc lỗi môi trường
+### 12.10. Reporting Green When Tests Skipped or Hit Environment Errors
 
-Không chạy được integration test do database thiếu không đồng nghĩa integration đã đạt. Báo cáo nên nêu **NOT RUN/BLOCKED** và phạm vi bằng chứng còn thiếu, không ghi PASS.
+Skipping integration tests due to missing databases does not mean integration passed. Report **NOT RUN/BLOCKED** and missing evidence scope, never PASS.
 
-### 12.11. Không xem diff sau khi test xanh
+### 12.11. Not Reading the Diff After Tests Turn Green
 
-Test không bao phủ mọi hành vi và refactor có thể vô tình thêm import phụ thuộc, đổi logging, cấu hình hoặc hợp đồng. Review diff là kiểm tra bổ sung rẻ và quan trọng.
+Tests do not cover every behavior, and refactoring can accidentally add unwanted imports, change logging, alter config, or shift contracts. Reviewing diffs is a cheap, vital check.
 
-### 12.12. Nghĩ rằng nhiều test hơn luôn tốt hơn
+### 12.12. Thinking More Tests Are Always Better
 
-Một bộ test quá chậm, flaky hoặc khóa chặt triển khai có thể làm refactor khó hơn. Cần giữ các test có assertion đúng, độc lập hợp lý và phản ánh rủi ro thật.
+Slow, flaky, or implementation-locked test suites make refactoring harder. Keep tests with right assertions, sensible isolation, and real risk focus.
 
-## 13. Checklist sau mỗi bước refactor có ý nghĩa
+## 13. Checklist After Every Meaningful Refactoring Step
 
-Trước khi chuyển sang bước tiếp theo, hãy kiểm tra:
+Before advancing to the next step, verify:
 
-1. **Mục tiêu bước này là gì?** Chỉ đổi cấu trúc hay còn đổi hành vi theo yêu cầu?
-2. **Diff có trong phạm vi dự kiến không?** Có thay đổi ngoài ý muốn hoặc mã chưa hoàn thiện?
-3. **Những hợp đồng nào có thể bị ảnh hưởng?** Giá trị, lỗi, trạng thái, API, transaction, đồng thời, tài nguyên?
-4. **Có baseline hợp lệ không?** Những test liên quan vốn xanh hay có lỗi đã biết?
-5. **Compile đã đạt chưa?** Có chữ ký, import, generic hoặc caller bị bỏ sót?
-6. **Focused test nào bảo vệ đúng thay đổi?** Có test biên và nhánh lỗi quan trọng?
-7. **Bước này có vượt ranh giới thành phần không?** Nếu có, integration/contract test nào cần chạy?
-8. **Có đặc tính phi chức năng nào cần giữ không?** Bảo mật, hiệu năng, tài nguyên, thứ tự bất đồng bộ?
-9. **Test đỏ đã được giải thích và xử lý chưa?** Có đang bỏ qua hoặc vô hiệu hóa bằng chứng?
-10. **Có thể quay lại bước trước không?** Checkpoint đã đủ rõ để sửa/revert riêng?
-11. **Kết quả kiểm tra được ghi nhận đúng phạm vi chưa?** Không gọi NOT RUN là PASS?
-12. **Đã đến mốc chạy bộ test rộng chưa?** Sau đổi wiring, trước merge hoặc trước release?
+1. **What is this step's goal?** Pure structure, or also a required behavior change?
+2. **Is the diff within expected scope?** Any unintended edits or unfinished code?
+3. **Which contracts might be affected?** Values, errors, state, APIs, transactions, concurrency, resources?
+4. **Is there a valid baseline?** Were relevant tests originally green or had known failures?
+5. **Did compilation pass?** Any missed signatures, imports, generics, or callers?
+6. **Which focused tests guard this exact edit?** Boundary tests and key error branches?
+7. **Did this step cross component boundaries?** If so, which integration/contract tests must run?
+8. **Must any non-functional properties hold?** Security, performance, resources, async order?
+9. **Are red tests explained and resolved?** Any ignored or disabled evidence?
+10. **Can you step back cleanly?** Is the checkpoint clear enough to fix/revert independently?
+11. **Are check results recorded with accurate scope?** Not calling NOT RUN a PASS?
+12. **Have we hit a broad-test milestone?** After wiring changes, pre-merge, or pre-release?
 
-Nếu câu trả lời cho một phần quan trọng chưa rõ, nên dừng để thu hẹp phạm vi hoặc bổ sung bằng chứng, thay vì cứ tiếp tục refactor theo quán tính.
+If answers for a critical part are unclear, pause to narrow scope or add evidence instead of refactoring onward by inertia.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-**Câu 1.** Vì sao chạy kiểm tra sau một bước hoàn chỉnh có ích hơn đợi đến khi đã refactor cả module?
+**Question 1.** Why is running checks after each complete step better than waiting until an entire module is refactored?
 
-*Gợi ý:* Khi lỗi xuất hiện, khoảng thay đổi cần điều tra nhỏ hơn; có thể sửa hoặc quay lại bước vừa làm. Bộ test rộng ở cuối vẫn cần để tìm tác động lan xa.
+*Hint:* When failures occur, the edit window to investigate is smaller; you can fix or revert just that step. Broad suites at the end are still needed for wider ripples.
 
-**Câu 2.** Bạn chỉ đổi tên biến local trong một phương thức thuần. Có cần chạy toàn bộ E2E sau mỗi lần lưu file không?
+**Question 2.** You only renamed a local variable inside a pure method. Must you run the entire E2E suite after every file save?
 
-*Gợi ý:* Không mặc định. Compile và test trực tiếp thường cho phản hồi nhanh hơn; chạy bộ test rộng theo mốc CI và rủi ro của thay đổi.
+*Hint:* Not by default. Compilation and direct tests give faster feedback; run broad suites at CI gates and proportionate to risk.
 
-**Câu 3.** Sau khi đổi `subtotalVnd >= 300_000L` thành `subtotalVnd > 300_000L`, test với 500.000 VND vẫn xanh. Test còn thiếu gì?
+**Question 3.** After changing `subtotalVnd >= 300_000L` to `subtotalVnd > 300_000L`, the test with 500,000 VND stays green. What test is missing?
 
-*Gợi ý:* Test đúng tại ngưỡng 300.000 VND; giá trị này phân biệt hai toán tử. Nếu đổi toán tử không được yêu cầu, đây là regression của refactor.
+*Hint:* A test right at the 300,000 VND threshold; that value distinguishes the two operators. If the operator flip was unintended, this is a refactoring regression.
 
-**Câu 4.** Một test đang flaky trước refactor và tiếp tục thất bại sau bước mới. Có thể kết luận refactor đúng hoặc sai không?
+**Question 4.** A test was flaky before refactoring and keeps failing after a new step. Can you conclude the refactoring is right or wrong?
 
-*Gợi ý:* Chưa. Phải đối chiếu baseline, tìm nguyên nhân bất định và xác định mức liên quan; không tự ghi PASS hay đổ lỗi cho refactor khi thiếu bằng chứng.
+*Hint:* Not yet. Compare against the baseline, diagnose the nondeterminism, and check relevance; never mark PASS or blame refactoring without evidence.
 
-**Câu 5.** Bạn đưa logic tính phí sang `ShippingFeePolicy` và unit test policy xanh, nhưng controller sử dụng nhầm bean cấu hình. Loại kiểm tra nào hữu ích?
+**Question 5.** You moved fee logic into `ShippingFeePolicy` and policy unit tests are green, yet the controller injects the wrong configured bean. Which check type helps?
 
-*Gợi ý:* Integration/component test khởi tạo ứng dụng với wiring thật, hoặc kiểm tra hành trình API liên quan. Unit test tự `new` policy không kiểm chứng cấu hình runtime.
+*Hint:* Integration/component tests booting the app with real wiring, or testing the relevant API journey. Unit tests using `new` directly never check runtime wiring.
 
-**Câu 6.** Một refactor chuyển lưu đơn và gửi xác nhận sang pipeline bất đồng bộ. Chỉ kiểm tra giá trị trả về có đủ không?
+**Question 6.** A refactoring moves saving orders and sending confirmations into an async pipeline. Is checking only the return value enough?
 
-*Gợi ý:* Không. Cần kiểm tra thứ tự phụ thuộc, lỗi, cancellation, tác dụng phụ và ai quan sát kết quả tương lai.
+*Hint:* No. You must test dependency ordering, errors, cancellation, side effects, and who observes future outcomes.
 
-**Câu 7.** Một kiểm tra tích hợp không thể chạy vì database test chưa được khởi động. Có thể báo toàn bộ test PASS vì unit test xanh không?
+**Question 7.** An integration test cannot run because the test database is down. Can you report all tests PASS because unit tests are green?
 
-*Gợi ý:* Không. Ghi rõ integration test **chưa chạy/bị chặn**. Kết quả unit test không thay thế bằng chứng về database.
+*Hint:* No. Explicitly report integration tests as **not run / blocked**. Unit test results never substitute for database evidence.
 
-**Câu 8.** Vì sao refactor có thể làm coverage giảm nhưng chất lượng không nhất thiết giảm tương ứng?
+**Question 8.** Why might refactoring lower coverage while quality does not necessarily drop correspondingly?
 
-*Gợi ý:* Thay đổi cấu trúc, số dòng và cách công cụ đếm ảnh hưởng coverage. Cần xem assertion, ranh giới hành vi được bảo vệ và phạm vi kiểm thử thật.
+*Hint:* Structural changes, line counts, and tool counting mechanics affect coverage. Look at assertions, protected behavioral boundaries, and actual test scope.
 
-**Câu 9.** Trước khi chia `OrderService` thành hai thành phần, nhóm thấy nhiều bug đang tồn tại. Nên xử lý thế nào?
+**Question 9.** Before splitting `OrderService` into two components, the team spots multiple pre-existing bugs. How should this be handled?
 
-*Gợi ý:* Xác định baseline và hợp đồng mong muốn. Tách việc sửa bug khỏi refactor khi có thể; đừng ghi nhận hành vi sai thành hợp đồng vĩnh viễn.
+*Hint:* Establish baseline and desired contracts. Separate bug fixing from refactoring where possible; never record faulty behavior as permanent contract.
 
-**Câu 10.** Tại sao một test chỉ xác nhận phương thức private được gọi đúng ba lần có thể không phù hợp để bảo vệ refactor?
+**Question 10.** Why might a test asserting a private method was called exactly three times be poorly suited to guard refactoring?
 
-*Gợi ý:* Refactor có thể thay đổi chi tiết gọi bên trong mà không đổi hành vi bên ngoài. Chỉ kiểm tra số lần khi nó là một phần yêu cầu, ví dụ tránh gửi thanh toán lặp.
+*Hint:* Refactoring can alter internal call mechanics without changing external behavior. Assert invocation counts only when counts are true requirements, such as preventing duplicate payments.
 
-**Câu 11.** Một bước refactor thay đổi transaction boundary của repository. Nên kiểm tra gì ngoài compile và unit test giả lập?
+**Question 11.** A refactoring step shifts a repository's transaction boundary. What should you check beyond compiling and mocked unit tests?
 
-*Gợi ý:* Integration test với database phù hợp, commit/rollback, ràng buộc, connection lifecycle và cạnh tranh khi cần. Đó là ranh giới thật vừa bị tác động.
+*Hint:* Integration tests with a fitting database, commit/rollback, constraints, connection lifecycles, and concurrency when relevant. That is the real boundary touched.
 
-**Câu 12.** Vì sao review diff vẫn cần thiết khi toàn bộ test đã xanh?
+**Question 12.** Why is diff review still needed even when all tests are green?
 
-*Gợi ý:* Test chỉ bao phủ những điều đã được viết và chạy. Diff có thể lộ phụ thuộc mới, sai phạm vi, logging/serialization thay đổi hoặc assumption chưa có test.
+*Hint:* Tests only cover what was written and run. Diffs can reveal new dependencies, scope creep, altered logging/serialization, or untested assumptions.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Trong refactoring, hãy thay đổi từng phần đủ nhỏ để hiểu, đủ hoàn chỉnh để kiểm chứng và đủ rõ để có thể quay lại.** Sau mỗi bước có ý nghĩa, chọn phép kiểm tra phù hợp với hành vi và ranh giới vừa bị tác động: compiler và unit test cho vòng phản hồi nhanh; integration/contract/concurrency/security/performance test khi rủi ro yêu cầu; bộ kiểm tra rộng và review trước khi tích hợp.
+**In refactoring, make changes small enough to understand, complete enough to verify, and clear enough to reverse.** After each meaningful step, choose checks matching the behaviors and boundaries just touched: compiler and unit tests for fast feedback; integration/contract/concurrency/security/performance tests when risk warrants; broad suites and reviews prior to integration.
 
-**Kiểm tra xanh là bằng chứng theo phạm vi, không phải bảo đảm tuyệt đối.** Khi một phép kiểm tra liên quan đỏ, đừng mở rộng thêm thay đổi trước khi hiểu nguyên nhân. Khi refactor đã đạt mục tiêu, đánh giá không chỉ cấu trúc mới đẹp hay số dòng giảm, mà còn **hợp đồng được giữ, rủi ro được kiểm soát và khả năng thay đổi an toàn tăng lên**.
+**Green checks are scoped evidence, not absolute guarantees.** When a relevant check turns red, never expand edits before understanding why. Once refactoring meets its goal, evaluate not only nicer structure or fewer lines, but also **contracts preserved, risks controlled, and safe modifiability increased**.
 
-Thói quen này biến việc “làm mã sạch hơn” thành một chuỗi quyết định có thể kiểm chứng, góp phần giúp mã nguồn Java **đáng tin cậy, dễ hiểu và dễ thay đổi hơn**.
+This habit turns "cleaning up code" into a verifiable chain of decisions, helping make Java source code **more reliable, understandable, and easy to change**.

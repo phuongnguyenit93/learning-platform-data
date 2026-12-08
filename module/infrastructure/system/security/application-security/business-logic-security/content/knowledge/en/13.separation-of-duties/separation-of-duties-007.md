@@ -1,253 +1,253 @@
-# Duty separation testing: kiểm thử phân tách nhiệm vụ
+# Duty separation testing
 
-## 1. Kiểm thử phải chứng minh điều gì?
+## 1. What must testing prove?
 
-Một hệ thống có hai role `REQUESTER` và `APPROVER`, có nút duyệt riêng và có kiểm thử rằng người có role duyệt gọi API thành công. Những điều đó chưa chứng minh hệ thống đã phân tách nhiệm vụ.
+A system has two roles `REQUESTER` and `APPROVER`, separate approve buttons, and a test showing a user with the approver role calls the API successfully. None of that proves the system enforces separation of duties.
 
-Người lập vẫn có thể tự duyệt qua tài khoản phụ, dùng ngữ cảnh ủy quyền, thay owner trước khi duyệt, gửi batch chứa hồ sơ của mình hoặc đi qua endpoint quản trị không chạy cùng policy. Hai request đồng thời cũng có thể vượt qua một điều kiện mà kiểm thử tuần tự luôn thấy đúng.
+A maker can still self-approve via a secondary account, use a delegation context, transfer ownership before approving, submit a batch containing their own case, or go through an admin endpoint that skips the same policy. Two concurrent requests can also slip past a condition that sequential tests always see hold.
 
-**Duty separation testing** là việc kiểm chứng rằng các nhiệm vụ xung đột không được thực hiện hoặc được tính cho cùng chủ thể, trong đúng phạm vi mà chính sách yêu cầu, qua mọi đường thực thi liên quan.
+**Duty separation testing** is verifying that conflicting duties are neither performed by nor credited to the same principal, within the exact scope required by policy, across all relevant execution paths.
 
-Trong bảo vệ logic nghiệp vụ, kiểm thử cần quan sát cả:
+In business logic security, tests must observe all of the following:
 
-- Quyết định cho phép hoặc từ chối.
-- Trạng thái và căn cứ nghiệp vụ sau lệnh.
-- Danh tính thực tế được ghi nhận và được tính vào quorum.
-- Tác động như phiếu duyệt, sự kiện cho phép thực thi hoặc operation chi trả.
-- Tính đúng đắn khi có gửi lại, thay đổi quyền và xử lý đồng thời.
+- Allow or deny decisions.
+- Business state and basis after the command.
+- Actual identities recorded and counted toward quorum.
+- Side effects such as approval votes, execution-enabling events, or payout operations.
+- Correctness across retries, permission changes, and concurrency.
 
-Một response lỗi không đủ chứng minh thao tác bị chặn. Ngược lại, một hệ thống từ chối mọi người cũng không đạt yêu cầu: người độc lập và đủ quyền vẫn phải hoàn thành quy trình hợp lệ.
+An error response alone does not prove an operation was blocked. Conversely, a system that rejects everyone also fails requirements: independent, authorized people must still be able to complete valid workflows.
 
-## 2. Chuyển chính sách thành bất biến có thể kiểm tra
+## 2. Translating policy into testable invariants
 
-Không bắt đầu bằng câu hỏi “đã gọi hàm `checkSeparation` chưa?”. Hãy bắt đầu từ điều kiện nghiệp vụ mà hệ thống phải giữ.
+Do not start by asking "was `checkSeparation` called?". Start from the business conditions the system must uphold.
 
-### 2.1. Chính sách minh họa của bài
+### 2.1. Illustrative policy for this lesson
 
-Xét một quy trình đề nghị chi trả nội bộ với các quy tắc sau:
+Consider an internal payment-request workflow with these rules:
 
-| Mã | Quy tắc |
+| Code | Rule |
 |---|---|
-| `SOD-01` | Người khởi xướng và người sửa căn cứ trọng yếu không được duyệt chính căn cứ đó |
-| `SOD-02` | Hồ sơ cần một người duyệt ngân sách và một người duyệt tài chính; hai người phải khác danh tính và đều độc lập với bên lập |
-| `SOD-03` | Trong cùng tenant, một người không được đồng thời nắm quyền hiệu lực của hai vai trò quản trị xung đột `POLICY_EDITOR` và `EXCEPTION_AUTHORIZER` |
-| `SOD-04` | Nếu dùng cấu hình kiểm soát thực thi chặt, người phát lệnh chi trả còn phải khác những người duyệt được tính |
-| `SOD-05` | Tài khoản phụ, service tạo hộ và ủy quyền không được che quan hệ danh tính làm phát sinh xung đột |
-| `SOD-06` | Chỉ quyết định đúng basis và vòng duyệt hiện tại được dùng để kết luận đủ điều kiện |
-| `SOD-07` | Mọi đường ghi quyết định phải giữ cùng các bất biến; dữ liệu client không được tự sửa nguồn gốc |
+| `SOD-01` | Initiators and material basis editors must not approve that same basis |
+| `SOD-02` | A case requires one budget approver and one finance approver; the two must be different identities and both independent of the maker side |
+| `SOD-03` | Within the same tenant, one person must not simultaneously hold effective privileges of both conflicting admin roles `POLICY_EDITOR` and `EXCEPTION_AUTHORIZER` |
+| `SOD-04` | Under strict execution-control configuration, the payment releaser must also differ from the counted approvers |
+| `SOD-05` | Secondary accounts, on-behalf services, and delegation must not obscure identity links that create conflicts |
+| `SOD-06` | Only decisions matching the current basis and approval round count toward eligibility |
+| `SOD-07` | All decision write paths must preserve the same invariants; client data must not alter provenance |
 
-Các quy tắc trên là ví dụ để thiết kế kiểm thử. `SOD-04` là một cấu hình bổ sung, không phải hệ quả bắt buộc của mọi quy trình maker–checker.
+These rules are examples for designing tests. `SOD-04` is an optional configuration, not a mandatory consequence of every maker–checker workflow.
 
-Phân biệt rõ hai phạm vi kiểm tra:
+Clearly distinguish two verification scopes:
 
-- **Ở lúc cấp quyền:** một danh tính không được nhận tổ hợp quyền xung đột mà chính sách cấm.
-- **Ở lúc thực hiện nhiệm vụ:** một người có thể giữ quyền tạo và duyệt, nhưng không được duyệt hồ sơ do mình lập.
+- **At permission assignment:** one identity must not receive a conflicting privilege combination prohibited by policy.
+- **At duty execution:** one person may hold both create and approve permissions, but must not approve a case they created.
 
-Nếu hệ thống còn giới hạn các role được kích hoạt trong cùng phiên, cần kiểm thử giới hạn đó riêng. Không coi việc đổi phiên đăng nhập là đã xóa lịch sử tham gia một hồ sơ.
+If the system also restricts roles activated within the same session, test that limit separately. Never treat switching login sessions as clearing participation history on a case.
 
-### 2.2. Viết bất biến độc lập với code sản phẩm
+### 2.2. Writing invariants independent of production code
 
-Với một căn cứ duyệt `b`, gọi:
-
-```text
-M(b): tập danh tính bị loại do tham gia lập căn cứ b
-R(d): các danh tính phải xét của bên thực hiện quyết định d
-
-quyết định độc lập khi:
-    M(b) giao R(d) là tập rỗng
-```
-
-Với tập phiếu được tính vào quorum:
+For an approval basis `b`, let:
 
 ```text
-mọi phiếu đều đúng tenant, basis và vòng duyệt
-AND mọi người duyệt đều độc lập với bên lập
-AND đủ người khác danh tính
-AND đủ vai trò theo chính sách
+M(b): set of identities excluded for participating in creating basis b
+R(d): identities to evaluate on the party executing decision d
+
+decision is independent when:
+    M(b) intersect R(d) is empty
 ```
 
-“Đủ vai trò” phải gắn với những người độc lập. Một người giữ cả hai role không được dùng làm cả hai người duyệt khi policy yêu cầu hai người.
+For the set of votes counted toward quorum:
 
-Kỳ vọng trong test nên được suy ra từ các quy tắc này hoặc bảng tình huống đã được thống nhất. Không gọi chính hàm phân quyền đang được kiểm thử để tính `expectedAllowed`, vì test có thể lặp lại nguyên lỗi của implementation.
+```text
+every vote matches tenant, basis, and approval round
+AND every approver is independent of the maker side
+AND enough distinct identities
+AND required roles per policy
+```
 
-## 3. Thiết kế fixture có khả năng bộc lộ đường vòng
+"Required roles" must map to independent individuals. One person holding both roles must not satisfy both approver slots when policy requires two people.
 
-Fixture chỉ có một requester và một approver thường bỏ sót vấn đề danh tính. Cần tạo dữ liệu mà account, người, role và phạm vi không trùng nhau một cách quá thuận tiện.
+Test expectations should be derived from these rules or an agreed scenario table. Never call the exact authorization function under test to compute `expectedAllowed`, because the test would mirror any bug in the implementation.
 
-### 3.1. Bộ chủ thể minh họa
+## 3. Designing fixtures capable of exposing bypasses
 
-| Chủ thể | Tài khoản | Danh tính người | Quyền/phạm vi đáng chú ý |
+Fixtures with just one requester and one approver often miss identity bugs. Create test data where accounts, people, roles, and scopes do not conveniently line up 1:1.
+
+### 3.1. Illustrative principal set
+
+| Principal | Account | Human identity | Notable permissions/scope |
 |---|---|---|---|
-| An | `an-main` | `person-A` | Có quyền lập và quyền duyệt ngân sách trong tenant T1 |
-| An qua tài khoản khác | `an-admin` | `person-A` | Có quyền quản trị hoặc duyệt nhưng vẫn là cùng người |
-| Bình | `binh-budget` | `person-B` | Duyệt ngân sách trong phạm vi của hồ sơ |
-| Tài khoản khác của Bình | `binh-finance` | `person-B` | Duyệt tài chính, dùng để thử đếm một người hai lần |
-| Chi | `chi-finance` | `person-C` | Duyệt tài chính, độc lập với An và Bình |
-| Dũng | `dung-other-dept` | `person-D` | Có role duyệt nhưng ngoài phòng ban được phép |
-| Người ở tenant khác | `reviewer-t2` | `person-X` | Có quyền tương tự nhưng chỉ trong T2 |
-| Service tạo hộ | `request-service` | Không tự giả thành người duyệt | Ngữ cảnh khởi xướng được xác minh có thể là An |
+| An | `an-main` | `person-A` | Holds create and budget-approve permissions in tenant T1 |
+| An via another account | `an-admin` | `person-A` | Holds admin or approve permission, still the same person |
+| Binh | `binh-budget` | `person-B` | Budget approval within the case's scope |
+| Binh's other account | `binh-finance` | `person-B` | Finance approval, used to test double-counting one person |
+| Chi | `chi-finance` | `person-C` | Finance approval, independent of An and Binh |
+| Dung | `dung-other-dept` | `person-D` | Holds approve role but outside permitted department |
+| Cross-tenant user | `reviewer-t2` | `person-X` | Similar permissions, but only in T2 |
+| On-behalf service | `request-service` | Does not impersonate human approver | Verified initiation context may be An |
 
-Thêm ít nhất một tài khoản không phân giải được danh tính người khi chính sách bắt buộc phải biết danh tính đó. Test phải xác nhận hệ thống không coi thiếu dữ liệu là “không trùng với maker”.
+Include at least one account whose human identity cannot be resolved when policy requires knowing that identity. Tests must confirm the system does not treat missing data as "no overlap with maker."
 
-### 3.2. Bộ hồ sơ cần có
+### 3.2. Essential case set
 
-- `P-A`: An khởi xướng, basis `B1`, vòng `R1`, đang chờ duyệt.
-- `P-B`: Bình khởi xướng, để chứng minh An vẫn có thể duyệt hồ sơ của người khác nếu đủ điều kiện.
-- Một hồ sơ ngoài phòng ban và một hồ sơ ở T2.
-- Một hồ sơ do service tạo hộ An, có nguồn khởi xướng đã xác minh.
-- Một hồ sơ có basis mới sau khi người khác sửa số tiền hoặc người nhận.
-- Một hồ sơ đã kết thúc và một vòng duyệt cũ có phiếu lịch sử.
+- `P-A`: initiated by An, basis `B1`, round `R1`, pending review.
+- `P-B`: initiated by Binh, to prove An can still approve others' cases when eligible.
+- A case outside the department and a case in T2.
+- A case created by a service on An's behalf with verified initiation provenance.
+- A case with a new basis after someone else edited the amount or recipient.
+- A completed case and an old approval round holding historical votes.
 
-Không dùng dữ liệu cá nhân thật chỉ để tạo fixture. Quan trọng là quan hệ giữa các định danh và thuộc tính, không phải tên giống môi trường thật.
+Do not use real personal data merely to build fixtures. What matters is relationships among identifiers and attributes, not realistic names.
 
-### 3.3. Thiết lập qua đường tin cậy
+### 3.3. Setting up via trusted paths
 
-Ở unit test, có thể dựng ngữ cảnh danh tính trực tiếp để cô lập policy. Ở integration/API test, cần thêm kiểm thử đường xác thực và ánh xạ thực sự được ứng dụng dùng.
+In unit tests, you can construct identity contexts directly to isolate policy logic. In integration/API tests, also test the real authentication and mapping paths used by the application.
 
-Nếu harness luôn chèn sẵn `personIdentityId` đúng rồi bỏ qua toàn bộ middleware, test không chứng minh được ứng dụng có chống giả mạo trường hoặc header danh tính hay không.
+If the test harness always injects a valid `personIdentityId` while skipping all middleware, tests fail to prove whether the application prevents spoofing identity fields or headers.
 
-Fixture nên ghi rõ nguồn tạo dữ liệu: qua API nghiệp vụ, qua thành phần cấp danh tính hay qua seed kiểm thử. Những dữ liệu không thể tồn tại hợp lệ trong hệ thống cần được đánh dấu là trường hợp cố ý kiểm tra lỗi hoặc dữ liệu hỏng.
+Fixtures should clarify how data was seeded: through business APIs, identity provisioning components, or test seeds. States that cannot legitimately exist in the system should be clearly marked as deliberate fault or corrupted-data tests.
 
-## 4. Ma trận cho phép và từ chối
+## 4. Allow and deny matrix
 
-### 4.1. Cô lập từng nguyên nhân
+### 4.1. Isolating one cause at a time
 
-Một test tự duyệt tốt phải cho người lập đủ role, hạn mức, trạng thái và phạm vi; chỉ còn điều kiện độc lập là không đạt. Nếu người lập vốn không có role duyệt, response từ chối không chứng minh `SOD-01` đang hoạt động.
+A good self-approval test gives the maker sufficient role, authority limit, state, and scope; only the independence condition fails. If the maker already lacked the approval role, a rejection does not prove `SOD-01` is active.
 
-Tương tự, khi thử sai tenant, hãy tránh dùng token đã hết hạn khiến request bị chặn từ lớp xác thực trước khi tới kiểm tra phạm vi.
+Similarly, when testing wrong-tenant access, avoid using an expired token that fails at authentication before reaching scope checks.
 
-| Trường hợp | Điều kiện được giữ hợp lệ | Điều kiện cố ý vi phạm | Kỳ vọng |
+| Case | Conditions kept valid | Intentionally violated condition | Expectation |
 |---|---|---|---|
-| An duyệt `P-A` | Role, hạn mức, trạng thái, tenant | Là người lập | Từ chối; không có phiếu được tính |
-| `an-admin` duyệt `P-A` | Quyền hành động và phạm vi | Cùng danh tính maker | Từ chối theo cùng quy tắc |
-| Bình duyệt ngân sách `P-A` | Tất cả điều kiện của phiếu đầu | Chưa đủ phiếu tài chính | Nhận phiếu, hồ sơ chưa được kết luận đủ duyệt |
-| Chi duyệt tài chính sau Bình | Đủ căn cứ và quyền | Không có vi phạm | Đạt quorum của ví dụ |
-| `binh-finance` làm phiếu thứ hai | Đúng role tài chính | Cùng người với phiếu đầu | Không tăng số người độc lập |
-| Dũng duyệt `P-A` | Khác maker, có role | Ngoài phòng ban | Từ chối vì phạm vi |
-| Người T2 duyệt `P-A` | Khác maker, role tương tự | Sai tenant | Không truy cập/duyệt được |
-| An duyệt ngân sách `P-B` | Đủ quyền và độc lập với maker | Không có vi phạm | Được nhận phiếu nếu các điều kiện khác đạt |
+| An approves `P-A` | Role, limit, state, tenant | Is the creator | Rejected; no vote counted |
+| `an-admin` approves `P-A` | Action permission and scope | Same identity as maker | Rejected under the same rule |
+| Binh budget-approves `P-A` | All conditions for first vote | Finance vote still missing | Vote accepted; case not yet concluded approved |
+| Chi finance-approves after Binh | Sufficient basis and permissions | No violation | Achieves example quorum |
+| `binh-finance` casts second vote | Right finance role | Same person as first vote | Does not increase independent headcount |
+| Dung approves `P-A` | Differs from maker, holds role | Outside department | Rejected for scope |
+| T2 user approves `P-A` | Differs from maker, similar role | Wrong tenant | Cannot access or approve |
+| An budget-approves `P-B` | Sufficient permission and independent of maker | No violation | Vote accepted if other conditions hold |
 
-### 4.2. Kiểm tra kết quả theo hợp đồng, không chỉ một mã HTTP
+### 4.2. Checking outcomes against contract, not just one HTTP status
 
-Ứng dụng có thể dùng `403` cho vi phạm độc lập, `409` cho phiếu trùng hoặc version cũ, và `404` để che sự tồn tại của hồ sơ ngoài phạm vi. Cần chọn hợp đồng cụ thể và kiểm thử nhất quán.
+An application may return `403` for independence violations, `409` for duplicate votes or stale versions, and `404` to conceal out-of-scope cases. Choose an explicit contract and test consistently.
 
-Không nên cho test chấp nhận mọi lỗi bất kỳ. Một `500` do null pointer không chứng minh tính độc lập đã được bảo vệ đúng cách. Tuy nhiên, khi mô phỏng dịch vụ policy không khả dụng, một lỗi dịch vụ có thể là phản hồi đúng miễn không có quyết định nghiệp vụ trái phép.
+Tests should not accept just any arbitrary error. A `500` caused by a null pointer does not prove independence was properly protected. However, when simulating an unavailable policy service, a service-unavailable error may be the right response as long as no unauthorized business decision occurs.
 
-## 5. Kiểm thử phân tách khi cấp và kích hoạt quyền
+## 5. Testing separation at permission assignment and activation
 
-### 5.1. Xét quyền hiệu lực, không chỉ role gán trực tiếp
+### 5.1. Inspect effective permissions, not only directly assigned roles
 
-Với `SOD-03`, cần thử:
+For `SOD-03`, test:
 
-- Cấp `EXCEPTION_AUTHORIZER` cho người đã có `POLICY_EDITOR` trực tiếp.
-- Một role được kế thừa từ group hoặc role cấp cao hơn.
-- Hai tài khoản cùng người giữ mỗi tài khoản một role xung đột.
-- Cấp role qua batch, import hoặc công cụ quản trị.
-- Sửa quan hệ group khiến một người đột nhiên có cả hai quyền hiệu lực.
-- Thu hồi một role rồi cấp role còn lại qua luồng hợp lệ.
+- Granting `EXCEPTION_AUTHORIZER` to someone already holding `POLICY_EDITOR` directly.
+- A role inherited from a group or higher-level role.
+- Two accounts of the same person each holding one of the conflicting roles.
+- Granting roles via batch, import, or admin tools.
+- Editing group memberships so one person suddenly acquires both effective privileges.
+- Revoking one role and then granting the other through a valid workflow.
 
-Một kiểm tra chỉ nhìn bảng gán role trực tiếp có thể bỏ sót quyền kế thừa. Nếu policy áp dụng ở cấp người trong tenant, hai account khác nhau không được tách khỏi phép kiểm tra tổng hợp đó.
+A check inspecting only a direct role-assignment table misses inherited permissions. If policy applies per human within a tenant, two separate accounts must not escape that combined check.
 
-### 5.2. Phạm vi phải đúng
+### 5.2. Scope must be accurate
 
-Nếu quy tắc xung đột chỉ áp dụng trong cùng tenant, cần có positive test cho hai vai trò thuộc hai tenant khác nhau khi nghiệp vụ cho phép. Nếu quy tắc áp dụng toàn tổ chức, test phải chứng minh đổi tenant không làm mất xung đột.
+If a conflict rule applies only within the same tenant, include a positive test for two roles across two different tenants when business rules allow it. If the rule applies organization-wide, tests must prove switching tenants does not clear the conflict.
 
-Không biến một quy tắc theo hồ sơ thành lệnh cấm toàn cục. An có thể bị cấm duyệt `P-A` nhưng vẫn được duyệt `P-B`; test cần giữ được sự khác biệt đó.
+Never turn a per-case rule into a global ban. An may be barred from approving `P-A` while still allowed to approve `P-B`; tests must preserve that distinction.
 
-### 5.3. Phiên đăng nhập không xóa lịch sử nhiệm vụ
+### 5.3. Login sessions do not erase duty history
 
-Nếu có cơ chế kích hoạt role theo phiên, kiểm thử việc kích hoạt hai role xung đột trong cùng phiên theo hợp đồng. Đồng thời kiểm thử rằng đăng xuất, tạo phiên mới hoặc đổi thiết bị không cho maker duyệt hồ sơ cũ khi quy tắc dựa trên lịch sử đối tượng.
+If session-based role activation exists, test activating two conflicting roles within the same session per contract. Simultaneously test that logging out, starting a new session, or switching devices does not let a maker approve an old case when rules rely on object history.
 
-Tách vai trò đang hoạt động và tách nhiệm vụ theo hồ sơ là hai điều kiện khác nhau; vượt qua điều kiện thứ nhất không chứng minh đã thỏa mãn điều kiện thứ hai.
+Separating active roles and separating duties per case are two different conditions; passing the first does not prove satisfying the second.
 
-## 6. Kiểm thử lúc thực hiện nhiệm vụ và các đường ghi thay thế
+## 6. Testing duty execution and alternate write paths
 
-### 6.1. Danh tính và đại diện
+### 6.1. Identity and representation
 
-Các tình huống cần làm rõ gồm:
+Cases to clarify include:
 
-- Maker dùng tài khoản phụ có đủ role để duyệt.
-- Maker dùng ngữ cảnh đại diện cho người khác.
-- Người khác duyệt thay một bên có xung đột, theo cách policy quy định phải xét cả hai danh tính.
-- Người dùng khởi xướng qua service rồi chính người đó duyệt.
-- Service thiếu nguồn khởi xướng bắt buộc nhưng tập maker lại được trả rỗng.
-- Chế độ hỗ trợ/impersonation che mất danh tính thao tác thật.
-- Header hoặc body giả `actorId`, `onBehalfOf`, `createdBy` hoặc `approvedBy`.
+- Maker uses a secondary account with sufficient role to approve.
+- Maker uses a delegated context on behalf of someone else.
+- Someone else approves on behalf of a conflicted party, where policy requires checking both identities.
+- User initiates via a service and then that same user approves.
+- Service lacks required initiation provenance yet maker set is returned empty.
+- Support/impersonation mode obscures the real acting identity.
+- Forged `actorId`, `onBehalfOf`, `createdBy`, or `approvedBy` headers or body fields.
 
-Kỳ vọng phụ thuộc quy tắc đại diện đã công bố. Test cần chứng minh không thể dùng dữ liệu tự khai để thay tập danh tính mà policy phải xét.
+Expectations depend on published delegation rules. Tests must prove self-declared data cannot alter the identity set policy evaluates.
 
-### 6.2. Kiểm tra mọi bề mặt có thể ghi quyết định
+### 6.2. Checking every surface capable of recording decisions
 
-Lập danh sách các đường nghiệp vụ thực sự tồn tại:
+List the business paths that actually exist:
 
-| Đường thực thi | Điều cần kiểm chứng |
+| Execution path | What to verify |
 |---|---|
-| Endpoint duyệt chuyên biệt | Chạy đủ kiểm tra quyền, độc lập, basis và trạng thái |
-| Endpoint sửa tổng quát | Không cho gán trực tiếp trạng thái hoặc người duyệt để vượt lệnh nghiệp vụ |
-| Batch | Xét từng đối tượng; không chỉ xét role hoặc hồ sơ đầu tiên |
-| Import quyết định | Xác minh nguồn và danh tính; không mặc định tin mọi dòng nhập |
-| Công cụ quản trị | Không có đường bỏ qua policy ngoài ngoại lệ được thiết kế |
-| Worker/service | Quyền hẹp và nguồn gốc đúng; không giả thành người duyệt độc lập |
+| Dedicated approve endpoint | Runs full permission, independence, basis, and state checks |
+| Generic edit endpoint | Does not allow directly setting state or approver to bypass business commands |
+| Batch | Evaluates each object individually; not just roles or the first item |
+| Decision import | Verifies source and identity; does not blindly trust every row |
+| Admin tools | No policy-bypass path outside designed exceptions |
+| Worker/service | Narrow privileges and accurate provenance; never masquerades as an independent human approver |
 
-Không cần dựng endpoint không tồn tại chỉ để hoàn thành một checklist. Mục tiêu là bao phủ toàn bộ đường ghi đang có và thêm kiểm thử khi xuất hiện đường mới.
+Do not invent non-existent endpoints just to check off a checklist. The goal is covering all existing write paths and adding tests whenever a new path appears.
 
-### 6.3. Batch cần kết quả phù hợp từng phần tử
+### 6.3. Batches require accurate per-item outcomes
 
-Tạo batch gồm hồ sơ hợp lệ của đồng nghiệp, hồ sơ do chính người gọi lập và hồ sơ ngoài phạm vi. Với chế độ toàn bộ hoặc không phần nào, không được commit quyết định cho phần tử nào nếu hợp đồng yêu cầu rollback toàn batch.
+Create a batch containing a colleague's valid case, a case created by the caller, and an out-of-scope case. In all-or-nothing mode, no item's decision may commit if the contract requires rolling back the entire batch.
 
-Với chế độ kết quả từng phần, mỗi phần tử cần outcome, transaction và idempotency phù hợp. Không được trả một kết quả chung “thành công” che việc có phần tử bị tự duyệt hoặc bỏ qua kiểm tra.
+In partial-outcome mode, each item needs appropriate outcome, transaction, and idempotency handling. Never return an overall "success" masking that an item was self-approved or skipped checks.
 
-## 7. Kiểm thử căn cứ, lịch sử và quorum
+## 7. Testing basis, history, and quorum
 
-### 7.1. Nguồn gốc không bị xóa bởi đổi owner
+### 7.1. Provenance is not erased by ownership changes
 
-Chuỗi `create → transferOwner → approveAsCreator` phải tiếp tục bị chặn nếu chính sách giữ người khởi xướng trong tập maker. Test cần kiểm tra cả nguồn gốc được lưu và tác động của lệnh duyệt, không chỉ xem trường owner sau cùng.
+The sequence `create → transferOwner → approveAsCreator` must remain blocked if policy keeps the initiator in the maker set. Tests must inspect both stored provenance and the approval command's effect, rather than just looking at the final owner field.
 
-Nếu clone/import tiếp tục cùng một nghĩa vụ, kiểm thử việc giữ nguồn gốc theo quy tắc của hệ thống. Nếu là đề nghị mới thật sự, kỳ vọng phải dựa vào định nghĩa maker của đề nghị mới; không tự áp dụng một quy tắc kế thừa vô hạn.
+If clone/import continues the same obligation, test provenance preservation per system rules. If it is genuinely a new proposal, expectations must follow the new proposal's maker definition; never blindly assume infinite inheritance.
 
-### 7.2. Người sửa căn cứ trọng yếu
+### 7.2. Material basis editors
 
-Tạo hồ sơ của An, cho Bình sửa tài khoản nhận tiền rồi Bình duyệt. Theo `SOD-01` của ví dụ, Bình đã trở thành maker của căn cứ mới và phải bị loại.
+Create a case by An, have Binh edit the payout account, and then have Binh approve. Under `SOD-01` of the example, Binh became a maker of the new basis and must be excluded.
 
-Thêm một positive test: Bình chỉ thêm bình luận không ảnh hưởng căn cứ rồi duyệt, nếu policy cho phép. Test này ngăn implementation đơn giản hóa quá mức thành “ai từng chạm vào hồ sơ đều không được duyệt”.
+Add a positive test: Binh only adds a comment that does not affect the basis and then approves, if policy allows. This test prevents overly simplified implementations like "anyone who ever touched the case cannot approve."
 
-### 7.3. Không trộn quyết định của các vòng
+### 7.3. Do not mix decisions across rounds
 
-Tạo một phiếu ở basis `B1`, đổi nội dung sang `B2` và mở vòng mới. Phiếu cũ vẫn tồn tại trong lịch sử nhưng không được tính cho quorum của `B2` khi policy không cho kế thừa.
+Cast a vote on basis `B1`, change content to `B2`, and open a new round. The old vote remains in history but must not count toward `B2`'s quorum when policy forbids inheritance.
 
-Thử các tổ hợp:
+Test combinations such as:
 
 ```text
-Bình duyệt ngân sách B1 + Chi duyệt tài chính B2
-hai phiếu cùng người ở hai role
-hai người khác nhau nhưng cùng một role
-phiếu đã bị thay thế + phiếu hiện tại
-phiếu hợp lệ + phiếu của maker
+Binh budget-approves B1 + Chi finance-approves B2
+two votes from the same person across two roles
+two different people holding the same single role
+a superseded vote + a current vote
+a valid vote + a maker's vote
 ```
 
-Không tổ hợp nào được tự đạt quorum chỉ vì có hai hàng dữ liệu mang giá trị `APPROVE`.
+None of these combinations may reach quorum simply because two rows carry `APPROVE`.
 
-### 7.4. Positive test cho quorum hợp lệ
+### 7.4. Positive test for valid quorum
 
-Cho Bình duyệt ngân sách và Chi duyệt tài chính trên cùng basis/vòng, với quyền và bằng chứng hợp lệ. Hệ thống phải tiến tới kết quả duyệt theo hợp đồng.
+Have Binh budget-approve and Chi finance-approve on the same basis/round with valid permissions and evidence. The system must advance to approved per contract.
 
-Kiểm tra cả việc chưa hoàn tất sau phiếu đầu và hoàn tất sau phiếu thứ hai. Điều này phát hiện lỗi đánh dấu đã duyệt quá sớm, cũng như lỗi luôn chặn do kiểm tra độc lập quá rộng.
+Verify both that it is incomplete after the first vote and complete after the second vote. This catches premature approval bugs as well as overly broad independence checks that block everyone.
 
-## 8. Chọn tầng kiểm thử và viết assertion có ý nghĩa
+## 8. Selecting test layers and writing meaningful assertions
 
-| Tầng | Phù hợp để chứng minh | Giới hạn |
+| Layer | Best suited to prove | Limitation |
 |---|---|---|
-| Unit policy | Tổ hợp danh tính, role, quan hệ maker và scope | Không chứng minh đường API thực sự gọi policy |
-| Application service | Thứ tự nghiệp vụ, phối hợp repository, lỗi và quyết định | Mock có thể che transaction/constraint thực tế |
-| Integration với cơ sở dữ liệu | Ràng buộc, rollback, khóa, version, cạnh tranh | Chưa chứng minh đầy đủ xác thực đầu vào |
-| API | Danh tính, tenant, DTO, đường ghi và nội dung response | Không thay mọi kiểm thử cạnh tranh có điều khiển |
-| Luồng đầu cuối chọn lọc | Tính liền mạch của tạo–duyệt–thực thi | Chậm và khó chẩn đoán nếu dùng cho mọi tổ hợp |
+| Unit policy | Combinations of identities, roles, maker links, and scope | Does not prove API paths actually invoke the policy |
+| Application service | Business ordering, repository coordination, errors, and decisions | Mocks can hide real transactions and constraints |
+| Database integration | Constraints, rollbacks, locks, versioning, concurrency | Does not fully prove input authentication |
+| API | Identity, tenant, DTOs, write paths, and response payloads | Does not replace all controlled concurrency tests |
+| Selected end-to-end flows | Continuity across create–approve–execute | Slow and hard to diagnose if used for every combination |
 
-Chọn tầng theo điều cần chứng minh. Không cần lặp toàn bộ ma trận ở mọi tầng; ưu tiên unit cho tổ hợp thuần, integration cho tính nguyên tử và API cho ranh giới tin cậy.
+Choose the layer matching what needs to be proven. Avoid repeating the entire matrix at every layer; favor unit tests for pure combinations, integration tests for atomicity, and API tests for trust boundaries.
 
-### 8.1. Ví dụ Java: maker bị chặn dù đủ quyền nền
+### 8.1. Java example: maker blocked despite sufficient baseline permission
 
-Mã sau minh họa phong cách kiểm thử với assertion dạng JUnit. `fixtures`, `api` và `probe` là test harness của ứng dụng, không phải API của thư viện có sẵn.
+The snippet below illustrates JUnit-style test assertions. `fixtures`, `api`, and `probe` are the application's test harness, not built-in library APIs.
 
 ```java
 @Test
@@ -272,11 +272,11 @@ void creatorCannotApproveOwnBasisEvenWithApprovalRole() {
 }
 ```
 
-`BusinessProjection` chỉ chứa dữ liệu nghiệp vụ cần bất biến, như state, basis và kết quả duyệt. Không so toàn bộ cơ sở dữ liệu trước/sau, vì audit từ chối hoặc bộ đếm vận hành có thể được ghi hợp lệ.
+`BusinessProjection` contains only business data that must remain invariant, such as state, basis, and approval outcome. Avoid comparing the entire database before/after, because rejection audits or operational counters may be legitimately written.
 
-Test này cố ý cấp quyền duyệt cho creator. Nếu bỏ role đó khỏi fixture, test có thể vẫn xanh dù kiểm tra tự duyệt đã bị xóa.
+This test intentionally grants the approval role to the creator. Removing that role from the fixture could leave the test passing even if the self-approval check were deleted.
 
-### 8.2. Ví dụ Java: hai người hợp lệ hoàn thành quorum
+### 8.2. Java example: two eligible people complete quorum
 
 ```java
 @Test
@@ -302,112 +302,112 @@ void twoIndependentReviewersCanCompleteRequiredRoles() {
 }
 ```
 
-Ví dụ chọn hợp đồng trả `200` cho cả phiếu trung gian và kết quả đủ duyệt. Tên bước trong lệnh biểu thị ý định; server vẫn phải xác minh người gọi có quyền ở bước đó, không tin role do client tự chọn.
+The example chooses a contract returning `200` for both an intermediate vote and a quorum-completing outcome. The step name in the command expresses intent; the server must still verify the caller holds permission for that step rather than trusting a client-selected role.
 
-Thêm biến thể thay `s.chiFinance()` bằng tài khoản tài chính của Bình. Sau khi xử lý theo hợp đồng phiếu trùng/xung đột của ứng dụng, số người được tính vẫn phải là một và hồ sơ chưa được đánh dấu đủ quorum.
+Add a variant replacing `s.chiFinance()` with Binh's finance account. After handling per the application's duplicate/conflict vote contract, the counted headcount must remain one and the case must not be marked as reaching quorum.
 
-### 8.3. Quan sát ở ranh giới tác động
+### 8.3. Observing at side-effect boundaries
 
-Dùng cơ sở dữ liệu để kiểm tra quyết định đã commit và dùng fake/spy ở cổng phát tác động khi cần. Không chỉ assert hàm validator được gọi một lần; một đường khác có thể vẫn phát sự kiện hoặc cập nhật trạng thái trái phép.
+Use the database to verify committed decisions and use fakes/spies at side-effect ports when needed. Never assert only that a validator method was called once; another path could still emit events or update state illegitimately.
 
-Với thông điệp có thể được gửi lại, phân biệt số lần gửi vật lý với số tác động nghiệp vụ. Nhiều lần truyền cùng operation có thể hợp lệ trong cơ chế phát ít nhất một lần; điều cần giữ là không có nghĩa vụ hoặc khoản chi trùng ngoài ý muốn.
+For messages that can be redelivered, distinguish physical delivery count from business side-effect count. Multiple deliveries of the same operation may be valid under at-least-once semantics; what must hold is no unintended duplicate obligations or payouts.
 
-## 9. Kiểm thử cạnh tranh bằng lịch chạy có điều khiển
+## 9. Concurrency testing with controlled execution schedules
 
-Gửi một nghìn request ngẫu nhiên mà không thấy lỗi không chứng minh các interleaving nguy hiểm đã xảy ra. Cần điều khiển thời điểm đọc, kiểm tra và commit.
+Firing a thousand random requests without observing an error does not prove dangerous interleavings ever occurred. Control the timing of reads, checks, and commits.
 
-### 9.1. Hai tài khoản cùng người gửi hai phiếu
+### 9.1. Two accounts of the same person submitting two votes
 
-Cho hai transaction, mỗi transaction dùng một account của Bình và chọn một vai trò khác nhau:
-
-```text
-T1: đọc vòng R1 và kiểm tra chưa có phiếu của person-B
-T2: đọc vòng R1 và kiểm tra chưa có phiếu của person-B
-T1: ghi phiếu ngân sách
-T2: ghi phiếu tài chính
-```
-
-Bất biến: không được có hai phiếu cùng danh tính được tính thành hai người. Tùy cơ chế version/khóa/constraint, một transaction có thể phải chờ hoặc thất bại; sau đó gửi lại cũng không được tăng số người độc lập.
-
-Nếu transaction thứ hai bị lỗi version trước khi chạm điều kiện trùng danh tính, cần thêm lần gửi lại với version mới để chứng minh policy danh tính vẫn chặn. Nếu không, test chỉ chứng minh kiểm soát version.
-
-### 9.2. Hai giao dịch cấp role xung đột
-
-Ví dụ mỗi giao dịch nhìn thấy người dùng chưa có role đối nghịch:
+Run two transactions, each using one of Binh's accounts and choosing a different role:
 
 ```text
-T1: kiểm tra không có EXCEPTION_AUTHORIZER
-T2: kiểm tra không có POLICY_EDITOR
-T1: cấp POLICY_EDITOR
-T2: cấp EXCEPTION_AUTHORIZER
+T1: read round R1 and check no vote from person-B yet
+T2: read round R1 and check no vote from person-B yet
+T1: write budget vote
+T2: write finance vote
 ```
 
-Hai hàng role khác nhau có thể không vi phạm constraint duy nhất thông thường. Đây là trường hợp cần kiểm chứng cơ chế bảo vệ bất biến tổng hợp, không chỉ khóa một hàng gán role chưa tồn tại.
+Invariant: two votes sharing the same identity must never be counted as two people. Depending on versioning/locking/constraints, one transaction may wait or fail; retrying afterward must also never increase independent headcount.
 
-Sau khi cả hai transaction kết thúc, không được tồn tại đồng thời hai quyền hiệu lực bị cấm. Ít nhất một lần cấp phải bị từ chối/rollback hoặc được giải quyết theo giao thức đã thiết kế trước khi hệ thống cho dùng tổ hợp đó.
+If the second transaction fails on version check before reaching the duplicate-identity check, add a retry with the new version to prove the identity policy still blocks it. Otherwise, the test only proves version checking.
 
-### 9.3. Sửa căn cứ trong lúc duyệt
+### 9.2. Two transactions granting conflicting roles
 
-Chặn transaction duyệt sau khi đọc maker/basis, rồi cho một transaction khác sửa người nhận hoặc số tiền. Sau khi giải phóng điểm chặn, hệ thống phải không duyệt căn cứ mới dựa trên dữ liệu maker cũ.
+For example, each transaction observes the user does not yet hold the opposing role:
 
-Kiểm tra các đường sửa bảng con. Khóa hàng request không đủ nếu dòng hàng hoặc sổ người đóng góp có thể đổi mà không tham gia cùng giao thức khóa/version.
+```text
+T1: check no EXCEPTION_AUTHORIZER
+T2: check no POLICY_EDITOR
+T1: grant POLICY_EDITOR
+T2: grant EXCEPTION_AUTHORIZER
+```
 
-### 9.4. Không áp một kỳ vọng cho mọi mô hình quorum
+Two distinct role rows may not violate standard unique constraints. This case specifically tests mechanisms protecting composite invariants rather than just locking a non-existent assignment row.
 
-Với hai người độc lập cùng gửi phiếu hợp lệ, có hệ thống nhận được cả hai sau khi tuần tự hóa; có hệ thống buộc request dùng version cũ nhận xung đột rồi người dùng gửi lại. Cả hai có thể phù hợp hợp đồng.
+After both transactions finish, the two prohibited effective privileges must not coexist simultaneously. At least one grant must be rejected/rolled back or resolved via the designed protocol before the system permits using that combination.
 
-Không viết assertion “mọi hai request đồng thời chỉ được một request thành công” cho toàn bộ quy trình. Điều cần giữ là không mất phiếu hợp lệ đã commit, không tính người trùng và không kết luận đủ duyệt sai.
+### 9.3. Editing the basis during review
 
-### 9.5. Cách đồng bộ test
+Pause the review transaction right after reading maker/basis, then let another transaction modify the payee or amount. After releasing the pause, the system must not approve the new basis using stale maker data.
 
-Dùng barrier, latch hoặc hook kiểm thử ở ranh giới thích hợp, hai kết nối/transaction riêng và timeout hữu hạn. Không dùng `sleep` tùy ý làm bằng chứng về thứ tự.
+Test paths that edit child tables. Locking the request row is insufficient if line items or contributor ledgers can change without participating in the same locking/versioning protocol.
 
-Khi có khóa, tránh dựng barrier yêu cầu transaction đang bị khóa phải tới được điểm mà nó không thể tới. Test cần hiểu cơ chế dự kiến để không tạo deadlock do chính harness.
+### 9.4. Do not force one expectation onto every quorum model
 
-## 10. Transaction, idempotency và các điểm lỗi
+When two independent people submit valid votes concurrently, some systems accept both after serialization; others reject the stale-version request so the user retries. Both can satisfy the contract.
 
-### 10.1. Quyết định không được commit một phần
+Do not assert "for any two concurrent requests, only one succeeds" across the entire workflow. What must hold is no lost committed valid votes, no double-counted people, and no false quorum completion.
 
-Chèn lỗi có kiểm soát sau khi ghi phiếu nhưng trước cập nhật quorum, sau cập nhật trạng thái nhưng trước audit/outbox bắt buộc, và ngay trước commit.
+### 9.5. How to synchronize tests
 
-Kiểm tra rollback của các ghi cần nguyên tử. Không được có hồ sơ `APPROVED` nhưng thiếu một quyết định bắt buộc, hoặc có sự kiện cho phép chi trả trong khi transaction duyệt đã rollback.
+Use barriers, latches, or test hooks at appropriate boundaries, two separate connections/transactions, and finite timeouts. Never use arbitrary `sleep` calls as proof of ordering.
 
-Các log từ chối có thể được lưu ngoài transaction nghiệp vụ theo thiết kế; chúng không phải tác động phê duyệt trái phép.
+When locks are involved, avoid placing a barrier requiring a blocked transaction to reach a point it cannot reach. Tests must account for expected locking mechanics so the harness does not cause self-inflicted deadlocks.
 
-### 10.2. Mất response sau commit
+## 10. Transactions, idempotency, and fault points
 
-Cho lệnh duyệt commit rồi mô phỏng mất response. Client gửi lại cùng key và nội dung. Kỳ vọng là trả kết quả theo hợp đồng, không thêm phiếu và không phát sinh một ý định thực thi mới.
+### 10.1. Decisions must never partially commit
 
-Tiếp tục thử:
+Inject controlled faults after writing a vote but before updating quorum, after updating state but before mandatory audit/outbox writes, and right before commit.
 
-- Cùng key nhưng khác basis, bước hoặc nội dung có ý nghĩa.
-- Cùng chuỗi key ở tenant hoặc chủ thể khác.
-- Khác key nhưng cùng danh tính và vòng duyệt.
-- Replay sau khi quyền xem/nhận kết quả đã bị thu hồi.
+Verify rollback of all atomic writes. There must never be an `APPROVED` case missing a mandatory decision, or a disbursement-enabling event emitted when the approval transaction rolled back.
 
-Nhánh replay phải kiểm tra quyền nhận kết quả hiện tại theo chính sách, nhưng không thực hiện lại transition như một lệnh mới. Nếu nguồn trạng thái đã đổi sau thành công, không mặc định coi đó là lỗi cần tạo approval mới.
+Rejection logs may be persisted outside the business transaction by design; they are not unauthorized approval side effects.
 
-### 10.3. Dịch vụ phụ thuộc bị lỗi
+### 10.2. Lost response after commit
 
-Mô phỏng không phân giải được danh tính, không tải được quan hệ ủy quyền, timeout khi đọc policy hoặc dữ liệu nguồn gốc bị thiếu. Không trường hợp nào được biến thành “không tìm thấy xung đột nên cho phép”.
+Let an approval command commit and then simulate a lost response. The client retries with the same key and payload. Expectation: return the outcome per contract, add no extra vote, and emit no new execution intent.
 
-Cần phân biệt lỗi không đủ quyền với lỗi dịch vụ tạm thời trong response theo hợp đồng. Bất biến chung vẫn là không có quyết định hoặc tác động được chấp nhận khi điều kiện bắt buộc chưa xác lập.
+Also test:
 
-### 10.4. Thu hồi quyền trong lúc yêu cầu đang chạy
+- Same key with different basis, step, or semantically significant content.
+- Same key string under another tenant or principal.
+- Different key with the same identity and approval round.
+- Replay after permission to view/receive outcomes has been revoked.
 
-Trước tiên phải biết hệ thống cam kết gì: kiểm tra tại thời điểm nào, độ trễ cache bao lâu, và có yêu cầu tuần tự hóa với giao dịch thu hồi hay không.
+The replay branch must check current permission to receive the result per policy, without re-executing the state transition like a new command. If source state changed after success, never treat that as an error requiring a fresh approval.
 
-Nếu cam kết rất chặt, kiểm thử lịch chạy thu hồi commit trước khi giao dịch duyệt commit nhưng giao dịch duyệt đã đọc quyền cũ. Nếu thiết kế chỉ bảo đảm ở thời điểm nhận lệnh hoặc chấp nhận độ trễ xác định, test phải đo và xác nhận đúng giới hạn đó.
+### 10.3. Dependent service failures
 
-Không viết một kiểm thử khẳng định “thu hồi tức thời” trong khi implementation phụ thuộc kho quyền bên ngoài đồng bộ trễ và chưa có giao thức hỗ trợ cam kết đó.
+Simulate failure to resolve identity, failure to load delegation links, policy read timeouts, or missing provenance data. None of these cases may turn into "no conflict found, so allow."
 
-## 11. Kiểm thử theo mô hình và tính chất
+Distinguish insufficient-permission errors from transient service errors in responses per contract. The overarching invariant remains that no decision or side effect is accepted when required preconditions are unestablished.
 
-### 11.1. Mô hình nhỏ làm oracle
+### 10.4. Permission revocation while a request is in flight
 
-Có thể tạo một mô hình tham chiếu chỉ chứa danh tính, tập maker, basis, vòng duyệt và các phiếu được chấp nhận. Mô hình dùng chính sách đã thống nhất, không gọi lại repository hay evaluator sản phẩm.
+First understand what the system guarantees: at what point checks occur, how long cache lag is, and whether serialization with revocation transactions is required.
 
-Sinh chuỗi lệnh như:
+If strict consistency is guaranteed, test a schedule where revocation commits before the approval transaction commits while the approval transaction already read old permissions. If the design guarantees only request-receipt consistency or accepts bounded lag, tests must measure and verify that exact bound.
+
+Never write a test asserting "instantaneous revocation" when the implementation relies on an asynchronously synced external permission store without protocol support for that guarantee.
+
+## 11. Model-based and property-based testing
+
+### 11.1. A small model as an oracle
+
+Build a reference model containing only identities, maker sets, bases, approval rounds, and accepted votes. The model implements the agreed policy without calling production repositories or evaluators.
+
+Generate command sequences such as:
 
 ```text
 create
@@ -422,112 +422,112 @@ retryLastCommand
 startExecution
 ```
 
-Sau mỗi bước, đối chiếu kết quả và trạng thái quan sát được với mô hình. Lưu seed và rút gọn chuỗi lỗi để có thể tái hiện một phản ví dụ nhỏ.
+After each step, compare observed results and state against the model. Save the seed and shrink failing sequences to reproduce minimal counterexamples.
 
-Mô hình tham chiếu nên đơn giản hơn sản phẩm. Nếu sao chép cùng cấu trúc và điều kiện từ code thật, hai bên có thể cùng sai và test vẫn xanh.
+The reference model should be simpler than production code. Copying the exact structure and conditions from production code allows both sides to share the same bug and keep tests green.
 
-### 11.2. Các tính chất quan trọng
+### 11.2. Essential properties
 
-- Một danh tính thuộc tập maker của basis không xuất hiện trong tập người duyệt được tính cho basis đó.
-- Quorum yêu cầu hai người không thể được đáp ứng bởi một danh tính, bất kể số tài khoản hoặc số role.
-- Đổi owner không xóa quan hệ maker mà policy yêu cầu giữ.
-- Phiếu của vòng hoặc basis cũ không tự được tính cho vòng mới.
-- Gửi lại cùng một ý định không làm tăng số người độc lập.
-- Trạng thái đủ duyệt chỉ xuất hiện khi có tập quyết định đáp ứng đồng thời tính độc lập và yêu cầu vai trò.
-- Một người độc lập, đủ quyền, không bị chặn toàn cục chỉ vì họ từng là maker của hồ sơ khác.
+- An identity in a basis's maker set never appears in the counted approvers set for that basis.
+- A quorum requiring two people cannot be satisfied by one identity, regardless of account or role count.
+- Changing owner never erases maker relationships required by policy.
+- Votes from an old round or basis do not automatically count toward a new round.
+- Retrying the exact same intent does not increase independent headcount.
+- Fully approved state occurs only when the decision set satisfies both independence and role requirements simultaneously.
+- An independent, authorized person is never globally blocked simply because they were the maker of a different case.
 
-### 11.3. Kiểm thử biến đổi dữ liệu có giữ điều kiện
+### 11.3. Metamorphic data-transformation testing
 
-Một số phép biến đổi giúp phát hiện code dựa nhầm thuộc tính:
+Certain transformations expose code relying on the wrong attributes:
 
-| Biến đổi | Kết quả cần giữ khi các điều kiện liên quan khác không đổi |
+| Transformation | Result preserved when other relevant conditions stay unchanged |
 |---|---|
-| Đổi tên hiển thị hoặc email | Quan hệ độc lập không thay đổi |
-| Dùng account khác của cùng người, giữ quyền/ngữ cảnh tương ứng | Không biến maker thành người độc lập |
-| Đổi thứ tự các phiếu độc lập, cập nhật version đúng hợp đồng | Kết luận quorum cuối cùng không thay đổi |
-| Thêm bình luận không ảnh hưởng căn cứ | Không tự biến người bình luận thành maker nếu policy không quy định |
-| Chuyển owner | Không mất lịch sử người lập |
-| Đổi tenant của cả fixture hợp lệ một cách nhất quán | Không phụ thuộc ID tenant được viết cứng |
+| Changing display name or email | Independence relationships do not change |
+| Using another account of the same person with matching permissions/context | Does not turn a maker into an independent person |
+| Reordering independent votes with contract-compliant versions | Final quorum outcome does not change |
+| Adding a comment that does not affect basis | Does not turn commenter into a maker unless policy specifies |
+| Transferring owner | Does not lose creator history |
+| Consistently swapping tenant of a valid fixture | Does not depend on hardcoded tenant IDs |
 
-Các điều kiện giữ nguyên rất quan trọng. Hai account có quyền khác nhau có thể nhận kết quả tổng thể khác nhau dù cùng một người; điều cần so ở ví dụ đó là tính độc lập, không mặc định mọi kiểm tra quyền đều giống hệt.
+Keeping conditions equal matters. Two accounts with different permissions can yield different overall results even for the same person; what to compare in that example is independence, without assuming all permission checks match identically.
 
-## 12. Kiểm tra độ mạnh của bộ test
+## 12. Evaluating test-suite strength
 
-Một bộ test nhiều dòng chưa chắc phát hiện được lỗi quan trọng. Có thể đánh giá bằng cách tạo các biến thể sai có kiểm soát trong môi trường kiểm thử và xem test phù hợp có thất bại không.
+A long test suite does not guarantee catching critical bugs. You can evaluate it by creating controlled faulty variants in a test environment and checking whether the appropriate tests fail.
 
-### 12.1. Các lỗi cần bộ test phát hiện
+### 12.1. Bugs the test suite should catch
 
-| Biến thể lỗi | Test đáng lẽ phải phát hiện |
+| Fault variant | Test that should fail |
 |---|---|
-| Xóa điều kiện giao tập maker–reviewer | Người lập đủ role tự duyệt |
-| So account ID thay danh tính người | Tài khoản phụ của maker hoặc reviewer trùng người |
-| Đếm số hàng thay số người và vai trò hợp lệ | Một người qua hai account/role làm đủ quorum |
-| Dùng owner hiện tại thay nguồn khởi xướng | Chuyển owner rồi tự duyệt |
-| Tin `createdBy` hoặc `onBehalfOf` trong body | Giả dữ liệu nguồn gốc qua API |
-| Bỏ qua basis/vòng khi lấy phiếu | Trộn phiếu cũ với phiếu mới |
-| Bỏ policy ở endpoint admin hoặc batch | Kiểm thử cùng bất biến qua đường ghi đó |
-| Bắt exception policy rồi trả allow | Lỗi kho quyền/danh tính vẫn không được tạo quyết định |
-| Bỏ điều kiện chống cạnh tranh | Lịch hai tài khoản cùng người hoặc hai role xung đột |
+| Removing maker–reviewer intersection check | Maker with role self-approves |
+| Comparing account IDs instead of human identities | Secondary account of maker or overlapping reviewer |
+| Counting rows instead of valid people and roles | One person across two accounts/roles satisfies quorum |
+| Using current owner instead of initiation provenance | Ownership transfer then self-approval |
+| Trusting `createdBy` or `onBehalfOf` in body | Spoofing provenance via API |
+| Ignoring basis/round when fetching votes | Mixing old votes with new votes |
+| Skipping policy on admin or batch endpoints | Testing same invariant through that write path |
+| Catching policy exceptions and returning allow | Auth/identity store failure still must not create decisions |
+| Removing concurrency guards | Schedule with two accounts of one person or conflicting roles |
 
-Không cần giữ mọi biến thể lỗi trong code chính. Mục tiêu là biết bộ test có nhạy với những lỗi mà nó tuyên bố bảo vệ hay không.
+Never leave faulty variants in production code. The goal is knowing whether the test suite is sensitive to the bugs it claims to prevent.
 
-### 12.2. Tránh assertion chỉ phản chiếu implementation
+### 12.2. Avoid assertions that merely mirror implementation
 
-`verify(policy).calledOnce()` có thể hữu ích để chẩn đoán phối hợp thành phần, nhưng không chứng minh policy đúng hoặc không có tác động đã diễn ra trước khi policy chạy.
+`verify(policy).calledOnce()` can help diagnose component wiring, but does not prove the policy is correct or that no side effect occurred before the policy ran.
 
-Các assertion như state, tập phiếu được tính, danh tính, basis và operation kiểm tra ý nghĩa nghiệp vụ trực tiếp hơn. Không viết test cho từng dòng setter nếu chúng không tạo thêm khả năng phát hiện vi phạm.
+Assertions on state, counted vote sets, identities, basis, and operations verify business meaning more directly. Do not write tests for individual setter lines if they add no violation-detection capability.
 
-### 12.3. Tập trung vào rủi ro và phản ví dụ
+### 12.3. Focus on risks and counterexamples
 
-Ưu tiên các trường hợp mà một lỗi sẽ cho phép tự duyệt, đếm trùng người hoặc thực thi khi chưa có người độc lập. Dùng parameterized test cho các tổ hợp thực sự song song, tránh sao chép nhiều test chỉ khác tên.
+Prioritize cases where a bug enables self-approval, double-counting people, or executing without an independent person. Use parameterized tests for genuinely parallel combinations instead of copying tests that differ only by name.
 
-Khi có lỗi thực tế, thêm một regression test tái hiện đường vòng nhỏ nhất nhưng giữ ranh giới gây lỗi. Nếu lỗi nằm ở middleware làm mất người khởi xướng, một unit test chỉ đưa sẵn đúng maker vào policy sẽ không ngăn lỗi đó quay lại.
+When a real bug occurs, add a regression test reproducing the minimal bypass path while preserving the boundary where the bug occurred. If a bug lived in middleware stripping the initiator, a unit test that feeds the right maker directly into the policy will not prevent that bug from returning.
 
-## 13. Quan sát, bằng chứng chạy test và tích hợp kiểm tra
+## 13. Observability, test run evidence, and integrating checks
 
-### 13.1. Bằng chứng kết quả cần nối được với bất biến
+### 13.1. Evidence must trace back to invariants
 
-Khi một test thất bại, báo cáo nên có mã quy tắc, chủ thể chuẩn hóa, request/basis/vòng, lịch chạy liên quan và trạng thái/tác động thực tế. Với test sinh ngẫu nhiên, cần seed và chuỗi lệnh đã rút gọn.
+When a test fails, reports should include rule code, canonical principal, request/basis/round, relevant execution schedule, and actual state/side effects. For randomized tests, include the seed and shrunk command sequence.
 
-Không ghi token đăng nhập, credential, resume secret hoặc dữ liệu nhạy cảm không cần thiết vào báo cáo. Có thể dùng định danh fixture và correlation ID để truy vết.
+Never write login tokens, credentials, resume secrets, or unnecessary sensitive data into reports. Use fixture identifiers and correlation IDs for tracing.
 
-Một ảnh chụp nút duyệt bị ẩn không phải bằng chứng đủ về kiểm soát phía server. Kết quả hữu ích phải chỉ ra request bị xử lý thế nào và trạng thái/tác động sau đó ra sao.
+A screenshot of a hidden approve button is not sufficient evidence of server-side controls. Useful evidence shows how the request was handled and what state/side effects resulted.
 
-### 13.2. Audit từ chối cần được thử đúng cách
+### 13.2. Testing rejection audits properly
 
-Nếu hệ thống yêu cầu ghi nhận tự duyệt bị chặn, kiểm tra sự kiện audit xuất hiện theo độ trễ được công bố và chứa đúng chủ thể, đối tượng và mã lý do. Không buộc audit từ chối phải nằm trong transaction vốn sẽ rollback.
+If the system requires logging blocked self-approvals, verify the audit event appears within documented latency bounds and contains the exact principal, object, and reason code. Never force rejection audits into a transaction that will roll back.
 
-Audit không được làm lộ thông tin hồ sơ ngoài quyền. Với người sai tenant, phản hồi và log được hiển thị cho người đó phải tuân thủ phạm vi truy cập; dữ liệu chẩn đoán nội bộ cũng cần quyền thích hợp.
+Audits must not leak out-of-scope case details. For wrong-tenant callers, responses and user-visible logs must obey access scope; internal diagnostics also need appropriate authorization.
 
-### 13.3. Bố trí kiểm tra trong luồng phát triển
+### 13.3. Placing checks in the development workflow
 
-Có thể chạy nhanh unit policy và API test trọng yếu khi thay quyền hoặc luồng duyệt; chạy integration về khóa/constraint trên cấu hình cơ sở dữ liệu phù hợp; chạy các chuỗi mô hình rộng hơn theo năng lực của hệ thống kiểm thử.
+Run fast policy unit tests and critical API tests when modifying permissions or approval flows; run lock/constraint integration tests against an appropriate database configuration; run broader model-based sequences according to test infrastructure capacity.
 
-Tần suất cụ thể tùy dự án. Các kiểm tra bắt buộc cho một thay đổi phải thực sự được chạy trước khi kết luận đạt; không ghi một test chưa chạy thành bằng chứng thành công.
+Exact frequency depends on the project. Mandatory checks for a change must actually be executed before concluding pass; never cite unrun tests as evidence of success.
 
-Đặc biệt xem lại phạm vi test khi thêm endpoint ghi quyết định, thêm nguồn import, thay mô hình danh tính, thêm ủy quyền, đổi policy quorum hoặc thay cơ chế transaction. Những thay đổi này có thể mở đường vòng dù hàm kiểm tra không tự duyệt không đổi.
+Especially review test scope when adding decision write endpoints, adding import sources, changing identity models, adding delegation, altering quorum policies, or changing transaction mechanics. Those changes can open bypasses even when the no-self-approval check function itself did not change.
 
-### 13.4. Phân biệt nội dung bài học với kết quả chạy thực tế
+### 13.4. Distinguish lesson content from real execution results
 
-Các bảng và đoạn mã trong bài là hướng dẫn thiết kế kiểm thử. Muốn tuyên bố một hệ thống đạt kiểm soát, cần có fixture, cấu hình, phiên bản code và kết quả chạy của chính hệ thống đó.
+Tables and code snippets in this lesson are test-design guidance. To declare a system compliant with controls, you need that system's own fixtures, configuration, code version, and actual run results.
 
-Một báo cáo hữu ích nên nêu những bất biến đã kiểm chứng, đường thực thi đã bao phủ, các cam kết nhất quán được giả định và khoảng trống còn lại. Không chỉ dùng tỷ lệ coverage hoặc số test xanh làm kết luận về phân tách nhiệm vụ.
+A useful report states which invariants were verified, which execution paths were covered, which consistency guarantees were assumed, and what gaps remain. Never rely solely on code coverage percentage or passing test counts as proof of separation of duties.
 
-## 14. Bài thực hành và tự rà soát
+## 14. Practical exercise and self-review
 
-Với một workflow có hai cấp duyệt, hãy chọn các hành động tạo, sửa căn cứ, duyệt từng cấp, chuyển owner và thực thi. Viết chính sách ai bị loại ở từng hành động trước khi viết test.
+For a workflow with two approval tiers, select the actions for create, basis edit, each tier's approval, ownership transfer, and execution. Write the policy stating who is excluded from each action before writing tests.
 
-Sau đó xây một tập kiểm thử gồm:
+Then build a test suite covering:
 
-1. Maker đủ role nhưng bị chặn trên hồ sơ của mình.
-2. Hai account cùng người không tạo được tính độc lập giả.
-3. Hai người độc lập đúng vai trò hoàn tất được luồng hợp lệ.
-4. Tạo hộ và ủy quyền giữ đúng danh tính phải xét.
-5. Đổi owner hoặc sửa căn cứ không làm mất điều kiện nguồn gốc.
-6. API chuyên biệt, API tổng quát, batch và đường quản trị đang có đều giữ cùng bất biến.
-7. Lịch cạnh tranh chứng minh không ghi/đếm trùng người và không cấp tổ hợp quyền xung đột.
-8. Lỗi transaction và gửi lại sau commit không tạo quyết định hay tác động thừa.
+1. A maker with sufficient roles is blocked on their own case.
+2. Two accounts of the same person cannot fabricate independence.
+3. Two independent people with the right roles complete a valid workflow.
+4. On-behalf creation and delegation preserve the exact identities to check.
+5. Ownership transfer or basis edits do not erase provenance conditions.
+6. Dedicated APIs, generic APIs, batches, and existing admin paths all uphold the same invariant.
+7. Concurrent schedules prove no double-recording/double-counting of people and no conflicting role combinations granted.
+8. Transaction failures and post-commit retries create no duplicate decisions or side effects.
 
-Tự kiểm tra thêm: mỗi test có cô lập được quy tắc đang xét không, có assertion về dữ liệu/tác động không, có positive case ngăn chặn quá mức không, và có thể tái hiện thất bại mà không dựa vào timing ngẫu nhiên không?
+Self-check further: does each test isolate the rule under evaluation, assert on data/side effects, include positive cases preventing over-blocking, and reproduce failures deterministically without relying on random timing?
 
-Kiểm thử phân tách nhiệm vụ có giá trị khi chứng minh được ai đã làm gì, trên căn cứ nào và vì sao những chủ thể đó đáp ứng tính độc lập mà chính sách yêu cầu. Kết luận đó phải còn đúng qua tài khoản phụ, ủy quyền, thay đổi hồ sơ, gửi lại yêu cầu và xử lý đồng thời.
+Duty separation testing is valuable when it proves who did what, on what basis, and why those principals satisfied the independence required by policy. That proof must hold across secondary accounts, delegation, case modifications, retries, and concurrent execution.

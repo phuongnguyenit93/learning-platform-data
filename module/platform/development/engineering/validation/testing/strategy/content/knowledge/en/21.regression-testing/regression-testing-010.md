@@ -1,387 +1,387 @@
-# Xác định phần hồi quy chưa chạy và rủi ro còn lại của bản phát hành
+# Identifying Unexecuted Regression Scope and Release Residual Risk
 
-## 1. Vì sao phải công khai phần hồi quy chưa chạy?
+## 1. Why Publicly Disclose Unexecuted Regression Scope?
 
-Kiểm thử hồi quy xác nhận rằng thay đổi mới không làm hỏng hành vi đã hoạt động trước đó. Trong thực tế, không phải mọi test case đều có thể chạy trong mỗi lần phát hành. Bộ hồi quy có thể lớn, một số môi trường hoặc thiết bị không sẵn sàng, phụ thuộc bên ngoài bị giới hạn, thời gian phát hành ngắn hoặc một số kiểm thử chỉ phù hợp chạy theo lịch. Vì vậy, một báo cáo chỉ ghi số test đạt và tỷ lệ pass có thể che khuất những khu vực chưa được xác nhận.
+Regression testing confirms that new changes do not break previously working behavior. In practice, not every test case can run for every release. Regression suites can be large, certain environments or devices unavailable, external dependencies constrained, release windows tight, or some checks suited only to periodic schedules. Thus, a report listing only passed test counts and pass rates can obscure unverified areas.
 
-**Phần hồi quy chưa chạy** là tập điều kiện, ca kiểm thử hoặc khu vực rủi ro thuộc phạm vi cần xem xét nhưng không có kết quả thực thi hợp lệ cho bản dựng đang phát hành. Phần này có thể chưa được chọn, bị hoãn, bị chặn, không thể chạy do môi trường, hoặc được loại khỏi phạm vi theo một quyết định có căn cứ. Những trạng thái đó không giống nhau và không được gộp thành “đã đạt”.
+**Unexecuted regression scope** is the set of conditions, test cases, or risk areas within scope that lack valid execution results for the candidate build being released. These items may be unselected, deferred, blocked, unrunnable due to environment issues, or excluded from scope by a justified decision. Those statuses are not identical and must never be lumped into "passed".
 
-**Rủi ro còn lại (residual risk)** là rủi ro vẫn tồn tại sau các hoạt động kiểm soát và kiểm thử đã thực hiện. Rủi ro có thể còn lại vì một phần hồi quy chưa chạy, test không đủ khả năng phát hiện, bằng chứng chưa đầy đủ, môi trường khác sản xuất, lỗi đã biết chưa được sửa hoặc một ngoại lệ được chấp thuận.
+**Residual risk** is the risk remaining after controls and testing activities have been performed. Risk may remain because part of regression did not run, tests lack detection power, evidence is incomplete, environments differ from production, known defects remain unfixed, or an exception was approved.
 
-Trong phạm vi **VALIDATION_TESTING_STRATEGY**, mục tiêu không phải buộc mọi test phải chạy trong mọi bản phát hành. Mục tiêu là giúp người ra quyết định biết chính xác điều gì đã được xác nhận, điều gì chưa được xác nhận, hậu quả có thể xảy ra, biện pháp giảm thiểu nào còn hiệu lực và ai có thẩm quyền chấp nhận rủi ro. Một bản phát hành có thể được xem xét dù còn một số test chưa chạy, nhưng quyết định phải dựa trên thông tin minh bạch và ngưỡng chấp nhận đã thống nhất.
+Within **VALIDATION_TESTING_STRATEGY**, the goal is not forcing every test to run in every release. The goal is enabling decision-makers to know precisely what was verified, what was not verified, potential consequences, which mitigations remain active, and who holds authority to accept risk. A release may still be considered with some tests unexecuted, provided the decision rests on transparent information and agreed acceptance thresholds.
 
-## 2. Phân biệt trạng thái kiểm thử
+## 2. Distinguishing Test Statuses
 
-Trước khi tính phần chưa chạy, cần thống nhất trạng thái của từng ca kiểm thử và từng điều kiện hồi quy. Nếu các nhóm dùng trạng thái khác nhau, báo cáo tổng hợp sẽ không đáng tin cậy.
+Before quantifying unexecuted scope, standardize statuses for every test case and regression condition. If teams use differing statuses, aggregated reports lose trustworthiness.
 
-| Trạng thái | Ý nghĩa | Cách diễn giải khi đánh giá phát hành |
+| Status | Meaning | Interpretation during release evaluation |
 |---|---|---|
-| Passed | Test đã chạy trên phiên bản và điều kiện xác định, kết quả đáp ứng expected result | Có bằng chứng xác nhận trong phạm vi test |
-| Failed | Test đã chạy và kết quả không đáp ứng expected result | Cần điều tra, đánh giá ảnh hưởng và xử lý theo mức rủi ro |
-| Blocked | Không thể thực hiện hoặc kết luận do trở ngại như môi trường, quyền, dữ liệu hoặc phụ thuộc | Chưa có bằng chứng; cần nêu nguyên nhân và hành động |
-| Not run | Được dự kiến hoặc thuộc phạm vi xem xét nhưng chưa được thực hiện | Chưa được xác nhận; không được tính là passed |
-| Deferred | Chủ động hoãn sang thời điểm hoặc đợt kiểm thử khác | Cần lý do, owner, hạn hoàn tất và rủi ro tạm thời |
-| Not applicable | Không áp dụng cho phiên bản hoặc thay đổi này, có căn cứ rõ | Chỉ loại khỏi mẫu số sau khi xác nhận phạm vi và lý do |
-| Skipped | Runner hoặc người thực hiện bỏ qua test theo điều kiện hay chỉ thị | Phải ghi nguyên nhân; không mặc định tương đương not applicable |
-| Inconclusive | Có thực hiện nhưng bằng chứng không đủ để kết luận, ví dụ kết quả chập chờn hoặc dữ liệu không hợp lệ | Không thể xem là đạt; cần chạy lại hoặc bổ sung bằng chứng |
-| Quarantined | Tạm cách ly test do không ổn định hoặc có vấn đề đã biết | Rủi ro bao phủ bị giảm; phải có owner và kế hoạch đưa lại |
+| Passed | Test ran on specified version and conditions; output matched expected result | Provides verification evidence within test scope |
+| Failed | Test ran and output failed to match expected result | Needs investigation, impact assessment, and risk-based resolution |
+| Blocked | Unable to execute or conclude due to obstacles like environment, permissions, data, or dependencies | No evidence yet; must state cause and action |
+| Not run | Planned or in-scope yet not yet executed | Unverified; must never count as passed |
+| Deferred | Intentionally postponed to another time or test cycle | Needs rationale, owner, due date, and interim risk |
+| Not applicable | Does not apply to this version or change, with clear justification | Exclude from denominator only after confirming scope and rationale |
+| Skipped | Runner or executor bypassed test per condition or directive | Must record cause; not equivalent to not applicable by default |
+| Inconclusive | Executed yet evidence is insufficient to conclude, e.g., erratic output or invalid data | Cannot count as passed; must re-run or add evidence |
+| Quarantined | Temporarily isolated due to instability or known issue | Coverage risk reduced; must have owner and restoration plan |
 
-Một test bị blocked do môi trường khác với một test không được chọn vì thời gian. Một test not applicable khác với test skipped do cấu hình pipeline. Báo cáo cần giữ được các phân biệt này để nhóm có thể xử lý đúng nguyên nhân.
+A test blocked by environment issues differs from one unselected due to time. A not-applicable test differs from one skipped by pipeline config. Reports must preserve these distinctions so teams address root causes properly.
 
-### 2.1. Không dùng tỷ lệ pass để che phần chưa chạy
+### 2.1. Never Use Pass Rate to Mask Unexecuted Scope
 
-Giả sử có 200 test trong phạm vi hồi quy: 170 passed, 5 failed, 10 blocked và 15 not run. Nếu chỉ tính trên 175 test đã có kết quả passed/failed, tỷ lệ pass là 97,1%. Con số này không có nghĩa 97,1% toàn bộ phạm vi đã được xác nhận. Trong tổng số 200 test, chỉ 85% đã có kết quả chạy; 12,5% chưa chạy và 2,5% bị chặn.
+Suppose 200 tests are in regression scope: 170 passed, 5 failed, 10 blocked, and 15 not run. Calculating only across the 175 tests with passed/failed results yields a 97.1% pass rate. That figure does not mean 97.1% of total scope was verified. Out of 200 tests, only 85% produced passing outcomes; 12.5% were unexecuted or blocked, and 2.5% failed.
 
-Báo cáo cần thể hiện đồng thời số lượng theo trạng thái, phạm vi áp dụng và mức độ quan trọng của test. Một test bảo mật hoặc thanh toán chưa chạy có thể quan trọng hơn hàng chục test giao diện ít rủi ro đã đạt.
+Reports must present counts by status, applicable scope, and test criticality together. One unexecuted security or payment test can matter far more than dozens of passing low-risk UI tests.
 
-## 3. Xác định phạm vi hồi quy cần xem xét
+## 3. Determining the Regression Scope Under Review
 
-### 3.1. Bắt đầu từ thay đổi của bản phát hành
+### 3.1. Starting from Release Changes
 
-Tập hợp thay đổi trong release candidate: mã nguồn, thư viện, cấu hình, schema, dữ liệu, hạ tầng, feature flag, quyền, endpoint và dependency. Không chỉ xem danh sách file được sửa. Một thay đổi trong thư viện dùng chung hoặc cấu hình gateway có thể ảnh hưởng đến nhiều dịch vụ dù mã nghiệp vụ không đổi.
+Collect all changes in the release candidate: source code, libraries, configuration, schemas, data, infrastructure, feature flags, permissions, endpoints, and dependencies. Do not inspect only modified filenames. A change in a shared library or gateway config can affect multiple services even if business code stayed untouched.
 
-Thông tin đầu vào nên gồm:
+Inputs should include:
 
-- Commit, build ID, tag hoặc phiên bản release candidate.
-- Danh sách pull request, issue và thay đổi cấu hình.
-- Dependency và image được nâng cấp.
-- Migration dữ liệu và thay đổi schema.
-- Feature flag được bật/tắt hoặc đổi giá trị.
-- Thay đổi API, event, hợp đồng và tích hợp.
-- Lỗi đã sửa, lỗi còn mở và ngoại lệ đã được chấp thuận.
-- Các thay đổi môi trường hoặc hạ tầng có thể tác động hành vi.
+- Commit, build ID, tag, or release candidate version.
+- List of pull requests, issues, and configuration changes.
+- Upgraded dependencies and container images.
+- Data migrations and schema changes.
+- Toggled or modified feature flags.
+- API, event, contract, and integration changes.
+- Fixed bugs, open bugs, and approved exceptions.
+- Environmental or infrastructure changes that could alter behavior.
 
-Nếu không xác định chính xác phiên bản đang đánh giá, kết quả hồi quy có thể thuộc về một bản dựng khác và không hỗ trợ quyết định phát hành hiện tại.
+Without pinpointing the exact version under evaluation, regression results may belong to a different build and fail to support the current release decision.
 
-### 3.2. Liên kết thay đổi với thành phần và hành trình
+### 3.2. Linking Changes to Components and Journeys
 
-Với từng thay đổi, xác định thành phần trực tiếp, phụ thuộc gián tiếp và hành trình nghiệp vụ có thể bị ảnh hưởng. Có thể sử dụng sơ đồ kiến trúc, dependency graph, code ownership, API catalog, contract, log sử dụng và hồ sơ sự cố.
+For each change, identify directly impacted components, indirect dependencies, and business journeys that could be affected. Use architecture diagrams, dependency graphs, code ownership, API catalogs, contracts, usage logs, and incident records.
 
-Ví dụ, thay đổi thư viện xác thực có thể tác động đến đăng nhập, refresh token, phân quyền API, job nền và tích hợp đối tác. Nếu chỉ chạy test của màn hình đăng nhập, phạm vi hồi quy có thể chưa bao phủ các consumer khác.
+For example, changing an authentication library can impact login, token refresh, API authorization, background jobs, and partner integrations. Running only login-screen tests leaves other consumers uncovered.
 
-### 3.3. Chọn test theo tác động và rủi ro
+### 3.3. Selecting Tests by Impact and Risk
 
-Từ bản đồ ảnh hưởng, lập danh sách test liên quan rồi ưu tiên theo:
+From the impact map, list relevant tests and prioritize by:
 
-- Mức độ nghiêm trọng nếu hành vi hỏng.
-- Khả năng thay đổi ảnh hưởng đến hành vi.
-- Mức độ phụ thuộc và số lượng consumer.
-- Tần suất sử dụng và giá trị nghiệp vụ.
-- Lịch sử lỗi ở khu vực đó.
-- Khả năng phát hiện lỗi sau phát hành.
-- Khả năng rollback hoặc khôi phục.
-- Yêu cầu bảo mật, pháp lý, an toàn hoặc hợp đồng.
+- Severity if behavior breaks.
+- Likelihood the change impacts the behavior.
+- Dependency depth and consumer count.
+- Usage frequency and business value.
+- Defect history in that area.
+- Post-release defect detectability.
+- Rollback or recovery capability.
+- Security, legal, safety, or contractual obligations.
 
-Kiểm thử hồi quy dựa trên rủi ro có thể giảm số test chạy ở mỗi lần commit, nhưng không được loại bỏ test trọng yếu chỉ vì thời gian chạy dài. Những test dài có thể được xếp vào pipeline trước phát hành, chạy theo lịch hoặc thực hiện trên môi trường riêng; trạng thái của chúng vẫn phải được phản ánh trong quyết định release.
+Risk-based regression testing can reduce tests run per commit, yet must never drop critical tests solely because of long runtimes. Long tests can sit in pre-release pipelines, run on schedule, or use dedicated environments; their status must still appear in the release decision.
 
-### 3.4. Phân biệt phạm vi bắt buộc và phạm vi mở rộng
+### 3.4. Distinguishing Mandatory Scope from Extended Scope
 
-Nhóm nên xác định trước:
+Teams should pre-define:
 
-- **Bắt buộc:** các kiểm thử không đạt hoặc chưa có kết quả sẽ chặn phát hành theo chính sách.
-- **Có điều kiện:** có thể chấp nhận chưa chạy nếu có biện pháp thay thế, owner và phê duyệt phù hợp.
-- **Mở rộng:** tăng độ tin cậy hoặc kiểm tra các rủi ro ít gặp; lịch chạy có thể khác nhưng vẫn cần theo dõi.
-- **Không áp dụng:** có căn cứ cho thấy điều kiện không tồn tại hoặc thay đổi không ảnh hưởng đến phạm vi đó.
+- **Mandatory:** failing or missing tests block release per policy.
+- **Conditional:** acceptable to skip if substitute evidence, owner, and proper approval exist.
+- **Extended:** raises confidence or checks rare risks; run cadence may differ yet still requires tracking.
+- **Not applicable:** grounded evidence shows conditions do not exist or changes do not affect that scope.
 
-Không tự chuyển một test bắt buộc thành mở rộng chỉ vì pipeline đang chậm. Việc đổi phân loại cần được review theo rủi ro và chính sách chất lượng.
+Never demote a mandatory test to extended solely because pipelines are slow. Reclassification must be reviewed against risk and quality policy.
 
-## 4. Tìm và ghi nhận phần hồi quy chưa chạy
+## 4. Finding and Recording Unexecuted Regression Scope
 
-### 4.1. Đối chiếu danh mục test với kết quả lần chạy
+### 4.1. Reconciling the Test Catalog Against Run Results
 
-Đối chiếu danh mục test thuộc phạm vi release với execution report của đúng build. Mỗi test cần có định danh ổn định và một trạng thái rõ ràng. Những test không xuất hiện trong report không được coi là đạt.
+Reconcile the in-scope release test catalog against execution reports for the exact build. Every test needs a stable ID and clear status. Tests absent from reports must never be assumed passed.
 
-Quy trình kiểm tra:
+Verification workflow:
 
-1. Chốt build hoặc release candidate cần đánh giá.
-2. Xác định baseline regression suite và các test bắt buộc.
-3. Cập nhật danh sách test theo thay đổi và impact analysis.
-4. Lấy kết quả từ tất cả pipeline, môi trường và hoạt động thủ công có liên quan.
-5. Ghép kết quả theo test ID, phiên bản, môi trường và thời điểm.
-6. Liệt kê test không có kết quả hợp lệ, test blocked, inconclusive, quarantined và test bị loại.
-7. Kiểm tra các trường hợp trùng, test chạy trên build cũ hoặc kết quả đã hết hiệu lực.
+1. Lock the build or release candidate under evaluation.
+2. Identify the baseline regression suite and mandatory tests.
+3. Update the test list per changes and impact analysis.
+4. Gather results from all relevant pipelines, environments, and manual runs.
+5. Match results by test ID, version, environment, and timestamp.
+6. List tests lacking valid outcomes, blocked, inconclusive, quarantined, and excluded tests.
+7. Check for duplicates, tests executed on old builds, or expired results.
 
-Nếu một test được chạy trên build trước khi có thay đổi cuối cùng, kết quả đó không tự động áp dụng cho release candidate mới. Cần đánh giá xem thay đổi sau đó có ảnh hưởng đến test hoặc phụ thuộc của nó hay không.
+If a test ran on a build before the final change, that result does not automatically apply to the new release candidate. Evaluate whether subsequent changes affect the test or its dependencies.
 
-### 4.2. Phân loại lý do chưa chạy
+### 4.2. Categorizing Reasons for Non-Execution
 
-| Nhóm nguyên nhân | Ví dụ | Thông tin cần ghi |
+| Cause category | Examples | Required details |
 |---|---|---|
-| Giới hạn thời gian | Không đủ cửa sổ phát hành để chạy bộ test dài | Thời lượng còn thiếu, ưu tiên và thời điểm chạy tiếp |
-| Môi trường | Staging không sẵn sàng hoặc thiết bị không khả dụng | Environment ID, sự cố, owner và kế hoạch khôi phục |
-| Dữ liệu | Không tạo được dữ liệu đại diện hoặc dữ liệu bị khóa | Điều kiện dữ liệu thiếu và cách bổ sung |
-| Phụ thuộc bên ngoài | Sandbox đối tác ngừng hoạt động hoặc rate limit | Phạm vi phụ thuộc, bằng chứng thay thế và giới hạn |
-| Hạ tầng/runner | Agent CI hết tài nguyên hoặc pipeline bị hủy | Run ID, log, nguyên nhân và khả năng chạy lại |
-| Test không ổn định | Test bị cách ly do flaky | Lịch sử thất bại, rủi ro bị mất và owner |
-| Thay đổi phạm vi | Test bị loại do chức năng không còn trong release | Căn cứ, người review và liên kết thay đổi |
-| Thiếu quyền hoặc thiết bị | Không có role, chứng chỉ hoặc phần cứng cần thiết | Phần chưa xác nhận và phương án thay thế |
-| Quyết định hoãn | Chủ động dời sang đợt sau | Lý do, người chấp thuận, hạn và biện pháp giảm thiểu |
+| Time constraints | Release window too short for long suites | Missing duration, priority, and next run time |
+| Environment | Staging unavailable or device unreachable | Environment ID, incident, owner, and recovery plan |
+| Data | Unable to generate representative data or data locked | Missing data conditions and supplementation plan |
+| External dependencies | Partner sandbox down or rate-limited | Dependency scope, substitute evidence, and limits |
+| Infrastructure/runner | CI agent out of resources or pipeline canceled | Run ID, logs, cause, and rerun feasibility |
+| Unstable tests | Quarantined due to flakiness | Failure history, lost risk coverage, and owner |
+| Scope change | Excluded because feature left release | Justification, reviewer, and change link |
+| Missing permissions or hardware | Lacking required role, certificate, or device | Unverified scope and alternative plan |
+| Deferral decision | Deliberately moved to next cycle | Rationale, approver, deadline, and mitigations |
 
-Một nguyên nhân kỹ thuật không tự nó là lý do chấp nhận rủi ro. Ví dụ, “sandbox không hoạt động” giải thích vì sao test chưa chạy nhưng chưa cho biết có thể phát hành hay không. Cần đánh giá tác động và bằng chứng thay thế.
+A technical cause is not itself a reason to accept risk. For example, "sandbox down" explains why a test did not run, not whether releasing is safe. Assess impact and substitute evidence.
 
-### 4.3. Phân biệt chưa chạy với không áp dụng
+### 4.3. Distinguishing Unexecuted from Not Applicable
 
-Chỉ đánh dấu not applicable khi có bằng chứng rằng điều kiện không tồn tại trong release hoặc yêu cầu không còn hiệu lực. Ví dụ, test cho một thiết bị đã chính thức ngừng hỗ trợ có thể không áp dụng nếu phạm vi sản phẩm và chính sách tương thích đã xác nhận.
+Mark `not applicable` only when evidence proves conditions do not exist in the release or requirements are no longer active. For example, tests for an officially deprecated device may be not applicable once product scope and compatibility policies confirm it.
 
-Không đánh dấu not applicable chỉ vì test khó chạy, ít khi được sử dụng hoặc không có người phụ trách. Những trường hợp đó vẫn là khoảng trống hoặc quyết định loại trừ cần được ghi nhận.
+Never mark `not applicable` simply because a test is hard to run, rarely used, or lacks an owner. Those cases remain gaps or exclusion decisions requiring documentation.
 
-### 4.4. Ghi nhận phần bao phủ bị mất
+### 4.4. Recording Lost Coverage
 
-Với mỗi nhóm test chưa chạy, chỉ rõ:
+For each unexecuted test group, specify:
 
-- Yêu cầu, rủi ro và thành phần liên quan.
-- Hành vi hoặc điều kiện chưa được xác nhận.
-- Mức ưu tiên và hậu quả nếu có lỗi.
-- Lý do test chưa chạy.
-- Bằng chứng thay thế nếu có.
-- Biện pháp giảm thiểu tạm thời.
-- Người sở hữu và thời điểm xử lý tiếp.
+- Related requirements, risks, and components.
+- Unverified behaviors or conditions.
+- Priority level and consequences if bugs exist.
+- Reason tests did not run.
+- Substitute evidence if available.
+- Interim mitigation measures.
+- Owner and next resolution milestone.
 
-Không chỉ liệt kê ID test. Người ra quyết định cần hiểu test đó bảo vệ điều gì và phần nào của sản phẩm còn chưa có bằng chứng.
+Do not merely list test IDs. Decision-makers must understand what those tests protect and which product parts lack evidence.
 
-## 5. Đánh giá rủi ro còn lại của bản phát hành
+## 5. Assessing Release Residual Risk
 
-### 5.1. Từ khoảng trống kiểm thử đến rủi ro
+### 5.1. From Test Gaps to Risk Statements
 
-Không phải mọi test chưa chạy đều tạo ra rủi ro như nhau. Cần xác định sự kiện lỗi có thể xảy ra, nguyên nhân, hậu quả và khả năng phát hiện. Ví dụ:
+Not every unexecuted test creates equal risk. Specify the potential failure event, cause, consequence, and detectability. Example:
 
-> Do kiểm thử migration chưa chạy trên dữ liệu có lịch sử dài, migration có thể làm sai lệch một số bản ghi cũ, dẫn đến báo cáo số dư không chính xác sau phát hành.
+> Because migration tests did not run against data with long history, the migration could corrupt certain legacy records, causing inaccurate balance reports post-release.
 
-Mô tả này rõ hơn câu “còn thiếu test migration” vì nó cho biết điều chưa được xác nhận và hậu quả có thể xảy ra.
+This statement is clearer than "missing migration tests" because it states what remains unverified and the potential consequence.
 
-### 5.2. Các chiều đánh giá
+### 5.2. Assessment Dimensions
 
-Đánh giá rủi ro còn lại theo những chiều phù hợp:
+Evaluate residual risk across appropriate dimensions:
 
-- **Tác động:** ảnh hưởng đến người dùng, tiền, dữ liệu, bảo mật, hoạt động và nghĩa vụ tuân thủ.
-- **Khả năng xảy ra:** mức độ có thể xuất hiện lỗi dựa trên thay đổi, độ phức tạp, lịch sử và điều kiện vận hành.
-- **Phạm vi phơi nhiễm:** số người dùng, tenant, giao dịch, dịch vụ hoặc khu vực có thể bị ảnh hưởng.
-- **Khả năng phát hiện:** metric, cảnh báo, đối soát hoặc phản hồi người dùng có phát hiện lỗi sớm không.
-- **Khả năng khôi phục:** có thể rollback, tắt tính năng, sửa dữ liệu hoặc bù trừ giao dịch an toàn không.
-- **Thời gian tồn tại:** lỗi có thể kéo dài bao lâu trước khi được phát hiện và xử lý.
-- **Mức độ bất định:** bằng chứng còn thiếu nhiều hay ít, giả định nào chưa được xác nhận.
+- **Impact:** effect on users, money, data, security, operations, and compliance.
+- **Likelihood:** probability of defect occurrence given change, complexity, history, and operating conditions.
+- **Exposure:** count of users, tenants, transactions, services, or regions potentially affected.
+- **Detectability:** will metrics, alerts, reconciliations, or user feedback catch the bug early?
+- **Recoverability:** can you roll back, disable features, repair data, or compensate transactions safely?
+- **Duration of exposure:** how long could a bug persist before detection and remediation?
+- **Uncertainty:** how much evidence is missing and which assumptions remain unverified?
 
-Không cần dùng một công thức số học duy nhất cho mọi sản phẩm. Nếu dùng ma trận xác suất và tác động, cần định nghĩa thang điểm và cách diễn giải. Với rủi ro bảo mật, an toàn, dữ liệu hoặc pháp lý, cần áp dụng ngưỡng chuyên môn và chính sách bắt buộc của tổ chức.
+No single arithmetic formula fits every product. If using probability/impact matrices, define scales and interpretation rules. For security, safety, data, or legal risks, apply domain thresholds and mandatory organizational policies.
 
-### 5.3. Rủi ro vốn có và rủi ro còn lại
+### 5.3. Inherent Risk vs. Residual Risk
 
-**Rủi ro vốn có (inherent risk)** là mức rủi ro trước khi tính các biện pháp kiểm soát. **Rủi ro còn lại** là phần rủi ro sau khi đã xem xét kiểm thử, kiểm soát, giám sát và biện pháp giảm thiểu.
+**Inherent risk** is the risk level before accounting for controls. **Residual risk** is the risk remaining after considering tests, controls, monitoring, and mitigations.
 
-Ví dụ, một thay đổi trong luồng hoàn tiền có rủi ro vốn có cao vì có thể gây hoàn tiền sai. Contract test, API test, đối soát dữ liệu, giới hạn số tiền và giám sát sau phát hành làm giảm rủi ro. Tuy nhiên, nếu test tải đồng thời chưa chạy và chưa có bằng chứng về tranh chấp số dư, rủi ro còn lại vẫn cần được ghi nhận.
+For example, a change in refund flows carries high inherent risk of mis-refunds. Contract tests, API tests, data reconciliation, amount caps, and post-release monitoring reduce risk. Yet if concurrent load tests did not run and balance-contention evidence is missing, residual risk must still be recorded.
 
-Không được coi một biện pháp đã thiết kế nhưng chưa thực hiện là biện pháp đã có hiệu lực. Một test case tồn tại trong repository nhưng chưa chạy không làm giảm rủi ro của release candidate.
+Never treat a designed-yet-unexecuted control as effective. A test case sitting in a repository unrun does not reduce release candidate risk.
 
-### 5.4. Đánh giá độ tin cậy của bằng chứng
+### 5.4. Assessing Evidence Reliability
 
-Rủi ro còn lại phụ thuộc vào chất lượng bằng chứng. Cần xem:
+Residual risk depends on evidence quality. Check:
 
-- Test có chạy trên đúng build và cấu hình không?
-- Dữ liệu có đại diện cho điều kiện quan trọng không?
-- Môi trường có đủ trung thực với môi trường đích không?
-- Test có assertion đúng và đủ sâu không?
-- Kết quả có ổn định qua các lần chạy không?
-- Artifact có thể truy xuất và hỗ trợ điều tra không?
-- Có phụ thuộc hoặc khoảng trống nào chưa được ghi nhận không?
+- Did tests run on the exact build and configuration?
+- Is data representative of critical conditions?
+- Is the environment faithful to the target environment?
+- Do tests have accurate, deep-enough assertions?
+- Are results stable across runs?
+- Are artifacts traceable and supportive of investigation?
+- Are any dependencies or gaps unrecorded?
 
-Nếu test đạt nhưng chạy trên môi trường thiếu một dependency quan trọng, kết luận cần giới hạn theo phần đã xác nhận. Không dùng nhãn passed để ngụ ý mọi điều kiện sản xuất đã được kiểm tra.
+If tests passed in an environment missing a critical dependency, bound conclusions to what was verified. Never use a `passed` label to imply all production conditions were checked.
 
-## 6. Biện pháp giảm thiểu khi chưa thể chạy hồi quy
+## 6. Mitigations When Regression Cannot Run
 
-Khi một phần hồi quy chưa chạy, nhóm có thể cân nhắc các biện pháp thay thế hoặc giảm thiểu. Biện pháp phải phù hợp với rủi ro và được ghi rõ giới hạn.
+When part of regression did not run, teams may consider alternatives or mitigations. Measures must suit the risk and document limits clearly.
 
-### 6.1. Kiểm tra ở tầng khác
+### 6.1. Verification at Another Layer
 
-Nếu end-to-end test bị chặn, có thể chạy API, component hoặc contract test để xác nhận một phần hành vi. Tuy nhiên, test ở tầng khác không tự động thay thế toàn bộ bằng chứng đầu cuối. Cần nêu rõ các rủi ro còn lại như mạng, cấu hình, trình duyệt hoặc phối hợp nhiều dịch vụ.
+If E2E tests are blocked, API, component, or contract tests may verify part of the behavior. However, lower-layer tests do not automatically substitute for full end-to-end evidence. Clearly state remaining risks like networking, configuration, browsers, or multi-service coordination.
 
-### 6.2. Rà soát mã và cấu hình
+### 6.2. Code and Configuration Reviews
 
-Code review, static analysis, schema diff, dependency scan hoặc kiểm tra migration có thể cung cấp bằng chứng bổ sung. Những hoạt động này giúp phát hiện một số vấn đề nhưng không chứng minh hành vi runtime nếu chưa thực thi.
+Code reviews, static analysis, schema diffs, dependency scans, or migration inspections add supplemental evidence. These activities catch certain flaws yet do not prove runtime behavior without execution.
 
-### 6.3. Canary, feature flag và giới hạn phạm vi
+### 6.3. Canaries, Feature Flags, and Scope Limits
 
-Có thể triển khai cho một nhóm nhỏ, tenant nội bộ hoặc tỷ lệ lưu lượng giới hạn; bật feature flag theo từng giai đoạn; giới hạn số giao dịch hoặc phạm vi dữ liệu. Cần có chỉ báo rõ và điều kiện dừng tự động hoặc do người có thẩm quyền quyết định.
+Deploy to a small cohort, internal tenants, or capped traffic percentage; roll out feature flags gradually; cap transaction counts or data scope. Define clear indicators and automatic or authorized halt criteria.
 
-Canary không thay thế kiểm thử trước phát hành cho các rủi ro có hậu quả nghiêm trọng. Nó là một biện pháp giảm phạm vi phơi nhiễm và thu thập bằng chứng trong vận hành.
+Canaries do not replace pre-release testing for severe-consequence risks. They limit exposure and collect operational evidence.
 
-### 6.4. Tăng cường giám sát và đối soát
+### 6.4. Enhanced Monitoring and Reconciliation
 
-Thêm metric, log, trace, cảnh báo và đối soát dữ liệu cho khu vực chưa được kiểm tra. Ví dụ, nếu chưa chạy đủ hồi quy thanh toán, có thể tăng theo dõi tỷ lệ giao dịch thất bại, giao dịch trùng, chênh lệch số tiền và thời gian xác nhận. Cần có người trực hoặc quy trình phản ứng khi chỉ báo vượt ngưỡng.
+Add metrics, logs, traces, alerts, and data reconciliations for untested areas. For example, if payment regression was incomplete, heighten monitoring of failed transactions, duplicate transactions, amount mismatches, and confirmation latency. Assign on-call responders or response runbooks when metrics breach thresholds.
 
-### 6.5. Giữ khả năng rollback hoặc forward-fix
+### 6.5. Preserving Rollback or Forward-Fix Capability
 
-Xác định điều kiện rollback, feature flag tắt nhanh, phiên bản tương thích và cách khôi phục dữ liệu. Nếu migration không thể đảo ngược, cần phương án forward-fix, backup, đối soát hoặc bù trừ. Thử nghiệm phương án khôi phục ở mức phù hợp trước khi dựa vào nó.
+Establish rollback triggers, kill-switch feature flags, version compatibility, and data recovery procedures. If migrations are irreversible, prepare forward-fix plans, backups, reconciliations, or compensating actions. Test recovery plans appropriately before relying on them.
 
-### 6.6. Hoãn phát hành hoặc giảm phạm vi
+### 6.6. Delaying Release or Reducing Scope
 
-Nếu rủi ro còn lại vượt ngưỡng, lựa chọn phù hợp có thể là chờ môi trường, chạy lại test, tắt tính năng, hoãn một phần chức năng hoặc chia release thành nhiều đợt. Không nên dùng biện pháp giám sát sau phát hành để hợp thức hóa một rủi ro mà tổ chức không có khả năng phát hiện hoặc khôi phục.
+If residual risk exceeds thresholds, appropriate choices include waiting for environments, re-running tests, disabling features, deferring part of functionality, or splitting releases into batches. Never use post-release monitoring to legitimize a risk the organization cannot detect or recover from.
 
-## 7. Quy trình đánh giá phần chưa chạy và rủi ro release
+## 7. Workflow for Assessing Unexecuted Scope and Release Risk
 
-### Bước 1: Chốt release candidate
+### Step 1: Lock the Release Candidate
 
-Ghi build ID, commit, cấu hình, schema và các thành phần đi cùng. Nếu build thay đổi sau khi tổng hợp kết quả, đánh giá lại tính hiệu lực của bằng chứng.
+Record build ID, commit, configuration, schema, and accompanying components. If the build changes after aggregating results, re-evaluate evidence validity.
 
-### Bước 2: Xác định baseline và phạm vi hồi quy
+### Step 2: Define Baseline and Regression Scope
 
-Chọn bộ test chuẩn, test bắt buộc, test theo rủi ro và các test bổ sung từ impact analysis. Ghi rõ tiêu chí đưa test vào hoặc loại test khỏi phạm vi.
+Select standard suites, mandatory tests, risk-based tests, and additions from impact analysis. Document inclusion and exclusion criteria.
 
-### Bước 3: Thu thập kết quả
+### Step 3: Collect Results
 
-Tập hợp báo cáo tự động và thủ công từ đúng build. Chuẩn hóa test ID, môi trường, trạng thái và artifact. Không gộp kết quả từ nhiều phiên bản nếu không có căn cứ tương đương.
+Aggregate automated and manual reports from the exact build. Standardize test IDs, environments, statuses, and artifacts. Never merge results across versions without equivalence justification.
 
-### Bước 4: Lập danh sách khoảng trống
+### Step 4: Compile Gap List
 
-Liệt kê test not run, blocked, deferred, inconclusive, quarantined và skipped. Xác định lý do, phạm vi và phần bao phủ bị mất. Review các test được đánh dấu not applicable.
+List `not run`, `blocked`, `deferred`, `inconclusive`, `quarantined`, and `skipped` tests. Determine reasons, scope, and lost coverage. Review tests marked `not applicable`.
 
-### Bước 5: Liên kết với rủi ro
+### Step 5: Link to Risks
 
-Với mỗi khoảng trống, ghi yêu cầu, thành phần, hành trình, rủi ro, tác động và khả năng phát hiện. Gộp các test cùng bảo vệ một rủi ro khi phù hợp, nhưng giữ lại liên kết tới từng test.
+For each gap, record requirements, components, journeys, risks, impact, and detectability. Group tests protecting a common risk when helpful while retaining links to individual tests.
 
-### Bước 6: Đánh giá bằng chứng thay thế và biện pháp giảm thiểu
+### Step 6: Evaluate Substitute Evidence and Mitigations
 
-Xác định test ở tầng khác, review, kiểm tra cấu hình, canary, giám sát hoặc phương án khôi phục có thể giảm rủi ro hay không. Ghi rõ biện pháp nào đã thực hiện và biện pháp nào mới chỉ được đề xuất.
+Determine whether tests at other layers, reviews, config checks, canaries, monitoring, or recovery plans reduce risk. Distinguish executed measures from proposed ones.
 
-### Bước 7: Xác định mức rủi ro còn lại
+### Step 7: Determine Residual Risk Level
 
-Đánh giá tác động, khả năng xảy ra, phạm vi phơi nhiễm, khả năng phát hiện, khôi phục và bất định. Xác định rủi ro vượt ngưỡng hoặc cần phê duyệt ngoại lệ.
+Assess impact, likelihood, exposure, detectability, recoverability, and uncertainty. Identify risks exceeding thresholds or needing exception approval.
 
-### Bước 8: Quyết định và ghi nhận
+### Step 8: Decide and Record
 
-Người có thẩm quyền quyết định phát hành, phát hành có điều kiện, giảm phạm vi hoặc hoãn. Ghi lý do, rủi ro chấp nhận, owner, hành động sau phát hành và hạn hoàn tất. Không để quyết định chỉ tồn tại trong cuộc họp hoặc tin nhắn không truy xuất được.
+Authorized decision-makers choose release, conditional release, scope reduction, or delay. Record rationale, accepted risks, owners, post-release actions, and deadlines. Never leave decisions solely in untraceable meetings or chat messages.
 
-### Bước 9: Theo dõi sau phát hành
+### Step 9: Post-Release Follow-Up
 
-Theo dõi chỉ báo đã định, chạy test còn thiếu khi điều kiện cho phép, đóng ngoại lệ và cập nhật hồ sơ rủi ro. Nếu xuất hiện tín hiệu bất thường, kích hoạt quy trình incident và thực hiện biện pháp đã thống nhất.
+Monitor defined indicators, execute missing tests once conditions permit, close exceptions, and update risk records. If abnormal signals emerge, trigger incident workflows and execute agreed measures.
 
-## 8. Ma trận quyết định phát hành
+## 8. Release Decision Matrix
 
-Ma trận dưới đây là ví dụ để tổ chức điều chỉnh theo chính sách chất lượng:
+This matrix is an example for organizations to tailor to quality policies:
 
-| Trạng thái bằng chứng/rủi ro | Quyết định thường phù hợp | Điều kiện |
+| Evidence / risk state | Typically suitable decision | Conditions |
 |---|---|---|
-| Test bắt buộc đạt, không có lỗi nghiêm trọng mở, rủi ro còn lại trong ngưỡng | Có thể phát hành | Bằng chứng thuộc đúng build và có giám sát cần thiết |
-| Một số test mở rộng chưa chạy, không liên quan thay đổi và có đánh giá tác động | Có thể phát hành theo chính sách | Lý do và giới hạn được ghi; không ảnh hưởng yêu cầu bắt buộc |
-| Test quan trọng bị blocked nhưng có bằng chứng thay thế đủ mạnh | Xem xét phát hành có điều kiện | Owner và người có thẩm quyền xác nhận phần rủi ro còn lại |
-| Test bắt buộc chưa chạy, không có bằng chứng thay thế | Thường hoãn phát hành | Chạy test hoặc giảm phạm vi chức năng |
-| Test trọng yếu failed hoặc phát hiện lỗi nghiêm trọng chưa xử lý | Chặn phát hành theo chính sách | Chỉ xem xét lại sau khi xử lý và xác minh đầy đủ |
-| Rủi ro bảo mật, dữ liệu, an toàn hoặc tuân thủ vượt ngưỡng | Không phát hành nếu chưa có quyết định hợp lệ | Tuân thủ quy trình chuyên môn và thẩm quyền bắt buộc |
-| Kết quả không thể kết luận hoặc build đã thay đổi sau test | Chưa đủ bằng chứng | Chạy lại hoặc đánh giá lại tính áp dụng của bằng chứng |
+| Mandatory tests pass, no open severe bugs, residual risk within threshold | Can release | Evidence belongs to exact build with needed monitoring |
+| Some extended tests unrun, unrelated to changes per impact assessment | Can release per policy | Rationale and limits documented; mandatory requirements unaffected |
+| Critical test blocked yet strong substitute evidence exists | Consider conditional release | Owners and authorized approver confirm residual risk |
+| Mandatory test unrun with no substitute evidence | Typically delay release | Run the test or reduce functional scope |
+| Critical test failed or unresolved severe bug found | Block release per policy | Reconsider only after full remediation and verification |
+| Security, data, safety, or compliance risk exceeds threshold | Do not release without valid decision | Follow domain processes and mandatory authority |
+| Inconclusive results or build changed post-test | Insufficient evidence | Re-run or reassess evidence applicability |
 
-Ma trận không thay thế chính sách phát hành. Các yêu cầu bắt buộc theo hợp đồng, pháp luật, an toàn hoặc bảo mật có thể không được phép miễn trừ bởi quyết định quản lý thông thường.
+The matrix does not supersede release policies. Mandatory contractual, legal, safety, or security requirements may not be waivable by standard management decisions.
 
-## 9. Chấp thuận rủi ro và quản lý ngoại lệ
+## 9. Risk Acceptance and Exception Management
 
-### 9.1. Nội dung của một ngoại lệ
+### 9.1. Contents of an Exception
 
-Một ngoại lệ phát hành cần có:
+A release exception requires:
 
-- Mã ngoại lệ và release candidate liên quan.
-- Test hoặc điều kiện chưa chạy.
-- Lý do và bằng chứng xác nhận nguyên nhân.
-- Yêu cầu, thành phần, người dùng và rủi ro bị ảnh hưởng.
-- Mức rủi ro còn lại và giả định chưa được xác nhận.
-- Biện pháp giảm thiểu trước, trong và sau phát hành.
-- Người sở hữu rủi ro và người có thẩm quyền chấp thuận.
-- Thời hạn, điều kiện hết hiệu lực và hành động bắt buộc sau phát hành.
-- Tiêu chí kích hoạt dừng, rollback hoặc incident.
+- Exception ID and related release candidate.
+- Unexecuted tests or conditions.
+- Rationale and evidence confirming the cause.
+- Affected requirements, components, users, and risks.
+- Residual risk level and unverified assumptions.
+- Mitigations before, during, and after release.
+- Risk owner and authorized approver.
+- Expiration date, invalidation conditions, and mandatory post-release actions.
+- Criteria triggering halt, rollback, or incident.
 
-### 9.2. Ai có quyền chấp thuận?
+### 9.2. Who Holds Approval Authority?
 
-Người sở hữu kỹ thuật có thể giải thích phạm vi và bằng chứng; product owner có thể đánh giá tác động nghiệp vụ; security, privacy, compliance hoặc safety owner có thể có quyền quyết định chuyên môn theo chính sách. Release authority hoặc người chịu trách nhiệm cuối cùng quyết định trong phạm vi thẩm quyền của mình.
+Technical owners can explain scope and evidence; product owners can assess business impact; security, privacy, compliance, or safety owners may hold domain decision authority per policy. Release authority or the ultimate accountable person decides within their mandate.
 
-Người thực hiện test không nên tự chấp thuận rủi ro vượt quá quyền hạn. Nhóm phát triển cũng không thể tự miễn trừ một yêu cầu bắt buộc thuộc quyền phê duyệt của bộ phận khác.
+Test executors should not unilaterally accept risks beyond their authority. Development teams likewise cannot self-waive mandatory requirements owned by other departments.
 
-### 9.3. Ngoại lệ phải có thời hạn
+### 9.3. Exceptions Must Have Expiration Dates
 
-Không để ngoại lệ tồn tại vô thời hạn. Ghi ngày hết hạn hoặc sự kiện làm ngoại lệ mất hiệu lực, ví dụ khi có build mới, thay đổi phạm vi, phát hiện lỗi liên quan hoặc hết thời gian hỗ trợ. Nếu test bị hoãn sang đợt sau, cần tạo công việc có owner và hạn cụ thể.
+Never allow exceptions to persist indefinitely. Record an expiration date or invalidating event—such as a new build, scope change, related defect discovery, or end of support window. If tests are deferred to the next cycle, create a work item with an owner and firm due date.
 
-### 9.4. Không biến chấp thuận thành bằng chứng đạt
+### 9.4. Never Turn Approval into Passing Evidence
 
-Chấp thuận rủi ro chỉ ghi nhận rằng người có thẩm quyền đồng ý phát hành trong điều kiện đã nêu. Nó không làm cho test chưa chạy trở thành passed, không xóa khoảng trống bao phủ và không chứng minh rủi ro đã được loại bỏ.
+Risk acceptance merely records that an authorized person agreed to release under stated conditions. It does not turn unrun tests into passed, erase coverage gaps, or prove risk has been eliminated.
 
-## 10. Báo cáo hồi quy và rủi ro còn lại
+## 10. Regression and Residual Risk Reporting
 
-### 10.1. Nội dung tối thiểu của báo cáo
+### 10.1. Minimum Report Contents
 
-Một báo cáo phục vụ quyết định phát hành nên có:
+A release-decision report should contain:
 
-| Nhóm thông tin | Nội dung |
+| Information group | Content |
 |---|---|
-| Release identity | Release candidate, build ID, commit, thời điểm và cấu hình |
-| Scope | Bộ hồi quy, thay đổi và thành phần được đánh giá |
-| Execution summary | Tổng test theo passed, failed, blocked, not run, deferred, inconclusive, skipped và not applicable |
-| Mandatory checks | Trạng thái từng kiểm thử bắt buộc và tiêu chí chặn |
-| Untested areas | Khu vực, yêu cầu, hành trình hoặc rủi ro chưa được xác nhận |
-| Reasons | Nguyên nhân chưa chạy và bằng chứng liên quan |
-| Residual risks | Mô tả rủi ro, tác động, khả năng, phơi nhiễm và khả năng phát hiện |
-| Mitigations | Bằng chứng thay thế, giám sát, canary, rollback hoặc giới hạn phạm vi |
-| Exceptions | Mã ngoại lệ, người chấp thuận, thời hạn và điều kiện |
-| Decision | Phát hành, phát hành có điều kiện, giảm phạm vi hoặc hoãn |
-| Follow-up | Owner, hành động, thời hạn và tiêu chí đóng |
+| Release identity | Release candidate, build ID, commit, timestamp, and configuration |
+| Scope | Regression suite, changes, and evaluated components |
+| Execution summary | Test counts by passed, failed, blocked, not run, deferred, inconclusive, skipped, and not applicable |
+| Mandatory checks | Status of each mandatory check and blocking criteria |
+| Untested areas | Unverified areas, requirements, journeys, or risks |
+| Reasons | Causes of non-execution and related evidence |
+| Residual risks | Risk description, impact, likelihood, exposure, and detectability |
+| Mitigations | Substitute evidence, monitoring, canary, rollback, or scope limits |
+| Exceptions | Exception IDs, approvers, deadlines, and conditions |
+| Decision | Release, conditional release, scope reduction, or delay |
+| Follow-up | Owners, actions, due dates, and closure criteria |
 
-### 10.2. Trình bày số liệu đúng cách
+### 10.2. Presenting Numbers Properly
 
-Nên báo cáo cả số lượng tuyệt đối và tỷ lệ. Ghi rõ mẫu số được tính từ tập test nào, cách xử lý test not applicable và thời điểm chốt dữ liệu. Có thể tách:
+Report both absolute counts and percentages. Specify which test set forms the denominator, how `not applicable` tests are handled, and the data cutoff timestamp. Separate:
 
-- Tỷ lệ thực thi: số test có kết quả chạy hợp lệ trên tổng test áp dụng.
-- Tỷ lệ đạt: số test passed trên tổng test đã chạy có kết quả kết luận, kèm số failed và inconclusive.
-- Tỷ lệ chưa chạy/bị chặn: số test not run, deferred hoặc blocked trên tổng test áp dụng.
-- Bao phủ theo rủi ro: các rủi ro cao có bằng chứng hiện hành và rủi ro chưa được xác nhận.
+- Execution rate: tests with valid run outcomes over total applicable tests.
+- Pass rate: passed tests over executed tests with conclusive outcomes, alongside failed and inconclusive counts.
+- Unrun/blocked rate: `not run`, `deferred`, or `blocked` tests over total applicable tests.
+- Risk coverage: high risks with current evidence vs. unverified risks.
 
-Không cộng các trạng thái khác nhau thành một tỷ lệ “coverage” duy nhất nếu làm mất thông tin. Không đưa test not applicable vào mẫu số như thể nó là test chưa chạy; đồng thời phải giữ lý do loại trừ để có thể review.
+Never collapse distinct statuses into one "coverage" percentage if it loses information. Never leave `not applicable` tests in the denominator as if unrun; simultaneously retain exclusion rationale for review.
 
-### 10.3. Tóm tắt cho người ra quyết định
+### 10.3. Decision-Maker Summary
 
-Phần tóm tắt cần trả lời ngắn gọn:
+The summary must briefly answer:
 
-1. Bản dựng nào đang được đánh giá?
-2. Những kiểm thử bắt buộc nào đã đạt, thất bại hoặc chưa có kết quả?
-3. Khu vực rủi ro nào chưa được xác nhận?
-4. Biện pháp giảm thiểu nào đã có bằng chứng?
-5. Rủi ro còn lại nào cần chấp thuận?
-6. Đề xuất phát hành, phát hành có điều kiện, giảm phạm vi hay hoãn?
+1. Which build is under evaluation?
+2. Which mandatory checks passed, failed, or lack outcomes?
+3. Which risk areas remain unverified?
+4. Which mitigations have supporting evidence?
+5. Which residual risks require acceptance?
+6. Is the recommendation release, conditional release, scope reduction, or delay?
 
-Không chỉ đưa ra màu xanh/vàng/đỏ mà thiếu lý do. Người ra quyết định cần thấy cơ sở và giới hạn của kết luận.
+Never output just green/yellow/red without rationale. Decision-makers must see the basis and limits of conclusions.
 
-## 11. Ví dụ thực tế
+## 11. Practical Examples
 
-### Ví dụ A: Phát hành dịch vụ thanh toán khi test tải chưa chạy
+### Example A: Releasing a Payment Service Without Load Tests
 
-Release candidate thay đổi cách tính phí và cập nhật thư viện xử lý giao dịch. Unit test, API test và contract test đều đạt. Kiểm thử tải đồng thời chưa chạy vì cụm performance đang bảo trì.
+A release candidate modifies fee calculation and updates the transaction-processing library. Unit, API, and contract tests pass. Concurrent load testing did not run because the performance cluster is under maintenance.
 
-Phân tích tác động cho thấy thay đổi nằm trên đường xử lý giao dịch đồng thời. Rủi ro còn lại là tranh chấp cập nhật hoặc suy giảm khi nhiều yêu cầu cùng xử lý. Nhóm ghi test tải là blocked, không phải not applicable. Bằng chứng thay thế gồm kiểm thử component với số luồng giới hạn và review thay đổi đồng bộ; chúng không chứng minh tải cực đại.
+Impact analysis shows the change sits on the concurrent transaction path. Residual risk is update contention or degradation under high concurrency. The team logs load tests as `blocked`, not `not applicable`. Substitute evidence includes limited-thread component tests and concurrency code reviews; these do not prove peak load.
 
-Release authority cân nhắc giảm lưu lượng ban đầu, bật canary cho một phần giao dịch, theo dõi tỷ lệ lỗi, độ trễ và giao dịch trùng, đồng thời giữ ngưỡng dừng rõ. Nếu rủi ro thanh toán vượt ngưỡng hoặc chính sách yêu cầu load test bắt buộc, phát hành phải hoãn đến khi kiểm thử hoàn tất.
+Release authority considers throttling initial traffic, enabling a canary on a fraction of transactions, tracking error rates, latency, and duplicate transactions, while enforcing clear halt thresholds. If payment risk exceeds thresholds or policy mandates load tests, release must wait until testing completes.
 
-### Ví dụ B: Một số kiểm thử trình duyệt chưa chạy
+### Example B: Unexecuted Browser Tests
 
-Một bản phát hành giao diện thay đổi component dùng chung. Bộ test Chromium đạt nhưng test trên Safari bị blocked do thiết bị CI không khả dụng. Nhóm xác định các luồng sử dụng API trình duyệt mới và các trang có lượng người dùng Safari đáng kể.
+A UI release modifies a shared component. Chromium tests pass, yet Safari tests are blocked due to unavailable CI devices. The team identifies flows using newer browser APIs and pages with significant Safari traffic.
 
-Test Safari được ghi blocked, liên kết với các hành trình bị ảnh hưởng. Nhóm có thể chạy kiểm tra thủ công trên thiết bị được phê duyệt hoặc kiểm tra tương thích API ở tầng khác, nhưng phải ghi giới hạn. Nếu phát hành có điều kiện, cần giới hạn rollout, theo dõi lỗi client theo browser và có phương án tắt thay đổi.
+Safari tests are logged `blocked` and linked to impacted journeys. The team can run manual checks on approved devices or verify API compatibility at another layer, while documenting limits. For conditional release, limit rollout, monitor client errors by browser, and prepare a toggle to disable the change.
 
-### Ví dụ C: Migration chưa được kiểm tra trên dữ liệu lịch sử lớn
+### Example C: Migration Untested on Large Historical Data
 
-Release thay đổi kiểu cột và cách chuẩn hóa mã khách hàng. Migration đã chạy trên fixture nhỏ nhưng chưa chạy trên snapshot tổng hợp có quy mô và phân bố gần thực tế.
+A release alters column types and customer-ID normalization. The migration ran on small fixtures but not on a synthetic snapshot matching realistic scale and distribution.
 
-Rủi ro còn lại gồm thời gian migration quá dài, khóa bảng, cắt cụt dữ liệu hoặc làm thay đổi giá trị có số 0 đầu. Nhóm ghi rõ fixture nhỏ không đại diện cho dữ liệu lịch sử lớn. Biện pháp giảm thiểu có thể gồm dry run trên bản sao dữ liệu đã được phê duyệt, đo thời gian, đối chiếu checksum/thống kê, backup và kế hoạch forward-fix.
+Residual risks include excessive migration duration, table locks, data truncation, or stripping leading zeros. The team explicitly notes small fixtures do not represent large historical datasets. Mitigations include dry runs on an approved data copy, timing measurement, checksum/aggregate comparisons, backups, and forward-fix plans.
 
-Nếu dữ liệu có thể bị mất hoặc không thể khôi phục, cần hoàn tất xác nhận trên quy mô phù hợp trước khi phát hành.
+If data could be lost or unrecoverable, complete verification at appropriate scale before releasing.
 
-### Ví dụ D: Test bị cách ly do flaky
+### Example D: Test Quarantined Due to Flakiness
 
-Một test hồi quy xác nhận phân quyền API bị cách ly vì thất bại không ổn định. Nhóm không xóa test khỏi báo cáo. Họ ghi lịch sử flaky, điều kiện tái hiện, rủi ro truy cập trái phép và các kiểm tra thay thế hiện có.
+An API authorization regression test was quarantined due to intermittent failures. The team does not remove it from reports. They record flaky history, reproduction conditions, unauthorized-access risk, and existing substitute checks.
 
-Nếu test khác xác nhận cùng quyền ở tầng service nhưng không bao phủ gateway hoặc token scope, khoảng trống vẫn còn. Người có thẩm quyền cần quyết định có thể phát hành với biện pháp giảm thiểu hay phải sửa test và chạy lại. Test cách ly phải có owner và thời hạn đưa trở lại.
+If another test verifies the same permission at service level yet omits the gateway or token scope, a gap remains. Authorized decision-makers must choose between releasing with mitigations or fixing and re-running the test. Quarantined tests must have an owner and restoration deadline.
 
-### Ví dụ E: Kết quả test thuộc build cũ
+### Example E: Test Results from an Old Build
 
-Pipeline hồi quy chạy thành công trên build A. Sau đó, một commit sửa cấu hình cache tạo build B nhưng báo cáo release vẫn đính kèm kết quả build A. Vì thay đổi cache có thể ảnh hưởng dữ liệu và trạng thái, nhóm không dùng kết quả A như bằng chứng tự động cho B.
+The regression pipeline passed on build A. Later, a commit modifying cache config produced build B, yet the release report still attached build A results. Because cache changes can affect data and state, the team does not treat build A results as automatic evidence for build B.
 
-Nhóm xác định test nào phụ thuộc cache, chạy lại tập liên quan trên build B và ghi rõ các test khác được đánh giá là không bị ảnh hưởng theo căn cứ nào. Release report phải trỏ đến đúng build B.
+The team identifies cache-dependent tests, re-runs the relevant set on build B, and records the justification for tests deemed unaffected. Release reports must point to build B.
 
-## 12. Mẫu báo cáo phần hồi quy chưa chạy và rủi ro còn lại
+## 12. Report Template for Unexecuted Regression and Residual Risk
 
-Có thể dùng mẫu sau trong release review:
+Use this template in release reviews:
 
 ~~~yaml
 release_assessment:
@@ -430,85 +430,85 @@ decision:
   expiry: "2027-01-19T18:00:00Z"
 ~~~
 
-Đây là mẫu minh họa. Số liệu và quyết định phải lấy từ kết quả thực tế của đúng release candidate. Không dùng nội dung ví dụ làm ngưỡng mặc định hoặc chấp thuận phát hành thực tế.
+This template is illustrative. Metrics and decisions must come from actual results of the exact release candidate. Never use example content as default thresholds or real release approvals.
 
-## 13. Theo dõi sau phát hành và đóng khoảng trống
+## 13. Post-Release Monitoring and Closing Gaps
 
-Phần hồi quy chưa chạy cần được chuyển thành công việc có thể theo dõi. Sau khi phát hành:
+Unexecuted regression scope must convert into trackable work. After release:
 
-- Chạy lại test bị blocked hoặc deferred khi môi trường và phụ thuộc sẵn sàng.
-- Xác nhận test được cách ly đã có kế hoạch sửa và đưa lại vào suite.
-- Theo dõi metric và cảnh báo được dùng làm biện pháp giảm thiểu.
-- Kiểm tra canary hoặc rollout theo từng giai đoạn trước khi mở rộng.
-- Đối chiếu dữ liệu, giao dịch hoặc trạng thái nếu rủi ro liên quan đến tính toàn vẹn.
-- Cập nhật trạng thái ngoại lệ và đóng khi điều kiện hoàn tất được đáp ứng.
-- Liên kết sự cố phát sinh với khoảng trống kiểm thử để cải thiện regression suite.
+- Re-run `blocked` or `deferred` tests once environments and dependencies are ready.
+- Confirm quarantined tests have repair plans and restoration into suites.
+- Monitor metrics and alerts serving as mitigations.
+- Check canary or staged rollouts before expanding traffic.
+- Reconcile data, transactions, or states if integrity risks exist.
+- Update exception statuses and close them when completion criteria are met.
+- Link arising incidents to testing gaps to improve regression suites.
 
-Nếu test chạy sau phát hành phát hiện lỗi, cần đánh giá ngay mức ảnh hưởng đến phiên bản đang chạy và quyết định rollback, forward-fix, tắt tính năng hoặc biện pháp bù trừ. Không chỉ cập nhật báo cáo hồi quy rồi coi vấn đề đã được xử lý.
+If post-release runs catch defects, immediately assess impact on the live version and decide on rollback, forward-fix, feature kill-switch, or compensation. Never merely update the regression report and consider the issue resolved.
 
-Khi một test đã được thay thế bằng kiểm soát khác, cần review chính thức và cập nhật liên kết. Không để danh sách test bắt buộc cũ tồn tại nhưng không ai thực hiện, cũng không âm thầm xóa test khỏi suite.
+When a test is replaced by another control, formally review and update links. Never leave stale mandatory test lists unexecuted or silently remove tests from suites.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-- **Chỉ báo cáo tỷ lệ pass:** che khuất test chưa chạy, blocked và rủi ro quan trọng.
-- **Coi not run là not applicable:** biến khoảng trống thành trạng thái có vẻ hợp lệ.
-- **Gộp blocked, skipped và deferred:** mất thông tin về nguyên nhân và hành động tiếp theo.
-- **Dùng kết quả của build cũ:** bằng chứng không còn chắc chắn áp dụng cho release candidate.
-- **Chỉ đếm số test:** không thể hiện yêu cầu và rủi ro nào được bảo vệ.
-- **Loại test vì thời gian mà không phân tích:** có thể bỏ sót hành vi có hậu quả nghiêm trọng.
-- **Coi test tồn tại là test đã xác nhận:** mã test chưa chạy không làm giảm rủi ro.
-- **Dùng test ở tầng khác như bằng chứng thay thế toàn phần:** bỏ qua các rủi ro tích hợp còn lại.
-- **Không đánh giá chất lượng môi trường:** kết quả passed có thể không đại diện cho điều kiện đích.
-- **Chấp thuận rủi ro không có owner hoặc thời hạn:** ngoại lệ trở thành khoảng trống kéo dài.
-- **Đưa biện pháp giảm thiểu chưa triển khai vào báo cáo như đã hoàn tất:** tạo cảm giác an toàn sai.
-- **Không có tiêu chí dừng/rollback:** canary và giám sát không thể hạn chế tác động kịp thời.
-- **Không chạy bù test sau phát hành:** rủi ro tạm thời không được đóng và bằng chứng luôn thiếu.
-- **Đánh dấu flaky test là quarantined nhưng không theo dõi:** mất dần bao phủ mà không ai chịu trách nhiệm.
+- **Reporting only pass rates:** hides unrun tests, blocked checks, and major risks.
+- **Treating not run as not applicable:** turns gaps into seemingly valid exclusions.
+- **Lumping blocked, skipped, and deferred together:** loses root-cause and next-action clarity.
+- **Using old-build results:** evidence no longer reliably applies to the release candidate.
+- **Counting only test totals:** fails to show which requirements and risks are protected.
+- **Dropping tests for time without analysis:** risks missing severe-consequence behaviors.
+- **Treating existing test code as verified behavior:** unexecuted tests do not lower risk.
+- **Using lower-layer tests as complete substitutes:** ignores remaining integration risks.
+- **Not assessing environment quality:** passing outcomes may not represent target conditions.
+- **Accepting risk without owner or deadline:** exceptions become permanent gaps.
+- **Reporting unimplemented mitigations as complete:** creates false confidence.
+- **Lacking halt/rollback criteria:** canaries and monitoring cannot contain impact in time.
+- **Skipping post-release catch-up runs:** temporary risks never close and evidence stays missing.
+- **Marking flaky tests quarantined without tracking:** gradually erodes coverage with no accountability.
 
-## 15. Checklist đánh giá phần hồi quy chưa chạy và rủi ro release
+## 15. Checklist for Assessing Unexecuted Regression Scope and Release Risk
 
-### Trước khi tổng hợp
+### Before Aggregating
 
-- [ ] Release candidate, build ID, commit và cấu hình được chốt.
-- [ ] Baseline regression suite và test bắt buộc được xác định.
-- [ ] Thay đổi mã, dependency, schema, dữ liệu, cấu hình và hạ tầng được rà soát.
-- [ ] Impact analysis liên kết thay đổi với thành phần, hành trình và rủi ro.
-- [ ] Test thuộc phạm vi được chọn theo mức rủi ro và chính sách.
+- [ ] Release candidate, build ID, commit, and configuration are locked.
+- [ ] Baseline regression suite and mandatory tests are defined.
+- [ ] Code, dependency, schema, data, configuration, and infrastructure changes are reviewed.
+- [ ] Impact analysis links changes to components, journeys, and risks.
+- [ ] In-scope tests are selected by risk level and policy.
 
-### Khi xác định phần chưa chạy
+### When Identifying Unexecuted Scope
 
-- [ ] Kết quả được đối chiếu theo đúng test ID và build.
-- [ ] Passed, failed, blocked, not run, deferred, skipped, inconclusive, quarantined và not applicable được phân biệt.
-- [ ] Mỗi test chưa chạy có lý do và owner.
-- [ ] Test not applicable có căn cứ và người review.
-- [ ] Phần bao phủ bị mất được liên kết với yêu cầu, thành phần và rủi ro.
-- [ ] Kết quả trên build cũ hoặc môi trường khác được đánh giá tính áp dụng.
+- [ ] Results are reconciled by exact test ID and build.
+- [ ] Passed, failed, blocked, not run, deferred, skipped, inconclusive, quarantined, and not applicable are distinguished.
+- [ ] Every unexecuted test has a reason and owner.
+- [ ] Not-applicable tests have justification and a reviewer.
+- [ ] Lost coverage is linked to requirements, components, and risks.
+- [ ] Results from old builds or different environments are evaluated for applicability.
 
-### Khi đánh giá rủi ro còn lại
+### When Assessing Residual Risk
 
-- [ ] Tác động, khả năng xảy ra, phạm vi phơi nhiễm và khả năng phát hiện được xem xét.
-- [ ] Khả năng khôi phục và mức độ bất định được ghi nhận.
-- [ ] Bằng chứng thay thế được phân biệt với test chưa chạy.
-- [ ] Biện pháp giảm thiểu đã triển khai được phân biệt với đề xuất.
-- [ ] Rủi ro vượt ngưỡng và yêu cầu bắt buộc được xác định rõ.
+- [ ] Impact, likelihood, exposure, and detectability are reviewed.
+- [ ] Recoverability and uncertainty levels are documented.
+- [ ] Substitute evidence is distinguished from unexecuted tests.
+- [ ] Implemented mitigations are distinguished from proposals.
+- [ ] Threshold-exceeding risks and mandatory requirements are clearly identified.
 
-### Trước quyết định phát hành
+### Before Release Decision
 
-- [ ] Test bắt buộc đạt hoặc có quyết định ngoại lệ hợp lệ theo chính sách.
-- [ ] Báo cáo có số lượng theo trạng thái và mẫu số rõ ràng.
-- [ ] Rủi ro còn lại có owner và người chấp thuận đúng thẩm quyền.
-- [ ] Ngoại lệ có lý do, điều kiện, hạn hết hiệu lực và hành động tiếp theo.
-- [ ] Có kế hoạch canary, giám sát, dừng, rollback hoặc forward-fix khi cần.
-- [ ] Đề xuất phát hành, phát hành có điều kiện, giảm phạm vi hoặc hoãn có căn cứ.
+- [ ] Mandatory tests pass or hold valid policy-compliant exception decisions.
+- [ ] Report includes counts by status and clear denominators.
+- [ ] Residual risks have owners and appropriately authorized approvers.
+- [ ] Exceptions list rationale, conditions, expiration, and next actions.
+- [ ] Canary, monitoring, halt, rollback, or forward-fix plans exist where needed.
+- [ ] Release, conditional release, scope reduction, or delay recommendation is justified.
 
-### Sau phát hành
+### Post-Release
 
-- [ ] Test blocked/deferred được chạy bù theo hạn.
-- [ ] Metric và cảnh báo giảm thiểu được theo dõi.
-- [ ] Ngoại lệ được rà soát và đóng khi đủ điều kiện.
-- [ ] Lỗi phát sinh được liên kết với khoảng trống hồi quy.
-- [ ] Regression suite và impact mapping được cập nhật.
+- [ ] Blocked/deferred tests are executed by due dates.
+- [ ] Mitigation metrics and alerts are monitored.
+- [ ] Exceptions are reviewed and closed once criteria are met.
+- [ ] Arising defects are linked to regression gaps.
+- [ ] Regression suites and impact mappings are updated.
 
-## Kết luận
+## Conclusion
 
-Đánh giá hồi quy chưa chạy và rủi ro còn lại là một phần của quyết định phát hành, không chỉ là thống kê test. Nhóm cần chốt đúng release candidate, đối chiếu toàn bộ trạng thái thực thi, xác định phần bao phủ bị mất, liên kết khoảng trống với rủi ro và đánh giá chất lượng bằng chứng. Biện pháp thay thế, canary, giám sát hoặc rollback có thể giảm rủi ro nhưng không biến test chưa chạy thành test đạt. Khi ngoại lệ có owner, thẩm quyền, điều kiện và thời hạn rõ ràng, người ra quyết định có thể phát hành có trách nhiệm hoặc hoãn khi bằng chứng chưa đủ.
+Assessing unexecuted regression scope and residual risk is part of the release decision, not merely test statistics. Teams must lock the exact release candidate, reconcile all execution statuses, identify lost coverage, link gaps to risks, and evaluate evidence quality. Substitutes, canaries, monitoring, or rollbacks can reduce risk yet never turn unexecuted tests into passing tests. When exceptions carry clear owners, authority, conditions, and deadlines, decision-makers can release responsibly or delay when evidence is insufficient.

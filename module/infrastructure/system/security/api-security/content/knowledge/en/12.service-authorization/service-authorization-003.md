@@ -1,33 +1,33 @@
-# Service-to-service scope và audience
+# Service-to-Service Scope and Audience
 
-Trong kiến trúc nhiều service, một service thường phải gọi API của service khác để hoàn thành một luồng nghiệp vụ. Ví dụ, `checkout-service` gọi `inventory-service` để giữ hàng và `payment-service` để tạo giao dịch. Những request nội bộ này vẫn cần xác thực và phân quyền: một workload bị xâm nhập không nên mặc nhiên gọi được mọi API hoặc đọc mọi dữ liệu trong hệ thống.
+In a multi-service architecture, one service often has to call another service's API to complete a business flow. For example, `checkout-service` calls `inventory-service` to reserve stock and `payment-service` to create a transaction. These internal requests still require authentication and authorization: a compromised workload should not implicitly be able to call every API or read all data in the system.
 
-Hai thành phần quan trọng của access token là **scope** và **audience (`aud`)**. Scope mô tả những hành động hoặc quyền mà token cho phép; audience xác định API hoặc resource server mà token được phát hành để sử dụng. Scope giới hạn token được làm gì, còn audience giới hạn token được dùng ở đâu. Cả hai phải được kiểm tra tại service nhận request.
+Two critical components of an access token are **scope** and **audience (`aud`)**. Scope describes the actions or permissions that the token grants; audience identifies the API or resource server for which the token was issued. Scope limits what the token may do, while audience limits where the token may be used. Both must be verified at the service receiving the request.
 
-Trong API Security, service-to-service authorization cần kết hợp workload identity, access token có phạm vi hẹp, quyền tối thiểu và kiểm tra nghiệp vụ trên tài nguyên cụ thể. mTLS bảo vệ và xác thực kết nối giữa workload; scope và audience giới hạn quyền của token; ứng dụng vẫn phải kiểm tra quyền trên object và trạng thái nghiệp vụ.
+In API Security, service-to-service authorization must combine workload identity, narrowly scoped access tokens, least privilege, and business checks on specific resources. mTLS protects and authenticates the connection between workloads; scope and audience constrain the token's authority; the application must still enforce permissions on objects and business state.
 
-## 1. Phân biệt workload identity, scope và audience
+## 1. Distinguishing Workload Identity, Scope, and Audience
 
-Khi một service gọi service khác, cần trả lời ba câu hỏi riêng:
+When one service calls another, three separate questions must be answered:
 
-1. **Workload nào đang mở kết nối?** Đây là danh tính của service hoặc workload gọi, thường được xác thực bằng chứng thư mTLS, workload identity hoặc credential của OAuth client.
-2. **Token được phép làm gì?** Đây là phạm vi quyền thể hiện qua scope hoặc claim quyền tương đương.
-3. **Token dành cho API nào?** Đây là audience của access token, giúp resource server xác định token có được phát hành cho mình hay không.
+1. **Which workload is opening the connection?** This is the identity of the calling service or workload, typically authenticated via an mTLS certificate, workload identity, or OAuth client credentials.
+2. **What is the token allowed to do?** This is the permission boundary expressed via scopes or equivalent permission claims.
+3. **Which API is the token intended for?** This is the audience of the access token, allowing the resource server to determine whether the token was issued for it.
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 | --- | --- | --- |
-| Workload identity | Nhận diện service gọi | `spiffe://prod.example/ns/checkout/sa/checkout` hoặc OAuth client `checkout-service`. |
-| Scope | Giới hạn hành động | `inventory:reserve`, `orders:read`. |
-| Audience (`aud`) | Giới hạn nơi token được sử dụng | `https://inventory-api.example.internal`. |
-| Object authorization | Giới hạn đối tượng cụ thể | Chỉ giữ hàng cho đơn hàng thuộc tenant và luồng checkout hợp lệ. |
+| Workload identity | Identifies the calling service | `spiffe://prod.example/ns/checkout/sa/checkout` or OAuth client `checkout-service`. |
+| Scope | Constrains actions | `inventory:reserve`, `orders:read`. |
+| Audience (`aud`) | Constrains where the token can be used | `https://inventory-api.example.internal`. |
+| Object authorization | Constrains specific objects | Reserve stock only for orders belonging to an authorized tenant and valid checkout flow. |
 
-Không nên coi các giá trị này là thay thế cho nhau. mTLS thành công không chứng minh service được quyền gọi mọi endpoint. Scope `orders:read` không có nghĩa token có thể gửi đến `payment-api`. Audience hợp lệ cũng không tự cấp quyền đọc mọi đơn hàng.
+Do not treat these values as interchangeable. Successful mTLS does not prove a service is authorized to call every endpoint. A scope of `orders:read` does not mean the token can be sent to `payment-api`. A valid audience does not automatically grant permission to read every order.
 
-## 2. Luồng OAuth 2.0 client credentials
+## 2. OAuth 2.0 Client Credentials Flow
 
-Với giao tiếp máy-với-máy không đại diện cho người dùng cuối, một confidential client có thể dùng OAuth 2.0 Client Credentials Grant để lấy access token từ authorization server. Client xác thực với authorization server, yêu cầu các scope cần thiết và nhận token dành cho resource server đích.
+For machine-to-machine communication not representing an end user, a confidential client can use the OAuth 2.0 Client Credentials Grant to obtain an access token from an authorization server. The client authenticates to the authorization server, requests the required scopes, and receives a token intended for the target resource server.
 
-Ví dụ, `checkout-service` cần gọi `inventory-api` để giữ hàng. Authorization server cấp token với scope `inventory:reserve` và audience `inventory-api`.
+For example, `checkout-service` needs to call `inventory-api` to reserve stock. The authorization server issues a token with scope `inventory:reserve` and audience `inventory-api`.
 
 ```mermaid
 sequenceDiagram
@@ -35,18 +35,18 @@ sequenceDiagram
     participant AS as Authorization Server
     participant I as inventory-api
     C->>AS: Client authentication + grant_type=client_credentials
-    Note over C,AS: Yêu cầu scope inventory:reserve và resource inventory-api
+    Note over C,AS: Request scope inventory:reserve and resource inventory-api
     AS-->>C: Access token (aud=inventory-api, scope=inventory:reserve)
     C->>I: POST /reservations + Bearer token
-    I->>I: Xác minh token, audience, scope và policy object
-    I-->>C: Kết quả giữ hàng hoặc lỗi
+    I->>I: Verify token, audience, scope, and object policy
+    I-->>C: Reservation result or error
 ```
 
-Client Credentials phù hợp khi quyền gắn với chính service gọi. Nó không tự đại diện cho một người dùng cuối. Token thường phản ánh client hoặc workload, không phải user đang đăng nhập ở đầu luồng.
+Client Credentials is appropriate when permissions belong to the calling service itself. It does not inherently represent an end user. The token typically reflects the client or workload, not the user logged in at the start of the flow.
 
-### 2.1. Ví dụ yêu cầu token
+### 2.1. Example Token Request
 
-Một authorization server có thể nhận yêu cầu dạng:
+An authorization server might receive a request such as:
 
 ```http
 POST /oauth2/token HTTP/1.1
@@ -57,13 +57,13 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=client_credentials&scope=inventory:reserve&resource=https%3A%2F%2Finventory-api.example.internal
 ```
 
-`resource` là tham số được định nghĩa trong cơ chế Resource Indicators (RFC 8707) để chỉ định resource đích nếu authorization server hỗ trợ. Một số nhà cung cấp dùng tham số riêng như `audience`; cần theo đúng hợp đồng của authorization server, không tự giả định tên tham số là giống nhau ở mọi sản phẩm.
+`resource` is a parameter defined in Resource Indicators (RFC 8707) to specify the target resource if supported by the authorization server. Some providers use a proprietary parameter such as `audience`; follow the authorization server's exact contract rather than assuming parameter names are identical across products.
 
-Client phải xác thực bằng phương thức phù hợp với môi trường, chẳng hạn `private_key_jwt`, mTLS hoặc client secret được lưu trữ an toàn. Với hệ thống production, nên ưu tiên credential có thể luân chuyển và thu hồi, hạn chế quyền của client, và tránh lưu secret trong source code hoặc image.
+The client must authenticate using a method appropriate for the environment, such as `private_key_jwt`, mTLS, or a securely stored client secret. For production systems, prefer credentials that can be rotated and revoked, limit client permissions, and avoid storing secrets in source code or container images.
 
-### 2.2. Access token minh họa
+### 2.2. Illustrative Access Token
 
-Một access token dạng JWT sau khi giải mã có thể chứa các claim tương tự:
+A JWT access token after decoding might contain claims similar to:
 
 ```json
 {
@@ -77,92 +77,92 @@ Một access token dạng JWT sau khi giải mã có thể chứa các claim tư
 }
 ```
 
-Đây chỉ là ví dụ claim đã giải mã, không phải token có chữ ký hợp lệ. Resource server phải xác minh chữ ký hoặc introspect token theo cơ chế được cấu hình. Không được tin dữ liệu chỉ vì có thể base64-decode JWT.
+This is only an example of decoded claims, not a validly signed token. The resource server must verify the signature or introspect the token using the configured mechanism. Never trust data merely because a JWT can be base64-decoded.
 
-## 3. Scope: giới hạn hành động của service
+## 3. Scope: Constraining Service Actions
 
-Scope là chuỗi quyền mà client yêu cầu và authorization server cấp trong access token. Resource server dùng scope để quyết định client có thể gọi nhóm chức năng nào. Scope thường phù hợp với quyền ở mức API hoặc chức năng, chẳng hạn:
+Scopes are permission strings requested by a client and granted by the authorization server in an access token. The resource server uses scopes to decide which functional capabilities the client may invoke. Scopes typically align with API-level or functional permissions, such as:
 
-| Scope | Hành động có thể được cấp |
+| Scope | Action That May Be Granted |
 | --- | --- |
-| `inventory:read` | Đọc thông tin tồn kho được API công bố. |
-| `inventory:reserve` | Tạo hoặc giữ chỗ tồn kho. |
-| `inventory:release` | Giải phóng lượng hàng đã giữ. |
-| `orders:read` | Đọc thông tin đơn hàng trong phạm vi được phép. |
-| `orders:status:update` | Cập nhật một số trạng thái đơn hàng theo quy tắc nghiệp vụ. |
-| `payments:authorize` | Khởi tạo bước xác thực thanh toán. |
+| `inventory:read` | Read inventory data exposed by the API. |
+| `inventory:reserve` | Create or hold stock reservations. |
+| `inventory:release` | Release previously reserved stock. |
+| `orders:read` | Read order details within permitted scope. |
+| `orders:status:update` | Update specific order statuses according to business rules. |
+| `payments:authorize` | Initiate payment authorization step. |
 
-Scope nên mô tả quyền theo ngôn ngữ nghiệp vụ, có ranh giới rõ và được cấp tối thiểu. Tránh scope quá rộng như `admin`, `all`, `internal:full-access` hoặc `service:invoke-anything` nếu không có lý do đặc biệt và kiểm soát bổ sung.
+Scopes should express permissions in business terms, have clear boundaries, and follow least privilege. Avoid overly broad scopes like `admin`, `all`, `internal:full-access`, or `service:invoke-anything` without exceptional justification and additional controls.
 
-### 3.1. Scope được yêu cầu và scope được cấp
+### 3.1. Requested Scope vs. Granted Scope
 
-Client có thể yêu cầu một hoặc nhiều scope, nhưng authorization server quyết định scope nào được cấp dựa trên client registration, policy, resource và các điều kiện khác. Resource server chỉ được dùng những quyền thực sự có trong token. Không được suy luận rằng client đã yêu cầu `inventory:reserve` thì chắc chắn đã được cấp quyền đó.
+A client may request one or more scopes, but the authorization server decides which scopes are granted based on client registration, policy, resource, and other conditions. The resource server must use only the permissions actually present in the token. Never infer that because a client requested `inventory:reserve`, it was granted that permission.
 
-Nếu token không có scope bắt buộc, service nhận phải từ chối hành động. Tùy hợp đồng API, phản hồi có thể là `403 Forbidden` hoặc một lỗi OAuth phù hợp. Không tự nâng quyền bằng cách đọc role từ header do client gửi.
+If a token lacks a required scope, the receiving service must deny the action. Depending on the API contract, the response may be `403 Forbidden` or an appropriate OAuth error. Never elevate privileges by reading roles from client-supplied headers.
 
-### 3.2. Scope không thay thế object-level authorization
+### 3.2. Scopes Do Not Replace Object-Level Authorization
 
-Scope thường là quyền ở mức chức năng. Token có `orders:read` chỉ thể hiện client được phép dùng chức năng đọc đơn hàng trong phạm vi token; nó không tự chứng minh client có quyền đọc mọi object.
+Scopes are usually functional permissions. A token with `orders:read` only indicates that the client is allowed to use the read-orders capability within the token's scope; it does not prove the client is allowed to read every object.
 
-Ví dụ, `reporting-service` có scope `orders:read` để tạo báo cáo. `orders-service` vẫn phải kiểm tra tenant, phạm vi dữ liệu mà reporting được cấp, loại báo cáo và các giới hạn theo nghiệp vụ. Nếu service được phép đọc mọi đơn hàng của một tenant cụ thể, phạm vi tenant phải được cấp và xác minh rõ ràng.
+For example, `reporting-service` holds scope `orders:read` to generate reports. `orders-service` must still check the tenant, the data scope granted to reporting, the report type, and business restrictions. If a service is allowed to read all orders for a specific tenant, that tenant scope must be explicitly granted and verified.
 
-Scope cũng không nên được dùng để thay thế property-level authorization. Quyền đọc một đơn hàng không có nghĩa service được xem token thanh toán, ghi chú nội bộ hoặc dữ liệu cá nhân không cần thiết.
+Scopes should also not be used as a substitute for property-level authorization. Permission to read an order does not mean a service should see payment tokens, internal notes, or unnecessary personal data.
 
-## 4. Audience: giới hạn API nhận token
+## 4. Audience: Constraining Which API Accepts the Token
 
-Audience (`aud`) xác định một hoặc nhiều đối tượng nhận token. Trong access token JWT, resource server phải kiểm tra audience của token có bao gồm định danh của chính nó hay không. Nếu token được phát hành cho `inventory-api`, `payment-api` không được chấp nhận token đó chỉ vì chữ ký và thời hạn hợp lệ.
+Audience (`aud`) identifies one or more intended recipients of the token. In a JWT access token, the resource server must verify that the token's audience includes its own identifier. If a token was issued for `inventory-api`, `payment-api` must not accept that token merely because its signature and expiration are valid.
 
-Ví dụ:
+Example:
 
-| Token | Resource server | Kết quả kiểm tra audience |
+| Token | Resource Server | Audience Check Result |
 | --- | --- | --- |
-| `aud=inventory-api` | `inventory-api` | Có thể tiếp tục kiểm tra scope và policy. |
-| `aud=inventory-api` | `payment-api` | Từ chối token. |
-| `aud=payment-api` | `inventory-api` | Từ chối token. |
-| `aud=orders-api` | `orders-api` | Có thể tiếp tục kiểm tra scope và policy. |
+| `aud=inventory-api` | `inventory-api` | May proceed to check scope and policy. |
+| `aud=inventory-api` | `payment-api` | Reject token. |
+| `aud=payment-api` | `inventory-api` | Reject token. |
+| `aud=orders-api` | `orders-api` | May proceed to check scope and policy. |
 
-Audience giúp ngăn token confusion và giảm nguy cơ token bị tái sử dụng ở API khác. Nếu mọi service cùng chấp nhận một audience chung như `internal-api`, một token có thể được dùng ở nhiều nơi hơn dự định. Nên định danh resource server rõ ràng, ổn định và cấu hình khớp giữa authorization server với từng API.
+Audience prevents token confusion and reduces the risk of tokens being reused against other APIs. If every service accepts a single shared audience like `internal-api`, a token can be used in far more places than intended. Resource servers should have distinct, stable identifiers aligned between the authorization server and each API.
 
-Một JWT có thể có `aud` là chuỗi hoặc danh sách tùy profile token và authorization server. Resource server phải xác minh chính xác theo cấu hình được tin cậy; không dùng kiểm tra chuỗi con hoặc so khớp một phần. Khi một token có nhiều audience, cần xác định rõ vì sao nhiều resource server cùng được phép nhận token và liệu mỗi bên có thật sự cần quyền đó hay không.
+A JWT may have `aud` as a string or a list depending on the token profile and authorization server. The resource server must perform exact matching against trusted configuration; do not use substring checks or partial matching. When a token carries multiple audiences, verify why multiple resource servers are allowed to accept the token and whether each genuinely needs that privilege.
 
-### 4.1. Audience không phải issuer hoặc client ID
+### 4.1. Audience Is Neither Issuer Nor Client ID
 
-Ba claim này có ý nghĩa khác nhau:
+These three claims have distinct meanings:
 
-- `iss` (issuer): authorization server đã phát hành token.
-- `sub` hoặc `client_id`: chủ thể hoặc client mà token đại diện theo profile token.
-- `aud` (audience): resource server được phép nhận token.
+- `iss` (issuer): the authorization server that issued the token.
+- `sub` or `client_id`: the subject or client the token represents per the token profile.
+- `aud` (audience): the resource server permitted to accept the token.
 
-Một service không nên chấp nhận token chỉ vì `iss` đúng hoặc `client_id` là service quen thuộc. Nó phải kiểm tra audience, scope và các claim bắt buộc khác. Tương tự, `aud` đúng không chứng minh token đến từ issuer đáng tin cậy.
+A service should not accept a token just because `iss` matches or `client_id` is a familiar service. It must validate audience, scope, and all other required claims. Similarly, a matching `aud` does not prove the token came from a trusted issuer.
 
-## 5. Kết hợp scope và audience
+## 5. Combining Scope and Audience
 
-Một quyết định cơ bản ở resource server có thể mô tả như sau:
+A basic decision at the resource server can be described as follows:
 
 ```text
-ALLOW khi:
-  token được xác minh thành công
-  AND issuer thuộc danh sách tin cậy
-  AND audience chứa định danh của API hiện tại
-  AND token chưa hết hạn và thỏa các claim thời gian
-  AND có scope bắt buộc cho endpoint
-  AND workload/caller đáp ứng policy giao tiếp
-  AND object authorization và quy tắc nghiệp vụ cho phép
+ALLOW when:
+  token is verified successfully
+  AND issuer is in the trusted list
+  AND audience contains the current API's identifier
+  AND token is not expired and satisfies time claims
+  AND required scope for the endpoint is present
+  AND workload/caller satisfies communication policy
+  AND object authorization and business rules permit
 ```
 
-Ví dụ, endpoint `POST /internal/inventory/reservations` có thể yêu cầu:
+For example, the endpoint `POST /internal/inventory/reservations` might require:
 
 - Audience `inventory-api`.
 - Scope `inventory:reserve`.
-- Workload identity thuộc `checkout-service` hoặc client khác được cấp quyền tương đương.
-- Request tham chiếu đến đơn hàng hợp lệ trong tenant mà caller được phép xử lý.
-- Số lượng cần giữ dương, không vượt tồn kho và không vượt quota.
+- Workload identity belonging to `checkout-service` or another equivalently authorized client.
+- Request referencing a valid order in a tenant the caller is permitted to process.
+- Positive reservation quantity not exceeding stock or quota.
 
-Những điều kiện này tạo ra nhiều lớp kiểm soát. Nếu token có scope đúng nhưng audience sai, request bị từ chối. Nếu audience và scope đúng nhưng object nằm ngoài tenant được cấp, request vẫn bị từ chối.
+These conditions create layered controls. If a token has the right scope but wrong audience, the request is denied. If audience and scope are valid but the object lies outside the granted tenant, the request is still denied.
 
-## 6. Triển khai kiểm tra token trong Spring Security
+## 6. Implementing Token Validation in Spring Security
 
-Với Spring Security Resource Server, `JwtDecoder` có thể xác minh chữ ký và issuer; cần bổ sung kiểm tra audience và các điều kiện khác theo chính sách của API. Ví dụ cấu hình dưới đây minh họa cách yêu cầu issuer và audience cụ thể:
+With Spring Security Resource Server, `JwtDecoder` can verify signatures and issuer; you must add audience validation and other checks per API policy. The configuration example below illustrates requiring a specific issuer and audience:
 
 ```java
 @Bean
@@ -188,11 +188,11 @@ JwtDecoder jwtDecoder() {
 }
 ```
 
-Đây là ví dụ rút gọn; ứng dụng thực tế cần cấu hình thêm clock skew hợp lý, thuật toán và khóa tin cậy theo thư viện, kiểm tra claim bắt buộc và xử lý lỗi. Không tự chấp nhận thuật toán yếu hoặc lấy khóa từ URL do token cung cấp. Nếu dùng opaque token, resource server có thể introspect token qua authorization server và xác minh trạng thái active, audience/resource cùng quyền theo hợp đồng introspection.
+This is a simplified example; production applications must also configure reasonable clock skew, trusted algorithms and keys per library guidance, required claim checks, and error handling. Never accept weak algorithms or fetch keys from a URL provided in the token. If using opaque tokens, the resource server can introspect tokens via the authorization server and verify active status, audience/resource, and permissions per the introspection contract.
 
-### 6.1. Ánh xạ scope thành authority
+### 6.1. Mapping Scopes to Authorities
 
-Spring Security thường ánh xạ scope trong claim `scope` hoặc `scp` thành authority có tiền tố `SCOPE_`. Ví dụ scope `inventory:reserve` có thể được kiểm tra như sau:
+Spring Security commonly maps scopes in the `scope` or `scp` claim to authorities prefixed with `SCOPE_`. For example, the `inventory:reserve` scope can be checked as follows:
 
 ```java
 @RestController
@@ -208,118 +208,118 @@ class InventoryReservationController {
 }
 ```
 
-Tên claim và cách ánh xạ có thể khác giữa các authorization server. Cần kiểm tra token thực tế trong môi trường test và cấu hình `JwtGrantedAuthoritiesConverter` nếu issuer dùng claim khác. Không lấy scope từ request header tùy ý.
+Claim names and mapping conventions may differ across authorization servers. Inspect actual tokens in test environments and configure `JwtGrantedAuthoritiesConverter` if the issuer uses a different claim. Never extract scopes from arbitrary request headers.
 
-`@PreAuthorize` kiểm tra quyền chức năng. `reservationService` vẫn cần xác minh object, tenant, quan hệ với đơn hàng và trạng thái tồn kho trước khi ghi dữ liệu.
+`@PreAuthorize` checks functional permission. `reservationService` must still verify the object, tenant, order relationship, and inventory state before writing data.
 
-## 7. Khi service gọi thay mặt người dùng
+## 7. When a Service Calls on Behalf of a User
 
-Không phải mọi service-to-service call đều là hành động thuần máy-với-máy. Trong luồng người dùng, một service có thể gọi service khác thay mặt Alice. Khi đó, cần phân biệt:
+Not every service-to-service call is purely machine-to-machine. In a user flow, one service may call another service on behalf of Alice. In that case, distinguish:
 
-- **Workload identity:** service đang mở kết nối, ví dụ `checkout-service`.
-- **User identity:** người dùng cuối đã khởi tạo luồng, ví dụ Alice.
-- **Delegated authority:** quyền mà service được phép thực hiện thay mặt Alice ở API đích.
+- **Workload identity:** the service opening the connection, e.g., `checkout-service`.
+- **User identity:** the end user who initiated the flow, e.g., Alice.
+- **Delegated authority:** the permissions the service is allowed to exercise on Alice's behalf at the target API.
 
-Client Credentials chỉ đại diện cho client/service, không tự mang quyền người dùng cuối. Nếu `checkout-service` dùng token của chính nó để gọi `orders-service`, service đích biết caller là checkout; nó không thể suy ra Alice có quyền trên đơn hàng nào trừ khi có thêm ngữ cảnh đáng tin cậy.
+Client Credentials represents only the client/service; it does not carry end-user permissions. If `checkout-service` uses its own token to call `orders-service`, the target service knows the caller is checkout; it cannot infer which orders Alice may access without additional trustworthy context.
 
-Có một số cách truyền ngữ cảnh người dùng:
+Several ways exist to pass user context:
 
-1. **Token exchange / delegated token:** service đổi token đầu vào lấy token mới có audience của API đích và quyền được ủy quyền tối thiểu. OAuth 2.0 Token Exchange (RFC 8693) là một cơ chế tiêu chuẩn có thể được authorization server hỗ trợ.
-2. **On-behalf-of flow của nhà cung cấp:** một số nền tảng có cơ chế tương đương để cấp token downstream đại diện cho user với audience và scope phù hợp.
-3. **Context có chữ ký từ thành phần tin cậy:** chỉ dùng khi kiến trúc định nghĩa rõ issuer, audience, thời hạn, tính toàn vẹn và cách service đích xác minh context. Header tự do không có chữ ký không đủ tin cậy.
+1. **Token exchange / delegated token:** the service exchanges the incoming token for a new token carrying the target API's audience and minimal delegated permissions. OAuth 2.0 Token Exchange (RFC 8693) is a standard mechanism that authorization servers may support.
+2. **Provider on-behalf-of flow:** some platforms offer equivalent flows to issue a downstream token representing the user with appropriate audience and scopes.
+3. **Signed context from a trusted component:** use only when the architecture clearly defines issuer, audience, expiration, integrity, and how the target service verifies the context. Unsigned free-form headers are not sufficiently trustworthy.
 
-Ví dụ, gateway xác thực Alice và cấp token cho `checkout-service`. Checkout cần gọi `orders-api` để đọc một đơn hàng. Authorization server có thể cấp token downstream với `aud=orders-api` và scope đã được giới hạn theo quyền của Alice. `orders-api` vẫn kiểm tra Alice có quyền đọc đúng order ID và tenant hay không.
+For example, the gateway authenticates Alice and issues a token for `checkout-service`. Checkout needs to call `orders-api` to read an order. The authorization server can issue a downstream token with `aud=orders-api` and scopes constrained by Alice's permissions. `orders-api` still checks whether Alice is allowed to read that exact order ID and tenant.
 
-Không chuyển tiếp access token gốc đến mọi service theo mặc định. Token gốc có thể có audience hoặc scope không phù hợp với service đích. Không dùng ID token của OpenID Connect thay cho access token; ID token dành cho client để xác nhận kết quả đăng nhập, không phải credential truy cập resource server.
+Do not forward the original access token to every service by default. The original token may have an audience or scope inappropriate for the target service. Never use an OpenID Connect ID token in place of an access token; the ID token is for the client to confirm login results, not a credential for accessing resource servers.
 
-## 8. Kết hợp với mTLS và workload identity
+## 8. Combining with mTLS and Workload Identity
 
-mTLS cho phép hai đầu kết nối xác thực chứng thư của nhau và mã hóa lưu lượng. Service mesh hoặc nền tảng workload identity có thể cấp danh tính cho từng workload, chẳng hạn dựa trên namespace, service account hoặc SPIFFE ID.
+mTLS lets both ends of a connection verify each other's certificates and encrypts traffic. A service mesh or workload identity platform can issue identities to each workload, for example based on namespace, service account, or SPIFFE ID.
 
-Kết hợp mTLS với OAuth access token có thể tạo ra hai lớp kiểm soát:
+Combining mTLS with OAuth access tokens provides two control layers:
 
-- mTLS xác nhận workload mở kết nối và bảo vệ kênh truyền.
-- Access token xác định quyền được cấp cho resource server, gồm audience và scope.
-- Runtime policy kiểm tra object và ngữ cảnh nghiệp vụ.
+- mTLS confirms which workload opened the connection and protects the transport channel.
+- The access token specifies granted permissions for the resource server, including audience and scope.
+- Runtime policy checks objects and business context.
 
-Ví dụ, `inventory-api` chỉ chấp nhận kết nối mTLS từ workload trong trust domain được quản lý, đồng thời yêu cầu token có audience `inventory-api` và scope `inventory:reserve`. Nếu workload `reporting-service` có chứng thư hợp lệ nhưng không có scope này, request vẫn bị từ chối.
+For example, `inventory-api` accepts mTLS connections only from workloads in a managed trust domain while also requiring a token with audience `inventory-api` and scope `inventory:reserve`. If `reporting-service` holds a valid certificate but lacks that scope, the request is still rejected.
 
-Nếu gateway hoặc service mesh truyền thông tin workload qua header, backend chỉ được tin header khi nguồn phát hành đã được xác thực, header do client bên ngoài bị loại bỏ và đường truyền được bảo vệ. Không coi `X-Service-Name: checkout` do request tự khai báo là bằng chứng danh tính service.
+If a gateway or service mesh propagates workload information via headers, the backend may trust those headers only when the source is authenticated, external client headers are stripped, and the transport is protected. Do not treat a self-declared `X-Service-Name: checkout` on a request as proof of service identity.
 
-## 9. Quản lý vòng đời token và credential
+## 9. Token and Credential Lifecycle Management
 
-Token và credential của service cần được quản lý như tài sản bảo mật:
+Service tokens and credentials must be managed as security assets:
 
-- **Thời hạn ngắn:** access token chỉ nên sống đủ lâu cho nhu cầu gọi API; token có quyền cao hoặc dữ liệu nhạy cảm cần thời hạn ngắn hơn.
-- **Quyền tối thiểu:** mỗi client chỉ được cấp scope và audience cần thiết cho nhiệm vụ của nó.
-- **Credential an toàn:** lưu client secret hoặc private key trong secret manager/KMS, giới hạn quyền đọc và tránh ghi vào log, image hoặc repository.
-- **Rotation:** luân chuyển secret, private key và certificate theo lịch hoặc khi có dấu hiệu lộ lọt; hỗ trợ giai đoạn chuyển tiếp có kiểm soát.
-- **Revocation:** có quy trình thu hồi client, key, certificate và token; với JWT tự chứa, thu hồi tức thời khó hơn nên cần TTL ngắn hoặc cơ chế denylist/introspection khi yêu cầu nghiệp vụ cần.
-- **Tách môi trường:** client ID, issuer, audience, key và scope của dev/test/staging/production phải được phân tách.
-- **Không dùng token làm session dài hạn:** service lấy access token mới theo quy trình chuẩn khi cần; không lưu token vô thời hạn trong cấu hình.
+- **Short lifetimes:** access tokens should live only as long as needed for API calls; higher-privilege tokens or sensitive data require shorter lifetimes.
+- **Least privilege:** each client is granted only the scopes and audiences required for its responsibilities.
+- **Secure credentials:** store client secrets or private keys in a secret manager/KMS, restrict read access, and avoid writing them to logs, images, or repositories.
+- **Rotation:** rotate secrets, private keys, and certificates on schedule or upon signs of exposure; support controlled transition periods.
+- **Revocation:** maintain processes to revoke clients, keys, certificates, and tokens; with self-contained JWTs, immediate revocation is harder, so use short TTLs or denylists/introspection when business requirements demand.
+- **Environment separation:** client IDs, issuers, audiences, keys, and scopes for dev/test/staging/production must be separated.
+- **No long-lived token caching as sessions:** services obtain fresh access tokens via standard flows when needed; never store tokens indefinitely in configuration.
 
-Nếu một service bị xâm nhập, cần có khả năng thu hồi credential và giảm phạm vi tác động. Client có quyền `inventory:reserve` không nên đồng thời có `payments:refund` chỉ vì cả hai đều là API nội bộ.
+If a service is compromised, you must be able to revoke its credentials and contain the blast radius. A client authorized for `inventory:reserve` should not simultaneously hold `payments:refund` just because both are internal APIs.
 
-## 10. Lỗi thiết kế thường gặp
+## 10. Common Design Mistakes
 
-- **Bỏ qua audience:** mọi API chấp nhận token có chữ ký hợp lệ, dẫn đến token bị dùng nhầm ở resource server khác.
-- **Dùng một audience chung cho toàn bộ hệ thống:** giảm khả năng phân tách quyền giữa service và tăng phạm vi ảnh hưởng khi token bị lộ.
-- **Scope quá rộng:** cấp `admin` hoặc `internal:*` cho mọi service, khiến một workload có thể thực hiện nhiều hành động không cần thiết.
-- **Nhầm client credentials với quyền người dùng:** token đại diện cho service bị dùng như thể user cuối đã được ủy quyền.
-- **Chỉ kiểm tra scope:** service cho phép truy cập mọi object khi scope đúng, bỏ qua tenant và ownership.
-- **Chỉ dựa vào mTLS:** workload có kết nối hợp lệ được mặc nhiên phép gọi mọi endpoint.
-- **Tin header identity:** backend chấp nhận service name hoặc user ID do client tự gửi.
-- **Chuyển tiếp token gốc:** token dành cho API A được gửi sang API B mà không kiểm tra audience hoặc đổi token.
-- **Dùng ID token để gọi API:** nhầm token đăng nhập với access token.
-- **Không thu hồi credential:** service ngừng hoạt động hoặc bị xâm nhập nhưng key và quyền cũ vẫn còn hiệu lực.
+- **Skipping audience checks:** every API accepts any validly signed token, leading to token misuse at other resource servers.
+- **Using one shared audience system-wide:** reduces permission isolation across services and increases impact if a token leaks.
+- **Overly broad scopes:** granting `admin` or `internal:*` to every service, letting one workload perform unnecessary actions.
+- **Confusing client credentials with user permissions:** treating a service token as if an end user authorized the action.
+- **Checking only scopes:** allowing access to all objects whenever the scope matches, bypassing tenant and ownership checks.
+- **Relying solely on mTLS:** allowing any workload with a valid connection to invoke every endpoint.
+- **Trusting identity headers:** backend accepts self-declared service names or user IDs from the client.
+- **Forwarding original tokens:** sending tokens meant for API A directly to API B without checking audience or exchanging tokens.
+- **Using ID tokens to call APIs:** confusing login tokens with access tokens.
+- **Failing to revoke credentials:** leaving old keys and permissions active after a service is retired or compromised.
 
-## 11. Kiểm thử service-to-service scope và audience
+## 11. Testing Service-to-Service Scope and Audience
 
-Kiểm thử phải xác nhận cả trường hợp được phép và bị từ chối. Không chỉ test JWT hợp lệ có chữ ký.
+Testing must verify both allowed and denied cases. Do not test only validly signed JWTs.
 
-| Trường hợp | Token hoặc kết nối | Kết quả mong đợi |
+| Case | Token or Connection | Expected Result |
 | --- | --- | --- |
-| Đúng audience, đúng scope | `aud=inventory-api`, `scope=inventory:reserve` | Có thể tiếp tục kiểm tra policy và nghiệp vụ. |
-| Sai audience | `aud=payment-api` gửi đến `inventory-api` | Từ chối token. |
-| Thiếu scope | Audience đúng nhưng không có `inventory:reserve` | Từ chối hành động. |
-| Sai issuer | Token từ issuer không tin cậy | Từ chối token. |
-| Token hết hạn | `exp` đã qua | Từ chối token. |
-| Chữ ký sai hoặc thuật toán không được phép | Token không xác minh được | Từ chối token. |
-| Nhiều audience ngoài dự kiến | Token có thêm resource server không cần thiết | Từ chối hoặc kiểm tra theo allowlist và policy đã định nghĩa. |
-| Workload không được phép | mTLS identity không thuộc allowlist | Từ chối kết nối hoặc request. |
-| Scope và audience hợp lệ nhưng sai tenant/object | Object ngoài phạm vi caller | Từ chối theo object authorization. |
-| Token client credentials dùng ở luồng cần user | Không có delegated user context | Không suy diễn quyền của người dùng; yêu cầu token/context ủy quyền phù hợp. |
+| Valid audience, valid scope | `aud=inventory-api`, `scope=inventory:reserve` | May proceed to policy and business checks. |
+| Wrong audience | `aud=payment-api` sent to `inventory-api` | Reject token. |
+| Missing scope | Valid audience but missing `inventory:reserve` | Deny action. |
+| Wrong issuer | Token from untrusted issuer | Reject token. |
+| Expired token | `exp` in the past | Reject token. |
+| Invalid signature or disallowed algorithm | Token cannot be verified | Reject token. |
+| Unexpected multiple audiences | Token includes unnecessary additional resource servers | Reject or evaluate against defined allowlist and policy. |
+| Unauthorized workload | mTLS identity not in allowlist | Reject connection or request. |
+| Valid scope and audience, wrong tenant/object | Object outside caller scope | Deny via object authorization. |
+| Client credentials token used in user flow | Lacks delegated user context | Do not infer user permissions; require appropriate delegated token/context. |
 
-Nên có test tích hợp cho resource server, test policy trên object và test đường truyền qua gateway/mesh. Kiểm tra cả side effect: request bị từ chối không được tạo reservation, thay đổi trạng thái hoặc phát hành dữ liệu. Khi thay đổi scope hoặc audience, chạy contract test với các client đang tích hợp để phát hiện thay đổi gây gián đoạn.
+Include integration tests for resource servers, object policy tests, and tests across gateway/mesh paths. Verify side effects too: denied requests must not create reservations, mutate state, or leak data. When scopes or audiences change, run contract tests with integrating clients to catch breaking changes.
 
-## 12. Giám sát và audit
+## 12. Monitoring and Auditing
 
-Resource server nên ghi nhận route template, client/workload identity, issuer, audience đã xác minh, scope cần thiết, quyết định allow/deny, object hoặc tenant ở dạng phù hợp, policy version và correlation ID. Không ghi access token, client secret, private key hoặc payload nhạy cảm nguyên vẹn.
+The resource server should log route template, client/workload identity, issuer, verified audience, required scopes, allow/deny decision, appropriate object or tenant identifier, policy version, and correlation ID. Never log raw access tokens, client secrets, private keys, or full sensitive payloads.
 
-Các tín hiệu nên theo dõi:
+Signals to monitor:
 
-- Một client gọi API không thuộc audience của token hoặc liên tục gửi token sai audience.
-- Tỷ lệ `401` và `403` tăng bất thường theo client, scope hoặc route.
-- Một service sử dụng scope ngoài chức năng bình thường hoặc bắt đầu gọi API mới.
-- Token có nhiều audience hoặc quyền rộng hơn cấu hình baseline.
-- Lỗi mTLS, certificate sắp hết hạn, workload identity không hợp lệ hoặc kết nối bypass mesh.
-- Lượng request và số object được truy cập tăng đột biến.
+- A client calling an API outside its token's audience or repeatedly sending wrong-audience tokens.
+- Unusual spikes in `401` and `403` rates by client, scope, or route.
+- A service using scopes outside its normal profile or calling new APIs.
+- Tokens carrying multiple audiences or broader privileges than baseline configuration.
+- mTLS errors, expiring certificates, invalid workload identities, or connections bypassing the mesh.
+- Sudden spikes in request volume or number of accessed objects.
 
-Khi phát hiện credential bị lộ hoặc service có hành vi bất thường, xác định token/client/key liên quan, thu hồi hoặc rotation, giới hạn scope và audience, kiểm tra log của resource server downstream và đánh giá dữ liệu đã truy cập. Sau xử lý, cập nhật policy và thêm regression test.
+When credential exposure or anomalous service behavior is detected, identify affected tokens/clients/keys, revoke or rotate them, restrict scopes and audiences, inspect downstream resource server logs, and assess accessed data. Afterward, update policies and add regression tests.
 
-## 13. Checklist thiết kế service-to-service authorization
+## 13. Service-to-Service Authorization Design Checklist
 
-- [ ] Mỗi workload có danh tính riêng và credential được quản lý an toàn.
-- [ ] Client Credentials chỉ được dùng cho hành động thuần service-to-service, không bị nhầm với user delegation.
-- [ ] Mỗi access token có audience rõ ràng cho resource server đích.
-- [ ] Resource server xác minh chữ ký/introspection, issuer, audience và claim thời gian.
-- [ ] Scope được đặt theo hành động cụ thể và cấp tối thiểu cho từng client.
-- [ ] Resource server kiểm tra scope ở endpoint và object authorization ở dữ liệu cụ thể.
-- [ ] Nếu gọi thay mặt user, có token exchange hoặc context ủy quyền được xác minh.
-- [ ] Không dùng ID token thay access token và không chuyển tiếp token gốc tùy tiện.
-- [ ] mTLS/workload identity được kết hợp với token khi kiến trúc yêu cầu.
-- [ ] Credential có TTL, rotation, revocation và tách biệt giữa các môi trường.
-- [ ] Test bao gồm sai audience, thiếu scope, sai issuer, token hết hạn, workload không hợp lệ và object ngoài quyền.
-- [ ] Log, metric và cảnh báo hỗ trợ điều tra mà không làm lộ token hoặc secret.
+- [ ] Each workload has a distinct identity and securely managed credentials.
+- [ ] Client Credentials is used only for pure service-to-service actions, not confused with user delegation.
+- [ ] Each access token carries an explicit audience for the target resource server.
+- [ ] Resource servers verify signature/introspection, issuer, audience, and time claims.
+- [ ] Scopes are action-specific and granted with least privilege per client.
+- [ ] Resource servers enforce scope checks at endpoints and object authorization on specific data.
+- [ ] When calling on behalf of a user, verified token exchange or delegation context is used.
+- [ ] ID tokens are never used as access tokens, and original tokens are not arbitrarily forwarded.
+- [ ] mTLS/workload identity is combined with tokens where architecture requires.
+- [ ] Credentials have TTLs, rotation, revocation, and environment separation.
+- [ ] Tests cover wrong audience, missing scope, wrong issuer, expired tokens, invalid workloads, and unauthorized objects.
+- [ ] Logs, metrics, and alerts support investigation without exposing tokens or secrets.
 
-Scope và audience giải quyết hai giới hạn khác nhau của access token: quyền được thực hiện và resource server được phép nhận token. Khi kết hợp chúng với workload identity, mTLS, quyền tối thiểu và object authorization tại service đích, giao tiếp service-to-service có thể được giới hạn theo đúng nhiệm vụ và luồng nghiệp vụ thay vì dựa vào niềm tin mặc định giữa các service nội bộ.
+Scope and audience address two different constraints of an access token: permitted actions and permitted receiving resource servers. When combined with workload identity, mTLS, least privilege, and object authorization at the target service, service-to-service communication is bounded to its exact responsibility and business flow instead of relying on implicit trust among internal services.

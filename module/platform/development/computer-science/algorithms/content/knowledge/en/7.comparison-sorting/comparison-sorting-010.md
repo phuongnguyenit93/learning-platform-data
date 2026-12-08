@@ -1,25 +1,25 @@
-# Heapsort và lựa chọn phần tử qua heap
+# Heapsort and Element Selection via Heap
 
-## 1. Bài toán và vai trò của heap
+## 1. The Problem and Role of a Heap
 
-Khi xử lý một tập phần tử, ta có thể gặp hai loại yêu cầu gần nhau nhưng không giống nhau:
+When processing a collection of elements, two closely related yet distinct needs often arise:
 
-1. **Sắp xếp toàn bộ**: đưa n phần tử về thứ tự tăng dần hoặc giảm dần.
-2. **Lựa chọn theo thứ hạng**: tìm phần tử nhỏ/lớn thứ k, giữ k phần tử lớn nhất (top-k), hoặc liên tục lấy phần tử có độ ưu tiên cao nhất.
+1. **Full sorting:** arranging `n` elements in ascending or descending order.
+2. **Order-based selection:** finding the k-th smallest/largest element, keeping the top-k largest elements, or repeatedly extracting the highest-priority element.
 
-**Heap** (đống) là cấu trúc dữ liệu giúp truy cập phần tử cực trị nhanh mà không phải duy trì toàn bộ tập ở thứ tự đã sắp xếp. Từ cùng một ý tưởng heap, ta có:
+A **heap** is a data structure that provides fast access to an extremum without keeping the entire collection sorted. From the same heap concept, we get:
 
-- **Heapsort**: tạo max-heap trên mảng, liên tục chuyển phần tử lớn nhất về cuối mảng để sắp xếp tăng dần; độ phức tạp xấu nhất O(n log n), bộ nhớ phụ O(1) với cài đặt tại chỗ.
-- **Lựa chọn phần tử qua heap**: giữ một min-heap kích thước k để tìm phần tử lớn thứ k hoặc top-k lớn nhất mà không cần sắp xếp toàn bộ n phần tử; thường O(n log(k+1)) thời gian và O(k) bộ nhớ.
-- **Trích k phần tử lớn nhất từ max-heap**: xây heap O(n), sau đó lấy cực đại k lần với chi phí O(k log n); hữu ích khi cần khai thác dãy ngay trong mảng có thể bị thay đổi.
+- **Heapsort:** build a max-heap on the array and repeatedly move the largest element to the end to sort ascending; worst-case complexity O(n log n), auxiliary memory O(1) with an in-place implementation.
+- **Heap-based selection:** maintain a min-heap of size `k` to find the k-th largest or top-k largest elements without sorting all `n` elements; typically O(n log(k+1)) time and O(k) space.
+- **Extracting k largest elements from a max-heap:** build the heap in O(n), then extract the maximum `k` times in O(k log n); useful when operating directly on a mutable array.
 
-Điểm cần phân biệt: **heap không phải mảng được sắp xếp**. Nó chỉ bảo đảm quan hệ giữa nút cha với các con, không bảo đảm mọi nút anh em hoặc mọi phần tử ở cùng mức có thứ tự.
+Key distinction: **a heap is not a sorted array**. It guarantees only the parent–child relation, not any ordering among siblings or elements at the same level.
 
-## 2. Binary heap: cấu trúc và bất biến
+## 2. Binary Heap: Structure and Invariant
 
-Heap nhị phân (binary heap) là **cây nhị phân hoàn chỉnh**: mọi mức trừ mức cuối đều đầy, các nút ở mức cuối được điền liên tiếp từ trái sang phải. Tính chất này cho phép lưu các nút liên tục trong một mảng, không cần đối tượng nút hay con trỏ.
+A binary heap is a **complete binary tree**: every level except possibly the last is completely filled, and nodes on the last level are filled from left to right. This allows storing nodes contiguously in an array without node objects or pointers.
 
-Với mảng đánh chỉ số từ 0, một nút ở chỉ số i có:
+With 0-based array indexing, a node at index `i` has:
 
 ~~~text
 parent(i) = (i - 1) / 2          (i > 0)
@@ -27,11 +27,11 @@ left(i)   = 2 * i + 1
 right(i)  = 2 * i + 2
 ~~~
 
-Chỉ số con chỉ hợp lệ nếu nhỏ hơn kích thước heap đang xét.
+Child indices are valid only if strictly less than the active heap size.
 
-**Max-heap** duy trì bất biến a[parent] ≥ a[child] với mọi cạnh cha-con; vì vậy phần tử lớn nhất nằm ở a[0]. **Min-heap** dùng chiều ngược lại, cha ≤ con, nên phần tử nhỏ nhất ở gốc. Hai bất biến đều cho phép giá trị trùng.
+A **max-heap** maintains the invariant `a[parent] ≥ a[child]` for every parent–child edge; hence the largest element sits at `a[0]`. A **min-heap** uses the opposite direction, `parent ≤ child`, placing the smallest element at the root. Both invariants allow duplicate values.
 
-Ví dụ mảng [9, 7, 8, 2, 4, 5] là một max-heap:
+For example, `[9, 7, 8, 2, 4, 5]` is a max-heap:
 
 ~~~text
             9
@@ -41,61 +41,61 @@ Ví dụ mảng [9, 7, 8, 2, 4, 5] là một max-heap:
        2   4 5
 ~~~
 
-Nhưng [9, 7, 8, 2, 4, 5] **không phải** dãy tăng dần hay giảm dần. Phần tử thứ hai của mảng không nhất thiết là phần tử lớn thứ hai: hai con của gốc có thể nằm ở bất kỳ thứ tự nào với nhau. Chỉ khi gốc được đưa ra và heap được khôi phục, gốc mới lại là cực đại của các phần tử còn lại.
+However, `[9, 7, 8, 2, 4, 5]` is **not** ascending or descending. The second array element is not necessarily the second largest: the root's two children can appear in any order relative to each other. Only when the root is removed and the heap property is restored does the new root become the maximum of the remaining elements.
 
-### Các thao tác nền tảng
+### Core Operations
 
-| Thao tác | Ý nghĩa | Chi phí với heap có n phần tử |
+| Operation | Meaning | Cost for Heap of `n` Elements |
 | --- | --- | --- |
-| peek | Xem cực trị ở gốc, không xóa | O(1) |
-| offer/insert | Thêm nút ở cuối rồi đẩy lên (sift-up) | O(log n) |
-| poll/extract | Lấy gốc, đưa phần tử cuối lên gốc rồi đẩy xuống (sift-down) | O(log n) |
-| sift-down | Khôi phục thuộc tính heap khi gốc một cây con có thể sai | O(log n) |
-| build heap từ dưới lên | Biến mảng tùy ý thành heap | O(n) |
-| Tra một giá trị tùy ý | Không tận dụng được thứ tự toàn cục | O(n) trong trường hợp tổng quát |
+| peek | View extremum at root without removing | O(1) |
+| offer/insert | Append node at end and sift-up | O(log n) |
+| poll/extract | Remove root, move last element to root, then sift-down | O(log n) |
+| sift-down | Restore heap property when a subtree's root may violate it | O(log n) |
+| bottom-up build heap | Turn an arbitrary array into a heap | O(n) |
+| search arbitrary value | Cannot exploit global order | O(n) in the general case |
 
-Chi phí logarit đến từ chiều cao cây hoàn chỉnh là O(log n). Việc chỉ đọc cực trị O(1) là khác biệt cơ bản với việc phải tìm kiếm một giá trị bất kỳ, vốn không được heap hỗ trợ nhanh.
+Logarithmic cost comes from the O(log n) height of a complete tree. Reading only the extremum in O(1) differs fundamentally from searching for an arbitrary key, which a heap does not speed up.
 
-## 3. Hai phép điều chỉnh: sift-up và sift-down
+## 3. Two Adjustment Operations: Sift-Up and Sift-Down
 
-### Sift-up khi chèn
+### Sift-Up on Insertion
 
-Để thêm x vào một heap động, đặt x vào vị trí cuối cùng. Nếu nó phá quan hệ với cha, hoán đổi với cha; tiếp tục đến khi đúng hoặc đạt gốc.
+To insert `x` into a dynamic heap, append `x` at the last slot. If it violates its parent's relation, swap with the parent; repeat until valid or reaching the root.
 
-- Min-heap: đẩy lên khi x nhỏ hơn cha.
-- Max-heap: đẩy lên khi x lớn hơn cha.
-- Trong trường hợp x đi qua toàn bộ chiều cao heap, cần O(log n) lần so sánh/hoán đổi.
+- Min-heap: sift up while `x` is smaller than its parent.
+- Max-heap: sift up while `x` is larger than its parent.
+- If `x` travels the full height of the heap, it takes O(log n) comparisons/swaps.
 
-Ví dụ với max-heap [9, 7, 8, 2, 4, 5], thêm 10 ở cuối tạo [9, 7, 8, 2, 4, 5, 10]. So sánh 10 với cha 8, đổi thành [9, 7, 10, 2, 4, 5, 8]; tiếp tục đổi với 9, thành [10, 7, 9, 2, 4, 5, 8], là max-heap hợp lệ.
+For max-heap `[9, 7, 8, 2, 4, 5]`, appending 10 gives `[9, 7, 8, 2, 4, 5, 10]`. Comparing 10 with parent 8 swaps to `[9, 7, 10, 2, 4, 5, 8]`; swapping with 9 yields `[10, 7, 9, 2, 4, 5, 8]`, a valid max-heap.
 
-### Sift-down khi lấy gốc hoặc dựng heap
+### Sift-Down on Extraction or Heap Construction
 
-Nếu gốc của một cây con có thể nhỏ hơn con (đối với max-heap), ta chọn **đứa con lớn hơn** và hoán đổi với gốc nếu cần. Sau đó lặp ở vị trí mới. Việc chọn con lớn hơn là bắt buộc: chọn nhầm con nhỏ hơn có thể để gốc nhỏ hơn con còn lại và làm hỏng max-heap.
+If a subtree's root may be smaller than a child (for a max-heap), pick **the larger child** and swap with the root if needed. Then repeat at the new position. Choosing the larger child is mandatory: picking the smaller child could leave the root smaller than the other child, breaking the max-heap invariant.
 
-Ví dụ max-heap [10, 7, 9, 2, 4, 5, 8]. Lấy 10 ra, đưa 8 lên gốc: [8, 7, 9, 2, 4, 5]. So sánh gốc 8 với hai con 7 và 9, đổi với 9: [9, 7, 8, 2, 4, 5], là max-heap trở lại.
+For max-heap `[10, 7, 9, 2, 4, 5, 8]`, extract 10 and move 8 to the root: `[8, 7, 9, 2, 4, 5]`. Compare root 8 with children 7 and 9, swap with 9: `[9, 7, 8, 2, 4, 5]`, restoring the max-heap.
 
-### Điều kiện dùng sift-down
+### Precondition for Sift-Down
 
-Sift-down đúng khi **các cây con dưới nút đang xét đã là heap**. Nó giải quyết vị trí gốc sai trong khi phần còn lại của cây con đúng; đây chính là cơ sở của thuật toán build-heap từ dưới lên.
+Sift-down works when **the subtrees below the inspected node are already valid heaps**. It fixes a potentially misplaced root while the rest of each subtree is already valid; this underpins bottom-up heap construction.
 
-Trong mảng 0-based, các nút từ n/2 đến n-1 là lá, nên đã tự thỏa thuộc tính heap. Ta chỉ cần xét các nút cha theo thứ tự:
+In a 0-based array, nodes from `n/2` to `n-1` are leaves, trivially satisfying the heap property. We only process internal parent nodes in order:
 
 ~~~text
 for i = floor(n / 2) - 1 down to 0:
     siftDown(a, i, n)
 ~~~
 
-Mỗi lượt khôi phục heap ở một cây con sau khi hai cây con bên dưới đã được xây dựng. Kết thúc ở i=0, toàn bộ mảng trở thành max-heap.
+Each step restores the heap at a subtree after both subtrees below it have already been built. Finishing at `i=0` turns the entire array into a max-heap.
 
-## 4. Vì sao build-heap từ dưới lên là O(n), không phải O(n log n)?
+## 4. Why Is Bottom-Up Build-Heap O(n) Instead of O(n log n)?
 
-Mỗi lần sift-down riêng lẻ tốn nhiều nhất O(log n), nhưng không phải nút nào cũng phải đi nhiều mức:
+Each individual sift-down takes at most O(log n), yet not every node travels many levels:
 
-- Gần một nửa số nút là **lá**, không cần dịch chuyển.
-- Khoảng một phần tư số nút nằm gần lá, có thể dịch chuyển tối đa khoảng một mức.
-- Chỉ rất ít nút gần gốc có khả năng dịch chuyển O(log n) mức.
+- Roughly half of the nodes are **leaves**, needing zero moves.
+- Roughly a quarter sit one level above leaves, moving at most about one level.
+- Only very few nodes near the root can travel O(log n) levels.
 
-Nếu nhóm theo độ cao h, tổng công xấp xỉ:
+Grouping by height `h`, total work is roughly:
 
 ~~~text
 O(n * (1/2^1 * 0 + 1/2^2 * 1 + 1/2^3 * 2 + ...))
@@ -103,34 +103,34 @@ O(n * (1/2^1 * 0 + 1/2^2 * 1 + 1/2^3 * 2 + ...))
 = O(n)
 ~~~
 
-Chuỗi tổng theo h hội tụ đến một hằng số, nên xây heap bằng cách sift-down từ dưới lên tốn **O(n)**. Ngược lại, nếu xây heap bằng cách chèn từng phần tử độc lập, có thể tốn O(n log n).
+The series in `h` converges to a constant, so building a heap bottom-up via sift-down takes **O(n)**. Conversely, building a heap by inserting elements one by one can take O(n log n).
 
-Đây là khác biệt quan trọng khi phân tích heapsort: toàn bộ quá trình là **O(n) để dựng heap + O(n log n) để lấy cực trị**, không phải O(n log n) cho riêng bước dựng từ dưới lên.
+This distinction matters when analyzing heapsort: the full process is **O(n) to build the heap + O(n log n) to extract extrema**, not O(n log n) for the bottom-up build phase itself.
 
-Ví dụ với [4, 1, 7, 3, 8, 5], n=6:
+Example with `[4, 1, 7, 3, 8, 5]`, `n=6`:
 
 ~~~text
-Khoi tao:           [4, 1, 7, 3, 8, 5]
-siftDown tai i=2:   [4, 1, 7, 3, 8, 5]   (7 >= 5)
-siftDown tai i=1:   [4, 8, 7, 3, 1, 5]   (1 doi voi 8)
-siftDown tai i=0:   [8, 4, 7, 3, 1, 5]   (4 doi voi 8)
+Initial:           [4, 1, 7, 3, 8, 5]
+siftDown at i=2:   [4, 1, 7, 3, 8, 5]   (7 >= 5)
+siftDown at i=1:   [4, 8, 7, 3, 1, 5]   (1 swapped with 8)
+siftDown at i=0:   [8, 4, 7, 3, 1, 5]   (4 swapped with 8)
 ~~~
 
-Mảng cuối là max-heap: 8 ở gốc, hai con 4 và 7, và các nút con đều không lớn hơn cha tương ứng.
+The final array is a max-heap: 8 at the root, children 4 and 7, and all children no greater than their respective parents.
 
-## 5. Heapsort tăng dần: từng bước và bất biến
+## 5. Ascending Heapsort: Step-by-Step and Invariant
 
-Heapsort tăng dần sử dụng **max-heap**. Nếu dùng min-heap rồi chuyển cực tiểu về cuối bằng cùng thủ tục, kết quả sẽ theo chiều ngược.
+Ascending heapsort uses a **max-heap**. Using a min-heap and moving the minimum to the end with the same procedure produces descending order.
 
-Quy trình:
+Procedure:
 
-1. Xây max-heap trên toàn bộ n phần tử, chi phí O(n).
-2. Hoán đổi a[0] (cực đại của heap) với a[end], phần tử cuối của vùng heap hiện tại.
-3. Rút kích thước heap về end: phần tử ở a[end] đã về đúng vị trí của mảng đã sắp.
-4. Sift-down từ gốc trong vùng [0,end) để khôi phục max-heap.
-5. Lặp cho đến khi vùng heap chỉ còn một phần tử.
+1. Build a max-heap over all `n` elements in O(n).
+2. Swap `a[0]` (heap maximum) with `a[end]`, the last element of the active heap region.
+3. Shrink the heap size to `end`: `a[end]` is now in its final sorted position.
+4. Sift-down from the root within `[0,end)` to restore the max-heap.
+5. Repeat until the heap region has only one element left.
 
-Giả mã:
+Pseudocode:
 
 ~~~text
 heapSort(a):
@@ -143,84 +143,84 @@ heapSort(a):
         siftDownMax(a, 0, end)
 ~~~
 
-Trong vòng lặp thứ hai, **end là chỉ số phần tử vừa được đưa về cuối**, còn kích thước heap mới chính là end; chỉ xử lý các chỉ số 0..end-1. Không được tiếp tục sift-down trên toàn bộ n phần tử vì sẽ phá vùng đã sắp.
+In the second loop, **`end` is the index of the element just placed at the back**, and the new heap size is `end`; touch only indices `0..end-1`. Never keep sifting down across all `n` elements or you will corrupt the sorted suffix.
 
-### Bất biến của pha trích cực đại
+### Invariant of the Extraction Phase
 
-Tại đầu mỗi vòng lặp, mảng được chia thành hai đoạn:
+At the start of each iteration, the array is split into two segments:
 
-- **Tiền tố [0,end]** (theo chỉ số đóng trước khi hoán đổi) là max-heap.
-- **Hậu tố (end,n)** đã được sắp tăng dần và chứa các phần tử lớn nhất đã trích ra; mỗi phần tử trong hậu tố không nhỏ hơn mọi phần tử còn trong heap.
+- **Prefix `[0,end]`** (closed range before swapping) is a max-heap.
+- **Suffix `(end,n)`** is sorted ascending and holds the extracted largest elements; every suffix element is no smaller than any element remaining in the heap.
 
-Hoán đổi đưa phần tử lớn nhất trong tiền tố đến end, nên nó thuộc đúng vị trí trong hậu tố cuối cùng. Sau khi thu hẹp heap, sift-down chỉ khôi phục bất biến trong tiền tố; hậu tố không bị động tới. Sau n-1 lượt, toàn bộ mảng tăng dần.
+Swapping moves the prefix's largest element to `end`, putting it at its right spot in the final suffix. After shrinking the heap, sift-down restores the invariant inside the prefix; the suffix stays untouched. After `n-1` passes, the entire array is ascending.
 
-### Phân tích độ phức tạp
+### Complexity Analysis
 
-- Dựng max-heap: O(n).
-- Có n-1 lần trích cực đại; mỗi lần hoán đổi O(1) và sift-down O(log n).
-- Tổng thời gian: **O(n log n) trong trường hợp xấu nhất** với n đủ lớn; heap có cấu trúc không phụ thuộc dữ liệu đầu vào có sắp xếp hay chưa.
-- Bộ nhớ phụ: **O(1)** nếu dùng mảng đầu vào và sift-down lặp, như ví dụ bên dưới. Nếu sao chép mảng để giữ nguyên dữ liệu gốc, bản sao tốn O(n), không còn là O(1) cho toàn bộ thao tác của người gọi.
-- Tính ổn định: **không ổn định (not stable)**. Hai phần tử bằng khóa có thể đổi thứ tự xuất hiện tương đối sau các phép hoán đổi xa.
+- Build max-heap: O(n).
+- `n-1` extractions; each performs an O(1) swap and an O(log n) sift-down.
+- Total time: **O(n log n) in the worst case** for sufficiently large `n`; the heap structure is insensitive to whether input was already sorted or not.
+- Auxiliary memory: **O(1)** when mutating the input array with iterative sift-down, as in the example below. If cloning the array to preserve original data, the copy takes O(n), so the caller's overall operation is no longer O(1).
+- Stability: **unstable**. Equal-key elements can change relative arrival order via long-distance swaps.
 
-Heapsort có bảo đảm thời gian xấu nhất tốt và không cần bộ nhớ phụ tuyến tính, nhưng trong thực tế thường có locality bộ nhớ kém hơn một số cách sắp xếp khác và nhiều phép so sánh/hoán đổi; **O(n log n)** không bảo đảm luôn nhanh nhất với mọi n.
+Heapsort provides a strong worst-case time bound with no linear auxiliary array, yet in practice often suffers from poorer cache locality than some other sorts and performs many comparisons/swaps; **O(n log n)** does not guarantee it is always fastest for every `n`.
 
-## 6. Lựa chọn phần tử lớn thứ k bằng min-heap kích thước k
+## 6. Selecting the k-th Largest Element via a Min-Heap of Size k
 
-Cho n giá trị và số nguyên k với 1 ≤ k ≤ n. Nếu sắp toàn bộ dãy **giảm dần**, phần tử lớn thứ k là phần tử tại chỉ số k-1. Ở đây, **các giá trị trùng được tính theo số lần xuất hiện**, trừ khi đề bài yêu cầu “lớn thứ k phân biệt”.
+Given `n` values and an integer `k` with `1 ≤ k ≤ n`. If the whole sequence were sorted **descending**, the k-th largest element would sit at index `k-1`. Here, **duplicate values count according to multiplicity**, unless the problem specifies "k-th largest distinct."
 
-Ví dụ dãy [7, 1, 9, 3, 9, 2]:
+Example sequence `[7, 1, 9, 3, 9, 2]`:
 
 ~~~text
-Sap giam dan: [9, 9, 7, 3, 2, 1]
+Sorted descending: [9, 9, 7, 3, 2, 1]
 k = 1: 9
-k = 2: 9     (vi trung lap duoc tinh hai lan)
+k = 2: 9     (duplicates counted twice)
 k = 3: 7
 k = 4: 3
 ~~~
 
-Nếu chỉ cần phần tử lớn thứ k, không nhất thiết phải sắp n phần tử. Ta giữ **min-heap có nhiều nhất k phần tử**, biểu diễn k giá trị lớn nhất đã thấy:
+If only the k-th largest element is needed, sorting all `n` elements is unnecessary. Maintain a **min-heap of at most `k` elements**, representing the `k` largest values seen so far:
 
-1. Nếu heap chưa đủ k phần tử, thêm x vào heap.
-2. Nếu heap đã đủ k phần tử và x > heap.peek(), bỏ phần tử nhỏ nhất trong heap rồi thêm x.
-3. Nếu x ≤ heap.peek(), giữ nguyên heap.
-4. Khi đã duyệt hết, **heap.peek() chính là giá trị lớn thứ k** (với k≥1).
+1. If the heap has fewer than `k` elements, insert `x`.
+2. If the heap already has `k` elements and `x > heap.peek()`, remove the heap's smallest element and insert `x`.
+3. If `x ≤ heap.peek()`, leave the heap unchanged.
+4. Once all elements are scanned, **`heap.peek()` is the k-th largest value** (for `k≥1`).
 
-Vì sao dùng **min-heap** để chọn các giá trị **lớn nhất**? Gốc là phần tử **nhỏ nhất trong nhóm k phần tử lớn nhất đã chọn**, tức phần tử yếu nhất cần loại khi xuất hiện ứng viên tốt hơn. Đây là ứng viên thay thế được truy cập O(1).
+Why use a **min-heap** to track the **largest** values? The root is the **smallest among the top-`k` largest elements chosen so far**, i.e., the weakest candidate to evict when a better candidate arrives. That eviction candidate is accessible in O(1).
 
-### Bất biến lựa chọn
+### Selection Invariant
 
-Sau khi xét t phần tử:
+After inspecting `t` elements:
 
-- Nếu t<k, heap chứa đúng các t phần tử đã thấy.
-- Nếu t≥k, đa tập phần tử trong heap là **k phần tử lớn nhất** của t phần tử đã thấy, tính cả bản sao trùng.
-- Phần tử ở gốc là nhỏ nhất trong k phần tử đang chọn.
+- If `t<k`, the heap contains the exact `t` elements seen.
+- If `t≥k`, the multiset in the heap is the **`k` largest elements** among the `t` seen elements, counting duplicates.
+- The root element is the smallest of those `k` selected elements.
 
-Khi phần tử mới x không lớn hơn gốc, nó không thể thay thế bất kỳ phần tử nào trong nhóm top-k (do mọi phần tử trong heap ≥ gốc). Khi x lớn hơn gốc, loại gốc và đưa x vào giúp giữ đúng k phần tử lớn nhất. Bất biến đúng sau mỗi bước. Sau khi duyệt hết n phần tử, gốc là phần tử lớn thứ k.
+When a new element `x` is no greater than the root, it cannot displace any member of the top-`k` group (since all heap elements are `≥` root). When `x` exceeds the root, evicting the root and inserting `x` preserves the exact `k` largest elements. The invariant holds after every step. After all `n` elements, the root is the k-th largest.
 
-**Độ phức tạp:** có n lượt xét; mỗi lượt thay hoặc thêm vào heap O(log k) ở trường hợp xấu nhất, nên tổng O(n log(k+1)); với k=1, thuật toán thực chất là theo dõi max trong O(n). Bộ nhớ phụ O(k). So với sắp toàn bộ O(n log n), cách này hữu ích khi k nhỏ hơn n rất nhiều hoặc dữ liệu đến theo luồng.
+**Complexity:** `n` steps; each heap insertion or replacement takes O(log k) worst case, giving O(n log(k+1)) total; for `k=1`, this simplifies to tracking the max in O(n). Auxiliary space is O(k). Compared to full O(n log n) sorting, this pays off when `k` is much smaller than `n` or data arrives as a stream.
 
-## 7. Lấy danh sách top-k và các biến thể lựa chọn
+## 7. Retrieving Top-k Lists and Selection Variants
 
-Nếu cần **cả k phần tử lớn nhất**, ta có thể dùng cùng min-heap k phần tử. Tuy nhiên, thứ tự lặp (iterator) của PriorityQueue **không phải thứ tự tăng hay giảm**; để xuất kết quả đã sắp giảm dần, cần đưa k giá trị sang danh sách rồi sắp xếp O(k log k).
+If you need **all `k` largest elements**, the same size-`k` min-heap works. However, `PriorityQueue` iteration order is **not ascending or descending**; to output results sorted descending, copy the `k` values into a list and sort in O(k log k).
 
-- **Top-k lớn nhất, giữ trùng:** min-heap kích thước k.
-- **Top-k nhỏ nhất, giữ trùng:** max-heap kích thước k; loại phần tử **lớn nhất** đang giữ khi gặp ứng viên nhỏ hơn.
-- **Phần tử lớn thứ k phân biệt:** cần loại trùng trước (ví dụ HashSet hoặc tập có thứ tự), sau đó chọn trên các **giá trị phân biệt**. K lúc này phải ≤ số giá trị phân biệt.
-- **Trích k phần tử lớn nhất từ max-heap:** build-heap O(n), trích k lần O(k log n), tổng O(n+k log n); thường thay đổi mảng và có thể phù hợp khi k nhỏ mà đầu vào cho phép sửa.
-- **Sắp xếp tất cả rồi lấy k phần tử:** O(n log n) thời gian; đơn giản nếu vẫn cần toàn bộ mảng đã sắp.
-- **Quickselect:** có thể tìm thứ hạng với thời gian trung bình O(n) trong một số cách chọn pivot nhưng trường hợp xấu nhất của bản đơn giản là O(n²); nếu cần top-k đã sắp xếp, vẫn cần sắp các k phần tử kết quả. Không thể khẳng định heap là lựa chọn tốt nhất cho mọi k.
+- **Top-k largest, keeping duplicates:** min-heap of size `k`.
+- **Top-k smallest, keeping duplicates:** max-heap of size `k`; evict the **largest** held element when seeing a smaller candidate.
+- **k-th largest distinct element:** deduplicate first (e.g., `HashSet` or ordered set), then select over **distinct values**. Here `k` must be `≤` the count of distinct values.
+- **Extracting k largest from a max-heap:** build-heap O(n), extract `k` times O(k log n), total O(n+k log n); typically mutates the array and suits small `k` when mutation is allowed.
+- **Sort all then take k:** O(n log n) time; simple if the full sorted array is needed anyway.
+- **Quickselect:** finds an order statistic in average O(n) time under suitable pivot selection, though basic versions have O(n²) worst case; if sorted top-k is needed, those `k` elements still need sorting. You cannot claim a heap is optimal for every `k`.
 
-**Chú ý thứ tự và tính ổn định:** nếu hai phần tử có cùng điểm nhưng gắn kèm id hoặc thời gian đến, yêu cầu top-k có thể cần quy tắc hòa rõ ràng. Một heap so sánh duy nhất theo điểm không tự giữ thứ tự đến; hãy dùng comparator xét điểm và khóa phụ (chẳng hạn số thứ tự ban đầu) nếu cần kết quả xác định.
+**Note on order and stability:** if two records share the same score yet carry IDs or arrival timestamps, top-k requirements may need an explicit tie-breaker. A heap comparing only by score will not preserve arrival order automatically; use a comparator on score plus a secondary key (such as initial sequence index) when deterministic results are required.
 
-### Khi nào k quá nhỏ hoặc quá lớn?
+### When Is `k` Very Small or Very Large?
 
-Với k=1, chỉ cần quét tìm max O(n), O(1) bộ nhớ; heap là không cần thiết nếu không có yêu cầu phát triển khác. Với k gần n, heap k phần tử phải giữ gần toàn bộ dữ liệu và thực hiện nhiều thao tác logarit; sắp xếp toàn bộ có thể đơn giản hơn. Với n lớn nhưng k nhỏ, heap k phần tử dùng bộ nhớ O(k) và giữ được ứng viên liên tục trong khi đọc từng giá trị, phù hợp xử lý luồng.
+For `k=1`, a single O(n) scan with O(1) space finds the max; a heap is unnecessary unless requirements will grow. When `k` approaches `n`, a size-`k` heap holds nearly all data and performs many logarithmic operations; full sorting can be simpler. When `n` is huge and `k` is small, a size-`k` heap uses O(k) space and maintains candidates incrementally in a streaming pass.
 
-## 8. Java 17+: Heapsort và lựa chọn top-k độc lập
+## 8. Java 17+: Standalone Heapsort and Top-k Selection
 
-Ví dụ sử dụng **mảng int[]** để cài đặt heapsort tại chỗ bằng max-heap, và PriorityQueue<Integer> là min-heap để chọn k giá trị lớn nhất. Mảng truyền vào hàm heapSort bị sắp xếp tại chỗ; hai hàm lựa chọn **không sửa** mảng đầu vào.
+The example uses an **`int[]` array** for in-place max-heap heapsort, and `PriorityQueue<Integer>` as a min-heap to select the `k` largest values. The array passed to `heapSort` is sorted in-place; the two selection functions **do not mutate** the input array.
 
-Lưu mã thành **HeapSortSelectionDemo.java**:
+Save as **`HeapSortSelectionDemo.java`**:
 
 ~~~java
 import java.util.ArrayList;
@@ -231,13 +231,13 @@ import java.util.PriorityQueue;
 
 public class HeapSortSelectionDemo {
 
-    // a[0..size-1] la vung heap dang xet.
-    // Hai cay con cua root da thoa man tinh chat max-heap.
+    // a[0..size-1] is the active heap region.
+    // Both subtrees of root already satisfy the max-heap property.
     private static void siftDownMax(int[] a, int root, int size) {
         while (root < size / 2) {
-            int child = 2 * root + 1; // Con trai chac chan ton tai.
+            int child = 2 * root + 1; // Left child is guaranteed to exist.
             if (child + 1 < size && a[child + 1] > a[child]) {
-                child++;               // Chon con lon hon.
+                child++;               // Pick the larger child.
             }
             if (a[root] >= a[child]) {
                 break;
@@ -269,7 +269,7 @@ public class HeapSortSelectionDemo {
         }
     }
 
-    // Goi voi 1 <= k <= a.length. Giup giu k gia tri lon nhat.
+    // Call with 1 <= k <= a.length. Keeps the k largest values.
     private static PriorityQueue<Integer> largestKHeap(int[] a, int k) {
         PriorityQueue<Integer> minHeap = new PriorityQueue<>();
 
@@ -334,16 +334,16 @@ public class HeapSortSelectionDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17 trở lên trong thư mục chứa tệp:
+Compile and run with JDK 17 or later from the directory containing the file:
 
 ~~~bash
 javac HeapSortSelectionDemo.java
 java HeapSortSelectionDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
-~~~text
+```text
 sorted = [1, 2, 3, 7, 9, 9]
 original = [7, 1, 9, 3, 9, 2]
 third largest = 7
@@ -351,104 +351,104 @@ top 4 = [9, 9, 7, 3]
 top 0 = []
 negative sorted = [-8, -5, -1, -1]
 invalid k = k must be in [1, length]
-~~~
+```
 
-### Phân tích tính đúng của cài đặt
+### Correctness Analysis of the Implementation
 
-- Vòng while trong siftDownMax chỉ chạy khi nút root còn con trái. Phép thử root < size/2 tương đương 2*root+1 < size với kích thước không âm, đồng thời tránh tính chỉ số con khi không tồn tại; trong miền này phép nhân không tràn int.
-- Ta so sánh với cả hai con và chọn con lớn hơn; nếu a[root] ≥ con lớn hơn thì thuộc tính max-heap tại root đã đúng. Nếu chưa đúng, hoán đổi rồi tiếp tục ở cây con vừa nhận phần tử nhỏ hơn.
-- Vòng dựng heap bắt đầu từ nút cha cuối n/2-1, đưa tất cả cây con về max-heap theo thứ tự từ dưới lên. Nó chạy hợp lệ với n=0 hoặc n=1 vì bắt đầu với i âm và bỏ qua vòng nếu không cần thiết.
-- Vòng heapsort luôn đưa cực đại của tiền tố hiện tại sang vị trí end rồi giảm kích thước heap, nên hậu tố không bị thay đổi. Kết quả là thứ tự tăng dần, kể cả số âm và các giá trị trùng nhau.
-- Trong largestKHeap, minHeap.peek() là giá trị nhỏ nhất trong các ứng viên top-k hiện tại. Hàm được gọi chỉ khi k≥1; nhánh topKLargestSorted(k=0) trả kết quả rỗng ngay, tránh đọc peek từ heap rỗng.
-- Cả kthLargest và topKLargestSorted đếm các giá trị trùng theo số lượng xuất hiện. Với original, hai số 9 đứng đầu thứ hạng, nên phần tử lớn thứ ba là 7; top-4 là [9,9,7,3].
-- Comparator.reverseOrder() dùng so sánh hợp lệ cho Integer. Nếu tự tạo comparator cho số nguyên, dùng Integer.compare(b,a) thay vì b-a để tránh tràn.
+- The `while` loop in `siftDownMax` executes only while `root` still has a left child. Testing `root < size / 2` is equivalent to `2*root+1 < size` for non-negative `size`, avoiding computing child indices when none exist; within this range, multiplication cannot overflow `int`.
+- We compare both children and pick the larger one; if `a[root] ≥` larger child, the max-heap property at `root` already holds. Otherwise, swap and continue down the subtree that received the smaller element.
+- The heap-build loop starts from the last parent `n/2-1`, turning all subtrees into max-heaps bottom-up. It handles `n=0` or `n=1` validly because `i` starts negative and skips the loop.
+- The heapsort loop always moves the current prefix's maximum to `end` and shrinks the heap size, leaving the suffix untouched. Result is ascending, including negatives and duplicates.
+- In `largestKHeap`, `minHeap.peek()` is the smallest value among current top-`k` candidates. It is called only when `k≥1`; `topKLargestSorted(k=0)` returns an empty list immediately, avoiding `peek` on an empty heap.
+- Both `kthLargest` and `topKLargestSorted` count duplicate values by multiplicity. For `original`, the two `9`s lead the ranking, so the third largest is `7`; top-4 is `[9,9,7,3]`.
+- `Comparator.reverseOrder()` uses valid comparison for `Integer`. If writing a custom integer comparator, use `Integer.compare(b,a)` instead of `b-a` to prevent overflow.
 
-### Độ phức tạp của từng hàm
+### Complexity of Each Function
 
-| Hàm | Thời gian | Bộ nhớ phụ | Có sửa mảng đầu vào? |
+| Function | Time | Auxiliary Space | Mutates Input Array? |
 | --- | --- | --- | --- |
-| heapSort(a) | O(n log n) | O(1) | Có |
-| kthLargest(a,k) | O(n log(k+1)) | O(k) | Không |
-| topKLargestSorted(a,k) | O(n log(k+1) + k log k) với k≥1 | O(k) | Không |
+| `heapSort(a)` | O(n log n) | O(1) | Yes |
+| `kthLargest(a,k)` | O(n log(k+1)) | O(k) | No |
+| `topKLargestSorted(a,k)` | O(n log(k+1) + k log k) for `k≥1` | O(k) | No |
 
-Việc main dùng original.clone() phát sinh bản sao O(n) để vẫn in nguyên mảng ban đầu. Đó là chi phí của yêu cầu giữ dữ liệu nguồn, **không phải** bộ nhớ phụ nội tại của thuật toán heapsort trên mảng đã được cung cấp.
+`main` uses `original.clone()`, incurring an O(n) copy just to print the original array intact. That is a cost of preserving the caller's source data, **not** internal auxiliary space of heapsort on a provided array.
 
-## 9. Những trường hợp biên và hợp đồng đầu vào
+## 9. Edge Cases and Input Contracts
 
-| Trường hợp | Heapsort | Tìm kthLargest / top-k |
+| Case | Heapsort | Finding `kthLargest` / top-k |
 | --- | --- | --- |
-| Mảng null | Từ chối; ví dụ ném IllegalArgumentException | Từ chối tương tự |
-| Mảng rỗng | Sắp xếp thành mảng rỗng hợp lệ | kthLargest không có k hợp lệ; top-k với k=0 cho [] |
-| Một phần tử | Không cần hoán đổi | kthLargest(a,1) trả phần tử đó |
-| Có số âm | So sánh số nguyên bình thường; vẫn đúng | Min-heap/top-k vẫn đúng |
-| Có phần tử trùng | Được giữ đủ số bản sao | KthLargest đếm theo vị trí trong dãy đã sắp, không loại trùng |
-| k=0 | Không liên quan | kthLargest báo lỗi; topKLargestSorted trả [] |
-| k>n hoặc k<0 | Không liên quan | Báo lỗi đầu vào |
-| Tất cả giá trị bằng nhau | Kết quả vẫn đúng nhưng thứ tự gắn với id không ổn định | k-th trả cùng giá trị; nếu cần thứ tự theo id phải đặt comparator |
-| Giá trị Integer.MIN_VALUE/MAX_VALUE | Không phải cộng hoặc trừ để so sánh | Dùng so sánh/Integer.compare; tránh comparator kiểu b-a |
-| Yêu cầu không sửa đầu vào | Phải sao chép trước rồi heapsort bản sao | Hai hàm heap selection ở ví dụ vốn không sửa mảng |
+| Null array | Reject; e.g., throw `IllegalArgumentException` | Reject similarly |
+| Empty array | Sorts into a valid empty array | `kthLargest` has no valid `k`; top-k with `k=0` gives `[]` |
+| Single element | No swaps needed | `kthLargest(a,1)` returns that element |
+| Negative numbers | Normal integer comparisons; still works | Min-heap/top-k still works |
+| Duplicate elements | Preserves exact multiplicities | `kthLargest` counts by sorted position, does not deduplicate |
+| `k=0` | Not applicable | `kthLargest` errors; `topKLargestSorted` returns `[]` |
+| `k>n` or `k<0` | Not applicable | Input error |
+| All values equal | Value output is right, yet ID order is unstable | k-th returns that value; for ID order, set a comparator |
+| `Integer.MIN_VALUE`/`MAX_VALUE` | No addition/subtraction used for comparisons | Use direct comparison/`Integer.compare`; avoid `b-a` comparators |
+| Must not mutate input | Clone first and heapsort the clone | Both heap selection functions here already leave the array untouched |
 
-**Độ ổn định:** với bản ghi (score,id), nếu hai score bằng nhau mà muốn giữ thứ tự id ban đầu, heapsort thông thường không giữ được. Sự ổn định không quan trọng với int[] chỉ chứa giá trị, nhưng quan trọng khi sắp các bản ghi. Cần chọn thuật toán ổn định hoặc bổ sung quy tắc so sánh theo chỉ số gốc nếu nghiệp vụ yêu cầu.
+**Stability:** for `(score,id)` records, if two scores match and original `id` order must be preserved, standard heapsort does not preserve it. Stability does not matter for value-only `int[]`, yet matters when sorting records. Choose a stable algorithm or add an original-index tie-breaker rule if required by business logic.
 
-**Tính xác định:** PriorityQueue không cam kết iteration có thứ tự, nên topKLargestSorted phải sắp danh sách kết quả. Nếu cần duy trì thứ tự đến trong trường hợp bằng ưu tiên, lưu thêm sequence number và so sánh khóa phụ.
+**Determinism:** `PriorityQueue` does not guarantee ordered iteration, so `topKLargestSorted` must sort its output list. If arrival order must be preserved on priority ties, store a sequence number and compare by secondary key.
 
-## 10. So sánh với các chiến lược khác
+## 10. Comparison with Other Strategies
 
-| Nhu cầu | Cách thường cân nhắc | Lý do / đánh đổi |
+| Need | Common Choice | Reason / Trade-off |
 | --- | --- | --- |
-| Sắp xếp toàn bộ với bảo đảm O(n log n) xấu nhất và O(1) phụ | Heapsort tại chỗ | Không ổn định, locality có thể kém |
-| Sắp xếp toàn bộ theo thứ tự ổn định | Merge sort hoặc cách sắp xếp ổn định phù hợp kiểu dữ liệu | Thường cần thêm bộ nhớ |
-| Cần chỉ một phần tử lớn thứ k khi k rất nhỏ | Min-heap kích thước k | O(n log(k+1)), bộ nhớ O(k) |
-| Cần top-k từ nguồn streaming | Min-heap kích thước k | Không cần giữ toàn bộ n giá trị |
-| Cần k phần tử lớn nhất từ một mảng có thể sửa | Build max-heap rồi trích k lần | O(n+k log n); có thể dùng chính mảng làm heap |
-| Cần một thứ hạng trong mảng, không cần sắp cả dãy | Quickselect | Thời gian kỳ vọng tuyến tính ở phiên bản pivot phù hợp; xấu nhất của cách cơ bản có thể O(n²) |
-| Cần mọi phần tử đã sắp và nhiều truy vấn thứ hạng | Sắp xếp một lần | O(n log n) rồi truy cập theo chỉ số O(1) |
-| Chỉ cần max/min một lần | Quét tuyến tính | O(n) thời gian, O(1) bộ nhớ, không cần heap |
+| Full sort with O(n log n) worst-case and O(1) aux | In-place heapsort | Unstable, locality may be poorer |
+| Full sort in stable order | Merge sort or type-appropriate stable sort | Usually needs extra memory |
+| Only the k-th largest when `k` is very small | Min-heap of size `k` | O(n log(k+1)), O(k) space |
+| Top-k from a streaming source | Min-heap of size `k` | No need to store all `n` values |
+| Top-k largest from a mutable array | Build max-heap then extract `k` times | O(n+k log n); can use the array itself as the heap |
+| One rank in an array without sorting all | Quickselect | Linear expected time with good pivots; basic worst case can be O(n²) |
+| Full sorted order plus many rank queries | Sort once | O(n log n) then O(1) indexed lookup |
+| Single max/min needed once | Linear scan | O(n) time, O(1) space, no heap needed |
 
-Chọn cấu trúc theo thao tác thực tế: heap hữu ích khi liên tục lấy cực trị hoặc duy trì nhóm ưu tiên; nếu chỉ cần truy cập phần tử ở chỉ số i, một mảng đã có dữ liệu là đủ. Nếu cần tìm một khóa bằng nhau tùy ý, heap không đảm bảo tra nhanh như HashMap.
+Choose structures based on actual operations: a heap shines when repeatedly extracting extrema or maintaining a priority set; if only accessing index `i`, a plain array suffices. For looking up an arbitrary key, a heap does not provide fast lookup like a `HashMap`.
 
-### Heap nhị phân có bảo đảm gì và không bảo đảm gì?
+### What Does a Binary Heap Guarantee and Not Guarantee?
 
-- **Có:** gốc là min/max theo quy tắc so sánh; chèn và trích gốc O(log n); xây từ mảng O(n).
-- **Không:** toàn mảng đã sắp; các phần tử anh em có thứ tự; tìm một giá trị tùy ý O(log n); iteration của PriorityQueue cho kết quả đã sắp; tự duy trì thứ tự ổn định khi khóa trùng.
-- **Đối với Java:** PriorityQueue mặc định là min-heap theo natural ordering. Để lấy phần tử lớn nhất trước, có thể dùng PriorityQueue<>(Comparator.reverseOrder()). Không nên coi PriorityQueue là heap của các tham chiếu thay đổi khóa tùy ý trong lúc ở heap; thay đổi khóa mà không tái tổ chức có thể phá thứ tự ưu tiên.
+- **Does:** root is min/max per comparison rule; insert and root extraction are O(log n); build from array is O(n).
+- **Does not:** whole array sorted; siblings ordered; arbitrary value search in O(log n); `PriorityQueue` iteration yielding sorted order; automatic stability on duplicate keys.
+- **In Java:** `PriorityQueue` defaults to a min-heap under natural ordering. To extract largest first, pass `PriorityQueue<>(Comparator.reverseOrder())`. Never treat `PriorityQueue` as tracking references whose keys mutate arbitrarily while inside the heap; mutating keys without re-heapifying corrupts priority order.
 
-## 11. Kiểm thử theo bất biến và thuộc tính
+## 11. Testing by Invariants and Properties
 
-Không chỉ kiểm tra output của vài ví dụ. Có thể xác minh tính chất của thuật toán:
+Do not check only the outputs of a few examples. Verify algorithmic properties:
 
-1. **Sau build-heap:** với mọi i>0, a[(i-1)/2] ≥ a[i] trong max-heap.
-2. **Sau mỗi bước heapsort:** hậu tố đã sắp tăng dần; mọi phần tử trong hậu tố không nhỏ hơn phần tử còn trong heap.
-3. **Sau heapsort:** a[i]≤a[i+1] với mọi i hợp lệ; số lần xuất hiện của mỗi giá trị phải giống mảng ban đầu.
-4. **Sau khi xử lý t phần tử trong heap chọn top-k:** heap có min(k,t) phần tử và chứa đúng các phần tử lớn nhất của tiền tố, tính cả bản sao.
-5. **Kth largest:** nếu sắp toàn bộ bản sao theo chiều giảm dần để làm đối chứng, kết quả phải bằng phần tử thứ k, với 1≤k≤n.
-6. **Top-k:** danh sách có k phần tử, sắp giảm dần, đa tập phần tử bằng k giá trị đầu của dãy đối chứng giảm dần.
-7. **Không sửa mảng:** các hàm lựa chọn giữ nguyên các phần tử đầu vào; riêng heapSort phải được gọi trên bản sao nếu cần bảo toàn.
+1. **After build-heap:** for all `i>0`, `a[(i-1)/2] ≥ a[i]` in a max-heap.
+2. **After each heapsort step:** the suffix is sorted ascending; every suffix element is no smaller than any element remaining in the heap.
+3. **After heapsort:** `a[i]≤a[i+1]` for all valid `i`; the count of each value matches the original array.
+4. **After processing `t` elements in top-k heap:** the heap holds `min(k,t)` elements and contains the exact largest elements of the prefix, counting duplicates.
+5. **Kth largest:** sorting a full clone descending as an oracle must match the k-th element for `1≤k≤n`.
+6. **Top-k:** list has `k` elements, sorted descending, matching the multiset of the first `k` values of the descending oracle.
+7. **Non-mutation:** selection methods preserve input elements; `heapSort` must be called on a clone when preservation is required.
 
-Bộ thử tối thiểu:
+Minimum test suite:
 
-| Dữ liệu | Điều cần kiểm tra |
+| Data | What to Check |
 | --- | --- |
-| [] | heapSort hợp lệ, topK(0)=[], kthLargest không có k hợp lệ |
-| [5] | sorted=[5], kthLargest(1)=5 |
-| [-8,-3,-10] | sorted=[-10,-8,-3], kthLargest(2)=-8 |
-| [4,4,4] | topK(2)=[4,4] và k-th không mất phần tử trùng |
-| [7,1,9,3,9,2] | sorted=[1,2,3,7,9,9], thứ ba lớn nhất=7 |
-| [Integer.MIN_VALUE, Integer.MAX_VALUE] | so sánh vẫn đúng, không tràn comparator |
-| Dãy tăng sẵn / giảm sẵn | Heapsort đúng, vẫn O(n log n) xấu nhất |
-| k=n | kthLargest trả min, top-k chứa toàn bộ n giá trị đã sắp giảm |
-| k=0, k<0, k>n | Hành vi phù hợp hợp đồng từng API |
+| `[]` | `heapSort` succeeds, `topK(0)=[]`, `kthLargest` has no valid `k` |
+| `[5]` | `sorted=[5]`, `kthLargest(1)=5` |
+| `[-8,-3,-10]` | `sorted=[-10,-8,-3]`, `kthLargest(2)=-8` |
+| `[4,4,4]` | `topK(2)=[4,4]` and k-th does not drop duplicates |
+| `[7,1,9,3,9,2]` | `sorted=[1,2,3,7,9,9]`, third largest=`7` |
+| `[Integer.MIN_VALUE, Integer.MAX_VALUE]` | Comparisons stay valid, no comparator overflow |
+| Pre-sorted / reversed sequences | Heapsort stays correct, still O(n log n) worst case |
+| `k=n` | `kthLargest` returns min, top-k holds all `n` values descending |
+| `k=0, k<0, k>n` | Behavior matches each API's contract |
 
-**Lỗi thường gặp:** nhầm min-heap với max-heap, lấy nhầm con khi sift-down, tiếp tục heapify cả hậu tố đã sắp, khởi tạo heap bằng n lần chèn nhưng công bố O(n) cho build, quên các giá trị trùng, coi peek là phần tử lớn thứ k dù heap chưa có k phần tử, dùng iterator của PriorityQueue như kết quả đã sắp, và đếm chi phí top-k mà quên bước sắp xếp k phần tử đầu ra.
+**Common pitfalls:** confusing min-heap with max-heap, picking the wrong child during sift-down, heapifying into the sorted suffix, building a heap via `n` insertions while claiming O(n) build time, forgetting duplicates, treating `peek` as the k-th largest before the heap reaches `k` items, treating `PriorityQueue` iteration as sorted output, and counting top-k cost while forgetting the O(k log k) sort of the `k` output items.
 
-## 12. Bài tập áp dụng
+## 12. Practice Exercises
 
-1. Tự dựng max-heap từ [4,1,7,3,8,5] theo thứ tự i=floor(n/2)-1,...,0, rồi mô phỏng **hai** lượt trích cực đại. Tại mỗi bước ghi rõ vùng heap và vùng hậu tố đã sắp.
-2. Viết heapsort theo thứ tự **giảm dần** bằng min-heap. Giải thích việc hoán đổi cực tiểu về cuối tạo ra kết quả giảm dần ra sao.
-3. Cho [6,1,5,6,2,7,3], tìm phần tử lớn thứ 4 và top-4 lớn nhất bằng min-heap kích thước 4; ghi rõ trạng thái heap sau mỗi phần tử.
-4. Với top-k **nhỏ nhất**, sửa chiến lược thành max-heap kích thước k. Chứng minh việc bỏ giá trị lớn nhất trong nhóm đang chọn là hợp lý.
-5. Thực hiện truy vấn k-th largest với **k-th distinct**: giải thích lý do [9,9,7] có phần tử lớn thứ hai bằng 9 nhưng phần tử lớn thứ hai phân biệt là 7.
-6. Hãy so sánh chi phí của (a) heapsort toàn bộ, (b) min-heap kích thước k, (c) build max-heap rồi trích k lần, với n=1.000.000 và k=20; nêu cả khả năng sửa dữ liệu gốc.
-7. Thiết kế top-k bản ghi theo điểm, hòa điểm thì ưu tiên id nhỏ hơn; công bố comparator và kiểm tra rằng thứ tự kết quả không phụ thuộc iteration của heap.
+1. Manually build a max-heap from `[4,1,7,3,8,5]` in order `i=floor(n/2)-1,...,0`, then trace **two** maximum extractions. At each step mark the heap region and the sorted suffix.
+2. Write descending heapsort using a min-heap. Explain how swapping the minimum to the end produces descending order.
+3. Given `[6,1,5,6,2,7,3]`, find the 4th largest and top-4 largest using a min-heap of size 4; record the heap state after every element.
+4. For top-k **smallest**, adapt the strategy to a max-heap of size `k`. Prove why evicting the largest value in the current set is valid.
+5. Implement **k-th distinct** largest query: explain why `[9,9,7]` has 2nd largest equal to 9 yet 2nd largest distinct equal to 7.
+6. Compare the costs of (a) full heapsort, (b) size-`k` min-heap, and (c) build max-heap then `k` extractions, for `n=1,000,000` and `k=20`; also note whether source data can be mutated.
+7. Design top-k records by score, breaking ties by smaller ID; state the comparator and verify that output order never depends on heap iteration order.
 
-**Ghi nhớ:** để sắp xếp tăng dần bằng heapsort, xây **max-heap** và chuyển cực đại về cuối vùng chưa sắp. Để chọn k giá trị **lớn nhất** mà không sắp toàn bộ, giữ **min-heap kích thước k** để dễ loại ứng viên nhỏ nhất. Cả hai dựa trên một bất biến heap đơn giản nhưng phục vụ những thao tác và đánh đổi khác nhau.
+**Remember:** to sort ascending with heapsort, build a **max-heap** and move the maximum to the end of the unsorted region. To select the `k` **largest** values without sorting everything, keep a **min-heap of size `k`** so the smallest candidate can be evicted easily. Both rest on one simple heap invariant while serving different operations and trade-offs.

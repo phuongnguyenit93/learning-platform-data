@@ -1,43 +1,43 @@
-# Khai báo property và tham chiếu bằng cú pháp ${...}
+# Declaring Properties and Referencing Them with `${...}`
 
-Trong một file `build.xml`, nhiều target và task thường dùng chung các giá trị như thư mục mã nguồn, thư mục chứa file biên dịch, tên file JAR, phiên bản ứng dụng hoặc classpath. Nếu viết trực tiếp từng giá trị ở mọi nơi, cấu hình sẽ khó đọc và dễ không nhất quán khi dự án thay đổi. Apache Ant cung cấp **property** để đặt tên cho những giá trị này và cho phép tham chiếu lại bằng cú pháp `${...}`.
+In a `build.xml` file, multiple targets and tasks often share values such as the source directory, compiled classes directory, JAR file name, application version, or classpath. Writing each value directly everywhere makes the configuration hard to read and prone to inconsistency when the project changes. Apache Ant provides **properties** to name these values and reference them using the `${...}` syntax.
 
-Property là một khái niệm nền tảng trong Ant. Hiểu cách khai báo, mở rộng và xử lý property giúp ta tổ chức buildfile rõ ràng, truyền cấu hình từ dòng lệnh, đọc thiết lập từ file riêng và tránh những lỗi do thứ tự khai báo hoặc tính bất biến của property.
+Properties are a foundational concept in Ant. Understanding how to declare, expand, and process properties helps you structure a buildfile clearly, pass configuration from the command line, load settings from separate files, and avoid bugs caused by declaration order or property immutability.
 
-## 1. Property là gì?
+## 1. What is a property?
 
-Property là một cặp gồm **tên** và **giá trị** mà Ant lưu trong project trong lúc thực hiện build. Các task và target có thể dùng tên đó để lấy lại giá trị.
+A property is a **name** and **value** pair that Ant stores in the project during a build. Tasks and targets can use that name to retrieve the value.
 
-Ví dụ:
+Example:
 
 ```xml
 <property name="app.name" value="hello-ant"/>
 <property name="build.dir" value="build"/>
 ```
 
-Hai dòng trên khai báo:
+The two lines above declare:
 
-| Tên property | Giá trị |
+| Property name | Value |
 |---|---|
 | `app.name` | `hello-ant` |
 | `build.dir` | `build` |
 
-Sau khi được khai báo, giá trị có thể được sử dụng ở nhiều vị trí trong buildfile. Thay vì lặp lại chuỗi `build`, ta tham chiếu property `build.dir`.
+Once declared, the value can be used in multiple places in the buildfile. Instead of repeating the string `build`, we reference the `build.dir` property.
 
-Property thường dùng để lưu:
+Properties are commonly used to store:
 
-- Tên ứng dụng, tên module hoặc phiên bản phát hành.
-- Đường dẫn source, resource, thư mục build và thư mục phân phối.
-- Tên file JAR hoặc WAR đầu ra.
-- Cấu hình môi trường như `dev`, `test`, `staging` hoặc `production`.
-- Giá trị bật/tắt một hành vi, ví dụ `skip.tests` hoặc `debug.enabled`.
-- Classpath, tên công cụ hoặc tham số được dùng ở nhiều target.
+- Application name, module name, or release version.
+- Source, resource, build, and distribution directory paths.
+- Output JAR or WAR file names.
+- Environment configurations such as `dev`, `test`, `staging`, or `production`.
+- Values that toggle a behavior on or off, such as `skip.tests` or `debug.enabled`.
+- Classpaths, tool names, or parameters used across multiple targets.
 
-Property của Ant có giá trị dạng chuỗi. Một giá trị trông giống số, đường dẫn hoặc Boolean vẫn được lưu dưới dạng văn bản; task nhận giá trị sẽ diễn giải nó theo yêu cầu riêng.
+Ant properties have string values. A value that looks like a number, path, or Boolean is still stored as text; the task receiving the value interprets it according to its own requirements.
 
-## 2. Khai báo property bằng name và value
+## 2. Declaring properties with `name` and `value`
 
-Cách khai báo cơ bản nhất là dùng task `property` với hai thuộc tính `name` và `value`:
+The most basic way to declare a property is using the `property` task with the `name` and `value` attributes:
 
 ```xml
 <property name="app.name" value="hello-ant"/>
@@ -45,16 +45,16 @@ Cách khai báo cơ bản nhất là dùng task `property` với hai thuộc tí
 <property name="environment" value="development"/>
 ```
 
-- `name` là tên dùng để tham chiếu property.
-- `value` là giá trị dạng chuỗi được gán cho tên đó.
+- `name` is the name used to reference the property.
+- `value` is the string value assigned to that name.
 
-Tên property thường được đặt theo quy ước có dấu chấm để thể hiện nhóm cấu hình, ví dụ `app.name`, `src.dir`, `build.classes.dir`. Dấu chấm chỉ giúp tổ chức tên dễ đọc; nó không tạo ra một cấu trúc object hoặc namespace riêng trong Ant.
+Property names are usually named using a dot-separated convention to represent configuration groups, such as `app.name`, `src.dir`, or `build.classes.dir`. Dots only make names easier to organize and read; they do not create a separate object structure or namespace in Ant.
 
-Tên property phân biệt chữ hoa và chữ thường. Ví dụ `app.name` và `APP.NAME` là hai tên khác nhau. Vì vậy, nên chọn một kiểu đặt tên nhất quán và dùng chính xác cùng cách viết ở nơi khai báo và nơi tham chiếu.
+Property names are case-sensitive. For example, `app.name` and `APP.NAME` are two different names. Therefore, choose a consistent naming style and use the exact same spelling at both declaration and reference sites.
 
-### 2.1. Khai báo property trong project
+### 2.1. Declaring properties in a project
 
-Task `property` thường được đặt ở cấp project, bên ngoài các target, để giá trị có sẵn cho những target trong file build:
+The `property` task is usually placed at the project level, outside targets, so that the values are available to all targets in the buildfile:
 
 ```xml
 <project name="hello-ant" default="compile" basedir=".">
@@ -70,21 +70,21 @@ Task `property` thường được đặt ở cấp project, bên ngoài các ta
 </project>
 ```
 
-Khi Ant nạp buildfile, các task cấu hình ở cấp project được xử lý trước khi chạy target. Vì vậy, target `compile` có thể tham chiếu `${app.name}`.
+When Ant loads the buildfile, project-level configuration tasks are processed before running targets. Therefore, the `compile` target can reference `${app.name}`.
 
-Property cũng có thể được khai báo bên trong target. Trong trường hợp đó, task `property` chỉ được thực hiện khi target chạy. Tuy nhiên, do property của Ant có tính bất biến, việc đặt property trong target không biến nó thành một biến cục bộ có thể thay đổi mỗi lần target chạy. Khi tổ chức cấu hình chung, đặt các property ở đầu project thường giúp người đọc dễ hiểu thứ tự và phạm vi sử dụng hơn.
+Properties can also be declared inside a target. In that case, the `property` task is only executed when the target runs. However, because Ant properties are immutable, placing a property inside a target does not turn it into a local variable that can change each time the target runs. When organizing shared configuration, placing properties at the top of the project generally makes the order and scope of usage easier to understand.
 
-## 3. Tham chiếu property bằng cú pháp ${...}
+## 3. Referencing properties with `${...}`
 
-Sau khi khai báo property tên `build.dir`, ta tham chiếu giá trị của nó bằng cú pháp:
+After declaring a property named `build.dir`, you reference its value using the syntax:
 
 ```text
 ${build.dir}
 ```
 
-Phần nằm giữa `${` và `}` là tên property. Ant thay biểu thức này bằng giá trị hiện tại của property khi xử lý nội dung buildfile có hỗ trợ property expansion.
+The part between `${` and `}` is the property name. Ant replaces this expression with the current value of the property when processing buildfile content that supports property expansion.
 
-Ví dụ:
+Example:
 
 ```xml
 <project name="hello-ant" default="prepare">
@@ -98,11 +98,11 @@ Ví dụ:
 </project>
 ```
 
-Khi chạy target `prepare`, Ant xử lý các tham chiếu và thực hiện các thao tác tương ứng với những giá trị đã khai báo. Với cấu hình trên, thư mục `build` được tạo và thông báo có nội dung tương ứng với tên ứng dụng cùng thư mục build.
+When running the `prepare` target, Ant resolves the references and performs the operations corresponding to the declared values. With the configuration above, the `build` directory is created and the message displays content corresponding to the application name and build directory.
 
-### 3.1. Tham chiếu trong thuộc tính XML
+### 3.1. Referencing in XML attributes
 
-Property expansion thường được dùng trong giá trị thuộc tính của task:
+Property expansion is commonly used in task attribute values:
 
 ```xml
 <property name="src.dir" value="src/main/java"/>
@@ -113,11 +113,11 @@ Property expansion thường được dùng trong giá trị thuộc tính của
 </target>
 ```
 
-`javac` nhận giá trị từ property để biết thư mục source và thư mục đầu ra. Khi cần thay đổi đường dẫn, ta sửa khai báo property hoặc truyền giá trị từ bên ngoài thay vì sửa từng task.
+`javac` receives values from the properties to know the source directory and output directory. When paths need to change, you edit the property declaration or pass values externally instead of modifying each task.
 
-### 3.2. Tham chiếu trong nội dung task
+### 3.2. Referencing in task content
 
-Property cũng có thể xuất hiện trong nội dung của một số task, ví dụ `echo`:
+Properties can also appear in the content of certain tasks, such as `echo`:
 
 ```xml
 <property name="release.version" value="2.4.0"/>
@@ -127,11 +127,11 @@ Property cũng có thể xuất hiện trong nội dung của một số task, v
 </target>
 ```
 
-Khi target chạy, Ant in ra giá trị của property. Đây là cách đơn giản để quan sát cấu hình trong quá trình build.
+When the target runs, Ant prints the value of the property. This is a simple way to inspect configuration during a build.
 
-### 3.3. Kết hợp nhiều property
+### 3.3. Combining multiple properties
 
-Một property có thể tham chiếu các property khác:
+A property can reference other properties:
 
 ```xml
 <property name="build.dir" value="build"/>
@@ -140,13 +140,13 @@ Một property có thể tham chiếu các property khác:
 <property name="jar.file" value="${build.dir}/dist/hello-ant.jar"/>
 ```
 
-Các giá trị sau được xây dựng từ `build.dir`. Nếu `build.dir` đã có giá trị `build`, thì `classes.dir` nhận `build/classes`, `reports.dir` nhận `build/reports`, và `jar.file` nhận `build/dist/hello-ant.jar`.
+The subsequent values are built from `build.dir`. If `build.dir` already has the value `build`, then `classes.dir` receives `build/classes`, `reports.dir` receives `build/reports`, and `jar.file` receives `build/dist/hello-ant.jar`.
 
-Đây là cách tạo một cấu hình có quan hệ rõ ràng: thay đổi thư mục gốc có thể làm thay đổi nhiều đường dẫn phụ thuộc.
+This is a way to create configuration with clear relationships: changing the root directory can change many dependent paths.
 
-## 4. Khai báo property cho đường dẫn bằng location
+## 4. Declaring path properties with `location`
 
-Khi property biểu diễn đường dẫn file hoặc thư mục, Ant cung cấp thuộc tính `location`:
+When a property represents a file or directory path, Ant provides the `location` attribute:
 
 ```xml
 <property name="src.dir" location="src/main/java"/>
@@ -154,9 +154,9 @@ Khi property biểu diễn đường dẫn file hoặc thư mục, Ant cung cấ
 <property name="classes.dir" location="${build.dir}/classes"/>
 ```
 
-`location` biểu diễn vị trí file hoặc thư mục. Đường dẫn tương đối được phân giải theo project basedir và giá trị được chuẩn hóa thành đường dẫn tuyệt đối. Điều này hữu ích khi task cần một vị trí file rõ ràng.
+`location` represents a file or directory location. Relative paths are resolved against the project's `basedir`, and the value is normalized into an absolute path. This is useful when a task requires an explicit file location.
 
-Ví dụ:
+Example:
 
 ```xml
 <project name="hello-ant" basedir=".">
@@ -170,44 +170,44 @@ Ví dụ:
 </project>
 ```
 
-Nếu project nằm tại `/workspace/hello-ant`, các property được khai báo bằng `location` sẽ biểu diễn các vị trí tương ứng dưới thư mục dự án đó. Trên Windows, Ant trả về đường dẫn theo dạng phù hợp với hệ điều hành.
+If the project is located at `/workspace/hello-ant`, properties declared with `location` will represent the corresponding locations under that project directory. On Windows, Ant returns paths in the format appropriate for the operating system.
 
-### 4.1. Phân biệt value và location
+### 4.1. Distinguishing `value` and `location`
 
-Hai thuộc tính này đều có thể dùng để khai báo property nhưng ý nghĩa khác nhau:
+Both attributes can be used to declare properties, but their meanings differ:
 
-| Cách khai báo | Cách hiểu |
+| Declaration | Interpretation |
 |---|---|
-| `<property name="build.dir" value="build"/>` | Giá trị chuỗi là `build` |
-| `<property name="build.dir" location="build"/>` | Vị trí thư mục `build`, được phân giải thành đường dẫn tuyệt đối theo basedir |
+| `<property name="build.dir" value="build"/>` | The string value is `build` |
+| `<property name="build.dir" location="build"/>` | The location of directory `build`, resolved to an absolute path relative to `basedir` |
 
-Nếu task nhận một đường dẫn, `location` thường diễn đạt ý định rõ ràng hơn. Nếu property là tên môi trường, tên artifact hoặc một giá trị văn bản khác, dùng `value`.
+If a task takes a path, `location` usually expresses the intent more clearly. If a property is an environment name, artifact name, or another text value, use `value`.
 
-Không khai báo cả `value` và `location` cho cùng một property với mong muốn hai giá trị được kết hợp. Property chỉ được thiết lập một lần; khai báo thành công đầu tiên sẽ quyết định giá trị.
+Do not declare both `value` and `location` for the same property expecting the two values to be combined. A property is set only once; the first successful declaration determines the value.
 
-## 5. Thứ tự khai báo và mở rộng property
+## 5. Declaration order and property expansion
 
-Ant xử lý property theo thứ tự. Khi một property được đặt giá trị, các tham chiếu property trong giá trị đó được mở rộng dựa trên những property đã có tại thời điểm thiết lập.
+Ant processes properties in order. When a property is assigned a value, property references inside that value are expanded based on the properties that already exist at the time of assignment.
 
-Ví dụ đúng:
+Correct example:
 
 ```xml
 <property name="build.dir" value="build"/>
 <property name="classes.dir" value="${build.dir}/classes"/>
 ```
 
-`build.dir` được khai báo trước, vì vậy khi Ant thiết lập `classes.dir`, biểu thức `${build.dir}` đã có thể được thay bằng `build`.
+`build.dir` is declared first, so when Ant sets `classes.dir`, the `${build.dir}` expression can already be replaced with `build`.
 
-Nếu đảo thứ tự:
+If the order is reversed:
 
 ```xml
 <property name="classes.dir" value="${build.dir}/classes"/>
 <property name="build.dir" value="build"/>
 ```
 
-thì tại thời điểm thiết lập `classes.dir`, `build.dir` chưa có giá trị. Ant không tự động tính lại mọi property đã được thiết lập trước đó khi một property khác xuất hiện về sau. Tham chiếu chưa giải quyết có thể còn nguyên dưới dạng `${build.dir}` và dẫn đến đường dẫn hoặc tham số không như mong muốn.
+then at the time `classes.dir` is set, `build.dir` does not yet have a value. Ant does not automatically recalculate previously set properties when another property appears later. Unresolved references may remain literally as `${build.dir}` and lead to unintended paths or parameters.
 
-Vì vậy, nên khai báo theo thứ tự từ giá trị gốc đến giá trị dẫn xuất:
+Therefore, declare properties in order from base values to derived values:
 
 ```xml
 <property name="project.name" value="hello-ant"/>
@@ -216,13 +216,13 @@ Vì vậy, nên khai báo theo thứ tự từ giá trị gốc đến giá tr�
 <property name="jar.file" location="${build.dir}/dist/${project.name}.jar"/>
 ```
 
-Trong ví dụ này, các giá trị cơ sở được thiết lập trước, sau đó mới dùng chúng để xây dựng các đường dẫn cụ thể.
+In this example, the base values are set first, and then used to construct the specific paths.
 
-## 6. Property có tính bất biến: giá trị đầu tiên được giữ lại
+## 6. Property immutability: the first value set is retained
 
-Một quy tắc rất quan trọng của Ant là **property bất biến (immutable)**: khi một property đã được thiết lập, các lần khai báo sau với cùng tên sẽ không ghi đè giá trị đó.
+A very important rule in Ant is that **properties are immutable**: once a property has been set, subsequent declarations with the same name will not overwrite that value.
 
-Ví dụ:
+Example:
 
 ```xml
 <property name="environment" value="development"/>
@@ -231,19 +231,19 @@ Ví dụ:
 <echo message="Environment: ${environment}"/>
 ```
 
-Trong trường hợp này, `environment` giữ giá trị `development`, vì đó là giá trị được thiết lập đầu tiên. Dòng khai báo thứ hai không thay thế nó bằng `production`.
+In this case, `environment` retains the value `development`, because that was the first value set. The second declaration does not replace it with `production`.
 
-Tính bất biến giúp build có cấu hình ổn định trong suốt một lượt chạy. Một target không thể vô tình thay đổi property chung rồi làm các target phía sau nhận một cấu hình khác.
+Immutability ensures the build has a stable configuration throughout a run. One target cannot accidentally alter a shared property and cause subsequent targets to receive a different configuration.
 
-### 6.1. Truyền giá trị từ dòng lệnh bằng -D
+### 6.1. Passing values from the command line with `-D`
 
-Ta có thể truyền property khi gọi Ant:
+You can pass properties when invoking Ant:
 
 ```bash
 ant -Denvironment=production jar
 ```
 
-Trong buildfile:
+In the buildfile:
 
 ```xml
 <property name="environment" value="development"/>
@@ -253,16 +253,16 @@ Trong buildfile:
 </target>
 ```
 
-Giá trị do `-D` truyền vào được thiết lập trước khi buildfile xử lý các task property thông thường. Vì vậy, khai báo mặc định trong file không ghi đè được giá trị `production` từ dòng lệnh.
+Values passed via `-D` are set before the buildfile processes normal property tasks. Therefore, the default declaration in the file cannot overwrite the `production` value from the command line.
 
-Đây là mẫu thường dùng để đặt giá trị mặc định nhưng vẫn cho phép người chạy build lựa chọn cấu hình:
+This is a common pattern for setting default values while still allowing the person running the build to choose the configuration:
 
 ```xml
 <property name="environment" value="development"/>
 <property name="build.dir" value="build/${environment}"/>
 ```
 
-Chạy:
+Run:
 
 ```bash
 ant show-env
@@ -270,13 +270,13 @@ ant -Denvironment=staging show-env
 ant -Denvironment=production show-env
 ```
 
-Lần đầu dùng mặc định `development`. Hai lệnh sau dùng giá trị do người gọi truyền vào. Trong ví dụ này, property `environment` được quyết định trước khi các property phụ thuộc được thiết lập.
+The first invocation uses the default `development`. The next two commands use the values passed by the caller. In this example, the `environment` property is decided before the dependent properties are set.
 
-### 6.2. Vì sao khai báo mặc định nên đặt sau cấu hình có thể ghi đè?
+### 6.2. Why default declarations should be placed after overridable configurations
 
-Do property chỉ được thiết lập một lần, thứ tự nạp cấu hình ảnh hưởng đến khả năng cung cấp giá trị mặc định.
+Because a property is set only once, the configuration loading order affects the ability to provide defaults.
 
-Ví dụ, file `build.properties`:
+For example, a `build.properties` file:
 
 ```properties
 environment=staging
@@ -289,7 +289,7 @@ Buildfile:
 <project name="hello-ant" default="show-config">
     <property file="build.properties"/>
 
-    <!-- Chỉ đặt mặc định nếu file chưa cung cấp giá trị. -->
+    <!-- Only set defaults if the file has not provided values yet. -->
     <property name="environment" value="development"/>
     <property name="build.dir" value="build"/>
 
@@ -300,13 +300,13 @@ Buildfile:
 </project>
 ```
 
-Vì file `build.properties` được đọc trước, `environment` nhận `staging` và `build.dir` nhận `out`. Các dòng khai báo mặc định phía sau không ghi đè các giá trị đó. Nếu file không cung cấp một property, dòng mặc định tương ứng mới thiết lập nó.
+Because `build.properties` is read first, `environment` receives `staging` and `build.dir` receives `out`. The default declarations below do not overwrite those values. If the file does not provide a property, the corresponding default line sets it.
 
-## 7. Đọc property từ file cấu hình
+## 7. Reading properties from a configuration file
 
-Khi có nhiều giá trị cần thay đổi theo máy hoặc môi trường, có thể tách chúng khỏi `build.xml` và đặt trong file `.properties`.
+When many values need to vary by machine or environment, you can separate them from `build.xml` and place them in a `.properties` file.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ```text
 hello-ant/
@@ -315,7 +315,7 @@ hello-ant/
 └── src/
 ```
 
-Nội dung `build.properties`:
+Contents of `build.properties`:
 
 ```properties
 app.name=hello-ant
@@ -324,30 +324,30 @@ environment=development
 build.dir=build
 ```
 
-Nạp file bằng task `property`:
+Load the file using the `property` task:
 
 ```xml
 <property file="build.properties"/>
 ```
 
-Sau đó có thể tham chiếu:
+Then you can reference them:
 
 ```xml
 <echo message="${app.name} version ${app.version}"/>
 <mkdir dir="${build.dir}"/>
 ```
 
-Đường dẫn file tương đối trong thuộc tính `file` được phân giải theo project basedir. Nếu file nằm ở vị trí khác, hãy chỉ rõ đường dẫn phù hợp.
+A relative file path in the `file` attribute is resolved against the project's `basedir`. If the file is located elsewhere, specify the appropriate path.
 
-### 7.1. Dùng file cấu hình làm giá trị mặc định
+### 7.1. Using a configuration file with default values
 
-Một cách tổ chức thường gặp là:
+A common organization pattern is:
 
-1. Nạp file properties có thể chứa cấu hình của nhóm hoặc môi trường.
-2. Đặt các property mặc định bằng task `property` sau đó.
-3. Dùng các property đã có để khai báo đường dẫn dẫn xuất và cấu hình task.
+1. Load the properties file that may contain team or environment configuration.
+2. Set default properties using the `property` task afterward.
+3. Use the available properties to declare derived paths and configure tasks.
 
-Ví dụ:
+Example:
 
 ```xml
 <property file="build.properties"/>
@@ -357,26 +357,26 @@ Ví dụ:
 <property name="classes.dir" location="${build.dir}/classes"/>
 ```
 
-Thứ tự này tận dụng tính chất first-wins: file có thể cung cấp giá trị, còn buildfile bổ sung mặc định cho những giá trị chưa được cung cấp.
+This order leverages the first-wins behavior: the file can provide values, while the buildfile supplies defaults for any values not provided.
 
-## 8. Lấy giá trị từ biến môi trường
+## 8. Retrieving values from environment variables
 
-Ant có thể đọc các biến môi trường của hệ điều hành bằng thuộc tính `environment`:
+Ant can read operating system environment variables using the `environment` attribute:
 
 ```xml
 <property environment="env"/>
 ```
 
-Với prefix `env`, các biến môi trường được đưa vào Ant property theo dạng `env.TEN_BIEN`. Ví dụ:
+With the `env` prefix, environment variables are imported into Ant properties in the form `env.VARIABLE_NAME`. Example:
 
 ```xml
 <echo message="Java home: ${env.JAVA_HOME}"/>
 <echo message="User profile: ${env.USERPROFILE}"/>
 ```
 
-Tên biến thực tế phụ thuộc hệ điều hành. Windows thường có các biến như `JAVA_HOME`, `USERPROFILE`; Linux và macOS thường có `JAVA_HOME`, `HOME`, `USER`. Hãy dùng đúng tên biến tồn tại trong môi trường đang chạy.
+Actual variable names depend on the operating system. Windows typically has variables like `JAVA_HOME` and `USERPROFILE`; Linux and macOS typically have `JAVA_HOME`, `HOME`, and `USER`. Use the exact variable names that exist in the running environment.
 
-Lệnh kiểm tra biến môi trường ở shell:
+Commands to check environment variables in the shell:
 
 ```powershell
 # PowerShell
@@ -396,31 +396,31 @@ printf '%s\n' "$JAVA_HOME"
 printf '%s\n' "$HOME"
 ```
 
-Đọc biến môi trường không có nghĩa Ant thay đổi biến của hệ điều hành. Task `property environment="env"` chỉ đưa các giá trị môi trường hiện có vào hệ thống property của project.
+Reading environment variables does not mean Ant modifies operating system variables. The `<property environment="env"/>` task only brings existing environment values into the project's property system.
 
-## 9. Một số property có sẵn của Ant và Java
+## 9. Built-in Ant and Java properties
 
-Ant và JVM cung cấp một số property hệ thống hữu ích mà người viết build không cần tự khai báo.
+Ant and the JVM provide several useful system properties that the build author does not need to declare manually.
 
-| Property | Thông tin |
+| Property | Information |
 |---|---|
-| `basedir` | Thư mục gốc của project Ant |
-| `ant.file` | Đường dẫn buildfile đang được Ant sử dụng |
-| `ant.project.name` | Tên project được khai báo trong buildfile |
-| `ant.version` | Phiên bản Ant |
-| `ant.home` | Thư mục cài đặt Ant khi xác định được |
-| `ant.java.version` | Phiên bản Java theo cách Ant nhận diện |
-| `java.version` | Phiên bản Java runtime |
-| `java.home` | Thư mục Java home của JVM |
-| `os.name` | Tên hệ điều hành |
-| `os.arch` | Kiến trúc hệ điều hành |
-| `user.name` | Tên người dùng của tiến trình |
-| `user.home` | Thư mục home của người dùng |
-| `user.dir` | Thư mục làm việc hiện tại của JVM |
-| `file.separator` | Ký tự phân cách thư mục của hệ điều hành |
-| `path.separator` | Ký tự phân cách các phần tử trong path |
+| `basedir` | Root directory of the Ant project |
+| `ant.file` | Path to the buildfile currently being used by Ant |
+| `ant.project.name` | Project name declared in the buildfile |
+| `ant.version` | Ant version |
+| `ant.home` | Ant installation directory when determined |
+| `ant.java.version` | Java version as detected by Ant |
+| `java.version` | Java runtime version |
+| `java.home` | Java home directory of the JVM |
+| `os.name` | Operating system name |
+| `os.arch` | Operating system architecture |
+| `user.name` | Username of the process |
+| `user.home` | User's home directory |
+| `user.dir` | Current working directory of the JVM |
+| `file.separator` | Operating system directory separator character |
+| `path.separator` | Path element separator character |
 
-Ví dụ:
+Example:
 
 ```xml
 <target name="show-runtime">
@@ -432,25 +432,25 @@ Ví dụ:
 </target>
 ```
 
-Các property này giúp buildfile điều chỉnh hành vi hoặc ghi log theo môi trường. Không nên khai báo lại chúng chỉ để thay đổi giá trị; một số property được Ant hoặc JVM thiết lập sẵn và property của Ant tuân theo quy tắc first-wins.
+These properties help the buildfile adjust behavior or log environment details. You should not redeclare them just to change their values; some properties are preset by Ant or the JVM, and Ant properties follow the first-wins rule.
 
-## 10. Property trong một ví dụ buildfile hoàn chỉnh
+## 10. Properties in a complete buildfile example
 
-Ví dụ sau kết hợp property trong file, property mặc định, đường dẫn `location`, property từ dòng lệnh và tham chiếu `${...}`:
+The following example combines properties from a file, default properties, `location` paths, command-line properties, and `${...}` references:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
 <project name="hello-ant" default="jar" basedir=".">
 
-    <!-- Nạp cấu hình nếu file tồn tại. -->
+    <!-- Load configuration if the file exists. -->
     <property file="build.properties"/>
 
-    <!-- Giá trị mặc định: chỉ có tác dụng nếu chưa được thiết lập. -->
+    <!-- Default values: only take effect if not already set. -->
     <property name="app.name" value="hello-ant"/>
     <property name="app.version" value="1.0.0"/>
     <property name="build.dir" value="build"/>
 
-    <!-- Giá trị dẫn xuất được khai báo sau các giá trị gốc. -->
+    <!-- Derived values declared after base values. -->
     <property name="src.dir" location="src/main/java"/>
     <property name="classes.dir" location="${build.dir}/classes"/>
     <property name="dist.dir" location="${build.dir}/dist"/>
@@ -483,98 +483,98 @@ Ví dụ sau kết hợp property trong file, property mặc định, đường 
 </project>
 ```
 
-Giả sử `build.properties` có nội dung:
+Suppose `build.properties` has the following content:
 
 ```properties
 app.version=2.3.0
 build.dir=out
 ```
 
-Khi chạy:
+When running:
 
 ```bash
 ant show-config
 ```
 
-Ant nạp các giá trị từ file, bổ sung mặc định cho property chưa được thiết lập và in cấu hình. Khi chạy:
+Ant loads values from the file, fills in defaults for properties not yet set, and prints the configuration. When running:
 
 ```bash
 ant -Dapp.version=3.0.0 -Dbuild.dir=release jar
 ```
 
-Các user property từ dòng lệnh đã có trước khi buildfile xử lý, nên chúng được giữ lại thay cho giá trị cùng tên trong file properties. Những property dẫn xuất được thiết lập sau đó sẽ dùng các giá trị đã được quyết định này.
+The user properties from the command line already exist before the buildfile is processed, so they are retained instead of the same-named values in the properties file. Derived properties set afterward will use these resolved values.
 
-Ví dụ trên minh họa cách tổ chức cấu hình. Để build thành công, dự án phải có source Java hợp lệ; nếu cần dependency ngoài, classpath của task `javac` cũng phải được cấu hình.
+The example above illustrates how to organize configuration. To build successfully, the project must have valid Java sources; if external dependencies are required, the classpath of the `javac` task must also be configured.
 
-## 11. Lỗi thường gặp khi dùng property
+## 11. Common errors when using properties
 
-| Hiện tượng | Nguyên nhân có thể có | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Log vẫn in `${app.name}` | Property chưa được khai báo, khai báo sai tên hoặc được đặt sau thời điểm tham chiếu | Kiểm tra chính tả và thứ tự khai báo |
-| Đã khai báo giá trị mới nhưng property không đổi | Property đã được thiết lập trước đó | Tìm nơi thiết lập đầu tiên, kiểm tra `-D` và thứ tự nạp file |
-| Đường dẫn bị lặp hoặc sai thư mục | Dùng `value` như chuỗi đường dẫn hoặc tính sai basedir | Kiểm tra `location`, `basedir` và cách ghép đường dẫn |
-| File properties không được nạp | Đường dẫn `file` tương đối không tính từ thư mục dự kiến hoặc file không tồn tại | Kiểm tra basedir và đường dẫn file |
-| Biến môi trường không có giá trị | Chưa khai báo `environment` prefix hoặc tên biến không đúng | Dùng `<property environment="env"/>` và kiểm tra tên biến của OS |
-| Property từ `-D` không có tác dụng như mong muốn | Property đã được dẫn xuất trước khi tham số được áp dụng ở một cơ chế gọi khác hoặc script không truyền tham số đến Ant | Kiểm tra lệnh Ant thực tế và thứ tự thiết lập |
-| Hai tên gần giống nhưng kết quả khác nhau | Property phân biệt hoa thường | Chuẩn hóa tên property và tham chiếu |
+| Log still prints `${app.name}` | Property is undeclared, misspelled, or placed after the reference point | Check spelling and declaration order |
+| Declared a new value, but the property does not change | Property was already set earlier | Find where it was first set, check `-D` and file loading order |
+| Path is duplicated or points to the wrong directory | Used `value` as a path string or miscalculated `basedir` | Check `location`, `basedir`, and how paths are joined |
+| Properties file is not loaded | Relative `file` path is not resolved from the expected directory, or file does not exist | Check `basedir` and the file path |
+| Environment variable has no value | Missing `environment` prefix declaration or wrong variable name | Use `<property environment="env"/>` and check OS variable names |
+| `-D` property does not take effect as expected | Property was already derived before parameters were applied in another invocation mechanism, or a wrapper script did not forward arguments to Ant | Check the actual Ant command and setup order |
+| Two similar names yield different results | Properties are case-sensitive | Standardize property names and references |
 
-### 11.1. Tham chiếu chưa được định nghĩa
+### 11.1. Undefined reference
 
-Ví dụ:
+Example:
 
 ```xml
 <property name="classes.dir" value="${build.dir}/classes"/>
 <property name="build.dir" value="build"/>
 ```
 
-`build.dir` chưa có giá trị khi Ant xử lý khai báo đầu tiên. Kết quả dẫn xuất vì vậy không như mong muốn. Hãy đảo thứ tự:
+`build.dir` does not yet have a value when Ant processes the first declaration. The derived result is therefore not as intended. Reverse the order:
 
 ```xml
 <property name="build.dir" value="build"/>
 <property name="classes.dir" value="${build.dir}/classes"/>
 ```
 
-### 11.2. Muốn ghi đè property đã được thiết lập
+### 11.2. Attempting to overwrite an already-set property
 
-Ví dụ:
+Example:
 
 ```xml
 <property name="environment" value="development"/>
 <property name="environment" value="production"/>
 ```
 
-Giá trị đầu tiên vẫn được giữ. Nếu cần chọn môi trường theo lần chạy, hãy để property mặc định trong buildfile và truyền giá trị bằng `-D`:
+The first value is still retained. If you need to choose the environment per run, keep the default property in the buildfile and pass the value with `-D`:
 
 ```bash
 ant -Denvironment=production jar
 ```
 
-Đây là cách cấu hình rõ ràng, dễ ghi lại trong script và CI.
+This is a clear way to configure builds that is easy to document in scripts and CI.
 
-### 11.3. Nhầm property Ant với biến môi trường
+### 11.3. Confusing Ant properties with environment variables
 
-Khai báo:
+The declaration:
 
 ```xml
 <property name="JAVA_HOME" value="C:/tools/jdk"/>
 ```
 
-chỉ tạo property tên `JAVA_HOME` bên trong Ant project. Nó không thay đổi biến môi trường `JAVA_HOME` của hệ điều hành và cũng không cập nhật `PATH` cho terminal. Nếu cần đọc biến môi trường, dùng `environment`; nếu cần cấu hình launcher Java, hãy thiết lập môi trường bên ngoài theo đúng cách của hệ điều hành.
+only creates a property named `JAVA_HOME` inside the Ant project. It does not change the operating system's `JAVA_HOME` environment variable, nor does it update `PATH` for the terminal. If you need to read environment variables, use `environment`; if you need to configure the Java launcher, set the external environment appropriately for your operating system.
 
-## 12. Nguyên tắc tổ chức property dễ bảo trì
+## 12. Principles for organizing maintainable properties
 
-- Đặt các property cấu hình ở đầu buildfile, trước những target cần sử dụng chúng.
-- Đặt tên có ý nghĩa và nhất quán, ví dụ `src.dir`, `build.dir`, `dist.dir`, `app.version`.
-- Khai báo giá trị gốc trước, giá trị dẫn xuất sau.
-- Dùng `location` cho đường dẫn file/thư mục và `value` cho giá trị văn bản.
-- Tách cấu hình có thể thay đổi theo môi trường vào file `.properties` khi phù hợp.
-- Đặt giá trị mặc định sau khi nạp cấu hình có thể ghi đè.
-- Dùng `-Dname=value` để truyền cấu hình theo từng lần gọi Ant.
-- Nhớ rằng property là bất biến; không thiết kế target dựa trên giả định rằng khai báo sau sẽ thay thế giá trị trước.
-- Tránh đưa mật khẩu, token hoặc bí mật vào buildfile và file properties được commit. Nếu cần bí mật, dùng cơ chế secret của môi trường chạy CI và giới hạn việc in giá trị ra log.
+- Place configuration properties at the top of the buildfile, before the targets that use them.
+- Use meaningful and consistent names, such as `src.dir`, `build.dir`, `dist.dir`, and `app.version`.
+- Declare base values first, and derived values afterward.
+- Use `location` for file/directory paths and `value` for text values.
+- Separate configuration that varies by environment into `.properties` files when appropriate.
+- Place default values after loading overridable configurations.
+- Use `-Dname=value` to pass per-invocation configuration to Ant.
+- Remember that properties are immutable; do not design targets assuming a later declaration will replace an earlier value.
+- Avoid putting passwords, tokens, or secrets into buildfiles or committed properties files. If secrets are needed, use your CI runtime's secret mechanism and restrict printing values to logs.
 
-## 13. Kết luận
+## 13. Conclusion
 
-Task `property` cho phép đặt tên cho giá trị cấu hình trong Ant. Cú pháp `${property.name}` tham chiếu giá trị đó ở những thuộc tính hoặc nội dung task có hỗ trợ property expansion. Với đường dẫn, `location` giúp phân giải vị trí theo project basedir; với giá trị văn bản, `value` là lựa chọn trực tiếp. Property cũng có thể được nạp từ file, đọc từ biến môi trường hoặc truyền qua dòng lệnh bằng `-D`.
+The `property` task lets you name configuration values in Ant. The `${property.name}` syntax references those values in task attributes or content that support property expansion. For paths, `location` resolves locations against the project's `basedir`; for text values, `value` is the direct choice. Properties can also be loaded from files, read from environment variables, or passed via the command line with `-D`.
 
-Quy tắc cần nhớ nhất là property của Ant bất biến: giá trị được thiết lập đầu tiên sẽ được giữ lại. Vì thế, hãy tổ chức thứ tự khai báo từ giá trị gốc đến giá trị dẫn xuất, nạp cấu hình trước khi đặt mặc định và truyền tham số từ dòng lệnh khi cần thay đổi môi trường. Cách tổ chức này làm buildfile dễ đọc, dễ tái sử dụng và ít phát sinh lỗi cấu hình.
+The most important rule to remember is that Ant properties are immutable: the first value set is retained. Therefore, organize declarations from base values to derived values, load configurations before setting defaults, and pass command-line arguments when switching environments. This structure makes buildfiles easier to read, easier to reuse, and less prone to configuration errors.

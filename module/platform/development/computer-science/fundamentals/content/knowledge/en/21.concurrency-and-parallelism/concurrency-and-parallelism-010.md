@@ -1,210 +1,210 @@
-# Bất đồng bộ, vòng lặp sự kiện và áp lực ngược (backpressure)
+# Asynchrony, Event Loops, and Backpressure
 
-Một máy chủ có thể phải nhận hàng nghìn kết nối nhưng phần lớn thời gian của từng kết nối lại dành để **chờ mạng, ổ lưu trữ hoặc cơ sở dữ liệu**. Nếu mỗi yêu cầu đều chặn một luồng chỉ để đợi kết quả, hệ thống có thể tiêu tốn nhiều bộ nhớ và chi phí chuyển ngữ cảnh. Một giải pháp là **lập trình bất đồng bộ (asynchronous programming)**: khi một công việc chưa thể tiếp tục vì đang chờ, nó có thể **nhường quyền thực thi**, để hệ thống xử lý công việc khác.
+A server may hold thousands of open connections concurrently, yet each connection spends most of its lifetime **waiting on networks, storage, or databases**. Dedicating a blocking thread to wait on every single request consumes substantial memory and context-switching overhead. **Asynchronous programming** offers an alternative: when a task cannot proceed because it is waiting, it **yields execution control** so the runtime can advance other tasks.
 
-Bất đồng bộ không tự tạo thêm lõi CPU và cũng không biến mọi phép toán thành nhanh hơn. Khi lượng việc mới đến nhanh hơn năng lực xử lý, dù dùng coroutine, thread hay worker, một **hàng đợi không giới hạn** vẫn có thể tăng mãi, làm hết RAM và khiến độ trễ tăng. Vì vậy, thiết kế bất đồng bộ đúng cần đi cùng **áp lực ngược (backpressure)**: điều tiết tốc độ nguồn gửi hoặc giới hạn lượng việc đang tồn tại, thay vì tiếp nhận vô điều kiện.
+Asynchrony does not invent extra CPU cores or make raw arithmetic faster. Whenever new arrivals consistently outpace processing capacity—whether using coroutines, threads, or workers—an **unbounded queue** still grows endlessly, exhausting RAM and inflating latency. Sound asynchronous architecture therefore requires **backpressure**: throttling or bounding incoming work rather than admitting requests unconditionally.
 
-Bài thuộc chương **Đồng thời và song song** của **COMPUTER_SCIENCE_FUNDAMENTALS**. Nội dung nối tư duy tính toán, biểu diễn thông tin, logic, thuật toán, cấu trúc dữ liệu và độ phức tạp với hệ điều hành, mạng, cơ sở dữ liệu và các bài toán thực tế. Các ví dụ Python tập trung vào **asyncio**, song các nguyên tắc cũng áp dụng cho server, pipeline, luồng dữ liệu, message broker và hệ thống phân tán khi điều chỉnh theo hợp đồng của từng nền tảng.
+This lesson belongs to the **Concurrency and Parallelism** chapter of **COMPUTER_SCIENCE_FUNDAMENTALS**, connecting computational thinking, data representation, logic, algorithms, data structures, and complexity to operating systems, networking, databases, and real-world architectures. Python snippets focus on **`asyncio`**, while the core principles apply broadly to servers, streaming pipelines, message brokers, and distributed systems under each platform's guarantees.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **synchronous, asynchronous, concurrency, parallelism** và **non-blocking I/O**.
-2. Giải thích cấu trúc **event loop**, các tác vụ sẵn sàng, tác vụ đang chờ và những nguồn sự kiện có thể đánh thức chúng.
-3. Hiểu vai trò của **coroutine**, **Task**, **Future**, **await**, **create_task**, **gather** và **TaskGroup** trong Python.
-4. Giải thích vì sao **await không mặc nhiên làm chạy song song bằng nhiều lõi**.
-5. Nhận diện tác hại của **blocking call trong event loop**, CPU-bound workload và các đường gọi đồng bộ.
-6. Sử dụng **timeout**, **cancellation**, **Semaphore** và **bounded Queue** đúng ngữ nghĩa.
-7. Giải thích **backpressure** bằng tốc độ đến, tốc độ xử lý, kích thước hàng đợi, latency và bộ nhớ.
-8. Thiết kế pipeline **producer–consumer** có giới hạn in-flight work và chính sách dừng rõ ràng.
-9. Phân biệt **buffering, batching, throttling, rate limiting, load shedding** và backpressure.
-10. Hiểu cơ chế **drain** trên luồng ghi mạng, các giới hạn của stream buffer và những điểm cần đo.
-11. Nêu ảnh hưởng của **retry, timeout, deadline, cancellation và idempotency** trong hệ thống mạng/database.
-12. Mô tả các lỗi như task bị bỏ quên, unbounded fan-out, cancellation bị nuốt, queue join treo và shutdown không sạch.
-13. Dùng **Little's Law** để ước tính số việc đang xử lý và kiểm tra giả định hệ thống ổn định.
-14. Xác định chỉ số giám sát gồm queue depth, age, in-flight, throughput, p95/p99 và thời gian chờ.
-15. Đề xuất thiết kế phục vụ lượng truy cập lớn mà vẫn giữ giới hạn RAM, quyền tài nguyên và tính đúng dữ liệu.
+1. Distinguish **synchronous, asynchronous, concurrency, parallelism**, and **non-blocking I/O**.
+2. Explain **event loops**, ready tasks, waiting tasks, and event sources that wake them.
+3. Understand **coroutines**, **`Task`**, **`Future`**, **`await`**, **`create_task`**, **`gather`**, and **`TaskGroup`** in Python.
+4. Explain why **`await` does not automatically execute work in parallel across multiple cores**.
+5. Identify the harm of **blocking calls inside event loops**, CPU-bound loops, and synchronous SDKs.
+6. Apply **timeouts**, **cancellation**, **`Semaphore`**, and **bounded `Queue`** correctly.
+7. Analyze **backpressure** in terms of arrival rate, service rate, queue size, latency, and RAM.
+8. Design **producer–consumer** pipelines with bounded in-flight work and clean shutdown.
+9. Contrast **buffering, batching, throttling, rate limiting, load shedding**, and backpressure.
+10. Understand **`drain`** on network write streams, buffer layering, and what needs measuring.
+11. Describe the interplay of **retries, timeouts, deadlines, cancellation, and idempotency** across networks and databases.
+12. Diagnose forgotten tasks, unbounded fan-out, swallowed cancellations, hung `queue.join()`, and dirty shutdowns.
+13. Apply **Little's Law** to estimate in-flight work and verify steady-state assumptions.
+14. Select key monitoring metrics: queue depth, oldest age, in-flight count, throughput, p95/p99, and wait times.
+15. Architect high-concurrency services with bounded memory, strict resource limits, and data correctness.
 
-## 2. Bốn khái niệm dễ bị đánh đồng
+## 2. Four Frequently Confused Concepts
 
-| Khái niệm | Câu hỏi trọng tâm | Ví dụ |
+| Concept | Core Question | Example |
 | --- | --- | --- |
-| **Đồng bộ (synchronous)** | Lời gọi có phải chờ kết quả trước khi tiếp tục theo luồng điều khiển hiện tại? | Hàm đọc tệp đồng bộ |
-| **Bất đồng bộ (asynchronous)** | Công việc có thể tạm chờ và tiếp tục khi có sự kiện/kết quả? | Coroutine chờ socket |
-| **Đồng thời (concurrency)** | Có nhiều công việc cùng đang tiến triển hoặc được quản lý xen kẽ? | Event loop xử lý nhiều request |
-| **Song song (parallelism)** | Nhiều phần việc có thực sự chạy cùng thời điểm trên tài nguyên thực thi khác nhau? | Nhiều lõi CPU xử lý nhiều phép tính |
+| **Synchronous** | Must the caller wait for the result before continuing its current control flow? | Synchronous file read function |
+| **Asynchronous** | Can the task suspend while waiting and resume upon an event/completion? | Coroutine awaiting a socket |
+| **Concurrency** | Are multiple tasks making progress or interleaved over overlapping intervals? | Event loop multiplexing many requests |
+| **Parallelism** | Are multiple tasks genuinely executing simultaneously on distinct execution units? | Multiple CPU cores running computations |
 
-Một chương trình có thể **bất đồng bộ và đồng thời nhưng không thực thi Python code song song trên nhiều lõi**. Ngược lại, một chương trình có nhiều process tính toán song song có thể không sử dụng async/await.
+A program can be **asynchronous and concurrent without running Python code in parallel across cores**. Conversely, multiple parallel OS processes need not use `async/await` at all.
 
-### 2.1. Ví dụ chờ hai dịch vụ
+### 2.1. Example: Waiting on Two Services
 
-Giả sử cần kết quả từ hai dịch vụ độc lập, mỗi dịch vụ thường trả sau khoảng một giây.
+Suppose results are needed from two independent services, each taking roughly one second to reply:
 
-- Gọi đồng bộ nối tiếp: yêu cầu 1 rồi yêu cầu 2, tổng thời gian chờ có thể gần hai giây, chưa tính overhead.
-- Gửi đồng thời hai yêu cầu bất đồng bộ: thời gian chờ có thể gần thời gian của yêu cầu chậm hơn, nếu mạng/server cho phép.
+- Sequential synchronous calls: request 1 then request 2, totaling near two seconds plus overhead.
+- Concurrent asynchronous calls: overlapping wait times approach the duration of the slower service if network and servers allow.
 
-Đây là **ví dụ lý tưởng hóa**. Nếu hai yêu cầu có phụ thuộc, cùng tranh chấp giới hạn kết nối hoặc bị throttling, tổng thời gian có thể khác nhiều.
+This is an **idealized illustration**. Shared dependencies, connection caps, or server throttling can alter actual totals significantly.
 
-### 2.2. Async không tương đương multi-thread
+### 2.2. Async Is Not Equivalent to Multi-Threading
 
-Một event loop có thể chạy các coroutine trên **một OS thread**. Nó chuyển giữa công việc tại các điểm tạm dừng, thay vì yêu cầu một luồng OS cho từng kết nối.
+An event loop can multiplex coroutines on **a single OS thread**, switching tasks at suspension points instead of allocating an OS thread per connection.
 
-### 2.3. Async không đồng nghĩa non-blocking ở mọi lớp
+### 2.3. Async Does Not Mean Non-Blocking at Every Layer
 
-Một API có thể có giao diện async nhưng gọi hàm blocking bên trong; khi đó event loop vẫn có thể bị giữ lại. Cần xét **triển khai thực tế**, không chỉ tiền tố async trong tên hàm.
+An `async def` function may still invoke a blocking library internally, freezing the entire event loop. Inspect **actual I/O and CPU behavior**, not merely the `async` keyword.
 
-## 3. Vì sao các tác vụ I/O thường cần bất đồng bộ?
+## 3. Why Do I/O Tasks Benefit from Asynchrony?
 
-Một tác vụ kết nối mạng có thể làm:
-
-~~~text
-Chuẩn bị yêu cầu
-  -> Gửi dữ liệu qua socket
-  -> Chờ server xử lý
-  -> Nhận phản hồi
-  -> Giải mã và xử lý kết quả
-~~~
-
-Trong khoảng **chờ phản hồi**, CPU của ứng dụng thường không cần chạy liên tục cho riêng tác vụ đó. Thời gian có thể chiếm phần lớn độ trễ.
-
-### 3.1. Thiết kế blocking theo từng yêu cầu
+A networked request typically follows:
 
 ~~~text
-Request A: CPU 2 ms -> chờ I/O 200 ms -> CPU 3 ms
-Request B: CPU 2 ms -> chờ I/O 200 ms -> CPU 3 ms
+Prepare request
+  -> Write bytes to socket
+  -> Wait for server reply
+  -> Read response
+  -> Decode and handle result
 ~~~
 
-Nếu xử lý nối tiếp trên một luồng blocking, request B bắt đầu sau khi A hoàn tất.
+During **waiting for reply**, application CPU time is minimal compared with network latency.
 
-### 3.2. Thiết kế cho phép overlap
+### 3.1. Per-Request Blocking Design
 
 ~~~text
-Thời gian →
-A: [CPU][-------- chờ mạng --------][CPU]
-B:       [CPU][-------- chờ mạng --------][CPU]
-C:             [CPU][-------- chờ --------][CPU]
+Request A: CPU 2 ms -> I/O wait 200 ms -> CPU 3 ms
+Request B: CPU 2 ms -> I/O wait 200 ms -> CPU 3 ms
 ~~~
 
-Khi A chờ, event loop có thể chạy B hoặc C. Lợi ích là **tận dụng khoảng chờ I/O**, không phải thực thi cùng một phép toán CPU nhanh hơn.
+Processed sequentially on a single blocking thread, Request B cannot start until A finishes.
 
-### 3.3. Điều kiện để có lợi
+### 3.2. Overlapping Wait Intervals
 
-- Có nhiều tác vụ I/O có thể chờ độc lập.
-- Driver, thư viện và API có cơ chế chờ hiệu quả.
-- Tác vụ không giữ event loop quá lâu bằng mã đồng bộ.
-- Có đủ RAM, file descriptors và giới hạn kết nối phù hợp.
-- Tốc độ đầu vào không vượt quá năng lực xử lý mãi mãi.
+~~~text
+Time →
+A: [CPU][-------- network wait --------][CPU]
+B:       [CPU][-------- network wait --------][CPU]
+C:             [CPU][-------- network wait --------][CPU]
+~~~
 
-## 4. Event loop là gì?
+While A waits, the event loop runs B or C. The speedup comes from **overlapping I/O waits**, not running individual CPU steps faster.
 
-**Event loop (vòng lặp sự kiện)** là một cơ chế điều phối những công việc có thể chạy và những công việc đang chờ sự kiện.
+### 3.3. Prerequisites for Async Benefits
 
-Mô hình đơn giản:
+- Multiple I/O operations able to wait independently.
+- Drivers and libraries providing true non-blocking integration.
+- Handlers not hogging the event loop with synchronous work.
+- Sufficient RAM, file descriptors, and connection limits.
+- Long-term arrival rate staying within downstream processing capacity.
+
+## 4. What Is an Event Loop?
+
+An **event loop** schedules runnable tasks and tracks tasks suspended on pending events.
+
+Simplified model:
 
 ~~~mermaid
 flowchart TD
-    READY["Hàng công việc sẵn sàng"] --> EXEC["Chạy một đoạn công việc/callback"]
-    EXEC --> DECIDE{"Đã hoàn tất hay cần chờ?"}
-    DECIDE -->|Hoàn tất| DONE["Hoàn tất / trả kết quả"]
-    DECIDE -->|Chờ I/O/timer/Future| WAIT["Đăng ký trạng thái chờ"]
-    WAIT --> EVENT["Sự kiện sẵn sàng / Future hoàn tất"]
+    READY["Ready queue"] --> EXEC["Run task step / callback"]
+    EXEC --> DECIDE{"Completed or needs wait?"}
+    DECIDE -->|Done| DONE["Finish / return result"]
+    DECIDE -->|Await I/O / timer / Future| WAIT["Register wait state"]
+    WAIT --> EVENT["Event ready / Future resolved"]
     EVENT --> READY
-    DECIDE -->|Có thêm công việc sẵn| READY
+    DECIDE -->|More ready work| READY
 ~~~
 
-Mô hình ấy mô tả cách event loop **chọn và tiếp tục** tác vụ; không khẳng định mọi bước loop trong mọi thư viện đều có đúng một hàng FIFO và một callback cố định.
+This conceptual diagram shows how the loop **picks and resumes** tasks; individual runtimes differ in internal queues, priorities, and callback mechanisms.
 
-### 4.1. Ready và waiting
+### 4.1. Ready vs. Waiting
 
-- **Ready:** công việc đủ điều kiện tiếp tục ngay.
-- **Waiting:** công việc cần một Future, timer, khóa, dữ liệu mạng hoặc điều kiện khác trước khi chạy tiếp.
+- **Ready:** eligible to resume immediately on the loop.
+- **Waiting:** suspended pending a Future, timer, lock, network data, or another condition.
 
-### 4.2. Event loop không nhất thiết bận chờ
+### 4.2. Event Loops Need Not Busy-Spin
 
-Khi không có việc sẵn sàng, một event loop có thể dùng cơ chế chờ của OS để ngủ tới khi có I/O hoặc timer, thay vì vòng lặp CPU liên tục.
+When no tasks are ready, an event loop uses OS wait primitives to sleep until an I/O event or timer fires rather than spinning 100% CPU.
 
-### 4.3. Ai điều phối?
+### 4.3. Who Runs the Loop?
 
-Trong Python, **asyncio** cung cấp event loop, Task, Future và API đồng bộ. Trong browser, JavaScript runtime có mô hình loop, task/microtask riêng. Trong Node.js, libuv và runtime phối hợp với cơ chế I/O của OS. Các hệ thống này **không có một bộ quy tắc scheduling đồng nhất**.
+In Python, **`asyncio`** supplies the event loop, `Task`, `Future`, and sync primitives. Browsers use their JS event loops with task/microtask queues; Node.js coordinates via libuv and OS I/O. Each runtime enforces **its own scheduling rules**.
 
-## 5. Vai trò của hệ điều hành: readiness và completion
+## 5. Role of the OS: Readiness vs. Completion
 
-Để phục vụ nhiều socket, event loop thường dùng giao diện hệ điều hành thông báo **sẵn sàng cho I/O** hoặc **I/O đã hoàn tất**, tùy nền tảng.
+To monitor many sockets efficiently, event loops query the OS for **I/O readiness** or **I/O completion**, depending on platform.
 
-Các cơ chế thường gặp ở những hệ điều hành/phiên bản thích hợp:
+Common OS mechanisms:
 
-- **select/poll:** kiểm tra khả năng thực hiện I/O đối với những descriptor.
-- **epoll:** cơ chế quan sát sự kiện I/O trên Linux.
-- **kqueue:** cơ chế quan sát sự kiện trên một số hệ BSD/macOS.
-- **IOCP:** cơ chế nhận completion của những hoạt động I/O trên Windows.
-- Những API khác như **io_uring** trên Linux có mô hình riêng và không được mọi runtime dùng như nhau.
+- **`select` / `poll`:** checks descriptor readiness across sets.
+- **`epoll`:** scalable event notification on Linux.
+- **`kqueue`:** scalable event queue on BSD/macOS.
+- **`IOCP`:** completion notification for async I/O on Windows.
+- Newer interfaces like **`io_uring`** on Linux introduce distinct models not used identically by all runtimes.
 
-### 5.1. Readiness khác completion
+### 5.1. Readiness vs. Completion
 
-- **Readiness-based:** hệ thống báo socket có thể thử đọc/ghi mà không bị chặn theo hợp đồng liên quan.
-- **Completion-based:** hệ thống báo một tác vụ I/O đã hoàn tất.
+- **Readiness-based:** OS notifies that a non-blocking read/write attempt on a socket can proceed now.
+- **Completion-based:** OS notifies that an asynchronous I/O operation has already completed into/from buffers.
 
-Việc thư viện sử dụng đường nào phụ thuộc OS và event loop implementation.
+Which path is used depends on OS capabilities and loop implementation.
 
-### 5.2. Không đồng nghĩa mọi I/O đều có API non-blocking giống nhau
+### 5.2. Not All I/O Shares Identical Non-Blocking Semantics
 
-Socket network, file thông thường trên disk, pipe và thiết bị khác có các đặc điểm riêng. Không nên khẳng định mọi **read()** tệp thường đều được event loop quản lý theo cùng cơ chế non-blocking như socket.
+Network sockets, regular disk files, pipes, and devices behave differently. Never assume regular disk **`read()`** operations behave like non-blocking network sockets under `epoll`/`kqueue`.
 
-### 5.3. DMA không thay event loop
+### 5.3. DMA Does Not Replace the Event Loop
 
-DMA là cơ chế phần cứng chuyển dữ liệu. Event loop là **cơ chế điều phối phần mềm**. Chúng có thể phối hợp trong đường I/O nhưng là các khái niệm khác nhau.
+DMA handles hardware memory transfers; an event loop is **software task scheduling**. Both cooperate in the I/O stack yet exist at completely different layers.
 
-## 6. Coroutine: một công việc có thể tạm dừng
+## 6. Coroutines: Suspendable Units of Execution
 
-Trong Python:
+In Python:
 
 ~~~python
 import asyncio
 
 async def greet():
-    print("Bat dau")
+    print("Start")
     await asyncio.sleep(0.1)
-    print("Ket thuc")
+    print("End")
 
 asyncio.run(greet())
 ~~~
 
-Trong ví dụ này, hàm định nghĩa bằng **async def** là một coroutine function. Khi được gọi, nó tạo **coroutine object**; việc thực thi thực tế được event loop điều phối khi coroutine được await hoặc lên lịch thành Task.
+Defining `async def` creates a coroutine function; calling it produces a **coroutine object** scheduled only once awaited or wrapped in a `Task`.
 
-### 6.1. Ý nghĩa của await
+### 6.1. What `await` Means
 
-**await** lấy kết quả của một awaitable theo hợp đồng của Python, đồng thời **có khả năng** tạm dừng coroutine hiện tại nếu kết quả chưa sẵn sàng.
+**`await`** retrieves the result of an awaitable per Python's protocol, and **may** yield control if the awaited result is not ready yet.
 
-Không được kết luận **mỗi await chắc chắn nhường điều khiển**: một awaitable đã hoàn tất có thể trả kết quả ngay mà không cần event loop chuyển sang tác vụ khác.
+Never assume **every `await` always yields**: if the awaited object is already completed, execution can continue immediately without switching tasks.
 
-### 6.2. Một coroutine không tự chạy chỉ vì được tạo
+### 6.2. Calling a Coroutine Does Not Run It Automatically
 
 ~~~python
 async def work():
-    print("Chay cong viec")
+    print("Running work")
 
 coroutine = work()
-# Chỉ tạo coroutine object, chưa tự thực thi thân hàm.
+# Only creates the coroutine object; body has not executed yet.
 ~~~
 
-Nếu không được await hoặc lên lịch đúng cách, công việc có thể không chạy; tùy trường hợp còn có cảnh báo coroutine chưa được await.
+Without awaiting or scheduling it, the body never runs—and Python commonly emits an unawaited-coroutine warning.
 
-### 6.3. Cơ chế tiếp tục
+### 6.3. Resumption State
 
-Khi coroutine tạm dừng, runtime giữ trạng thái cần thiết: vị trí tiếp tục, dữ liệu cục bộ và các awaitable liên quan. Không nên hình dung một coroutine đang chờ phải chiếm một OS thread riêng để giữ toàn bộ native stack.
+While suspended, the runtime retains the coroutine's instruction pointer, locals, and pending awaitable—avoiding allocating a dedicated native OS thread stack for every waiting coroutine.
 
-## 7. Task: coroutine được lên lịch
+## 7. `Task`: A Scheduled Coroutine
 
-**asyncio.Task** bao bọc một coroutine để event loop lên lịch tiến triển của nó.
+**`asyncio.Task`** wraps a coroutine so the event loop drives its progress concurrently.
 
 ~~~python
 import asyncio
 
 async def worker(name, delay):
-    print("Bat dau:", name)
+    print("Start:", name)
     await asyncio.sleep(delay)
-    print("Xong:", name)
+    print("Done:", name)
     return name
 
 async def main():
@@ -218,31 +218,31 @@ async def main():
 asyncio.run(main())
 ~~~
 
-Mặc dù **await first** xuất hiện trước **await second**, cả hai Task đã được tạo trước đó, nên công việc B có thể hoàn tất trước A.
+Even though `await first` appears before `await second`, both tasks were already scheduled by `create_task`, allowing B to complete before A.
 
-### 7.1. Task khác lời gọi hàm đồng bộ
+### 7.1. Tasks vs. Synchronous Function Calls
 
-- Gọi hàm sync: thực thi theo đường gọi hiện tại cho tới khi trả hoặc phát sinh exception.
-- Tạo Task: lên lịch coroutine, rồi tác vụ có thể chạy xen kẽ với các Task khác ở những thời điểm tạm dừng.
+- Synchronous call: executes immediately along the current call stack until return or exception.
+- Creating a `Task`: schedules the coroutine on the loop so it interleaves with peers across suspension points.
 
-### 7.2. Không tạo Task rồi bỏ quên
+### 7.2. Never Fire-and-Forget Tasks Unmonitored
 
-Một Task được tạo nhưng không ai theo dõi có thể:
+Unawaited background tasks can:
 
-- Phát sinh ngoại lệ không được xử lý đúng.
-- Bị hủy khi scope/application kết thúc.
-- Tiêu tốn tài nguyên vì không có chính sách vòng đời.
-- Khiến shutdown phải xử lý công việc dang dở.
+- Drop unhandled exceptions silently.
+- Get abruptly cancelled on scope/application teardown.
+- Leak unbounded RAM without lifecycle limits.
+- Leave work half-finished at shutdown.
 
-**Tạo Task cần đi cùng cách chờ hoàn tất, thu kết quả, hủy hoặc chuyển quyền sở hữu rõ ràng.**
+**Task creation requires clear ownership for awaiting, harvesting errors, cancelling, or cleanup.**
 
-### 7.3. Event loop không phải lịch công bằng tuyệt đối
+### 7.3. Event Loops Are Not Preemptively Fair
 
-Một coroutine chạy CPU liên tục mà không tạm dừng có thể giữ event loop, khiến Task khác không tiến triển. Không nên coi một số lượng Task lớn là bằng chứng scheduler sẽ chia CPU đều.
+A coroutine executing uninterrupted CPU loops never yields control, starving every other task on that loop. Many tasks never guarantee fair CPU sharing unless tasks cooperate at suspension points.
 
-## 8. Async I/O overlap so với nối tiếp
+## 8. Overlapping Async I/O vs. Sequential Execution
 
-Đoạn mã sau dùng timer để minh họa **khoảng chờ**, không nhằm benchmark mạng thật.
+This code uses timers to illustrate **wait overlapping**, not real network throughput.
 
 ~~~python
 import asyncio
@@ -273,24 +273,24 @@ async def main():
 asyncio.run(main())
 ~~~
 
-Thời gian lý tưởng hóa có thể gần:
+Ideal elapsed times:
 
-- Sequential: khoảng **0,4 giây**.
-- Concurrent: khoảng **0,2 giây**.
+- Sequential: roughly **0.4 seconds**.
+- Concurrent: roughly **0.2 seconds**.
 
-Số thực tế chịu tác động của timer granularity, scheduler và tải máy.
+Real timings depend on timer resolution, scheduler overhead, and system load.
 
-### 8.1. Vì sao gather tạo overlap?
+### 8.1. Why `gather` Overlaps Execution
 
-**gather** sắp xếp các awaitable để có thể cùng tiến triển; khi một coroutine đang chờ sleep, coroutine còn lại có thể tiến triển.
+`gather` schedules all passed awaitables concurrently; while one sleeps, others advance.
 
-### 8.2. Không tự tăng tốc CPU-bound
+### 8.2. No Automatic Speedup for CPU-Bound Loops
 
-Nếu hai hàm đều có vòng lặp tính toán thuần Python dài không await, gather không biến chúng thành hai phép tính đồng thời trên hai lõi.
+If two functions run long pure-Python computation loops without `await`, `gather` runs them back-to-back on the loop thread—not in parallel across CPU cores.
 
-## 9. Await không phải một phép tạo luồng
+## 9. `await` Does Not Spawn Parallel Threads
 
-Ví dụ:
+Example:
 
 ~~~python
 async def compute():
@@ -300,34 +300,34 @@ async def compute():
     return total
 ~~~
 
-Dù được khai báo **async def**, phần vòng lặp vẫn là tính toán đồng bộ trong coroutine. Khi bắt đầu thực hiện, nó không có điểm await, nên có thể chiếm event loop tới khi kết thúc.
+Despite `async def`, the loop has zero suspension points and hogs the event loop until finished.
 
-### 9.1. Các giải pháp cho CPU-bound
+### 9.1. Handling CPU-Bound Work
 
-- Dùng thuật toán tốt hơn.
-- Sử dụng thư viện native có khả năng thực thi hiệu quả.
-- Dùng **process pool** cho một số loại công việc Python CPU-bound, có cân nhắc chi phí truyền dữ liệu.
-- Dùng thread pool cho những API sync/I/O hoặc code native có đặc tính thích hợp.
-- Thiết kế worker bên ngoài khi công việc nặng và cần cách ly.
+- Improve the algorithm.
+- Use optimized native extensions releasing the GIL where appropriate.
+- Offload pure-Python CPU work to a **process pool**, accounting for IPC overhead.
+- Use thread pools for blocking sync APIs or GIL-releasing native routines.
+- Isolate heavy compute in dedicated worker services.
 
-### 9.2. Vì sao chỉ thêm await asyncio.sleep(0) chưa đủ?
+### 9.2. Adding `await asyncio.sleep(0)` Alone Is Insufficient
 
-Thêm **await asyncio.sleep(0)** có thể cho phép Task khác chạy, nhưng **không làm tổng số phép toán biến mất** và không tạo song song CPU thực sự trên một event loop một thread. Nó cũng có chi phí điều phối.
+Inserting `await asyncio.sleep(0)` yields periodically so other tasks get turns, yet **total CPU operations remain identical** and a single-threaded loop still gains no multi-core parallelism while paying extra scheduling overhead.
 
-### 9.3. Phải kiểm soát concurrency của worker
+### 9.3. Always Bound Worker Concurrency
 
-Chuyển 10.000 phép tính nặng sang một executor không có nghĩa máy xử lý 10.000 phép tính đồng thời hiệu quả. Pool thường có số worker hữu hạn và queue chờ; cần xét RAM, CPU quota và backpressure.
+Offloading 10,000 heavy tasks to an executor does not run 10,000 simultaneously efficiently. Executors use bounded workers and queues—manage RAM, CPU quotas, and backpressure.
 
-## 10. Blocking call trong event loop
+## 10. Blocking Calls Inside the Event Loop
 
-Một lỗi phổ biến:
+Classic mistake:
 
 ~~~python
 import asyncio
 import time
 
 async def bad_task():
-    time.sleep(2)  # Chặn OS thread hiện tại.
+    time.sleep(2)  # Blocks the event loop's OS thread.
     return "done"
 
 async def main():
@@ -336,13 +336,13 @@ async def main():
 asyncio.run(main())
 ~~~
 
-Mỗi **time.sleep(2)** chặn thread đang chạy event loop. Với hai Task này, tổng thời gian có thể gần bốn giây thay vì overlap như **asyncio.sleep(2)**.
+Each `time.sleep(2)` blocks the thread driving the event loop, totaling near four seconds instead of overlapping like `asyncio.sleep(2)`.
 
-### 10.1. Vì sao không dùng time.sleep trong coroutine?
+### 10.1. Why Avoid `time.sleep` in Coroutines?
 
-**time.sleep** không đăng ký một timer để coroutine tạm dừng hợp tác; nó khóa thread thực thi trong thời gian ngủ.
+`time.sleep` halts the OS thread directly instead of registering a cooperative timer with the event loop.
 
-### 10.2. Ví dụ dùng asyncio.sleep
+### 10.2. Using `asyncio.sleep` Instead
 
 ~~~python
 async def good_task():
@@ -350,21 +350,21 @@ async def good_task():
     return "done"
 ~~~
 
-Khi await timer, coroutine có thể tạm chờ để Task khác được chạy.
+Awaiting the loop timer suspends just this coroutine so peers continue running.
 
-### 10.3. Blocking không chỉ là sleep
+### 10.3. Blocking Is Not Just `sleep`
 
-- Đọc socket đồng bộ.
-- Gọi SDK database đồng bộ chờ server.
-- Phân tích dữ liệu lớn thuần CPU.
-- Mở và xử lý file khổng lồ bằng API đồng bộ.
-- Dùng lock của thread sai cách trong coroutine.
+- Synchronous socket reads/writes.
+- Synchronous database drivers waiting on server replies.
+- Large CPU-bound JSON/compression/parsing loops.
+- Huge synchronous disk file I/O.
+- Using blocking thread locks directly inside coroutines.
 
-Đây là lý do cần kiểm tra **toàn bộ đường gọi I/O**, không chỉ tên hàm cấp ngoài.
+Audit the **entire call stack**, not just top-level signatures.
 
-## 11. to_thread: tích hợp lời gọi đồng bộ khi phù hợp
+## 11. `to_thread`: Integrating Synchronous Calls When Appropriate
 
-Python hỗ trợ **asyncio.to_thread** để chạy một hàm đồng bộ trong một thread riêng theo cơ chế executor.
+Python provides **`asyncio.to_thread`** to offload blocking synchronous functions to a thread executor.
 
 ~~~python
 import asyncio
@@ -372,7 +372,7 @@ import time
 
 def blocking_io():
     time.sleep(0.2)
-    return "ket qua I/O"
+    return "I/O result"
 
 async def main():
     result = await asyncio.to_thread(blocking_io)
@@ -381,32 +381,32 @@ async def main():
 asyncio.run(main())
 ~~~
 
-### 11.1. Khi nào có ích?
+### 11.1. When Is It Useful?
 
-Một số API đồng bộ chờ I/O nhưng chưa có phiên bản async có thể được đưa khỏi event loop để tránh chặn các coroutine khác.
+Legacy synchronous I/O libraries lacking async versions can be moved off the loop thread to keep other coroutines responsive.
 
-### 11.2. Giới hạn
+### 11.2. Limitations
 
-- Việc gọi **to_thread** không tự cho concurrency vô hạn; executor có giới hạn và chi phí.
-- Thread không tự an toàn khi cùng sửa dữ liệu.
-- Trong CPython truyền thống có GIL, nó thường **không làm CPU-bound Python thuần tăng tốc nhiều lõi** theo cách trực tiếp.
-- **Hủy coroutine đang await to_thread** không mặc nhiên dừng được hàm đã chạy trong OS thread; cần cơ chế hủy hợp tác ở cấp công việc.
+- `to_thread` does not offer infinite concurrency; thread pools have finite limits and overhead.
+- Shared data accessed across threads still requires proper synchronization.
+- Under standard GIL-enabled CPython, pure-Python CPU work inside `to_thread` rarely scales across CPU cores.
+- **Cancelling the awaiting coroutine** does not automatically abort the function running inside the worker thread; build cooperative cancellation if needed.
 
-### 11.3. File I/O cũng có nhiều con đường
+### 11.3. File I/O Paths Vary
 
-Đọc tệp thông thường bằng API sync có thể có thời gian chờ do OS. Một thư viện async file có thể dùng executor hoặc cơ chế platform-specific. Không suy rằng mọi lệnh **await read_file** dùng socket readiness hoặc DMA theo cùng cách.
+Regular disk reads via synchronous OS syscalls can still block OS threads. Async file libraries often offload to thread pools or platform APIs—never assume `await read_file` works identically to socket readiness.
 
-## 12. create_task, gather và TaskGroup: vòng đời quan trọng
+## 12. `create_task`, `gather`, and `TaskGroup`: Lifecycle Matters
 
-Ba công cụ phục vụ những mục đích liên quan nhưng không đồng nhất.
+Three tools serve related yet distinct roles:
 
-| Công cụ | Ý nghĩa điển hình | Cần lưu ý |
+| Construct | Typical Purpose | Key Caveat |
 | --- | --- | --- |
-| **create_task(coro)** | Đặt một coroutine thành Task được lên lịch | Người tạo cần quản lý vòng đời Task |
-| **gather(...)** | Chờ nhiều awaitable, gom kết quả theo thứ tự đầu vào | Hành vi ngoại lệ/hủy cần hiểu theo API |
-| **TaskGroup** | Nhóm task có vòng đời cấu trúc trong một scope | Nếu một task thất bại không do hủy, nhóm xử lý hủy task còn lại theo hợp đồng |
+| **`create_task(coro)`** | Schedules a coroutine onto the loop | Caller owns awaiting, errors, and cancellation |
+| **`gather(...)`** | Awaits multiple awaitables returning results in input order | Exception and sibling cancellation depend on flags and API |
+| **`TaskGroup`** | Structured lifetime scope owning child tasks | Non-cancellation error in one child triggers group cleanup/cancellation |
 
-### 12.1. gather trả kết quả theo thứ tự nào?
+### 12.1. `gather` Preserves Input Order
 
 ~~~python
 import asyncio
@@ -425,13 +425,13 @@ async def main():
 asyncio.run(main())
 ~~~
 
-Kết quả **theo thứ tự awaitable đầu vào**, không theo thời điểm hoàn tất.
+Results match **input argument order**, not completion order.
 
-### 12.2. gather và ngoại lệ
+### 12.2. `gather` and Exceptions
 
-Với cấu hình mặc định, khi một awaitable gây exception, **gather** có thể chuyển exception cho người await mà **không tự hủy tất cả awaitable khác như mô hình TaskGroup**. Không dùng gather như một bảo đảm mọi sibling đều hoàn tất/hủy khi một task lỗi nếu chưa xử lý chính sách.
+By default, when one awaitable raises, `gather` propagates that exception to the caller **without cancelling remaining sibling tasks automatically like `TaskGroup`**. Do not rely on `gather` alone for sibling cleanup unless explicitly handled.
 
-### 12.3. TaskGroup trong Python 3.11+
+### 12.3. `TaskGroup` in Python 3.11+
 
 ~~~python
 import asyncio
@@ -445,58 +445,58 @@ async def main():
         a = group.create_task(fetch_item("a"))
         b = group.create_task(fetch_item("b"))
 
-    # Ra khỏi context: các task trong nhóm đã hoàn tất thành công.
+    # Leaving context guarantees all group tasks succeeded.
     print(a.result(), b.result())
 
 asyncio.run(main())
 ~~~
 
-Nếu một child task gặp lỗi không phải cancellation, **TaskGroup** sẽ xử lý các task còn lại theo hợp đồng và báo lỗi nhóm phù hợp. Đây là dạng **structured concurrency**: scope bao quanh sở hữu vòng đời các tác vụ con.
+If any child fails with a non-cancellation exception, **`TaskGroup`** cancels siblings and raises an exception group cleanly. This embodies **structured concurrency**: the enclosing scope owns child lifetimes.
 
-## 13. Structured concurrency: không để công việc thất lạc
+## 13. Structured Concurrency: Never Orphan Background Work
 
-Một lỗi kiến trúc là cho phép một request tạo hàng loạt task nhưng **không còn người chịu trách nhiệm** chờ/hủy chúng.
+A common anti-pattern spawns unowned tasks inside a request handler:
 
 ~~~text
-Request bắt đầu
-  ├── tạo Task A
-  ├── tạo Task B
-  └── trả response ngay
-        Task A/B vẫn tiếp tục không có chính sách owner
+Request starts
+  ├── spawns Task A
+  ├── spawns Task B
+  └── returns HTTP response immediately
+        Tasks A/B continue running with no lifecycle owner
 ~~~
 
-Nếu nghiệp vụ cần A và B hoàn tất trước response, hành vi trên không đúng.
+If business correctness requires A and B to finish before replying, that design fails.
 
-### 13.1. Quy tắc sở hữu
+### 13.1. Ownership Questions
 
-Một phạm vi xử lý nên biết:
+Every task scope must know:
 
-- Những task con nào thuộc nó.
-- Khi nào được coi hoàn tất.
-- Nếu một task lỗi thì task khác cần tiếp tục hay hủy?
-- Khi client ngắt hoặc request timeout thì điều gì xảy ra?
-- Ai ghi log/thu exception?
-- Khi ứng dụng shutdown thì hủy và chờ thế nào?
+- Which child tasks belong to it?
+- When is the scope considered complete?
+- If one child fails, should peers continue or cancel?
+- What happens on client disconnect or request timeout?
+- Who captures logs and unhandled exceptions?
+- How are tasks cancelled and drained on shutdown?
 
-### 13.2. Tác vụ nền có thể hợp lệ
+### 13.2. When Background Tasks Are Valid
 
-Có những tác vụ sống lâu hơn request, như worker gửi email. Nhưng khi đó cần **chuyển ownership rõ ràng** cho một worker/service/supervisor có queue bền vững, chứ không chỉ gọi create_task rồi bỏ đó.
+Work outliving a request (like sending confirmation emails) is valid only when **ownership transfers explicitly** to a supervised worker or durable queue—not an untracked `create_task`.
 
-### 13.3. Cách tính kết quả không phải chính sách giao dịch
+### 13.3. Task Lifetimes Are Not DB Transactions
 
-TaskGroup quản lý task lifecycle trong một event loop, không tự làm một chuỗi cập nhật database hoặc gửi email trở thành **atomic transaction**.
+`TaskGroup` scopes coroutine lifecycles in one event loop; it does not turn a chain of DB updates and email sends into an **atomic transaction**.
 
-## 14. Cancellation: hủy là một yêu cầu hợp tác
+## 14. Cancellation Is Cooperative
 
-Một Task có thể bị yêu cầu hủy:
+Request cancellation via:
 
 ~~~python
 task.cancel()
 ~~~
 
-Trong asyncio, cơ chế hủy thường đưa **CancelledError** vào coroutine ở thời điểm phù hợp khi nó tiến triển, thường gần một điểm await. Đây là **cancellation hợp tác**, không giống kết thúc một OS process cưỡng bức.
+In `asyncio`, cancellation injects **`CancelledError`** into the coroutine when it resumes—usually at an `await` point. It is **cooperative**, unlike killing an OS process.
 
-### 14.1. Dọn tài nguyên bằng finally
+### 14.1. Cleanup via `finally`
 
 ~~~python
 import asyncio
@@ -506,7 +506,7 @@ async def background():
         while True:
             await asyncio.sleep(1)
     finally:
-        print("Don dep tai nguyen")
+        print("Cleaning up resources")
 
 async def main():
     task = asyncio.create_task(background())
@@ -515,28 +515,28 @@ async def main():
     try:
         await task
     except asyncio.CancelledError:
-        print("Da xac nhan huy")
+        print("Confirmed cancelled")
 
 asyncio.run(main())
 ~~~
 
-### 14.2. Không nuốt CancelledError tùy tiện
+### 14.2. Never Swallow `CancelledError` Carelessly
 
-Một coroutine bắt rồi **bỏ qua** cancellation có thể khiến timeout, TaskGroup và shutdown không hoạt động như mong đợi. Khi xử lý dọn dẹp, thông thường nên **cho cancellation được truyền tiếp**.
+Catching and discarding cancellation breaks timeouts, `TaskGroup`, and graceful shutdown. After running cleanup, **re-raise `CancelledError`** normally.
 
-### 14.3. finally không bảo đảm mọi hoàn cảnh
+### 14.3. `finally` Is Not Guaranteed Under Hard Kills
 
-Nếu tiến trình bị kill ở mức OS hoặc mất điện, Python không có cơ hội chạy cleanup. Dữ liệu quan trọng cần cơ chế phục hồi qua transaction, log và quy trình khởi động lại.
+If the OS kills the process (`SIGKILL`) or power fails, `finally` never runs. Durable state requires transactions, logs, and crash recovery.
 
-### 14.4. Không giả định task chưa từng chạy
+### 14.4. Never Assume a Cancelled Task Did Nothing
 
-Một Task có thể đã thực hiện một phần I/O hoặc ghi DB trước khi bị hủy. **Cancellation không hoàn tác những tác dụng phụ đã hoàn tất**.
+A task may have completed partial I/O or committed a DB write prior to cancellation. **Cancellation does not undo completed external side effects.**
 
-## 15. Timeout và deadline
+## 15. Timeouts and Deadlines
 
-**Timeout** giới hạn thời gian chờ một thao tác theo cách đo đã định. **Deadline** là mốc thời gian mà toàn bộ tác vụ cần đáp ứng.
+A **timeout** bounds waiting on a single operation. A **deadline** specifies the absolute time bound for the entire request workflow.
 
-Trong Python 3.11+:
+In Python 3.11+:
 
 ~~~python
 import asyncio
@@ -550,32 +550,32 @@ async def main():
         async with asyncio.timeout(0.2):
             return await slow_call()
     except TimeoutError:
-        return "qua han"
+        return "timed out"
 
-print(asyncio.run(main()))  # qua han
+print(asyncio.run(main()))  # timed out
 ~~~
 
-### 15.1. Timeout không tự dừng mọi I/O ngoài hệ thống
+### 15.1. Local Timeouts Do Not Automatically Abort Remote Execution
 
-Ngay cả khi Task của ứng dụng bị hủy, server bên ngoài có thể **đã nhận và xử lý** yêu cầu. Một lệnh thanh toán hoặc ghi database không tự bị rollback chỉ vì caller hết timeout.
+Cancelling the waiting task locally does not stop a remote server that already received and processed the request. Payments or DB commits do not auto-rollback on caller timeout.
 
-### 15.2. Truyền deadline theo toàn bộ chuỗi
+### 15.2. Propagate Remaining Budgets End-to-End
 
-Nếu request có ngân sách 2 giây mà từng bước độc lập đều được phép chờ 2 giây:
+With a 2-second budget where each stage uses an independent 2-second timeout:
 
 ~~~text
-Xác thực 2 s + DB 2 s + mạng 2 s → tổng tới 6 s
+Auth 2s + DB 2s + Network 2s → up to 6s total
 ~~~
 
-Để giữ ngân sách chung, nên truyền **deadline còn lại** tới các bước theo khả năng của framework.
+Pass the **remaining deadline** down the call chain where frameworks support it.
 
-### 15.3. Timeout quá ngắn tạo retry storm
+### 15.3. Over-Aggressive Timeouts Spark Retry Storms
 
-Nếu timeout đặt thấp hơn p95 bình thường, nhiều yêu cầu bị coi thất bại rồi retry, tăng thêm tải đúng lúc hệ thống quá chậm. Cần cân nhắc **độ trễ thực, retry budget, exponential backoff và jitter**.
+Timeouts tighter than normal p95 cause healthy requests to time out and retry, multiplying traffic right when latency degrades. Pair realistic timeouts with **retry budgets, exponential backoff, and jitter**.
 
-## 16. Semaphore: giới hạn số thao tác đồng thời
+## 16. `Semaphore`: Bounding Concurrent Execution Slots
 
-**Semaphore** là một công cụ quản lý số quyền tham gia (permits). Trong asyncio:
+A **semaphore** controls concurrent access permits. In `asyncio`:
 
 ~~~python
 import asyncio
@@ -595,87 +595,87 @@ async def main():
 asyncio.run(main())
 ~~~
 
-Tại một thời điểm, tối đa **ba** coroutine trong ví dụ giữ permit và thực hiện vùng I/O được bảo vệ.
+At most **three** coroutines enter the protected I/O block concurrently.
 
-### 16.1. Vì sao cần giới hạn?
+### 16.1. Why Bound Concurrency?
 
-Nếu mỗi yêu cầu cần kết nối DB hoặc mở socket, tạo quá nhiều yêu cầu in-flight có thể gây:
+Without limits, massive fan-out causes:
 
-- Cạn pool kết nối.
-- Cạn file descriptors.
-- Tăng bộ nhớ cho request/response.
-- Làm quá tải dịch vụ đích.
-- Tăng tỷ lệ lỗi và timeout.
+- Exhausted DB connection pools.
+- Exhausted OS file descriptors.
+- Memory spikes from concurrent buffers.
+- Overloaded downstream services.
+- Rising error and timeout rates.
 
-### 16.2. Một điểm tinh tế
+### 16.2. Subtle Limitation
 
-Ví dụ trên tạo **10 coroutine/gather awaitables** rồi dùng semaphore giới hạn số **được vào vùng xử lý**. Nếu thay 10 bằng **10 triệu**, danh sách task/coroutine chờ permit vẫn có thể rất lớn.
+That example creates **10 coroutine/gather tasks upfront**, then lets the semaphore gate execution inside the block. With **10 million** items, holding 10 million waiting task objects still crashes RAM.
 
-**Semaphore không tự giới hạn số lượng task được tạo.** Với đầu vào rất lớn, cần **bounded queue** hoặc cơ chế sinh công việc theo từng đợt.
+**Semaphores do not bound task creation.** For massive inputs, pair bounded queues with fixed workers or lazy batch generation.
 
-### 16.3. Semaphore không phải mutex dữ liệu
+### 16.3. A Semaphore Is Not a Data Mutex
 
-Semaphore(3) cho phép ba tác vụ vào cùng lúc, nên không bảo vệ một biến như một critical section cần đúng một chủ sở hữu. Dùng **Lock** hoặc thiết kế khác khi cần mutual exclusion.
+`Semaphore(3)` admits three tasks simultaneously, so it never protects shared mutable state requiring exclusive access. Use **`asyncio.Lock`** for mutual exclusion.
 
-## 17. Hàng đợi vô hạn: từ chậm thành sập hệ thống
+## 17. Unbounded Queues: Turning Slowness into Outages
 
-Giả sử producer tạo **200 yêu cầu/giây** nhưng consumer chỉ xử lý ổn định **150 yêu cầu/giây**.
+Suppose producers emit **200 requests/sec** while consumers sustain **150 requests/sec**.
 
 ~~~text
-Tốc độ đến λ = 200 / s
-Năng lực xử lý μ = 150 / s
-Chênh lệch   =  50 / s
+Arrival rate   λ = 200 / s
+Service rate   μ = 150 / s
+Excess           =  50 / s
 ~~~
 
-Nếu mọi yêu cầu đều được nhận và lưu vào một queue không có giới hạn, lượng việc chờ có xu hướng tăng khoảng **50 yêu cầu mỗi giây** trong mô hình tốc độ ổn định đơn giản.
+Admitting every request into an unbounded queue grows backlog by roughly **50 requests per second** under constant rates.
 
-Sau 60 giây, có thể xuất hiện khoảng **3.000 công việc tồn đọng**, trước khi xét các dao động thực tế.
+Within 60 seconds, roughly **3,000 queued jobs** accumulate before factoring in bursts or failures.
 
-### 17.1. Hàng đợi lớn tạo những tác động nào?
+### 17.1. Effects of Massive Queues
 
-- RAM tăng do payload và trạng thái task.
-- Những yêu cầu mới phải chờ lâu.
-- Timeout tăng.
-- Client retry làm tốc độ đến tăng thêm.
-- Hệ thống có thể vượt giới hạn memory hoặc connection pool.
-- Khi downstream phục hồi, backlog quá lớn kéo dài thời gian phục hồi.
+- RAM swells with payloads and task frames.
+- Wait latency climbs for every incoming request.
+- Client timeouts surge.
+- Retries inflate arrival rate further.
+- Memory limits or connection pools collapse.
+- Even after downstream recovers, draining huge backlogs delays recovery.
 
-### 17.2. Async chỉ giúp overlap, không tạo năng lực vô hạn
+### 17.2. Async Overlaps I/O Without Creating Infinite Capacity
 
-Một server dùng event loop có thể nhận kết nối hiệu quả, nhưng CPU, database và mạng vẫn có throughput hữu hạn.
+An event loop accepts sockets cheaply, yet CPU, DBs, and networks remain finite.
 
-**Nếu tốc độ đến vượt tốc độ xử lý trong thời gian dài, không có cách scheduling nào tự làm hàng đợi hữu hạn mà vẫn nhận vô điều kiện mọi công việc.**
+**When sustained arrivals exceed processing rate, no scheduling algorithm can keep queues bounded while admitting unconditionally.**
 
-## 18. Backpressure: định nghĩa và bản chất
+## 18. Backpressure: Definition and Essence
 
-**Áp lực ngược (backpressure)** là cơ chế khiến phía upstream **giảm tốc độ, chờ hoặc thay đổi cách phát công việc** khi downstream không còn đủ năng lực tiếp nhận theo các giới hạn đã đặt.
+**Backpressure** forces upstream sources to **slow down, suspend, or shed traffic** when downstream hits configured capacity limits.
 
 ~~~mermaid
 flowchart LR
-    PRODUCER["Producer: sinh yêu cầu"] --> QUEUE["Queue hữu hạn"]
-    QUEUE --> CONSUMER["Consumer: xử lý"]
-    QUEUE -. "Đầy: upstream phải chờ/giảm tốc" .-> PRODUCER
+    PRODUCER["Producer: generates requests"] --> QUEUE["Bounded queue"]
+    QUEUE --> CONSUMER["Consumer: processes"]
+    QUEUE -. "Full: upstream must wait/throttle" .-> PRODUCER
 ~~~
 
-### 18.1. Mục tiêu
+### 18.1. Goals
 
-- Giữ **lượng việc đang chờ** trong giới hạn.
-- Tránh tăng RAM vô hạn.
-- Ổn định độ trễ trong phạm vi có thể quản lý.
-- Cho phép downstream xử lý theo năng lực thực.
-- Làm rõ chính sách đối với công việc vượt năng lực.
+- Keep **pending work** strictly bounded.
+- Prevent unbounded RAM growth.
+- Stabilize latency within manageable ranges.
+- Let downstream work at sustainable capacity.
+- Make overload rejection policies explicit.
 
-### 18.2. Không phải mọi hệ thống đều có thể chặn producer
+### 18.2. Not Every Source Can Be Blocked
 
-Nếu upstream là một thiết bị hoặc nguồn sự kiện không thể dừng, hệ thống cần chính sách **drop, sample, spill to disk, reject hoặc điều phối lại**. Đây là bài toán đánh đổi: có thể không giữ được mọi sự kiện mà vẫn giữ giới hạn bộ nhớ và độ trễ.
+Sensors or live firehoses that cannot pause require **dropping, sampling, spilling to disk, rejecting, or rerouting**. Weigh data loss vs. memory/latency limits explicitly per business rules.
 
-### 18.3. Phải theo dõi cả upstream lẫn downstream
+### 18.3. Monitor Both Upstream and Downstream
 
-Một queue hữu hạn bảo vệ bộ nhớ cục bộ nhưng có thể chuyển áp lực sang upstream. Nếu client bị block lâu rồi timeout, chính sách retry có thể tạo tải phụ. Vì vậy cần thiết kế **end-to-end**, không chỉ thêm maxsize rồi kết luận xong.
+A local bounded queue protects local memory yet pushes waiting upstream. If blocked clients time out and retry blindly, load rises anyway. Design **end-to-end**, not with an isolated `maxsize`.
 
-## 19. Bounded Queue: công cụ backpressure cơ bản
+## 19. Bounded Queues: The Core Backpressure Primitive
 
-**asyncio.Queue(maxsize=N)** giới hạn số phần tử **đang nằm trong queue**, không trực tiếp giới hạn mọi object ở các tầng khác.
+**`asyncio.Queue(maxsize=N)`** bounds queued elements **inside that queue object**, without automatically bounding external buffers.
 
 ~~~python
 import asyncio
@@ -683,14 +683,14 @@ import asyncio
 async def producer(queue):
     for value in range(5):
         await queue.put(value)
-        print("Da gui:", value)
+        print("Sent:", value)
 
 async def consumer(queue):
     for _ in range(5):
         item = await queue.get()
         try:
             await asyncio.sleep(0.1)
-            print("Da xu ly:", item)
+            print("Processed:", item)
         finally:
             queue.task_done()
 
@@ -702,67 +702,65 @@ async def main():
 asyncio.run(main())
 ~~~
 
-### 19.1. Điều xảy ra khi queue đầy
+### 19.1. What Happens When the Queue Is Full?
 
-Khi **queue.put** được await trên queue đầy, coroutine producer có thể **tạm dừng** tới khi consumer lấy phần tử đi và có chỗ trống.
+Awaiting `queue.put` on a full queue **suspends the producer coroutine** until the consumer frees a slot—providing natural **`await`-driven backpressure**.
 
-Đó là đường **backpressure được biểu diễn bằng await**.
-
-### 19.2. Lỗi thường gặp: put_nowait không có chính sách
+### 19.2. Pitfall: `put_nowait` Without a Policy
 
 ~~~python
 queue.put_nowait(item)
 ~~~
 
-Khi queue đầy, thao tác có thể phát sinh **QueueFull**. Dùng put_nowait hợp lệ nếu hệ thống có chính sách **từ chối/ghi log/drop/retry**; không nên bỏ qua exception và làm mất dữ liệu âm thầm.
+When full, this raises **`QueueFull`**. Use `put_nowait` only alongside explicit **reject/log/drop/retry policies**—never swallow `QueueFull` silently.
 
-### 19.3. maxsize=0 có ý nghĩa gì trong asyncio?
+### 19.3. What Does `maxsize=0` Mean in `asyncio`?
 
-Trong asyncio.Queue, **maxsize <= 0** nghĩa là **không giới hạn số phần tử theo maxsize**. Vì vậy dùng **Queue()** mặc định không phải cách tự động bảo vệ khỏi backlog tăng.
+In `asyncio.Queue`, **`maxsize <= 0` means unbounded**. Plain `Queue()` provides zero backlog protection.
 
-## 20. Queue depth khác số việc đang xử lý
+## 20. Queue Depth Differs from Total In-Flight Work
 
-Giả sử:
+Suppose:
 
-- Queue có tối đa 100 phần tử đang chờ.
-- Có 8 consumer, mỗi consumer đã lấy một item và đang xử lý.
-- Producer còn giữ một số payload đã tạo nhưng chưa đưa vào queue.
+- A queue holds at most 100 waiting items.
+- 8 consumers are actively processing 1 item each.
+- Producers hold pre-built payloads awaiting `put`.
 
-Số việc trong hệ thống có thể lớn hơn 100:
+Total items inside the broader system exceed 100:
 
 \[
 L_{\text{in system}}
 =L_{\text{queued}}+L_{\text{in service}}+L_{\text{upstream holding}}.
 \]
 
-### 20.1. Điều queue maxsize thực sự bảo vệ
+### 20.1. What `maxsize` Actually Protects
 
-Nó giới hạn các phần tử **ở trong cấu trúc queue**, theo API cụ thể.
+It strictly bounds items **currently residing inside that queue structure**.
 
-### 20.2. Điều nó không tự bảo vệ
+### 20.2. What It Does Not Bound
 
-- Danh sách hàng triệu task đã tạo trước rồi chờ **queue.put**.
-- Buffer của socket đang giữ các request khác.
-- Payload do producer tạo sẵn ngoài queue.
-- Bộ nhớ ở downstream (DB, decoder, response buffers).
-- Task trong executor hoặc hệ thống ngoài event loop.
+- Millions of tasks spawned upstream waiting on `queue.put`.
+- Socket receive buffers holding incoming requests.
+- Payloads buffered inside the producer prior to enqueue.
+- Downstream DB, decoder, and response buffers.
+- Tasks inside executors or external systems.
 
-### 20.3. Giới hạn end-to-end
+### 20.3. End-to-End Limits
 
-Có thể kết hợp:
+Combine:
 
-1. Bounded input queue.
-2. Số worker cố định.
-3. Semaphore cho connection pool.
-4. Deadline và giới hạn payload.
-5. Rate limit hoặc từ chối sớm ở cổng nhận.
-6. Chỉ số về queue, in-flight và memory.
+1. Bounded ingress queues.
+2. Fixed worker tasks.
+3. Connection-pool semaphores.
+4. Payload size caps and deadlines.
+5. Ingress rate limits or fast rejection.
+6. Queue, in-flight, and memory telemetry.
 
-Backpressure đúng là **chuỗi giới hạn liên thông**, không chỉ một biến maxsize.
+Effective backpressure is an **interlocking chain of bounds**, not one integer parameter.
 
-## 21. Mẫu producer–consumer đầy đủ với worker cố định
+## 21. Complete Producer–Consumer Pattern with Fixed Workers
 
-Ví dụ sau dùng **Queue có giới hạn**, **ba worker**, **sentinel để dừng** và **task_done** đúng số lần:
+This pattern uses a **bounded `Queue`**, **three fixed workers**, **sentinels for exit**, and balanced **`task_done`**:
 
 ~~~python
 import asyncio
@@ -772,7 +770,7 @@ STOP = object()
 
 async def producer(queue, total_jobs):
     for job_id in range(total_jobs):
-        await queue.put(job_id)  # Chờ khi queue đầy.
+        await queue.put(job_id)  # Waits when queue is full.
 
 async def worker(worker_id, queue, results):
     while True:
@@ -781,7 +779,7 @@ async def worker(worker_id, queue, results):
             if item is STOP:
                 return
 
-            await asyncio.sleep(0.02)  # Mô phỏng I/O.
+            await asyncio.sleep(0.02)  # Simulate I/O.
             results[item] = worker_id
         finally:
             queue.task_done()
@@ -795,73 +793,73 @@ async def main():
     ]
 
     await producer(queue, total_jobs=20)
-    await queue.join()  # Các job đã được xử lý/task_done.
+    await queue.join()  # Real jobs processed/task_done.
 
     for _ in workers:
         await queue.put(STOP)
-    await queue.join()  # Sentinel cũng được task_done.
+    await queue.join()  # Sentinels also marked task_done.
     await asyncio.gather(*workers)
 
     assert len(results) == 20
-    print("Da xu ly:", len(results))
+    print("Processed:", len(results))
 
 asyncio.run(main())
 ~~~
 
-### 21.1. Vì sao không tạo 20 Task riêng cho từng job?
+### 21.1. Why Not Spawn 20 Separate Tasks?
 
-Chỉ có **ba Task worker** và một cấu trúc Queue hữu hạn. Số task không tăng theo số job, thuận lợi khi số job có thể rất lớn.
+Only **three worker tasks** and one bounded queue exist regardless of job count, keeping overhead flat across huge batches.
 
-### 21.2. Vai trò của task_done
+### 21.2. Role of `task_done`
 
-Mỗi **get** tăng nghĩa vụ xử lý một item mà queue đã tính vào bộ đếm unfinished tasks khi **put**. Sau khi xử lý xong, phải gọi **task_done** đúng một lần, kể cả sentinel được đưa qua put.
+Each `get` fulfills one unfinished item incremented at `put`; call `task_done` once per item including sentinels.
 
-**queue.join** chỉ đợi số nghĩa vụ task_done về 0; nó không tự biết công việc nghiệp vụ có thực sự thành công hay đã được commit.
+`queue.join()` waits only until that counter reaches 0—it does not verify business commits succeeded.
 
-### 21.3. Vì sao dùng finally?
+### 21.3. Why `finally`?
 
-Nếu một exception xảy ra khi xử lý item, **task_done** vẫn được gọi, tránh bộ đếm unfinished task bị treo. Nhưng điều này đặt ra một yêu cầu khác: hệ thống sản xuất phải định nghĩa cách xử lý item thất bại (**retry, dead-letter, report, dừng worker**), không coi task_done đồng nghĩa kết quả thành công.
+If an item raises an exception, `finally` still calls `task_done` so `join()` never deadlocks—requiring production workers to handle failures explicitly via **retries, dead-lettering, error reporting, or controlled stops**.
 
-### 21.4. Giới hạn của ví dụ
+### 21.4. Demo Limitations
 
-Ví dụ cố ý không mô phỏng lỗi I/O và không có transaction. Nếu một worker chết giữa chừng, producer và join có thể bị treo hoặc job bị mất theo logic; cần chính sách failure/shutdown bổ sung ở môi trường thật.
+This omits I/O faults and transactions; if a worker dies mid-flight without handling, `join()` stalls or jobs drop—add error policies and shutdown cancellation in real deployments.
 
-## 22. Queue và dữ liệu lớn: giới hạn theo số item chưa đủ
+## 22. Large Payloads: Bounding Item Count Is Not Enough
 
-Giả sử queue có tối đa 100 item, nhưng mỗi item chứa một ảnh 50 MiB. Chỉ riêng payload ở queue có thể cần khoảng:
+A queue holding 100 items at 50 MiB each retains:
 
 \[
 100\times50\text{ MiB}=5000\text{ MiB}\approx4.88\text{ GiB}.
 \]
 
-### 22.1. Khi payload không đồng đều
+### 22.1. Variable Payload Sizes
 
-Một queue maxsize=100 không cho biết **số byte tối đa** nếu kích thước mỗi item rất khác nhau.
+`maxsize=100` tells nothing about **total memory bytes** when payload sizes swing widely.
 
-### 22.2. Giải pháp
+### 22.2. Mitigations
 
-- Giới hạn **max payload size** tại ingress.
-- Dùng queue theo **tổng byte** hoặc weighted semaphore nếu phù hợp.
-- Lưu reference/path thay vì giữ toàn bộ bytes trong RAM.
-- Dùng streaming các chunk nhỏ.
-- Giới hạn số request đang giải mã/đọc file.
-- Từ chối hoặc đẩy dữ liệu sang lưu trữ bền vững theo chính sách.
+- Enforce **max payload size** at ingress.
+- Bound queues by **total bytes** or weighted semaphores.
+- Enqueue compact IDs/file paths rather than full blobs in RAM.
+- Stream data in small chunks.
+- Limit concurrent file readers/decoders.
+- Spill excess work to durable storage or reject early.
 
-### 22.3. Một giới hạn chỉ có ý nghĩa khi đầy đủ
+### 22.3. Bounds Must Cover Workers Too
 
-Nếu queue giữ **đường dẫn đến file** nhưng mỗi worker lại đọc nguyên file 20 GiB vào RAM, nguy cơ OOM vẫn còn. Giới hạn cần bao gồm **memory footprint của worker**, không chỉ queue.
+Queuing file paths avoids queue bloat, yet if each worker reads a whole 20 GiB file into memory simultaneously, RAM still blows up. Bound **worker memory footprints** too.
 
-## 23. Semaphore và Queue: hai loại giới hạn khác nhau
+## 23. Semaphores vs. Queues: Different Limits
 
-| Công cụ | Giới hạn trực tiếp | Công việc điển hình |
+| Tool | Directly Bounds | Typical Use |
 | --- | --- | --- |
-| **Semaphore(N)** | Số permit được giữ đồng thời | Tối đa N truy vấn DB đang chạy |
-| **Queue(maxsize=M)** | Số item đang nằm trong queue | Giới hạn backlog giữa producer và consumer |
-| **N worker cố định** | Số tác vụ xử lý đồng thời trong worker loop | Không tăng task count theo N job |
-| **Rate limiter** | Tốc độ nhận/gửi theo cửa sổ hoặc token | Không vượt quota dịch vụ |
-| **Connection pool** | Số kết nối đang dùng | Kiểm soát tài nguyên network/DB |
+| **`Semaphore(N)`** | Simultaneously held permits | Max `N` active DB queries |
+| **`Queue(maxsize=M)`** | Items waiting in queue | Buffer limit between producer and consumer |
+| **`N` fixed workers** | Concurrent tasks inside worker loops | Avoid allocating tasks per item |
+| **Rate limiter** | Start/arrival rate per window or token bucket | Stay within service quotas |
+| **Connection pool** | Active leased connections | Bound network/DB socket usage |
 
-### 23.1. Ví dụ sai về giới hạn
+### 23.1. Common Limiting Mistake
 
 ~~~python
 tasks = [
@@ -870,239 +868,233 @@ tasks = [
 ]
 ~~~
 
-Semaphore giới hạn số task **đang ở trong handle_one vùng bảo vệ**, nhưng danh sách tasks vẫn có thể dài hàng triệu.
+The semaphore bounds tasks **inside `handle_one`'s protected block**, while `tasks` still allocates millions of pending objects.
 
-### 23.2. Mẫu tốt hơn
+### 23.2. Better Pattern
 
 ~~~text
-Nguồn dữ liệu dạng iterator/stream
+Streaming/iterator source
     -> await bounded_queue.put(...)
-    -> N worker xử lý
-    -> kết quả và trạng thái được xử lý có kiểm soát
+    -> N fixed workers
+    -> bounded outcome handling
 ~~~
 
-Có thể thêm **giới hạn đầu vào** nếu nguồn quá lớn hoặc client gửi nhanh hơn khả năng đọc từ socket.
+Pair with ingress bounds if clients push faster than sockets drain.
 
-## 24. Nguyên tắc Little's Law cho hàng đợi
+## 24. Little's Law for Queues
 
-Ở trạng thái ổn định, dưới những giả định áp dụng phù hợp:
+At steady state under valid assumptions:
 
 \[
 L=\lambda W
 \]
 
-Trong đó:
+where:
 
-- \(L\): số công việc **trung bình** đang có trong hệ thống được xét.
-- \(\lambda\): throughput **trung bình** của hệ thống.
-- \(W\): thời gian **trung bình** một công việc nằm trong hệ thống đó.
+- \(L\): **average** items in the bounded system.
+- \(\lambda\): **average** throughput.
+- \(W\): **average** residence time inside that system.
 
-Ví dụ xử lý 200 request/s với thời gian trung bình từ lúc vào đến khi xong 0,25 giây:
+Processing 200 req/s at 0.25 s average latency gives:
 
 \[
 L=200\times0.25=50.
 \]
 
-Hệ thống có thể có **khoảng 50 request in-flight trung bình**, gồm cả queue và đang được xử lý tùy ranh giới đo.
+Roughly **50 in-flight requests on average** occupy the measured scope (queued plus active).
 
-### 24.1. Little's Law không phải công thức đo từng request
+### 24.1. Not a Per-Request Prediction
 
-Một request có thể mất 10 ms, một request khác mất 3 giây. Quan hệ trên nói về **trung bình trong trạng thái ổn định**, không đoán thời gian chính xác của mỗi yêu cầu.
+One request takes 10 ms while another takes 3 s; Little's Law characterizes **steady-state averages**, not individual durations.
 
-### 24.2. Khi đến nhanh hơn xử lý lâu dài
+### 24.2. Sustained Overload Violates Stability
 
-Nếu queue tăng không giới hạn và hệ thống không ổn định, không nên lấy một \(W\) hữu hạn giả định rồi dùng Little's Law để kết luận có thể tiếp nhận vô hạn.
+If arrivals exceed service long-term, queues grow unboundedly and Little's Law cannot justify infinite admission using an assumed finite \(W\).
 
-### 24.3. Tại sao hữu ích cho capacity planning?
+### 24.3. Capacity Planning Value
 
-Có thể dùng throughput mục tiêu và latency mục tiêu để ước lượng **mức concurrency cần thiết**, rồi kiểm tra xem CPU, RAM, pool DB và network có đủ tải ở mức đó không.
+Multiply target throughput by target latency to estimate **required concurrency**, then verify CPU, RAM, DB pools, and network capacity sustain it.
 
-## 25. Utilization cao và độ trễ hàng đợi
+## 25. High Utilization and Queueing Latency
 
-Một hệ thống có thể nhìn “gần đầy công suất” nhưng độ trễ lại tăng rất nhanh khi tải tiến tới giới hạn xử lý.
+Systems running near 100% capacity suffer steep latency spikes.
 
-### 25.1. Mô hình M/M/1 để hiểu xu hướng
+### 25.1. M/M/1 Model Intuition
 
-Một mô hình hàng đợi lý tưởng **M/M/1** giả định:
+An idealized **M/M/1** queue assumes:
 
-- Các yêu cầu đến theo quá trình Poisson với tốc độ trung bình \(\lambda\).
-- Thời gian phục vụ có phân phối mũ với tốc độ \(\mu\).
-- Một server xử lý, hàng đợi có dung lượng không giới hạn.
-- Hệ thống ổn định khi \(\lambda < \mu\), không có bỏ yêu cầu.
+- Poisson arrivals at mean rate \(\lambda\).
+- Exponential service times at mean rate \(\mu\).
+- Single server, infinite FIFO queue.
+- Stability requires \(\lambda < \mu\) with no drops.
 
-Theo mô hình ấy, thời gian trung bình trong hệ thống:
+Expected system latency:
 
 \[
 W=\frac{1}{\mu-\lambda}.
 \]
 
-Nếu \(\mu=100\) yêu cầu/giây:
+For \(\mu=100\) req/sec:
 
-| Tốc độ đến \(\lambda\) | Mức sử dụng lý tưởng \(\rho=\lambda/\mu\) | \(W\) trong M/M/1 |
+| Arrival Rate \(\lambda\) | Ideal Utilization \(\rho=\lambda/\mu\) | M/M/1 Mean \(W\) |
 | ---: | ---: | ---: |
-| 50/s | 50% | 0,02 s |
-| 80/s | 80% | 0,05 s |
-| 90/s | 90% | 0,10 s |
-| 99/s | 99% | 1,00 s |
+| 50/s | 50% | 0.02 s |
+| 80/s | 80% | 0.05 s |
+| 90/s | 90% | 0.10 s |
+| 99/s | 99% | 1.00 s |
 
-### 25.2. Điều bài học muốn rút ra
+### 25.2. Core Insight
 
-Khi tải tiến rất gần năng lực xử lý, **thời gian chờ có thể tăng không tuyến tính**, dù throughput vẫn nhìn có vẻ gần tối đa.
+Approaching saturation drives **non-linear latency growth**, even while throughput looks healthy.
 
-### 25.3. Giới hạn của ví dụ
+### 25.3. Model Limits
 
-Không áp dụng trực tiếp công thức M/M/1 cho mọi web server, database hoặc hàng đợi nhiều worker. Phân phối tác vụ, batching, retries, nhiều server và chính sách xử lý làm kết quả thực khác. Giá trị của mô hình là **giúp suy luận về saturation và queueing delay**, không thay benchmark.
+Never apply M/M/1 formulas directly as predictions for real multi-worker backends, batching, retries, or complex distributions. Use them for **intuition on saturation and queueing delay**, verified by real benchmarks.
 
-## 26. Buffering, batching và backpressure khác nhau
+## 26. Buffering vs. Batching vs. Backpressure
 
-Ba cơ chế dễ cùng xuất hiện trong một pipeline nhưng mục đích không giống nhau.
-
-| Cơ chế | Chức năng chính | Rủi ro nếu thiết kế sai |
+| Mechanism | Primary Role | Misdesign Risk |
 | --- | --- | --- |
-| **Buffering** | Tạm giữ dữ liệu để các tầng có thể hoạt động với nhịp khác nhau | Buffer lớn dần không giới hạn |
-| **Batching** | Gom nhiều item xử lý trong một lượt để giảm overhead | Chờ đủ batch tăng latency, batch lớn tốn RAM |
-| **Backpressure** | Báo upstream chậm lại/chờ khi downstream gần hết năng lực | Upstream bị block quá lâu, cần timeout hoặc chính sách khác |
-| **Rate limiting** | Giới hạn tốc độ yêu cầu theo quota/chính sách | Có thể từ chối cả lúc downstream vẫn còn công suất |
-| **Load shedding** | Chủ động bỏ/từ chối một phần yêu cầu khi quá tải | Mất công việc nếu không có hợp đồng retry |
+| **Buffering** | Decouple rate mismatches temporarily | Unbounded buffer growth |
+| **Batching** | Group items to amortize overhead | Wait latency for batch fill, large batch RAM |
+| **Backpressure** | Signal upstream to slow/wait near limits | Upstream blocking needs deadlines/policies |
+| **Rate limiting** | Cap traffic rate per quota/policy | May reject even when downstream has headroom |
+| **Load shedding** | Intentionally drop/reject traffic under overload | Data loss if lacking retry contracts |
 
-### 26.1. Batch size là một đánh đổi
+### 26.1. Batch Size Trade-Offs
 
-Nếu gom 100 bản ghi mỗi lần ghi database, chi phí round-trip có thể giảm; nhưng bản ghi đầu tiên trong batch có thể phải **chờ** trước khi gửi.
+Batching 100 DB writes cuts round-trips while delaying early items until the batch fires. Always specify:
 
-Một chính sách thường cần cả:
+- **Maximum batch size**.
+- **Maximum batch wait time**.
+- **Maximum batch bytes**.
+- **Shutdown flush behavior**.
 
-- **Kích thước batch tối đa**.
-- **Thời gian chờ batch tối đa**.
-- **Giới hạn byte của batch**.
-- **Cách flush khi shutdown**.
+### 26.2. Combine Buffers and Backpressure
 
-### 26.2. Backpressure và buffering cần dùng cùng nhau
+Small buffers absorb brief jitter; once full, **stop admitting/slow down** or trigger explicit rejection/spill rules.
 
-Buffer nhỏ giúp hấp thụ burst ngắn, nhưng khi đầy cần **ngừng nhận/giảm tốc**, hoặc đưa ra quyết định từ chối/dời công việc.
+### 26.3. Batching Does Not Mean Atomic DB Transactions
 
-### 26.3. Batch không tự bảo đảm atomic database write
+Sending 100 SQL statements together is not automatically an all-or-nothing transaction; wrap in explicit DB transactions when required.
 
-Một nhóm 100 SQL statements được gửi chung không nhất thiết thành một giao dịch. Cần transaction nếu nghiệp vụ đòi toàn bộ thành công hoặc rollback cùng nhau.
+## 27. Rate Limiting and Token Buckets
 
-## 27. Rate limiting và token bucket
+A **rate limiter** caps admitted requests over time (e.g., 100 req/s per tenant).
 
-**Rate limiter** quy định mức độ yêu cầu được chấp nhận theo thời gian, ví dụ 100 requests/giây cho một tenant.
+A common model is **token bucket**:
 
-Một mô hình phổ biến là **token bucket**:
+- Tokens refill at rate \(r\) tokens/s.
+- Bucket capacity caps at \(B\) tokens.
+- Each request consumes one or more tokens.
+- Insufficient tokens trigger waiting or rejection per policy.
 
-- Token được bổ sung theo tốc độ \(r\) token/giây.
-- Bucket chứa tối đa \(B\) token.
-- Một request cần một hoặc nhiều token.
-- Khi không đủ token, request có thể phải chờ hoặc bị từ chối theo chính sách.
+### 27.1. Why Allow Bursts?
 
-### 27.1. Tại sao cho phép burst?
+A full bucket of \(B\) tokens allows an immediate burst of \(B\) requests while bounding sustained long-term rate at \(r\).
 
-Nếu bucket đầy B token và có B yêu cầu đến ngay, hệ thống có thể cho phép một burst ngắn, rồi tốc độ dài hạn bị giới hạn quanh \(r\).
+### 27.2. Rate Limits Differ from Concurrency Limits
 
-### 27.2. Rate limit khác giới hạn concurrency
+Allowing 100 req/s when each takes 10 seconds builds ~1,000 concurrent requests without concurrency limits. Conversely, `Semaphore(10)` permits huge request rates if requests take microseconds. Combine both limits appropriately.
 
-Một dịch vụ cho phép 100 requests/s nhưng mỗi request mất 10 giây có thể tích lũy rất nhiều in-flight requests nếu không có giới hạn khác.
+### 27.3. Rate Limiting Alone Ignores Dynamic Slowdowns
 
-Ngược lại, semaphore giới hạn 10 request đang chạy nhưng không quy định mỗi giây có tối đa 100 request nếu các request hoàn tất rất nhanh.
+Fixed rate limits do not adapt if DB latency suddenly 10x's. Pair rate limits with **concurrency caps, queue bounds, timeouts, and saturation signals**.
 
-### 27.3. Rate limiting không bảo đảm downstream luôn đủ công suất
+### 27.4. Per-Tenant vs. Global Quotas
 
-Một giới hạn cố định có thể không phản ánh thời gian phục vụ thay đổi. Hệ thống thực thường kết hợp rate limit với **concurrency limit, queue limit, timeout và theo dõi saturation**.
+Balance **per-client quotas** with **system-wide capacity**; capping each client alone fails if unlimited clients arrive simultaneously.
 
-### 27.4. Theo từng tenant và toàn hệ thống
+## 28. Admission Control and Load Shedding
 
-Cần cân bằng **quota từng client** với **khả năng tổng**. Nếu chỉ giới hạn từng client nhưng có vô hạn client mới, tổng tải vẫn có thể quá cao.
+**Admission control** decides **whether incoming requests may enter costly processing**.
 
-## 28. Admission control và load shedding
+Under impending overload, rejecting fast beats:
 
-**Admission control** quyết định **có nhận thêm một yêu cầu vào phần xử lý tốn tài nguyên hay không**.
+1. Admitting every request.
+2. Letting them rot in queues for seconds.
+3. Exhausting RAM.
+4. Failing everything with cascading timeouts.
 
-Khi hệ thống gần quá tải, một phản hồi từ chối sớm có thể tốt hơn việc:
+### 28.1. Policies
 
-1. Chấp nhận mọi yêu cầu.
-2. Để chúng nằm trong queue nhiều giây.
-3. Cạn RAM.
-4. Trả lỗi timeout hàng loạt.
+- **Block/wait:** natural backpressure when callers can wait safely.
+- **Reject:** fail fast when capacity is full.
+- **Drop:** discard non-critical items per contract.
+- **Sample:** retain a statistical subset of events.
+- **Spill to disk:** move backlog to bounded durable storage with recovery.
+- **Priority queues:** protect critical traffic alongside starvation defenses.
 
-### 28.1. Các chính sách
+### 28.2. Never Treat Financial Drops Like Telemetry Drops
 
-- **Block/wait:** áp lực ngược tự nhiên, khi upstream có thể chờ.
-- **Reject:** trả lỗi nhanh khi không còn chỗ.
-- **Drop:** bỏ những dữ liệu không thiết yếu theo hợp đồng.
-- **Sample:** giữ một phần sự kiện phục vụ thống kê.
-- **Spill to disk:** chuyển sang lưu trữ bền vững với giới hạn và chính sách phục hồi.
-- **Priority queue:** ưu tiên công việc quan trọng, có thể cần chống starvation.
+Dropping metric samples can be harmless; silently discarding payments breaks contracts. Overload behavior is a **business and operational decision**.
 
-### 28.2. Không đánh đồng “drop” với mất dữ liệu chấp nhận được
+### 28.3. Reject Early in the Pipeline
 
-Hệ thống nhận giao dịch thanh toán không thể tùy tiện bỏ yêu cầu như hệ thống thu thập telemetry có thể bỏ một mẫu thống kê. Chính sách backpressure là **quyết định nghiệp vụ và vận hành**.
+Rejecting after parsing a 100 MiB payload and opening DB sockets wastes resources. Validate quotas, payload sizes, and capacity **as early at ingress as possible**.
 
-### 28.3. Ưu tiên từ chối ở đầu pipeline
+## 29. HTTP `429`, `503`, and `Retry-After`
 
-Từ chối sau khi đã đọc payload 100 MiB và mở hàng chục kết nối downstream có thể không tiết kiệm được nhiều tài nguyên. Nên kiểm tra quota/kích thước và khả năng tiếp nhận **càng sớm càng hợp lý**.
+Useful HTTP status responses for overload:
 
-## 29. HTTP 429, 503 và Retry-After
+- **`429 Too Many Requests`:** caller exceeded a rate/quota policy.
+- **`503 Service Unavailable`:** service is temporarily overloaded or unavailable.
+- **`Retry-After`:** hints when clients may retry using standard HTTP formats.
 
-Khi ứng dụng phải từ chối yêu cầu, HTTP có các mã phản hồi hữu ích:
+### 29.1. Do Not Blindly Promise Retries Will Succeed
 
-- **429 Too Many Requests:** thường dùng khi vượt một chính sách giới hạn tốc độ.
-- **503 Service Unavailable:** thường dùng khi dịch vụ tạm thời không sẵn sàng hoặc quá tải.
-- **Retry-After:** có thể cung cấp hướng dẫn về thời điểm gửi lại theo định dạng HTTP phù hợp.
+Prolonged outages outlast short `Retry-After` guesses; base hints on real capacity policy rather than magic constants.
 
-### 29.1. Đừng luôn hứa retry sẽ thành công
+### 29.2. Clients Must Smooth Retries
 
-Một lỗi 429/503 có thể do quá tải kéo dài hoặc phụ thuộc downstream. Header Retry-After nên dựa trên chính sách thực thay vì một con số tùy ý.
+If 1,000 clients retry identically 1 second after timeout, they trigger a **thundering herd**. Clients must apply exponential backoff with jitter.
 
-### 29.2. Client phải tôn trọng giới hạn
+### 29.3. Idempotency Is Mandatory for Mutating Writes
 
-Nếu một trăm client lập tức retry cùng lúc sau một timeout, hệ thống có thể nhận một **thundering herd**. Dùng exponential backoff và jitter để tránh đồng bộ thời điểm gửi lại.
+A write may commit on the server before the client times out; retrying without an **idempotency key** duplicates transactions.
 
-### 29.3. Idempotency là thiết yếu với ghi dữ liệu
+### 29.4. Align Error Semantics Across Proxies and APIs
 
-Một request có thể đã được xử lý thành công ở server dù client thấy timeout. Nếu gửi lại mà không có **idempotency key** hoặc cơ chế chống trùng, có thể tạo hai giao dịch.
+Ensure load balancers, proxies, and client SDKs agree on `429`/`503` handling—status codes alone never prevent uncooperative clients from hammering endpoints.
 
-### 29.4. Xác định nơi xử lý lỗi
+## 30. Backpressure in TCP
 
-Việc client dùng 429 hay 503 còn phải phù hợp hợp đồng API, proxy và logic retry. Không xem một mã trạng thái HTTP như cơ chế tự động ngăn mọi yêu cầu tăng.
+TCP provides **flow control** throttling senders when receivers run out of buffer space.
 
-## 30. Backpressure trong TCP
+### 30.1. Receive Window
 
-TCP có **flow control** để điều tiết lượng dữ liệu gửi khi phía nhận không thể tiếp nhận thêm vào bộ đệm của mình.
-
-### 30.1. Receive window
-
-Phía nhận quảng bá khả năng tiếp nhận dữ liệu theo cơ chế TCP. Nếu cửa sổ nhận thu hẹp, phía gửi phải tuân theo giới hạn liên quan.
+Receivers advertise remaining window capacity; senders stop exceeding that advertised window.
 
 ~~~text
-Ứng dụng đọc socket chậm
+Application reads socket slowly
     ↓
-Bộ đệm nhận ở kernel đầy dần
+Kernel receive buffer fills
     ↓
-TCP điều chỉnh cửa sổ nhận
+TCP shrinks advertised receive window
     ↓
-Phía gửi bị hạn chế tốc độ gửi
+Sender transmission slows/pauses
 ~~~
 
-### 30.2. TCP flow control khác congestion control
+### 30.2. Flow Control vs. Congestion Control
 
-- **Flow control:** bảo vệ khả năng tiếp nhận của bên nhận.
-- **Congestion control:** điều chỉnh lưu lượng theo trạng thái nghẽn mạng.
+- **Flow control:** protects the receiver's buffer capacity.
+- **Congestion control:** protects network links from packet loss/congestion.
 
-Cả hai ảnh hưởng throughput, nhưng không cùng mục tiêu.
+Both shape throughput for distinct goals.
 
-### 30.3. Không suy rằng TCP bảo vệ mọi bộ nhớ ứng dụng
+### 30.3. TCP Never Automatically Protects Application RAM
 
-Một HTTP server có thể đọc nhanh từ TCP vào một **queue ứng dụng không giới hạn**, làm bộ đệm kernel trống nên TCP vẫn nhận thêm dữ liệu, còn RAM ứng dụng tăng.
+An HTTP server draining kernel buffers rapidly into an **unbounded in-memory queue** keeps the TCP receive window open while exhausting application RAM.
 
-Vì vậy **network-level backpressure cần được nối tới application-level backpressure**.
+**Connect network flow control to application backpressure.**
 
-### 30.4. Các lớp trung gian
+### 30.4. Intermediate Buffers
 
-Proxy, load balancer, TLS buffers và các tầng giao thức có thể giữ dữ liệu riêng. Chặn một coroutine không nhất thiết ngay lập tức chặn client từ xa nếu còn nhiều bộ đệm nằm giữa.
+Proxies, load balancers, TLS buffers, and socket send buffers buffer data independently—suspending one local read coroutine does not instantly stall distant clients across intermediate buffers.
 
-## 31. StreamWriter.drain trong asyncio
+## 31. `StreamWriter.drain` in `asyncio`
 
-Khi ghi dữ liệu lên socket qua **asyncio.StreamWriter**, phương thức **write** đưa dữ liệu vào cơ chế ghi/buffer; **await drain()** giúp phối hợp với **flow-control state** của transport.
+When writing via **`asyncio.StreamWriter`**, `write()` appends bytes to transport buffers, while **`await drain()`** enforces transport **flow-control backpressure**.
 
 ~~~python
 import asyncio
@@ -1113,23 +1105,23 @@ async def send_lines(writer, lines):
         await writer.drain()
 ~~~
 
-### 31.1. Vì sao drain quan trọng?
+### 31.1. Why `drain()` Matters
 
-Nếu ứng dụng liên tục write rất nhanh khi mạng chậm mà không theo dõi flow control, **buffer ghi phía ứng dụng/transport có thể phình to**. Drain cung cấp một điểm để coroutine tạm chờ khi cơ chế flow control yêu cầu.
+Repeatedly calling `write()` onto slow sockets without checking flow control balloons **transport/application write buffers**. `await drain()` pauses the writer until buffer pressure subsides.
 
-### 31.2. Drain không phải xác nhận từ client
+### 31.2. `drain()` Is Not Client Confirmation
 
-**await writer.drain() không có nghĩa client đã nhận, giải mã, xử lý hoặc lưu bền vững dữ liệu.** Nó chỉ có hợp đồng về buffer/flow control của transport tương ứng.
+**`await writer.drain()` never proves the client received, decoded, processed, or persisted the data**—only that transport buffer high-water marks cleared locally.
 
-Nếu nghiệp vụ cần xác nhận xử lý, phải thiết kế **application acknowledgment** hoặc transaction phù hợp.
+Use **application-level acknowledgements** or transactions when delivery confirmation matters.
 
-### 31.3. Không nhất thiết drain sau từng byte
+### 31.3. Batching Writes Before Draining
 
-Có thể gom dữ liệu thành khối rồi drain theo chiến lược hợp lý. Điều quan trọng là **không gửi vượt hạn mức buffer vô kiểm soát**, đồng thời cân bằng độ trễ và overhead.
+You need not drain after every single byte; flush reasonably sized chunks before calling `drain()` to balance latency, syscall overhead, and bounded memory.
 
-## 32. Ví dụ TCP echo server nhỏ với asyncio
+## 32. Minimal `asyncio` TCP Echo Server
 
-Đoạn sau minh họa kết nối socket, đọc từng dòng, viết phản hồi và đóng kết nối.
+Illustrates line-oriented socket reads, responses, limits, and closing cleanly.
 
 ~~~python
 import asyncio
@@ -1139,7 +1131,7 @@ MAX_LINE_BYTES = 1024
 async def handle_client(reader, writer):
     try:
         while True:
-            # Chương trình minh họa: mỗi dòng phải kết thúc bằng newline.
+            # Illustrative protocol: each line ends with a newline.
             line = await asyncio.wait_for(
                 reader.readline(),
                 timeout=15.0,
@@ -1156,7 +1148,7 @@ async def handle_client(reader, writer):
             writer.write(b"echo: " + line)
             await writer.drain()
     except (asyncio.TimeoutError, ValueError):
-        # ValueError có thể xuất hiện khi vượt giới hạn StreamReader.
+        # ValueError may occur when StreamReader buffer limit is exceeded.
         pass
     finally:
         writer.close()
@@ -1179,32 +1171,32 @@ if __name__ == "__main__":
     asyncio.run(main())
 ~~~
 
-### 32.1. Vì sao chọn loopback?
+### 32.1. Why Loopback?
 
-Địa chỉ **127.0.0.1** giới hạn ví dụ vào máy cục bộ thông thường. Không tự coi đoạn mã này là một server Internet sẵn sàng sản xuất.
+Binding **`127.0.0.1`** restricts this toy server to local testing—do not treat it as internet-ready production code.
 
-### 32.2. Điều gì chưa được xử lý ở mức production?
+### 32.2. Missing Production Controls
 
-- Xác thực và phân quyền.
-- Tổng số kết nối đồng thời.
-- Rate limit và admission control.
-- Deadline toàn request thay vì chỉ một lần đọc.
-- Chuẩn giao thức và cách xử lý dữ liệu không phải văn bản.
-- Giới hạn tổng lượng dữ liệu theo kết nối.
-- Giám sát, graceful shutdown và lỗi network phức tạp.
-- Xử lý task/connection khi client cố tình giữ kết nối lâu.
+- Authentication and authorization.
+- Max concurrent connections limit.
+- Rate limits and admission control.
+- Total request deadlines rather than per-read timeouts alone.
+- Binary/structured protocol framing.
+- Per-connection total byte caps.
+- Observability, graceful shutdown, and complex socket failures.
+- Defenses against slowloris / long-held idle connections.
 
-### 32.3. StreamReader limit và readline
+### 32.3. `StreamReader` `limit` and `readline`
 
-Giới hạn **limit** của StreamReader liên quan bộ đệm/đọc dòng theo API, không thay toàn bộ cơ chế bảo vệ độ lớn request. Server vẫn cần kiểm soát kích thước message, thời gian và số kết nối đang hoạt động.
+`StreamReader`'s `limit` caps internal line-buffer memory per API rules without replacing full request-size governance, connection limits, and deadlines.
 
-### 32.4. Buffer đa tầng
+### 32.4. Multi-Layer Buffering
 
-Phản hồi đã được đưa vào writer không đồng nghĩa đã tới đích. Một thiết kế cần ack từ client không thể chỉ dựa vào drain hoặc wait_closed.
+Writing replies into `writer` does not prove delivery; protocols needing client ACKs cannot rely on `drain` or `wait_closed` alone.
 
-## 33. Async iterator và async generator
+## 33. Async Iterators and Async Generators
 
-Dữ liệu không nhất thiết được tạo toàn bộ rồi mới xử lý. Một **async iterator** cho phép bên tiêu thụ chờ từng phần dữ liệu.
+Consumers need not materialize entire datasets upfront; an **async iterator** pulls elements lazily on demand.
 
 ~~~python
 import asyncio
@@ -1224,83 +1216,81 @@ async def consume_events():
 print(asyncio.run(consume_events()))  # 5
 ~~~
 
-### 33.1. Backpressure tự nhiên trong một đường xử lý tuần tự
+### 33.1. Natural Demand-Driven Backpressure
 
-Trong ví dụ, generator chỉ tiến đến phần tử kế tiếp khi consumer yêu cầu tiếp thông qua async iteration. Nếu consumer đang xử lý một event, nó chưa yêu cầu phần tử sau, nên nguồn có thể tạm chờ theo cấu trúc này.
+Here `generate_events` only advances when the consumer requests the next element. While the consumer processes an item, the generator naturally waits.
 
-### 33.2. Cẩn thận khi biến streaming thành list
+### 33.2. Watch Out for Materializing Streams into Lists
 
 ~~~python
 items = [item async for item in generate_events(1_000_000)]
 ~~~
 
-Dù generator phát theo dòng, list comprehension này vẫn **gom toàn bộ các item vào RAM**. Không thể chỉ nhìn keyword async rồi kết luận bộ nhớ bị chặn.
+Even with async generators, a list comprehension **pulls all items into RAM**. Never rely on `async` keywords alone to guarantee bounded memory.
 
-### 33.3. Streaming có thể làm giảm bộ nhớ trung gian
+### 33.3. Streaming Keeps Intermediate Memory Low
 
-Nếu mỗi item được xử lý rồi bỏ đi, dữ liệu lưu tạm có thể có bậc O(kích thước item/buffer) thay vì O(tổng dữ liệu), ngoài trạng thái runtime và cache.
+Processing and discarding items one by one keeps working state at `O(item/buffer size)` rather than `O(total stream size)`.
 
-## 34. Async database access và connection pool
+## 34. Async Database Access and Connection Pools
 
-Một ứng dụng async không tự làm database có thể xử lý vô hạn truy vấn.
+Async apps do not allow databases to execute infinite concurrent queries.
 
-Giả sử server tạo 10.000 task, mỗi task chờ một connection:
+If 10,000 coroutines request connections from a 20-connection pool:
 
 ~~~text
-10.000 coroutine
+10,000 coroutines
    ↓
-Pool DB chỉ có 20 connection
+DB pool holds 20 connections
    ↓
-Tối đa 20 truy vấn đang giữ connection
+At most 20 queries hold connections
    ↓
-Phần còn lại chờ trong pool/queue
+Remaining 9,980 wait in pool queue
 ~~~
 
-### 34.1. Giới hạn pool
+### 34.1. Pool Limits
 
-Connection pool giúp tái sử dụng và giới hạn số kết nối, nhưng lượng task **đang chờ pool** vẫn có thể tăng nếu server nhận vô hạn request.
+Connection pools bound active DB connections, yet tasks **waiting for connections** still pile up under unbounded admissions.
 
-### 34.2. Áp lực ngược trước pool
+### 34.2. Apply Backpressure Before the DB Pool
 
-Nên có giới hạn ở ingress, queue hoặc semaphore phù hợp để không tạo hàng triệu Task chỉ để xếp hàng lấy connection.
+Limit ingress, queues, or semaphores so you do not build huge backlogs just queuing for DB leases.
 
-### 34.3. Transaction có vòng đời riêng
+### 34.3. Transactions Have Their Own Lifecycles
 
-Nếu coroutine bị hủy khi đang trong transaction:
+When a coroutine cancels mid-transaction:
 
-- Framework/driver phải xử lý việc trả connection và rollback/cleanup theo hợp đồng.
-- Một thao tác SQL có thể đã được server database thực hiện một phần hoặc đã commit.
-- Cancellation phía client không đảm bảo transaction phía database đã được hủy.
+- Drivers/frameworks must release connections and roll back cleanly per contract.
+- Sent SQL may already be partially run or committed on the DB server.
+- Client-side cancellation never guarantees server-side transaction abort after commit.
 
-### 34.4. Dùng driver đúng mô hình
+### 34.4. Use Matching Drivers
 
-Một SDK database đồng bộ gọi trực tiếp từ event loop có thể chặn thread. Có thể cần **async driver** hoặc chuyển I/O đồng bộ sang executor với giới hạn phù hợp.
+Calling synchronous DB SDKs inside an event loop blocks the loop thread—use **async drivers** or offload bounded sync calls to executors.
 
-## 35. Retry, backoff, jitter và retry budget
+## 35. Retries, Backoff, Jitter, and Retry Budgets
 
-Một network call có thể thất bại tạm thời do timeout, reset connection hoặc một dịch vụ downstream quá tải.
+Transient timeouts, resets, or downstream saturation make retries useful—yet unchecked retries multiply load.
 
-**Retry** hữu ích nếu lỗi có thể phục hồi, nhưng cũng là nguồn nhân tải.
+### 35.1. Exponential Backoff
 
-### 35.1. Exponential backoff
-
-Nếu lần đầu đợi \(d\), các lần sau có thể tăng gần:
+Starting from delay \(d\), consecutive retries scale near:
 
 \[
 d,\quad 2d,\quad 4d,\quad 8d,\ldots
 \]
 
-Thường cần **giới hạn tối đa** để tránh chờ quá lâu.
+Cap delays at a **maximum backoff ceiling** so waits stay practical.
 
 ### 35.2. Jitter
 
-Nếu hàng nghìn client cùng retry đúng sau 1, 2, 4 giây, đợt retry có thể tạo peak mới. **Jitter** phân tán thời điểm retry.
+When thousands of clients retry synchronously at 1s, 2s, 4s, synchronized bursts hit downstream. **Jitter** randomizes delays to desynchronize clients.
 
-### 35.3. Retry budget
+### 35.3. Retry Budgets
 
-Đặt số lần retry tối đa hoặc ngân sách tổng thời gian/tải. Không được retry vô hạn khi downstream đang suy giảm.
+Cap max retry attempts and overall error budgets—never retry forever while downstream fails.
 
-### 35.4. Ví dụ mã giả bất đồng bộ
+### 35.4. Async Pseudocode Example
 
 ~~~python
 import asyncio
@@ -1308,7 +1298,7 @@ import random
 
 async def call_with_retry(call, attempts=3):
     if type(attempts) is not int or attempts < 1:
-        raise ValueError("attempts phai duong")
+        raise ValueError("attempts must be positive")
 
     for index in range(attempts):
         try:
@@ -1321,157 +1311,156 @@ async def call_with_retry(call, attempts=3):
             await asyncio.sleep(random.uniform(0, base_delay))
 ~~~
 
-### 35.5. Giới hạn của ví dụ
+### 35.5. Example Limitations
 
-Đây là mô hình cho các lỗi đã chọn, **không nên áp dụng mù quáng cho mọi side effect**. Nếu thao tác tạo đơn hàng đã thành công nhưng phản hồi bị mất, retry không có idempotency có thể tạo đơn trùng.
+This illustrates selected transient exceptions; **never apply blindly to unguarded side effects**. If order creation succeeded and the reply dropped, retrying without idempotency creates duplicate orders.
 
-Mã trên không nuốt **asyncio.CancelledError**, vì vậy yêu cầu hủy từ scope bên ngoài vẫn được truyền tiếp theo đường thông thường.
+Notice this helper does not catch **`asyncio.CancelledError`**, letting external cancellations propagate normally.
 
-## 36. Hủy tác vụ giữa khi đang ghi dữ liệu
+## 36. Mid-Write Cancellation
 
-Xét một quy trình:
+Consider this sequence:
 
 ~~~text
-1. Cập nhật bản ghi trong database
-2. Gửi sự kiện thông báo
-3. Trả response
+1. Update record in database
+2. Send notification event
+3. Return response
 ~~~
 
-Nếu timeout xảy ra giữa bước 1 và 2, ứng dụng có thể ở trạng thái:
+Timing out between steps 1 and 2 leaves:
 
-- Database đã commit.
-- Sự kiện chưa được gửi.
-- Client không biết cập nhật thành công hay thất bại.
+- DB committed.
+- Notification unsent.
+- Client unaware whether the write succeeded.
 
-### 36.1. Cancellation không phải rollback tổng quát
+### 36.1. Cancellation Is Not a General Rollback
 
-Hủy coroutine không tự hoàn tác một transaction đã commit hoặc một email đã được gửi.
+Cancelling a coroutine never un-commits a finished DB transaction or unsends an email.
 
-### 36.2. Mẫu transactional outbox
+### 36.2. Transactional Outbox Pattern
 
-Trong cùng transaction:
+Within one DB transaction:
 
-1. Ghi thay đổi nghiệp vụ.
-2. Ghi bản ghi sự kiện vào **outbox**.
+1. Apply business changes.
+2. Insert event record into an **outbox table**.
 3. Commit transaction.
 
-Sau đó một worker đọc outbox và gửi sự kiện với retry/idempotency.
+A background worker later drains the outbox reliably with retries and idempotency.
 
-### 36.3. Backpressure cho worker outbox
+### 36.3. Backpressure on Outbox Workers
 
-Nếu số sự kiện sinh nhanh hơn tốc độ gửi, outbox có thể tăng. Cần:
+If events generate faster than outbox delivery, the outbox table grows. Add:
 
-- Giới hạn tốc độ gửi.
-- Theo dõi tuổi bản ghi chưa xử lý.
-- Năng lực mở rộng worker.
-- Cơ chế dead-letter hoặc điều tra sự kiện lỗi lặp.
-- Chính sách giữ và dọn dữ liệu.
+- Rate limits on publishing.
+- Monitoring oldest unprocessed outbox age.
+- Worker scaling headroom.
+- Dead-lettering / alerts for poison events.
+- Retention and cleanup policies.
 
-Backpressure ở **bộ nhớ ứng dụng** không loại bỏ nhu cầu quản lý backlog **bền vững**.
+In-memory backpressure does not replace **durable backlog management**.
 
-## 37. Shutdown an toàn cho ứng dụng async
+## 37. Graceful Shutdown for Async Services
 
-Một dịch vụ thường có ba pha dừng:
+Services typically shut down in three phases:
 
-1. **Ngừng nhận công việc mới.**
-2. **Cho công việc đang chạy hoàn tất trong một deadline hợp lý**, hoặc ghi trạng thái có thể khôi phục.
-3. **Hủy phần còn lại, dọn tài nguyên và thoát.**
+1. **Stop accepting new work.**
+2. **Allow in-flight work to finish within a bounded deadline**, or checkpoint recoverable state.
+3. **Cancel leftovers, clean up resources, and exit.**
 
-### 37.1. Tại sao không hủy mọi Task ngay?
+### 37.1. Why Not Cancel Everything Immediately?
 
-Nếu đang ghi transaction, xóa tệp tạm hoặc phát sự kiện, hủy bất ngờ có thể gây trạng thái dang dở. Dĩ nhiên không phải công việc nào cũng được phép chờ mãi.
+Abrupt cancellation mid-transaction, mid-temp-file cleanup, or mid-flush leaves inconsistent state—though drains still need upper deadlines.
 
-### 37.2. Queue.join có thể treo nếu quản lý lỗi sai
+### 37.2. `Queue.join()` Hangs Under Mishandled Worker Errors
 
-Queue.join đợi các item có **task_done**. Nếu một worker nhận item rồi chết mà không gọi task_done, join có thể chờ vô hạn.
+`Queue.join()` waits on `task_done` counts; if a worker crashes before calling `task_done`, `join()` hangs forever.
 
-### 37.3. TaskGroup và sentinel
+### 37.3. `TaskGroup` and Sentinels
 
-Sử dụng TaskGroup giúp quản lý vòng đời worker, nhưng cần thiết kế cách:
+Use `TaskGroup` to track workers alongside shutdown steps:
 
-- Dừng producer.
-- Đánh dấu no-more-work.
-- Đưa sentinel hoặc đóng queue theo API hỗ trợ.
-- Chờ drain.
-- Hủy có kiểm soát khi hết deadline.
+- Stop producers.
+- Signal no-more-work.
+- Enqueue sentinels or close queues per Python version API.
+- Drain within timeout.
+- Cancel gracefully on deadline expiry.
 
-Một số phiên bản Python mới có thêm API shutdown cho asyncio.Queue; không nên giả định mọi phiên bản đều hỗ trợ cùng một phương thức.
+Newer Python versions add dedicated `asyncio.Queue` shutdown APIs; do not assume identical methods exist on older runtimes.
 
-### 37.4. Bản ghi dở dang cần khôi phục
+### 37.4. Recovering Hard-Killed Jobs
 
-Nếu worker bị OS kill, **finally không bảo đảm chạy**. Một queue bền vững/database phải có timeout/lease/ack để công việc có thể được nhận lại khi cần.
+If the OS kills the worker process, **`finally` never runs**. Durable queues/DBs need visibility timeouts, leases, and ACKs to reclaim crashed work safely.
 
-## 38. Bounded memory và cách tính dung lượng
+## 38. Bounding Memory and Capacity Math
 
-Giả sử một worker đồng thời xử lý tối đa C request. Mỗi request sử dụng gần đúng M byte dữ liệu tạm. Queue chứa tối đa Q item kích thước trung bình B byte.
+Suppose at most `C` concurrent requests execute, holding ~`M` bytes each, while a queue holds `Q` items averaging `B` bytes:
 
-Phần bộ nhớ trực tiếp theo mô hình:
+Model memory footprint:
 
 \[
 M_{\text{workload}}\approx C\times M+Q\times B+M_{\text{shared}}.
 \]
 
-Ví dụ:
+Example:
 
 - C = 20.
 - M = 2 MiB/request.
 - Q = 50.
-- B = 0,5 MiB/item.
+- B = 0.5 MiB/item.
 
-Khi ấy:
+Then:
 
 \[
 20\times2+50\times0.5=65\text{ MiB}
 \]
 
-trước các buffer chung, runtime, kernel, allocator fragmentation và những cấu trúc khác.
+before counting shared runtime buffers, kernel socket buffers, allocator fragmentation, and other state.
 
-### 38.1. Số item trung bình không phải giới hạn tối đa
+### 38.1. Average Size Does Not Protect Peak RAM
 
-Nếu payload dao động từ 1 KiB tới 100 MiB, chỉ dùng **kích thước trung bình** là chưa đủ để bảo vệ RAM. Cần **max payload bytes** hoặc weighted accounting.
+If payloads vary between 1 KiB and 100 MiB, sizing purely for **average** size invites OOM. Bound **max payload bytes** or track weighted byte budgets.
 
-### 38.2. Tính cả response buffer
+### 38.2. Account for Response Buffers
 
-Khi server tạo response lớn, dù request nhỏ, phần output có thể chiếm nhiều RAM. Streaming và writer.drain giúp phối hợp flow control, nhưng cần xem cả socket buffer và giới hạn kết nối.
+Tiny requests generating huge responses still stress output RAM; combine streaming responses, `writer.drain()`, socket limits, and connection caps.
 
-### 38.3. Đừng xóa giới hạn chỉ vì peak load hiếm
+### 38.3. Never Drop Limits Because Peaks Seem Rare
 
-Một đợt burst hiếm có thể đủ gây OOM. Hệ thống nên có chính sách quá tải rõ ngay cả khi lưu lượng bình thường thấp.
+One unthrottled spike suffices to crash an instance. Keep overload protections active even when typical traffic looks quiet.
 
-## 39. Burst traffic: hấp thụ bao nhiêu là đủ?
+## 39. Absorbing Traffic Bursts: How Much Buffering?
 
-Một queue hữu hạn có thể hấp thụ burst ngắn mà không cần từ chối ngay, miễn sau đó consumer đủ năng lực giải phóng backlog.
+A finite queue absorbs short spikes without dropping requests provided consumers later drain the backlog.
 
-Giả sử:
+Suppose:
 
-- Nguồn gửi 300 request/s trong 10 giây.
-- Downstream xử lý ổn định 200 request/s.
-- Ban đầu queue rỗng.
-- Không có overhead hoặc dao động khác.
+- Arrivals jump to 300 req/s for 10 seconds.
+- Downstream sustains 200 req/s.
+- Queue starts empty, ignoring jitter/overhead.
 
-Backlog tăng gần:
+Backlog peaks near:
 
 \[
 (300-200)\times10=1000\text{ requests}.
 \]
 
-### 39.1. Điều kiện để queue hấp thụ hết burst
+### 39.1. Conditions to Absorb the Burst
 
-Trong mô hình lý tưởng, queue cần chứa khoảng 1000 item tồn đọng, cộng biên cho dao động và công việc khác.
+Ideally the queue holds ~1,000 items plus variance margin.
 
-Nhưng nếu mỗi item 1 MiB, queue 1000 item có thể tốn khoảng 1 GiB dữ liệu. Có thể tốt hơn nếu **từ chối một phần, giảm tốc upstream hoặc spill có kiểm soát**, tùy yêu cầu nghiệp vụ.
+Yet at 1 MiB per item, 1,000 items consume ~1 GiB—making **partial rejection, upstream throttling, or controlled durable spilling** safer depending on SLAs.
 
-### 39.2. Thời gian xả backlog
+### 39.2. Backlog Drain Time
 
-Nếu sau burst, nguồn giảm còn 100 request/s và consumer xử lý 200 request/s, chênh lệch dành để xả là 100/s. Backlog 1000 item cần khoảng **10 giây** để trở về 0, theo mô hình tốc độ ổn định.
+If traffic then drops to 100 req/s against 200 req/s service capacity, net drain is 100/s—clearing 1,000 items in roughly **10 seconds** under constant rates.
 
-### 39.3. Độ trễ cuối hàng
+### 39.3. Tail Latency During Backlogs
 
-Trong khoảng backlog lớn, request mới có thể chờ đáng kể dù processor đang hoạt động hết công suất. Vì thế cần giám sát **queue age** và p95/p99, không chỉ throughput.
+While queued, new requests sit behind 1,000 items even though workers run flat out. Monitor **queue age** and p95/p99 alongside throughput.
 
-## 40. Ví dụ pipeline có giới hạn và thu lỗi có kiểm soát
+## 40. Bounded Pipeline Example with Controlled Error Capture
 
-Ví dụ sau dùng một producer tạo sự kiện từ nguồn **giả lập**, một queue hữu hạn và N worker xử lý I/O. Nó minh họa cơ chế backpressure, không giả làm hệ thống message broker bền vững.
+Uses a **simulated** async stream source, bounded queue, and `N` workers demonstrating backpressure (not a durable production broker).
 
 ~~~python
 import asyncio
@@ -1481,12 +1470,12 @@ STOP = object()
 
 async def event_source(total):
     for event_id in range(total):
-        await asyncio.sleep(0.001)  # Mô phỏng nguồn có await.
+        await asyncio.sleep(0.001)  # Simulated async source.
         yield event_id
 
 async def producer(queue, total):
     async for event in event_source(total):
-        await queue.put(event)  # Chờ khi downstream chưa kịp lấy.
+        await queue.put(event)  # Blocks when downstream falls behind.
 
 async def consumer(queue, processed, errors):
     while True:
@@ -1496,7 +1485,7 @@ async def consumer(queue, processed, errors):
                 return
 
             try:
-                await asyncio.sleep(0.01)  # Mô phỏng lưu DB.
+                await asyncio.sleep(0.01)  # Simulated DB save.
                 processed.add(item)
             except Exception as exc:
                 errors.append((item, repr(exc)))
@@ -1533,28 +1522,28 @@ async def main():
 asyncio.run(main())
 ~~~
 
-### 40.1. Vì sao giới hạn được số Task?
+### 40.1. Why Does This Bound Task Creation?
 
-Có đúng ba Task consumer, thay vì tạo 50 Task cho từng event. Producer chỉ đưa event tiếp theo vào queue khi có chỗ.
+Exactly three consumer tasks run rather than spawning 50 tasks; the producer pauses on `queue.put` whenever full.
 
-### 40.2. Vì sao bắt Exception riêng bên trong xử lý?
+### 40.2. Why Catch Exceptions per Item?
 
-Ví dụ cố **thu lỗi theo item** thay vì để worker kết thúc im lặng; tuy nhiên chính sách production có thể cần retry/dead-letter theo loại lỗi, không phải cứ ghi vào một list vô hạn.
+Capturing errors per item keeps workers alive rather than silently dying; real apps should route failures to retries/dead-letters rather than unbounded in-memory lists.
 
-### 40.3. Giới hạn còn lại
+### 40.3. Remaining Limitations
 
-- **processed set** và **errors list** tăng theo tổng số item: muốn xử lý dữ liệu không giới hạn phải ghi kết quả sang sink có giới hạn/bền vững thay vì giữ mãi trong RAM.
-- Không có transaction hay retry cho DB thật.
-- Khi cancel trong khi công việc I/O đang chạy, task_done vẫn được gọi trong finally nhưng thao tác nghiệp vụ có thể chưa hoàn tất; cần chính sách khôi phục.
-- Chỉ dùng một event loop theo hợp đồng Python; không coi set như cấu trúc chia sẻ an toàn giữa nhiều OS thread tùy ý.
+- `processed` set and `errors` list grow with total items—stream results to durable sinks in unbounded workloads.
+- Lacks real DB transactions and retries.
+- Cancelling mid-I/O still runs `task_done` in `finally`, requiring explicit recovery tracking.
+- Bound to one event loop per Python contract; never share the `set` unsynchronized across OS threads.
 
-### 40.4. Tại sao vẫn là ví dụ có giá trị?
+### 40.4. Why This Pattern Is Valuable
 
-Nó phân biệt **backpressure ở input queue** với **việc lưu kết quả**, minh họa quyền sở hữu worker, cleanup và các điểm cần harden khi chuyển sang production.
+It cleanly separates **ingress backpressure** from **outcome sinks**, demonstrating worker ownership, cleanup, and hardening boundaries.
 
-## 41. Async Lock và race tại await
+## 41. `asyncio.Lock` and Races Across `await`
 
-Asyncio chạy nhiều coroutine trên một event loop vẫn có thể có lỗi lost update:
+Coroutines sharing an event loop still lose updates across `await`:
 
 ~~~python
 import asyncio
@@ -1564,17 +1553,17 @@ counter = 0
 async def bad_increment():
     global counter
     snapshot = counter
-    await asyncio.sleep(0)  # Cho coroutine khác chạy.
+    await asyncio.sleep(0)  # Yields to peers.
     counter = snapshot + 1
 
 async def main():
     await asyncio.gather(bad_increment(), bad_increment())
-    print(counter)  # 1 trong kịch bản ví dụ này.
+    print(counter)  # 1 in this schedule.
 
 asyncio.run(main())
 ~~~
 
-### 41.1. Khắc phục khi cần
+### 41.1. Protecting When Needed
 
 ~~~python
 lock = asyncio.Lock()
@@ -1587,387 +1576,386 @@ async def safe_increment():
         counter = snapshot + 1
 ~~~
 
-Khi cùng dùng một **asyncio.Lock**, hai coroutine không đồng thời vào critical section ấy. Tuy nhiên trong thực tế nên **tránh await không cần thiết khi đang giữ lock**, vì làm tăng thời gian giữ và contention.
+Sharing `asyncio.Lock` serializes access across critical sections—though in practice **avoid unnecessary `await`s inside locks** to minimize contention.
 
-### 41.2. Lock trong một process không bảo vệ DB ở nhiều máy
+### 41.2. Process-Local Async Locks Do Not Protect Multi-Host DBs
 
-Hai API instance đều có asyncio.Lock riêng **không ngăn** một lost update trên cùng bản ghi database. Cần transaction, unique constraint, optimistic concurrency/version hoặc conditional update ở nguồn có thẩm quyền.
+Separate API instances holding private `asyncio.Lock`s cannot stop lost updates on shared DB rows. Use DB transactions, unique constraints, versions, or conditional updates.
 
-### 41.3. Backpressure khác mutual exclusion
+### 41.3. Backpressure ≠ Mutual Exclusion
 
-Queue(maxsize) và Semaphore giới hạn luồng công việc, còn Lock giữ bất biến dữ liệu. Có thể cần cả ba trong một hệ thống.
+`Queue(maxsize)` and semaphores throttle throughput/concurrency, while `Lock` enforces data invariants—often needed together.
 
-## 42. Fairness, starvation và head-of-line blocking
+## 42. Fairness, Starvation, and Head-of-Line Blocking
 
 ### 42.1. Fairness
 
-Một scheduler hoặc queue có thể phục vụ công việc theo những quy tắc ưu tiên và thời điểm khác nhau. Không nên giả định **mọi Task được chạy công bằng tuyệt đối** nếu API không bảo đảm.
+Schedulers and queues vary in priority rules; never assume **perfect fairness** unless explicitly guaranteed by the API.
 
 ### 42.2. Starvation
 
-Một nhóm yêu cầu nhỏ có thể liên tục chiếm tài nguyên, khiến yêu cầu khác chờ rất lâu nếu chính sách ưu tiên không phù hợp.
+Continuous high-priority streams can starve lower-priority requests indefinitely without quotas or aging.
 
-### 42.3. Head-of-line blocking
+### 42.3. Head-of-Line Blocking
 
-Một công việc chậm ở đầu hàng đợi tuần tự có thể làm các công việc sau phải chờ ngay cả khi chúng xử lý nhanh.
+A single slow task stuck at the front of a serial queue stalls fast tasks behind it.
 
-Giải pháp tùy yêu cầu:
+Mitigations depending on constraints:
 
-- Tách queue theo loại việc.
-- Nhiều worker trong giới hạn tài nguyên.
-- Chính sách ưu tiên có chống starvation.
-- Batching phù hợp.
-- Deadline hoặc timeout cho job quá lâu.
+- Partition queues by task class.
+- Add bounded worker concurrency.
+- Use priority scheduling with anti-starvation protections.
+- Batch carefully.
+- Enforce deadlines/timeouts on runaway jobs.
 
-### 42.4. Không có fairness miễn phí
+### 42.4. Fairness Has Trade-Offs
 
-Chính sách công bằng có thể giảm throughput tối đa hoặc tăng complexity. Cần thống nhất **mục tiêu latency và nhóm khách hàng** trước khi triển khai.
+Strict fairness can reduce peak throughput and add complexity—align policies with explicit SLAs and customer tiers.
 
-## 43. Giám sát hệ thống backpressure
+## 43. Monitoring Backpressure Systems
 
-Một hệ thống có backpressure cần chỉ số **trước khi sự cố xảy ra**, không chỉ khi OOM.
+Observe saturation signals **before** OOM outages strike:
 
-| Chỉ số | Diễn giải | Gợi ý hành động |
+| Metric | Interpretation | Action Hint |
 | --- | --- | --- |
-| **Queue depth** | Số item đang chờ | Tăng đều → tốc độ đến > xử lý |
-| **Oldest item age** | Tuổi item chờ lâu nhất | Tăng → latency backlog xấu |
-| **In-flight tasks** | Số việc đang xử lý | So với giới hạn worker/pool |
-| **Admission reject rate** | Tỷ lệ từ chối yêu cầu | Xem quota và quá tải |
-| **Throughput** | Công việc hoàn tất mỗi giây | So với tốc độ đầu vào |
-| **p50/p95/p99 latency** | Phân phối thời gian đáp ứng | Phát hiện tail latency |
-| **Event loop lag** | Độ trễ xử lý callback/timer so với dự kiến | Có thể bị blocking hoặc quá tải |
-| **DB pool wait** | Thời gian chờ connection | Có thể pool/downstream là nút thắt |
-| **Memory/RSS** | Bộ nhớ cư trú | Xem retention, buffer, queue |
-| **Retry/timeout rate** | Tỷ lệ thao tác thất bại/chờ quá hạn | Nguy cơ retry storm |
+| **Queue depth** | Queued item count | Sustained climb ⇒ arrival > service |
+| **Oldest item age** | Longest queued item duration | Rising ⇒ degrading backlog latency |
+| **In-flight tasks** | Active + waiting count | Compare against worker/pool bounds |
+| **Admission reject rate** | Fraction of requests rejected | Inspect quotas and saturation |
+| **Throughput** | Completions per second | Compare against arrival rate |
+| **p50/p95/p99 latency** | Response-time distribution | Catch tail spikes early |
+| **Event loop lag** | Delay firing callbacks/timers | Signals blocking code or CPU overload |
+| **DB pool wait** | Time waiting for DB leases | Pinpoints pool/DB bottleneck |
+| **Memory / RSS** | Resident memory | Watch retention, buffers, and queues |
+| **Retry / timeout rate** | Transient failure volume | Guards against retry storms |
 
-### 43.1. Đo ở từng đoạn pipeline
+### 43.1. Instrument Each Pipeline Stage
 
 ~~~text
 Ingress accepted
-   ↓ thời gian đợi vào queue
+   ↓ enqueue latency
 Queued
-   ↓ thời gian chờ consumer
+   ↓ consumer pickup wait
 Processing
-   ↓ thời gian gọi downstream
+   ↓ downstream call time
 Completed / Failed / Timed out
 ~~~
 
-Nên đo các khoảng này riêng để biết cần cải thiện **admission**, **worker throughput** hay **downstream latency**.
+Stage metrics pinpoint whether to tune **admission**, **workers**, or **downstream**.
 
-### 43.2. p99 quan trọng khi tải cao
+### 43.2. Watch p99 Under Load
 
-Độ trễ trung bình có thể không thay đổi nhiều trong khi 1% request chậm nhất tăng mạnh. Điều này ảnh hưởng SLA và lượng công việc chờ tích lũy.
+Mean latency can appear flat while the slowest 1% skyrockets, violating SLAs and inflating in-flight buffers.
 
-### 43.3. Đừng chỉ nhìn CPU %
+### 43.3. Never Watch CPU% Alone
 
-CPU utilization thấp nhưng queue dài có thể là dấu hiệu đang **chờ DB hoặc mạng**, không phải cần tăng xung nhịp CPU.
+Low CPU alongside swelling queues strongly hints at **DB/network waits** rather than needing faster CPUs.
 
-## 44. Kiểm thử backpressure và cancellation
+## 44. Testing Backpressure and Cancellation
 
-### 44.1. Test queue hữu hạn
+### 44.1. Bounded-Queue Test
 
-Thiết kế một test với queue maxsize=1:
+Write a test with `maxsize=1`:
 
-1. Put item thứ nhất.
-2. Tạo task put item thứ hai.
-3. Kiểm tra task put thứ hai chưa hoàn tất trong khi queue đầy.
-4. Get item đầu và đánh dấu xử lý.
-5. Quan sát put thứ hai có thể hoàn tất.
+1. `put` item 1.
+2. Start task to `put` item 2.
+3. Assert item 2's `put` stays pending while queue is full.
+4. `get` item 1 and call `task_done()`.
+5. Confirm item 2's `put` finishes.
 
-Điều cần chứng minh là **producer thực sự bị chặn tại điểm giới hạn**, không chỉ queue có một nhãn maxsize.
+Verify **producers truly suspend at limits**, rather than merely passing a `maxsize` argument.
 
-### 44.2. Test consumer lỗi
+### 44.2. Consumer-Failure Test
 
-Cho một worker phát sinh exception giữa xử lý một item. Kiểm tra:
+Inject an exception mid-processing and verify:
 
-- Có gọi task_done theo chính sách?
-- Lỗi có được thu thập/báo cáo?
-- Hàng đợi còn công việc thì xử lý tiếp hay dừng?
-- Join có thể bị treo không?
-- Có retry/rollback hợp lệ không?
+- Does `task_done()` fire cleanly?
+- Are errors recorded/surfaced?
+- Do workers keep processing remaining queue items or stop per policy?
+- Does `join()` hang?
+- Do retries/rollbacks behave safely?
 
-### 44.3. Test cancellation
+### 44.3. Cancellation Test
 
-Cho client hủy request lúc task đang:
+Cancel client tasks while:
 
-- Chờ lấy permit.
-- Đợi queue.put do queue đầy.
-- Đang đọc socket.
-- Đang giữ một transaction.
-- Đang flush kết quả.
+- Awaiting a semaphore permit.
+- Suspended on `queue.put` (full queue).
+- Reading a socket.
+- Inside a DB transaction.
+- Flushing replies.
 
-Kiểm tra permit, lock, connection có được trả đúng hợp đồng và trạng thái nghiệp vụ có thể khôi phục hay không.
+Verify permits, locks, and connections release without leaks and state remains recoverable.
 
-### 44.4. Stress test
+### 44.4. Sustained Overload Stress Test
 
-Dùng tốc độ đến lớn hơn tốc độ xử lý trong một khoảng được kiểm soát, quan sát:
+Send arrival rates above service rate over a controlled window and check:
 
-- Queue có vượt giới hạn không?
-- RAM có tiếp tục tăng không?
-- Tỷ lệ từ chối và độ trễ thay đổi ra sao?
-- Hệ thống hồi phục được sau khi burst kết thúc không?
+- Does queue depth stay capped?
+- Does RAM plateau cleanly?
+- Do reject rates and latency behave per SLA?
+- Does the service recover cleanly once burst traffic stops?
 
-### 44.5. Một lần test pass không chứng minh an toàn tuyệt đối
+### 44.5. One Passing Run Does Not Prove Correctness
 
-Cần kết hợp kiểm thử, mô hình hóa trạng thái, giới hạn tài nguyên, quan sát production và thiết kế ownership rõ ràng.
+Combine tests with state modeling, hard bounds, production telemetry, and explicit ownership.
 
-## 45. Case study: hệ thống chấm bài bất đồng bộ
+## 45. Case Study: Async Learning-Platform Grading System
 
-Một hệ thống học tập nhận bài nộp, lưu metadata vào database, đưa job vào queue rồi chấm bằng worker.
+A platform accepts submissions, records metadata in the DB, queues grading jobs, and grades them on workers.
 
 ~~~mermaid
 flowchart TD
-    CLIENT["Client gửi bài"] --> API["API ingress / xác thực"]
-    API --> LIMIT["Admission control / quota"]
-    LIMIT --> DB["DB: lưu submission + outbox"]
-    DB --> BROKER["Queue/broker có giới hạn và chính sách"]
-    BROKER --> WORKER["N worker chấm bài"]
-    WORKER --> RESULT["Ghi kết quả bằng transaction"]
-    RESULT --> NOTIFY["Outbox thông báo kết quả"]
-    LIMIT -. "Quá tải: từ chối/điều tiết" .-> CLIENT
+    CLIENT["Client submits"] --> API["API ingress / auth"]
+    API --> LIMIT["Admission control / quotas"]
+    LIMIT --> DB["DB: persist submission + outbox"]
+    DB --> BROKER["Bounded queue / broker"]
+    BROKER --> WORKER["N grading workers"]
+    WORKER --> RESULT["Persist grade transactionally"]
+    RESULT --> NOTIFY["Notification outbox"]
+    LIMIT -. "Overload: reject / throttle" .-> CLIENT
 ~~~
 
-### 45.1. Bất đồng bộ ở đâu?
+### 45.1. Where Does Asynchrony Live?
 
-- API có thể dùng async I/O để chờ database và network.
-- Worker có thể lấy job không đồng bộ.
-- Bộ chấm CPU-bound có thể chạy trong process/container chuyên biệt, không nên giữ event loop web trong vòng tính toán dài.
-- Worker gửi notification có thể dùng async network I/O.
+- API tier uses async I/O awaiting DB and network.
+- Workers fetch queued jobs asynchronously.
+- CPU-bound code execution runs in dedicated isolated containers/processes—never blocking the web event loop.
+- Notification senders use async network I/O.
 
-### 45.2. Backpressure ở đâu?
+### 45.2. Where Does Backpressure Live?
 
-- Giới hạn kích thước bài nộp.
-- Giới hạn số request/connections in-flight.
-- Queue hoặc broker có giới hạn theo số item/byte, retention và chính sách từ chối.
-- Giới hạn số tác vụ chấm CPU-bound.
-- Giới hạn connection pool database.
-- Rate limit/429 hoặc overload policy cho client.
+- Max submission payload size limits.
+- Max concurrent in-flight HTTP requests/connections.
+- Queue/broker item, byte, retention, and rejection caps.
+- Max concurrent CPU grading slots.
+- Bounded DB connection pools.
+- Client rate limits (`429`) and overload policies.
 
-### 45.3. Tại sao broker bền vững vẫn cần backpressure?
+### 45.3. Why Do Durable Brokers Still Need Backpressure?
 
-Một broker có dung lượng đĩa lớn hơn RAM có thể giữ backlog lâu hơn nhưng không tạo ra **năng lực xử lý vô hạn**. Nếu job đến nhanh hơn khả năng chấm nhiều ngày, thời gian hoàn tất có thể tăng không chấp nhận được và dung lượng lưu trữ vẫn hữu hạn.
+Disk-backed brokers hold larger backlogs than RAM yet never create **infinite compute capacity**. Multi-day overload still overflows disk and violates grading SLAs.
 
-### 45.4. Trạng thái job và retry
+### 45.4. Job State and Retries
 
-Một job có thể được nhận lại sau worker crash. Cần:
+Workers crashing can trigger redeliveries, requiring:
 
-- Idempotency theo submission_id và version.
-- Transaction hoặc cập nhật có điều kiện.
-- Retry theo lỗi tạm thời.
-- Dead-letter cho lỗi không phục hồi hoặc vượt retry budget.
-- Không để kết quả version cũ ghi đè version mới.
+- Idempotency on `submission_id` and version.
+- Transactional or conditional writes.
+- Bounded retries for transient faults.
+- Dead-lettering unrecoverable errors or exhausted budgets.
+- Guards so stale grades never overwrite newer submissions.
 
-### 45.5. Khi client ngắt kết nối
+### 45.5. Client Disconnects
 
-Một request web bị hủy không nên làm mất bài nộp **đã commit**. Sau commit, ownership nên được chuyển tới queue/outbox bền vững và worker, theo hợp đồng riêng của dịch vụ.
+Cancelling an HTTP request must not drop an **already committed** submission. Post-commit ownership transfers safely to durable queues/outboxes and workers.
 
-### 45.6. Chọn chỉ số
+### 45.6. Key Metrics
 
-- Tốc độ bài nộp/s và job hoàn tất/s.
-- Backlog depth và age.
-- p95 thời gian từ nhận bài tới có kết quả.
-- CPU/RAM của worker.
-- DB latency và pool wait.
-- Retry/dead-letter.
-- Tỷ lệ từ chối khi quá tải.
+- Submission arrival rate and completion rate.
+- Backlog depth and oldest age.
+- p95 time from submission to graded result.
+- Worker CPU and RAM usage.
+- DB latency and pool wait.
+- Retry and dead-letter counts.
+- Overload rejection rate.
 
-## 46. Bảng quyết định thiết kế
+## 46. Design Decision Matrix
 
-| Tình huống | Công cụ ưu tiên xem xét | Cạm bẫy |
+| Scenario | Preferred Mechanisms | Watch Out For |
 | --- | --- | --- |
-| Nhiều request mạng độc lập | async event loop/async client | Blocking call trong coroutine |
-| Một phép tính CPU-bound nặng | Process/worker phù hợp | Async def không tạo thêm lõi |
-| Giới hạn kết nối DB đồng thời | Semaphore/pool | Tạo hàng triệu task chờ pool |
-| Producer nhanh hơn consumer | Bounded Queue, flow control | Queue ngoài cùng chưa giới hạn |
-| Request gửi quá quota | Rate limiter, 429 | Retry storm |
-| Downstream tạm quá tải | Admission control, 503/backoff | Nhận mọi request rồi timeout |
-| Ghi response lớn | Streaming, writer.drain | Drain không phải client ack |
-| Đợi kết quả nhiều việc liên quan | TaskGroup/structured concurrency | Task con bị bỏ quên |
-| Hủy request trong transaction | Cleanup và giao thức rollback/commit | Cancellation không tự rollback |
-| Gửi job qua broker | Ack/retry/idempotency | Trùng job và backlog bền vững |
-| Nhiều worker cùng ghi DB | Transaction/constraint/version | Lock trong một process không đủ |
-| Tối ưu tail latency | Đo queue age, p95/p99, saturation | Chỉ xem throughput trung bình |
+| Many independent network I/O requests | Async event loop / async clients | Blocking calls inside coroutines |
+| Heavy CPU-bound calculation | Dedicated worker / process pool | `async def` adds zero CPU cores |
+| Bounded concurrent DB queries | Pool / semaphore | Creating millions of queued tasks upstream |
+| Producer faster than consumer | Bounded queue, flow control | Unbounded outer queues |
+| Caller exceeds quota | Rate limiter, `429` | Unjittered retry storms |
+| Temporary downstream overload | Admission control, `503` / backoff | Accepting everything until timeouts |
+| Large streamed responses | Streaming + `writer.drain` | `drain` is not client confirmation |
+| Fan-out sub-tasks | `TaskGroup` / structured concurrency | Orphaned background tasks |
+| Mid-transaction cancellation | Cleanup + commit/rollback protocol | Cancellation does not undo commits |
+| Queuing jobs via broker | ACKs, retries, idempotency | Duplicates and durable backlog growth |
+| Multi-instance DB updates | DB transactions, constraints, versions | Local locks only guard one process |
+| Debugging tail latency | Queue age, p95/p99, saturation | Averages hide tail stalls |
 
-## 47. Bài tập thực hành
+## 47. Practice Exercises
 
-### Bài 1 — Async và parallel
+### Exercise 1 — Async vs. Parallel
 
-Một web server dùng một event loop trên một OS thread nhưng xử lý xen kẽ 10.000 kết nối đang chờ I/O. Server có concurrency không? Có thể kết luận Python code chạy song song trên 10.000 lõi không?
+A web server uses one event loop on a single OS thread interleaving 10,000 I/O connections. Does it have concurrency? Can you conclude Python executes across 10,000 CPU cores simultaneously?
 
-### Bài 2 — Awaitable
+### Exercise 2 — Awaitables
 
-Việc gọi một hàm async rồi giữ coroutine object mà không await hoặc create_task có tự chạy code bên trong không?
+Does calling an `async def` function and holding the coroutine object without `await` or `create_task` execute its body automatically?
 
-### Bài 3 — Sequential vs gather
+### Exercise 3 — Sequential vs. `gather`
 
-Hai coroutine độc lập mỗi cái await sleep(0.5). So sánh thời gian lý tưởng khi await nối tiếp và khi await bằng gather. Nêu một lý do kết quả thật có thể khác.
+Two independent coroutines each await `sleep(0.5)`. Compare ideal runtime sequentially vs. with `gather`, and name one reason real timing can differ.
 
-### Bài 4 — Blocking sleep
+### Exercise 4 — Blocking Sleep
 
-Trong một coroutine, vì sao time.sleep(2) có thể làm các Task khác chậm? Nên dùng gì nếu thực sự chỉ cần chờ timer?
+Why can `time.sleep(2)` in one coroutine stall unrelated tasks? What should be used for pure async timers?
 
-### Bài 5 — CPU-bound
+### Exercise 5 — CPU-Bound Coroutine
 
-Một coroutine giải nén dữ liệu bằng vòng lặp Python thuần mất 5 giây mà không await. Có nên cho nó chạy trực tiếp trên event loop xử lý request hay không? Đề xuất giải pháp.
+A coroutine runs a pure-Python decompression loop for 5 seconds with no `await`. Should it run directly on a request-serving event loop? Propose fixes.
 
-### Bài 6 — Task lifecycle
+### Exercise 6 — Task Lifecycles
 
-Một request gọi create_task để ghi DB rồi trả response mà không lưu/chờ task. Nêu hai rủi ro.
+A handler calls `create_task` to write the DB and immediately returns HTTP 200 without awaiting or storing the task. Give two risks.
 
-### Bài 7 — gather và TaskGroup
+### Exercise 7 — `gather` vs. `TaskGroup`
 
-Nêu khác biệt quan trọng về vòng đời/điều kiện lỗi giữa gather mặc định và TaskGroup trong Python 3.11+.
+Contrast lifecycle and child-failure cleanup behavior between default `gather` and Python 3.11+ `TaskGroup`.
 
-### Bài 8 — Cancellation
+### Exercise 8 — Cancellation
 
-Một coroutine gửi lệnh thanh toán, sau đó client timeout và hủy Task. Có thể kết luận thanh toán chưa xảy ra không? Cần cơ chế gì để gửi lại an toàn?
+A coroutine issues a payment call before client timeout cancels the Task. Can you conclude no charge occurred? What enables safe retries?
 
-### Bài 9 — Semaphore
+### Exercise 9 — `Semaphore` Memory
 
-Một chương trình tạo 1.000.000 Task nhưng bọc đoạn gọi mạng trong Semaphore(10). Có thể khẳng định chương trình dùng bộ nhớ O(10) theo số Task không? Vì sao?
+A program spawns 1,000,000 Tasks each wrapped in `Semaphore(10)` around a network call. Does RAM stay `O(10)` in task objects? Why?
 
-### Bài 10 — Queue maxsize
+### Exercise 10 — Bounded `Queue.put`
 
-Producer dùng await queue.put với maxsize=2. Khi queue có hai phần tử và chưa có consumer lấy ra, coroutine producer có thể xảy ra điều gì?
+A producer awaits `queue.put` with `maxsize=2` while two items occupy the queue and no consumer drains it. What happens to the producer?
 
-### Bài 11 — Queue task_done
+### Exercise 11 — Missing `task_done`
 
-Một worker get một item rồi gặp exception trước khi gọi task_done. queue.join có nguy cơ gì? Nên bảo đảm điều gì?
+A worker gets an item and hits an exception before calling `task_done()`. What happens to `queue.join()` and how do you fix it?
 
-### Bài 12 — Hệ thống quá tải
+### Exercise 12 — Overloaded System
 
-Nguồn tạo 200 jobs/s, consumer xử lý 150 jobs/s trong 120 giây, queue không giới hạn và ban đầu rỗng. Backlog lý tưởng khoảng bao nhiêu item?
+Arrivals run at 200 jobs/s, consumers sustain 150 jobs/s for 120 seconds, starting empty with an unbounded queue. Roughly how big is the backlog?
 
-### Bài 13 — Little's Law
+### Exercise 13 — Little's Law
 
-Hệ thống ổn định hoàn tất 250 requests/s và mỗi request ở trong hệ thống trung bình 0,12 giây. Tính concurrency trung bình.
+A stable system finishes 250 requests/s with 0.12 s average residence time. Calculate average concurrency.
 
-### Bài 14 — M/M/1
+### Exercise 14 — M/M/1
 
-Trong mô hình M/M/1, \(\mu=100\) jobs/s. So sánh thời gian trung bình khi \(\lambda=80\) và 99 jobs/s. Vì sao không được áp nguyên công thức cho mọi backend?
+In an M/M/1 queue with \(\mu=100\) jobs/s, compare mean time \(W\) at \(\lambda=80\) vs. 99 jobs/s. Why not apply this formula verbatim to every backend?
 
-### Bài 15 — Byte budget
+### Exercise 15 — Byte Budgets
 
-Queue chứa tối đa 100 item nhưng mỗi item có thể 50 MiB. Mức dữ liệu payload tối đa có thể vào khoảng bao nhiêu GiB? Nêu cách giới hạn tốt hơn chỉ dùng maxsize.
+A queue holds up to 100 items of up to 50 MiB each. Roughly how many GiB of queued payload can pile up? Suggest a safer bound than item count alone.
 
-### Bài 16 — TCP backpressure
+### Exercise 16 — TCP Backpressure
 
-Ứng dụng server đọc socket quá nhanh rồi đẩy toàn bộ request vào một queue không giới hạn. Vì sao TCP flow control chưa đủ bảo vệ RAM ứng dụng?
+An app reads sockets immediately into an unbounded RAM queue. Why doesn't TCP flow control protect application memory?
 
-### Bài 17 — drain
+### Exercise 17 — `drain`
 
-Một coroutine writer.write liên tục nhiều MiB và không await writer.drain. Rủi ro gì? Drain có bảo đảm client đã lưu dữ liệu không?
+A coroutine calls `writer.write` repeatedly for megabytes without `await writer.drain()`. What is the risk? Does `drain()` guarantee client persistence?
 
-### Bài 18 — Rate limit vs concurrency limit
+### Exercise 18 — Rate Limit vs. Concurrency Limit
 
-Một API giới hạn 100 requests/s, mỗi request mất 10 giây. Rate limit một mình có giữ số in-flight tối đa 100 không? Nên thêm giới hạn gì?
+An API enforces 100 req/s where each request takes 10 seconds. Does that rate limit keep in-flight requests under 100? What additional cap is needed?
 
-### Bài 19 — Retry
+### Exercise 19 — Retries
 
-1000 client cùng timeout và đều retry sau đúng một giây. Điều gì có thể xảy ra? Nêu hai cơ chế giảm vấn đề.
+1,000 clients time out together and all retry after exactly 1 second. What happens, and what two mechanisms mitigate it?
 
-### Bài 20 — Thiết kế hệ thống
+### Exercise 20 — System Design
 
-Một nền tảng chấm bài nhận 500 job/s, xử lý ổn định 300 job/s, cần bảo vệ RAM và không được làm mất bài nộp đã xác nhận. Hãy nêu các lớp backpressure, nơi cần lưu dữ liệu bền vững, cách xử lý retry và ba chỉ số giám sát.
+A grading platform receives 500 jobs/s, sustains 300 jobs/s, must cap RAM, and must never lose acknowledged submissions. Outline backpressure layers, durable persistence boundaries, retry handling, and three key metrics.
 
-## 48. Gợi ý lời giải
+## 48. Suggested Solutions
 
-**Bài 1.** Có concurrency vì event loop quản lý nhiều kết nối đang chờ/tiến triển xen kẽ. Không thể kết luận có 10.000 phép chạy Python đồng thời trên 10.000 lõi; event loop một thread vẫn có thể xử lý nhiều công việc I/O.
+**Exercise 1.** Yes, it exhibits concurrency by interleaving 10,000 I/O-waiting connections. It does not execute Python across 10,000 cores simultaneously—one single-threaded loop handles many concurrent I/O waits.
 
-**Bài 2.** Không. Gọi async function tạo coroutine object; cần await hoặc lên lịch phù hợp để thực thi. Nếu bỏ quên có thể có cảnh báo và công việc không diễn ra.
+**Exercise 2.** No. Calling an async function only constructs a coroutine object; you must await or schedule it (else warnings occur and work never runs).
 
-**Bài 3.** Nối tiếp lý tưởng khoảng **1 giây**; gather khoảng **0,5 giây** nếu các timer độc lập cùng tiến triển. Scheduler, overhead và tải máy có thể làm thời gian khác.
+**Exercise 3.** Sequentially ~**1.0 s**; with `gather` ~**0.5 s** ideally if timers overlap. Scheduler jitter, overhead, and host load alter exact wall time.
 
-**Bài 4.** time.sleep chặn OS thread chạy event loop, khiến các Task khác không tiến triển trên thread đó. Dùng **await asyncio.sleep(2)** để coroutine tạm chờ timer.
+**Exercise 4.** `time.sleep` blocks the OS thread driving the loop, starving other tasks on that thread. Use **`await asyncio.sleep(2)`**.
 
-**Bài 5.** Không nên chạy trực tiếp khi phục vụ request vì chặn loop. Có thể dùng **process pool hoặc worker riêng**, cải thiện thuật toán hoặc thư viện native; giới hạn số job CPU-bound và kích thước payload.
+**Exercise 5.** Do not run it directly on the serving loop. Offload to a **process pool or dedicated worker**, optimize algorithms, or use native extensions—while capping concurrent CPU jobs and payload sizes.
 
-**Bài 6.** Task có thể bị hủy khi scope/server dừng, hoặc exception không được thu thập. Response có thể trả thành công dù ghi DB chưa xong; cần scope quản lý task hoặc chuyển ownership vào queue/outbox bền vững theo chính sách.
+**Exercise 6.** Orphaned tasks can be killed during shutdown or drop exceptions silently; HTTP 200 may return even though the DB write fails. Scope with structured concurrency or transfer ownership to a durable queue/outbox.
 
-**Bài 7.** gather mặc định gom kết quả và có quy tắc truyền exception riêng; khi một awaitable lỗi, nó không tự bảo đảm hủy mọi sibling như TaskGroup. TaskGroup quản lý vòng đời task trong scope và xử lý hủy task còn lại theo hợp đồng khi một child lỗi không phải hủy.
+**Exercise 7.** Default `gather` propagates a failing child's exception without automatically cancelling siblings, whereas `TaskGroup` ties child lifecycles to its `async with` scope and cancels siblings when one fails unexpectedly.
 
-**Bài 8.** Không. Server có thể đã xử lý thanh toán dù caller hết timeout. Cần **idempotency key**, truy vấn trạng thái authoritative và retry có giới hạn theo hợp đồng.
+**Exercise 8.** No. The server may have already processed payment before local cancellation. Use **idempotency keys**, authoritative status queries, and bounded retries per API contract.
 
-**Bài 9.** Không. Semaphore(10) giới hạn số permit, **không giới hạn 1.000.000 Task đã được tạo**. Dùng worker cố định và queue hữu hạn hoặc lazy scheduling.
+**Exercise 9.** No. `Semaphore(10)` limits permits held inside the block, **not 1,000,000 created Task objects** waiting upfront. Use bounded queues with fixed workers or lazy task creation.
 
-**Bài 10.** await queue.put có thể **tạm dừng** tới khi có chỗ trống. Nếu không có consumer hoặc bị lỗi, nó có thể chờ lâu; cần xử lý timeout/cancellation theo yêu cầu.
+**Exercise 10.** `await queue.put` **suspends indefinitely** waiting for space unless paired with timeouts or cancellation when consumers stall or fail.
 
-**Bài 11.** queue.join có thể chờ mãi vì unfinished task count không về 0. Cần **task_done đúng một lần cho mỗi item được get thành công**, thường trong finally, và chính sách báo lỗi/retry độc lập với việc đánh dấu hoàn tất của queue.
+**Exercise 11.** `queue.join()` hangs indefinitely because unfinished counts never hit 0. Guarantee **one `task_done()` per successful `get()`** inside `finally`, separating error reporting/retries from queue completion counts.
 
-**Bài 12.** Chênh lệch 50 jobs/s trong 120 giây → khoảng **6000 item** tồn đọng theo mô hình tốc độ không đổi, chưa tính thay đổi tải và overhead.
+**Exercise 12.** Net growth 50 jobs/s over 120 seconds gives roughly **6,000 queued items** under idealized constant rates.
 
-**Bài 13.** \(L=250\times0.12=30\) requests trung bình trong hệ thống, theo Little's Law và giả định ổn định.
+**Exercise 13.** \(L=250\times0.12=30\) average concurrent requests under Little's Law and steady-state assumptions.
 
-**Bài 14.** Với \(\lambda=80\), \(W=1/(100-80)=0.05\) s; với 99, \(W=1\) s. M/M/1 đòi mô hình đến/phục vụ cụ thể, một server và các giả định ổn định; backend thật có nhiều worker, phân phối khác và các cơ chế bổ sung.
+**Exercise 14.** At \(\lambda=80\), \(W=1/(100-80)=0.05\) s; at 99, \(W=1\) s. M/M/1 assumes single-server Poisson/exponential dynamics; production services involve multiple workers, batches, retries, and distinct distributions.
 
-**Bài 15.** \(100\times50=5000\) MiB ≈ **4,88 GiB** payload. Cần giới hạn byte mỗi item, tổng byte đang queue/in-flight hoặc dùng reference/streaming thay vì giữ bytes lớn.
+**Exercise 15.** \(100\times50=5000\) MiB ≈ **4.88 GiB** payload. Cap per-item bytes, total queued/in-flight bytes, or pass references/streams instead of big buffers.
 
-**Bài 16.** Ứng dụng **tiêu thụ socket buffer nhanh** nhưng lưu request vào queue trong RAM, nên cơ chế nhận TCP có thể tiếp tục cho phép gửi; queue ứng dụng mới là nơi tăng. Phải nối giới hạn queue/admission tới tốc độ đọc và xử lý.
+**Exercise 16.** Draining sockets immediately keeps kernel receive windows open so TCP keeps accepting packets while the app's RAM queue balloons. Couple application queue/admission limits to read loops.
 
-**Bài 17.** Buffer ghi của transport/ứng dụng có thể tăng khi mạng chậm. Await drain giúp phối hợp flow control, nhưng **không phải xác nhận client đã nhận/xử lý/lưu dữ liệu**.
+**Exercise 17.** Transport/application write buffers grow unchecked over slow links. `await drain()` applies transport backpressure yet **never proves client receipt or persistence**.
 
-**Bài 18.** Không. Với 100 request/s và mỗi request mất 10 s, Little's Law trong điều kiện ổn định có thể cho khoảng **1000 request in-flight trung bình**. Cần thêm concurrency limit, connection pool và queue/admission limit.
+**Exercise 18.** No. At 100 req/s averaging 10 s, steady-state in-flight averages ~**1,000 concurrent requests** via Little's Law. Add concurrency limits, DB pool limits, and ingress queue caps.
 
-**Bài 19.** Dễ tạo **thundering herd/retry storm**, khiến downstream quá tải hơn. Dùng exponential backoff với jitter, retry budget và tôn trọng Retry-After khi phù hợp.
+**Exercise 19.** Triggers a **thundering herd / retry storm**, worsening overload. Add exponential backoff with jitter, retry budgets, and respect `Retry-After`.
 
-**Bài 20.** Cần giới hạn payload, admission ở ingress, bounded queue hoặc broker có quota/dung lượng bền vững, worker count phù hợp CPU/RAM và pool DB giới hạn. Lưu bài nộp cùng metadata/outbox qua transaction trước khi xác nhận, xử lý job bằng retry/idempotency/version và dead-letter khi cần. Theo dõi **backlog depth/age, tốc độ hoàn tất so với đến, p95/p99 thời gian có kết quả**; cũng nên theo dõi memory, reject và retry. Với tốc độ đến 500 > xử lý 300 lâu dài, **phải tăng năng lực, điều tiết nguồn hoặc chấp nhận SLA/backlog**, không thể giữ queue hữu hạn và nhận vô hạn mọi job mãi mãi.
+**Exercise 20.** Enforce payload limits, ingress admission caps, durable bounded brokers/queues, right-sized worker pools, and bounded DB pools. Commit submission + outbox transactionally before acknowledging, process with idempotency keys, version checks, retries, and dead-letters. Track **backlog depth/age, completion vs. arrival rates, and p95/p99 end-to-end latency** (plus RAM, rejects, retries). Since sustained arrivals (500) exceed capacity (300), **you must scale capacity, shed/throttle load, or revise SLAs**—no finite queue can accept everything forever.
 
-## 49. Checklist tự đánh giá trước khi triển khai
+## 49. Pre-Deployment Self-Assessment Checklist
 
-### Mô hình thực thi
+### Execution Model
 
-- [ ] Có phân biệt concurrency, parallelism và asynchronous I/O?
-- [ ] Có biết coroutine chỉ chạy khi được await/lên lịch phù hợp?
-- [ ] Có điểm await thực sự cho các tác vụ đang chờ?
-- [ ] Có blocking call nào đang giữ event loop?
-- [ ] Có tách CPU-bound workload ra khỏi đường I/O của event loop khi cần?
+- [ ] Distinguished concurrency, parallelism, and async I/O?
+- [ ] Aware coroutines execute only once awaited/scheduled?
+- [ ] Real non-blocking `await`s on all waiting I/O?
+- [ ] Audited for hidden blocking calls on the loop thread?
+- [ ] Offloaded CPU-bound work off the event loop path?
 
-### Vòng đời task
+### Task Lifecycles
 
-- [ ] Mỗi Task có chủ sở hữu chịu trách nhiệm chờ, hủy và ghi nhận lỗi?
-- [ ] Có chính sách khi một child task thất bại?
-- [ ] Có deadline tổng và timeout phù hợp?
-- [ ] Có cho phép cancellation được truyền qua khi cần?
-- [ ] Có cleanup cho connection/transaction và trạng thái dang dở?
-- [ ] Có graceful shutdown và phục hồi khi process bị kill?
+- [ ] Every Task has a clear owner awaiting, cancelling, and logging errors?
+- [ ] Child failure propagation policy defined?
+- [ ] End-to-end deadlines and timeouts configured?
+- [ ] `CancelledError` propagated cleanly after cleanup?
+- [ ] Connections, transactions, and half-done work cleaned up properly?
+- [ ] Graceful shutdown plus crash-kill recovery covered?
 
-### Backpressure và bộ nhớ
+### Backpressure and Memory
 
-- [ ] Queue có giới hạn số item hoặc byte không?
-- [ ] Có tạo số Task lớn hơn giới hạn tác vụ thực thi không?
-- [ ] Có giới hạn payload và response buffer?
-- [ ] Có giới hạn in-flight requests và connection pool?
-- [ ] Khi queue đầy, upstream có **thật sự** bị chậm/từ chối?
-- [ ] Có chính sách cho nguồn dữ liệu không thể dừng?
-- [ ] Có bảo vệ cả queue trong RAM lẫn backlog bền vững?
-- [ ] Có tránh nuốt QueueFull hoặc bỏ item không có hợp đồng?
+- [ ] Queues bounded by item count and/or byte budget?
+- [ ] Avoided spawning unbounded waiting Tasks upstream?
+- [ ] Input payloads and output response buffers capped?
+- [ ] In-flight requests and connection pools bounded?
+- [ ] Upstream genuinely slows or receives fast rejections when full?
+- [ ] Explicit drop/sample/spill rules for unstoppable sources?
+- [ ] Protected both in-memory queues and durable backlogs?
+- [ ] Handled `QueueFull` cleanly without silent data loss?
 
-### Mạng và database
+### Networking and Databases
 
-- [ ] Có dùng drain/flow control khi stream dữ liệu lớn?
-- [ ] Có biết drain không phải application acknowledgment?
-- [ ] Retry có giới hạn, jitter và idempotency khi ghi?
-- [ ] Cancellation có thể xảy ra sau khi server đã commit không?
-- [ ] Có transactional outbox hoặc quy trình phục hồi phù hợp?
-- [ ] Có bảo vệ invariant ở database khi nhiều server cùng cập nhật?
+- [ ] Used `drain`/flow control when streaming large payloads?
+- [ ] Aware `drain` is not application confirmation?
+- [ ] Retries bounded with jitter and idempotent writes?
+- [ ] Accounted for cancellations firing after server DB commits?
+- [ ] Transactional outbox or recovery workflows in place?
+- [ ] DB invariants protected across multiple host instances?
 
-### Đo lường và thử nghiệm
+### Observability and Testing
 
-- [ ] Có đo tốc độ đến và tốc độ hoàn tất?
-- [ ] Có đo queue depth và oldest-item age?
-- [ ] Có p50/p95/p99 latency và event loop lag?
-- [ ] Có đo pool wait, memory và tỷ lệ timeout/retry?
-- [ ] Có test queue đầy, worker lỗi và client hủy?
-- [ ] Có stress burst và xác minh hồi phục sau khi tải giảm?
-- [ ] Có chọn cơ chế phù hợp với SLA thay vì chỉ tối đa hóa throughput?
+- [ ] Tracking arrival and completion rates?
+- [ ] Tracking queue depth and oldest-item age?
+- [ ] Monitoring p50/p95/p99 latency and event-loop lag?
+- [ ] Monitoring DB pool wait, RAM, timeouts, and retries?
+- [ ] Tested full queues, worker exceptions, and client cancels?
+- [ ] Tested bursts and verified recovery after spikes subside?
+- [ ] Tuned limits against real SLAs rather than vanity throughput?
 
-## 50. Tổng kết
+## 50. Summary
 
-**Bất đồng bộ** cho phép công việc chờ I/O tạm dừng để công việc khác tiến triển. **Event loop** là cơ chế điều phối những Task có thể chạy và những Task đang chờ sự kiện. **Coroutine**, **await**, **Task** và các công cụ như **TaskGroup** giúp biểu diễn công việc ấy, nhưng **không tự tạo song song CPU, không biến I/O blocking thành non-blocking và không thay cho việc quản lý vòng đời tác vụ**.
+**Asynchrony** lets I/O-bound tasks pause cleanly so other work advances. **Event loops** track runnable and suspended tasks. **Coroutines**, **`await`**, **`Task`**, and **`TaskGroup`** structure asynchronous logic cleanly, yet **never invent CPU cores, turn blocking SDKs non-blocking, or remove the need for lifecycle ownership**.
 
-**Backpressure** bảo vệ hệ thống khi upstream tạo việc nhanh hơn downstream xử lý: queue hữu hạn, worker giới hạn, semaphore, flow control, rate limit, admission control hoặc load shedding có thể được phối hợp. Một Queue(maxsize) chỉ bảo vệ phần tử nằm trong chính queue; muốn giữ RAM hữu hạn phải tính cả task đã tạo, payload, bộ đệm socket, kết nối database, công việc đang xử lý và backlog bền vững.
+**Backpressure** protects systems when producers outrun consumers by combining bounded queues, fixed workers, semaphores, transport flow control, rate limits, admission control, and load shedding. A `Queue(maxsize)` protects only items inside that queue; bounding total RAM requires accounting for created tasks, payloads, socket buffers, DB pools, active work, and durable backlogs.
 
-Độ trễ không chỉ là thời gian xử lý. Khi tải gần hoặc vượt công suất, **thời gian chờ hàng đợi** và tail latency có thể tăng mạnh. Vì vậy cần theo dõi **tốc độ đến, throughput, queue depth/age, in-flight tasks, p95/p99, event loop lag và mức sử dụng tài nguyên**, rồi điều chỉnh giới hạn theo workload và SLA thực.
+Latency is more than service time: near saturation, **queue wait** and tail percentiles spike nonlinearly. Track **arrival rates, throughput, queue depth/age, in-flight counts, p95/p99 latency, event-loop lag, and resource usage**, tuning against actual workloads and SLAs.
 
-Cuối cùng, hãy luôn đặt câu hỏi: **“Khi downstream chậm lại hoặc ngừng hoạt động, upstream sẽ làm gì, dữ liệu đang nằm ở đâu, lượng công việc có bị chặn không, ai chịu trách nhiệm cho task bị hủy, và hệ thống có thể phục hồi mà không làm mất hoặc nhân đôi tác dụng phụ quan trọng không?”** Trả lời được những câu hỏi đó là nền tảng để xây dựng ứng dụng bất đồng bộ đúng, ổn định và có khả năng mở rộng.
-
+Always ask: **"When downstream stalls or fails, how does upstream react, where is data buffered, is total work strictly bounded, who owns cancelled tasks, and can the system recover without losing or duplicating critical side effects?"** Answering those questions forms the foundation of correct, resilient, scalable asynchronous services.

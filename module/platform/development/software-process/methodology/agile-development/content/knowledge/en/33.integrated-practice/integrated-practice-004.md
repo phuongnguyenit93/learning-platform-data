@@ -1,713 +1,713 @@
-# Viết, trao đổi và chia lát user story có tiêu chí chấp nhận
+# Writing, Discussing, and Slicing User Stories with Acceptance Criteria
 
-Một nhóm phát triển nền tảng học Java nhận yêu cầu từ giảng viên: **“Cần tính năng tiếp tục học để học viên không phải tìm lại bài đang xem.”** Product Owner ghi vào backlog: “Làm module Progress đầy đủ”, gắn nhãn ưu tiên cao và chuyển cho Developers. Người làm backend hiểu đó là API lưu thời gian xem video; người làm giao diện nghĩ phải có dashboard toàn bộ khóa học; QA dự kiến kiểm tra thanh tiến độ, còn giảng viên mong người học mở lại đúng đoạn video sau khi đăng nhập từ thiết bị khác.
+A team building a Java learning platform receives a request from an instructor: **"We need a resume-learning feature so learners don't have to hunt for the lesson they were watching."** The Product Owner adds "Build full Progress module" to the backlog, marks it high priority, and hands it to Developers. The backend developer understands it as an API saving video timestamps; the UI developer assumes a full-course dashboard is needed; QA expects to verify a progress bar; and the instructor wants learners to reopen the exact video segment after logging in from another device.
 
-Hai tuần sau, cả nhóm đã có nhiều mã nguồn nhưng chưa có chức năng đầu cuối sử dụng được. Mỗi người đã giải quyết một phần của một **giả định khác nhau**.
+Two weeks later, the team has plenty of source code yet no usable end-to-end capability. Everyone implemented part of a **different assumption**.
 
-Làm Agile không phải viết thật nhiều “As a…, I want…, so that…” rồi chuyển chúng qua bảng công việc. Kỹ năng quan trọng là **chuyển nhu cầu thành một cuộc trao đổi có thể ra quyết định, chia thành những phần giá trị đủ nhỏ và xác định cách kiểm chứng kết quả**.
+Practicing Agile is not about writing lots of "As a..., I want..., so that..." sentences and moving them across a board. The core skill is **turning a need into a decision-ready conversation, slicing it into small enough valuable increments, and defining how to verify outcomes**.
 
-Bài **“Viết, trao đổi và chia lát user story có tiêu chí chấp nhận”** nằm trong chương **Thực hành tổng hợp** thuộc module **AGILE_DEVELOPMENT**. Module tập trung vào giá trị, nguyên tắc Agile; phản hồi sớm, giao sản phẩm tăng dần và cải tiến liên tục; thực hành user story, backlog, Scrum, Kanban, XP và đo lường dòng công việc. Trong bài này, những kiến thức đó được nối thành một **quy trình thực hành trọn vẹn**, thay vì trình bày user story như một mẫu câu độc lập.
+The lesson **"Writing, Discussing, and Slicing User Stories with Acceptance Criteria"** belongs to the **Integrated Practice** chapter of the **AGILE_DEVELOPMENT** module. The module focuses on Agile values and principles—early feedback, incremental delivery, and continuous improvement—alongside user stories, backlogs, Scrum, Kanban, XP, and workflow metrics. Here, those pieces connect into a **complete practical workflow**, rather than presenting user stories as standalone templates.
 
-**Tình huống xuyên suốt:** một nền tảng học Java cần giúp học viên quay lại đúng phần bài đang học. Chúng ta sẽ mô phỏng cuộc trao đổi giữa học viên, Product Owner, Developers, QA và giảng viên; sau đó tạo story map, các lát ưu tiên, acceptance criteria, Gherkin scenarios, kế hoạch kiểm chứng, phản hồi và quyết định điều chỉnh backlog.
+**Running scenario:** a Java learning platform needs to help learners return to the exact spot where they paused. We will simulate conversations among learners, the Product Owner, Developers, QA, and instructors; then build a story map, prioritized slices, acceptance criteria, Gherkin scenarios, verification plans, feedback, and backlog adaptation decisions.
 
-## Kết quả học tập và sản phẩm thực hành
+## Learning Outcomes and Practice Deliverables
 
-Sau khi học, bạn có thể:
+After completing this lesson, you can:
 
-1. Phân biệt **user story, epic, task kỹ thuật, acceptance criteria, Definition of Done, Product Goal và Sprint Goal**.
-2. Viết user story mô tả **người hưởng lợi, năng lực cần có và giá trị/kết quả**, không chỉ công nghệ phải xây.
-3. Áp dụng **3C: Card – Conversation – Confirmation**, không biến story card thành hợp đồng đầy đủ.
-4. Đặt câu hỏi khám phá nhu cầu, quan sát quy trình hiện tại và phân biệt **fact, assumption, open question, decision**.
-5. Dùng **INVEST** để đánh giá khả năng chia lát mà không áp dụng từng chữ cái như điều kiện máy móc.
-6. Tạo **story map** từ hành trình người dùng, xác định đường đi tối thiểu có giá trị.
-7. Chia một yêu cầu lớn theo **biến thể hành vi, quy tắc, dữ liệu, vai trò, trường hợp biên và mức độ tự động hóa**, nhưng giữ lát **end-to-end**.
-8. Viết acceptance criteria **rõ, kiểm chứng được, có success/error/boundary/security phù hợp**, phân biệt với chi tiết triển khai.
-9. Dùng **Given–When–Then** và example mapping để tạo hiểu biết chung, hỗ trợ kiểm thử và TDD/BDD khi thích hợp.
-10. Liên kết stories với **Definition of Done, kiểm thử tích hợp, phân quyền, Sprint Goal, Product Backlog và release**.
-11. Thực hiện refinement, ước lượng/forecast và ưu tiên theo rủi ro/giá trị mà không coi story points là mục tiêu.
-12. Sử dụng phản hồi người dùng và flow metrics để đánh giá một lát đã giao có thực sự hữu ích không.
-13. Tổ chức một buổi workshop, hoàn thành các mẫu biểu, bài tập và tự đánh giá chất lượng story.
+1. Distinguish **user stories, epics, technical tasks, acceptance criteria, Definition of Done, Product Goal, and Sprint Goal**.
+2. Write user stories describing **the beneficiary, required capability, and value/outcome**, rather than just the technology to build.
+3. Apply **3C: Card – Conversation – Confirmation**, without turning the story card into a full contract.
+4. Ask discovery questions, observe current workflows, and separate **facts, assumptions, open questions, and decisions**.
+5. Use **INVEST** to assess sliceability without applying every letter mechanically.
+6. Build a **story map** from a user journey and identify a minimal valuable path.
+7. Split a large requirement by **behavioral variants, rules, data, roles, edge cases, and automation levels**, while keeping slices **end-to-end**.
+8. Write **clear, verifiable acceptance criteria** covering success, error, boundary, and security cases appropriately, distinct from implementation details.
+9. Use **Given–When–Then** and example mapping to create shared understanding supporting testing and TDD/BDD where suitable.
+10. Link stories to **Definition of Done, integration testing, authorization, Sprint Goal, Product Backlog, and releases**.
+11. Conduct refinement, estimation/forecasting, and risk/value prioritization without treating story points as a goal.
+12. Use user feedback and flow metrics to evaluate whether a delivered slice was truly helpful.
+13. Facilitate a workshop, complete templates and exercises, and self-assess story quality.
 
-**Đầu ra tối thiểu của workshop:** một Product Goal có ngữ cảnh; một story card lớn ban đầu; bản ghi các câu hỏi/giả định/quyết định; story map; ít nhất ba lát dọc có thứ tự; một story đủ điều kiện refinement với acceptance criteria kiểm thử được; và kế hoạch nhận phản hồi sau bàn giao.
+**Minimum workshop deliverables:** a contextual Product Goal; an initial oversized story card; a log of questions/assumptions/decisions; a story map; at least three ordered vertical slices; one refined story with testable acceptance criteria; and a post-delivery feedback plan.
 
-## 1. Từ yêu cầu tính năng sang kết quả người dùng
+## 1. From Feature Requests to User Outcomes
 
-Yêu cầu “xây module Progress” mô tả **một giải pháp**, chưa mô tả đầy đủ điều gì sẽ cải thiện cho người học.
+The request "build the Progress module" describes **a solution**, not clearly what will improve for learners.
 
-Hãy xem các câu khác nhau:
+Examine these different statements:
 
-| Câu | Loại thông tin | Có giúp quyết định ưu tiên và kiểm chứng? |
+| Statement | Information Type | Helps Prioritize and Verify? |
 | --- | --- | --- |
-| “Tạo bảng PROGRESS và REST API.” | Task/đề xuất kỹ thuật. | Chưa rõ ai được hưởng lợi và hành vi cuối. |
-| “Làm dashboard theo dõi học tập đầy đủ.” | Yêu cầu tính năng lớn, phạm vi mơ hồ. | Khó biết phần nào là giá trị tối thiểu. |
-| “Học viên thường phải tìm lại bài sau khi rời trình duyệt.” | Quan sát vấn đề. | Hữu ích để khám phá nhu cầu. |
-| “Học viên quay lại đúng bài và vị trí đã dừng mà không phải tìm thủ công.” | Kết quả mong muốn. | Có thể chia thành hành vi và kiểm chứng. |
-| “80% học viên thử hoàn thành tác vụ mở lại bài đúng chỗ.” | Ví dụ tiêu chí đo trải nghiệm, cần định nghĩa mẫu và phương pháp. | Hữu ích cho thử nghiệm, chưa tự là acceptance criterion của mọi PBI. |
+| "Create a PROGRESS table and REST API." | Technical task/proposal. | Unclear who benefits and what end behavior emerges. |
+| "Build a complete learning-tracking dashboard." | Large feature request, vague scope. | Hard to know what minimum value looks like. |
+| "Learners often have to search for their lesson after leaving the browser." | Problem observation. | Useful for discovering real needs. |
+| "Learners return to the exact lesson and position where they stopped without manual searching." | Desired outcome. | Can be broken into behaviors and verified. |
+| "80% of trial learners finish reopening their lesson at the right spot." | Example experience metric; needs sample & method definitions. | Useful for trials; not automatically an acceptance criterion for every PBI. |
 
-Mỗi câu có thể có vai trò trong phát triển. Vấn đề phát sinh khi **task kỹ thuật được báo cáo như giá trị người dùng** hoặc **chỉ số giả định được coi là điều bắt buộc đã xác minh**.
+Each statement has a place in development. Trouble begins when **technical tasks are reported as user value** or **hypothetical targets are treated as verified mandates**.
 
-### 1.1. Câu hỏi xuất phát
+### 1.1. Starting Question
 
-> “Ai đang gặp khó khăn gì, trong tình huống nào, và làm sao biết phần mềm đã giúp họ?”
+> "Who is struggling with what, in which situation, and how will we know the software helped them?"
 
-Đó là câu hỏi nên dẫn dắt việc viết user story. Không nhất thiết phải có câu trả lời hoàn hảo trước khi bắt đầu; những chỗ chưa chắc chắn cần được ghi thành **giả định hoặc câu hỏi cần kiểm chứng**.
+This question should guide user story writing. You do not need perfect answers before starting; uncertainties should be recorded as **assumptions or open questions to verify**.
 
-### 1.2. Một Product Goal minh họa
+### 1.2. An Illustrative Product Goal
 
-> **Product Goal:** Giúp học viên đang theo học Java quay lại hoạt động học dở dễ dàng, với dữ liệu tiến độ chính xác và chỉ hiển thị cho người có quyền.
+> **Product Goal:** Help active Java learners return easily to unfinished learning activities, with accurate progress data visible only to authorized people.
 
-Product Goal này không bắt buộc tất cả tính năng dashboard, huy hiệu, AI gợi ý và đồng bộ offline đều phải có từ lát đầu. Nó tạo **định hướng** để nhóm cùng chọn phần giá trị tiếp theo.
+This Product Goal does not demand dashboards, badges, AI recommendations, and offline sync in the very first slice. It provides **direction** so the team can select the next valuable increment together.
 
-### 1.3. Chỉ số giá trị phải được kiểm chứng riêng
+### 1.3. Value Metrics Must Be Verified Separately
 
-Trong một thử nghiệm usability, có thể đo học viên có mở lại được bài trong điều kiện được định nghĩa, thời gian hoàn thành tác vụ, số lần phải tìm thủ công và cảm nhận của họ. Những chỉ số này giúp PO đánh giá **outcome**; không nên nhầm với việc test một API trả HTTP 200.
+In a usability trial, you can measure whether learners reopen their lesson under defined conditions, task completion time, manual searches needed, and perceived clarity. These help the PO evaluate **outcomes**; do not confuse them with testing whether an API returns HTTP 200.
 
-## 2. Các khái niệm dễ bị trộn lẫn
+## 2. Concepts Commonly Confused
 
-| Khái niệm | Mục đích chính | Ví dụ “Học tiếp” |
+| Concept | Primary Purpose | "Resume Learning" Example |
 | --- | --- | --- |
-| **Product Goal** | Mục tiêu lâu dài cho sản phẩm. | Giúp học viên tiếp tục việc học thuận tiện, tin cậy. |
-| **Epic/nhóm story** | Gom phạm vi lớn cần chia nhỏ; không phải thành phần bắt buộc của Scrum Guide. | Toàn bộ trải nghiệm “Học tiếp” trên nhiều loại nội dung. |
-| **User story** | Mảnh nhu cầu làm chất xúc tác trao đổi và bàn giao giá trị. | Học viên mở lại một video từ vị trí đã lưu. |
-| **Acceptance criteria (AC)** | Điều kiện để kiểm tra hành vi riêng của story. | Video mở đúng vị trí; xử lý chưa có dữ liệu; từ chối sai quyền. |
-| **Task** | Hoạt động thực hiện giải pháp. | Thêm migration, endpoint, UI component, unit tests. |
-| **Definition of Done (DoD)** | Chuẩn chất lượng chung để Increment được coi là hoàn tất. | Tích hợp, kiểm thử, quyền, hồi quy và điều kiện chất lượng áp dụng. |
-| **Increment** | Bước tiến có thể sử dụng của sản phẩm, đáp ứng DoD trong Scrum. | Một luồng “Học tiếp” hoạt động với nội dung trong phạm vi. |
-| **Sprint Goal** | Mục đích chung của Sprint trong Scrum. | Học viên có thể trở lại video từ vị trí đã lưu qua đăng nhập. |
-| **Release** | Mở khả năng cho một nhóm người dùng cụ thể khi đủ điều kiện. | Mở cho cohort học viên thử nghiệm có quyền. |
+| **Product Goal** | Long-term objective for the product. | Help learners resume learning smoothly and reliably. |
+| **Epic / Story Group** | Groups large scope needing splitting; not a mandatory Scrum Guide element. | Entire "Resume Learning" experience across content types. |
+| **User story** | Bite-sized need catalyzing conversation and value delivery. | Learner reopens a video from the saved position. |
+| **Acceptance criteria (AC)** | Conditions checking a story's specific behavior. | Video opens at saved spot; handles missing data; denies unauthorized access. |
+| **Task** | Activity executing a solution. | Add migration, endpoint, UI component, unit tests. |
+| **Definition of Done (DoD)** | Shared quality standard for an Increment to count as complete. | Applicable integration, testing, permissions, regression, quality gates. |
+| **Increment** | Usable step forward of the product meeting DoD in Scrum. | A working "Resume Learning" flow for scoped content. |
+| **Sprint Goal** | Shared purpose for the Sprint in Scrum. | Logged-in learners can return to a video at its saved position. |
+| **Release** | Exposes capability to a specific user group when conditions pass. | Open to an authorized trial learner cohort. |
 
-**Story không đồng nghĩa task**, và **acceptance criteria không thay DoD**. Một story có thể có vài task kỹ thuật, nhưng giá trị của story cần thể hiện ở hành vi và kết quả tích hợp.
+**Stories do not equal tasks**, and **acceptance criteria do not replace DoD**. One story may involve multiple technical tasks, yet its value must appear in integrated user behavior.
 
-### Ví dụ phân biệt
+### Distinguishing Examples
 
-- “Tạo index cho bảng tiến độ” là task kỹ thuật.
-- “Là học viên, tôi muốn tiếp tục xem một video từ vị trí đã lưu để không mất thời gian tìm lại” là user story ứng viên.
-- “Khi học viên khác cố đọc tiến độ này, hệ thống từ chối” là acceptance criterion hoặc kịch bản kiểm thử liên quan.
-- “Tính năng đạt chuẩn kiểm thử quyền, tích hợp và hồi quy của sản phẩm” là phần của DoD chung khi áp dụng.
+- "Add an index to the progress table" is a technical task.
+- "As a learner, I want to resume a video from my saved spot so I don't waste time searching" is a candidate user story.
+- "When another learner tries to read this progress, the system denies access" is a related acceptance criterion or test scenario.
+- "Feature passes product permission, integration, and regression standards" belongs to the shared DoD where applicable.
 
-Không cần ép mọi công việc cơ sở hạ tầng vào câu “Là người dùng…”. Công việc bảo mật, migration, vận hành và giảm nợ kỹ thuật có thể được thể hiện rõ trong Product Backlog và giải thích **giá trị/rủi ro** nó giải quyết.
+Do not force every infrastructure item into "As a user..." phrasing. Security work, migrations, operations, and tech-debt reduction can live clearly in the Product Backlog explaining the **value/risk** they address.
 
 ## 3. 3C: Card – Conversation – Confirmation
 
-3C là một cách hiểu rất hữu ích về user story:
+3C is a very useful way to understand user stories:
 
-1. **Card:** ghi ngắn nhu cầu hoặc khả năng cần có, làm lời nhắc trao đổi.
-2. **Conversation:** trao đổi giữa người hiểu nhu cầu và những người xây/kiểm tra, làm rõ quy tắc, ví dụ, giới hạn, rủi ro và lựa chọn.
-3. **Confirmation:** xác nhận các ví dụ và điều kiện để kiểm tra story đã đáp ứng nhu cầu trong phạm vi thống nhất hay chưa.
+1. **Card:** brief note of the need or capability, serving as a reminder to talk.
+2. **Conversation:** dialogue between business-savvy people and builders/testers clarifying rules, examples, limits, risks, and choices.
+3. **Confirmation:** confirming examples and conditions to verify whether the story meets the need within agreed scope.
 
 ~~~mermaid
 flowchart LR
-    A["Card: ai, muốn gì, vì sao"] --> B["Conversation: ví dụ, quy tắc, câu hỏi, rủi ro"]
-    B --> C["Confirmation: acceptance criteria + kiểm chứng"]
-    C --> D["Increment đạt DoD"]
-    D --> E["Feedback người dùng và sản phẩm"]
+    A["Card: who, what, why"] --> B["Conversation: examples, rules, questions, risks"]
+    B --> C["Confirmation: acceptance criteria + verification"]
+    C --> D["Increment meets DoD"]
+    D --> E["User and product feedback"]
     E --> A
 ~~~
 
-**3C không phải ba tài liệu cần ký tuần tự.** Nhóm có thể quay lại Conversation sau khi viết criteria và khám phá thêm trường hợp mới. Giá trị nằm ở **hiểu biết chung và khả năng kiểm chứng**, không phải đầy đủ ô trống.
+**3C is not three sequential sign-off documents.** Teams can revisit Conversation after writing criteria and uncovering new edge cases. Value lies in **shared understanding and verifiability**, not filled-out forms.
 
-### 3.1. Một card quá dài có thể che nhu cầu trao đổi
+### 3.1. An Overly Long Card Can Hide the Need for Dialogue
 
-Card chứa 40 dòng quy tắc, 12 ảnh giao diện và 25 trường bắt buộc chưa chắc rõ hơn một card ngắn cùng vài examples tốt. Đặc biệt với quy tắc chưa thống nhất, viết thật dài có thể chỉ đóng băng một giả định.
+A card packed with 40 lines of rules, 12 screenshots, and 25 required fields is rarely clearer than a concise card paired with good examples. Especially for unagreed rules, lengthy specs often just freeze one assumption.
 
-### 3.2. Một card quá ngắn cũng không đủ
+### 3.2. An Overly Short Card Is Also Insufficient
 
-“Làm Học tiếp” có thể là tên một epic/ý tưởng, nhưng không đủ để Developers độc lập chọn điều kiện hoàn tất. Hãy **nêu ai, hành vi, giá trị** và liên kết các quyết định/acceptance examples khi đã được làm rõ.
+"Build Resume Learning" works as an epic/idea title, yet gives Developers too little to pick completion criteria independently. State **who, behavior, and value**, linking clarified decisions/acceptance examples.
 
-## 4. Trước khi viết: hiểu vai trò và hành trình người dùng
+## 4. Before Writing: Understand User Roles and Journeys
 
-Một user story có ý nghĩa khi xuất phát từ người dùng hoặc bên hưởng lợi thực tế. Có thể có nhiều vai trò:
+A user story makes sense when rooted in real users or beneficiaries. Multiple roles may exist:
 
-| Vai trò | Nhu cầu có thể khác nhau |
+| Role | Potentially Distinct Needs |
 | --- | --- |
-| **Học viên** | Tìm lại bài dở, không mất tiến độ, biết khi nào đã lưu. |
-| **Giảng viên** | Biết học viên đã tới đâu để hỗ trợ phù hợp, đúng quyền. |
-| **Người hỗ trợ học viên** | Chẩn đoán vì sao người học không tiếp tục được. |
-| **Quản trị viên được phép** | Quản lý quyền hoặc cấu hình nội dung theo thẩm quyền. |
-| **Đội vận hành** | Phát hiện lỗi ghi tiến độ, khôi phục an toàn. |
+| **Learner** | Refind unfinished lessons, never lose progress, know when saved. |
+| **Instructor** | Know learner progress to support appropriately within permissions. |
+| **Learner Support** | Diagnose why a learner cannot resume. |
+| **Authorized Admin** | Manage permissions or content settings per authority. |
+| **Operations Team** | Detect progress-write errors, recover safely. |
 
-Đừng tạo một vai “người dùng” chung cho tất cả nếu các nhóm có **quyền và mục tiêu mâu thuẫn**. Ví dụ học viên có thể xem tiến độ của mình, nhưng điều đó không tự cấp quyền cho giảng viên xem toàn bộ thông tin riêng tư.
+Avoid lumping everyone into one generic "user" role when groups hold **conflicting permissions and goals**. Learners can view their own progress, which does not automatically authorize instructors to view all private data.
 
-### 4.1. Hành trình hiện tại minh họa
+### 4.1. Illustrative Current Journey
 
-1. Học viên mở một khóa Java.
-2. Chọn bài và xem video.
-3. Dừng giữa chừng hoặc mất kết nối.
-4. Ngày hôm sau đăng nhập lại.
-5. Tìm khóa, chương, bài.
-6. Dò video tới gần vị trí đã xem.
-7. Tiếp tục học.
+1. Learner opens a Java course.
+2. Selects a lesson and watches a video.
+3. Pauses mid-way or loses connectivity.
+4. Logs back in the next day.
+5. Hunts for course, chapter, lesson.
+6. Scrubs the video near where they watched.
+7. Resumes studying.
 
-Bất tiện chính nằm ở **bước 4–6**. Nhóm nên hiểu trường hợp nào phổ biến và tốn công nhất trước khi tự kết luận cần một dashboard phức tạp.
+The main friction sits at **steps 4–6**. Understand which cases are most common and costly before concluding a complex dashboard is needed.
 
-### 4.2. Thu thập bằng chứng, không chỉ suy đoán persona
+### 4.2. Gather Evidence, Not Just Guessed Personas
 
-Có thể quan sát nhiệm vụ thử, trao đổi với học viên và đội hỗ trợ, xem khiếu nại phù hợp hoặc telemetry đã được phép thu. Cần ghi rõ:
+Observe trial tasks, talk to learners and support staff, inspect relevant complaints or authorized telemetry. Distinguish:
 
-- **Fact:** “Trong ba buổi quan sát, có hai người mất thời gian tìm lại video.”
-- **Assumption:** “Hầu hết học viên cần khôi phục tới từng giây.”
-- **Open question:** “Nếu video đã được chỉnh sửa, vị trí cũ phải xử lý ra sao?”
-- **Decision:** “Lát đầu chỉ hỗ trợ video không thay đổi phiên bản; nội dung đã sửa có chính sách riêng cần làm rõ.”
+- **Fact:** "In three observation sessions, two people spent time hunting for the video."
+- **Assumption:** "Most learners need second-accurate restoration."
+- **Open question:** "If a video was edited, how should old positions be handled?"
+- **Decision:** "First slice supports unedited video versions only; edited content needs a separate policy to clarify."
 
-Mẫu ba người **không đại diện toàn bộ người dùng**. Nó có thể gợi ý vấn đề cần khám phá, không tự chứng minh tỷ lệ cho tất cả.
+A sample of three people **does not represent all users**. It surfaces issues to explore, without proving population-wide rates.
 
-## 5. Viết story card: ai – muốn gì – để làm gì
+## 5. Writing the Story Card: Who – What – Why
 
-Cấu trúc phổ biến:
+Common structure:
 
-> **Là [vai trò], tôi muốn [năng lực/hành vi], để [giá trị/kết quả].**
+> **As [role], I want [capability/behavior], so that [value/outcome].**
 
-Ví dụ:
+Example:
 
-> **Là học viên đang học Java, tôi muốn mở lại video từ vị trí đã lưu để tiếp tục học mà không phải dò tìm thủ công.**
+> **As a Java learner, I want to reopen a video from my saved position so that I can resume studying without manual scrubbing.**
 
-Mẫu câu giúp nhóm suy nghĩ về **giá trị**, nhưng không phải yêu cầu kỹ thuật bắt buộc. Một câu viết tự nhiên ngắn vẫn được nếu thể hiện nhu cầu rõ và kích hoạt Conversation.
+This template helps teams think about **value**, yet is not a mandatory technical rule. A short natural sentence works fine if it expresses a clear need and sparks Conversation.
 
-### 5.1. Từ card yếu tới card tốt hơn
+### 5.1. From Weak Cards to Better Cards
 
-| Card yếu | Vấn đề | Cải thiện |
+| Weak Card | Problem | Improvement |
 | --- | --- | --- |
-| “Làm bảng progress.” | Chỉ giải pháp kỹ thuật. | Học viên mở lại video dở theo quyền. |
-| “Là người dùng, tôi muốn app nhanh.” | Vai trò, hành vi và mục đích quá mơ hồ. | Học viên quay lại bài đã học mà không qua nhiều bước tìm kiếm. |
-| “Là API, tôi muốn lưu timestamp.” | Gắn người dùng giả cho implementation. | Giữ task kỹ thuật dưới story tạo hành vi cho học viên. |
-| “Là học viên, tôi muốn AI, dashboard, lịch sử, huy hiệu và offline.” | Nhiều outcome/rủi ro trong một card. | Tách theo hành vi và thứ tự học hỏi. |
-| “Là học viên, tôi muốn được lưu tiến độ để hệ thống hiện đại.” | Lợi ích không liên quan nhu cầu thật. | Nêu tiết kiệm thời gian và liên tục học. |
-| “Là học viên, tôi muốn xem tiến độ bạn khác.” | Có thể vi phạm quyền. | Làm rõ người có quyền, mục tiêu và chính sách trước. |
+| "Build progress table." | Technical solution only. | Learner reopens unfinished video within permissions. |
+| "As a user, I want a fast app." | Role, behavior, and purpose too vague. | Learner returns to studied lesson without multi-step searching. |
+| "As the API, I want to save timestamps." | Fake user attached to implementation. | Keep technical tasks under a learner-facing behavior story. |
+| "As a learner, I want AI, dashboard, history, badges, and offline." | Multiple outcomes/risks crammed into one card. | Split by behavior and learning priority. |
+| "As a learner, I want saved progress so the system is modern." | Benefit unrelated to real need. | Cite time saved and study continuity. |
+| "As a learner, I want to view classmates' progress." | Potential permission violation. | Clarify authorized roles, purpose, and policy first. |
 
-### 5.2. Một story nên có thông tin gì?
+### 5.2. What Should a Story Card Contain?
 
-Card tối thiểu có **tên dễ hiểu, vai trò/năng lực/giá trị, link mục tiêu, trạng thái và người trao đổi**. Khi chuẩn bị thực hiện, thêm **acceptance criteria, những câu hỏi còn mở, phụ thuộc, giả định và bằng chứng** phù hợp.
+At minimum, a card holds a **clear title, role/capability/value, goal link, status, and points of contact**. When preparing to build, add **acceptance criteria, open questions, dependencies, assumptions, and evidence** as appropriate.
 
-Không cần đưa toàn bộ thiết kế database vào card nếu có quyết định kỹ thuật riêng được liên kết. Đừng để việc điền mẫu biến thành mục tiêu độc lập.
+No need to stuff full database schemas into cards if linked technical decisions exist. Never turn form-filling into an independent goal.
 
-## 6. Viết story không đồng nghĩa hiểu story
+## 6. Writing a Story Does Not Mean Understanding It
 
-Một card có thể có đúng ba vế nhưng các bên vẫn hiểu khác nhau:
+A card can have all three clauses and still be read differently:
 
-> “Là học viên, tôi muốn lưu tiến độ học, để tiếp tục dễ dàng.”
+> "As a learner, I want to save learning progress so that resuming is easy."
 
-Người A nghĩ chỉ lưu khi bấm nút, người B nghĩ tự lưu mỗi giây, người C nghĩ giữa nhiều thiết bị, người D nghĩ cả video, bài đọc và quiz. Vì vậy cần Conversation.
+Person A imagines saving only on button click, B imagines autosaving every second, C imagines cross-device sync, and D includes videos, readings, and quizzes. That is why Conversation matters.
 
-### 6.1. Những trục cần hỏi
+### 6.1. Axes to Question
 
-- **Ai:** học viên đã đăng nhập hay khách? quyền của giảng viên?
-- **Khi nào:** khi nhấn Pause, rời trang, mỗi vài giây, kết thúc video?
-- **Ở đâu:** một thiết bị, nhiều thiết bị, offline/online?
-- **Dữ liệu gì:** bài đang học, thời điểm video, phần đã hoàn thành?
-- **Thành công:** quay lại đúng bài hay đúng từng giây?
-- **Lỗi:** mạng đứt, API timeout, lưu lặp, phiên đăng nhập hết hạn?
-- **Biên:** chưa từng học, video đã xóa, vị trí lưu vượt thời lượng?
-- **Giới hạn:** loại nội dung nào ở lát đầu? người nào được phép?
-- **Quyết định:** ai có thẩm quyền chọn rule nghiệp vụ, ai triển khai?
-- **Phản hồi:** hành vi nào chứng minh người học được giúp?
+- **Who:** logged-in learners or guests? instructor access?
+- **When:** on Pause, leaving page, every few seconds, video end?
+- **Where:** one device, multiple devices, offline/online?
+- **What data:** current lesson, video timestamp, completed status?
+- **Success:** return to exact lesson or exact second?
+- **Failures:** dropped network, API timeout, repeat saves, expired session?
+- **Boundaries:** never studied, deleted video, saved spot past duration?
+- **Scope limits:** which content types in first slice? which users permitted?
+- **Decision rights:** who holds authority over business rules vs. implementation?
+- **Feedback:** what behavior proves learners were helped?
 
-### 6.2. Không tự chọn đáp án cho mọi câu hỏi
+### 6.2. Do Not Unilaterally Pick Answers to Every Question
 
-Ví dụ “sau khi bấm Pause phải lưu ngay?” là quyết định sản phẩm/nghiệp vụ cần PO trao đổi với người liên quan; Developers có thể đưa các lựa chọn, độ trễ và rủi ro kỹ thuật. **Không tự biến một giả định thành acceptance criterion đã được chốt**.
+For instance, "must Pause save immediately?" is a product/business choice requiring PO alignment with stakeholders; Developers supply options, latency, and technical risks. **Never silently turn an assumption into a locked acceptance criterion.**
 
-## 7. Mô phỏng một cuộc Conversation có mục tiêu
+## 7. Simulating a Purposeful Conversation
 
-Một buổi refinement có thể có Product Owner, một hoặc nhiều Developers, QA và khi cần giảng viên/học viên. Không cần mọi bên tham gia toàn thời gian; cần đúng người giải được các câu hỏi quan trọng.
+A refinement conversation may include the Product Owner, one or more Developers, QA, and instructors/learners when needed. Not everyone needs to attend full-time; bring the right people to resolve key questions.
 
-### 7.1. Kịch bản trao đổi
+### 7.1. Sample Dialogue
 
-**PO:** “Học viên không phải tìm lại video khi quay lại học.”
+**PO:** "Learners shouldn't have to hunt for their video when returning to study."
 
-**Developer:** “Giá trị quan trọng nhất là quay lại đúng bài hay đúng giây đã dừng?”
+**Developer:** "Is the top value returning to the right lesson or the exact stopped second?"
 
-**PO:** “Trước mắt đúng bài và gần đúng vị trí; tôi cần xác minh mức chính xác với học viên.”
+**PO:** "Right lesson and roughly right spot for now; I need to confirm precision expectations with learners."
 
-**QA:** “Nếu chưa có vị trí lưu thì sao? Nếu vị trí vượt thời lượng vì video được chỉnh sửa?”
+**QA:** "What if there's no saved spot yet? What if the saved spot exceeds duration because the video was edited?"
 
-**PO:** “Chưa có vị trí thì bắt đầu từ đầu. Video bị chỉnh sửa cần một quy tắc riêng; đừng đoán.”
+**PO:** "No saved spot starts from the beginning. Edited videos need their own rule; don't guess."
 
-**Developer:** “Có cần hỗ trợ khách chưa đăng nhập và đa thiết bị ở lát đầu không?”
+**Developer:** "Must we support guests and multiple devices in the first slice?"
 
-**PO:** “Lát đầu là học viên đã đăng nhập, video của một khóa có quyền. Việc đa thiết bị là ứng viên ưu tiên cao nhưng phải kiểm tra yêu cầu và chi phí.”
+**PO:** "First slice is logged-in learners, videos in an authorized course. Multi-device is a high-priority candidate, yet needs demand and cost checks."
 
-**QA:** “Nếu lưu thất bại mà UI vẫn báo ‘Đã lưu’ thì không đúng. Chúng ta cần xác định trạng thái lỗi.”
+**QA:** "If saving fails and UI still says 'Saved,' that's wrong. We must define error states."
 
-**PO:** “Đúng, không được báo lưu thành công sai. Hãy làm rõ thông điệp ngắn với UX.”
+**PO:** "Agreed—never falsely report save success. Let's clarify short copy with UX."
 
-**Developer:** “Giới hạn quyền? Có thể đọc tiến độ bằng một learnerId bất kỳ không?”
+**Developer:** "Access boundaries? Can anyone fetch progress with an arbitrary learnerId?"
 
-**PO:** “Không. Mỗi người chỉ đọc và sửa tiến độ được phép của mình; thẩm quyền giảng viên là chuyện khác.”
+**PO:** "No. Each person only reads and edits their own permitted progress; instructor access is separate."
 
-### 7.2. Đầu ra của cuộc trao đổi
+### 7.2. Outputs of the Conversation
 
-| Loại | Nội dung |
+| Category | Content |
 | --- | --- |
-| **Rule đã rõ** | Chưa có tiến độ: mở video từ đầu. |
-| **Rule đã rõ** | Không báo “Đã lưu” nếu chưa xác nhận ghi thành công. |
-| **Giới hạn lát đầu** | Học viên đăng nhập; video được phép; chưa xử lý mọi loại nội dung. |
-| **Guardrail** | Không đọc/sửa tiến độ học viên khác trái quyền. |
-| **Câu hỏi còn mở** | Vị trí lưu gần đúng đến mức nào? xử lý video sửa đổi ra sao? |
-| **Giả định cần thử** | Khôi phục vị trí là giá trị đáng ưu tiên hơn dashboard. |
-| **Quyết định công việc** | Chia lát đầu, lên mẫu kiểm chứng và làm rõ những câu hỏi ảnh hưởng DoD trước khi chọn PBI. |
+| **Clarified rule** | No progress yet: start video from 00:00. |
+| **Clarified rule** | Never show "Saved" without confirmed write success. |
+| **First-slice scope** | Logged-in learners; authorized video; not all content types yet. |
+| **Guardrail** | Never read/modify another learner's progress without permission. |
+| **Open questions** | How precise must saved spot be? How to handle edited videos? |
+| **Assumptions to test** | Position restoration outweighs a full dashboard in priority. |
+| **Work decision** | Slice first increment, prepare verification examples, resolve DoD-impacting questions before selecting PBI. |
 
-Cuộc trao đổi tốt **giảm bất định, ghi người cần ra quyết định và cho thấy điều chưa biết**, chứ không cố gắng ép mọi thứ “đã rõ” để qua cổng refinement.
+A good conversation **cuts uncertainty, names decision owners, and exposes unknowns**, rather than forcing everything "clear" just to pass a refinement gate.
 
-## 8. Example mapping: Rule, Example, Question
+## 8. Example Mapping: Rule, Example, Question
 
-**Example mapping** là kỹ thuật đặt các ví dụ cụ thể cạnh quy tắc và câu hỏi để phát hiện cách hiểu khác nhau.
+**Example mapping** places concrete examples beside rules and questions to surface divergent interpretations.
 
-Với story “Học tiếp”:
+For the "Resume Learning" story:
 
-| Rule | Ví dụ xác nhận hành vi | Question hoặc quyết định cần làm rõ |
+| Rule | Behavioral Confirmation Example | Question or Decision Needed |
 | --- | --- | --- |
-| Người có quyền được khôi phục vị trí đã lưu. | Đã lưu ở 05:20, mở lại video được tiếp tục theo vị trí đó. | Sai số cho phép là bao nhiêu? |
-| Chưa có tiến độ thì bắt đầu từ đầu. | Video mới chưa lưu → 00:00. | Có cần hiển thị thông báo “chưa có tiến độ”? |
-| Không báo thành công giả khi ghi lỗi. | API timeout → UI không hiện “Đã lưu” như thể ghi thành công. | Nên hiện “Đang lưu”, “Thử lại” hay thông báo khác? |
-| Không lộ dữ liệu của người khác. | Tài khoản A yêu cầu tiến độ của B → bị từ chối. | Quyền giảng viên/giám hộ được quản lý thế nào? |
-| Vị trí không vượt thời lượng. | Video dài 12 phút nhưng dữ liệu lưu 20 phút. | Reset về 00:00 hay giới hạn ở điểm cuối? |
-| Lát đầu không hỗ trợ offline. | Mất mạng: không khẳng định đã đồng bộ trên server. | Có lưu tạm cục bộ để sau này đồng bộ không? |
+| Authorized user restores saved position. | Saved at 05:20; reopening resumes near that spot. | What tolerance offset is acceptable? |
+| Missing progress starts from beginning. | New unsaved video → 00:00. | Should a "no saved progress" message appear? |
+| Never report false success on write error. | API timeout → UI does not display "Saved" as if succeeded. | Show "Saving," "Retry," or another message? |
+| Never leak others' data. | Account A requests B's progress → denied. | How are instructor/guardian permissions governed? |
+| Position cannot exceed video duration. | 12-min video has saved data at 20 min. | Reset to 00:00 or clamp to end? |
+| First slice lacks offline support. | Network down: do not claim synced to server. | Cache locally for later sync or defer? |
 
-### 8.1. Quy tắc cần nhất quán, ví dụ cần phân biệt hành vi
+### 8.1. Rules Need Consistency; Examples Should Distinguish Behaviors
 
-Không cần 20 ví dụ đều kiểm cùng happy path. Hãy chọn **phân vùng hành vi khác nhau**: lần đầu, quay lại, hết quyền, lỗi mạng, dữ liệu biên, hai lần ghi liên tiếp.
+No need for 20 examples all testing the happy path. Pick **distinct behavioral partitions**: first visit, return visit, expired permission, network error, boundary data, consecutive writes.
 
-### 8.2. Một câu hỏi mở quan trọng có thể cản “Ready”
+### 8.2. A Key Open Question Can Block "Ready"
 
-Nếu chưa biết xử lý video bị thay phiên bản ra sao nhưng lát đầu **không đụng loại video đó**, nhóm có thể cắt phạm vi rõ và làm tiếp. Ngược lại, nếu quyền đọc tiến độ chưa xác định, không nên đưa vào Sprint rồi hy vọng sẽ biết khi release.
+If handling edited videos is unresolved yet the first slice **excludes edited videos explicitly**, the team can slice cleanly and proceed. Conversely, if progress-read permissions are unresolved, do not pull it into a Sprint hoping to figure it out at release.
 
-### 8.3. Câu trả lời phải có nơi lưu
+### 8.3. Answers Need a Recorded Home
 
-Khi đã quyết, cập nhật **acceptance criteria, nguồn quy tắc và test liên quan**. Không để decision chỉ trong chat của người đang vắng mặt.
+Once decided, update **acceptance criteria, rule sources, and related tests**. Never leave decisions buried in chats invisible to absent members.
 
-## 9. INVEST: một bộ câu hỏi để đánh giá story
+## 9. INVEST: A Question Set to Evaluate Stories
 
-INVEST thường được hiểu là:
+INVEST is commonly understood as:
 
-| Chữ | Nguyên tắc | Câu hỏi khi review story |
+| Letter | Principle | Question When Reviewing a Story |
 | --- | --- | --- |
-| **I — Independent** | Tương đối độc lập. | Có thể hoàn tất lát này mà không phải chờ cả epic? |
-| **N — Negotiable** | Có thể thương lượng giải pháp và phạm vi. | Card mô tả nhu cầu hay khóa cứng một phương án? |
-| **V — Valuable** | Có giá trị cho người dùng/bên hưởng lợi. | Ai nhận được hành vi hay rủi ro nào được giảm? |
-| **E — Estimable** | Đủ hiểu để nhóm ước lượng/forecast khi cần. | Còn câu hỏi lớn chưa được xử lý? |
-| **S — Small** | Đủ nhỏ để hoàn thành và nhận phản hồi sớm. | Có nhiều biến thể hoặc phụ thuộc cần tách không? |
-| **T — Testable** | Có thể kiểm chứng. | Có examples cho success/error và tiêu chí rõ? |
+| **I — Independent** | Relatively independent. | Can this slice finish without waiting on the entire epic? |
+| **N — Negotiable** | Solution and scope open to discussion. | Does the card state a need or lock one technical design? |
+| **V — Valuable** | Valuable to users/beneficiaries. | Who gains behavior or what risk drops? |
+| **E — Estimable** | Understood enough to estimate/forecast when needed. | Are major unresolved questions blocking understanding? |
+| **S — Small** | Small enough to finish and get early feedback. | Are multiple variants or dependencies needing a split? |
+| **T — Testable** | Verifiable. | Are there clear success/error examples and criteria? |
 
-### 9.1. INVEST là hướng dẫn, không phải luật cứng
+### 9.1. INVEST Is Guidance, Not Rigid Law
 
-**Independent** không có nghĩa mỗi story bắt buộc không có bất kỳ phụ thuộc nào; phần mềm có kiến trúc và dữ liệu chung. Cần làm **phụ thuộc rõ và giảm rủi ro chờ**, không làm giả sự độc lập.
+**Independent** does not mean zero dependencies; software shares architecture and data. Make **dependencies explicit and cut wait risks**, rather than faking independence.
 
-**Estimable** không buộc mọi story phải có story points. Một nhóm Kanban có thể dùng throughput/cycle time hoặc cách dự báo khác. Điều cốt lõi là đủ hiểu để **ra quyết định làm hay tiếp tục chia**.
+**Estimable** does not force story points on every story. A Kanban team may forecast via throughput/cycle time. What matters is understanding enough to **decide whether to build or keep slicing**.
 
-**Negotiable** không nghĩa các nghĩa vụ bảo mật có thể thương lượng bỏ. Có thể thương lượng **cách triển khai hoặc giảm phạm vi**, nhưng không hạ những điều kiện an toàn bắt buộc.
+**Negotiable** never means security obligations are negotiable away. You can negotiate **implementation or narrower scope**, never dropping mandatory safety checks.
 
-### 9.2. Đánh giá card lớn ban đầu
+### 9.2. Assessing the Initial Oversized Card
 
-Card “Là học viên, tôi muốn đồng bộ mọi tiến độ trên mọi thiết bị, mọi loại nội dung, có offline và dashboard để học tốt hơn” có thể có Value nhưng thường **chưa Small, chưa Estimable, chưa Testable**. Nên dùng story mapping và ví dụ để chia trước.
+"As a learner, I want all progress synced across all devices, all content types, offline mode, and a dashboard to study better" may hold Value yet is usually **not Small, Estimable, or Testable**. Use story mapping and examples to slice first.
 
-## 10. User story mapping: nhìn hành trình thay vì một danh sách ticket rời
+## 10. User Story Mapping: Seeing the Journey Instead of Disconnected Tickets
 
-**Story mapping** đặt các hoạt động và bước của người dùng theo hành trình, rồi đặt các biến thể/lát công việc phía dưới để nhóm thấy trải nghiệm đầu cuối.
+**Story mapping** arranges user activities and steps across a journey, placing variants/work slices beneath so teams see the end-to-end experience.
 
-Hành trình ví dụ:
+Example journey:
 
-1. **Vào khóa học.**
-2. **Chọn bài.**
-3. **Xem nội dung.**
-4. **Dừng hoặc rời.**
-5. **Quay lại.**
-6. **Tiếp tục.**
+1. **Enter course.**
+2. **Select lesson.**
+3. **Watch content.**
+4. **Pause or leave.**
+5. **Return.**
+6. **Resume.**
 
-Trong mỗi hoạt động có thể có biến thể:
+Each activity can have variants:
 
-| Hoạt động | Hành vi cơ bản | Biến thể/ý tưởng về sau |
+| Activity | Basic Behavior | Later Variants / Ideas |
 | --- | --- | --- |
-| Vào khóa | Đăng nhập, có quyền mở khóa. | Mời học viên, quyền nhiều tổ chức. |
-| Chọn bài | Chọn bài từ danh sách khóa. | Tìm kiếm toàn bộ hệ thống. |
-| Xem video | Phát video trong một khóa. | Chất lượng mạng thích ứng, phụ đề nhiều ngôn ngữ. |
-| Dừng | Lưu một vị trí hợp lệ. | Autosave thông minh, offline local cache. |
-| Quay lại | Mở lại từ khóa/bài đã học. | Cross-device conflict resolution. |
-| Tiếp tục | Bắt đầu từ vị trí đã lưu. | Gợi ý nội dung tiếp theo. |
+| Enter course | Log in, authorized to open course. | Cohort invites, multi-org roles. |
+| Select lesson | Pick lesson from course list. | Platform-wide search. |
+| Watch video | Play video in a course. | Adaptive bitrate, multi-language captions. |
+| Pause | Save a valid position. | Smart autosave, offline local cache. |
+| Return | Reopen from studied course/lesson. | Cross-device conflict resolution. |
+| Resume | Start from saved position. | Next-content recommendations. |
 
-### 10.1. Story map đơn giản hóa theo release slices
+### 10.1. Simplified Story Map by Release Slices
 
 ~~~text
-HÀNH TRÌNH: Vào khóa → Chọn bài → Xem → Dừng → Quay lại → Tiếp tục
+JOURNEY: Enter course → Pick lesson → Watch → Pause → Return → Resume
 
-LÁT 1:    Có quyền → 1 video → phát → lưu điểm dừng → mở bài → resume
-          ----- một đường đi đầu cuối có thể sử dụng -----
+SLICE 1: Authorized → 1 video → play → save stop point → reopen lesson → resume
+         ----- a usable end-to-end path -----
 
-LÁT 2:    Có quyền → nhiều video → xem → tự lưu → danh sách bài → resume
-          ----- giảm thao tác, mở rộng biến thể -----
+SLICE 2: Authorized → multiple videos → watch → autosave → lesson list → resume
+         ----- less manual effort, wider variants -----
 
-LÁT 3:    Có quyền → nhiều thiết bị → xem → đồng bộ → xử lý xung đột
-          ----- tích hợp và dữ liệu phức tạp hơn -----
+SLICE 3: Authorized → multiple devices → watch → sync → conflict handling
+         ----- heavier integration and data complexity -----
 
-Ý TƯỞNG SAU:
-          Offline, bài đọc, quiz, bảng tiến độ, gợi ý học.
+LATER IDEAS:
+         Offline, readings, quizzes, progress dashboard, study tips.
 ~~~
 
-Story map không phải một kế hoạch bất biến. Nó cho thấy **những đường đi có thể hoàn tất** và tạo chỗ cho phản hồi làm thay đổi thứ tự.
+A story map is not an immutable plan. It reveals **completable paths** and creates room for feedback to alter ordering.
 
-### 10.2. Đường đi tối thiểu không phải đường đi “thiếu an toàn”
+### 10.2. Minimal Path Does Not Mean "Unsafe Path"
 
-Một lát hỗ trợ **chỉ một loại video** có thể là phạm vi hợp lý; nhưng **bỏ kiểm tra quyền** hoặc lưu dữ liệu sai không phải cách rút gọn hợp lệ. Giảm phạm vi tính năng, không giảm tính đúng đắn của hành vi đang giao.
+A slice supporting **only one video type** can be sensible scope; **skipping permission checks** or writing corrupt data is never a valid shortcut. Trim feature scope, never correctness of delivered behavior.
 
-## 11. Chia lát dọc và chia ngang: phân biệt bằng kết quả cuối
+## 11. Vertical Slicing vs. Horizontal Slicing: Judged by End Result
 
-Một sai lầm phổ biến là tách epic như sau:
+A common mistake splits an epic like this:
 
-- Story 1: thiết kế database.
-- Story 2: viết backend.
-- Story 3: làm frontend.
-- Story 4: kiểm thử.
-- Story 5: tích hợp.
+- Story 1: design database.
+- Story 2: write backend.
+- Story 3: build frontend.
+- Story 4: test.
+- Story 5: integrate.
 
-Mỗi story có thể “xong” theo một bộ phận nhưng **chưa ai hoàn thành hành vi của học viên**. Rủi ro tích hợp và phản hồi bị dồn cuối.
+Each story may "finish" per department while **no learner can complete the behavior**. Integration risk and feedback pile up at the end.
 
-**Lát dọc** là một phần nhỏ của **hành vi có giá trị, chạy qua các lớp cần thiết**, có thể kiểm chứng và đáp ứng DoD.
+A **vertical slice** is a small piece of **valuable behavior running through all needed layers**, verifiable and meeting DoD.
 
 ~~~mermaid
 flowchart LR
-    subgraph H["Chia ngang: tích hợp về cuối"]
-      A["Toàn bộ DB"] --> B["Toàn bộ API"]
-      B --> C["Toàn bộ UI"]
-      C --> D["Kiểm thử sau"]
+    subgraph H["Horizontal split: integration at the end"]
+      A["Entire DB"] --> B["Entire API"]
+      B --> C["Entire UI"]
+      C --> D["Testing later"]
     end
-    subgraph V["Chia dọc: nhận phản hồi theo lát"]
-      E["Lát 1: resume một video có quyền"] --> F["Lát 2: gợi ý bài dở trong khóa"]
-      F --> G["Lát 3: đồng bộ đa thiết bị"]
+    subgraph V["Vertical split: feedback per slice"]
+      E["Slice 1: resume one authorized video"] --> F["Slice 2: surface unfinished lesson in course"]
+      F --> G["Slice 3: multi-device sync"]
     end
 ~~~
 
-### 11.1. Task kỹ thuật vẫn cần thiết
+### 11.1. Technical Tasks Remain Necessary
 
-Vertical slicing **không loại bỏ** migration, API, UI, tests hay telemetry. Những việc đó có thể là **tasks bên dưới một story** hoặc một luồng công việc kỹ thuật minh bạch khác. Không nên gọi từng task riêng là giá trị người dùng đã bàn giao nếu chưa tạo hành vi.
+Vertical slicing **does not eliminate** migrations, APIs, UI, tests, or telemetry. Those become **tasks beneath a story** or transparent technical work items. Avoid calling individual tasks "user value delivered" before behavior works.
 
-### 11.2. Một story dọc có thể phụ thuộc nền tảng chung
+### 11.2. A Vertical Story May Depend on Shared Foundation
 
-Có thể cần một thay đổi nền tảng trước. Hãy hỏi có thể tạo **một lát end-to-end nhỏ với rủi ro tích hợp thực** thay vì xây toàn bộ nền tảng. Nếu thật sự có việc nền tảng độc lập, hãy mô tả mục tiêu giảm rủi ro và điều kiện hoàn tất của nó, không giả làm user story học viên.
+Sometimes foundational work comes first. Ask whether you can build a **small end-to-end slice with real integration risk** instead of building the whole platform upfront. If truly independent foundation work exists, state its risk-reduction goal and Done criteria—don't disguise it as a learner user story.
 
-## 12. Chọn cách chia lát: các mẫu thực dụng
+## 12. Choosing How to Slice: Pragmatic Patterns
 
-| Cách chia | Story lớn | Lát nhỏ ứng viên | Điều cần chú ý |
+| Slicing Pattern | Large Story | Candidate Small Slice | Watch Out For |
 | --- | --- | --- | --- |
-| **Theo biến thể nội dung** | Hỗ trợ mọi loại bài. | Video trước; bài đọc/quiz sau. | Mỗi loại phải đúng quyền và dữ liệu. |
-| **Theo hành vi chính/phụ** | Lưu, resume, dashboard, nhắc học. | Resume một video trước; dashboard sau. | Lát đầu phải trọn đường đi có giá trị. |
-| **Theo quy tắc nghiệp vụ** | Tự động hóa mọi chính sách tiến độ. | Một quy tắc lưu khi Pause; autosave sau. | Phải nói rõ giới hạn để không gây hiểu sai. |
-| **Theo workflow** | Học, dừng, resume, xem báo cáo. | Đường tối thiểu học–dừng–resume. | Đừng tách đến mức mất hành vi cuối. |
-| **Theo dữ liệu đầu vào** | Mọi trạng thái dữ liệu. | Một định dạng đã được hỗ trợ rõ. | Xử lý lỗi/biên áp dụng ngay, không trì hoãn bảo mật. |
-| **Theo role có quyền** | Học viên, giảng viên, admin. | Học viên xem của mình; quyền giảng viên sau. | Không dùng role slicing để phá quyền. |
-| **Theo mức tự động hóa** | Tự động tất cả trạng thái. | Thao tác tối thiểu được xác nhận; tự động nâng cao sau. | Tránh quy trình thủ công không an toàn hoặc không khả thi. |
-| **Theo tích hợp** | Kết nối nhiều dịch vụ. | Tích hợp một nguồn thật có contract rõ. | Mock không thay bằng chứng tích hợp thật. |
-| **Theo mức phản hồi** | Mọi thiết bị và hoàn cảnh. | Lát online cho học viên đăng nhập; offline sau. | Không báo thành công đồng bộ khi chưa lưu. |
-| **Theo quy mô rollout** | Mở toàn bộ học viên ngay. | Mở cohort được phép sau DoD. | Release slicing khác với cắt thiếu chức năng. |
+| **By content type** | Support every lesson format. | Video first; readings/quizzes later. | Each type needs valid permissions and data. |
+| **By primary/secondary flow** | Save, resume, dashboard, reminders. | Resume one video first; dashboard later. | First slice must complete a valuable path. |
+| **By business rule** | Automate all progress policies. | Save on Pause first; autosave later. | Disclose limits clearly to prevent confusion. |
+| **By workflow** | Study, pause, resume, view reports. | Minimal study–pause–resume loop. | Don't split so thin the end behavior disappears. |
+| **By input data** | Every data format. | One clearly supported format. | Error/boundary handling applies immediately; never defer security. |
+| **By authorized role** | Learners, instructors, admins. | Learners view own; instructors later. | Never use role slicing to bypass permissions. |
+| **By automation level** | Automate all states. | Minimal confirmed action; advanced automation later. | Avoid unsafe or unworkable manual workarounds. |
+| **By integration** | Connect multiple services. | Integrate one real source with clear contract. | Mocks never replace real integration evidence. |
+| **By connectivity/feedback** | All devices and conditions. | Online slice for logged-in learners; offline later. | Never claim synced when not saved. |
+| **By rollout scale** | Open to all learners at once. | Open to authorized cohort post-DoD. | Release slicing differs from shipping incomplete features. |
 
-### 12.1. Đừng chia chỉ theo happy path rồi gọi lỗi là “story sau”
+### 12.1. Do Not Slice Happy Path Only and Push Errors to "Later Story"
 
-Một lát “resume video” không có nghĩa cố tình để UI báo sai khi lưu thất bại hoặc cho người lạ đọc vị trí. Những điều kiện cơ bản **phải được bảo vệ trong cùng lát**. Có thể chia biến thể sản phẩm nâng cao, **không chia an toàn tối thiểu**.
+A "resume video" slice never permits lying on save failures or letting strangers read positions. Basic safeguards **must live inside the same slice**. Slice out advanced product variants, **never minimum safety**.
 
-### 12.2. Lát nhỏ nhất không phải lúc nào cũng là lát tốt nhất
+### 12.2. The Smallest Slice Is Not Always the Best Slice
 
-Lát quá nhỏ, không có hành vi đáng quan sát, có thể tăng overhead và không tạo bằng chứng người dùng. Kích thước phù hợp là **đủ nhỏ để hoàn tất, đủ trọn vẹn để học và đủ an toàn để sử dụng**.
+Slices too tiny to show observable behavior add overhead without yielding user evidence. Ideal size is **small enough to finish, whole enough to learn from, and safe enough to use**.
 
-## 13. Từ epic “Học tiếp” đến backlog các lát dọc có thứ tự
+## 13. From the "Resume Learning" Epic to an Ordered Backlog of Vertical Slices
 
-Từ story map và Conversation, nhóm có thể lập một số story ứng viên. **Thứ tự dưới đây là ví dụ**, không phải cam kết roadmap; Product Owner cần cân nhắc giá trị, rủi ro, phụ thuộc và bằng chứng thực tế.
+From the story map and Conversation, the team creates candidate stories. **The order below is illustrative**, not a fixed roadmap commitment; the Product Owner weighs value, risk, dependencies, and real evidence.
 
-| ID | Story ứng viên | Hành vi được giao khi Done | Rủi ro học được |
+| ID | Candidate Story | Delivered Behavior When Done | Risk Learned |
 | --- | --- | --- | --- |
-| **CONT-01** | Học viên tiếp tục một video trong khóa có quyền từ vị trí đã lưu. | Có thể xem, lưu vị trí hợp lệ, quay lại và tiếp tục. | Tính đúng đắn lưu/đọc, quyền, trạng thái lỗi và nhu cầu resume. |
-| **CONT-02** | Học viên tìm nhanh bài dở của mình trong một khóa. | Có một đường vào rõ tới bài đang dở. | Khả năng tìm thấy, ưu tiên UI, dữ liệu tổng hợp. |
-| **CONT-03** | Học viên tiếp tục bài từ một thiết bị khác sau đăng nhập. | Dữ liệu giữa các phiên/thiết bị có quy tắc rõ. | Đồng bộ, độ trễ, xung đột cập nhật. |
-| **CONT-04** | Học viên lưu tiến độ tự động ở các điểm hợp lý. | Giảm thao tác Pause thủ công, không xác nhận lưu giả. | Hiệu năng ghi, mạng chập chờn, trải nghiệm. |
-| **CONT-05** | Học viên xem tiến độ nhiều loại nội dung. | Video, bài đọc và quiz theo quy tắc riêng. | Khác biệt domain, tránh ép mô hình video vào quiz. |
-| **CONT-06** | Học viên dùng một phần chức năng khi offline. | Có hành vi offline rõ và chính sách đồng bộ/xung đột. | Dữ liệu cục bộ, bảo mật, tranh chấp khi nối mạng. |
-| **CONT-07** | Giảng viên được phép xem tiến độ học viên trong phạm vi được giao. | Xem thông tin theo đúng quyền và mục đích. | Chính sách quyền, riêng tư, khả năng diễn giải. |
+| **CONT-01** | Learner resumes one video in an authorized course from saved position. | Can watch, save valid spot, return, and resume. | Save/read correctness, permissions, error states, resume demand. |
+| **CONT-02** | Learner quickly finds their unfinished lesson in a course. | Clear entry point to unfinished lesson. | Discoverability, UI prominence, aggregate data. |
+| **CONT-03** | Learner resumes lesson from another device after login. | Cross-session/device data follows clear rules. | Sync, latency, update conflicts. |
+| **CONT-04** | Learner's progress saves automatically at sensible points. | Cuts manual Pause clicks without false saves. | Write load, unstable networks, experience. |
+| **CONT-05** | Learner tracks progress across multiple content types. | Videos, readings, quizzes follow respective rules. | Domain differences; avoid forcing video model onto quizzes. |
+| **CONT-06** | Learner uses partial capabilities offline. | Clear offline behavior and sync/conflict policy. | Local data, security, reconnect conflicts. |
+| **CONT-07** | Authorized instructor views learner progress within assigned scope. | Views info per strict permissions and purpose. | Access policies, privacy, interpretability. |
 
-### 13.1. Story CONT-01 thực sự có hành vi trọn vẹn
+### 13.1. Story CONT-01 Delivers Whole Behavior
 
 **Card:**
 
-> Là học viên đã đăng nhập và có quyền xem một video Java, tôi muốn quay lại video từ vị trí đã lưu để tiếp tục học mà không phải dò thủ công.
+> As a logged-in learner authorized to watch a Java video, I want to return to the video at my saved spot so that I can continue learning without scrubbing manually.
 
-**Điều được giao:** người học dừng video, vị trí hợp lệ được ghi nhận, khi quay lại video trong phạm vi hỗ trợ có thể tiếp tục ở vị trí đó. Bộ test tích hợp chứng minh đường đi và DoD bảo vệ chất lượng.
+**Delivered:** learner pauses video, valid position saves, returning to supported video resumes there. Integration tests verify the path and DoD protects quality.
 
-**Điều chưa giao:** dashboard toàn khóa, nhiều loại nội dung, offline, thống kê giảng viên. Những điều đó không được giả vờ đã có.
+**Not yet delivered:** full-course dashboard, multiple content types, offline, instructor analytics. None of those are claimed as present.
 
-### 13.2. Lát CONT-01 còn quá lớn thì sao?
+### 13.2. What If CONT-01 Is Still Too Big?
 
-Có thể chia tiếp thành một lát với **một video trong một khóa** và một chính sách ghi/khôi phục đơn giản, giữ end-to-end và an toàn. Không nên chia thành “lưu được nhưng chưa đọc được tới Sprint sau”, nếu không ai có thể sử dụng khả năng **tiếp tục học** được mong đợi.
+Split further to **one video in one course** with a simple save/restore rule, staying end-to-end and safe. Never split into "can save now, read back next Sprint" if nobody can actually use the expected **resume learning** capability.
 
-### 13.3. Lát CONT-02 có thể mang giá trị riêng
+### 13.3. CONT-02 Can Carry Independent Value
 
-Sau khi CONT-01 đủ tin cậy, học viên vẫn phải tìm bài trong khóa. CONT-02 tập trung vào **tìm đường vào bài dở**; một thử nghiệm usability có thể cho thấy phần này mang giá trị hơn việc đồng bộ nâng cao.
+Once CONT-01 is reliable, learners still have to locate the lesson inside a course. CONT-02 targets **finding the entry point to unfinished lessons**; usability tests might reveal this brings more value than complex sync.
 
-### 13.4. Lát CONT-03 cần làm rõ ngữ nghĩa cập nhật
+### 13.4. CONT-03 Requires Clarifying Update Semantics
 
-Nếu thiết bị A lưu 05:20 rồi thiết bị B lưu 03:10 sau, nên lấy lần cập nhật mới nhất theo server, tiến độ xa nhất hay hỏi người học? Không có một câu trả lời đúng cho mọi sản phẩm. Đây là **quyết định nghiệp vụ/dữ liệu** cần Conversation, tests và phương án xử lý an toàn, không phải một task ngầm của backend.
+If device A saves 05:20 and device B later saves 03:10, should the server take latest timestamp, furthest progress, or ask the learner? No single answer fits every product. This is a **business/data decision** needing Conversation, tests, and safe handling—not a hidden backend task.
 
-## 14. Chọn “lát đầu” bằng giá trị, học hỏi và khả năng hoàn tất
+## 14. Picking the "First Slice" by Value, Learning, and Finishability
 
-Chia được nhiều story chưa đủ; cần **đưa một hoặc một vài lát vào thứ tự hợp lý**.
+Splitting stories is not enough; **order one or a few slices sensibly**.
 
-Các câu hỏi chọn lát:
+Slice-selection questions:
 
-1. **Giá trị sớm:** có người dùng cụ thể hưởng lợi khi lát Done?
-2. **Giả định lớn:** lát giúp kiểm chứng điều chưa biết nào quan trọng?
-3. **Rủi ro kỹ thuật:** có thể tích hợp thật để kiểm hợp đồng và dữ liệu sớm?
-4. **Điều kiện chất lượng:** có thể đạt DoD và quyền/trạng thái lỗi trong phạm vi?
-5. **Phụ thuộc:** cần bên nào, có cách rút phạm vi mà không đánh lừa người dùng?
-6. **Kích thước:** có thể hoàn tất trong chu kỳ nhóm sử dụng, không đẩy việc kiểm thử sang sau?
-7. **Phản hồi:** sau khi Done/release, có phương pháp kiểm chứng giá trị?
-8. **Đánh đổi:** bỏ lát nào khỏi phạm vi hiện tại mà không làm hỏng lát được giao?
+1. **Early value:** do concrete users benefit once this slice is Done?
+2. **Big assumption:** which major unknown does this slice test?
+3. **Technical risk:** can we integrate early to verify contracts and data?
+4. **Quality conditions:** can DoD, permissions, and error states hold inside scope?
+5. **Dependencies:** who is needed, and can scope shrink without misleading users?
+6. **Size:** can it finish within the team's cadence without pushing testing out?
+7. **Feedback:** once Done/released, how will value be verified?
+8. **Trade-offs:** what stays out of current scope without breaking what ships?
 
-### 14.1. Ma trận ưu tiên minh họa
+### 14.1. Illustrative Priority Matrix
 
-| Lát | Giá trị sớm | Độ bất định cần học | Độ phức tạp/rủi ro | Quyết định minh họa |
+| Slice | Early Value | Uncertainty to Learn | Complexity / Risk | Illustrative Decision |
 | --- | --- | --- | --- | --- |
-| CONT-01 | Cao | Cao | Có thể kiểm soát nếu giới hạn một loại video. | Thử trước với DoD đầy đủ. |
-| CONT-02 | Cao | Trung bình | UI và dữ liệu tổng hợp. | Lát kế nếu tìm bài còn bất tiện. |
-| CONT-03 | Có thể cao | Cao | Đồng bộ/xung đột khó hơn. | Làm rõ chính sách, có thể spike nhỏ trước. |
-| CONT-05 | Chưa rõ | Cao | Nhiều rule domain. | Nghiên cứu nhu cầu, chưa mở rộng vội. |
-| CONT-06 | Có thể cao ở người học thiếu mạng | Cao | Dữ liệu và bảo mật phức tạp. | Khám phá riêng, không gắn ngầm vào CONT-01. |
+| CONT-01 | High | High | Manageable if scoped to one video type. | Trial first with full DoD. |
+| CONT-02 | High | Medium | UI and aggregate data. | Next slice if finding lessons stays awkward. |
+| CONT-03 | Potentially high | High | Sync/conflicts harder. | Clarify policy; maybe small spike first. |
+| CONT-05 | Unclear | High | Many domain rules. | Research need before expanding. |
+| CONT-06 | Potentially high for low-net users | High | Data and security complex. | Explore separately; don't smuggle into CONT-01. |
 
-Mức “cao/trung bình” mang tính thảo luận, **không phải dữ liệu nghiên cứu thực**. Chọn thứ tự cuối cần dựa trên Product Goal và thông tin PO có được.
+"High/medium" labels aid discussion, **not real research metrics**. Final ordering depends on the Product Goal and information held by the PO.
 
-### 14.2. Khi một spike hợp lý
+### 14.2. When a Spike Makes Sense
 
-Nếu chưa rõ player hỗ trợ lưu vị trí hoặc contract qua hệ thống hiện tại, có thể làm **spike có giới hạn** nhằm kiểm chứng khả thi. Spike nên có câu hỏi và đầu ra (kết quả thử, quyết định, rủi ro), nhưng **không mặc nhiên là Increment có thể sử dụng**. Sau spike, team vẫn cần thực hiện story đạt DoD để giao giá trị.
+If it is unclear whether the player supports position saving or contract integration, run a **timeboxed spike** to test feasibility. A spike needs a clear question and output (test findings, decision, risks), yet **never automatically becomes a usable Increment**. Afterward, the team still builds the story to DoD to deliver value.
 
-## 15. Viết acceptance criteria: điều kiện để xác nhận hành vi
+## 15. Writing Acceptance Criteria: Conditions Confirming Behavior
 
-**Acceptance criteria** là các điều kiện **cụ thể, có thể kiểm tra** để xác nhận story cung cấp hành vi mong muốn trong phạm vi đã thống nhất. Chúng bổ trợ Conversation và thường làm cơ sở cho acceptance tests.
+**Acceptance criteria** are **concrete, testable conditions** verifying that a story provides desired behavior within agreed scope. They complement Conversation and often seed acceptance tests.
 
-Một tiêu chí hữu ích:
+Useful criteria:
 
-- Nêu **đầu vào/bối cảnh có ý nghĩa**.
-- Nêu **hành động hoặc sự kiện**.
-- Nêu **kết quả quan sát được**.
-- Giới hạn phạm vi và trường hợp áp dụng.
-- Không khóa cứng chi tiết triển khai khi không cần.
-- Có thể được kiểm bởi Developers, QA và PO với cùng cách hiểu.
-- Bảo vệ trường hợp lỗi, quyền và biên tương xứng rủi ro.
-- Không mâu thuẫn Product Goal, quy tắc có thẩm quyền hoặc DoD.
+- State **meaningful inputs/context**.
+- State the **action or event**.
+- State the **observable outcome**.
+- Bound scope and applicability.
+- Avoid locking implementation details unnecessarily.
+- Can be verified by Developers, QA, and PO with shared understanding.
+- Guard errors, permissions, and boundaries proportional to risk.
+- Never contradict Product Goal, authoritative rules, or DoD.
 
-### 15.1. Tiêu chí mơ hồ và tiêu chí có thể kiểm chứng
+### 15.1. Vague Criteria vs. Verifiable Criteria
 
-| Tiêu chí mơ hồ | Vì sao khó kiểm? | Ví dụ cải thiện |
+| Vague Criterion | Why Hard to Verify | Improved Example |
 | --- | --- | --- |
-| “Video phải mở nhanh.” | Không rõ mốc đo, điều kiện và ngưỡng. | “Trong điều kiện thử được định nghĩa, yêu cầu khôi phục trả kết quả trong giới hạn hiệu năng được nhóm thống nhất.” |
-| “Tiến độ phải chính xác.” | Không rõ thế nào là đúng. | “Đã lưu vị trí 05:20 trong video đang hỗ trợ; mở lại trả vị trí theo quy tắc cho phép.” |
-| “Phải thân thiện.” | Thuần cảm giác, thiếu tác vụ. | “Trong buổi thử có kịch bản, học viên tìm và tiếp tục bài dở mà không cần chỉ dẫn.” |
-| “Mọi lỗi phải được xử lý.” | Phạm vi bất khả xác định. | “Nếu ghi vị trí thất bại, giao diện không báo đã lưu thành công.” |
-| “Bảo mật tuyệt đối.” | Không thể kiểm chứng tuyệt đối từ một test. | “Tài khoản không có quyền đọc/sửa tiến độ người khác bị từ chối và không trả dữ liệu riêng tư.” |
-| “Ứng dụng dùng MongoDB.” | Là giải pháp, không phải hành vi. | Ghi như ràng buộc kiến trúc có thẩm quyền nếu bắt buộc, không ngụy trang thành AC giá trị. |
-| “Code coverage 100%.” | Đo thực hiện, không mô tả nhu cầu. | Đặt chính sách kiểm thử theo rủi ro trong DoD; AC mô tả hành vi. |
+| "Video must open fast." | Lacks metric point, conditions, threshold. | "Under defined test conditions, restore request returns within the team-agreed latency limit." |
+| "Progress must be accurate." | Unclear what counts as right. | "Saved 05:20 on a supported video; reopening restores within allowed tolerance rules." |
+| "Must be user-friendly." | Purely subjective, lacks task. | "In scripted trials, learners locate and resume unfinished lessons without instructions." |
+| "All errors must be handled." | Impossible unbounded scope. | "If saving position fails, UI does not show save success." |
+| "100% secure." | Cannot be proven absolutely by one test. | "Accounts unauthorized to read/edit another's progress are denied and receive no private data." |
+| "App uses MongoDB." | Implementation choice, not behavior. | Record as an authoritative architecture constraint if mandated; don't disguise as a value AC. |
+| "100% code coverage." | Measures implementation, not need. | Place risk-based test policies in DoD; AC describes behavior. |
 
-### 15.2. Không cần mọi criterion là Gherkin
+### 15.2. Not Every Criterion Needs Gherkin
 
-Một bảng ví dụ, quy tắc nghiệp vụ kèm dữ liệu hay danh sách rõ cũng có thể tốt. **Given–When–Then** đặc biệt hữu ích khi nhiều nhánh hành vi cần có ngữ nghĩa thống nhất. Dùng hình thức giúp hiểu, không dùng vì phong trào.
+An example table, data-backed business rules, or a crisp checklist can work well. **Given–When–Then** shines when branching behaviors need unified semantics. Use formats that aid clarity, not for ceremony.
 
-### 15.3. Không chốt ngưỡng hiệu năng bằng con số bịa
+### 15.3. Never Invent Fake Performance Thresholds
 
-Nếu chưa có mục tiêu hiệu năng được thống nhất, viết **question/risk và một hoạt động quyết định** thay vì âm thầm ghi “100 ms” như sự thật. Khi chọn ngưỡng phải rõ điều kiện tải, percentile và nơi đo.
+If no performance target is agreed, record a **question/risk and a decision activity** instead of quietly typing "100 ms" as fact. When choosing thresholds, state load conditions, percentiles, and measurement points.
 
-## 16. Bộ acceptance criteria cho CONT-01
+## 16. Acceptance Criteria Set for CONT-01
 
 **Story CONT-01:**
 
-> Là học viên đã đăng nhập có quyền với video trong khóa Java, tôi muốn quay lại từ vị trí đã lưu, để tiếp tục học mà không dò thủ công.
+> As a logged-in learner authorized for a Java course video, I want to return to my saved spot so that I can resume studying without manual scrubbing.
 
-**Phạm vi giả định đã được chốt cho ví dụ:** video được hỗ trợ trong một khóa; người học đăng nhập; vị trí được lưu sau một thao tác có chủ đích; chưa có offline và chưa có xử lý xung đột đa thiết bị nâng cao. Những giả định này phải được PO/nhóm kiểm tra trước khi dùng ở sản phẩm thật.
+**Hypothetical locked scope for example:** supported video in one course; logged-in learner; position saved after deliberate action; no offline or advanced multi-device conflict resolution yet. These assumptions must be verified by PO/team in real products.
 
-| Mã | Tiêu chí chấp nhận của lát đầu | Cách kiểm chứng |
+| ID | First-Slice Acceptance Criterion | How to Verify |
 | --- | --- | --- |
-| **AC-01** | Khi học viên có quyền xem video và lưu vị trí hợp lệ thành công, lần mở tiếp theo có thể tiếp tục từ vị trí đã lưu theo quy tắc. | Acceptance/integration test và thử UI. |
-| **AC-02** | Nếu video chưa có vị trí đã lưu, nó bắt đầu từ đầu, không báo đã khôi phục. | Test lần học đầu. |
-| **AC-03** | Khi ghi vị trí thất bại hoặc chưa được xác nhận, UI không báo “Đã lưu” như thể thao tác đã thành công. | Test timeout/lỗi API. |
-| **AC-04** | Tài khoản không có quyền đọc hoặc sửa tiến độ của người khác bị từ chối, không nhận dữ liệu riêng. | Negative authorization tests. |
-| **AC-05** | Vị trí không hợp lệ được xử lý theo một chính sách rõ; không gây lỗi hiển thị không kiểm soát. | Ví dụ boundary sau khi thống nhất rule. |
-| **AC-06** | Học viên không được phép xem video không thể tạo/sửa tiến độ của video đó. | Negative test role/content rights. |
-| **AC-07** | Người dùng có thể phân biệt trạng thái đang lưu, đã lưu, không thể lưu trong phạm vi được hỗ trợ. | Test hành vi UI/khả năng tiếp cận theo thiết kế. |
-| **AC-08** | Khi thực hiện lại một yêu cầu ghi đã xử lý, dữ liệu không hỏng hoặc tạo tác dụng phụ sai quy tắc. | Integration tests phù hợp với identity của request. |
+| **AC-01** | When an authorized learner saves a valid position successfully, next open resumes from the saved spot per rules. | Acceptance/integration tests and UI check. |
+| **AC-02** | If the video has no saved position, it starts from the beginning without claiming restoration. | First-watch test. |
+| **AC-03** | When position write fails or lacks confirmation, UI never shows "Saved" as if succeeded. | Timeout/API error tests. |
+| **AC-04** | Accounts lacking permission to read or edit another's progress are denied without receiving private data. | Negative authorization tests. |
+| **AC-05** | Invalid positions follow a clear policy without causing uncontrolled display errors. | Boundary examples once rule agreed. |
+| **AC-06** | Learners unauthorized to watch the video cannot create/edit progress for it. | Negative role/content-rights tests. |
+| **AC-07** | Users can distinguish saving, saved, and unable-to-save states within supported scope. | UI behavioral/accessibility checks per design. |
+| **AC-08** | Replaying an already-processed write request does not corrupt data or trigger invalid side effects. | Integration tests matching request identity. |
 
-**Lưu ý quan trọng:** AC-05 chưa hoàn tất nếu nhóm chưa quyết định vị trí vượt thời lượng xử lý thế nào. Trong bài học, điều đó là một **open question**. Không nên đánh dấu PBI sẵn sàng phát triển nếu quy tắc này có thể ảnh hưởng triển khai và DoD của lát đang chọn.
+**Important note:** AC-05 is incomplete until the team decides how out-of-duration positions behave. In this lesson, that is an **open question**. Do not mark a PBI ready if an unresolved rule impacts implementation and DoD of the chosen slice.
 
-### 16.1. Một quyết định minh họa cho AC-05
+### 16.1. An Illustrative Decision for AC-05
 
-Sau Conversation, nhóm có thể chọn:
+After Conversation, the team might choose:
 
-> “Đối với video chưa đổi phiên bản, vị trí lưu âm hoặc vượt thời lượng bị từ chối; khi dữ liệu cũ không hợp lệ được đọc, áp dụng fallback đã được Product Owner và Developers xác nhận, không báo đã khôi phục từ dữ liệu hỏng.”
+> "For unedited videos, negative or over-duration positions are rejected; when legacy invalid data is read, apply the fallback confirmed by Product Owner and Developers without claiming restoration from corrupt data."
 
-Đây chỉ là **một phương án để viết tiêu chí có thể thử**, không phải quy tắc phổ quát. Cần thống nhất trường hợp video bị thay đổi, quyền và cách phục hồi dữ liệu.
+This is just **one testable rule option**, not a universal standard. Edited-video cases, permissions, and data recovery still need alignment.
 
-### 16.2. Đừng ép mọi rủi ro tương lai vào lát đầu
+### 16.2. Do Not Cram All Future Risks into Slice One
 
-Không nhất thiết AC-01 phải giải quyết đồng bộ ba thiết bị, offline queue, AI gợi ý và giảng viên xem thống kê. Các điều đó nên thành **story hoặc spike riêng** nếu Product Goal/ưu tiên đòi hỏi.
+AC-01 does not need to solve three-device sync, offline queues, AI recommendations, and instructor analytics. Those belong in **separate stories or spikes** if Product Goal/priority warrants.
 
-## 17. Given–When–Then: biến criteria thành ví dụ thực thi được
+## 17. Given–When–Then: Turning Criteria into Executable Examples
 
-Gherkin thường dùng các bước:
+Gherkin typically uses steps:
 
-- **Given:** ngữ cảnh/điều kiện trước.
-- **When:** hành động/sự kiện.
-- **Then:** kết quả quan sát mong đợi.
-- **And/But:** bổ sung điều kiện hoặc kết quả.
+- **Given:** initial context/preconditions.
+- **When:** action/event.
+- **Then:** expected observable outcome.
+- **And/But:** extra conditions or outcomes.
 
-Gherkin **có thể** được tự động hóa bằng công cụ BDD phù hợp, nhưng một đoạn text có từ Given–When–Then **không tự là test chạy được** nếu chưa nối với code, fixture và môi trường.
+Gherkin **can** be automated via suitable BDD tools, yet plain Given–When–Then text **is not an executable test** until wired to code, fixtures, and environments.
 
-### 17.1. Kịch bản thành công
-
-~~~gherkin
-Feature: Học viên tiếp tục video từ vị trí đã lưu
-
-Scenario: Mở lại một video đã lưu vị trí
-  Given học viên "An" đã đăng nhập và có quyền xem "Java Video 01"
-  And video có thời lượng 12 phút
-  And vị trí 05:20 của An đã được lưu thành công cho video đó
-  When An mở lại "Java Video 01"
-  Then video sẵn sàng tiếp tục từ vị trí đã lưu theo quy tắc của sản phẩm
-  And dữ liệu tiến độ của học viên khác không được tiết lộ
-
-Scenario: Lần đầu xem video
-  Given học viên "An" có quyền xem "Java Video 02"
-  And chưa có vị trí đã lưu cho An trong video đó
-  When An mở "Java Video 02"
-  Then video bắt đầu từ đầu
-  And ứng dụng không thông báo đã khôi phục tiến độ
-~~~
-
-### 17.2. Kịch bản lỗi mạng và trạng thái thật
+### 17.1. Success Scenarios
 
 ~~~gherkin
-Feature: Phản hồi lưu tiến độ minh bạch
+Feature: Learner resumes video from saved position
 
-Scenario: Dịch vụ ghi tiến độ không thể hoàn tất
-  Given học viên "An" đã đăng nhập và có quyền xem video
-  And dịch vụ ghi vị trí không thể xác nhận thao tác
-  When An yêu cầu lưu một vị trí hợp lệ
-  Then giao diện không báo rằng vị trí đã được lưu thành công
-  And giao diện cung cấp trạng thái và hướng xử lý phù hợp
-  And không làm mất dữ liệu đã lưu hợp lệ trước đó ngoài quy tắc đã xác nhận
+Scenario: Reopening a video with a saved position
+  Given learner "An" is logged in and authorized to watch "Java Video 01"
+  And the video duration is 12 minutes
+  And An's position 05:20 was saved successfully for that video
+  When An reopens "Java Video 01"
+  Then the video is ready to resume from the saved position per product rules
+  And other learners' progress data is not disclosed
+
+Scenario: Watching a video for the first time
+  Given learner "An" is authorized to watch "Java Video 02"
+  And no saved position exists for An on that video
+  When An opens "Java Video 02"
+  Then the video starts from the beginning
+  And the application does not report restored progress
 ~~~
 
-**Cần làm rõ ngữ nghĩa timeout**: có thể server đã ghi nhưng phản hồi bị mất. UI không nên khẳng định thành công khi chưa có xác nhận, đồng thời cách retry phải tránh tạo dữ liệu sai. Đây là ví dụ vì sao AC và thiết kế kỹ thuật cần thảo luận cùng nhau.
-
-### 17.3. Kịch bản quyền truy cập
+### 17.2. Network Error and Honest State Scenario
 
 ~~~gherkin
-Feature: Tiến độ học tập chỉ được truy cập theo quyền
+Feature: Transparent progress-saving feedback
 
-Scenario: Từ chối đọc tiến độ của người khác
-  Given học viên "An" không được phép đọc tiến độ của "Bình"
-  When An yêu cầu tiến độ của Bình bằng một ID bất kỳ
-  Then hệ thống từ chối theo chính sách
-  And không trả vị trí xem hoặc dữ liệu riêng tư của Bình
-
-Scenario: Từ chối ghi tiến độ vào nội dung không được phép
-  Given học viên "An" không có quyền xem "Java Video 99"
-  When An yêu cầu lưu một vị trí cho "Java Video 99"
-  Then hệ thống từ chối theo chính sách
-  And không tạo hoặc thay đổi bản ghi tiến độ của An cho video đó
+Scenario: Progress write service cannot confirm completion
+  Given learner "An" is logged in and authorized to watch the video
+  And the position write service cannot confirm the operation
+  When An requests to save a valid position
+  Then the UI does not state the position was saved successfully
+  And the UI provides appropriate status and recovery guidance
+  And previously valid saved data is not lost outside confirmed rules
 ~~~
 
-### 17.4. Kịch bản dữ liệu biên
+**Clarify timeout semantics**: the server may have saved while the response dropped. UI must not claim success unconfirmed, while retry logic must avoid corrupting data. This shows why AC and technical design must be discussed together.
+
+### 17.3. Access Control Scenarios
 
 ~~~gherkin
-Feature: Giá trị vị trí video hợp lệ
+Feature: Learning progress is accessible only per permissions
 
-Scenario: Vị trí âm bị từ chối
-  Given học viên có quyền và video dài 12 phút
-  When học viên yêu cầu lưu vị trí âm 10 giây
-  Then hệ thống từ chối giá trị không hợp lệ theo hợp đồng đã thống nhất
-  And không thay thế vị trí hợp lệ đã lưu trước đó
+Scenario: Denying reading another person's progress
+  Given learner "An" is not authorized to read "Binh"'s progress
+  When An requests Binh's progress using an arbitrary ID
+  Then the system denies the request per policy
+  And returns neither viewing position nor Binh's private data
 
-Scenario: Vị trí vượt thời lượng bị từ chối
-  Given học viên có quyền và video dài 12 phút
-  When học viên yêu cầu lưu vị trí 20 phút
-  Then hệ thống từ chối giá trị vượt phạm vi theo hợp đồng đã thống nhất
-  And không ghi vị trí không hợp lệ
+Scenario: Denying writing progress to unauthorized content
+  Given learner "An" is not authorized to watch "Java Video 99"
+  When An requests to save a position for "Java Video 99"
+  Then the system denies the request per policy
+  And neither creates nor modifies An's progress record for that video
 ~~~
 
-Các scenarios biên minh họa **một rule đã chọn**; nếu PO quyết định cách khác, cập nhật acceptance examples và tests. Không để ví dụ mẫu biến thành quy tắc không được chất vấn.
+### 17.4. Boundary Data Scenarios
 
-## 18. Dùng bảng quyết định khi tổ hợp điều kiện phức tạp
+~~~gherkin
+Feature: Valid video position values
 
-Khi có nhiều trạng thái, một bảng quyết định có thể dễ rà soát hơn 30 kịch bản lặp lời.
+Scenario: Negative position is rejected
+  Given an authorized learner and a 12-minute video
+  When the learner requests saving position minus 10 seconds
+  Then the system rejects the invalid value per agreed contract
+  And does not overwrite a previously valid saved position
 
-Ví dụ quyền và vị trí:
+Scenario: Over-duration position is rejected
+  Given an authorized learner and a 12-minute video
+  When the learner requests saving position 20 minutes
+  Then the system rejects the out-of-range value per agreed contract
+  And does not persist the invalid position
+~~~
 
-| Đăng nhập? | Có quyền xem video? | Vị trí lưu hợp lệ? | Kết quả mong đợi |
+Boundary scenarios illustrate **one chosen rule**; if the PO picks differently, update acceptance examples and tests. Never treat sample examples as unquestionable law.
+
+## 18. Using Decision Tables for Complex Condition Combinations
+
+When many states interact, a decision table is often easier to review than 30 repetitive scenarios.
+
+Example for permissions and positions:
+
+| Logged In? | Authorized to Watch? | Valid Saved Spot? | Expected Outcome |
 | --- | --- | --- | --- |
-| Không | Không xác định | Bất kỳ | Từ chối theo cơ chế xác thực/ủy quyền áp dụng; không tiết lộ tiến độ riêng. |
-| Có | Không | Bất kỳ | Từ chối đọc/ghi dữ liệu tiến độ trái quyền. |
-| Có | Có | Chưa có | Video bắt đầu từ đầu. |
-| Có | Có | Có | Khôi phục theo vị trí đã lưu. |
-| Có | Có | Không hợp lệ | Xử lý theo rule lỗi dữ liệu đã thống nhất; không làm hỏng trạng thái hợp lệ. |
+| No | Unknown | Any | Deny per applicable authn/authz policy; disclose no private progress. |
+| Yes | No | Any | Deny unauthorized read/write of progress data. |
+| Yes | Yes | None yet | Start video from beginning. |
+| Yes | Yes | Yes | Restore from saved position. |
+| Yes | Yes | Invalid | Handle per agreed error rule; preserve valid state. |
 
-### 18.1. Một bảng cần ranh giới rõ
+### 18.1. Tables Need Clear Boundaries
 
-Nếu cột “đăng nhập” dùng cả trường hợp phiên hết hạn và người chưa từng đăng nhập, có thể cần chia thêm theo quyền. Bảng hữu ích khi **phân vùng đầu vào đầy đủ và không mâu thuẫn**, nhưng không nên áp đặt mọi trạng thái đều được giải quyết trong cùng một PBI.
+If "logged in" mixes expired sessions with never-logged-in guests, split permissions further. Tables work well when **input partitions are exhaustive and non-contradictory**, yet never force every state into one PBI.
 
-### 18.2. Ví dụ không phải oracle tuyệt đối
+### 18.2. Examples Are Not Infallible Oracles
 
-Một table có thể được nhất trí rồi vẫn sai với người dùng thật. Confirmation xác nhận **hiểu biết hiện tại**, sau khi giao vẫn cần feedback về giá trị và chất lượng.
+A table agreed upon internally can still fail real users. Confirmation locks **current shared understanding**; post-delivery feedback still tests value and quality.
 
-## 19. Acceptance criteria và Definition of Done bổ trợ nhau thế nào?
+## 19. How Acceptance Criteria and Definition of Done Complement Each Other
 
-Một story có thể có acceptance criteria rất rõ nhưng Increment vẫn **chưa Done** nếu code chưa tích hợp hoặc vi phạm tiêu chuẩn chất lượng chung.
+A story can have crystal-clear acceptance criteria and still **not be Done** if code is unintegrated or breaches shared quality standards.
 
-| Phạm vi | Acceptance criteria của CONT-01 | Definition of Done của sản phẩm |
+| Scope | Acceptance Criteria of CONT-01 | Product Definition of Done |
 | --- | --- | --- |
-| **Hành vi riêng** | Đã lưu 05:20 → có thể tiếp tục từ vị trí đã lưu. | Code và dữ liệu mới tích hợp cùng sản phẩm hiện tại. |
-| **Trường hợp lần đầu** | Chưa lưu → video từ đầu. | Kiểm thử phù hợp và hồi quy đạt. |
-| **Lỗi mạng** | Không báo thành công giả. | Có khả năng quan sát lỗi và hỗ trợ phù hợp. |
-| **Quyền** | Không đọc/sửa tiến độ người khác. | Các tiêu chuẩn quyền/bảo mật chung áp dụng cho Increment đều đạt. |
-| **Biên** | Vị trí âm/vượt thời lượng xử lý theo rule. | Không phá những Increment trước; tương thích dữ liệu/hợp đồng áp dụng. |
-| **Trải nghiệm** | Trạng thái lưu/khôi phục có nghĩa với người dùng. | Hướng dẫn, accessibility và chính sách tổ chức phù hợp. |
+| **Specific behavior** | Saved 05:20 → can resume from saved position. | New code and data integrate with current product. |
+| **First-time case** | Unsaved → video starts from 00:00. | Appropriate and regression tests pass. |
+| **Network error** | No false success message. | Error observability and support capability exist. |
+| **Permissions** | Never read/edit others' progress. | Shared Increment permission/security standards pass. |
+| **Boundaries** | Negative/over-duration handled per rule. | Does not break prior Increments; schema/contract compatible. |
+| **Experience** | Save/restore status makes sense to users. | Docs, accessibility, and org policies satisfied. |
 
-Trong Scrum Guide, **Definition of Done là commitment của Increment**. Increment phải có thể sử dụng và phù hợp với các Increment trước; PBI chưa đạt DoD **không được coi là một phần của Increment**.
+In the Scrum Guide, **Definition of Done is the commitment of the Increment**. An Increment must be usable and compatible with prior Increments; a PBI short of DoD **is not part of the Increment**.
 
-### 19.1. Không biến AC thành checklist code chi tiết
+### 19.1. Do Not Turn AC into Detailed Code Checklists
 
-“Hàm ProgressService phải có 3 interface và dùng thư viện X” thường là lựa chọn thiết kế hoặc ràng buộc kiến trúc, không phải tiêu chí chấp nhận hành vi. Có thể ghi **technical decision/standard** ở nơi phù hợp và liên kết.
+"ProgressService must expose 3 interfaces using library X" is usually a design choice or architecture constraint, not behavioral acceptance criteria. Record **technical decisions/standards** appropriately and link them.
 
-### 19.2. Không dùng AC để hạ DoD
+### 19.2. Do Not Use AC to Lower DoD
 
-Nếu story không nói rõ kiểm thử quyền nhưng DoD tổ chức đòi hỏi bảo vệ dữ liệu, nhóm vẫn phải tuân thủ. **Không liệt kê trong card** không có nghĩa **được bỏ kiểm soát bắt buộc**.
+If a story omits mentioning permission tests while organizational DoD mandates data protection, the team must still comply. **Unlisted on the card** never means **mandatory controls waived**.
 
-## 20. Làm cho tiêu chí chấp nhận có thể kiểm chứng ở đúng tầng
+## 20. Making Acceptance Criteria Verifiable at the Right Layer
 
-Không phải mọi AC nên được kiểm chỉ bằng UI end-to-end. Chọn tầng theo rủi ro:
+Not every AC should be tested solely via UI end-to-end tests. Pick layers by risk:
 
-| Hành vi | Tầng kiểm chứng phù hợp | Bằng chứng |
+| Behavior | Appropriate Verification Layer | Evidence |
 | --- | --- | --- |
-| Vị trí âm/vượt thời lượng bị từ chối. | Unit/component + API contract/integration. | Test rule giá trị và hệ quả lưu. |
-| Lưu/đọc tiến độ qua phiên. | Integration/end-to-end. | Bằng chứng API–database–UI hoạt động. |
-| Không có dữ liệu → bắt đầu từ đầu. | Component/integration, có thể UI acceptance. | Test lần đầu. |
-| Không đọc tiến độ người khác. | Negative authorization integration/security tests. | Tài khoản trái quyền không lấy được dữ liệu. |
-| Mất mạng không báo đã lưu. | UI behavior test và integration simulation. | Trạng thái giao diện đúng. |
-| Học viên thực sự tìm thấy đường “Học tiếp”. | Usability test, telemetry hợp lệ, phỏng vấn. | Quan sát task success, khó khăn và phản hồi. |
-| Không phá video player hiện tại. | Regression tests và review tích hợp. | Các luồng cũ còn hoạt động. |
-| Chịu tải trong phạm vi đã thống nhất. | Performance/resilience tests. | Kết quả với môi trường, tải và ngưỡng được định nghĩa. |
+| Negative/over-duration rejected. | Unit/component + API contract/integration. | Value-rule tests and persistence effects. |
+| Save/read progress across sessions. | Integration/end-to-end. | API–database–UI working together. |
+| Missing data → starts at beginning. | Component/integration, optional UI acceptance. | First-visit test. |
+| No reading others' progress. | Negative authorization integration/security tests. | Unauthorized account retrieves no data. |
+| Network loss never reports saved. | UI behavior test and integration simulation. | Accurate UI status. |
+| Learners actually find "Resume Learning." | Usability test, valid telemetry, interviews. | Observed task success, friction, feedback. |
+| Does not break existing video player. | Regression tests and integration reviews. | Legacy flows still work. |
+| Handles load within agreed limits. | Performance/resilience tests. | Results under defined environment, load, thresholds. |
 
-### 20.1. Bộ test tự động không thay hiểu biết nghiệp vụ
+### 20.1. Automated Test Suites Do Not Replace Business Understanding
 
-Có thể viết rất nhiều tests cho cách resume sai. **PO và người hiểu nhu cầu cần xác nhận ví dụ**, Developers và QA đưa bằng chứng về khả thi và rủi ro. Mọi người có trách nhiệm tạo hiểu biết chung; không chuyển toàn bộ công việc “viết acceptance criteria” cho QA để họ đoán.
+You can write lots of tests for the wrong resume behavior. **PO and domain-savvy people confirm examples**, while Developers and QA supply feasibility and risk evidence. Everyone shares responsibility for understanding; never dump "write acceptance criteria" onto QA to guess.
 
-### 20.2. Khi nào TDD hỗ trợ câu chuyện?
+### 20.2. When Does TDD Support the Story?
 
-Với rule “giới hạn vị trí video hợp lệ”, Developers có thể:
+For the "valid video position bounds" rule, Developers can:
 
-1. Viết test cho vị trí hợp lệ.
-2. Thấy fail vì code chưa hỗ trợ.
-3. Viết logic nhỏ nhất cho test đạt.
-4. Refactor không đổi hành vi.
-5. Thêm test vị trí âm, vượt thời lượng và dữ liệu rỗng.
-6. Kết nối với integration/acceptance tests toàn luồng.
+1. Write a test for a valid position.
+2. Watch it fail because logic isn't implemented yet.
+3. Write minimal code to pass.
+4. Refactor without changing behavior.
+5. Add tests for negative, over-duration, and null inputs.
+6. Connect to full-flow integration/acceptance tests.
 
-**TDD là thực hành kỹ thuật XP**, giúp điều chỉnh thiết kế, nhưng không chọn hộ Product Goal hoặc điều kiện nghiệp vụ đúng.
+**TDD is an XP engineering practice** guiding design, not a substitute for picking the right Product Goal or business rules.
 
-## 21. Ví dụ kiểm thử rule bằng mã Java đơn giản
+## 21. Example Testing a Rule with Simple Java Code
 
-Giả sử cả nhóm đã chốt **vị trí hợp lệ nằm từ 0 tới thời lượng video, tính bằng giây** cho lát đầu.
+Suppose the team agreed **valid positions range from 0 to video duration, in seconds** for the first slice.
 
-Một thành phần Java thuần có thể kiểm quy tắc:
+A pure Java class can verify the rule:
 
 ~~~java
 public final class VideoPositionPolicy {
@@ -722,7 +722,7 @@ public final class VideoPositionPolicy {
 }
 ~~~
 
-Với JUnit 5, các ví dụ kiểm chứng:
+With JUnit 5, verification examples:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -759,450 +759,450 @@ class VideoPositionPolicyTest {
 }
 ~~~
 
-**Giới hạn:** hai lớp trên chỉ kiểm một rule dữ liệu. Chúng **không** xác thực quyền, không chứng minh request đã ghi vào database, không kiểm rollback khi lỗi, không xử lý video thay phiên bản và không đảm bảo trải nghiệm người dùng. Phải bổ sung tests phù hợp và DoD trước khi gọi CONT-01 Done.
+**Limitations:** these two classes check only one data rule. They **do not** verify permissions, prove database writes, check error rollbacks, handle edited video versions, or ensure user experience. Appropriate tests and DoD must accompany before calling CONT-01 Done.
 
-### 21.1. Quy tắc đơn giản cũng cần được quyết định
+### 21.1. Even Simple Rules Need Explicit Decisions
 
-Có sản phẩm cho phép vị trí bằng thời lượng video như dấu hiệu hoàn thành; sản phẩm khác sẽ định nghĩa “hoàn thành” bằng sự kiện riêng. Đoạn mã học tập **không phải chuẩn nghiệp vụ phổ quát**. Nếu rule thay đổi, cần cập nhật example/acceptance criteria trước khi sửa code.
+Some products treat position equal to duration as completion; others define "completed" via a separate event. This learning snippet **is not a universal business standard**. If rules change, update examples/acceptance criteria before changing code.
 
-## 22. Tiêu chí chấp nhận phải đi cùng quyền và dữ liệu
+## 22. Acceptance Criteria Must Pair with Permissions and Data Safety
 
-Những câu hỏi bảo mật thường dễ bị bỏ sót khi nhóm chỉ tập trung happy path:
+Security questions easily missed when focusing solely on the happy path:
 
-- Ai được lưu tiến độ của ai?
-- ID học viên do client gửi có được tin trực tiếp không?
-- Một giảng viên được cấp quyền xem tiến độ của lớp nào?
-- Khi học viên rời khóa, quyền truy cập cũ thay đổi thế nào?
-- Dữ liệu tiến độ có được lưu trong logs/traces không?
-- Có thông tin cá nhân không cần thiết trong telemetry?
-- Retry có tạo nhiều bản ghi không?
-- Khi vị trí không hợp lệ, có làm mất vị trí trước đó không?
+- Who can save whose progress?
+- Is a client-sent learner ID trusted directly?
+- Which classes can an instructor view progress for?
+- When a learner leaves a course, how do old access rights change?
+- Is progress data dumped into logs/traces?
+- Is unnecessary personal info sent in telemetry?
+- Do retries create multiple records?
+- When a position is invalid, does it wipe the prior valid spot?
 
-### 22.1. Không có “cohort nhỏ nên không cần bảo mật”
+### 22.1. There Is No "Small Cohort So No Security Needed"
 
-Mở cho năm học viên thử không làm việc **đọc tiến độ sai quyền** trở nên hợp lệ. Scope nhỏ giúp nhận feedback sớm nhưng phải giữ **guardrails áp dụng**.
+Releasing to five trial learners never makes **unauthorized progress access** acceptable. Narrow scope speeds feedback while keeping **applicable guardrails** intact.
 
-### 22.2. Khi một quy tắc cần phê duyệt ngoài nhóm
+### 22.2. When a Rule Requires External Approval
 
-Các điều kiện pháp lý, dữ liệu riêng tư, bảo mật hoặc hợp đồng có thể đòi thẩm quyền khác. Product Owner không tự có quyền bỏ các nghĩa vụ đó; Developers cũng không nên tự suy đoán. Cần ghi **người có quyền quyết, bằng chứng và trạng thái** thay vì để story mơ hồ.
+Legal, privacy, security, or contractual terms may require separate authority. The Product Owner cannot waive such obligations unilaterally, nor should Developers guess. Record **decision authority, evidence, and status** instead of leaving the story ambiguous.
 
-### 22.3. Lát nhỏ không xóa rủi ro dữ liệu
+### 22.3. Small Slices Do Not Erase Data Risks
 
-Ví dụ vị trí video được cập nhật qua nhiều thiết bị có thể gặp tranh chấp khi ghi. Nếu CONT-01 chưa hỗ trợ đa thiết bị, phạm vi cần được mô tả rõ và không tự tuyên bố “đồng bộ đầy đủ”. Khi tới CONT-03, cần Conversation về conflict resolution, test concurrency và đối soát dữ liệu.
+For instance, multi-device position updates can race on write. If CONT-01 does not support multi-device yet, document that boundary explicitly rather than claiming "full sync." Reaching CONT-03 demands Conversation on conflict resolution, concurrency tests, and data reconciliation.
 
-## 23. Chất lượng Conversation: kiểm tra bằng teach-back và quyết định rõ
+## 23. Conversation Quality: Verify via Teach-Back and Clear Decisions
 
-Một cách thực tế để biết mọi người hiểu giống nhau là yêu cầu mỗi vai trò **diễn đạt lại kết quả**:
+A practical way to confirm everyone understands alike is asking each role to **restate the expected outcome**:
 
-**PO:** “Người học sẽ làm gì được ở cuối lát đầu?”
+**PO:** "What will learners be able to do at the end of the first slice?"
 
-**Developer:** “Một học viên có quyền xem video, lưu vị trí và quay lại đúng đoạn; không cần dashboard toàn khóa.”
+**Developer:** "An authorized learner can watch a video, save a position, and return to that spot; no full-course dashboard needed."
 
-**QA:** “Nếu chưa lưu, mở từ đầu; nếu ghi lỗi, không báo đã lưu; truy cập trái quyền bị từ chối; vị trí không hợp lệ theo rule đã chốt.”
+**QA:** "If unsaved, starts from 00:00; on write failure, never says saved; unauthorized access denied; invalid positions follow agreed rules."
 
-**UX:** “Trạng thái lưu phải hiểu được với cả người dùng bàn phím và công nghệ hỗ trợ, trong phạm vi thiết kế sản phẩm.”
+**UX:** "Save statuses must be clear for keyboard and assistive-tech users within product design standards."
 
-**PO:** “Đúng. Riêng ngưỡng ‘đúng vị trí’ và thông báo lỗi cần xác nhận bằng ví dụ cụ thể trước khi đưa PBI vào làm.”
+**PO:** "Right. Just remember the 'accurate spot' tolerance and error messages need concrete examples before pulling the PBI."
 
-**Giá trị của teach-back:** phát hiện “nghe giống nhau” nhưng thực tế khác nhau trước khi xây.
+**Value of teach-back:** catches things that "sound alike" yet mean differently before coding starts.
 
-### 23.1. Bản ghi quyết định sau Conversation
+### 23.1. Decision Record After Conversation
 
 ~~~text
 STORY: CONT-01
 DECISION: DEC-021
-STATUS: ACCEPTED (minh họa)
-BỐI CẢNH:
-  Học viên mất thời gian tìm lại vị trí video.
+STATUS: ACCEPTED (illustrative)
+CONTEXT:
+  Learners lose time hunting for video positions.
 
-PHẠM VI:
-  Học viên đã đăng nhập, video được phép,
-  một loại nội dung video và quy tắc lưu đã thống nhất.
+SCOPE:
+  Logged-in learner, authorized video,
+  one video content type, and agreed save rules.
 
-QUY TẮC:
-  - Chưa có tiến độ: bắt đầu từ đầu.
-  - Không báo thành công khi ghi chưa được xác nhận.
-  - Không đọc/sửa dữ liệu sai quyền.
-  - Vị trí hợp lệ theo chính sách thời lượng.
+RULES:
+  - No progress yet: start from beginning.
+  - Never report success when write is unconfirmed.
+  - Never read/edit data without permission.
+  - Valid positions follow duration policy.
 
-CHƯA LÀM:
-  Dashboard toàn khóa, offline, xung đột đa thiết bị.
+NOT INCLUDED:
+  Full-course dashboard, offline, multi-device conflicts.
 
-NGƯỜI CÓ QUYỀN CHỐT:
-  Xác định theo phạm vi sản phẩm/nghiệp vụ và tổ chức.
+DECISION AUTHORITY:
+  Defined per product/business and organizational scope.
 
-BẰNG CHỨNG:
-  Link example map, PBI, acceptance scenarios, tests.
+EVIDENCE:
+  Links to example map, PBI, acceptance scenarios, tests.
 
-XEM LẠI:
-  Khi có phản hồi học viên hoặc thay chính sách nội dung video.
+REVISIT WHEN:
+  Learner feedback arrives or video-content policy changes.
 ~~~
 
-Không cần tạo ADR dài cho mọi story nhỏ; mẫu giúp làm rõ **câu trả lời nào đã có hiệu lực** và ai có quyền điều chỉnh, nhất là khi nhiều nhóm hoặc múi giờ cùng làm.
+No need for lengthy ADRs on every tiny story; this template clarifies **which answers are active** and who can change them, especially across teams or time zones.
 
-## 24. Từ câu chuyện đang khám phá tới câu chuyện đủ rõ để thực hiện
+## 24. From Exploratory Story to Build-Ready Story
 
-Một user story có thể ở nhiều mức độ hiểu:
+A user story passes through levels of clarity:
 
-- **Ý tưởng:** có nhu cầu được ghi, chưa rõ người dùng/giá trị.
-- **Đang khám phá:** có card và một số câu hỏi mở, cần tìm hiểu.
-- **Ứng viên chia lát:** đã thấy các biến thể nhưng còn phạm vi lớn.
-- **Đủ rõ để cân nhắc làm:** có hành vi, acceptance examples, rủi ro/phụ thuộc quan trọng và phạm vi phù hợp.
-- **Đang làm:** Developers đang tạo Increment theo kế hoạch phù hợp.
-- **Done:** phần được giao đáp ứng Definition of Done.
-- **Đã phát hành/nhận feedback:** các mốc khác Done, tùy quy trình sản phẩm.
+- **Idea:** need noted; user/value still unclear.
+- **Exploring:** card exists with open questions; researching.
+- **Slice candidate:** variants spotted, scope still large.
+- **Clear enough to consider building:** behavior, acceptance examples, key risks/dependencies, fitting scope.
+- **In progress:** Developers building an Increment per plan.
+- **Done:** delivered work meets Definition of Done.
+- **Released / feedback observed:** distinct milestones beyond Done, per product flow.
 
-Tên các trạng thái có thể khác nhau theo nhóm. Đây là **mô hình minh họa**, không phải các trạng thái bắt buộc của Scrum.
+State names vary by team. This is an **illustrative model**, not mandatory Scrum states.
 
-### 24.1. Một checklist gọn trước khi chọn làm
+### 24.1. Lean Pre-Pull Checklist
 
-- [ ] Người hưởng lợi và kết quả có ý nghĩa được mô tả.
-- [ ] Story có liên kết với Product Goal/mục tiêu luồng phù hợp.
-- [ ] Phạm vi lát có thể tạo hành vi đầu cuối.
-- [ ] Những quy tắc cần thiết đã được thảo luận với đúng người.
-- [ ] Có acceptance examples cho đường chính và rủi ro quan trọng.
-- [ ] Câu hỏi mở ảnh hưởng trực tiếp tới giải pháp/DoD đã có hướng xử lý.
-- [ ] Phụ thuộc lớn được nhận diện, người có thể trả lời rõ.
-- [ ] Các guardrails bảo mật, chất lượng và dữ liệu không bị bỏ qua.
-- [ ] Nhóm đủ hiểu để forecast hoặc quyết định kéo vào làm theo cách đang sử dụng.
-- [ ] Có một đường nhận phản hồi sau khi giao.
+- [ ] Beneficiary and meaningful outcome described.
+- [ ] Story links to Product Goal / flow objective.
+- [ ] Slice scope creates end-to-end behavior.
+- [ ] Necessary rules discussed with right people.
+- [ ] Acceptance examples exist for main path and key risks.
+- [ ] Open questions directly affecting solution/DoD have a resolution path.
+- [ ] Major dependencies identified with clear responders.
+- [ ] Security, quality, and data guardrails intact.
+- [ ] Team understands enough to forecast or pull under their method.
+- [ ] Post-delivery feedback path exists.
 
-Đây có thể là **working agreement** hoặc chính sách luồng tùy chọn, không nên dựng “Definition of Ready bắt buộc” như một cổng cố định thay thế trao đổi. Scrum Guide không bắt buộc một Definition of Ready chính thức.
+Use this as a **working agreement** or optional flow policy, not a rigid "mandatory Definition of Ready" gate replacing dialogue. The Scrum Guide does not mandate a formal Definition of Ready.
 
-### 24.2. “Đủ rõ” không có nghĩa không còn bất định
+### 24.2. "Clear Enough" Does Not Mean Zero Uncertainty
 
-Một Product Backlog Item luôn có thể xuất hiện câu hỏi mới. Hãy phân biệt:
+A Product Backlog Item can always surface new questions. Distinguish:
 
-- **Bất định có thể giải quyết trong khi làm**, không ảnh hưởng mục tiêu/DoD quá lớn.
-- **Bất định khiến chưa thể xác định hành vi đúng**, cần Conversation, ví dụ hoặc phép thử trước.
-- **Ràng buộc an toàn chưa rõ**, cần người có thẩm quyền trước khi release.
+- **Uncertainties resolvable during execution** without upending the goal/DoD.
+- **Uncertainties blocking right behavior definition**, needing Conversation, examples, or spikes first.
+- **Unclear safety constraints**, needing authority sign-off before release.
 
-Nếu một story cần “đoán phần còn thiếu” ở chỗ quyết định quyền truy cập, chưa nên báo đã Ready.
+If a story requires "guessing missing access-control rules," it is not Ready.
 
-## 25. Refinement: hoạt động trao đổi liên tục, không phải buổi ký duyệt
+## 25. Refinement: Ongoing Clarification Activity, Not a Sign-Off Ceremony
 
-Trong Scrum, **Product Backlog refinement** là hoạt động liên tục làm rõ và chia nhỏ các Product Backlog Items, bổ sung chi tiết, thứ tự và kích thước theo nhu cầu. Không phải một sự kiện Scrum bắt buộc với thời lượng cố định.
+In Scrum, **Product Backlog refinement** is the ongoing activity of breaking down and clarifying Product Backlog Items—adding details, order, and size as needed. It is not a mandatory Scrum event with a fixed timebox.
 
-Một refinement hiệu quả:
+Effective refinement:
 
-1. **PO nêu giá trị và bối cảnh** chứ không chỉ đọc tiêu đề ticket.
-2. **Developers và người kiểm thử nêu giả định**, trường hợp lỗi, phụ thuộc.
-3. **Nhóm kể ví dụ cụ thể** về hành vi thành công và chưa thành công.
-4. **Chia lát hoặc đổi thứ tự** nếu story còn quá lớn.
-5. **Ghi decisions/open questions** ở nơi mọi người tìm được.
-6. **Đánh giá rủi ro và công việc đạt DoD**, không chỉ code.
-7. **Dừng khi đủ để quyết định bước tiếp**, không cố thiết kế toàn bộ tương lai.
+1. **PO explains value and context**, not just reading ticket titles.
+2. **Developers and testers surface assumptions**, error cases, dependencies.
+3. **Team tells concrete examples** of success and non-success behavior.
+4. **Slice or re-order** if the story stays too large.
+5. **Record decisions/open questions** where everyone can find them.
+6. **Assess risks and work needed for DoD**, not just coding.
+7. **Stop once clear enough for next decisions**, avoiding designing the entire future.
 
-### 25.1. Một kịch bản 30 phút minh họa
+### 25.1. An Illustrative 30-Minute Script
 
-| Giai đoạn | Mục tiêu | Kết quả cần lưu |
+| Phase | Purpose | Output to Save |
 | --- | --- | --- |
-| 0–5 phút | PO nêu người dùng, vấn đề và giá trị. | Card ngắn, Product Goal liên quan. |
-| 5–12 phút | Nhóm đưa ví dụ thật và câu hỏi. | Rule, Example, Question. |
-| 12–20 phút | Story mapping/chia lát. | 2–4 stories có thứ tự ứng viên. |
-| 20–26 phút | Chọn lát đầu, bàn quyền/lỗi/dữ liệu. | AC, risks, phụ thuộc, decision owner. |
-| 26–30 phút | Xác nhận bước tiếp và ai trả lời gì. | PBI cập nhật, câu hỏi mở có owner. |
+| 0–5 min | PO states user, problem, value. | Short card, linked Product Goal. |
+| 5–12 min | Team shares real examples and questions. | Rule, Example, Question. |
+| 12–20 min | Story mapping / slicing. | 2–4 candidate ordered stories. |
+| 20–26 min | Pick first slice; discuss permissions/errors/data. | AC, risks, dependencies, decision owners. |
+| 26–30 min | Confirm next steps and responders. | Updated PBI, owned open questions. |
 
-Đây là phương án tổ chức, **không phải quy tắc 30 phút của Scrum**. Khi vấn đề đơn giản có thể làm ngắn hơn; khi rủi ro lớn có thể cần nghiên cứu hoặc phê duyệt ngoài nhóm.
+This is an organizing option, **not a Scrum 30-minute rule**. Simple topics finish faster; high-risk ones may need external research or approvals.
 
-### 25.2. Không biến refinement thành cuộc họp cập nhật status
+### 25.2. Do Not Turn Refinement into a Status Meeting
 
-Câu hỏi chính không phải “mỗi người hoàn thành bao nhiêu phần trăm?”, mà là **“điều gì giúp chúng ta hiểu và giao phần giá trị kế tiếp an toàn hơn?”**.
+The key question is not "what percent done is everyone?" but **"what helps us understand and safely deliver the next value slice?"**
 
-## 26. Kỹ thuật chọn lát khi cuộc trao đổi xuất hiện quá nhiều biến thể
+## 26. Slicing Techniques When Too Many Variants Appear
 
-Giả sử người dùng nêu thêm:
+Suppose users add more wishes:
 
-- Học viên mở lại video trên điện thoại và laptop.
-- Khóa học cho phép video, bài đọc, quiz và live class.
-- Học viên có thể tải một số nội dung offline.
-- Giảng viên cần dashboard lớp.
-- Người học muốn nhắc học cá nhân hóa.
-- Một số học viên có quyền truy cập giới hạn theo gói.
+- Learners reopen videos on both phone and laptop.
+- Courses allow videos, readings, quizzes, and live classes.
+- Learners can download some content offline.
+- Instructors want a class dashboard.
+- Learners want personalized study reminders.
+- Some learners have tier-limited access.
 
-Đây có thể là nhiều stories, không nên gộp vào CONT-01.
+These belong in multiple stories, not crammed into CONT-01.
 
-### 26.1. Phân theo **hành vi khác nhau**
+### 26.1. Split by **Different Behaviors**
 
-“Tiếp tục video” và “xem thống kê lớp” phục vụ **người hưởng lợi khác** và có chính sách quyền khác. Chúng không phải hai tasks của một story học viên.
+"Resume video" and "view class analytics" serve **different beneficiaries** with different permission policies. They are not two tasks under one learner story.
 
-### 26.2. Phân theo **biến thể đầu vào**
+### 26.2. Split by **Input Variants**
 
-Video trước; bài đọc và quiz sau. Chú ý quiz có thể cần trạng thái “đã trả lời/chưa nộp”, không thể dùng cùng một con số timestamp của video.
+Videos first; readings and quizzes later. Note quizzes may need "answered/unsubmitted" states, incompatible with simple video timestamps.
 
-### 26.3. Phân theo **độ phức tạp nghiệp vụ**
+### 26.3. Split by **Business Complexity**
 
-Một phiên đăng nhập online trước, xung đột giữa thiết bị sau. Tuy vậy lát đầu phải xử lý retry theo quy tắc tối thiểu để không làm sai dữ liệu.
+Single online session first; cross-device conflicts later. Even so, the first slice must handle retries safely to avoid corrupt data.
 
-### 26.4. Phân theo **người dùng được phép**
+### 26.4. Split by **Authorized Users**
 
-Có thể mở cho một nhóm lớp trước khi mở cho toàn sản phẩm. Nhưng **giới hạn rollout** là phương pháp phát hành, không tự biến một task backend thành story có giá trị.
+Open to one cohort before the whole platform. Yet **limited rollout** is a release tactic—it does not turn a backend task into a valuable story.
 
-### 26.5. Phân theo **mức tự động hóa**
+### 26.5. Split by **Automation Level**
 
-Một thao tác có chủ đích “Lưu vị trí” trước, autosave sau, nếu trải nghiệm đầu vẫn có giá trị. Không được bỏ phản hồi lỗi hoặc ghi dữ liệu không nhất quán.
+Deliberate "Save position" action first, autosave later—if the first experience remains valuable. Never skip error feedback or consistent writes.
 
-### 26.6. Phân theo **rủi ro cần học**
+### 26.6. Split by **Risk to Learn**
 
-Nếu bất định lớn là học viên có dùng nút “Học tiếp” hay không, một lát UI với luồng thật và nhóm thử có thể có giá trị. Nếu bất định lớn là conflict resolution, spike + acceptance examples về xung đột có thể cần trước khi chọn kỹ thuật.
+If the biggest uncertainty is whether learners click "Resume Learning," a real-flow UI slice with a trial group helps. If the biggest uncertainty is conflict resolution, a spike + conflict acceptance examples come before picking implementation.
 
-### 26.7. Đừng chia thành lát làm đẹp số
+### 26.7. Do Not Slice to Inflate Metrics
 
-Một story “tạo cột positionSeconds” rồi một story “tạo entity Progress” và một story “tạo DTO” có thể làm throughput tăng, nhưng người dùng vẫn chưa được giúp. Chỉ số số story Done **không thay câu hỏi về Increment dùng được**.
+One story "add positionSeconds column," one "create Progress entity," and one "create DTO" boosts ticket throughput while helping zero users. Done story counts **never replace usable Increment checks**.
 
-## 27. Ước lượng và forecast khi đã chia lát
+## 27. Estimating and Forecasting Once Sliced
 
-Khi một story còn quá lớn, Developers thường khó ước lượng vì nhiều giả định và biến thể chưa rõ. Việc chia lát có thể làm **độ bất định giảm**, nhưng không tự biến estimate thành cam kết chắc chắn.
+When stories are oversized, Developers struggle to estimate due to hidden assumptions and variants. Slicing can **lower uncertainty**, without turning estimates into ironclad guarantees.
 
-### 27.1. Các cách đánh giá kích thước
+### 27.1. Sizing Approaches
 
-- **So sánh tương đối:** story này lớn hơn/nhỏ hơn một lát tương tự đã làm?
-- **Story points:** một cách đo tương đối nội bộ nếu nhóm chọn; không phải giờ và không được so sánh máy móc giữa nhóm.
-- **T-shirt sizing:** XS/S/M/L để xác định story nào cần chia nữa.
-- **Không dùng points:** một nhóm Kanban có thể dự báo từ throughput/cycle time lịch sử và đặc tính work item.
-- **Phân tách rủi ro:** nếu ước lượng cao do hợp đồng chưa biết, cần làm rõ rủi ro, không đơn giản cộng thêm points.
+- **Relative comparison:** is this story larger/smaller than a comparable finished slice?
+- **Story points:** an internal relative measure if chosen; never hours and never compared mechanically across teams.
+- **T-shirt sizing:** XS/S/M/L to spot stories needing further slicing.
+- **No points:** Kanban teams can forecast using historical throughput/cycle time and work-item traits.
+- **Isolating risk:** if an estimate balloons over an unknown contract, clarify the risk instead of padding points.
 
-### 27.2. Forecast dựa trên điều kiện
+### 27.2. Conditional Forecasts
 
-Một báo cáo hữu ích:
+A useful forecast statement:
 
-> “Nhóm dự kiến có thể hoàn tất CONT-01 trong chu kỳ tới nếu API quyền và môi trường kiểm thử sẵn sàng; còn quy tắc video đổi phiên bản phải được chốt trước khi mở rộng. Nếu phụ thuộc không sẵn, chúng tôi sẽ cập nhật forecast và thảo luận thứ tự Product Backlog.”
+> "The team expects to finish CONT-01 in the next cycle if the permissions API and test environment are ready; edited-video rules must be locked before expanding. If dependencies miss, we will update the forecast and revisit Product Backlog order."
 
-Nó có **giả định, giới hạn và lựa chọn thích ứng**. Không nên biến “5 points” thành “chắc chắn 5 ngày”.
+It states **assumptions, limits, and adaptation choices**. Never turn "5 points" into "guaranteed 5 days."
 
-### 27.3. Một lát có thể nhỏ về code nhưng lớn về kiểm chứng
+### 27.3. Small Code Changes Can Have Large Verification Scope
 
-Có chức năng chỉ vài dòng thay đổi nhưng cần kiểm tra cạnh tranh ghi, quyền, migration dữ liệu hoặc hợp đồng đối tác. Khi đánh giá khả năng Done, phải tính **mọi công việc chất lượng áp dụng**, không chỉ số dòng code.
+A few lines of code might demand write-concurrency, permission, migration, or partner-contract checks. When judging Done feasibility, count **all applicable quality work**, not just lines of code.
 
-### 27.4. Không dùng points làm hạn ngạch cá nhân
+### 27.4. Never Use Points as Individual Quotas
 
-Nếu ép mỗi Developer đạt 20 points, nhóm có thể chia ticket vụn, hạ mức kiểm thử hoặc né hỗ trợ đồng đội. Dữ liệu ước lượng nên phục vụ **ra quyết định phạm vi và dự báo**, không xếp hạng năng lực cá nhân.
+Pressuring each Developer for 20 points drives tiny ticket splitting, test cutting, and dodging teamwork. Estimates serve **scope and forecast decisions**, not individual scorecards.
 
-## 28. Phụ thuộc liên nhóm và quyết định trong user story
+## 28. Cross-Team Dependencies and Decisions in User Stories
 
-Một story nhỏ vẫn có thể bị chặn vì:
+Even a small story can get blocked because:
 
-- API Identity cần xác nhận quyền.
-- Video player có contract vị trí khác.
-- Thiết kế trạng thái lỗi cần UX thống nhất.
-- Chính sách lưu dữ liệu và thời hạn giữ cần người có thẩm quyền.
-- Test environment không có dữ liệu video phù hợp.
-- Contract cũ của mobile client chưa thể đổi ngay.
+- Identity API needs permission confirmation.
+- Video player uses a different position contract.
+- Error-state design needs UX alignment.
+- Data retention and storage policies need authority sign-off.
+- Test environment lacks suitable video fixtures.
+- Legacy mobile client contracts cannot change immediately.
 
-### Một dependency card ngắn
+### A Concise Dependency Card
 
 ~~~text
 DEPENDENCY: DEP-CONT-01-IDENTITY
 
 Story: CONT-01
-Cần: Hợp đồng xác minh quyền xem/lưu tiến độ video.
-Câu hỏi: Token hết quyền phải trả trạng thái nào?
-Consumer: Nhóm Learning.
-Provider/owner: Nhóm Identity theo phân công.
-Bằng chứng: Contract proposal, failing integration test.
-Tác động: Không thể kiểm AC quyền và DoD.
-Next action: Identity xác nhận contract; Learning chạy lại test.
-Checkpoint: Theo working agreement của hai nhóm.
-Escalation: Đầu mối có thẩm quyền nếu rủi ro tăng/quá hạn.
+Need: Contract verifying permissions to view/save video progress.
+Question: Which status should expired-permission tokens return?
+Consumer: Learning Team.
+Provider/owner: Identity Team per assignment.
+Evidence: Contract proposal, failing integration test.
+Impact: Cannot verify permission ACs and DoD.
+Next action: Identity confirms contract; Learning reruns tests.
+Checkpoint: Per both teams' working agreement.
+Escalation: Authorized leads if risk rises/overdue.
 ~~~
 
-**Blocked** phải nêu lý do, hành động và owner, không chỉ gắn nhãn “đang chờ backend”.
+**Blocked** must state reason, action, and owner—not merely "waiting on backend."
 
-### 28.1. Thảo luận khi phụ thuộc còn quá lớn
+### 28.1. Discuss When Dependencies Stay Too Large
 
-Có thể đổi thứ tự lát, làm spike hoặc giảm phạm vi nội dung để tích hợp một đường thật. Không được tạo API giả cố định rồi báo full Increment Done khi hợp đồng thật là điều kiện cần thiết cho hành vi đã cam kết.
+Re-order slices, run a spike, or narrow content scope to integrate one real path. Never hardcode fake APIs and report the full Increment Done when real contracts are mandatory for promised behavior.
 
-### 28.2. Quyết định phải có hiệu lực và phạm vi
+### 28.2. Decisions Must Carry Authority and Scope
 
-Nếu PO thay quy tắc “chưa có tiến độ” giữa Sprint, cần cập nhật AC/test và trao đổi tác động Sprint Goal/DoD. Không chỉ gửi tin nhắn riêng rồi để mỗi người làm theo một phiên bản.
+If the PO changes the "no progress yet" rule mid-Sprint, update AC/tests and discuss Sprint Goal/DoD impact. Never whisper updates in private chat leaving each person coding a different version.
 
-## 29. Đưa story đã refine vào Scrum một cách đúng nghĩa
+## 29. Bringing Refined Stories into Scrum Properly
 
-Nếu nhóm áp dụng Scrum đầy đủ:
+When practicing full Scrum:
 
-- **Product Owner** chịu trách nhiệm tối đa hóa giá trị và Product Backlog, gồm sắp thứ tự PBI.
-- **Developers** chịu trách nhiệm tạo Increment đáp ứng Definition of Done và tự quản kế hoạch thực hiện.
-- **Scrum Master** chịu trách nhiệm về hiệu quả Scrum và hỗ trợ tháo trở ngại.
-- **Product Goal** là commitment của Product Backlog.
-- **Sprint Goal** là commitment của Sprint Backlog.
-- **Definition of Done** là commitment của Increment.
+- **Product Owner** is accountable for maximizing value and managing the Product Backlog, including ordering PBIs.
+- **Developers** are accountable for creating an Increment meeting the Definition of Done and self-managing execution plans.
+- **Scrum Master** is accountable for Scrum effectiveness and helping remove impediments.
+- **Product Goal** is the Product Backlog commitment.
+- **Sprint Goal** is the Sprint Backlog commitment.
+- **Definition of Done** is the Increment commitment.
 
 ### 29.1. Sprint Planning
 
-PO cùng Developers trao đổi **vì sao Sprint có giá trị**; Scrum Team xác định Sprint Goal. Developers chọn PBIs cho Sprint trong bối cảnh năng lực và DoD rồi lập kế hoạch cách tạo Increment.
+PO and Developers discuss **why the Sprint is valuable**; the Scrum Team defines the Sprint Goal. Developers select PBIs for the Sprint given capacity and DoD, then plan how to build the Increment.
 
-**Ví dụ Sprint Goal:**
+**Example Sprint Goal:**
 
-> “Học viên đã đăng nhập có thể quay lại một video Java từ vị trí đã lưu, với phản hồi lỗi và quyền truy cập đáng tin.”
+> "Logged-in learners can return to a Java video from its saved position, with reliable error feedback and access controls."
 
-Nhóm có thể chọn CONT-01 cùng các tasks để đạt mục tiêu; không biến “đóng 25 story points” thành Sprint Goal.
+The team selects CONT-01 and its tasks to hit the goal; never make "close 25 story points" the Sprint Goal.
 
 ### 29.2. Daily Scrum
 
-Daily Scrum là sự kiện 15 phút của Developers để kiểm tra tiến độ hướng Sprint Goal và điều chỉnh Sprint Backlog. Nếu CONT-01 bị blocked vì quyền, sự kiện giúp nhìn tác động và quyết định bước phối hợp; không phải cuộc đọc báo cáo phần trăm từng cá nhân cho quản lý.
+Daily Scrum is a 15-minute event for Developers to inspect progress toward the Sprint Goal and adapt the Sprint Backlog. If CONT-01 blocks on permissions, Daily Scrum exposes the impact and aligns next actions—it is not a percentage status report for management.
 
 ### 29.3. Sprint Review
 
-Sprint Review xem kết quả, bối cảnh, Increment và phản hồi với stakeholders, rồi thích ứng Product Backlog. Không phải một cổng release bắt buộc. Increment đạt DoD có thể bàn giao sớm hơn khi điều kiện phát hành phù hợp.
+Sprint Review inspects outcomes, context, the Increment, and stakeholder feedback, then adapts the Product Backlog. It is not a mandatory release gate. Increments meeting DoD can deliver earlier when release conditions allow.
 
 ### 29.4. Sprint Retrospective
 
-Nhóm xem cách refinement, story slicing, acceptance examples và kiểm thử có giúp ít rework hơn không. Chọn một cải tiến thực tế như **example mapping trước khi kéo PBI rủi ro cao**, đo kết quả ở các chu kỳ tiếp theo.
+The team reviews whether refinement, story slicing, acceptance examples, and testing reduced rework. Pick a concrete improvement—such as **example mapping before pulling high-risk PBIs**—and measure outcomes in subsequent cycles.
 
-### 29.5. Story chưa đạt DoD không được tính vào Increment
+### 29.5. Stories Short of DoD Cannot Count in the Increment
 
-Dù UI đã hiển thị nút Resume, nếu lưu vị trí chưa tích hợp hoặc test quyền thất bại, **không coi story hoàn thành** chỉ vì đã đi tới ngày Sprint cuối. Cần minh bạch trạng thái thật và thích ứng.
+Even if the Resume button renders in UI, if position saving isn't integrated or permission tests fail, **do not count the story complete** simply because the Sprint ended. Keep actual status transparent and adapt.
 
-## 30. Trong Kanban: story thành work item có quy tắc luồng rõ
+## 30. In Kanban: Stories Become Work Items with Clear Flow Rules
 
-Một nhóm dùng Kanban có thể không tổ chức Sprint. Các stories vẫn có ích để diễn đạt giá trị; bảng Kanban giúp nhìn **dòng công việc, WIP và điểm nghẽn**.
+Kanban teams may not use Sprints. Stories still clarify value; the Kanban board visualizes **workflow, WIP, and bottlenecks**.
 
 ~~~text
-Product Goal: Học viên quay lại bài học dễ dàng
+Product Goal: Learners return to lessons effortlessly
 
 Ready -> Develop (WIP <= 3) -> Review (WIP <= 2)
                                   |
                                   v
                               Verify -> Done
 
-CONT-01  Verify   - Resume một video, chờ auth negative test
-CONT-02  Ready    - Đường vào bài dở của khóa
-CONT-03  Blocked  - Quy tắc xung đột đa thiết bị chưa rõ
-CONT-04  Idea     - Autosave sau khi phản hồi CONT-01
+CONT-01  Verify   - Resume one video, awaiting negative auth test
+CONT-02  Ready    - Entry path to unfinished course lesson
+CONT-03  Blocked  - Multi-device conflict rule unresolved
+CONT-04  Idea     - Autosave after CONT-01 feedback
 ~~~
 
-Giới hạn WIP là **ví dụ**, không phải con số tiêu chuẩn. Nhóm cần **Definition of Workflow** với Started/Finished, trạng thái, chính sách WIP và blocked rõ.
+WIP limits here are **examples**, not universal rules. Teams need a **Definition of Workflow** clarifying Started/Finished, states, WIP limits, and blocked policies.
 
-### 30.1. User story không tự biến mọi work item thành giống nhau
+### 30.1. User Stories Do Not Make Every Work Item Identical
 
-Kanban có thể quản lý bug, risk reduction, technical debt và support requests bên cạnh stories. Cần chính sách phân loại, nhưng không giả gắn “người dùng” lên một việc kỹ thuật thuần để trông giống user story.
+Kanban handles bugs, risk reduction, technical debt, and support requests alongside stories. Set classification policies without slapping fake "As a user..." phrasing onto pure engineering work.
 
-### 30.2. Flow metrics để kiểm tra việc chia lát
+### 30.2. Flow Metrics to Check Slicing Quality
 
-- **Cycle time:** từ Started tới Done theo ranh giới được định nghĩa.
-- **Throughput:** số work items Done trong một khoảng.
-- **WIP:** số việc đã bắt đầu nhưng chưa xong.
-- **Work item age:** tuổi của việc đang dở.
-- **Blocked time:** thời gian chờ nguyên nhân cụ thể khi được ghi đáng tin.
+- **Cycle time:** Started to Done under defined boundaries.
+- **Throughput:** work items Done in a period.
+- **WIP:** started, unfinished work.
+- **Work item age:** age of unfinished work.
+- **Blocked time:** duration waiting on specific causes when reliably logged.
 
-Nếu chia lát tốt, **work item có thể hoàn tất và nhận feedback đều hơn**. Nhưng nếu nhóm chỉ đổi cách chia ticket, số throughput tăng không tự chứng minh giá trị tăng.
+With good slicing, **items finish and gain feedback more steadily**. Yet if a team simply splits tickets finer, higher throughput does not automatically mean higher value.
 
-## 31. Bàn giao, phát hành và phản hồi: story Done chưa kết thúc học hỏi
+## 31. Delivery, Release, and Feedback: Story Done Does Not End Learning
 
-Một story được chấp nhận theo các AC và đạt DoD **chưa có nghĩa người dùng thật đã trải nghiệm**. Nên phân biệt:
+A story passing its ACs and DoD **does not mean real users have experienced it**. Distinguish:
 
-| Mốc | Ý nghĩa |
+| Milestone | Meaning |
 | --- | --- |
-| **Done** | Increment đạt Definition of Done và có thể sử dụng. |
-| **Deployed** | Phiên bản có mặt trên môi trường tương ứng. |
-| **Released** | Khả năng đã mở cho nhóm người dùng xác định. |
-| **Feedback observed** | Nhóm có dữ liệu hoặc nhận xét thực để kiểm tra giả thuyết giá trị. |
+| **Done** | Increment meets Definition of Done and is usable. |
+| **Deployed** | Build is present in the target environment. |
+| **Released** | Capability is exposed to a defined user cohort. |
+| **Feedback observed** | Team holds real data or comments testing the value hypothesis. |
 
-### 31.1. Kế hoạch phản hồi sau CONT-01
+### 31.1. Post-CONT-01 Feedback Plan
 
-**Giả thuyết:** học viên giảm thời gian tìm lại vị trí video khi có Resume.
+**Hypothesis:** learners spend less time refinding video spots when Resume exists.
 
-**Phép thử có thể dùng:**
+**Possible test:**
 
-1. Mời nhóm học viên được phép và có thông tin thử nghiệm phù hợp.
-2. Cho họ xem một video, dừng ở khoảng giữa, rời trang.
-3. Yêu cầu quay lại và tiếp tục mà không chỉ dẫn chi tiết.
-4. Quan sát liệu họ tìm được đường Resume, có hiểu trạng thái lưu không.
-5. Ghi phản hồi ngôn ngữ của học viên và những khó khăn.
-6. Theo dõi lỗi kỹ thuật, từ chối quyền và trạng thái ghi thất bại.
-7. PO cùng nhóm đánh giá: cải thiện CONT-01, ưu tiên CONT-02 hay chuyển sang vấn đề khác?
+1. Invite an authorized cohort with appropriate trial notices.
+2. Have them watch a video, stop mid-way, leave the page.
+3. Ask them to return and continue without detailed hints.
+4. Observe whether they find Resume and understand save status.
+5. Note learners' own words and friction points.
+6. Monitor technical bugs, permission denials, and failed writes.
+7. PO and team evaluate: refine CONT-01, prioritize CONT-02, or pivot?
 
-### 31.2. Chọn số đo có định nghĩa
+### 31.2. Choose Defined Measurements
 
-Ví dụ:
+Examples:
 
-- **Task success:** tỷ lệ học viên hoàn thành tác vụ quay lại đúng video/vị trí trong bối cảnh thử có quy tắc rõ.
-- **Task completion time:** thời gian từ yêu cầu quay lại tới lúc tiếp tục video, đo nhất quán.
-- **Error rate:** tỷ lệ thao tác ghi thất bại theo định nghĩa request và cửa sổ đo.
-- **Support contact:** số tình huống phải hỏi hỗ trợ, có phân loại nguyên nhân.
-- **Qualitative feedback:** người dùng mô tả điều gì khiến họ khó hiểu.
+- **Task success:** share of learners completing return-to-right-video/spot in clearly structured trials.
+- **Task completion time:** time from returning until resuming playback, measured consistently.
+- **Error rate:** failed write ratio per defined request and time window.
+- **Support contacts:** inquiries categorized by root cause.
+- **Qualitative feedback:** users explaining what confused them.
 
-Nếu nhóm chỉ thử với vài người, đó có thể là **bằng chứng khám phá**, không đủ để tuyên bố tỷ lệ thành công toàn bộ người học.
+Testing with only a handful of people provides **exploratory evidence**, insufficient to declare platform-wide success rates.
 
-### 31.3. Phản hồi có thể khiến lát tiếp theo thay đổi
+### 31.3. Feedback Can Reshape the Next Slice
 
-Nếu người học vẫn không tìm thấy bài dở, CONT-02 có thể được đẩy lên trước CONT-03. Nếu họ quan tâm nhiều tới quiz hơn video, Product Backlog có thể đổi. **Mục tiêu của chia lát là cho phép học và thay đổi lựa chọn trước khi xây toàn bộ epic**.
+If learners still struggle to locate unfinished lessons, CONT-02 may jump ahead of CONT-03. If they care more about quizzes than videos, the Product Backlog shifts. **The whole point of slicing is enabling learning and pivoting before building an entire epic.**
 
-### 31.4. Feature flag không thay chất lượng
+### 31.4. Feature Flags Do Not Replace Quality
 
-Bật cho một cohort nhỏ có thể giới hạn phạm vi ảnh hưởng, nhưng không hợp thức hóa lỗi phân quyền đã biết hoặc dữ liệu bị hỏng. Tắt flag cũng không tự sửa bản ghi sai. Cần **DoD, điều kiện release, giám sát và kế hoạch khôi phục** tương xứng.
+Enabling for a small cohort limits blast radius, yet never excuses known permission bugs or corrupt data. Turning off a flag never repairs bad records. Keep **DoD, release conditions, monitoring, and recovery plans** proportional.
 
-## 32. Tổ chức workshop thực hành tích hợp trong một buổi
+## 32. Running an Integrated Practice Workshop in One Session
 
-Đây là một **kịch bản 90–120 phút minh họa**, có thể rút ngắn/mở rộng theo kinh nghiệm nhóm và mức độ phức tạp.
+Here is an **illustrative 90–120 minute agenda**, adjustable to team experience and complexity.
 
-### 32.1. Vai trò mô phỏng
+### 32.1. Simulated Roles
 
-| Vai | Trách nhiệm trong workshop |
+| Role | Workshop Responsibility |
 | --- | --- |
-| **Người đóng vai học viên** | Mô tả trải nghiệm, nhu cầu, khó khăn không cần biết giải pháp kỹ thuật. |
-| **Product Owner** | Nêu Product Goal, sắp thứ tự giá trị, làm rõ quy tắc trong quyền. |
-| **Developers** | Khám phá tính khả thi, phụ thuộc, cách chia lát và DoD. |
-| **QA/người kiểm chứng** | Đưa trường hợp thành công, lỗi, biên và quyền. |
-| **UX/giảng viên** | Kiểm tra ngôn ngữ, hành trình và cách tiếp cận. |
-| **Facilitator/Scrum Master nếu dùng Scrum** | Giúp trao đổi có mục đích, ghi câu hỏi và trở ngại, không chốt thay các vai có quyền. |
+| **Learner role-player** | Describes experiences, needs, and pain points without dictating tech. |
+| **Product Owner** | States Product Goal, prioritizes value, clarifies rules within authority. |
+| **Developers** | Explores feasibility, dependencies, slicing, and DoD. |
+| **QA / Verifier** | Raises success, error, boundary, and permission scenarios. |
+| **UX / Instructor** | Checks wording, journey, and accessibility. |
+| **Facilitator / Scrum Master** | Keeps dialogue purposeful, logs questions/impediments without overriding authorities. |
 
-Một người có thể đóng nhiều vai trong workshop học tập, nhưng cần **nói rõ đó là mô phỏng** để không nhập nhằng thẩm quyền trong dự án thật.
+One person can play multiple roles in a learning workshop, yet **explicitly label it a simulation** so real-project authorities stay clear.
 
-### 32.2. Lịch thực hành
+### 32.2. Practice Schedule
 
-| Giai đoạn | Thời lượng minh họa | Hoạt động | Đầu ra |
+| Phase | Illustrative Time | Activity | Output |
 | --- | --- | --- | --- |
-| **Khởi động** | 10 phút | Đọc bối cảnh, Product Goal, vấn đề người dùng. | Giả thuyết giá trị và phạm vi. |
-| **Viết card** | 10 phút | Viết 2–3 story cards, nhận phản biện. | Card được sửa. |
-| **Conversation** | 20 phút | Role-play 3C, hỏi về quyền/lỗi/biên và quyết định. | Rule–Example–Question. |
-| **Story map** | 15 phút | Vẽ hành trình và biến thể. | Map và đường end-to-end. |
-| **Chia lát** | 15 phút | Đề xuất 3–5 lát, dùng INVEST và ưu tiên. | Backlog lát dọc ứng viên. |
-| **Acceptance criteria** | 15 phút | Chọn lát đầu, viết testable criteria và Gherkin. | AC + scenario set. |
-| **Review chéo** | 10 phút | Nhóm khác tìm lỗ hổng hoặc mâu thuẫn. | Câu hỏi/sửa criteria. |
-| **Kế hoạch giao và feedback** | 10 phút | Liên kết DoD, thử nghiệm và bước kế. | Plan ngắn, owner. |
+| **Kickoff** | 10 min | Read context, Product Goal, user pain. | Value hypothesis and scope. |
+| **Card writing** | 10 min | Draft 2–3 story cards, get critique. | Refined cards. |
+| **Conversation** | 20 min | Role-play 3C; probe permissions/errors/boundaries. | Rule–Example–Question. |
+| **Story map** | 15 min | Map journey and variants. | Map and end-to-end paths. |
+| **Slicing** | 15 min | Propose 3–5 slices using INVEST and order. | Candidate vertical backlog. |
+| **Acceptance criteria** | 15 min | Pick first slice; write testable criteria & Gherkin. | AC + scenario set. |
+| **Cross-review** | 10 min | Peer team hunts gaps or contradictions. | Questions / AC fixes. |
+| **Delivery & feedback plan** | 10 min | Connect DoD, trials, and next steps. | Concise plan, owners. |
 
-Tổng thời gian minh họa là 105 phút. Không cần sử dụng stopwatch cứng nếu mục tiêu học tập cần trao đổi thêm. Phần quan trọng là **mỗi vòng tạo một đầu ra có thể kiểm tra**.
+Illustrative total is 105 minutes. Skip rigid stopwatches if learning dialogue needs depth. What matters is **every round producing a checkable artifact**.
 
-### 32.3. Luật thảo luận
+### 32.3. Discussion Ground Rules
 
-- Hỏi “vì sao” trước khi đề xuất giải pháp.
-- Nêu ví dụ cụ thể thay vì chỉ tranh luận tính từ.
-- Đừng biến câu hỏi chưa trả lời thành điều kiện đã chốt.
-- Không đổ lỗi khi người khác phát hiện một trường hợp biên.
-- Ưu tiên một lát sử dụng được thay vì danh sách task hoàn tất giả.
-- Giữ quyền, tính đúng đắn và DoD.
-- Cuối buổi phải rõ **ai làm gì tiếp, ai quyết điều gì và ở đâu lưu**.
+- Ask "why" before proposing solutions.
+- Give concrete examples instead of debating adjectives.
+- Never turn unanswered questions into locked rules.
+- Never blame someone for spotting an edge case.
+- Prefer one usable slice over a list of fake completed tasks.
+- Protect permissions, correctness, and DoD.
+- End with clarity on **who does what next, who decides what, and where it is stored**.
 
-## 33. Mẫu thực hành: từ card tới confirmation
+## 33. Practice Template: From Card to Confirmation
 
-Bạn có thể dùng mẫu sau ngay trong một PBI hoặc tài liệu làm việc nhỏ, không cần tạo nhiều bản sao.
+Use this template directly inside a PBI or small working doc without creating duplicate copies.
 
 ~~~text
 STORY-ID:
-Tên ngắn:
+Short name:
 
 CARD:
-  Là [người hưởng lợi và bối cảnh],
-  tôi muốn [hành vi],
-  để [giá trị].
+  As [beneficiary and context],
+  I want [behavior],
+  so that [value].
 
-LIÊN KẾT MỤC TIÊU:
-  Product Goal / Sprint Goal / mục tiêu luồng:
+GOAL LINK:
+  Product Goal / Sprint Goal / flow objective:
 
 CONVERSATION:
-  Những fact đã quan sát:
-  Assumptions chưa xác nhận:
-  Rules đã chốt:
-  Examples phân biệt các hành vi:
-  Questions còn mở + owner + checkpoint:
-  Decisions có hiệu lực + link:
-  Phụ thuộc và rủi ro:
+  Observed facts:
+  Unconfirmed assumptions:
+  Locked rules:
+  Examples distinguishing behaviors:
+  Open questions + owner + checkpoint:
+  Active decisions + link:
+  Dependencies and risks:
 
-PHẠM VI LÁT:
-  Có trong lát này:
-  Chủ động chưa làm:
-  Cách kiểm soát quyền/dữ liệu/chất lượng:
+SLICE SCOPE:
+  Included in this slice:
+  Intentionally excluded:
+  Permission/data/quality safeguards:
 
 CONFIRMATION:
   AC-01:
@@ -1210,528 +1210,528 @@ CONFIRMATION:
   AC-03:
   Success scenario:
   Error scenario:
-  Boundary/security scenario khi áp dụng:
+  Boundary/security scenario where applicable:
 
 DELIVERY:
-  Definition of Done tham chiếu:
-  Tests/evidence dự kiến:
-  Bước tiếp hoặc người cần trả lời:
-  Cách đánh giá Increment:
+  Referenced Definition of Done:
+  Planned tests/evidence:
+  Next step or responder needed:
+  How Increment will be evaluated:
 
 FEEDBACK:
-  Nhóm người dùng được phép:
-  Giả thuyết giá trị:
-  Số đo/quan sát:
-  Điều kiện đổi ưu tiên:
+  Authorized user cohort:
+  Value hypothesis:
+  Measurements/observations:
+  Re-prioritization triggers:
 ~~~
 
-Nếu một story rất nhỏ, một card, vài ví dụ và link DoD có thể đủ. Mẫu này **không phải bộ trường bắt buộc** cho mọi story trong Scrum.
+For tiny stories, a card, a few examples, and a DoD link may suffice. This template **is not a mandatory field list** for every Scrum story.
 
-## 34. Đánh giá chéo: phản biện story của nhóm khác
+## 34. Cross-Review: Critiquing Another Team's Story
 
-Khi nhận story của một nhóm khác, đừng chỉ kiểm “có đủ As a/I want/So that”. Hãy hỏi:
+When reviewing another team's story, look beyond "does it have As a/I want/So that?" Ask:
 
-1. **Giá trị:** nếu Done, ai thực sự làm được điều mới?
-2. **Khả năng sử dụng:** có đường end-to-end hay chỉ một phần kỹ thuật?
-3. **Biến thể:** story đang chứa bao nhiêu hành vi khác nhau?
-4. **Điều chưa rõ:** những giả định nào có thể làm sai toàn bộ giải pháp?
-5. **AC:** có đầu vào, hành động và kết quả kiểm tra được?
-6. **Lỗi/biên:** đã xét failure, first-time, retry, dữ liệu không hợp lệ chưa?
-7. **Quyền:** có đường truy cập trái quyền nào có thể bị bỏ sót?
-8. **DoD:** có khả năng tích hợp/kiểm thử trong chu kỳ không?
-9. **Phụ thuộc:** ai cần trả lời hoặc quyết?
-10. **Phản hồi:** sau release, học được điều gì về nhu cầu?
-11. **Thứ tự:** có một lát nhỏ hơn mà vẫn hữu ích?
-12. **Ngôn ngữ:** người không dự Conversation có hiểu bối cảnh và quyết định?
+1. **Value:** if Done, who can actually do something new?
+2. **Usability:** is there an end-to-end path or just a technical layer?
+3. **Variants:** how many distinct behaviors sit inside this story?
+4. **Unknowns:** which assumptions could invalidate the whole solution?
+5. **AC:** are inputs, actions, and testable outcomes clear?
+6. **Errors/boundaries:** are failures, first-time visits, retries, and invalid data covered?
+7. **Permissions:** could an unauthorized access path slip past?
+8. **DoD:** can it realistically integrate and test within the cycle?
+9. **Dependencies:** who needs to answer or decide?
+10. **Feedback:** after release, how will we learn about demand?
+11. **Order:** is there a smaller slice that still brings value?
+12. **Clarity:** can someone absent from Conversation understand context and decisions?
 
-### 34.1. Mẫu phản hồi xây dựng
+### 34.1. Constructive Feedback Example
 
-**Không hữu ích:** “Story này không INVEST, viết lại.”
+**Unhelpful:** "This story fails INVEST—rewrite it."
 
-**Hữu ích:**
+**Helpful:**
 
-> “Card có người dùng và giá trị rõ nhưng gộp resume video với đồng bộ offline. Hai hành vi có rủi ro khác nhau. Đề xuất lát đầu cho video online có quyền và xử lý lỗi ghi; offline là story sau. AC hiện chưa nói trường hợp chưa có vị trí và yêu cầu sai quyền. Nhóm có thể bổ sung hai ví dụ và xác định người chốt rule về vị trí vượt thời lượng.”
+> "The card clearly states user and value, yet bundles video resume with offline sync. Those two behaviors carry different risks. Suggest slicing first for online authorized video with write-error handling, deferring offline to a later story. AC currently omits missing-position and unauthorized-request cases. Could you add those two examples and name who locks the over-duration rule?"
 
-Điều đó giúp nhóm **cải thiện story**, không chỉ nhận đánh giá đạt/trượt.
+This helps teams **improve the story**, rather than merely getting pass/fail grades.
 
-## 35. Xử lý xung đột trong Conversation
+## 35. Handling Conflicts During Conversation
 
-Không phải ai cũng đồng ý ngay. Một số bất đồng thực sự là **khác mục tiêu hoặc quyền quyết định**, không thể giải bằng thêm Gherkin.
+Agreement does not always come easily. Some disagreements reflect **differing goals or decision rights**, unresolvable by adding more Gherkin.
 
-### Tình huống 1 — PO muốn nhiều chức năng, Developers thấy quá lớn
+### Case 1 — PO Wants Many Features; Developers See Oversized Scope
 
-PO: “Cần offline, dashboard và đa thiết bị ngay.”
+PO: "We need offline, dashboard, and multi-device right now."
 
-Developers: “Một lát này có nhiều rủi ro, không thể chắc đạt DoD trong chu kỳ.”
+Developers: "At this size and risk, we cannot forecast meeting DoD in one cycle."
 
-**Cách xử lý:** cùng chỉ ra hành vi nào tạo giá trị trước, phơi bày rủi ro, chia thành các lát có thể dùng, nêu forecast và cách kiểm chứng. PO chịu trách nhiệm thứ tự giá trị; Developers tự quản cách thực hiện và chất lượng. Không ép nhóm hứa phạm vi bằng cách thay estimate thành deadline.
+**Resolution:** identify which behavior brings value earliest, expose risks, split into usable slices, give forecasts and verification paths. PO owns value ordering; Developers self-manage execution and quality. Never bully teams into scope promises by turning estimates into deadlines.
 
-### Tình huống 2 — QA và Developer bất đồng về retry
+### Case 2 — QA and Developer Disagree on Retries
 
-QA: “Gửi lại request không được tạo trạng thái sai.”
+QA: "Retrying a request must never create corrupt state."
 
-Developer: “Hệ thống có thể xử lý hai request gần đồng thời.”
+Developer: "The system could receive two near-simultaneous requests."
 
-**Cách xử lý:** làm rõ contract request identity, chính sách ghi, kịch bản concurrency, bằng chứng test và ranh giới transaction. Đưa vào AC/DoD theo rủi ro. Không coi hai câu nói đối lập là lỗi cá nhân.
+**Resolution:** clarify request-identity contracts, write policies, concurrency scenarios, test evidence, and transaction boundaries. Capture in AC/DoD per risk—never treat conflicting technical points as personal faults.
 
-### Tình huống 3 — UX và PO khác nhau về thông báo lỗi
+### Case 3 — UX and PO Disagree on Error Messaging
 
-UX muốn “Lưu tạm trên thiết bị”; PO muốn “Đã lưu” dù chưa lên server.
+UX wants "Saved locally on device"; PO wants "Saved" even before server confirmation.
 
-**Cách xử lý:** phân biệt **lưu cục bộ** và **đã đồng bộ server**; kiểm tra hệ thống thật có hỗ trợ lưu cục bộ không và ngôn ngữ nào không đánh lừa người dùng. Quyết định trong phạm vi thẩm quyền, ghi ví dụ lỗi và xem trải nghiệm với học viên.
+**Resolution:** distinguish **local save** from **server-synced save**; check whether the real system actually persists locally and pick wording that never misleads learners. Decide within authority, log error examples, and test with learners.
 
-### Tình huống 4 — Stakeholder muốn xem tiến độ học viên ngoài quyền
+### Case 4 — Stakeholder Wants Unauthorized Access to Learner Progress
 
-Phải làm rõ chính sách quyền, mục đích, nghĩa vụ riêng tư và người có thẩm quyền. Không bổ sung một AC cho phép truy cập trái quyền chỉ vì một stakeholder cấp cao yêu cầu trong workshop.
+Clarify permission policies, purpose, privacy duties, and decision authorities. Never add an AC granting unauthorized access just because a senior stakeholder asked during a workshop.
 
-### Tình huống 5 — Một nhóm không dự được do múi giờ
+### Case 5 — One Group Cannot Attend Due to Time Zones
 
-Ghi rule, example, question và proposed decision ở nguồn chung; cho người bị ảnh hưởng góp ý bất đồng bộ. Sau khi chốt, thông báo **quyết định có hiệu lực và link**. Không xem sự im lặng là phê duyệt khi cần thẩm quyền chính thức.
+Publish rules, examples, questions, and proposed decisions in a shared source; let affected members weigh in asynchronously. Once finalized, broadcast **the active decision and link**. Never equate silence with formal approval when official authority is required.
 
-## 36. Bài tập tổng hợp: từ yêu cầu “làm hệ thống thi Java” đến lát có thể bàn giao
+## 36. Integrated Exercise: From "Build a Java Exam System" to Deliverable Slices
 
-Một Product Owner của nền tảng học Java nhận yêu cầu:
+A Java platform Product Owner receives a request:
 
-> “Trước đợt khai giảng tiếp theo, chúng ta cần hệ thống thi cuối khóa thật đầy đủ: trắc nghiệm, câu hỏi viết mã, bảng xếp hạng, tự chấm, nộp lại khi mất mạng, chứng nhận PDF, email thông báo và thống kê cho giảng viên.”
+> "Before the next cohort starts, we need a full final-exam system: multiple choice, coding problems, leaderboard, auto-grading, offline resubmit on network drop, PDF certificates, email alerts, and instructor analytics."
 
-Nhóm có nhiều ý kiến khác nhau:
+Views diverge across the team:
 
-- Giảng viên nói học viên cần biết **mình sai ở đâu**.
-- Nhóm hỗ trợ cho biết có học viên **không rõ bài đã được nộp thành công hay chưa**.
-- Developers biết dịch vụ gửi email có thể timeout; hợp đồng retry chưa rõ.
-- QA phát hiện hai request nộp cùng lần thi có thể cùng được ghi.
-- Product Owner nghĩ việc mở tính năng cho **một lớp nhỏ** sẽ đủ an toàn để lấy phản hồi.
-- Nhóm bảo mật hỏi ai được phép **đọc kết quả của học viên khác**.
-- Một stakeholder muốn **bảng xếp hạng** xuất hiện trước vì dễ trình diễn.
-- Ngày khai giảng là một mốc thực, nhưng phạm vi bắt buộc theo hợp đồng chưa được xác nhận.
-- Nhóm có Sprint hai tuần; một số thành viên làm việc từ múi giờ khác.
-- Bảng công việc hiện chia theo các mục “database”, “backend”, “frontend”, “test” và “release”.
+- Instructors say learners need to know **where they went wrong**.
+- Support reports learners **cannot tell whether their exam submitted successfully**.
+- Developers know the email service can timeout; retry contracts are unclear.
+- QA finds two submission requests for one attempt can both persist.
+- Product Owner thinks opening to **one small class** is safe enough for feedback.
+- Security asks who is authorized to **read other learners' results**.
+- A stakeholder wants the **leaderboard** first because it demos well.
+- Cohort kickoff is a real date, yet contractual minimum scope remains unconfirmed.
+- The team runs two-week Sprints across multiple time zones.
+- Current board columns are "database," "backend," "frontend," "test," and "release."
 
-### 36.1. Dữ kiện bổ sung cho mô phỏng
+### 36.1. Additional Simulation Facts
 
-Giả sử:
+Suppose:
 
-1. Học viên đăng nhập vào một khóa Java và có thể được phép hoặc không được phép làm bài thi cuối khóa.
-2. Bài trắc nghiệm đầu tiên có mười câu, mỗi câu một đáp án đúng; cách tính điểm một số trường hợp đặc biệt chưa được chốt.
-3. Nền tảng hiện có cơ chế đăng nhập và danh sách khóa học; chính sách quyền chi tiết vẫn phải kiểm chứng.
-4. Hệ thống chưa có giao dịch nộp bài được thiết kế bảo đảm idempotency.
-5. Học viên dùng cả điện thoại và laptop, nhiều người có kết nối mạng không ổn định.
-6. Nhóm chưa có dữ liệu đáng tin về nhu cầu bảng xếp hạng và email chứng nhận.
-7. Bảo mật, tính đúng đắn điểm, điều kiện cấp chứng nhận và quyền riêng tư là ràng buộc phải giữ trong mọi lát có liên quan.
-8. Việc phát hành cho lớp học thật cần quyết định đúng thẩm quyền của tổ chức.
-9. Không được tự suy ra rằng mười câu trắc nghiệm có thể áp dụng cùng một rule cho việc chấm code.
-10. Đầu ra của workshop là một **đề xuất**, không tự được coi là thỏa thuận sản phẩm thật khi người có quyền chưa xác nhận.
+1. Learners log into a Java course and may or may not be eligible for the final exam.
+2. The first quiz has ten single-choice questions; special scoring rules remain undecided.
+3. The platform already has login and course lists; granular permission policies still need verification.
+4. The system lacks idempotent submission transactions.
+5. Learners use phones and laptops, many on unstable connections.
+6. The team lacks reliable demand data for leaderboards and certificate emails.
+7. Security, grading accuracy, certificate eligibility, and privacy are non-negotiable across relevant slices.
+8. Releasing to a real class requires proper organizational authority.
+9. Never assume ten-question MCQ rules automatically apply to code grading.
+10. Workshop outputs are **proposals**, not real product agreements until confirmed by authorities.
 
-### 36.2. Nhiệm vụ A — Khám phá nhu cầu
+### 36.2. Task A — Discovering Needs
 
-1. Viết **một Product Goal** theo kết quả học viên có thể quan sát.
-2. Phân biệt ít nhất **bốn fact, bốn assumptions và bốn questions** cần giải đáp.
-3. Chỉ ra những mục trong yêu cầu ban đầu **là giải pháp hoặc ý tưởng**, chưa chứng minh giá trị.
-4. Đề xuất ba câu hỏi muốn hỏi trực tiếp học viên/giảng viên trước khi chốt ưu tiên.
-5. Tạo một **story card ban đầu** cho yêu cầu lớn, chỉ rõ vì sao nó chưa phù hợp để thực hiện nguyên khối.
-6. Ghi những **quyết định cần PO, người sở hữu nghiệp vụ hoặc thẩm quyền khác** giải quyết.
+1. Write **one Product Goal** framed around observable learner outcomes.
+2. Separate at least **four facts, four assumptions, and four questions** to resolve.
+3. Flag items in the initial request that are **proposed solutions or ideas** lacking value proof.
+4. Propose three questions to ask learners/instructors directly before locking priorities.
+5. Draft an **initial oversized story card**, stating why it is unsuitable to build whole.
+6. List **decisions needing PO, business owners, or external authorities**.
 
-### 36.3. Nhiệm vụ B — Conversation và story map
+### 36.3. Task B — Conversation and Story Map
 
-7. Mô phỏng một cuộc trao đổi 3C có PO, Developer, QA và người hiểu nghiệp vụ; ghi tối thiểu **ba rules, năm examples, ba open questions**.
-8. Lập story map theo hành trình **mở bài → trả lời → nộp → nhận kết quả → xem lại → tiếp tục học**.
-9. Chia epic thành **ít nhất bốn lát dọc**, mỗi lát có **người hưởng lợi và hành vi có thể sử dụng**.
-10. Xác định **lát đầu** và những chức năng cố ý chưa làm; giải thích cách chọn theo giá trị và rủi ro.
-11. Chỉ ra **hai cách chia ngang sai**, rồi sửa thành lát dọc phù hợp.
-12. Đánh giá lát đầu theo **INVEST**, nêu điều nào còn chưa đạt hoặc cần làm rõ.
+7. Simulate a 3C dialogue with PO, Developer, QA, and business rep; record at least **three rules, five examples, and three open questions**.
+8. Build a story map along **open exam → answer → submit → receive result → review → continue learning**.
+9. Split the epic into **at least four vertical slices**, each with a **beneficiary and usable behavior**.
+10. Identify the **first slice** and intentionally excluded items; justify by value and risk.
+11. Name **two wrong horizontal splits**, then fix them into vertical slices.
+12. Evaluate the first slice with **INVEST**, noting gaps or clarifications needed.
 
-### 36.4. Nhiệm vụ C — Confirmation
+### 36.4. Task C — Confirmation
 
-13. Viết **ít nhất sáu acceptance criteria** cho lát đầu, bao gồm happy path, lần đầu/biên, timeout/retry, phân quyền và trạng thái thật.
-14. Viết **ít nhất ba scenarios Given–When–Then** cho các trường hợp có hành vi khác nhau.
-15. Phân biệt **AC của lát đầu** với **DoD chung**, nêu năm điều kiện chất lượng cần kiểm tra.
-16. Chọn tầng kiểm chứng cho mỗi tiêu chí: unit, integration, contract, security, usability hoặc vận hành.
-17. Cho biết điều gì **không được tách sang story sau** chỉ để giảm size hoặc đạt velocity.
+13. Write **at least six acceptance criteria** for the first slice covering happy path, first-time/boundary, timeout/retry, authorization, and honest status.
+14. Write **at least three Given–When–Then scenarios** for distinct behavioral paths.
+15. Contrast **first-slice AC** with **shared DoD**, listing five quality gates to check.
+16. Pick the verification layer per criterion: unit, integration, contract, security, usability, or operational.
+17. Identify what **must not be pushed to a later story** just to shrink size or hit velocity.
 
-### 36.5. Nhiệm vụ D — Kế hoạch delivery và học hỏi
+### 36.5. Task D — Delivery and Learning Plan
 
-18. Viết **Sprint Goal** phù hợp nếu dùng Scrum.
-19. Lập một đoạn bàn giao/phụ thuộc cho dịch vụ email hoặc chính sách quyền còn chưa rõ.
-20. Phân biệt **Done, Deployed, Released, Feedback Observed** trong kịch bản ra mắt cho một lớp.
-21. Chọn hai flow metrics, hai quality guardrails, một outcome metric và một kênh feedback định tính.
-22. Phản hồi đề xuất “bật cho 5% người dùng khi chưa đạt kiểm thử quyền”.
-23. Nếu người học thử cho rằng **lời giải thích đáp án sai** hữu ích hơn bảng xếp hạng, hãy đề xuất thay đổi Product Backlog và cách thông báo quyết định.
-24. Đề xuất một cải tiến trong Retrospective khi nhóm liên tục tranh luận lại rule sau khi code đã merge.
+18. Write a fitting **Sprint Goal** if using Scrum.
+19. Draft a dependency/handoff note for the unclear email service or permission policy.
+20. Distinguish **Done, Deployed, Released, Feedback Observed** in a single-class launch scenario.
+21. Select two flow metrics, two quality guardrails, one outcome metric, and one qualitative feedback channel.
+22. Respond to the pitch "enable for 5% of users before permission tests pass."
+23. If trial learners rate **explanations of wrong answers** more helpful than leaderboards, propose Product Backlog updates and communication.
+24. Propose one Retrospective improvement if the team keeps re-debating rules after code merges.
 
-**Yêu cầu chất lượng bài làm:** không cần đoán một rule chưa được chốt; khi đưa ra lựa chọn minh họa, hãy ghi **“giả định đã được xác nhận trong mô phỏng”** hoặc **“cần quyết định”**. Bài làm tốt thể hiện cả **giá trị, rủi ro, người có quyền và bằng chứng**, không chỉ đủ số câu.
+**Quality expectation:** do not guess unresolved rules; mark illustrative choices as **"confirmed assumption in simulation"** or **"needs decision."** Strong submissions show **value, risk, authorities, and evidence**—not merely hitting item counts.
 
-## 37. Hướng giải tham khảo cho bài tập tổng hợp
+## 37. Reference Solution Guide for the Integrated Exercise
 
-Đây là **một phương án hợp lý**, không phải đáp án duy nhất. Một nhóm có thể chọn lát khác nếu giải thích thuyết phục về giá trị, rủi ro, tính độc lập và DoD.
+This is **one reasonable approach**, not the only answer. Another team may pick a different slice if backed by solid value, risk, independence, and DoD arguments.
 
-### 37.1. Product Goal và thông tin cần kiểm chứng
+### 37.1. Product Goal and Items Needing Verification
 
-**Product Goal ứng viên:**
+**Candidate Product Goal:**
 
-> “Giúp học viên đủ điều kiện hoàn thành một bài đánh giá Java và nhận kết quả chính xác, dễ hiểu, an toàn; từ đó họ biết cần học tiếp phần nào.”
+> "Help eligible learners complete a Java assessment and receive accurate, understandable, safe results so they know what to study next."
 
-Mục tiêu này không cam kết ngay bảng xếp hạng, AI chấm code, email hay toàn bộ thống kê. Những chức năng đó có thể được ưu tiên sau khi xác nhận nhu cầu và nghĩa vụ.
+This goal does not immediately commit to leaderboards, AI code grading, emails, or full analytics. Those can be prioritized once demand and obligations are confirmed.
 
-| Fact trong tình huống mô phỏng | Assumption chưa đủ bằng chứng | Question cần trả lời |
+| Fact in Simulation | Unproven Assumption | Question to Answer |
 | --- | --- | --- |
-| Nền tảng có đăng nhập và danh sách khóa. | Mọi học viên cần bảng xếp hạng. | Học viên cần nhìn điều gì ngay sau nộp bài? |
-| Học viên dùng nhiều thiết bị. | Offline nộp bài là bắt buộc ở release đầu. | Khi timeout, người học cần biết trạng thái thế nào? |
-| Hợp đồng retry email chưa rõ. | Email chứng nhận quan trọng hơn trang xem kết quả. | Mốc khai giảng bắt buộc những khả năng nào? |
-| Hai request có thể cùng được ghi trong đường hiện tại. | Quy tắc retake sẽ giống mọi khóa học. | Một lần nộp được xác định bằng ID và điều kiện nào? |
-| Một số học viên không rõ đã nộp chưa theo hỗ trợ. | Học viên hiểu “Đang xử lý” giống ý nhóm. | Khi mất mạng mà server đã ghi, UI nên kiểm tra lại ra sao? |
-| Có yêu cầu giới hạn quyền theo vai trò. | Giảng viên có quyền xem mọi kết quả trên toàn hệ thống. | Ai có quyền xem/sửa/thu hồi kết quả theo lớp? |
+| Platform has login and course lists. | All learners want a leaderboard. | What do learners need to see right after submitting? |
+| Learners use multiple devices. | Offline submission is mandatory in release 1. | On timeout, how should learners read status? |
+| Email retry contract unclear. | Certificate email beats a results page. | What capabilities are mandatory by cohort kickoff? |
+| Two requests can double-write currently. | Retake rules match across all courses. | What ID and rules define one submission attempt? |
+| Support notes unclear submit confirmation. | Learners read "Processing" as intended. | If offline after server save, how should UI recheck? |
+| Role-based access limits required. | Instructors can view every result system-wide. | Who can view/edit/revoke results per class? |
 
-**Phân biệt:** lời “hai request có thể cùng được ghi” là tín hiệu lỗi có cơ sở trong mô phỏng; nếu kiểm thử cho thấy đã ghi trùng thực, đó là **issue/defect**, không chỉ giả định rủi ro.
+**Distinction:** "two requests can double-write" is a grounded defect signal in the simulation; if tests confirm actual duplicate writes, it is an **issue/defect**, not merely a hypothetical risk.
 
-### 37.2. Ba câu hỏi với học viên và giảng viên
+### 37.2. Three Questions for Learners and Instructors
 
-1. “Lần cuối nộp bài mà mạng chậm, bạn đã làm gì để biết bài được ghi chưa? Bạn lo điều gì nhất?”
-2. “Sau khi xem điểm, điều gì giúp bạn quyết định học tiếp: số điểm, câu sai và lời giải, chứng nhận hay vị trí so sánh với người khác?”
-3. “Trong trường hợp học viên được phép nộp lại, quy tắc nào về lần nộp, thời hạn và kết quả cuối phải áp dụng?”
+1. "Last time you submitted during slow internet, how did you verify it went through? What worried you most?"
+2. "After seeing scores, what drives your next study step: score, missed questions & explanations, certificate, or peer ranking?"
+3. "When retakes are permitted, what rules govern attempts, deadlines, and final recorded grades?"
 
-Cần hỏi thêm đơn vị sở hữu hợp đồng về phạm vi tối thiểu trước mốc khai giảng, bộ phận có thẩm quyền về quyền dữ liệu và đội tích hợp về khả năng đối tác.
+Also ask contract owners about minimum launch obligations, privacy authorities about data access, and integration teams about partner capabilities.
 
-### 37.3. Card lớn ban đầu
+### 37.3. Initial Oversized Card
 
-> Là học viên Java, tôi muốn làm bài cuối khóa, nhận điểm, chứng nhận và các thông tin liên quan để biết kết quả học của mình.
+> As a Java learner, I want to take final exams, receive scores, certificates, and related info so that I know my learning outcome.
 
-Card này quá lớn vì gồm **nhiều outcome** và rủi ro: nộp, tính điểm, lưu lịch sử, cấp chứng nhận, email, thống kê và quyền. Theo INVEST, nó chưa Small, chưa đủ Estimable và chưa có Confirmation rõ.
+Too large: bundles **many outcomes** and risks—submitting, scoring, history, certification, emails, analytics, permissions. Under INVEST, it is not Small, Estimable, or clearly Confirmable.
 
-### 37.4. Example mapping mẫu
+### 37.4. Sample Example Mapping
 
 | Rule | Example | Question |
 | --- | --- | --- |
-| Học viên đủ quyền mới được nộp. | Không có quyền → bị từ chối, không ghi điểm. | Ai định nghĩa quyền theo khóa và kỳ thi? |
-| Một yêu cầu nộp hợp lệ không tạo bản ghi trùng trái rule. | Retry requestId cũ → cùng kết quả logic, không duplicate. | Một lần nộp có được phép sửa đáp án sau khi ghi không? |
-| Chỉ xác nhận đã nộp khi trạng thái được biết. | Timeout chưa xác nhận → UI không báo chắc chắn thành công. | Phải kiểm tra lại bằng token nào và sau bao lâu? |
-| Học viên xem được kết quả của chính mình. | Đăng nhập đúng → xem điểm trong phạm vi được phép. | Bao giờ hiển thị đáp án và lời giải? |
-| Bài có đáp án được chấm theo rule thống nhất. | 8 đúng/10 câu → điểm theo công thức đã chốt. | Có điểm phạt, câu nhiều đáp án hoặc thời gian không? |
-| Kết quả không lộ cho người khác. | Truy cập attemptId của học viên khác → bị từ chối. | Giảng viên được xem theo phạm vi nào? |
+| Only eligible learners may submit. | Unauthorized → rejected, no score saved. | Who defines eligibility by course/exam? |
+| One valid submit creates no illegal duplicates. | Retry old requestId → same logical outcome, no duplicate. | Can answers be edited after recording? |
+| Confirm submitted only when state is known. | Unconfirmed timeout → UI never promises success. | Which token rechecks, and after how long? |
+| Learners view their own permitted results. | Valid login → sees score within rules. | When do answers and explanations appear? |
+| Objective items score per agreed rule. | 8/10 right → score per locked formula. | Penalties, multi-select, or timers? |
+| Results never leak to others. | Accessing another's attemptId → denied. | What scope can instructors see? |
 
-**Open questions ưu tiên:** quyền; idempotency/retake; xử lý timeout; ngưỡng hoàn thành và công thức điểm. Những câu này ảnh hưởng trực tiếp tới lát đầu và nên được giải quyết trước khi gọi PBI đủ rõ.
+**Priority open questions:** permissions; idempotency/retakes; timeout handling; passing thresholds and scoring formulas. Resolve these before marking the first slice ready.
 
-### 37.5. Story map và các lát dọc
+### 37.5. Story Map and Vertical Slices
 
 ~~~text
-HÀNH TRÌNH: Mở bài → Trả lời → Nộp → Nhận kết quả → Xem lại → Học tiếp
+JOURNEY: Open exam → Answer → Submit → Receive result → Review → Continue learning
 
-LÁT I1:
-  Được phép → một loại trắc nghiệm → chọn đáp án → nộp an toàn
-  → xem điểm chính xác và trạng thái thật
-  (tích hợp, phân quyền, retry, lỗi và DoD trong phạm vi)
+SLICE I1:
+  Authorized → one MCQ type → pick answers → safe submit
+  → view accurate score and honest status
+  (integration, permissions, retry, errors, and DoD in scope)
 
-LÁT I2:
-  Được phép → bài đã nộp → xem lại một kết quả đã lưu
-  → nhận biết chính xác bài nào đã hoàn tất
+SLICE I2:
+  Authorized → submitted attempt → review one saved result
+  → clearly see which exam is completed
 
-LÁT I3:
-  Kết quả đúng → xem lời giải cho một loại câu sai
-  → biết phần kiến thức cần ôn
+SLICE I3:
+  Accurate result → view explanations for one wrong-answer type
+  → know which topics to review
 
-LÁT I4:
-  Đủ điều kiện → nhận và xem một chứng nhận hợp lệ
-  → không trùng và theo chính sách quyền
+SLICE I4:
+  Eligible → receive and view one valid certificate
+  → no duplicates and policy-compliant access
 
-LÁT I5 / Ý TƯỞNG SAU:
-  Email, bảng xếp hạng, bài viết mã, offline và thống kê nâng cao
-  (ưu tiên theo phản hồi/điều kiện hợp đồng)
+SLICE I5 / LATER IDEAS:
+  Email, leaderboard, coding questions, offline, advanced analytics
+  (prioritize by feedback / contract terms)
 ~~~
 
-**Hai cách chia ngang sai:** “tạo toàn bộ database điểm” hoặc “xây toàn bộ backend thi” rồi gọi mỗi phần là story có giá trị. Chúng có thể là tasks cần làm, nhưng chưa tạo hành vi đầu cuối để học viên sử dụng.
+**Two wrong horizontal splits:** "create entire score database" or "build entire exam backend" called valuable stories. Those are tasks, not usable end-to-end learner behavior.
 
-### 37.6. Card cho lát I1
+### 37.6. Card for Slice I1
 
-> Là học viên đã đăng nhập và được phép làm bài trắc nghiệm Java, tôi muốn nộp một bài có các câu hỏi được hỗ trợ và nhận kết quả đúng, để biết mình đã hoàn thành bài và cần học tiếp như thế nào.
+> As a logged-in learner authorized for a Java quiz, I want to submit an exam of supported questions and receive accurate results so I know I finished and what to study next.
 
-**Phạm vi được chốt trong mô phỏng:** một loại câu hỏi một đáp án; quy tắc điểm đã được giảng viên/PO xác nhận; online; chưa có câu hỏi viết mã, offline hoặc email. **Không được bỏ** chính sách quyền, xử lý retry hợp lệ, tính đúng đắn và phản hồi lỗi.
+**Locked scope in simulation:** single-answer MCQ; scoring rules confirmed by instructor/PO; online; no coding questions, offline, or email yet. **Never drop** permission policies, valid retry handling, correctness, or error feedback.
 
-### 37.7. Acceptance criteria I1
+### 37.7. Acceptance Criteria for I1
 
-| Mã | Điều kiện kiểm chứng |
+| ID | Verification Condition |
 | --- | --- |
-| **AC-01** | Học viên có quyền nộp một bài trắc nghiệm hợp lệ và nhận kết quả theo rule điểm đã chốt. |
-| **AC-02** | Khi chưa chọn câu trả lời cho một câu, hệ thống xử lý theo rule bỏ trống đã xác nhận; không tự phỏng đoán điểm. |
-| **AC-03** | Gửi lại một request đã xử lý không tạo kết quả trùng trái quy tắc và trả trạng thái phù hợp. |
-| **AC-04** | Không có quyền làm bài → yêu cầu bị từ chối, không ghi kết quả. |
-| **AC-05** | Không có quyền xem kết quả người khác → từ chối và không lộ dữ liệu. |
-| **AC-06** | Khi server không thể xác nhận đã ghi kết quả, UI không báo sai rằng đã nộp thành công. |
-| **AC-07** | Kết quả của một lần nộp có định danh rõ để người học có thể tra cứu trạng thái theo quyền nếu hợp đồng cho phép. |
-| **AC-08** | Các trạng thái “Đang xử lý/Đã nộp/Chưa xác nhận” được trình bày hiểu được trong phạm vi UX đã thống nhất. |
+| **AC-01** | Authorized learner submits a valid MCQ exam and receives score per locked scoring rules. |
+| **AC-02** | Unanswered questions follow confirmed blank-answer rules rather than guessing scores. |
+| **AC-03** | Re-sending a processed request creates no illegal duplicate results and returns consistent status. |
+| **AC-04** | Unauthorized attempts are rejected with no score recorded. |
+| **AC-05** | Unauthorized attempts to read others' results are denied with no data leaked. |
+| **AC-06** | When the server cannot confirm persistence, UI never falsely reports successful submission. |
+| **AC-07** | Each attempt has a clear identifier so learners can verify status within permitted contract bounds. |
+| **AC-08** | "Processing / Submitted / Unconfirmed" states are intelligible within agreed UX scope. |
 
-**Chưa chốt trước:** cách tính điểm khi bỏ trống, chính sách retake và hành vi kiểm tra lại sau timeout. Chúng phải được làm rõ trong Conversation trước khi AC được coi là đủ dùng.
+**Unresolved upfront:** blank-answer scoring, retake policy, post-timeout recheck behavior. Clarify in Conversation before calling AC sufficient.
 
-### 37.8. Gherkin mẫu
+### 37.8. Sample Gherkin
 
 ~~~gherkin
-Feature: Nộp bài Java đúng và an toàn
+Feature: Accurate and safe Java exam submission
 
-Scenario: Học viên có quyền nộp một bài hợp lệ
-  Given học viên "An" đã đăng nhập và được phép làm bài "Java 01"
-  And bài có mười câu một đáp án đúng với quy tắc điểm đã chốt
-  When An gửi lần nộp hợp lệ
-  Then hệ thống ghi một kết quả theo quy tắc đã xác nhận
-  And trả trạng thái nộp thành công chính xác
-  And An có thể xem kết quả được phép của mình
+Scenario: Authorized learner submits a valid attempt
+  Given learner "An" is logged in and permitted to take "Java 01"
+  And the exam has ten single-choice questions with locked scoring rules
+  When An submits a valid attempt
+  Then the system saves one result per confirmed rules
+  And returns an accurate submission success status
+  And An can view their permitted result
 
-Scenario: Request bị gửi lại sau một lần đã hoàn tất
-  Given yêu cầu "req-100" của An đã được ghi thành công
-  When cùng yêu cầu "req-100" được gửi lại
-  Then hệ thống không tạo kết quả trùng trái quy tắc
-  And kết quả phản hồi nhất quán theo hợp đồng retry
+Scenario: Request resent after prior completion
+  Given An's request "req-100" was saved successfully
+  When the same request "req-100" is resent
+  Then the system creates no illegal duplicate result
+  And response matches the retry contract consistently
 
-Scenario: Không có quyền xem kết quả
-  Given học viên "Bình" không có quyền đọc kết quả của An
-  When Bình yêu cầu kết quả nộp bài của An
-  Then hệ thống từ chối theo chính sách
-  And không tiết lộ điểm hoặc đáp án riêng tư của An
+Scenario: Unauthorized result viewing
+  Given learner "Binh" lacks permission to read An's results
+  When Binh requests An's exam submission result
+  Then the system denies access per policy
+  And discloses neither An's score nor private answers
 
-Scenario: Không thể xác nhận đã ghi
-  Given An được phép nộp bài
-  And hệ thống không thể xác nhận việc lưu kết quả
-  When An gửi bài
-  Then giao diện không báo chắc chắn rằng bài đã được nộp thành công
-  And cung cấp trạng thái và bước kiểm tra/thử lại phù hợp
+Scenario: Persistence cannot be confirmed
+  Given An is authorized to submit
+  And the system cannot confirm saving the result
+  When An submits the exam
+  Then the UI does not definitively claim the exam was submitted successfully
+  And offers appropriate status and check/retry steps
 ~~~
 
-### 37.9. Phân biệt AC và DoD
+### 37.9. Distinguishing AC and DoD
 
-**AC** xác nhận hành vi nộp, điểm, retry, quyền và thông báo trong **story I1**. **DoD** của Increment có thể yêu cầu thêm: code tích hợp, review, test suite phù hợp, không phá chức năng cũ, quản lý dữ liệu/log, khả năng quan sát lỗi, hướng dẫn hỗ trợ và các tiêu chuẩn bảo mật/tổ chức hiện hành.
+**AC** verifies submission, scoring, retries, permissions, and messaging in **story I1**. Increment **DoD** additionally requires: integrated code, reviews, suitable test suites, zero regressions, data/log hygiene, error observability, support notes, and active security/org standards.
 
-TDD có thể hỗ trợ rule điểm; **integration tests** kiểm database/transaction/retry; **contract tests** kiểm UI/API; **negative security tests** kiểm quyền; **usability** kiểm trạng thái dễ hiểu. Không dùng unit tests xanh để tuyên bố toàn bộ luồng Done.
+TDD assists scoring rules; **integration tests** verify DB/transactions/retries; **contract tests** verify UI/API; **negative security tests** verify permissions; **usability** checks state clarity. Never use green unit tests to declare the whole flow Done.
 
-### 37.10. Sprint Goal, phụ thuộc và phát hành
+### 37.10. Sprint Goal, Dependencies, and Release
 
-**Sprint Goal ứng viên:**
+**Candidate Sprint Goal:**
 
-> “Học viên được phép có thể nộp một bài trắc nghiệm Java trong phạm vi hỗ trợ và nhận trạng thái/kết quả chính xác, kể cả khi có yêu cầu lặp hoặc lỗi mạng.”
+> "Authorized learners can submit a supported Java MCQ exam and receive accurate statuses/results, even under repeat requests or network errors."
 
-**Phụ thuộc:** chính sách quyền từ Identity và quyết định retake; mỗi phụ thuộc có câu hỏi, owner, deadline/checkpoint, bằng chứng và kế hoạch xử lý khi blocked.
+**Dependencies:** Identity permission policy and retake decisions; each carries a question, owner, deadline/checkpoint, evidence, and fallback when blocked.
 
-**Mốc:**
+**Milestones:**
 
-- **Done:** Increment đạt DoD.
-- **Deployed:** bản build có trên môi trường.
-- **Released:** tính năng mở cho lớp có quyền sau khi đạt điều kiện và thẩm quyền.
-- **Feedback observed:** có dữ liệu/quan sát học viên thật để điều chỉnh backlog.
+- **Done:** Increment meets DoD.
+- **Deployed:** build sits in target environment.
+- **Released:** enabled for authorized class once gates and authorities pass.
+- **Feedback observed:** real learner data/observations inform backlog shifts.
 
-**Đề xuất mở 5% khi chưa đạt test quyền:** không phù hợp. Quy mô nhỏ không hợp thức hóa lỗi có thể gây lộ dữ liệu. Phải sửa và kiểm chứng trước khi release.
+**Opening to 5% before permission tests pass:** unacceptable. Small scale never excuses data-exposure bugs. Fix and verify prior to release.
 
-### 37.11. Flow, outcome và cải tiến
+### 37.11. Flow, Outcomes, and Improvement
 
-**Flow metrics:** cycle time Started → Done; blocked time chờ rule/quyền hoặc review.
+**Flow metrics:** Started → Done cycle time; blocked time waiting on rules/permissions or reviews.
 
-**Quality guardrails:** không ghi kết quả trùng trái quy tắc; không truy cập điểm trái quyền. Đồng thời theo dõi lỗi tính điểm và trạng thái thành công giả.
+**Quality guardrails:** no illegal duplicate results; no unauthorized score reads. Also watch grading bugs and false success states.
 
-**Outcome:** tỷ lệ học viên hoàn thành một tác vụ nộp bài hợp lệ và hiểu trạng thái/kết quả theo định nghĩa thử rõ.
+**Outcome:** share of learners completing valid submission tasks and grasping status/results in clearly defined trials.
 
-**Định tính:** quan sát học viên thử tác vụ khi mạng chậm trong môi trường được phép; hỏi họ hiểu “Đang xử lý”/“Đã nộp” và mong muốn bước tiếp theo là gì.
+**Qualitative:** observe learners trying tasks on slow networks in permitted environments; ask how they read "Processing"/"Submitted" and what step they expect next.
 
-**Phản hồi ưu tiên:** nếu lời giải cho câu sai được chứng minh quan trọng hơn bảng xếp hạng, PO có thể ưu tiên I3 trước dashboard; cập nhật Product Backlog và thông báo lý do, không chỉ thay ticket trong chat riêng.
+**Priority feedback:** if wrong-answer explanations prove more valuable than leaderboards, PO prioritizes I3 ahead of dashboards—updating the Product Backlog and broadcasting rationale rather than hiding ticket changes in private chats.
 
-**Retrospective improvement:** tổ chức **example mapping cho stories có thay đổi quy tắc quan trọng** trước khi Developers bắt đầu; quan sát rework và lỗi do hiểu sai ở những chu kỳ sau.
+**Retrospective improvement:** run **example mapping for stories with major rule changes** before Developers begin; track rework and misunderstanding bugs in upcoming cycles.
 
-## 38. Thang tự đánh giá sản phẩm workshop
+## 38. Workshop Self-Assessment Rubric
 
-Bài thực hành có thể được phản biện theo các tiêu chí dưới đây. Điểm chỉ để **người học tự nhìn chỗ cần cải thiện**, không phải hệ thống chấm hiệu suất cá nhân.
+Practice outputs can be critiqued using the criteria below. Scores help **learners spot improvement areas**, never serving as individual performance ratings.
 
-| Tiêu chí | Điểm gợi ý | Biểu hiện đạt tốt |
+| Criterion | Suggested Points | Strong Demonstration |
 | --- | ---: | --- |
-| **Giá trị và bối cảnh** | 15 | Product Goal, người dùng, khó khăn và outcome được diễn đạt rõ. |
-| **Card và 3C** | 15 | Story không khóa giải pháp; Conversation ghi rule/example/question/decision đúng. |
-| **Story map và lát dọc** | 20 | Có hành trình, các lát đầu cuối nhỏ, thứ tự và phạm vi chưa làm minh bạch. |
-| **Acceptance criteria** | 20 | Tiêu chí kiểm thử được, có success/error/biên/quyền phù hợp, không mâu thuẫn. |
-| **DoD và rủi ro** | 10 | Phân biệt AC/DoD, không bỏ chất lượng hoặc ràng buộc. |
-| **Kế hoạch giao và feedback** | 10 | Sprint Goal/flow phù hợp, phụ thuộc, phản hồi và cách thích ứng rõ. |
-| **Trao đổi, minh bạch quyết định** | 10 | Có câu hỏi mở, owner, quyết định có thẩm quyền và phản biện xây dựng. |
-| **Tổng** | **100** | Nhận xét dựa trên sản phẩm thực hành và bằng chứng. |
+| **Value & Context** | 15 | Product Goal, users, pain points, outcomes clearly expressed. |
+| **Card & 3C** | 15 | Story avoids locking solutions; Conversation logs rules/examples/questions/decisions cleanly. |
+| **Story Map & Vertical Slices** | 20 | Clear journey, small end-to-end slices, transparent ordering and exclusions. |
+| **Acceptance Criteria** | 20 | Testable criteria covering success/error/boundary/permissions consistently. |
+| **DoD & Risk** | 10 | Separates AC/DoD; protects quality and constraints. |
+| **Delivery & Feedback Plan** | 10 | Fitting Sprint Goal/flow, dependencies, feedback, adaptation plan. |
+| **Dialogue & Decision Transparency** | 10 | Open questions, owners, proper authorities, constructive critique. |
+| **Total** | **100** | Critique grounded in practice artifacts and evidence. |
 
-### 38.1. Cách dùng thang điểm
+### 38.1. Interpreting Levels
 
-- **Mức khởi đầu:** đủ mẫu câu nhưng còn nhiều giả định, lát kỹ thuật, AC khó test.
-- **Mức đang phát triển:** nêu được outcome và vài lát dùng được, nhưng thiếu lỗi/biên/quyền hoặc cách nhận feedback.
-- **Mức vững:** cả 3C, story map, AC, DoD, rủi ro và thứ tự đều có lý do rõ.
-- **Mức nâng cao:** biết làm rõ thẩm quyền, trade-offs, dữ liệu phản hồi và khả năng đổi ưu tiên theo bằng chứng.
+- **Beginning:** follows sentence templates yet keeps heavy assumptions, technical slices, untestable AC.
+- **Developing:** states outcomes and usable slices, yet misses error/boundary/permission cases or feedback paths.
+- **Solid:** 3C, story map, AC, DoD, risks, and ordering all carry clear rationale.
+- **Advanced:** clarifies decision authorities, trade-offs, feedback metrics, and evidence-based reprioritization.
 
-Không có tỷ lệ điểm nào thay thế review về **tính đúng đắn sản phẩm và an toàn dữ liệu**. Một bài đạt điểm cao nhưng cho phép đọc điểm trái quyền cần được sửa.
+No rubric score replaces reviewing **product correctness and data safety**. A high-scoring sheet allowing unauthorized score reads must still be fixed.
 
-## 39. Những cách làm sai thường gặp khi thực hành user stories
+## 39. Common Mistakes When Practicing User Stories
 
-| Anti-pattern | Vì sao gây hại? | Cách thay |
+| Anti-Pattern | Why Harmful | Correction |
 | --- | --- | --- |
-| **Viết câu As a/I want/So that mà không Conversation.** | Đúng mẫu nhưng hiểu khác nhau. | Dùng 3C, example mapping và teach-back. |
-| **Chọn “user” quá chung.** | Mơ hồ quyền và kết quả. | Xác định người hưởng lợi/bối cảnh. |
-| **Story mô tả database hoặc endpoint.** | Khó thấy giá trị người dùng. | Đặt task dưới một lát hành vi đầu cuối. |
-| **Một story ôm cả roadmap.** | Chưa Small/Testable, rủi ro dồn cuối. | Story mapping và chia biến thể. |
-| **Chia ngang DB/API/UI/QA.** | Không có Increment có thể dùng cho tới cuối. | Chia lát dọc, giữ tasks kỹ thuật bên dưới. |
-| **Chia story quá nhỏ, không có outcome.** | Tăng số ticket nhưng thiếu feedback giá trị. | Giữ lát nhỏ nhất có thể dùng và học. |
-| **Chỉ viết happy path.** | Lỗi mạng, quyền và dữ liệu xuất hiện muộn. | Thêm examples cho rủi ro áp dụng. |
-| **Bỏ kiểm tra quyền để giảm story size.** | Rủi ro lộ dữ liệu không hợp lệ. | Giảm tính năng, không giảm chất lượng. |
-| **AC là câu “hệ thống phải tốt”.** | Không thể kiểm. | Nêu ngữ cảnh, hành động, kết quả. |
-| **AC khóa thư viện/kiến trúc chưa cần.** | Giảm khả năng thương lượng và đổi thiết kế. | Ghi quyết định kỹ thuật riêng khi có cơ sở. |
-| **Gherkin đầy đủ nhưng không có rule nghiệp vụ đúng.** | Tests xanh cho hành vi sai. | Trao đổi với người hiểu nhu cầu trước. |
-| **Mọi question đều bị giả vờ đã quyết.** | Bất định bị ẩn, lỗi xuất hiện khi code. | Ghi open question/owner/checkpoint. |
-| **AC trùng DoD hoặc cố thay DoD.** | Chất lượng chung bị phân mảnh. | Phân biệt behavior từng story với chuẩn Increment. |
-| **Lấy story points làm Sprint Goal.** | Tối ưu output thay vì giá trị. | Sprint Goal hướng tới kết quả có nghĩa. |
-| **Estimate bị biến thành deadline cá nhân.** | Khuyến khích che rủi ro và hạ DoD. | Forecast có giả định và quản lý scope. |
-| **Story Ready là bất biến.** | Không thích ứng khi có thông tin mới. | Tiếp tục trao đổi và làm rõ tác động. |
-| **Feedback chỉ là ký nghiệm thu.** | Không học về hành vi và giá trị người dùng. | Quan sát tác vụ và Product Goal sau release. |
-| **Done được dùng cho code đã merge.** | Increment chưa tích hợp/đủ chuẩn. | Giữ Definition of Done và bằng chứng. |
-| **Deployed bị báo là Released.** | Stakeholders tưởng người dùng đã có tính năng. | Tách trạng thái và cohort mở. |
-| **Một quyền quyết định bị tự suy ra.** | Có thể bỏ yêu cầu bảo mật/pháp lý. | Xác định thẩm quyền tổ chức thực tế. |
-| **Bài tập chỉ tính số stories được viết.** | Khuyến khích chia vụn và viết theo mẫu. | Đánh giá giá trị, khả năng kiểm chứng và feedback. |
-| **Retrospective nói “viết story rõ hơn” rồi thôi.** | Không có cải tiến cụ thể. | Thử example mapping/peer review và đo rework. |
+| **Writing As a/I want/So that without Conversation.** | Matches template while meanings diverge. | Use 3C, example mapping, teach-back. |
+| **Overly generic "user."** | Ambiguous permissions and outcomes. | Name specific beneficiaries and context. |
+| **Story describes database or endpoint.** | Hides user value. | Place tasks under an end-to-end behavior slice. |
+| **One story spans whole roadmap.** | Fails Small/Testable; risks pile at end. | Story map and split variants. |
+| **Horizontal split DB/API/UI/QA.** | Zero usable Increments until the end. | Slice vertically, keeping technical tasks underneath. |
+| **Stories sliced too tiny with no outcome.** | More tickets, zero value feedback. | Keep smallest usable, learnable slice. |
+| **Happy path only.** | Network, permission, data bugs surface late. | Add examples for applicable risks. |
+| **Drop permission checks to shrink size.** | Leaks unauthorized data. | Cut features, never quality. |
+| **AC says "system must be good."** | Untestable. | State context, action, observable outcome. |
+| **AC locks unneeded libraries/architecture.** | Blocks negotiation and design flexibility. | Record technical decisions separately when justified. |
+| **Complete Gherkin lacking valid business rules.** | Green tests verify wrong behavior. | Align with domain-savvy people first. |
+| **Pretending every question is decided.** | Hides uncertainty until coding fails. | Log open questions/owners/checkpoints. |
+| **AC duplicates or replaces DoD.** | Fragments shared quality. | Separate story behavior from Increment standards. |
+| **Story points as Sprint Goal.** | Optimizes output over value. | Sprint Goal targets meaningful outcomes. |
+| **Estimates turned into personal deadlines.** | Encourages hiding risk and cutting DoD. | Forecast with assumptions and scope control. |
+| **Ready stories treated as immutable.** | Fails to adapt to new info. | Keep conversing and assessing impacts. |
+| **Feedback equals sign-off only.** | Learns nothing about user behavior/value. | Observe usage and Product Goal post-release. |
+| **"Done" used for merged code.** | Increment unintegrated/substandard. | Uphold Definition of Done and evidence. |
+| **"Deployed" reported as Released.** | Stakeholders assume users already have it. | Separate states and active cohorts. |
+| **Assumed unilateral decision rights.** | Risks skipping security/legal requirements. | Map actual organizational authorities. |
+| **Practice judged by story counts written.** | Encourages fragmentation and templates. | Judge value, verifiability, feedback. |
+| **Retrospective says "write better stories" only.** | No concrete behavior shift. | Trial example mapping/peer review and track rework. |
 
-## 40. Tự kiểm tra kiến thức
+## 40. Self-Check Knowledge Quiz
 
-**Câu 1.** Một user story có bắt buộc phải theo đúng ba vế “Là…, tôi muốn…, để…” không?
+**Q1.** Must every user story strictly follow "As a..., I want..., so that..."?
 
-**Đáp án:** Không. Đó là mẫu hữu ích để nêu người hưởng lợi, hành vi và giá trị. Điều quan trọng là kích hoạt Conversation và có Confirmation kiểm chứng được.
+**Answer:** No. It is a helpful template highlighting beneficiary, behavior, and value. What matters is triggering Conversation and having verifiable Confirmation.
 
-**Câu 2.** 3C gồm gì và vì sao card ngắn chưa đủ?
+**Q2.** What is 3C and why is a short card insufficient?
 
-**Đáp án:** Card – Conversation – Confirmation. Card là lời nhắc nhu cầu; trao đổi làm rõ quy tắc/rủi ro; confirmation xác nhận bằng ví dụ và tiêu chí có thể kiểm.
+**Answer:** Card – Conversation – Confirmation. Cards remind of the need; conversation clarifies rules/risks; confirmation locks testable examples and criteria.
 
-**Câu 3.** User story khác task kỹ thuật thế nào?
+**Q3.** How does a user story differ from a technical task?
 
-**Đáp án:** Story mô tả nhu cầu/năng lực tạo giá trị cho bên hưởng lợi, còn task là hoạt động để thực hiện giải pháp. Task xong chưa chắc có hành vi người dùng dùng được.
+**Answer:** Stories describe value-creating user needs/capabilities; tasks are activities implementing solutions. Finished tasks do not guarantee usable user behavior.
 
-**Câu 4.** INVEST có yêu cầu story tuyệt đối không có phụ thuộc?
+**Q4.** Does INVEST require stories with zero dependencies?
 
-**Đáp án:** Không. Independent là hướng giảm phụ thuộc và khả năng hoàn tất riêng tương đối, không xóa phụ thuộc kiến trúc/thẩm quyền thực tế.
+**Answer:** No. Independent guides cutting unnecessary dependencies for relative completion, not erasing real architectural/authority dependencies.
 
-**Câu 5.** Vì sao “tạo DB rồi API rồi UI” thường không là chia lát dọc?
+**Q5.** Why isn't "build DB, then API, then UI" usually vertical slicing?
 
-**Đáp án:** Từng phần chưa tạo hành vi đầu cuối cho người dùng; lỗi tích hợp và phản hồi bị dồn đến cuối.
+**Answer:** Isolated pieces deliver no end-to-end user behavior; integration bugs and feedback delay until the end.
 
-**Câu 6.** Một lát chỉ hỗ trợ một loại video có thể là story hợp lệ không?
+**Q6.** Can a slice supporting only one video type be a valid story?
 
-**Đáp án:** Có, nếu người dùng thực sự dùng được chức năng trong phạm vi đó, đạt DoD và giới hạn được truyền đạt rõ.
+**Answer:** Yes, if users can genuinely use it within scope, it meets DoD, and limits are communicated clearly.
 
-**Câu 7.** Có thể để kiểm tra quyền sang Sprint sau để làm story nhỏ hơn không?
+**Q7.** Can permission checks wait until next Sprint to keep a story small?
 
-**Đáp án:** Không nếu đó là điều kiện an toàn của hành vi hiện tại. Giảm phạm vi tính năng, không bỏ guardrails.
+**Answer:** No, if it is a safety requirement for current behavior. Trim feature scope, never guardrails.
 
-**Câu 8.** Acceptance criteria và Definition of Done khác nhau?
+**Q8.** How do Acceptance Criteria differ from Definition of Done?
 
-**Đáp án:** AC mô tả hành vi/điều kiện kiểm tra riêng của PBI; DoD là chuẩn chất lượng chung của Increment. Cả hai cùng cần thiết.
+**Answer:** AC specifies behavior/checks unique to one PBI; DoD is the shared quality standard for Increments. Both are needed.
 
-**Câu 9.** Tại sao “video phải tải nhanh” chưa phải AC tốt?
+**Q9.** Why isn't "video must load fast" good AC?
 
-**Đáp án:** Thiếu ngưỡng, điều kiện và phương pháp đo. Cần làm rõ theo nhu cầu và quyết định, không bịa số.
+**Answer:** Lacks threshold, conditions, and measurement method. Clarify from real needs and decisions without inventing numbers.
 
-**Câu 10.** Given–When–Then có tự động trở thành test chạy được?
+**Q10.** Does Given–When–Then automatically become runnable tests?
 
-**Đáp án:** Không. Cần step definitions, môi trường, dữ liệu thử và cách kiểm. Nó trước tiên giúp diễn đạt ví dụ có ngữ nghĩa chung.
+**Answer:** No. It needs step definitions, environments, test data, and assertions. First and foremost, it expresses examples with shared semantics.
 
-**Câu 11.** Test đơn vị vị trí video có đủ gọi CONT-01 Done không?
+**Q11.** Are video-position unit tests enough to call CONT-01 Done?
 
-**Đáp án:** Không. Còn tích hợp lưu/đọc, quyền, lỗi mạng, UI và DoD toàn sản phẩm.
+**Answer:** No. Persistence/read integration, permissions, network errors, UI, and product-wide DoD remain needed.
 
-**Câu 12.** Nếu PO và Developers hiểu khác về autosave, nên làm gì trước khi code?
+**Q12.** If PO and Developers understand autosave differently, what should happen before coding?
 
-**Đáp án:** Conversation với các ví dụ và rủi ro, xác định rule/phạm vi có thẩm quyền; tách autosave ra một story nếu phù hợp.
+**Answer:** Hold a Conversation with examples and risks, establish authoritative rules/scope, and split autosave into its own story if fitting.
 
-**Câu 13.** Khi nào story chưa đủ để chọn làm?
+**Q13.** When is a story not ready to pull for building?
 
-**Đáp án:** Khi chưa xác định được hành vi đúng, phụ thuộc/ràng buộc quan trọng không có cách xử lý hoặc kích thước/điều kiện hoàn tất quá mơ hồ.
+**Answer:** When right behavior is undefined, major dependencies/constraints lack handling, or size/Done conditions stay overly vague.
 
-**Câu 14.** Refinement có phải một sự kiện Scrum bắt buộc với thời lượng cố định?
+**Q14.** Is Refinement a mandatory Scrum event with a fixed timebox?
 
-**Đáp án:** Không. Đó là hoạt động liên tục làm rõ/chia nhỏ Product Backlog Items, được thực hiện khi có ích.
+**Answer:** No. It is an ongoing activity clarifying/splitting Product Backlog Items whenever useful.
 
-**Câu 15.** Tại sao không nên dùng story points làm Sprint Goal?
+**Q15.** Why shouldn't story points be the Sprint Goal?
 
-**Đáp án:** Points không mô tả giá trị hay hành vi người dùng. Sprint Goal cần một mục đích có ý nghĩa; estimates chỉ hỗ trợ forecast khi dùng phù hợp.
+**Answer:** Points describe neither user value nor behavior. Sprint Goals need meaningful purpose; estimates only assist forecasting when used appropriately.
 
-**Câu 16.** Một story đã Done nhưng feature flag còn tắt có phải Released không?
+**Q16.** If a Done story sits behind an off feature flag, is it Released?
 
-**Đáp án:** Không. Done là đạt DoD; Deployed là có trên môi trường; Released là mở cho nhóm người dùng đã xác định.
+**Answer:** No. Done means meeting DoD; Deployed means in the environment; Released means exposed to a defined user group.
 
-**Câu 17.** Nếu usability test cho thấy học viên không tìm được đường vào bài dở, nhóm nên làm gì?
+**Q17.** If usability tests show learners can't find unfinished lessons, what should the team do?
 
-**Đáp án:** Ghi bằng chứng, xem lại giả thuyết và để PO cân nhắc tăng ưu tiên lát tìm đường vào so với các tính năng ít giá trị hơn.
+**Answer:** Log evidence, revisit hypotheses, and let the PO weigh raising the findability slice above lower-value features.
 
-**Câu 18.** Vì sao cần ghi open questions và người có quyền quyết?
+**Q18.** Why record open questions and decision authorities?
 
-**Đáp án:** Để không biến giả định thành rule đã chốt, tránh mỗi thành viên thực hiện một phiên bản và bảo đảm điều kiện an toàn/tuân thủ được phê duyệt đúng thẩm quyền.
+**Answer:** To prevent turning assumptions into locked rules, keep members from building conflicting versions, and ensure safety/compliance gets proper approval.
 
-**Câu 19.** Một story có 20 AC chi tiết có luôn tốt hơn story có 5 AC rõ?
+**Q19.** Is a story with 20 detailed ACs always better than one with 5 clear ACs?
 
-**Đáp án:** Không. Số lượng không tự tạo chất lượng. Cần độ phủ hành vi và rủi ro phù hợp, ngôn ngữ dễ hiểu, không lặp và có thể kiểm.
+**Answer:** No. Quantity does not create quality. Aim for risk-appropriate behavioral coverage, readable prose, zero duplication, and testability.
 
-**Câu 20.** Vì sao phản hồi sau release vẫn quan trọng dù mọi acceptance tests đều xanh?
+**Q20.** Why does post-release feedback still matter when all acceptance tests are green?
 
-**Đáp án:** Tests cho biết hành vi được mô tả có được đáp ứng trong những điều kiện đã kiểm; không tự chứng minh người dùng cần hoặc hiểu tính năng đó. Phản hồi thực hỗ trợ quyết định ưu tiên tiếp theo.
+**Answer:** Tests prove described behavior held under tested conditions—not that users need or grasp the feature. Real feedback guides next prioritization.
 
-## 41. Checklist cuối bài: story có thể bàn giao và học hỏi chưa?
+## 41. End-of-Lesson Checklist: Is Your Story Ready to Deliver and Learn?
 
-### Nhu cầu và card
+### Needs and Card
 
-- [ ] Product Goal hoặc mục tiêu giá trị đã rõ.
-- [ ] Có người dùng/bên hưởng lợi và bối cảnh cụ thể.
-- [ ] Card nêu năng lực và giá trị, không chỉ giải pháp kỹ thuật.
-- [ ] Story không gom quá nhiều outcome hoặc vai trò không liên quan.
-- [ ] Task kỹ thuật được phân biệt với lát người dùng có thể sử dụng.
+- [ ] Product Goal or value objective is clear.
+- [ ] Concrete users/beneficiaries and context named.
+- [ ] Card states capability and value, not merely a technical fix.
+- [ ] Story avoids cramming unrelated roles or multiple outcomes.
+- [ ] Technical tasks separated from usable user slices.
 
 ### Conversation
 
-- [ ] Người có kiến thức nghiệp vụ và người xây/kiểm có cơ hội trao đổi.
-- [ ] Có ví dụ thực tế, không chỉ những từ chung như “nhanh”, “dễ”.
-- [ ] Fact, assumption, question và decision được phân biệt.
-- [ ] Open questions có người trả lời và checkpoint.
-- [ ] Quyết định quan trọng được ghi ở nguồn có thẩm quyền.
-- [ ] Bảo mật, quyền, dữ liệu và rủi ro tích hợp được nêu khi áp dụng.
-- [ ] Người không dự họp có thể đọc lại và hiểu ngữ nghĩa.
+- [ ] Business-savvy people and builders/testers conversed.
+- [ ] Concrete examples exist instead of vague words like "fast" or "easy."
+- [ ] Facts, assumptions, questions, and decisions separated.
+- [ ] Open questions have responders and checkpoints.
+- [ ] Key decisions live in an authoritative source.
+- [ ] Security, permissions, data, and integration risks surfaced where relevant.
+- [ ] Absent members can read and grasp semantics.
 
-### Story mapping và slicing
+### Story Mapping and Slicing
 
-- [ ] Có hành trình người dùng và một đường đi tối thiểu có giá trị.
-- [ ] Các lát được chia dọc qua những lớp cần thiết.
-- [ ] Mỗi lát tạo khả năng sử dụng và phản hồi có ý nghĩa.
-- [ ] Những chức năng chưa làm được nêu minh bạch.
-- [ ] Không hạ DoD/guardrails để tạo story nhỏ.
-- [ ] Lát đầu được chọn vì giá trị, rủi ro và khả năng học.
-- [ ] Có thể đổi thứ tự backlog theo bằng chứng mới.
-- [ ] INVEST được sử dụng như bộ câu hỏi, không phải thủ tục máy móc.
+- [ ] User journey exists with a minimal valuable path.
+- [ ] Slices cut vertically through needed layers.
+- [ ] Each slice creates meaningful usability and feedback.
+- [ ] Excluded features stated transparently.
+- [ ] DoD/guardrails never lowered just to shrink stories.
+- [ ] First slice picked for value, risk, and learning.
+- [ ] Backlog order can shift on new evidence.
+- [ ] INVEST used as questioning aid, not rigid bureaucracy.
 
-### Acceptance và kiểm chứng
+### Acceptance and Verification
 
-- [ ] AC nêu điều kiện, hành động và kết quả quan sát.
-- [ ] Có happy path và biên/lỗi/quyền phù hợp rủi ro.
-- [ ] Các quy tắc quan trọng đã được người có quyền xác nhận.
-- [ ] Chưa bịa ngưỡng hiệu năng hay chính sách còn mở.
-- [ ] Có example/Gherkin hoặc bảng quyết định khi hữu ích.
-- [ ] Tầng tests phù hợp với điều cần chứng minh.
-- [ ] AC và DoD không bị trộn hoặc dùng thay nhau.
-- [ ] Increment mới tương thích với phần đã Done trước.
+- [ ] ACs state conditions, actions, and observable outcomes.
+- [ ] Happy path plus risk-appropriate boundaries/errors/permissions covered.
+- [ ] Key rules confirmed by authorized owners.
+- [ ] No invented performance numbers or guessed open policies.
+- [ ] Examples/Gherkin or decision tables used where helpful.
+- [ ] Test layers match what must be proven.
+- [ ] AC and DoD never conflated or substituted.
+- [ ] New Increment stays compatible with prior Done work.
 
-### Giao hàng và học hỏi
+### Delivery and Learning
 
-- [ ] Cách chọn vào Sprint hoặc flow đã rõ theo phương pháp nhóm dùng.
-- [ ] Phụ thuộc/blocked có owner và bước tiếp.
-- [ ] Sprint Goal nếu dùng Scrum nêu kết quả có ý nghĩa.
-- [ ] Không coi story points/velocity là mục tiêu cá nhân.
-- [ ] Done, Deployed và Released được báo cáo riêng.
-- [ ] Cohort/thẩm quyền và điều kiện release được tôn trọng.
-- [ ] Có phương pháp nhận phản hồi giá trị và chất lượng.
-- [ ] Feedback quay lại Product Backlog và quyết định tiếp theo.
-- [ ] Nhóm thử một cải tiến refinement/slicing nếu còn nhiều rework.
+- [ ] Sprint or flow selection fits the team's method.
+- [ ] Dependencies/blockers carry owners and next steps.
+- [ ] Sprint Goal (if Scrum) expresses meaningful outcome.
+- [ ] Story points/velocity never treated as personal targets.
+- [ ] Done, Deployed, and Released reported separately.
+- [ ] Cohort/authority and release gates respected.
+- [ ] Method exists to gather value and quality feedback.
+- [ ] Feedback flows back into Product Backlog and next decisions.
+- [ ] Team trials refinement/slicing improvements if rework stays high.
 
-Checklist này là **công cụ học và ra quyết định**, không phải yêu cầu điền cùng một lượng thông tin vào mọi ticket. Câu chuyện nhỏ có thể cần ít ghi chép, nhưng vẫn phải làm rõ những điều **không được phép đoán hoặc bỏ qua**.
+This checklist is a **learning and decision tool**, not a rule forcing equal paperwork on every ticket. Tiny stories need brief notes while still clarifying what **cannot be guessed or skipped**.
 
-## 42. Tổng kết: câu chuyện tốt bắt đầu bằng trao đổi và kết thúc bằng bằng chứng
+## 42. Summary: Good Stories Start with Conversation and End with Evidence
 
-- **User story là lời mời trao đổi về một nhu cầu có giá trị**, không phải hợp đồng hoàn chỉnh và không phải task kỹ thuật đổi tên.
-- **3C — Card, Conversation, Confirmation** giúp biến nhu cầu thành ví dụ và điều kiện có thể kiểm chứng.
-- **Hỏi về người dùng, hoàn cảnh và outcome trước khi chọn database, API hoặc giao diện.**
-- **Rule–Example–Question** làm lộ những điều mỗi bên hiểu khác, những giả định chưa xác nhận và quyết định cần owner.
-- **INVEST giúp đặt câu hỏi về chất lượng story**, nhưng không xóa phụ thuộc thực tế, không bắt story points và không cho phép bỏ an toàn.
-- **Story mapping cho thấy hành trình**, giúp chọn lát đầu cuối có thể dùng thay vì chia theo bộ phận kỹ thuật.
-- **Lát nhỏ phải có giá trị, tích hợp và đạt DoD**; không tách lỗi mạng, dữ liệu sai hay quyền truy cập thành “việc tùy chọn sau”.
-- **Acceptance criteria mô tả hành vi riêng của story** với success, failure, boundary và security khi phù hợp; **DoD bảo vệ chất lượng chung**.
-- **Given–When–Then, bảng quyết định và tests** giúp Confirmation đáng tin nhưng không thay người hiểu nghiệp vụ hoặc phản hồi người dùng.
-- **Refinement là hoạt động làm rõ liên tục**; Sprint/Kanban giúp điều phối, XP/TDD/CI giúp kiểm chứng kỹ thuật.
-- **Done khác Deployed và Released**; sau khi release, nhóm còn cần quan sát để biết tính năng có giúp người dùng thật không.
-- **Story tốt có thể được điều chỉnh khi bằng chứng mới xuất hiện**, không coi backlog ban đầu là kế hoạch không thể thay đổi.
+- **User stories invite dialogue about valuable needs**, neither complete contracts nor renamed technical tasks.
+- **3C — Card, Conversation, Confirmation** turns needs into verifiable examples and criteria.
+- **Ask about users, context, and outcomes before picking databases, APIs, or UI.**
+- **Rule–Example–Question** exposes differing views, unverified assumptions, and needed decision owners.
+- **INVEST helps question story quality**, without erasing real dependencies, mandating story points, or waiving safety.
+- **Story mapping reveals the journey**, guiding usable end-to-end slices over departmental splits.
+- **Small slices must still bring value, integrate, and meet DoD**; never defer network failures, bad data, or access controls as "optional later."
+- **Acceptance criteria specify story-level behavior** across success, error, boundary, and security where relevant; **DoD protects shared product quality**.
+- **Given–When–Then, decision tables, and tests** strengthen Confirmation without replacing business experts or user feedback.
+- **Refinement is continuous clarification**; Scrum/Kanban align delivery while XP/TDD/CI provide technical verification.
+- **Done differs from Deployed and Released**; post-release observation still proves whether users truly benefited.
+- **Good stories adapt as new evidence arrives**, never treating the initial backlog as an unchangeable plan.
 
-Khi nhận một yêu cầu lớn, hãy bắt đầu bằng câu hỏi: **“Người dùng đang cần đạt điều gì, ví dụ nào chứng minh chúng ta hiểu đúng, và lát nhỏ nhất nào có thể giao an toàn để học từ phản hồi sớm?”**. Trả lời câu hỏi đó bằng một **card rõ, cuộc Conversation có ví dụ, acceptance criteria kiểm chứng được và Increment đạt DoD** chính là cách thực hành Agile có giá trị: giao sản phẩm tăng dần, giảm bất định và cải tiến liên tục.
+When facing a large request, start with: **"What must users accomplish, what examples prove we understand, and what is the smallest slice we can safely deliver to learn from early feedback?"** Answering with a **clear card, example-rich Conversation, testable acceptance criteria, and a DoD-compliant Increment** embodies Agile practice: incremental delivery, shrinking uncertainty, and continuous improvement.

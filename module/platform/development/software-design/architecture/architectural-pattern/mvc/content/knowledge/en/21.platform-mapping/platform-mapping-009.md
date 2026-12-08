@@ -1,80 +1,80 @@
-# Những trách nhiệm nền tảng cung cấp và những ranh giới cần tự thiết kế
+# Responsibilities Provided by Platforms vs. Boundaries You Must Design
 
-Các framework web thường cung cấp sẵn nhiều cơ chế để xây dựng ứng dụng theo **Model–View–Controller (MVC)**: định tuyến URL, tiếp nhận HTTP request, bind dữ liệu, gọi handler, render View, serialize response và xử lý lỗi. Nhờ vậy, nhóm phát triển không phải tự viết lại toàn bộ hạ tầng giao tiếp web.
+Web frameworks typically provide built-in mechanisms for building **Model–View–Controller (MVC)** applications: URL routing, HTTP request intake, data binding, handler invocation, View rendering, response serialization, and error handling. As a result, development teams do not have to reimplement all web communication infrastructure from scratch.
 
-Tuy nhiên, framework chỉ cung cấp cơ chế và quy ước. Nó không tự quyết định ranh giới nghiệp vụ của sản phẩm, dữ liệu nào được phép nhận từ client, use case nào cần tồn tại, ai có quyền thực hiện hành động, transaction kéo dài đến đâu hoặc Model nào phù hợp với một màn hình. Những quyết định này vẫn thuộc trách nhiệm thiết kế của nhóm phát triển.
+However, a framework only provides mechanisms and conventions. It does not decide your product's business boundaries, what data clients are permitted to send, which use cases should exist, who is authorized to perform an action, how far a transaction extends, or which Model fits a given screen. Those decisions remain the development team's design responsibility.
 
-Bài học này ánh xạ các trách nhiệm MVC lên một số nền tảng web phổ biến, gồm Spring MVC, ASP.NET Core MVC, Django, Ruby on Rails và Express. Mục tiêu là nhận diện phần framework đã hỗ trợ, phần cần cấu hình và phần phải tự thiết kế; từ đó tránh nhầm lẫn giữa việc sử dụng framework với việc đã có một kiến trúc ứng dụng rõ ràng.
+This lesson maps MVC responsibilities across several popular web platforms—Spring MVC, ASP.NET Core MVC, Django, Ruby on Rails, and Express. The goal is to distinguish what the framework provides out of the box, what requires configuration, and what must be explicitly designed, thereby avoiding confusing framework usage with having a clean application architecture.
 
-## 1. Framework cung cấp cơ chế, ứng dụng định nghĩa ý nghĩa
+## 1. Frameworks Provide Mechanisms; Applications Define Meaning
 
-Một framework MVC thường giúp giải quyết các vấn đề kỹ thuật lặp lại:
+An MVC framework typically solves recurring technical problems:
 
-- Nhận request và chọn handler dựa trên URL, HTTP method, header hoặc route constraint.
-- Chuyển dữ liệu từ path, query string, form hoặc body thành tham số/đối tượng.
-- Chuyển đổi kiểu và kích hoạt validation theo cấu hình.
-- Cung cấp dependency injection để tạo và kết nối object.
-- Gọi Controller/action và xử lý kết quả.
-- Render template hoặc serialize dữ liệu thành JSON/XML.
-- Chạy middleware, filter, interceptor hoặc hook dùng chung.
-- Ánh xạ exception thành HTTP response.
-- Tích hợp session, cookie, authentication, authorization và persistence thông qua các thành phần phù hợp.
+- Receiving requests and choosing handlers based on URL, HTTP method, headers, or route constraints.
+- Converting data from paths, query strings, forms, or bodies into parameters/objects.
+- Performing type conversion and triggering validation per configuration.
+- Providing dependency injection to instantiate and wire objects.
+- Invoking Controllers/actions and processing results.
+- Rendering templates or serializing data into JSON/XML.
+- Running shared middleware, filters, interceptors, or hooks.
+- Mapping exceptions to HTTP responses.
+- Integrating sessions, cookies, authentication, authorization, and persistence through appropriate components.
 
-Những cơ chế này giúp chuẩn hóa vòng đời HTTP. Nhưng framework không thể tự biết một đơn hàng đã thanh toán có được hủy hay không, người dùng có quyền sửa một hồ sơ cụ thể hay không, dữ liệu nào được phép cập nhật hoặc hai bước nghiệp vụ có phải nằm trong cùng transaction hay không.
+These mechanisms standardize the HTTP lifecycle. Yet a framework cannot know on its own whether a paid order can be canceled, whether a user is allowed to edit a specific record, which fields may be updated, or whether two business steps must share the same transaction.
 
-### Phân biệt ba loại trách nhiệm
+### Distinguishing Three Kinds of Responsibilities
 
-| Loại trách nhiệm | Ví dụ | Ai quyết định? |
+| Responsibility Kind | Examples | Who Decides? |
 |---|---|---|
-| Cơ chế nền tảng | Route matching, model binding, template rendering, DI | Framework cung cấp; nhóm cấu hình và sử dụng |
-| Quy ước kỹ thuật của ứng dụng | Package boundaries, DTO, service interface, exception mapping | Nhóm phát triển thiết kế dựa trên framework |
-| Quy tắc sản phẩm/nghiệp vụ | Giá, quyền sở hữu, trạng thái đơn, điều kiện phê duyệt | Nhóm sản phẩm và nhóm phát triển xác định; domain/application thực thi |
+| Platform mechanisms | Route matching, model binding, template rendering, DI | Provided by framework; team configures and uses |
+| Application technical conventions | Package boundaries, DTOs, service interfaces, exception mapping | Development team designs on top of framework |
+| Product/business rules | Pricing, ownership, order state, approval conditions | Product and development teams define; domain/application enforce |
 
-Không nên suy luận rằng một tính năng có trong framework thì ranh giới kiến trúc đã được giải quyết. Ví dụ, framework có thể bind request vào object, nhưng nhóm vẫn phải quyết định object đó là Form Object, Request DTO hay Domain Entity.
+Do not infer that because a framework offers a feature, an architectural boundary is automatically solved. For example, a framework can bind a request into an object, yet the team must still decide whether that object is a Form Object, Request DTO, or Domain Entity.
 
-## 2. Ánh xạ MVC lên vòng đời HTTP chung
+## 2. Mapping MVC onto a General HTTP Lifecycle
 
-Tên class và API khác nhau giữa các nền tảng, nhưng nhiều ứng dụng MVC có luồng khái quát tương tự:
+Class names and APIs differ across platforms, yet many MVC applications follow a similar high-level flow:
 
 ```mermaid
 flowchart TD
     A[HTTP Request] --> B[Middleware / Filter]
     B --> C[Router / Handler Mapping]
     C --> D[Controller / View Function / Action]
-    D --> E[Bind và Convert Input]
-    E --> F[Validation tại ranh giới]
+    D --> E[Bind and Convert Input]
+    E --> F[Validation at boundary]
     F --> G[Application Service / Use Case]
-    G --> H[Domain Model và Policy]
+    G --> H[Domain Model and Policy]
     G --> I[Repository / Data Access]
-    I --> J[(Database hoặc dịch vụ ngoài)]
+    I --> J[(Database or external service)]
     G --> K[Result / DTO / ViewModel]
     K --> L[View Renderer / Serializer]
     L --> M[HTTP Response]
 ```
 
-Đây là luồng khái quát, không phải mọi framework đều thực hiện đúng thứ tự hoặc dùng cùng thuật ngữ. Một số framework bind dữ liệu trước khi gọi action; một số có validation tự động; một số cần middleware hoặc thư viện bổ sung. Điểm chung là framework quản lý phần lớn plumbing HTTP, còn ứng dụng quyết định ý nghĩa của hành động và dữ liệu.
+This is a general flow; not every framework executes steps in the exact same order or uses the same terms. Some frameworks bind data before invoking an action; some include automatic validation; some require middleware or external libraries. The common thread is that the framework handles most HTTP plumbing, while the application defines the meaning of actions and data.
 
-## 3. Spring MVC: DispatcherServlet, Controller và View
+## 3. Spring MVC: DispatcherServlet, Controller, and View
 
-Spring MVC dùng mô hình Front Controller. `DispatcherServlet` nhận request và phối hợp các thành phần để tìm handler, gọi handler và tạo response.
+Spring MVC uses the Front Controller pattern. `DispatcherServlet` receives requests and coordinates components to locate handlers, invoke them, and produce responses.
 
-### Những gì Spring MVC cung cấp
+### What Spring MVC Provides
 
-- `DispatcherServlet` làm điểm tiếp nhận request chính.
-- `HandlerMapping` tìm handler phù hợp với request.
-- `HandlerAdapter` gọi handler theo kiểu được hỗ trợ.
-- `@Controller` và `@RestController` khai báo handler.
-- `@PathVariable`, `@RequestParam`, `@ModelAttribute` và `@RequestBody` hỗ trợ bind dữ liệu.
-- `HttpMessageConverter` đọc/ghi body như JSON.
-- `WebDataBinder`, `ConversionService` và Bean Validation integration hỗ trợ bind, convert và validate.
-- `Model`, `ModelAndView`, `ViewResolver` và template engine hỗ trợ server-rendered View.
-- `@ExceptionHandler` và `@ControllerAdvice` hỗ trợ xử lý lỗi tập trung.
-- Interceptor và Servlet Filter hỗ trợ logic xuyên suốt request.
-- Spring container cung cấp dependency injection và quản lý bean lifecycle.
+- `DispatcherServlet` as the main request entry point.
+- `HandlerMapping` to locate the handler matching a request.
+- `HandlerAdapter` to invoke handlers of supported types.
+- `@Controller` and `@RestController` to declare handlers.
+- `@PathVariable`, `@RequestParam`, `@ModelAttribute`, and `@RequestBody` for data binding.
+- `HttpMessageConverter` to read/write bodies such as JSON.
+- `WebDataBinder`, `ConversionService`, and Bean Validation integration for binding, conversion, and validation.
+- `Model`, `ModelAndView`, `ViewResolver`, and template engines for server-rendered Views.
+- `@ExceptionHandler` and `@ControllerAdvice` for centralized error handling.
+- Interceptors and Servlet Filters for cross-cutting request logic.
+- Spring container for dependency injection and bean lifecycle management.
 
-Một số cơ chế cần dependency hoặc cấu hình tương ứng. Ví dụ, `@Valid` cần provider Bean Validation phù hợp; render Thymeleaf cần tích hợp template engine; authentication/authorization thường được bổ sung qua Spring Security.
+Some mechanisms require matching dependencies or configuration. For instance, `@Valid` requires a Bean Validation provider; rendering Thymeleaf requires template engine integration; authentication/authorization is typically added via Spring Security.
 
-### Ví dụ Controller
+### Controller Example
 
 ```java
 @Controller
@@ -105,44 +105,44 @@ class OrderController {
         confirmOrder.execute(new ConfirmOrderCommand(
                 new OrderId(id), principal.getName()));
         redirectAttributes.addFlashAttribute(
-                "notice", "Đơn hàng đã được xác nhận.");
+                "notice", "Order confirmed.");
         return "redirect:/orders/" + id;
     }
 }
 ```
 
-Framework cung cấp annotation routing, binding `UUID`, `Model`, redirect và dependency injection. Nhóm phát triển vẫn phải định nghĩa `OrderQueryService`, `ConfirmOrderUseCase`, command, policy, repository và quy tắc `confirm()`.
+The framework provides annotation routing, `UUID` binding, `Model`, redirects, and dependency injection. The development team still must define `OrderQueryService`, `ConfirmOrderUseCase`, commands, policies, repositories, and `confirm()` rules.
 
-### Những ranh giới cần tự thiết kế trong Spring
+### Boundaries You Must Design in Spring
 
-- Chọn Form Object/Request DTO riêng thay vì bind trực tiếp vào entity.
-- Đưa use case và quy tắc nghiệp vụ vào application/domain.
-- Xác định repository interface thuộc application/domain hay một cấu trúc khác.
-- Quyết định transaction boundary và xử lý concurrency.
-- Chuẩn hóa response lỗi, mã lỗi và thông báo cho người dùng.
-- Quy định ViewModel nào dành cho trang nào và dữ liệu nào được phép hiển thị.
-- Chọn cách quản lý state qua URL, session, flash attribute hoặc client state.
+- Choosing separate Form Objects/Request DTOs instead of binding directly to entities.
+- Placing use cases and business rules in application/domain layers.
+- Deciding whether repository interfaces belong in application/domain or another package layout.
+- Determining transaction boundaries and concurrency handling.
+- Standardizing error responses, error codes, and user messages.
+- Defining which ViewModel belongs to which page and what data may be shown.
+- Selecting how state is managed via URLs, sessions, flash attributes, or client state.
 
-Spring cung cấp nhiều cách để hiện thực các quyết định này, nhưng không tự chọn ranh giới đúng cho mọi sản phẩm.
+Spring offers many ways to implement these decisions, yet it does not pick the right boundaries for your product automatically.
 
-## 4. ASP.NET Core MVC: Routing, Model Binding và Action Result
+## 4. ASP.NET Core MVC: Routing, Model Binding, and Action Results
 
-ASP.NET Core MVC tổ chức request thông qua middleware pipeline, endpoint routing và controller action. Controller thường kế thừa `Controller` hoặc dùng `ControllerBase` cho API.
+ASP.NET Core MVC organizes requests through a middleware pipeline, endpoint routing, and controller actions. Controllers typically inherit from `Controller` or use `ControllerBase` for APIs.
 
-### Những gì nền tảng cung cấp
+### What the Platform Provides
 
-- Middleware pipeline xử lý request theo thứ tự cấu hình.
-- Endpoint Routing chọn endpoint theo route và điều kiện.
-- Controller/action và attribute routing như `[Route]`, `[HttpGet]`, `[HttpPost]`.
-- Model binding lấy dữ liệu từ route, query, form, header hoặc body theo cấu hình.
-- Model validation và `ModelState` lưu lỗi binding/validation.
-- Action result như `View()`, `RedirectToAction()`, `Ok()`, `NotFound()` và `BadRequest()`.
-- Razor View, layout, partial và Tag Helper cho server-rendered HTML.
-- Dependency injection tích hợp trong host.
-- Filters và middleware cho xử lý xuyên suốt.
-- Authentication/authorization middleware và policy framework.
+- Middleware pipeline processing requests in configured order.
+- Endpoint Routing selecting endpoints by route and constraints.
+- Controllers/actions and attribute routing such as `[Route]`, `[HttpGet]`, `[HttpPost]`.
+- Model binding extracting data from routes, queries, forms, headers, or bodies per configuration.
+- Model validation and `ModelState` recording binding/validation errors.
+- Action results such as `View()`, `RedirectToAction()`, `Ok()`, `NotFound()`, and `BadRequest()`.
+- Razor Views, layouts, partials, and Tag Helpers for server-rendered HTML.
+- Built-in dependency injection in the host.
+- Filters and middleware for cross-cutting concerns.
+- Authentication/authorization middleware and policy framework.
 
-### Ví dụ Controller
+### Controller Example
 
 ```csharp
 [Route("orders")]
@@ -176,11 +176,11 @@ public class OrdersController : Controller
 }
 ```
 
-Ví dụ minh họa cách dùng action result và route constraint. Trong dự án thực tế, cách truyền danh tính vào use case nên thông qua một abstraction phù hợp thay vì để domain phụ thuộc `ClaimsPrincipal`.
+This example illustrates action results and route constraints. In real projects, pass identity into use cases via a proper abstraction rather than coupling the domain to `ClaimsPrincipal`.
 
-### ModelState và validation
+### ModelState and Validation
 
-Với MVC Controller thông thường, action có thể kiểm tra `ModelState.IsValid` và render lại View nếu dữ liệu không hợp lệ. Với API Controller được đánh dấu `[ApiController]`, ASP.NET Core có thể tự động trả 400 khi model state không hợp lệ theo cấu hình mặc định. Test cần biết endpoint đang dùng loại Controller và cấu hình nào.
+With ordinary MVC Controllers, actions can check `ModelState.IsValid` and re-render the View when data is invalid. With API Controllers marked `[ApiController]`, ASP.NET Core can automatically return 400 when model state is invalid under default configuration. Tests need to know which Controller type and configuration an endpoint uses.
 
 ```csharp
 public class CreateOrderRequest
@@ -191,33 +191,33 @@ public class CreateOrderRequest
 }
 ```
 
-Data Annotation hỗ trợ validation đầu vào. Quy tắc như “đơn chỉ được xác nhận khi còn ở trạng thái Draft” vẫn thuộc application/domain, không nên được coi là một thuộc tính của model binding.
+Data Annotations support input validation. Rules such as "an order can only be confirmed while still in Draft state" still belong in application/domain logic, not as a property of model binding.
 
-### Ranh giới cần tự thiết kế
+### Boundaries You Must Design
 
-- Request model và domain entity có nên tách riêng không?
-- Application service và repository được tổ chức theo feature nào?
-- Authorization theo resource được kiểm tra ở đâu?
-- Transaction và concurrency được xử lý thế nào?
-- Lỗi nghiệp vụ được chuyển thành Problem Details hoặc View error ra sao?
-- ModelState lỗi, business rule lỗi và lỗi hạ tầng có được phân biệt không?
+- Should request models and domain entities be kept separate?
+- Along which features are application services and repositories organized?
+- Where is resource-level authorization checked?
+- How are transactions and concurrency handled?
+- How are business errors translated into Problem Details or View errors?
+- Are ModelState errors, business rule errors, and infrastructure errors distinguished?
 
-## 5. Django: URLconf, View, Model và Template
+## 5. Django: URLconf, View, Model, and Template
 
-Django thường mô tả kiến trúc của mình là **MTV (Model–Template–View)**. Tên gọi khác MVC truyền thống có thể gây nhầm lẫn: Django View thường đóng vai trò tương tự Controller trong MVC, còn Template đóng vai trò trình bày.
+Django typically describes its architecture as **MTV (Model–Template–View)**. Terminology different from traditional MVC can cause confusion: a Django View usually plays a role similar to a Controller in MVC, while Templates play the presentation role.
 
-### Ánh xạ khái niệm
+### Concept Mapping
 
-| MVC tổng quát | Django | Vai trò |
+| General MVC | Django | Role |
 |---|---|---|
-| Controller | View function hoặc class-based view | Nhận request, điều phối xử lý và trả response |
-| Model | Django Model/ORM | Đại diện dữ liệu và thao tác persistence; có thể chứa một phần logic miền |
-| View | Template | Trình bày context thành HTML |
-| Router | URLconf (`urls.py`) | Ánh xạ URL đến view |
-| Form Object/Input validation | Django Form hoặc ModelForm | Bind và validate dữ liệu form |
-| Middleware | Django middleware | Xử lý request/response xuyên suốt |
+| Controller | View function or class-based view | Receives requests, coordinates processing, and returns responses |
+| Model | Django Model/ORM | Represents data and persistence operations; may hold some domain logic |
+| View | Template | Renders context into HTML |
+| Router | URLconf (`urls.py`) | Maps URLs to views |
+| Form Object/Input validation | Django Form or ModelForm | Binds and validates form data |
+| Middleware | Django middleware | Cross-cutting request/response processing |
 
-### Ví dụ View
+### View Example
 
 ```python
 from django.shortcuts import get_object_or_404, render
@@ -232,7 +232,7 @@ def order_detail(request, order_id):
     return render(request, "orders/detail.html", {"order": order})
 ```
 
-URLconf ánh xạ URL đến view:
+URLconf maps the URL to the view:
 
 ```python
 from django.urls import path
@@ -243,25 +243,25 @@ urlpatterns = [
 ]
 ```
 
-Framework cung cấp URL dispatcher, request/response object, ORM, template engine, middleware, form validation và authentication primitives. Nhóm phát triển vẫn quyết định query service, use case, policy, transaction boundary và cách tổ chức domain logic.
+The framework provides URL dispatching, request/response objects, an ORM, a template engine, middleware, form validation, and authentication primitives. The development team still decides query services, use cases, policies, transaction boundaries, and how domain logic is organized.
 
-### Lưu ý về Model và validation
+### Notes on Models and Validation
 
-Django Model là lớp gắn chặt với ORM theo cách dùng phổ biến. Có thể đặt một số hành vi và phương thức miền trong Model, nhưng không nên mặc định rằng mọi logic nghiệp vụ đều nên nằm trong `models.py`. Django Form/ModelForm hỗ trợ bind và validation; gọi `save()` không có nghĩa mọi bước `full_clean()` tự động chạy trong mọi trường hợp. Hãy kiểm tra rõ đường đi validation của ứng dụng.
+Django Models are tightly coupled to the ORM in common usage. You can place certain domain behaviors and methods on Models, but do not assume all business logic belongs inside `models.py`. Django Forms/ModelForms support binding and validation; calling `save()` does not mean every `full_clean()` step runs automatically in all cases. Explicitly verify the application's validation path.
 
-Django ORM giúp truy vấn và lưu trữ nhưng không tự xác định aggregate boundary, quyền sở hữu tài nguyên hoặc quy trình nghiệp vụ nhiều bước.
+Django ORM assists with querying and storage, yet it does not determine aggregate boundaries, resource ownership, or multi-step business workflows.
 
 ## 6. Ruby on Rails: Convention over Configuration
 
-Ruby on Rails cung cấp cấu trúc MVC theo quy ước rõ ràng:
+Ruby on Rails provides an explicit convention-based MVC structure:
 
-- Router trong `config/routes.rb` ánh xạ request đến controller/action.
-- Controller nhận request, lọc tham số và điều phối.
-- Active Record Model ánh xạ dữ liệu và cung cấp validation/callback/association.
-- View template và partial render HTML.
-- Middleware, callback và framework convention hỗ trợ xử lý xuyên suốt.
+- Router in `config/routes.rb` maps requests to controllers/actions.
+- Controllers receive requests, filter parameters, and coordinate.
+- Active Record Models map data and provide validations/callbacks/associations.
+- View templates and partials render HTML.
+- Middleware, callbacks, and framework conventions support cross-cutting concerns.
 
-### Ví dụ route và controller
+### Route and Controller Example
 
 ```ruby
 # config/routes.rb
@@ -280,7 +280,7 @@ class OrdersController < ApplicationController
     @order = Order.new(order_params)
 
     if @order.save
-      redirect_to @order, notice: "Đơn hàng đã được tạo."
+      redirect_to @order, notice: "Order created."
     else
       render :new, status: :unprocessable_entity
     end
@@ -294,34 +294,34 @@ class OrdersController < ApplicationController
 end
 ```
 
-Rails cung cấp routing, parameter handling, strong parameters, Active Record, validation và template conventions. `permit` giúp giới hạn thuộc tính được mass-assign; nó không thay thế authorization hoặc quy tắc miền.
+Rails provides routing, parameter handling, strong parameters, Active Record, validations, and template conventions. `permit` restricts which attributes can be mass-assigned; it does not replace authorization or domain rules.
 
-### Những ranh giới cần tự thiết kế
+### Boundaries You Must Design
 
-- Khi nào logic Active Record Model còn dễ quản lý và khi nào cần domain/service object?
-- Callback có đang che giấu side effect hoặc làm khó thứ tự transaction không?
-- Quy trình nhiều bước có cần một application service không?
-- Quyền trên một record được kiểm tra ở đâu?
-- Query và response DTO/ViewModel có cần tách khỏi Active Record object không?
+- When is Active Record Model logic still manageable, and when are domain/service objects needed?
+- Are callbacks hiding side effects or obscuring transaction ordering?
+- Does a multi-step workflow need an application service?
+- Where are record-level permissions checked?
+- Should queries and response DTOs/ViewModels be separated from Active Record objects?
 
-Rails khuyến khích convention giúp phát triển nhanh. Tuy vậy, convention không tự ngăn fat controller, fat model hoặc callback chain quá phức tạp.
+Rails promotes conventions for rapid development. Nevertheless, conventions do not automatically prevent fat controllers, fat models, or overly tangled callback chains.
 
-## 7. Express: framework tối giản, nhóm tự chọn nhiều ranh giới
+## 7. Express: Minimalist Framework Where the Team Chooses Many Boundaries
 
-Express cung cấp router và middleware tối giản cho Node.js. Nó không áp đặt đầy đủ một cấu trúc MVC hoặc một ORM cụ thể.
+Express provides a minimalist router and middleware layer for Node.js. It does not impose a full MVC structure or a specific ORM.
 
-### Những gì Express cung cấp
+### What Express Provides
 
-- `app` và `Router` để khai báo route.
-- Middleware xử lý request/response.
-- `req`, `res` và `next` để đọc input, tạo response và chuyển tiếp xử lý.
+- `app` and `Router` for declaring routes.
+- Middleware for processing requests/responses.
+- `req`, `res`, and `next` for reading input, producing responses, and passing control forward.
 - Error-handling middleware.
-- Tích hợp với template engine qua cơ chế view engine.
-- Cơ chế mở rộng thông qua package hệ sinh thái.
+- Template engine integration via the view engine mechanism.
+- Extensibility via ecosystem packages.
 
-Những phần như ORM, validation, dependency injection, authentication, DTO mapping, application service và domain model thường do nhóm chọn thư viện hoặc tự tổ chức.
+Parts such as ORMs, validation, dependency injection, authentication, DTO mapping, application services, and domain models are usually chosen from libraries or structured by the team.
 
-### Ví dụ route
+### Route Example
 
 ```javascript
 const express = require("express");
@@ -342,83 +342,83 @@ router.get("/orders/:id", async (req, res, next) => {
 module.exports = router;
 ```
 
-Đây là ví dụ tối giản. Ứng dụng thực tế cần validation `req.params.id`, authentication, authorization, rate limit và error mapping phù hợp. Không nên xem chuỗi `req.params.id` là UUID hợp lệ chỉ vì route đã match.
+This is a minimal example. Real applications need `req.params.id` validation, authentication, authorization, rate limiting, and appropriate error mapping. Do not assume `req.params.id` is a valid UUID merely because the route matched.
 
-### Express cần ranh giới do ứng dụng tự định nghĩa
+### Express Requires Application-Defined Boundaries
 
-Một cấu trúc thường gặp:
+A common layout:
 
 ```text
 src/
-├── routes/          # URL mapping và HTTP handlers
-├── controllers/     # Chuyển HTTP input thành lời gọi use case
-├── application/     # Use case và orchestration
-├── domain/          # Entity, value object, policy
-├── repositories/    # Port hoặc abstraction đọc/ghi
-├── infrastructure/  # DB client, ORM và adapter
-├── validators/      # Schema và input validation
-└── views/            # Template nếu server-rendered
+├── routes/          # URL mapping and HTTP handlers
+├── controllers/     # Convert HTTP input into use case calls
+├── application/     # Use cases and orchestration
+├── domain/          # Entities, value objects, policies
+├── repositories/    # Read/write ports or abstractions
+├── infrastructure/  # DB clients, ORMs, and adapters
+├── validators/      # Schema and input validation
+└── views/            # Templates if server-rendered
 ```
 
-Đây là một lựa chọn, không phải cấu trúc Express bắt buộc. Express linh hoạt nhưng nhóm cần tự thống nhất convention, error flow, dependency wiring và test boundaries.
+This is one option, not a mandatory Express structure. Express offers flexibility, but the team must establish conventions, error flows, dependency wiring, and test boundaries on its own.
 
-## 8. So sánh trách nhiệm giữa các nền tảng
+## 8. Comparing Responsibilities Across Platforms
 
-| Trách nhiệm | Spring MVC | ASP.NET Core MVC | Django | Rails | Express |
+| Responsibility | Spring MVC | ASP.NET Core MVC | Django | Rails | Express |
 |---|---|---|---|---|---|
 | Router/dispatch | DispatcherServlet + HandlerMapping | Middleware + Endpoint Routing | URLconf | Rails Router | Router |
 | Handler | `@Controller` method | Controller action | View function/class | Controller action | Route callback/handler |
-| Input binding | `@PathVariable`, `@RequestParam`, `@ModelAttribute`, `@RequestBody` | Model Binding | Request object, Form | `params`, form helpers | `req.params`, `req.query`, `req.body` qua middleware |
-| Conversion/validation | ConversionService, WebDataBinder, Bean Validation | Model binding, Data Annotations, ModelState | Form/ModelForm, validators | Strong Parameters, Active Model validations | Thường dùng middleware/package riêng |
-| View rendering | ViewResolver, Thymeleaf/JSP | Razor | Django Template | ERB/Haml/Slim | Template engine tích hợp qua adapter |
-| JSON response | Message converters | Formatters/JSON serialization | JsonResponse/DRF nếu dùng | `render json` | `res.json` |
-| Dependency injection | Spring container | Built-in DI container | Có thể dùng cấu trúc/service tự tổ chức hoặc thư viện | Convention/initializer và thư viện | Tự chọn hoặc thư viện |
-| Persistence | Spring Data/JPA/JDBC tùy chọn | EF Core hoặc thư viện khác | Django ORM | Active Record | Không áp đặt ORM |
-| Exception handling | `@ControllerAdvice`, resolver | Exception middleware/filters | Middleware/exception handlers | `rescue_from` và exception handling | Error middleware |
-| Cross-cutting pipeline | Filter, interceptor, AOP | Middleware, filters | Middleware | Middleware/callback | Middleware |
+| Input binding | `@PathVariable`, `@RequestParam`, `@ModelAttribute`, `@RequestBody` | Model Binding | Request object, Forms | `params`, form helpers | `req.params`, `req.query`, `req.body` via middleware |
+| Conversion/validation | ConversionService, WebDataBinder, Bean Validation | Model binding, Data Annotations, ModelState | Form/ModelForm, validators | Strong Parameters, Active Model validations | Typically separate middleware/packages |
+| View rendering | ViewResolver, Thymeleaf/JSP | Razor | Django Template | ERB/Haml/Slim | Integrated template engine via adapter |
+| JSON response | Message converters | Formatters/JSON serialization | JsonResponse/DRF if used | `render json` | `res.json` |
+| Dependency injection | Spring container | Built-in DI container | Self-organized structure/services or libraries | Conventions/initializers and libraries | Self-chosen or libraries |
+| Persistence | Optional Spring Data/JPA/JDBC | EF Core or other libraries | Django ORM | Active Record | No ORM imposed |
+| Exception handling | `@ControllerAdvice`, resolvers | Exception middleware/filters | Middleware/exception handlers | `rescue_from` and exception handling | Error middleware |
+| Cross-cutting pipeline | Filters, interceptors, AOP | Middleware, filters | Middleware | Middleware/callbacks | Middleware |
 
-Bảng này mô tả cơ chế phổ biến, không phải danh sách đầy đủ. Các framework cho phép thay thế hoặc mở rộng thành phần; phiên bản, package và cấu hình có thể làm khác biệt hành vi.
+This table describes common mechanisms rather than an exhaustive list. Frameworks allow replacing or extending components; versions, packages, and configuration can alter behavior.
 
-## 9. Framework không tự quyết định ranh giới Model
+## 9. Frameworks Do Not Decide Model Boundaries
 
-Từ “Model” có thể chỉ nhiều loại object:
+The word "Model" can refer to multiple kinds of objects:
 
-| Loại | Mục đích | Ví dụ |
+| Type | Purpose | Example |
 |---|---|---|
-| Domain Model | Trạng thái, hành vi và bất biến nghiệp vụ | `Order`, `Money` |
-| Persistence Model | Ánh xạ bảng/record và quan hệ lưu trữ | JPA entity, Django model, Rails Active Record |
-| Request/Form Model | Nhận dữ liệu từ client | `CreateOrderRequest`, Django Form |
-| Response DTO | Hợp đồng dữ liệu trả về API | `OrderResponse` |
-| ViewModel/Presentation Model | Dữ liệu dành cho một màn hình | `OrderDetailViewModel` |
-| Framework View Model | Container dữ liệu render | Spring `Model`, Razor view model convention |
+| Domain Model | Business state, behavior, and invariants | `Order`, `Money` |
+| Persistence Model | Maps database tables/records and storage relationships | JPA entity, Django model, Rails Active Record |
+| Request/Form Model | Receives data from clients | `CreateOrderRequest`, Django Form |
+| Response DTO | API return data contract | `OrderResponse` |
+| ViewModel/Presentation Model | Data tailored for a single screen | `OrderDetailViewModel` |
+| Framework View Model | Rendering data container | Spring `Model`, Razor view model convention |
 
-Ở ứng dụng nhỏ, một class có thể kiêm nhiều vai trò nếu các yêu cầu thay đổi vẫn tương đồng. Khi input, persistence và nghiệp vụ có vòng đời khác nhau, việc dùng một object cho tất cả dễ tạo coupling và mass assignment.
+In small applications, one class may wear multiple hats if change drivers remain aligned. When input, persistence, and business logic have distinct lifecycles, sharing one object for everything easily breeds coupling and mass assignment risks.
 
-### Câu hỏi cần tự trả lời
+### Questions You Must Answer
 
-- Client được phép gửi những trường nào?
-- Trường nào do server tự xác định như owner, role, price hoặc status?
-- Dữ liệu nào cần validation cú pháp và dữ liệu nào cần quy tắc nghiệp vụ?
-- View cần dữ liệu nào và có cần che bớt trường theo quyền không?
-- ORM entity có thể được serialize trực tiếp mà không lộ quan hệ không?
-- Khi schema database đổi, API contract và Domain Model có phải đổi cùng lúc không?
+- Which fields are clients permitted to submit?
+- Which fields are server-determined, such as owner, role, price, or status?
+- Which data needs syntactic validation versus business rules?
+- Which data does the View need, and should fields be hidden based on permissions?
+- Can an ORM entity be serialized directly without exposing relationships?
+- When the database schema changes, must the API contract and Domain Model change simultaneously?
 
-Framework có thể bind vào class được chỉ định, nhưng nhóm phải chọn class đúng và giới hạn các trường được phép cập nhật.
+Frameworks can bind into any designated class, yet the team must select the right class and restrict updatable fields.
 
-## 10. Framework không tự tạo Application Layer
+## 10. Frameworks Do Not Create an Application Layer Automatically
 
-Nhiều framework cho phép gọi repository hoặc ORM trực tiếp từ Controller/View function. Điều đó thuận tiện cho CRUD đơn giản, nhưng không có nghĩa mọi logic nên nằm tại handler.
+Many frameworks permit calling repositories or ORMs directly from Controllers/View functions. That is convenient for simple CRUD, yet it does not mean all logic belongs inside handlers.
 
-Một Application Service/use case có thể:
+An Application Service/use case can:
 
-- Điều phối nhiều thao tác domain/repository.
-- Kiểm tra quyền theo ngữ cảnh nghiệp vụ.
-- Quản lý transaction boundary.
-- Gọi dịch vụ ngoài theo một workflow.
-- Chuyển kết quả thành một kết quả ứng dụng có ý nghĩa.
-- Bảo đảm cùng một use case có thể được gọi từ web, API, batch hoặc message handler.
+- Coordinate multiple domain/repository operations.
+- Check permissions in business context.
+- Manage transaction boundaries.
+- Call external services as part of a workflow.
+- Translate outcomes into a meaningful application result.
+- Ensure the same use case can be invoked from web, API, batch jobs, or message handlers.
 
-Ví dụ:
+Example:
 
 ```java
 @Service
@@ -439,15 +439,15 @@ class ConfirmOrderService implements ConfirmOrderUseCase {
 }
 ```
 
-Framework quản lý dependency và transaction integration thông qua annotation/cấu hình. Nhóm vẫn phải quyết định use case cần làm gì, policy nào được áp dụng và transaction bao trùm những thao tác nào.
+The framework manages dependency wiring and transaction integration via annotations/configuration. The team still decides what the use case does, which policies apply, and which operations fall inside the transaction.
 
-Không phải mọi endpoint đều cần một lớp service chỉ chuyển tiếp lời gọi. Hãy tạo application boundary khi nó gom một hành động có ý nghĩa, bảo vệ quy tắc hoặc cho phép nhiều adapter dùng chung.
+Not every endpoint needs a service class that merely forwards calls. Introduce an application boundary when it groups a meaningful action, protects rules, or enables sharing across multiple adapters.
 
-## 11. Data binding không thay thế validation và authorization
+## 11. Data Binding Does Not Replace Validation and Authorization
 
-Model binding giúp chuyển dữ liệu request thành object. Nó không chứng minh dữ liệu hợp lệ về nghiệp vụ và cũng không chứng minh người gửi có quyền thay đổi đối tượng.
+Model binding converts request data into objects. It proves neither that data is valid for business purposes nor that the sender has permission to modify the target object.
 
-Ví dụ request:
+Example request:
 
 ```json
 {
@@ -458,196 +458,196 @@ Ví dụ request:
 }
 ```
 
-Nếu use case chỉ cho phép sửa tên và email, request DTO nên chỉ có hai trường đó. Server phải lấy actor và owner từ ngữ cảnh xác thực hoặc dữ liệu có thẩm quyền, rồi kiểm tra quyền trước khi ghi.
+If the use case only allows editing name and email, the request DTO should expose only those two fields. The server must obtain the actor and owner from the authenticated context or authoritative data, then check permissions before writing.
 
-| Kiểm tra | Câu hỏi | Vị trí thường gặp |
+| Check | Question | Common Location |
 |---|---|---|
-| Binding/conversion | Chuỗi có chuyển thành UUID/int/date không? | Web framework/converter |
-| Input validation | Trường có rỗng hoặc vượt giới hạn không? | Form Object/Request DTO validator |
-| Business rule | Đơn có ở trạng thái cho phép sửa không? | Application/domain |
-| Authorization | Người dùng hiện tại có quyền sửa đơn này không? | Security policy/application service |
-| Persistence constraint | Dữ liệu có vi phạm unique/FK/check constraint không? | Database và data layer |
+| Binding/conversion | Can the string convert to UUID/int/date? | Web framework/converter |
+| Input validation | Is the field blank or out of range? | Form Object/Request DTO validator |
+| Business rule | Is the order in a state permitting edits? | Application/domain |
+| Authorization | Is the current user permitted to modify this order? | Security policy/application service |
+| Persistence constraint | Does the data violate unique/FK/check constraints? | Database and data layer |
 
-Không nên coi annotation validation hoặc strong parameters là cơ chế authorization. Chúng giải quyết các câu hỏi khác nhau.
+Do not treat validation annotations or strong parameters as authorization mechanisms. They answer different questions.
 
-## 12. Authentication, authorization và middleware/filter
+## 12. Authentication, Authorization, and Middleware/Filters
 
-Framework thường cung cấp pipeline để thực thi các mối quan tâm xuyên suốt. Nhưng nhóm cần xác định chính sách và vị trí kiểm tra.
+Frameworks generally offer pipelines for cross-cutting concerns. Yet the team must define policies and enforcement points.
 
-- Authentication xác định danh tính người gửi.
-- Authorization xác định danh tính đó có được thực hiện hành động hay truy cập tài nguyên không.
-- CSRF protection bảo vệ các request thay đổi trạng thái trong mô hình xác thực dựa trên cookie khi phù hợp.
-- Rate limiting giới hạn tần suất request.
-- Logging/tracing ghi nhận luồng request và mã tham chiếu.
-- Input size limits và upload policy bảo vệ tài nguyên.
+- Authentication establishes the sender's identity.
+- Authorization determines whether that identity may perform an action or access a resource.
+- CSRF protection guards state-changing requests under cookie-based authentication where applicable.
+- Rate limiting throttles request frequency.
+- Logging/tracing records request flows and correlation IDs.
+- Input size limits and upload policies protect system resources.
 
-Middleware/filter/interceptor phù hợp với chính sách xuyên suốt hoặc kiểm tra giao thức. Quyền theo tài nguyên cụ thể thường cần dữ liệu nghiệp vụ và nên được kiểm tra trong application/domain policy. Ví dụ, filter có thể xác minh người dùng đã đăng nhập; use case vẫn phải xác minh người đó có quyền phê duyệt đúng đơn hàng.
+Middleware/filters/interceptors fit cross-cutting policies or protocol checks. Resource-specific permissions often require business data and should be verified in application/domain policies. For example, a filter may confirm the user is logged in; the use case must still confirm that user is permitted to approve that specific order.
 
-Không nên chỉ ẩn nút trong View rồi cho rằng người dùng không thể gọi endpoint. Mọi thao tác có tác động phải được kiểm tra quyền ở server.
+Never hide a button in the View and assume users cannot hit the endpoint. Every state-changing operation must enforce authorization on the server.
 
-## 13. Exception handling và hợp đồng lỗi
+## 13. Exception Handling and Error Contracts
 
-Các nền tảng đều có cách tập trung xử lý exception, nhưng nhóm phải định nghĩa mapping từ lỗi ứng dụng sang HTTP response.
+Platforms all provide ways to centralize exception handling, yet teams must define the mapping from application errors to HTTP responses.
 
-| Loại lỗi | Response thường dùng | Nội dung cần có |
+| Error Type | Typical Response | Required Content |
 |---|---|---|
-| Binding/conversion | 400 | Mã lỗi và trường không hợp lệ |
-| Validation | 400 hoặc 422 theo hợp đồng | Lỗi theo field, hướng sửa |
-| Chưa xác thực | 401 hoặc redirect login | Hướng đăng nhập lại |
-| Không đủ quyền | 403 hoặc 404 theo chính sách | Thông tin an toàn, không tiết lộ quá mức |
-| Không tìm thấy | 404 | Mã lỗi ổn định và hành động tiếp theo |
-| Xung đột trạng thái | 409 | Hướng tải bản mới hoặc xử lý xung đột |
-| Lỗi ngoài dự kiến | 500 | Thông báo chung và correlation/reference ID |
+| Binding/conversion | 400 | Error code and invalid field |
+| Validation | 400 or 422 per contract | Per-field errors and guidance to fix |
+| Unauthenticated | 401 or login redirect | Re-authentication guidance |
+| Insufficient permission | 403 or 404 per policy | Safe information, avoiding over-disclosure |
+| Not found | 404 | Stable error code and next action |
+| State conflict | 409 | Guidance to reload latest version or resolve conflict |
+| Unexpected error | 500 | Generic message and correlation/reference ID |
 
-Spring có `@ControllerAdvice`; ASP.NET Core có exception-handling middleware và filters; Django có middleware và custom error handlers; Rails có `rescue_from`; Express dùng error-handling middleware. Dù cơ chế khác nhau, response cần nhất quán và không lộ stack trace, SQL hoặc bí mật.
+Spring provides `@ControllerAdvice`; ASP.NET Core provides exception-handling middleware and filters; Django provides middleware and custom error handlers; Rails provides `rescue_from`; Express uses error-handling middleware. Regardless of mechanism, responses must be consistent and must never leak stack traces, SQL, or secrets.
 
-## 14. Template, ViewModel và response serialization
+## 14. Templates, ViewModels, and Response Serialization
 
-Framework có thể cung cấp template engine hoặc JSON serializer, nhưng ứng dụng vẫn quyết định dữ liệu nào được đưa vào View.
+Frameworks provide template engines or JSON serializers, yet the application still decides what data enters the View.
 
-### Server-rendered View
+### Server-Rendered Views
 
-Controller hoặc view function chuẩn bị ViewModel/context rồi gọi template. Template nên tập trung trình bày:
+The Controller or view function prepares a ViewModel/context and invokes a template. Templates should focus on presentation:
 
 ```html
 <h1 th:text="${order.reference}">ORD-42</h1>
-<p th:text="${order.statusLabel}">Đang xử lý</p>
+<p th:text="${order.statusLabel}">Processing</p>
 ```
 
-View không nên tự truy vấn database hoặc tính quy tắc nghiệp vụ. Dữ liệu cần thiết nên được chuẩn bị trước khi render để tránh lazy loading và truy vấn dư thừa.
+Views should not query the database or compute business rules themselves. Required data should be prepared ahead of rendering to prevent lazy loading and redundant queries.
 
-### JSON response
+### JSON Responses
 
-Serializer chuyển object thành representation. Nếu trả thẳng ORM entity, có thể gặp vòng tham chiếu, lazy loading, lộ field nội bộ hoặc phá vỡ API contract khi schema persistence thay đổi. Response DTO giúp kiểm soát trường công khai và giữ hợp đồng API ổn định hơn.
+Serializers transform objects into representations. Returning raw ORM entities risks circular references, lazy loading issues, exposing internal fields, or breaking API contracts when persistence schemas change. Response DTOs control public fields and keep API contracts stable.
 
-### Data formatting
+### Data Formatting
 
-Định dạng tiền tệ, ngày giờ và nhãn dịch có thể nằm trong presentation mapper/formatter. Domain nên giữ giá trị có ý nghĩa như `Money` hoặc `Instant`; ViewModel có thể chứa `"1.250.000 ₫"` hoặc chuỗi ngày theo locale nếu đó là nhu cầu của giao diện.
+Currency, date/time, and translated label formatting can live in presentation mappers/formatters. The domain should hold meaningful values such as `Money` or `Instant`; ViewModels can hold `"1.250.000 ₫"` or locale-formatted date strings when required by the UI.
 
-## 15. State và vòng đời request
+## 15. State and Request Lifecycle
 
-Framework thường cung cấp session, cookie, flash message hoặc client state integration. Nhóm phải xác định state nào thuộc URL, request, session, browser storage hay database.
+Frameworks commonly supply session, cookie, flash message, or client state integrations. Teams must decide which state belongs in the URL, request, session, browser storage, or database.
 
-| Trạng thái | Nơi thường phù hợp | Lý do |
+| State | Typical Place | Rationale |
 |---|---|---|
-| Filter, sort, pagination có thể chia sẻ | URL query | Bookmark, refresh và Back/Forward |
-| Form vừa submit bị validation lỗi | Request/Form Object và ViewModel | Giữ dữ liệu hợp lệ trong lần render lỗi |
-| Thông báo sau redirect | Flash attribute/session ngắn hạn | Chỉ cần hiển thị ở request tiếp theo |
-| Wizard ngắn | Session hoặc draft có ID | Giữ dữ liệu qua nhiều request |
-| UI state cục bộ | Component/ViewModel/browser state | Không nhất thiết gửi lên server |
-| Trạng thái đơn hàng | Domain Model/database | Là dữ liệu nghiệp vụ có thẩm quyền |
+| Shareable filter, sort, pagination | URL query | Bookmarking, refreshing, and Back/Forward |
+| Recently submitted form with validation errors | Request/Form Object and ViewModel | Retain valid inputs during error re-render |
+| Post-redirect notice | Flash attribute/short-lived session | Only needed on the very next request |
+| Short wizard | Session or persisted draft with ID | Retain data across multiple requests |
+| Local UI state | Component/ViewModel/browser state | Does not necessarily need server persistence |
+| Order status | Domain Model/database | Authoritative business data |
 
-Đừng dùng session như kho lưu mọi loại dữ liệu hoặc dùng hidden field làm bằng chứng quyền sở hữu. Framework cung cấp cơ chế lưu; ứng dụng xác định vòng đời, phạm vi, expiry và kiểm tra lại khi khôi phục.
+Do not treat the session as a dumping ground for all data or hidden fields as proof of ownership. Frameworks provide storage mechanisms; the application defines lifecycle, scope, expiry, and re-verification upon retrieval.
 
-## 16. Persistence và ORM: framework không thay thế mô hình miền
+## 16. Persistence and ORMs: Frameworks Do Not Replace Domain Modeling
 
-Spring Data JPA, Entity Framework Core, Django ORM và Rails Active Record đều giúp ánh xạ object với database. Chúng có thể cung cấp repository-like API, query builder, migration hoặc change tracking theo cách khác nhau.
+Spring Data JPA, Entity Framework Core, Django ORM, and Rails Active Record all map objects to databases. They vary in offering repository-like APIs, query builders, migrations, or change tracking.
 
-Tuy nhiên:
+However:
 
-- ORM entity là mô hình persistence; nó không nhất thiết là Domain Model phù hợp.
-- Association/relationship không tự xác định aggregate boundary.
-- Lazy/eager loading không tự giải quyết N+1 hoặc nhu cầu dữ liệu của View.
-- Database transaction không tự quyết định một use case cần bao trùm những thao tác nào.
-- Unique/FK/check constraint bảo vệ tính toàn vẹn lưu trữ, nhưng không thay thế policy và hành vi miền.
-- Repository pattern không bắt buộc nếu framework/ORM đã cung cấp abstraction đủ phù hợp; nhưng ranh giới truy cập dữ liệu vẫn cần rõ.
+- An ORM entity is a persistence model; it is not automatically a suitable Domain Model.
+- Associations/relationships do not automatically define aggregate boundaries.
+- Lazy/eager loading does not automatically solve N+1 queries or View data requirements.
+- Database transactions do not decide which operations a use case must span.
+- Unique/FK/check constraints protect storage integrity, yet do not replace domain policies and behavior.
+- The Repository pattern is not mandatory if the framework/ORM already provides an adequate abstraction; however, data access boundaries must remain clear.
 
-Hãy chọn mức trừu tượng theo độ phức tạp và yêu cầu thay đổi. Một CRUD nhỏ có thể dùng ORM trực tiếp qua service; một miền nhiều quy tắc có thể cần Domain Model và repository port riêng.
+Choose abstraction depth according to complexity and change requirements. A small CRUD feature can use an ORM directly through a service; a rule-heavy domain may benefit from separate Domain Models and repository ports.
 
-## 17. Kiểm thử: framework hỗ trợ công cụ, nhóm xác định hợp đồng
+## 17. Testing: Frameworks Provide Tools; Teams Define Contracts
 
-Các nền tảng cung cấp test utilities, nhưng nhóm phải quyết định điều gì cần được kiểm chứng.
+Platforms supply test utilities, yet teams must decide what needs verification.
 
-| Nền tảng | Công cụ thường dùng | Phạm vi phù hợp |
+| Platform | Common Tools | Appropriate Scope |
 |---|---|---|
-| Spring MVC | MockMvc, `@WebMvcTest`, `@SpringBootTest` | Route, binding, validation, filter, exception handler và integration |
-| ASP.NET Core | `WebApplicationFactory`, TestServer, integration test | Routing, model binding, middleware, DI và HTTP contract |
-| Django | Django test client, `TestCase`, `RequestFactory` | URLconf, view, form, middleware và response |
-| Rails | Rails integration/controller tests, request specs | Route, params, validation, callbacks và response |
-| Express | Supertest và test framework Node | Router, middleware, handler và error response |
+| Spring MVC | MockMvc, `@WebMvcTest`, `@SpringBootTest` | Routing, binding, validation, filters, exception handlers, and integration |
+| ASP.NET Core | `WebApplicationFactory`, TestServer, integration tests | Routing, model binding, middleware, DI, and HTTP contracts |
+| Django | Django test client, `TestCase`, `RequestFactory` | URLconf, views, forms, middleware, and responses |
+| Rails | Rails integration/controller tests, request specs | Routes, params, validations, callbacks, and responses |
+| Express | Supertest and Node test frameworks | Routers, middleware, handlers, and error responses |
 
-Các nhóm test cần có:
+Essential test categories:
 
-- Route đúng path/method và route sai.
-- Binding đúng nguồn và conversion sai kiểu.
-- Validation thành công, thất bại và giá trị biên.
-- Request chứa field ngoài hợp đồng không thể thay đổi dữ liệu nội bộ.
-- Authentication, authorization và CSRF theo mô hình ứng dụng.
-- Exception mapping trả status và error body phù hợp.
-- Use case được gọi đúng khi input hợp lệ và không chạy khi request bị từ chối.
-- Persistence và transaction được kiểm thử ở tầng phù hợp.
-- View/response chỉ chứa trường được phép và escape nội dung không tin cậy.
+- Valid path/method routes and invalid routes.
+- Proper source binding and invalid type conversions.
+- Validation success, failure, and boundary values.
+- Requests containing out-of-contract fields cannot mutate internal data.
+- Authentication, authorization, and CSRF per the application model.
+- Exception mapping returning proper statuses and error bodies.
+- Use case is invoked properly on valid input and skipped when rejected.
+- Persistence and transactions are tested at the right layer.
+- Views/responses include only permitted fields and escape untrusted content.
 
-Không nên chỉ test rằng framework khởi động được hoặc route trả 200. Hãy kiểm tra hợp đồng mà client phụ thuộc và các ranh giới bảo vệ dữ liệu.
+Do not stop at testing that the framework boots or a route returns 200. Verify the contracts clients depend on and the boundaries protecting data.
 
-## 18. Chọn framework theo cơ chế có sẵn và ranh giới cần thiết
+## 18. Choosing a Framework by Built-in Mechanisms and Needed Boundaries
 
-Khi đánh giá nền tảng, có thể dùng bảng câu hỏi sau:
+When evaluating a platform, use these questions:
 
-| Câu hỏi | Vì sao quan trọng? |
+| Question | Why It Matters |
 |---|---|
-| Router và request pipeline có phù hợp với số lượng endpoint không? | Quyết định cách tổ chức entry point và cross-cutting concerns |
-| Model binding có kiểm soát nguồn và kiểu dữ liệu không? | Giảm lỗi input và rủi ro mass assignment |
-| Validation có tích hợp với response lỗi không? | Giúp tạo hợp đồng đầu vào nhất quán |
-| DI và cấu hình có hỗ trợ test boundary không? | Giúp thay thế dependency và kiểm thử use case |
-| Template/serializer có đáp ứng kiểu giao diện không? | Ảnh hưởng cách xây dựng View và API response |
-| Security primitives có phù hợp không? | Giảm rủi ro khi cấu hình authentication/authorization |
-| Persistence integration có phù hợp với dữ liệu và transaction không? | Ảnh hưởng mapping, query và consistency |
-| Có công cụ test route/request ở mức phù hợp không? | Giúp bảo vệ hợp đồng HTTP |
-| Hệ sinh thái và convention có dễ duy trì không? | Ảnh hưởng onboarding và vận hành dài hạn |
+| Do the router and request pipeline fit the endpoint count? | Determines entry point structure and cross-cutting concerns |
+| Does model binding control data sources and types? | Reduces input bugs and mass assignment risk |
+| Does validation integrate well with error responses? | Helps produce consistent input contracts |
+| Do DI and configuration support test boundaries? | Makes swapping dependencies and testing use cases easier |
+| Do templates/serializers fit the UI style? | Shapes how Views and API responses are built |
+| Are security primitives suitable? | Reduces configuration risks for authentication/authorization |
+| Does persistence integration fit data and transaction needs? | Affects mapping, querying, and consistency |
+| Are route/request testing tools available at the right level? | Helps safeguard HTTP contracts |
+| Are the ecosystem and conventions sustainable? | Impacts onboarding and long-term operations |
 
-Không nên chọn framework chỉ vì nó có nhiều tính năng. Một framework tối giản có thể phù hợp nếu nhóm muốn tự định nghĩa ranh giới; một framework tích hợp nhiều cơ chế có thể tăng tốc nhưng cần hiểu rõ convention và lifecycle của nó.
+Do not pick a framework simply because it has the most features. A minimalist framework fits teams wanting to define their own boundaries; a batteries-included framework accelerates delivery yet requires understanding its conventions and lifecycle thoroughly.
 
-## 19. Quy trình ánh xạ một yêu cầu vào nền tảng
+## 19. Process for Mapping a Requirement onto a Platform
 
-Khi triển khai một chức năng MVC, hãy đi theo trình tự:
+When implementing an MVC feature, proceed in sequence:
 
-1. **Xác định hành động người dùng:** xem, tạo, cập nhật, xóa hay thực hiện workflow nào?
-2. **Thiết kế hợp đồng HTTP:** path, method, query, header, content type và response.
-3. **Chọn handler mechanism:** Controller/action/view function/route callback theo framework.
-4. **Chọn input model:** Form Object, Request DTO hoặc command; chỉ nhận trường được phép.
-5. **Định nghĩa binding và validation:** conversion, field constraints, nested validation và lỗi.
-6. **Xác định use case:** application service nào điều phối hành động?
-7. **Đặt quy tắc miền:** entity, value object hoặc policy nào bảo vệ bất biến?
-8. **Xác định persistence boundary:** repository/ORM/DAO nào đọc ghi và transaction nằm ở đâu?
-9. **Chuẩn bị output model:** ViewModel/Response DTO chứa đúng trường cần trình bày.
-10. **Chọn error mapping và security:** status, authentication, authorization, CSRF và log.
-11. **Viết test theo ranh giới:** route, binding, validation, use case, persistence và response.
+1. **Identify the user action:** view, create, update, delete, or execute which workflow?
+2. **Design the HTTP contract:** path, method, query, headers, content type, and response.
+3. **Choose the handler mechanism:** Controller/action/view function/route callback per framework.
+4. **Select the input model:** Form Object, Request DTO, or command; accept only permitted fields.
+5. **Define binding and validation:** conversions, field constraints, nested validation, and errors.
+6. **Identify the use case:** which application service orchestrates the action?
+7. **Place domain rules:** which entity, value object, or policy protects invariants?
+8. **Define persistence boundaries:** which repository/ORM/DAO reads/writes data and where transactions sit?
+9. **Prepare the output model:** ViewModel/Response DTO containing strictly the fields to present.
+10. **Choose error mapping and security:** status codes, authentication, authorization, CSRF, and logging.
+11. **Write tests by boundary:** routing, binding, validation, use case, persistence, and response.
 
-Framework có thể tự động hóa nhiều bước, nhưng việc xác định đúng hợp đồng và trách nhiệm vẫn cần thực hiện trước khi dựa vào annotation hoặc convention.
+Frameworks can automate many steps, yet defining accurate contracts and responsibilities must come before relying on annotations or conventions.
 
-## 20. Những hiểu lầm thường gặp
+## 20. Common Misconceptions
 
-### Framework có MVC nên kiến trúc đã tự tốt
+### Having an MVC Framework Means the Architecture Is Automatically Clean
 
-Framework cung cấp cấu trúc mặc định, nhưng Controller vẫn có thể chứa toàn bộ SQL và nghiệp vụ; Model vẫn có thể nhận mọi trường client; View vẫn có thể truy vấn database. Cần thiết kế ranh giới cụ thể.
+Frameworks supply default structure, yet a Controller can still hold all SQL and business logic; a Model can still accept arbitrary client fields; a View can still query the database. Explicit boundaries must still be designed.
 
-### ORM entity chính là Domain Model trong mọi trường hợp
+### An ORM Entity Is Always the Domain Model
 
-Một entity có thể vừa là persistence model vừa là domain model ở dự án nhỏ. Nhưng khi lifecycle, quy tắc và schema thay đổi khác nhau, việc tách vai trò có thể cần thiết.
+An entity can serve as both persistence model and domain model in small projects. When lifecycles, rules, and schemas diverge, separating those roles becomes necessary.
 
-### Model binding đồng nghĩa dữ liệu hợp lệ
+### Model Binding Means Data Is Valid
 
-Bind thành công chỉ có nghĩa framework đã chuyển dữ liệu vào tham số/object. Nó không chứng minh business rule hoặc authorization đã đạt.
+Successful binding only means the framework transferred data into parameters/objects. It does not prove business rules or authorization succeeded.
 
-### Middleware/filter có thể thay mọi kiểm tra quyền
+### Middleware/Filters Can Replace All Permission Checks
 
-Middleware phù hợp với authentication và chính sách chung. Quyền trên một tài nguyên cụ thể thường cần use case và dữ liệu nghiệp vụ.
+Middleware fits authentication and global policies. Resource-specific permissions usually require use cases and business data.
 
-### Có Dependency Injection nghĩa là đã có layered architecture
+### Having Dependency Injection Means Having Layered Architecture
 
-DI giúp tạo và kết nối object. Nó không tự ngăn Controller phụ thuộc trực tiếp database hoặc Domain Model phụ thuộc HTTP.
+DI constructs and wires objects. It does not automatically prevent Controllers from depending directly on databases or Domain Models from depending on HTTP.
 
-### Có repository nghĩa là persistence đã được tách hoàn toàn
+### Having a Repository Means Persistence Is Completely Decoupled
 
-Repository chỉ tạo abstraction nếu hợp đồng và dependency được đặt đúng. Nếu interface chỉ bọc một lời gọi ORM mà không tạo lợi ích, có thể không cần thêm lớp.
+Repositories create meaningful abstractions only when contracts and dependencies are placed properly. If an interface merely wraps a single ORM call with no benefit, an extra layer may be unnecessary.
 
-### Framework xử lý exception là đủ
+### Framework Exception Handling Is Enough
 
-Exception handler cung cấp điểm ánh xạ lỗi. Nhóm vẫn phải định nghĩa error code, status, thông điệp, logging và chính sách không tiết lộ dữ liệu.
+Exception handlers provide an error-mapping hook. The team must still define error codes, statuses, messages, logging, and non-disclosure policies.
 
-## Kết luận
+## Conclusion
 
-Spring MVC, ASP.NET Core MVC, Django, Rails và Express đều cung cấp các cơ chế giúp tiếp nhận request, định tuyến, bind dữ liệu và tạo response, nhưng mức độ tích hợp và tên gọi khác nhau. Spring MVC có `DispatcherServlet` và handler mapping; ASP.NET Core có middleware/endpoint routing và model binding; Django dùng URLconf, View function/class và Template theo cách gọi MTV; Rails dựa nhiều vào convention MVC và Active Record; Express cung cấp router/middleware tối giản để nhóm tự chọn nhiều thành phần.
+Spring MVC, ASP.NET Core MVC, Django, Rails, and Express all provide mechanisms for receiving requests, routing, binding data, and producing responses, though integration depth and terminology vary. Spring MVC has `DispatcherServlet` and handler mappings; ASP.NET Core has middleware/endpoint routing and model binding; Django uses URLconf, View functions/classes, and Templates under MTV; Rails leans heavily on MVC conventions and Active Record; Express offers minimalist routing and middleware leaving many choices to the team.
 
-Framework đảm nhận plumbing và cung cấp extension points. Nhóm phát triển phải xác định Request DTO, ViewModel, use case, Domain Model, repository boundary, transaction, authorization, state lifecycle và hợp đồng lỗi. Khi phân biệt rõ cơ chế nền tảng với quyết định kiến trúc và quy tắc sản phẩm, ứng dụng có thể tận dụng framework mà vẫn giữ được ranh giới dễ kiểm thử, bảo trì và thay đổi.
+Frameworks handle plumbing and expose extension points. The development team must define Request DTOs, ViewModels, use cases, Domain Models, repository boundaries, transactions, authorization, state lifecycles, and error contracts. By clearly separating platform mechanisms from architectural decisions and product rules, applications can leverage their framework while preserving boundaries that remain testable, maintainable, and adaptable.

@@ -1,59 +1,59 @@
-# Quản lý chứng chỉ và tự động hóa gia hạn trên Alibaba Cloud
+# Certificate Management and Renewal Automation on Alibaba Cloud
 
-## 1. Vì sao chứng chỉ là một phần của vận hành bảo mật?
+## 1. Why Are Certificates Part of Security Operations?
 
-Ứng dụng sử dụng HTTPS cần chứng chỉ TLS còn hiệu lực, khớp với hostname và được cấp bởi chuỗi chứng thực mà client tin cậy. Nếu chứng chỉ hết hạn, sai tên miền hoặc bị triển khai thiếu chuỗi CA trung gian, trình duyệt và các thư viện HTTP có thể từ chối kết nối. Nếu khóa riêng bị lộ, kẻ tấn công có thể giả mạo điểm cuối trong một số điều kiện, và nhóm vận hành phải thực hiện thu hồi, thay khóa và triển khai lại.
+Applications using HTTPS require a valid TLS certificate that matches the hostname and is issued by a trust chain accepted by clients. If a certificate expires, has a domain mismatch, or is deployed without its intermediate CA chain, browsers and HTTP libraries may reject connections. If a private key is compromised, attackers may impersonate the endpoint under certain conditions, forcing operations teams to revoke, re-key, and redeploy.
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, người học xây dựng và vận hành ứng dụng trên Alibaba Cloud từ quản lý tài khoản, RAM, VPC, ECS, OSS, cơ sở dữ liệu tới ACK, serverless và tích hợp sự kiện. Bài này thuộc chương **Bảo vệ dữ liệu và bí mật**, tập trung vào quản lý vòng đời chứng chỉ cho các điểm kết thúc TLS trên **ECS, ALB/SLB, CDN, WAF, API Gateway và ACK**, với sự hỗ trợ của **Certificate Management Service** khi khả dụng.
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners build and operate applications on Alibaba Cloud spanning account management, RAM, VPC, ECS, OSS, databases, ACK, serverless, and event integration. This lesson belongs to the **Data and Secrets Protection** chapter and focuses on certificate lifecycle management for TLS endpoints across **ECS, ALB/SLB, CDN, WAF, API Gateway, and ACK**, supported by **Certificate Management Service** where available.
 
-Chứng chỉ HTTPS có thể thay đổi mà không cần thay đổi mã nguồn ứng dụng, nhưng việc cấp mới, xác minh sở hữu tên miền, cập nhật chứng chỉ trên từng điểm kết thúc và xác nhận khách hàng đang nhận đúng chứng chỉ phải được vận hành như một quy trình thống nhất.
+HTTPS certificates can be rotated without changing application source code, yet issuing new certs, proving domain ownership, updating certs across every termination point, and confirming clients actually receive the right cert must be operated as one unified workflow.
 
-**Kết quả học tập:**
+**Learning outcomes:**
 
-1. Phân biệt chứng chỉ, khóa riêng, CSR, CA, chuỗi chứng thực, SAN và nơi TLS thực sự kết thúc.
-2. Thiết kế inventory và giám sát hạn dùng cho nhiều tên miền và nhiều dịch vụ Alibaba Cloud.
-3. Phân biệt **gia hạn thuê bao**, **xin cấp lại chứng chỉ** và **tự động triển khai** trong Certificate Management Service.
-4. Chọn giải pháp phù hợp cho ALB/CDN/WAF/ECS và ACK; nhận diện các điểm dễ đứt chuỗi tự động hóa.
-5. Xây dựng runbook kiểm thử, rollover, rollback, thu hồi khóa và cảnh báo trước khi chứng chỉ hết hạn.
+1. Distinguish certificates, private keys, CSRs, CAs, trust chains, SANs, and where TLS actually terminates.
+2. Design an inventory and expiry monitoring across multiple domains and Alibaba Cloud services.
+3. Distinguish **subscription renewal**, **certificate re-issuance**, and **automated deployment** in Certificate Management Service.
+4. Select appropriate solutions for ALB/CDN/WAF/ECS and ACK; identify common points where automation breaks.
+5. Build runbooks for testing, rollover, rollback, key revocation, and pre-expiry alerting.
 
-## 2. Nền tảng TLS và thành phần của chứng chỉ
+## 2. TLS Foundations and Certificate Components
 
-### 2.1. Chứng chỉ, khóa riêng, CA và CSR
+### 2.1. Certificates, Private Keys, CAs, and CSRs
 
-| Thành phần | Vai trò | Cách bảo vệ |
+| Component | Role | How to Protect |
 | --- | --- | --- |
-| **Private key** | Chứng minh danh tính máy chủ trong quá trình TLS theo cơ chế xác thực của giao thức | Không đưa vào Git, log, ảnh chụp hoặc máy cá nhân không kiểm soát; hạn chế quyền đọc |
-| **Public key** | Khóa công khai tương ứng với khóa riêng | Có thể được đưa vào chứng chỉ |
-| **Certificate (X.509)** | Ràng buộc public key với tên miền/chủ thể, thời hạn và đơn vị cấp | Theo dõi issuer, serial, fingerprint, SAN và ngày hết hạn |
-| **CSR** | Yêu cầu cấp chứng chỉ chứa public key và thông tin chủ thể; được ký bằng private key tương ứng | Không chứa private key, nhưng quy trình tạo CSR phải bảo vệ private key |
-| **CA** | Đơn vị cấp và ký chứng chỉ dựa trên quy trình xác minh | Chỉ tin cậy các CA phù hợp với loại môi trường |
-| **Intermediate certificate** | Mắt xích giữa server certificate và root CA | Triển khai đủ intermediate chain theo yêu cầu |
-| **Root CA** | Gốc tin cậy thường có trong trust store của client | Quản lý trust store và vòng đời riêng |
+| **Private key** | Proves server identity during TLS per protocol authentication mechanisms | Never place in Git, logs, screenshots, or unmanaged laptops; restrict read permissions |
+| **Public key** | Public counterpart matching the private key | Can be embedded in the certificate |
+| **Certificate (X.509)** | Binds public key to domain/subject, validity period, and issuer | Track issuer, serial, fingerprint, SAN, and expiration date |
+| **CSR** | Certificate signing request holding public key and subject info, signed by matching private key | Contains no private key, yet CSR generation must protect the private key |
+| **CA** | Authority issuing and signing certificates after verification | Trust only CAs suited to each environment |
+| **Intermediate certificate** | Link between the server certificate and root CA | Deploy the complete intermediate chain as required |
+| **Root CA** | Trust root typically bundled in client truststores | Manage truststores and lifecycles separately |
 
-Ví dụ một luồng xác thực phổ biến:
+Example of a common validation flow:
 
 ~~~mermaid
 flowchart LR
-    K["Tạo key pair"] --> C["Tạo CSR"]
-    C --> V["CA xác minh domain / tổ chức"]
-    V --> I["CA cấp certificate"]
-    I --> D["Triển khai certificate + private key\nvà intermediate chain"]
-    D --> T["Client thực hiện TLS handshake"]
-    T --> S["Kiểm tra SAN, trust chain,\nthời gian và chính sách TLS"]
+    K["Generate key pair"] --> C["Create CSR"]
+    C --> V["CA verifies domain / organization"]
+    V --> I["CA issues certificate"]
+    I --> D["Deploy certificate + private key\nand intermediate chain"]
+    D --> T["Client performs TLS handshake"]
+    T --> S["Check SAN, trust chain,\nvalidity, and TLS policy"]
 ~~~
 
-Trong TLS hiện đại, chứng chỉ máy chủ dùng để **xác thực danh tính**, còn các khóa phiên bảo mật được thiết lập trong handshake. Không nên hiểu rằng toàn bộ dữ liệu HTTPS luôn được mã hóa trực tiếp bằng khóa riêng trong chứng chỉ.
+In modern TLS, the server certificate **authenticates identity**, while session encryption keys are negotiated during the handshake. Do not assume all HTTPS payload data is always encrypted directly with the certificate's private key.
 
-### 2.2. Những trường quan trọng cần kiểm tra
+### 2.2. Critical Fields to Inspect
 
-- **Subject Alternative Name (SAN):** các hostname được chứng chỉ bảo vệ; client hiện đại dựa vào SAN khi xác minh tên máy chủ.
-- **Not Before / Not After:** khoảng hiệu lực của chứng chỉ; kiểm tra thời gian hệ thống và sai lệch đồng hồ.
-- **Issuer và chain:** CA cấp và chuỗi chứng thực liên quan; certificate tự ký không tự động được client công khai tin cậy.
-- **Extended Key Usage / Key Usage:** vai trò cho phép của chứng chỉ, chẳng hạn xác thực máy chủ TLS.
-- **Serial number và fingerprint:** hỗ trợ kiểm kê, xác nhận chứng chỉ đang phục vụ và điều tra.
-- **Thuật toán khóa/chữ ký:** phải phù hợp với các client và chính sách bảo mật đang dùng.
+- **Subject Alternative Name (SAN):** hostnames covered by the certificate; modern clients rely on SAN for hostname verification.
+- **Not Before / Not After:** certificate validity window; verify system clocks and clock skew.
+- **Issuer and chain:** issuing CA and trust chain; self-signed certificates are not automatically trusted by public clients.
+- **Extended Key Usage / Key Usage:** permitted certificate roles, such as TLS server authentication.
+- **Serial number and fingerprint:** aid inventory tracking, confirming live served certs, and investigations.
+- **Key/signature algorithms:** must match supported clients and active security policies.
 
-Lệnh kiểm tra file chứng chỉ PEM **chỉ đọc** trên máy có OpenSSL:
+**Read-only** OpenSSL command to inspect a PEM certificate file:
 
 ~~~bash
 openssl x509 -in server.crt -noout \
@@ -61,193 +61,193 @@ openssl x509 -in server.crt -noout \
   -ext subjectAltName
 ~~~
 
-Ví dụ này không đọc private key. Khi dùng certificate dạng PEM, cần chắc chắn file thực sự chứa certificate và có định dạng mà OpenSSL hỗ trợ.
+This command does not read the private key. With PEM files, confirm the file actually contains a certificate in an OpenSSL-supported format.
 
-### 2.3. Chứng chỉ công khai, nội bộ và wildcard
+### 2.3. Public, Internal, and Wildcard Certificates
 
-| Loại | Phù hợp | Lưu ý |
+| Type | Suitable For | Notes |
 | --- | --- | --- |
-| Chứng chỉ TLS công khai | Domain phục vụ browser/mobile/đối tác qua Internet | Phải xác minh sở hữu domain, tuân thủ yêu cầu CA và thời hạn chứng chỉ |
-| Chứng chỉ private CA | mTLS, dịch vụ nội bộ hoặc thiết bị đã quản lý trust store | Client phải được cấp và tin cậy root/intermediate CA nội bộ |
-| Wildcard (ví dụ *.example.com) | Nhiều subdomain cùng cấp | Không tự bao phủ domain gốc example.com hoặc subdomain nhiều cấp |
-| SAN đa tên miền | Một điểm kết thúc phục vụ nhiều hostname được liệt kê | Tăng phạm vi ảnh hưởng nếu private key bị lộ; theo dõi từng SAN |
+| Public TLS certificate | Domains serving browsers/mobile/partners over the Internet | Requires domain ownership validation, CA compliance, and adherence to validity limits |
+| Private CA certificate | mTLS, internal services, or managed-truststore devices | Clients must receive and trust the internal root/intermediate CA |
+| Wildcard (e.g., `*.example.com`) | Multiple single-level subdomains | Does not cover apex `example.com` or multi-level subdomains |
+| Multi-domain SAN | One termination point serving multiple listed hostnames | Increases blast radius if private key leaks; track every SAN |
 
-Với wildcard, **DNS-01** là phương thức xác minh phổ biến trong ACME; HTTP-01 không hỗ trợ wildcard trong quy trình ACME chuẩn. Chọn loại chứng chỉ dựa trên tên miền cần phục vụ và mô hình triển khai, không dùng wildcard cho mọi dịch vụ chỉ để giảm số lượng certificate nếu không có nhu cầu thực.
+For wildcards, **DNS-01** is the common ACME validation method; standard ACME HTTP-01 does not support wildcards. Choose certificate types based on actual hostnames and deployment topology rather than using wildcards everywhere just to reduce certificate counts.
 
-## 3. TLS kết thúc ở đâu trong kiến trúc Alibaba Cloud?
+## 3. Where Does TLS Terminate in Alibaba Cloud Architectures?
 
-Một ứng dụng có thể có nhiều điểm kết thúc TLS, mỗi điểm cần có chứng chỉ phù hợp.
+An application may have multiple TLS termination points, each requiring an appropriate certificate.
 
 ~~~mermaid
 flowchart LR
-    U["Browser / API client"] -->|HTTPS 1| CDN["CDN hoặc WAF"]
+    U["Browser / API client"] -->|HTTPS 1| CDN["CDN or WAF"]
     CDN -->|HTTPS 2| ALB["ALB / HTTPS listener"]
-    ALB -->|HTTPS 3 nếu cấu hình| APP["Ứng dụng ECS / ACK"]
-    APP --> DB["Dịch vụ nội bộ"]
-    CMS["Certificate Management Service"] -. "Cấp và quản lý chứng chỉ" .-> CDN
-    CMS -. "Cấp và quản lý chứng chỉ" .-> ALB
-    CMS -. "Cấp / phân phối tùy cơ chế" .-> APP
+    ALB -->|HTTPS 3 if configured| APP["ECS / ACK App"]
+    APP --> DB["Internal services"]
+    CMS["Certificate Management Service"] -. "Issue and manage certs" .-> CDN
+    CMS -. "Issue and manage certs" .-> ALB
+    CMS -. "Issue / distribute per mechanism" .-> APP
 ~~~
 
-Trong thực tế, không phải mọi hệ thống đều có đủ CDN, WAF và ALB; sơ đồ minh họa một đường đi nhiều tầng. Nếu mỗi chặng dùng HTTPS thì **mỗi chặng có điểm kết thúc TLS riêng**, phải kiểm tra chứng chỉ/CA và cấu hình client tương ứng. Việc cập nhật chứng chỉ phía browser gặp CDN không tự động cập nhật chứng chỉ giữa CDN và origin.
+In practice, not every architecture includes CDN, WAF, and ALB; the diagram shows a multi-tier path. When every hop uses HTTPS, **each hop has its own TLS termination point**, requiring checks on each cert/CA and client config. Updating the browser-facing cert on CDN does not automatically update the cert between CDN and origin.
 
-| Điểm kết thúc TLS | Nơi quản lý chứng chỉ | Điều cần xác nhận |
+| TLS Termination Point | Where Certificates Are Managed | What to Confirm |
 | --- | --- | --- |
-| CDN / WAF | Chứng chỉ được gắn vào domain hoặc listener HTTPS tương ứng | Domain, cấu hình origin, chứng chỉ edge, SNI và chế độ HTTPS tới origin |
-| ALB / SLB | Listener HTTPS và tài nguyên certificate được tham chiếu | Listener đang dùng certificate nào, default và SNI certificates |
-| API Gateway | Domain custom và cấu hình HTTPS theo sản phẩm | Chứng chỉ của domain API và hạn mức/tính năng hỗ trợ |
-| ECS tự quản | Nginx/Apache/Tomcat hoặc reverse proxy cài trên máy | Đường dẫn file, quyền private key, cấu hình reload, TLS chain |
-| ACK | Ingress controller, ALB Ingress, gateway hoặc Pod | TLS kết thúc tại ALB hay bên trong Pod; controller/Secret nào sở hữu cấu hình |
-| OSS custom domain / service khác | Tùy tính năng HTTPS của dịch vụ | Certificate được triển khai ở đúng nơi xử lý HTTPS public |
+| CDN / WAF | Certificate bound to domain or HTTPS listener | Domain, origin config, edge cert, SNI, and origin HTTPS mode |
+| ALB / SLB | HTTPS listener and referenced certificate resource | Which cert listener uses, default vs. SNI certificates |
+| API Gateway | Custom domain and product HTTPS config | API domain cert and supported quotas/features |
+| Self-managed ECS | Nginx/Apache/Tomcat or local reverse proxy | File paths, private key permissions, reload config, TLS chain |
+| ACK | Ingress controller, ALB Ingress, gateway, or Pod | Whether TLS terminates at ALB or inside Pod; which controller/Secret owns config |
+| OSS custom domain / other services | Per service HTTPS features | Certificate deployed at the exact public HTTPS handler |
 
-Alibaba Cloud cung cấp phương thức triển khai certificate tới một số sản phẩm cloud (bao gồm CDN, WAF, ALB, API Gateway và các kịch bản ACK được hỗ trợ). **Không thể giả định một thao tác áp dụng cho mọi vùng, phiên bản và sản phẩm**; kiểm tra danh sách hỗ trợ, loại tác vụ và hạn chế trước khi cấu hình. Một số cơ chế deployment chỉ cập nhật certificate đang tồn tại, không thực hiện cấp mới hoặc cấu hình HTTPS lần đầu.
+Alibaba Cloud provides certificate deployment methods to several cloud products (including CDN, WAF, ALB, API Gateway, and supported ACK scenarios). **Do not assume one action applies to every region, version, and product**; check supported lists, task types, and limits before configuring. Some deployment mechanisms only update an existing certificate rather than provisioning or enabling HTTPS for the first time.
 
-## 4. Ba vòng đời khác nhau: thuê bao, chứng chỉ, triển khai
+## 4. Three Distinct Lifecycles: Subscription, Certificate, and Deployment
 
-Đây là phân biệt quan trọng nhất khi tự động hóa trên Alibaba Cloud.
+This is the most critical distinction when automating on Alibaba Cloud.
 
-| Vòng đời | Sự kiện cần quản lý | Kết quả đúng | Rủi ro nếu nhầm |
+| Lifecycle | Events to Manage | Right Outcome | Risk If Conflated |
 | --- | --- | --- | --- |
-| **Thuê bao / quyền sử dụng dịch vụ** | Mua, gia hạn kỳ dịch vụ, thanh toán | Quyền tiếp tục yêu cầu cấp chứng chỉ theo gói | Thuê bao còn hiệu lực nhưng certificate đang phục vụ đã hết hạn |
-| **Chứng chỉ được CA cấp** | Xác minh domain, cấp mới, xoay khóa, thay certificate trước Not After | Có certificate mới còn hạn và khớp domain | Đã gia hạn thuê bao nhưng chưa có certificate mới |
-| **Triển khai ra endpoint** | Gắn certificate mới vào CDN/WAF/ALB/ECS/ACK, reload/đồng bộ | Client kết nối tới endpoint và nhận certificate mới | Console báo đã cấp mới nhưng website vẫn gửi chứng chỉ cũ |
+| **Subscription / service entitlement** | Purchase, term renewal, billing | Continued entitlement to request certificates under the plan | Subscription active while live served certificate has expired |
+| **CA-issued certificate** | Domain validation, re-issuance, key rotation, replacing cert before Not After | Fresh valid certificate matching domain | Subscription renewed yet no new certificate exists |
+| **Endpoint deployment** | Binding new cert to CDN/WAF/ALB/ECS/ACK, reload/sync | Clients connect and receive the new certificate | Console shows newly issued while website still serves old cert |
 
-Theo tài liệu **Alibaba Cloud SSL Certificate Management V2.0** cập nhật năm 2026:
+Per **Alibaba Cloud SSL Certificate Management V2.0** documentation updated in 2026:
 
-- **Auto-renewal của thuê bao** là cơ chế tự động thanh toán/gia hạn **thời hạn dịch vụ** khi đáp ứng điều kiện; nó **không tự động kéo dài Not After của chứng chỉ đã cấp**.
-- **Automatic hosting / auto-managed certificate** có thể tự động nộp hồ sơ xin chứng chỉ kế tiếp trước khi chứng chỉ hiện tại hết hạn, và tự động triển khai tới một số dịch vụ Alibaba Cloud liên kết **nếu thỏa điều kiện**.
-- Chứng chỉ DV có thể được xác minh tự động khi domain/DNS được quản lý phù hợp hoặc đã có ủy quyền xác minh; với OV/EV, bước xác minh tổ chức qua CA có thể cần thao tác của con người.
-- Chứng chỉ **được upload từ nguồn bên ngoài** có thể có giới hạn về hosting; phải quản lý vòng đời tại nơi cấp ban đầu hoặc thay bằng phương thức được dịch vụ hỗ trợ.
-- Các tính năng của quản lý chứng chỉ phiên bản cũ và V2.0 khác nhau. Phải kiểm tra trạng thái hosting, certificate còn hạn, thuê bao và deployment bằng các trường riêng.
+- **Subscription auto-renewal** automatically pays/extends the **service term** when conditions are met; it **does not extend the Not After date of an already-issued certificate**.
+- **Automatic hosting / auto-managed certificates** can automatically submit requests for the next certificate ahead of expiry and deploy it to linked Alibaba Cloud services **when conditions are satisfied**.
+- DV certificates can validate automatically when domain/DNS is managed appropriately or delegated; for OV/EV, CA organizational verification may require human steps.
+- **Externally uploaded certificates** may have hosting limitations; manage their lifecycle at the original issuer or migrate to a service-supported method.
+- Legacy certificate management and V2.0 differ in features. Track hosting state, active certificate validity, subscription, and deployment using distinct fields.
 
-**Không có nghĩa là bật “Auto-Renewal” một lần rồi có thể quên chứng chỉ.** Ngay cả khi hosting và deployment tự động, cần giám sát việc cấp mới, thay đổi DNS, yêu cầu xác minh của CA, lỗi triển khai và certificate thực tế mà người dùng nhận.
+**Enabling "Auto-Renewal" once never means you can forget certificates.** Even with automated hosting and deployment, monitor re-issuance, DNS changes, CA validation prompts, deployment errors, and the real certificate served to users.
 
-### 4.1. Thời hạn chứng chỉ không nhất thiết bằng thời hạn thuê bao
+### 4.1. Certificate Validity Need Not Equal Subscription Term
 
-Một thuê bao có thể kéo dài nhiều tháng/năm nhưng từng chứng chỉ CA cấp chỉ có thời hạn ngắn hơn theo chính sách ngành và loại sản phẩm. Tại thời điểm biên soạn, chính sách và các mốc hiệu lực đang thay đổi; không cố định mặc định mọi certificate luôn có thời hạn 365 hoặc 90 ngày.
+A subscription may span months or years while each CA-issued certificate has a shorter validity window under industry rules and product types. At the time of writing, industry validity rules and milestones are evolving; never hardcode an assumption that every certificate always lasts 365 or 90 days.
 
-Ví dụ giả định:
+Hypothetical example:
 
 ~~~text
-Thuê bao dịch vụ: 01/01/2027 ---------- 01/01/2028
-Certificate A:     01/01/2027 -- 01/07/2027
-Certificate B:                  20/06/2027 -- 20/12/2027
-Certificate C:                                10/12/2027 -- ...
+Service subscription: 01/01/2027 ---------- 01/01/2028
+Certificate A:        01/01/2027 -- 01/07/2027
+Certificate B:                     20/06/2027 -- 20/12/2027
+Certificate C:                                   10/12/2027 -- ...
 ~~~
 
-Thời điểm cấp, chồng lấp và hạn cụ thể chỉ minh họa. Phải có **thời gian chồng lấp** để triển khai certificate mới và quay lui nếu có lỗi trước khi certificate cũ hết hiệu lực.
+Exact dates, overlap, and limits are illustrative only. Always keep an **overlap window** to deploy the new certificate and roll back if errors occur before the old certificate expires.
 
-## 5. Cấp chứng chỉ và xác minh quyền sở hữu domain
+## 5. Certificate Issuance and Domain Ownership Validation
 
-### 5.1. Chọn chứng chỉ và tên miền
+### 5.1. Selecting Certificates and Domains
 
-Tạo inventory theo hostname hoặc SAN, sau đó chọn:
+Build an inventory by hostname or SAN, then choose:
 
-- **DV** cho trường hợp chỉ cần chứng minh quyền kiểm soát domain.
-- **OV/EV** khi yêu cầu kiểm tra tổ chức và chính sách doanh nghiệp phù hợp, lưu ý thời gian xử lý và xác minh.
-- **Single-domain, wildcard hoặc SAN certificate** tùy phạm vi dùng và cách cô lập sự cố.
-- **Khóa và thuật toán** phù hợp client (ví dụ RSA/ECDSA theo yêu cầu của dịch vụ và thiết bị), có kế hoạch xoay key pair.
-- **Nhà cấp CA / Certificate Management Service** phù hợp ngân sách, SLA và khả năng tự động hóa.
+- **DV** when proving domain control suffices.
+- **OV/EV** when organizational vetting is required by enterprise policy, accounting for longer verification timelines.
+- **Single-domain, wildcard, or SAN certificates** depending on usage scope and blast-radius isolation.
+- **Keys and algorithms** compatible with clients (e.g., RSA/ECDSA per service and device constraints), with a key-pair rotation plan.
+- **CA / Certificate Management Service** matching budget, SLA, and automation needs.
 
-Kiểm tra hostname được client truy cập thực tế, kể cả redirect từ HTTP sang HTTPS, subdomain có hoặc không có www, custom domain của OSS/API và tên miền qua CDN/WAF.
+Audit every hostname accessed by clients, including HTTP-to-HTTPS redirects, with/without `www` subdomains, OSS/API custom domains, and CDN/WAF domains.
 
-### 5.2. Domain validation: DNS-01 và HTTP-01
+### 5.2. Domain Validation: DNS-01 and HTTP-01
 
-Hai phương thức phổ biến trong các luồng ACME:
+Two common methods in ACME flows:
 
-| Phương thức | Nguyên lý | Phù hợp | Hạn chế |
+| Method | Mechanism | Best For | Limitations |
 | --- | --- | --- | --- |
-| DNS-01 | Chứng minh quyền điều khiển domain bằng bản ghi TXT theo challenge | Wildcard, dịch vụ chưa mở Internet, quy trình tự động qua API DNS | Cần quyền cập nhật DNS; DNS propagation và delegation có thể gây lỗi |
-| HTTP-01 | CA truy cập challenge HTTP theo đường dẫn được chỉ định tại hostname | Web/API công khai, có định tuyến HTTP phù hợp | Không dùng cho wildcard ACME; proxy/WAF/redirect có thể cản truy cập |
+| DNS-01 | Proves domain control via challenge TXT record | Wildcards, non-public internal services, automated DNS APIs | Needs DNS write access; DNS propagation and delegation can fail |
+| HTTP-01 | CA fetches HTTP challenge at a specified hostname path | Public web/APIs with proper HTTP routing | Incompatible with ACME wildcards; proxies/WAFs/redirects can block access |
 
-Quy trình xác minh trong **Certificate Management Service** có thể có tên và cách hiển thị khác với ACME, chẳng hạn nhập bản ghi TXT theo hướng dẫn của CA hoặc dùng xác minh tự động qua Alibaba Cloud DNS. Không giả định mọi chứng chỉ thương mại đều hỗ trợ cùng giao thức ACME hoặc cùng phương thức.
+Validation in **Certificate Management Service** may use different names and UI steps than raw ACME, such as entering TXT records instructed by the CA or automatic verification via Alibaba Cloud DNS. Do not assume all commercial certificates support the same ACME protocol or validation methods.
 
-Ví dụ kiểm tra bản ghi TXT cho ACME DNS-01:
+Example command verifying an ACME DNS-01 TXT record:
 
 ~~~bash
 dig TXT _acme-challenge.api.example.com +short
 ~~~
 
-Giá trị TXT chỉ là token thách thức của CA, không phải private key. Domain ví dụ phải thay bằng domain thật; tùy dịch vụ, người dùng có thể phải dùng bản ghi CNAME/giá trị được chỉ dẫn trong console thay cho TXT trực tiếp.
+The TXT value is only a CA challenge token, not a private key. Replace the example domain with a real one; depending on the service, you may need CNAME records or console-provided values instead of direct TXT records.
 
-### 5.3. Phân quyền DNS để tự động hóa
+### 5.3. Scoping DNS Permissions for Automation
 
-Quyền sửa DNS là quyền nhạy cảm: người có thể thêm bản ghi xác minh có thể yêu cầu cấp chứng chỉ cho một số hostname nếu các điều kiện khác được đáp ứng. Áp dụng:
+DNS modification is sensitive: anyone able to add validation records may be able to request certificates for certain hostnames if other conditions pass. Apply:
 
-1. RAM role hoặc cơ chế cấp quyền riêng cho quy trình certificate theo nguyên tắc tối thiểu.
-2. Chỉ quyền cần thiết trên vùng DNS / bản ghi tương ứng nếu dịch vụ hỗ trợ phạm vi hẹp.
-3. Không hard-code AccessKey vào manifest, script hoặc repository; ưu tiên short-lived credentials và cơ chế danh tính workload được hỗ trợ.
-4. Có audit log về sửa DNS, yêu cầu cấp certificate và thay đổi quyền.
-5. Không xóa tùy tiện bản ghi challenge/delegation đang phục vụ cho quy trình gia hạn tự động.
+1. Dedicated RAM role or authorization for certificate workflows following least privilege.
+2. Scope permissions only to the required DNS zone/records where narrow scoping is supported.
+3. Never hardcode AccessKeys in manifests, scripts, or repositories; prefer short-lived credentials and supported workload identities.
+4. Maintain audit logs for DNS edits, certificate requests, and permission changes.
+5. Never arbitrarily delete challenge/delegation records serving automated renewal.
 
-Với domain dùng DNS bên thứ ba, cần kiểm tra cách sản phẩm cấp certificate tự động: khả năng tự tạo record có thể không tồn tại, hoặc cần ủy quyền/phối hợp khác. Không chuyển DNS của domain sản xuất chỉ vì muốn thử một kịch bản lab.
+For domains on third-party DNS, verify automated certificate product support: automatic record creation may be unavailable or require delegation/coordination. Never migrate production DNS solely to test a lab scenario.
 
-## 6. Tổ chức vòng đời bằng Certificate Management Service
+## 6. Organizing Lifecycle via Certificate Management Service
 
-### 6.1. Kiểm kê tập trung
+### 6.1. Centralized Inventory
 
-Tại console Certificate Management Service, xác định chứng chỉ nằm ở phiên bản/quản lý nào. Đối với từng certificate, ghi tối thiểu:
+In the Certificate Management Service console, identify which management version holds each certificate. For every certificate, record at minimum:
 
-| Trường | Ví dụ | Ý nghĩa |
+| Field | Example | Meaning |
 | --- | --- | --- |
-| Domain/SAN | api.example.com | Phạm vi danh tính |
-| Certificate fingerprint/serial | Giá trị kiểm tra thực tế | Phân biệt các lần cấp |
-| Loại/issuer | DV / một CA | Quy trình xác minh, trust |
-| Not Before, Not After | Giá trị thời gian UTC | Theo dõi hạn chứng chỉ hiện tại |
-| Subscription expiry | Ngày kết thúc thuê bao | Theo dõi quyền cấp/gia hạn dịch vụ |
-| Auto-hosting status | Enabled / Disabled | Có tự xin cấp certificate mới không |
-| Auto-renewal status | Enabled / Disabled | Có gia hạn/thanh toán dịch vụ tự động không |
-| Deployment targets | WAF domain, ALB listener, ECS host | Nơi cần cập nhật certificate |
-| Owner / on-call | Team chịu trách nhiệm | Ai xử lý lỗi cấp hoặc triển khai |
-| Last verified at | Thời gian xác thực từ bên ngoài | Bằng chứng certificate thực sự đang phục vụ |
+| Domain/SAN | `api.example.com` | Covered identity scope |
+| Certificate fingerprint/serial | Measured live value | Distinguishes issuances |
+| Type/issuer | DV / specific CA | Validation workflow, trust |
+| Not Before, Not After | UTC timestamps | Tracks current cert expiry |
+| Subscription expiry | Term end date | Tracks service issuance/renewal entitlement |
+| Auto-hosting status | Enabled / Disabled | Whether new certs are auto-requested |
+| Auto-renewal status | Enabled / Disabled | Whether service subscription auto-renews/bills |
+| Deployment targets | WAF domain, ALB listener, ECS host | Where certificates must be updated |
+| Owner / on-call | Responsible team | Who handles issuance or deployment failures |
+| Last verified at | External verification timestamp | Proof of what cert is actually served |
 
-Đừng chỉ dựa trên inventory trong console nếu có certificate được tạo ở CA bên ngoài hoặc cert-manager Kubernetes. Một domain có thể được phục vụ bằng certificate không còn trùng với certificate được hiển thị ở nơi quản lý.
+Do not rely solely on console inventory if certificates are also issued by external CAs or Kubernetes cert-manager. A live domain may serve a certificate that no longer matches what is shown in a single console view.
 
-### 6.2. Các bước quy trình cho chứng chỉ thương mại
+### 6.2. Workflow Steps for Commercial Certificates
 
-Theo hướng dẫn của Certificate Management Service V2.0, vòng đời thông thường gồm:
+Per Certificate Management Service V2.0 guidance, a typical lifecycle includes:
 
-1. **Purchase/create subscription** theo loại certificate và kỳ dịch vụ.
-2. **Apply** bằng thông tin domain/SAN và CSR/key strategy phù hợp.
-3. **Domain validation** và kiểm tra tổ chức khi áp dụng.
-4. **Issued:** có certificate hợp lệ do CA cấp.
-5. **Deploy:** gắn certificate tới đúng điểm TLS termination.
-6. **Verify:** truy cập thực tế bằng HTTPS/SNI từ phía client, xác nhận fingerprint/expiry/chain.
-7. **Monitor and rotate:** trước hạn, xin cấp certificate mới, triển khai, xác thực rồi gỡ certificate cũ sau giai đoạn chuyển tiếp.
+1. **Purchase/create subscription** by certificate type and term.
+2. **Apply** with domain/SAN info and appropriate CSR/key strategy.
+3. **Domain validation** and organizational vetting where applicable.
+4. **Issued:** valid certificate issued by the CA.
+5. **Deploy:** attach certificate to exact TLS termination points.
+6. **Verify:** probe live via HTTPS/SNI from clients, confirming fingerprint/expiry/chain.
+7. **Monitor and rotate:** ahead of expiry, issue a new certificate, deploy, validate, then retire the old cert after transition.
 
-Việc mua thành công **chưa có nghĩa certificate đã cấp**, và trạng thái **Issued chưa có nghĩa dịch vụ public đang dùng certificate mới**.
+A successful purchase **does not mean the certificate is issued**, and **Issued does not mean the public service is serving the new certificate**.
 
-### 6.3. Hosting và triển khai tự động: điều kiện cần
+### 6.3. Prerequisites for Hosting and Automated Deployment
 
-Để tự động hóa hoàn chỉnh, phải đồng thời trả lời:
+For end-to-end automation, answer every question:
 
-- **Ai phát hiện hạn?** Certificate Management Service, cert-manager hay lịch job riêng?
-- **Ai xin cấp mới?** Managed hosting, ACME client hoặc quy trình CA doanh nghiệp?
-- **Ai xác minh domain?** DNS API, HTTP challenge, hoặc thao tác người vận hành?
-- **Ai giữ private key?** Dịch vụ cloud, phần mềm trong ECS, secret trên ACK hoặc hệ thống HSM/KMS phù hợp?
-- **Ai triển khai tới điểm TLS?** Cloud product deployment, controller, agent hoặc quy trình CI/CD?
-- **Ai xác nhận cutover?** Health check và TLS handshake đo từ client vào hostname thật.
-- **Ai xử lý khi tự động hóa thất bại?** Người trực, cảnh báo và runbook.
+- **Who detects expiry?** Certificate Management Service, cert-manager, or a custom scheduled job?
+- **Who requests re-issuance?** Managed hosting, ACME client, or enterprise CA workflow?
+- **Who validates the domain?** DNS API, HTTP challenge, or human operator?
+- **Who holds the private key?** Cloud service, software on ECS, ACK Secret, or HSM/KMS?
+- **Who deploys to TLS endpoints?** Cloud product deployment task, controller, agent, or CI/CD pipeline?
+- **Who verifies cutover?** Health checks and client TLS handshakes against the real hostname.
+- **Who responds when automation fails?** On-call responders, alerts, and runbooks.
 
-Trong V2.0, bật auto-hosting cho chứng chỉ đủ điều kiện là **một bước cần kiểm tra**. Trong một số kịch bản, việc triển khai tự động tới dịch vụ cloud được liên kết diễn ra khi certificate mới được cấp; còn server tự quản trên ECS có thể cần một deployment task/agent hoặc thao tác riêng. Không coi “đã bật hosting” là bằng chứng ECS/Nginx đã dùng certificate mới.
+In V2.0, enabling auto-hosting on eligible certificates is **a step that must be verified**. In some scenarios, auto-deployment to linked cloud services occurs upon issuance; self-managed ECS servers may require a deployment task/agent or separate script. Never treat "hosting enabled" as proof ECS/Nginx is serving the new certificate.
 
-### 6.4. Chọn phương thức triển khai theo đích
+### 6.4. Selecting Deployment Methods by Target
 
-| Đích | Phương thức phù hợp | Bước xác minh |
+| Target | Appropriate Method | Verification Step |
 | --- | --- | --- |
-| CDN/WAF/ALB/CLB và dịch vụ được hỗ trợ | Triển khai certificate qua Certificate Management Service hoặc cấu hình trên console sản phẩm | Kiểm tra HTTPS domain thực tế và listener/SNI |
-| ECS chạy Nginx/Apache | Cơ chế server deployment được hỗ trợ, agent hoặc script bảo mật nội bộ | Kiểm tra file, reload và TLS handshake từ client |
-| ACK sử dụng ALB Ingress | Có thể dùng cert-manager kết hợp ALB Ingress controller ở phiên bản/kịch bản được hỗ trợ | Certificate/Secret/Ingress/ALB listener có cùng certificate mới |
-| ACK kết thúc TLS trong Pod | cert-manager hoặc pipeline cấp/đẩy Secret với kiểm soát quyền | Pod đang mount/đọc certificate mới và reload thành công |
-| Ứng dụng với CA nội bộ | Private CA + cơ chế phát hành/đẩy trust chain riêng | Client và server tin cậy đúng CA, certificate còn hiệu lực |
+| CDN/WAF/ALB/CLB and supported services | Deploy via Certificate Management Service or product console config | Probe live HTTPS domain and listener/SNI |
+| ECS running Nginx/Apache | Supported server deployment mechanism, agent, or secure internal script | Inspect files, reload, and test client TLS handshake |
+| ACK using ALB Ingress | Can combine cert-manager with ALB Ingress controller in supported versions/scenarios | Certificate/Secret/Ingress/ALB listener all match new cert |
+| ACK terminating TLS in Pod | cert-manager or controlled Secret push pipeline | Pod mounts/reads new cert and reloads cleanly |
+| Apps using internal CAs | Private CA + dedicated issuance/trust-chain push mechanism | Client and server trust the exact CA and cert is valid |
 
-Tài liệu Alibaba Cloud có các phương thức triển khai tới cloud products và server, nhưng một số tác vụ **chỉ hỗ trợ cập nhật certificate đã có**, hoặc có giới hạn hệ điều hành, phiên bản web server và loại instance. Luôn xem điều kiện tương thích trước khi tự động hóa hoặc thay file trên production.
+Alibaba Cloud provides deployment tasks to cloud products and servers, yet some tasks **only support updating existing certificates**, or have OS, web-server version, and instance-type restrictions. Always verify compatibility before automating or replacing files in production.
 
-## 7. Kiểm chứng chứng chỉ đang phục vụ
+## 7. Verifying the Live Served Certificate
 
-### 7.1. Kiểm tra certificate trên endpoint từ bên ngoài
+### 7.1. Checking Certificates Externally on Endpoints
 
-Đây là phép đo quan trọng nhất sau triển khai: trình duyệt hoặc client thực sự nhận certificate nào?
+This is the most important post-deployment check: which certificate do browsers or clients actually receive?
 
 ~~~bash
 openssl s_client \
@@ -256,9 +256,9 @@ openssl s_client \
   -showcerts </dev/null
 ~~~
 
-Tham số **-servername** gửi SNI để chọn đúng certificate trên server đa domain. Quan sát certificate chain và phần xác minh trong output. Với môi trường nhiều origin/region, kiểm thử qua các entrypoint tương ứng và từ nhiều vị trí truy cập hợp lệ.
+The **-servername** flag sends SNI to select the right certificate on multi-domain servers. Inspect the certificate chain and verification section in the output. In multi-origin/multi-region setups, test every entrypoint from multiple valid client locations.
 
-Có thể lấy nhanh ngày hết hạn của certificate đầu tiên được server gửi:
+Quickly extract expiration details of the leaf certificate returned by the server:
 
 ~~~bash
 openssl s_client -connect api.example.com:443 \
@@ -266,37 +266,37 @@ openssl s_client -connect api.example.com:443 \
   | openssl x509 -noout -dates -subject -issuer -fingerprint -sha256
 ~~~
 
-Lệnh trên **đọc và mô tả leaf certificate**, không thay cho phép xác minh đầy đủ hostname, trust chain và chính sách TLS của client. Nếu việc bắt tay TLS thất bại, pipeline có thể không có certificate để phân tích; kiểm tra exit code và output thay vì giả định thành công.
+This command **reads and prints the leaf certificate**; it does not replace full hostname, trust-chain, and client TLS policy validation. If the TLS handshake fails, the pipeline gets no certificate to parse; always check exit codes and output rather than assuming success.
 
-### 7.2. Cần so khớp những gì?
+### 7.2. What Must Match?
 
-| Điểm kiểm tra | Kết quả mong đợi | Lỗi thường gặp |
+| Check Point | Expected Result | Common Errors |
 | --- | --- | --- |
-| DNS | Domain trỏ đến entrypoint đúng | Resolver còn cache bản ghi cũ |
-| SNI / SAN | Certificate bao phủ hostname được truy cập | Gắn certificate của domain khác/default listener |
-| Trust chain | Chain hợp lệ theo trust store của client | Thiếu intermediate, CA không được tin cậy |
-| Not Before / Not After | Certificate nằm trong khoảng hiệu lực | Dịch vụ vẫn dùng cert cũ hoặc đồng hồ sai |
-| Serial/fingerprint | Khớp bản mới theo rollout plan | Một edge/region/replica chưa cập nhật |
-| Protocol/TLS | TLS policy tương thích client được hỗ trợ | Chỉ hỗ trợ cipher/protocol mà client cũ không dùng |
-| Chuyển hướng | HTTP→HTTPS trỏ đúng domain | Redirect vòng lặp hoặc chuyển sang hostname không có SAN |
+| DNS | Domain resolves to the right entrypoint | Resolver caching stale records |
+| SNI / SAN | Certificate covers the requested hostname | Wrong domain/default listener cert attached |
+| Trust chain | Valid chain against client truststore | Missing intermediate, untrusted CA |
+| Not Before / Not After | Certificate within validity window | Service still using old cert or clock skew |
+| Serial/fingerprint | Matches new issuance per rollout plan | One edge/region/replica not updated yet |
+| Protocol/TLS | TLS policy compatible with supported clients | Enabled only protocols/ciphers legacy clients lack |
+| Redirects | HTTP→HTTPS targets the right domain | Redirect loop or target hostname missing from SAN |
 
-**Không chỉ thử một lần trong trình duyệt:** CDN edge có thể phân tán, ALB có nhiều listener, ACK có nhiều ingress hoặc một số Pod chưa reload. Nếu khách hàng ở các khu vực khác nhau nhận certificate khác nhau, cần kiểm tra trạng thái triển khai từng điểm.
+**Never test just once in one browser:** CDN edges are distributed, ALB has multiple listeners, ACK has multiple ingresses, or some Pods may not have reloaded. If clients in different regions see different certificates, inspect deployment status per point.
 
-## 8. Tự động hóa cho ECS và Nginx
+## 8. Automating for ECS and Nginx
 
-### 8.1. Nguyên tắc triển khai không gián đoạn
+### 8.1. Principles for Zero-Disruption Deployment
 
-Với server tự quản, một quy trình triển khai certificate an toàn gồm:
+For self-managed servers, a safe certificate deployment workflow includes:
 
-1. Nhận certificate mới từ CA/hệ thống được ủy quyền.
-2. Xác nhận private key tương ứng certificate, SAN, chain và thời gian hiệu lực trước khi đưa vào web server.
-3. Ghi vào vị trí mới với quyền file tối thiểu; không ghi trực tiếp lên file đang được Nginx dùng nếu có thể tránh.
-4. Kiểm thử cấu hình Nginx trên bộ file mới.
-5. Chuyển tham chiếu tới certificate mới hoặc thay symlink theo cách atomic được hỗ trợ, rồi **graceful reload**.
-6. Kiểm tra HTTPS thực tế trên hostname/port qua SNI.
-7. Nếu fail, trả về tham chiếu certificate cũ **khi certificate cũ còn hiệu lực**, reload, thông báo và điều tra.
+1. Fetch the new certificate from an authorized CA/system.
+2. Verify the private key matches the certificate, SAN, chain, and validity window before touching the web server.
+3. Write to a new staging path with minimal file permissions; avoid overwriting files actively read by Nginx whenever possible.
+4. Test Nginx config against the new file set.
+5. Atomically update references or symlinks as supported, then run **graceful reload**.
+6. Probe live HTTPS against the hostname/port with SNI.
+7. On failure, revert to the previous certificate reference **while it remains valid**, reload, alert, and investigate.
 
-Ví dụ cấu hình Nginx khái niệm:
+Conceptual Nginx configuration:
 
 ~~~nginx
 server {
@@ -314,35 +314,35 @@ server {
 }
 ~~~
 
-Sau khi file mới được triển khai và kiểm soát quyền:
+Once new files are deployed and permissions verified:
 
 ~~~bash
 sudo nginx -t
 sudo nginx -s reload
 ~~~
 
-Nếu lệnh kiểm tra cấu hình thất bại, **không reload**; hai lệnh ở trên là các bước tuần tự có kiểm soát. Script production cần kiểm tra exit code, lấy lại log lỗi và chỉ reload khi validation thành công. Không chạy trực tiếp ví dụ nếu đường dẫn/file chưa tồn tại.
+If the config test fails, **do not reload**; these two commands are gated sequential steps. Production scripts must check exit codes, capture error logs, and reload only on successful validation. Never run the example directly if paths/files do not exist.
 
-### 8.2. Quản lý private key
+### 8.2. Private Key Management
 
-Private key là bí mật quan trọng. Các nguyên tắc:
+Private keys are critical secrets. Principles:
 
-- Tạo private key tại điểm quản lý tin cậy, ưu tiên không xuất nếu dịch vụ/HSM hỗ trợ.
-- Không gửi private key qua chat, email, log, ticket hoặc commit Git; không encode Base64 rồi coi là đã mã hóa.
-- Giới hạn quyền file và tài khoản tiến trình thực sự cần đọc.
-- Lưu backup được mã hóa nếu chính sách yêu cầu; ghi rõ cơ chế khôi phục.
-- Xoay key pair khi cấp chứng chỉ mới theo chính sách, đặc biệt sau nghi ngờ lộ khóa.
-- Nếu dùng agent hoặc hệ thống triển khai, cấp quyền vừa đủ, giám sát audit log và tránh dùng AccessKey dài hạn.
+- Generate private keys in trusted environments, preferring non-exportable keys where HSM/services support them.
+- Never send private keys over chat, email, logs, tickets, or Git commits; never Base64-encode them and call them encrypted.
+- Restrict file permissions and OS accounts to only processes genuinely needing read access.
+- Keep encrypted backups if policy requires; document recovery procedures.
+- Rotate key pairs upon certificate re-issuance per policy, and unconditionally after suspected key compromise.
+- If using agents or deployment systems, grant least privilege, monitor audit logs, and avoid long-lived AccessKeys.
 
-Việc tạo certificate mới bằng cùng private key có thể hợp lệ trong một số quy trình nhưng làm kéo dài phạm vi ảnh hưởng nếu khóa đã bị lộ. Với certificate mới nên cân nhắc tạo key mới và kế hoạch cutover an toàn.
+Issuing a new certificate with the same private key may be valid in some workflows, but prolongs exposure if the key was compromised. Prefer generating fresh keys on re-issuance with a safe cutover plan.
 
-## 9. Tự động hóa trong Kubernetes ACK với cert-manager
+## 9. Automating in Kubernetes ACK with cert-manager
 
-### 9.1. Vai trò của cert-manager
+### 9.1. Role of cert-manager
 
-**cert-manager** là controller Kubernetes quản lý tài nguyên certificate. Khi tích hợp với **ACME issuer** phù hợp, nó có thể phát hành mới và gia hạn certificate trước hạn. Controller cập nhật Kubernetes **Secret loại kubernetes.io/tls** gồm cặp dữ liệu tls.crt/tls.key. Ingress hoặc ứng dụng tham chiếu Secret đó.
+**cert-manager** is a Kubernetes controller managing certificate resources. Integrated with a compatible **ACME issuer**, it issues and renews certificates ahead of expiry. The controller updates a Kubernetes **Secret of type `kubernetes.io/tls`** holding `tls.crt` and `tls.key`. Ingresses or apps reference that Secret.
 
-Alibaba Cloud có hướng dẫn sử dụng **cert-manager với ALB Ingress**: cert-manager xử lý xác minh ACME bằng DNS-01/HTTP-01; ALB Ingress controller có thể lấy certificate từ Secret, đồng bộ certificate tới Certificate Management Service và cập nhật HTTPS listener theo cơ chế được hỗ trợ. Phải kiểm tra phiên bản ACK, ALB Ingress controller và đường đi chính xác của TLS termination trước khi áp dụng.
+Alibaba Cloud provides guidance for **cert-manager with ALB Ingress**: cert-manager handles ACME DNS-01/HTTP-01 challenges; the ALB Ingress controller reads the certificate from the Secret, syncs it to Certificate Management Service, and updates the HTTPS listener via supported mechanisms. Verify ACK version, ALB Ingress controller version, and exact TLS termination paths before adopting.
 
 ~~~mermaid
 flowchart TD
@@ -352,13 +352,13 @@ flowchart TD
     ACME --> CM
     CM --> SECRET["Kubernetes TLS Secret"]
     SECRET --> INGRESS["Ingress / Gateway / ALB controller"]
-    INGRESS --> CLIENT["TLS endpoint cho client"]
-    CLIENT -. "Kiểm thử leaf cert và chain" .-> VERIFY["Monitoring / alert"]
+    INGRESS --> CLIENT["TLS endpoint for clients"]
+    CLIENT -. "Test leaf cert and chain" .-> VERIFY["Monitoring / alert"]
 ~~~
 
-### 9.2. Mẫu tài nguyên Certificate
+### 9.2. Sample Certificate Resource
 
-Giả sử cluster đã có cert-manager, **ClusterIssuer** tên **public-acme-production** được cấu hình đúng với ACME CA và DNS/HTTP solver:
+Suppose the cluster already has cert-manager and a **ClusterIssuer** named **public-acme-production** properly configured with an ACME CA and DNS/HTTP solver:
 
 ~~~yaml
 apiVersion: cert-manager.io/v1
@@ -375,9 +375,9 @@ spec:
     kind: ClusterIssuer
 ~~~
 
-Manifest này **chưa tự hoạt động** nếu ClusterIssuer, solver, quyền cập nhật DNS/Ingress hoặc tên miền chưa được cấu hình. Đây là cấu hình mẫu, không tạo sẵn CA tài khoản sản xuất. Trong triển khai thực tế cần cấu hình issuer/solver riêng và kiểm tra mọi bước từ challenge tới Secret.
+This manifest **does not work on its own** without a configured ClusterIssuer, solver, DNS/Ingress permissions, and real domain. It is a template only and creates no production CA account. In real deployments, configure issuers/solvers separately and verify every step from challenge to Secret.
 
-Lệnh kiểm tra mà không cần in private key:
+Inspection commands without printing the private key:
 
 ~~~bash
 kubectl -n demo get certificate
@@ -389,270 +389,270 @@ kubectl -n demo get secret api-example-com-tls \
   -o jsonpath='{.type}'
 ~~~
 
-Tùy trạng thái và phiên bản CRD, một số loại tài nguyên tạm thời như Order/Challenge có thể không còn khi quá trình cấp đã hoàn tất. Tránh xuất YAML/JSON đầy đủ của TLS Secret ra log vì dữ liệu **tls.key** được mã hóa Base64 trong manifest nhưng vẫn là private key có thể giải mã.
+Depending on state and CRD version, transient resources like Order/Challenge may disappear once issuance completes. Never dump full YAML/JSON of TLS Secrets to logs because **tls.key** is merely Base64-encoded and trivially decoded.
 
-### 9.3. Tránh xung đột nhiều cơ chế quản lý
+### 9.3. Avoiding Conflicts Between Multiple Management Controllers
 
-Nếu cert-manager sở hữu TLS Secret, hãy để controller cập nhật Secret. Nếu dùng **tác vụ deployment từ Certificate Management Service** cho ACK, cần theo đúng cơ chế tạo/cập nhật tài nguyên được sản phẩm hỗ trợ. **Không để hai controller/agent cùng ghi một Secret hoặc listener** mà không có cơ chế phối hợp; việc reconcile có thể khiến certificate quay về bản cũ.
+If cert-manager owns the TLS Secret, let that controller update the Secret. If using **Certificate Management Service deployment tasks** for ACK, follow the product-supported resource update model. **Never let two controllers/agents write to the same Secret or listener** without coordination; reconciliation loops can revert certificates back to old versions.
 
-Ví dụ:
+Examples:
 
-- **Mô hình A:** cert-manager sở hữu Certificate/Secret; ALB Ingress controller đồng bộ nội dung tới ALB listener.
-- **Mô hình B:** Certificate Management Service sở hữu certificate và tác vụ deployment cập nhật tài nguyên được hỗ trợ; không dùng cert-manager để đồng thời ghi đè.
-- **Mô hình C:** TLS termination trong Pod; container/reverse proxy phải có cơ chế đọc file/Secret mới và reload. Secret thay đổi không bảo đảm tiến trình ứng dụng tự reload.
+- **Model A:** cert-manager owns the Certificate/Secret; ALB Ingress controller syncs content to the ALB listener.
+- **Model B:** Certificate Management Service owns the certificate and its deployment task updates supported resources; do not also run cert-manager overwriting them.
+- **Model C:** Pod-level TLS termination; containers/reverse proxies must watch and reload new files/Secrets. Updating a Secret does not guarantee the app process reloads automatically.
 
-Khi sử dụng HTTP-01, ingress/WAF/CDN không được phá luồng xác minh challenge; khi sử dụng DNS-01, cần quyền DNS tin cậy và kiểm tra propagation. Với wildcard, ưu tiên DNS-01 theo điều kiện CA hỗ trợ.
+With HTTP-01, ensure ingress/WAF/CDN do not break challenge paths; with DNS-01, ensure trusted DNS permissions and propagation checks. For wildcards, prefer DNS-01 where CA-supported.
 
-## 10. Theo dõi hạn và kiểm tra tự động
+## 10. Expiry Tracking and Automated Checks
 
-### 10.1. Đo khoảng thời gian còn lại
+### 10.1. Measuring Remaining Time
 
-Từ certificate có thời điểm hết hạn **Not After**, số ngày còn lại ở thời điểm kiểm tra là:
+Given a certificate's **Not After** timestamp, days remaining at check time are:
 
 ~~~text
 days_until_expiry = (not_after_utc - now_utc) / 86400
 ~~~
 
-Phải xử lý múi giờ và đồng hồ nhất quán, tránh chuyển đổi theo ngày lịch địa phương rồi bỏ qua phần giờ. Không nhầm **subscription end date** với **certificate Not After**.
+Handle timezones and clocks consistently rather than converting to local calendar dates and dropping hours. Never confuse **subscription end date** with **certificate Not After**.
 
-Một số công cụ có thể xuất metric như **ssl_cert_not_after** hoặc **probe_ssl_earliest_cert_expiry** nhưng tên metric tùy exporter. Nếu dùng Prometheus/Blackbox Exporter, kiểm tra tên/label thực tế trước khi áp dụng PromQL. Với giá trị là Unix timestamp tính bằng giây, ý tưởng cảnh báo có thể là:
+Some tools export metrics like **ssl_cert_not_after** or **probe_ssl_earliest_cert_expiry**, though exact names depend on the exporter. With Prometheus/Blackbox Exporter, check exact metric names/labels before writing PromQL. With Unix timestamps in seconds, an alert concept might be:
 
 ~~~promql
 (probe_ssl_earliest_cert_expiry - time()) / 86400 < 14
 ~~~
 
-Biểu thức chỉ hợp lệ nếu exporter phát metric tương ứng và target được cấu hình đầy đủ. Nên có cảnh báo riêng khi target **không được đo**, chứ không hiểu metric vắng mặt là certificate vẫn còn hạn.
+This expression works only when the exporter emits that metric and targets are configured completely. Add a separate alert when a target **is not being probed**, rather than misinterpreting missing metrics as valid certificates.
 
-### 10.2. Thiết kế ngưỡng cảnh báo theo chính sách
+### 10.2. Policy-Driven Alert Thresholds
 
-Ví dụ một chính sách nội bộ minh họa:
+Illustrative internal policy example:
 
-| Còn lại đến Not After | Mức | Hành động |
+| Time Left Until Not After | Severity | Action |
 | --- | --- | --- |
-| 30 ngày | Thông báo sớm | Kiểm tra CA, quyền DNS, trạng thái hosting và deployment target |
-| 14 ngày | Cần xử lý | Rà hồ sơ xin cấp, xác minh domain/OV/EV và thử triển khai |
-| 7 ngày | Khẩn | Escalate cho on-call và owner, kiểm tra phương án cấp lại thủ công |
-| 3 ngày | Sự cố nghiêm trọng | Ưu tiên thay certificate, theo dõi từng endpoint, sẵn sàng xử lý gián đoạn |
-| Đã hết hạn | Incident | Khôi phục HTTPS hợp lệ, xác minh đầy đủ và postmortem |
+| 30 days | Early notice | Verify CA, DNS permissions, hosting status, and deployment targets |
+| 14 days | Action needed | Inspect renewal request, domain/OV/EV validation, and test deployment |
+| 7 days | Urgent | Escalate to on-call and owner; prepare manual re-issuance fallback |
+| 3 days | Critical incident | Prioritize cert replacement, monitor every endpoint, prepare for disruption |
+| Expired | Incident | Restore valid HTTPS, verify end-to-end, conduct postmortem |
 
-Ngưỡng không phải mặc định bắt buộc của Alibaba Cloud. Với certificate thời hạn ngắn hoặc CA cần xác minh tổ chức kéo dài, mốc cảnh báo phải được đặt phù hợp hơn. Đừng chỉ bắt đầu xin cấp chứng chỉ khi còn 1–2 ngày.
+Thresholds are not mandatory Alibaba Cloud defaults. For short-lived certs or CAs with lengthy organizational vetting, adjust thresholds earlier. Never wait until 1–2 days before expiry to start renewal.
 
-### 10.3. Hai nguồn quan sát bổ sung
+### 10.3. Two Complementary Observability Sources
 
-**Control-plane:** trạng thái Certificate Management Service hoặc cert-manager, Order/Challenge, deployment task, thông báo thanh toán/xác minh.
+**Control-plane:** Certificate Management Service or cert-manager status, Orders/Challenges, deployment tasks, billing/validation notices.
 
-**Data-plane:** certificate mà client nhận qua DNS/SNI từ domain thật, validity/chain, độ trễ TLS, lỗi handshake, response của ứng dụng sau chuyển đổi.
+**Data-plane:** the certificate clients receive over DNS/SNI on real domains, validity/chain, TLS latency, handshake errors, and app responses post-cutover.
 
-Chỉ có control-plane không phát hiện được trường hợp certificate mới đã được cấp nhưng một ALB listener hoặc CDN edge vẫn dùng certificate cũ. Chỉ có data-plane thì không biết vì sao quá trình cấp kế tiếp đang bị kẹt.
+Control-plane monitoring alone misses cases where a new cert was issued yet an ALB listener or CDN edge still serves the old cert. Data-plane monitoring alone misses why the next issuance is stuck.
 
-## 11. Thiết kế quy trình gia hạn tự động chịu lỗi
+## 11. Designing Fault-Tolerant Automated Renewal Workflows
 
-### 11.1. State machine đề xuất
+### 11.1. Proposed State Machine
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Discovered
-    Discovered --> Healthy: Certificate còn hạn
-    Healthy --> RenewalDue: Đến ngưỡng renew
-    RenewalDue --> Validating: Xin cấp + domain validation
-    Validating --> Issued: CA cấp mới
-    Validating --> Failed: DNS/CA/authorization lỗi
-    Issued --> Deploying: Bắt đầu cập nhật đích
-    Deploying --> Verifying: Deploy thành công
-    Deploying --> Failed: Task/agent/controller lỗi
-    Verifying --> Healthy: TLS endpoint thực tế đúng
-    Verifying --> Failed: Sai SAN/chain/fingerprint
-    Failed --> RenewalDue: Sửa nguyên nhân và retry có giới hạn
+    Discovered --> Healthy: Certificate valid
+    Healthy --> RenewalDue: Renewal threshold reached
+    RenewalDue --> Validating: Request issuance + domain validation
+    Validating --> Issued: CA issues new cert
+    Validating --> Failed: DNS/CA/authorization error
+    Issued --> Deploying: Start target updates
+    Deploying --> Verifying: Deployment succeeded
+    Deploying --> Failed: Task/agent/controller error
+    Verifying --> Healthy: Live TLS endpoint verified
+    Verifying --> Failed: Wrong SAN/chain/fingerprint
+    Failed --> RenewalDue: Fix root cause and bounded retry
 ~~~
 
-Trong vận hành thực tế, cần lưu trạng thái, thời điểm retry, request ID, deployment version và certificate fingerprint để phân biệt tác vụ mới với tác vụ chạy lại.
+In production operations, persist state, retry timestamps, request IDs, deployment versions, and certificate fingerprints to distinguish fresh runs from retries.
 
-### 11.2. Điều kiện để một lần xoay chứng chỉ được coi là thành công
+### 11.2. Criteria to Mark a Certificate Rotation Successful
 
-Một workflow chỉ báo **SUCCESS** khi:
+A workflow reports **SUCCESS** only when:
 
-1. CA đã cấp certificate mới còn hạn và có SAN đúng.
-2. Private key tương ứng certificate, quyền quản lý an toàn.
-3. Certificate/chain được triển khai đến toàn bộ endpoint bắt buộc.
-4. Client kiểm tra HTTPS/SNI từ đường công khai hoặc đường nội bộ thích hợp đều thấy certificate đúng.
-5. Ứng dụng trả phản hồi kỳ vọng, không tăng lỗi handshake/5xx đáng kể.
-6. Alert và monitoring xác nhận không còn endpoint gửi certificate cũ sắp hết hạn.
+1. CA issued a new valid certificate with the right SANs.
+2. Private key matches the certificate and is securely managed.
+3. Certificate/chain is deployed to every mandatory endpoint.
+4. Client HTTPS/SNI checks from public or internal paths observe the right certificate.
+5. Applications return expected responses without notable spikes in handshake errors/5xx.
+6. Alerts and monitoring confirm no endpoint still serves the expiring certificate.
 
-Sau đó mới xóa/thu hồi tài nguyên cũ theo chính sách và thời gian chồng lấp. **Không xóa khóa/chứng chỉ cũ quá sớm** khiến rollback không thể thực hiện trong lúc certificate mới có vấn đề; nhưng cũng không giữ private key cũ mãi mà không có lý do.
+Only then retire/revoke old resources per policy and overlap window. **Never delete old keys/certificates prematurely** while the new certificate might need rollback; conversely, never retain old private keys indefinitely without reason.
 
-### 11.3. Retry và rollback
+### 11.3. Retries and Rollback
 
-- Retry các lỗi tạm thời (DNS propagation, timeout CA, API throttling) với exponential backoff và giới hạn số lần.
-- Không retry vô hạn khi domain validation sai hoặc thiếu quyền IAM/RAM; phải tạo sự kiện cần xử lý.
-- Giữ rõ danh sách deployment target bắt buộc: tránh thành công một phần bị báo SUCCESS.
-- Mỗi lần thay đổi certificate cần có fingerprint/serial để phân biệt bản đang chạy.
-- Rollback chỉ an toàn nếu certificate trước đó **vẫn còn hạn, chưa bị thu hồi và không bị nghi ngờ lộ private key**.
-- Nếu private key bị lộ, không quay về certificate cũ cùng khóa; cần tạo khóa mới, cấp lại và xử lý thu hồi theo hướng dẫn CA.
+- Retry transient errors (DNS propagation, CA timeouts, API throttling) with exponential backoff and retry caps.
+- Do not retry endlessly on bad domain validation or missing IAM/RAM permissions; raise an actionable incident.
+- Maintain a strict list of mandatory deployment targets: avoid partial deployments reporting SUCCESS.
+- Stamp every certificate update with fingerprint/serial to identify which version is live.
+- Rollback is safe only if the previous certificate **is still unexpired, unrevoked, and not suspected of key compromise**.
+- If a private key is compromised, never revert to the old cert using that key; generate a fresh key, re-issue, and revoke per CA procedures.
 
-### 11.4. Sơ đồ phân công trách nhiệm
+### 11.4. Responsibility Matrix
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| Chủ sở hữu domain | DNS, quyền quản lý tên miền, xác minh sở hữu |
-| Nhóm bảo mật/PKI | CA, key policy, thuật toán, thu hồi, ngoại lệ |
-| Nhóm nền tảng/cloud | Certificate Management Service, RAM, ALB/CDN/WAF, automation |
-| Nhóm ứng dụng | Endpoint HTTPS, readiness, reload và kiểm thử chức năng |
-| Nhóm vận hành/on-call | Alert, incident, rollback, tổng hợp tình trạng các endpoint |
+| Domain owner | DNS, domain administration, ownership verification |
+| Security/PKI team | CAs, key policies, algorithms, revocation, exceptions |
+| Platform/cloud team | Certificate Management Service, RAM, ALB/CDN/WAF, automation |
+| Application team | HTTPS endpoints, readiness, reload, and functional testing |
+| Operations/on-call | Alerts, incidents, rollback, cross-endpoint status tracking |
 
-Nếu một chứng chỉ dùng cho nhiều dịch vụ, phải có **một owner phối hợp** để tránh nhóm A cập nhật CDN trong khi nhóm B quên API Gateway hoặc origin.
+When one certificate serves multiple services, assign **one coordinating owner** so team A does not update CDN while team B forgets API Gateway or origin.
 
-## 12. Runbook cho sự cố chứng chỉ
+## 12. Runbooks for Certificate Incidents
 
-### 12.1. Chứng chỉ đã cấp nhưng trình duyệt báo hết hạn
+### 12.1. Certificate Issued, Yet Browsers Report Expired
 
-Kiểm tra theo thứ tự:
+Check in sequence:
 
-1. Domain và DNS hiện trỏ đến CDN/WAF/ALB hay IP ECS nào?
-2. TLS kết thúc tại điểm nào, có nhiều listener, vùng hoặc edge không?
-3. Dùng OpenSSL với SNI để đọc **Not After**, SAN, fingerprint thực tế.
-4. So với certificate mới trong Certificate Management Service hoặc cert-manager.
-5. Tìm deployment task thất bại, listener chưa update, Nginx chưa reload hoặc Pod chưa nhận Secret.
-6. Triển khai lại đến target còn thiếu; xác minh từng đường đi, rồi xử lý cache/đường truyền nếu cần.
+1. Which CDN/WAF/ALB or ECS IP do domain and DNS currently resolve to?
+2. Where does TLS terminate, and are there multiple listeners, regions, or edges?
+3. Use OpenSSL with SNI to read live **Not After**, SAN, and fingerprint.
+4. Compare with the new certificate in Certificate Management Service or cert-manager.
+5. Look for failed deployment tasks, un-updated listeners, un-reloaded Nginx, or Pods missing Secret updates.
+6. Redeploy to missing targets; verify every path, then flush caches/edges if needed.
 
-**Đừng kết luận chỉ bằng việc console hiển thị certificate “Issued”.** Chỉ client handshake mới xác nhận certificate đang thực sự phục vụ.
+**Never conclude from console status saying "Issued".** Only a client handshake confirms what is actually served.
 
-### 12.2. Cấp lại thất bại do domain validation
+### 12.2. Renewal Fails During Domain Validation
 
-Kiểm tra:
+Inspect:
 
-- TXT/CNAME/HTTP challenge có tồn tại và đúng giá trị từ CA hay không.
-- DNS NS delegation, propagation, split-horizon DNS, bản ghi proxy/CDN hoặc redirect có ảnh hưởng challenge hay không.
-- Certificate authority có được phép cấp theo chính sách CAA của domain hay không.
-- Tài khoản/role có quyền cập nhật record hoặc xác nhận thủ công không.
-- Tên miền có còn hoạt động, domain ownership và xác minh tổ chức có hợp lệ không.
-- CA đang trả lỗi gì; có giới hạn tần suất xin cấp lại hay không.
+- Whether TXT/CNAME/HTTP challenge exists with the exact CA-issued value.
+- Whether DNS NS delegation, propagation, split-horizon DNS, proxy/CDN records, or redirects interfere with challenges.
+- Whether domain CAA records permit that Certificate Authority to issue.
+- Whether the account/role has permission to update records or approve manually.
+- Whether domain registration, ownership, and organizational vetting remain valid.
+- Exact CA error message and whether issuance rate limits were hit.
 
-Không tăng số lần xin cấp liên tục bằng cách tạo nhiều request mới khi chưa sửa nguyên nhân; có thể chạm rate limit của CA.
+Do not hammer re-issuance requests before fixing the root cause; you risk hitting CA rate limits.
 
-### 12.3. Sai hostname hoặc thiếu intermediate chain
+### 12.3. Wrong Hostname or Missing Intermediate Chain
 
-So sánh hostname truy cập với SAN thực tế, kiểm tra SNI và certificate default listener. Với chain bị thiếu, triển khai fullchain do CA cung cấp cho nơi kết thúc TLS phù hợp; đừng cố gắng sửa bằng cách tắt xác minh TLS của client. Với private CA, cần phân phối root/intermediate tin cậy đến các client được phép.
+Compare requested hostname against actual SANs; check SNI and default listener certificates. For missing chains, deploy the CA-provided fullchain at the TLS termination point; never work around by disabling client TLS verification. For private CAs, distribute trusted root/intermediate CAs to authorized clients.
 
-### 12.4. Chứng chỉ/khóa riêng bị nghi ngờ lộ
+### 12.4. Suspected Certificate or Private Key Compromise
 
-Đây là tình huống bảo mật, không chỉ là lỗi hạn:
+This is a security incident, not merely an expiry issue:
 
-1. Xác định phạm vi bí mật, môi trường và các endpoint đang dùng cùng key.
-2. Tạo key pair mới trong môi trường tin cậy.
-3. Xin cấp certificate mới, triển khai trên các điểm TLS cần thiết.
-4. Yêu cầu thu hồi certificate bị ảnh hưởng theo quy trình CA; xác nhận chính sách kiểm tra thu hồi của client.
-5. Vô hiệu thông tin xác thực và quyền đã bị lộ liên quan (nếu có), kiểm tra audit log.
-6. Kiểm chứng tất cả endpoint sau xoay, điều tra nguyên nhân rò rỉ và cải tiến bảo vệ key.
+1. Identify secret scope, environments, and all endpoints sharing the key.
+2. Generate a fresh key pair in a trusted environment.
+3. Issue a new certificate and deploy across all required TLS endpoints.
+4. Request revocation of the affected certificate per CA procedures; confirm client revocation-checking policies.
+5. Invalidate related leaked credentials/permissions (if any) and review audit logs.
+6. Verify every endpoint post-rotation, investigate root cause of the leak, and harden key protections.
 
-Không công bố nội dung private key trong báo cáo sự cố; dùng fingerprint/certificate serial để tham chiếu.
+Never paste private key contents into incident reports; reference certs by fingerprint/serial.
 
-### 12.5. Một số lỗi ít được chú ý
+### 12.5. Less Obvious Failure Modes
 
-| Hiện tượng | Nguyên nhân có thể | Kiểm tra |
+| Symptom | Possible Cause | Check |
 | --- | --- | --- |
-| Chỉ một nhóm client báo lỗi | Trust store/cipher policy khác nhau | Client OS, chain, thuật toán, TLS version |
-| Chỉ một region/edge báo certificate cũ | Deployment chưa đồng bộ hết | Fingerprint theo từng entrypoint/vị trí |
-| ACK Secret có cert mới nhưng ALB vẫn cũ | Controller chưa reconcile hoặc xung đột ownership | Trạng thái Ingress/ALB controller và certificate binding |
-| Nginx dùng file cũ sau deploy | Chưa reload hoặc trỏ symlink/file path sai | Nginx config và certificate trong handshake |
-| Tự động gia hạn dừng đột ngột | Hết thuê bao, thất bại thanh toán, thiếu quyền DNS hoặc CA đổi yêu cầu | Trạng thái subscription, hosting, validation |
-| Certificate chưa hết hạn nhưng HTTPS lỗi | Sai SAN, chain, SNI, key pair hoặc TLS policy | Kiểm tra toàn bộ TLS handshake |
+| Only one subset of clients errors | Different truststore/cipher policies | Client OS, chain, algorithms, TLS version |
+| Only one region/edge serves old cert | Incomplete deployment sync | Fingerprint per entrypoint/location |
+| ACK Secret has new cert but ALB still old | Controller not reconciled or ownership conflict | Ingress/ALB controller status and cert binding |
+| Nginx serves old file post-deploy | Not reloaded or wrong symlink/file path | Nginx config and live handshake cert |
+| Auto-renewal stops unexpectedly | Expired subscription, payment failure, missing DNS permissions, or changed CA rules | Subscription, hosting, and validation statuses |
+| Unexpired cert still breaks HTTPS | Wrong SAN, chain, SNI, key pair, or TLS policy | Inspect full TLS handshake |
 
-## 13. Chi phí, quyền truy cập và quản trị
+## 13. Costs, Access Permissions, and Governance
 
-### 13.1. Các khoản chi phí cần theo dõi
+### 13.1. Costs to Track
 
-Chi phí có thể gồm: thuê bao certificate thương mại, hosting/managed service tùy gói, deployment feature/định mức tác vụ, Private CA, giám sát domain/expiry, KMS/HSM, log và chi phí hạ tầng (ALB/CDN/WAF/SLB). Việc dùng cert-manager với CA hỗ trợ ACME có thể giảm phí chứng chỉ nhưng vẫn phát sinh chi phí vận hành controller, DNS API, ingress và giám sát.
+Costs may include: commercial certificate subscriptions, managed/hosting service tiers, deployment task quotas, Private CA fees, domain/expiry monitoring, KMS/HSM usage, logging, and underlying infrastructure (ALB/CDN/WAF/SLB). Using cert-manager with ACME CAs can reduce certificate fees while still incurring controller, DNS API, ingress, and monitoring operational costs.
 
-Không dùng giá giả định làm bảng giá Alibaba Cloud. Giá, điều kiện miễn phí, hạn mức, loại chứng chỉ được hỗ trợ và phí deployment có thể khác theo sản phẩm/vùng/thời điểm; đối chiếu console và tài liệu billing hiện hành trước khi chốt dự toán.
+Never treat placeholder assumptions as official Alibaba Cloud pricing. Prices, free tiers, quotas, supported certificate types, and deployment fees vary by product, region, and time; check the console and current billing docs before finalizing budgets.
 
-### 13.2. Quyền tối thiểu và audit
+### 13.2. Least Privilege and Auditing
 
-- Phân tách quyền **đề nghị cấp**, **quản lý DNS**, **truy cập private key**, **triển khai** và **xem log**.
-- Ưu tiên RAM roles hoặc workload identity theo khả năng môi trường, hạn chế AccessKey dài hạn.
-- Không để private key xuất hiện trong CI logs, biến môi trường ghi ra màn hình hoặc file artifact công khai.
-- Ghi nhận mọi thay đổi domain validation, certificate, deployment task, listener và Secret theo quyền cho phép.
-- Giới hạn truy cập tài khoản vận hành và có quy trình khôi phục khi người phụ trách nghỉ/đổi quyền.
-- Đặt chính sách backup/retention bí mật, rà soát ai đang dùng lại một private key cho nhiều dịch vụ.
+- Separate permissions for **requesting issuance**, **managing DNS**, **accessing private keys**, **deploying**, and **reading logs**.
+- Prefer RAM roles or workload identities where environment-supported; minimize long-lived AccessKeys.
+- Never print private keys in CI logs, echoed environment variables, or public build artifacts.
+- Log all changes to domain validation, certificates, deployment tasks, listeners, and Secrets as permitted.
+- Restrict operational account access and maintain offboarding/role-change recovery procedures.
+- Define secret backup/retention policies and audit who reuses one private key across multiple services.
 
-Không cần trao quyền quản trị toàn tài khoản Alibaba Cloud cho một job chỉ muốn cập nhật bản ghi DNS challenge hoặc một listener TLS cụ thể.
+Never grant account-wide Alibaba Cloud admin permissions to a job that only updates a DNS challenge record or a single TLS listener.
 
-## 14. Bài thực hành: luân chuyển chứng chỉ cho web/API
+## 14. Hands-on Lab: Rotating Web/API Certificates
 
-### 14.1. Môi trường
+### 14.1. Environment
 
-Giả sử bạn có môi trường lab được phép trên Alibaba Cloud với:
+Assume you have an authorized lab environment on Alibaba Cloud with:
 
-- Domain thử nghiệm **api.example.com** (thay bằng domain thật do bạn kiểm soát).
-- Một endpoint HTTPS qua **ALB hoặc Nginx trên ECS**; có thể dùng **ACK ALB Ingress** nếu muốn tập trung vào Kubernetes.
-- Quyền quản lý DNS và Certificate Management Service hoặc cert-manager tương ứng.
-- Quyền kiểm tra HTTPS từ máy khách bằng OpenSSL/curl.
-- Không đưa private key thật vào Git, bài tập nộp hay ảnh chụp.
+- Test domain **api.example.com** (replace with a real domain you control).
+- An HTTPS endpoint via **ALB or Nginx on ECS**; **ACK ALB Ingress** may be used if focusing on Kubernetes.
+- Permissions for DNS management and Certificate Management Service or cert-manager.
+- Client access to test HTTPS with OpenSSL/curl.
+- Never place real private keys into Git, lab submissions, or screenshots.
 
-### 14.2. Các bước
+### 14.2. Steps
 
-**Bước 1 — Inventory:** Ghi hostname/SAN, điểm TLS termination, owner, issuer, fingerprint, Not After, subscription expiry và cơ chế deployment hiện tại.
+**Step 1 — Inventory:** record hostname/SAN, TLS termination point, owner, issuer, fingerprint, Not After, subscription expiry, and current deployment mechanism.
 
-**Bước 2 — Đo baseline:** Từ client, lấy certificate của hostname thật, ghi Not After, issuer, SAN, fingerprint, tình trạng chain và kết quả request HTTPS. Kiểm tra điểm khác nhau nếu có CDN/WAF/ALB nhiều tầng.
+**Step 2 — Measure baseline:** from a client, retrieve the live hostname's certificate, recording Not After, issuer, SAN, fingerprint, chain status, and HTTPS response. Check differences across layers if CDN/WAF/ALB exist.
 
-**Bước 3 — Thiết kế cấp/gia hạn:** Chọn DV/OV/EV, phương thức xác minh domain và CA. Nếu dùng Certificate Management Service V2.0, kiểm tra hosting và auto-renewal riêng; nếu dùng cert-manager, xác nhận Issuer và solver hoạt động.
+**Step 3 — Design issuance/renewal:** select DV/OV/EV, domain validation method, and CA. If using Certificate Management Service V2.0, check hosting and auto-renewal separately; if using cert-manager, verify Issuer and solver work.
 
-**Bước 4 — Cấp certificate mới trong lab:** Hoàn thành xác minh domain; xác nhận certificate mới được cấp, key pair và chain hợp lệ. Không sửa dữ liệu production chỉ để tạo tình huống sắp hết hạn.
+**Step 4 — Issue a new lab certificate:** complete domain validation; confirm the new cert, key pair, and chain are valid. Never tamper with production data just to simulate near-expiry.
 
-**Bước 5 — Triển khai:** Dùng deployment phù hợp với ALB/CDN/WAF/ECS hoặc controller ACK, với phạm vi thay đổi đã xác định. Giữ certificate cũ còn hạn để rollback nếu chính sách cho phép.
+**Step 5 — Deploy:** run deployment appropriate to ALB/CDN/WAF/ECS or ACK controller within an approved scope. Keep the old valid cert available for rollback if policy permits.
 
-**Bước 6 — Xác minh:** Dùng SNI kiểm tra fingerprint mới qua hostname thật, kết nối HTTPS không lỗi, ứng dụng trả dữ liệu đúng và hệ thống log/monitoring không tăng TLS failure.
+**Step 6 — Verify:** probe with SNI against the real hostname for the new fingerprint, confirm error-free HTTPS, valid app responses, and no TLS failure spikes in logs/monitoring.
 
-**Bước 7 — Mô phỏng lỗi an toàn:** Trong môi trường lab, thử một cấu hình thiếu quyền cập nhật DNS hoặc một target deployment không tồn tại, quan sát workflow báo lỗi và phát cảnh báo. Khôi phục cấu hình đúng và kiểm tra lại.
+**Step 7 — Safe failure simulation:** in the lab, test a configuration missing DNS update permissions or pointing to a non-existent deployment target; observe workflow failure reporting and alerting. Restore valid settings and re-verify.
 
-**Bước 8 — Hoàn thiện runbook:** Chốt ngưỡng cảnh báo, người trực, cách sửa validation, cách retry, cách kiểm tra fingerprint và điều kiện rollback.
+**Step 8 — Finalize runbook:** lock in alert thresholds, on-call owners, validation fixes, retry logic, fingerprint checks, and rollback criteria.
 
-### 14.3. Bảng nghiệm thu
+### 14.3. Acceptance Table
 
-| Tiêu chí | Bằng chứng yêu cầu |
+| Criterion | Required Evidence |
 | --- | --- |
-| Kiểm kê | Danh sách đầy đủ hostname, endpoint, owner và ngày Not After |
-| Sở hữu domain | Domain validation thành công, không lộ credential DNS |
-| Cấp chứng chỉ | Certificate mới có SAN/issuer/chain phù hợp |
-| Tự động hóa | Có mô tả trạng thái thuê bao, hosting, issuance và deployment riêng |
-| Triển khai | Certificate mới đã gắn đúng listener/ingress/web server |
-| Data-plane | OpenSSL/curl từ client trả certificate mới còn hạn |
-| Giám sát | Cảnh báo expiry và lỗi renewal/deployment được kiểm thử |
-| Bảo mật | Không lưu private key vào repo/log; quyền thực thi được giới hạn |
-| Phục hồi | Quy trình rollback hoặc khẩn cấp được mô tả và thử trong lab |
+| Inventory | Complete list of hostnames, endpoints, owners, and Not After dates |
+| Domain ownership | Successful domain validation without leaking DNS credentials |
+| Issuance | New certificate has appropriate SAN/issuer/chain |
+| Automation | Explicitly documents subscription, hosting, issuance, and deployment states separately |
+| Deployment | New cert attached to the right listener/ingress/web server |
+| Data-plane | Client OpenSSL/curl returns the new valid certificate |
+| Monitoring | Expiry and renewal/deployment failure alerts tested |
+| Security | No private keys in repos/logs; execution permissions scoped |
+| Recovery | Rollback or emergency procedure documented and lab-tested |
 
-### 14.4. Câu hỏi tự kiểm tra
+### 14.4. Self-Check Questions
 
-1. Vì sao thuê bao certificate còn hạn nhưng browser vẫn báo certificate expired?
-2. Certificate mới trạng thái Issued, nhưng website vẫn trả certificate cũ: cần kiểm tra tầng nào?
-3. Trong hệ thống CDN → WAF → ALB → ECS, có bao nhiêu điểm TLS termination tùy cấu hình và phải giám sát chúng thế nào?
-4. Khi dùng cert-manager trên ACK, vì sao không nên có controller khác đồng thời sửa TLS Secret?
-5. Vì sao wildcard thường cần DNS-01 trong ACME và vì sao quyền DNS phải hạn chế?
-6. Khi private key nghi ngờ bị lộ, có nên rollback về certificate cũ cùng khóa không?
+1. Why can a certificate subscription still be active while browsers warn the certificate is expired?
+2. A new certificate shows Issued status, yet the website still serves the old certificate: which layers must be checked?
+3. In a CDN → WAF → ALB → ECS path, how many TLS termination points can exist depending on configuration, and how must they be monitored?
+4. When using cert-manager on ACK, why shouldn't another controller simultaneously edit the TLS Secret?
+5. Why do wildcards usually require DNS-01 in ACME, and why must DNS permissions be restricted?
+6. When a private key is suspected compromised, should you roll back to the old certificate sharing that key?
 
-## 15. Checklist đưa vào vận hành
+## 15. Production Readiness Checklist
 
-- [ ] Inventory có hostname/SAN, owner, Not After, subscription expiry, issuer, endpoint và fingerprint.
-- [ ] Đã kiểm tra điểm TLS termination thực tế trên CDN/WAF/ALB/ECS/ACK/API Gateway.
-- [ ] Certificate, private key và full chain hợp lệ; quyền truy cập private key được giới hạn.
-- [ ] Đã phân biệt auto-renewal của thuê bao với auto-hosting/cấp mới và deployment tự động.
-- [ ] DNS validation hoạt động; tài khoản/role dùng để cập nhật DNS có quyền tối thiểu.
-- [ ] Với ACK, có một controller/nguồn sở hữu Secret/listener rõ ràng, tránh reconcile xung đột.
-- [ ] Với ECS, có quy trình kiểm tra cấu hình trước reload và rollback chỉ khi cert cũ còn an toàn/hợp lệ.
-- [ ] Sau triển khai, đã kiểm tra hostname/SNI, SAN, chain và fingerprint từ client.
-- [ ] Có cảnh báo trước hạn, lỗi cấp lại, lỗi deployment và endpoint không được đo.
-- [ ] Có lịch rà soát CA policy, giới hạn chứng chỉ, subscription, billing và những thay đổi về sản phẩm.
-- [ ] Đã thử quy trình phục hồi khi DNS challenge thất bại hoặc certificate mới chưa được triển khai đồng bộ.
-- [ ] Không để private key và token DNS/Alibaba Cloud xuất hiện trong Git, log, ticket hoặc bản nộp bài.
+- [ ] Inventory tracks hostname/SAN, owner, Not After, subscription expiry, issuer, endpoint, and fingerprint.
+- [ ] Actual TLS termination points verified across CDN/WAF/ALB/ECS/ACK/API Gateway.
+- [ ] Certificate, private key, and full chain validated; private key access tightly restricted.
+- [ ] Subscription auto-renewal distinguished from auto-hosting/re-issuance and automated deployment.
+- [ ] DNS validation works; DNS update account/role follows least privilege.
+- [ ] On ACK, one clear controller/source owns each Secret/listener to prevent reconciliation conflicts.
+- [ ] On ECS, config validation gates reloads, and rollback applies only if the old cert remains safe and valid.
+- [ ] Post-deployment checks verified hostname/SNI, SAN, chain, and fingerprint from real clients.
+- [ ] Alerts configured for approaching expiry, issuance failures, deployment failures, and unprobed endpoints.
+- [ ] Periodic review scheduled for CA policies, certificate limits, subscriptions, billing, and product changes.
+- [ ] Tested recovery workflows for failed DNS challenges or partially deployed certificates.
+- [ ] Zero private keys or DNS/Alibaba Cloud tokens in Git, logs, tickets, or lab submissions.
 
-Việc quản lý chứng chỉ đáng tin cậy là quản lý **một chuỗi trạng thái từ domain → CA → certificate → điểm kết thúc TLS → client**. Khi kết hợp Certificate Management Service, quyền RAM, DNS, các sản phẩm edge/load balancer, ECS và ACK với giám sát hạn dùng, nhóm vận hành có thể giảm nguy cơ gián đoạn HTTPS và hạn chế rủi ro từ khóa riêng.
+Reliable certificate management is managing **a chain of states from domain → CA → certificate → TLS termination point → client**. Combining Certificate Management Service, RAM permissions, DNS, edge/load balancer products, ECS, and ACK with expiry monitoring reduces HTTPS outage risk and limits private key exposure.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- Alibaba Cloud, [SSL Certificate renewal and expiration](https://www.alibabacloud.com/help/en/ssl-certificate/ssl-official-certificate-renewal): phân biệt gia hạn thuê bao và cấp/triển khai chứng chỉ.
-- Alibaba Cloud, [Enable certificate hosting](https://www.alibabacloud.com/help/en/ssl-certificate/enable-certificate-hosting): hosting tự động và auto-renewal.
-- Alibaba Cloud, [SSL Certificates Service V2.0](https://www.alibabacloud.com/help/en/ssl-certificate/ssl-certificate-management-v2-operation-guide): mua, cấp, xác minh domain và triển khai.
-- Alibaba Cloud, [Overview of SSL certificate deployment methods](https://www.alibabacloud.com/help/en/ssl-certificate/ssl-certificate-deployment-scheme-selection): chọn điểm triển khai certificate.
-- Alibaba Cloud, [Deploy SSL certificates to cloud services](https://www.alibabacloud.com/help/en/ssl-certificate/deploy-ssl-certificates-to-alibaba-cloud-services): phạm vi các sản phẩm hỗ trợ và tác vụ deployment.
-- Alibaba Cloud ACK, [Use cert-manager with ALB Ingress to automate TLS certificates](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/use-cert-manager-with-alb-ingress-to-automate-tls-certificates): luồng ACME, Secret và ALB Ingress.
+- Alibaba Cloud, [SSL Certificate renewal and expiration](https://www.alibabacloud.com/help/en/ssl-certificate/ssl-official-certificate-renewal): distinguishing subscription renewal from certificate issuance/deployment.
+- Alibaba Cloud, [Enable certificate hosting](https://www.alibabacloud.com/help/en/ssl-certificate/enable-certificate-hosting): automated hosting and auto-renewal.
+- Alibaba Cloud, [SSL Certificates Service V2.0](https://www.alibabacloud.com/help/en/ssl-certificate/ssl-certificate-management-v2-operation-guide): purchasing, issuing, domain validation, and deployment.
+- Alibaba Cloud, [Overview of SSL certificate deployment methods](https://www.alibabacloud.com/help/en/ssl-certificate/ssl-certificate-deployment-scheme-selection): choosing certificate deployment targets.
+- Alibaba Cloud, [Deploy SSL certificates to cloud services](https://www.alibabacloud.com/help/en/ssl-certificate/deploy-ssl-certificates-to-alibaba-cloud-services): supported products and deployment tasks.
+- Alibaba Cloud ACK, [Use cert-manager with ALB Ingress to automate TLS certificates](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/use-cert-manager-with-alb-ingress-to-automate-tls-certificates): ACME flow, Secrets, and ALB Ingress.
 
-> **Lưu ý cập nhật:** Các tài liệu dịch vụ và chính sách CA có thể thay đổi theo phiên bản, vùng và thời gian. Trước khi áp dụng vào tài nguyên thật, kiểm tra ngày cập nhật tài liệu và tính năng trên console của tài khoản đang sử dụng.
+> **Update notice:** Service documentation and CA policies may change by version, region, and time. Before applying to production resources, verify documentation dates and live features in your account console.

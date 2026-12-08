@@ -1,41 +1,41 @@
-# Spring Cache: Cacheable, CachePut và CacheEvict
+# Spring Cache: Cacheable, CachePut, and CacheEvict
 
-Spring Cache tách quy tắc sử dụng cache khỏi mã truy cập trực tiếp Redis. Ứng dụng mô tả phương thức nào có thể dùng kết quả đã lưu, phương thức nào luôn thực thi rồi cập nhật cache, và thao tác nào phải làm dữ liệu cache mất hiệu lực. Một `CacheManager` quyết định cách những quy tắc đó được hiện thực trên Redis.
+Spring Cache separates caching rules from direct Redis access code. The application declares which methods may serve cached results, which methods always execute and update the cache, and which operations invalidate cached entries. A `CacheManager` determines how those rules are implemented on top of Redis.
 
-Ba annotation chính là `@Cacheable`, `@CachePut` và `@CacheEvict`. Chúng có thời điểm thực thi khác nhau và không tự bảo đảm tính nhất quán tức thời giữa cơ sở dữ liệu với Redis. Hiểu đúng key, TTL, proxy, transaction và cạnh tranh giúp dùng abstraction này mà vẫn kiểm soát được hành vi dữ liệu.
+The three core annotations are `@Cacheable`, `@CachePut`, and `@CacheEvict`. They execute at different points in a call and do not automatically guarantee immediate consistency between a database and Redis. Understanding keys, TTLs, proxies, transactions, and concurrency lets you use this abstraction while staying in control of data behavior.
 
-Các ví dụ lấy Spring Boot 3.2, Spring Framework 6.1 và Spring Data Redis 3.2 làm mốc. Ví dụ dùng phương thức đồng bộ trả DTO; các kiểu Future hoặc reactive cần được xem xét theo khả năng của dòng framework và cache provider tương ứng.
+Examples use Spring Boot 3.2, Spring Framework 6.1, and Spring Data Redis 3.2 as the baseline. They use synchronous methods returning DTOs; `Future` or reactive return types must be evaluated against your framework and cache provider versions.
 
-## 1. Ba annotation có ba trách nhiệm
+## 1. Three Annotations with Three Responsibilities
 
-| Annotation | Có thể bỏ qua thân phương thức? | Tác động cache theo hành vi thông thường |
+| Annotation | May Skip Method Body? | Normal Cache Effect |
 |---|---|---|
-| `@Cacheable` | Có, nếu tìm được kết quả cache hợp lệ | Miss thì gọi phương thức và có thể lưu kết quả |
-| `@CachePut` | Không; phương thức vẫn chạy | Đưa kết quả mới vào cache khi đủ điều kiện |
-| `@CacheEvict` | Không phải cơ chế bỏ qua phương thức | Làm entry hoặc toàn cache mất hiệu lực |
+| `@Cacheable` | Yes, if a valid cached result is found | On miss, executes the method and may store the result |
+| `@CachePut` | No; the method always runs | Writes the new result to cache when conditions match |
+| `@CacheEvict` | Not a method-skipping mechanism | Invalidates an entry or the entire cache |
 
-Ví dụ với sản phẩm:
+Product example:
 
 ```text
-findById(id)    -> có thể dùng @Cacheable
-rename(id, ..) -> có thể dùng @CachePut nếu trả snapshot mới đầy đủ
-remove(id)     -> có thể dùng @CacheEvict
+findById(id)    -> can use @Cacheable
+rename(id, ..)  -> can use @CachePut if it returns a complete fresh snapshot
+remove(id)      -> can use @CacheEvict
 ```
 
-`@CachePut` không phải một cách viết khác của `@Cacheable`. Một phương thức có tác dụng phụ vẫn được chạy khi dùng `@CachePut`, ngay cả khi entry đã có trong cache.
+`@CachePut` is not an alternate syntax for `@Cacheable`. A method with side effects always executes under `@CachePut`, even when an entry already exists in cache.
 
-Không dùng `@Cacheable` để bao một thao tác mà caller yêu cầu tác dụng phụ xảy ra ở mọi lần gọi. Cache hit sẽ bỏ qua thân phương thức, bao gồm cả những kiểm tra hoặc ghi nhận được đặt bên trong đó.
+Never put `@Cacheable` on an operation whose side effects callers expect on every invocation. A cache hit skips the entire method body, including any validation or auditing logic placed inside it.
 
-## 2. Hạ tầng cần có
+## 2. Required Infrastructure
 
-Một dự án Boot dùng Redis làm cache có thể thêm dependency theo BOM của dự án:
+A Boot project using Redis for caching can include dependencies via the project BOM:
 
 ```kotlin
 implementation("org.springframework.boot:spring-boot-starter-cache")
 implementation("org.springframework.boot:spring-boot-starter-data-redis")
 ```
 
-Bật xử lý annotation:
+Enable annotation processing:
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -44,24 +44,24 @@ public class CacheConfiguration {
 }
 ```
 
-Connection Redis phải được cấu hình và truy cập được. Dependency không tự khởi động Redis server.
+A Redis connection must be configured and reachable. Having the dependency does not start a Redis server automatically.
 
-Luồng hoạt động:
+Execution flow:
 
 ```mermaid
 flowchart LR
-    C[Caller qua Spring proxy] --> I[Cache interceptor]
+    C[Caller via Spring proxy] --> I[Cache interceptor]
     I --> M[RedisCacheManager]
     M --> R[Redis]
-    I --> S[Phương thức service khi cần]
-    S --> D[Cơ sở dữ liệu nghiệp vụ]
+    I --> S[Service method when needed]
+    S --> D[Authoritative database]
 ```
 
-Một RedisTemplate được cấu hình JSON không tự quyết định định dạng của Spring Cache. `RedisCacheManager` có cấu hình serializer riêng. Khi có nhiều cache manager, cần xác định manager dùng cho annotation hoặc cấu hình mặc định rõ ràng.
+Configuring a `RedisTemplate` with JSON does not automatically govern Spring Cache's serialization format. `RedisCacheManager` manages its own serializer configuration. When multiple cache managers exist, specify which manager annotations use or define a clear default.
 
-## 3. Cấu hình namespace, TTL và serializer
+## 3. Configuring Namespaces, TTLs, and Serializers
 
-Giả sử cache chỉ lưu một kiểu DTO:
+Suppose the cache stores only one DTO type:
 
 ```java
 public record ProductView(
@@ -72,7 +72,7 @@ public record ProductView(
 }
 ```
 
-Cấu hình sau khai báo cache `productById`, dùng key String và value JSON có kiểu cụ thể:
+The following configuration declares the `productById` cache using String keys and typed JSON values:
 
 ```java
 import java.time.Duration;
@@ -122,23 +122,23 @@ public class ProductCacheConfiguration {
 }
 ```
 
-Các lựa chọn có ý nghĩa riêng:
+Each option serves a distinct purpose:
 
-- Prefix tạo namespace như `shop:v1:productById::815`, tách cache và thế hệ định dạng.
-- TTL mười phút là ví dụ về độ cũ và thời gian giữ được chấp nhận; không phải giá trị phù hợp cho mọi sản phẩm.
-- Null không được lưu; phương thức trả null cần quy tắc loại trừ tương ứng.
-- Value serializer được cấu hình cho `ProductView`, nên không dùng cache này cho các kiểu trả về khác.
-- Không tự tạo cache lạ giúp phát hiện tên cache viết sai thay vì âm thầm tạo thêm namespace.
-- Batch SCAN giới hạn từng lượt tìm key khi xóa toàn cache theo khả năng driver/topology; nó không làm thao tác clear trở thành nguyên tử.
-- `transactionAware` phối hợp một số cập nhật cache với transaction Spring; nó không tạo transaction phân tán với cơ sở dữ liệu.
+- The prefix creates namespaces such as `shop:v1:productById::815`, separating caches and format generations.
+- The ten-minute TTL illustrates acceptable staleness and retention; it is not a universal value for all products.
+- Nulls are disallowed; methods returning null need a corresponding exclusion rule.
+- The value serializer is bound to `ProductView`, so do not reuse this cache for other return types.
+- Disabling dynamic cache creation surfaces misspelled cache names instead of silently creating stray namespaces.
+- Batch `SCAN` bounds each key-discovery pass during full-cache eviction within driver/topology support; it does not make clearing atomic.
+- `transactionAware` aligns certain cache updates with Spring transactions; it does not create distributed transactions with databases.
 
-Nếu tự khai báo manager như trên, các thuộc tính cache trong YAML không tự được áp dụng vào mọi object được tạo thủ công. Cần biết cấu hình nào đang sở hữu TTL, serializer và writer.
+When declaring a custom manager like this, YAML cache properties do not automatically apply to manually built objects. Know which configuration owns TTLs, serializers, and writers.
 
-TTL thông thường được thiết lập khi ghi và được cập nhật khi entry được ghi lại. Cache hit không mặc nhiên gia hạn TTL thành một thời gian sống trượt.
+Normal TTLs are applied on write and updated when the entry is rewritten. A cache hit does not automatically extend TTL into a sliding expiration.
 
-## 4. Cacheable: đọc cache trước, gọi nguồn khi miss
+## 4. Cacheable: Read Cache First, Call Source on Miss
 
-Ví dụ service:
+Service example:
 
 ```java
 @Service
@@ -159,47 +159,47 @@ public class ProductService {
 }
 ```
 
-`ProductRepository` đại diện cho nguồn dữ liệu nghiệp vụ và trả null khi không có sản phẩm theo hợp đồng của ví dụ. `#p0` là tham số thứ nhất; cách viết này không phụ thuộc việc tên tham số Java có được giữ trong bytecode hay không.
+`ProductRepository` represents the business data source and returns `null` when a product is not found per this example's contract. `#p0` selects the first parameter without depending on whether Java parameter names are preserved in bytecode.
 
-Luồng gọi:
+Call flow:
 
-1. Interceptor tính cache name và key.
-2. Nếu có entry đọc được, trả giá trị đó và không chạy `findById`.
-3. Nếu miss, gọi repository qua thân phương thức.
-4. Khi kết quả khác null, ghi cache theo cấu hình.
-5. Trả kết quả cho caller.
+1. The interceptor computes the cache name and key.
+2. If a readable entry exists, it returns that value without calling `findById`.
+3. On miss, it invokes the repository via the method body.
+4. If the result is non-null, it writes the result to cache per configuration.
+5. It returns the result to the caller.
 
-`unless = "#result == null"` phù hợp với cấu hình không cache null. Nếu không loại null mà cache manager không cho lưu null, lần miss không tìm thấy có thể gây lỗi lúc đưa kết quả vào cache.
+`unless = "#result == null"` pairs with `disableCachingNullValues()`. Without excluding null, a miss that finds nothing could fail when attempting to store `null` in a cache that forbids nulls.
 
-Không coi một lỗi Redis hoặc lỗi giải mã JSON là cache miss một cách mặc định. Đó là chính sách xử lý lỗi riêng, cần được định nghĩa rõ.
+Never treat Redis failures or JSON decode errors as cache misses by default. Error handling is a separate policy that must be defined explicitly.
 
-### 4.1. Chọn DTO thay vì đối tượng persistence tùy ý
+### 4.1. Prefer DTOs Over Arbitrary Persistence Entities
 
-Một DTO giúp giới hạn dữ liệu được lưu và ổn định hợp đồng JSON. Cache trực tiếp entity có proxy lazy hoặc quan hệ lớn có thể kéo theo nội dung không mong muốn, vòng tham chiếu và phụ thuộc trạng thái persistence.
+A DTO bounds stored data and stabilizes the JSON contract. Caching ORM entities directly with lazy proxies or deep associations can pull in unintended fields, circular references, and persistence-session dependencies.
 
-Generic type và annotation không kiểm tra schema của byte đang nằm trong Redis. Mọi writer dùng cùng namespace phải tuân theo hợp đồng value.
+Generic types and annotations do not validate the schema of bytes already sitting in Redis. Every writer sharing a namespace must obey the value contract.
 
-## 5. Thiết kế key là một phần của tính đúng
+## 5. Key Design Is Part of Correctness
 
-Key phải bao gồm mọi đầu vào làm thay đổi kết quả có thể được chia sẻ.
+A key must include every input that changes the shareable result.
 
-Ví dụ, nếu sản phẩm được hiển thị theo tenant và ngôn ngữ, chỉ dùng `productId` có thể trả nhầm nội dung giữa các ngữ cảnh.
+For example, if products vary by tenant and locale, keying solely by `productId` can return content across the wrong context.
 
-| Đặc điểm kết quả | Thành phần key cần cân nhắc |
+| Result Characteristic | Key Component to Consider |
 |---|---|
-| Khác theo tenant | Tenant ID |
-| Khác theo ngôn ngữ | Locale đã chuẩn hóa |
-| Khác theo tiền tệ | Currency |
-| Khác theo phân quyền hoặc cá nhân hóa | Phạm vi chia sẻ được phép, hoặc không cache chung |
-| Khác theo schema/logic triển khai | Namespace hoặc version thích hợp |
+| Varies by tenant | Tenant ID |
+| Varies by language | Normalized locale |
+| Varies by currency | Currency |
+| Varies by permissions or personalization | Allowed sharing scope, or do not share in cache |
+| Varies by schema/deployment logic | Appropriate namespace or version |
 
-Spring có quy tắc tạo key mặc định, nhưng với hợp đồng Redis cần quan sát hoặc chia sẻ, key tường minh thường dễ quản lý hơn. Có thể dùng `KeyGenerator` riêng để chuẩn hóa một quy ước nhiều tham số.
+Spring has a default key generator, but for Redis contracts requiring inspection or sharing, explicit keys are easier to manage. A custom `KeyGenerator` can standardize multi-parameter conventions.
 
-Nếu ghép các thành phần bằng dấu `:`, phải kiểm soát delimiter và biểu diễn của từng thành phần để tránh va chạm. Không dùng `toString()` không ổn định của một object lớn làm key một cách vô tình.
+If joining components with `:`, control delimiters and per-component encoding to prevent collisions. Never accidentally rely on an unstable `toString()` of a large object as a key.
 
-Key không nên chứa mật khẩu, token hoặc dữ liệu cá nhân ngoài nhu cầu hợp lệ. Key thường xuất hiện trong log và công cụ vận hành.
+Keys should not contain passwords, tokens, or personal data beyond legitimate necessity. Keys frequently surface in logs and operational tools.
 
-### 5.1. condition và unless
+### 5.1. condition and unless
 
 ```java
 @Cacheable(
@@ -209,16 +209,16 @@ Key không nên chứa mật khẩu, token hoặc dữ liệu cá nhân ngoài n
         unless = "#result == null")
 ```
 
-- `condition` được đánh giá để quyết định áp dụng caching theo ngữ cảnh lời gọi.
-- `unless` dùng kết quả sau khi phương thức chạy để quyết định có lưu hay không.
+- `condition` is evaluated from call context to decide whether caching applies at all.
+- `unless` inspects the result after method execution to decide whether to store it.
 
-`#result` không có sẵn ở những thời điểm trước khi phương thức được thực thi, chẳng hạn key của một lần tra `@Cacheable`. Không dùng kết quả để tính key tra cứu ban đầu.
+`#result` is not available before method execution, such as when computing the lookup key for `@Cacheable`. Never reference `#result` to build the initial lookup key.
 
-Điều kiện caching không thay thế validation nghiệp vụ. Nếu ID không hợp lệ, phương thức vẫn phải có hành vi đúng khi caching bị bỏ qua.
+Caching conditions do not replace business validation. If an ID is invalid, the method must still behave properly when caching is bypassed.
 
-## 6. CachePut: luôn thực thi rồi cập nhật kết quả
+## 6. CachePut: Always Execute, Then Update Result
 
-Nếu thao tác đổi tên trả về một snapshot đầy đủ và đáng tin cậy:
+If a rename operation returns a complete, reliable snapshot:
 
 ```java
 @CachePut(
@@ -232,19 +232,19 @@ public ProductView rename(String id, String newName) {
 }
 ```
 
-Phương thức vẫn chạy ở mọi lần gọi qua proxy. Khi thành công và đủ điều kiện, kết quả được ghi vào key tương ứng, thay entry cũ và áp dụng TTL theo cấu hình.
+The method executes on every proxied call. When it succeeds and matches conditions, the result overwrites the corresponding cache key and applies the configured TTL.
 
-`@Transactional` ở ví dụ dành cho transaction của nguồn dữ liệu nghiệp vụ đã cấu hình. Nó không tự làm Redis và cơ sở dữ liệu commit như một hệ thống duy nhất.
+`@Transactional` here applies to the configured business data source transaction. It does not make Redis and the database commit as a single system.
 
-Chỉ dùng `@CachePut` khi kết quả thực sự là nội dung cache nên giữ. Nếu phương thức trả một mã trạng thái, số dòng cập nhật hoặc DTO không đầy đủ, ghi nó vào cache `ProductView` sẽ vi phạm hợp đồng.
+Only use `@CachePut` when the return value truly matches what the cache should store. If the method returns a status code, updated row count, or partial DTO, writing it into the `ProductView` cache violates the contract.
 
-Một lựa chọn khác là evict sau thay đổi để lần đọc kế tiếp tải lại từ nguồn sự thật. Lựa chọn giữa put và evict phụ thuộc chi phí đọc, độ đầy đủ của kết quả và các cache liên quan cần cập nhật.
+An alternative is evicting on mutation so the next read reloads from the source of truth. Choosing between put and evict depends on read cost, result completeness, and related caches needing updates.
 
-Không kết hợp `@Cacheable` và `@CachePut` trên cùng phương thức theo cách mâu thuẫn: một annotation muốn có thể bỏ qua phương thức, annotation kia yêu cầu chạy nó. Nếu có trường hợp đặc biệt với điều kiện loại trừ nhau, phải chứng minh rõ điều kiện và thời điểm đánh giá; thiết kế tách phương thức thường dễ hiểu hơn.
+Do not combine `@Cacheable` and `@CachePut` on the same method in conflicting ways: one wants to skip the method, while the other requires running it. Even with mutually exclusive conditions, proving evaluation order and conditions is error-prone; splitting into separate methods is usually clearer.
 
-## 7. CacheEvict: làm dữ liệu cache mất hiệu lực
+## 7. CacheEvict: Invalidating Cached Data
 
-Ví dụ xóa sản phẩm:
+Example deleting a product:
 
 ```java
 @CacheEvict(cacheNames = "productById", key = "#p0")
@@ -254,9 +254,9 @@ public void remove(String id) {
 }
 ```
 
-Theo hành vi thông thường, eviction được thực hiện sau khi phương thức hoàn tất bình thường. Nếu phương thức ném exception, eviction sau lời gọi không được coi như đã thành công.
+Normally, eviction runs after the method returns normally. If the method throws an exception, post-invocation eviction does not happen.
 
-Nếu phương thức biểu diễn thất bại bằng một giá trị như `false` thay vì exception, cần xem điều kiện eviction. Việc phương thức trả về bình thường không tự chứng minh thay đổi nghiệp vụ đã xảy ra.
+If a method signals failure via a return value such as `false` instead of throwing an exception, check eviction conditions carefully. Normal method return alone does not prove a business mutation took place.
 
 ### 7.1. beforeInvocation
 
@@ -267,11 +267,11 @@ Nếu phương thức biểu diễn thất bại bằng một giá trị như `f
         beforeInvocation = true)
 ```
 
-Cấu hình này yêu cầu làm mất hiệu lực trước khi gọi phương thức, và không phụ thuộc việc thân phương thức sau đó thành công hay thất bại. Nó không có kết quả phương thức để dùng tại thời điểm eviction.
+This triggers invalidation *before* the method runs, regardless of whether the method later succeeds or fails. `#result` is unavailable at pre-invocation eviction time.
 
-Đây không phải cách tự động bảo đảm nhất quán. Nếu xóa cache trước khi cơ sở dữ liệu được cập nhật, một request khác có thể miss và nạp lại dữ liệu cũ trong khoảng đó.
+This does not guarantee consistency automatically. Evicting before updating the database gives concurrent requests a window to miss and reload stale data from the database before the update commits.
 
-Các thao tác eviction tức thời cũng khác các thao tác được decorator transaction-aware có thể hoãn tới sau commit. Không suy luận rằng bật `transactionAware` sẽ trì hoãn mọi biến thể của eviction, kể cả eviction được yêu cầu xảy ra ngay trước lời gọi.
+Immediate evictions also behave differently from operations that a transaction-aware decorator defers until after commit. Do not assume enabling `transactionAware` defers every eviction variant, especially pre-invocation evictions.
 
 ### 7.2. allEntries
 
@@ -281,70 +281,70 @@ public void invalidateProductCache() {
 }
 ```
 
-`allEntries = true` làm mất hiệu lực toàn cache được chỉ định; key riêng không còn là phạm vi lựa chọn cho thao tác đó. Nó không phải lệnh xóa một sản phẩm và có thể gây nhiều cache miss cùng lúc.
+`allEntries = true` invalidates the entire named cache; individual keys are ignored for that operation. It is not a single-product delete and can trigger a wave of simultaneous cache misses.
 
-Việc clear phụ thuộc writer và chiến lược tìm/xóa key. Một cấu hình dùng `KEYS` trên namespace lớn có thể gây vấn đề độ trễ; SCAN theo batch giảm cách gom tìm key nhưng không tạo snapshot nguyên tử khi có writer đồng thời.
+How clearing executes depends on the writer and key-discovery strategy. Using `KEYS` on a large keyspace can cause latency spikes; batched `SCAN` reduces blocking while scanning keys, yet provides no atomic snapshot when writers run concurrently.
 
-Giữ key prefix rõ ràng. Tắt prefix có thể làm việc xóa cache ảnh hưởng tới phạm vi key rộng hơn dự định. Với thay đổi lớn về dữ liệu hoặc schema, một thế hệ namespace mới có thể là lựa chọn thích hợp hơn clear một tập key đang có nhiều truy cập.
+Keep key prefixes distinct. Disabling prefixes can cause cache clearing to affect a wider set of keys than intended. For major data or schema shifts, switching to a new namespace generation is often cleaner than clearing a heavily accessed key set.
 
-## 8. Annotation chỉ có hiệu lực qua cơ chế interception
+## 8. Annotations Work Only Through Interception
 
-Trong chế độ proxy thông thường, lời gọi phải đi qua Spring proxy để cache interceptor chạy.
+In standard proxy mode, calls must pass through the Spring proxy for the cache interceptor to run.
 
-Ví dụ tự gọi trong cùng bean:
+Example of self-invocation within the same bean:
 
 ```java
 public ProductView detail(String id) {
-    return findById(id); // Lời gọi nội bộ không đi qua proxy thông thường.
+    return findById(id); // Internal call bypasses the normal proxy.
 }
 ```
 
-Dù `findById` có `@Cacheable`, lời gọi nội bộ trên không mặc nhiên áp dụng caching theo mô hình proxy. Một caller từ bean khác gọi service qua đối tượng Spring quản lý sẽ đi qua đường interception phù hợp.
+Even if `findById` carries `@Cacheable`, that internal call bypasses proxy-based caching. A caller from another bean invoking the Spring-managed service routes through the interceptor properly.
 
-Các giới hạn còn phụ thuộc chiến lược proxy, visibility và khả năng override phương thức. Thiết kế dễ hiểu là đặt phương thức cache ở service được Spring quản lý và gọi qua ranh giới bean rõ ràng.
+Exact limitations also depend on proxy strategy, method visibility, and overridability. A clean design places cached methods on Spring-managed services called across clear bean boundaries.
 
-Không kiểm tra annotation bằng cách `new ProductService(...)` rồi gọi trực tiếp và mong cache hoạt động. Cũng không dựa vào lời gọi trong constructor hoặc giai đoạn khởi tạo chưa có đầy đủ proxy để kết luận cấu hình caching đã đúng.
+Never test annotations by calling `new ProductService(...)` directly and expecting caching to engage. Also do not rely on calls during constructors or incomplete initialization phases to validate caching setup.
 
-## 9. Transaction-aware không phải commit nguyên tử Redis–database
+## 9. Transaction-Aware Is Not Atomic Redis–Database Commit
 
-Với cache manager transaction-aware, những thao tác cache được hỗ trợ có thể được hoãn tới sau khi transaction Spring hiện tại commit thành công. Điều này tránh một số trường hợp ghi cache kết quả của transaction bị rollback.
+With a transaction-aware cache manager, supported cache mutations can be deferred until the current Spring transaction commits successfully. This prevents certain cases of caching results from rolled-back transactions.
 
-Nhưng vẫn có các giới hạn:
+Limitations remain:
 
-- Cơ sở dữ liệu có thể đã commit trong khi Redis sau đó không cập nhật hoặc evict được.
-- Một entry cũ có thể được đọc trong lúc transaction nghiệp vụ đang chạy.
-- Không phải mọi API cache tức thời đều có thể được hoãn.
-- Trạng thái transaction và thứ tự interceptor phải đúng với cấu hình Spring thực tế.
+- The database can commit while Redis subsequently fails to update or evict.
+- A stale entry may still be read while the business transaction is in progress.
+- Not all immediate cache operations are deferred.
+- Transaction status and interceptor ordering must match your actual Spring configuration.
 
-Nếu cần bảo đảm invalidation không bị mất sau commit, có thể ghi một ý định invalidation vào outbox cùng transaction nghiệp vụ rồi có bộ xử lý retry. Cơ chế đó vẫn cần idempotency và giám sát; nó không tự làm cache trở thành nguồn dữ liệu nhất quán tức thời.
+When post-commit invalidation must never be lost, persist an invalidation intent into an outbox inside the business transaction and process it with retries. That mechanism still needs idempotency and monitoring; it does not make the cache instantaneously consistent.
 
-Nếu ứng dụng trả lỗi vì cập nhật cache sau commit thất bại, caller có thể retry một nghiệp vụ đã thành công. Vì vậy cần phân biệt lỗi nghiệp vụ với lỗi đồng bộ cache và bảo vệ thao tác ghi bằng quy tắc idempotent thích hợp.
+If the application returns an error to the user because a post-commit cache update failed, the caller might retry an already-succeeded business operation. Distinguish business failures from cache-sync failures and protect writes with proper idempotency rules.
 
-## 10. Cạnh tranh có thể đưa dữ liệu cũ trở lại cache
+## 10. Concurrency Can Reintroduce Stale Data to Cache
 
-Một race của cache-aside:
+A cache-aside race:
 
 ```text
-T1: cache miss, đọc Product version 1 từ database
-T2: cập nhật database thành version 2 và evict cache
-T1: ghi version 1 vào cache sau eviction
+T1: cache miss, reads Product version 1 from database
+T2: updates database to version 2 and evicts cache
+T1: writes version 1 into cache after eviction
 ```
 
-Sau đó cache có thể giữ version 1 tới khi hết TTL hoặc được làm mới. Dùng `@CachePut` ở T2 cũng không tự chặn T1 ghi đè kết quả cũ sau đó.
+The cache may then hold version 1 until TTL expiry or refresh. Using `@CachePut` at T2 still does not stop T1 from overwriting with its stale read afterward.
 
-Các biện pháp tùy yêu cầu có thể gồm:
+Depending on requirements, mitigations include:
 
-- TTL giới hạn khoảng cũ được chấp nhận.
-- Không cache một số dữ liệu yêu cầu đọc nhất quán chặt tại thời điểm quyết định.
-- Kiểm tra version ở bước đọc hoặc áp dụng kết quả.
-- Cơ chế cập nhật cache có kiểm tra phiên bản, thay vì ghi đè mù.
-- Luồng cập nhật/invalidation có thứ tự và đường đối soát rõ.
+- Bounding acceptable staleness with TTL.
+- Skipping caching for data requiring strict consistency at decision time.
+- Checking versions when reading or applying cache fills.
+- Using version-checked cache writes instead of blind overwrites.
+- Ordering updates/invalidations with clear reconciliation paths.
 
-Một kỹ thuật xóa lại sau một khoảng chờ có thể giảm một số race nhưng không là chứng minh loại bỏ mọi race khi thời gian xử lý không bị chặn trên. Cần nêu rõ mức nhất quán và giới hạn được chấp nhận thay vì chỉ nói “đã evict nên luôn mới”.
+Delayed double-deletion can reduce certain races, yet proves nothing when processing time is unbounded. State the consistency guarantees and bounds explicitly rather than claiming "we evicted, so it is always fresh."
 
-## 11. sync=true và cache stampede
+## 11. sync=true and Cache Stampede
 
-Nhiều request cùng miss có thể đồng thời gọi repository. `@Cacheable(sync = true)` yêu cầu cơ chế đồng bộ tải kết quả theo khả năng provider:
+Concurrent misses on the same key can hit the repository simultaneously. `@Cacheable(sync = true)` requests synchronized loading per provider capability:
 
 ```java
 @Cacheable(cacheNames = "productById", key = "#p0", sync = true)
@@ -353,45 +353,45 @@ public ProductView findExistingProduct(String id) {
 }
 ```
 
-Ví dụ giả định phương thức luôn trả một value hợp lệ hoặc ném lỗi; nó không dùng `unless`. Tại mốc API nêu trên, chế độ sync có các giới hạn như không kết hợp `unless`, chỉ dùng một cache cho thao tác và không ghép tùy ý với các thao tác cache khác trên cùng phương thức.
+This example assumes the method always returns a valid value or throws; it omits `unless`. At the baseline API version, `sync` has constraints such as disallowing `unless`, allowing only a single cache, and disallowing arbitrary combinations with other cache annotations on the same method.
 
-Không coi `sync=true` là một distributed lock mặc định cho mọi instance ứng dụng. Phạm vi và hiệu quả thực sự phụ thuộc cache provider, RedisCacheWriter, cấu hình locking và phiên bản. Cần kiểm chứng với nhiều instance nếu mục tiêu là chỉ có một lượt tải nguồn toàn hệ thống.
+Never assume `sync=true` acts as a distributed lock across all application instances. Actual scope and effectiveness depend on the cache provider, `RedisCacheWriter`, locking configuration, and version. Verify across multiple instances if your goal is single-flight loading cluster-wide.
 
-Ngay cả khi giảm được tải trùng theo key, vẫn cần giới hạn concurrency của repository, TTL phù hợp và chính sách khi nguồn chậm. Cache đồng loạt hết hạn hoặc một lần allEntries eviction có thể tạo đột biến tải rất lớn.
+Even when per-key duplicate loads are reduced, still bound repository concurrency, pick sensible TTLs, and plan for slow sources. Mass expiry or an `allEntries` eviction can still trigger severe traffic spikes.
 
-## 12. Cache lỗi phải có chính sách theo vai trò dữ liệu
+## 12. Cache Error Policies Should Match Data Roles
 
-Mặc định, lỗi truy cập cache có thể được truyền về caller theo cơ chế xử lý lỗi của Spring Cache. Có thể tùy chỉnh `CacheErrorHandler`, nhưng không nên nuốt mọi lỗi chỉ để request có vẻ thành công.
+By default, cache access exceptions propagate to callers per Spring Cache error handling. A custom `CacheErrorHandler` can alter this, but never swallow every exception just to make requests appear successful.
 
-Cần phân biệt:
+Distinguish each failure path:
 
-| Lỗi | Câu hỏi chính sách |
+| Failure | Policy Question |
 |---|---|
-| Get cache lỗi | Có được đọc nguồn sự thật thay thế không? Nguồn có chịu nổi tải không? |
-| Put cache lỗi | Có thể trả kết quả nghiệp vụ và ghi metric/retry không? |
-| Evict cache lỗi sau cập nhật | Dữ liệu cũ còn được đọc bao lâu? Ai retry invalidation? |
-| Serializer lỗi | Có sai schema hoặc triển khai không tương thích không? |
-| Lỗi nguồn dữ liệu nghiệp vụ | Phải truyền đúng lỗi nghiệp vụ, không giả làm lỗi cache |
+| Cache get fails | May we fall back to the source of truth? Can the source handle the load? |
+| Cache put fails | Can we return the business result and record metrics/retry? |
+| Cache evict fails after update | How long can stale data persist? Who retries invalidation? |
+| Serializer fails | Is there a schema mismatch or incompatible deployment? |
+| Source data failure | Must propagate as a source error, never disguised as a cache error |
 
-Nếu cache là tùy chọn, fallback vẫn cần bảo vệ nguồn sự thật bằng hạn mức và giới hạn tải. Một Redis gián đoạn có thể chuyển toàn bộ request sang database.
+When caching is optional, fallbacks must still protect the source of truth with rate limits and concurrency caps. A Redis outage can suddenly shift 100% of read traffic onto the database.
 
-Với eviction thất bại, chỉ bỏ qua lỗi có thể để dữ liệu cũ tồn tại tới TTL. Nếu khoảng cũ đó không chấp nhận được, cần cơ chế invalidation bền vững hoặc thiết kế khác.
+For failed evictions, simply ignoring errors leaves stale data alive until TTL expiry. If that staleness window is unacceptable, use durable invalidation or an alternative design.
 
-Không log payload, credential hoặc dữ liệu nhạy cảm tùy tiện khi cache lỗi. Các metric như cache name, loại thao tác, mã lỗi và độ trễ thường đủ để phát hiện; định danh chi tiết đi vào log theo phạm vi cần thiết.
+Avoid logging payloads, credentials, or sensitive fields on cache failures. Metrics like cache name, operation type, error code, and latency usually suffice for detection; detailed identifiers belong in logs only within authorized scope.
 
-## 13. Null, Optional và negative caching
+## 13. Nulls, Optional, and Negative Caching
 
-Cache miss và một kết quả “không tồn tại” của nguồn là hai tình huống khác nhau. Nếu không lưu kết quả không tồn tại, mỗi request cho một ID không có thật có thể lại gọi database.
+A cache miss and a source returning "does not exist" are distinct situations. Without caching non-existence, repeated requests for nonexistent IDs keep hitting the database.
 
-Negative caching có thể giảm tải nhưng cần TTL và contract riêng. Nếu lưu “không có sản phẩm” quá lâu rồi sản phẩm mới được tạo, người dùng có thể tiếp tục thấy không tồn tại tới khi entry bị làm mất hiệu lực.
+Negative caching lowers load, yet requires its own TTL and contract. Caching "product not found" too long after a product is created hides the newly created item until the entry is invalidated.
 
-Ví dụ trong bài chọn không cache null bằng cả cấu hình và `unless`. Nếu dùng marker, envelope hoặc một cache riêng cho kết quả không tồn tại, cần serializer tương thích và đường invalidation khi dữ liệu được tạo.
+The examples here disallow caching null via both configuration and `unless`. If you use a marker, wrapper envelope, or separate cache for negative results, ensure compatible serializers and invalidation paths when items are created.
 
-Các kiểu wrapper như Optional có quy tắc xử lý của Spring Cache theo phiên bản; `#result` có thể tham chiếu business value sau khi được xử lý thay vì chính wrapper như người viết đoán. Không chuyển một ví dụ null sang Optional mà bỏ qua hợp đồng annotation và serializer.
+Wrapper types like `Optional` have version-specific Spring Cache unwrapping rules; `#result` may refer to the unwrapped business value rather than the `Optional` wrapper itself as someone might guess. Never swap a null example to `Optional` without checking annotation and serializer contracts.
 
-## 14. TTL và nhiều cache liên quan
+## 14. TTLs and Multiple Related Caches
 
-Một thao tác đổi tên sản phẩm có thể ảnh hưởng:
+Renaming a product may affect:
 
 ```text
 productById
@@ -400,33 +400,33 @@ categoryProducts
 homepageFeaturedProducts
 ```
 
-Evict một key ở `productById` không tự sửa những cache còn lại. Cần xác định tập phụ thuộc, chọn cập nhật, invalidation theo nhóm hoặc TTL khác nhau.
+Evicting a key in `productById` does not fix the other caches. Identify dependencies and choose between targeted updates, grouped invalidation, or differing TTLs.
 
-Có thể dùng `@Caching` để mô tả nhiều thao tác cache khi phạm vi đã biết rõ. Tuy nhiên, một tập annotation không tự làm các thao tác trên nhiều key trở thành một transaction Redis nguyên tử, nhất là khi chúng nằm ở nhiều slot.
+`@Caching` can declare multiple cache operations when the dependency set is known. Still, grouping annotations does not turn multi-key mutations into an atomic Redis transaction, especially across different Cluster slots.
 
-TTL nên theo mức cũ có thể chấp nhận và chi phí tải lại. Các cache khác kiểu value cần cấu hình serializer riêng, không dùng mặc định `ProductView` của ví dụ cho mọi cache.
+Set TTLs according to acceptable staleness and reload cost. Caches holding different value types need separate serializer configurations—never reuse the lesson's `ProductView` serializer blindly for unrelated caches.
 
-Khi đổi schema, prefix version như `shop:v2:` giúp tách dữ liệu cũ khỏi reader mới. Đổi serializer của manager không tự chuyển byte đang tồn tại. Cũng cần tính giai đoạn pod cũ và mới cùng chạy, tránh chúng ghi các định dạng khác nhau vào cùng namespace.
+When changing schemas, a versioned prefix like `shop:v2:` separates old data from new readers. Changing a manager's serializer does not rewrite existing Redis bytes. Also plan for overlapping rollouts where old and new pods run together, avoiding mixed formats in the same namespace.
 
-## 15. Kiểm chứng bằng hành vi qua proxy và Redis thật
+## 15. Verifying Behavior Through Proxies and Real Redis
 
-Những kiểm tra có ý nghĩa gồm:
+Meaningful verification checks include:
 
-1. Hai lần gọi `findById` qua proxy: lần hai có thể hit và không gọi repository lại.
-2. Một lời gọi nội bộ cùng bean: hiểu rõ có đi qua caching hay không theo cấu hình.
-3. Null từ nguồn không bị ghi khi cấu hình đã cấm null.
-4. `@CachePut` vẫn gọi repository và ghi snapshot mới đúng key.
-5. `@CacheEvict` mặc định không được coi như thành công khi thân phương thức ném lỗi.
-6. `beforeInvocation=true` có tác động ngay cả khi phương thức sau đó thất bại.
-7. Transaction rollback không để một cache update được hoãn lại vẫn bị áp dụng như commit.
-8. Redis lỗi sau database commit được phân biệt và có đường retry hoặc mức cũ đã chấp nhận.
-9. Race giữa cache loader cũ và cập nhật mới cho kết quả nằm trong cam kết nhất quán.
-10. Nhiều instance cùng miss kiểm chứng phạm vi thực tế của sync và writer.
-11. Key, prefix, JSON và TTL trên Redis đúng hợp đồng.
-12. allEntries eviction có phạm vi và tải thực tế đúng dự kiến.
+1. Calling `findById` twice via the Spring proxy: the second call hits cache without invoking the repository.
+2. An internal call within the same bean: verify whether caching applies as expected.
+3. Null returned from the source is not stored when nulls are disallowed.
+4. `@CachePut` invokes the repository and writes the fresh snapshot under the right key.
+5. `@CacheEvict` does not run as a success when the method throws an exception.
+6. `beforeInvocation=true` takes effect even if the method later fails.
+7. Transaction rollback prevents a deferred cache update from being applied as if committed.
+8. Post-commit Redis failures are tracked and have a retry path or bounded staleness.
+9. Races between stale cache fills and newer updates stay within consistency guarantees.
+10. Multi-instance misses verify the actual locking scope of `sync` and the writer.
+11. Keys, prefixes, JSON payloads, and TTLs in Redis match the contract.
+12. `allEntries` eviction behaves within expected scope and load limits.
 
-Không chỉ kiểm tra annotation có mặt bằng reflection hoặc gọi trực tiếp một object tự tạo. Điều cần kiểm chứng là interceptor, cache manager, serializer, transaction và Redis phối hợp ra hành vi mong muốn.
+Do not stop at checking annotation presence via reflection or calling a manually instantiated object directly. Verify that the interceptor, cache manager, serializer, transaction boundary, and Redis work together to produce the intended behavior.
 
-Các chỉ số nên theo dõi gồm hit/miss theo cache, độ trễ nguồn khi miss, lỗi get/put/evict, số entry bị làm mất hiệu lực và tải nguồn sau clear hoặc Redis outage. Số liệu cục bộ từ một manager không tự trở thành thống kê toàn bộ cluster ứng dụng.
+Monitor per-cache hits/misses, miss-path source latency, get/put/evict errors, eviction counts, and source load spikes after clears or Redis outages. Per-instance manager statistics do not automatically aggregate across an entire application cluster.
 
-Spring Cache giúp đặt quy tắc cache gần phương thức nghiệp vụ, còn RedisCacheManager hiện thực key, byte và TTL. Khi giữ rõ vai trò của Cacheable, CachePut và CacheEvict, đồng thời thiết kế proxy, transaction và race theo yêu cầu, ứng dụng có thể giảm tải đọc mà vẫn nêu được dữ liệu có thể cũ ở đâu và được phục hồi như thế nào.
+Spring Cache keeps caching rules close to business methods, while `RedisCacheManager` handles keys, bytes, and TTLs. By keeping `@Cacheable`, `@CachePut`, and `@CacheEvict` roles clear and designing explicitly for proxies, transactions, and races, applications reduce read load while remaining honest about where data can be stale and how it recovers.

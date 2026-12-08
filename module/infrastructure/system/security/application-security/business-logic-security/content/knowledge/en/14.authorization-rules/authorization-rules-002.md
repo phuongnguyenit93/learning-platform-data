@@ -1,121 +1,121 @@
-# Resource authorization — Kiểm tra quyền trên đúng tài nguyên
+# Resource authorization — Checking permissions on the right resource
 
-## 1. Được gọi chức năng chưa có nghĩa được thao tác mọi tài nguyên
+## 1. Access to a function does not mean access to every resource
 
-**Resource authorization** là việc xác định một chủ thể có được thực hiện một hành động cụ thể trên một tài nguyên cụ thể, trong ngữ cảnh hiện tại hay không.
+**Resource authorization** is determining whether a subject is allowed to perform a specific action on a specific resource, in the current context.
 
-Ví dụ, người có chức năng xem đơn mua hàng chưa chắc được xem đơn của phòng ban khác. Người được đọc một đơn chưa chắc được sửa giá hoặc phê duyệt nó. Một reviewer có quyền tại tenant A không tự có quyền trên đơn thuộc tenant B.
+For example, someone who can view purchase orders may not view orders from another department. Someone allowed to read an order may not edit prices or approve it. A reviewer with permissions in tenant A does not automatically have permissions on orders belonging to tenant B.
 
-Bài thuộc chương **Authorization Rules** của module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`. Trọng tâm là bảo vệ quy tắc nghiệp vụ trước thao tác sai quyền, sửa dữ liệu quan trọng, bỏ qua phê duyệt và gửi yêu cầu trùng. Quyền theo tài nguyên phải phối hợp với business invariants, state machine, transaction và idempotency.
+This lesson belongs to the **Authorization Rules** chapter of the `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY` module. The focus is protecting business rules against unauthorized operations, tampering with critical data, bypassing approvals, and duplicate requests. Resource-level authorization must coordinate with business invariants, state machines, transactions, and idempotency.
 
-Xét API:
+Consider the API:
 
 ```http
 POST /projects/{projectId}/purchase-orders/{orderId}/approve
 ```
 
-Kiểm tra `hasRole("REVIEWER")` mới cho biết người gọi có thể sử dụng một loại chức năng. Backend còn phải xác minh:
+Checking `hasRole("REVIEWER")` only indicates that the caller may use a category of functionality. The backend must also verify:
 
-- Đơn tồn tại trong đúng tenant và thực sự thuộc project trên đường dẫn.
-- Người gọi có quan hệ hoặc grant cho phép `APPROVE` trên chính đơn đó.
-- Quyền/grant vẫn phù hợp với chính sách tại thời điểm quyết định.
-- Điều kiện nghiệp vụ như trạng thái nguồn, người duyệt độc lập và hạn mức vẫn đúng.
-- Lệnh không được thực hiện thêm lần nữa chỉ vì client retry.
+- The order exists in the right tenant and actually belongs to the project in the path.
+- The caller has a relationship or grant permitting `APPROVE` on that specific order.
+- The permission/grant still complies with policy at decision time.
+- Business conditions such as source state, independent approver, and limits still hold.
+- The command is not executed again merely because the client retries.
 
-OWASP gọi việc thao tác đối tượng ngoài phạm vi được cấp quyền thông qua ID là Broken Object Level Authorization, thường viết tắt BOLA. ID dạng UUID cũng có thể bị khai thác; biết hoặc đoán được ID không phải bằng chứng được phép truy cập. [OWASP API1: Broken Object Level Authorization](https://api-security.owasp.org/editions/2023/en/0xa1-broken-object-level-authorization/).
+OWASP calls manipulating out-of-scope objects via their IDs Broken Object Level Authorization, commonly abbreviated BOLA. UUID-formatted IDs can also be exploited; knowing or guessing an ID is not proof of access permission. [OWASP API1: Broken Object Level Authorization](https://api-security.owasp.org/editions/2023/en/0xa1-broken-object-level-authorization/).
 
-## 2. Mô hình chủ thể, hành động, tài nguyên và ngữ cảnh
+## 2. Subject, action, resource, and context model
 
-Có thể biểu diễn quyết định bằng hàm:
+A decision can be represented as a function:
 
 ```text
 authorize(subject, action, resource, context)
-    -> ALLOW hoặc DENY, kèm căn cứ và ràng buộc cần thực thi.
+    -> ALLOW or DENY, along with basis and constraints to enforce.
 ```
 
-| Thành phần | Ví dụ | Nguồn có thẩm quyền |
+| Component | Example | Authoritative source |
 | --- | --- | --- |
-| Subject — chủ thể | Principal đang đăng nhập, service được ủy quyền | Cơ chế xác thực đã kiểm chứng và ngữ cảnh danh tính tin cậy |
-| Action — hành động | `READ`, `EDIT_DRAFT`, `APPROVE`, `EXPORT` | Operation backend đang xử lý; không nhận một cờ quyền tùy ý từ client |
-| Resource — tài nguyên | Đơn mua hàng cụ thể với tenant, project, chủ thể yêu cầu, version | Dữ liệu server/database có thẩm quyền |
-| Relationship — quan hệ | Người yêu cầu, reviewer được phân công, người được chia sẻ | Dữ liệu quan hệ/grant do hệ thống quản lý |
-| Context — ngữ cảnh | Tenant đang hoạt động, thời gian, mức xác thực, policy version | Giá trị đã xác minh theo chính sách |
+| Subject | Authenticated principal, authorized service | Verified authentication mechanism and trusted identity context |
+| Action | `READ`, `EDIT_DRAFT`, `APPROVE`, `EXPORT` | Backend operation being processed; never accept an arbitrary permission flag from the client |
+| Resource | Specific purchase order with tenant, project, requester, version | Authoritative server/database data |
+| Relationship | Requester, assigned reviewer, shared recipient | System-managed relationship/grant data |
+| Context | Active tenant, time, authentication level, policy version | Values verified per policy |
 
-Client cung cấp ID để **chọn** tài nguyên muốn thao tác. Client không có quyền định nghĩa rằng tài nguyên đó thuộc tenant nào hoặc người gọi sở hữu nó.
+The client provides an ID to **select** the resource it wants to act on. The client has no authority to define which tenant owns that resource or whether the caller owns it.
 
-Ví dụ request body chứa `owner_id`, `tenant_id`, `is_admin = true` hoặc `can_approve = true` không làm các thuộc tính đó trở thành sự thật. Backend phải lấy chủ sở hữu, tenant và quyền từ nguồn có thẩm quyền.
+For instance, a request body containing `owner_id`, `tenant_id`, `is_admin = true`, or `can_approve = true` does not make those attributes true. The backend must retrieve owner, tenant, and permissions from authoritative sources.
 
-### 2.1. Kết hợp role với quan hệ và thuộc tính
+### 2.1. Combining roles with relationships and attributes
 
-- RBAC hỗ trợ quyền chức năng như được sử dụng chức năng phê duyệt.
-- Quan hệ đối tượng xác định người này là requester hoặc reviewer của đơn nào.
-- Thuộc tính tài nguyên và ngữ cảnh bổ sung điều kiện như tenant, độ nhạy cảm, số tiền hoặc thời hạn grant.
+- RBAC supports functional permissions such as being allowed to use the approval feature.
+- Object relationships determine which orders this person is the requester or reviewer for.
+- Resource and context attributes add conditions such as tenant, sensitivity, amount, or grant expiration.
 
-Một policy thực tế có thể dùng cả ba. Không cần chọn một nhãn mô hình rồi bỏ qua những dữ kiện nghiệp vụ còn lại.
+A practical policy can use all three. There is no need to pick a single model label and ignore the remaining business facts.
 
-### 2.2. Mặc định từ chối và thực thi nhất quán
+### 2.2. Deny by default and enforce consistently
 
-Nếu không có quy tắc cho phép rõ ràng cho action/resource hiện tại thì từ chối. Action mới, loại tài nguyên mới hoặc dữ liệu quyền chưa đủ không được rơi vào một nhánh mặc định cho phép.
+If there is no explicit allow rule for the current action/resource, deny. New actions, new resource types, or insufficient permission data must never fall into a default-allow branch.
 
-Quy tắc cũng cần áp dụng trên mọi đường gọi tạo ra cùng hành động: REST, GraphQL, giao diện quản trị, batch, job và service nội bộ. OWASP khuyến nghị deny by default và kiểm tra quyền trên mọi request, thay vì chỉ dựa vào việc giao diện có hiển thị chức năng hay không. [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
+Rules must also apply across every entry path producing the same action: REST, GraphQL, admin UI, batch, jobs, and internal services. OWASP recommends deny by default and checking permissions on every request, rather than relying only on whether the UI displays a feature. [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
 
-## 3. Viết policy theo từng action trước khi viết endpoint
+## 3. Write per-action policies before writing endpoints
 
-Giả sử hệ thống có tenant, project và đơn mua hàng. Chính sách minh họa:
+Suppose the system has tenants, projects, and purchase orders. Illustrative policy:
 
-| Action | Quyền/quan hệ trên tài nguyên | Điều kiện hoặc giới hạn bổ sung |
+| Action | Resource permission/relationship | Additional conditions or limits |
 | --- | --- | --- |
-| `READ` | Thành viên tenant đang hoạt động và là requester, reviewer còn được phân công hoặc có grant đọc trực tiếp | Chỉ trả các trường được phép xem |
-| `EDIT_DRAFT` | Thành viên tenant đang hoạt động, có quyền sửa yêu cầu của mình và là requester của đơn | Đơn ở `DRAFT`; chỉ sửa tập trường được phép |
-| `APPROVE` | Thành viên tenant đang hoạt động, có capability phê duyệt và assignment reviewer trên đơn | Kiểm tra trạng thái, tính độc lập, version nội dung, hạn mức và thời gian nếu policy yêu cầu |
-| `EXPORT` | Có quyền xuất với phạm vi cụ thể | Mỗi tài nguyên phải nằm trong phạm vi xuất/đọc cho phép; dữ liệu xuất có projection phù hợp |
-| `SHARE` | Có quyền quản lý chia sẻ trên tài nguyên | Không được cấp action hoặc thời hạn vượt thẩm quyền được phép cấp |
-| `CREATE_ORDER` | Có quyền tạo trong project/collection đích | Server đặt tenant và creator; kiểm tra các tài nguyên được tham chiếu |
+| `READ` | Active tenant member and requester, actively assigned reviewer, or direct read grant | Return only fields permitted to be viewed |
+| `EDIT_DRAFT` | Active tenant member, permitted to edit own requests, and requester of the order | Order is in `DRAFT`; edit only allowed field set |
+| `APPROVE` | Active tenant member with approval capability and reviewer assignment on the order | Check state, independence, content version, limit, and time if policy requires |
+| `EXPORT` | Export permission with specific scope | Each resource must lie within permitted export/read scope; exported data uses appropriate projection |
+| `SHARE` | Permission to manage sharing on the resource | Must not grant actions or durations exceeding delegable authority |
+| `CREATE_ORDER` | Create permission in target project/collection | Server sets tenant and creator; validate referenced resources |
 
-Trong ví dụ này, grant `READ` không hàm ý grant `APPROVE`. Quyền sửa draft không bao gồm sửa `tenant_id`, requester, trạng thái phê duyệt hay tổng tiền có thẩm quyền.
+In this example, a `READ` grant does not imply an `APPROVE` grant. Draft-editing permission does not include editing `tenant_id`, requester, approval state, or authoritative total amount.
 
-Chính sách của hệ thống khác có thể cho auditor đọc một tập tài nguyên rộng hơn. Khi đó quyền auditor phải có phạm vi rõ, ví dụ một tenant hoặc project, không biến thành quyền đọc toàn hệ thống vì một chuỗi role chung.
+Another system's policy might allow auditors to read a broader set of resources. Even then, auditor permission must have clear scope—such as one tenant or project—rather than turning into system-wide read access from a generic role string.
 
-### 3.1. Quyền trên tài nguyên và invariant nghiệp vụ cùng phải đúng
+### 3.1. Resource permission and business invariants must both hold
 
-Có thể diễn đạt:
+This can be expressed as:
 
 ```text
-Chấp nhận một lần phê duyệt mới
-    = có quyền APPROVE trên đúng đơn
-    AND trạng thái/version/nội dung phù hợp
-    AND các invariant nghiệp vụ được thỏa mãn
-    AND lần ghi được thực hiện nhất quán dưới concurrency.
+Accept a new approval
+    = has APPROVE permission on the exact order
+    AND state/version/content are valid
+    AND business invariants are satisfied
+    AND the write executes consistently under concurrency.
 ```
 
-Một số hệ thống đưa trạng thái hoặc hạn mức vào policy authorization; hệ thống khác đặt ở domain rule. Cách tổ chức code có thể khác, nhưng không được có khoảng trống khiến một lớp giả định lớp khác đã kiểm tra mà thực tế không lớp nào làm.
+Some systems place state or limits in the authorization policy; others place them in domain rules. Code organization may vary, but there must be no gap where one layer assumes another checked it while in reality neither did.
 
-Trả về `ALLOW` không có nghĩa được bỏ qua state machine hoặc transaction. Tương tự, lệnh chuyển trạng thái hợp lệ về mặt kỹ thuật vẫn phải bị chặn nếu người gọi không có quyền trên đối tượng.
+Returning `ALLOW` does not mean bypassing the state machine or transactions. Likewise, a technically valid state transition must still be blocked if the caller lacks permission on the object.
 
-## 4. Tenant, tài nguyên cha/con và ID do client cung cấp
+## 4. Tenants, parent/child resources, and client-supplied IDs
 
-### 4.1. Tenant được chọn phải được xác minh
+### 4.1. Selected tenant must be verified
 
-Một người có thể tham gia nhiều tenant và chọn tenant hoạt động trong URL hoặc header. Giá trị được chọn vẫn là đầu vào cần kiểm tra:
+A user may belong to multiple tenants and choose an active tenant in the URL or header. The chosen value is still untrusted input requiring verification:
 
-1. Xác thực principal từ nguồn tin cậy.
-2. Xác minh principal được phép làm việc trong tenant được chọn.
-3. Truy vấn tài nguyên trong tenant đó.
-4. Kiểm tra quyền action trên chính tài nguyên.
+1. Authenticate principal from a trusted source.
+2. Verify principal is allowed to operate in the selected tenant.
+3. Query the resource within that tenant.
+4. Check action permission on the resource itself.
 
-Không chỉ đọc `X-Tenant-Id` rồi coi đó là phạm vi đã được xác thực. Cũng không mặc định một JWT chứa danh tính người dùng đồng nghĩa mọi tenant ID trong request đều hợp lệ.
+Do not simply read `X-Tenant-Id` and treat it as an authenticated scope. Also do not assume a JWT containing user identity implies every tenant ID in a request is valid.
 
-### 4.2. Quan hệ trên đường dẫn phải khớp dữ liệu thật
+### 4.2. Path relationships must match real data
 
-Với đường dẫn:
+With a path like:
 
 ```text
 /projects/P1/purchase-orders/O2/attachments/A3
 ```
 
-Backend phải kiểm tra O2 thực sự thuộc P1 và A3 thực sự thuộc O2 trong đúng tenant. Kiểm tra quyền trên P1 rồi tải A3 bằng ID độc lập có thể làm lộ attachment của tài nguyên khác.
+The backend must check that O2 actually belongs to P1 and A3 actually belongs to O2 within the right tenant. Checking permission on P1 and then loading A3 by an independent ID can expose attachments belonging to other resources.
 
-Truy vấn lấy đơn có thể giới hạn đồng thời:
+The query loading the order can constrain all of them together:
 
 ```sql
 SELECT o.*
@@ -125,38 +125,38 @@ WHERE o.tenant_id = :verified_tenant_id
   AND o.id = :order_id;
 ```
 
-Truy vấn này xác minh phạm vi và quan hệ của ID. Nó **chưa tự chứng minh** người gọi được đọc hay phê duyệt đơn nếu policy còn yêu cầu owner, assignment hoặc grant.
+This query verifies ID scope and hierarchy. It **does not by itself prove** the caller may read or approve the order if policy also requires owner, assignment, or grant.
 
-Ở schema, composite foreign key như `(tenant_id, project_id)` có thể hỗ trợ ngăn một đơn tham chiếu project thuộc tenant khác. Ràng buộc quan hệ dữ liệu và quyền của principal là hai yêu cầu bổ sung cho nhau.
+At the schema level, composite foreign keys like `(tenant_id, project_id)` help prevent an order from referencing a project in another tenant. Data integrity constraints and principal authorization are complementary requirements.
 
-### 4.3. Mỗi ID tham chiếu có thể là một điểm cần kiểm tra quyền
+### 4.3. Every referenced ID can be a point requiring authorization
 
-Không chỉ ID trên URL mới quan trọng. Body có thể chứa `supplier_id`, `budget_account_id`, `attachment_id`, ID bản mẫu hoặc danh sách đơn cần thao tác.
+Not only URL IDs matter. The body may contain `supplier_id`, `budget_account_id`, `attachment_id`, template IDs, or a list of orders to act on.
 
-Ví dụ tạo đơn trong project hợp lệ nhưng gắn tài khoản ngân sách của phòng ban khác vẫn có thể là lạm dụng nghiệp vụ. Backend phải kiểm tra quyền sử dụng tài nguyên được tham chiếu và tính hợp lệ của quan hệ, không chỉ kiểm tra ID có tồn tại.
+For instance, creating an order in a valid project while attaching a budget account from another department can still be business abuse. The backend must check permission to use the referenced resource and validity of the relationship, not merely whether the ID exists.
 
-Tương tự, clone cần quyền đọc nguồn và tạo ở đích. Chuyển tài nguyên sang project khác cần quyền phù hợp ở cả nguồn và đích, đồng thời xét tác động lên quyền chia sẻ và lịch sử.
+Similarly, cloning requires read permission on the source and create permission on the target. Moving a resource to another project requires appropriate permissions on both source and destination, plus assessing impacts on sharing permissions and history.
 
-## 5. Kiểm tra quyền cho đọc đơn lẻ và danh sách
+## 5. Authorization checks for single-item reads and lists
 
-### 5.1. Hai cách tổ chức phổ biến
+### 5.1. Two common organizational patterns
 
-**Truy vấn đã giới hạn quyền:** repository nhận principal, action và phạm vi đã xác minh, chỉ trả tài nguyên được phép. Cách này phù hợp với danh sách và nhiều đường đọc.
+**Authorization-scoped queries:** the repository receives verified principal, action, and scope, returning only permitted resources. This fits list endpoints and many read paths.
 
-**Tải nội bộ rồi kiểm tra:** application service lấy dữ liệu cần thiết trong phạm vi tenant, đánh giá policy, sau đó mới trả dữ liệu hoặc tạo tác dụng. Cách này hữu ích khi policy phức tạp hoặc cần khóa để ghi.
+**Load internally then check:** the application service fetches needed data within tenant scope, evaluates policy, and only then returns data or applies effects. This helps when policy is complex or locking for writes is needed.
 
-Ở cách thứ hai, entity đã tải vẫn là dữ liệu nội bộ chưa được phép phát hành. Không serialize, đưa vào log đầy đủ hoặc gửi sang nơi khác trước khi kiểm tra quyền. Tên hàm như `findById` cũng không nên bị hiểu ngầm là “đã kiểm tra quyền”.
+In the second approach, the loaded entity remains internal data not yet cleared for release. Do not serialize it, dump it in full logs, or send it elsewhere before checking permissions. Function names like `findById` should never be implicitly assumed to mean “already authorized”.
 
-### 5.2. Ví dụ truy vấn danh sách có phạm vi quyền
+### 5.2. Example of a permission-scoped list query
 
-Giả sử có các bảng:
+Suppose we have tables:
 
-- `purchase_order`: đơn với tenant, project và requester.
-- `tenant_membership`: principal có còn là thành viên tenant hay không.
-- `reviewer_assignment`: phân công reviewer đang hoạt động trên đơn.
-- `resource_grant`: grant trực tiếp cho một principal, action và tài nguyên, có thời hạn/thu hồi.
+- `purchase_order`: orders with tenant, project, and requester.
+- `tenant_membership`: whether the principal is still a tenant member.
+- `reviewer_assignment`: active reviewer assignment on an order.
+- `resource_grant`: direct grant for a principal, action, and resource, with expiration/revocation.
 
-Truy vấn dưới đây thể hiện policy `READ` của ví dụ:
+The query below expresses the example's `READ` policy:
 
 ```sql
 SELECT o.id, o.project_id, o.state,
@@ -202,31 +202,31 @@ ORDER BY o.id
 LIMIT :page_size;
 ```
 
-`:trusted_principal_id` đến từ xác thực; tenant đã được chọn/xác minh; `authorization_at` là thời gian server có thẩm quyền theo policy, không phải thời gian client tự khai. Page size có giới hạn. Các tham số được bind, không ghép chuỗi SQL từ đầu vào.
+`:trusted_principal_id` comes from authentication; tenant has been selected/verified; `authorization_at` is authoritative server time per policy, not client-declared time. Page size is bounded. Parameters are bound, never concatenated into SQL strings from input.
 
-Trong policy này, requester hoặc reviewer vẫn phải có membership tenant đang hoạt động. Các nhánh `OR` được nhóm bên trong điều kiện tenant/membership bắt buộc. Viết sai thành `tenant = T AND owner = U OR reviewer = U` có thể làm nhánh reviewer thoát khỏi điều kiện tenant.
+In this policy, requesters or reviewers must still hold active tenant membership. `OR` branches are grouped inside mandatory tenant/membership conditions. Writing it wrongly as `tenant = T AND owner = U OR reviewer = U` lets the reviewer branch escape the tenant condition.
 
-Đây là ví dụ truy vấn, không phải một schema hay chương trình hoàn chỉnh. Các grant khác, quyền kế thừa, explicit deny và trạng thái tài nguyên nếu được hỗ trợ phải được mô hình hóa nhất quán; không thêm một nhánh `OR admin` không có phạm vi.
+This is a query example, not a complete schema or program. Other grants, inherited permissions, explicit denies, and resource states—if supported—must be modeled consistently; do not add an unscoped `OR admin` branch.
 
-### 5.3. Lọc trước khi phân trang và tổng hợp
+### 5.3. Filter before pagination and aggregation
 
-Không tải một trang chứa tài nguyên của mọi người rồi lọc quyền ở Java. Cách đó dễ làm sai pagination, lộ tổng số và khiến những trang của người dùng bị thiếu dù còn bản ghi được phép ở phía sau.
+Do not load a page containing everyone's resources and filter permissions in Java. That breaks pagination, leaks totals, and causes user pages to appear short even when authorized records exist further ahead.
 
-`COUNT`, tìm kiếm, dashboard, báo cáo và export phải dùng phạm vi quyền tương ứng. Tổng tiền hoặc số lượng tài nguyên bị cấm cũng có thể là dữ liệu nhạy cảm dù không trả từng hàng.
+`COUNT`, search, dashboards, reports, and exports must apply corresponding permission scopes. Totals or counts of forbidden resources can still be sensitive data even without returning individual rows.
 
-Cursor chỉ là thông tin vị trí, không phải giấy phép truy cập. Mỗi lần lấy trang tiếp theo vẫn kiểm tra chủ thể, tenant và quyền hiện tại theo policy. Không cho cursor hoặc tham số sort/filter tùy ý mở đường đọc thuộc tính bị cấm.
+A cursor is only positional information, not an access permit. Each subsequent page fetch must still verify current subject, tenant, and permissions per policy. Do not let arbitrary cursor or sort/filter parameters open paths to read forbidden attributes.
 
-Nếu truy vấn danh sách và hàm kiểm tra đơn lẻ dùng hai bản policy khác nhau, cần cơ chế duy trì tính tương đương và kiểm thử chéo. Một đường trả ít hơn có thể gây lỗi chức năng; một đường trả nhiều hơn có thể là lỗ hổng.
+If list queries and single-item checks use two separate policy implementations, mechanisms are needed to maintain equivalence and cross-test them. One path returning fewer items causes functional bugs; one path returning more causes vulnerabilities.
 
-## 6. Quyền trên thuộc tính và dữ liệu trả về
+## 6. Property-level permissions and returned data
 
-### 6.1. Được đọc object không có nghĩa được đọc mọi field
+### 6.1. Reading an object does not mean reading every field
 
-Một reviewer có thể cần xem tổng tiền nhưng không được xem ghi chú điều tra nội bộ. Requester được sửa nội dung draft nhưng không được tự đặt `approved_by`, `approval_state` hoặc `tenant_id`.
+A reviewer may need to see the total amount but must not see internal investigation notes. A requester may edit draft content but must not set `approved_by`, `approval_state`, or `tenant_id`.
 
-OWASP phân biệt quyền trên thuộc tính đối tượng với quyền trên chính đối tượng; việc lộ field nhạy cảm hoặc cho phép cập nhật field không được phép đều là vấn đề cần kiểm soát. [OWASP API3: Broken Object Property Level Authorization](https://api-security.owasp.org/editions/2023/en/0xa3-broken-object-property-level-authorization/).
+OWASP distinguishes permissions on object properties from permissions on the object itself; exposing sensitive fields or permitting unauthorized field updates are both risks requiring control. [OWASP API3: Broken Object Property Level Authorization](https://api-security.owasp.org/editions/2023/en/0xa3-broken-object-property-level-authorization/).
 
-Áp dụng DTO và projection có chủ đích:
+Apply intentional DTOs and projections:
 
 ```java
 public record EditDraftCommand(
@@ -237,38 +237,38 @@ public record EditDraftCommand(
 ) {}
 ```
 
-Command chỉ diễn tả dữ liệu được phép đề nghị thay đổi. Đơn giá có thẩm quyền, tổng tiền, tenant, creator và trạng thái phê duyệt được server xác định hoặc thay đổi qua action riêng.
+The command expresses only data allowed to be proposed for change. Authoritative unit prices, totals, tenant, creator, and approval state are determined by the server or changed through separate actions.
 
-Nếu nghiệp vụ cho sửa giá thủ công, đó phải là quyền/điều kiện được định nghĩa rõ, không phải hệ quả vô tình của việc bind mọi field từ JSON vào entity.
+If business rules allow manual price overrides, that must be an explicitly defined permission/condition, not an accidental side effect of binding all JSON fields into an entity.
 
-### 6.2. Ràng buộc đi kèm quyết định phải được thực thi
+### 6.2. Constraints attached to decisions must be enforced
 
-Policy có thể trả `ALLOW` kèm yêu cầu ẩn một số field, chỉ cho tải bản đã che dữ liệu hoặc giới hạn phạm vi export. Service tạo response phải thực thi những ràng buộc đó.
+Policy may return `ALLOW` accompanied by requirements to hide certain fields, allow downloading only redacted copies, or cap export scope. Response-building services must enforce those constraints.
 
-Nếu caller chỉ đọc boolean `allowed` rồi serialize toàn bộ entity, các ràng buộc trả về không có tác dụng. Có thể dùng kiểu kết quả phân biệt projection hoặc lớp mapping bắt buộc nhận quyết định quyền để giảm lỗi bỏ sót.
+If a caller merely reads a boolean `allowed` and serializes the whole entity, returned constraints have no effect. Use projection-discriminated result types or mapping layers requiring the authorization decision to reduce omissions.
 
-Không dùng cùng một response cache cho người có quyền xem đầy đủ và người chỉ được xem bản che. Tên field không xuất hiện trên UI cũng không bảo vệ nếu API vẫn trả field đó.
+Do not share the same response cache between someone with full read rights and someone limited to a redacted view. Hiding a field name in the UI provides no protection if the API still returns that field.
 
-## 7. Kiểm tra quyền ở đường ghi và ranh giới transaction
+## 7. Authorization checks on write paths and transaction boundaries
 
-### 7.1. Tránh kiểm tra một bản rồi ghi một bản khác
+### 7.1. Avoid checking one snapshot and writing another
 
-Luồng sau có khoảng trống:
+The following flow has a gap:
 
 ```java
 authorization.requireApprove(actor, orderRepository.findById(id));
 
-// Có thể có thay đổi dữ liệu/quyền giữa hai bước.
+// Data or permissions may change between the two steps.
 orderRepository.approveWithoutVersionCheck(id);
 ```
 
-Nếu tenant, assignment, số tiền hoặc version dữ liệu thay đổi, lần ghi có thể sử dụng một quyết định quyền không còn phù hợp. Bên cạnh đó, kiểm tra quyền và cập nhật trạng thái tách rời dễ khiến audit mô tả sai nội dung thực tế được duyệt.
+If tenant, assignment, amount, or data version changes, the write may rely on an authorization decision that no longer applies. Moreover, separating the authorization check from the state update easily causes audits to misrepresent what was actually approved.
 
-Với mô hình một database, có thể giữ transaction ngắn, khóa tài nguyên cần thay đổi, đọc facts có thẩm quyền và ghi có điều kiện. Những bảng quyền liên quan cần mức nhất quán phù hợp chính sách thu hồi quyền của hệ thống.
+In a single-database model, keep transactions short, lock the resource being modified, read authoritative facts, and perform conditional writes. Related permission tables need consistency guarantees matching the system's permission revocation policy.
 
-### 7.2. Khung Java cho phê duyệt đơn
+### 7.2. Java skeleton for order approval
 
-Ví dụ dùng `TransactionTemplate` của Spring; repository, resolver và policy là hợp đồng minh họa, chưa phải chương trình hoàn chỉnh có thể chép chạy ngay.
+The example uses Spring `TransactionTemplate`; repositories, resolvers, and policies are illustrative contracts, not a complete runnable program ready to copy and execute.
 
 ```java
 public ApprovalReceipt approve(ApproveOrderCommand cmd, TrustedActor actor) {
@@ -282,7 +282,7 @@ public ApprovalReceipt approve(ApproveOrderCommand cmd, TrustedActor actor) {
         ResourceRights rights = rightsResolver.currentRights(
             actor, tenant, order);
 
-        // Cho phép đọc kết quả lịch sử chỉ theo quyền đọc hiện tại.
+        // Allow reading historical outcomes only per current read permission.
         resourcePolicy.require(Action.READ, actor, order, rights);
 
         IdempotencyClaim claim = idempotency.claim(
@@ -317,18 +317,18 @@ public ApprovalReceipt approve(ApproveOrderCommand cmd, TrustedActor actor) {
 }
 ```
 
-Các điểm cần hiểu đúng:
+Key points to get right:
 
-- `selectedTenantId`, project ID và order ID là yêu cầu lựa chọn, không phải bằng chứng quyền. `requireActiveMembership` và truy vấn theo tenant/project phải xác minh chúng.
-- `lockByTenantAndProject` chỉ tải nội bộ một đơn đúng quan hệ. `resourcePolicy` còn phải kiểm tra action cụ thể trên object; hàm tìm theo tenant đơn thuần chưa làm được việc đó.
-- `currentRights` lấy assignment/grant/membership và dữ kiện cần thiết từ nguồn có thẩm quyền. Nó không dùng `canApprove` do body tự khai.
-- `APPROVE` khác `READ`. `businessRules` còn kiểm tra trạng thái nguồn, nội dung server, hạn mức và sự độc lập giữa maker/reviewer theo policy.
-- Lệnh idempotency ràng buộc tenant, principal, action và fingerprint của resource/version cùng dữ liệu nghiệp vụ có ý nghĩa. Cùng key nhưng đổi order hoặc nội dung không được trả nhầm kết quả.
-- Audit, outbox, state và kết quả idempotency cùng transaction. Chỉ trả thành công khi transaction đã hoàn tất; exception lưu dữ liệu không được nuốt.
+- `selectedTenantId`, project ID, and order ID are selection requests, not proof of permission. `requireActiveMembership` and tenant/project queries must verify them.
+- `lockByTenantAndProject` only loads an order with matching hierarchy internally. `resourcePolicy` must still check the specific action on the object; a tenant-scoped lookup alone does not do that.
+- `currentRights` fetches assignments/grants/memberships and needed facts from authoritative sources. It never uses a body-supplied `canApprove`.
+- `APPROVE` differs from `READ`. `businessRules` also checks source state, server content, limits, and maker–checker independence per policy.
+- Idempotency binds tenant, principal, action, and a fingerprint of resource/version plus meaningful business data. Same key with a swapped order or payload must never return a wrong receipt.
+- Audit, outbox, state, and idempotency result share the transaction. Return success only once the transaction finishes; persistence exceptions must not be swallowed.
 
-Trong policy ví dụ, reviewer của đơn có thể đọc đơn nên nhánh kiểm tra `READ` trước replay phù hợp. Nếu hệ thống có hành động chỉ được thực hiện mà không được đọc toàn bộ resource, phải định nghĩa quyền đọc receipt riêng, không sao chép điều kiện `READ` một cách máy móc.
+In the example policy, the order's reviewer can read the order, so checking `READ` before replay fits. If a system has write-only actions where the actor cannot read the whole resource, define a separate receipt-reading permission rather than mechanically copying `READ`.
 
-### 7.3. Lệnh cập nhật vẫn cần tenant, state và version
+### 7.3. Update statements still need tenant, state, and version
 
 ```sql
 UPDATE purchase_order
@@ -341,170 +341,170 @@ WHERE tenant_id = :verified_tenant_id
   AND version = :expected_version;
 ```
 
-Kiểm tra số hàng cập nhật là bắt buộc. Câu SQL này bảo vệ một số điều kiện concurrency, không tự kiểm tra toàn bộ assignment hoặc quyền theo tài nguyên; nó thuộc giao thức đã kiểm tra quyền phía trên.
+Checking the affected row count is mandatory. This SQL protects certain concurrency conditions; it does not check all assignments or resource permissions on its own; it belongs to the authorized protocol above.
 
-Khóa hàng đơn không tự khóa grant hoặc directory bên ngoài. Nếu nghiệp vụ yêu cầu thu hồi quyền có hiệu lực nguyên tử với hành động, cần cơ chế tuần tự hóa chung trên dữ liệu quyền, version/fence được kiểm tra tại nơi ghi hoặc giao thức tương ứng. Nếu chấp nhận snapshot quyền có độ trễ, phải xác định và kiểm thử cửa sổ đó thay vì hứa thu hồi tức thì.
+Locking an order row does not automatically lock external grants or directories. If business requirements demand permission revocation take effect atomically with actions, shared serialization on permission data, version/fencing checked at write time, or an equivalent protocol is required. If delayed permission snapshots are accepted, define and test that window instead of promising instant revocation.
 
-### 7.4. Đừng tái sử dụng một kết quả ALLOW quá phạm vi
+### 7.4. Never reuse an ALLOW decision beyond its scope
 
-Một quyết định cho principal P, action `READ`, tài nguyên O1, tenant T1 và version quyền V không dùng được cho `APPROVE`, O2 hoặc tenant T2.
+A decision for principal P, action `READ`, resource O1, tenant T1, and permission version V cannot be used for `APPROVE`, O2, or tenant T2.
 
-Nếu đóng gói tài nguyên đã được cấp quyền trong một wrapper nội bộ, wrapper cần giữ phạm vi action/ngữ cảnh và vòng đời sử dụng rõ. Một boolean `authorized = true` gắn vào session không thể thay cho authorization theo tài nguyên.
+If wrapping an authorized resource in an internal wrapper, the wrapper must preserve explicit action/context scope and lifecycle. A session-level boolean `authorized = true` cannot replace resource-level authorization.
 
-## 8. Những đường truy cập hay bị bỏ sót
+## 8. Commonly missed access paths
 
-### 8.1. Create, clone, chuyển chủ sở hữu và chia sẻ
+### 8.1. Create, clone, ownership transfer, and sharing
 
-Tạo mới chưa có object để kiểm tra owner, nhưng đã có collection/project đích và các đối tượng tham chiếu. Kiểm tra quyền tạo ở đích; server xác định creator/tenant, và quyền tạo hộ phải là action có kiểm soát.
+Creation has no existing object to check an owner on, yet it has a target collection/project and referenced objects. Check create permission at the target; the server sets creator/tenant, and acting-on-behalf-of creation must be a controlled action.
 
-Đổi owner, chuyển tenant/project hoặc chia sẻ có thể làm thay đổi toàn bộ phạm vi ai được phép truy cập. Chúng cần action riêng, quyền trên nguồn/đích và cập nhật nguyên tử phù hợp. Không để requester thực hiện qua một field được mass assignment trong API sửa mô tả.
+Changing owner, moving tenant/project, or sharing can alter the entire scope of who is allowed access. They require dedicated actions, permissions on source/target, and proper atomic updates. Do not let a requester perform them through a mass-assigned field in a description-editing API.
 
-### 8.2. Batch và bulk action
+### 8.2. Batch and bulk actions
 
-Với một danh sách ID, kiểm tra trên từng tài nguyên hoặc bằng một truy vấn scope tương đương. Không lấy quyền trên ID đầu tiên để áp dụng cho cả batch.
+Given a list of IDs, check every resource or run an equivalent scoped query. Do not take the permission from the first ID and apply it to the whole batch.
 
-Chọn hợp đồng rõ:
+Pick an explicit contract:
 
-- Tất cả hợp lệ thì thực hiện toàn bộ trong phạm vi nguyên tử đã định nghĩa.
-- Hoặc cho phép kết quả từng phần, với quyền và kết quả riêng cho từng mục.
+- All valid means execute everything within a defined atomic scope.
+- Or allow partial results, with independent authorization and outcome per item.
 
-Không tạo một số tác dụng rồi mới phát hiện tài nguyên cuối không có quyền trong khi API hứa toàn bộ hoặc không gì cả. Với tài nguyên bị cấm, phản hồi từng phần cũng không được làm lộ thông tin ngoài quyền được biết.
+Do not commit effects on several items only to discover the last resource is unauthorized when the API promises all-or-nothing. For forbidden resources, partial responses must not leak information outside permitted visibility.
 
-### 8.3. File, thumbnail và URL tải xuống
+### 8.3. Files, thumbnails, and download URLs
 
-Attachment, thumbnail, bản preview, metadata và endpoint `HEAD` có thể chứa thông tin nhạy cảm. Quyền đọc trang đơn không đủ nếu đường tải file lấy blob theo ID mà không kiểm tra đúng quan hệ/quyền.
+Attachments, thumbnails, previews, metadata, and `HEAD` endpoints can carry sensitive information. Permission to read the order page is insufficient if the file download route fetches blobs by ID without verifying proper relationships/permissions.
 
-Nếu dùng signed URL, việc cấp URL phải kiểm tra quyền trên đúng file/action và giới hạn thời hạn/phạm vi. Người cầm URL có thể có khả năng truy cập theo mô hình capability được chọn. Link không có kiểm tra thu hồi trực tuyến thường không tự mất hiệu lực ngay khi quyền tài khoản thay đổi; cần chọn mô hình phù hợp rủi ro.
+If signed URLs are used, issuing a URL must verify permission on the exact file/action and bound duration/scope. Anyone holding the URL may gain access according to the chosen capability model. Links without online revocation checks usually do not invalidate immediately when account permissions change; pick a model matching the risk.
 
-### 8.4. GraphQL, WebSocket và cache resolver
+### 8.4. GraphQL, WebSockets, and resolver caches
 
-Một endpoint GraphQL chung không làm quyền tự áp dụng cho mọi node hoặc field con. Resolver hoặc lớp nghiệp vụ dùng chung phải giữ đúng principal/tenant/action khi lấy dữ liệu.
+A shared GraphQL endpoint does not automatically enforce permissions on every node or child field. Shared resolvers or business layers must preserve principal/tenant/action when fetching data.
 
-Với subscription hoặc kết nối dài, quyền tại lúc bắt tay không mặc nhiên đủ cho mọi dữ liệu được đẩy về sau. Định nghĩa chính sách kiểm tra lại khi phát dữ liệu hoặc khi quyền thay đổi.
+For subscriptions or long-lived connections, permission at handshake time is not automatically sufficient for all data pushed later. Define policies to re-check when emitting data or when permissions change.
 
-Cache dùng trong resolver, loader hoặc response cũng phải giữ đúng phạm vi. Dữ liệu đã tải cho người có quyền không được phát cho người khác chỉ vì dùng cùng resource ID làm cache key.
+Caches used in resolvers, loaders, or responses must also maintain proper scoping. Data loaded for an authorized user must not be served to another user merely because the same resource ID is used as the cache key.
 
-### 8.5. Job nền và service nội bộ
+### 8.5. Background jobs and internal services
 
-Kiểm tra quyền lúc đưa job vào hàng đợi không mặc nhiên đủ cho lúc job thực thi sau đó. Xác định job chạy theo quyền service riêng hay đại diện người dùng, phạm vi được giao và độ mới của quyền cần kiểm tra.
+Checking permission when enqueueing a job is not automatically sufficient when the job runs later. Determine whether the job runs under its own service authority or on behalf of a user, its assigned scope, and required permission freshness.
 
-Không nhận `requested_by` trong message không được xác thực rồi coi đó là danh tính đáng tin. Service có quyền rộng cũng không được trở thành công cụ thực hiện mọi action mà client gửi qua một endpoint trung gian. Nó phải kiểm tra mục đích và phạm vi ủy quyền trước khi dùng quyền của mình.
+Do not trust `requested_by` in an unauthenticated message as reliable identity. A broadly privileged service must not become an instrument executing arbitrary actions forwarded by clients through an intermediary endpoint. It must verify intent and delegation scope before exercising its authority.
 
-## 9. Cache, thu hồi quyền và độ mới của quyết định
+## 9. Caching, permission revocation, and decision freshness
 
-Cache quyền có thể giảm truy vấn, nhưng cache `ALLOW` cũ có thể cho phép hành động sau khi người dùng bị xóa khỏi tenant hoặc grant bị thu hồi.
+Permission caches reduce queries, yet a stale `ALLOW` cache can permit actions after a user is removed from a tenant or a grant is revoked.
 
-Tùy policy, khóa cache có thể cần chứa:
+Depending on policy, cache keys may need:
 
 ```text
 principal + tenant + action + resource type/id
-    + version thuộc tính/quyền liên quan
-    + policy version + ngữ cảnh ảnh hưởng kết quả.
+    + relevant attribute/permission versions
+    + policy version + context affecting the outcome.
 ```
 
-Không có một khóa chung đúng cho mọi hệ thống. Nếu quyền đọc còn phụ thuộc projection, mức xác thực hoặc thời gian, các yếu tố đó cũng phải được xử lý. TTL không được vượt thời gian hiệu lực mà policy cho phép; không ghi access token nguyên văn vào cache key hoặc log.
+No single key structure fits all systems. If read permissions also depend on projection, authentication level, or time, those factors must be handled as well. TTL must not exceed the validity window allowed by policy; never put raw access tokens into cache keys or logs.
 
-Invalidation và TTL hỗ trợ kiểm soát độ trễ, nhưng không tự tạo bảo đảm thu hồi nguyên tử. Quy trình nhạy cảm có thể cần đọc lại nguồn quyền hoặc kiểm tra version tại điểm ghi. Cache của dữ liệu và cache của authorization cũng có vòng đời khác nhau.
+Invalidation and TTL help control staleness, but do not inherently provide atomic revocation guarantees. Sensitive flows may need to re-read authority sources or verify versions at write time. Data caches and authorization caches also have distinct lifecycles.
 
-HTTP conditional request như `If-None-Match` vẫn phải được kiểm tra quyền trước khi trả phản hồi liên quan tài nguyên. Không trả `304` hoặc kết quả cache như một lối tắt bỏ qua quyền hiện tại.
+HTTP conditional requests like `If-None-Match` must still be authorized before returning resource-related responses. Do not return `304` or cached results as a shortcut bypassing current permissions.
 
-Khi policy engine hoặc nguồn facts không khả dụng, operation cần xử lý theo quy tắc đã định nghĩa. Với action nhạy cảm trong bài, thiếu đủ bằng chứng cấp quyền phải dẫn đến từ chối hoặc lỗi không thực thi, không chuyển sang `ALLOW` để “giữ hệ thống chạy”.
+When the policy engine or facts source is unavailable, operations must follow defined rules. For the sensitive actions in this lesson, lacking sufficient authorization evidence must result in denial or a non-executing error, never switching to `ALLOW` to “keep the system running”.
 
-## 10. Row-Level Security và các lớp bảo vệ bổ sung
+## 10. Row-Level Security and defense-in-depth layers
 
-RLS của database có thể bổ sung cách ly hàng theo tenant hoặc principal. Nó hữu ích khi nhiều truy vấn cùng chạm một bảng, nhưng không tự định nghĩa mọi hành động nghiệp vụ và quyền trên từng field.
+Database RLS can reinforce row isolation by tenant or principal. It helps when many queries touch the same table, though it does not automatically define every business action or field-level permission.
 
-Trong PostgreSQL, khi bật row security mà không có policy cho phép thì normal row access chịu mặc định từ chối. Tuy nhiên, superuser và role có `BYPASSRLS` bỏ qua RLS; owner thường cũng bỏ qua nếu không áp dụng cơ chế phù hợp như `FORCE ROW LEVEL SECURITY`. [PostgreSQL: Row Security Policies](https://www.postgresql.org/docs/current/ddl-rowsecurity.html).
+In PostgreSQL, when row security is enabled with no permissive policy, normal row access defaults to deny. However, superusers and roles with `BYPASSRLS` bypass RLS; table owners also bypass it unless mechanisms like `FORCE ROW LEVEL SECURITY` are applied. [PostgreSQL: Row Security Policies](https://www.postgresql.org/docs/current/ddl-rowsecurity.html).
 
-Khi triển khai cần xác minh role chạy ứng dụng thực sự chịu policy và cách kết hợp nhiều policy. Một policy rộng được kết hợp theo phép cho phép có thể làm phạm vi kết quả lớn hơn mong muốn.
+When deploying, verify that the application's runtime role is actually subject to policies and check how multiple policies combine. An overly broad permissive policy combined disjunctively can widen results beyond intent.
 
-Nếu application dùng một database account chung và truyền tenant qua session setting, ngữ cảnh đó phải do code tin cậy thiết lập, có vòng đời transaction/connection rõ và không rò sang request tiếp theo trong connection pool. Nó không phải lớp chống mọi kiểu SQL injection nếu cùng tài khoản có thể tự thay ngữ cảnh một cách không bị kiểm soát.
+If the application uses a shared database account and passes tenant via a session setting, trusted code must set that context with clear transaction/connection lifecycles so it does not leak to the next request in a connection pool. It does not defend against all forms of SQL injection if the same account can alter the setting without control.
 
-RLS cũng không thay cho kiểm tra `APPROVE`, giới hạn sửa giá, maker–checker, audit hoặc idempotency. Dùng các lớp bảo vệ với trách nhiệm rõ, kiểm thử bằng đúng database role của production thay vì chỉ bằng tài khoản owner.
+RLS also does not replace `APPROVE` checks, price-editing restrictions, maker–checker rules, audits, or idempotency. Use layered defenses with clear responsibilities, and test using the actual production database role rather than only an owner account.
 
-## 11. Phản hồi, audit và khả năng điều tra
+## 11. Responses, audits, and investigability
 
-### 11.1. Không biến lỗi quyền thành kênh dò dữ liệu
+### 11.1. Do not turn authorization errors into data-probing channels
 
-Hợp đồng API có thể chọn phản hồi không phân biệt tài nguyên không tồn tại và tài nguyên không được phép biết. Chọn cách ánh xạ nhất quán với yêu cầu nghiệp vụ; tránh thông báo kiểu “đơn này thuộc tenant B, owner là X” cho người không có quyền.
+API contracts may choose responses that do not distinguish nonexistent resources from unauthorized ones. Pick a consistent mapping aligned with business requirements; avoid messages like “this order belongs to tenant B, owner X” for unauthorized callers.
 
-Không chỉ response body mới có thể lộ dữ liệu. Tổng số, tên file, redirect tải xuống, thông báo lỗi foreign key hoặc log được người dùng truy cập cũng cần được xem xét.
+Not only response bodies can leak data. Counts, filenames, download redirects, foreign-key error messages, or user-accessible logs also need review.
 
-### 11.2. Ghi căn cứ quyền đủ để điều tra
+### 11.2. Record authorization basis sufficient for investigation
 
-Một audit record phù hợp có thể chứa:
+An appropriate audit record may contain:
 
 ```text
-principal/service thực hiện và tenant đã xác minh
-action, resource type/id và version liên quan
-kết quả ALLOW/DENY, reason code và policy version
-tham chiếu assignment/grant hoặc version bằng chứng quyền
-request/correlation/command ID và thời điểm quyết định
+acting principal/service and verified tenant
+action, resource type/id, and relevant version
+ALLOW/DENY outcome, reason code, and policy version
+assignment/grant reference or permission evidence version
+request/correlation/command ID and decision timestamp
 ```
 
-Không ghi toàn bộ token, bí mật, payload nhạy cảm hoặc mọi field của object chỉ để giải thích một lần từ chối. Quyền đọc audit cũng phải theo phạm vi dữ liệu phù hợp.
+Do not log full tokens, secrets, sensitive payloads, or every object field merely to explain a denial. Audit read access must also follow appropriate data scopes.
 
-Phân biệt sự kiện bị từ chối với sự kiện nghiệp vụ đã commit. Nếu transaction rollback, cần cơ chế lưu attempt phù hợp; ngược lại, không để audit thành công tồn tại độc lập trước khi transaction nghiệp vụ thực sự hoàn tất.
+Distinguish denied events from committed business events. If a transaction rolls back, an appropriate mechanism is needed to persist attempt records; conversely, never let a success audit persist independently before the business transaction actually commits.
 
-Theo dõi việc một principal thử nhiều resource ID không thuộc phạm vi, nhiều tenant, nhiều action bị cấm hoặc endpoint phụ ít được sử dụng. Một lần từ chối có thể chỉ là client cũ hoặc thao tác nhầm; đánh giá cùng tần suất và ngữ cảnh.
+Monitor principals probing multiple out-of-scope resource IDs, multiple tenants, forbidden actions, or rarely used secondary endpoints. A single denial may just be an outdated client or user mistake; evaluate alongside frequency and context.
 
-## 12. Kiểm thử quyền bằng ma trận chủ thể–tài nguyên–hành động
+## 12. Testing permissions with a subject–resource–action matrix
 
-Tạo dữ liệu với các chủ thể khác nhau:
+Create test fixtures with distinct subjects:
 
-- U1: requester của O1 ở tenant T1, project P1.
-- U2: reviewer được phân công O1 trong T1.
-- U3: thành viên T1 nhưng không có quan hệ/grant trên O1.
-- U4: reviewer ở tenant T2.
-- U5: có grant `READ` trực tiếp trên O1, không có `APPROVE`.
-- U6: quản trị có phạm vi T1, không có quyền ngầm với T2.
+- U1: requester of O1 in tenant T1, project P1.
+- U2: reviewer assigned to O1 in T1.
+- U3: member of T1 with no relationship/grant on O1.
+- U4: reviewer in tenant T2.
+- U5: holds direct `READ` grant on O1, no `APPROVE`.
+- U6: admin scoped to T1, with no implicit rights in T2.
 
-Ma trận cơ sở theo policy ví dụ:
+Baseline matrix per the example policy:
 
-| Chủ thể với O1 | Đọc | Sửa draft | Phê duyệt |
+| Subject vs O1 | Read | Edit draft | Approve |
 | --- | --- | --- | --- |
-| U1 requester | Cho phép field phù hợp | Chỉ khi đủ quyền sửa và đang draft | Từ chối nếu vi phạm quy tắc độc lập |
-| U2 assigned reviewer | Cho phép field phù hợp | Không tự được sửa | Chỉ khi đủ capability và invariant |
-| U3 cùng tenant, không quan hệ | Từ chối | Từ chối | Từ chối |
-| U4 tenant khác | Từ chối | Từ chối | Từ chối |
-| U5 chỉ có grant đọc | Cho phép field theo grant | Từ chối | Từ chối |
-| U6 quản trị T1 | Theo quyền quản trị đã định nghĩa | Theo action/phạm vi đã định nghĩa | Không mặc nhiên bỏ qua invariant |
+| U1 requester | Permit appropriate fields | Only if permitted to edit and in draft | Deny if violating independence rule |
+| U2 assigned reviewer | Permit appropriate fields | Cannot edit on own | Only if holding capability and invariants pass |
+| U3 same tenant, no relation | Deny | Deny | Deny |
+| U4 different tenant | Deny | Deny | Deny |
+| U5 read grant only | Permit fields per grant | Deny | Deny |
+| U6 T1 admin | Per defined admin rights | Per defined action/scope | Does not implicitly bypass invariants |
 
-Các tình huống kiểm thử cần mở rộng:
+Test scenarios to expand upon:
 
-| Tình huống | Điều phải xác minh |
+| Scenario | What must be verified |
 | --- | --- |
-| Thay order ID bằng ID người khác cùng tenant | Role hoặc membership chung không làm mở quyền object |
-| Thay tenant/project ID nhưng giữ order ID | Quan hệ cha/con và phạm vi được kiểm tra |
-| UUID hợp lệ nhưng không có quyền | Không coi ID khó đoán là cơ chế cấp quyền |
-| Có quyền đọc rồi gọi action phê duyệt/xóa | Quyền được kiểm tra theo action |
-| Gửi thêm tenant, owner, state, approved-by hoặc giá có thẩm quyền | Không mass assignment hoặc đổi quyền qua field |
-| Đọc attachment/thumbnail/metadata bằng ID trực tiếp | Không vượt quyền của tài nguyên và quan hệ liên quan |
-| List, count, search và export | Không lộ hàng, field hoặc số tổng ngoài phạm vi |
-| Batch gồm ID được phép và bị cấm | Đúng hợp đồng nguyên tử/từng phần, không tác dụng ngoài quyền |
-| Grant hết hạn, bị thu hồi hoặc membership bị xóa | Hành vi đúng cam kết về độ mới và cache |
-| Assignment đổi đồng thời với lần ghi | Không sử dụng facts ngoài mức nhất quán đã chọn |
-| Quyền bị thu hồi trước khi job chạy | Kiểm tra theo danh tính/phạm vi và policy thực thi của job |
-| Retry key của người/tenant khác | Không lộ receipt hoặc thực thi thêm |
-| Cùng key nhưng đổi resource/action | Từ chối xung đột, không tái dùng kết quả ALLOW |
-| Cache, conditional GET hoặc resolver được dùng bởi hai người | Không trao dữ liệu/projection của người này cho người kia |
-| Policy engine lỗi hoặc action chưa được định nghĩa | Không có tác dụng nghiệp vụ do nhánh mặc định cho phép |
-| Chạy truy vấn bằng database role thực tế có RLS | Không bị owner/BYPASSRLS hoặc ngữ cảnh pool vô hiệu hóa cách ly |
+| Replace order ID with another person's ID in same tenant | Shared role or membership does not grant object access |
+| Replace tenant/project ID while keeping order ID | Parent/child relationships and scope are checked |
+| Valid UUID without permission | Unpredictable IDs are not treated as authorization |
+| Has read permission then invokes approve/delete action | Permissions are checked per action |
+| Injects tenant, owner, state, approved-by, or authoritative price | No mass assignment or privilege escalation via fields |
+| Reads attachment/thumbnail/metadata by direct ID | Cannot bypass resource permissions and relationships |
+| List, count, search, and export | No rows, fields, or totals leaked outside scope |
+| Batch mixing permitted and forbidden IDs | Matches atomic/partial contract with no unauthorized effects |
+| Grant expired, revoked, or membership removed | Behavior matches freshness and cache guarantees |
+| Assignment changes concurrently with write | Does not use facts outside chosen consistency level |
+| Permission revoked before job executes | Checked per job identity/scope and execution policy |
+| Retries another user/tenant's key | No receipt leakage or duplicate execution |
+| Same key but swapped resource/action | Conflict rejected, never reuses ALLOW result |
+| Cache, conditional GET, or resolver shared between two users | Never serves one user's data/projection to another |
+| Policy engine fails or action undefined | No business effect from a default-allow branch |
+| Runs queries under real database role with RLS | Isolation not bypassed by owner/BYPASSRLS or pool context |
 
-Với thao tác bị từ chối, kiểm tra cả phản hồi lẫn việc database, outbox và các tác dụng ngoài không bị thay đổi trái phép. Với concurrency, dùng transaction/kết nối thật để tạo tranh chấp, không chỉ gọi tuần tự một hàm policy thuần.
+For denied operations, check both the response and that the database, outbox, and external effects remain free of unauthorized mutations. For concurrency, use real transactions/connections to create contention rather than sequentially invoking a pure policy function.
 
-Các bảng và khung mã trong bài là tài liệu thiết kế. Chúng chưa được chạy như một ứng dụng hoàn chỉnh và không thay thế kiểm thử tích hợp của hệ thống thực tế.
+The tables and code skeletons in this lesson are design documentation. They are not executed as a complete application and do not replace integration testing of the actual system.
 
-## 13. Bài tập áp dụng
+## 13. Applied exercise
 
-Thiết kế quyền cho chức năng chuyển một đơn mua hàng có attachment từ project A sang project B, đồng thời giữ lại một số người được chia sẻ.
+Design permissions for a feature that moves a purchase order with attachments from project A to project B while preserving some shared users.
 
-1. Chủ thể cần những action/quyền nào trên đơn, project nguồn và project đích?
-2. Tenant, owner và quan hệ attachment được xác minh bằng dữ liệu nào?
-3. Grant cũ nào còn hợp lệ, grant nào phải thu hồi hoặc xét lại sau khi chuyển?
-4. Truy vấn list/count/export ở hai project thay đổi ra sao sau commit?
-5. Làm thế nào tránh việc người dùng tự chuyển đơn vào phạm vi mình quản lý để mở quyền phê duyệt?
-6. Nếu membership hoặc grant đổi trong lúc chuyển, hệ thống bảo đảm mức nhất quán nào?
-7. Idempotency, audit và cache được ràng buộc với principal, action, tài nguyên và version như thế nào?
+1. Which actions/permissions does the subject need on the order, source project, and target project?
+2. Which data verifies tenant, owner, and attachment relationships?
+3. Which old grants remain valid, and which must be revoked or reviewed after the move?
+4. How do list/count/export queries across both projects change after commit?
+5. How do you prevent a user from moving an order into a scope they manage to unlock approval permission?
+6. If membership or grants change mid-move, what consistency level does the system guarantee?
+7. How are idempotency, audits, and caches bound to principal, action, resource, and version?
 
-Một thiết kế tốt phải chỉ rõ ai được làm gì trên tài nguyên nào, dựa trên dữ liệu có thẩm quyền và ở thời điểm nào. Resource authorization có hiệu lực khi cùng quy tắc được áp dụng cho đường đọc, đường ghi, tài nguyên con và các tác vụ nền, đồng thời được giữ nhất quán với trạng thái và nội dung nghiệp vụ thực sự được sử dụng.
+A sound design must specify who can do what on which resource, based on authoritative data and at what point in time. Resource authorization is effective when the same rules apply across read paths, write paths, child resources, and background tasks, while remaining consistent with the business state and content actually used.

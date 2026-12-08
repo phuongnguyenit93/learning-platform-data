@@ -1,60 +1,60 @@
-# Đồng bộ phiên bản giữa các mô-đun mà không phá hợp đồng phụ thuộc trong Maven
+# Synchronizing Versions Across Modules Without Breaking Dependency Contracts in Maven
 
-## 1. Bài toán và mục tiêu
+## 1. Problem Statement and Goal
 
-Trong một Maven Reactor có nhiều mô-đun, việc đổi version không chỉ là thay một chuỗi trong `pom.xml`. Một lần nâng phiên bản cần giữ đúng **tọa độ artifact**, **quan hệ parent–child**, **inter-module dependencies**, **dependencyManagement**, **POM được install/deploy** và **khả năng tương thích API của các consumer**.
+In a multi-module Maven Reactor, changing versions is more than swapping a string in `pom.xml`. A version bump must preserve **artifact coordinates**, **parent–child relationships**, **inter-module dependencies**, **`dependencyManagement`**, **installed/deployed POMs**, and **consumer API compatibility**.
 
-Giả sử một repository có:
+Suppose a repository has:
 
 ```text
 version-contract-lab/
 ├── pom.xml               (parent + aggregator)
-├── contract-api/          (định nghĩa public API)
-├── pricing-core/          (dùng contract-api)
-├── invoice-cli/           (dùng pricing-core)
-└── standalone-tool/       (độc lập)
+├── contract-api/          (defines public API)
+├── pricing-core/          (uses contract-api)
+├── invoice-cli/           (uses pricing-core)
+└── standalone-tool/       (independent)
 ```
 
-Ban đầu các module thuộc một release train `1.2.0-SNAPSHOT`. Nhóm muốn đồng bộ toàn bộ sang `1.3.0-SNAPSHOT` mà không làm đứt đường phụ thuộc giữa các module. Nếu chỉ đổi version của parent POM nhưng quên `<parent><version>` trong child hoặc dependency vào sibling, Maven có thể tìm artifact phiên bản cũ, dùng POM không khớp, hoặc fail khi resolve.
+Initially, the modules belong to a `1.2.0-SNAPSHOT` release train. The team wants to synchronize everything to `1.3.0-SNAPSHOT` without severing dependency links across modules. Editing only the parent POM version while forgetting `<parent><version>` in children or sibling dependencies can cause Maven to fetch old artifacts, read mismatched POMs, or fail resolution.
 
-Tuy nhiên, **đổi đồng loạt số phiên bản không có nghĩa API vẫn tương thích**. Chẳng hạn xóa method public `PriceQuote.label()` có thể khiến mã consumer fail compile hoặc phát sinh `NoSuchMethodError` khi bytecode cũ chạy với API mới. Vì vậy đồng bộ version có hai lớp:
+However, **bumping version numbers together does not guarantee API compatibility**. For example, deleting public method `PriceQuote.label()` can break consumer compilation or cause `NoSuchMethodError` when older bytecode runs against the new API. Thus, version synchronization has two layers:
 
-1. **Tính nhất quán của metadata Maven:** Maven biết đúng artifact nào cần build, resolve, install và deploy.
-2. **Hợp đồng tương thích:** các consumers tiếp tục biên dịch, chạy và nhận hành vi dữ liệu được kỳ vọng, hoặc có một kế hoạch migration/breaking release rõ ràng.
+1. **Maven metadata consistency:** Maven knows the exact artifacts to build, resolve, install, and deploy.
+2. **Compatibility contract:** consumers continue compiling, running, and receiving expected data behavior—or follow an explicit migration/breaking-release plan.
 
-Bài học trình bày các chiến lược lockstep và independent versioning; sử dụng parent POM, `dependencyManagement`, BOM, Versions Maven Plugin và CI-friendly versions; đồng thời cung cấp dự án Java 17 + JUnit 5 có thể thực hành.
+This lesson covers lockstep and independent versioning strategies; parent POMs, `dependencyManagement`, BOMs, Versions Maven Plugin, and CI-friendly versions; and provides a hands-on Java 17 + JUnit 5 project.
 
-## 2. Phân biệt ba loại “phiên bản”
+## 2. Distinguishing Three Types of “Versions”
 
-| Loại | Ví dụ | Vai trò |
+| Type | Example | Role |
 | --- | --- | --- |
-| **Project/artifact version** | `demo.contract:contract-api:1.2.0-SNAPSHOT` | Định danh artifact được resolve trong Maven repository |
-| **Parent POM version** | `<parent><version>1.2.0-SNAPSHOT</version>` | Phiên bản POM cha mà child dùng để kế thừa cấu hình |
-| **Dependency version** | `contract-api:1.2.0-SNAPSHOT` trong dependency của pricing-core | Phiên bản của thư viện mà consumer yêu cầu |
-| Dependency/plugin management | `dependencyManagement`, `pluginManagement` | Quản lý phiên bản và cấu hình, không tự thêm dependency/goal tùy ý |
-| Runtime/contract version | Public API, event schema, HTTP API version | Quy tắc tương thích mà build version **không tự thực thi** |
-| Build/plugin version | Compiler Plugin 3.13.0, Surefire 3.2.5 | Công cụ build, không đồng nghĩa project artifact version |
+| **Project/artifact version** | `demo.contract:contract-api:1.2.0-SNAPSHOT` | Identifies the artifact resolved in a Maven repository |
+| **Parent POM version** | `<parent><version>1.2.0-SNAPSHOT</version>` | Version of the parent POM from which a child inherits config |
+| **Dependency version** | `contract-api:1.2.0-SNAPSHOT` inside pricing-core's dependencies | Library version requested by the consumer |
+| Dependency/plugin management | `dependencyManagement`, `pluginManagement` | Manages versions and config; does not add arbitrary dependencies/goals |
+| Runtime/contract version | Public API, event schema, HTTP API version | Compatibility rules that **build versions do not enforce** |
+| Build/plugin version | Compiler Plugin 3.13.0, Surefire 3.2.5 | Build tool version, not equivalent to project artifact version |
 
-Trong ví dụ, root POM là `demo.contract:version-contract-lab:pom:1.2.0-SNAPSHOT`; module contract-api là `demo.contract:contract-api:jar:1.2.0-SNAPSHOT`. Chúng cùng số phiên bản nhưng **khác artifactId/packaging**, không phải một artifact.
+In the example, root POM is `demo.contract:version-contract-lab:pom:1.2.0-SNAPSHOT`; module `contract-api` is `demo.contract:contract-api:jar:1.2.0-SNAPSHOT`. They share the same version number yet **differ in `artifactId`/`packaging`**, so they are distinct artifacts.
 
-Khi root đổi sang `1.3.0-SNAPSHOT` theo chiến lược lockstep, các child phải resolve đúng parent version, và inter-module dependencies cần nhắm artifact cùng thế hệ. Nếu một module triển khai riêng có version độc lập, **không** cưỡng ép nó đổi theo nếu đó không phải chính sách release của project.
+When root switches to `1.3.0-SNAPSHOT` under a lockstep strategy, children must resolve the right parent version and inter-module dependencies must target artifacts of the same generation. If a separate module carries an independent version, **do not** force it to change unless project release policy calls for it.
 
-### 2.1. Maven không tự xác nhận SemVer
+### 2.1. Maven Does Not Enforce SemVer
 
-Một số nhóm dùng Semantic Versioning như `MAJOR.MINOR.PATCH` để truyền đạt thay đổi breaking/feature/fix. Maven **không phân tích public API** rồi bảo đảm `1.3.0` tương thích với `1.2.0` chỉ dựa vào cách đánh số.
+Some teams use Semantic Versioning (`MAJOR.MINOR.PATCH`) to communicate breaking/feature/fix changes. Maven **does not inspect public APIs** to guarantee `1.3.0` is compatible with `1.2.0` based on numbering alone.
 
-- Thay chữ ký, xóa method/constructor hoặc đổi visibility có thể phá **source/binary compatibility**.
-- Đổi ý nghĩa dữ liệu, exception, rounding hoặc serialization có thể phá **behavioral compatibility** dù Java vẫn compile.
-- Đổi JSON/XML/SQL/HTTP schemas có thể phá contract của consumer nằm **ngoài Maven Reactor**.
-- Bump version đồng bộ thành công không thay thế kiểm thử consumer, API diff và release review.
+- Changing signatures, removing methods/constructors, or narrowing visibility breaks **source/binary compatibility**.
+- Changing data semantics, exceptions, rounding, or serialization breaks **behavioral compatibility** even when Java still compiles.
+- Changing JSON/XML/SQL/HTTP schemas can break contracts for consumers **outside the Maven Reactor**.
+- A successful synchronized version bump does not replace consumer testing, API diffs, or release reviews.
 
-Quy tắc cần học: **metadata đúng là điều kiện cần, không phải điều kiện đủ để bảo vệ hợp đồng phụ thuộc**.
+Rule to remember: **accurate metadata is a necessary condition, not a sufficient condition, for preserving dependency contracts**.
 
-## 3. Hai chiến lược phát hành: lockstep và phiên bản độc lập
+## 3. Two Release Strategies: Lockstep vs. Independent Versions
 
-### 3.1. Lockstep versions: tất cả module chung một release train
+### 3.1. Lockstep Versions: All Modules Share One Release Train
 
-Mô hình:
+Model:
 
 ```text
 contract-api        1.2.0-SNAPSHOT
@@ -64,7 +64,7 @@ standalone-tool     1.2.0-SNAPSHOT
 parent              1.2.0-SNAPSHOT
 ```
 
-Sau một lần thay đổi nhất quán:
+After a consistent bump:
 
 ```text
 contract-api        1.3.0-SNAPSHOT
@@ -74,13 +74,13 @@ standalone-tool     1.3.0-SNAPSHOT
 parent              1.3.0-SNAPSHOT
 ```
 
-Ưu điểm: đơn giản khi tất cả module thuộc một release train, dễ đọc artifacts cùng build và đồng bộ parent POM. Nhược điểm: module độc lập cũng nhận version mới dù code không đổi; mọi consumer cần biết policy nâng cấp.
+Pros: simple when all modules share a release train; easy to match artifacts from the same build and keep parent POM aligned. Cons: unchanged independent modules still receive new versions; every consumer must understand the upgrade policy.
 
-Thích hợp với repository có một pipeline phát hành đồng bộ, module cùng nhịp, tests và integration environment chung.
+Well suited for repositories with a single synchronized release pipeline, shared module cadence, and unified tests/integration environment.
 
-### 3.2. Independent versions: mỗi thư viện có vòng đời riêng
+### 3.2. Independent Versions: Each Library Has Its Own Lifecycle
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
 contract-api        2.3.1
@@ -89,26 +89,26 @@ invoice-cli         7.0.2
 standalone-tool     1.5.0
 ```
 
-Pricing-core có thể yêu cầu contract-api phiên bản đã phát hành `2.3.1`, còn invoice-cli yêu cầu pricing-core `4.1.0`. Không nên đổi tất cả sang `7.0.2` chỉ để “đồng bộ”; những tọa độ đó phản ánh các release contracts khác nhau.
+`pricing-core` may require released `contract-api` `2.3.1`, while `invoice-cli` requires `pricing-core` `4.1.0`. Do not bump everything to `7.0.2` merely to “stay aligned”; those coordinates represent distinct release contracts.
 
-Ưu điểm: mỗi module phát hành theo thay đổi và consumer compatibility riêng. Nhược điểm: quản lý ma trận compatibility, transitive dependencies và BOM phức tạp hơn.
+Pros: each module releases according to its own changes and consumer compatibility. Cons: managing compatibility matrices, transitive dependencies, and BOMs is more complex.
 
-Thích hợp với thư viện được phát hành độc lập, nhiều consumer ngoài repository, hoặc các nhóm có vòng đời release khác nhau.
+Well suited for independently published libraries, multiple external consumers, or teams with separate release cadences.
 
-### 3.3. Câu hỏi trước khi chọn chiến lược
+### 3.3. Questions Before Choosing a Strategy
 
-1. Mọi module được build/deploy từ một commit và cùng release train không?
-2. Có consumer bên ngoài Reactor hay không?
-3. Các module có cùng public compatibility policy không?
-4. Có một version cho tất cả artifacts là yêu cầu kinh doanh hay chỉ là thói quen?
-5. Khi chỉ một thư viện thay đổi breaking, các ứng dụng khác có cần nhận cùng major version không?
-6. CI có đủ contract tests và binary-compatibility checks không?
+1. Are all modules built/deployed from one commit on the same release train?
+2. Are there external consumers outside the Reactor?
+3. Do the modules share the same public compatibility policy?
+4. Is a single version across all artifacts a business requirement or just habit?
+5. When one library makes a breaking change, should other apps also bump their major version?
+6. Does CI have adequate contract tests and binary-compatibility checks?
 
-Trong phần thực hành, **chúng ta chủ đích chọn lockstep**. Các đoạn minh họa phiên bản độc lập ở phần sau **không được trộn** vào POM runnable lockstep mà không điều chỉnh mọi dependency metadata.
+In the hands-on section, **we deliberately choose lockstep**. Independent-version examples shown later **must not be mixed** into the runnable lockstep POM without adjusting all dependency metadata.
 
-## 4. Mối liên hệ giữa parent, aggregator và dependency
+## 4. Relationship Between Parent, Aggregator, and Dependency
 
-Trong root:
+In root:
 
 ```xml
 <packaging>pom</packaging>
@@ -120,9 +120,9 @@ Trong root:
 </modules>
 ```
 
-`<modules>` cho phép Reactor thu thập bốn module. Nó **không làm module pricing-core tự nhìn thấy Java classes của contract-api**. Muốn import class, pricing-core phải có dependency thật trong `<dependencies>`.
+`<modules>` lets the Reactor collect the four modules. It **does not make `pricing-core` automatically see `contract-api`'s Java classes**. To import classes, `pricing-core` must declare an actual dependency in `<dependencies>`.
 
-Trong child:
+In child:
 
 ```xml
 <parent>
@@ -133,26 +133,26 @@ Trong child:
 </parent>
 ```
 
-`<parent>` tạo quan hệ kế thừa. Nếu child không khai báo `<version>` riêng, project version được kế thừa từ parent. Đổi version parent mà bỏ sót `<parent><version>` trong child khiến Maven có thể tìm parent phiên bản cũ từ repository hoặc báo `Non-resolvable parent POM`.
+`<parent>` establishes inheritance. If a child declares no `<version>` of its own, it inherits project version from the parent. Bumping the parent version while missing `<parent><version>` in a child can cause Maven to fetch an old parent from a repository or report `Non-resolvable parent POM`.
 
-**Aggregation và inheritance có thể cùng một root nhưng là hai cơ chế khác nhau.** Một module nằm trong `<modules>` chưa chắc kế thừa root; cần `<parent>` đúng.
+**Aggregation and inheritance may share a root, yet remain two separate mechanisms.** A module listed in `<modules>` does not automatically inherit from root; a valid `<parent>` is required.
 
-### 4.1. Tính nhất quán cần có
+### 4.1. Required Consistency
 
-| Vị trí | Lockstep trước | Lockstep sau |
+| Location | Lockstep Before | Lockstep After |
 | --- | --- | --- |
 | Root `<project><version>` | `1.2.0-SNAPSHOT` | `1.3.0-SNAPSHOT` |
 | Child `<parent><version>` | `1.2.0-SNAPSHOT` | `1.3.0-SNAPSHOT` |
-| Child `<project><version>` nếu khai báo riêng | Nên tránh nếu chỉ kế thừa | Nên tránh nếu chỉ kế thừa |
-| Internal dependency trong `dependencyManagement` | Nhắm version root hiện tại | Nhắm root version mới |
-| Plugin versions | Được pin độc lập | Không nhất thiết đổi cùng project |
-| External dependency versions | Theo compatibility policy | Không tự nâng chỉ vì project version đổi |
+| Child `<project><version>` if explicitly declared | Avoid if purely inheriting | Avoid if purely inheriting |
+| Internal dependencies in `dependencyManagement` | Targets current root version | Targets new root version |
+| Plugin versions | Pinned independently | Need not change alongside project |
+| External dependency versions | Governed by compatibility policy | Do not auto-upgrade just because project version changed |
 
-**Tránh sửa plugin/library versions hàng loạt cùng lúc** với việc đồng bộ project version nếu mục đích thay đổi chỉ là release identity. Gộp nhiều biến thay đổi làm khó chẩn đoán regression.
+**Avoid bulk-editing plugin/library versions simultaneously** with project version synchronization when the change's sole purpose is release identity. Mixing unrelated changes makes diagnosing regressions harder.
 
-## 5. dependencyManagement: quản lý version nhưng không tự tạo dependency
+## 5. `dependencyManagement`: Manages Versions Without Creating Dependencies
 
-Root POM có thể quản lý internal modules:
+Root POM can manage internal modules:
 
 ```xml
 <dependencyManagement>
@@ -171,9 +171,9 @@ Root POM có thể quản lý internal modules:
 </dependencyManagement>
 ```
 
-Ở chiến lược lockstep, `${project.version}` được resolve theo Maven model đang được build, giúp hai dependency này có cùng project version hiệu lực trong hệ thống ví dụ.
+In a lockstep strategy, `${project.version}` resolves against the Maven model being built, giving both dependencies the same effective project version in this example system.
 
-Child pricing-core dùng:
+Child `pricing-core` declares:
 
 ```xml
 <dependencies>
@@ -184,13 +184,13 @@ Child pricing-core dùng:
 </dependencies>
 ```
 
-Do dependency được quản lý trong parent, không cần lặp `<version>` ở child. Nếu module không khai báo dependency vào contract-api, **nó không trở thành consumer chỉ vì parent quản lý version này**.
+Because the dependency is managed in the parent, `<version>` need not be repeated in the child. If a module does not declare a dependency on `contract-api`, **it does not become a consumer merely because the parent manages that version**.
 
-### 5.1. Khi nào không nên dùng project.version?
+### 5.1. When Should `project.version` NOT Be Used?
 
-Trong mô hình **independent versioning**, pricing-core có thể là `4.1.0` nhưng cần contract-api `2.3.1`. Khi đó `${project.version}` sẽ là **sai contract** nếu dùng cho internal dependency.
+In **independent versioning**, `pricing-core` might be `4.1.0` while requiring `contract-api` `2.3.1`. In that case, `${project.version}` would specify the **wrong contract** for the internal dependency.
 
-Mẫu quản lý độc lập:
+Independent management pattern:
 
 ```xml
 <properties>
@@ -207,29 +207,29 @@ Mẫu quản lý độc lập:
 </dependencyManagement>
 ```
 
-Đây là **đoạn POM độc lập để minh họa**, không gắn trực tiếp vào root POM lockstep ở phần thực hành. Nó có thể bị thay đổi theo quy trình compatibility review và consumer test; không đơn giản tìm “phiên bản mới nhất” rồi thay tự động.
+This is a **standalone illustrative POM snippet**, not attached to the runnable lockstep root POM in the lab. It should only change through compatibility reviews and consumer tests—never simply by picking “the latest version” automatically.
 
-### 5.2. dependencyManagement không bằng dependency mediation
+### 5.2. `dependencyManagement` Is Not Dependency Mediation
 
-Nếu hai thư viện transitively yêu cầu các version khác nhau của cùng một artifact, Maven có quy tắc **nearest definition** để chọn version khi không có một declaration/management phù hợp. Khi cùng độ sâu, thứ tự khai báo có thể ảnh hưởng lựa chọn.
+When two libraries transitively request different versions of the same artifact, Maven uses the **nearest definition** rule when no matching declaration/management applies. At equal depth, declaration order can affect selection.
 
-`dependencyManagement` có thể kiểm soát version được resolve trong phạm vi phù hợp, nhưng **không biến hai version bytecode khác nhau thành một API tương thích**. Phải chạy test, xem dependency tree, hiểu có class/method nào bị đổi, và dùng Enforcer khi cần ngăn xung đột.
+`dependencyManagement` controls the resolved version within its applicable scope, yet **does not make two incompatible bytecode versions compatible**. Run tests, inspect the dependency tree, understand which classes/methods changed, and use Enforcer when needed to prevent conflicts.
 
-## 6. Vì sao đồng bộ số version có thể phá hợp đồng phụ thuộc?
+## 6. Why Can Synchronizing Version Numbers Break Dependency Contracts?
 
-Có ít nhất năm nhóm lỗi độc lập:
+There are at least five independent failure categories:
 
-1. **Parent mismatch:** Child POM trỏ tới parent version cũ trong khi root đã đổi.
-2. **Internal dependency mismatch:** pricing-core mới vẫn kéo contract-api cũ vì version hardcode hoặc dependencyManagement sai.
-3. **Binary/source API break:** method bị xóa/đổi chữ ký hoặc package, consumer cũ không dùng được.
-4. **Behavior/serialization break:** signature vẫn giống nhưng đầu ra, exceptions, JSON field hay business rule đã thay.
-5. **Artifact publication mismatch:** JAR mới đi kèm POM được publish có tọa độ/dependency không resolve được, đặc biệt khi dùng CI-friendly placeholders thiếu flatten trên Maven 3.
+1. **Parent mismatch:** Child POM points to an older parent version after root changed.
+2. **Internal dependency mismatch:** New `pricing-core` still pulls an old `contract-api` due to a hardcoded version or stale `dependencyManagement`.
+3. **Binary/source API break:** A method was removed/had its signature changed or package moved, breaking older consumers.
+4. **Behavior/serialization break:** Signatures stayed identical, yet output, exceptions, JSON fields, or business rules changed.
+5. **Artifact publication mismatch:** New JAR ships with a published POM whose coordinates/dependencies fail to resolve—especially when using CI-friendly placeholders without flattening on Maven 3.
 
-Một thay đổi version tốt cần bao phủ cả **cấu trúc build** lẫn **hợp đồng runtime**. Chỉ tìm và thay mọi chuỗi `1.2.0-SNAPSHOT` bằng `1.3.0-SNAPSHOT` không đảm bảo Maven project graph hợp lệ.
+A sound version update must cover both **build structure** and **runtime contracts**. Simply find-and-replacing `1.2.0-SNAPSHOT` with `1.3.0-SNAPSHOT` does not guarantee a valid Maven project graph.
 
-## 7. Dự án mẫu: Java 17 + Maven Reactor + JUnit Jupiter 5
+## 7. Sample Project: Java 17 + Maven Reactor + JUnit Jupiter 5
 
-Dự án chạy được minh họa:
+Runnable illustrative project:
 
 ```text
 version-contract-lab/
@@ -263,16 +263,16 @@ pricing-core
     ▼
 invoice-cli
 
-standalone-tool    (không phụ thuộc ba module còn lại)
+standalone-tool    (does not depend on the other three modules)
 ```
 
-Tất cả modules dùng **version `1.2.0-SNAPSHOT` qua parent**. JUnit Jupiter được quản lý một lần. Việc nâng parent và child references đồng bộ sẽ không thay public method signatures trong code của ví dụ.
+All modules share **version `1.2.0-SNAPSHOT` via parent**. JUnit Jupiter is managed in one place. Bumping parent and child references together does not change public method signatures in the example code.
 
-Điều kiện: JDK 17+, Maven 3.9.x hoặc Maven 3 phù hợp với các plugin được chọn, repository cho phép tải JUnit/plugins; không cần database, HTTP server hay service bên ngoài. Versions/plugin artifacts được pin cho khả năng tái hiện bài thực hành, không khẳng định chúng là bản mới nhất.
+Prerequisites: JDK 17+, Maven 3.9.x or Maven 3 compatible with the selected plugins, and a repository providing JUnit/plugins; no database, HTTP server, or external service needed. Versions/plugin artifacts are pinned for lab reproducibility, not claimed to be the latest.
 
-## 8. POM gốc: một nguồn version, một nơi quản lý dependency
+## 8. Root POM: Single Version Source, Single Dependency Management Location
 
-Tệp `version-contract-lab/pom.xml`:
+File `version-contract-lab/pom.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -358,21 +358,21 @@ Tệp `version-contract-lab/pom.xml`:
 </project>
 ```
 
-Những điều phải nắm:
+Key takeaways:
 
-- `packaging=pom` để root vừa làm aggregator (`<modules>`), vừa làm parent cho bốn module.
-- Child POM không khai báo `<version>` riêng, nên kế thừa version của parent.
-- Parent `dependencyManagement` quản lý **đúng version nội bộ** bằng `${project.version}` cho release train này.
-- Các child chỉ khai báo actual `<dependency>` khi thật sự dùng module khác.
-- JUnit version được quản lý nhưng không tự đưa JUnit vào test classpath nếu child không khai báo dependency.
-- `pluginManagement` pin plugin versions; khác với việc khai báo một execution goal tùy ý.
-- Version Maven project `1.2.0-SNAPSHOT` **không gắn với** plugin version như Compiler 3.13.0 hoặc Surefire 3.2.5.
+- `packaging=pom` allows root to act both as aggregator (`<modules>`) and parent for the four modules.
+- Child POMs do not declare `<version>` of their own, inheriting the parent's version.
+- Parent `dependencyManagement` manages **exact internal versions** using `${project.version}` for this release train.
+- Children declare actual `<dependency>` entries only when they genuinely use another module.
+- JUnit's version is managed, yet JUnit is not added to the test classpath unless the child declares the dependency.
+- `pluginManagement` pins plugin versions; distinct from declaring arbitrary goal executions.
+- Maven project version `1.2.0-SNAPSHOT` **is unrelated to** plugin versions like Compiler 3.13.0 or Surefire 3.2.5.
 
-**Chú ý:** quy tắc quản lý inter-module version bằng project.version hợp với **lockstep release train**. Nếu module có independent version, cần một property/BOM riêng và compatibility policy khác.
+**Note:** managing inter-module versions via `project.version` applies to a **lockstep release train**. If modules have independent versions, separate properties/BOMs and a different compatibility policy are needed.
 
-## 9. Module contract-api: định nghĩa public API
+## 9. Module `contract-api`: Defines the Public API
 
-### 9.1. contract-api/pom.xml
+### 9.1. `contract-api/pom.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -400,11 +400,11 @@ Những điều phải nắm:
 </project>
 ```
 
-Không cần `<version>` ở cấp child project; child kế thừa version từ parent. JUnit dùng trong test scope.
+No `<version>` is needed at the child level; the child inherits version from the parent. JUnit runs in test scope.
 
-### 9.2. PriceQuote.java
+### 9.2. `PriceQuote.java`
 
-Tệp `contract-api/src/main/java/demo/contract/api/PriceQuote.java`:
+File `contract-api/src/main/java/demo/contract/api/PriceQuote.java`:
 
 ```java
 package demo.contract.api;
@@ -426,18 +426,18 @@ public record PriceQuote(String sku, long totalCents) {
 }
 ```
 
-`record` là tính năng Java 17 hợp lệ. Public contract quan trọng của module này gồm:
+`record` is valid in Java 17. Key public contract of this module:
 
 - Constructor `PriceQuote(String sku, long totalCents)`.
-- Accessors `sku()` và `totalCents()` của record.
-- Public method `label()` trả `String`.
-- Hành vi validate `sku` và `totalCents`.
+- Record accessors `sku()` and `totalCents()`.
+- Public method `label()` returning `String`.
+- Validation behavior for `sku` and `totalCents`.
 
-Đổi version Maven mà vẫn giữ những chữ ký/hành vi này giúp consumers dễ tiếp tục tương thích. Nhưng nếu muốn bảo đảm binary/source compatibility với một bản đã phát hành, phải kiểm tra ABI và test bằng artifacts đã publish, không chỉ xem source code mới.
+Changing Maven versions while keeping these signatures/behaviors preserves consumer compatibility. However, to guarantee binary/source compatibility against an already-released version, inspect ABI diffs and test against published artifacts—not just new source code.
 
-### 9.3. PriceQuoteTest.java
+### 9.3. `PriceQuoteTest.java`
 
-Tệp `contract-api/src/test/java/demo/contract/api/PriceQuoteTest.java`:
+File `contract-api/src/test/java/demo/contract/api/PriceQuoteTest.java`:
 
 ```java
 package demo.contract.api;
@@ -475,11 +475,11 @@ class PriceQuoteTest {
 }
 ```
 
-Có **3 JUnit tests**. Chúng kiểm tra public API và behavior hiện tại, nhưng chưa đủ để xác nhận consumer cũ của phiên bản đã phát hành trước đó vẫn dùng được.
+There are **3 JUnit tests**. They check current public API and behavior, yet are insufficient on their own to prove older consumers from previously published versions still work.
 
-## 10. Module pricing-core: consumer trực tiếp của API
+## 10. Module `pricing-core`: Direct Consumer of the API
 
-### 10.1. pricing-core/pom.xml
+### 10.1. `pricing-core/pom.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -511,11 +511,11 @@ Có **3 JUnit tests**. Chúng kiểm tra public API và behavior hiện tại, n
 </project>
 ```
 
-Version của `contract-api` được lấy từ root `dependencyManagement`. Nhờ vậy child không phải lặp `1.2.0-SNAPSHOT` thành một chuỗi dễ quên khi nâng release train. Nếu parent management bị sai, dependency này vẫn có thể resolve nhầm version; vậy phải xem effective POM và dependency tree sau thay đổi.
+`contract-api`'s version comes from root `dependencyManagement`, so the child avoids hardcoding `1.2.0-SNAPSHOT`, which could easily be forgotten when bumping the release train. If parent management is misconfigured, the dependency can still resolve the wrong version; inspect effective POM and dependency tree after edits.
 
-### 10.2. QuoteFactory.java
+### 10.2. `QuoteFactory.java`
 
-Tệp `pricing-core/src/main/java/demo/contract/pricing/QuoteFactory.java`:
+File `pricing-core/src/main/java/demo/contract/pricing/QuoteFactory.java`:
 
 ```java
 package demo.contract.pricing;
@@ -544,11 +544,11 @@ public final class QuoteFactory {
 }
 ```
 
-Code dùng public contract `new PriceQuote(...)` và `label()`. `Math.multiplyExact` phát hiện overflow của phép nhân long thay vì đưa ra tổng sai.
+The code uses the public contract `new PriceQuote(...)` and `label()`. `Math.multiplyExact` detects long multiplication overflow rather than returning an erroneous sum.
 
-### 10.3. QuoteFactoryTest.java
+### 10.3. `QuoteFactoryTest.java`
 
-Tệp `pricing-core/src/test/java/demo/contract/pricing/QuoteFactoryTest.java`:
+File `pricing-core/src/test/java/demo/contract/pricing/QuoteFactoryTest.java`:
 
 ```java
 package demo.contract.pricing;
@@ -576,11 +576,11 @@ class QuoteFactoryTest {
 }
 ```
 
-Module này có **2 tests**. Việc thay đổi contract-api cần chạy chúng để phát hiện các trường hợp source/binary/hành vi không còn phù hợp.
+This module has **2 tests**. Changing `contract-api` requires running them to catch broken source/binary/behavioral assumptions.
 
-## 11. Module invoice-cli: consumer gián tiếp của API
+## 11. Module `invoice-cli`: Indirect Consumer of the API
 
-### 11.1. invoice-cli/pom.xml
+### 11.1. `invoice-cli/pom.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -612,11 +612,11 @@ Module này có **2 tests**. Việc thay đổi contract-api cần chạy chúng
 </project>
 ```
 
-Invoice-cli khai báo dependency trực tiếp vào pricing-core. Nó **không trực tiếp dùng class PriceQuote trong source code**, nên không cần thêm một dependency direct vào contract-api chỉ để minh họa graph. Pricing-core cần contract-api; Maven Resolver có thể đưa contract-api theo transitive dependency ở các scope phù hợp.
+`invoice-cli` declares a direct dependency on `pricing-core`. It **does not directly reference `PriceQuote` in source code**, so there is no need to add a direct dependency on `contract-api` just to illustrate the graph. `pricing-core` requires `contract-api`, and Maven Resolver pulls `contract-api` transitively under appropriate scopes.
 
-### 11.2. InvoiceCli.java
+### 11.2. `InvoiceCli.java`
 
-Tệp `invoice-cli/src/main/java/demo/contract/invoice/InvoiceCli.java`:
+File `invoice-cli/src/main/java/demo/contract/invoice/InvoiceCli.java`:
 
 ```java
 package demo.contract.invoice;
@@ -637,9 +637,9 @@ public final class InvoiceCli {
 }
 ```
 
-### 11.3. InvoiceCliTest.java
+### 11.3. `InvoiceCliTest.java`
 
-Tệp `invoice-cli/src/test/java/demo/contract/invoice/InvoiceCliTest.java`:
+File `invoice-cli/src/test/java/demo/contract/invoice/InvoiceCliTest.java`:
 
 ```java
 package demo.contract.invoice;
@@ -658,11 +658,11 @@ class InvoiceCliTest {
 }
 ```
 
-Module có **1 test**, thể hiện hợp đồng end-to-end qua pricing-core và contract-api trong phạm vi Java Reactor.
+The module has **1 test**, verifying the end-to-end contract across `pricing-core` and `contract-api` within the Java Reactor.
 
-## 12. Module độc lập để so sánh chiến lược lựa chọn test
+## 12. Independent Module to Compare Test Selection Strategies
 
-### 12.1. standalone-tool/pom.xml
+### 12.1. `standalone-tool/pom.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -690,11 +690,11 @@ Module có **1 test**, thể hiện hợp đồng end-to-end qua pricing-core v�
 </project>
 ```
 
-Module này vẫn nhận parent version theo **lockstep policy** dù không phụ thuộc contract-api. Nó minh họa rằng **đồng bộ release version** không đồng nghĩa module có **dependency graph edge** tới các sibling.
+This module still inherits the parent version under the **lockstep policy** even though it does not depend on `contract-api`. It illustrates that **sharing a release version** does not mean a module has a **dependency graph edge** to siblings.
 
-### 12.2. StandaloneTool.java
+### 12.2. `StandaloneTool.java`
 
-Tệp `standalone-tool/src/main/java/demo/contract/standalone/StandaloneTool.java`:
+File `standalone-tool/src/main/java/demo/contract/standalone/StandaloneTool.java`:
 
 ```java
 package demo.contract.standalone;
@@ -713,9 +713,9 @@ public final class StandaloneTool {
 }
 ```
 
-### 12.3. StandaloneToolTest.java
+### 12.3. `StandaloneToolTest.java`
 
-Tệp `standalone-tool/src/test/java/demo/contract/standalone/StandaloneToolTest.java`:
+File `standalone-tool/src/test/java/demo/contract/standalone/StandaloneToolTest.java`:
 
 ```java
 package demo.contract.standalone;
@@ -733,245 +733,245 @@ class StandaloneToolTest {
 }
 ```
 
-Module có **1 test**. Tổng toàn Reactor là **3 + 2 + 1 + 1 = 7 tests**. Khi chỉ kiểm tra các dependent của contract-api, tập module nghiệp vụ thường là contract-api, pricing-core và invoice-cli, tổng **6 tests**; standalone-tool không thuộc downstream nhánh đó.
+The module has **1 test**. Reactor total is **3 + 2 + 1 + 1 = 7 tests**. When testing only dependents of `contract-api`, the business module subset is `contract-api`, `pricing-core`, and `invoice-cli`, totaling **6 tests**; `standalone-tool` is outside that downstream branch.
 
-## 13. Chạy bản ban đầu để lấy baseline
+## 13. Run Initial Build to Capture Baseline
 
-Tại thư mục `version-contract-lab/`:
+In `version-contract-lab/`:
 
 ```bash
 mvn -version
 mvn -B clean verify
 ```
 
-Trong môi trường JDK 17/Maven 3 phù hợp, kết quả kỳ vọng:
+In a valid JDK 17/Maven 3 environment, expected results:
 
-| Module | Version trước nâng | Tests |
+| Module | Version Before Bump | Tests |
 | --- | --- | ---: |
 | contract-api | `1.2.0-SNAPSHOT` | 3 |
 | pricing-core | `1.2.0-SNAPSHOT` | 2 |
 | invoice-cli | `1.2.0-SNAPSHOT` | 1 |
 | standalone-tool | `1.2.0-SNAPSHOT` | 1 |
-| Root POM | `1.2.0-SNAPSHOT` | Không có Java unit test |
-| **Tổng** | | **7** |
+| Root POM | `1.2.0-SNAPSHOT` | No Java unit tests |
+| **Total** | | **7** |
 
-Dữ liệu mong đợi: **7 tests run, 0 failures, 0 errors, 0 skipped**. Đọc `Reactor Summary` và báo cáo `target/surefire-reports/TEST-*.xml` theo từng module, không chỉ nhìn `BUILD SUCCESS`.
+Expected figures: **7 tests run, 0 failures, 0 errors, 0 skipped**. Inspect `Reactor Summary` and `target/surefire-reports/TEST-*.xml` per module rather than looking only for `BUILD SUCCESS`.
 
-### 13.1. Chạy CLI để kiểm chứng consumer
+### 13.1. Run CLI to Verify Consumers
 
-Vì các JAR trong ví dụ **không** khai báo `Main-Class`/fat JAR, ta dùng `java -cp` trên các class đã compile. Trên Linux/macOS:
+Because the JARs in this example do **not** declare `Main-Class`/fat JARs, we run `java -cp` against compiled classes. On Linux/macOS:
 
 ```bash
 java -cp "invoice-cli/target/classes:pricing-core/target/classes:contract-api/target/classes" demo.contract.invoice.InvoiceCli
 java -cp "standalone-tool/target/classes" demo.contract.standalone.StandaloneTool
 ```
 
-**Stdout chính xác của riêng hai lệnh Java:**
+**Exact stdout of those two Java commands:**
 
 ```text
 Invoice => BOOK: 5000 cents
 Standalone OK
 ```
 
-Trên Windows PowerShell, classpath separator là `;`:
+On Windows PowerShell, the classpath separator is `;`:
 
 ```powershell
 java -cp "invoice-cli\target\classes;pricing-core\target\classes;contract-api\target\classes" demo.contract.invoice.InvoiceCli
 java -cp "standalone-tool\target\classes" demo.contract.standalone.StandaloneTool
 ```
 
-Lệnh `java -cp` chỉ chạy class đã compile; nó **không thực thi Maven lifecycle** và không tự sinh Surefire reports. Nếu source chưa build, phải chạy `mvn clean verify` trước.
+`java -cp` only executes compiled classes; it **does not run the Maven lifecycle** or produce Surefire reports. If sources are not yet built, run `mvn clean verify` first.
 
-### 13.2. Xem chính xác version và dependency graph
+### 13.2. Inspect Exact Versions and Dependency Graph
 
-Có thể dùng Maven Help Plugin và Dependency Plugin với version tường minh:
+You can use Maven Help Plugin and Dependency Plugin with explicit versions:
 
 ```bash
 mvn -B -pl :pricing-core org.apache.maven.plugins:maven-help-plugin:3.5.1:effective-pom -Doutput=target/effective-pricing-pom.xml
 ```
 
-Tệp effective POM tại thư mục target của project được chọn (tùy goal/output path resolution) giúp đối chiếu parent version và `dependencyManagement` đã được áp dụng. Nếu cần đường dẫn tuyệt đối trong automation, hãy cấu hình `-Doutput` đầy đủ; không tự đoán tệp được ghi ở root hay module con khi chưa kiểm tra.
+The effective POM in the selected project's target directory (depending on goal/output path resolution) lets you cross-check parent version and applied `dependencyManagement`. For automation needing an absolute path, configure a full `-Doutput` path; do not guess whether the file is written at root or submodule without checking.
 
-Sau khi **install** các module hoặc khi resolution trong Reactor có đủ artifacts, dùng:
+After **installing** modules or when Reactor resolution has all artifacts available, run:
 
 ```bash
 mvn -B -pl :invoice-cli org.apache.maven.plugins:maven-dependency-plugin:3.6.1:tree
 ```
 
-Kiểm tra nó resolve pricing-core và contract-api theo version mong đợi. `dependency:tree` đọc graph của một project, **không tự tạo các artifact còn thiếu**; với local repo sạch, có thể cần `mvn clean install` trước để câu lệnh goal riêng lẻ này resolve nội bộ được.
+Confirm it resolves `pricing-core` and `contract-api` at the expected version. `dependency:tree` reads a project's graph and **does not build missing artifacts**; against a clean local repo, you may need `mvn clean install` first so this standalone goal resolves internal modules.
 
-## 14. Đồng bộ version bằng Versions Maven Plugin
+## 14. Synchronizing Versions Using Versions Maven Plugin
 
-**Versions Maven Plugin** của MojoHaus có goal `versions:set` để đổi project version và cập nhật các child project references phù hợp, tránh sửa thủ công từng POM.
+MojoHaus **Versions Maven Plugin** provides `versions:set` to change project version and update matching child project references, avoiding manual POM edits.
 
-Trên một nhánh Git có thể review và từ root project:
+On a reviewable Git branch and from project root:
 
 ```bash
 mvn -B org.codehaus.mojo:versions-maven-plugin:2.22.0:set -DnewVersion=1.3.0-SNAPSHOT
 ```
 
-Đây là **lệnh thực hành người đọc chạy trong repository mẫu**, không phải một thao tác được thực hiện sẵn trong bài. Goal `set` sửa POMs; nó **không** tự chạy compile/test và không tự bảo đảm binary compatibility.
+This is a **hands-on command the reader runs in the sample repo**, not an action pre-applied in this article. Goal `set` edits POMs; it does **not** compile/test or guarantee binary compatibility.
 
-Sau lệnh:
+After running:
 
-1. Root `<project><version>` dự kiến đổi sang `1.3.0-SNAPSHOT`.
-2. Các `<parent><version>` trong child modules được plugin xử lý theo quan hệ parent trong phạm vi hỗ trợ.
-3. Mỗi child kế thừa version mới vì không khai báo `<project><version>` riêng.
-4. Các dependency nội bộ trong root `dependencyManagement` dùng `${project.version}`, vì thế resolve theo project version mới.
-5. Third-party dependency như JUnit 5.10.2 **không cần** đổi chỉ vì release train đổi.
+1. Root `<project><version>` is expected to change to `1.3.0-SNAPSHOT`.
+2. Child `<parent><version>` elements are updated by the plugin per supported parent relationships.
+3. Each child inherits the new version because none declare an independent `<project><version>`.
+4. Internal dependencies in root `dependencyManagement` use `${project.version}`, resolving to the new project version.
+5. Third-party dependencies like JUnit 5.10.2 **do not need** to change merely because the release train bumped.
 
-**Không khẳng định một plugin version/update goal tự xử lý mọi trường hợp đặc thù:** POM với module version độc lập, parent bên ngoài, property interpolation lạ hoặc version được hardcode nhiều vị trí cần kiểm tra `git diff` và effective POM.
+**Do not claim a single plugin version/update goal handles every special layout:** POMs with independent module versions, external parents, unusual property interpolation, or hardcoded versions across many locations require checking `git diff` and the effective POM.
 
-### 14.1. Backup POMs và hoàn tác
+### 14.1. Backup POMs and Undoing Changes
 
-`versions:set` mặc định có thể tạo các file `pom.xml.versionsBackup`; parameter `generateBackupPoms` cho phép thay đổi hành vi. Đọc chính xác docs goal phiên bản đã pin trước khi tự động hóa.
+`versions:set` creates `pom.xml.versionsBackup` files by default; `generateBackupPoms` changes that behavior. Read the exact docs for the pinned plugin version before automating.
 
-Ví dụ cho một repository đã được commit sạch trước thao tác:
+Example for a clean committed repo before running:
 
 ```bash
 mvn -B org.codehaus.mojo:versions-maven-plugin:2.22.0:set -DnewVersion=1.3.0-SNAPSHOT -DgenerateBackupPoms=false
 ```
 
-Tùy chọn `-DgenerateBackupPoms=false` tránh tạo backup files. Chỉ phù hợp khi thay đổi được quản lý bằng Git hoặc có cách phục hồi an toàn; **không dùng nếu còn sửa đổi chưa commit mà chưa có backup**.
+`-DgenerateBackupPoms=false` skips creating backup files. Only appropriate when changes are tracked by Git or a safe restore mechanism exists; **do not use if uncommitted edits exist without backups**.
 
-Khi backup đang tồn tại, plugin có `versions:revert` và `versions:commit` để hoàn tác/loại backups theo quy trình. **Không chạy revert bừa** trên repository chứa sửa đổi khác của đồng nghiệp, và đừng tự xóa hàng loạt `*.versionsBackup` trước khi review POMs. Với Git, hãy xem diff, commit có chủ đích hoặc revert commit theo quy trình dự án.
+When backups exist, the plugin provides `versions:revert` and `versions:commit` to undo/remove backups per workflow. **Do not blindly run revert** on a repo holding teammates' edits, and do not bulk-delete `*.versionsBackup` before reviewing POMs. With Git, inspect the diff, commit intentionally, or revert commits per project workflow.
 
-### 14.2. Xác minh POMs sau versions:set
+### 14.2. Verifying POMs After `versions:set`
 
-Dùng một công cụ diff, ví dụ Git:
+Use a diff tool such as Git:
 
 ```bash
 git diff -- pom.xml contract-api/pom.xml pricing-core/pom.xml invoice-cli/pom.xml standalone-tool/pom.xml
 ```
 
-Trong bài mẫu, điều mong đợi là version root/child references đổi đồng bộ, **không** xóa dependencies hoặc plugin config. Đối chiếu:
+In the sample project, root/child version references should update together **without** deleting dependencies or plugin configurations. Cross-check:
 
-- Version root: `1.3.0-SNAPSHOT`.
-- `<parent><version>` của **mọi** child: `1.3.0-SNAPSHOT`.
-- Child không khai báo version riêng ngoài ý muốn.
-- Internal version managed bằng `${project.version}`.
-- External dependency version vẫn như trước nếu không chủ động nâng.
-- Không có POM trỏ tới parent version cũ hoặc module artifact cũ.
+- Root version: `1.3.0-SNAPSHOT`.
+- `<parent><version>` of **every** child: `1.3.0-SNAPSHOT`.
+- Children declare no unintended own `<version>`.
+- Internal versions managed via `${project.version}`.
+- External dependency versions remain untouched unless intentionally upgraded.
+- No POM points to the old parent version or old module artifact.
 
-Sau đó chạy:
+Then run:
 
 ```bash
 mvn -B clean verify
 ```
 
-**Kỳ vọng:** Reactor xây các module version `1.3.0-SNAPSHOT` và 7 tests vẫn pass. Maven output thật phải được đọc để xác nhận; đây là expected result của ví dụ, không phải báo cáo một lượt build đã chạy ở đây.
+**Expected:** Reactor builds modules at version `1.3.0-SNAPSHOT` and all 7 tests continue passing. Actual Maven output must be inspected to confirm; this is the example's expected outcome, not a report of an already-executed run here.
 
-### 14.3. versions:update-child-modules dùng trong trường hợp nào?
+### 14.3. When Is `versions:update-child-modules` Used?
 
-Nếu parent version đã bị đổi riêng, khiến các child vẫn trỏ parent version cũ và Maven không còn assemble được Reactor hoàn chỉnh, Versions Maven Plugin có goal `versions:update-child-modules` để sửa child parent references. Tài liệu MojoHaus chỉ dẫn dùng `-N` tại root trong tình huống này:
+If the parent version was edited independently so children still point to an old parent version and Maven can no longer assemble the full Reactor, Versions Maven Plugin provides `versions:update-child-modules` to fix child parent references. MojoHaus docs recommend `-N` at root in this situation:
 
 ```bash
 mvn -N org.codehaus.mojo:versions-maven-plugin:2.22.0:update-child-modules
 ```
 
-Đây là **công cụ khôi phục khi module parent references đã lệch**, không phải bước bắt buộc sau một `versions:set` chạy đúng. Với project có nhiều tầng parent/aggregator, cần kiểm tra lại từ từng aggregator liên quan. Một goal sửa version không giải quyết mọi dependency compatibility problem.
+This is a **recovery tool when module parent references drifted**, not a mandatory step after a proper `versions:set`. In projects with nested parent/aggregator layers, re-check from each relevant aggregator. A version-editing goal does not solve dependency compatibility issues.
 
-### 14.4. versions:use-reactor không phải công cụ bảo đảm API tương thích
+### 14.4. `versions:use-reactor` Does Not Guarantee API Compatibility
 
-Versions Maven Plugin còn có `versions:use-reactor`, mục tiêu dùng các project versions tương ứng trong Reactor ở những dependency references phù hợp. Nó có thể hữu ích khi một POM còn trỏ tới artifact version cũ.
+Versions Maven Plugin also has `versions:use-reactor`, aimed at matching dependency references to corresponding project versions inside the Reactor. It can help when a POM still points to an older artifact version.
 
-Nhưng tự đổi version tham chiếu thành version trong Reactor **không chứng minh** method, serialization hay behavior của module mới tương thích với consumer cũ. Sau mỗi lần rewrite dependency metadata phải chạy compile/test và contract/API review.
+However, rewriting a referenced version to the Reactor version **does not prove** that methods, serialization, or behavior of the new module are compatible with older consumers. After any dependency metadata rewrite, run compile/tests and contract/API reviews.
 
-## 15. Bài thực hành sau nâng version: chứng minh consumer vẫn dùng được
+## 15. Post-Bump Practice: Proving Consumers Still Work
 
-Sau `versions:set`, từ root:
+After `versions:set`, from root:
 
 ```bash
 mvn -B clean verify
 ```
 
-Điều cần đối chiếu:
+Check against:
 
-| Hạng mục | Trước | Sau |
+| Item | Before | After |
 | --- | --- | --- |
 | Root version | `1.2.0-SNAPSHOT` | `1.3.0-SNAPSHOT` |
-| contract-api version | `1.2.0-SNAPSHOT` | `1.3.0-SNAPSHOT` |
-| pricing-core version | `1.2.0-SNAPSHOT` | `1.3.0-SNAPSHOT` |
-| invoice-cli version | `1.2.0-SNAPSHOT` | `1.3.0-SNAPSHOT` |
-| standalone-tool version | `1.2.0-SNAPSHOT` | `1.3.0-SNAPSHOT` |
-| Internal dependencies | Theo version cũ | Theo version mới |
-| Tổng JUnit tests | 7 pass | 7 pass |
-| CLI stdout | `Invoice => BOOK: 5000 cents` | Giữ nguyên |
+| `contract-api` version | `1.2.0-SNAPSHOT` | `1.3.0-SNAPSHOT` |
+| `pricing-core` version | `1.2.0-SNAPSHOT` | `1.3.0-SNAPSHOT` |
+| `invoice-cli` version | `1.2.0-SNAPSHOT` | `1.3.0-SNAPSHOT` |
+| `standalone-tool` version | `1.2.0-SNAPSHOT` | `1.3.0-SNAPSHOT` |
+| Internal dependencies | Old version | New version |
+| Total JUnit tests | 7 pass | 7 pass |
+| CLI stdout | `Invoice => BOOK: 5000 cents` | Unchanged |
 
-Kiểm tra CLI sau build mới:
+Verify CLI after the new build:
 
 ```bash
 java -cp "invoice-cli/target/classes:pricing-core/target/classes:contract-api/target/classes" demo.contract.invoice.InvoiceCli
 ```
 
-Stdout **chính xác của riêng lệnh Java** trên Linux/macOS:
+**Exact stdout of the Java command alone** on Linux/macOS:
 
 ```text
 Invoice => BOOK: 5000 cents
 ```
 
-Dòng output không có số phiên bản vì chương trình mẫu không in artifact metadata. Nếu muốn xác minh GAV, đọc POM/effective POM và artifact filenames hoặc repository metadata — đừng suy ra version từ một chuỗi Java không chứa version.
+The output line has no version number because the sample program does not print artifact metadata. To verify GAVs, inspect POM/effective POM, artifact filenames, or repository metadata—never infer version from a Java string lacking version data.
 
-### 15.1. Test downstream bằng -amd
+### 15.1. Testing Downstream via `-amd`
 
-Nếu chỉ sửa contract-api, Maven Reactor có thể chọn consumers với:
+If only `contract-api` changed, Maven Reactor can select its consumers with:
 
 ```bash
 mvn -B -pl :contract-api -amd clean test
 ```
 
-Trong dependency graph demo, các module nghiệp vụ được chọn là `contract-api`, `pricing-core` và `invoice-cli`, tổng **3 + 2 + 1 = 6 tests**. `standalone-tool` không có dependency path tới contract-api nên không thuộc downstream selection.
+In the demo dependency graph, selected business modules are `contract-api`, `pricing-core`, and `invoice-cli`, totaling **3 + 2 + 1 = 6 tests**. `standalone-tool` has no dependency edge to `contract-api` and is excluded from downstream selection.
 
-Điều này giúp phát hiện compile/test regression khi module nền tảng đổi, nhưng **không thay full Reactor release verification**. Khi đồng bộ version của **toàn bộ release train**, `mvn -B clean verify` trên toàn Reactor vẫn cần để kiểm tra parent references và standalone-tool.
+This catches compile/test regressions when a foundational module changes, yet **does not replace full Reactor release verification**. When synchronizing versions across **the entire release train**, `mvn -B clean verify` across the full Reactor is still required to verify parent references and `standalone-tool`.
 
-### 15.2. Vì sao -am khác -amd?
+### 15.2. How `-am` Differs from `-amd`
 
-- `-am` (*also-make*) lấy những module **upstream mà seed cần**.
-- `-amd` (*also-make-dependents*) lấy những module **downstream phụ thuộc vào seed**.
+- `-am` (*also-make*) pulls in **upstream modules required by the seed**.
+- `-amd` (*also-make-dependents*) pulls in **downstream modules depending on the seed**.
 
-Với `contract-api` ở đầu graph, `-amd` là hướng impact analysis phù hợp. Với `invoice-cli`, `-am` giúp build cả pricing-core và contract-api nếu local repository chưa có artifacts nội bộ.
+For `contract-api` at the head of the graph, `-amd` is the right impact-analysis direction. For `invoice-cli`, `-am` builds both `pricing-core` and `contract-api` when the local repository lacks internal artifacts.
 
-Không dùng `-pl :invoice-cli -amd` để kết luận toàn bộ API compatibility khi module contract-api mới chưa được build từ source hiện tại; Maven có thể resolve các dependency upstream từ local repository cũ.
+Do not run `-pl :invoice-cli -amd` to claim full API compatibility when a modified `contract-api` has not yet been built from current source; Maven might resolve upstream dependencies from a stale local repository.
 
-## 16. Hợp đồng nguồn, nhị phân và hành vi: không chỉ Maven version
+## 16. Source, Binary, and Behavioral Contracts: Beyond Maven Versions
 
-### 16.1. Source compatibility
+### 16.1. Source Compatibility
 
-Consumer Java đã viết:
+Suppose a Java consumer wrote:
 
 ```java
 String output = new PriceQuote("BOOK", 5000).label();
 ```
 
-Nếu API mới đổi tên `label()` thành `render()` và **xóa `label()`**, consumer sẽ lỗi compile ở lời gọi cũ. Việc chuyển version từ `1.2.0` lên `1.3.0` hay `2.0.0` không tự sửa Java source.
+If the new API renames `label()` to `render()` and **removes `label()`**, the consumer fails to compile at the call site. Changing the version from `1.2.0` to `1.3.0` or `2.0.0` does not rewrite Java source.
 
-### 16.2. Binary compatibility
+### 16.2. Binary Compatibility
 
-Một JAR consumer được compile từ trước có thể chứa bytecode gọi method descriptor `PriceQuote.label():String`. Nếu bạn thay JAR contract-api ở runtime bằng bản không còn method đó, JVM có thể ném `NoSuchMethodError` khi đi tới call site. Đây là lỗi liên kết nhị phân, khác với lỗi Maven không resolve được GAV.
+A previously compiled consumer JAR may contain bytecode calling method descriptor `PriceQuote.label():String`. Replacing `contract-api`'s JAR at runtime with a version missing that method makes the JVM throw `NoSuchMethodError` upon reaching the call site. This is a binary linkage failure, distinct from Maven failing to resolve a GAV.
 
-Để phát hiện, cần API/ABI comparison giữa artifact **đã phát hành** và artifact **ứng viên**, sau đó chạy binary-compatibility tests thực tế khi policy yêu cầu. Những công cụ như **Revapi** hoặc **japicmp** có thể hỗ trợ; `javap` cũng giúp quan sát public signatures nhưng **không tự đánh giá mọi semantics của Java binary compatibility**.
+To catch it, run API/ABI comparisons between the **published** artifact and the **candidate** artifact, then run real binary-compatibility tests when policy requires. Tools like **Revapi** or **japicmp** assist here; `javap` helps inspect public signatures, though **it does not evaluate all Java binary compatibility semantics automatically**.
 
-### 16.3. Behavioral compatibility
+### 16.3. Behavioral Compatibility
 
-Giữ method `label()` và signature y hệt chưa đủ nếu nó đổi từ:
+Keeping `label()` with the identical signature is not enough if its output changes from:
 
 ```text
 BOOK: 5000 cents
 ```
 
-thành:
+to:
 
 ```text
 BOOK;5000
 ```
 
-Consumer nào parse chuỗi cũ có thể hỏng. Cùng kiểu dữ liệu, cùng phiên bản dependency, code vẫn compile và run nhưng output contract thay đổi.
+Consumers parsing the old format break. Same data types, same dependency version, code compiles and runs, yet the output contract broke.
 
-Một thay đổi làm tròn giá, timezone, exception type, sort order hoặc serialization field cũng có thể phá behavior. Cần contract tests gắn với consumer thực, không chỉ unit tests của provider.
+Changes in rounding, timezones, exception types, sort order, or serialization fields also break behavior. Contract tests tied to real consumers are needed—not just provider unit tests.
 
-### 16.4. Phương án mở rộng API không phá client cũ
+### 16.4. Extending APIs Without Breaking Older Clients
 
-Nếu muốn thêm biểu diễn mới, có thể giữ method cũ rồi thêm method mới:
+To introduce a new representation, retain the old method and add the new one:
 
 ```java
 public String render() {
@@ -984,26 +984,26 @@ public String label() {
 }
 ```
 
-Đây là **các method bổ sung trong body record `PriceQuote`** của project mẫu, không phải file Java độc lập. Consumer cũ tiếp tục gọi `label()` và nhận format cũ; consumer mới có thể dùng `render()`.
+These are **additional methods inside the `PriceQuote` record body** of the sample project, not a standalone Java file. Old consumers continue calling `label()` and getting the old format; new consumers can adopt `render()`.
 
-Khi có kế hoạch xóa `label()` ở một breaking release, cần công bố deprecation window, migration guide và version contract. **Đánh dấu `@Deprecated` tự nó không ngăn xóa method hoặc bảo đảm behavior tương thích**.
+When planning to drop `label()` in a future breaking release, publish a deprecation window, migration guide, and version contract. **Marking `@Deprecated` does not by itself prevent method removal or ensure behavioral compatibility.**
 
-### 16.5. Không tự xem public record là “bất biến API” khi thay thành class
+### 16.5. Never Assume a Public `record` Remains “API-Invariant” When Converted to a `class`
 
-Java record tự sinh accessor, canonical constructor, equals/hashCode/toString và một số đặc điểm runtime/serialization. Nếu đổi `record PriceQuote` thành class khác, ngay cả khi còn method `sku()` và `totalCents()`, có thể thay đổi binary/serialization/reflection behavior.
+A Java record auto-generates accessors, canonical constructor, `equals`/`hashCode`/`toString`, and specific runtime/serialization traits. Converting `record PriceQuote` into a regular class, even while keeping `sku()` and `totalCents()`, can alter binary/serialization/reflection behavior.
 
-Khi public API đã publish, cần đánh giá thay đổi cấu trúc kiểu dữ liệu như một phần contract review, không chỉ chạy bộ test nhỏ của module.
+Once a public API is published, evaluate type-structure changes as part of contract review rather than relying solely on small module tests.
 
-## 17. Đo phiên bản dependency thực sự được resolve
+## 17. Measuring Actually Resolved Dependency Versions
 
-Sau khi cài bản mới vào local Maven repository trong môi trường được kiểm soát:
+After installing the new build into the local Maven repository in a controlled environment:
 
 ```bash
 mvn -B clean install
 mvn -B -pl :invoice-cli org.apache.maven.plugins:maven-dependency-plugin:3.6.1:tree
 ```
 
-Cây dependency kỳ vọng của invoice-cli phải đi qua:
+The expected dependency tree of `invoice-cli` should trace:
 
 ```text
 demo.contract:invoice-cli:jar:1.3.0-SNAPSHOT
@@ -1011,23 +1011,23 @@ demo.contract:invoice-cli:jar:1.3.0-SNAPSHOT
     demo.contract:contract-api:jar:1.3.0-SNAPSHOT
 ```
 
-Đây là **sơ đồ rút gọn**, không phải toàn bộ stdout nguyên văn của Dependency Plugin: JUnit và test dependencies có thể được liệt kê, các mốc scope có thể được thêm vào dòng và thứ tự output có thể khác.
+This is an **abbreviated diagram**, not verbatim full stdout of Dependency Plugin: JUnit and test dependencies may appear, scope labels may be appended, and line ordering may differ.
 
-Phải đối chiếu:
+Cross-check:
 
-1. **Chỉ một version hợp lệ** cho mỗi internal artifact trong cây theo policy.
-2. Không có chỗ nào kéo `1.2.0-SNAPSHOT` cũ ngoài ý muốn.
-3. Scope/optional/exclusions của dependencies đúng thiết kế.
-4. Runtime classpath có những artifact bắt buộc.
-5. Consumer không bị Maven mediation chọn version mới chỉ vì gần hơn trong graph mà chưa qua compatibility testing.
+1. **Only one valid version** per internal artifact in the tree per policy.
+2. Nothing unexpectedly pulls old `1.2.0-SNAPSHOT`.
+3. Scopes/optional/exclusions match design.
+4. Runtime classpath contains required artifacts.
+5. Consumers are not handed a newer version via Maven mediation simply from graph proximity without compatibility testing.
 
-**Lưu ý:** `dependency:tree` không thay thế kiểm chứng bytecode/JAR tại runtime. Nó cho biết dependency resolution của Maven ở một ngữ cảnh; dependency được container/launcher khác cấp có thể khác.
+**Note:** `dependency:tree` does not replace verifying bytecode/JARs at runtime. It reflects Maven's dependency resolution in one context; dependencies supplied by a container or custom launcher may differ.
 
-## 18. Enforcer: phát hiện xung đột, không tự tạo compatibility
+## 18. Enforcer: Detects Conflicts, Does Not Create Compatibility
 
-**Maven Enforcer Plugin** có các rule như `dependencyConvergence` hoặc `requireUpperBoundDeps`. Một số tổ chức dùng chúng để phát hiện một artifact xuất hiện với nhiều version mâu thuẫn trong dependency tree.
+**Maven Enforcer Plugin** provides rules such as `dependencyConvergence` or `requireUpperBoundDeps`. Teams use them to catch artifacts appearing at conflicting versions in the dependency tree.
 
-Đoạn cấu hình tham khảo (không thêm vào POM runnable phía trên nếu chưa xét các dependencies hiện có):
+Reference config snippet (do not add to the runnable POM above without checking existing dependencies):
 
 ```xml
 <plugin>
@@ -1050,15 +1050,15 @@ Phải đối chiếu:
 </plugin>
 ```
 
-`dependencyConvergence` yêu cầu các phiên bản dependency của cùng artifact hội tụ theo chính sách rule, có thể báo fail khi hai đường transitive yêu cầu các version khác nhau. `requireUpperBoundDeps` kiểm tra vấn đề upper-bound ở resolution theo cơ chế riêng. **Hai rule không đồng nghĩa**, và không bảo đảm runtime behavior tương thích.
+`dependencyConvergence` requires dependency versions of the same artifact to converge per rule policy, failing if two transitive paths demand different versions. `requireUpperBoundDeps` checks upper-bound resolution constraints under its own mechanics. **The two rules are not interchangeable**, and neither guarantees runtime behavioral compatibility.
 
-Khi bật Enforcer, phải kiểm tra version/loại dependencies ở từng module, xử lý exclusion/BOM/management một cách có chủ đích. Không “sửa” lỗi convergence chỉ bằng cách cưỡng ép một version bất kỳ rồi bỏ qua test.
+When enabling Enforcer, inspect versions/dependencies per module and manage exclusions/BOMs/`dependencyManagement` intentionally. Never “fix” a convergence error just by forcing an arbitrary version and skipping tests.
 
-## 19. BOM để đồng bộ phiên bản khi có nhiều consumer
+## 19. BOMs for Aligning Versions Across Many Consumers
 
-**BOM** (*Bill of Materials*) là một POM thường có `packaging=pom`, chứa `dependencyManagement` cho một bộ artifacts được công bố tương thích với nhau.
+A **BOM** (*Bill of Materials*) is a POM typically with `packaging=pom` containing `dependencyManagement` for a suite of artifacts published as mutually compatible.
 
-Ví dụ một BOM phát hành:
+Example published BOM:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0">
@@ -1084,9 +1084,9 @@ Ví dụ một BOM phát hành:
 </project>
 ```
 
-Đây là **một POM BOM độc lập minh họa**, không nằm trong project runnable lockstep ban đầu và không tự tạo artifacts contract-api/pricing-core. Cần publish BOM và các artifact tương ứng trước khi consumer dùng.
+This is a **standalone illustrative BOM POM**, not part of the initial runnable lockstep project and does not itself produce `contract-api`/`pricing-core` artifacts. Both the BOM and the corresponding artifacts must be published before consumers use them.
 
-Consumer có thể import BOM:
+A consumer can import the BOM:
 
 ```xml
 <dependencyManagement>
@@ -1102,31 +1102,31 @@ Consumer có thể import BOM:
 </dependencyManagement>
 ```
 
-Sau đó consumer khai báo dependency vào contract-api/pricing-core theo đúng nhu cầu, không lặp version. **BOM chỉ quản lý phiên bản**; nó không tự thêm các thư viện vào classpath hoặc bảo đảm mọi API trong BOM tương thích ở runtime.
+Then the consumer declares dependencies on `contract-api`/`pricing-core` as needed without repeating versions. **A BOM only manages versions**; it neither adds libraries to the classpath nor guarantees every API inside the BOM is compatible at runtime.
 
-### 19.1. BOM không quản lý plugin versions
+### 19.1. BOMs Do Not Manage Plugin Versions
 
-`dependencyManagement` / BOM phục vụ dependency resolution. `pluginManagement` quản lý build plugins. Không kỳ vọng import BOM của một framework sẽ tự pin mọi version Maven Compiler/Surefire/JAR Plugin trong mọi project.
+`dependencyManagement` / BOMs serve dependency resolution. `pluginManagement` manages build plugins. Do not expect importing a framework BOM to pin Maven Compiler/Surefire/JAR Plugin versions across projects.
 
-Với Maven multi-module có parent chung, parent thường quản lý cả dependencyManagement và pluginManagement; với external consumers không kế thừa parent, BOM là cách phổ biến để chia sẻ dependency alignment mà không ép quan hệ parent.
+In a multi-module build sharing a common parent, the parent typically manages both `dependencyManagement` and `pluginManagement`; for external consumers not inheriting the parent, a BOM is the standard way to share dependency alignment without imposing parent inheritance.
 
-### 19.2. BOM không giải quyết độc lập phiên bản magic
+### 19.2. BOMs Do Not Require Magically Identical Versions
 
-Nếu contract-api là `2.3.1` còn pricing-core là `4.1.0` và đã được xác minh tương thích, BOM có thể pin **đúng cặp đó**, không bắt hai artifact phải cùng `4.1.0`. Mục tiêu là một **bộ dependency versions được xác nhận**, không phải mọi con số bằng nhau.
+If `contract-api` is `2.3.1` and `pricing-core` is `4.1.0` and that pair is verified compatible, a BOM pins **that exact pair** without forcing both artifacts to `4.1.0`. The goal is a **verified compatible set of dependency versions**, not identical numbers everywhere.
 
-## 20. CI-friendly versions: revision, sha1, changelist
+## 20. CI-Friendly Versions: revision, sha1, changelist
 
-Maven 3.5.0-beta-1 trở đi hỗ trợ những **placeholder đặc biệt** cho project version:
+Maven 3.5.0-beta-1 onward supports **special placeholders** for project version:
 
 - `${revision}`
 - `${sha1}`
 - `${changelist}`
 
-Đây là các tên được Maven CI-friendly versions hỗ trợ; **không thay thế** project `<version>` bằng một property bất kỳ như `${myBuildVersion}` rồi mong Maven core xử lý giống nhau.
+These are the names supported by Maven CI-friendly versions; **do not replace** project `<version>` with an arbitrary property like `${myBuildVersion}` expecting Maven core to treat it identically.
 
-### 20.1. Root project với revision
+### 20.1. Root Project with revision
 
-Một chiến lược khác so với hardcoded version của project mẫu:
+An alternative strategy to the sample project's hardcoded version:
 
 ```xml
 <groupId>demo.contract</groupId>
@@ -1138,7 +1138,7 @@ Một chiến lược khác so với hardcoded version của project mẫu:
 </properties>
 ```
 
-Child có:
+Child has:
 
 ```xml
 <parent>
@@ -1149,17 +1149,17 @@ Child có:
 </parent>
 ```
 
-Lúc này, một CI job có thể chọn version:
+A CI job can then select a version:
 
 ```bash
 mvn -B -Drevision=1.3.0-SNAPSHOT clean verify
 ```
 
-**Đoạn này mô tả một mô hình CI-friendly thay thế, không phải hướng dẫn thêm đồng thời những dòng này vào POM hardcoded ở phần 8.** Để chuyển sang mô hình đó, phải thay cả root và các child references một cách nhất quán.
+**This section describes an alternative CI-friendly model, not an instruction to mix these lines simultaneously into Section 8's hardcoded POM.** To adopt this model, switch both root and all child references consistently.
 
-### 20.2. Chú ý đặc biệt trong inter-module dependencies
+### 20.2. Special Note on Inter-Module Dependencies
 
-Tài liệu Maven CI-friendly versions cho **Maven 3** khuyến nghị dùng:
+Maven CI-friendly versions docs for **Maven 3** recommend:
 
 ```xml
 <dependency>
@@ -1169,15 +1169,15 @@ Tài liệu Maven CI-friendly versions cho **Maven 3** khuyến nghị dùng:
 </dependency>
 ```
 
-**Không dùng `${revision}` trực tiếp** làm version dependency giữa modules trong cấu hình Maven 3 CI-friendly theo cách tài liệu minh họa, vì dependency resolution có thể fail. Root/child project version có thể dùng `${revision}`, nhưng inter-module dependency version nên theo `${project.version}` hoặc một dependencyManagement đã kiểm chứng tương thích với mô hình này.
+**Do not use `${revision}` directly** as the dependency version between modules in this documented Maven 3 CI-friendly setup, because dependency resolution may fail. Root/child project versions can use `${revision}`, while inter-module dependency versions should use `${project.version}` or a `dependencyManagement` setup verified compatible with this model.
 
-Một bản Maven 3 CI-friendly không tự biến mọi POM dependency/parent version thành giá trị đã resolve khi phát hành, vì vậy còn có vấn đề **consumer POM** cần xử lý bằng Flatten Plugin.
+A Maven 3 CI-friendly setup does not automatically turn all dependency/parent versions into resolved literals on publish, creating the **consumer POM** issue solved by Flatten Plugin.
 
-### 20.3. Flatten Maven Plugin trước install/deploy Maven 3
+### 20.3. Flatten Maven Plugin Before Maven 3 install/deploy
 
-Với CI-friendly placeholders trên Maven 3, tài liệu Maven hướng dẫn sử dụng **Flatten Maven Plugin** để tránh publish POM còn `${revision}` không được consumer resolve đúng.
+With CI-friendly placeholders in Maven 3, Maven docs instruct using **Flatten Maven Plugin** to avoid publishing POMs still holding `${revision}` that consumers fail to resolve.
 
-Đoạn plugin ví dụ cho một project đã chuyển sang CI-friendly:
+Example plugin snippet for a project switched to CI-friendly:
 
 ```xml
 <plugin>
@@ -1207,80 +1207,80 @@ Với CI-friendly placeholders trên Maven 3, tài liệu Maven hướng dẫn s
 </plugin>
 ```
 
-Đây là **đoạn POM tham khảo**, không được thêm mặc định vào demo hardcoded version. `resolveCiFriendliesOnly` được thiết kế để resolve các biến revision/sha1/changelist mà giữ các phần POM khác. `updatePomFile=true` quan trọng cả với `packaging=pom` khi cần POM đã flatten được dùng cho install/deploy.
+This is a **reference POM snippet**; do not add it by default to the hardcoded-version demo. `resolveCiFriendliesOnly` resolves `revision`/`sha1`/`changelist` while retaining the rest of the POM. `updatePomFile=true` matters for `packaging=pom` as well when the flattened POM must be used for install/deploy.
 
-Sau build/install, phải inspect **POM thật được cài/deploy** để chắc chắn consumer nhìn thấy version concrete và dependency metadata hợp lệ. **Đừng chỉ kiểm tra source POM trong Git**.
+After build/install, inspect **the actual installed/deployed POM** to ensure consumers see concrete versions and valid dependency metadata. **Never check only the source POM in Git.**
 
-### 20.4. Maven 4 có thay đổi
+### 20.4. Maven 4 Changes
 
-Với Maven 4 và model version `4.1.0`, tài liệu chính thức mô tả cơ chế tự resolve parent/subproject dependency versions tốt hơn, không cần cùng mẫu cấu hình Flatten Plugin như Maven 3.
+With Maven 4 and model version `4.1.0`, official docs describe improved automatic resolution of parent/subproject dependency versions without needing the same Flatten Plugin pattern as Maven 3.
 
-Tuy nhiên không được sao chép một POM model `4.1.0` sang Maven 3 rồi mong build được. Migration cần xác nhận Maven version, cấu trúc subprojects, plugin compatibility, POM được publish và downstream consumers.
+Never copy a model `4.1.0` POM into Maven 3 expecting it to build. Migration requires verifying Maven version, subproject layout, plugin compatibility, published POMs, and downstream consumers.
 
-## 21. SNAPSHOT, release và tính bất biến
+## 21. SNAPSHOT, Release, and Immutability
 
-`1.3.0-SNAPSHOT` biểu thị một phiên bản phát triển có thể được publish nhiều lần theo snapshot repository policy; byte artifact được resolve có thể thay đổi giữa các lần build dù tọa độ logic cùng SNAPSHOT.
+`1.3.0-SNAPSHOT` denotes a development version that can be republished multiple times under snapshot repository policy; resolved artifact bytes can change across builds even with identical logical SNAPSHOT coordinates.
 
-`1.3.0` thường được tổ chức xem là release version, có chính sách không ghi đè. **Đây là policy quan trọng, không phải một kiểm chứng API compatibility tự động của Maven.**
+`1.3.0` is generally treated by organizations as a release version with a no-overwrite policy. **This is a crucial governance policy, not an automatic Maven API compatibility check.**
 
-Khi release:
+When releasing:
 
-1. Chọn version và scope release train rõ ràng.
-2. Xác nhận không còn dependency SNAPSHOT ngoài policy.
-3. Build từ commit và toolchain được duyệt.
-4. Chạy full tests, contract/API diff, smoke/integration tests nếu cần.
-5. Kiểm tra POM/JAR/checksum/metadata cuối.
-6. Gắn SCM tag theo quy trình, tránh nhầm tag với artifact thực được publish.
-7. Chỉ deploy khi repository credentials/policy phù hợp.
-8. Không viết lại release artifact đã được consumer sử dụng.
+1. Clearly define the release train version and scope.
+2. Confirm no disallowed SNAPSHOT dependencies remain.
+3. Build from an approved commit and toolchain.
+4. Run full tests, contract/API diffs, and smoke/integration tests if needed.
+5. Inspect final POM/JAR/checksums/metadata.
+6. Create SCM tags per process; never confuse a tag with the actually published artifact.
+7. Deploy only with proper repository credentials and policy.
+8. Never overwrite release artifacts already used by consumers.
 
-Maven Release Plugin hỗ trợ các goals `release:prepare`, `release:perform` và `release:update-versions`. Đây là workflow release có thể tương tác với SCM/tag/deploy; **không chạy tùy tiện trên repository sản xuất chỉ để thử sửa POM**.
+Maven Release Plugin provides `release:prepare`, `release:perform`, and `release:update-versions`. This release workflow interacts with SCM/tags/deploys; **never run it casually on a production repo just to test editing POMs**.
 
-Trong bài thực hành chỉ cần `versions:set` + `mvn clean verify`. Không có server deploy thật.
+In this lab, `versions:set` + `mvn clean verify` is sufficient. No real deploy server is involved.
 
-## 22. Đảm bảo consumer POM được phát hành hợp lệ
+## 22. Ensuring Published Consumer POMs Are Valid
 
-Đối với một thư viện, bản bàn giao có ít nhất:
+For a library, deliverables include at least:
 
 ```text
 contract-api-1.3.0.jar
 contract-api-1.3.0.pom
 ```
 
-Với lockstep release train, những tọa độ tham chiếu mà POM của pricing-core publish cần đúng version của contract-api được phát hành. Nếu POM của pricing-core còn dependency vào `contract-api:1.2.0-SNAPSHOT` trong khi runtime yêu cầu API 1.3.0, consumer ngoại repository có thể kéo sai JAR.
+In a lockstep release train, coordinates referenced in `pricing-core`'s published POM must point to the exact released version of `contract-api`. If `pricing-core`'s POM still depends on `contract-api:1.2.0-SNAPSHOT` while runtime requires API 1.3.0, external consumers may pull the wrong JAR.
 
-Một quy trình QA POM publish:
+Published POM QA workflow:
 
-- `mvn clean install` trong môi trường đã kiểm soát.
-- Xác định local repository path, thường `~/.m2/repository/demo/contract/pricing-core/1.3.0/` đối với release concrete.
-- Mở **POM đã install**, kiểm tra parent/dependencies và properties còn cần khi được consumer đọc.
-- Tạo một consumer project nhỏ **không nằm trong Reactor producer** và resolve từ repository đã publish/stage.
-- Compile và chạy smoke test consumer với đúng dependency versions.
-- Không coi “Maven install của producer pass” là bằng chứng consumer có thể resolve POM sau publish.
+- Run `mvn clean install` in a controlled environment.
+- Locate the local repository path, typically `~/.m2/repository/demo/contract/pricing-core/1.3.0/` for a concrete release.
+- Open the **installed POM**, checking parent/dependencies and any properties still needed when read by consumers.
+- Create a small consumer project **outside the producer Reactor** and resolve from the published/staged repository.
+- Compile and run a consumer smoke test with the right dependency versions.
+- Never treat “producer's Maven install passed” as proof consumers can resolve the published POM.
 
-### 22.1. Vì sao parent POM cũng phải được phát hành?
+### 22.1. Why Must the Parent POM Also Be Published?
 
-POM của một child có `<parent>` trỏ tới một artifact. Một consumer tải child POM có thể cần parent POM để build effective model và giải dependency versions. Nếu root parent chưa được install/deploy theo đúng GAV/version, consumer có thể gặp `Non-resolvable parent POM`, dù file child JAR tồn tại.
+A child's POM contains `<parent>` pointing to an artifact. Consumers downloading the child POM may need the parent POM to construct the effective model and resolve dependency versions. If the root parent is not installed/deployed at that exact GAV/version, consumers hit `Non-resolvable parent POM` even though the child JAR exists.
 
-Với BOM/Flatten strategy, cách xử lý có thể khác, nhưng nguyên tắc giữ nguyên: **POM consumer nhận phải tự resolve được theo repository setup của consumer**.
+With BOM/Flatten strategies, mechanics vary, yet the principle holds: **the POM received by consumers must resolve cleanly under the consumer's repository setup**.
 
-## 23. Bài kiểm tra hợp đồng trước/sau thay đổi API
+## 23. Contract Tests Before/After API Changes
 
-### 23.1. Thay đổi tương thích: giữ method cũ
+### 23.1. Compatible Change: Keeping the Old Method
 
-Giả sử release mới muốn định dạng machine-readable. Thêm method `render()` và giữ `label()` có output cũ như phần 16.4. Consumer cũ vẫn compile và nhận chuỗi `BOOK: 5000 cents`; consumer mới có thể chọn API mới.
+Suppose a new release wants a machine-readable format. Add `render()` while keeping `label()` with the old output as in Section 16.4. Old consumers still compile and receive `BOOK: 5000 cents`; new consumers can adopt the new API.
 
-Các test cần kiểm tra:
+Checks to run:
 
-- `PriceQuoteTest` giữ `label()`.
-- `QuoteFactoryTest` và `InvoiceCliTest` pass.
-- Test của consumer ngoài Reactor đã build với artifact cũ tiếp tục chạy.
-- API diff tool xác nhận không vô tình xóa public members.
-- Các thay đổi hành vi/documentation được công bố rõ ràng.
+- `PriceQuoteTest` preserves `label()`.
+- `QuoteFactoryTest` and `InvoiceCliTest` pass.
+- External consumers built against the older artifact still run.
+- API diff tool confirms no accidental removal of public members.
+- Behavioral/documentation changes are clearly published.
 
-### 23.2. Thay đổi phá vỡ contract: xóa label()
+### 23.2. Contract-Breaking Change: Removing `label()`
 
-Nếu xóa `label()` nhưng QuoteFactory vẫn gọi nó, compile sẽ fail. Một lỗi có thể xuất hiện như:
+If `label()` is deleted while `QuoteFactory` still calls it, compilation fails with an error such as:
 
 ```text
 cannot find symbol
@@ -1288,161 +1288,161 @@ cannot find symbol
   location: class demo.contract.api.PriceQuote
 ```
 
-Đây là **mẫu lỗi minh họa**, không phải log thực tế đã chạy. Không được “sửa” bằng cách chỉ nâng version trong POM hoặc xóa test. Cần quyết định:
+This is an **illustrative error sample**, not a live captured log. Never “fix” it simply by bumping the POM version or deleting tests. Decide between:
 
-- Giữ adapter/deprecation nếu muốn compatible release.
-- Hoặc phát hành một breaking contract/version và cập nhật/migrate consumers theo plan.
-- Kiểm tra những binary consumers vẫn đang chạy phiên bản cũ.
+- Keeping an adapter/deprecation if a compatible release is intended.
+- Or releasing a breaking contract/version and migrating consumers per plan.
+- Checking binary consumers still running the older version.
 
-Nếu API có serialization hoặc dữ liệu bên ngoài Java, cần thêm kiểm chứng tương ứng; Maven version metadata không bảo đảm wire compatibility.
+If the API involves serialization or data external to Java, add corresponding checks; Maven version metadata does not guarantee wire compatibility.
 
-## 24. CI gate cho một lần đồng bộ version
+## 24. CI Gate for a Version Synchronization
 
-Một quy trình an toàn:
+A safe pipeline:
 
 ```text
-Checkout đúng commit, xác nhận working tree sạch
+Check out exact commit, confirm clean working tree
           │
           ▼
-Chọn lockstep hay independent version policy
+Choose lockstep or independent version policy
           │
           ▼
-Chạy Versions Plugin hoặc thay cấu hình CI-friendly có review
+Run Versions Plugin or reviewed CI-friendly config change
           │
           ▼
 git diff: parent versions + dependencyManagement + module references
           │
           ▼
-mvn -B clean verify toàn Reactor
+mvn -B clean verify across full Reactor
           │
           ▼
 Reactor Summary + Surefire XML + dependency resolution checks
           │
           ▼
-API/ABI diff với artifact đã phát hành + contract tests consumers
+API/ABI diff against published artifact + consumer contract tests
           │
           ▼
-Install vào repository thử nghiệm, kiểm POM/JAR thật
+Install to staging repo, inspect actual POM/JAR
           │
           ▼
 Consumer-from-repository smoke test, security/provenance checks
           │
           ▼
-Phát hành theo policy và lưu record version/commit/artifact checksum
+Publish per policy and record version/commit/artifact checksum
 ```
 
-Không phải Maven tự thực hiện tất cả những bước trên từ một `versions:set`. Bài demo cung cấp những test cần thiết để thấy cách QA phiên bản, còn production cần bổ sung kiểm chứng phù hợp hệ thống.
+Maven does not perform all of these steps automatically from a single `versions:set`. The demo provides tests showing how to QA versions; production pipelines must add system-appropriate verifications.
 
-### 24.1. Không sử dụng local repository cũ làm bằng chứng duy nhất
+### 24.1. Never Use a Stale Local Repository as Sole Evidence
 
-Một artifact `contract-api:1.2.0-SNAPSHOT` cũ trong `~/.m2` có thể che việc POM consumer chưa đồng bộ hoặc làm test dùng byte không thuộc working tree hiện tại. Khi kiểm chứng internal dependency sau thay đổi nên chạy Reactor từ source của cùng commit, rồi kiểm tra dependency tree/effective POM và artifact bytes.
+An old `contract-api:1.2.0-SNAPSHOT` in `~/.m2` can hide an out-of-sync consumer POM or feed tests bytes that do not match the current working tree. When verifying internal dependencies after a change, run the Reactor from source at the same commit, then check dependency tree/effective POM and artifact bytes.
 
-`mvn clean` chỉ xóa build output trong project; **không tự xóa toàn bộ local Maven repository**. Vì vậy “đã clean” chưa đủ nếu dependency bị resolve ngoài Reactor từ một SNAPSHOT cũ.
+`mvn clean` only deletes build outputs inside the project; **it does not wipe the local Maven repository**. Thus, “already ran clean” is insufficient if a dependency resolved outside the Reactor from a stale SNAPSHOT.
 
-### 24.2. -fae và lỗi chưa được kiểm chứng
+### 24.2. `-fae` and Unverified Failures
 
-Nếu chạy:
+If running:
 
 ```bash
 mvn -B -fae clean verify
 ```
 
-Maven có thể tiếp tục những module độc lập sau khi một module fail, nhưng các module downstream của module failed có thể bị `SKIPPED`. Không cộng skipped như pass. CI phải báo rõ module nào đã test, module nào chưa có bằng chứng test thành công.
+Maven may continue building independent modules after one module fails, yet downstream modules of the failed module get marked `SKIPPED`. Never count skipped as passed. CI must report clearly which modules actually ran tests and which lack passing evidence.
 
-### 24.3. Điều gì cần lưu trong kết quả review?
+### 24.3. What to Record in Review Evidence?
 
-- Old/new version policy và lý do thay đổi.
-- Danh sách POMs/module metadata đã sửa.
-- Maven/JDK/plugin versions và source commit.
-- Kết quả `clean verify`, test counts, thất bại/skipped.
-- Dependency tree và các conflicts đã xử lý.
-- API compatibility report và consumer integration results.
-- POM/JAR cuối, repository location và checksum.
-- Rollback path, release tag và người phê duyệt theo quy trình.
+- Old/new version policy and rationale for change.
+- List of modified POMs/module metadata.
+- Maven/JDK/plugin versions and source commit.
+- `clean verify` results, test counts, failures/skips.
+- Dependency tree and resolved conflicts.
+- API compatibility report and consumer integration results.
+- Final POM/JAR, repository location, and checksums.
+- Rollback path, release tag, and approvers per process.
 
-Đây là bằng chứng giúp tránh việc một build “xanh” nhưng artifact publish không còn dùng được bởi các consumer ngoài repository.
+This evidence prevents shipping a “green” build whose published artifacts are unusable by external consumers.
 
 ## 25. Troubleshooting
 
-| Dấu hiệu | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common Cause | How to Check |
 | --- | --- | --- |
-| `Non-resolvable parent POM` sau bump | Child vẫn trỏ parent version cũ | Xem `<parent><version>` và relativePath, thử versions:update-child-modules khi phù hợp |
-| `Could not find artifact contract-api:1.2.0-SNAPSHOT` | Dependency version còn cũ | Kiểm tra dependencyManagement, explicit versions và effective POM |
-| `Could not find artifact contract-api:1.3.0-SNAPSHOT` | Module chưa build/installed, repo thiếu artifact | Kiểm tra selected Reactor và repository resolution |
-| Root nâng version nhưng module vẫn 1.2 | Child có `<version>` riêng hoặc không kế thừa đúng parent | Xem POM và output versions:set |
-| Dependency graph sai sau bump | Có version override ngoài management | Chạy effective-pom/dependency:tree |
-| Maven build PASS nhưng consumer cũ fail compile | Public method/constructor bị đổi | So API trước/sau, sửa adapter hoặc migration |
-| Java chạy nhưng `NoSuchMethodError` | Binary consumer cũ gặp API mới thiếu method | Kiểm tra runtime classpath/ABI và artifacts đang tải |
-| Java compile PASS nhưng business output khác | Behavioral contract thay đổi | Bổ sung golden/contract tests và review semantics |
-| Consumer ngoài Reactor không resolve POM | Parent/BOM chưa publish hoặc POM chứa placeholder CI-friendly | Kiểm tra POM đã deploy, dùng Flatten trên Maven 3 khi cần |
-| `versions:set` tạo backups | Mặc định `generateBackupPoms=true` | Review backups, commit/revert theo policy |
-| Đổi `${revision}` nhưng inter-module dependency fail | Dùng placeholder không phù hợp trong dependency version | Tham khảo Maven CI-friendly guide, dùng `${project.version}` |
-| POM dùng `${customVersion}` làm project version không hợp lệ | Maven CI-friendly chỉ hỗ trợ tên đặc biệt | Dùng `${revision}`/`${sha1}`/`${changelist}` đúng mô hình |
-| BOM được import nhưng class không xuất hiện | BOM chỉ quản lý version, không thêm dependency | Khai báo actual `<dependency>` |
-| Hai version transitive cùng tồn tại trong graph | Maven mediation và management chưa phù hợp | Đọc dependency tree, dùng Enforcer |
-| Local PASS nhưng CI resolve version khác | SNAPSHOT stale, settings/repositories/profile khác | Kiểm tra source/byte artifacts và dependency graph |
-| Đổi plugin version khi bump project gây lỗi | Trộn nhiều thay đổi không cùng mục tiêu | Tách PR nâng plugin/dependency riêng |
-| Chỉ test contract-api nhưng pricing-core lỗi | Không chạy downstream consumers | Dùng `-pl :contract-api -amd` hoặc full Reactor |
-| Module độc lập bị ép version không phù hợp | Chọn nhầm lockstep cho release policy độc lập | Thiết kế independent versions và BOM tương thích |
-| Maven 4 behavior khác Maven 3 | Model 4.1.0 và subproject version resolution khác | Dùng docs đúng Maven version và kiểm consumer POM |
-| `release:prepare` sửa SCM/tag ngoài ý muốn | Dùng Release Plugin như lệnh thử nghiệm | Chạy trên branch và theo release process |
-| XML test report cũ vẫn trên disk | Workspace/test subset chưa clean | Đối chiếu Reactor Summary và report mới |
-| Dependency type/classifier bị bỏ khi quản lý version | BOM/management entry không khớp artifact đặc biệt | Kiểm tra type/classifier/scope của entry |
+| `Non-resolvable parent POM` after bump | Child still points to old parent version | Check `<parent><version>` and `relativePath`; consider `versions:update-child-modules` if applicable |
+| `Could not find artifact contract-api:1.2.0-SNAPSHOT` | Dependency version still old | Inspect `dependencyManagement`, explicit versions, and effective POM |
+| `Could not find artifact contract-api:1.3.0-SNAPSHOT` | Module not built/installed, repo lacks artifact | Inspect Reactor selection and repository resolution |
+| Root bumped version yet module stays 1.2 | Child has its own `<version>` or broken parent inheritance | Inspect POM and `versions:set` output |
+| Wrong dependency graph after bump | Version overridden outside management | Run `effective-pom`/`dependency:tree` |
+| Maven build PASSES yet old consumer fails compile | Public method/constructor changed | Diff before/after API; add adapter or migrate |
+| Java runs then throws `NoSuchMethodError` | Old binary consumer meets new API missing method | Inspect runtime classpath/ABI and loaded artifacts |
+| Java compiles yet business output changed | Behavioral contract changed | Add golden/contract tests and review semantics |
+| External consumer outside Reactor fails to resolve POM | Parent/BOM unpublished or POM holds CI-friendly placeholders | Inspect deployed POM; flatten on Maven 3 when needed |
+| `versions:set` creates backups | Default `generateBackupPoms=true` | Review backups; commit/revert per policy |
+| Changed `${revision}` yet inter-module dependency fails | Inappropriate placeholder in dependency version | Follow Maven CI-friendly guide; use `${project.version}` |
+| Invalid POM using `${customVersion}` as project version | Maven CI-friendly supports only special names | Use `${revision}`/`${sha1}`/`${changelist}` properly |
+| BOM imported yet classes do not appear | BOM only manages versions, adds no dependencies | Declare actual `<dependency>` |
+| Two transitive versions coexist in graph | Mediation and management misaligned | Read `dependency:tree`; use Enforcer |
+| Local PASSES yet CI resolves different version | Stale SNAPSHOT, differing settings/repositories/profiles | Inspect source/artifact bytes and dependency graph |
+| Changing plugin version during project bump breaks build | Mixed unrelated goals in one change | Split plugin/dependency upgrade into separate PR |
+| Tested only `contract-api` yet `pricing-core` broke | Downstream consumers not run | Run `-pl :contract-api -amd` or full Reactor |
+| Independent module forced onto wrong version | Wrongly applied lockstep to independent release policy | Design independent versions and aligned BOM |
+| Maven 4 behaves differently from Maven 3 | Model 4.1.0 and subproject resolution differ | Follow docs for exact Maven version and test consumer POM |
+| `release:prepare` altered SCM/tags unexpectedly | Treated Release Plugin as a dry experiment | Run on test branches and follow release workflow |
+| Stale XML test reports remain on disk | Workspace/test subset not cleaned | Compare Reactor Summary and fresh reports |
+| Dependency type/classifier dropped under management | BOM/management entry failed to match special artifact | Inspect `type`/`classifier`/`scope` of entry |
 
-## 26. Câu hỏi tự kiểm tra
+## 26. Self-Check Questions
 
-**1.** Tại sao bốn module cùng phiên bản `1.3.0` vẫn có thể không tương thích?
+**1.** Why can four modules sharing version `1.3.0` still be incompatible?
 
-Vì Maven đồng bộ artifact metadata nhưng không tự bảo đảm public signatures, binary linkage, business behavior hoặc external protocols không đổi.
+Because Maven synchronizes artifact metadata without guaranteeing that public signatures, binary linkage, business behavior, or external protocols stayed compatible.
 
-**2.** `dependencyManagement` có tự đưa contract-api vào classpath của standalone-tool không?
+**2.** Does `dependencyManagement` put `contract-api` onto `standalone-tool`'s classpath?
 
-Không. Module phải khai báo actual `<dependency>`, và classpath phụ thuộc scope/transitivity tương ứng.
+No. A module must declare an actual `<dependency>`, and the classpath depends on scope and transitivity.
 
-**3.** Trong dự án mẫu, vì sao invoice-cli có thể dùng pricing-core mà không khai báo version?
+**3.** In the sample project, why can `invoice-cli` use `pricing-core` without declaring a version?
 
-Vì parent `dependencyManagement` quản lý version pricing-core bằng `${project.version}`; invoice-cli vẫn phải khai báo dependency vào pricing-core.
+Because parent `dependencyManagement` manages `pricing-core`'s version via `${project.version}`; `invoice-cli` still must declare the dependency on `pricing-core`.
 
-**4.** Có thể nâng một module độc lập từ `2.3.1` lên `4.1.0` chỉ vì app consumer có version `4.1.0` không?
+**4.** Should an independent module be bumped from `2.3.1` to `4.1.0` just because an app consumer is `4.1.0`?
 
-Không. Independent versions phải dựa trên artifact release/compatibility contract riêng. Bằng nhau về số là không cần thiết.
+No. Independent versions must follow each artifact's own release/compatibility contract. Matching numbers are unnecessary.
 
-**5.** Vì sao phải kiểm tra POM đã install/deploy khi dùng `${revision}` trên Maven 3?
+**5.** Why must you inspect the installed/deployed POM when using `${revision}` on Maven 3?
 
-Vì consumer POM được publish không được để placeholder chưa resolve theo cách khiến Maven của consumer không xử lý được. Tài liệu Maven hướng dẫn Flatten Plugin.
+Because a published consumer POM must not retain unresolved placeholders in a way consumer Maven builds cannot process. Maven docs recommend Flatten Plugin.
 
-**6.** Một lần `mvn clean verify` PASS có đủ chứng minh binary compatibility với consumer đã được compile từ phiên bản cũ không?
+**6.** Does a passing `mvn clean verify` prove binary compatibility with consumers compiled against an older version?
 
-Không. Cần so ABI/API và, khi cần, chạy binary consumer cũ với artifact mới. Test hiện tại trong cùng Reactor có thể đã được sửa đồng thời với provider.
+No. You must compare ABI/API and, when needed, run old compiled consumers against the new artifact. Tests inside the current Reactor may have been updated alongside the provider.
 
-**7.** Vì sao `versions:set` không thay thế review `git diff`?
+**7.** Why does `versions:set` not replace reviewing `git diff`?
 
-Goal có thể cập nhật nhiều POM references, nhưng không hiểu policy phát hành hoặc business contract. Diff giúp phát hiện version override ngoài ý muốn, sai parent và thay đổi cấu hình khác.
+The goal updates multiple POM references without understanding release policy or business contracts. The diff catches unintended version overrides, wrong parents, and other config edits.
 
-## 27. Checklist trước khi chấp nhận một version sync
+## 27. Checklist Before Accepting a Version Sync
 
-- [ ] Đã xác định lockstep release train hay module independent versions?
-- [ ] Root project version, child parent versions và module own versions nhất quán theo policy?
-- [ ] Inter-module dependencies nhắm đúng artifacts/version; không còn hardcode cũ?
-- [ ] `dependencyManagement` quản lý version nhưng không làm mất actual `<dependencies>`?
-- [ ] Các BOM và property versions chỉ được đổi khi có compatibility review?
-- [ ] Không vô tình nâng compiler/test/runtime dependencies ngoài mục tiêu?
-- [ ] `versions:set`/`update-child-modules` được chạy trong môi trường có backup/VCS review?
-- [ ] `git diff` chỉ có những thay đổi được ủy quyền?
-- [ ] `mvn -B clean verify` pass trên toàn Reactor cùng commit/JDK đã chọn?
-- [ ] Các downstream consumers có tests/compile QA phù hợp?
-- [ ] Không có FAIL/SKIPPED bị tính nhầm là PASS?
-- [ ] Dependency tree/effective POM và Maven repository không resolve artifact cũ ngoài ý muốn?
-- [ ] API/ABI diff với artifact đã publish được review?
-- [ ] Behavioral, serialization, HTTP/data contracts vẫn tương thích hoặc có migration plan?
-- [ ] Nếu CI-friendly trên Maven 3, Flatten Plugin và published POM được kiểm chứng?
-- [ ] Parent/BOM POMs cũng có thể được consumer resolve sau install/deploy?
-- [ ] SNAPSHOT/release repository policies, checksum, provenance và rollback path phù hợp?
-- [ ] Nếu có breaking change, version contract và thông tin migration được công bố rõ ràng?
+- [ ] Decided between lockstep release train vs. independent module versions?
+- [ ] Root project version, child parent versions, and module own versions align per policy?
+- [ ] Inter-module dependencies target the right artifacts/versions with no stale literals?
+- [ ] `dependencyManagement` manages versions without dropping actual `<dependencies>`?
+- [ ] BOM and property versions changed only after compatibility review?
+- [ ] No accidental upgrades to compiler/test/runtime dependencies outside scope?
+- [ ] `versions:set`/`update-child-modules` run in an environment with backups/VCS review?
+- [ ] `git diff` contains only authorized edits?
+- [ ] `mvn -B clean verify` passes across the full Reactor on the chosen commit/JDK?
+- [ ] Downstream consumers have appropriate compile/test QA?
+- [ ] No FAIL/SKIPPED erroneously counted as PASS?
+- [ ] Dependency tree/effective POM and Maven repositories do not resolve stale artifacts?
+- [ ] API/ABI diff against published artifacts reviewed?
+- [ ] Behavioral, serialization, and HTTP/data contracts remain compatible or have a migration plan?
+- [ ] If CI-friendly on Maven 3, Flatten Plugin and published POMs verified?
+- [ ] Parent/BOM POMs also resolvable by consumers after install/deploy?
+- [ ] SNAPSHOT/release repository policies, checksums, provenance, and rollback path in place?
+- [ ] For breaking changes, version contract and migration notes clearly published?
 
-**Kết luận:** đồng bộ version Maven đúng cách là giữ **GAV, parent, dependencyManagement, inter-module resolution và published POM** nhất quán. Với một release train chung, parent inheritance và quản lý dependency version tập trung giúp giảm drift; Versions Maven Plugin hỗ trợ đổi version đồng loạt. Nhưng một chữ số version giống nhau không phải hợp đồng tương thích. Phải kết hợp **full Reactor build, downstream consumer tests, dependency tree, API/ABI diff và kiểm tra artifact thật được publish** để bảo đảm việc đồng bộ không làm hỏng consumer.
+**Conclusion:** proper Maven version synchronization keeps **GAVs, parents, `dependencyManagement`, inter-module resolution, and published POMs** consistent. On a shared release train, parent inheritance and centralized dependency management prevent drift, and Versions Maven Plugin streamlines synchronized edits. Yet matching version numbers do not equal a compatibility contract. Combine **full Reactor builds, downstream consumer tests, dependency trees, API/ABI diffs, and inspection of actually published artifacts** to ensure synchronization never breaks consumers.
 
-### Tài liệu chính thức
+### Official Documentation
 
 - [Apache Maven — Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html)
 - [Apache Maven — POM Reference](https://maven.apache.org/pom.html)

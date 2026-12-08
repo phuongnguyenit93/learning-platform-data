@@ -1,78 +1,78 @@
-# ALPN và lựa chọn giao thức ứng dụng
+# ALPN and Application Protocol Selection
 
-## 1. Bối cảnh và mục tiêu học tập
+## 1. Context and Learning Objectives
 
-Trong module **RUNTIME_NETWORK_ENGINE_NETTY**, chúng ta xây dựng client/server bất đồng bộ bằng Netty, tổ chức `EventLoop`, `Channel` và `ChannelPipeline`, triển khai codec TCP/UDP, quản lý `ByteBuf` và reference counting, backpressure, TLS, kiểm thử `EmbeddedChannel`, đồng thời tránh chặn EventLoop. Khi một cổng TLS cần hỗ trợ **nhiều giao thức ứng dụng** như HTTP/2 và HTTP/1.1, server phải xác định sẽ dùng bộ codec nào **trước khi diễn giải các byte ứng dụng**.
+In the **RUNTIME_NETWORK_ENGINE_NETTY** module, we build asynchronous clients and servers with Netty, organize `EventLoop`, `Channel`, and `ChannelPipeline`, implement TCP/UDP codecs, manage `ByteBuf` and reference counting, backpressure, TLS, `EmbeddedChannel` testing, and avoid blocking the EventLoop. When a TLS port must support **multiple application protocols** such as HTTP/2 and HTTP/1.1, the server must determine which codec set to use **before interpreting application bytes**.
 
-Đó là nhiệm vụ của **ALPN (Application-Layer Protocol Negotiation)**, một TLS extension tiêu chuẩn hóa tại RFC 7301. Thay vì thử đoán giao thức từ nội dung byte hoặc luôn cấu hình một bộ codec duy nhất, client thông báo danh sách giao thức có thể dùng và server chọn một giao thức tương thích trong quá trình TLS handshake.
+That is the job of **ALPN (Application-Layer Protocol Negotiation)**, a TLS extension standardized in RFC 7301. Instead of guessing the protocol from payload bytes or hardcoding a single codec, the client advertises a list of supported protocols and the server picks a compatible one during the TLS handshake.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích ALPN thương lượng gì, hoạt động ở thời điểm nào và khác gì với phiên bản TLS.
-2. Cấu hình `SslContextBuilder` với `ApplicationProtocolConfig`, hiểu ý nghĩa của danh sách `h2` và `http/1.1`.
-3. Dùng `SslHandler` và `ApplicationProtocolNegotiationHandler` để cài **đúng pipeline** sau TLS handshake.
-4. Phân biệt codec HTTP/1.1 với codec HTTP/2 và stream multiplexing.
-5. Xử lý kết quả không có ALPN, giao thức lạ, TLS handshake lỗi và chính sách chỉ cho phép HTTP/2.
-6. Kiểm thử lựa chọn giao thức, an toàn chứng chỉ, thứ tự dữ liệu và hiệu năng khi vận hành.
+1. Explain what ALPN negotiates, when it runs, and how it differs from the TLS version.
+2. Configure `SslContextBuilder` with `ApplicationProtocolConfig` and understand the meaning of the `h2` and `http/1.1` lists.
+3. Use `SslHandler` and `ApplicationProtocolNegotiationHandler` to install the **right pipeline** after the TLS handshake.
+4. Distinguish HTTP/1.1 codecs from HTTP/2 codecs and stream multiplexing.
+5. Handle missing ALPN, unknown protocols, failed TLS handshakes, and HTTP/2-only policies.
+6. Test protocol selection, certificate safety, data ordering, and operational performance.
 
-## 2. ALPN là gì, thương lượng ở tầng nào?
+## 2. What Is ALPN, and at Which Layer Does It Negotiate?
 
-ALPN là một **TLS extension**, dùng để chọn *giao thức ứng dụng chạy bên trong kết nối TLS*. Ví dụ, cả hai phía cùng hỗ trợ HTTP/2 và HTTP/1.1:
+ALPN is a **TLS extension** used to select the *application protocol running inside a TLS connection*. For example, when both sides support HTTP/2 and HTTP/1.1:
 
-- Client gửi danh sách các mã giao thức nó hỗ trợ, chẳng hạn `["h2", "http/1.1"]`.
-- Server đối chiếu với danh sách giao thức đã cấu hình và chọn **một** giao thức được cả hai phía hỗ trợ, chẳng hạn `"h2"`.
-- Sau khi TLS handshake thành công, **cả client và server** cần sử dụng handler phù hợp với kết quả được thương lượng.
-- Một kết nối TLS đã chọn `"h2"` sẽ truyền HTTP/2 frames; kết nối chọn `"http/1.1"` sẽ truyền HTTP/1.1 messages.
+- The client sends a list of protocol IDs it supports, such as `["h2", "http/1.1"]`.
+- The server checks against its configured list and selects **one** protocol supported by both sides, such as `"h2"`.
+- After the TLS handshake succeeds, **both client and server** must use handlers matching the negotiated outcome.
+- A TLS connection selecting `"h2"` exchanges HTTP/2 frames; a connection selecting `"http/1.1"` exchanges HTTP/1.1 messages.
 
-ALPN **không** chọn phiên bản TLS (`TLSv1.3` hay `TLSv1.2`), không chọn cipher suite, không phát hành chứng chỉ và không tự cấu hình codec HTTP. Những công việc đó thuộc các bước/chính sách khác trong TLS và Netty.
+ALPN **does not** select the TLS version (`TLSv1.3` vs. `TLSv1.2`), select cipher suites, issue certificates, or configure HTTP codecs automatically. Those belong to other TLS and Netty steps/policies.
 
-### 2.1. Mã giao thức là chuỗi định danh chính xác
+### 2.1. Protocol IDs Are Exact Identifiers
 
-| ALPN protocol ID | Nghĩa | Hệ quả với Netty |
+| ALPN Protocol ID | Meaning | Implication for Netty |
 |---|---|---|
-| `h2` | HTTP/2 qua TLS | Thêm HTTP/2 connection/frame codec, xử lý nhiều stream |
-| `http/1.1` | HTTP/1.1 qua TLS | Thêm `HttpServerCodec` / `HttpClientCodec` và HTTP handler |
-| `h3` | HTTP/3 qua QUIC | **Không phải** HTTP/3 chạy bên trong TCP/TLS với `SslHandler` |
-| `h2c` | HTTP/2 không dùng TLS qua TCP | **Không phải ALPN ID cho HTTP/2 qua TLS** |
+| `h2` | HTTP/2 over TLS | Install HTTP/2 connection/frame codec, handle multiple streams |
+| `http/1.1` | HTTP/1.1 over TLS | Install `HttpServerCodec` / `HttpClientCodec` and HTTP handlers |
+| `h3` | HTTP/3 over QUIC | **Not** HTTP/3 running inside TCP/TLS with `SslHandler` |
+| `h2c` | Cleartext HTTP/2 over TCP | **Not** the ALPN ID for HTTP/2 over TLS |
 
-Tên `h2` và `http/1.1` phân biệt chữ hoa/chữ thường; không thay thế bằng `"HTTP2"`, `"HTTP/2"` hoặc tên tự đặt. Những giao thức ứng dụng khác có thể đăng ký protocol ID riêng, nhưng hai tên trên là trường hợp thực hành Netty phổ biến.
+Names `h2` and `http/1.1` are case-sensitive; do not replace them with `"HTTP2"`, `"HTTP/2"`, or custom strings. Other application protocols may register their own protocol IDs, but these two are the common Netty cases.
 
-**Lưu ý:** `h3` cũng sử dụng ALPN, nhưng HTTP/3 được triển khai trên QUIC với mô hình transport/TLS riêng. Không thể thêm `"h3"` vào danh sách của `SslContext` TCP rồi kỳ vọng `Http2FrameCodec` hoặc `HttpServerCodec` xử lý được HTTP/3.
+**Note:** `h3` also uses ALPN, but HTTP/3 runs over QUIC with its own transport/TLS model. You cannot add `"h3"` to a TCP `SslContext` list and expect `Http2FrameCodec` or `HttpServerCodec` to handle HTTP/3.
 
-### 2.2. ALPN diễn ra lúc nào trong TLS handshake?
+### 2.2. When Does ALPN Occur During the TLS Handshake?
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant S as Netty Server
     C->>S: TCP connect
-    Note over C,S: Socket/Channel active; TLS chưa xong
+    Note over C,S: Socket/Channel active; TLS not yet finished
     C->>S: ClientHello + ALPN ["h2", "http/1.1"]
-    Note over S: Chọn h2 nếu cả hai hỗ trợ
-    S-->>C: TLS handshake messages + lựa chọn h2
-    Note over C,S: Chứng chỉ được kiểm tra và TLS handshake thành công
-    Note over C: Cài HTTP/2 client pipeline
-    Note over S: Cài HTTP/2 server pipeline
-    C->>S: HTTP/2 connection preface / SETTINGS (qua TLS)
-    S-->>C: HTTP/2 SETTINGS / response (qua TLS)
+    Note over S: Select h2 if both support it
+    S-->>C: TLS handshake messages + h2 selection
+    Note over C,S: Certificate verified and TLS handshake succeeds
+    Note over C: Install HTTP/2 client pipeline
+    Note over S: Install HTTP/2 server pipeline
+    C->>S: HTTP/2 connection preface / SETTINGS (over TLS)
+    S-->>C: HTTP/2 SETTINGS / response (over TLS)
 ```
 
-Ở TLS 1.2, kết quả ALPN được server truyền trong thông điệp ServerHello; ở TLS 1.3, lựa chọn nằm trong thông điệp EncryptedExtensions. Sơ đồ gộp những bước TLS khác để tập trung vào ALPN. Danh sách client đưa ra là tập các lựa chọn; server quyết định giao thức cuối cùng từ phần giao nhau theo chính sách của nó, không có quy tắc bắt buộc luôn lấy phần tử đầu tiên của client.
+In TLS 1.2, the server returns the ALPN selection in `ServerHello`; in TLS 1.3, the selection appears in `EncryptedExtensions`. The diagram merges other TLS steps to focus on ALPN. The client's list is a set of offered options; the server decides the final protocol from the intersection according to its own policy—there is no mandatory rule always picking the client's first entry.
 
-Sau TLS handshake, ALPN chỉ có **một giá trị cho toàn bộ kết nối TLS**. HTTP/2 có thể mang nhiều *stream* độc lập trên một kết nối, nhưng tất cả stream đó vẫn dùng giao thức ứng dụng đã chọn là `h2`. Không thương lượng lại ALPN cho từng HTTP request hoặc từng stream.
+After the TLS handshake, ALPN yields **one value for the entire TLS connection**. HTTP/2 can carry many independent *streams* on a single connection, yet all those streams share the selected application protocol `h2`. ALPN is never renegotiated per HTTP request or per stream.
 
-## 3. Vì sao phải chọn pipeline sau handshake?
+## 3. Why Must the Pipeline Be Chosen After the Handshake?
 
-Trong Netty, handler đọc dữ liệu inbound theo thứ tự từ đầu pipeline; outbound đi về phía đầu pipeline từ vị trí gọi ghi. TLS cần được xử lý **trước** bộ giải mã byte ứng dụng.
+In Netty, handlers read inbound data in order from head to tail of the pipeline; outbound flows back toward the head from the write call site. TLS must be processed **before** application byte decoders.
 
-Nếu chưa biết ALPN đã chọn gì, ứng dụng không thể đặt cả `HttpServerCodec` và `Http2FrameCodec` theo chuỗi nối tiếp để cùng xử lý một kết nối: hai giao thức có định dạng wire không tương thích.
+Before knowing what ALPN selected, an application cannot chain both `HttpServerCodec` and `Http2FrameCodec` sequentially to process the same connection: the two protocols have incompatible wire formats.
 
 ```text
-TLS ciphertext từ TCP
+TLS ciphertext from TCP
         |
         v
    +-----------+
-   | SslHandler|   giải mã TLS records
+   | SslHandler|   decrypts TLS records
    +-----------+
         |
         v
@@ -95,39 +95,39 @@ TLS ciphertext từ TCP
                               HTTP/1.1 handlers
 ```
 
-Với inbound, `SslHandler` phải đứng trước phần decoder plaintext. Với outbound, bytes do encoder ứng dụng tạo ra phải đi qua `SslHandler` để được mã hóa. Nếu handler tự gọi `ctx.write(...)` ở **phía trước** `SslHandler` và vô tình bỏ qua nó, ứng dụng có nguy cơ ghi dữ liệu sai đường đi; cần nắm rõ hướng lan truyền của outbound event.
+On inbound, `SslHandler` must sit ahead of plaintext decoders. On outbound, bytes produced by application encoders must pass through `SslHandler` to be encrypted. If a handler calls `ctx.write(...)` **ahead of** `SslHandler` and accidentally bypasses it, the application risks writing data down the wrong path; understand outbound event propagation clearly.
 
-Cần phân biệt hai ranh giới:
+Distinguish two boundaries:
 
-- **TLS handshake hoàn tất:** `SslHandler` đã xử lý TLS handshake; Netty biết kết quả ALPN (nếu có).
-- **Application pipeline sẵn sàng:** logic thương lượng đã lắp codec tương ứng với giao thức đã chọn và handler ứng dụng có thể xử lý dữ liệu.
+- **TLS handshake complete:** `SslHandler` finished the TLS handshake; Netty knows the ALPN outcome (if any).
+- **Application pipeline ready:** negotiation logic installed the codecs matching the chosen protocol, and application handlers can process data.
 
-`channelActive()` chỉ báo kết nối transport hoạt động; nó **không đồng nghĩa** với hai mốc trên.
+`channelActive()` only indicates the transport connection is up; it **is not synonymous** with either boundary above.
 
-## 4. Các thành phần Netty liên quan tới ALPN
+## 4. Netty Components Involved in ALPN
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| `SslContextBuilder` | Khởi tạo cấu hình TLS và truyền `ApplicationProtocolConfig` cho context |
-| `ApplicationProtocolConfig` | Khai báo cơ chế ALPN, hành vi khi không chọn được giao thức, danh sách protocol ID |
-| `ApplicationProtocolNames` | Cung cấp tên hằng như `HTTP_2` = `"h2"`, `HTTP_1_1` = `"http/1.1"` |
-| `SslContext` | Chứa cấu hình TLS dùng chung cho nhiều kết nối |
-| `SslHandler` | Thực hiện TLS handshake, mã hóa/giải mã cho **mỗi Channel** |
-| `ApplicationProtocolNegotiationHandler` | Đợi kết quả TLS handshake rồi gọi `configurePipeline(ctx, protocol)` |
-| `HttpServerCodec` / `HttpClientCodec` | Đọc/ghi HTTP/1.1 |
-| `Http2FrameCodec` | Xử lý framing, trạng thái kết nối HTTP/2 |
-| `Http2MultiplexHandler` | Cung cấp các child channel tương ứng với từng HTTP/2 stream |
-| `Http2StreamFrameToHttpObjectCodec` | Tùy chọn adapter ánh xạ HTTP/2 stream frame thành HTTP object Netty |
+| `SslContextBuilder` | Initializes TLS config and passes `ApplicationProtocolConfig` to the context |
+| `ApplicationProtocolConfig` | Declares ALPN mechanism, failure behavior when no protocol is selected, and protocol ID list |
+| `ApplicationProtocolNames` | Provides constants such as `HTTP_2` = `"h2"`, `HTTP_1_1` = `"http/1.1"` |
+| `SslContext` | Holds shared TLS configuration across many connections |
+| `SslHandler` | Executes TLS handshake and encrypts/decrypts **per Channel** |
+| `ApplicationProtocolNegotiationHandler` | Waits for TLS handshake completion and invokes `configurePipeline(ctx, protocol)` |
+| `HttpServerCodec` / `HttpClientCodec` | Reads/writes HTTP/1.1 |
+| `Http2FrameCodec` | Handles HTTP/2 framing and connection state |
+| `Http2MultiplexHandler` | Provides child channels corresponding to each HTTP/2 stream |
+| `Http2StreamFrameToHttpObjectCodec` | Optional adapter mapping HTTP/2 stream frames to Netty HTTP objects |
 
-`ApplicationProtocolNegotiationHandler` không tự hiểu nội dung nghiệp vụ, không có HTTP router và không tự thêm mọi handler cần thiết. Ứng dụng **phải viết** phương thức `configurePipeline(...)` để cài đúng bộ codec và handler phía sau TLS.
+`ApplicationProtocolNegotiationHandler` does not understand business payloads, has no HTTP router, and does not automatically insert every needed handler. The application **must implement** `configurePipeline(...)` to install the proper codecs and handlers behind TLS.
 
-Một `SslContext` nên được tạo và tái sử dụng theo cấu hình server/client; một `SslHandler` cần được tạo mới **cho từng Channel**. Chia sẻ `SslHandler` giữa nhiều kết nối sẽ làm lẫn TLS state và vi phạm vòng đời handler.
+An `SslContext` should be created once and reused across server/client configuration; an `SslHandler` must be created fresh **for each Channel**. Sharing an `SslHandler` across multiple connections mixes TLS state and violates handler lifecycle rules.
 
-## 5. Cấu hình SslContext có ALPN
+## 5. Configuring SslContext with ALPN
 
-Ví dụ dùng Netty 4.1, Java và TLS provider JDK. Trong môi trường thực tế, server phải có certificate chain và private key hợp lệ, client phải kiểm tra chuỗi tin cậy và hostname.
+Examples use Netty 4.1, Java, and the JDK TLS provider. In real environments, the server must hold a valid certificate chain and private key, and the client must validate the trust chain and hostname.
 
-### 5.1. Khai báo ALPN protocol list
+### 5.1. Declaring the ALPN Protocol List
 
 ```java
 import io.netty.handler.ssl.ApplicationProtocolConfig;
@@ -142,16 +142,16 @@ ApplicationProtocolConfig alpnConfig = new ApplicationProtocolConfig(
 );
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `Protocol.ALPN`: dùng TLS extension ALPN.
-- `NO_ADVERTISE`: hành vi chọn giao thức phía server khi không tìm thấy giá trị phù hợp; không quảng bá một giá trị giả như thể đã được hai bên thống nhất.
-- `ACCEPT`: hành vi ở phía nhận kết quả được chọn khi phát hiện giao thức không mong đợi. Đây là một phần **chính sách xử lý thương lượng của TLS provider**, không có nghĩa handler ứng dụng được phép xử lý mọi protocol ID.
-- `HTTP_2` và `HTTP_1_1`: danh sách giao thức **được hỗ trợ thực sự**. Phải có pipeline tương ứng với mỗi tên công bố.
+- `Protocol.ALPN`: use the ALPN TLS extension.
+- `NO_ADVERTISE`: server-side selection behavior when no matching value is found; do not advertise a bogus value as if both sides agreed.
+- `ACCEPT`: behavior on the receiving side of the selected result when an unexpected protocol is seen. This is part of the **TLS provider's negotiation handling policy**, not permission for application handlers to accept arbitrary protocol IDs.
+- `HTTP_2` and `HTTP_1_1`: the list of protocols **actually supported**. A matching pipeline must exist for every advertised name.
 
-Hai enum hành vi tồn tại vì Netty hỗ trợ nhiều TLS provider khác nhau, với khả năng xử lý ALPN khác nhau. `NO_ADVERTISE`/`ACCEPT` là cấu hình thường thấy trong các ví dụ hỗ trợ HTTP/2 của Netty; ứng dụng có chính sách nghiêm ngặt cần **kiểm chứng hành vi provider và trường hợp không có giao thức chung**, thay vì coi các enum này là chứng minh HTTP/2 chắc chắn được chọn.
+These two behavior enums exist because Netty supports multiple TLS providers with differing ALPN capabilities. `NO_ADVERTISE`/`ACCEPT` are common in Netty HTTP/2 examples; applications with strict policies must **verify provider behavior and the no-shared-protocol case** rather than treating these enums as proof HTTP/2 will always be chosen.
 
-### 5.2. Dựng context server
+### 5.2. Building the Server Context
 
 ```java
 import io.netty.handler.ssl.SslContext;
@@ -160,7 +160,7 @@ import io.netty.handler.ssl.SslProvider;
 
 import java.io.File;
 
-// Sử dụng lại alpnConfig đã xây dựng ở mục 5.1.
+// Reuses alpnConfig built in section 5.1.
 
 SslContext serverSslContext = SslContextBuilder
         .forServer(
@@ -172,13 +172,13 @@ SslContext serverSslContext = SslContextBuilder
         .build();
 ```
 
-`serverSslContext` nên được tạo tại bước khởi động dịch vụ và tái sử dụng cho các `Channel`. Khóa riêng phải được bảo vệ, không commit vào repository.
+`serverSslContext` should be created at service startup and reused across `Channel` instances. Private keys must be protected and never committed to repositories.
 
-**Điều kiện tương thích:** ALPN phải được TLS provider và phiên bản runtime hỗ trợ. Với JDK provider, nên dùng một JDK hiện đại có JSSE ALPN; với native provider, phải kiểm tra hỗ trợ ALPN của bản OpenSSL/BoringSSL và thư viện native đang dùng. Chỉ có tên giao thức trong `ApplicationProtocolConfig` không có nghĩa môi trường đã sẵn sàng chạy HTTP/2.
+**Compatibility requirements:** ALPN must be supported by the TLS provider and runtime version. With the JDK provider, use a modern JDK with JSSE ALPN support; with native providers, verify ALPN support in the OpenSSL/BoringSSL and native library versions used. Listing protocol names in `ApplicationProtocolConfig` alone does not guarantee the environment is ready for HTTP/2.
 
-HTTP/2 qua TLS còn có những yêu cầu về TLS protocol version/cipher suites và các quy tắc khác của HTTP/2. Thương lượng được `h2` là **điều kiện chọn protocol**, chưa đủ để chứng minh toàn bộ cấu hình HTTP/2 đạt yêu cầu.
+HTTP/2 over TLS also carries requirements around TLS protocol versions, cipher suites, and HTTP/2 rules. Negotiating `h2` is a **protocol selection step**, not sufficient proof that the full HTTP/2 configuration is compliant.
 
-### 5.3. Dựng context client
+### 5.3. Building the Client Context
 
 ```java
 import io.netty.handler.ssl.SslContext;
@@ -191,7 +191,7 @@ SslContext clientSslContext = SslContextBuilder.forClient()
         .build();
 ```
 
-Context client ở ví dụ dùng cấu hình trust mặc định của JDK. Trong hệ thống sử dụng CA nội bộ, cần chỉ định trust manager thích hợp và vẫn kiểm tra hostname. Mỗi Channel client tạo một `SslHandler` với hostname/port thực của peer, để có ngữ cảnh kiểm tra tên và SNI:
+The example client context uses default JDK trust configuration. In systems using an internal CA, specify an appropriate trust manager and still verify hostnames. For each client Channel, construct an `SslHandler` with the peer's real hostname and port for name verification and SNI context:
 
 ```java
 import io.netty.handler.ssl.SslHandler;
@@ -211,13 +211,13 @@ ssl.setHandshakeTimeoutMillis(10_000);
 channel.pipeline().addFirst("tls", ssl);
 ```
 
-Ví dụ giả định `channel` đã tồn tại. Truyền `host`/`port` giúp engine có ngữ cảnh peer và có thể phát SNI; bật `HTTPS` endpoint identification là bước riêng để yêu cầu kiểm tra hostname với chứng chỉ server khi sử dụng JSSE. Không thay thế các bước này bằng trust manager chấp nhận mọi certificate.
+This snippet assumes `channel` already exists. Passing `host`/`port` gives the engine peer context and allows emitting SNI; enabling `HTTPS` endpoint identification is a separate step requiring hostname verification against the server certificate when using JSSE. Never replace these steps with a trust-all manager.
 
-## 6. Server: lắp pipeline theo giao thức được ALPN chọn
+## 6. Server: Installing the Pipeline Based on ALPN Selection
 
-Đây là ví dụ server minh họa rõ cơ chế lựa chọn: nếu thương lượng `h2`, xây dựng HTTP/2 connection và stream pipeline; nếu thương lượng `http/1.1` hoặc chính sách cho phép fallback về HTTP/1.1, tạo HTTP/1.1 pipeline. Ví dụ có handler phản hồi đơn giản để dễ thấy đường đi.
+This server example clearly illustrates the selection mechanism: if `h2` is negotiated, build an HTTP/2 connection and stream pipeline; if `http/1.1` is negotiated or policy allows HTTP/1.1 fallback, build an HTTP/1.1 pipeline. A simple response handler is included to trace the flow.
 
-### 6.1. Initializer và protocol switch
+### 6.1. Initializer and Protocol Switch
 
 ```java
 import io.netty.channel.ChannelHandlerContext;
@@ -250,7 +250,7 @@ public final class AlpnServerInitializer extends ChannelInitializer<SocketChanne
         tls.setHandshakeTimeoutMillis(10_000);
         pipeline.addLast("tls", tls);
 
-        // Handler này đợi TLS handshake kết thúc, rồi lắp HTTP codec.
+        // This handler waits for the TLS handshake to finish, then installs HTTP codecs.
         pipeline.addLast("alpnSwitch",
                 new ApplicationProtocolNegotiationHandler(
                         ApplicationProtocolNames.HTTP_1_1) {
@@ -300,20 +300,20 @@ public final class AlpnServerInitializer extends ChannelInitializer<SocketChanne
 }
 ```
 
-Ở nhánh HTTP/2:
+In the HTTP/2 branch:
 
-- `Http2FrameCodecBuilder.forServer().build()` xử lý framing HTTP/2 ở mức connection.
-- `Http2MultiplexHandler` đưa từng HTTP/2 stream lên một `Http2StreamChannel` để ứng dụng xử lý độc lập, trong khi vẫn chia sẻ kết nối TCP/TLS bên dưới.
-- `Http2StreamFrameToHttpObjectCodec(true)` là adapter cho ví dụ đơn giản: chuyển request/response stream thành các HTTP object để tái sử dụng handler. Hệ thống hiệu năng cao có thể xử lý HTTP/2 frames trực tiếp mà không aggregate toàn bộ message.
-- `HttpObjectAggregator(65_536)` đặt giới hạn gom body/HTTP object; đây là lựa chọn minh họa, phải điều chỉnh theo loại request và ngân sách bộ nhớ.
+- `Http2FrameCodecBuilder.forServer().build()` handles connection-level HTTP/2 framing.
+- `Http2MultiplexHandler` places each HTTP/2 stream onto an `Http2StreamChannel` for independent application handling while sharing the underlying TCP/TLS connection.
+- `Http2StreamFrameToHttpObjectCodec(true)` is an adapter for this simple example: it translates stream requests/responses into HTTP objects so the handler can be reused. High-performance systems may process HTTP/2 frames directly without aggregating entire messages.
+- `HttpObjectAggregator(65_536)` bounds body/HTTP object aggregation; this is an illustrative limit that must be tuned to request profiles and memory budgets.
 
-Ở nhánh HTTP/1.1:
+In the HTTP/1.1 branch:
 
-- `HttpServerCodec` chịu trách nhiệm decode/encode HTTP/1.1.
-- `HttpObjectAggregator` ghép request nếu ứng dụng muốn nhận `FullHttpRequest`.
-- `SimpleOkHandler` xử lý `FullHttpRequest` và phản hồi.
+- `HttpServerCodec` decodes and encodes HTTP/1.1.
+- `HttpObjectAggregator` aggregates requests if the application expects `FullHttpRequest`.
+- `SimpleOkHandler` handles `FullHttpRequest` and responds.
 
-### 6.2. Handler ứng dụng đơn giản
+### 6.2. Simple Application Handler
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -346,39 +346,39 @@ final class SimpleOkHandler
         response.headers().setInt(
                 HttpHeaderNames.CONTENT_LENGTH, body.readableBytes());
 
-        // Response đi qua HTTP/1.1 encoder hoặc HTTP/2 stream adapter,
-        // rồi SslHandler mã hóa thành TLS records.
+        // Response passes through HTTP/1.1 encoder or HTTP/2 stream adapter,
+        // then SslHandler encrypts it into TLS records.
         ctx.writeAndFlush(response);
     }
 
     @Override
     public void exceptionCaught(ChannelHandlerContext ctx, Throwable cause) {
-        // Production: log lỗi đã chuẩn hóa, giới hạn thông tin nhạy cảm.
+        // Production: log sanitized error, limit sensitive details.
         ctx.close();
     }
 }
 ```
 
-Mã này minh họa **sự chuyển đổi protocol và luồng dữ liệu**. Khi đưa vào production cần bổ sung quản lý HTTP/1.1 connection persistence, xác thực, xử lý body lớn/streaming, HTTP/2 flow control, lỗi và graceful shutdown. Đặc biệt, **không thêm các header chỉ dành cho HTTP/1.1 như `Connection: close` vào HTTP/2 response**, vì HTTP/2 cấm connection-specific headers.
+This code demonstrates **protocol switching and data flow**. Production systems must also add HTTP/1.1 keep-alive management, authentication, streaming/large-body handling, HTTP/2 flow control, error handling, and graceful shutdown. In particular, **never add HTTP/1.1-only headers such as `Connection: close` to HTTP/2 responses**, because HTTP/2 forbids connection-specific headers.
 
-### 6.3. Vì sao chỉ cấu hình codec sau ALPN?
+### 6.3. Why Configure Codecs Only After ALPN?
 
-Tại thời điểm `initChannel(...)`, ứng dụng đã biết TLS context nhưng **chưa biết kết quả thương lượng**. `ApplicationProtocolNegotiationHandler` đợi TLS handshake thành công rồi gọi `configurePipeline(...)` với giao thức đã chọn hoặc giá trị fallback khi không có giá trị ALPN và cấu hình cho phép.
+At `initChannel(...)` time, the application knows the TLS context but **does not yet know the negotiation outcome**. `ApplicationProtocolNegotiationHandler` waits for the TLS handshake to succeed and then invokes `configurePipeline(...)` with the chosen protocol—or the fallback protocol if no ALPN value was negotiated and config permits.
 
-Handler lựa chọn giao thức tự quản lý vòng đời chuyển đổi trong pipeline. Không cần tự đọc byte TLS hay tự chặn/đợi đồng bộ. Cài codec mới từ callback này là cách an toàn về thứ tự vì nó chạy trong luồng sự kiện của Channel.
+The negotiation handler manages the pipeline transition lifecycle itself. You do not need to parse TLS bytes manually or block synchronously. Installing the new codecs inside this callback ensures proper ordering on the Channel's event thread.
 
-## 7. Client: chọn đúng codec đối xứng với server
+## 7. Client: Matching the Server's Codec Choice
 
-Client cũng phải lắp pipeline ứng với ALPN của **cùng kết nối**:
+The client must also install a pipeline matching the ALPN result of **the same connection**:
 
-| Kết quả ALPN | Netty client cần |
+| ALPN Result | What the Netty Client Needs |
 |---|---|
-| `h2` | `Http2FrameCodecBuilder.forClient()`, `Http2MultiplexHandler`, tạo stream qua API HTTP/2 phù hợp |
-| `http/1.1` | `HttpClientCodec`, các HTTP response handler và logic gửi request HTTP/1.1 |
-| Giá trị không có | Chính sách riêng: chỉ fallback nếu endpoint cho phép và client thực sự hỗ trợ giao thức fallback |
-| Giá trị lạ | Từ chối/đóng kết nối và ghi metric lỗi negotiation |
+| `h2` | `Http2FrameCodecBuilder.forClient()`, `Http2MultiplexHandler`, creating streams via the appropriate HTTP/2 API |
+| `http/1.1` | `HttpClientCodec`, HTTP response handlers, and HTTP/1.1 request logic |
+| None | Explicit policy: fall back only if the endpoint allows it and the client truly supports the fallback protocol |
+| Unknown value | Reject/close the connection and record negotiation failure metrics |
 
-Ví dụ phần lựa chọn client:
+Client selection example:
 
 ```java
 pipeline.addLast("tls", sslHandler);
@@ -391,11 +391,11 @@ pipeline.addLast("alpnSwitch",
                 if (ApplicationProtocolNames.HTTP_2.equals(protocol)) {
                     ctx.pipeline().addLast(
                             "h2", Http2FrameCodecBuilder.forClient().build());
-                    // Cài HTTP/2 multiplexer và stream handlers ở đây.
-                    // Không gửi HTTP/1.1 request trên kết nối này.
+                    // Install HTTP/2 multiplexer and stream handlers here.
+                    // Do not send HTTP/1.1 requests on this connection.
                 } else if (ApplicationProtocolNames.HTTP_1_1.equals(protocol)) {
                     ctx.pipeline().addLast("http1", new HttpClientCodec());
-                    // Cài HTTP/1.1 response handler ở đây.
+                    // Install HTTP/1.1 response handlers here.
                 } else {
                     throw new IllegalStateException(
                             "Unknown protocol: " + protocol);
@@ -404,185 +404,185 @@ pipeline.addLast("alpnSwitch",
         });
 ```
 
-Mã trên là **khung minh họa** cho lựa chọn client, chưa phải HTTP/2 client hoàn chỉnh. Để dùng HTTP/2, cần lắp stream multiplexer và bộ xử lý stream cùng cơ chế tạo outbound stream phù hợp. Không gọi `writeAndFlush(FullHttpRequest)` như HTTP/1.1 trên parent channel HTTP/2 chưa chuẩn bị stream codec.
+This code is an **illustrative skeleton** for client selection, not a complete HTTP/2 client. To use HTTP/2, install a stream multiplexer, stream handlers, and a mechanism to open outbound streams. Never call `writeAndFlush(FullHttpRequest)` HTTP/1.1-style on a raw HTTP/2 parent channel without a stream codec.
 
-Đối với tác vụ cần HTTP/2 bắt buộc (chẳng hạn client chỉ triển khai gRPC trên HTTP/2), việc nhận `http/1.1` không phải thành công. Client cần xác thực kết quả ALPN đúng `h2` và từ chối/đóng kết nối nếu không đạt yêu cầu. Đặt fallback `http/1.1` chỉ phù hợp khi client **thực sự** có khả năng và được phép dùng giao thức đó.
+For workloads mandating HTTP/2 (such as a client speaking gRPC over HTTP/2 only), receiving `http/1.1` is not a success. The client must assert the ALPN result is `h2` and reject/close the connection otherwise. Setting `http/1.1` fallback is appropriate only when the client **genuinely** supports and is permitted to use that protocol.
 
-## 8. Fallback và lỗi thương lượng: các trường hợp cần phân biệt
+## 8. Fallback and Negotiation Failures: Cases to Distinguish
 
-Một câu hỏi vận hành quan trọng là: **Nếu ALPN không trả về giao thức thì làm gì?** Câu trả lời phụ thuộc policy và cách TLS provider xử lý kết quả không có giao thức chung.
+An important operational question is: **What happens if ALPN returns no protocol?** The answer depends on policy and how the TLS provider handles the absence of a shared protocol.
 
-| Tình huống | Diễn giải | Hướng xử lý |
+| Scenario | Interpretation | Handling |
 |---|---|---|
-| Client quảng bá `h2` và `http/1.1`; server chọn `h2` | Có giao thức chung; HTTP/2 được chọn | Cài HTTP/2 pipeline ở cả hai phía |
-| Client chỉ hỗ trợ `http/1.1`; server hỗ trợ cả hai | Có giao thức chung là `http/1.1` | Cài HTTP/1.1 pipeline |
-| Client cũ **không gửi ALPN**, server vẫn cho phép HTTP/1.1 | Có thể kết thúc TLS mà không có kết quả ALPN | Chỉ fallback HTTP/1.1 khi đó là chính sách có chủ đích |
-| Client chỉ quảng bá `h2`, server chỉ hỗ trợ `http/1.1` | Không có giao thức ALPN chung | Kiểm thử hành vi provider; nên từ chối khi policy yêu cầu match rõ |
-| Client đề xuất protocol ID không được server hỗ trợ | Không biết phải dùng codec nào | Không diễn giải dữ liệu bằng decoder tùy tiện; từ chối/đóng theo chính sách |
-| TLS handshake hoặc kiểm tra chứng chỉ thất bại | Chưa đạt kênh tin cậy | Không cài/sử dụng pipeline ứng dụng |
-| Provider không hỗ trợ ALPN | Cấu hình không thể thực hiện đúng ý định | Sửa runtime/provider; không giả vờ đã chọn HTTP/2 |
+| Client advertises `h2` and `http/1.1`; server picks `h2` | Shared protocol exists; HTTP/2 chosen | Install HTTP/2 pipeline on both ends |
+| Client supports only `http/1.1`; server supports both | Shared protocol is `http/1.1` | Install HTTP/1.1 pipeline |
+| Legacy client **sends no ALPN**, server still permits HTTP/1.1 | TLS may complete without an ALPN result | Fall back to HTTP/1.1 only when intentional policy allows |
+| Client advertises only `h2`, server supports only `http/1.1` | No shared ALPN protocol | Test provider behavior; reject when policy requires explicit match |
+| Client offers protocol IDs unsupported by server | Cannot know which codec to use | Never guess with an arbitrary decoder; reject/close per policy |
+| TLS handshake or certificate verification fails | Trusted channel not established | Never install or use application pipeline |
+| Provider lacks ALPN support | Configuration cannot fulfill intent | Fix runtime/provider; never pretend HTTP/2 was selected |
 
-### 8.1. Fallback không có nghĩa "bất cứ khi nào lỗi thì chạy HTTP/1.1"
+### 8.1. Fallback Does Not Mean "Run HTTP/1.1 Whenever Anything Goes Wrong"
 
-Trong ví dụ Netty:
+In the Netty example:
 
 ```java
 new ApplicationProtocolNegotiationHandler(
         ApplicationProtocolNames.HTTP_1_1) { /* ... */ }
 ```
 
-`HTTP_1_1` trong constructor là **fallback protocol** khi sau TLS handshake không có giao thức ứng dụng được thương lượng và Netty vẫn tiếp tục. Nó **không** được xem là "bằng chứng client đồng ý HTTP/1.1" trong mọi trường hợp.
+`HTTP_1_1` in the constructor is the **fallback protocol** used when no application protocol was negotiated after the TLS handshake and Netty proceeds. It must **not** be treated as "proof the client agreed to HTTP/1.1" in every case.
 
-Đặc biệt, nếu peer gửi ALPN chỉ gồm các tên server không hỗ trợ, hành vi không có protocol có thể xuất hiện theo cách cấu hình/provider cho phép. Nếu hệ thống bắt buộc phải có giao thức chung, nên đặt chính sách TLS phù hợp, cân nhắc chặn kết nối không thương lượng được và kiểm thử với cả client cũ không gửi ALPN lẫn client gửi danh sách hoàn toàn không tương thích.
+In particular, if a peer sends ALPN containing only names the server does not support, a no-protocol outcome can occur depending on configuration and provider behavior. If the system mandates a shared protocol, set strict TLS policies, consider rejecting unnegotiated connections, and test both legacy clients without ALPN and clients offering wholly incompatible lists.
 
-**Gợi ý thiết kế:**
+**Design recommendations:**
 
-- Endpoint dùng được cả HTTP/2 lẫn HTTP/1.1: có thể cho phép fallback HTTP/1.1 với client cũ, sau khi đã kiểm thử hành vi thực tế.
-- Endpoint **chỉ dùng HTTP/2**: khi kết quả khác `h2` hoặc rỗng thì từ chối, không tự chuyển sang HTTP/1.1.
-- Client ứng dụng chỉ hiểu một giao thức: quảng bá đúng tập giao thức hỗ trợ và xác thực protocol thực tế đã chọn trước khi gửi request.
+- Endpoints supporting both HTTP/2 and HTTP/1.1: may allow HTTP/1.1 fallback for legacy clients after testing actual behavior.
+- **HTTP/2-only endpoints:** if the result is anything other than `h2` or empty, reject rather than silently falling back to HTTP/1.1.
+- Single-protocol client applications: advertise only the supported protocol set and verify the actually selected protocol before sending requests.
 
-### 8.2. Tránh bỏ qua lỗi TLS handshake
+### 8.2. Do Not Ignore TLS Handshake Errors
 
-Nếu `SslHandshakeCompletionEvent` báo lỗi, kết nối không đạt trạng thái an toàn để xử lý HTTP. Không dùng nhánh fallback HTTP/1.1 để cố cứu một handshake TLS thất bại. Hai lỗi cần theo dõi riêng:
+If `SslHandshakeCompletionEvent` reports failure, the connection has not reached a safe state for HTTP processing. Never use the HTTP/1.1 fallback branch to rescue a failed TLS handshake. Track two failures separately:
 
-- **TLS failure:** chứng chỉ, phiên bản/cipher, timeout, giao tiếp SSL.
-- **ALPN/application mismatch:** không có lựa chọn hợp lệ hoặc codec không tương ứng với giao thức đã chọn.
+- **TLS failure:** certificates, version/cipher, timeout, SSL framing.
+- **ALPN/application mismatch:** no valid selection or codec mismatch with the selected protocol.
 
-## 9. Quan sát kết quả ALPN và chờ đúng thời điểm
+## 9. Observing ALPN Outcomes and Waiting at the Right Moment
 
-Có thể kiểm tra trạng thái qua `SslHandler.handshakeFuture()` và theo dõi `SslHandshakeCompletionEvent`. `ApplicationProtocolNegotiationHandler` giúp tự động chờ trước khi cấu hình pipeline.
+You can inspect status via `SslHandler.handshakeFuture()` and monitor `SslHandshakeCompletionEvent`. `ApplicationProtocolNegotiationHandler` waits automatically before configuring the pipeline.
 
-Ví dụ handler ghi nhận kết quả:
+Example handler recording the outcome:
 
 ```java
 SslHandler tls = serverContext.newHandler(channel.alloc());
 
 tls.handshakeFuture().addListener(future -> {
     if (!future.isSuccess()) {
-        // metrics: tls_handshake_failed; lưu nguyên nhân có chọn lọc.
+        // metrics: tls_handshake_failed; store sanitized reason selectively.
         channel.close();
         return;
     }
 
-    String selected = tls.applicationProtocol(); // Có thể null nếu không có ALPN.
+    String selected = tls.applicationProtocol(); // May be null if no ALPN.
     // metrics: tls_alpn_selected{protocol="h2"/"http/1.1"/"none"}
 });
 ```
 
-Listener không được gọi `future.sync()` hoặc `future.await()` ngay trên EventLoop. Các phương thức đợi đồng bộ có thể chặn thread xử lý I/O và làm hàng loạt Channel không tiến triển.
+Listeners must never call `future.sync()` or `future.await()` on the EventLoop. Synchronous waits can block the I/O thread and stall numerous Channels.
 
-Hơn nữa, kết quả **handshakeFuture thành công** chưa nói rằng HTTP/2 preface/SETTINGS hoặc HTTP/1.1 request đã hợp lệ. Theo dõi lần lượt:
+Furthermore, **`handshakeFuture` success** does not mean HTTP/2 preface/SETTINGS or HTTP/1.1 requests are valid yet. Track milestones in sequence:
 
 ```text
 TCP connected
     ↓
 TLS handshake success
     ↓
-ALPN protocol selected (hoặc fallback được policy cho phép)
+ALPN protocol selected (or policy-approved fallback)
     ↓
 Application pipeline installed
     ↓
-HTTP/2 preface + SETTINGS hoặc HTTP/1.1 request hợp lệ
+HTTP/2 preface + SETTINGS or valid HTTP/1.1 request
     ↓
-Ứng dụng sẵn sàng xử lý nghiệp vụ
+Application ready to process business traffic
 ```
 
-Nên có các metric tách biệt, thay vì gộp "kết nối TCP mở" vào "HTTP/2 ready".
+Maintain separate metrics instead of conflating "TCP connection open" with "HTTP/2 ready."
 
-## 10. ALPN, SNI, HTTP/2 prior knowledge và WebSocket
+## 10. ALPN, SNI, HTTP/2 Prior Knowledge, and WebSocket
 
-### 10.1. SNI khác với ALPN
+### 10.1. SNI Differs from ALPN
 
-Cả SNI lẫn ALPN đều có thể xuất hiện trong TLS ClientHello, nhưng mục tiêu khác nhau:
+Both SNI and ALPN can appear in TLS `ClientHello`, yet serve different purposes:
 
-- **SNI (Server Name Indication):** client báo hostname muốn kết nối, giúp server chọn certificate/`SslContext` thích hợp.
-- **ALPN:** client báo giao thức ứng dụng hỗ trợ, giúp server chọn `h2` hoặc `http/1.1`.
+- **SNI (Server Name Indication):** client announces the hostname it wants to reach, helping the server pick the appropriate certificate/`SslContext`.
+- **ALPN:** client announces supported application protocols, helping the server pick `h2` or `http/1.1`.
 
-Trong Netty, `SniHandler` có thể đứng trước `SslHandler` để chọn TLS context theo hostname, sau đó `ApplicationProtocolNegotiationHandler` lắp codec theo ALPN. SNI không phải chứng nhận danh tính client; hostname verification vẫn phải được client thực hiện đối với chứng chỉ server.
+In Netty, `SniHandler` can precede `SslHandler` to pick a TLS context by hostname, and then `ApplicationProtocolNegotiationHandler` installs codecs by ALPN. SNI is not proof of client identity; hostname verification must still be performed by the client against the server certificate.
 
-Ví dụ một server dùng một IP/cổng cho `public.example.com` và `admin.example.com`: SNI chọn chứng chỉ/domain tương ứng; ALPN vẫn có thể chọn HTTP/2 hoặc HTTP/1.1 **độc lập** theo chính sách của từng context.
+For instance, a server sharing one IP/port for `public.example.com` and `admin.example.com` uses SNI to select the corresponding domain/certificate; ALPN can still select HTTP/2 or HTTP/1.1 **independently** per each context's policy.
 
-### 10.2. ALPN khác HTTP/2 cleartext upgrade
+### 10.2. ALPN Differs from HTTP/2 Cleartext Upgrade
 
-HTTP/2 có đường chạy cleartext trên TCP (`h2c`) bằng cơ chế riêng như HTTP/1.1 Upgrade hoặc prior knowledge. Trong các trường hợp đó **không có TLS handshake để dùng ALPN**. Không áp dụng `ApplicationProtocolNegotiationHandler` như cách tự động phân biệt HTTP/2 cleartext với HTTP/1.1 khi không có `SslHandler`.
+HTTP/2 has a cleartext TCP path (`h2c`) using separate mechanisms such as HTTP/1.1 Upgrade or prior knowledge. In those cases, **there is no TLS handshake to carry ALPN**. Do not use `ApplicationProtocolNegotiationHandler` to distinguish cleartext HTTP/2 from HTTP/1.1 when no `SslHandler` is present.
 
-### 10.3. WSS và HTTP/2
+### 10.3. WSS and HTTP/2
 
-WebSocket thường được khởi tạo bằng **HTTP/1.1 Upgrade** trên kết nối TLS đã chọn `http/1.1`. Nếu ALPN chọn `h2`, không thể gửi nguyên request `Connection: Upgrade` như HTTP/1.1 để mở WebSocket.
+WebSocket is normally initiated via **HTTP/1.1 Upgrade** on a TLS connection that negotiated `http/1.1`. If ALPN negotiated `h2`, you cannot send an HTTP/1.1 `Connection: Upgrade` request to open WebSocket.
 
-RFC 8441 định nghĩa **Extended CONNECT** cho WebSocket qua HTTP/2, với yêu cầu và capability negotiation riêng. Hỗ trợ WebSocket over HTTP/2 cần codec và logic đúng cơ chế đó; `WebSocketServerProtocolHandler` được thiết kế chủ yếu cho HTTP/1.1 Upgrade không tự biến HTTP/2 thành WebSocket.
+RFC 8441 defines **Extended CONNECT** for WebSockets over HTTP/2, with its own requirements and capability negotiation. Supporting WebSocket over HTTP/2 requires codecs and logic implementing that mechanism; `WebSocketServerProtocolHandler`, designed primarily for HTTP/1.1 Upgrade, does not automatically convert HTTP/2 into WebSocket.
 
-Vì thế, chỉ quảng bá `h2` ở endpoint WSS khi ứng dụng thực sự triển khai đường WebSocket tương ứng hoặc có chiến lược route phù hợp. Một endpoint đơn giản dùng `WebSocketServerProtocolHandler` với HTTP/1.1 nên chọn `http/1.1` thay vì giả định ALPN là phương tiện nâng cấp WebSocket lên HTTP/2.
+Therefore, advertise `h2` on a WSS endpoint only if the application implements the corresponding WebSocket-over-HTTP/2 path or has an appropriate routing strategy. A simple endpoint using `WebSocketServerProtocolHandler` over HTTP/1.1 should advertise `http/1.1` rather than assuming ALPN upgrades WebSocket to HTTP/2.
 
-### 10.4. gRPC và HTTP/2
+### 10.4. gRPC and HTTP/2
 
-gRPC thường dùng HTTP/2. Nếu client/server gRPC yêu cầu `h2`, cần kiểm tra kết quả ALPN chính xác và đảm bảo HTTP/2 SETTINGS, stream, flow control đều hoạt động. Việc TLS handshake thành công rồi fallback HTTP/1.1 có thể khiến lỗi xuất hiện ở tầng gRPC sau đó; tốt hơn là phát hiện protocol mismatch ngay khi thương lượng xong.
+gRPC typically runs over HTTP/2. If a gRPC client/server mandates `h2`, verify the exact ALPN result and ensure HTTP/2 SETTINGS, streams, and flow control work properly. Falling back to HTTP/1.1 after TLS handshake success causes confusing failures later at the gRPC layer; it is better to fail fast on protocol mismatch right when negotiation completes.
 
-## 11. Bảo mật và vận hành khi chọn protocol
+## 11. Security and Operations When Selecting Protocols
 
-### 11.1. ALPN không thay thế xác thực TLS
+### 11.1. ALPN Does Not Replace TLS Authentication
 
-ALPN là phần của TLS handshake; nó chỉ thương lượng tên giao thức ứng dụng. Endpoint vẫn phải:
+ALPN is part of the TLS handshake; it only negotiates the application protocol name. Endpoints must still:
 
-- Xác minh certificate chain, thời hạn chứng chỉ, trust anchor và hostname phù hợp.
-- Sử dụng TLS version và cipher suites được chính sách cho phép.
-- Bảo vệ private key của server/client, quản lý rotation và rollback.
-- Giới hạn thời gian handshake và số lượng kết nối chưa hoàn tất.
-- Phân quyền truy cập HTTP endpoint sau khi đã xác minh kết nối.
+- Verify certificate chains, validity dates, trust anchors, and hostnames properly.
+- Enforce policy-allowed TLS versions and cipher suites.
+- Protect server/client private keys and manage rotation and rollback.
+- Bound handshake duration and total incomplete connections.
+- Authorize access to HTTP endpoints after verifying the connection.
 
-Không dùng `InsecureTrustManagerFactory` hoặc bỏ hostname verification chỉ để "sửa" lỗi ALPN. Đó là hai nhóm lỗi khác nhau và cần điều tra riêng.
+Never use `InsecureTrustManagerFactory` or skip hostname verification to "fix" an ALPN error. Those are distinct error classes requiring separate diagnosis.
 
-### 11.2. HTTP/2 mang backpressure nhiều tầng
+### 11.2. HTTP/2 Introduces Multi-Layer Backpressure
 
-Khi ALPN chọn `h2`, một TCP/TLS Channel có thể chứa nhiều HTTP/2 streams. Backpressure tồn tại ở nhiều cấp:
+When ALPN chooses `h2`, a single TCP/TLS Channel can carry many HTTP/2 streams. Backpressure exists at several levels:
 
-- Tình trạng `Channel.isWritable()` và outbound write queue của kết nối TCP.
-- HTTP/2 **flow control** ở cấp connection và stream.
-- Hạn mức đồng thời cho active streams, kích thước header và frame.
-- Bộ đệm plaintext/ciphertext khi `SslHandler` wrap/unwrap dữ liệu TLS.
+- `Channel.isWritable()` state and outbound write queue of the TCP connection.
+- HTTP/2 **flow control** at both connection and stream levels.
+- Concurrency caps on active streams, header sizes, and frame sizes.
+- Plaintext/ciphertext buffering as `SslHandler` wraps/unwraps TLS data.
 
-Thiết kế phải giới hạn số stream, kích thước request, bộ đệm và công việc bất đồng bộ để một client nhiều stream không gây cạn bộ nhớ. Không chạy tác vụ blocking trong callback EventLoop chỉ vì HTTP/2 có nhiều stream.
+Design limits on stream count, request size, buffers, and async work so a multi-stream client cannot exhaust memory. Never run blocking tasks in EventLoop callbacks simply because HTTP/2 multiplexes streams.
 
-### 11.3. Cấu hình ALPN theo từng môi trường
+### 11.3. ALPN Configuration by Environment
 
-| Môi trường/endpoint | Danh sách ALPN phù hợp | Lưu ý |
+| Environment / Endpoint | Appropriate ALPN List | Notes |
 |---|---|---|
-| API hỗ trợ HTTP/2 và HTTP/1.1 | `h2`, `http/1.1` | Có codec và kiểm thử đầy đủ cho cả hai nhánh |
-| Dịch vụ nội bộ chỉ HTTP/2 | `h2` | Kiểm tra/fail nếu không thương lượng được `h2` |
-| Legacy HTTPS HTTP/1.1 | `http/1.1`, hoặc không bật ALPN nếu policy cho phép | Không quảng bá `h2` nếu không có pipeline HTTP/2 |
-| WSS truyền thống qua HTTP/1.1 | `http/1.1` | HTTP/2 WebSocket cần Extended CONNECT |
-| Server sau reverse proxy TLS termination | Theo giao thức hop **proxy → server** | ALPN ở client → proxy không tự truyền sang backend |
+| API supporting HTTP/2 and HTTP/1.1 | `h2`, `http/1.1` | Have codecs and full tests for both branches |
+| Internal HTTP/2-only service | `h2` | Verify/fail if `h2` is not negotiated |
+| Legacy HTTPS HTTP/1.1 | `http/1.1`, or omit ALPN if policy allows | Do not advertise `h2` without an HTTP/2 pipeline |
+| Traditional WSS over HTTP/1.1 | `http/1.1` | HTTP/2 WebSocket requires Extended CONNECT |
+| Server behind TLS-terminating reverse proxy | Matches the **proxy → server** hop protocol | Client → proxy ALPN does not carry automatically to backend |
 
-Nếu reverse proxy kết thúc TLS, Netty có thể thấy HTTP plaintext hoặc một TLS connection khác do proxy tạo. Đó là **hai kết nối** với hai khả năng chọn giao thức độc lập. Một client đã chọn `h2` đến proxy không có nghĩa backend Netty cũng đang chạy `h2`.
+When a reverse proxy terminates TLS, Netty may see plaintext HTTP or a separate proxy-originated TLS connection. Those are **two separate connections** with independent protocol negotiation. A client negotiating `h2` to the proxy does not mean the Netty backend runs `h2`.
 
-### 11.4. Các metric hữu ích
+### 11.4. Useful Metrics
 
-Nên đo: số handshake TLS thành công/thất bại, tỉ lệ lựa chọn `h2`/`http/1.1`/không có ALPN, số lần không tương thích giao thức, thời gian TLS handshake, số HTTP/2 stream đang mở, lỗi protocol/preface, lượng dữ liệu chờ ghi và tỷ lệ đóng kết nối bất thường. Không log private key, session secret hoặc payload nhạy cảm để chẩn đoán.
+Measure: TLS handshake success/failure counts, selection ratios for `h2`/`http/1.1`/no ALPN, protocol mismatch counts, TLS handshake duration, active open HTTP/2 streams, protocol/preface errors, queued outbound bytes, and abnormal connection close rates. Never log private keys, session secrets, or sensitive payloads during diagnostics.
 
-## 12. Kiểm thử ALPN trong Netty
+## 12. Testing ALPN in Netty
 
-`EmbeddedChannel` rất phù hợp kiểm thử **logic gắn handler, lựa chọn nhánh codec và luồng HTTP frame**, nhưng một `EmbeddedChannel` đơn lẻ không mô phỏng toàn bộ TLS handshake hai phía. Muốn xác minh ALPN trên wire, cần hai endpoint TLS trao đổi ciphertext hoặc kiểm thử tích hợp client/server thực trên loopback.
+`EmbeddedChannel` is well suited for testing **handler installation logic, codec branch selection, and HTTP frame flows**, but a single `EmbeddedChannel` does not simulate a full two-sided TLS handshake. To verify ALPN on the wire, pair two TLS endpoints exchanging ciphertext or run real client/server integration tests over loopback.
 
-### 12.1. Ma trận kiểm thử bắt buộc
+### 12.1. Mandatory Test Matrix
 
-| Ca kiểm thử | Client quảng bá | Server hỗ trợ | Kết quả mong đợi |
+| Test Case | Client Advertises | Server Supports | Expected Outcome |
 |---|---|---|---|
-| 1 | `h2`, `http/1.1` | Cả hai | Có thể chọn `h2` theo chính sách server, cài HTTP/2 pipeline |
-| 2 | Chỉ `http/1.1` | Cả hai | Chọn `http/1.1`, cài HTTP/1.1 pipeline |
-| 3 | Chỉ `h2` | Chỉ `h2` | Chọn `h2`, client/server cài HTTP/2 codec |
-| 4 | Không gửi ALPN | Server hỗ trợ HTTP/1.1 legacy | Fallback chỉ khi chính sách cho phép, rồi kiểm tra HTTP request |
-| 5 | Chỉ một ID không tương thích | Không có ID chung | Thất bại hoặc không chọn ALPN theo provider; không âm thầm xử lý sai codec |
-| 6 | `h2`, `http/1.1` | Chỉ HTTP/2 nghiêm ngặt | Nếu không chọn `h2` thì đóng kết nối |
-| 7 | Giao thức có thể chọn nhưng certificate sai | Có protocol chung | Handshake TLS thất bại; không xử lý HTTP |
-| 8 | Có `h2`, nhưng HTTP/2 preface lỗi | Có `h2` | TLS OK; HTTP/2 codec phát lỗi giao thức đúng tầng |
-| 9 | Có `h2`, nhiều stream đồng thời | Có `h2` | Các stream được route độc lập, giới hạn/flow control hoạt động |
-| 10 | HTTP/1.1 trên endpoint chỉ h2 | Chỉ h2 | Từ chối protocol mismatch; không dùng sai codec |
+| 1 | `h2`, `http/1.1` | Both | May select `h2` per server policy, installs HTTP/2 pipeline |
+| 2 | `http/1.1` only | Both | Selects `http/1.1`, installs HTTP/1.1 pipeline |
+| 3 | `h2` only | `h2` only | Selects `h2`, client/server install HTTP/2 codecs |
+| 4 | Omits ALPN | Server supports legacy HTTP/1.1 | Falls back only when policy permits, then verifies HTTP request |
+| 5 | Single incompatible ID | No shared ID | Fails or selects no ALPN per provider; never silently uses wrong codec |
+| 6 | `h2`, `http/1.1` | Strict HTTP/2 only | Closes connection if `h2` is not selected |
+| 7 | Protocol match possible, invalid certificate | Shared protocol exists | TLS handshake fails; no HTTP processed |
+| 8 | `h2` selected, invalid HTTP/2 preface | `h2` available | TLS succeeds; HTTP/2 codec raises protocol error at the proper layer |
+| 9 | `h2` selected, multiple concurrent streams | `h2` available | Streams route independently, limits/flow control work |
+| 10 | HTTP/1.1 on `h2`-only endpoint | `h2` only | Rejects protocol mismatch; never runs wrong codec |
 
-Khi kiểm thử cả hai trường hợp ở ca 1, không mặc định thứ tự quảng bá luôn quyết định kết quả; thiết kế phép thử theo **policy chọn protocol** cụ thể của server/provider.
+When testing both branches in Case 1, do not assume client advertisement order always dictates selection; design assertions around the server/provider's concrete **protocol selection policy**.
 
-### 12.2. Dùng công cụ ngoài để xác minh handshake
+### 12.2. Using External Tools to Verify the Handshake
 
-Giả sử server lắng nghe ở `api.example.com:8443` với CA nội bộ `ca.pem`, có thể kiểm tra ALPN và hostname bằng OpenSSL:
+Assuming the server listens on `api.example.com:8443` with internal CA `ca.pem`, inspect ALPN and hostname verification using OpenSSL:
 
 ```bash
 openssl s_client \
@@ -593,72 +593,72 @@ openssl s_client \
   -CAfile ca.pem
 ```
 
-Quan sát dòng tương tự `ALPN protocol: h2` cùng kết quả xác thực chứng chỉ. Nếu client chỉ cho phép HTTP/1.1, thử lại với `-alpn http/1.1` để kiểm tra đường fallback/codec HTTP/1.1.
+Observe output such as `ALPN protocol: h2` alongside certificate verification status. If a client allows only HTTP/1.1, re-test with `-alpn http/1.1` to verify the HTTP/1.1 fallback/codec path.
 
-Với `curl` hỗ trợ HTTP/2:
+With `curl` supporting HTTP/2:
 
 ```bash
 curl --http2 --cacert ca.pem --verbose https://api.example.com:8443/
 curl --http1.1 --cacert ca.pem --verbose https://api.example.com:8443/
 ```
 
-`curl --http2` thường *đề xuất* HTTP/2 qua ALPN nhưng có thể chấp nhận HTTP/1.1 nếu server chọn vậy; cần đọc log kết quả thương lượng. Nếu muốn khẳng định endpoint chỉ chạy HTTP/2, ngoài lệnh phía client phải kiểm tra kết quả ALPN và response protocol thực tế.
+`curl --http2` typically *offers* HTTP/2 via ALPN while still accepting HTTP/1.1 if chosen by the server; read the negotiation logs carefully. To assert an endpoint runs HTTP/2 exclusively, check both the ALPN result and the actual response protocol.
 
-### 12.3. Kiểm tra code trong Netty
+### 12.3. Code Assertions in Netty
 
-Một số assertion hữu ích:
+Useful assertions:
 
-- Trước handshake, pipeline chỉ có TLS và handler lựa chọn (cùng các handler hỗ trợ an toàn khác).
-- Sau kết quả `h2`, pipeline có `Http2FrameCodec` và `Http2MultiplexHandler`, **không** có `HttpServerCodec`.
-- Sau `http/1.1`, pipeline có `HttpServerCodec`, **không** có HTTP/2 frame codec.
-- Giao thức lạ phải đi vào nhánh từ chối.
-- Ứng dụng không gọi `sync()` / `await()` trong EventLoop khi chờ TLS.
-- Kiểm tra ownership `ByteBuf`/frame khi đọc outbound trong test; release đúng sau kiểm tra.
-- Thử client có CA không tin cậy hoặc hostname sai; TLS thất bại dù ALPN có tập chung.
+- Before the handshake, the pipeline contains only TLS and the negotiation handler (plus safe supporting handlers).
+- After `h2`, the pipeline contains `Http2FrameCodec` and `Http2MultiplexHandler`, and **not** `HttpServerCodec`.
+- After `http/1.1`, the pipeline contains `HttpServerCodec`, and **not** the HTTP/2 frame codec.
+- Unknown protocols enter the rejection branch.
+- The application never calls `sync()` / `await()` on the EventLoop while awaiting TLS.
+- Verify `ByteBuf`/frame ownership when reading outbound items in tests; release properly after assertions.
+- Test a client with an untrusted CA or mismatched hostname; TLS fails even when ALPN protocols overlap.
 
-Trong bài test tự xây dựng với hai `EmbeddedChannel`, phải chuyển **TLS ciphertext outbound** của mỗi phía sang **inbound** phía kia, chạy pending tasks có liên quan và giải phóng các `ReferenceCounted` sau khi đã chuyển quyền sở hữu/không cần nữa. Chỉ bơm byte HTTP plaintext vào `SslHandler` không phải kiểm thử ALPN hợp lệ.
+In tests built with two `EmbeddedChannel` instances, transfer **outbound TLS ciphertext** from each side to the **inbound** of the other, run pending tasks as needed, and release `ReferenceCounted` items once ownership transfers or checks complete. Simply pumping plaintext HTTP bytes into `SslHandler` is not a valid ALPN test.
 
-## 13. Sai lầm thường gặp
+## 13. Common Mistakes
 
-| Sai lầm | Tác động | Cách khắc phục |
+| Mistake | Impact | Remediation |
 |---|---|---|
-| Cài sẵn HTTP/1.1 decoder trước khi biết ALPN | HTTP/2 preface bị đọc như HTTP/1.1, phát lỗi parser | Đợi `configurePipeline(...)` rồi thêm codec |
-| Chọn `h2` nhưng dùng `HttpServerCodec` | Không hiểu HTTP/2 binary framing | Dùng HTTP/2 frame codec/multiplexer |
-| Quảng bá `h2` nhưng không triển khai HTTP/2 | Client gửi frame mà server không hiểu | Chỉ quảng bá protocol có thể phục vụ thật |
-| Xem `channelActive()` là TLS ready | Gửi request quá sớm, quản lý state sai | Dùng handshake event/future và negotiation handler |
-| Cho phép mọi chứng chỉ để khắc phục lỗi handshake | Mất xác thực peer | Sửa trust/hostname riêng; giữ TLS verification |
-| Nhầm `http/1.1` fallback là luôn hợp lệ | Client chỉ hỗ trợ h2 bị đẩy vào giao thức sai | Đặt policy rõ, xác minh negotiated protocol |
-| Dùng HTTP/1.1 WebSocket upgrade sau khi chọn `h2` | Vi phạm HTTP/2 protocol | Dùng HTTP/1.1 hoặc triển khai Extended CONNECT đúng |
-| Chạy chờ blocking trong EventLoop | Nhiều kết nối bị nghẽn | Dùng listener/callback bất đồng bộ |
-| HTTP/2 nhiều stream nhưng không giới hạn queue | Nguy cơ tăng heap/direct memory | Cấu hình flow control, giới hạn stream và backpressure |
-| Nhầm ALPN ở proxy với ALPN ở backend | Pipeline backend sai giao thức | Xác định riêng từng hop mạng |
+| Installing HTTP/1.1 decoder before ALPN completes | HTTP/2 preface parsed as HTTP/1.1, triggering parser errors | Wait for `configurePipeline(...)` before adding codecs |
+| Selecting `h2` but installing `HttpServerCodec` | Fails to parse HTTP/2 binary framing | Use HTTP/2 frame codec/multiplexer |
+| Advertising `h2` without implementing HTTP/2 | Client sends frames the server cannot understand | Advertise only genuinely supported protocols |
+| Treating `channelActive()` as TLS ready | Requests sent too early, broken state management | Use handshake event/future and negotiation handler |
+| Accepting all certificates to fix handshake failures | Loses peer authentication | Fix trust/hostname separately; preserve TLS verification |
+| Assuming `http/1.1` fallback is always valid | `h2`-only clients pushed onto wrong protocol | Define explicit policy, verify negotiated protocol |
+| Running HTTP/1.1 WebSocket upgrade after selecting `h2` | Violates HTTP/2 protocol | Use HTTP/1.1 or implement Extended CONNECT properly |
+| Running blocking waits inside EventLoop | Stalls numerous connections | Use asynchronous listeners/callbacks |
+| Many HTTP/2 streams without queue limits | Risks heap/direct memory exhaustion | Configure flow control, stream limits, and backpressure |
+| Confusing proxy ALPN with backend ALPN | Backend pipeline picks wrong protocol | Configure each network hop independently |
 
-## 14. Bài tập thực hành
+## 14. Practice Exercise
 
-**Tình huống:** một API gateway Netty phục vụ `https://gateway.example.com` qua một cổng TLS. Trình duyệt hiện đại muốn HTTP/2; một số client cũ chỉ hỗ trợ HTTP/1.1. Hệ thống còn có endpoint WebSocket `/ws` hiện dùng `WebSocketServerProtocolHandler` với HTTP/1.1 Upgrade. Giao thức gRPC nội bộ phải chạy HTTP/2. Gateway cần bảo vệ chứng chỉ, không block EventLoop và không rò rỉ `ByteBuf`.
+**Scenario:** a Netty API gateway serves `https://gateway.example.com` on a single TLS port. Modern browsers prefer HTTP/2; some legacy clients support only HTTP/1.1. The system also exposes a WebSocket endpoint `/ws` currently using `WebSocketServerProtocolHandler` with HTTP/1.1 Upgrade. Internal gRPC traffic mandates HTTP/2. The gateway must protect certificates, never block the EventLoop, and never leak `ByteBuf`.
 
-Hãy thiết kế:
+Design:
 
-1. TLS `SslContext` quảng bá `h2` và `http/1.1`, kèm chính sách chứng chỉ/trust và timeout.
-2. Pipeline chung bắt đầu bằng `SslHandler`; dùng `ApplicationProtocolNegotiationHandler` để cấu hình HTTP/2 hoặc HTTP/1.1.
-3. HTTP/2 branch dùng `Http2FrameCodec` và `Http2MultiplexHandler` với handler theo từng stream.
-4. HTTP/1.1 branch xử lý endpoint `/ws` bằng HTTP Upgrade; giải thích vì sao endpoint này chưa thể chạy nguyên cách cũ trên `h2`.
-5. Chính sách riêng cho gRPC: đòi `h2`; nếu không chọn được thì đóng hoặc trả lỗi kết nối phù hợp, không sử dụng HTTP/1.1 thay thế.
-6. Các trường hợp ALPN rỗng, client chỉ gửi protocol lạ, lỗi certificate và lỗi HTTP/2 preface được phân loại đúng.
-7. Bộ test thực tế gồm client HTTP/2, HTTP/1.1, client cũ không ALPN và client certificate không hợp lệ.
+1. A TLS `SslContext` advertising `h2` and `http/1.1`, including certificate/trust policy and timeouts.
+2. A shared initial pipeline starting with `SslHandler`, using `ApplicationProtocolNegotiationHandler` to configure HTTP/2 or HTTP/1.1.
+3. An HTTP/2 branch using `Http2FrameCodec` and `Http2MultiplexHandler` with per-stream handlers.
+4. An HTTP/1.1 branch handling `/ws` via HTTP Upgrade; explain why this endpoint cannot simply run unmodified over `h2`.
+5. A dedicated policy for gRPC requiring `h2`: if not negotiated, close or fail the connection cleanly without substituting HTTP/1.1.
+6. Proper classification for empty ALPN, unknown-only client protocols, certificate errors, and HTTP/2 preface errors.
+7. A real test suite covering HTTP/2 clients, HTTP/1.1 clients, legacy clients without ALPN, and invalid client certificates.
 
-**Tiêu chí đạt:** không có handler HTTP/1.1 xử lý `h2` bytes; mọi request đều đi qua TLS verification; không dùng fallback thiếu kiểm soát; xử lý đúng HTTP/2 streams; không chặn EventLoop; và có kiểm thử kết quả ALPN thực từ handshake.
+**Acceptance criteria:** no HTTP/1.1 handler processes `h2` bytes; every request goes through TLS verification; no uncontrolled fallbacks; HTTP/2 streams handled cleanly; EventLoop never blocked; and real handshake tests verify ALPN negotiation results.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-- **ALPN** là thương lượng một giao thức ứng dụng trong TLS handshake, thường gặp nhất là `h2` và `http/1.1`.
-- **`SslHandler` đứng trước codec ứng dụng** trên đường inbound; `ApplicationProtocolNegotiationHandler` thêm codec sau khi biết kết quả TLS/ALPN.
-- **`h2` và `http/1.1` cần pipeline khác nhau**; HTTP/2 còn cần quản lý frame, stream và flow control.
-- **Fallback là một chính sách có điều kiện**. Không có ALPN không có nghĩa mọi client đều đồng ý dùng HTTP/1.1.
-- ALPN khác SNI, khác xác minh chứng chỉ và khác HTTP/2 cleartext `h2c`.
-- Dùng `handshakeFuture()` hoặc sự kiện TLS bất đồng bộ; test handshake thực tế và quản lý `ByteBuf`/backpressure theo yêu cầu sản xuất.
+- **ALPN** negotiates a single application protocol during the TLS handshake, most commonly `h2` and `http/1.1`.
+- **`SslHandler` precedes application codecs** on the inbound path; `ApplicationProtocolNegotiationHandler` adds codecs once the TLS/ALPN outcome is known.
+- **`h2` and `http/1.1` need different pipelines**; HTTP/2 additionally requires frame, stream, and flow-control management.
+- **Fallback is a conditional policy**. Absence of ALPN does not mean every client consents to HTTP/1.1.
+- ALPN differs from SNI, certificate verification, and cleartext HTTP/2 `h2c`.
+- Use `handshakeFuture()` or asynchronous TLS events; test real handshakes and manage `ByteBuf`/backpressure to production standards.
 
-### Tài liệu tham khảo
+### References
 
 - [RFC 7301 — Transport Layer Security (TLS) Application-Layer Protocol Negotiation Extension](https://www.rfc-editor.org/rfc/rfc7301.html)
 - [RFC 8446 — The Transport Layer Security (TLS) Protocol Version 1.3](https://www.rfc-editor.org/rfc/rfc8446.html)

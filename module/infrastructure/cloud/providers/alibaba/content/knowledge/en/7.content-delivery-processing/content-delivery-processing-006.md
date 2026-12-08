@@ -1,53 +1,53 @@
-# Tối ưu tăng tốc nội dung tĩnh và nội dung động
+# Optimizing Static and Dynamic Content Acceleration
 
-## 1. Vì sao cần tách hai loại nội dung?
+## 1. Why Separate the Two Content Types?
 
-Một website thương mại điện tử có thể trả về ảnh sản phẩm, CSS, JavaScript, trang giới thiệu, danh sách sản phẩm, giá tồn kho theo thời gian thực và thông tin giỏ hàng của từng người. Những nội dung này khác nhau về **tần suất thay đổi**, **quyền truy cập**, **khả năng dùng chung** và **độ trễ chấp nhận được**. Nếu mọi yêu cầu đều được chuyển về máy chủ ứng dụng, người dùng ở xa origin sẽ chịu thêm round-trip, còn ECS hoặc ALB và cơ sở dữ liệu phải xử lý nhiều lưu lượng lặp lại. Ngược lại, nếu cache nhầm dữ liệu giỏ hàng hoặc giá vừa thay đổi, hệ thống có thể trả thông tin sai hoặc làm lộ dữ liệu riêng.
+An e-commerce website returns product images, CSS, JavaScript, landing pages, product catalogs, real-time pricing/inventory, and per-user shopping cart data. These differ in **change frequency**, **access permissions**, **shareability**, and **acceptable latency**. Routing every request back to application servers forces distant users to suffer extra round-trips and loads ECS/ALB and databases with repetitive traffic. Conversely, mistakenly caching a shopping cart or newly updated price returns wrong information or leaks private data.
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, người học xây dựng và vận hành ứng dụng trên Alibaba Cloud từ tài khoản, RAM, VPC, ECS, OSS, cơ sở dữ liệu đến container, serverless và tích hợp sự kiện, đồng thời thiết kế hệ thống an toàn, mở rộng được, có giám sát và kiểm soát chi phí. Bài thuộc chương **Phân phối và xử lý nội dung** này giải thích cách lựa chọn và tối ưu **Alibaba Cloud CDN, Dynamic Content Delivery Network (DCDN) và Edge Security Acceleration (ESA)** theo tính chất nội dung, kết hợp với OSS, ALB/ECS hoặc backend API khi cần.
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners build and operate Alibaba Cloud applications spanning accounts, RAM, VPC, ECS, OSS, databases, containers, serverless, and event integration while ensuring security, scalability, monitoring, and cost control. This lesson in the **Content Delivery and Processing** chapter explains how to select and optimize **Alibaba Cloud CDN, Dynamic Content Delivery Network (DCDN), and Edge Security Acceleration (ESA)** according to content characteristics, paired with OSS, ALB/ECS, or backend APIs.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt nội dung **tĩnh**, **động có thể chia sẻ** và **động cá nhân hóa**; xác định yêu cầu nào an toàn để cache.
-- Giải thích luồng **client → edge point of presence (POP) → origin** và khác biệt giữa cache acceleration với dynamic route/transport acceleration.
-- Thiết kế TTL, `Cache-Control`, `ETag`, cache key, purge/prefetch và chiến lược version hóa tài nguyên.
-- Cấu hình phân phối ảnh/CSS/JS từ OSS và xử lý API Spring Boot từ ALB/ECS qua edge mà không cache dữ liệu nhạy cảm.
-- Đo latency, TTFB, cache hit ratio, byte hit ratio, origin load, lỗi và chi phí trước/sau tối ưu.
-- Lập kế hoạch rollout, kiểm thử và xử lý sự cố cache sai, nội dung cũ, origin lỗi hoặc tăng chi phí.
+- Distinguish **static**, **shareable dynamic**, and **personalized dynamic** content; identify which requests are safe to cache.
+- Explain the **client → edge point of presence (POP) → origin** flow and the difference between cache acceleration and dynamic route/transport acceleration.
+- Design TTLs, `Cache-Control`, `ETag`, cache keys, purge/prefetch, and resource versioning strategies.
+- Configure image/CSS/JS delivery from OSS and Spring Boot API routing via ALB/ECS through the edge without caching sensitive data.
+- Measure latency, TTFB, cache hit ratio, byte hit ratio, origin load, errors, and costs before/after optimization.
+- Plan rollouts, testing, and troubleshooting for wrong caches, stale content, origin failures, or cost spikes.
 
-## 2. Phân loại nội dung theo đặc tính, không chỉ theo phần mở rộng
+## 2. Classify Content by Characteristics, Not Just File Extensions
 
-| Loại | Ví dụ | Có thể cache tại edge? | Chiến lược điển hình |
+| Type | Examples | Cacheable at Edge? | Typical Strategy |
 |---|---|---|---|
-**Tĩnh, có version** | `/assets/app.a1b2c3.js`, ảnh có hash | Có, nếu tài nguyên công khai và bất biến | TTL dài, tên có hash, cache tại browser và POP |
-**Tĩnh nhưng cùng tên có thể thay đổi** | `/logo.png`, `/manual.pdf` | Có, với chính sách freshness | TTL hợp lý, purge khi xuất bản |
-**Động công khai, ít thay đổi** | Danh mục sản phẩm, bài viết mới | Có điều kiện, nếu cùng response cho mọi client | TTL ngắn, key đúng, chủ động invalidation khi cập nhật |
-**Động theo khu vực/ngôn ngữ** | Giá theo quốc gia, content theo locale | Có nếu phân vùng cache chính xác và cho phép công khai | Cache key bao gồm biến thể đáng tin cậy, TTL ngắn |
-**Động riêng cho người dùng** | Hồ sơ, giỏ hàng, lịch sử đặt hàng | Mặc định **không cache chia sẻ** | Bypass edge cache, `Cache-Control: private/no-store` theo yêu cầu |
-**Giao dịch/thay đổi trạng thái** | `POST /orders`, thanh toán, đổi mật khẩu | Không cache response chung theo mặc định | Đi origin, xác thực, idempotency, bảo vệ chống lặp |
-**Streaming/WebSocket/gRPC** | Chat realtime, luồng thông báo | Không xử lý bằng cách cache file HTTP thông thường | Kết nối liên tục/transport optimization nếu sản phẩm hỗ trợ |
+**Static, versioned** | `/assets/app.a1b2c3.js`, hashed images | Yes, if public and immutable | Long TTL, hashed filenames, cache at browser and POP |
+**Static, mutable at same name** | `/logo.png`, `/manual.pdf` | Yes, with freshness policy | Appropriate TTL, purge on publication |
+**Dynamic public, rarely changing** | Product catalog, recent articles | Conditionally, if response is identical across clients | Short TTL, accurate key, proactive invalidation on update |
+**Dynamic by region/language** | Country pricing, localized content | Yes if cache partitioning is accurate and public | Cache key includes trusted variant, short TTL |
+**Dynamic per user** | Profile, cart, order history | **Do not share-cache** by default | Bypass edge cache, `Cache-Control: private/no-store` as required |
+**Transactional / state-mutating** | `POST /orders`, checkout, password change | Do not share-cache responses by default | Go to origin, authenticate, idempotency, replay protection |
+**Streaming / WebSocket / gRPC** | Live chat, notification streams | Not handled via standard HTTP file caching | Persistent connections / transport optimization if supported |
 
-**Tĩnh** không đồng nghĩa **không bao giờ thay đổi**. Một tệp JavaScript có thể cập nhật mỗi lần deploy nhưng vẫn là tài nguyên tĩnh. **Động** không đồng nghĩa **luôn không thể cache**: một trang danh mục được dựng từ database nhưng có cùng kết quả cho hàng triệu người vẫn có thể cache ngắn hạn nếu thiết kế nghiệp vụ cho phép.
+**Static** does not mean **never changes**. A JavaScript bundle can change on every deploy and still be static. **Dynamic** does not mean **never cacheable**: a catalog page rendered from a database with identical output for millions of users can still be short-cached if business rules permit.
 
-Quyết định đầu tiên cần trả lời là **response này có chứa dữ liệu được cá nhân hóa hoặc phụ thuộc quyền truy cập không?** Nếu có, mặc định bypass shared cache cho đến khi có chứng minh và ràng buộc cache key/authorization an toàn.
+The first question to answer is: **"Does this response contain personalized data or depend on access permissions?"** If yes, bypass shared caches by default until proven otherwise with strict cache-key and authorization bindings.
 
-## 3. Kiến trúc phân phối nội dung trên Alibaba Cloud
+## 3. Content Delivery Architecture on Alibaba Cloud
 
-### 3.1. Mô hình hai origin: OSS và backend động
+### 3.1. Dual-Origin Model: OSS and Dynamic Backend
 
 ```mermaid
 flowchart TB
-    USERS["Người dùng web / mobile nhiều khu vực"]
+    USERS["Web / mobile users across regions"]
     DNS["DNS: static.example.com / api.example.com"]
     EDGE["CDN / DCDN / ESA edge POPs"]
-    CACHE{"Phân loại request và chính sách cache"}
-    OSS[("OSS bucket: ảnh, CSS, JS, tệp")]
-    ALB["ALB / điểm vào API"]
-    APP["Spring Boot trên ECS / ACK / SAE"]
+    CACHE{"Request classification and cache policy"}
+    OSS[("OSS bucket: images, CSS, JS, files")]
+    ALB["ALB / API entrypoint"]
+    APP["Spring Boot on ECS / ACK / SAE"]
     DB[("RDS / cache / queue")]
 
     USERS --> DNS --> EDGE --> CACHE
-    CACHE -- "HIT: tài nguyên public" --> USERS
+    CACHE -- "HIT: public resource" --> USERS
     CACHE -- "MISS: static" --> OSS
     OSS --> CACHE
     CACHE -- "Dynamic / bypass" --> ALB --> APP --> DB
@@ -55,77 +55,77 @@ flowchart TB
     CACHE --> USERS
 ```
 
-Sơ đồ thể hiện **hai luồng logic**; một request cụ thể chỉ đi theo nhánh phù hợp. Có thể cấu hình hai tên miền và hai sản phẩm riêng biệt hoặc dùng ESA/DCDN theo khả năng của từng gói và rule. Không mặc định mọi edge sản phẩm Alibaba Cloud hỗ trợ mọi loại origin, giao thức, cache key và gói bảo mật như nhau.
+The diagram shows **two logical flows**; any individual request follows the matching branch. You may configure two separate domains and products or use ESA/DCDN according to plan features and rules. Never assume every Alibaba Cloud edge product supports identical origin types, protocols, cache keys, and security tiers.
 
 **Static flow:**
 
-1. Client resolve hostname phân phối tĩnh; hệ thống DNS/edge đưa request tới POP phù hợp.
-2. Nếu POP có bản hợp lệ (cache HIT), trả file tại edge, giảm đường về origin.
-3. Nếu MISS hoặc EXPIRED, POP yêu cầu object từ OSS/origin, cache theo chính sách rồi trả về client.
-4. Những lần sau có thể được phục vụ từ POP trong thời gian TTL; browser cũng có thể cache riêng.
+1. Client resolves the static delivery hostname; DNS/edge directs the request to an appropriate POP.
+2. If the POP holds a valid copy (cache HIT), it serves the file from edge, saving the trip to origin.
+3. On MISS or EXPIRED, the POP fetches the object from OSS/origin, caches it per policy, and returns it to the client.
+4. Subsequent accesses are served from the POP within the TTL; browsers may also cache locally.
 
 **Dynamic flow:**
 
-1. Client gọi API với dữ liệu có thể thay đổi theo user hoặc thời điểm.
-2. Edge xác định yêu cầu thuộc nhóm bypass cache hoặc dynamic acceleration.
-3. ESA/DCDN (nếu được bật và hỗ trợ) chọn đường truyền/định tuyến tối ưu về origin; backend vẫn phải xử lý và trả dữ liệu mới.
-4. Edge chuyển kết quả về client mà không lưu vào shared cache khi policy yêu cầu.
+1. Client invokes an API whose data varies by user or timestamp.
+2. Edge classifies the request as cache bypass or dynamic acceleration.
+3. ESA/DCDN (when enabled and supported) selects optimized network paths/connections to the origin; the backend processes and returns fresh data.
+4. Edge relays the response to the client without storing it in a shared cache when policy forbids.
 
-### 3.2. Phân biệt edge, origin và database
+### 3.2. Distinguishing Edge, Origin, and Database
 
-| Lớp | Trách nhiệm | Không nên nhầm với |
+| Layer | Responsibility | Do Not Confuse With |
 |---|---|---|
-Browser cache | Lưu tài nguyên ở thiết bị người dùng theo header | POP cache dùng chung cho nhiều người |
-Edge POP cache | Phục vụ bản sao tài nguyên có thể chia sẻ gần người dùng | Database hoặc nguồn dữ liệu chính |
-Dynamic acceleration | Chọn đường truyền/transport tốt hơn cho request cần tới origin | Tạo bản sao kết quả nghiệp vụ không được phép cache |
-OSS origin | Lưu object tĩnh và metadata | Máy chủ chạy transaction/logic nghiệp vụ |
-ALB + backend | Xử lý API/HTTP, xác thực, dữ liệu thay đổi | POP chỉ có vai trò truyền tải/cache theo policy |
-RDS/Redis | Nguồn dữ liệu giao dịch và cache ứng dụng | Edge cache công khai |
+Browser cache | Stores resources on user's device per headers | Shared POP cache across users |
+Edge POP cache | Serves shareable copies near users | Database or authoritative data source |
+Dynamic acceleration | Selects better routes/transport for origin-bound requests | Replicating uncacheable business responses |
+OSS origin | Stores static objects and metadata | Server executing transactions/business logic |
+ALB + backend | Executes APIs/HTTP, auth, mutable data | POP acting only as relay/policy cache |
+RDS/Redis | Transactional source of truth and app cache | Public edge cache |
 
-Không coi CDN/ESA là một bản backup bền vững: POP có thể evict tài nguyên hoặc mất cache; origin và quy trình backup vẫn phải tồn tại.
+Never treat CDN/ESA as durable backup storage: POPs can evict entries or drop caches; authoritative origins and backups must always exist.
 
-## 4. Chọn dịch vụ phù hợp: CDN, DCDN hay ESA
+## 4. Choosing the Right Service: CDN, DCDN, or ESA
 
-### 4.1. Định hướng quyết định
+### 4.1. Decision Guidance
 
-| Sản phẩm / phương án | Phù hợp nhất khi | Cần đánh giá |
+| Product / Approach | Best Fit When | What to Evaluate |
 |---|---|---|
-**Alibaba Cloud CDN** | Phần lớn lưu lượng là file tĩnh có thể cache, origin từ OSS/web server | TTL, cache rules, origin pull, băng thông, purge/prefetch |
-**Dynamic Content Delivery Network (DCDN)** | Cần tăng tốc cả file tĩnh và request động qua đường mạng được tối ưu | Dynamic acceleration, rule phân loại request, request fee, origin routing |
-**Edge Security Acceleration (ESA)** | Cần edge acceleration kết hợp cache, dynamic routing và các chính sách bảo mật/rule hiện đại | Gói sản phẩm, vùng tăng tốc, cache eligibility, rule quota, WAF/bot/transport features |
-**CDN riêng cho static + ALB trực tiếp cho API** | Cần đơn giản hóa lần triển khai đầu, API chủ yếu phục vụ vùng gần origin | API ở xa vẫn có RTT; phải vận hành hai hostname/cấu hình |
-**Global Accelerator hoặc thay đổi vị trí origin** | Độ trễ mạng và địa lý là điểm nghẽn chính của dịch vụ không cache được | Loại ứng dụng, TCP/UDP/HTTP, khả năng hỗ trợ và chi phí |
+**Alibaba Cloud CDN** | Majority of traffic is cacheable static files from OSS/web servers | TTLs, cache rules, origin pull, bandwidth, purge/prefetch |
+**Dynamic Content Delivery Network (DCDN)** | Both static files and dynamic requests need acceleration over optimized routes | Dynamic acceleration, request classification rules, request fees, origin routing |
+**Edge Security Acceleration (ESA)** | Need edge acceleration combining caching, dynamic routing, and modern security/rule policies | Service plans, acceleration regions, cache eligibility, rule quotas, WAF/bot/transport features |
+**Dedicated CDN for static + direct ALB for API** | Want simpler initial rollout and API serves regions near origin | Distant API clients still see RTT; must operate two hostnames/configs |
+**Global Accelerator or moving origin closer** | Network geography/distance is primary bottleneck for uncacheable services | App type, TCP/UDP/HTTP, product support, and cost |
 
-Về nguyên tắc, **CDN thông thường tối ưu tài nguyên tĩnh qua cache**, còn **DCDN/ESA bổ sung khả năng tối ưu luồng động về origin** và các chức năng theo cấu hình sản phẩm. ESA là sản phẩm có các quy tắc cache, origin, network optimization và security; không nên áp đặt mặc định rằng mọi tính năng đều có trong mọi plan hoặc mọi region.
+In principle, **standard CDN optimizes static resources via caching**, while **DCDN/ESA add dynamic origin-path optimization** and configurable edge features. ESA integrates caching, origin routing, network optimization, and security rules; never assume every capability exists in every plan or region.
 
-### 4.2. Quy trình ra quyết định
+### 4.2. Decision Workflow
 
 ```mermaid
 flowchart TD
-    REQ["Một nhóm request cần tối ưu"]
-    SAFE{"Có thể chia sẻ response cho mọi client trong cùng cache key?"}
-    STATIC{"Dữ liệu thay đổi ít và có freshness rõ ràng?"}
-    CACHE["Cache tại POP: TTL + key + invalidation"]
-    DYNAMIC["Bypass shared cache; tối ưu đường về origin"]
-    GEO{"User xa origin gây RTT/transport cao?"}
-    ESA["Đánh giá DCDN / ESA dynamic acceleration"]
-    ORIGIN["Tối ưu backend / DB / ALB và code"]
+    REQ["A group of requests needs optimization"]
+    SAFE{"Can response be shared across all clients with same cache key?"}
+    STATIC{"Data changes rarely and has clear freshness tolerance?"}
+    CACHE["Cache at POP: TTL + key + invalidation"]
+    DYNAMIC["Bypass shared cache; optimize path to origin"]
+    GEO{"Distant users suffer high RTT/transport latency?"}
+    ESA["Evaluate DCDN / ESA dynamic acceleration"]
+    ORIGIN["Optimize backend / DB / ALB and code"]
     REQ --> SAFE
-    SAFE -- "Có" --> STATIC
-    STATIC -- "Có / có giới hạn" --> CACHE
-    STATIC -- "Không" --> DYNAMIC
-    SAFE -- "Không" --> DYNAMIC
+    SAFE -- "Yes" --> STATIC
+    STATIC -- "Yes / bounded" --> CACHE
+    STATIC -- "No" --> DYNAMIC
+    SAFE -- "No" --> DYNAMIC
     DYNAMIC --> GEO
-    GEO -- "Có" --> ESA
-    GEO -- "Không hoặc chưa rõ" --> ORIGIN
+    GEO -- "Yes" --> ESA
+    GEO -- "No or unclear" --> ORIGIN
     ESA --> ORIGIN
 ```
 
-Mô hình này không loại bỏ cache ở application/database: một endpoint dynamic có thể không cache tại edge nhưng vẫn dùng Redis ở backend khi tính nhất quán và bảo mật cho phép.
+This model does not eliminate application/database caching: a dynamic endpoint may bypass edge caching while still using Redis in the backend whenever consistency and security permit.
 
-## 5. Hiểu HIT, MISS, EXPIRED, BYPASS và origin fetch
+## 5. Understanding HIT, MISS, EXPIRED, BYPASS, and Origin Fetch
 
-### 5.1. Vòng đời một tài nguyên trong POP
+### 5.1. Lifecycle of a Resource at a POP
 
 ```mermaid
 sequenceDiagram
@@ -134,62 +134,62 @@ sequenceDiagram
     participant E as Edge POP
     participant O as Origin OSS / API
     C->>E: GET /assets/app.a1b2c3.js
-    E->>E: Tra cache key và TTL
-    alt Có bản hợp lệ (HIT)
-        E-->>C: 200 từ cache
-    else Không có / đã hết hạn (MISS hoặc EXPIRED)
-        E->>O: GET object, có thể kèm điều kiện revalidation
-        O-->>E: 200 / 304 tùy ngữ cảnh, cache headers
-        E->>E: Lưu hoặc cập nhật bản cache nếu được phép
+    E->>E: Lookup cache key and TTL
+    alt Valid copy exists (HIT)
+        E-->>C: 200 from cache
+    else Missing / expired (MISS or EXPIRED)
+        E->>O: GET object, optionally with revalidation conditions
+        O-->>E: 200 / 304 depending on context, cache headers
+        E->>E: Store or refresh cached copy if allowed
         E-->>C: Response
     end
 ```
 
-Trong các sản phẩm Alibaba Cloud, cache status có thể hiển thị các trạng thái như `HIT`, `MISS`, `EXPIRED`, `BYPASS`, `DYNAMIC` tùy dịch vụ và cách ghi log:
+Across Alibaba Cloud products, cache status indicators can display `HIT`, `MISS`, `EXPIRED`, `BYPASS`, or `DYNAMIC` depending on service and logging format:
 
-- **HIT:** POP đang có bản hợp lệ, trả từ edge.
-- **MISS:** POP chưa có tài nguyên; phải về origin hoặc tầng cache phía sau.
-- **EXPIRED:** bản cache đã quá TTL, cần fetch hoặc revalidate.
-- **BYPASS:** rule/chính sách bỏ qua cache để lấy response trực tiếp.
-- **DYNAMIC:** nội dung được phân loại luồng động, đi origin theo cơ chế acceleration.
+- **HIT:** POP holds a valid copy and returns it from the edge.
+- **MISS:** POP lacks the resource; must query the origin or an upstream cache tier.
+- **EXPIRED:** cached copy exceeded its TTL and requires fetching or revalidating.
+- **BYPASS:** rule/policy skips caching to fetch the response directly.
+- **DYNAMIC:** content classified as dynamic flow, routed to the origin via acceleration mechanisms.
 
-Một request có thể trải qua nhiều tầng cache (browser, POP L1, POP L2). Do đó “MISS tại một POP” không nhất thiết tương đương “request chắc chắn tới máy chủ origin”. Đọc log đúng tầng trước khi kết luận.
+A request can traverse multiple cache tiers (browser, L1 POP, L2 POP). Therefore, "MISS at one POP" does not always mean "the request reached the origin server." Read logs at the corresponding tier before drawing conclusions.
 
-### 5.2. Vì sao tỷ lệ HIT quan trọng?
+### 5.2. Why Does the HIT Ratio Matter?
 
-Đặt:
+Define:
 
 ```text
-Request cache-hit ratio = số request HIT / tổng request cache-eligible
-Origin request reduction ≈ tổng cache-eligible requests - số lần phải về origin
+Request cache-hit ratio = HIT requests / total cache-eligible requests
+Origin request reduction ≈ total cache-eligible requests - requests reaching origin
 ```
 
-Ví dụ minh họa: một triệu lượt tải tệp tĩnh với **80% HIT ở edge** thì ước tính tối đa khoảng **200.000 lượt MISS/EXPIRED cần xử lý phía sau cache**; số request thật sự tới origin có thể ít hơn nhờ tầng L2, coalescing hoặc tăng bởi prefetch/revalidate. Không áp công thức này máy móc cho toàn bộ HTTP traffic, vì request động bypass không thuộc mẫu đo cache-eligible.
+Illustrative example: one million static downloads with **80% edge HIT** implies at most roughly **200,000 MISS/EXPIRED events** behind the edge cache; actual requests reaching the origin may be lower due to L2 caching and request coalescing, or higher due to prefetch/revalidation. Never apply this formula mechanically to total HTTP traffic, because bypassed dynamic requests are outside the cache-eligible sample.
 
-**Byte hit ratio** khác request hit ratio: nếu 90% request nhỏ đều HIT nhưng một file video lớn liên tục MISS, số byte đi origin vẫn có thể rất cao. Luôn theo dõi cả **request-hit** và **byte-hit**.
+**Byte hit ratio** differs from request hit ratio: if 90% of small requests HIT while large video files consistently MISS, origin bytes remain high. Track both **request-hit** and **byte-hit**.
 
-## 6. HTTP caching: chỉ dẫn từ origin và rule tại edge
+## 6. HTTP Caching: Origin Directives vs. Edge Rules
 
-### 6.1. Header quan trọng
+### 6.1. Important Headers
 
-| Header | Ý nghĩa điển hình | Lưu ý thực hành |
+| Header | Typical Meaning | Practical Notes |
 |---|---|---|
-`Cache-Control: public` | Response được phép chia sẻ ở cache trung gian theo ngữ nghĩa HTTP | Chỉ dùng với dữ liệu thực sự public |
-`Cache-Control: private` | Chỉ dành cho cache riêng của client, không shared cache | Cân nhắc thêm `no-store` cho dữ liệu nhạy cảm |
-`Cache-Control: no-store` | Không lưu bản response ở cache tuân thủ chỉ dẫn | Phù hợp thông tin nhạy cảm / token |
-`Cache-Control: no-cache` | Có thể lưu nhưng phải revalidate trước khi dùng lại | **Không đồng nghĩa** với `no-store` |
-`Cache-Control: max-age=300` | Freshness 300 giây ở cache HTTP áp dụng | Edge có thể có override theo cấu hình sản phẩm |
-`Cache-Control: s-maxage=60` | Freshness cho shared cache, ưu tiên so với `max-age` theo HTTP | Cần kiểm tra edge có honor origin TTL |
-`Cache-Control: immutable` | Tài nguyên không thay đổi trong lifetime dự kiến | Dùng với file đã gắn version/hash |
-`ETag` | Mã xác nhận phiên bản đại diện của resource | Hữu ích cho revalidation `If-None-Match` |
-`Last-Modified` | Thời điểm sửa tài nguyên | Cho phép request điều kiện `If-Modified-Since` |
-`Vary` | Khai báo request header ảnh hưởng representation | Không coi đây là bảo đảm tùy sản phẩm edge tự thêm mọi biến thể vào cache key |
+`Cache-Control: public` | Response may be shared in intermediate caches per HTTP semantics | Use only for truly public data |
+`Cache-Control: private` | Intended solely for client private cache, not shared caches | Consider adding `no-store` for sensitive data |
+`Cache-Control: no-store` | Compliant caches must not store the response | Fits sensitive info / tokens |
+`Cache-Control: no-cache` | May store, but must revalidate before reuse | **Not synonymous** with `no-store` |
+`Cache-Control: max-age=300` | Fresh for 300 seconds in applicable HTTP caches | Edge may override per product config |
+`Cache-Control: s-maxage=60` | Freshness for shared caches, taking precedence over `max-age` per HTTP | Verify whether edge honors origin TTL |
+`Cache-Control: immutable` | Resource will not change during expected lifetime | Use with versioned/hashed filenames |
+`ETag` | Representation version validator | Enables `If-None-Match` revalidation |
+`Last-Modified` | Resource modification timestamp | Enables `If-Modified-Since` conditional requests |
+`Vary` | Declares request headers that affect representation | Not a guarantee the edge keys on all headers automatically |
 
-Các chỉ dẫn `stale-while-revalidate`, `stale-if-error` có thể nâng trải nghiệm khi origin chậm, nhưng **khả năng áp dụng khác nhau theo CDN/ESA và rule**. Chỉ bật phục vụ bản cũ với dữ liệu mà nghiệp vụ cho phép; không dùng cho số dư tài khoản, quyền truy cập hoặc giá thanh toán cần nhất quán.
+Directives like `stale-while-revalidate` and `stale-if-error` can improve UX when origins slow down, yet **support varies across CDN/ESA and rules**. Only enable stale serving where business logic tolerates stale data; never use it for account balances, access permissions, or checkout prices requiring strict consistency.
 
-### 6.2. Ba ví dụ response
+### 6.2. Three Response Examples
 
-**Tệp JS có hash:**
+**Hashed JS file:**
 
 ```http
 HTTP/1.1 200 OK
@@ -198,7 +198,7 @@ Cache-Control: public, max-age=31536000, immutable
 ETag: "asset-sha256-example"
 ```
 
-**Danh mục công khai có thể trễ tối đa một phút (giả định nghiệp vụ):**
+**Public catalog allowing up to one minute of staleness (business assumption):**
 
 ```http
 HTTP/1.1 200 OK
@@ -207,7 +207,7 @@ Cache-Control: public, max-age=30, s-maxage=60
 ETag: "catalog-revision-184"
 ```
 
-**Thông tin giỏ hàng cá nhân:**
+**Personal shopping cart data:**
 
 ```http
 HTTP/1.1 200 OK
@@ -215,144 +215,144 @@ Content-Type: application/json
 Cache-Control: private, no-store
 ```
 
-Các response là mẫu **hành vi HTTP** để hiểu, không phải lời đảm bảo mặc định Alibaba Cloud CDN/ESA sẽ áp dụng header y nguyên. Trong Alibaba Cloud CDN, **rule cache expiration**, lựa chọn **Honor Origin TTL** và chính sách **Ignore Origin No-Cache Header** có thứ tự hiệu lực riêng. Không bật chức năng bỏ qua `no-store` hoặc ép cache cho API cá nhân hóa.
+These responses illustrate **HTTP behavior**—not a default guarantee that Alibaba Cloud CDN/ESA honors every header verbatim. In Alibaba Cloud CDN, **cache expiration rules**, **Honor Origin TTL**, and **Ignore Origin No-Cache Header** have specific precedence orders. Never enable ignoring `no-store` or force-caching personalized APIs.
 
-## 7. Cache key: đúng biến thể, tránh phân mảnh và rò rỉ
+## 7. Cache Key: Exact Variants, Avoiding Fragmentation and Leaks
 
-Cache key quyết định những request nào được phép dùng chung bản response. Phổ biến key dựa trên host, path và query string; một số sản phẩm cho cấu hình thêm query/header/cookie. Cache key thiếu biến thể quan trọng có thể làm **trả sai nội dung**, còn key quá chi tiết có thể làm cache hit rất thấp.
+The cache key decides which requests may share a stored response. Keys commonly use host, path, and query string; some products support adding specific queries, headers, or cookies. Missing an important dimension **returns wrong content**, while overly granular keys crush cache hit rates.
 
-### 7.1. Những biến thể thường gặp
+### 7.1. Common Variants
 
-| URL/request | Cách xem xét key | Nguy cơ nếu cấu hình sai |
+| URL/Request | Key Considerations | Risk If Misconfigured |
 |---|---|---|
-`/assets/app.a1b2c3.js` | Host + path, hash trong filename đủ phân biệt bản | Nếu cùng tên bị ghi đè mà TTL dài: stale asset |
-`/product/42?ref=ad1` | Nếu `ref` chỉ để tracking, cân nhắc bỏ khỏi key | Giữ mọi `ref` tạo hàng nghìn bản giống nhau |
-`/image/42?w=320&fmt=webp` | Phải giữ hoặc chuẩn hóa tham số ảnh ảnh hưởng bytes trả về | Bỏ `w`/`fmt` làm trả sai kích thước/định dạng |
-`/catalog?lang=vi` | Giữ locale nếu response khác nhau | Người dùng nhận sai ngôn ngữ |
-`/pricing?region=...` | Đảm bảo region là biến thể do server/edge xác định đáng tin cậy | Sai giá theo khu vực |
-`/me` với `Authorization` hoặc cookie đăng nhập | Bypass shared cache | Rò dữ liệu người dùng nếu bỏ cookie/header khỏi key |
+`/assets/app.a1b2c3.js` | Host + path; filename hash distinguishes versions | Overwriting same name with long TTL serves stale assets |
+`/product/42?ref=ad1` | If `ref` is tracking-only, consider stripping from key | Keeping all `ref` values spawns thousands of identical entries |
+`/image/42?w=320&fmt=webp` | Must retain/normalize image params affecting output bytes | Dropping `w`/`fmt` serves wrong size/format |
+`/catalog?lang=vi` | Keep locale when response differs | Users receive wrong language |
+`/pricing?region=...` | Ensure region is a server/edge-trusted variant | Wrong regional pricing |
+`/me` with `Authorization` or session cookie | Bypass shared cache | Cross-user data leakage if cookie/header omitted from key |
 
-### 7.2. Quy trình thiết kế cache key
+### 7.2. Cache Key Design Process
 
-1. Liệt kê mọi yếu tố có thể thay đổi response: URL, query, header, cookie, quyền, locale, loại thiết bị, session.
-2. Chỉ cache các nhóm request có thể chứng minh **mọi client cùng key đều được xem cùng nội dung**.
-3. Chỉ bỏ qua tham số tracking khi chắc chắn không ảnh hưởng dữ liệu, redirect, auth hoặc ký URL.
-4. Giảm độ đa dạng không cần thiết: canonicalize query theo rule hỗ trợ, dùng tên file có hash.
-5. Với tài nguyên dùng chữ ký URL, phân biệt tham số auth với biến thể nội dung; **không bỏ chữ ký khỏi kiểm tra quyền** chỉ để tăng HIT.
-6. Kiểm thử response giữa các user/role/locale trước khi bật rule production.
+1. Enumerate every dimension that can alter responses: URL, query, headers, cookies, permissions, locale, device type, session.
+2. Cache only request groups where you can prove **every client sharing the key is authorized to view the exact same content**.
+3. Strip tracking parameters only after confirming they do not alter data, redirects, auth, or URL signatures.
+4. Curb unnecessary cardinality: canonicalize queries per supported rules and use hashed filenames.
+5. For signed URLs, separate auth parameters from content variants; **never drop signatures from permission validation** just to raise HITs.
+6. Test responses across different users/roles/locales before enabling production rules.
 
-**Cảnh báo bảo mật:** `Vary: Cookie` không phải lá chắn tuyệt đối cho mọi cấu hình edge. Cần xem chính xác cách Alibaba Cloud CDN/ESA tạo cache key và có cho phép bypass theo `Cookie`, `Authorization` hay không; dữ liệu riêng nên mặc định đi origin.
+**Security warning:** `Vary: Cookie` is not a bulletproof shield across all edge configurations. Verify exactly how Alibaba Cloud CDN/ESA builds cache keys and whether bypass rules match `Cookie` or `Authorization`; private data should route to the origin by default.
 
-## 8. Thiết kế TTL: độ tươi, mức chịu tải và chi phí
+## 8. Designing TTL: Freshness, Load Tolerance, and Cost
 
-TTL là một đánh đổi. TTL quá ngắn làm nhiều MISS; TTL quá dài có thể phát nội dung cũ. Chọn TTL theo **tốc độ thay đổi** và **hậu quả nếu stale**, không chỉ theo loại file.
+TTL is a trade-off. Overly short TTLs trigger frequent MISSes; overly long TTLs serve stale content. Choose TTLs based on **change rate** and **staleness impact**, not file extension alone.
 
-| Nhóm tài nguyên | TTL ví dụ để thảo luận | Điều kiện |
+| Resource Group | Sample TTL for Discussion | Conditions |
 |---|---|---|
-JS/CSS có content hash | 1 năm ở browser/POP nếu sản phẩm hỗ trợ | Tên mới khi deploy, không ghi đè nội dung cùng URL |
-Ảnh sản phẩm URL có version | Vài tuần đến vài tháng | Quy tắc update URL khi ảnh đổi |
-Logo/tệp cùng URL thay đổi | Vài giờ hoặc ngày | Quy trình purge/revalidate sau publish |
-Danh mục công khai | 30–120 giây | Chấp nhận độ trễ cập nhật, có invalidation |
-Tin tức/bài viết | Vài phút hoặc giờ | Tùy tần suất biên tập |
-Giá tại bước checkout, tồn kho chốt đơn | 0 ở shared cache nếu tính đúng thời gian thực là bắt buộc | Origin/DB là nguồn sự thật |
-`/me`, `/orders/{id}`, OTP/token | Không shared cache | Dữ liệu cá nhân và nhạy cảm |
+Content-hashed JS/CSS | 1 year in browser/POP if supported | New filename per deploy; never overwrite same URL |
+Versioned product image URLs | Weeks to months | URL updated whenever image changes |
+Logos/files updated at same URL | Hours or days | Purge/revalidate workflow after publishing |
+Public catalog | 30–120 seconds | Tolerates slight delay, plus invalidation |
+News/articles | Minutes or hours | Depends on editorial frequency |
+Checkout prices, final stock checks | 0 in shared cache if real-time accuracy is mandatory | Origin/DB is source of truth |
+`/me`, `/orders/{id}`, OTP/tokens | No shared cache | Personal and sensitive data |
 
-Các giá trị trên là **ví dụ thiết kế**, không phải thời hạn mặc định của Alibaba Cloud. Khi đặt TTL phải xét riêng:
+These values are **design examples**, not Alibaba Cloud defaults. When setting TTLs, account separately for:
 
-- **Browser TTL:** cache trong thiết bị; thay edge rule chưa chắc xóa được browser cache đang còn fresh.
-- **Edge TTL:** bản tại POP của CDN/ESA; có thể khác origin `Cache-Control` do cấu hình.
-- **Negative cache:** phản hồi 404/5xx có thể bị cache theo rule/status-code TTL; phải kiểm soát tránh lỗi lâu dài sau khôi phục.
-- **Tiered cache:** L1/L2 có trạng thái và yêu cầu fetch khác nhau.
+- **Browser TTL:** on-device cache; updating edge rules won't clear fresh browser caches.
+- **Edge TTL:** copy at CDN/ESA POPs; may differ from origin `Cache-Control` via rules.
+- **Negative cache:** 404/5xx responses may be cached via status-code TTL rules; control to prevent prolonged errors after recovery.
+- **Tiered cache:** L1 and L2 have distinct states and fetch behaviors.
 
-Với thông tin cập nhật gấp, version URL thường đáng tin cậy hơn cố gắng xóa hết mọi browser/edge cache. Với URL ổn định bắt buộc, cần quy trình purge sau thay đổi.
+For urgent updates, versioned URLs are more reliable than trying to flush every browser and edge cache. For URLs that must stay fixed, run a post-change purge workflow.
 
-## 9. Version hóa, purge, prefetch và tránh cache stampede
+## 9. Versioning, Purge, Prefetch, and Avoiding Cache Stampedes
 
-### 9.1. Immutable assets và rolling deploy
+### 9.1. Immutable Assets and Rolling Deploys
 
-Giả sử trang HTML `index.html` tham chiếu `/assets/app.9d37.js`. Lần release sau tạo `/assets/app.a8f0.js`. Tệp cũ được giữ trong OSS đủ lâu cho client đã tải HTML cũ; tệp mới có URL khác nên có thể cache TTL rất dài. Ngược lại, `index.html` có thể đặt TTL ngắn hoặc revalidate để trỏ tới asset mới.
+Suppose `index.html` references `/assets/app.9d37.js`. The next release builds `/assets/app.a8f0.js`. The old file stays in OSS long enough for clients holding old HTML; the new file has a distinct URL and gets a very long TTL. Meanwhile, `index.html` uses a short TTL or revalidation to point clients to the new asset.
 
 ```text
 Build A: index.html -> app.9d37.js
 Build B: index.html -> app.a8f0.js
 
 Cache policy:
-  /assets/*.<hash>.js     -> TTL dài + immutable
-  /index.html             -> TTL ngắn / revalidation
+  /assets/*.<hash>.js     -> Long TTL + immutable
+  /index.html             -> Short TTL / revalidation
 ```
 
-Không xóa ngay toàn bộ asset của bản trước khi còn client, service worker hoặc rollback cần dùng.
+Never delete all assets from the prior build while active clients, service workers, or rollback scenarios still need them.
 
-### 9.2. Purge/invalidate và prefetch
+### 9.2. Purge/Invalidate and Prefetch
 
-- **Purge** làm bản cache hết hiệu lực hoặc bị loại bỏ để request mới lấy nội dung cập nhật từ origin theo semantics sản phẩm.
-- **Prefetch** chủ động kéo nội dung tới cache để giảm origin load khi mở sự kiện/campaign.
-- Với **Alibaba Cloud CDN**, tài liệu hiện hành cho biết prefetch thường chủ yếu điền dữ liệu vào tầng cache **L2**, không có nghĩa file chắc chắn đã có trên **mọi L1 POP** và mọi người dùng sẽ HIT ngay.
-- Purge/prefetch có quota, tốc độ lan truyền và giới hạn URL/thư mục riêng. Prefetch một URL không tự được coi là quy trình phát hành toàn bộ website.
+- **Purge** invalidates or removes cached copies so new requests pull updated content from the origin per product semantics.
+- **Prefetch** proactively pulls content into cache to reduce origin load ahead of events or campaigns.
+- On **Alibaba Cloud CDN**, current docs note prefetch primarily populates the **L2** cache tier—meaning files are not guaranteed to be warm on **every L1 POP** for immediate first-request HITs.
+- Purge/prefetch carry quotas, propagation delays, and URL/directory limits. Prefetching a URL does not substitute for a full release pipeline.
 
-Quy trình release an toàn:
+Safe release flow:
 
-1. Upload tài nguyên mới vào OSS/origin, xác thực quyền đọc hợp lệ.
-2. Xác minh URL mới, checksum, MIME type, CORS/TLS.
-3. Prefetch những tệp quan trọng nếu cần chuẩn bị campaign; theo dõi trạng thái tác vụ.
-4. Publish HTML/manifest trỏ tới URL có version mới.
-5. Purge URL **cùng tên** nếu nội dung buộc phải thay đổi tại chỗ.
-6. Theo dõi MISS tăng, origin traffic, lỗi 404/5xx và rollback link/manifest khi cần.
+1. Upload new assets to OSS/origin and verify read permissions.
+2. Verify new URLs, checksums, MIME types, CORS, and TLS.
+3. Prefetch critical files if preparing a campaign; monitor task status.
+4. Publish HTML/manifest pointing to the new versioned URLs.
+5. Purge **same-name** URLs if content had to be replaced in place.
+6. Monitor MISS spikes, origin traffic, and 404/5xx errors; roll back links/manifests if needed.
 
-### 9.3. Chống stampede khi tài nguyên hết hạn đồng loạt
+### 9.3. Preventing Stampedes on Simultaneous Expiration
 
-Nếu một video/ảnh cực phổ biến hết TTL đúng lúc nhiều người truy cập, origin có thể bị dồn nhiều MISS. Các biện pháp gồm **hợp nhất request trùng (request coalescing) khi tính năng hỗ trợ**, cache phân tầng, prefetch trước sự kiện, TTL dài cho asset bất biến và rải thời điểm invalidation. Không kích hoạt purge toàn bộ site tùy tiện trước giờ cao điểm.
+If an ultra-popular video or image expires across POPs during peak traffic, MISSes can slam the origin. Mitigations include **request coalescing where supported**, tiered caching, pre-event prefetch, long TTLs on immutable assets, and staggered invalidations. Never trigger arbitrary site-wide purges right before peak hours.
 
-## 10. Tăng tốc nội dung động khi không thể cache response
+## 10. Accelerating Dynamic Content When Responses Cannot Be Cached
 
-Một yêu cầu như `GET /api/me` phải tới origin để xác thực và lấy dữ liệu đúng người. Khi client cách xa trung tâm dữ liệu, độ trễ gồm các bước DNS, thiết lập TCP/TLS, đường mạng, thời gian xử lý backend và truyền response. **Dynamic acceleration** tập trung tối ưu đường truyền/connection từ edge tới origin, không nhất thiết lưu response tại POP.
+A request like `GET /api/me` must reach the origin to authenticate and read user-specific data. When clients are far from the data center, latency spans DNS, TCP/TLS handshakes, network transit, backend processing, and response transfer. **Dynamic acceleration** optimizes edge-to-origin transport and routing without storing private responses at POPs.
 
-### 10.1. Các nguồn độ trễ cần phân biệt
+### 10.1. Latency Sources to Separate
 
 ```text
-Thời gian phản hồi client quan sát được
-  ≈ DNS / thiết lập kết nối (tùy reuse)
-    + thời gian đến edge
-    + đường edge ↔ origin (nếu phải đi origin)
-    + thời gian xử lý app / database
-    + thời gian gửi response
+Client-observed response time
+  ≈ DNS / connection setup (subject to reuse)
+    + client-to-edge transit
+    + edge ↔ origin path (when origin fetch is needed)
+    + app / database processing time
+    + response download time
 ```
 
-Đây là mô hình để phân tích, không phải công thức cộng tuyệt đối cho mọi kết nối (các bước có thể overlap hoặc được reuse).
+This is an analytical breakdown, not a strictly additive formula for every connection (phases can overlap or be reused).
 
-Dynamic acceleration của DCDN/ESA có thể tận dụng các tuyến mạng được lựa chọn thông minh, kết nối tái sử dụng, tối ưu truyền tải và các tính năng HTTP/HTTPS được hỗ trợ. Nhưng nếu truy vấn RDS mất 3 giây, việc tối ưu đường truyền thêm vài chục mili giây **không chữa được truy vấn kém**. Khi đo độ trễ, tách:
+Dynamic acceleration in DCDN/ESA leverages smart route selection, connection reuse, transport tuning, and supported HTTP/HTTPS optimizations. Still, if an RDS query takes 3 seconds, shaving tens of milliseconds off network transit **will not fix slow SQL**. When profiling latency, break out:
 
-- `TTFB` tại client: thời điểm nhận byte phản hồi đầu tiên.
-- `origin response time`: thời gian ứng dụng và upstream xử lý.
-- `edge-to-origin connection/RTT`: chi phí truyền giữa POP và origin.
-- `p95/p99` theo quốc gia, ISP, thiết bị và loại endpoint.
+- Client **`TTFB`**: time until first response byte arrives.
+- **`origin response time`**: application and upstream processing duration.
+- **`edge-to-origin connection/RTT`**: transit overhead between POP and origin.
+- **`p95/p99`** segmented by country, ISP, device, and endpoint type.
 
-### 10.2. Cấu hình tĩnh/động theo rule
+### 10.2. Rule-Based Static and Dynamic Routing
 
-Theo tài liệu Alibaba Cloud DCDN, khi bật **Dynamic Acceleration**, request động được tối ưu đường về origin và tài nguyên tĩnh có thể cache ở POP theo quy tắc. ESA có bộ quy tắc cache eligibility, TTL, origin và network optimization; có thể dùng rule **Bypass Cache** cho API cần dữ liệu mới. Tính năng và thứ tự áp dụng rule phụ thuộc sản phẩm, plan và cấu hình.
+Per Alibaba Cloud DCDN docs, enabling **Dynamic Acceleration** routes dynamic requests over optimized origin paths while static resources cache at POPs per rules. ESA provides unified rule sets for cache eligibility, TTLs, origins, and network optimizations, allowing **Bypass Cache** rules for APIs requiring fresh responses. Capabilities and rule precedence depend on product, plan, and config.
 
-Một chiến lược minh họa:
+Illustrative strategy:
 
-| Match request | Hành vi edge | Lý do |
+| Request Match | Edge Behavior | Reason |
 |---|---|---|
-`/assets/*` với URL có hash | Edge cache TTL dài | Bytes bất biến, HIT cao |
-`/media/public/*` | Cache theo phiên bản / cache key | Ảnh công khai |
-`/api/catalog/public` | Cache ngắn khi được nghiệp vụ chấp thuận | Phân phối nhanh cho nhiều user |
-`/api/me`, `/api/orders/*` | Bypass shared cache, dynamic acceleration | Cá nhân hóa, riêng tư |
-`/checkout/*`, `/payment/*` | Bypass cache; TLS, auth, integrity chặt | Trạng thái giao dịch quan trọng |
-`/socket` hoặc streaming | Kiểm tra WebSocket/gRPC support, timeout riêng | Kết nối giữ lâu, không phải file tĩnh |
+`/assets/*` with hashed URLs | Long edge cache TTL | Immutable bytes, high HIT |
+`/media/public/*` | Cache by version / cache key | Public images |
+`/api/catalog/public` | Short cache when business-approved | Fast delivery across many users |
+`/api/me`, `/api/orders/*` | Bypass shared cache, dynamic acceleration | Personalized, private |
+`/checkout/*`, `/payment/*` | Bypass cache; strict TLS, auth, integrity | Critical transaction state |
+`/socket` or streaming | Check WebSocket/gRPC support, custom timeouts | Long-lived connections, not static files |
 
-Không thiết lập rule `/api/* -> cache everything` để “tối ưu nhanh”. **GET cũng có thể chứa nội dung riêng**; method không đủ quyết định cache an toàn.
+Never configure `/api/* -> cache everything` as a "quick optimization." **GET requests can carry private data**; HTTP method alone never guarantees safe caching.
 
-## 11. Tăng tốc động và thiết kế backend Spring Boot
+## 11. Dynamic Acceleration and Spring Boot Backend Design
 
-Một mô hình cho API:
+An API architecture model:
 
 ```mermaid
 flowchart LR
     CLIENT["Mobile/Web"]
     ESA["DCDN/ESA edge: Dynamic Acceleration"]
-    ALB["ALB HTTPS"]
+    ALB["HTTPS ALB"]
     APP1["Spring Boot A"]
     APP2["Spring Boot B"]
     CACHE[("Redis / Tair app cache")]
@@ -366,9 +366,9 @@ flowchart LR
     APP2 --> RDS
 ```
 
-### 11.1. Cache policy theo endpoint trong Spring Boot
+### 11.1. Per-Endpoint Cache Policy in Spring Boot
 
-Ví dụ Java Spring Boot, dùng `ResponseEntity` để tránh browser/shared cache lưu thông tin người dùng. Đây là ví dụ cấu trúc code; cần xác thực và ủy quyền thực sự qua Spring Security hoặc cơ chế tương đương:
+Java Spring Boot example using `ResponseEntity` to prevent browsers and shared caches from storing user info. This illustrates code structure only; production endpoints must enforce real authentication and authorization via Spring Security or equivalent:
 
 ```java
 import java.util.Map;
@@ -381,7 +381,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class ProfileController {
     @GetMapping("/api/me")
     public ResponseEntity<Map<String, String>> currentUser() {
-        // Ví dụ giả lập; trong ứng dụng thật, lấy user từ principal đã xác thực.
+        // Illustrative stub; in real apps, read user from authenticated principal.
         Map<String, String> body = Map.of("status", "authenticated-demo");
         return ResponseEntity.ok()
             .cacheControl(CacheControl.noStore())
@@ -390,19 +390,19 @@ public class ProfileController {
 }
 ```
 
-Controller ví dụ **không tự chứng minh** an toàn cho production; endpoint thật phải có auth, kiểm soát dữ liệu trả về và error handling. Các header ứng dụng còn cần được thực thi **nhất quán với rule ở ESA/DCDN** để không bị một edge override làm cache response riêng.
+This sample controller **does not by itself guarantee** production security; real endpoints require authentication, data scoping, and error handling. Application headers must also align **consistently with ESA/DCDN rules** so no edge override accidentally caches a private response.
 
-Đối với catalog công khai, có thể trả `Cache-Control: public` cùng TTL có kiểm soát và ETag. Tuy nhiên, trước khi cache, phải loại mọi cookie/session/price theo user khỏi response và xác định cách invalidation khi giá hoặc tồn kho thay đổi.
+For public catalogs, you can emit `Cache-Control: public` with controlled TTLs and ETags. Before caching, strip all per-user cookies, sessions, or user-specific pricing from responses and plan invalidation for price/stock updates.
 
-### 11.2. Backend vẫn là nút quyết định độ trễ
+### 11.2. The Backend Remains the Latency Bottleneck
 
-Tối ưu query SQL và index, giới hạn connection pool, áp dụng caching ở Tair/Redis, tránh N+1 queries, dùng queue/event cho tác vụ không bắt buộc đồng bộ. Nếu p95 tăng theo số request và CPU/RDS đạt ngưỡng, thêm edge routing không giải quyết được năng lực origin. Nếu p95 chỉ kém tại địa lý xa và origin time thấp, dynamic acceleration đáng thử nghiệm.
+Optimize SQL queries and indexes, size connection pools, apply Tair/Redis caching, eliminate N+1 queries, and offload non-synchronous work to queues/events. If p95 degrades with concurrency while CPU/RDS saturate, edge routing will not fix origin capacity. If p95 is only poor from distant geographies while origin latency stays low, dynamic acceleration is worth testing.
 
-## 12. OSS làm origin cho nội dung tĩnh
+## 12. OSS as an Origin for Static Content
 
-**Object Storage Service (OSS)** phù hợp chứa ảnh, file CSS/JS, tài liệu, ảnh được xử lý hoặc bản xuất dữ liệu. Khi kết hợp CDN/ESA, cần thiết kế riêng quyền đọc origin, cache TTL, MIME type, custom domain và quy trình cập nhật.
+**Object Storage Service (OSS)** excels at hosting images, CSS/JS files, documents, processed images, and data exports. When pairing with CDN/ESA, explicitly design origin read permissions, cache TTLs, MIME types, custom domains, and update workflows.
 
-### 12.1. Một cấu trúc object key gợi ý
+### 12.1. Suggested Object Key Layout
 
 ```text
 oss://commerce-static/
@@ -413,324 +413,324 @@ oss://commerce-static/
   docs/public/guide.v2.pdf
 ```
 
-Với URL chứa hash hoặc version, mỗi lần cập nhật tạo key mới; giữ bản cũ đủ lâu cho rollback. Tên object trong ví dụ mang tính minh họa, không phải đường dẫn OSS endpoint thực.
+With hash- or version-named URLs, each update creates a new key, keeping prior versions available for rollback. Object paths above are illustrative only, not actual OSS endpoint URLs.
 
-### 12.2. Origin access và bảo vệ bucket
+### 12.2. Origin Access and Bucket Protection
 
-Không mặc định phải bật bucket public-read chỉ vì dùng CDN. Hãy xem **cơ chế private origin access/ủy quyền truy cập OSS** được dịch vụ CDN/ESA và vùng triển khai hỗ trợ, đồng thời kiểm tra cách ký request đến origin, bucket policy và quyền RAM liên quan. Nếu dùng direct OSS origin công khai, chấp nhận rằng người dùng có thể bỏ qua CDN và truy cập object theo quyền bucket; cần đánh giá hotlinking và truy cập trực tiếp.
+Do not assume a bucket must be `public-read` just because CDN sits in front of it. Check **private origin access / OSS authorization mechanisms** supported by your CDN/ESA service and region, verifying origin request signing, bucket policies, and RAM permissions. If using a public OSS origin directly, accept that users can bypass the CDN and read objects per bucket permissions; evaluate hotlinking and direct-access risks.
 
-Những điểm cần kiểm tra:
+Items to verify:
 
-- **Origin hostname và protocol:** xác định Host header, HTTPS back-to-origin, SNI và certificate; cấu hình sai thường gây 403/404/TLS mismatch.
-- **MIME type và Cache-Control metadata:** `image/webp`, `application/javascript`, `text/css` đúng để browser xử lý.
-- **CORS:** nếu frontend ở hostname khác, quy tắc origin/method/header phải cho phép use case; CORS không phải cơ chế xác thực.
-- **Signed URL / token auth:** dùng cho file private; hạn chế TTL và scope, bảo đảm cache không phát tệp riêng cho người không có quyền.
-- **Byte-range request:** tệp video/installer lớn có thể cần Range/206; kiểm tra edge và origin hỗ trợ cách cache segment theo sản phẩm.
-- **Lifecycle/cost:** tệp cũ có thể giữ theo chính sách rồi dọn khi an toàn; object request và egress từ OSS cũng ảnh hưởng chi phí.
+- **Origin hostname and protocol:** verify Host header, HTTPS back-to-origin, SNI, and certificates; misconfigurations commonly yield 403/404/TLS errors.
+- **MIME types and `Cache-Control` metadata:** ensure accurate `image/webp`, `application/javascript`, and `text/css` for browsers.
+- **CORS:** if frontends live on another origin hostname, allow needed origins/methods/headers; CORS is not authentication.
+- **Signed URLs / token auth:** use for private files; bound TTL and scope, and verify caches never serve private files to unauthorized callers.
+- **Byte-range requests:** large videos/installers need `Range`/206; verify how your edge and origin cache segments.
+- **Lifecycle/cost:** retain older files per policy and clean up safely; OSS object requests and egress also impact costs.
 
-## 13. Ảnh, video và nội dung đa phương tiện
+## 13. Images, Video, and Rich Media
 
-### 13.1. Ảnh là nguồn tối ưu hóa lớn
+### 13.1. Images Offer Huge Optimization Gains
 
-Đối với trang catalog, ảnh thường chiếm đa số dữ liệu download. Các kỹ thuật giảm latency và byte:
+On catalog pages, images typically dominate downloaded bytes. Techniques to cut latency and bytes:
 
-1. Tạo nhiều kích thước cần thiết (thumbnail, card, detail) thay vì gửi ảnh gốc lớn rồi thu nhỏ bằng CSS.
-2. Dùng định dạng phù hợp như WebP/AVIF nếu pipeline, browser và dịch vụ xử lý ảnh hỗ trợ; có phương án fallback.
-3. Tối ưu chất lượng nén theo trải nghiệm, tránh giảm nét quá mức đối với sản phẩm quan trọng.
-4. Chọn cache key có kích thước/định dạng đúng; không để `?width=320` và `?width=1600` dùng cùng object.
-5. Với ảnh public đã version, cache dài; thay URL khi thay nội dung.
-6. Lazy-load ảnh ngoài viewport và chỉ preload tài nguyên quan trọng của trang đầu.
+1. Serve multiple target sizes (thumbnail, card, detail) rather than shipping full-size originals scaled down via CSS.
+2. Use modern formats like WebP/AVIF when pipelines, browsers, and image processors support them, with fallbacks.
+3. Tune compression quality carefully without blurring critical product detail.
+4. Keep dimension/format parameters in the cache key so `?width=320` and `?width=1600` never collide.
+5. Cache public versioned images long-term; change URLs on content updates.
+6. Lazy-load below-the-fold images and preload only critical above-the-fold hero/LCP images.
 
-Tính năng xử lý ảnh trực tiếp ở OSS/edge phụ thuộc sản phẩm và cách tính phí; với lưu lượng lớn hãy so sánh xử lý on-demand và tạo trước biến thể ảnh. Nếu tạo không giới hạn kích cỡ từ query, attacker có thể ép sinh vô số biến thể gây tốn chi phí/cache fragmentation.
+On-demand image processing in OSS/edge depends on product capabilities and pricing; at high traffic, weigh on-demand processing against pre-generating variants. Allowing arbitrary client-chosen dimensions risks attackers triggering infinite variants, inflating compute costs and fragmenting caches.
 
-### 13.2. Video lớn và file tải về
+### 13.2. Large Videos and Downloads
 
-Video/file lớn cần chú ý **Range requests**, `206 Partial Content`, kích thước segment, loại nội dung và byte hit ratio. Không prefetch hàng nghìn file lớn ngay trước sự kiện nếu origin/chi phí không chịu được. Với streaming HLS/DASH, manifest thường cập nhật nhanh hơn segment; đặt TTL khác nhau giữa playlist và chunk, tránh cache live playlist quá lâu.
+Large videos/files require attention to **Range requests**, `206 Partial Content`, segment sizes, content types, and byte hit ratio. Avoid prefetching thousands of huge files right before an event if the origin or budget cannot absorb it. For HLS/DASH streaming, manifests update far faster than media segments; set separate TTLs for playlists vs. chunks and never cache live playlists too long.
 
-## 14. TLS, DNS, protocol và đường về origin
+## 14. TLS, DNS, Protocols, and Origin Paths
 
-Tăng tốc nội dung là **chuỗi kết nối**: client ↔ edge và edge ↔ origin. Nếu một đoạn bị sai TLS hoặc DNS, hệ thống sẽ lỗi dù cache rule đúng.
+Content acceleration is a **connection chain**: client ↔ edge and edge ↔ origin. Breaking TLS or DNS on either hop breaks delivery regardless of perfect cache rules.
 
-### 14.1. Cấu hình domain
+### 14.1. Domain Setup
 
-Ví dụ:
+Example:
 
 ```text
 static.example.com
-  -> CNAME của CDN/ESA theo cấu hình được cấp
-  -> OSS origin (HTTPS hoặc cơ chế hợp lệ)
+  -> CNAME to CDN/ESA per assigned target
+  -> OSS origin (HTTPS or valid supported mode)
 
 api.example.com
-  -> CNAME của DCDN/ESA theo cấu hình được cấp
+  -> CNAME to DCDN/ESA per assigned target
   -> ALB / Spring Boot origin (HTTPS)
 ```
 
-Đây là tên miền ví dụ; đường triển khai thực tế cần có DNS được cấp quyền, xác minh domain ownership và certificate hợp lệ. Khi dùng CNAME do sản phẩm cấp, không hard-code POP IP hoặc coi origin IP là endpoint public lâu dài.
+These hostnames are examples; production requires authorized DNS, domain ownership verification, and valid certificates. When using service-provided CNAMEs, never hardcode POP IPs or treat origin IPs as permanent public endpoints.
 
-### 14.2. Những mục dễ sai
+### 14.2. Common Configuration Pitfalls
 
-| Lớp | Câu hỏi | Dấu hiệu sai cấu hình |
+| Layer | Question | Misconfiguration Symptom |
 |---|---|---|
-DNS | Hostname đã trỏ vào đúng edge domain chưa? | Client vẫn tới origin, số edge request bằng 0 |
-TLS client ↔ edge | Certificate khớp hostname và chain hợp lệ? | SSL handshake error, browser cảnh báo |
-TLS edge ↔ origin | Origin có cert/Host/SNI đúng? | 502/525/526 hoặc mã lỗi SSL tương ứng từng sản phẩm |
-HTTP version | Hỗ trợ HTTP/2, HTTP/3/QUIC ở client edge? | Một mạng/thiết bị bị lỗi, có thể fallback |
-Connection reuse | Giữa edge và origin có keep-alive phù hợp? | Nhiều handshake, p95 cao |
-Compression | Gzip/Brotli theo khả năng hỗ trợ? | JS/CSS/JSON gửi bytes lớn |
-Redirect | HTTP→HTTPS, canonical host có loop không? | 301/302 vòng lặp |
-Origin path rewrite | Rule có giữ path và query cần thiết? | 404 từ origin hoặc lệch signature |
+DNS | Does hostname CNAME to the right edge domain? | Clients hit origin directly; edge request count is zero |
+TLS client ↔ edge | Does cert match hostname with valid chain? | SSL handshake errors, browser warnings |
+TLS edge ↔ origin | Does origin have valid cert/Host/SNI? | 502/525/526 or product-specific SSL errors |
+HTTP version | Are HTTP/2, HTTP/3/QUIC enabled on client edge? | Specific networks/devices fail; check fallback |
+Connection reuse | Is keep-alive tuned between edge and origin? | Excessive handshakes, high p95 |
+Compression | Are Gzip/Brotli enabled where supported? | Oversized JS/CSS/JSON payloads |
+Redirects | Any HTTP→HTTPS or canonical host loops? | 301/302 redirect loops |
+Origin path rewrite | Do rules preserve required paths and queries? | 404 from origin or broken signatures |
 
-Không mặc định bật HTTP/3 luôn tốt hơn mọi mạng. Cần đo lỗi và p95 theo ISP/browser; giữ cơ chế fallback phù hợp. Compression với dữ liệu nhạy cảm đi cùng secret trong cùng context cần đánh giá nguy cơ side-channel; không bật bừa trên mọi loại response.
+Never assume HTTP/3 is always faster on every network. Measure errors and p95 by ISP/browser and retain fallback protocols. Enabling compression on responses mixing secrets and attacker-controlled inputs requires side-channel assessment; do not enable blindly on every response.
 
-## 15. Bảo mật cache và tăng tốc động
+## 15. Securing Cache and Dynamic Acceleration
 
-Một hệ thống tối ưu nhanh nhưng tiết lộ nội dung riêng cho sai người là thất bại nghiêm trọng. Bảo mật phải được thiết kế cùng cache key và origin authentication.
+A fast system that leaks private content to the wrong user is a critical failure. Security must be designed alongside cache keys and origin authentication.
 
-### 15.1. Những rủi ro chính
+### 15.1. Primary Risks
 
-| Rủi ro | Ví dụ | Cách phòng ngừa |
+| Risk | Example | Mitigation |
 |---|---|---|
-**Shared-cache data leak** | `/api/me` của user A bị HIT với user B | Bypass shared cache, `private/no-store`, test giữa hai account |
-**Cache poisoning** | Request header/query độc hại tạo bản chung sai | Chỉ đưa biến thể hợp lệ vào key; validate Host, header và query |
-**Cache deception** | URL nhạy cảm bị diễn giải thành tài nguyên tĩnh | Rule dựa trên route và response semantics, không chỉ extension |
-**Signed URL bypass** | Cache file private mà không kiểm quyền cho mỗi lượt | Token auth tại edge hoặc cấu hình private content phù hợp |
-**Origin bypass** | Người dùng gọi trực tiếp ECS/OSS bỏ qua WAF/rate limit | Hạn chế truy cập origin từ edge theo tính năng hỗ trợ |
-**Hotlink/scraping** | Website khác nhúng ảnh công khai gây nhiều egress | Referer policy/token auth/rate limit tùy use case |
-**Purge sai phạm vi** | Purge toàn bộ tài nguyên trước sale | Phân quyền thao tác, approval, prefetch và giới hạn blast radius |
-**Stale security response** | Cache trang quyền truy cập hoặc policy cũ | Không cache response nhạy cảm; invalidation phù hợp |
+**Shared-cache data leak** | User A's `/api/me` served as HIT to User B | Bypass shared cache, `private/no-store`, test across two accounts |
+**Cache poisoning** | Malicious header/query creates poisoned shared entry | Key only validated dimensions; validate Host, headers, and queries |
+**Cache deception** | Sensitive URL interpreted as static asset | Base rules on routes and response semantics, not file extensions alone |
+**Signed URL bypass** | Private file cached without per-request auth check | Enforce token auth at edge or proper private delivery controls |
+**Origin bypass** | Attackers call ECS/OSS directly, skipping WAF/rate limits | Restrict origin access to edge sources per supported features |
+**Hotlinking/scraping** | External sites embed public images, spiking egress | Referer policy, token auth, or rate limits as fit |
+**Over-broad purge** | Purging whole site right before major sale | RBAC, approvals, selective prefetch, limit blast radius |
+**Stale security response** | Access/policy pages served from stale cache | Never cache sensitive responses; invalidate properly |
 
-### 15.2. Checklist bảo mật
+### 15.2. Security Checklist
 
-- API có `Authorization` hoặc session cookie được **bypass** theo chính sách mặc định, trừ trường hợp đã chứng minh cache an toàn.
-- Origin chỉ chấp nhận các đường truy cập dự định, với TLS, RAM/bucket policy, secret hoặc cơ chế auth phù hợp.
-- WAF/bot protection/rate limiting của ESA (nếu gói hỗ trợ) bổ sung bảo vệ, không thay thế xác thực ứng dụng.
-- Chỉ tin IP nguồn/real client IP header do edge tin cậy tạo; cấu hình trusted proxies ở Spring Boot/ALB.
-- Log đủ để truy vết request và rule, nhưng không log token URL, cookie, body nhạy cảm hoặc secret origin.
-- Có quy trình thu hồi quyền/purge khi nội dung đã công bố sai. Xóa object origin không tự xóa mọi bản edge còn fresh.
+- APIs using `Authorization` or session cookies **bypass** cache by default unless proven safe to cache.
+- Origins accept traffic only through intended channels via TLS, RAM/bucket policies, secrets, or origin authentication.
+- ESA WAF/bot protection/rate limiting (if included in plan) supplements security, never replacing application authorization.
+- Trust client IP headers only when emitted by trusted edge proxies; configure trusted proxies in Spring Boot/ALB.
+- Log enough to trace requests and rules without logging URL tokens, cookies, sensitive bodies, or origin secrets.
+- Maintain a purge/revocation workflow for mistakenly published content; deleting an OSS object does not immediately clear fresh edge copies.
 
-## 16. Đo lường hiệu năng: xác định đúng nút thắt
+## 16. Measuring Performance: Pinpointing Real Bottlenecks
 
-### 16.1. Bộ chỉ số tối thiểu
+### 16.1. Minimum Metric Set
 
-| Chỉ số | Đo ở đâu? | Ý nghĩa |
+| Metric | Where to Measure | Meaning |
 |---|---|---|
-Edge requests và bandwidth | CDN/ESA analytics | Tổng lưu lượng thực tới POP |
-Request HIT ratio | Edge cache analytics | Tỷ lệ response eligible phục vụ từ cache |
-Byte HIT ratio / origin egress | Edge + OSS/ALB | Có giảm byte từ origin hay không |
-Origin fetch count/rate | Edge/OSS | Hiệu quả cache và chi phí upstream |
-TTFB p50/p95/p99 | Browser/RUM, synthetic đa khu vực | Cảm nhận độ trễ từng loại request |
-Origin time | ALB/APM/Spring Boot | Thời gian backend phục vụ request động |
-4xx/5xx theo origin/cache status | Edge + backend | Phân biệt rule, client, application hoặc upstream |
-Cache HIT/MISS/BYPASS by path | Analytics/log | Tìm URL có cache fragmentation hoặc rủi ro cache |
-TLS/connection errors | Edge, ALB, synthetic | Vấn đề protocol/certificate |
-Cost by service | Billing/tag/budget | CDN/DCDN/ESA, OSS, ALB, transfer, logging |
+Edge requests and bandwidth | CDN/ESA analytics | Total traffic reaching POPs |
+Request HIT ratio | Edge cache analytics | Share of cache-eligible responses served from cache |
+Byte HIT ratio / origin egress | Edge + OSS/ALB | Whether origin bytes actually dropped |
+Origin fetch count/rate | Edge/OSS | Cache efficiency and upstream cost |
+TTFB p50/p95/p99 | Browser/RUM, multi-region synthetics | User-perceived latency per request type |
+Origin time | ALB/APM/Spring Boot | Backend execution time for dynamic requests |
+4xx/5xx by origin/cache status | Edge + backend | Separates rule, client, app, and upstream failures |
+Cache HIT/MISS/BYPASS by path | Analytics/logs | Spots URLs with fragmentation or cache-leak risks |
+TLS/connection errors | Edge, ALB, synthetics | Protocol/certificate problems |
+Cost by service | Billing/tags/budgets | CDN/DCDN/ESA, OSS, ALB, transfer, logging |
 
-Một số metric sản phẩm không hiển thị đúng các nhãn tùy biến. Khi cần so sánh static/dynamic, bổ sung nhóm endpoint hoặc synthetic request với URL cố định, lấy metric tại nguồn tương ứng. Đừng mặc định mọi log CDN/ESA có đủ origin processing time hoặc user identity.
+Some product metrics lack custom path labels. To compare static vs. dynamic cleanly, group endpoints or run synthetic probes on fixed URLs and read metrics at the matching source. Never assume all CDN/ESA logs include backend processing times or user identities.
 
-### 16.2. Kiểm thử thực nghiệm
+### 16.2. Empirical Testing
 
-Đo từ ít nhất hai vị trí mạng: gần origin và xa origin. So sánh trước/sau:
+Measure from at least two network locations: near the origin and far from the origin. Compare before and after:
 
-1. Download một object public lần đầu và lần thứ hai, kiểm tra HIT/MISS, response headers và thời gian.
-2. Với mỗi yêu cầu, ghi kết quả khi browser cache bật/tắt. Browser HIT có thể làm số request tới CDN bằng 0.
-3. Đo endpoint dynamic `/api/me` với người dùng khác nhau, chắc chắn không shared-cache.
-4. Đo TTFB p50/p95/p99 và tỷ lệ lỗi theo quốc gia/ISP, giữ cùng tải và thời điểm so sánh tương đối.
-5. Đọc metric origin CPU, RDS p95 và request count để phân biệt lợi ích của cache với tối ưu đường truyền.
-6. Ghi khoản tăng/giảm chi phí egress, request, log và overhead origin.
+1. Download a public object on cold and warm runs; record HIT/MISS, response headers, and timing.
+2. Record results both with browser cache enabled and disabled (browser HITs reduce CDN requests to zero).
+3. Test dynamic endpoint `/api/me` across two distinct users to confirm no shared caching.
+4. Measure TTFB p50/p95/p99 and error rates by country/ISP under comparable load and time windows.
+5. Check origin CPU, RDS p95, and request counts to separate caching benefits from network-path benefits.
+6. Track net changes in egress, request, log, and origin overhead costs.
 
-Một phép thử `curl` đơn lẻ không chứng minh p95 production; cần mẫu đủ lớn và số liệu theo nhiều khoảng thời gian.
+A single `curl` does not prove production p95; gather sufficient samples across multiple time windows.
 
-## 17. Lệnh chẩn đoán HTTP/DNS và cache
+## 17. HTTP/DNS and Cache Diagnostic Commands
 
-Các ví dụ minh họa; thay hostname bằng domain có quyền quản trị và đã được cấu hình.
+Illustrative examples; replace hostnames with configured domains you are authorized to manage.
 
 ```bash
-# Kiểm tra hostname đã CNAME tới edge hay chưa
+# Check whether hostnames CNAME to the edge
 dig CNAME static.example.com +short
 dig CNAME api.example.com +short
 
-# Xem DNS, TLS, response headers, mã trạng thái
+# Inspect DNS, TLS, response headers, and status code
 curl -I -v https://static.example.com/assets/app.a1b2c3.js
 
-# Lặp lại để kiểm tra cache behavior (không bỏ qua browser vì curl không có browser cache)
+# Repeat to inspect cache behavior (curl has no browser cache)
 curl -sS -D - -o /dev/null https://static.example.com/assets/app.a1b2c3.js
 curl -sS -D - -o /dev/null https://static.example.com/assets/app.a1b2c3.js
 
-# Kiểm tra API riêng có header chống shared caching
+# Verify private API emits anti-shared-cache headers
 curl -sS -D - -o /dev/null https://api.example.com/api/me
 
-# Đo các mốc tổng quát của một request
+# Measure cumulative timing milestones of a request
 curl -sS -o /dev/null \
   -w 'dns=%{time_namelookup} connect=%{time_connect} tls=%{time_appconnect} ttfb=%{time_starttransfer} total=%{time_total}\n' \
   https://static.example.com/assets/app.a1b2c3.js
 ```
 
-Tên header chỉ trạng thái cache khác theo CDN/ESA và cấu hình; tra tài liệu đúng sản phẩm trước khi diễn giải. Response `200` không nói lên HIT; origin cũng trả `200`. Muốn khẳng định có caching, xem metric/log của edge hoặc header được dịch vụ phát ra ở chế độ được hỗ trợ.
+Cache-status header names vary across CDN/ESA and configurations; consult the exact product documentation before interpreting. HTTP `200` alone does not prove a HIT—origins return `200` too. To verify caching, check edge metrics/logs or product-emitted cache headers.
 
-### 17.1. Bảng chẩn đoán
+### 17.1. Diagnostic Table
 
-| Triệu chứng | Nguyên nhân hay gặp | Bước kiểm tra |
+| Symptom | Common Cause | First Checks |
 |---|---|---|
-Không thấy edge traffic | CNAME chưa trỏ tới edge, DNS cache cũ, đi thẳng origin | `dig`, DNS ở client, hostname |
-HIT thấp với JS/CSS | URL có query tracking, TTL ngắn, `no-store`, object ít người dùng | Cache key, origin header, edge rule, tần suất URL |
-Người dùng thấy file cũ | Browser TTL/edge TTL chưa hết, purge chưa hoàn tất, asset bị ghi đè cùng URL | URL/version, `Cache-Control`, trạng thái purge |
-API có phản hồi dữ liệu sai user | Response nhạy cảm bị shared-cache, key bỏ auth/cookie | Dừng cache rule, purge an toàn, kiểm tra truy cập/log |
-Tăng đột biến origin traffic | Cache hết hạn đồng loạt, purge quá rộng, cấu hình bypass | MISS/EXPIRED, purge history, TTL, L1/L2 |
-Origin trả 403 cho CDN | OSS policy/token/Host header/signature hoặc quyền truy cập | Origin auth, custom domain, request host |
-502/504 ở edge | Origin không sẵn sàng, TLS/route/timeouts, lỗi mạng | Phân tách edge ↔ origin, ALB/health, SNI |
-TTFB dynamic vẫn cao | Backend chậm hoặc route từ edge chưa tối ưu | Origin processing time, trace, network p95 |
-Ảnh nhỏ nhưng transfer lớn | Chưa resize/không nén/định dạng sai | Content-Length, Content-Type, biến thể ảnh |
-Chi phí tăng dù HIT tốt | Data egress tăng, log nhiều, prefetch quá mức, billed requests | Billing theo dimension và byte-hit |
-CORS lỗi từ browser | Sai origin/method/header; edge giữ response variant không đúng | Preflight, `Access-Control-Allow-*`, cache key |
+No edge traffic observed | CNAME missing/wrong, stale DNS cache, hitting origin directly | `dig`, client DNS, hostname |
+Low HIT on JS/CSS | Tracking queries in URL, short TTL, `no-store`, low-traffic objects | Cache key, origin headers, edge rules, URL frequency |
+Users see stale files | Unexpired browser/edge TTL, incomplete purge, overwritten same URL | URL/version, `Cache-Control`, purge task status |
+API returns another user's data | Sensitive response share-cached, key omits auth/cookie | Halt cache rule, purge safely, audit access/logs |
+Origin traffic spikes | Simultaneous cache expiration, over-broad purge, bypass config | MISS/EXPIRED rate, purge history, TTL, L1/L2 |
+Origin returns 403 to CDN | OSS policy/token/Host header/signature or access permissions | Origin auth, custom domain, request Host |
+502/504 at edge | Origin down, TLS/routing/timeouts, network faults | Isolate edge ↔ origin, ALB/health, SNI |
+Dynamic TTFB stays high | Slow backend or unoptimized edge-to-origin route | Origin processing time, traces, network p95 |
+Small images transfer too many bytes | Unresized images, uncompressed, wrong format | `Content-Length`, `Content-Type`, image variants |
+Costs rise despite high HITs | Higher data egress, verbose logs, excess prefetch, billed requests | Billing breakdown by dimension and byte-hit |
+Browser CORS errors | Wrong origin/method/header; edge caching mismatched variant | Preflight, `Access-Control-Allow-*`, cache key |
 
-## 18. Chi phí: giảm origin load nhưng không tự động rẻ hơn
+## 18. Costs: Lower Origin Load Does Not Automatically Mean Lower Bills
 
-CDN/ESA tạo thêm một lớp tính phí theo loại gói, băng thông/truyền dữ liệu, requests, tính năng, rule, log hoặc bảo mật. OSS vẫn có chi phí lưu trữ, requests và origin egress theo biểu phí; ALB/ECS/RDS vẫn chạy. Tối ưu hiệu năng nên đo **tổng chi phí cho mỗi giao dịch hoặc mỗi GB phân phối thành công**, thay vì chỉ nhìn giá edge.
+CDN/ESA introduces an additional billing layer across plans, bandwidth/data transfer, requests, features, rules, logs, or security. OSS still bills storage, requests, and origin egress per schedule; ALB/ECS/RDS continue running. Optimization should measure **total cost per successful transaction or per delivered GB**, rather than staring at edge pricing alone.
 
-| Nhóm | Nguồn chi phí | Cách kiểm soát |
+| Group | Cost Drivers | Controls |
 |---|---|---|
-CDN/DCDN/ESA | Edge traffic, requests, plan/feature, route acceleration | Phân loại static/dynamic; bật đúng tính năng cần |
-OSS | Object storage, GET, origin transfer, lifecycle | HIT cao, version, lifecycle policy |
-Origin API | ALB, ECS/SAE/ACK, CPU, RDS/cache, outbound | Bypass có chọn lọc, tối ưu app và DB |
-Prefetch/purge | API task, origin fetch, request xử lý | Chỉ warm tài nguyên cần, không purge toàn site vô cớ |
-Media transform | Resize/encode ảnh, tạo nhiều biến thể | Giới hạn size/format; pre-generate nếu kinh tế |
-Security/observability | WAF, log ingest/retention, metrics, alert | Chọn feature/retention theo rủi ro |
-Network geography | Cross-region, Internet egress, origin ở xa | So sánh vị trí origin và đường truy cập |
+CDN/DCDN/ESA | Edge traffic, requests, plan/features, route acceleration | Classify static/dynamic; enable only needed features |
+OSS | Object storage, GETs, origin transfer, lifecycle | High HITs, versioning, lifecycle policies |
+Origin API | ALB, ECS/SAE/ACK, CPU, RDS/cache, outbound | Selective bypass, app and DB optimization |
+Prefetch/purge | API tasks, origin fetches, processing requests | Warm only needed assets; avoid gratuitous full-site purges |
+Media transforms | Image resizing/encoding, numerous variants | Cap sizes/formats; pre-generate if economical |
+Security/observability | WAF, log ingestion/retention, metrics, alerts | Tune features/retention to risk level |
+Network geography | Cross-region transfer, Internet egress, distant origins | Weigh origin placement against access paths |
 
-Một phép tính minh họa đơn giản:
+Simple illustrative calculation:
 
 ```text
-1,000,000 yêu cầu static cùng mức độ lớn
-80% HIT tại edge -> khoảng 800,000 request không cần quay lại tầng sau
-20% còn lại -> 200,000 request MISS/EXPIRED/BYPASS ở phạm vi đo
+1,000,000 similarly sized static requests
+80% edge HIT -> ~800,000 requests avoid hitting downstream tiers
+Remaining 20% -> ~200,000 MISS/EXPIRED/BYPASS requests in measured scope
 
-Nhưng:
-  - 80% request-hit KHÔNG có nghĩa giảm 80% byte từ origin;
-  - origin requests thực có thể khác nhờ L2, revalidation, prefetch;
-  - phí edge vẫn phát sinh cho nhiều request được phục vụ từ cache.
+However:
+  - 80% request-hit does NOT mean 80% origin byte reduction;
+  - real origin requests differ due to L2, revalidation, and prefetch;
+  - edge charges still apply to cached responses delivered to clients.
 ```
 
-Không dùng mức giá hoặc hạn mức tại một thời điểm làm hằng số. Trước khi bật production, kiểm tra **region, gói, điều khoản tính phí, khả năng hỗ trợ và mức lưu lượng dự kiến** trong Alibaba Cloud Pricing/Billing.
+Never treat point-in-time prices or quotas as constants. Before production launch, check **region, plan, billing terms, feature support, and expected traffic** in Alibaba Cloud Pricing/Billing.
 
-## 19. Quy trình rollout có thể kiểm chứng và rollback
+## 19. Verifiable Rollout and Rollback Process
 
 ```mermaid
 flowchart LR
-    INV["Kiểm kê endpoint & dữ liệu"]
-    TEST["Tạo hostname thử và rule"]
+    INV["Inventory endpoints & data"]
+    TEST["Create test hostname & rules"]
     SEC["Test privacy, TTL, auth, TLS"]
-    PERF["Đo HIT/TTFB/origin"]
-    PROMO{"Đạt mục tiêu?"}
-    PROD["Cấu hình DNS / mở traffic production"]
-    OBS["Theo dõi p95, errors, cost"]
-    RB["Bypass/purge/rollback DNS có kiểm soát"]
+    PERF["Measure HIT/TTFB/origin"]
+    PROMO{"Meets targets?"}
+    PROD["Update DNS / open prod traffic"]
+    OBS["Monitor p95, errors, cost"]
+    RB["Controlled bypass/purge/DNS rollback"]
     INV --> TEST --> SEC --> PERF --> PROMO
-    PROMO -- "Có" --> PROD --> OBS
-    PROMO -- "Chưa" --> RB
-    OBS -- "Có sự cố" --> RB
+    PROMO -- "Yes" --> PROD --> OBS
+    PROMO -- "No" --> RB
+    OBS -- "Incident" --> RB
 ```
 
-### 19.1. Các pha triển khai
+### 19.1. Deployment Phases
 
-1. **Inventory:** liệt kê URL patterns, owner, MIME type, dữ liệu public/private, origin, mục tiêu freshness.
-2. **Baseline:** lưu p95, hit ratio hiện có, origin load, lỗi và chi phí ở từng đường.
-3. **Static first:** triển khai một hostname thử cho OSS public assets, TTL/hash và cache key; xem header và log.
-4. **Dynamic rules:** chỉ bật route optimization cho API đã phân loại; mặc định bypass dữ liệu riêng. Test ít nhất hai tài khoản/role khác nhau.
-5. **Traffic promotion:** thay CNAME/DNS theo change window; theo dõi client resolver TTL và khả năng truy cập origin.
-6. **Observe:** chia nhỏ metric theo cache HIT/MISS, loại request, geography, IP version, lỗi, byte-hit và origin time.
-7. **Rollback:** giảm/disable rule lỗi, bypass cache cho endpoint ảnh hưởng, purge đúng URL nếu đã lưu sai nội dung, đưa DNS về cấu hình cũ khi cần.
+1. **Inventory:** list URL patterns, owners, MIME types, public/private status, origins, and freshness targets.
+2. **Baseline:** capture current p95, hit ratios, origin load, errors, and per-path costs.
+3. **Static first:** deploy a test hostname for OSS public assets with TTL/hash and cache keys; inspect headers and logs.
+4. **Dynamic rules:** enable route optimization only on classified APIs; bypass private data by default. Test with at least two distinct accounts/roles.
+5. **Traffic promotion:** cut over CNAME/DNS during a change window; monitor client resolver TTLs and origin reachability.
+6. **Observe:** segment metrics by cache HIT/MISS, request type, geography, IP version, errors, byte-hit, and origin time.
+7. **Rollback:** disable/narrow broken rules, bypass caching on affected endpoints, purge exact URLs if bad content was stored, and revert DNS if necessary.
 
-Với sự cố lộ dữ liệu qua shared cache, phải thực hiện **incident response**: vô hiệu hóa rule, hạn chế phát thêm nội dung, purge phù hợp, đánh giá log và quyền truy cập, thông báo theo quy trình tổ chức. Rollback DNS một mình không đủ để xử lý bản sao đã bị cache ở browser/edge hoặc hậu quả lộ dữ liệu.
+If a shared cache leaks private data, execute **incident response**: disable the rule, block further exposure, purge affected URLs, audit logs and access records, and follow organizational notification protocols. DNS rollback alone does not clean copies already cached in browsers/edge or address exposed data.
 
-## 20. Bài thực hành: tối ưu website bán hàng dùng OSS và Spring Boot
+## 20. Lab: Optimizing an E-Commerce Site Using OSS and Spring Boot
 
-### 20.1. Đề bài
+### 20.1. Problem Statement
 
-Ứng dụng có:
+The application includes:
 
-- `/assets/*`: JS/CSS build có hash, lưu trong OSS.
-- `/images/products/*`: ảnh có version, tải nhiều.
-- `/api/catalog/public`: danh mục chung cho mọi người, cập nhật vài phút một lần.
-- `/api/me` và `/api/orders/*`: dữ liệu riêng, yêu cầu xác thực.
-- `/api/checkout`: tạo đơn hàng theo POST, cần tính đúng giao dịch.
-- Backend Spring Boot chạy sau ALB, lưu dữ liệu tại RDS.
+- `/assets/*`: hashed JS/CSS builds stored in OSS.
+- `/images/products/*`: versioned, heavily requested product images.
+- `/api/catalog/public`: shared catalog for all users, updated every few minutes.
+- `/api/me` and `/api/orders/*`: private authenticated user data.
+- `/api/checkout`: order creation via POST requiring transactional accuracy.
+- Spring Boot backend behind ALB, storing data in RDS.
 
-**Mục tiêu giả định:** giảm ít nhất 50% lượt fetch static về origin trong thời gian đo; không phục vụ nội dung riêng từ shared cache; kiểm chứng p95 TTFB tốt hơn cho client ở xa origin mà không tăng tỷ lệ lỗi. Đây là mục tiêu bài tập, không phải cam kết sản phẩm Alibaba Cloud.
+**Hypothetical targets:** cut static origin fetches by at least 50% during the test window; serve zero private responses from shared caches; verify improved p95 TTFB for distant clients without raising error rates. These are exercise goals, not Alibaba Cloud product guarantees.
 
-### 20.2. Thiết kế mục tiêu
+### 20.2. Target Design
 
-| Nhóm URL | Origin | Policy dự kiến | Kiểm thử bắt buộc |
+| URL Group | Origin | Intended Policy | Mandatory Verification |
 |---|---|---|---|
-`/assets/*` | OSS | TTL dài, file có hash, `immutable` | Update asset tạo URL mới, client cũ vẫn lấy được bản cũ |
-`/images/products/*` | OSS | TTL dài theo version, biến thể ảnh có key đúng | Không lẫn ảnh kích cỡ/format |
-`/api/catalog/public` | ALB → Spring Boot | Shared cache TTL ngắn nếu nghiệp vụ cho phép | Cập nhật catalogue rồi đo thời gian nhìn thấy bản mới |
-`/api/me` | ALB → Spring Boot | Bypass edge cache, `private/no-store` | Hai tài khoản không bao giờ nhìn thấy dữ liệu của nhau |
-`/api/orders/*` | ALB → Spring Boot | Bypass edge cache | Auth/authorization từng đơn |
-`/api/checkout` | ALB → Spring Boot | Bypass cache, xử lý POST theo nghiệp vụ | Idempotency, không nhân đôi đơn hàng |
+`/assets/*` | OSS | Long TTL, hashed files, `immutable` | New builds yield new URLs; old clients still load old assets |
+`/images/products/*` | OSS | Long TTL by version, keyed variants | Never mixes image sizes or formats |
+`/api/catalog/public` | ALB → Spring Boot | Short shared cache TTL if business allows | Update catalog and measure visibility delay |
+`/api/me` | ALB → Spring Boot | Bypass edge cache, `private/no-store` | Two accounts never see each other's data |
+`/api/orders/*` | ALB → Spring Boot | Bypass edge cache | Per-order auth/authorization |
+`/api/checkout` | ALB → Spring Boot | Bypass cache, process POST per business logic | Idempotency, zero duplicate orders |
 
-### 20.3. Các bước thực hiện
+### 20.3. Execution Steps
 
-1. Tạo môi trường dev/test với OSS bucket chứa asset giả lập và Spring Boot API có dữ liệu mẫu; không dùng dữ liệu khách hàng thật.
-2. Cấu hình CDN hoặc ESA cho static domain; xác định origin OSS, DNS, HTTPS, rule TTL/cache key và quyền truy cập.
-3. Gọi asset từ hai mạng/địa điểm; ghi `HIT/MISS`, TTFB, Content-Length, origin request count.
-4. Upload JS có hash mới, cập nhật manifest và kiểm tra trang dùng file mới; thử purge đúng một URL cùng tên thay đổi.
-5. Cấu hình DCDN/ESA dynamic acceleration cho API domain nếu gói/vùng hỗ trợ; thêm bypass rule cho `/api/me`, `/api/orders/*` và checkout.
-6. Đăng nhập giả lập bằng hai tài khoản test; lặp request theo hai session, xác nhận không có shared-cache HIT và không lộ dữ liệu.
-7. Đo p95 TTFB endpoint dynamic và thời gian xử lý backend bằng APM; phân biệt lợi ích đường truyền và lợi ích giảm tải.
-8. Thử origin mất kết nối, 403 OSS do quyền và cache hết hạn; quan sát status/alert thay vì chỉ nhìn response HTTP.
-9. Tính request hit ratio, byte hit ratio, origin fetch reduction và các nhóm chi phí có thay đổi.
-10. Ghi cấu hình rule, kiểm tra rollback, dọn tài nguyên thử và bàn giao kết quả.
+1. Provision a dev/test environment with an OSS bucket holding dummy assets and a Spring Boot API with sample data; never use real customer data.
+2. Configure CDN or ESA for the static domain: OSS origin, DNS, HTTPS, TTL/cache-key rules, and access controls.
+3. Request assets from two networks/locations; record `HIT/MISS`, TTFB, `Content-Length`, and origin request counts.
+4. Upload a new hashed JS file, update the manifest, and verify the page loads the new file; test purging one updated same-name URL.
+5. Configure DCDN/ESA dynamic acceleration for the API domain if plan/region supports; add bypass rules for `/api/me`, `/api/orders/*`, and checkout.
+6. Log in with two test accounts; repeat requests across both sessions and verify zero shared-cache HITs and zero leakage.
+7. Measure dynamic endpoint p95 TTFB alongside backend execution time via APM to separate transit gains from origin offload.
+8. Simulate origin disconnect, 403 OSS permission failure, and cache expiry; inspect status metrics/alerts rather than HTTP responses alone.
+9. Compute request hit ratio, byte hit ratio, origin fetch reduction, and altered cost lines.
+10. Document rule configurations, verify rollback, tear down lab resources, and submit results.
 
-### 20.4. Rubric đánh giá
+### 20.4. Evaluation Rubric
 
-| Hạng mục | Đạt khi |
+| Criterion | Passing Standard |
 |---|---|
-Phân loại | Static public, dynamic public và user-private tách rõ |
-Cache key | URL/locale/biến thể ảnh phân biệt đúng, không bỏ qua yếu tố thay đổi response |
-Freshness | Có TTL, version/purge đúng với mức chấp nhận stale |
-Bảo mật | API riêng và giao dịch bypass shared cache, origin access kiểm soát |
-Tăng tốc động | Có thử nghiệm p95 từ xa, không đánh đồng edge cache với dynamic routing |
-Độ tin cậy | Có alert origin error/TTFB/HIT và phương án rollback |
-Hiệu quả | Có số đo origin reduction, traffic bytes và chi phí |
-Vận hành | Có owner, runbook purge/prefetch và bộ test hồi quy |
+Classification | Public static, public dynamic, and user-private cleanly separated |
+Cache key | URL/locale/image variants distinguished accurately; response-altering inputs never dropped |
+Freshness | TTLs and versioning/purging match staleness tolerance |
+Security | Private APIs and transactions bypass shared cache; origin access controlled |
+Dynamic acceleration | Remote p95 tested; edge caching never conflated with dynamic routing |
+Reliability | Origin error/TTFB/HIT alerts and rollback plan present |
+Efficiency | Origin reduction, traffic bytes, and costs measured |
+Operations | Owners, purge/prefetch runbooks, and regression test suite defined |
 
-## 21. Những nhầm lẫn thường gặp
+## 21. Common Misconceptions
 
-| Nhận định vội vàng | Cách hiểu đúng |
+| Hasty Assumption | Accurate Understanding |
 |---|---|
-“Tất cả GET đều có thể cache.” | GET có thể trả dữ liệu cá nhân hoặc thay đổi nhanh, phải kiểm tra auth và tính chia sẻ. |
-“Không cache dynamic nghĩa là không thể tăng tốc dynamic.” | Dynamic acceleration tối ưu tuyến/truyền về origin mà không cần shared caching. |
-“CDN giúp truy vấn DB nhanh hơn.” | CDN cache giúp giảm request; phần DB/app chậm vẫn cần xử lý ở origin. |
-“`no-cache` và `no-store` giống nhau.” | `no-cache` yêu cầu revalidate; `no-store` cấm lưu response ở cache tuân thủ. |
-“TTL càng dài càng tốt.” | TTL dài với URL không version có thể phát bản cũ; phải xét freshness. |
-“Prefetch đảm bảo mọi edge POP đều HIT ngay.” | CDN prefetch có thể chủ yếu điền cache tầng L2, tùy hành vi sản phẩm. |
-“Purge xong thì browser không thể còn file cũ.” | Browser cache, service worker và DNS có vòng đời riêng. |
-“Bỏ mọi query khỏi cache key giúp tăng HIT không có rủi ro.” | Query có thể quyết định locale, kích thước ảnh, giá hoặc token. |
-“Header `Vary` tự bảo đảm edge key an toàn.” | Cần kiểm tra cache-key behavior của dịch vụ, không phụ thuộc suy đoán. |
-“DCDN/ESA sẽ cache hoặc tăng tốc mọi protocol giống nhau.” | Khả năng HTTP/WebSocket/gRPC/TCP/UDP phụ thuộc gói/tính năng. |
-“Origin OSS public-read là bắt buộc.” | Đánh giá cơ chế private origin access phù hợp để hạn chế bypass. |
-“Edge HIT cao thì phí chắc chắn giảm.” | Phí edge, byte traffic, request, log và origin vẫn cần được tính đầy đủ. |
-“HTTP 200 chứng minh response đến từ POP cache.” | Cần cache status hoặc analytics để phân biệt HIT/MISS. |
-“Chỉ cần rollback DNS khi cache lộ dữ liệu.” | Còn phải vô hiệu hóa rule, purge, điều tra và xử lý sự cố bảo mật. |
+"All GET requests can be cached." | GETs can return personal data or rapidly changing state; verify auth and shareability |
+"Not caching dynamic content means dynamic traffic cannot be accelerated." | Dynamic acceleration optimizes routes/transport to origin without shared caching |
+"CDN makes database queries faster." | CDN caching reduces request count; slow DB/app paths still require origin optimization |
+"`no-cache` and `no-store` are the same." | `no-cache` forces revalidation; `no-store` forbids compliant caches from storing responses |
+"Longer TTLs are always better." | Long TTLs on unversioned URLs serve stale content; weigh freshness |
+"Prefetch guarantees instant HITs on every edge POP." | CDN prefetch may populate primarily L2 caches depending on product behavior |
+"Purging guarantees browsers drop old files." | Browser caches, service workers, and DNS have independent lifecycles |
+"Dropping all query strings boosts HITs with zero risk." | Queries can determine locale, image size, pricing, or auth tokens |
+"`Vary` automatically guarantees safe edge keys." | Always verify the service's actual cache-key behavior instead of guessing |
+"DCDN/ESA caches or accelerates all protocols identically." | HTTP/WebSocket/gRPC/TCP/UDP support varies by plan and feature |
+"Public-read OSS origins are mandatory." | Evaluate supported private origin access mechanisms to prevent bypass |
+"High edge HITs always lower bills." | Edge fees, delivered bytes, requests, logs, and origin charges must all be totaled |
+"HTTP 200 proves the response came from POP cache." | Check cache status headers or analytics to separate HIT from MISS |
+"DNS rollback alone fixes a cache data leak." | You must also disable rules, purge caches, audit exposure, and run incident response |
 
-## 22. Câu hỏi ôn tập
+## 22. Review Questions
 
-1. Phân biệt static, dynamic public và dynamic private bằng ví dụ từ một ứng dụng bán hàng.
-2. Vì sao CDN thường có hiệu quả rõ với ảnh/CSS/JS, trong khi DCDN/ESA có thể cải thiện request động không cache được?
-3. Cache HIT ratio và byte-hit ratio khác nhau như thế nào? Vì sao chúng có thể cho kết quả trái ngược?
-4. `Cache-Control: no-cache`, `no-store`, `private` và `s-maxage` có ý nghĩa gì?
-5. Một sản phẩm có ảnh `?width=320` và `?width=1280`. Cache key nào là an toàn?
-6. Vì sao assets có hash cho phép TTL dài và làm giảm nhu cầu purge khi deploy?
-7. Một endpoint `GET /api/me` có thể được shared-cache nếu chỉ thêm `Authorization` vào cache key không? Cần cân nhắc gì?
-8. Những yếu tố nào khiến p95 TTFB API động tăng ngay cả khi bật dynamic acceleration?
-9. Khi static HIT giảm đột ngột, bạn kiểm tra DNS, query, origin headers, TTL và purge theo thứ tự nào?
-10. Để bảo vệ OSS origin phía sau CDN, cần kiểm tra quyền nào và nguy cơ origin bypass ra sao?
-11. Nếu cache nhầm thông tin giỏ hàng của hai user, bạn cần xử lý kỹ thuật và ứng cứu như thế nào?
-12. Hãy đề xuất bộ metric và nhóm chi phí để chứng minh việc tối ưu đang có lợi.
+1. Contrast static, public dynamic, and private dynamic content using examples from an e-commerce app.
+2. Why does CDN excel for images/CSS/JS while DCDN/ESA can improve uncacheable dynamic requests?
+3. How do cache HIT ratio and byte-hit ratio differ? Why can they point in opposite directions?
+4. What do `Cache-Control: no-cache`, `no-store`, `private`, and `s-maxage` mean?
+5. A product has images `?width=320` and `?width=1280`. What cache key is safe?
+6. Why do hashed assets permit long TTLs and cut purge frequency during deployments?
+7. Can `GET /api/me` be safely share-cached simply by adding `Authorization` to the cache key? What must be weighed?
+8. What factors keep dynamic API p95 TTFB high even with dynamic acceleration enabled?
+9. When static HITs drop abruptly, in what order do you inspect DNS, queries, origin headers, TTL, and purges?
+10. To protect an OSS origin behind CDN, what permissions and origin-bypass risks must you inspect?
+11. If two users' shopping carts get cross-cached, what technical and incident-response actions are required?
+12. Propose a set of metrics and cost lines to prove an optimization is net beneficial.
 
-## 23. Tài liệu tham khảo và giới hạn áp dụng
+## 23. References and Applicability Limits
 
-Các nguồn Alibaba Cloud dưới đây được dùng để kiểm tra nguyên tắc và cơ chế đang được tài liệu hóa. Trước khi chạy production, đối chiếu lại **gói sản phẩm, region, domain, protocol, khả năng tính năng và biểu phí**:
+The Alibaba Cloud resources below document the principles and mechanisms discussed here. Before production deployment, verify your **product plan, region, domain, protocols, feature support, and pricing schedule**:
 
 - [CDN — Cache overview](https://www.alibabacloud.com/help/en/cdn/user-guide/what-is-caching)
 - [CDN — Configure cache expiration time](https://www.alibabacloud.com/help/en/cdn/user-guide/configure-the-cdn-cache-expiration-time)
@@ -744,6 +744,6 @@ Các nguồn Alibaba Cloud dưới đây được dùng để kiểm tra nguyên
 - [ESA — Cache rules](https://www.alibabacloud.com/help/en/edge-security-acceleration/esa/user-guide/cache-rules/)
 - [ESA — Configure rules](https://www.alibabacloud.com/help/en/edge-security-acceleration/esa/user-guide/use-rules/)
 
-**Thời điểm đối chiếu:** tháng 11/2026. Các giá trị TTL trong ví dụ là quyết định thiết kế giả định, không phải mặc định hoặc SLA của Alibaba Cloud.
+**Reference date:** November 2026. TTL values in examples are hypothetical design choices, not Alibaba Cloud defaults or SLAs.
 
-Một kiến trúc phân phối nội dung hiệu quả bắt đầu bằng việc hiểu **dữ liệu nào thực sự dùng chung được**. Từ đó, cache tĩnh tại POP với key/TTL và version phù hợp; tối ưu tuyến kết nối cho request động cần về origin; bảo vệ response cá nhân hóa; rồi đo liên tục độ trễ, HIT, tải origin, lỗi và chi phí. Cùng một website có thể dùng nhiều cơ chế tăng tốc, nhưng mỗi cơ chế phải phục vụ đúng đặc tính của nội dung và yêu cầu nghiệp vụ.
+An effective content delivery architecture begins by understanding **which data is genuinely shareable**. From there, cache static assets at POPs with accurate keys, TTLs, and versioning; optimize connection paths for origin-bound dynamic requests; safeguard personalized responses; and continuously measure latency, HITs, origin load, errors, and costs. A single website can combine multiple acceleration mechanisms, provided each matches the nature of its content and business rules.

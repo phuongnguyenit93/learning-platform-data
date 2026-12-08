@@ -1,58 +1,58 @@
-# Tác vụ kéo dài sau khi bên tiêu thụ hủy đăng ký
+# Long-Running Tasks After the Consumer Unsubscribes
 
-Trong một ứng dụng reactive, subscriber có thể hủy subscription trước khi công việc hoàn tất. Người dùng đóng trang, client HTTP ngắt kết nối, timeout xảy ra hoặc một component dừng hoạt động đều có thể khiến downstream không còn nhận kết quả. Tuy nhiên, một tác vụ đã bắt đầu có thể vẫn tiếp tục chạy: thư viện bên ngoài không hỗ trợ hủy, một lời gọi blocking chưa dừng, hoặc công việc đã được chuyển sang một subscription độc lập.
+In a reactive application, a subscriber may cancel a subscription before work finishes. A user closing a page, an HTTP client disconnecting, a timeout occurring, or a component stopping can all cause downstream to stop receiving results. However, a task that has already started may keep running: an external library may not support cancellation, a blocking call has not stopped, or work was handed off to an independent subscription.
 
-Đây là vấn đề về quyền sở hữu và vòng đời tài nguyên. Cần phân biệt công việc chỉ có ý nghĩa khi subscriber còn chờ kết quả với công việc nghiệp vụ phải tiếp tục dù người gọi đã rời đi. Reactive Streams cung cấp cancellation để yêu cầu dừng một subscription; nó không bảo đảm đảo ngược side effect đã xảy ra hoặc tự động biến một request thành job nền bền vững.
+This is a question of resource ownership and lifecycle. You must distinguish work that is meaningful only while the subscriber is waiting for a response from business work that must continue even after the caller has departed. Reactive Streams provides cancellation to request stopping a subscription; it does not guarantee reversing already-occurred side effects or automatically turning a request into a durable background job.
 
-## 1. Hủy subscription có nghĩa gì?
+## 1. What Does Cancelling a Subscription Mean?
 
-Khi subscriber gọi Subscription.cancel() hoặc mã Reactor gọi Disposable.dispose(), nó yêu cầu publisher ngừng phát tín hiệu cho subscription đó. Đây là tín hiệu điều khiển từ downstream về upstream.
+When a subscriber calls Subscription.cancel() or Reactor code calls Disposable.dispose(), it asks the publisher to stop emitting signals for that subscription. This is a control signal flowing from downstream to upstream.
 
-Cancellation có một số đặc điểm quan trọng:
+Cancellation has several important characteristics:
 
-- Publisher và các operator cần tôn trọng yêu cầu hủy, ngừng phát tín hiệu tiếp theo và giải phóng tài nguyên theo khả năng của chúng.
-- Cancellation không phải onComplete hay onError; subscriber không nhận một tín hiệu terminal mới chỉ để xác nhận đã hủy.
-- Hủy subscription không hoàn tác dữ liệu đã ghi, giao dịch đã commit, thông điệp đã gửi hoặc side effect đã hoàn tất.
-- Việc dừng tác vụ đang chạy phụ thuộc nguồn dữ liệu, scheduler, driver và thư viện được gọi có hợp tác với cancellation hay không.
-- Cancellation có thể đến trong lúc một callback hoặc thao tác đang thực thi. Không nên giả định mọi công việc dừng ngay tại đúng thời điểm gọi cancel().
+- Publishers and operators must honor the cancellation request, stop emitting further signals, and release resources to the best of their ability.
+- Cancellation is not onComplete or onError; the subscriber does not receive a new terminal signal solely to confirm cancellation.
+- Cancelling a subscription does not undo data already written, transactions already committed, messages already sent, or completed side effects.
+- Whether running work stops depends on whether the data source, scheduler, driver, and invoked library cooperate with cancellation.
+- Cancellation may arrive while a callback or operation is actively executing. Do not assume all work stops at the exact instant cancel() is called.
 
-Ví dụ, một Mono gọi dịch vụ mạng có thể truyền cancellation đến HTTP client. Nếu client hỗ trợ hủy request, kết nối hoặc thao tác đọc có thể được dừng. Nhưng nếu server từ xa đã xử lý yêu cầu và commit thay đổi, hủy kết nối không làm server tự rollback.
+For example, a Mono calling a network service may propagate cancellation to the HTTP client. If the client supports request cancellation, the connection or read operation can be aborted. However, if the remote server has already processed the request and committed changes, dropping the connection does not cause the server to roll back automatically.
 
-Vì vậy, câu hỏi đầu tiên khi thiết kế một tác vụ dài là: ai sở hữu công việc, và điều kiện nào kết thúc vòng đời của nó?
+Therefore, the first question when designing a long-running task is: who owns the work, and what condition ends its lifecycle?
 
-## 2. Vì sao công việc vẫn có thể chạy sau khi subscriber hủy?
+## 2. Why Can Work Still Keep Running After a Subscriber Cancels?
 
-Có một số tình huống thường gặp:
+Several common situations occur:
 
-1. **API blocking không hợp tác:** một hàm đồng bộ đang chờ thư viện hoặc hệ điều hành. Hủy subscription không nhất thiết làm lời gọi đó dừng ngay.
-2. **Side effect đã được gửi đi:** request đã đến dịch vụ khác, message broker hoặc database. Subscriber chỉ ngừng chờ kết quả; thao tác ở phía xa có thể vẫn tiếp tục.
-3. **Subscription độc lập:** ứng dụng gọi subscribe() bên trong một service rồi trả về publisher khác. Subscription tự tạo không còn được quản lý bởi subscriber HTTP ban đầu.
-4. **Công việc đã được bàn giao:** một queue, worker hoặc scheduler ứng dụng đã nhận job. Công việc lúc này thuộc vòng đời của worker hoặc hệ thống job.
-5. **Tài nguyên có quá trình đóng riêng:** việc hủy yêu cầu cleanup, nhưng đóng kết nối hoặc giải phóng tài nguyên có thể cần thời gian bất đồng bộ.
+1. **Uncooperative blocking API:** a synchronous function is waiting on a library or OS call. Cancelling the subscription does not necessarily stop that call immediately.
+2. **Side effects already dispatched:** a request has reached another service, message broker, or database. The subscriber merely stops waiting for the response; the remote operation may continue.
+3. **Detached subscription:** the application calls subscribe() inside a service and returns a different publisher. The manually created subscription is no longer managed by the original HTTP subscriber.
+4. **Work handed off:** a queue, worker, or application scheduler has accepted the job. The work now belongs to the lifecycle of the worker or job system.
+5. **Resources with their own closing process:** cancellation requests cleanup, but closing a connection or releasing a resource may take asynchronous time.
 
-Không phải mọi trường hợp tiếp tục chạy đều là lỗi. Một báo cáo lớn có thể cần tiếp tục sau khi trình duyệt đóng, nhưng một truy vấn gợi ý chỉ phục vụ response hiện tại thường nên dừng khi response không còn cần thiết. Hành vi đúng phụ thuộc ý nghĩa nghiệp vụ và chủ sở hữu của công việc.
+Not every case of continuing execution is a bug. A large report may need to finish even after the browser closes, whereas an autocomplete query serving only the current response should usually stop once that response is no longer needed. Correct behavior depends on business semantics and work ownership.
 
-## 3. Phân biệt tác vụ gắn với request và tác vụ nền
+## 3. Distinguishing Request-Scoped Tasks from Background Tasks
 
-Hai loại công việc này có vòng đời khác nhau:
+These two types of work have different lifecycles:
 
-| Đặc điểm | Tác vụ gắn với request | Tác vụ nền |
+| Characteristic | Request-scoped task | Background task |
 |---|---|---|
-| Chủ sở hữu | Subscription của request | Application service, job worker hoặc hệ thống hàng đợi |
-| Khi client ngắt kết nối | Thường nên hủy nếu kết quả không còn cần thiết | Thông thường tiếp tục theo chính sách job |
-| Cách báo kết quả | HTTP response hoặc stream đang mở | Job ID, trạng thái, thông báo hoặc kết quả lưu trữ |
-| Vòng đời | Ngắn, gắn với request/deadline | Có thể kéo dài qua nhiều request hoặc lần khởi động |
-| Phục hồi sau process crash | Không mặc định có | Cần lưu trạng thái và cơ chế tiếp tục/retry |
+| Owner | The request's subscription | Application service, job worker, or queue system |
+| When client disconnects | Usually should cancel if results are no longer needed | Typically continues per job policy |
+| How results are reported | Open HTTP response or stream | Job ID, status, notification, or stored result |
+| Lifecycle | Short, tied to request/deadline | May span multiple requests or restarts |
+| Recovery after process crash | Not provided by default | Requires persisted state and resume/retry mechanisms |
 
-Một tác vụ chỉ cần tồn tại trong lúc request còn hoạt động nên nằm trong cùng publisher chain. Khi subscriber hủy, cancellation được truyền ngược qua các operator đến nguồn.
+A task that only needs to exist while the request is active should remain in the same publisher chain. When the subscriber cancels, cancellation propagates back through the operators to the source.
 
-Một tác vụ phải sống lâu hơn request cần có chủ sở hữu khác. Thường đó là job được lưu bền vững, đưa vào queue và xử lý bởi worker. Không nên dựa vào một subscription nằm trong bộ nhớ của controller để đại diện cho một công việc nghiệp vụ dài hạn.
+A task that must outlive the request needs a different owner. Typically this is a durably persisted job placed into a queue and processed by a worker. Do not rely on an in-memory subscription inside a controller to represent a long-lived business task.
 
-## 4. Không tách subscription nền bằng subscribe() tùy tiện
+## 4. Do Not Detach Background Subscriptions with Arbitrary subscribe() Calls
 
-Một lỗi thiết kế phổ biến là gọi subscribe() bên trong service để khởi chạy tác vụ, sau đó trả về Mono báo thành công ngay:
+A common design mistake is calling subscribe() inside a service to launch work and immediately returning a Mono reporting success:
 
-    // Cách làm dễ mất quyền kiểm soát vòng đời.
+    // Pattern that easily loses lifecycle control.
     Mono<JobAccepted> submit(ReportCommand command) {
         reportService.generate(command)
             .subscribe(
@@ -63,21 +63,21 @@ Một lỗi thiết kế phổ biến là gọi subscribe() bên trong service �
         return Mono.just(new JobAccepted("accepted"));
     }
 
-Đoạn mã trên tạo hai luồng điều khiển độc lập. Subscription do subscribe() tạo không tự động bị hủy khi subscriber của submit() ngắt kết nối. Nó cũng không cung cấp cơ chế bền vững nếu process dừng, không có trạng thái job đáng tin cậy và khó phối hợp retry hoặc shutdown.
+This code creates two independent control flows. The subscription created by subscribe() is not automatically cancelled when submit()'s subscriber disconnects. It also provides no durability if the process stops, no reliable job state, and makes coordinating retries or shutdown difficult.
 
-Nếu công việc phải thuộc về request, hãy trả publisher và để framework quản lý subscription:
+If the work must belong to the request, return the publisher and let the framework manage the subscription:
 
     Mono<Report> generateForRequest(ReportCommand command) {
         return reportService.generate(command);
     }
 
-Nếu công việc phải tiếp tục sau request, hãy bàn giao nó cho một thành phần sở hữu job. Việc bàn giao cần được ghi nhận rõ ràng trước khi trả lời caller.
+If the work must continue after the request, hand it off to a component that owns jobs. That handoff must be durably recorded before replying to the caller.
 
-## 5. Mô hình job nền có trạng thái bền vững
+## 5. Durable-State Background Job Model
 
-Một API khởi chạy tác vụ dài thường không giữ HTTP response mở đến khi công việc hoàn tất. Thay vào đó, API ghi nhận yêu cầu, tạo job ID và trả về trạng thái đã tiếp nhận. Worker xử lý job độc lập với subscription của request.
+An API starting a long-running task typically does not keep the HTTP response open until the work completes. Instead, the API records the request, creates a job ID, and returns an accepted status. A worker processes the job independently of the request subscription.
 
-Một luồng điển hình:
+A typical flow:
 
     HTTP client
         |
@@ -97,25 +97,25 @@ Một luồng điển hình:
         v
     Result store
 
-API có thể trả 202 Accepted cùng job ID. Client dùng một request khác để truy vấn trạng thái hoặc lấy kết quả. Nếu client ngắt kết nối sau khi job đã được commit, job vẫn thuộc về hệ thống nền.
+The API can return 202 Accepted with the job ID. The client uses another request to poll status or retrieve results. If the client disconnects after the job has been committed, the job still belongs to the background system.
 
-Các trạng thái thường dùng:
+Common statuses:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| ACCEPTED | Yêu cầu hợp lệ đã được ghi nhận |
-| QUEUED | Job đang chờ worker |
-| RUNNING | Worker đang xử lý |
-| SUCCEEDED | Công việc hoàn tất |
-| FAILED | Công việc thất bại |
-| CANCEL_REQUESTED | Người dùng hoặc quản trị viên yêu cầu dừng job |
-| CANCELLED | Worker đã dừng job và ghi nhận trạng thái hủy |
+| ACCEPTED | Valid request has been recorded |
+| QUEUED | Job is waiting for a worker |
+| RUNNING | Worker is processing |
+| SUCCEEDED | Work completed |
+| FAILED | Work failed |
+| CANCEL_REQUESTED | User or administrator requested stopping the job |
+| CANCELLED | Worker stopped the job and recorded cancelled status |
 
-Không nên đánh dấu CANCELLED chỉ vì HTTP client đóng kết nối. Client disconnect và lệnh hủy job là hai sự kiện khác nhau.
+Do not mark a job CANCELLED merely because the HTTP client closed its connection. Client disconnect and a job cancellation command are two distinct events.
 
-### 5.1. Ghi nhận job trước khi xác nhận
+### 5.1. Recording the Job Before Confirming
 
-Ví dụ dưới đây minh họa việc tạo job và ghi thông điệp outbox:
+The example below illustrates creating a job and appending an outbox message:
 
     Mono<JobAccepted> submit(ReportCommand command) {
         return jobRepository.insert(Job.accepted(command))
@@ -126,15 +126,15 @@ Ví dụ dưới đây minh họa việc tạo job và ghi thông điệp outbox
             );
     }
 
-Trong production, việc lưu job và outbox message cần nằm trong cùng một transaction để tránh hai tình huống: job đã lưu nhưng không có message đánh thức worker, hoặc message đã gửi nhưng job chưa được commit. Với Spring reactive transaction, có thể dùng transaction manager và TransactionalOperator phù hợp với reactive data access.
+In production, saving the job and the outbox message must occur within the same transaction to avoid two failure modes: the job is saved with no message to wake a worker, or the message is sent while the job has not committed. With Spring reactive transactions, use the transaction manager and TransactionalOperator appropriate for reactive data access.
 
-Nếu HTTP request bị hủy trước khi transaction commit, caller có thể không biết job đã được tiếp nhận hay chưa. Dùng idempotency key để client gửi lại an toàn và truy vấn cùng một job thay vì tạo nhiều job trùng nhau.
+If the HTTP request is cancelled before the transaction commits, the caller may not know whether the job was accepted. Use an idempotency key so the client can safely retry and look up the same job rather than creating duplicate jobs.
 
-## 6. Worker sở hữu vòng đời của tác vụ
+## 6. The Worker Owns the Task Lifecycle
 
-Khi worker nhận job, subscription của worker đại diện cho quá trình thực thi. Vòng đời này không phụ thuộc vào HTTP subscription đã tạo job.
+When a worker picks up a job, the worker's subscription represents the execution lifecycle. This lifecycle does not depend on the HTTP subscription that created the job.
 
-Ví dụ cấu trúc xử lý:
+Example processing structure:
 
     Mono<Void> execute(ReportJob job) {
         return jobRepository.markRunning(job.id())
@@ -150,17 +150,17 @@ Ví dụ cấu trúc xử lý:
             );
     }
 
-Đây là khung minh họa. Worker thực tế còn cần lease hoặc lock để tránh hai worker cùng chạy một job, checkpoint để tiếp tục sau lỗi, retry có giới hạn và xử lý trường hợp process dừng giữa chừng.
+This is an illustrative skeleton. A production worker also needs a lease or lock to prevent two workers from running the same job, checkpoints to resume after failures, bounded retries, and handling for mid-execution process termination.
 
-Nếu worker subscription bị hủy do shutdown hoặc mất quyền sở hữu lease, chuỗi có thể kết thúc bằng cancellation chứ không đi vào onErrorResume. Job không nên bị đánh dấu thành công. Hệ thống cần lưu tiến độ ở các điểm an toàn và cho phép lease hết hạn để worker khác tiếp nhận lại.
+If the worker subscription is cancelled due to shutdown or loss of lease ownership, the chain may terminate via cancellation rather than entering onErrorResume. The job must not be marked succeeded. The system should persist progress at safe checkpoints and allow leases to expire so another worker can take over.
 
-## 7. Hủy job theo yêu cầu nghiệp vụ
+## 7. Cancelling Jobs by Business Request
 
-Người dùng có thể muốn hủy một job đã khởi chạy. Đây là một lệnh nghiệp vụ riêng, ví dụ DELETE /jobs/{id} hoặc POST /jobs/{id}/cancel. API cập nhật trạng thái thành CANCEL_REQUESTED; worker quan sát trạng thái đó và dừng ở điểm an toàn.
+A user may want to cancel a launched job. This is a separate business command, such as DELETE /jobs/{id} or POST /jobs/{id}/cancel. The API updates the status to CANCEL_REQUESTED; the worker observes that status and stops at a safe point.
 
-Không nên dùng việc client ngắt kết nối để đại diện cho lệnh này. Trình duyệt có thể mất mạng trong khi người dùng vẫn muốn báo cáo hoàn tất. Ngược lại, người dùng có thể chủ động hủy job dù không có request HTTP nào đang mở.
+Do not use client disconnection to represent this command. A browser may lose network connectivity while the user still wants the report to finish. Conversely, a user may explicitly cancel a job even when no HTTP request is open.
 
-Với công việc chia thành các phần nhỏ, worker có thể kiểm tra cancellation token giữa các phần:
+For work divided into small units, the worker can check a cancellation token between units:
 
     Flux<Page> pages = reportSource.pages(job);
 
@@ -178,15 +178,15 @@ Với công việc chia thành các phần nhỏ, worker có thể kiểm tra ca
         ).then();
     }
 
-CancellationToken và JobCancelledException là abstraction của ứng dụng trong ví dụ. Token có thể được cập nhật từ trạng thái job trong database, tín hiệu nội bộ hoặc message điều khiển. Với job dài, không nên truy vấn database cho từng thao tác nhỏ nếu tần suất cao; có thể cache trạng thái trong một khoảng ngắn hoặc gửi tín hiệu đến worker đang giữ job.
+CancellationToken and JobCancelledException are application abstractions in this example. The token can be updated from the job status in the database, internal signals, or control messages. For long jobs, avoid querying the database for every tiny step at high frequency; cache status briefly or send a signal to the worker holding the job.
 
-Khi worker nhận yêu cầu hủy, nó nên dừng nhận phần việc mới, hoàn tất hoặc giải phóng phần việc hiện tại theo chính sách, đóng tài nguyên và ghi CANCELLED. Nếu thao tác đang gọi một dịch vụ ngoài hỗ trợ cancellation, hãy truyền yêu cầu hủy đến client đó. Nếu không thể dừng ngay, ghi nhận CANCEL_REQUESTED cho đến khi worker xác nhận đã dừng.
+When the worker receives a cancellation request, it should stop accepting new work units, finish or release the current unit per policy, close resources, and record CANCELLED. If an operation is calling an external service that supports cancellation, propagate the cancellation request to that client. If it cannot stop immediately, record CANCEL_REQUESTED until the worker confirms it has stopped.
 
-## 8. Tài nguyên của job phải sống cùng job
+## 8. A Job's Resources Must Live with the Job
 
-Một job dài có thể mở cursor, file, kết nối hoặc session. Tài nguyên cần được tạo trong vòng đời của worker và giải phóng khi job hoàn tất, lỗi hoặc bị hủy.
+A long-running job may open cursors, files, connections, or sessions. Resources must be created within the worker's lifecycle and released when the job completes, errors, or is cancelled.
 
-Với tài nguyên bất đồng bộ, Reactor cung cấp usingWhen:
+For asynchronous resources, Reactor provides usingWhen:
 
     Mono<Report> generate(ReportJob job) {
         return Mono.usingWhen(
@@ -198,15 +198,15 @@ Với tài nguyên bất đồng bộ, Reactor cung cấp usingWhen:
         );
     }
 
-Ba hàm cleanup lần lượt xử lý complete, error và cancel. Nếu close() trả về Mono<Void>, usingWhen có thể chờ quá trình cleanup bất đồng bộ theo semantics của operator. Nhờ vậy, session thuộc về subscription của worker và được đóng khi vòng đời subscription kết thúc.
+The three cleanup functions handle complete, error, and cancel respectively. If close() returns Mono<Void>, usingWhen awaits asynchronous cleanup according to the operator's semantics. Thus, the session belongs to the worker's subscription and is closed when that subscription lifecycle ends.
 
-Không nên mở tài nguyên trước khi tạo publisher rồi quên đóng nó nếu subscriber không đăng ký hoặc hủy sớm. Tạo tài nguyên trong supplier của usingWhen giúp gắn thời điểm cấp phát với subscription thực tế.
+Do not open resources before creating the publisher and forget to close them if the subscriber never subscribes or cancels early. Creating resources inside the supplier of usingWhen ties allocation timing to the actual subscription.
 
-Nếu job phải tiếp tục sau khi HTTP subscriber hủy, tài nguyên của job không nên bị sở hữu bởi subscription HTTP. Tài nguyên cần được cấp phát bên trong publisher do worker quản lý.
+If a job must continue after the HTTP subscriber cancels, the job's resources must not be owned by the HTTP subscription. Resources must be allocated inside the publisher managed by the worker.
 
-## 9. Tác vụ blocking và giới hạn của interruption
+## 9. Blocking Tasks and Limits of Interruption
 
-Chuyển một tác vụ blocking sang Schedulers.boundedElastic() giúp không chặn event loop:
+Shifting a blocking task to Schedulers.boundedElastic() avoids blocking the event loop:
 
     Mono<Report> generateBlocking(ReportJob job) {
         return Mono.fromCallable(
@@ -215,9 +215,9 @@ Chuyển một tác vụ blocking sang Schedulers.boundedElastic() giúp không 
             .subscribeOn(Schedulers.boundedElastic());
     }
 
-Việc chuyển scheduler chỉ thay đổi nơi thực thi. Nó không tự biến thư viện blocking thành API có khả năng hủy hoàn toàn. Khi subscription bị dispose, tác vụ chưa bắt đầu có thể không được chạy; tác vụ đang chạy có thể nhận interrupt tùy scheduler và thư viện, nhưng không được bảo đảm sẽ dừng.
+Switching schedulers only changes where execution runs. It does not turn a blocking library into a fully cancellable API. When the subscription is disposed, a task that has not started may not run; an already-running task may receive an interrupt depending on the scheduler and library, but stopping is not guaranteed.
 
-Nếu tự viết vòng lặp hoặc thuật toán dài, hãy tạo điểm kiểm tra cancellation:
+When writing custom loops or long algorithms, add cancellation checkpoints:
 
     for (Page page : pages) {
         if (Thread.currentThread().isInterrupted()
@@ -228,63 +228,63 @@ Nếu tự viết vòng lặp hoặc thuật toán dài, hãy tạo điểm ki�
         process(page);
     }
 
-Khi bắt InterruptedException, khôi phục cờ interrupt bằng Thread.currentThread().interrupt() trước khi thoát hoặc truyền lỗi phù hợp. Không nuốt interruption rồi tiếp tục làm việc như bình thường.
+When catching InterruptedException, restore the interrupt flag via Thread.currentThread().interrupt() before exiting or propagating an appropriate error. Never swallow interruption and continue working as normal.
 
-Với thư viện ngoài, hãy tìm API hủy truy vấn, đóng stream hoặc abort request. Nếu thư viện không hỗ trợ, thiết kế timeout, lease và khả năng tiếp tục từ checkpoint để giới hạn hậu quả của tác vụ không thể dừng ngay.
+With third-party libraries, look for APIs to cancel queries, close streams, or abort requests. If the library offers no support, design timeouts, leases, and checkpoint resumption to bound the impact of tasks that cannot stop immediately.
 
-## 10. Không dùng doFinally để khởi chạy cleanup bất đồng bộ rồi bỏ quên
+## 10. Do Not Use doFinally to Launch Fire-and-Forget Async Cleanup
 
-doFinally nhận callback đồng bộ khi subscription complete, error hoặc cancel. Nó phù hợp để ghi metric, log hoặc cập nhật bộ đếm nhanh:
+doFinally takes a synchronous callback when the subscription completes, errors, or cancels. It is suitable for recording metrics, logging, or quick counter updates:
 
     jobPublisher.doFinally(signal ->
         metrics.recordTermination(jobId, signal)
     );
 
-Callback này không trả về publisher cleanup để Reactor chờ. Đoạn mã sau không bảo đảm thao tác lưu trạng thái hoàn tất:
+This callback does not return a cleanup publisher for Reactor to await. The following snippet does not guarantee that state persistence finishes:
 
-    // Không bảo đảm hoàn tất việc lưu trạng thái.
+    // Does not guarantee state saving completes.
     jobPublisher.doFinally(signal ->
         jobRepository.markStopped(jobId).subscribe()
     );
 
-Đây lại là một subscription tách rời, không được chuỗi ban đầu quản lý. Nếu cần một thao tác bất đồng bộ gắn với terminal signal, hãy dùng operator quản lý tài nguyên như usingWhen, hoặc cấu trúc pipeline để trạng thái hoàn tất được ghi trước terminal signal. Với cancellation từ bên ngoài, cần một cơ chế quản lý job riêng vì downstream đã hủy thì chuỗi không thể tiếp tục phát kết quả cleanup.
+This is once again a detached subscription not managed by the original chain. If you need an asynchronous operation bound to terminal signals, use a resource-management operator like usingWhen, or structure the pipeline so completion status is persisted before the terminal signal. For external cancellation, use a dedicated job-management mechanism because once downstream cancels, the chain can no longer emit cleanup outcomes.
 
-## 11. Shutdown ứng dụng và job đang chạy
+## 11. Application Shutdown and Running Jobs
 
-Khi ứng dụng dừng, các subscription nền cũng chịu tác động của lifecycle. Một job bền vững không nên phụ thuộc vào việc process hiện tại sống mãi.
+When an application stops, background subscriptions are also affected by the lifecycle. A durable job must not rely on the current process staying alive forever.
 
-Một quy trình shutdown thường gồm:
+A typical shutdown procedure includes:
 
-1. Ngừng nhận job mới hoặc ngừng lấy message mới từ queue.
-2. Cho các job đang chạy một khoảng thời gian để hoàn tất phần việc an toàn.
-3. Lưu checkpoint hoặc trạng thái tiến độ.
-4. Đóng tài nguyên và xác nhận các job đã hoàn tất hoặc đã dừng.
-5. Để lease hết hạn hoặc đưa job chưa hoàn tất về trạng thái có thể được worker khác tiếp nhận.
+1. Stop accepting new jobs or stop pulling new messages from the queue.
+2. Give running jobs a grace period to finish safe units of work.
+3. Save checkpoints or progress state.
+4. Close resources and confirm jobs that completed or stopped.
+5. Let leases expire or transition unfinished jobs to a state another worker can pick up.
 
-Nếu thời hạn shutdown hết trước khi job hoàn tất, process có thể bị dừng cưỡng bức. Vì vậy, checkpoint và tính idempotent quan trọng hơn việc chỉ dựa vào hook shutdown để chờ vô hạn.
+If the shutdown deadline expires before jobs finish, the process may be forcefully terminated. Therefore, checkpoints and idempotency matter more than relying on shutdown hooks to wait indefinitely.
 
-Với tác vụ chỉ tồn tại trong bộ nhớ, process dừng có thể làm mất công việc. Nếu nghiệp vụ yêu cầu bảo đảm tiếp tục sau restart, cần lưu job và tiến độ ở nơi bền vững, đồng thời có chính sách retry và phục hồi.
+For in-memory-only tasks, process termination loses work. If business requirements demand surviving restarts, persist jobs and progress durably along with retry and recovery policies.
 
-## 12. Idempotency và checkpoint khi job có thể chạy lại
+## 12. Idempotency and Checkpoints When Jobs Can Re-Run
 
-Một worker có thể dừng sau khi side effect đã xảy ra nhưng trước khi ghi nhận trạng thái thành công. Khi lease hết hạn, worker khác có thể chạy lại job. Nếu thao tác không idempotent, lần chạy lại có thể tạo báo cáo trùng, gửi email lặp hoặc ghi nhận thanh toán hai lần.
+A worker can stop after a side effect has occurred but before recording success status. When the lease expires, another worker may re-run the job. If operations are not idempotent, a re-run can generate duplicate reports, send duplicate emails, or record a payment twice.
 
-Các kỹ thuật thường dùng:
+Common techniques:
 
-- Gắn job ID hoặc idempotency key vào mọi side effect cần chống trùng.
-- Lưu checkpoint sau mỗi đơn vị công việc đã hoàn tất.
-- Ghi kết quả và checkpoint trong cùng transaction khi có thể.
-- Dùng outbox/inbox để phối hợp cập nhật dữ liệu với việc phát message.
-- Đặt retry có giới hạn, backoff và phân loại lỗi có thể thử lại.
-- Ghi rõ trạng thái RUNNING, lease owner và thời điểm lease hết hạn.
+- Attach the job ID or an idempotency key to every side effect requiring deduplication.
+- Persist a checkpoint after each completed unit of work.
+- Write results and checkpoints in the same transaction when possible.
+- Use outbox/inbox patterns to coordinate data updates with message emission.
+- Configure bounded retries, backoff, and retryable error classification.
+- Record RUNNING status, lease owner, and lease expiration timestamp explicitly.
 
-Checkpoint không nhất thiết lưu toàn bộ dữ liệu trung gian. Nó chỉ cần đủ để worker xác định phần việc nào đã hoàn tất và phần nào cần tiếp tục. Nếu một bước không thể lặp lại an toàn, phải thiết kế giao thức xác nhận hoặc bù trừ nghiệp vụ riêng.
+Checkpoints do not have to store all intermediate data. They only need enough information for a worker to determine which units completed and where to resume. If a step cannot be safely repeated, design an explicit confirmation or business compensation protocol.
 
-## 13. Kiểm thử cancellation và vòng đời job
+## 13. Testing Cancellation and Job Lifecycles
 
-Nên kiểm thử riêng hai hành vi: cancellation của subscription request và lệnh hủy job nghiệp vụ.
+Test two behaviors separately: request-subscription cancellation and business job cancellation commands.
 
-### 13.1. Kiểm thử cleanup khi subscription bị hủy
+### 13.1. Testing Cleanup When a Subscription Is Cancelled
 
     AtomicBoolean closed = new AtomicBoolean();
 
@@ -300,47 +300,47 @@ Nên kiểm thử riêng hai hành vi: cancellation của subscription request v
 
     assert closed.get();
 
-Ví dụ giả định AutoCloseableResource có constructor nhận cờ và phương thức close() đặt cờ thành true. Trong test JUnit, dùng assertion của framework để xác nhận tài nguyên được đóng khi subscription bị hủy.
+The example assumes AutoCloseableResource has a constructor taking a flag and a close() method setting the flag to true. In JUnit tests, use your testing framework's assertion to verify the resource is closed when the subscription is cancelled.
 
-### 13.2. Kiểm thử lệnh hủy job
+### 13.2. Testing Job Cancellation Commands
 
-Với job nền, test nên:
+For background jobs, tests should:
 
-1. Tạo job và xác nhận trạng thái QUEUED hoặc RUNNING.
-2. Gửi lệnh cancel để chuyển trạng thái sang CANCEL_REQUESTED.
-3. Phát tín hiệu cho cancellation token.
-4. Xác nhận worker dừng ở điểm kiểm tra an toàn.
-5. Xác nhận tài nguyên được đóng và trạng thái cuối là CANCELLED.
-6. Xác nhận không có phần việc mới được nhận sau khi lệnh hủy có hiệu lực.
+1. Create a job and verify QUEUED or RUNNING status.
+2. Send a cancel command to transition status to CANCEL_REQUESTED.
+3. Signal the cancellation token.
+4. Verify the worker stops at a safe checkpoint.
+5. Verify resources are closed and the final status is CANCELLED.
+6. Verify no new work units are accepted once cancellation takes effect.
 
-Đồng thời cần kiểm thử trường hợp client HTTP ngắt kết nối sau khi job đã commit: job vẫn được worker xử lý và có thể truy vấn bằng job ID. Trường hợp request bị hủy trước khi commit cần kiểm tra idempotency/retry để caller xác định job có được tiếp nhận hay chưa.
+Also test the case where the HTTP client disconnects after the job is committed: the job continues being processed by the worker and can be queried via its job ID. For requests cancelled before commit, test idempotency/retries so the caller can determine whether the job was accepted.
 
-## 14. Chọn cách xử lý theo yêu cầu
+## 14. Choosing an Approach Based on Requirements
 
-| Tình huống | Cách tổ chức phù hợp |
+| Situation | Appropriate structure |
 |---|---|
-| Kết quả chỉ cần khi HTTP response còn mở | Giữ công việc trong publisher của request và cho cancellation truyền về nguồn |
-| Tác vụ phải tiếp tục sau khi client rời đi | Tạo job bền vững, trả job ID và giao worker xử lý |
-| Người dùng có thể chủ động hủy tác vụ | Dùng lệnh cancel job riêng và cancellation token cho worker |
-| Tác vụ dùng thư viện blocking | Chạy trên scheduler phù hợp, kiểm tra khả năng interrupt và cung cấp checkpoint |
-| Tác vụ giữ cursor, session hoặc file | Gắn tài nguyên với subscription của worker và cleanup ở complete/error/cancel |
-| Tác vụ phải sống qua restart | Lưu trạng thái, lease, checkpoint và thiết kế retry/idempotency |
+| Results needed only while the HTTP response is open | Keep work inside the request's publisher and let cancellation propagate to the source |
+| Task must continue after the client leaves | Create a durable job, return a job ID, and hand off to a worker |
+| Users may explicitly cancel the task | Use a separate job-cancel command and a cancellation token for the worker |
+| Task uses a blocking library | Run on an appropriate scheduler, check interruption support, and add checkpoints |
+| Task holds cursors, sessions, or files | Bind resources to the worker's subscription and clean up on complete/error/cancel |
+| Task must survive restarts | Persist state, leases, checkpoints, and design retry/idempotency |
 
-Không có một cơ chế cancellation duy nhất giải quyết mọi loại công việc. Cancellation của Reactive Streams quản lý việc phát tín hiệu trong subscription. Vòng đời job quản lý một đơn vị công việc nghiệp vụ. Hai cơ chế cần được kết nối có chủ đích nhưng không nên đánh đồng.
+No single cancellation mechanism solves every kind of work. Reactive Streams cancellation manages signal emission within a subscription. Job lifecycles manage a business unit of work. The two mechanisms should be connected intentionally rather than conflated.
 
-## 15. Checklist thiết kế tác vụ kéo dài
+## 15. Long-Running Task Design Checklist
 
-Trước khi triển khai, hãy trả lời:
+Before implementing, answer:
 
-1. Công việc thuộc về request hiện tại hay phải tiếp tục sau khi caller rời đi?
-2. Ai sở hữu subscription thực thi và ai chịu trách nhiệm hủy nó?
-3. Client disconnect có nên hủy công việc hay chỉ dừng việc gửi response?
-4. Người dùng có lệnh hủy job riêng không, và worker nhận lệnh đó bằng cách nào?
-5. Nguồn, driver và thư viện ngoài có hỗ trợ cancellation hoặc interruption không?
-6. Tài nguyên được cấp phát và cleanup ở complete, error, cancel như thế nào?
-7. Nếu process dừng giữa chừng, job có thể được phục hồi từ checkpoint không?
-8. Side effect có idempotent hoặc có cơ chế chống trùng không?
-9. Có metric cho job age, thời gian chạy, số lần retry và cancellation không?
-10. Kiểm thử đã phân biệt request cancellation với job cancellation chưa?
+1. Does the work belong to the current request, or must it continue after the caller leaves?
+2. Who owns the executing subscription, and who is responsible for cancelling it?
+3. Should a client disconnect cancel the work or only stop sending the response?
+4. Do users have an explicit job-cancel command, and how does the worker receive it?
+5. Do the source, driver, and external libraries support cancellation or interruption?
+6. How are resources allocated and cleaned up on complete, error, and cancel?
+7. If the process stops mid-execution, can the job recover from a checkpoint?
+8. Are side effects idempotent or protected against duplicates?
+9. Are there metrics for job age, runtime, retry count, and cancellations?
+10. Do tests distinguish request cancellation from job cancellation?
 
-Khi tách rõ quyền sở hữu của request và job, một subscriber có thể ngừng chờ mà không làm mất công việc nghiệp vụ đã được tiếp nhận. Ngược lại, những tác vụ chỉ phục vụ response vẫn có thể dừng và giải phóng tài nguyên khi không còn người tiêu thụ. Đây là nền tảng để quản lý tác vụ dài an toàn trong các ứng dụng reactive Java.
+By clearly separating request ownership from job ownership, a subscriber can stop waiting without losing accepted business work. Conversely, tasks serving only a response can still stop and release resources when no consumer remains. This is the foundation for safely managing long-running tasks in reactive Java applications.

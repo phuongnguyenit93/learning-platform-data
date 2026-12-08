@@ -1,55 +1,55 @@
-# Catalina, Coyote và Jasper trong bức tranh tổng thể
+# Catalina, Coyote, and Jasper in the overall architecture
 
-Apache Tomcat được xây dựng từ nhiều thành phần phối hợp với nhau để tiếp nhận kết nối mạng, định tuyến yêu cầu đến ứng dụng Java và thực thi nội dung web. Ba tên thường gặp nhất trong kiến trúc lõi là **Coyote**, **Catalina** và **Jasper**:
+Apache Tomcat is built from multiple cooperating components to accept network connections, route requests to Java applications, and execute web content. The three names most commonly seen in the core architecture are **Coyote**, **Catalina**, and **Jasper**:
 
-- **Coyote** đảm nhiệm tầng kết nối và giao thức. Nó nhận dữ liệu từ socket, xử lý giao thức như HTTP và chuyển yêu cầu vào servlet container.
-- **Catalina** là servlet container. Nó quản lý ứng dụng web, ánh xạ URL đến servlet, điều khiển vòng đời thành phần web và thực thi chuỗi xử lý của Servlet.
-- **Jasper** là bộ máy JSP. Nó dịch và biên dịch trang JSP thành servlet Java để trang JSP có thể chạy trong Catalina.
+- **Coyote** handles the connection and protocol layer. It receives bytes from sockets, handles protocols such as HTTP, and passes requests into the servlet container.
+- **Catalina** is the servlet container. It manages web applications, maps URLs to servlets, controls component lifecycles, and executes the Servlet processing chain.
+- **Jasper** is the JSP engine. It translates and compiles JSP pages into Java servlets so JSP pages can run inside Catalina.
 
-Ba thành phần này không phải ba máy chủ độc lập. Chúng là các phần của cùng một tiến trình Tomcat và có ranh giới trách nhiệm rõ ràng. Một ứng dụng chỉ dùng servlet hoặc REST API vẫn cần Coyote và Catalina; Jasper tham gia khi ứng dụng sử dụng JSP.
+These three components are not three independent servers. They are parts of the same Tomcat process with clear boundaries of responsibility. An application that uses only servlets or REST APIs still needs Coyote and Catalina; Jasper participates when the application uses JSP.
 
-## 1. Vị trí của ba thành phần trong Tomcat
+## 1. Position of the three components inside Tomcat
 
-Có thể nhìn Tomcat theo ba lớp trách nhiệm:
+Tomcat can be viewed as three layers of responsibility:
 
-| Thành phần | Lớp trách nhiệm | Câu hỏi mà thành phần giải quyết |
+| Component | Layer of responsibility | Question the component answers |
 |---|---|---|
-| Coyote | Kết nối và giao thức | Làm thế nào nhận byte từ mạng, hiểu HTTP và gửi phản hồi? |
-| Catalina | Servlet container và ứng dụng web | Yêu cầu thuộc ứng dụng nào, servlet nào phải xử lý và vòng đời ứng dụng được quản lý ra sao? |
-| Jasper | JSP | Làm thế nào biến một trang JSP thành mã thực thi tương thích với Servlet? |
+| Coyote | Connection and protocol | How do we receive bytes from the network, understand HTTP, and send responses? |
+| Catalina | Servlet container and web applications | Which application does a request belong to, which servlet must handle it, and how are application lifecycles managed? |
+| Jasper | JSP | How do we turn a JSP page into Servlet-compatible executable code? |
 
-Luồng tổng quát bắt đầu từ kết nối mạng. Coyote tiếp nhận và phân tích giao thức, sau đó chuyển yêu cầu qua bộ chuyển tiếp đến Catalina. Catalina tìm đúng ứng dụng và servlet. Nếu servlet được ánh xạ là **JspServlet**, Jasper xử lý trang JSP tương ứng. Kết quả cuối cùng được trả qua Catalina và Coyote để gửi về máy khách.
+The overall flow starts from the network connection. Coyote accepts and parses the protocol, then passes the request through an adapter to Catalina. Catalina locates the right application and servlet. If the mapped servlet is **JspServlet**, Jasper processes the corresponding JSP page. The final result travels back through Catalina and Coyote to the client.
 
-Sơ đồ sau mô tả quan hệ này ở mức khái niệm:
+The following diagram illustrates these relationships conceptually:
 
 ~~~mermaid
 flowchart LR
-    Client["Trình duyệt hoặc HTTP client"] --> Network["Kết nối TCP / TLS"]
-    Network --> Coyote["Coyote<br/>Connector và xử lý giao thức"]
+    Client["Browser or HTTP client"] --> Network["TCP / TLS connection"]
+    Network --> Coyote["Coyote<br/>Connector and protocol handling"]
     Coyote --> Adapter["CoyoteAdapter"]
     Adapter --> Mapper["Catalina Mapper"]
     Mapper --> Containers["Engine → Host → Context → Wrapper"]
     Containers --> Pipeline["Pipeline / Valve"]
     Pipeline --> Filters["Filter chain"]
-    Filters --> Choice{"Servlet được ánh xạ"}
-    Choice -->|"Servlet / REST"| Servlet["Servlet của ứng dụng"]
+    Filters --> Choice{"Mapped servlet"}
+    Choice -->|"Servlet / REST"| Servlet["Application servlet"]
     Choice -->|"JSP"| Jasper["Jasper / JspServlet"]
-    Jasper --> Generated["Servlet được sinh từ JSP"]
-    Servlet --> Response["Tạo phản hồi"]
+    Jasper --> Generated["Servlet generated from JSP"]
+    Servlet --> Response["Generate response"]
     Generated --> Response
-    Response --> Back["Coyote tuần tự hóa phản hồi HTTP"]
+    Response --> Back["Coyote serializes HTTP response"]
     Back --> Client
 ~~~
 
-Sơ đồ không thể hiện mọi chi tiết nội bộ hoặc mọi nhánh xử lý lỗi. Nó nhấn mạnh điểm phối hợp: Coyote làm việc với giao thức, Catalina làm việc với mô hình Servlet, còn Jasper cung cấp khả năng thực thi JSP bên trong mô hình đó.
+The diagram does not show every internal detail or every error-handling branch. It highlights the coordination points: Coyote works with the protocol, Catalina works with the Servlet model, and Jasper provides JSP execution within that model.
 
-## 2. Coyote: tiếp nhận kết nối và xử lý giao thức
+## 2. Coyote: accepting connections and handling protocols
 
-Coyote là tầng connector của Tomcat. Nó làm việc ở ranh giới giữa mạng và servlet container. Máy khách gửi byte qua kết nối TCP; Coyote chịu trách nhiệm tiếp nhận dữ liệu, diễn giải giao thức và tạo biểu diễn yêu cầu/phản hồi mà phần còn lại của Tomcat có thể xử lý.
+Coyote is Tomcat's connector layer. It operates at the boundary between the network and the servlet container. Clients send bytes over TCP connections; Coyote is responsible for receiving the data, interpreting the protocol, and creating request/response representations that the rest of Tomcat can process.
 
-### 2.1. Connector và các thành phần xử lý
+### 2.1. Connector and processing components
 
-Trong cấu hình Tomcat, một phần tử **Connector** xác định cổng và giao thức mà máy chủ tiếp nhận. Ví dụ:
+In Tomcat configuration, a **Connector** element specifies the port and protocol the server listens on. Example:
 
 ~~~xml
 <Connector
@@ -59,195 +59,195 @@ Trong cấu hình Tomcat, một phần tử **Connector** xác định cổng v�
     redirectPort="8443" />
 ~~~
 
-Với cấu hình trên, Tomcat mở cổng HTTP 8080. Giá trị **protocol** chọn bộ xử lý giao thức phù hợp; trong trường hợp này là HTTP/1.1. Cấu hình TLS cũng gắn với connector, vì quá trình bắt tay TLS và xử lý kết nối bảo mật nằm ở tầng giao tiếp này.
+With the configuration above, Tomcat opens HTTP port 8080. The **protocol** value selects the appropriate protocol handler; in this case, HTTP/1.1. TLS configuration is also attached to the connector, because the TLS handshake and encrypted connection handling take place at this communication layer.
 
-Bên trong, có thể hiểu Coyote qua các vai trò sau:
+Internally, Coyote can be understood through these roles:
 
-- **Connector** là điểm cấu hình và tích hợp connector với Tomcat.
-- **Protocol handler** điều phối việc xử lý một giao thức cụ thể, chẳng hạn HTTP/1.1.
-- **Endpoint** quản lý việc chấp nhận kết nối và cơ chế I/O. Tùy cấu hình và phiên bản, Tomcat có thể sử dụng các cơ chế như NIO hoặc NIO2.
-- **Processor** phân tích dữ liệu giao thức và xây dựng thông tin request/response ở mức Coyote.
-- **Adapter** nối mô hình request/response của Coyote với mô hình request/response của Catalina. Trong Tomcat, lớp tích hợp này được triển khai bởi **CoyoteAdapter**.
+- **Connector** is the configuration and integration point between the connector and Tomcat.
+- **Protocol handler** coordinates handling of a specific protocol, such as HTTP/1.1.
+- **Endpoint** manages accepting connections and the I/O mechanism. Depending on configuration and version, Tomcat may use mechanisms such as NIO or NIO2.
+- **Processor** parses protocol data and constructs Coyote-level request/response information.
+- **Adapter** bridges Coyote's request/response model to Catalina's request/response model. In Tomcat, this integration class is implemented by **CoyoteAdapter**.
 
-Đây là cách phân chia trách nhiệm để hiểu kiến trúc; chi tiết triển khai và tên lớp có thể thay đổi theo phiên bản Tomcat hoặc loại protocol handler.
+This is a division of responsibilities for understanding the architecture; implementation details and class names may vary by Tomcat version or protocol handler type.
 
-### 2.2. Những việc thuộc về Coyote
+### 2.2. Responsibilities belonging to Coyote
 
-Coyote xử lý các vấn đề gắn với kết nối và giao thức, bao gồm:
+Coyote handles concerns tied to connections and protocols, including:
 
-- Mở và quản lý cổng lắng nghe, chấp nhận kết nối từ máy khách.
-- Đọc dữ liệu HTTP, phân tích request line, header và phần thân request.
-- Xử lý các đặc điểm giao thức được cấu hình, ví dụ HTTP/1.1, HTTP/2 hoặc AJP khi phiên bản và cấu hình hỗ trợ.
-- Thực hiện hoặc phối hợp xử lý TLS trên connector HTTPS.
-- Quản lý việc ghi dữ liệu phản hồi theo giao thức và đóng hoặc tái sử dụng kết nối theo quy tắc tương ứng.
+- Opening and managing listening ports and accepting client connections.
+- Reading HTTP data and parsing the request line, headers, and request body.
+- Handling configured protocol features, such as HTTP/1.1, HTTP/2, or AJP when supported by the version and configuration.
+- Performing or coordinating TLS processing on HTTPS connectors.
+- Managing writing response data according to the protocol and closing or reusing connections under the corresponding rules.
 
-Coyote không quyết định URL thuộc servlet nào và không quản lý vòng đời servlet. Sau khi yêu cầu được chuyển sang Catalina, việc định tuyến và thực thi ứng dụng thuộc trách nhiệm của servlet container.
+Coyote does not decide which servlet a URL belongs to and does not manage servlet lifecycles. Once the request is handed off to Catalina, routing and application execution are the servlet container's responsibility.
 
-### 2.3. Ví dụ khi Coyote gặp sự cố
+### 2.3. Example when Coyote encounters an issue
 
-Giả sử ứng dụng không truy cập được tại **http://localhost:8080/orders**. Nếu Tomcat chưa mở cổng 8080, tiến trình không bind được cổng hoặc kết nối bị từ chối, cần kiểm tra connector và tầng mạng trước. Nếu trình duyệt báo lỗi bắt tay TLS, cần kiểm tra cấu hình HTTPS, chứng thư và connector tương ứng.
+Suppose an application is unreachable at **http://localhost:8080/orders**. If Tomcat has not opened port 8080, the process cannot bind the port, or connections are refused, check the connector and network layer first. If the browser reports a TLS handshake error, check the HTTPS configuration, certificates, and corresponding connector.
 
-Ngược lại, nếu kết nối HTTP đã thành công và Tomcat trả về trang 404, Coyote thường đã hoàn thành phần tiếp nhận giao thức. Khi đó cần kiểm tra cách Catalina ánh xạ đường dẫn đến ứng dụng và servlet.
+Conversely, if the HTTP connection succeeds and Tomcat returns a 404 page, Coyote has typically completed its protocol-reception job. At that point, inspect how Catalina maps the path to the application and servlet.
 
-## 3. Catalina: servlet container và vòng đời ứng dụng web
+## 3. Catalina: servlet container and web application lifecycle
 
-Catalina là lõi thực thi Servlet của Tomcat. Nó tiếp nhận yêu cầu đã được chuyển đổi sang mô hình Servlet, tìm đúng thành phần ứng dụng và điều khiển quá trình xử lý. Catalina cũng quản lý vòng đời ứng dụng web và các dịch vụ mà ứng dụng cần trong thời gian chạy.
+Catalina is the Servlet execution core of Tomcat. It receives requests converted to the Servlet model, finds the right application component, and drives execution. Catalina also manages web application lifecycles and the services applications need at runtime.
 
-### 3.1. Cấu trúc container phân cấp
+### 3.1. Hierarchical container structure
 
-Catalina tổ chức việc định tuyến và quản lý ứng dụng bằng một cây container. Bốn cấp thường được nhắc đến là:
+Catalina organizes routing and application management using a container tree. The four commonly referenced levels are:
 
-| Container | Vai trò |
+| Container | Role |
 |---|---|
-| **Engine** | Đại diện cho servlet engine xử lý yêu cầu trong một **Service**. |
-| **Host** | Đại diện cho một máy chủ ảo, thường được chọn dựa trên hostname trong yêu cầu. |
-| **Context** | Đại diện cho một ứng dụng web được triển khai, thường tương ứng với một WAR hoặc thư mục ứng dụng. |
-| **Wrapper** | Đại diện cho một servlet cụ thể bên trong ứng dụng web. |
+| **Engine** | Represents the servlet engine processing requests within a **Service**. |
+| **Host** | Represents a virtual host, typically selected based on the hostname in the request. |
+| **Context** | Represents a deployed web application, typically corresponding to a WAR or application directory. |
+| **Wrapper** | Represents a specific servlet inside a web application. |
 
-Quan hệ thường gặp là:
+The common relationship is:
 
 **Engine → Host → Context → Wrapper**
 
-Ví dụ, một Tomcat có thể có **Engine** tên **Catalina**, một **Host** tên **localhost**, một **Context** có context path **/orders** và một **Wrapper** đại diện cho servlet xử lý **/api/orders**.
+For example, a Tomcat instance might have an **Engine** named **Catalina**, a **Host** named **localhost**, a **Context** with context path **/orders**, and a **Wrapper** representing the servlet handling **/api/orders**.
 
-Các cấp này có ý nghĩa khác nhau:
+These levels carry distinct meanings:
 
-- **Engine** là điểm vào của hệ thống container.
-- **Host** cho phép một Tomcat phục vụ nhiều hostname.
-- **Context** cô lập cấu hình, tài nguyên, class loader và vòng đời của từng ứng dụng web.
-- **Wrapper** quản lý cấu hình và vòng đời servlet cụ thể, bao gồm khởi tạo servlet khi cần.
+- **Engine** is the entry point of the container hierarchy.
+- **Host** allows a single Tomcat instance to serve multiple hostnames.
+- **Context** isolates configuration, resources, classloaders, and lifecycle for each web application.
+- **Wrapper** manages the configuration and lifecycle of a specific servlet, including initializing the servlet when needed.
 
-### 3.2. Catalina ánh xạ yêu cầu đến servlet
+### 3.2. Catalina maps requests to servlets
 
-Sau khi nhận yêu cầu từ Coyote, Catalina cần xác định yêu cầu đó thuộc về đâu. Bộ ánh xạ của Catalina sử dụng thông tin hostname, context path và URL pattern để tìm container phù hợp:
+After receiving a request from Coyote, Catalina must determine where that request belongs. Catalina's mapper uses hostname, context path, and URL patterns to find the matching containers:
 
-1. Xác định **Host** phù hợp với hostname của yêu cầu.
-2. Xác định **Context** dựa trên context path của ứng dụng.
-3. Xác định **Wrapper** dựa trên servlet mapping trong ứng dụng.
-4. Đưa yêu cầu vào pipeline xử lý của container và ứng dụng.
+1. Identify the **Host** matching the request's hostname.
+2. Identify the **Context** based on the application's context path.
+3. Identify the **Wrapper** based on servlet mappings within the application.
+4. Pass the request into the container and application processing pipeline.
 
-Ví dụ, ứng dụng **orders** được triển khai với context path **/orders** và có servlet mapping **/api/\***. Yêu cầu **GET /orders/api/items** có thể được định tuyến đến servlet được ánh xạ với **/api/\*** trong ứng dụng đó.
+For example, the **orders** application is deployed with context path **/orders** and has a servlet mapping **/api/\***. The request **GET /orders/api/items** can be routed to the servlet mapped to **/api/\*** inside that application.
 
-Việc chọn servlet tuân theo quy tắc ánh xạ của Servlet specification. Vì vậy, khi một URL trả về 404 hoặc đi vào servlet không mong muốn, cần kiểm tra context path, cấu hình triển khai và các servlet mapping trong ứng dụng.
+Servlet selection follows the mapping rules of the Servlet specification. Therefore, when a URL returns 404 or hits an unexpected servlet, check the context path, deployment configuration, and servlet mappings in the application.
 
-### 3.3. Pipeline, Valve và Filter
+### 3.3. Pipeline, Valve, and Filter
 
-Catalina cung cấp **Pipeline** và **Valve** để xử lý yêu cầu ở các cấp container. Một **Valve** có thể thực hiện công việc trước hoặc sau thành phần tiếp theo trong pipeline, chẳng hạn ghi log truy cập, kiểm tra điều kiện hoặc áp dụng logic tích hợp ở cấp container.
+Catalina provides **Pipeline** and **Valve** to process requests at container levels. A **Valve** can perform work before or after the next component in the pipeline, such as access logging, checking conditions, or applying container-level integration logic.
 
-**Filter** thuộc mô hình Servlet và được khai báo trong ứng dụng web. Filter thường dùng để xử lý các mối quan tâm xuyên suốt như xác thực, kiểm tra quyền, CORS hoặc ghi nhận thông tin request trước khi yêu cầu đến servlet.
+A **Filter** belongs to the Servlet model and is declared in the web application. Filters are typically used for cross-cutting concerns such as authentication, authorization checks, CORS, or recording request metadata before the request reaches the servlet.
 
-Hai cơ chế này có vị trí và phạm vi khác nhau:
+These two mechanisms differ in position and scope:
 
-- **Valve** gắn với pipeline của các container Tomcat như Engine, Host, Context hoặc Wrapper.
-- **Filter** thuộc ứng dụng web và chạy theo filter mapping của Servlet.
+- **Valves** attach to pipelines of Tomcat containers such as Engine, Host, Context, or Wrapper.
+- **Filters** belong to the web application and execute according to Servlet filter mappings.
 
-Không nên xem Valve và Filter là hai tên gọi cho cùng một cơ chế. Khi phân tích thứ tự xử lý, cần xét cả pipeline của Catalina và filter chain của ứng dụng.
+Do not treat Valve and Filter as two names for the same mechanism. When analyzing processing order, consider both Catalina's pipeline and the application's filter chain.
 
-### 3.4. Vòng đời ứng dụng, class loader và session
+### 3.4. Application lifecycle, classloader, and sessions
 
-Ngoài định tuyến, Catalina quản lý các thành phần quan trọng trong vòng đời ứng dụng:
+Beyond routing, Catalina manages critical components of the application lifecycle:
 
-- Triển khai, khởi động, dừng và gỡ bỏ ứng dụng web.
-- Tạo môi trường thực thi và class loader riêng cho từng ứng dụng theo mô hình của Tomcat.
-- Khởi tạo servlet, gọi các phương thức vòng đời như **init**, **service** và **destroy** theo quy tắc của Servlet.
-- Quản lý session thông qua cơ chế **Manager** của ứng dụng web.
-- Tích hợp xác thực và phân quyền theo cấu hình bảo mật, Realm và các cơ chế liên quan.
-- Quản lý tài nguyên và các thành phần cấu hình thuộc phạm vi **Context**.
+- Deploying, starting, stopping, and undeploying web applications.
+- Creating the execution environment and dedicated classloader for each application according to Tomcat's model.
+- Initializing servlets and invoking lifecycle methods such as **init**, **service**, and **destroy** per Servlet rules.
+- Managing sessions via the web application's **Manager** mechanism.
+- Integrating authentication and authorization according to security configuration, Realms, and related mechanisms.
+- Managing resources and configuration components scoped to the **Context**.
 
-Ví dụ, khi một người dùng đăng nhập, ứng dụng có thể lưu trạng thái trong **HttpSession**. Catalina quản lý session ở phía máy chủ. Cookie như **JSESSIONID** được trao đổi trong request/response HTTP; việc truyền cookie qua mạng đi qua Coyote, còn đối tượng session và vòng đời của nó thuộc servlet container.
+For example, when a user logs in, the application may store state in **HttpSession**. Catalina manages the session on the server side. Cookies such as **JSESSIONID** are exchanged in HTTP requests/responses; transmitting cookies over the network goes through Coyote, while the session object and its lifecycle belong to the servlet container.
 
-Sự phân chia này giúp xác định đúng nơi cần kiểm tra: lỗi kết nối cookie hoặc header thuộc tầng HTTP; lỗi tạo, tìm hoặc hết hạn session thường cần kiểm tra Catalina và logic ứng dụng.
+This separation helps identify where to look: cookie transmission or header issues belong to the HTTP layer; errors creating, finding, or expiring sessions usually require inspecting Catalina and application logic.
 
-## 4. Jasper: bộ máy dịch và thực thi JSP
+## 4. Jasper: the JSP translation and execution engine
 
-JSP (Jakarta Server Pages ở các dòng Tomcat mới, trước đây thường gọi là JavaServer Pages) cho phép viết trang web với nội dung HTML và các cấu trúc động được xử lý ở phía máy chủ. Tomcat không thực thi tệp JSP như một tài liệu HTML tĩnh. Jasper chuyển JSP thành mã Java tương ứng, biên dịch thành lớp servlet rồi để servlet container thực thi.
+JSP (Jakarta Server Pages in newer Tomcat lines, previously commonly called JavaServer Pages) lets you write web pages containing HTML content and server-side dynamic structures. Tomcat does not execute a JSP file as a static HTML document. Jasper translates the JSP into equivalent Java code, compiles it into a servlet class, and lets the servlet container execute it.
 
-### 4.1. JSP được chuyển thành servlet như thế nào?
+### 4.1. How is a JSP turned into a servlet?
 
-Quy trình khái quát gồm các bước:
+The general process consists of the following steps:
 
-1. Máy khách yêu cầu một URL được ánh xạ đến trang JSP, ví dụ **/reports/monthly.jsp**.
-2. Catalina định tuyến yêu cầu đến servlet xử lý JSP, thường là **JspServlet** do Jasper cung cấp.
-3. Jasper đọc nội dung JSP và dịch nó thành mã nguồn Java.
-4. Mã Java được biên dịch thành bytecode của một lớp servlet.
-5. Lớp servlet được nạp và thực thi trong ngữ cảnh ứng dụng web.
-6. Servlet sinh ra nội dung phản hồi; kết quả được trả qua Catalina và Coyote.
+1. The client requests a URL mapped to a JSP page, such as **/reports/monthly.jsp**.
+2. Catalina routes the request to the JSP-handling servlet, usually **JspServlet** provided by Jasper.
+3. Jasper reads the JSP content and translates it into Java source code.
+4. The Java code is compiled into bytecode for a servlet class.
+5. The servlet class is loaded and executed within the web application context.
+6. The servlet generates response content; the output returns through Catalina and Coyote.
 
-Do đó, sau khi JSP đã được biên dịch, các lần truy cập tiếp theo có thể sử dụng servlet đã sinh ra. Khi tệp JSP thay đổi và cơ chế kiểm tra thay đổi được bật, Jasper có thể biên dịch lại. Hành vi kiểm tra và biên dịch lại phụ thuộc cấu hình triển khai.
+Consequently, once a JSP has been compiled, subsequent visits can reuse the generated servlet. When the JSP file changes and change-checking is enabled, Jasper can recompile it. Checking and recompilation behavior depend on deployment configuration.
 
-### 4.2. Jasper chịu trách nhiệm những gì?
+### 4.2. What is Jasper responsible for?
 
-Các nhiệm vụ chính của Jasper gồm:
+Jasper's main responsibilities include:
 
-- Phân tích cú pháp và dịch JSP thành mã nguồn Java.
-- Biên dịch mã nguồn được sinh ra thành servlet.
-- Hỗ trợ các cấu trúc JSP, Expression Language (EL) và tag library theo phiên bản đặc tả mà Tomcat hỗ trợ.
-- Quản lý lớp servlet được sinh ra và phối hợp với class loader của ứng dụng.
-- Báo lỗi dịch hoặc biên dịch khi JSP có cú pháp sai, thiếu thư viện tag hoặc tham chiếu kiểu không hợp lệ.
+- Parsing and translating JSP into Java source code.
+- Compiling generated source code into servlets.
+- Supporting JSP constructs, Expression Language (EL), and tag libraries according to the specification version supported by Tomcat.
+- Managing generated servlet classes and coordinating with the application's classloader.
+- Reporting translation or compilation errors when a JSP has syntax errors, missing tag libraries, or invalid type references.
 
-Jasper tập trung vào JSP. Nó không phải thành phần nhận kết nối HTTP và cũng không thay thế servlet container. Một ứng dụng chỉ dùng servlet, REST controller hoặc một công nghệ view khác có thể không cần xử lý JSP trong quá trình chạy.
+Jasper focuses on JSP. It is neither the component receiving HTTP connections nor a replacement for the servlet container. An application that uses only servlets, REST controllers, or another view technology may not need JSP processing at runtime.
 
-### 4.3. Biên dịch JSP trước khi triển khai
+### 4.3. Precompiling JSPs before deployment
 
-Trong môi trường phát triển, Jasper thường có thể dịch và biên dịch JSP khi trang được truy cập lần đầu hoặc khi phát hiện nội dung cần biên dịch lại. Cách này thuận tiện khi chỉnh sửa giao diện.
+In development environments, Jasper can typically translate and compile JSPs on first access or when it detects content requiring recompilation. This is convenient when editing views.
 
-Trong môi trường triển khai cần kiểm soát chặt, nhóm phát triển có thể biên dịch JSP trước bằng công cụ **JspC** trong quy trình build/deploy. Biên dịch trước giúp phát hiện sớm lỗi JSP và giảm công việc biên dịch ở lần truy cập đầu tiên. Dù dùng cách nào, servlet được tạo từ JSP vẫn chạy trong môi trường Catalina và phản hồi vẫn đi qua Coyote.
+In tightly controlled deployment environments, development teams can precompile JSPs using the **JspC** tool in the build/deploy pipeline. Precompilation catches JSP errors early and reduces compilation work on first access. Either way, servlets generated from JSP still run inside Catalina and responses still go through Coyote.
 
-## 5. Một yêu cầu HTTP đi qua ba thành phần ra sao?
+## 5. How does an HTTP request flow through all three components?
 
-Xét yêu cầu:
+Consider the request:
 
 **GET http://localhost:8080/orders/reports/monthly.jsp**
 
-Giả sử Tomcat có connector HTTP trên cổng 8080, ứng dụng **orders** được triển khai với context path **/orders**, và trang **reports/monthly.jsp** tồn tại.
+Assume Tomcat has an HTTP connector on port 8080, the **orders** application is deployed with context path **/orders**, and the page **reports/monthly.jsp** exists.
 
-### Bước 1: Coyote nhận kết nối
+### Step 1: Coyote accepts the connection
 
-Trình duyệt mở kết nối đến **localhost:8080** và gửi request HTTP. Coyote tiếp nhận kết nối, phân tích phương thức **GET**, đường dẫn, header và các thông tin giao thức cần thiết.
+The browser opens a connection to **localhost:8080** and sends an HTTP request. Coyote accepts the connection and parses the **GET** method, path, headers, and necessary protocol information.
 
-### Bước 2: Coyote chuyển yêu cầu vào Catalina
+### Step 2: Coyote passes the request into Catalina
 
-CoyoteAdapter chuyển biểu diễn request/response của Coyote sang biểu diễn mà Catalina sử dụng. Từ đây, yêu cầu được xử lý theo mô hình container và Servlet.
+CoyoteAdapter converts Coyote's request/response representations into the representations Catalina uses. From here, the request is processed under the container and Servlet model.
 
-### Bước 3: Catalina chọn ứng dụng và servlet
+### Step 3: Catalina selects the application and servlet
 
-Catalina xác định **Host** tương ứng với **localhost**, chọn **Context** có context path **/orders**, sau đó ánh xạ phần đường dẫn còn lại đến servlet xử lý JSP. Pipeline và các cơ chế xử lý liên quan được thực thi theo cấu hình.
+Catalina identifies the **Host** corresponding to **localhost**, selects the **Context** with context path **/orders**, and then maps the remaining path to the JSP-handling servlet. Pipelines and related processing mechanisms execute as configured.
 
-### Bước 4: Jasper xử lý JSP
+### Step 4: Jasper processes the JSP
 
-Yêu cầu được chuyển đến **JspServlet**. Nếu trang chưa có servlet đã biên dịch hợp lệ, Jasper dịch và biên dịch JSP. Servlet được sinh ra sau đó xử lý yêu cầu và tạo nội dung HTML.
+The request is forwarded to **JspServlet**. If the page does not yet have a valid compiled servlet, Jasper translates and compiles the JSP. The generated servlet then processes the request and produces HTML content.
 
-### Bước 5: Catalina và Coyote trả phản hồi
+### Step 5: Catalina and Coyote return the response
 
-Servlet trả kết quả về Catalina. Coyote nhận phản hồi thông qua adapter, mã hóa header và nội dung theo giao thức HTTP rồi gửi dữ liệu về trình duyệt.
+The servlet returns the result to Catalina. Coyote receives the response through the adapter, encodes headers and body according to the HTTP protocol, and sends the data back to the browser.
 
-Có thể tóm tắt trách nhiệm trong tình huống này như sau:
+Responsibilities in this scenario can be summarized as follows:
 
-| Công việc | Thành phần chính |
+| Task | Primary component |
 |---|---|
-| Lắng nghe cổng 8080 và nhận request HTTP | Coyote |
-| Chuyển request vào mô hình Servlet | CoyoteAdapter |
-| Chọn Host, Context và servlet | Catalina |
-| Quản lý vòng đời servlet và ứng dụng **orders** | Catalina |
-| Dịch/biên dịch **monthly.jsp** thành servlet | Jasper |
-| Quản lý việc thực thi servlet được sinh ra | Catalina |
-| Gửi response HTTP về trình duyệt | Coyote |
+| Listening on port 8080 and receiving the HTTP request | Coyote |
+| Converting the request into the Servlet model | CoyoteAdapter |
+| Selecting Host, Context, and servlet | Catalina |
+| Managing the lifecycle of servlets and the **orders** application | Catalina |
+| Translating/compiling **monthly.jsp** into a servlet | Jasper |
+| Managing execution of the generated servlet | Catalina |
+| Sending the HTTP response back to the browser | Coyote |
 
-## 6. Cấu hình cho thấy mối quan hệ giữa Coyote và Catalina
+## 6. Configuration showing the relationship between Coyote and Catalina
 
-Một cấu hình rút gọn trong **server.xml** có thể trông như sau:
+A simplified configuration in **server.xml** might look like this:
 
 ~~~xml
 <Server port="8005" shutdown="SHUTDOWN">
     <Service name="Catalina">
-        <!-- Coyote Connector: tiếp nhận HTTP trên cổng 8080 -->
+        <!-- Coyote Connector: accepts HTTP on port 8080 -->
         <Connector
             port="8080"
             protocol="HTTP/1.1"
             connectionTimeout="20000"
             redirectPort="8443" />
 
-        <!-- Catalina Engine: xử lý yêu cầu từ các Connector -->
+        <!-- Catalina Engine: processes requests from Connectors -->
         <Engine name="Catalina" defaultHost="localhost">
             <Host
                 name="localhost"
@@ -259,68 +259,67 @@ Một cấu hình rút gọn trong **server.xml** có thể trông như sau:
 </Server>
 ~~~
 
-Cấu trúc này thể hiện một số điểm quan trọng:
+This structure illustrates several important points:
 
-- **Service** nhóm một hoặc nhiều **Connector** với một **Engine**.
-- **Connector** là điểm cấu hình giao tiếp mạng, kết nối protocol handler của Coyote với Catalina.
-- **Engine** và **Host** thuộc cây container do Catalina quản lý.
-- Một **Engine** có thể nhận yêu cầu từ nhiều connector trong cùng **Service**.
-- Ứng dụng web được triển khai trong **Host**; mỗi ứng dụng tạo một **Context** tương ứng.
+- **Service** groups one or more **Connector** elements with one **Engine**.
+- **Connector** is the network communication configuration point, connecting Coyote's protocol handler to Catalina.
+- **Engine** and **Host** belong to the container tree managed by Catalina.
+- One **Engine** can receive requests from multiple connectors within the same **Service**.
+- Web applications are deployed inside **Host**; each application creates a corresponding **Context**.
 
-Jasper thường không xuất hiện như một phần tử cấu hình ngang hàng với **Connector** hoặc **Engine** trong đoạn cấu hình này. Khả năng JSP được tích hợp qua servlet xử lý JSP và cấu hình của ứng dụng/Tomcat.
+Jasper does not typically appear as a peer configuration element alongside **Connector** or **Engine** in this configuration snippet. JSP capability is integrated through the JSP-handling servlet and application/Tomcat configuration.
 
-## 7. Phân biệt trách nhiệm khi xử lý sự cố
+## 7. Separating responsibilities during troubleshooting
 
-Khi Tomcat gặp lỗi, xác định tầng phát sinh giúp thu hẹp phạm vi điều tra:
+When Tomcat encounters an error, identifying the originating layer helps narrow the investigation scope:
 
-| Dấu hiệu | Nơi nên kiểm tra trước | Lý do |
+| Symptom | Where to check first | Reason |
 |---|---|---|
-| Không kết nối được đến cổng Tomcat | Coyote và hệ điều hành | Connector có thể chưa khởi động, bind sai cổng hoặc không chấp nhận kết nối. |
-| Lỗi bắt tay HTTPS hoặc chứng thư | Cấu hình TLS của Connector/Coyote | TLS được xử lý ở tầng kết nối và giao thức. |
-| Request HTTP lỗi định dạng hoặc header bất thường | Coyote | Đây là tầng phân tích giao thức. |
-| Trả về 404 hoặc vào nhầm ứng dụng | Catalina và cấu hình triển khai | Cần kiểm tra Host, Context path và servlet mapping. |
-| Servlet không khởi tạo hoặc filter không chạy như dự kiến | Catalina và ứng dụng | Liên quan vòng đời servlet, pipeline và filter chain. |
-| Session không được tìm thấy hoặc hết hạn bất thường | Catalina và ứng dụng | Cần kiểm tra Manager, cấu hình session và logic ứng dụng. |
-| JSP báo lỗi dịch hoặc biên dịch | Jasper | Cần kiểm tra cú pháp JSP, EL, tag library và các kiểu được tham chiếu. |
-| JSP biên dịch được nhưng lỗi khi thực thi | Servlet được Jasper sinh ra, Catalina và ứng dụng | Lỗi có thể nằm trong mã Java sinh ra hoặc logic được gọi từ JSP. |
+| Cannot connect to Tomcat port | Coyote and operating system | Connector may not have started, bound the wrong port, or is not accepting connections. |
+| HTTPS handshake or certificate error | Connector/Coyote TLS configuration | TLS is handled at the connection and protocol layer. |
+| Malformed HTTP request or abnormal headers | Coyote | This is the protocol-parsing layer. |
+| Returns 404 or hits the wrong application | Catalina and deployment configuration | Check Host, Context path, and servlet mapping. |
+| Servlet fails to initialize or filter does not run as expected | Catalina and application | Involves servlet lifecycle, pipeline, and filter chain. |
+| Session not found or expires unexpectedly | Catalina and application | Check Manager, session configuration, and application logic. |
+| JSP reports translation or compilation error | Jasper | Check JSP syntax, EL, tag libraries, and referenced types. |
+| JSP compiles but fails at execution | Jasper-generated servlet, Catalina, and application | The error may be in generated Java code or logic invoked from the JSP. |
 
-Bảng trên chỉ ra nơi bắt đầu điều tra, không khẳng định mọi lỗi có một nguyên nhân duy nhất. Ví dụ, lỗi 500 có thể phát sinh từ servlet thông thường, từ mã Java được sinh ra bởi Jasper hoặc từ một Valve/Filter.
+The table above indicates where to start investigating; it does not claim every error has a single cause. For instance, a 500 error can originate from a regular servlet, from Java code generated by Jasper, or from a Valve/Filter.
 
-Một cách điều tra thực tế là lần theo request theo thứ tự:
+A practical investigation sequence is to trace the request in order:
 
-1. Xác nhận tiến trình Tomcat và connector đang lắng nghe đúng địa chỉ, cổng.
-2. Kiểm tra giao thức, TLS và log connector nếu request chưa vào được ứng dụng.
-3. Kiểm tra hostname, context path, WAR và servlet mapping nếu đã nhận HTTP nhưng định tuyến sai.
-4. Kiểm tra log ứng dụng, vòng đời servlet, Filter, Valve và session nếu lỗi xảy ra trong quá trình xử lý.
-5. Kiểm tra thông báo dịch/biên dịch JSP và lớp servlet được sinh ra nếu lỗi chỉ xuất hiện với trang JSP.
+1. Confirm the Tomcat process and connector are listening on the right address and port.
+2. Check protocol, TLS, and connector logs if requests are not reaching the application.
+3. Check hostname, context path, WAR, and servlet mappings if HTTP is received but misrouted.
+4. Check application logs, servlet lifecycle, Filters, Valves, and sessions if errors happen during processing.
+5. Check JSP translation/compilation messages and the generated servlet class if errors occur only on JSP pages.
 
-## 8. Những nhầm lẫn thường gặp
+## 8. Common misconceptions
 
-**Coyote và Catalina có phải hai máy chủ riêng không?**  
-Không. Chúng là hai nhóm chức năng trong cùng một Tomcat. Coyote xử lý kết nối/giao thức và chuyển yêu cầu vào Catalina; Catalina xử lý theo mô hình Servlet.
+**Are Coyote and Catalina two separate servers?**  
+No. They are two functional groups within the same Tomcat instance. Coyote handles connections/protocols and passes requests to Catalina; Catalina handles them under the Servlet model.
 
-**Catalina có phải là một servlet cụ thể không?**  
-Không. Catalina là servlet container. Servlet là thành phần ứng dụng được container quản lý và gọi để xử lý request.
+**Is Catalina a specific servlet?**  
+No. Catalina is the servlet container. Servlets are application components managed and invoked by the container to handle requests.
 
-**Jasper có xử lý mọi trang HTML không?**  
-Không. HTML tĩnh có thể được phục vụ như tài nguyên web tĩnh. Jasper chỉ tham gia khi yêu cầu được định tuyến đến cơ chế xử lý JSP.
+**Does Jasper process every HTML page?**  
+No. Static HTML can be served as a static web resource. Jasper participates only when a request is routed to the JSP processing mechanism.
 
-**JSP được chạy trực tiếp như một tệp văn bản trong mỗi request?**  
-Không. Jasper dịch JSP thành mã Java và biên dịch thành servlet. Servlet đó được nạp và thực thi trong container.
+**Is a JSP executed directly as a text file on every request?**  
+No. Jasper translates JSP into Java code and compiles it into a servlet. That servlet is loaded and executed inside the container.
 
-**Session thuộc về Coyote vì session ID được gửi bằng cookie?**  
-Không. Coyote xử lý việc truyền HTTP header và cookie. Catalina quản lý session phía máy chủ thông qua cơ chế session của ứng dụng web.
+**Does session management belong to Coyote because the session ID is sent via cookie?**  
+No. Coyote handles transmitting HTTP headers and cookies. Catalina manages server-side sessions through the web application's session mechanism.
 
-**Jasper có thay thế Catalina khi ứng dụng dùng JSP?**  
-Không. Jasper tạo và cung cấp servlet xử lý JSP. Catalina vẫn quản lý định tuyến, vòng đời và thực thi servlet đó.
+**Does Jasper replace Catalina when an application uses JSP?**  
+No. Jasper creates and provides the JSP-processing servlet. Catalina still manages routing, lifecycle, and execution of that servlet.
 
-## 9. Ghi nhớ kiến trúc
+## 9. Architectural takeaway
 
-Khi nhìn một request trong Tomcat, hãy phân chia câu hỏi theo trách nhiệm:
+When looking at a request in Tomcat, divide questions by responsibility:
 
-- Nếu câu hỏi liên quan đến **kết nối, cổng, HTTP, HTTPS, TLS hoặc dữ liệu giao thức**, hãy nghĩ đến **Coyote**.
-- Nếu câu hỏi liên quan đến **ứng dụng web, context path, servlet mapping, filter, session, class loader hoặc vòng đời servlet**, hãy nghĩ đến **Catalina**.
-- Nếu câu hỏi liên quan đến **JSP, dịch JSP, biên dịch JSP, EL hoặc tag library**, hãy nghĩ đến **Jasper**.
+- If the question involves **connections, ports, HTTP, HTTPS, TLS, or protocol data**, think of **Coyote**.
+- If the question involves **web applications, context paths, servlet mappings, filters, sessions, classloaders, or servlet lifecycles**, think of **Catalina**.
+- If the question involves **JSP, JSP translation, JSP compilation, EL, or tag libraries**, think of **Jasper**.
 
-Ba thành phần phối hợp thành một đường xử lý thống nhất: Coyote đưa request từ mạng vào Tomcat, Catalina định tuyến và quản lý việc thực thi ứng dụng, Jasper chuyển JSP thành servlet khi cần, rồi Coyote gửi response về máy khách. Nắm được ranh giới này giúp đọc cấu hình Tomcat, hiểu luồng request và khoanh vùng sự cố production chính xác hơn.
-
+The three components cooperate as a unified processing path: Coyote brings requests from the network into Tomcat, Catalina routes and manages application execution, Jasper turns JSPs into servlets when needed, and Coyote sends responses back to the client. Grasping these boundaries helps you read Tomcat configurations, understand request flows, and isolate production issues more accurately.

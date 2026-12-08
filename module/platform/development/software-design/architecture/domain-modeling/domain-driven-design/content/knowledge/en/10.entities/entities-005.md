@@ -1,14 +1,14 @@
-# Thiết kế phương thức theo hành động nghiệp vụ thay vì setter tùy ý
+# Designing Methods Around Business Actions Instead of Arbitrary Setters
 
-Trong Domain-Driven Design (DDD), Entity không chỉ là một cấu trúc chứa dữ liệu. Entity có định danh, vòng đời và thường chịu trách nhiệm bảo vệ những quy tắc quyết định trạng thái nào của nó là hợp lệ. Vì vậy, giao diện công khai của Entity nên diễn đạt những hành động mà nghiệp vụ cho phép, chẳng hạn `confirm()`, `cancel()` hoặc `markShipped()`, thay vì mở mọi thuộc tính cho bên ngoài thay đổi bằng các setter chung chung.
+In Domain-Driven Design (DDD), an Entity is not merely a structure holding data. An Entity has identity, a lifecycle, and is often responsible for protecting the rules that determine which of its states are valid. Therefore, an Entity's public interface should express the actions that the business permits, such as `confirm()`, `cancel()`, or `markShipped()`, instead of exposing every attribute to external mutation via generic setters.
 
-Một phương thức như `setStatus(OrderStatus.SHIPPED)` chỉ cho biết dữ liệu sẽ được gán thành giá trị nào. Nó không diễn đạt ai hoặc điều gì cho phép chuyển trạng thái, các điều kiện cần thỏa mãn, hay những dữ liệu liên quan phải được cập nhật cùng lúc. Phương thức `markShipped(ShipmentId shipmentId)` có thể thể hiện rõ ý định, kiểm tra trạng thái hiện tại và bảo vệ quy tắc chuyển đơn hàng sang trạng thái đã bàn giao.
+A method like `setStatus(OrderStatus.SHIPPED)` only tells us what value will be assigned to the field. It does not express who or what allows the state transition, the conditions that must be satisfied, or what related data must be updated simultaneously. A method `markShipped(ShipmentId shipmentId)` can clearly express intent, verify the current state, and protect the rules for moving an order into the shipped state.
 
-Thiết kế phương thức theo hành động nghiệp vụ giúp mã nguồn gần với ngôn ngữ chung, giữ bất biến trong mô hình và ngăn các luồng khác nhau thay đổi Entity theo những cách không nhất quán. Điều này đặc biệt quan trọng với Aggregate Root, nơi mọi thay đổi trạng thái cần đi qua các hành vi bảo vệ ranh giới nhất quán.
+Designing methods around business actions keeps code close to the Ubiquitous Language, holds invariants inside the model, and prevents different flows from changing Entities in inconsistent ways. This is especially important for Aggregate Roots, where all state changes need to go through behaviors protecting the consistency boundary.
 
-## 1. Vấn đề của setter tùy ý trong Entity
+## 1. The Problem with Arbitrary Setters on Entities
 
-Setter là phương thức công khai cho phép bên gọi gán một giá trị vào thuộc tính. Ví dụ:
+A setter is a public method allowing a caller to assign a value to an attribute. For example:
 
 ```java
 order.setStatus(OrderStatus.SHIPPED);
@@ -16,63 +16,63 @@ order.setTotalAmount(new BigDecimal("0.00"));
 order.setCancelled(true);
 ```
 
-Những lời gọi này cho biết thuộc tính nào được thay đổi nhưng không thể hiện quy tắc nghiệp vụ. Một đoạn code khác có thể gọi `setStatus(SHIPPED)` ngay cả khi đơn hàng chưa được xác nhận hoặc chưa có thông tin giao hàng. Một đoạn khác có thể đặt `cancelled = true` mà quên giải phóng giữ hàng hoặc ghi nhận lý do hủy.
+These calls show which attribute is being changed, yet fail to express business rules. Another piece of code might call `setStatus(SHIPPED)` even when the order has not been confirmed or lacks shipping details. Another might set `cancelled = true` while forgetting to release reserved inventory or record a cancellation reason.
 
-Setter tùy ý thường gây ra các vấn đề sau:
+Arbitrary setters commonly cause the following problems:
 
-- **Bất biến bị phá vỡ:** đối tượng có thể rơi vào trạng thái mà nghiệp vụ không cho phép.
-- **Quy tắc bị phân tán:** mỗi caller tự kiểm tra điều kiện trước khi gọi setter; một caller mới có thể quên kiểm tra.
-- **Ý định không rõ:** `setStatus()` không cho biết đây là xác nhận, hủy, từ chối hay hoàn tất một quy trình.
-- **Thay đổi không nguyên tử ở cấp mô hình:** nhiều thuộc tính liên quan được cập nhật riêng rẽ và có thể chỉ cập nhật một phần.
-- **Khó kiểm thử theo nghiệp vụ:** kiểm thử thường tập trung vào giá trị trường thay vì hành vi và điều kiện hợp lệ.
+- **Broken invariants:** the object can end up in a state not allowed by the business.
+- **Scattered rules:** each caller checks conditions before calling a setter; a new caller can forget to check.
+- **Unclear intent:** `setStatus()` does not indicate whether this is a confirmation, cancellation, rejection, or completion of a process.
+- **Non-atomic changes at the model level:** multiple related attributes are updated separately and may only be partially updated.
+- **Hard to test by business behavior:** tests tend to focus on field values instead of behaviors and validity conditions.
 
-Vấn đề không nằm ở bản thân cú pháp setter. Vấn đề xuất hiện khi setter trở thành giao diện chính để thay đổi một Entity có quy tắc nghiệp vụ.
+The problem does not lie in setter syntax itself. The problem arises when setters become the primary interface for modifying an Entity that carries business rules.
 
-## 2. Thiết kế phương thức theo hành động nghiệp vụ là gì?
+## 2. What Is Designing Methods Around Business Actions?
 
-Một phương thức theo hành động nghiệp vụ diễn đạt điều mà một vai trò hoặc quy trình muốn thực hiện với Entity. Phương thức chịu trách nhiệm kiểm tra điều kiện, thực hiện chuyển đổi hợp lệ và giữ các bất biến thuộc đối tượng hoặc Aggregate.
+A business-action method expresses what a role or process wants to perform on an Entity. The method is responsible for checking conditions, executing valid transitions, and preserving invariants belonging to the object or Aggregate.
 
-Ví dụ:
+For example:
 
-| Setter chung chung | Hành động nghiệp vụ | Ý nghĩa rõ hơn |
+| Generic Setter | Business Action | Clearer Meaning |
 | --- | --- | --- |
-| `setStatus(CONFIRMED)` | `confirm()` | Xác nhận đơn sau khi các điều kiện xác nhận được đáp ứng. |
-| `setStatus(CANCELLED)` | `cancel(reason)` | Hủy đơn theo điều kiện và ghi nhận lý do. |
-| `setAddress(address)` | `changeDeliveryAddress(address)` | Thay địa chỉ giao hàng trong giai đoạn được phép. |
-| `setAssignedTo(userId)` | `assignTo(employeeId)` | Giao trách nhiệm xử lý cho một nhân viên. |
-| `setApproved(true)` | `approve(approverId)` | Phê duyệt một yêu cầu bởi người có thẩm quyền. |
-| `setBalance(balance)` | `deposit(amount)` hoặc `withdraw(amount)` | Thay đổi số dư theo quy tắc giao dịch. |
-| `setQuantity(quantity)` | `increaseQuantity()` hoặc `adjustQuantity(...)` | Điều chỉnh số lượng theo chính sách tồn kho. |
+| `setStatus(CONFIRMED)` | `confirm()` | Confirm the order after confirmation conditions are met. |
+| `setStatus(CANCELLED)` | `cancel(reason)` | Cancel the order per conditions and record the reason. |
+| `setAddress(address)` | `changeDeliveryAddress(address)` | Change the delivery address during the permitted stage. |
+| `setAssignedTo(userId)` | `assignTo(employeeId)` | Assign processing responsibility to an employee. |
+| `setApproved(true)` | `approve(approverId)` | Approve a request by an authorized person. |
+| `setBalance(balance)` | `deposit(amount)` or `withdraw(amount)` | Change balance according to transaction rules. |
+| `setQuantity(quantity)` | `increaseQuantity()` or `adjustQuantity(...)` | Adjust quantity per inventory policy. |
 
-Tên phương thức nên sử dụng động từ và thuật ngữ đã thống nhất trong Bounded Context. Một phương thức tốt giúp người đọc hiểu ý định mà không cần biết các thuộc tính nội bộ sẽ thay đổi như thế nào.
+Method names should use verbs and terminology agreed upon within the Bounded Context. A good method lets readers understand the intent without needing to know how internal attributes will change.
 
-### 2.1. Một hành động bao gồm điều kiện và kết quả
+### 2.1. An Action Consists of Conditions and Outcomes
 
-Hành động nghiệp vụ thường có ba phần:
+A business action usually has three parts:
 
-1. **Tiền điều kiện:** đối tượng đang ở trạng thái nào, dữ liệu nào cần có, ai có quyền thực hiện?
-2. **Hành vi:** đối tượng thực hiện thay đổi nào theo quy tắc?
-3. **Kết quả:** trạng thái mới là gì, dữ liệu nào được ghi nhận và sự kiện nào có thể phát sinh?
+1. **Preconditions:** what state is the object in, what data is needed, and who has permission to execute?
+2. **Behavior:** what changes does the object perform according to the rules?
+3. **Outcome:** what is the new state, what data is recorded, and what events may arise?
 
-Ví dụ, `confirm()` có thể yêu cầu đơn đang ở trạng thái nháp và có ít nhất một dòng hàng. Khi hợp lệ, phương thức chuyển trạng thái sang đã xác nhận. Nếu điều kiện không thỏa mãn, phương thức từ chối hành động và giữ nguyên trạng thái.
+For example, `confirm()` may require the order to be in the draft state and have at least one line item. When valid, the method transitions the state to confirmed. If conditions are not satisfied, the method rejects the action and leaves the state unchanged.
 
-### 2.2. Phương thức phải phản ánh đúng phạm vi trách nhiệm
+### 2.2. Methods Must Reflect the Right Scope of Responsibility
 
-Không phải mọi hành động đều thuộc một Entity. Nếu hành động bảo vệ bất biến của một Aggregate, nên đi qua Aggregate Root. Nếu quy tắc không thuộc tự nhiên về một Entity hoặc Value Object, có thể dùng Domain Service. Nếu thao tác chủ yếu điều phối nhiều thành phần hoặc hệ thống ngoài, Application Service chịu trách nhiệm điều phối.
+Not every action belongs on an Entity. If an action protects an Aggregate's invariant, it should go through the Aggregate Root. If a rule does not naturally belong to a single Entity or Value Object, a Domain Service can be used. If an operation mainly coordinates multiple components or external systems, the Application Service is responsible for orchestration.
 
-Ví dụ, `order.cancel()` có thể bảo vệ quy tắc hủy thuộc đơn hàng. Nhưng việc gửi yêu cầu hoàn tiền đến cổng thanh toán và thông báo cho đơn vị vận chuyển là các bước tích hợp cần được Application điều phối hoặc xử lý qua sự kiện và các dịch vụ tương ứng.
+For example, `order.cancel()` can protect cancellation rules belonging to the order. Yet sending a refund request to a payment gateway and notifying the shipping carrier are integration steps that belong in Application orchestration or event-driven handling with corresponding services.
 
-## 3. Encapsulation — đóng gói trạng thái và hành vi
+## 3. Encapsulation — Hiding State Behind Behavior
 
-Đóng gói là nguyên tắc che giấu chi tiết nội bộ và chỉ cho phép tương tác thông qua giao diện được kiểm soát. Với Entity, điều này có nghĩa:
+Encapsulation is the principle of hiding internal details and allowing interaction only through a controlled interface. For Entities, this means:
 
-- Thuộc tính thay đổi được thường để `private`.
-- Không cung cấp setter công khai cho mọi trường.
-- Chỉ cung cấp các phương thức thể hiện hành động hợp lệ.
-- Không trả về cấu trúc mutable để bên ngoài sửa trực tiếp.
-- Kiểm tra dữ liệu đầu vào và điều kiện chuyển trạng thái ngay tại nơi có trách nhiệm bảo vệ.
+- Mutable attributes are usually `private`.
+- Do not expose public setters for every field.
+- Only expose methods representing valid actions.
+- Do not return mutable structures that callers can modify directly.
+- Validate input data and state transition conditions right where protection responsibility lives.
 
-Ví dụ, nếu `Order` trả về danh sách `lines` mutable, caller có thể thêm hoặc xóa dòng hàng mà không đi qua `addLine()` hoặc `removeLine()`. Khi đó, các quy tắc như chỉ được sửa đơn nháp có thể bị bỏ qua.
+For example, if `Order` returns a mutable `lines` list, a caller can add or remove line items without going through `addLine()` or `removeLine()`. In doing so, rules like "only draft orders may be edited" could be bypassed.
 
 ```java
 public List<OrderLine> lines() {
@@ -80,23 +80,23 @@ public List<OrderLine> lines() {
 }
 ```
 
-`List.copyOf` tạo một danh sách không thể sửa qua tham chiếu trả về. Nếu phần tử cũng là Value Object bất biến, caller không thể thay đổi trạng thái nội bộ thông qua danh sách đó.
+`List.copyOf` creates a list that cannot be modified via the returned reference. If the elements are also immutable Value Objects, callers cannot mutate internal state through that list.
 
-Đóng gói không có nghĩa mọi thuộc tính đều phải bị giấu tuyệt đối. Getter hoặc phương thức truy vấn chỉ đọc có thể được cung cấp khi cần. Mục tiêu là kiểm soát đường thay đổi trạng thái, không phải làm cho đối tượng khó sử dụng.
+Encapsulation does not mean every attribute must be hidden completely. Read-only getters or query methods can be provided when needed. The goal is to control the paths that modify state, not make the object hard to use.
 
-## 4. Ví dụ: thiết kế Entity Order bằng hành động nghiệp vụ
+## 4. Example: Designing the Order Entity with Business Actions
 
-Giả sử một hệ thống bán hàng có quy tắc minh họa:
+Suppose a sales system has the following illustrative rules:
 
-- Đơn nháp có thể thêm dòng hàng và thay địa chỉ giao hàng.
-- Chỉ đơn có ít nhất một dòng hàng mới được xác nhận.
-- Đơn nháp hoặc đơn đã xác nhận có thể bị hủy trước khi giao.
-- Chỉ đơn đã xác nhận mới được đánh dấu đã bàn giao cho đơn vị vận chuyển.
-- Đơn đã bàn giao không thể hủy theo quy trình hủy trước giao.
+- Draft orders can add line items and change the delivery address.
+- Only orders with at least one line item can be confirmed.
+- Draft or confirmed orders can be cancelled before shipping.
+- Only confirmed orders can be marked as handed over to the shipping carrier.
+- Shipped orders cannot be cancelled through the pre-shipment cancellation flow.
 
-Đây là quy tắc giả định để minh họa thiết kế. Mỗi doanh nghiệp cần xác nhận chính sách thực tế, chẳng hạn điều kiện thanh toán, giữ tồn kho, hủy từng phần và quyền của từng vai trò.
+These are hypothetical rules to illustrate design. Each business must confirm real policies, such as payment checks, inventory reservation, partial cancellation, and role permissions.
 
-### 4.1. Thiết kế yếu: mở setter cho trạng thái
+### 4.1. Weak Design: Exposing Setters for State
 
 ```java
 public class Order {
@@ -118,19 +118,19 @@ public class Order {
 }
 ```
 
-Lớp trên không thể hiện được:
+The class above fails to express:
 
-- Những trạng thái nào có thể chuyển sang nhau.
-- Khi nào được hủy và khi nào được xác nhận.
-- Vì sao tổng tiền thay đổi và cách tính tổng tiền.
-- Quan hệ giữa `status` và `cancelled`.
-- Hành động nào cần ghi nhận lý do hoặc thông tin liên quan.
+- Which states can transition to one another.
+- When cancellation is allowed and when confirmation is allowed.
+- Why the total amount changes and how it is calculated.
+- The relationship between `status` and `cancelled`.
+- Which actions require recording a reason or related information.
 
-Ví dụ, `status = SHIPPED` và `cancelled = true` có thể cùng tồn tại vì hai trường được thay đổi độc lập. Nếu nghiệp vụ không cho phép tổ hợp này, mô hình phải ngăn chặn nó.
+For example, `status = SHIPPED` and `cancelled = true` can coexist because the two fields are mutated independently. If the business forbids this combination, the model must prevent it.
 
-### 4.2. Thiết kế theo hành động
+### 4.2. Action-Oriented Design
 
-Một cách thiết kế tốt hơn là giữ trạng thái riêng tư và cung cấp các hành vi có tên rõ ràng:
+A better design keeps state private and provides clearly named behaviors:
 
 ```java
 import java.util.ArrayList;
@@ -265,26 +265,26 @@ public final class Order {
 }
 ```
 
-Các Value Object được đặt lồng trong `Order` để ví dụ nằm trong một khối mã; trong dự án thật, chúng thường được tách thành các kiểu riêng theo cấu trúc package. Ví dụ cũng lược bỏ một số quy tắc như kiểm tra thanh toán, tồn kho, quyền hủy và phát Domain Event. Điểm chính là caller không thể đặt trạng thái tùy ý; nó phải yêu cầu một hành động có tên nghiệp vụ và để `Order` kiểm tra điều kiện.
+The Value Objects are nested inside `Order` so the example fits in one code block; in real projects, they are usually separated into their own types following the package structure. The example also omits some rules such as payment verification, inventory checks, cancellation authorization, and raising Domain Events. The key point is that callers cannot set state arbitrarily; they must request an action with a business name and let `Order` validate the conditions.
 
-### 4.3. So sánh giao diện công khai
+### 4.3. Comparing the Public Interfaces
 
-| Trường hợp | Giao diện setter | Giao diện hành động |
+| Case | Setter Interface | Action Interface |
 | --- | --- | --- |
-| Xác nhận đơn | `setStatus(CONFIRMED)` | `confirm()` |
-| Hủy đơn | `setStatus(CANCELLED)` và `setCancelled(true)` | `cancel(reason)` |
-| Bàn giao vận chuyển | `setStatus(SHIPPED)` và `setShipmentId(id)` | `markShipped(shipmentId)` |
-| Thay địa chỉ | `setDeliveryAddress(address)` | `changeDeliveryAddress(address)` |
+| Confirm order | `setStatus(CONFIRMED)` | `confirm()` |
+| Cancel order | `setStatus(CANCELLED)` and `setCancelled(true)` | `cancel(reason)` |
+| Hand over for shipping | `setStatus(SHIPPED)` and `setShipmentId(id)` | `markShipped(shipmentId)` |
+| Change address | `setDeliveryAddress(address)` | `changeDeliveryAddress(address)` |
 
-Giao diện hành động gom những thay đổi liên quan và bảo vệ điều kiện tại một nơi. Caller diễn đạt điều muốn làm; Entity quyết định liệu hành động có hợp lệ hay không.
+The action interface groups related changes and protects conditions in one place. Callers express what they want to do; the Entity decides whether the action is valid.
 
-## 5. Phương thức hành động và vòng đời Entity
+## 5. Action Methods and Entity Lifecycle
 
-Entity thường có vòng đời với những trạng thái và chuyển đổi được nghiệp vụ quy định. Thiết kế phương thức nên làm rõ các chuyển đổi đó.
+Entities typically have a lifecycle with business-defined states and transitions. Method design should make those transitions explicit.
 
-### 5.1. Mô tả chuyển trạng thái hợp lệ
+### 5.1. Describing Valid State Transitions
 
-Ví dụ vòng đời đơn hàng đơn giản:
+Simple order lifecycle example:
 
 ```mermaid
 stateDiagram-v2
@@ -297,78 +297,78 @@ stateDiagram-v2
     SHIPPED --> [*]
 ```
 
-Sơ đồ chỉ mô tả tập con quy tắc đã nêu. Hệ thống thực tế có thể cần các trạng thái `PAYMENT_PENDING`, `PARTIALLY_SHIPPED`, `DELIVERED`, `RETURNED` hoặc các trạng thái khác. Không nên thêm trạng thái chỉ vì muốn biểu diễn mọi chi tiết kỹ thuật; trạng thái cần có ý nghĩa và ảnh hưởng đến quyết định nghiệp vụ.
+The diagram only describes a subset of the stated rules. A real system might need `PAYMENT_PENDING`, `PARTIALLY_SHIPPED`, `DELIVERED`, `RETURNED`, or other states. Avoid adding states merely to represent every technical detail; states should have business meaning and affect business decisions.
 
-### 5.2. Không cho phép chuyển trạng thái tùy ý
+### 5.2. Disallowing Arbitrary State Transitions
 
-Một phương thức hành động cần kiểm tra trạng thái hiện tại và các điều kiện khác. Nếu không hợp lệ, nó nên từ chối rõ ràng thay vì âm thầm bỏ qua hoặc ép trạng thái.
+An action method needs to check the current state and other conditions. If invalid, it should reject explicitly instead of silently ignoring or forcing the state.
 
-Ví dụ:
+For example:
 
-- `confirm()` chỉ hoạt động khi đơn đang là `DRAFT` và có ít nhất một dòng.
-- `cancel(reason)` chỉ hoạt động trong các trạng thái mà chính sách cho phép hủy.
-- `markShipped(shipmentId)` yêu cầu đơn đã được xác nhận và có thông tin bàn giao.
+- `confirm()` only works when the order is `DRAFT` and has at least one line.
+- `cancel(reason)` only works in states where policy permits cancellation.
+- `markShipped(shipmentId)` requires the order to be confirmed and have shipment details.
 
-Các kiểm tra này nên tập trung trong Entity hoặc Aggregate chịu trách nhiệm, tránh lặp lại ở nhiều controller hay Application Service.
+These checks should be centralized in the responsible Entity or Aggregate, avoiding repetition across multiple controllers or Application Services.
 
-### 5.3. Trạng thái và thuộc tính liên quan phải nhất quán
+### 5.3. State and Related Attributes Must Be Consistent
 
-Nếu hành động thay đổi nhiều trường có liên hệ, phương thức nên thực hiện chúng như một thay đổi logic thống nhất. Ví dụ, `markShipped()` có thể vừa ghi `shipmentId` vừa chuyển trạng thái sang `SHIPPED`. Caller không phải nhớ gọi hai setter theo đúng thứ tự.
+If an action updates multiple related fields, the method should perform them as one logical change. For instance, `markShipped()` can both record `shipmentId` and transition status to `SHIPPED`. Callers do not need to remember to invoke two setters in the right order.
 
-Tuy nhiên, nếu một hành động cần thay đổi dữ liệu ở nhiều Aggregate hoặc hệ thống khác, không nên cố gom tất cả vào một Entity. Aggregate bảo vệ bất biến bên trong ranh giới của nó; Application hoặc quy trình miền điều phối phần việc còn lại.
+However, if an action requires updating data across multiple Aggregates or external systems, avoid cramming everything into one Entity. An Aggregate protects invariants inside its own boundary; the Application or a domain process coordinates the rest.
 
-## 6. Thiết kế tên và chữ ký phương thức
+## 6. Designing Method Names and Signatures
 
-Tên phương thức là một phần của ngôn ngữ chung. Nó nên diễn đạt ý định nghiệp vụ, có phạm vi rõ và tránh phơi bày chi tiết triển khai.
+Method names are part of the Ubiquitous Language. They should express business intent, have a clear scope, and avoid exposing implementation details.
 
-### 6.1. Dùng động từ nghiệp vụ cụ thể
+### 6.1. Use Specific Business Verbs
 
-Một số động từ thường gặp:
+Some common verbs:
 
-| Động từ | Ví dụ | Ngữ nghĩa |
+| Verb | Example | Semantics |
 | --- | --- | --- |
-| `place` | `placeOrder()` | Ghi nhận yêu cầu đặt hàng. |
-| `confirm` | `confirm()` | Xác nhận sau khi điều kiện được đáp ứng. |
-| `cancel` | `cancel(reason)` | Hủy theo chính sách. |
-| `approve` | `approve(approverId)` | Phê duyệt bởi người có thẩm quyền. |
-| `reject` | `reject(reason)` | Từ chối và ghi nhận lý do. |
-| `assign` | `assignTo(employeeId)` | Giao trách nhiệm cho một người. |
-| `reserve` | `reserve(quantity)` | Giữ trước một lượng tài nguyên. |
-| `release` | `releaseReservation()` | Giải phóng phần đã giữ. |
-| `reprice` | `reprice(pricingPolicy)` | Tính lại giá theo một chính sách xác định. |
+| `place` | `placeOrder()` | Record an order placement request. |
+| `confirm` | `confirm()` | Confirm after conditions are satisfied. |
+| `cancel` | `cancel(reason)` | Cancel according to policy. |
+| `approve` | `approve(approverId)` | Approve by an authorized person. |
+| `reject` | `reject(reason)` | Reject and record the reason. |
+| `assign` | `assignTo(employeeId)` | Assign responsibility to a person. |
+| `reserve` | `reserve(quantity)` | Reserve an amount of a resource. |
+| `release` | `releaseReservation()` | Release what was reserved. |
+| `reprice` | `reprice(pricingPolicy)` | Recalculate price according to a specific policy. |
 
-Các từ chung như `process()`, `update()`, `handle()` hoặc `setValue()` có thể phù hợp ở tầng kỹ thuật, nhưng thường không đủ ý nghĩa cho hành vi miền.
+Generic words like `process()`, `update()`, `handle()`, or `setValue()` may suit a technical layer, yet usually lack sufficient meaning for domain behavior.
 
-### 6.2. Dùng kiểu miền thay vì primitive khi có ý nghĩa
+### 6.2. Use Domain Types Instead of Primitives When Meaningful
 
-Nếu phương thức nhận `String`, `int` hoặc `BigDecimal` cho một khái niệm có quy tắc riêng, hãy cân nhắc Value Object.
+If a method takes `String`, `int`, or `BigDecimal` for a concept that has its own rules, consider a Value Object.
 
-Ví dụ:
+For example:
 
 ```java
 order.cancel(new Order.CancellationReason("Customer request"));
 order.markShipped(new Order.ShipmentId("SHP-1042"));
 ```
 
-Kiểu `CancellationReason` có thể kiểm tra không rỗng hoặc giới hạn độ dài; `ShipmentId` giúp tránh nhầm mã vận đơn với mã đơn hàng. Value Object bất biến cũng ngăn caller thay đổi giá trị sau khi truyền vào Entity.
+`CancellationReason` can validate non-emptiness or length limits; `ShipmentId` helps avoid mixing up shipment codes with order codes. Immutable Value Objects also prevent callers from altering values after passing them into the Entity.
 
-Không cần tạo Value Object cho mọi chuỗi hoặc số. Chỉ tạo khi khái niệm có ý nghĩa miền, quy tắc xác thực, phép so sánh hoặc khả năng tái sử dụng đáng kể.
+There is no need to create a Value Object for every string or number. Create one only when the concept carries domain meaning, validation rules, comparison semantics, or significant reuse.
 
-### 6.3. Chọn chữ ký phản ánh hành động hoàn chỉnh
+### 6.3. Choose Signatures That Reflect Complete Actions
 
-Một phương thức có chữ ký tốt cung cấp đủ thông tin để thực hiện hành động, nhưng không yêu cầu caller tự phối hợp những thay đổi nội bộ.
+A method with a good signature supplies enough information to carry out the action, without requiring callers to manually coordinate internal changes.
 
-Ví dụ, `markShipped(ShipmentId)` rõ hơn việc yêu cầu caller gọi `setShipmentId(id)` rồi `setStatus(SHIPPED)`. Nếu cần ghi nhận thời điểm hoặc người thực hiện, có thể truyền `Instant` hoặc Value Object phù hợp, miễn là các tham số thuộc ngữ nghĩa nghiệp vụ.
+For example, `markShipped(ShipmentId)` is clearer than requiring the caller to call `setShipmentId(id)` and then `setStatus(SHIPPED)`. If timestamp or actor needs to be recorded, `Instant` or an appropriate Value Object can be passed, provided the parameters belong to the business semantics.
 
-### 6.4. Tránh tham số điều khiển mơ hồ
+### 6.4. Avoid Ambiguous Control Flags
 
-Các chữ ký như `updateStatus(status, force, validate, notify)` thường gộp nhiều ý định và mở cửa cho các đường đi không rõ ràng. Nên tách thành hành động có tên riêng hoặc dùng một chính sách/đối tượng tham số thể hiện ý nghĩa. Nếu có một trường hợp quản trị đặc biệt được phép bỏ qua quy tắc, hãy mô hình hóa quyền và lý do của nó một cách tường minh.
+Signatures like `updateStatus(status, force, validate, notify)` often bundle multiple intents and open the door to unclear paths. Split them into distinctly named actions or use a policy/parameter object expressing intent. If a special administrative case is allowed to override a rule, model its authorization and reason explicitly.
 
-## 7. Vai trò của Aggregate Root
+## 7. The Role of the Aggregate Root
 
-Trong DDD, Aggregate là ranh giới nhất quán gồm một hoặc nhiều đối tượng. **Aggregate Root** là cổng truy cập từ bên ngoài và chịu trách nhiệm bảo vệ bất biến của toàn Aggregate.
+In DDD, an Aggregate is a consistency boundary composed of one or more objects. The **Aggregate Root** is the external entry point and is responsible for protecting the invariants of the entire Aggregate.
 
-Ví dụ, `Order` là Aggregate Root quản lý các `OrderLine`. Bên ngoài nên yêu cầu `order.addLine(line)` hoặc `order.removeLine(productId)` thay vì lấy danh sách dòng hàng rồi sửa trực tiếp.
+For example, `Order` is the Aggregate Root managing `OrderLine` instances. External code should call `order.addLine(line)` or `order.removeLine(productId)` rather than retrieving the line list and modifying it directly.
 
 ```java
 public void removeLine(ProductId productId) {
@@ -387,58 +387,58 @@ public void removeLine(ProductId productId) {
 }
 ```
 
-Đây là ví dụ về cách Aggregate Root kiểm soát thay đổi của đối tượng con. Quy tắc “đơn không được rỗng” cần được áp dụng nhất quán với các hành vi khác như tạo đơn và hủy; nếu nghiệp vụ cho phép đơn nháp rỗng, cần điều chỉnh điều kiện theo đúng vòng đời.
+This illustrates how an Aggregate Root controls changes to child objects. The rule "an order must not be empty" must be applied consistently with other behaviors such as order creation and cancellation; if the business allows empty draft orders, adjust the condition according to the actual lifecycle.
 
-Không nên tạo setter công khai trên đối tượng con để caller có thể thay đổi dữ liệu mà không thông qua Root. Cũng không nên để Root trở thành một lớp khổng lồ chứa mọi quy tắc không liên quan. Ranh giới Aggregate cần được thiết kế theo các bất biến phải được bảo đảm cùng nhau.
+Do not add public setters on child objects so callers can mutate data without going through the Root. Also avoid letting the Root turn into a massive class holding unrelated rules. Aggregate boundaries should be designed around the invariants that must be enforced together.
 
-## 8. Phân biệt hành vi Entity, Domain Service và Application Service
+## 8. Distinguishing Behavior in Entities, Domain Services, and Application Services
 
-Không phải mọi hành động nghiệp vụ đều nên trở thành phương thức của một Entity. Chọn đúng nơi đặt hành vi giúp mô hình không bị dàn trải hoặc tập trung quá mức.
+Not every business action should become a method on an Entity. Placing behavior in the right location prevents the model from becoming scattered or overly centralized.
 
-| Nơi đặt hành vi | Khi nào phù hợp | Ví dụ |
+| Behavior Location | When Appropriate | Example |
 | --- | --- | --- |
-| **Entity / Aggregate** | Hành vi thay đổi trạng thái hoặc bảo vệ bất biến thuộc đối tượng đó. | `order.confirm()`, `account.withdraw(amount)`. |
-| **Value Object** | Hành vi tính toán hoặc kiểm tra thuộc chính giá trị. | `money.add(other)`, `dateRange.overlaps(other)`. |
-| **Domain Service** | Quy tắc miền quan trọng không thuộc tự nhiên về một Entity hay Value Object cụ thể. | `PricingPolicy.calculateQuote(customer, items)`. |
-| **Application Service** | Điều phối ca sử dụng, tải Aggregate, gọi cổng và quản lý giao dịch. | `CancelOrderService.cancel(orderId, reason)`. |
+| **Entity / Aggregate** | Behavior mutating state or protecting invariants belonging to that object. | `order.confirm()`, `account.withdraw(amount)`. |
+| **Value Object** | Calculation or validation behavior belonging to the value itself. | `money.add(other)`, `dateRange.overlaps(other)`. |
+| **Domain Service** | Important domain rules that do not naturally belong to a specific Entity or Value Object. | `PricingPolicy.calculateQuote(customer, items)`. |
+| **Application Service** | Orchestrating use cases, loading Aggregates, calling ports, and managing transactions. | `CancelOrderService.cancel(orderId, reason)`. |
 
-Ví dụ, `order.cancel(reason)` có thể kiểm tra trạng thái và chuyển đơn sang `CANCELLED`. Nhưng việc gửi yêu cầu hoàn tiền, giải phóng tồn kho ở một Aggregate khác và gửi thông báo có thể thuộc quy trình Application hoặc xử lý sự kiện. Không nên nhồi tất cả vào một phương thức Entity chỉ vì chúng xảy ra sau khi hủy.
+For example, `order.cancel(reason)` can verify status and move the order to `CANCELLED`. Yet sending a refund request, releasing inventory in another Aggregate, and sending notifications can belong to an Application workflow or event handling. Do not cram all of them into one Entity method merely because they happen after cancellation.
 
-## 9. Domain Event và hành động nghiệp vụ
+## 9. Domain Events and Business Actions
 
-Một hành động thành công có thể làm phát sinh Domain Event để các phần khác biết một sự việc nghiệp vụ đã xảy ra. Tên sự kiện thường dùng thì quá khứ, còn phương thức hành động thường dùng động từ thể hiện yêu cầu.
+A successful action can raise a Domain Event so other parts of the system know a business fact occurred. Event names usually use the past tense, while action methods use verbs expressing requests.
 
-| Hành động | Sự kiện có thể phát sinh |
+| Action | Potential Event Raised |
 | --- | --- |
 | `order.confirm()` | `OrderConfirmed` |
 | `order.cancel(reason)` | `OrderCancelled` |
 | `order.markShipped(shipmentId)` | `OrderShipped` |
 | `account.withdraw(amount)` | `MoneyWithdrawn` |
 
-Entity có thể ghi nhận sự kiện miền trong bộ sưu tập nội bộ để Application hoặc cơ chế lưu trữ lấy ra sau khi thay đổi được lưu. Không nên để phương thức Entity tự gửi email hoặc gọi message broker. Việc công bố sự kiện ra bên ngoài cần được phối hợp với giao dịch và cơ chế hạ tầng phù hợp.
+An Entity can record domain events in an internal collection for the Application or persistence mechanism to retrieve after changes are saved. Entity methods should not send emails or call message brokers directly. Publishing events externally needs to be coordinated with transactions and appropriate infrastructure mechanisms.
 
-Ví dụ, khi `Order` được hủy, nó có thể ghi nhận `OrderCancelled`. Application lưu Aggregate và phát sự kiện qua Transactional Outbox; các consumer liên quan có thể xử lý hoàn tiền hoặc giải phóng tồn kho theo hợp đồng riêng.
+For example, when `Order` is cancelled, it can record `OrderCancelled`. The Application saves the Aggregate and publishes the event via a Transactional Outbox; relevant consumers can process refunds or release inventory under separate contracts.
 
-## 10. Setter có luôn luôn sai không?
+## 10. Are Setters Always Wrong?
 
-Không. Setter có thể phù hợp với DTO, form model, cấu trúc dữ liệu đơn giản hoặc đối tượng không có quy tắc vòng đời đáng kể. Một số framework ánh xạ dữ liệu cũng có thể yêu cầu setter hoặc constructor đặc biệt. Cần phân biệt mục đích của từng loại đối tượng.
+No. Setters can be appropriate for DTOs, form models, simple data structures, or objects without significant lifecycle rules. Some data-mapping frameworks may also require setters or special constructors. Distinguish the purpose of each object kind.
 
-| Loại đối tượng | Setter có thể phù hợp? | Lý do |
+| Object Type | Are Setters Appropriate? | Reason |
 | --- | --- | --- |
-| Request/Response DTO | Có | Chủ yếu truyền dữ liệu; quy tắc nghiệp vụ được xử lý ở nơi khác. |
-| Form hoặc binding model | Có | Framework cần gán dữ liệu đầu vào trước khi chuyển sang ca sử dụng. |
-| Value Object bất biến | Thường không | Giá trị nên được xác lập khi tạo và không thay đổi sau đó. |
-| Entity có vòng đời và bất biến | Hạn chế setter công khai | Thay đổi nên đi qua hành động nghiệp vụ để bảo vệ quy tắc. |
-| Aggregate Root | Tránh mở setter cho trạng thái nội bộ | Root cần kiểm soát các thay đổi ảnh hưởng đến toàn Aggregate. |
-| Entity chỉ là dữ liệu tham chiếu đơn giản | Có thể cân nhắc | Nếu không có quy tắc hoặc vòng đời đáng kể, thiết kế đơn giản có thể hợp lý. |
+| Request/Response DTO | Yes | Primarily transports data; business rules are handled elsewhere. |
+| Form or binding model | Yes | Frameworks need to populate input data before passing to a use case. |
+| Immutable Value Object | Usually no | Values should be established at creation and not change afterward. |
+| Entity with lifecycle and invariants | Restrict public setters | Changes should go through business actions to protect rules. |
+| Aggregate Root | Avoid exposing setters for internal state | The Root must control changes affecting the entire Aggregate. |
+| Entity that is simple reference data | Worth considering | If there are no significant rules or lifecycle, a simple design may make sense. |
 
-Nếu dùng JPA hoặc ORM, có thể dùng field access, constructor `protected` hoặc cơ chế ánh xạ riêng để persistence framework khôi phục đối tượng mà không mở setter nghiệp vụ công khai. Một số dự án chọn annotation trực tiếp trên Entity; đó là quyết định về mức phụ thuộc framework, không làm thay đổi nguyên tắc rằng API nghiệp vụ nên kiểm soát các chuyển đổi quan trọng.
+If using JPA or an ORM, field access, `protected` constructors, or separate mapping mechanisms can let the persistence framework reconstitute objects without opening public business setters. Some projects choose annotations directly on the Entity; that is a decision about framework coupling, and does not change the principle that the business API should control important transitions.
 
-## 11. Kiểm thử phương thức theo hành động
+## 11. Testing Action-Oriented Methods
 
-Kiểm thử nên tập trung vào hành vi được phép, hành vi bị từ chối và trạng thái sau hành động. Tên kiểm thử nên dùng ngôn ngữ nghiệp vụ.
+Tests should focus on permitted behaviors, rejected behaviors, and state after the action. Test names should use business language.
 
-Ví dụ với JUnit 5:
+Example with JUnit 5:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -490,92 +490,92 @@ class OrderTest {
 }
 ```
 
-Các kiểm thử dùng các kiểu lồng trong ví dụ `Order`. Chúng xác nhận cả kết quả hợp lệ lẫn việc trạng thái không thay đổi khi hành động bị từ chối. Trong dự án thật, nên bổ sung các tình huống theo chính sách như quyền hủy, thanh toán, giao từng phần và các sự kiện miền cần phát sinh.
+The tests use the nested types from the `Order` example. They verify both valid outcomes and that state remains unchanged when an action is rejected. In a real project, add scenarios for policies such as cancellation permissions, payment, partial shipment, and expected domain events.
 
-### 11.1. Kiểm thử bất biến thay vì chỉ kiểm tra setter
+### 11.1. Testing Invariants Instead of Merely Checking Setters
 
-Với thiết kế setter, kiểm thử có thể chỉ xác nhận rằng trường được gán giá trị. Với thiết kế hành động, kiểm thử nên trả lời:
+With a setter design, tests may only verify that a field is assigned a value. With an action-oriented design, tests should answer:
 
-- Hành động được phép trong trạng thái nào?
-- Điều kiện nào bắt buộc phải thỏa mãn?
-- Khi hành động thành công, trạng thái và dữ liệu liên quan thay đổi ra sao?
-- Khi hành động bị từ chối, đối tượng có giữ nguyên trạng thái không?
-- Có sự kiện miền nào được ghi nhận không?
+- In which state is the action permitted?
+- Which conditions must be satisfied?
+- When the action succeeds, how do state and related data change?
+- When the action is rejected, does the object keep its state unchanged?
+- Are any domain events recorded?
 
-## 12. Những sai lầm thường gặp
+## 12. Common Mistakes
 
-### 12.1. Chỉ đổi tên setter mà không thêm quy tắc
+### 12.1. Renaming Setters Without Adding Rules
 
-Đổi `setStatus()` thành `confirm()` nhưng vẫn gán trạng thái trực tiếp mà không kiểm tra điều kiện không cải thiện mô hình. Hành động cần thực sự bảo vệ quy tắc.
+Renaming `setStatus()` to `confirm()` while still assigning state directly without checking conditions does not improve the model. Actions must actually protect rules.
 
-### 12.2. Đưa mọi hành vi vào một Entity
+### 12.2. Putting Every Behavior into One Entity
 
-Entity không nên gọi cổng thanh toán, gửi email, truy vấn cơ sở dữ liệu hoặc điều phối nhiều hệ thống. Hãy giữ hành vi bảo vệ bất biến trong mô hình miền và để Application/Infrastructure xử lý phối hợp bên ngoài.
+An Entity should not call payment gateways, send emails, query databases, or orchestrate multiple systems. Keep invariant-protecting behavior in the domain model and let Application/Infrastructure handle external coordination.
 
-### 12.3. Tạo phương thức quá chung chung
+### 12.3. Creating Overly Generic Methods
 
-Các phương thức như `update(data)`, `change(values)` hoặc `process(command)` có thể che giấu nhiều hành động khác nhau. Nếu một phương thức có nhiều nhánh theo cờ hoặc trạng thái, cân nhắc tách thành các hành động nghiệp vụ rõ ràng.
+Methods like `update(data)`, `change(values)`, or `process(command)` can hide many distinct actions. If a method branches heavily on flags or state, consider splitting it into explicit business actions.
 
-### 12.4. Cho phép thay đổi đối tượng con ngoài Aggregate Root
+### 12.4. Allowing Child Objects to Be Mutated Outside the Aggregate Root
 
-Trả về collection mutable hoặc cho caller tham chiếu đến Entity con có setter công khai có thể làm bất biến của Aggregate bị bỏ qua. Mọi thay đổi cần đi qua Root khi quy tắc thuộc ranh giới Aggregate.
+Returning mutable collections or giving callers references to child Entities with public setters allows Aggregate invariants to be bypassed. Every change must go through the Root when rules belong to the Aggregate boundary.
 
-### 12.5. Dùng ngoại lệ cho mọi kết quả nghiệp vụ
+### 12.5. Using Exceptions for Every Business Outcome
 
-Ngoại lệ phù hợp khi hành động vi phạm điều kiện hoặc trạng thái không hợp lệ theo thiết kế. Với một kết quả nghiệp vụ được dự kiến như “không đủ tồn kho” hoặc “yêu cầu bị từ chối”, nhóm có thể dùng kiểu kết quả rõ ràng thay vì xem mọi trường hợp là lỗi kỹ thuật. Lựa chọn phụ thuộc ngôn ngữ, quy ước và cách Application cần xử lý kết quả.
+Exceptions fit when an action violates a precondition or invalid state by design. For expected business outcomes such as "insufficient stock" or "request declined", the team can use an explicit result type instead of treating every case as a technical failure. The choice depends on language, conventions, and how the Application needs to handle results.
 
-### 12.6. Thiết kế hành động quá nhỏ và vụn
+### 12.6. Designing Actions That Are Too Small and Granular
 
-Không nên tạo một phương thức cho từng phép gán nếu chúng không thể hiện ý nghĩa nghiệp vụ. `setStreet()`, `setCity()` và `setCountry()` có thể khiến địa chỉ bị cập nhật từng phần. Nếu nghiệp vụ xem địa chỉ là một giá trị hoàn chỉnh, dùng `changeDeliveryAddress(Address)` với Value Object hợp lệ sẽ phù hợp hơn.
+Avoid creating a method for every assignment if they lack business meaning. `setStreet()`, `setCity()`, and `setCountry()` can leave an address partially updated. If the business views an address as a complete value, `changeDeliveryAddress(Address)` with a valid Value Object is a better fit.
 
-### 12.7. Coi mọi thuộc tính đều là bất biến
+### 12.7. Treating All Attributes as Immutable
 
-Entity có thể thay đổi theo vòng đời. DDD không yêu cầu Entity bất biến như Value Object. Điều quan trọng là thay đổi phải có ý nghĩa, được kiểm soát và giữ các bất biến liên quan.
+Entities can change over their lifecycle. DDD does not require Entities to be immutable like Value Objects. What matters is that changes are meaningful, controlled, and preserve related invariants.
 
-## 13. Quy trình chuyển từ setter sang hành động nghiệp vụ
+## 13. Process for Moving from Setters to Business Actions
 
-Khi cải tiến một Entity hiện có, có thể thực hiện theo các bước:
+When refactoring an existing Entity, you can follow these steps:
 
-1. **Liệt kê các setter công khai:** tìm nơi nào đang thay đổi trạng thái và dữ liệu quan trọng.
-2. **Tìm caller:** xác định mỗi setter được gọi ở những luồng nào và vì mục đích gì.
-3. **Nhóm theo ý định:** phân biệt xác nhận, hủy, phê duyệt, thay đổi địa chỉ, điều chỉnh số lượng và các hành động khác.
-4. **Làm rõ quy tắc:** hỏi chuyên gia nghiệp vụ về điều kiện, ngoại lệ, quyền thực hiện và kết quả mong đợi.
-5. **Thiết kế phương thức có tên rõ:** dùng thuật ngữ trong Ubiquitous Language và tham số có kiểu miền khi cần.
-6. **Đưa bất biến vào đúng nơi:** đặt quy tắc ở Entity, Aggregate Root, Value Object hoặc Domain Service tùy trách nhiệm.
-7. **Giảm khả năng sửa trực tiếp:** thu hẹp setter, đóng gói collection và tránh trả tham chiếu mutable.
-8. **Cập nhật caller và kiểm thử:** thay các chuỗi setter bằng lời gọi hành động, xác nhận cả luồng hợp lệ và không hợp lệ.
-9. **Kiểm tra persistence mapping:** bảo đảm ORM hoặc mapper vẫn có thể lưu/khôi phục đối tượng mà không làm lộ API thay đổi nghiệp vụ.
+1. **List public setters:** find where important state and data are currently mutated.
+2. **Find callers:** identify in which flows and for what purposes each setter is called.
+3. **Group by intent:** distinguish confirmation, cancellation, approval, address changes, quantity adjustments, and other actions.
+4. **Clarify rules:** ask domain experts about conditions, exceptions, execution permissions, and expected outcomes.
+5. **Design clearly named methods:** use terms from the Ubiquitous Language and domain-typed parameters when needed.
+6. **Place invariants in the right location:** put rules in the Entity, Aggregate Root, Value Object, or Domain Service depending on responsibility.
+7. **Reduce direct mutation:** narrow setters, encapsulate collections, and avoid returning mutable references.
+8. **Update callers and tests:** replace setter sequences with action calls, verifying both valid and invalid flows.
+9. **Check persistence mapping:** ensure the ORM or mapper can still save and reconstitute objects without exposing arbitrary business-mutation APIs.
 
-Không nên đổi toàn bộ setter thành các phương thức mới theo kiểu máy móc. Hãy ưu tiên những thuộc tính ảnh hưởng đến bất biến, vòng đời và quyết định nghiệp vụ; các DTO hoặc đối tượng dữ liệu đơn giản có thể giữ cách cập nhật trực tiếp phù hợp.
+Do not mechanically convert every setter into a new method. Prioritize attributes that affect invariants, lifecycle, and business decisions; DTOs or simple data objects can keep direct updates where appropriate.
 
 ```mermaid
 flowchart TD
-    A[Liệt kê setter và caller] --> B[Xác định ý định nghiệp vụ]
-    B --> C[Làm rõ điều kiện và ngoại lệ]
-    C --> D[Thiết kế phương thức hành động]
-    D --> E[Đặt quy tắc tại đúng Entity/Aggregate]
-    E --> F[Đóng gói trạng thái và collection]
-    F --> G[Cập nhật caller và kiểm thử]
-    G --> H[Kiểm tra persistence mapping]
+    A[List setters and callers] --> B[Identify business intent]
+    B --> C[Clarify conditions and exceptions]
+    C --> D[Design action methods]
+    D --> E[Place rules in the right Entity/Aggregate]
+    E --> F[Encapsulate state and collections]
+    F --> G[Update callers and tests]
+    G --> H[Check persistence mapping]
 ```
 
-## 14. Checklist thiết kế phương thức cho Entity
+## 14. Entity Method Design Checklist
 
-- [ ] Tên phương thức diễn đạt một hành động hoặc ý định nghiệp vụ cụ thể.
-- [ ] Thuật ngữ được dùng nhất quán với Ubiquitous Language của Bounded Context.
-- [ ] Phương thức kiểm tra trạng thái và tiền điều kiện cần thiết.
-- [ ] Các thay đổi liên quan được thực hiện cùng nhau để giữ bất biến.
-- [ ] Caller không thể đặt trạng thái tùy ý bằng setter công khai.
-- [ ] Collection hoặc đối tượng con không cho phép sửa nội bộ ngoài Aggregate Root.
-- [ ] Tham số dùng Value Object khi khái niệm có ý nghĩa và quy tắc riêng.
-- [ ] Hành vi được đặt đúng nơi: Entity, Value Object, Domain Service hoặc Application Service.
-- [ ] Tích hợp bên ngoài và side effect không bị nhồi vào Entity.
-- [ ] Kiểm thử bao gồm hành động hợp lệ, hành động bị từ chối và trạng thái sau hành động.
-- [ ] Persistence có thể lưu và khôi phục đối tượng mà không cần mở API nghiệp vụ tùy ý.
-- [ ] Setter vẫn được dùng có chủ đích cho DTO hoặc đối tượng dữ liệu phù hợp.
+- [ ] Method names express a specific business action or intent.
+- [ ] Terminology is used consistently with the Bounded Context's Ubiquitous Language.
+- [ ] Methods verify necessary state and preconditions.
+- [ ] Related changes are executed together to preserve invariants.
+- [ ] Callers cannot set state arbitrarily using public setters.
+- [ ] Collections or child objects do not permit internal mutation outside the Aggregate Root.
+- [ ] Parameters use Value Objects when a concept has its own meaning and rules.
+- [ ] Behavior is placed in the right location: Entity, Value Object, Domain Service, or Application Service.
+- [ ] External integrations and side effects are not stuffed into the Entity.
+- [ ] Tests cover valid actions, rejected actions, and post-action state.
+- [ ] Persistence can save and reconstitute the object without exposing arbitrary business APIs.
+- [ ] Setters are still used intentionally for DTOs or suitable data objects.
 
-## 15. Kết luận
+## 15. Conclusion
 
-Entity trong DDD nên cung cấp giao diện phản ánh những hành động mà nghiệp vụ cho phép. Các phương thức như `confirm()`, `cancel(reason)` hoặc `markShipped(shipmentId)` diễn đạt ý định rõ ràng, kiểm tra điều kiện và giữ trạng thái nhất quán. Setter công khai cho mọi thuộc tính thường khiến quy tắc bị phân tán và cho phép caller tạo ra trạng thái không hợp lệ.
+Entities in DDD should expose an interface reflecting the actions permitted by the business. Methods such as `confirm()`, `cancel(reason)`, or `markShipped(shipmentId)` express intent clearly, check conditions, and keep state consistent. Public setters for every attribute often scatter rules and allow callers to produce invalid states.
 
-Thiết kế theo hành động không có nghĩa loại bỏ mọi setter hoặc đưa toàn bộ logic vào Entity. Hãy đặt mỗi quy tắc ở đúng nơi, để Aggregate Root bảo vệ bất biến trong ranh giới của nó, Application điều phối ca sử dụng và Infrastructure xử lý chi tiết kỹ thuật. Khi giao diện của Entity dùng ngôn ngữ nghiệp vụ và kiểm soát được các chuyển đổi, mô hình trở nên dễ hiểu, dễ kiểm thử và an toàn hơn trước thay đổi.
+Action-oriented design does not mean eliminating every setter or putting all logic inside Entities. Place each rule where it belongs, let the Aggregate Root protect invariants within its boundary, let the Application orchestrate use cases, and let Infrastructure handle technical details. When an Entity's interface uses business language and controls transitions, the model becomes easier to understand, easier to test, and safer against change.

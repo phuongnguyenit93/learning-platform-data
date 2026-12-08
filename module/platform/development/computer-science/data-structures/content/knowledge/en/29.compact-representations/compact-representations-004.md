@@ -1,81 +1,81 @@
-# Vector bit với các phép rank và select
+# Bit Vectors with Rank and Select Operations
 
-Trong module `COMPUTER_SCIENCE_DATA_STRUCTURES`, ta lựa chọn cấu trúc dữ liệu dựa trên bất biến cần duy trì và chi phí thời gian, bộ nhớ của các thao tác. Khi mỗi phần tử chỉ biểu diễn một trạng thái đúng/sai, lưu từng giá trị bằng một byte hoặc một số nguyên thường lãng phí bộ nhớ. **Vector bit** đóng gói nhiều trạng thái vào các bit của một số nguyên máy. Hai phép toán `rank` và `select` bổ sung khả năng đếm số bit có giá trị cần tìm trong một tiền tố và xác định vị trí của phần tử thứ \(k\).
+In the `COMPUTER_SCIENCE_DATA_STRUCTURES` module, we choose data structures based on the invariants to maintain and the time and space costs of operations. When each element only represents a true/false state, storing each value as a byte or an integer often wastes memory. A **bit vector** packs multiple states into the bits of machine integers. The two operations `rank` and `select` add the ability to count bits of a target value in a prefix and locate the position of the \(k\)-th occurrence.
 
-Các kỹ thuật này hữu ích trong bitmap, chỉ mục nén, cấu trúc dữ liệu gọn cho cây và đồ thị, cũng như những hệ thống cần ánh xạ giữa vị trí logic và dữ liệu được lưu trữ. Chúng minh họa cách một biểu diễn nhỏ có thể hỗ trợ các truy vấn giàu thông tin mà không cần giải nén toàn bộ dãy.
+These techniques are useful in bitmaps, compressed indices, compact data structures for trees and graphs, and systems that need to map between logical positions and stored data. They illustrate how a small representation can support rich queries without decompressing the entire sequence.
 
-## 1. Vector bit và bất biến biểu diễn
+## 1. Bit Vectors and Representation Invariants
 
-Một vector bit là dãy:
+A bit vector is a sequence:
 
 \[
 B = B[0], B[1], \ldots, B[n-1], \qquad B[i] \in \{0,1\}.
 \]
 
-Mỗi vị trí chỉ có hai trạng thái. Ví dụ, một bitmap có thể dùng bit 1 để đánh dấu một hồ sơ đang hoạt động và bit 0 để đánh dấu hồ sơ đã bị vô hiệu hóa. Một vector khác có thể ghi nhận ô nào trong lưới đã được thăm, cạnh nào tồn tại, hoặc phần tử nào thỏa một bộ lọc.
+Each position has only two states. For example, a bitmap might use bit 1 to mark an active record and bit 0 to mark a disabled record. Another vector might record which grid cells have been visited, which edges exist, or which elements pass a filter.
 
-Nếu máy xử lý một từ có \(w\) bit, ta có thể lưu khoảng \(w\) phần tử trong một từ. Với quy ước trong bài này, bit tại chỉ số \(i\) nằm ở:
+If a machine processes words of \(w\) bits, we can store \(w\) elements in one word. Under the convention in this lesson, the bit at index \(i\) resides in:
 
-- Từ có chỉ số \(q = \lfloor i/w \rfloor\).
-- Vị trí \(r = i \bmod w\) trong từ đó.
+- Word index \(q = \lfloor i/w \rfloor\).
+- Bit offset \(r = i \bmod w\) within that word.
 
-Ta quy ước vị trí \(r=0\) là bit thấp nhất (least significant bit). Một hệ thống có thể chọn thứ tự bit khác, nhưng mọi thao tác đọc, ghi, nén và giải nén phải dùng cùng một quy ước.
+We adopt the convention that \(r=0\) is the least significant bit. A system may choose a different bit ordering, but all read, write, compression, and decompression operations must follow the same convention.
 
-**Bất biến quan trọng:** chỉ \(n\) bit đầu tiên thuộc vector. Nếu từ cuối còn các bit đệm do số phần tử không chia hết cho \(w\), các bit đệm không được tính vào kết quả truy vấn. Ví dụ, vector có 70 phần tử dùng hai từ 64 bit; 58 bit còn lại của từ thứ hai là vùng đệm, không phải phần tử của vector.
+**Key invariant:** only the first \(n\) bits belong to the vector. If the last word contains padding bits because the element count is not divisible by \(w\), those padding bits must not be counted in query results. For instance, a vector of 70 elements uses two 64-bit words; the remaining 58 bits of the second word are padding, not elements of the vector.
 
-Đóng gói bit giúp phần dữ liệu chính dùng xấp xỉ \(n\) bit thay vì \(n\) byte nếu mỗi trạng thái được lưu bằng một byte. Tuy nhiên, thao tác chèn hoặc xóa ở giữa có thể phải dịch chuyển nhiều bit và cập nhật chỉ mục phụ. Vector bit đặc biệt phù hợp với dữ liệu có kích thước ổn định hoặc có nhiều truy vấn đọc.
+Bit packing makes the primary data use approximately \(n\) bits instead of \(n\) bytes if each state were stored in one byte. However, inserting or deleting in the middle may require shifting many bits and updating auxiliary indices. Bit vectors are especially suited for data with stable size or read-heavy workloads.
 
-## 2. Định nghĩa rank và select
+## 2. Definitions of Rank and Select
 
-Hai phép toán cần một quy ước chỉ số rõ ràng. Bài này dùng **chỉ số vị trí bắt đầu từ 0**, **rank nhận độ dài tiền tố**, còn **select nhận thứ tự phần tử bắt đầu từ 1**.
+The two operations require a clear indexing convention. This lesson uses **0-based position indices**, **rank taking a prefix length**, and **select taking a 1-based occurrence order**.
 
-### 2.1. Rank: đếm trong một tiền tố
+### 2.1. Rank: Counting Within a Prefix
 
-\(\operatorname{rank}_1(i)\) là số bit 1 trong tiền tố có độ dài \(i\), tức các vị trí từ 0 đến \(i-1\):
+\(\operatorname{rank}_1(i)\) is the number of 1 bits in the prefix of length \(i\), i.e., positions 0 through \(i-1\):
 
 \[
 \operatorname{rank}_1(i) = \sum_{0 \le j < i} B[j], \qquad 0 \le i \le n.
 \]
 
-Đây là định nghĩa **loại trừ vị trí \(i\)** (exclusive prefix). Vì vậy:
+This is an **exclusive of position \(i\)** definition (exclusive prefix). Therefore:
 
-- \(\operatorname{rank}_1(0)=0\): tiền tố rỗng không có bit 1.
+- \(\operatorname{rank}_1(0)=0\): the empty prefix has no 1 bits.
 - \(\operatorname{rank}_1(i+1)-\operatorname{rank}_1(i)=B[i]\).
-- \(\operatorname{rank}_1(n)\) là tổng số bit 1 trong toàn vector.
+- \(\operatorname{rank}_1(n)\) is the total number of 1 bits in the entire vector.
 
-Tương tự, số bit 0 trong tiền tố là:
+Similarly, the number of 0 bits in the prefix is:
 
 \[
 \operatorname{rank}_0(i) = i - \operatorname{rank}_1(i).
 \]
 
-Ta không cần lưu một chỉ mục riêng cho bit 0 nếu đã tính được rank của bit 1.
+We do not need a separate index for 0 bits if we can already compute rank for 1 bits.
 
-### 2.2. Select: tìm vị trí của phần tử thứ k
+### 2.2. Select: Finding the Position of the k-th Element
 
-\(\operatorname{select}_1(k)\) trả về chỉ số của bit 1 thứ \(k\) trong vector:
+\(\operatorname{select}_1(k)\) returns the index of the \(k\)-th 1 bit in the vector:
 
 \[
 \operatorname{select}_1(k)=p
 \]
 
-nếu \(B[p]=1\) và có đúng \(k-1\) bit 1 ở các vị trí trước \(p\). Thứ tự \(k\) bắt đầu từ 1, còn vị trí trả về bắt đầu từ 0. \(\operatorname{select}_0(k)\) được định nghĩa tương tự cho bit 0.
+if \(B[p]=1\) and there are exactly \(k-1\) 1 bits at positions before \(p\). The occurrence order \(k\) is 1-based, while the returned position is 0-based. \(\operatorname{select}_0(k)\) is defined analogously for 0 bits.
 
-Nếu \(k=0\) hoặc \(k\) lớn hơn tổng số bit cần tìm, kết quả không tồn tại. API thực tế nên quy định rõ cách biểu diễn trường hợp này, chẳng hạn trả về `optional`, giá trị sentinel hoặc phát sinh lỗi.
+If \(k=0\) or \(k\) exceeds the total count of the target bit, no result exists. A practical API should explicitly specify how this case is represented, such as returning an `optional`, a sentinel value, or throwing an error.
 
-### 2.3. Ví dụ có thể kiểm tra bằng tay
+### 2.3. Hand-Checkable Example
 
-Xét:
+Consider:
 
 \[
 B = 1\ 0\ 1\ 1\ 0\ 0\ 1\ 0
 \]
 
-Các chỉ số của vector là 0 đến 7. Bảng sau cho thấy rank của mọi tiền tố:
+The indices of the vector are 0 through 7. The following table shows the rank of every prefix:
 
-| Độ dài tiền tố \(i\) | Bit được tính | \(\operatorname{rank}_1(i)\) |
+| Prefix length \(i\) | Bits counted | \(\operatorname{rank}_1(i)\) |
 |---:|---|---:|
-| 0 | rỗng | 0 |
+| 0 | empty | 0 |
 | 1 | 1 | 1 |
 | 2 | 10 | 1 |
 | 3 | 101 | 2 |
@@ -85,37 +85,37 @@ Các chỉ số của vector là 0 đến 7. Bảng sau cho thấy rank của m�
 | 7 | 1011001 | 4 |
 | 8 | 10110010 | 4 |
 
-Do đó:
+Therefore:
 
 - \(\operatorname{select}_1(1)=0\), \(\operatorname{select}_1(2)=2\), \(\operatorname{select}_1(3)=3\), \(\operatorname{select}_1(4)=6\).
 - \(\operatorname{select}_0(1)=1\), \(\operatorname{select}_0(2)=4\), \(\operatorname{select}_0(3)=5\), \(\operatorname{select}_0(4)=7\).
 
-Ví dụ, \(\operatorname{rank}_1(4)=3\) vì bốn vị trí 0, 1, 2, 3 chứa ba bit 1. Trong khi đó, \(\operatorname{select}_1(3)=3\) vì bit 1 thứ ba nằm tại chỉ số 3.
+For example, \(\operatorname{rank}_1(4)=3\) because the four positions 0, 1, 2, 3 contain three 1 bits. Meanwhile, \(\operatorname{select}_1(3)=3\) because the third 1 bit is at index 3.
 
-### 2.4. Quan hệ kiểm tra giữa rank và select
+### 2.4. Consistency Relationship Between Rank and Select
 
-Nếu \(p=\operatorname{select}_1(k)\), hai đẳng thức sau phải đúng:
+If \(p=\operatorname{select}_1(k)\), the following two identities must hold:
 
 \[
 \operatorname{rank}_1(p)=k-1,\qquad
 \operatorname{rank}_1(p+1)=k.
 \]
 
-Đẳng thức thứ nhất nói rằng trước \(p\) có \(k-1\) bit 1; đẳng thức thứ hai tính thêm chính bit tại \(p\). Với bit 0, ta có các quan hệ tương tự dùng \(\operatorname{rank}_0\) và \(\operatorname{select}_0\).
+The first identity states that there are \(k-1\) 1 bits before \(p\); the second includes the bit at \(p\) itself. For 0 bits, analogous relationships hold using \(\operatorname{rank}_0\) and \(\operatorname{select}_0\).
 
-Đây cũng là cách kiểm tra kết quả select: vị trí trả về phải chứa đúng giá trị bit, rank trước vị trí phải bằng \(k-1\), và rank sau vị trí phải bằng \(k\).
+This also serves as a verification check for select results: the returned position must hold the target bit value, the rank before the position must equal \(k-1\), and the rank after the position must equal \(k\).
 
-## 3. Tính rank bằng thao tác trên từ máy
+## 3. Computing Rank Using Word Operations
 
-Đếm lần lượt từ đầu vector sẽ tốn \(O(i)\) thời gian cho một truy vấn \(\operatorname{rank}_1(i)\). Ta có thể tăng tốc bằng cách lưu số bit 1 đã gặp trước các vùng dữ liệu, sau đó dùng lệnh đếm bit 1 trong một từ (thường gọi là population count hoặc `popcount`) cho phần còn lại.
+Counting sequentially from the start of the vector takes \(O(i)\) time for a \(\operatorname{rank}_1(i)\) query. We can accelerate this by storing the number of 1 bits seen before regions of data, then using a word instruction that counts 1 bits in a word (commonly called population count or `popcount`) for the remainder.
 
-Một thiết kế thực dụng chia vector thành hai cấp:
+A practical design partitions the vector into two levels:
 
-- **Superblock:** 4096 bit. Lưu tổng số bit 1 nằm trước mỗi superblock bằng một bộ đếm đủ rộng, chẳng hạn `size_t`.
-- **Subblock:** 512 bit nằm trong một superblock. Lưu số bit 1 từ đầu superblock đến đầu subblock bằng bộ đếm 16 bit. Giá trị lớn nhất nhỏ hơn 4096 nên kiểu 16 bit đủ chứa.
-- **Từ hiện tại:** dùng `popcount` trên tối đa 7 từ đầy đủ nằm giữa đầu subblock và từ chứa vị trí truy vấn, rồi đếm các bit thấp hơn vị trí truy vấn trong từ hiện tại.
+- **Superblock:** 4096 bits. Stores the total number of 1 bits before each superblock in a sufficiently wide counter, such as `size_t`.
+- **Subblock:** 512 bits within a superblock. Stores the number of 1 bits from the start of the superblock to the start of the subblock using a 16-bit counter. The maximum value is less than 4096, so a 16-bit type suffices.
+- **Current word:** uses `popcount` on at most 7 full words between the start of the subblock and the word containing the query position, then counts the bits lower than the query position in the current word.
 
-Với \(i<n\), đặt \(s=\lfloor i/4096 \rfloor\), \(t=\lfloor i/512 \rfloor\), \(q=\lfloor i/64 \rfloor\), và \(r=i\bmod64\). Khi đó:
+For \(i<n\), let \(s=\lfloor i/4096 \rfloor\), \(t=\lfloor i/512 \rfloor\), \(q=\lfloor i/64 \rfloor\), and \(r=i\bmod64\). Then:
 
 \[
 \begin{aligned}
@@ -127,32 +127,32 @@ Với \(i<n\), đặt \(s=\lfloor i/4096 \rfloor\), \(t=\lfloor i/512 \rfloor\),
 \end{aligned}
 \]
 
-Khi \(r=0\), mặt nạ của phần cuối là 0. Khi \(i=n\), có thể trả về tổng số bit 1 đã lưu trực tiếp để tránh truy cập từ nằm ngoài vector.
+When \(r=0\), the mask for the final part is 0. When \(i=n\), the stored total count of 1 bits can be returned directly to avoid accessing a word past the end of the vector.
 
-Số từ được xét trong tổng luôn bị chặn bởi 7 vì mỗi subblock có 8 từ 64 bit. Do đó rank cần một số thao tác cố định, tức \(O(1)\) trong mô hình máy có từ kích thước cố định. Chỉ mục hai cấp trong ví dụ này cần xấp xỉ 64 bit cho mỗi 4096 bit dữ liệu và 16 bit cho mỗi 512 bit dữ liệu: khoảng 4,7% kích thước phần bit thô, chưa tính phần quản lý bộ nhớ của các vector.
+The number of words examined in the sum is always bounded by 7 because each subblock has 8 64-bit words. Thus rank takes a fixed number of operations, i.e., \(O(1)\) in a word-RAM machine model with fixed word size. The two-level index in this example requires roughly 64 bits per 4096 data bits and 16 bits per 512 data bits: about 4.7% of the raw bit array size, excluding container management overhead for the vectors.
 
-Kích thước superblock và subblock là tham số thiết kế. Superblock lớn giảm số bộ đếm toàn cục nhưng làm bộ đếm cục bộ lớn hơn; subblock nhỏ giảm số phép `popcount` trong truy vấn nhưng tăng số bộ đếm phụ. Cần cân bằng dung lượng bộ nhớ, tốc độ truy vấn và đặc điểm phần cứng.
+The superblock and subblock sizes are design parameters. Larger superblocks reduce global counters but require larger local counters; smaller subblocks reduce `popcount` operations during queries but increase auxiliary counters. Memory footprint, query speed, and hardware characteristics must be balanced.
 
-## 4. Tính select từ rank
+## 4. Computing Select from Rank
 
-Rank của bit 1 là hàm không giảm theo \(i\). Ta có thể tìm vị trí đầu tiên \(p\) sao cho:
+The rank of 1 bits is a non-decreasing function of \(i\). We can find the first position \(p\) such that:
 
 \[
 \operatorname{rank}_1(p+1) \ge k.
 \]
 
-Vì rank chỉ tăng một đơn vị khi gặp bit 1, vị trí đầu tiên thỏa điều kiện chính là bit 1 thứ \(k\). Tìm kiếm nhị phân trên đoạn chỉ số \([0,n)\) cần \(O(\log n)\) lần gọi rank. Với bit 0, thay biểu thức kiểm tra bằng:
+Because rank only increases by one when encountering a 1 bit, the first position satisfying the condition is precisely the \(k\)-th 1 bit. Binary search over the index range \([0,n)\) takes \(O(\log n)\) calls to rank. For 0 bits, replace the check expression with:
 
 \[
 \operatorname{rank}_0(p+1)
 = p+1-\operatorname{rank}_1(p+1).
 \]
 
-Cách này đơn giản và có giới hạn thời gian rõ ràng khi rank là \(O(1)\). Nó phù hợp làm nền tảng cho một triển khai dễ kiểm tra. Các cấu trúc succinct nâng cao có thể xây thêm chỉ mục chọn mẫu và xử lý những vùng thưa/dày để hỗ trợ select \(O(1)\) trong các mô hình tính toán và giả thiết từ máy thích hợp; chi phí chỉ mục và độ phức tạp triển khai sẽ cao hơn.
+This approach is simple and has clear time bounds when rank is \(O(1)\). It makes a solid foundation for an easily verifiable implementation. Advanced succinct structures can build additional sampling indices and handle sparse/dense regions to support \(O(1)\) select under suitable computation models and word-machine assumptions; index cost and implementation complexity will be higher.
 
-## 5. Cài đặt minh họa bằng C++20
+## 5. Illustrative Implementation in C++20
 
-Đoạn mã sau đóng gói dữ liệu vào các từ 64 bit, xây chỉ mục rank hai cấp như phần trên, và dùng tìm kiếm nhị phân để cài đặt select. Mã dùng `std::popcount` của C++20. Đầu vào là dãy byte 0/1 để giao diện ví dụ dễ sử dụng; sau khi khởi tạo, dữ liệu chính được lưu dưới dạng bit.
+The following code packs data into 64-bit words, builds the two-level rank index described above, and uses binary search to implement select. The code uses C++20's `std::popcount`. Input is a sequence of 0/1 bytes so the example interface is easy to use; after initialization, the main data is stored as bits.
 
 ```cpp
 #include <algorithm>
@@ -223,7 +223,7 @@ public:
         return n_;
     }
 
-    // Đếm bit 1 trong các vị trí [0, i).
+    // Count 1 bits in positions [0, i).
     std::size_t rank1(std::size_t i) const {
         if (i > n_) {
             throw std::out_of_range("rank index out of range");
@@ -258,12 +258,12 @@ public:
         return count;
     }
 
-    // Đếm bit 0 trong các vị trí [0, i).
+    // Count 0 bits in positions [0, i).
     std::size_t rank0(std::size_t i) const {
         return i - rank1(i);
     }
 
-    // k bắt đầu từ 1; kết quả là chỉ số bắt đầu từ 0.
+    // k is 1-based; the result is a 0-based index.
     std::size_t select1(std::size_t k) const {
         return select(true, k);
     }
@@ -309,7 +309,7 @@ private:
 };
 ```
 
-Ví dụ sử dụng:
+Usage example:
 
 ```cpp
 #include <iostream>
@@ -325,77 +325,77 @@ int main() {
 }
 ```
 
-Trong chương trình đầy đủ, đặt định nghĩa lớp và hàm `main` trong cùng một tệp hoặc đưa lớp vào header rồi include header đó. Phần ví dụ thứ hai chỉ bổ sung `<iostream>`; các include của lớp vẫn cần có.
+In a complete program, place the class definition and `main` in the same file or put the class in a header and include that header. The second snippet only adds `<iostream>`; the class includes are still required.
 
-Độ phức tạp của triển khai:
+Complexity of the implementation:
 
-| Thao tác | Thời gian | Ghi chú |
+| Operation | Time | Notes |
 |---|---:|---|
-| Khởi tạo và xây chỉ mục | \(O(n)\) | Đọc từng bit đầu vào và đếm các từ |
-| `rank1(i)`, `rank0(i)` | \(O(1)\) | Xét tối đa 7 từ đầy đủ và một từ có mặt nạ |
-| `select1(k)`, `select0(k)` | \(O(\log n)\) | Tìm kiếm nhị phân, mỗi bước gọi rank |
-| Đọc hoặc đổi một bit | \(O(1)\) cho dữ liệu thô | Chỉ mục đếm cần được cập nhật tương ứng |
+| Initialization and index construction | \(O(n)\) | Reads each input bit and counts words |
+| `rank1(i)`, `rank0(i)` | \(O(1)\) | Examines at most 7 full words and one masked word |
+| `select1(k)`, `select0(k)` | \(O(\log n)\) | Binary search calling rank at each step |
+| Reading or flipping a bit | \(O(1)\) for raw data | Count indices must be updated accordingly |
 
-Đây là triển khai tĩnh để minh họa cách tổ chức chỉ mục. Nó không tự cập nhật các bộ đếm rank khi bit thay đổi. Với dữ liệu chỉ đọc sau khi xây dựng, cách làm này đơn giản và hiệu quả. Với dữ liệu thay đổi thường xuyên, cần thiết kế riêng cho cập nhật động hoặc xây lại chỉ mục sau một đợt thay đổi.
+This is a static implementation illustrating how the index is organized. It does not automatically update rank counters when bits change. For data that is read-only after construction, this approach is simple and effective. For frequently changing data, a dedicated dynamic update design or periodic index rebuild after a batch of changes is needed.
 
-## 6. Ứng dụng trong cấu trúc dữ liệu
+## 6. Applications in Data Structures
 
-**Bitmap và tập hợp trên miền khóa nhỏ.** Nếu khóa nằm trong miền \([0,n)\), bit \(i\) có thể cho biết khóa \(i\) có thuộc tập hợp hay không. Rank đếm số khóa hiện diện nhỏ hơn một ngưỡng; select lấy khóa hiện diện thứ \(k\). Ví dụ, nếu bit 1 đánh dấu các vị trí còn chỗ, select có thể tìm vị trí trống thứ \(k\).
+**Bitmaps and sets over small key universes.** If keys lie in \([0,n)\), bit \(i\) can indicate whether key \(i\) belongs to the set. Rank counts how many present keys are smaller than a threshold; select retrieves the \(k\)-th present key. For example, if bit 1 marks available slots, select can find the \(k\)-th free slot.
 
-**Ánh xạ giữa chỉ số logic và mảng nén.** Giả sử một mảng chỉ lưu các phần tử có bit đánh dấu bằng 1. Với vị trí gốc \(i\) có \(B[i]=1\), chỉ số của phần tử đó trong mảng nén (đánh số từ 0) là:
+**Mapping between logical indices and compressed arrays.** Suppose an array stores only elements whose marker bit is 1. For an original position \(i\) with \(B[i]=1\), the index of that element in the compressed array (0-based) is:
 
 \[
 \operatorname{rank}_1(i).
 \]
 
-Ngược lại, vị trí gốc của phần tử nén thứ \(k\) (đánh số từ 0) là:
+Conversely, the original position of the \(k\)-th compressed element (0-based) is:
 
 \[
 \operatorname{select}_1(k+1).
 \]
 
-Nhờ đó, một bitmap có thể đóng vai trò chỉ mục để truy cập dữ liệu nén mà không cần lưu một số nguyên cho từng vị trí gốc.
+Thanks to this, a bitmap can act as an index to access compressed data without storing an integer for every original position.
 
-**Cấu trúc dữ liệu succinct.** Các biểu diễn gọn của cây, đồ thị hoặc chuỗi có thể mã hóa quan hệ bằng dãy bit. Rank và select giúp tìm ranh giới, đếm nhánh hoặc ánh xạ vị trí trong biểu diễn. Một số cấu trúc như wavelet tree dùng các bitmap ở nhiều mức để trả lời truy vấn trên chuỗi mà không cần lưu lại toàn bộ dữ liệu ở dạng thông thường tại mỗi mức.
+**Succinct data structures.** Compact representations of trees, graphs, or strings can encode relationships as bit sequences. Rank and select help find boundaries, count branches, or map positions within the representation. Some structures like wavelet trees use bitmaps at multiple levels to answer queries over strings without storing the entire data in standard form at each level.
 
-**Lọc và phân vùng dữ liệu.** Một lượt xử lý có thể tạo bitmap cho biết bản ghi nào được giữ lại. Rank xác định vị trí ghi của bản ghi được giữ trong vùng kết quả đã nén; select có thể truy ngược từ vị trí kết quả về bản ghi gốc.
+**Filtering and partitioning data.** A processing pass can build a bitmap indicating which records are retained. Rank determines the write position of a retained record in the compacted output buffer; select can trace back from an output position to the original record.
 
-Vector bit không phải lựa chọn tốt cho mọi tập hợp. Nếu miền khóa rất lớn nhưng chỉ có vài khóa hiện diện, bitmap có thể lãng phí bộ nhớ; bảng băm hoặc cấu trúc thưa có thể phù hợp hơn. Nếu mỗi phần tử cần mang theo một giá trị tùy ý, một bit chỉ biểu diễn được trạng thái thành viên chứ không thay thế phần dữ liệu đó.
+A bit vector is not a good choice for every set. If the key universe is very large while only a few keys are present, a bitmap can waste memory; a hash table or sparse structure may be more suitable. If each element carries an arbitrary value, a single bit only represents membership status and does not replace that data.
 
-## 7. Chi phí, giới hạn và lỗi thường gặp
+## 7. Costs, Limitations, and Common Mistakes
 
-Khi chọn vector bit cùng chỉ mục rank/select, cần xem xét cả kích thước dữ liệu và kiểu truy vấn:
+When choosing a bit vector with rank/select indices, consider both data size and query patterns:
 
-- **Bộ nhớ:** phần dữ liệu thô cần \(n\) bit; chỉ mục phụ làm tăng dung lượng. Với dữ liệu rất nhỏ, chi phí đối tượng, căn chỉnh và cấp phát có thể lớn hơn phần tiết kiệm.
-- **Tần suất truy vấn:** rank/select hữu ích khi cần đếm tiền tố hoặc tìm phần tử thứ \(k\) nhiều lần. Nếu chỉ cần kiểm tra một bit, thao tác truy cập trực tiếp có thể đã đủ.
-- **Cập nhật:** chèn hoặc xóa ở giữa thường làm dịch chuyển bit. Đổi một bit cũng làm thay đổi các bộ đếm ở những vùng phía sau. Cấu trúc tĩnh phù hợp với dữ liệu ít thay đổi; cấu trúc động có chi phí và độ phức tạp cao hơn.
-- **Độ thưa:** nếu số bit 1 rất ít, một danh sách vị trí các bit 1 có thể tiết kiệm hơn bitmap. Nếu cần truy vấn cả bit 0 và bit 1 nhanh, bitmap cân bằng thường hấp dẫn hơn.
-- **Giới hạn chỉ số:** tổng số bit và bộ đếm phải dùng kiểu số đủ rộng. Tránh để phép tính kích thước hoặc tổng số phần tử tràn số nguyên.
+- **Memory:** raw data takes \(n\) bits; auxiliary indices add to the footprint. For very small datasets, object, alignment, and allocation overhead can exceed the savings.
+- **Query frequency:** rank/select is useful when prefix counts or \(k\)-th element lookups happen many times. If only checking a single bit, direct access may already suffice.
+- **Updates:** inserting or deleting in the middle usually shifts bits. Flipping a bit also invalidates counters in subsequent regions. Static structures suit infrequently changing data; dynamic structures incur higher cost and complexity.
+- **Sparsity:** if 1 bits are very rare, a list of 1-bit positions can be more economical than a bitmap. If fast queries for both 0 and 1 bits are needed, a balanced bitmap is often more attractive.
+- **Index bounds:** total bit counts and counters must use sufficiently wide integer types. Avoid integer overflow in size calculations or element totals.
 
-Các lỗi dễ gặp nhất là:
+The most common mistakes are:
 
-1. **Nhầm rank bao gồm hay không bao gồm vị trí truy vấn.** Theo định nghĩa ở đây, \(\operatorname{rank}_1(i)\) chỉ tính các vị trí nhỏ hơn \(i\). Nếu API khác dùng rank tại vị trí \(i\), cần đổi công thức nhất quán.
-2. **Nhầm thứ tự của select.** Đối số \(k\) bắt đầu từ 1, nhưng kết quả là chỉ số bắt đầu từ 0. Vì thế phần tử đầu tiên là \(\operatorname{select}_1(1)\).
-3. **Đếm cả bit đệm.** Các bit ngoài đoạn \([0,n)\) không phải phần tử. Khi dùng phép đảo bit để xử lý bit 0, phải che các bit đệm ở từ cuối.
-4. **Dịch bit bằng độ rộng của từ.** Trong C++, biểu thức dịch một số nguyên 64 bit đi 64 vị trí không hợp lệ. Mã trên xử lý riêng trường hợp offset bằng 0, nên chỉ dịch từ 1 đến 63 vị trí.
-5. **Không xử lý truy vấn ngoài miền.** Rank chỉ nhận \(0 \le i \le n\); select chỉ nhận thứ tự nằm trong số bit tương ứng. Kiểm tra đầu vào giúp tránh đọc ngoài vùng nhớ hoặc trả về vị trí không tồn tại.
-6. **Quên cập nhật chỉ mục sau khi sửa dữ liệu.** Nếu bit thay đổi mà các bộ đếm vẫn giữ giá trị cũ, kết quả rank và select sẽ sai dù phần bit thô đã đúng.
+1. **Confusing whether rank includes the query position.** Under the definition here, \(\operatorname{rank}_1(i)\) counts only positions strictly less than \(i\). If another API uses inclusive rank at position \(i\), adjust formulas consistently.
+2. **Confusing select's numbering.** Argument \(k\) is 1-based, whereas the returned index is 0-based. Thus the first occurrence is \(\operatorname{select}_1(1)\).
+3. **Counting padding bits.** Bits outside \([0,n)\) are not elements. When inverting bits to handle 0 bits, mask out padding bits in the final word.
+4. **Shifting by the word width.** In C++, shifting a 64-bit integer by 64 positions is undefined behavior. The code above handles offset 0 separately, so shifts are only between 1 and 63 positions.
+5. **Not checking out-of-range queries.** Rank only accepts \(0 \le i \le n\); select only accepts occurrence orders within the available count of that bit. Input validation prevents out-of-bounds memory reads or returning nonexistent positions.
+6. **Forgetting to update the index after modifying data.** If bits change while counters retain old values, rank and select results will be wrong even if the raw bits are right.
 
-## 8. Cách tự kiểm tra một triển khai
+## 8. How to Self-Check an Implementation
 
-Với một vector ngắn, có thể so sánh cấu trúc tối ưu với cách cài đặt chậm nhưng dễ hiểu:
+For a short vector, compare the optimized structure against a slow but straightforward reference implementation:
 
-- Tính rank bằng cách duyệt từ vị trí 0 đến \(i-1\), rồi so sánh với kết quả của chỉ mục.
-- Tính select bằng cách duyệt tuần tự và đếm lần xuất hiện của bit cần tìm.
-- Kiểm tra mọi \(i\) từ 0 đến \(n\), gồm cả tiền tố rỗng và toàn vector.
-- Kiểm tra mọi \(k\) hợp lệ cho cả bit 0 và bit 1; đồng thời kiểm tra \(k=0\) và \(k\) lớn hơn số bit hiện có.
-- Thử kích thước quanh ranh giới từ và block, chẳng hạn 0, 1, 63, 64, 65, 511, 512, 513, 4095, 4096 và 4097 bit.
-- Thử vector toàn 0, toàn 1, xen kẽ 0/1, chỉ có một bit 1, và bit 1 nằm ở đầu hoặc cuối vector.
+- Compute rank by looping from position 0 to \(i-1\), then compare against the index's result.
+- Compute select by scanning sequentially and counting occurrences of the target bit.
+- Test every \(i\) from 0 to \(n\), including the empty prefix and the full vector.
+- Test every valid \(k\) for both 0 and 1 bits; also test \(k=0\) and \(k\) greater than the available bit count.
+- Test sizes around word and block boundaries, such as 0, 1, 63, 64, 65, 511, 512, 513, 4095, 4096, and 4097 bits.
+- Test all-0, all-1, alternating 0/1, single 1-bit vectors, and a 1 bit at the very start or end of the vector.
 
-Những trường hợp quanh ranh giới đặc biệt quan trọng vì chúng kiểm tra cách tính chỉ số từ, subblock, superblock và phần đệm. Các quan hệ giữa rank và select ở mục 2.4 cũng là bất biến kiểm thử hữu ích.
+Boundary cases are especially important because they test word, subblock, superblock, and padding index calculations. The relationships between rank and select in Section 2.4 are also useful test invariants.
 
-## 9. Ghi nhớ
+## 9. Key Takeaways
 
-Vector bit lưu mỗi trạng thái bằng một bit. Rank đếm số bit có giá trị cần tìm trong một tiền tố; select trả về vị trí của lần xuất hiện thứ \(k\). Khi quy ước chỉ số được xác định rõ, hai phép toán liên hệ chặt chẽ và hỗ trợ ánh xạ giữa dữ liệu gốc với dữ liệu nén.
+A bit vector stores each state in a single bit. Rank counts bits of a target value in a prefix; select returns the position of the \(k\)-th occurrence. Once the indexing convention is clearly defined, the two operations are closely related and support mapping between original data and compressed data.
 
-Một chỉ mục rank dựa trên bộ đếm theo block và `popcount` có thể đưa truy vấn về \(O(1)\). Select có thể được triển khai đơn giản bằng tìm kiếm nhị phân trên rank với chi phí \(O(\log n)\), hoặc tăng tốc bằng chỉ mục chuyên biệt. Lựa chọn cuối cùng phụ thuộc vào bất biến dữ liệu, mật độ bit, tần suất truy vấn, nhu cầu cập nhật và ngân sách bộ nhớ.
+A rank index based on block counters and `popcount` can bring queries down to \(O(1)\). Select can be implemented simply via binary search over rank at \(O(\log n)\) cost, or accelerated using a dedicated index. The final choice depends on data invariants, bit density, query frequency, update needs, and memory budget.

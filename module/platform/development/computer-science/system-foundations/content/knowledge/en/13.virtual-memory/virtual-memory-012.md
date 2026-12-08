@@ -1,285 +1,285 @@
-# Cấp phát heap, phân mảnh trong, phân mảnh ngoài và trả bộ nhớ
+# Heap Allocation, Internal Fragmentation, External Fragmentation, and Returning Memory
 
-Một chương trình thường không biết trước toàn bộ dữ liệu cần dùng trong suốt thời gian chạy. Nó có thể nhận yêu cầu từ người dùng, đọc một tệp có kích thước thay đổi, tạo hàng nghìn đối tượng hoặc xử lý nhiều kết nối cùng lúc. Vì vậy, chương trình cần cơ chế xin thêm bộ nhớ khi cần và trả lại vùng không còn sử dụng. Cơ chế cấp phát động phổ biến trong nhiều ngôn ngữ được xây dựng trên vùng nhớ heap.
+A program rarely knows in advance all the data it will need throughout its runtime. It may receive user requests, read a file of varying size, create thousands of objects, or handle many connections simultaneously. Therefore, programs need a mechanism to request additional memory when needed and return regions no longer in use. Common dynamic allocation mechanisms in many languages are built on top of the heap memory region.
 
-Bài học này thuộc module **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS**, nơi người học kết nối cách bộ nhớ, hệ điều hành và các thành phần hệ thống vận hành để giải thích vấn đề hiệu năng và độ tin cậy. Ta sẽ tìm hiểu cách heap allocator quản lý các khối bộ nhớ, vì sao xuất hiện phân mảnh trong (*internal fragmentation*) và phân mảnh ngoài (*external fragmentation*), cách allocator tái sử dụng hoặc gộp các khối đã giải phóng, và khi nào bộ nhớ có thể được trả lại cho hệ điều hành.
+This lesson belongs to the **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS** module, where learners connect how memory, the operating system, and system components operate to explain performance and reliability issues. We will examine how heap allocators manage memory blocks, why *internal fragmentation* and *external fragmentation* arise, how allocators reuse or coalesce freed blocks, and when memory can be returned to the operating system.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Mô tả luồng cấp phát động từ yêu cầu của chương trình đến allocator và hệ điều hành.
-- Phân biệt kích thước yêu cầu, kích thước khối allocator cấp và lượng bộ nhớ hệ điều hành ánh xạ.
-- Giải thích nguyên nhân, dấu hiệu và hệ quả của phân mảnh trong và phân mảnh ngoài.
-- Mô tả cách chia khối, gộp khối, free list, size class và buddy allocator hỗ trợ quản lý heap.
-- Phân biệt giải phóng một đối tượng cho allocator với việc trả trang bộ nhớ về hệ điều hành.
-- Nhận diện rò rỉ bộ nhớ, sử dụng sau khi giải phóng và các cách đo, giảm lãng phí bộ nhớ.
+- Describe the dynamic allocation flow from program request to allocator and operating system.
+- Distinguish requested size, allocator block size, and operating-system mapped memory.
+- Explain the causes, signs, and consequences of internal and external fragmentation.
+- Describe how block splitting, coalescing, free lists, size classes, and buddy allocators support heap management.
+- Distinguish freeing an object to the allocator from returning memory pages to the operating system.
+- Identify memory leaks, use-after-free bugs, and ways to measure and reduce memory waste.
 
-## 1. Heap nằm ở đâu trong không gian địa chỉ tiến trình?
+## 1. Where does the heap reside in a process's address space?
 
-Tiến trình thường có một không gian địa chỉ ảo riêng. Không gian này có thể chứa mã chương trình, dữ liệu toàn cục, vùng heap, vùng stack, các thư viện được ánh xạ và những vùng ánh xạ khác. Cách bố trí cụ thể phụ thuộc hệ điều hành, kiến trúc, trình nạp và cơ chế cấp phát của runtime.
+A process typically has its own virtual address space. This space can contain program code, global data, the heap region, the stack region, mapped libraries, and other mappings. Exact layout depends on the operating system, architecture, loader, and runtime allocation mechanisms.
 
-**Heap** là vùng hoặc tập hợp vùng địa chỉ mà chương trình dùng cho dữ liệu có thời gian sống được quản lý động. Khác với biến cục bộ thường được quản lý theo phạm vi lời gọi hàm trên stack, đối tượng trên heap có thể tồn tại sau khi hàm tạo ra nó kết thúc. Chương trình hoặc runtime phải xác định thời điểm đối tượng không còn cần thiết để thu hồi vùng nhớ.
+The **heap** is a region or collection of address regions used by a program for dynamically managed data lifetimes. Unlike local variables typically managed by function call scopes on the stack, heap objects can outlive the function that created them. The program or runtime must determine when an object is no longer needed so its region can be reclaimed.
 
-Trong C, các hàm như `malloc`, `calloc`, `realloc` và `free` cung cấp giao diện cấp phát động. Trong C++, `new`/`delete` và các lớp quản lý tài nguyên như smart pointer thường được sử dụng. Ngôn ngữ có bộ thu gom rác có thể tự xác định những đối tượng không còn được tham chiếu. Dù giao diện khác nhau, các cơ chế này đều cần một allocator hoặc bộ quản lý bộ nhớ để đáp ứng yêu cầu cấp phát.
+In C, functions like `malloc`, `calloc`, `realloc`, and `free` provide a dynamic allocation interface. In C++, `new`/`delete` and resource-management types such as smart pointers are commonly used. Garbage-collected languages automatically determine which objects are no longer reachable. Regardless of interface, these mechanisms all rely on an allocator or memory manager to satisfy allocation requests.
 
-Không nên hình dung heap luôn là một dải địa chỉ duy nhất nằm giữa stack và dữ liệu toàn cục. Allocator hiện đại có thể lấy bộ nhớ từ nhiều vùng ánh xạ, tạo nhiều arena hoặc heap riêng cho từng luồng, và dùng các ánh xạ riêng cho những yêu cầu lớn. Từ góc nhìn chương trình, các vùng đó vẫn phục vụ cấp phát động.
+Do not picture the heap as always being a single contiguous address range sitting between the stack and global data. Modern allocators can obtain memory from multiple mapped regions, create multiple arenas or per-thread heaps, and use dedicated mappings for large requests. From the program's perspective, those regions still serve dynamic allocation.
 
-### Từ yêu cầu cấp phát đến trang bộ nhớ
+### From an allocation request to memory pages
 
-Một yêu cầu cấp phát thường đi qua các lớp sau:
+An allocation request typically passes through these layers:
 
 ```text
-Chương trình
+Program
     |
     | malloc / new / runtime allocation
     v
 Heap allocator
-    |  tìm khối trống, chia khối, cập nhật metadata
+    |  find free block, split block, update metadata
     |
-    +---- Có khối phù hợp -----------------> Trả địa chỉ cho chương trình
+    +---- Suitable block available -----------> Return address to program
     |
-    +---- Chưa có khối phù hợp
+    +---- No suitable block available
               |
               v
-       Yêu cầu thêm vùng địa chỉ / trang
+       Request more address space / pages
               |
               v
-       Hệ điều hành và quản lý bộ nhớ ảo
+       Operating system and virtual memory manager
               |
               v
-       Ánh xạ trang ảo với trang vật lý khi cần
+       Map virtual pages to physical pages when needed
 ```
 
-Allocator thường giữ một phần bộ nhớ đã xin từ hệ điều hành để phục vụ các lần cấp phát sau. Một lời gọi `malloc` thành công không có nghĩa hệ điều hành phải cấp ngay một khung RAM vật lý riêng cho từng đối tượng. Hệ điều hành quản lý ánh xạ theo trang; trang có thể chỉ được cấp khung vật lý khi chương trình thực sự truy cập, tùy chính sách và cơ chế của nền tảng.
+Allocators typically retain part of the memory obtained from the operating system to serve future allocations. A successful `malloc` call does not mean the operating system must immediately assign a dedicated physical RAM frame for each object. Operating systems manage mappings at page granularity; pages may only receive physical frames when the program actually touches them, depending on platform policies and mechanisms.
 
-Do đó cần phân biệt ba mức:
+Therefore, distinguish three levels:
 
-| Mức | Ý nghĩa |
+| Level | Meaning |
 |---|---|
-| Kích thước yêu cầu | Số byte mà chương trình muốn dùng, ví dụ 37 byte. |
-| Kích thước khối allocator | Số byte allocator dành riêng, có thể lớn hơn yêu cầu do căn chỉnh, metadata hoặc size class. |
-| Bộ nhớ được hệ điều hành quản lý | Các vùng/trang ảo mà allocator đã nhận hoặc ánh xạ; số trang vật lý thực sự cư trú trong RAM có thể thay đổi theo thời gian. |
+| Requested size | Number of bytes the program wants to use, e.g., 37 bytes. |
+| Allocator block size | Number of bytes reserved by the allocator, potentially larger than requested due to alignment, metadata, or size classes. |
+| OS-managed memory | Virtual regions/pages the allocator has received or mapped; the number of physical pages actually resident in RAM can change over time. |
 
-Sự khác nhau giữa ba mức này là cơ sở để hiểu phân mảnh và vì sao `free` chưa chắc làm mức sử dụng bộ nhớ của tiến trình giảm ngay.
+The difference among these three levels is fundamental to understanding fragmentation and why `free` does not always immediately reduce a process's memory footprint.
 
-## 2. Allocator quản lý các khối bộ nhớ như thế nào?
+## 2. How do allocators manage memory blocks?
 
-Allocator cần theo dõi phần bộ nhớ nào đang được sử dụng, phần nào còn trống, kích thước và vị trí của các khối, cũng như cách tìm một khối đáp ứng yêu cầu mới. Thông tin quản lý này thường được gọi là **metadata**. Metadata có thể nằm ngay cạnh khối dữ liệu, trong bảng riêng hoặc được tổ chức bằng cấu trúc dữ liệu khác.
+An allocator must track which memory is in use, which parts are free, the sizes and locations of blocks, and how to find a block matching a new request. This management information is usually called **metadata**. Metadata may sit adjacent to data blocks, in separate tables, or in other data structures.
 
-Một cách tổ chức cơ bản là lưu danh sách các khối trống (*free list*). Khi nhận yêu cầu, allocator tìm một khối đủ lớn. Nếu khối lớn hơn nhiều so với yêu cầu, allocator có thể chia khối thành phần được cấp và phần còn trống. Khi chương trình giải phóng một khối, allocator đánh dấu nó trống và có thể gộp nó với các khối trống liền kề.
+A basic organization maintains a list of free blocks (*free list*). Upon receiving a request, the allocator finds a sufficiently large block. If the block is much larger than requested, the allocator can split it into an allocated part and a remaining free part. When the program frees a block, the allocator marks it free and can merge it with adjacent free blocks.
 
-Ví dụ, một vùng heap có 256 byte có thể được mô tả đơn giản như sau:
+For example, a 256-byte heap region can be illustrated simply as:
 
 ```text
-Ban đầu:
+Initially:
 +---------------------------------------------------------------+
-|                         256 byte trống                        |
+|                         256 bytes free                        |
 +---------------------------------------------------------------+
 
-Sau khi cấp 48 byte và 64 byte:
+After allocating 48 bytes and 64 bytes:
 +----------------+--------------------+--------------------------+
-| Đang dùng 48 B | Đang dùng 64 B     |       Trống 144 B        |
+| In use 48 B    | In use 64 B        |       Free 144 B         |
 +----------------+--------------------+--------------------------+
 
-Sau khi giải phóng khối 48 byte:
+After freeing the 48-byte block:
 +----------------+--------------------+--------------------------+
-|    Trống 48 B  | Đang dùng 64 B     |       Trống 144 B        |
+|    Free 48 B   | In use 64 B        |       Free 144 B         |
 +----------------+--------------------+--------------------------+
 ```
 
-Đây là mô hình minh họa đã lược bỏ metadata và căn chỉnh. Trong allocator thực tế, mỗi khối có thể có header, footer hoặc thông tin trạng thái được mã hóa trong cấu trúc riêng. Phần metadata cũng chiếm bộ nhớ và có thể ảnh hưởng đến khả năng gộp khối.
+This is an illustrative model omitting metadata and alignment. In real allocators, each block may have headers, footers, or status info encoded in separate structures. Metadata itself consumes memory and can influence coalescing capability.
 
-### Tìm khối trống
+### Finding free blocks
 
-Một số chiến lược tìm khối thường gặp:
+Common block-search strategies include:
 
-| Chiến lược | Cách chọn khối | Điểm mạnh và hạn chế |
+| Strategy | Block selection rule | Strengths and limitations |
 |---|---|---|
-| First fit | Chọn khối trống đầu tiên đủ lớn. | Tìm nhanh nếu khối phù hợp nằm gần đầu danh sách; có thể để lại nhiều mảnh nhỏ ở các vùng đã quét. |
-| Next fit | Tiếp tục tìm từ vị trí lần tìm trước. | Có thể giảm việc quét lặp từ đầu; kết quả phụ thuộc lịch sử cấp phát. |
-| Best fit | Chọn khối đủ lớn có phần dư nhỏ nhất. | Có thể giảm phần dư của một lần cấp phát; tìm kiếm tốn công và đôi khi tạo nhiều mảnh rất nhỏ khó tái sử dụng. |
-| Segregated free lists | Chia khối trống theo nhóm kích thước hoặc size class. | Tìm nhanh cho kích thước phổ biến; có thể tạo lãng phí bên trong mỗi lớp kích thước. |
+| First fit | Pick the first free block large enough. | Fast search if suitable blocks sit near the start; can leave many small fragments in scanned regions. |
+| Next fit | Continue searching from the previous search position. | Can reduce repeated scanning from the start; behavior depends on allocation history. |
+| Best fit | Pick the smallest free block that is large enough. | Can reduce leftover waste on one allocation; search takes effort and can leave tiny unusable slivers. |
+| Segregated free lists | Group free blocks by size ranges or size classes. | Fast lookup for common sizes; can introduce waste inside each size class. |
 
-Không có chiến lược luôn tốt nhất cho mọi tải công việc. Kết quả phụ thuộc phân bố kích thước yêu cầu, thứ tự cấp phát/giải phóng, số luồng và mục tiêu tối ưu như độ trễ, thông lượng hay mức sử dụng bộ nhớ.
+No single strategy is always best for every workload. Results depend on request size distributions, allocation/free order, thread count, and optimization goals such as latency, throughput, or memory footprint.
 
-### Căn chỉnh và kích thước khối
+### Alignment and block sizes
 
-CPU và ABI thường yêu cầu một số kiểu dữ liệu được đặt tại địa chỉ thỏa mãn căn chỉnh (*alignment*). Ví dụ, allocator có thể làm tròn yêu cầu 13 byte lên một kích thước khối 16 hoặc 24 byte tùy kiến trúc và cách triển khai. Allocator cũng có thể làm tròn lên một size class để tìm kiếm và tái sử dụng nhanh hơn.
+CPUs and ABIs typically require certain data types to reside at addresses satisfying **alignment** constraints. For instance, an allocator may round a 13-byte request up to a 16- or 24-byte block depending on architecture and implementation. Allocators may also round up to a size class for faster lookup and reuse.
 
-Phần chênh lệch giữa kích thước khối đã cấp và kích thước chương trình thực sự cần là một nguồn của **phân mảnh trong**. Metadata là chi phí quản lý bổ sung; padding hoặc khoảng trống nằm trong khối đã cấp có thể được tính vào phần phân mảnh trong, tùy cách allocator bố trí khối.
+The difference between the allocated block size and the bytes actually needed by the program is one source of **internal fragmentation**. Metadata is separate management overhead; padding or unused space inside an allocated block may be counted as internal fragmentation, depending on how the allocator lays out blocks.
 
-## 3. Phân mảnh trong (internal fragmentation)
+## 3. Internal fragmentation
 
-**Phân mảnh trong** xảy ra khi khối bộ nhớ đã cấp lớn hơn phần dữ liệu mà chương trình yêu cầu, khiến một phần dung lượng nằm bên trong khối không được sử dụng cho payload nhưng vẫn không thể cấp độc lập cho yêu cầu khác.
+**Internal fragmentation** occurs when an allocated memory block is larger than the data requested by the program, leaving unused capacity inside the block that cannot be independently allocated to another request.
 
-Ví dụ, chương trình yêu cầu 37 byte. Allocator dùng size class 48 byte và dành một khối 48 byte cho yêu cầu đó. Nếu bỏ qua metadata nằm ngoài khối, có 11 byte dung lượng trong khối chưa được chương trình dùng:
+For example, a program requests 37 bytes. The allocator uses a 48-byte size class and dedicates a 48-byte block to that request. Ignoring external metadata, 11 bytes inside the block go unused by the program:
 
-Phần dung lượng dư trong khối là: **48 - 37 = 11 byte**.
+Unused leftover capacity inside the block: **48 - 37 = 11 bytes**.
 
 ```text
-Khối allocator cấp: 48 byte
+Allocator-provided block: 48 bytes
 +-----------------------------------------------+
-|         Payload 37 B         |   Dư 11 B      |
+|         Payload 37 B         |  Unused 11 B   |
 +-----------------------------------------------+
-                                Phân mảnh trong
+                                Internal fragmentation
 ```
 
-Các nguyên nhân phổ biến gồm:
+Common causes include:
 
-- Căn chỉnh địa chỉ theo yêu cầu của CPU, ABI hoặc kiểu dữ liệu.
-- Làm tròn yêu cầu lên một size class có sẵn để allocator cấp phát nhanh.
-- Cấp phát theo đơn vị cố định, chẳng hạn block hoặc slot trong pool.
-- Khoảng trống do căn chỉnh hoặc padding bên trong khối; metadata là chi phí quản lý riêng và không phải lúc nào cũng được tính là phân mảnh trong.
+- Address alignment required by the CPU, ABI, or data types.
+- Rounding requests up to an available size class for fast allocation.
+- Fixed-unit allocation, such as blocks or slots in a pool.
+- Alignment gaps or padding inside the block; metadata is separate management overhead and is not always counted as internal fragmentation.
 
-Phân mảnh trong thường dễ dự đoán hơn vì có thể ước lượng từ kích thước yêu cầu và kích thước lớp cấp phát. Đổi lại, một số allocator chấp nhận mức lãng phí này để giảm chi phí tìm kiếm, giảm số lần truy cập metadata và tăng khả năng tái sử dụng khối có cùng kích thước.
+Internal fragmentation is usually more predictable because it can be estimated from request sizes and size class definitions. In return, some allocators accept this waste to reduce search overhead, reduce metadata accesses, and increase reuse of same-sized blocks.
 
-### Ví dụ về size class
+### Size class example
 
-Giả sử allocator có các lớp 16, 32, 64 và 128 byte. Mỗi yêu cầu được làm tròn lên lớp nhỏ nhất đủ chứa nó:
+Suppose an allocator provides classes of 16, 32, 64, and 128 bytes. Each request is rounded up to the smallest class large enough to hold it:
 
-| Yêu cầu | Lớp được cấp | Dung lượng dư trong khối |
+| Request | Allocated class | Unused capacity in block |
 |---:|---:|---:|
 | 12 B | 16 B | 4 B |
 | 29 B | 32 B | 3 B |
 | 37 B | 64 B | 27 B |
 | 65 B | 128 B | 63 B |
 
-Yêu cầu ngay trên ranh giới một lớp có thể gây phần dư tương đối lớn. Allocator có thể giảm tác động bằng cách thiết kế nhiều lớp kích thước hơn, dùng lớp nhỏ cho đối tượng phổ biến hoặc có cơ chế cấp phát riêng cho khối lớn. Những lựa chọn này lại làm tăng độ phức tạp và lượng metadata.
+Requests just above a class boundary can produce relatively large leftovers. Allocators can reduce this impact by defining finer size classes, using tight classes for common objects, or using separate allocation paths for large blocks. Those choices in turn increase complexity and metadata.
 
-## 4. Phân mảnh ngoài (external fragmentation)
+## 4. External fragmentation
 
-**Phân mảnh ngoài** xảy ra khi tổng dung lượng trống đủ lớn cho một yêu cầu, nhưng dung lượng đó bị chia thành nhiều vùng rời rạc và không có một khối trống liên tục nào đủ lớn để đáp ứng yêu cầu.
+**External fragmentation** occurs when total free capacity is large enough for a request, yet that capacity is split into multiple non-contiguous regions with no single contiguous free block large enough to satisfy the request.
 
-Giả sử allocator quản lý một vùng 256 byte. Sau nhiều lần cấp phát và giải phóng, bố cục có thể là:
+Suppose an allocator manages a 256-byte region. After many allocations and frees, the layout might be:
 
 ```text
 +--------+----------+--------+----------+--------+----------+
-| Trống  | Đang dùng| Trống  | Đang dùng| Trống  | Đang dùng|
+| Free   | In use   | Free   | In use   | Free   | In use   |
 | 32 B   | 64 B     | 40 B   | 48 B     | 24 B   | 48 B     |
 +--------+----------+--------+----------+--------+----------+
 ```
 
-Tổng vùng trống là 32 + 40 + 24 = 96 byte. Tuy nhiên, nếu yêu cầu mới cần một khối liên tục 80 byte thì allocator không thể đáp ứng từ các mảnh trên, dù tổng dung lượng trống lớn hơn 80 byte.
+Total free space is 32 + 40 + 24 = 96 bytes. However, if a new request requires a contiguous 80-byte block, the allocator cannot satisfy it from these fragments even though total free capacity exceeds 80 bytes.
 
-Phân mảnh ngoài thường xuất hiện khi các đối tượng có kích thước và thời gian sống khác nhau được cấp phát, giải phóng xen kẽ. Các khối còn sống nằm giữa những vùng đã giải phóng, ngăn allocator gộp các vùng trống thành một khối lớn.
+External fragmentation typically emerges when objects of different sizes and lifetimes are allocated and freed in an interleaved order. Live blocks sit between freed regions, preventing the allocator from merging free spaces into one large block.
 
-### Phân biệt hai loại phân mảnh
+### Comparing the two types of fragmentation
 
-| Tiêu chí | Phân mảnh trong | Phân mảnh ngoài |
+| Criterion | Internal fragmentation | External fragmentation |
 |---|---|---|
-| Vị trí dung lượng lãng phí | Bên trong khối đã cấp. | Giữa các khối đang dùng, do vùng trống bị chia nhỏ. |
-| Nguyên nhân thường gặp | Căn chỉnh, làm tròn size class, cấp theo đơn vị cố định. | Mẫu cấp phát/giải phóng làm các vùng trống rời rạc. |
-| Dấu hiệu | Kích thước khối cấp lớn hơn payload. | Tổng dung lượng trống đủ nhưng không có vùng liên tục đủ lớn. |
-| Cách giảm | Điều chỉnh size class, căn chỉnh hoặc kích thước pool. | Gộp khối liền kề, thay chiến lược allocator, phân nhóm đối tượng theo vòng đời. |
+| Location of wasted capacity | Inside allocated blocks. | Between active blocks, due to split free regions. |
+| Common causes | Alignment, size-class rounding, fixed-unit allocation. | Allocation/free patterns leaving scattered free regions. |
+| Symptoms | Allocated block size exceeds payload. | Total free space is sufficient yet no contiguous region is large enough. |
+| Mitigation | Adjust size classes, alignment, or pool sizes. | Coalesce adjacent blocks, change allocator strategy, group objects by lifetime. |
 
-Hai loại có thể cùng xuất hiện trong một tiến trình. Một allocator tối ưu tốt cho một loại có thể làm loại kia tăng lên, vì vậy cần đo trên tải công việc thực tế.
+Both types can coexist in a single process. Optimizing an allocator heavily for one type can increase the other, so measurement on real workloads is essential.
 
-### Đo mức độ phân mảnh ngoài
+### Measuring external fragmentation
 
-Một cách quan sát đơn giản là so sánh tổng dung lượng trống với khối trống lớn nhất. Gọi:
+One simple way to observe it compares total free space against the largest free block. Let:
 
-- `F` là tổng số byte đang trống.
-- `L` là kích thước khối trống liên tục lớn nhất.
+- `F` be the total number of free bytes.
+- `L` be the size of the largest contiguous free block.
 
-Khi `F > 0`, tỷ lệ `1 - L/F` có thể dùng như một chỉ báo trực quan về mức độ phân tán vùng trống trong một allocator đơn giản. Nếu chỉ có một vùng trống liên tục, `L = F` và chỉ báo bằng 0. Nếu vùng trống bị chia thành nhiều mảnh nhỏ, `L` giảm so với `F`.
+When `F > 0`, the ratio `1 - L/F` can serve as an intuitive indicator of free-space dispersion in a simple allocator. If there is only one contiguous free region, `L = F` and the indicator is 0. If free space is broken into many small pieces, `L` shrinks relative to `F`.
 
-Đây chỉ là chỉ báo cho một mô hình quản lý khối; nó không phải thước đo chuẩn áp dụng cho mọi allocator. Một số allocator dùng nhiều arena, size class hoặc mapping riêng nên không có một danh sách khối trống duy nhất để tính theo cách này.
+This is only an indicator for a single block-management model; it is not a universal standard applicable to every allocator. Some allocators use multiple arenas, size classes, or separate mappings and therefore have no single free list to compute this directly.
 
-## 5. Chia khối và gộp khối
+## 5. Block splitting and coalescing
 
-Để tận dụng vùng trống, allocator thường kết hợp hai thao tác:
+To make good use of free space, allocators typically combine two operations:
 
-- **Chia khối (*splitting*)**: tách một khối trống lớn thành khối cấp cho yêu cầu và phần dư tiếp tục được quản lý như khối trống, nếu phần dư đủ lớn để tạo thành khối hợp lệ.
-- **Gộp khối (*coalescing*)**: kết hợp các khối trống liền kề thành một khối lớn hơn.
+- **Splitting**: dividing a large free block into an allocated block for the request and a leftover block managed as free, provided the remainder is large enough to form a valid block.
+- **Coalescing**: merging adjacent free blocks into a larger block.
 
-Ví dụ, một vùng trống 128 byte được dùng cho yêu cầu cần 40 byte. Nếu allocator có thể chia tại ranh giới phù hợp, phần còn lại sẽ tiếp tục có thể được cấp phát:
+For example, a 128-byte free region serves a 40-byte request. If the allocator can split at a suitable boundary, the remainder stays available for allocation:
 
 ```text
-Trước khi cấp:
+Before allocation:
 +------------------------------------------------+
-|                  Trống 128 B                   |
+|                  Free 128 B                    |
 +------------------------------------------------+
 
-Sau khi chia khối:
+After splitting:
 +------------------+-----------------------------+
-| Đang dùng 40 B   |         Trống 88 B          |
-+------------------+-----------------------------+
-
-Sau khi khối 40 B được giải phóng:
-+------------------+-----------------------------+
-|    Trống 40 B    |         Trống 88 B          |
+| In use 40 B      |         Free 88 B           |
 +------------------+-----------------------------+
 
-Sau khi gộp hai khối liền kề:
+After the 40 B block is freed:
++------------------+-----------------------------+
+|    Free 40 B     |         Free 88 B           |
++------------------+-----------------------------+
+
+After coalescing adjacent blocks:
 +------------------------------------------------+
-|                  Trống 128 B                   |
+|                  Free 128 B                    |
 +------------------------------------------------+
 ```
 
-Gộp khối giúp giảm phân mảnh ngoài khi các khối trống nằm sát nhau. Allocator có thể tìm khối liền kề bằng metadata, footer hoặc cấu trúc dữ liệu mô tả địa chỉ và kích thước khối. Việc gộp không thể kết hợp hai vùng trống bị ngăn cách bởi một đối tượng vẫn đang được sử dụng.
+Coalescing reduces external fragmentation when free blocks sit next to each other. Allocators can locate adjacent blocks via metadata, footers, or structures tracking block addresses and sizes. Coalescing cannot merge two free regions separated by a block that is still in use.
 
 ### Buddy allocator
 
-Buddy allocator quản lý vùng nhớ theo các khối có kích thước lũy thừa của hai, chẳng hạn 16, 32, 64, 128 byte. Khi cần một khối nhỏ hơn, allocator chia khối thành hai nửa cùng kích thước gọi là hai buddy. Khi cả hai buddy đều trống, chúng có thể được gộp trở lại thành khối cha.
+A buddy allocator manages memory in power-of-two block sizes, such as 16, 32, 64, and 128 bytes. When a smaller block is needed, the allocator splits a block into two equal halves called buddies. When both buddies are free, they can be merged back into the parent block.
 
-Ví dụ, một khối 128 byte có thể được chia thành hai khối 64 byte. Một khối 64 byte lại có thể chia thành hai khối 32 byte. Khi hai khối 32 byte cùng trống và đúng là buddy của nhau, allocator có thể gộp chúng thành 64 byte; nếu buddy 64 byte còn lại cũng trống, có thể gộp tiếp thành 128 byte.
+For example, a 128-byte block can be split into two 64-byte blocks. One 64-byte block can be split into two 32-byte blocks. When both 32-byte blocks are free and are true buddies, the allocator can coalesce them into 64 bytes; if the other 64-byte buddy is also free, it can coalesce further into 128 bytes.
 
-Ưu điểm của buddy allocator là việc tìm buddy và gộp khối có thể thực hiện hiệu quả nhờ quan hệ kích thước và địa chỉ. Hạn chế là yêu cầu cấp phát phải làm tròn lên kích thước lũy thừa của hai, nên có thể tạo phân mảnh trong đáng kể. Buddy allocator thường phù hợp với quản lý các khối ở một số tầng hệ thống; không phải mọi heap allocator tổng quát đều dùng nó cho mọi đối tượng.
+The advantage of a buddy allocator is that locating buddies and coalescing can be done efficiently through size and address relationships. The drawback is that requests must be rounded up to powers of two, which can create substantial internal fragmentation. Buddy allocators are often well suited to block management at certain system layers; not every general-purpose heap allocator uses them for all objects.
 
-## 6. Những kỹ thuật allocator thường dùng
+## 6. Common allocator techniques
 
-Allocator thực tế có thể phối hợp nhiều kỹ thuật để cân bằng tốc độ cấp phát, mức phân mảnh và khả năng chạy đồng thời.
+Real allocators combine multiple techniques to balance allocation speed, fragmentation, and concurrency.
 
-### Size class và slab/pool
+### Size classes and slabs/pools
 
-Với nhiều đối tượng nhỏ có kích thước tương tự, allocator có thể chia một vùng lớn thành các slot cùng kích thước. Mỗi nhóm slot thuộc một size class; các slot đã giải phóng được đưa trở lại danh sách để tái sử dụng. Slab hoặc pool giúp cấp phát đối tượng nhỏ nhanh và giảm nhu cầu tìm khối tùy ý.
+For many small objects of similar size, an allocator can carve a large region into fixed-size slots. Each slot group belongs to a size class; freed slots return to a list for reuse. Slabs or pools make small-object allocation fast and reduce arbitrary block searching.
 
-Ví dụ, một pool gồm các slot 64 byte có thể đáp ứng nhanh những yêu cầu thuộc lớp đó. Nếu đối tượng chỉ dùng 40 byte, 24 byte còn lại trong slot là phân mảnh trong. Nếu pool hết slot trống dù các vùng trống ở pool kích thước khác còn nhiều, allocator cần cơ chế cân bằng hoặc xin thêm vùng bộ nhớ.
+For example, a pool of 64-byte slots quickly serves requests in that class. If an object uses only 40 bytes, the remaining 24 bytes in the slot are internal fragmentation. If one pool runs out of free slots while other size-class pools hold plenty of free space, the allocator needs rebalancing or additional memory regions.
 
-### Arena và cấp phát theo vùng
+### Arenas and region-based allocation
 
-Arena là vùng bộ nhớ mà allocator quản lý như một đơn vị. Một số chương trình có thể cấp phát nhiều đối tượng trong cùng một giai đoạn rồi giải phóng cả vùng khi giai đoạn kết thúc. Cách này hữu ích khi vòng đời đối tượng có quan hệ gần nhau.
+An arena is a memory region managed by an allocator as a unit. Some programs allocate many objects during a single phase and free the entire region when the phase ends. This works well when object lifetimes are closely tied.
 
-Nếu toàn bộ đối tượng trong arena không còn cần thiết cùng lúc, việc thu hồi cả vùng tránh phải giải phóng từng đối tượng và giảm nhu cầu quản lý từng khối. Ngược lại, nếu một đối tượng sống lâu giữ lại cả arena, những vùng khác trong arena có thể không được trả lại dù đã hết sử dụng.
+When all objects in an arena cease to be needed together, reclaiming the whole region avoids freeing objects one by one and reduces per-block tracking. Conversely, if one long-lived object pins an entire arena, other unused regions within that arena may not be returned.
 
-### Nhiều arena và cache theo luồng
+### Multiple arenas and per-thread caches
 
-Trong chương trình nhiều luồng, một allocator dùng khóa toàn cục cho mọi yêu cầu có thể gây tranh chấp. Một số allocator tạo arena riêng hoặc cache khối trống theo luồng để giảm đồng bộ. Điều này tăng thông lượng nhưng có thể khiến bộ nhớ trống nằm ở arena hoặc cache của luồng khác, chưa sẵn sàng cho yêu cầu hiện tại. Một số allocator có cơ chế chuyển khối giữa các arena hoặc thu hồi cache theo ngưỡng.
+In multi-threaded programs, an allocator using a single global lock for every request can suffer heavy contention. Some allocators create separate arenas or per-thread free-block caches to reduce synchronization. This boosts throughput, though free memory sitting in another thread's arena or cache may not be immediately available for the current request. Some allocators migrate blocks across arenas or flush caches above thresholds.
 
-Vì vậy, mức bộ nhớ mà tiến trình giữ lại có thể tăng khi số luồng hoặc số arena tăng, ngay cả khi tổng payload của chương trình không đổi nhiều.
+Consequently, the amount of memory retained by a process can grow as thread or arena counts rise, even if the program's total active payload changes little.
 
-## 7. Giải phóng đối tượng có trả bộ nhớ về hệ điều hành không?
+## 7. Does freeing an object return memory to the operating system?
 
-Khi chương trình gọi `free(p)` trong C hoặc `delete p` trong C++, allocator thường đánh dấu khối tương ứng là có thể tái sử dụng. Nó có thể đưa khối vào free list, gộp với khối liền kề hoặc giữ lại trong cache/arena. Việc này không nhất thiết làm vùng địa chỉ ảo hoặc lượng RAM mà tiến trình đang chiếm giảm ngay.
+When a program calls `free(p)` in C or `delete p` in C++, the allocator typically marks the corresponding block reusable. It may place the block on a free list, coalesce it with adjacent blocks, or retain it in a cache/arena. This does not necessarily shrink the process's virtual address space or RAM usage right away.
 
-Allocator thường giữ vùng bộ nhớ đã xin từ hệ điều hành vì xin và trả trang có chi phí. Nếu một yêu cầu mới xuất hiện, dùng lại khối đã có có thể nhanh hơn việc yêu cầu hệ điều hành cấp thêm vùng mới.
+Allocators often hold onto memory obtained from the operating system because requesting and returning pages incurs overhead. If a new request arrives soon, reusing an existing block can be much faster than asking the OS for new pages.
 
-Có thể phân biệt các trạng thái sau:
+We can distinguish these states:
 
-1. **Đối tượng đã giải phóng:** chương trình không còn quyền sử dụng con trỏ tới đối tượng đó; khối được allocator đánh dấu có thể tái sử dụng.
-2. **Khối trống trong allocator:** allocator có thể dùng khối cho yêu cầu khác, nhưng vùng chứa nó vẫn thuộc vùng quản lý của allocator.
-3. **Trang được trả hoặc bỏ ánh xạ:** allocator có thể yêu cầu hệ điều hành thu hồi, bỏ ánh xạ hoặc đánh dấu trang có thể tái sử dụng tùy cơ chế nền tảng.
-4. **Khung vật lý được thu hồi:** hệ điều hành có thể đưa khung vật lý trở lại tập tài nguyên chung khi không còn ánh xạ hay tham chiếu cần giữ nó.
+1. **Freed object:** the program no longer has the right to use pointers to that object; the block is marked reusable by the allocator.
+2. **Free block in the allocator:** the allocator can reuse the block for another request, yet its containing region remains under allocator management.
+3. **Returned or unmapped page:** the allocator can ask the operating system to reclaim, unmap, or mark empty pages reusable depending on platform mechanisms.
+4. **Reclaimed physical frame:** the operating system can return physical frames to the shared pool once no mappings or references require retaining them.
 
-Đây là các tầng quản lý khác nhau. Một khối trống trong allocator có thể vẫn nằm trong trang đang chứa những đối tượng khác còn sống, nên allocator không thể trả toàn bộ trang đó cho hệ điều hành.
+These are distinct management layers. A free block in the allocator may sit inside a page containing other live objects, preventing the allocator from returning that entire page to the operating system.
 
-### Khi nào allocator có thể trả trang?
+### When can an allocator return pages?
 
-Khả năng trả trang phụ thuộc vào vị trí, kích thước và cách tổ chức vùng cấp phát. Nếu một hoặc nhiều trang hoàn toàn không còn chứa khối đang dùng, allocator có thể có cơ hội bỏ ánh xạ hoặc trả chúng. Nếu trang chứa cả khối trống lẫn đối tượng đang dùng, trang thường phải được giữ lại.
+The ability to return pages depends on location, size, and how allocation regions are organized. If one or more pages contain no live blocks at all, the allocator may have an opportunity to unmap or return them. If a page holds both free blocks and live objects, the page generally must be kept.
 
-Với một số hệ thống, allocator có thể giảm mức cư trú vật lý bằng cách thông báo các trang trống không cần giữ nội dung, dù vùng địa chỉ ảo vẫn được giữ để dùng lại. Với những vùng ánh xạ lớn được tạo riêng cho một yêu cầu, giải phóng có thể cho phép bỏ ánh xạ cả vùng. Hành vi chính xác phụ thuộc allocator và hệ điều hành.
+On some systems, allocators can reduce physical residency by advising the OS that empty pages no longer need their contents preserved, even while keeping the virtual address range for reuse. For large dedicated mappings created for a single request, freeing allows unmapping the entire region. Exact behavior depends on the allocator and operating system.
 
-Vì vậy, sau `free`, các chỉ số có thể diễn biến khác nhau:
+Thus, after `free`, metrics can evolve differently:
 
-- **Heap/virtual size** có thể giữ nguyên vì allocator vẫn giữ vùng địa chỉ ảo.
-- **RSS** (*resident set size*) có thể không giảm ngay, hoặc giảm khi các trang được thu hồi khỏi tập trang cư trú.
-- **Bộ nhớ allocator đang giữ** có thể vẫn cao dù nhiều khối đã trống và có thể tái sử dụng.
-- **Bộ nhớ ứng dụng đang dùng** có thể giảm ngay khi đối tượng được giải phóng về mặt logic.
+- **Heap/virtual size** may stay unchanged because the allocator keeps the virtual address range.
+- **RSS** (*resident set size*) may not drop immediately, or may drop as pages are reclaimed from the resident set.
+- **Allocator-retained memory** may remain high even when many blocks are free and reusable.
+- **Application live memory** drops immediately when objects are logically freed.
 
-Không nên dùng một chỉ số duy nhất để kết luận chương trình bị rò rỉ hay allocator không trả bộ nhớ. Cần hiểu chỉ số đang đo tầng nào và quan sát xu hướng theo thời gian.
+Do not rely on a single metric to conclude a program has a memory leak or that an allocator refuses to return memory. Understand which layer each metric measures and observe trends over time.
 
-## 8. Vòng đời cấp phát trong C và các lỗi thường gặp
+## 8. Allocation lifecycle in C and common bugs
 
-Ví dụ sau minh họa một vòng đời cấp phát và giải phóng đơn giản:
+The following example illustrates a simple allocation and deallocation lifecycle:
 
 ```c
 #include <stdio.h>
@@ -303,89 +303,89 @@ int main(void) {
 }
 ```
 
-Chương trình kiểm tra kết quả cấp phát, chỉ truy cập các phần tử trong vùng đã cấp, gọi `free` khi không còn dùng và xóa giá trị con trỏ cục bộ để giảm nguy cơ vô tình sử dụng lại nó. Gán `NULL` không tự giải phóng thêm bộ nhớ và cũng không sửa được các bản sao con trỏ khác đang trỏ vào vùng đã giải phóng.
+The program checks the allocation result, accesses only elements within the allocated region, calls `free` when done, and clears the local pointer to reduce the risk of accidental reuse. Assigning `NULL` does not free extra memory on its own and does not clear other copies of the pointer pointing to the freed region.
 
-Các lỗi phổ biến gồm:
+Common bugs include:
 
-- **Memory leak (rò rỉ bộ nhớ):** chương trình không còn cách truy cập một khối nhưng không giải phóng nó, hoặc giữ tham chiếu đến đối tượng không còn cần thiết quá lâu. Bộ nhớ không thể được tái sử dụng đúng lúc và mức sử dụng có thể tăng theo thời gian.
-- **Use-after-free:** tiếp tục đọc hoặc ghi qua con trỏ sau khi khối đã được giải phóng. Allocator có thể đã cấp cùng vùng đó cho đối tượng khác, gây hỏng dữ liệu hoặc lỗi bảo mật.
-- **Double free:** giải phóng cùng một khối nhiều lần. Hành vi này không hợp lệ và có thể làm hỏng metadata của allocator.
-- **Invalid free:** truyền cho `free` một con trỏ không phải giá trị được trả về từ hàm cấp phát tương ứng, hoặc một con trỏ đã bị thay đổi lệch khỏi đầu khối.
-- **Allocation overflow:** phép tính kích thước như `count * sizeof(T)` bị tràn số, khiến chương trình xin vùng nhỏ hơn nhu cầu rồi ghi vượt giới hạn. Cần kiểm tra phép tính trước khi cấp phát.
-- **Lifetime mismatch:** đối tượng sống lâu hơn hoặc ngắn hơn dự kiến, khiến bộ nhớ bị giữ lại không cần thiết hoặc bị truy cập sau khi hết vòng đời.
+- **Memory leak:** the program loses all ways to reach a block without freeing it, or keeps references to unneeded objects too long. Memory cannot be reused promptly and usage can grow over time.
+- **Use-after-free:** continuing to read or write through a pointer after the block was freed. The allocator may already have reassigned that region to another object, causing data corruption or security vulnerabilities.
+- **Double free:** freeing the same block more than once. This is invalid and can corrupt allocator metadata.
+- **Invalid free:** passing `free` a pointer not returned by the matching allocation function, or a pointer shifted away from the start of the block.
+- **Allocation overflow:** a size calculation like `count * sizeof(T)` overflows, causing the program to request a smaller region than needed and write past bounds. Check calculations before allocating.
+- **Lifetime mismatch:** an object lives longer or shorter than expected, causing memory to be held unnecessarily or accessed after its lifetime ends.
 
-Trong C++, RAII và các smart pointer như `std::unique_ptr` giúp gắn thời điểm giải phóng với vòng đời đối tượng. Với dữ liệu dạng mảng hoặc container, các kiểu thư viện chuẩn thường quản lý cấp phát và thu hồi thay cho việc gọi `new`/`delete` thủ công.
+In C++, RAII and smart pointers such as `std::unique_ptr` tie deallocation timing to object lifetime. For arrays or containers, standard library types typically manage allocation and reclamation instead of manual `new`/`delete`.
 
-## 9. Giảm phân mảnh và sử dụng heap hiệu quả
+## 9. Reducing fragmentation and using the heap effectively
 
-Không có một biện pháp đơn lẻ loại bỏ hoàn toàn mọi dạng phân mảnh. Có thể giảm tác động bằng cách điều chỉnh cách tổ chức dữ liệu và vòng đời cấp phát.
+No single technique completely eliminates every form of fragmentation. Impact can be reduced by adjusting data layout and allocation lifetimes.
 
-**Nhóm các đối tượng có vòng đời tương tự.** Nếu nhiều đối tượng được tạo và hủy cùng một giai đoạn, đặt chúng trong cùng arena hoặc pool giúp thu hồi theo nhóm. Điều này giảm việc các đối tượng sống lâu nằm xen giữa nhiều vùng ngắn hạn.
+**Group objects with similar lifetimes.** When many objects are created and destroyed within the same phase, placing them in the same arena or pool enables bulk reclamation. This keeps long-lived objects from sitting scattered among short-lived regions.
 
-**Tái sử dụng đối tượng.** Với đối tượng được tạo/hủy liên tục có cùng kích thước, pool hoặc object cache có thể giảm số lần đi qua allocator tổng quát. Cần đặt giới hạn và chính sách thu hồi cho pool, nếu không pool có thể giữ bộ nhớ quá lâu.
+**Reuse objects.** For frequently created/destroyed objects of identical size, pools or object caches reduce trips through the general allocator. Bound pool size and apply eviction policies, otherwise pools can hoard memory too long.
 
-**Chọn cấu trúc dữ liệu phù hợp.** Container có thể tăng dung lượng theo từng bước và giữ phần capacity dư để tránh cấp phát lặp. Nếu dung lượng dự kiến đã biết, đặt capacity hợp lý có thể giảm số lần cấp phát và sao chép. Tuy nhiên, capacity quá lớn làm tăng phần bộ nhớ giữ lại.
+**Choose suitable data structures.** Containers may grow capacity in steps and retain excess capacity to avoid repeated reallocations. If expected capacity is known, reserving reasonable capacity reduces reallocations and copies. Conversely, overly large capacities inflate retained memory.
 
-**Giải phóng theo đúng vòng đời.** Thu hồi đối tượng ngay khi không còn cần thiết giúp allocator tái sử dụng khối. Với hệ thống có garbage collector, giảm tham chiếu giữ đối tượng ngoài ý muốn để bộ thu gom có thể thu hồi chúng.
+**Free according to true lifetimes.** Reclaim objects as soon as they are no longer needed so the allocator can reuse blocks. In garbage-collected runtimes, drop unintended references so the collector can reclaim them.
 
-**Đo trước khi thay allocator.** Theo dõi số lần cấp phát, kích thước yêu cầu, số byte allocator giữ, RSS, số trang ánh xạ và thời gian cấp phát. Phân tích theo tải công việc giúp xác định vấn đề là phân mảnh, rò rỉ, cache theo luồng hay đơn giản là nhu cầu dữ liệu thực tế tăng.
+**Measure before swapping allocators.** Track allocation counts, request sizes, allocator-retained bytes, RSS, mapped pages, and allocation time. Workload analysis clarifies whether the problem is fragmentation, leaks, per-thread caches, or simply growing real data demand.
 
-### Compaction và giới hạn của việc di chuyển đối tượng
+### Compaction and limits on moving objects
 
-Một cách giảm phân mảnh ngoài là di chuyển các đối tượng đang dùng để gom vùng trống lại với nhau. Kỹ thuật này gọi là **compaction**. Bộ thu gom rác của một số runtime có thể di chuyển đối tượng và cập nhật tham chiếu, nhờ đó tạo ra vùng trống lớn hơn.
+One way to reduce external fragmentation is moving live objects to pack free space together. This technique is called **compaction**. Garbage collectors in some runtimes can relocate objects and update references, creating larger contiguous free regions.
 
-Trong chương trình C/C++ tổng quát, allocator thường không thể tự do di chuyển một khối đang dùng vì chương trình có thể lưu con trỏ trực tiếp tới địa chỉ của khối đó. Nếu di chuyển mà không cập nhật mọi con trỏ liên quan, chương trình sẽ truy cập sai địa chỉ. Vì vậy, compaction cần một runtime có khả năng theo dõi và cập nhật tham chiếu, hoặc một thiết kế dùng handle/offset thay cho con trỏ ổn định trực tiếp.
+In general C/C++ programs, an allocator usually cannot freely move a live block because the program may hold raw pointers directly to that block's address. Moving without updating every related pointer would invalidate pointers. Thus, compaction requires a runtime capable of tracking and updating references, or a design using handles/offsets instead of stable direct pointers.
 
-## 10. Phân biệt phân mảnh heap với phân mảnh trang vật lý
+## 10. Distinguishing heap fragmentation from physical page fragmentation
 
-Phân mảnh heap mô tả cách allocator sắp xếp các khối cấp phát trong không gian địa chỉ ảo của tiến trình. Phân mảnh bộ nhớ vật lý mô tả cách các khung trang RAM còn trống được phân bố trong không gian địa chỉ vật lý. Hai vấn đề liên quan đến quản lý bộ nhớ nhưng không đồng nhất.
+Heap fragmentation describes how an allocator arranges allocated blocks within a process's virtual address space. Physical memory fragmentation describes how free RAM frames are distributed in the physical address space. The two relate to memory management yet are not the same.
 
-Một đối tượng heap thường cần vùng địa chỉ ảo liên tục theo yêu cầu của allocator, nhưng các trang vật lý đứng sau vùng ảo đó không nhất thiết phải liên tục. MMU và bảng trang ánh xạ các trang ảo sang các khung vật lý theo từng trang. Do đó, một vùng heap ảo liên tục có thể được hỗ trợ bởi nhiều khung RAM nằm rời rạc.
+A heap object typically requires a contiguous virtual address range per allocator demands, yet the physical pages backing that virtual range do not have to be contiguous. The MMU and page tables map each virtual page to a physical frame page by page. Thus, a contiguous virtual heap region can be backed by scattered physical RAM frames.
 
-Ngược lại, hệ điều hành có thể gặp khó khăn khi cần một vùng vật lý liên tục cho một thiết bị hoặc một cơ chế đặc biệt, dù tiến trình vẫn có nhiều vùng địa chỉ ảo trống. Những trường hợp như vậy liên quan đến phân mảnh vật lý và có thể cần cơ chế riêng như cấp phát theo vùng, compaction trang hoặc IOMMU/DMA mapping tùy nền tảng.
+Conversely, the operating system may struggle to find a contiguous physical region for a device or special mechanism, even when a process still has ample free virtual address space. Such situations involve physical fragmentation and may require dedicated mechanisms such as zoned allocation, page compaction, or IOMMU/DMA mappings depending on the platform.
 
-Phân biệt hai tầng giúp tránh kết luận sai khi quan sát bộ nhớ: một yêu cầu `malloc` thất bại có thể do không có vùng địa chỉ phù hợp, giới hạn tiến trình, thiếu tài nguyên hoặc giới hạn allocator; nó không nhất thiết có nghĩa RAM vật lý đã hết hay bị phân mảnh theo một cách duy nhất.
+Distinguishing the two layers prevents misdiagnosis when inspecting memory: a failed `malloc` may stem from lacking a suitable virtual address range, process limits, resource exhaustion, or allocator limits; it does not necessarily mean physical RAM is exhausted or fragmented in one particular way.
 
-## 11. Quy trình phân tích một vấn đề bộ nhớ
+## 11. Workflow for analyzing a memory problem
 
-Khi chương trình tăng mức sử dụng bộ nhớ hoặc một yêu cầu cấp phát thất bại, có thể phân tích theo trình tự:
+When a program's memory usage grows or an allocation fails, analyze in order:
 
-1. **Xác định tầng đang đo.** Phân biệt payload ứng dụng, kích thước khối allocator, vùng địa chỉ ảo, RSS và bộ nhớ vật lý.
-2. **Kiểm tra vòng đời đối tượng.** Tìm đối tượng còn được tham chiếu, đối tượng đã hết nhu cầu nhưng chưa giải phóng, và đường đi của các nhánh lỗi.
-3. **Đo mẫu cấp phát.** Thống kê kích thước, tần suất, thời gian sống và thứ tự cấp phát/giải phóng.
-4. **Tìm dấu hiệu phân mảnh trong.** So sánh yêu cầu với kích thước lớp hoặc khối allocator thực tế cấp.
-5. **Tìm dấu hiệu phân mảnh ngoài.** Nếu allocator cung cấp thống kê, so sánh tổng dung lượng trống với khối trống lớn nhất và số lượng mảnh.
-6. **Kiểm tra hành vi giữ/trả trang.** Xem allocator giữ vùng để tái sử dụng hay có thể trả trang trống về hệ điều hành.
-7. **Chỉ thay đổi sau khi có số liệu.** Thử pool, arena, điều chỉnh size class hoặc chiến lược vòng đời rồi đo lại độ trễ và mức sử dụng bộ nhớ.
+1. **Identify the layer being measured.** Separate application payload, allocator block size, virtual address space, RSS, and physical memory.
+2. **Inspect object lifetimes.** Look for still-referenced objects, unneeded objects not yet freed, and error-handling paths.
+3. **Profile allocation patterns.** Measure sizes, frequencies, lifetimes, and allocation/free ordering.
+4. **Look for internal fragmentation.** Compare requested sizes against actual allocator classes or block sizes.
+5. **Look for external fragmentation.** If allocator stats are available, compare total free space against the largest free block and fragment count.
+6. **Check page retention/return behavior.** See whether the allocator retains regions for reuse or can return empty pages to the OS.
+7. **Change only after gathering data.** Test pools, arenas, size-class tuning, or lifetime adjustments, then re-measure latency and memory usage.
 
-Một biểu đồ RSS tăng không đủ để kết luận có memory leak. Nếu RSS tăng trong giai đoạn tải tăng rồi ổn định, đó có thể là nhu cầu bộ nhớ hoặc cache allocator. Nếu số đối tượng còn sống tăng liên tục dù tải đã ổn định, cần kiểm tra khả năng rò rỉ hoặc giữ tham chiếu ngoài ý muốn.
+A rising RSS graph alone does not prove a memory leak. If RSS rises with load and then plateaus, it may reflect legitimate memory demand or allocator caching. If live object counts rise continuously even under steady load, check for leaks or unintended retained references.
 
-## 12. Tự kiểm tra
+## 12. Self-check
 
-**Câu 1.** Chương trình yêu cầu 37 byte nhưng allocator dành một khối 48 byte. Phần chênh lệch thuộc loại phân mảnh nào?
+**Question 1.** A program requests 37 bytes, but the allocator reserves a 48-byte block. Which type of fragmentation does the difference belong to?
 
-**Gợi ý:** Đây là phân mảnh trong vì dung lượng dư nằm bên trong khối đã cấp và không thể được cấp độc lập cho yêu cầu khác.
+**Hint:** This is internal fragmentation because the unused capacity resides inside an allocated block and cannot be independently allocated to another request.
 
-**Câu 2.** Allocator có tổng cộng 96 byte trống nhưng khối trống lớn nhất chỉ có 40 byte. Vì sao yêu cầu một khối liên tục 80 byte có thể thất bại?
+**Question 2.** An allocator has 96 free bytes total, yet the largest free block is only 40 bytes. Why can a contiguous 80-byte request fail?
 
-**Gợi ý:** Dung lượng trống bị chia thành nhiều mảnh rời rạc. Đây là dấu hiệu của phân mảnh ngoài; tổng dung lượng trống không thay thế được yêu cầu về một khối liên tục.
+**Hint:** Free capacity is split into scattered pieces. This is external fragmentation; total free capacity does not satisfy a requirement for a single contiguous block.
 
-**Câu 3.** Vì sao gộp hai khối trống không liền kề thường không giải quyết được phân mảnh ngoài?
+**Question 3.** Why does coalescing fail to solve external fragmentation between two non-adjacent free blocks?
 
-**Gợi ý:** Một khối đang dùng nằm giữa chúng, nên allocator không thể tạo một vùng địa chỉ liên tục từ hai mảnh đó mà không di chuyển đối tượng.
+**Hint:** An in-use block sits between them, so the allocator cannot form a contiguous address region from those two fragments without moving objects.
 
-**Câu 4.** Sau khi gọi `free`, vì sao RSS của tiến trình có thể không giảm ngay?
+**Question 4.** After calling `free`, why might a process's RSS not drop immediately?
 
-**Gợi ý:** Allocator có thể giữ khối trống để tái sử dụng; trang chứa khối đó có thể vẫn chứa đối tượng đang dùng hoặc chưa được trả/bỏ ánh xạ về hệ điều hành.
+**Hint:** The allocator may keep the free block for reuse; the page containing that block may still hold other live objects or may not yet have been returned/unmapped to the OS.
 
-**Câu 5.** Vì sao allocator C/C++ thông thường khó tự động compaction các đối tượng đang dùng?
+**Question 5.** Why is it difficult for ordinary C/C++ allocators to compact live objects automatically?
 
-**Gợi ý:** Chương trình có thể giữ con trỏ trực tiếp đến địa chỉ đối tượng. Di chuyển mà không cập nhật mọi tham chiếu sẽ làm các con trỏ trở nên không hợp lệ.
+**Hint:** Programs can hold direct pointers to object addresses. Moving objects without updating all references would leave pointers invalid.
 
-**Câu 6.** Một vùng heap ảo liên tục có bắt buộc được ánh xạ tới các khung RAM vật lý liên tục không?
+**Question 6.** Must a contiguous virtual heap region be mapped to contiguous physical RAM frames?
 
-**Gợi ý:** Không. Bảng trang ánh xạ từng trang ảo tới khung vật lý; các khung vật lý có thể nằm rời rạc.
+**Hint:** No. Page tables map each virtual page to a physical frame individually; physical frames can be scattered.
 
-## Kết luận
+## Conclusion
 
-Heap allocator đáp ứng các yêu cầu cấp phát động bằng cách quản lý những khối đang dùng và những khối còn trống. Phân mảnh trong xuất hiện khi khối được cấp lớn hơn payload; phân mảnh ngoài xuất hiện khi vùng trống bị chia thành nhiều mảnh không đáp ứng được yêu cầu liên tục. Chia khối, gộp khối, size class, pool và arena là những kỹ thuật giúp allocator cân bằng tốc độ với mức sử dụng bộ nhớ. Khi chương trình giải phóng một đối tượng, allocator có thể tái sử dụng khối đó mà chưa trả trang về hệ điều hành. Hiểu rõ các tầng từ đối tượng, allocator, địa chỉ ảo đến trang vật lý giúp phân tích chính xác hiệu năng và các vấn đề bộ nhớ trong hệ thống.
+Heap allocators satisfy dynamic allocation requests by managing active blocks and free blocks. Internal fragmentation arises when an allocated block exceeds the payload; external fragmentation arises when free space is broken into pieces unable to satisfy a contiguous request. Splitting, coalescing, size classes, pools, and arenas help allocators balance speed with memory usage. When a program frees an object, the allocator may reuse that block without immediately returning pages to the operating system. Understanding the layers from objects and allocators down to virtual addresses and physical pages makes it possible to accurately analyze performance and memory issues in systems.

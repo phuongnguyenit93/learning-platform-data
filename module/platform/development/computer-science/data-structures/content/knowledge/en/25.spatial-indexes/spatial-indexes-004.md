@@ -1,29 +1,29 @@
-# Cây k-d và lựa chọn trục chia
+# k-d Trees and Split Axis Selection
 
-Khi lưu hàng nghìn điểm trên mặt phẳng hoặc trong không gian nhiều chiều, duyệt toàn bộ điểm cho mỗi truy vấn có thể tốn `O(n)`. **Cây k-d (k-dimensional tree)** là cây tìm kiếm nhị phân phân hoạch không gian theo từng tọa độ. Mỗi node chọn một trục, dùng tọa độ trên trục đó để chia tập điểm thành hai phần. Nhờ các phép chia này, truy vấn vùng và tìm láng giềng gần nhất có thể bỏ qua nhiều điểm không liên quan.
+When storing thousands of points on a plane or in multi-dimensional space, scanning every point for each query can cost `O(n)`. A **k-d tree (k-dimensional tree)** is a binary search tree that partitions space coordinate by coordinate. Each node selects an axis and uses coordinates along that axis to split the point set into two parts. Thanks to these splits, range queries and nearest-neighbor searches can skip many irrelevant points.
 
-Một quyết định quan trọng khi xây cây là **chọn trục chia nào ở mỗi node**. Có thể luân phiên trục theo độ sâu, chọn trục có khoảng biến thiên lớn nhất, hoặc chọn trục có phương sai lớn nhất. Trục chia ảnh hưởng hình dạng các vùng không gian và khả năng cắt tỉa truy vấn; cách chọn tốt phụ thuộc phân bố dữ liệu và loại truy vấn. Để cây cân bằng theo số điểm, thường chọn điểm trung vị trên trục đã chọn làm điểm phân chia.
+A critical decision when building the tree is **which split axis to choose at each node**. One can cycle axes by depth, pick the axis with the largest range (spread), or pick the axis with the largest variance. The split axis shapes the spatial regions and affects query pruning capability; the best choice depends on data distribution and query types. To keep the tree balanced by point count, the median point along the chosen axis is typically used as the split point.
 
-Bài thuộc chương **Chỉ mục không gian** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; đồng thời học bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Bài này tập trung vào **cây k-d và lựa chọn trục chia**, bao gồm xây dựng median-split, truy vấn hộp chữ nhật, nearest neighbor, bounding box và các đánh đổi theo số chiều.
+This lesson belongs to the **Spatial Indexes** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** course. The course builds data-structure foundations through arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, while teaching invariants, operations, and time/space complexity to choose the right structure. This lesson focuses on **k-d trees and split axis selection**, including median-split construction, rectangular box queries, nearest neighbor, bounding boxes, and dimensionality trade-offs.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích cây k-d phân hoạch tập điểm nhiều chiều như thế nào.
-2. Mô tả bất biến phân hoạch tại một node theo trục chia.
-3. Phân biệt lựa chọn trục cyclic, largest spread và largest variance.
-4. Giải thích vì sao median split cân bằng số điểm tốt hơn midpoint split trong nhiều phân bố.
-5. Xử lý tọa độ trùng và điểm nằm đúng trên mặt phẳng chia.
-6. Xây dựng cây k-d tĩnh bằng median split.
-7. Dùng bounding box để cắt tỉa truy vấn vùng và nearest neighbor.
-8. Phân tích chi phí xây dựng, bộ nhớ, truy vấn kỳ vọng và trường hợp xấu.
-9. Nhận diện ảnh hưởng của số chiều, đơn vị đo và phân bố dữ liệu.
-10. So sánh cây k-d với quét tuyến tính, grid index, R-tree và các chỉ mục không gian khác.
+1. Explain how a k-d tree partitions a multi-dimensional point set.
+2. Describe the partitioning invariant at a node along a split axis.
+3. Distinguish cyclic, largest spread, and largest variance axis selection.
+4. Explain why median split balances point counts better than midpoint split in many distributions.
+5. Handle duplicate coordinates and points lying directly on the splitting plane.
+6. Build a static k-d tree using median split.
+7. Use bounding boxes to prune range queries and nearest-neighbor searches.
+8. Analyze construction cost, memory usage, expected query cost, and worst-case behavior.
+9. Recognize the effects of dimensionality, measurement units, and data distribution.
+10. Compare k-d trees with linear scans, grid indexes, R-trees, and other spatial indexes.
 
-## 2. Bài toán chỉ mục không gian
+## 2. The Spatial Indexing Problem
 
-Giả sử một ứng dụng lưu tọa độ của các địa điểm:
+Suppose an application stores coordinates of locations:
 
 ```text
 P = {
@@ -32,87 +32,87 @@ P = {
 }
 ```
 
-Ứng dụng có thể cần trả lời:
+The application may need to answer:
 
-- Tìm tất cả điểm nằm trong một hộp chữ nhật.
-- Tìm điểm gần vị trí người dùng nhất.
-- Tìm các điểm gần một tọa độ trong bán kính cho trước.
-- Lọc các điểm nằm trong một vùng bản đồ.
+- Find all points lying inside a rectangular box.
+- Find the point closest to the user's location.
+- Find points near a coordinate within a given radius.
+- Filter points inside a map region.
 
-Nếu duyệt mọi điểm, một truy vấn cần O(n) phép kiểm tra. Cây k-d tổ chức điểm theo các phép chia tọa độ để loại bỏ toàn bộ một nhánh khi biết chắc nhánh đó không thể chứa kết quả.
+If every point is scanned, a query requires O(n) checks. A k-d tree organizes points by coordinate splits to discard an entire branch when it is certain that branch cannot contain results.
 
-## 3. Không gian k chiều và trục tọa độ
+## 3. k-Dimensional Space and Coordinate Axes
 
-Một điểm trong không gian k chiều là vector:
+A point in k-dimensional space is a vector:
 
 \[
 p=(p_0,p_1,\ldots,p_{k-1}).
 \]
 
-Ví dụ:
+Examples:
 
-- k=1: một số trên đường thẳng.
-- k=2: điểm (x,y) trên mặt phẳng.
-- k=3: điểm (x,y,z) trong không gian.
-- k>3: vector đặc trưng trong không gian nhiều chiều.
+- k=1: a number on a line.
+- k=2: a point (x,y) on a plane.
+- k=3: a point (x,y,z) in space.
+- k>3: a feature vector in higher-dimensional space.
 
-Mỗi node của cây k-d chọn một trục axis thuộc [0,k). Tọa độ của điểm trên trục đó quyết định điểm thuộc phía trái hay phía phải của phép chia.
+Each node of a k-d tree chooses an axis in [0,k). A point's coordinate along that axis determines whether it belongs to the left or right side of the split.
 
-Trong bài, cây dùng một điểm tại mỗi node. Cách triển khai thực tế cũng có thể dùng bucket leaf chứa nhiều điểm để giảm số node và chi phí quản lý.
+In this lesson, the tree stores one point at each node. Practical implementations may also use bucket leaves containing multiple points to reduce node count and management overhead.
 
-## 4. Bất biến phân hoạch của cây k-d
+## 4. Partitioning Invariant of a k-d Tree
 
-Với node v lưu điểm p và trục chia a, cách định nghĩa cơ bản là:
+For a node v storing point p and split axis a, the basic definition is:
 
-- Các điểm ở cây con trái có tọa độ trên trục a không lớn hơn p[a].
-- Các điểm ở cây con phải có tọa độ trên trục a không nhỏ hơn p[a].
+- Points in the left subtree have coordinates along axis a less than or equal to p[a].
+- Points in the right subtree have coordinates along axis a greater than or equal to p[a].
 
-Khi tọa độ không trùng, điều này tương đương chia thành hai phía nhỏ hơn và lớn hơn p[a]. Khi có tọa độ bằng nhau, cần quy ước tie-break để phân phối điểm giữa hai nhánh mà không làm mất điểm. Vì thế, với tọa độ trùng, hai phía hình học có thể cùng chạm mặt phẳng chia.
+When coordinates are distinct, this corresponds to splitting into strictly less than and strictly greater than p[a]. When coordinates are equal, a tie-breaking convention is needed to distribute points between the two branches without losing points. Thus, with duplicate coordinates, both geometric sides may touch the splitting plane.
 
-Mọi điểm trong một subtree còn phải thỏa các ràng buộc từ tất cả node tổ tiên. Trục chia thường thay đổi theo từng node, vì vậy cây k-d không phải BST thông thường theo một thứ tự toàn cục duy nhất.
+Every point in a subtree must also satisfy constraints from all ancestor nodes. Because the split axis typically changes from node to node, a k-d tree is not a standard BST under a single global ordering.
 
-## 5. Ví dụ phân hoạch trên mặt phẳng
+## 5. Partitioning Example on a Plane
 
-Xét các điểm:
+Consider the points:
 
 ```text
 (2,3), (5,4), (9,6), (4,7), (8,1), (7,2), (6,5)
 ```
 
-Nếu node gốc chọn trục x và điểm trung vị (6,5), ta chia:
+If the root selects the x-axis and median point (6,5), we split:
 
-- Bên trái: các điểm có x không lớn hơn 6, ngoại trừ điểm gốc.
-- Bên phải: các điểm có x không nhỏ hơn 6, ngoại trừ điểm gốc.
+- Left side: points with x no greater than 6, excluding the root point.
+- Right side: points with x no less than 6, excluding the root point.
 
-Các node con lại chọn trục khác, ví dụ y, rồi tiếp tục chia tập điểm tương ứng. Trên mặt phẳng, mỗi node tạo một đường thẳng đứng hoặc ngang; các đường này chia mặt phẳng thành những vùng hình chữ nhật lồng nhau.
+Child nodes then choose another axis, such as y, and continue splitting their respective point sets. On the plane, each node creates a vertical or horizontal line; these lines divide the plane into nested rectangular regions.
 
 ```text
                    x = 6
                      |
        x < 6         |         x > 6
                      |
-       các điểm      |        các điểm
-       bên trái      |        bên phải
+       points        |        points
+       on left       |        on right
 
-Ở node tiếp theo, trục có thể đổi sang y:
+At the next node, the axis may switch to y:
        y < y_split / y > y_split
 ```
 
-Trong cây k-d, các mặt phẳng chia không nhất thiết phải tạo thành lưới đều. Chúng phụ thuộc tập điểm tại từng subtree và chiến lược chọn trục.
+In a k-d tree, splitting planes do not necessarily form a uniform grid. They depend on the point set at each subtree and the axis selection strategy.
 
-## 6. Chọn trục chia: ba chiến lược thường gặp
+## 6. Choosing the Split Axis: Three Common Strategies
 
-Tại một node, gọi S là tập điểm trong subtree và k là số chiều.
+At a node, let S be the set of points in the subtree and k be the number of dimensions.
 
-### 6.1. Luân phiên trục (cyclic)
+### 6.1. Cyclic Axis Selection
 
-Chọn:
+Choose:
 
 \[
 axis=depth\bmod k.
 \]
 
-Ví dụ trong 2D:
+Example in 2D:
 
 ```text
 depth 0: x
@@ -122,147 +122,147 @@ depth 3: y
 ...
 ```
 
-Ưu điểm:
+Advantages:
 
-- Rất đơn giản và rẻ để tính.
-- Dễ xây dựng và tái tạo cấu trúc.
-- Phù hợp khi các chiều có phân bố tương đối đồng đều.
+- Very simple and cheap to compute.
+- Easy to build and reconstruct.
+- Suitable when dimensions have relatively uniform distributions.
 
-Hạn chế:
+Limitations:
 
-- Có thể chia theo một chiều gần như không biến thiên.
-- Không thích ứng với dữ liệu kéo dài chủ yếu theo một hướng.
+- May split along a dimension with almost no variation.
+- Does not adapt to data elongated mainly along one direction.
 
-### 6.2. Trục có khoảng biến thiên lớn nhất (largest spread)
+### 6.2. Largest Spread Axis
 
-Với mỗi chiều j, tính:
+For each dimension j, compute:
 
 \[
 spread_j=\max_{p\in S}p_j-\min_{p\in S}p_j.
 \]
 
-Chọn:
+Choose:
 
 \[
 axis=\arg\max_j spread_j.
 \]
 
-Ý tưởng là chia theo chiều mà các điểm trải rộng nhất trong subtree hiện tại. Cách này thường tạo các vùng phân hoạch có kích thước phù hợp hơn khi dữ liệu kéo dài theo một số chiều nhất định.
+The idea is to split along the dimension where points span the widest range in the current subtree. This often produces partitioned regions with better aspect ratios when data is stretched along certain dimensions.
 
-Ưu điểm:
+Advantages:
 
-- Thích ứng với hình dạng dữ liệu tại từng subtree.
-- Tránh chia theo chiều gần như không thay đổi khi chiều khác có phạm vi lớn.
+- Adapts to the data shape at each subtree.
+- Avoids splitting along a nearly constant dimension when another has a wide range.
 
-Hạn chế:
+Limitations:
 
-- Một điểm ngoại lai có thể làm spread tăng mạnh và chi phối lựa chọn.
-- Đơn vị đo khác nhau có thể làm so sánh spread thiếu ý nghĩa.
+- A single outlier can drastically inflate spread and dominate the choice.
+- Different measurement units can make comparing spreads meaningless.
 
-### 6.3. Trục có phương sai lớn nhất (largest variance)
+### 6.3. Largest Variance Axis
 
-Với mỗi chiều j, tính trung bình:
+For each dimension j, compute the mean:
 
 \[
 \mu_j=\frac{1}{|S|}\sum_{p\in S}p_j
 \]
 
-và phương sai:
+and variance:
 
 \[
 variance_j=\frac{1}{|S|}\sum_{p\in S}(p_j-\mu_j)^2.
 \]
 
-Chọn chiều có phương sai lớn nhất. Phương sai đo mức độ phân tán quanh trung bình, thay vì chỉ nhìn hai giá trị cực trị.
+Choose the dimension with the largest variance. Variance measures dispersion around the mean rather than looking only at two extreme values.
 
-Ưu điểm:
+Advantages:
 
-- Có thể phản ánh tốt chiều phân tán của phần lớn dữ liệu.
-- Không chỉ phụ thuộc vào hai đầu mút cực trị.
+- Can better reflect the direction along which the bulk of the data is dispersed.
+- Does not depend solely on two extreme endpoints.
 
-Hạn chế:
+Limitations:
 
-- Vẫn nhạy với outlier vì bình phương độ lệch.
-- Phải tính thêm trung bình và phương sai.
-- Nếu thang đo khác nhau, chiều có đơn vị lớn có thể luôn thắng.
+- Still sensitive to outliers because deviations are squared.
+- Requires extra computation of mean and variance.
+- If scales differ, a dimension with larger units may always win.
 
-## 7. So sánh cách chọn trục
+## 7. Comparing Axis Selection Strategies
 
-| Chiến lược | Tiêu chí | Chi phí chọn trục tại subtree | Phù hợp khi |
+| Strategy | Criterion | Axis Selection Cost at Subtree | Best Suited When |
 |---|---|---:|---|
-| Cyclic | depth mod k | O(1) | Các chiều tương đối đồng đều, muốn cách làm đơn giản |
-| Largest spread | max-min lớn nhất | O(km) với m điểm trong subtree | Muốn thích ứng với phạm vi dữ liệu |
-| Largest variance | Phương sai lớn nhất | O(km) | Muốn xét phân tán quanh trung bình |
+| Cyclic | depth mod k | O(1) | Dimensions are fairly uniform and simplicity is desired |
+| Largest spread | Largest max-min | O(km) for m points in subtree | Adapting to data extent is desired |
+| Largest variance | Largest variance | O(km) | Considering dispersion around the mean |
 
-Không có một chiến lược luôn tốt nhất. Chọn trục ảnh hưởng đến hình dạng bounding box và số nhánh có thể bị loại khi truy vấn. Nên đánh giá bằng workload thật: phân bố điểm, kích thước vùng truy vấn, số truy vấn nearest neighbor và số chiều.
+No single strategy is always best. Axis selection affects bounding box shapes and how many branches can be pruned during queries. Evaluate on real workloads: point distribution, query box sizes, nearest-neighbor query counts, and dimensionality.
 
-## 8. Chọn median hay midpoint để chia điểm?
+## 8. Median Split or Midpoint Split?
 
-Sau khi chọn trục, ta còn phải chọn vị trí chia.
+After choosing the axis, we must also choose the split position.
 
-**Median split:** sắp xếp điểm theo tọa độ trên trục rồi chọn điểm trung vị làm node. Hai subtree có số điểm gần bằng nhau.
+**Median split:** sort points by their coordinate on the axis and choose the median point as the node. Both subtrees receive nearly equal numbers of points.
 
-**Midpoint split:** chọn trung điểm giữa tọa độ nhỏ nhất và lớn nhất:
+**Midpoint split:** choose the midpoint between the minimum and maximum coordinates:
 
 \[
 split=\frac{\min p_a+\max p_a}{2}.
 \]
 
-Sau đó phân phối điểm theo hai phía của mặt phẳng này.
+Then distribute points to the two sides of that plane.
 
-Median split thường cân bằng chiều cao theo số node. Midpoint split có thể tạo một nhánh rất lớn và một nhánh rỗng nếu dữ liệu tập trung về một phía. Ngược lại, midpoint có thể phù hợp khi cần phân hoạch theo các ô không gian có kích thước hình học nhất định.
+Median split typically balances height by node count. Midpoint split can create one huge branch and one empty branch if data clusters toward one side. Conversely, midpoint split can fit when partitioning into spatial cells of specific geometric sizes is needed.
 
-Trong bài, ta chọn median split để bảo đảm số điểm mỗi subtree giảm gần một nửa, kể cả khi mật độ điểm không đồng đều.
+In this lesson, we choose median split to ensure point counts in each subtree halve roughly at each step, even when point density is uneven.
 
-## 9. Vì sao median split tạo cây cân bằng?
+## 9. Why Does Median Split Produce a Balanced Tree?
 
-Với n điểm theo thứ tự sắp xếp trên trục, chọn phần tử giữa làm node:
+With n points sorted along the axis, choosing the middle element as the node:
 
-- Cây con trái có khoảng floor(n/2) điểm.
-- Cây con phải có khoảng floor((n-1)/2) điểm.
+- The left subtree gets about floor(n/2) points.
+- The right subtree gets about floor((n-1)/2) points.
 
-Do đó chiều cao thỏa quan hệ gần:
+Thus the height roughly satisfies:
 
 \[
 H(n)=1+H(\lfloor n/2\rfloor),
 \]
 
-nên:
+so:
 
 \[
 H(n)=O(\log n).
 \]
 
-Tính cân bằng này nói về **số node trên đường đi**, không bảo đảm các vùng không gian có diện tích hoặc thể tích bằng nhau. Nếu nhiều tọa độ trùng, median vẫn có thể chia số điểm cân bằng nhờ tie-break, nhưng hai vùng hình học có thể chồng lên mặt phẳng chia.
+This balance refers to **node count along paths**, not equal spatial areas or volumes. When many coordinates coincide, median split can still balance point counts via tie-breaking, though the two geometric regions may overlap on the splitting plane.
 
-## 10. Xử lý tọa độ trùng và điểm trên mặt phẳng chia
+## 10. Handling Duplicate Coordinates and Points on the Splitting Plane
 
-Giả sử nhiều điểm có cùng tọa độ x=5. Nếu chỉ dùng điều kiện nhỏ hơn 5 và lớn hơn 5, các điểm bằng 5 không thuộc nhánh nào. Cần quy định rõ:
+Suppose many points share coordinate x=5. If only strictly less than 5 and strictly greater than 5 were used, points equal to 5 would belong to neither branch. Clear rules are needed:
 
-- Sắp xếp theo (coordinate_on_axis, full_point) để có thứ tự xác định.
-- Chọn median theo thứ tự này.
-- Các điểm đứng trước median vào trái; các điểm đứng sau median vào phải.
-- Về hình học, điểm ở cả hai nhánh có thể có tọa độ trục bằng tọa độ node.
+- Sort by `(coordinate_on_axis, full_point)` to establish a deterministic order.
+- Choose the median according to this order.
+- Points before the median go left; points after the median go right.
+- Geometrically, points in both branches may have axis coordinates equal to the node's coordinate.
 
-Khi truy vấn, phải dùng điều kiện bao gồm mặt phẳng chia ở cả hai phía nếu query có thể chạm tọa độ đó. Nếu dùng điều kiện nghiêm ngặt sai, có thể bỏ sót các điểm trùng tọa độ.
+When querying, include the splitting plane on both sides if the query can touch that coordinate. Using an incorrect strict condition can miss duplicate-coordinate points.
 
-Nếu dữ liệu có rất nhiều điểm trùng hoàn toàn, có thể gom chúng thành một điểm duy nhất kèm count hoặc danh sách ID để giảm số node.
+If the data contains very many completely identical points, they can be grouped into a single point with a count or list of IDs to reduce node count.
 
-Nếu cần tìm chính xác một điểm, có thể dùng cùng thứ tự tổng hợp (tọa độ trên trục hiện tại, rồi toàn bộ vector) để quyết định nhánh khi tọa độ trục bằng nhau. Nếu chỉ so sánh tọa độ trục mà không có tie-break, khi query nằm đúng trên mặt phẳng chia thì có thể phải tìm cả hai nhánh.
+If exact point lookup is needed, the same composite ordering (current axis coordinate, then full vector) can decide which branch to take when axis coordinates match. Comparing only the axis coordinate without tie-breaking requires searching both branches whenever the query lies right on the splitting plane.
 
-## 11. Xây dựng cây k-d tĩnh
+## 11. Building a Static k-d Tree
 
-Thuật toán xây dựng đệ quy:
+Recursive build algorithm:
 
-1. Nếu tập điểm rỗng, trả node rỗng.
-2. Chọn trục theo chiến lược.
-3. Sắp xếp điểm theo tọa độ trên trục và tie-break bằng toàn bộ vector.
-4. Chọn median làm điểm tại node.
-5. Xây cây con trái từ nửa trước median.
-6. Xây cây con phải từ nửa sau median.
-7. Tính bounding box của subtree từ điểm node và bounding box của hai con.
+1. If the point set is empty, return an empty node.
+2. Choose the axis according to the strategy.
+3. Sort points by axis coordinate, breaking ties with the full vector.
+4. Pick the median as the node's point.
+5. Build the left subtree from the half before the median.
+6. Build the right subtree from the half after the median.
+7. Compute the subtree's bounding box from the node's point and both children's bounding boxes.
 
-Mã giả:
+Pseudocode:
 
 ```text
 BUILD(points, depth):
@@ -283,57 +283,57 @@ BUILD(points, depth):
     return node
 ```
 
-Việc lưu bounding box là một dạng **tăng cường node**: mỗi node có thêm thông tin bao phủ mọi điểm trong subtree. Metadata này giúp truy vấn loại bỏ cả subtree bằng một phép kiểm tra hộp.
+Storing a bounding box is a form of **node augmentation**: each node carries extra information enclosing all points in its subtree. This metadata lets queries discard an entire subtree with one box check.
 
-## 12. Bounding box của subtree
+## 12. Bounding Box of a Subtree
 
-Với node quản lý một tập điểm S, bounding box là:
+For a node managing a set of points S, the bounding box is:
 
 \[
 B(S)=\prod_{j=0}^{k-1}
 [\min_{p\in S}p_j,\ \max_{p\in S}p_j].
 \]
 
-Nó lưu hai vector:
+It stores two vectors:
 
-- bbox_min[j]: tọa độ nhỏ nhất của subtree ở chiều j.
-- bbox_max[j]: tọa độ lớn nhất của subtree ở chiều j.
+- bbox_min[j]: minimum coordinate of the subtree in dimension j.
+- bbox_max[j]: maximum coordinate of the subtree in dimension j.
 
-Khi kết hợp node với hai con:
+When combining a node with its two children:
 
 \[
 bbox\_min[j]=\min(point[j],left.min[j],right.min[j])
 \]
 
-và tương tự dùng max cho bbox_max.
+and similarly using max for bbox_max.
 
-Bounding box không nhất thiết khớp chính xác vùng phân hoạch theo các mặt phẳng chia; nó là hình hộp trục song song nhỏ nhất chứa mọi điểm trong subtree. Hộp càng chặt, khả năng cắt tỉa càng tốt.
+The bounding box does not necessarily match the exact partition region defined by splitting planes; it is the smallest axis-aligned box containing all points in the subtree. Tighter boxes yield better pruning.
 
-## 13. Truy vấn vùng (orthogonal range query)
+## 13. Orthogonal Range Query
 
-Cho hộp truy vấn:
+Given a query box:
 
 \[
 Q=\prod_{j=0}^{k-1}[low_j,high_j].
 \]
 
-Ta muốn tìm mọi điểm nằm trong hộp này. Với mỗi node:
+We want to find all points lying inside this box. For each node:
 
-1. Nếu bounding box của subtree không giao hộp truy vấn, bỏ qua toàn bộ subtree.
-2. Nếu điểm tại node nằm trong hộp, thêm điểm vào kết quả.
-3. Tiếp tục kiểm tra hai subtree còn lại.
+1. If the subtree's bounding box does not intersect the query box, skip the entire subtree.
+2. If the point at the node lies inside the box, add it to the result.
+3. Continue checking the remaining two subtrees.
 
-Hai hộp không giao nếu tồn tại chiều j mà:
+Two boxes do not intersect if there exists a dimension j such that:
 
 \[
 bbox\_max[j]<low_j
-\quad\text{hoặc}\quad
+\quad\text{or}\quad
 bbox\_min[j]>high_j.
 \]
 
-Nếu không có chiều nào tách rời, hai hộp có thể giao nhau và subtree cần được xét tiếp.
+If no dimension is separated, the two boxes may intersect and the subtree must be examined further.
 
-Mã giả:
+Pseudocode:
 
 ```text
 RANGE-QUERY(node, low, high, result):
@@ -350,28 +350,28 @@ RANGE-QUERY(node, low, high, result):
     RANGE-QUERY(node.right, low, high, result)
 ```
 
-Với m điểm kết quả, truy vấn thường được mô tả theo kiểu output-sensitive: thời gian phụ thuộc số node đã thăm cộng số kết quả. Trong phân tích chuẩn của cây k-d cân bằng dùng quy tắc phân hoạch thích hợp cho truy vấn hộp trực giao, cận thường gặp là O(n^(1-1/k)+m) dưới các giả định hình học tương ứng. Không nên mặc định cận này áp dụng cho mọi heuristic chọn trục thích ứng; với dữ liệu và truy vấn cụ thể, số node thực sự được thăm mới quyết định chi phí. Worst-case vẫn có thể là O(n) nếu hộp truy vấn buộc phải xét gần như toàn bộ cây.
+With m output points, queries are often described as output-sensitive: runtime depends on the number of visited nodes plus the number of results. In standard analysis of balanced k-d trees using appropriate partitioning rules for orthogonal box queries, a common bound is O(n^(1-1/k)+m) under corresponding geometric assumptions. Do not assume this bound applies to every adaptive axis-selection heuristic; for specific data and queries, the actual number of visited nodes determines the cost. The worst case can still be O(n) if the query box forces examining nearly the entire tree.
 
-## 14. Tìm láng giềng gần nhất (nearest neighbor)
+## 14. Nearest-Neighbor Search
 
-Cho query q, cần tìm điểm p trong tập sao cho khoảng cách Euclid nhỏ nhất:
+Given query q, find point p in the set minimizing Euclidean distance:
 
 \[
 \operatorname{dist}^2(p,q)=
 \sum_{j=0}^{k-1}(p_j-q_j)^2.
 \]
 
-Ta dùng khoảng cách bình phương để tránh tính căn trong các bước so sánh.
+We use squared distance to avoid square roots during comparisons.
 
-Chiến lược:
+Strategy:
 
-1. Bắt đầu ở root, kiểm tra điểm tại node và cập nhật ứng viên tốt nhất.
-2. Tính khoảng cách từ q tới bounding box của mỗi subtree.
-3. Thăm subtree có cận dưới khoảng cách nhỏ hơn trước.
-4. Nếu cận dưới của subtree còn lại lớn hơn khoảng cách tốt nhất hiện tại, bỏ qua subtree đó.
-5. Nếu không, tiếp tục tìm trong subtree.
+1. Start at the root, check the node's point, and update the best candidate.
+2. Compute the distance from q to each subtree's bounding box.
+3. Visit the subtree with the smaller distance lower bound first.
+4. If the remaining subtree's lower bound exceeds the current best distance, skip that subtree.
+5. Otherwise, continue searching inside the subtree.
 
-Khoảng cách bình phương từ điểm q tới bounding box [lo,hi]:
+Squared distance from point q to bounding box [lo,hi]:
 
 \[
 d^2(q,B)=\sum_j
@@ -382,59 +382,59 @@ d^2(q,B)=\sum_j
 \end{cases}
 \]
 
-Đây là cận dưới: không điểm nào trong subtree có thể gần q hơn khoảng cách từ q tới hộp bao phủ subtree.
+This is a lower bound: no point in the subtree can be closer to q than the distance from q to the box enclosing the subtree.
 
-## 15. Cắt tỉa nearest neighbor bằng mặt phẳng chia
+## 15. Pruning Nearest Neighbor Using the Splitting Plane
 
-Ngay cả khi không lưu bounding box, mặt phẳng chia tại node cũng cho một cận dưới. Nếu node chia theo chiều a tại tọa độ s, khoảng cách từ query tới mặt phẳng là:
+Even without storing bounding boxes, the splitting plane at a node provides a lower bound. If a node splits along dimension a at coordinate s, the distance from the query to the plane is:
 
 \[
 |q_a-s|.
 \]
 
-Với khoảng cách Euclid, nếu bình phương khoảng cách này lớn hơn khoảng cách ứng viên tốt nhất, nhánh ở phía bên kia mặt phẳng không thể chứa điểm tốt hơn và có thể bỏ qua.
+Under Euclidean distance, if the square of this distance exceeds the best candidate's squared distance, the branch on the other side of the plane cannot contain a better point and can be skipped.
 
-Bounding box thường cho cận dưới mạnh hơn vì xét tất cả các chiều, còn mặt phẳng chia chỉ xét một chiều tại node hiện tại. Dù vậy, bounding box cần thêm bộ nhớ và công sức cập nhật khi cây thay đổi.
+Bounding boxes generally give a stronger lower bound because they consider all dimensions, whereas a splitting plane considers only one dimension at the current node. However, bounding boxes require extra memory and update effort when the tree changes.
 
-## 16. Ví dụ range query và nearest neighbor
+## 16. Range Query and Nearest-Neighbor Examples
 
-Với tập điểm:
+For the point set:
 
 ```text
 (2,3), (5,4), (9,6), (4,7), (8,1), (7,2), (6,5)
 ```
 
-Truy vấn hộp:
+Box query:
 
 \[
 [4,7]\times[2,7]
 \]
 
-trả về:
+returns:
 
 ```text
 (5,4), (4,7), (7,2), (6,5)
 ```
 
-Truy vấn nearest neighbor tại:
+Nearest-neighbor query at:
 
 \[
 q=(6,4.5)
 \]
 
-điểm gần nhất là (6,5), với khoảng cách 0.5.
+yields nearest point (6,5) with distance 0.5.
 
-Trong thực tế, cây không cần duyệt mọi điểm. Nó dùng bounding box để loại subtree nằm ngoài hộp truy vấn hoặc có cận dưới khoảng cách đã lớn hơn ứng viên hiện tại.
+In practice, the tree does not need to visit every point. It uses bounding boxes to discard subtrees outside the query box or whose distance lower bound already exceeds the current candidate.
 
-## 17. Cài đặt Python: xây dựng cây k-d và chọn trục
+## 17. Python Implementation: Building a k-d Tree and Axis Selection
 
-Code sau hỗ trợ ba chiến lược:
+The code below supports three strategies:
 
-- cyclic: luân phiên theo độ sâu.
-- spread: chọn chiều có max-min lớn nhất trong subtree.
-- variance: chọn chiều có phương sai lớn nhất trong subtree.
+- cyclic: alternating by depth.
+- spread: choosing the dimension with the largest max-min in the subtree.
+- variance: choosing the dimension with the largest variance in the subtree.
 
-Mỗi node lưu một điểm, trục chia, hai con và bounding box. Cây được xây tĩnh từ tập điểm; cập nhật động không nằm trong phạm vi cài đặt này.
+Each node stores a point, split axis, two children, and a bounding box. The tree is built statically from a point set; dynamic updates are outside the scope of this implementation.
 
 ```python
 from math import sqrt
@@ -602,9 +602,9 @@ class KDTree:
         return best_point, sqrt(best_distance2)
 ```
 
-Code dùng bounding box đóng để cắt tỉa. Khi query chạm đúng biên hộp, subtree vẫn được xét vì điều kiện loại bỏ dùng nhỏ hơn và lớn hơn, không loại các trường hợp bằng nhau.
+The code uses closed bounding boxes for pruning. When a query touches a box boundary exactly, the subtree is still examined because the exclusion condition uses strict less-than and greater-than rather than discarding equality cases.
 
-## 18. Sử dụng và so sánh chiến lược trục
+## 18. Using and Comparing Axis Strategies
 
 ```python
 points = [
@@ -623,196 +623,196 @@ print(spread_tree.nearest((6, 4.5)))
 # ((6, 5), 0.5)
 ```
 
-Ba cây chứa cùng tập điểm và trả cùng kết quả chính xác. Khác biệt nằm ở hình dạng cây, bounding box của subtree và số node phải thăm. Để so sánh hiệu năng, hãy đo số node được thăm trên tập truy vấn đại diện thay vì chỉ so sánh chiều cao.
+All three trees contain the same point set and return the same exact results. The difference lies in tree shape, subtree bounding boxes, and how many nodes must be visited. To compare performance, measure the number of visited nodes on a representative query set rather than comparing height alone.
 
-## 19. Độ phức tạp xây dựng
+## 19. Construction Complexity
 
-Đặt:
+Let:
 
-- n: số điểm.
-- k: số chiều.
+- n: number of points.
+- k: number of dimensions.
 
-Với cách cài đặt minh họa, mỗi subtree được sắp xếp lại theo trục đã chọn. Ở một node có m điểm, sort tốn O(m log m) (bỏ qua hệ số so sánh vector), và việc chọn spread/variance tốn O(km).
+In the illustrative implementation, each subtree is re-sorted along the chosen axis. At a node with m points, sorting takes O(m log m) (ignoring vector comparison factors), and choosing spread/variance takes O(km).
 
-Do mỗi cấp có tổng số điểm trong các subtree là n và cây median có O(log n) cấp, cận đơn giản cho cách sort tại từng node là:
+Since each level has n total points across subtrees and a median tree has O(log n) levels, a simple bound for sorting at every node is:
 
 \[
 O(k n\log^2 n)
 \]
 
-với chi phí so sánh và tính thống kê theo chiều được tính vào cận k.
+with comparison and per-dimension statistic costs folded into the k factor.
 
-Có thể giảm chi phí xây dựng bằng quickselect để tìm median kỳ vọng tuyến tính tại mỗi subtree, hoặc duy trì các danh sách điểm đã sắp theo từng chiều. Các kỹ thuật này phức tạp hơn nhưng có thể đạt O(k n log n) trong các mô hình xây dựng chuẩn.
+Construction cost can be reduced using quickselect to find the median in expected linear time per subtree, or by maintaining pre-sorted lists of points along each dimension. Those techniques are more complex but can achieve O(k n log n) in standard construction models.
 
-Với cây lưu một node cho mỗi điểm và bounding box kích thước k ở mỗi node, bộ nhớ là O(kn) cho tọa độ và metadata, cộng O(n) liên kết node.
+For a tree storing one node per point and a size-k bounding box at each node, space is O(kn) for coordinates and metadata, plus O(n) node links.
 
-## 20. Độ phức tạp truy vấn và ảnh hưởng số chiều
+## 20. Query Complexity and the Effect of Dimensionality
 
-| Thao tác | Trường hợp thuận lợi / thường gặp | Trường hợp xấu |
+| Operation | Favorable / Common Case | Worst Case |
 |---|---:|---:|
-| Tìm kiếm điểm theo đường phân hoạch | O(log n) với cây cân bằng | O(n) nếu cần xác minh nhiều vùng hoặc cây mất cân bằng |
-| Range query | Output-sensitive; thường tốt khi hộp nhỏ và cắt tỉa mạnh | O(n) |
-| Nearest neighbor | Thường gần O(log n) trong không gian thấp chiều, phân bố thuận lợi | O(n) |
-| Duyệt toàn bộ điểm | O(n) | O(n) |
+| Point search along partition path | O(log n) for balanced tree | O(n) if multiple regions must be verified or tree is unbalanced |
+| Range query | Output-sensitive; often good when box is small and pruning is strong | O(n) |
+| Nearest neighbor | Often near O(log n) in low-dimensional space with favorable distribution | O(n) |
+| Traverse all points | O(n) | O(n) |
 
-Khi số chiều tăng, các bounding box thường trở nên kém chọn lọc: nhiều hộp con có thể giao vùng truy vấn hoặc có cận dưới khoảng cách nhỏ. Đây là một biểu hiện của **lời nguyền số chiều (curse of dimensionality)**. Với vector hàng trăm hoặc hàng nghìn chiều, quét tuyến tính hoặc chỉ mục gần đúng có thể nhanh hơn cây k-d.
+As dimensionality grows, bounding boxes become less selective: many child boxes may intersect the query region or have small distance lower bounds. This is one manifestation of the **curse of dimensionality**. For vectors with hundreds or thousands of dimensions, a linear scan or an approximate index can be faster than a k-d tree.
 
-Không nên quảng bá nearest neighbor của cây k-d là luôn O(log n). Cận này thường là kỳ vọng/thực nghiệm trong dữ liệu thấp chiều và truy vấn có khả năng cắt tỉa; worst-case vẫn tuyến tính.
+Never advertise k-d tree nearest-neighbor search as always O(log n). That bound is typically expected/empirical in low-dimensional data with effective pruning; the worst case remains linear.
 
-## 21. Chuẩn hóa tọa độ và đơn vị đo
+## 21. Coordinate Normalization and Measurement Units
 
-Giả sử dữ liệu có hai chiều:
+Suppose data has two dimensions:
 
-- x: khoảng cách tính bằng mét, biến thiên từ 0 tới 100000.
-- y: nhiệt độ, biến thiên từ 10 tới 40.
+- x: distance measured in meters, varying from 0 to 100000.
+- y: temperature, varying from 10 to 40.
 
-Largest spread gần như luôn chọn x, một phần vì đơn vị và thang đo. Điều đó có thể không phản ánh cấu trúc dữ liệu mà ứng dụng quan tâm.
+Largest spread will almost always choose x, partly due to units and scale. That may not reflect the data structure the application cares about.
 
-Một số lựa chọn:
+Options include:
 
-1. Chuẩn hóa riêng từng chiều khi mục tiêu là làm các thang đo có thể so sánh.
-2. Dùng spread tương đối spread_j / scale_j với scale_j được định nghĩa theo miền dữ liệu.
-3. Chọn metric và phép biến đổi tọa độ theo ý nghĩa bài toán.
-4. Dùng chiến lược cyclic nếu không muốn axis selection phụ thuộc thang đo.
+1. Standardize/normalize each dimension separately when the goal is to make scales comparable.
+2. Use relative spread `spread_j / scale_j` with `scale_j` defined by the data domain.
+3. Choose the metric and coordinate transformation according to problem semantics.
+4. Use cyclic selection if axis selection should not depend on scale.
 
-Lưu ý: chuẩn hóa tọa độ cũng làm thay đổi khoảng cách Euclid nếu dùng tọa độ đã chuẩn hóa cho nearest neighbor. Nếu chỉ muốn thay đổi trục chia, cần phân biệt phép chọn axis với metric dùng để đánh giá khoảng cách.
+Note: normalizing coordinates also changes Euclidean distance if the normalized coordinates are used for nearest-neighbor search. If you only want to change the split axis, distinguish the axis-selection heuristic from the metric used to evaluate distance.
 
-## 22. Outlier và phân bố lệch
+## 22. Outliers and Skewed Distributions
 
-Largest spread chỉ xét cực trị. Một điểm ngoại lai ở xa có thể khiến một chiều được chọn liên tục, dù phần lớn điểm nằm trong một vùng hẹp.
+Largest spread considers only extreme values. A single distant outlier can cause one dimension to be chosen repeatedly, even when most points lie in a narrow band.
 
-Largest variance xét toàn bộ độ lệch bình phương nên cũng nhạy với outlier, dù nó không chỉ phụ thuộc hai đầu mút.
+Largest variance considers all squared deviations, so it is also sensitive to outliers, though it does not depend solely on two endpoints.
 
-Các cách giảm ảnh hưởng:
+Ways to mitigate this:
 
-- Dùng percentile hoặc robust scale thay cho min/max khi chọn axis.
-- Chuẩn hóa dữ liệu theo miền có ý nghĩa.
-- Chọn cyclic hoặc chiến lược trộn giữa cyclic và largest spread.
-- Đo hiệu quả cắt tỉa trên các truy vấn thật.
+- Use percentiles or robust scale instead of min/max when choosing the axis.
+- Normalize data according to meaningful domains.
+- Choose cyclic or a hybrid strategy between cyclic and largest spread.
+- Measure pruning effectiveness on real queries.
 
-Không có lựa chọn trục chỉ dựa vào thống kê dữ liệu nào bảo đảm truy vấn nhanh cho mọi workload. Truy vấn vùng nhỏ, nearest neighbor và truy vấn hộp lớn có thể ưu tiên hình dạng phân hoạch khác nhau.
+No axis selection based solely on data statistics guarantees fast queries for every workload. Small range queries, nearest neighbor, and large box queries may favor different partition shapes.
 
-## 23. Bucket leaf và cập nhật động
+## 23. Bucket Leaves and Dynamic Updates
 
-Thay vì lưu một điểm ở mọi node, một cây k-d có thể dừng khi subtree chỉ còn tối đa B điểm và lưu chúng trong một bucket leaf. Điều này giảm số node, giảm overhead con trỏ và cho phép quét tuyến tính một bucket nhỏ.
+Instead of storing one point at every node, a k-d tree can stop splitting when a subtree has at most B points and store them in a bucket leaf. This reduces node count, lowers pointer overhead, and lets queries linearly scan a small bucket.
 
-Lựa chọn B là đánh đổi:
+Choosing B is a trade-off:
 
-- B nhỏ: nhiều node hơn, cắt tỉa chi tiết hơn.
-- B lớn: ít node hơn, nhưng mỗi leaf phải quét nhiều điểm hơn.
+- Small B: more nodes, finer pruning.
+- Large B: fewer nodes, but each leaf requires scanning more points.
 
-Cây k-d median-split thường được xây tĩnh. Chèn/xóa động có thể làm cây mất cân bằng hoặc khiến bounding box ngày càng lỏng. Các hệ thống có thể:
+Median-split k-d trees are usually built statically. Dynamic insertions/deletions can unbalance the tree or loosen bounding boxes. Systems can:
 
-- Chèn vào leaf rồi chia leaf khi vượt ngưỡng.
-- Theo dõi độ lệch và xây lại subtree.
-- Dùng cấu trúc động chuyên biệt hoặc chỉ mục khác nếu cập nhật liên tục.
+- Insert into a leaf and split the leaf when exceeding a threshold.
+- Track imbalance and rebuild subtrees.
+- Use specialized dynamic structures or a different index if updates are continuous.
 
-Việc xây lại định kỳ là một chiến lược phổ biến khi số lần cập nhật không quá lớn so với số truy vấn.
+Periodic rebuilding is a common strategy when updates are not overly frequent relative to queries.
 
-## 24. So sánh với các chỉ mục không gian khác
+## 24. Comparing with Other Spatial Indexes
 
-| Cấu trúc | Cách tổ chức | Điểm mạnh | Hạn chế |
+| Structure | Organization | Strengths | Limitations |
 |---|---|---|---|
-| Quét tuyến tính | Duyệt mọi điểm | Đơn giản, hiệu quả với tập nhỏ hoặc số chiều cao | Mỗi truy vấn O(n) |
-| Grid index | Chia không gian thành ô đều | Tốt cho dữ liệu phân bố và truy vấn phù hợp kích thước ô | Mật độ lệch gây bucket quá lớn/nhỏ |
-| K-d tree | Chia đệ quy theo từng trục tọa độ | Range query và nearest neighbor tốt trong không gian thấp chiều | Hiệu năng giảm khi số chiều cao hoặc phân bố khó |
-| R-tree | Nhóm đối tượng theo bounding rectangles | Phù hợp dữ liệu không gian có hình dạng/extent, ví dụ hình học và bản đồ | Overlap giữa các bounding box có thể làm truy vấn thăm nhiều nhánh |
-| Ball tree | Phân hoạch bằng các vùng hình cầu | Có thể phù hợp với một số metric và dữ liệu phân cụm | Xây dựng và cắt tỉa phụ thuộc metric, phân bố |
+| Linear scan | Iterate over all points | Simple, effective for small sets or high dimensions | O(n) per query |
+| Grid index | Divide space into uniform cells | Good for well-distributed data and queries matching cell size | Skewed density causes overly full/empty buckets |
+| K-d tree | Recursively split along coordinate axes | Good range and nearest-neighbor queries in low dimensions | Performance degrades at high dimensions or difficult distributions |
+| R-tree | Group objects by bounding rectangles | Suited to spatial data with shape/extent, e.g., geometry and maps | Overlap between bounding boxes can force visiting many branches |
+| Ball tree | Partition using spherical regions | Can fit certain metrics and clustered data | Construction and pruning depend on metric and distribution |
 
-Chọn chỉ mục theo dữ liệu và truy vấn, không chỉ theo tên cấu trúc. K-d tree thường là lựa chọn tự nhiên cho điểm trong không gian thấp chiều; R-tree thường phù hợp với đối tượng có bounding box như đường, vùng hoặc hình học bản đồ.
+Choose an index based on data and queries, not just structure name. A k-d tree is often a natural choice for points in low dimensions; an R-tree is often suited to objects with bounding boxes such as lines, regions, or map geometry.
 
-## 25. Những lỗi thường gặp
+## 25. Common Mistakes
 
-| Lỗi | Hậu quả | Cách đúng |
+| Mistake | Consequence | Correct Approach |
 |---|---|---|
-| Dùng cùng một trục ở mọi node | Cây không khai thác đủ các chiều | Dùng cyclic hoặc chiến lược thích ứng |
-| Chọn trục theo toàn bộ dữ liệu ở mọi node | Bỏ qua phân bố riêng của subtree | Tính spread/variance trên tập điểm hiện tại |
-| Nhầm median split với midpoint split | Đánh giá sai tính cân bằng | Median cân bằng số điểm; midpoint chia theo tọa độ |
-| Chỉ dùng điều kiện nghiêm ngặt khi có tọa độ trùng | Bỏ mất điểm nằm trên mặt phẳng | Tie-break và quy ước inclusive rõ ràng |
-| Cắt tỉa hộp khi chỉ chạm biên | Bỏ sót điểm nằm đúng biên truy vấn | Chỉ loại khi hai hộp thực sự rời nhau |
-| Chọn largest spread khi đơn vị khác nhau | Một chiều áp đảo do thang đo | Chuẩn hóa hoặc chọn tiêu chí phù hợp |
-| Tin largest variance miễn nhiễm outlier | Outlier vẫn có thể chi phối bình phương độ lệch | Dùng robust scale hoặc đo trên workload |
-| Chỉ kiểm tra chiều cao cây | Không biết bounding box có cắt tỉa tốt | Đo số node thăm và số điểm kết quả |
-| Khẳng định nearest neighbor luôn O(log n) | Đánh giá thấp worst-case | Ghi rõ expected/typical và worst-case O(n) |
-| Bỏ qua curse of dimensionality | Cây có thể chậm hơn quét tuyến tính | Benchmark theo số chiều và phân bố |
-| Không cập nhật bounding box sau thay đổi cây | Cắt tỉa sai, có thể bỏ sót kết quả | Recompute metadata khi rebuild/update |
-| Dùng khoảng cách sau chuẩn hóa ngoài ý muốn | Thay đổi ý nghĩa gần nhất | Tách axis heuristic khỏi metric nghiệp vụ |
+| Using the same axis at every node | Tree fails to exploit all dimensions | Use cyclic or an adaptive strategy |
+| Selecting the axis from the whole dataset at every node | Ignores the subtree's local distribution | Compute spread/variance on the current point subset |
+| Confusing median split with midpoint split | Misjudging balance | Median balances point count; midpoint splits by coordinate |
+| Using only strict inequalities with duplicate coordinates | Drops points lying on the plane | Clear tie-breaking and inclusive rules |
+| Pruning boxes when only touching boundaries | Misses points on query boundaries | Exclude only when two boxes are strictly disjoint |
+| Using largest spread with different units | One dimension dominates due to scale | Normalize or pick an appropriate criterion |
+| Believing largest variance is immune to outliers | Outliers can still dominate squared deviations | Use robust scale or measure on workload |
+| Checking only tree height | Does not show whether bounding boxes prune well | Measure visited nodes and returned points |
+| Claiming nearest neighbor is always O(log n) | Underestimates worst-case cost | Clearly state expected/typical vs. worst-case O(n) |
+| Ignoring the curse of dimensionality | Tree can be slower than linear scan | Benchmark across dimensions and distributions |
+| Not updating bounding boxes after tree changes | Wrong pruning, may miss results | Recompute metadata on rebuild/update |
+| Accidentally using normalized distances | Changes nearest-neighbor semantics | Separate axis heuristic from domain metric |
 
-## 26. Bài tập vận dụng
+## 26. Practice Exercises
 
-**Bài 1 — Trục cyclic.** Với không gian 3 chiều, node ở depth 5 chọn trục nào theo cyclic?
+**Exercise 1 — Cyclic Axis.** In 3D space, which axis does a node at depth 5 choose under cyclic selection?
 
-**Gợi ý:** 5 mod 3 = 2, tức chiều thứ ba nếu đánh số từ 0.
+**Hint:** 5 mod 3 = 2, i.e., the third dimension if zero-indexed.
 
-**Bài 2 — Largest spread.** Một subtree có spread theo ba chiều lần lượt là 4, 12, 7. Chọn trục nào?
+**Exercise 2 — Largest Spread.** A subtree has spreads of 4, 12, and 7 along three dimensions. Which axis is chosen?
 
-**Gợi ý:** Chiều thứ hai, có spread 12.
+**Hint:** The second dimension, with spread 12.
 
-**Bài 3 — Median.** Có 9 điểm trong subtree. Median split tạo hai subtree có bao nhiêu điểm nếu node giữ điểm median?
+**Exercise 3 — Median.** There are 9 points in a subtree. How many points does median split put in each subtree if the node holds the median point?
 
-**Gợi ý:** 4 điểm bên trái, 4 điểm bên phải.
+**Hint:** 4 points on the left, 4 points on the right.
 
-**Bài 4 — Midpoint.** Vì sao midpoint split có thể tạo cây lệch khi điểm tập trung về một phía?
+**Exercise 4 — Midpoint.** Why can midpoint split create an unbalanced tree when points cluster toward one side?
 
-**Gợi ý:** Mặt phẳng ở giữa miền tọa độ không bảo đảm hai phía chứa số điểm tương đương.
+**Hint:** The plane at the middle of the coordinate range does not guarantee equal point counts on both sides.
 
-**Bài 5 — Duplicate.** Nếu nhiều điểm có cùng tọa độ trên trục chia, làm sao phân phối chúng mà không mất điểm?
+**Exercise 5 — Duplicate.** If many points share the same coordinate on the split axis, how can they be distributed without losing points?
 
-**Gợi ý:** Tie-break bằng toàn bộ vector hoặc ID; query phải xét cả phía có thể chạm mặt phẳng.
+**Hint:** Break ties with the full vector or ID; queries must check any side that can touch the splitting plane.
 
-**Bài 6 — Range query.** Khi nào có thể bỏ qua toàn bộ subtree dựa trên bounding box?
+**Exercise 6 — Range Query.** When can an entire subtree be skipped based on its bounding box?
 
-**Gợi ý:** Khi tồn tại một chiều mà bbox của subtree nằm hoàn toàn ngoài khoảng truy vấn.
+**Hint:** When there exists a dimension where the subtree's bbox lies completely outside the query interval.
 
-**Bài 7 — Nearest neighbor.** Vì sao khoảng cách từ query tới bbox là cận dưới cho mọi điểm trong subtree?
+**Exercise 7 — Nearest Neighbor.** Why is the distance from the query to the bbox a lower bound for all points in the subtree?
 
-**Gợi ý:** Mọi điểm của subtree nằm trong bbox; khoảng cách tới tập điểm không thể nhỏ hơn khoảng cách tới hộp bao phủ.
+**Hint:** Every point in the subtree lies inside the bbox; distance to the point set cannot be less than distance to the enclosing box.
 
-**Bài 8 — Complexity.** Worst-case nearest neighbor của k-d tree là bao nhiêu?
+**Exercise 8 — Complexity.** What is the worst-case nearest-neighbor cost of a k-d tree?
 
-**Gợi ý:** O(n) khi phải thăm gần như mọi node.
+**Hint:** O(n) when nearly every node must be visited.
 
-**Bài 9 — Số chiều.** Vì sao k-d tree thường kém chọn lọc khi số chiều tăng?
+**Exercise 9 — Dimensionality.** Why does a k-d tree often become less selective as dimensionality increases?
 
-**Gợi ý:** Bounding box của nhiều subtree có thể giao vùng truy vấn hoặc có cận khoảng cách thấp.
+**Hint:** Bounding boxes of many subtrees can intersect the query region or have small distance lower bounds.
 
-**Bài 10 — Outlier.** Largest spread và largest variance có điểm yếu gì?
+**Exercise 10 — Outlier.** What weakness do largest spread and largest variance share?
 
-**Gợi ý:** Cả hai đều có thể bị điểm ngoại lai chi phối.
+**Hint:** Both can be dominated by outliers.
 
-**Bài 11 — Bounding box.** Nếu subtree thay đổi mà bbox không được cập nhật, truy vấn có thể sai theo cách nào?
+**Exercise 11 — Bounding Box.** If a subtree changes without updating its bbox, how can queries go wrong?
 
-**Gợi ý:** Bbox cũ có thể loại nhầm subtree chứa điểm mới hoặc không còn phản ánh vùng thực.
+**Hint:** A stale bbox may falsely prune a subtree containing new points or fail to reflect the actual region.
 
-**Bài 12 — Chọn cấu trúc.** Dữ liệu là các polygon và vùng địa lý có extent, chỉ mục nào thường đáng cân nhắc?
+**Exercise 12 — Choosing a Structure.** Data consists of polygons and geographic regions with extent; which index is usually worth considering?
 
-**Gợi ý:** R-tree vì nó quản lý các bounding rectangle của đối tượng.
+**Hint:** R-tree, because it manages bounding rectangles of objects.
 
-## 27. Checklist thiết kế cây k-d
+## 27. k-d Tree Design Checklist
 
-Trước khi xây cây, hãy xác định:
+Before building the tree, check:
 
-1. **Dimension:** dữ liệu có bao nhiêu chiều và tất cả điểm có cùng số chiều?
-2. **Axis strategy:** cyclic, largest spread hay largest variance phù hợp?
-3. **Subtree statistics:** thống kê trục được tính trên toàn tập hay từng subtree?
-4. **Split position:** dùng median hay midpoint?
-5. **Balance:** median có chia số điểm gần bằng nhau?
-6. **Duplicates:** tọa độ trùng và điểm trên mặt phẳng được xử lý ra sao?
-7. **Tie-break:** có thứ tự xác định khi tọa độ trục bằng nhau?
-8. **Bounding box:** mỗi node có bbox chính xác cho toàn subtree?
-9. **Range query:** điều kiện giao hộp có giữ lại trường hợp chạm biên?
-10. **Nearest neighbor:** cận dưới khoảng cách được tính theo metric nào?
-11. **Scale:** đơn vị các chiều có so sánh được khi chọn trục?
-12. **Outliers:** spread/variance có bị ngoại lai chi phối?
-13. **Dimension:** số chiều có đủ thấp để cắt tỉa hiệu quả?
-14. **Updates:** cây tĩnh, rebuild định kỳ hay hỗ trợ cập nhật động?
-15. **Benchmark:** đã đo số node thăm trên workload thực?
-16. **Alternative:** grid, R-tree, ball tree hay quét tuyến tính có phù hợp hơn?
+1. **Dimension:** how many dimensions does the data have, and do all points have the same dimensionality?
+2. **Axis strategy:** is cyclic, largest spread, or largest variance appropriate?
+3. **Subtree statistics:** are axis statistics computed over the whole dataset or per subtree?
+4. **Split position:** are you using median or midpoint?
+5. **Balance:** does median split divide point counts roughly equally?
+6. **Duplicates:** how are duplicate coordinates and points on the splitting plane handled?
+7. **Tie-break:** is there a deterministic order when axis coordinates are equal?
+8. **Bounding box:** does every node have an accurate bbox for its entire subtree?
+9. **Range query:** do box intersection checks preserve boundary-touching cases?
+10. **Nearest neighbor:** under which metric is the distance lower bound computed?
+11. **Scale:** are dimension units comparable when selecting the axis?
+12. **Outliers:** can spread/variance be dominated by outliers?
+13. **Dimension:** is dimensionality low enough for effective pruning?
+14. **Updates:** is the tree static, periodically rebuilt, or supporting dynamic updates?
+15. **Benchmark:** have you measured visited nodes on a real workload?
+16. **Alternative:** would a grid, R-tree, ball tree, or linear scan be more appropriate?
 
-## 28. Tổng kết
+## 28. Summary
 
-**Cây k-d tổ chức điểm nhiều chiều bằng cách chia không gian đệ quy theo một trục tọa độ tại mỗi node.** Median split chọn điểm trung vị trên trục đã chọn để giữ số điểm hai subtree gần cân bằng. Trục có thể luân phiên theo độ sâu, hoặc được chọn thích ứng theo largest spread hay largest variance. Mỗi chiến lược có ưu và nhược điểm riêng; không có lựa chọn tốt nhất cho mọi dữ liệu.
+**A k-d tree organizes multi-dimensional points by recursively partitioning space along one coordinate axis at each node.** Median split chooses the median point on the selected axis to keep point counts in both subtrees nearly balanced. Axes can cycle by depth or be chosen adaptively via largest spread or largest variance. Each strategy has strengths and weaknesses; none is best for every dataset.
 
-Các bất biến phân hoạch phải xử lý rõ tọa độ trùng và điểm nằm trên mặt phẳng chia. Lưu bounding box cho mỗi subtree là một cách tăng cường node, giúp cắt tỉa range query và nearest neighbor bằng cận hình học. Cây k-d cân bằng thường hữu ích cho truy vấn không gian thấp chiều, nhưng truy vấn vẫn có worst-case O(n) và hiệu năng có thể suy giảm khi số chiều tăng.
+Partitioning invariants must handle duplicate coordinates and points lying on the splitting plane explicitly. Storing a bounding box for each subtree is a form of node augmentation that helps prune range and nearest-neighbor queries with geometric bounds. Balanced k-d trees are often effective for low-dimensional spatial queries, yet queries still have an O(n) worst case and performance can degrade as dimensionality rises.
 
-Khi chọn trục, hãy xét phân bố tại từng subtree, thang đo và outlier; khi chọn cấu trúc, hãy xét loại đối tượng và workload. **Cân bằng theo số điểm, chất lượng phân hoạch không gian và khả năng cắt tỉa truy vấn là ba yếu tố liên quan nhưng không đồng nhất.**
+When choosing an axis, consider per-subtree distribution, scale, and outliers; when choosing a structure, consider object types and workload. **Point-count balance, spatial partition quality, and query pruning capability are three related but distinct factors.**

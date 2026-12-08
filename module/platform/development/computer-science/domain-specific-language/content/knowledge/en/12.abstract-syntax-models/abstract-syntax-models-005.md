@@ -1,16 +1,16 @@
-# Kế thừa mô hình
+# Model Inheritance
 
-Trong thiết kế mô hình trừu tượng, **kế thừa mô hình** (*model inheritance*) là cách xây dựng một mô hình mới dựa trên một mô hình đã có. Mô hình mới nhận lại những cấu trúc và quy tắc được định nghĩa ở mô hình cha, sau đó có thể bổ sung hoặc chuyên biệt hóa chúng để biểu diễn một trường hợp cụ thể hơn.
+In abstract model design, **model inheritance** is a way to build a new model based on an existing model. The new model receives the structures and rules defined in the parent model, and can then extend or specialize them to represent a more specific case.
 
-Kế thừa giúp tránh lặp lại các thành phần chung, thể hiện quan hệ tổng quát – chuyên biệt và tạo một hệ thống mô hình có thể mở rộng. Trong bối cảnh DSL (*Domain-Specific Language* – ngôn ngữ chuyên biệt theo miền), kế thừa có thể xuất hiện ở mô hình miền, metamodel, kiểu dữ liệu, khai báo tài nguyên hoặc các cấu trúc mà DSL cho phép mở rộng.
+Inheritance helps avoid duplicating common elements, expresses generalization–specialization relationships, and creates an extensible modeling system. In the context of a DSL (*Domain-Specific Language*), inheritance can appear in domain models, metamodels, data types, resource declarations, or constructs that the DSL allows users to extend.
 
-Ví dụ, một mô hình `Vehicle` có thể mô tả những đặc điểm chung của phương tiện như mã định danh, nhãn hiệu và năm sản xuất. Mô hình `Car` kế thừa `Vehicle`, nhận các đặc điểm chung đó rồi bổ sung số cửa và loại nhiên liệu. Mô hình `ElectricCar` có thể tiếp tục chuyên biệt hóa `Car` bằng dung lượng pin và phạm vi di chuyển.
+For example, a `Vehicle` model can describe general vehicle traits such as identifier, brand, and manufacturing year. A `Car` model inherits from `Vehicle`, receiving those shared characteristics and adding door count and fuel type. An `ElectricCar` model can further specialize `Car` with battery capacity and driving range.
 
-## 1. Mô hình cha và mô hình con
+## 1. Parent Models and Child Models
 
-Trong quan hệ kế thừa, mô hình cung cấp cấu trúc chung được gọi là **mô hình cha** (*parent*, *base* hoặc *supermodel*). Mô hình nhận lại cấu trúc đó được gọi là **mô hình con** (*child*, *derived* hoặc *submodel*).
+In an inheritance relationship, the model providing the shared structure is called the **parent model** (*base* or *supermodel*). The model receiving that structure is called the **child model** (*derived* or *submodel*).
 
-Quan hệ thường được diễn đạt là “mô hình con là một dạng của mô hình cha” (*is-a*). Ví dụ:
+The relationship is usually expressed as "the child model is a kind of the parent model" (*is-a*). For example:
 
 ```text
 Vehicle
@@ -19,18 +19,18 @@ Vehicle
    └── Motorcycle
 ```
 
-- `Vehicle` mô tả khái niệm phương tiện nói chung.
-- `Car` là một loại `Vehicle`.
-- `ElectricCar` là một loại `Car`.
-- `Motorcycle` cũng là một loại `Vehicle`, nhưng không phải là `Car`.
+- `Vehicle` describes the concept of a vehicle in general.
+- `Car` is a kind of `Vehicle`.
+- `ElectricCar` is a kind of `Car`.
+- `Motorcycle` is also a kind of `Vehicle`, but it is not a `Car`.
 
-Nếu `Vehicle` định nghĩa thuộc tính `manufacturer`, các mô hình con có thể sử dụng thuộc tính đó mà không cần khai báo lại. Mỗi mô hình con chỉ bổ sung những đặc điểm riêng của nó.
+If `Vehicle` defines a `manufacturer` attribute, child models can use that attribute without redeclaring it. Each child model only adds its own specific characteristics.
 
-### 1.1. Kế thừa là quan hệ giữa các định nghĩa
+### 1.1. Inheritance Is a Relationship Between Definitions
 
-Kế thừa thường được xác định giữa các kiểu hoặc định nghĩa mô hình, không có nghĩa một đối tượng cụ thể được sao chép thành một đối tượng khác. Một đối tượng `ElectricCar` có thể được xem như một `Car` hoặc `Vehicle` theo quan hệ kiểu, trong khi nó vẫn là cùng một đối tượng.
+Inheritance is usually defined between types or model definitions; it does not mean a concrete object is copied into another object. An `ElectricCar` object can be treated as a `Car` or a `Vehicle` according to type relationships while remaining the exact same object.
 
-Ví dụ:
+Example:
 
 ```text
 vehicle = ElectricCar(
@@ -40,28 +40,28 @@ vehicle = ElectricCar(
 )
 ```
 
-Đối tượng trên có các đặc điểm được khai báo trong `Vehicle`, `Car` và `ElectricCar`. Nó không phải là ba đối tượng riêng biệt chỉ vì mô hình có ba cấp kế thừa.
+The object above has characteristics declared in `Vehicle`, `Car`, and `ElectricCar`. It is not three separate objects simply because the model has three inheritance levels.
 
-### 1.2. Kế thừa và chuyên biệt hóa
+### 1.2. Inheritance and Specialization
 
-Mô hình con thường chuyên biệt hóa mô hình cha bằng một hoặc nhiều cách:
+A child model typically specializes a parent model in one or more ways:
 
-- Bổ sung thuộc tính hoặc quan hệ mới.
-- Bổ sung ràng buộc chặt hơn phù hợp với trường hợp cụ thể.
-- Cung cấp cách triển khai hoặc hành vi cụ thể cho một thao tác đã được khai báo ở mô hình cha.
-- Thu hẹp tập giá trị hợp lệ nếu điều đó vẫn giữ được tính thay thế theo hợp đồng của mô hình cha.
+- Adding new attributes or relationships.
+- Adding stricter constraints tailored to the specific case.
+- Providing a concrete implementation or behavior for an operation declared in the parent model.
+- Narrowing the set of valid values if doing so preserves substitutability under the parent model's contract.
 
-Mục tiêu là biểu diễn phần khác biệt mà không phải lặp lại toàn bộ cấu trúc chung.
+The goal is to express what differs without repeating the entire shared structure.
 
-## 2. Thành phần nào có thể được kế thừa?
+## 2. What Can Be Inherited?
 
-Kế thừa không chỉ giới hạn ở thuộc tính. Một hệ thống mô hình có thể quy định nhiều loại thành phần được truyền từ mô hình cha sang mô hình con.
+Inheritance is not limited to attributes. A modeling system may specify multiple kinds of elements passed from a parent model to a child model.
 
-### 2.1. Thuộc tính
+### 2.1. Attributes
 
-Mô hình con nhận các thuộc tính đã được khai báo ở mô hình cha, cùng kiểu dữ liệu và các metadata liên quan.
+A child model receives attributes declared in the parent model, along with their data types and associated metadata.
 
-Ví dụ:
+Example:
 
 ```text
 abstract model Person {
@@ -76,13 +76,13 @@ model Employee extends Person {
 }
 ```
 
-`Employee` có `id`, `fullName`, `birthDate` cùng hai thuộc tính riêng `employeeCode` và `startDate`.
+`Employee` has `id`, `fullName`, and `birthDate` in addition to its own two attributes `employeeCode` and `startDate`.
 
-### 2.2. Quan hệ và liên kết
+### 2.2. Relationships and Associations
 
-Mô hình cha có thể khai báo quan hệ với các mô hình khác. Nếu quy tắc DSL cho phép, mô hình con kế thừa quan hệ đó.
+A parent model can declare relationships with other models. If DSL rules permit, the child model inherits those relationships.
 
-Ví dụ:
+Example:
 
 ```text
 model Person {
@@ -94,13 +94,13 @@ model Employee extends Person {
 }
 ```
 
-`Employee` có quan hệ `address` được nhận từ `Person`, đồng thời có quan hệ riêng với `Department`.
+`Employee` has the `address` relationship inherited from `Person`, while also having its own relationship with `Department`.
 
-Khi kế thừa quan hệ, cần làm rõ bội số, chiều điều hướng, quyền sở hữu, vòng đời và các ràng buộc liên quan. Không nên chỉ sao chép tên thuộc tính mà bỏ qua ngữ nghĩa của liên kết.
+When inheriting relationships, clarify multiplicity, navigability, ownership, lifecycle, and related constraints. Do not merely copy attribute names while ignoring link semantics.
 
-### 2.3. Ràng buộc và bất biến
+### 2.3. Constraints and Invariants
 
-Mô hình cha có thể quy định những điều kiện mọi mô hình con phải tuân theo. Ví dụ, một `Person` luôn cần mã định danh và tên hợp lệ. Mô hình `Employee` phải giữ các điều kiện đó, ngoài các quy tắc riêng như ngày bắt đầu làm việc không được trước ngày sinh.
+A parent model can specify conditions that all child models must obey. For example, a `Person` always needs a valid identifier and name. The `Employee` model must preserve those conditions, in addition to its own rules such as employment start date not preceding birth date.
 
 ```text
 abstract model Person {
@@ -119,15 +119,15 @@ model Employee extends Person {
 }
 ```
 
-Cú pháp trên là ví dụ minh họa. Một DSL cụ thể có thể dùng annotation, biểu thức ràng buộc, ngôn ngữ quy tắc hoặc validator riêng.
+The syntax above is illustrative. A specific DSL may use annotations, constraint expressions, a rule language, or a custom validator.
 
-Thông thường, ràng buộc bắt buộc của mô hình cha tiếp tục áp dụng cho mô hình con. Nếu mô hình con có thể vô hiệu hóa tùy ý một bất biến quan trọng của mô hình cha, ý nghĩa của quan hệ kế thừa sẽ trở nên không đáng tin cậy.
+Typically, mandatory constraints of the parent model continue to apply to child models. If a child model could arbitrarily disable an important invariant of the parent model, the meaning of the inheritance relationship would become unreliable.
 
-### 2.4. Hành vi và thao tác
+### 2.4. Behavior and Operations
 
-Nếu mô hình có khai báo hành vi hoặc thao tác, mô hình con có thể nhận các thao tác đó. Nó có thể dùng cách triển khai được kế thừa hoặc cung cấp cách triển khai chuyên biệt nếu DSL hỗ trợ ghi đè.
+If a model declares behaviors or operations, a child model can inherit those operations. It can use the inherited implementation or provide a specialized implementation if the DSL supports overriding.
 
-Ví dụ theo phong cách hướng đối tượng:
+Object-oriented style example:
 
 ```java
 abstract class Vehicle {
@@ -150,23 +150,23 @@ class ElectricCar extends Vehicle {
 }
 ```
 
-`Vehicle` xác định hợp đồng rằng một phương tiện có thể cung cấp phạm vi di chuyển. `ElectricCar` triển khai thao tác đó dựa trên dung lượng pin và hiệu suất. Đây là ví dụ trong Java để minh họa khái niệm; một DSL mô hình có thể biểu diễn thao tác theo cách khai báo khác.
+`Vehicle` defines a contract that a vehicle can provide its driving range. `ElectricCar` implements that operation based on battery capacity and efficiency. This is a Java example to illustrate the concept; a modeling DSL may express operations declaratively in another way.
 
-### 2.5. Metadata và cấu hình
+### 2.5. Metadata and Configuration
 
-Mô hình cha có thể cung cấp nhãn, mô tả, quyền truy cập, quy tắc lưu trữ hoặc metadata cho công cụ sinh mã. Cần quy định rõ metadata nào được kế thừa, metadata nào được thay thế và metadata nào được kết hợp.
+A parent model can provide labels, descriptions, access permissions, persistence rules, or metadata for code generators. It is necessary to specify clearly which metadata is inherited, which is replaced, and which is merged.
 
-Ví dụ, một mô hình cơ sở có thể khai báo `auditable = true`. Mô hình con có thể nhận cấu hình đó, nhưng không nên tự động thay đổi nó nếu hệ thống yêu cầu mọi đối tượng thuộc miền phải có nhật ký kiểm toán.
+For example, a base model might declare `auditable = true`. A child model can inherit that setting, though it should not automatically disable it if the system requires all domain objects to have audit logs.
 
-## 3. Mô hình trừu tượng và mô hình cụ thể
+## 3. Abstract Models and Concrete Models
 
-Một mô hình cha thường biểu diễn khái niệm tổng quát. Nó có thể không đủ thông tin để tạo một đối tượng hoàn chỉnh và chỉ đóng vai trò nền tảng cho các mô hình con.
+A parent model often represents a general concept. It may lack sufficient detail to construct a complete object and serve solely as a foundation for child models.
 
-**Mô hình trừu tượng** (*abstract model*) không được khởi tạo trực tiếp nếu DSL quy định như vậy. Nó định nghĩa thuộc tính, quan hệ, ràng buộc hoặc hành vi chung.
+An **abstract model** cannot be instantiated directly if the DSL so specifies. It defines shared attributes, relationships, constraints, or behaviors.
 
-**Mô hình cụ thể** (*concrete model*) có thể được sử dụng để tạo đối tượng hoặc sinh cấu hình thực thi.
+A **concrete model** can be used to create objects or generate executable configurations.
 
-Ví dụ:
+Example:
 
 ```text
 abstract model PaymentMethod {
@@ -186,20 +186,20 @@ model CardPayment extends PaymentMethod {
 }
 ```
 
-`PaymentMethod` xác định phần chung của phương thức thanh toán. `BankTransfer` và `CardPayment` mô tả các trường hợp cụ thể với dữ liệu riêng.
+`PaymentMethod` defines the shared parts of a payment method. `BankTransfer` and `CardPayment` describe concrete cases with their own data.
 
-### 3.1. Vì sao dùng mô hình trừu tượng?
+### 3.1. Why Use Abstract Models?
 
-- Tránh tạo đối tượng ở mức quá tổng quát, thiếu dữ liệu hoặc hành vi cần thiết.
-- Gom các thuộc tính và ràng buộc chung vào một nơi.
-- Cho phép các mô hình con được xử lý thông qua một kiểu chung.
-- Thể hiện rõ phần nào là hợp đồng chung và phần nào phải do mô hình con cung cấp.
+- Avoid creating objects at an overly general level that lack required data or behavior.
+- Gather shared attributes and constraints in one place.
+- Allow child models to be processed through a common type.
+- Make clear which parts belong to the shared contract and which must be supplied by child models.
 
-### 3.2. Phương thức hoặc thuộc tính trừu tượng
+### 3.2. Abstract Methods or Attributes
 
-Một mô hình trừu tượng có thể khai báo thành phần chưa có giá trị hoặc cách triển khai hoàn chỉnh. Mô hình con phải cung cấp phần còn thiếu trước khi trở thành mô hình cụ thể.
+An abstract model can declare members that do not yet have values or complete implementations. The child model must supply the missing parts before becoming a concrete model.
 
-Ví dụ:
+Example:
 
 ```text
 abstract model Document {
@@ -212,13 +212,13 @@ model PdfDocument extends Document {
 }
 ```
 
-Nếu `PdfDocument` không triển khai `render`, nó chỉ có thể tiếp tục là mô hình trừu tượng nếu DSL cho phép. Nếu nó được khai báo là cụ thể, validator cần báo lỗi thiếu thành phần bắt buộc.
+If `PdfDocument` does not implement `render`, it can only remain an abstract model if the DSL allows it. If it is declared concrete, the validator must report an error for the missing required member.
 
-## 4. Kế thừa đơn và kế thừa nhiều
+## 4. Single Inheritance and Multiple Inheritance
 
-### 4.1. Kế thừa đơn
+### 4.1. Single Inheritance
 
-Kế thừa đơn (*single inheritance*) cho phép mỗi mô hình có tối đa một mô hình cha trực tiếp.
+Single inheritance allows each model to have at most one direct parent model.
 
 ```text
 Vehicle
@@ -226,18 +226,18 @@ Vehicle
         └── ElectricCar
 ```
 
-Ưu điểm:
+Advantages:
 
-- Cấu trúc quan hệ đơn giản.
-- Thứ tự tra cứu thuộc tính và hành vi dễ xác định.
-- Ít xảy ra xung đột giữa các mô hình cha.
-- Công cụ kiểm tra và hiển thị cây mô hình dễ triển khai hơn.
+- Simple relationship structure.
+- Easy-to-determine lookup order for attributes and behaviors.
+- Fewer conflicts between parent models.
+- Checking tools and model hierarchy views are easier to implement.
 
-Hạn chế là một mô hình có thể cần tái sử dụng đặc điểm từ nhiều khái niệm độc lập. Ví dụ, `AmphibiousVehicle` vừa có đặc điểm của phương tiện đường bộ vừa có đặc điểm của phương tiện đường thủy. Kế thừa đơn có thể buộc người thiết kế tạo thêm các lớp trung gian hoặc chuyển một số quan hệ sang composition.
+A limitation is that a model may need to reuse traits from multiple independent concepts. For example, `AmphibiousVehicle` has characteristics of both land vehicles and water vehicles. Single inheritance may force designers to introduce intermediate classes or shift some relationships to composition.
 
-### 4.2. Kế thừa nhiều
+### 4.2. Multiple Inheritance
 
-Kế thừa nhiều (*multiple inheritance*) cho phép một mô hình có nhiều mô hình cha trực tiếp.
+Multiple inheritance allows a model to have multiple direct parent models.
 
 ```text
 LandVehicle      WaterVehicle
@@ -245,9 +245,9 @@ LandVehicle      WaterVehicle
         AmphibiousVehicle
 ```
 
-`AmphibiousVehicle` có thể nhận các đặc điểm chung từ cả `LandVehicle` và `WaterVehicle`.
+`AmphibiousVehicle` can receive shared characteristics from both `LandVehicle` and `WaterVehicle`.
 
-Ví dụ DSL giả định:
+Hypothetical DSL example:
 
 ```text
 model AmphibiousVehicle
@@ -256,21 +256,21 @@ model AmphibiousVehicle
 }
 ```
 
-Kế thừa nhiều có thể tăng khả năng tái sử dụng, nhưng tạo ra những câu hỏi cần giải quyết:
+Multiple inheritance can increase reuse, but raises questions that must be resolved:
 
-- Hai mô hình cha có cùng tên thuộc tính hay thao tác không?
-- Nếu cùng tên nhưng khác kiểu, mô hình con phải làm gì?
-- Nếu cả hai mô hình cha cùng định nghĩa một hành vi, cách triển khai nào được chọn?
-- Một mô hình cha chung có bị kế thừa qua nhiều nhánh hay không?
-- Thứ tự tra cứu và quy tắc ghi đè được xác định như thế nào?
+- Do two parent models have attributes or operations with the same name?
+- If they have the same name but different types, what should the child model do?
+- If both parent models define a behavior, which implementation is chosen?
+- Can a shared ancestor model be inherited along multiple branches?
+- How are lookup order and overriding rules determined?
 
-Nếu DSL hỗ trợ kế thừa nhiều, những quy tắc này phải được đặc tả rõ ràng. Nếu không có nhu cầu thực tế, kế thừa đơn thường dễ hiểu và dễ bảo trì hơn.
+If a DSL supports multiple inheritance, these rules must be explicitly specified. Without a practical need, single inheritance is usually easier to understand and maintain.
 
-## 5. Đồ thị kế thừa và thứ tự xử lý
+## 5. Inheritance Graphs and Processing Order
 
-Các quan hệ kế thừa tạo thành một đồ thị có hướng. Một cạnh `A -> B` có thể được hiểu là `B` kế thừa `A`.
+Inheritance relationships form a directed graph. An edge `A -> B` can be interpreted as `B` inheriting from `A`.
 
-Ví dụ:
+Example:
 
 ```text
            Entity
@@ -280,13 +280,13 @@ Ví dụ:
          Customer
 ```
 
-Nếu `Customer` kế thừa cả `Person` và `Organization`, mô hình có thể gặp xung đột nếu hai nhánh định nghĩa cùng một thành phần. Đồ thị cũng cần được kiểm tra để tránh chu trình.
+If `Customer` inherits from both `Person` and `Organization`, the model may encounter conflicts if both branches define the same member. The graph must also be checked to avoid cycles.
 
-### 5.1. Không cho phép chu trình kế thừa
+### 5.1. Disallowing Inheritance Cycles
 
-Một mô hình không thể kế thừa chính nó, trực tiếp hoặc gián tiếp.
+A model cannot inherit from itself, directly or indirectly.
 
-Ví dụ không hợp lệ:
+Invalid example:
 
 ```text
 ModelA extends ModelB
@@ -294,33 +294,33 @@ ModelB extends ModelC
 ModelC extends ModelA
 ```
 
-Quan hệ này tạo chu trình, khiến việc xác định mô hình cha, thành phần được kế thừa và thứ tự phân giải trở nên vô hạn hoặc không xác định.
+This relationship creates a cycle, making it infinite or undefined to determine the parent model, inherited members, and resolution order.
 
-Khi nạp mô hình, công cụ nên phát hiện chu trình bằng thuật toán duyệt đồ thị hoặc sắp xếp topo. Nếu phát hiện, diagnostic cần chỉ ra chuỗi mô hình tham gia chu trình.
+When loading models, tools should detect cycles using graph traversal or topological sorting. If detected, diagnostics should identify the chain of models involved in the cycle.
 
-### 5.2. Thứ tự xử lý mô hình cha trước mô hình con
+### 5.2. Processing Parent Models Before Child Models
 
-Để xây dựng mô hình con, công cụ thường cần xử lý các mô hình cha trước. Một thứ tự topo có thể bảo đảm rằng mọi mô hình cha đã được phân tích và kiểm tra trước khi tổng hợp thành phần kế thừa vào mô hình con.
+To construct a child model, tools usually need to process parent models first. A topological order ensures that every parent model has been analyzed and validated before merging inherited members into the child model.
 
-Ví dụ:
+Example:
 
 ```text
 BaseModel -> SharedModel -> ConcreteModel
 ```
 
-Công cụ có thể:
+Tools can:
 
-1. Phân tích `BaseModel`.
-2. Kiểm tra và hoàn thiện `SharedModel` dựa trên `BaseModel`.
-3. Hoàn thiện `ConcreteModel` dựa trên `SharedModel`.
+1. Analyze `BaseModel`.
+2. Validate and complete `SharedModel` based on `BaseModel`.
+3. Complete `ConcreteModel` based on `SharedModel`.
 
-Với kế thừa nhiều, thứ tự topo cần bảo đảm tất cả cha trực tiếp và gián tiếp được xử lý trước mô hình con.
+With multiple inheritance, topological order must ensure all direct and indirect parents are processed before the child model.
 
-## 6. Quy tắc ghi đè (overriding)
+## 6. Overriding Rules
 
-Mô hình con đôi khi cần cung cấp phiên bản chuyên biệt của một thành phần được kế thừa. Việc thay thế định nghĩa ở mô hình cha được gọi là **ghi đè** (*overriding*).
+A child model sometimes needs to provide a specialized version of an inherited member. Replacing a definition from a parent model is called **overriding**.
 
-Ví dụ:
+Example:
 
 ```text
 abstract model Report {
@@ -336,19 +336,19 @@ model JsonReport extends Report {
 }
 ```
 
-Mỗi mô hình con cung cấp cách định dạng riêng trong khi vẫn tuân theo hợp đồng `format()` của `Report`.
+Each child model provides its own formatting while conforming to the `format()` contract of `Report`.
 
-### 6.1. Ghi đè thao tác
+### 6.1. Overriding Operations
 
-Nếu mô hình cha khai báo thao tác có thể ghi đè, mô hình con cần giữ đúng chữ ký và hợp đồng theo quy tắc của DSL. Một số hệ thống yêu cầu kiểu trả về giống hệt; một số cho phép kiểu trả về chuyên biệt hơn (*covariant return type*).
+If a parent model declares an overridable operation, the child model must preserve the signature and contract according to DSL rules. Some systems require an identical return type; some allow a more specialized return type (*covariant return type*).
 
-Không nên cho phép mô hình con thay đổi tùy ý số lượng tham số, kiểu tham số hoặc ý nghĩa của thao tác nếu điều đó làm các nơi sử dụng kiểu cha không còn hoạt động.
+Child models should not be allowed to arbitrarily change parameter counts, parameter types, or operation meaning if doing so breaks callers using the parent type.
 
-### 6.2. Ghi đè thuộc tính
+### 6.2. Overriding Attributes
 
-Ghi đè thuộc tính phức tạp hơn ghi đè hành vi vì thuộc tính có thể ảnh hưởng đến lưu trữ, kiểu dữ liệu, schema, ràng buộc và công cụ sinh mã.
+Overriding attributes is more complex than overriding behavior because attributes can affect storage, data types, schemas, constraints, and code generators.
 
-Ví dụ, mô hình cha khai báo:
+For example, the parent model declares:
 
 ```text
 abstract model Account {
@@ -356,21 +356,21 @@ abstract model Account {
 }
 ```
 
-Mô hình con không nên tùy tiện đổi `balance` thành `String` hoặc đổi ý nghĩa từ số dư hiện tại thành hạn mức tín dụng. Nếu cần chuyên biệt hóa, DSL phải định nghĩa rõ kiểu tương thích và cách kết hợp ràng buộc.
+A child model should not arbitrarily change `balance` to `String` or change its meaning from current balance to credit limit. If specialization is needed, the DSL must clearly define compatible types and how constraints combine.
 
-Nhiều DSL chọn không cho ghi đè thuộc tính đã khai báo; mô hình con chỉ được bổ sung thuộc tính mới. Đây là cách đơn giản để tránh thay đổi schema khó dự đoán.
+Many DSLs choose not to allow overriding already declared attributes; child models may only add new attributes. This is a simple way to avoid unpredictable schema changes.
 
-### 6.3. Phân biệt ghi đè và che khuất tên
+### 6.3. Distinguishing Overriding and Shadowing
 
-**Ghi đè** thường thay thế hành vi được kế thừa theo một hợp đồng xác định. **Che khuất tên** (*shadowing*) xảy ra khi một khai báo mới cùng tên làm cho khai báo cũ không còn được tra cứu ở một phạm vi.
+**Overriding** usually replaces inherited behavior under a defined contract. **Shadowing** occurs when a new declaration with the same name makes the old declaration unreachable in a scope.
 
-Hai khái niệm có thể trông giống nhau nhưng ý nghĩa khác nhau. DSL nên quy định rõ khai báo cùng tên ở mô hình con là override hợp lệ, shadowing hay lỗi trùng định nghĩa.
+The two concepts may look alike, yet their meanings differ. A DSL should clearly specify whether a same-named declaration in a child model is a valid override, shadowing, or a duplicate-definition error.
 
-## 7. Xung đột trong kế thừa nhiều
+## 7. Conflicts in Multiple Inheritance
 
-Khi nhiều mô hình cha cung cấp cùng một tên thành phần, mô hình con có thể gặp xung đột.
+When multiple parent models supply the same member name, the child model may encounter a conflict.
 
-Ví dụ:
+Example:
 
 ```text
 model Camera {
@@ -385,21 +385,21 @@ model SmartDevice extends Camera, Display {
 }
 ```
 
-`SmartDevice` nhận hai định nghĩa `resolution` có kiểu khác nhau. Công cụ không nên tự chọn một kiểu mà không có quy tắc rõ.
+`SmartDevice` receives two `resolution` definitions with different types. Tools should not silently pick one type without explicit rules.
 
-Các chiến lược có thể dùng:
+Possible strategies:
 
-- **Từ chối xung đột:** báo lỗi và yêu cầu mô hình con giải quyết.
-- **Yêu cầu khai báo lại:** mô hình con cung cấp định nghĩa thống nhất nếu DSL cho phép.
-- **Quy tắc ưu tiên cha:** chọn định nghĩa theo thứ tự cha đã khai báo. Cách này dễ gây bất ngờ nếu không được tài liệu hóa rõ.
-- **Namespace:** giữ các thành phần trong phạm vi riêng và yêu cầu tham chiếu có tên đầy đủ.
-- **Hợp nhất có điều kiện:** chỉ hợp nhất khi kiểu và hợp đồng tương thích theo quy tắc được xác định.
+- **Reject conflicts:** report an error and require the child model to resolve it.
+- **Require redeclaration:** the child model provides a unified definition if the DSL allows it.
+- **Parent priority rule:** select the definition based on the order in which parents are declared. This easily surprises users if not clearly documented.
+- **Namespacing:** keep members in separate scopes and require qualified references.
+- **Conditional merging:** merge only when types and contracts are compatible under defined rules.
 
-Với DSL hướng đến khả năng dự đoán, từ chối xung đột không rõ ràng thường là lựa chọn an toàn.
+For DSLs aiming for predictability, rejecting ambiguous conflicts is usually the safest choice.
 
-### 7.1. Vấn đề kim cương (diamond problem)
+### 7.1. The Diamond Problem
 
-Vấn đề kim cương xảy ra khi hai mô hình cha cùng kế thừa một mô hình gốc, rồi một mô hình con kế thừa cả hai nhánh.
+The diamond problem occurs when two parent models inherit from the same root model, and a child model then inherits from both branches.
 
 ```text
           Base
@@ -409,21 +409,21 @@ Vấn đề kim cương xảy ra khi hai mô hình cha cùng kế thừa một m
          Child
 ```
 
-Nếu `Base` định nghĩa thuộc tính hoặc hành vi `id`, `Child` nhận `id` một lần hay hai lần? Nếu `Left` và `Right` ghi đè khác nhau, phiên bản nào có hiệu lực?
+If `Base` defines an attribute or behavior `id`, does `Child` receive `id` once or twice? If `Left` and `Right` override it differently, which version takes effect?
 
-Các ngôn ngữ và hệ mô hình giải quyết vấn đề này theo nhiều cách: hợp nhất mô hình gốc, quy tắc tuyến tính hóa thứ tự tra cứu, yêu cầu override tường minh hoặc từ chối cấu trúc gây xung đột. Không nên giả định mọi hệ thống đều dùng cùng một chiến lược.
+Languages and modeling systems solve this in different ways: merging the root model, linearizing lookup order, requiring explicit overrides, or rejecting conflicting structures. Do not assume every system uses the same strategy.
 
-### 7.2. Tuyến tính hóa thứ tự tra cứu
+### 7.2. Linearizing Lookup Order
 
-Một số hệ thống tạo một thứ tự tuyến tính từ đồ thị kế thừa để xác định nơi tra cứu thuộc tính và hành vi. Thứ tự này cần nhất quán với quan hệ cha – con và quy tắc của ngôn ngữ.
+Some systems construct a linear order from the inheritance graph to determine where attributes and behaviors are looked up. This order must remain consistent with parent–child relationships and language rules.
 
-Nếu DSL dùng thứ tự khai báo cha để giải quyết xung đột, thay đổi thứ tự `extends A, B` thành `extends B, A` có thể làm thay đổi hành vi. Đây là rủi ro cần được nêu rõ trong đặc tả và kiểm thử.
+If a DSL uses parent declaration order to resolve conflicts, changing `extends A, B` to `extends B, A` can alter behavior. This is a risk that must be clearly stated in specifications and tested.
 
-## 8. Kế thừa ràng buộc và bất biến
+## 8. Inheriting Constraints and Invariants
 
-Ràng buộc là một phần quan trọng của mô hình trừu tượng. Nếu mô hình cha xác định một điều kiện mà mọi đối tượng thuộc kiểu đó phải thỏa mãn, mô hình con thông thường phải tiếp tục bảo đảm điều kiện đó.
+Constraints are an important part of an abstract model. If a parent model specifies a condition that every object of that type must satisfy, child models must normally continue to guarantee that condition.
 
-Ví dụ:
+Example:
 
 ```text
 abstract model Vehicle {
@@ -441,40 +441,40 @@ model ElectricVehicle extends Vehicle {
 }
 ```
 
-Một `ElectricVehicle` phải thỏa cả `positiveWeight` lẫn `positiveBattery`.
+An `ElectricVehicle` must satisfy both `positiveWeight` and `positiveBattery`.
 
-### 8.1. Kết hợp ràng buộc
+### 8.1. Combining Constraints
 
-Một quy tắc thường gặp là các bất biến của mô hình cha và mô hình con cùng được áp dụng. Nếu cha có điều kiện `P` và con thêm điều kiện `Q`, đối tượng con cần thỏa:
+A common rule is that invariants of both parent and child models apply together. If the parent has condition `P` and the child adds condition `Q`, a child object must satisfy:
 
 \[
 P \land Q
 \]
 
-Điều này làm miền hợp lệ của mô hình con hẹp hơn hoặc bằng miền hợp lệ của mô hình cha.
+This makes the valid domain of the child model narrower than or equal to that of the parent model.
 
-### 8.2. Tiền điều kiện và hậu điều kiện
+### 8.2. Preconditions and Postconditions
 
-Với thao tác có thể ghi đè, cần xem xét hợp đồng:
+For overridable operations, the contract must be examined:
 
-- **Tiền điều kiện** (*precondition*): điều kiện cần đúng trước khi gọi.
-- **Hậu điều kiện** (*postcondition*): điều kiện được bảo đảm sau khi gọi thành công.
+- **Precondition:** condition that must hold before calling.
+- **Postcondition:** condition guaranteed after the call succeeds.
 
-Theo nguyên tắc thay thế kiểu, mô hình con không nên yêu cầu tiền điều kiện mạnh hơn khiến lời gọi hợp lệ với kiểu cha lại thất bại ở kiểu con. Mô hình con cũng không nên làm yếu hậu điều kiện mà kiểu cha cam kết.
+By type substitutability principles, a child model should not require a stronger precondition that causes a call valid on the parent type to fail on the child type. Nor should a child model weaken a postcondition promised by the parent type.
 
-Ví dụ, nếu `PaymentMethod.pay(amount)` cho phép mọi khoản tiền không âm, mô hình `CardPayment` không nên bất ngờ yêu cầu khoản tiền phải lớn hơn 1.000.000 nếu nơi gọi chỉ biết nó là `PaymentMethod`, trừ khi hợp đồng chung đã quy định giới hạn đó.
+For example, if `PaymentMethod.pay(amount)` allows any non-negative amount, `CardPayment` should not unexpectedly require the amount to be over 1,000,000 when the caller only knows it as `PaymentMethod`, unless the shared contract already specified that bound.
 
-### 8.3. Ràng buộc kiểu và miền giá trị
+### 8.3. Type and Value-Domain Constraints
 
-Khi mô hình con chuyên biệt hóa kiểu thuộc tính, cần xác định việc thu hẹp miền giá trị có làm vi phạm khả năng thay thế hay không. Ví dụ, nếu kiểu cha cho phép mọi số nguyên dương, kiểu con chỉ cho phép số nguyên từ 1 đến 10 có thể làm một số thao tác hợp lệ theo kiểu cha trở nên không hợp lệ ở kiểu con.
+When a child model specializes an attribute's type, determine whether narrowing the value domain violates substitutability. For example, if the parent type allows all positive integers, a child type allowing only integers from 1 to 10 may cause operations valid on the parent type to become invalid on the child.
 
-Với mô hình dữ liệu, thu hẹp ràng buộc đôi khi là chủ ý nghiệp vụ. Nhưng nếu mô hình con được dùng ở nơi mong đợi mô hình cha, hệ thống cần bảo đảm hợp đồng vẫn được giữ.
+In data modeling, narrowing constraints is sometimes intentional for business reasons. However, if a child model is used where a parent model is expected, the system must ensure the contract still holds.
 
-## 9. Kế thừa mô hình và tính thay thế
+## 9. Model Inheritance and Substitutability
 
-Nguyên tắc thay thế Liskov (*Liskov Substitution Principle – LSP*) nói rằng một đối tượng thuộc kiểu con phải có thể được sử dụng ở nơi mong đợi kiểu cha mà không làm sai tính đúng đắn theo hợp đồng của kiểu cha.
+The Liskov Substitution Principle (LSP) states that an object of a subtype should be usable wherever a parent type is expected without breaking correctness under the parent type's contract.
 
-Ví dụ, nếu một hàm nhận `Vehicle`, nó nên hoạt động với `Car` hoặc `Motorcycle` mà không cần giả định mọi phương tiện đều có số cửa hoặc pin.
+For example, if a function accepts `Vehicle`, it should work with `Car` or `Motorcycle` without assuming every vehicle has a door count or a battery.
 
 ```java
 void inspect(Vehicle vehicle) {
@@ -482,61 +482,61 @@ void inspect(Vehicle vehicle) {
 }
 ```
 
-Hàm `inspect` chỉ sử dụng đặc điểm mà hợp đồng `Vehicle` bảo đảm. Nếu hàm ép kiểu sang `ElectricCar` để truy cập `batteryCapacity`, nó đã phụ thuộc vào loại cụ thể thay vì mô hình cha.
+The `inspect` function uses only features guaranteed by the `Vehicle` contract. If the function casts to `ElectricCar` to access `batteryCapacity`, it now depends on a concrete subtype rather than the parent model.
 
-Trong DSL mô hình, LSP có ý nghĩa tương tự: mọi mô hình con cần đáp ứng hợp đồng chung mà mô hình cha công bố. Nếu không, quan hệ kế thừa có thể chỉ là tái sử dụng cú pháp mà không phải quan hệ kiểu đúng nghĩa.
+In model-based DSLs, LSP carries the same meaning: every child model should satisfy the shared contract advertised by the parent model. Otherwise, the inheritance relation may merely be syntactic reuse rather than a true type relationship.
 
-## 10. Kế thừa và composition
+## 10. Inheritance and Composition
 
-Không phải mọi quan hệ tái sử dụng đều nên được mô hình hóa bằng kế thừa. Một lựa chọn khác là **composition** (*kết hợp thành phần*), trong đó một mô hình chứa hoặc tham chiếu đến mô hình khác như một phần của cấu trúc.
+Not every reuse relationship should be modeled with inheritance. Another option is **composition**, where one model contains or references another model as part of its structure.
 
-Kế thừa biểu diễn quan hệ “là một dạng của” (*is-a*). Composition thường biểu diễn quan hệ “có một” (*has-a*) hoặc “được cấu thành từ”.
+Inheritance represents an "is-a" relationship. Composition usually represents a "has-a" or "part-of" relationship.
 
-Ví dụ:
+Example:
 
 ```text
 Car extends Vehicle
 ```
 
-`Car` là một loại `Vehicle`.
+A `Car` is a kind of `Vehicle`.
 
 ```text
 Car contains Engine
 ```
 
-`Car` có một `Engine`; động cơ không phải là một loại xe.
+A `Car` has an `Engine`; an engine is not a kind of vehicle.
 
-### 10.1. So sánh
+### 10.1. Comparison
 
-| Tiêu chí | Kế thừa | Composition |
+| Criterion | Inheritance | Composition |
 |---|---|---|
-| Quan hệ | Is-a | Has-a / part-of |
-| Tái sử dụng | Nhận cấu trúc và hợp đồng từ mô hình cha | Kết hợp các thành phần độc lập |
-| Phụ thuộc | Mô hình con phụ thuộc vào hợp đồng của cha | Thành phần có thể được thay thế qua giao diện |
-| Mở rộng | Thêm cấp hoặc nhánh trong hệ kế thừa | Thêm, thay hoặc kết hợp thành phần |
-| Rủi ro | Cây kế thừa sâu, xung đột và thay đổi lan truyền | Quản lý liên kết và vòng đời thành phần |
+| Relationship | Is-a | Has-a / part-of |
+| Reuse | Receives structure and contract from parent model | Combines independent components |
+| Coupling | Child model depends on parent's contract | Components can be swapped via interfaces |
+| Extension | Add levels or branches in the hierarchy | Add, swap, or combine components |
+| Risks | Deep hierarchies, conflicts, and cascading changes | Managing links and component lifecycles |
 
-### 10.2. Khi nào nên dùng composition?
+### 10.2. When Should Composition Be Used?
 
-Composition thường phù hợp khi:
+Composition is usually appropriate when:
 
-- Một mô hình sử dụng khả năng của mô hình khác nhưng không phải là một dạng của nó.
-- Các thành phần có thể thay đổi hoặc được tái sử dụng độc lập.
-- Muốn tránh cây kế thừa quá sâu.
-- Hành vi cần được lắp ghép linh hoạt theo cấu hình.
+- A model uses capabilities of another model without being a kind of it.
+- Components can vary or be reused independently.
+- You want to avoid deep inheritance trees.
+- Behavior needs to be assembled flexibly by configuration.
 
-Ví dụ, thay vì tạo `CarWithDieselEngine`, `CarWithElectricEngine`, `TruckWithDieselEngine` và nhiều lớp con khác, có thể mô hình hóa `Vehicle` chứa một thành phần `Engine`. Loại động cơ có thể được chọn hoặc thay thế theo cấu hình.
+For example, instead of creating `CarWithDieselEngine`, `CarWithElectricEngine`, `TruckWithDieselEngine`, and many more subclasses, you can model `Vehicle` containing an `Engine` component. The engine kind can be selected or swapped by configuration.
 
-## 11. Kế thừa trong metamodel của DSL
+## 11. Inheritance in a DSL Metamodel
 
-Trong kỹ thuật DSL, cần phân biệt **mô hình miền** (*domain model*) với **metamodel**. Mô hình miền mô tả các khái niệm của một ứng dụng hoặc lĩnh vực. Metamodel định nghĩa những loại phần tử, thuộc tính, quan hệ và quy tắc mà mô hình hợp lệ có thể sử dụng.
+In DSL engineering, distinguish the **domain model** from the **metamodel**. The domain model describes concepts of an application or field. The metamodel defines the element types, attributes, relationships, and rules that valid models can use.
 
-Kế thừa có thể được dùng ở cả hai cấp:
+Inheritance can be used at both levels:
 
-- Trong mô hình miền, `ElectricCar` kế thừa `Vehicle`.
-- Trong metamodel, kiểu phần tử `ElectricCar` kế thừa kiểu `Vehicle`, nhờ đó nhận lại các thuộc tính và quan hệ được định nghĩa trong metamodel.
+- In the domain model, `ElectricCar` inherits from `Vehicle`.
+- In the metamodel, element type `ElectricCar` inherits from type `Vehicle`, thereby receiving attributes and relationships defined in the metamodel.
 
-Ví dụ theo phong cách metamodel:
+Metamodel-style example:
 
 ```text
 abstract meta-class NamedElement {
@@ -552,19 +552,19 @@ meta-class Database extends NamedElement {
 }
 ```
 
-`Service` và `Database` cùng kế thừa thuộc tính `name` từ `NamedElement`. Mô hình DSL tạo ra có thể sử dụng các loại phần tử đó.
+`Service` and `Database` both inherit the `name` attribute from `NamedElement`. Created DSL models can then use those element types.
 
-### 11.1. Kế thừa metaclass và kế thừa đối tượng mô hình
+### 11.1. Metaclass Inheritance vs. Model-Object Inheritance
 
-Kế thừa metaclass làm thay đổi tập loại phần tử mà DSL hiểu. Kế thừa đối tượng mô hình là quan hệ giữa các định nghĩa hoặc phần tử cụ thể trong một mô hình.
+Metaclass inheritance changes the set of element types the DSL understands. Model-object inheritance is a relationship between concrete definitions or elements inside a model.
 
-Hai cấp này có thể cùng tồn tại nhưng không nên nhầm lẫn. Thay đổi metamodel có thể ảnh hưởng đến parser, validator, editor và code generator; thay đổi một mô hình miền có thể chỉ ảnh hưởng đến một dự án hoặc một tập cấu hình.
+These two levels can coexist, but they should not be confused. Changing the metamodel can affect parsers, validators, editors, and code generators; changing a domain model may affect only a single project or configuration set.
 
-### 11.2. Ví dụ với hệ sinh thái mô hình hóa
+### 11.2. Example from Modeling Ecosystems
 
-Trong các framework metamodel như EMF/Ecore, một `EClass` có thể khai báo `ESuperTypes` để kế thừa cấu trúc từ lớp khác. Các thuộc tính và tham chiếu kế thừa được đưa vào mô hình kiểu theo quy tắc của framework.
+In metamodeling frameworks such as EMF/Ecore, an `EClass` can declare `ESuperTypes` to inherit structure from other classes. Inherited attributes and references are brought into the type model according to framework rules.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```text
 EClass NamedElement
@@ -575,25 +575,25 @@ EClass Service
     EAttribute replicas : EInt
 ```
 
-Đây là mô tả khái quát, không phải cú pháp Ecore đầy đủ. Trong một dự án thực tế, công cụ sinh mã và validator sẽ dựa trên metamodel để tạo hoặc kiểm tra các đối tượng mô hình.
+This is a high-level description, not complete Ecore syntax. In an actual project, code generators and validators rely on the metamodel to instantiate or check model objects.
 
-## 12. Quy trình xây dựng mô hình kế thừa
+## 12. Process for Building an Inheritance Model
 
-Khi thiết kế hệ thống mô hình, có thể thực hiện theo các bước sau:
+When designing a modeling system, you can follow these steps:
 
-1. **Xác định khái niệm tổng quát:** tìm các thuộc tính, quan hệ, quy tắc và hành vi thực sự chung cho nhiều loại.
-2. **Xác định quan hệ is-a:** chỉ dùng kế thừa nếu mô hình con thực sự là một dạng hợp lệ của mô hình cha.
-3. **Tạo mô hình cha:** gom phần chung vào mô hình cơ sở; đánh dấu trừu tượng nếu không muốn tạo trực tiếp.
-4. **Tạo mô hình con:** khai báo mô hình cha và bổ sung phần chuyên biệt.
-5. **Định nghĩa quy tắc override:** quy định thành phần nào được ghi đè, kiểu nào tương thích và cách giải quyết tên trùng.
-6. **Kết hợp ràng buộc:** bảo đảm mô hình con tiếp tục thỏa bất biến của mô hình cha.
-7. **Kiểm tra đồ thị:** phát hiện chu trình, mô hình cha không tồn tại và xung đột kế thừa.
-8. **Kiểm thử khả năng thay thế:** dùng mô hình con ở nơi mong đợi mô hình cha để xác nhận hợp đồng.
-9. **Tài liệu hóa:** mô tả thành phần được kế thừa, quyền override và hành vi khi có thay đổi phiên bản.
+1. **Identify general concepts:** find attributes, relationships, rules, and behaviors genuinely shared across multiple types.
+2. **Verify the is-a relationship:** use inheritance only if the child model is truly a valid kind of the parent model.
+3. **Create the parent model:** gather shared parts into the base model; mark it abstract if it should not be instantiated directly.
+4. **Create child models:** declare the parent model and add specialized parts.
+5. **Define override rules:** specify which members may be overridden, which types are compatible, and how name collisions are resolved.
+6. **Combine constraints:** ensure child models continue to satisfy parent invariants.
+7. **Validate the graph:** detect cycles, missing parent models, and inheritance conflicts.
+8. **Test substitutability:** use child models where parent models are expected to verify the contract.
+9. **Document:** describe inherited members, override permissions, and versioning behavior.
 
-## 13. Ví dụ tổng hợp: mô hình đơn hàng
+## 13. Comprehensive Example: Order Model
 
-Giả sử một hệ thống thương mại điện tử có nhiều loại đơn hàng. Các đơn hàng đều có mã, ngày tạo, khách hàng và trạng thái. Một số loại có thêm dữ liệu riêng.
+Suppose an e-commerce system has several order types. All orders have an ID, creation date, customer, and status. Some types have extra specific data.
 
 ```text
 abstract model Order {
@@ -617,9 +617,9 @@ model StorePickupOrder extends Order {
 }
 ```
 
-`Order` giữ các thành phần chung. `OnlineOrder` bổ sung địa chỉ và phương thức giao hàng. `StorePickupOrder` bổ sung cửa hàng nhận và mã lấy hàng.
+`Order` holds shared components. `OnlineOrder` adds shipping address and delivery method. `StorePickupOrder` adds pickup store and pickup code.
 
-Một dịch vụ có thể nhận kiểu `Order` để xử lý các thao tác chung:
+A service can accept type `Order` to perform common operations:
 
 ```java
 void recordCreation(Order order) {
@@ -627,68 +627,68 @@ void recordCreation(Order order) {
 }
 ```
 
-Dịch vụ không cần biết đơn hàng được giao tận nơi hay nhận tại cửa hàng. Khi cần xử lý riêng, hệ thống có thể dùng thao tác đa hình, pattern matching hoặc cơ chế phân loại mà DSL hỗ trợ.
+The service does not need to know whether the order is home-delivered or picked up in store. When specific handling is required, the system can use polymorphic operations, pattern matching, or a classification mechanism supported by the DSL.
 
-Nếu một đơn hàng luôn cần địa chỉ giao hàng, đặt thuộc tính đó ở `Order` sẽ không đúng với `StorePickupOrder`. Kế thừa cho phép đặt phần chung ở cha và phần đặc thù ở từng con mà không buộc mọi loại đơn hàng mang dữ liệu không phù hợp.
+If every order always required a shipping address, placing that attribute on `Order` would be wrong for `StorePickupOrder`. Inheritance allows putting common parts in the parent and specific parts in each child without forcing every order type to carry inappropriate data.
 
-## 14. Thay đổi mô hình cha và ảnh hưởng lan truyền
+## 14. Parent Model Changes and Cascading Impact
 
-Một thay đổi ở mô hình cha có thể ảnh hưởng đến mọi mô hình con trực tiếp và gián tiếp. Vì vậy, mô hình cha thường trở thành hợp đồng có phạm vi ảnh hưởng rộng.
+A change in a parent model can affect all direct and indirect child models. Consequently, a parent model often becomes a broad-impact contract.
 
-Ví dụ, thêm thuộc tính bắt buộc `tenantId` vào `Entity` có thể khiến tất cả mô hình con cần cung cấp giá trị. Đổi kiểu một thuộc tính chung có thể ảnh hưởng đến schema, validator, mã sinh ra và dữ liệu đã lưu.
+For example, adding a required `tenantId` attribute to `Entity` may force every child model to supply a value. Changing the type of a shared attribute can affect schemas, validators, generated code, and saved data.
 
-Khi thay đổi mô hình cha, nên xem xét:
+When changing a parent model, consider:
 
-- Những mô hình con nào bị ảnh hưởng.
-- Thuộc tính mới có bắt buộc hay có giá trị mặc định.
-- Ràng buộc mới có loại bỏ dữ liệu trước đây hợp lệ không.
-- Override hiện tại có còn tương thích không.
-- Code generator và API sinh ra có thay đổi không.
-- Dữ liệu đã lưu có cần migration không.
+- Which child models are affected.
+- Whether new attributes are required or have default values.
+- Whether new constraints invalidate previously valid data.
+- Whether existing overrides remain compatible.
+- Whether code generators and generated APIs change.
+- Whether saved data requires migration.
 
-Một hệ thống có thể dùng versioning cho metamodel hoặc mô hình cơ sở để quản lý thay đổi phá vỡ tương thích. Công cụ migration có thể giúp chuyển các mô hình cũ sang cấu trúc mới.
+A system can use versioning for metamodels or base models to manage breaking changes. Migration tools can help convert old models to the new structure.
 
-## 15. Những sai lầm thường gặp
+## 15. Common Mistakes
 
-**Dùng kế thừa chỉ để tránh vài dòng lặp.** Nếu quan hệ is-a không đúng, composition hoặc một thành phần dùng chung có thể phù hợp hơn.
+**Using inheritance just to avoid a few duplicate lines.** If the is-a relationship does not hold, composition or a shared component may be more appropriate.
 
-**Tạo mô hình cha quá tổng quát.** Một base model chứa nhiều thuộc tính không liên quan đến tất cả mô hình con sẽ tạo ra hợp đồng khó hiểu và dữ liệu thừa.
+**Making the parent model overly general.** A base model containing many attributes irrelevant to all child models produces an unclear contract and redundant data.
 
-**Cây kế thừa quá sâu.** Nhiều cấp trung gian làm người đọc khó xác định thuộc tính hoặc hành vi đến từ đâu, đồng thời tăng ảnh hưởng lan truyền khi sửa mô hình cha.
+**Overly deep inheritance trees.** Many intermediate layers make it hard for readers to tell where attributes or behaviors come from, while magnifying cascading impact when editing a parent model.
 
-**Ghi đè không có hợp đồng.** Nếu mô hình con thay đổi kiểu hoặc ý nghĩa thao tác tùy ý, mã dùng kiểu cha có thể hoạt động sai.
+**Overriding without a contract.** If a child model arbitrarily alters the type or meaning of an operation, code using the parent type can malfunction.
 
-**Không xử lý xung đột kế thừa nhiều.** Hai mô hình cha có thể khai báo cùng tên với kiểu hoặc ý nghĩa khác nhau. Công cụ cần phát hiện và có quy tắc rõ.
+**Failing to handle multiple-inheritance conflicts.** Two parent models can declare the same name with different types or meanings. Tools must detect this and enforce clear rules.
 
-**Bỏ qua chu trình kế thừa.** Chu trình làm cho quan hệ cha – con không thể được phân giải hữu hạn và cần được phát hiện khi nạp mô hình.
+**Ignoring inheritance cycles.** Cycles prevent parent–child relationships from resolving finitely and must be detected when loading models.
 
-**Nhầm kế thừa metamodel với kế thừa mô hình miền.** Hai cấp có phạm vi ảnh hưởng và công cụ xử lý khác nhau.
+**Confusing metamodel inheritance with domain-model inheritance.** The two levels have different scopes of impact and different tooling.
 
-**Không kiểm tra khả năng thay thế.** Một mô hình con phải đáp ứng hợp đồng mà mô hình cha công bố nếu nó được sử dụng thay thế kiểu cha.
+**Failing to test substitutability.** A child model must satisfy the contract published by the parent model if it is used in place of the parent type.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-- Kế thừa mô hình cho phép mô hình con nhận cấu trúc và quy tắc từ mô hình cha rồi chuyên biệt hóa.
-- Mô hình cha thường chứa thuộc tính, quan hệ, bất biến hoặc hành vi chung; mô hình con bổ sung phần đặc thù.
-- Mô hình trừu tượng định nghĩa hợp đồng chung nhưng không nhất thiết được tạo trực tiếp.
-- Kế thừa đơn dễ phân giải hơn; kế thừa nhiều cần quy tắc rõ cho xung đột và vấn đề kim cương.
-- Ghi đè phải giữ hợp đồng của mô hình cha; không nên nhầm override với shadowing.
-- Chu trình kế thừa phải bị từ chối hoặc được xử lý theo một quy tắc rõ ràng; cách phổ biến là cấm chu trình.
-- Kế thừa biểu diễn quan hệ is-a; composition phù hợp hơn cho quan hệ has-a hoặc part-of.
-- Trong DSL, kế thừa có thể xuất hiện ở mô hình miền và metamodel; hai cấp không nên bị nhầm lẫn.
-- Thay đổi mô hình cha có thể ảnh hưởng đến toàn bộ mô hình con, validator, code generator và dữ liệu.
+- Model inheritance allows a child model to receive structure and rules from a parent model and then specialize them.
+- A parent model usually holds shared attributes, relationships, invariants, or behaviors; a child model adds specialized parts.
+- An abstract model defines a shared contract without necessarily being directly instantiable.
+- Single inheritance is easier to resolve; multiple inheritance requires clear rules for conflicts and the diamond problem.
+- Overriding must preserve the parent model's contract; do not confuse overriding with shadowing.
+- Inheritance cycles must be rejected or handled by a clear rule; the common approach is to forbid cycles.
+- Inheritance expresses an is-a relationship; composition is more suitable for has-a or part-of relationships.
+- In DSLs, inheritance can appear in both domain models and metamodels; the two levels should not be confused.
+- Changes to a parent model can impact all child models, validators, code generators, and data.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Kế thừa mô hình là gì và mô hình cha khác mô hình con ở điểm nào?
-2. Vì sao quan hệ kế thừa thường được mô tả bằng quan hệ is-a?
-3. Những thành phần nào của mô hình cha có thể được kế thừa?
-4. Mô hình trừu tượng khác mô hình cụ thể như thế nào?
-5. Nêu một ưu điểm và một hạn chế của kế thừa nhiều.
-6. Vấn đề kim cương xuất hiện trong cấu trúc nào? Vì sao cần quy tắc phân giải?
-7. Phân biệt overriding và shadowing.
-8. Vì sao mô hình con cần giữ các bất biến của mô hình cha?
-9. Phân biệt kế thừa với composition bằng ví dụ `Car`, `Vehicle` và `Engine`.
-10. Kế thừa trong metamodel khác kế thừa giữa các mô hình miền ở điểm nào?
-11. Vì sao công cụ DSL cần phát hiện chu trình trong đồ thị kế thừa?
-12. Khi thêm thuộc tính bắt buộc vào mô hình cha, những thành phần nào của hệ thống có thể cần cập nhật?
+1. What is model inheritance, and how does a parent model differ from a child model?
+2. Why is an inheritance relationship typically described as an is-a relationship?
+3. Which components of a parent model can be inherited?
+4. How does an abstract model differ from a concrete model?
+5. State one advantage and one limitation of multiple inheritance.
+6. In what structure does the diamond problem appear? Why are resolution rules needed?
+7. Distinguish overriding from shadowing.
+8. Why should a child model preserve the invariants of its parent model?
+9. Distinguish inheritance from composition using the example of `Car`, `Vehicle`, and `Engine`.
+10. How does inheritance in a metamodel differ from inheritance between domain models?
+11. Why do DSL tools need to detect cycles in the inheritance graph?
+12. When adding a required attribute to a parent model, which parts of the system may need to be updated?

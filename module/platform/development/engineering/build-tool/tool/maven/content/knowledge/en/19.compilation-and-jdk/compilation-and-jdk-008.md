@@ -1,28 +1,28 @@
-# Annotation processor và cấu hình đường dẫn xử lý annotation trong Maven
+# Annotation Processors and Configuring Annotation Processing Paths in Maven
 
-## 1. Annotation processing là gì, chạy vào thời điểm nào?
+## 1. What is annotation processing and when does it run?
 
-**Annotation processing** là cơ chế để Java compiler gọi các **annotation processors** trong lúc biên dịch. Processor đọc cấu trúc chương trình thông qua API của Java compiler, tìm những phần tử được gắn annotation, rồi có thể **sinh source code**, **sinh resource**, **kiểm tra ràng buộc** hoặc báo lỗi biên dịch.
+**Annotation processing** is the mechanism by which the Java compiler invokes **annotation processors** during compilation. A processor inspects program structure through the Java compiler API, finds elements annotated with specific annotations, and can **generate source code**, **generate resources**, **validate constraints**, or emit compilation errors.
 
-Ví dụ: khi gặp `@GenerateNote` trên một class, processor có thể tạo một class Java mới là `AppNote`. Trong cùng lượt biên dịch, `javac` có thể tiếp tục biên dịch class vừa được sinh. Những công cụ như **MapStruct**, bộ sinh JPA static metamodel hay một số thư viện tạo boilerplate tận dụng xử lý annotation theo các cách khác nhau.
+For example, upon encountering `@GenerateNote` on a class, a processor can generate a new Java class `AppNote`. Within the same compilation run, `javac` compiles the newly generated class as well. Tools such as **MapStruct**, JPA static metamodel generators, and boilerplate-generating libraries leverage annotation processing in various ways.
 
-Cần phân biệt:
+Keep these terms distinct:
 
-- **Annotation** là thông tin gắn vào class, method, field... (ví dụ `@Override`, `@Deprecated` hoặc annotation riêng do dự án định nghĩa).
-- **Annotation processor** là code **thực thi trong lúc compile** để xử lý annotation. Bản thân một annotation không bảo đảm có processor.
-- **Generated source** là tệp `.java` được tạo ra bởi processor, thường ở `target/generated-sources/annotations`.
-- **Generated class** là `.class` được compiler tạo từ Java source thông thường hoặc generated source.
-- **Runtime reflection** là code quan sát annotation khi chương trình đang chạy; khác annotation processing tại compile time.
+- **Annotation**: metadata attached to a class, method, field, etc. (such as `@Override`, `@Deprecated`, or a custom project annotation).
+- **Annotation processor**: code that **executes at compile time** to process annotations. An annotation by itself does not guarantee a processor exists.
+- **Generated source**: `.java` files produced by a processor, typically under `target/generated-sources/annotations`.
+- **Generated class**: `.class` files compiled from regular Java sources or generated sources.
+- **Runtime reflection**: code inspecting annotations while the program executes; distinct from compile-time annotation processing.
 
-Không phải mọi annotation đều liên quan annotation processor. Ví dụ `@Override` được compiler kiểm tra bằng ngữ nghĩa Java, không có nghĩa phải tải một JAR processor. **RetentionPolicy.SOURCE**, **CLASS** hoặc **RUNTIME** mô tả annotation có mặt đến giai đoạn nào; chúng không phải công tắc kích hoạt Maven processor.
+Not every annotation involves an annotation processor. For instance, `@Override` is checked directly by Java compiler semantics and requires no processor JAR. **`RetentionPolicy.SOURCE`**, **`CLASS`**, or **`RUNTIME`** describe how long an annotation is retained; they are not switches that trigger a Maven processor.
 
-Annotation processing có thể ảnh hưởng tính đúng đắn của build: khi thiếu processor, compiler có thể không thấy class được sinh và báo **cannot find symbol**, hoặc chương trình vẫn biên dịch nhưng thiếu validation/generator cần thiết. Vì vậy cần cấu hình minh bạch **processor nào được phép chạy** và **processor được tìm ở đâu**.
+Annotation processing affects build correctness: without the processor, the compiler cannot see generated classes and reports **cannot find symbol**, or code compiles without required validation/generators. Therefore, configure transparently **which processors may run** and **where processors are located**.
 
-## 2. Cơ chế hoạt động từ Maven tới javac
+## 2. How the mechanism flows from Maven to javac
 
-Với project Java Maven có `packaging=jar`, lifecycle mặc định thường gọi `maven-compiler-plugin:compile` ở phase `compile` và `maven-compiler-plugin:testCompile` ở phase `test-compile`. Compiler Plugin chuẩn bị source roots, classpath, compiler options và, khi được cấu hình, đường dẫn cho annotation processors.
+For a Maven Java project with `packaging=jar`, the default lifecycle normally invokes `maven-compiler-plugin:compile` in `compile` and `maven-compiler-plugin:testCompile` in `test-compile`. Compiler Plugin prepares source roots, classpath, compiler options, and, when configured, paths for annotation processors.
 
-Sơ đồ:
+Diagram:
 
 ~~~text
 pom.xml / parent POM / active profiles
@@ -33,61 +33,61 @@ pom.xml / parent POM / active profiles
     |
     +-- main sources: src/main/java
     |
-    +-- compile classpath: các types/dependencies mà code tham chiếu
+    +-- compile classpath: types/dependencies referenced by code
     |
-    +-- processor path: JARs chứa annotation processors
-    |                    cùng transitive dependencies của processor
+    +-- processor path: JARs containing annotation processors
+    |                    plus transitive dependencies of the processor
     |
-    +-- processor selection: tên processor được gọi
+    +-- processor selection: processor class names to invoke
     |
     +-- processor options: -Akey=value
     v
 [javac annotation processing rounds]
     |
-    +-- đọc annotations / Element / TypeMirror
-    +-- sinh .java hoặc resource bằng Filer
-    +-- có thể phát hiện source mới và chạy round tiếp theo
+    +-- reads annotations / Element / TypeMirror
+    +-- generates .java or resources via Filer
+    +-- may discover new sources and run another round
     v
-[Compile Java source + generated source]
+[Compile Java sources + generated sources]
     |
     +-- target/classes/*.class
     +-- target/generated-sources/annotations/*.java
     v
-[package/test/runtime theo lifecycle]
+[package/test/runtime per lifecycle]
 ~~~
 
-**Annotation processor là build-time code**. Một processor bình thường không cần được đóng gói vào runtime classpath của ứng dụng chỉ vì nó đã chạy khi biên dịch.
+**Annotation processors are build-time code.** A normal processor does not need to be packaged onto the application's runtime classpath merely because it ran during compilation.
 
-### 2.1. Annotation processing có nhiều round
+### 2.1. Annotation processing runs in multiple rounds
 
-API `javax.annotation.processing` cho processor đọc các phần tử của một **round** qua `RoundEnvironment`. Processor có thể tạo source mới; javac sẽ xét các source sinh ra trong round sau. Khi không còn source mới, một round cuối báo `processingOver()`.
+The `javax.annotation.processing` API lets processors inspect elements of a **round** via `RoundEnvironment`. Processors can create new sources; `javac` processes those generated sources in a subsequent round. When no new sources remain, a final round reports `processingOver()`.
 
-Điều này giải thích vì sao:
+This explains why:
 
-- Một processor có thể sinh file mà một processor khác tiếp tục xử lý.
-- Processor không nên tạo lại cùng tên file qua nhiều rounds; `Filer` có thể báo `FilerException`.
-- Một processor được thiết kế tốt phải cẩn thận với **side effects** và tình huống mã nguồn không đổi nhưng compiler có thêm lượt xử lý.
-- File sinh ra phải có tên package/class hợp lệ và được đưa vào output phù hợp.
+- One processor can generate files that another processor processes in the next round.
+- A processor must avoid regenerating the same file name across multiple rounds; `Filer` may throw `FilerException`.
+- A well-designed processor handles **side effects** carefully and stays idempotent when sources haven't changed across rounds.
+- Generated files must declare valid package/class names and write to the proper output locations.
 
-### 2.2. Hai mục tiêu khác nhau: đọc annotation và sinh mã
+### 2.2. Two distinct goals: validating annotations vs. generating code
 
-Có processor chỉ kiểm tra quy tắc và gọi `Messager.printMessage(ERROR, ...)` để fail compile. Có processor tạo `JavaFileObject` qua `Filer.createSourceFile(...)`. Có processor tạo resource thông qua `createResource(...)`.
+Some processors only check rules and call `Messager.printMessage(ERROR, ...)` to fail compilation. Others generate `JavaFileObject` sources via `Filer.createSourceFile(...)`, or generate resources via `createResource(...)`.
 
-**Không phải processor nào cũng tạo Java source**, và không phải thư viện annotation nào cũng cung cấp processor. Khi chẩn đoán lỗi, hãy xác định công cụ bạn dùng **thật sự phải sinh file gì**.
+**Not every processor generates Java sources**, and not every annotation library ships a processor. When troubleshooting, verify **what files your tool is actually expected to produce**.
 
-## 3. Compile classpath khác annotation processor path
+## 3. Compile classpath vs. annotation processor path
 
-Đây là ranh giới quan trọng nhất của chủ đề.
+This is the most critical boundary of this topic.
 
-| Đường dẫn | Ai dùng? | Chứa gì? |
+| Path | Used by? | Contains? |
 | --- | --- | --- |
-| **Compile classpath** | Compiler để resolve Java types mà source tham chiếu | API classes, annotations, libraries ứng dụng |
-| **Annotation processor path** | Compiler để tìm và tải code processor | Processor implementations và dependencies của chúng |
-| **Module path** | Java compiler/module system cho modular code | Modules theo JPMS |
-| **Processor module path** | `javac` tìm modular processors nếu cấu hình | Processor modules, không đồng nghĩa compile module path |
-| **Runtime classpath** | JVM chạy ứng dụng sau khi build | Code ứng dụng và runtime dependencies, thường không cần processor |
+| **Compile classpath** | Compiler resolving Java types referenced by sources | API classes, annotations, application libraries |
+| **Annotation processor path** | Compiler locating and loading processor code | Processor implementations and their dependencies |
+| **Module path** | Java compiler/module system for modular code | JPMS modules |
+| **Processor module path** | `javac` locating modular processors if configured | Processor modules; distinct from compile module path |
+| **Runtime classpath** | JVM executing the app after building | Application code and runtime dependencies; typically excludes processors |
 
-Nếu ứng dụng viết:
+If the application writes:
 
 ~~~java
 import com.example.apt.GenerateNote;
@@ -97,21 +97,21 @@ public final class App {
 }
 ~~~
 
-thì compiler phải **nhìn thấy class annotation `GenerateNote`** trên compile classpath hoặc module path phù hợp. **Chỉ đặt processor vào annotationProcessorPaths không tự làm annotation API xuất hiện trong source compile classpath** nếu API ấy chưa có ở chỗ cần thiết.
+then the compiler must **see the `GenerateNote` annotation class** on the compile classpath or appropriate module path. **Placing a processor only in `annotationProcessorPaths` does not make the annotation API appear on the source compile classpath** if that API is absent where needed.
 
-Ngược lại, nếu project chỉ khai báo processor như một dependency compile mà không có cấu hình processor path/selection rõ ràng, chuyện processor có thực sự được phát hiện và chạy còn phụ thuộc **javac version, service registration và options**. Từ JDK 23, javac không còn mặc định quét classpath để chạy processor khi không có yêu cầu annotation-processing tường minh.
+Conversely, if a project merely declares a processor as a compile dependency without explicit processor path/selection configuration, whether the processor is discovered and executed depends on the **`javac` version, service registration, and compiler options**. Starting in JDK 23, `javac` no longer scans the classpath to run processors by default without explicit annotation-processing configuration.
 
-### Ba trường hợp cần nhớ
+### Three cases to remember
 
-**Trường hợp A — Chỉ cần dùng annotation API:** khai báo artifact chứa annotation type trong `<dependencies>`, scope thích hợp.
+**Case A — Only need the annotation API:** declare the artifact containing annotation types in `<dependencies>` with the appropriate scope.
 
-**Trường hợp B — Cần chạy implementation xử lý annotation:** đặt implementation và thư viện phụ thuộc của nó vào **processor path**; nêu processors được chọn nếu có thể.
+**Case B — Need to run a processor implementation:** place the implementation and its dependencies on the **processor path**; list the selected processors explicitly whenever possible.
 
-**Trường hợp C — Cần cả hai:** annotation API và processor JAR thường là **hai artifacts khác nhau** trong dự án thực tế. Ví dụ MapStruct có một artifact cung cấp API annotations, một artifact cung cấp processor. Bài thực hành phía dưới dùng **chung một JAR cho hai vai trò nhằm giữ demo nhỏ**, đồng thời khai báo nó ở hai nơi với hai mục đích khác nhau.
+**Case C — Need both:** the annotation API and the processor JAR are typically **two separate artifacts** in real projects. For instance, MapStruct provides one artifact for API annotations and another for the processor. The hands-on lab below **combines both into one JAR to keep the demo compact**, declaring it in both places for two distinct purposes.
 
-## 4. Cấu hình Maven Compiler Plugin 3.x: annotationProcessorPaths
+## 4. Configuring Maven Compiler Plugin 3.x: annotationProcessorPaths
 
-Với **Maven 3** và **maven-compiler-plugin 3.x**, cơ chế điển hình là:
+With **Maven 3** and **maven-compiler-plugin 3.x**, the typical configuration is:
 
 ~~~xml
 <plugin>
@@ -131,22 +131,22 @@ Với **Maven 3** và **maven-compiler-plugin 3.x**, cơ chế điển hình là
 </plugin>
 ~~~
 
-Đây là **mảnh plugin** đặt trong `<build><plugins>...` của POM, không phải POM độc lập; `org.example:example-processor:1.2.3` là tọa độ minh họa.
+This is a **plugin fragment** placed inside `<build><plugins>...` of a POM, not a standalone POM; `org.example:example-processor:1.2.3` are illustrative coordinates.
 
-**Ý nghĩa chính xác:**
+**Exact semantics:**
 
-- `<annotationProcessorPaths>` tạo **processor classpath** từ các Maven artifact coordinates.
-- Mỗi `<path>` có groupId/artifactId/version và có thể có classifier/type phù hợp.
-- Compiler Plugin giải quyết **transitive dependencies** của processor path (với quy tắc phiên bản và exclusions).
-- Khi processor path được khai báo, compiler tìm processors trong **các phần tử của processor path** thay vì tự mở rộng tới mọi dependency compile.
-- Một JAR processor phải tồn tại trong repository có thể resolve, local hoặc remote.
-- Plugin 3.x không dùng `<type>classpath-processor</type>` như cơ chế thay thế của Compiler Plugin 4.x trong Maven 4.
+- `<annotationProcessorPaths>` constructs a **processor classpath** from Maven artifact coordinates.
+- Each `<path>` defines `groupId`/`artifactId`/`version` and optional `classifier`/`type`.
+- Compiler Plugin resolves **transitive dependencies** of the processor path (following version rules and exclusions).
+- When `annotationProcessorPaths` is configured, the compiler searches **only those processor path entries** for processors instead of scanning all compile dependencies.
+- The processor JAR must be resolvable from a local or remote repository.
+- Plugin 3.x does not use `<type>classpath-processor</type>`, which is the replacement mechanism in Compiler Plugin 4.x under Maven 4.
 
-**Ưu điểm:** tách build tooling khỏi dependencies của ứng dụng và giới hạn những JAR có thể được dùng để tìm processor. Nếu ứng dụng không tham chiếu processor API ở runtime, không nên thêm processor implementation vào runtime dependency một cách vô tình.
+**Benefit:** separates build tooling from application dependencies and restricts which JARs can supply processors. If the application never references processor APIs at runtime, keep the processor implementation out of runtime dependencies.
 
-## 5. annotationProcessors: chọn đích danh implementation được phép chạy
+## 5. annotationProcessors: naming the exact implementations allowed to run
 
-`annotationProcessorPaths` nói **ở đâu** để tìm processors; còn `<annotationProcessors>` nói **processor classes nào** phải chạy.
+`annotationProcessorPaths` specifies **where** to look for processors; `<annotationProcessors>` specifies **which processor classes** to run.
 
 ~~~xml
 <configuration>
@@ -163,44 +163,44 @@ Với **Maven 3** và **maven-compiler-plugin 3.x**, cơ chế điển hình là
 </configuration>
 ~~~
 
-Hai phần trên là **bổ sung cho nhau**:
+These two elements are **complementary**:
 
-- `annotationProcessorPaths`: cấp các JAR/dependencies để class loader tìm implementation.
-- `annotationProcessors`: chỉ định fully qualified class name, tương ứng javac `-processor`.
-- Processor class phải implement `javax.annotation.processing.Processor`, thường thông qua `AbstractProcessor`.
-- Nếu tên processor sai hoặc class không có trên processor path, compiler có thể báo **Annotation processor ... not found**.
-- Khi chỉ định danh sách bằng `-processor`, javac **không phụ thuộc vào service-based automatic discovery** để chọn implementation.
-- Cấu hình explicit giúp tránh thực thi processor không mong muốn trong những JAR khác.
+- `annotationProcessorPaths`: provides JARs/dependencies so the class loader can locate implementations.
+- `annotationProcessors`: names fully qualified class names, corresponding to `javac -processor`.
+- Each processor class must implement `javax.annotation.processing.Processor`, typically by extending `AbstractProcessor`.
+- If the class name is wrong or absent from the processor path, the compiler reports **Annotation processor ... not found**.
+- When an explicit list is passed via `-processor`, `javac` **does not rely on service-based automatic discovery** to pick implementations.
+- Explicit listing prevents unintended processors inside other JARs from running.
 
 ### Service-based discovery
 
-Một processor JAR cũng có thể công bố service provider file:
+A processor JAR can also advertise a service provider file:
 
 ~~~text
 META-INF/services/javax.annotation.processing.Processor
 ~~~
 
-Nội dung là tên class đầy đủ, ví dụ:
+containing the fully qualified class name, e.g.:
 
 ~~~text
 org.example.processor.ExampleProcessor
 ~~~
 
-`javac` có thể sử dụng service registration khi auto-discovery được bật và processor path thích hợp. **Chỉ có service file không bảo đảm processor sẽ chạy trên JDK 23+** nếu command line không có lựa chọn annotation processing phù hợp.
+`javac` can use service registration when auto-discovery is enabled and the processor path is set properly. **Having a service file alone does not guarantee the processor runs on JDK 23+** if the compiler invocation lacks an explicit annotation processing option.
 
-Trong một project **đang tự biên dịch processor của nó**, service file có thể gây lỗi nếu compiler cố load processor từ JAR/class chưa build xong. Đó là một lý do bài thực hành chọn cách **explicit annotationProcessors**, và module processor của ví dụ không cần service registration.
+In a project **compiling its own processor**, a service file can cause errors if the compiler tries to load the processor before its classes/JAR are built. That is one reason the lab uses **explicit `annotationProcessors`**, allowing the processor module in the example to omit service registration.
 
-## 6. -proc:none, -proc:only và -proc:full
+## 6. -proc:none, -proc:only, and -proc:full
 
-`javac` có chính sách về annotation processing. Maven Compiler Plugin có tham số `<proc>` ánh xạ thành `-proc:`:
+`javac` supports an annotation processing policy. Maven Compiler Plugin exposes `<proc>`, which maps to `-proc:`:
 
-| Giá trị | Ý nghĩa | Khi dùng |
+| Value | Meaning | When to use |
 | --- | --- | --- |
-| **none** | Biên dịch Java, **không** chạy annotation processors | Module không cần processor; bước compile processor implementation |
-| **only** | Chỉ annotation processing, **không** biên dịch class files thông thường | Một số workflow tách riêng bước generate/validate |
-| **full** | Chạy annotation processing **và** biên dịch | Workflow muốn cả generate và compile |
+| **none** | Compiles Java **without** running annotation processors | Modules needing no processors; compiling a processor implementation itself |
+| **only** | Runs annotation processing **without** regular class compilation | Specialized workflows separating generation/validation from compilation |
+| **full** | Runs annotation processing **and** compilation | Workflows requiring both generation and compilation |
 
-Ví dụ:
+Example:
 
 ~~~xml
 <configuration>
@@ -208,31 +208,31 @@ Ví dụ:
 </configuration>
 ~~~
 
-**Chú ý về phiên bản JDK:** từ **JDK 23**, javac **không còn tự động kích hoạt annotation processing chỉ vì một processor tình cờ nằm trên compile classpath**. Cần cấu hình tường minh như `-processor`, processor path/module path hoặc `-proc` phù hợp. Ở JDK 17, việc tìm processors trên classpath khi không chỉ định có thể từng xảy ra, nhưng không nên dựa vào cơ chế ngầm.
+**JDK version note:** starting in **JDK 23**, `javac` **no longer automatically enables annotation processing merely because a processor happens to sit on the compile classpath**. Explicit configuration such as `-processor`, processor path/module path, or an appropriate `-proc` value is required. On JDK 17, classpath processor discovery without explicit flags could happen, yet you should not rely on implicit scanning.
 
-Tham số `-proc:full` được đưa vào javac muộn hơn những JDK 17 bản đầu; nó đã được backport vào nhiều bản JDK 17 update mới (ví dụ 17.0.11). **Không nên sao chép `<proc>full</proc>` vô điều kiện vào project chạy một bản JDK 17 cũ mà không kiểm tra**, vì compiler có thể không hiểu giá trị đó. Demo Java 17 của bài dùng **explicit annotationProcessors** và không cần khai báo `<proc>full</proc>`.
+The `-proc:full` option arrived later than early JDK 17 releases; it was backported to newer JDK 17 updates (such as 17.0.11). **Do not blindly copy `<proc>full</proc>` into a project targeting older JDK 17 installations without checking**, as older compilers may reject that value. The Java 17 demo in this lesson uses **explicit `annotationProcessors`** and omits `<proc>full</proc>`.
 
-**Bảo mật:** chỉ đặt `proc=full` hoặc `only` mà không kiểm soát processors có thể kích hoạt các processor được phát hiện từ classpath. Processor là code thực thi với quyền build. Vì thế tài liệu Maven khuyến nghị **liệt kê rõ processors dự kiến** hoặc dùng processor dependency types mới trong hệ tương thích.
+**Security:** setting `proc=full` or `only` without controlling which processors run can execute processors found on the classpath. Processors are code executing with full build privileges. Therefore, Maven documentation recommends **explicitly listing expected processors** or using typed processor dependencies in supporting ecosystems.
 
-### -proc:only không phải cách build Java app hoàn chỉnh
+### -proc:only is not how you build a full Java app
 
-Nếu bật `<proc>only</proc>`, tool có thể sinh Java source nhưng **không sinh toàn bộ `.class`** cho ứng dụng. Đừng mong `mvn package` với `proc=only` mà tự có JAR chạy được, trừ khi pipeline còn bước compile riêng được cấu hình cẩn thận. Với đa số ứng dụng, dùng annotation processing cùng compile bình thường đơn giản hơn.
+With `<proc>only</proc>`, the tool may emit Java sources **without compiling all `.class` files** for the application. Do not run `mvn package` with `proc=only` expecting a runnable JAR unless a separate compilation step is carefully configured. For most applications, running annotation processing alongside normal compilation is simpler.
 
-## 7. Compiler options -A: truyền tham số cho annotation processor
+## 7. Compiler options -A: passing parameters to an annotation processor
 
-`javac` hỗ trợ options dạng:
+`javac` supports options formatted as:
 
 ~~~text
 -Akey=value
 ~~~
 
-Processor đọc bằng:
+The processor reads them with:
 
 ~~~java
 processingEnv.getOptions().get("key");
 ~~~
 
-Trong Maven Compiler Plugin 3.x:
+In Maven Compiler Plugin 3.x:
 
 ~~~xml
 <compilerArgs>
@@ -240,16 +240,16 @@ Trong Maven Compiler Plugin 3.x:
 </compilerArgs>
 ~~~
 
-Đây là **compiler argument**, không phải Maven user property hay Java runtime system property. Tương tự:
+This is a **compiler argument**, not a Maven user property or Java runtime system property. Likewise:
 
-- `-Anote.message=READY` → processor đọc `processingEnv.getOptions()`.
-- `mvn -Dnote.message=READY ...` → Maven user property, **không tự là -A option** nếu POM không map.
-- `-Dnote.message=READY` trong `MAVEN_OPTS` → system property của JVM chạy Maven.
-- `argLine` của Surefire → tham số JVM kiểm thử, **không phải javac processor option**.
+- `-Anote.message=READY` → processor reads `processingEnv.getOptions()`.
+- `mvn -Dnote.message=READY ...` → Maven user property; **does not automatically become a `-A` option** unless mapped in the POM.
+- `-Dnote.message=READY` in `MAVEN_OPTS` → JVM system property for Maven's own process.
+- Surefire's `argLine` → test JVM arguments, **not `javac` processor options**.
 
-Processor tốt nên khai báo các option được hỗ trợ qua `@SupportedOptions` hoặc override `getSupportedOptions()`, kiểm tra kiểu/giá trị và cung cấp diagnostic hữu ích nếu sai. Tránh đưa secret vào `-A` bởi compiler logs, generated sources hoặc artifact output có thể phơi bày dữ liệu.
+Well-behaved processors declare supported options via `@SupportedOptions` or by overriding `getSupportedOptions()`, validate values, and emit clear diagnostics on invalid inputs. Never pass secrets via `-A`, since compiler logs, generated sources, or packaged artifacts may expose them.
 
-Ví dụ map một Maven property vào processor option, nếu thật sự muốn điều khiển từ CLI:
+Example mapping a Maven property to a processor option if CLI control is genuinely desired:
 
 ~~~xml
 <properties>
@@ -271,23 +271,23 @@ Ví dụ map một Maven property vào processor option, nếu thật sự muố
 </build>
 ~~~
 
-Phần này là **mảnh POM**, phải kết hợp với processor path/selection thật và main POM. Khi đó `mvn -Dnote.message=CI ...` có thể được Maven nội suy thành option `-Anote.message=CI`. **Không phải mọi property `-D` tự được javac chuyển thành `-A`.**
+This is a **POM fragment** that must be combined with a real processor path/selection and main POM. Maven then interpolates `mvn -Dnote.message=CI ...` into `-Anote.message=CI`. **Not every `-D` property is automatically forwarded as `-A` to `javac`.**
 
-## 8. generatedSourcesDirectory và output class
+## 8. generatedSourcesDirectory and class output
 
-Maven Compiler Plugin 3.x có tham số `<generatedSourcesDirectory>`. Giá trị mặc định thường là:
+Maven Compiler Plugin 3.x has a `<generatedSourcesDirectory>` parameter. Its default is typically:
 
 ~~~text
 target/generated-sources/annotations
 ~~~
 
-Đây là nơi đặt **Java source do annotation processors sinh ra**. Các `.class` cuối thường ở:
+This is where **Java sources produced by annotation processors** are written. Compiled `.class` files normally land in:
 
 ~~~text
 target/classes
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 target/
@@ -300,9 +300,9 @@ target/
         └── AppNote.class
 ~~~
 
-Thư mục generated source **không phải source tree do developer quản lý**. Không nên sửa thủ công `target/generated-sources/annotations` rồi commit; lần clean hoặc compilation tiếp theo có thể xóa/tái tạo.
+The generated source directory is **not a developer-managed source tree**. Never manually edit `target/generated-sources/annotations` and commit it; subsequent `clean` or compile runs will overwrite or delete it.
 
-Nếu cần đổi output:
+If you need to customize the output location:
 
 ~~~xml
 <configuration>
@@ -310,22 +310,22 @@ Nếu cần đổi output:
 </configuration>
 ~~~
 
-Đây chính là giá trị mặc định minh họa, không phải bắt buộc khai báo. Compiler Plugin sử dụng đường dẫn generated sources khi chạy annotation processing; generated Java được javac xem xét trong vòng compile phù hợp. **Thông thường không cần thêm `build-helper:add-source` cho chính output mặc định của javac annotation processing**. Với tool sinh mã chạy ở plugin khác trước compile, cơ chế đăng ký source roots có thể khác và phải đọc tài liệu của generator đó.
+This illustrates the default value and is not mandatory to declare. Compiler Plugin passes this generated-sources path during annotation processing so `javac` compiles generated Java sources in the appropriate round. **Normally you do not need `build-helper:add-source` for the default `javac` annotation-processing output.** For code generators running in another plugin prior to `compile`, source root registration works differently—consult that generator's documentation.
 
-Cần phân biệt **file `.java` được sinh**, **file `.class` sau compiler** và **file resource** được `Filer` sinh. Tham số generatedSourcesDirectory liên quan output Java source; không dùng nó như đường dẫn tùy tiện để đặt mọi loại file của dự án.
+Distinguish **generated `.java` files**, **compiled `.class` files**, and **resources** generated via `Filer`. `generatedSourcesDirectory` controls generated Java source output; do not misuse it as a dumping ground for arbitrary project files.
 
-## 9. Demo hoàn chỉnh Java 17: một processor JAR và một ứng dụng dùng nó
+## 9. Complete Java 17 demo: a processor JAR and a consuming application
 
-Bài thực hành tạo **hai Maven projects độc lập** để tránh vòng lặp tự biên dịch processor và tránh giả định thứ tự reactor khi processor JAR chưa được build.
+This lab creates **two independent Maven projects** to avoid self-compilation loops on the processor and avoid reactor ordering assumptions when the processor JAR has not yet been built.
 
-- **Project `note-processor`**: công bố annotation `@GenerateNote` và `NoteProcessor`, phiên bản `1.0.0`, rồi `mvn install` vào local Maven repository.
-- **Project `note-consumer`**: khai báo `note-processor` cho annotation API ở compile classpath với scope `provided`, **đồng thời** liệt kê cùng artifact trong `<annotationProcessorPaths>` để compiler chạy processor. Đây là sự trùng artifact **có chủ đích vì demo gộp API + processor vào một JAR**, không phải mẫu kiến trúc bắt buộc.
-- Processor tìm `@GenerateNote` trên class `App`, đọc `-Anote.message=READY`, tạo Java source `AppNote.java`.
-- App chạy `AppNote.message()` và in đúng `Generated: READY`.
+- **Project `note-processor`**: defines `@GenerateNote` and `NoteProcessor` at version `1.0.0`, then installs into the local Maven repository via `mvn install`.
+- **Project `note-consumer`**: declares `note-processor` in `provided` scope on the compile classpath for the annotation API, **and** lists the same artifact in `<annotationProcessorPaths>` so the compiler executes the processor. This artifact overlap is **intentional because the demo merges API + processor into one JAR**, not a mandatory architecture.
+- The processor finds `@GenerateNote` on class `App`, reads `-Anote.message=READY`, and generates Java source `AppNote.java`.
+- `App` calls `AppNote.message()` and prints `Generated: READY`.
 
-Trong sản phẩm thực tế, annotation API và processor implementation thường nên tách thành **hai artifacts**. Khi đó ứng dụng phụ thuộc annotation API ở compile path, còn processor implementation chỉ nằm trên processor path.
+In production systems, the annotation API and processor implementation should usually be split into **two artifacts**. The application then depends on the annotation API at compile time, while the processor implementation sits strictly on the processor path.
 
-### 9.1. Cấu trúc hai projects
+### 9.1. Structure of the two projects
 
 ~~~text
 apt-workshop/
@@ -340,7 +340,7 @@ apt-workshop/
         └── App.java
 ~~~
 
-Lưu ý các thư mục trên là **hai project Maven độc lập**. Không có parent `pom.xml` ở `apt-workshop/`; phải chạy lệnh Maven ở đúng thư mục của từng project.
+Note that these folders are **two independent Maven projects**. There is no parent `pom.xml` in `apt-workshop/`; run Maven commands inside each project's own directory.
 
 ### 9.2. note-processor/pom.xml
 
@@ -386,17 +386,17 @@ Lưu ý các thư mục trên là **hai project Maven độc lập**. Không có
 </project>
 ~~~
 
-**Đọc POM này:**
+**Reading this POM:**
 
-- `release=17` biên dịch processor bằng Java 17.
-- `<proc>none</proc>` bảo đảm **khi build chính project chứa implementation processor**, compiler không cố chạy annotation processors trong project này.
-- Không có external Java dependencies: `javax.annotation.processing`, `javax.lang.model` và `javax.tools` là Java compiler APIs từ JDK.
-- **Không tạo service registration file** trong demo: consumer sẽ chọn processor bằng fully qualified class name.
-- Sau `mvn install`, Maven local repository có JAR `com.example.apt:note-processor:1.0.0`.
+- `release=17` compiles the processor for Java 17.
+- `<proc>none</proc>` ensures **when building the processor project itself**, the compiler does not try to run annotation processors inside that project.
+- No external Java dependencies: `javax.annotation.processing`, `javax.lang.model`, and `javax.tools` are built-in JDK compiler APIs.
+- **No service registration file** is included in the demo: the consumer selects the processor by fully qualified class name.
+- After `mvn install`, the local Maven repository contains `com.example.apt:note-processor:1.0.0`.
 
 ### 9.3. Annotation: GenerateNote.java
 
-Tạo **note-processor/src/main/java/com/example/apt/GenerateNote.java**:
+Create **note-processor/src/main/java/com/example/apt/GenerateNote.java**:
 
 ~~~java
 package com.example.apt;
@@ -412,11 +412,11 @@ public @interface GenerateNote {
 }
 ~~~
 
-`@Target(TYPE)` giới hạn annotation dùng cho kiểu; processor mẫu bên dưới chỉ chấp nhận class. `RetentionPolicy.SOURCE` là đủ vì processor đọc annotation khi compile; runtime không cần lưu nó để reflection.
+`@Target(TYPE)` restricts the annotation to types; the sample processor below only accepts classes. `RetentionPolicy.SOURCE` suffices because the processor reads it at compile time; runtime reflection does not need it.
 
 ### 9.4. Processor: NoteProcessor.java
 
-Tạo **note-processor/src/main/java/com/example/apt/NoteProcessor.java**:
+Create **note-processor/src/main/java/com/example/apt/NoteProcessor.java**:
 
 ~~~java
 package com.example.apt;
@@ -511,23 +511,23 @@ public final class NoteProcessor extends AbstractProcessor {
 }
 ~~~
 
-**Giải thích API:**
+**API explanation:**
 
-- `@SupportedAnnotationTypes` chỉ định loại annotation mà processor nhận.
-- `@SupportedSourceVersion` mô tả Java source version processor hỗ trợ.
-- `@SupportedOptions` cho phép compiler biết các `-A` options processor hiểu.
-- `RoundEnvironment.getElementsAnnotatedWith(...)` lấy các phần tử có annotation trong round.
-- `ElementKind.CLASS` giúp từ chối trường hợp không phải class.
-- `Filer.createSourceFile` tạo Java source mới và liên kết originating element.
-- `Messager.printMessage(ERROR, ...)` làm compiler báo lỗi khi input không hợp lệ.
-- `processingOver()` giúp không tạo lại file ở final round.
-- Option `note.message` được giới hạn `[A-Za-z0-9_]+` để tránh chèn ký tự lạ vào Java string literal được sinh. Với processor thực tế nhận chuỗi tùy ý, phải escape Java source đầy đủ chứ không dùng cách nối chuỗi trực tiếp này.
+- `@SupportedAnnotationTypes` specifies which annotation types the processor handles.
+- `@SupportedSourceVersion` declares the Java source version supported by the processor.
+- `@SupportedOptions` informs the compiler which `-A` options the processor recognizes.
+- `RoundEnvironment.getElementsAnnotatedWith(...)` retrieves annotated elements in the current round.
+- `ElementKind.CLASS` rejects non-class targets.
+- `Filer.createSourceFile` creates a new Java source file linked to its originating element.
+- `Messager.printMessage(ERROR, ...)` reports a compiler error on invalid input.
+- `processingOver()` avoids regenerating files on the final round.
+- `note.message` is restricted to `[A-Za-z0-9_]+` to prevent injecting unescaped characters into the generated Java string literal. In a real processor accepting arbitrary strings, properly escape Java literals rather than concatenating directly.
 
-Đây là implementation **tối giản có thể biên dịch**, không phải bộ generator production. Trong dự án lớn, cần kiểm tra duplicate file names, compatibility với incremental compilation, option validation chi tiết, source version và xử lý multi-round nghiêm ngặt hơn.
+This is a **minimal compilable implementation**, not a production code generator. Real-world projects need duplicate filename handling, incremental compilation support, thorough option validation, source version handling, and stricter multi-round logic.
 
-### 9.5. Build và install processor
+### 9.5. Build and install the processor
 
-Trên Linux/macOS, từ thư mục `apt-workshop`:
+On Linux/macOS, from `apt-workshop`:
 
 ~~~bash
 cd note-processor
@@ -535,9 +535,9 @@ mvn -B clean install
 cd ..
 ~~~
 
-Trên Windows PowerShell cũng có thể dùng cùng các lệnh `cd` và `mvn`; `-B` bật batch mode, không ảnh hưởng annotation-processing logic.
+In Windows PowerShell, the same `cd` and `mvn` commands work; `-B` enables batch mode without affecting annotation processing logic.
 
-Sau `install`, local Maven repository mặc định chứa những tệp chính:
+After `install`, the default local Maven repository contains:
 
 ~~~text
 ~/.m2/repository/com/example/apt/note-processor/1.0.0/
@@ -545,11 +545,11 @@ Sau `install`, local Maven repository mặc định chứa những tệp chính:
   note-processor-1.0.0.jar
 ~~~
 
-Nếu dùng custom local repository, đường dẫn thực tế sẽ khác. **Không chuyển sang consumer trước khi install processor thành công**; nếu không, consumer không resolve được artifact giả định của demo.
+If using a custom local repository, the actual path differs. **Do not proceed to the consumer until the processor installs successfully**; otherwise, the consumer cannot resolve the demo's artifact.
 
 ### 9.6. note-consumer/pom.xml
 
-Tạo **note-consumer/pom.xml**:
+Create **note-consumer/pom.xml**:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -614,20 +614,20 @@ Tạo **note-consumer/pom.xml**:
 </project>
 ~~~
 
-**Tại sao khai báo `note-processor` hai nơi?**
+**Why declare `note-processor` in two places?**
 
-- Ở `<dependencies>` với scope `provided`, JAR này **cung cấp annotation class `@GenerateNote` để source App biên dịch**. Vì annotation có SOURCE retention, demo runtime không cần processor JAR.
-- Ở `<annotationProcessorPaths>`, cùng JAR cung cấp **processor implementation** cho compiler gọi khi compile. Đây là đường dẫn build-tool, không đơn thuần là runtime dependency.
-- `<annotationProcessors>` chọn `com.example.apt.NoteProcessor` rõ ràng, không dựa vào service discovery hay implicit classpath scanning.
-- `<compilerArgs>` truyền `-Anote.message=READY`, đọc qua `processingEnv.getOptions()`.
-- `<release>17</release>` đặt Java release; nó **không tự kích hoạt** annotation processor.
-- Không có `<proc>full</proc>` để tránh đòi hỏi cụ thể về các bản JDK 17 update cũ; explicit processor selection đã yêu cầu xử lý annotation.
+- In `<dependencies>` with `provided` scope, this JAR **supplies the `@GenerateNote` annotation class so `App` compiles**. Since the annotation has `SOURCE` retention, the demo does not need the processor JAR at runtime.
+- In `<annotationProcessorPaths>`, the same JAR supplies the **processor implementation** for the compiler to run during compilation. This is a build-tool path, not a runtime dependency.
+- `<annotationProcessors>` explicitly names `com.example.apt.NoteProcessor` rather than relying on service discovery or implicit classpath scanning.
+- `<compilerArgs>` passes `-Anote.message=READY`, read via `processingEnv.getOptions()`.
+- `<release>17</release>` sets the Java release; it **does not automatically enable** annotation processors.
+- `<proc>full</proc>` is omitted to avoid requiring newer JDK 17 updates; explicit processor selection already triggers annotation processing.
 
-**Chính sách production tốt hơn:** tạo artifact annotation API riêng (chứa `@GenerateNote`) và artifact processor riêng (chứa `NoteProcessor`); consumer đưa API vào compile dependencies và processor implementation **chỉ vào processor path**, thay vì đưa implementation vào compile classpath như demo gộp.
+**Better production practice:** create a separate annotation API artifact (containing `@GenerateNote`) and a separate processor artifact (containing `NoteProcessor`); the consumer places the API in compile dependencies and the processor implementation **only on the processor path**, rather than putting the implementation on the compile classpath like this combined demo.
 
-### 9.7. Source class sử dụng generated class
+### 9.7. Source class using the generated class
 
-Tạo **note-consumer/src/main/java/com/example/app/App.java**:
+Create **note-consumer/src/main/java/com/example/app/App.java**:
 
 ~~~java
 package com.example.app;
@@ -646,11 +646,11 @@ public final class App {
 }
 ~~~
 
-`AppNote` **chưa có trong source tree** lúc mới tạo. Đây không phải lỗi thiết kế: processor sẽ sinh class ấy trong quá trình compile. Nếu processor không chạy, compiler báo không tìm thấy `AppNote`.
+`AppNote` **does not exist in the source tree** initially. That is intentional: the processor generates that class during compilation. If the processor fails to run, the compiler reports that `AppNote` cannot be found.
 
-### 9.8. Chạy consumer và xác minh file được sinh
+### 9.8. Run the consumer and inspect generated files
 
-Từ thư mục `apt-workshop` sau khi đã install processor:
+From `apt-workshop` after installing the processor:
 
 ~~~bash
 cd note-consumer
@@ -658,19 +658,19 @@ mvn -B clean package
 java -cp target/classes com.example.app.App
 ~~~
 
-**Stdout chính xác của lệnh Java cuối** khi build thành công:
+**Exact stdout of the final Java command** when the build succeeds:
 
 ~~~text
 Generated: READY
 ~~~
 
-Thư mục generated source dự kiến có:
+The generated source directory should contain:
 
 ~~~text
 target/generated-sources/annotations/com/example/app/AppNote.java
 ~~~
 
-Code được sinh tương đương:
+With generated Java code equivalent to:
 
 ~~~java
 package com.example.app;
@@ -684,32 +684,32 @@ public final class AppNote {
 }
 ~~~
 
-Trong `target/classes/` dự kiến có:
+In `target/classes/`, you should see:
 
 ~~~text
 com/example/app/App.class
 com/example/app/AppNote.class
 ~~~
 
-Bạn có thể kiểm tra các class:
+You can inspect the JAR contents:
 
 ~~~bash
 jar tf target/note-consumer-1.0.0.jar
 ~~~
 
-JAR phải chứa `com/example/app/App.class` và `com/example/app/AppNote.class` nếu packaging bình thường. Kết quả `jar tf` còn có entries khác; danh sách trên không phải toàn bộ stdout.
+The JAR will contain `com/example/app/App.class` and `com/example/app/AppNote.class` under normal packaging. `jar tf` prints additional entries as well; the list above is not the complete stdout.
 
-POM demo không cấu hình `Main-Class` trong manifest, nên lệnh `java -cp target/classes com.example.app.App` là lựa chọn rõ ràng. Nếu muốn chạy từ main JAR, vì generated class chỉ dùng Java chuẩn và annotation có SOURCE retention:
+The demo POM does not set `Main-Class` in the manifest, so `java -cp target/classes com.example.app.App` is the cleanest way to run it. Since the generated class only uses standard Java and the annotation has `SOURCE` retention, running from the main JAR:
 
 ~~~bash
 java -cp target/note-consumer-1.0.0.jar com.example.app.App
 ~~~
 
-lệnh này cũng dự kiến in đúng `Generated: READY`. Trong demo không cần mang theo JAR processor ở runtime.
+is also expected to print `Generated: READY`. The demo does not need the processor JAR at runtime.
 
-### 9.9. Thử bỏ processor path để thấy lỗi
+### 9.9. Experiment: remove the processor path to observe the error
 
-Chỉ thực hiện trên **bản sao project demo**. Nếu bỏ cả `<annotationProcessorPaths>` và `<annotationProcessors>` và đảm bảo annotation processor không tự chạy từ classpath (ví dụ bằng `<proc>none</proc>`), build sẽ không sinh `AppNote`. Khi source vẫn tham chiếu `AppNote.message()`, compiler có thể báo dạng:
+Perform this only on **a copy of the demo project**. If you remove both `<annotationProcessorPaths>` and `<annotationProcessors>` and ensure annotation processing does not auto-run from the classpath (e.g., via `<proc>none</proc>`), the build will not generate `AppNote`. Since source code still calls `AppNote.message()`, the compiler will report an error such as:
 
 ~~~text
 cannot find symbol
@@ -717,32 +717,32 @@ cannot find symbol
   location: class com.example.app.App
 ~~~
 
-Văn bản diagnostic thay đổi theo JDK/Compiler Plugin; đây chỉ là **dạng lỗi minh họa**, không phải stdout cố định. Với JDK 23+, việc không bật annotation processing là nguyên nhân thường gặp khi một project từng dựa vào quét classpath ngầm.
+Diagnostic wording varies by JDK and Compiler Plugin; this is an **illustrative error pattern**, not fixed stdout. On JDK 23+, failing to enable annotation processing is a common cause when migrating projects that previously relied on implicit classpath scanning.
 
-Để sửa, khôi phục processor path, processor class selection và option như phần 9.6. Sau đó chạy:
+To fix, restore the processor path, processor class selection, and option from Section 9.6, then run:
 
 ~~~bash
 mvn -B clean package
 ~~~
 
-Dùng `clean` để tránh generated source/class cũ trong `target/` che giấu sự cố.
+Using `clean` prevents stale generated sources or classes in `target/` from masking the issue.
 
-## 10. Ví dụ thực tế: annotation API và processor implementation tách riêng
+## 10. Real-world example: separating annotation API and processor implementation
 
-Với những thư viện tạo mã phổ biến, cách tách trách nhiệm rõ ràng là:
+With popular code-generation libraries, the clean separation of responsibilities is:
 
 ~~~text
 compile classpath:
-  API annotation types mà source Java import
+  annotation API types imported by Java sources
 
 processor path:
-  processor implementation + dependencies của nó
+  processor implementation + its dependencies
 
 runtime classpath:
-  những libraries thật sự cần khi ứng dụng chạy
+  libraries actually required when the application executes
 ~~~
 
-Ví dụ MapStruct (mảnh POM mô tả vị trí, **không phải ví dụ runnable độc lập**, version phải được chọn nhất quán theo project):
+MapStruct example (POM fragments showing placement, **not a standalone runnable example**; pick consistent versions for your project):
 
 ~~~xml
 <dependencies>
@@ -776,17 +776,17 @@ Ví dụ MapStruct (mảnh POM mô tả vị trí, **không phải ví dụ runn
 </build>
 ~~~
 
-Đây là **hai phần POM** phải được gộp vào cấu trúc `<project>` hợp lệ; không chạy nguyên mảnh XML như một file độc lập. Ví dụ minh họa sự phân chia **`mapstruct` API vs `mapstruct-processor` build tool**, không bao gồm mapper interface hoặc business logic cụ thể.
+These are **two POM fragments** that must be merged into a valid `<project>` structure; do not run the XML snippet as a standalone file. The example illustrates splitting **`mapstruct` API vs. `mapstruct-processor` build tool**, omitting specific mapper interfaces or business logic.
 
-Với Lombok, JPA metamodel generators và các công cụ tương tự, mô hình đường dẫn cũng quan trọng nhưng yêu cầu module-access, version compatibility và processing options có thể khác. **Không copy nguyên cấu hình MapStruct sang một processor khác** mà không đọc hướng dẫn chính thức.
+For Lombok, JPA metamodel generators, and similar tools, the path separation principle still matters, yet module-access flags, version compatibility, and processing options can differ. **Do not copy a MapStruct configuration verbatim for another processor** without consulting its official guide.
 
-## 11. Maven 4 và Maven Compiler Plugin 4.x: processor dependency types
+## 11. Maven 4 and Maven Compiler Plugin 4.x: processor dependency types
 
-Đây là thay đổi quan trọng giữa hai thế hệ:
+This is an important change between the two generations:
 
 ### Maven 3 + Compiler Plugin 3.x
 
-Thông thường dùng:
+Typically uses:
 
 ~~~xml
 <annotationProcessorPaths>
@@ -800,7 +800,7 @@ Thông thường dùng:
 
 ### Maven 4 + Compiler Plugin 4.x
 
-Các version Compiler Plugin 4.x hỗ trợ khai báo processor như **dependency với type đặc biệt**:
+Compiler Plugin 4.x versions support declaring processors as **dependencies with specialized types**:
 
 ~~~xml
 <dependency>
@@ -811,69 +811,69 @@ Các version Compiler Plugin 4.x hỗ trợ khai báo processor như **dependenc
 </dependency>
 ~~~
 
-Các type được tài liệu Maven 4 mô tả:
+Types documented for Maven 4:
 
-| Type | Ý nghĩa |
+| Type | Meaning |
 | --- | --- |
-| **processor** | Processor dependency, plugin cố xác định classpath/module path |
-| **classpath-processor** | Cố định processor trên **processor classpath** |
-| **modular-processor** | Cố định processor trên **processor module path** |
+| **processor** | Processor dependency; plugin attempts to determine classpath vs. module path |
+| **classpath-processor** | Pins processor on the **processor classpath** |
+| **modular-processor** | Pins processor on the **processor module path** |
 
-**Khuyến nghị:** nếu biết processor thuộc classpath hay module path, dùng type rõ ràng thay vì `processor` và phụ thuộc heuristics. Đối với processor kiểu classpath như demo, `classpath-processor` minh bạch hơn.
+**Recommendation:** when you know whether a processor belongs on the classpath or module path, declare the explicit type rather than `processor` and heuristics. For classpath-based processors like the demo, `classpath-processor` is clearer.
 
-`annotationProcessorPaths` trong Compiler Plugin 4.x được đánh dấu **deprecated**, có kế hoạch loại bỏ ở phiên bản tương lai; thay thế bằng typed processor dependencies khi dùng đúng tổ hợp Maven 4 + Compiler Plugin 4.x. **Không đưa `classpath-processor` vào Maven 3/Compiler Plugin 3.x rồi cho rằng nó có cùng behavior.**
+`annotationProcessorPaths` in Compiler Plugin 4.x is marked **deprecated**, slated for removal in a future release; replace it with typed processor dependencies when running the Maven 4 + Compiler Plugin 4.x combination. **Do not put `classpath-processor` into Maven 3 / Compiler Plugin 3.x expecting the same behavior.**
 
-Khi nâng Maven 3 lên 4, cần kiểm tra:
+When upgrading from Maven 3 to 4, verify:
 
-1. Version Maven Core và Compiler Plugin có hỗ trợ typed processor dependencies.
-2. API annotation có nằm trên compile path khi source cần import không.
-3. Processor implementation được khai báo trên processor path hay module path đúng.
-4. Chính sách annotation processing của JDK hiện tại.
-5. Compiler/test executions và generated sources có cùng output như trước.
-6. Plugin khác có hiểu artifact types mới hay không; không giả định mọi plugin đều đã hỗ trợ.
+1. Maven Core and Compiler Plugin versions support typed processor dependencies.
+2. Annotation APIs remain on the compile path when sources import them.
+3. Processor implementations are declared on the right processor path or module path.
+4. The active JDK's annotation processing policy.
+5. Compiler/test executions and generated sources produce the same outputs as before.
+6. Other plugins understand the new artifact types; do not assume every plugin supports them yet.
 
-## 12. JPMS: processor classpath không phải processor module path
+## 12. JPMS: processor classpath is not the processor module path
 
-Nếu project có `module-info.java`, một số dependencies được đặt trên **module path**. Annotation processors cũng có thể được đưa lên **processor module path** khi chúng được thiết kế như Java modules.
+If a project has `module-info.java`, certain dependencies go on the **module path**. Annotation processors can also be placed on the **processor module path** when designed as Java modules.
 
-Phân biệt:
+Distinguish:
 
-- `javac -classpath`: types cho application compile.
-- `javac --module-path`: modules cho code đang biên dịch.
-- `javac -processorpath` hoặc `--processor-path`: classpath để tìm/load processors.
-- `javac --processor-module-path`: module path để tìm/load modular processors.
+- `javac -classpath`: types for application compilation.
+- `javac --module-path`: modules for code being compiled.
+- `javac -processorpath` or `--processor-path`: classpath for locating/loading processors.
+- `javac --processor-module-path`: module path for locating/loading modular processors.
 
-Không nên chọn `modular-processor` chỉ vì **ứng dụng** dùng `module-info.java`: processor JAR phải tương thích cơ chế module path/registration của nó. Ngược lại, một processor không modular thường được dùng thuận tiện trên processor classpath ngay cả khi ứng dụng có mô hình module.
+Do not pick `modular-processor` merely because the **application** uses `module-info.java`: the processor JAR itself must support module-path registration. Conversely, a non-modular processor often works cleanly on the processor classpath even when the application is modular.
 
-Một số frameworks dựa vào compiler internals hoặc reflection có thể cần flags phù hợp với JDK/module access. **Không mở rộng module access bằng `--add-opens` một cách tùy tiện** chỉ để che lỗi version không tương thích; trước hết kiểm tra JDK, processor version và hướng dẫn chính thức.
+Some frameworks relying on compiler internals or reflection may require flags matching JDK/module access rules. **Do not widen module access arbitrarily with `--add-opens`** just to hide version incompatibilities; check the JDK, processor version, and official guides first.
 
-## 13. annotationProcessorPathsUseDepMgmt và transitive processor dependencies
+## 13. annotationProcessorPathsUseDepMgmt and transitive processor dependencies
 
-Maven Compiler Plugin 3.13.0 hỗ trợ cấu hình:
+Maven Compiler Plugin 3.13.0 supports:
 
 ~~~xml
 <annotationProcessorPathsUseDepMgmt>true</annotationProcessorPathsUseDepMgmt>
 ~~~
 
-Cờ này **ảnh hưởng cách dependencyManagement được áp dụng cho transitive dependencies** của annotationProcessorPaths. Nó **không phải công tắc bật/tắt toàn bộ dependencyManagement**, và không làm annotation processors tự xuất hiện ở compile classpath.
+This flag **affects how `dependencyManagement` is applied to transitive dependencies** of `annotationProcessorPaths`. It **is not an on/off switch for all `dependencyManagement`**, and does not place annotation processors onto the compile classpath.
 
-Phân biệt hai trường hợp:
+Distinguish two cases:
 
-1. **Top-level processor path version** có thể lấy từ dependencyManagement khi cấu hình/plugin hỗ trợ; đó là việc quản lý version của chính artifact được liệt kê.
-2. **Transitive dependencies của processor** có thể chịu lựa chọn management khác; cờ `annotationProcessorPathsUseDepMgmt` của Compiler Plugin 3.x điều khiển khía cạnh này.
+1. **Top-level processor path versions** can be pulled from `dependencyManagement` where supported by the configuration/plugin; this manages the version of the listed artifact itself.
+2. **Transitive dependencies of the processor** may follow different management resolution; `annotationProcessorPathsUseDepMgmt` in Compiler Plugin 3.x controls that behavior.
 
-Nếu một processor gặp `ClassNotFoundException` hoặc `NoSuchMethodError`, nguyên nhân có thể do **xung đột phiên bản trong processor path**, không phải trong compile dependency tree của ứng dụng. Hãy kiểm tra resolved processor artifacts và plugin configuration tương ứng; không chỉ dựa vào `mvn dependency:tree` của application classpath để khẳng định processor dependencies đúng.
+If a processor throws `ClassNotFoundException` or `NoSuchMethodError`, the root cause may be a **version conflict inside the processor path**, not in the application's compile dependency tree. Inspect resolved processor artifacts and plugin configuration rather than assuming `mvn dependency:tree` of the application classpath validates processor dependencies.
 
-Compiler Plugin 3.x còn cho phép **exclusions** trên path entries từ phiên bản phù hợp (ví dụ 3.13.0 hỗ trợ). Chỉ loại transitive dependency khi đã có bằng chứng xung đột; loại nhầm thư viện processor cần có sẽ làm build fail.
+Compiler Plugin 3.x also allows **exclusions** on path entries in supported versions (e.g., 3.13.0 supports them). Only exclude transitive dependencies with concrete evidence of a conflict; excluding a required processor library will break the build.
 
-## 14. Main compile và test compile có thể cần processors khác nhau
+## 14. Main compile and test compile may need different processors
 
-Với `packaging=jar`:
+With `packaging=jar`:
 
-- Phase **compile** chạy `compiler:compile` cho `src/main/java`.
-- Phase **test-compile** chạy `compiler:testCompile` cho `src/test/java`, với classpath và output test riêng.
+- The **compile** phase runs `compiler:compile` on `src/main/java`.
+- The **test-compile** phase runs `compiler:testCompile` on `src/test/java` with a separate test classpath and output.
 
-Cấu hình **ở cấp plugin** có thể tác động tới nhiều goals của Maven Compiler Plugin. Nếu processor chỉ nên chạy cho main sources hoặc chỉ nên chạy cho test sources, cần cấu hình theo **execution ID** phù hợp:
+Plugin-level `<configuration>` applies across multiple Maven Compiler Plugin goals. If a processor should only run for main sources or only for test sources, configure it on the appropriate **execution ID**:
 
 ~~~xml
 <plugin>
@@ -900,139 +900,139 @@ Cấu hình **ở cấp plugin** có thể tác động tới nhiều goals củ
 </plugin>
 ~~~
 
-Đây là **mảnh plugin**; mục đích minh họa cấu hình cho implied execution `default-compile` thay vì tạo một execution mới gây compile trùng. Cấu hình `default-testCompile` riêng nếu cần xử lý annotations ở test sources bằng một processor khác.
+This is a **plugin fragment** illustrating how to configure the implied `default-compile` execution instead of adding a new execution that compiles twice. Configure `default-testCompile` separately if test sources need a different processor.
 
-Không thêm execution `compiler:compile` mới chỉ để truyền annotationProcessorPaths: `jar` packaging đã bind compile goal mặc định. Khi có hai compiler executions cùng phase, annotation processor có thể chạy lặp hoặc tạo file trùng.
+Do not add a new `compiler:compile` execution just to pass `annotationProcessorPaths`: `jar` packaging already binds the default compile goal. Having two compiler executions in the same phase can run the processor twice or emit duplicate file errors.
 
-## 15. Java source generation khác những cơ chế tạo code khác
+## 15. Java source generation vs. other code-generation mechanisms
 
-Annotation processing chỉ là một loại code generation. Không nên nhầm với:
+Annotation processing is only one form of code generation. Do not confuse it with:
 
-- **OpenAPI/Protobuf/ANTLR plugins**: thường generate Java từ schema ngoài, gắn vào phase như `generate-sources`; không nhất thiết dùng JSR 269 annotation processing.
-- **Java annotation processors**: chạy trong javac compile với annotation model API, thường generated sources ở `target/generated-sources/annotations`.
-- **Runtime proxies/code generation**: xảy ra khi ứng dụng chạy, không phải lúc Maven compiler xử lý annotation.
-- **Bytecode instrumentation**: một số tool sửa class bytes, có thể dùng Java agent hoặc build plugin khác, không nhất thiết sinh Java source.
-- **Javadoc tags/processors**: xử lý docs, không đồng nghĩa `javax.annotation.processing.Processor`.
+- **OpenAPI/Protobuf/ANTLR plugins**: typically generate Java from external schemas, bound to phases like `generate-sources`; not necessarily JSR 269 annotation processing.
+- **Java annotation processors**: run inside `javac` compilation via the annotation model API, typically outputting generated sources to `target/generated-sources/annotations`.
+- **Runtime proxies/code generation**: happen when the application runs, not while Maven compiles annotations.
+- **Bytecode instrumentation**: tools modifying `.class` bytes via a Java agent or another build plugin without necessarily emitting Java source.
+- **Javadoc tags/doclets**: process documentation, not `javax.annotation.processing.Processor`.
 
-Nếu một build có nhiều generator, phải xác định rõ **producer/consumer order**. Một generator từ schema cần tạo `.java` **trước compile**; annotation processor lại có thể sinh Java **trong compile rounds**.
+If a build combines multiple generators, define the **producer/consumer order** clearly. A schema generator must create `.java` files **before `compile`**; an annotation processor can emit Java files **during compile rounds**.
 
-## 16. Incremental build, clean build và stale generated sources
+## 16. Incremental builds, clean builds, and stale generated sources
 
-Generated code có thể tồn tại trong `target/` từ lượt build trước. Một ví dụ đáng lo:
+Generated code can linger in `target/` from an earlier build. A risky scenario:
 
-1. Build có processor chạy thành công và sinh `AppNote.java`.
-2. Developer vô tình tắt annotation processing.
-3. `target/classes/AppNote.class` vẫn còn từ build cũ.
-4. Lượt `mvn compile` không clean có thể trông thành công trong một số trường hợp dù cấu hình processor mới đã hỏng.
+1. A build runs the processor successfully and generates `AppNote.java`.
+2. A developer accidentally disables annotation processing.
+3. `target/classes/AppNote.class` remains from the old build.
+4. A non-clean `mvn compile` may appear to succeed even though the new processor setup is broken.
 
-Vì vậy khi điều tra processor:
+Therefore, when investigating processors, run:
 
 ~~~bash
 mvn -B clean compile
 ~~~
 
-rồi kiểm tra **generated source mới**, compiler logs và actual `.class` output. **Clean build là phép thử tốt để phát hiện generated outputs cũ che khuất vấn đề**.
+and inspect **newly generated sources**, compiler logs, and actual `.class` outputs. **A clean build is the right check to catch stale generated outputs hiding a broken configuration.**
 
-Maven Compiler Plugin có cơ chế incrementalCompilation, nhưng annotation processors có thể sinh file dựa trên nhiều source/classpath elements hoặc aggregate toàn project. Đừng mặc định mọi processor hỗ trợ incremental compilation chính xác. Một số build tools/IDEs có các annotation processor settings riêng, vì vậy kết quả IDE có thể không tương đồng với Maven CLI.
+Maven Compiler Plugin supports `incrementalCompilation`, yet annotation processors can generate files from multiple source/classpath elements or project-wide metadata. Do not assume every processor handles incremental compilation accurately. Build tools and IDEs also maintain separate annotation-processing settings, so IDE behavior may diverge from the Maven CLI.
 
-Nếu generated code bắt đầu lỗi sau khi đổi version processor, hãy thử clean build trong môi trường xác định, thay vì sửa trực tiếp file dưới target rồi commit.
+If generated code starts failing after upgrading a processor version, run a clean build in a deterministic environment rather than editing generated files under `target` and committing them.
 
-## 17. Bảo mật: processor là code được thực thi trong build
+## 17. Security: processors are executable code during builds
 
-Một annotation processor được tải và chạy bởi compiler có thể:
+An annotation processor loaded and executed by the compiler can:
 
-- Đọc source code và compiler model.
-- Tạo/sửa generated files thông qua API hoặc các cơ chế khác mà process được phép.
-- Tương tác với filesystem và network theo quyền của môi trường build nếu implementation cố làm vậy.
-- Truy cập một số environment values/CI credentials nếu quyền process cho phép.
+- Read source code and the compiler model.
+- Create or modify generated files via APIs or other OS-permitted operations.
+- Interact with the filesystem and network under the build environment's privileges if implemented to do so.
+- Access environment variables or CI credentials accessible to the build process.
 
-Do đó:
+Accordingly:
 
-1. **Chỉ chọn processors được duyệt**, pin versions và kiểm tra nguồn artifacts.
-2. Ưu tiên liệt kê rõ `<annotationProcessors>` hoặc typed processor dependencies khi được hỗ trợ.
-3. Không bật implicit discovery của mọi JAR một cách vô ý.
-4. Không trao secrets/production credentials cho build job không cần chúng.
-5. Không trộn processor implementation vào runtime dependencies nếu không có lý do.
-6. Không nhận processor JAR không tin cậy rồi cho chạy trong CI có quyền publish.
-7. Kiểm soát transitive dependencies của processor path, không chỉ application dependencies.
-8. Theo dõi changelog của processors khi nâng Java/JDK.
-9. Dùng build logs thận trọng: compiler args và diagnostics có thể lộ thông tin.
-10. Trong JDK 23+, hãy xem yêu cầu cấu hình explicit là một biện pháp giảm auto-execution, **không phải bảo đảm mọi processor đã chỉ định đều an toàn**.
+1. **Only use vetted processors**, pin versions, and verify artifact provenance.
+2. Prefer listing `<annotationProcessors>` explicitly or using typed processor dependencies where supported.
+3. Never leave implicit discovery enabled across arbitrary JARs unintentionally.
+4. Do not expose production secrets/credentials to build jobs that do not need them.
+5. Do not mix processor implementations into runtime dependencies without a clear reason.
+6. Never execute untrusted processor JARs inside CI runners with publishing privileges.
+7. Audit transitive dependencies on the processor path, not just application dependencies.
+8. Follow processor changelogs when upgrading Java/JDK versions.
+9. Handle build logs carefully: compiler args and diagnostics can leak sensitive information.
+10. On JDK 23+, treat explicit configuration as a safeguard against accidental auto-execution, **not a guarantee that every declared processor is safe**.
 
-## 18. Lỗi thường gặp khi cấu hình annotation processing
+## 18. Common errors when configuring annotation processing
 
-| Triệu chứng | Nguyên nhân khả dĩ | Kiểm tra/sửa |
+| Symptom | Likely cause | Check / fix |
 | --- | --- | --- |
-| `cannot find symbol: AppNote` | Processor không chạy, không sinh source hoặc source stale | `mvn clean compile`, xem processor config và generated sources |
-| `Annotation processor ... not found` | Sai FQCN, JAR chưa có trên processor path | Kiểm tra `<annotationProcessors>` và artifact coordinates |
-| `package com.example.apt does not exist` | Annotation API thiếu ở compile classpath | Thêm dependency API phù hợp; processor path không thay compile path |
-| Đã có processor JAR trong dependency mà JDK 23+ không chạy | Dựa vào implicit classpath scanning | Khai báo processors/path tường minh |
-| `-proc:full` không được javac nhận | JDK update cũ hoặc toolchain khác | Không ép proc full khi có processor selection; kiểm tra `javac -version` |
-| `Attempt to recreate a file for type ...` | Processor tạo file cùng tên nhiều rounds/lượt | Kiểm tra processingOver, Filer và generated file naming |
-| Build thành công nhưng thiếu generated class trên clean CI | IDE có annotation processing riêng, CLI không cấu hình | Kiểm tra Maven Compiler Plugin POM hiệu lực |
-| Processor tạo file nhưng compiler vẫn không thấy class | Sai package/class name, code generated không hợp lệ hoặc output path sai | Kiểm tra generated source và compiler diagnostics |
-| `NoClassDefFoundError` trong processor | Thiếu transitive processor dependency | Kiểm tra annotationProcessorPaths và management |
-| Processor version xung đột JDK | Dùng compiler internals không tương thích | Nâng processor theo hướng dẫn của publisher |
-| Duplicate generated file error | Hai processors cùng sinh class hoặc compile execution trùng | Rà soát processors và default/custom executions |
-| Source annotation nhận được, không có output | Processor không hỗ trợ annotation FQCN, option validation lỗi | Kiểm tra SupportedAnnotationTypes và Messager |
-| `Unrecognized processor option` warning | `-Akey` không được processor hỗ trợ | Kiểm tra `@SupportedOptions` và spelling |
-| Test code gen không chạy | Chỉ cấu hình main compile hoặc test processor path khác | Xem `default-testCompile` và test classpath |
-| Code chạy local nhưng lỗi trên CI | Processor chưa install/publish, repository rights sai | Kiểm tra GAV, local vs remote repository, credentials |
-| `module-info.java` làm processor không tìm thấy | Nhầm processor path và module path | Xem type `classpath-processor`/`modular-processor` theo stack |
-| Generated file bị commit nhầm | Chưa phân biệt src với target | Bỏ output build khỏi Git; tái sinh trong CI |
-| Dùng `-D` thay cho `-A` mà option không có tác dụng | Maven property không được map sang compilerArgs | Thêm `<arg>-Akey=${property}</arg>` có chủ đích |
+| `cannot find symbol: AppNote` | Processor did not run, failed to emit source, or stale sources | `mvn clean compile`, check processor config and generated sources |
+| `Annotation processor ... not found` | Wrong FQCN, or JAR missing from processor path | Verify `<annotationProcessors>` and artifact coordinates |
+| `package com.example.apt does not exist` | Annotation API missing on compile classpath | Add appropriate API dependency; processor path does not replace compile path |
+| Processor JAR is a dependency, yet JDK 23+ skips running it | Relied on implicit classpath scanning | Declare processors/path explicitly |
+| `-proc:full` rejected by `javac` | Older JDK update or different toolchain | Do not force `-proc:full` when explicit processor selection works; check `javac -version` |
+| `Attempt to recreate a file for type ...` | Processor creates the same file across multiple rounds/passes | Check `processingOver`, `Filer`, and generated file naming |
+| Build passes locally, missing generated class in clean CI | IDE uses its own annotation processing, CLI POM lacks config | Inspect Maven Compiler Plugin effective POM |
+| Processor writes file, yet compiler still cannot find class | Wrong package/class name, invalid generated code, or wrong output path | Inspect generated source and compiler diagnostics |
+| `NoClassDefFoundError` inside processor | Missing transitive processor dependency | Check `annotationProcessorPaths` and dependency management |
+| Processor version conflicts with JDK | Uses incompatible compiler internals | Upgrade processor per publisher's release notes |
+| Duplicate generated file error | Two processors emit the same class or duplicate compile execution | Review processors and default/custom executions |
+| Source annotation recognized, zero output | Processor doesn't claim annotation FQCN, or option validation failed | Check `@SupportedAnnotationTypes` and `Messager` output |
+| `Unrecognized processor option` warning | `-Akey` unsupported by processor | Check `@SupportedOptions` and spelling |
+| Test codegen does not run | Only configured main compile, or test processor path differs | Check `default-testCompile` and test classpath |
+| Works locally, fails in CI | Processor not installed/published, wrong repository permissions | Verify GAV, local vs. remote repository, credentials |
+| `module-info.java` causes processor not found | Confused processor path with module path | Check `classpath-processor` / `modular-processor` per setup |
+| Generated files accidentally committed | Confused `src` with `target` | Remove build outputs from Git; regenerate in CI |
+| Passed `-D` instead of `-A` and option had no effect | Maven property not mapped into `compilerArgs` | Explicitly add `<arg>-Akey=${property}</arg>` |
 
-Đọc error gốc thay vì xóa cache hoặc thêm flags ngẫu nhiên. Nhiều lỗi liên quan annotation processors phát sinh trong compiler JVM, nhưng log nhìn chung vẫn được Maven Compiler Plugin thu nhận dưới phase compile.
+Read the root error instead of deleting caches or adding random flags. Most annotation processor errors originate inside the compiler JVM, yet Maven Compiler Plugin surfaces them under the `compile` phase.
 
-## 19. Quy trình chẩn đoán theo từng tầng
+## 19. Layered diagnostic workflow
 
-**Bước 1 — Xác nhận toolchain**
+**Step 1 — Verify the toolchain**
 
 ~~~bash
 mvn -version
 javac -version
 ~~~
 
-`mvn -version` xác nhận JDK chạy Maven; `javac -version` trong shell là compiler mặc định của shell. Nếu Maven dùng **toolchains** hoặc Compiler Plugin chỉ định executable khác, hai thông số không nhất thiết đại diện cho cùng compiler. Kiểm tra effective compiler config.
+`mvn -version` reports the JDK running Maven; `javac -version` in a shell reports the shell's default compiler. If Maven uses **toolchains** or Compiler Plugin specifies a separate `executable`, those two numbers may not match the actual compiler. Check the effective compiler configuration.
 
-**Bước 2 — Đọc POM hiệu lực**
+**Step 2 — Inspect the effective POM**
 
 ~~~bash
 mvn help:effective-pom
 mvn help:active-profiles
 ~~~
 
-Tìm đúng version Compiler Plugin, `annotationProcessorPaths`, `annotationProcessors`, `proc`, `compilerArgs`, profile và parent inheritance. Lưu ý `<pluginManagement>` và actual `<plugins>`; một execution từ parent/profile cũng có thể chạy processor ở những phase khác.
+Verify the Compiler Plugin version, `annotationProcessorPaths`, `annotationProcessors`, `proc`, `compilerArgs`, active profiles, and parent inheritance. Watch both `<pluginManagement>` and active `<plugins>`; an execution from a parent or profile can invoke processors in other phases too.
 
-**Bước 3 — Clean compile để tránh stale source**
+**Step 3 — Clean compile to rule out stale sources**
 
 ~~~bash
 mvn -B clean compile
 ~~~
 
-Nếu fail, xác định lỗi đến từ **tìm annotation type**, **tìm processor implementation**, **chạy processor** hay **biên dịch generated code**.
+If it fails, identify whether the failure is **finding the annotation type**, **finding the processor implementation**, **executing the processor**, or **compiling generated code**.
 
-**Bước 4 — Quan sát generated source/output**
+**Step 4 — Inspect generated sources and outputs**
 
-Trong project phù hợp, xem:
+In the project, inspect:
 
 ~~~text
 target/generated-sources/annotations/
 target/classes/
 ~~~
 
-Nếu processor chỉ validate và không sinh Java, việc thư mục generated source trống chưa đủ chứng minh processor không chạy; xem diagnostics.
+If a processor only validates and does not emit Java files, an empty generated-sources folder does not prove the processor failed to run; inspect diagnostics.
 
-**Bước 5 — Bật diagnostics một cách kiểm soát**
+**Step 5 — Enable diagnostics selectively**
 
-Để hiểu processor rounds, javac có options như:
+To trace processor rounds, `javac` provides flags such as:
 
 ~~~text
 -XprintRounds
 -XprintProcessorInfo
 ~~~
 
-Có thể đưa chúng vào Compiler Plugin `<compilerArgs>` trong bản build thử nghiệm. Log có thể dài; không phải cấu hình production cần giữ mãi.
+You can place them inside Compiler Plugin `<compilerArgs>` in a test build. The logs can be verbose and should not remain permanently in production configuration.
 
 ~~~xml
 <compilerArgs>
@@ -1041,82 +1041,81 @@ Có thể đưa chúng vào Compiler Plugin `<compilerArgs>` trong bản build t
 </compilerArgs>
 ~~~
 
-Đây là mảnh configuration, khi tích hợp cần bảo toàn những `<compilerArgs>` khác như `-Anote.message=READY`. Không ghi đè toàn bộ compilerArgs có giá trị khác chỉ để thêm debug.
+This is a configuration snippet; when integrating it, preserve existing `<compilerArgs>` like `-Anote.message=READY`. Do not overwrite unrelated `compilerArgs` just to add debugging flags.
 
-**Bước 6 — Kiểm tra bảo mật và dependency resolution**
+**Step 6 — Audit security and dependency resolution**
 
-Không tải processors từ nguồn lạ; xem GAV, transitive processor libraries, repository/mirror và release policy. Nếu problem chỉ xảy ra với test compile, kiểm tra riêng compiler:testCompile.
+Never download processors from untrusted sources; check GAVs, transitive processor libraries, repositories/mirrors, and release policies. If the issue only affects test compilation, inspect `compiler:testCompile` separately.
 
-## 20. Các câu hỏi tự kiểm tra
+## 20. Self-check questions
 
-**Câu 1.** Dự án import `@Mapper` nhưng chỉ thêm `mapstruct-processor` vào annotationProcessorPaths. Java compile chắc chắn tìm thấy `@Mapper`?
+**Question 1.** A project imports `@Mapper` yet only adds `mapstruct-processor` to `annotationProcessorPaths`. Will Java compilation definitely find `@Mapper`?
 
-**Đáp:** Không nhất thiết. Annotation API phải có ở compile classpath/module path; processor path là nơi tìm implementation.
+**Answer:** Not necessarily. The annotation API must be on the compile classpath/module path; the processor path is where implementations are resolved.
 
-**Câu 2.** Trên JDK 23+, chỉ thêm một processor JAR vào compile dependencies mà không cấu hình annotation processing, compiler có bắt buộc tự chạy nó?
+**Question 2.** On JDK 23+, if you merely add a processor JAR to compile dependencies without configuring annotation processing, will the compiler automatically run it?
 
-**Đáp:** Không. Từ JDK 23, xử lý annotation cần được yêu cầu tường minh; không dựa vào implicit classpath scan.
+**Answer:** No. Starting in JDK 23, annotation processing must be explicitly requested; do not rely on implicit classpath scanning.
 
-**Câu 3.** `annotationProcessorPaths` và `annotationProcessors` làm cùng việc?
+**Question 3.** Do `annotationProcessorPaths` and `annotationProcessors` do the same thing?
 
-**Đáp:** Không. Một cái xác định **nơi chứa code processor**, một cái xác định **processor class nào được gọi**.
+**Answer:** No. One specifies **where processor code resides**; the other specifies **which processor classes are invoked**.
 
-**Câu 4.** `<proc>only</proc>` tạo full `.class` output cho ứng dụng?
+**Question 4.** Does `<proc>only</proc>` produce full `.class` output for an application?
 
-**Đáp:** Không. Nó chỉ chạy annotation processing, không thực hiện compile đầy đủ.
+**Answer:** No. It only runs annotation processing without performing full class compilation.
 
-**Câu 5.** Generated Java thường nằm ở đâu?
+**Question 5.** Where do generated Java sources normally reside?
 
-**Đáp:** Với Maven Compiler Plugin 3.x cấu hình mặc định, thường ở `target/generated-sources/annotations`; class files sau compile ở `target/classes`.
+**Answer:** With default Maven Compiler Plugin 3.x configuration, typically `target/generated-sources/annotations`; compiled class files go to `target/classes`.
 
-**Câu 6.** Vì sao một processor JAR đôi khi cần mặt trên cả compile classpath và processor path?
+**Question 6.** Why does a processor JAR sometimes need to appear on both the compile classpath and the processor path?
 
-**Đáp:** Trong demo gộp annotation type và processor implementation chung JAR, compile path cung cấp annotation type cho source, còn processor path cung cấp implementation để javac chạy. Với kiến trúc tốt hơn có thể tách hai artifacts.
+**Answer:** In a combined demo bundling both annotation types and processor implementation in one JAR, the compile path supplies annotation types to source code while the processor path supplies the implementation for `javac` to run. Better architecture splits them into two separate artifacts.
 
-**Câu 7.** Processor có dùng Java `System.getProperty` thay cho `processingEnv.getOptions()` để nhận `-Akey` không?
+**Question 7.** Does a processor read `-Akey` via Java's `System.getProperty` instead of `processingEnv.getOptions()`?
 
-**Đáp:** Không tương đương. `-Akey=value` truyền qua compiler processor options, đọc bằng `processingEnv.getOptions()`.
+**Answer:** They are not equivalent. `-Akey=value` passes compiler processor options, which are read via `processingEnv.getOptions()`.
 
-**Câu 8.** Maven 4 + Compiler Plugin 4.x có thể dùng typed processor dependencies nào?
+**Question 8.** Which typed processor dependencies are available in Maven 4 + Compiler Plugin 4.x?
 
-**Đáp:** `processor`, `classpath-processor`, `modular-processor`; nếu biết path type, nên khai báo rõ.
+**Answer:** `processor`, `classpath-processor`, and `modular-processor`; when the path type is known, declare it explicitly.
 
-**Câu 9.** Nếu `AppNote.class` tồn tại từ build cũ, có đủ chứng minh annotation processor đang chạy sau khi POM đổi?
+**Question 9.** If `AppNote.class` exists from a previous build, does that prove the annotation processor ran after editing the POM?
 
-**Đáp:** Không. Cần `mvn clean compile` và xác minh generated source/diagnostics mới.
+**Answer:** No. Run `mvn clean compile` and verify fresh generated sources and diagnostics.
 
-**Câu 10.** Annotation processor chỉ tạo Java code, không phải thực thi code?
+**Question 10.** Does an annotation processor merely generate Java code without executing arbitrary code?
 
-**Đáp:** Sai. Processor là **code chạy trong compiler build process**; nó có thể đọc và ghi tệp theo quyền process, nên phải kiểm soát nguồn và versions.
+**Answer:** False. A processor is **code executed inside the compiler build process**; it can read and write files with the process's permissions, so provenance and versions must be controlled.
 
-## 21. Checklist cấu hình processor an toàn và ổn định
+## 21. Checklist for safe and stable processor configuration
 
-1. Ghi rõ Java/JDK và Maven Compiler Plugin versions.
-2. Xác định annotation API mà Java source cần import và đặt trên compile path phù hợp.
-3. Xác định processor implementation JAR riêng và transitive dependencies của nó.
-4. Với Maven 3 + Compiler Plugin 3.x, dùng `annotationProcessorPaths` cho processor path.
-5. Khai báo `annotationProcessors` khi có thể để chỉ thực thi implementation mong muốn.
-6. Với Maven 4 + Compiler Plugin 4.x, cân nhắc typed processor dependencies phù hợp thay cho cấu hình 3.x cũ.
-7. Không trông chờ implicit processor discovery trên JDK 23+.
-8. Không đặt `<proc>full</proc>` chỉ vì nghe giống lựa chọn mặc định; kiểm tra JDK support và mục tiêu bảo mật.
-9. Truyền processor options qua `-Akey=value`; nếu nhận từ Maven properties, map tường minh.
-10. Để generated files trong `target/` và tránh commit output có thể tái sinh.
-11. Nếu processor cần chạy ở test compile, cấu hình đúng implied execution của test.
-12. Không tạo compiler execution bổ sung không cần thiết rồi làm processor chạy trùng.
-13. Kiểm tra generated Java **và** `.class`, không chỉ dựa vào BUILD SUCCESS.
-14. Dùng clean build trên CI để giảm stale generated outputs.
-15. Pin plugin/processor/dependencies; cập nhật có kiểm thử khi đổi JDK hoặc framework.
-16. Đừng chạy processor chưa tin cậy trong CI có quyền đọc secrets hoặc publish.
-17. Khi có JPMS, phân biệt processor classpath và processor module path.
-18. Đọc diagnostics, Maven effective POM và Java compiler options trước khi thêm workaround.
+1. Document explicit Java/JDK and Maven Compiler Plugin versions.
+2. Identify the annotation APIs imported by Java sources and place them on the compile path.
+3. Identify the processor implementation JAR and its transitive dependencies separately.
+4. With Maven 3 + Compiler Plugin 3.x, use `annotationProcessorPaths` for the processor path.
+5. Declare `annotationProcessors` whenever possible to run only intended implementations.
+6. With Maven 4 + Compiler Plugin 4.x, consider typed processor dependencies instead of legacy 3.x configuration.
+7. Never rely on implicit processor discovery on JDK 23+.
+8. Do not set `<proc>full</proc>` just because it sounds like a default; check JDK support and security implications.
+9. Pass processor options via `-Akey=value`; if sourced from Maven properties, map them explicitly.
+10. Keep generated files under `target/` and avoid committing regenerable output.
+11. If processors must run during test compilation, configure the implied test execution properly.
+12. Do not add redundant compiler executions that run processors twice.
+13. Verify both generated Java sources **and** `.class` outputs, not just `BUILD SUCCESS`.
+14. Use clean builds in CI to prevent stale generated outputs.
+15. Pin plugin, processor, and dependency versions; test upgrades whenever changing JDKs or frameworks.
+16. Never run untrusted processors in CI jobs that have access to secrets or publishing credentials.
+17. When using JPMS, distinguish processor classpath from processor module path.
+18. Inspect diagnostics, Maven effective POM, and Java compiler options before adding workarounds.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Maven Compiler Plugin 3.13.0 — compile goal parameters](https://maven.apache.org/plugins-archives/maven-compiler-plugin-3.13.0/compile-mojo.html)
-- [Apache Maven Compiler Plugin — Annotation Processors, Maven 3 và Maven 4](https://maven.apache.org/components/plugins/maven-compiler-plugin-4.x/examples/annotation-processor.html)
+- [Apache Maven Compiler Plugin — Annotation Processors, Maven 3 and Maven 4](https://maven.apache.org/components/plugins/maven-compiler-plugin-4.x/examples/annotation-processor.html)
 - [Apache Maven — What's New in Maven 4: Processor Types](https://maven.apache.org/whatsnewinmaven4.html)
 - [OpenJDK — javac Command Documentation](https://docs.oracle.com/en/java/javase/23/docs/specs/man/javac.html)
 - [Inside Java — JDK 23 Changes Default Annotation Processing Policy](https://inside.java/2024/06/18/quality-heads-up/)
 - [Java Platform — javax.annotation.processing API](https://docs.oracle.com/en/java/javase/17/docs/api/java.compiler/javax/annotation/processing/package-summary.html)
 - [Java Platform — javax.lang.model API](https://docs.oracle.com/en/java/javase/17/docs/api/java.compiler/javax/lang/model/package-summary.html)
-

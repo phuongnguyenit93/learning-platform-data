@@ -1,155 +1,155 @@
-# Kiểm tra bất biến cây nhiều nhánh sau chuỗi cập nhật
+# Validating Multiway Tree Invariants Across Update Sequences
 
-Một cây nhiều nhánh có thể vẫn chứa đủ các khóa sau một thao tác chèn hoặc xóa nhưng đã bị sai cấu trúc: một nút có quá ít khóa, số con không khớp số khóa, một cây con nằm sai khoảng, hoặc các lá không còn ở cùng độ sâu. Những lỗi này có thể không xuất hiện ngay trong một truy vấn tìm kiếm đơn lẻ; chúng thường chỉ bộc lộ sau nhiều lần cập nhật.
+A multiway tree may still contain all expected keys after an insertion or deletion while already suffering structural corruption: a node has too few keys, child count mismatches key count, a subtree sits in the wrong interval, or leaves no longer share the same depth. These bugs may not surface in a single point lookup; they often reveal themselves only after a sequence of updates.
 
-Với B-tree, tính đúng đắn được bảo vệ bởi một tập bất biến phải đúng **sau mỗi thao tác cập nhật đã hoàn tất**. Vì vậy, kiểm tra không chỉ là chạy vài truy vấn mẫu. Ta cần xác minh occupancy, thứ tự khóa, quan hệ số khóa–số con, độ sâu lá, tính chất cây và tính nhất quán của metadata. Sau đó, cần so sánh nội dung cây với một mô hình tham chiếu để phát hiện trường hợp cấu trúc hợp lệ nhưng bị mất hoặc nhân đôi khóa.
+For a B-tree, correctness is protected by a set of invariants that must hold **after every completed update**. Verification therefore goes beyond running a few sample queries. We must validate occupancy, key ordering, key-to-child count ratios, leaf depth, tree acyclicity, and metadata consistency. Then we must compare tree contents against a reference model to catch cases where the structure is valid yet keys were dropped or duplicated.
 
-Bài thuộc chương **Cây nhiều nhánh** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; trọng tâm là **bất biến, thao tác và độ phức tạp thời gian/bộ nhớ**. Bài này dùng B-tree theo quy ước **minimum degree t** làm mô hình cụ thể để trình bày cách kiểm tra bất biến sau một chuỗi insert/delete, cách thiết kế validator và cách kiểm thử dựa trên mô hình tham chiếu.
+This lesson belongs to the **Multiway Trees** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds foundations across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs; the focus is on **invariants, operations, and time/space complexity**. This lesson uses B-trees under the **minimum degree t** convention as the concrete model to demonstrate how to verify invariants across an insert/delete sequence, design a validator, and test against a reference model.
 
-## 1. Phạm vi và quy ước B-tree
+## 1. Scope and B-tree Conventions
 
-Tài liệu dùng B-tree với minimum degree t, trong đó t là số nguyên và t >= 2. Khóa trong mỗi nút là duy nhất và được sắp tăng theo cùng một phép so sánh. Cây rỗng được biểu diễn bằng root = None.
+This lesson uses a B-tree of minimum degree t, where t is an integer and t >= 2. Keys inside each node are unique and sorted ascending under the same comparator. An empty tree is represented by root = None.
 
-Với B-tree minimum degree t:
+For a B-tree of minimum degree t:
 
-| Thuộc tính | Quy tắc |
+| Property | Rule |
 | --- | --- |
-| Số khóa tối đa trong mọi nút | 2t - 1 |
-| Số khóa tối thiểu trong nút không phải gốc | t - 1 |
-| Số khóa tối thiểu trong gốc không rỗng | 1 |
-| Số con tối đa của nút trong | 2t |
-| Số con tối thiểu của nút trong không phải gốc | t |
-| Số con tối thiểu của gốc nếu là nút trong | 2 |
-| Số con của nút có k khóa nếu là nút trong | Chính xác k + 1 |
-| Độ sâu của mọi lá | Bằng nhau |
+| Max keys in any node | 2t - 1 |
+| Min keys in a non-root node | t - 1 |
+| Min keys in a non-empty root | 1 |
+| Max children of an internal node | 2t |
+| Min children of a non-root internal node | t |
+| Min children of the root if internal | 2 |
+| Children of an internal node with k keys | Exactly k + 1 |
+| Depth of all leaves | Equal |
 
-**Gốc có ngoại lệ occupancy.** Gốc không cần có ít nhất t-1 khóa; gốc không rỗng chỉ cần có ít nhất một khóa. Nếu gốc là nút trong, nó phải có ít nhất hai con. Nếu sau xóa gốc không còn khóa và chỉ có một con, con đó trở thành gốc mới. Nếu gốc rỗng và không có con, cây trở thành cây rỗng.
+**The root has an occupancy exception.** The root does not need at least t-1 keys; a non-empty root only needs at least one key. If the root is internal, it must have at least two children. If deletion leaves the root with zero keys and one child, that child becomes the new root. If the root becomes empty with no children, the tree becomes empty.
 
-Các bất biến ở đây mô tả B-tree chuẩn. B+ tree có thể dùng quy tắc separator, record và liên kết lá khác nhau; nếu kiểm tra B+ tree, cần viết validator theo đúng biến thể thay vì áp dụng máy móc quy tắc này.
+These invariants describe standard B-trees. B+ trees may use different separator, record, and leaf-link rules; if validating a B+ tree, write a validator matching that exact variant instead of applying these rules blindly.
 
-## 2. Những bất biến cần kiểm tra
+## 2. Invariants to Validate
 
-Một validator đầy đủ cần kiểm tra đồng thời các nhóm sau.
+A comprehensive validator must check all of the following groups simultaneously.
 
-### 2.1. Occupancy: số khóa trong mỗi nút
+### 2.1. Occupancy: Key Count in Every Node
 
-Gọi k là số khóa của nút:
+Let k be a node's key count:
 
-- Mọi nút có k <= 2t-1.
-- Nút không phải gốc có k >= t-1.
-- Gốc của cây không rỗng có k >= 1.
-- Khóa trong một nút phải tăng nghiêm ngặt theo chính sách khóa duy nhất.
+- Every node has k <= 2t-1.
+- Every non-root node has k >= t-1.
+- The root of a non-empty tree has k >= 1.
+- Keys inside a node strictly increase under a unique-key policy.
 
-Nút có ít khóa hơn giới hạn tối thiểu là **underflow**. Nút có nhiều khóa hơn giới hạn tối đa là **overflow**. Một thao tác cập nhật chỉ được xem là hoàn tất khi các tình trạng này đã được xử lý.
+A node with fewer keys than the minimum bound is in **underflow**. A node with more keys than the maximum bound is in **overflow**. An update operation is complete only after both conditions are resolved.
 
-### 2.2. Arity: số con phải bằng số khóa cộng một
+### 2.2. Arity: Child Count Must Equal Key Count Plus One
 
-Nút lá có 0 con. Nút trong có k khóa phải có chính xác k+1 con. Ví dụ:
+Leaf nodes have 0 children. An internal node with k keys must have exactly k+1 children. Example:
 
 ~~~text
-[20]                 có 2 con
-[20 | 40]            có 3 con
-[10 | 30 | 50]       có 4 con
+[20]                 has 2 children
+[20 | 40]            has 3 children
+[10 | 30 | 50]       has 4 children
 ~~~
 
-Không chấp nhận nút trong có ít hoặc nhiều hơn k+1 con. Mỗi cây con tương ứng với một khoảng giữa các khóa phân cách.
+Never accept an internal node with fewer or more than k+1 children. Each subtree corresponds to one interval between separator keys.
 
-### 2.3. Thứ tự khóa và cận của cây con
+### 2.3. Key Ordering and Subtree Bounds
 
-Với nút có các khóa k1 < k2 < ... < km, các cây con phải nằm trong những khoảng tương ứng:
+For a node with keys k1 < k2 < ... < km, subtrees must lie within their corresponding intervals:
 
-- C0: mọi khóa nhỏ hơn k1.
-- Ci: mọi khóa nằm giữa ki và k(i+1).
-- Cm: mọi khóa lớn hơn km.
+- C0: all keys smaller than k1.
+- Ci: all keys between ki and k(i+1).
+- Cm: all keys greater than km.
 
-Các cận từ tổ tiên cũng phải được giữ. Không thể chỉ kiểm tra khóa con trực tiếp với khóa cha gần nhất; một hậu duệ có thể nằm đúng khoảng của cha trực tiếp nhưng vi phạm cận của một nút tổ tiên.
+Ancestor bounds must also hold. Checking child keys only against their immediate parent is insufficient; a descendant might satisfy its immediate parent's interval while violating an ancestor's bound.
 
-### 2.4. Balance: mọi lá ở cùng độ sâu
+### 2.4. Balance: All Leaves at the Same Depth
 
-Tất cả lá phải có cùng số cạnh tính từ gốc. Nếu một lá ở độ sâu 3 và lá khác ở độ sâu 4, cây không phải B-tree hợp lệ, ngay cả khi occupancy và thứ tự khóa đều đúng.
+All leaves must have the exact same edge distance from the root. If one leaf is at depth 3 and another at depth 4, the tree is not a valid B-tree, even if occupancy and key order are correct.
 
-### 2.5. Cấu trúc phải thực sự là cây
+### 2.5. Structure Must Truly Be a Tree
 
-Một nút không được tạo chu trình qua các con, và một nút không được đồng thời xuất hiện dưới hai cha khác nhau. Khi duyệt, validator nên ghi nhận identity của mỗi nút đã gặp. Nếu gặp lại cùng một object, cấu trúc có chu trình hoặc dùng chung nút và phải bị từ chối.
+A node must not form a cycle through its children, and a node must not appear simultaneously under two different parents. While traversing, the validator should track the identity of each visited node. Encountering the same object again indicates a cycle or shared node and must be rejected.
 
-### 2.6. Metadata tùy chọn
+### 2.6. Optional Metadata
 
-Nếu implementation lưu thêm thông tin, cần kiểm tra chúng nhất quán:
+If the implementation stores extra fields, verify their consistency:
 
-- Parent pointer phải trỏ về đúng nút cha.
-- Subtree size phải bằng tổng số khóa trong toàn bộ cây con.
-- Các bộ đếm khóa hoặc số phần tử ở gốc phải khớp với số khóa thật.
-- Nếu có leaf links như B+ tree, liên kết lá phải theo đúng thứ tự và không bỏ sót/lặp nút.
+- Parent pointers must point back to the exact parent node.
+- Subtree size must equal total keys across the entire subtree.
+- Key counters or element counts at the root must match actual keys.
+- If leaf links exist as in a B+ tree, leaf links must follow key order without skipping or duplicating nodes.
 
-Validator chỉ kiểm tra các trường mà implementation thực sự lưu; không được giả định metadata tồn tại nếu node không có trường đó.
+The validator only checks fields the implementation actually stores; never assume metadata exists if the node lacks that field.
 
-## 3. Vì sao phải kiểm tra sau mỗi cập nhật?
+## 3. Why Validate After Every Update?
 
-Một B-tree thường thay đổi cấu trúc theo nhiều bước nội bộ. Ví dụ, chèn vào nút đầy có thể split nút, đẩy khóa giữa lên cha, rồi tiếp tục split cha nếu cha cũng đầy. Xóa có thể borrow từ anh em hoặc merge với anh em; việc merge có thể làm cha underflow và lan lên gốc.
+A B-tree often mutates structurally across multiple internal steps. For example, inserting into a full node can split the node, promote the middle key to the parent, and split the parent if it is also full. Deletion may borrow from a sibling or merge with a sibling; merging can underflow the parent and propagate to the root.
 
-Nếu chỉ kiểm tra ở cuối một chuỗi dài, khi phát hiện sai sẽ khó xác định thao tác nào làm hỏng bất biến. Kiểm tra sau mỗi thao tác hoàn tất giúp thu hẹp lỗi:
+If you check only at the end of a long sequence, catching a failure makes it hard to tell which operation broke the invariant. Validating after every completed operation narrows down the bug:
 
 ~~~text
-Tạo cây rỗng
+Create empty tree
    |
 insert(k1)
    |
-Kiểm tra toàn bộ bất biến
+Validate all invariants
    |
 insert(k2)
    |
-Kiểm tra toàn bộ bất biến
+Validate all invariants
    |
 delete(k3)
    |
-Kiểm tra toàn bộ bất biến
+Validate all invariants
    |
-... tiếp tục chuỗi cập nhật
+... continue update sequence
 ~~~
 
-Cần phân biệt hai thời điểm:
+Distinguish two points in time:
 
-- **Trong khi thao tác đang chạy:** trạng thái trung gian có thể tạm thời có overflow/underflow nếu thuật toán cho phép; trạng thái đó chưa phải cây hoàn chỉnh để công khai cho caller.
-- **Sau khi thao tác kết thúc thành công:** mọi bất biến B-tree phải đúng.
-  
-Nếu thao tác thất bại hoặc bị hủy, implementation phải có hợp đồng rõ: rollback về trạng thái cũ, hoặc báo lỗi mà không để lộ một cây nửa cập nhật. Đây là yêu cầu về tính nguyên tử của cập nhật.
+- **While an operation is running:** intermediate states may temporarily have overflow/underflow if permitted by the algorithm; those states are not yet a finished tree exposed to callers.
+- **After the operation succeeds:** all B-tree invariants must hold.
 
-## 4. Kiểm tra occupancy và root exception
+If an operation fails or aborts, the implementation must have a clear contract: roll back to the previous state, or raise an error without exposing a half-updated tree. This is the atomicity requirement for updates.
 
-Với t = 2, mỗi nút không phải gốc có từ 1 đến 3 khóa. Gốc không rỗng có từ 1 đến 3 khóa. Với t = 3, nút không phải gốc có từ 2 đến 5 khóa.
+## 4. Checking Occupancy and the Root Exception
 
-Ví dụ t = 3:
+With t = 2, every non-root node has 1 to 3 keys. A non-empty root has 1 to 3 keys. With t = 3, non-root nodes have 2 to 5 keys.
+
+Example t = 3:
 
 ~~~text
-Nút không phải gốc hợp lệ: [10 | 20]
-Nút không phải gốc không hợp lệ: [10]
-Nút không phải gốc hợp lệ: [10 | 20 | 30 | 40 | 50]
-Nút quá đầy: [10 | 20 | 30 | 40 | 50 | 60]
+Valid non-root node:   [10 | 20]
+Invalid non-root node: [10]
+Valid non-root node:   [10 | 20 | 30 | 40 | 50]
+Overfull node:         [10 | 20 | 30 | 40 | 50 | 60]
 ~~~
 
-Gốc có thể có ít khóa hơn nút thường. Ví dụ t = 3, gốc lá chứa một khóa là hợp lệ. Một validator áp dụng min keys = t-1 cho cả gốc sẽ từ chối nhầm cây hợp lệ.
+The root may have fewer keys than regular nodes. For instance, with t = 3, a leaf root containing one key is valid. A validator enforcing min keys = t-1 on the root would falsely reject valid trees.
 
-### 4.1. Gốc rỗng sau khi xóa
+### 4.1. Empty Root After Deletion
 
-Sau một chuỗi merge, gốc có thể mất khóa cuối cùng. Nếu gốc còn một con, con đó phải được nâng lên làm gốc:
+After a chain of merges, the root may lose its last key. If the root still has one child, that child must be promoted to root:
 
 ~~~text
-Trước:
+Before:
              []
             /
          [10 | 20 | 30]
 
-Sau:
+After:
          [10 | 20 | 30]
 ~~~
 
-Không nên giữ một gốc có 0 khóa và một con duy nhất nếu quy ước biểu diễn chuẩn yêu cầu rút gọn gốc. Nếu không còn khóa và con nào, root phải trở thành None.
+Never leave a 0-key root with a single child if the standard representation requires collapsing the root. If neither keys nor children remain, root must become None.
 
-## 5. Kiểm tra số con và thứ tự các khoảng
+## 5. Checking Child Counts and Interval Ordering
 
-Với một nút có m khóa, danh sách con phải có m+1 phần tử. Thứ tự của các con là quan trọng: con thứ i phải chứa khóa trong khoảng được xác định bởi các separator kề nó.
+For a node with m keys, the child list must have m+1 elements. Child ordering matters: the i-th child must hold keys in the interval defined by its adjacent separators.
 
-Ví dụ:
+Example:
 
 ~~~text
                  [20 | 50]
@@ -157,29 +157,29 @@ Ví dụ:
                C0    C1    C2
 ~~~
 
-Điều kiện:
+Conditions:
 
-- C0 chỉ chứa khóa < 20.
-- C1 chỉ chứa khóa trong (20, 50).
-- C2 chỉ chứa khóa > 50.
+- C0 contains only keys < 20.
+- C1 contains only keys in (20, 50).
+- C2 contains only keys > 50.
 
-Cây con C1 không được chứa 55, dù 55 có thể lớn hơn một khóa nào đó ở sâu trong C1. Tất cả khóa trong C1 phải nằm trong khoảng của cả hai separator ở nút cha.
+Subtree C1 cannot contain 55, even if 55 exceeds some key deep inside C1. Every key in C1 must respect both parent separator bounds.
 
-### 5.1. Cận truyền xuống
+### 5.1. Propagating Bounds Downward
 
-Khi validator đi xuống C0, cận trên là 20. Khi đi xuống C1, cận dưới là 20 và cận trên là 50. Khi đi xuống C2, cận dưới là 50. Cận từ tổ tiên bên trên tiếp tục được giữ và kết hợp với cận mới.
+When the validator descends into C0, upper bound is 20. Descending into C1, lower bound is 20 and upper bound is 50. Descending into C2, lower bound is 50. Bounds from higher ancestors are carried down and tightened with new bounds.
 
-Cách làm này kiểm tra thứ tự toàn cục và phát hiện lỗi sâu trong cây mà so sánh cục bộ không phát hiện được.
+This enforces global ordering and catches bugs deep in the tree that local comparisons miss.
 
-## 6. Kiểm tra độ sâu lá
+## 6. Checking Leaf Depth
 
-Validator giữ một giá trị leaf_depth dùng chung:
+The validator maintains a shared leaf_depth value:
 
-1. Khi gặp lá đầu tiên, ghi lại depth của lá đó.
-2. Khi gặp mỗi lá tiếp theo, so sánh depth với giá trị đã ghi.
-3. Nếu khác nhau, cây vi phạm bất biến cân bằng.
+1. Upon hitting the first leaf, record its depth.
+2. Upon hitting every subsequent leaf, compare its depth with the recorded value.
+3. If they differ, the tree violates the balance invariant.
 
-Ví dụ:
+Example:
 
 ~~~text
                  [40]
@@ -189,9 +189,9 @@ Ví dụ:
            [10] [30][50] [70]
 ~~~
 
-Tất cả lá ở độ sâu 2.
+All leaves are at depth 2.
 
-Phản ví dụ chỉ sai độ sâu:
+Counterexample failing only depth:
 
 ~~~text
                     [40]
@@ -203,16 +203,16 @@ Phản ví dụ chỉ sai độ sâu:
                          [65] [80]
 ~~~
 
-Với t = 2, các nút trong đều có một khóa và hai con; khóa cũng nằm đúng khoảng. Nhưng các lá 10, 30, 50 ở độ sâu 2, còn 65 và 80 ở độ sâu 3. Validator phải từ chối cây này.
+With t = 2, all internal nodes have one key and two children; keys sit in valid intervals. Yet leaves 10, 30, 50 are at depth 2 while 65 and 80 are at depth 3. The validator must reject this tree.
 
-## 7. Validator B-tree bằng Python
+## 7. B-tree Validator in Python
 
-Ví dụ dưới đây dùng node có hai danh sách:
+The example below uses nodes with two lists:
 
-- keys: các khóa trong nút, tăng nghiêm ngặt.
-- children: danh sách cây con; rỗng nếu node là lá.
+- keys: keys in the node, strictly increasing.
+- children: list of subtrees; empty if leaf.
 
-Validator kiểm tra occupancy, arity, thứ tự khóa toàn cục, leaf depth và identity của node. Nếu node có parent pointer hoặc subtree_size, nó cũng kiểm tra hai metadata đó.
+The validator checks occupancy, arity, global key ordering, leaf depth, and node identity. If nodes have parent pointers or subtree_size, it checks those two metadata fields as well.
 
 ~~~python
 _UNBOUNDED = object()
@@ -227,7 +227,7 @@ class BNode:
 
 def validate_btree(root, t):
     if not isinstance(t, int) or isinstance(t, bool) or t < 2:
-        raise ValueError("minimum degree t phải là số nguyên >= 2")
+        raise ValueError("minimum degree t must be an integer >= 2")
 
     if root is None:
         return True
@@ -241,7 +241,7 @@ def validate_btree(root, t):
         if node is None:
             return (False, 0)
 
-        # Phát hiện chu trình hoặc cùng một node được gắn dưới hai cha.
+        # Detect cycles or the same node attached under two parents.
         identity = id(node)
         if identity in seen:
             return (False, 0)
@@ -256,7 +256,7 @@ def validate_btree(root, t):
         children = node.children
         key_count = len(keys)
 
-        # 1. Occupancy và ngoại lệ của root.
+        # 1. Occupancy and root exception.
         if key_count > 2 * t - 1:
             return (False, 0)
 
@@ -266,11 +266,11 @@ def validate_btree(root, t):
         elif key_count < t - 1:
             return (False, 0)
 
-        # 2. Parent pointer, nếu implementation có lưu.
+        # 2. Parent pointer, if the implementation stores it.
         if hasattr(node, "parent") and node.parent is not expected_parent:
             return (False, 0)
 
-        # 3. Khóa trong node phải tăng nghiêm ngặt và nằm trong cận.
+        # 3. Keys in node must be strictly increasing and within bounds.
         try:
             for i in range(1, key_count):
                 if not (keys[i - 1] < keys[i]):
@@ -284,7 +284,7 @@ def validate_btree(root, t):
         except (TypeError, ValueError):
             return (False, 0)
 
-        # 4. Lá phải cùng độ sâu.
+        # 4. Leaves must share the same depth.
         if len(children) == 0:
             if leaf_depth is None:
                 leaf_depth = depth
@@ -299,7 +299,7 @@ def validate_btree(root, t):
                 return (False, 0)
             return (True, subtree_size)
 
-        # 5. Nút trong k khóa phải có đúng k+1 con.
+        # 5. Internal node with k keys must have exactly k+1 children.
         if len(children) != key_count + 1:
             return (False, 0)
 
@@ -309,7 +309,7 @@ def validate_btree(root, t):
         elif len(children) < t:
             return (False, 0)
 
-        # 6. Kiểm tra từng cây con với cận separator và cận tổ tiên.
+        # 6. Check each subtree with separator and ancestor bounds.
         total_keys = key_count
 
         for i, child in enumerate(children):
@@ -341,56 +341,56 @@ def validate_btree(root, t):
     return valid
 ~~~
 
-### 7.1. Phạm vi của validator
+### 7.1. Scope of the Validator
 
-Validator giả định:
+The validator assumes:
 
-- Khóa có thể so sánh bằng toán tử nhỏ hơn một cách ổn định.
-- Khóa không trùng.
-- Cây rỗng là root = None.
-- Node dùng list cho keys và children.
-- Parent pointer, nếu có, phải dùng None cho parent của root.
-- Subtree size, nếu có, đếm tổng số khóa trong cây con, không phải số node.
+- Keys can be compared reliably with the less-than operator.
+- No duplicate keys.
+- Empty tree is root = None.
+- Nodes use lists for keys and children.
+- Parent pointer, if present, uses None for root's parent.
+- Subtree size, if present, counts total keys in the subtree, not node count.
 
-Nếu dùng comparator tùy chỉnh, khóa tổng hợp hoặc chính sách duplicate khác, phải thay điều kiện so sánh và cận tương ứng. Validator này kiểm tra cấu trúc B-tree; nó không thay thế việc kiểm tra kết quả nghiệp vụ của API.
+If using custom comparators, composite keys, or a different duplicate policy, update comparisons and bounds accordingly. This validator verifies B-tree structure; it does not replace testing the business outputs of your API.
 
-### 7.2. Độ phức tạp validator
+### 7.2. Validator Complexity
 
-Gọi N là số node và n là tổng số khóa:
+Let N be node count and n be total key count:
 
-- Mỗi node được thăm đúng một lần nếu cây hợp lệ.
-- Mỗi khóa được kiểm tra thứ tự và cận.
-- Mỗi liên kết con được duyệt một lần.
-- Thời gian O(N+n), thường viết O(n) vì N <= n+1 với cây không rỗng.
-- Bộ nhớ phụ O(N) cho tập identity đã thăm và O(h) cho call stack.
+- Every node is visited once if the tree is valid.
+- Every key is checked for ordering and bounds.
+- Every child link is traversed once.
+- Time is O(N+n), often written O(n) since N <= n+1 for non-empty trees.
+- Auxiliary space is O(N) for the visited-identity set and O(h) for the call stack.
 
-Với B-tree hợp lệ, h = O(log_t n). Với cấu trúc hỏng có chu trình, tập identity giúp dừng khi gặp lại node thay vì đệ quy vô hạn. Nếu xử lý input không tin cậy có thể có cây sâu bất thường, nên cân nhắc validator lặp để tránh giới hạn đệ quy.
+For a valid B-tree, h = O(log_t n). On corrupted structures containing cycles, the identity set halts when revisiting a node rather than recursing infinitely. If handling untrusted inputs that could be abnormally deep, consider an iterative validator to avoid recursion limits.
 
-## 8. Validator không đủ: cần mô hình tham chiếu
+## 8. A Validator Is Not Enough: You Need a Reference Model
 
-Một cây có thể thỏa tất cả bất biến nhưng vẫn chứa sai tập khóa. Ví dụ, trong quá trình merge, code có thể vô tình bỏ mất một khóa; cây còn lại có thể vẫn đúng occupancy, arity, order và leaf depth.
+A tree can satisfy every structural invariant yet hold the wrong set of keys. For example, during a merge, code might accidentally drop a key; the remaining tree could still pass occupancy, arity, order, and leaf depth.
 
-Vì vậy, sau mỗi thao tác cần so sánh nội dung với một mô hình đơn giản độc lập, chẳng hạn Python set hoặc sorted list.
+Therefore, after each operation, compare contents against a simple independent model, such as a Python set or sorted list.
 
-Với chính sách khóa duy nhất:
+Under a unique-key policy:
 
-- insert(k): thêm k vào mô hình tham chiếu.
-- delete(k): xóa k nếu tồn tại.
-- search(k): kết quả phải khớp với mô hình.
-- inorder(): phải bằng danh sách khóa tham chiếu đã sắp xếp.
+- insert(k): add k to the reference model.
+- delete(k): remove k if present.
+- search(k): result must match the model.
+- inorder(): must equal the sorted reference key list.
 
-Mô hình tham chiếu không cần có hiệu năng cao. Mục đích của nó là cung cấp kết quả đúng dễ tin cậy để đối chiếu với B-tree.
+The reference model does not need high performance. Its purpose is providing a trustworthy ground truth to cross-check the B-tree.
 
-### 8.1. Hàm kiểm tra sau một thao tác
+### 8.1. Helper Function After an Operation
 
-Giả sử implementation B-tree có:
+Suppose a B-tree implementation provides:
 
-- root: gốc hiện tại.
-- insert(key): chèn khóa.
-- delete(key): xóa khóa nếu có.
-- inorder_keys(): trả khóa tăng dần.
+- root: current root.
+- insert(key): insert key.
+- delete(key): delete key if present.
+- inorder_keys(): return ascending keys.
 
-Ta có thể viết helper:
+We can write a helper:
 
 ~~~python
 def assert_tree_matches(tree, reference_keys, t):
@@ -399,32 +399,32 @@ def assert_tree_matches(tree, reference_keys, t):
     assert len(tree.inorder_keys()) == len(reference_keys)
 ~~~
 
-Trong test thực tế, nên tránh gọi inorder_keys hai lần nếu nó tạo list lớn; có thể lưu kết quả một lần rồi kiểm tra cả thứ tự và số phần tử.
+In real tests, avoid calling inorder_keys twice if it builds a large list; store the result once and check both order and length.
 
-### 8.2. Kiểm tra tìm kiếm và khóa bị thiếu
+### 8.2. Testing Search and Missing Keys
 
-Với từng khóa trong mô hình tham chiếu, search phải báo tìm thấy. Với một số khóa ngoài tập, search phải báo không tìm thấy. Cần thử cả khóa nằm giữa các separator, khóa nhỏ hơn min và lớn hơn max.
+For every key in the reference model, search must report found. For keys outside the set, search must report not found. Test keys between separators, keys smaller than min, and keys larger than max.
 
-Không nên chỉ kiểm tra search trên các khóa đã chèn; lỗi separator có thể làm một khóa tồn tại nhưng không tìm được.
+Do not test search only on inserted keys; separator bugs can leave a key existing in the tree yet unreachable by search.
 
-## 9. Kiểm tra sau insert: split và root growth
+## 9. Checking After Insert: Splits and Root Growth
 
-Khi chèn, các lỗi thường xuất hiện ở:
+During insertion, bugs typically appear in:
 
-- Split nút đầy nhưng median không được đưa lên cha.
-- Chia khóa nhưng chia cây con sai.
-- Quên cập nhật số con của cha.
-- Split root nhưng không cập nhật root của toàn cây.
-- Tạo một nút không đủ t-1 khóa.
-- Đặt khóa vào sai khoảng sau split.
+- Splitting a full node yet failing to push the median to parent.
+- Partitioning keys yet partitioning subtrees wrongly.
+- Forgetting to update parent's child count.
+- Splitting the root yet failing to update the tree's root pointer.
+- Creating a node with fewer than t-1 keys.
+- Placing a key in the wrong interval after splitting.
 
-Với t = 2, chèn dãy 10, 20, 30 tạo một root đầy:
+With t = 2, inserting 10, 20, 30 creates a full root:
 
 ~~~text
 [10 | 20 | 30]
 ~~~
 
-Chèn tiếp 40 theo cách top-down: split root trước, đưa median 20 lên làm root mới, rồi chèn 40 vào nút phải:
+Next, insert 40 top-down: split root first, promote median 20 to be the new root, then insert 40 into the right node:
 
 ~~~text
              [20]
@@ -432,62 +432,62 @@ Chèn tiếp 40 theo cách top-down: split root trước, đưa median 20 lên l
           [10]  [30 | 40]
 ~~~
 
-Sau thao tác, kiểm tra:
+After the operation, verify:
 
-- Root có 1 khóa, hợp lệ.
-- Hai node lá có 1 và 2 khóa, đều trong khoảng 1..3.
-- Root có 2 con, đúng k+1.
-- Lá cùng độ sâu 1.
-- Inorder là 10, 20, 30, 40.
+- Root has 1 key, valid.
+- Both leaf nodes have 1 and 2 keys, within 1..3.
+- Root has 2 children, matching k+1.
+- Leaves share depth 1.
+- Inorder is 10, 20, 30, 40.
 
-Chèn tiếp 50 và 60 có thể làm nút phải đầy rồi split; sau mỗi insert đã hoàn tất, chạy validator và so sánh mô hình tham chiếu.
+Inserting 50 and 60 next can fill and split the right node; after each completed insert, run the validator and compare against the reference model.
 
-### 9.1. Chèn khóa trùng
+### 9.1. Inserting Duplicate Keys
 
-Nếu chính sách là khóa duy nhất, insert một khóa đã có phải được định nghĩa rõ: từ chối, cập nhật value hoặc trả trạng thái không thay đổi. Trong cả ba trường hợp, số khóa không được tăng ngoài ý muốn.
+If the policy enforces unique keys, inserting an existing key must have explicit semantics: reject, update value, or return unchanged status. In all three cases, key count must not grow unexpectedly.
 
-Test nên ghi nhận số khóa trước/sau và xác minh inorder không có bản sao. Không được để thao tác duplicate tạo hai khóa bằng nhau nếu validator đang dùng thứ tự nghiêm ngặt.
+Tests should record key counts before/after and verify inorder contains no duplicates. Never let duplicate handling create two equal keys if the validator enforces strict order.
 
-## 10. Kiểm tra sau delete: borrow, merge và root collapse
+## 10. Checking After Delete: Borrow, Merge, and Root Collapse
 
-Xóa là nguồn lỗi phức tạp vì underflow có thể lan lên cha.
+Deletion is a complex source of bugs because underflow can propagate up to parents.
 
-### 10.1. Borrow từ anh em
+### 10.1. Borrowing from a Sibling
 
-Nếu node thiếu khóa và một anh em có nhiều hơn t-1 khóa, có thể mượn một khóa qua separator ở cha. Sau đó cần kiểm tra:
+If a node lacks keys and a sibling has more than t-1 keys, we can borrow a key via the parent's separator. Afterward verify:
 
-- Node nhận đủ occupancy.
-- Anh em vẫn không dưới min occupancy.
-- Separator ở cha được thay đúng khóa.
-- Nếu node là internal, một child pointer tương ứng được chuyển.
-- Số con mỗi node vẫn bằng số khóa cộng một.
+- Receiving node meets occupancy.
+- Sibling does not drop below min occupancy.
+- Separator in parent is replaced with the right key.
+- If internal, a corresponding child pointer transferred.
+- Child count per node still equals key count plus one.
 
-### 10.2. Merge với anh em
+### 10.2. Merging with a Sibling
 
-Nếu không thể borrow, merge hai node cùng cha với một separator từ cha. Với t = 2, mỗi node có thể đang có một khóa; sau merge, node mới có ba khóa, đúng max = 3.
+If borrowing is impossible, merge two sibling nodes with a separator from the parent. With t = 2, each node might have one key; after merging, the new node has three keys, matching max = 3.
 
-Sau merge, cha mất một khóa và một con. Cha có thể underflow, nên việc sửa có thể tiếp tục lên tầng trên.
+After merging, the parent loses one key and one child. The parent may underflow, so repairs can continue upward.
 
-### 10.3. Root collapse
+### 10.3. Root Collapse
 
-Nếu root mất khóa cuối cùng sau merge và chỉ còn một con, con đó phải trở thành root. Nếu không xử lý root collapse, cây có thể còn một tầng rỗng thừa hoặc validator sẽ thấy root không hợp lệ.
+If the root loses its last key after merging and has only one child left, that child must become the root. Without root collapse, the tree might retain a redundant empty level or the validator will flag the root as invalid.
 
-### 10.4. Hợp đồng kiểm tra sau delete
+### 10.4. Post-Delete Verification Contract
 
-Sau mỗi delete, kể cả xóa khóa không tồn tại, cần kiểm tra:
+After every delete, including deleting a non-existent key, verify:
 
-- Cây vẫn hợp lệ.
-- Số khóa thay đổi đúng theo semantics.
-- Nếu xóa khóa tồn tại, khóa không còn trong inorder/search.
-- Tất cả khóa khác vẫn còn.
-- Root đã được rút gọn đúng nếu cần.
-- Metadata như subtree_size đã cập nhật.
+- Tree remains valid.
+- Key count changes according to semantics.
+- If deleting an existing key, that key is gone from inorder/search.
+- All other keys remain.
+- Root collapsed properly if needed.
+- Metadata such as subtree_size updated.
 
-## 11. Kiểm thử chuỗi cập nhật có thể tái lập
+## 11. Reproducible Update-Sequence Testing
 
-Một chuỗi test hữu ích cần bao gồm cả chèn tăng dần, giảm dần, ngẫu nhiên, xóa tạo underflow, borrow, merge và root collapse.
+A thorough test sequence should include ascending inserts, descending inserts, random operations, and deletions triggering underflow, borrow, merge, and root collapse.
 
-Ví dụ helper giả định lớp BTree đã cài các thao tác insert, delete, search và inorder_keys:
+Example helper assuming a BTree class implementing insert, delete, search, and inorder_keys:
 
 ~~~python
 def run_sequence(BTree, t, operations):
@@ -504,30 +504,30 @@ def run_sequence(BTree, t, operations):
             reference.discard(key)
 
         else:
-            raise ValueError("operation không được hỗ trợ")
+            raise ValueError("unsupported operation")
 
-        # Kiểm tra cấu trúc sau từng cập nhật hoàn tất.
+        # Validate structure after every completed update.
         assert validate_btree(tree.root, t)
 
-        # Kiểm tra nội dung và thứ tự so với mô hình tham chiếu.
+        # Validate contents and order against reference model.
         actual = tree.inorder_keys()
         expected = sorted(reference)
 
         assert actual == expected
         assert len(actual) == len(reference)
 
-        # Mọi khóa trong mô hình phải tìm thấy.
+        # Every key in the model must be found.
         for expected_key in expected:
             assert tree.search(expected_key) is True
 
     return tree
 ~~~
 
-Tên và kiểu trả về của search phụ thuộc implementation; nếu API trả node hoặc value, hãy điều chỉnh điều kiện tương ứng. Điều quan trọng là kiểm tra sau **mỗi** cập nhật, không đợi đến cuối chuỗi.
+The name and return type of search depend on the implementation; if the API returns a node or value, adjust assertions accordingly. What matters is checking after **every** update, not waiting until the end of the sequence.
 
-### 11.1. Sinh chuỗi thao tác giả ngẫu nhiên
+### 11.1. Generating Pseudo-Random Operation Sequences
 
-Dùng seed cố định để có thể tái hiện lỗi:
+Use a fixed seed so failures are reproducible:
 
 ~~~python
 import random
@@ -560,11 +560,11 @@ def randomized_sequence(BTree, t, seed=2026, steps=500):
     return tree
 ~~~
 
-Đây là kiểm thử dựa trên mô hình tham chiếu. Nó không chứng minh mọi chuỗi thao tác đều đúng, nhưng có thể khám phá các tổ hợp split/borrow/merge mà ví dụ cố định dễ bỏ sót. Khi thất bại, cần ghi lại seed và chỉ số bước để tái hiện.
+This is model-based testing. It does not prove every possible sequence is bug-free, yet it uncovers combinations of split/borrow/merge that static hand-crafted examples miss. On failure, record the seed and step index for reproduction.
 
-### 11.2. Giảm chuỗi lỗi
+### 11.2. Shrinking Failing Sequences
 
-Khi một chuỗi dài làm validator thất bại, rút gọn chuỗi bằng cách bỏ dần các thao tác không cần thiết cho lỗi. Mục tiêu là tìm chuỗi ngắn nhất vẫn tái hiện lỗi, ví dụ:
+When a long sequence fails the validator, shrink the sequence by dropping operations unnecessary to trigger the failure. The goal is finding the shortest sequence reproducing the bug, for example:
 
 ~~~text
 insert(10)
@@ -575,145 +575,145 @@ delete(10)
 delete(20)
 ~~~
 
-Một chuỗi nhỏ giúp xác định lỗi nằm ở split, borrow, merge hay root collapse. Không nên chỉ sửa để test mẫu qua; phải hiểu bất biến nào đã bị phá.
+A tiny sequence pinpoints whether the bug sits in split, borrow, merge, or root collapse. Never patch just to pass a sample test; understand which invariant was violated.
 
-## 12. Kiểm tra metadata và liên kết phụ
+## 12. Validating Metadata and Auxiliary Links
 
-Một implementation có thể lưu thêm parent pointer, subtree_size hoặc leaf links. Những trường này không thay thế bất biến B-tree cơ bản; chúng bổ sung các điều kiện phải kiểm tra.
+Implementations may store extra parent pointers, subtree_size, or leaf links. These fields do not replace core B-tree invariants; they add extra conditions to validate.
 
-### 12.1. Parent pointer
+### 12.1. Parent Pointers
 
-Nếu node có parent:
+If nodes have parent:
 
-- Root phải có parent = None.
-- Mỗi child phải có parent đúng bằng node chứa nó.
-- Không có child bị tham chiếu từ hai parent.
-- Khi split, borrow, merge, mọi parent pointer của node và child được chuyển phải cập nhật.
+- Root must have parent = None.
+- Each child must have parent equal to the node holding it.
+- No child is referenced by two parents.
+- On split, borrow, and merge, all parent pointers of affected nodes and transferred children must be updated.
 
-Validator ở mục 7 đã kiểm tra parent pointer nếu node có trường này.
+The validator in Section 7 already checks parent pointers if nodes define that attribute.
 
-### 12.2. Subtree size
+### 12.2. Subtree Size
 
-Nếu subtree_size đếm tổng số khóa trong cây con:
+If subtree_size counts total keys in the subtree:
 
 \[
 subtree\_size(v)=keys(v)+\sum_{c\in children(v)}subtree\_size(c).
 \]
 
-Sau split, borrow, merge hoặc root collapse, cần tính lại metadata của các node bị ảnh hưởng. Một cây có cấu trúc B-tree hợp lệ nhưng subtree_size sai có thể trả rank/select hoặc count range sai.
+After split, borrow, merge, or root collapse, recompute metadata on affected nodes. A structurally valid B-tree with stale subtree_size can return wrong rank/select or count-range results.
 
-Validator ở mục 7 kiểm tra subtree_size nếu trường này tồn tại và có semantics như trên.
+The validator in Section 7 checks subtree_size if that attribute exists with these semantics.
 
-### 12.3. Leaf links trong B+ tree
+### 12.3. Leaf Links in B+ Trees
 
-B+ tree thường liên kết các lá để range scan tuần tự. Nếu dùng cấu trúc này, cần kiểm tra:
+B+ trees usually link leaves for sequential range scans. With that structure, verify:
 
-- Mỗi leaf.next trỏ tới lá kế tiếp theo thứ tự khóa.
-- Liên kết không tạo vòng ngoài ý muốn.
-- Nếu có previous pointer, next/previous phải nhất quán.
-- Nối các lá theo thứ tự phải tạo đúng danh sách lá từ trái sang phải.
-- Tập khóa khi đi theo leaf links phải khớp với traversal toàn cây.
+- Every leaf.next points to the next leaf in key order.
+- Links form no unintended cycles.
+- If previous pointers exist, next/previous stay consistent.
+- Walking leaves in order produces the exact left-to-right leaf sequence.
+- Keys collected along leaf links match full-tree traversal.
 
-Các điều kiện leaf-link là phần mở rộng của B+ tree; chúng không phải trường bắt buộc của B-tree cơ bản trong bài.
+Leaf-link conditions are B+ tree extensions; they are not required fields for basic B-trees in this lesson.
 
-## 13. Tính nguyên tử và an toàn khi cập nhật
+## 13. Atomicity and Update Safety
 
-Một thao tác split/merge có thể thay đổi nhiều liên kết và khóa. Nếu một lỗi xảy ra giữa chừng, cây có thể ở trạng thái không hợp lệ. API cập nhật nên có hợp đồng rõ:
+A split/merge operation can mutate many pointers and keys. If an error hits mid-operation, the tree can be left invalid. Update APIs should uphold clear contracts:
 
-- Chỉ công bố trạng thái mới sau khi toàn bộ thao tác hoàn tất.
-- Nếu lỗi trước khi commit, rollback hoặc giữ bản sao trạng thái cũ.
-- Nếu dùng transaction hoặc write-ahead log, validator có thể chạy ở ranh giới commit trong môi trường kiểm thử.
-- Nếu nhiều luồng cùng cập nhật, cần đồng bộ để không có reader nhìn thấy trạng thái trung gian.
+- Publish the new state only after the entire operation finishes.
+- If an error occurs before commit, roll back or retain a copy of the prior state.
+- With transactions or write-ahead logs, the validator can run at commit boundaries in test environments.
+- Under concurrent threads, synchronize so readers never observe half-updated intermediate states.
 
-Không nhất thiết phải chạy validator O(n) sau mọi update trong production; với cây lớn, chi phí đó quá cao. Nhưng trong test, debug build hoặc property-based testing, kiểm tra đầy đủ sau từng thao tác rất hữu ích. Production thường dựa vào thuật toán đã được kiểm chứng, kiểm tra cục bộ, transaction và monitoring.
+Running an O(n) validator after every production update is unnecessary and too costly for large trees. Yet in tests, debug builds, or property-based testing, full validation after every operation is invaluable. Production systems rely on proven algorithms, local checks, transactions, and monitoring.
 
-## 14. Độ phức tạp của kiểm tra và kiểm thử
+## 14. Complexity of Validation and Testing
 
-Gọi n là tổng số khóa, N là số node và h là chiều cao:
+Let n be total keys, N node count, and h tree height:
 
-| Công việc | Thời gian | Bộ nhớ phụ | Mục đích |
+| Task | Time | Auxiliary space | Purpose |
 | --- | --- | --- | --- |
-| Kiểm tra toàn bộ B-tree | O(N+n), thường O(n) | O(N+h) | Xác minh mọi bất biến |
-| Inorder toàn cây | O(n) | O(h) hoặc O(h+output) | Kiểm tra thứ tự và nội dung |
-| Search một khóa | O(log_t n) | O(1) hoặc O(h) tùy cài đặt | Kiểm tra truy vấn |
-| So sánh với set/list tham chiếu | O(n log n) nếu cần sắp mô hình | O(n) | Phát hiện mất/lặp khóa |
-| Kiểm tra metadata subtree_size | O(N+n) nếu tính lại toàn cây | O(h) | Xác minh augmentation |
-| Kiểm tra sau mỗi update trong chuỗi m bước | O(mn) tổng quát nếu validate toàn cây mỗi lần | O(n) | Bắt lỗi ngay tại bước phát sinh |
+| Validate entire B-tree | O(N+n), usually O(n) | O(N+h) | Verify all invariants |
+| Full tree inorder | O(n) | O(h) or O(h+output) | Verify order and contents |
+| Search single key | O(log_t n) | O(1) or O(h) by implementation | Verify lookup |
+| Compare with reference set/list | O(n log n) if sorting model | O(n) | Catch dropped/duplicated keys |
+| Validate subtree_size metadata | O(N+n) if recomputing tree | O(h) | Verify augmentation |
+| Validate after every update in m-step sequence | O(mn) overall if full validation each step | O(n) | Catch bugs at exact step |
 
-Chi phí O(mn) có thể lớn, nhưng đây là chi phí kiểm thử, không phải độ phức tạp của một thao tác B-tree. Có thể dùng validator cục bộ trong debug và validator toàn cây theo chu kỳ; tuy nhiên test correctness nên vẫn có một chế độ xác minh đầy đủ.
+O(mn) cost can be large, yet that is testing overhead, not the complexity of a B-tree operation. One can use local checks in debug mode and periodic full validation; correctness suites should still retain a full-verification mode.
 
-## 15. Những lỗi thường gặp
+## 15. Common Mistakes
 
-1. **Chỉ kiểm tra số khóa.** Cây con có thể sai khoảng hoặc lá khác độ sâu.
-2. **Áp min occupancy cho root như node thường.** Gốc có ngoại lệ.
-3. **Quên arity.** Nút trong k khóa phải có k+1 con.
-4. **Chỉ so sánh khóa với separator trực tiếp.** Hậu duệ vẫn có thể vi phạm cận từ tổ tiên.
-5. **Không kiểm tra leaf depth.** Cây vẫn có thể tìm kiếm nhưng không còn cân bằng B-tree.
-6. **Không phát hiện child pointer dùng chung hoặc chu trình.** Validator đệ quy có thể lặp vô hạn hoặc bỏ qua alias.
-7. **Chỉ kiểm tra validator, không so sánh nội dung.** Một khóa bị mất có thể vẫn để lại một cây hợp lệ về cấu trúc.
-8. **Chỉ so sánh inorder ở cuối chuỗi.** Khó tìm bước gây lỗi; nên kiểm tra sau từng cập nhật.
-9. **Không thử duplicate key và delete khóa không tồn tại.** Những trường hợp này cần semantics rõ.
-10. **Quên cập nhật parent pointer sau split/merge.** Đi xuống có thể đúng nhưng đi ngược lên sai.
-11. **Quên cập nhật subtree_size.** Search vẫn đúng nhưng rank/select sai.
-12. **Quên root collapse sau merge.** Gốc rỗng có một con không được chuẩn hóa.
-13. **Nhầm trạng thái trung gian với trạng thái đã commit.** Underflow/overflow tạm thời chỉ được phép bên trong thuật toán nếu sau cùng được sửa.
-14. **Dùng seed ngẫu nhiên không ghi lại.** Lỗi khó tái hiện.
-15. **Chỉ test insert, không test delete.** Borrow/merge thường có nhiều trường hợp biên hơn.
-16. **Áp validator B-tree cho B+ tree mà không điều chỉnh.** Separator và leaf links có semantics khác nhau.
+1. **Checking only key counts.** Subtrees can have wrong intervals or leaves at varying depths.
+2. **Enforcing min occupancy on the root like regular nodes.** The root has an exception.
+3. **Forgetting arity.** An internal node with k keys must have k+1 children.
+4. **Comparing keys only against immediate separators.** Descendants can still violate ancestor bounds.
+5. **Not checking leaf depth.** The tree might still answer lookups while no longer being B-tree balanced.
+6. **Failing to catch shared child pointers or cycles.** Recursive validators can loop infinitely or overlook aliasing.
+7. **Running only structural validation without comparing contents.** A dropped key can leave behind a structurally valid tree.
+8. **Comparing inorder only at the end of a sequence.** Hard to pinpoint which step broke; check after each update.
+9. **Not testing duplicate keys and deleting absent keys.** These cases require clear semantics.
+10. **Forgetting to update parent pointers after split/merge.** Downward paths work while upward navigation fails.
+11. **Forgetting to update subtree_size.** Search passes while rank/select fails.
+12. **Forgetting root collapse after merge.** Empty root with one child stays unnormalized.
+13. **Confusing intermediate states with committed states.** Temporary underflow/overflow is allowed only internally while repairing.
+14. **Using unrecorded random seeds.** Bugs become hard to reproduce.
+15. **Testing only inserts, skipping deletes.** Borrow/merge usually harbor far more edge cases.
+16. **Applying a B-tree validator to B+ trees unadjusted.** Separators and leaf links have different semantics.
 
-## 16. Bài tập tự luyện và gợi ý
+## 16. Self-Practice Exercises and Hints
 
-**Bài 1.** Với B-tree minimum degree t = 3, một node không phải root có 1 khóa. Nó có hợp lệ không?
+**Exercise 1.** For a B-tree of minimum degree t = 3, a non-root node has 1 key. Is it valid?
 
-*Gợi ý:* Không. Nút không phải gốc cần ít nhất t-1 = 2 khóa.
+*Hint:* No. Non-root nodes require at least t-1 = 2 keys.
 
-**Bài 2.** Một nút trong có 3 khóa và 4 con. Nó có thỏa arity không? Cần kiểm tra thêm điều gì?
+**Exercise 2.** An internal node has 3 keys and 4 children. Does it satisfy arity? What else must be checked?
 
-*Gợi ý:* Có, vì k+1 = 4. Vẫn phải kiểm tra occupancy, thứ tự khóa/cận cây con và leaf depth.
+*Hint:* Yes, since k+1 = 4. Still need to check occupancy, key order/subtree bounds, and leaf depth.
 
-**Bài 3.** Một cây có root một khóa, hai con; cả hai con đều là lá một khóa. Với t=2, cây có hợp lệ không?
+**Exercise 3.** A tree has a one-key root with two children; both children are one-key leaves. With t=2, is the tree valid?
 
-*Gợi ý:* Có, nếu khóa ở hai lá nằm đúng khoảng và root có đúng hai con; các lá cùng độ sâu 1.
+*Hint:* Yes, if keys in both leaves lie in the right intervals and root has two children; leaves share depth 1.
 
-**Bài 4.** Vì sao validator cần một tập identity đã thăm?
+**Exercise 4.** Why does the validator need a visited-identity set?
 
-*Gợi ý:* Để phát hiện chu trình hoặc cùng một node được gắn dưới hai cha, tránh đệ quy vô hạn và cấu trúc không còn là cây.
+*Hint:* To detect cycles or the same node attached under two parents, preventing infinite recursion and non-tree structures.
 
-**Bài 5.** Một B-tree sau delete vẫn qua occupancy, arity, order và leaf depth nhưng thiếu một khóa đã chèn trước đó. Validator cấu trúc có phát hiện không?
+**Exercise 5.** After deletion, a B-tree passes occupancy, arity, order, and leaf depth, yet is missing a previously inserted key. Does a structural validator catch this?
 
-*Gợi ý:* Không nhất thiết. Cần so sánh inorder với mô hình tham chiếu để phát hiện mất khóa.
+*Hint:* Not necessarily. You must compare inorder against a reference model to catch dropped keys.
 
-**Bài 6.** Khi split root đầy, vì sao chiều cao tăng một nhưng bất biến mọi lá cùng độ sâu vẫn đúng?
+**Exercise 6.** When splitting a full root, why does height increase by one while equal leaf depth stays valid?
 
-*Gợi ý:* Tất cả cây con cũ được đặt dưới hai node mới ở cùng một tầng; mọi lá cũ cùng tăng depth một mức.
+*Hint:* All old subtrees sit under two new nodes on the same level; every leaf increases depth uniformly by one.
 
-**Bài 7.** Khi merge làm root mất khóa cuối cùng và chỉ còn một child, cần làm gì?
+**Exercise 7.** When a merge leaves the root with no keys and only one child, what must be done?
 
-*Gợi ý:* Nâng child đó thành root mới và xóa tầng root rỗng.
+*Hint:* Promote that child to be the new root and remove the empty root level.
 
-**Bài 8.** Nếu node có subtree_size, công thức kiểm tra là gì?
+**Exercise 8.** If nodes store subtree_size, what is the validation formula?
 
-*Gợi ý:* Số khóa tại node cộng subtree_size của tất cả các child; với leaf, subtree_size bằng số khóa trong leaf.
+*Hint:* Key count at the node plus subtree_size of all children; for leaves, subtree_size equals key count in the leaf.
 
-**Bài 9.** Tại sao kiểm tra toàn cây sau mỗi thao tác trong test có thể tốn O(mn) cho m thao tác?
+**Exercise 9.** Why can validating the whole tree after every operation in tests take O(mn) for m operations?
 
-*Gợi ý:* Mỗi lần validator đi qua O(n) khóa/node; lặp m lần tạo tổng O(mn) theo kích thước cực đại.
+*Hint:* Each validator pass visits O(n) keys/nodes; repeating m times totals O(mn) relative to peak size.
 
-**Bài 10.** Một chuỗi thao tác ngẫu nhiên làm validator thất bại ở bước 217. Nên làm gì để biến lỗi thành test có ích?
+**Exercise 10.** A random sequence fails the validator at step 217. What should you do to turn that failure into a useful test?
 
-*Gợi ý:* Lưu seed và chuỗi thao tác, rút gọn chuỗi để tìm tập thao tác nhỏ nhất tái hiện lỗi, rồi giữ lại làm regression test.
+*Hint:* Save the seed and sequence, shrink the sequence to find the minimal reproducer, and keep it as a regression test.
 
-## 17. Ghi nhớ trọng tâm
+## 17. Key Takeaways
 
-- Với B-tree minimum degree t, node có tối đa 2t-1 khóa; node không phải root có tối thiểu t-1 khóa; root không rỗng có ít nhất một khóa.
-- Nút trong có k khóa phải có đúng k+1 con; leaf có 0 con.
-- Khóa trong mỗi node phải tăng nghiêm ngặt và mọi cây con phải nằm trong khoảng do separator cùng các tổ tiên xác định.
-- Mọi lá phải ở cùng độ sâu; đây là bất biến cân bằng của B-tree.
-- Validator nên phát hiện chu trình hoặc node dùng chung, kiểm tra parent pointer và metadata nếu implementation có lưu.
-- Validator cấu trúc không đủ để phát hiện mọi lỗi nội dung; cần so sánh inorder/search với mô hình tham chiếu.
-- Kiểm tra sau **mỗi cập nhật hoàn tất** giúp xác định chính xác thao tác gây lỗi.
-- Insert phải xử lý split; delete phải xử lý borrow/merge và root collapse; mọi thao tác phải kết thúc trong trạng thái hợp lệ.
-- Kiểm thử chuỗi tăng/giảm/ngẫu nhiên với seed cố định giúp khám phá nhiều tổ hợp cập nhật và tái hiện lỗi.
-- Kiểm tra toàn cây O(n) là công cụ test/debug; không nhất thiết chạy sau mọi update trong production.
+- In a B-tree of minimum degree t, nodes have at most 2t-1 keys; non-root nodes have at least t-1 keys; non-empty root has at least one key.
+- An internal node with k keys must have exactly k+1 children; leaves have 0 children.
+- Keys inside each node must strictly increase and every subtree must stay within intervals determined by separators and ancestors.
+- All leaves must share the same depth; this is the balance invariant of a B-tree.
+- Validators should detect cycles or shared nodes, and verify parent pointers and metadata if stored by the implementation.
+- Structural validators alone cannot catch all content bugs; compare inorder/search against a reference model.
+- Checking after **every completed update** pinpoints the exact failing operation.
+- Insert must handle splits; delete must handle borrow/merge and root collapse; every operation must end in a valid state.
+- Testing ascending/descending/random sequences with fixed seeds uncovers complex update combinations and makes bugs reproducible.
+- Full O(n) tree validation is a test/debug tool; it does not need to run after every production update.
 
-Khi kiểm thử một cây nhiều nhánh sau chuỗi cập nhật, hãy tách hai câu hỏi: **cấu trúc có còn là B-tree hợp lệ không, và cây còn chứa đúng tập khóa mà chuỗi thao tác yêu cầu không?** Validator trả lời câu hỏi thứ nhất; mô hình tham chiếu trả lời câu hỏi thứ hai. Kết hợp cả hai sau mỗi thao tác là cách hiệu quả để phát hiện lỗi split, borrow, merge và cập nhật metadata trước khi chúng lan thành lỗi khó truy vết.
+When testing a multiway tree across update sequences, separate two questions: **Is the structure still a valid B-tree, and does the tree still contain the exact key set demanded by the operation sequence?** The validator answers the first question; the reference model answers the second. Combining both after every operation is an effective way to catch split, borrow, merge, and metadata bugs before they turn into hard-to-trace failures.

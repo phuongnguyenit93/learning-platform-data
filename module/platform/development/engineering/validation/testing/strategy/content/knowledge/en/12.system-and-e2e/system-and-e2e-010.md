@@ -1,437 +1,437 @@
-# Ghi rõ giới hạn kết luận của luồng đã được kiểm chứng
+# Explicitly Stating Conclusion Boundaries of Verified Flows
 
-Một luồng kiểm thử hệ thống hoặc đầu cuối (E2E) thành công cho biết một hành trình cụ thể đã hoạt động đúng trong những điều kiện đã thiết lập. Kết quả đó là bằng chứng có giá trị, nhưng chỉ hỗ trợ kết luận trong phạm vi dữ liệu, cấu hình, môi trường, phiên bản, nhánh xử lý và các điểm kiểm tra thực sự được thực hiện.
+A passing system or end-to-end (E2E) test flow indicates that a specific journey worked properly under the configured conditions. That result is valuable evidence, yet it supports conclusions only within the boundaries of the data, configuration, environment, versions, branches, and checkpoints actually executed.
 
-Ví dụ, một kiểm thử E2E tạo đơn hàng, thanh toán bằng thẻ thử nghiệm và nhận trang xác nhận thành công chứng minh rằng hành trình đó đã hoàn tất trong môi trường và dữ liệu của lần chạy. Nó không tự động chứng minh mọi phương thức thanh toán đều hoạt động, mọi đơn hàng đều được xử lý đúng, hệ thống chịu được tải cao, quyền truy cập không có lỗ hổng hoặc quy trình hoàn tiền cũng chính xác.
+For example, an E2E test that creates an order, pays with a test card, and observes a confirmation page proves that specific journey completed in that run's environment and data. It does not automatically prove every payment method works, all orders process accurately, the system handles high load, permissions have no vulnerabilities, or refund workflows also function properly.
 
-Chiến lược kiểm thử cần yêu cầu nhóm ghi rõ giới hạn kết luận để người đọc không suy rộng bằng chứng vượt quá những gì đã kiểm tra. Một báo cáo tốt nêu được hành trình nào đã chạy, điều kiện nào được sử dụng, điểm nào đã được xác minh, điểm nào chưa được kiểm tra và rủi ro nào còn lại.
+A test strategy must require the team to state conclusion boundaries explicitly so readers do not extrapolate evidence beyond what was tested. A good report states which journey ran, which conditions were used, what was verified, what was not tested, and what residual risks remain.
 
-## 1. Vì sao một luồng thành công không chứng minh toàn bộ hệ thống?
+## 1. Why one passing flow does not prove the entire system
 
-Kiểm thử hệ thống và E2E thường bao phủ nhiều thành phần hơn kiểm thử đơn vị hoặc kiểm thử thành phần. Chúng có thể xác minh sự phối hợp giữa giao diện, API, dịch vụ, cơ sở dữ liệu và hệ thống bên ngoài. Tuy nhiên, một luồng kiểm thử vẫn chỉ quan sát một tập hợp hữu hạn các tình huống.
+System and E2E tests cover more components than unit or component tests. They can verify coordination across UI, APIs, services, databases, and external systems. Nevertheless, one test flow observes only a finite slice of scenarios.
 
-Một luồng đặt hàng có thể đi qua các bước:
+An ordering flow might traverse these steps:
 
-1. Người dùng đăng nhập.
-2. Tìm sản phẩm và thêm vào giỏ hàng.
-3. Nhập địa chỉ giao hàng.
-4. Xác nhận đơn hàng.
-5. Thanh toán.
-6. Nhận xác nhận đơn.
+1. User logs in.
+2. Searches for a product and adds it to cart.
+3. Enters shipping address.
+4. Confirms order.
+5. Completes payment.
+6. Receives order confirmation.
 
-Nếu luồng này thành công, nhóm có bằng chứng rằng các bước và điều kiện đã được thiết lập phối hợp đúng trong lần chạy. Kết quả chưa đủ để kết luận rằng:
+If this flow passes, the team has evidence that those steps and configured conditions coordinated properly during that run. That result is insufficient to conclude that:
 
-- Tất cả các vai trò người dùng đều có thể thực hiện đúng hành trình.
-- Mọi dữ liệu đầu vào và giá trị biên đều được xử lý chính xác.
-- Các nhánh từ chối, hủy, timeout và phục hồi đều hoạt động.
-- Tất cả nhà cung cấp thanh toán và phương thức thanh toán đều tương thích.
-- Dữ liệu không bị trùng khi yêu cầu được gửi lặp hoặc xử lý đồng thời.
-- Hệ thống hoạt động đúng ở mọi trình duyệt, thiết bị và cấu hình được hỗ trợ.
-- Hiệu năng đáp ứng khi số lượng người dùng tăng cao.
-- Các kiểm soát bảo mật và quyền riêng tư đều hiệu quả.
-- Quy trình vận hành và khôi phục sau sự cố đã được xác minh.
+- Every user role can complete the journey accurately.
+- Every input dataset and boundary value is handled properly.
+- Decline, cancellation, timeout, and recovery branches work.
+- All payment providers and payment methods are compatible.
+- Data does not duplicate under repeated or concurrent requests.
+- The system works properly across all supported browsers, devices, and configs.
+- Performance holds as concurrent user load grows.
+- Security and privacy controls are effective.
+- Operational procedures and incident recovery are verified.
 
-Những kết luận này cần bằng chứng riêng. Một kiểm thử có phạm vi rộng không đồng nghĩa với một kiểm thử có phạm vi đầy đủ.
+Those conclusions require dedicated evidence. Broad scope in one test does not equal complete coverage.
 
-### Phân biệt phạm vi hành trình và phạm vi chất lượng
+### Distinguishing journey scope from quality attribute scope
 
-Hành trình E2E thường tập trung vào kết quả người dùng muốn đạt được. Các thuộc tính chất lượng như hiệu năng, bảo mật, khả năng phục hồi, khả năng tiếp cận và tính tương thích có thể cần phương pháp và điều kiện kiểm tra chuyên biệt.
+E2E journeys typically center on the outcome a user aims to achieve. Quality attributes such as performance, security, resilience, accessibility, and compatibility often require specialized methods and test conditions.
 
-Ví dụ, việc một người dùng hoàn thành thao tác đăng nhập không chứng minh hệ thống chống được tấn công dò mật khẩu. Việc trang tìm kiếm trả kết quả đúng không chứng minh thời gian phản hồi đạt yêu cầu dưới tải cao. Việc đơn hàng được lưu không chứng minh dữ liệu có thể phục hồi sau sự cố cơ sở dữ liệu.
+For instance, one user completing login does not prove resistance to credential-stuffing attacks. A search page returning accurate results does not prove response times meet targets under peak load. Persisting an order does not prove data survives database failover.
 
-Do đó, báo cáo cần phân biệt rõ hành vi nghiệp vụ đã xác minh với các thuộc tính chất lượng chưa được đánh giá trong luồng đó.
+Reports must therefore distinguish verified business behaviors from quality attributes unassessed in that run.
 
-## 2. Xác định chính xác luồng nào đã được kiểm chứng
+## 2. Defining exactly which flow was verified
 
-Tên kiểm thử như “Đặt hàng thành công” thường quá chung để làm căn cứ cho một kết luận. Nhóm cần mô tả hành trình đủ cụ thể để người khác hiểu lần chạy đã bao gồm những gì.
+A test name like "Order placement succeeds" is too vague to ground a conclusion. The team must describe the journey specifically enough for others to understand what the run included.
 
-Một mô tả luồng nên có:
+A flow description should state:
 
-- **Mục tiêu:** kết quả nghiệp vụ cần xác minh.
-- **Điểm bắt đầu:** trạng thái, vai trò và điều kiện trước khi chạy.
-- **Các bước chính:** hành động và chuyển tiếp giữa các thành phần.
-- **Nhánh được bao phủ:** các điều kiện hoặc kết quả khác nhau đã được kiểm tra.
-- **Điểm kết thúc:** trạng thái cuối và dữ liệu cần quan sát.
-- **Các điểm tích hợp:** dịch vụ, API, cơ sở dữ liệu hoặc nhà cung cấp tham gia.
-- **Điều kiện môi trường:** phiên bản, cấu hình, nền tảng và dữ liệu.
-- **Assertion:** các điều kiện cụ thể được dùng để xác định đạt hoặc không đạt.
+- **Objective:** business outcome to verify.
+- **Starting point:** initial state, role, and pre-run conditions.
+- **Main steps:** actions and transitions across components.
+- **Covered branches:** distinct conditions or outcomes tested.
+- **Ending point:** final state and observable data.
+- **Integration points:** participating services, APIs, databases, or providers.
+- **Environment conditions:** versions, configs, platforms, and data.
+- **Assertions:** concrete checks used to determine pass or fail.
 
-Ví dụ, thay vì ghi “Kiểm thử thanh toán thành công”, hãy mô tả: “Người dùng đã xác thực, tạo một đơn có một sản phẩm còn hàng, thanh toán bằng thẻ thử nghiệm trong môi trường tích hợp, nhận phản hồi thành công và xác minh đơn chuyển sang trạng thái đã thanh toán với một mã giao dịch.”
+For example, instead of writing "Payment success test," write: "Authenticated user creates one order with an in-stock item, pays using a test card in integration environment, receives success response, and verifies order transitions to paid with one transaction ID."
 
-Mô tả cụ thể giúp giới hạn kết luận vào đúng phương thức, dữ liệu, trạng thái và môi trường đã chạy.
+Specific descriptions anchor conclusions to the exact method, data, state, and environment executed.
 
-### Phân biệt hành trình chính và các nhánh thay thế
+### Distinguishing primary journeys and alternative branches
 
-Một hành trình có thể có nhiều nhánh. Nếu chỉ kiểm tra nhánh thành công, báo cáo phải nói rõ các nhánh khác chưa được kiểm chứng trong lần chạy đó.
+A journey can branch in many ways. If only the success branch runs, the report must explicitly state that other branches were not verified in that execution.
 
-Với luồng đặt hàng, các nhánh có thể gồm:
+For ordering, branches may include:
 
-- Sản phẩm hết hàng.
-- Mã giảm giá không hợp lệ.
-- Thanh toán bị từ chối.
-- Nhà cung cấp thanh toán timeout.
-- Người dùng hủy trước khi xác nhận.
-- Tồn kho thay đổi trong lúc thanh toán.
-- Yêu cầu được gửi lặp.
-- Thông báo thanh toán đến muộn hoặc nhiều lần.
-- Dịch vụ thông báo không khả dụng sau khi đơn đã được xác nhận.
+- Out-of-stock item.
+- Invalid discount code.
+- Payment declined.
+- Payment provider timeout.
+- User cancels before confirmation.
+- Inventory changes mid-payment.
+- Duplicate request submission.
+- Delayed or repeated payment notification.
+- Notification service unavailable after order confirmation.
 
-Không cần đưa mọi nhánh vào một kịch bản E2E duy nhất. Có thể chia thành nhiều kiểm thử nhỏ hơn, kiểm thử ở cấp độ tích hợp hoặc kiểm thử chuyên biệt. Điều quan trọng là ma trận bằng chứng cho thấy nhánh nào đã được kiểm tra và ở đâu.
+You do not need to cram every branch into one E2E scenario. Split them into smaller tests, integration tests, or specialized checks. What matters is an evidence matrix showing which branch was tested and where.
 
-## 3. Ghi rõ điều kiện tiền đề và dữ liệu kiểm thử
+## 3. Recording preconditions and test data
 
-Kết quả kiểm thử phụ thuộc vào trạng thái ban đầu và dữ liệu. Nếu không ghi nhận các điều kiện này, người đọc có thể hiểu sai khả năng áp dụng của kết quả.
+Test results depend on initial state and inputs. Without recording these conditions, readers may misinterpret where results apply.
 
-Các điều kiện cần mô tả gồm:
+Conditions to document include:
 
-- Tài khoản và vai trò được sử dụng.
-- Trạng thái ban đầu của đối tượng.
-- Loại dữ liệu và các giá trị quan trọng.
-- Số lượng bản ghi hoặc dữ liệu liên quan.
-- Cấu hình tính năng và cờ bật/tắt.
-- Phiên bản ứng dụng và các dịch vụ phụ thuộc.
-- Dữ liệu được tạo mới, tái sử dụng hay làm sạch trước khi chạy.
-- Những điều kiện bên ngoài như thời gian, múi giờ hoặc trạng thái nhà cung cấp.
+- Accounts and roles used.
+- Initial state of objects.
+- Data types and key values.
+- Record counts or linked datasets.
+- Feature configs and toggle states.
+- Versions of the app and dependent services.
+- Whether data was freshly created, reused, or cleaned prior to run.
+- External conditions such as time, timezone, or provider state.
 
-Ví dụ, kiểm thử thanh toán với một tài khoản có hạn mức đủ và một thẻ thử nghiệm hợp lệ không chứng minh hành vi với thẻ hết hạn, hạn mức không đủ hoặc tài khoản bị khóa.
+For example, testing payment with a well-funded account and valid test card proves nothing about expired cards, insufficient funds, or locked accounts.
 
-Dữ liệu cũng có thể ảnh hưởng đến kết quả theo cách khó nhận thấy. Một đơn hàng có giá trị nhỏ có thể không đi qua quy tắc làm tròn giống đơn hàng có nhiều sản phẩm. Một người dùng có quyền quản trị không đại diện cho người dùng thông thường. Một sản phẩm luôn còn hàng không thể kiểm tra nhánh hết hàng.
+Data also influences execution subtly. A small-value order may skip rounding rules triggered by multi-item orders. An admin user does not represent a standard user. A perpetually in-stock product never exercises out-of-stock logic.
 
-### Dữ liệu đại diện và giới hạn lấy mẫu
+### Representative data and sampling limits
 
-Trong hệ thống thực tế, không thể kiểm tra mọi tổ hợp dữ liệu. Nhóm cần chọn dữ liệu đại diện theo rủi ro, bao gồm dữ liệu thông thường, dữ liệu biên, dữ liệu không hợp lệ và dữ liệu có quan hệ giữa nhiều đối tượng.
+In real systems, testing every data combination is impossible. Select representative datasets by risk—including typical, boundary, invalid, and multi-object relational data.
 
-Báo cáo cần ghi rõ cách lấy mẫu. Nếu chỉ chạy một tài khoản, một trình duyệt và một sản phẩm, không nên suy rộng kết quả sang mọi người dùng, nền tảng hoặc loại sản phẩm.
+Reports must disclose sampling choices. Running with one account, one browser, and one product does not support generalizing conclusions to all users, platforms, or product categories.
 
-Với dữ liệu nhạy cảm, cần sử dụng dữ liệu tổng hợp hoặc dữ liệu đã được bảo vệ phù hợp. Báo cáo không nên chứa mật khẩu, token, thông tin thanh toán hoặc dữ liệu cá nhân không cần thiết.
+For sensitive data, use synthetic or properly protected datasets. Reports must omit passwords, tokens, payment credentials, or unnecessary personal data.
 
-## 4. Ghi nhận môi trường và cấu hình của lần chạy
+## 4. Documenting run environment and configuration
 
-Một luồng có thể thành công ở môi trường kiểm thử nhưng thất bại ở môi trường khác do khác biệt về cấu hình, phiên bản, dữ liệu hoặc phụ thuộc.
+A flow can pass in one test environment yet fail elsewhere due to differences in configuration, versions, data, or dependencies.
 
-Báo cáo nên ghi nhận những yếu tố có ảnh hưởng đến kết quả:
+Reports should capture factors influencing results:
 
-| Yếu tố | Thông tin cần ghi |
+| Factor | Information to record |
 |---|---|
-| Môi trường | Local, test, staging, sandbox hoặc production |
-| Phiên bản ứng dụng | Build, commit hoặc release được kiểm tra |
-| Phiên bản dịch vụ | Các dịch vụ tham gia và phiên bản liên quan |
-| Cấu hình | Feature flag, biến môi trường và cấu hình quan trọng |
-| Nền tảng | Trình duyệt, hệ điều hành, thiết bị hoặc runtime |
-| Dữ liệu | Bộ dữ liệu, tài khoản, trạng thái và cách khởi tạo |
-| Phụ thuộc | Dịch vụ thật, sandbox, mock, stub hoặc giả lập |
-| Thời điểm | Thời gian chạy và múi giờ nếu có ý nghĩa |
+| Environment | Local, test, staging, sandbox, or production |
+| App version | Build, commit, or release tested |
+| Service versions | Participating services and relevant versions |
+| Configuration | Feature flags, environment variables, and critical settings |
+| Platform | Browser, OS, device, or runtime |
+| Data | Dataset, accounts, state, and seeding approach |
+| Dependencies | Real services, sandboxes, mocks, stubs, or emulators |
+| Timestamp | Execution time and timezone when relevant |
 
-Cần phân biệt môi trường dùng dịch vụ thật với môi trường dùng mock hoặc sandbox. Một mock có thể giúp kiểm tra cách consumer xử lý phản hồi đã định nghĩa, nhưng không chứng minh nhà cung cấp thật đang hoạt động đúng. Sandbox có thể không mô phỏng đầy đủ giới hạn tốc độ, độ trễ, dữ liệu hoặc sự cố của môi trường sản xuất.
+Distinguish environments using real services from those using mocks or sandboxes. A mock proves how consumers handle predefined responses, not that real vendors operate properly. Sandboxes may omit production rate limits, latency, data scale, or failure modes.
 
-Nếu một điểm tích hợp được thay thế bằng mock, báo cáo cần chỉ rõ điểm đó và giới hạn bằng chứng tương ứng.
+Whenever an integration point uses a mock, the report must explicitly identify it and note the corresponding evidence boundary.
 
-### Mức độ tương đồng với môi trường thực tế
+### Degree of parity with real environments
 
-Không phải mọi môi trường kiểm thử đều phải giống sản xuất hoàn toàn. Tuy nhiên, những khác biệt có thể ảnh hưởng đến kết quả cần được ghi nhận.
+Not every test environment needs complete production parity. However, differences capable of affecting outcomes must be documented.
 
-Ví dụ:
+Examples:
 
-- Môi trường staging dùng một cơ sở dữ liệu nhỏ hơn.
-- Cổng thanh toán dùng sandbox.
-- Dịch vụ email được thay bằng bộ thu nhận thư thử nghiệm.
-- Hệ thống chỉ chạy một instance thay vì nhiều instance.
-- Cấu hình cache hoặc timeout khác sản xuất.
-- Không có tải đồng thời hoặc dữ liệu lịch sử lớn.
+- Staging runs a smaller database instance.
+- Payment gateway points to sandbox.
+- Email service is swapped for a test mail catcher.
+- System runs a single instance instead of multiple replicas.
+- Cache or timeout settings differ from production.
+- No concurrent background load or large historical data exists.
 
-Các khác biệt này không làm kết quả kiểm thử vô giá trị. Chúng giới hạn loại kết luận có thể đưa ra.
+These differences do not invalidate results. They bound what conclusions may be drawn.
 
-## 5. Xác định những gì assertion thực sự chứng minh
+## 5. Defining what assertions actually prove
 
-Một kiểm thử chỉ có giá trị khi xác minh đúng kết quả cần quan tâm. Việc kiểm tra một thông báo thành công trên giao diện có thể chưa đủ để chứng minh giao dịch đã được ghi nhận đúng.
+A test delivers value only when it verifies the outcome that matters. Checking a UI success banner may fail to prove a transaction persisted properly.
 
-Với mỗi luồng, hãy xem xét các điểm quan sát:
+For each flow, evaluate observation points:
 
-- Phản hồi giao diện và thông báo cho người dùng.
-- Mã trạng thái và nội dung phản hồi API.
-- Trạng thái đối tượng trong cơ sở dữ liệu.
-- Sự kiện được phát và được tiêu thụ.
-- Bản ghi giao dịch hoặc lịch sử thay đổi.
-- Log, metric và trace liên quan.
-- Kết quả ở hệ thống bên ngoài nếu có thể truy cập.
+- UI feedback and user-facing messages.
+- API status codes and response bodies.
+- Object states in the database.
+- Emitted and consumed events.
+- Transaction records or audit trails.
+- Relevant logs, metrics, and traces.
+- Outcomes in external systems when accessible.
 
-Ví dụ, kiểm thử đặt hàng có thể xác nhận:
+For example, an ordering test might assert:
 
-1. Giao diện hiển thị thông báo đặt hàng thành công.
-2. API trả mã phản hồi theo hợp đồng.
-3. Đơn hàng tồn tại với đúng người sở hữu và tổng tiền.
-4. Trạng thái đơn là đã xác nhận.
-5. Có đúng một giao dịch liên quan.
-6. Sự kiện xác nhận được phát theo quy tắc.
-7. Không có bản ghi trùng sau khi xử lý thông điệp lặp.
+1. UI displays order confirmation message.
+2. API returns contract-compliant response code.
+3. Order exists with accurate owner and total.
+4. Order status equals confirmed.
+5. Exactly one linked transaction exists.
+6. Confirmation event emitted per rules.
+7. No duplicate record appears after duplicate message replay.
 
-Nếu kiểm thử chỉ kiểm tra mục 1, kết luận phải giới hạn ở phản hồi giao diện. Nếu kiểm tra cả bảy mục, bằng chứng mạnh hơn cho các bất biến được nêu, nhưng vẫn không chứng minh mọi nhánh hoặc mọi điều kiện vận hành đều đúng.
+If the test asserts only item 1, conclusions stay bounded to UI feedback. Checking all seven strengthens evidence for the stated invariants, yet still does not prove every branch or operational condition works.
 
-### Tránh assertion yếu
+### Avoiding weak assertions
 
-Một số assertion không đủ mạnh để chứng minh hành vi:
+Some assertions cannot reliably prove behavior:
 
-- Chỉ xác nhận trang đã tải mà không kiểm tra nội dung hoặc trạng thái.
-- Chỉ xác nhận phản hồi HTTP thành công mà không kiểm tra dữ liệu.
-- Chỉ kiểm tra số bản ghi lớn hơn không thay vì xác minh đúng bản ghi.
-- Chỉ kiểm tra thông báo thành công mà không xác minh giao dịch.
-- Chỉ kiểm tra một thành phần mà không xác minh kết quả ở phía nhận.
-- Dùng dữ liệu cố định nhưng không xác minh dữ liệu đó thực sự được sử dụng.
+- Checking only that a page loaded without checking content or state.
+- Checking only for HTTP 2xx without inspecting response data.
+- Checking record count `> 0` instead of verifying the exact record.
+- Checking a success banner without verifying transaction persistence.
+- Checking one component without checking downstream receiver state.
+- Passing static test inputs without verifying those exact values were used.
 
-Assertion cần phản ánh quy tắc nghiệp vụ và rủi ro. Với giao dịch tiền, cần kiểm tra số tiền, đơn vị, trạng thái và tính duy nhất của giao dịch. Với phân quyền, cần xác minh cả truy cập được phép và truy cập bị từ chối.
+Assertions must mirror business rules and risk. For monetary transactions, assert amounts, currencies, statuses, and transaction uniqueness. For authorization, assert both allowed and denied access.
 
-## 6. Ghi rõ các điểm tích hợp đã được kiểm tra
+## 6. Documenting verified integration points
 
-Một kiểm thử hệ thống có thể đi qua nhiều thành phần nhưng không phải lúc nào cũng xác minh mọi giao tiếp giữa chúng. Có thành phần được thay thế bằng mock, có lời gọi chỉ được xác nhận qua phản hồi tổng thể và có dịch vụ bên ngoài không thể quan sát trực tiếp.
+A system test may traverse multiple components without verifying every interface between them. Some components are mocked, some calls are inferred only from overall output, and external services may lack direct visibility.
 
-Nên lập danh sách các điểm tích hợp:
+List integration points explicitly:
 
-| Điểm tích hợp | Cách kiểm tra | Điều kết quả hỗ trợ kết luận |
+| Integration point | Verification method | What results support concluding |
 |---|---|---|
-| Giao diện → API đơn hàng | Gửi yêu cầu qua giao diện và xác minh phản hồi | Hành vi gọi API trong kịch bản đã chạy |
-| API đơn hàng → cơ sở dữ liệu | Kiểm tra trạng thái và bản ghi sau thao tác | Dữ liệu được ghi đúng trong điều kiện đã thử |
-| Đơn hàng → thanh toán | Gọi sandbox và xác minh kết quả | Tích hợp hoạt động với cấu hình và tình huống sandbox đó |
-| Thanh toán → sự kiện | Quan sát sự kiện và consumer | Hành vi xử lý sự kiện trong lần chạy |
-| Đơn hàng → thông báo | Dùng dịch vụ thử nghiệm hoặc mock | Hành vi gửi yêu cầu thông báo theo hợp đồng đã kiểm tra |
+| UI -> Order API | Submit request via UI and verify response | API invocation behavior in executed scenario |
+| Order API -> Database | Inspect state and records post-operation | Data persisted accurately under tested conditions |
+| Order -> Payment | Call sandbox and inspect result | Integration works with that sandbox setup and case |
+| Payment -> Events | Observe emitted events and consumer | Event handling behavior in that run |
+| Order -> Notification | Use test sink or mock | Notification request behavior per tested contract |
 
-Nếu một điểm không được quan sát trực tiếp, cần nêu cách suy luận và giới hạn của nó. Ví dụ, nhận email xác nhận có thể chứng minh một thông báo đã được nhận trong hộp thư thử nghiệm, nhưng chưa chắc chứng minh khả năng gửi email ổn định đến mọi nhà cung cấp.
+If a point is not observed directly, explain the inference and its limitations. For instance, finding a confirmation email in a test inbox proves delivery to that test sink, not reliable email deliverability across all external providers.
 
-## 7. Phân biệt kết quả đạt, không đạt, bỏ qua và chưa kiểm tra
+## 7. Distinguishing passed, failed, skipped, and untested states
 
-Một báo cáo cần dùng trạng thái rõ ràng. Không nên gom mọi trường hợp không có lỗi thành “Passed”.
+Reports require clear status labels. Never lump every non-failing outcome into "Passed."
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| Passed | Kiểm thử đã chạy, các assertion đã xác minh và kết quả đáp ứng điều kiện mong đợi |
-| Failed | Kiểm thử đã chạy và có ít nhất một kết quả không đáp ứng điều kiện |
-| Blocked | Không thể hoàn tất do phụ thuộc, môi trường, dữ liệu hoặc quyền truy cập |
-| Skipped | Kiểm thử được chủ động bỏ qua theo điều kiện hoặc quyết định đã ghi nhận |
-| Not run | Kiểm thử chưa được thực hiện trong lần đánh giá |
-| Inconclusive | Có chạy nhưng bằng chứng chưa đủ để kết luận |
-| Flaky | Kết quả không ổn định giữa các lần chạy trong điều kiện tương đương |
+| Passed | Test executed, assertions ran, and results met expected criteria |
+| Failed | Test executed and at least one assertion missed expected criteria |
+| Blocked | Could not complete due to dependencies, environment, data, or access |
+| Skipped | Deliberately omitted based on documented conditions or decisions |
+| Not run | Not executed during this evaluation cycle |
+| Inconclusive | Executed yet evidence is insufficient to draw a conclusion |
+| Flaky | Outcome varies inconsistently across runs under equivalent conditions |
 
-### Passed không đồng nghĩa không còn rủi ro
+### Passed does not mean zero remaining risk
 
-Passed chỉ áp dụng cho các điều kiện và assertion của kiểm thử đó. Nó không có nghĩa toàn bộ hệ thống không còn lỗi.
+`Passed` applies strictly to that test's conditions and assertions. It does not mean the system is defect-free.
 
-### Failed cần được phân loại
+### Failed runs require classification
 
-Một kiểm thử thất bại có thể do lỗi sản phẩm, lỗi kiểm thử, dữ liệu, môi trường hoặc phụ thuộc. Cần điều tra trước khi kết luận nguyên nhân. Tuy nhiên, không nên tự động bỏ qua kết quả chỉ vì chưa xác định được lỗi nằm ở đâu.
+A failure may stem from product bugs, test bugs, data, environment, or dependencies. Investigate before assigning root cause. Never dismiss failures arbitrarily just because blame is not yet clear.
 
-### Blocked và Skipped phải được nhìn thấy
+### Blocked and Skipped must stay visible
 
-Nếu một kiểm thử bị chặn do môi trường không sẵn sàng hoặc bị bỏ qua vì thiếu dữ liệu, báo cáo cần ghi rõ. Không nên đưa các trường hợp này vào mẫu số của tỷ lệ đạt mà không giải thích, vì điều đó có thể làm kết quả trông tốt hơn thực tế.
+If a test is blocked by an unavailable environment or skipped due to missing data, disclose it clearly. Never include skipped or blocked tests in pass-rate denominators without explanation, which artificially inflates pass percentages.
 
-### Flaky không phải là Passed
+### Flaky is not Passed
 
-Một kiểm thử lúc đạt lúc thất bại làm giảm độ tin cậy của bằng chứng. Cần ghi nhận tỷ lệ không ổn định, nguyên nhân đã biết và kế hoạch xử lý. Nếu phải chạy lại để có kết quả, báo cáo nên giữ lại cả lần thất bại ban đầu và lần chạy lại.
+Intermittently passing tests degrade evidence reliability. Record flaky rates, known causes, and remediation plans. Whenever reruns produce a pass, retain both the initial failure and the rerun record.
 
-## 8. Giới hạn của kiểm thử hệ thống và E2E
+## 8. Inherent limitations of system and E2E testing
 
-Mỗi loại kiểm thử có phạm vi và điểm mù riêng. Báo cáo cần nêu những giới hạn quan trọng để tránh hiểu nhầm.
+Every test type carries blind spots. Reports should surface key limits to prevent misunderstanding.
 
-### Giới hạn về tổ hợp
+### Combinatorial limits
 
-Một luồng thường dùng một tập dữ liệu và cấu hình đại diện. Nó không bao phủ tất cả tổ hợp người dùng, quyền, dữ liệu, thiết bị và trạng thái.
+A single flow exercises one representative dataset and setup. It never covers every combination of user, permission, data, device, and state.
 
-### Giới hạn về thời gian và tính đồng thời
+### Timing and concurrency limits
 
-Một lần chạy tuần tự không chứng minh hệ thống xử lý đúng nhiều yêu cầu đồng thời. Muốn đánh giá race condition, deadlock hoặc tải cao cần kịch bản riêng.
+Sequential runs do not prove correct handling of concurrent requests. Race conditions, deadlocks, and peak loads need dedicated scenarios.
 
-### Giới hạn về môi trường
+### Environment limits
 
-Kết quả trong môi trường thử nghiệm không tự động áp dụng cho sản xuất nếu có khác biệt về cấu hình, dữ liệu, hạ tầng hoặc nhà cung cấp.
+Test environment outcomes do not automatically transfer to production when configuration, data, infrastructure, or vendors differ.
 
-### Giới hạn về phụ thuộc bên ngoài
+### External dependency limits
 
-Sandbox, mock và stub chỉ cung cấp bằng chứng cho cách tích hợp trong phạm vi mô phỏng. Chúng không xác nhận mọi hành vi của dịch vụ bên ngoài.
+Sandboxes, mocks, and stubs prove integration only within simulated bounds. They do not validate every live external behavior.
 
-### Giới hạn về thuộc tính phi chức năng
+### Non-functional limits
 
-Một luồng E2E chức năng không chứng minh hiệu năng, bảo mật, khả năng tiếp cận, độ bền hoặc khả năng phục hồi nếu không có phép đo và tiêu chí tương ứng.
+Functional E2E flows do not prove performance, security, accessibility, durability, or resilience unless paired with corresponding measurements and criteria.
 
-### Giới hạn về dữ liệu và thời gian dài
+### Data volume and longevity limits
 
-Một lần chạy với dữ liệu nhỏ không chứng minh hành vi khi dữ liệu tích lũy lớn. Một phiên ngắn không chứng minh hệ thống không rò rỉ tài nguyên hoặc không suy giảm sau nhiều giờ hoạt động.
+Short runs on small datasets do not prove behavior under accumulated data scale. Brief runs do not catch resource leaks or slow degradation over hours of uptime.
 
-### Giới hạn về khả năng quan sát
+### Observability limits
 
-Nếu kiểm thử chỉ quan sát giao diện, lỗi nội bộ hoặc trạng thái dữ liệu sai có thể không được phát hiện. Kết luận cần phản ánh những điểm mà kiểm thử thực sự quan sát được.
+If a test inspects only the UI, internal errors or corrupted backend states may go unnoticed. Conclusions must stay bounded to what tests actually observed.
 
-## 9. Cách diễn đạt kết luận có giới hạn
+## 9. Phrasing bounded conclusions
 
-Kết luận nên mô tả điều đã xác minh, điều kiện áp dụng và những gì chưa được chứng minh. Tránh các câu tuyệt đối như “toàn bộ hệ thống hoạt động hoàn hảo” hoặc “không còn lỗi”.
+Conclusions should state what was verified, under what conditions, and what remains unproven. Avoid absolute claims such as "the entire system works flawlessly" or "zero bugs remain."
 
-Ví dụ về cách viết:
+Phrasing examples:
 
-| Diễn đạt quá rộng | Diễn đạt có giới hạn |
+| Overly broad phrasing | Properly bounded phrasing |
 |---|---|
-| Luồng thanh toán đã hoạt động tốt. | Luồng thanh toán bằng thẻ thử nghiệm đã hoàn tất trong môi trường staging với một tài khoản và một đơn hàng hợp lệ. |
-| Tích hợp thanh toán không có lỗi. | Yêu cầu và phản hồi thanh toán trong kịch bản thành công đã khớp hợp đồng; timeout, webhook lặp và đối soát chưa được kiểm tra trong lần chạy này. |
-| Hệ thống đặt hàng đã được xác minh. | Hành trình tạo và xác nhận đơn hàng đã được kiểm tra với một sản phẩm còn hàng; nhánh hết hàng, gửi đồng thời và hủy đơn chưa nằm trong phạm vi. |
-| Bảo mật đã đạt. | Kiểm tra quyền truy cập cho hai vai trò được chọn đã đạt; chưa thực hiện đánh giá bảo mật chuyên sâu hoặc kiểm tra xâm nhập. |
-| Hệ thống đáp ứng hiệu năng. | Thời gian phản hồi được đo ở mức tải đã mô tả; chưa đánh giá tải cực đại hoặc thử nghiệm kéo dài. |
+| Payment flow works great. | Payment flow via test card completed in staging for one valid account and order. |
+| Payment integration has no bugs. | Payment request and response in the success case matched contract; timeouts, duplicate webhooks, and reconciliation were not tested in this run. |
+| Ordering system is verified. | Order creation and confirmation passed for one in-stock product; out-of-stock, concurrent submissions, and cancellations remain out of scope. |
+| Security passed. | Access checks for two selected roles passed; deep security review and penetration testing have not been performed. |
+| System meets performance goals. | Response times were measured at the described load; peak spikes and endurance runs have not yet been evaluated. |
 
-Một kết luận hữu ích không làm giảm giá trị của kết quả. Nó giúp người đọc hiểu chính xác bằng chứng có thể hỗ trợ quyết định nào.
+Precise phrasing does not diminish results. It shows decision-makers exactly what decisions the evidence supports.
 
-### Dùng cấu trúc bốn phần
+### Using a four-part structure
 
-Có thể viết kết luận theo bốn phần:
+Structure conclusions in four parts:
 
-1. **Đã kiểm chứng:** hành trình, nhánh, assertion và kết quả cụ thể.
-2. **Điều kiện:** môi trường, phiên bản, dữ liệu, cấu hình và phụ thuộc.
-3. **Chưa kiểm chứng:** nhánh, nền tảng hoặc thuộc tính chất lượng chưa được đánh giá.
-4. **Rủi ro còn lại:** mức ảnh hưởng, biện pháp bổ sung và người chịu trách nhiệm.
+1. **Verified:** specific journey, branches, assertions, and outcomes.
+2. **Conditions:** environment, versions, data, configs, and dependencies.
+3. **Not verified:** unassessed branches, platforms, or quality attributes.
+4. **Residual risks:** impact, mitigations, and owners.
 
-Ví dụ:
+Example:
 
-“Trong bản dựng 2.8.1 trên staging, hành trình tạo đơn và thanh toán thành công bằng thẻ sandbox đã đạt. Kiểm thử xác minh phản hồi API, trạng thái đơn và một bản ghi giao dịch. Lần chạy dùng một tài khoản khách hàng và một sản phẩm còn hàng. Chưa kiểm tra thanh toán bị từ chối, timeout, webhook lặp, tải đồng thời và giao dịch hoàn tiền. Rủi ro về xử lý kết quả không chắc chắn vẫn cần kiểm thử tích hợp riêng trước khi phát hành.”
+> On build 2.8.1 in staging, order creation and sandbox card payment succeeded. Checks verified API responses, order state, and one transaction record. The run used one customer account and one in-stock product. Payment declines, timeouts, duplicate webhooks, concurrent load, and refunds were not tested. Risks around uncertain payment outcomes still require dedicated integration testing prior to release.
 
-## 10. Ví dụ thực tế: giới hạn kết luận của luồng đặt hàng
+## 10. Practical example: conclusion boundaries of an ordering flow
 
-Giả sử một nhóm chạy E2E cho hành trình:
+Suppose a team runs an E2E test for this journey:
 
-1. Đăng nhập bằng tài khoản khách hàng.
-2. Chọn một sản phẩm còn hàng.
-3. Thêm một sản phẩm vào giỏ.
-4. Nhập địa chỉ giao hàng hợp lệ.
-5. Tạo đơn.
-6. Thanh toán bằng thẻ sandbox.
-7. Xác minh trang xác nhận và trạng thái đơn.
+1. Log in as a customer account.
+2. Select an in-stock product.
+3. Add one item to cart.
+4. Enter a valid shipping address.
+5. Create order.
+6. Pay using sandbox card.
+7. Verify confirmation page and order state.
 
-Kết quả Passed có thể hỗ trợ kết luận:
+A `Passed` result supports concluding:
 
-- Tài khoản được dùng có thể đăng nhập trong môi trường đã thử.
-- Sản phẩm và địa chỉ được chọn được chấp nhận.
-- Hành trình tạo đơn đã hoàn tất.
-- Tích hợp thanh toán sandbox trả kết quả thành công trong tình huống này.
-- Các assertion về trang xác nhận, trạng thái đơn và giao dịch đã đạt.
+- The test account can log in within the tested environment.
+- Selected product and address inputs are accepted.
+- Order creation journey completes.
+- Sandbox payment integration returns success for this case.
+- Confirmation screen, order state, and transaction assertions passed.
 
-Kết quả này chưa hỗ trợ kết luận:
+This result does NOT support concluding:
 
-- Tất cả sản phẩm hoặc mọi mức tồn kho đều được xử lý đúng.
-- Mọi mã giảm giá, thuế và phí vận chuyển đều tính chính xác.
-- Mọi phương thức thanh toán đều hoạt động.
-- Hệ thống xử lý đúng yêu cầu gửi lặp hoặc đồng thời.
-- Giao dịch được đối soát chính xác khi phản hồi bị mất.
-- Đơn hàng được xử lý đúng khi dịch vụ vận chuyển hoặc thông báo lỗi.
-- Mọi vai trò và người dùng đều có quyền phù hợp.
-- Hệ thống đáp ứng tải cao và hoạt động ổn định trong thời gian dài.
+- All products or inventory levels behave properly.
+- Every discount code, tax, and shipping fee calculates accurately.
+- All payment methods work.
+- Duplicate or concurrent submissions are handled safely.
+- Transactions reconcile accurately when responses drop.
+- Orders handle shipping or notification outages cleanly.
+- All roles and users enforce proper permissions.
+- The system handles high load and remains stable long-term.
 
-### Bảng bằng chứng và khoảng trống
+### Evidence and gap table
 
-| Hạng mục | Kết quả | Giới hạn hoặc công việc tiếp theo |
+| Item | Result | Limitation or follow-up |
 |---|---|---|
-| Đăng nhập khách hàng | Passed | Chưa kiểm tra tài khoản khóa hoặc phiên hết hạn |
-| Tạo đơn với sản phẩm còn hàng | Passed | Chưa kiểm tra hết hàng và cập nhật tồn kho đồng thời |
-| Địa chỉ giao hàng hợp lệ | Passed | Chưa kiểm tra địa chỉ sai định dạng hoặc vùng không hỗ trợ |
-| Thanh toán thẻ sandbox thành công | Passed | Chưa kiểm tra từ chối, timeout và webhook lặp |
-| Trạng thái đơn sau thanh toán | Passed | Chưa kiểm tra cập nhật một phần hoặc sự kiện đến sai thứ tự |
-| Gửi thông báo | Skipped | Phụ thuộc dịch vụ thử nghiệm chưa sẵn sàng |
-| Hiệu năng dưới tải | Not run | Cần kịch bản tải riêng |
-| Quyền truy cập chéo tài khoản | Not run | Cần kiểm thử bảo mật API |
+| Customer login | Passed | Locked accounts and expired sessions untested |
+| Order with in-stock item | Passed | Out-of-stock and concurrent stock updates untested |
+| Valid shipping address | Passed | Malformed addresses and unsupported regions untested |
+| Sandbox card payment success | Passed | Declines, timeouts, and duplicate webhooks untested |
+| Order status post-payment | Passed | Partial updates and out-of-order events untested |
+| Send notification | Skipped | Dependent test mail service unavailable |
+| Performance under load | Not run | Requires dedicated load scenario |
+| Cross-account access rights | Not run | Requires API security tests |
 
-Bảng này giúp người ra quyết định thấy rằng hành trình chính đã đạt nhưng vẫn còn các khoảng trống cụ thể. Nhóm có thể quyết định chạy bổ sung các kiểm thử rủi ro cao hoặc ghi nhận rủi ro còn lại theo quy trình phát hành.
+This table shows decision-makers that the primary path passed while specific gaps remain. The team can either run supplemental high-risk checks or formally accept residual risk per release policy.
 
-## 11. Liên kết kết quả E2E với kiểm thử ở các tầng khác
+## 11. Linking E2E results with lower-layer tests
 
-Một luồng E2E không cần tự xác minh mọi quy tắc ở mức chi tiết. Các tầng thấp hơn có thể cung cấp bằng chứng chuyên biệt, còn E2E xác nhận hành trình phối hợp.
+One E2E flow does not need to verify every detailed rule itself. Lower layers supply targeted evidence while E2E proves cross-component flow coordination.
 
-Ví dụ với tính tổng tiền đơn hàng:
+For order total calculation:
 
-- Kiểm thử đơn vị xác minh công thức, thuế, giảm giá và làm tròn trên nhiều giá trị.
-- Kiểm thử hợp đồng xác minh đơn vị tiền và cấu trúc dữ liệu giữa dịch vụ đơn hàng và thanh toán.
-- Kiểm thử tích hợp xác minh dữ liệu và trạng thái giao dịch được ghi nhất quán.
-- Kiểm thử E2E xác minh người dùng nhìn thấy tổng tiền phù hợp và hoàn tất hành trình với dữ liệu đại diện.
+- Unit tests verify formulas, taxes, discounts, and rounding across numerous values.
+- Contract tests verify currency formatting and payload schemas between order and payment services.
+- Integration tests verify data and transaction states persist consistently.
+- E2E tests verify users see accurate totals and finish journeys with representative data.
 
-Khi báo cáo kết quả, nên liên kết đến bằng chứng ở từng tầng. Nếu E2E đạt nhưng kiểm thử hợp đồng thất bại hoặc chưa chạy, không nên tuyên bố toàn bộ tích hợp đã được xác minh.
+When reporting results, link to evidence at every layer. If E2E passes while contract tests fail or have not run, do not claim overall integration is verified.
 
-### Ma trận truy vết bằng chứng
+### Evidence traceability matrix
 
-| Rủi ro hoặc yêu cầu | Đơn vị | Hợp đồng | Tích hợp | E2E | Kết luận |
+| Risk or requirement | Unit | Contract | Integration | E2E | Conclusion |
 |---|---|---|---|---|---|
-| Tính tổng tiền chính xác | Đã kiểm tra | Kiểm tra định dạng tiền | Kiểm tra lưu và chuyển dữ liệu | Kiểm tra hành trình đại diện | Có bằng chứng ở nhiều tầng; cần xem phạm vi từng tầng |
-| Không tạo giao dịch trùng | Kiểm tra logic idempotency | Kiểm tra mã giao dịch | Kiểm tra thông điệp lặp | Chưa chạy nhánh gửi lặp | Chưa đủ bằng chứng xuyên suốt |
-| Chặn truy cập đơn của người khác | Kiểm tra chính sách | Kiểm tra yêu cầu quyền | Kiểm tra API thực tế | Chỉ chạy vai trò khách hàng hợp lệ | Cần bổ sung kiểm tra truy cập trái phép |
-| Phục hồi khi nhà cung cấp timeout | Kiểm tra logic retry | Kiểm tra mã lỗi và phản hồi | Kiểm tra timeout thực tế | Chưa chạy | Chưa được xác minh |
+| Accurate order total | Tested | Currency format checked | Persistence and transfer checked | Representative journey checked | Multi-layer evidence exists; inspect per-layer scope |
+| No duplicate transactions | Idempotency logic checked | Transaction ID checked | Duplicate messages checked | Duplicate-submit branch not run | Insufficient end-to-end proof |
+| Block viewing others' orders | Policy checked | Auth requirements checked | Live API checked | Only valid customer role ran | Needs unauthorized access verification |
+| Recovery on provider timeout | Retry logic checked | Error codes and payloads checked | Real timeout checked | Not run | Unverified end-to-end |
 
-Trạng thái trong bảng chỉ là minh họa. Nhóm cần ghi kết quả thực tế và liên kết đến báo cáo tương ứng.
+Statuses in the table are illustrative. Record actual outcomes and link to corresponding reports.
 
-## 12. Quản lý rủi ro còn lại và quyết định phát hành
+## 12. Managing residual risk and release decisions
 
-Sau khi kiểm thử, luôn có thể còn những điều chưa được xác minh. Điều quan trọng là phân biệt khoảng trống đã biết, rủi ro được chấp nhận và vấn đề chưa rõ.
+After testing, unverified aspects almost always remain. Distinguish known gaps, accepted risks, and unknowns.
 
-Một rủi ro còn lại nên có:
+A residual risk record should contain:
 
-- Mô tả tình huống và hậu quả.
-- Lý do chưa được kiểm tra hoặc chưa thể xử lý.
-- Mức độ ảnh hưởng và khả năng xảy ra.
-- Bằng chứng hiện có và giới hạn của bằng chứng.
-- Biện pháp giảm thiểu hoặc giám sát.
-- Người hoặc nhóm sở hữu.
-- Người có thẩm quyền chấp nhận nếu cần.
-- Thời hạn hoặc điều kiện xem xét lại.
+- Scenario and consequence description.
+- Reason untested or unresolved.
+- Impact severity and likelihood.
+- Existing evidence and its boundaries.
+- Mitigations or monitoring controls.
+- Owning individual or team.
+- Authorized risk acceptor if needed.
+- Review deadline or trigger conditions.
 
-Ví dụ, nhóm chưa thể kiểm tra webhook thanh toán lặp trong môi trường staging. Nếu luồng này có thể gây giao dịch trùng, cần xác định mức rủi ro, kiểm tra logic idempotency ở tầng thấp hơn, chuẩn bị kịch bản tích hợp và quyết định liệu có đủ điều kiện phát hành hay không.
+For example, the team could not replay duplicate payment webhooks in staging. If that flow could cause double charges, assess risk severity, check idempotency logic at lower layers, prepare an integration scenario, and decide whether release criteria are met.
 
-Không nên dùng tỷ lệ E2E Passed làm tiêu chí phát hành duy nhất. Một bộ kiểm thử đạt 100% vẫn có thể bỏ qua nhánh lỗi quan trọng. Quyết định cần xét mức độ rủi ro, bằng chứng ở các tầng, giới hạn môi trường, khả năng giám sát và phương án phục hồi.
+Never use E2E pass percentage as the sole release gate. A 100% pass rate can still omit critical failure branches. Decisions must weigh risk levels, cross-layer evidence, environment limits, observability, and recovery readiness.
 
-### Khi nào cần bổ sung kiểm thử?
+### When to add more tests
 
-Có thể ưu tiên bổ sung khi:
+Prioritize supplemental testing when:
 
-- Luồng liên quan đến tiền, dữ liệu nhạy cảm hoặc quyền truy cập.
-- Có thay đổi lớn ở ranh giới dịch vụ hoặc hợp đồng.
-- Lỗi tương tự từng xảy ra trong sản xuất.
-- Nhánh lỗi có hậu quả nghiêm trọng chưa được kiểm tra.
-- Kết quả phụ thuộc vào mock hoặc sandbox không đại diện đủ cho sản xuất.
-- Kiểm thử không ổn định hoặc assertion chưa đủ mạnh.
-- Không có bằng chứng cho khả năng phục hồi hoặc đối soát.
+- Flows involve money, sensitive data, or access rights.
+- Major changes hit service boundaries or contracts.
+- Similar bugs escaped to production previously.
+- High-consequence error branches remain untested.
+- Results lean heavily on mocks or sandboxes unrepresentative of production.
+- Tests are unstable or assertions remain weak.
+- Recovery or reconciliation lacks evidence.
 
-Nếu không thể bổ sung ngay, cần ghi nhận rủi ro và người có trách nhiệm quyết định.
+If unable to add tests immediately, log the risk and identify the decision owner.
 
-## 13. Những sai lầm thường gặp khi báo cáo kết quả E2E
+## 13. Common mistakes when reporting E2E outcomes
 
-- **Kết luận quá rộng từ một luồng thành công:** một hành trình đại diện không bao phủ mọi người dùng, dữ liệu và nhánh.
-- **Không ghi điều kiện tiền đề:** người đọc không biết tài khoản, dữ liệu và trạng thái nào đã được sử dụng.
-- **Không phân biệt dịch vụ thật với mock:** kết quả bị hiểu nhầm là đã xác minh nhà cung cấp thật.
-- **Chỉ kiểm tra thông báo giao diện:** có thể bỏ sót dữ liệu hoặc giao dịch không nhất quán phía sau.
-- **Gộp Skipped và Not run vào Passed:** làm sai lệch tỷ lệ đạt và che giấu khoảng trống.
-- **Bỏ qua kiểm thử không ổn định:** lần chạy lại đạt không xóa bỏ bằng chứng thất bại trước đó.
-- **Không nêu giới hạn phi chức năng:** kiểm thử chức năng không chứng minh hiệu năng, bảo mật hoặc khả năng phục hồi.
-- **Không liên kết bằng chứng giữa các tầng:** E2E đạt nhưng các hợp đồng hoặc kiểm thử tích hợp quan trọng có thể chưa được xác minh.
-- **Không ghi rủi ro còn lại:** người ra quyết định không biết phần nào chưa được kiểm tra.
-- **Dùng từ tuyệt đối:** các tuyên bố như “hệ thống không còn lỗi” vượt quá khả năng chứng minh của kiểm thử.
+- **Overgeneralizing from one happy path:** one representative journey never covers all users, inputs, and branches.
+- **Omitting preconditions:** readers cannot tell what accounts, data, or states were used.
+- **Blurring real services and mocks:** results get misread as live vendor validation.
+- **Checking only UI messages:** misses inconsistent backend data or transactions.
+- **Counting Skipped and Not run inside Passed:** distorts pass metrics and hides gaps.
+- **Dismissing flaky tests:** passing reruns never erase prior failure evidence.
+- **Omitting non-functional limits:** functional passes never prove performance, security, or resilience.
+- **Failing to link multi-layer evidence:** E2E passes while vital contracts or integration checks remain untested.
+- **Not documenting residual risks:** decision-makers remain blind to unverified areas.
+- **Using absolute phrasing:** statements like "bug-free system" exceed what testing can ever prove.
 
-## 14. Mẫu báo cáo giới hạn kết luận của một luồng
+## 14. Template for reporting conclusion boundaries of a flow
 
-Có thể dùng mẫu sau cho một lần chạy hệ thống hoặc E2E:
+Use this template for a system or E2E test execution:
 
 ~~~text
-TÊN LUỒNG:
-MỤC TIÊU NGHIỆP VỤ:
+FLOW NAME:
+BUSINESS OBJECTIVE:
 
-PHẠM VI ĐÃ CHẠY:
-- Điểm bắt đầu:
-- Các bước chính:
-- Nhánh được kiểm tra:
-- Điểm kết thúc:
+EXECUTED SCOPE:
+- Entry point:
+- Main steps:
+- Covered branches:
+- Exit point:
 
-ĐIỀU KIỆN:
-- Môi trường:
-- Phiên bản:
-- Cấu hình:
-- Tài khoản / vai trò:
-- Dữ liệu:
-- Dịch vụ thật / sandbox / mock:
+CONDITIONS:
+- Environment:
+- Versions:
+- Configuration:
+- Accounts / roles:
+- Data:
+- Real services / sandbox / mocks:
 
-ASSERTION:
-- Hành vi đã xác minh:
-- Trạng thái và dữ liệu đã kiểm tra:
-- Điểm tích hợp đã quan sát:
-- Bằng chứng:
+ASSERTIONS:
+- Verified behaviors:
+- Checked states and data:
+- Observed integration points:
+- Evidence:
 
-KẾT QUẢ:
+RESULTS:
 - Passed:
 - Failed:
 - Blocked:
@@ -439,29 +439,29 @@ KẾT QUẢ:
 - Not run:
 - Inconclusive / Flaky:
 
-GIỚI HẠN:
-- Nhánh chưa kiểm tra:
-- Nền tảng hoặc cấu hình chưa kiểm tra:
-- Thuộc tính chất lượng chưa đánh giá:
-- Phụ thuộc được mô phỏng:
+BOUNDARIES:
+- Untested branches:
+- Untested platforms or configs:
+- Unassessed quality attributes:
+- Simulated dependencies:
 
-RỦI RO CÒN LẠI:
-- Mô tả:
-- Mức ảnh hưởng:
-- Biện pháp giảm thiểu:
-- Chủ sở hữu:
-- Thời điểm xem xét lại:
+RESIDUAL RISKS:
+- Description:
+- Impact level:
+- Mitigation:
+- Owner:
+- Review date:
 
-KẾT LUẬN:
-Điều đã được chứng minh:
-Điều chưa thể kết luận:
-Điều kiện áp dụng của kết quả:
+CONCLUSION:
+What was proven:
+What cannot yet be concluded:
+Conditions under which results apply:
 ~~~
 
-Mẫu không cần được điền dài dòng cho mọi kiểm thử nhỏ. Với luồng có rủi ro cao hoặc được dùng làm bằng chứng phát hành, cần ghi đủ thông tin để người khác có thể đánh giá độc lập.
+This template need not be filled exhaustively for trivial tests. For high-risk flows or release-gate evidence, record enough detail for independent evaluation.
 
-## Kết luận
+## Conclusion
 
-Một luồng hệ thống hoặc E2E thành công chỉ chứng minh các hành vi và assertion đã được kiểm tra trong điều kiện cụ thể của lần chạy. Kết quả không tự động đại diện cho mọi dữ liệu, người dùng, nhánh lỗi, môi trường, tải hoặc thuộc tính chất lượng.
+A passing system or E2E flow proves only the behaviors and assertions verified under the exact conditions of that run. Results never automatically represent every dataset, user, error branch, environment, load level, or quality attribute.
 
-Khi ghi rõ phạm vi, tiền điều kiện, dữ liệu, cấu hình, điểm tích hợp, assertion, trạng thái chưa chạy và rủi ro còn lại, nhóm có thể truyền đạt chính xác giá trị của bằng chứng. Kết luận có giới hạn giúp người ra quyết định hiểu điều gì đã được xác minh, điều gì vẫn chưa chắc chắn và cần bổ sung kiểm thử hoặc biện pháp kiểm soát nào trước khi phát hành.
+By explicitly documenting scope, preconditions, data, configurations, integration points, assertions, unexecuted statuses, and residual risks, teams communicate the exact value of their evidence. Bounded conclusions empower decision-makers to see what is proven, what stays uncertain, and what extra checks or safeguards are needed prior to release.

@@ -1,357 +1,357 @@
-# Kết thúc TLS và quản lý chứng chỉ trên load balancer
+# TLS Termination and Certificate Management on Load Balancers
 
-Khi người dùng truy cập `https://api.example.com`, trình duyệt cần xác nhận danh tính máy chủ và thiết lập phiên TLS trước khi gửi HTTP request. Trong kiến trúc Alibaba Cloud, điểm kết thúc TLS có thể là **Application Load Balancer (ALB)**, **Network Load Balancer (NLB)** với listener TCPSSL, **Classic Load Balancer (CLB)** với HTTPS listener, hoặc chính **backend ECS/ACK** nếu chọn truyền TLS xuyên qua load balancer. Vị trí kết thúc TLS quyết định nơi đặt chứng chỉ, ai quản lý khóa riêng, mức bảo vệ giữa các chặng mạng và cách kiểm tra sự cố.
+When a user accesses `https://api.example.com`, the browser must verify server identity and establish a TLS session before sending HTTP requests. In an Alibaba Cloud architecture, the TLS termination point can be **Application Load Balancer (ALB)**, **Network Load Balancer (NLB)** with a TCPSSL listener, **Classic Load Balancer (CLB)** with an HTTPS listener, or the **ECS/ACK backend itself** when passing TLS straight through the load balancer. Where TLS terminates determines where certificates reside, who controls private keys, the protection level across network hops, and how incidents are diagnosed.
 
-Bài học này thuộc chương **DNS và cân bằng tải** của module **CLOUD_PROVIDERS_ALIBABA**. Module hướng dẫn xây dựng và vận hành ứng dụng trên Alibaba Cloud, từ account/RAM, VPC, ECS, OSS và cơ sở dữ liệu đến container, serverless, tích hợp sự kiện, giám sát và kiểm soát chi phí. Tình huống xuyên suốt là một ứng dụng API chạy trên ECS hoặc ACK, phục vụ tên miền `api.example.com` qua ALB với HTTPS, có hai backend và quy trình thay chứng chỉ không làm gián đoạn người dùng.
+This lesson belongs to the **DNS and Load Balancing** chapter of the **CLOUD_PROVIDERS_ALIBABA** module. The module teaches building and operating applications on Alibaba Cloud from accounts/RAM, VPC, ECS, OSS, and databases to containers, serverless, event integration, monitoring, and cost control. The running scenario is an API application on ECS or ACK serving `api.example.com` via ALB over HTTPS with two backends and a zero-downtime certificate rotation workflow.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi học, người học có thể:
+After studying this lesson, learners can:
 
-1. Diễn giải **TLS handshake**, quan hệ giữa tên miền DNS, **SNI**, chứng chỉ X.509, chuỗi CA và **HTTP Host**.
-2. So sánh **TLS termination**, **TLS passthrough** và **TLS re-encryption** ở các load balancer Alibaba Cloud.
-3. Chọn đúng sản phẩm/listener: **ALB HTTPS**, **NLB TCPSSL** hoặc **CLB HTTPS**; hiểu giới hạn của backend protocol và loại instance.
-4. Chuẩn bị, cấp phát hoặc tải chứng chỉ lên **Certificate Management Service**, gắn chứng chỉ mặc định và chứng chỉ bổ sung cho listener, kiểm tra TLS security policy.
-5. Triển khai HTTPS từ client đến load balancer, bật HTTPS đến backend khi cần và bảo vệ metadata của request khi chuyển tiếp.
-6. Thiết kế **đổi chứng chỉ, giám sát hạn sử dụng, rollback và kiểm thử không gián đoạn**; phân biệt gia hạn gói dịch vụ với cấp/triển khai chứng chỉ mới.
-7. Dùng `openssl`, `curl`, Log Service và CloudMonitor để chẩn đoán lỗi hostname, chain, TLS protocol, handshake, 502 và backend health check.
-8. Xây dựng checklist least privilege, phân quyền khóa riêng, ghi log và đánh giá chi phí triển khai.
+1. Interpret the **TLS handshake**, the relationship between DNS domain names, **SNI**, X.509 certificates, CA chains, and **HTTP Host**.
+2. Compare **TLS termination**, **TLS passthrough**, and **TLS re-encryption** across Alibaba Cloud load balancers.
+3. Choose the right product/listener: **ALB HTTPS**, **NLB TCPSSL**, or **CLB HTTPS**; understand backend protocol and instance-type constraints.
+4. Prepare, issue, or upload certificates to **Certificate Management Service**, bind default and additional listener certificates, and verify TLS security policies.
+5. Deploy HTTPS from client to load balancer, enable HTTPS to backends when needed, and safeguard forwarded request metadata.
+6. Design **certificate rotation, expiration monitoring, rollback, and zero-downtime testing**; distinguish renewing a service subscription from issuing/deploying a new certificate.
+7. Use `openssl`, `curl`, Log Service, and CloudMonitor to diagnose hostname, chain, TLS protocol, handshake, 502, and backend health check errors.
+8. Build checklists for least privilege, private key access control, logging, and deployment cost assessment.
 
-## 2. TLS bảo vệ điều gì?
+## 2. What Does TLS Protect?
 
-**Transport Layer Security (TLS)** bảo vệ dữ liệu đang truyền trên một kết nối mạng. Khi client kết nối HTTPS, các bước chính là:
+**Transport Layer Security (TLS)** protects data in transit over a network connection. When a client connects over HTTPS, the main steps are:
 
-1. Client gửi **ClientHello**, thông báo các phiên bản TLS/cipher được hỗ trợ và tên máy chủ qua **SNI** (nếu client hỗ trợ).
-2. Điểm kết thúc TLS chọn giao thức/cipher đáp ứng **TLS security policy**, rồi trình bày **server certificate** và bằng chứng sở hữu private key.
-3. Client kiểm tra **chuỗi tin cậy**, thời hạn, tên miền trong Subject Alternative Name (**SAN**) và các điều kiện xác thực liên quan.
-4. Hai phía hoàn thành trao đổi khóa, tạo session keys và gửi HTTP được mã hóa qua kết nối TLS.
+1. The client sends **ClientHello**, advertising supported TLS versions/ciphers and the target hostname via **SNI** (if supported by the client).
+2. The TLS termination endpoint selects a protocol/cipher allowed by the **TLS security policy**, then presents the **server certificate** and proof of private key possession.
+3. The client verifies the **trust chain**, validity dates, domain names in Subject Alternative Name (**SAN**), and related validation checks.
+4. Both sides complete key exchange, derive session keys, and exchange encrypted HTTP over the TLS connection.
 
-Trong mô hình TLS một chiều, **client xác thực server**. Với **mutual TLS (mTLS)**, server còn yêu cầu client trình bày **client certificate** do CA được tin cậy cấp. mTLS là kiểm soát danh tính lớp transport; ứng dụng vẫn cần kiểm tra authorization của user/API.
+In one-way TLS, **the client authenticates the server**. With **mutual TLS (mTLS)**, the server also requires the client to present a **client certificate** signed by a trusted CA. mTLS is a transport-layer identity control; the application still needs to enforce user/API authorization.
 
-**TLS termination** là điểm mà bản mã TLS từ client được giải mã và trở thành HTTP request hoặc dữ liệu TCP rõ trong nội bộ sản phẩm. Nó giúp load balancer kiểm tra host/path/header, áp dụng forwarding rule và phân phối backend; mặt khác tạo **ranh giới tin cậy** mới giữa load balancer và backend.
+**TLS termination** is the point where TLS ciphertext from the client is decrypted into plain HTTP requests or raw TCP within the product. It enables the load balancer to inspect host/path/headers, apply forwarding rules, and distribute across backends; at the same time, it creates a new **trust boundary** between the load balancer and backends.
 
-### Chứng chỉ, khóa và hostname
+### Certificates, Keys, and Hostnames
 
-| Thành phần | Vai trò | Kiểm tra quan trọng |
+| Component | Role | Critical check |
 |---|---|---|
-| **Server certificate** | Chứng minh tên miền/danh tính dịch vụ | SAN chứa hostname truy cập; chưa hết hạn |
-| **Private key** | Chứng minh load balancer sở hữu khóa tương ứng | Lưu an toàn trong dịch vụ quản lý chứng chỉ; không đưa vào Git |
-| **Certificate chain** | Liên kết chứng chỉ server qua intermediate CA đến trust anchor của client | Chain đúng, client tin cậy CA |
-| **SNI** | Tên host client gửi trong TLS ClientHello | Chọn chứng chỉ phù hợp trên listener có nhiều domain |
-| **HTTP Host / :authority** | Host của HTTP request sau TLS handshake | Dùng để định tuyến Layer 7, có thể khác SNI nếu client gửi không nhất quán |
-| **TLS security policy** | Danh sách version/cipher mà listener chấp nhận | Không bật giao thức yếu ngoài yêu cầu thực tế |
+| **Server certificate** | Proves service domain/identity | SAN includes accessed hostname; not expired |
+| **Private key** | Proves load balancer owns the matching key | Stored securely in certificate service; never committed to Git |
+| **Certificate chain** | Links server cert via intermediate CAs to client trust anchor | Complete chain, CA trusted by clients |
+| **SNI** | Hostname sent by client in TLS ClientHello | Selects right certificate on multi-domain listeners |
+| **HTTP Host / :authority** | Host of HTTP request after TLS handshake | Used for Layer 7 routing; may differ from SNI if client sends mismatched values |
+| **TLS security policy** | List of TLS versions/ciphers accepted by listener | Disable weak protocols unless strictly required |
 
-**Lưu ý:** tạo bản ghi DNS **không** đồng nghĩa tạo SSL certificate. DNS dẫn client tới load balancer; certificate xác minh hostname mà client muốn truy cập. Cả hai phải phù hợp nhưng là hai hệ thống độc lập.
+**Note:** creating a DNS record does **not** create an SSL certificate. DNS directs clients to the load balancer; the certificate proves the hostname the client intends to reach. Both must align, yet they are independent systems.
 
-## 3. Ba cách đặt điểm kết thúc TLS
+## 3. Three Ways to Place TLS Termination
 
 ~~~mermaid
 flowchart TB
-  subgraph T1["A. Termination tại load balancer"]
-    C1["Client HTTPS"] -->|TLS| LB1["ALB: giải mã TLS"]
+  subgraph T1["A. Termination at load balancer"]
+    C1["HTTPS Client"] -->|TLS| LB1["ALB: decrypts TLS"]
     LB1 -->|HTTP| B1["ECS / ACK backend"]
   end
-  subgraph T2["B. Re-encryption qua hai chặng"]
-    C2["Client HTTPS"] -->|TLS phiên 1| LB2["ALB: kết thúc TLS"]
-    LB2 -->|TLS phiên 2| B2["HTTPS backend"]
+  subgraph T2["B. Two-hop Re-encryption"]
+    C2["HTTPS Client"] -->|TLS session 1| LB2["ALB: terminates TLS"]
+    LB2 -->|TLS session 2| B2["HTTPS backend"]
   end
   subgraph T3["C. Passthrough"]
-    C3["Client HTTPS"] -->|TCP chứa TLS| LB3["NLB/CLB TCP listener"]
-    LB3 -->|TCP chứa TLS| B3["Backend: kết thúc TLS"]
+    C3["HTTPS Client"] -->|TCP carrying TLS| LB3["NLB/CLB TCP listener"]
+    LB3 -->|TCP carrying TLS| B3["Backend: terminates TLS"]
   end
 ~~~
 
-| Mô hình | Điểm có private key của domain public | Chặng LB → backend | Khi nên dùng | Đánh đổi |
+| Model | Where public domain private key lives | LB → backend hop | When to use | Trade-offs |
 |---|---|---|---|---|
-| **TLS termination** | Load balancer | HTTP/TCP rõ | App Layer 7 cần rule host/path, vận hành đơn giản trong mạng đã kiểm soát | Mã hóa chỉ đến LB; mạng sau LB cần bảo vệ riêng |
-| **TLS re-encryption** | LB và backend có chứng chỉ riêng | HTTPS/TLS phiên thứ hai | Dữ liệu nhạy cảm, yêu cầu mã hóa đến backend | Backend phải hỗ trợ HTTPS, phải quản lý/kiểm tra thêm chứng chỉ |
-| **TLS passthrough** | Backend (LB không giải mã) | TLS gốc đi qua TCP | Cần TLS end-to-end ở backend, ứng dụng/protocol đặc biệt | L4 không đọc được HTTP Host/path; certificate phân tán ở backend |
+| **TLS termination** | Load balancer | Plaintext HTTP/TCP | Layer 7 apps needing host/path rules, simpler ops inside controlled networks | Encryption ends at LB; path behind LB needs separate network protection |
+| **TLS re-encryption** | LB and backend have separate certs | Second HTTPS/TLS session | Sensitive data requiring encryption to backends | Backends must speak HTTPS; extra cert management/validation |
+| **TLS passthrough** | Backends (LB never decrypts) | Original TLS carried over TCP | End-to-end TLS directly at backends, specialized apps/protocols | L4 cannot read HTTP Host/path; certs distributed across backends |
 
-**Đừng nhầm re-encryption với passthrough.** Ở re-encryption, **client ↔ ALB** và **ALB ↔ backend** là **hai phiên TLS khác nhau**; ALB có quyền nhìn và sửa HTTP request theo các rule cấu hình. Với passthrough, TCP listener chỉ chuyển tiếp dòng byte mã hóa đến backend, không biết URL/path.
+**Do not confuse re-encryption with passthrough.** In re-encryption, **client ↔ ALB** and **ALB ↔ backend** are **two separate TLS sessions**; ALB can inspect and modify HTTP requests per configured rules. In passthrough, a TCP listener simply forwards encrypted byte streams to backends without seeing URLs/paths.
 
-### Ví dụ khi chọn mô hình
+### Examples for Picking a Model
 
-Một website thương mại điện tử có routing `/api/*` sang backend A và `/admin/*` sang backend B nên dùng **ALB HTTPS** vì cần tính năng Layer 7. Khi chính sách an ninh yêu cầu mã hóa nội bộ, cấu hình backend server group là **HTTPS** nếu edition và server group hỗ trợ.
+An e-commerce website routing `/api/*` to backend A and `/admin/*` to backend B should use **ALB HTTPS** because Layer 7 routing is needed. When security policies mandate internal encryption, configure backend server groups as **HTTPS** if supported by the edition and server group.
 
-Một hệ thống TCP không dùng HTTP nhưng cần offload TLS tập trung có thể dùng **NLB TCPSSL**; NLB kết thúc TLS rồi chuyển **TCP không mã hóa** đến TCP backend. Nếu yêu cầu private key chỉ nằm tại backend, cân nhắc **NLB TCP listener passthrough** và cấu hình TLS trên từng backend.
+A non-HTTP TCP system needing centralized TLS offload can use **NLB TCPSSL**; NLB terminates TLS and forwards **unencrypted TCP** to TCP backends. If private keys must stay solely on backends, consider an **NLB TCP passthrough listener** and configure TLS on each backend.
 
-## 4. Chọn ALB, NLB hay CLB
+## 4. Choosing ALB, NLB, or CLB
 
-Alibaba Cloud có nhiều sản phẩm Server Load Balancer. Tính năng TLS phụ thuộc **sản phẩm, listener protocol, edition và region**.
+Alibaba Cloud offers several Server Load Balancer products. TLS features depend on **product, listener protocol, edition, and region**.
 
-| Sản phẩm và listener | Vị trí TLS termination | Định tuyến và backend | Ghi chú |
+| Product & listener | TLS termination point | Routing & backends | Notes |
 |---|---|---|---|
-| **ALB HTTPS** | ALB giải mã HTTPS của client | Layer 7: host/path/header, HTTP backend; có thể chọn **HTTPS backend** ở edition hỗ trợ | Phù hợp web/API, chứng chỉ mặc định/bổ sung, SNI, TLS policy |
-| **ALB QUIC** | ALB với QUIC/TLS theo tính năng hỗ trợ | Layer 7, backend protocol theo khả năng QUIC listener | Hạn chế mTLS và loại backend có thể khác HTTPS |
-| **NLB TCPSSL** | NLB offload TLS của TCP | Layer 4, thường chuyển TCP rõ đến TCP server group | Không dùng để quyết định routing theo HTTP path |
-| **NLB TCP** | Không kết thúc TLS nếu client gửi TLS | Chuyển byte TCP tới backend, backend quản lý TLS | Hợp cho passthrough; không có SNI routing Layer 7 |
-| **CLB HTTPS** | CLB kết thúc TLS client | Cân bằng tải HTTP/HTTPS theo khả năng của CLB | SNI qua additional domain names; nên kiểm tra giới hạn backend |
-| **CLB TCP** | Không kết thúc TLS | Chuyển TCP sang backend | Có thể dùng passthrough khi backend tự phục vụ HTTPS |
+| **ALB HTTPS** | ALB decrypts client HTTPS | Layer 7: host/path/header, HTTP backends; optional **HTTPS backends** on supported editions | Suited for web/APIs, default/additional certs, SNI, TLS policies |
+| **ALB QUIC** | ALB with QUIC/TLS per feature support | Layer 7, backend protocols per QUIC listener limits | mTLS and backend options may differ from HTTPS |
+| **NLB TCPSSL** | NLB offloads TLS for TCP | Layer 4, typically forwards plain TCP to TCP server group | Cannot route by HTTP paths |
+| **NLB TCP** | Does not terminate TLS if client sends TLS | Forwards TCP bytes to backends; backends handle TLS | Good for passthrough; no Layer 7 SNI routing |
+| **CLB HTTPS** | CLB terminates client TLS | HTTP/HTTPS load balancing per CLB features | SNI via additional domain names; verify backend limits |
+| **CLB TCP** | Does not terminate TLS | Forwards TCP to backends | Usable for passthrough when backends serve HTTPS |
 
-**Thông tin phiên bản cần chú ý:** theo tài liệu ALB năm 2026, **Basic ALB không hỗ trợ HTTPS backend protocol**, còn một số edition khác hỗ trợ. Việc kiểm tra loại edition và server group là bước bắt buộc trước khi chọn end-to-end HTTPS. Theo tài liệu NLB, listener **TCPSSL** thực hiện SSL offloading và server group backend cần dùng TCP.
+**Important edition detail:** per 2026 ALB documentation, **Basic ALB does not support the HTTPS backend protocol**, while other editions do. Checking edition and server group support is mandatory before choosing end-to-end HTTPS. Per NLB docs, **TCPSSL** listeners perform SSL offloading and backend server groups must use TCP.
 
-Không mặc định rằng listener ghi “HTTPS” tức toàn bộ đường **client → backend** đã mã hóa. Phải kiểm tra cả **frontend protocol** và **backend protocol**.
+Never assume a listener labeled "HTTPS" encrypts the entire **client → backend** path automatically. Verify both **frontend protocol** and **backend protocol**.
 
-## 5. Từ DNS đến HTTPS listener
+## 5. From DNS to HTTPS Listener
 
-Giả sử ta sở hữu domain lab `example.com` và muốn phục vụ `api.example.com`:
+Suppose we own lab domain `example.com` and want to serve `api.example.com`:
 
 ~~~mermaid
 sequenceDiagram
-  participant User as Trình duyệt
+  participant User as Browser
   participant DNS as DNS resolver
   participant ALB as ALB HTTPS listener :443
   participant APP as ECS/ACK backend :8080
-  User->>DNS: Tra api.example.com
-  DNS-->>User: ALB DNS name / địa chỉ đích
+  User->>DNS: Query api.example.com
+  DNS-->>User: ALB DNS name / target address
   User->>ALB: TLS ClientHello (SNI=api.example.com)
-  ALB-->>User: Certificate có SAN=api.example.com
+  ALB-->>User: Certificate with SAN=api.example.com
   User->>ALB: GET /orders (Host=api.example.com)
-  ALB->>APP: HTTP GET /orders theo forwarding rule
+  ALB->>APP: HTTP GET /orders per forwarding rule
   APP-->>ALB: HTTP 200 + JSON
   ALB-->>User: HTTPS 200 + JSON
 ~~~
 
-**Tài nguyên cần chuẩn bị:**
+**Resources to prepare:**
 
-- Domain và zone DNS được quản lý hợp pháp; record được trỏ tới **ALB DNS name** bằng loại record theo hướng dẫn của Alibaba Cloud DNS hoặc dịch vụ DNS đang dùng.
-- ALB internet-facing (nếu người dùng bên ngoài truy cập), đúng region/VPC, các zone cần thiết và security group/network ACL phù hợp.
-- Một **HTTPS listener** tại port 443; có server certificate đúng tên miền và TLS policy phù hợp.
-- **Server group** có backend ECS/ACK, port HTTP/HTTPS tương ứng, health check đạt.
-- Quyền RAM của operator để thao tác ALB/chứng chỉ/DNS, nhưng workload backend không cần có quyền quản lý private key của listener.
+- Legally managed domain and DNS zone; record pointed to the **ALB DNS name** using record types per Alibaba Cloud DNS or your DNS provider's guidelines.
+- Internet-facing ALB (for external access), right region/VPC, required zones, and matching security groups/network ACLs.
+- An **HTTPS listener** on port 443 with a matching server certificate and TLS policy.
+- A **server group** with ECS/ACK backends, matching HTTP/HTTPS port, passing health checks.
+- Operator RAM permissions to manage ALB/certificates/DNS, while backend workloads need no permission to manage listener private keys.
 
-**DNS record và HTTP/TLS khác nhau:** `api.example.com` được client giải ra điểm truy cập LB; khi kết nối, client vẫn phải gửi SNI/Host phù hợp. Vì vậy record DNS đúng nhưng certificate sai hostname vẫn gây cảnh báo TLS. Ngược lại certificate hợp lệ nhưng DNS chưa trỏ về ALB thì user không đến được listener mong muốn.
+**DNS records and HTTP/TLS are separate:** `api.example.com` resolves to the LB endpoint; upon connecting, the client must still send matching SNI/Host. Thus a correct DNS record with a mismatched hostname certificate still triggers TLS warnings. Conversely, a valid certificate without DNS pointing to ALB prevents users from reaching the right listener.
 
-### CNAME và TTL
+### CNAME and TTL
 
-Với ALB, thông thường đặt CNAME tới **DNS name do ALB cung cấp**, hoặc dùng alias/record tương thích theo sản phẩm DNS được chọn. **Không cố định IP của ALB vào file cấu hình ứng dụng** nếu IP không được sản phẩm cam kết ổn định. Khi cutover, giảm TTL trước thời gian chuyển đổi theo chính sách DNS, sau đó tăng lại khi ổn định.
+For ALB, typically create a CNAME pointing to the **ALB-provided DNS name**, or use a compatible alias/record supported by your DNS product. **Never hardcode an ALB IP into application config files** if the product does not guarantee static IPs. During cutover, lower TTL in advance per DNS policy, then raise it back once stable.
 
-**TTL không bảo đảm mọi client cập nhật ngay lập tức** vì cache ở resolver/OS và cơ chế của các nhà mạng có thể khác nhau. Để kiểm thử ALB mới trước khi đổi DNS đại trà, dùng `curl --resolve` để chỉ định IP đích nhưng giữ nguyên hostname/SNI.
+**TTL does not guarantee all clients update immediately** because resolver/OS caches and ISP policies vary. To test a new ALB prior to public DNS cutover, use `curl --resolve` to target an IP while keeping hostname/SNI intact.
 
-## 6. Certificate Management Service: nơi quản lý chứng chỉ
+## 6. Certificate Management Service: Where Certificates Live
 
-**Certificate Management Service (CMS)** của Alibaba Cloud cung cấp quy trình mua, xin cấp, tải chứng chỉ bên ngoài lên và triển khai chúng tới các sản phẩm cloud. ALB/NLB chọn chứng chỉ **đang được quản lý trong Certificate Management Service** khi cấu hình listener; certificate được tham chiếu từ listener, còn lifecycle được quản lý tại CMS.
+Alibaba Cloud **Certificate Management Service (CMS)** provides workflows to purchase, request, upload external certificates, and deploy them to cloud products. ALB/NLB listeners select certificates **managed in Certificate Management Service**; the listener references the certificate while CMS manages its lifecycle.
 
-### 6.1. Các bước chuẩn bị certificate
+### 6.1. Certificate Preparation Steps
 
-1. Xác nhận quyền sở hữu tên miền `api.example.com` hoặc wildcard `*.example.com`. Kiểm tra hostname nào phải được bảo vệ, gồm root domain hoặc subdomain.
-2. Chọn loại chứng chỉ và CA phù hợp với yêu cầu tổ chức (DV/OV/EV, RSA/ECC, commercial hoặc uploaded), theo sản phẩm/edition hỗ trợ.
-3. Xin phát hành chứng chỉ bằng Certificate Management Service, hoàn thành **domain control validation** bằng DNS/HTTP theo phương thức CA đưa ra.
-4. Đợi trạng thái **Issued**, kiểm tra thời hạn, **Subject Alternative Name** (SAN), issuer, certificate chain và mục tiêu triển khai.
-5. Với chứng chỉ từ CA ngoài Alibaba Cloud, tải lên **certificate, private key và intermediate chain** đúng định dạng được yêu cầu.
-6. Đặt owner, ngày dự kiến thay chứng chỉ, lịch cảnh báo và nơi đang gắn certificate ID.
+1. Confirm domain ownership for `api.example.com` or wildcard `*.example.com`. Verify every hostname needing protection, including root domains or subdomains.
+2. Select certificate type and CA matching organizational rules (DV/OV/EV, RSA/ECC, commercial or uploaded), subject to product/edition support.
+3. Request issuance in Certificate Management Service and complete **domain control validation** via DNS/HTTP as instructed by the CA.
+4. Wait for **Issued** status; verify expiration, **Subject Alternative Name** (SAN), issuer, certificate chain, and deployment targets.
+5. For certificates from external CAs, upload **certificate, private key, and intermediate chain** in the exact required format.
+6. Record owner, scheduled rotation date, alert timelines, and where the certificate ID is bound.
 
-**Không tải private key lên kho mã nguồn hoặc chia sẻ qua chat.** Nếu phải upload chứng chỉ bên ngoài, chỉ thực hiện qua kênh được tổ chức cho phép và cấp quyền CMS phù hợp.
+**Never commit private keys to source repositories or share them over chat.** When uploading external certificates, use only organization-approved channels and grant CMS permissions carefully.
 
-### 6.2. Wildcard, SAN và trường hợp nhiều tên miền
+### 6.2. Wildcards, SANs, and Multi-Domain Cases
 
-| Certificate | Tên miền phù hợp | Lưu ý |
+| Certificate | Covered domains | Notes |
 |---|---|---|
-| `api.example.com` | Chỉ `api.example.com` | Không bao phủ `www.example.com` |
-| `*.example.com` | Một cấp dưới `example.com`, ví dụ `api.example.com` | Thường **không** bao phủ apex `example.com` hoặc `v2.api.example.com` |
-| SAN: `api.example.com`, `admin.example.com` | Hai hostname trong SAN | Thuận tiện cho một listener, phải quản lý quyền private key cẩn thận |
-| `example.com` | Root domain | Không mặc định bao phủ mọi subdomain |
+| `api.example.com` | Only `api.example.com` | Does not cover `www.example.com` |
+| `*.example.com` | One level below `example.com`, e.g. `api.example.com` | Usually does **not** cover apex `example.com` or `v2.api.example.com` |
+| SAN: `api.example.com`, `admin.example.com` | Both hostnames in SAN | Convenient for one listener; manage private key access carefully |
+| `example.com` | Root domain | Does not automatically cover subdomains |
 
-Wildcard và SAN cần phù hợp chính sách CA; không mặc định một certificate có CN đúng nhưng SAN sai vẫn được browser chấp nhận. Các client hiện đại dựa vào SAN để kiểm tra hostname.
+Wildcards and SANs must comply with CA policies; never assume a matching CN alone suffices if SAN is wrong. Modern clients validate hostnames strictly against SAN.
 
-### 6.3. Chứng chỉ public và private CA
+### 6.3. Public and Private CA Certificates
 
-Client Internet thông thường tin certificate do **publicly trusted CA** cấp. Backend nội bộ hoặc mTLS có thể dùng **private CA**, nhưng mọi client xác thực endpoint đó phải được cấu hình để tin CA tương ứng.
+Standard Internet clients trust certificates issued by **publicly trusted CAs**. Internal backends or mTLS may use a **private CA**, provided every client validating that endpoint is configured to trust that CA.
 
-**Server certificate** dùng để xác thực load balancer với client. **CA certificate** gắn với listener mTLS dùng để xác minh client certificate. Không gắn root CA làm server certificate hoặc kỳ vọng client certificate thay cho server certificate.
+A **server certificate** authenticates the load balancer to clients. A **CA certificate** attached to an mTLS listener verifies client certificates. Never attach a root CA as a server certificate or expect a client certificate to act as a server certificate.
 
-## 7. Cấu hình ALB HTTPS listener: từng bước
+## 7. Configuring an ALB HTTPS Listener: Step by Step
 
-**Kịch bản lab:** ALB công khai, domain `api.example.com`, hai backend ECS cung cấp HTTP `:8080`; health check tại `/health`. Nếu môi trường sử dụng ACK, có thể dùng ingress controller tích hợp ALB nhưng logic certificate/listener vẫn cần kiểm tra thực tế.
+**Lab scenario:** public ALB, domain `api.example.com`, two ECS backends serving HTTP `:8080`, health check at `/health`. If using ACK, an ALB ingress controller can manage resources, though certificate/listener behavior still requires live verification.
 
-### Bước 1 — Tạo/kiểm tra server group
+### Step 1 — Create/Verify Server Group
 
-Từ **ALB → Server Groups**, chọn VPC của backend, tạo server group có backend protocol **HTTP**, chọn thuật toán điều phối và đăng ký backend IP/instance + port `8080`. Đảm bảo:
+In **ALB → Server Groups**, choose the backend VPC, create a server group with backend protocol **HTTP**, choose a scheduling algorithm, and register backend IPs/instances on port `8080`. Ensure:
 
-- ALB có đường mạng và policy để truy cập backend.
-- Security group phía backend cho phép traffic của ALB theo hướng dẫn triển khai; không mở backend trực tiếp Internet chỉ để vượt qua lỗi health check.
-- Health check dùng HTTP GET hoặc HEAD tới `/health`, mã `2xx` hoặc `3xx` theo cấu hình.
-- Backend phục vụ đúng protocol mà server group đã chọn.
+- ALB has valid network paths and policies to reach backends.
+- Backend security groups allow ALB traffic per deployment docs; never open backends directly to the Internet to work around health check failures.
+- Health checks use HTTP GET or HEAD on `/health`, accepting `2xx` or `3xx` per configuration.
+- Backends speak the exact protocol configured on the server group.
 
-### Bước 2 — Tạo listener HTTPS
+### Step 2 — Create HTTPS Listener
 
-Trong **ALB → Instances → chọn instance → Listeners → Create Listener**:
+In **ALB → Instances → select instance → Listeners → Create Listener**:
 
-1. Chọn **HTTPS**, port `443`.
-2. Chọn **server certificate** đã phát hành/upload trong Certificate Management Service, có SAN cho `api.example.com`.
-3. Chọn **TLS security policy** được tổ chức chấp thuận. Với client hiện đại, nên ưu tiên TLS 1.2/1.3 theo khả năng và yêu cầu tương thích; không giữ TLS 1.0/1.1 nếu không có lý do nghiệp vụ được phê duyệt.
-4. Nếu cần **mTLS**, bật tùy chọn theo edition HTTPS listener hỗ trợ, chọn CA certificate phù hợp và kiểm tra client certificates.
-5. Liên kết server group HTTP `:8080`; xem lại forwarding rules và health checks.
-6. Xác nhận tạo listener, đợi trạng thái cập nhật, kiểm tra DNS và kết nối từ bên ngoài.
+1. Choose **HTTPS**, port `443`.
+2. Choose the **server certificate** issued/uploaded in Certificate Management Service with SAN covering `api.example.com`.
+3. Select an organization-approved **TLS security policy**. For modern clients, prefer TLS 1.2/1.3 per compatibility requirements; avoid keeping TLS 1.0/1.1 without an approved business exception.
+4. If **mTLS** is needed, enable it where supported by the HTTPS listener edition, select the right CA certificate, and verify client certificates.
+5. Link the HTTP `:8080` server group; review forwarding rules and health checks.
+6. Confirm creation, wait for active status, and verify DNS and external connections.
 
-**Thay đổi certificate có thể có độ trễ hiệu lực ngắn.** Với các bước xoay vòng production, kiểm thử nhiều kết nối mới sau khi listener cập nhật, theo dõi lỗi handshake và không coi một browser cache là bằng chứng duy nhất.
+**Certificate changes may experience a brief propagation delay.** During production rotations, test multiple fresh connections after the listener updates, watch handshake failure metrics, and avoid relying on a single cached browser session.
 
-### Bước 3 — Thêm HTTP listener và chuyển hướng
+### Step 3 — Add HTTP Listener and Redirect
 
-Tạo **HTTP listener port 80** và dùng **redirect rule sang HTTPS listener 443** nếu tất cả nội dung cần HTTPS. Redirect là **HTTP response 3xx** yêu cầu client truy cập lại bằng HTTPS; nó **không mã hóa request HTTP đầu tiên**. Khi đã kiểm thử, cân nhắc **HSTS** theo chính sách web và ảnh hưởng đến subdomain/rollback.
+Create an **HTTP port 80 listener** and add a **redirect rule to HTTPS listener 443** if all content requires HTTPS. A redirect is a **3xx HTTP response** telling clients to reconnect over HTTPS; it **does not encrypt the initial HTTP request**. Once tested, consider **HSTS** per web policy, accounting for subdomains and rollback impact.
 
-Tránh tạo vòng lặp redirect, nhất là khi backend ứng dụng tự redirect HTTP→HTTPS nhưng không nhận đúng header scheme từ ALB.
+Avoid redirect loops, especially when backend apps attempt their own HTTP→HTTPS redirects without reading the scheme header passed by ALB.
 
-### Bước 4 — Kiểm tra HTTPS và backend
+### Step 4 — Verify HTTPS and Backends
 
-Thử:
+Test:
 
 ~~~bash
-# Phân tích TLS/HTTP; -I để chỉ lấy header, không in dữ liệu nhạy cảm.
+# Inspect TLS/HTTP; -I fetches headers only to avoid printing sensitive bodies.
 curl -Iv https://api.example.com/health
 
-# Phát sinh một request GET có giới hạn thời gian và hiện mã trạng thái.
+# Send a timed GET request and print status code.
 curl --connect-timeout 5 --max-time 15 -sS \
   -o /dev/null -w '%{http_code}\n' \
   https://api.example.com/health
 
-# Xem HTTP -> HTTPS redirect
+# Check HTTP -> HTTPS redirect
 curl -I http://api.example.com/health
 ~~~
 
-Lưu ý `-I` gửi HEAD, nên backend/health endpoint phải hỗ trợ HEAD hoặc trả lời đúng. Với endpoint chỉ nhận GET, dùng lệnh `curl` thứ hai.
+Note that `-I` sends `HEAD`, so the backend/health endpoint must support `HEAD` or reply cleanly. For GET-only endpoints, use the second `curl` command.
 
-**Kết quả đúng:** client xác minh certificate và hostname, yêu cầu đi qua listener 443, backend hoạt động, health check Healthy. HTTP listener có redirect về HTTPS; backend không lộ IP/port công khai nếu không cần.
+**Expected outcome:** client validates certificate and hostname, requests traverse listener 443, backends serve cleanly, health checks stay Healthy. The HTTP listener redirects to HTTPS, and backends expose no unnecessary public IPs/ports.
 
-## 8. Multi-domain HTTPS: chứng chỉ mặc định, SNI và forwarding rules
+## 8. Multi-Domain HTTPS: Default Certificates, SNI, and Forwarding Rules
 
-Một ALB có thể phục vụ cùng lúc:
+One ALB can simultaneously serve:
 
 - `api.example.com` → API service.
 - `admin.example.com` → Admin service.
 - `www.example.com` → Frontend service.
 
-**SNI** cho ALB biết hostname để chọn **certificate** trong quá trình TLS handshake, trước khi có HTTP request. Sau đó **HTTP Host/route rule** quyết định backend server group. Hai cơ chế này độc lập về thời điểm và trách nhiệm.
+**SNI** informs ALB which **certificate** to select during the TLS handshake before any HTTP request is sent. Afterward, **HTTP Host/routing rules** pick the backend server group. These two mechanisms differ in timing and responsibility.
 
-Ví dụ cấu hình logic:
+Logical configuration example:
 
-| Hostname | Chứng chỉ có SAN tương ứng | Forwarding rule | Backend |
+| Hostname | Certificate with matching SAN | Forwarding rule | Backend |
 |---|---|---|---|
-| `api.example.com` | cert-api | Host = API, path = `/api/*` nếu cần | API server group |
-| `admin.example.com` | cert-admin | Host = admin | Admin server group |
-| `www.example.com` | cert-www | Host = www | Web server group |
+| `api.example.com` | `cert-api` | Host = API, path = `/api/*` if needed | API server group |
+| `admin.example.com` | `cert-admin` | Host = admin | Admin server group |
+| `www.example.com` | `cert-www` | Host = www | Web server group |
 
-### 8.1. Certificate mặc định và certificate bổ sung
+### 8.1. Default Certificate and Additional Certificates
 
-- HTTPS listener có **default server certificate**.
-- Có thể gắn **additional certificates** cho nhiều hostname.
-- Khi client gửi SNI khớp certificate, ALB chọn certificate theo logic matching của sản phẩm; **exact hostname match** ưu tiên hơn wildcard trong điều kiện tương ứng.
-- Nếu không có chứng chỉ phù hợp hoặc client không gửi SNI, ALB có thể trả **default certificate**, khiến client báo **hostname mismatch**.
+- An HTTPS listener has one **default server certificate**.
+- **Additional certificates** can be attached for extra hostnames.
+- When a client sends SNI matching a certificate, ALB selects per product matching logic; **exact hostname matches** take precedence over wildcards under matching rules.
+- If no certificate matches or the client omits SNI, ALB may fall back to the **default certificate**, causing **hostname mismatch** errors.
 
-Với ALB, quản lý tại **Listener → Manage Certificates** hoặc các API như `AssociateAdditionalCertificatesWithListener`, `DissociateAdditionalCertificatesFromListener`, `ListListenerCertificates`. **Không xóa certificate của một hostname khi DNS vẫn dẫn traffic tới listener đó**, vì các kết nối mới có thể rơi về default cert và lỗi xác minh domain.
+In ALB, manage certificates via **Listener → Manage Certificates** or APIs such as `AssociateAdditionalCertificatesWithListener`, `DissociateAdditionalCertificatesFromListener`, and `ListListenerCertificates`. **Never remove a hostname's certificate while DNS still routes traffic to that listener**, as new connections may drop back to the default cert and fail domain validation.
 
-### 8.2. SNI không phải HTTP Host
+### 8.2. SNI Is Not HTTP Host
 
-Đây là lỗi tư duy phổ biến: “đã có Host rule thì certificate tự đúng”. Trình duyệt kiểm tra certificate **trước** khi gửi HTTP Host. Nếu cert không khớp, request có thể bị chặn tại TLS handshake; forwarding rule chưa có cơ hội xử lý.
+A common misconception is: "I added a Host rule so the certificate will automatically work." Browsers validate certificates **before** sending HTTP Host. If the cert mismatches, requests fail during TLS handshake before forwarding rules ever execute.
 
-Với cùng IP của ALB, có thể dùng `openssl s_client -servername api.example.com` để kiểm tra certificate dành cho API; lặp với `admin.example.com` để xác định SNI mapping.
+Against the same ALB IP, you can run `openssl s_client -servername api.example.com` to verify the API certificate, then repeat with `admin.example.com` to confirm SNI mapping.
 
-## 9. TLS security policy, phiên bản giao thức và cipher
+## 9. TLS Security Policies, Protocol Versions, and Ciphers
 
-**TLS policy** xác định các phiên bản TLS và cipher suites mà listener có thể thương lượng với client. Nó là một phần của **định mức bảo mật và tính tương thích**, không chỉ là tùy chọn hiệu năng.
+A **TLS policy** defines which TLS versions and cipher suites a listener negotiates with clients. It is a **security baseline and compatibility boundary**, not merely a performance toggle.
 
-### 9.1. Chọn policy có căn cứ
+### 9.1. Choosing a Policy Based on Evidence
 
-| Mục tiêu | Khuyến nghị thực hiện |
+| Goal | Recommended practice |
 |---|---|
-| Client hiện đại | Bật TLS 1.2/1.3 theo hỗ trợ của edition/listener |
-| Chứng chỉ với thuật toán hiện đại | Dùng RSA/ECDSA theo CA, client và khả năng chọn cert của ALB |
-| Tránh bộ mã yếu | Kiểm tra policy của listener, bỏ cipher/protocol yếu khi có thể |
-| Môi trường đặc thù có client cũ | Kiểm kê client thật trước khi thắt chặt policy; chuẩn bị kế hoạch chuyển đổi |
-| Môi trường compliance | Đối chiếu tiêu chuẩn nội bộ/khách hàng, chọn policy predefined hoặc custom nếu edition hỗ trợ |
+| Modern clients | Enable TLS 1.2/1.3 per edition/listener support |
+| Modern certificate algorithms | Use RSA/ECDSA per CA, clients, and ALB cert selection capabilities |
+| Avoid weak ciphers | Audit listener policies and drop weak ciphers/protocols when feasible |
+| Environments with legacy clients | Inventory real clients before tightening policies; plan client upgrades |
+| Compliance environments | Map against internal/customer standards; pick predefined or custom policies if supported by edition |
 
-Ví dụ: nếu nâng từ policy chấp nhận TLS 1.0/1.1 lên chỉ TLS 1.2+, một client rất cũ có thể báo handshake failure, dù certificate vẫn còn hạn. Vì vậy cần thử nghiệm từ **các loại client đại diện**, không chỉ một phiên bản Chrome.
+For example, tightening from a policy accepting TLS 1.0/1.1 to TLS 1.2+ only can cause very old clients to fail handshakes even when the certificate is valid. Test with **representative client types**, not just one Chrome version.
 
-**Edition ảnh hưởng tính năng:** tài liệu ALB 2026 mô tả ALB Extensible Edition có giới hạn với custom TLS policy; hãy kiểm tra chính sách thực tế được phép chọn, không mặc định mọi edition đều có cùng bộ custom policy.
+**Edition affects features:** 2026 ALB docs state that ALB Extensible Edition has limits on custom TLS policies; check which policies are actually selectable rather than assuming identical custom policy support across all editions.
 
-### 9.2. TLS handshake và HTTP lỗi khác nhau
+### 9.2. TLS Handshake Errors vs. HTTP Errors
 
-- **Handshake failure:** Client và listener không thỏa thuận được version/cipher, hostname/cert chain lỗi hoặc yêu cầu mTLS chưa thỏa; thường **không có HTTP status code**.
-- **HTTP 404/403:** TLS đã thành công đủ để gửi HTTP; kiểm tra routing, WAF, application authorization và rule.
-- **HTTP 502:** ALB không giao tiếp thành công với backend hoặc backend trả phản hồi không hợp lệ; nếu server group chọn HTTPS nhưng backend thực tế phục vụ HTTP, ALB có thể gặp **TLS handshake failure ở chặng backend**.
-- **HTTP 504:** Timeout ở chặng upstream/response; kiểm tra backend health, route, protocol và timeout.
+- **Handshake failure:** Client and listener fail to agree on version/cipher, hostname/cert chain fails, or mTLS client cert is missing; typically **produces no HTTP status code**.
+- **HTTP 404/403:** TLS succeeded enough to carry HTTP; inspect routing, WAF, app authorization, and rules.
+- **HTTP 502:** ALB failed to communicate cleanly with the backend or received invalid replies; if the server group uses HTTPS while backends speak HTTP, ALB hits a **backend-hop TLS handshake failure**.
+- **HTTP 504:** Timeout on upstream/response; check backend health, routes, protocols, and timeouts.
 
-Để chẩn đoán đúng, phải biết lỗi xảy ra ở **client ↔ ALB** hay **ALB ↔ backend**.
+To diagnose accurately, isolate whether the fault sits on **client ↔ ALB** or **ALB ↔ backend**.
 
-## 10. End-to-end HTTPS: mã hóa lại đến ECS/ACK
+## 10. End-to-End HTTPS: Re-Encrypting to ECS/ACK
 
-Với ứng dụng chứa dữ liệu nhạy cảm, có thể cấu hình **ALB HTTPS listener → HTTPS backend server group** ở edition hỗ trợ. Backend ECS/Pod phải tự phục vụ HTTPS trên port phù hợp, có certificate và private key riêng theo cách tổ chức quản lý.
+For applications handling sensitive data, configure **ALB HTTPS listener → HTTPS backend server group** on supported editions. Backend ECS/Pods must serve HTTPS on their target port with their own certificates and private keys managed per organizational standards.
 
 ~~~mermaid
 flowchart LR
   C["Client"] -->|"TLS A: cert api.example.com"| LB["ALB HTTPS listener :443"]
   LB -->|"TLS B: backend HTTPS"| BE["ECS / ACK :8443"]
-  LB --> HC["Health check HTTPS hoặc TCP"]
+  LB --> HC["HTTPS or TCP Health check"]
 ~~~
 
-### 10.1. Chuẩn bị server group HTTPS
+### 10.1. Preparing an HTTPS Server Group
 
-1. Backend thật sự lắng nghe HTTPS trên port `8443` hoặc `443` và hoàn tất TLS handshake.
-2. Tạo **ALB Server Group**, chọn **Backend Protocol: HTTPS**; xác nhận edition hỗ trợ.
-3. Gắn ECS/backend IP vào nhóm, đặt đúng port TLS.
-4. Cấu hình health check phù hợp, ví dụ HTTPS GET `/health` nếu edition hỗ trợ; nếu không, dùng loại health check được phép và hiểu giới hạn kiểm tra.
-5. Gắn server group vào HTTPS listener của ALB và kiểm tra cả hai chặng.
+1. Backends genuinely listen for HTTPS on port `8443` or `443` and complete TLS handshakes.
+2. Create an **ALB Server Group**, selecting **Backend Protocol: HTTPS**; confirm edition support.
+3. Attach ECS/backend IPs using the TLS port.
+4. Configure matching health checks, e.g., HTTPS GET `/health` if supported by edition; otherwise pick an allowed check type while noting its coverage limits.
+5. Bind the server group to the ALB HTTPS listener and test both hops.
 
-**Không tự giả định ALB xác thực backend certificate giống trình duyệt.** Bảo mật “có mã hóa đường truyền” và “xác minh danh tính backend” là hai yêu cầu khác nhau; phải tra cứu chính xác hành vi xác thực server certificate, SNI, CA trust và hostname của phiên bản ALB đang dùng. Khi chính sách bắt buộc mutual authentication hoặc xác thực backend ở lớp ứng dụng, cần thiết kế thêm kiểm soát phù hợp với nền tảng.
+**Never assume ALB validates backend certificates exactly like a web browser.** "Encrypting the wire" and "verifying backend identity" are separate requirements; inspect exact certificate validation, SNI, CA trust, and hostname checks in your ALB edition docs. When policy requires mutual authentication or app-level backend verification, add platform-appropriate controls.
 
-### 10.2. Xử lý header nguyên gốc của client
+### 10.2. Handling Original Client Headers
 
-Khi backend nhận HTTP/HTTPS request qua ALB, backend có thể cần thông tin scheme/IP/host ban đầu để tạo callback URL, cookie và redirect. Các header thường gặp:
+When backends receive HTTP/HTTPS requests through ALB, they may need original scheme/IP/host details for callback URLs, cookies, and redirects. Common headers:
 
-- `X-Forwarded-For` hoặc header client IP tương ứng.
-- `X-Forwarded-Proto` (HTTPS ở phía client).
-- `Host` hoặc `X-Forwarded-Host` tùy routing.
-- Các header tracing/request ID nếu được cấu hình.
+- `X-Forwarded-For` or equivalent client IP header.
+- `X-Forwarded-Proto` (client-facing HTTPS).
+- `Host` or `X-Forwarded-Host` depending on routing.
+- Tracing/request ID headers if configured.
 
-Backend **chỉ nên tin forwarded headers do proxy tin cậy ghi/chuẩn hóa**, vì client có thể tự gửi header giả nếu đường vào backend không bị giới hạn. Cấu hình trusted proxy trên framework Spring Boot, Nginx, Envoy... theo thực tế.
+Backends **must trust forwarded headers only from trusted proxies**, as clients can spoof headers if direct backend access is left open. Configure trusted proxies properly in Spring Boot, Nginx, Envoy, etc.
 
-Với cookie phiên đăng nhập, kiểm tra thuộc tính `Secure`, `HttpOnly` và `SameSite` thích hợp. Không tự bỏ `Secure` chỉ vì backend nhận HTTP từ ALB ở mô hình termination.
+For session cookies, verify `Secure`, `HttpOnly`, and `SameSite` flags. Never strip `Secure` just because backends see HTTP behind an ALB termination setup.
 
-### 10.3. Health check là kênh độc lập
+### 10.3. Health Checks Are an Independent Channel
 
-Health check không đồng nhất với HTTP request người dùng và có thể dùng **HTTP, HTTPS hoặc TCP** tùy server group/edition. Cấu hình sai path, method hoặc Host header có thể khiến backend healthy ở ứng dụng nhưng bị ALB đánh dấu unhealthy. ALB có behavior **fail-open khi toàn bộ backend unhealthy** theo tài liệu; vì vậy cần kiểm tra thực tế cách traffic được gửi thay vì mặc định toàn bộ request sẽ bị từ chối.
+Health checks are separate from user HTTP requests and can use **HTTP, HTTPS, or TCP** depending on server group/edition. Wrong paths, methods, or Host headers can leave an app healthy for users yet marked unhealthy by ALB. ALB documents **fail-open behavior when all backends are unhealthy**; test actual traffic forwarding rather than assuming all requests get blocked.
 
-Chỉ chọn health check response code đại diện tình trạng sẵn sàng; không dùng `4xx`/`5xx` làm mã healthy chỉ để làm hết cảnh báo.
+Configure only status codes representing genuine readiness; never whitelist `4xx`/`5xx` as healthy just to silence alerts.
 
-## 11. NLB TCPSSL và TLS passthrough
+## 11. NLB TCPSSL and TLS Passthrough
 
-### 11.1. NLB TCPSSL offloading
+### 11.1. NLB TCPSSL Offloading
 
-**NLB TCPSSL listener** nhận kết nối TCP được mã hóa TLS, thực hiện TLS handshake và giải mã, sau đó chuyển tiếp **plain TCP** đến **TCP server group**. Điều này phù hợp khi giao thức ứng dụng dùng TCP/TLS nhưng không cần định tuyến theo HTTP Host/path.
+An **NLB TCPSSL listener** accepts TLS-encrypted TCP connections, completes TLS handshake and decryption, and forwards **plain TCP** to a **TCP server group**. Useful for TCP/TLS applications that do not need HTTP Host/path routing.
 
-Các bước logic:
+Logical steps:
 
-1. Tạo NLB trong VPC/region phù hợp và TCP server group trỏ đúng backend.
-2. Tạo listener **TCPSSL** tại port mong muốn.
-3. Chọn server certificate từ Certificate Management Service.
-4. Chọn TLS security policy; thêm CA certificate nếu bật mTLS và sản phẩm/edition hỗ trợ.
-5. Liên kết listener đến TCP server group, cấu hình health check và kiểm thử protocol thực tế.
+1. Create an NLB in the right VPC/region and a TCP server group targeting backends.
+2. Create a **TCPSSL** listener on the desired port.
+3. Select a server certificate from Certificate Management Service.
+4. Choose a TLS security policy; attach a CA certificate if enabling mTLS where supported.
+5. Link the listener to the TCP server group, configure health checks, and test the real protocol.
 
-**Backend của TCPSSL nhận traffic không mã hóa từ NLB** theo mô hình offload. Không gắn TCPSSL vào một backend chỉ nói TLS trên cùng port rồi kỳ vọng nó nhận mã hóa đúng; hai phía phải thống nhất protocol.
+**Backends behind TCPSSL receive unencrypted traffic from NLB** under offloading. Never attach TCPSSL to a backend that speaks TLS only on that port expecting encrypted delivery; both sides must match protocols.
 
-### 11.2. Khi cần giữ TLS đến backend
+### 11.2. When TLS Must Reach Backends Intact
 
-Nếu phải để backend trực tiếp xử lý certificate/khóa riêng, có thể chọn **NLB TCP listener** và để backend terminate TLS (passthrough), tùy giao thức và kiến trúc. NLB khi đó không offload TLS, không thể áp dụng chính sách TLS/certificate từ listener TCP theo cách TCPSSL làm.
+If backends must directly hold certificates/private keys, use an **NLB TCP listener** and let backends terminate TLS (passthrough), subject to protocol and architecture. In that mode NLB does not offload TLS and cannot enforce listener-level TLS policies/certificates like TCPSSL.
 
-### 11.3. CLB HTTPS và giới hạn
+### 11.3. CLB HTTPS and Its Limits
 
-CLB có **HTTPS listener** với server certificate, có thể quản lý additional domains để hỗ trợ SNI; hỗ trợ các tính năng khác nhau tùy thế hệ và loại listener. Khi cần **end-to-end HTTPS**, tài liệu CLB hướng dẫn cân nhắc **ALB HTTPS + HTTPS backend**, hoặc dùng **CLB TCP listener** để backend tự kết thúc TLS.
+CLB offers **HTTPS listeners** with server certificates and additional domain management for SNI, with feature differences across generations and listener types. When **end-to-end HTTPS** is needed, CLB docs advise evaluating **ALB HTTPS + HTTPS backends**, or using a **CLB TCP listener** so backends terminate TLS themselves.
 
-Trước khi mở rộng hệ thống đang dùng CLB, hãy đánh giá nhu cầu host/path routing, mTLS, log, quota và khả năng nâng cấp/migrate sang ALB; tránh sao chép tham số cấu hình ALB vào CLB vì các API không giống nhau.
+Before expanding legacy CLB deployments, assess host/path routing, mTLS, logging, quotas, and ALB migration options; never copy ALB config parameters blindly onto CLB because their APIs differ.
 
-## 12. Mutual TLS (mTLS) cho client tin cậy
+## 12. Mutual TLS (mTLS) for Trusted Clients
 
-mTLS phù hợp cho **API B2B, hệ thống đối tác, backend nội bộ** yêu cầu xác thực thêm danh tính client tại listener. Luồng diễn ra như sau:
+mTLS suits **B2B APIs, partner integrations, and internal services** requiring strong client identity verification at the listener. Flow:
 
-1. ALB/NLB gửi **server certificate** cho client.
-2. Listener yêu cầu **client certificate**.
-3. Client chứng minh sở hữu private key của mình và gửi chứng chỉ do CA đã được listener chấp nhận.
-4. Listener kiểm tra chuỗi CA, thời hạn/chính sách xác thực; nếu không đạt, handshake bị từ chối.
-5. Sau khi mTLS thành công, ứng dụng tiếp tục kiểm tra quyền truy cập nghiệp vụ.
+1. ALB/NLB sends its **server certificate** to the client.
+2. The listener requests a **client certificate**.
+3. The client proves private key ownership and presents a certificate signed by a CA trusted by the listener.
+4. The listener validates CA chain, expiration, and verification policies; failures reject the handshake.
+5. After mTLS succeeds, the app still checks business-level authorization.
 
-**ALB mTLS** theo tài liệu 2026 áp dụng cho **HTTPS listener** của các edition hỗ trợ, chẳng hạn Standard/WAF-enabled; QUIC listener không hỗ trợ mTLS theo tài liệu hiện hành. **NLB TCPSSL** cũng có tùy chọn mTLS bằng CA certificate theo cấu hình listener.
+Per 2026 docs, **ALB mTLS** applies to **HTTPS listeners** on supported editions such as Standard/WAF-enabled; QUIC listeners do not support mTLS per current docs. **NLB TCPSSL** also offers mTLS via CA certificates per listener config.
 
-Ví dụ kiểm thử từ client được cấp quyền (chỉ dùng certificate/key do lab quản lý):
+Example client test using authorized lab certs/keys:
 
 ~~~bash
 curl --cert ./client-cert.pem \
@@ -360,134 +360,134 @@ curl --cert ./client-cert.pem \
      -I https://api.example.com/health
 ~~~
 
-**Không commit client-key.pem vào Git** và không chuyển tệp khóa cho người khác. Nếu dùng private CA, client cần trust CA server; bên listener cần trust CA phát hành client certificate. mTLS không thay thế RBAC của ứng dụng, token OAuth, rate limiting hay audit.
+**Never commit `client-key.pem` to Git** or share private key files casually. With private CAs, clients must trust the server's CA, and listeners must trust the CA signing client certs. mTLS does not replace application RBAC, OAuth tokens, rate limiting, or auditing.
 
-## 13. Quy trình thay chứng chỉ trước khi hết hạn
+## 13. Certificate Rotation Before Expiration
 
-Certificate có ngày hết hạn và có thể bị thay đổi, thu hồi hoặc phát hiện vấn đề bảo mật. Phải coi **certificate rotation** là vận hành định kỳ, không đợi browser cảnh báo.
+Certificates expire and can be replaced, revoked, or compromised. Treat **certificate rotation** as scheduled routine operations rather than waiting for browser warnings.
 
-### 13.1. Phân biệt ba thao tác
+### 13.1. Distinguishing Three Operations
 
-| Thao tác | Kết quả | Điều **chưa** được bảo đảm |
+| Action | Outcome | What is **not yet** guaranteed |
 |---|---|---|
-| **Gia hạn subscription/dịch vụ** | Gia hạn quyền sử dụng gói/dịch vụ chứng chỉ theo chính sách | Không đồng nghĩa cert cũ có ngày `NotAfter` mới |
-| **Đăng ký/cấp chứng chỉ mới** | CA phát hành certificate mới với thời hạn mới | Chưa chắc listener đang phục vụ cert mới |
-| **Deploy/replace trên listener** | ALB/NLB/CLB tham chiếu certificate mới | Cần kiểm tra từ client mọi hostname, region, listener thực tế |
+| **Renewing subscription/plan** | Extends commercial certificate entitlement per policy | Does not extend `NotAfter` on the already-issued cert |
+| **Issuing/requesting a new cert** | CA issues a new certificate with fresh dates | Listener might not yet serve the new cert |
+| **Deploying/replacing on listener** | ALB/NLB/CLB references the new certificate | Must test from clients across all hostnames, regions, and live listeners |
 
-Tài liệu Certificate Management Service V2.0 năm 2026 phân biệt **auto-renewal** của subscription với **certificate hosting/auto-management**. Hosting có thể tự xin cấp và triển khai certificate mới khi đáp ứng điều kiện; còn **uploaded third-party certificates** không được mặc định quản lý tự động tương tự commercial certificate.
+Certificate Management Service V2.0 (2026) docs distinguish subscription **auto-renewal** from **certificate hosting/auto-management**. Hosting can auto-request and auto-deploy renewed certificates when criteria are met; **uploaded third-party certificates** do not receive identical automatic lifecycle management as commercial certificates.
 
-### 13.2. Quy trình rotation thủ công an toàn
+### 13.2. Safe Manual Rotation Workflow
 
-1. Kiểm kê tất cả domain, listener, certificate ID, account/region và ngày hết hạn.
-2. Xin cấp/nhận certificate mới **trước** ngày hết hạn, xác minh SAN, intermediate chain, algorithm và trạng thái Issued.
-3. Gắn certificate mới vào ALB listener bằng **replace default** hoặc additional certificate tương ứng, tùy domain; giữ certificate cũ trong giai đoạn chuyển đổi nếu sản phẩm hỗ trợ và vẫn hợp lệ.
-4. Kiểm thử handshake mới từ nhiều client/region với đúng hostname/SNI, kiểm tra certificate fingerprint và `NotAfter`, protocol/cipher và HTTP path.
-5. Theo dõi TLS handshake failures, request errors, backend health và cả hostname ít traffic.
-6. Chỉ gỡ certificate cũ sau khi xác định không còn được dùng; cập nhật inventory, thời gian hết hạn mới và lịch review.
+1. Inventory all domains, listeners, certificate IDs, accounts/regions, and expiration dates.
+2. Request/obtain the new certificate **ahead** of expiration; verify SANs, intermediate chain, algorithm, and Issued status.
+3. Bind the new certificate to the ALB listener via **replace default** or additional certificate updates as appropriate; retain the old valid cert during transition where supported.
+4. Test new handshakes from multiple clients/regions with exact hostname/SNI; verify fingerprint, `NotAfter`, protocol/cipher, and HTTP paths.
+5. Watch TLS handshake failures, request errors, backend health, and low-traffic hostnames.
+6. Remove the old certificate only after confirming no dependencies remain; update inventory, new expiry dates, and review schedules.
 
-**NLB khác ALB ở một số hành vi cập nhật.** Theo tài liệu NLB 2026, thay default TCPSSL certificate có thể ảnh hưởng một số kết nối mới, trong khi kết nối đang tồn tại không bị tác động. Với hệ thống nhạy cảm, nên thực hiện off-peak và kiểm tra sau đổi.
+**NLB differs from ALB in certain update behaviors.** Per 2026 NLB docs, replacing the default TCPSSL certificate can impact some new connections briefly while leaving existing connections unaffected. For sensitive systems, execute off-peak and verify immediately afterward.
 
-### 13.3. Tự động hóa không đồng nghĩa quên giám sát
+### 13.3. Automation Does Not Remove the Need for Monitoring
 
-Dù bật hosting và auto-deployment, vẫn cần:
+Even with hosting and auto-deployment enabled, keep monitoring:
 
-- Cảnh báo certificate sắp hết hạn và domain validation thất bại.
-- Theo dõi trạng thái task deploy, quyền RAM, chứng chỉ mới được gắn với đúng listener.
-- Xác minh certificate **được client ngoài Internet nhìn thấy**, vì cert trong CMS có thể đã Issued nhưng listener/DNS vẫn trỏ vào cert khác.
-- Kịch bản rollback khi cert mới sai SAN, chain, thuật toán hoặc tương thích client.
+- Alerts for upcoming expiration and failed domain validations.
+- Deployment task status, RAM permissions, and verifying the new cert is bound to the exact listener.
+- Verifying the certificate **visible to external Internet clients**, since CMS may show Issued while a listener/DNS still serves another cert.
+- A rollback plan if the new cert has wrong SANs, broken chain, incompatible algorithm, or client compatibility failures.
 
-**Ví dụ lập lịch:** trước khi hết hạn 30/14/7 ngày có thể tạo các mức nhắc theo chính sách tổ chức; ngưỡng thực tế cần phù hợp với quy trình CA, thời gian cấp cert và mức quan trọng của dịch vụ.
+**Scheduling example:** trigger reminders at 30/14/7 days before expiry per organizational policy; tune thresholds to CA issuance times and service criticality.
 
-## 14. Kiểm tra TLS từ máy khách
+## 14. Testing TLS from the Client Side
 
-### 14.1. Kiểm tra DNS trước khi xem certificate
+### 14.1. Verify DNS Before Inspecting Certificates
 
 ~~~bash
-# Tên miền phải trỏ tới ALB đúng môi trường
+# Domain must point to the right environment's ALB
 nslookup api.example.com
 
-# Quan sát toàn bộ TLS handshake/HTTP response ở mức client
+# Inspect full client TLS handshake and HTTP response
 curl -Iv https://api.example.com/health
 ~~~
 
-Nếu DNS trỏ nhầm ALB hoặc region, certificate listener đúng trong Console vẫn không giúp client đang truy cập một endpoint khác.
+If DNS points to the wrong ALB or region, a valid certificate on the console listener will not prevent clients from hitting a different endpoint.
 
-### 14.2. Dùng openssl xem certificate đang được trình bày
+### 14.2. Using `openssl` to Inspect the Served Certificate
 
 ~~~bash
-# SNI quyết định lựa chọn certificate trên multi-domain listener
+# SNI determines certificate selection on multi-domain listeners
 openssl s_client \
   -connect api.example.com:443 \
   -servername api.example.com \
   -showcerts < /dev/null
 
-# Lọc các trường hữu ích của leaf certificate
+# Extract key fields from leaf certificate
 openssl s_client -connect api.example.com:443 \
   -servername api.example.com < /dev/null 2>/dev/null \
   | openssl x509 -noout -subject -issuer -dates -ext subjectAltName
 ~~~
 
-Đầu ra cần xác nhận **subject/SAN**, **issuer**, thời hạn `NotBefore/NotAfter` và các cảnh báo chain. Dùng hostname thật trong `-servername`; nếu bỏ SNI, ALB có thể trả default cert của listener khác mục tiêu.
+Output should confirm **subject/SAN**, **issuer**, `NotBefore/NotAfter`, and any chain warnings. Pass the real hostname in `-servername`; omitting SNI causes ALB to return the listener's default cert instead of the target domain's cert.
 
-**Lưu ý công cụ:** `openssl s_client` có thể vẫn in dữ liệu handshake dù chain không được trust như mong đợi. Cần đọc **Verify return code** và kết quả xác minh của client; đừng kết luận “an toàn” chỉ vì lệnh in được certificate.
+**Tool caveat:** `openssl s_client` still prints handshake details even when the trust chain fails verification. Always inspect **Verify return code** and client trust results; never declare TLS "safe" merely because `s_client` printed a certificate.
 
-### 14.3. Kiểm thử listener mới trước DNS cutover
+### 14.3. Testing a New Listener Before DNS Cutover
 
-Khi có IP đích public ALB do cấu hình hiện tại trả về, có thể buộc `curl` kết nối IP đó mà **vẫn giữ Host và SNI**:
+Given a valid lab ALB public IP, force `curl` to connect to that IP while **preserving Host and SNI**:
 
 ~~~bash
-# Thay 203.0.113.10 bằng IP public thực tế của endpoint lab.
+# Replace 203.0.113.10 with the real public IP of your lab endpoint.
 curl --resolve api.example.com:443:203.0.113.10 \
   -Iv https://api.example.com/health
 ~~~
 
-`203.0.113.10` là IP dành cho tài liệu. **Không dùng IP này trong mạng thật**. Với ALB có nhiều địa chỉ/AZ, cần kiểm tra các điểm truy cập được hỗ trợ, không cố định một IP như chiến lược vận hành dài hạn.
+`203.0.113.10` is a documentation IP. **Never use it on real networks.** Because ALB spans multiple IPs/AZs, test supported entry points rather than pinning a single IP long-term.
 
-### 14.4. Kiểm thử TLS version khi thắt chặt policy
+### 14.4. Testing TLS Versions When Tightening Policies
 
 ~~~bash
-# Ví dụ kiểm tra client có thương lượng được TLS 1.2 không
+# Verify whether client negotiates TLS 1.2
 openssl s_client -tls1_2 \
   -connect api.example.com:443 \
   -servername api.example.com < /dev/null
 
-# Nếu môi trường OpenSSL hỗ trợ TLS 1.3
+# If local OpenSSL supports TLS 1.3
 openssl s_client -tls1_3 \
   -connect api.example.com:443 \
   -servername api.example.com < /dev/null
 ~~~
 
-Trong môi trường production, không nên lặp các phép thử quá nhiều lần trên nhiều client có thể tạo tải bất thường. Các kiểm tra này thuộc loại **read-only** đối với cấu hình dịch vụ; không cần cấp quyền sửa listener.
+In production, avoid hammering listeners with high-frequency test loops across clients. These checks are **read-only** against service configuration and require no listener edit permissions.
 
-## 15. Quan sát lỗi TLS, HTTP và backend trong ALB
+## 15. Observing TLS, HTTP, and Backend Errors in ALB
 
-**ALB access logs** có thể được chuyển tới **Simple Log Service (SLS)** để truy vấn status code, path, latency, IP và nhiều trường liên quan TLS như `ssl_protocol`, `ssl_cipher`, `upstream_addr`, `upstream_status`. **CloudMonitor** cung cấp metric về kết nối, request và **listener TLS handshake failures**.
+**ALB access logs** ship to **Simple Log Service (SLS)** to query status codes, paths, latency, IPs, and TLS fields like `ssl_protocol`, `ssl_cipher`, `upstream_addr`, and `upstream_status`. **CloudMonitor** exposes connection, request, and **listener TLS handshake failure** metrics.
 
-**Điểm giới hạn:** access logs ALB chủ yếu chứa những HTTP/HTTPS requests đã đi qua đủ để xử lý; **TLS handshake failure trước khi có HTTP request thường không có access log tương ứng**. Muốn điều tra cần dùng metric, client TLS diagnostics và công cụ mạng phù hợp.
+**Visibility limit:** ALB access logs mainly capture HTTP/HTTPS requests that progressed far enough to be processed; **TLS handshake failures occurring before HTTP typically leave no access log entry**. Investigate those using metrics, client TLS diagnostics, and network tools.
 
-### Bảng triệu chứng → nguồn bằng chứng
+### Symptom → Evidence Source Table
 
-| Triệu chứng | Lớp nghi ngờ | Nơi kiểm tra |
+| Symptom | Suspected layer | Where to inspect |
 |---|---|---|
-| Browser báo `NET::ERR_CERT_COMMON_NAME_INVALID` | SAN/hostname không khớp, SNI/default cert sai | DNS, `openssl s_client -servername`, listener certificates |
-| Browser báo certificate expired | Cert `NotAfter` đã qua | Certificate Management Service, certificate đang phục vụ, hosting/deploy task |
-| TLS handshake failure không có HTTP status | TLS policy, version/cipher, chain hoặc client certificate mTLS | Listener metrics, `curl -v`, `openssl`, CMS, mTLS CA |
-| HTTPS client thành công nhưng backend 502 | Server group backend protocol/port sai, health check, backend TLS | ALB server group, backend logs, metrics, route/SG |
-| Redirect loop HTTP↔HTTPS | Proxy scheme không được truyền/đọc đúng, nhiều rule redirect | ALB forwarding rules, forwarded headers, app reverse-proxy config |
-| Một hostname đúng, hostname khác sai cert | Additional certificate/SNI mapping lỗi | Listener certificate list, SAN, test từng `-servername` |
-| `/health` unhealthy | Health check path/method/Host/protocol lỗi | ALB Health Check logs/status, backend endpoint |
-| API 403 sau TLS | Rule/WAF/RAM/app authorization | Access logs, WAF logs, app audit, request ID |
-| 504/latency tăng | Backend hoặc mạng | Upstream latency, CloudMonitor, ECS VPC Flow Log, app tracing |
+| Browser reports `NET::ERR_CERT_COMMON_NAME_INVALID` | SAN/hostname mismatch, wrong SNI/default cert | DNS, `openssl s_client -servername`, listener certificates |
+| Browser reports certificate expired | `NotAfter` passed | Certificate Management Service, served cert, hosting/deploy tasks |
+| TLS handshake failure with no HTTP status | TLS policy, version/cipher, chain, or mTLS client cert | Listener metrics, `curl -v`, `openssl`, CMS, mTLS CA |
+| Client HTTPS succeeds yet backend gives 502 | Wrong server group protocol/port, health check, backend TLS | ALB server group, backend logs, metrics, routes/SG |
+| HTTP↔HTTPS redirect loop | Proxy scheme not passed/parsed, competing redirect rules | ALB forwarding rules, forwarded headers, app reverse-proxy config |
+| One hostname works, another gets wrong cert | Additional cert/SNI mapping error | Listener certificate list, SANs, test each `-servername` |
+| `/health` unhealthy | Health check path/method/Host/protocol issue | ALB Health Check logs/status, backend endpoint |
+| API 403 after TLS | Rules/WAF/RAM/app authorization | Access logs, WAF logs, app audit, request ID |
+| 504 / rising latency | Backend or network | Upstream latency, CloudMonitor, ECS VPC Flow Logs, app tracing |
 
-### Truy vấn SLS tham khảo
+### Reference SLS Queries
 
-Trong Logstore đã bật ALB access log, tìm HTTP 502:
+In an ALB access log Logstore, search HTTP 502s:
 
 ~~~sql
 status:502
 ~~~
 
-Tổng hợp TLS version **từ các request có access log** (giả định field `ssl_protocol` đã được tạo index):
+Summarize TLS versions **from requests recorded in access logs** (assuming `ssl_protocol` is indexed):
 
 ~~~sql
 *
@@ -497,83 +497,83 @@ Tổng hợp TLS version **từ các request có access log** (giả định fie
   ORDER BY requests DESC
 ~~~
 
-Nếu không thấy `ssl_protocol`, kiểm tra Logstore/index và loại record. **Không dùng access log để đếm mọi handshake thất bại**, vì phần handshake bị lỗi trước HTTP sẽ không tạo request log.
+If `ssl_protocol` is missing, verify Logstore indexes and record schema. **Never use access logs to count all failed handshakes**, because handshakes failing before HTTP produce no request log.
 
-### Tách riêng hai chặng kết nối
+### Isolating the Two Connection Hops
 
-Khi nhận 502, thử gọi trực tiếp backend **từ mạng lab được phép** và dùng đúng protocol:
+On 502 errors, probe the backend directly **from an authorized lab network** using its exact protocol:
 
 ~~~bash
-# Backend HTTP theo thiết kế termination
+# HTTP backend under TLS termination design
 curl --connect-timeout 3 --max-time 10 -I http://10.60.1.20:8080/health
 
-# Nếu server group là HTTPS, kiểm tra đúng port TLS
+# If server group uses HTTPS, probe the TLS port
 curl --connect-timeout 3 --max-time 10 -Iv https://10.60.1.20:8443/health
 ~~~
 
-Với HTTPS backend có certificate cấp cho hostname thay vì IP, kiểm thử bằng DNS/`--resolve` và CA phù hợp để tách lỗi hostname khỏi lỗi network. Không dùng tùy chọn bỏ kiểm tra certificate làm bằng chứng backend production đã an toàn.
+For HTTPS backends with hostname-bound certificates, test with DNS/`--resolve` and the proper CA to separate hostname mismatches from network faults. Never treat flags that disable certificate validation as proof a production backend is secure.
 
-## 16. Bảo mật và phân quyền khi quản lý certificate
+## 16. Security and Access Control for Certificates
 
-### 16.1. Private key là bí mật cấp dịch vụ
+### 16.1. Private Keys Are Service-Level Secrets
 
-Nếu kẻ tấn công lấy được private key của certificate đang dùng, có thể tạo nguy cơ giả mạo endpoint trong điều kiện mạng phù hợp. Vì vậy:
+If an attacker steals the private key of an active certificate, they can impersonate your endpoint under suitable network conditions. Therefore:
 
-- Chỉ cấp quyền mua/upload/deploy/xóa certificate cho nhóm phụ trách.
-- Bảo vệ private key bằng kho bí mật/cơ chế nhập của CMS; không copy key vào repo, ConfigMap, ticket, screenshot, output CI hoặc log ứng dụng.
-- Xóa file tạm chứa key khỏi máy theo chính sách sau khi import an toàn, hạn chế lưu bản sao không kiểm soát.
-- Khi nghi ngờ lộ private key, cần thay bằng **key mới, certificate mới**, đánh giá việc thu hồi certificate cũ và rà soát log.
-- Phân biệt quyền **quản trị certificate/listener** của operator với quyền **chạy ứng dụng** trên ECS/ACK; backend dùng HTTP sau ALB không cần nhận private key public của listener.
+- Grant purchase/upload/deploy/delete certificate permissions strictly to responsible operators.
+- Protect private keys inside CMS secret vaults/import flows; never paste keys into repos, ConfigMaps, tickets, screenshots, CI logs, or app logs.
+- Purge temporary local key files after safe import per policy, avoiding unmanaged copies.
+- If private key compromise is suspected, rotate to a **new key and new certificate**, evaluate revoking the old certificate, and audit logs.
+- Separate operator **certificate/listener administration** from ECS/ACK **application runtime** permissions; HTTP backends behind ALB never need the listener's public private key.
 
-### 16.2. RAM và audit
+### 16.2. RAM and Auditing
 
-Sử dụng **RAM role** cho automation khi khả thi, quyền hạn đúng dịch vụ và resource; áp dụng **least privilege** với chứng chỉ và listener. Ghi nhận thay đổi qua **ActionTrail** và review lịch triển khai. Đảm bảo tài khoản workload không tự thay certificate của domain khác.
+Use **RAM roles** for automation where feasible, scoped to exact services and resources; enforce **least privilege** on certificates and listeners. Audit changes via **ActionTrail** and review deployment schedules. Ensure one workload's identity cannot overwrite another domain's certificate.
 
-Với hệ thống nhiều account, quyết định rõ account chủ sở hữu certificate, account quản lý ALB và cơ chế sharing/deploy được hỗ trợ. **Không giả định certificate ở account A tự hiện trong Console account B**; cần cấu hình chia sẻ/quyền theo tính năng CMS phù hợp.
+In multi-account setups, explicitly clarify which account owns certificates, which manages ALB, and which supported sharing/deployment mechanism bridges them. **Never assume a certificate in Account A automatically appears in Account B's Console**; configure cross-account sharing/permissions per CMS capabilities.
 
-### 16.3. Lớp bảo vệ bổ sung
+### 16.3. Defense in Depth
 
-- **HTTPS everywhere:** redirect từ HTTP sang HTTPS; HSTS khi đã kiểm thử toàn bộ domain/subdomain có liên quan.
-- **mTLS** cho client B2B hoặc API nội bộ có danh tính máy yêu cầu xác thực.
-- **WAF** cho web app nếu cần phòng chống tấn công Layer 7, tùy edition/sản phẩm.
-- **Security group** chỉ cho phép ALB → backend theo hướng dẫn; tránh public ingress backend không cần thiết.
-- **TLS policy hiện đại** và kiểm tra cipher, certificate expiry, mTLS CA rotation.
-- **Quan sát truy cập:** TLS handshake metrics, access logs, health check và backend application logs.
+- **HTTPS everywhere:** redirect HTTP to HTTPS; enable HSTS after testing all covered domains/subdomains.
+- **mTLS** for B2B clients or internal APIs requiring machine-level identity checks.
+- **WAF** on web apps for Layer 7 attack protection where supported by edition/product.
+- **Security groups** permitting ALB → backend only per deployment docs; avoid exposing unnecessary public backend ingress.
+- **Modern TLS policies** with ongoing audits of ciphers, cert expiry, and mTLS CA rotations.
+- **Access visibility:** TLS handshake metrics, access logs, health checks, and backend app logs.
 
-## 17. Kiểm soát hiệu năng, độ tin cậy và chi phí
+## 17. Controlling Performance, Reliability, and Cost
 
-TLS termination có thể giảm CPU mã hóa trên backend nếu LB xử lý phần handshake/encryption phía client. Nhưng điều đó **không có nghĩa miễn phí**: LB cần năng lực xử lý kết nối, chứng chỉ, rule và có thể phát sinh phí theo số kết nối/capacity. Nếu chọn HTTPS backend, có thêm TLS handshake/CPU và quản lý certificate ở backend.
+TLS termination offloads client-side handshake/encryption CPU from backends onto the LB. Yet it **is not free**: the LB consumes capacity for connections, certificates, and rules, potentially accruing connection/capacity fees. Choosing HTTPS backends adds backend TLS handshake CPU and certificate management as well.
 
-| Thành phần | Tác động vận hành/chi phí | Cách kiểm soát |
+| Component | Operational/cost impact | Control approach |
 |---|---|---|
-| **ALB/NLB/CLB instance** | Phí sử dụng sản phẩm, năng lực xử lý hoặc các đơn vị tính phí theo loại | Chọn product/edition/region và capacity phù hợp, đo số kết nối |
-| **Listener TLS** | Handshake, cipher, certificate, SNI và rule làm tăng công việc xử lý | Tối ưu keep-alive, TLS policy, theo dõi handshake failures |
-| **Internet EIP/public traffic** | Phí public data transfer theo cấu hình | Phân biệt internal/public LB, dự toán theo egress thực |
-| **Certificate Management Service** | Chứng chỉ thương mại, hosting, triển khai, private CA hoặc dịch vụ liên quan | Chọn loại cần thiết, tránh certificate dư và theo dõi subscription |
-| **End-to-end HTTPS** | Quản lý cert backend, CPU/mạng và health check khác | Chuẩn hóa automation, credential/certificate lifecycle |
-| **SLS/CloudMonitor** | Lưu trữ/truy vấn access logs và metric | Retention, index, alert theo nhu cầu |
-| **WAF/DNS** | Có thể có phí riêng nếu bật tính năng | Kiểm tra bảng giá và scope sử dụng |
+| **ALB/NLB/CLB instance** | Product usage fees, capacity or billing units by type | Pick appropriate product/edition/region and capacity; measure connections |
+| **Listener TLS** | Handshakes, ciphers, certificates, SNI, rules add processing work | Optimize keep-alive and TLS policies; monitor handshake failures |
+| **Internet EIP/public traffic** | Public data transfer fees per billing mode | Distinguish internal vs. public LBs; budget from actual egress |
+| **Certificate Management Service** | Commercial certs, hosting, deployment, private CA, or related features | Pick needed tiers only, avoid redundant certs, track subscriptions |
+| **End-to-end HTTPS** | Backend cert ops, CPU/network overhead, distinct health checks | Standardize automation and credential/cert lifecycles |
+| **SLS/CloudMonitor** | Access log storage/querying and metric charges | Align retention, indexing, and alerts to actual needs |
+| **WAF/DNS** | Possible separate fees when features are enabled | Review pricing tables and active scopes |
 
-Với deployment có hai AZ, cần xác minh cấu hình zone của ALB, health checks, scaling và khả năng backend phân phối đều. **Certificate rotation** cũng là một tình huống HA: nếu rollback sang cert cũ, đảm bảo cert cũ còn hợp lệ và chưa bị thu hồi.
+For dual-AZ deployments, verify ALB zone settings, health checks, scaling, and balanced backend spread. **Certificate rotation** is also an availability concern: if rolling back to an old cert, make sure the old cert is still valid and unrevoked.
 
-### Kế hoạch kiểm thử trước production
+### Pre-Production Test Plan
 
-1. Kiểm tra certificate đúng SAN, chain và hết hạn sau khoảng an toàn.
-2. Kiểm tra DNS/cấu hình alias và ít nhất hai vantage point client.
-3. Chạy HTTPS health check, API path, authentication và redirect tests.
-4. Thử không có SNI, SNI sai, TLS version không hỗ trợ và client certificate không hợp lệ nếu dùng mTLS.
-5. Thay certificate trong staging, đo handshake failures và bảo đảm không phải restart toàn bộ backend.
-6. Xác nhận alerts/owner và chi phí log/certificate đã được dự toán.
+1. Verify certificate SANs, chain, and comfortable remaining validity.
+2. Verify DNS/alias setup from at least two client vantage points.
+3. Run HTTPS health checks, API paths, auth flows, and redirects.
+4. Test missing SNI, wrong SNI, unsupported TLS versions, and invalid mTLS client certs if enabled.
+5. Rotate a certificate in staging, measure handshake failures, and confirm backends need no full restart.
+6. Verify alerts/owners and budgeted log/certificate costs.
 
-## 18. Lab tổng hợp: từ DNS đến xoay vòng certificate
+## 18. Comprehensive Lab: From DNS to Certificate Rotation
 
-**Bối cảnh:** nhóm phát triển quản lý `api.example.com` trên ALB, backend ECS hoặc ACK phục vụ HTTP `:8080`. Mục tiêu là có endpoint HTTPS hợp lệ, bắt buộc HTTP redirect, chứng minh đúng certificate theo SNI và lập quy trình thay cert.
+**Context:** a development team manages `api.example.com` on ALB with ECS or ACK backends serving HTTP `:8080`. The objective is establishing a valid HTTPS endpoint, enforcing HTTP redirects, proving SNI-based certificate selection, and documenting cert rotation.
 
-**Điều kiện:** account lab được phép thao tác ALB/DNS/CMS; domain thật mà nhóm kiểm soát hoặc domain lab do tổ chức cấp. Nếu chưa có quyền tạo LB/certificate (vì có thể phát sinh phí), có thể thực hành phần **thiết kế**, soạn cấu hình đề xuất và **phân tích kết quả lệnh mô phỏng** mà không tạo tài nguyên.
+**Prerequisites:** lab account authorized for ALB/DNS/CMS; a team-controlled real domain or organization-issued lab domain. Without permissions to provision paid LBs/certs, complete the **design**, draft proposed configs, and **analyze simulated command outputs** without creating billable resources.
 
-### Phần A — Thiết kế
+### Part A — Design
 
-Vẽ sơ đồ:
+Diagram:
 
 ~~~mermaid
 flowchart LR
@@ -585,94 +585,94 @@ flowchart LR
   ALB --> SLS["SLS access logs"]
 ~~~
 
-Ghi bảng thiết kế:
+Design table:
 
-| Hạng mục | Cấu hình đề xuất |
+| Item | Proposed configuration |
 |---|---|
 | Domain | `api.example.com` |
-| Certificate | Issued, SAN bao gồm hostname, có chain |
+| Certificate | Issued, SAN covers hostname, complete chain |
 | Listener | HTTPS `:443` |
-| TLS policy | TLS 1.2/1.3 theo edition/client support |
+| TLS policy | TLS 1.2/1.3 per edition/client support |
 | HTTP redirect | Port 80 → HTTPS 443 |
-| Backend | HTTP `:8080`, hai instance/Pod |
-| Health check | HTTP GET/HEAD `/health`, trạng thái `2xx` |
-| Log | ALB access logs → SLS, retention theo ngân sách |
-| Owner rotation | Nhóm platform/cloud security |
-| Kiểm tra expiry | Cảnh báo trước hạn và xác minh trực tiếp từ client |
+| Backends | HTTP `:8080`, two instances/Pods |
+| Health check | HTTP GET/HEAD `/health`, `2xx` status |
+| Logs | ALB access logs → SLS, retention per budget |
+| Rotation owner | Platform/cloud security team |
+| Expiry monitoring | Pre-expiry alerts and direct client checks |
 
-### Phần B — Cấu hình (chỉ khi được phép)
+### Part B — Configuration (Only When Authorized)
 
-1. Tạo hoặc dùng ALB hiện có, đặt server group có hai backend.
-2. Đưa certificate hợp lệ vào CMS, chọn nó làm default cert cho HTTPS listener.
-3. Đặt TLS security policy, gắn server group; tạo HTTP redirect.
-4. Tạo CNAME trỏ domain đến ALB DNS name theo hướng dẫn của DNS provider.
-5. Bật ALB access logs nếu cần và phù hợp ngân sách.
-6. Đợi cấu hình có hiệu lực; chạy `curl -Iv` và `openssl s_client -servername` để kiểm tra.
+1. Create or reuse an ALB with a server group containing two backends.
+2. Import/issue a valid cert in CMS and set it as default cert on the HTTPS listener.
+3. Set TLS security policy, bind the server group, and add the HTTP redirect.
+4. Point domain CNAME to the ALB DNS name per DNS provider instructions.
+5. Enable ALB access logs if needed and within budget.
+6. Wait for activation; run `curl -Iv` and `openssl s_client -servername` to verify.
 
-### Phần C — Kiểm tra lỗi có kiểm soát
+### Part C — Controlled Failure Analysis
 
-Không cần cố ý phá production. Hãy phân tích các tình huống giả định:
+Never intentionally break production. Analyze these hypothetical scenarios:
 
-| Hiện tượng | Bằng chứng cần thu | Kết luận sơ bộ |
+| Symptom | Evidence to collect | Preliminary conclusion |
 |---|---|---|
-| `api.example.com` trả cert cho `www.example.com` | DNS, SNI, SAN, default/additional certificates | Có thể sai SNI mapping hoặc DNS đang đến listener khác |
-| HTTPS 502, backend trực tiếp trả HTTP 200 | Backend protocol, server group, health checks | Kiểm tra ALB đang cấu hình HTTPS backend dù server chỉ hỗ trợ HTTP |
-| TLS 1.0 client không vào được, TLS 1.2 vào được | Kết quả `openssl -tls1_2`, TLS policy | Có thể là policy cố ý loại protocol yếu |
-| HTTPS được, HTTP bị vòng lặp redirect | Host/scheme headers, ALB redirect, app proxy config | Kiểm tra nhiều lớp redirect cùng hoạt động |
-| Certificate CMS còn hạn nhưng client báo expired | Cert ID trên listener, SNI/hostname, cache, endpoint thực | Có thể listener chưa được deploy cert mới |
+| `api.example.com` returns cert for `www.example.com` | DNS, SNI, SAN, default/additional certs | Wrong SNI mapping or DNS hitting a different listener |
+| HTTPS 502 while direct backend returns HTTP 200 | Backend protocol, server group, health checks | Check if ALB uses HTTPS backend while server speaks HTTP only |
+| TLS 1.0 client rejected while TLS 1.2 works | `openssl -tls1_2` output, TLS policy | Policy intentionally disables weak protocol |
+| HTTPS works, HTTP hits redirect loop | Host/scheme headers, ALB redirect, app proxy config | Multiple conflicting redirect layers active |
+| CMS cert is valid yet clients report expired | Listener cert ID, SNI/hostname, cache, live endpoint | Listener has not deployed the new cert yet |
 
-### Phần D — Lập kế hoạch certificate rotation
+### Part D — Planning Certificate Rotation
 
-Soạn change record gồm: certificate cũ/mới (ID, SAN, hạn sử dụng; không chứa private key), account/region/ALB listener, người phê duyệt, mốc triển khai, test `openssl`, metric TLS handshake failure, rollback sang cert cũ còn hiệu lực và thời điểm gỡ cert cũ.
+Draft a change record containing: old/new certificates (ID, SAN, expiry; zero private keys), account/region/ALB listener, approver, deployment window, `openssl` tests, TLS handshake failure metrics, rollback to still-valid old cert, and old cert removal timing.
 
-**Tiêu chí đạt:** người học mô tả được **DNS → ALB → backend**; giải thích vì sao chứng chỉ phải đúng SAN/SNI trước khi định tuyến HTTP; phân biệt client-side HTTPS với backend HTTPS; chứng minh được certificate đang phục vụ đã đổi sau rotation và biết xem metric/log đúng khi handshake lỗi.
+**Pass criteria:** learners can describe **DNS → ALB → backend**; explain why certificates must pass SAN/SNI before HTTP routing; distinguish client-side HTTPS from backend HTTPS; prove the served cert changed after rotation; and inspect the right metrics/logs when handshakes fail.
 
-## 19. Câu hỏi tự đánh giá và ngộ nhận phổ biến
+## 19. Self-Assessment Questions and Common Misconceptions
 
-### Câu hỏi
+### Questions
 
-1. Vì sao CNAME trỏ đúng ALB nhưng browser vẫn báo certificate mismatch?
-2. SNI và HTTP Host khác nhau ở thời điểm nào của quá trình xử lý?
-3. Tại sao ALB HTTPS listener không tự bảo đảm kết nối ALB → ECS được mã hóa?
-4. Khi nào nên dùng ALB HTTPS + HTTPS backend, khi nào dùng NLB TCP passthrough?
-5. NLB TCPSSL offloading gửi dữ liệu gì về TCP server group?
-6. Wildcard `*.example.com` có bao phủ `example.com` và `a.b.example.com` không?
-7. Vì sao **gia hạn subscription** chứng chỉ chưa chắc xử lý được cảnh báo expired của browser?
-8. Vì sao ALB access logs không phải nguồn tốt nhất để đếm mọi TLS handshake failures?
-9. Một request trả 502 khi backend protocol đặt HTTPS nhưng server chỉ nghe HTTP: cần sửa ở lớp nào?
-10. Khi bật mTLS trên listener, tại sao ứng dụng vẫn cần token/authorization riêng?
+1. Why can a browser still report certificate mismatch even when CNAME points to the right ALB?
+2. At which stage of processing do SNI and HTTP Host differ?
+3. Why does an ALB HTTPS listener not automatically encrypt the ALB → ECS connection?
+4. When should you pick ALB HTTPS + HTTPS backends vs. NLB TCP passthrough?
+5. What data format does NLB TCPSSL offloading send to its TCP server group?
+6. Does wildcard `*.example.com` cover `example.com` and `a.b.example.com`?
+7. Why might **renewing a certificate subscription** fail to clear browser expired-cert warnings?
+8. Why are ALB access logs not the best source for counting all TLS handshake failures?
+9. A request returns 502 when backend protocol is HTTPS while the server listens on HTTP: which layer needs fixing?
+10. When mTLS is enabled on a listener, why do applications still need separate tokens/authorization?
 
-### Các ngộ nhận cần tránh
+### Misconceptions to Avoid
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 |---|---|
-| “DNS có HTTPS record thì chứng chỉ tự hợp lệ.” | DNS và xác thực TLS độc lập, phải có SAN/chain/cert đúng listener. |
-| “Có HTTPS ở ALB nghĩa là mã hóa end-to-end.” | Phải kiểm tra backend server group protocol và certificate backend. |
-| “Thêm Host rule là đủ cho multi-domain TLS.” | Chọn certificate xảy ra trong TLS handshake nhờ SNI, trước HTTP Host. |
-| “Private network luôn đủ để gửi dữ liệu nhạy cảm không mã hóa.” | Cần đánh giá phân vùng tin cậy và yêu cầu mã hóa nội bộ. |
-| “NLB TCPSSL là passthrough.” | TCPSSL offloads TLS; TCP listener mới phù hợp truyền TLS gốc tới backend. |
-| “Mọi loại ALB đều hỗ trợ HTTPS backend và mTLS giống nhau.” | Khả năng phụ thuộc edition, listener và phiên bản sản phẩm. |
-| “Renew chứng chỉ nghĩa là đã deploy cert mới.” | Cấp/renew subscription và deploy là các bước khác nhau; phải kiểm tra client. |
-| “Không có access log nghĩa là không có lỗi TLS.” | Handshake failures trước HTTP có thể không được ghi thành access logs. |
-| “Certificate chưa hết hạn thì client chắc sẽ tin.” | Còn hostname, chain, CA trust, thuật toán, revocation và chính sách client. |
-| “Dùng curl -k thành công nghĩa là TLS an toàn.” | `-k` bỏ xác thực chứng chỉ, không chứng minh danh tính endpoint. |
+| "Adding an HTTPS DNS record makes certificates valid automatically." | DNS and TLS validation are independent; listeners need proper SAN/chain/cert. |
+| "HTTPS on ALB equals end-to-end encryption." | Verify backend server group protocol and backend certificates. |
+| "Adding a Host rule handles multi-domain TLS." | Certificate selection occurs during TLS handshake via SNI before HTTP Host. |
+| "Private networks always justify sending sensitive data unencrypted." | Assess trust boundaries and internal encryption requirements. |
+| "NLB TCPSSL is passthrough." | TCPSSL offloads TLS; raw TCP listeners pass original TLS to backends. |
+| "Every ALB tier supports HTTPS backends and mTLS identically." | Support varies by edition, listener, and product version. |
+| "Renewing a cert means the new cert is deployed." | Subscription renewal/issuance and listener deployment are distinct; verify from clients. |
+| "Empty access logs mean zero TLS errors." | Handshake errors before HTTP may generate no access log entries. |
+| "An unexpired cert guarantees client trust." | Hostname, chain, CA trust, algorithm, revocation, and client policies also apply. |
+| "`curl -k` succeeding means TLS is secure." | `-k` disables certificate verification and proves nothing about endpoint identity. |
 
-## 20. Tài liệu Alibaba Cloud chính thức và hướng mở rộng
+## 20. Official Alibaba Cloud Documentation and Next Steps
 
-Các tài liệu dưới đây được dùng để đối chiếu tính năng và quy trình ALB/NLB/CLB, Certificate Management Service theo phiên bản công bố trong năm 2026:
+The documents below serve as references for ALB/NLB/CLB and Certificate Management Service features and workflows published in 2026:
 
-- [ALB — Manage certificates](https://www.alibabacloud.com/help/en/slb/application-load-balancer/manage-certificates): default/additional cert, SNI, mTLS, certificate replacement.
-- [ALB — Create and manage listeners](https://www.alibabacloud.com/help/en/slb/application-load-balancer/create-and-manage-listeners): cấu hình listener, chứng chỉ, TLS policy và forwarding.
-- [ALB — TLS security policies](https://www.alibabacloud.com/help/en/slb/application-load-balancer/tls-security-policies): TLS versions/ciphers và predefined/custom policies.
-- [ALB — Server groups](https://www.alibabacloud.com/help/en/slb/application-load-balancer/create-and-manage-a-server-group): quan hệ listener/backend protocols, health check và giới hạn edition.
-- [ALB — End-to-end HTTPS encryption](https://www.alibabacloud.com/help/en/slb/application-load-balancer/end-to-end-data-transfer-over-https): HTTPS frontend và HTTPS backend.
-- [ALB — Health checks](https://www.alibabacloud.com/help/en/slb/application-load-balancer/alb-health-check): phương thức, mã trả về, Host và health check protocol.
-- [ALB — Access logs](https://www.alibabacloud.com/help/en/slb/application-load-balancer/access-logs): log trên SLS, SSL fields và giới hạn handshake visibility.
-- [NLB — Create a TCPSSL listener](https://www.alibabacloud.com/help/en/slb/network-load-balancer/user-guide/create-a-listener-that-uses-ssl-over-tcp): TLS offloading, certificate và backend TCP.
-- [NLB — Manage certificates](https://www.alibabacloud.com/help/en/slb/network-load-balancer/user-guide/management-certificate): cập nhật chứng chỉ và mTLS.
-- [CLB — Create HTTPS listener](https://www.alibabacloud.com/help/en/slb/classic-load-balancer/user-guide/add-an-https-listener-1): HTTPS/multi-domain/CLB và lựa chọn end-to-end.
-- [Certificate Management Service — SSL certificate renewal and expiration](https://www.alibabacloud.com/help/en/ssl-certificate/ssl-official-certificate-renewal): phân biệt subscription renewal với cấp/triển khai cert mới.
-- [Certificate Management Service — Enable certificate hosting](https://www.alibabacloud.com/help/en/ssl-certificate/enable-certificate-hosting): tự động xin cấp/deploy theo loại certificate.
-- [Certificate Management Service V2.0](https://www.alibabacloud.com/help/en/ssl-certificate/ssl-certificate-management-v2-operation-guide): quy trình xin cấp, xác minh domain, triển khai và hosting.
+- [ALB — Manage certificates](https://www.alibabacloud.com/help/en/slb/application-load-balancer/manage-certificates): default/additional certs, SNI, mTLS, certificate replacement.
+- [ALB — Create and manage listeners](https://www.alibabacloud.com/help/en/slb/application-load-balancer/create-and-manage-listeners): listener setup, certs, TLS policies, and forwarding.
+- [ALB — TLS security policies](https://www.alibabacloud.com/help/en/slb/application-load-balancer/tls-security-policies): TLS versions/ciphers and predefined/custom policies.
+- [ALB — Server groups](https://www.alibabacloud.com/help/en/slb/application-load-balancer/create-and-manage-a-server-group): listener/backend protocol relationship, health checks, edition limits.
+- [ALB — End-to-end HTTPS encryption](https://www.alibabacloud.com/help/en/slb/application-load-balancer/end-to-end-data-transfer-over-https): HTTPS frontend and HTTPS backends.
+- [ALB — Health checks](https://www.alibabacloud.com/help/en/slb/application-load-balancer/alb-health-check): methods, status codes, Host, and health check protocols.
+- [ALB — Access logs](https://www.alibabacloud.com/help/en/slb/application-load-balancer/access-logs): SLS logs, SSL fields, and handshake visibility limits.
+- [NLB — Create a TCPSSL listener](https://www.alibabacloud.com/help/en/slb/network-load-balancer/user-guide/create-a-listener-that-uses-ssl-over-tcp): TLS offloading, certificates, and TCP backends.
+- [NLB — Manage certificates](https://www.alibabacloud.com/help/en/slb/network-load-balancer/user-guide/management-certificate): certificate updates and mTLS.
+- [CLB — Create HTTPS listener](https://www.alibabacloud.com/help/en/slb/classic-load-balancer/user-guide/add-an-https-listener-1): HTTPS/multi-domain/CLB and end-to-end options.
+- [Certificate Management Service — SSL certificate renewal and expiration](https://www.alibabacloud.com/help/en/ssl-certificate/ssl-official-certificate-renewal): subscription renewal vs. issuing/deploying new certs.
+- [Certificate Management Service — Enable certificate hosting](https://www.alibabacloud.com/help/en/ssl-certificate/enable-certificate-hosting): automated issuance/deployment by cert type.
+- [Certificate Management Service V2.0](https://www.alibabacloud.com/help/en/ssl-certificate/ssl-certificate-management-v2-operation-guide): issuance, domain validation, deployment, and hosting workflows.
 
-**Hướng áp dụng:** từ một API nhỏ trên ECS, mô hình TLS này có thể mở rộng tới ALB trước nhiều server group, **ACK với Ingress** và các ứng dụng serverless/dịch vụ backend theo khả năng hỗ trợ của từng sản phẩm. Khi xây dựng môi trường thực tế, hãy xác định ranh giới mã hóa, domain/SAN, certificate owner, chính sách TLS, nguồn traffic, backend protocol, khả năng phục hồi, bảo mật IAM, logging và chi phí. Những tính năng như mTLS, HTTPS backend, custom TLS policy và triển khai tự động có thể khác nhau theo edition/region/tình trạng sản phẩm, nên phải đối chiếu với Console và tài liệu hiện hành trước production.
+**How to apply:** starting from a small ECS API, this TLS model scales to multi-server-group ALBs, **ACK with Ingress**, and serverless/backend services as supported by each product. When building real environments, define encryption boundaries, domains/SANs, certificate owners, TLS policies, traffic sources, backend protocols, resilience, IAM security, logging, and cost. Features such as mTLS, HTTPS backends, custom TLS policies, and auto-deployment vary by edition/region/product state, so always verify against your Console and current documentation before production.

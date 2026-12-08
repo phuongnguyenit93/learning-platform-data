@@ -1,69 +1,69 @@
-# Lựa chọn rolling upgrade hoặc chuyển sang cluster mới
+# Choosing Rolling Upgrade or Migrating to a New Cluster
 
-Khi nâng cấp Elasticsearch, nhóm vận hành thường phải chọn giữa **rolling upgrade** trên cluster hiện tại và **migration sang cluster mới**. Rolling upgrade thay phiên từng node trong cùng cluster, giữ nguyên endpoint và phần lớn topology. Migration sang cluster mới dựng một môi trường độc lập ở phiên bản đích, chuyển dữ liệu và traffic sang đó theo chiến lược blue-green.
+When upgrading Elasticsearch, operations teams typically choose between a **rolling upgrade** on the existing cluster and **migrating to a new cluster**. A rolling upgrade replaces nodes one by one within the same cluster, keeping endpoints and most of the topology unchanged. Migrating to a new cluster provisions an independent environment at the target version and shifts data and traffic over using a blue-green strategy.
 
-Không có lựa chọn tốt nhất cho mọi hệ thống. Rolling upgrade thường giảm chi phí hạ tầng và tránh phải sao chép toàn bộ dữ liệu, nhưng bị ràng buộc bởi đường nâng cấp được hỗ trợ, khả năng tương thích giữa các phiên bản và capacity trong lúc cluster hoạt động ở trạng thái hỗn hợp. Cluster mới cần thêm tài nguyên và quy trình đồng bộ dữ liệu, nhưng cho phép kiểm thử độc lập, đổi topology, thay cấu hình lớn và rollback bằng cách chuyển endpoint về môi trường cũ nếu dữ liệu đã được đồng bộ phù hợp.
+Neither option is universally best for every system. Rolling upgrades generally lower infrastructure costs and avoid copying all data, but they are constrained by supported upgrade paths, cross-version compatibility, and cluster capacity while operating in a mixed-version state. A new cluster requires extra resources and a data synchronization pipeline, yet enables independent testing, topology changes, major configuration overhauls, and rollback by switching endpoints back to the old environment if data is properly synchronized.
 
-## 1. Phân biệt hai chiến lược
+## 1. Comparing the Two Strategies
 
-| Tiêu chí | Rolling upgrade | Migration sang cluster mới |
+| Criterion | Rolling Upgrade | Migration to a New Cluster |
 |---|---|---|
-| Hạ tầng | Nâng cấp node trên cluster hiện tại | Dựng cluster đích riêng |
-| Endpoint ứng dụng | Thường giữ nguyên | Cần chuyển endpoint, service discovery hoặc cấu hình client |
-| Dữ liệu | Giữ tại chỗ, không cần copy toàn bộ | Cần snapshot/restore, reindex, CCR, CDC hoặc ETL |
-| Downtime | Thường tránh downtime toàn cluster nếu đường nâng cấp hỗ trợ | Có thể gần như không downtime nếu đồng bộ và cutover tốt |
-| Capacity | Cần đủ tài nguyên khi một node dừng và shard di chuyển | Cần capacity cho cả cluster cũ và mới trong thời gian chuyển đổi |
-| Thay đổi topology | Hạn chế hơn, thường giữ cluster identity/topology | Có thể đổi node type, shard strategy, tier, network và security design |
-| Kiểm thử phiên bản đích | Khó cô lập hoàn toàn khỏi workload đang chạy | Có thể chạy test độc lập trên cluster mới |
-| Rollback | Không thể đơn giản hạ phiên bản node; thường cần restore hoặc cluster mới | Có thể quay lại cluster cũ nếu vẫn được giữ và dữ liệu mới được đồng bộ |
-| Độ phức tạp chính | Quorum, shard allocation, mixed-version compatibility | Data consistency, dual running, catch-up và cutover |
+| Infrastructure | Upgrade nodes on the existing cluster | Provision a separate target cluster |
+| Application endpoint | Usually remains unchanged | Requires updating endpoints, service discovery, or client config |
+| Data | Kept in place; no full data copy needed | Requires snapshot/restore, reindex, CCR, CDC, or ETL |
+| Downtime | Usually avoids cluster-wide downtime if upgrade path supports it | Can be near-zero downtime with proper sync and cutover |
+| Capacity | Requires headroom while a node stops and shards relocate | Requires capacity for both old and new clusters during transition |
+| Topology changes | More limited; typically preserves cluster identity/topology | Can change node types, shard strategy, tiers, network, and security design |
+| Testing target version | Hard to fully isolate from live workloads | Can run isolated tests on the new cluster |
+| Rollback | Cannot simply downgrade a node; usually requires restore or a new cluster | Can revert to old cluster if retained and new writes are synced |
+| Main complexity | Quorum, shard allocation, mixed-version compatibility | Data consistency, dual running, catch-up, and cutover |
 
-Rolling upgrade phù hợp khi đường nâng cấp được Elasticsearch hỗ trợ, cluster đang khỏe, topology có đủ dư địa và không cần thay đổi lớn về kiến trúc. Chuyển cluster phù hợp khi cần đổi major version trong điều kiện không thể rolling trực tiếp, thay đổi hạ tầng lớn, chuyển vùng/đám mây, tách tenant hoặc muốn kiểm thử môi trường đích độc lập.
+A rolling upgrade fits when Elasticsearch supports the upgrade path, the cluster is healthy, topology has sufficient headroom, and no major architectural changes are needed. Cluster migration fits when crossing major versions without a direct rolling path, changing infrastructure substantially, switching regions/clouds, splitting tenants, or needing isolated target testing.
 
 ```mermaid
 flowchart TD
-    A[Đánh giá phiên bản nguồn và đích] --> B{Có đường rolling upgrade được hỗ trợ?}
-    B -->|Không| C[Chọn cluster mới hoặc bước nâng cấp trung gian]
-    B -->|Có| D{Cluster khỏe và đủ capacity?}
-    D -->|Không| C
-    D -->|Có| E{Có cần đổi topology, security hoặc data layout lớn?}
-    E -->|Có| C
-    E -->|Không| F[Rolling upgrade]
-    C --> G[Dựng cluster đích]
-    G --> H[Chuyển dữ liệu và đồng bộ thay đổi]
-    H --> I[Validation và cutover]
-    F --> J[Kiểm tra từng node và cluster health]
-    I --> K[Quan sát và giữ kế hoạch rollback]
+    A[Assess source and target versions] --> B{Supported rolling upgrade path?}
+    B -->|No| C[Choose new cluster or intermediate upgrade step]
+    B -->|Yes| D{Cluster healthy and enough capacity?}
+    D -->|No| C
+    D -->|Yes| E{Major topology, security, or data layout changes?}
+    E -->|Yes| C
+    E -->|No| F[Rolling upgrade]
+    C --> G[Provision target cluster]
+    G --> H[Migrate data and sync changes]
+    H --> I[Validation and cutover]
+    F --> J[Verify each node and cluster health]
+    I --> K[Monitor and keep rollback plan]
     J --> K
 ```
 
-## 2. Bắt đầu từ compatibility matrix và upgrade path
+## 2. Starting from the Compatibility Matrix and Upgrade Path
 
-Trước khi chọn phương án, xác định chính xác:
+Before choosing an approach, determine accurately:
 
-- Phiên bản Elasticsearch hiện tại trên từng node.
-- Phiên bản đích và các phiên bản trung gian bắt buộc.
-- Loại nâng cấp: patch, minor hay major.
-- Phiên bản Kibana, Java runtime, Java API Client, Logstash, Beats, ingest plugin và plugin bên thứ ba.
-- Các tính năng đã deprecated hoặc removed trong phiên bản đích.
-- Snapshot version và khả năng restore sang phiên bản đích.
-- Điều kiện mixed-version cluster trong giai đoạn rolling.
+- Current Elasticsearch version on every node.
+- Target version and any mandatory intermediate versions.
+- Upgrade type: patch, minor, or major.
+- Versions of Kibana, Java runtime, Java API Client, Logstash, Beats, ingest plugins, and third-party plugins.
+- Features deprecated or removed in the target version.
+- Snapshot version and restore compatibility with the target version.
+- Mixed-version cluster requirements during rolling upgrade.
 
-Đường nâng cấp phụ thuộc phiên bản cụ thể. Không suy luận rằng có thể nhảy trực tiếp từ bất kỳ phiên bản cũ nào sang bản mới nhất. Với major upgrade, có thể phải nâng cấp qua minor cuối của major hiện tại hoặc qua một major trung gian theo ma trận hỗ trợ. Kiểm tra tài liệu upgrade của đúng phiên bản nguồn/đích trước khi lập runbook.
+Upgrade paths are version-specific. Do not assume you can jump straight from any older version to the latest release. For major upgrades, you may have to upgrade through the final minor release of the current major or through an intermediate major according to the support matrix. Check the upgrade documentation for the exact source/target pair before writing the runbook.
 
-Các nguyên tắc cần giữ:
+Rules to uphold:
 
-1. Không hạ cấp node hoặc cluster bằng cách cài lại phiên bản cũ trên data path đã được phiên bản mới ghi dữ liệu.
-2. Không để cluster chạy mixed version lâu hơn cửa sổ nâng cấp được hỗ trợ.
-3. Không nâng cấp plugin nếu plugin chưa có bản tương thích với Elasticsearch đích.
-4. Không giả định REST API, mapping behavior, query semantics hoặc default setting giữ nguyên qua major version.
-5. Không dùng snapshot của phiên bản mới để restore vào phiên bản cũ hơn.
+1. Never downgrade a node or cluster by reinstalling an older version onto a data path written by a newer version.
+2. Never leave a cluster in a mixed-version state longer than the supported upgrade window.
+3. Never upgrade plugins without a compatible build for the target Elasticsearch version.
+4. Never assume REST APIs, mapping behavior, query semantics, or default settings stay identical across major versions.
+5. Never use a snapshot from a newer version to restore into an older version.
 
-Nếu upgrade path yêu cầu một bước trung gian, hãy coi mỗi bước là một release riêng: backup, kiểm tra, nâng cấp, validation rồi mới tiến tiếp.
+If the upgrade path requires an intermediate step, treat each step as a separate release: backup, verify, upgrade, validate, then proceed.
 
-## 3. Đánh giá cluster trước khi nâng cấp
+## 3. Evaluating the Cluster Before Upgrading
 
-Một rolling upgrade chỉ an toàn khi cluster có đủ khả năng chịu việc từng node rời khỏi cluster. Trước khi bắt đầu, kiểm tra cluster health, node roles, shard allocation và tài nguyên.
+A rolling upgrade is safe only if the cluster can tolerate each node leaving the cluster in turn. Before starting, inspect cluster health, node roles, shard allocation, and resources.
 
 ```http
 GET _cluster/health
@@ -73,26 +73,26 @@ GET _cat/allocation?v
 GET _cluster/settings?include_defaults=true
 ```
 
-Các điều kiện thường cần đạt:
+Typical prerequisites to meet:
 
-- Cluster ở trạng thái green trước khi nâng cấp, trừ khi runbook có ngoại lệ được đánh giá rõ.
-- Không có primary shard unassigned hoặc shard failure chưa được xử lý.
-- Disk còn đủ dung lượng cho relocation, merge và recovery.
-- Không có node đang restart, rolling operation khác hoặc shard relocation bất thường.
-- Master-eligible nodes đủ quorum khi một node dừng.
-- Data node còn lại đủ CPU, heap, disk và network để nhận tải trong lúc một node offline.
-- Replica và allocation awareness được cấu hình phù hợp với topology.
-- Snapshot gần nhất đã hoàn tất và có thể truy cập từ repository.
+- Cluster is `green` before upgrading, unless the runbook explicitly documents an approved exception.
+- No unassigned primary shards or unresolved shard failures.
+- Enough free disk space for relocation, merges, and recovery.
+- No nodes currently restarting, other rolling operations, or abnormal shard relocations.
+- Master-eligible nodes maintain quorum when one node stops.
+- Remaining data nodes have enough CPU, heap, disk, and network capacity to absorb load while one node is offline.
+- Replicas and allocation awareness are configured appropriately for the topology.
+- Latest snapshot is complete and accessible from the repository.
 
-Cluster yellow kéo dài không nên được coi là trạng thái bình thường để bắt đầu upgrade. Nếu replica chưa được gán vì thiếu node hoặc allocation filter, cần hiểu nguyên nhân và giải quyết trước.
+A persistently `yellow` cluster should not be treated as normal for starting an upgrade. If replicas are unassigned due to missing nodes or allocation filters, investigate and resolve the cause first.
 
-## 4. Chuẩn bị chung cho cả hai phương án
+## 4. Shared Preparation for Both Approaches
 
-Một đợt nâng cấp nên có kế hoạch ứng dụng, dữ liệu, bảo mật và vận hành cùng lúc.
+An upgrade should coordinate application, data, security, and operational plans together.
 
-### Backup và khả năng khôi phục
+### Backups and Recoverability
 
-Tạo snapshot bằng repository đã kiểm thử. Kiểm tra snapshot hoàn tất, index được đưa vào snapshot, feature state cần thiết được chọn và quy trình restore đã được thử ở môi trường tương đương.
+Create a snapshot using a tested repository. Verify the snapshot completed, target indices are included, necessary feature states are selected, and the restore procedure has been tested in an equivalent environment.
 
 ```http
 PUT _snapshot/production-repo/pre-upgrade-2026-11-29?wait_for_completion=true
@@ -102,63 +102,63 @@ PUT _snapshot/production-repo/pre-upgrade-2026-11-29?wait_for_completion=true
 }
 ```
 
-Ví dụ trên chỉ minh họa cách tạo snapshot; pattern index, global state và feature states cần được chọn theo chính sách. Không tự động đưa mọi system index hoặc global state vào một lần restore trên cluster đang có dữ liệu mà chưa hiểu tác động.
+The example above only illustrates creating a snapshot; index patterns, global state, and feature states must be selected per policy. Do not blindly restore all system indices or global state onto an active cluster with existing data without understanding the impact.
 
-Kiểm tra snapshot:
+Inspect the snapshot:
 
 ```http
 GET _snapshot/production-repo/pre-upgrade-2026-11-29
 GET _snapshot/production-repo/_all
 ```
 
-Snapshot không phải rollback tức thời. Restore có thể cần thời gian đáng kể và một số cấu hình cluster không nằm trong index snapshot. Nếu yêu cầu RTO ngắn, cần thử restore trước hoặc chuẩn bị cluster standby.
+Snapshots are not instant rollback. Restoring can take significant time, and some cluster configurations are not stored in index snapshots. If RTO is tight, rehearse restore ahead of time or prepare a standby cluster.
 
-### Deprecation và breaking changes
+### Deprecations and Breaking Changes
 
-Trước major upgrade:
+Before a major upgrade:
 
-- Bật và thu thập deprecation logs trong thời gian đủ dài để bao phủ workload thực tế.
-- Chạy Upgrade Assistant nếu phiên bản Kibana/Elasticsearch cung cấp.
-- Kiểm tra deprecated settings, APIs, query types, mapping types và scripting behavior.
-- Kiểm tra index compatibility và các index cần reindex.
-- Chạy truy vấn representative trên môi trường thử nghiệm phiên bản đích.
+- Enable and collect deprecation logs long enough to cover realistic workloads.
+- Run Upgrade Assistant if provided by your Kibana/Elasticsearch version.
+- Check deprecated settings, APIs, query types, mapping types, and scripting behavior.
+- Check index compatibility and indices requiring reindexing.
+- Run representative queries on a test environment running the target version.
 
-Không chỉ kiểm tra startup thành công. Ứng dụng có thể khởi động nhưng truy vấn, ingest pipeline, security role hoặc dashboard vẫn bị thay đổi hành vi.
+Do not verify only that startup succeeds. Applications may start while queries, ingest pipelines, security roles, or dashboards exhibit altered behavior.
 
-### Plugin và client
+### Plugins and Clients
 
-Lập danh sách plugin theo từng node role và xác nhận phiên bản tương thích. Plugin thường phải được cài đúng phiên bản Elasticsearch trên node; node có plugin thiếu hoặc sai version có thể không khởi động.
+List plugins by node role and confirm compatible versions. Plugins typically must match the Elasticsearch version on each node; a node with a missing or mismatched plugin version may fail to start.
 
-Kiểm tra client:
+Check clients:
 
-- Java API Client và low-level REST client.
-- Spring Data Elasticsearch và Spring Boot BOM.
-- Logstash output/input plugin, Beats/Agent và connector.
-- Proxy, load balancer, TLS trust store, certificate và API key.
-- Công cụ backup, monitoring, alerting và deployment automation.
+- Java API Client and low-level REST client.
+- Spring Data Elasticsearch and Spring Boot BOM.
+- Logstash output/input plugins, Beats/Agent, and connectors.
+- Proxies, load balancers, TLS truststores, certificates, and API keys.
+- Backup, monitoring, alerting, and deployment automation tools.
 
-Kiểm thử client với phiên bản đích trước khi nâng cấp production. Đọc release notes để phát hiện API bị đổi, request parameter bị bỏ hoặc default behavior khác.
+Test clients against the target version before upgrading production. Read release notes to catch renamed APIs, removed request parameters, or changed default behaviors.
 
-## 5. Rolling upgrade: cách hoạt động và điều kiện
+## 5. Rolling Upgrade: How It Works and Prerequisites
 
-Rolling upgrade thay thế từng node trong cluster bằng phiên bản mới trong khi các node còn lại tiếp tục phục vụ. Trong giai đoạn chuyển tiếp, cluster có thể chứa node phiên bản cũ và mới nếu cặp phiên bản đó được hỗ trợ.
+A rolling upgrade replaces each node in the cluster with the new version while remaining nodes continue serving traffic. During the transition, the cluster can contain both old and new node versions if that version pair is supported.
 
-Các điều kiện quan trọng:
+Key conditions:
 
-- Upgrade path cho phép rolling upgrade trực tiếp giữa hai phiên bản.
-- Cluster health và shard allocation đủ ổn định.
-- Không dừng đồng thời nhiều node đến mức mất master quorum hoặc mất bản sao dữ liệu.
-- Các node còn lại có đủ capacity để phục vụ request và phục hồi shard.
-- Mọi node có plugin tương thích trước khi khởi động lại.
-- Node đã nâng cấp có thể tham gia cluster và giao tiếp với node phiên bản còn lại trong thời gian mixed-version.
+- The upgrade path allows direct rolling upgrade between the two versions.
+- Cluster health and shard allocation are sufficiently stable.
+- Multiple nodes are never stopped simultaneously to the extent of losing master quorum or data copies.
+- Remaining nodes have sufficient capacity to serve requests and recover shards.
+- Every node has compatible plugins before restarting.
+- Upgraded nodes can join the cluster and communicate with remaining-version nodes during the mixed-version phase.
 
-Rolling upgrade không có nghĩa là không có ảnh hưởng. Khi một node dừng, shard có thể tạm thời unassigned, replica có thể được phục hồi, request có thể tăng latency và capacity giảm. Cần thực hiện theo một node mỗi lần và chờ cluster ổn định trước khi tiếp tục.
+Rolling upgrade does not mean zero impact. When a node stops, shards may become temporarily unassigned, replicas may recover, request latencies may increase, and capacity drops. Perform one node at a time and wait for cluster stabilization before continuing.
 
-## 6. Runbook rolling upgrade
+## 6. Rolling Upgrade Runbook
 
-### Bước 1: Ghi nhận trạng thái ban đầu
+### Step 1: Record Initial State
 
-Lưu cluster health, node list, shard allocation, cluster settings, plugin list và snapshot ID. Ghi lại các chỉ số baseline như search/indexing latency, throughput, rejected request và JVM heap.
+Save cluster health, node list, shard allocation, cluster settings, plugin list, and snapshot ID. Record baseline metrics such as search/indexing latency, throughput, rejected requests, and JVM heap.
 
 ```http
 GET _cluster/health
@@ -168,9 +168,9 @@ GET _nodes/plugins
 GET _cluster/settings?include_defaults=true
 ```
 
-### Bước 2: Giảm rủi ro shard relocation khi dừng node
+### Step 2: Reduce Unnecessary Shard Relocation While Stopping a Node
 
-Trong một số runbook rolling upgrade, có thể tạm đặt allocation về `primaries` để tránh Elasticsearch di chuyển replica không cần thiết trong lúc node dừng:
+In some rolling upgrade runbooks, allocation is temporarily set to `primaries` to prevent Elasticsearch from needlessly relocating replicas while a node is down:
 
 ```http
 PUT _cluster/settings
@@ -181,22 +181,22 @@ PUT _cluster/settings
 }
 ```
 
-Đây là cấu hình tạm thời. Nó không thay thế việc bảo đảm primary shard còn bản sao an toàn và không được để quên sau upgrade. Thực hiện đúng quy trình của phiên bản đích và topology; một số môi trường có thể cần giữ allocation mặc định hoặc điều chỉnh riêng.
+This is a temporary setting. It does not replace ensuring primary shards have safe copies, and it must not be left enabled after the upgrade. Follow the exact procedure for your target version and topology; some environments may keep default allocation or adjust settings specifically.
 
-### Bước 3: Dừng và nâng cấp một node
+### Step 3: Stop and Upgrade One Node
 
-Với node được chọn:
+For the selected node:
 
-1. Thực hiện graceful shutdown theo cơ chế service manager/container orchestrator.
-2. Xác nhận node đã rời cluster.
-3. Cài phiên bản Elasticsearch đích và plugin tương ứng theo đúng quy trình của nền tảng.
-4. Giữ data path và cấu hình node theo hướng dẫn upgrade; không xóa data directory.
-5. Khởi động node.
-6. Kiểm tra log startup, plugin load, TLS, discovery và node join.
+1. Perform a graceful shutdown via your service manager or container orchestrator.
+2. Confirm the node has left the cluster.
+3. Install the target Elasticsearch version and matching plugins according to your platform's procedure.
+4. Keep the data path and node configuration per upgrade instructions; do not delete the data directory.
+5. Start the node.
+6. Check startup logs, plugin loading, TLS, discovery, and cluster join.
 
-Thứ tự nâng cấp theo node role phải theo tài liệu phiên bản đang dùng. Dù thứ tự nào, tuyệt đối không dừng số master-eligible nodes vượt khả năng duy trì quorum và không dừng nhiều data nodes cùng lúc nếu làm mất shard availability.
+Node upgrade order by role must follow the documentation for the version in use. Regardless of order, never stop more master-eligible nodes than quorum permits, and never stop multiple data nodes simultaneously if it causes shard unavailability.
 
-### Bước 4: Chờ node tham gia và shard ổn định
+### Step 4: Wait for the Node to Join and Shards to Stabilize
 
 ```http
 GET _cat/nodes?v
@@ -204,11 +204,11 @@ GET _cluster/health?wait_for_status=green&timeout=10m
 GET _cat/shards?v
 ```
 
-Xác nhận node chạy đúng version, các shard cần thiết đã active, không có allocation failure mới và request latency trở về mức chấp nhận được. Nếu cluster không phục hồi, dừng rollout và điều tra; không tiếp tục nâng cấp node kế tiếp.
+Confirm the node runs the target version, required shards are active, no new allocation failures occurred, and request latency returns to acceptable levels. If the cluster does not recover, halt the rollout and investigate; do not move on to the next node.
 
-### Bước 5: Khôi phục allocation
+### Step 5: Re-enable Allocation
 
-Sau khi node trở lại và đã kiểm tra trạng thái, khôi phục allocation nếu đã tạm tắt:
+Once the node is back and verified, restore allocation if temporarily disabled:
 
 ```http
 PUT _cluster/settings
@@ -219,21 +219,21 @@ PUT _cluster/settings
 }
 ```
 
-Chờ relocation/recovery hoàn tất và cluster trở về trạng thái mục tiêu trước khi chuyển sang node tiếp theo. Nếu trước đó setting có giá trị persistent khác `all`, hãy khôi phục đúng giá trị cũ thay vì ghi đè tùy tiện.
+Wait for relocations/recoveries to finish and the cluster to return to its target state before moving to the next node. If this persistent setting previously held a value other than `all`, restore that original value rather than overwriting arbitrarily.
 
-### Bước 6: Lặp lại cho các node còn lại
+### Step 6: Repeat for Remaining Nodes
 
-Tiếp tục từng node, tuân thủ thứ tự role được hỗ trợ. Sau mỗi node:
+Proceed one node at a time, following the supported role order. After each node:
 
-- Xác nhận phiên bản và node role.
-- Kiểm tra master stability và cluster health.
-- Kiểm tra shard allocation/recovery.
-- Theo dõi error rate, latency và thread pool rejection.
-- Dừng rollout nếu có dấu hiệu cluster suy giảm.
+- Confirm version and node roles.
+- Check master stability and cluster health.
+- Check shard allocation/recovery.
+- Monitor error rates, latency, and thread pool rejections.
+- Halt the rollout if signs of cluster degradation appear.
 
-### Bước 7: Kiểm tra sau rolling upgrade
+### Step 7: Post-Rolling-Upgrade Verification
 
-Khi mọi node đã chạy phiên bản đích:
+Once all nodes run the target version:
 
 ```http
 GET _cat/nodes?v&h=name,version,node.role,master
@@ -242,25 +242,25 @@ GET _cat/shards?v
 GET _nodes/plugins
 ```
 
-Chạy smoke test search/index/bulk, kiểm tra ingest pipeline, security authentication/authorization, snapshot job, monitoring và ứng dụng. Xác nhận không còn node phiên bản cũ, plugin version đồng bộ và cluster đã trở lại capacity mong muốn.
+Run search/index/bulk smoke tests, and check ingest pipelines, security authentication/authorization, snapshot jobs, monitoring, and applications. Confirm no old-version nodes remain, plugin versions are synchronized, and the cluster has returned to expected capacity.
 
-## 7. Khi nào rolling upgrade không phù hợp?
+## 7. When Is a Rolling Upgrade Unsuitable?
 
-Chọn cluster mới nếu có một hoặc nhiều điều kiện:
+Choose a new cluster if one or more conditions apply:
 
-- Upgrade path không hỗ trợ rolling trực tiếp.
-- Cần thay đổi lớn về shard count, node role, data tier, storage hoặc network topology.
-- Muốn chuyển sang phần cứng, cloud provider, region hoặc security boundary khác.
-- Cluster hiện tại không đủ capacity để mất node trong lúc nâng cấp.
-- Cần kiểm thử tải và query trên phiên bản mới mà không ảnh hưởng production.
-- Cần thay đổi mapping/analyzer diện rộng và muốn reindex có kiểm soát.
-- Muốn có môi trường cũ để rollback trong thời gian quan sát.
+- The upgrade path does not support a direct rolling upgrade.
+- Major changes are needed to shard counts, node roles, data tiers, storage, or network topology.
+- Moving to different hardware, cloud providers, regions, or security boundaries.
+- The existing cluster lacks capacity to lose a node during upgrade.
+- Load and query testing on the new version is needed without affecting production.
+- Broad mapping/analyzer changes require controlled reindexing.
+- You want the old environment available for rollback during an observation window.
 
-Cluster mới đòi hỏi quản lý hai môi trường đồng thời. Cần chuẩn bị DNS, TLS certificate, API key, firewall, remote cluster connectivity, snapshot repository, index template, ILM, ingest pipeline và client configuration trước khi chuyển dữ liệu.
+A new cluster requires managing two environments concurrently. Prepare DNS, TLS certificates, API keys, firewalls, remote cluster connectivity, snapshot repositories, index templates, ILM, ingest pipelines, and client configurations before transferring data.
 
-## 8. Migration sang cluster mới: mô hình blue-green
+## 8. Migrating to a New Cluster: Blue-Green Model
 
-Blue-green migration duy trì cluster cũ (blue) và cluster mới (green) trong cùng một khoảng thời gian. Dữ liệu được chuyển sang green, các thay đổi mới tiếp tục được đồng bộ, rồi ứng dụng chuyển traffic sang green.
+A blue-green migration maintains both the old cluster (blue) and the new cluster (green) over an overlap period. Data is migrated to green, ongoing changes stay synchronized, and applications switch traffic over to green.
 
 ```mermaid
 flowchart TD
@@ -274,25 +274,25 @@ flowchart TD
     BLUE -.->|retained for rollback window| ROLLBACK[Rollback target]
 ```
 
-Alias chỉ tồn tại trong phạm vi một cluster. Alias `products-read` trên blue không tự chuyển sang green. Khi chuyển cluster, ứng dụng phải đổi endpoint hoặc service discovery/load balancer; trong green cluster vẫn cần tạo alias riêng với cùng tên logic nếu ứng dụng sử dụng alias.
+Aliases exist only within the scope of a single cluster. An alias `products-read` on blue does not automatically redirect traffic to green. When switching clusters, applications must update endpoints or service discovery/load balancers; inside the green cluster, you still need to create local aliases with the same logical names if applications rely on aliases.
 
-## 9. Chọn phương thức chuyển dữ liệu
+## 9. Choosing a Data Migration Method
 
-| Phương thức | Phù hợp khi | Điểm cần lưu ý |
+| Method | Best When | Key Considerations |
 |---|---|---|
-| Snapshot/restore | Muốn chuyển index nhanh và phiên bản snapshot tương thích với cluster đích | Kiểm tra version compatibility, feature states, global state và restore conflict |
-| Remote reindex | Cần chuyển document giữa hai cluster và có thể biến đổi dữ liệu | Tạo mapping/settings đích trước; cần catch-up thay đổi mới |
-| Cross-cluster replication (CCR) | Cần follower gần realtime trong khi blue vẫn tiếp tục ghi | Cần license/feature support và version compatibility; phải xử lý follow/unfollow và cutover |
-| CDC/outbox + bulk writer | Cần kiểm soát event, transform và consistency | Cần durable log, ordering, checkpoint, retry và tombstone |
-| Logstash/ETL | Cần pipeline chuyển đổi, enrich hoặc đọc nhiều nguồn | Theo dõi throughput, DLQ và tính lặp an toàn |
+| Snapshot/restore | Fast index transfer needed and snapshot version is compatible with target cluster | Check version compatibility, feature states, global state, and restore conflicts |
+| Remote reindex | Transferring documents between clusters with optional data transformation | Create target mappings/settings beforehand; requires catch-up for new writes |
+| Cross-cluster replication (CCR) | Near-realtime follower needed while blue keeps accepting writes | Requires license/feature support and version compatibility; handle follow/unfollow and cutover |
+| CDC/outbox + bulk writer | Tight control over events, transforms, and consistency needed | Needs durable log, ordering, checkpoints, retries, and tombstones |
+| Logstash/ETL | Pipeline transforms, enrichment, or multi-source ingestion needed | Monitor throughput, DLQ, and idempotency |
 
-Có thể kết hợp snapshot để nạp dữ liệu ban đầu với CDC/CCR để đồng bộ thay đổi sau snapshot. Phương án nên được chọn theo RPO/RTO, dung lượng, tốc độ ghi, khả năng tương thích phiên bản và yêu cầu biến đổi dữ liệu.
+You can combine snapshots for initial bulk loading with CDC/CCR to sync changes after the snapshot. Choose based on RPO/RTO, data volume, write rate, version compatibility, and transformation needs.
 
-### Snapshot và restore
+### Snapshot and Restore
 
-Snapshot là cách hiệu quả để chuyển dữ liệu khi phiên bản nguồn/đích và snapshot format tương thích. Restore không phải công cụ downgrade. Thông thường snapshot được tạo ở phiên bản mới không thể restore về phiên bản cũ; kiểm tra ma trận snapshot compatibility của đúng phiên bản trước khi dùng.
+Snapshots are efficient for moving data when source/target versions and snapshot formats are compatible. Restore is not a downgrade tool. Typically, a snapshot created on a newer version cannot be restored to an older version; check the snapshot compatibility matrix for your exact versions before using it.
 
-Ví dụ restore một index đã chọn:
+Example restoring selected indices:
 
 ```http
 POST _snapshot/migration-repo/pre-migration-2026-11-29/_restore
@@ -304,20 +304,20 @@ POST _snapshot/migration-repo/pre-migration-2026-11-29/_restore
 }
 ```
 
-Restore có thể xung đột nếu index cùng tên đã tồn tại hoặc index đang mở. Tạo đích sạch hoặc đổi tên phù hợp. `include_global_state: false` giúp tránh ghi đè global configuration trên cluster đã được cấu hình độc lập; feature state cần thiết phải được xem xét riêng theo phiên bản và ứng dụng.
+Restore can conflict if an index with the same name already exists or is open. Prepare a clean target or rename accordingly. `include_global_state: false` avoids overwriting global configuration on an independently configured cluster; necessary feature states must be handled explicitly per version and application.
 
-Không giả định snapshot tự chuyển mọi cluster setting, user/role, API key, plugin, keystore, TLS certificate, remote cluster setting hoặc deployment configuration. Chuẩn bị lại các thành phần này theo quy trình bảo mật của cluster mới.
+Do not assume snapshots automatically transfer all cluster settings, users/roles, API keys, plugins, keystores, TLS certificates, remote cluster settings, or deployment configs. Re-provision these via the new cluster's security procedures.
 
-### Remote reindex
+### Remote Reindex
 
-Remote reindex cho phép cluster đích đọc document từ cluster nguồn. Tạo index đích và mapping trước, sau đó gọi `_reindex` trên cluster đích:
+Remote reindex lets the target cluster pull documents from the source cluster. Create target indices and mappings first, then invoke `_reindex` on the target cluster:
 
 ```http
 POST _reindex?wait_for_completion=false
 {
   "source": {
     "remote": {
-      "host": "https://blue-es.example.internal:9200",
+      "host": "https://blue-es.example:9200",
       "username": "migration-reader",
       "password": "${MIGRATION_SECRET}"
     },
@@ -330,80 +330,80 @@ POST _reindex?wait_for_completion=false
 }
 ```
 
-Placeholder credential chỉ minh họa; không ghi secret vào file, shell history hoặc tài liệu. Dùng secret injection và TLS CA verification. Cấu hình remote reindex allowlist và các giới hạn network theo phiên bản Elasticsearch đang dùng.
+Credential placeholders are illustrative only; never store secrets in files, shell history, or documentation. Use secret injection and TLS CA verification. Configure remote reindex allowlists and network limits according to your running Elasticsearch version.
 
-Remote reindex chỉ chuyển document theo query; nó không tự chuyển settings, mapping, template, ILM, alias hoặc mọi thay đổi phát sinh sau khi source scan bắt đầu. Sau backfill cần CDC/outbox, CCR hoặc một lần catch-up để đảm bảo destination không bị stale.
+Remote reindex only copies documents matching a query; it does not automatically copy settings, mappings, templates, ILM, aliases, or changes occurring after the source scan begins. After backfill, use CDC/outbox, CCR, or a catch-up pass so the destination does not go stale.
 
-### Cross-cluster replication
+### Cross-Cluster Replication
 
-CCR duy trì follower index trên cluster đích bằng cách theo dõi leader index ở cluster nguồn. Nó phù hợp khi cần đồng bộ gần realtime trong khi cluster cũ vẫn phục vụ ghi.
+CCR maintains follower indices on the target cluster by following leader indices on the source cluster. It fits when near-realtime sync is required while the old cluster still serves writes.
 
-Trước khi chọn CCR:
+Before choosing CCR:
 
-- Kiểm tra license và feature availability ở phiên bản triển khai.
-- Kiểm tra version compatibility giữa leader/follower theo tài liệu.
-- Cấu hình remote cluster connection, TLS và quyền replication tối thiểu.
-- Kiểm tra follower lag, shard count và capacity.
-- Xác định trình tự pause/unfollow/promote hoặc chuyển follower thành index ghi theo API được hỗ trợ.
+- Check license and feature availability in deployed versions.
+- Check leader/follower version compatibility in the documentation.
+- Configure remote cluster connections, TLS, and least-privilege replication roles.
+- Monitor follower lag, shard counts, and capacity.
+- Define the pause/unfollow/promote or writable-index transition sequence using supported APIs.
 
-CCR sao chép index data theo cơ chế replication; nó không tự thay thế việc triển khai cluster settings, templates, ILM, security configuration, ingest pipeline hoặc client endpoint. Sau cutover, cần có kế hoạch cho write ownership để tránh hai cluster cùng nhận write không có đồng bộ.
+CCR replicates index data; it does not replace deploying cluster settings, templates, ILM, security configuration, ingest pipelines, or client endpoints. After cutover, establish clear write ownership so two clusters do not accept unsynchronized writes.
 
-### CDC hoặc outbox
+### CDC or Outbox
 
-CDC/outbox phù hợp khi cần transform dữ liệu, đồng bộ cả delete hoặc kiểm soát event rõ ràng. Cần một watermark nhất quán, durable event log, document ID ổn định, source version, checkpoint và xử lý duplicate. Nếu backfill và CDC chạy song song, dùng buffer/replay hoặc version guard đã kiểm thử để bản snapshot cũ không ghi đè event mới.
+CDC/outbox fits when data transformations, delete propagation, or explicit event control are required. It requires a consistent watermark, durable event log, stable document IDs, source versions, checkpoints, and duplicate handling. If backfill and CDC run concurrently, use buffering/replay or tested version guards so older snapshots do not overwrite newer events.
 
-## 10. Những thành phần cần chuyển ngoài document
+## 10. Components to Migrate Beyond Documents
 
-Một cluster mới có thể chứa dữ liệu đúng nhưng ứng dụng vẫn lỗi nếu thiếu cấu hình vận hành. Hãy lập inventory riêng:
+A new cluster can hold accurate documents while applications still fail due to missing operational configuration. Maintain a dedicated inventory:
 
-| Nhóm | Ví dụ | Cách xử lý |
+| Category | Examples | How to Handle |
 |---|---|---|
-| Index configuration | Mapping, settings, aliases, templates, component templates | Triển khai từ schema artifact/migration |
-| Lifecycle | ILM policy, data stream, rollover alias | Tạo và kiểm thử trước khi ingest |
-| Ingest | Ingest pipeline, enrich policy, synonym set | Export/triển khai lại và kiểm tra processor dependency |
-| Security | Users, roles, role mappings, API keys, service tokens | Tạo lại qua quy trình bảo mật; không copy secret tùy tiện |
-| TLS/network | CA, node certificate, HTTP certificate, firewall, DNS | Cấp certificate cho endpoint mới và kiểm tra SAN/trust chain |
-| Cluster settings | Allocation, remote cluster, monitoring, license | So sánh và áp dụng setting tương thích với topology mới |
-| Kibana | Saved objects, spaces, data views, dashboards, alert rules | Dùng feature state hoặc export/import phù hợp phiên bản |
-| Client/application | Endpoint, credentials, retry, timeout, connection pool | Cập nhật config và kiểm thử trước cutover |
-| Observability | Dashboards, alerting, exporters, snapshot monitoring | Kết nối cluster mới vào monitoring trước production |
+| Index configuration | Mappings, settings, aliases, templates, component templates | Deploy from schema artifacts/migrations |
+| Lifecycle | ILM policies, data streams, rollover aliases | Create and test before ingest |
+| Ingest | Ingest pipelines, enrich policies, synonym sets | Export/redeploy and verify processor dependencies |
+| Security | Users, roles, role mappings, API keys, service tokens | Recreate via security procedures; do not copy secrets arbitrarily |
+| TLS/network | CA, node certificates, HTTP certificates, firewalls, DNS | Issue certificates for new endpoints and verify SAN/trust chains |
+| Cluster settings | Allocation, remote cluster, monitoring, license | Compare and apply settings compatible with the new topology |
+| Kibana | Saved objects, spaces, data views, dashboards, alert rules | Use feature states or version-appropriate export/import |
+| Client/application | Endpoints, credentials, retries, timeouts, connection pools | Update configs and test before cutover |
+| Observability | Dashboards, alerting, exporters, snapshot monitoring | Hook the new cluster into monitoring before production |
 
-Không copy nguyên file cấu hình cũ sang cluster mới mà không review. Cluster mới có thể dùng node role, path, discovery, security và setting khác; một số setting không còn tồn tại hoặc đã đổi ý nghĩa.
+Do not copy old configuration files directly to the new cluster without review. The new cluster may use different node roles, paths, discovery, security, and settings; some settings may no longer exist or may have changed semantics.
 
-## 11. Thiết kế cutover và consistency
+## 11. Designing Cutover and Consistency
 
-Trước cutover, phải xác định cluster nào là write authority. Không để hai cluster nhận write độc lập nếu không có cơ chế đồng bộ hai chiều và conflict resolution đã được thiết kế.
+Before cutover, define which cluster holds write authority. Never let two clusters accept independent writes without a deliberately designed bidirectional sync and conflict resolution mechanism.
 
-Một quy trình cutover thường gồm:
+A typical cutover sequence includes:
 
-1. Hoàn thành initial snapshot/reindex/CCR vào green.
-2. Bắt đầu đồng bộ các thay đổi phát sinh từ blue hoặc source of truth.
-3. Chạy validation document count, key sampling, mapping, query và security.
-4. Đo lag và xử lý hết lỗi/DLQ.
-5. Tạo cutover watermark T1; nếu cần consistency nghiêm ngặt, tạm dừng write ngắn hạn và chờ consumer áp dụng đến T1.
-6. Cập nhật endpoint của ứng dụng, secret/config và service discovery sang green.
-7. Chạy smoke test đọc/ghi và theo dõi error rate/latency.
-8. Chỉ chuyển write authority sau khi xác nhận mọi writer dùng endpoint mới.
-9. Giữ blue ở chế độ read-only hoặc không nhận write trong rollback window.
+1. Complete initial snapshot/reindex/CCR into green.
+2. Begin syncing incremental changes from blue or the source of truth.
+3. Run validation on document counts, key sampling, mappings, queries, and security.
+4. Measure lag and drain all errors/DLQ items.
+5. Establish cutover watermark `T1`; if strict consistency is required, briefly pause writes and wait for consumers to apply up to `T1`.
+6. Switch application endpoints, secrets/configs, and service discovery to green.
+7. Run read/write smoke tests and monitor error rates/latency.
+8. Transfer full write authority only after confirming all writers target the new endpoint.
+9. Keep blue read-only or write-disabled during the rollback window.
 
-Nếu database ngoài Elasticsearch vẫn là source of truth, cách cutover thường là đổi read endpoint sang green trong khi CDC tiếp tục cập nhật green. Nếu ứng dụng ghi trực tiếp vào Elasticsearch, cần dừng/điều phối writer và chuyển write endpoint đồng bộ; không chỉ thay DNS rồi giả định mọi connection pool đã được làm mới.
+If an external database remains the source of truth, cutover often involves switching read endpoints to green while CDC keeps updating green. If applications write directly to Elasticsearch, coordinate/pause writers and switch write endpoints synchronously; do not just swap DNS and assume all connection pools refresh immediately.
 
-## 12. Kiểm thử cluster đích trước khi chuyển traffic
+## 12. Testing the Target Cluster Before Shifting Traffic
 
-Không chỉ kiểm tra cluster health. Nên chạy bộ kiểm thử đại diện cho ứng dụng:
+Do not rely solely on cluster health. Run a test suite representative of the application:
 
-- Authentication bằng credential của service account thật.
-- Authorization cho các index, alias và API cần thiết.
-- Search query quan trọng, filter, sort, aggregation, highlighting và pagination.
-- Index/update/delete/bulk với document mẫu.
-- Ingest pipeline và enrichment.
-- Data stream, rollover, ILM và retention.
-- Snapshot repository và restore test.
-- Client compatibility, timeout, retry và connection pool.
-- Throughput/latency dưới tải gần production.
-- Failover node, replica allocation và zone awareness.
+- Authentication with actual service account credentials.
+- Authorization for required indices, aliases, and APIs.
+- Key search queries, filters, sorts, aggregations, highlighting, and pagination.
+- Index/update/delete/bulk with sample documents.
+- Ingest pipelines and enrichment.
+- Data streams, rollover, ILM, and retention.
+- Snapshot repository and restore tests.
+- Client compatibility, timeouts, retries, and connection pools.
+- Throughput/latency under production-like load.
+- Node failover, replica allocation, and zone awareness.
 
-Kiểm tra dữ liệu:
+Verify data:
 
 ```http
 GET products-v2/_count
@@ -412,95 +412,95 @@ GET _cluster/health
 GET _cat/shards?v
 ```
 
-Count bằng nhau không đủ chứng minh dữ liệu đúng. Nên so sánh ID, source version, field quan trọng, checksum theo partition và các query nghiệp vụ. Với reindex có transform, baseline phải áp dụng cùng quy tắc biến đổi.
+Equal counts do not prove data correctness. Compare IDs, source versions, key fields, partitioned checksums, and business queries. For reindexes with transformations, apply the same transformation rules to the baseline.
 
-## 13. Rollback: rolling upgrade và cluster migration khác nhau
+## 13. Rollback: Rolling Upgrade vs. Cluster Migration Differences
 
-### Rollback sau rolling upgrade
+### Rollback After Rolling Upgrade
 
-Rolling upgrade không có nút “downgrade” an toàn. Sau khi node mới đã ghi dữ liệu theo format/version mới, không cài phiên bản cũ lên cùng data path để quay lại. Nếu cần quay về phiên bản cũ, thường phải tạo cluster tương thích từ snapshot cũ hoặc khôi phục vào môi trường khác, sau đó đồng bộ lại write phát sinh theo một kế hoạch riêng.
+Rolling upgrades have no safe "downgrade" button. Once new nodes have written data in the newer format/version, do not reinstall older binaries on the same data path to revert. Reverting to the older version typically requires creating a compatible cluster from an old snapshot or restoring into another environment, then replaying subsequent writes under a separate plan.
 
-Vì vậy, snapshot trước upgrade và restore rehearsal rất quan trọng. Nếu upgrade path có bước trung gian, không bỏ qua snapshot và validation giữa các bước.
+Therefore, pre-upgrade snapshots and restore rehearsals are crucial. If the upgrade path has intermediate steps, do not skip snapshots and validation between steps.
 
-### Rollback sau cluster migration
+### Rollback After Cluster Migration
 
-Rollback có thể là chuyển endpoint ứng dụng về blue, nhưng chỉ an toàn khi blue vẫn có trạng thái dữ liệu đủ mới. Nếu green đã nhận write sau cutover mà blue không được đồng bộ, chuyển endpoint ngược có thể làm mất các thay đổi mới hoặc hiển thị dữ liệu cũ.
+Rollback can mean switching application endpoints back to blue, but this is safe only while blue has sufficiently fresh data. If green accepted writes after cutover without syncing back to blue, reverting endpoints can lose new writes or serve stale data.
 
-Các lựa chọn:
+Options:
 
-- Giữ blue read-only và đồng bộ song song trong rollback window.
-- Lưu mọi write sau cutover trong CDC/outbox để replay về blue nếu cần.
-- Chỉ cho phép một write authority và có runbook chuyển authority có kiểm soát.
-- Xác định rõ RPO chấp nhận được nếu không thể đồng bộ ngược.
+- Keep blue read-only and sync in parallel during the rollback window.
+- Record all post-cutover writes in CDC/outbox to replay back to blue if needed.
+- Allow only one write authority at a time with a controlled authority-transfer runbook.
+- Define an explicit acceptable RPO if reverse sync is impossible.
 
-Không xóa blue, snapshot cũ hoặc migration log cho đến khi rollback window kết thúc và chủ sở hữu dữ liệu chấp thuận cleanup.
+Do not delete blue, old snapshots, or migration logs until the rollback window closes and data owners approve cleanup.
 
-## 14. Rủi ro thường gặp
+## 14. Common Risks
 
-| Rủi ro | Hậu quả | Biện pháp |
+| Risk | Consequence | Mitigation |
 |---|---|---|
-| Bỏ qua upgrade path | Node không khởi động hoặc cluster không tương thích | Kiểm tra version matrix và intermediate upgrade |
-| Rolling khi cluster yellow/red | Mất khả năng chịu lỗi hoặc shard không phục hồi | Xử lý allocation trước khi bắt đầu |
-| Dừng nhiều master-eligible nodes | Mất quorum và cluster instability | Nâng cấp từng node, giữ quorum |
-| Plugin không tương thích | Node startup failure | Pin và kiểm thử plugin theo target version |
-| Không có snapshot đã thử restore | Không có đường khôi phục đáng tin cậy | Snapshot và rehearsal trước production |
-| Reindex không catch-up write mới | Green cluster stale | CDC/CCR/buffer replay và watermark |
-| Chỉ copy document | Thiếu template, ILM, pipeline, security và alias | Inventory cấu hình ngoài document |
-| Restore global state không kiểm soát | Ghi đè cấu hình cluster đích | Chọn global state/feature state có chủ đích |
-| Chuyển endpoint nhưng client giữ connection cũ | Một số request tiếp tục đi đến blue | Drain/restart/reload client và kiểm tra endpoint thực tế |
-| Rollback endpoint khi blue stale | Mất write mới hoặc đọc dữ liệu cũ | Đồng bộ blue hoặc replay event trước rollback |
-| Tăng tải green ngay sau cutover | Cluster mới quá tải do cache lạnh hoặc sizing sai | Warm-up và ramp traffic theo từng bước |
+| Skipping upgrade path | Nodes fail to start or cluster incompatible | Check version matrix and intermediate upgrades |
+| Rolling while cluster yellow/red | Loss of fault tolerance or unrecoverable shards | Resolve allocation before starting |
+| Stopping multiple master-eligible nodes | Loss of quorum and cluster instability | Upgrade one node at a time; preserve quorum |
+| Incompatible plugins | Node startup failure | Pin and test plugins for target version |
+| No restore-tested snapshot | No reliable recovery path | Take snapshot and rehearse restore before production |
+| Reindex without catching up new writes | Green cluster stale | CDC/CCR/buffer replay and watermarks |
+| Copying only documents | Missing templates, ILM, pipelines, security, and aliases | Inventory non-document configuration |
+| Uncontrolled global state restore | Overwrites target cluster config | Select global state/feature states intentionally |
+| Switching endpoints while clients hold old connections | Some requests still hit blue | Drain/restart/reload clients and verify live endpoints |
+| Reverting endpoints while blue is stale | Lost new writes or stale reads | Sync blue or replay events before rollback |
+| Spiking traffic on green right after cutover | New cluster overloaded by cold caches or wrong sizing | Warm up caches and ramp traffic incrementally |
 
-## 15. Ví dụ kế hoạch quyết định
+## 15. Example Decision Matrix
 
-| Tình huống | Phương án ưu tiên để đánh giá | Điều kiện quyết định |
+| Scenario | Preferred Option to Evaluate | Decision Criteria |
 |---|---|---|
-| Patch/minor upgrade, cluster khỏe, không đổi topology | Rolling upgrade | Upgrade path hỗ trợ và đủ capacity |
-| Major upgrade có đường rolling được hỗ trợ, cluster ổn định | Rolling upgrade có thể phù hợp | Đã xử lý deprecation, plugin và client compatibility |
-| Upgrade path không cho phép rolling trực tiếp | Cluster mới hoặc bước nâng cấp trung gian | Chọn theo snapshot/reindex compatibility và downtime |
-| Chuyển sang cloud/region khác | Cluster mới | Network, snapshot/CDC throughput và endpoint cutover |
-| Đổi shard count hoặc data tier lớn | Cluster mới | Reindex/restore phù hợp và validation capacity |
-| Cluster hiện tại không đủ dư địa mất node | Cluster mới | Có đủ capacity chạy blue và green song song |
-| Cần rollback nhanh sau cutover | Blue-green | Blue được giữ lại và write được đồng bộ/replay |
+| Patch/minor upgrade, healthy cluster, unchanged topology | Rolling upgrade | Supported upgrade path and sufficient capacity |
+| Major upgrade with supported rolling path, stable cluster | Rolling upgrade may fit | Deprecations, plugins, and client compatibility resolved |
+| Upgrade path disallows direct rolling | New cluster or intermediate upgrade step | Choose based on snapshot/reindex compatibility and downtime |
+| Moving to another cloud/region | New cluster | Network, snapshot/CDC throughput, and endpoint cutover |
+| Major shard count or data tier change | New cluster | Suitable reindex/restore and validation capacity |
+| Existing cluster lacks capacity for node loss | New cluster | Capacity available to run blue and green in parallel |
+| Fast post-cutover rollback required | Blue-green | Blue retained and writes synced/replayed |
 
-## 16. Checklist production
+## 16. Production Checklist
 
-**Trước khi chọn phương án**
+**Before choosing a strategy**
 
-- [ ] Ghi nhận version nguồn, version đích và upgrade path được hỗ trợ.
-- [ ] Kiểm tra compatibility của plugin, Kibana, client và integration.
-- [ ] Xác định RPO/RTO, downtime ghi, capacity và rollback requirement.
-- [ ] Kiểm tra cluster health, master quorum, shard allocation và disk.
-- [ ] Có snapshot hoàn tất và restore rehearsal.
-- [ ] Đã thu thập deprecation logs và xử lý breaking changes.
+- [ ] Source version, target version, and supported upgrade path recorded.
+- [ ] Compatibility checked for plugins, Kibana, clients, and integrations.
+- [ ] RPO/RTO, write downtime, capacity, and rollback requirements defined.
+- [ ] Cluster health, master quorum, shard allocation, and disk checked.
+- [ ] Completed snapshot and restore rehearsal exist.
+- [ ] Deprecation logs collected and breaking changes resolved.
 
-**Nếu rolling upgrade**
+**If rolling upgrade**
 
-- [ ] Có runbook cho từng node role và thứ tự nâng cấp theo tài liệu phiên bản.
-- [ ] Chỉ dừng từng node và giữ master quorum.
-- [ ] Có capacity cho relocation/recovery và workload còn lại.
-- [ ] Plugin được cài đúng version trước khi node khởi động.
-- [ ] Kiểm tra node version, cluster health và shard state sau từng node.
-- [ ] Khôi phục allocation settings đúng giá trị ban đầu.
-- [ ] Không có node cũ hoặc lỗi chưa xử lý sau rollout.
+- [ ] Runbook covers each node role and upgrade order per version docs.
+- [ ] Stop only one node at a time while maintaining master quorum.
+- [ ] Capacity available for relocation/recovery and remaining workload.
+- [ ] Plugins installed at matching version before node starts.
+- [ ] Node version, cluster health, and shard state verified after each node.
+- [ ] Allocation settings restored to original values.
+- [ ] No old nodes or unresolved errors remain after rollout.
 
-**Nếu chuyển cluster mới**
+**If migrating to a new cluster**
 
-- [ ] Green cluster có settings, mapping, templates, ILM, pipelines và security.
-- [ ] Phương thức snapshot/reindex/CCR/CDC tương thích với version và license.
-- [ ] Initial data và delta changes được đồng bộ đến watermark cutover.
-- [ ] Update/delete, duplicate và ordering được xử lý.
-- [ ] Đã kiểm tra query, ingest, security, snapshot và performance trên green.
-- [ ] Endpoint, certificate, API key và client pool đã sẵn sàng.
-- [ ] Write authority được xác định rõ; không có hai writer độc lập.
-- [ ] Blue được giữ lại và có cách đồng bộ/replay cho rollback.
+- [ ] Green cluster has settings, mappings, templates, ILM, pipelines, and security.
+- [ ] Snapshot/reindex/CCR method compatible with versions and licenses.
+- [ ] Initial data and delta changes synced up to cutover watermark.
+- [ ] Updates/deletes, duplicates, and ordering handled.
+- [ ] Queries, ingest, security, snapshots, and performance verified on green.
+- [ ] Endpoints, certificates, API keys, and client pools ready.
+- [ ] Write authority clearly assigned; no two independent writers.
+- [ ] Blue retained with sync/replay mechanism for rollback.
 
-**Sau cutover**
+**After cutover**
 
-- [ ] Smoke test đọc/ghi thành công qua endpoint mới.
-- [ ] Theo dõi latency, error rate, rejection, shard health và CDC lag.
-- [ ] Xác nhận mọi ứng dụng/worker đã chuyển endpoint.
-- [ ] Giữ snapshot, blue cluster và log migration đến hết rollback window.
-- [ ] Cleanup chỉ sau khi có xác nhận của chủ sở hữu dữ liệu.
+- [ ] Read/write smoke tests pass against the new endpoint.
+- [ ] Monitor latency, error rate, rejections, shard health, and CDC lag.
+- [ ] Confirm all applications/workers switched endpoints.
+- [ ] Retain snapshots, blue cluster, and migration logs through the rollback window.
+- [ ] Clean up only after data owner confirmation.
 
-Rolling upgrade phù hợp khi cluster khỏe và phiên bản cho phép nâng cấp từng node trong cùng cluster. Cluster mới phù hợp khi cần thay đổi topology, cô lập kiểm thử hoặc cần đường rollback blue-green rõ ràng. Quyết định phải dựa trên compatibility matrix, RPO/RTO, capacity, cách đồng bộ write và khả năng khôi phục; không nên chọn chỉ dựa trên việc phương án nào có ít bước triển khai hơn.
+Rolling upgrades fit healthy clusters when versions allow upgrading nodes one by one within the same cluster. A new cluster fits when topology changes, isolated testing, or a clear blue-green rollback path are required. Base the decision on the compatibility matrix, RPO/RTO, capacity, write synchronization, and recoverability—not merely on which option has fewer deployment steps.

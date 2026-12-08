@@ -1,93 +1,93 @@
 # Reporting API
 
-Reporting API là cơ chế của trình duyệt để ghi nhận và gửi các báo cáo về một số sự kiện liên quan đến trang web. Ví dụ, trình duyệt có thể tạo báo cáo khi một tài nguyên bị Content Security Policy (CSP) chặn, khi trang sử dụng một tính năng sắp bị loại bỏ hoặc khi trình duyệt áp dụng một intervention. Ứng dụng có thể nhận các báo cáo này ở máy chủ để theo dõi lỗi tương thích, phát hiện cấu hình bảo mật chưa đúng và ưu tiên sửa lỗi dựa trên hành vi thực tế.
+The Reporting API is a browser mechanism for recording and sending reports about certain events related to a web page. For example, the browser can generate a report when a resource is blocked by Content Security Policy (CSP), when a page uses a deprecated feature, or when the browser applies an intervention. Applications can receive these reports on the server to track compatibility issues, detect misconfigured security policies, and prioritize fixes based on real-world behavior.
 
-Reporting API đặc biệt hữu ích khi triển khai CSP, Permissions Policy hoặc các chính sách cách ly theo từng giai đoạn. Trong môi trường production, nhóm phát triển khó tái hiện mọi trang, thiết bị và luồng người dùng. Báo cáo từ trình duyệt bổ sung bằng chứng về những gì đã xảy ra ở client.
+The Reporting API is especially useful when rolling out CSP, Permissions Policy, or isolation policies in phases. In production, development teams struggle to reproduce every page, device, and user flow. Reports from the browser provide additional evidence about what occurred on the client.
 
-Reporting API không phải hệ thống ghi nhận mọi lỗi JavaScript, cũng không phải cơ chế chặn tấn công. Nó cung cấp một kênh thu thập report cho những loại sự kiện mà trình duyệt hỗ trợ. Chính sách như CSP vẫn quyết định tài nguyên nào được phép tải; Reporting API chỉ giúp quan sát và phân tích một số quyết định hoặc sự kiện đó.
+The Reporting API is not a system for capturing all JavaScript errors, nor is it an attack-blocking mechanism. It provides a report collection channel for the event types supported by the browser. Policies like CSP still decide which resources are allowed to load; the Reporting API simply helps observe and analyze some of those decisions or events.
 
-## Thành phần và luồng hoạt động
+## Components and workflow
 
-Một hệ thống báo cáo thường có bốn thành phần:
+A reporting system typically has four components:
 
-1. **Nguồn tạo report:** trình duyệt phát hiện một sự kiện có thể báo cáo, chẳng hạn vi phạm CSP hoặc deprecation.
-2. **Bộ đệm của trình duyệt:** browser tạo report, xếp hàng và có thể gộp nhiều report trước khi gửi.
-3. **Endpoint nhận report:** ứng dụng khai báo một hoặc nhiều URL để browser gửi dữ liệu đến.
-4. **Pipeline xử lý:** máy chủ kiểm tra định dạng, loại bỏ dữ liệu nhạy cảm, lưu trữ, tổng hợp và hiển thị số liệu cho nhóm vận hành.
+1. **Report source:** the browser detects a reportable event, such as a CSP violation or deprecation.
+2. **Browser buffer:** the browser creates the report, queues it, and may batch multiple reports before sending.
+3. **Report endpoint:** the application declares one or more URLs for the browser to send data to.
+4. **Processing pipeline:** the server validates format, strips sensitive data, stores, aggregates, and surfaces metrics to the operations team.
 
 ~~~mermaid
 flowchart TD
-    E[Sự kiện trong trình duyệt] --> R[Browser tạo report]
-    R --> Q[Hàng đợi report của browser]
-    Q -->|HTTP POST theo lô| EP[Reporting endpoint]
-    EP --> V[Kiểm tra schema và giới hạn]
-    V --> S[Chuẩn hóa và giảm dữ liệu nhạy cảm]
-    S --> D[Kho dữ liệu / hệ thống quan sát]
-    D --> A[Phân tích xu hướng và cảnh báo]
-    R --> O[ReportingObserver trong trang]
-    O --> L[Telemetry phía client nếu cần]
+    E[Event in browser] --> R[Browser creates report]
+    R --> Q[Browser report queue]
+    Q -->|Batched HTTP POST| EP[Reporting endpoint]
+    EP --> V[Validate schema and limits]
+    V --> S[Normalize and minimize sensitive data]
+    S --> D[Data store / observability system]
+    D --> A[Trend analysis and alerting]
+    R --> O[ReportingObserver in page]
+    O --> L[Client-side telemetry if needed]
 ~~~
 
-Trình duyệt quyết định thời điểm gửi report. Việc gửi có thể bị trì hoãn, gộp lô hoặc không xảy ra nếu browser đóng, thiết bị ngoại tuyến, report hết hạn hoặc chính sách của trình duyệt không cho phép gửi. Vì vậy, hệ thống không nên giả định mỗi sự kiện đều tạo ra đúng một request ngay lập tức. Báo cáo là tín hiệu quan sát có ích, không phải nhật ký kiểm toán bảo đảm đầy đủ.
+The browser decides when to send reports. Delivery may be delayed, batched, or omitted if the browser closes, the device is offline, the report expires, or browser policy disallows sending. Therefore, the system should not assume every event produces exactly one immediate request. Reports are useful observational signals, not guaranteed complete audit logs.
 
-## Những loại report thường gặp
+## Common report types
 
-Các loại report phụ thuộc vào browser, phiên bản và tính năng đang được sử dụng. Một số loại thường được gặp trong hệ sinh thái Chromium:
+Report types depend on the browser, version, and features in use. Some types commonly encountered in the Chromium ecosystem include:
 
-| Loại report | Sự kiện có thể tạo report | Cách sử dụng |
+| Report type | Event that can generate a report | Usage |
 |---|---|---|
-| `csp-violation` | Tài nguyên hoặc hành vi vi phạm chính sách CSP | Phát hiện policy quá chặt, cấu hình sai hoặc hoạt động đáng ngờ |
-| `deprecation` | Trang sử dụng API hoặc hành vi đã bị đánh dấu deprecated | Tìm vị trí cần cập nhật trước khi API bị loại bỏ |
-| `intervention` | Trình duyệt can thiệp vào một hành vi vì lý do hiệu năng, an toàn hoặc trải nghiệm | Phát hiện tính năng bị browser hạn chế |
-| `permissions-policy-violation` | Một tính năng bị chặn bởi Permissions Policy trong browser có hỗ trợ report tương ứng | Kiểm tra chính sách quyền của document và iframe |
-| Report về COOP/COEP hoặc network error | Một số cơ chế cách ly hoặc Network Error Logging tạo report theo cấu hình và hỗ trợ của browser | Điều tra vấn đề tương thích, tải tài nguyên và cách ly browsing context |
+| `csp-violation` | Resource or behavior violating CSP policy | Detect overly strict policies, misconfigurations, or suspicious activity |
+| `deprecation` | Page uses an API or behavior marked deprecated | Locate code needing updates before API removal |
+| `intervention` | Browser intervenes in behavior for performance, safety, or UX reasons | Detect features restricted by the browser |
+| `permissions-policy-violation` | A feature blocked by Permissions Policy in browsers supporting the corresponding report | Audit document and iframe permission policies |
+| Reports on COOP/COEP or network errors | Certain isolation mechanisms or Network Error Logging generate reports per configuration and browser support | Investigate compatibility, resource loading, and browsing context isolation issues |
 
-Không phải mọi browser đều hỗ trợ cùng loại report hoặc cùng trường dữ liệu. Trước khi thiết kế dashboard hay cảnh báo, cần kiểm tra danh sách loại report thực tế trên các browser mục tiêu và thử với phiên bản đang triển khai.
+Not all browsers support the same report types or the same data fields. Before designing dashboards or alerts, check the actual list of supported report types on target browsers and test against deployed versions.
 
-Reporting API cũng không tự động thu mọi lỗi JavaScript như exception không được bắt, promise rejection hoặc lỗi logic nghiệp vụ. Những lỗi này thường cần `window.onerror`, `unhandledrejection` hoặc SDK theo dõi lỗi riêng. Không nên gộp tất cả tín hiệu vào một nhãn “Reporting API” nếu nguồn và độ tin cậy của chúng khác nhau.
+The Reporting API also does not automatically capture all JavaScript errors such as uncaught exceptions, Promise rejections, or business logic errors. These errors generally require `window.onerror`, `unhandledrejection`, or a dedicated error-tracking SDK. Do not lump all signals under a single "Reporting API" label when their sources and reliability differ.
 
-## Khai báo endpoint bằng Reporting-Endpoints
+## Declaring endpoints with Reporting-Endpoints
 
-Website khai báo endpoint bằng response header `Reporting-Endpoints`. Mỗi mục ánh xạ một tên nhóm endpoint với một URL nhận report. Ví dụ:
+A website declares endpoints using the `Reporting-Endpoints` response header. Each entry maps an endpoint group name to a report-receiving URL. For example:
 
 ~~~http
 Reporting-Endpoints: csp-endpoint="https://reports.example.com/csp", default="https://reports.example.com/browser"
 ~~~
 
-Sau đó, một chính sách hỗ trợ Reporting API có thể tham chiếu tên endpoint. Với CSP, directive `report-to` dùng tên nhóm đã khai báo:
+A policy supporting the Reporting API can then reference the endpoint name. For CSP, the `report-to` directive uses the declared group name:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'self'; report-to csp-endpoint
 ~~~
 
-Ở đây, `csp-endpoint` là tên nhóm được ánh xạ trong `Reporting-Endpoints`. Browser có thể gửi báo cáo vi phạm CSP đến URL tương ứng. Nếu trang cần tương thích với browser cũ chưa hỗ trợ `report-to` hoặc `Reporting-Endpoints`, có thể duy trì `report-uri` như phương án dự phòng trong giai đoạn chuyển đổi:
+Here, `csp-endpoint` is the group name mapped in `Reporting-Endpoints`. The browser can send CSP violation reports to the corresponding URL. If the page needs compatibility with older browsers that do not yet support `report-to` or `Reporting-Endpoints`, `report-uri` can be maintained as a fallback during the transition phase:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'self'; report-to csp-endpoint; report-uri https://reports.example.com/csp
 ~~~
 
-`report-uri` là cơ chế cũ và không thay thế được toàn bộ khả năng của Reporting API mới. Hỗ trợ và hành vi dự phòng khác nhau giữa browser; cần kiểm thử trên ma trận trình duyệt thực tế. Header `Report-To` đời cũ đã được thay bằng `Reporting-Endpoints` trong thiết kế mới, vì vậy không nên bắt đầu một triển khai mới bằng cách chỉ cấu hình `Report-To`.
+`report-uri` is an older mechanism and does not replace all capabilities of the newer Reporting API. Support and fallback behavior vary across browsers; test against a real browser matrix. The legacy `Report-To` header has been replaced by `Reporting-Endpoints` in the newer design, so do not start a new deployment by configuring only `Report-To`.
 
-### Dùng Report-Only để quan sát trước khi chặn
+### Using Report-Only to observe before blocking
 
-Khi triển khai CSP mới, thay đổi policy ngay có thể làm hỏng tính năng hợp lệ. Có thể dùng `Content-Security-Policy-Report-Only` để browser tạo report về các vi phạm giả định mà không chặn tài nguyên theo policy đó:
+When rolling out a new CSP, enforcing policy changes immediately can break legitimate functionality. `Content-Security-Policy-Report-Only` can be used so the browser generates reports on hypothetical violations without blocking resources under that policy:
 
 ~~~http
 Reporting-Endpoints: csp-endpoint="https://reports.example.com/csp"
 Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'self'; report-to csp-endpoint; report-uri https://reports.example.com/csp
 ~~~
 
-Trong giai đoạn này, nhóm phát triển quan sát report, xác định script hoặc host hợp lệ còn thiếu, sửa policy và thử lại. Khi đã hiểu các vi phạm và xác nhận policy phù hợp, chuyển dần sang `Content-Security-Policy` để browser thực sự thực thi. Report-Only không chặn tài nguyên; do đó nó không thể thay thế policy đang enforce và không phải biện pháp phòng vệ độc lập.
+During this phase, the development team observes reports, identifies missing legitimate scripts or hosts, adjusts the policy, and retests. Once violations are understood and the policy is verified, gradually switch to `Content-Security-Policy` so the browser actually enforces it. Report-Only does not block resources; therefore, it cannot replace an enforced policy and is not a standalone defense.
 
-## Quan sát report trong JavaScript bằng ReportingObserver
+## Observing reports in JavaScript with ReportingObserver
 
-`ReportingObserver` cho phép mã JavaScript trong document nhận những report mà browser cung cấp cho observer. Cách này phù hợp để bổ sung telemetry tại client, kiểm tra trong môi trường phát triển hoặc ghi nhận một số loại report ngay trong ứng dụng.
+`ReportingObserver` allows JavaScript code in a document to receive reports that the browser exposes to observers. This is suitable for supplementing client-side telemetry, testing in development, or capturing certain report types directly in the application.
 
 ~~~javascript
 if ('ReportingObserver' in window) {
   const observer = new ReportingObserver((reports) => {
     for (const report of reports) {
-      // Chỉ lấy trường cần thiết cho mục đích chẩn đoán.
+      // Extract only fields needed for diagnostic purposes.
       const item = {
         type: report.type,
         url: report.url,
@@ -105,28 +105,28 @@ if ('ReportingObserver' in window) {
 }
 ~~~
 
-`types` giới hạn những loại report mà observer quan tâm. `buffered: true` yêu cầu observer nhận cả những report phù hợp đã được browser lưu trong bộ đệm trước thời điểm `observe()`. Khi không bật tùy chọn này, observer chủ yếu nhận report mới phát sinh sau khi bắt đầu quan sát.
+`types` restricts which report types the observer cares about. `buffered: true` tells the observer to also receive matching reports already buffered by the browser prior to `observe()`. Without this option, the observer mainly receives new reports generated after observation begins.
 
-Một số phương thức hữu ích:
+Useful methods:
 
-- `observe()` bắt đầu nhận report.
-- `takeRecords()` lấy các report đang chờ trong hàng đợi của observer.
-- `disconnect()` dừng observer và giải phóng việc quan sát.
-- `report.type`, `report.url` và `report.body` cung cấp loại report, URL liên quan và dữ liệu chi tiết do browser cung cấp.
+- `observe()` starts receiving reports.
+- `takeRecords()` retrieves pending reports in the observer's queue.
+- `disconnect()` stops the observer and releases observation.
+- `report.type`, `report.url`, and `report.body` provide the report type, associated URL, and browser-supplied details.
 
-Không phải mọi report mà browser gửi đến endpoint đều nhất thiết được cung cấp cho observer trong document, và ngược lại. ReportingObserver và việc gửi report đến endpoint là hai đường thu thập khác nhau. Cần kiểm tra hỗ trợ browser trước khi phụ thuộc vào API này:
+Not every report sent by the browser to an endpoint is necessarily exposed to observers in the document, and vice versa. `ReportingObserver` and sending reports to an endpoint are two distinct collection paths. Check browser support before relying on this API:
 
 ~~~javascript
 const reportingObserverSupported = 'ReportingObserver' in window;
 ~~~
 
-Không gửi nguyên `report.body` đến một dịch vụ thứ ba nếu chưa đánh giá quyền riêng tư. Body có thể chứa URL, vị trí mã nguồn, directive, tên tài nguyên hoặc mẫu nội dung liên quan đến trang. Hãy chọn trường tối thiểu cần dùng và áp dụng cùng chính sách giảm dữ liệu như ở endpoint máy chủ.
+Do not send raw `report.body` to a third-party service without a privacy review. The body can contain URLs, source locations, directives, resource names, or page-related content samples. Pick only the minimal required fields and apply the same data minimization policy as the server endpoint.
 
-## Định dạng và tiếp nhận report ở máy chủ
+## Report format and server-side ingestion
 
-Browser thường gửi report đến endpoint bằng HTTP POST. Với định dạng Reporting API mới, request có thể sử dụng media type `application/reports+json` và chứa một mảng report. Mỗi phần tử thường có các trường như `age`, `type`, `url`, `user_agent` và `body`; cấu trúc `body` thay đổi theo loại report.
+Browsers typically send reports to endpoints via HTTP POST. With the newer Reporting API format, requests may use media type `application/reports+json` and contain an array of reports. Each element typically has fields such as `age`, `type`, `url`, `user_agent`, and `body`; the structure of `body` varies by report type.
 
-Ví dụ rút gọn về một report CSP:
+Abbreviated example of a CSP report:
 
 ~~~json
 [
@@ -145,9 +145,9 @@ Ví dụ rút gọn về một report CSP:
 ]
 ~~~
 
-Đây là ví dụ minh họa; trường thực tế có thể khác theo loại report và browser. Endpoint phải chấp nhận batch có nhiều phần tử, kiểm tra schema theo `type` và chịu được report trùng lặp hoặc đến trễ.
+This is an illustrative example; actual fields may differ by report type and browser. Endpoints must accept multi-element batches, validate schema per `type`, and tolerate duplicate or delayed reports.
 
-Ví dụ dưới đây minh họa cách tiếp nhận bằng Express. Phần chuẩn hóa chỉ lưu một số trường đã chọn; các hàm lưu trữ và định tuyến thực tế cần được triển khai theo hệ thống của ứng dụng:
+The example below illustrates ingestion with Express. Normalization stores only selected fields; actual storage and routing functions must be implemented for the application's system:
 
 ~~~javascript
 import express from 'express';
@@ -207,103 +207,103 @@ app.post(
 );
 ~~~
 
-`storeReports` là hàm lưu trữ minh họa cần được cung cấp trong ứng dụng. Ví dụ chỉ giữ origin và hai trường CSP để tránh lưu URL đầy đủ hoặc toàn bộ body. Trong triển khai thực tế, cần bổ sung schema riêng cho từng loại report, giới hạn batch, xử lý JSON sai định dạng, giới hạn tốc độ và cơ chế chống quá tải. Không dùng trực tiếp dữ liệu report để tạo câu lệnh SQL, HTML hoặc lệnh hệ thống.
+`storeReports` is an illustrative storage function to be provided by the application. The example retains only the origin and two CSP fields to avoid storing full URLs or entire bodies. In production implementations, add per-type schemas, batch limits, malformed JSON handling, rate limiting, and overload protection. Never use report data directly to construct SQL statements, HTML, or system commands.
 
-## Bảo vệ endpoint và dữ liệu report
+## Protecting endpoints and report data
 
-Report được tạo ở phía client và gửi qua mạng công cộng. Một request đến endpoint không chứng minh nó thực sự do browser đáng tin cậy tạo ra. Bất kỳ client nào có thể gửi HTTP request cũng có thể giả mạo JSON có hình thức giống report. Vì vậy, report chỉ nên được coi là telemetry, không phải bằng chứng xác thực danh tính hoặc bằng chứng duy nhất để kết luận một cuộc tấn công đã xảy ra.
+Reports are generated client-side and sent over public networks. A request arriving at an endpoint does not prove it was actually generated by a trusted browser. Any client capable of sending HTTP requests can forge JSON shaped like a report. Therefore, reports should be treated strictly as telemetry, not identity proof or sole evidence that an attack occurred.
 
-Endpoint nhận report cần được thiết kế như một API công khai có thể bị lạm dụng:
+Report-receiving endpoints should be designed like public APIs susceptible to abuse:
 
-- **Kiểm tra đầu vào:** xác nhận content type, JSON hợp lệ, kiểu dữ liệu, độ dài chuỗi, số lượng report trong batch và schema theo từng loại.
-- **Giới hạn tài nguyên:** giới hạn kích thước body, tốc độ request, số report mỗi batch và dung lượng hàng đợi. Có thể dùng quota theo endpoint, origin hoặc tín hiệu mạng; không dựa duy nhất vào IP vì nhiều người dùng có thể dùng chung NAT.
-- **Không tin dữ liệu nhận dạng:** `user_agent`, URL, timestamp và mọi trường trong body đều có thể thiếu, cũ hoặc bị giả mạo. Không dùng chúng làm thông tin xác thực.
-- **Chống injection:** encode dữ liệu khi hiển thị, dùng truy vấn có tham số khi lưu, loại bỏ ký tự điều khiển trong log và không render report như HTML.
-- **Tránh SSRF:** không tự động truy cập URL xuất hiện trong `blockedURL`, `sourceFile`, `documentURL` hoặc trường khác. Các URL đó là dữ liệu báo cáo, không phải chỉ thị để máy chủ fetch.
-- **Phản hồi gọn:** sau khi chấp nhận hoặc loại bỏ report theo chính sách, trả phản hồi thành công phù hợp, thường là `204 No Content`; không trả lại dữ liệu nội bộ hoặc stack trace.
-- **Cô lập xử lý:** đưa report vào hàng đợi hoặc pipeline bất đồng bộ để việc phân tích nặng không làm endpoint nhận bị treo.
+- **Input validation:** verify content type, valid JSON, data types, string lengths, batch report count, and per-type schema.
+- **Resource limits:** cap body size, request rate, reports per batch, and queue capacity. Quotas can be applied per endpoint, origin, or network signal; do not rely solely on IP because many users may share NAT.
+- **Do not trust identifying metadata:** `user_agent`, URLs, timestamps, and all fields in `body` may be missing, stale, or spoofed. Never use them as authentication credentials.
+- **Prevent injection:** encode data when displaying, use parameterized queries when storing, strip control characters in logs, and never render reports as HTML.
+- **Avoid SSRF:** never automatically fetch URLs appearing in `blockedURL`, `sourceFile`, `documentURL`, or other fields. Those URLs are report data, not directives for the server to fetch.
+- **Concise responses:** after accepting or discarding reports per policy, return an appropriate success status, typically `204 No Content`; do not return internal data or stack traces.
+- **Isolate processing:** push reports into a queue or asynchronous pipeline so heavy analysis cannot stall the ingestion endpoint.
 
-Endpoint thu thập report thường cần nhận request không kèm phiên đăng nhập của ứng dụng. Không nên phụ thuộc vào cookie phiên người dùng để xác thực report. CORS, header `Origin` hoặc `Referer` có thể hỗ trợ phân tích nguồn trong một số luồng, nhưng không thay thế xác thực và giới hạn tài nguyên vì client tùy ý có thể giả mạo request.
+Report collection endpoints often need to accept requests without an active application login session. Avoid relying on user session cookies to authenticate reports. CORS, `Origin`, or `Referer` headers can assist source analysis in some flows, but do not replace validation and resource limits since arbitrary clients can spoof requests.
 
-### Giảm thiểu dữ liệu nhạy cảm
+### Minimizing sensitive data
 
-Một report CSP có thể chứa URL của document, URL tài nguyên bị chặn, vị trí file nguồn, dòng và cột, directive, referrer hoặc mẫu mã nguồn nếu policy yêu cầu gửi sample. URL có thể chứa mã định danh, email, token hoặc tham số tìm kiếm. Vì vậy:
+A CSP report can contain the document URL, blocked resource URL, source file location, line and column, directive, referrer, or code sample if the policy requests samples. URLs may contain identifiers, emails, tokens, or search parameters. Therefore:
 
-1. Tránh đặt bí mật trong query string hoặc path có thể xuất hiện trong URL.
-2. Chỉ lưu origin, route đã chuẩn hóa hoặc route template nếu mục tiêu phân tích không cần URL đầy đủ.
-3. Không bật `report-sample` trừ khi thật sự cần mẫu mã nguồn để điều tra và đã đánh giá nguy cơ lộ dữ liệu.
-4. Lọc hoặc rút gọn `blockedURL`, `sourceFile`, `referrer` và các trường tự do trước khi lưu.
-5. Đặt thời hạn lưu trữ, quyền truy cập và quy trình xóa report; tránh cho toàn bộ nhóm vận hành xem được dữ liệu thô nếu không cần.
-6. Không ghi toàn bộ report vào log ứng dụng mặc định, vì log thường được sao chép sang nhiều hệ thống và có thời hạn lưu dài.
+1. Avoid placing secrets in query strings or paths that can appear in URLs.
+2. Store only the origin, normalized route, or route template if analysis does not require the full URL.
+3. Do not enable `report-sample` unless source samples are genuinely needed for investigation and data exposure risks have been evaluated.
+4. Scrub or truncate `blockedURL`, `sourceFile`, `referrer`, and free-form fields before storing.
+5. Enforce retention periods, access controls, and deletion workflows for reports; avoid letting the entire operations team view raw data unnecessarily.
+6. Do not log full reports into default application logs, since logs are often replicated across many systems and kept for long periods.
 
-Nếu endpoint phục vụ nhiều website, cần xác định rõ origin nào được phép gửi và cách tách dữ liệu giữa các tenant. Danh sách origin cho phép giúp giảm report rác nhưng không biến report thành dữ liệu đã xác thực. Hệ thống vẫn phải xử lý trường hợp client giả mạo origin hoặc gửi payload không hợp lệ.
+If an endpoint serves multiple websites, clearly define which origins are allowed to submit and how tenant data is separated. Origin allowlists help reduce junk reports but do not turn reports into authenticated data. The system must still handle clients spoofing origins or sending invalid payloads.
 
-## Phân tích report và tránh cảnh báo sai
+## Analyzing reports and avoiding false alerts
 
-Một lượng lớn report không nhất thiết đồng nghĩa có cuộc tấn công. CSP Report-Only có thể tạo nhiều report vì policy đang thử nghiệm. Một tiện ích trình duyệt, extension hoặc script bên thứ ba có thể tạo hành vi không giống luồng người dùng phổ biến. Một số browser cũng gửi lại report khi mạng phục hồi hoặc gộp nhiều sự kiện.
+A high volume of reports does not necessarily mean an attack is underway. CSP Report-Only can generate many reports because the policy is still being tested. Browser extensions, add-ons, or third-party scripts can trigger behavior outside typical user flows. Some browsers also resend reports when connectivity recovers or batch multiple events.
 
-Khi phân tích, nên nhóm theo các chiều có ích:
+When analyzing, group by useful dimensions:
 
-- `type` và directive, ví dụ `csp-violation` với `script-src-elem`.
-- Origin hoặc route đã chuẩn hóa của document.
-- Origin tài nguyên bị chặn, sau khi đã loại bỏ phần path/query nhạy cảm.
-- Phiên bản ứng dụng, phiên bản policy và giai đoạn triển khai.
-- Browser family hoặc phiên bản ở mức đủ dùng cho phân tích tương thích.
-- Khoảng thời gian, tần suất và số lượng client ước lượng.
+- `type` and directive, such as `csp-violation` with `script-src-elem`.
+- Document origin or normalized route.
+- Blocked resource origin, after stripping sensitive paths/queries.
+- Application version, policy version, and rollout stage.
+- Browser family or version at sufficient granularity for compatibility analysis.
+- Time window, frequency, and estimated affected client count.
 
-Không đếm mọi report thành một sự cố độc lập. Có thể khử trùng lặp theo tổ hợp type, directive, origin, route template và khoảng thời gian. Khi cảnh báo, kết hợp report với log server, thay đổi triển khai và bằng chứng khác. Một report bị giả mạo có thể làm nhiễu dashboard hoặc tạo cảnh báo giả, do đó không tự động khóa tài khoản hoặc chặn người dùng chỉ dựa vào một report chưa được xác minh.
+Do not count every report as an independent incident. Deduplicate by combining type, directive, origin, route template, and time window. When alerting, correlate reports with server logs, deployment changes, and other evidence. A forged report can pollute dashboards or trigger false alerts, so never automatically lock accounts or block users based solely on an unverified report.
 
-## Quy trình triển khai Reporting API
+## Reporting API rollout workflow
 
-Một quy trình thực tế có thể triển khai theo các bước sau:
+A practical rollout can follow these steps:
 
-1. **Chọn tín hiệu:** xác định loại report cần theo dõi, ví dụ CSP violation và deprecation; tránh thu thập tất cả dữ liệu nếu chưa có mục đích.
-2. **Thiết kế endpoint:** xác định URL, nhóm endpoint, giới hạn request, schema, nơi lưu, quyền truy cập và thời hạn lưu trữ.
-3. **Bật chế độ quan sát:** cấu hình `Reporting-Endpoints` và policy Report-Only trên một nhóm người dùng hoặc môi trường staging.
-4. **Kiểm tra dữ liệu:** xác nhận report đến đúng endpoint, batch được parse, trường nhạy cảm được rút gọn và report sai định dạng bị loại bỏ.
-5. **Phân tích:** phân loại vi phạm hợp lệ, lỗi cấu hình, extension hoặc script bên thứ ba và dấu hiệu cần điều tra.
-6. **Điều chỉnh policy:** sửa allowlist hoặc mã ứng dụng có căn cứ; không thêm nguồn rộng chỉ để làm dashboard hết report.
-7. **Enforce theo giai đoạn:** chuyển policy đã kiểm chứng sang CSP enforce, theo dõi report tiếp tục và chuẩn bị phương án rollback.
-8. **Vận hành:** theo dõi chất lượng endpoint, tỷ lệ report bị loại, dung lượng lưu, thời hạn lưu và thay đổi hỗ trợ của browser.
+1. **Choose signals:** identify which report types to track, such as CSP violations and deprecations; avoid collecting everything without a clear purpose.
+2. **Design the endpoint:** define the URL, endpoint group, request limits, schema, storage location, access controls, and retention period.
+3. **Enable observation mode:** configure `Reporting-Endpoints` and a Report-Only policy for a subset of users or staging environment.
+4. **Verify data:** confirm reports arrive at the right endpoint, batches parse properly, sensitive fields are truncated, and malformed reports are rejected.
+5. **Analyze:** classify legitimate violations, misconfigurations, extensions or third-party scripts, and signals warranting investigation.
+6. **Tune policy:** adjust allowlists or application code based on evidence; do not add broad sources just to clear the dashboard.
+7. **Enforce in phases:** promote the verified policy to enforced CSP, continue monitoring reports, and maintain a rollback plan.
+8. **Operate:** monitor endpoint health, dropped report rate, storage volume, retention, and browser support changes.
 
-## Kiểm thử trong môi trường phát triển
+## Testing in development environments
 
-Để xác minh luồng report, dùng một trang thử nghiệm và endpoint do nhóm kiểm soát. Không tạo policy lỏng trên website production chỉ để thử nghiệm.
+To verify the reporting flow, use a test page and a team-controlled endpoint. Never deploy a relaxed policy on a production website just for testing.
 
-**Kiểm tra header:** mở DevTools, chọn request tài liệu HTML và xem response headers. Xác nhận `Reporting-Endpoints` và CSP có đúng tên nhóm, URL và directive `report-to`.
+**Check headers:** open DevTools, select the HTML document request, and inspect response headers. Verify `Reporting-Endpoints` and CSP have the correct group name, URL, and `report-to` directive.
 
-**Tạo vi phạm có kiểm soát:** trong môi trường thử nghiệm, cấu hình CSP Report-Only chỉ cho phép script từ origin thử nghiệm. Sau đó tham chiếu một script test trên origin khác do nhóm quản lý. Vì policy ở chế độ Report-Only, browser không chặn script theo policy đó nhưng có thể tạo report. Khi kiểm tra chính sách enforce, dùng tài nguyên thử nghiệm vô hại và xác nhận browser chặn đúng tài nguyên ngoài allowlist.
+**Trigger a controlled violation:** in a test environment, configure CSP Report-Only allowing scripts only from the test origin. Then reference a harmless test script on another team-managed origin. Because the policy is in Report-Only mode, the browser does not block the script under that policy but can generate a report. When testing an enforced policy, use a harmless test resource and confirm the browser blocks out-of-allowlist resources.
 
-**Kiểm tra ReportingObserver:** tạo observer với `buffered: true`, ghi lại `report.type` và những trường đã chọn. Xác nhận mã có feature detection và không làm ứng dụng lỗi khi browser không hỗ trợ API.
+**Test ReportingObserver:** create an observer with `buffered: true`, logging `report.type` and selected fields. Verify code uses feature detection and does not break the application when the browser lacks API support.
 
-**Kiểm tra endpoint:** quan sát request POST, content type, batch và status response. Gửi thêm payload JSON sai định dạng, batch quá lớn, trường sai kiểu và URL ngoài origin cho phép để xác nhận endpoint từ chối hoặc loại bỏ an toàn. Thực hiện các phép thử này trên endpoint thử nghiệm.
+**Test the endpoint:** observe POST requests, content types, batches, and response statuses. Also send malformed JSON payloads, oversized batches, wrong field types, and URLs outside allowed origins to verify the endpoint safely rejects or discards them. Perform these tests against the test endpoint.
 
-**Kiểm tra quyền riêng tư:** tạo URL thử nghiệm có query string giả lập dữ liệu nhạy cảm, rồi xác nhận pipeline lưu trữ đã loại bỏ query và fragment. Không sử dụng token hoặc thông tin cá nhân thật để kiểm tra.
+**Test privacy:** create a test URL with a mock sensitive query string, then verify the storage pipeline strips the query and fragment. Never use real tokens or personal data for testing.
 
-**Kiểm tra độ tin cậy:** ngắt mạng hoặc đóng browser sau khi phát sinh sự kiện, sau đó quan sát rằng report có thể không đến ngay hoặc không đến. Đây là cách kiểm tra dashboard không giả định tính đầy đủ tuyệt đối của kênh báo cáo.
+**Test reliability:** disconnect the network or close the browser right after triggering an event, then observe that reports may be delayed or never arrive. This verifies dashboards do not assume absolute completeness of the reporting channel.
 
-## Checklist review
+## Review checklist
 
-- [ ] Đã xác định loại report cần thu thập và browser hỗ trợ tương ứng.
-- [ ] `Reporting-Endpoints` khai báo đúng tên nhóm và URL nhận report.
-- [ ] CSP dùng đúng `report-to`; có phương án tương thích cho browser mục tiêu khi cần.
-- [ ] Report-Only được dùng để quan sát trước khi chuyển policy sang enforce.
-- [ ] ReportingObserver có feature detection và chỉ theo dõi loại report cần thiết.
-- [ ] Endpoint xử lý batch, content type, schema, body size và rate limit.
-- [ ] Dữ liệu report được coi là đầu vào không tin cậy và có thể bị giả mạo.
-- [ ] URL, query string, source sample và thông tin người dùng được giảm thiểu trước khi lưu.
-- [ ] Pipeline không fetch URL từ report và không render dữ liệu thô như HTML.
-- [ ] Có chính sách retention, phân quyền truy cập và xử lý dữ liệu theo tenant.
-- [ ] Dashboard phân biệt tín hiệu quan sát với bằng chứng bảo mật đã xác minh.
-- [ ] Đã kiểm thử trên browser mục tiêu, cả khi endpoint lỗi hoặc browser không hỗ trợ API.
+- [ ] Report types to collect and corresponding browser support have been identified.
+- [ ] `Reporting-Endpoints` declares the correct group name and report-receiving URL.
+- [ ] CSP uses `report-to` properly; compatibility fallback exists for target browsers if needed.
+- [ ] Report-Only is used for observation before switching the policy to enforce.
+- [ ] `ReportingObserver` uses feature detection and observes only needed report types.
+- [ ] Endpoint handles batches, content type, schema, body size, and rate limiting.
+- [ ] Report data is treated as untrusted input that can be spoofed.
+- [ ] URLs, query strings, source samples, and user information are minimized before storage.
+- [ ] Pipeline does not fetch URLs from reports and does not render raw data as HTML.
+- [ ] Retention policy, access controls, and per-tenant data handling are in place.
+- [ ] Dashboards distinguish observational telemetry from verified security evidence.
+- [ ] Tested on target browsers, including endpoint failures and browsers lacking API support.
 
-## Câu hỏi tự kiểm tra
+## Self-check questions
 
-1. Reporting API khác `window.onerror` và `unhandledrejection` ở mục đích và nguồn tạo report như thế nào?
-2. `Reporting-Endpoints` liên kết với CSP bằng directive nào? `report-uri` còn vai trò gì trong giai đoạn tương thích?
-3. Vì sao CSP Report-Only hữu ích trước khi chuyển sang policy enforce?
-4. Tại sao endpoint nhận report phải coi payload là dữ liệu không tin cậy dù request được gửi bởi browser?
-5. Những trường nào trong CSP report có thể làm lộ dữ liệu nhạy cảm, và có thể giảm thiểu bằng cách nào?
-6. Vì sao không nên coi việc không nhận report là bằng chứng chắc chắn rằng không có vi phạm?
+1. How does the Reporting API differ from `window.onerror` and `unhandledrejection` in purpose and report sources?
+2. Which directive links `Reporting-Endpoints` to CSP? What role does `report-uri` still play during compatibility transitions?
+3. Why is CSP Report-Only useful before switching to an enforced policy?
+4. Why must a report-receiving endpoint treat payloads as untrusted data even when sent by a browser?
+5. Which fields in a CSP report can expose sensitive data, and how can they be minimized?
+6. Why should receiving zero reports not be treated as conclusive proof that no violations exist?
 
-Reporting API giúp nhóm phát triển quan sát cách browser thực thi chính sách và xử lý các tính năng web trong môi trường thực. Giá trị của nó phụ thuộc vào cấu hình đúng, endpoint có khả năng chống lạm dụng, dữ liệu được giảm thiểu và cách diễn giải report có xét đến giới hạn của browser. Hãy dùng report để tìm vấn đề và xác định nơi cần điều tra; việc thực thi bảo mật vẫn phải đến từ CSP, Permissions Policy, cơ chế cách ly và thiết kế ứng dụng phù hợp.
+The Reporting API helps development teams observe how browsers enforce policies and handle web features in real environments. Its value depends on proper configuration, abuse-resistant endpoints, minimized data, and interpreting reports while accounting for browser limitations. Use reports to spot issues and identify where to investigate; actual security enforcement still comes from CSP, Permissions Policy, isolation mechanisms, and proper application design.

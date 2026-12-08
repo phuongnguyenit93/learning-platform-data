@@ -1,31 +1,31 @@
-# Thu gom rác, thời gian dừng và độ trễ request
+# Garbage Collection, Pause Times, and Request Latency
 
-Một ứng dụng Java trên **Apache Tomcat** có thể xử lý hàng nghìn HTTP requests nhanh chóng rồi bất ngờ có một nhóm requests chậm hàng trăm mili giây hoặc vài giây. Những request đó không nhất thiết thực hiện SQL chậm, mạng không nhất thiết có sự cố và CPU trung bình có thể trông bình thường. Một nguyên nhân cần xét là **Garbage Collection (GC)**, đặc biệt những khoảng **Stop-The-World (STW)** khi Java application threads tạm thời không thể tiếp tục xử lý công việc.
+A Java application running on **Apache Tomcat** can process thousands of HTTP requests quickly and then suddenly experience a batch of requests taking hundreds of milliseconds or several seconds. Those requests do not necessarily execute slow SQL, the network is not necessarily failing, and average CPU may look normal. One cause to examine is **Garbage Collection (GC)**, especially **Stop-The-World (STW)** intervals when Java application threads temporarily cannot continue executing work.
 
-Không phải cứ thấy GC là có lỗi: **GC là cơ chế quản lý bộ nhớ bình thường của JVM**. Vấn đề hiệu năng xuất hiện khi thời gian dừng, tần suất thu gom, allocation rate, CPU dùng cho GC hoặc tình trạng thiếu bộ nhớ làm request latency và throughput vượt giới hạn chấp nhận được. Ngược lại, một request chậm không có nghĩa GC là nguyên nhân; Tomcat worker có thể đang chờ JDBC pool, I/O, lock hoặc proxy.
+Seeing GC does not mean there is a bug: **GC is the JVM's normal memory management mechanism**. A performance problem arises when pause duration, collection frequency, allocation rate, CPU spent on GC, or memory exhaustion pushes request latency and throughput past acceptable thresholds. Conversely, a slow request does not prove GC is the culprit; Tomcat workers may be waiting on a JDBC pool, I/O, locks, or a proxy.
 
-Bài này thuộc chương **Bộ nhớ và JVM** của module `RUNTIME_SERVLET_CONTAINER_TOMCAT` — học kiến trúc, vận hành Tomcat như servlet container cho ứng dụng web Java, từ Connector, vòng đời Servlet, classloader và WAR đến session, JNDI, TLS, logging, giám sát, hiệu năng và xử lý sự cố production. Trọng tâm là hiểu **thu gom rác hoạt động ra sao, GC pause ảnh hưởng request ở mức nào, cách đo và cách tuning có bằng chứng**, thay vì thử các JVM flags một cách ngẫu nhiên.
+This lesson belongs to the **Memory and JVM** chapter of module `RUNTIME_SERVLET_CONTAINER_TOMCAT` — covering Tomcat architecture and operations as a servlet container for Java web applications, from Connectors, Servlet lifecycle, classloaders, and WARs to sessions, JNDI, TLS, logging, monitoring, performance, and production troubleshooting. The focus is on understanding **how garbage collection works, how much GC pauses impact requests, how to measure them, and how to tune with evidence**, rather than tweaking JVM flags at random.
 
-Các ví dụ giả định Tomcat độc lập chạy trên JDK hiện đại. Cú pháp JVM, bộ thu gom và metrics khác nhau giữa **JDK 8, 11, 17, 21 và các bản mới hơn**, cũng như bản phân phối JVM. Khi vận hành phải đối chiếu đúng JDK build và môi trường; không lấy mọi flag trong bài áp nguyên trạng cho production.
+Examples assume standalone Tomcat running on a modern JDK. JVM syntax, collectors, and metrics vary across **JDK 8, 11, 17, 21, and newer releases**, as well as JVM distributions. When operating in production, check against your exact JDK build and environment; do not copy flags from this guide verbatim to production.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người đọc có thể:
+After this lesson, the reader will be able to:
 
-1. Phân biệt Java heap, metaspace, direct/native memory, thread stacks và process/container memory.
-2. Mô tả object allocation, object reachability, young/old generation và các dạng thu gom của JVM.
-3. Giải thích **STW pause**, safepoint, concurrent GC và vì sao “concurrent” không đồng nghĩa “không bao giờ dừng”.
-4. Phân biệt pause duration, GC frequency, total GC time, allocation rate, heap occupancy và promotion.
-5. Liên hệ GC/safepoint pauses với latency của HTTP request, worker threads, queueing và p95/p99/p99.9.
-6. Thu thập và diễn giải GC unified logging, JFR, JMX, `jcmd` và `jstat` theo khả năng JDK.
-7. Phân biệt G1, Parallel GC, ZGC và Shenandoah theo mục tiêu throughput/latency và mức hỗ trợ.
-8. Hiểu vai trò của `-Xms`, `-Xmx`, `-XX:MaxGCPauseMillis` và memory limits trong container.
-9. Nhận biết allocation pressure, memory leak, classloader leak khi redeploy WAR, humongous objects và nguy cơ OutOfMemoryError.
-10. Thiết kế load test và runbook xử lý latency do GC có guardrails và so sánh trước/sau.
+1. Distinguish Java heap, metaspace, direct/native memory, thread stacks, and process/container memory.
+2. Describe object allocation, object reachability, young/old generations, and JVM collection types.
+3. Explain **STW pauses**, safepoints, concurrent GC, and why "concurrent" does not mean "never pauses."
+4. Distinguish pause duration, GC frequency, total GC time, allocation rate, heap occupancy, and promotion.
+5. Relate GC/safepoint pauses to HTTP request latency, worker threads, queueing, and p95/p99/p99.9.
+6. Collect and interpret GC unified logging, JFR, JMX, `jcmd`, and `jstat` as supported by the JDK.
+7. Differentiate G1, Parallel GC, ZGC, and Shenandoah by throughput/latency goals and support level.
+8. Understand the roles of `-Xms`, `-Xmx`, `-XX:MaxGCPauseMillis`, and container memory limits.
+9. Recognize allocation pressure, memory leaks, classloader leaks on WAR redeploy, humongous objects, and `OutOfMemoryError` risks.
+10. Design load tests and GC-latency troubleshooting runbooks with guardrails and before/after comparisons.
 
-## 2. Mô hình bộ nhớ JVM: heap không phải toàn bộ RAM của Tomcat
+## 2. JVM Memory Model: Heap Is Not All of Tomcat's RAM
 
-Tomcat là một process JVM. Bộ nhớ mà hệ điều hành/container thấy không chỉ gồm Java heap.
+Tomcat is a JVM process. The memory seen by the operating system/container consists of more than the Java heap.
 
 ~~~mermaid
 flowchart TD
@@ -40,45 +40,45 @@ flowchart TD
     P --> OS[OS and container memory accounting]
 ~~~
 
-Sơ đồ diễn giải **các loại vùng nhớ**, không phải mọi vùng là một phân vùng cố định với kích thước biết trước. Với những garbage collectors mới, cách tổ chức generations và region/heap có thể khác; không áp dụng sơ đồ Young/Old theo cùng một cách cho mọi collector.
+The diagram illustrates **types of memory regions**, not fixed partitions of predetermined sizes. With newer garbage collectors, generations and region/heap organization can differ; do not apply the Young/Old diagram identically to every collector.
 
-| Vùng | Chứa gì? | Thường liên quan tới |
+| Region | What does it hold? | Typically associated with |
 |---|---|---|
-| **Java heap** | Objects/arrays được JVM quản lý GC | Allocation rate, young/mixed/full GC, Java heap OOM |
-| **Metaspace** | Metadata của classes, classloaders | WAR redeploy, dynamic class generation, metaspace OOM |
-| **Code cache** | Mã máy do JIT compile | JIT activity, code cache pressure |
-| **Thread stacks** | Call stacks và stack frames của threads | Số Tomcat workers, application executors, native OOM |
-| **Direct/off-heap buffers** | Buffers ngoài Java heap, NIO/TLS/network | ByteBuffer allocation, direct memory OOM |
-| **Native JVM/OS memory** | GC structures, libc, threads, internal caches | RSS/container OOM dù heap còn trống |
+| **Java heap** | Objects/arrays managed by JVM GC | Allocation rate, young/mixed/full GC, Java heap OOM |
+| **Metaspace** | Class metadata, classloaders | WAR redeploy, dynamic class generation, metaspace OOM |
+| **Code cache** | Machine code compiled by JIT | JIT activity, code cache pressure |
+| **Thread stacks** | Call stacks and stack frames of threads | Tomcat workers count, app executors, native OOM |
+| **Direct/off-heap buffers** | Buffers outside Java heap, NIO/TLS/network | `ByteBuffer` allocation, direct memory OOM |
+| **Native JVM/OS memory** | GC structures, libc, threads, internal caches | RSS/container OOM even when heap has free space |
 
-### 2.1. Heap usage khác process RSS
+### 2.1. Heap Usage Differs from Process RSS
 
-- **Heap used:** phần bộ nhớ heap đang chứa đối tượng còn sử dụng theo cách đo của JVM.
-- **Heap committed:** vùng heap JVM đã cam kết và có thể dùng; không đồng nghĩa toàn bộ đã chứa objects sống.
-- **Heap max:** giới hạn heap được đặt/tính, thường liên quan `-Xmx`.
-- **RSS / resident memory:** bộ nhớ vật lý đang cư trú theo đo đạc OS; gồm cả non-heap/native và chịu ảnh hưởng mapping/sharing.
-- **Container memory usage:** phụ thuộc cgroup và định nghĩa bộ đo, có thể gồm cache hoặc thành phần ngoài Java process.
+- **Heap used:** heap memory currently holding live/in-use objects as measured by the JVM.
+- **Heap committed:** heap area the JVM has committed and can use; does not mean all of it holds live objects.
+- **Heap max:** configured/computed heap limit, typically related to `-Xmx`.
+- **RSS / resident memory:** physical memory currently resident per OS measurement; includes non-heap/native memory and is affected by mappings/sharing.
+- **Container memory usage:** depends on cgroup and meter definitions; can include caches or components outside the Java process.
 
-Không kết luận “heap còn 40% nên container không thể OOM”. Một Tomcat có heap `-Xmx=2g` vẫn có thể dùng nhiều RAM hơn 2 GiB do direct buffers, metaspace, stacks và JVM/native overhead. Ngược lại RSS tăng không mặc nhiên là **Java object leak**.
+Never conclude "40% heap is free so the container cannot OOM." A Tomcat JVM with `-Xmx=2g` can still consume more than 2 GiB RAM due to direct buffers, metaspace, stacks, and JVM/native overhead. Conversely, rising RSS is not automatically a **Java object leak**.
 
-### 2.2. Dòng bộ nhớ từ request
+### 2.2. Memory Flow from a Request
 
-Một request Tomcat có thể tạo:
+A Tomcat request can allocate:
 
-- HTTP headers/path/cookie strings và parsing objects.
-- JSON/XML request/response DTOs và buffers.
-- Collections, caches tạm, template rendering objects.
-- Database result rows được chuyển thành entity.
+- HTTP headers/path/cookie strings and parsing objects.
+- JSON/XML request/response DTOs and buffers.
+- Collections, temporary caches, template rendering objects.
+- Database result rows converted into entities.
 - Compression/TLS/network buffers.
-- Objects được giữ lại trong `HttpSession`, cache hoặc queues.
+- Objects retained in `HttpSession`, caches, or queues.
 
-Objects ngắn hạn có thể được thu hồi nhanh; objects được giữ bởi session/cache/static reference có thể sống lâu và tăng **live-set**. Tối ưu GC không thể “dọn” object vẫn còn reachable theo các reference hợp lệ của JVM.
+Short-lived objects can be reclaimed quickly; objects held by sessions/caches/static references can survive long and grow the **live-set**. GC tuning cannot "clean up" objects that remain reachable via valid JVM references.
 
-## 3. Garbage collection thu hồi object như thế nào?
+## 3. How Does Garbage Collection Reclaim Objects?
 
-Theo khái niệm reachability, object có thể thu gom khi không còn reachable từ các roots có liên quan (threads, static fields, JNI references, classloader roots, v.v.) theo thuật toán GC đang sử dụng. GC không đơn thuần đếm biến local và cũng không được đảm bảo chạy đúng lúc code gọi `System.gc()`.
+Under reachability rules, an object becomes eligible for collection when no longer reachable from relevant roots (threads, static fields, JNI references, classloader roots, etc.) per the active GC algorithm. GC does not merely count local variables, nor is it guaranteed to run precisely when code calls `System.gc()`.
 
-### 3.1. Allocation và sống sót
+### 3.1. Allocation and Survival
 
 ~~~mermaid
 flowchart LR
@@ -91,32 +91,32 @@ flowchart LR
     G --> F[Memory becomes reusable]
 ~~~
 
-Trong các collectors dạng generational, nhiều object ngắn hạn được tạo trong vùng young và chết sau một vài thời điểm; những object còn sống sau các vòng GC có thể được giữ/moved/promoted theo chính sách collector. Chi tiết như eden, survivor, old region, region relocation và generations phụ thuộc collector/JDK.
+In generational collectors, many short-lived objects are created in the young region and die soon after; objects surviving collection cycles can be retained/moved/promoted per collector policy. Details such as eden, survivor, old regions, region relocation, and generations depend on the collector/JDK.
 
-**Đừng coi young GC là lỗi.** Một ứng dụng xử lý nhiều requests bình thường thường tạo nhiều objects và thực hiện thu gom thường xuyên. Câu hỏi là lượng allocation, thời gian pause và ảnh hưởng tới latency/SLO có hợp lý không.
+**Do not treat young GC as a bug.** A normal application serving many requests allocates many objects and collects frequently. The real question is whether allocation volume, pause duration, and latency/SLO impact are reasonable.
 
-### 3.2. Generational hypothesis
+### 3.2. The Generational Hypothesis
 
-Ý tưởng thường gặp là nhiều objects chết sớm, một số ít sống lâu. Generational collectors tối ưu việc thu gom bằng cách tập trung vào nhóm có vòng đời ngắn. Nhưng không nên mặc định mọi JVM/collector là generational hoặc mọi object sống qua hai lần GC là “old”: đó là chi tiết implementation.
+The common observation is that most objects die young while a few live long. Generational collectors optimize reclamation by focusing on short-lived groups. However, do not assume every JVM/collector is generational or that every object surviving two GCs is "old": those are implementation details.
 
-### 3.3. Một số loại GC event
+### 3.3. Common Types of GC Events
 
-| Thuật ngữ | Mô tả đơn giản | Điều cần đo |
+| Term | Simple description | What to measure |
 |---|---|---|
-| Young collection | Thu hồi objects ở vùng/vai trò young | Pause, reclaimed bytes, tần suất |
-| Mixed collection (G1) | G1 thu gom young và một số old regions | Pause, old occupancy, evacuation |
-| Concurrent marking/relocation | GC làm một phần công việc cùng application threads | CPU overhead, phases và STW components |
-| Full GC | Thu gom phạm vi rộng, thường là tín hiệu nghiêm trọng với low-latency targets | Nguyên nhân trigger, pause, memory sau GC |
-| Reference processing | Xử lý soft/weak/phantom references tùy GC | Pause/workload impact |
-| Safepoint | Điểm phối hợp để JVM thực hiện một số thao tác nhất quán | Time-to-safepoint và operation duration |
+| Young collection | Reclaims objects in the young region/role | Pauses, reclaimed bytes, frequency |
+| Mixed collection (G1) | G1 collects young plus selected old regions | Pauses, old occupancy, evacuation |
+| Concurrent marking/relocation | GC performs part of its work alongside application threads | CPU overhead, phases, and STW components |
+| Full GC | Broad collection, usually a serious warning for low-latency targets | Trigger cause, pauses, post-GC memory |
+| Reference processing | Handles soft/weak/phantom references per GC | Pause/workload impact |
+| Safepoint | Coordination point for the JVM to perform consistent operations | Time-to-safepoint and operation duration |
 
-Không dùng từ “Full GC” để gộp mọi pause dài: một pause G1 evacuation, một safepoint không phải GC hoặc một giai đoạn concurrent collector đều có ý nghĩa khác nhau.
+Do not lump every long pause under the term "Full GC": a G1 evacuation pause, a non-GC safepoint, and a concurrent collector phase each have distinct meanings.
 
-## 4. Stop-The-World và safepoint
+## 4. Stop-The-World and Safepoints
 
-**STW** là khoảng mà các Java application threads (mutator threads) bị dừng/tạm ngừng để JVM thực hiện một số công việc cần trạng thái nhất quán, thường liên quan GC nhưng không chỉ GC.
+**STW** is an interval during which Java application threads (mutator threads) are paused so the JVM can perform work requiring a consistent state, often GC-related though not exclusively GC.
 
-Ví dụ request đang chạy:
+Example of a running request:
 
 ~~~mermaid
 sequenceDiagram
@@ -133,49 +133,49 @@ sequenceDiagram
     T-->>C: HTTP 200
 ~~~
 
-Trong ví dụ này query DB đã hoàn tất, nhưng Tomcat worker không tiếp tục serialize/send response cho tới khi STW pause kết thúc. Trên timeline client, phần pause có thể làm tăng tổng latency. Tuy nhiên mức tăng cụ thể phụ thuộc **thời điểm pause**, thread đang làm gì, proxy/network buffering và số requests chịu ảnh hưởng.
+In this example the DB query has completed, yet the Tomcat worker cannot proceed to serialize/send the response until the STW pause finishes. On the client timeline, the pause can inflate total latency. However, the exact increase depends on **pause timing**, what the thread was doing, proxy/network buffering, and how many requests were affected.
 
-### 4.1. Safepoint không chỉ dành cho GC
+### 4.1. Safepoints Are Not Only for GC
 
-JVM có thể cần safepoint cho nhiều thao tác như một số deoptimization hoặc hoạt động runtime khác, tùy JDK. GC logs và **safepoint logs** nên được quan sát để phân biệt:
+The JVM may require safepoints for various operations such as certain deoptimizations or other runtime activities, depending on the JDK. Observe both GC logs and **safepoint logs** to distinguish:
 
-- Thời gian chờ các threads đạt safepoint/synchronization.
-- Thời gian JVM thực hiện thao tác khi ở safepoint.
-- Loại operation, có phải GC hay không.
+- Time spent waiting for threads to reach a safepoint/synchronization.
+- Time spent by the JVM performing the operation at the safepoint.
+- Operation type—whether it is GC or not.
 
-Nếu GC pause events ngắn nhưng safepoint total time dài, đừng mặc định bộ thu gom rác có bug. Phải xem thời gian tới safepoint và nguyên nhân thực.
+If GC pause events are short while total safepoint time is long, do not assume the garbage collector has a bug. Inspect time-to-safepoint and the real cause.
 
-### 4.2. Concurrent GC vẫn có STW
+### 4.2. Concurrent GC Still Has STW Pauses
 
-Một collector được gọi **concurrent/low-pause** thực hiện nhiều công việc cùng lúc với application threads, thường giảm một số loại pause. Nhưng vẫn có thể có những STW phases ngắn và chi phí CPU/memory barriers hoặc concurrent work. **“Concurrent” không có nghĩa “zero GC overhead”, “mọi request không bao giờ chậm” hoặc “không cần đủ CPU”.**
+A collector labeled **concurrent/low-pause** performs much of its work concurrently with application threads, typically reducing certain pauses. Yet there can still be short STW phases plus CPU/memory-barrier overhead or concurrent work costs. **"Concurrent" does not mean "zero GC overhead," "no request is ever slow," or "no CPU headroom needed."**
 
-### 4.3. Pause time và application throughput
+### 4.3. Pause Time and Application Throughput
 
-GC gây tác động qua ít nhất ba cơ chế:
+GC affects performance through at least three mechanisms:
 
-1. **STW latency:** application threads không xử lý Java work trong pause.
-2. **Concurrent CPU contention:** GC threads cùng tiêu CPU với application threads.
-3. **Allocation/heap pressure:** CPU/cache/memory bandwidth, promotion và memory retention làm tăng work và nguy cơ GC không theo kịp.
+1. **STW latency:** application threads do not run Java work during pauses.
+2. **Concurrent CPU contention:** GC threads compete for CPU with application threads.
+3. **Allocation/heap pressure:** CPU/cache/memory bandwidth, promotion, and memory retention increase work and risk GC falling behind.
 
-Hai collector có pause distribution khác nhau có thể tạo throughput khác nhau. Một bộ thu gom có pause nhỏ hơn nhưng dùng CPU concurrent nhiều hơn không mặc nhiên có hiệu năng tổng tốt hơn với một ứng dụng CPU-bound.
+Two collectors with different pause distributions can yield different throughput. A collector with smaller pauses that burns more concurrent CPU does not automatically deliver better total performance for a CPU-bound application.
 
-### 4.4. System.gc() không phải giải pháp dọn heap theo request
+### 4.4. `System.gc()` Is Not a Per-Request Heap Cleanup Solution
 
-`System.gc()` là một gợi ý/đề nghị với JVM và có thể gây hoạt động GC tốn kém tùy collector/flags/version. Không gọi nó định kỳ từ Servlet hoặc sau mỗi batch để “giảm lag”; có thể gây pause nặng hơn và không thu hồi objects vẫn còn reachable.
+`System.gc()` is a hint/suggestion to the JVM and can trigger expensive GC activity depending on the collector/flags/version. Do not call it periodically from a Servlet or after each batch to "reduce lag"; it can worsen pauses and cannot reclaim still-reachable objects.
 
-Nếu phát hiện explicit GC trong logs, điều tra thư viện/công cụ/JMX đã trigger, và cân nhắc chính sách JVM phù hợp sau khi kiểm chứng.
+If explicit GCs appear in logs, investigate which library/tool/JMX call triggered them and consider appropriate JVM policies after verification.
 
-## 5. GC pause đi vào latency p95/p99 ra sao?
+## 5. How Do GC Pauses Enter p95/p99 Latency?
 
-Để hiểu tail latency cần phân biệt ba phép đo:
+To understand tail latency, separate three measurements:
 
-- **Request latency end-to-end:** thời gian từ phía client/load balancer tới khi nhận kết quả; gồm queueing, network, Tomcat và downstream.
-- **Application/request processing time:** phần thời gian Tomcat/ứng dụng đo được, có thể gồm CPU, blocking I/O, lock và GC-related delays.
-- **GC pause time:** thời gian của một GC/safepoint operation theo JVM logging, không phải một request timer.
+- **End-to-end request latency:** time from client/load balancer until receiving the result; includes queueing, network, Tomcat, and downstream.
+- **Application/request processing time:** time measured by Tomcat/application, which may include CPU, blocking I/O, locks, and GC-related delays.
+- **GC pause time:** duration of a GC/safepoint operation per JVM logging, not a request timer.
 
-Một pause dài `180 ms` có thể ảnh hưởng nhiều requests đồng thời. Nhưng **không thể lấy GC pause p99 cộng thẳng request p99** để suy ra p99 cuối cùng; hai phân phối không liên kết từng sample và phép cộng phân vị không đúng nói chung.
+A single `180 ms` pause can hit multiple concurrent requests. Yet **you cannot simply add GC pause p99 to request p99** to predict final p99; the two distributions are not sample-paired and quantiles do not add linearly in general.
 
-### 5.1. Timeline minh họa
+### 5.1. Illustrative Timeline
 
 ~~~text
 Time (ms)    0      50     100    150    200    250    300
@@ -188,69 +188,69 @@ Request C:                [queued during STW =======][work]
 GC:                       [  120 ms pause  ]
 ~~~
 
-Thời điểm pause quyết định ảnh hưởng tới từng request. Request đã hoàn thành trước pause không bị kéo dài; request bắt đầu trong pause có thể chờ JVM/worker tiếp tục. Với asynchronous I/O, một số hoạt động OS/network vẫn tiến triển trong khi Java mutators dừng, nên **không mặc định toàn bộ wall-clock pause được cộng như nhau cho mọi request**.
+Pause timing determines the impact on each request. A request finishing before the pause is untouched; a request arriving during the pause waits for the JVM/worker to resume. With asynchronous I/O, some OS/network activity can still progress while Java mutators are paused, so **do not assume the entire wall-clock pause adds identically to every request**.
 
-### 5.2. Quan sát p50, p95, p99 và p99.9
+### 5.2. Observing p50, p95, p99, and p99.9
 
-| Tình huống | P50 | P95/P99 | Điều cần nghi ngờ |
+| Situation | P50 | P95/P99 | What to suspect |
 |---|---|---|---|
-| Nhiều requests nhanh, ít requests trùng GC pause dài | Gần bình thường | Spike rõ | STW/safepoint tail amplification |
-| GC pauses ngắn nhưng rất thường xuyên và concurrent CPU cao | Có thể tăng | Có thể tăng | GC CPU overhead/allocation pressure |
-| Mọi requests chậm cùng lúc với DB query latency tăng | Tăng | Tăng | DB/downstream hoặc GC là hậu quả |
-| RPS tăng, Tomcat busy threads/queues tăng | Tăng nhẹ hoặc mạnh | Spike | Saturation/queueing, cần phân biệt gốc |
-| GC logs bình thường, request p99 xấu | Bình thường hoặc tăng | Xấu | Pool wait, I/O, locks, proxy, client network |
+| Most requests fast, a few hit a long GC pause | Near normal | Clear spike | STW/safepoint tail amplification |
+| Short but frequent GC pauses and high concurrent CPU | May rise | May rise | GC CPU overhead/allocation pressure |
+| All requests slow alongside rising DB query latency | Rises | Rises | DB/downstream, or GC is secondary |
+| RPS rises, Tomcat busy threads/queues grow | Slight or sharp rise | Spike | Saturation/queueing; isolate root |
+| GC logs normal, request p99 bad | Normal or rising | Bad | Pool waits, I/O, locks, proxy, client network |
 
-**P99 latency** là một phân vị của requests đã được đo trong một cửa sổ/thống kê phù hợp; không phải “99% tất cả requests luôn nhanh”. Nếu có sampling hoặc đo chỉ successful requests, bạn có thể bỏ qua timeouts — nhóm requests thường đau nhất.
+**P99 latency** is a quantile of measured requests within a window/statistic; it does not mean "99% of all requests are always fast." If sampling is used or only successful requests are timed, timeouts—often the worst requests—may be omitted.
 
-### 5.3. Coordinated omission
+### 5.3. Coordinated Omission
 
-Một công cụ load test theo mô hình closed-loop có thể ngừng tạo requests khi JVM đang pause, rồi ghi nhận số requests ít hơn trong khoảng downtime. Kết quả p99 có thể **đẹp giả** vì những arrivals lẽ ra xuất hiện trong khoảng pause đã không được đo.
+A closed-loop load generator may stop sending new requests while the JVM is paused, recording fewer requests during the stall. Resulting p99 figures can look **artificially good** because arrivals that should have occurred during the pause were never measured.
 
-Với bài test GC/tail latency, phân biệt arrival rate, completed rate và client-observed latency; dùng load generator biết kiểm soát **coordinated omission** nếu có thể. Không dùng throughput trung bình hoặc server-side handler timer làm thước đo duy nhất.
+For GC/tail-latency tests, separate arrival rate, completion rate, and client-observed latency; use a load generator capable of handling **coordinated omission** when possible. Do not rely solely on average throughput or server-side handler timers.
 
-### 5.4. Hệ quả ở proxy và timeout
+### 5.4. Consequences at Proxy and Timeouts
 
-Trong một STW pause:
+During an STW pause:
 
-1. Java handler có thể chưa kịp tạo hoặc hoàn tất response.
-2. Reverse proxy vẫn có các timeout riêng cho upstream.
-3. Nếu pause cộng queueing vượt timeout, proxy có thể trả `504` hoặc đóng upstream connection.
-4. Tomcat sau khi resume có thể vẫn tiếp tục code xử lý dù client đã bỏ đi, tùy framework và cancellation.
+1. The Java handler may not finish building or sending the response in time.
+2. The reverse proxy still enforces its own upstream timeouts.
+3. If pause plus queueing exceeds timeout, the proxy can return `504` or close the upstream connection.
+4. Once resumed, Tomcat may continue running handler code even though the client disconnected, depending on framework and cancellation.
 
-Vì vậy, một spike 504 **có thể liên quan** GC nhưng 504 một mình không chứng minh GC. Cần so timestamp giữa proxy logs, request traces, GC pauses và worker concurrency.
+Thus a 504 spike **can correlate with** GC, yet a 504 alone does not prove GC. Align timestamps across proxy logs, request traces, GC pauses, and worker concurrency.
 
-## 6. GC metrics nào thật sự hữu ích?
+## 6. Which GC Metrics Are Truly Useful?
 
-Không nên giám sát chỉ bằng “% heap used”. Một dashboard cần mô tả bộ nhớ, hoạt động GC và ảnh hưởng lên dịch vụ.
+Do not monitor solely "% heap used." A dashboard needs to cover memory, GC activity, and service impact.
 
-| Metric | Định nghĩa | Câu hỏi |
+| Metric | Definition | Question |
 |---|---|---|
-| Heap used/committed/max | Bộ nhớ heap tại thời điểm đo | Live-set có tăng sau GC không? |
-| Allocation rate | Bytes objects được cấp phát theo thời gian | Mỗi request có tạo nhiều object hơn trước? |
-| GC pause duration | Phân phối thời gian STW của GC events | Pause p95/p99/max có vượt mục tiêu? |
-| GC pause time rate | Tổng thời gian pause trong window (đúng cách cộng/giới hạn) | Bao nhiêu thời gian ứng dụng bị dừng? |
-| GC event frequency | Số events theo loại và thời gian | Tần suất tăng khi workload thay đổi? |
-| Post-GC occupancy | Heap còn dùng sau event | Objects sống lâu có tích lũy? |
-| Old/tenured occupancy | Dung lượng long-lived objects | Live set hoặc promotion tăng? |
-| Promotion/evacuation | Objects sống sót chuyển vùng theo collector | Áp lực old generation/regions? |
-| GC CPU | CPU dùng cho GC threads khi bộ đo hỗ trợ | GC tranh CPU với ứng dụng? |
-| Safepoint total/sync time | Thời gian đến và thực hiện safepoint | Pause do GC hay operation khác? |
-| Direct buffer/metaspace/native | Non-heap memory | Container OOM dù heap khỏe? |
-| Request latency and throughput | p50/p95/p99, RPS, errors | Ảnh hưởng người dùng có trùng GC không? |
+| Heap used/committed/max | Heap memory at measurement time | Is the post-GC live-set growing? |
+| Allocation rate | Bytes of objects allocated over time | Is each request allocating more objects than before? |
+| GC pause duration | STW time distribution of GC events | Do p95/p99/max pauses exceed targets? |
+| GC pause time rate | Total pause time in window (properly non-overlapping/bounded) | How much time is the app stopped? |
+| GC event frequency | Event count by type over time | Does frequency jump as workload shifts? |
+| Post-GC occupancy | Heap still used after an event | Are long-lived objects accumulating? |
+| Old/tenured occupancy | Volume of long-lived objects | Is live-set or promotion growing? |
+| Promotion/evacuation | Surviving objects moved across regions per collector | Pressure on old generation/regions? |
+| GC CPU | CPU spent by GC threads where supported | Is GC competing with app for CPU? |
+| Safepoint total/sync time | Time to reach and run safepoints | Are pauses from GC or another operation? |
+| Direct buffers/metaspace/native | Non-heap memory | Can container OOM while heap is healthy? |
+| Request latency and throughput | p50/p95/p99, RPS, errors | Does user impact align with GC? |
 
-### 6.1. Thuộc tính JMX không đồng nhất
+### 6.1. Non-Uniform JMX Attributes
 
-Java platform MBeans có thể cung cấp `MemoryMXBean`, `GarbageCollectorMXBean`, `MemoryPoolMXBean` và `ThreadMXBean`. `GarbageCollectorMXBean.getCollectionCount()` và `getCollectionTime()` có đơn vị/cách diễn giải phù hợp API, nhưng collectors có thể dùng nhiều MBeans, hoặc thống kê concurrent/pause theo cách khác nhau.
+Java platform MBeans provide `MemoryMXBean`, `GarbageCollectorMXBean`, `MemoryPoolMXBean`, and `ThreadMXBean`. `GarbageCollectorMXBean.getCollectionCount()` and `getCollectionTime()` follow API units/semantics, yet collectors may expose multiple MBeans or account concurrent vs pause time differently.
 
-Vì vậy không cộng bừa collection time của nhiều GC MBeans rồi gọi là “% STW time”. Xem **collector cụ thể**, metric descriptions và cách exporter chuyển đổi units. Nếu muốn precision, đối chiếu GC unified logs/JFR pause events.
+Therefore do not blindly sum collection times across multiple GC MBeans and call it "% STW time." Check the **specific collector**, metric descriptions, and exporter unit conversions. For precision, cross-check GC unified logs/JFR pause events.
 
-### 6.2. GC pause % không phải CPU GC %
+### 6.2. GC Pause % Is Not GC CPU %
 
-Ví dụ trong một phút có tổng cộng 300 ms STW pauses được tính không trùng lặp: tỷ lệ pause wall-clock trong cửa sổ này là khoảng **0,5%**, nhưng GC có thể tiêu nhiều CPU ngoài những pauses khi concurrent work diễn ra. Ngược lại, một pause duy nhất 300 ms vẫn có thể vi phạm SLO p99 nghiêm ngặt dù pause ratio trung bình nhỏ.
+For instance, if one minute contains 300 ms of non-overlapping STW pauses, the wall-clock pause ratio in that window is roughly **0.5%**, yet GC may burn much more CPU outside those pauses during concurrent work. Conversely, a single 300 ms pause can still breach a strict p99 SLO despite a small average pause ratio.
 
-### 6.3. Heap sawtooth có bình thường không?
+### 6.3. Is a Heap Sawtooth Normal?
 
-Nhiều ứng dụng có đường heap used tăng do allocation rồi giảm sau GC:
+Many applications exhibit heap used rising via allocation and dropping after GC:
 
 ~~~text
 heap used
@@ -261,118 +261,118 @@ heap used
    +--------------------------------> time
 ~~~
 
-Đường sawtooth tự nó **không phải memory leak**. Điều đáng nghi là **mức thấp sau GC** tăng dần qua nhiều chu kỳ với workload tương đương và không có nguyên nhân cache warm-up/data growth hợp lệ.
+A sawtooth itself **is not a memory leak**. What warrants suspicion is a **post-GC floor** climbing steadily across cycles under equivalent workload without legitimate cache warm-up or data growth.
 
-## 7. Các collectors JVM: G1, Parallel, ZGC và Shenandoah
+## 7. JVM Collectors: G1, Parallel, ZGC, and Shenandoah
 
-JDK và distribution quyết định collectors nào tồn tại và được hỗ trợ. Đừng kết luận một flag có thể dùng trên Tomcat chỉ vì thấy nó trong một bài viết về một JVM khác.
+The JDK and distribution determine which collectors exist and are supported. Never assume a flag works on Tomcat merely because you saw it in an article for another JVM.
 
-| Collector | Mục tiêu tổng quát | Đặc điểm cần lưu ý |
+| Collector | General goal | Key traits to note |
 |---|---|---|
-| **G1 GC** | Cân bằng throughput, heap management và mục tiêu pause | Region-based, young/mixed collections, concurrent marking; vẫn có STW pauses |
-| **Parallel GC** | Throughput với parallel STW collection | Có thể phù hợp batch/throughput-first; pauses có thể dài với live set lớn |
-| **ZGC** | Low-latency với phần lớn công việc concurrent | Vẫn có STW phases/CPU overhead; generation support phụ thuộc JDK |
-| **Shenandoah** | Low-pause concurrent collection | Không phải mọi JDK distribution đều cung cấp; behavior phụ thuộc bản |
+| **G1 GC** | Balances throughput, heap management, and pause goals | Region-based, young/mixed collections, concurrent marking; still has STW pauses |
+| **Parallel GC** | Throughput with parallel STW collection | Can suit batch/throughput-first workloads; pauses can be long with large live sets |
+| **ZGC** | Low latency with most work concurrent | Still has STW phases/CPU overhead; generational support depends on JDK |
+| **Shenandoah** | Low-pause concurrent collection | Not provided by every JDK distribution; behavior varies by release |
 
 ### 7.1. G1 GC
 
-G1 dùng regions và phối hợp các giai đoạn concurrent/stop-the-world để quản lý heap. Young collections có thể xảy ra thường xuyên; mixed collections giúp thu gom thêm old regions khi có điều kiện. Khi allocation hoặc live-set quá lớn so với heap/CPU, G1 có thể không đáp ứng pause target và có thể xảy ra các giai đoạn nặng hơn như evacuation failure hoặc Full GC, tùy tình huống.
+G1 uses regions and coordinates concurrent/stop-the-world phases to manage the heap. Young collections occur regularly; mixed collections reclaim old regions when eligible. When allocation or live-set exceeds heap/CPU capacity, G1 may miss pause targets and hit heavier phases such as evacuation failure or Full GC, depending on the situation.
 
-Một số dấu hiệu cần xem trong logs:
+Signs to watch in logs:
 
 - G1 Evacuation Pause / young normal/mixed events.
-- Concurrent mark cycle và thời gian hoàn thành.
+- Concurrent mark cycle and completion duration.
 - Humongous allocations/regions.
-- To-space exhausted / evacuation failure hoặc Full GC.
-- Heap occupancy trước/sau event.
+- To-space exhausted / evacuation failure or Full GC.
+- Pre/post-event heap occupancy.
 
-Không cứ thấy “G1 Young” là phải đổi collector. Đối chiếu pause distribution và request SLO.
+Do not switch collectors simply because you see "G1 Young." Evaluate pause distribution against request SLOs.
 
 ### 7.2. Parallel GC
 
-Parallel GC thường ưu tiên throughput bằng cách dùng nhiều GC threads trong STW phases. Nếu ứng dụng Tomcat không có yêu cầu tail latency chặt, đã có memory headroom và muốn tối đa throughput, đây có thể là một phương án thử nghiệm. Nhưng với dịch vụ tương tác nhạy cảm p99, cần kiểm chứng pauses vì một số workload có STW lâu.
+Parallel GC generally prioritizes throughput using multiple GC threads during STW phases. If a Tomcat application lacks tight tail-latency requirements, has memory headroom, and wants maximum throughput, it can be an experimental option. For p99-sensitive interactive services, validate pauses carefully since some workloads incur long STWs.
 
 ### 7.3. ZGC
 
-ZGC được thiết kế nhằm giảm độ dài pauses bằng xử lý concurrent. Trên **JDK 21**, có hỗ trợ **Generational ZGC** theo cấu hình phiên bản ấy, và các JDK mới hơn có thể thay đổi lựa chọn/mặc định. Vì vậy, đừng đưa một cấu hình `-XX:+ZGenerational` của JDK 21 áp máy móc cho mọi JDK đời khác; kiểm tra flags/tài liệu của **JDK đang chạy**.
+ZGC is designed to reduce pause durations via concurrent processing. On **JDK 21**, **Generational ZGC** is supported under that version's flags, while newer JDKs may change options/defaults. Therefore do not mechanically copy a JDK 21 `-XX:+ZGenerational` flag to every other JDK release; check the **running JDK's** flags/docs.
 
-ZGC không làm application code tiêu ít CPU tự nhiên và không sửa memory leak. Một ứng dụng allocations cao có thể cần CPU cho concurrent GC; nếu cgroup CPU limit quá thấp, GC khó theo kịp hoặc application throughput có thể giảm.
+ZGC does not inherently make application code use less CPU, nor does it fix memory leaks. High-allocation applications need CPU for concurrent GC; if cgroup CPU limits are too tight, GC can fall behind or application throughput can drop.
 
 ### 7.4. Shenandoah
 
-Shenandoah thực hiện nhiều công việc GC concurrent nhằm giảm pause; mức có sẵn/phương thức cấu hình phụ thuộc OpenJDK build/vendor/version. Không giả định “máy có Java 17 tức chắc chắn có Shenandoah” mà chưa kiểm tra JVM distribution.
+Shenandoah performs extensive concurrent GC work to shrink pauses; availability and configuration depend on OpenJDK build/vendor/version. Do not assume "having Java 17 guarantees Shenandoah" without checking the JVM distribution.
 
-### 7.5. Chọn collector theo SLO, không theo tên
+### 7.5. Choose Collectors by SLO, Not by Name
 
-Tiêu chí:
+Criteria:
 
-1. Request SLO và tail-latency goal (ví dụ p99 tối đa, error budget).
-2. Heap/live-set size, allocation rate và object survival.
-3. CPU headroom cho concurrent work và container quota.
-4. Throughput phải đạt, startup/warm-up behavior.
-5. Khả năng instrumentation/observability và vận hành của tổ chức.
-6. JDK version, vendor support và rollout/rollback.
+1. Request SLOs and tail-latency goals (e.g., max p99, error budget).
+2. Heap/live-set size, allocation rate, and object survival.
+3. CPU headroom for concurrent work and container quota.
+4. Required throughput, startup/warm-up behavior.
+5. Organizational instrumentation/observability and operational readiness.
+6. JDK version, vendor support, and rollout/rollback.
 
-Chỉ so sánh collectors khi **workload, JDK, heap/container limits và load shape đủ tương đương**, và chấp nhận rằng thay đổi collector có thể thay đổi CPU/RSS ngay cả khi pauses giảm.
+Compare collectors only when **workload, JDK, heap/container limits, and load shape are comparable**, and accept that switching collectors can change CPU/RSS even as pauses drop.
 
-## 8. JVM flags quan trọng: Xms, Xmx và mục tiêu pause
+## 8. Key JVM Flags: `Xms`, `Xmx`, and Pause Targets
 
-Các cờ JVM phải đặt ở **Java process startup**, trước khi Tomcat khởi chạy. Một ứng dụng WAR không tự thay đổi max heap của JVM bằng cách sửa `web.xml` hoặc một system property bất kỳ.
+JVM flags must be set at **Java process startup**, before Tomcat launches. A WAR application cannot change JVM max heap by editing `web.xml` or setting a random system property.
 
-### 8.1. Các cờ thường gặp
+### 8.1. Common Flags
 
-| Cờ | Ý nghĩa | Lưu ý |
+| Flag | Meaning | Notes |
 |---|---|---|
-| `-Xms` | Initial heap size | Không tự suy ra committed/RSS cố định suốt quá trình |
-| `-Xmx` | Maximum Java heap size | Không phải toàn bộ memory limit của process |
-| `-XX:+UseG1GC` | Chọn G1 khi JDK hỗ trợ | Có thể đã là mặc định tùy JDK/ergonomics |
-| `-XX:MaxGCPauseMillis=N` | Soft goal cho một số collectors như G1 | **Không phải SLA**, JVM không bảo đảm mọi pause nhỏ hơn N |
-| `-XX:+UseParallelGC` | Chọn Parallel GC khi hỗ trợ | Thường cần benchmark throughput vs latency |
-| `-XX:+UseZGC` | Chọn ZGC khi hỗ trợ | Behavior/flags theo JDK version |
-| `-XX:+UseShenandoahGC` | Chọn Shenandoah khi build hỗ trợ | Không áp nếu JVM không cung cấp |
-| `-Xlog:gc...` | Unified GC logging trên JDK 9+ | Cú pháp khác logging của JDK 8 |
-| `-XX:+HeapDumpOnOutOfMemoryError` | Tạo dump trong một số OOM conditions | File lớn/nhạy cảm, có thể không chạy khi OS kill |
+| `-Xms` | Initial heap size | Does not imply fixed committed/RSS throughout lifetime |
+| `-Xmx` | Maximum Java heap size | Not the total process memory limit |
+| `-XX:+UseG1GC` | Selects G1 when supported by JDK | May already be default depending on JDK/ergonomics |
+| `-XX:MaxGCPauseMillis=N` | Soft goal for collectors like G1 | **Not an SLA**; JVM does not guarantee every pause < N |
+| `-XX:+UseParallelGC` | Selects Parallel GC when supported | Usually requires benchmarking throughput vs latency |
+| `-XX:+UseZGC` | Selects ZGC when supported | Behavior/flags vary by JDK version |
+| `-XX:+UseShenandoahGC` | Selects Shenandoah when supported by build | Do not apply if JVM lacks it |
+| `-Xlog:gc...` | Unified GC logging on JDK 9+ | Syntax differs from JDK 8 logging |
+| `-XX:+HeapDumpOnOutOfMemoryError` | Generates dump on certain OOM conditions | Large/sensitive file; may not run on OS kill |
 
-Các flags này **không nên được dán cùng nhau**. Chỉ chọn một collector được hỗ trợ và các mục tiêu/tùy chọn phù hợp; không kết hợp `UseG1GC`, `UseParallelGC` và `UseZGC` trong một JVM.
+These flags **should not all be pasted together**. Pick only one supported collector and matching goals/options; never combine `UseG1GC`, `UseParallelGC`, and `UseZGC` in one JVM.
 
-### 8.2. MaxGCPauseMillis là mục tiêu, không phải deadline
+### 8.2. `MaxGCPauseMillis` Is a Goal, Not a Deadline
 
-G1 có thể dùng `MaxGCPauseMillis` để cân nhắc kích thước công việc pause và throughput. Nếu đặt goal quá thấp khi live-set lớn hoặc CPU/heap không đủ, GC có thể tốn nhiều công hoặc không đạt goal. Không có bảo đảm mọi GC pause đều nhỏ hơn số đó.
+G1 uses `MaxGCPauseMillis` to guide pause work size vs throughput. If set unrealistically low given a large live-set or tight CPU/heap, GC may burn significant effort or miss the goal. There is no guarantee every GC pause stays under that number.
 
-Nếu SLO yêu cầu `p99 < 200 ms`, không suy ra đặt `-XX:MaxGCPauseMillis=20` sẽ đảm bảo request p99 < 200 ms. Requests còn phụ thuộc SQL, proxy queue, network, CPU, locks và nhiều phases GC/safepoint khác.
+If an SLO requires `p99 < 200 ms`, do not assume `-XX:MaxGCPauseMillis=20` guarantees request p99 < 200 ms. Requests also depend on SQL, proxy queues, network, CPU, locks, and other GC/safepoint phases.
 
-### 8.3. Xms bằng Xmx có phải luôn tốt?
+### 8.3. Is `Xms` Equal to `Xmx` Always Better?
 
-Việc cấu hình `-Xms` bằng `-Xmx` có thể tránh heap expansion/contraction nhất định và giúp kết quả ổn định cho một số workload, nhưng cũng có thể giữ mức committed memory lớn hơn cần thiết, ảnh hưởng density trong container và không trực tiếp sửa allocation hotspots.
+Configuring `-Xms` equal to `-Xmx` can avoid certain heap expansions/contractions and stabilize behavior for some workloads, yet it can also hold more committed memory than needed, hurt container density, and does not directly fix allocation hotspots.
 
-Quyết định cần cân nhắc:
+Decisions should weigh:
 
-- Live-set/old occupancy sau GC và lượng heap trống thực sự cần.
-- CPU/GC pause/throughput dưới tải mục tiêu.
-- Container memory limit và non-heap/native headroom.
-- Thời gian startup/commit/resident memory.
-- Garbage collector đang chọn và cách nó trả bộ nhớ cho OS.
+- Post-GC live-set/old occupancy and genuinely needed free heap.
+- CPU/GC pause/throughput under target load.
+- Container memory limit and non-heap/native headroom.
+- Startup/commit/resident memory behavior.
+- Selected garbage collector and how it returns memory to the OS.
 
-Không lấy “Xms=Xmx” là quy luật bắt buộc cho mọi JVM production.
+Do not treat "`Xms=Xmx`" as a mandatory rule for every production JVM.
 
-### 8.4. Ví dụ JVM options cho môi trường lab
+### 8.4. Lab JVM Options Example
 
 ~~~bash
-# Dành cho JDK có Unified Logging; đây chỉ là ví dụ option.
+# For JDKs supporting Unified Logging; illustrative options only.
 export CATALINA_OPTS="-Xms512m -Xmx1536m -XX:+UseG1GC \
  -XX:MaxGCPauseMillis=200 \
  -Xlog:gc*,safepoint:file=/var/log/tomcat/gc.log:time,uptime,level,tags:filecount=5,filesize=20M"
 ~~~
 
-Đây là **fragment trong môi trường lab**, không phải script khởi động đầy đủ. Đừng copy dòng `export` vào console của JVM đã chạy rồi kỳ vọng heap hiện tại thay đổi. Trên Windows, shell/batch syntax khác; có thể dùng `setenv.bat` và cơ chế escape/quoting của Windows.
+This is a **lab fragment**, not a complete startup script. Do not paste `export` into the console of an already-running JVM expecting its current heap to change. On Windows, shell/batch syntax differs; use `setenv.bat` with Windows escaping/quoting rules.
 
-Trong Tomcat standalone, cấu hình JVM options thường đặt ở `$CATALINA_BASE/bin/setenv.sh` hoặc `setenv.bat`, hay service-manager/container deployment manifests theo cách cài. Không sửa `catalina.sh` của distribution nếu có phương pháp cấu hình chính thống; tránh ảnh hưởng nâng cấp.
+In standalone Tomcat, JVM options typically go in `$CATALINA_BASE/bin/setenv.sh` or `setenv.bat`, or in service-manager/container deployment manifests as appropriate. Do not edit the distribution's `catalina.sh` if an official configuration mechanism exists; avoid upgrade conflicts.
 
-**Lưu ý CATALINA_OPTS vs JAVA_OPTS:** `CATALINA_OPTS` thường dành cho Tomcat start/run JVM, còn `JAVA_OPTS` có thể được nhiều scripts/tools sử dụng. Khi chạy dưới systemd/service wrapper hoặc container image, những biến này có thể không được đọc nếu startup path khác. Cần xác minh **effective JVM command line/flags**.
+**Note on `CATALINA_OPTS` vs `JAVA_OPTS`:** `CATALINA_OPTS` typically applies to the Tomcat start/run JVM, while `JAVA_OPTS` can apply to multiple scripts/tools. Under systemd/service wrappers or container images, these variables might not be read if the startup path differs. Verify the **effective JVM command line/flags**.
 
-### 8.5. Kiểm tra flags đã có hiệu lực
+### 8.5. Checking Effective Flags
 
-Ví dụ với JVM có quyền dùng `jcmd`:
+Example on a JVM where `jcmd` is authorized:
 
 ~~~bash
 jcmd <PID> VM.command_line
@@ -380,154 +380,154 @@ jcmd <PID> VM.flags
 jcmd <PID> GC.heap_info
 ~~~
 
-Các lệnh này cần attach permissions phù hợp, JDK tools có mặt, JVM cùng user/được quyền và process không chặn attach. Không phải mọi build/version đều có cùng output. Không đọc thông tin nhạy cảm rồi đưa lên ticket công khai; command line hoặc system properties có thể chứa secrets.
+These commands require appropriate attach permissions, JDK tools installed, matching user/privileges, and attach not disabled. Output varies across builds/versions. Do not paste sensitive data into public tickets; command lines or system properties can expose secrets.
 
-## 9. Bật GC logging một cách có kiểm soát
+## 9. Enabling GC Logging in a Controlled Way
 
-Để xác định pause nguyên nhân, **GC logs có timestamp, uptime, level và tags** thường là nguồn bằng chứng quan trọng. Trên JDK 9+, Unified Logging hỗ trợ `-Xlog`.
+To identify pause causes, **GC logs with timestamps, uptime, levels, and tags** are often primary evidence. On JDK 9+, Unified Logging supports `-Xlog`.
 
-### 9.1. Ví dụ logging cho GC và safepoint
+### 9.1. Example Logging for GC and Safepoints
 
 ~~~text
 -Xlog:gc*,safepoint:file=/var/log/tomcat/gc.log:time,uptime,level,tags:filecount=5,filesize=20M
 ~~~
 
-Cấu hình đặt khi khởi động JVM; ghi file theo quyền file và dung lượng disk. Tùy JDK/vendor, tag levels `gc*` có thể tạo rất nhiều log so với `gc`, cần đo overhead/storage. Có thể chọn phạm vi hẹp hơn và bật debug chi tiết trong cửa sổ điều tra ngắn.
+Set at JVM startup; writes files subject to file permissions and disk space. Depending on JDK/vendor, `gc*` tags can produce significantly more volume than `gc`, so measure overhead/storage. You can choose a narrower scope and enable detailed debug logging during short investigation windows.
 
-Ví dụ mức thấp hơn:
+Lower-volume example:
 
 ~~~text
 -Xlog:gc,safepoint:file=/var/log/tomcat/gc.log:time,uptime,level,tags:filecount=10,filesize=10M
 ~~~
 
-Log rotation ở JVM cần được phối hợp với log collector/file management: không để một agent và JVM cùng cố rotate/xóa file theo cách mâu thuẫn. Đừng ghi GC log vào filesystem chỉ có dung lượng rất nhỏ hoặc thư mục webroot có thể tải công khai.
+Coordinate JVM log rotation with log collectors/file management: do not let an agent and the JVM rotate/delete the same files incompatibly. Never write GC logs to a tiny filesystem or a publicly downloadable webroot.
 
-### 9.2. Mẫu log minh họa G1
+### 9.2. Illustrative G1 Log Sample
 
 ~~~text
 [2026-11-28T12:00:05.123+0700][125.456s][info][gc,start] GC(37) Pause Young (Normal) (G1 Evacuation Pause)
 [2026-11-28T12:00:05.155+0700][125.488s][info][gc] GC(37) Pause Young (Normal) (G1 Evacuation Pause) 900M->590M(1536M) 32.0ms
 ~~~
 
-Dòng là **minh họa format**, không phải output lấy từ server thật. Có thể đọc:
+These lines **illustrate the format**, not real server output. You can read:
 
-- `GC(37)` là event ID theo format của JVM.
-- `900M->590M(1536M)` minh họa used heap trước/sau và heap capacity được báo trong event.
-- `32.0ms` là duration được log cho GC pause này theo collector/tag.
-- Timestamp/uptime giúp đặt event vào timeline request latency.
+- `GC(37)` is the event ID per JVM format.
+- `900M->590M(1536M)` illustrates pre/post used heap and reported heap capacity for the event.
+- `32.0ms` is the duration logged for this GC pause per collector/tags.
+- Timestamp/uptime helps place the event on the request latency timeline.
 
-Không kết luận “GC đã tiết kiệm 310 MB heap vĩnh viễn” chỉ từ một dòng: heap occupancy tiếp tục thay đổi do requests/cache/live-set và có thể có những vùng chưa được thu gom.
+Do not conclude "GC permanently saved 310 MB of heap" from one line: heap occupancy continues shifting with requests/caches/live-set, and uncollected regions may remain.
 
-### 9.3. Mẫu safepoint log minh họa
+### 9.3. Illustrative Safepoint Log Sample
 
 ~~~text
 [2026-11-28T12:00:05.156+0700][125.489s][info][safepoint] Safepoint "G1CollectForAllocation", Reaching safepoint: 1.2ms, At safepoint: 32.5ms, Total: 33.7ms
 ~~~
 
-Tên operation/field thay đổi theo JDK, và sample trên chỉ mô tả **cách đọc** hai phần: thời gian đạt safepoint và thời gian ở safepoint. Đừng giả định mọi safepoint event đều do GC hoặc cộng hai dòng GC + safepoint này thành hai pauses độc lập nếu chúng mô tả cùng một operation.
+Operation/field names vary by JDK, and the sample above only illustrates **how to read** the two parts: time to reach safepoint and time at safepoint. Do not assume every safepoint event is GC, nor add this GC line and safepoint line as two separate pauses if they describe the same operation.
 
-### 9.4. Đồng bộ timestamp và time zone
+### 9.4. Synchronizing Timestamps and Time Zones
 
-Proxy logs có thể dùng local timezone, JVM logs có ISO timestamp/uptime và traces có UTC. Để đối chiếu:
+Proxy logs may use local timezone, JVM logs have ISO timestamps/uptime, and traces use UTC. To correlate:
 
-- Sử dụng NTP/clock sync trên các nodes.
-- Biết timestamp của GC event chỉ ra **start hay end** theo tag.
-- Chuyển về UTC hoặc một time base thống nhất.
-- Giữ cả JVM uptime khi cần xác minh sự kiện sau restart.
-- Tính khoảng thời gian đúng nếu log lines mô tả cùng event ở những phases khác nhau.
+- Use NTP/clock sync across nodes.
+- Know whether a GC event timestamp indicates **start or end** per tag.
+- Convert everything to UTC or one unified time base.
+- Keep JVM uptime as well when verifying events across restarts.
+- Calculate intervals properly when log lines describe phases of the same event.
 
-Nếu đồng hồ một node lệch vài giây, việc “GC pause xảy ra sau 504” có thể do clock skew, không phải quan hệ nhân quả thực.
+If a node's clock drifts by a few seconds, an appearance that "the GC pause happened after the 504" may be clock skew rather than causality.
 
-### 9.5. JDK 8 không dùng mọi option này
+### 9.5. JDK 8 Does Not Support All These Options
 
-JDK 8 thường dùng nhóm flags như `-XX:+PrintGCDetails` hoặc `-Xloggc:...` tùy distribution và version, không dùng `-Xlog:gc*` theo cách JDK 9+. **Không áp chung một đoạn cấu hình GC logging** cho nhiều JDK major versions mà chưa thử trong staging. Khi có thể, nâng tới JDK bản được hỗ trợ giúp tiếp cận unified logging/JFR và nhiều cải tiến GC.
+JDK 8 typically uses flags like `-XX:+PrintGCDetails` or `-Xloggc:...` depending on distribution and version, not JDK 9+ `-Xlog:gc*`. **Do not copy one GC logging snippet** across major JDK versions without testing in staging. Upgrading to a supported modern JDK provides unified logging/JFR and major GC improvements.
 
-## 10. JFR: kết nối GC, allocation, CPU và threads
+## 10. JFR: Connecting GC, Allocations, CPU, and Threads
 
-**Java Flight Recorder (JFR)** cung cấp timeline events của JVM giúp thấy GC pauses trong quan hệ với CPU, allocation, safepoints, thread stalls và hoạt động ứng dụng.
+**Java Flight Recorder (JFR)** provides a JVM event timeline showing GC pauses alongside CPU, allocations, safepoints, thread stalls, and application activity.
 
-### 10.1. Chụp một recording có deadline
+### 10.1. Capturing a Time-Bounded Recording
 
 ~~~bash
-# Kiểm tra khả năng JFR và recording hiện có
+# Check JFR availability and active recordings
 jcmd <PID> JFR.check
 
-# Khởi tạo recording giới hạn trên staging
+# Start a bounded recording in staging
 jcmd <PID> JFR.start name=tomcat-gc-diagnosis settings=profile duration=90s filename=/tmp/tomcat-gc-diagnosis.jfr
 ~~~
 
-Lệnh là ví dụ; tùy JDK phiên bản/cấp quyền, cần sửa options. `settings=profile` thường thu nhiều sự kiện hơn cấu hình nhẹ, nên phải xét overhead và phạm vi production. File recording chứa metadata về classes, allocation stacks và có thể dữ liệu nhạy cảm; lưu trong kho bảo vệ, không tự upload lên dịch vụ bên ngoài.
+Commands are illustrative; adjust options per JDK version/permissions. `settings=profile` typically captures more events than lightweight configs, so evaluate overhead and production scope. Recordings contain class metadata, allocation stacks, and potentially sensitive data; store them securely and never upload to external services.
 
-### 10.2. Những event/câu hỏi hữu ích
+### 10.2. Useful Events and Questions
 
-| Loại sự kiện | Câu hỏi |
+| Event type | Question |
 |---|---|
-| Garbage collection events | Collector đang làm gì? Thời gian event và cause? |
-| GC pauses/phases | Phần thời gian STW so với concurrent work? |
-| Allocation in new TLAB / outside TLAB | Những call stacks nào cấp phát nhiều? |
-| Object count/heap statistics khi có | Live set và class/object patterns? |
-| CPU load / execution samples | GC concurrent CPU hay application hotspot? |
-| Java monitor enter / thread park | Có lock/starvation cạnh GC không? |
-| Socket read/write | Có chờ I/O trùng request latency không? |
-| Thread start/end | Có thread churn hoặc leak? |
+| Garbage collection events | What is the collector doing? Event duration and cause? |
+| GC pauses/phases | STW portion vs concurrent work? |
+| Allocation in new TLAB / outside TLAB | Which call stacks allocate heavily? |
+| Object count/heap statistics (when present) | Live-set and class/object patterns? |
+| CPU load / execution samples | Concurrent GC CPU or application hotspot? |
+| Java monitor enter / thread park | Is there lock/starvation alongside GC? |
+| Socket read/write | Do I/O waits match request latency? |
+| Thread start/end | Is there thread churn or a leak? |
 
-Event availability/tên field phụ thuộc JDK và JFR settings. Một JFR recording **không tự bao gồm mọi allocation chi tiết**; sample-based allocation events giúp tìm hotspots nhưng không nên suy exact bytes theo từng object từ một sample mà chưa hiểu statistical semantics.
+Event availability/field names depend on JDK and JFR settings. A JFR recording **does not capture every single allocation**; sample-based allocation events pinpoint hotspots, yet you should not infer exact per-object byte totals from samples without understanding statistical semantics.
 
-### 10.3. JFR kết hợp GC logs
+### 10.3. Combining JFR with GC Logs
 
-GC logs hữu ích để đọc detailed collector events, heap occupancy, cause và safepoint. JFR hữu ích để liên hệ thời gian, allocation stacks, CPU work và thread waits. Hai nguồn **bổ sung nhau**; không cần mặc định phải thu cả hai với mức chi tiết tối đa trong production liên tục.
+GC logs excel at detailed collector events, heap occupancy, causes, and safepoints. JFR excels at correlating timelines, allocation stacks, CPU work, and thread waits. The two **complement each other**; you do not need to run both at maximum detail continuously in production.
 
-Nếu JFR có allocation stack chỉ ra `ObjectMapper.writeValueAsString` tạo rất nhiều byte arrays, hãy kiểm tra response payload size và serialization path. Giảm allocations có thể làm young GC ít hơn, nhưng cần đo lại application throughput, heap/live-set và response latency.
+If JFR allocation stacks point to `ObjectMapper.writeValueAsString` creating huge byte arrays, inspect response payload sizes and serialization paths. Reducing allocations can lower young GC frequency, yet always re-measure application throughput, heap/live-set, and response latency.
 
-## 11. Công cụ jcmd, jstat, JMX và OS metrics
+## 11. `jcmd`, `jstat`, JMX, and OS Metrics
 
-### 11.1. Những lệnh quan sát tương đối cơ bản
+### 11.1. Relatively Lightweight Observation Commands
 
 ~~~bash
-# JVM heap snapshot metadata, không phải full heap dump
+# JVM heap metadata snapshot, not a full heap dump
 jcmd <PID> GC.heap_info
 
-# Thread dump (có thể nhạy cảm), dùng khi cần phân biệt lock/I/O/GC
+# Thread dump (may be sensitive), used to distinguish locks/I/O/GC
 jcmd <PID> Thread.print
 
-# GC/utilization statistics theo interval nếu JDK cung cấp jstat
+# Periodic GC/utilization statistics if JDK provides jstat
 jstat -gcutil <PID> 1000 10
 ~~~
 
-`jstat -gcutil` thường đưa các vùng occupancy và counters/GC times theo implementation/JDK. Cột young/old, concurrent collectors và tác động của generations khác nhau; không diễn giải mọi cột qua một bảng duy nhất cho ZGC/G1/Parallel.
+`jstat -gcutil` reports region occupancy and GC counters/times per implementation/JDK. Young/old columns, concurrent collectors, and generation meanings differ; do not interpret every column from one table for ZGC/G1/Parallel alike.
 
 ### 11.2. Native Memory Tracking (NMT)
 
-Nếu process RSS cao hơn heap nhiều hoặc container memory tăng nhưng GC không thấy bất thường, NMT có thể giúp phân loại native memory categories. NMT **thường cần được bật từ JVM startup** với mức phù hợp:
+If process RSS far exceeds heap or container memory climbs without GC anomalies, NMT helps categorize native memory. NMT **typically must be enabled at JVM startup** at an appropriate level:
 
 ~~~text
 -XX:NativeMemoryTracking=summary
 ~~~
 
-Sau đó, với JDK tương ứng:
+Then, on a compatible JDK:
 
 ~~~bash
 jcmd <PID> VM.native_memory summary
 ~~~
 
-Không kỳ vọng bật NMT bằng một lệnh attach nếu JVM khởi động không có support/flag phù hợp; theo phiên bản có thể cần restart để enable tracking. NMT có overhead và không thấy mọi memory được thư viện native bên ngoài JVM cấp phát; xem nó là công cụ chẩn đoán, không phải phép đo RSS chính xác.
+Do not expect to enable NMT via attach if the JVM started without the proper flag/support; depending on version, a restart is required. NMT adds overhead and misses memory allocated by native libraries outside the JVM; treat it as a diagnostic tool, not an exact RSS meter.
 
-### 11.3. OS và container observability
+### 11.3. OS and Container Observability
 
-Quan sát:
+Observe:
 
-- Process RSS và virtual size theo OS.
-- Container memory usage, limit và OOM kill events.
-- CPU usage, CPU throttling, memory pressure metrics.
-- Swapping/page faults khi hệ thống cho phép swap.
-- Native direct buffer statistics, active threads và stack memory.
-- Disk space của GC logs/JFR recordings/heap dumps.
+- Process RSS and virtual size per OS.
+- Container memory usage, limit, and OOM kill events.
+- CPU usage, CPU throttling, and memory pressure metrics.
+- Swapping/page faults if swap is enabled.
+- Native direct buffer statistics, active threads, and stack memory.
+- Disk space for GC logs/JFR recordings/heap dumps.
 
-Một process có heap sau GC ổn định nhưng RSS tăng vẫn có thể bị native memory leak, direct buffer growth, thread leak hoặc filesystem mapping/cache behavior. **Không giải quyết bằng cách tăng Xmx**, vì sẽ thu hẹp headroom cho vùng non-heap/native.
+A process with stable post-GC heap yet rising RSS can still suffer a native memory leak, direct buffer growth, thread leak, or filesystem mapping/cache behavior. **Do not fix it by raising `-Xmx`**, which shrinks non-heap/native headroom.
 
-### 11.4. GC MBeans và exporters
+### 11.4. GC MBeans and Exporters
 
-Các metric names trong Prometheus/Micrometer/JMX exporter khác nhau theo exporter version. Một ví dụ khái niệm:
+Metric names in Prometheus/Micrometer/JMX exporter vary by exporter version. Conceptual example:
 
 ~~~text
 jvm_gc_pause_seconds histogram
@@ -537,15 +537,15 @@ jvm_threads_live_threads gauge
 http_server_request_duration_seconds histogram
 ~~~
 
-Đây chỉ là labels/metrics minh họa. Khi tổng hợp GC pauses across JVMs, không tính trung bình p99 của từng node để suy ra cluster p99; cần histograms/buckets hợp lệ và cùng labeling/window. Metric labels không dùng raw URL, session IDs hoặc user emails vì gây cardinality explosion và rò rỉ dữ liệu.
+These are illustrative labels/metrics only. When aggregating GC pauses across JVMs, do not average per-node p99s to derive cluster p99; use valid histograms/buckets with consistent labels/windows. Never put raw URLs, session IDs, or user emails in metric labels—they cause cardinality explosions and leak data.
 
-## 12. Allocation rate và chi phí tạo objects trong Servlet
+## 12. Allocation Rate and Object Creation Cost in Servlets
 
-Nhiều objects được tạo ra khi parse request, map DTO, chuyển entities thành JSON, chạy template hoặc tạo byte arrays cho network. Thường những object này chết nhanh và collector xử lý tốt, nhưng **allocation rate quá cao** có thể dẫn tới frequent young GC, memory bandwidth pressure, nhiều survivor/promotion và CPU overhead.
+Many objects are allocated while parsing requests, mapping DTOs, serializing entities to JSON, running templates, or creating network byte arrays. Usually they die fast and collectors handle them well, yet **excessive allocation rates** can trigger frequent young GCs, memory bandwidth pressure, higher survivor/promotion rates, and CPU overhead.
 
-### 12.1. High allocation không luôn là leak
+### 12.1. High Allocation Is Not Always a Leak
 
-Giả sử trong peak traffic:
+Suppose during peak traffic:
 
 ~~~text
 Requests/sec             1,000
@@ -554,25 +554,25 @@ Allocation rate          ~195 MiB/s
 Live heap after GC       stable
 ~~~
 
-Nếu live heap ổn định nhưng allocation rate cao, vấn đề thường là **allocation churn** chứ không phải objects bị giữ lại vĩnh viễn. Churn có thể làm GC work thường xuyên; cần đo có ảnh hưởng request latency/CPU không trước khi tối ưu mọi allocation.
+If live heap stays stable while allocation rate is high, the issue is usually **allocation churn** rather than permanently retained objects. Churn can drive frequent GC work; verify whether it impacts request latency/CPU before micro-optimizing every allocation.
 
-### 12.2. Nguồn allocation phổ biến trong Tomcat webapps
+### 12.2. Common Allocation Sources in Tomcat Webapps
 
-| Nguồn | Ví dụ | Cải tiến cần đo |
+| Source | Example | Improvement to measure |
 |---|---|---|
-| JSON serialization | Temporary strings và byte arrays | Streaming, hạn chế payload, reuse configuration |
-| Regex validation | Compile regex và Matcher lặp lại | Precompile thread-safe Pattern, tránh catastrophic backtracking |
-| Data mapping | Copy nhiều collections/DTOs | Giảm copy không cần, batch/pagination |
-| Logging | Format messages/stacktraces dư thừa | Structured logs, tránh tính toán args khi log level off |
-| Compression | Buffer intermediate cho gzip/TLS | Chọn buffer/chunk size hợp lý |
-| Caching | Cache objects không giới hạn | TTL/size limits, eviction |
-| Session state | Lưu object graph lớn trong HttpSession | Lưu IDs/small state, externalize dữ liệu |
+| JSON serialization | Temporary strings and byte arrays | Streaming, bounding payloads, reusing config |
+| Regex validation | Repeatedly compiling regex and `Matcher` | Precompile thread-safe `Pattern`, avoid catastrophic backtracking |
+| Data mapping | Copying large collections/DTOs | Reduce unnecessary copies, batch/paginate |
+| Logging | Redundant message formatting/stacktraces | Structured logs, guard arg evaluation when level off |
+| Compression | Intermediate buffers for gzip/TLS | Choose sensible buffer/chunk sizes |
+| Caching | Unbounded object caching | TTL/size limits, eviction |
+| Session state | Storing large object graphs in `HttpSession` | Store IDs/small state, externalize data |
 
-Đừng micro-optimize string concat hoặc object wrappers một cách mù quáng; JIT escape analysis/optimization có thể loại bỏ allocations trong một số trường hợp. Ưu tiên **JFR allocation profiling và representative load test**.
+Do not blindly micro-optimize string concatenation or wrapper objects; JIT escape analysis/optimizations may eliminate allocations in some cases. Prioritize **JFR allocation profiling and representative load tests**.
 
-### 12.3. Servlet lab tạo allocations có giới hạn
+### 12.3. Bounded-Allocation Lab Servlet
 
-Ví dụ này chỉ dành cho lab/staging cô lập. Nó tạo một lượng objects có giới hạn, không giữ lại vào static field/session.
+This example is for isolated labs/staging only. It creates a bounded number of objects without storing them in static fields/sessions.
 
 ~~~java
 package com.example.lab;
@@ -593,7 +593,7 @@ public class AllocationLabServlet extends HttpServlet {
     @Override
     protected void doGet(HttpServletRequest request,
                          HttpServletResponse response) throws IOException {
-        // Khoảng 512 KiB arrays/request; tránh chạy với concurrency lớn.
+        // Roughly 512 KiB arrays/request; avoid running with high concurrency.
         List<byte[]> chunks = new ArrayList<>(CHUNKS);
         long checksum = 0L;
         for (int i = 0; i < CHUNKS; i++) {
@@ -610,23 +610,23 @@ public class AllocationLabServlet extends HttpServlet {
 }
 ~~~
 
-Tổng requested array payload khoảng `32 × 16 KiB = 512 KiB` mỗi request, chưa tính object headers/List overhead. Đây **không phải phép đo allocation rate chính xác** vì JVM/JIT/runtime có thể tối ưu phần công việc và giá trị thực phụ thuộc workload. Giữ rate và duration nhỏ, dùng JFR/metrics để xác nhận; không gửi nhiều request đồng thời nhằm ép GC ở production.
+Total requested array payload is roughly `32 × 16 KiB = 512 KiB` per request, excluding object headers/`List` overhead. This **is not an exact allocation-rate benchmark** because the JVM/JIT/runtime can optimize parts of the work and real numbers depend on workload. Keep rates and duration small, verify with JFR/metrics, and never flood production to force GC.
 
-### 12.4. Vì sao không giữ byte[] trong static?
+### 12.4. Why Not Hold `byte[]` in a Static Field?
 
-Nếu đổi code lab thành:
+If you changed the lab code to:
 
 ~~~java
 private static final List<byte[]> RETAINED = new ArrayList<>();
 ~~~
 
-rồi liên tục thêm arrays mà không giới hạn, bạn đã tạo một **retention leak pattern**: object vẫn reachable qua static reference nên GC không thể thu hồi. Không triển khai đoạn này thành endpoint thực tế. Nếu cần học cách phân biệt leak và churn, dùng test harness cô lập với số lượng cấp phát được giới hạn và có cleanup.
+and kept appending arrays without bound, you would create a **retention leak pattern**: objects stay reachable via the static reference so GC cannot reclaim them. Never deploy such code as a live endpoint. To study distinguishing leaks from churn, use an isolated test harness with bounded allocations and cleanup.
 
-## 13. Memory leak và live-set sau GC
+## 13. Memory Leaks and Post-GC Live-Set
 
-**Memory leak trong Java** thường là những objects không còn cần về mặt nghiệp vụ nhưng vẫn còn reachable bởi references mà ứng dụng quên giải phóng. Vì JVM vẫn thấy chúng reachable, GC thu gom đúng luật nhưng **không thể** thu hồi.
+A **Java memory leak** usually consists of objects no longer needed for business logic that remain reachable through references the application forgot to release. Because the JVM still sees them as reachable, GC follows the rules properly and **cannot** reclaim them.
 
-### 13.1. Hai biểu đồ dễ nhầm
+### 13.1. Two Easily Confused Charts
 
 ~~~text
 Healthy allocation churn:
@@ -638,39 +638,39 @@ heap used   /\/\_ /\/\__ /\/\___
 post-GC     ____/ ____/ ____/  (rising floor)
 ~~~
 
-Mức post-GC thấp tăng **không chắc chắn** là leak: cache warm-up, tăng số active sessions, batch processing hoặc dataset growth là nguyên nhân hợp lệ. Phải giữ tải và nghiệp vụ tương đương, xem object histogram/retained paths khi có phép điều tra được phép.
+A rising post-GC floor **does not automatically prove** a leak: cache warm-up, growing active sessions, batch processing, or legitimate dataset growth can explain it. Hold load and business traffic comparable and inspect object histograms/retained paths under authorized investigation.
 
-### 13.2. Nguồn giữ objects hay gặp
+### 13.2. Common Object-Retention Sources
 
-- `static Map/List` không giới hạn size hoặc TTL.
-- `HttpSession` chứa object graph lớn hoặc session timeout quá dài.
-- ThreadLocal/MDC không được `remove()` khi Tomcat worker threads được tái sử dụng.
-- Scheduled executors, background threads, listeners không được dừng khi Context stop.
-- Connection/ResultSet/stream không đóng, gián tiếp giữ buffers và references.
-- Unbounded queues của async jobs hoặc caches.
-- External libraries giữ callbacks/listeners của webapp.
-- Classloader leak sau hot redeploy.
+- `static Map/List` without size or TTL limits.
+- `HttpSession` holding large object graphs or excessive timeouts.
+- `ThreadLocal`/MDC not `remove()`d when Tomcat worker threads are reused.
+- Scheduled executors, background threads, or listeners not stopped on Context stop.
+- Unclosed `Connection`/`ResultSet`/streams indirectly pinning buffers and references.
+- Unbounded queues for async jobs or caches.
+- External libraries holding webapp callbacks/listeners.
+- Classloader leaks after hot redeploy.
 
-### 13.3. Vì sao tăng Xmx chỉ trì hoãn leak?
+### 13.3. Why Raising `-Xmx` Only Delays a Leak
 
-Nếu objects không cần thiết vẫn được giữ, live-set tăng đến khi chạm giới hạn heap. Tăng `-Xmx` làm thời gian đến sự cố dài hơn nhưng có thể làm pauses/memory usage lớn hơn và ảnh hưởng các process khác. Cần tìm **reference chain** giữ object và sửa lifecycle/eviction, không chỉ tăng heap.
+If unneeded objects stay retained, the live-set grows until hitting the heap cap. Raising `-Xmx` stretches the time to failure yet can enlarge pauses/memory usage and impact co-located processes. Find the **reference chain** retaining objects and fix lifecycle/eviction rather than merely enlarging the heap.
 
-### 13.4. Session và distributed deployment
+### 13.4. Sessions and Distributed Deployments
 
-Một `HttpSession` có thể chứa giỏ hàng, danh sách quyền, results hoặc cache per-user. Nếu nhiều users, mỗi session giữ một lượng nhỏ object cũng có thể làm heap tăng mạnh. Với replication/external session store, mô hình dùng RAM/serialization thay đổi; phải đo ở mỗi node và backend.
+An `HttpSession` may hold a shopping cart, permissions list, results, or per-user cache. With many users, even moderate per-session objects can inflate heap dramatically. With replication or an external session store, RAM/serialization patterns change; measure on every node and backend.
 
-Ví dụ thiết kế kém:
+Example of poor design:
 
 ~~~java
 request.getSession().setAttribute(
         "allOrders", loadEveryOrderForUser());
 ~~~
 
-Nếu `allOrders` là một collection lớn và session sống lâu, object graph khó thu gom. Ưu tiên pagination, lưu reference IDs hoặc lấy dữ liệu theo request khi cần; không giữ toàn bộ data trong session chỉ vì có sẵn JVM heap.
+If `allOrders` is a large collection and the session lives long, the object graph cannot be collected easily. Prefer pagination, storing reference IDs, or fetching data per request when needed; do not stash whole datasets in the session just because JVM heap is available.
 
-## 14. Classloader leak khi redeploy WAR trên Tomcat
+## 14. Classloader Leaks on WAR Redeploy in Tomcat
 
-Một điểm riêng của Tomcat là mỗi web application thường có **webapp classloader** quản lý `WEB-INF/classes` và `WEB-INF/lib`. Khi redeploy, Tomcat cần bỏ tham chiếu tới classloader cũ để classes, static fields và objects của phiên bản WAR trước đủ điều kiện GC.
+A Tomcat-specific trait is that each web application typically has a **webapp classloader** managing `WEB-INF/classes` and `WEB-INF/lib`. On redeploy, Tomcat needs to drop references to the old classloader so classes, static fields, and objects of the previous WAR become eligible for GC.
 
 ~~~mermaid
 flowchart TD
@@ -684,21 +684,21 @@ flowchart TD
     CL1 -.->|still reachable via thread| LEAK[Old version cannot be reclaimed]
 ~~~
 
-Sơ đồ giả lập một reference path khiến classloader cũ còn reachable. Không phải mọi thread/ThreadLocal tự động gây leak; cần có reference thực sự từ GC roots hoặc library lifecycle giữ old classloader.
+The diagram simulates a reference path keeping the old classloader reachable. Not every thread/`ThreadLocal` automatically leaks; there must be an actual reference from GC roots or library lifecycles holding the old classloader.
 
-### 14.1. Dấu hiệu sau nhiều lần redeploy
+### 14.1. Signs Across Multiple Redeployments
 
-- Metaspace hoặc loaded class count tăng dần qua nhiều redeploy.
-- Heap/live-set tăng dù số active users không đổi.
-- Tomcat cảnh báo `ThreadLocal` hoặc thread đã được webapp tạo nhưng không dừng.
-- Nhiều classloader instances của các version cũ xuất hiện trong heap/class histogram.
-- Threads/buffers/sessions cũ không giải phóng.
+- Metaspace or loaded class count climbs steadily across redeployments.
+- Heap/live-set grows despite constant active user counts.
+- Tomcat logs warnings about `ThreadLocal`s or threads started by the webapp and not stopped.
+- Multiple classloader instances of old versions appear in heap/class histograms.
+- Old threads/buffers/sessions are not released.
 
-Tomcat có một số **memory leak protection/detection** theo version, có thể cảnh báo khi webapp tạo thread, dùng ThreadLocal hoặc đăng ký JDBC driver. Nhưng các cơ chế này không thể bảo đảm cleanup mọi thư viện/ứng dụng tự tạo. Cần sửa lifecycle ở ứng dụng.
+Tomcat provides version-dependent **memory leak protection/detection**, capable of warning when a webapp starts a thread, uses `ThreadLocal`, or registers a JDBC driver. However, these mechanisms cannot guarantee cleanup for every library/application construct. Fix lifecycle management in the application.
 
-### 14.2. ServletContextListener cleanup
+### 14.2. `ServletContextListener` Cleanup
 
-Ví dụ minh họa một ứng dụng tự sở hữu ScheduledExecutorService và dừng nó khi Context bị hủy:
+Illustrative example of an application owning a `ScheduledExecutorService` and stopping it on Context destruction:
 
 ~~~java
 package com.example.orders;
@@ -717,7 +717,7 @@ public class BackgroundJobLifecycle implements ServletContextListener {
     @Override
     public void contextInitialized(ServletContextEvent event) {
         executor = Executors.newSingleThreadScheduledExecutor();
-        // Trong ví dụ này chưa schedule task nào.
+        // No task is scheduled in this example.
     }
 
     @Override
@@ -736,11 +736,11 @@ public class BackgroundJobLifecycle implements ServletContextListener {
 }
 ~~~
 
-Mẫu chỉ minh họa cách quản lý resource **do webapp sở hữu**. Trong production, cần đảm bảo tasks biết xử lý interruption, không giữ references dài hạn sau shutdown và không tạo một executor mới cho mỗi Servlet/request. Không đóng Tomcat-managed shared Executor/JNDI DataSource mà ứng dụng không sở hữu.
+This pattern only illustrates managing a **webapp-owned** resource. In production, ensure tasks handle interruption, do not retain long-lived references after shutdown, and do not create a new executor per Servlet/request. Never close Tomcat-managed shared Executors or JNDI DataSources the application does not own.
 
-### 14.3. ThreadLocal và MDC
+### 14.3. `ThreadLocal` and MDC
 
-Tomcat tái sử dụng worker threads qua nhiều requests, nên một ThreadLocal được set mà không remove có thể giữ object hoặc context của request cũ:
+Tomcat reuses worker threads across requests, so a `ThreadLocal` set without removal can retain objects or contexts from a prior request:
 
 ~~~java
 REQUEST_CONTEXT.set(context);
@@ -751,54 +751,54 @@ try {
 }
 ~~~
 
-Đây là pattern, không phải lớp Java đầy đủ. Với async Servlet, callbacks và thread-switching, phải quản lý context propagation/cleanup ở **mọi** execution path. Không coi `finally` trên thread khởi đầu đủ để xóa các ThreadLocal được set ở threads khác.
+This is a pattern, not a full Java class. With async Servlets, callbacks, and thread-switching, context propagation/cleanup must happen on **every** execution path. Do not assume `finally` on the initiating thread clears `ThreadLocal`s set on other threads.
 
-### 14.4. Classloader leak khác code cache/JIT warm-up
+### 14.4. Classloader Leaks vs Code Cache/JIT Warm-Up
 
-Sau deploy, loaded classes và JIT compilations tăng tự nhiên. Nếu chỉ nhìn metaspace tăng vài phút sau startup mà kết luận leak, có thể là false positive. Kiểm tra **nhiều chu kỳ redeploy**, full/concurrent class unloading và classloader counts với workload tương đương; không cưỡng bức Full GC trên production để đo sạch khi chưa có kế hoạch.
+After deployment, loaded classes and JIT compilations naturally rise. Concluding a leak from Metaspace growth a few minutes after startup can be a false positive. Check across **multiple redeploy cycles**, full/concurrent class unloading, and classloader counts under comparable workloads; do not force Full GC in production without a plan just to get a clean measurement.
 
-## 15. Humongous objects, large payloads và GC
+## 15. Humongous Objects, Large Payloads, and GC
 
-Trong G1, một object rất lớn so với region size có thể được gọi là **humongous allocation** và được quản lý theo đường đi riêng, làm tăng áp lực regions/heap fragmentation hoặc thúc đẩy GC activity trong một số workloads. Ngưỡng liên quan region size/JDK, không phải một kích thước byte cố định cho mọi heap.
+In G1, an object very large relative to region size can be treated as a **humongous allocation** and handled via a special path, increasing region pressure/heap fragmentation or triggering GC activity in some workloads. The threshold depends on region size/JDK, not a fixed byte size across all heaps.
 
-Nguồn thường gặp:
+Common sources:
 
-- Tạo một `byte[]` lớn chứa toàn bộ upload/download.
-- Serialize toàn bộ báo cáo thành một String/byte array.
-- Đọc cả file/video vào heap thay vì streaming.
-- Tạo JSON/XML tree khổng lồ.
-- Giữ response/cache object lớn suốt nhiều requests.
+- Creating a single huge `byte[]` holding an entire upload/download.
+- Serializing an entire report into one `String`/byte array.
+- Reading whole files/videos into the heap instead of streaming.
+- Building massive JSON/XML trees.
+- Retaining large response/cache objects across many requests.
 
-Hướng xử lý:
+Remediation:
 
-1. Xác định allocation stack bằng JFR/heap diagnostics phù hợp.
-2. Giảm payload và chia trang kết quả.
-3. Streaming/chunked processing khi hợp đồng API và libraries hỗ trợ.
-4. Đặt request/upload size limits, validation và bounded buffers.
-5. Kiểm tra response latency, memory overhead và backpressure.
+1. Identify allocation stacks via appropriate JFR/heap diagnostics.
+2. Shrink payloads and paginate results.
+3. Use streaming/chunked processing where API contracts and libraries allow.
+4. Set request/upload size limits, validation, and bounded buffers.
+5. Check response latency, memory overhead, and backpressure.
 
-Không tăng region size hay thay collector ngay khi thấy một lần humongous event; cần đo tần suất, retention, heap headroom và GC pause impact.
+Do not change region size or switch collectors immediately upon seeing one humongous event; measure frequency, retention, heap headroom, and GC pause impact.
 
-## 16. Native memory và Container OOMKilled
+## 16. Native Memory and Container `OOMKilled`
 
-Một process Tomcat có thể bị OS/container kill do vượt **memory limit** mà JVM chưa kịp báo `java.lang.OutOfMemoryError: Java heap space`.
+A Tomcat process can be killed by the OS/container for exceeding its **memory limit** before the JVM reports `java.lang.OutOfMemoryError: Java heap space`.
 
-### 16.1. Phân biệt các failure modes
+### 16.1. Distinguishing Failure Modes
 
-| Triệu chứng | Khả năng | Dữ liệu cần xem |
+| Symptom | Possibility | Data to inspect |
 |---|---|---|
-| `OutOfMemoryError: Java heap space` | Không đủ heap hoặc live-set/leak | Heap/GC logs, OOM dump nếu có |
+| `OutOfMemoryError: Java heap space` | Insufficient heap or live-set/leak | Heap/GC logs, OOM dump if present |
 | `OutOfMemoryError: Metaspace` | Class metadata/classloader retention | Loaded/unloaded classes, redeploy history |
-| `OutOfMemoryError: Direct buffer memory` | Direct buffer usage vượt khả năng | NIO/direct metrics, allocation paths, direct limit |
-| `unable to create native thread` | Không đủ native memory hoặc process/thread limits | Thread count, stacks, ulimit/pids cgroup |
-| Container `OOMKilled` | Memory usage vượt cgroup limit | Container events/RSS, native/heap headroom |
-| Process kill code `137` (Linux context) | Có thể bị SIGKILL/OOM, nhưng không chắc | Orchestrator/OS OOM events và process logs |
+| `OutOfMemoryError: Direct buffer memory` | Direct buffer usage exceeded limit | NIO/direct metrics, allocation paths, direct cap |
+| `unable to create native thread` | Insufficient native memory or process/thread limits | Thread count, stacks, ulimit/cgroup pids |
+| Container `OOMKilled` | Memory usage exceeded cgroup limit | Container events/RSS, native/heap headroom |
+| Process exit code `137` (Linux context) | Possibly SIGKILL/OOM, not certain | Orchestrator/OS OOM events and process logs |
 
-Không kết luận mọi exit 137 đều do OOM: một process bị người vận hành/automation gửi SIGKILL cũng có thể có exit code tương tự. Đọc pod events, kernel/cgroup OOM counters và logs.
+Do not conclude every exit 137 is OOM: a process sent SIGKILL by an operator or automation also yields that exit code. Read pod events, kernel/cgroup OOM counters, and logs.
 
-### 16.2. Sizing cho container
+### 16.2. Container Sizing
 
-Một công thức **budget planning**, không phải giá trị luôn cố định:
+A **budget planning** formula, not fixed constants:
 
 ~~~text
 Container memory budget
@@ -810,47 +810,47 @@ Container memory budget
    + libraries, memory mappings, OS/accounting margin
 ~~~
 
-Nếu container limit chỉ lớn hơn `Xmx` một chút, native allocations và file-backed memory accounting có thể làm process bị kill trước khi Java heap đạt max. Ngược lại để `Xmx` quá nhỏ so với live-set có thể tạo GC thrashing dù container còn nhiều RAM.
+If the container limit sits just slightly above `Xmx`, native allocations and file-backed memory accounting can kill the process before the Java heap reaches max. Conversely, setting `Xmx` too small relative to the live-set can induce GC thrashing even with abundant container RAM.
 
-Với JDK hiện đại, có container-awareness/ergonomics cho heap sizing (ví dụ percentage-based flags), nhưng không suy mọi JVM build nhận đúng memory limit như nhau. Luôn kiểm tra effective `MaxHeapSize`/flags và cgroup metrics trên runtime.
+Modern JDKs provide container-awareness/ergonomics for heap sizing (e.g., percentage-based flags), yet do not assume every JVM build reads memory limits identically. Always verify effective `MaxHeapSize`/flags and cgroup metrics at runtime.
 
-### 16.3. Thread counts cũng tiêu bộ nhớ
+### 16.3. Thread Counts Also Consume Memory
 
-Tăng Tomcat `maxThreads` hoặc tạo nhiều ScheduledExecutors có thể tiêu thêm native stacks và objects, chưa kể các request đang giữ buffers/sessions. Khi công việc CPU-bound, nhiều threads có thể tăng context switching mà không tăng throughput. Khi I/O-bound, cũng nên cân nhắc bounded concurrency và downstream capacity thay vì vô hạn threads.
+Raising Tomcat `maxThreads` or creating many `ScheduledExecutor`s consumes additional native stacks and objects, plus per-request buffers/sessions. For CPU-bound work, more threads increase context switching without raising throughput. For I/O-bound work, still prefer bounded concurrency and respect downstream capacity rather than unbounded threads.
 
-### 16.4. Tập trung vào RSS, không chỉ heap
+### 16.4. Focus on RSS, Not Only Heap
 
-Nếu heap sau GC luôn quanh `600 MiB` nhưng RSS tăng qua nhiều lần deploy, kiểm tra metaspace, classloaders, direct buffers, native libraries và stack counts. NMT (nếu đã bật) kết hợp OS metrics sẽ hữu ích hơn việc tăng `-Xmx`, vì heap tăng còn có thể khiến RSS tệ hơn.
+If post-GC heap stays around `600 MiB` while RSS climbs across deployments, check metaspace, classloaders, direct buffers, native libraries, and stack counts. NMT (if enabled) paired with OS metrics helps far more than raising `-Xmx`, which can worsen RSS.
 
-## 17. Xác nhận GC có thực sự gây chậm HTTP request?
+## 17. Confirming Whether GC Truly Slows HTTP Requests
 
-Hai biểu đồ tăng cùng lúc là **tương quan**, không tự chứng minh quan hệ nhân quả. Cần xây dựng timeline với nguồn đo nhất quán và tìm bằng chứng request bị ảnh hưởng bởi GC/safepoint thay vì JDBC/HTTP client/proxy.
+Two charts rising together show **correlation**, not automatic causation. Build a timeline from consistent measurement sources and look for evidence that requests were suspended by GC/safepoints rather than JDBC/HTTP clients/proxies.
 
-### 17.1. Bộ dữ liệu cần ghép
+### 17.1. Dataset to Correlate
 
-| Nguồn | Thông tin | Giới hạn |
+| Source | Information | Limitations |
 |---|---|---|
-| Load balancer | End-to-end latency, 502/503/504, RPS, upstream time | Có thể không thấy lý do JVM dừng |
-| Tomcat AccessLogValve | Status, duration, request ID/route an toàn | Không phải lúc nào đo trọn queue/proxy |
-| Application tracing | Spans per request/SQL/HTTP calls | Sampling, missing spans khi timeout |
-| GC unified logs | GC start/end, cause, heap before/after, pauses | Không gắn trực tiếp với request ID |
-| Safepoint logs | Sync và at-safepoint durations | Không phải operation nào cũng là GC |
-| JFR | GC, allocation, CPU/thread/safepoint | Recording settings có thể thiếu event |
-| JVM/OS metrics | CPU, CPU throttling, heap/RSS, GC time | Aggregation window có thể làm mờ spikes |
-| DB/downstream | SQL/remote latency, locks, timeouts | Có thể là root cause khác |
+| Load balancer | End-to-end latency, 502/503/504, RPS, upstream time | May not reveal why the JVM paused |
+| Tomcat `AccessLogValve` | Status, duration, safe request ID/route | Does not always capture full queue/proxy time |
+| Application tracing | Spans per request/SQL/HTTP call | Sampling; missing spans on timeouts |
+| GC unified logs | GC start/end, cause, heap before/after, pauses | Not directly tagged with request IDs |
+| Safepoint logs | Sync and at-safepoint durations | Not every operation is GC |
+| JFR | GC, allocations, CPU/threads/safepoints | Recording settings may omit events |
+| JVM/OS metrics | CPU, CPU throttling, heap/RSS, GC time | Aggregation windows can smooth spikes |
+| DB/downstream | SQL/remote latency, locks, timeouts | May be the true root cause |
 
-### 17.2. Trình tự correlation
+### 17.2. Correlation Sequence
 
-1. Chọn **một khoảng p99 spike cụ thể**, ví dụ 12:00:05–12:00:07 UTC; xác định node Tomcat phục vụ.
-2. Đọc request latency và upstream timing từ proxy, chỉ lấy route label/request ID an toàn.
-3. Đặt GC và safepoint events của **đúng JVM instance** lên cùng time axis.
-4. Kiểm tra event có dừng mutators trong khoảng request đang active hay không, và duration có cùng bậc với phần latency tăng.
-5. Đối chiếu CPU throttling, Executor queue, JDBC borrow wait, DB query/HTTP client durations.
-6. Nếu có request trace, phân biệt Java code run time, I/O wait, queueing, GC suspension hoặc missing gap.
-7. Xác định ảnh hưởng lặp lại qua nhiều lần pause/workload; tránh kết luận từ một request duy nhất.
-8. Đưa ra phép thay đổi an toàn để kiểm chứng và so kết quả trước/sau.
+1. Pick **a specific p99 spike window**, e.g., 12:00:05–12:00:07 UTC; identify the serving Tomcat node.
+2. Read request latency and upstream timing from the proxy using only safe route labels/request IDs.
+3. Place GC and safepoint events from that **exact JVM instance** on the same time axis.
+4. Check whether events paused mutators while requests were active and whether durations match the latency jump in magnitude.
+5. Cross-check CPU throttling, Executor queues, JDBC borrow waits, and DB query/HTTP client durations.
+6. With request traces, separate Java CPU work, I/O wait, queueing, GC suspension, or missing gaps.
+7. Confirm repeatability across multiple pauses/workloads; avoid concluding from a single request.
+8. Propose a safe, testable change and compare before/after.
 
-### 17.3. Một timeline minh họa
+### 17.3. Illustrative Timeline
 
 ~~~text
 12:00:05.100  GET /orders/{id} begins on Tomcat A
@@ -863,11 +863,11 @@ App CPU work apart from pause: ~45 ms
 Observed request wall time:    ~285 ms
 ~~~
 
-Đây là ví dụ dựng để phân tích, không phải phép cộng tuyệt đối. Nếu request trace không đo JVM pauses trực tiếp, khoảng giữa spans có thể thể hiện suspension nhưng cũng có thể do scheduling/locks hoặc instrumentation gaps. Cần thêm JFR/safepoint evidence.
+This is a constructed analytical example, not exact arithmetic. When request traces do not measure JVM pauses directly, gaps between spans can indicate suspension yet can also stem from scheduling/locks or instrumentation gaps. Add JFR/safepoint evidence.
 
-### 17.4. Khi GC không phải nguyên nhân
+### 17.4. When GC Is Not the Cause
 
-Ví dụ khác:
+Another example:
 
 ~~~text
 12:00:05.100  GET /orders/{id} begins
@@ -878,89 +878,89 @@ Ví dụ khác:
 12:00:06.270  Response completes
 ~~~
 
-Mặc dù GC event xảy ra trong request, nó không giải thích hơn một giây latency. Thủ phạm chính có thể là **DB lock**. Đừng đổi collector chỉ vì event trùng thời điểm.
+Although a GC event occurred during the request, it cannot explain over a second of latency. The primary culprit may be a **DB lock**. Do not switch collectors just because an event overlapped in time.
 
-### 17.5. Pause spikes và số request bị ảnh hưởng
+### 17.5. Pause Spikes and Affected Request Counts
 
-Một JVM pause cùng lúc nhiều threads có thể tạo “dải ngang” spike trong traces của nhiều requests trên cùng node. Nếu chỉ một route/tenant chậm còn routes khác ổn định, nghi vấn nên chuyển sang logic nghiệp vụ hoặc dependency của route đó, trừ khi workload/request timing đặc thù khiến chỉ một nhóm trùng pause.
+A JVM pause hitting many threads simultaneously can create a "horizontal band" of spikes across traces on the same node. If only one route/tenant is slow while others remain steady, shift suspicion to that route's logic or dependency, unless traffic timing uniquely aligns one group with pauses.
 
-Với load balancing nhiều Tomcat instances, một node có pauses dài có thể tạo p99 ở một phần requests; **average cluster CPU/GC metrics** có thể che sự bất thường. Dùng labels node/instance, JDK version, app version, heap max và collector.
+Across multiple load-balanced Tomcat instances, one node suffering long pauses can drive cluster p99 on a fraction of requests; **cluster-wide average CPU/GC metrics** can hide the anomaly. Label metrics by node/instance, JDK version, app version, max heap, and collector.
 
-## 18. GC thrashing, promotion failure và Full GC
+## 18. GC Thrashing, Promotion Failure, and Full GC
 
-**GC thrashing** là tình trạng JVM tiêu nhiều công sức thu gom nhưng thu hồi không đủ hoặc nhanh chóng lại thiếu bộ nhớ. Có thể thấy CPU GC cao, throughput thấp, pauses dày, allocation thất bại và cuối cùng OutOfMemoryError.
+**GC thrashing** occurs when the JVM spends heavy effort collecting yet reclaims too little or immediately runs short of space again. Symptoms include high GC CPU, low throughput, rapid pauses, allocation failures, and eventually `OutOfMemoryError`.
 
-### 18.1. Các tín hiệu nguy hiểm
+### 18.1. Danger Signals
 
-- Post-GC heap occupancy cao và tiếp tục tăng.
-- GC cycles liên tiếp, rất ít reclaimed memory.
-- Old/tenured occupancy gần giới hạn hoặc humongous allocations tăng.
-- Full GC/promotion/evacuation failures xuất hiện trong logs.
-- Request p99 và error rate tăng, worker throughput giảm.
-- Allocation pressure hoặc leak được xác nhận bằng profiling.
+- High and climbing post-GC heap occupancy.
+- Back-to-back GC cycles with very little reclaimed memory.
+- Old/tenured occupancy near limit or rising humongous allocations.
+- Full GC/promotion/evacuation failures appearing in logs.
+- Rising request p99 and error rates; dropping worker throughput.
+- Allocation pressure or leaks confirmed via profiling.
 
-Không quy mọi Full GC cho “heap quá nhỏ”. Trigger có thể do explicit GC, allocation failure, metadata/class unloading hoặc collector-specific behavior. Phải đọc `cause` và chuỗi events liên quan.
+Do not blame every Full GC on "heap too small." Triggers can include explicit GC, allocation failure, metadata/class unloading, or collector-specific behavior. Read the `cause` and surrounding event chain.
 
-### 18.2. Một anti-pattern: restart để xóa bằng chứng
+### 18.2. Anti-Pattern: Restarting to Erase Evidence
 
-Restart JVM có thể tạm đưa heap used về mức thấp, làm hệ thống có vẻ ổn, nhưng nếu code tiếp tục giữ objects không cần thiết, lỗi sẽ quay lại. Với điều tra leak cần thu metrics/recording trước restart nếu an toàn; **không trì hoãn phục hồi dịch vụ chỉ để lấy heap dump** khi memory đã cạn nguy hiểm.
+Restarting the JVM temporarily drops heap used, making the system look healthy, yet if code still retains unneeded objects, the failure returns. For leak investigations capture safe metrics/recordings prior to restart; **never delay service recovery solely to obtain a heap dump** when memory is critically exhausted.
 
-### 18.3. Khi heap quá nhỏ so với live set
+### 18.3. When the Heap Is Too Small for the Live-Set
 
-Giả sử live-set hợp lệ là `1.5 GiB` và heap max chỉ `1.6 GiB`; JVM có rất ít headroom cho allocations ngắn hạn và concurrent collector work. Có thể có pauses dài hoặc allocation failures dù code không leak.
+Suppose the legitimate live-set is `1.5 GiB` while max heap is only `1.6 GiB`; the JVM has almost no room for short-lived allocations and concurrent collector work. Long pauses or allocation failures can occur even without any code leak.
 
-Một sizing phù hợp phải tính live set, peak allocations, collector overhead, GC goals và container memory. Nhưng tăng heap cũng phải giữ room cho metaspace/native buffers, không đặt `Xmx` sát container limit.
+Proper sizing accounts for live-set, peak allocations, collector overhead, GC goals, and container memory. Yet enlarging the heap must still preserve room for metaspace/native buffers, never placing `Xmx` right against the container limit.
 
-### 18.4. Khi heap quá lớn có gây vấn đề?
+### 18.4. Can an Oversized Heap Cause Problems?
 
-Heap lớn không tự động gây pause dài cho mọi collector. Tùy collector, live-set/region work và cách heap sử dụng, dung lượng lớn có thể tăng khả năng tích lũy data, làm một số phases tốn thời gian hơn hoặc khiến container density kém. Không kết luận “heap càng lớn thì GC càng chậm” như quy luật chung; đo actual pause distribution và throughput.
+A large heap does not automatically cause long pauses for every collector. Depending on collector, live-set/region work, and heap usage patterns, larger capacity can permit more data accumulation, lengthen certain phases, or reduce container density. Do not treat "larger heap always means slower GC" as a universal rule; measure actual pause distributions and throughput.
 
-## 19. Heap dump, class histogram và chi phí chẩn đoán
+## 19. Heap Dump, Class Histogram, and Diagnostic Cost
 
-Khi nghi retained-heap leak, cần biết **object types, retained sizes và reference paths**. Những phép quan sát có độ can thiệp khác nhau.
+When suspecting a retained-heap leak, you need **object types, retained sizes, and reference paths**. Observation tools vary in intrusiveness.
 
-### 19.1. Một số lệnh JVM
+### 19.1. Some JVM Commands
 
 ~~~bash
-# Thống kê heap, tương đối nhẹ
+# Heap summary statistics, relatively lightweight
 jcmd <PID> GC.heap_info
 
-# Class histogram: tùy JDK/cờ có thể gây safepoint hoặc ảnh hưởng lớn
+# Class histogram: depending on JDK/flags may trigger safepoint or heavy impact
 jcmd <PID> GC.class_histogram
 
-# Heap dump khi được phê duyệt và có đủ dung lượng
+# Heap dump when approved and disk capacity is sufficient
 jcmd <PID> GC.heap_dump /secure/diagnostics/tomcat-heap.hprof
 ~~~
 
-**Đặc biệt cẩn trọng:** heap dump có thể chứa password, refresh tokens, personal data và session contents; file có thể rất lớn, quá trình thu dump có thể gây pause/CPU/disk pressure. Không chạy trên production chỉ vì tò mò hoặc truyền file qua chat/ticket không bảo vệ.
+**Use extreme caution:** heap dumps can contain passwords, refresh tokens, personal data, and session contents; files can be huge, and capture can inflict pauses/CPU/disk pressure. Never run it in production out of curiosity or share files via unsecured chat/tickets.
 
-### 19.2. Cờ tạo heap dump khi OOM
+### 19.2. Flags to Dump Heap on OOM
 
 ~~~text
 -XX:+HeapDumpOnOutOfMemoryError
 -XX:HeapDumpPath=/secure/diagnostics
 ~~~
 
-Cần:
+Requirements:
 
-- Thư mục có đủ dung lượng và quyền ghi an toàn.
-- Chính sách encryption, access control và retention.
-- Thử trong staging để biết dump có thực sự được tạo.
-- Quy trình chuyển/đọc dump không làm lộ dữ liệu khách hàng.
+- Directory with sufficient space and secure write permissions.
+- Encryption, access control, and retention policy.
+- Testing in staging to verify dumps are actually created.
+- Handling/reading procedures that do not expose customer data.
 
-Nếu container bị OOMKilled trực tiếp từ kernel/cgroup, **JVM không bảo đảm kịp ghi heap dump**. Phải giữ logs/metrics ở bên ngoài process và đọc orchestrator events.
+If the container is OOMKilled directly by kernel/cgroup, **the JVM is not guaranteed time to write a heap dump**. Keep logs/metrics off-process and inspect orchestrator events.
 
-### 19.3. Object histogram không cho toàn bộ nguyên nhân
+### 19.3. An Object Histogram Does Not Give the Full Cause
 
-Thấy nhiều `byte[]` hay `String` không nói được **ai đang giữ chúng**; chúng có thể thuộc cache hợp lệ, sessions hoặc request buffers. Cần retained path/dominator tree trong heap analyzer, code lifecycle và workload context. Không xóa cache hay giảm session timeout một cách mù quáng mà chưa xét yêu cầu nghiệp vụ.
+Seeing many `byte[]` or `String` instances does not reveal **what retains them**; they may belong to valid caches, sessions, or request buffers. You need retained paths/dominator trees in a heap analyzer, code lifecycle review, and workload context. Never strip caches or slash session timeouts blindly without reviewing business needs.
 
-### 19.4. Khi nào cần Native Memory Tracking?
+### 19.4. When Is Native Memory Tracking Needed?
 
-Nếu heap sau GC ổn định nhưng RSS/native use tăng, heap dump thường không giải thích đầy đủ. NMT và OS process memory/cgroup metrics có thể cho thấy categories tăng (threads, class, code, GC, internal, arena...). Native memory có thể do JNI libraries hoặc third-party allocations không được NMT thấy hết; có thể cần native profilers được tổ chức phê duyệt.
+If post-GC heap stays flat while RSS/native usage climbs, a heap dump usually won't explain it fully. NMT and OS process memory/cgroup metrics can show growing categories (threads, class, code, GC, internal, arena, etc.). Native memory from JNI libraries or third-party allocators may not be completely visible to NMT; approved native profilers may be needed.
 
-## 20. GC, Tomcat worker pool và chuỗi nghẽn dây chuyền
+## 20. GC, Tomcat Worker Pools, and Cascading Bottlenecks
 
-Một GC pause ngắn trên JVM không nhất thiết làm server sập. Nhưng dưới tải cao và ít headroom, nó có thể kéo các hàng đợi tăng:
+A brief GC pause does not necessarily bring down a server. Yet under high load and tight headroom, it can trigger queue buildup:
 
 ~~~mermaid
 flowchart LR
@@ -973,41 +973,41 @@ flowchart LR
     LOAD --> A[More allocation and possible GC pressure]
 ~~~
 
-Đây là **một vòng phản hồi có thể xảy ra**, không phải mọi GC pause đều dẫn đến retry storm. Phụ thuộc request rate, timeouts, buffer, autoscaling, retry budgets và sức chứa của Tomcat/DB.
+This is **one possible feedback loop**, not every GC pause triggers a retry storm. It depends on request rates, timeouts, buffers, autoscaling, retry budgets, and Tomcat/DB capacity.
 
-### 20.1. Bảo vệ hệ thống ở nhiều tầng
+### 20.1. Multi-Layer Protection
 
-- Bounded request/worker queues và backpressure.
-- Reasonable timeouts theo end-to-end deadline.
-- Retry budget và idempotency cho operations có side effects.
-- Không cho một node vừa GC-heavy tiếp nhận toàn bộ traffic nếu pool khác còn khỏe, nhưng không “kill” node chỉ vì một young GC bình thường.
-- Sufficient CPU/memory headroom để GC concurrent work.
-- Alert dựa trên **GC pause tail + user latency + queue metrics**, không chỉ số lần young GC.
+- Bounded request/worker queues and backpressure.
+- Reasonable timeouts aligned with end-to-end deadlines.
+- Retry budgets and idempotency for operations with side effects.
+- Avoid routing all traffic to a GC-strained node when healthy nodes exist, without killing a node over normal young GCs.
+- Sufficient CPU/memory headroom for concurrent GC work.
+- Alerts based on **GC pause tail + user latency + queue metrics**, not merely young GC counts.
 
-### 20.2. JDBC pool có thể trở thành nạn nhân
+### 20.2. The JDBC Pool Can Become a Victim
 
-Nếu Servlet đang giữ JDBC connection khi JVM STW, connection có thể không được trả về đúng lúc mặc dù DB đã xử lý xong. Active pool tăng/borrow wait tăng, rồi Tomcat workers bị chiếm. Kết quả nhìn giống JDBC pool exhaustion.
+If a Servlet holds a JDBC connection when the JVM enters STW, the connection cannot be returned on time even if the DB finished work. Active pool usage and borrow waits rise, tying up Tomcat workers. The symptom looks like JDBC pool exhaustion.
 
-Phân biệt với database chậm bằng timeline:
+Distinguish from a slow database via timeline:
 
-| Nếu gốc là GC | Nếu gốc là DB |
+| If GC is root | If DB is root |
 |---|---|
-GC pause/STW hay throttling tăng trước | SQL/lock/network latency tăng trước |
-| Workers trên nhiều routes tạm dừng cùng lúc | Routes phụ thuộc DB bị ảnh hưởng nhiều |
-| DB server có thể vẫn nhanh | DB query/lock metrics bất thường |
-| JDBC connection bị giữ trong pause | JDBC connection bị giữ vì query đang chạy/chờ |
+| GC pause/STW or throttling spikes first | SQL/lock/network latency rises first |
+| Workers across unrelated routes pause together | DB-backed routes are disproportionately affected |
+| DB server itself may remain fast | DB query/lock metrics show anomalies |
+| JDBC connections held during JVM pause | JDBC connections held waiting on executing/locked queries |
 
-Không tăng `maxTotal` hoặc `maxThreads` trước khi xác định nguyên nhân đầu tiên.
+Do not raise `maxTotal` or `maxThreads` before identifying which bottleneck appeared first.
 
-### 20.3. Safepoint và ứng dụng async
+### 20.3. Safepoints and Async Applications
 
-Async Servlet cho phép giải phóng một worker trong lúc chờ external I/O, nhưng Java callbacks, request handlers và application continuations vẫn cần JVM execution. STW có thể làm chậm việc schedule/hoàn tất callbacks; không thể “né GC pause” bằng cách đổi synchronous Servlet sang AsyncContext mà không thay đổi allocation/live-set.
+Async Servlets free a worker while waiting on external I/O, yet Java callbacks, request handlers, and application continuations still require JVM execution. STW pauses delay scheduling/completing callbacks; you cannot "dodge GC pauses" merely by switching synchronous Servlets to `AsyncContext` without changing allocations/live-set.
 
-## 21. Bốn ca chẩn đoán có cùng triệu chứng request p99 cao
+## 21. Four Diagnostic Cases Sharing High Request p99 Symptoms
 
-### 21.1. Case A — Young GC thường xuyên vì serialization
+### 21.1. Case A — Frequent Young GC from Serialization
 
-Giả định dữ liệu ở một node:
+Assumed node data:
 
 ~~~text
 HTTP request p99          450 ms (baseline 120 ms)
@@ -1020,19 +1020,19 @@ JFR allocation stacks     JSON serialization / large DTO mapping
 Database p99              unchanged
 ~~~
 
-Đây là **allocation pressure** chứ chưa chắc leak. Một vài young GC pauses không thể đơn độc giải thích mọi 450 ms request, nhưng GC frequency, CPU consumption và serialization work có thể cùng tăng.
+This is **allocation pressure**, not necessarily a leak. A few young GC pauses alone cannot account for every 450 ms request, yet GC frequency, CPU usage, and serialization work may all increase together.
 
-Hướng xử lý:
+Action plan:
 
-1. Xem change gần đây có tăng payload/DTO fields không.
-2. Kiểm tra JFR allocation samples và request size distribution.
-3. Giảm unnecessary copies/collections, áp pagination hoặc streaming hợp lý.
-4. Xác minh post-GC live heap ổn định, CPU/GC overhead giảm.
-5. Đo lại p99 với cùng workload trước khi thay `Xmx` hoặc collector.
+1. Check recent changes that expanded payload/DTO fields.
+2. Inspect JFR allocation samples and request size distributions.
+3. Trim unnecessary copies/collections; apply pagination or streaming appropriately.
+4. Verify post-GC live heap stays stable and CPU/GC overhead drops.
+5. Re-measure p99 under identical workload before changing `Xmx` or collector.
 
-### 21.2. Case B — Full GC và live-set tăng sau nhiều lần redeploy
+### 21.2. Case B — Full GC and Rising Live-Set After Repeated Redeploys
 
-Giả định:
+Assumed data:
 
 ~~~text
 Tomcat WAR redeploys       12 times
@@ -1043,17 +1043,17 @@ Tomcat log                webapp-created background thread warning
 Occasional long GC        observed
 ~~~
 
-Đây là lý do nghi **classloader/resource leak**, chưa được xác nhận chỉ bởi số redeploy. Cần:
+This strongly suggests a **classloader/resource leak**, though redeploy count alone does not confirm it. Steps:
 
-- Kiểm tra listener/executor/ThreadLocal cleanup.
-- Đánh giá references giữ classloader cũ với tools có quyền.
-- Đo loaded/unloaded class counts và metaspace sau redeploy.
-- Sửa resource lifecycle rồi kiểm chứng qua nhiều chu kỳ staging.
-- Không coi restart JVM là giải pháp lâu dài; restart chỉ có thể giải phóng references của process đã kết thúc.
+- Inspect listener/executor/`ThreadLocal` cleanup.
+- Evaluate references retaining old classloaders with authorized tools.
+- Measure loaded/unloaded class counts and metaspace post-redeploy.
+- Fix resource lifecycles and validate over multiple staging cycles.
+- Do not treat JVM restarts as a permanent fix; restarts only drop references of the terminated process.
 
-### 21.3. Case C — JDBC chậm, GC chỉ tình cờ xuất hiện
+### 21.3. Case C — Slow JDBC While GC Only Coincides
 
-Giả định:
+Assumed data:
 
 ~~~text
 HTTP request p99        3.0 s
@@ -1065,11 +1065,11 @@ SQL lock wait p99       1.5 s
 Tomcat CPU              low/moderate
 ~~~
 
-Lỗi chính có thể là database lock, query/transaction duration kéo dài rồi gây pool starvation. Đổi sang ZGC hoặc tăng heap khó giúp. Thu query plans/DB lock timeline và giải quyết transaction contention.
+The primary issue is likely database locks or long queries/transactions causing pool starvation. Switching to ZGC or raising heap will rarely help. Capture query plans/DB lock timelines and resolve transaction contention.
 
-### 21.4. Case D — Cgroup OOMKilled dù heap chưa đầy
+### 21.4. Case D — Cgroup OOMKilled Despite Non-Full Heap
 
-Giả định:
+Assumed data:
 
 ~~~text
 Container memory limit   2 GiB
@@ -1081,15 +1081,15 @@ Container event          OOMKilled
 GC logs                  no Java heap OOME observed
 ~~~
 
-Đây là tình huống cần xem **native memory/RSS/limit**, không kết luận GC “không dọn nổi heap” khi heap chưa chạm trần. Điều chỉnh memory budgets, direct buffer lifecycle hoặc thread counts, và không đặt `Xmx` sát limit nếu không có native headroom.
+Here you must inspect **native memory/RSS/limits** rather than assuming GC "failed to clear the heap" when heap never hit its ceiling. Adjust memory budgets, direct buffer lifecycles, or thread counts, and do not place `Xmx` close to the limit without native headroom.
 
-## 22. Quy trình tuning GC theo mục tiêu latency
+## 22. Latency-Oriented GC Tuning Workflow
 
-Tuning một JVM phục vụ HTTP phải đo cả **p99 request latency, RPS, error rate, GC pauses, GC CPU, heap/RSS và downstream performance**. Nếu chỉ tối ưu một chỉ số GC mà làm application throughput giảm, kết quả có thể không chấp nhận được.
+Tuning an HTTP-serving JVM requires measuring **p99 request latency, RPS, error rate, GC pauses, GC CPU, heap/RSS, and downstream performance**. Optimizing one GC metric while degrading application throughput can yield an unacceptable outcome.
 
-### 22.1. Bước 1: xác định SLO và baseline
+### 22.1. Step 1: Define SLOs and Baseline
 
-Ví dụ yêu cầu:
+Example targets:
 
 ~~~text
 Route orders.read:
@@ -1100,22 +1100,22 @@ JVM/container memory limit  = 4 GiB
 Collector                   = G1 on selected JDK build
 ~~~
 
-Chỉ là giả định. Cần đo thật ở cả peak và bình thường: p50/p95/p99, request concurrency, GC events, heap after GC, CPU quota, allocation rate, warm-up và database/query latency.
+These are assumptions only. Measure both peak and normal operation: p50/p95/p99, request concurrency, GC events, heap after GC, CPU quota, allocation rate, warm-up, and database/query latency.
 
-### 22.2. Bước 2: tìm bottleneck đầu tiên
+### 22.2. Step 2: Find the Primary Bottleneck
 
-Nếu:
+If:
 
-- **Allocation rate cao, post-GC heap ổn định:** tối ưu allocation hot paths trước.
-- **Post-GC occupancy tăng:** tìm retention/session/cache/classloader leak.
-- **GC pause dài do heap quá sát live-set:** xem heap sizing/headroom hoặc collector tương thích.
-- **CPU throttling cao:** tăng CPU quota hoặc giảm concurrent GC/application work theo kế hoạch.
-- **Native/RSS OOM:** xem non-heap/direct/stacks/NMT trước khi tăng heap.
-- **DB wait tăng trước request p99:** giải quyết DB/pool, không tùy tiện đổi GC.
+- **Allocation rate high, post-GC heap stable:** optimize allocation hot paths first.
+- **Post-GC occupancy climbing:** hunt retention/session/cache/classloader leaks.
+- **Long GC pauses because heap hugs live-set:** review heap sizing/headroom or a compatible collector.
+- **High CPU throttling:** increase CPU quota or reduce concurrent GC/app work per plan.
+- **Native/RSS OOM:** examine non-heap/direct/stacks/NMT before enlarging heap.
+- **DB waits rise before request p99:** fix DB/pool, do not blindly switch GC.
 
-### 22.3. Bước 3: chỉ thay một nhóm biến
+### 22.3. Step 3: Change Only One Variable Group
 
-Ví dụ an toàn hơn trong staging:
+Safer staging progression:
 
 ~~~text
 Experiment 1: Keep G1, same Xmx; reduce large response allocations
@@ -1123,68 +1123,68 @@ Experiment 2: Same code/traffic; adjust heap headroom
 Experiment 3: Same heap/code/traffic; compare supported collector
 ~~~
 
-Không đồng thời thay `Xmx`, collector, JDK major version, session policy, number of nodes và proxy timeout rồi kết luận “ZGC tốt hơn” nếu p99 giảm. Các biến khác đã thay đổi nên không phân biệt được nguyên nhân.
+Never simultaneously change `Xmx`, collector, JDK major version, session policy, node count, and proxy timeout and then declare "ZGC is better" if p99 drops. Other variables shifted, obscuring cause.
 
-### 22.4. Bước 4: đo tradeoffs
+### 22.4. Step 4: Measure Trade-offs
 
-| Chỉ số | Khi cải tiến tốt | Khi cần cân nhắc lại |
+| Metric | Good improvement | Needs reconsideration |
 |---|---|---|
-| GC pause p99/max | Giảm phù hợp SLO | Giảm nhưng request p99 không đổi |
-| Request p99/timeout | Giảm ở cùng load shape | Tăng do CPU concurrent GC |
-| Throughput | Giữ/tăng | Giảm vì CPU/memory barrier overhead |
-| Process CPU | Trong quota và có headroom | GC CPU áp sát quota |
-| RSS/container memory | Dưới limit với margin | Native+heap gây OOM |
-| GC after-heap | Ổn định với workload | Tăng vì leak chưa sửa |
-| DB latency | Không xấu đi | Nhiều requests sau tuning làm DB quá tải |
+| GC pause p99/max | Drops in line with SLO | Drops yet request p99 stays unchanged |
+| Request p99/timeouts | Drops under same load shape | Rises due to concurrent GC CPU |
+| Throughput | Maintained/increased | Drops due to CPU/memory barrier overhead |
+| Process CPU | Within quota with headroom | GC CPU approaches quota |
+| RSS/container memory | Under limit with margin | Native + heap triggers OOM |
+| Post-GC heap | Stable for workload | Rises due to unfixed leak |
+| DB latency | Does not degrade | Higher request rate after tuning overloads DB |
 
-### 22.5. Bước 5: rollout có rollback
+### 22.5. Step 5: Roll Out with Rollback
 
-Với cụm Tomcat sau load balancer:
+For a load-balanced Tomcat cluster:
 
-1. Chọn một canary node, cùng JDK/host class/capacity.
-2. Drain node và áp JVM flags qua deployment manifest/service configuration.
-3. Restart node (phần lớn GC/heap flags yêu cầu JVM restart).
-4. Xác nhận startup, collector hiệu lực, `Xmx` thực tế và memory limit.
-5. So request latency/GC/RSS và downstream behavior với control nodes cùng tải.
-6. Cho node trở lại pool với warm-up/slow start nếu cần.
-7. Chỉ mở rộng rollout khi đã đạt tiêu chí; có phương án quay lại JVM flags/collector trước đó.
+1. Pick one canary node with identical JDK/host class/capacity.
+2. Drain the node and apply JVM flags via deployment manifest/service configuration.
+3. Restart the node (most GC/heap flags require JVM restart).
+4. Verify startup, active collector, actual `Xmx`, and memory limit.
+5. Compare request latency/GC/RSS and downstream behavior against control nodes under equivalent load.
+6. Return node to pool with warm-up/slow start if needed.
+7. Expand rollout only after meeting criteria; maintain ready rollback to previous JVM flags/collector.
 
-Không đồng nhất việc bật flag trong file với flag **đã có hiệu lực**. Dùng `jcmd VM.flags` hoặc startup logs để xác minh.
+Do not equate setting a flag in a file with the flag **taking effect**. Verify with `jcmd VM.flags` or startup logs.
 
-## 23. Load test GC và p99 một cách có ý nghĩa
+## 23. Meaningful GC and p99 Load Testing
 
-### 23.1. Chuẩn bị môi trường
+### 23.1. Environment Preparation
 
-- Tomcat/JDK versions, collector và flags được ghi lại rõ.
-- CPU/memory limits giống hoặc đủ đại diện production.
-- Datasets, session sizes, cache warm-up và WAR version cố định.
-- Database/downstream capacity có isolation, không bị nhiễu bởi test khác.
-- Số Tomcat nodes và load balancer routing rõ ràng.
-- Client load generator có đủ tài nguyên.
-- Time synchronization và khả năng ghi GC logs/JFR.
+- Document Tomcat/JDK versions, collector, and flags explicitly.
+- Match or faithfully scale production CPU/memory limits.
+- Pin datasets, session sizes, cache warm-up, and WAR version.
+- Isolate database/downstream capacity from unrelated test noise.
+- Define Tomcat node count and load balancer routing clearly.
+- Provision sufficient resources for the client load generator.
+- Synchronize clocks and enable GC logs/JFR capture.
 
-### 23.2. Workload phải đại diện
+### 23.2. Representative Workloads
 
-Một endpoint `/health` chỉ trả 200 thường allocation rất thấp và không tạo pressure như parse JSON lớn, render JSP, session creation, database result mapping hoặc compression. Chọn request mix phản ánh nghiệp vụ thật, tỷ lệ writes/reads, response size và keep-alive/HTTP/2.
+A `/health` endpoint returning 200 typically allocates almost nothing and fails to reproduce pressure from large JSON parsing, JSP rendering, session creation, DB result mapping, or compression. Choose a request mix reflecting real business traffic, read/write ratios, response sizes, and keep-alive/HTTP/2 behavior.
 
-Với workload có session affinity, bảo đảm load phân phối công bằng; nếu một node nhận nhiều users hơn, so GC giữa nodes không đồng nghĩa collector khác nhau.
+With session-affinity workloads, ensure balanced load distribution; if one node gets more users, comparing GC across nodes does not compare collectors fairly.
 
-### 23.3. Mẫu kế hoạch thử
+### 23.3. Sample Test Plan
 
-| Giai đoạn | Mục tiêu | Dấu hiệu cần thu |
+| Phase | Objective | Signals to capture |
 |---|---|---|
-| Baseline tải thấp | JVM khởi động/đáp ứng đúng | Heap, GC baseline, latency |
-| Warm-up | JIT, classloading, caches, connection pools ổn định | Throughput, allocation trend |
-| Step load | Tăng arrival rate có kiểm soát | CPU, GC pause, p99, queues |
-| Steady peak | Đo tại mức tải kỳ vọng | Request SLO, GC/CPU/RSS |
-| Short controlled burst | Kiểm thử headroom | Pause peaks, errors, recovery |
-| Cool-down | Xem live-set và resource cleanup | Post-GC occupancy, threads/sessions |
+| Low-load baseline | Clean startup/healthy baseline | Heap, GC baseline, latency |
+| Warm-up | Stabilize JIT, classloading, caches, pools | Throughput, allocation trend |
+| Step load | Controlled arrival rate ramp | CPU, GC pauses, p99, queues |
+| Steady peak | Measure at expected peak load | Request SLO, GC/CPU/RSS |
+| Short controlled burst | Test headroom | Pause peaks, errors, recovery |
+| Cool-down | Inspect live-set and resource cleanup | Post-GC occupancy, threads/sessions |
 
-Không chạy load test làm cạn toàn bộ memory hoặc tạo leak unbounded trên production. Có stop conditions theo error rate, p99, memory headroom và DB saturation.
+Never run memory-exhaustion or unbounded-leak load tests against production. Define stop conditions on error rates, p99, memory headroom, and DB saturation.
 
-### 23.4. Cách kết luận trước/sau
+### 23.4. Drawing Before/After Conclusions
 
-Một thử nghiệm tốt ghi:
+A rigorous experiment records:
 
 ~~~text
 Hypothesis:
@@ -1202,29 +1202,29 @@ Validation:
    lower pause tail; request p99 improved; CPU/RSS stable."
 ~~~
 
-Không kết luận thành công chỉ vì tổng số GC events giảm nếu `request p99`, throughput hoặc error rate vẫn xấu.
+Do not declare victory merely because total GC events fell if `request p99`, throughput, or error rates remain poor.
 
-### 23.5. Quan sát missing requests và retries
+### 23.5. Tracking Missing Requests and Retries
 
-Trong giai đoạn GC pause/latency spike, một số requests bị timeout/rejected hoặc được proxy/client retry. Nếu chỉ đo **successful completed requests**, percentile có thể đẹp giả. Ghi arrival rate, completed rate, timeout/retry counts và client-observed latency; tránh coordinated omission như mục 5.
+During GC pauses/latency spikes, some requests time out/are rejected or retried by proxies/clients. Measuring only **successfully completed requests** yields artificially rosy percentiles. Log arrival rate, completion rate, timeout/retry counts, and client-observed latency to avoid coordinated omission as explained in section 5.
 
-## 24. Bài thực hành có kiểm soát
+## 24. Controlled Hands-On Exercises
 
-Các bài dưới đây chỉ thực hiện trên **Tomcat lab hoặc staging được phép**, với dữ liệu tổng hợp, giới hạn concurrency/duration, điều kiện dừng rõ ràng. Không dùng traffic, cookies, tokens, heap dumps hoặc database khách hàng thật.
+Perform the exercises below **only in an authorized lab or staging Tomcat**, using synthetic data, bounded concurrency/duration, and explicit stop criteria. Never use real customer traffic, cookies, tokens, heap dumps, or databases.
 
-### Bài 1: Nhận biết heap sawtooth bình thường
+### Exercise 1: Recognize Normal Heap Sawtooth
 
-1. Chạy Tomcat trong lab với heap limit đã biết.
-2. Thu heap used/committed và GC event count mỗi vài giây.
-3. Gửi một lượng requests vừa phải tới ứng dụng nhỏ.
-4. Vẽ heap used và đánh dấu thời điểm GC.
-5. Quan sát liệu mức heap thấp sau GC có ổn định qua các chu kỳ hay không.
+1. Run lab Tomcat with a known heap limit.
+2. Collect heap used/committed and GC event counts every few seconds.
+3. Send moderate requests to a small app.
+4. Plot heap used and mark GC timestamps.
+5. Observe whether post-GC heap lows stay stable across cycles.
 
-**Câu hỏi:** Vì sao sawtooth và young GC không chứng minh leak? Những tình huống cache warm-up nào có thể làm post-GC occupancy tăng hợp lệ?
+**Question:** Why do sawtooth curves and young GCs not prove a leak? Which cache warm-up scenarios can legitimately raise post-GC occupancy?
 
-### Bài 2: Đo allocation churn bằng endpoint lab
+### Exercise 2: Measure Allocation Churn with the Lab Endpoint
 
-Sử dụng `AllocationLabServlet` ở mục 12 trên node staging được cô lập. Tăng số requests **nhẹ** để so sánh:
+Use `AllocationLabServlet` from section 12 on an isolated staging node. Lightly increase requests to compare:
 
 ~~~text
 Before:
@@ -1241,22 +1241,22 @@ After:
   cooldown and post-GC live heap
 ~~~
 
-Không dùng unlimited memory retention, không tạo hàng chục nghìn clients. **Câu hỏi:** khi objects được giải phóng đúng, heap sau GC có nhất thiết tiếp tục tăng không?
+Avoid unlimited retention and tens of thousands of clients. **Question:** when objects are properly freed, does post-GC heap necessarily keep growing?
 
-### Bài 3: So sánh p99 với GC pauses
+### Exercise 3: Compare p99 Against GC Pauses
 
-Tạo traffic vừa phải trong staging và thu:
+Generate moderate traffic in staging and capture:
 
 - Client-observed request histogram.
-- GC unified logs với time/uptime.
-- Tomcat request duration và request ID an toàn.
-- CPU/throttling và JDBC query latency.
+- GC unified logs with time/uptime.
+- Tomcat request durations and safe request IDs.
+- CPU/throttling and JDBC query latency.
 
-Lấy một khoảng request p99 spike, so timestamps từng GC/safepoint event. Nếu chỉ có `20 ms` pauses nhưng request mất `2 giây`, tìm evidence I/O/locks/queues trước khi quy hết cho GC.
+Pick a p99 spike window and check timestamps of every GC/safepoint event. If pauses were only `20 ms` while requests took `2 seconds`, investigate I/O/locks/queues before blaming GC.
 
-### Bài 4: Tách CPU GC với STW ratio
+### Exercise 4: Separate GC CPU from STW Ratio
 
-Thu GC pause durations và process/GC CPU metrics theo một window có traffic ổn định:
+Collect GC pause durations and process/GC CPU metrics over a steady-traffic window:
 
 ~~~text
 Window                   60 s
@@ -1264,11 +1264,11 @@ Total non-overlap STW     0.3 s
 Illustrative pause ratio 0.5%
 ~~~
 
-Sau đó quan sát concurrent collector CPU có thể làm process CPU tăng nhưng không tạo tương ứng 0.3 s pauses. **Câu hỏi:** vì sao “GC pause ratio 0.5%” không chứng minh GC chỉ tiêu 0.5% CPU?
+Then observe how concurrent collector CPU can raise process CPU without producing matching 0.3 s pauses. **Question:** why does "0.5% GC pause ratio" not prove GC consumes only 0.5% CPU?
 
-### Bài 5: Tìm khác biệt heap và RSS
+### Exercise 5: Spot Differences Between Heap and RSS
 
-Trong Tomcat lab, ghi:
+In lab Tomcat, record:
 
 ~~~text
 Java heap used / max
@@ -1279,38 +1279,38 @@ Process RSS
 Container memory usage
 ~~~
 
-Đối chiếu `-Xmx` với container limit và non-heap headroom. Không điều chỉnh memory quota production trong bài. **Câu hỏi:** process có thể bị OOMKilled dù Java heap used chưa chạm Xmx bằng những cơ chế nào?
+Compare `-Xmx` against the container limit and off-heap headroom. Do not adjust production memory quotas during the exercise. **Question:** via which mechanisms can a process be OOMKilled even though Java heap used has not reached `Xmx`?
 
-### Bài 6: Redeploy WAR và classloader cleanup
+### Exercise 6: WAR Redeployment and Classloader Cleanup
 
-Trong staging:
+In staging:
 
-1. Ghi số loaded classes/metaspace/threads ở trạng thái ổn định.
-2. Deploy WAR có background executor được quản lý bằng ServletContextListener.
-3. Redeploy vài lần theo script điều phối hợp lệ, chờ warm-up đủ.
-4. Xác minh executor threads cũ đã dừng và warning logs không có leak.
-5. So loaded/unloaded class counts, heap/metaspace sau các chu kỳ.
+1. Record steady-state loaded classes/metaspace/threads.
+2. Deploy a WAR with a background executor managed by `ServletContextListener`.
+3. Redeploy several times via an authorized automation script, allowing adequate warm-up.
+4. Verify old executor threads stopped and warning logs report no leaks.
+5. Compare loaded/unloaded class counts and heap/metaspace across cycles.
 
-**Không** redeploy dồn dập nhằm tạo OOM. Nếu chưa thấy class unloading ngay, không ép `System.gc()` trên production; xem cơ chế GC/cycle và reference paths.
+**Do not** rapid-fire redeploys to force OOM. If class unloading does not occur immediately, never force `System.gc()` in production; inspect GC cycles and reference paths.
 
-### Bài 7: Thử G1 và một collector khác được hỗ trợ
+### Exercise 7: Compare G1 with Another Supported Collector
 
-Trên hai phiên bản staging **tách biệt và đồng nhất về cấu hình**:
+On two **isolated and identically configured** staging instances:
 
-- Cùng JDK build, code, dataset, heap, CPU quota, GC logging.
-- Một variant G1, một variant ZGC/Parallel/Shenandoah **nếu được hỗ trợ và phù hợp**.
-- Cùng request arrival rate, warm-up và test duration.
-- So p95/p99 request, GC pause tail, throughput, CPU quota/throttling và RSS.
+- Same JDK build, code, dataset, heap, CPU quota, and GC logging.
+- One G1 variant, one ZGC/Parallel/Shenandoah variant **if supported and suitable**.
+- Identical request arrival rate, warm-up, and test duration.
+- Compare request p95/p99, GC pause tail, throughput, CPU quota/throttling, and RSS.
 
-Không kết luận collector thắng chỉ từ một lần đo hoặc GC pause max đơn lẻ. Phải xét variance, repeatability và overhead.
+Never crown a winning collector from a single run or isolated max pause. Consider variance, repeatability, and overhead.
 
-### Bài 8: Phân tích safepoint không phải GC
+### Exercise 8: Analyze Non-GC Safepoints
 
-Thu GC và safepoint logs trong lab. Tìm những safepoint operations không phải GC hoặc có `Reaching safepoint` time đáng kể. So với request latency; giải thích vì sao một **safepoint delay** không nhất thiết được phản ánh bằng một GC pause duration tương ứng.
+Capture GC and safepoint logs in the lab. Identify non-GC safepoint operations or events with notable `Reaching safepoint` durations. Compare against request latency; explain why a **safepoint delay** is not always reflected in a matching GC pause duration.
 
-### Bài 9: Scenario phân biệt GC và database
+### Exercise 9: Scenario Separating GC from Database
 
-Cho hai tập số liệu giả:
+Given two hypothetical datasets:
 
 ~~~text
 Scenario A:
@@ -1322,92 +1322,92 @@ Scenario B:
   only DB-backed routes are slow.
 ~~~
 
-Viết giả thuyết và xác định dữ liệu bổ sung cần thu, không tự động đề xuất thay GC cho cả hai.
+Write hypotheses and list additional data needed, without automatically recommending switching GC for both.
 
-### Bài 10: Thiết kế dashboard tối thiểu
+### Exercise 10: Design a Minimal Dashboard
 
-Thiết kế một dashboard có:
+Design a dashboard containing:
 
 1. Client p50/p95/p99, RPS, timeouts/5xx.
-2. GC pause histogram/count theo collector/cause.
-3. Heap after-GC trend, allocation rate.
-4. Process CPU, GC CPU nếu hỗ trợ, cgroup throttling.
+2. GC pause histogram/count by collector/cause.
+3. Post-GC heap trend, allocation rate.
+4. Process CPU, GC CPU if supported, cgroup throttling.
 5. RSS, metaspace, direct memory, threads.
-6. Tomcat busy workers, JDBC pool borrow wait, DB query p99.
+6. Tomcat busy workers, JDBC pool borrow waits, DB query p99.
 7. Deploy timestamps, JDK/collector/version labels.
 
-Các metric labels phải **có cardinality thấp**; không dùng raw URL, user ID, session ID hoặc secrets.
+Metric labels must have **low cardinality**; never include raw URLs, user IDs, session IDs, or secrets.
 
-## 25. Troubleshooting: từ triệu chứng đến bằng chứng
+## 25. Troubleshooting: From Symptoms to Evidence
 
-| Triệu chứng | Giả thuyết | Bằng chứng cần có |
+| Symptom | Hypothesis | Required evidence |
 |---|---|---|
-| Heap used tăng rồi giảm đều | Churn bình thường | Post-GC live heap ổn định, GC pause hợp lý |
-| GC events nhiều và CPU cao | Allocation pressure hoặc GC CPU overhead | JFR allocation/CPU, GC logs, CPU quota |
-| Request p99 tăng cùng GC pauses | STW có thể ảnh hưởng tail | Timeline cùng node, safepoint/GC durations và traces |
-| Request p99 cao nhưng GC pauses ngắn | DB/HTTP/network/lock/queue khác | JDBC borrow, SQL/HTTP timings, thread dumps |
-| Post-GC heap thấp tăng qua nhiều giờ | Retained objects/cache/leak | Workload tương đương, object references, session metrics |
-| Full GC liên tiếp, reclaim rất ít | GC thrashing, live-set quá lớn | GC cause/after-heap, allocation failures, heap sizing |
-| Metaspace tăng sau redeploy | Classloader retention | Loaded/unloaded classes, threads, old classloader references |
-| RSS tăng nhưng heap ổn định | Native/direct/thread growth | NMT (nếu bật), OS/cgroup metrics |
-| Container OOMKilled, không có Java OOME | OS/cgroup kill | OOM events, memory limit/usage, logs |
-| JVM báo Java heap space OOME | Heap thiếu hoặc leak | Heap dumps/logs, post-GC occupancy |
-| JVM báo native thread OOME | Thread explosion hoặc native limits | Thread count, stacks, cgroup pids/limits |
-| Proxy 504 khi Tomcat GC nhiều | Request có thể chờ Java resume | Proxy timing + GC timeline, connection state |
-| Chỉ một Tomcat node GC chậm | Node imbalance/config khác | Route affinity, traffic distribution, heap/JDK flags |
-| GC sau deploy tăng | Warm-up/caches/classes hoặc regression | Baseline sau warm-up, allocation stacks, deploy diff |
-| Thay ZGC nhưng CPU tăng | Concurrent work/barriers/pressure | JFR/CPU profiles, same-load throughput |
-| G1 humongous events dày | Large object allocations | GC region logs, JFR large-array allocation stacks |
+| Heap used rises and drops steadily | Normal churn | Stable post-GC live heap, reasonable GC pauses |
+| Many GC events and high CPU | Allocation pressure or GC CPU overhead | JFR allocations/CPU, GC logs, CPU quota |
+| Request p99 spikes alongside GC pauses | STW may impact tail | Same-node timeline, safepoint/GC durations, and traces |
+| High request p99 yet short GC pauses | DB/HTTP/network/lock/other queue | JDBC borrows, SQL/HTTP timings, thread dumps |
+| Post-GC heap floor climbs over hours | Retained objects/cache/leak | Equivalent workload, object references, session metrics |
+| Back-to-back Full GCs, minimal reclaim | GC thrashing, live-set too big | GC cause/after-heap, allocation failures, heap sizing |
+| Metaspace climbs after redeploy | Classloader retention | Loaded/unloaded classes, threads, old classloader refs |
+| RSS climbs while heap stays flat | Native/direct/thread growth | NMT (if enabled), OS/cgroup metrics |
+| Container OOMKilled, no Java OOME | OS/cgroup kill | OOM events, memory limit/usage, logs |
+| JVM reports Java heap space OOME | Insufficient heap or leak | Heap dumps/logs, post-GC occupancy |
+| JVM reports native thread OOME | Thread explosion or native limits | Thread count, stacks, cgroup pids/limits |
+| Proxy 504s during heavy Tomcat GC | Requests waiting for Java to resume | Proxy timing + GC timeline, connection state |
+| Only one Tomcat node GCs slowly | Node imbalance/config drift | Route affinity, traffic split, heap/JDK flags |
+| GC rises after deploy | Warm-up/caches/classes or regression | Post-warm-up baseline, allocation stacks, deploy diff |
+| Switching to ZGC raises CPU | Concurrent work/barriers/pressure | JFR/CPU profiles, same-load throughput |
+| Frequent G1 humongous events | Large object allocations | GC region logs, JFR large-array allocation stacks |
 
-### 25.1. Khi thấy “GC overhead limit exceeded”
+### 25.1. When Seeing "GC overhead limit exceeded"
 
-Đây có thể là dấu hiệu JVM tiêu quá nhiều thời gian GC mà thu hồi quá ít (tùy collector/JDK), nhưng không đủ để kết luận “đổi collector là sửa xong”. Kiểm tra heap/live-set, repeated GC, allocation pressure, retention leak và effective memory limit. Chỉ xem thông báo không cho biết object nào đang giữ heap.
+This can indicate the JVM is spending excessive time in GC while reclaiming very little (depending on collector/JDK), yet it does not mean "switching collectors fixes it." Check heap/live-set, repeated GCs, allocation pressure, retention leaks, and effective memory limits. The message alone does not show which objects retain the heap.
 
-### 25.2. Khi thấy “Allocation Failure”
+### 25.2. When Seeing "Allocation Failure"
 
-Một log có cause `Allocation Failure` có thể phản ánh hoạt động thu gom theo allocator/collector khi không cấp phát được ngay trong vùng tương ứng; **không phải mọi event đều đồng nghĩa application thất bại cấp phát hoặc OutOfMemoryError**. Đọc thêm GC type, reclaim, duration và heap state. Với events tăng cùng Full GC/low reclaim có thể nghi serious pressure.
+A log showing cause `Allocation Failure` can reflect normal collector activity when an immediate allocation cannot fit in the target region; **not every event means application allocation failure or `OutOfMemoryError`**. Inspect GC type, reclaimed space, duration, and heap state. Rising events paired with Full GCs/low reclaim signal serious pressure.
 
-### 25.3. Khi một request chậm đúng lúc young GC
+### 25.3. When a Request Slows During Young GC
 
-Kiểm tra:
+Check:
 
-- Pause có chồng lên khoảng request active không?
-- Duration bao nhiêu so với latency gap?
-- Request đang chờ DB/network đồng thời không?
-- Có nhiều requests/các routes khác bị ảnh hưởng cùng JVM không?
-- Tần suất lặp lại có tạo quantile spike không?
+- Did the pause overlap the active request window?
+- How large is the pause relative to the latency gap?
+- Was the request also waiting on DB/network?
+- Were multiple requests/routes affected on the same JVM?
+- Does repetition create a quantile spike?
 
-**Không quy cho GC chỉ vì “cùng giây”**. Một cửa sổ log 1 giây có thể chứa nhiều giai đoạn khác; xem millisecond/nanosecond timestamps khi có.
+**Do not blame GC merely for happening in the "same second."** A 1-second log bucket holds many operations; check millisecond/nanosecond timestamps when available.
 
-### 25.4. Khi heap dump không khớp RSS
+### 25.4. When Heap Dump Does Not Match RSS
 
-Đừng mong heap dump chứa mọi direct buffer/native allocation. Thu `jcmd VM.native_memory` khi NMT có bật, OS RSS/cgroup data, BufferPool MBeans và thread counts. Giữ giới hạn bảo mật của dumps và cân nhắc native tooling chuyên dụng khi có quyền.
+Do not expect a heap dump to capture every direct buffer or native allocation. Collect `jcmd VM.native_memory` when NMT is enabled, OS RSS/cgroup data, `BufferPool` MBeans, and thread counts. Maintain dump security restrictions and consider approved native tooling when authorized.
 
-### 25.5. Khi cấu hình Xmx mới không thay đổi thực tế
+### 25.5. When New `-Xmx` Does Not Change Live Runtime
 
-Kiểm tra Tomcat startup mechanism:
+Inspect Tomcat's startup mechanism:
 
-- `setenv.sh`/`setenv.bat` có được startup path đọc không?
-- Process chạy bởi systemd, Windows Service, Docker/Kubernetes hay IDE?
-- JVM option có bị đặt hai lần/override?
-- Đã restart đúng instance và kiểm tra `jcmd VM.flags` chưa?
-- Version/JVM distribution có hỗ trợ GC option không?
+- Is `setenv.sh`/`setenv.bat` read by the actual startup path?
+- Does the process run under systemd, Windows Service, Docker/Kubernetes, or an IDE?
+- Was a JVM option specified twice/overridden?
+- Was the right instance restarted and verified via `jcmd VM.flags`?
+- Does the JDK version/distribution support the GC option?
 
-Không sửa `web.xml` hoặc application.properties rồi mong JVM heap max thay đổi nếu chúng không được startup mechanism chuyển thành JVM flags.
+Do not edit `web.xml` or `application.properties` expecting JVM max heap to change unless the launcher passes them as JVM flags.
 
-## 26. Runbook production: p99 tăng và nghi GC
+## 26. Production Runbook: p99 Spikes and Suspected GC
 
-Runbook ưu tiên **khôi phục dịch vụ an toàn, xác định đúng nguyên nhân và tránh làm mất bằng chứng**. Các hành động thay đổi Tomcat/GC flags cần approval và có thể yêu cầu restart JVM.
+The runbook prioritizes **safe service restoration, accurate root-cause identification, and preserving evidence**. Changing Tomcat/GC flags requires approval and usually a JVM restart.
 
-### 26.1. Xác định phạm vi
+### 26.1. Determine Scope
 
-1. Xác nhận SLO bị ảnh hưởng: route, latency p99, error rate, request rate, thời gian bắt đầu.
-2. Xác định nodes/versions bị ảnh hưởng: Tomcat instance, JDK build, collector, `Xms/Xmx`, CPU/memory quotas.
-3. Xem có deployment, traffic spike, database maintenance, cache invalidation hoặc secret/config rotation gần thời điểm đó không.
-4. Kiểm tra load balancer: healthy nodes, sticky session skew, retries và upstream response times.
-5. Thu cùng time window của proxy/application GC logs, safepoints, CPU, heap/RSS và DB/downstream metrics.
+1. Confirm affected SLOs: route, p99 latency, error rate, request rate, start time.
+2. Identify affected nodes/versions: Tomcat instance, JDK build, collector, `Xms/Xmx`, CPU/memory quotas.
+3. Check for recent deployments, traffic spikes, database maintenance, cache invalidations, or secret/config rotations.
+4. Inspect load balancer: healthy nodes, sticky session skew, retries, and upstream response times.
+5. Collect aligned windows of proxy/app GC logs, safepoints, CPU, heap/RSS, and DB/downstream metrics.
 
-### 26.2. Tách loại lỗi
+### 26.2. Isolate Failure Category
 
 ~~~mermaid
 flowchart TD
@@ -1426,54 +1426,54 @@ flowchart TD
     H --> V
 ~~~
 
-Nếu GC event trùng timestamp nhưng DB lock wait tăng trước, xử lý DB; sơ đồ chỉ giúp chọn hướng thu dữ liệu. Nếu nhiều nguyên nhân xảy ra cùng lúc, cần nhận diện **hành động giảm tác hại** khác với **sửa root cause**.
+If GC timestamps overlap yet DB lock waits rose first, address the DB; the diagram only guides evidence collection. When multiple causes coincide, separate **mitigation actions** from **root-cause fixes**.
 
-### 26.3. Thu bằng chứng an toàn
+### 26.3. Collect Evidence Safely
 
-Các nguồn thường tương đối nhẹ:
+Relatively lightweight sources:
 
-- GC logs và safepoint logs đã bật từ startup.
+- GC logs and safepoint logs enabled at startup.
 - JMX/Prometheus metrics: heap, GC time, request percentiles, CPU.
-- `jcmd GC.heap_info` và trạng thái JVM.
-- Tracing/request ID an toàn (không chứa raw URL/token).
+- `jcmd GC.heap_info` and JVM state.
+- Safe traces/request IDs (without raw URLs/tokens).
 
-Các nguồn cần đánh giá ảnh hưởng/quyền:
+Sources requiring impact/authorization review:
 
-- JFR `settings=profile` trong thời lượng giới hạn.
+- Time-bounded JFR `settings=profile`.
 - Thread dumps.
 - Class histogram.
-- Heap dump và native profiling.
+- Heap dumps and native profiling.
 
-**Heap dump không phải bước đầu tiên cho mọi p99 spike**: nó tốn disk, có thể gây pause và chứa dữ liệu nhạy cảm. Không kích hoạt `System.gc()`, Full GC hoặc dump thường xuyên trên production để “thử xem”.
+**A heap dump is not step one for every p99 spike**: it consumes disk, can pause the JVM, and holds sensitive data. Never trigger `System.gc()`, Full GCs, or frequent dumps in production "just to see."
 
 ### 26.4. Mitigation
 
-Tùy cấu hình và quyền vận hành:
+Depending on configuration and operational authority:
 
-- Drain một node bất thường nếu các nodes khác còn đủ capacity.
-- Giảm request rate hoặc giới hạn concurrency/large payloads trong kênh đã được chuẩn bị.
-- Tắt/bớt tính năng allocation-heavy qua feature flag có rollback.
-- Giảm logging/debug payload lớn, kiểm tra impact bảo mật/audit.
-- Tăng CPU/memory quota/replicas nếu được chứng minh là thiếu capacity và downstream còn headroom.
-- Roll back WAR/code tạo regression, có xét compatibility với database/session.
-- Restart node có leak chỉ như mitigation khi cần, tiếp tục điều tra cleanup.
+- Drain an anomalous node if remaining nodes have sufficient capacity.
+- Throttle request rates or cap concurrency/large payloads via prepared controls.
+- Disable/reduce allocation-heavy features behind a feature flag with rollback.
+- Trim heavy debug/payload logging after checking security/audit impact.
+- Scale CPU/memory quotas/replicas if capacity shortage is proven and downstream has headroom.
+- Roll back a regressing WAR/code release, checking DB/session compatibility.
+- Restart a leaking node only as temporary mitigation while continuing cleanup investigation.
 
-Không thay toàn cluster sang collector khác hoặc tăng `-Xmx` sát container limit khi chưa có canary/rollback. Những thay đổi đó có thể làm mất capacity đồng thời và khiến RSS/CPU tệ hơn.
+Never switch the entire cluster to a new collector or push `-Xmx` against the container limit without canary testing and rollback. Doing so can cause simultaneous capacity loss and worsen RSS/CPU.
 
-### 26.5. Xác minh sau can thiệp
+### 26.5. Post-Intervention Verification
 
-1. JVM đã khởi động với collector/heap flags mong muốn.
-2. Node qua readiness, không có startup/Context errors.
-3. GC pause tail, allocation rate và after-GC live heap ổn định hơn **ở cùng load**.
-4. Request p95/p99 và 5xx/504 giảm.
-5. RPS/throughput không giảm ngoài yêu cầu mitigation.
-6. CPU throttling, RSS, direct memory và database load không tăng bất thường.
-7. Không có tác động session loss/route skew ngoài chính sách.
-8. Ghi lại thay đổi, measurements và rollback criteria.
+1. JVM started with the desired collector/heap flags.
+2. Node passes readiness without startup/Context errors.
+3. GC pause tail, allocation rate, and post-GC live heap are healthier **under equivalent load**.
+4. Request p95/p99 and 5xx/504 errors drop.
+5. RPS/throughput did not degrade outside intended mitigation.
+6. CPU throttling, RSS, direct memory, and database load do not spike abnormally.
+7. No unintended session loss or route skew occurred beyond policy.
+8. Record changes, measurements, and rollback criteria.
 
 ### 26.6. Postmortem
 
-Lập timeline:
+Build a timeline:
 
 ~~~text
 T0  Version/payload/request mix changes
@@ -1485,100 +1485,100 @@ T5  Mitigation begins
 T6  Pauses and request SLO recover
 ~~~
 
-Đây là một giả thuyết minh họa, không nên ghép sẵn timeline khi chưa có số liệu. Nếu thứ tự thực là DB p99 tăng trước rồi GC sau, root cause có thể khác. Postmortem phải phân biệt điều được đo, điều được suy luận và điều chưa biết.
+This is an illustrative hypothesis, not a template to force onto incidents lacking evidence. If DB p99 actually climbed before GC, the root cause differs. Postmortems must separate observed facts, inferences, and unknowns.
 
-## 27. Những hiểu nhầm thường gặp
+## 27. Common Misconceptions
 
-**“GC xảy ra nghĩa là JVM có vấn đề.”** Sai. GC là hoạt động bình thường; chỉ lượng công việc, pauses và ảnh hưởng user latency mới quyết định có vấn đề.
+**"GC happening means the JVM has a problem."** False. GC is normal operation; only workload, pause lengths, and user latency impact decide if there is an issue.
 
-**“Young GC càng ít càng tốt.”** Không luôn. Ít GC events có thể đến từ heap lớn nhưng tốn RSS hơn; mục tiêu là throughput/latency và memory budget.
+**"Fewer young GCs is always better."** Not always. Fewer GCs can come from a larger heap costing more RSS; the goal is throughput/latency within memory budgets.
 
-**“GC pause p99 bằng request p99.”** Sai. Một bên phân phối JVM events, một bên phân phối HTTP requests; time windows/sampling và queueing khác nhau.
+**"GC pause p99 equals request p99."** False. One is a distribution of JVM events and the other of HTTP requests; windows, sampling, and queueing differ.
 
-**“Cứ request chậm đúng lúc GC thì GC là nguyên nhân.”** Sai. Request có thể đang chờ DB 2 giây trong khi GC pause 20 ms.
+**"If a request is slow during GC, GC is the cause."** False. The request might have waited 2 seconds on the DB during a 20 ms GC pause.
 
-**“Concurrent collector có zero pause.”** Sai. Vẫn có một số STW work và concurrent CPU overhead.
+**"Concurrent collectors have zero pauses."** False. Some STW work and concurrent CPU overhead remain.
 
-**“MaxGCPauseMillis là mức trần bắt buộc.”** Sai. Đây là soft pause goal (với collector phù hợp), không phải service-level latency SLA.
+**"`MaxGCPauseMillis` is a hard upper bound."** False. It is a soft pause goal (on applicable collectors), not a service latency SLA.
 
-**“Xmx là toàn bộ RAM Java process dùng.”** Sai. Non-heap/native/direct/thread stacks vẫn tiêu memory.
+**"`Xmx` is all the RAM a Java process uses."** False. Non-heap/native/direct/thread stacks also consume memory.
 
-**“Heap chưa đầy thì container không thể OOM.”** Sai. Cgroup limit có thể bị vượt do non-heap/native allocations.
+**"If heap isn't full, the container can't OOM."** False. Cgroup limits can be breached by non-heap/native allocations.
 
-**“Exit 137 chắc chắn là OOM.”** Không chắc. Xác minh kernel/orchestrator OOM events.
+**"Exit 137 always means OOM."** Uncertain. Verify kernel/orchestrator OOM events.
 
-**“RSS tăng đồng nghĩa Java heap leak.”** Không. Cần phân biệt metaspace, native memory và direct buffers.
+**"Rising RSS equals a Java heap leak."** False. Distinguish metaspace, native memory, and direct buffers.
 
-**“Sau mỗi request nên gọi System.gc() để ổn định heap.”** Sai. Điều đó không giải phóng reachable objects và có thể gây pauses.
+**"Call `System.gc()` after every request to stabilize heap."** False. It cannot free reachable objects and causes pauses.
 
-**“Tăng Xmx luôn làm GC nhanh hơn.”** Không. Headroom có thể giúp một số workload, nhưng đổi heap sizing có tradeoffs.
+**"Raising `Xmx` always speeds up GC."** False. Headroom helps some workloads, yet heap sizing changes carry trade-offs.
 
-**“Chuyển sang ZGC là chữa mọi p99.”** Không. JDBC pool, DB locks, CPU quota, remote I/O vẫn gây latency và ZGC có CPU cost.
+**"Switching to ZGC fixes every p99 issue."** False. JDBC pools, DB locks, CPU quotas, and remote I/O still cause latency, and ZGC has CPU costs.
 
-**“Full GC chỉ xảy ra khi heap leak.”** Không. Có nhiều causes/collector paths, cần đọc logs.
+**"Full GC only happens when there is a heap leak."** False. Many causes/collector paths exist; read logs.
 
-**“Thread RUNNABLE tức đang chạy CPU nên không liên quan GC.”** Không chắc. JVM thread state không phản ánh chính xác mọi OS wait; safepoint/GC có thể ảnh hưởng progress.
+**"A `RUNNABLE` thread is burning CPU so it's unrelated to GC."** Uncertain. JVM thread states do not perfectly mirror OS waits; safepoints/GC can still block progress.
 
-**“Session objects sẽ được GC ngay sau response.”** Sai khi session/caches/static fields còn tham chiếu.
+**"Session objects are GC'd right after the response."** False while sessions/caches/static fields still reference them.
 
-**“Hot redeploy WAR luôn giải phóng toàn bộ classes và threads cũ.”** Không bảo đảm; classloader leak có thể giữ versions cũ.
+**"Hot WAR redeploy always frees all old classes and threads."** Not guaranteed; classloader leaks can retain old versions.
 
-**“JFR chỉ chứa dữ liệu kỹ thuật, có thể chia sẻ công khai.”** Sai. Recordings/dumps có thể tiết lộ class paths, user data và internal details.
+**"JFR only has technical data, safe to share publicly."** False. Recordings/dumps can reveal class paths, user data, and internal details.
 
-**“Thấy fewer GCs sau tuning là hoàn thành.”** Chưa đủ; phải đo request p99, throughput, error rate và CPU/RSS.
+**"Seeing fewer GCs after tuning means we're done."** Insufficient; measure request p99, throughput, error rate, and CPU/RSS.
 
-**“Một GC histogram của toàn cụm là đủ.”** Không khi chỉ một JVM bị session skew/collector config drift; cần breakdown theo node.
+**"One cluster-wide GC histogram is enough."** Not when a single JVM suffers session skew or config drift; break down per node.
 
-## 28. Checklist production
+## 28. Production Checklist
 
-- [ ] Xác định JDK vendor/version/build, Tomcat version, GC collector và effective flags từng instance.
-- [ ] Có SLO cho end-to-end request latency (p95/p99) và error rate theo route/service.
-- [ ] Đo GC pause durations/counts, heap post-GC, allocation rate và GC CPU khi hỗ trợ.
-- [ ] Thu safepoint timings riêng, không gộp mọi pause vào GC.
-- [ ] Correlate GC logs với request/trace/proxy timestamps cùng node và timezone.
-- [ ] Có baseline CPU quota/throttling, process RSS và container OOM events.
-- [ ] Biết Xms/Xmx và non-heap/native headroom, không đặt Xmx sát container limit.
-- [ ] Đo metaspace, direct buffers, thread counts và classloader activity khi phù hợp.
-- [ ] Biết sự khác nhau giữa allocation churn và retained heap growth.
-- [ ] HttpSession và application caches có TTL/size limit và memory budget.
-- [ ] Servlet/Context listeners/executors/ThreadLocal được cleanup qua redeploy WAR.
-- [ ] GC logging bật đúng JDK syntax, có rotation, quyền file và dung lượng dự phòng.
-- [ ] JFR/thread dump/heap dump có SOP, approval, storage và retention an toàn.
-- [ ] Không bật NMT, allocation profiling hoặc debug GC quá nặng mà không đánh giá overhead.
-- [ ] Không dùng System.gc() theo lịch để thay việc sửa memory leak.
-- [ ] Collector và MaxGCPauseMillis được chọn theo SLO, không coi pause goal là đảm bảo.
-- [ ] Không đổi collector/Xmx/Xms/CPU quota đồng thời mà không có kế hoạch đo/rollback.
-- [ ] Load test có warm-up, request mix, allocations và session size đại diện.
-- [ ] Load test đo client p99, arrival rate, retries/timeouts để tránh coordinated omission.
-- [ ] Database/JDBC pool, thread/Executor và network latency được quan sát để loại trừ nghẽn không phải GC.
-- [ ] Có alert cho Full GC liên tiếp, low reclaimed heap, long pauses và container memory pressure.
-- [ ] Rollout JVM flags theo từng node, drain traffic, readiness và rollback rõ ràng.
-- [ ] Kiểm tra effects lên CPU/RSS/downstream capacity sau khi giảm GC pauses.
-- [ ] Không có log/JFR/heap dump chứa secrets xuất ra nơi không được phép.
-- [ ] Có runbook khi heap OOM, native OOM, classloader leak hoặc p99 spike.
-- [ ] Regression tests xác nhận sau tối ưu, mục tiêu **user-facing latency** đã đạt.
+- [ ] Identify JDK vendor/version/build, Tomcat version, GC collector, and effective flags per instance.
+- [ ] Define SLOs for end-to-end request latency (p95/p99) and error rates per route/service.
+- [ ] Measure GC pause durations/counts, post-GC heap, allocation rate, and GC CPU where supported.
+- [ ] Collect safepoint timings separately rather than merging all pauses into GC.
+- [ ] Correlate GC logs with request/trace/proxy timestamps using matching node and timezone.
+- [ ] Track baseline CPU quota/throttling, process RSS, and container OOM events.
+- [ ] Know `Xms`/`Xmx` and non-heap/native headroom; never place `Xmx` near the container limit.
+- [ ] Monitor metaspace, direct buffers, thread counts, and classloader activity as needed.
+- [ ] Distinguish allocation churn from retained heap growth.
+- [ ] Enforce TTL/size limits and memory budgets on `HttpSession` and application caches.
+- [ ] Clean up Servlets/Context listeners/executors/`ThreadLocal` across WAR redeployments.
+- [ ] Enable GC logging with proper JDK syntax, rotation, file permissions, and disk headroom.
+- [ ] Have SOPs, approvals, secure storage, and retention for JFR/thread dumps/heap dumps.
+- [ ] Avoid enabling NMT, allocation profiling, or heavy GC debug without assessing overhead.
+- [ ] Never use scheduled `System.gc()` in place of fixing memory leaks.
+- [ ] Pick collector and `MaxGCPauseMillis` per SLO without treating pause goals as guarantees.
+- [ ] Do not alter collector/`Xmx`/`Xms`/CPU quota simultaneously without a measurement/rollback plan.
+- [ ] Ensure load tests include warm-up, representative request mixes, allocations, and session sizes.
+- [ ] Measure client p99, arrival rate, and retries/timeouts to avoid coordinated omission.
+- [ ] Observe database/JDBC pool, thread/Executor, and network latency to rule out non-GC bottlenecks.
+- [ ] Alert on consecutive Full GCs, low reclaimed heap, long pauses, and container memory pressure.
+- [ ] Roll out JVM flags node-by-node with traffic draining, readiness checks, and clear rollback.
+- [ ] Check side effects on CPU/RSS/downstream capacity after shrinking GC pauses.
+- [ ] Ensure no logs/JFR/heap dumps expose secrets to unauthorized locations.
+- [ ] Maintain runbooks for heap OOM, native OOM, classloader leaks, and p99 spikes.
+- [ ] Regression tests confirm **user-facing latency** goals are met after tuning.
 
-## 29. Ghi nhớ
+## 29. Key Takeaways
 
-**GC là một phần bình thường của JVM, không phải lỗi tự thân.** Với Tomcat, STW safepoint/pause có thể làm chậm nhiều HTTP requests cùng lúc, kéo theo worker queue, client/proxy timeouts và p99 latency. Nhưng yêu cầu đầu tiên là **chứng minh mức độ ảnh hưởng** qua GC/safepoint logs, JFR, request traces, CPU và downstream metrics thay vì quy mọi request chậm cho GC.
+**GC is a normal part of the JVM, not a bug in itself.** On Tomcat, STW safepoints/pauses can slow multiple HTTP requests together, driving worker queues, client/proxy timeouts, and p99 latency. Yet the first requirement is to **prove the degree of impact** via GC/safepoint logs, JFR, request traces, CPU, and downstream metrics rather than blaming GC for every slow request.
 
-**Heap không phải RSS**, và **allocation churn không giống memory leak**. Young GC thường xuyên với live-set ổn định có thể cần tối ưu allocations; post-GC live-set tăng qua thời gian có thể do cache/HttpSession/classloader retention; container OOMKilled khi heap còn trống có thể bắt nguồn từ native/direct memory hoặc thread stacks. Mỗi tình huống cần công cụ chẩn đoán khác.
+**Heap is not RSS**, and **allocation churn is not a memory leak**. Frequent young GCs with a stable live-set may call for optimizing allocations; rising post-GC live-set over time points to cache/`HttpSession`/classloader retention; container `OOMKilled` with free heap points to native/direct memory or thread stacks. Each case demands different diagnostic tools.
 
-Việc chọn G1, Parallel, ZGC hay Shenandoah phụ thuộc JDK/build, **tail-latency SLO, throughput, CPU và memory headroom**. `MaxGCPauseMillis` là mục tiêu mềm, không bảo đảm p99 HTTP. Hãy giảm allocations/retention và xử lý lifecycle WAR trước khi thử flags, rồi so sánh ở cùng workload, rollout theo canary và luôn đo lại kết quả người dùng.
+Choosing between G1, Parallel, ZGC, and Shenandoah depends on JDK/build, **tail-latency SLOs, throughput, CPU, and memory headroom**. `MaxGCPauseMillis` is a soft target, not an HTTP p99 guarantee. Reduce allocations/retention and fix WAR lifecycles before tuning flags, then compare under identical workloads, canary rollouts, and always re-verify user-facing results.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Tomcat – Memory Leak Protection](https://tomcat.apache.org/tomcat-11.0-doc/memoryleakprotection.html): classloader/ThreadLocal/webapp lifecycle và leak prevention.
-- [Apache Tomcat – Class Loader HOW-TO](https://tomcat.apache.org/tomcat-11.0-doc/class-loader-howto.html): web application classloaders và thư viện theo scope.
-- [Apache Tomcat – The HTTP Connector](https://tomcat.apache.org/tomcat-11.0-doc/config/http.html): worker/connection behavior liên quan request latency.
-- [OpenJDK – Garbage Collection Tuning Guide, JDK 21](https://docs.oracle.com/en/java/javase/21/gctuning/): G1, Parallel, ZGC và lựa chọn collectors.
-- [Java `java.lang.ref` package](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ref/package-summary.html): reference objects và reachability concepts.
-- [Oracle Java – Unified JVM Logging](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html): `-Xlog`, GC/safepoint logging và các JVM options.
-- [Oracle Java – jcmd](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html): GC.heap_info, Thread.print, VM.flags, JFR và Native Memory Tracking commands.
+- [Apache Tomcat – Memory Leak Protection](https://tomcat.apache.org/tomcat-11.0-doc/memoryleakprotection.html): classloader/`ThreadLocal`/webapp lifecycle and leak prevention.
+- [Apache Tomcat – Class Loader HOW-TO](https://tomcat.apache.org/tomcat-11.0-doc/class-loader-howto.html): web application classloaders and scoped libraries.
+- [Apache Tomcat – The HTTP Connector](https://tomcat.apache.org/tomcat-11.0-doc/config/http.html): worker/connection behavior related to request latency.
+- [OpenJDK – Garbage Collection Tuning Guide, JDK 21](https://docs.oracle.com/en/java/javase/21/gctuning/): G1, Parallel, ZGC, and collector selection.
+- [Java `java.lang.ref` package](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ref/package-summary.html): reference objects and reachability concepts.
+- [Oracle Java – Unified JVM Logging](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html): `-Xlog`, GC/safepoint logging, and JVM options.
+- [Oracle Java – jcmd](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html): `GC.heap_info`, `Thread.print`, `VM.flags`, JFR, and Native Memory Tracking commands.
 - [Oracle Java – jstat](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jstat.html): GC/JVM statistics.
-- [Java Flight Recorder API](https://docs.oracle.com/en/java/javase/21/jfapi/): thu thập events và phân tích hiệu năng.
-- [OpenJDK JEP 439 — Generational ZGC](https://openjdk.org/jeps/439): hỗ trợ và mục tiêu trên JDK 21.
-- [OpenTelemetry Semantic Conventions](https://opentelemetry.io/docs/specs/semconv/): request duration, tracing và metric labels.
-- [Google SRE Book – Monitoring Distributed Systems](https://sre.google/sre-book/monitoring-distributed-systems/): latency, traffic, errors và saturation.
+- [Java Flight Recorder API](https://docs.oracle.com/en/java/javase/21/jfapi/): event collection and performance analysis.
+- [OpenJDK JEP 439 — Generational ZGC](https://openjdk.org/jeps/439): JDK 21 support and goals.
+- [OpenTelemetry Semantic Conventions](https://opentelemetry.io/docs/specs/semconv/): request duration, tracing, and metric labels.
+- [Google SRE Book – Monitoring Distributed Systems](https://sre.google/sre-book/monitoring-distributed-systems/): latency, traffic, errors, and saturation.
 
-Các lệnh/cấu hình và số liệu trong bài là ví dụ đào tạo. Trước khi dùng trên production, kiểm tra **Tomcat/JDK vendor/version, GC flags được hỗ trợ, runtime permissions, CPU/container limits, chính sách bảo mật diagnostic artifacts và mức tải hệ thống thực tế**. Không thực hiện heap dumps, aggressive GC experiments hay load tests trên production ngoài quy trình có phê duyệt.
+Commands, configs, and numbers in this article are training examples. Before applying in production, verify **Tomcat/JDK vendor/version, supported GC flags, runtime permissions, CPU/container limits, diagnostic artifact security policies, and actual system load**. Never perform heap dumps, aggressive GC experiments, or load tests in production outside an approved change process.

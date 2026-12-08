@@ -1,16 +1,16 @@
-# Tối ưu thao tác theo lô và thời gian giữ giao dịch
+# Optimizing Batch Operations and Transaction Hold Time
 
-> Chương: **Hiệu năng và triển khai**
+> Chapter: **Performance and Deployment**
 
-Trong module **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED**, chúng ta học cách tổ chức phần mềm theo kiến trúc phân tầng. Khi xử lý nhiều bản ghi, một thiết kế tốt cần cân bằng số lần giao tiếp với database, lượng dữ liệu giữ trong bộ nhớ và thời gian một giao dịch tồn tại. Bài này tập trung vào hai kỹ thuật có liên quan nhưng khác mục tiêu: **batching** để giảm chi phí của nhiều thao tác lặp lại, và **giới hạn thời gian giữ giao dịch** để giảm thời gian chiếm dụng connection, khóa và tài nguyên database.
+In the **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED** module, we learn how to organize software using layered architecture. When processing many records, a good design balances database round trips, memory footprint, and transaction duration. This lesson focuses on two related techniques with different goals: **batching** to reduce the overhead of repeated operations, and **limiting transaction hold time** to reduce how long connections, locks, and database resources are held.
 
-Batch lớn không đồng nghĩa với giao dịch dài. Có thể gom nhiều câu lệnh vào một batch JDBC nhưng vẫn chia công việc thành các giao dịch theo chunk. Ngược lại, một giao dịch duy nhất có thể chứa hàng nghìn thao tác dù mỗi câu SQL được gửi riêng lẻ. Cần thiết kế cả kích thước batch lẫn ranh giới commit theo yêu cầu nhất quán của nghiệp vụ.
+A large batch does not mean a long transaction. You can group many statements into a JDBC batch while still dividing work into chunk-sized transactions. Conversely, a single transaction can contain thousands of operations even if each SQL statement is sent individually. Both batch size and commit boundaries must be designed around business consistency requirements.
 
-## 1. Vì sao thao tác từng bản ghi gây tốn kém?
+## 1. Why are row-by-row operations expensive?
 
-Giả sử một tác vụ nhập 10.000 dòng dữ liệu. Nếu mỗi dòng được lưu bằng một lần gọi repository và mỗi lần gọi tạo một round trip tới database, ứng dụng phải chịu nhiều lần chuyển dữ liệu qua mạng, xử lý giao thức, parse/execute câu lệnh và điều phối transaction. Chi phí cố định của từng lần gọi có thể lớn hơn đáng kể so với phần công việc thực tế trên một hàng.
+Suppose a job imports 10,000 rows of data. If each row is saved via a separate repository call and each call makes a round trip to the database, the application incurs repeated network transfers, protocol handling, statement parsing/execution, and transaction coordination. The fixed overhead per call can outweigh the actual work on a single row.
 
-Một vòng lặp đơn giản như sau có thể hoạt động đúng nhưng không nhất thiết hiệu quả:
+A simple loop like this may work functionally yet perform poorly:
 
 ```java
 for (ImportRow row : rows) {
@@ -18,23 +18,23 @@ for (ImportRow row : rows) {
 }
 ```
 
-Nếu `save` phát sinh một câu lệnh riêng cho mỗi đối tượng, 10.000 dòng có thể tạo ra rất nhiều lần trao đổi với database. Nếu tất cả nằm trong một transaction, thời gian giao dịch còn kéo dài cho tới khi toàn bộ vòng lặp hoàn tất.
+If `save` emits a separate statement per object, 10,000 rows can create massive back-and-forth with the database. If all of them sit inside one transaction, the transaction remains open until the entire loop finishes.
 
-Các vấn đề thường gặp gồm:
+Common problems include:
 
-- Nhiều round trip và lần parse/execute câu lệnh nhỏ.
-- ORM giữ quá nhiều entity trong persistence context, làm tăng bộ nhớ và chi phí dirty checking.
-- Một transaction dài giữ connection lâu; các thao tác ghi có thể giữ khóa tới khi commit.
-- Khi lỗi xảy ra gần cuối, rollback một khối lượng lớn công việc có thể tốn thời gian.
-- Các request khác phải chờ tài nguyên hoặc khóa, khiến độ trễ toàn hệ thống tăng.
+- Many round trips and repeated parsing/execution of small statements.
+- ORM holding too many entities in the persistence context, increasing memory usage and dirty-checking cost.
+- A long transaction holding a connection for a long time; write operations may hold locks until commit.
+- When an error occurs near the end, rolling back a huge volume of work can take significant time.
+- Other requests wait on resources or locks, raising system-wide latency.
 
-Batching giảm số lần gửi thao tác lặp lại. Chia chunk và transaction ngắn hơn kiểm soát lượng công việc được commit cùng nhau. Hai kỹ thuật thường được dùng phối hợp.
+Batching reduces how often repeated operations are sent. Chunking and shorter transactions control how much work commits together. Both techniques are commonly combined.
 
-## 2. Batch là gì và giảm chi phí ở đâu?
+## 2. What is batching and where does it cut costs?
 
-**Batching** là gom nhiều thao tác tương tự thành một nhóm để gửi hoặc thực hiện cùng nhau. Với JDBC, thay vì gọi `executeUpdate()` cho từng bản ghi, ứng dụng có thể thêm nhiều bộ tham số vào một `PreparedStatement` rồi gọi `executeBatch()`.
+**Batching** groups similar operations to send or execute together. With JDBC, instead of calling `executeUpdate()` per record, the application can add multiple parameter sets to a `PreparedStatement` and call `executeBatch()`.
 
-Ví dụ JDBC:
+JDBC example:
 
 ```java
 String sql = """
@@ -64,26 +64,26 @@ try (PreparedStatement statement = connection.prepareStatement(sql)) {
 }
 ```
 
-Đoạn mã minh họa gom tối đa 100 bộ tham số cho mỗi lần `executeBatch()`. Trong ứng dụng thực tế, connection và transaction cần được quản lý bởi transaction manager hoặc cơ chế truy cập dữ liệu của dự án; ví dụ trên lược bỏ phần quản lý đó để tập trung vào batching.
+This snippet batches up to 100 parameter sets per `executeBatch()` call. In a real application, connections and transactions should be managed by the project's transaction manager or data access mechanism; the example omits that boilerplate to focus on batching.
 
-Batching có thể giảm số lần gửi lệnh từ ứng dụng tới database, nhưng không có nghĩa database chỉ thực hiện một thao tác nội bộ. Database vẫn phải kiểm tra constraint, cập nhật index, ghi log và xử lý từng hàng theo ngữ nghĩa của câu lệnh. Lợi ích thực tế phụ thuộc driver, database, kích thước batch, loại câu lệnh và dữ liệu.
+Batching reduces how many times statements are sent from the application to the database, though it does not mean the database performs only one internal operation. The database still checks constraints, updates indexes, writes logs, and processes each row according to statement semantics. Actual gains depend on the driver, database, batch size, statement type, and data.
 
-## 3. Chọn kích thước batch và chunk
+## 3. Choosing batch size and chunk size
 
-Hai tham số thường được nhắc tới:
+Two parameters are often discussed:
 
-- **Batch size:** số thao tác được gom trong một lần gửi batch tới database hoặc một lần flush của ORM.
-- **Chunk size:** số bản ghi được xử lý trong một đơn vị công việc, thường là phạm vi một transaction rồi commit.
+- **Batch size:** the number of operations grouped in a single batch sent to the database or one ORM flush.
+- **Chunk size:** the number of records processed in one unit of work, typically the scope of one transaction before committing.
 
-Ví dụ, một chunk có 500 bản ghi có thể được gửi thành 10 batch, mỗi batch 50 câu lệnh. Khi chunk hoàn tất, transaction commit. Batch size và chunk size không cần bằng nhau.
+For example, a chunk of 500 records may be sent in 10 batches of 50 statements each. Once the chunk finishes, the transaction commits. Batch size and chunk size do not have to match.
 
-Không có một con số tối ưu cho mọi hệ thống. Batch quá nhỏ làm giảm lợi ích gom lệnh; batch quá lớn có thể tăng bộ nhớ, tạo gói dữ liệu lớn, giữ tài nguyên lâu hơn hoặc làm lỗi khó khoanh vùng. Chunk quá nhỏ làm tăng số lần commit và overhead transaction; chunk quá lớn làm giao dịch kéo dài và tăng lượng công việc phải rollback khi lỗi.
+There is no single optimal number for every system. Too small a batch reduces the benefit of grouping; too large a batch can spike memory, create huge payloads, hold resources longer, or make errors harder to isolate. Too small a chunk increases commit frequency and transaction overhead; too large a chunk prolongs transactions and increases rollback work on failure.
 
-Hãy bắt đầu bằng một kích thước vừa phải, đo thời gian xử lý, lượng bộ nhớ, số round trip, lock wait và tỷ lệ lỗi. Thử tăng hoặc giảm batch/chunk trên dữ liệu gần thực tế để tìm điểm cân bằng. Đừng chọn kích thước chỉ dựa trên số dòng của một file mẫu nhỏ.
+Start with a moderate size and measure processing time, memory, round trips, lock waits, and error rates. Experiment with larger and smaller batch/chunk sizes on realistic data to find the balance. Do not pick sizes based solely on the line count of a tiny sample file.
 
-## 4. Batch insert và update với JPA/Hibernate
+## 4. Batch inserts and updates with JPA/Hibernate
 
-Hibernate có thể gom các lệnh insert/update thành JDBC batch. Có thể cấu hình các thuộc tính sau trong Spring Boot:
+Hibernate can group insert/update statements into JDBC batches. You can configure these properties in Spring Boot:
 
 ```properties
 spring.jpa.properties.hibernate.jdbc.batch_size=50
@@ -91,20 +91,20 @@ spring.jpa.properties.hibernate.order_inserts=true
 spring.jpa.properties.hibernate.order_updates=true
 ```
 
-- `hibernate.jdbc.batch_size` đặt số câu lệnh tối đa mà Hibernate gom trong một batch.
-- `hibernate.order_inserts` và `hibernate.order_updates` yêu cầu Hibernate sắp xếp thao tác theo loại/entity để có thêm cơ hội gom các câu lệnh tương thích.
+- `hibernate.jdbc.batch_size` sets the maximum statements Hibernate groups per batch.
+- `hibernate.order_inserts` and `hibernate.order_updates` ask Hibernate to sort operations by entity type so compatible statements have more opportunities to batch.
 
-Các thuộc tính này bật khả năng batching ở Hibernate; chúng không bảo đảm mọi thao tác sẽ được gom. Cần kiểm tra SQL log hoặc thống kê Hibernate để xác nhận driver và mapping thực tế có tạo batch hay không.
+These properties enable Hibernate batching; they do not guarantee every operation will batch. Check SQL logs or Hibernate statistics to confirm that the driver and mappings actually produce batches.
 
-### Lưu nhiều entity không có nghĩa tự động có JDBC batch
+### Saving many entities does not automatically mean JDBC batching
 
-`JpaRepository.saveAll(...)` là API lưu một tập entity, nhưng bản thân tên method không bảo đảm một JDBC batch duy nhất. Cách triển khai, cấu hình Hibernate, chiến lược sinh ID và trạng thái entity đều ảnh hưởng số câu lệnh được gửi. Hãy đo SQL thực tế thay vì suy ra hiệu năng từ tên method.
+`JpaRepository.saveAll(...)` is an API for saving a collection of entities, yet the method name itself does not guarantee a single JDBC batch. Implementation details, Hibernate settings, ID generation strategies, and entity state all influence the statements sent. Measure actual SQL instead of inferring performance from method names.
 
-Một điểm cần chú ý là chiến lược sinh khóa `IDENTITY` thường ngăn Hibernate gom insert theo JDBC batch, vì Hibernate cần thực hiện insert để lấy ID được database sinh. Với khối lượng insert lớn, chiến lược ID phù hợp và hỗ trợ của database/provider cần được cân nhắc từ đầu.
+One point to watch: the `IDENTITY` ID generation strategy typically prevents Hibernate from batching inserts via JDBC, because Hibernate must execute each insert to retrieve the database-generated ID. For high-volume inserts, choose an ID strategy compatible with batching and database/provider support early on.
 
-### Giới hạn persistence context bằng flush và clear
+### Bounding the persistence context with flush and clear
 
-Khi persist hàng nghìn entity trong một transaction, Hibernate có thể giữ chúng trong persistence context cho tới khi flush/clear. Điều này làm tăng bộ nhớ và thời gian xử lý dirty checking. Có thể flush và clear theo nhịp:
+When persisting thousands of entities inside one transaction, Hibernate may keep them in the persistence context until flush/clear. This increases memory consumption and dirty-checking overhead. You can flush and clear periodically:
 
 ```java
 @Service
@@ -130,13 +130,13 @@ public class ProductChunkWriter {
 }
 ```
 
-`flush()` đồng bộ các thay đổi đang chờ xuống database trong transaction hiện tại; nó không commit transaction. `clear()` giải phóng các entity đang được quản lý khỏi persistence context. Sau `clear`, những entity trước đó trở thành detached; không nên tiếp tục dựa vào dirty checking của chúng.
+`flush()` synchronizes pending changes to the database within the current transaction; it does not commit the transaction. `clear()` detaches managed entities from the persistence context. After `clear`, previously managed entities become detached; do not continue relying on dirty checking for them.
 
-Nếu một entity cần được tham chiếu sau khi clear, hãy lưu ID hoặc dữ liệu cần thiết thay vì giữ kỳ vọng rằng instance cũ vẫn được quản lý. Với quan hệ giữa các entity trong cùng chunk, cần persist theo thứ tự phù hợp hoặc dùng cơ chế mapping/flush được thiết kế rõ ràng.
+If an entity must be referenced after clearing, save its ID or needed data rather than expecting the old instance to stay managed. For relationships between entities within the same chunk, persist them in the right order or use explicitly designed mappings and flush points.
 
-## 5. Tách xử lý thành chunk và transaction ngắn
+## 5. Splitting work into chunks and short transactions
 
-Để tránh một transaction bao trùm toàn bộ file, có thể chia dữ liệu thành các chunk rồi gọi một writer có transaction riêng cho từng chunk:
+To avoid wrapping an entire file in one transaction, split input into chunks and call a writer with its own transaction per chunk:
 
 ```java
 @Service
@@ -159,17 +159,17 @@ public class ProductImportCoordinator {
 }
 ```
 
-`ProductChunkWriter.writeChunk(...)` ở ví dụ trước được gọi qua một Spring bean khác nên `@Transactional` có thể được áp dụng qua proxy. Nếu đặt coordinator và writer trong cùng một class rồi gọi method transactional bằng `this.writeChunk(...)`, lời gọi nội bộ thường không đi qua proxy Spring mặc định, vì vậy annotation có thể không tạo transaction mới như mong đợi.
+`ProductChunkWriter.writeChunk(...)` in the previous example is invoked through a separate Spring bean so `@Transactional` can be applied via proxy. If the coordinator and writer sit in the same class and invoke the transactional method via `this.writeChunk(...)`, internal self-invocation usually bypasses Spring's default proxy, so the annotation may not start a new transaction as expected.
 
-Mỗi lần `writeChunk` kết thúc thành công, transaction của chunk được commit. Nếu chunk thứ 8 thất bại, các chunk đã commit trước đó vẫn tồn tại; chỉ chunk đang lỗi bị rollback theo transaction của nó. Đây là đánh đổi quan trọng so với một transaction duy nhất bao trùm toàn bộ dữ liệu.
+Each time `writeChunk` succeeds, that chunk's transaction commits. If the 8th chunk fails, previously committed chunks remain persisted; only the failing chunk rolls back within its transaction. This is a key trade-off compared to a single transaction covering the entire dataset.
 
-Nếu yêu cầu nghiệp vụ bắt buộc toàn bộ file phải thành công hoặc thất bại như một đơn vị, không thể tự ý commit từng chunk rồi coi như tương đương. Có thể cần một transaction lớn, hoặc một thiết kế khác như nạp vào staging table, kiểm tra toàn bộ, rồi chuyển trạng thái bằng một thao tác có kiểm soát. Chọn cách nào tùy kích thước dữ liệu, giới hạn database và yêu cầu atomicity.
+If business rules mandate that the whole file succeed or fail as one atomic unit, you cannot arbitrarily commit per chunk and treat it as equivalent. You may need one large transaction, or an alternative design such as loading into a staging table, validating everything, and promoting state in a controlled operation. The choice depends on data volume, database limits, and atomicity requirements.
 
-## 6. Đọc dữ liệu theo lô để tránh tải toàn bộ vào bộ nhớ
+## 6. Reading data in batches to avoid loading everything into memory
 
-Batching không chỉ áp dụng cho ghi. Khi xử lý danh sách lớn, tránh gọi `findAll()` rồi giữ toàn bộ entity trong bộ nhớ. Có thể đọc từng trang hoặc từng nhóm ID.
+Batching does not apply only to writes. When processing large datasets, avoid calling `findAll()` and holding every entity in memory. Read by pages or ID groups instead.
 
-Ví dụ dùng phân trang theo offset:
+Example using offset pagination:
 
 ```java
 Pageable pageable = PageRequest.of(0, 500, Sort.by("id"));
@@ -182,7 +182,7 @@ do {
 } while (page.hasNext());
 ```
 
-Cách này dễ hiểu nhưng offset lớn có thể tốn kém vì database phải bỏ qua nhiều hàng trước khi trả trang sau. Khi dữ liệu rất lớn và có khóa sắp xếp ổn định, keyset pagination có thể hiệu quả hơn: truy vấn trang kế tiếp với điều kiện `id > :lastSeenId`, sắp xếp theo `id` và giới hạn số hàng.
+This is straightforward, yet large offsets can get expensive because the database skips many rows before returning later pages. When data is very large and has a stable sort key, keyset pagination can be faster: query the next page with `id > :lastSeenId`, ordered by `id`, and limited to the page size.
 
 ```sql
 SELECT id, sku, name
@@ -192,19 +192,19 @@ ORDER BY id
 LIMIT 500;
 ```
 
-Keyset pagination cần thứ tự ổn định và khóa phân trang không bị thay đổi trong quá trình xử lý. Nếu dùng nhiều cột sắp xếp, điều kiện tiếp tục phải so sánh theo đúng thứ tự và có khóa duy nhất làm tiêu chí cuối. Với dữ liệu thay đổi liên tục, cần xác định snapshot hoặc điều kiện lọc để tránh bỏ sót hay xử lý lặp bản ghi.
+Keyset pagination requires deterministic ordering and a pagination key that does not mutate during processing. With multi-column sorting, the continuation predicate must compare columns in exact order and end with a unique tie-breaker. On continuously changing data, define a snapshot or filter condition to avoid skipping or reprocessing records.
 
-## 7. Vì sao phải giới hạn thời gian giữ transaction?
+## 7. Why limit transaction hold time?
 
-Transaction dài có thể gây ra nhiều chi phí:
+Long transactions create multiple costs:
 
-- **Giữ connection lâu:** một connection trong pool bị chiếm trong suốt transaction, làm giảm số connection còn lại cho request khác.
-- **Giữ khóa lâu:** các thao tác ghi thường giữ lock tới commit/rollback; transaction khác có thể phải chờ.
-- **Tăng áp lực lên database:** tùy isolation level và engine, snapshot cũ hoặc phiên giao dịch lâu có thể làm chậm việc dọn dẹp phiên bản dữ liệu, tăng log hoặc tài nguyên cần duy trì.
-- **Rollback tốn kém:** càng nhiều thao tác đã thực hiện, việc hủy toàn bộ công việc càng có thể mất nhiều thời gian.
-- **Tăng xác suất xung đột:** transaction sống lâu có nhiều cơ hội gặp lock contention, deadlock hoặc lỗi serialization.
+- **Holding connections longer:** a pool connection stays occupied for the entire transaction, leaving fewer connections for other requests.
+- **Holding locks longer:** write operations generally hold locks until commit/rollback; other transactions may have to wait.
+- **Database pressure:** depending on isolation level and engine, old snapshots or long-running sessions can delay version cleanup, inflate logs, or hold internal resources.
+- **Expensive rollbacks:** the more changes accumulated, the longer aborting the whole work can take.
+- **Higher conflict probability:** long-lived transactions are more likely to hit lock contention, deadlocks, or serialization failures.
 
-Một lỗi thiết kế thường gặp là mở transaction rồi gọi dịch vụ bên ngoài:
+A common design mistake is opening a transaction and then calling an external service:
 
 ```java
 @Transactional
@@ -212,93 +212,93 @@ public void placeOrder(PlaceOrderCommand command) {
     Order order = createOrder(command);
     orderRepository.save(order);
 
-    paymentClient.charge(order); // Gọi mạng trong transaction
+    paymentClient.charge(order); // Network call inside transaction
     notificationClient.sendConfirmation(order);
 }
 ```
 
-Lời gọi HTTP có thể chậm, timeout hoặc retry trong khi transaction vẫn giữ connection và có thể giữ khóa database. Database transaction cũng không thể rollback một khoản thanh toán đã được nhà cung cấp chấp nhận hoặc một email đã gửi.
+HTTP calls can be slow, time out, or retry while the transaction holds a database connection and potentially database locks. Nor can a database transaction roll back a payment already captured by a provider or an email already sent.
 
-Nên giữ transaction tập trung vào phần đọc/ghi cần nhất quán trong database. Với tích hợp bên ngoài, cân nhắc mô hình điều phối phù hợp: ghi trạng thái và outbox event trong cùng transaction, sau commit có worker gửi message; hoặc dùng workflow/saga khi quy trình qua nhiều hệ thống cần hành động bù. Không nên giả định một `@Transactional` của JPA bao trùm được một dịch vụ HTTP độc lập.
+Keep transactions focused on database reads/writes requiring consistency. For external integrations, consider suitable coordination patterns: persist state and an outbox event in the same transaction so a post-commit worker dispatches the message; or use a workflow/saga when a multi-system process needs compensating actions. Do not assume a JPA `@Transactional` encompasses an independent HTTP service.
 
-## 8. Chọn ranh giới transaction theo yêu cầu nghiệp vụ
+## 8. Choosing transaction boundaries by business requirements
 
-Transaction ngắn là mục tiêu hữu ích, nhưng không phải lý do để chia nhỏ tùy tiện. Ranh giới transaction phải bảo vệ những thay đổi cần cùng commit hoặc rollback.
+Short transactions are a useful goal, though not a reason to split boundaries arbitrarily. Transaction boundaries must protect changes that need to commit or roll back together.
 
-| Cách tổ chức | Đặc điểm | Khi phù hợp |
+| Organization style | Characteristics | When appropriate |
 |---|---|---|
-| Một transaction cho toàn bộ công việc | Tất cả thay đổi cùng thành công hoặc rollback | Dữ liệu vừa phải và yêu cầu atomicity toàn bộ là bắt buộc |
-| Một transaction cho mỗi chunk | Mỗi nhóm được commit độc lập | Nhập/xuất khối lượng lớn, chấp nhận tiến độ từng phần và có checkpoint |
-| Một transaction cho từng bản ghi | Lỗi được cô lập nhỏ, nhưng số lần commit lớn | Xử lý độc lập, khối lượng vừa phải hoặc cần cô lập lỗi từng mục |
-| Staging rồi chuyển đổi | Dữ liệu được nạp và kiểm tra trước, sau đó áp dụng có kiểm soát | Cần xử lý lượng lớn nhưng vẫn cần một bước công bố kết quả rõ ràng |
+| One transaction for the entire job | All changes succeed or roll back together | Moderate data size and whole-job atomicity is mandatory |
+| One transaction per chunk | Each group commits independently | High-volume import/export where partial progress and checkpoints are acceptable |
+| One transaction per record | Errors isolated to single items, but high commit count | Independent processing, moderate volume, or per-item error isolation required |
+| Staging then promotion | Data loaded and validated first, then applied in a controlled step | Large volume still needing a clear atomic publication step |
 
-Hãy xác định rõ điều gì được phép xảy ra khi một phần công việc thất bại. Nếu mỗi chunk commit riêng, hệ thống cần biết chunk nào đã hoàn tất và cách tiếp tục. Nếu mọi thứ phải atomic, hãy tính cả thời gian transaction, dung lượng log, lock và giới hạn vận hành.
+Define explicitly what is allowed to happen if part of the work fails. If each chunk commits independently, the system needs to know which chunks finished and how to resume. If everything must be atomic, account for transaction duration, log volume, locks, and operational limits.
 
-## 9. Idempotency, checkpoint và retry
+## 9. Idempotency, checkpoints, and retries
 
-Khi mỗi chunk commit riêng, tiến trình có thể bị dừng sau khi một số chunk đã hoàn thành. Để tiếp tục an toàn, cần lưu checkpoint hoặc xác định lại phạm vi đã xử lý. Một checkpoint có thể là ID cuối cùng đã commit, số thứ tự chunk hoặc một khóa nguồn ổn định.
+When each chunk commits separately, the job may halt after several chunks finish. To resume safely, store a checkpoint or determine the processed range. A checkpoint might be the last committed ID, chunk index, or a stable source key.
 
-Retry cũng cần được thiết kế cẩn thận. Nếu client hoặc worker không biết lần ghi đã commit hay chưa, chạy lại có thể tạo dữ liệu trùng. Dùng khóa idempotency, unique constraint, upsert có điều kiện hoặc đánh dấu trạng thái xử lý để một bản ghi được áp dụng đúng một lần theo ngữ nghĩa nghiệp vụ.
+Retries must also be designed carefully. If a client or worker cannot tell whether a write committed, rerunning can create duplicate data. Use idempotency keys, unique constraints, conditional upserts, or processing status markers so each record is applied at most once in business terms.
 
-Với lỗi tạm thời như deadlock hoặc serialization failure, có thể retry toàn bộ transaction/chunk với số lần giới hạn và backoff. Không nên chỉ retry câu SQL cuối khi các bước trước đó đã dựa trên một snapshot hoặc trạng thái có thể không còn hợp lệ. Lỗi validation hoặc dữ liệu sai có tính xác định thường không tự hết khi retry; cần ghi nhận để xử lý dữ liệu nguồn.
+For transient failures like deadlocks or serialization failures, you can retry the entire transaction/chunk with bounded attempts and backoff. Do not retry only the final SQL statement when earlier steps relied on a snapshot or state that may no longer be valid. Deterministic validation or bad-data errors will not resolve on retry; log or route them for source data remediation.
 
-Nếu một chunk chứa nhiều bản ghi và chỉ một bản ghi sai, có hai chiến lược phổ biến:
+If a chunk holds many records and only one fails, two common strategies apply:
 
-- Rollback cả chunk, ghi nhận lỗi và xử lý lại chunk sau khi sửa dữ liệu.
-- Tách bản ghi lỗi ra, chỉ ghi những bản ghi hợp lệ theo chính sách nghiệp vụ được xác định trước.
+- Roll back the whole chunk, record the error, and reprocess the chunk after fixing data.
+- Isolate the invalid record and write only valid records according to a predefined business policy.
 
-Chiến lược thứ hai có thể hữu ích cho nhập dữ liệu không yêu cầu toàn bộ file atomic, nhưng cần báo cáo rõ bản ghi nào bị từ chối. Không nên âm thầm bỏ qua lỗi constraint.
+The second strategy can be useful for imports that do not require whole-file atomicity, though rejected records must be reported clearly. Do not silently swallow constraint errors.
 
-## 10. Đo hiệu quả và phát hiện transaction kéo dài
+## 10. Measuring effectiveness and detecting long transactions
 
-Không thể biết batching có cải thiện hiệu năng chỉ bằng cách nhìn code. Hãy đo:
+You cannot tell whether batching improved performance merely by reading code. Measure:
 
-- Số câu SQL và số lần round trip cho mỗi chunk.
-- Thời gian xử lý trung bình và percentile của một chunk.
-- Kích thước persistence context và mức sử dụng heap.
-- Thời gian transaction từ lúc bắt đầu tới commit.
-- Connection pool active/idle, thời gian chờ lấy connection.
-- Lock wait, deadlock, rollback và timeout.
-- Throughput tổng thể khi có tải đồng thời, không chỉ tốc độ chạy đơn lẻ.
+- Number of SQL statements and round trips per chunk.
+- Average and percentile processing time per chunk.
+- Persistence context size and heap usage.
+- Transaction duration from start to commit.
+- Connection pool active/idle counts and connection acquisition wait time.
+- Lock waits, deadlocks, rollbacks, and timeouts.
+- Overall throughput under concurrent load, not only single-threaded run speed.
 
-Với Hibernate, bật SQL/batch logging hoặc thống kê trong môi trường phát triển để xác nhận batch thực sự được gửi. Với database, xem slow query log, execution plan, lock monitoring và metric transaction tùy hệ quản trị. Không để log SQL nhạy cảm hoặc bật log chi tiết không cần thiết trong production nếu nó làm lộ dữ liệu hay gây overhead.
+With Hibernate, enable SQL/batch logging or statistics in development to confirm batches are actually sent. On the database side, check slow query logs, execution plans, lock monitoring, and transaction metrics depending on the DBMS. Do not leave sensitive SQL logging or unnecessary verbose logging enabled in production if it exposes data or causes overhead.
 
-Hãy đo trên dữ liệu có phân bố và kích thước gần production. Một batch chạy nhanh trên 100 dòng có thể hoạt động rất khác khi có hàng triệu dòng, nhiều index, trigger, constraint và người dùng đồng thời.
+Measure on data with distributions and sizes close to production. A batch running fast on 100 rows can behave very differently with millions of rows, multiple indexes, triggers, constraints, and concurrent users.
 
-## 11. Những sai lầm thường gặp
+## 11. Common pitfalls
 
-- **Cho tất cả dữ liệu vào một transaction:** dễ đạt atomicity nhưng có thể giữ connection/lock quá lâu và làm rollback nặng.
-- **Nghĩ `saveAll()` luôn là batch insert:** API cấp cao không bảo đảm driver nhận JDBC batch.
-- **Đặt batch size thật lớn ngay từ đầu:** có thể tăng bộ nhớ và độ trễ, hoặc không tương thích với driver/giới hạn database.
-- **Nhầm `flush()` với `commit()`:** flush gửi thay đổi xuống database trong transaction; commit mới kết thúc transaction thành công.
-- **Gọi `clear()` mà vẫn dùng entity như đang managed:** entity sau clear đã detached, dirty checking không còn theo dõi chúng.
-- **Gọi API bên ngoài trong transaction dài:** thời gian mạng kéo dài thời gian giữ tài nguyên database mà không tạo atomicity phân tán.
-- **Commit từng chunk nhưng không có checkpoint/idempotency:** tiến trình chạy lại có thể ghi trùng hoặc bỏ sót dữ liệu.
-- **Chia transaction quá nhỏ mà không tính tính nhất quán:** các bản ghi cần cập nhật cùng nhau có thể bị commit ở trạng thái dở dang.
+- **Putting all data in a single transaction:** makes atomicity easy yet can hold connections/locks too long and make rollbacks heavy.
+- **Assuming `saveAll()` always performs batch inserts:** high-level APIs do not guarantee the driver receives JDBC batches.
+- **Setting a huge batch size upfront:** can inflate memory and latency, or clash with driver/database limits.
+- **Confusing `flush()` with `commit()`:** flush sends changes to the database within the transaction; commit finishes the transaction successfully.
+- **Calling `clear()` and still treating entities as managed:** entities after clear are detached, so dirty checking no longer tracks them.
+- **Calling external APIs inside long transactions:** network latency stretches database resource hold time without providing distributed atomicity.
+- **Committing per chunk without checkpoints/idempotency:** reruns can write duplicates or skip records.
+- **Splitting transactions too small without considering consistency:** records that belong together may commit in an incomplete state.
 
-## 12. Checklist khi thiết kế xử lý theo lô
+## 12. Checklist when designing batch processing
 
-Trước khi triển khai, hãy trả lời:
+Before implementing, answer:
 
-1. Khối lượng dữ liệu lớn đến mức nào và có cần tải toàn bộ vào bộ nhớ không?
-2. Thao tác nào có thể gom thành JDBC/ORM batch? Driver và ID strategy có hỗ trợ không?
-3. Batch size và chunk size ban đầu là bao nhiêu, dựa trên phép đo nào?
-4. Mỗi chunk cần atomic riêng hay toàn bộ công việc phải atomic?
-5. Transaction có đang bao trùm xử lý CPU lâu, chờ người dùng hoặc gọi dịch vụ mạng không?
-6. Sau `flush`/`clear`, entity nào trở thành detached và còn được dùng ở đâu?
-7. Nếu tiến trình dừng giữa chừng, checkpoint và retry sẽ hoạt động thế nào?
-8. Làm sao tránh ghi trùng khi một chunk được chạy lại?
-9. Metric nào sẽ xác nhận số round trip, thời gian transaction, lock wait và throughput đã cải thiện?
+1. How large is the dataset, and is loading everything into memory avoided?
+2. Which operations can group into JDBC/ORM batches? Do the driver and ID strategy support them?
+3. What are the initial batch size and chunk size, and based on what measurements?
+4. Should each chunk be atomic or must the entire job be atomic?
+5. Does the transaction span long CPU work, user waits, or network calls?
+6. After `flush`/`clear`, which entities become detached and where are they still referenced?
+7. If the process stops midway, how will checkpoints and retries behave?
+8. How are duplicate writes prevented when a chunk reruns?
+9. Which metrics will confirm round trips, transaction duration, lock waits, and throughput improved?
 
-Một quy trình xử lý tốt thường đọc dữ liệu theo nhóm vừa phải, chuyển đổi ngoài thời gian giữ transaction khi có thể, ghi bằng batch phù hợp, commit theo ranh giới nghiệp vụ và lưu checkpoint để phục hồi. Hãy xác minh bằng số đo thực tế và điều chỉnh batch/chunk theo tải, thay vì áp dụng một con số cố định cho mọi môi trường.
+A sound batch pipeline typically reads data in moderate groups, transforms outside transaction hold time when possible, writes with appropriate batching, commits at business boundaries, and records checkpoints for recovery. Verify with real measurements and adjust batch/chunk sizes based on load rather than applying a hardcoded constant to every environment.
 
-## Ghi nhớ
+## Key takeaways
 
-- Batching giảm chi phí nhiều lần giao tiếp với database; batch size là số thao tác gom trong một lần gửi.
-- Chunk size thường xác định lượng dữ liệu xử lý trong một đơn vị công việc hoặc transaction; batch size và chunk size có thể khác nhau.
-- Hibernate cần được cấu hình và kiểm tra SQL thực tế; `saveAll()` không tự bảo đảm JDBC batching, và IDENTITY generation thường hạn chế batching insert.
-- `flush()` đồng bộ thay đổi trong transaction; `clear()` detach entity khỏi persistence context; cả hai không thay thế commit.
-- Transaction dài giữ connection và có thể giữ khóa/snapshot lâu, làm tăng contention và chi phí rollback.
-- Chọn transaction boundary theo yêu cầu atomicity; commit từng chunk cần checkpoint, idempotency và chính sách retry rõ ràng.
-- Tránh gọi dịch vụ bên ngoài trong transaction database dài; dùng outbox hoặc workflow phù hợp khi cần phối hợp nhiều hệ thống.
-- Đo round trip, throughput, heap, transaction duration, connection pool và lock wait để xác nhận tối ưu có hiệu quả.
+- Batching reduces the cost of repeated database round trips; batch size is the number of operations grouped in one send.
+- Chunk size typically defines the data processed in a unit of work or transaction; batch size and chunk size can differ.
+- Hibernate must be configured and verified via actual SQL; `saveAll()` does not guarantee JDBC batching, and `IDENTITY` generation generally restricts batch inserts.
+- `flush()` syncs changes within a transaction; `clear()` detaches entities from the persistence context; neither replaces commit.
+- Long transactions hold connections and can hold locks/snapshots long, increasing contention and rollback cost.
+- Choose transaction boundaries by atomicity needs; per-chunk commits require clear checkpoints, idempotency, and retry policies.
+- Avoid calling external services inside long database transactions; use an outbox or suitable workflow when coordinating multiple systems.
+- Measure round trips, throughput, heap, transaction duration, connection pools, and lock waits to confirm optimizations work.

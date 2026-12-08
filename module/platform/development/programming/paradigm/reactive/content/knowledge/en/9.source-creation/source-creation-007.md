@@ -1,21 +1,21 @@
-# Tiếp nhận dữ liệu từ nhiều nơi qua bộ phát có kiểm soát
+# Ingesting Data from Multiple Sources via a Controlled Emitter
 
-Một ứng dụng reactive thường phải tiếp nhận sự kiện từ nhiều hệ thống: kho hàng, thanh toán, vận chuyển, cảm biến hoặc các API callback. Mỗi nguồn có thể có tốc độ, cách phát và vòng đời riêng. Nếu nối trực tiếp tất cả callback vào cùng một nơi mà không quản lý việc phát tín hiệu, ứng dụng dễ gặp tranh chấp giữa các luồng, mất sự kiện, hàng đợi tăng không giới hạn hoặc kết thúc luồng sai thời điểm.
+A reactive application often needs to ingest events from multiple systems: inventory, payments, shipping, sensors, or callback APIs. Each source may have its own rate, emission pattern, and lifecycle. Connecting all callbacks directly to the same place without managing signal emission can easily lead to thread contention, lost events, unbounded queue growth, or premature stream termination.
 
-Trong module `REACTIVE_PROGRAMMING`, người học thực hành các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams; đồng thời sử dụng `Mono`, `Flux`, operator, scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Bài học này tập trung vào cách đưa dữ liệu từ nhiều nguồn vào một luồng reactive thông qua cơ chế hợp nhất hoặc một bộ phát có kiểm soát, đồng thời giữ rõ chính sách về thứ tự, lỗi, demand và vòng đời.
+In the `REACTIVE_PROGRAMMING` module, learners practice asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure while using `Mono`, `Flux`, operators, schedulers, error handling, and pipeline testing in the Java ecosystem. This lesson focuses on bringing data from multiple sources into a single reactive stream via merging or a controlled emitter, while keeping policies clear for ordering, errors, demand, and lifecycle.
 
-## 1. Hai kiểu đầu vào cần phân biệt
+## 1. Two Input Types to Distinguish
 
-Trước khi tạo một nguồn tổng hợp, hãy xác định dữ liệu từ các hệ thống đã được biểu diễn thành `Publisher` hay vẫn đến qua callback thông thường.
+Before creating a composite source, determine whether data from the systems is already represented as a `Publisher` or still arrives via traditional callbacks.
 
-- **Nguồn đã là Publisher:** có thể kết hợp trực tiếp bằng các operator như `merge`, `concat` hoặc `mergeSequential`.
-- **Nguồn callback hoặc API imperative:** cần một adapter để chuyển callback thành `Flux`, hoặc một điểm phát chung để các thành phần chủ động gửi sự kiện vào.
+- **Sources already exposed as Publishers:** can be combined directly using operators such as `merge`, `concat`, or `mergeSequential`.
+- **Callback sources or imperative APIs:** require an adapter to turn callbacks into a `Flux`, or a shared emission point where components actively submit events.
 
-Hai cách tiếp cận này có thể cùng xuất hiện trong một ứng dụng, nhưng giải quyết hai bài toán khác nhau. Khi nguồn đã là `Flux`, ưu tiên kết hợp chúng bằng operator. Khi dữ liệu đến từ callback bên ngoài, cần một cầu nối có kiểm soát để chuyển callback thành tín hiệu reactive.
+Both approaches can coexist in an application, but they solve different problems. When sources are already `Flux`, prefer composing them with operators. When data arrives from external callbacks, build a controlled bridge to convert callbacks into reactive signals.
 
-## 2. Hợp nhất các Publisher bằng `Flux.merge`
+## 2. Merging Publishers with `Flux.merge`
 
-Nếu mỗi hệ thống đã cung cấp một `Flux<Event>`, `Flux.merge` có thể đăng ký các nguồn và phát phần tử của chúng xuống một subscriber chung khi phần tử đến. Ví dụ:
+If each system already exposes a `Flux<Event>`, `Flux.merge` can subscribe to those sources and emit their elements to a single subscriber as items arrive. Example:
 
 ```java
 Flux<Event> allEvents = Flux.merge(
@@ -29,38 +29,38 @@ allEvents
     .subscribe(this::handleEvent, this::handleFailure);
 ```
 
-`merge` cho phép các nguồn hoạt động đồng thời. Phần tử được chuyển xuống theo thời điểm chúng đến, vì vậy thứ tự giữa các nguồn không được bảo đảm. Các tín hiệu đến cùng subscriber vẫn tuân theo hợp đồng tuần tự của Reactive Streams.
+`merge` lets sources run concurrently. Elements are forwarded downstream as they arrive, so ordering across sources is not guaranteed. Signals arriving at the common subscriber still follow the sequential contract of Reactive Streams.
 
-Chọn operator dựa trên yêu cầu thứ tự:
+Choose the operator based on ordering requirements:
 
-| Operator | Cách đăng ký nguồn | Thứ tự phát ra downstream |
+| Operator | How sources are subscribed | Downstream emission order |
 |---|---|---|
-| `merge` | Đăng ký các nguồn để chúng hoạt động đồng thời. | Xen kẽ theo thời điểm phần tử đến. |
-| `concat` | Đăng ký nguồn tiếp theo sau khi nguồn trước hoàn tất. | Phát hết nguồn trước rồi mới đến nguồn sau. |
-| `mergeSequential` | Có thể đăng ký nguồn con đồng thời. | Giữ thứ tự theo thứ tự nguồn được cung cấp; kết quả đến sớm có thể phải chờ trong bộ đệm. |
+| `merge` | Subscribes to sources so they run concurrently. | Interleaved by arrival time. |
+| `concat` | Subscribes to the next source after the previous source completes. | Emits all of the prior source before the next source. |
+| `mergeSequential` | Can subscribe to inner sources concurrently. | Preserves the order in which sources were supplied; early results may wait in a buffer. |
 
-Ví dụ, nếu cần đọc dữ liệu từ ba tệp theo thứ tự xác định, `concat` có thể phù hợp. Nếu cần gọi ba dịch vụ độc lập để giảm thời gian chờ, `merge` thường phù hợp hơn. Nếu muốn thực hiện các tác vụ đồng thời nhưng phát kết quả theo thứ tự đầu vào, cân nhắc `mergeSequential`.
+For example, if you need to read data from three files in a fixed order, `concat` may fit. If you need to call three independent services to reduce latency, `merge` is usually better. If you want concurrent execution while emitting results in input order, consider `mergeSequential`.
 
-### Thứ tự đến không phải thứ tự nghiệp vụ
+### Arrival order is not business order
 
-Khi `merge` kết hợp sự kiện từ nhiều nguồn, subscriber nhận được một chuỗi tuần tự, nhưng thứ tự đó phản ánh lịch đến của các sự kiện tại điểm hợp nhất. Nó không tự xác định sự kiện nào xảy ra trước trong nghiệp vụ.
+When `merge` combines events from multiple sources, the subscriber receives a sequential stream, but that order reflects the arrival schedule at the merge point. It does not by itself determine which event happened first in business terms.
 
-Nếu thứ tự quan trọng, mỗi sự kiện nên mang metadata có thể dùng để đối chiếu, chẳng hạn:
+If order matters, each event should carry metadata for correlation and reconciliation, such as:
 
-- `source`: hệ thống phát sự kiện.
-- `eventId`: mã định danh duy nhất để phát hiện trùng lặp.
-- `sequence`: số thứ tự do nguồn cấp nếu nguồn hỗ trợ.
-- `occurredAt`: thời điểm nghiệp vụ xảy ra.
-- `receivedAt`: thời điểm adapter tiếp nhận sự kiện.
-- `correlationId`: mã liên kết các sự kiện thuộc cùng một quy trình.
+- `source`: the system that emitted the event.
+- `eventId`: a unique identifier to detect duplicates.
+- `sequence`: a source-provided sequence number if supported by the source.
+- `occurredAt`: the business timestamp when the event occurred.
+- `receivedAt`: the timestamp when the adapter received the event.
+- `correlationId`: an identifier linking events belonging to the same workflow.
 
-Không nên chỉ dựa vào timestamp để sắp xếp nếu đồng hồ giữa các hệ thống không đồng bộ hoặc độ chính xác thời gian không đủ. Sequence number, version của aggregate hoặc quy tắc thứ tự do nghiệp vụ định nghĩa thường đáng tin cậy hơn.
+Do not rely solely on timestamps for sorting if clocks across systems are unsynchronized or time resolution is insufficient. Sequence numbers, aggregate versions, or domain-defined ordering rules are usually more reliable.
 
-## 3. Chuyển API callback thành `Flux` bằng `Flux.create`
+## 3. Adapting Callback APIs into `Flux` with `Flux.create`
 
-Nhiều thư viện Java phát dữ liệu qua callback, listener hoặc event handler. Chúng không nhất thiết hỗ trợ `request(n)`. `Flux.create` giúp tạo một `Flux` từ callback và cho phép chọn chính sách overflow khi nguồn phát nhanh hơn downstream.
+Many Java libraries emit data via callbacks, listeners, or event handlers. They do not necessarily support `request(n)`. `Flux.create` lets you build a `Flux` from callbacks and choose an overflow policy when a source emits faster than downstream can consume.
 
-Giả sử hai hệ thống kho và thanh toán cung cấp API đăng ký listener:
+Suppose two systems—warehouse and payment—provide listener-registration APIs:
 
 ```java
 interface Registration {
@@ -72,7 +72,7 @@ interface EventSource<T> {
 }
 ```
 
-Có thể kết nối hai nguồn vào cùng một sink của `Flux.create`:
+You can wire both sources into the same `Flux.create` sink:
 
 ```java
 Flux<Event> events = Flux.create(sink -> {
@@ -89,38 +89,38 @@ Flux<Event> events = Flux.create(sink -> {
 }, FluxSink.OverflowStrategy.BUFFER);
 ```
 
-Khi subscriber đăng ký, callback của cả hai hệ thống được kết nối với sink. Mỗi callback gửi sự kiện bằng `sink.next`. `Flux.create` hỗ trợ nhiều producer gọi sink từ các luồng khác nhau và tuần tự hóa tín hiệu đi xuống subscriber theo hợp đồng reactive.
+When a subscriber subscribes, callbacks from both systems are wired to the sink. Each callback sends an event via `sink.next`. `Flux.create` supports multiple producers calling the sink from different threads and serializes signals sent downstream to the subscriber according to the reactive contract.
 
-Khi subscription bị hủy hoặc nguồn kết thúc, `onDispose` giúp tháo đăng ký listener và giải phóng tài nguyên. Nếu adapter mở socket, đăng ký consumer hoặc tạo timer, cần đóng chúng tại đây để tránh rò rỉ tài nguyên.
+When the subscription is cancelled or the source terminates, `onDispose` unregisters listeners and releases resources. If the adapter opens sockets, registers consumers, or creates timers, close them here to avoid resource leaks.
 
-### Chọn `push` hay `create`
+### Choosing `push` or `create`
 
-Reactor cung cấp hai API thường gặp để tạo `Flux` từ callback:
+Reactor provides two common APIs for creating a `Flux` from callbacks:
 
-- `Flux.push` phù hợp khi chỉ có một luồng producer gọi sink.
-- `Flux.create` phù hợp khi nhiều luồng producer có thể gọi sink.
+- `Flux.push` fits when only a single producer thread calls the sink.
+- `Flux.create` fits when multiple producer threads may call the sink.
 
-Nếu API callback bảo đảm mọi sự kiện đến trên cùng một luồng, `push` có thể biểu đạt ràng buộc đó. Nếu nhiều listener hoặc nhiều luồng có thể gọi callback đồng thời, `create` là lựa chọn phù hợp hơn. Không nên chọn `push` rồi để nhiều luồng cùng gọi sink vì điều đó vi phạm giả định về producer của API.
+If the callback API guarantees all events arrive on the same thread, `push` expresses that constraint. If multiple listeners or multiple threads can invoke callbacks concurrently, `create` is the right choice. Do not pick `push` and let multiple threads call the sink, as that violates the API's single-producer assumption.
 
-### Chọn overflow strategy theo ý nghĩa dữ liệu
+### Choosing an overflow strategy based on data semantics
 
-Nguồn callback bên ngoài có thể không biết subscriber đang có bao nhiêu demand. Khi đó, adapter cần quyết định cách xử lý phần tử đến lúc downstream chưa sẵn sàng.
+External callback sources may not know how much demand the subscriber currently has. Thus, the adapter must decide how to handle items arriving when downstream is not ready.
 
-| Chiến lược | Hành vi | Trường hợp phù hợp |
+| Strategy | Behavior | Suitable cases |
 |---|---|---|
-| `BUFFER` | Giữ phần tử chờ cho đến khi có demand. | Cần giữ sự kiện và có thể kiểm soát tốc độ hoặc dung lượng dữ liệu. |
-| `DROP` | Bỏ phần tử mới không thể chuyển xuống. | Có thể bỏ một số mẫu mà không ảnh hưởng nghiệp vụ. |
-| `LATEST` | Giữ giá trị mới nhất, thay thế giá trị cũ đang chờ. | Dữ liệu trạng thái như nhiệt độ hoặc vị trí hiện tại. |
-| `ERROR` | Báo lỗi khi không thể tiếp nhận phần tử. | Muốn thể hiện quá tải để tầng trên xử lý. |
-| `IGNORE` | Bỏ qua demand và tiếp tục phát. | Chỉ dùng khi một cơ chế khác đã kiểm soát tải và chấp nhận rủi ro downstream bị quá tải. |
+| `BUFFER` | Holds pending items until demand arrives. | Events must be retained and rate or data volume can be controlled. |
+| `DROP` | Drops new items that cannot be forwarded immediately. | Some samples can be dropped without affecting business correctness. |
+| `LATEST` | Keeps the latest value, replacing older pending values. | State snapshots such as temperature or current location. |
+| `ERROR` | Signals an error when items cannot be accepted. | Overload should surface so higher layers handle it. |
+| `IGNORE` | Ignores demand and keeps emitting. | Used only when another mechanism already bounds load and downstream overload risk is accepted. |
 
-`BUFFER` có thể giữ nhiều phần tử khi nguồn liên tục phát nhanh hơn tốc độ xử lý. Với nguồn vô hạn, buffer không giới hạn có nguy cơ tiêu thụ hết bộ nhớ. Nếu dùng buffer, cần xác định giới hạn, giám sát lượng phần tử chờ và quy định hành vi khi tràn. `DROP` và `LATEST` làm mất dữ liệu theo chủ đích nên chỉ dùng khi nghiệp vụ cho phép.
+`BUFFER` can retain many elements when sources consistently emit faster than processing speed. With infinite sources, an unbounded buffer risks exhausting memory. If you use buffering, set bounds, monitor pending counts, and define overflow behavior. `DROP` and `LATEST` discard data intentionally, so use them only when business rules allow it.
 
-## 4. Dùng `Sinks.Many` làm điểm phát sự kiện chung
+## 4. Using `Sinks.Many` as a Shared Emission Point
 
-Trong một số ứng dụng, các thành phần không chỉ đăng ký callback mà còn cần chủ động gửi sự kiện vào một luồng chung. Reactor cung cấp `Sinks` để tạo một điểm phát có API rõ ràng. `Sinks.Many` có thể phát nhiều phần tử và cung cấp một `Flux` cho các subscriber quan sát.
+In some applications, components do not merely register callbacks—they also need to push events proactively into a shared stream. Reactor provides `Sinks` to create an emitter with an explicit API. `Sinks.Many` can emit multiple elements and expose a `Flux` for subscribers to observe.
 
-Ví dụ một dịch vụ cần hợp nhất sự kiện từ kho và vận chuyển:
+Example of a service merging events from warehouse and delivery:
 
 ```java
 Sinks.Many<OrderEvent> eventBus = Sinks.many()
@@ -134,7 +134,7 @@ orderEvents
     .subscribe(this::updateOrderProjection);
 ```
 
-Các adapter có thể gửi sự kiện vào `eventBus`:
+Adapters can submit events into `eventBus`:
 
 ```java
 void onWarehouseUpdate(WarehouseUpdate update) {
@@ -153,74 +153,74 @@ void publish(OrderEvent event) {
 }
 ```
 
-Điểm phát chung giúp các thành phần gửi sự kiện qua một API thống nhất. Subscriber chỉ cần đăng ký một lần trên `orderEvents`, thay vì biết tất cả callback nguồn. Tuy nhiên, ứng dụng phải xác định rõ cách xử lý khi sink từ chối một lần emit.
+A shared emitter lets components publish events through a unified API. Subscribers only subscribe once on `orderEvents`, rather than knowing every source callback. However, the application must explicitly define how to handle rejections from the sink.
 
-### Hiểu kết quả từ `tryEmitNext`
+### Understanding `tryEmitNext` results
 
-`tryEmitNext` trả về `Sinks.EmitResult`, cho biết thao tác phát đã được chấp nhận hay thất bại. Các trường hợp thường cần quan tâm:
+`tryEmitNext` returns a `Sinks.EmitResult`, indicating whether the emission was accepted or failed. Common cases to handle:
 
-| Kết quả | Ý nghĩa | Hướng xử lý |
+| Result | Meaning | Handling approach |
 |---|---|---|
-| `OK` | Phần tử đã được chấp nhận. | Không cần xử lý thêm. |
-| `FAIL_NON_SERIALIZED` | Một lần emit khác đang cạnh tranh với thao tác hiện tại. | Đưa sự kiện qua hàng đợi hoặc cơ chế phát tuần tự rồi thử lại. |
-| `FAIL_OVERFLOW` | Không thể tiếp nhận vì bộ đệm hoặc khả năng nhận đã đầy. | Áp dụng chính sách quá tải: lưu bền vững, từ chối, retry có giới hạn hoặc báo lỗi. |
-| `FAIL_ZERO_SUBSCRIBER` | Không có subscriber phù hợp để nhận sự kiện theo chính sách sink. | Xem xét vòng đời subscriber, replay hoặc hàng đợi lưu trữ nếu cần giữ sự kiện. |
-| `FAIL_TERMINATED` | Sink đã kết thúc. | Không phát tiếp; kiểm tra vòng đời nguồn và nơi quản lý terminal signal. |
-| `FAIL_CANCELLED` | Sink hoặc subscription liên quan đã bị hủy. | Dừng gửi hoặc tạo nguồn mới theo chính sách vòng đời. |
+| `OK` | Element was accepted. | No further action needed. |
+| `FAIL_NON_SERIALIZED` | Another emit is racing with the current operation. | Route events through a queue or serialized emitter and retry. |
+| `FAIL_OVERFLOW` | Cannot accept due to full buffer or capacity limits. | Apply overload policy: durable storage, reject, bounded retry, or fail with error. |
+| `FAIL_ZERO_SUBSCRIBER` | No suitable subscriber exists to receive the event under the sink policy. | Review subscriber lifecycle, replay, or storage queue if events must be retained. |
+| `FAIL_TERMINATED` | Sink has already terminated. | Stop emitting; inspect source lifecycle and where terminal signals are managed. |
+| `FAIL_CANCELLED` | Sink or associated subscription was cancelled. | Stop sending or create a new source according to lifecycle policy. |
 
-Khi nhiều luồng gọi `tryEmitNext` đồng thời, sink phát hiện cạnh tranh và có thể trả về `FAIL_NON_SERIALIZED`. Sự kiện chưa được chấp nhận trong trường hợp này; không được bỏ qua kết quả rồi coi như đã phát thành công.
+When multiple threads call `tryEmitNext` concurrently, the sink detects contention and may return `FAIL_NON_SERIALIZED`. The event was not accepted in that case; never ignore the result and assume it was emitted successfully.
 
-Một cách xử lý là đưa mọi sự kiện qua hàng đợi MPSC (*multi-producer, single-consumer*) và để đúng một consumer gọi `tryEmitNext`:
+One approach is funneling all events through an MPSC (*multi-producer, single-consumer*) queue and having a single consumer call `tryEmitNext`:
 
 ```text
-Producer kho ---------+
+Warehouse producer ---+
                       |
-Producer thanh toán --+--> Hàng đợi MPSC --> Một vòng drain --> Sinks.Many
+Payment producer -----+--> MPSC Queue --> Single drain loop --> Sinks.Many
                       |
-Producer vận chuyển --+
+Delivery producer ----+
 ```
 
-Mỗi producer chỉ thêm sự kiện vào hàng đợi an toàn luồng. Một vòng drain duy nhất lấy từng sự kiện và gọi sink, nhờ vậy các lần emit được tuần tự hóa tại một điểm. Vòng drain cần có cơ chế đánh thức khi hàng đợi chuyển từ rỗng sang có phần tử, xử lý cancel và lỗi, đồng thời không được để hàng đợi tăng không giới hạn.
+Each producer simply enqueues events into a thread-safe queue. A single drain loop pulls one event at a time and calls the sink, serializing emissions at one point. The drain loop must wake up when the queue transitions from empty to non-empty, handle cancellation and errors, and prevent unbounded queue growth.
 
-Nếu chọn retry trực tiếp khi gặp `FAIL_NON_SERIALIZED`, hãy giới hạn số lần và thời gian retry. Vòng lặp bận vô hạn có thể chiếm CPU và làm tình trạng tranh chấp nghiêm trọng hơn. Với tải nhiều producer liên tục, một hàng đợi và một consumer thường dễ kiểm soát hơn.
+If you choose direct retries on `FAIL_NON_SERIALIZED`, limit the retry count and duration. Unbounded busy loops burn CPU and worsen contention. For sustained multi-producer load, a queue with a single consumer is usually easier to control.
 
-### Chọn loại sink theo số subscriber
+### Choosing a sink type by subscriber count
 
-`Sinks.Many` có các biến thể phù hợp với những cách phân phối khác nhau:
+`Sinks.Many` has variants suited to different distribution patterns:
 
-| Loại sink | Đặc điểm | Khi sử dụng |
+| Sink type | Characteristics | When to use |
 |---|---|---|
-| `unicast()` | Chỉ cho phép một subscriber. | Một luồng xử lý duy nhất nhận sự kiện từ nhiều producer. |
-| `multicast()` | Phát sự kiện đến các subscriber đang tham gia theo chính sách multicast. | Nhiều thành phần cần quan sát cùng luồng sự kiện trực tiếp. |
-| `replay()` | Lưu và phát lại một phần hoặc toàn bộ lịch sử theo cấu hình. | Subscriber đến muộn cần nhận lại các sự kiện trước đó. |
+| `unicast()` | Allows only a single subscriber. | One processing pipeline receiving events from multiple producers. |
+| `multicast()` | Delivers events to active subscribers under multicast semantics. | Multiple components observing the same live event stream. |
+| `replay()` | Stores and replays partial or full history as configured. | Late subscribers needing past events. |
 
-Với replay, hãy giới hạn số phần tử hoặc thời gian lưu khi nguồn có thể chạy lâu dài. Nếu giữ toàn bộ lịch sử của một nguồn vô hạn, bộ nhớ có thể tăng liên tục. Với multicast, cần hiểu subscriber đến muộn nhận phần dữ liệu nào và subscriber chậm ảnh hưởng đến nguồn ra sao.
+With replay, bound the element count or retention duration when the source may run long-term. Retaining full history on an infinite source can grow memory continuously. With multicast, understand what late subscribers receive and how slow subscribers affect the source.
 
-## 5. Hợp nhất bằng operator hay dùng một sink chung?
+## 5. Merge with Operators or Use a Shared Sink?
 
-Hai cách có thể tạo ra một luồng đầu ra, nhưng quyền sở hữu vòng đời và cách quản lý lỗi khác nhau.
+Both approaches can produce a single output stream, but lifecycle ownership and error management differ.
 
-| Tiêu chí | `Flux.merge` | `Flux.create` | `Sinks.Many` |
+| Criterion | `Flux.merge` | `Flux.create` | `Sinks.Many` |
 |---|---|---|---|
-| Đầu vào | Các `Publisher` đã có. | Callback hoặc API imperative. | Các thành phần chủ động emit. |
-| Điểm bắt đầu | Khi subscriber đăng ký vào luồng tổng hợp. | Khi subscriber đăng ký và callback được nối. | Theo vòng đời sink và các subscriber của `asFlux()`. |
-| Nhiều producer | Mỗi publisher quản lý nguồn của nó. | Hỗ trợ nhiều producer gọi sink. | Phát hiện emit cạnh tranh; cần xử lý kết quả emit. |
-| Hủy | Hủy subscription của các nguồn con theo vòng đời operator. | `onDispose` dùng để tháo callback và tài nguyên. | Do ứng dụng quản lý sink và subscription. |
-| Lịch sử | Không tự phát lại phần tử đã qua cho subscriber mới. | Không tự lưu lịch sử ngoài chính sách nguồn. | Có thể chọn multicast hoặc replay. |
+| Inputs | Existing `Publisher` instances. | Callbacks or imperative APIs. | Components actively emitting. |
+| Start trigger | When a subscriber subscribes to the merged stream. | When a subscriber subscribes and callbacks are attached. | Follows sink lifecycle and subscribers of `asFlux()`. |
+| Multiple producers | Each publisher manages its own source. | Supports multiple producers calling the sink. | Detects concurrent emits; emit results must be handled. |
+| Cancellation | Cancels child subscriptions per operator lifecycle. | `onDispose` unregisters callbacks and resources. | Application manages sink and subscriptions. |
+| History | Does not replay past elements to new subscribers. | Does not retain history beyond source policy. | Can choose multicast or replay. |
 
-Nếu các đầu vào đã là `Flux`, `merge` thường đơn giản và để Reactor quản lý demand, hủy và tín hiệu lỗi của các nguồn con. Nếu cần chuyển listener thành `Flux`, dùng `create` để gắn và tháo callback theo subscription. Nếu nhiều thành phần cần một API phát sự kiện chủ động và có thể có nhiều subscriber quan sát, `Sinks.Many` là một lựa chọn phù hợp.
+If the inputs are already `Flux`, `merge` is usually simpler and lets Reactor manage demand, cancellation, and error signals of child sources. If listeners must be adapted into a `Flux`, use `create` to attach and detach callbacks per subscription. If multiple components need an imperative emit API and multiple subscribers may observe it, `Sinks.Many` is an appropriate option.
 
-Không nên tạo sink chỉ để thay thế một phép `merge` đơn giản. Một sink chủ động kéo theo trách nhiệm quản lý terminal signal, cạnh tranh khi emit, overflow và vòng đời. Chỉ dùng nó khi ứng dụng thực sự cần một điểm phát sự kiện tách biệt với subscription downstream.
+Do not create a sink just to replace a simple `merge`. An imperative sink brings responsibility for terminal signals, emit contention, overflow, and lifecycle management. Use it only when the application truly needs an emission point decoupled from downstream subscriptions.
 
-## 6. Quản lý lỗi từ nhiều nguồn
+## 6. Managing Errors from Multiple Sources
 
-Khi kết hợp nhiều publisher, cần xác định một nguồn lỗi sẽ ảnh hưởng thế nào đến các nguồn còn lại.
+When combining multiple publishers, define how one source failing affects the remaining sources.
 
-- `Flux.merge` mặc định chuyển lỗi từ một nguồn xuống downstream và hủy các nguồn còn lại.
-- `Flux.mergeDelayError` trì hoãn việc phát lỗi cho đến khi các nguồn đã hoàn tất hoặc lỗi theo chính sách của operator.
-- Nếu lỗi của một nguồn không nên kết thúc toàn bộ luồng, có thể xử lý lỗi riêng tại nguồn đó bằng `onErrorResume`, ghi nhận trạng thái nguồn hoặc chuyển lỗi thành một kiểu sự kiện riêng.
+- `Flux.merge` by default propagates an error from one source downstream and cancels the remaining sources.
+- `Flux.mergeDelayError` defers emitting errors until sources complete or fail according to the operator's policy.
+- If one source's failure should not terminate the whole stream, handle errors locally on that source using `onErrorResume`, record source health, or convert the error into a dedicated event type.
 
-Ví dụ, lỗi tạm thời từ một nguồn telemetry có thể được ghi log và cho phép các nguồn khác tiếp tục:
+For example, a transient error from a telemetry source can be logged while allowing other sources to continue:
 
 ```java
 Flux<Event> telemetry = telemetryClient.events()
@@ -236,37 +236,37 @@ Flux<Event> allEvents = Flux.merge(
 );
 ```
 
-`onErrorResume` trong ví dụ thay nguồn telemetry lỗi bằng một publisher rỗng, nên luồng tổng hợp vẫn có thể nhận sự kiện từ hai nguồn còn lại. Cách này chỉ phù hợp khi nghiệp vụ cho phép tiếp tục mà không có telemetry. Với nguồn thanh toán hoặc đơn hàng, bỏ qua lỗi có thể khiến trạng thái tổng hợp thiếu dữ liệu; cần chính sách phục hồi hoặc lưu lỗi rõ ràng.
+`onErrorResume` in the example replaces the failed telemetry source with an empty publisher, so the merged stream still receives events from the remaining two sources. This is suitable only when business rules allow continuing without telemetry. For payment or order sources, ignoring errors could leave aggregate state incomplete; define an explicit recovery or error-persistence policy.
 
-Với sink chung, `tryEmitError` là terminal signal của luồng. Sau khi sink nhận lỗi hoặc hoàn tất, không thể tiếp tục dùng sink đó để phát các sự kiện mới. Nếu một nguồn con gặp lỗi nhưng các nguồn khác cần tiếp tục, hãy xử lý lỗi ở adapter của nguồn con thay vì kết thúc sink chung ngay lập tức.
+With a shared sink, `tryEmitError` is a terminal signal for the stream. Once a sink receives an error or completion, it cannot emit further events. If one child source fails while others must continue, handle the error in that child source's adapter rather than terminating the shared sink immediately.
 
-## 7. Quản lý vòng đời và thứ tự kết thúc
+## 7. Managing Lifecycle and Termination Order
 
-Một nguồn tổng hợp cần biết khi nào các đầu vào được đăng ký, khi nào chúng dừng và ai có quyền gửi terminal signal.
+A composite source must know when inputs are registered, when they stop, and who is allowed to send terminal signals.
 
-Với `Flux.merge`, operator theo dõi trạng thái hoàn tất của các nguồn con. Luồng tổng hợp hoàn tất khi các nguồn hoàn tất theo quy tắc của operator; nếu lỗi xảy ra, hành vi phụ thuộc operator và cách xử lý lỗi đã chọn.
+With `Flux.merge`, the operator tracks completion status of child sources. The merged stream completes when sources complete per operator rules; if an error occurs, behavior depends on the operator and chosen error handling.
 
-Với `Flux.create`, callback đăng ký listener khi có subscription. Khi subscriber hủy, `onDispose` tháo listener. Nếu các nguồn callback có thể kết thúc tự nhiên, adapter cần đếm số nguồn đã kết thúc và chỉ gọi `sink.complete()` khi tất cả nguồn cần thiết đã kết thúc. Nếu một nguồn lỗi nghiêm trọng, adapter có thể gọi `sink.error(error)` sau khi áp dụng chính sách nghiệp vụ.
+With `Flux.create`, callbacks register listeners upon subscription. When a subscriber cancels, `onDispose` unregisters listeners. If callback sources can complete naturally, the adapter must count how many sources have finished and call `sink.complete()` only after all required sources have finished. If a critical source fails, the adapter can call `sink.error(error)` after applying business policy.
 
-Với `Sinks.Many`, nên có một thành phần sở hữu vòng đời và quyết định lúc nào gọi `tryEmitComplete()` hoặc `tryEmitError()`. Không để mỗi adapter tự ý kết thúc sink chung vì nguồn đầu tiên hoàn tất có thể khiến các nguồn còn lại không thể gửi dữ liệu. Trạng thái kết thúc cần được điều phối một lần và nhất quán.
+With `Sinks.Many`, one lifecycle owner should decide when to call `tryEmitComplete()` or `tryEmitError()`. Do not let each adapter terminate the shared sink independently, because the first source completing would prevent the remaining sources from emitting data. Termination must be coordinated once and consistently.
 
-## 8. Kiểm soát backpressure và hàng đợi khi hợp nhất nhiều nguồn
+## 8. Controlling Backpressure and Queues When Merging Sources
 
-Khi nhiều nguồn cùng phát vào một luồng, tổng tốc độ đầu vào có thể lớn hơn tốc độ subscriber xử lý. Ví dụ, ba nguồn mỗi nguồn phát 300 sự kiện mỗi giây có thể tạo tổng cộng 900 sự kiện mỗi giây. Nếu downstream chỉ xử lý được 500 sự kiện mỗi giây, số sự kiện chờ có thể tăng khoảng 400 mỗi giây trong thời gian quá tải.
+When multiple sources emit into one stream, the combined input rate can exceed the subscriber's processing speed. For example, three sources emitting 300 events per second each produce 900 events per second in total. If downstream processes only 500 events per second, queued events can grow by roughly 400 per second during overload.
 
-Hãy xem xét các điểm sau:
+Consider the following points:
 
-1. **Demand:** nếu nguồn hỗ trợ Reactive Streams, để demand truyền ngược và tránh yêu cầu trước quá nhiều dữ liệu.
-2. **Prefetch:** giới hạn lượng phần tử operator lấy trước, đặc biệt ở `publishOn`, `flatMap` và các ranh giới bất đồng bộ.
-3. **Overflow:** với callback không thể giảm tốc độ, chọn buffer có giới hạn, drop, latest hoặc error theo ngữ nghĩa dữ liệu.
-4. **Concurrency:** giới hạn số tác vụ xử lý đồng thời để không làm cạn kết nối, thread hoặc tài nguyên downstream.
-5. **Quan sát:** đo số sự kiện nhận được, số phần tử bị loại bỏ, số lần emit thất bại, kích thước hàng đợi và độ trễ xử lý.
+1. **Demand:** if sources support Reactive Streams, let demand propagate upstream and avoid requesting too much data ahead of time.
+2. **Prefetch:** limit how many items operators prefetch, especially at `publishOn`, `flatMap`, and asynchronous boundaries.
+3. **Overflow:** for callbacks that cannot slow down, choose bounded buffering, drop, latest, or error according to data semantics.
+4. **Concurrency:** cap concurrent processing tasks so connections, threads, or downstream resources are not exhausted.
+5. **Observability:** measure received events, dropped items, failed emits, queue depth, and processing latency.
 
-Một hàng đợi MPSC dùng để tuần tự hóa emit cũng cần có giới hạn. Nếu consumer không theo kịp producer, hàng đợi đó trở thành điểm tích tụ dữ liệu. Hãy quy định hành vi khi hàng đợi đầy: từ chối sự kiện, ghi vào kho bền vững, pause nguồn nếu có thể, hoặc phát lỗi quá tải.
+An MPSC queue used to serialize emits must also be bounded. If the consumer cannot keep up with producers, that queue becomes an accumulation point. Specify full-queue behavior: reject events, write to durable storage, pause sources if possible, or emit an overload error.
 
-## 9. Kiểm thử nguồn tổng hợp
+## 9. Testing Composite Sources
 
-Với các nguồn đã là `Publisher`, `StepVerifier` có thể xác minh số lượng phần tử và terminal signal của luồng tổng hợp:
+For inputs that are already `Publisher`s, `StepVerifier` can verify the element count and terminal signal of the merged stream:
 
 ```java
 Flux<String> first = Flux.just("warehouse", "warehouse-update");
@@ -279,46 +279,46 @@ StepVerifier.create(combined)
     .verifyComplete();
 ```
 
-Kiểm thử chỉ xác minh có bốn phần tử và luồng hoàn tất. Không nên ràng buộc thứ tự xen kẽ giữa hai nguồn khi dùng `merge`, vì thứ tự phụ thuộc lịch phát của chúng.
+The test only asserts four elements and stream completion. Do not assert a strict interleaving order between the two sources when using `merge`, since ordering depends on their emission timing.
 
-Với adapter callback hoặc sink, nên kiểm tra thêm:
+For callback adapters or sinks, also test:
 
-- Nhiều nguồn có thể phát đồng thời mà callback downstream không bị chồng lấn.
-- Mỗi sự kiện được phát thành công hoặc được ghi nhận rõ nếu emit thất bại.
-- Hủy subscription tháo tất cả listener và giải phóng tài nguyên.
-- Một nguồn lỗi tuân theo chính sách đã chọn và không vô tình kết thúc các nguồn khác.
-- Terminal signal chỉ được gửi một lần, sau khi các nguồn cần thiết đã dừng.
-- Buffer hoặc hàng đợi xử lý đúng khi đầy; không âm thầm bỏ sự kiện bắt buộc.
-- Subscriber đến muộn nhận đúng hành vi live hoặc replay đã thiết kế.
+- Multiple sources can emit concurrently without overlapping downstream callbacks.
+- Every event is either emitted successfully or explicitly accounted for if emit fails.
+- Cancelling the subscription detaches all listeners and frees resources.
+- A single source error follows the chosen policy and does not inadvertently terminate other sources.
+- The terminal signal is sent only once, after required sources stop.
+- Buffers or queues handle full conditions properly without silently dropping mandatory events.
+- Late subscribers receive the designed live or replay behavior.
 
-Khi kiểm thử tranh chấp, có thể cho nhiều producer phát một số lượng sự kiện đã biết, sau đó xác minh số lượng nhận được, số lượng thất bại và không có callback chạy đồng thời. Không dựa vào `Thread.sleep` để khẳng định thứ tự; hãy dùng latch, barrier, scheduler ảo hoặc tín hiệu đồng bộ hóa để điều khiển điểm bắt đầu và kết thúc của các producer.
+When testing contention, let multiple producers emit a known number of events, then verify accepted counts, rejected counts, and absence of concurrent downstream invocations. Do not rely on `Thread.sleep` to assert ordering; use latches, barriers, virtual schedulers, or synchronization primitives to coordinate producer start and finish points.
 
-## 10. Tình huống áp dụng: hợp nhất sự kiện đơn hàng
+## 10. Applied Scenario: Merging Order Events
 
-Một dịch vụ theo dõi đơn hàng nhận ba loại sự kiện: kho xác nhận đóng gói, cổng thanh toán xác nhận giao dịch và đơn vị vận chuyển cập nhật hành trình. Mỗi hệ thống có API riêng và phát sự kiện độc lập.
+An order-tracking service receives three event types: warehouse packing confirmations, payment gateway transaction confirmations, and carrier transit updates. Each system has its own API and emits events independently.
 
-Một thiết kế có thể đi theo các bước:
+A design can follow these steps:
 
-1. Nếu các client đã trả về `Flux<OrderEvent>`, kết hợp chúng bằng `Flux.merge`.
-2. Nếu client chỉ cung cấp listener, bọc listener bằng `Flux.create` và tháo đăng ký trong `onDispose`.
-3. Nếu nhiều module nội bộ cần chủ động phát sự kiện vào một luồng chung, dùng `Sinks.Many` và xử lý kết quả emit.
-4. Chuẩn hóa sự kiện thành một envelope có `source`, `eventId`, `orderId`, `sequence` và thời điểm tiếp nhận.
-5. Giới hạn concurrency khi cập nhật projection hoặc gọi dịch vụ ngoài; chọn buffer/overflow theo mức độ quan trọng của sự kiện.
-6. Xử lý lỗi theo từng nguồn và chỉ kết thúc luồng chung khi quy tắc vòng đời yêu cầu.
+1. If clients already return `Flux<OrderEvent>`, combine them with `Flux.merge`.
+2. If a client only offers listeners, wrap the listener with `Flux.create` and unregister in `onDispose`.
+3. If multiple internal modules must push events into a shared stream, use `Sinks.Many` and inspect emit results.
+4. Normalize events into an envelope containing `source`, `eventId`, `orderId`, `sequence`, and receipt time.
+5. Bound concurrency when updating projections or calling external services; choose buffer/overflow per event criticality.
+6. Handle errors per source and terminate the shared stream only when lifecycle rules require it.
 
-Với sự kiện thanh toán, không nên dùng `DROP` hoặc `LATEST` vì có thể làm mất giao dịch. Cần đảm bảo sự kiện được lưu bền vững hoặc nguồn có thể phát lại khi downstream gián đoạn. Với cập nhật vị trí xe, có thể chỉ cần vị trí mới nhất nếu nghiệp vụ không cần lưu toàn bộ hành trình; nếu cần lịch sử hành trình, phải lưu riêng tất cả điểm dữ liệu.
+For payment events, do not use `DROP` or `LATEST` since transactions could be lost. Ensure events are stored durably or the source can replay when downstream is disrupted. For vehicle location updates, only the latest location may be needed if full route history is not required; if full route history is required, persist every data point separately.
 
-## 11. Checklist khi tạo nguồn từ nhiều nơi
+## 11. Checklist for Multi-Source Ingestion
 
-- Xác định đầu vào đã là `Publisher` hay còn là callback imperative.
-- Dùng `merge`, `concat` hoặc `mergeSequential` theo yêu cầu về đồng thời và thứ tự.
-- Dùng `Flux.create` cho callback có thể phát từ nhiều luồng; dùng `Flux.push` khi chỉ có một producer.
-- Dùng `Sinks.Many` khi cần một điểm phát chủ động cho nhiều thành phần.
-- Kiểm tra mọi `Sinks.EmitResult`; không coi emit thất bại là thành công.
-- Tuần tự hóa các lần emit cạnh tranh bằng hàng đợi hoặc cơ chế điều phối có giới hạn.
-- Gắn metadata nguồn, định danh sự kiện và quy tắc thứ tự nghiệp vụ.
-- Chọn overflow strategy theo mức độ quan trọng của dữ liệu và giới hạn bộ nhớ.
-- Quản lý listener, subscription và terminal signal theo một chủ sở hữu vòng đời rõ ràng.
-- Kiểm thử đồng thời, cancel, lỗi từng nguồn, buffer đầy và subscriber đến muộn.
+- Identify whether inputs are already `Publisher`s or still imperative callbacks.
+- Choose `merge`, `concat`, or `mergeSequential` based on concurrency and ordering requirements.
+- Use `Flux.create` for callbacks that may emit from multiple threads; use `Flux.push` when there is only one producer.
+- Use `Sinks.Many` when an imperative emission point for multiple components is needed.
+- Check every `Sinks.EmitResult`; never treat failed emits as successes.
+- Serialize competing emits via a bounded queue or coordination mechanism.
+- Attach source metadata, event identifiers, and business ordering rules.
+- Choose an overflow strategy aligned with data criticality and memory bounds.
+- Manage listeners, subscriptions, and terminal signals under one clear lifecycle owner.
+- Test concurrency, cancellation, per-source errors, full buffers, and late subscribers.
 
-Khi nhiều đầu vào được hợp nhất qua một nguồn có kiểm soát, các phần còn lại của pipeline chỉ cần làm việc với một luồng sự kiện nhất quán. Thiết kế tốt phải làm rõ ai phát, ai nhận, thứ tự nào được bảo đảm, điều gì xảy ra khi quá tải và lúc nào luồng kết thúc. Những quyết định đó giúp pipeline `Flux` giữ được hợp đồng reactive trong khi vẫn tiếp nhận dữ liệu từ nhiều hệ thống độc lập.
+When multiple inputs are merged through a controlled source, the rest of the pipeline only deals with one consistent event stream. A sound design makes clear who emits, who consumes, what ordering is guaranteed, what happens on overload, and when the stream terminates. Those decisions keep `Flux` pipelines compliant with the reactive contract while ingesting data from multiple independent systems.

@@ -1,66 +1,66 @@
-# Biểu diễn cây tổng quát bằng danh sách con hoặc con đầu–anh em kế
+# Representing General Trees with Children Lists or First-Child / Next-Sibling
 
-Một **cây tổng quát có gốc** (*rooted general tree*) cho phép mỗi nút có **số lượng con bất kỳ**: không con, một con hoặc rất nhiều con. Một thư mục có thể chứa hàng trăm thư mục con; một nút trong cây biểu thức có thể chứa các toán hạng; một mục của cây giao diện có thể có hàng chục thành phần lồng nhau. Nếu chỉ biết cấu trúc **cây nhị phân** có `left` và `right`, ta cần cách biểu diễn linh hoạt hơn.
+A **rooted general tree** allows each node to have **any number of children**: none, one, or very many. A folder can contain hundreds of subfolders; a node in an expression tree can hold operands; a UI hierarchy item can contain dozens of nested components. Knowing only the **binary tree** structure with `left` and `right`, we need a more flexible representation.
 
-Hai cách thông dụng là:
+Two common approaches are:
 
-1. **Danh sách con** (*children list*): mỗi nút trực tiếp giữ một danh sách các tham chiếu đến tất cả nút con.
-2. **Con đầu–anh em kế** (*first-child/next-sibling*, còn gọi *left-child/right-sibling*, viết tắt **FCNS** hoặc **LC-RS**): mỗi nút chỉ giữ hai tham chiếu `first_child` và `next_sibling`. Các con cùng cha được nối thành một chuỗi anh em.
+1. **Children list**: each node directly holds a list of references to all of its child nodes.
+2. **First-child / next-sibling** (also called *left-child/right-sibling*, abbreviated **FCNS** or **LC-RS**): each node keeps only two references, `first_child` and `next_sibling`. Children of the same parent are chained into a sibling list.
 
-Cả hai mô tả được cùng một **cây có gốc và có thứ tự con**, nhưng có chi phí truy cập, chèn/xóa và bố trí bộ nhớ khác nhau. Đây là ví dụ điển hình trong chương **Cây cơ bản** của học phần cấu trúc dữ liệu: từ một **kiểu dữ liệu trừu tượng**, ta có nhiều **cách cài đặt**, mỗi cách phải bảo vệ bất biến và được đánh giá bằng thời gian lẫn không gian.
+Both represent the same **rooted ordered tree**, yet differ in access costs, insertions/deletions, and memory layout. This is a classic topic in the **Basic Trees** chapter of the data structures module: from one **abstract data type**, we have multiple **implementations**, each protecting invariants and evaluated by both time and space.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích cây tổng quát có gốc, nút cha/con/anh em, bậc nút, lá, độ sâu và chiều cao.
-- Vẽ cùng một cây bằng **children list** và **first-child/next-sibling** mà không làm đổi thứ tự con.
-- Nêu và kiểm tra các bất biến: một gốc, mỗi nút khác gốc có đúng một cha, không chu trình và mọi nút đến được từ gốc.
-- Phân biệt `first_child` với `next_sibling`: chỉ **con đầu** là cạnh cha–con; `next_sibling` là liên kết giữa các con của **cùng cha**.
-- Cài đặt cây bằng Python và chuyển đổi qua lại giữa hai biểu diễn với thời gian **O(n)**.
-- Duyệt tiền tự, hậu tự, theo mức bằng DFS/BFS; phân tích bộ nhớ phụ trợ và xử lý cây rất sâu.
-- So sánh chi phí thêm, lấy con thứ `i`, tìm anh em trước, xóa/chuyển nhánh; chọn biểu diễn theo bài toán.
+- Explain rooted general trees, parent/child/sibling nodes, node degree, leaves, depth, and height.
+- Draw the same tree using **children list** and **first-child/next-sibling** without changing child order.
+- State and verify invariants: single root, one parent per non-root node, no cycles, and all nodes reachable from the root.
+- Distinguish `first_child` from `next_sibling`: only the **first child** is a parent–child edge; `next_sibling` links children of the **same parent**.
+- Implement trees in Python and convert back and forth between both representations in **O(n)** time.
+- Traverse preorder, postorder, and level-order via DFS/BFS; analyze auxiliary memory and handle very deep trees.
+- Compare costs of prepending, getting the i-th child, finding the previous sibling, and deleting/moving branches; pick a representation per problem.
 
-## 1. Đặc tả cây tổng quát có gốc
+## 1. Specification of a Rooted General Tree
 
-Một cây có gốc `T=(V,E)` gồm tập nút `V` và quan hệ cha–con `E`, thỏa mãn:
+A rooted tree `T=(V,E)` consists of a node set `V` and parent–child relationships `E` satisfying:
 
-1. Nếu cây không rỗng thì có **đúng một nút gốc** `root`.
-2. Mọi nút khác gốc có **đúng một cha**.
-3. Không có chu trình theo các cạnh cha–con.
-4. Tất cả nút đều có thể đến được từ gốc theo hướng đi xuống.
-5. Với cây có `n` nút, số cạnh cha–con là **`n-1`** nếu `n≥1`.
+1. If non-empty, there is **exactly one root node** `root`.
+2. Every non-root node has **exactly one parent**.
+3. No cycles exist along parent–child edges.
+4. All nodes are reachable downward from the root.
+5. For a tree of `n` nodes, the number of parent–child edges is **`n-1`** when `n≥1`.
 
-Cây rỗng có thể được biểu diễn bằng `root = None`; ở một số ứng dụng, cây không rỗng là tiền điều kiện bắt buộc.
+An empty tree can be represented by `root = None`; in some applications, non-emptiness is a strict precondition.
 
-Ta xét **cây có thứ tự** (*ordered rooted tree*): với mỗi nút, các con được xếp theo thứ tự từ trái sang phải. Ví dụ `B, C, D` khác với `D, C, B` nếu thứ tự có ý nghĩa. Một cây tổng quát *không có thứ tự* chỉ quan tâm tập các con, nhưng hai cách biểu diễn trong bài vẫn cần một thứ tự tuần tự nào đó để duyệt.
+We consider an **ordered rooted tree**: for each node, its children are ordered from left to right. For instance, `B, C, D` differs from `D, C, B` when order matters. An *unordered* general tree cares only about the set of children, though both representations in this lesson still impose some sequential order for traversal.
 
-### Thuật ngữ
+### Terminology
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| **Gốc** (*root*) | Nút duy nhất không có cha. |
-| **Cha** (*parent*) | Nút nằm ngay phía trên một nút theo cạnh cây. |
-| **Con** (*child*) | Nút nằm ngay phía dưới một cha. |
-| **Anh em** (*siblings*) | Các nút có cùng cha. |
-| **Bậc nút** (*degree*) | Số con trực tiếp của nút. |
-| **Lá** (*leaf*) | Nút có bậc bằng 0. |
-| **Nút trong** (*internal node*) | Nút có ít nhất một con. |
-| **Độ sâu** (*depth*) | Số cạnh từ gốc tới nút; gốc có độ sâu 0. |
-| **Chiều cao cây** (*height*) | Số cạnh trên đường dài nhất từ gốc tới một lá; cây một nút có chiều cao 0. |
-| **Cây con tại nút u** | Nút `u` và toàn bộ hậu duệ theo cạnh cha–con. |
+| **Root** | The unique node with no parent. |
+| **Parent** | Node directly above a node along a tree edge. |
+| **Child** | Node directly below a parent. |
+| **Siblings** | Nodes sharing the same parent. |
+| **Node degree** | Number of direct children of the node. |
+| **Leaf** | Node with degree 0. |
+| **Internal node** | Node with at least one child. |
+| **Depth** | Number of edges from root to node; root has depth 0. |
+| **Tree height** | Number of edges on the longest path from root to a leaf; a single-node tree has height 0. |
+| **Subtree rooted at node u** | Node `u` and all descendants along parent–child edges. |
 
-**Không nhầm bậc cây với chiều cao:** một cây có rất nhiều con trực tiếp có thể rộng nhưng thấp; một cây mỗi nút chỉ một con có thể rất hẹp nhưng cao.
+**Do not confuse tree degree with height:** a tree with many direct children can be wide yet shallow; a tree where each node has one child can be very narrow yet tall.
 
-## 2. Một cây ví dụ dùng xuyên suốt
+## 2. A Running Example Tree Used Throughout
 
-Xét cây có gốc `R` và thứ tự con sau:
+Consider the tree rooted at `R` with the following child ordering:
 
-- `R` có ba con theo thứ tự `A, B, C`.
-- `A` có hai con `D, E`.
-- `B` không có con.
-- `C` có một con `F`.
-- `D, E, F` đều là lá.
+- `R` has three children in order `A, B, C`.
+- `A` has two children `D, E`.
+- `B` has no children.
+- `C` has one child `F`.
+- `D, E, F` are all leaves.
 
 ```text
            R
@@ -80,9 +80,9 @@ flowchart TD
     C --> F["F"]
 ```
 
-Cây có `n=7` nút, `n-1=6` cạnh. Các bậc:
+The tree has `n=7` nodes and `n-1=6` edges. Degrees and depths:
 
-| Nút | Các con có thứ tự | Bậc | Độ sâu |
+| Node | Ordered children | Degree | Depth |
 |---|---|---:|---:|
 | R | A, B, C | 3 | 0 |
 | A | D, E | 2 | 1 |
@@ -92,14 +92,14 @@ Cây có `n=7` nút, `n-1=6` cạnh. Các bậc:
 | E | — | 0 | 2 |
 | F | — | 0 | 2 |
 
-Lá là `B, D, E, F`. Chiều cao cây là **2 cạnh**. Ta sẽ dùng chính cây này để kiểm tra hai cách cài đặt có giữ nguyên quan hệ và thứ tự hay không.
+Leaves are `B, D, E, F`. Tree height is **2 edges**. We will use this exact tree to verify that both implementations preserve relationships and ordering.
 
-## 3. Cách thứ nhất: mỗi nút giữ danh sách con
+## 3. First Approach: Each Node Holds a Children List
 
-Trong biểu diễn **children list**, mỗi nút có:
+In the **children list** representation, each node has:
 
-- `value`: dữ liệu của nút.
-- `children`: danh sách tham chiếu tới **tất cả con trực tiếp**, đúng thứ tự.
+- `value`: node data.
+- `children`: a list of references to **all direct children**, in order.
 
 ```text
 R.children = [A, B, C]
@@ -111,7 +111,7 @@ E.children = []
 F.children = []
 ```
 
-Mô hình đối tượng:
+Object model:
 
 ```text
 R
@@ -125,9 +125,9 @@ R
                  +--> C.children = [F]
 ```
 
-Một danh sách `children` của nút không cần có cùng độ dài với nút khác. Với Python, danh sách động `list` phù hợp để cài đặt một tập con có thứ tự. Với các ngôn ngữ khác, có thể dùng vector/mảng động, danh sách liên kết, hoặc một container khác; điều đó ảnh hưởng chi phí cụ thể.
+A node's `children` list need not have the same length as any other node's. In Python, dynamic `list` fits storing an ordered collection of children. Other languages may use vectors/dynamic arrays, linked lists, or another container, which changes specific operation costs.
 
-### Mã Python
+### Python Code
 
 ```python
 from __future__ import annotations
@@ -161,34 +161,34 @@ assert B.children == []
 assert len(C.children) == 1 and C.children[0] is F
 ```
 
-`field(default_factory=list)` tạo **một danh sách riêng cho từng nút**. Nếu dùng sai một danh sách mutable mặc định được chia sẻ giữa các nút, việc thêm con vào một nút có thể làm các nút khác “có thêm con” ngoài ý muốn.
+`field(default_factory=list)` creates a **separate list for each node**. Using a shared mutable default list across nodes by mistake would cause adding a child to one node to give other nodes "extra children" unexpectedly.
 
-`eq=False` tránh việc tự sinh phép so sánh cấu trúc đệ quy trên toàn bộ cây; khi cần xác định **cùng một nút**, ta dùng **định danh đối tượng** (`is`), không chỉ dựa vào `value`. Hai nút hoàn toàn có thể mang cùng nhãn nhưng là hai nút khác nhau.
+`eq=False` avoids auto-generating recursive structural equality across the entire tree; when checking for the **same node**, we use **object identity** (`is`), not just `value`. Two nodes can easily carry identical labels yet be distinct nodes.
 
-### Những thao tác thuận lợi
+### Convenient Operations
 
-- **Lấy con thứ i:** `parent.children[i]` là O(1) khi `children` dùng mảng động và i hợp lệ.
-- **Duyệt tất cả con:** O(d), với `d` là số con trực tiếp.
-- **Thêm cuối:** `children.append(child)` có O(1) **khấu hao** với mảng động tăng dung lượng theo cấp số nhân.
-- **Chèn đầu/giữa:** mảng động phải dịch các tham chiếu phía sau, thường O(d).
-- **Xóa một con theo vị trí:** O(d) trong trường hợp xấu nhất vì các tham chiếu phía sau phải dịch.
-- **Tìm con theo giá trị hoặc theo identity:** thường O(d) nếu chưa biết chỉ số hoặc không có chỉ mục phụ.
+- **Get i-th child:** `parent.children[i]` is O(1) when `children` uses a dynamic array and i is valid.
+- **Iterate all children:** O(d), where `d` is direct child count.
+- **Append at end:** `children.append(child)` is O(1) **amortized** for geometrically growing dynamic arrays.
+- **Insert at front/middle:** dynamic arrays must shift trailing references, usually O(d).
+- **Delete a child by index:** O(d) worst case because trailing references shift.
+- **Search child by value or identity:** typically O(d) without knowing the index or having a secondary index.
 
-Một trường `children` giúp truy cập trực tiếp mọi con của nút, nhưng mỗi nút cần một đối tượng danh sách hoặc metadata tương đương, kể cả khi nút là lá.
+A `children` field gives direct access to all children of a node, yet every node needs a list object or equivalent metadata, even leaves.
 
-## 4. Cách thứ hai: con đầu–anh em kế (FCNS)
+## 4. Second Approach: First-Child / Next-Sibling (FCNS)
 
-Trong biểu diễn **first-child/next-sibling**, mỗi nút chỉ có hai liên kết:
+In the **first-child/next-sibling** representation, each node has only two links:
 
-- `first_child`: con **đầu tiên** trong danh sách các con trực tiếp; `None` nếu không có con.
-- `next_sibling`: **anh em kế tiếp** của nút theo thứ tự con chung cha; `None` nếu là con cuối hoặc là gốc của một cây độc lập.
+- `first_child`: its **first** direct child; `None` if childless.
+- `next_sibling`: the node's **next sibling** in the parent's child order; `None` if it is the last child or the root of an independent tree.
 
-Không có một mảng `children` được giữ trực tiếp trong nút. Muốn duyệt tất cả con của `parent`, ta:
+No `children` array is kept directly inside the node. To iterate over all children of `parent`:
 
-1. Bắt đầu từ `parent.first_child`.
-2. Theo `next_sibling` cho đến `None`.
+1. Start at `parent.first_child`.
+2. Follow `next_sibling` until `None`.
 
-Ví dụ chính:
+Main example:
 
 ```text
 R.first_child = A
@@ -206,14 +206,14 @@ C.first_child = F
 F.next_sibling = None
 ```
 
-Hai loại mũi tên phải được đọc **khác nhau**:
+The two arrow types must be read **differently**:
 
 ```text
                  first_child
 R --------------------------------> A ---> B ---> C ---> None
                                      |     ^     ^
                             next_sibling   |     |
-                           (A -> B -> C là ANH EM)
+                           (A -> B -> C are SIBLINGS)
                                      |
                           A.first_child
                                      v
@@ -222,7 +222,7 @@ R --------------------------------> A ---> B ---> C ---> None
 C.first_child -> F -> None
 ```
 
-Một sơ đồ quan hệ dễ kiểm tra hơn:
+An easier-to-verify relationship diagram:
 
 ```mermaid
 flowchart TD
@@ -234,9 +234,9 @@ flowchart TD
     C -->|"first_child"| F["F"]
 ```
 
-**Lưu ý quan trọng:** `A.next_sibling = B` **không có nghĩa B là con của A**. A và B là hai con cùng cha R. Nếu xem mọi `next_sibling` là một cạnh cha–con, ta sẽ tính sai độ sâu, chiều cao và cây con.
+**Important note:** `A.next_sibling = B` **does not mean B is a child of A**. A and B are two children of the same parent R. Treating every `next_sibling` as a parent–child edge will produce wrong depths, heights, and subtrees.
 
-### Mã Python tối giản
+### Minimal Python Code
 
 ```python
 from dataclasses import dataclass
@@ -273,77 +273,77 @@ assert b.first_child is None
 assert c.first_child is f
 ```
 
-Từ `r.first_child` ta tới A, rồi lần theo `next_sibling` tới B và C. Từ A theo `first_child` ta tới D, rồi `next_sibling` tới E. Hai trục liên kết thay thế cho một mảng chứa các con.
+From `r.first_child` we reach A, then follow `next_sibling` to B and C. From A via `first_child` we reach D, then `next_sibling` to E. Two link axes replace an array of children.
 
-## 5. Vì sao FCNS đôi khi được gọi là biểu diễn nhị phân?
+## 5. Why Is FCNS Sometimes Called a Binary Representation?
 
-Một nút FCNS chỉ có **hai trường tham chiếu**. Có thể đặt chúng vào cấu trúc giống cây nhị phân:
+An FCNS node has only **two reference fields**. They can be placed into a binary-tree-like structure:
 
 ```text
 left  = first_child
 right = next_sibling
 ```
 
-Vì vậy sách thuật toán cũng gọi cách mã hóa này là **left-child/right-sibling representation**. Nó cho phép lưu một cây tổng quát có gốc và thứ tự con bằng hai tham chiếu trên mỗi nút.
+That is why algorithm textbooks also call this encoding the **left-child/right-sibling representation**. It allows storing a general ordered rooted tree with just two references per node.
 
-Tuy nhiên, **đây là một phép mã hóa**, không biến ý nghĩa của cây tổng quát thành cây nhị phân hai con thông thường.
+However, **this is an encoding**, and it does not turn the semantics of the general tree into an ordinary two-child binary tree.
 
-Ví dụ:
+Examples:
 
-- Với FCNS, `A.right = B` (tức `A.next_sibling=B`) có nghĩa **A và B cùng cha R**.
-- Với cây nhị phân thông thường, `A.right=B` có thể mang nghĩa **B là con phải của A**.
-- Chiều cao của cấu trúc nhị phân mã hóa có thể lớn vì chuỗi anh em dài, dù chiều cao cây tổng quát chỉ là 1 hoặc 2.
+- In FCNS, `A.right = B` (i.e., `A.next_sibling=B`) means **A and B share parent R**.
+- In an ordinary binary tree, `A.right=B` means **B is the right child of A**.
+- The height of the encoded binary structure can be large due to long sibling chains, even when the general tree has height 1 or 2.
 
-Nếu gốc có 1.000 con và không có cháu, **cây tổng quát có chiều cao 1**, nhưng đường liên kết nhị phân qua một `first_child` rồi 999 `next_sibling` rất dài. **Không dùng thuật toán tính chiều cao cây nhị phân trực tiếp** rồi gán kết quả cho chiều cao cây tổng quát.
+If the root has 1,000 children and no grandchildren, the **general tree has height 1**, yet the encoded binary chain crosses one `first_child` followed by 999 `next_sibling` links. **Never run a binary tree height algorithm directly** on FCNS and report the result as the general tree's height.
 
-Trong FCNS, `root.next_sibling` phải là `None` nếu biểu diễn đúng một cây đơn lẻ. Nếu có nhiều gốc nối bằng `next_sibling`, ta đang biểu diễn một **rừng cây** (*forest*) hoặc một giao diện khác, không còn là một cây có gốc duy nhất theo quy ước ở đây.
+In FCNS, `root.next_sibling` must be `None` when representing a single tree. If multiple roots are linked via `next_sibling`, you are representing a **forest** or a different interface, no longer a single rooted tree under our convention.
 
-## 6. Bất biến của hai cách biểu diễn
+## 6. Invariants of Both Representations
 
-Hai biểu diễn phải giữ cùng quan hệ cha–con và thứ tự các con.
+Both representations must preserve the same parent–child relationships and child order.
 
-### Với children list
+### For Children List
 
-1. Gốc là một tham chiếu hợp lệ hoặc `None` khi cây rỗng.
-2. Mỗi nút chứa danh sách con có thứ tự; không chứa một nút con hai lần trong cây chuẩn.
-3. Mỗi nút khác gốc xuất hiện **đúng một lần** trong danh sách con của toàn bộ cây.
-4. Không đưa chính nút hoặc tổ tiên của nó làm con, tránh chu trình.
-5. Tất cả nút của cây phải đến được từ gốc.
+1. Root is a valid reference or `None` for an empty tree.
+2. Each node holds an ordered children list; no duplicate child reference in a standard tree.
+3. Every non-root node appears **exactly once** across all children lists in the tree.
+4. Neither the node itself nor any of its ancestors is attached as a child, avoiding cycles.
+5. All tree nodes must be reachable from the root.
 
-### Với FCNS
+### For FCNS
 
-1. `first_child` trỏ tới con đầu tiên hoặc `None`.
-2. Từ `first_child` theo chuỗi `next_sibling` ta gặp **đúng tất cả con trực tiếp** của nút, theo đúng thứ tự.
-3. Một chuỗi anh em không chứa chu trình và không đứt/hợp vào chuỗi khác ngoài quan hệ cây cho phép.
-4. Một nút không được xuất hiện trong hai chuỗi con khác nhau; mọi nút trừ gốc có đúng một cha logic.
-5. `root.next_sibling is None` với một cây đơn lẻ.
-6. Nếu một nút được tách khỏi chuỗi anh em, phải ngắt hoặc cập nhật `next_sibling` của nút đó theo hợp đồng để tránh nối nhầm hai danh sách.
+1. `first_child` points to the first child or `None`.
+2. Starting from `first_child` and following `next_sibling` visits **all and only the direct children** of the node, in order.
+3. A sibling chain contains no cycles and never splits or merges into another chain outside valid tree structure.
+4. No node appears in two different child chains; every non-root node has one logical parent.
+5. `root.next_sibling is None` for a single tree.
+6. If a node is detached from a sibling chain, clear or update its `next_sibling` per contract so two lists are not accidentally spliced together.
 
-**Khác biệt với đồ thị có hướng:** trong cây, một nút không được có hai cha. Nếu hai nút `A` và `B` cùng tham chiếu đến một `X` làm con, cấu trúc đó đã là một **DAG** (nếu không chu trình) chứ không còn là cây chuẩn. Nếu tạo liên kết quay lại tổ tiên, ta có **chu trình**, và nhiều hàm duyệt có thể lặp vô hạn.
+**Difference from directed graphs:** in a tree, a node cannot have two parents. If two nodes `A` and `B` both reference `X` as a child, the structure is already a **DAG** (if acyclic) rather than a standard tree. If a link points back to an ancestor, we have a **cycle**, and many traversals can loop infinitely.
 
-### Kiểm tra bằng số cạnh
+### Edge-Count Check
 
-Với một cây có `n≥1` nút:
+For a tree with `n≥1` nodes:
 
 \[
 \sum_{u\in V}\operatorname{degree}(u)=n-1.
 \]
 
-Trong children list, tổng số **tham chiếu con đang sử dụng** bằng `n-1`. Trong FCNS, mỗi nhóm `d≥1` con được mã hóa bằng **1 liên kết `first_child` + (d-1) liên kết `next_sibling` = d liên kết không rỗng**. Cộng trên mọi cha, tổng số liên kết không rỗng cũng là `n-1`.
+In children list, total **used child references** equals `n-1`. In FCNS, each group of `d≥1` children is encoded by **1 `first_child` link + (d-1) `next_sibling` links = d non-null links**. Summing over all parents, total non-null links is also `n-1`.
 
-Nhưng mỗi nút FCNS vẫn **dự trữ hai trường tham chiếu**, ngay cả khi cả hai bằng `None`. Vì vậy, tổng số liên kết **không rỗng** không phải là tổng số ô con trỏ **được cấp phát**.
+Yet every FCNS node still **reserves two reference fields**, even when both are `None`. Therefore, the count of **non-null** links is not the total number of **allocated** pointer slots.
 
-## 7. Chuyển từ danh sách con sang FCNS
+## 7. Converting from Children List to FCNS
 
-Bài toán: nhận một cây có gốc dùng `children` và tạo cây FCNS độc lập với cùng thứ tự con.
+Problem: take a rooted tree using `children` and build an independent FCNS tree with the same child order.
 
-Với mỗi nút `u`:
+For each node `u`:
 
-1. Tạo nút `v` mới giữ `u.value`.
-2. Chuyển đổi từng nút con của `u` từ **trái sang phải**.
-3. Gán con đầu tiên cho `v.first_child`.
-4. Nối các con còn lại qua `previous.next_sibling`.
-5. Đệ quy cho từng cây con.
+1. Create a new node `v` holding `u.value`.
+2. Convert each child of `u` from **left to right**.
+3. Assign the first converted child to `v.first_child`.
+4. Link remaining children via `previous.next_sibling`.
+5. Recurse on each subtree.
 
 ```python
 from __future__ import annotations
@@ -406,18 +406,18 @@ assert encoded.first_child.first_child.next_sibling.value == "E"
 assert encoded.next_sibling is None
 ```
 
-**Phân tích:** mỗi nút được chuyển một lần, và mỗi liên kết con được xử lý một lần. Với `n` nút, thời gian **Θ(n)**; tạo **Θ(n)** nút FCNS và các trường tham chiếu. Ngăn xếp đệ quy cần **O(h+1)** độ sâu lời gọi, với `h` là chiều cao theo số cạnh của cây gốc. Một cây suy biến có chiều cao Θ(n) có thể vượt giới hạn đệ quy Python; khi đó có thể thay bằng cách duyệt tường minh dùng stack hoặc queue.
+**Analysis:** each node is converted once, and each child link is processed once. With `n` nodes, time is **Θ(n)**; creating **Θ(n)** FCNS nodes and link fields. The recursion stack needs **O(h+1)** call depth, where `h` is the edge height of the original tree. A degenerate tree of height Θ(n) can exceed Python's recursion limit; in that case, use an explicit stack or queue instead.
 
-Ở đây các đối tượng **nút** được tạo mới, nhưng trường `value` được **gán lại cùng tham chiếu**. Nếu `value` là một đối tượng mutable, hai cây có thể chia sẻ giá trị đó dù cấu trúc nút đã tách riêng. Muốn sao chép cả dữ liệu nghiệp vụ phải định nghĩa chiến lược copy riêng.
+Here new **node** objects are allocated, yet the `value` field is **reassigned by reference**. If `value` is a mutable object, both trees can share that object even though the node structures are separate. To copy domain payloads independently, define an explicit copy strategy.
 
-## 8. Chuyển từ FCNS về danh sách con
+## 8. Converting from FCNS Back to Children List
 
-Theo chiều ngược lại, với nút FCNS `v`:
+In the reverse direction, for FCNS node `v`:
 
-1. Tạo nút children-list `u` giữ `v.value`.
-2. Bắt đầu ở `child = v.first_child`.
-3. Với mỗi `child`, chuyển đổi **cây con bắt đầu tại child** rồi append vào `u.children`.
-4. Chuyển sang `child.next_sibling` cho đến `None`.
+1. Create a children-list node `u` holding `v.value`.
+2. Start at `child = v.first_child`.
+3. For each `child`, convert the **subtree rooted at child** and append it to `u.children`.
+4. Advance to `child.next_sibling` until `None`.
 
 ```python
 def to_children(node: FCNode) -> ChildrenNode:
@@ -439,30 +439,30 @@ assert [x.value for x in restored.children[2].children] == ["F"]
 assert restored.children[1].children == []
 ```
 
-Chú ý: `to_children(child)` chuyển đổi **cây con có gốc tại child**, không tự đưa `child.next_sibling` vào làm con của chính child. Vòng `while` bên ngoài mới chịu trách nhiệm duyệt các anh em của child.
+Note: `to_children(child)` converts the **subtree rooted at child**, without adding `child.next_sibling` as a child of `child`. The outer `while` loop handles iterating across `child`'s siblings.
 
-Độ phức tạp cũng là **Θ(n)** thời gian và **Θ(n)** bộ nhớ cho bản sao cấu trúc mới; ngăn xếp đệ quy là **O(h+1)**.
+Complexity is also **Θ(n)** time and **Θ(n)** space for the new structural copy; recursion stack is **O(h+1)**.
 
-### Cách xác nhận hai chiều chuyển đổi không mất thứ tự
+### How to Verify Round-Trip Conversion Preserves Order
 
-Một tiêu chí kiểm tra tốt là:
+A good verification check confirms:
 
-- Số nút giống nhau.
-- Với mỗi nút ứng với nhau, **danh sách giá trị/định danh con trực tiếp theo đúng thứ tự** giống nhau.
-- Duyệt tiền tự và duyệt theo mức cho cùng kết quả.
-- Trường `next_sibling` của gốc FCNS bằng `None`.
+- Node counts match.
+- For corresponding nodes, the **ordered list of direct child values/IDs** matches.
+- Preorder and level-order traversals produce identical results.
+- The FCNS root's `next_sibling` equals `None`.
 
-**Không dùng chỉ giá trị nhãn làm khóa ghép nút** nếu cây có thể có nhiều nút cùng giá trị. Có thể dùng ID riêng hoặc xác nhận cấu trúc đệ quy theo vị trí con.
+**Do not use label values alone as node matching keys** if the tree can contain duplicate labels. Use unique IDs or verify recursive structure position by position.
 
-## 9. Duyệt cây bằng hai cách biểu diễn
+## 9. Traversing Trees in Both Representations
 
-Trong cây tổng quát có thứ tự, ba kiểu duyệt quan trọng:
+In an ordered general tree, three important traversal orders are:
 
-- **Tiền tự (preorder):** xử lý nút hiện tại, sau đó xử lý lần lượt các cây con trái → phải.
-- **Hậu tự (postorder):** xử lý tất cả các cây con trái → phải rồi mới xử lý nút hiện tại.
-- **Theo mức (level-order/BFS):** xử lý nút theo độ sâu tăng dần, ở mỗi mức theo thứ tự trái → phải.
+- **Preorder:** process the current node, then process subtrees left → right.
+- **Postorder:** process all subtrees left → right, then process the current node.
+- **Level-order (BFS):** process nodes by increasing depth, left → right at each level.
 
-Với cây ví dụ:
+For the sample tree:
 
 ```text
        R
@@ -472,13 +472,13 @@ Với cây ví dụ:
   D   E     F
 ```
 
-| Kiểu duyệt | Thứ tự kết quả |
+| Traversal | Output order |
 |---|---|
 | **Preorder** | `R, A, D, E, B, C, F` |
 | **Postorder** | `D, E, A, B, F, C, R` |
 | **Level-order** | `R, A, B, C, D, E, F` |
 
-### Duyệt bằng children list
+### Traversing with Children List
 
 ```python
 from collections import deque
@@ -494,7 +494,7 @@ def preorder_children(root: ChildrenNode | None) -> list[str]:
     while stack:
         node = stack.pop()
         result.append(node.value)
-        # Stack LIFO: đẩy từ phải sang trái để xử lý con trái trước.
+        # LIFO stack: push right-to-left so left child is processed first.
         stack.extend(reversed(node.children))
 
     return result
@@ -534,11 +534,11 @@ assert postorder_children(tree) == ["D", "E", "A", "B", "F", "C", "R"]
 assert levelorder_children(tree) == ["R", "A", "B", "C", "D", "E", "F"]
 ```
 
-`preorder_children` dùng stack để mô phỏng DFS; `levelorder_children` dùng queue để mô phỏng BFS. Đây là liên hệ trực tiếp giữa chương **Cây cơ bản** với cấu trúc **Ngăn xếp**, **Hàng đợi** đã học.
+`preorder_children` uses a stack to simulate DFS; `levelorder_children` uses a queue to run BFS. This connects the **Basic Trees** chapter directly to **Stacks** and **Queues** covered earlier.
 
-### Duyệt bằng FCNS
+### Traversing with FCNS
 
-Với FCNS, vòng `while child is not None` thay cho `for child in node.children`. Lệnh thay `child = child.next_sibling` chuyển sang **con kế tiếp của cùng một cha**.
+In FCNS, a `while child is not None` loop replaces `for child in node.children`. Advancing `child = child.next_sibling` moves to the **next child of the same parent**.
 
 ```python
 def preorder_fc(root: FCNode | None) -> list[str]:
@@ -600,70 +600,70 @@ assert postorder_fc(encoded) == postorder_children(tree)
 assert levelorder_fc(encoded) == levelorder_children(tree)
 ```
 
-**Không tự gọi `visit(node.next_sibling)` như thể đó là một cây con độc lập** nếu đã có vòng lặp xử lý chuỗi anh em ở cấp cha: làm như vậy dễ đếm lặp, nhầm độ sâu hoặc xử lý trùng.
+**Do not call `visit(node.next_sibling)` as if it were an independent subtree** if the parent level already loops over the sibling chain: doing so easily double-counts nodes, miscalculates depth, or processes items twice.
 
-### Chi phí duyệt
+### Traversal Cost
 
-Mỗi nút được thăm đúng một lần và các liên kết con/anh em hợp lệ được đi qua một số lần hằng, nên **cả hai biểu diễn** đều cho:
+Each node is visited once and valid child/sibling links are traversed a constant number of times, so **both representations** yield:
 
 \[
 T_{\text{traversal}}(n)=\Theta(n).
 \]
 
-Nếu hàm trả danh sách `n` nhãn, **bộ nhớ kết quả Θ(n)**. Riêng bộ nhớ phụ trợ:
+If returning a list of `n` labels, **output space is Θ(n)**. For auxiliary memory:
 
-- Duyệt DFS đệ quy có độ sâu gọi **O(h+1)**, với `h` là chiều cao cây theo số cạnh; cây sâu có thể gây tràn stack.
-- Duyệt DFS lặp bằng stack có thể giữ nhiều anh em chờ xử lý; cận tổng quát **O(n)**, dù thường ít hơn tùy hình dạng cây.
-- Duyệt BFS dùng queue có thể chứa các nút của một vùng mức rộng; cận **O(w)** theo kích thước hàng đợi cực đại và **O(n)** trong trường hợp xấu nhất.
+- Recursive DFS has call depth **O(h+1)**, where `h` is tree height in edges; deep trees can overflow the stack.
+- Iterative stack-based DFS can hold many pending siblings; general upper bound **O(n)**, though often less depending on shape.
+- Queue-based BFS can hold nodes across a wide level; bounded by **O(w)** for maximum queue size and **O(n)** worst case.
 
-Với các hàm `preorder_fc`/`postorder_fc` đệ quy trong ví dụ, số lời gọi lồng nhau theo **đường tổ tiên** chứ không theo độ dài toàn chuỗi anh em, vì liên kết anh em được xử lý bằng `while`. Điều này giúp tránh việc vô ý biến độ rộng của cây thành độ sâu đệ quy.
+In the recursive `preorder_fc`/`postorder_fc` functions above, nested calls follow the **ancestor path** rather than sibling-chain length, because sibling links are iterated with `while`. This avoids accidentally turning tree width into recursion depth.
 
-## 10. Thao tác với danh sách con và FCNS
+## 10. Operations with Children Lists vs. FCNS
 
-Hai biểu diễn có cùng **ý nghĩa** nhưng không cùng **chi phí cập nhật**. Đặt `d` là số con trực tiếp của một nút cha, `i` là chỉ số con cần truy cập (bắt đầu từ 0).
+Both representations express the same **semantics** yet have different **update costs**. Let `d` be the direct child count of a parent node, and `i` be the child index to access (0-based).
 
-| Thao tác | Children list dùng mảng động | FCNS chỉ có first_child/next_sibling |
-|---|---:|---:|
-| Kiểm tra có con không | **O(1)** với `len(children)` | **O(1)** với `first_child is not None` |
-| Lấy con đầu tiên | **O(1)** nếu không rỗng | **O(1)** |
-| Lấy con thứ `i` | **O(1)** | **O(i+1)**, vì phải theo chuỗi anh em |
-| Duyệt `d` con | **Θ(d)** | **Θ(d)** |
-| Thêm con mới vào **đầu** | **O(d)** do dịch mảng | **O(1)** khi nút mới chưa liên kết |
-| Thêm con mới vào **cuối** | **O(1) khấu hao** | **O(d)** nếu chỉ giữ first_child |
-| Chèn **ngay sau** con đã biết | **O(d)** nếu dùng mảng phải tìm/dịch phần đuôi | **O(1)** nếu có tham chiếu con đó và nút mới hợp lệ |
-| Xóa con khi biết **chỉ số** | **O(d)** do dịch mảng | **O(d)** tìm nút trước (nếu không có handle tương ứng) |
-| Xóa khi có con và **anh em trước** | **O(d)** nếu lưu con trong mảng và phải dịch | **O(1)** để nối bỏ nút |
-| Tìm con theo giá trị | **O(d)** | **O(d)** |
-| Tìm nút bất kỳ theo giá trị từ gốc | **O(n)** | **O(n)** |
-| Duyệt toàn cây | **Θ(n)** | **Θ(n)** |
+| Operation | Dynamic-array children list | FCNS with only first_child/next_sibling |
+|---|---|---|
+| Check whether node has children | **O(1)** via `len(children)` | **O(1)** via `first_child is not None` |
+| Get first child | **O(1)** if non-empty | **O(1)** |
+| Get i-th child | **O(1)** | **O(i+1)**, must walk sibling chain |
+| Iterate all `d` children | **Θ(d)** | **Θ(d)** |
+| Prepend new child at **front** | **O(d)** due to array shifting | **O(1)** when new node is unlinked |
+| Append new child at **end** | **O(1) amortized** | **O(d)** if keeping only first_child |
+| Insert **right after** a known child | **O(d)** if array must locate/shift tail | **O(1)** given handle to that child and valid new node |
+| Delete child given **index** | **O(d)** due to shifting | **O(d)** to find predecessor (without prior handle) |
+| Delete given child and **previous sibling** | **O(d)** if array must shift | **O(1)** to bypass node |
+| Search child by value | **O(d)** | **O(d)** |
+| Find arbitrary node by value from root | **O(n)** | **O(n)** |
+| Traverse entire tree | **Θ(n)** | **Θ(n)** |
 
-**Các cận trên giả định** phép gán/tham chiếu chi phí hằng số, không chạy xác thực toàn bộ membership và không sao chép sâu cây con. Nếu cần phát hiện việc một nút đã được gắn vào nơi khác hay kiểm tra chu trình trước khi chèn, phần xác minh có thể thêm chi phí.
+**These bounds assume** constant-time reference assignments, no full membership validation, and no deep subtree copying. If detecting whether a node is already attached elsewhere or checking for cycles before insertion is needed, verification adds its own cost.
 
-### Khi FCNS cần thêm con cuối liên tục
+### When FCNS Needs Frequent End Appends
 
-Nếu nút chỉ lưu `first_child`, muốn append con mới ở cuối ta phải đi theo `next_sibling` tới nút cuối trong nhóm, mất O(d). Có thể lưu thêm `last_child` trên mỗi cha để thêm cuối O(1) **khi bất biến được duy trì đúng**, nhưng cách đó tăng số trường và khiến thao tác xóa/chuyển nhóm con phải cập nhật `last_child`.
+If nodes store only `first_child`, appending a new child at the end requires walking `next_sibling` to the last child in the group, taking O(d). You can also store `last_child` on each parent for O(1) end appends **when invariants are properly maintained**, though this adds a field and requires deletions/moves to update `last_child`.
 
-Cũng có thể giữ danh sách anh em có hai chiều hoặc một con trỏ đuôi quản lý bên ngoài. Mỗi tối ưu đều là **thay đổi cách biểu diễn và trách nhiệm cập nhật**, không phải tính chất sẵn có của FCNS hai trường.
+Alternatively, use doubly linked siblings or an externally managed tail pointer. Every optimization **changes the representation and update responsibilities**, rather than being an inherent property of plain two-field FCNS.
 
-### Khi children list muốn chèn ở đầu liên tục
+### When Children List Needs Frequent Front Insertions
 
-Với `list`/vector, chèn đầu phải dịch nhiều phần tử. Nếu ứng dụng chủ yếu thêm đầu và xóa đầu, một **danh sách liên kết các con** hoặc **deque** có thể phù hợp hơn mảng động; đổi lại việc lấy con thứ `i` không còn O(1). Đó là lý do phải phân tích **workload**, không chỉ cấu trúc cây ở mức trừu tượng.
+With `list`/vector, front insertion shifts many elements. If an application mainly prepends and pops from the front, a **linked list of children** or **deque** can fit better than a dynamic array, trading away O(1) i-th child indexing. That is why you must analyze the **workload**, not just the abstract tree structure.
 
-## 11. Minh họa chèn và tháo nút con trong FCNS
+## 11. Illustrating Child Insertion and Detachment in FCNS
 
-Giả sử `parent.first_child` trỏ tới A, rồi A → B → C là chuỗi anh em. Nếu muốn chèn X **vào đầu**, ta đặt:
+Suppose `parent.first_child` points to A, and A → B → C is the sibling chain. To insert X **at the front**:
 
 ```text
-Trước:  parent.first_child -> A -> B -> C -> None
-         X (chưa liên kết)
+Before:  parent.first_child -> A -> B -> C -> None
+         X (unlinked)
 
-Bước 1: X.next_sibling = parent.first_child
-Bước 2: parent.first_child = X
+Step 1: X.next_sibling = parent.first_child
+Step 2: parent.first_child = X
 
-Sau:    parent.first_child -> X -> A -> B -> C -> None
+After:   parent.first_child -> X -> A -> B -> C -> None
 ```
 
-Ví dụ bằng Python, đặt điều kiện rõ ràng rằng X là **nút mới**, chưa thuộc bất kỳ cây nào:
+Python example, explicitly requiring X to be a **new node** not yet in any tree:
 
 ```python
 def prepend_new_leaf(parent: FCNode, value: str) -> FCNode:
@@ -679,22 +679,22 @@ assert x.next_sibling is not None
 assert x.next_sibling.value == "A"
 ```
 
-Nếu đã biết `after` là một con hợp lệ của `parent`, chèn X **ngay sau after**:
+Given `after` is a valid child of `parent`, inserting X **right after after**:
 
 ```python
 def insert_new_leaf_after(after: FCNode, value: str) -> FCNode:
-    # Tiền điều kiện: after thuộc chuỗi con dự định sửa.
+    # Precondition: after belongs to the target child chain.
     new_leaf = FCNode(value)
     new_leaf.next_sibling = after.next_sibling
     after.next_sibling = new_leaf
     return new_leaf
 ```
 
-Thứ tự gán rất quan trọng: `new_leaf.next_sibling` phải giữ phần đuôi cũ **trước** khi thay `after.next_sibling`, nếu không đường đi tới phần đuôi có thể bị mất.
+Assignment order is critical: `new_leaf.next_sibling` must capture the old tail **before** overwriting `after.next_sibling`, otherwise the path to the tail would be lost.
 
-### Tháo một cây con khỏi chuỗi anh em
+### Detaching a Subtree from a Sibling Chain
 
-Nếu có `parent`, `target` và `previous` là anh em đứng ngay trước target (hoặc `None` khi target là con đầu):
+Given `parent`, `target`, and `previous` as the sibling immediately before `target` (or `None` if `target` is the first child):
 
 ```python
 def unlink_child(
@@ -702,9 +702,9 @@ def unlink_child(
     target: FCNode,
     previous: FCNode | None,
 ) -> FCNode:
-    # Tiền điều kiện:
-    # - target là con trực tiếp của parent;
-    # - previous là anh em ngay trước target, hoặc None nếu target là con đầu.
+    # Preconditions:
+    # - target is a direct child of parent;
+    # - previous is the sibling right before target, or None if target is first child.
     if previous is None:
         assert parent.first_child is target
         parent.first_child = target.next_sibling
@@ -716,168 +716,168 @@ def unlink_child(
     return target
 ```
 
-Phép **nối bỏ** ở đây tốn O(1) **khi đã có đúng `previous`**. Nếu chỉ biết `parent` và `target` nhưng không biết anh em trước, thường phải duyệt từ `parent.first_child` để tìm, mất O(d).
+This **bypass** takes O(1) **when `previous` is already known**. If only `parent` and `target` are known without the preceding sibling, you usually walk from `parent.first_child` to find it, costing O(d).
 
-Một chi tiết dễ nhầm: tháo `target` khỏi chuỗi anh em **không có nghĩa xóa các con của target**. `target.first_child` vẫn giữ nguyên, vì thế hàm đang tháo **cả cây con tại target** để có thể nối sang nơi khác hoặc xử lý tiếp.
+An easily missed detail: unlinking `target` from the sibling chain **does not delete `target`'s children**. `target.first_child` remains intact, so the function detaches **the entire subtree rooted at `target`** so it can be reattached elsewhere or processed further.
 
-Trong một hệ thống hoàn chỉnh, phải làm rõ **quyền sở hữu nút**, việc giải phóng bộ nhớ, tham chiếu từ bên ngoài, và liệu target có đang ở cây khác không. Đoạn mã học tập giả định mọi tiền điều kiện đã được bảo đảm.
+In a complete system, specify **node ownership**, memory reclamation, external references, and whether `target` might currently live in another tree. The educational snippets assume all preconditions hold.
 
-## 12. Chuyển cây con và nguy cơ tạo chu trình
+## 12. Moving Subtrees and Cycle Risks
 
-Một cây có thể cho phép người dùng kéo một nhánh sang cha mới, ví dụ trong cây thư mục hoặc cây giao diện.
+A tree may allow users to drag a branch under a new parent, such as in a folder tree or UI hierarchy.
 
-Giả sử chuyển cây con có gốc A từ R sang làm con của C. Dù dùng children list hay FCNS, thao tác cần:
+Suppose we move the subtree rooted at A from R to become a child of C. Whether using children lists or FCNS, the operation must:
 
-1. Xác nhận A không phải gốc nếu API không cho đổi gốc theo cách này.
-2. Xác nhận **C không nằm bên trong cây con A**; nếu không, nối A dưới C sẽ tạo chu trình.
-3. Tháo A khỏi danh sách các con của R.
-4. Gắn A vào đúng vị trí trong danh sách con của C.
-5. Cập nhật các trường `parent`, `size`, `last_child` hoặc chỉ mục phụ nếu triển khai có lưu.
+1. Confirm A is not the root if the API disallows changing the root this way.
+2. Confirm **C does not lie inside subtree A**; otherwise attaching A under C creates a cycle.
+3. Detach A from R's children list.
+4. Attach A at the proper position in C's children.
+5. Update `parent`, `size`, `last_child`, or auxiliary indices if maintained.
 
-**Không thể gọi thao tác chuyển cây con O(1) một cách vô điều kiện.** Bước nối liên kết có thể O(1) nếu đã biết các handle thích hợp, nhưng kiểm tra tổ tiên/hậu duệ hoặc tìm vị trí tháo có thể O(h) hay O(n), tùy metadata sẵn có và độ phức tạp yêu cầu. Nếu di chuyển cả một nhánh lớn và phải cập nhật trường `depth` cho từng hậu duệ, tổng chi phí còn có thể tỷ lệ với **kích thước cây con**.
+**You cannot unconditionally call subtree moving O(1).** Re-linking can be O(1) if the right handles are known, yet checking ancestor/descendant relationships or finding the removal spot can take O(h) or O(n), depending on available metadata and requirements. Moving a large branch while updating a stored `depth` field on every descendant can also scale with **subtree size**.
 
-### Ví dụ lỗi tạo chu trình
+### Example of a Cycle-Creation Error
 
 ```text
-Trước:
+Before:
 R -> A -> D
 
-Sai:
-Đưa A làm con của D
+Invalid:
+Attach A as a child of D
 
-Kết quả sẽ tạo quan hệ:
+Resulting links:
 A -> D -> A -> D -> ...
 ```
 
-Hàm duyệt đệ quy khi đó có thể lặp vô hạn hoặc tràn stack. Khi cấu trúc có thể bị sửa bởi nhiều thành phần, nên đóng gói thao tác attach/detach và xác thực membership thay vì công khai cho mọi mã sửa `children`/`first_child`/`next_sibling` tùy ý.
+Recursive traversals can then loop forever or overflow the stack. When multiple components can mutate the structure, encapsulate attach/detach operations and validate membership instead of exposing `children`/`first_child`/`next_sibling` to arbitrary direct writes.
 
-## 13. So sánh bộ nhớ và tính cục bộ dữ liệu
+## 13. Memory and Data Locality Comparison
 
-Một cây `n` nút có `n-1` quan hệ cha–con, nhưng biểu diễn các quan hệ đó có chi phí metadata khác nhau.
+An `n`-node tree has `n-1` parent–child relationships, yet representations incur different metadata costs.
 
-### Children list
+### Children List
 
-Mỗi nút có **một tham chiếu tới danh sách con**; mỗi nút giữ một container mảng động và **d** tham chiếu đang sử dụng nếu có `d` con. Tổng số tham chiếu con **đang sử dụng** trên toàn cây là `n-1`.
+Each node holds **one reference to a children list**; each node holds a dynamic array container and **d** active references if it has `d` children. Total **active** child references across the tree is `n-1`.
 
-Tuy nhiên, còn có:
+However, there is also:
 
-- Metadata của các đối tượng `list` (kể cả danh sách rỗng).
-- Các ô **capacity dự phòng** của mảng động.
-- Đối tượng nút và dữ liệu nghiệp vụ.
-- Có thể thêm trường `parent`, `size` hay chỉ mục phụ nếu cần.
+- Metadata of `list` objects (even for empty lists).
+- Spare **capacity slots** of dynamic arrays.
+- Node objects and domain payloads.
+- Optional `parent`, `size`, or secondary indices if needed.
 
-Vì thế, không được chỉ nhìn `n-1` để khẳng định chi phí bộ nhớ thực tế luôn nhỏ.
+Therefore, never look solely at `n-1` and assume actual memory overhead is always tiny.
 
 ### FCNS
 
-Mỗi nút có hai trường tham chiếu `first_child` và `next_sibling`; tổng cộng **2n ô tham chiếu được dự trữ ở cấp mô hình**, không kể metadata đối tượng. Số liên kết **khác None** trong cây hợp lệ vẫn là `n-1`, nhưng ô trỏ rỗng vẫn tồn tại trong nút.
+Each node has two reference fields, `first_child` and `next_sibling`; **2n reference slots are reserved at the model level**, excluding object metadata. The count of **non-None** links in a valid tree is still `n-1`, yet null pointer slots still occupy space in each node.
 
-Không cần một đối tượng list riêng cho mỗi nút. Điều này có thể có lợi khi cây có **rất nhiều lá** và nút nhỏ, nhưng phụ thuộc ngôn ngữ, bộ cấp phát, cách đóng gói và bố trí thực tế.
+No separate list object per node is needed. This can be advantageous when the tree has **very many leaves** and compact nodes, though actual savings depend on language, allocator, packing, and memory layout.
 
-### Bảng tổng hợp
+### Summary Table
 
-| Khía cạnh | Children list | FCNS |
+| Aspect | Children list | FCNS |
 |---|---|---|
-| Số trường liên kết riêng trong nút | 1 tham chiếu container con, container giữ các tham chiếu con | 2 tham chiếu trực tiếp (`first_child`, `next_sibling`) |
-| Tổng liên kết con đang dùng | `n-1` | `n-1` liên kết khác rỗng |
-| Metadata container con | Thường có cho mỗi nút | Không cần list riêng cho từng nút |
-| Bộ nhớ tiệm cận để lưu cây | **Θ(n)**, nếu dùng danh sách động hợp lý | **Θ(n)** |
-| Truy cập con theo chỉ số | Tốt với mảng động | Phải theo chuỗi anh em |
-| Duyệt một nhóm con | Thường liên tiếp trong mảng tham chiếu | Lần theo `next_sibling` có thể phân tán trong bộ nhớ |
+| Per-node link fields | 1 ref to child container, container holds child refs | 2 direct refs (`first_child`, `next_sibling`) |
+| Active child links total | `n-1` | `n-1` non-null links |
+| Child container metadata | Usually per node | No separate list per node |
+| Asymptotic tree memory | **Θ(n)**, with reasonable dynamic list growth | **Θ(n)** |
+| Indexed child access | Good with dynamic array | Must walk sibling chain |
+| Iterating one parent's children | Usually contiguous in reference array | Chasing `next_sibling` may scatter in memory |
 
-Nếu child list dùng mảng tham chiếu liên tiếp, việc quét các con có thể khai thác **tính cục bộ của CPU cache** tốt hơn chuỗi con trỏ anh em rải rác; nhưng bản thân các **đối tượng nút con** vẫn có thể nằm ở nhiều nơi. Không nên kết luận biểu diễn nào nhanh hơn trong mọi workload chỉ từ bảng Big-O.
+If child lists store references contiguously, scanning children can enjoy better **CPU cache locality** than scattered sibling pointers; yet the **child objects themselves** can still reside anywhere in memory. Never declare one representation faster for all workloads from Big-O tables alone.
 
-## 14. Khi nào chọn cách nào?
+## 14. When to Choose Which?
 
-| Nhu cầu | Ưu tiên cân nhắc | Giải thích |
+| Requirement | Prefer considering | Explanation |
 |---|---|---|
-| Cần thường xuyên lấy `child[i]` | **Children list** | Truy cập theo chỉ số O(1) với mảng động. |
-| Cần duyệt cây theo DFS/BFS | **Cả hai** | Đều Θ(n), khác cách lấy từng con. |
-| Nút có số con thay đổi linh hoạt và API đơn giản | **Children list** | Tự nhiên với `for child in node.children`. |
-| Cần chèn con vào đầu rất nhiều | **FCNS** | Nối đầu O(1) nếu nút hợp lệ. |
-| Có sẵn handle tới anh em trước để chèn/tháo | **FCNS** | Bước nối liên kết O(1). |
-| Cần append con cuối liên tục | **Children list**, hoặc FCNS có thêm last_child | FCNS chỉ có first_child phải tìm cuối O(d). |
-| Nhiều nút lá nhỏ, muốn tránh container riêng từng nút | **FCNS** có thể lợi | Chỉ giữ hai liên kết trong mỗi nút. |
-| Cần giữ thứ tự con và chỉnh sửa ở nhiều vị trí | Tùy workload | Có thể dùng deque, linked list hoặc thứ tự có chỉ mục bổ sung. |
-| Cần tìm nút theo ID từ gốc thường xuyên | Thêm **bảng băm chỉ mục ID→nút** | Không biểu diễn nào tự cho lookup O(1) theo ID. |
-| Cần tìm nút thấp nhất theo ưu tiên | Cấu trúc heap phụ nếu cần | Cây cha–con tự nó không bảo đảm thứ tự ưu tiên. |
+| Frequent `child[i]` access | **Children list** | O(1) indexed access with dynamic arrays. |
+| Full-tree DFS/BFS traversal | **Both** | Both Θ(n), differing in how each child is fetched. |
+| Varying child counts and simple API | **Children list** | Natural `for child in node.children`. |
+| Heavy front insertions | **FCNS** | O(1) head prepend if node is valid. |
+| Holding handle to prior sibling for insert/unlink | **FCNS** | O(1) pointer splice. |
+| Frequent end appends | **Children list**, or FCNS with `last_child` | Plain FCNS with only `first_child` takes O(d) to find tail. |
+| Many small leaves, avoiding per-node containers | **FCNS** may help | Holds only two links per node. |
+| Preserving order with edits at many positions | Workload-dependent | Consider deque, linked list, or indexed sequence. |
+| Frequent root-to-node lookup by ID | Add **ID→node hash map index** | Neither tree representation gives O(1) ID lookup on its own. |
+| Frequent lookup of lowest priority node | Auxiliary heap if needed | A parent–child tree does not maintain priority order by itself. |
 
-Ví dụ cây thư mục trong giao diện: danh sách con thuận tiện để render các mục theo thứ tự và truy cập theo index. Ví dụ cây phân tích cú pháp có số con tùy ý: cả hai đều thể hiện được, nhưng cấu trúc AST thường ưu tiên API dễ duyệt. Trong một hệ thống lưu nhiều nút nhỏ và thao tác nối cây con liên tục, FCNS có thể được cân nhắc để giảm overhead của container con, nếu đội ngũ kiểm soát được các bất biến con trỏ.
+Example UI directory tree: children lists are convenient for rendering items in order and accessing by index. Example arbitrary-arity parse tree: both work, though ASTs usually favor clean traversal APIs. In a system holding many small nodes with constant subtree splicing, FCNS can be considered to avoid child-container overhead, provided the team enforces pointer invariants.
 
-**Bài học chung:** đừng chọn biểu diễn chỉ vì nó dùng ít loại trường hơn. Hãy so chi phí thao tác **thường gặp nhất**, metadata, độ phức tạp kiểm tra tính đúng và độ an toàn của API.
+**General lesson:** do not pick a representation just because it has fewer field types. Compare costs of the **most frequent operations**, metadata, validation complexity, and API safety.
 
-## 15. Các lỗi thường gặp
+## 15. Common Mistakes
 
-1. **Coi `next_sibling` là con phải về mặt cây tổng quát.** Nó nối hai nút cùng cha, không tăng độ sâu.
-2. **Chỉ theo `first_child` mà không theo `next_sibling`.** Sẽ bỏ sót các con từ thứ hai trở đi.
-3. **Duyệt `next_sibling` đệ quy đồng thời vòng lặp ở cha.** Có thể đếm hoặc xử lý một anh em nhiều lần.
-4. **Quên kết thúc chuỗi anh em bằng `None`.** Dễ nối nhầm hai nhóm con hoặc tạo chu trình.
-5. **Cho rằng mỗi nút FCNS có tối đa hai con.** Có thể có bất kỳ số con; chúng được xâu thành chuỗi.
-6. **Dùng phép tính chiều cao cây nhị phân trực tiếp cho FCNS.** Chuỗi anh em làm chiều cao mã hóa khác chiều cao cây tổng quát.
-7. **Đảo thứ tự con khi chuyển biểu diễn.** Preorder và các thao tác nhạy thứ tự sẽ đổi kết quả.
-8. **Tái sử dụng cùng một nút dưới hai cha.** Đây không còn là cây có gốc chuẩn.
-9. **Gắn một tổ tiên dưới hậu duệ.** Tạo chu trình và khiến hàm duyệt không kết thúc.
-10. **Bỏ qua tình huống root rỗng hoặc lá.** Hàm thao tác phải xử lý `None` và danh sách con rỗng.
-11. **Dùng giá trị nút làm identity.** Hai nút có nhãn giống nhau vẫn là hai nút khác nhau.
-12. **Cho rằng FCNS append cuối O(1) khi không có tail.** Phải tìm anh em cuối trong O(d).
-13. **Cho rằng xóa nút đã biết luôn O(1).** Nếu không có anh em trước, phải tìm liên kết trỏ đến nó.
-14. **Sao chép cấu trúc nhưng tưởng dữ liệu mutable đã deep-copy.** Trường `value` có thể vẫn dùng chung tham chiếu.
-15. **Không cập nhật trường phụ.** Nếu có `parent`, `last_child`, `size`, chúng phải được duy trì nhất quán sau attach/detach.
-16. **Duyệt đệ quy cây quá sâu.** Python có giới hạn độ sâu đệ quy; cân nhắc DFS bằng stack tường minh.
-17. **Nhầm số liên kết khác None với số ô con trỏ cấp phát.** Trong FCNS vẫn có hai trường trên mỗi nút.
-18. **Không tách rừng và cây đơn.** Nhiều gốc nối bằng `next_sibling` là một mô hình rừng, không phải cây một gốc theo quy ước bài.
+1. **Treating `next_sibling` as a right child in the general tree sense.** It links two nodes with the same parent, without increasing depth.
+2. **Following only `first_child` without following `next_sibling`.** Misses all children from the second onward.
+3. **Recursing on `next_sibling` while the parent already loops over siblings.** Can count or process a sibling multiple times.
+4. **Forgetting to terminate sibling chains with `None`.** Easily splices two child groups or creates a cycle.
+5. **Assuming every FCNS node has at most two children.** It can have any number of children; they are chained as siblings.
+6. **Applying binary-tree height directly to FCNS.** Sibling chains make encoded binary height differ from general tree height.
+7. **Reversing child order during conversion.** Preorder and order-sensitive operations change output.
+8. **Reusing the same node under two parents.** No longer a standard rooted tree.
+9. **Attaching an ancestor under a descendant.** Creates a cycle and causes traversals to hang.
+10. **Ignoring empty root or leaf cases.** Operations must handle `None` and empty child lists.
+11. **Using node value as identity.** Two nodes with the same label are still two distinct nodes.
+12. **Assuming plain FCNS end append is O(1) without a tail pointer.** Must walk to the last sibling in O(d).
+13. **Assuming deleting a known node is always O(1).** Without the previous sibling, you must find the link pointing to it.
+14. **Copying structure while assuming mutable payloads were deep-copied.** `value` fields may still share references.
+15. **Forgetting to update auxiliary fields.** If storing `parent`, `last_child`, or `size`, keep them synced after attach/detach.
+16. **Recursively traversing overly deep trees.** Python has a recursion depth limit; consider explicit-stack DFS.
+17. **Confusing non-None links with allocated pointer slots.** FCNS still reserves two fields on every node.
+18. **Failing to separate forests from single trees.** Multiple roots linked via `next_sibling` form a forest model, not a single rooted tree under this lesson's convention.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-**Câu 1.** Cây `R` có ba con `A,B,C`, A có hai con `D,E`, C có con `F`. Hãy viết `children` của từng nút và tất cả liên kết FCNS khác `None`.
+**Question 1.** Tree `R` has three children `A,B,C`; A has two children `D,E`; C has child `F`. Write `children` for each node and all non-`None` FCNS links.
 
-**Câu 2.** Với cây câu 1, tính số nút, số cạnh, số lá, bậc của R và chiều cao tính theo số cạnh.
+**Question 2.** For the tree in Question 1, compute node count, edge count, leaf count, degree of R, and height in edges.
 
-**Câu 3.** Trong FCNS, `R.first_child = A`, `A.next_sibling = B`, `B.next_sibling = C`. Tại sao không được nói B là “con phải của A” về mặt cây tổng quát?
+**Question 3.** In FCNS, `R.first_child = A`, `A.next_sibling = B`, `B.next_sibling = C`. Why must you not call B the "right child of A" in the general tree sense?
 
-**Câu 4.** Hãy nêu thứ tự preorder, postorder và level-order của cây ở câu 1.
+**Question 4.** State the preorder, postorder, and level-order sequences of the tree in Question 1.
 
-**Câu 5.** Với một cha có `d=500` con, so sánh chi phí lấy con thứ `i=400` bằng mảng động `children` và bằng FCNS chỉ có `first_child/next_sibling`.
+**Question 5.** For a parent with `d=500` children, compare the cost of fetching the `i=400`-th child using a dynamic-array `children` list vs. plain `first_child/next_sibling` FCNS.
 
-**Câu 6.** Giả sử A → B → C là chuỗi anh em và muốn thêm X ngay sau A. Hai phép gán liên kết cần thực hiện theo thứ tự nào?
+**Question 6.** Suppose A → B → C is a sibling chain and we want to insert X right after A. In what order must the two link assignments happen?
 
-**Câu 7.** Muốn tháo B khỏi chuỗi A → B → C bằng FCNS, bạn cần biết những nút nào để nối bỏ trong O(1)? Nếu chỉ biết B và cha R thì sao?
+**Question 7.** To unlink B from sibling chain A → B → C in FCNS, which nodes must you know to bypass in O(1)? What if you know only B and parent R?
 
-**Câu 8.** Tại sao tổng số liên kết FCNS khác `None` là `n-1` trong một cây n nút, dù mỗi nút dành hai trường tham chiếu?
+**Question 8.** Why is the total number of non-`None` FCNS links `n-1` in an n-node tree, even though every node reserves two reference fields?
 
-**Câu 9.** Một cây có gốc R và 1.000 nút con trực tiếp nhưng không có cháu. Chiều cao cây tổng quát là bao nhiêu? Vì sao một thuật toán tính chiều cao cây nhị phân thông thường chạy trên encoding FCNS có thể trả kết quả lớn hơn?
+**Question 9.** A tree has root R and 1,000 direct child leaves with no grandchildren. What is the general tree's height? Why can a standard binary-tree height algorithm run on the FCNS encoding return a much larger number?
 
-**Câu 10.** Khi chuyển cây từ children list sang FCNS, thuật toán tạo nút mới nhưng giữ `value` là cùng một đối tượng mutable. Việc sửa thuộc tính của `value` ở cây chuyển đổi có thể tác động đến cây gốc không? Vì sao?
+**Question 10.** When converting from children list to FCNS, the algorithm creates new nodes while keeping `value` pointing to the same mutable object. Can modifying a property of `value` in the converted tree affect the original tree? Why?
 
-**Câu 11.** Muốn chuyển một cây con A dưới một hậu duệ D của chính A, sẽ vi phạm bất biến nào? Chỉ nối liên kết O(1) có đủ để bảo đảm đúng không?
+**Question 11.** Attempting to move subtree A under a descendant D of A violates which invariant? Is O(1) pointer relinking sufficient to guarantee correctness?
 
-**Câu 12.** Trong một công cụ quản lý cây thư mục, người dùng thường lấy mục con thứ `i`, thường xuyên duyệt hết các con và ít thay đổi cấu trúc. Nên ưu tiên biểu diễn nào? Trình bày trade-off.
+**Question 12.** In a directory tree tool, users frequently fetch the `i`-th item in a section, regularly iterate over all items, and rarely mutate structure. Which representation should be preferred? Discuss the trade-off.
 
-**Câu 13.** Một ứng dụng dùng FCNS chỉ có `first_child` và `next_sibling`, thường xuyên thêm con vào cuối một cha có rất nhiều con. Hãy đề xuất trường bổ sung và phân tích trách nhiệm cập nhật của trường đó.
+**Question 13.** An app uses plain FCNS (`first_child` and `next_sibling`) and frequently appends children to the end of a parent with many children. Propose an extra field and analyze its update responsibilities.
 
-**Câu 14.** Vì sao một chuỗi `next_sibling` có thể rất dài mà ngăn xếp đệ quy của `preorder_fc` trong bài vẫn phụ thuộc chiều cao cây tổng quát, không nhất thiết phụ thuộc số anh em?
+**Question 14.** Why can a `next_sibling` chain be very long while the recursion stack of `preorder_fc` in this lesson still scales with the general tree's height rather than sibling count?
 
-### Gợi ý đáp án
+### Answer Hints
 
-1. `R.children=[A,B,C]`, `A.children=[D,E]`, `B.children=[]`, `C.children=[F]`, `D/E/F.children=[]`. Liên kết FCNS khác None: `R.first_child=A`; `A.next_sibling=B`; `B.next_sibling=C`; `A.first_child=D`; `D.next_sibling=E`; `C.first_child=F`.
-2. **7 nút, 6 cạnh, 4 lá** (`B,D,E,F`), bậc R là **3**, chiều cao là **2** cạnh.
-3. Vì `next_sibling` là **liên kết anh em**. A và B cùng là con của R; B không nằm trong cây con A.
+1. `R.children=[A,B,C]`, `A.children=[D,E]`, `B.children=[]`, `C.children=[F]`, `D/E/F.children=[]`. Non-None FCNS links: `R.first_child=A`; `A.next_sibling=B`; `B.next_sibling=C`; `A.first_child=D`; `D.next_sibling=E`; `C.first_child=F`.
+2. **7 nodes, 6 edges, 4 leaves** (`B,D,E,F`), degree of R is **3**, height is **2** edges.
+3. Because `next_sibling` is a **sibling link**. A and B are both children of R; B is not inside A's subtree.
 4. Preorder: `R,A,D,E,B,C,F`. Postorder: `D,E,A,B,F,C,R`. Level-order: `R,A,B,C,D,E,F`.
-5. Mảng động: **O(1)** để lấy `children[400]` khi chỉ số hợp lệ; FCNS: **O(i+1)** theo `next_sibling`, tức phải đi qua khoảng 401 nút kể cả nút đầu.
-6. Đặt `X.next_sibling = A.next_sibling` trước, sau đó `A.next_sibling = X`; kết quả A → X → B → C.
-7. Cần B và **anh em trước A** (hoặc liên kết tới B), từ đó gán `A.next_sibling=C` và tách `B.next_sibling=None`. Nếu chỉ có B và R, thường phải duyệt từ `R.first_child` để tìm A, tốn O(d).
-8. Với cha có `d≥1` con, có 1 `first_child` và `d-1` `next_sibling`, tổng là d. Cộng mọi cha bằng `n-1` cạnh; nhưng hai **ô trường** vẫn được cấp cho mỗi nút.
-9. Chiều cao cây tổng quát là **1 cạnh**. Trong FCNS, 1.000 anh em được nối bởi `next_sibling`; thuật toán chiều cao của cây nhị phân mã hóa có thể tính cả đường này như nhiều cạnh.
-10. **Có thể**. Chuyển đổi chỉ tạo nút cấu trúc mới; `value` có thể vẫn trỏ tới cùng đối tượng nghiệp vụ mutable. Muốn độc lập phải sao chép hoặc dùng dữ liệu bất biến.
-11. Tạo **chu trình**, đồng thời phá định nghĩa mỗi nút có đường cha hợp lệ tới gốc; bước nối O(1) không thay thế kiểm tra tổ tiên/hậu duệ.
-12. Ưu tiên **children list** dùng mảng động: lấy con theo chỉ số O(1), duyệt O(d). FCNS cũng duyệt được nhưng lấy con thứ i phải duyệt liên kết, đổi lại có thể ít metadata container hơn.
-13. Thêm `last_child` cho cha để nối cuối O(1) khi hợp lệ. Mỗi thao tác xóa con cuối, thay nhóm con, chuyển nhánh hoặc tạo/xóa nút đầu phải cập nhật last_child đúng với bất biến.
-14. Vì hàm dùng vòng `while` để duyệt các anh em **tuần tự**, chỉ gọi đệ quy khi đi xuống `first_child` của từng nút. Độ sâu lồng nhau phụ thuộc số cấp cha–con trên một đường, tức O(h+1).
+5. Dynamic array: **O(1)** for `children[400]` when valid; FCNS: **O(i+1)** via `next_sibling`, walking about 401 nodes including the first child.
+6. Set `X.next_sibling = A.next_sibling` first, then `A.next_sibling = X`; yielding A → X → B → C.
+7. Need B and **previous sibling A** (or the link pointing to B), then set `A.next_sibling=C` and `B.next_sibling=None`. With only B and R, you typically walk from `R.first_child` to find A, taking O(d).
+8. For a parent with `d≥1` children, there is 1 `first_child` and `d-1` `next_sibling` links, summing to d. Summing over all parents gives `n-1` edges; yet two **field slots** are still allocated per node.
+9. General tree height is **1 edge**. In FCNS, 1,000 siblings are chained via `next_sibling`; a binary-tree height algorithm on the encoding counts that chain as many edges.
+10. **Yes**. Conversion creates new structural nodes only; `value` can still point to the same mutable domain object. Copy values or use immutable payloads for isolation.
+11. Creates a **cycle**, breaking the definition that every node has a valid parent path to the root; O(1) relinking does not replace ancestor/descendant validation.
+12. Prefer dynamic-array **children list**: O(1) indexed child lookup, O(d) iteration. FCNS also iterates in O(d) yet needs link traversal for the i-th child, trading off slightly less per-node container metadata.
+13. Add `last_child` on parents for O(1) valid end appends. Every operation deleting the last child, replacing child groups, moving branches, or creating/deleting the first child must keep `last_child` consistent.
+14. Because the function uses a `while` loop to iterate siblings **sequentially**, recursing only when descending into each node's `first_child`. Nesting depth depends only on parent–child levels along one path, i.e., O(h+1).
 
-## Ghi nhớ
+## Key Takeaways
 
-**Cây tổng quát có gốc** cho phép một nút có bất kỳ số con nào. Với **danh sách con**, mỗi nút giữ `children=[c_0,c_1,...]`, rất thuận tiện khi truy cập con theo chỉ số và duyệt theo thứ tự. Với **con đầu–anh em kế**, mỗi nút chỉ giữ `first_child` và `next_sibling`; từ con đầu, ta theo các liên kết anh em để liệt kê hết con của một cha.
+A **rooted general tree** permits any number of children per node. With a **children list**, each node stores `children=[c_0,c_1,...]`, convenient for indexed child access and ordered iteration. With **first-child / next-sibling**, each node holds only `first_child` and `next_sibling`; starting at the first child, sibling links enumerate the parent's remaining children.
 
-Hai biểu diễn lưu cùng quan hệ cha–con và **thứ tự con** nếu chuyển đổi đúng, đều dùng **Θ(n)** bộ nhớ và duyệt toàn cây trong **Θ(n)** thời gian. Tuy nhiên, children list có thể lấy con thứ i trong O(1) với mảng động, còn FCNS phải duyệt O(i+1); FCNS chèn vào đầu chuỗi con O(1), nhưng thêm cuối có thể O(d) nếu không lưu nút cuối.
+Both representations encode identical parent–child relationships and **child ordering** when converted properly, using **Θ(n)** memory and **Θ(n)** full-tree traversal time. However, a dynamic-array children list accesses the i-th child in O(1) while FCNS takes O(i+1); FCNS prepends to a child chain in O(1), yet end appends take O(d) without a tail pointer.
 
-Khi thiết kế hoặc sửa cây, phải giữ bất biến **một gốc, mỗi nút khác gốc có một cha, không chu trình, mọi nút đến được từ gốc**. Đặc biệt, **`next_sibling` không phải cạnh cha–con**: hiểu đúng liên kết này là điều kiện để duyệt, chuyển đổi, tính chiều cao và cập nhật cây chính xác.
+When designing or mutating trees, preserve the invariants of **one root, one parent per non-root node, no cycles, and reachability from the root**. Above all, **`next_sibling` is not a parent–child edge**: understanding that link properly is essential for accurate traversal, conversion, height calculation, and updates.

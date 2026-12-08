@@ -1,214 +1,214 @@
-# Timeout, retry và circuit breaker cho dependency
+# Timeout, Retry, and Circuit Breaker for Dependencies
 
-Một API thường không xử lý request một mình. Service có thể gọi database, search engine, payment provider, identity service, object storage hoặc nhiều microservice khác. Khi một dependency chậm hoặc ngừng phản hồi, request đang chờ có thể giữ thread, connection, memory và slot xử lý. Nếu client hoặc các service phía trên tiếp tục retry không giới hạn, một sự cố cục bộ có thể lan thành sự cố toàn hệ thống.
+An API rarely processes a request alone. A service may call a database, search engine, payment provider, identity service, object storage, or multiple other microservices. When a dependency becomes slow or stops responding, waiting requests can hold threads, connections, memory, and processing slots. If clients or upstream services continue retrying without limits, a localized failure can cascade into a system-wide outage.
 
-Timeout, retry và circuit breaker là ba cơ chế phối hợp để giới hạn tác động đó:
+Timeouts, retries, and circuit breakers are three coordinated mechanisms that bound that impact:
 
-- **Timeout** giới hạn thời gian một thao tác được phép chờ.
-- **Retry** thử lại một thao tác thất bại tạm thời khi việc thử lại an toàn và còn thời gian/ngân sách.
-- **Circuit breaker** tạm ngừng gọi dependency đang có dấu hiệu lỗi để tránh tiếp tục tạo tải lên hệ thống đã suy giảm.
+- **Timeout** limits how long an operation is allowed to wait.
+- **Retry** re-attempts a transiently failed operation when retrying is safe and time/budget remains.
+- **Circuit breaker** temporarily halts calls to a dependency showing signs of failure to avoid piling load onto an already degraded system.
 
-Trong API Security, các cơ chế này cũng giúp chống *resource exhaustion* và retry amplification. Một endpoint có authentication hợp lệ vẫn có thể làm cạn tài nguyên nếu dependency bị gọi quá lâu, retry chồng lớp hoặc fallback thực hiện thêm công việc không giới hạn. Cấu hình phải dựa trên luồng nghiệp vụ, mức độ quan trọng của dữ liệu và khả năng chịu lỗi của từng dependency.
+In API Security, these mechanisms also protect against *resource exhaustion* and retry amplification. An endpoint with valid authentication can still exhaust resources if dependencies are called for too long, retries multiply across layers, or fallbacks perform unbounded extra work. Configurations must be based on the business flow, data criticality, and fault tolerance of each dependency.
 
-## 1. Vì sao một dependency chậm có thể làm sập cả API?
+## 1. Why Can One Slow Dependency Take Down an Entire API?
 
-Giả sử endpoint `GET /api/orders/{id}` gọi Order Service, Inventory Service và Pricing Service. Nếu mỗi request giữ một thread trong 10 giây để chờ Pricing Service, lượng request đồng thời sẽ tăng nhanh. Thread pool hoặc connection pool có thể cạn trước khi service trả được response.
+Suppose `GET /api/orders/{id}` calls Order Service, Inventory Service, and Pricing Service. If every request holds a thread for 10 seconds waiting on Pricing Service, concurrent in-flight requests rise rapidly. Thread pools or connection pools can be exhausted before the service can return a response.
 
-Một tình huống nguy hiểm hơn xảy ra khi nhiều tầng cùng retry:
+A more dangerous scenario occurs when multiple layers retry simultaneously:
 
 ```mermaid
 flowchart TD
-    A[Client gửi 1 request] --> B[API Gateway]
+    A[Client sends 1 request] --> B[API Gateway]
     B --> C[Order API]
     C --> D[Pricing Service]
     D --> E[Database]
-    E -->|Chậm / timeout| D
-    D -->|Retry 3 lần| E
-    C -->|Retry 3 lần| D
-    B -->|Retry 2 lần| C
-    C --> F[Thread và connection bị giữ lâu]
-    F --> G[Pool cạn, latency tăng]
-    G --> H[Request hợp lệ khác cũng thất bại]
+    E -->|Slow / timeout| D
+    D -->|Retries 3 times| E
+    C -->|Retries 3 times| D
+    B -->|Retries 2 times| C
+    C --> F[Threads and connections held too long]
+    F --> G[Pools exhausted, latency spikes]
+    G --> H[Other valid requests also fail]
 ```
 
-Nếu mỗi tầng có thể thực hiện nhiều lần thử, tổng số lời gọi xuống dependency tăng theo tích số lần thử của các tầng. Ví dụ gateway thử 2 lần, service thử 3 lần và SDK thử 3 lần có thể tạo tới 18 lần gọi cho một request logic. Đây là *retry amplification*.
+If each layer can perform multiple attempts, the total calls hitting the dependency grow as the product of attempts across layers. For instance, a gateway trying 2 times, a service trying 3 times, and an SDK trying 3 times can produce up to 18 calls for one logical request. This is *retry amplification*.
 
-Hậu quả thường gặp:
+Common consequences:
 
-- Thread, connection pool hoặc worker bị giữ quá lâu.
-- Request mới xếp hàng và làm tăng latency p95/p99.
-- Retry đồng loạt tạo burst mới khi dependency vừa phục hồi.
-- Provider tính phí theo request tiếp tục nhận các lần gọi trùng.
-- Client timeout nhưng server vẫn chạy công việc và tạo side effect.
-- Một tenant hoặc endpoint đắt chiếm capacity của các chức năng khác.
+- Threads, connection pools, or workers are held for too long.
+- New requests queue up and inflate p95/p99 latency.
+- Synchronized retries create new traffic bursts just as the dependency recovers.
+- Per-request billed providers receive duplicate calls.
+- The client times out while the server continues executing work and creating side effects.
+- One tenant or expensive endpoint consumes capacity needed by other features.
 
-Không nên chờ tới khi dependency hoàn toàn ngừng hoạt động mới bảo vệ service. Timeout, giới hạn concurrency và circuit breaker cần được thiết kế trước khi có sự cố.
+Do not wait until a dependency fails completely before protecting the service. Timeouts, concurrency limits, and circuit breakers must be designed before an incident occurs.
 
-## 2. Timeout phải được đặt ở nhiều lớp
+## 2. Timeouts Must Be Configured Across Multiple Layers
 
-Một HTTP call không chỉ có một khoảng thời gian chờ. Tùy client và giao thức, thời gian có thể gồm:
+An HTTP call does not have just a single wait duration. Depending on the client and protocol, timings can include:
 
-| Loại timeout | Giới hạn điều gì? | Ví dụ |
+| Timeout type | What it bounds | Example |
 |---|---|---|
-| Connection-pool acquire timeout | Thời gian chờ lấy connection có sẵn | Chờ tối đa 100 ms để lấy connection từ pool |
-| DNS timeout | Thời gian phân giải hostname | Không chờ DNS vô hạn |
-| Connect timeout | Thời gian thiết lập TCP connection | Kết nối tới provider trong tối đa 500 ms |
-| TLS handshake timeout | Thời gian hoàn tất bắt tay TLS | Tránh giữ socket khi handshake bị treo |
-| Response/read timeout | Thời gian chờ dữ liệu phản hồi hoặc giữa các lần đọc, tùy client | Chờ response header/body tối đa theo policy |
-| Request/operation timeout | Tổng thời gian cho một lần gọi API | Một dependency call không vượt 2 giây |
-| End-to-end deadline | Tổng ngân sách thời gian từ đầu request đến khi hoàn tất | Request API phải kết thúc trong 3 giây |
+| Connection-pool acquire timeout | Time waiting to borrow an available connection | Wait at most 100 ms to acquire a connection from the pool |
+| DNS timeout | Time to resolve a hostname | Do not wait indefinitely for DNS |
+| Connect timeout | Time to establish a TCP connection | Connect to provider within at most 500 ms |
+| TLS handshake timeout | Time to complete the TLS handshake | Avoid holding sockets when a handshake stalls |
+| Response/read timeout | Time waiting for response data or between reads, depending on client | Wait for response headers/body up to policy limit |
+| Request/operation timeout | Total time for a single API call | One dependency call must not exceed 2 seconds |
+| End-to-end deadline | Total time budget from request start to completion | The API request must finish within 3 seconds |
 
-Tên và ngữ nghĩa timeout khác nhau giữa HTTP client. Cần đọc tài liệu của thư viện đang dùng để biết timeout áp dụng cho connection, lần đọc hay toàn bộ response. Đặt `read timeout` không nhất thiết giới hạn tổng thời gian của một response streaming dài.
+Timeout names and semantics differ across HTTP clients. Read the documentation of your library to understand whether a timeout applies to the connection, individual reads, or the entire response. Setting a `read timeout` does not necessarily bound the total duration of a long streaming response.
 
-### End-to-end deadline quan trọng hơn timeout riêng lẻ
+### End-to-End Deadlines Matter More Than Individual Timeouts
 
-Giả sử API có deadline 3 giây và cần gọi ba dependency tuần tự. Nếu mỗi dependency được phép chờ 3 giây, tổng request có thể kéo dài 9 giây hoặc hơn. Thay vào đó, mỗi lần gọi phải sử dụng phần ngân sách còn lại:
+Suppose an API has a 3-second deadline and must call three dependencies sequentially. If each dependency is allowed to wait 3 seconds, the total request can stretch to 9 seconds or more. Instead, each call must use only the remaining budget:
 
 ```text
 Request deadline: 3,000 ms
 
 Authentication + authorization: 100 ms
-Inventory call:                 tối đa 700 ms
-Pricing call:                   tối đa 900 ms
-Order database work:            tối đa 800 ms
+Inventory call:                 max 700 ms
+Pricing call:                   max 900 ms
+Order database work:            max 800 ms
 Response/serialization margin:  500 ms
 ```
 
-Các con số trên chỉ minh họa. Khi bắt đầu một dependency call, tính thời gian còn lại tới deadline và chọn timeout nhỏ hơn giữa policy của dependency với ngân sách còn lại. Không bắt đầu một retry nếu không còn đủ thời gian để thực hiện và trả kết quả.
+These numbers are illustrative. Before starting a dependency call, compute the time remaining until the deadline and pick the smaller of the dependency's policy timeout and the remaining budget. Never start a retry if there is not enough time left to execute it and return a result.
 
-Deadline cần được truyền giữa các service theo một cơ chế tin cậy. Nếu dùng header nội bộ như `X-Request-Deadline`, gateway phải xóa giá trị do client tự gửi và tạo/giới hạn deadline theo policy của hệ thống. Không để client gửi deadline cực xa nhằm giữ tài nguyên vô thời hạn.
+Deadlines should be propagated between services via a trusted mechanism. If using an internal header such as `X-Request-Deadline`, the gateway must strip any client-supplied value and generate/cap the deadline per system policy. Do not let clients send an arbitrarily far deadline to hold resources indefinitely.
 
-## 3. Chọn timeout theo SLO và đặc tính dependency
+## 3. Choosing Timeouts Based on SLOs and Dependency Characteristics
 
-Không có một timeout chung phù hợp cho mọi dependency. Một service cache nội bộ thường cần phản hồi nhanh hơn một provider tạo báo cáo. Timeout cần dựa trên latency thực tế, SLO của endpoint và khả năng xử lý khi dependency không sẵn sàng.
+No single timeout fits every dependency. An internal cache service typically needs to respond faster than a report-generating provider. Timeouts must be grounded in actual latency, the endpoint's SLO, and failure behavior when the dependency is unavailable.
 
-Hãy xem xét:
+Consider:
 
-- Latency p50, p95 và p99 của dependency trong điều kiện bình thường và giờ cao điểm.
-- SLO end-to-end của endpoint gọi dependency.
-- Số dependency được gọi tuần tự hay song song.
-- Chi phí của thao tác và khả năng hủy công việc.
-- Connection pool, thread pool và giới hạn của provider.
-- Thời gian retry dự kiến và khoảng thời gian còn lại cho các bước khác.
-- Hành vi khi timeout: request có thể đã được xử lý ở phía remote hay chưa?
+- Dependency p50, p95, and p99 latency under normal and peak load.
+- End-to-end SLO of the calling endpoint.
+- Whether dependencies are called sequentially or in parallel.
+- Operation cost and ability to cancel in-flight work.
+- Connection pools, thread pools, and provider limits.
+- Expected retry time and remaining budget for subsequent steps.
+- Timeout semantics: could the request have already been processed remotely?
 
-Ví dụ, nếu SLO endpoint là 2 giây, không thể đặt timeout 5 giây cho một dependency bắt buộc rồi kỳ vọng endpoint luôn đáp ứng SLO. Có thể cần giảm timeout, xử lý bất đồng bộ, cache dữ liệu phù hợp hoặc thay đổi luồng nghiệp vụ.
+For example, if an endpoint's SLO is 2 seconds, you cannot configure a 5-second timeout for a required dependency and expect the endpoint to consistently meet its SLO. You may need to lower the timeout, process asynchronously, cache data appropriately, or redesign the workflow.
 
-Timeout quá ngắn gây lỗi giả khi hệ thống chỉ chậm nhất thời. Timeout quá dài giữ tài nguyên và làm sự cố lan rộng. Hãy đo, đặt ngưỡng, rollout có quan sát và điều chỉnh dựa trên số liệu.
+Timeouts that are too short cause false errors during brief slowdowns. Timeouts that are too long tie up resources and amplify outages. Measure, set thresholds, roll out with observability, and tune based on metrics.
 
-## 4. Timeout không có nghĩa là remote operation đã dừng
+## 4. A Timeout Does Not Mean the Remote Operation Stopped
 
-Khi caller timeout, nó chỉ biết rằng không nhận được kết quả trong thời hạn. Server phía bên kia có thể vẫn tiếp tục xử lý. Với thao tác ghi, điều này đặc biệt quan trọng.
+When a caller times out, it only knows it did not receive a result within the deadline. The remote server may still continue processing. For write operations, this is especially critical.
 
-Ví dụ:
+Example:
 
-1. Order API gửi yêu cầu tạo payment.
-2. Payment Provider nhận và tạo giao dịch.
-3. Response bị chậm trên mạng.
-4. Order API hết timeout và báo lỗi.
-5. Client gửi lại request tạo payment.
+1. Order API sends a request to create a payment.
+2. Payment Provider receives it and creates the transaction.
+3. The response is delayed on the network.
+4. Order API times out and reports an error.
+5. The client resends the payment creation request.
 
-Nếu không có idempotency key, hệ thống có thể tạo hai giao dịch dù caller chỉ nhìn thấy một lần timeout.
+Without an idempotency key, the system can create two transactions even though the caller observed only one timeout.
 
-Vì vậy:
+Therefore:
 
-- Dùng idempotency key cho thao tác tạo giao dịch, tạo job, gửi lệnh hoặc các side effect có thể retry.
-- Gắn key với principal/tenant, operation và nội dung request theo hợp đồng.
-- Lưu kết quả idempotency bền vững đủ lâu để xử lý retry.
-- Khi timeout ở thao tác không idempotent, tra cứu trạng thái hoặc dùng reconciliation trước khi gửi lệnh mới.
-- Truyền cancellation tới dependency nếu client library và giao thức hỗ trợ, nhưng không giả định cancellation luôn dừng được remote work.
+- Use idempotency keys for creating transactions, dispatching jobs, issuing commands, or retryable side effects.
+- Bind the key to the principal/tenant, operation, and request payload per contract.
+- Persist idempotency results long enough to cover retries.
+- On timeout of a non-idempotent operation, query status or reconcile before issuing a new command.
+- Propagate cancellation to the dependency if the client library and protocol support it, but never assume cancellation always stops remote work.
 
-Timeout là giới hạn chờ của caller; idempotency và trạng thái nghiệp vụ mới kiểm soát được hậu quả khi kết quả chưa rõ.
+A timeout bounds how long the caller waits; idempotency and business state control the outcome when the result is uncertain.
 
-## 5. Retry chỉ dành cho lỗi tạm thời và thao tác an toàn
+## 5. Retry Only Transient Errors and Safe Operations
 
-Retry có thể cải thiện độ tin cậy khi lỗi chỉ xảy ra ngắn hạn. Nhưng retry mọi exception hoặc mọi status code sẽ tăng tải và có thể lặp side effect.
+Retries can improve reliability when failures are brief. However, retrying every exception or every status code increases load and can duplicate side effects.
 
-| Lỗi/kết quả | Chính sách thường dùng |
+| Error/outcome | Typical policy |
 |---|---|
-| DNS tạm thời, connection reset, lỗi kết nối ngắn hạn | Có thể retry giới hạn nếu còn deadline |
-| Timeout | Chỉ retry nếu thao tác idempotent hoặc có idempotency key và trạng thái được kiểm soát |
-| HTTP `502`, `503`, `504` | Có thể retry với backoff nếu dependency báo lỗi tạm thời |
-| HTTP `429` | Tôn trọng `Retry-After` trong giới hạn deadline và retry budget |
-| HTTP `400`, `401`, `403`, `404`, `422` | Thông thường không retry; sửa request/quyền hoặc xử lý theo nghiệp vụ |
-| Validation/business rule failure | Không retry mù quáng |
-| Certificate/hostname verification failure | Không retry để bỏ qua lỗi TLS; xử lý cấu hình hoặc trust issue |
-| Circuit open | Không gọi dependency; trả lỗi/fallback theo policy, không retry liên tục |
+| Transient DNS error, connection reset, brief connect error | May retry within limits if deadline budget remains |
+| Timeout | Retry only if operation is idempotent or uses an idempotency key with controlled state |
+| HTTP `502`, `503`, `504` | May retry with backoff if dependency signals transient unavailability |
+| HTTP `429` | Honor `Retry-After` within deadline and retry budget |
+| HTTP `400`, `401`, `403`, `404`, `422` | Typically do not retry; fix request/permissions or handle via business logic |
+| Validation/business rule failure | Do not retry blindly |
+| Certificate/hostname verification failure | Do not retry to bypass TLS errors; resolve configuration or trust issue |
+| Circuit open | Do not call dependency; return error/fallback per policy without rapid retrying |
 
-Một số provider có quy tắc riêng. Ví dụ `404` có thể là eventual consistency trong một API cụ thể, hoặc `409` có thể báo trạng thái đang xử lý. Chỉ retry khi hợp đồng provider xác định rõ lỗi đó là tạm thời và thao tác lặp là an toàn.
+Some providers define specific rules. For example, `404` may indicate eventual consistency in a specific API, or `409` may indicate an in-progress state. Retry only when the provider contract explicitly designates that error as transient and repeating the operation is safe.
 
-Không retry `401`/`403` bằng cách liên tục refresh credential nếu lỗi thực chất là quyền bị thu hồi. Không tắt TLS verification để “khắc phục” lỗi kết nối.
+Do not retry `401`/`403` by repeatedly refreshing credentials if permissions were actually revoked. Never disable TLS verification to "fix" connection errors.
 
-## 6. Exponential backoff và jitter
+## 6. Exponential Backoff and Jitter
 
-Retry ngay lập tức khiến nhiều client cùng gặp lỗi sẽ gửi lại request gần như đồng thời. Điều này tạo burst đúng lúc dependency đang yếu.
+Immediate retries cause all clients encountering an error to resend requests almost simultaneously, creating a burst just when the dependency is weakest.
 
-Exponential backoff tăng thời gian chờ sau mỗi lần thử:
+Exponential backoff increases the wait time after each attempt:
 
 ```text
-attempt 1: gửi ngay
-attempt 2: chờ khoảng 100 ms
-attempt 3: chờ khoảng 200 ms
-attempt 4: chờ khoảng 400 ms
+attempt 1: send immediately
+attempt 2: wait ~100 ms
+attempt 3: wait ~200 ms
+attempt 4: wait ~400 ms
 ```
 
-Các giá trị chỉ là ví dụ. Công thức cơ bản:
+These values are examples only. Basic formula:
 
 ```text
 delay(n) = min(maxDelay, baseDelay * multiplier^(n - 1))
 ```
 
-Thêm *jitter* để phân tán các lần retry. Một cách phổ biến là full jitter:
+Add *jitter* to spread out retries. One common approach is full jitter:
 
 ```text
 actualDelay = random(0, delay(n))
 ```
 
-Giới hạn đồng thời:
+Also bound:
 
-- Số lần thử tối đa, tính rõ lần đầu có được tính vào `maxAttempts` hay không.
-- Tổng thời gian retry không vượt deadline.
-- Tổng retry budget của service/dependency.
-- Số request retry đồng thời.
-- Tôn trọng `Retry-After` nhưng không chờ vượt deadline hoặc policy.
+- Maximum attempts, clearly specifying whether the initial call counts toward `maxAttempts`.
+- Total retry time not exceeding the deadline.
+- Overall retry budget for the service/dependency.
+- Concurrent retry requests.
+- Honoring `Retry-After` without exceeding the deadline or policy.
 
-Không retry nếu thời gian chờ cộng với timeout của lần thử kế tiếp vượt phần deadline còn lại. Không dùng backoff không giới hạn vì request có thể giữ tài nguyên trong thời gian quá dài.
+Do not retry if the wait duration plus the next attempt's timeout exceeds the remaining deadline. Never use unbounded backoff, as requests may hold resources for far too long.
 
-## 7. Retry amplification và retry budget
+## 7. Retry Amplification and Retry Budgets
 
-Mỗi tầng cần thống nhất ai là nơi sở hữu retry. Nếu SDK, service, gateway và client đều retry độc lập, tổng số lời gọi có thể tăng theo cấp số nhân.
+Every layer must agree on who owns retries. If the SDK, service, gateway, and client each retry independently, total calls can grow exponentially.
 
-Ví dụ ba tầng, mỗi tầng tối đa 3 lần thử:
+Example across three layers, each allowing up to 3 attempts:
 
 ```text
 Client -> Gateway -> Order API -> Provider
 
-3 x 3 x 3 = tối đa 27 lần gọi provider
+3 x 3 x 3 = up to 27 calls to the provider
 ```
 
-Một cách giảm rủi ro:
+Ways to reduce risk:
 
-- Chọn một tầng làm nơi retry chính cho mỗi dependency call.
-- Các tầng khác chỉ retry khi có lý do rõ và tổng retry budget vẫn được giữ.
-- Không retry request đã nhận `429` ngay lập tức.
-- Đặt giới hạn retry theo dependency và theo tenant nếu workload có thể bị một tenant chi phối.
-- Dùng metric để quan sát tỷ lệ retry so với request gốc.
+- Designate a single layer as the primary retry owner for each dependency call.
+- Other layers retry only with clear justification and while respecting the overall retry budget.
+- Never immediately retry requests that received `429`.
+- Set retry limits per dependency and per tenant if a single tenant can dominate workload.
+- Use metrics to observe the ratio of retries to original requests.
 
-Retry budget có thể được định nghĩa theo tỷ lệ, ví dụ tổng retry không vượt quá 10% số request gốc trong một cửa sổ, hoặc một số token retry được bổ sung theo thời gian. Khi budget cạn, request mới không được retry nữa dù lỗi có vẻ tạm thời.
+A retry budget can be defined as a ratio—for example, total retries must not exceed 10% of original requests in a window—or as retry tokens replenished over time. When the budget is exhausted, new requests stop retrying even if the error appears transient.
 
-Retry budget không phải rate limit cho client. Nó giới hạn phần tải bổ sung do hệ thống tự tạo ra khi dependency suy giảm.
+A retry budget is not a client rate limit. It limits the extra load the system itself generates when a dependency degrades.
 
-## 8. Circuit breaker bảo vệ dependency như thế nào?
+## 8. How Does a Circuit Breaker Protect a Dependency?
 
-Circuit breaker theo dõi kết quả gọi dependency và chuyển trạng thái khi tỷ lệ lỗi hoặc lời gọi chậm vượt ngưỡng. Khi circuit mở, request mới bị từ chối nhanh mà không tiếp tục gọi dependency.
+A circuit breaker tracks the outcome of dependency calls and transitions states when error rates or slow-call rates exceed a threshold. When the circuit is open, new requests fail fast without hitting the dependency.
 
-Ba trạng thái phổ biến:
+Three common states:
 
-**CLOSED** — Cho phép request đi qua và ghi nhận kết quả. Nếu lỗi/slow-call vượt ngưỡng, chuyển sang OPEN.
+**CLOSED** — Allows requests through and records outcomes. If failures/slow calls cross the threshold, transitions to `OPEN`.
 
-**OPEN** — Chặn lời gọi tới dependency trong một khoảng thời gian. Sau thời gian chờ, chuyển sang HALF_OPEN.
+**OPEN** — Blocks calls to the dependency for a wait duration. After the wait elapses, transitions to `HALF_OPEN`.
 
-**HALF_OPEN** — Cho phép một số ít probe request để kiểm tra phục hồi. Nếu thành công đủ điều kiện, đóng circuit; nếu thất bại, mở lại.
+**HALF_OPEN** — Permits a small number of probe requests to test recovery. If enough probes succeed, closes the circuit; if they fail, reopens it.
 
 ```mermaid
 stateDiagram-v2
@@ -219,87 +219,87 @@ stateDiagram-v2
     HALF_OPEN --> OPEN: probe fails or slow threshold reached
 ```
 
-Circuit breaker không sửa dependency và không bảo đảm request sẽ thành công. Nó ngăn service tiếp tục dồn tải vào dependency đang lỗi, giúp phần còn lại của hệ thống có cơ hội duy trì hoạt động.
+A circuit breaker does not fix the dependency and does not guarantee requests will succeed. It prevents the service from continuing to overload a failing dependency, giving the rest of the system a chance to remain operational.
 
-## 9. Cấu hình circuit breaker có ý nghĩa
+## 9. Meaningful Circuit Breaker Configuration
 
-Các tham số cần hiểu:
+Parameters to understand:
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 |---|---|
-| Sliding window type/size | Cửa sổ đo theo số lần gọi hoặc theo thời gian |
-| Minimum number of calls | Số mẫu tối thiểu trước khi đánh giá tỷ lệ lỗi |
-| Failure rate threshold | Tỷ lệ lỗi làm circuit mở |
-| Slow call duration threshold | Ngưỡng xác định một call quá chậm |
-| Slow call rate threshold | Tỷ lệ call chậm làm circuit mở |
-| Wait duration in open state | Thời gian chặn trước khi thử HALF_OPEN |
-| Permitted calls in half-open | Số probe được phép chạy khi kiểm tra phục hồi |
-| Record/ignore exceptions | Phân loại lỗi nào được tính là failure hoặc bỏ qua |
+| Sliding window type/size | Measurement window by call count or time duration |
+| Minimum number of calls | Minimum samples required before evaluating failure rate |
+| Failure rate threshold | Error percentage that opens the circuit |
+| Slow call duration threshold | Duration above which a call is considered slow |
+| Slow call rate threshold | Percentage of slow calls that opens the circuit |
+| Wait duration in open state | Blocking period before probing `HALF_OPEN` |
+| Permitted calls in half-open | Number of probes allowed while testing recovery |
+| Record/ignore exceptions | Classification of which errors count as failures vs. ignored |
 
-Ví dụ, với một dependency nội bộ có latency p95 khoảng 300 ms, có thể bắt đầu thử nghiệm với slow-call threshold 1 giây, failure threshold 50%, cửa sổ 20 call và minimum 10 call. Đây chỉ là điểm bắt đầu để benchmark; không sao chép cấu hình này cho mọi dependency.
+For instance, for an internal dependency with ~300 ms p95 latency, you might start testing with a 1-second slow-call threshold, 50% failure threshold, 20-call window, and minimum 10 calls. This is only a starting point for benchmarking; never copy this configuration across all dependencies.
 
-Phân loại exception rất quan trọng. Lỗi validation hoặc caller bị từ chối không phải lỗi dependency và không nên làm circuit mở. Ngược lại, timeout, connection failure và lỗi server của dependency thường cần được tính. Nếu ghi nhận mọi exception như failure, lỗi nghiệp vụ bình thường có thể làm circuit mở sai.
+Exception classification is crucial. Validation errors or rejected callers are not dependency failures and must not trip the circuit. Conversely, timeouts, connection failures, and dependency server errors typically should count. Recording every exception as a failure can cause normal business errors to open the circuit falsely.
 
-Circuit breaker thường được cấu hình theo dependency hoặc operation. Không nên dùng một circuit chung cho mọi service nếu sự cố của một provider có thể làm ngừng các dependency không liên quan.
+Circuit breakers are typically configured per dependency or operation. Avoid sharing a single circuit across unrelated services if an outage in one provider would halt calls to healthy dependencies.
 
-## 10. Circuit breaker, rate limiter và bulkhead khác nhau
+## 10. Differences Between Circuit Breaker, Rate Limiter, and Bulkhead
 
-Các cơ chế này giải quyết những vấn đề khác nhau và thường cần kết hợp:
+These mechanisms solve different problems and usually need to be combined:
 
-| Cơ chế | Giới hạn điều gì? | Khi nào từ chối? |
+| Mechanism | What it limits | When it rejects |
 |---|---|---|
-| Timeout | Thời gian chờ một thao tác | Khi thao tác vượt deadline/timeout |
-| Retry | Số lần thử lại | Khi lỗi thuộc loại retryable nhưng hết attempt/budget |
-| Circuit breaker | Lời gọi tới dependency đang suy giảm | Khi circuit OPEN |
-| Rate limiter | Tốc độ request được nhận | Khi caller/tenant/global quota vượt ngưỡng |
-| Bulkhead/concurrency limit | Số thao tác đồng thời | Khi hết slot/thread/connection dành cho dependency |
-| Queue bound/backpressure | Số công việc đang chờ | Khi queue đạt capacity |
+| Timeout | Wait duration of an operation | When an operation exceeds its deadline/timeout |
+| Retry | Number of re-attempts | When an error is retryable but attempts/budget are exhausted |
+| Circuit breaker | Calls to a degraded dependency | When the circuit is `OPEN` |
+| Rate limiter | Rate of incoming requests | When caller/tenant/global quota is exceeded |
+| Bulkhead/concurrency limit | Number of concurrent operations | When slots/threads/connections for the dependency are full |
+| Queue bound/backpressure | Number of queued tasks | When the queue reaches capacity |
 
-Circuit breaker không thay thế bulkhead. Khi circuit CLOSED, nhiều request vẫn có thể gọi dependency cùng lúc và làm cạn connection pool. Bulkhead giới hạn số call đồng thời, còn circuit breaker phản ứng theo tình trạng lỗi/chậm.
+A circuit breaker does not replace a bulkhead. While a circuit is `CLOSED`, a burst of concurrent requests can still hit the dependency at once and exhaust the connection pool. A bulkhead caps concurrent calls, while a circuit breaker reacts to error/slowness trends.
 
-Rate limiter bảo vệ service khỏi lượng request quá lớn kể cả khi dependency khỏe. Timeout giới hạn thời gian mỗi request giữ tài nguyên. Các lớp cần phối hợp thay vì coi một cơ chế là đủ.
+A rate limiter protects the service from excessive request volume even when dependencies are healthy. Timeouts bound how long each request holds resources. These layers must work together rather than relying on a single control.
 
-## 11. Fallback phải an toàn và không fail open
+## 11. Fallbacks Must Be Safe and Never Fail Open
 
-Khi circuit OPEN hoặc dependency timeout, ứng dụng có thể trả lỗi hoặc dùng fallback. Fallback phải phù hợp với tính đúng đắn và bảo mật của dữ liệu.
+When a circuit is `OPEN` or a dependency times out, the application may return an error or use a fallback. Fallbacks must preserve data correctness and security.
 
-Các lựa chọn có thể chấp nhận:
+Acceptable options:
 
-- Trả dữ liệu cache gần nhất nếu nghiệp vụ cho phép và cache vẫn được kiểm tra tenant/permission.
-- Trả trạng thái `PENDING` cho tác vụ bất đồng bộ thay vì giả vờ đã hoàn tất.
-- Tắt một chức năng phụ không thiết yếu và thông báo rõ cho caller.
-- Đưa công việc vào queue có giới hạn nếu còn capacity và có deadline xử lý.
-- Trả `503 Service Unavailable` hoặc `504 Gateway Timeout` theo nguyên nhân và hợp đồng API.
+- Return the most recent cached data if business logic permits and tenant/permission checks still apply to the cache.
+- Return a `PENDING` state for asynchronous tasks instead of pretending completion.
+- Disable a non-essential secondary feature and clearly inform the caller.
+- Enqueue work into a bounded queue if capacity remains and a processing deadline exists.
+- Return `503 Service Unavailable` or `504 Gateway Timeout` according to root cause and API contract.
 
-Không dùng fallback kiểu:
+Never use fallbacks like:
 
-- Nếu authorization service lỗi thì cho phép request.
-- Nếu tenant mapping không đọc được thì dùng database mặc định.
-- Nếu payment provider timeout thì trả `PAID` để giữ trải nghiệm.
-- Nếu cache miss thì đọc dữ liệu không giới hạn từ một nguồn khác.
-- Nếu dependency lỗi thì trả dữ liệu của tenant khác hoặc bỏ tenant filter.
+- Allowing the request if the authorization service fails.
+- Using a default database if tenant mapping cannot be read.
+- Returning `PAID` if the payment provider times out just to preserve UX.
+- Reading unbounded data from another source on a cache miss.
+- Returning another tenant's data or dropping the tenant filter if a dependency fails.
 
-Fallback không được bỏ qua authentication, function/object authorization, tenant isolation hoặc validation. Với dữ liệu nhạy cảm, fail closed thường là lựa chọn đúng. Nếu dùng stale cache, cache key phải bao gồm tenant/security context, dữ liệu phải còn trong giới hạn freshness và quyền truy cập phải được kiểm tra trước khi trả.
+Fallbacks must never bypass authentication, function/object authorization, tenant isolation, or validation. For sensitive data, failing closed is usually the right choice. If stale cache is used, the cache key must include tenant/security context, data must still be within freshness bounds, and access permissions must be verified before returning it.
 
-## 12. HTTP status và cách biểu đạt lỗi dependency
+## 12. HTTP Statuses and Communicating Dependency Errors
 
-Response nên giúp client hiểu có thể thử lại hay cần sửa request:
+Responses should help clients understand whether they can retry or need to fix their request:
 
-| Tình huống | Status thường dùng | Ghi chú |
+| Scenario | Common status | Notes |
 |---|---|---|
-| Request không hợp lệ | `400` hoặc `422` | Không retry tự động |
-| Caller thiếu credential | `401` | Cần xác thực lại theo flow |
-| Caller không có quyền | `403` | Không retry để vượt quyền |
-| Caller vượt quota | `429` | Có thể kèm `Retry-After` |
-| Dependency tạm thời không sẵn sàng/circuit OPEN | `503` | Có thể kèm `Retry-After` nếu có ước lượng |
-| Upstream không trả trong deadline | `504` | Gateway/service đã hết thời gian chờ upstream |
-| Trạng thái nghiệp vụ đang xử lý | `202` hoặc response theo contract | Dùng khi công việc được tiếp nhận bất đồng bộ |
+| Invalid request | `400` or `422` | Do not auto-retry |
+| Missing caller credentials | `401` | Re-authenticate per auth flow |
+| Caller lacks permission | `403` | Do not retry to bypass authorization |
+| Caller exceeded quota | `429` | May include `Retry-After` |
+| Dependency temporarily unavailable / circuit `OPEN` | `503` | May include `Retry-After` if an estimate exists |
+| Upstream did not respond within deadline | `504` | Gateway/service timed out waiting on upstream |
+| Asynchronous business state in progress | `202` or contract-defined response | Used when work is accepted asynchronously |
 
-Không trả stack trace, hostname nội bộ, credential provider hoặc chi tiết topology. Response có thể chứa mã lỗi ổn định như `DEPENDENCY_UNAVAILABLE` và correlation ID. Log nội bộ ghi dependency name, timeout class, circuit state và trace ID nhưng không ghi token hoặc payload nhạy cảm.
+Never return stack traces, internal hostnames, provider credentials, or topology details. Responses may include a stable error code like `DEPENDENCY_UNAVAILABLE` and a correlation ID. Internal logs record dependency name, timeout class, circuit state, and trace ID without logging tokens or sensitive payloads.
 
-## 13. Ví dụ cấu hình Resilience4j
+## 13. Resilience4j Configuration Example
 
-Ví dụ YAML dưới đây minh họa policy riêng cho `pricingService`. Giá trị cần benchmark theo SLO và metric thực tế:
+The YAML below illustrates a dedicated policy for `pricingService`. Values must be benchmarked against actual SLOs and metrics:
 
 ```yaml
 resilience4j:
@@ -335,13 +335,13 @@ resilience4j:
           - com.example.api.AuthorizationDeniedException
 ```
 
-Trong Resilience4j, `maxAttempts` thường bao gồm lần gọi đầu tiên; `maxAttempts: 3` nghĩa là tối đa một lần đầu và hai lần retry. Xác minh phiên bản thư viện và cấu hình thực tế trước khi áp dụng. Danh sách exception ở trên chỉ là ví dụ; lỗi provider có thể được biểu diễn bằng exception khác hoặc cần predicate theo HTTP status.
+In Resilience4j, `maxAttempts` typically includes the initial call; `maxAttempts: 3` means at most one initial call and two retries. Verify library version and actual behavior before applying. The exception list above is illustrative; provider failures may be represented by other exceptions or require an HTTP status predicate.
 
-Không nên retry mọi `IOException` nếu exception đó có thể biểu diễn lỗi không tạm thời. Hãy phân loại chính xác và chỉ retry thao tác idempotent. Cấu hình circuit breaker cần tính cả timeout được ném từ HTTP client; nếu timeout bị chuyển thành một fallback response thành công trước breaker, circuit có thể không nhận diện đúng lỗi.
+Do not retry every `IOException` if that exception can represent a non-transient error. Classify errors accurately and retry only idempotent operations. Circuit breaker configuration must account for timeouts thrown by the HTTP client; if a timeout is swallowed into a success fallback before reaching the breaker, the circuit may fail to recognize errors accurately.
 
-## 14. Ví dụ WebClient với timeout
+## 14. WebClient Example with Timeouts
 
-Với Spring WebFlux và Reactor Netty, có thể cấu hình connect timeout, response timeout và deadline cho publisher. Ví dụ minh họa:
+With Spring WebFlux and Reactor Netty, you can configure connect timeouts, response timeouts, and publisher deadlines. Illustrative example:
 
 ```java
 @Configuration
@@ -361,7 +361,7 @@ class PricingHttpClientConfiguration {
 }
 ```
 
-Khi gọi:
+When calling:
 
 ```java
 Mono<PricingResponse> getPrice(String sku, Duration remainingBudget) {
@@ -382,136 +382,136 @@ Mono<PricingResponse> getPrice(String sku, Duration remainingBudget) {
 }
 ```
 
-Ví dụ cần bổ sung error mapping và retry/circuit breaker theo policy của ứng dụng. `responseTimeout` trong Reactor Netty giới hạn thời gian chờ response theo ngữ nghĩa của client; `Mono.timeout` giới hạn publisher ở cấp operation. Cần xác minh behavior với response streaming và cancellation. Không coi timeout của publisher là bằng chứng remote server đã dừng xử lý.
+The example needs error mapping and retry/circuit breaker integration per application policy. `responseTimeout` in Reactor Netty bounds response waiting per client semantics; `Mono.timeout` bounds the publisher at the operation level. Verify behavior with streaming responses and cancellation. Never treat a publisher timeout as proof that the remote server stopped processing.
 
-Không đặt base URL từ dữ liệu client. Với dependency cố định, cấu hình destination trong service và kiểm soát egress. Nếu destination động, phải áp dụng SSRF protection riêng.
+Do not set the base URL from client data. For fixed dependencies, configure destinations inside the service and enforce egress controls. If destinations are dynamic, dedicated SSRF protection must be applied.
 
-## 15. Thứ tự phối hợp retry, circuit breaker, timeout và bulkhead
+## 15. Ordering Retry, Circuit Breaker, Timeout, and Bulkhead
 
-Decorator order có thể thay đổi số lần lỗi được circuit breaker ghi nhận. Ví dụ:
+Decorator ordering changes how many failures the circuit breaker records. For example:
 
-- **CircuitBreaker bên trong Retry**: mỗi lần thử đi qua breaker; các lần retry thất bại có thể được tính là nhiều failure.
-- **Retry bên trong CircuitBreaker**: breaker nhìn một thao tác logic tổng thể; chỉ kết quả cuối cùng có thể được ghi nhận.
+- **CircuitBreaker inside Retry**: each attempt passes through the breaker; failed retries may count as multiple failures.
+- **Retry inside CircuitBreaker**: the breaker observes the overall logical operation; only the final outcome may be recorded.
 
-Không có thứ tự đúng cho mọi trường hợp. Chọn theo mục tiêu đo lường và thử nghiệm với phiên bản thư viện đang dùng. Điều quan trọng là timeout bao phủ từng lần gọi và toàn bộ operation; retry không vượt deadline; circuit breaker nhận được tín hiệu lỗi/slow call thực; bulkhead giới hạn số call đồng thời.
+There is no single right order for every case. Choose based on measurement goals and test against the exact library version used. What matters is that timeouts cover both individual calls and the overall operation; retries do not exceed the deadline; the circuit breaker receives real error/slow-call signals; and the bulkhead limits concurrent calls.
 
-Một thứ tự tư duy phổ biến:
+A common conceptual order:
 
-1. Kiểm tra authentication, authorization và quota trước khi gọi dependency.
-2. Reserve bulkhead/concurrency slot.
-3. Thực hiện từng attempt với timeout nhỏ hơn deadline còn lại.
-4. Retry lỗi tạm thời nếu thao tác an toàn và retry budget còn.
-5. Circuit breaker quyết định có cho phép call mới hay không theo policy đã chọn.
-6. Giải phóng slot và ghi metric/audit ở mọi đường thành công, lỗi hoặc cancellation.
+1. Check authentication, authorization, and quotas before calling the dependency.
+2. Reserve a bulkhead/concurrency slot.
+3. Execute each attempt with a timeout smaller than the remaining deadline.
+4. Retry transient errors if the operation is safe and retry budget remains.
+5. Let the circuit breaker decide whether new calls are permitted per policy.
+6. Release the slot and record metrics/audits across all success, error, and cancellation paths.
 
-Trong code, đảm bảo semaphore/permit được giải phóng trong `finally` hoặc reactive termination hook. Không giữ slot trong lúc backoff giữa các lần retry nếu thiết kế bulkhead không chủ đích giữ reservation. Giữ slot khi ngủ có thể làm cạn concurrency mà không có call nào đang thực thi.
+In code, ensure semaphores/permits are released in `finally` or reactive termination hooks. Do not hold a slot while sleeping during backoff between retries unless your bulkhead design intentionally holds reservations. Holding slots while sleeping can exhaust concurrency with no active call in flight.
 
-## 16. Không để retry hoặc fallback vượt qua security policy
+## 16. Never Let Retries or Fallbacks Bypass Security Policy
 
-Mỗi lần thử lại vẫn phải gắn với cùng principal, tenant, action và object scope. Một số lỗi có thể khiến context thay đổi hoặc credential hết hạn trong khi retry.
+Every retry attempt must remain bound to the same principal, tenant, action, and object scope. Some failures may cause contexts to change or credentials to expire during retries.
 
-Các quy tắc:
+Rules:
 
-- Không retry bằng một service account rộng hơn chỉ vì credential caller bị từ chối.
-- Không bỏ qua tenant filter ở fallback hoặc đường đọc cache.
-- Không tự động mở rộng scope khi refresh token hoặc service credential lỗi.
-- Với job bất đồng bộ, worker phải xác thực workload identity và kiểm tra tenant/job scope trước side effect.
-- Nếu quyền bị thu hồi giữa các attempt, thao tác tiếp theo cần tuân theo policy cập nhật; không giữ quyền cũ vô hạn trong context lưu lâu.
-- Không ghi raw token hoặc credential vào retry context, queue metadata hoặc exception.
+- Never retry using a broader service account just because the caller's credentials were rejected.
+- Never omit tenant filters in fallback or cache-read paths.
+- Never automatically expand scopes when refreshing tokens or service credentials fails.
+- For asynchronous jobs, workers must authenticate workload identity and validate tenant/job scope before side effects.
+- If permissions are revoked between attempts, subsequent attempts must obey the updated policy; do not retain stale permissions indefinitely in long-lived contexts.
+- Never store raw tokens or credentials in retry contexts, queue metadata, or exceptions.
 
-Retry là cơ chế độ tin cậy, không phải cơ chế khôi phục quyền. Authorization failure cần được xử lý như quyết định bảo mật, không phải lỗi mạng tạm thời.
+Retry is a reliability mechanism, not a privilege-recovery mechanism. Authorization failures must be handled as security decisions, not transient network errors.
 
-## 17. Metrics và cảnh báo
+## 17. Metrics and Alerting
 
-Để biết policy có hoạt động, theo dõi từng dependency và endpoint:
+To know whether policies are working, monitor per dependency and endpoint:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Request count và success/error rate | Mức sử dụng và tỷ lệ lỗi của dependency |
-| Timeout count theo loại | Connect, response, operation hoặc deadline timeout |
-| Retry attempts / original calls | Tỷ lệ tải bổ sung do retry |
-| Retry budget exhausted | Số request không còn được retry |
-| Circuit state transitions | Số lần CLOSED → OPEN → HALF_OPEN → CLOSED |
-| Circuit rejected calls | Số request bị từ chối vì circuit OPEN |
-| Slow-call rate | Tỷ lệ lời gọi vượt ngưỡng thời gian |
-| Bulkhead rejected / active permits | Mức cạnh tranh và saturation |
-| Connection pool pending/acquired | Áp lực lấy connection |
-| Queue depth/oldest age | Công việc tích tụ và backpressure |
-| Fallback count | Mức độ phụ thuộc vào degraded path |
-| Tenant-level usage | Phát hiện noisy neighbor và phân bổ fairness |
+| Request count and success/error rate | Dependency usage and error ratio |
+| Timeout count by type | Connect, response, operation, or deadline timeouts |
+| Retry attempts / original calls | Extra load ratio generated by retries |
+| Retry budget exhausted | Requests no longer permitted to retry |
+| Circuit state transitions | `CLOSED` → `OPEN` → `HALF_OPEN` → `CLOSED` transitions |
+| Circuit rejected calls | Requests rejected because the circuit is `OPEN` |
+| Slow-call rate | Share of calls exceeding the latency threshold |
+| Bulkhead rejected / active permits | Contention and saturation levels |
+| Connection pool pending/acquired | Pressure acquiring connections |
+| Queue depth/oldest age | Work backlog and backpressure |
+| Fallback count | Degree of reliance on degraded paths |
+| Tenant-level usage | Detecting noisy neighbors and fairness allocation |
 
-Metric label nên có dependency name, operation và outcome. Tránh đưa token, email, user ID, object ID hoặc raw tenant identifier có cardinality lớn vào label. Nếu cần phân tích tenant, dùng aggregation an toàn hoặc log/audit có kiểm soát.
+Metric labels should include dependency name, operation, and outcome. Avoid putting tokens, emails, user IDs, object IDs, or high-cardinality raw tenant identifiers into metric labels. If per-tenant analysis is required, use safe aggregation or controlled logs/audits.
 
-Alert khi timeout tăng, retry ratio vượt ngưỡng, circuit mở kéo dài, half-open liên tục thất bại, pool pending tăng hoặc fallback được dùng quá thường xuyên. Một circuit mở là tín hiệu vận hành, không nhất thiết là lỗi bảo mật; cần tương quan với traffic, deploy và provider status.
+Alert when timeouts rise, retry ratios exceed thresholds, circuits stay open, half-open probes repeatedly fail, pool pending counts climb, or fallbacks trigger too often. An open circuit is an operational signal, not necessarily a security flaw; correlate it with traffic, deployments, and provider status.
 
-## 18. Kiểm thử timeout, retry và circuit breaker
+## 18. Testing Timeouts, Retries, and Circuit Breakers
 
-Unit test policy là chưa đủ. Cần integration test với dependency giả lập có thể trả chậm, lỗi, phục hồi và xử lý side effect.
+Unit-testing policies is not enough. Integration tests are needed against simulated dependencies that can delay, fail, recover, and process side effects.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Dependency phản hồi trong timeout | Request hoàn tất bình thường |
-| DNS/connect chậm vượt ngưỡng | Call kết thúc theo timeout; pool/permit được giải phóng |
-| Response chậm vượt operation deadline | Request dừng chờ; không bắt đầu retry nếu hết budget |
-| Dependency trả `503` tạm thời | Retry giới hạn theo backoff nếu thao tác an toàn |
-| Dependency trả `400` hoặc `403` | Không retry |
-| Dependency trả `429` với `Retry-After` | Chờ theo policy và deadline, không retry tức thì |
-| POST timeout sau khi remote đã xử lý | Idempotency ngăn tạo side effect trùng |
-| Nhiều request đồng thời gặp lỗi | Retry jitter và budget hạn chế retry storm |
-| Circuit vượt failure threshold | Chuyển OPEN và từ chối call mới nhanh |
-| Circuit ở HALF_OPEN | Chỉ số probe được cấu hình đi qua |
-| Dependency phục hồi | Circuit đóng lại theo điều kiện thành công |
-| Bulkhead hết slot | Request bị từ chối có kiểm soát; không làm cạn thread/connection khác |
-| Fallback được dùng | Không bỏ qua tenant, permission hoặc data freshness |
-| Authorization service lỗi | Request nhạy cảm fail closed, không gọi dependency nghiệp vụ |
-| Client hủy request | Công việc được cancel nếu hỗ trợ; không giữ permit vô hạn |
-| Retry ở nhiều tầng | Tổng số lời gọi không vượt retry budget dự kiến |
+| Dependency responds within timeout | Request completes normally |
+| DNS/connect slower than threshold | Call ends on timeout; pool/permit is released |
+| Response slower than operation deadline | Request stops waiting; no retry starts if budget is exhausted |
+| Dependency returns transient `503` | Bounded retry with backoff if operation is safe |
+| Dependency returns `400` or `403` | No retry |
+| Dependency returns `429` with `Retry-After` | Wait per policy and deadline; no immediate retry |
+| POST times out after remote processing | Idempotency prevents duplicate side effects |
+| Many concurrent requests fail | Retry jitter and budgets curb retry storms |
+| Circuit crosses failure threshold | Transitions to `OPEN` and fails fast on new calls |
+| Circuit in `HALF_OPEN` | Only configured probe count passes through |
+| Dependency recovers | Circuit closes per success criteria |
+| Bulkhead runs out of slots | Requests rejected safely; other threads/connections are not exhausted |
+| Fallback is triggered | Tenant, permissions, and data freshness are preserved |
+| Authorization service fails | Sensitive requests fail closed without calling business dependencies |
+| Client cancels request | Work is cancelled where supported; permits are not held indefinitely |
+| Multi-layer retries | Total calls do not exceed expected retry budget |
 
-Có thể dùng WireMock, MockWebServer hoặc test server tương đương để điều khiển response delay, status và connection close. Dùng clock giả lập khi test backoff/circuit timing nếu thư viện hỗ trợ. Với concurrency, chạy nhiều request đồng thời để xác minh semaphore, pool và state transition thực tế.
+Use WireMock, MockWebServer, or equivalent test servers to control response delays, statuses, and connection closes. Use virtual clocks when testing backoff/circuit timings if supported by the library. For concurrency, run parallel requests to verify actual semaphores, pools, and state transitions.
 
-Không chạy fault injection hoặc stress test lên provider production nếu chưa có phê duyệt và giới hạn tác động. Dùng sandbox hoặc dependency giả lập để kiểm tra timeout, retry storm và circuit recovery.
+Never run fault injection or stress tests against production providers without approval and impact bounds. Use sandboxes or mocked dependencies to verify timeouts, retry storms, and circuit recovery.
 
-## 19. Rollout và vận hành khi circuit mở
+## 19. Rollout and Operating When a Circuit Opens
 
-Triển khai policy từng dependency thay vì bật một cấu hình chung cho toàn bộ hệ thống:
+Roll out policies dependency-by-dependency instead of enabling one global configuration across the entire system:
 
-1. Đo baseline latency/error và connection pool trước khi thay đổi.
-2. Đặt timeout ban đầu dựa trên SLO, rồi theo dõi timeout false positive.
-3. Bật retry cho một số lỗi tạm thời và thao tác idempotent; đo retry ratio.
-4. Bật circuit breaker với threshold đủ mẫu và quan sát state transition.
-5. Thêm bulkhead/concurrency limit nếu dependency vẫn có thể bị dồn tải.
-6. Xác minh fallback, status code và alert trong môi trường staging.
-7. Rollout dần và giữ cấu hình rollback/feature flag.
+1. Measure baseline latency/errors and connection pools before making changes.
+2. Set initial timeouts from SLOs, then monitor for false-positive timeouts.
+3. Enable retries for selected transient errors and idempotent operations; measure retry ratios.
+4. Enable circuit breakers with sufficient minimum sample thresholds and observe state transitions.
+5. Add bulkheads/concurrency limits if a dependency can still be overwhelmed.
+6. Verify fallbacks, status codes, and alerts in staging.
+7. Roll out gradually while keeping rollback configurations/feature flags ready.
 
-Khi circuit mở kéo dài:
+When a circuit stays open for an extended period:
 
-- Kiểm tra health, latency và error của dependency.
-- Kiểm tra connection pool, DNS, TLS, network và thay đổi cấu hình gần nhất.
-- Xem retry ratio có khuếch đại tải hay không.
-- Không ép circuit đóng liên tục nếu dependency vẫn lỗi; việc đó tạo thêm traffic.
-- Khi dependency phục hồi, để HALF_OPEN probe xác minh trước khi mở toàn bộ traffic.
-- Nếu cần can thiệp thủ công, ghi lý do và người thực hiện; không vô hiệu hóa breaker lâu dài để che lỗi.
+- Check dependency health, latency, and errors.
+- Check connection pools, DNS, TLS, networking, and recent configuration changes.
+- Check whether retry ratios are amplifying load.
+- Do not repeatedly force the circuit closed while the dependency is still failing; doing so generates extra traffic.
+- When the dependency recovers, allow `HALF_OPEN` probes to verify health before restoring full traffic.
+- If manual intervention is necessary, log the reason and actor; never permanently disable breakers to mask errors.
 
-## 20. Checklist triển khai
+## 20. Implementation Checklist
 
-- [ ] Mỗi dependency có timeout riêng và end-to-end deadline của endpoint được xác định.
-- [ ] Connection, DNS, TLS, response và operation timeout có ngữ nghĩa rõ theo HTTP client.
-- [ ] Deadline được truyền có giới hạn; client không thể yêu cầu thời gian vô hạn.
-- [ ] Timeout không bị hiểu nhầm là remote operation đã dừng; thao tác ghi có idempotency/reconciliation.
-- [ ] Retry chỉ áp dụng cho lỗi tạm thời và thao tác an toàn.
-- [ ] Backoff có exponential delay, jitter, max attempts và tổng retry budget.
-- [ ] `Retry-After` được tôn trọng trong giới hạn policy/deadline.
-- [ ] Không retry lỗi authentication, authorization, validation hoặc TLS trust failure.
-- [ ] Chỉ một tầng sở hữu retry chính; tránh retry amplification.
-- [ ] Circuit breaker có sliding window, minimum calls, failure/slow threshold và HALF_OPEN probe.
-- [ ] Exception nghiệp vụ bị loại khỏi failure count; timeout/dependency error được phân loại đúng.
-- [ ] Bulkhead, connection pool và queue có giới hạn độc lập.
-- [ ] Fallback không fail open, không bỏ tenant filter hoặc authorization.
-- [ ] Retry/fallback giữ nguyên principal, tenant và operation scope.
-- [ ] Có metric, alert và dashboard cho timeout, retry, circuit, pool, queue và tenant usage.
-- [ ] Có test delay, transient failure, retry storm, duplicate side effect, circuit recovery và cancellation.
-- [ ] Có rollout, stop/rollback và runbook vận hành rõ ràng.
+- [ ] Each dependency has its own timeout and the endpoint's end-to-end deadline is defined.
+- [ ] Connection, DNS, TLS, response, and operation timeouts have clear semantics in the HTTP client.
+- [ ] Deadlines are propagated with bounds; clients cannot request infinite time.
+- [ ] Timeouts are not mistaken for stopped remote operations; writes use idempotency/reconciliation.
+- [ ] Retries apply only to transient failures and safe operations.
+- [ ] Backoff includes exponential delay, jitter, max attempts, and an overall retry budget.
+- [ ] `Retry-After` is respected within policy/deadline limits.
+- [ ] Authentication, authorization, validation, and TLS trust failures are never retried.
+- [ ] Only one layer owns primary retries; retry amplification is prevented.
+- [ ] Circuit breakers configure sliding windows, minimum calls, failure/slow thresholds, and `HALF_OPEN` probes.
+- [ ] Business exceptions are excluded from failure counts; timeouts/dependency errors are classified properly.
+- [ ] Bulkheads, connection pools, and queues have independent bounds.
+- [ ] Fallbacks never fail open and never drop tenant filters or authorization.
+- [ ] Retries and fallbacks preserve principal, tenant, and operation scope.
+- [ ] Metrics, alerts, and dashboards cover timeouts, retries, circuits, pools, queues, and tenant usage.
+- [ ] Tests cover delays, transient errors, retry storms, duplicate side effects, circuit recovery, and cancellation.
+- [ ] Rollout, kill/rollback switches, and operational runbooks are clearly documented.
 
-## Kết luận
+## Conclusion
 
-Timeout giới hạn thời gian một dependency được phép giữ tài nguyên; retry phục hồi lỗi tạm thời trong phạm vi idempotency, deadline và retry budget; circuit breaker ngăn request tiếp tục dồn vào dependency đang suy giảm. Các cơ chế này cần kết hợp với bulkhead, rate limit và queue bound để bảo vệ capacity. Fallback phải giữ nguyên authentication, authorization và tenant isolation. Khi policy được đo bằng latency, error, retry ratio, circuit state và pool saturation, service có thể suy giảm có kiểm soát thay vì để một dependency kéo sập toàn bộ API.
+Timeouts cap how long a dependency can hold resources; retries recover from transient failures within idempotency, deadline, and retry budget bounds; circuit breakers prevent requests from piling onto a degraded dependency. These mechanisms must pair with bulkheads, rate limits, and queue bounds to protect capacity. Fallbacks must preserve authentication, authorization, and tenant isolation. When policies are measured via latency, errors, retry ratios, circuit state, and pool saturation, services can degrade gracefully instead of letting one dependency bring down the entire API.

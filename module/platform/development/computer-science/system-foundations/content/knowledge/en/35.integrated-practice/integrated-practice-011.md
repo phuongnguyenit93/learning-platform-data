@@ -1,31 +1,31 @@
-# Mô phỏng mất kết nối, thử lại, thông điệp trùng và phục hồi
+# Simulating Disconnects, Retries, Duplicate Messages, and Recovery
 
-Một hệ thống phân tán có thể gặp lỗi dù từng thành phần vẫn hoạt động đúng theo thiết kế. Client gửi yêu cầu nhưng không nhận được phản hồi; API đã ghi dữ liệu nhưng kết nối bị ngắt; message broker giao lại một thông điệp vì không nhận được acknowledgement; worker đã cập nhật database rồi dừng trước khi xác nhận message. Khi hệ thống hoạt động trở lại, cùng một ý định nghiệp vụ có thể xuất hiện nhiều lần ở các tầng khác nhau.
+A distributed system can fail even when every individual component operates strictly as designed. A client sends a request and receives no response; an API writes data and the connection drops; a message broker redelivers a message after missing an acknowledgment; a worker updates the database and stops right before acknowledging the message. Once the system recovers, the exact same business intent can appear multiple times across different layers.
 
-Bài thực hành này xây dựng một luồng xử lý đơn hàng nhỏ để mô phỏng các tình huống đó. Người học sẽ chủ động gây mất kết nối trong môi trường thử nghiệm, quan sát timeout và retry, tạo message trùng, dừng worker ở những thời điểm khác nhau, rồi khôi phục và kiểm tra trạng thái dữ liệu. Mục tiêu là hiểu cách các cơ chế ở client, API, database, message queue và worker phối hợp để giữ cho kết quả nghiệp vụ nhất quán.
+This lab builds a small order-processing pipeline to simulate those situations. Learners deliberately inject disconnects in a test environment, observe timeouts and retries, produce duplicate messages, stop workers at different points, and then recover and verify data consistency. The goal is to understand how mechanisms across the client, API, database, message queue, and worker coordinate to keep business outcomes consistent.
 
-Trong module **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS**, bài học kết nối kiến thức về mạng, giao thức ứng dụng, lưu trữ bền vững, đồng bộ và hệ phân tán. Thay vì xem một lần gọi API là một hành động đơn lẻ, ta theo dõi toàn bộ vòng đời của một yêu cầu qua nhiều thành phần và các điểm có thể xảy ra lỗi.
+Within the **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS** module, this lesson connects networking, application protocols, durable storage, synchronization, and distributed systems. Instead of treating an API call as a single isolated action, we trace a request's full lifecycle across multiple components and failure points.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài thực hành, người học có thể:
+After completing this lab, learners will be able to:
 
-- Mô tả luồng xử lý một yêu cầu qua client, API, database, outbox, message broker và worker.
-- Phân biệt lỗi trước khi server nhận yêu cầu với lỗi sau khi nghiệp vụ đã commit.
-- Sử dụng cùng idempotency key khi retry một ý định nghiệp vụ.
-- Giải thích vì sao message queue có thể giao cùng thông điệp nhiều lần.
-- Thiết kế inbox/deduplication để xử lý message trùng an toàn.
-- Mô phỏng worker dừng trước commit và sau commit nhưng trước acknowledgement.
-- Áp dụng exponential backoff, jitter, timeout và deadline.
-- Kiểm tra các bất biến nghiệp vụ sau lỗi và phục hồi.
-- Đọc log, metric và trạng thái dữ liệu để xác định một thao tác đã hoàn tất hay chưa.
-- Đánh giá kết quả theo tính đúng đắn, khả năng phục hồi và thời gian phục hồi.
+- Describe a request's flow through client, API, database, outbox, message broker, and worker.
+- Distinguish a failure before the server receives a request from a failure after business state commits.
+- Reuse the same idempotency key when retrying a business intent.
+- Explain why a message queue can deliver the same message multiple times.
+- Design an inbox/deduplication table to handle duplicate messages safely.
+- Simulate workers stopping before commit and after commit yet before acknowledgment.
+- Apply exponential backoff, jitter, timeouts, and deadlines.
+- Verify business invariants after failures and recovery.
+- Read logs, metrics, and data state to determine whether an operation completed.
+- Evaluate outcomes by correctness, recoverability, and recovery duration.
 
-## 1. Kịch bản thực hành
+## 1. Practice Scenario
 
-Ta xây dựng một dịch vụ đặt hàng đơn giản. Client gửi yêu cầu tạo đơn hàng; API lưu đơn hàng vào database và phát một sự kiện để worker xử lý. Worker giữ vai trò cập nhật tồn kho và trạng thái đơn hàng. Một payment provider giả lập có thể được gọi để minh họa tác dụng phụ nằm ngoài transaction nội bộ.
+We build a simplified order placement service. A client sends a request to create an order; the API saves the order to the database and emits an event for a worker to process. The worker updates inventory and order status. A mock payment provider can be called to illustrate external side effects outside the local database transaction.
 
-### 1.1. Luồng thành phần
+### 1.1. Component flow
 
 ~~~text
 +--------+       HTTP        +-------------+
@@ -70,52 +70,52 @@ Ta xây dựng một dịch vụ đặt hàng đơn giản. Client gửi yêu c�
                          +---------------------+
 ~~~
 
-Sơ đồ mô tả một kiến trúc tham khảo. Một triển khai thực tế có thể dùng nhiều database, nhiều queue hoặc các dịch vụ riêng biệt. Trong bài thực hành, nên bắt đầu với một database và một broker thử nghiệm để dễ quan sát các transaction và điểm lỗi.
+The diagram depicts a reference architecture. Production implementations may use multiple databases, multiple queues, or separate services. In this lab, start with one test database and one test broker so transactions and failure points are easy to observe.
 
-### 1.2. Yêu cầu nghiệp vụ
+### 1.2. Business requirements
 
-Client tạo một đơn hàng có mã khách hàng, mặt hàng, số lượng và số tiền. Hệ thống phải bảo đảm các điều kiện sau:
+A client creates an order with customer ID, item, quantity, and amount. The system must guarantee:
 
-- Một ý định tạo đơn hàng chỉ tạo một đơn hàng nghiệp vụ.
-- Một sự kiện order-created có thể được giao nhiều lần nhưng không làm giảm tồn kho nhiều lần.
-- Một thao tác thanh toán giả lập không được tính phí nhiều lần cho cùng một payment operation.
-- Nếu một thành phần tạm thời không sẵn sàng, công việc chưa hoàn tất phải có thể tiếp tục sau khi phục hồi.
-- Trạng thái đơn hàng phải phản ánh kết quả thực tế của các bước xử lý.
+- One order-creation intent creates only one business order.
+- An `order-created` event can be delivered multiple times without decrementing inventory multiple times.
+- A simulated payment operation must not charge multiple times for the same payment operation.
+- If a component becomes temporarily unavailable, incomplete work must be able to resume after recovery.
+- Order status must reflect the actual outcome of processing steps.
 
-### 1.3. Các bất biến cần bảo vệ
+### 1.3. Invariants to protect
 
-Trước khi gây lỗi, hãy viết rõ những điều luôn phải đúng:
+Before injecting faults, write down what must always remain true:
 
-1. Mỗi cặp phạm vi khách hàng và idempotency key chỉ gắn với một nội dung yêu cầu hợp lệ.
-2. Cùng một ý định tạo đơn hàng không tạo ra hai order ID khác nhau.
-3. Một event ID chỉ làm thay đổi tồn kho tối đa một lần.
-4. Một payment operation ID chỉ tạo tối đa một khoản charge trong mock provider.
-5. Một message chỉ được acknowledgement sau khi kết quả xử lý đã bền vững hoặc đã được ghi nhận là trùng.
-6. Outbox chưa được publish phải còn khả năng được publisher xử lý lại.
-7. Một message lỗi không được biến mất âm thầm; nó phải được retry, chuyển sang dead-letter queue hoặc ghi nhận theo chính sách.
-8. Sau phục hồi, trạng thái dữ liệu phải thỏa các quan hệ nghiệp vụ đã định nghĩa.
+1. Each `(customer scope, idempotency key)` pair binds to at most one valid request payload.
+2. The same order-creation intent never creates two distinct order IDs.
+3. One event ID modifies inventory at most once.
+4. One payment operation ID creates at most one charge in the mock provider.
+5. A message is acknowledged only after its processing outcome is durable or recorded as a duplicate.
+6. Unpublished outbox records remain eligible for the publisher to retry.
+7. Failing messages must never silently vanish; they must be retried, moved to a dead-letter queue, or recorded per policy.
+8. After recovery, data state must satisfy all defined business relationships.
 
-Các bất biến này là tiêu chí để đánh giá kết quả. Việc một API trả HTTP 200 hoặc một worker log “success” không đủ để chứng minh toàn bộ luồng đúng.
+These invariants serve as the evaluation criteria. An API returning HTTP 200 or a worker logging "success" is insufficient to prove the entire pipeline is correct.
 
-## 2. Chuẩn bị môi trường thử nghiệm
+## 2. Setting Up the Test Environment
 
-Dùng môi trường local hoặc staging riêng, với dữ liệu giả lập. Không gây mất kết nối, dừng tiến trình hoặc xóa dữ liệu trên hệ thống sản xuất để thực hiện bài thực hành.
+Use an isolated local or staging environment with synthetic data. Never drop connections, kill processes, or delete data on production systems for this lab.
 
-Có thể dùng các thành phần tương đương:
+Equivalent components may be used:
 
-- Một client script hoặc công cụ gửi HTTP request.
-- Một API server tạo đơn hàng.
-- Một database quan hệ hoặc database hỗ trợ transaction.
-- Một message broker có acknowledgement và redelivery.
-- Một worker xử lý sự kiện.
-- Một mock payment provider có thể lưu operation ID.
-- Một proxy hoặc công cụ fault injection để tạo độ trễ, drop kết nối và ngắt phản hồi.
+- A client script or tool sending HTTP requests.
+- An API server creating orders.
+- A relational database or database supporting transactions.
+- A message broker supporting acknowledgments and redelivery.
+- A worker processing events.
+- A mock payment provider storing operation IDs.
+- A proxy or fault-injection tool to inject latency, drop connections, and abort responses.
 
-Không phụ thuộc vào một sản phẩm cụ thể. Điều quan trọng là môi trường phải cho phép kiểm soát thời điểm lỗi và quan sát trạng thái sau mỗi lần thử.
+Nothing depends on one specific product. What matters is controlling failure timing and inspecting state after each attempt.
 
-### 2.1. Cấu trúc dữ liệu tham khảo
+### 2.1. Reference data schema
 
-Các bảng sau minh họa những dữ liệu cần lưu. Cú pháp thực tế phụ thuộc hệ quản trị database.
+The tables below illustrate what data must be stored. Exact syntax depends on the database engine.
 
 ~~~sql
 CREATE TABLE orders (
@@ -155,11 +155,11 @@ CREATE TABLE inbox (
 );
 ~~~
 
-Bảng inventory và payment mock có thể được bổ sung để theo dõi số lượng hàng và số lần thực hiện payment operation. Cần dùng kiểu dữ liệu phù hợp cho tiền tệ, chẳng hạn số nguyên theo đơn vị nhỏ nhất, thay vì số thực dấu phẩy động.
+Inventory and mock payment tables can be added to track stock levels and payment operation counts. Use appropriate monetary data types—such as integers in minor currency units—instead of floating-point numbers.
 
-### 2.2. Mẫu yêu cầu tạo đơn
+### 2.2. Sample order creation request
 
-Client gửi một yêu cầu có key ổn định cho ý định đặt hàng:
+The client sends a request with a stable key for its order intent:
 
 ~~~http
 POST /orders HTTP/1.1
@@ -175,37 +175,37 @@ Idempotency-Key: order-intent-7f83c1
 }
 ~~~
 
-Nếu client timeout, nó phải gửi lại cùng key và cùng nội dung cho cùng ý định đặt hàng. Nếu người dùng thật sự tạo một đơn hàng mới, client tạo key mới.
+If the client times out, it must resend the exact same key and payload for that same order intent. If the user genuinely places a new order, the client generates a new key.
 
-### 2.3. Hợp đồng idempotency của API
+### 2.3. API idempotency contract
 
-Trong bài thực hành, thống nhất hợp đồng sau:
+In this lab, enforce the following contract:
 
-| Trường hợp | Hành vi API mong đợi |
+| Case | Expected API behavior |
 |---|---|
-| Key chưa tồn tại, payload hợp lệ | Tạo một order, lưu kết quả và outbox event |
-| Cùng key, cùng payload, xử lý đã hoàn tất | Trả lại order/result đã lưu |
-| Cùng key, payload khác | Trả lỗi xung đột, ví dụ 409 |
-| Cùng key, request đầu đang xử lý | Trả trạng thái đang xử lý hoặc cho client truy vấn operation |
-| Database chưa commit | Không được báo thành công; client có thể retry cùng key |
-| Commit xong nhưng response mất | Retry cùng key phải lấy lại kết quả đã commit |
+| Key does not exist, valid payload | Create one order, save result and outbox event |
+| Same key, same payload, already completed | Return saved order/result |
+| Same key, different payload | Return conflict error, e.g., 409 |
+| Same key, initial request still in flight | Return in-progress status or let client poll operation |
+| Database did not commit | Never report success; client may retry with same key |
+| Committed yet response lost | Retrying same key retrieves committed result |
 
-Key cần có phạm vi rõ ràng, chẳng hạn tenant hoặc customer kết hợp endpoint. Thời gian lưu key phải dài hơn khoảng thời gian client, gateway hoặc queue có thể gửi lại yêu cầu.
+Keys must be clearly scoped, such as tenant or customer combined with endpoint. Key retention must exceed the window during which clients, gateways, or queues may resend requests.
 
-## 3. Thiết kế luồng xử lý an toàn
+## 3. Designing a Safe Processing Flow
 
-### 3.1. API ghi đơn hàng và outbox trong cùng transaction
+### 3.1. API writes order and outbox in the same transaction
 
-Khi nhận yêu cầu hợp lệ, API thực hiện một transaction:
+Upon receiving a valid request, the API executes one transaction:
 
-1. Tạo hoặc chiếm bản ghi idempotency key.
-2. Nếu key đã tồn tại, kiểm tra request hash và xử lý theo trạng thái đã lưu.
-3. Nếu key mới, tạo order.
-4. Tạo event order-created trong outbox.
-5. Lưu response hoặc order ID vào bản ghi idempotency.
-6. Commit transaction.
+1. Insert or claim the idempotency key record.
+2. If the key already exists, check the request hash and act per saved status.
+3. If the key is new, create the order.
+4. Insert an `order-created` event into `outbox`.
+5. Save the response or order ID into the idempotency record.
+6. Commit the transaction.
 
-Việc ghi order và outbox trong cùng transaction tránh tình huống order đã được tạo nhưng event cần phát lại không có bản ghi bền vững.
+Writing the order and outbox in the same transaction avoids the situation where an order exists yet no durable event record exists to emit.
 
 ~~~text
 BEGIN
@@ -216,28 +216,28 @@ BEGIN
 COMMIT
 ~~~
 
-Nếu transaction rollback, cả order và outbox event đều không được xem là đã tạo. Client có thể gửi lại cùng key.
+If the transaction rolls back, neither order nor outbox event is considered created. The client can retry with the same key.
 
-Nếu database commit nhưng API dừng trước khi trả response, lần retry tra được idempotency record và trả lại order ID cũ.
+If the database commits yet the API stops before returning the response, a retry looks up the idempotency record and returns the original order ID.
 
 ### 3.2. Outbox publisher
 
-Một tiến trình publisher đọc các outbox event chưa gửi và publish sang broker.
+A publisher process reads unsent outbox events and publishes them to the broker.
 
-Trình tự thường dùng:
+Typical sequence:
 
-1. Claim một nhóm event đang pending bằng lease hoặc cơ chế khóa phù hợp.
-2. Publish event lên broker.
-3. Chờ broker xác nhận đã nhận theo mức bền vững mà cấu hình yêu cầu.
-4. Đánh dấu event đã publish trong database.
+1. Claim a batch of pending events using a lease or suitable locking mechanism.
+2. Publish events to the broker.
+3. Wait for broker acknowledgment matching the configured durability level.
+4. Mark events as published in the database.
 
-Có một cửa sổ lỗi quan trọng: broker đã nhận event nhưng publisher dừng trước khi cập nhật outbox thành published. Khi khởi động lại, publisher có thể gửi event lần nữa.
+There is a critical failure window: the broker receives the event, yet the publisher stops before marking the outbox record published. Upon restart, the publisher may send the event again.
 
-Đây là hành vi giao ít nhất một lần thường gặp. Không nên cố giả định rằng publisher luôn có thể biết chắc một lần publish đã đến broker nếu acknowledgement bị mất. Consumer cần có cơ chế chống trùng.
+This is standard at-least-once delivery behavior. Never assume a publisher can always know for certain whether a publish reached the broker if an acknowledgment is lost. Consumers need deduplication mechanisms.
 
-### 3.3. Worker và inbox
+### 3.3. Worker and inbox
 
-Worker nhận event và thực hiện cập nhật nghiệp vụ. Bản ghi inbox được ghi cùng transaction với các thay đổi nội bộ.
+The worker receives events and performs business updates. The inbox record is written in the same transaction as internal state changes.
 
 ~~~text
 BEGIN
@@ -253,200 +253,200 @@ COMMIT
 Acknowledge message
 ~~~
 
-Unique constraint trên cặp consumer_name và event_id giúp chỉ một lần xử lý được quyền thực hiện tác dụng phụ nội bộ. Nếu transaction thất bại, bản ghi inbox và thay đổi inventory cùng rollback. Khi message được giao lại, worker có thể xử lý lại từ đầu.
+A unique constraint on `(consumer_name, event_id)` ensures only one processing attempt can apply internal side effects. If the transaction fails, both the inbox insert and inventory update roll back together. When redelivered, the worker can process cleanly from the start.
 
-Nếu transaction commit thành công nhưng worker dừng trước acknowledgement, broker có thể giao lại message. Lần tiếp theo, inbox phát hiện event ID đã xử lý và worker xác nhận message mà không giảm tồn kho lần nữa.
+If the transaction commits yet the worker stops before acknowledging, the broker may redeliver the message. On the next attempt, the inbox detects the already-processed event ID and the worker acknowledges the message without decrementing inventory again.
 
-### 3.4. Tác dụng phụ bên ngoài
+### 3.4. External side effects
 
-Không nên giả định transaction database có thể rollback một lệnh đã gửi đến payment provider hoặc dịch vụ email. Nếu worker gọi hệ thống ngoài rồi database transaction thất bại, hai hệ thống có thể ở trạng thái khác nhau.
+Never assume a database transaction can roll back a call already sent to a payment provider or email service. If a worker calls an external system and then the database transaction fails, the two systems can diverge.
 
-Trong bài thực hành, mock payment API hỗ trợ idempotency theo payment operation ID. Worker sử dụng cùng một operation ID trong mọi lần retry. Provider lưu kết quả đầu tiên và trả lại kết quả đó cho các lần gọi trùng.
+In this lab, the mock payment API supports idempotency by payment operation ID. The worker reuses the exact same operation ID across all retries. The provider saves the first result and returns it on duplicate calls.
 
-Nếu hệ thống ngoài không hỗ trợ idempotency, cần một quy trình đối soát: truy vấn trạng thái giao dịch, dùng mã tham chiếu duy nhất và xử lý các trạng thái không chắc chắn. Không nên tạo operation ID mới chỉ vì client hoặc worker timeout.
+If an external system lacks idempotency support, a reconciliation workflow is required: query transaction status, attach unique reference IDs, and handle uncertain states. Never generate a new operation ID merely because a client or worker timed out.
 
-## 4. Thiết lập đường cơ sở trước khi gây lỗi
+## 4. Establishing a Baseline Before Injecting Faults
 
-Trước khi mô phỏng lỗi, chạy một giao dịch bình thường và ghi lại trạng thái.
+Before simulating faults, run a normal transaction and record the state.
 
-### Bước 1: Khởi tạo dữ liệu
+### Step 1: Initialize data
 
-Tạo một mặt hàng có tồn kho ban đầu là 10. Tạo một khách hàng thử nghiệm và một mock payment account. Xóa dữ liệu của lần thử trước hoặc dùng ID mới cho từng lượt thử để tránh nhầm lẫn.
+Create an item with initial stock 10. Create a test customer and mock payment account. Clear previous test data or use fresh IDs per trial to avoid confusion.
 
-### Bước 2: Gửi yêu cầu tạo đơn
+### Step 2: Send order creation request
 
-Gửi POST /orders với key order-intent-A và payload có quantity bằng 2. Lưu lại:
+Send `POST /orders` with key `order-intent-A` and payload `quantity` equal to 2. Save:
 
-- HTTP status và response body.
+- HTTP status and response body.
 - Idempotency key.
 - Order ID.
 - Event ID.
-- Thời điểm request bắt đầu và kết thúc.
+- Request start and end timestamps.
 
-### Bước 3: Theo dõi xử lý bất đồng bộ
+### Step 3: Observe asynchronous processing
 
-Chờ worker nhận event và hoàn tất. Kiểm tra:
+Wait for the worker to receive the event and finish. Verify:
 
-- Có đúng một order.
-- Order chuyển đến trạng thái mong đợi.
-- Tồn kho giảm từ 10 xuống 8.
-- Inbox có một event ID tương ứng.
-- Outbox event được đánh dấu published.
-- Mock provider có tối đa một payment operation thành công.
+- Exactly one order exists.
+- Order transitioned to the expected status.
+- Inventory decreased from 10 to 8.
+- Inbox holds one corresponding event ID.
+- Outbox event is marked published.
+- Mock provider has at most one successful payment operation.
 
-### Bước 4: Lưu đường cơ sở
+### Step 4: Record baseline
 
-Ghi lại số lượng bản ghi và trạng thái. Các giá trị này là mốc để so sánh sau khi fault injection.
+Record row counts and statuses. These values serve as the baseline to compare against after fault injection.
 
-| Thành phần | Trạng thái kỳ vọng sau luồng bình thường |
+| Component | Expected state after normal flow |
 |---|---|
-| orders | 1 order cho order-intent-A |
-| idempotency_keys | 1 key hoàn tất, gắn với order ID |
-| outbox | 1 event đã publish |
-| inbox | 1 event đã xử lý |
-| inventory | 10 - 2 = 8 |
-| mock payment | Tối đa 1 charge cho operation ID |
+| `orders` | 1 order for `order-intent-A` |
+| `idempotency_keys` | 1 completed key bound to order ID |
+| `outbox` | 1 published event |
+| `inbox` | 1 processed event |
+| `inventory` | 10 - 2 = 8 |
+| mock payment | At most 1 charge for operation ID |
 
-## 5. Mô phỏng lỗi mạng tại các thời điểm khác nhau
+## 5. Simulating Network Failures at Different Points
 
-Một timeout không cho biết server đã thực hiện nghiệp vụ hay chưa. Vì vậy, hãy tạo lỗi ở những điểm khác nhau của luồng và quan sát kết quả.
+A timeout does not tell you whether the server executed the business logic. Therefore, inject faults at distinct points along the pipeline and observe outcomes.
 
-### 5.1. Tình huống A: request bị mất trước khi đến API
+### 5.1. Scenario A: request lost before reaching API
 
-**Cách mô phỏng:** dùng proxy hoặc firewall trong môi trường thử nghiệm để drop kết nối trước khi request được chuyển đến API.
+**How to simulate:** use a proxy or firewall in the test environment to drop the connection before the request is forwarded to the API.
 
-**Quan sát:**
+**Observations:**
 
-- Client nhận connection error hoặc timeout.
-- API không có log xử lý request.
-- Database không có order hoặc idempotency record cho key đó.
+- Client receives a connection error or timeout.
+- API has no log of processing the request.
+- Database has no order or idempotency record for that key.
 
-**Hành động:** client retry cùng idempotency key và payload.
+**Action:** client retries with the same idempotency key and payload.
 
-**Kết quả mong đợi:** API xử lý yêu cầu mới và tạo đúng một order.
+**Expected result:** API processes the fresh request and creates exactly one order.
 
-Tình huống này cho thấy retry có thể cần thiết để hoàn tất yêu cầu khi lần gửi đầu chưa đến server.
+This scenario shows why retries can be necessary to complete a request when the initial attempt never reached the server.
 
-### 5.2. Tình huống B: API commit xong nhưng response bị mất
+### 5.2. Scenario B: API commits yet response is lost
 
-**Cách mô phỏng:** đặt proxy drop response từ API sau khi database transaction đã commit. Có thể thêm một điểm fault injection sau commit và trước khi gửi response.
+**How to simulate:** configure the proxy to drop the API response after the database transaction commits. Alternatively, add a fault-injection hook after commit and before sending the response.
 
-**Quan sát:**
+**Observations:**
 
-- Client timeout.
-- Database đã có order và idempotency record.
-- Outbox event đã được tạo.
-- Client không biết kết quả.
+- Client times out.
+- Database already contains the order and idempotency record.
+- Outbox event has been created.
+- Client does not know the outcome.
 
-**Hành động:** retry cùng key và cùng payload.
+**Action:** retry with the same key and same payload.
 
-**Kết quả mong đợi:** API phát lại response đã lưu, giữ nguyên order ID và không tạo order mới.
+**Expected result:** API replays the saved response, keeps the original order ID, and creates no new order.
 
-Đây là tình huống chứng minh vai trò của idempotency key. Nếu retry dùng key mới, API có thể hiểu đó là một ý định mới và tạo đơn trùng.
+This scenario proves the value of idempotency keys. If a retry used a new key, the API would interpret it as a new intent and create a duplicate order.
 
-### 5.3. Tình huống C: kết nối bị ngắt trong lúc API đang xử lý
+### 5.3. Scenario C: connection dropped mid-API processing
 
-**Cách mô phỏng:** trì hoãn database hoặc ngắt kết nối API đến database trong khi transaction đang chạy.
+**How to simulate:** delay the database or sever the API-to-database connection while the transaction is in flight.
 
-**Quan sát:** API có thể rollback, commit hoặc để trạng thái kết quả chưa rõ với client tùy thời điểm lỗi.
+**Observations:** the API may roll back, commit, or leave the outcome ambiguous to the client depending on exact failure timing.
 
-**Hành động:** không suy luận từ timeout rằng transaction chắc chắn rollback. Sau khi database phục hồi, kiểm tra idempotency record và order. Retry cùng key.
+**Action:** never infer from a timeout that the transaction definitely rolled back. Once the database recovers, inspect the idempotency record and order. Retry with the same key.
 
-**Kết quả mong đợi:** nếu transaction đã commit, API trả lại kết quả cũ; nếu transaction rollback, API có thể thực hiện lại. Không có hai order cho cùng ý định.
+**Expected result:** if the transaction committed, the API returns the old result; if it rolled back, the API can execute it cleanly. Never two orders for the same intent.
 
-### 5.4. Tình huống D: broker tạm thời không sẵn sàng
+### 5.4. Scenario D: broker temporarily unavailable
 
-**Cách mô phỏng:** dừng broker hoặc chặn kết nối publisher đến broker trong một khoảng thời gian.
+**How to simulate:** stop the broker or block publisher-to-broker connectivity temporarily.
 
-**Quan sát:**
+**Observations:**
 
-- Order đã commit trong database.
-- Outbox event vẫn ở trạng thái pending hoặc retryable.
-- Worker chưa nhận được event.
-- Trạng thái đơn hàng có thể là ACCEPTED hoặc PENDING_PROCESSING.
+- Order is committed in the database.
+- Outbox event stays in pending or retryable state.
+- Worker has not yet received the event.
+- Order status may be `ACCEPTED` or `PENDING_PROCESSING`.
 
-**Hành động:** khôi phục broker và để publisher tiếp tục gửi outbox.
+**Action:** restore the broker and let the publisher resume dispatching outbox events.
 
-**Kết quả mong đợi:** event cuối cùng được publish và worker xử lý. Không cần client tạo lại order.
+**Expected result:** the event is eventually published and processed by the worker. No client order resubmission is needed.
 
-### 5.5. Tình huống E: broker nhận event nhưng publisher chưa đánh dấu outbox
+### 5.5. Scenario E: broker receives event yet publisher stops before marking outbox
 
-**Cách mô phỏng:** publisher gửi event thành công, sau đó dừng ngay trước khi cập nhật outbox status.
+**How to simulate:** publisher dispatches the event successfully, then stops right before updating the outbox status.
 
-**Quan sát:** broker đã có message nhưng database vẫn cho thấy outbox pending.
+**Observations:** broker already holds the message while the database still shows outbox pending.
 
-**Hành động:** khởi động lại publisher. Nó có thể gửi cùng event ID lần nữa.
+**Action:** restart the publisher. It may dispatch the same event ID again.
 
-**Kết quả mong đợi:** broker có thể giao hai bản message, nhưng worker chỉ thực hiện thay đổi nghiệp vụ một lần nhờ inbox deduplication.
+**Expected result:** the broker may deliver two message copies, yet the worker applies business mutations only once thanks to inbox deduplication.
 
-### 5.6. Tình huống F: worker dừng trước khi commit
+### 5.6. Scenario F: worker stops before commit
 
-**Cách mô phỏng:** dừng worker sau khi bắt đầu transaction nhưng trước commit.
+**How to simulate:** stop the worker after starting the transaction yet before commit.
 
-**Quan sát:** transaction bị rollback khi connection đóng hoặc transaction timeout. Inbox insert và cập nhật inventory không được commit.
+**Observations:** transaction rolls back on connection close or transaction timeout. Inbox insert and inventory update do not commit.
 
-**Hành động:** khởi động lại worker và cho broker giao lại message.
+**Action:** restart the worker and let the broker redeliver the message.
 
-**Kết quả mong đợi:** worker xử lý message và giảm tồn kho đúng một lần.
+**Expected result:** worker processes the message and decrements inventory exactly once.
 
-### 5.7. Tình huống G: worker commit nhưng dừng trước acknowledgement
+### 5.7. Scenario G: worker commits yet stops before acknowledgment
 
-**Cách mô phỏng:** dừng worker sau khi database commit thành công nhưng trước khi gửi ack cho broker.
+**How to simulate:** stop the worker after the database commit succeeds yet before sending ACK to the broker.
 
-**Quan sát:**
+**Observations:**
 
-- Inbox đã có event ID.
-- Tồn kho đã giảm.
-- Trạng thái order đã cập nhật.
-- Broker chưa nhận acknowledgement nên message có thể được giao lại.
+- Inbox contains the event ID.
+- Inventory has decremented.
+- Order status is updated.
+- Broker never received acknowledgment, so the message can be redelivered.
 
-**Hành động:** khởi động worker và để broker redeliver message.
+**Action:** restart the worker and let the broker redeliver the message.
 
-**Kết quả mong đợi:** worker thấy event ID đã có trong inbox, không thực hiện lại cập nhật tồn kho, rồi ack message.
+**Expected result:** worker sees the event ID already exists in `inbox`, skips repeating the inventory update, and ACKs the message.
 
-Đây là tình huống quan trọng để kiểm chứng rằng deduplication và cập nhật nghiệp vụ nằm trong cùng transaction.
+This is a crucial test to verify that deduplication and business updates live in the same transaction.
 
-## 6. Bảng tổng hợp fault injection
+## 6. Fault Injection Summary Table
 
-| Tình huống | Điểm gây lỗi | Trạng thái có thể tồn tại | Hành động phục hồi | Điều cần xác minh |
+| Scenario | Fault point | Possible intermediate state | Recovery action | What to verify |
 |---|---|---|---|---|
-| A. Request mất | Trước API | Chưa có order | Retry cùng key | Chỉ tạo một order |
-| B. Response mất | Sau DB commit | Order đã tồn tại | Retry cùng key | Trả lại order ID cũ |
-| C. DB gián đoạn | Trong transaction | Commit hoặc rollback tùy thời điểm | Kiểm tra key rồi retry | Không tạo order trùng |
-| D. Broker ngừng | Trước publish | Outbox pending | Khởi động broker/publisher | Event được gửi sau phục hồi |
-| E. Publisher dừng | Sau publish, trước đánh dấu | Message đã ở broker, outbox còn pending | Publisher gửi lại | Consumer xử lý hiệu ứng một lần |
-| F. Worker dừng | Trước DB commit | Transaction rollback | Broker redelivery | Có thể xử lý lại an toàn |
-| G. Worker dừng | Sau DB commit, trước ack | DB đã cập nhật, message chưa ack | Broker redelivery | Inbox chặn tác dụng phụ trùng |
+| A. Request lost | Before API | No order yet | Retry same key | Only one order created |
+| B. Response lost | After DB commit | Order exists | Retry same key | Original order ID returned |
+| C. DB interrupted | Mid-transaction | Commit or rollback depending on timing | Check key then retry | No duplicate order |
+| D. Broker down | Before publish | Outbox pending | Restart broker/publisher | Event published after recovery |
+| E. Publisher stops | After publish, before mark | Message in broker, outbox still pending | Publisher resends | Consumer applies effect once |
+| F. Worker stops | Before DB commit | Transaction rolls back | Broker redelivery | Safe to reprocess |
+| G. Worker stops | After DB commit, before ACK | DB updated, message un-ACKed | Broker redelivery | Inbox blocks duplicate side effects |
 
-Không phải mọi lần lỗi đều tạo ra cùng một trạng thái. Điểm quan trọng của bài thực hành là quan sát dữ liệu và log để xác định điều gì đã commit, điều gì còn pending và điều gì cần retry.
+Not every failure produces the same state. The core takeaway of this lab is inspecting data and logs to determine what committed, what remains pending, and what needs retrying.
 
-## 7. Retry với backoff, jitter và deadline
+## 7. Retrying with Backoff, Jitter, and Deadlines
 
-Client và các thành phần nội bộ không nên retry liên tục. Retry dồn dập có thể làm dịch vụ đang quá tải càng khó phục hồi.
+Clients and internal components must never retry continuously in tight loops. Aggressive retries can prevent an overloaded service from recovering.
 
-Một chính sách minh họa:
+An illustrative policy:
 
-- Timeout mỗi lần gọi: 3 giây.
-- Số lần retry tối đa: 4.
-- Backoff cơ sở: 0,5 giây.
-- Backoff tăng theo cấp số nhân.
-- Có jitter ngẫu nhiên.
-- Deadline tổng thể: 20 giây.
-- Chỉ retry lỗi được xác định là tạm thời và thao tác có thể retry an toàn.
+- Per-attempt timeout: 3 seconds.
+- Maximum retries: 4.
+- Base backoff: 0.5 seconds.
+- Exponential backoff growth.
+- Randomized jitter.
+- Overall deadline: 20 seconds.
+- Retry only transient errors and operations known safe to retry.
 
-Công thức backoff có giới hạn:
+Capped backoff formula:
 
 \[
 d_n = \min(d_{\max}, d_0 \times 2^n)
 \]
 
-Full jitter chọn thời gian chờ ngẫu nhiên:
+Full jitter selects a randomized wait duration:
 
 \[
 d_n = \operatorname{random}(0, \min(d_{\max}, d_0 \times 2^n))
 \]
 
-Pseudo-code:
+Pseudocode:
 
 ~~~text
 attempt = 0
@@ -485,20 +485,20 @@ while attempt <= max_retries:
 return RETRIES_EXHAUSTED
 ~~~
 
-Điểm cần chú ý:
+Key points:
 
-- Cùng một ý định nghiệp vụ phải dùng cùng idempotency key.
-- Không retry lỗi validation hoặc lỗi phân quyền lặp đi lặp lại.
-- Timeout sau khi gửi request là kết quả chưa chắc chắn.
-- Khi retry hết ngân sách, cần trả trạng thái có thể đối soát thay vì tạo key mới.
-- Nếu server trả Retry-After, client nên tôn trọng trong giới hạn deadline.
-- Các tầng client, gateway và service cần phối hợp để tránh nhân số lần retry.
+- The same business intent must reuse the same idempotency key.
+- Never repeatedly retry validation or authorization errors.
+- A timeout after sending a request yields an uncertain outcome.
+- Once retry budget is exhausted, return a reconcilable state rather than minting a new key.
+- If the server returns `Retry-After`, the client should honor it within deadline bounds.
+- Clients, gateways, and services must coordinate to avoid multiplying retry attempts.
 
-## 8. Kiểm tra trạng thái sau phục hồi
+## 8. Checking State After Recovery
 
-Sau mỗi tình huống lỗi, đừng chỉ xem service đã chạy lại hay chưa. Hãy kiểm tra các bất biến nghiệp vụ và mối quan hệ giữa các bảng.
+After each failure scenario, do not merely verify whether services came back up. Check business invariants and cross-table relationships.
 
-### 8.1. Truy vấn trạng thái đơn hàng
+### 8.1. Query order state
 
 ~~~sql
 SELECT order_id, customer_id, status, amount
@@ -506,9 +506,9 @@ FROM orders
 WHERE customer_id = 'customer-42';
 ~~~
 
-Đối với cùng một ý định tạo đơn, chỉ nên có một order ID.
+For the same order-creation intent, there should be only one order ID.
 
-### 8.2. Kiểm tra idempotency record
+### 8.2. Check idempotency record
 
 ~~~sql
 SELECT scope, request_key, request_hash, status, response_data
@@ -516,9 +516,9 @@ FROM idempotency_keys
 WHERE request_key = 'order-intent-A';
 ~~~
 
-Kết quả phải gắn với order ID đã tạo. Cùng key nhưng payload khác phải bị phát hiện là xung đột.
+The record must bind to the created order ID. Same key with a differing payload must be detected as a conflict.
 
-### 8.3. Kiểm tra outbox
+### 8.3. Check outbox
 
 ~~~sql
 SELECT event_id, event_type, status, created_at, published_at
@@ -526,9 +526,9 @@ FROM outbox
 WHERE aggregate_id = '<order-id>';
 ~~~
 
-Nếu broker tạm thời ngừng hoạt động, event có thể còn pending. Sau phục hồi, publisher phải tiếp tục gửi. Nếu publisher đã gửi nhưng chưa đánh dấu, cùng event ID có thể được gửi lại.
+If the broker was temporarily down, the event may remain pending. After recovery, the publisher must finish sending it. If the publisher sent without marking, the same event ID may be resent.
 
-### 8.4. Kiểm tra inbox
+### 8.4. Check inbox
 
 ~~~sql
 SELECT consumer_name, event_id, processed_at
@@ -536,62 +536,62 @@ FROM inbox
 WHERE event_id = '<event-id>';
 ~~~
 
-Một event đã xử lý thành công chỉ có một bản ghi inbox theo khóa duy nhất của consumer và event. Số lần broker giao message có thể lớn hơn một, nhưng số lần áp dụng hiệu ứng nội bộ phải là một.
+A successfully processed event has a single inbox row under the consumer-and-event unique key. The broker may deliver the message more than once, yet internal effects must apply only once.
 
-### 8.5. Kiểm tra tồn kho và thanh toán
+### 8.5. Check inventory and payment
 
-Với mặt hàng có tồn kho ban đầu 10 và một đơn hàng quantity 2:
+For an item with initial stock 10 and an order of quantity 2:
 
 \[
 \text{Expected inventory} = 10 - 2 = 8
 \]
 
-Tồn kho phải là 8 sau mọi lần retry và redelivery của cùng event. Mock payment provider cũng phải có tối đa một charge cho cùng payment operation ID.
+Inventory must be 8 after all retries and redeliveries of that event. The mock payment provider must also have at most one charge for the same payment operation ID.
 
-Nếu hệ thống cho phép hủy đơn hoặc hoàn tiền, cần xét các chuyển trạng thái nghiệp vụ tiếp theo. Một khoản hoàn tiền là một thao tác mới có operation ID riêng, không phải retry của khoản charge ban đầu.
+If the system supports cancellation or refunds, account for subsequent state transitions. A refund is a brand-new operation with its own operation ID, not a retry of the original charge.
 
-## 9. Quan sát hệ thống trong khi thử nghiệm
+## 9. Observing the System During Testing
 
-Để hiểu điều gì đã xảy ra, các thành phần cần ghi log có thể liên kết với nhau. Một bộ trường log tham khảo:
+To understand what happened, components must emit correlated logs. A reference log schema:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| request_id | Định danh một lần gọi HTTP |
-| idempotency_key | Định danh ý định nghiệp vụ |
-| order_id | Tài nguyên được tạo |
-| event_id | Định danh sự kiện trong outbox/broker |
-| delivery_attempt | Số lần broker giao message |
-| consumer_name | Worker xử lý message |
-| payment_operation_id | Định danh thao tác thanh toán |
-| trace_id | Liên kết các span qua nhiều dịch vụ |
-| status | Kết quả của từng bước |
-| duration_ms | Thời gian thực hiện |
-| error_class | Nhóm lỗi, ví dụ timeout hoặc connection reset |
+| `request_id` | Identifies a single HTTP call |
+| `idempotency_key` | Identifies the business intent |
+| `order_id` | Created resource |
+| `event_id` | Identifies event in outbox/broker |
+| `delivery_attempt` | Broker delivery count for message |
+| `consumer_name` | Worker processing message |
+| `payment_operation_id` | Identifies payment operation |
+| `trace_id` | Links spans across services |
+| `status` | Outcome of each step |
+| `duration_ms` | Execution duration |
+| `error_class` | Error category, e.g., timeout or connection reset |
 
-Không ghi token, mật khẩu, thông tin thẻ hoặc dữ liệu cá nhân không cần thiết vào log. Idempotency key có thể xuất hiện trong log để truy vết, nhưng cần kiểm soát quyền đọc và chính sách lưu giữ.
+Never log tokens, passwords, card details, or unnecessary personal data. Idempotency keys may appear in logs for tracing, subject to access control and retention policies.
 
-### 9.1. Metric hữu ích
+### 9.1. Useful metrics
 
-Theo dõi các chỉ số:
+Track these indicators:
 
-- Số request timeout và tỷ lệ lỗi theo endpoint.
-- Số lần retry ở client và service.
-- Số request trùng theo idempotency key.
-- Số outbox event đang pending và tuổi event lâu nhất.
-- Độ trễ từ lúc tạo outbox đến lúc publish.
-- Số message redelivery.
-- Số event bị inbox nhận diện là duplicate.
-- Độ sâu queue và tuổi message cũ nhất.
-- Số message chuyển vào dead-letter queue.
-- Thời gian xử lý worker.
-- Số transaction rollback.
-- Số payment operation bị truy vấn lại hoặc đối soát.
+- Timed-out requests and error rates per endpoint.
+- Retry counts at client and service layers.
+- Duplicate requests matched by idempotency key.
+- Pending outbox events and age of oldest pending event.
+- Latency from outbox creation to publish.
+- Message redelivery counts.
+- Events flagged as duplicates by inbox.
+- Queue depth and age of oldest message.
+- Messages moved to dead-letter queues.
+- Worker processing duration.
+- Rolled-back transaction counts.
+- Payment operations queried or reconciled.
 
-Một metric như số duplicate tăng không nhất thiết là lỗi nếu hệ thống đang phục hồi sau một lần publisher restart. Điều quan trọng là duplicate không làm thay đổi trạng thái nghiệp vụ thêm lần nữa.
+A metric such as rising duplicates is not automatically an error if the system is recovering from a publisher restart. What matters is that duplicates do not re-apply business state changes.
 
-### 9.2. Trace một ý định qua nhiều lần thử
+### 9.2. Tracing one intent across multiple attempts
 
-Một ý định đặt hàng có thể có nhiều request ID vì client retry, nhưng phải giữ cùng idempotency key và cuối cùng gắn với một order ID.
+One order intent can have multiple request IDs due to client retries, yet must retain the same idempotency key and bind to a single order ID.
 
 ~~~text
 trace: T-100
@@ -604,223 +604,221 @@ trace: T-100
   inventory    -> decremented once
 ~~~
 
-Trace giúp phân biệt số lần truyền thông điệp với số lần thực hiện hiệu ứng nghiệp vụ.
+Traces separate how many times messages were transmitted from how many times business effects executed.
 
-## 10. Dead-letter queue và xử lý message không thể hoàn tất
+## 10. Dead-Letter Queues and Unprocessable Messages
 
-Không phải message nào cũng sẽ xử lý thành công sau vài lần retry. Một message có payload không hợp lệ, tham chiếu tài nguyên không tồn tại hoặc vi phạm ràng buộc nghiệp vụ có thể thất bại mãi mãi.
+Not every message will succeed after a few retries. A message with an invalid payload, missing referenced resource, or business constraint violation can fail forever.
 
-**Dead-letter queue (DLQ)** giữ các message đã vượt chính sách retry hoặc được xác định là không thể xử lý tự động. DLQ cần có quy trình vận hành:
+A **Dead-Letter Queue (DLQ)** holds messages that exceeded retry policies or were flagged as unprocessable automatically. DLQs require an operational procedure:
 
-1. Ghi nguyên nhân và số lần thử.
-2. Giữ event ID và thông tin truy vết.
-3. Phân loại lỗi tạm thời hay lỗi dữ liệu.
-4. Sửa nguyên nhân hoặc dữ liệu theo quy trình có kiểm soát.
-5. Quyết định replay, bỏ qua hoặc xử lý thủ công.
-6. Theo dõi kết quả sau replay.
+1. Record failure reason and attempt count.
+2. Preserve event ID and tracing metadata.
+3. Classify transient errors vs. data errors.
+4. Fix the root cause or data through a controlled workflow.
+5. Decide whether to replay, skip, or handle manually.
+6. Monitor outcomes after replay.
 
-Không nên tự động replay toàn bộ DLQ mà không kiểm tra. Nếu lỗi nghiệp vụ chưa được sửa, message sẽ tiếp tục thất bại; nếu tác dụng phụ đã xảy ra nhưng acknowledgement bị mất, replay cần dựa vào inbox và idempotency để tránh lặp.
+Never blindly replay an entire DLQ without inspection. If a business bug remains unfixed, messages will keep failing; if external side effects occurred before acknowledgment was lost, replay must rely on inbox and idempotency to avoid duplication.
 
-## 11. Phục hồi khi database hoặc worker khởi động lại
+## 11. Recovering When Databases or Workers Restart
 
-### 11.1. Database phục hồi
+### 11.1. Database recovery
 
-Sau khi database khởi động lại:
+After a database restarts:
 
-- Kiểm tra trạng thái recovery và tính nhất quán của transaction.
-- Xác định các transaction đã commit và rollback.
-- Kiểm tra kết nối từ API, publisher và worker.
-- Xác minh bản ghi idempotency, outbox và inbox còn tồn tại.
-- Chỉ mở lại luồng xử lý khi database sẵn sàng nhận ghi.
+- Check recovery status and transaction consistency.
+- Verify committed vs. rolled-back transactions.
+- Verify connections from API, publisher, and workers.
+- Confirm idempotency, outbox, and inbox records survived.
+- Re-open write traffic only once the database is ready for writes.
 
-Database có thể phục hồi transaction đã commit từ log bền vững. Tuy nhiên, kết quả phụ thuộc cấu hình durability, loại storage và chính sách backup. Không nên coi mọi lần database restart là bằng chứng rằng dữ liệu đã được ghi bền vững.
+Databases can recover committed transactions from durable logs. However, outcomes depend on durability configuration, storage type, and backup policies. Never treat every database restart as proof that data is durably persisted.
 
-### 11.2. Worker khởi động lại
+### 11.2. Worker restart
 
-Worker cần có thể tiếp tục từ message chưa ack hoặc từ các message trong queue. Khi nhận lại message đã xử lý, inbox deduplication ngăn thực hiện tác dụng phụ lần nữa.
+Workers must be able to resume from unacknowledged messages or queued messages. When receiving an already-processed message, inbox deduplication prevents repeating side effects.
 
-Worker cũng cần xử lý trạng thái đang dở dang. Nếu có một bản ghi operation IN_PROGRESS, hệ thống cần xác định nó còn đang chạy, đã hoàn tất bên ngoài hay cần đối soát trước khi thử lại.
+Workers also need to handle in-flight states. If an operation record shows `IN_PROGRESS`, the system must determine whether it is still running, already finished externally, or requires reconciliation before retrying.
 
-### 11.3. Publisher khởi động lại
+### 11.3. Publisher restart
 
-Publisher quét outbox còn pending hoặc lease đã hết hạn. Một event đã publish nhưng chưa đánh dấu có thể được gửi lại. Đây là lý do event ID phải ổn định và consumer cần chống trùng.
+The publisher scans outbox entries still pending or with expired leases. An already-published yet unmarked event may be resent. This is why event IDs must remain stable and consumers must deduplicate.
 
-Không nên xóa outbox record ngay sau lần publish đầu nếu hệ thống cần khả năng điều tra hoặc đối soát. Chính sách retention phải cân bằng dung lượng, kiểm toán và khả năng replay.
+Do not delete outbox records immediately after the first publish if investigation or reconciliation capabilities are needed. Retention policies must balance storage, auditing, and replayability.
 
-## 12. Kế hoạch chạy lab theo thứ tự
+## 12. Sequential Lab Execution Plan
 
-Thực hiện các bước sau trong môi trường local/staging. Mỗi lần thử nên dùng ID riêng hoặc reset dữ liệu về một trạng thái xác định.
+Run the following steps in local/staging. Each trial should use fresh IDs or reset data to a known clean state.
 
-### Giai đoạn 1: Đường cơ sở
+### Phase 1: Baseline
 
-- Khởi động API, database, broker, publisher, worker và mock provider.
-- Tạo mặt hàng tồn kho 10.
-- Gửi một yêu cầu tạo đơn với key duy nhất.
-- Chờ worker hoàn tất.
-- Ghi lại order ID, event ID, payment operation ID và tồn kho.
-- Xác minh các bất biến ban đầu.
+- Start API, database, broker, publisher, worker, and mock provider.
+- Create an item with stock 10.
+- Send an order creation request with a unique key.
+- Wait for the worker to finish.
+- Record order ID, event ID, payment operation ID, and inventory.
+- Verify initial invariants.
 
-### Giai đoạn 2: Retry phía client
+### Phase 2: Client-side retries
 
-- Drop request trước khi API nhận.
-- Ghi nhận timeout.
-- Retry cùng key và payload.
-- Xác minh chỉ có một order.
+- Drop the request before the API receives it.
+- Observe the timeout.
+- Retry with the same key and payload.
+- Verify only one order exists.
 
-Sau đó, drop response sau commit. Retry lại cùng key và xác minh API trả order ID cũ.
+Next, drop the response after commit. Retry with the same key and verify the API returns the original order ID.
 
-### Giai đoạn 3: Duplicate message
+### Phase 3: Duplicate messages
 
-- Publish cùng event ID hai lần hoặc cấu hình broker redelivery.
-- Xác minh worker chỉ giảm tồn kho một lần.
-- Kiểm tra inbox chỉ có một record cho consumer/event.
+- Publish the same event ID twice or trigger broker redelivery.
+- Verify the worker decrements inventory only once.
+- Verify inbox has only one row for that consumer/event.
 
-### Giai đoạn 4: Crash window của worker
+### Phase 4: Worker crash windows
 
-- Dừng worker trước commit và quan sát rollback.
-- Khởi động lại worker, xác minh message được xử lý.
-- Dừng worker sau commit nhưng trước ack.
-- Để broker giao lại, xác minh inbox chặn tác dụng phụ trùng.
+- Stop the worker before commit and observe rollback.
+- Restart the worker; verify the message completes.
+- Stop the worker after commit yet before ACK.
+- Let the broker redeliver; verify inbox blocks duplicate side effects.
 
-### Giai đoạn 5: Broker và publisher recovery
+### Phase 5: Broker and publisher recovery
 
-- Dừng broker khi có outbox pending.
-- Khôi phục broker.
-- Quan sát publisher gửi lại.
-- Mô phỏng publisher dừng sau publish nhưng trước khi đánh dấu.
-- Xác minh duplicate được consumer xử lý an toàn.
+- Stop the broker while outbox rows are pending.
+- Restore the broker.
+- Observe the publisher resend.
+- Simulate publisher stopping after publish yet before marking outbox.
+- Verify duplicates are safely handled by the consumer.
 
-### Giai đoạn 6: Kiểm tra vận hành
+### Phase 6: Operational checks
 
-- Xem queue depth, tuổi outbox pending và redelivery count.
-- Kiểm tra trace xuyên các lần retry.
-- Đưa một message lỗi có chủ đích vào DLQ.
-- Thực hiện quy trình sửa nguyên nhân và replay có kiểm soát.
-- Ghi lại thời gian phục hồi và các bước thủ công.
+- Inspect queue depth, pending outbox age, and redelivery counts.
+- Trace across retry attempts.
+- Route an intentionally failing message to the DLQ.
+- Follow the procedure to fix the cause and replay safely.
+- Record recovery time and manual steps.
 
-### Giai đoạn 7: Tổng kết bằng chứng
+### Phase 7: Evidence summary
 
-- Chạy lại truy vấn kiểm tra orders, idempotency, outbox, inbox, inventory và payment.
-- So sánh với các bất biến.
-- Ghi lại những trường hợp không đạt.
-- Đề xuất thay đổi và chạy lại đúng kịch bản đã thất bại.
+- Re-run verification queries across `orders`, `idempotency_keys`, `outbox`, `inbox`, `inventory`, and payment.
+- Compare against invariants.
+- Document any failing cases.
+- Propose fixes and re-run the exact failed scenarios.
 
-## 13. Tiêu chí chấp nhận
+## 13. Acceptance Criteria
 
-Một lượt thực hành được xem là đạt khi:
+A lab run passes when:
 
-| Tiêu chí | Kết quả cần có |
+| Criterion | Required outcome |
 |---|---|
-| Retry sau khi request mất | Một order được tạo sau khi retry |
-| Retry sau khi response mất | Trả lại cùng order ID, không tạo order mới |
-| Cùng key, payload khác | Bị từ chối theo hợp đồng |
-| Duplicate message | Tồn kho chỉ thay đổi một lần |
-| Worker crash trước commit | Transaction rollback và message có thể xử lý lại |
-| Worker crash sau commit trước ack | Redelivery không lặp tác dụng phụ |
-| Broker ngừng tạm thời | Outbox còn pending và được publish sau phục hồi |
-| Publisher crash sau publish | Duplicate event được consumer nhận diện |
-| Payment provider timeout | Cùng operation ID không tạo charge thứ hai |
-| Message không xử lý được | Được ghi nhận và đưa vào DLQ theo chính sách |
-| Phục hồi dịch vụ | Các bất biến nghiệp vụ vẫn đúng |
+| Retry after lost request | One order created after retry |
+| Retry after lost response | Same order ID returned, no new order created |
+| Same key, different payload | Rejected per contract |
+| Duplicate message | Inventory changes only once |
+| Worker crash before commit | Transaction rolls back and message can be reprocessed |
+| Worker crash after commit before ACK | Redelivery does not repeat side effects |
+| Temporary broker outage | Outbox stays pending and publishes after recovery |
+| Publisher crash after publish | Duplicate event recognized by consumer |
+| Payment provider timeout | Same operation ID creates no second charge |
+| Unprocessable message | Recorded and routed to DLQ per policy |
+| Service recovery | Business invariants still hold |
 
-Có thể chấm kết quả theo ba mức:
+Results can be graded at three levels:
 
-- **Đạt:** mọi bất biến đều đúng, các tình huống phục hồi đã được kiểm chứng.
-- **Đạt có điều kiện:** trạng thái nghiệp vụ cuối cùng đúng nhưng cần thao tác thủ công hoặc có thời gian phục hồi vượt mục tiêu.
-- **Chưa đạt:** có order, charge hoặc cập nhật tồn kho trùng; mất event; hoặc không xác định được trạng thái sau lỗi.
+- **Pass:** all invariants hold and recovery scenarios are verified.
+- **Conditional pass:** final business state is correct yet manual steps were needed or recovery time exceeded target.
+- **Fail:** duplicate orders, charges, or inventory updates occurred; committed events were lost; or post-failure state cannot be determined.
 
-## 14. Phân tích các kết quả thường gặp
+## 14. Analyzing Common Failure Findings
 
-### 14.1. Hai order cùng được tạo sau retry
+### 14.1. Two orders created after retry
 
-Nguyên nhân có thể là client tạo key mới cho mỗi lần thử, server không có unique constraint, hoặc kiểm tra key và tạo order không nằm trong một transaction an toàn.
+Likely causes: client generated a new key per attempt, server lacked a unique constraint, or checking the key and creating the order did not occur inside a safe transaction.
 
-Cách khắc phục: giữ key ổn định ở client, đặt unique constraint theo scope/key và lưu kết quả cùng transaction tạo order.
+Fix: keep the client key stable, enforce a unique constraint on `(scope, request_key)`, and store the result in the same transaction that creates the order.
 
-### 14.2. Tồn kho giảm hai lần sau redelivery
+### 14.2. Inventory decremented twice after redelivery
 
-Nguyên nhân có thể là worker ack sau khi thay đổi dữ liệu nhưng không có inbox, hoặc inbox được ghi trong transaction riêng và không nguyên tử với cập nhật inventory.
+Likely causes: worker acknowledged after mutating data without an inbox, or inbox was written in a separate transaction not atomic with the inventory update.
 
-Cách khắc phục: ghi inbox và thay đổi nghiệp vụ trong cùng transaction; chỉ ack sau commit.
+Fix: write inbox and business updates in the exact same transaction; ACK only after commit.
 
-### 14.3. Event bị mất khi publisher dừng
+### 14.3. Events lost when publisher stops
 
-Nguyên nhân có thể là order đã commit nhưng event chỉ được gửi trực tiếp sau transaction, không có outbox bền vững. API dừng giữa hai bước làm mất event.
+Likely causes: order committed yet the event was emitted directly post-transaction without a durable outbox. Stopping between steps lost the event.
 
-Cách khắc phục: ghi outbox cùng transaction với order và dùng publisher retry.
+Fix: write outbox in the same transaction as the order and use a retrying publisher.
 
-### 14.4. Payment bị charge trùng dù worker có inbox
+### 14.4. Duplicate payment charges despite worker inbox
 
-Inbox chỉ bảo vệ các thao tác nằm trong transaction mà nó bao phủ. Nếu worker gọi provider trước, provider charge thành công, rồi worker chết trước khi ghi inbox/commit, message redelivery có thể gọi charge lần nữa.
+An inbox only protects mutations inside the transaction it encloses. If a worker calls the external provider first, the charge succeeds, and the worker dies before writing inbox/commit, message redelivery can charge again.
 
-Cách khắc phục: dùng payment operation ID ổn định và idempotency key của provider; bổ sung trạng thái operation và reconciliation.
+Fix: use a stable payment operation ID and provider idempotency key; add operation state tracking and reconciliation.
 
-### 14.5. Queue tăng mãi sau khi hệ thống phục hồi
+### 14.5. Queues grow endlessly after recovery
 
-Có thể worker bị lỗi liên tục, throughput thấp hơn tốc độ publish, message bị poison hoặc retry quá nhanh. Cần phân loại lỗi, backoff, DLQ, mở rộng worker có kiểm soát và theo dõi tuổi message cũ nhất.
+Workers may be failing repeatedly, throughput may lag publish rate, poison messages may block processing, or retries may fire too aggressively. Classify errors, add backoff, use DLQs, scale workers carefully, and watch oldest message age.
 
-### 14.6. Log cho thấy success nhưng dữ liệu sai
+### 14.6. Logs show success yet data is wrong
 
-Log success có thể được ghi trước commit hoặc trước khi tác dụng phụ hoàn tất. Cần xác định rõ sự kiện nào được log là “accepted”, “committed”, “published”, “processed” và “acknowledged”. Trạng thái nghiệp vụ phải được xác minh từ dữ liệu bền vững.
+Success logs may have been emitted before commit or before external side effects finished. Clearly define which events log "accepted", "committed", "published", "processed", and "acknowledged". Business state must always be verified from durable storage.
 
-## 15. Kết nối với RPO, RTO và khả năng phục hồi
+## 15. Connecting to RPO, RTO, and Resilience
 
-Các tình huống mất kết nối và retry cũng liên quan đến mục tiêu phục hồi dữ liệu và dịch vụ.
+Disconnects and retries also tie into data and service recovery objectives.
 
-- **RPO** đặt giới hạn dữ liệu có thể mất khi database hoặc storage gặp sự cố.
-- **RTO** đặt giới hạn thời gian đưa API, broker, worker và các phụ thuộc trở lại trạng thái hoạt động.
-- **Backup/restore** giúp phục hồi sau lỗi dữ liệu hoặc mất miền lưu trữ.
-- **Replication** giúp duy trì bản sao gần nguồn, nhưng có thể sao chép cả thao tác xóa hoặc dữ liệu hỏng.
-- **Outbox/inbox** giúp nối các bước bất đồng bộ và xử lý giao lại.
-- **Idempotency** giúp retry không tạo tác dụng phụ nghiệp vụ trùng.
+- **RPO** bounds how much data can be lost when databases or storage fail.
+- **RTO** bounds how long it takes to restore APIs, brokers, workers, and dependencies to service.
+- **Backup/restore** recovers from data corruption or loss of a storage domain.
+- **Replication** maintains near-source copies, though it can also replicate accidental deletions or corruptions.
+- **Outbox/inbox** bridges asynchronous steps and handles redelivery.
+- **Idempotency** ensures retries do not duplicate business side effects.
 
-Một hệ thống có retry đúng nhưng không có backup vẫn có thể mất dữ liệu khi storage hỏng. Một hệ thống có backup nhưng không có idempotency vẫn có thể tạo đơn hoặc thanh toán trùng khi mạng không ổn định. Các cơ chế giải quyết những lớp rủi ro khác nhau và cần được kiểm thử cùng nhau.
+A system with proper retries yet no backups can still lose data on storage failure. A system with backups yet no idempotency can still create duplicate orders or charges on flaky networks. Each mechanism addresses a different risk layer and must be tested together.
 
-### 15.1. Đo thời gian phục hồi trong lab
+### 15.1. Measuring recovery time in the lab
 
-Ghi lại:
+Record:
 
-- Thời điểm phát hiện lỗi.
-- Thời điểm xác định thành phần gây lỗi.
-- Thời điểm broker/database/worker hoạt động trở lại.
-- Thời điểm backlog được xử lý hết.
-- Thời điểm đơn hàng và tồn kho đạt trạng thái nhất quán.
-- Thời điểm nghiệp vụ xác nhận luồng hoàn tất.
+- Time fault was detected.
+- Time faulty component was identified.
+- Time broker/database/worker resumed operation.
+- Time backlog finished draining.
+- Time orders and inventory reached consistent state.
+- Time business verification confirmed end-to-end completion.
 
-Không nên xem việc process đã khởi động là thời điểm kết thúc phục hồi nếu queue vẫn còn backlog hoặc đơn hàng vẫn ở trạng thái không xác định.
+Do not treat process restart time as the end of recovery if queues still hold backlogs or orders remain in ambiguous states.
 
-## 16. Câu hỏi mở rộng
+## 16. Extension Questions
 
-1. Nếu API tạo order và outbox trong hai transaction khác nhau, cửa sổ lỗi nào có thể làm mất event?
-2. Nếu broker hỗ trợ exactly-once processing trong phạm vi nội bộ của nó, vì sao worker vẫn có thể cần inbox?
-3. Nếu worker gửi email trước khi commit database, điều gì xảy ra khi transaction rollback?
-4. Có thể xóa inbox record ngay sau khi xử lý không? Cần dựa vào khoảng thời gian nào để quyết định?
-5. Nếu client timeout và retry sau khi idempotency key hết hạn, hệ thống cần làm gì?
-6. Làm thế nào phân biệt một request bị mất trước khi đến server với một request đã commit nhưng response bị mất?
-7. Nếu queue có thứ tự theo partition, điều đó có bảo đảm thứ tự giữa mọi partition không?
-8. Nếu một message lỗi liên tục được retry, nó có thể ảnh hưởng đến message khác như thế nào?
-9. Làm sao kiểm tra một payment operation đã thành công nếu provider timeout và không trả kết quả?
-10. Vì sao phải kiểm tra trạng thái database sau khi process khởi động lại thay vì chỉ dựa vào log trước khi crash?
+1. If the API creates the order and outbox in two separate transactions, which failure window can lose an event?
+2. If the broker supports exactly-once processing within its own boundaries, why might the worker still need an inbox?
+3. If the worker sends an email before committing the database transaction, what happens when the transaction rolls back?
+4. Can inbox records be deleted immediately after processing? What timeframe determines retention?
+5. If a client times out and retries after the idempotency key expires, what must the system do?
+6. How do you distinguish a request lost before reaching the server from a request that committed yet lost its response?
+7. If a queue preserves ordering per partition, does that guarantee global ordering across all partitions?
+8. If a failing message is retried endlessly, how can it affect other messages?
+9. How do you verify whether a payment operation succeeded if the provider timed out without returning a result?
+10. Why must database state be inspected after a process restarts instead of relying solely on pre-crash logs?
 
-**Gợi ý thảo luận:**
+**Discussion hints:**
 
-- Outbox giúp commit trạng thái nghiệp vụ và ý định phát event cùng nhau.
-- Exactly-once trong broker không tự bao phủ transaction của database hoặc tác dụng phụ bên ngoài.
-- Tác dụng phụ gửi trước commit có thể tồn tại dù database rollback; cần outbox hoặc operation idempotent.
-- Inbox retention phải dài hơn thời gian message có thể redeliver/replay, có tính đến chính sách vận hành và khôi phục.
-- Sau khi key hết hạn, cần truy vấn trạng thái nghiệp vụ hoặc reconciliation trước khi tạo ý định mới.
-- Trace ID, request ID, idempotency key và dữ liệu bền vững giúp xác định kết quả; timeout đơn lẻ không đủ.
-- Ordering thường chỉ được bảo đảm trong phạm vi partition hoặc key theo hợp đồng broker.
-- Poison message có thể gây retry storm hoặc chặn xử lý; dùng backoff, DLQ và phân loại lỗi.
-- Dùng operation ID ổn định để truy vấn provider hoặc đối soát giao dịch.
-- Log có thể chưa được flush hoặc có thể ghi trước commit; trạng thái bền vững mới là căn cứ kiểm chứng.
+- Outbox commits business state and emission intent atomically.
+- Broker-internal exactly-once does not automatically span database transactions or external side effects.
+- External side effects sent pre-commit persist even on database rollback; use outbox or idempotent operations.
+- Inbox retention must outlive the window in which messages can be redelivered/replayed, accounting for operational and recovery policies.
+- After key expiration, query business state or reconcile before creating a new intent.
+- Trace ID, request ID, idempotency key, and durable data determine actual outcomes; a timeout alone cannot.
+- Ordering is usually guaranteed only within a partition or key per broker contract.
+- Poison messages can trigger retry storms or head-of-line blocking; use backoff, DLQs, and error classification.
+- Use a stable operation ID to query the provider or reconcile transactions.
+- Logs may be unflushed or written before commit; durable state is the authoritative verification source.
 
-## 17. Kết luận
+## 17. Conclusion
 
-Mất kết nối, timeout và message trùng là những tình huống bình thường cần được dự liệu trong hệ thống phân tán. Một request có thể đã được commit dù client không nhận được phản hồi; một message có thể đã được xử lý dù broker chưa nhận acknowledgement; publisher hoặc worker có thể gửi lại cùng một event sau khi khởi động lại.
+Disconnects, timeouts, and duplicate messages are normal situations that distributed systems must anticipate. A request may commit even though the client gets no response; a message may be processed even though the broker misses an acknowledgment; a publisher or worker may re-emit or reprocess the same event after restarting.
 
-Thiết kế đáng tin cậy cần phối hợp idempotency key ở API, transaction và outbox ở phía ghi, inbox/deduplication ở consumer, operation ID cho tác dụng phụ bên ngoài, cùng retry có backoff và deadline. Fault injection và restore test giúp kiểm chứng các hợp đồng này trong điều kiện có lỗi.
+Reliable design combines API idempotency keys, transactions and outbox on the write side, inbox/deduplication at consumers, stable operation IDs for external side effects, and retries with backoff and deadlines. Fault injection and restore tests validate these contracts under failure.
 
-Kết quả cần đánh giá bằng trạng thái nghiệp vụ bền vững: không tạo đơn hoặc thanh toán trùng, không mất event đã commit, tồn kho thay đổi đúng một lần và hệ thống có thể tiếp tục xử lý sau phục hồi.
-
-
+Success must be judged by durable business state: no duplicate orders or charges, no lost committed events, inventory modified exactly once, and clean resumption after recovery.

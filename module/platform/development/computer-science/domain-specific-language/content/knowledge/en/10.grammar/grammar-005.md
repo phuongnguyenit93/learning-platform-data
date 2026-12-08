@@ -1,83 +1,83 @@
-# Tính kết hợp
+# Associativity
 
-Trong ngữ pháp của một DSL (*Domain-Specific Language* – ngôn ngữ chuyên biệt theo miền), **tính kết hợp** (*associativity*) quy định cách nhóm các toán tử cùng mức ưu tiên khi chúng xuất hiện liên tiếp trong một biểu thức. Quy tắc này cho parser biết một chuỗi như `a - b - c` được hiểu là `(a - b) - c` hay `a - (b - c)`.
+In the grammar of a DSL (*Domain-Specific Language*), **associativity** specifies how operators at the same precedence level are grouped when they appear consecutively in an expression. This rule tells the parser whether a sequence like `a - b - c` is interpreted as `(a - b) - c` or `a - (b - c)`.
 
-Tính kết hợp là một phần của đặc tả cú pháp biểu thức. Nó phối hợp với **độ ưu tiên toán tử** (*operator precedence*) để xác định cấu trúc cây cú pháp. Độ ưu tiên trả lời toán tử nào được nhóm trước khi các toán tử khác; tính kết hợp trả lời cách nhóm khi các toán tử cùng mức xuất hiện liên tiếp.
+Associativity is part of the expression syntax specification. It works alongside **operator precedence** to determine the structure of the syntax tree. Precedence answers which operator is grouped before other operators; associativity answers how operators at the same level are grouped when they appear consecutively.
 
-Một DSL có thể quy định toán tử kết hợp trái, kết hợp phải hoặc không cho phép kết hợp. Lựa chọn cần phản ánh ý nghĩa miền, tránh biểu thức mơ hồ và bảo đảm parser, formatter, interpreter hoặc backend hiểu chương trình theo cùng một cách.
+A DSL can specify operators as left-associative, right-associative, or non-associative. The choice should reflect domain meaning, avoid ambiguous expressions, and ensure that the parser, formatter, interpreter, or backend interpret programs in the same way.
 
-## 1. Tính kết hợp là gì?
+## 1. What Is Associativity?
 
-Xét biểu thức có ba toán hạng:
+Consider an expression with three operands:
 
 ```text
 a op b op c
 ```
 
-Nếu hai toán tử `op` có cùng độ ưu tiên, parser cần biết cấu trúc nào được tạo. Có ba lựa chọn phổ biến:
+If both `op` operators have the same precedence, the parser needs to know which structure to build. There are three common choices:
 
-- **Kết hợp trái** (*left-associative*): nhóm từ trái sang phải, tương đương `(a op b) op c`.
-- **Kết hợp phải** (*right-associative*): nhóm từ phải sang trái, tương đương `a op (b op c)`.
-- **Không kết hợp** (*non-associative*): không cho phép chuỗi toán tử cùng mức theo dạng đó nếu không có dấu ngoặc hoặc cấu trúc tường minh.
+- **Left-associative**: groups from left to right, equivalent to `(a op b) op c`.
+- **Right-associative**: groups from right to left, equivalent to `a op (b op c)`.
+- **Non-associative**: disallows chaining operators at the same level in that form without parentheses or an explicit construct.
 
-Ví dụ với phép trừ:
+Example with subtraction:
 
 ```text
 a - b - c
 ```
 
-Nếu phép trừ kết hợp trái, biểu thức được hiểu là:
+If subtraction is left-associative, the expression is interpreted as:
 
 ```text
 (a - b) - c
 ```
 
-Nếu kết hợp phải, biểu thức được hiểu là:
+If right-associative, the expression is interpreted as:
 
 ```text
 a - (b - c)
 ```
 
-Với `a = 10`, `b = 3`, `c = 2`, hai cách nhóm cho kết quả khác nhau:
+With `a = 10`, `b = 3`, `c = 2`, the two groupings produce different results:
 
 - `(10 - 3) - 2 = 5`
 - `10 - (3 - 2) = 9`
 
-Do đó, tính kết hợp có thể ảnh hưởng trực tiếp đến kết quả chương trình.
+Therefore, associativity can directly affect program results.
 
-## 2. Kết hợp trái
+## 2. Left Associativity
 
-Toán tử kết hợp trái nhóm chuỗi toán tử cùng mức ưu tiên từ trái sang phải. Đây là quy tắc phổ biến cho phép trừ, chia và nhiều toán tử nhị phân khác.
+A left-associative operator groups a chain of operators at the same precedence level from left to right. This is the common rule for subtraction, division, and many other binary operators.
 
-Ví dụ:
+Example:
 
 ```text
 a - b - c - d
 ```
 
-được hiểu là:
+is interpreted as:
 
 ```text
 (((a - b) - c) - d)
 ```
 
-Tương tự:
+Similarly:
 
 ```text
 100 / 10 / 2
 ```
 
-được hiểu là:
+is interpreted as:
 
 ```text
 (100 / 10) / 2
 ```
 
-Kết quả là `5`, trong khi `100 / (10 / 2)` cho kết quả `20`.
+The result is `5`, whereas `100 / (10 / 2)` yields `20`.
 
-### 2.1. Cây cú pháp của kết hợp trái
+### 2.1. Syntax Tree of Left Associativity
 
-Với biểu thức `a - b - c`, AST có thể có dạng:
+For the expression `a - b - c`, the AST can take the form:
 
 ```text
         Subtract
@@ -87,62 +87,62 @@ Với biểu thức `a - b - c`, AST có thể có dạng:
     a      b
 ```
 
-Nút `Subtract` bên trái được tạo trước, rồi kết quả của nó trở thành toán hạng trái của phép trừ tiếp theo. Đây là lý do cách nhóm được gọi là kết hợp trái.
+The left `Subtract` node is constructed first, and its result becomes the left operand of the next subtraction. This is why this grouping is called left-associative.
 
-### 2.2. Ví dụ trong DSL
+### 2.2. Example in a DSL
 
-Một DSL tính toán có thể định nghĩa các phép trừ liên tiếp theo quy tắc kết hợp trái:
+A computation DSL can define consecutive subtractions under left-associative rules:
 
 ```text
 remaining = stock - reserved - damaged
 ```
 
-Ngữ nghĩa tương ứng là:
+The corresponding semantics are:
 
 ```text
 remaining = (stock - reserved) - damaged
 ```
 
-Quy tắc này dễ triển khai bằng cách duyệt từ trái sang phải và cập nhật kết quả trung gian. Tuy nhiên, DSL vẫn cần định nghĩa kiểu dữ liệu, xử lý tràn số, giá trị thiếu và lỗi chia cho 0 nếu có các phép toán tương ứng.
+This rule is easy to implement by scanning left to right and updating an intermediate result. However, the DSL still needs to define data types, overflow handling, missing values, and division-by-zero errors if applicable operations exist.
 
-## 3. Kết hợp phải
+## 3. Right Associativity
 
-Toán tử kết hợp phải nhóm chuỗi toán tử cùng mức ưu tiên từ phải sang trái.
+A right-associative operator groups a chain of operators at the same precedence level from right to left.
 
-Ví dụ:
+Example:
 
 ```text
 a ^ b ^ c
 ```
 
-Nếu `^` là toán tử lũy thừa kết hợp phải, biểu thức được hiểu là:
+If `^` is a right-associative exponentiation operator, the expression is interpreted as:
 
 ```text
 a ^ (b ^ c)
 ```
 
-Với `a = 2`, `b = 3`, `c = 2`:
+With `a = 2`, `b = 3`, `c = 2`:
 
 - `2 ^ (3 ^ 2) = 2 ^ 9 = 512`
 - `(2 ^ 3) ^ 2 = 8 ^ 2 = 64`
 
-Một ví dụ khác là phép gán trong nhiều ngôn ngữ lập trình:
+Another example is assignment in many programming languages:
 
 ```text
 a = b = c
 ```
 
-thường được nhóm thành:
+which is usually grouped as:
 
 ```text
 a = (b = c)
 ```
 
-Giá trị `c` được gán cho `b`, rồi kết quả biểu thức gán được dùng để gán cho `a` theo ngữ nghĩa của ngôn ngữ.
+The value `c` is assigned to `b`, and the result of the assignment expression is used to assign to `a` according to the language's semantics.
 
-### 3.1. Cây cú pháp của kết hợp phải
+### 3.1. Syntax Tree of Right Associativity
 
-Với biểu thức `a ^ b ^ c`, AST kết hợp phải có dạng:
+For `a ^ b ^ c`, a right-associative AST takes the form:
 
 ```text
         Power
@@ -152,240 +152,240 @@ Với biểu thức `a ^ b ^ c`, AST kết hợp phải có dạng:
            b     c
 ```
 
-Nút phép lũy thừa ở bên phải được tạo trước trong cấu trúc cây. Khi diễn giải cây, phép `b ^ c` là toán hạng thứ hai của phép lũy thừa bên ngoài.
+The exponentiation node on the right is created first in the tree structure. When interpreting the tree, `b ^ c` is the second operand of the outer exponentiation.
 
-### 3.2. Ví dụ trong DSL khai báo
+### 3.2. Example in a Declarative DSL
 
-Một DSL có biểu thức gán có thể cho phép:
+A DSL with assignment expressions might allow:
 
 ```text
 primary = fallback = default_value
 ```
 
-Nếu phép gán kết hợp phải, cấu trúc là:
+If assignment is right-associative, the structure is:
 
 ```text
 primary = (fallback = default_value)
 ```
 
-Tuy nhiên, không phải DSL nào cũng nên cho phép gán lồng nhau. Với DSL cấu hình, cách viết riêng từng khai báo có thể dễ đọc và ít gây nhầm lẫn hơn:
+However, not every DSL should allow nested assignments. For configuration DSLs, writing separate declarations can be easier to read and less error-prone:
 
 ```text
 primary = default_value
 fallback = default_value
 ```
 
-Việc chọn kết hợp phải hay cấm chuỗi gán là quyết định thiết kế của ngôn ngữ.
+Whether to make assignment right-associative or disallow chained assignments is a language design decision.
 
-## 4. Toán tử không kết hợp
+## 4. Non-Associative Operators
 
-Một toán tử hoặc nhóm toán tử được gọi là không kết hợp nếu DSL không cho phép chuỗi cùng mức ưu tiên lặp lại theo cách có thể gây hiểu nhầm. Người viết phải dùng dấu ngoặc hoặc cú pháp khác để chỉ rõ ý định.
+An operator or group of operators is called non-associative if the DSL disallows repeating chains at the same precedence level in a potentially misleading way. Authors must use parentheses or another syntax to make intent explicit.
 
-Ví dụ, một DSL có thể cấm:
+For example, a DSL can forbid:
 
 ```text
 a < b < c
 ```
 
-Vì biểu thức này có thể được hiểu theo nhiều cách:
+Because this expression could be interpreted in multiple ways:
 
 ```text
 (a < b) < c
 a < (b < c)
 ```
 
-Nếu `<` trả về Boolean, các phép so sánh tiếp theo có thể không hợp kiểu. Nếu miền muốn diễn đạt một khoảng, DSL nên có cú pháp riêng hoặc yêu cầu viết rõ:
+If `<` returns a Boolean, subsequent comparisons may be type-invalid. If the domain wants to express a range, the DSL should have a dedicated syntax or require writing explicitly:
 
 ```text
 (a < b) and (b < c)
 ```
 
-Một số ngôn ngữ có hỗ trợ so sánh chuỗi như `a < b < c` với ngữ nghĩa đặc biệt: kiểm tra cả `a < b` và `b < c`, trong đó `b` chỉ được đánh giá một lần. Đó là một quy tắc ngôn ngữ riêng, không phải hệ quả tự động của phép kết hợp trái hoặc phải.
+Some languages support chained comparisons like `a < b < c` with special semantics: checking both `a < b` and `b < c`, with `b` evaluated only once. That is a special language rule, not an automatic consequence of left or right associativity.
 
-### 4.1. Vì sao chọn không kết hợp?
+### 4.1. Why Choose Non-Associative?
 
-Không kết hợp hữu ích khi:
+Non-associativity is useful when:
 
-- Chuỗi toán tử không có ý nghĩa miền rõ ràng.
-- Cách nhóm có thể tạo ra kiểu dữ liệu không hợp lệ.
-- Người viết dễ nhầm giữa các cách hiểu khác nhau.
-- DSL muốn buộc người dùng thể hiện rõ ý định bằng ngoặc.
+- Chaining the operators has no clear domain meaning.
+- Grouping could produce invalid data types.
+- Authors can easily confuse different interpretations.
+- The DSL wants to force users to express intent explicitly with parentheses.
 
-Ví dụ, toán tử so sánh có thể được khai báo không kết hợp để buộc người viết diễn đạt điều kiện nhiều phần bằng `and` hoặc `or`.
+For example, comparison operators can be declared non-associative to compel authors to express multi-part conditions using `and` or `or`.
 
-### 4.2. Không kết hợp không có nghĩa là toán tử không thể dùng
+### 4.2. Non-Associative Does Not Mean Unusable
 
-Toán tử không kết hợp vẫn có thể được dùng trong biểu thức đơn:
+A non-associative operator can still be used in a single expression:
 
 ```text
 age >= minimum_age
 ```
 
-Điều bị cấm là nối nhiều toán tử thuộc nhóm không kết hợp theo cấu trúc không được grammar cho phép:
+What is forbidden is chaining multiple operators from the non-associative group in a structure disallowed by the grammar:
 
 ```text
 age >= minimum_age >= 18
 ```
 
-Người dùng có thể viết tường minh bằng ngoặc hoặc toán tử logic:
+Users can write it explicitly using parentheses or logical operators:
 
 ```text
 (age >= minimum_age) and (minimum_age >= 18)
 ```
 
-## 5. Tính kết hợp khác độ ưu tiên toán tử
+## 5. Associativity Differs from Operator Precedence
 
-Hai khái niệm này thường được dạy cùng nhau nhưng giải quyết hai vấn đề khác nhau.
+These two concepts are often taught together but solve two different problems.
 
-- **Độ ưu tiên** xác định toán tử nào được nhóm trước khi các toán tử khác.
-- **Tính kết hợp** xác định cách nhóm các toán tử cùng mức ưu tiên khi chúng lặp lại.
+- **Precedence** determines which operator groups before other operators.
+- **Associativity** determines how operators at the same precedence level group when repeated.
 
-Xét biểu thức:
+Consider the expression:
 
 ```text
 a + b * c
 ```
 
-Nếu phép nhân có độ ưu tiên cao hơn phép cộng, biểu thức là:
+If multiplication has higher precedence than addition, the expression is:
 
 ```text
 a + (b * c)
 ```
 
-Ở đây độ ưu tiên quyết định nhóm `b * c` trước. Không cần xét tính kết hợp vì chỉ có một phép nhân và một phép cộng.
+Here, precedence dictates grouping `b * c` first. Associativity is not needed because there is only one multiplication and one addition.
 
-Xét biểu thức:
+Consider the expression:
 
 ```text
 a - b - c
 ```
 
-Hai phép trừ có cùng độ ưu tiên, nên tính kết hợp quyết định biểu thức được nhóm trái hay phải.
+The two subtractions have the same precedence, so associativity decides whether the expression is grouped left or right.
 
-### 5.1. Bảng ví dụ
+### 5.1. Example Table
 
-| Biểu thức | Quy tắc | Cách nhóm |
+| Expression | Rule | Grouping |
 |---|---|---|
-| `a + b * c` | `*` ưu tiên cao hơn `+` | `a + (b * c)` |
-| `a - b - c` | `-` kết hợp trái | `(a - b) - c` |
-| `a ^ b ^ c` | `^` kết hợp phải | `a ^ (b ^ c)` |
-| `a < b < c` | `<` không kết hợp | Không hợp lệ nếu không có quy tắc so sánh chuỗi riêng |
-| `a = b = c` | `=` kết hợp phải | `a = (b = c)` |
+| `a + b * c` | `*` has higher precedence than `+` | `a + (b * c)` |
+| `a - b - c` | `-` is left-associative | `(a - b) - c` |
+| `a ^ b ^ c` | `^` is right-associative | `a ^ (b ^ c)` |
+| `a < b < c` | `<` is non-associative | Invalid unless a special chained-comparison rule exists |
+| `a = b = c` | `=` is right-associative | `a = (b = c)` |
 
-### 5.2. Biểu thức có nhiều mức ưu tiên
+### 5.2. Expressions with Multiple Precedence Levels
 
-Giả sử DSL định nghĩa:
+Suppose a DSL defines:
 
-1. `*` và `/` có độ ưu tiên cao.
-2. `+` và `-` có độ ưu tiên thấp hơn.
-3. Các toán tử trong mỗi nhóm kết hợp trái.
+1. `*` and `/` have high precedence.
+2. `+` and `-` have lower precedence.
+3. Operators in each group are left-associative.
 
-Biểu thức:
+The expression:
 
 ```text
 a - b / c * d + e
 ```
 
-được nhóm thành:
+is grouped as:
 
 ```text
 (a - ((b / c) * d)) + e
 ```
 
-Parser trước tiên xử lý chuỗi `/` và `*` ở mức ưu tiên cao hơn, áp dụng kết hợp trái trong nhóm đó; sau đó xử lý `-` và `+` ở mức thấp hơn, cũng theo kết hợp trái.
+The parser first processes the `/` and `*` chain at the higher precedence level, applying left associativity within that group; it then processes `-` and `+` at the lower level, also left-associatively.
 
-## 6. Tính kết hợp khác thứ tự đánh giá
+## 6. Associativity Differs from Evaluation Order
 
-Tính kết hợp xác định **cấu trúc nhóm** của biểu thức. Thứ tự đánh giá (*evaluation order*) quy định các toán hạng hoặc biểu thức con được tính vào thời điểm nào và theo thứ tự nào. Hai khái niệm liên quan nhưng không đồng nghĩa.
+Associativity determines the **grouping structure** of an expression. **Evaluation order** specifies when and in what order operands or subexpressions are computed. The two concepts are related but not synonymous.
 
-Ví dụ, với biểu thức:
+For example, in the expression:
 
 ```text
 left() + right()
 ```
 
-Toán tử `+` có thể kết hợp trái về cấu trúc. Nhưng ngôn ngữ vẫn cần quy định `left()` hay `right()` được gọi trước, đặc biệt nếu các hàm có hiệu ứng phụ như ghi log, thay đổi trạng thái hoặc phát sinh ngoại lệ.
+The `+` operator may be structurally left-associative. Yet the language still needs to specify whether `left()` or `right()` is called first, especially if the functions have side effects such as logging, state mutation, or throwing exceptions.
 
-Một số ngôn ngữ quy định thứ tự đánh giá từ trái sang phải; một số khác để lại một số trường hợp không được bảo đảm. Không nên suy ra thứ tự đánh giá chỉ từ việc toán tử kết hợp trái.
+Some languages specify left-to-right evaluation order; others leave some cases unspecified. Do not deduce evaluation order solely from an operator being left-associative.
 
-### 6.1. Ví dụ với hiệu ứng phụ
+### 6.1. Example with Side Effects
 
-Giả sử:
+Suppose:
 
 ```text
 result = updateA() + updateB()
 ```
 
-Nếu cả hai hàm đều thay đổi trạng thái dùng chung, thứ tự gọi có thể ảnh hưởng đến kết quả. Quy tắc kết hợp của `+` chỉ xác định cách nhóm phép cộng; nó không tự quyết định thứ tự gọi hai hàm.
+If both functions modify shared state, the call order can affect the result. The associativity rule of `+` only specifies how addition is grouped; it does not by itself decide the order in which the two functions are called.
 
-### 6.2. Short-circuit và toán tử logic
+### 6.2. Short-Circuiting and Logical Operators
 
-Với toán tử `and` hoặc `or`, DSL có thể quy định đánh giá ngắn mạch (*short-circuit*): vế phải chỉ được đánh giá khi cần thiết.
+For `and` or `or` operators, a DSL can specify **short-circuit** evaluation: the right-hand side is only evaluated when necessary.
 
-Ví dụ:
+Example:
 
 ```text
 is_valid and check_permission()
 ```
 
-Nếu `is_valid` là `false` và `and` dùng short-circuit, `check_permission()` có thể không được gọi. Đây là quy tắc đánh giá riêng của toán tử logic, bên cạnh độ ưu tiên và tính kết hợp.
+If `is_valid` is `false` and `and` uses short-circuiting, `check_permission()` may not be called. This is a separate evaluation rule for logical operators, alongside precedence and associativity.
 
-## 7. Tính kết hợp của toán tử và tính kết hợp trong toán học
+## 7. Operator Associativity vs. Mathematical Associativity
 
-Trong toán học, một phép toán `op` có tính kết hợp nếu:
+In mathematics, an operation `op` is associative if:
 
 \[
 (a \; op \; b) \; op \; c = a \; op \; (b \; op \; c)
 \]
 
-Ví dụ, phép cộng số nguyên trong toán học có tính kết hợp:
+For example, integer addition in mathematics is associative:
 
 \[
 (2 + 3) + 4 = 2 + (3 + 4) = 9
 \]
 
-Nhưng **tính kết hợp của phép toán về mặt toán học** và **tính kết hợp cú pháp của toán tử** là hai khái niệm khác nhau.
+However, **mathematical associativity of an operation** and **syntactic associativity of an operator** are two different concepts.
 
-- Tính kết hợp toán học nói về việc đổi cách nhóm có giữ nguyên giá trị hay không.
-- Tính kết hợp cú pháp nói về cách parser nhóm một chuỗi toán tử khi không có dấu ngoặc.
+- Mathematical associativity concerns whether changing grouping preserves the value.
+- Syntactic associativity concerns how the parser groups a chain of operators without parentheses.
 
-Một toán tử có thể được định nghĩa kết hợp trái về cú pháp dù phép toán có tính kết hợp về mặt toán học. Ví dụ, phép cộng thường được phân tích trái, mặc dù cộng số nguyên không tràn có thể cho cùng kết quả khi nhóm trái hoặc phải.
+An operator can be defined as syntactically left-associative even if the operation is mathematically associative. For example, addition is usually parsed left-associatively, even though non-overflowing integer addition gives the same result whether grouped left or right.
 
-Ngược lại, phép trừ không có tính kết hợp toán học, vì vậy việc lựa chọn kết hợp trái hay phải làm thay đổi kết quả.
+Conversely, subtraction is not mathematically associative, so choosing left or right associativity changes the result.
 
-### 7.1. Số thực dấu phẩy động
+### 7.1. Floating-Point Numbers
 
-Ngay cả phép cộng cũng có thể không cho kết quả giống nhau khi đổi cách nhóm trong số thực dấu phẩy động do giới hạn độ chính xác và làm tròn.
+Even addition may fail to yield the same result when regrouped in floating-point arithmetic due to precision and rounding limits.
 
-Ví dụ minh họa trong số học máy:
+Illustrative example in machine arithmetic:
 
 ```text
 (1e20 + (-1e20)) + 3.14
 ```
 
-có thể cho kết quả khác với:
+can produce a different result from:
 
 ```text
 1e20 + ((-1e20) + 3.14)
 ```
 
-Do đó, compiler hoặc optimizer không được tự ý đổi nhóm phép toán dấu phẩy động nếu điều đó làm thay đổi ngữ nghĩa được bảo đảm bởi DSL. Một DSL khoa học hoặc tài chính cần xác định rõ mô hình số học, độ chính xác và các phép biến đổi được phép.
+Therefore, a compiler or optimizer must not arbitrarily regroup floating-point operations if doing so alters semantics guaranteed by the DSL. A scientific or financial DSL needs to clearly specify its arithmetic model, precision, and permitted transformations.
 
-## 8. Biểu diễn tính kết hợp trong grammar
+## 8. Expressing Associativity in a Grammar
 
-Tính kết hợp có thể được biểu diễn trực tiếp trong grammar hoặc được quy định bằng metadata của toán tử trong parser.
+Associativity can be expressed directly in the grammar or specified via operator metadata in the parser.
 
-### 8.1. Grammar kết hợp trái
+### 8.1. Left-Associative Grammar
 
-Một cách viết EBNF cho chuỗi phép cộng và trừ kết hợp trái:
+An EBNF way to write a left-associative chain of addition and subtraction:
 
 ```ebnf
 Additive = Multiplicative, { ("+" | "-"), Multiplicative } ;
 ```
 
-Quy tắc này cho phép một toán hạng nhân đầu tiên, sau đó là không hoặc nhiều cặp toán tử và toán hạng. Parser cần xây dựng AST bằng cách gộp từ trái sang phải.
+This rule allows an initial multiplicative operand, followed by zero or more pairs of operator and operand. The parser needs to build the AST by combining from left to right.
 
-Ví dụ mã giả:
+Pseudocode example:
 
 ```text
 parseAdditive():
@@ -399,26 +399,26 @@ parseAdditive():
     return expr
 ```
 
-Với `a - b - c`, vòng lặp tạo lần lượt:
+For `a - b - c`, the loop builds sequentially:
 
 ```text
 expr1 = Subtract(a, b)
 expr2 = Subtract(expr1, c)
 ```
 
-Kết quả là `Subtract(Subtract(a, b), c)`, tức kết hợp trái.
+The result is `Subtract(Subtract(a, b), c)`, which is left-associative.
 
-### 8.2. Grammar kết hợp phải
+### 8.2. Right-Associative Grammar
 
-Một quy tắc đệ quy phải có thể biểu diễn phép gán hoặc toán tử lũy thừa kết hợp phải:
+A right-recursive rule can express right-associative assignment or exponentiation operators:
 
 ```ebnf
 Assignment = Identifier, "=", Assignment | Conditional ;
 ```
 
-Đây chỉ là ví dụ khái quát; grammar thật cần bảo đảm nhánh `Conditional` không tạo mơ hồ hoặc chấp nhận đích gán không hợp lệ.
+This is only a general example; a real grammar must ensure the `Conditional` branch does not create ambiguity or accept invalid assignment targets.
 
-Mã giả parser:
+Parser pseudocode:
 
 ```text
 parseAssignment():
@@ -431,25 +431,25 @@ parseAssignment():
     return left
 ```
 
-Vì parser gọi lại `parseAssignment()` cho vế phải, biểu thức `a = b = c` tạo thành `Assign(a, Assign(b, c))`.
+Because the parser calls `parseAssignment()` again for the right-hand side, `a = b = c` produces `Assign(a, Assign(b, c))`.
 
-### 8.3. Grammar không kết hợp
+### 8.3. Non-Associative Grammar
 
-Nếu DSL chỉ cho phép một phép so sánh trong một biểu thức, grammar có thể là:
+If the DSL allows only a single comparison in an expression, the grammar can be:
 
 ```ebnf
 Comparison = Additive, [ CompareOperator, Additive ] ;
 ```
 
-Quy tắc chỉ cho phép không có hoặc có đúng một toán tử so sánh. Chuỗi `a < b < c` sẽ không được phân tích như một `Comparison` hợp lệ.
+This rule allows zero or exactly one comparison operator. The sequence `a < b < c` will not be parsed as a valid `Comparison`.
 
-Nếu muốn hỗ trợ nhiều phép so sánh, DSL có thể định nghĩa một cấu trúc riêng với ngữ nghĩa rõ ràng, chẳng hạn `RangeTest(a, b, c)` hoặc chuỗi so sánh đặc biệt. Không nên vô tình cho phép chuỗi đó chỉ vì dùng phép lặp trong grammar.
+If multiple comparisons are desired, the DSL can define a dedicated construct with clear semantics, such as `RangeTest(a, b, c)` or a special chained comparison. Do not accidentally allow such chains merely by using repetition in the grammar.
 
-## 9. Tính kết hợp trong parser generator
+## 9. Associativity in Parser Generators
 
-Một số công cụ sinh parser cho phép khai báo độ ưu tiên và tính kết hợp của toán tử mà không cần viết riêng từng tầng grammar.
+Some parser generator tools allow declaring operator precedence and associativity without writing separate grammar levels.
 
-Ví dụ khai báo khái niệm:
+Conceptual declaration example:
 
 ```text
 left:  PLUS, MINUS
@@ -458,176 +458,176 @@ right: POWER
 nonassoc: LESS, GREATER, EQUALS
 ```
 
-Đây là cú pháp giả định để minh họa ý tưởng; cú pháp thực tế tùy parser generator. Quy tắc thường cho phép công cụ giải quyết xung đột parsing dựa trên mức ưu tiên và hướng kết hợp.
+This is hypothetical syntax to illustrate the idea; actual syntax depends on the parser generator. Rules typically allow the tool to resolve parsing conflicts based on precedence level and associativity direction.
 
-Khi dùng parser generator, cần hiểu rõ:
+When using a parser generator, clearly understand:
 
-- Thứ tự khai báo precedence có nghĩa là ưu tiên tăng dần hay giảm dần.
-- Quy tắc được áp dụng cho token nào và production nào.
-- Cách công cụ xử lý xung đột shift/reduce.
-- `nonassoc` từ chối chuỗi toán tử nào.
-- Cách gắn vị trí nguồn và tạo AST theo quy tắc đã khai báo.
+- Whether precedence declaration order means ascending or descending priority.
+- Which tokens and productions the rules apply to.
+- How the tool handles shift/reduce conflicts.
+- Which operator chains `nonassoc` rejects.
+- How source locations are attached and ASTs constructed according to declared rules.
 
-Không nên chỉ thêm khai báo precedence để làm parser hết cảnh báo mà không kiểm tra AST được tạo ra. Một parser không báo xung đột vẫn có thể hiểu chương trình theo cách không phù hợp với miền.
+Do not simply add precedence declarations to silence parser warnings without inspecting the generated AST. A parser reporting no conflicts can still interpret a program in a way that does not fit the domain.
 
-## 10. Dấu ngoặc và việc ghi rõ cách nhóm
+## 10. Parentheses and Explicit Grouping
 
-Dấu ngoặc cho phép người viết chỉ rõ cách nhóm biểu thức, thường có ưu tiên cao hơn các quy tắc kết hợp mặc định.
+Parentheses allow authors to explicitly specify expression grouping, usually taking higher precedence than default associativity rules.
 
-Ví dụ:
+Example:
 
 ```text
 a - (b - c)
 ```
 
-Biểu thức này yêu cầu nhóm `b - c` trước, dù phép trừ mặc định kết hợp trái.
+This expression requires grouping `b - c` first, even though subtraction defaults to left-associative.
 
-Tương tự:
+Similarly:
 
 ```text
 (a ^ b) ^ c
 ```
 
-có thể yêu cầu nhóm trái cho toán tử `^` vốn kết hợp phải.
+can enforce left grouping for the `^` operator, which is right-associative.
 
-Dấu ngoặc hữu ích khi:
+Parentheses are useful when:
 
-- Muốn ghi đè cách nhóm mặc định.
-- Biểu thức có nhiều toán tử và cần tăng khả năng đọc.
-- Muốn thể hiện rõ ý định trong quy tắc nghiệp vụ quan trọng.
-- Cần tránh phụ thuộc vào việc người đọc nhớ chính xác bảng precedence.
+- Overriding the default grouping.
+- An expression has many operators and needs improved readability.
+- Making intent explicit in important business rules.
+- Avoiding reliance on readers memorizing the exact precedence table.
 
-Formatter có thể bỏ một số dấu ngoặc thừa, nhưng chỉ khi chắc chắn cấu trúc AST và ngữ nghĩa không thay đổi. Trong tài liệu cấu hình hoặc quy tắc nghiệp vụ, giữ ngoặc đôi khi vẫn tốt hơn vì giúp người đọc hiểu ý định.
+A formatter may remove some redundant parentheses, but only when certain that the AST structure and semantics do not change. In configuration documents or business rules, keeping parentheses is sometimes still better because it helps readers see the intent.
 
-## 11. Lựa chọn tính kết hợp cho DSL theo miền
+## 11. Choosing Associativity for a DSL by Domain
 
-Không nên sao chép máy móc quy tắc của một ngôn ngữ đa dụng. Tính kết hợp cần phù hợp với ý nghĩa thao tác trong miền.
+Do not mechanically copy the rules of a general-purpose language. Associativity should match the meaning of operations in the domain.
 
-### 11.1. DSL tính toán
+### 11.1. Computation DSLs
 
-Các toán tử số học thường dùng:
+Common arithmetic operators:
 
-| Toán tử | Quy tắc thường gặp | Lý do |
+| Operator | Common Rule | Reason |
 |---|---|---|
-| `+` | Kết hợp trái | Quy ước phổ biến trong biểu thức số học |
-| `-` | Kết hợp trái | Thay đổi nhóm làm thay đổi kết quả |
-| `*` | Kết hợp trái | Quy ước cú pháp phổ biến; cần chú ý số thực và tràn số |
-| `/` | Kết hợp trái | Chia liên tiếp thường được nhóm từ trái sang phải |
-| `^` | Thường kết hợp phải | Phù hợp với cách hiểu chuỗi lũy thừa trong nhiều ngôn ngữ toán học và tính toán |
+| `+` | Left-associative | Common convention in arithmetic expressions |
+| `-` | Left-associative | Changing grouping changes the result |
+| `*` | Left-associative | Common syntactic convention; watch for floats and overflow |
+| `/` | Left-associative | Consecutive division is normally grouped left to right |
+| `^` | Usually right-associative | Matches how chained exponentiation is understood in many math and computing languages |
 
-Đây là quy ước thường gặp, không phải bắt buộc cho mọi DSL. Đặc tả phải nói rõ lựa chọn.
+These are common conventions, not mandatory for every DSL. The specification must state the choice clearly.
 
-### 11.2. DSL truy vấn và điều kiện
+### 11.2. Query and Condition DSLs
 
-Toán tử logic `and` và `or` thường được phân tích theo nhóm trái hoặc được xem là các chuỗi logic có thể chuẩn hóa. Tuy nhiên, nếu có short-circuit hoặc hiệu ứng phụ, việc đổi nhóm và thứ tự đánh giá cần được quy định rõ.
+Logical operators `and` and `or` are usually parsed left-grouped or treated as logical chains that can be normalized. However, if there is short-circuiting or side effects, regrouping and evaluation order must be clearly specified.
 
-Toán tử so sánh như `<`, `>`, `==` thường được đặt là không kết hợp để tránh biểu thức kiểu `a < b < c` bị hiểu không rõ ràng. Nếu DSL muốn hỗ trợ so sánh chuỗi, cần định nghĩa ngữ nghĩa riêng.
+Comparison operators such as `<`, `>`, `==` are usually set to non-associative to prevent expressions like `a < b < c` from being interpreted ambiguously. If the DSL wants to support chained comparisons, separate semantics must be defined.
 
-### 11.3. DSL cấu hình và khai báo
+### 11.3. Configuration and Declarative DSLs
 
-Một DSL cấu hình có thể có toán tử gán `=`. Nếu cho phép gán chuỗi, kết hợp phải là một lựa chọn phổ biến. Nhưng nhiều DSL cấu hình không cho phép gán như biểu thức; mỗi khai báo là một cặp khóa/giá trị độc lập. Khi đó, khái niệm kết hợp của phép gán có thể không xuất hiện.
+A configuration DSL might have an assignment operator `=`. If chained assignment is allowed, right associativity is a common choice. However, many configuration DSLs do not allow assignments as expressions; each declaration is an independent key/value pair. In that case, assignment associativity may not arise.
 
-### 11.4. DSL workflow hoặc pipeline
+### 11.4. Workflow or Pipeline DSLs
 
-Một DSL workflow có thể dùng toán tử nối bước như `->`:
+A workflow DSL might use a step-chaining operator such as `->`:
 
 ```text
 source -> validate -> transform -> publish
 ```
 
-Nếu các bước tạo thành chuỗi tuần tự, toán tử có thể được định nghĩa kết hợp trái hoặc phải về cú pháp. Nếu ngữ nghĩa của phép nối là composition có tính kết hợp, cách nhóm có thể không ảnh hưởng kết quả, nhưng DSL vẫn cần quy tắc parser nhất quán.
+If steps form a sequential pipeline, the operator can be syntactically defined as left- or right-associative. If the semantics of chaining are associative composition, the grouping may not affect the outcome, yet the DSL still needs consistent parser rules.
 
-Nếu các bước có phụ thuộc, hiệu ứng phụ hoặc chạy song song, không nên suy ra thứ tự thực thi chỉ từ tính kết hợp của toán tử nối. Engine cần có ngữ nghĩa rõ cho đồ thị workflow.
+If steps have dependencies, side effects, or run in parallel, execution order should not be deduced solely from the associativity of the chaining operator. The engine needs explicit semantics for the workflow graph.
 
-## 12. Tính kết hợp và phép biến đổi biểu thức
+## 12. Associativity and Expression Transformations
 
-Khi compiler hoặc engine tối ưu biểu thức, việc đổi cách nhóm chỉ hợp lệ nếu bảo toàn ngữ nghĩa.
+When a compiler or engine optimizes expressions, changing grouping is only valid if it preserves semantics.
 
-Ví dụ, với số nguyên không tràn:
+For example, with non-overflowing integers:
 
 ```text
 (a + b) + c
 ```
 
-có thể được chuyển thành:
+can be transformed into:
 
 ```text
 a + (b + c)
 ```
 
-nếu phép cộng có tính kết hợp trong mô hình số học được DSL quy định.
+if addition is associative under the arithmetic model specified by the DSL.
 
-Nhưng với phép trừ:
+However, with subtraction:
 
 ```text
 (a - b) - c
 ```
 
-không thể tự đổi thành:
+cannot arbitrarily be changed into:
 
 ```text
 a - (b - c)
 ```
 
-vì kết quả nói chung khác nhau.
+because the results generally differ.
 
-### 12.1. Quy tắc tối ưu cần dựa trên ngữ nghĩa
+### 12.1. Optimization Rules Must Be Based on Semantics
 
-Optimizer cần biết:
+An optimizer needs to know:
 
-- Toán tử có tính kết hợp về mặt ngữ nghĩa không.
-- Kiểu dữ liệu có thể tràn, làm tròn hoặc phát sinh ngoại lệ không.
-- Phép toán có hiệu ứng phụ hay không.
-- Thứ tự đánh giá có được bảo đảm không.
-- Backend đích có cùng quy tắc với IR hay không.
+- Whether an operator is semantically associative.
+- Whether the data type can overflow, round, or raise exceptions.
+- Whether the operation has side effects.
+- Whether evaluation order is guaranteed.
+- Whether the target backend follows the same rules as the IR.
 
-Một toán tử kết hợp trái về cú pháp không có nghĩa optimizer được phép tùy ý đổi nhóm. Ngược lại, toán tử có phép toán kết hợp về mặt toán học vẫn cần parser tạo cấu trúc theo quy tắc cú pháp được đặc tả.
+An operator being syntactically left-associative does not mean the optimizer is allowed to arbitrarily regroup it. Conversely, an operator whose mathematical operation is associative still requires the parser to build a structure matching the specified syntax rules.
 
-### 12.2. Ví dụ với chuỗi nối
+### 12.2. Example with String Concatenation
 
-Nếu DSL định nghĩa `+` cho chuỗi, biểu thức:
+If a DSL defines `+` for strings, the expression:
 
 ```text
 "A" + "B" + "C"
 ```
 
-có thể được nhóm trái. Nếu nối chuỗi thuần túy không có hiệu ứng phụ, các cách nhóm có thể cho cùng nội dung cuối. Tuy nhiên, cách thực thi có thể khác về cấp phát bộ nhớ hoặc hiệu năng. Engine có thể tối ưu thành một phép nối nhiều phần nếu vẫn bảo toàn kết quả quan sát được.
+can be left-grouped. If pure string concatenation has no side effects, different groupings may yield the same final content. However, execution may differ in memory allocation or performance. The engine can optimize it into a multi-part concatenation as long as observable results are preserved.
 
-## 13. Những sai lầm thường gặp
+## 13. Common Mistakes
 
-**Nhầm tính kết hợp với độ ưu tiên.** Độ ưu tiên so sánh các loại toán tử khác nhau; tính kết hợp xử lý các toán tử cùng mức.
+**Confusing associativity with precedence.** Precedence compares different operator types; associativity handles operators at the same level.
 
-**Nhầm kết hợp cú pháp với tính kết hợp toán học.** Một toán tử được parser nhóm trái không có nghĩa phép toán luôn cho kết quả giống khi nhóm phải.
+**Confusing syntactic associativity with mathematical associativity.** An operator grouped left by the parser does not mean the operation always gives the same result when grouped right.
 
-**Cho rằng kết hợp trái đồng nghĩa đánh giá từ trái sang phải.** Cấu trúc AST và thứ tự đánh giá là hai quy tắc khác nhau; DSL cần đặc tả cả hai nếu có liên quan.
+**Assuming left-associative implies left-to-right evaluation.** AST structure and evaluation order are two distinct rules; a DSL must specify both if relevant.
 
-**Cho phép chuỗi so sánh mà không định nghĩa ý nghĩa.** `a < b < c` có thể bị hiểu sai hoặc không hợp kiểu. Hãy cấm, yêu cầu ngoặc hoặc định nghĩa rõ phép so sánh chuỗi.
+**Allowing comparison chains without defining their meaning.** `a < b < c` can be misunderstood or type-invalid. Forbid it, require parentheses, or explicitly define chained comparisons.
 
-**Dùng đệ quy sai hướng trong parser.** Một parser tạo AST trái cho toán tử kết hợp phải sẽ cho kết quả khác với đặc tả.
+**Using the wrong recursion direction in the parser.** A parser that builds a left-leaning AST for a right-associative operator produces results contrary to the specification.
 
-**Sửa xung đột parser mà không kiểm tra AST.** Khai báo precedence có thể khiến công cụ sinh parser chấp nhận grammar, nhưng cấu trúc tạo ra vẫn có thể sai ý nghĩa.
+**Fixing parser conflicts without checking the AST.** Precedence declarations may get the parser generator to accept the grammar, yet the generated structure can still have the wrong meaning.
 
-**Tối ưu hóa bằng cách đổi nhóm tùy tiện.** Phép trừ, chia, số thực và toán tử có hiệu ứng phụ thường không cho phép đổi nhóm một cách tự do.
+**Optimizing by arbitrarily regrouping.** Subtraction, division, floating-point numbers, and operators with side effects usually prohibit free regrouping.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-- Tính kết hợp xác định cách nhóm các toán tử cùng mức ưu tiên khi xuất hiện liên tiếp.
-- Kết hợp trái tạo cấu trúc `(a op b) op c`; kết hợp phải tạo `a op (b op c)`.
-- Toán tử không kết hợp không cho phép chuỗi tương ứng nếu không có ngoặc hoặc quy tắc đặc biệt.
-- Độ ưu tiên và tính kết hợp phối hợp để tạo AST nhưng giải quyết hai câu hỏi khác nhau.
-- Tính kết hợp cú pháp không đồng nghĩa với thứ tự đánh giá hoặc tính kết hợp toán học.
-- Grammar, parser và parser generator cần tạo đúng cấu trúc theo đặc tả.
-- Optimizer chỉ được đổi cách nhóm khi ngữ nghĩa của DSL bảo đảm phép biến đổi là hợp lệ.
+- Associativity determines how operators at the same precedence level are grouped when appearing consecutively.
+- Left associativity creates the structure `(a op b) op c`; right associativity creates `a op (b op c)`.
+- Non-associative operators do not allow corresponding chains without parentheses or special rules.
+- Precedence and associativity collaborate to build the AST, but answer two different questions.
+- Syntactic associativity is not synonymous with evaluation order or mathematical associativity.
+- Grammars, parsers, and parser generators must produce the exact structure required by the specification.
+- Optimizers may only regroup when the DSL's semantics guarantee the transformation is valid.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Tính kết hợp của toán tử giải quyết vấn đề gì khi phân tích biểu thức?
-2. Biểu thức `a - b - c` được nhóm như thế nào nếu phép trừ kết hợp trái?
-3. Vì sao `a ^ b ^ c` thường được định nghĩa kết hợp phải trong DSL tính toán?
-4. Tại sao một DSL có thể chọn toán tử so sánh là không kết hợp?
-5. Phân biệt độ ưu tiên với tính kết hợp bằng ví dụ `a + b * c` và `a - b - c`.
-6. Vì sao tính kết hợp không quyết định thứ tự gọi `left()` và `right()` trong `left() + right()`?
-7. Tính kết hợp toán học khác tính kết hợp cú pháp như thế nào?
-8. Một grammar EBNF dùng phép lặp cho chuỗi cộng/trừ. Parser cần xây AST ra sao để bảo đảm kết hợp trái?
-9. Vì sao optimizer phải cẩn thận khi đổi nhóm phép cộng số thực?
-10. Hãy đề xuất quy tắc kết hợp cho toán tử nối bước trong một DSL workflow và giải thích điều kiện cần quy định thêm về thực thi.
+1. What problem does operator associativity solve when parsing expressions?
+2. How is `a - b - c` grouped if subtraction is left-associative?
+3. Why is `a ^ b ^ c` usually defined as right-associative in computation DSLs?
+4. Why might a DSL choose comparison operators to be non-associative?
+5. Distinguish precedence from associativity using the examples `a + b * c` and `a - b - c`.
+6. Why does associativity not decide the call order of `left()` and `right()` in `left() + right()`?
+7. How does mathematical associativity differ from syntactic associativity?
+8. An EBNF grammar uses repetition for an addition/subtraction chain. How must the parser construct the AST to ensure left associativity?
+9. Why must an optimizer be careful when regrouping floating-point addition?
+10. Propose an associativity rule for a step-chaining operator in a workflow DSL and explain what additional execution conditions need to be specified.

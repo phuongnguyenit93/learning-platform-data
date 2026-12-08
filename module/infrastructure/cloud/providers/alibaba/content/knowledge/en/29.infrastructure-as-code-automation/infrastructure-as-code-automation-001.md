@@ -1,124 +1,124 @@
-# Alibaba Cloud CLI và lựa chọn profile thực thi
+# Alibaba Cloud CLI and Execution Profile Selection
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, người học xây dựng và vận hành ứng dụng trên Alibaba Cloud từ tài khoản, RAM, VPC, ECS, OSS, RDS đến container, serverless và các dịch vụ sự kiện. Khi hạ tầng được triển khai ở nhiều account, region và môi trường **dev/staging/production**, thao tác thủ công qua console khó lặp lại và dễ nhầm phạm vi. **Alibaba Cloud CLI** cung cấp chương trình `aliyun` để gọi các API từ terminal, đưa vào script, quy trình CI/CD và công việc kiểm tra hạ tầng.
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners build and operate applications on Alibaba Cloud spanning accounts, RAM, VPC, ECS, OSS, and RDS through containers, serverless, and event-driven services. When infrastructure is deployed across multiple accounts, regions, and **dev/staging/production** environments, manual operations through the console are hard to repeat and prone to scope mistakes. **Alibaba Cloud CLI** provides the `aliyun` program to invoke APIs from the terminal and integrate them into scripts, CI/CD pipelines, and infrastructure inspection tasks.
 
-Bài thuộc chương **IaC và tự động hóa**, tập trung vào một quyết định vận hành quan trọng: **lệnh đang chạy bằng danh tính nào, ở account/region nào và chọn profile theo cơ chế gì?** Một lệnh đúng cú pháp nhưng dùng nhầm profile có thể trả dữ liệu không mong muốn hoặc thay đổi nhầm tài nguyên.
+This lesson belongs to the **IaC and Automation** chapter and focuses on a critical operational decision: **which identity is running the command, in which account/region, and by what mechanism is the profile selected?** A syntactically valid command executed with the wrong profile can return unexpected data or modify the wrong resources.
 
-Sau bài này, người học có thể:
+After completing this lesson, learners will be able to:
 
-- Phân biệt **CLI, credential, profile, principal, region, endpoint** và quyền RAM.
-- Kiểm tra phiên bản, cú pháp lệnh OpenAPI cũ và cú pháp plugin của CLI mới.
-- Tạo, xem, sửa, chuyển, xóa profile bằng nhóm lệnh `aliyun configure`.
-- Giải thích thứ tự ưu tiên chọn profile: **`--profile` → `ALIBABA_CLOUD_PROFILE` → active profile**.
-- Chọn phương thức xác thực OAuth, CloudSSO, EcsRamRole, OIDC/RRSA, RamRoleArn hoặc STS theo nơi chạy.
-- Xác minh `AccountId`, `Arn` và region trước thao tác; viết script an toàn cho nhiều môi trường.
-- Liên hệ CLI với IaC/automation và xử lý lỗi thường gặp mà không để lộ credential.
+- Distinguish **CLI, credential, profile, principal, region, endpoint**, and RAM permissions.
+- Check the CLI version, legacy OpenAPI command syntax, and new CLI plugin syntax.
+- Create, view, edit, switch, and delete profiles using the `aliyun configure` command group.
+- Explain the profile selection precedence: **`--profile` → `ALIBABA_CLOUD_PROFILE` → active profile**.
+- Choose an authentication method—OAuth, CloudSSO, EcsRamRole, OIDC/RRSA, RamRoleArn, or STS—based on the execution environment.
+- Verify `AccountId`, `Arn`, and region before performing operations; write fail-safe scripts for multi-environment setups.
+- Connect the CLI to IaC/automation workflows and troubleshoot common errors without exposing credentials.
 
-## 2. Mô hình hoạt động của Alibaba Cloud CLI
+## 2. Operating Model of Alibaba Cloud CLI
 
-CLI gọi Alibaba Cloud OpenAPI qua HTTPS sau khi lấy credential, ký request và định tuyến tới endpoint thích hợp. **Profile** chỉ đóng gói cấu hình và cách lấy credential; không tự cấp quyền. Quyền thực tế do danh tính RAM, chính sách RAM/trust policy và các điều kiện khác của dịch vụ quyết định.
+The CLI calls Alibaba Cloud OpenAPI over HTTPS after obtaining credentials, signing the request, and routing it to the appropriate endpoint. A **profile** only packages configuration and how credentials are retrieved; it does not grant permissions on its own. Effective permissions are determined by the RAM identity, RAM policies/trust policies, and other service-level conditions.
 
-| Thuật ngữ | Vai trò | Ví dụ | Nguy cơ nếu nhầm |
+| Term | Role | Example | Risk if confused |
 | --- | --- | --- | --- |
-| CLI | Công cụ quản lý cloud bằng terminal | `aliyun` | Tưởng CLI tự theo dõi trạng thái như IaC khai báo |
-| Credential | Thông tin để xác thực API | OAuth token, STS, AccessKey | Lưu khóa dài hạn trong mã nguồn |
-| Profile | Bộ cấu hình có tên, gồm mode và region mặc định | `dev-readonly`, `prod-deploy` | Profile tên prod nhưng thực sự đăng nhập account test |
-| Principal | Danh tính được xác thực ở phía Alibaba Cloud | RAM user, assumed RAM role | Chỉ kiểm tra tên profile mà bỏ qua ARN |
-| RAM policy | Quyền của principal đối với action/resource | `ecs:DescribeInstances` | STS thành công nhưng API ECS báo không có quyền |
-| Region | Vùng triển khai, tìm kiếm tài nguyên | `cn-hangzhou`, `ap-southeast-1` | Query trống do khác region |
-| Endpoint | Host của API hoặc endpoint riêng theo khả năng dịch vụ | ECS endpoint của region | Mạng hiện tại không truy cập được VPC endpoint |
+| CLI | Terminal tool for managing cloud resources | `aliyun` | Assuming the CLI tracks state like declarative IaC |
+| Credential | Information used to authenticate API requests | OAuth token, STS, AccessKey | Storing long-lived keys in source code |
+| Profile | Named configuration set including mode and default region | `dev-readonly`, `prod-deploy` | A profile named `prod` actually logs into a test account |
+| Principal | Identity authenticated on the Alibaba Cloud side | RAM user, assumed RAM role | Checking only the profile name and ignoring the ARN |
+| RAM policy | Permissions of the principal for actions/resources | `ecs:DescribeInstances` | STS succeeds, but ECS API reports no permission |
+| Region | Zone for deploying and querying resources | `cn-hangzhou`, `ap-southeast-1` | Empty query results due to a mismatched region |
+| Endpoint | API host or private endpoint depending on service capability | Regional ECS endpoint | Current network cannot reach a VPC endpoint |
 
 ~~~mermaid
 flowchart LR
-  A["Kỹ sư / CI runner"] -->|"lệnh + tham số"| B["Alibaba Cloud CLI"]
-  B --> C["Chọn profile"]
-  C --> D["Lấy credential<br/>OAuth / RAM / STS / OIDC"]
-  D --> E["Ký request và gọi endpoint API"]
-  E --> F["Alibaba Cloud<br/>xác thực + kiểm tra quyền"]
-  F --> G["Kết quả JSON hoặc lỗi"]
+  A["Engineer / CI runner"] -->|"command + flags"| B["Alibaba Cloud CLI"]
+  B --> C["Select profile"]
+  C --> D["Obtain credential<br/>OAuth / RAM / STS / OIDC"]
+  D --> E["Sign request and call API endpoint"]
+  E --> F["Alibaba Cloud<br/>authenticate + check permissions"]
+  F --> G["JSON output or error"]
   G --> B
 ~~~
 
-Từ sơ đồ có ba điều cần nhớ. Thứ nhất, **profile không đồng nghĩa account**: nhiều profile có thể dùng chung account và một profile có thể dùng role có quyền ở phạm vi khác nhau. Thứ hai, **region có thể được ghi đè ở mỗi lệnh**. Thứ ba, tên profile không phải cơ chế phân quyền; chỉ role/RAM policy và quyền tài nguyên mới quyết định API nào được phép gọi.
+Three key takeaways stand out from this diagram. First, **profile does not equal account**: multiple profiles can share the same account, and a single profile can assume a role with permissions at a different scope. Second, **the region can be overridden per command**. Third, a profile name is not an authorization mechanism; only roles/RAM policies and resource permissions decide which APIs may be called.
 
-## 3. Chuẩn bị CLI và nhận diện cú pháp
+## 3. Preparing the CLI and Recognizing Syntax
 
-### 3.1. Cài đặt và kiểm tra phiên bản
+### 3.1. Installation and Version Check
 
-Alibaba Cloud CLI hỗ trợ Linux, macOS, Windows và có sẵn trong Alibaba Cloud Shell. Theo tài liệu chính thức cập nhật năm 2026, **các phiên bản dưới 3.3.0 đã hết bảo trì**, vì vậy nên sử dụng bản được hỗ trợ và cố định phiên bản trong môi trường tự động hóa khi cần tính lặp lại.
+Alibaba Cloud CLI supports Linux, macOS, and Windows, and comes pre-installed in Alibaba Cloud Shell. According to official documentation updated in 2026, **versions below 3.3.0 have reached end of maintenance**, so you should use a supported release and pin the version in automation environments when repeatability is required.
 
-| Môi trường | Hướng cài đặt | Lưu ý |
+| Environment | Installation method | Notes |
 | --- | --- | --- |
-| Windows | Gói cài/PowerShell installer chính thức | Đảm bảo `aliyun.exe` có trong `PATH` |
-| macOS | Homebrew hoặc gói cài của Alibaba Cloud | Kiểm tra kiến trúc phù hợp |
-| Linux | Gói nhị phân hoặc script cài chính thức sau khi xem xét nguồn | Kiểm soát phiên bản và quyền chạy |
-| Cloud Shell | CLI cài sẵn, credential tạm theo danh tính đăng nhập | Không cần lưu một AccessKey mới chỉ để thực hành |
+| Windows | Official installer package / PowerShell installer | Ensure `aliyun.exe` is in `PATH` |
+| macOS | Homebrew or Alibaba Cloud installer package | Verify matching CPU architecture |
+| Linux | Binary package or official install script after reviewing the source | Control version and execution permissions |
+| Cloud Shell | Pre-installed CLI with temporary credentials tied to the login identity | No need to create a new AccessKey just for practice |
 
 ~~~bash
-# Kiểm tra công cụ, chưa truy cập tài nguyên cloud.
+# Inspect the tool without accessing cloud resources.
 aliyun version
 aliyun --help
 aliyun configure --help
 ~~~
 
-CLI phiên bản mới sử dụng **plugin theo dịch vụ**. Một số lệnh tải plugin khi gọi lần đầu, tùy bản và cấu hình; CI runner nên chuẩn bị sẵn plugin/phiên bản thay vì phụ thuộc tải động trong lúc triển khai.
+Modern CLI versions use **per-service plugins**. Some commands download plugins on first invocation depending on the build and configuration; CI runners should pre-stage plugins/versions rather than relying on dynamic downloads during deployment.
 
-### 3.2. Phân biệt cú pháp OpenAPI/legacy và plugin
+### 3.2. Distinguishing Legacy OpenAPI Syntax from Plugin Syntax
 
-Alibaba Cloud CLI có thể sử dụng **tên API ở dạng PascalCase** hoặc **tên plugin ở dạng kebab-case**. Tham số cũng khác nhau; không trộn lẫn:
+Alibaba Cloud CLI can use **PascalCase API names** or **kebab-case plugin names**. Parameter names differ as well; do not mix them:
 
 ~~~bash
-# Lệnh truyền thống: Operation và tên tham số của OpenAPI.
+# Traditional command: OpenAPI operation and parameter names.
 aliyun ecs DescribeInstances --RegionId cn-hangzhou --help
 
-# Lệnh plugin đời mới: tên operation và tham số dạng kebab-case.
+# New plugin command: kebab-case operation and parameter names.
 aliyun ecs describe-instances --help
 ~~~
 
-Hai ví dụ chỉ **đọc danh sách ECS**, với cách truyền region tương ứng:
+Two examples that only **read the ECS instance list**, with their corresponding region flags:
 
 ~~~bash
-# API truyền thống:
+# Traditional API:
 aliyun ecs DescribeInstances \
   --RegionId cn-hangzhou \
   --profile dev-readonly
 
-# Plugin CLI mới:
+# New CLI plugin:
 aliyun ecs describe-instances \
   --biz-region-id cn-hangzhou \
   --profile dev-readonly
 ~~~
 
-Các lệnh trên là ví dụ cho CLI hỗ trợ các operation tương ứng; nếu bản cài không nhận flag, xem `--help` của **đúng operation**. Không suy từ một lệnh rằng mọi service dùng cùng tên tham số.
+The commands above are examples for CLI builds that support the corresponding operations; if your installed build does not recognize a flag, check `--help` for **that exact operation**. Do not assume from one command that all services share the same parameter names.
 
-## 4. Chọn phương thức xác thực cho profile
+## 4. Choosing an Authentication Method for a Profile
 
-CLI hỗ trợ nhiều **credential mode**. Loại được dùng phụ thuộc nơi chạy CLI và cách tổ chức quản lý danh tính:
+The CLI supports multiple **credential modes**. Which mode to use depends on where the CLI runs and how your organization manages identities:
 
-| Nơi chạy | Mode thường phù hợp | Cơ chế xác thực | Điều phải kiểm tra |
+| Execution environment | Typically suitable mode | Authentication mechanism | What to verify |
 | --- | --- | --- | --- |
-| Laptop/workstation có trình duyệt | **OAuth** | Đăng nhập qua trình duyệt, có thể hỗ trợ MFA | Tổ chức đã cấu hình OAuth cho RAM user; quyền RAM tối thiểu |
-| Doanh nghiệp dùng SSO và Resource Directory | **CloudSSO** | Chọn account và access configuration sau đăng nhập SSO | Account, role và access configuration được cấp |
-| ECS hoặc ECI instance | **EcsRamRole** | CLI lấy credential tạm qua Instance Metadata Service (IMDS) | Role đã gắn instance, quyền role đúng, IMDS được bảo vệ |
-| ACK/ACS Pod có RRSA | **OIDC** | Token của service account → STS AssumeRoleWithOIDC | OIDC provider, trust policy, token file, role ARN |
-| Máy có danh tính nguồn được phép assume role | **RamRoleArn** | STS AssumeRole để nhận quyền role đích | Quyền AssumeRole, trust policy, source credentials |
-| Chuyển tiếp qua một role nguồn | **ChainableRamRoleArn** | Assume role từ source profile | Chuỗi trust/permission, session và TTL |
-| Hệ thống có token STS được cấp thủ công | **StsToken** | AccessKey tạm + security token | Token hết hạn phải được thay mới |
-| Broker credential riêng | **External** / **CredentialsURI** | Tải credential động từ chương trình/URI | Chặn rò rỉ, kiểm soát nguồn cấp và timeout |
-| Tương thích cũ, chưa có phương án khác | **AK** | AccessKey ID và Secret dài hạn | Hạn chế dùng, không đặt trong Git hoặc CI YAML |
+| Laptop/workstation with browser | **OAuth** | Browser-based login, with optional MFA support | Organization has configured OAuth for RAM users; least-privilege RAM permissions |
+| Enterprise using SSO and Resource Directory | **CloudSSO** | Select account and access configuration after SSO login | Granted account, role, and access configuration |
+| ECS or ECI instance | **EcsRamRole** | CLI fetches temporary credentials via Instance Metadata Service (IMDS) | Role attached to instance, correct role permissions, IMDS protected |
+| ACK/ACS Pod with RRSA | **OIDC** | Service account token → STS AssumeRoleWithOIDC | OIDC provider, trust policy, token file, role ARN |
+| Host with a source identity allowed to assume a role | **RamRoleArn** | STS AssumeRole to obtain target role permissions | AssumeRole permission, trust policy, source credentials |
+| Chaining through a source role | **ChainableRamRoleArn** | Assume role from a source profile | Trust/permission chain, session, and TTL |
+| System with manually issued STS tokens | **StsToken** | Temporary AccessKey + security token | Expired tokens must be rotated |
+| Custom credential broker | **External** / **CredentialsURI** | Dynamically load credentials from a program/URI | Prevent leakage; control issuer and timeouts |
+| Legacy compatibility when no alternative exists | **AK** | Long-lived AccessKey ID and Secret | Restrict usage; never store in Git or CI YAML |
 
-**Nguyên tắc:** ưu tiên danh tính ngắn hạn và cơ chế phù hợp với workload; không tạo AccessKey của tài khoản gốc. Profile chỉ chứa cấu hình để **nhận** danh tính, còn quyền thực thi phụ thuộc role và policy.
+**Principle:** prefer short-lived identities and mechanisms suited to the workload; never create AccessKeys for the root account. A profile only holds the configuration to **obtain** an identity, while execution permissions depend on roles and policies.
 
-### 4.1. Máy phát triển: OAuth
+### 4.1. Developer Workstation: OAuth
 
 ~~~bash
-# Cấu hình tương tác, hoàn tất xác thực ở trình duyệt.
+# Interactive setup; complete authentication in the browser.
 aliyun configure --mode OAuth --profile dev-readonly
 ~~~
 
-CLI lần lượt yêu cầu lựa chọn nơi đăng nhập, thao tác xác thực trên trình duyệt và thông tin mặc định như region, ngôn ngữ. Với RAM user, quản trị viên có thể phải tạo ứng dụng OAuth/ủy quyền trước. Sau khi cấu hình thành công, profile mới thường trở thành **active**.
+The CLI prompts sequentially for the login portal, browser authentication, and defaults such as region and language. For RAM users, an administrator may need to create/authorize an OAuth application beforehand. After successful setup, the newly configured profile usually becomes **active**.
 
 ~~~bash
 aliyun configure list
@@ -126,16 +126,16 @@ aliyun configure get --profile dev-readonly profile mode region
 aliyun sts get-caller-identity --profile dev-readonly
 ~~~
 
-### 4.2. ECS/ECI: RAM role gắn instance
+### 4.2. ECS/ECI: Instance-Attached RAM Role
 
-Trước khi cấu hình, quản trị viên gắn RAM role có policy tối thiểu với ECS/ECI. Trên **chính instance đó**, dùng:
+Before configuring, an administrator attaches a RAM role with least-privilege policies to the ECS/ECI instance. On **that instance itself**, run:
 
 ~~~bash
 aliyun configure --mode EcsRamRole --profile ecs-ops-readonly
 aliyun sts get-caller-identity --profile ecs-ops-readonly
 ~~~
 
-Có thể dùng non-interactive khi provisioning:
+Non-interactive setup can be used during provisioning:
 
 ~~~bash
 aliyun configure set \
@@ -145,33 +145,33 @@ aliyun configure set \
   --region cn-hangzhou
 ~~~
 
-EcsRamRole tự lấy và làm mới STS từ IMDS theo cấu hình hiện hành; không phải nhập AccessKey dài hạn. **Không dùng mode này trên laptop**, vì laptop không có metadata service/role của ECS. Cần chặn việc workload không tin cậy truy cập quyền instance quá rộng.
+EcsRamRole automatically retrieves and refreshes STS credentials from IMDS according to current behavior, eliminating the need to enter long-lived AccessKeys. **Do not use this mode on a laptop**, because laptops lack ECS metadata service/roles. Ensure untrusted workloads cannot access overly broad instance role permissions.
 
-### 4.3. Tác vụ assume role và workload OIDC
+### 4.3. Assume-Role Tasks and OIDC Workloads
 
 ~~~bash
-# Cấu hình tương tác khi có danh tính nguồn và role đích được cấp quyền.
+# Interactive configuration when a source identity and authorized target role exist.
 aliyun configure --mode RamRoleArn --profile staging-deploy
 ~~~
 
-**RamRoleArn** dựa vào một danh tính nguồn có quyền gọi STS AssumeRole và trust policy của role đích. Nếu mode này dùng AccessKey nguồn, AccessKey vẫn là bí mật dài hạn phải được bảo vệ; không được cho rằng assume role sẽ làm nguồn credential biến mất. **ChainableRamRoleArn** cho phép dùng một source profile theo chuỗi role khi phù hợp.
+**RamRoleArn** relies on a source identity permitted to call STS AssumeRole and on the target role's trust policy. If this mode uses a source AccessKey, that AccessKey remains a long-lived secret that must be protected; do not assume that role assumption eliminates the source credential. **ChainableRamRoleArn** allows using a source profile in a role chain when appropriate.
 
-Trong ACK với **RRSA**, Pod có thể được cấp các biến môi trường `ALIBABA_CLOUD_OIDC_PROVIDER_ARN`, `ALIBABA_CLOUD_OIDC_TOKEN_FILE` và `ALIBABA_CLOUD_ROLE_ARN`. Chọn mode **OIDC** khi đã cấu hình provider, service account, webhook và trust policy; không copy token hoặc AccessKey vào image container.
+In ACK with **RRSA**, Pods can receive the environment variables `ALIBABA_CLOUD_OIDC_PROVIDER_ARN`, `ALIBABA_CLOUD_OIDC_TOKEN_FILE`, and `ALIBABA_CLOUD_ROLE_ARN`. Select **OIDC** mode once the provider, service account, webhook, and trust policy are configured; never copy tokens or AccessKeys into container images.
 
-## 5. Tạo, xem, sửa, chuyển và xóa profile
+## 5. Creating, Viewing, Editing, Switching, and Deleting Profiles
 
-### 5.1. Bộ lệnh `aliyun configure`
+### 5.1. The `aliyun configure` Command Suite
 
-| Lệnh | Tác dụng | Có thay active? |
+| Command | Effect | Changes active profile? |
 | --- | --- | --- |
-| `aliyun configure --mode OAuth --profile dev` | Tạo profile bằng wizard | Có, sau khi cấu hình |
-| `aliyun configure list` | Xem các profile, mode và dấu `*` của active | Không |
-| `aliyun configure get --profile dev profile mode region` | Xem các trường không nhạy cảm | Không |
-| `aliyun configure switch --profile dev` | Chuyển profile mặc định cho các lệnh sau | **Có** |
-| `aliyun configure set --profile dev --region cn-shanghai` | Sửa region mặc định | **Có**: profile được sửa trở thành active |
-| `aliyun configure delete --profile dev` | Xóa profile cục bộ | Có thể đổi active nếu xóa profile đang active |
+| `aliyun configure --mode OAuth --profile dev` | Create a profile via wizard | Yes, after configuration |
+| `aliyun configure list` | View profiles, modes, and `*` marking active | No |
+| `aliyun configure get --profile dev profile mode region` | View non-sensitive fields | No |
+| `aliyun configure switch --profile dev` | Switch the default profile for subsequent commands | **Yes** |
+| `aliyun configure set --profile dev --region cn-shanghai` | Modify default region | **Yes**: the modified profile becomes active |
+| `aliyun configure delete --profile dev` | Delete local profile | May change active if deleting the active profile |
 
-Ví dụ một máy đã được cấu hình ba profile:
+Example on a machine with three configured profiles:
 
 ~~~bash
 aliyun configure list
@@ -179,26 +179,26 @@ aliyun configure get --profile dev-readonly profile mode region
 aliyun configure get --profile staging-deploy profile mode region
 aliyun configure get --profile prod-readonly profile mode region
 
-# Chuyển active khi thao tác tương tác.
+# Switch active profile during interactive operations.
 aliyun configure switch --profile dev-readonly
 aliyun configure list
 
-# Cập nhật region; lệnh này cũng chuyển active về dev-readonly.
+# Update region; this command also switches active back to dev-readonly.
 aliyun configure set --profile dev-readonly --region cn-hangzhou
 ~~~
 
-**Chú ý:** không chạy `aliyun configure get --profile tên` không có danh sách trường rồi chia sẻ kết quả. Lệnh này có thể in thông tin credential/token. Chỉ truy xuất `profile mode region` khi cần chẩn đoán, xử lý dữ liệu nhạy cảm theo chính sách nội bộ.
+**Caution:** do not run `aliyun configure get --profile <name>` without a field list and share the output. That command can print credentials/tokens. Retrieve only `profile mode region` when diagnosing issues, and handle sensitive data according to internal policy.
 
-### 5.2. Cấu hình được lưu ở đâu?
+### 5.2. Where Is Configuration Stored?
 
-| Hệ điều hành | Đường dẫn thường gặp |
+| Operating System | Common Path |
 | --- | --- |
 | Linux/macOS | `~/.aliyun/config.json` |
 | Windows | `C:\Users\<USER_NAME>\.aliyun\config.json` |
 
-Tệp cấu hình có thể chứa AccessKey, STS token hoặc token refresh, tùy mode. Phân quyền filesystem chặt, không đưa file này vào Git, không gửi như tài liệu minh họa và không dùng chung giữa người dùng. Lệnh `configure delete` chỉ xóa profile tại máy; **không thu hồi** credential/role phía cloud. Nếu nghi ngờ lộ khóa cần thu hồi hoặc xoay khóa ở IAM/nguồn cấp tương ứng.
+The configuration file may contain AccessKeys, STS tokens, or refresh tokens depending on the mode. Enforce strict filesystem permissions, never commit this file to Git, never send it as documentation, and do not share it across users. `configure delete` only removes the local profile; it **does not revoke** credentials/roles in the cloud. If key exposure is suspected, revoke or rotate credentials in RAM/the issuing source.
 
-### 5.3. Dấu `*` biểu thị gì?
+### 5.3. What Does the `*` Marker Indicate?
 
 ~~~text
 Profile          | Credential          | Valid | Region       | Language
@@ -208,82 +208,82 @@ staging-deploy   | RamRoleArn:...      | Valid | cn-shanghai  | en
 prod-readonly    | CloudSSO:...       | Valid | ap-southeast-1 | en
 ~~~
 
-Bảng trên **chỉ minh họa**. Dấu `*` chỉ **active profile**. Lệnh có `--profile` hoặc có biến `ALIBABA_CLOUD_PROFILE` có thể dùng profile khác với dấu sao; script production không nên dựa vào dấu sao.
+The table above is **illustrative only**. The `*` indicates the **active profile**. Commands with `--profile` or `ALIBABA_CLOUD_PROFILE` set can use a profile other than the starred one; production scripts should not rely on the `*` marker.
 
-## 6. Thứ tự ưu tiên lựa chọn profile thực thi
+## 6. Execution Profile Selection Precedence
 
-Tài liệu chính thức xác định thứ tự **chọn profile** từ cao xuống thấp:
+Official documentation defines profile selection precedence from highest to lowest:
 
-1. **`--profile <name>`** trên chính lệnh CLI: cao nhất, chỉ cho lần gọi đó.
-2. **`ALIBABA_CLOUD_PROFILE`** trong môi trường tiến trình: dùng khi lệnh không có `--profile`.
-3. **Active profile**, đánh dấu `*` trong `aliyun configure list`: dùng khi không có cả hai override ở trên.
+1. **`--profile <name>`** on the CLI command itself: highest priority, scoped to that invocation only.
+2. **`ALIBABA_CLOUD_PROFILE`** in the process environment: used when `--profile` is absent.
+3. **Active profile**, marked with `*` in `aliyun configure list`: used when neither override above is present.
 
 ~~~mermaid
 flowchart TD
-  S["Chạy lệnh aliyun"] --> A{"Có --profile?"}
-  A -->|"Có"| P["Dùng profile từ tham số lệnh"]
-  A -->|"Không"| B{"Có ALIBABA_CLOUD_PROFILE?"}
-  B -->|"Có"| E["Dùng profile từ môi trường"]
-  B -->|"Không"| C["Dùng active profile (*)"]
-  P --> X["Lấy credential, xác định identity/region"]
+  S["Run aliyun command"] --> A{"--profile provided?"}
+  A -->|"Yes"| P["Use profile from command flag"]
+  A -->|"No"| B{"ALIBABA_CLOUD_PROFILE set?"}
+  B -->|"Yes"| E["Use profile from environment"]
+  B -->|"No"| C["Use active profile (*)"]
+  P --> X["Fetch credential, resolve identity/region"]
   E --> X
   C --> X
-  X --> V["Xác minh AccountId, ARN và quyền"]
+  X --> V["Verify AccountId, ARN, and permissions"]
 ~~~
 
-### 6.1. Bài thử thứ tự ưu tiên trên Bash
+### 6.1. Precedence Test in Bash
 
-Giả sử có `dev-readonly`, `staging-deploy` và `prod-readonly`:
+Assuming `dev-readonly`, `staging-deploy`, and `prod-readonly` exist:
 
 ~~~bash
-# Đặt active = dev.
+# Set active = dev.
 aliyun configure switch --profile dev-readonly
 
-# Dùng active dev khi không có override.
+# Uses active dev when no override is set.
 aliyun sts get-caller-identity
 
-# Đặt override của terminal Bash này.
+# Set override for this Bash terminal session.
 export ALIBABA_CLOUD_PROFILE=staging-deploy
 
-# Dùng staging (vì environment override active).
+# Uses staging (environment overrides active).
 aliyun sts get-caller-identity
 
-# Dùng prod (vì --profile override environment).
+# Uses prod (--profile overrides environment).
 aliyun sts get-caller-identity --profile prod-readonly
 
-# Bỏ override: trở về dev active.
+# Clear override: falls back to active dev.
 unset ALIBABA_CLOUD_PROFILE
 aliyun sts get-caller-identity
 ~~~
 
-**PowerShell trên Windows** có cú pháp môi trường khác:
+**PowerShell on Windows** uses different environment variable syntax:
 
 ~~~powershell
 $env:ALIBABA_CLOUD_PROFILE = "staging-deploy"
 aliyun sts get-caller-identity
 aliyun sts get-caller-identity --profile prod-readonly
 
-# Dọn biến trong phiên PowerShell hiện tại.
+# Clear the variable in the current PowerShell session.
 Remove-Item Env:ALIBABA_CLOUD_PROFILE
 ~~~
 
-Không gán `HOME` hay biến hệ thống chung để làm ví dụ. Nếu muốn job chỉ dùng credential do CI cấp qua môi trường và **bỏ qua** file cấu hình, có thể dùng `ALIBABA_CLOUD_IGNORE_PROFILE=TRUE` (đúng chữ hoa như tài liệu), nhưng phải kiểm chứng lại cách nạp credential của job; chế độ này có thể khiến profile từ file không được sử dụng.
+Do not overwrite `HOME` or global system variables as examples. If a job should rely solely on CI-provided environment credentials and **ignore** the configuration file, `ALIBABA_CLOUD_IGNORE_PROFILE=TRUE` (exact uppercase as documented) can be used, but you must verify how the job loads credentials; this mode prevents file-based profiles from being used.
 
-### 6.2. Bảng quyết định profile
+### 6.2. Profile Decision Table
 
-Giả sử active là `dev-readonly` và `ALIBABA_CLOUD_PROFILE=staging-deploy`:
+Assuming active is `dev-readonly` and `ALIBABA_CLOUD_PROFILE=staging-deploy`:
 
-| Lệnh/tình huống | Profile thực dùng | Lý do |
+| Command / situation | Effective profile | Reason |
 | --- | --- | --- |
-| `aliyun sts get-caller-identity` | `staging-deploy` | Biến môi trường thắng active |
-| `aliyun sts get-caller-identity --profile dev-readonly` | `dev-readonly` | Tham số thắng biến môi trường |
-| `aliyun ecs DescribeInstances --RegionId cn-hangzhou --profile prod-readonly` | `prod-readonly` | `--profile` tường minh |
-| Bỏ biến môi trường rồi gọi không `--profile` | `dev-readonly` | Trở về active |
-| `aliyun configure set --profile prod-readonly --region ap-southeast-1` | Active trở thành `prod-readonly` | `configure set` có tác dụng phụ |
+| `aliyun sts get-caller-identity` | `staging-deploy` | Environment variable overrides active |
+| `aliyun sts get-caller-identity --profile dev-readonly` | `dev-readonly` | Command flag overrides environment variable |
+| `aliyun ecs DescribeInstances --RegionId cn-hangzhou --profile prod-readonly` | `prod-readonly` | Explicit `--profile` |
+| Unset environment variable and call without `--profile` | `dev-readonly` | Falls back to active |
+| `aliyun configure set --profile prod-readonly --region ap-southeast-1` | Active becomes `prod-readonly` | `configure set` has a side effect |
 
-### 6.3. Region và endpoint khác profile
+### 6.3. Regions and Endpoints Separate from Profile
 
-`--profile` quyết định credential/profile; **`--region`** có thể ghi đè region mặc định của profile. Các operation còn có tham số nghiệp vụ như `--RegionId` ở OpenAPI truyền thống hoặc `--biz-region-id` ở plugin. Xem help để truyền đúng region cho request:
+`--profile` determines credentials/profile; **`--region`** can override the profile's default region. Operations also have business parameters such as `--RegionId` in traditional OpenAPI or `--biz-region-id` in plugins. Check help to pass the right region for the request:
 
 ~~~bash
 aliyun ecs DescribeInstances \
@@ -295,17 +295,17 @@ aliyun ecs describe-instances \
   --profile dev-readonly
 ~~~
 
-**`--endpoint`** cho phép chọn endpoint cụ thể; **`--endpoint-type vpc`** chỉ phù hợp khi mạng có đường đến endpoint VPC theo hỗ trợ. Sai endpoint/region có thể khiến request thất bại hoặc không nhìn thấy tài nguyên. Không mặc định mọi API đa vùng hoạt động giống nhau.
+**`--endpoint`** lets you pick a specific endpoint; **`--endpoint-type vpc`** is only suitable when the network has routing to the supported VPC endpoint. Wrong endpoints/regions can cause requests to fail or hide resources. Do not assume all multi-region APIs behave identically.
 
-## 7. Xác minh danh tính thật trước khi thao tác
+## 7. Verifying Real Identity Before Operating
 
-Tên profile không chứng minh account hay quyền. Dùng STS để xác minh **principal thực**:
+A profile name does not prove the account or permissions. Use STS to verify the **actual principal**:
 
 ~~~bash
 aliyun sts get-caller-identity --profile prod-readonly
 ~~~
 
-Kết quả khái niệm:
+Conceptual output:
 
 ~~~json
 {
@@ -315,9 +315,9 @@ Kết quả khái niệm:
 }
 ~~~
 
-So sánh **AccountId + ARN/role** với allowlist quản trị cung cấp. Gọi STS thành công **chỉ chứng tỏ xác thực hoạt động**, không có nghĩa principal được phép truy vấn ECS hoặc xóa OSS.
+Compare **AccountId + ARN/role** against the administrator-provided allowlist. A successful STS call **only proves authentication works**, not that the principal is authorized to query ECS or delete OSS objects.
 
-Sau khi identity đúng, mới gọi truy vấn đọc:
+Only after confirming the identity is correct should you run a read query:
 
 ~~~bash
 aliyun ecs DescribeInstances \
@@ -325,35 +325,35 @@ aliyun ecs DescribeInstances \
   --profile prod-readonly
 ~~~
 
-Nếu nhận `AccessDenied`, kiểm tra quyền action/resource, trust policy và ràng buộc liên quan. Không tự chuyển sang một profile admin chỉ để làm cho lệnh hết lỗi.
+If you receive `AccessDenied`, inspect action/resource permissions, trust policies, and relevant conditions. Do not switch to an admin profile just to make the command succeed.
 
-### 7.1. Quy ước profile đa môi trường
+### 7.1. Multi-Environment Profile Conventions
 
-| Profile minh họa | Quyền dự kiến | Region ví dụ | Mục đích |
+| Illustrative profile | Intended permissions | Example region | Purpose |
 | --- | --- | --- | --- |
-| `dev-readonly` | Read-only, account dev | `cn-hangzhou` | Kiểm kê và học CLI |
-| `dev-deploy` | Deployment role, account dev | `cn-hangzhou` | Thử phát hành |
-| `staging-deploy` | Deployment role, staging | `cn-shanghai` | Kiểm thử trước production |
-| `prod-readonly` | Read-only, account prod | `ap-southeast-1` | Audit và giám sát |
-| `prod-deploy` | Deployment role prod có phê duyệt | `ap-southeast-1` | Phát hành có kiểm soát |
+| `dev-readonly` | Read-only, dev account | `cn-hangzhou` | Inventory and learning CLI |
+| `dev-deploy` | Deployment role, dev account | `cn-hangzhou` | Test deployments |
+| `staging-deploy` | Deployment role, staging | `cn-shanghai` | Pre-production testing |
+| `prod-readonly` | Read-only, prod account | `ap-southeast-1` | Auditing and monitoring |
+| `prod-deploy` | Approved prod deployment role | `ap-southeast-1` | Controlled releases |
 
-Tên account/region trong bảng là **ví dụ giả định**, không phản ánh account thật. Profile có tên `readonly` vẫn có thể mang quyền rộng nếu RAM policy cấp sai; cần kiểm tra ở phía cloud.
+Account names/regions in this table are **hypothetical examples**, not real accounts. A profile named `readonly` can still carry broad permissions if a RAM policy is misconfigured; always verify on the cloud side.
 
-### 7.2. Script Bash fail-closed theo account
+### 7.2. Account-Based Fail-Closed Bash Script
 
-Ví dụ chỉ thực hiện truy vấn **read-only**, dùng `jq` để phân tích JSON và yêu cầu cấu hình biến từ trước. Không in token/secret ra log:
+This example performs only a **read-only** query, uses `jq` to parse JSON, and requires variables to be pre-configured. Never print tokens/secrets to logs:
 
 ~~~bash
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Ví dụ: truyền các biến từ môi trường đã kiểm soát.
+# Example: pass variables from a controlled environment.
 # PROFILE_NAME=dev-readonly
 # REGION_ID=cn-hangzhou
 # EXPECTED_ACCOUNT_ID=1234567890123456
 
 if [[ -z "${PROFILE_NAME:-}" || -z "${REGION_ID:-}" || -z "${EXPECTED_ACCOUNT_ID:-}" ]]; then
-  echo "Thiếu tham số profile, region hoặc expected account" >&2
+  echo "Missing profile, region, or expected account parameter" >&2
   exit 1
 fi
 
@@ -362,105 +362,105 @@ actual_account_id="$(printf '%s' "$identity_json" | jq -r '.AccountId // empty')
 actual_arn="$(printf '%s' "$identity_json" | jq -r '.Arn // empty')"
 
 if [[ "$actual_account_id" != "$EXPECTED_ACCOUNT_ID" ]]; then
-  echo "Sai account: từ chối truy vấn" >&2
+  echo "Account mismatch: query denied" >&2
   exit 1
 fi
 
-# Ràng buộc role mẫu, cần thay bằng danh sách ARN thực tế được phê duyệt.
+# Sample role constraint; replace with the actual approved ARN list.
 case "$actual_arn" in
   *":assumed-role/DevReadOnly/"*|*":assumed-role/ProdReadOnly/"*)
     ;;
   *)
-    echo "Sai role: từ chối truy vấn" >&2
+    echo "Role mismatch: query denied" >&2
     exit 1
     ;;
 esac
 
-echo "Danh tính và account hợp lệ; bắt đầu truy vấn ECS" >&2
+echo "Identity and account validated; starting ECS query" >&2
 aliyun ecs DescribeInstances \
   --RegionId "$REGION_ID" \
   --profile "$PROFILE_NAME"
 ~~~
 
-Ở production nên so sánh **allowlist ARN đầy đủ** thay vì mẫu `case` và kiểm tra dữ liệu đầu vào đáng tin cậy. Đoạn script minh họa cách từ chối hoạt động khi xác minh sai, chưa phải hệ thống phân quyền toàn diện. Nếu principal có nhiều role session hoặc API thay đổi định dạng ARN, cập nhật kiểm tra theo danh tính đã được cấp phép.
+In production, match against a **full ARN allowlist** rather than a `case` pattern and validate trusted inputs. This script demonstrates failing closed when verification fails; it is not a complete authorization system. If a principal has multiple role sessions or an API changes ARN formatting, update the check according to the authorized identities.
 
-## 8. Profile trong CI/CD và liên hệ Infrastructure as Code
+## 8. Profiles in CI/CD and Connection to Infrastructure as Code
 
-### 8.1. Chọn credential cho pipeline
+### 8.1. Choosing Credentials for Pipelines
 
-CI runner nên dùng **role hoặc token ngắn hạn** và tránh sao chép `~/.aliyun/config.json` chứa AccessKey vào image. Tùy nơi chạy:
+CI runners should use **short-lived roles or tokens** and avoid copying `~/.aliyun/config.json` containing AccessKeys into container images. Depending on where they run:
 
-- **Runner trên ECS:** ưu tiên `EcsRamRole` với RAM role đúng phạm vi.
-- **Runner trong ACK có RRSA:** dùng OIDC/STS theo service account và role riêng của workload.
-- **Runner bên ngoài Alibaba Cloud:** cân nhắc federation OIDC hoặc credential broker để nhận thông tin tạm thời.
-- **Pipeline thuộc tổ chức sử dụng CloudSSO:** xác nhận phương thức không tương tác hỗ trợ theo sản phẩm/runner; CloudSSO đăng nhập trình duyệt không phù hợp để ép chạy vô hạn trong job headless.
+- **Runner on ECS:** prefer `EcsRamRole` with a properly scoped RAM role.
+- **Runner in ACK with RRSA:** use OIDC/STS bound to the workload's dedicated service account and role.
+- **Runner outside Alibaba Cloud:** consider OIDC federation or a credential broker to obtain temporary credentials.
+- **Pipelines in organizations using CloudSSO:** verify non-interactive support for your product/runner; browser-based CloudSSO login is unsuitable for indefinite headless jobs.
 
-Pipeline phải xác minh AccountId, role và region ngay trước thao tác; thiết kế cho môi trường dev/staging/prod dùng **đúng quyền**. Nếu đã dùng biến môi trường cấp credential động, phải hiểu `ALIBABA_CLOUD_IGNORE_PROFILE` và thứ tự ưu tiên, tránh kết hợp nhiều nguồn bí mật mâu thuẫn.
+Pipelines must verify `AccountId`, role, and region immediately before acting, ensuring dev/staging/prod use the **right permissions**. If dynamic credentials are injected via environment variables, understand `ALIBABA_CLOUD_IGNORE_PROFILE` and precedence rules so conflicting secret sources are never combined.
 
-### 8.2. CLI và IaC khác nhau thế nào?
+### 8.2. How Do CLI and IaC Differ?
 
-| Nhu cầu | Alibaba Cloud CLI | ROS / Terraform |
+| Need | Alibaba Cloud CLI | ROS / Terraform |
 | --- | --- | --- |
-| Truy vấn nhanh tài nguyên | Phù hợp, trả kết quả API | Có thể dùng data source/template nhưng nhiều bước |
-| Gọi một operation cụ thể | Lệnh imperative | Tùy resource/provider hỗ trợ |
-| Khai báo trạng thái hạ tầng mong muốn | Phải tự kiểm tra và bảo trì script | Có template/state, plan/change set theo công cụ |
-| Nhiều account/region | Tường minh `--profile`, region trên từng lệnh | Tường minh provider, credential và region |
-| Kiểm soát trước deploy | STS preflight, policy và review lệnh | Preflight + plan/change set + approval |
+| Quick resource queries | Ideal; returns API output | Possible via data sources/templates, but more steps |
+| Calling a specific operation | Imperative commands | Depends on resource/provider support |
+| Declaring desired infrastructure state | Requires manual checks and script maintenance | Has templates/state, plans/change sets per tool |
+| Multiple accounts/regions | Explicit `--profile` and region per command | Explicit providers, credentials, and regions |
+| Pre-deploy controls | STS preflight, policies, and command review | Preflight + plan/change set + approval |
 
-CLI giúp kiểm tra điều kiện trước khi chạy ROS/Terraform hoặc vận hành tài nguyên đã tạo. **Profile CLI không mặc nhiên là profile của Terraform/ROS**: công cụ khác có cơ chế chọn credential riêng; cần cấu hình và kiểm thử riêng.
+The CLI helps verify prerequisites before running ROS/Terraform or operating provisioned resources. **A CLI profile is not automatically Terraform's or ROS's profile**: other tools have their own credential selection mechanisms and must be configured and tested separately.
 
-### 8.3. Bảo vệ thao tác có nguy cơ thay đổi/xóa tài nguyên
+### 8.3. Guarding Operations That Modify or Delete Resources
 
-Theo tài liệu CLI đời mới, **safety policy ở phía client** có thể áp dụng rule `allow`, `deny` hoặc `confirm` (tính năng có từ bản hỗ trợ tương ứng, tài liệu nêu v3.3.14+). Đây là lớp phòng lỗi vận hành bổ sung, **không thay thế RAM IAM**. Với production, quy trình cần phân quyền tối thiểu, review/approval, kiểm tra danh tính, xem thay đổi dự kiến và có kế hoạch rollback. Không đặt `--yes` hoặc biến bỏ qua xác nhận toàn cục chỉ để pipeline chạy qua mọi cảnh báo.
+According to modern CLI documentation, **client-side safety policies** can enforce `allow`, `deny`, or `confirm` rules (available in supporting releases, documented as v3.3.14+). This is an additional operational safeguard and **does not replace RAM IAM**. For production, workflows need least privilege, peer review/approval, identity verification, change preview, and a rollback plan. Never pass `--yes` or a global confirmation-bypass variable just to force a pipeline past all warnings.
 
-## 9. Cách xử lý lỗi thường gặp
+## 9. Troubleshooting Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| `unknown profile dev` | Profile chưa tạo, bị xóa hoặc gõ sai tên | `aliyun configure list`, tạo/sửa đúng tên |
-| `unknown profile default` | Không còn cấu hình profile hợp lệ | Kiểm tra cấu hình CLI và khởi tạo lại theo tài liệu |
-| STS trả account khác mong muốn | `--profile`/environment ghi đè active, credential sai | Kiểm tra `ALIBABA_CLOUD_PROFILE` và `sts get-caller-identity --profile ...` |
-| `Forbidden.NoPermission`, `AccessDenied` | RAM policy/trust policy hoặc phạm vi resource chưa cho phép | Kiểm tra ARN thật trước, sau đó so policy và điều kiện tài nguyên |
-| StsToken hết hạn | Token thủ công không được làm mới | Xin token mới hoặc chuyển sang mode tự refresh |
-| EcsRamRole lỗi trên laptop | Không chạy trên ECS/ECI có IMDS | Dùng OAuth hoặc CloudSSO ở laptop |
-| OIDC trong Pod thất bại | Chưa cấu hình RRSA/token file/role trust | Kiểm tra service account, provider, ARN và STS |
-| ECS query trống | Sai account/region, filter hoặc không có instance | So AccountId, region và tham số query |
-| `unknown flag --RegionId` | Gọi plugin command bằng tham số legacy | Chạy `--help` của đúng operation, dùng `--biz-region-id` khi phù hợp |
-| Không kết nối được endpoint | Sai host/region hoặc đang dùng VPC endpoint từ Internet | Bỏ override không cần thiết, kiểm tra route/endpoint |
-| Lệnh dev được mà prod bị từ chối | Role/policy khác; không phải lỗi chọn profile | Dùng profile đúng và yêu cầu cấp quyền phù hợp, tránh chuyển quyền admin bừa |
+| `unknown profile dev` | Profile not created, deleted, or misspelled | Run `aliyun configure list`, create/fix the exact name |
+| `unknown profile default` | No valid profile configuration remains | Check CLI config and reinitialize per documentation |
+| STS returns unexpected account | `--profile`/env var overrides active, or wrong credentials | Check `ALIBABA_CLOUD_PROFILE` and `sts get-caller-identity --profile ...` |
+| `Forbidden.NoPermission`, `AccessDenied` | RAM policy/trust policy or resource scope disallows action | Verify actual ARN first, then compare policies and resource conditions |
+| StsToken expired | Manual token was not refreshed | Obtain a fresh token or switch to an auto-refresh mode |
+| EcsRamRole fails on laptop | Not running on an ECS/ECI instance with IMDS | Use OAuth or CloudSSO on laptops |
+| OIDC fails inside Pod | RRSA/token file/role trust not configured | Inspect service account, provider, ARN, and STS |
+| Empty ECS query | Wrong account/region, filters, or no instances exist | Verify AccountId, region, and query parameters |
+| `unknown flag --RegionId` | Calling a plugin command with a legacy parameter | Run `--help` for that operation; use `--biz-region-id` where applicable |
+| Cannot connect to endpoint | Wrong host/region or using a VPC endpoint from the Internet | Remove unnecessary overrides; check routing/endpoint |
+| Command works in dev but denied in prod | Different role/policy; not a profile selection bug | Use the right profile and request proper permissions instead of switching to admin |
 
-Chuỗi kiểm tra từ ít rủi ro đến nhiều thông tin hơn:
+Diagnostic sequence from lowest risk to more detail:
 
 ~~~bash
-# 1. CLI và cấu hình được phép xem.
+# 1. CLI and viewable configuration.
 aliyun version
 aliyun configure list
 aliyun configure get --profile dev-readonly profile mode region
 
-# 2. Xác thực, role, account thực tế.
+# 2. Authentication, role, and actual account.
 aliyun sts get-caller-identity --profile dev-readonly
 
-# 3. Help của operation tương ứng.
+# 3. Help for the corresponding operation.
 aliyun ecs DescribeInstances --help
 aliyun ecs describe-instances --help
 
-# 4. Truy vấn đọc với region/profile tường minh.
+# 4. Read-only query with explicit region and profile.
 aliyun ecs DescribeInstances \
   --RegionId cn-hangzhou \
   --profile dev-readonly
 ~~~
 
-Không gửi output đầy đủ của `configure get`, raw `config.json` hoặc token vào ticket/chat/log. Khi debug môi trường, trên Bash có thể kiểm tra `ALIBABA_CLOUD_PROFILE` bằng `printenv ALIBABA_CLOUD_PROFILE` và trên PowerShell dùng `$env:ALIBABA_CLOUD_PROFILE`.
+Do not paste full `configure get` output, raw `config.json`, or tokens into tickets, chat, or logs. When debugging environment variables, check `ALIBABA_CLOUD_PROFILE` using `printenv ALIBABA_CLOUD_PROFILE` in Bash or `$env:ALIBABA_CLOUD_PROFILE` in PowerShell.
 
-## 10. Thực hành: chọn đúng profile cho ba môi trường
+## 10. Lab: Selecting the Right Profile for Three Environments
 
-**Bối cảnh:** một ứng dụng Java/Spring Boot chạy trên ECS/ACK, dùng OSS và RDS; nhóm có dev ở `cn-hangzhou`, staging ở `cn-shanghai` và prod ở `ap-southeast-1`. Bạn được cấp quyền đọc để kiểm kê ECS; yêu cầu chứng minh mỗi truy vấn chạy bằng đúng principal.
+**Context:** a Java/Spring Boot application runs on ECS/ACK using OSS and RDS; the team has dev in `cn-hangzhou`, staging in `cn-shanghai`, and prod in `ap-southeast-1`. You have read-only access to inventory ECS and must prove every query executes under the right principal.
 
-### Bước 1 — Chuẩn bị profile và thông tin chuẩn
+### Step 1 — Prepare Profiles and Baseline Information
 
-Kiểm tra `aliyun version`. Tạo hoặc nhận từ quản trị viên ba profile `dev-readonly`, `staging-readonly`, `prod-readonly` bằng mode thích hợp. Nhận **account ID/role ARN dự kiến** qua nguồn nội bộ được phép. Không suy đoán account từ tên.
+Check `aliyun version`. Create or receive from your administrator three profiles—`dev-readonly`, `staging-readonly`, and `prod-readonly`—using appropriate modes. Obtain the **expected account ID/role ARN** through an authorized internal source. Never guess an account from a profile name.
 
-### Bước 2 — Xác minh profile và identity
+### Step 2 — Verify Profiles and Identities
 
 ~~~bash
 aliyun configure list
@@ -473,13 +473,13 @@ aliyun sts get-caller-identity --profile staging-readonly
 aliyun sts get-caller-identity --profile prod-readonly
 ~~~
 
-Ghi `AccountId`, `Arn` và region, **không ghi secret**.
+Record `AccountId`, `Arn`, and region; **do not record secrets**.
 
-### Bước 3 — Thử thứ tự ưu tiên
+### Step 3 — Test Selection Precedence
 
-Chuyển active thành dev bằng `configure switch`. Gọi STS không `--profile` và ghi AccountId. Đặt `ALIBABA_CLOUD_PROFILE=staging-readonly`, gọi lại và ghi kết quả. Dù biến đang trỏ staging, thêm `--profile prod-readonly` để chứng minh CLI chọn prod. Cuối cùng bỏ biến môi trường và xác minh active vẫn dev.
+Switch active to dev using `configure switch`. Call STS without `--profile` and record `AccountId`. Set `ALIBABA_CLOUD_PROFILE=staging-readonly`, call again, and record the result. While the variable still points to staging, pass `--profile prod-readonly` to prove the CLI selects prod. Finally, unset the environment variable and confirm active is still dev.
 
-### Bước 4 — Truy vấn ECS read-only
+### Step 4 — Read-Only ECS Queries
 
 ~~~bash
 aliyun ecs DescribeInstances \
@@ -495,51 +495,51 @@ aliyun ecs DescribeInstances \
   --profile prod-readonly
 ~~~
 
-Chỉ thực hiện sau khi principal/region được xác minh; kết quả rỗng không tự động là lỗi, và `AccessDenied` phải được điều tra bằng RAM policy, không được tự cấp role admin.
+Execute only after verifying principal and region; an empty list is not automatically an error, and `AccessDenied` must be investigated via RAM policies rather than switching to an admin role.
 
-### Bước 5 — Thử lỗi an toàn và lập báo cáo
+### Step 5 — Safe Error Testing and Reporting
 
-Truyền `--profile unknown-lab` vào lệnh **STS read-only** để xem CLI từ chối tên sai. Thử override môi trường với `--profile`. Lập bảng:
+Pass `--profile unknown-lab` to a **read-only STS** command to observe how the CLI rejects invalid names. Test overriding the environment variable with `--profile`. Fill out a summary table:
 
-| Mục | Dev | Staging | Prod |
+| Item | Dev | Staging | Prod |
 | --- | --- | --- | --- |
 | Profile | `dev-readonly` | `staging-readonly` | `prod-readonly` |
-| Credential mode | Giá trị thực tế | Giá trị thực tế | Giá trị thực tế |
-| Region dự kiến | `cn-hangzhou` | `cn-shanghai` | `ap-southeast-1` |
-| Account ID dự kiến/thực tế | So khớp | So khớp | So khớp |
-| ARN/role thực tế | Đã xác minh | Đã xác minh | Đã xác minh |
-| ECS query | Kết quả hoặc lỗi đã phân tích | Tương tự | Tương tự |
-| Kết luận | Đúng/sai môi trường và lý do | Đúng/sai và lý do | Đúng/sai và lý do |
+| Credential mode | Actual value | Actual value | Actual value |
+| Expected region | `cn-hangzhou` | `cn-shanghai` | `ap-southeast-1` |
+| Expected/actual Account ID | Match check | Match check | Match check |
+| Actual ARN/role | Verified | Verified | Verified |
+| ECS query | Result or analyzed error | Same | Same |
+| Conclusion | Correct/wrong environment and reason | Correct/wrong and reason | Correct/wrong and reason |
 
-**Tiêu chí đạt:** giải thích đúng thứ tự ưu tiên chọn profile; chứng minh danh tính và region trước truy vấn; phân biệt lỗi credential, lỗi quyền và lỗi tham số; không để lộ AccessKey/token.
+**Pass criteria:** accurately explain profile selection precedence; prove identity and region before querying; distinguish credential, permission, and parameter errors; expose no AccessKeys/tokens.
 
-## 11. Câu hỏi tự kiểm tra và sai lầm phổ biến
+## 11. Self-Check Questions and Common Pitfalls
 
-1. Active là `dev`, biến môi trường là `staging`, lệnh có `--profile prod`. Lệnh nào được dùng? Lệnh sau không có `--profile` sẽ chọn gì?
-2. Vì sao `aliyun configure set --profile prod --region cn-shanghai` có thể ảnh hưởng các lệnh kế tiếp của terminal?
-3. Nếu STS chạy thành công nhưng ECS báo `AccessDenied`, phải kiểm tra những lớp nào?
-4. Profile có tên `prod-readonly` đã chắc chắn có quyền read-only chưa? Phân biệt **tên profile** và **RAM policy thực tế**.
-5. Vì sao `EcsRamRole` không hoạt động trên laptop? ACK có RRSA nên dùng mode nào?
-6. Khi dùng OpenAPI truyền thống và lệnh plugin, tham số region có thể khác nhau thế nào?
-7. Vì sao không thể coi file `~/.aliyun/config.json` như một file cấu hình bình thường để commit vào Git?
-8. Sử dụng CLI trước khi chạy Terraform/ROS đem lại bước kiểm chứng nào, và vì sao provider IaC vẫn cần cấu hình credential riêng?
+1. Active is `dev`, the environment variable is `staging`, and the command passes `--profile prod`. Which profile is used? Which profile will the next command without `--profile` choose?
+2. Why can `aliyun configure set --profile prod --region cn-shanghai` affect subsequent commands in the terminal?
+3. If STS succeeds but ECS returns `AccessDenied`, which layers should you inspect?
+4. Does a profile named `prod-readonly` guarantee read-only permissions? Distinguish **profile name** from **actual RAM policy**.
+5. Why does `EcsRamRole` not work on a laptop? Which mode should ACK with RRSA use?
+6. Between traditional OpenAPI commands and plugin commands, how can region parameters differ?
+7. Why cannot `~/.aliyun/config.json` be treated as an ordinary config file to commit to Git?
+8. What verification step does running the CLI before Terraform/ROS provide, and why do IaC providers still need separate credential configuration?
 
-Lỗi tư duy cần tránh là **“tôi đã switch sang dev nên mọi lệnh luôn chạy dev”**; một biến môi trường hoặc `--profile` có thể đổi quyết định thực thi. Tương tự, đổi region không đổi account, và STS thành công không đồng nghĩa với quyền thao tác tài nguyên.
+A mindset trap to avoid is **“I switched to dev, so every command will always run in dev”**; an environment variable or `--profile` can alter execution selection. Likewise, changing region does not change account, and STS success does not imply permission to operate on resources.
 
-## 12. Tài liệu tham khảo chính thức
+## 12. Official References
 
-Các tài liệu Alibaba Cloud dưới đây dùng để đối chiếu CLI thực tế tại thời điểm triển khai:
+Use the Alibaba Cloud documentation below to cross-check actual CLI behavior at deployment time:
 
-1. [Alibaba Cloud CLI — giới thiệu sản phẩm](https://www.alibabacloud.com/help/en/cli/what-is-alibaba-cloud-cli).
-2. [Cài đặt, nâng cấp và gỡ CLI](https://www.alibabacloud.com/help/en/cli/install-update-alibaba-cloud-cli).
-3. [Bắt đầu sử dụng Alibaba Cloud CLI](https://www.alibabacloud.com/help/en/cli/quickly-start-using-alibaba-cloud-cli).
-4. [Cấu hình và quản lý credential/profile](https://www.alibabacloud.com/help/en/cli/configure-credentials).
-5. [Biến môi trường của Alibaba Cloud CLI](https://www.alibabacloud.com/help/en/cli/environment-variables).
-6. [Tham số toàn cục của CLI](https://www.alibabacloud.com/help/en/cli/command-line-options).
-7. [Tham số operation và hướng dẫn `--help`](https://www.alibabacloud.com/help/en/cli/understanding-command-line-parameters).
-8. [Mode EcsRamRole cho ECS/ECI](https://www.alibabacloud.com/help/en/cli/ecs-ram-role).
-9. [RamRoleArn và ChainableRamRoleArn](https://www.alibabacloud.com/help/en/cli/ram-role-credentials).
-10. [OIDC, CloudSSO và credential nâng cao](https://www.alibabacloud.com/help/en/cli/other-credentials-oidc-cloudsso-external-credentialsuri-bearertoken).
-11. [Safety policy cho Alibaba Cloud CLI](https://www.alibabacloud.com/help/en/cli/safety-policy).
+1. [Alibaba Cloud CLI — Product Overview](https://www.alibabacloud.com/help/en/cli/what-is-alibaba-cloud-cli).
+2. [Install, Update, and Uninstall CLI](https://www.alibabacloud.com/help/en/cli/install-update-alibaba-cloud-cli).
+3. [Quickly Start Using Alibaba Cloud CLI](https://www.alibabacloud.com/help/en/cli/quickly-start-using-alibaba-cloud-cli).
+4. [Configure and Manage Credentials/Profiles](https://www.alibabacloud.com/help/en/cli/configure-credentials).
+5. [Alibaba Cloud CLI Environment Variables](https://www.alibabacloud.com/help/en/cli/environment-variables).
+6. [CLI Global Command-Line Options](https://www.alibabacloud.com/help/en/cli/command-line-options).
+7. [Operation Parameters and `--help` Usage](https://www.alibabacloud.com/help/en/cli/understanding-command-line-parameters).
+8. [EcsRamRole Mode for ECS/ECI](https://www.alibabacloud.com/help/en/cli/ecs-ram-role).
+9. [RamRoleArn and ChainableRamRoleArn](https://www.alibabacloud.com/help/en/cli/ram-role-credentials).
+10. [OIDC, CloudSSO, and Advanced Credentials](https://www.alibabacloud.com/help/en/cli/other-credentials-oidc-cloudsso-external-credentialsuri-bearertoken).
+11. [Safety Policy for Alibaba Cloud CLI](https://www.alibabacloud.com/help/en/cli/safety-policy).
 
-Trong một quy trình tự động hóa đáng tin cậy, mỗi lệnh cần có **profile, danh tính thật, account ID, region và quyền đã được kiểm tra**. Việc chọn profile tường minh giúp script lặp lại nhất quán; kiểm soát phía server và preflight giúp giảm nguy cơ thao tác nhầm giữa dev, staging và production.
+In reliable automation workflows, every command needs a verified **profile, real identity, account ID, region, and permissions**. Explicit profile selection makes scripts repeatable; server-side controls and preflight checks reduce the risk of operating on the wrong environment across dev, staging, and production.

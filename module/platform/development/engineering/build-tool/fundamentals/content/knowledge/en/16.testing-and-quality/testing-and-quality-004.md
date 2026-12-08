@@ -1,45 +1,45 @@
-# Cơ chế phát hiện, chọn lọc và báo cáo kết quả kiểm thử
+# Test Discovery, Selection, and Result Reporting Mechanisms
 
-Trong một dự án Java, build tool không chỉ biên dịch mã nguồn. Nó còn phải xác định những lớp nào là lớp kiểm thử, tìm các test case do framework cung cấp, quyết định test nào cần chạy và ghi lại kết quả để lập trình viên hoặc hệ thống CI có thể đọc được.
+In a Java project, a build tool does more than compile source code. It also has to identify which classes are test classes, locate the test cases provided by the framework, decide which tests need to run, and record the results so developers or CI systems can read them.
 
-Ba cơ chế liên quan chặt chẽ với nhau nhưng giải quyết những việc khác nhau:
+These three mechanisms are closely related, yet each solves a different problem:
 
-- **Phát hiện (discovery):** tìm các lớp và phương thức kiểm thử mà framework có thể thực thi.
-- **Chọn lọc (selection/filtering):** giới hạn tập test đã phát hiện theo tên lớp, tên phương thức, tag, group hoặc điều kiện cấu hình.
-- **Báo cáo (reporting):** ghi lại test đã chạy, thành công, thất bại, bị bỏ qua và thông tin lỗi.
+- **Discovery:** finding test classes and methods that the framework can execute.
+- **Selection/filtering:** narrowing the discovered test set by class name, method name, tag, group, or configuration condition.
+- **Reporting:** recording which tests ran, passed, failed, or were skipped, along with error details.
 
 ```text
-Mã nguồn kiểm thử
+Test source code
        |
        v
-Biên dịch test classes
+Compile test classes
        |
        v
-Phát hiện test bằng framework/engine
+Discover tests via framework/engine
        |
        v
-Áp dụng bộ lọc và lựa chọn test
+Apply filters and test selection
        |
        v
-Thực thi test
+Execute tests
        |
        +--------------------+
        |                    |
        v                    v
-Kết quả từng test      Log / exception
+Per-test results      Logs / exceptions
        |                    |
        +---------+----------+
                  |
                  v
-          Báo cáo test
+           Test reports
           HTML / XML / log
 ```
 
-Nếu một test không xuất hiện trong báo cáo, nguyên nhân có thể nằm ở bước biên dịch, phát hiện, chọn lọc hoặc cấu hình framework. Nếu một test xuất hiện với trạng thái skipped, đó là một tình huống khác với test chưa được phát hiện. Phân biệt đúng các bước giúp tìm nguyên nhân nhanh hơn.
+If a test does not appear in the report, the cause may lie in compilation, discovery, selection, or framework configuration. If a test appears with a skipped status, that is a different situation from a test that was not discovered. Distinguishing these steps accurately helps locate the cause faster.
 
-## 1. Một test đi từ mã nguồn đến báo cáo như thế nào?
+## 1. How Does a Test Go from Source Code to Report?
 
-Giả sử dự án có lớp kiểm thử:
+Suppose a project has a test class:
 
 ```java
 package com.example;
@@ -56,55 +56,55 @@ class CalculatorTest {
 }
 ```
 
-Build tool và test framework phối hợp để xử lý lớp này qua nhiều giai đoạn:
+The build tool and test framework collaborate to process this class across several stages:
 
-1. Compiler biên dịch `CalculatorTest.java` thành `CalculatorTest.class` trong thư mục output của test source set.
-2. Test task hoặc Maven Surefire khởi tạo bộ chạy kiểm thử phù hợp.
-3. Framework/engine nhận diện annotation `@Test` và tạo test descriptor tương ứng.
-4. Bộ lọc của build tool hoặc framework quyết định test nào được đưa vào lần chạy hiện tại.
-5. Test runner thực thi từng test, thu thập kết quả và exception.
-6. Build tool ghi báo cáo, log và trạng thái của task/lifecycle.
+1. The compiler compiles `CalculatorTest.java` into `CalculatorTest.class` inside the test source set's output directory.
+2. The `Test` task or Maven Surefire initializes the appropriate test runner.
+3. The framework/engine recognizes the `@Test` annotation and creates a corresponding test descriptor.
+4. Build tool or framework filters decide which tests are included in the current run.
+5. The test runner executes each test and collects results and exceptions.
+6. The build tool writes reports, logs, and the task/lifecycle status.
 
-Một test chỉ có thể chạy nếu những thành phần cần thiết đều có mặt. Chẳng hạn, lớp có thể biên dịch thành công nhưng không được phát hiện nếu test engine không có trên runtime test classpath hoặc build tool chưa được cấu hình để sử dụng engine đó.
+A test can only run if every required component is present. For example, a class can compile successfully yet go undiscovered if the test engine is missing from the test runtime classpath or the build tool has not been configured to use that engine.
 
-### Phân biệt các trạng thái
+### Distinguishing Statuses
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| Passed | Test đã được thực thi và mọi assertion đều thành công. |
-| Failed | Test đã được thực thi nhưng assertion hoặc thao tác trong test gây lỗi. |
-| Skipped | Test được framework ghi nhận nhưng không được thực thi, ví dụ do điều kiện hoặc annotation bỏ qua. |
-| Aborted | Framework kết thúc test sớm theo cơ chế abort/assumption; cách hiển thị tùy framework và báo cáo. |
-| Filtered out | Test không được chọn bởi bộ lọc của lần chạy hiện tại. Nó thường không được tính như một test đã chạy. |
-| Not discovered | Framework không nhận diện test đó trong lần quét hiện tại. |
-| Not compiled | Không có test class mới tương ứng trong output do lỗi biên dịch hoặc source set không được biên dịch. |
+| Passed | The test executed and all assertions succeeded. |
+| Failed | The test executed, but an assertion or operation in the test caused an error. |
+| Skipped | The test was recognized by the framework but not executed, for example due to a condition or skip annotation. |
+| Aborted | The framework terminated the test early via an abort/assumption mechanism; presentation varies by framework and report. |
+| Filtered out | The test was not selected by the current run's filter. It is usually not counted as an executed test. |
+| Not discovered | The framework did not recognize that test during the current scan. |
+| Not compiled | No corresponding updated test class exists in the output due to a compilation error or the source set not being compiled. |
 
-Các báo cáo không phải lúc nào cũng dùng đúng những nhãn trên. Ví dụ, một số framework hiển thị skipped hoặc aborted theo cách riêng. Hãy đọc cả log và báo cáo của test runner.
+Reports do not always use these exact labels. For instance, some frameworks display skipped or aborted tests in their own way. Read both the logs and the test runner's reports.
 
-## 2. Điều kiện để test được phát hiện
+## 2. Conditions for a Test to Be Discovered
 
-Phát hiện test không đơn giản là tìm mọi lớp có tên kết thúc bằng `Test`. Build tool phải biết framework nào được sử dụng và framework đó định nghĩa một test case như thế nào.
+Test discovery is not simply finding every class whose name ends with `Test`. The build tool must know which framework is being used and how that framework defines a test case.
 
-Các điều kiện thường gặp gồm:
+Common conditions include:
 
-- Tệp kiểm thử nằm trong source set/thư mục test mà build tool đang xử lý.
-- Tệp biên dịch thành công và class output có mặt.
-- Test framework API và engine/provider tương ứng nằm trên test runtime classpath.
-- Lớp, phương thức và constructor đáp ứng quy tắc của framework.
-- Tác vụ kiểm thử không bị tắt hoặc bỏ qua bởi cấu hình build.
-- Không có bộ lọc nào loại test ra khỏi lần chạy hiện tại.
+- The test file resides in the test source set/directory being processed by the build tool.
+- The file compiles successfully and the class output is present.
+- The test framework API and corresponding engine/provider are on the test runtime classpath.
+- Classes, methods, and constructors meet the framework's rules.
+- The test task is not disabled or skipped by build configuration.
+- No filter excludes the test from the current run.
 
-### JUnit 5 và JUnit Platform
+### JUnit 5 and JUnit Platform
 
-JUnit 5 sử dụng JUnit Platform làm nền tảng chạy test. Các module chính thường được nhắc đến là:
+JUnit 5 uses the JUnit Platform as the foundation for running tests. The primary modules commonly referenced are:
 
-- **JUnit Jupiter:** API và programming model cho test viết theo JUnit 5.
-- **JUnit Platform:** nền tảng test engine và launcher.
-- **JUnit Vintage:** engine tương thích để chạy một số test JUnit 3/4 trên JUnit Platform.
+- **JUnit Jupiter:** the API and programming model for writing JUnit 5 tests.
+- **JUnit Platform:** the test engine foundation and launcher.
+- **JUnit Vintage:** a compatibility engine for running certain JUnit 3/4 tests on the JUnit Platform.
 
-Một test JUnit Jupiter thường dùng `org.junit.jupiter.api.Test`. Nếu chỉ có API nhưng thiếu engine phù hợp, test có thể biên dịch được nhưng không được thực thi như mong đợi.
+A JUnit Jupiter test typically uses `org.junit.jupiter.api.Test`. If only the API is present without a suitable engine, the test can compile but will not execute as expected.
 
-Ví dụ dependency cho Gradle:
+Gradle dependency example:
 
 ```groovy
 dependencies {
@@ -118,9 +118,9 @@ tasks.test {
 }
 ```
 
-JUnit BOM giúp các module JUnit dùng cùng một dòng version. `useJUnitPlatform()` cấu hình Gradle Test để chạy qua JUnit Platform. Với phiên bản Gradle mới, launcher được khai báo tường minh trong test runtime dependencies giúp thiết lập nền tảng chạy test rõ ràng.
+The JUnit BOM keeps JUnit modules on the same version line. `useJUnitPlatform()` configures Gradle `Test` tasks to run through the JUnit Platform. With newer Gradle versions, explicitly declaring the launcher in test runtime dependencies keeps the test execution platform setup clear.
 
-Ví dụ Maven:
+Maven example:
 
 ```xml
 <dependency>
@@ -131,11 +131,11 @@ Ví dụ Maven:
 </dependency>
 ```
 
-Để Maven chạy JUnit 5, cần phiên bản Maven Surefire có hỗ trợ JUnit Platform. Trong dự án thực tế, nên khai báo phiên bản plugin tường minh thay vì phụ thuộc phiên bản mặc định cũ của Maven.
+For Maven to run JUnit 5, a Maven Surefire version that supports the JUnit Platform is required. In real projects, declare the plugin version explicitly instead of relying on an old default Maven version.
 
 ### JUnit 4
 
-JUnit 4 sử dụng annotation `org.junit.Test`. Ví dụ:
+JUnit 4 uses the `org.junit.Test` annotation. Example:
 
 ```java
 import org.junit.Test;
@@ -150,11 +150,11 @@ public class LegacyCalculatorTest {
 }
 ```
 
-Nếu dự án dùng JUnit 4, hãy bảo đảm dependency và test runner tương ứng có mặt. Nếu dự án dùng JUnit Platform để chạy test JUnit 4, cần thêm JUnit Vintage Engine. Không nên giả định một cấu hình JUnit 5 tự động chạy được mọi test JUnit 4 cũ.
+If a project uses JUnit 4, ensure the corresponding dependency and test runner are present. If the project uses the JUnit Platform to run JUnit 4 tests, the JUnit Vintage Engine must be added. Do not assume a JUnit 5 configuration automatically runs all legacy JUnit 4 tests.
 
 ### TestNG
 
-TestNG có annotation `org.testng.annotations.Test` và cơ chế group riêng. Ví dụ:
+TestNG has the `org.testng.annotations.Test` annotation and its own group mechanism. Example:
 
 ```java
 import org.testng.annotations.Test;
@@ -167,13 +167,13 @@ public class AccountTest {
 }
 ```
 
-Build tool phải được cấu hình để sử dụng TestNG provider/engine và có dependency TestNG trên test runtime classpath. Các tùy chọn group của TestNG khác với tag của JUnit Jupiter, dù chúng có mục đích chọn lọc tương tự.
+The build tool must be configured to use the TestNG provider/engine and have the TestNG dependency on the test runtime classpath. TestNG's `groups` options differ from JUnit Jupiter tags, even though they serve a similar filtering purpose.
 
-## 3. Phát hiện test trong Gradle
+## 3. Test Discovery in Gradle
 
-Gradle Java plugin tạo source set `test` với thư mục mặc định `src/test/java` và `src/test/resources`. Test source được biên dịch riêng với mã nguồn ứng dụng.
+The Gradle Java plugin creates the `test` source set with default directories `src/test/java` and `src/test/resources`. Test sources are compiled separately from application source code.
 
-Cấu trúc phổ biến:
+Common layout:
 
 ```text
 src/
@@ -185,9 +185,9 @@ src/
     └── resources/
 ```
 
-Các lớp test đã biên dịch thường nằm trong `build/classes/java/test/`. Tài nguyên test được xử lý vào `build/resources/test/`.
+Compiled test classes typically reside in `build/classes/java/test/`. Test resources are processed into `build/resources/test/`.
 
-Task `test` thuộc loại `Test` và sử dụng test framework được cấu hình. Với JUnit Platform, cấu hình thường là:
+The `test` task is of type `Test` and uses the configured test framework. With JUnit Platform, the typical configuration is:
 
 ```groovy
 tasks.test {
@@ -195,39 +195,39 @@ tasks.test {
 }
 ```
 
-Nếu không cấu hình đúng framework, test class có thể tồn tại trong thư mục output nhưng runner không hiểu annotation hoặc không tìm thấy engine.
+If the right framework is not configured, test classes may exist in the output directory while the runner does not recognize the annotations or cannot find the engine.
 
-### Source set và task test riêng
+### Separate Source Sets and Test Tasks
 
-Ngoài source set `test`, dự án có thể tạo source set khác như `integrationTest`, `functionalTest` hoặc `acceptanceTest`. Mỗi source set có thể có task biên dịch và task test riêng.
+Beyond the `test` source set, a project can create other source sets such as `integrationTest`, `functionalTest`, or `acceptanceTest`. Each source set can have its own compilation and test tasks.
 
-Ví dụ, dự án có thể tạo `integrationTest` task dựa trên một source set tùy chỉnh. Khi đó, báo cáo và kết quả thường nằm trong thư mục có tên task tương ứng, ví dụ `build/reports/tests/integrationTest/` và `build/test-results/integrationTest/`.
+For example, a project can create an `integrationTest` task backed by a custom source set. Reports and results will then typically reside in directories named after that task, such as `build/reports/tests/integrationTest/` and `build/test-results/integrationTest/`.
 
-Không nên mặc định mọi test đều được chạy bởi task `test`. Hãy xem task graph và source set để biết task nào thực hiện nhóm test nào.
+Do not assume every test is executed by the `test` task. Inspect the task graph and source sets to see which task runs which group of tests.
 
-## 4. Chọn lọc test trong Gradle bằng tên lớp và phương thức
+## 4. Selecting Tests in Gradle by Class and Method Name
 
-Gradle hỗ trợ lọc test bằng option `--tests`. Ví dụ:
+Gradle supports filtering tests with the `--tests` option. Examples:
 
-Chạy toàn bộ test trong một lớp:
+Run all tests in a class:
 
 ```shell
 ./gradlew test --tests 'com.example.CalculatorTest'
 ```
 
-Chạy một phương thức cụ thể:
+Run a specific method:
 
 ```shell
 ./gradlew test --tests 'com.example.CalculatorTest.addsTwoNumbers'
 ```
 
-Chạy các lớp khớp mẫu:
+Run classes matching a pattern:
 
 ```shell
 ./gradlew test --tests '*RepositoryTest'
 ```
 
-Có thể chỉ định nhiều mẫu:
+Multiple patterns can be specified:
 
 ```shell
 ./gradlew test \
@@ -235,17 +235,17 @@ Có thể chỉ định nhiều mẫu:
   --tests 'com.example.repository.UserRepositoryTest'
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 .\gradlew.bat test --tests 'com.example.CalculatorTest'
 ```
 
-`--tests` lọc các test theo tên lớp hoặc tên test mà Gradle nhận diện. Wildcard có thể hữu ích khi muốn chạy một nhóm lớp. Tên phương thức có thể khác cách viết trong báo cáo nếu framework hiển thị tên test đã tham số hóa hoặc tên được tùy chỉnh.
+`--tests` filters tests by class name or test name recognized by Gradle. Wildcards can be helpful when running a group of classes. A method name may differ from how it appears in reports if the framework renders parameterized test names or custom display names.
 
-### Lọc trong build script
+### Filtering in the Build Script
 
-Bạn có thể đặt bộ lọc cố định trong cấu hình task:
+You can define permanent filters in the task configuration:
 
 ```groovy
 tasks.test {
@@ -256,13 +256,13 @@ tasks.test {
 }
 ```
 
-Các pattern ở đây được áp dụng cho test task. Nếu có nhiều test task, cấu hình một task không tự động áp dụng cho mọi task khác. Hãy đặt cấu hình ở convention plugin hoặc cấu hình dùng chung nếu nhiều task cần cùng chính sách.
+These patterns apply to that test task. If there are multiple test tasks, configuring one task does not automatically apply to others. Place the configuration in a convention plugin or shared configuration if multiple tasks need the same policy.
 
-Khi cần chạy toàn bộ test, hãy xem lại filter trong build script và các tham số được truyền từ CI. Một filter cũ có thể khiến test mới không được chọn dù nó đã biên dịch và được phát hiện.
+When you need to run all tests, check filters in the build script and arguments passed from CI. An old filter can prevent a new test from being selected even though it compiled and was discovered.
 
-## 5. Chọn lọc test theo tag trong JUnit 5
+## 5. Selecting Tests by Tag in JUnit 5
 
-JUnit Jupiter cho phép gắn tag vào test hoặc lớp kiểm thử:
+JUnit Jupiter lets you attach tags to test methods or test classes:
 
 ```java
 import org.junit.jupiter.api.Tag;
@@ -283,9 +283,9 @@ class PaymentServiceTest {
 }
 ```
 
-Tag mô tả nhóm test theo mục đích, ví dụ `fast`, `integration`, `slow`, `database` hoặc `smoke`. Một test có thể mang nhiều tag.
+Tags describe test groups by purpose, such as `fast`, `integration`, `slow`, `database`, or `smoke`. A test can carry multiple tags.
 
-Gradle cấu hình tag qua JUnit Platform:
+Gradle configures tags through the JUnit Platform:
 
 ```groovy
 tasks.test {
@@ -296,18 +296,18 @@ tasks.test {
 }
 ```
 
-Với cấu hình trên, task chỉ chọn test có tag được include và không bị loại bởi tag exclude. Nếu include và exclude không được khai báo, JUnit Platform chạy theo mặc định của engine và các filter khác.
+With this configuration, the task selects only tests with an included tag that are not excluded by an excluded tag. If neither include nor exclude tags are declared, the JUnit Platform runs according to engine defaults and any other filters.
 
-Không nhầm tag filter với `--tests`: `--tests` lọc theo tên test/class mà Gradle nhận diện; `includeTags` và `excludeTags` lọc theo metadata của JUnit Platform.
+Do not confuse tag filters with `--tests`: `--tests` filters by test/class names recognized by Gradle; `includeTags` and `excludeTags` filter by JUnit Platform metadata.
 
-### Chọn test theo tag ở các môi trường khác nhau
+### Selecting Tests by Tag in Different Environments
 
-Một dự án có thể tổ chức các task riêng:
+A project can define separate tasks:
 
 ```groovy
 tasks.register('fastTest', Test) {
     group = 'verification'
-    description = 'Chạy test mang tag fast.'
+    description = 'Runs tests tagged as fast.'
     testClassesDirs = sourceSets.test.output.classesDirs
     classpath = sourceSets.test.runtimeClasspath
 
@@ -318,7 +318,7 @@ tasks.register('fastTest', Test) {
 
 tasks.register('integrationTest', Test) {
     group = 'verification'
-    description = 'Chạy test mang tag integration.'
+    description = 'Runs tests tagged as integration.'
     testClassesDirs = sourceSets.test.output.classesDirs
     classpath = sourceSets.test.runtimeClasspath
 
@@ -328,22 +328,22 @@ tasks.register('integrationTest', Test) {
 }
 ```
 
-Đây là ví dụ dùng chung source set để minh họa lựa chọn tag. Với dự án lớn, integration test thường có source set, runtime classpath và dependency riêng để tránh đưa thư viện test tích hợp vào unit test.
+This example shares a source set to demonstrate tag selection. For large projects, integration tests usually have a separate source set, runtime classpath, and dependencies to avoid pulling integration testing libraries into unit tests.
 
-Chạy riêng:
+Run separately:
 
 ```shell
 ./gradlew fastTest
 ./gradlew integrationTest
 ```
 
-Task riêng giúp CI chạy nhanh unit test ở mỗi thay đổi và chỉ chạy integration test ở giai đoạn phù hợp. Cần bảo đảm các task không ghi đè cùng thư mục kết quả và report.
+Separate tasks let CI run fast unit tests on every change and run integration tests only at the appropriate stage. Ensure tasks do not overwrite the same result and report directories.
 
-## 6. Chọn lọc test trong Maven Surefire
+## 6. Selecting Tests in Maven Surefire
 
-Maven Surefire Plugin chạy unit test trong phase `test` của lifecycle mặc định. Plugin có các quy tắc include/exclude để xác định lớp test.
+The Maven Surefire Plugin runs unit tests in the `test` phase of the default lifecycle. The plugin has include/exclude rules to determine test classes.
 
-Các tên lớp phổ biến được Surefire nhận diện theo mặc định gồm:
+Common class name patterns recognized by Surefire by default include:
 
 ```text
 **/Test*.java
@@ -352,7 +352,7 @@ Các tên lớp phổ biến được Surefire nhận diện theo mặc định 
 **/*TestCase.java
 ```
 
-Ví dụ các lớp sau thường khớp quy ước:
+For example, the following classes normally match the convention:
 
 ```text
 TestCalculator.java
@@ -361,35 +361,35 @@ CalculatorTests.java
 CalculatorTestCase.java
 ```
 
-Một lớp tên `CalculatorCheck.java` có thể không được chọn theo các pattern mặc định, dù bên trong có method gắn annotation test. Nếu muốn dùng quy ước tên khác, cần cấu hình include phù hợp.
+A class named `CalculatorCheck.java` may not be selected under the default patterns, even if it contains methods annotated as tests. To use a different naming convention, configure appropriate includes.
 
-### Chạy một lớp cụ thể
+### Running a Specific Class
 
 ```shell
 mvn -Dtest=CalculatorTest test
 ```
 
-Chạy một phương thức cụ thể với các phiên bản Surefire hỗ trợ cú pháp này:
+Run a specific method on Surefire versions supporting this syntax:
 
 ```shell
 mvn -Dtest=CalculatorTest#addsTwoNumbers test
 ```
 
-Chạy nhiều lớp bằng pattern:
+Run multiple classes using patterns:
 
 ```shell
 mvn -Dtest='*RepositoryTest,CalculatorTest' test
 ```
 
-Trên Windows PowerShell, cũng có thể truyền pattern trong dấu nháy đơn:
+On Windows PowerShell, you can also pass the pattern in single quotes:
 
 ```powershell
 mvn '-Dtest=*RepositoryTest,CalculatorTest' test
 ```
 
-Pattern và khả năng chọn method phụ thuộc phiên bản Surefire và test provider. Nếu một lệnh chọn method không hoạt động, kiểm tra phiên bản plugin và cú pháp mà provider đang dùng hỗ trợ.
+Pattern support and method selection depend on the Surefire version and test provider. If a method selection command does not work, check the plugin version and the syntax supported by the active provider.
 
-### Cấu hình include/exclude trong `pom.xml`
+### Configuring Include/Exclude in `pom.xml`
 
 ```xml
 <build>
@@ -412,32 +412,32 @@ Pattern và khả năng chọn method phụ thuộc phiên bản Surefire và te
 </build>
 ```
 
-Ví dụ trên bổ sung quy ước chọn lớp có hậu tố `Spec` và loại các lớp có hậu tố `SlowTest`. Hãy điều chỉnh pattern theo cách tổ chức test của project. Khi thay đổi includes, nhớ rằng cấu hình include có thể thay thế hoặc mở rộng cách chọn mặc định tùy cách khai báo; hãy chạy thử và đọc báo cáo để xác nhận số test được chọn.
+The example above adds selection for classes suffixed with `Spec` and excludes classes suffixed with `SlowTest`. Adjust patterns to fit the project's test organization. When changing includes, remember that custom includes can replace or extend the default selection depending on how they are declared; run a build and read the reports to verify how many tests are selected.
 
-### Chọn test theo JUnit 5 tags hoặc TestNG groups
+### Selecting Tests by JUnit 5 Tags or TestNG Groups
 
-Surefire hỗ trợ lọc theo nhóm/tag thông qua các thuộc tính như `groups` và `excludedGroups` với provider tương ứng. Ví dụ chọn tag JUnit 5:
+Surefire supports filtering by groups/tags via properties such as `groups` and `excludedGroups` with the corresponding provider. Example selecting a JUnit 5 tag:
 
 ```shell
 mvn -Dgroups=fast test
 ```
 
-Loại tag:
+Excluding a tag:
 
 ```shell
 mvn -Dgroups=fast -DexcludedGroups=slow test
 ```
 
-Với TestNG, `groups` và `excludedGroups` là group được khai báo trong annotation/configuration TestNG. Với JUnit 5, chúng được ánh xạ vào tag filter thông qua JUnit Platform provider. Cần xác nhận Surefire provider và phiên bản đang dùng hỗ trợ cấu hình này.
+With TestNG, `groups` and `excludedGroups` refer to groups declared in TestNG annotations/configurations. With JUnit 5, they map to tag filters via the JUnit Platform provider. Verify that the Surefire provider and version in use support this configuration.
 
-## 7. Phân biệt unit test và integration test trong Maven
+## 7. Distinguishing Unit Tests and Integration Tests in Maven
 
-Maven thường dùng hai plugin khác nhau cho hai nhóm test:
+Maven typically uses two different plugins for the two test types:
 
-- **Surefire:** chạy unit test trong phase `test`.
-- **Failsafe:** chạy integration test trong các phase `integration-test` và `verify`.
+- **Surefire:** runs unit tests in the `test` phase.
+- **Failsafe:** runs integration tests in the `integration-test` and `verify` phases.
 
-Failsafe thường sử dụng quy ước tên như:
+Failsafe commonly uses naming conventions such as:
 
 ```text
 **/IT*.java
@@ -445,7 +445,7 @@ Failsafe thường sử dụng quy ước tên như:
 **/*ITCase.java
 ```
 
-Ví dụ:
+Examples:
 
 ```text
 UserServiceIT.java
@@ -453,7 +453,7 @@ ITDatabaseMigration.java
 PaymentGatewayITCase.java
 ```
 
-Một cấu hình Failsafe cơ bản:
+A basic Failsafe configuration:
 
 ```xml
 <build>
@@ -475,21 +475,21 @@ Một cấu hình Failsafe cơ bản:
 </build>
 ```
 
-Chạy integration test theo lifecycle:
+Run integration tests through the lifecycle:
 
 ```shell
 mvn verify
 ```
 
-Failsafe tách việc thực thi integration test khỏi bước xác minh kết quả để các phase sau có cơ hội dọn dẹp tài nguyên trước khi build được đánh dấu thất bại ở `verify`. Điều này hữu ích khi test đã khởi động server hoặc container cần được dừng sau khi test kết thúc.
+Failsafe separates integration test execution from result verification so that subsequent phases have an opportunity to clean up resources before the build is marked failed at `verify`. This is helpful when tests start servers or containers that must be stopped after tests finish.
 
-Nếu chỉ chạy `mvn test`, các goal Failsafe gắn với `integration-test` và `verify` chưa được thực hiện. Vì vậy, đừng kết luận integration test đã chạy chỉ dựa trên việc unit test thành công.
+If you only run `mvn test`, Failsafe goals bound to `integration-test` and `verify` have not executed yet. Therefore, do not conclude that integration tests ran solely because unit tests passed.
 
-## 8. Báo cáo kết quả trong Gradle
+## 8. Result Reporting in Gradle
 
-Gradle Test task thu thập kết quả và thường tạo báo cáo HTML cùng dữ liệu XML.
+Gradle's `Test` task collects results and typically generates HTML reports alongside XML data.
 
-Với task `test` mặc định:
+With the default `test` task:
 
 ```text
 build/
@@ -503,13 +503,13 @@ build/
         └── binary/
 ```
 
-Mở `build/reports/tests/test/index.html` trong trình duyệt để xem tổng quan, test thành công/thất bại/bị bỏ qua, thời gian chạy và stack trace. Các tệp XML phù hợp để hệ thống CI thu thập và chuyển thành test report.
+Open `build/reports/tests/test/index.html` in a browser to see an overview, passed/failed/skipped tests, durations, and stack traces. The XML files are suitable for CI systems to collect and render as test reports.
 
-Với task tên khác, thư mục report và result thường dùng tên task tương ứng, ví dụ `build/reports/tests/integrationTest/`.
+With a differently named task, report and result directories typically use that task's name, such as `build/reports/tests/integrationTest/`.
 
-### Cấu hình test logging
+### Configuring Test Logging
 
-Gradle cho phép chọn các sự kiện xuất hiện trong log:
+Gradle lets you choose which events appear in the log:
 
 ```groovy
 tasks.test {
@@ -523,9 +523,9 @@ tasks.test {
 }
 ```
 
-Các sự kiện `passed`, `skipped` và `failed` giúp biết test đang tạo ra kết quả gì trong Terminal. `exceptionFormat 'full'` hiển thị chi tiết exception hơn khi test thất bại. Có thể điều chỉnh mức chi tiết để log CI không quá dài.
+The `passed`, `skipped`, and `failed` events show in the terminal what outcomes tests are producing. `exceptionFormat 'full'` displays fuller exception details when tests fail. Verbosity can be tuned so CI logs do not become overly long.
 
-Nếu cần xem `System.out` và `System.err` của test trong log:
+If you need to see `System.out` and `System.err` from tests in the log:
 
 ```groovy
 tasks.test {
@@ -535,13 +535,13 @@ tasks.test {
 }
 ```
 
-Chỉ nên bật stream khi cần điều tra vì nhiều test in log có thể làm báo cáo CI khó đọc. Thông thường, dùng assertion message và log có chủ đích sẽ hữu ích hơn.
+Only enable standard streams when investigating, because many tests printing logs can make CI output hard to read. Typically, clear assertion messages and intentional logging are more useful.
 
-### Kết quả test và trạng thái build
+### Test Results and Build Status
 
-Mặc định, test thất bại khiến task `test` thất bại và có thể làm build dừng ở trạng thái failure. Báo cáo thường vẫn được tạo để bạn xem nguyên nhân.
+By default, a failing test fails the `test` task and can stop the build in a failed state. Reports are still typically generated so you can inspect the cause.
 
-Có thể cấu hình `ignoreFailures = true` để task tiếp tục build dù test thất bại:
+You can configure `ignoreFailures = true` so the task allows the build to continue even if tests fail:
 
 ```groovy
 tasks.test {
@@ -549,11 +549,11 @@ tasks.test {
 }
 ```
 
-Thiết lập này hữu ích trong một số tình huống thu thập nhiều báo cáo, nhưng cần cẩn trọng trong CI: pipeline có thể hoàn tất thành công ở cấp build dù báo cáo chứa test failed. Nếu sử dụng, cần có bước riêng đọc kết quả và quyết định trạng thái pipeline.
+This setting is useful in certain multi-report collection scenarios, but be careful in CI: the pipeline may complete successfully at the build level even though the report contains failed tests. If used, a separate step must read the results and determine the pipeline status.
 
-## 9. Báo cáo kết quả trong Maven
+## 9. Result Reporting in Maven
 
-Maven Surefire thường ghi báo cáo tại:
+Maven Surefire typically writes reports to:
 
 ```text
 target/surefire-reports/
@@ -561,19 +561,19 @@ target/surefire-reports/
 └── com.example.CalculatorTest.txt
 ```
 
-Tệp XML chứa dữ liệu có cấu trúc như số test, failure, error, skipped, thời gian và thông tin lỗi. Tệp TXT thường chứa phần log hoặc stack trace thuận tiện để đọc nhanh.
+The XML file contains structured data such as test count, failures, errors, skipped tests, duration, and failure details. The TXT file usually holds logs or stack traces convenient for quick reading.
 
-Maven Failsafe thường ghi kết quả tại:
+Maven Failsafe typically writes results to:
 
 ```text
 target/failsafe-reports/
 ```
 
-CI có thể thu thập các tệp XML này để hiển thị test report hợp nhất. Nếu thư mục báo cáo không tồn tại, hãy xác nhận đúng phase/plugin đã chạy và test có được phát hiện hay không.
+CI can collect these XML files to display unified test reports. If the report directory does not exist, verify that the right phase/plugin ran and that tests were discovered.
 
-### Cấu hình báo cáo và mức độ chi tiết
+### Configuring Reports and Verbosity
 
-Surefire có thể cấu hình trong `pom.xml` để điều chỉnh output, ví dụ:
+Surefire can be configured in `pom.xml` to adjust output, for example:
 
 ```xml
 <plugin>
@@ -588,127 +588,127 @@ Surefire có thể cấu hình trong `pom.xml` để điều chỉnh output, ví
 </plugin>
 ```
 
-`printSummary` yêu cầu hiển thị tổng kết trong log. `trimStackTrace` điều chỉnh việc rút gọn stack trace. `redirectTestOutputToFile` chuyển output của test vào tệp báo cáo riêng thay vì trộn toàn bộ vào console. Các tùy chọn và giá trị mặc định có thể thay đổi theo phiên bản Surefire.
+`printSummary` displays a summary in the log. `trimStackTrace` controls stack trace trimming. `redirectTestOutputToFile` redirects test output to separate report files instead of interleaving everything into the console. Options and defaults may vary by Surefire version.
 
-## 10. Chọn test và bỏ qua test không giống nhau
+## 10. Selecting Tests and Skipping Tests Are Not the Same
 
-Một trong những nguyên nhân khó hiểu trong CI là build vẫn xanh nhưng một số test không chạy. Có nhiều cơ chế làm điều đó và chúng có ý nghĩa khác nhau.
+One confusing situation in CI is a green build in which some tests did not run. Several mechanisms cause this, and they have different meanings.
 
 ### Gradle
 
-Chạy một test cụ thể:
+Run a specific test:
 
 ```shell
 ./gradlew test --tests 'com.example.CalculatorTest'
 ```
 
-Loại toàn bộ task `test` khỏi lần chạy:
+Exclude the entire `test` task from the run:
 
 ```shell
 ./gradlew build -x test
 ```
 
-`-x test` loại task `test` khỏi task graph được thực thi. Đây không phải bộ lọc test method; toàn bộ task bị loại.
+`-x test` removes the `test` task from the executed task graph. This is not a test method filter; the entire task is excluded.
 
-Trong test code, JUnit 5 có thể bỏ qua một test bằng `@Disabled` hoặc assumption. Test vẫn được framework nhận diện, nhưng kết quả có trạng thái skipped/aborted tùy cơ chế.
+In test code, JUnit 5 can skip a test using `@Disabled` or assumptions. The test is still recognized by the framework, but the outcome is recorded as skipped or aborted depending on the mechanism.
 
 ### Maven
 
-Chạy một lớp:
+Run a single class:
 
 ```shell
 mvn -Dtest=CalculatorTest test
 ```
 
-Bỏ qua việc chạy test nhưng vẫn biên dịch test source:
+Skip running tests while still compiling test sources:
 
 ```shell
 mvn -DskipTests package
 ```
 
-Bỏ qua cả biên dịch và chạy test:
+Skip both compiling and running tests:
 
 ```shell
 mvn -Dmaven.test.skip=true package
 ```
 
-Hai tùy chọn Maven này khác nhau:
+These two Maven options differ:
 
-- `skipTests` thường yêu cầu Surefire/Failsafe không thực thi test; test source vẫn có thể được biên dịch.
-- `maven.test.skip` yêu cầu bỏ qua cả bước biên dịch test và thực thi test ở các plugin hỗ trợ thuộc tính này.
+- `skipTests` typically instructs Surefire/Failsafe not to execute tests; test sources can still be compiled.
+- `maven.test.skip` instructs plugins that support this property to skip both test compilation and test execution.
 
-Trong test code, annotation như JUnit `@Disabled` hoặc TestNG `enabled = false` làm test được framework bỏ qua theo cơ chế của framework. Điều này khác với việc Maven không chọn lớp test ngay từ đầu.
+In test code, annotations such as JUnit `@Disabled` or TestNG `enabled = false` cause tests to be skipped by the framework's mechanism. This differs from Maven not selecting the test class in the first place.
 
-Không dùng tùy chọn bỏ qua test trong pipeline phát hành chỉ để làm build xanh khi có lỗi. Nếu cần build không chạy test cho một mục đích cụ thể, hãy ghi rõ lý do và bảo đảm bước xác minh được thực hiện ở giai đoạn khác.
+Do not use test-skipping options in a release pipeline merely to force a green build when failures exist. If a build without tests is needed for a specific purpose, document the reason clearly and ensure verification runs at another stage.
 
-## 11. Báo cáo không có test: phân biệt nguyên nhân
+## 11. Report Shows Zero Tests: Distinguishing Causes
 
-Nếu build thành công nhưng báo cáo có 0 test hoặc không có báo cáo, hãy lần theo quy trình:
+If a build succeeds but the report shows 0 tests or no report exists, trace this sequence:
 
-1. **Kiểm tra source path:** tệp có nằm trong `src/test/java` hoặc thư mục test được cấu hình không?
-2. **Kiểm tra compile:** test class có được tạo trong output directory không?
-3. **Kiểm tra dependency:** test API, engine/provider có trên test runtime classpath không?
-4. **Kiểm tra framework:** Gradle đã gọi `useJUnitPlatform()` khi cần chưa? Maven Surefire có phiên bản/provider tương thích chưa?
-5. **Kiểm tra quy tắc tên:** lớp có khớp pattern include mặc định hoặc pattern tùy chỉnh không?
-6. **Kiểm tra filter:** `--tests`, include/exclude, tag/group hoặc profile có loại test không?
-7. **Kiểm tra task/phase:** đúng task `test`, `integrationTest` hoặc Maven phase đã được chạy chưa?
-8. **Kiểm tra skip flags:** có `-x test`, `-DskipTests`, `-Dmaven.test.skip` hoặc cấu hình `enabled = false` không?
+1. **Check the source path:** is the file in `src/test/java` or the configured test directory?
+2. **Check compilation:** were test classes generated in the output directory?
+3. **Check dependencies:** are the test API and engine/provider on the test runtime classpath?
+4. **Check framework setup:** did Gradle call `useJUnitPlatform()` if needed? Does Maven Surefire have a compatible version/provider?
+5. **Check naming rules:** does the class match the default include patterns or custom patterns?
+6. **Check filters:** do `--tests`, include/exclude, tags/groups, or profiles exclude the tests?
+7. **Check tasks/phases:** was the right `test`, `integrationTest`, or Maven phase executed?
+8. **Check skip flags:** are `-x test`, `-DskipTests`, `-Dmaven.test.skip`, or `enabled = false` configured?
 
-Một số ví dụ:
+Examples:
 
-| Biểu hiện | Nơi cần kiểm tra trước |
+| Symptom | Where to Check First |
 |---|---|
-| `CalculatorTest` không được biên dịch | Thư mục source, source set, lỗi compile và task `compileTestJava`. |
-| Test class có `.class` nhưng không có test case | Annotation, framework engine/provider và runtime classpath. |
-| Chỉ một vài lớp được chạy | `--tests`, include/exclude hoặc quy ước tên Surefire. |
-| Test hiện là skipped | `@Disabled`, assumption, điều kiện chạy hoặc cấu hình framework. |
-| Unit test chạy nhưng integration test không chạy | Đúng task/phase, source set, Failsafe và quy ước `IT`. |
-| Build xanh dù có test failed | Cấu hình bỏ qua lỗi, `ignoreFailures` hoặc pipeline không đọc kết quả XML. |
-| Không thấy báo cáo sau build | Task chưa chạy, report bị tắt, task name khác hoặc output directory được tùy chỉnh. |
+| `CalculatorTest` is not compiled | Source directories, source sets, compile errors, and `compileTestJava` task. |
+| Test `.class` exists, but 0 test cases | Annotations, framework engine/provider, and runtime classpath. |
+| Only a few classes run | `--tests`, include/exclude, or Surefire naming conventions. |
+| Tests show as skipped | `@Disabled`, assumptions, runtime conditions, or framework configuration. |
+| Unit tests run, but integration tests do not | Right task/phase, source set, Failsafe, and `IT` naming convention. |
+| Build is green despite failed tests | Failure-ignoring configuration, `ignoreFailures`, or pipeline not reading XML results. |
+| No reports found after the build | Task did not run, reporting disabled, different task name, or customized output directory. |
 
-## 12. Test report trong CI
+## 12. Test Reports in CI
 
-Hệ thống CI thường cần hai loại thông tin:
+CI systems typically need two kinds of information:
 
-- **Trạng thái build:** tiến trình build có thành công hay thất bại.
-- **Chi tiết test:** tổng số test, passed, failed, skipped, thời gian và lỗi.
+- **Build status:** whether the build process succeeded or failed.
+- **Test details:** total tests, passed, failed, skipped, duration, and errors.
 
-Log console hữu ích khi chạy trực tiếp nhưng khó tổng hợp khi có hàng nghìn test. Báo cáo XML theo định dạng JUnit phổ biến giúp CI đọc kết quả từ nhiều framework và hiển thị trong giao diện pipeline.
+Console logs are useful during direct runs, yet hard to aggregate when there are thousands of tests. JUnit XML reports in the common format allow CI to ingest results from many frameworks and render them in the pipeline UI.
 
-Ví dụ các thư mục cần thu thập:
+Example directories to collect:
 
-| Build tool | Kết quả XML | Báo cáo HTML |
+| Build Tool | XML Results | HTML Reports |
 |---|---|---|
 | Gradle `test` | `build/test-results/test/` | `build/reports/tests/test/` |
-| Maven Surefire | `target/surefire-reports/` | Có thể được tạo bởi plugin báo cáo riêng; Surefire mặc định tập trung vào report files. |
-| Maven Failsafe | `target/failsafe-reports/` | Có thể được tạo bởi plugin báo cáo riêng. |
+| Maven Surefire | `target/surefire-reports/` | Can be generated by a separate reporting plugin; Surefire focuses on report files by default. |
+| Maven Failsafe | `target/failsafe-reports/` | Can be generated by a separate reporting plugin. |
 
-Trong CI, hãy cấu hình artifact/report collection để lấy đúng thư mục và lưu cả khi test thất bại. Nếu pipeline chỉ tải artifact khi build thành công, nhóm có thể mất báo cáo quan trọng nhất khi có lỗi.
+In CI, configure artifact/report collection to grab the right directories and save them even when tests fail. If the pipeline only uploads artifacts when the build succeeds, the team loses the most critical reports right when errors happen.
 
-### Vì sao cần lưu báo cáo khi build thất bại?
+### Why Save Reports When the Build Fails?
 
-Một test failed thường là lý do khiến task hoặc pipeline thất bại. Nếu CI chỉ giữ log ngắn mà bỏ XML/HTML, người điều tra phải chạy lại toàn bộ test mới xem được chi tiết. Giữ report giúp:
+A failed test is often the reason a task or pipeline fails. If CI keeps only short logs and discards XML/HTML, investigators must re-run the entire test suite to inspect details. Keeping reports helps:
 
-- Xác định test thất bại và assertion message.
-- So sánh số lượng test qua các lần build.
-- Nhận diện test chậm hoặc có xu hướng flaky.
-- Phân biệt test không được chọn với test đã chạy nhưng bị skip.
-- Tạo lịch sử chất lượng theo commit/branch.
+- Identify failing tests and assertion messages.
+- Compare test counts across builds.
+- Spot slow tests or tests trending toward flakiness.
+- Distinguish tests not selected from tests that ran and were skipped.
+- Build a quality history by commit/branch.
 
-Không nên chỉ dựa vào số lượng test để đánh giá chất lượng. Một test có thể được phát hiện nhưng assertion không kiểm tra đúng hành vi; báo cáo là bằng chứng về quá trình thực thi, không chứng minh toàn bộ yêu cầu sản phẩm đã được kiểm thử.
+Do not rely solely on test counts to judge quality. A test can be discovered yet have assertions that fail to verify the right behavior; a report is evidence of execution, not proof that every product requirement has been tested.
 
-## 13. Chẩn đoán một test failed từ báo cáo
+## 13. Diagnosing a Failed Test from Reports
 
-Khi báo cáo hiển thị test thất bại, hãy đọc theo thứ tự:
+When a report shows a failing test, read it in this order:
 
-1. Tên lớp và tên method/test case.
-2. Trạng thái và thời gian thực thi.
-3. Assertion message hoặc exception đầu tiên.
-4. Dòng code trong stack trace thuộc test hoặc code sản phẩm.
-5. Input, fixture, mock, tài nguyên hoặc môi trường mà test sử dụng.
-6. Log của test nếu có bật output capture.
+1. Class name and method/test case name.
+2. Status and execution duration.
+3. Assertion message or first exception.
+4. Code line in the stack trace belonging to the test or production code.
+5. Inputs, fixtures, mocks, resources, or environment used by the test.
+6. Test logs if output capture is enabled.
 
-Ví dụ báo cáo:
+Example report:
 
 ```text
 CalculatorTest.addsTwoNumbers
@@ -718,25 +718,25 @@ Actual:   4
 AssertionError at CalculatorTest.java:18
 ```
 
-Đây là lỗi assertion: test đã được phát hiện và thực thi, nhưng kết quả không khớp mong đợi. Nếu báo cáo ghi `Skipped`, test có thể đã bị bỏ qua do annotation hoặc điều kiện. Nếu test không có trong report, hãy kiểm tra discovery và selection trước khi sửa logic test.
+This is an assertion error: the test was discovered and executed, but the result did not match expectations. If the report says `Skipped`, the test may have been bypassed due to an annotation or condition. If the test is absent from the report, check discovery and selection before modifying test logic.
 
-### Phân biệt lỗi test với lỗi khởi tạo test runtime
+### Distinguishing Test Failures from Test Runtime Initialization Errors
 
-Một số lỗi xảy ra trước khi method test chạy, ví dụ:
+Some errors occur before a test method runs, for example:
 
-- Không tìm thấy class trên runtime classpath.
-- Thiếu test engine hoặc provider.
-- Lỗi khởi tạo extension, test listener hoặc test fixture.
-- Không khởi động được database/container mà integration test cần.
-- Lỗi cấu hình test JVM hoặc biến môi trường.
+- A class is missing from the runtime classpath.
+- A test engine or provider is missing.
+- Failure initializing an extension, test listener, or test fixture.
+- Inability to start a database/container required by integration tests.
+- Misconfigured test JVM or environment variables.
 
-Các lỗi này có thể được báo cáo dưới dạng test error, suite failure hoặc task failure tùy framework. Hãy kiểm tra log đầy đủ và stack trace để phân biệt lỗi assertion với lỗi môi trường thực thi.
+These errors may be reported as test errors, suite failures, or task failures depending on the framework. Inspect the full logs and stack traces to distinguish assertion failures from execution environment errors.
 
-## 14. Test parameterized, nested và dynamic
+## 14. Parameterized, Nested, and Dynamic Tests
 
-Không phải mỗi method `@Test` luôn tương ứng với đúng một dòng kết quả. JUnit 5 hỗ trợ parameterized test, nested test và dynamic test.
+Not every `@Test` method maps one-to-one to a single result row. JUnit 5 supports parameterized tests, nested tests, and dynamic tests.
 
-Parameterized test chạy một test method với nhiều bộ dữ liệu:
+A parameterized test runs a single test method with multiple data sets:
 
 ```java
 import org.junit.jupiter.params.ParameterizedTest;
@@ -751,9 +751,9 @@ class NumberTest {
 }
 ```
 
-Một method có thể tạo nhiều test invocation trong báo cáo. Khi chọn theo tên method, hãy nhớ rằng báo cáo có thể hiển thị tên invocation kèm tham số.
+A single method can produce multiple test invocations in the report. When selecting by method name, remember that reports may display invocation names including parameters.
 
-Nested test tổ chức test theo lớp lồng nhau:
+Nested tests organize tests using inner classes:
 
 ```java
 import org.junit.jupiter.api.Nested;
@@ -770,71 +770,71 @@ class AccountTest {
 }
 ```
 
-Dynamic test được tạo trong runtime thông qua `@TestFactory`. Một số filter theo tên có thể cần xem cách framework đặt display name thay vì chỉ nhìn tên method Java. Khi một test parameterized/dynamic không được chọn như dự kiến, hãy xem test descriptor hoặc tên trong report.
+Dynamic tests are generated at runtime via `@TestFactory`. Some name-based filters may require checking how the framework assigns display names rather than looking only at Java method names. When a parameterized or dynamic test is not selected as expected, check the test descriptor or the name shown in the report.
 
-## 15. Tổ chức test để chọn lọc rõ ràng
+## 15. Organizing Tests for Clear Selection
 
-Một quy ước đặt tên và tag nhất quán giúp nhóm chọn test theo mục đích mà không cần viết filter phức tạp.
+Consistent naming and tagging conventions help teams select tests by purpose without writing complex filters.
 
-Ví dụ quy ước:
+Example conventions:
 
-| Nhóm | Tên/tag gợi ý | Mục đích |
+| Group | Suggested Name/Tag | Purpose |
 |---|---|---|
-| Unit test nhanh | `*Test`, tag `fast` | Chạy thường xuyên ở mỗi commit. |
-| Integration test | `*IT`, tag `integration` | Kiểm tra tương tác với DB, HTTP, queue hoặc hệ thống thật. |
-| Smoke test | tag `smoke` | Xác nhận đường đi quan trọng sau deploy. |
-| Slow test | tag `slow` | Nhóm test chạy lâu, có thể chạy theo lịch hoặc pipeline riêng. |
-| Platform-specific test | tag `windows`, `linux` | Chỉ chạy trên môi trường phù hợp. |
+| Fast unit tests | `*Test`, tag `fast` | Run frequently on every commit. |
+| Integration tests | `*IT`, tag `integration` | Verify interactions with DB, HTTP, queues, or real systems. |
+| Smoke tests | tag `smoke` | Verify critical paths after deployment. |
+| Slow tests | tag `slow` | Long-running tests, possibly run on a schedule or separate pipeline. |
+| Platform-specific tests | tags `windows`, `linux` | Run only on matching environments. |
 
-Tag cần được sử dụng thống nhất. Nếu một test vừa là integration vừa chạy lâu, có thể gắn cả hai tag. Chính sách CI quyết định pipeline nào include hoặc exclude các tag đó.
+Tags should be used consistently. If a test is both an integration test and slow, it can carry both tags. CI policy determines which pipelines include or exclude those tags.
 
-Không nên dùng tên lớp như cơ chế phân loại duy nhất khi dự án có nhiều loại test. Kết hợp source set, task riêng và tag/group sẽ giúp build script diễn đạt rõ hơn.
+Do not rely on class names as the sole classification mechanism when a project has many test types. Combining source sets, dedicated tasks, and tags/groups makes build scripts express intent more clearly.
 
-## 16. Những nhầm lẫn thường gặp
+## 16. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 |---|---|
-| Test class biên dịch thành công nghĩa là test chắc chắn được chạy | Còn cần framework/engine, discovery, selection và task phù hợp. |
-| Test không có trong report nghĩa là test đã pass | Có thể test chưa được phát hiện, bị filter hoặc task chưa chạy. |
-| Skipped giống filtered out | Skipped thường là test đã được framework nhận diện nhưng không thực thi; filtered out bị loại trước khi chạy. |
-| Gradle `--tests` là cách chọn JUnit tag | `--tests` lọc tên; tag filter cấu hình qua JUnit Platform. |
-| Maven `mvn test` chạy cả integration test | Failsafe thường gắn với `integration-test` và `verify`; cần chạy lifecycle đến `verify`. |
-| `-DskipTests` và `-Dmaven.test.skip=true` giống nhau | Tùy chọn thứ hai còn bỏ qua biên dịch test source ở plugin hỗ trợ. |
-| Build xanh chứng minh không có test failed | Cấu hình có thể bỏ qua failure; phải đọc report và trạng thái pipeline. |
-| Chỉ cần xem log console để điều tra | XML/HTML report thường có danh sách test, trạng thái, thời gian và stack trace đầy đủ hơn. |
-| Một method parameterized chỉ tạo một test result | Framework có thể tạo nhiều invocation từ một method. |
-| Có test engine trong compile classpath là đủ | Engine cần có trên runtime test classpath để thực thi. |
+| Compiling a test class means the test is guaranteed to run | You still need the framework/engine, discovery, selection, and the appropriate task. |
+| A test absent from the report means it passed | The test may not have been discovered, may have been filtered out, or the task may not have run. |
+| Skipped is the same as filtered out | Skipped usually means the framework recognized the test but did not execute it; filtered out means it was excluded prior to running. |
+| Gradle `--tests` is how you select JUnit tags | `--tests` filters names; tag filters are configured via JUnit Platform. |
+| Maven `mvn test` runs integration tests as well | Failsafe typically binds to `integration-test` and `verify`; the lifecycle must run through `verify`. |
+| `-DskipTests` and `-Dmaven.test.skip=true` are identical | The second option also skips compiling test sources in supporting plugins. |
+| A green build proves zero tests failed | Configuration may ignore failures; you must inspect reports and pipeline status. |
+| Console logs alone are enough for investigation | XML/HTML reports usually contain fuller test lists, statuses, timings, and stack traces. |
+| One parameterized method produces one test result | The framework can generate multiple invocations from one method. |
+| Having the test engine on the compile classpath is enough | The engine must be on the runtime test classpath to execute. |
 
-## 17. Quy trình tìm nguyên nhân khi test không chạy như mong đợi
+## 17. Workflow for Finding Why a Test Did Not Run as Expected
 
-Khi một test không xuất hiện hoặc kết quả khác dự kiến, hãy đi theo quy trình:
+When a test is missing or produces unexpected results, follow this process:
 
-1. Xác định build tool và task/phase đã chạy.
-2. Xác định test thuộc source set hoặc thư mục test nào.
-3. Kiểm tra test class đã được biên dịch chưa.
-4. Kiểm tra framework API và engine/provider trong test runtime classpath.
-5. Kiểm tra annotation và quy tắc phát hiện của framework.
-6. Kiểm tra include/exclude, tag/group và filter theo tên.
-7. Kiểm tra tùy chọn bỏ qua task hoặc bỏ qua test.
-8. Mở report HTML/XML và phân biệt passed, failed, skipped, error.
-9. Đọc stack trace và log của test để tìm nguyên nhân thực thi.
-10. Sau khi sửa, chạy test cụ thể để tái hiện, rồi chạy toàn bộ nhóm test có liên quan.
+1. Identify the build tool and the task/phase that ran.
+2. Identify which source set or test directory the test belongs to.
+3. Check whether the test class compiled.
+4. Check for the framework API and engine/provider on the test runtime classpath.
+5. Check annotations and framework discovery rules.
+6. Check include/exclude patterns, tags/groups, and name filters.
+7. Check options that skip tasks or skip tests.
+8. Open HTML/XML reports and distinguish passed, failed, skipped, and error.
+9. Read the stack trace and test logs to find the execution cause.
+10. After fixing, run the specific test to reproduce, then run the full related test group.
 
-Ví dụ: `CalculatorTest` đã có trong `build/classes/java/test` nhưng report không có test nào. Kiểm tra `useJUnitPlatform()`, dependency `junit-jupiter` và runtime engine/launcher. Nếu lớp được phát hiện nhưng không chạy khi gọi `--tests`, kiểm tra pattern tên lớp và phương thức. Nếu report có trạng thái skipped, đọc annotation hoặc assumption trong test. Mỗi tình huống nằm ở một giai đoạn khác nhau.
+Example: `CalculatorTest` is present in `build/classes/java/test`, yet the report shows zero tests. Check `useJUnitPlatform()`, the `junit-jupiter` dependency, and the runtime engine/launcher. If the class is discovered but does not run with `--tests`, check the class name and method patterns. If the report shows a skipped status, check annotations or assumptions inside the test. Each situation belongs to a different stage.
 
-## 18. Bài thực hành
+## 18. Practice Exercises
 
-Thực hành trên một dự án Java có Gradle hoặc Maven:
+Practice on a Java project with Gradle or Maven:
 
-1. Tạo một lớp `CalculatorTest` với hai test method và chạy toàn bộ test.
-2. Xác nhận lớp test được biên dịch và tìm file `.class` trong thư mục output.
-3. Chạy riêng một method bằng Gradle `--tests` hoặc Maven `-Dtest=Class#method`.
-4. Tạo một test có tag `fast` và một test có tag `integration`; cấu hình task chỉ chạy tag `fast`.
-5. Tạo một test bị bỏ qua bằng annotation của framework và quan sát trạng thái trong report.
-6. Cố ý dùng một tên lớp không khớp pattern mặc định của Surefire, sau đó cấu hình include để phát hiện lớp đó.
-7. Chạy `mvn test` và `mvn verify` trên dự án có Surefire/Failsafe; so sánh nhóm test được chạy và thư mục báo cáo.
-8. Tạo một test thất bại có assertion message rõ ràng. Mở HTML/XML report và tìm stack trace.
-9. Thử bỏ qua task hoặc test bằng tùy chọn của build tool, rồi giải thích khác biệt giữa task không chạy, test bị filter và test bị skipped.
-10. Lưu báo cáo XML và xác định cách CI có thể thu thập báo cáo ngay cả khi build thất bại.
+1. Create a `CalculatorTest` class with two test methods and run all tests.
+2. Verify the test class compiled and locate its `.class` file in the output directory.
+3. Run a single method using Gradle `--tests` or Maven `-Dtest=Class#method`.
+4. Create one test tagged `fast` and one tagged `integration`; configure a task to run only the `fast` tag.
+5. Create a test skipped via a framework annotation and observe its status in the report.
+6. Intentionally use a class name that does not match Surefire's default patterns, then configure includes so that class is discovered.
+7. Run `mvn test` and `mvn verify` on a project with Surefire/Failsafe; compare which test groups run and which report directories are created.
+8. Create a failing test with a clear assertion message. Open the HTML/XML reports and inspect the stack trace.
+9. Try skipping a task or test using build tool options, then explain the difference between a task not running, a test being filtered out, and a test being skipped.
+10. Save XML reports and determine how CI can collect them even when the build fails.
 
-Sau bài thực hành, bạn cần giải thích được test được phát hiện nhờ đâu, cách chọn một lớp/method/tag/group, cách phân biệt test chưa được tìm thấy với test bị bỏ qua, nơi tìm báo cáo HTML/XML và cách dùng báo cáo để truy nguyên lỗi. Đây là nền tảng để xây dựng pipeline kiểm thử có kết quả rõ ràng và đáng tin cậy.
+After this practice, you should be able to explain how tests are discovered, how to select a class/method/tag/group, how to distinguish an undiscovered test from a skipped test, where to find HTML/XML reports, and how to use reports to trace errors. This is the foundation for building a test pipeline with clear, trustworthy results.

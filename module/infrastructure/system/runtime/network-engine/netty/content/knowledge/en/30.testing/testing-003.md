@@ -1,31 +1,31 @@
-# Ghi outbound và kiểm tra byte được mã hóa
+# Writing Outbound Data and Verifying Encoded Bytes
 
-## 1. Vì sao phải kiểm tra byte trên dây?
+## 1. Why verify bytes on the wire?
 
-Trong Netty, ứng dụng thường ghi một đối tượng có ý nghĩa nghiệp vụ như `String`, command hoặc DTO:
+In Netty, applications usually write a domain-meaningful object such as a `String`, command, or DTO:
 
 ```java
 ctx.writeAndFlush("PING");
 ```
 
-Đối tượng `String` chưa phải dữ liệu mà TCP socket gửi đi. Các outbound handler trong `ChannelPipeline` có thể chuyển nó thành `ByteBuf`, thêm header độ dài, mã hóa cấu trúc giao thức, rồi chuyển dữ liệu xuống transport. Một sai lệch nhỏ trong thứ tự encoder, charset, length field hoặc vị trí gọi write có thể khiến client và server không hiểu cùng một thông điệp dù log nghiệp vụ trông hoàn toàn đúng.
+A `String` object is not yet the data sent by a TCP socket. Outbound handlers in `ChannelPipeline` may convert it into a `ByteBuf`, prepend a length header, encode the protocol structure, and pass the data down to the transport. A small mismatch in encoder order, charset, length field, or write call site can prevent client and server from understanding the same message even when application logs look completely normal.
 
-Vì vậy, kiểm thử outbound cần xác nhận **byte thực sự được tạo ra bởi pipeline**. Với một giao thức có frame 4 byte độ dài big-endian, yêu cầu `PING` phải được mã hóa thành:
+Therefore, outbound testing must verify the **actual bytes produced by the pipeline**. For a protocol with a 4-byte big-endian length frame, the request `PING` must be encoded as:
 
 ```text
 00 00 00 04 50 49 4E 47
 | length  |  P  I  N  G
 ```
 
-Phần `00 00 00 04` là độ dài payload 4 byte; `50 49 4E 47` là ASCII/UTF-8 của `PING`. Kiểm tra đối tượng trước encoder chỉ xác nhận nội dung ứng dụng. Kiểm tra `ByteBuf` sau encoder mới xác nhận wire format ở tầng codec.
+The `00 00 00 04` part is the 4-byte payload length; `50 49 4E 47` is the ASCII/UTF-8 representation of `PING`. Checking the object before the encoder only verifies application content. Checking the `ByteBuf` after the encoder verifies the wire format at the codec layer.
 
-Trong module `RUNTIME_NETWORK_ENGINE_NETTY`, bài học này giúp bạn hiểu outbound traversal, tổ chức encoder trong pipeline, kiểm tra byte bằng `EmbeddedChannel`, quản lý reference count khi đọc kết quả và phân biệt encoding của giao thức với mã hóa mật mã TLS.
+In the `RUNTIME_NETWORK_ENGINE_NETTY` module, this lesson helps you understand outbound traversal, organizing encoders in the pipeline, checking bytes with `EmbeddedChannel`, managing reference counts when reading output, and distinguishing protocol encoding from TLS cryptographic encryption.
 
-## 2. Outbound event đi qua pipeline theo chiều ngược
+## 2. Outbound events traverse the pipeline in reverse
 
-Inbound event đi từ đầu pipeline về cuối; outbound operation như `write`, `flush`, `bind`, `connect` và `close` đi theo chiều ngược lại, từ cuối về đầu. Vì thế, thứ tự thêm handler có ảnh hưởng trực tiếp đến cách chuyển đổi kiểu dữ liệu.
+Inbound events flow from head to tail; outbound operations such as `write`, `flush`, `bind`, `connect`, and `close` flow in the opposite direction, from tail to head. Hence, the order in which handlers are added directly affects data type conversions.
 
-Ví dụ pipeline:
+Example pipeline:
 
 ```java
 ChannelPipeline p = ch.pipeline();
@@ -34,46 +34,46 @@ p.addLast("stringEncoder", new StringEncoder(StandardCharsets.UTF_8));
 p.addLast("business", new BusinessHandler());
 ```
 
-Khi `BusinessHandler` gọi `ctx.writeAndFlush("PING")`, outbound operation đi từ context của business handler về phía đầu pipeline:
+When `BusinessHandler` calls `ctx.writeAndFlush("PING")`, the outbound operation travels from the business handler's context toward the head of the pipeline:
 
-1. `StringEncoder` nhận `String` và chuyển thành `ByteBuf` UTF-8.
-2. `LengthFieldPrepender` nhận `ByteBuf` và thêm 4 byte độ dài.
-3. Transport nhận `ByteBuf` đã đóng khung để ghi xuống socket.
+1. `StringEncoder` receives `String` and converts it into a UTF-8 `ByteBuf`.
+2. `LengthFieldPrepender` receives the `ByteBuf` and prepends a 4-byte length.
+3. The transport receives the framed `ByteBuf` to write to the socket.
 
 ```mermaid
 flowchart RL
     A["BusinessHandler<br/>String: PING"] --> B["StringEncoder<br/>String → ByteBuf"]
-    B --> C["LengthFieldPrepender<br/>thêm 4-byte length"]
+    B --> C["LengthFieldPrepender<br/>prepend 4-byte length"]
     C --> D["Transport / socket<br/>ByteBuf"]
 ```
 
-Sơ đồ vẽ theo hướng xử lý outbound từ phải sang trái trong pipeline logic; thứ tự gọi thực tế là `BusinessHandler` → `StringEncoder` → `LengthFieldPrepender` → transport.
+The diagram shows outbound processing from right to left in the logical pipeline; the actual call order is `BusinessHandler` → `StringEncoder` → `LengthFieldPrepender` → transport.
 
-Nếu đảo hai encoder:
+If you swap the two encoders:
 
 ```java
 p.addLast("stringEncoder", new StringEncoder(StandardCharsets.UTF_8));
 p.addLast("lengthPrepender", new LengthFieldPrepender(4));
 ```
 
-thì outbound traversal gặp `LengthFieldPrepender` trước khi `StringEncoder` chuyển `String` thành `ByteBuf`. Handler đóng khung yêu cầu dữ liệu dạng `ByteBuf`, nên pipeline không thể xử lý đúng kiểu đầu vào. Khi kiểm thử, hãy xác nhận **kiểu message ở từng ranh giới**, không chỉ nhìn thứ tự tên handler.
+then outbound traversal hits `LengthFieldPrepender` before `StringEncoder` converts `String` to `ByteBuf`. The framing handler expects `ByteBuf` data, so the pipeline cannot process the input type properly. When testing, verify **the message type at each boundary**, not just the handler name order.
 
-Một chi tiết nữa: `ctx.write(msg)` bắt đầu tìm outbound handler từ **phía trước context hiện tại**; `ctx.channel().write(msg)` bắt đầu từ cuối pipeline. Khi một handler muốn gửi phản hồi qua chính pipeline, `ctx.writeAndFlush(...)` thường giúp tránh quay lại handler hiện tại. Cần nắm vị trí context để không vô tình tạo vòng lặp outbound.
+Another detail: `ctx.write(msg)` starts searching for outbound handlers **preceding the current context**; `ctx.channel().write(msg)` starts from the tail of the pipeline. When a handler wants to send a response through the pipeline, `ctx.writeAndFlush(...)` usually avoids looping back into the current handler. Understand context positioning so you do not accidentally create an outbound loop.
 
-## 3. Encoding khác encryption
+## 3. Encoding vs. encryption
 
-Hai khái niệm dễ bị gọi chung là “mã hóa”, nhưng mục đích và cách kiểm thử khác nhau:
+Both concepts are sometimes loosely called "encoding/encryption", yet their purposes and testing approaches differ:
 
-| Thao tác | Ví dụ Netty | Kết quả |
+| Operation | Netty example | Outcome |
 | --- | --- | --- |
-| Character encoding | `StringEncoder(UTF_8)` | Chuyển ký tự thành byte theo charset |
-| Serialization/protocol encoding | `LengthFieldPrepender`, `MessageToByteEncoder` | Chuyển message thành frame byte theo wire format |
-| Compression | `JdkZlibEncoder`, `ZlibEncoder` | Biến đổi payload theo thuật toán nén |
-| Cryptographic encryption | `SslHandler` | Mã hóa record TLS và bảo vệ tính toàn vẹn/xác thực theo cấu hình TLS |
+| Character encoding | `StringEncoder(UTF_8)` | Converts characters into bytes using a charset |
+| Serialization/protocol encoding | `LengthFieldPrepender`, `MessageToByteEncoder` | Converts messages into byte frames per wire format |
+| Compression | `JdkZlibEncoder`, `ZlibEncoder` | Transforms payload using a compression algorithm |
+| Cryptographic encryption | `SslHandler` | Encrypts TLS records and protects integrity/authenticity per TLS config |
 
-`StringEncoder` không mã hóa bí mật nội dung. `LengthFieldPrepender` không bảo vệ chống nghe lén hoặc sửa dữ liệu. Nếu pipeline có TLS, outbound message được encode và đóng khung trước, sau đó `SslHandler` mã hóa dữ liệu thành TLS record.
+`StringEncoder` does not keep content secret. `LengthFieldPrepender` does not protect against eavesdropping or tampering. If the pipeline includes TLS, outbound messages are encoded and framed first, and then `SslHandler` encrypts the data into TLS records.
 
-Ví dụ pipeline TLS:
+Example TLS pipeline:
 
 ```java
 ChannelPipeline p = ch.pipeline();
@@ -86,15 +86,15 @@ p.addLast("stringEncoder", new StringEncoder(StandardCharsets.UTF_8));
 p.addLast("business", new BusinessHandler());
 ```
 
-Inbound: TLS giải mã trước, sau đó decoder tách frame và chuyển byte thành `String`. Outbound: business handler ghi `String`, encoder chuyển thành byte, prepender thêm length, cuối cùng `SslHandler` mã hóa thành TLS record trước khi gửi.
+Inbound: TLS decrypts first, then the decoder splits frames and converts bytes to `String`. Outbound: the business handler writes a `String`, the encoder converts it to bytes, the prepender adds the length, and finally `SslHandler` encrypts it into TLS records before sending.
 
-Khi kiểm tra codec, nên xác nhận byte **trước TLS** vì đây là wire format của giao thức ứng dụng. Ciphertext TLS phụ thuộc phiên, nonce/IV, key và cách chia record; không nên so sánh ciphertext với một chuỗi hex cố định. Kiểm thử TLS nên xác nhận handshake, xác thực chứng chỉ và round-trip giải mã ở peer.
+When testing codecs, verify bytes **before TLS** because that is the application protocol's wire format. TLS ciphertext depends on the session, nonce/IV, keys, and record splitting; never compare ciphertext against a fixed hex string. TLS testing should verify handshakes, certificate validation, and decryption round-trips at the peer.
 
-## 4. Kiểm thử chính xác byte bằng EmbeddedChannel
+## 4. Testing exact bytes with EmbeddedChannel
 
-`EmbeddedChannel` chạy pipeline trong bộ nhớ, không cần mở TCP socket. Đây là công cụ phù hợp để kiểm tra encoder, outbound handler, thứ tự pipeline và nội dung `ByteBuf`.
+`EmbeddedChannel` runs the pipeline in memory without opening a TCP socket. It is the right tool for verifying encoders, outbound handlers, pipeline order, and `ByteBuf` contents.
 
-Một test JUnit 5:
+A JUnit 5 test:
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -136,19 +136,19 @@ class OutboundEncodingTest {
 }
 ```
 
-Tại sao test khai báo `LengthFieldPrepender` trước `StringEncoder`? Vì outbound traversal chạy ngược: `StringEncoder` được gọi trước để tạo `ByteBuf`, sau đó `LengthFieldPrepender` mới có thể thêm độ dài. `channel.writeOutbound("PING")` đưa message qua outbound pipeline và flush; `readOutbound()` lấy `ByteBuf` kết quả.
+Why does the test declare `LengthFieldPrepender` before `StringEncoder`? Because outbound traversal runs in reverse: `StringEncoder` is called first to produce a `ByteBuf`, and then `LengthFieldPrepender` can prepend the length. `channel.writeOutbound("PING")` sends the message through the outbound pipeline and flushes it; `readOutbound()` retrieves the resulting `ByteBuf`.
 
-`ByteBufUtil.hexDump(encoded)` đọc nội dung có thể đọc mà không thay đổi `readerIndex`. Khi đã đọc xong, test phải `release()` buffer. `finishAndReleaseAll()` giải phóng những message còn nằm trong queue của `EmbeddedChannel`; nó không thay thế trách nhiệm release một buffer đã lấy ra khỏi queue.
+`ByteBufUtil.hexDump(encoded)` reads readable contents without advancing `readerIndex`. Once done reading, the test must `release()` the buffer. `finishAndReleaseAll()` frees messages remaining in `EmbeddedChannel` queues; it does not replace the responsibility to release a buffer already taken out of the queue.
 
-## 5. Kiểm tra UTF-8 và trường hợp có nhiều byte
+## 5. Testing UTF-8 and multi-byte cases
 
-Không nên chỉ test ASCII. ASCII thường có cùng biểu diễn trong nhiều charset, nên một cấu hình sai có thể không bị phát hiện. Ví dụ `Xin chào` có 9 byte UTF-8:
+Do not test ASCII only. ASCII often shares the same byte representation across many charsets, so a misconfiguration can go unnoticed. For example, `Xin chào` takes 9 UTF-8 bytes:
 
 ```text
 58 69 6E 20 63 68 C3 A0 6F
 ```
 
-Có thể mở rộng test để xác nhận encoder dùng đúng UTF-8:
+You can expand the test to confirm the encoder uses UTF-8 properly:
 
 ```java
 @Test
@@ -177,18 +177,18 @@ void writesUtf8BytesAndCorrectLength() {
 }
 ```
 
-Kết quả gồm 4 byte length `00000009` và 9 byte payload. Test này phát hiện lỗi dùng charset mặc định của máy, length tính theo số ký tự Java thay vì số byte, hoặc encoder vô tình chuẩn hóa nội dung.
+The output consists of the 4-byte length `00000009` and 9 bytes of payload. This test catches bugs such as using the machine's default charset, computing length by Java character count instead of byte count, or an encoder accidentally normalizing content.
 
-Với giao thức có giới hạn length field 2 byte, 3 byte hoặc 4 byte, cần kiểm thử ranh giới: payload rỗng nếu được phép, payload tối đa, payload vượt mức, ký tự đa byte, và trường hợp length tính theo byte. Đừng tính độ dài bằng `String.length()` khi wire format yêu cầu số byte UTF-8; hãy dùng `getBytes(UTF_8).length` hoặc để encoder tính từ `ByteBuf`.
+For protocols with 2-byte, 3-byte, or 4-byte length field limits, test boundaries: empty payload if allowed, maximum payload, oversized payload, multi-byte characters, and byte-based length calculations. Do not compute length with `String.length()` when the wire format specifies UTF-8 byte count; use `getBytes(UTF_8).length` or let the encoder compute it from the `ByteBuf`.
 
-## 6. Kiểm tra encoder tùy chỉnh với MessageToByteEncoder
+## 6. Testing a custom encoder with MessageToByteEncoder
 
-Khi giao thức có magic number, version, flags hoặc checksum, có thể viết `MessageToByteEncoder<T>` để kiểm soát byte đầu ra. Ví dụ command có cấu trúc:
+When a protocol includes a magic number, version, flags, or checksum, you can write a `MessageToByteEncoder<T>` to control the output bytes. For example, a command with this structure:
 
 ```text
-magic: 2 byte (CA FE)
+magic: 2 bytes (CA FE)
 version: 1 byte (01)
-payloadLength: 2 byte unsigned, big-endian
+payloadLength: 2 bytes unsigned, big-endian
 payload: UTF-8
 ```
 
@@ -230,7 +230,7 @@ final class CommandEncoder extends MessageToByteEncoder<Command> {
 }
 ```
 
-Test tương ứng:
+Corresponding test:
 
 ```java
 @Test
@@ -251,13 +251,13 @@ void customEncoderWritesProtocolHeaderAndPayload() {
 }
 ```
 
-Kết quả `cafe01000450494e47` được tách thành `CA FE` (magic), `01` (version), `00 04` (payload length) và `50 49 4E 47` (payload). `writeShort()` ghi theo thứ tự byte big-endian mặc định của `ByteBuf`; nếu giao thức quy định little-endian, phải dùng API little-endian tương ứng và test đúng byte.
+The result `cafe01000450494e47` breaks down into `CA FE` (magic), `01` (version), `00 04` (payload length), and `50 49 4E 47` (payload). `writeShort()` writes in `ByteBuf`'s default big-endian byte order; if the protocol specifies little-endian, use the corresponding little-endian API and test the exact bytes.
 
-Encoder nên từ chối dữ liệu sai trước khi ghi một frame dở dang. Với cấu trúc phức tạp, hãy kiểm tra cả trường bắt buộc, giá trị enum, giới hạn độ dài, checksum và version. Không phụ thuộc vào việc peer sẽ tự phát hiện mọi dữ liệu sai.
+Encoders should reject invalid data before writing a partial frame. For complex structures, validate required fields, enum values, length limits, checksums, and versions. Do not rely on the peer to detect all invalid data.
 
-## 7. Quan sát byte sau từng bước của pipeline
+## 7. Observing bytes after each pipeline step
 
-Khi test tổng thể thất bại, một outbound audit handler có thể giúp xác định message đã sai trước encoder, sau encoder hay sau khi thêm frame header. Ví dụ handler quan sát `ByteBuf` **sau** hai encoder nhưng **trước** TLS:
+When an end-to-end test fails, an outbound audit handler can help pinpoint whether the message became wrong before the encoder, after the encoder, or after adding the frame header. For example, a handler that observes `ByteBuf` **after** both encoders but **before** TLS:
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -274,17 +274,17 @@ final class OutboundHexAuditHandler extends ChannelOutboundHandlerAdapter {
             ByteBuf bytes = (ByteBuf) msg;
             String hex = ByteBufUtil.hexDump(
                 bytes, bytes.readerIndex(), bytes.readableBytes());
-            // Thay bằng logger có cấu hình phù hợp trong ứng dụng.
+            // Replace with an appropriately configured logger in the application.
             System.out.println("outbound_hex=" + hex);
         }
 
-        // Chuyển tiếp đúng message và promise, không release ở đây.
+        // Forward the exact message and promise; do not release here.
         ctx.write(msg, promise);
     }
 }
 ```
 
-Để audit thấy byte đã đóng khung nhưng chưa mã hóa TLS, đặt handler theo thứ tự:
+To observe framed bytes before TLS encryption, place the handler in this order:
 
 ```java
 p.addLast("ssl", sslHandler);
@@ -294,39 +294,39 @@ p.addLast("stringEncoder", new StringEncoder(StandardCharsets.UTF_8));
 p.addLast("business", new BusinessHandler());
 ```
 
-Outbound traversal: `business` → `stringEncoder` → `lengthPrepender` → `wireAudit` → `ssl` → socket. Audit nhận `ByteBuf` đã có length prefix, đọc hex mà không di chuyển `readerIndex`, rồi chuyển tiếp message và `ChannelPromise`.
+Outbound traversal: `business` → `stringEncoder` → `lengthPrepender` → `wireAudit` → `ssl` → socket. The audit handler receives the length-prefixed `ByteBuf`, reads hex without moving `readerIndex`, and forwards the message and `ChannelPromise`.
 
-Audit handler **không sở hữu message**. Khi gọi `ctx.write(msg, promise)`, quyền xử lý message được chuyển tiếp; không gọi `release()` thêm. Nếu muốn lưu `ByteBuf` để phân tích sau callback, phải `retain()` và có đường `release()` rõ ràng. Log toàn bộ payload có thể làm lộ token, dữ liệu cá nhân hoặc bí mật nghiệp vụ; ở production nên chỉ log metadata, độ dài, loại message hoặc fingerprint được phê duyệt. Logging đồng bộ nặng trên EventLoop cũng có thể làm chậm I/O.
+The audit handler **does not own the message**. Calling `ctx.write(msg, promise)` transfers responsibility for the message onward; do not call `release()` again. If you want to retain the `ByteBuf` for analysis after the callback, call `retain()` and ensure a clear `release()` path. Logging full payloads can leak tokens, personal data, or business secrets; in production, log only metadata, lengths, message types, or approved fingerprints. Heavy synchronous logging on the EventLoop can also slow down I/O.
 
-## 8. write, flush và ChannelFuture
+## 8. write, flush, and ChannelFuture
 
-Ba khái niệm cần tách biệt:
+Three concepts must be kept distinct:
 
-- `ctx.write(msg)` đưa message vào đường outbound nhưng không yêu cầu flush ngay.
-- `ctx.flush()` yêu cầu đẩy những write đang chờ xuống transport.
-- `ctx.writeAndFlush(msg)` kết hợp hai thao tác.
+- `ctx.write(msg)` puts a message into the outbound path without requesting an immediate flush.
+- `ctx.flush()` requests pushing pending writes down to the transport.
+- `ctx.writeAndFlush(msg)` combines both operations.
 
-Nếu encoder hoạt động đúng nhưng không flush, dữ liệu có thể còn trong buffer chờ. Test bằng `EmbeddedChannel.writeOutbound(...)` thường đã flush để đọc kết quả; nếu cần kiểm tra riêng hành vi write/flush, hãy dùng API ghi và flush riêng của channel/test harness tương ứng.
+If an encoder works properly but is never flushed, data may remain in the pending buffer. Testing with `EmbeddedChannel.writeOutbound(...)` typically flushes to allow reading the output; if you need to test write/flush behavior separately, use the separate write and flush APIs on the channel or test harness.
 
-`ChannelFuture` cho biết thao tác bất đồng bộ đã hoàn tất thành công hay thất bại theo tầng Netty/transport. Nó **không chứng minh** peer đã nhận đủ byte, giải mã đúng frame hoặc xử lý nghiệp vụ. Muốn xác nhận giao nhận ứng dụng, giao thức cần response/ACK có correlation ID và deadline.
+`ChannelFuture` indicates whether an asynchronous operation completed successfully or failed at the Netty/transport layer. It **does not prove** that the peer received all bytes, decoded the frame properly, or processed the business request. To confirm application-level delivery, the protocol needs a response/ACK with a correlation ID and deadline.
 
-Không gọi `future.sync()`, `await()` hoặc `get()` từ EventLoop để chờ ghi. Đăng ký listener không chặn:
+Do not call `future.sync()`, `await()`, or `get()` from the EventLoop to wait on a write. Register a non-blocking listener instead:
 
 ```java
 ctx.writeAndFlush("PING").addListener(future -> {
     if (future.isSuccess()) {
-        // Ghi nhận thao tác write hoàn tất ở tầng transport.
+        // Record that the write operation completed at the transport layer.
     } else {
-        // Phân loại lỗi và xử lý channel theo chính sách.
+        // Classify the error and handle the channel per policy.
     }
 });
 ```
 
-Nếu listener thay đổi state của handler, cần bảo đảm callback chạy trên executor sở hữu state đó hoặc marshal về `ctx.executor()`. Không cập nhật cùng một `HashMap` mutable từ nhiều thread.
+If the listener mutates handler state, ensure the callback runs on the executor that owns that state or marshal back to `ctx.executor()`. Never update the same mutable `HashMap` from multiple threads.
 
-## 9. ByteBuf ownership khi kiểm tra outbound
+## 9. ByteBuf ownership when testing outbound
 
-`readOutbound()` trả về đối tượng đã được ghi vào outbound queue. Nếu đối tượng là `ByteBuf`, test nhận trách nhiệm release sau khi xác minh:
+`readOutbound()` returns the object written to the outbound queue. If the object is a `ByteBuf`, the test takes responsibility for releasing it after verification:
 
 ```java
 ByteBuf encoded = channel.readOutbound();
@@ -339,28 +339,28 @@ try {
 }
 ```
 
-Các quy tắc:
+Rules:
 
-1. Không release cùng một buffer hai lần.
-2. Không giữ `ByteBuf` sau khi release.
-3. Nếu test chỉ cần so sánh byte, không cần `retain()`; đọc hex trực tiếp rồi release.
-4. Nếu audit handler chuyển tiếp message bằng `ctx.write(msg, promise)`, không release vì ownership được chuyển xuống handler tiếp theo.
-5. Nếu tạo một bản sao để lưu lại, xác định ai sở hữu bản sao và giải phóng nó.
-6. `finishAndReleaseAll()` giải phóng message còn trong queue của `EmbeddedChannel`; các buffer đã lấy ra vẫn phải được test release.
+1. Never release the same buffer twice.
+2. Never use a `ByteBuf` after releasing it.
+3. If the test only needs to compare bytes, do not call `retain()`; read hex directly and release.
+4. If an audit handler forwards the message with `ctx.write(msg, promise)`, do not release it because ownership passed to the next handler.
+5. If you create a copy to retain, determine who owns the copy and release it.
+6. `finishAndReleaseAll()` frees messages still in `EmbeddedChannel` queues; buffers already retrieved must still be released by the test.
 
-`ByteBufUtil.hexDump()` thích hợp để xem byte nhị phân. Tránh `new String(buf.array())`: buffer có thể là direct buffer, slice, composite hoặc có `readerIndex` khác 0; `array()` không phải lúc nào cũng khả dụng và có thể chứa byte ngoài vùng readable.
+`ByteBufUtil.hexDump()` is well-suited for inspecting binary bytes. Avoid `new String(buf.array())`: a buffer may be a direct buffer, slice, composite, or have a non-zero `readerIndex`; `array()` is not always available and may include bytes outside the readable region.
 
-## 10. Kiểm thử TLS: xác nhận plaintext ở peer thay vì so sánh ciphertext
+## 10. Testing TLS: verify plaintext at the peer instead of comparing ciphertext
 
-Khi pipeline có `SslHandler`, byte TLS trên transport thay đổi theo phiên. Các record có header, nonce/IV, authentication tag và có thể được chia/gộp theo điều kiện ghi. Vì thế:
+When the pipeline includes `SslHandler`, TLS bytes on the transport vary per session. Records include headers, nonces/IVs, authentication tags, and may be split or coalesced depending on write conditions. Therefore:
 
-- Test encoder ứng dụng độc lập bằng `EmbeddedChannel` **không có `SslHandler`** để so sánh wire format trước TLS.
-- Test tích hợp TLS bằng một client và server dùng test certificate; chờ handshake hoàn tất ở cả hai phía.
-- Gửi message đã encode từ client, đọc message sau khi server giải mã TLS và kiểm tra payload/frame.
-- Kiểm tra certificate trust, hostname verification, protocol/cipher policy và lỗi handshake.
-- Không cố định ciphertext hex trong test; kiểm tra tính tương đương sau giải mã và các điều kiện bảo mật.
+- Test the application encoder independently using an `EmbeddedChannel` **without `SslHandler`** to compare pre-TLS wire format.
+- Run TLS integration tests with a client and server using test certificates; wait for the handshake to complete on both sides.
+- Send encoded messages from the client, read messages after the server decrypts TLS, and verify the payload/frame.
+- Test certificate trust, hostname verification, protocol/cipher policies, and handshake failures.
+- Never hardcode ciphertext hex in tests; verify equivalence after decryption and security conditions.
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 flowchart LR
@@ -374,42 +374,42 @@ flowchart LR
     H --> I["Peer application message"]
 ```
 
-Đây là hai lớp kiểm tra khác nhau: **codec test** xác minh định dạng byte ứng dụng; **TLS integration test** xác minh byte đó được bảo vệ và khôi phục đúng ở peer. Nếu chỉ test TLS handshake thành công, vẫn chưa xác nhận encoder tạo frame đúng.
+These are two distinct verification layers: **codec tests** verify the application byte format; **TLS integration tests** verify those bytes are protected and restored accurately at the peer. Merely verifying a successful TLS handshake still does not confirm the encoder frames messages properly.
 
-## 11. Các lỗi kiểm thử outbound thường gặp
+## 11. Common outbound testing mistakes
 
-| Lỗi | Vì sao gây sai | Cách khắc phục |
+| Mistake | Why it causes issues | How to fix |
 | --- | --- | --- |
-| Chỉ assert message đầu vào trước encoder | Chưa kiểm tra byte đầu ra | Dùng `EmbeddedChannel`, đọc outbound `ByteBuf` |
-| Thêm encoder sai thứ tự | Handler nhận sai kiểu message | Nhớ outbound đi từ tail về head; test exact bytes |
-| Dùng charset mặc định | Kết quả phụ thuộc môi trường chạy | Khai báo `StandardCharsets.UTF_8` hoặc charset của protocol |
-| Tính length bằng số ký tự | UTF-8 có ký tự nhiều byte | Tính theo byte payload thực tế |
-| Gọi `toString()` để xem binary | Có thể decode sai hoặc che mất byte | Dùng `ByteBufUtil.hexDump()` |
-| Không release buffer đọc từ outbound queue | Leak direct memory trong test | Release trong `finally` |
-| Release buffer sau khi đã chuyển tiếp | Downstream đọc buffer đã giải phóng | Tuân thủ ownership; không release sau `ctx.write()` |
-| So sánh ciphertext cố định | TLS output biến đổi theo phiên | Kiểm tra round-trip plaintext ở peer |
-| Nghĩ một write tương ứng một TCP packet | TCP là byte stream, transport có thể chia/gộp | Test frame logic và integration qua socket |
-| Coi write future thành công là ACK nghiệp vụ | Future không xác nhận peer xử lý | Thiết kế response/ACK và request ID |
-| Log payload thật ở production | Có thể lộ bí mật và làm tăng tải | Redact, giới hạn mẫu và log metadata |
+| Asserting only the input message before the encoder | Does not verify output bytes | Use `EmbeddedChannel` and read outbound `ByteBuf` |
+| Adding encoders in the wrong order | Handler receives the wrong message type | Remember outbound runs tail-to-head; assert exact bytes |
+| Using the default charset | Output depends on the runtime environment | Specify `StandardCharsets.UTF_8` or the protocol charset |
+| Computing length by character count | UTF-8 has multi-byte characters | Compute using actual payload bytes |
+| Calling `toString()` to inspect binary data | May mis-decode or hide bytes | Use `ByteBufUtil.hexDump()` |
+| Not releasing buffers read from outbound queue | Leaks direct memory in tests | Release in `finally` |
+| Releasing a buffer after forwarding it | Downstream reads a freed buffer | Follow ownership; do not release after `ctx.write()` |
+| Comparing fixed ciphertext | TLS output varies per session | Verify plaintext round-trip at the peer |
+| Assuming one write equals one TCP packet | TCP is a byte stream; transport may split/coalesce | Test framing logic and socket integration |
+| Treating a successful write future as business ACK | Future does not confirm peer processing | Design response/ACK with request ID |
+| Logging raw payloads in production | Can leak secrets and increase load | Redact, sample, and log metadata |
 
-## 12. Bộ trường hợp nên có cho một encoder
+## 12. Recommended test suite cases for an encoder
 
-Một encoder nên được kiểm thử theo hợp đồng giao thức, không chỉ một ví dụ thành công:
+An encoder should be tested against the protocol contract, not just one passing example:
 
-| Nhóm | Trường hợp | Điều cần xác nhận |
+| Category | Case | What to assert |
 | --- | --- | --- |
-| Happy path | Payload ASCII thông thường | Byte header, length và payload đúng |
-| Charset | Tiếng Việt/ký tự Unicode | UTF-8 byte và length theo byte |
-| Ranh giới | Payload nhỏ nhất và lớn nhất | Length field không overflow |
-| Invalid | Payload vượt giới hạn, field sai | Từ chối có kiểm soát, không phát frame sai |
-| Pipeline | Thứ tự encoder đúng/sai | Message đi qua đúng handler và đúng kiểu |
-| Nhiều message | Ghi hai hoặc nhiều message liên tiếp | Mỗi frame có length riêng, không dính byte |
-| Flush | `write` trước, `flush` sau | Không nhầm queue với dữ liệu đã flush |
-| Ownership | Đọc outbound `ByteBuf` | `refCnt` được giải phóng đúng |
-| TLS | Gửi qua TLS client/server test | Peer giải mã đúng payload |
-| Failure | Channel đóng hoặc write fail | Listener được gọi, state được cleanup |
+| Happy path | Normal ASCII payload | Header, length, and payload bytes are exact |
+| Charset | Vietnamese/Unicode characters | UTF-8 bytes and byte-based length |
+| Boundaries | Minimum and maximum payloads | Length field does not overflow |
+| Invalid | Oversized payload, invalid fields | Controlled rejection, no malformed frame emitted |
+| Pipeline | Valid/invalid encoder order | Message passes through expected handlers with expected types |
+| Multiple messages | Write two or more messages consecutively | Each frame has its own length, no merged bytes |
+| Flush | `write` first, `flush` later | Do not confuse queued writes with flushed data |
+| Ownership | Reading outbound `ByteBuf` | `refCnt` is properly released |
+| TLS | Send via TLS client/server test | Peer decrypts the payload accurately |
+| Failure | Channel closed or write fails | Listener is invoked, state is cleaned up |
 
-Khi test nhiều frame:
+When testing multiple frames:
 
 ```java
 assertTrue(channel.writeOutbound("PING", "PONG"));
@@ -425,17 +425,17 @@ try {
 }
 ```
 
-Test này xác nhận mỗi message tạo một frame độc lập. Nó không khẳng định hai frame sẽ đi thành hai packet TCP; TCP có thể gộp hoặc phân mảnh dữ liệu tùy transport và mạng.
+This test verifies that each message produces an independent frame. It does not guarantee the two frames will travel as two separate TCP packets; TCP may coalesce or segment data depending on the transport and network.
 
-## 13. Câu hỏi tự đánh giá
+## 13. Self-assessment questions
 
-1. Vì sao outbound traversal đi ngược thứ tự thêm handler trong pipeline?
-2. Với `LengthFieldPrepender` và `StringEncoder`, handler nào phải được gọi trước khi ghi `String`? Thứ tự thêm vào pipeline là gì?
-3. `ByteBufUtil.hexDump()` có ưu điểm gì khi kiểm tra frame so với chuyển `ByteBuf` thành `String`?
-4. Vì sao phải release `ByteBuf` lấy từ `EmbeddedChannel.readOutbound()`?
-5. `writeAndFlush()` thành công chứng minh điều gì và không chứng minh điều gì?
-6. Vì sao không nên so sánh ciphertext TLS với chuỗi hex cố định?
-7. Khi đặt audit handler giữa encoder và `SslHandler`, nó quan sát loại byte nào?
-8. Vì sao một lần `writeAndFlush()` không tương đương một TCP packet?
+1. Why does outbound traversal run in reverse order of adding handlers to the pipeline?
+2. With `LengthFieldPrepender` and `StringEncoder`, which handler must be invoked first when writing a `String`? What is their insertion order in the pipeline?
+3. What advantages does `ByteBufUtil.hexDump()` offer over converting a `ByteBuf` to a `String` when inspecting frames?
+4. Why must a `ByteBuf` retrieved from `EmbeddedChannel.readOutbound()` be released?
+5. What does a successful `writeAndFlush()` prove, and what does it not prove?
+6. Why should TLS ciphertext never be compared against a fixed hex string?
+7. When an audit handler is placed between the encoder and `SslHandler`, what kind of bytes does it observe?
+8. Why is one `writeAndFlush()` call not equivalent to one TCP packet?
 
-**Ghi nhớ:** Kiểm thử outbound đúng nghĩa là xác nhận byte được tạo ra sau khi message đi qua toàn bộ codec liên quan. Dùng `EmbeddedChannel` để kiểm tra wire format xác định, assert hex/length/charset, quản lý `ByteBuf` ownership và kiểm tra riêng TLS bằng round-trip ở peer. Luôn nhớ outbound traversal đi từ cuối pipeline về đầu, `write` khác `flush`, và write future không thay thế ACK nghiệp vụ.
+**Remember:** Proper outbound testing means verifying the bytes produced after a message traverses all relevant codecs. Use `EmbeddedChannel` to check deterministic wire formats, assert hex/length/charset, manage `ByteBuf` ownership, and test TLS separately via peer round-trip. Always keep in mind that outbound traversal runs from tail to head, `write` differs from `flush`, and a write future does not replace a business ACK.

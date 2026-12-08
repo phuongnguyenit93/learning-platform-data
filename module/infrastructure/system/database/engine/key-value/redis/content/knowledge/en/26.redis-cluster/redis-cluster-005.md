@@ -1,119 +1,119 @@
-# MOVED, ASK và hành vi định tuyến của máy khách trong Redis Cluster
+# MOVED, ASK, and Client Routing Behavior in Redis Cluster
 
-## 1. Bài toán: cùng một key nhưng lúc trả dữ liệu, lúc trả lỗi chuyển hướng
+## 1. The Problem: Same Key Returns Data Sometimes and Redirect Errors Other Times
 
-Trong Redis standalone, Java client thường kết nối một địa chỉ Redis và gửi lệnh `GET`, `SET`, `HGET`, `SADD` hoặc `ZADD`. Khi chuyển sang **Redis Cluster**, dữ liệu được phân bố giữa nhiều primary theo **hash slot**. Client phải biết lệnh cần gửi đến primary nào.
+In standalone Redis, a Java client usually connects to a single Redis address and sends `GET`, `SET`, `HGET`, `SADD`, or `ZADD`. Moving to **Redis Cluster**, data is spread across multiple primaries by **hash slot**. Clients must know which primary should receive each command.
 
-Giả sử nền tảng học trực tuyến có key:
+Suppose an e-learning platform has keys:
 
 ~~~text
-app:{course42}:lesson:101     -> String chứa trạng thái bài học
-app:{course42}:views          -> String counter lượt xem
-app:{course42}:participants   -> Set học viên
-app:{course77}:lessons        -> Hash thông tin khóa học khác
+app:{course42}:lesson:101     -> String holding lesson state
+app:{course42}:views          -> String view counter
+app:{course42}:participants   -> Set of students
+app:{course77}:lessons        -> Hash holding another course's info
 ~~~
 
-Trong lúc thêm node hoặc cân bằng lại cluster, slot chứa `app:{course42}:lesson:101` có thể được di chuyển từ primary A sang primary B. Một client đang giữ bảng slot cũ sẽ gửi lệnh tới A và nhận một phản hồi lỗi giao thức như:
+While adding nodes or rebalancing the cluster, the slot containing `app:{course42}:lesson:101` may move from primary A to primary B. A client holding an outdated slot table sends a command to A and receives a protocol error reply like:
 
 ~~~text
 -MOVED 12830 10.0.0.12:6379
 ~~~
 
-Hoặc trong quá trình slot vẫn đang di chuyển:
+Or while the slot is still mid-migration:
 
 ~~~text
 -ASK 12830 10.0.0.12:6379
 ~~~
 
-Hai phản hồi trông tương tự nhau vì đều chứa slot và đích kết nối, nhưng **ngữ nghĩa khác nhau**:
+Both replies look similar because both carry a slot and target endpoint, yet **their semantics differ**:
 
-- `MOVED`: node hiện tại không còn là chủ sở hữu slot theo bảng định tuyến của nó. Client cần chuyển lệnh sang node được chỉ định và **cập nhật hoặc refresh slot map**.
-- `ASK`: node nguồn đang chuyển một số key thuộc slot sang node đích. Client cần chuyển **lệnh hiện tại** sang đích kèm `ASKING`, nhưng **không đổi lâu dài** chủ sở hữu slot dựa vào ASK.
+- `MOVED`: the current node no longer owns the slot according to its routing table. The client should send the command to the designated node and **update or refresh its slot map**.
+- `ASK`: the source node is migrating keys in the slot to the target node. The client should forward **the current command** to the target accompanied by `ASKING`, without **permanently changing** slot ownership based on ASK.
 
-Nếu xử lý `ASK` như `MOVED`, client có thể cập nhật sai slot map và tạo vòng redirect không cần thiết trong suốt thời gian resharding. Nếu bỏ qua `MOVED`, ứng dụng có thể gửi lại sai node mãi mãi.
+Treating `ASK` like `MOVED` causes the client to overwrite its slot map prematurely and trigger unnecessary redirect loops during resharding. Ignoring `MOVED` causes the application to keep hitting the wrong node forever.
 
-Bài thuộc chương **Redis Cluster** của mô-đun `DATABASE_ENGINE_KEY_VALUE_REDIS`. Nội dung kết nối với thiết kế key/hash tag, TTL, Strings/Hashes/Sets/Sorted Sets/Streams, transaction, Lua/Functions, replication, Java client và chẩn đoán hiệu năng. Không yêu cầu có ghi chú đặc biệt bổ sung.
+This lesson belongs to the **Redis Cluster** chapter of module `DATABASE_ENGINE_KEY_VALUE_REDIS`. It connects key/hash tag design, TTLs, Strings/Hashes/Sets/Sorted Sets/Streams, transactions, Lua/Functions, replication, Java clients, and performance diagnostics. No additional special notes are required.
 
-### Kết quả mong đợi
+### Expected Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích cơ chế **16.384 hash slots**, công thức ánh xạ key và vai trò hash tag.
-2. Phân biệt `MOVED`, `ASK`, `ASKING` và slot cache của client.
-3. Mô tả hai trạng thái `MIGRATING` ở nguồn và `IMPORTING` ở đích trong lúc chuyển slot.
-4. Biết khi nào cập nhật slot map, khi nào chỉ redirect một lệnh.
-5. Hiểu các lỗi liên quan như `CROSSSLOT`, `TRYAGAIN`, `CLUSTERDOWN` và lỗi kết nối.
-6. Dùng `redis-cli -c` quan sát tự động chuyển hướng, và kiểm tra trạng thái bằng các lệnh Cluster read-only.
-7. Chọn Java client/JedisCluster phù hợp và giới hạn retry khi slot map thay đổi.
-8. Phân tích hành vi pipeline, transaction, Lua script, replica reads và failover.
-9. Thiết kế monitoring, bảo mật và bài thực hành resharding trên môi trường lab.
-10. Tránh nhầm redirect thành bảo đảm exactly-once hay durability của dữ liệu.
+1. Explain the **16,384 hash slots** mechanism, key mapping formula, and role of hash tags.
+2. Distinguish `MOVED`, `ASK`, `ASKING`, and the client's slot cache.
+3. Describe the `MIGRATING` state on source and `IMPORTING` state on destination during slot transfer.
+4. Know when to update the slot map vs. when to redirect a single command.
+5. Understand related errors such as `CROSSSLOT`, `TRYAGAIN`, `CLUSTERDOWN`, and connection errors.
+6. Use `redis-cli -c` to observe automatic redirection and inspect state via read-only Cluster commands.
+7. Choose suitable Java clients/JedisCluster and bound retries when slot maps change.
+8. Analyze pipelining, transactions, Lua scripts, replica reads, and failover behavior.
+9. Design monitoring, security, and resharding exercises in a lab environment.
+10. Avoid mistaking redirects for exactly-once or data durability guarantees.
 
-## 2. Redis Cluster định tuyến theo 16.384 hash slots
+## 2. Redis Cluster Routes by 16,384 Hash Slots
 
-### 2.1. Slot là đơn vị phân vùng dữ liệu
+### 2.1. Slot Is the Data Partitioning Unit
 
-Redis Cluster chia không gian key thành **16.384 slot**, đánh số từ `0` đến `16383`. Một slot được gán cho một primary trong bảng phân bổ slot của cluster (trừ giai đoạn cấu hình hoặc sự cố cluster chưa đầy đủ).
+Redis Cluster splits the keyspace into **16,384 slots**, numbered from `0` to `16383`. Each slot is assigned to one primary in the cluster's slot table (except during incomplete setup or failures).
 
-Ví dụ minh họa, **không phải phân bổ slot thực của môi trường bạn**:
+Illustrative example, **not your environment's actual slot allocation**:
 
 ~~~text
 Redis primary A: slots 0–5500
 Redis primary B: slots 5501–11000
 Redis primary C: slots 11001–16383
 
-Redis replica A': sao chép A
-Redis replica B': sao chép B
-Redis replica C': sao chép C
+Redis replica A': replicates A
+Redis replica B': replicates B
+Redis replica C': replicates C
 ~~~
 
-Replica chứa bản sao dữ liệu từ primary tương ứng, không tự có quyền nhận write mặc định từ client như primary.
+Replicas hold copies of their respective primary's data and do not accept client writes by default like primaries.
 
-### 2.2. Công thức hash slot
+### 2.2. Hash Slot Formula
 
-Với key bình thường, Redis Cluster tính:
+For ordinary keys, Redis Cluster computes:
 
 \[
 \operatorname{slot}(k)=\operatorname{CRC16}(k)\bmod 16384.
 \]
 
-Hàm CRC16 được Redis Cluster quy định cho dữ liệu bytes của key. Kết quả không phụ thuộc vào Java `String.hashCode()` hoặc số lượng primary; vì vậy khi tăng node, Redis **di chuyển quyền sở hữu slot** chứ không tự thay thuật toán băm key.
+The CRC16 function is specified by Redis Cluster over the key's raw bytes. The result does not depend on Java's `String.hashCode()` or the number of primaries; thus when adding nodes, Redis **moves slot ownership** instead of changing the key hashing algorithm.
 
-Nếu key có một **hash tag** hợp lệ trong cặp ngoặc nhọn, Redis tính slot dựa trên phần tag được chọn thay vì toàn bộ tên key.
+If a key contains a valid **hash tag** inside curly braces, Redis calculates the slot from the selected tag rather than the full key name.
 
 ~~~text
 app:{course42}:lesson:101
 app:{course42}:participants
 app:{course42}:views
       ^--------^
-       cùng hash tag -> cùng hash slot
+       same hash tag -> same hash slot
 ~~~
 
-Quy tắc quan trọng: Redis sử dụng phần giữa **cặp ngoặc nhọn đầu tiên hợp lệ với nội dung không rỗng** theo quy tắc key hash tags. Không nên suy rằng mọi cặp `{...}` tùy ý trong key đều có thể được chọn.
+Key rule: Redis uses the substring inside **the first valid curly-brace pair with non-empty content** per key hash tag rules. Never assume any arbitrary `{...}` pair in a key gets selected.
 
-### 2.3. Vì sao hash tag có ích?
+### 2.3. Why Are Hash Tags Useful?
 
-Một script hoặc transaction cần thao tác hai key của cùng khóa học thường yêu cầu cùng slot:
+A script or transaction needing to access two keys of the same course usually requires the same slot:
 
 ~~~redis
 MGET app:{course42}:lesson:101 app:{course42}:views
 ~~~
 
-Vì hai key có hash tag `course42`, chúng cùng slot nên lệnh multi-key có thể được xử lý trên một shard theo điều kiện khác của cluster.
+Since both keys share hash tag `course42`, they share a slot so the multi-key command can execute on one shard if other cluster conditions hold.
 
-Ngược lại:
+Conversely:
 
 ~~~redis
 MGET app:{course42}:views app:{course77}:views
 ~~~
 
-Hai hash tag khác nhau **thường** cho hai slot khác nhau; nếu khác slot, Redis báo `CROSSSLOT`. Hash tag giống nhau là cách thiết kế chắc chắn các key nằm cùng slot, còn hash tag khác nhau không phải bằng chứng tuyệt đối slot khác vì có thể trùng kết quả CRC16 modulo.
+Two different hash tags **typically** yield two different slots; when slots differ, Redis reports `CROSSSLOT`. Identical hash tags guarantee keys share a slot, whereas distinct hash tags do not strictly prove different slots because CRC16 modulo results can collide.
 
-**Đánh đổi:** nếu gắn **mọi** key vào một tag toàn cục như `{all}`, cả dataset đó vào một slot, gây hotspot và làm mất khả năng chia tải của Cluster.
+**Trade-off:** tying **every** key to one global tag like `{all}` puts the entire dataset into a single slot, creating a hotspot and destroying Cluster load distribution.
 
-### 2.4. Kiểm tra slot bằng Redis
+### 2.4. Inspecting Slots via Redis
 
-Trên một node cluster với ACL phù hợp:
+On a cluster node with appropriate ACLs:
 
 ~~~redis
 CLUSTER KEYSLOT app:{course42}:lesson:101
@@ -121,9 +121,9 @@ CLUSTER KEYSLOT app:{course42}:participants
 CLUSTER KEYSLOT app:{course77}:views
 ~~~
 
-Hai lệnh đầu phải cho cùng slot. Lệnh thứ ba có thể cho slot khác. Không hardcode slot giả định vào code; hãy kiểm tra theo key thực tế.
+The first two commands must yield the same slot. The third may yield a different slot. Never hardcode assumed slots in code; inspect using actual keys.
 
-Các lệnh quan sát mapping:
+Mapping inspection commands:
 
 ~~~redis
 CLUSTER SLOTS
@@ -132,13 +132,13 @@ CLUSTER NODES
 CLUSTER INFO
 ~~~
 
-`CLUSTER SLOTS` cung cấp các khoảng slot và endpoint node tương ứng, được client sử dụng từ lâu. `CLUSTER SHARDS` có trong các phiên bản Redis hiện đại và cung cấp thông tin shard/node có cấu trúc hơn. `CLUSTER NODES` hỗ trợ chẩn đoán node ID, flags, epochs, link và slot states. Sự tồn tại và format chính xác của lệnh phụ thuộc Redis version.
+`CLUSTER SLOTS` provides slot ranges and corresponding node endpoints, long used by clients. `CLUSTER SHARDS` appears in modern Redis versions and returns more structured shard/node information. `CLUSTER NODES` aids diagnosing node IDs, flags, epochs, links, and slot states. Command availability and exact formats depend on Redis version.
 
-## 3. Slot map trong Redis client
+## 3. Slot Map Inside the Redis Client
 
-### 3.1. Bảng định tuyến là cache metadata
+### 3.1. The Routing Table Is a Metadata Cache
 
-Một Redis Cluster-aware client thường giữ cấu trúc khái niệm:
+A Redis Cluster-aware client typically maintains a conceptual table:
 
 ~~~text
 slot 0–5500         -> primary A at 10.0.0.11:6379
@@ -146,87 +146,87 @@ slot 5501–11000     -> primary B at 10.0.0.12:6379
 slot 11001–16383    -> primary C at 10.0.0.13:6379
 ~~~
 
-Các entry trên chỉ là ví dụ. Client:
+Entries above are examples. The client:
 
-1. Nhận key từ ứng dụng.
-2. Tính slot theo CRC16/hash tag.
-3. Tra slot map để chọn node.
-4. Gửi lệnh qua connection thích hợp.
-5. Nhận dữ liệu hoặc error redirect.
-6. Khi topology đổi, làm mới slot map hoặc cập nhật entry tương ứng.
-7. Giới hạn số redirect/retry để không rơi vào vòng lặp vô hạn.
+1. Receives a key from the application.
+2. Computes the slot via CRC16/hash tag.
+3. Looks up the slot map to pick a node.
+4. Sends the command over the appropriate connection.
+5. Receives data or a redirect error.
+6. When topology changes, refreshes the slot map or updates the relevant entry.
+7. Caps redirects/retries to avoid infinite loops.
 
-Một số client xây **per-slot mapping**; một số tối ưu thành range/shard topology. Đừng ràng buộc ứng dụng vào cấu trúc nội bộ của một thư viện cụ thể; điều quan trọng là ngữ nghĩa routing phải đúng.
+Some clients maintain a **per-slot mapping**; others optimize with range/shard topologies. Do not couple application logic to one library's internal structure; what matters is correct routing semantics.
 
-### 3.2. Startup/bootstrap
+### 3.2. Startup/Bootstrap
 
-Khi bắt đầu, client Cluster thường được cấu hình một hoặc nhiều **seed nodes**. Chúng là các điểm vào để khám phá cluster, không phải cam kết rằng mọi command luôn gửi tới seed đó.
+At startup, a Cluster client is usually configured with one or more **seed nodes**. They serve as entry points for cluster discovery, not a guarantee that all commands always go to those seeds.
 
-Client có thể hỏi một node reachable qua `CLUSTER SLOTS` hoặc `CLUSTER SHARDS`, xây topology và tạo các kết nối tới primary/replica thích hợp. Sau đó client điều chỉnh theo redirect và cơ chế refresh của thư viện.
+The client queries a reachable node via `CLUSTER SLOTS` or `CLUSTER SHARDS`, builds its topology, and opens connections to relevant primaries/replicas. Afterward it adapts via redirects and the library's refresh mechanism.
 
-Vì seed node có thể down hoặc đổi IP, production nên có nhiều seed endpoint độc lập và chính sách kết nối phù hợp. Một seed list **không phải slot map cố định mãi mãi**.
+Because a seed node might go down or change IP, production should provide multiple independent seed endpoints and proper connection policies. A seed list **is not a permanently fixed slot map**.
 
-### 3.3. Vì sao slot map trở nên cũ?
+### 3.3. Why Does a Slot Map Become Stale?
 
-- Thực hiện `resharding`: slot chuyển từ primary A sang B.
-- Primary failover: replica của A trở thành primary mới.
-- Node được thêm/bớt; topology propagation chưa hội tụ.
-- App sống lâu không refresh metadata.
-- Các node cluster chưa nhận cùng configuration epoch tại một thời điểm ngắn.
-- Mạng hoặc NAT trả endpoint không thể truy cập.
+- `resharding` occurs: slots move from primary A to B.
+- Primary failover: A's replica becomes the new primary.
+- Nodes added/removed; topology propagation has not yet converged.
+- Long-lived applications fail to refresh metadata.
+- Cluster nodes briefly disagree on configuration epochs.
+- Network or NAT returns unreachable endpoints.
 
-Redis dùng **redirect response** để client phục hồi từ một bảng slot cũ mà không cần topology query ở mỗi lệnh.
+Redis uses **redirect responses** so clients recover from stale slot tables without querying topology on every command.
 
-### 3.4. Phân biệt redirect với command error thường
+### 3.4. Distinguishing Redirects from Regular Command Errors
 
-Một reply lỗi bắt đầu `-MOVED` hay `-ASK` (hình thức hiển thị RESP) biểu thị client có thể cần **đổi node để thực hiện lệnh**. Những lỗi như `WRONGTYPE` hay `NOAUTH` không phải slot redirect; đổi node mù quáng không giải quyết các lỗi đó.
+An error reply starting with `-MOVED` or `-ASK` (in raw RESP notation) signals the client may need to **switch nodes to execute the command**. Errors like `WRONGTYPE` or `NOAUTH` are not slot redirects; blindly switching nodes will not fix them.
 
-Tương tự, `CROSSSLOT` liên quan tập key trong **cùng một lệnh**, không tự được sửa bằng cách retry trên node khác. `TRYAGAIN` trong giai đoạn migration có thể cần chờ ngắn và retry có giới hạn, khác với việc cập nhật slot map.
+Similarly, `CROSSSLOT` involves the set of keys in **one command**, which retrying on another node cannot fix. `TRYAGAIN` during migration may need a short bounded wait and retry, unlike updating the slot map.
 
-## 4. MOVED: thông báo chuyển chủ sở hữu slot
+## 4. MOVED: Notification of Slot Owner Change
 
-### 4.1. Dạng phản hồi
+### 4.1. Response Format
 
-Một ví dụ minh họa:
+Illustrative example:
 
 ~~~text
 -MOVED 12830 10.0.0.12:6379
 ~~~
 
-Nghĩa là node trả lời cho biết **slot 12830** nên được xử lý trên node ở endpoint `10.0.0.12:6379`. Trong RESP, đây là phản hồi lỗi có nội dung cấu trúc; Redis CLI có thể hiển thị không có dấu trừ ở đầu tùy cách trình bày.
+This means the responding node indicates **slot 12830** should be handled by the node at endpoint `10.0.0.12:6379`. In RESP, this is a structured error reply; Redis CLI may omit the leading minus sign depending on formatting.
 
-**Không giả định key bài học nào chắc chắn thuộc slot 12830**. Slot cụ thể trong ví dụ chỉ để diễn giải cú pháp; hãy lấy slot của key lab bằng `CLUSTER KEYSLOT`.
+**Never assume a lesson key definitely maps to slot 12830**. The specific slot in the example is purely syntactic; obtain your lab key's slot with `CLUSTER KEYSLOT`.
 
-### 4.2. Khi nào xảy ra MOVED?
+### 4.2. When Does MOVED Occur?
 
-Kịch bản điển hình:
+Typical scenario:
 
-1. Slot S ban đầu do A sở hữu.
-2. Admin/cluster tool hoàn tất chuyển slot S sang B.
-3. Client còn cache `S→A`.
-4. Client gửi `GET keyS` tới A.
-5. A trả `MOVED S B`.
-6. Client gửi lại lệnh tới B, cập nhật `S→B` và có thể refresh cluster topology.
+1. Slot S originally belongs to A.
+2. Admin/cluster tooling finishes moving slot S to B.
+3. Client still caches `S→A`.
+4. Client sends `GET keyS` to A.
+5. A replies `MOVED S B`.
+6. Client retries the command at B, updates `S→B`, and may refresh cluster topology.
 
-MOVED cũng có thể xuất hiện khi client bootstrap từ một node không sở hữu slot hoặc sau khi vai trò primary đổi do failover.
+MOVED can also occur when a client bootstraps against a node not owning the slot or after primary roles change due to failover.
 
-### 4.3. Client phải làm gì?
+### 4.3. What Must the Client Do?
 
 ~~~text
 on MOVED(slot, target):
-    xác minh redirect có cấu trúc hợp lệ
-    ghi nhận rằng slot map hiện tại có thể cũ
-    cập nhật slot entry hoặc refresh topology theo client policy
-    gửi lại command tới target
-    không gửi ASKING chỉ vì là MOVED
-    giới hạn redirect count và giữ thông tin chẩn đoán
+    verify redirect has valid structure
+    note that current slot map may be stale
+    update slot entry or refresh topology per client policy
+    resend command to target
+    do not send ASKING merely because it is MOVED
+    bound redirect count and keep diagnostic info
 ~~~
 
-**MOVED là tín hiệu bền hơn ASK về chủ sở hữu slot**, nhưng trong lúc topology đang hội tụ, client vẫn nên cho phép refresh cluster view theo chiến lược của thư viện. Không hardcode MOVED target như một DNS tĩnh tồn tại vĩnh viễn.
+**MOVED is a more durable signal of slot ownership than ASK**, yet while topology is converging, clients should still allow cluster view refreshes per library strategy. Never hardcode a MOVED target as a permanent static DNS entry.
 
-### 4.4. Vì sao không nên bỏ qua MOVED?
+### 4.4. Why Should MOVED Not Be Ignored?
 
-Nếu code Java dùng client standalone:
+If Java code uses a standalone client:
 
 ~~~text
 send GET keyS to A
@@ -235,39 +235,39 @@ throw error to user
 next request -> again send GET keyS to A
 ~~~
 
-app có thể lỗi lặp mãi dù dữ liệu vẫn tồn tại trên B. Một Cluster-aware client sẽ **route lại và cập nhật thông tin**, giảm lỗi ứng dụng.
+the app can fail endlessly even though data exists on B. A Cluster-aware client **reroutes and updates its mapping**, preventing application errors.
 
-### 4.5. MOVED có đảm bảo lệnh đã chạy chưa?
+### 4.5. Does MOVED Guarantee the Command Did Not Run?
 
-Với một MOVED trả về như **lỗi redirect của command gửi sai node**, node trả lỗi chưa thực thi command đó như một ghi thành công trên key. Tuy nhiên, **không được trộn điều này với network timeout**: nếu connection bị cắt sau khi Redis nhận command ở node hợp lệ, client có thể không biết lệnh đã thực thi hay chưa.
+When MOVED is returned as a **redirect error for a command sent to the wrong node**, the responding node did not execute that command as a successful key write. However, **never conflate this with a network timeout**: if a connection drops after Redis received a command on the valid node, the client cannot know whether it ran.
 
-Do đó redirect retry có thể khác retry sau timeout về mức độ chắc chắn. Các thao tác non-idempotent như `INCR`, `DECR`, `LPUSH`, `XADD` vẫn cần quy tắc idempotency/đối soát khi kết quả không rõ.
+Redirect retries therefore differ from post-timeout retries in certainty. Non-idempotent operations like `INCR`, `DECR`, `LPUSH`, `XADD` still require idempotency/reconciliation rules when outcomes are unknown.
 
-## 5. ASK: chuyển tiếp tạm thời trong giai đoạn resharding
+## 5. ASK: Temporary Forwarding During Resharding
 
-### 5.1. Dạng phản hồi
+### 5.1. Response Format
 
 ~~~text
 -ASK 12830 10.0.0.12:6379
 ~~~
 
-Reply này nói: **đối với lệnh hiện tại**, hãy thử gửi tới node B, nhưng slot S chưa nhất thiết được chuyển hẳn quyền sở hữu sang B trong topology chính thức.
+This reply says: **for the current command**, try sending it to node B, though slot S has not yet permanently transferred ownership to B in official topology.
 
-### 5.2. Tại sao cần ASK?
+### 5.2. Why Is ASK Needed?
 
-Redis Cluster có thể chuyển slot từ A sang B **mà không ngừng phục vụ toàn bộ slot**. Trong lúc di chuyển, một số key của slot S đã ở B, một số vẫn ở A. Có khoảng thời gian slot map chính thức vẫn chỉ A là chủ sở hữu.
+Redis Cluster can migrate a slot from A to B **without taking the whole slot offline**. Mid-transfer, some keys in slot S already live on B while others remain on A. For a period, the official slot map still lists A as owner.
 
-Nếu client cập nhật `S→B` vĩnh viễn ngay sau một `ASK`, lệnh tiếp theo truy cập key chưa được chuyển có thể được gửi sai B. Vì vậy `ASK` là **redirect tạm thời cho một command**, không là lệnh thay slot owner trong cache.
+If the client permanently updated `S→B` immediately upon seeing `ASK`, the next command accessing an unmoved key would go to B by mistake. Therefore `ASK` is a **temporary per-command redirect**, not an instruction to alter cached slot ownership.
 
-### 5.3. Quy trình ASKING bắt buộc
+### 5.3. Mandatory ASKING Sequence
 
-Khi nhận `ASK S B`, client Cluster phải thực hiện:
+Upon receiving `ASK S B`, a Cluster client must:
 
-1. Mở hoặc dùng connection tới node đích B.
-2. Trên **chính connection đó**, gửi `ASKING`.
-3. Gửi **command ban đầu** ngay sau `ASKING` trên connection này.
-4. Nhận kết quả command.
-5. Giữ slot map `S→A` (chưa tự thay thành B chỉ từ ASK).
+1. Open or reuse a connection to target node B.
+2. On **that exact connection**, send `ASKING`.
+3. Immediately send the **original command** after `ASKING` on that connection.
+4. Receive the command result.
+5. Keep slot map `S→A` (do not switch to B solely from ASK).
 
 ~~~text
 Client                     Source A                   Target B
@@ -285,36 +285,36 @@ Client                     Source A                   Target B
   |             value / response                            |
   |<--------------------------------------------------------|
   |
-  | Future commands: vẫn route theo slot map hiện hành A
-  | (cho đến khi có MOVED hoặc topology refresh)
+  | Future commands: still route via current slot map A
+  | (until MOVED or topology refresh occurs)
 ~~~
 
-**ASKING không phải authentication**, không phải một lần đăng ký vĩnh viễn và không chuyển node B thành primary sở hữu slot S.
+**ASKING is not authentication**, not a permanent registration, and does not make node B the slot's owning primary.
 
-### 5.4. Vì sao phải cùng connection?
+### 5.4. Why Must It Share the Same Connection?
 
-Redis xử lý `ASKING` như một **cờ tạm thời của client connection** để cho phép command tiếp theo ở một node đang IMPORTING xử lý slot chưa thuộc quyền sở hữu chính thức của node đó.
+Redis treats `ASKING` as a **one-shot connection flag** allowing the next command on an IMPORTING node to operate on a slot it does not officially own yet.
 
-Sai:
+Wrong:
 
 ~~~text
 Connection 1 → B: ASKING
 Connection 2 → B: GET keyS
 ~~~
 
-Connection 2 không thừa hưởng cờ ASKING. Với connection pool, phải bảo đảm `ASKING` và command mục tiêu được gửi **trên cùng connection, đúng thứ tự và không bị chen bởi command từ thread khác**.
+Connection 2 does not inherit the ASKING flag. With connection pools, ensure `ASKING` and the target command execute **on the same connection, in exact order, without interleaving commands from other threads**.
 
-Đặc biệt, một client tự viết theo cách gọi `ASKING` qua connection manager rồi gọi `GET` qua pool chung có thể gặp vòng `MOVED` hoặc đọc sai node.
+Specifically, a hand-rolled client calling `ASKING` through a connection manager and then `GET` via a shared pool can hit `MOVED` loops or read the wrong node.
 
-### 5.5. ASKING chỉ áp dụng cho command tiếp theo
+### 5.5. ASKING Applies Only to the Very Next Command
 
-`ASKING` được thiết kế để cho phép thao tác tiếp theo trên importing node, không cấp quyền vô hạn cho mọi lệnh về sau. Không “bật ASKING” lúc bootstrap rồi dùng node B như primary của slot suốt phiên.
+`ASKING` is designed to permit the immediately following operation on an importing node, not grant blanket access for all future commands. Never "enable ASKING" at bootstrap and treat node B as the slot's primary for the whole session.
 
-Một Cluster-aware client thường tự gửi `ASKING` khi xử lý ASK. Nếu thư viện Java đã làm đúng, code ứng dụng **không nên tự thêm một lệnh ASKING** cho mọi command.
+Cluster-aware clients typically send `ASKING` automatically when handling ASK. When the Java library already handles it properly, application code **should not manually prepend ASKING** to commands.
 
-### 5.6. ASK không nên cập nhật slot map lâu dài
+### 5.6. ASK Must Not Permanently Update the Slot Map
 
-Một thuật toán sai:
+A flawed algorithm:
 
 ~~~text
 if error == MOVED or error == ASK:
@@ -322,13 +322,13 @@ if error == MOVED or error == ASK:
     retry(command, target)
 ~~~
 
-Đoạn này **thiếu `ASKING`** và **cập nhật slot map sai** khi error là ASK.
+This snippet **omits `ASKING`** and **corrupts the slot map** on ASK.
 
-Dạng đúng:
+Correct form:
 
 ~~~text
 if error == MOVED:
-    slotMap[slot] = target   // hoặc refresh toàn topology
+    slotMap[slot] = target   // or refresh full topology
     retry command at target
 
 if error == ASK:
@@ -337,121 +337,121 @@ if error == ASK:
     then retry the same command immediately on that connection
 ~~~
 
-Tình trạng slot có thể tiến triển nhanh, nên mọi retry vẫn cần giới hạn và phân loại lỗi mới phát sinh.
+Slot states can evolve rapidly, so all retries must still be bounded and classify newly arising errors.
 
-## 6. MIGRATING và IMPORTING: cơ chế tạo ra ASK
+## 6. MIGRATING and IMPORTING: The Mechanism Behind ASK
 
-### 6.1. Hai trạng thái ở hai node
+### 6.1. Two States Across Two Nodes
 
-Khi slot S đang được chuyển từ A sang B, quy trình quản trị Cluster có thể đưa:
+While slot S moves from A to B, Cluster administration sets:
 
-- A (nguồn) vào trạng thái **`MIGRATING`** slot S tới B.
-- B (đích) vào trạng thái **`IMPORTING`** slot S từ A.
+- A (source) into **`MIGRATING`** state for slot S toward B.
+- B (destination) into **`IMPORTING`** state for slot S from A.
 
-Ở giai đoạn này, **quyền sở hữu slot chính thức vẫn có thể thuộc A**, nhưng dữ liệu của từng key được chuyển dần sang B.
+During this phase, **official slot ownership may still stay with A**, while individual keys move gradually to B.
 
 ~~~text
-Trước migration:
+Before migration:
   A owns slot S: key1, key2, key3
-  B: không sở hữu slot S
+  B: does not own slot S
 
-Trong migration:
+During migration:
   A owns slot S, state MIGRATING to B:
-    key2, key3 còn ở A
+    key2, key3 remain on A
   B state IMPORTING from A:
-    key1 đã chuyển sang B
+    key1 has moved to B
 
-Sau finalization:
+After finalization:
   B owns slot S: key1, key2, key3
-  A không sở hữu slot S
+  A no longer owns slot S
 ~~~
 
-Đây là mô hình khái niệm, không phải cam kết thời điểm/chuyển giao mọi key trong mọi phiên bản.
+This is a conceptual model, not a timing or per-key transfer guarantee across all versions.
 
-### 6.2. Node nguồn trả gì trong lúc MIGRATING?
+### 6.2. What Does the Source Node Return While MIGRATING?
 
-Nếu client gửi lệnh một key của slot S tới A:
+If a client sends a single-key command for slot S to A:
 
-- **Key còn ở A:** A có thể xử lý lệnh tại chỗ.
-- **Key đã di chuyển, không còn ở A:** A trả **`ASK S B`** để client thử trên B.
-- **Slot đã chuyển xong quyền sở hữu sang B:** A trả **`MOVED S B`** như chuyển chủ sở hữu bình thường.
+- **Key still on A:** A processes the command locally.
+- **Key moved, no longer on A:** A returns **`ASK S B`** so the client tries B.
+- **Slot ownership already finalized to B:** A returns **`MOVED S B`** as a normal owner change.
 
-Vì vậy cùng slot S, hai key có thể trải qua hành vi khác nhau trong một khoảng migration.
+Thus within the same slot S, two keys can experience different behavior during migration.
 
-### 6.3. Node đích IMPORTING xử lý thế nào?
+### 6.3. How Does the IMPORTING Destination Node Respond?
 
-B chưa phải owner chính thức của slot S theo bảng Cluster. Nếu client tự gửi `GET keyS` tới B **không có ASKING**, B có thể trả `MOVED` về node hiện đang giữ slot theo topology (A), ngay cả khi key đã ở B.
+B is not yet the official owner of slot S in the Cluster table. If a client sends `GET keyS` directly to B **without ASKING**, B may return `MOVED` pointing back to the topology owner (A), even if the key already resides on B.
 
-Khi B nhận `ASKING` trên connection rồi command tiếp theo, nó có thể cho phép lệnh thuộc slot đang nhập được xử lý tại B trong giai đoạn migration.
+When B receives `ASKING` on a connection followed by the command, it allows operations on the importing slot to be processed on B during migration.
 
-Điều này ngăn client bình thường nhầm B thành owner slot trước khi chuyển slot chính thức hoàn thành.
+This prevents ordinary clients from prematurely treating B as slot owner before migration officially finishes.
 
-### 6.4. Vì sao key phải được di chuyển nguyên trạng?
+### 6.4. Why Must Keys Move Intact?
 
-Cluster resharding thường chuyển dữ liệu theo từng key bằng cơ chế được hỗ trợ, bao gồm việc chuyển payload và TTL tương ứng. Trong thời gian chuyển, ứng dụng phải chấp nhận redirect tạm thời và tránh hardcode giả định “toàn bộ slot đã sang B”.
+Cluster resharding typically transfers data key-by-key via supported mechanisms, moving payloads and corresponding TTLs. During transfer, applications must tolerate temporary redirects and avoid hardcoding assumptions that "the whole slot is already on B."
 
-Tuy nhiên, Redis Cluster **không biến mọi thao tác multi-key** thành transaction phân tán giữa A và B. Những thao tác yêu cầu nhiều key cùng slot vẫn có thể gặp lỗi tạm thời nếu các key đang ở **hai node khác nhau** trong quá trình migration.
+However, Redis Cluster **does not turn multi-key operations** into distributed transactions across A and B. Operations requiring multiple same-slot keys may still receive transient errors when those keys sit on **two different nodes** mid-migration.
 
-### 6.5. Hoàn tất migration
+### 6.5. Finalizing Migration
 
-Sau khi các key đã được chuyển theo cơ chế resharding và quyền sở hữu slot được cập nhật, các node sẽ công bố slot owner mới. Lúc đó những client còn bảng slot cũ có thể gặp `MOVED` để điều chỉnh lâu dài.
+Once keys are moved via the resharding mechanism and slot ownership is updated, nodes broadcast the new slot owner. Clients still holding stale slot tables then encounter `MOVED` to update long-term routing.
 
-**ASK là cầu nối trong giai đoạn chuyển dữ liệu, MOVED là tín hiệu đổi vị trí xử lý theo topology.**
+**ASK is the bridge during key transfer; MOVED is the topology ownership change signal.**
 
-## 7. Bảng so sánh MOVED và ASK
+## 7. Comparison Table: MOVED vs. ASK
 
-| Tiêu chí | MOVED | ASK |
+| Criterion | MOVED | ASK |
 |---|---|---|
-| Ý nghĩa | Slot thuộc node khác theo góc nhìn node trả lời | Lệnh này nên tạm chuyển tới importing node |
-| Thường gặp | Slot map cũ, ownership đổi, failover | Key đang chuyển trong resharding |
-| Node target | Node được coi là owner mới | Node đang nhập key/slot |
-| Có gửi `ASKING`? | **Không** chỉ vì MOVED | **Có**, ngay trước command trên cùng connection |
-| Cập nhật cache owner slot? | **Có** hoặc refresh topology | **Không** chỉ dựa vào ASK |
-| Phạm vi | Hướng dẫn định tuyến slot về sau | Redirect command hiện tại |
-| Sau khi retry | Các command sau dùng slot map mới | Các command sau vẫn theo owner cũ nếu chưa có MOVED |
-| Có phải bằng chứng dữ liệu đã mất? | Không | Không |
-| Có phải xác nhận lệnh đã ghi? | Không | Không |
-| Có thể lặp lại nhiều lần? | Có, nếu topology chưa hội tụ/map cũ | Có, khi key migration vẫn diễn ra |
+| Meaning | Slot belongs to another node from responder's view | This command should temporarily go to the importing node |
+| Common cause | Stale slot map, ownership change, failover | Key moved during active resharding |
+| Target node | Node considered the new owner | Node currently importing the key/slot |
+| Send `ASKING`? | **No**, not just for MOVED | **Yes**, immediately before the command on the same connection |
+| Update cached slot owner? | **Yes**, or refresh topology | **No**, not solely from ASK |
+| Scope | Future slot routing guidance | Current command redirect |
+| After retry | Subsequent commands use updated slot map | Subsequent commands keep using old owner until MOVED |
+| Proof of lost data? | No | No |
+| Confirmation write succeeded? | No | No |
+| Can repeat multiple times? | Yes, if topology hasn't converged / stale map | Yes, while key migration continues |
 
-Cả hai đều là **lỗi redirect cấp protocol**, không tự phải là lỗi nghiệp vụ mà người dùng cuối cần nhìn thấy. Một client Cluster đủ khả năng thường xử lý chúng ở tầng driver.
+Both are **protocol-level redirect errors**, not business errors that end users should ever see. A capable Cluster client handles them at the driver layer.
 
 
-## 8. Máy khách xử lý redirect như thế nào?
+## 8. How Clients Handle Redirects
 
-### 8.1. Đường đi tiêu chuẩn của một lệnh một key
+### 8.1. Standard Path of a Single-Key Command
 
-Một mô hình tổng quát:
+General flow:
 
 ~~~mermaid
 flowchart TD
-    A["Application gọi GET key"] --> B["Client tính CRC16 và slot"]
-    B --> C["Tra slot cache, chọn connection/node"]
-    C --> D["Gửi command"]
+    A["Application calls GET key"] --> B["Client computes CRC16 and slot"]
+    B --> C["Lookup slot cache, pick connection/node"]
+    C --> D["Send command"]
     D --> E{"Response?"}
-    E -- "Success" --> F["Trả dữ liệu tới application"]
-    E -- "MOVED slot target" --> G["Cập nhật hoặc refresh slot mapping"]
-    G --> H["Retry tại target theo redirect budget"]
+    E -- "Success" --> F["Return data to application"]
+    E -- "MOVED slot target" --> G["Update or refresh slot mapping"]
+    G --> H["Retry at target within redirect budget"]
     H --> D
-    E -- "ASK slot target" --> I["Kết nối target, gửi ASKING"]
-    I --> J["Trên cùng connection gửi lại command"]
-    J --> K{"Response target"}
+    E -- "ASK slot target" --> I["Connect to target, send ASKING"]
+    I --> J["Resend command on same connection"]
+    J --> K{"Target response"}
     K -- "Success" --> F
-    K -- "Redirect/temporary error" --> L["Phân loại và retry có giới hạn"]
+    K -- "Redirect/temporary error" --> L["Classify and retry within limits"]
     L --> D
-    E -- "TRYAGAIN" --> M["Chờ ngắn, kiểm tra retry budget"]
+    E -- "TRYAGAIN" --> M["Brief wait, check retry budget"]
     M --> D
-    E -- "CROSSSLOT / permission / type error" --> N["Trả lỗi phù hợp, sửa thiết kế hoặc cấu hình"]
-    E -- "Transport timeout" --> O["Kết quả thực thi có thể không rõ"]
+    E -- "CROSSSLOT / permission / type error" --> N["Return proper error, fix design or config"]
+    E -- "Transport timeout" --> O["Execution outcome may be unknown"]
 ~~~
 
-Sơ đồ minh họa **logic tầng client**. Trong thực tế, client có thể giữ connection pool theo node, refresh topology bất đồng bộ và thực hiện retries theo chính sách phiên bản thư viện.
+This diagram illustrates **client-tier logic**. In practice, clients maintain per-node connection pools, refresh topology asynchronously, and execute retries according to library version policies.
 
-### 8.2. Thuật toán routing dạng pseudocode
+### 8.2. Pseudocode Routing Algorithm
 
 ~~~text
 function executeClusterCommand(command, keys):
     slot = computeSlot(keys)
-    if keys thuộc nhiều slot mà command đòi cùng slot:
+    if keys span multiple slots and command requires same slot:
         fail CROSSSLOT at application/design level
 
     budget = configuredRedirectLimit
@@ -475,7 +475,7 @@ function executeClusterCommand(command, keys):
                 send ASKING
                 reply = send(command immediately after ASKING)
             return handleReplyWithBoundedRedirects(reply)
-            // KHÔNG chuyển slotCache[slot] sang target vì ASK.
+            // DO NOT switch slotCache[slot] to target due to ASK.
 
         catch TRYAGAIN:
             wait short bounded backoff
@@ -484,260 +484,260 @@ function executeClusterCommand(command, keys):
 
         catch TRANSPORT_TIMEOUT:
             return UNCERTAIN_OUTCOME
-            // Retry phải tuân thủ idempotency của nghiệp vụ.
+            // Retries must respect business idempotency.
 
     fail TOO_MANY_REDIRECTIONS
 ~~~
 
-Đây là **pseudocode**, không phải mã triển khai có thể copy nguyên vào Java. Các client production cần logic vòng lặp/exception chính xác, quản lý resource và đồng bộ giữa các thread.
+This is **pseudocode**, not copy-pasteable Java implementation code. Production clients require exact loop/exception handling, resource management, and thread synchronization.
 
-### 8.3. Những chi tiết dễ sai khi tự viết client
+### 8.3. Easy Mistakes When Implementing a Custom Client
 
-- Dùng `String.hashCode()` thay CRC16 của Redis Cluster.
-- Bỏ qua hash tag hợp lệ trong tên key.
-- Xem slot owner cũ như state cố định suốt đời.
-- Gộp `MOVED` và `ASK` thành cùng một nhánh cập nhật slot map.
-- Gửi `ASKING` trên connection khác với command.
-- Coi `ASKING` là cờ lâu dài cho toàn bộ session.
-- Không giới hạn số redirect và reconnect loops.
-- Retry `INCR`/`XADD` sau timeout mà không có idempotency.
-- Đọc dữ liệu replica stale như thể là primary read mới nhất.
-- Dùng một connection chung bị nhiều thread can thiệp giữa `ASKING` và command.
-- Lấy sai endpoint do NAT/container/announce configuration.
-- Không xử lý lỗi thiếu quyền ACL/TLS khi redirect sang một node mới.
+- Using `String.hashCode()` instead of Redis Cluster CRC16.
+- Ignoring valid hash tags inside key names.
+- Treating initial slot owners as immutable forever.
+- Merging `MOVED` and `ASK` into the same slot-map update branch.
+- Sending `ASKING` on a different connection than the command.
+- Treating `ASKING` as a persistent session flag.
+- Failing to bound redirect counts and reconnect loops.
+- Retrying `INCR`/`XADD` after timeouts without idempotency.
+- Reading stale replica data as if it were the latest primary read.
+- Using a shared connection where threads interleave between `ASKING` and the command.
+- Resolving unreachable endpoints due to NAT/container/announce configs.
+- Failing to handle missing ACL/TLS permissions when redirected to a new node.
 
-**Khuyến nghị:** với Java, ưu tiên Redis Cluster-aware client (ví dụ JedisCluster hoặc khả năng Cluster của Lettuce) đã xử lý protocol, slot map và redirect thay vì tự viết RESP router.
+**Recommendation:** in Java, prefer a Redis Cluster-aware client (such as JedisCluster or Lettuce's Cluster support) that already implements the protocol, slot map, and redirects rather than hand-rolling a RESP router.
 
-### 8.4. Vì sao phải giới hạn redirect và topology refresh?
+### 8.4. Why Bound Redirects and Topology Refreshes?
 
-Một mạng không ổn định hoặc quá trình resharding liên tục có thể dẫn tới chuỗi:
+An unstable network or continuous resharding can produce chains like:
 
 ~~~text
 A → MOVED B → MOVED C → MOVED B → ...
 ~~~
 
-Nếu driver không có giới hạn, request có thể treo rất lâu, tạo retry storm, tăng load lên cluster. Cần:
+Without driver limits, requests can hang indefinitely, causing retry storms and hammering the cluster. You must:
 
-1. Giới hạn số redirect mỗi lệnh.
-2. Giới hạn thời gian tổng cho một request.
-3. Refresh topology hợp lý, không gọi `CLUSTER SLOTS` với mỗi lỗi của từng thread.
-4. Backoff/jitter khi lỗi kết nối/temporary error.
-5. Ghi metric và sample logs phục vụ điều tra.
-6. Trả lỗi rõ về ứng dụng khi vượt ngưỡng, không retry mãi.
+1. Cap redirects per command.
+2. Cap total request deadline.
+3. Refresh topology sensibly—never call `CLUSTER SLOTS` on every error from every thread.
+4. Apply backoff/jitter on connection/temporary errors.
+5. Emit metrics and sampled logs for diagnostics.
+6. Return clear errors to the application once limits are exceeded instead of retrying forever.
 
-Một lần `MOVED` có thể xử lý ngay và thành công; **không nên luôn sleep dài** trước khi thực hiện redirect bình thường. Backoff có ý nghĩa hơn ở vòng lỗi tạm thời/lặp lại, tùy policy.
+A single `MOVED` can be followed immediately and succeed; **do not always sleep long** before normal redirects. Backoff makes more sense for repeated/transient failure loops, per policy.
 
-## 9. redis-cli: tự động chuyển hướng so với thao tác thủ công
+## 9. redis-cli: Automatic Redirection vs. Manual Operation
 
-### 9.1. redis-cli thường và cluster-aware mode
+### 9.1. Plain redis-cli vs. Cluster-Aware Mode
 
-Trong một Redis Cluster lab có primary ở các port `7000`, `7001`, `7002`:
+In a lab Redis Cluster with primaries on ports `7000`, `7001`, `7002`:
 
 ~~~bash
 redis-cli -h 127.0.0.1 -p 7000
 ~~~
 
-Chế độ này cho phép gửi lệnh đến đúng node đang kết nối. Nếu key không thuộc node đó, người dùng có thể thấy phản hồi `MOVED`.
+This mode sends commands strictly to the connected node. If the key does not belong to that node, you see `MOVED`.
 
-Với cờ cluster redirect:
+With the cluster redirect flag:
 
 ~~~bash
 redis-cli -c -h 127.0.0.1 -p 7000
 ~~~
 
-`redis-cli -c` tự xử lý các phản hồi chuyển hướng Cluster phổ biến theo cơ chế CLI, nên có thể chuyển sang node được chỉ định. Nó là công cụ học và debug hữu ích, **không phải một lý do để ứng dụng Java dùng client standalone rồi tự đổi connection tùy tiện**.
+`redis-cli -c` automatically handles common Cluster redirection responses at the CLI level, hopping to the designated node. It is a great learning and debugging tool, **not a reason for Java apps to use standalone clients and manually jump connections arbitrarily**.
 
-**Lưu ý:** các endpoint/port trên chỉ là ví dụ lab. Nếu cluster chạy trên Docker hoặc Kubernetes, địa chỉ được Redis công bố trong `MOVED`/`ASK` phải thực sự truy cập được từ nơi chạy cli.
+**Note:** endpoints/ports above are lab examples. If the cluster runs in Docker or Kubernetes, the addresses advertised in `MOVED`/`ASK` must actually be reachable from where the CLI runs.
 
-### 9.2. Thí nghiệm quan sát MOVED
+### 9.2. Experiment: Observing MOVED
 
-Trên cluster lab:
+On the lab cluster:
 
 ~~~redis
 CLUSTER KEYSLOT app:{course42}:lesson:101
 CLUSTER SLOTS
 ~~~
 
-Từ kết quả, xác định primary đang sở hữu slot của key. Sau đó, trong `redis-cli` **không bật `-c`**, kết nối một primary **không sở hữu slot** rồi gửi:
+From the output, identify the primary owning the key's slot. Then, in `redis-cli` **without `-c`**, connect to a primary **not owning the slot** and run:
 
 ~~~redis
 GET app:{course42}:lesson:101
 ~~~
 
-Có thể nhận phản hồi kiểu:
+You will see a response like:
 
 ~~~text
-(error) MOVED <slot-thực> <ip-primary-đúng>:<port>
+(error) MOVED <actual-slot> <right-primary-ip>:<port>
 ~~~
 
-Dòng phản hồi trên là **mẫu**; `<slot-thực>` là placeholder, không phải output có thể đoán trước. Khi kết nối đến owner thực và chạy `GET`, kết quả là value hiện có hoặc nil nếu key chưa có.
+The line above is a **template**; `<actual-slot>` is a placeholder, not a guessable constant. Connecting to the true owner and running `GET` returns the existing value or nil if absent.
 
-Lặp lại với `redis-cli -c` để quan sát công cụ tự theo redirect. Trong một số phiên bản, CLI in ra chú thích rằng nó đã redirect sang slot/node khác.
+Repeat with `redis-cli -c` to watch the CLI follow the redirect. On some versions, the CLI prints a notice showing the slot/node it redirected to.
 
-### 9.3. Thí nghiệm mô phỏng ASK
+### 9.3. Experiment: Simulating ASK
 
-`ASK` xuất hiện khi một slot đang được migration và source đã cần chuyển một command tới importing node. Không phải cứ chạy `GET` ở wrong node là thấy ASK; bình thường wrong owner trả MOVED.
+`ASK` appears when a slot is mid-migration and the source needs to forward a command to the importing node. Simply running `GET` on the wrong node does not produce ASK; a non-owner normally returns MOVED.
 
-Nếu lab đã được quản trị để bắt đầu resharding slot S từ A sang B:
+If a lab has been set up to start resharding slot S from A to B:
 
 ~~~text
-A: slot S ở trạng thái MIGRATING tới B
-B: slot S ở trạng thái IMPORTING từ A
-Một số key S đã ở B, một số chưa chuyển
+A: slot S in MIGRATING state to B
+B: slot S in IMPORTING state from A
+Some keys of S are on B, some have not moved yet
 ~~~
 
-Từ client standalone kết nối A, truy cập **key đã ở B** có thể nhận:
+From a standalone client connected to A, accessing a **key already on B** returns:
 
 ~~~text
 (error) ASK <S> <endpoint-B>
 ~~~
 
-Trong client thủ công, kết nối **B** và chạy tuần tự trên cùng connection:
+In a manual client, connect to **B** and run sequentially on the same connection:
 
 ~~~redis
 ASKING
 GET app:{course42}:lesson:101
 ~~~
 
-Đây là cách kiểm tra cơ chế `ASKING`, nhưng phải chọn **đúng key/slot đang migration**, không lấy slot/key minh họa rồi đòi có ASK. Nếu đã hoàn tất resharding, A có thể trả MOVED thay vì ASK.
+This tests the `ASKING` mechanism, provided you pick an **actual migrating key/slot**—do not pick an illustrative key/slot and expect ASK. Once resharding finishes, A returns MOVED instead of ASK.
 
-**Không tự tạo migration state trên production** chỉ để quan sát ASK. Các lệnh `CLUSTER SETSLOT` và công cụ resharding là thao tác quản trị thay đổi topology; cần lab, backup và runbook riêng.
+**Never induce migration state in production** just to observe ASK. `CLUSTER SETSLOT` and resharding tools are topology-mutating admin commands requiring a lab, backups, and dedicated runbooks.
 
-### 9.4. Quan sát MIGRATING/IMPORTING từ CLUSTER NODES
+### 9.4. Observing MIGRATING/IMPORTING in CLUSTER NODES
 
-Trên lab, `CLUSTER NODES` có thể hiển thị slot state ở các node với ký hiệu dạng:
+In a lab, `CLUSTER NODES` can show slot states on nodes using notation like:
 
 ~~~text
-[12830->-targetNodeId]   # trên nguồn: MIGRATING tới target
-[12830-<-sourceNodeId]   # trên đích: IMPORTING từ source
+[12830->-targetNodeId]   # on source: MIGRATING to target
+[12830-<-sourceNodeId]   # on target: IMPORTING from source
 ~~~
 
-Slot và Node ID trong ví dụ là minh họa. Dạng chính xác phụ thuộc nội dung output và phiên bản. Ký hiệu này giúp phân biệt quá trình di chuyển key với bảng owner slot đã chuyển hoàn tất.
+Slot and Node ID above are illustrative. Exact formatting depends on output and version. This notation distinguishes an ongoing key migration from a completed slot owner switch.
 
-Không dùng `CLUSTER NODES` của **một node duy nhất** làm chứng cứ tất cả cluster đã hội tụ khi topology đang thay đổi; nên đối chiếu thêm các node liên quan.
+Never rely on `CLUSTER NODES` from **a single node** as proof the whole cluster has converged mid-change; cross-check relevant peers.
 
-### 9.5. Lệnh CLUSTER GETKEYSINSLOT trong lab
+### 9.5. CLUSTER GETKEYSINSLOT in the Lab
 
-Một công cụ quản trị có thể dùng:
+An administrative tool can run:
 
 ~~~text
 CLUSTER GETKEYSINSLOT <slot> <count>
 ~~~
 
-Để xem một số key thuộc slot trên node được hỏi trong quá trình resharding. Dòng trên là mẫu cú pháp, không thể chạy với placeholder nguyên văn.
+to inspect sample keys in a slot on the queried node during resharding. The line above is a syntax template—do not execute placeholders literally.
 
-Đây không phải lời khuyên quét mọi key của production; nhiều key/hot slot có thể tạo load đáng kể. Chỉ dùng khi có quyền phù hợp và khi thực sự cần chẩn đoán migration.
+This is not advice to scan all production keys; huge key sets/hot slots can create significant load. Use only with proper authorization when migration diagnostics genuinely require it.
 
-### 9.6. Không nhầm lệnh quản trị với lệnh chỉ đọc
+### 9.6. Do Not Confuse Admin Commands with Read-Only Commands
 
-| Lệnh | Vai trò | Phạm vi an toàn |
+| Command | Role | Safety scope |
 |---|---|---|
-| `CLUSTER KEYSLOT key` | Tính slot của key | Thường phục vụ đọc/diagnostics |
-| `CLUSTER SLOTS` / `SHARDS` | Xem topology | Đọc metadata |
-| `CLUSTER NODES` | Xem node/slot trạng thái | Đọc metadata |
-| `CLUSTER INFO` | Xem trạng thái tổng | Đọc metadata |
-| `CLUSTER GETKEYSINSLOT` | Liệt kê key theo slot ở node | Đọc nhưng cân nhắc chi phí |
-| `CLUSTER SETSLOT` | Đổi trạng thái hoặc owner slot | **Thay đổi topology, chỉ theo runbook** |
-| `CLUSTER ADDSLOTS` / `DELSLOTS` | Gán hoặc bỏ gán slot | **Thay đổi topology** |
-| `redis-cli --cluster reshard` | Quy trình di chuyển slot/key | **Thao tác quản trị**, không chạy tùy tiện |
+| `CLUSTER KEYSLOT key` | Compute key's slot | Normally read-only/diagnostics |
+| `CLUSTER SLOTS` / `SHARDS` | View topology | Read metadata |
+| `CLUSTER NODES` | View node/slot state | Read metadata |
+| `CLUSTER INFO` | View summary status | Read metadata |
+| `CLUSTER GETKEYSINSLOT` | List keys in slot on node | Read-only, mind resource cost |
+| `CLUSTER SETSLOT` | Change slot state or owner | **Mutates topology, runbook only** |
+| `CLUSTER ADDSLOTS` / `DELSLOTS` | Assign or unassign slots | **Mutates topology** |
+| `redis-cli --cluster reshard` | Slot/key migration workflow | **Admin operation**, never run casually |
 
-## 10. Các lỗi liên quan nhưng không phải MOVED/ASK
+## 10. Related Errors That Are Not MOVED/ASK
 
-### 10.1. CROSSSLOT — lệnh nhiều key không cùng slot
+### 10.1. CROSSSLOT — Multi-Key Command Not Sharing a Slot
 
-Ví dụ:
+Example:
 
 ~~~redis
 MGET app:{course42}:views app:{course77}:views
 ~~~
 
-Nếu hai key thuộc hai slot khác nhau, Redis Cluster thường trả:
+If both keys belong to different slots, Redis Cluster typically replies:
 
 ~~~text
 -CROSSSLOT Keys in request don't hash to the same slot
 ~~~
 
-Không có endpoint target để redirect mọi key về cùng một node. **Đổi connection không làm hai hash slot nhập thành một.**
+There is no single target endpoint to redirect all keys to. **Switching connections will not merge two hash slots into one.**
 
-Hướng xử lý:
+Remediation:
 
-- Thiết kế các key thật sự cần thao tác multi-key trong cùng hash tag.
-- Với các key độc lập, chia thành lệnh một key rồi gom kết quả tại application (cân nhắc consistency).
-- Không cố dùng `MULTI/EXEC`, Lua hay `ASKING` để tạo transaction xuyên slot.
-- Tránh dùng một tag toàn cục cho mọi dữ liệu chỉ vì cần `MGET` đôi lúc.
+- Design keys needing multi-key operations with the same hash tag.
+- For independent keys, split into single-key commands and assemble results in the app (mind consistency).
+- Never try using `MULTI/EXEC`, Lua, or `ASKING` to force cross-slot transactions.
+- Avoid forcing all data into one global tag just for occasional `MGET`s.
 
-### 10.2. TRYAGAIN — trạng thái tạm thời trong chuyển slot
+### 10.2. TRYAGAIN — Transient State During Slot Transfer
 
-Trong một số tình huống đang resharding, một lệnh multi-key yêu cầu cùng slot nhưng các key của slot ấy đã **nằm rải trên nguồn và đích**, Redis có thể báo:
+In certain resharding states, a multi-key command requires the same slot, yet keys of that slot are **split across source and destination**; Redis may report:
 
 ~~~text
 -TRYAGAIN Multiple keys request during rehashing of slot
 ~~~
 
-Thông điệp cụ thể tùy tình huống/version.
+Exact wording depends on scenario/version.
 
-Cách xử lý:
+How to handle:
 
-1. Xác minh các key **cùng slot** thật (không phải CROSSSLOT).
-2. Nhận diện cluster đang chuyển slot, xem log/slot state nếu được phép.
-3. Retry có giới hạn với delay ngắn và jitter; không lặp vô hạn.
-4. Nếu retry vẫn thất bại, trả lỗi tạm thời phù hợp, ghi metric và escalation.
-5. Nếu ứng dụng cần transaction mạnh trên nhiều key trong một thời điểm migration, xem xét sắp xếp lại thao tác/reshard window.
+1. Verify keys actually share the **same slot** (not CROSSSLOT).
+2. Recognize the cluster is transferring slots; check logs/slot state if permitted.
+3. Bounded retry with short delay and jitter; never loop infinitely.
+4. If retries still fail, return an appropriate transient error, emit metrics, and escalate.
+5. If the app needs strong multi-key transactions during migration windows, consider rescheduling operations or reshard windows.
 
-`TRYAGAIN` không được coi là tín hiệu cập nhật slot map lâu dài. Nó cũng không giải thích mọi `TRYAGAIN` đều chắc chắn từ resharding; cần ngữ cảnh.
+`TRYAGAIN` must not be treated as a signal to permanently update the slot map. Nor should every `TRYAGAIN` be assumed to stem from resharding without context.
 
-### 10.3. CLUSTERDOWN — cluster chưa thể phục vụ
+### 10.3. CLUSTERDOWN — Cluster Cannot Serve Requests
 
-Có thể gặp phản hồi dạng:
+You may see responses like:
 
 ~~~text
 -CLUSTERDOWN The cluster is down
 ~~~
 
-Tình trạng này liên quan trạng thái cluster không thể phục vụ request theo cấu hình (ví dụ slot assignment/majority hoặc trạng thái failover), **không đơn giản là một slot đang ở node B**. Phải quan sát `CLUSTER INFO`, primary/replica và lỗi mạng; retry/chuyển node mù không khắc phục được root cause.
+This condition means the cluster cannot serve requests per configuration (e.g., slot assignment/majority or failover state), **not merely that a slot moved to node B**. Check `CLUSTER INFO`, primaries/replicas, and network errors; blind retries or node hopping will not fix the root cause.
 
-`cluster-require-full-coverage` là một cấu hình ảnh hưởng việc cluster phục vụ khi thiếu slot; hành vi thực tế còn tùy version/config và mạng, không tự sửa bằng cách hardcode một node.
+`cluster-require-full-coverage` affects whether the cluster serves when slots are missing; actual behavior depends on version/config and network—never fix it by hardcoding one node.
 
-### 10.4. READONLY — client gửi write tới replica
+### 10.4. READONLY — Client Sent a Write to a Replica
 
-Nếu ứng dụng gửi write tới replica, nó có thể gặp:
+If an app sends a write to a replica, it may receive:
 
 ~~~text
 -READONLY You can't write against a read only replica.
 ~~~
 
-Đây không giống `MOVED`. Phải kiểm tra route tới primary theo topology và state sau failover. Không biến mọi lỗi `READONLY` thành lệnh gọi `READWRITE` để ép replica nhận write: replica phải tiếp tục tuân theo mô hình replication/role.
+This is unlike `MOVED`. Check routing to the primary per topology and post-failover state. Never turn `READONLY` errors into `READWRITE` calls to force replicas to accept writes: replicas must respect replication/role semantics.
 
-### 10.5. WRONGTYPE, NOSCRIPT, NOPERM và lỗi mạng
+### 10.5. WRONGTYPE, NOSCRIPT, NOPERM, and Network Errors
 
-| Lỗi | Giải thích | Nên làm |
+| Error | Explanation | Action |
 |---|---|---|
-| `WRONGTYPE` | Key có kiểu dữ liệu không phù hợp lệnh | Sửa schema/key, không auto-redirect |
-| `NOSCRIPT` | Node không có script source theo SHA | Nạp source lại theo phiên bản client/script |
-| `NOPERM` | Thiếu quyền ACL cho lệnh/key | Sửa policy qua quy trình; không retry storm |
-| `NOAUTH` | Chưa authentication | Kiểm tra credential/connection |
-| TLS failure | Kết nối/certificate/hostname lỗi | Xác minh TLS, không tắt validation |
-| Network timeout | Command có thể đã hoặc chưa chạy | Phân biệt kết quả không rõ, idempotency |
-| Connection reset | Node/failover/network bị ngắt | Discover lại, reconnect có giới hạn |
-| `MOVED` | Slot owner khác | Route/update slot map |
-| `ASK` | Temporary redirect | `ASKING` + command, không đổi slot map |
+| `WRONGTYPE` | Key holds wrong data type for command | Fix schema/key, do not auto-redirect |
+| `NOSCRIPT` | Node lacks script source for SHA | Reload source per client/script policy |
+| `NOPERM` | Missing ACL permissions for command/key | Fix policy properly; avoid retry storms |
+| `NOAUTH` | Unauthenticated | Verify credentials/connection |
+| TLS failure | Connection/certificate/hostname error | Fix TLS, never disable validation |
+| Network timeout | Command may or may not have run | Treat outcome as uncertain, apply idempotency |
+| Connection reset | Node/failover/network dropped | Rediscover, bounded reconnect |
+| `MOVED` | Different slot owner | Reroute/update slot map |
+| `ASK` | Temporary redirect | `ASKING` + command, keep slot map |
 
-### 10.6. Lỗi retry không có nghĩa command chưa chạy
+### 10.6. Retryable Errors Do Not Mean the Command Never Executed
 
-Cần phân loại cẩn thận:
+Classify carefully:
 
-- **MOVED/ASK trả như command error**: node trả phản hồi yêu cầu chuyển hướng, chưa hoàn tất command ở node đó.
-- **Timeout sau gửi command**: không thể biết command đã được server nhận/thực thi hay chưa.
-- **Lỗi sau khi script/transaction đã ghi một phần**: Redis không tự rollback tất cả write khi lỗi runtime.
-- **Failover**: một write đã được primary cũ xác nhận có thể chưa tới replica mới.
+- **MOVED/ASK returned as command errors:** node returned a redirect reply without completing the command on that node.
+- **Timeout after sending command:** impossible to tell whether the server received/executed the command.
+- **Error after partial writes in script/transaction:** Redis does not roll back earlier writes on runtime error.
+- **Failover:** a write ACKed by the old primary may not have reached the new replica.
 
-Đặc biệt, `INCR`, `DECR`, `LPUSH`, `XADD` và `SADD` có semantics khác nhau khi được retry. `SADD` trên cùng member thường idempotent về membership, nhưng `INCR` không idempotent. Một workflow nghiệp vụ nhiều key phải thiết kế consistency ở cấp cao hơn.
+Specifically, `INCR`, `DECR`, `LPUSH`, `XADD`, and `SADD` have different retry semantics. `SADD` on the same member is usually idempotent for membership, whereas `INCR` is not. Multi-key business workflows need higher-level consistency design.
 
-## 11. Java/JedisCluster: để driver quản lý slot map
+## 11. Java/JedisCluster: Let the Driver Manage the Slot Map
 
-### 11.1. Không dùng Jedis standalone cho Cluster mà không hiểu redirect
+### 11.1. Do Not Use Standalone Jedis for Cluster Without Understanding Redirects
 
-Mẫu code dễ lỗi:
+Error-prone code pattern:
 
 ~~~java
 import redis.clients.jedis.Jedis;
@@ -745,7 +745,7 @@ import redis.clients.jedis.Jedis;
 public final class WrongRoutingExample {
     public static void main(String[] args) {
         try (Jedis jedis = new Jedis("127.0.0.1", 7000)) {
-            // Khi key thuộc node khác, lệnh có thể nhận MOVED.
+            // When the key belongs to another node, this may receive MOVED.
             String value = jedis.get("app:{course42}:lesson:101");
             System.out.println(value);
         }
@@ -753,11 +753,11 @@ public final class WrongRoutingExample {
 }
 ~~~
 
-Ở chế độ standalone, một connection đơn lẻ không có đầy đủ trách nhiệm route theo slot Cluster. Hành vi exception cụ thể phụ thuộc Jedis version và cấu hình.
+In standalone mode, a single connection lacks full Cluster slot-routing responsibility. Exact exception behavior depends on Jedis version and config.
 
-### 11.2. Mẫu Java dùng JedisCluster
+### 11.2. Java Sample Using JedisCluster
 
-Một API quen thuộc ở nhiều phiên bản Jedis:
+A familiar API across many Jedis versions:
 
 ~~~java
 import java.util.Set;
@@ -787,24 +787,24 @@ public final class ClusterRoutingDemo {
 }
 ~~~
 
-Kết quả trên một cluster khỏe mạnh, không có writer khác:
+Output on a healthy cluster with no concurrent writers:
 
 ~~~text
 1, 2, 2
 ~~~
 
-JedisCluster sử dụng cơ chế Cluster để route command theo slot và xử lý redirect trong phạm vi API/version hỗ trợ.
+JedisCluster uses Cluster mechanisms to route commands by slot and follow redirects within API/version capabilities.
 
-**Giới hạn của ví dụ:**
+**Sample limitations:**
 
-- Cần Cluster lab đã khởi tạo và các node thật sự có thể truy cập từ Java process.
-- `HostAndPort`/`JedisCluster` constructors và option retry/pool có thể khác giữa Jedis versions; kiểm tra dependency của dự án.
-- Production cần timeout, connection pools, ACL/TLS, DNS và tài nguyên riêng.
-- Không dùng `127.0.0.1` trong container nếu Redis quảng bá IP không truy cập được.
-- Không đặt credential trong code.
-- Cluster-aware driver xử lý redirect, nhưng **không tự làm mọi business write exactly-once**.
+- Requires an initialized Cluster lab whose nodes are genuinely reachable from the Java process.
+- `HostAndPort`/`JedisCluster` constructors and retry/pool options can differ across Jedis versions; check project dependencies.
+- Production needs timeouts, connection pools, ACL/TLS, DNS, and dedicated resources.
+- Never use `127.0.0.1` in containers if Redis advertises unreachable IPs.
+- Never embed credentials in code.
+- Cluster-aware drivers handle redirects, yet **do not automatically make business writes exactly-once**.
 
-### 11.3. Key và hash tag trong Java
+### 11.3. Keys and Hash Tags in Java
 
 ~~~java
 String courseId = "course42";
@@ -813,11 +813,11 @@ String viewsKey = "app:{" + courseId + "}:views";
 String membersKey = "app:{" + courseId + "}:participants";
 ~~~
 
-Các key cùng tag sẽ vào cùng slot. Tuy nhiên, input `courseId` từ bên ngoài phải được validate để không phá cấu trúc tag (ví dụ ký tự `{` hoặc `}`) hoặc vượt namespace tenant. Với dữ liệu không tin cậy, nên dùng ID nội bộ đã chuẩn hóa, không tự ghép tên key từ chuỗi tùy ý.
+Keys sharing the tag land in the same slot. However, external `courseId` input must be validated so it cannot break tag structure (e.g., `{` or `}`) or cross tenant namespaces. For untrusted data, use normalized internal IDs rather than concatenating arbitrary user strings into key names.
 
-### 11.4. Không tự bắt redirect exception để đổi node trong controller
+### 11.4. Do Not Catch Redirect Exceptions in Controllers to Switch Nodes Manually
 
-Một Java controller có thể có logic:
+A Java controller might try logic like:
 
 ~~~text
 try:
@@ -827,44 +827,44 @@ catch MOVED:
     return get(key)
 ~~~
 
-Với JedisCluster, đó thường là **làm lại công việc của driver**, dễ mất cấu hình TLS/ACL, không dùng đúng pool và không xử lý ASK. Hãy cho driver quản lý route, đồng thời cấu hình giới hạn retry và ghi metric ở ranh giới ứng dụng.
+With JedisCluster, that **duplicates driver work**, easily drops TLS/ACL settings, bypasses pools, and misses ASK handling. Let the driver manage routing while configuring retry limits and emitting metrics at the application boundary.
 
-Khi driver liên tục báo exceeded max redirects, điều tra cluster topology, announced endpoints, resharding và connectivity; **không** chỉ tăng giới hạn vô hạn.
+When the driver repeatedly reports exceeded max redirects, investigate cluster topology, announced endpoints, resharding, and connectivity—**never** just raise the redirect limit indefinitely.
 
-### 11.5. Những ngoại lệ Java cần phân loại
+### 11.5. Java Exceptions to Classify
 
-Tùy phiên bản Jedis, lỗi có thể là dạng cluster redirection exception, connection exception hoặc lỗi protocol. Không hardcode parse chuỗi `MOVED` từ exception message như API ổn định nếu thư viện cung cấp kiểu lỗi riêng.
+Depending on Jedis version, errors may surface as cluster redirection exceptions, connection exceptions, or protocol errors. Do not hardcode string parsing on `MOVED` exception messages as a stable API if the library exposes typed exceptions.
 
-Các nhóm xử lý:
+Handling categories:
 
-1. **Redirect tự xử lý** ở driver: không phải lỗi nghiệp vụ.
-2. **Kết nối tạm thời**: retry có giới hạn, budget rõ.
-3. **Lỗi quyền/cấu hình**: alert và sửa cấu hình.
-4. **Lỗi data/schema**: sửa ứng dụng hoặc dữ liệu, không retry.
-5. **Kết quả write không chắc chắn**: idempotency và reconciliation.
+1. **Driver-handled redirects:** not business errors.
+2. **Transient connection issues:** bounded retry with explicit budget.
+3. **Auth/config errors:** alert and fix configuration.
+4. **Data/schema errors:** fix application or data, do not retry.
+5. **Uncertain write outcomes:** idempotency and reconciliation.
 
-### 11.6. Một client khác: Lettuce Cluster
+### 11.6. Another Client: Lettuce Cluster
 
-Lettuce trong hệ sinh thái Java cũng có chế độ Redis Cluster và cơ chế topology refresh. Có thể dùng nó với các thư viện Spring Data Redis tùy stack.
+Lettuce in the Java ecosystem also provides Redis Cluster mode and topology refresh mechanisms. It can be used with Spring Data Redis depending on your stack.
 
-Nguyên tắc tương tự:
+Similar principles apply:
 
-- Dùng Cluster-aware connection/API.
-- Khởi tạo từ nhiều seed endpoint.
-- Cấu hình topology refresh và adaptive refresh phù hợp theo version.
-- Không trộn connection thuộc một client standalone với giả định route toàn cluster.
-- Chú ý thread-safety, connection pool, pipelining và timeout semantics.
-- Test MOVED/ASK/failover trên lab trước khi đưa vào production.
+- Use Cluster-aware connections/APIs.
+- Bootstrap from multiple seed endpoints.
+- Configure topology refresh and adaptive refresh appropriate for your version.
+- Never mix a standalone client connection assuming cluster-wide routing.
+- Mind thread safety, connection pooling, pipelining, and timeout semantics.
+- Test MOVED/ASK/failover in a lab before production rollout.
 
-Không sao chép tên option/hàm từ một phiên bản client sang phiên bản khác mà chưa kiểm tra API của dependency thực tế.
+Never copy option/method names from one client version to another without checking your actual dependency API.
 
-## 12. Pipeline, batch và command đa khóa trong Cluster
+## 12. Pipelining, Batching, and Multi-Key Commands in Cluster
 
-### 12.1. Pipeline theo node và thứ tự kết quả
+### 12.1. Per-Node Pipelining and Result Ordering
 
-Pipeline giúp gửi nhiều command trên một connection mà không chờ từng reply, nhưng trong Cluster các key có thể thuộc **nhiều primary**.
+Pipelining sends multiple commands on one connection without waiting for each reply, yet in Cluster keys may belong to **multiple primaries**.
 
-Ví dụ:
+Example:
 
 ~~~text
 GET app:{course42}:views   -> slot X -> primary A
@@ -872,52 +872,52 @@ GET app:{course77}:views   -> slot Y -> primary B
 INCR app:{course99}:views  -> slot Z -> primary C
 ~~~
 
-Một Cluster-aware client có thể gom/batch theo node hoặc mở nhiều connection, quản lý responses và thứ tự mapping về request gốc.
+A Cluster-aware client can group/batch by node or open multiple connections, tracking responses and mapping order back to original requests.
 
-Không mặc định `Pipeline` của một Jedis standalone connection có thể tự route toàn bộ keys qua Cluster. Tùy thư viện, API pipelining cho Cluster có hỗ trợ/giới hạn khác nhau.
+Do not assume `Pipeline` on a standalone Jedis connection routes keys across Cluster automatically. Depending on the library, Cluster pipelining support and limits vary.
 
-### 12.2. Redirect phát sinh giữa batch
+### 12.2. Redirects Occurring Mid-Batch
 
-Nếu slot đổi trong khi một batch đã được gửi tới A, một số command có thể:
+If a slot moves while a batch was sent to A, individual commands may:
 
-- Chạy thành công ở A trước khi chuyển.
-- Trả MOVED hoặc ASK.
-- Gặp TRYAGAIN trong migration.
-- Timeout khiến kết quả không rõ.
+- Execute successfully on A before the move.
+- Return MOVED or ASK.
+- Encounter TRYAGAIN during migration.
+- Time out, leaving outcomes unknown.
 
-Do đó **không retry cả batch một cách mù quáng** nếu có command ghi non-idempotent đã thực thi. Cần gắn kết quả với từng command/ID, phân biệt redirect response với timeout, và thiết kế idempotency.
+Therefore **never blindly retry an entire batch** if non-idempotent write commands may have executed. Track per-command outcomes/IDs, distinguish redirect replies from timeouts, and design idempotency.
 
-### 12.3. Multi-key cùng slot nhưng đang bị di chuyển
+### 12.3. Same-Slot Multi-Key Commands While Migrating
 
-Một thao tác:
+An operation:
 
 ~~~redis
 MGET app:{course42}:lesson:101 app:{course42}:views
 ~~~
 
-có thể hợp lệ vì cùng slot. Nhưng khi key1 đã ở B, key2 vẫn ở A, Redis có thể trả lỗi tạm thời như `TRYAGAIN` thay vì biến lệnh thành transaction qua hai node.
+is valid by slot equality. Yet when key1 is on B and key2 remains on A, Redis may return a transient error like `TRYAGAIN` instead of executing across two nodes.
 
-Hệ quả thiết kế:
+Design implications:
 
-- Cùng slot là **điều kiện quan trọng**, nhưng khi migration diễn ra, tính khả dụng của lệnh multi-key có thể bị ảnh hưởng tạm thời.
-- Không dùng retry vô hạn để che một chiến dịch resharding kéo dài.
-- Cân nhắc giới hạn load hoặc sắp lịch reshard vào giờ ít thao tác multi-key nhạy cảm.
-- Theo dõi rate `TRYAGAIN`/redirections trước/sau reshard.
+- Same slot is a **crucial condition**, yet during active migration, multi-key availability can suffer brief interruptions.
+- Never use infinite retries to mask prolonged resharding campaigns.
+- Consider throttling load or scheduling reshards during off-peak multi-key windows.
+- Monitor `TRYAGAIN`/redirection rates before and after resharding.
 
-### 12.4. Sử dụng nhiều lệnh một key thay cho multi-key có đánh đổi
+### 12.4. Replacing Multi-Key with Multiple Single-Key Commands Has Trade-Offs
 
-Nếu dữ liệu nằm trên hai slot, Java có thể gửi hai `GET` riêng rồi ghép kết quả. Nhưng các lệnh đó **không đọc từ một snapshot nguyên tử xuyên shard**; dữ liệu có thể thay đổi giữa hai thao tác.
+If data sits in two slots, Java can send two separate `GET` calls and merge results. Yet those commands **do not read from a cross-shard atomic snapshot**; data can change between calls.
 
-Với nghiệp vụ cần invariant đa khóa chặt chẽ, phải chọn boundaries phù hợp, đưa dữ liệu cùng slot hoặc dùng nguồn transaction có thẩm quyền; không chỉ thay `MGET` bằng hai `GET` rồi tuyên bố tương đương.
+For workflows needing strict multi-key invariants, choose proper boundaries, co-locate data in the same slot, or use an authoritative transactional store—never swap `MGET` for two `GET`s and claim equivalence.
 
 
-## 13. Transaction, Lua và Functions khi slot đang được di chuyển
+## 13. Transactions, Lua, and Functions During Slot Migration
 
-### 13.1. MULTI/EXEC không phải giao dịch nhiều shard
+### 13.1. MULTI/EXEC Is Not a Multi-Shard Transaction
 
-Một Redis transaction có thể gom các lệnh cần thiết theo semantics của Redis, nhưng Redis Cluster **không hỗ trợ một transaction nguyên tử xuyên nhiều slot** giống database phân tán có two-phase commit.
+A Redis transaction groups commands per Redis semantics, yet Redis Cluster **does not support atomic transactions spanning multiple slots** like a distributed database with two-phase commit.
 
-Ví dụ thiết kế đúng slot:
+Properly slotted example:
 
 ~~~redis
 MULTI
@@ -926,15 +926,15 @@ SADD app:{course42}:participants user42
 EXEC
 ~~~
 
-Hai key có tag `course42` nên cùng slot. Tuy nhiên transaction này **chưa chắc đúng nghiệp vụ** nếu không kiểm tra hết chỗ và user đã đăng ký; `MULTI/EXEC` không có branch phía client theo kết quả `QUEUED`.
+Both keys use tag `course42` and share a slot. Still, this transaction **is not necessarily business-safe** without checking capacity and prior registration; `MULTI/EXEC` has no client-side branching based on `QUEUED` results.
 
-Khi slot được migration, client còn cần xử lý redirect và trạng thái tạm thời. Không tự giả định mọi transaction tiếp tục bình thường trong từng khoảnh khắc resharding.
+During slot migration, clients must also handle redirects and transient states. Never assume every transaction runs uninterrupted throughout every millisecond of resharding.
 
-### 13.2. WATCH và connection-bound state
+### 13.2. WATCH and Connection-Bound State
 
-`WATCH`, `MULTI` và `EXEC` là những thao tác có trạng thái trên **cùng connection Redis**. Nếu client tự đổi connection giữa chừng khi nhận redirect, trạng thái WATCH không di chuyển theo.
+`WATCH`, `MULTI`, and `EXEC` hold state on **the same Redis connection**. If a client switches connections mid-flow upon receiving a redirect, WATCH state does not transfer.
 
-Ví dụ không hợp lệ về logic:
+Invalid logic example:
 
 ~~~text
 Connection A:
@@ -942,21 +942,21 @@ Connection A:
   GET keyS
 
 Resharding:
-  Redis trả MOVED/ASK tới B
+  Redis returns MOVED/ASK to B
 
 Connection B:
   MULTI
   SET keyS newValue
   EXEC
 
-Sai: WATCH trên A không tự bảo vệ transaction trên B.
+Wrong: WATCH on A does not guard the transaction on B.
 ~~~
 
-Một Cluster-aware client/library có thể có giới hạn đối với transaction trong giai đoạn slot migration; ứng dụng nên kiểm tra API thực tế và thiết kế retry **từ đầu** trên connection/owner phù hợp nếu cần. Không chạy nửa transaction cũ trên node mới rồi coi là atomic CAS.
+Cluster-aware clients/libraries may impose limits on transactions during slot migration; check your API and design retries **from the beginning** on the right connection/owner when needed. Never run half of an old transaction on a new node and call it an atomic CAS.
 
-### 13.3. EVAL/EVALSHA và KEYS
+### 13.3. EVAL/EVALSHA and KEYS
 
-Script Lua nên khai báo chính xác các key mà nó truy cập:
+Lua scripts must explicitly declare all keys they access:
 
 ~~~lua
 -- KEYS[1] = app:{course42}:remaining
@@ -974,150 +974,150 @@ redis.call('SADD', KEYS[2], ARGV[1])
 return 1
 ~~~
 
-Ví dụ chỉ minh họa luồng điều kiện; phải kiểm tra kiểu dữ liệu và các tiền điều kiện trước write để giảm nguy cơ lỗi runtime sau một write. Redis Lua **không tự rollback** những write đã xảy ra nếu sau đó gặp lỗi.
+This sample only illustrates conditional flow; validate data types and preconditions before writing to reduce runtime errors mid-write. Redis Lua **does not roll back** prior writes if a later line errors.
 
-Trên Cluster, các key cần truy cập trong một script phải đáp ứng ràng buộc slot/route của Redis. Không đưa tên key động từ `ARGV` rồi ghép tùy ý để truy cập node/slot khác.
+In Cluster, keys accessed by a script must satisfy Redis slot/routing constraints. Never pass dynamic key names in `ARGV` and concatenate them to touch other nodes/slots.
 
-### 13.4. EVALSHA sau khi redirect có thể gặp NOSCRIPT
+### 13.4. EVALSHA After Redirect Can Hit NOSCRIPT
 
-Một script SHA đã được nạp trên A **không tự bảo đảm** mã script có trong cache của B. Khi `EVALSHA` được route sang B sau MOVED/ASK, có thể gặp `NOSCRIPT`.
+A script SHA loaded on A **is not guaranteed** to exist in B's script cache. When `EVALSHA` routes to B after MOVED/ASK, it may hit `NOSCRIPT`.
 
-Client/script layer cần lưu **source** để tải lại ở node đích hoặc có cơ chế triển khai Functions phù hợp. Không coi `NOSCRIPT` là mất dữ liệu và không áp dụng fallback source sau một timeout bất định mà không xem semantics của tác động nghiệp vụ.
+The client/script layer must retain the **source** to reload on the destination node, or deploy Redis Functions properly. Never treat `NOSCRIPT` as data loss, and never blindly trigger source fallback after an ambiguous timeout without checking business side-effect semantics.
 
-### 13.5. Redis Functions cũng phải có ở node đích
+### 13.5. Redis Functions Must Also Exist on the Target Node
 
-Với Redis 7+ có Functions, `FCALL` gọi function đã được triển khai trên node. Một library có trên A chưa chắc đã hiện diện ở mọi primary shard. Sau resharding, node B có thể cần cùng library/function version để phục vụ key vừa chuyển.
+In Redis 7+ with Functions, `FCALL` invokes a function deployed on the node. A library present on A is not automatically present on every primary shard. After resharding, node B needs the same library/function version to serve migrated keys.
 
-Quy trình deploy Functions trên Cluster phải bảo đảm các primary có thể phục vụ traffic có code tương thích, bao gồm node mới, node failover và thời điểm rolling upgrade. Cơ chế `MOVED`/`ASK` **không vận chuyển source code Function** sang node đích cho ứng dụng.
+Cluster Function deployment workflows must ensure all primaries can serve compatible traffic, including new nodes, failovers, and rolling upgrades. `MOVED`/`ASK` **do not transport Function source code** to destination nodes for the application.
 
-### 13.6. Script atomically executed không có nghĩa không có TRYAGAIN
+### 13.6. Atomic Script Execution Does Not Prevent TRYAGAIN
 
-Nếu script/transaction cần hai key cùng slot, nhưng chúng ở các node khác nhau trong lúc migration, Redis có thể từ chối thực thi thay vì tự làm một transaction xuyên hai node.
+If a script/transaction needs two same-slot keys temporarily split across nodes during migration, Redis rejects execution instead of running a cross-node transaction.
 
-Do đó:
+Therefore:
 
-- Thiết kế key cùng hash tag là cần thiết nhưng không đủ cho *availability* liên tục trong mọi giai đoạn reshard.
-- Có thể cần điều phối rebalancing, retry bounded và tránh thao tác multi-key nhạy cảm ở thời điểm migration.
-- Không “giải quyết” `TRYAGAIN` bằng cách chia script thành hai lệnh trên hai node rồi coi kết quả nguyên tử.
+- Designing keys with shared hash tags is necessary but insufficient for continuous *availability* through every reshard stage.
+- You may need controlled rebalancing, bounded retries, and avoiding sensitive multi-key ops during migration windows.
+- Never "fix" `TRYAGAIN` by splitting a script into two commands on two nodes and pretending the result is atomic.
 
-## 14. Đọc từ replica: READONLY và staleness
+## 14. Reading from Replicas: READONLY and Staleness
 
-### 14.1. Replica có thể phục vụ đọc theo cấu hình
+### 14.1. Replicas Can Serve Reads When Configured
 
-Một số Redis Cluster clients hỗ trợ read preference tới replica. Để một replica cho phép client Cluster đọc key thuộc slot mà primary của replica sở hữu, protocol có cơ chế `READONLY` trên connection tương ứng.
+Some Redis Cluster clients support read preferences targeting replicas. For a replica to let a Cluster client read keys belonging to its primary's slots, the protocol provides `READONLY` on that connection.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~redis
 READONLY
 GET app:{course42}:lesson:101
 ~~~
 
-Trên một node replica đúng shard và được cấu hình/phép phù hợp, `READONLY` có thể cho phép đọc thay vì chuyển mọi request sang primary. `READWRITE` có thể đưa connection trở về chế độ route đọc/ghi bình thường.
+On a replica of the right shard with proper config/permissions, `READONLY` enables local reads instead of redirecting everything to the primary. `READWRITE` restores normal read/write routing mode on the connection.
 
-Không áp dụng `READONLY` bừa bãi ở một client standalone bất kỳ rồi kỳ vọng node đó có toàn bộ key Cluster.
+Never send `READONLY` indiscriminately from an arbitrary standalone client assuming that node holds all Cluster keys.
 
-### 14.2. Đọc replica không bảo đảm dữ liệu mới nhất
+### 14.2. Replica Reads Do Not Guarantee Fresh Data
 
-Redis replication thường bất đồng bộ. Do đó, dù slot routing và quyền đọc hợp lệ:
-
-~~~text
-T0: Primary A nhận SET lesson:101 published
-T1: App đọc replica A' trước khi thay đổi replicate
-T2: Replica A' trả giá trị cũ
-~~~
-
-MOVED/ASK không giải quyết replica lag. Nếu nghiệp vụ yêu cầu read-your-writes hoặc tính nhất quán mạnh hơn, phải quy định read preference, primary reads và cách đối soát.
-
-### 14.3. Những trường hợp kết hợp redirect và replica
-
-- Replica failover trở thành primary: topology/role thay đổi, client phải refresh.
-- Client đọc replica không đúng shard: có thể bị redirect tới owner/endpoint được công bố.
-- Slot rebalancing: key di chuyển sang một shard khác, read topology cũ có thể gặp MOVED/ASK.
-- Client đang giữ `READONLY` state trên connection cũ: khi mở connection mới, không tự giả định trạng thái connection cũ vẫn còn.
-
-Tránh suy rằng một reply `READONLY` hoặc redirect chứng minh replication lag bằng 0. Hai thứ thuộc **routing/control plane** và **data freshness** khác nhau.
-
-## 15. Failover, cấu hình công bố endpoint và bảo mật đường truyền
-
-### 15.1. MOVED cũng có thể xảy ra sau failover
-
-Giả sử slot S do primary A sở hữu, replica A' sao chép A. Khi A mất, cluster có thể promote A' thành primary mới. Client đang cache `S→A` có thể nhận lỗi kết nối, cập nhật topology và chuyển tới A'.
-
-Sau khi có node mới làm owner slot, MOVED có thể được trả bởi một node có thông tin cluster mới hơn. Nhưng **không có bảo đảm client luôn nhận MOVED trước lỗi connection** khi primary cũ đã down. Cần xử lý cả networking, topology refresh, role change và redirect.
-
-### 15.2. Configuration epoch và hội tụ thông tin slot
-
-Redis Cluster dùng metadata/epoch để phối hợp các cấu hình slot ownership và failover. Trong một giai đoạn topology thay đổi, các node có thể biết mapping chưa đồng nhất trong thời gian ngắn.
-
-Vì vậy:
-
-- Một phản hồi MOVED là thông tin route hữu ích từ node trả lời.
-- Sau nhiều MOVED lặp lại, nên refresh topology thay vì giữ mãi một entry mới.
-- Thông tin cluster trong driver là cache có thể stale.
-- Không tự chỉnh node/slot metadata hoặc áp một lệnh `CLUSTER SETSLOT` chỉ vì Java nhận redirect.
-- Quan sát `CLUSTER NODES`/`CLUSTER SHARDS` từ các node liên quan khi cần xác minh hội tụ.
-
-### 15.3. Địa chỉ MOVED/ASK phải truy cập được từ client
-
-Một tình huống rất phổ biến với Docker, Kubernetes hoặc NAT:
+Redis replication is typically asynchronous. Thus even with valid slot routing and read permissions:
 
 ~~~text
-Client kết nối seed 203.0.113.10:7000 thành công
-Seed trả MOVED slot 10.10.0.5:6379
-Client chạy bên ngoài network không thể kết nối 10.10.0.5
-→ Bootstrap OK nhưng command bị timeout sau redirect.
+T0: Primary A receives SET lesson:101 published
+T1: App reads replica A' before change replicates
+T2: Replica A' returns stale value
 ~~~
 
-Đây là **endpoint reachability/announce configuration**, không phải Redis tính sai CRC16. Phải cấu hình node address quảng bá phù hợp hoặc dùng cơ chế mapping/translators được Redis client hỗ trợ. Kiểm thử từ chính network namespace của ứng dụng.
+MOVED/ASK do not fix replica lag. When business logic requires read-your-writes or stronger consistency, enforce read preferences, primary reads, and reconciliation.
 
-### 15.4. Cluster bus không phải cổng lệnh ứng dụng
+### 14.3. Combined Redirect and Replica Scenarios
 
-Redis Cluster dùng một kênh giao tiếp nội bộ giữa các node (thường gọi **cluster bus**) bên cạnh cổng giao thức client. Trong cấu hình phổ biến, bus port có quan hệ với client port, nhưng có thể cấu hình riêng.
+- Replica fails over to primary: topology/role changes, client must refresh.
+- Client reads a replica of the wrong shard: may be redirected to the announced owner/endpoint.
+- Slot rebalancing: key moves to another shard, stale read topology hits MOVED/ASK.
+- Client held `READONLY` state on an old connection: when opening a new connection, never assume old connection flags carry over.
 
-Không gửi lệnh `GET`/`ASKING` tới cluster bus port; đó là sai giao thức. Khi firewall sai, seed node có thể reachable từ app, nhưng các Redis nodes lại không giao tiếp được để duy trì cluster/failover.
+Avoid assuming a `READONLY` reply or redirect proves zero replication lag. Those belong to **routing/control plane** vs. **data freshness**.
 
-### 15.5. ACL và TLS sau redirect
+## 15. Failover, Endpoint Announcements, and Transport Security
 
-Nếu client mở connection tới node B sau MOVED hoặc ASK:
+### 15.1. MOVED Can Also Occur After Failover
 
-- B phải cho phép kết nối từ app network.
-- TLS mode/certificate của B phải khớp chính sách và được client xác minh.
-- Redis ACL user/credentials phải hợp lệ trên B.
-- Key patterns và command permissions phải cho phép thao tác tương ứng.
-- Không tin redirect trỏ tới một endpoint bên ngoài phạm vi cluster được cấu hình mà không kiểm soát trust/network.
+Suppose primary A owns slot S and replica A' follows A. When A fails, the cluster promotes A' to new primary. Clients caching `S→A` encounter connection errors, refresh topology, and move to A'.
 
-Đối với client tự viết, việc tự parse redirect rồi kết nối tới địa chỉ tùy ý có thể tạo rủi ro bảo mật. Ưu tiên thư viện chuẩn với cấu hình endpoint, certificate, credential và timeout nhất quán.
+Once a new primary owns the slot, MOVED can be returned by peers holding newer cluster state. Yet **there is no guarantee clients always see MOVED before connection errors** when the old primary dies. Handle networking, topology refresh, role transitions, and redirects together.
 
-### 15.6. Không biến credential lỗi thành retry storm
+### 15.2. Configuration Epochs and Slot Convergence
 
-Nếu node B từ chối do `NOAUTH` hoặc `NOPERM`, retry `ASKING`/`GET` hàng trăm lần/giây không giải quyết được. Cần phân loại lỗi configuration, cảnh báo và sửa ACL/TLS theo quy trình.
+Redis Cluster uses metadata/epochs to coordinate slot ownership changes and failovers. Briefly during topology transitions, nodes may hold slightly inconsistent mappings.
 
-Không đặt password trong tên key, exception log hoặc ghi nguyên văn URI Redis có credential vào telemetry.
+Therefore:
 
-## 16. Giám sát MOVED, ASK và quá trình tái phân bố slot
+- A MOVED response is useful routing info from the responding node.
+- After repeated MOVEDs, trigger a topology refresh rather than chasing individual redirects forever.
+- Driver cluster info is a cache that can go stale.
+- Never manually alter node/slot metadata or run `CLUSTER SETSLOT` just because Java saw redirects.
+- Inspect `CLUSTER NODES`/`CLUSTER SHARDS` across relevant nodes when verifying convergence.
 
-### 16.1. Metrics cấp client
+### 15.3. MOVED/ASK Addresses Must Be Reachable from Clients
 
-| Metric gợi ý | Diễn giải | Khi tăng bất thường |
+A very common Docker, Kubernetes, or NAT issue:
+
+~~~text
+Client connects to seed 203.0.113.10:7000 successfully
+Seed returns MOVED slot 10.10.0.5:6379
+Client outside the network cannot reach 10.10.0.5
+→ Bootstrap OK, yet commands time out after redirect.
+~~~
+
+This is an **endpoint reachability/announce configuration** issue, not Redis miscomputing CRC16. Configure proper announced addresses or client-supported address mapping/translation. Always test from the application's actual network namespace.
+
+### 15.4. Cluster Bus Is Not an Application Command Port
+
+Redis Cluster uses an internal inter-node channel (the **cluster bus**) alongside the client protocol port. Typically the bus port relates to the client port, though it can be configured separately.
+
+Never send `GET`/`ASKING` to the cluster bus port; that violates protocol. With misconfigured firewalls, seed nodes may be reachable from the app while Redis nodes cannot talk to each other to sustain cluster membership/failover.
+
+### 15.5. ACL and TLS After Redirect
+
+When a client connects to node B after MOVED or ASK:
+
+- B must permit connections from the app network.
+- B's TLS mode/certificate must match policy and pass client verification.
+- Redis ACL user/credentials must be valid on B.
+- Key patterns and command permissions must allow the operation.
+- Never trust redirects pointing outside configured cluster trust/network boundaries without validation.
+
+With custom clients, parsing redirects and blindly connecting to arbitrary targets introduces security risks. Prefer standard libraries with consistent endpoints, certificates, credentials, and timeouts.
+
+### 15.6. Do Not Turn Credential Errors into Retry Storms
+
+If node B rejects requests with `NOAUTH` or `NOPERM`, retrying `ASKING`/`GET` hundreds of times per second fixes nothing. Classify configuration errors, alert, and fix ACL/TLS through proper change processes.
+
+Never embed passwords in key names, exception logs, or log raw Redis URIs containing credentials into telemetry.
+
+## 16. Monitoring MOVED, ASK, and Slot Redistribution
+
+### 16.1. Client-Side Metrics
+
+| Suggested metric | Interpretation | When spiking abnormally |
 |---|---|---|
-| `cluster_moved_total` | Số MOVED mà client nhận | Slot cache cũ, topology đổi/failover |
-| `cluster_ask_total` | Số ASK | Resharding hoặc migration kéo dài |
-| `cluster_tryagain_total` | Lệnh gặp TRYAGAIN | Migration và multi-key contention |
-| `cluster_crossslot_total` | Lệnh bị CROSSSLOT | Thiết kế key/command sai |
-| `cluster_redirect_limit_total` | Vượt số lần redirect cho phép | Topology churn, endpoint lỗi |
-| `cluster_topology_refresh_total` | Số lần refresh metadata | Có thể bị refresh storm |
-| `cluster_node_connect_failures` | Không kết nối được node sau routing | Network, announce, TLS/ACL |
-| `cluster_command_timeout_total` | Lệnh hết timeout | Tải, failover, connection issue |
-| `cluster_asking_errors` | Lỗi ASKING hoặc command sau ASKING | Client protocol, importing state |
-| `cluster_redis_readonly_errors` | Write nhầm replica | Stale role/route |
-| `cluster_client_p95_p99_latency` | Tail latency ứng dụng | Redirect, pool wait hoặc server load |
+| `cluster_moved_total` | MOVED responses received by client | Stale slot cache, topology change/failover |
+| `cluster_ask_total` | ASK responses | Ongoing resharding or stalled migration |
+| `cluster_tryagain_total` | Commands hitting TRYAGAIN | Migration and multi-key contention |
+| `cluster_crossslot_total` | Commands failing CROSSSLOT | Wrong key/command design |
+| `cluster_redirect_limit_total` | Exceeded max allowed redirects | Topology churn, unreachable endpoint |
+| `cluster_topology_refresh_total` | Metadata refresh count | Possible refresh storm |
+| `cluster_node_connect_failures` | Failed connecting after routing | Network, announce config, TLS/ACL |
+| `cluster_command_timeout_total` | Commands timing out | Load, failover, connection issue |
+| `cluster_asking_errors` | ASKING or post-ASKING command errors | Client protocol, importing state |
+| `cluster_redis_readonly_errors` | Writes sent to replica | Stale role/routing |
+| `cluster_client_p95_p99_latency` | Application tail latency | Redirects, pool waits, or server load |
 
-Tên metric chỉ là **đề xuất**; library có thể không xuất toàn bộ chỉ số này trực tiếp. Có thể dùng instrumentation wrapper, tracing và structured logs, nhưng không log payload nhạy cảm.
+Metric names are **suggestions**; libraries may not expose all directly. Use instrumentation wrappers, tracing, and structured logs without logging sensitive payloads.
 
-### 16.2. Các lệnh chẩn đoán cấp server
+### 16.2. Server-Side Diagnostic Commands
 
-Với quyền ACL phù hợp:
+With appropriate ACL permissions:
 
 ~~~redis
 CLUSTER INFO
@@ -1132,93 +1132,93 @@ SLOWLOG GET 10
 LATENCY LATEST
 ~~~
 
-Cách diễn giải:
+Interpretation:
 
-- `CLUSTER INFO`: cluster state, phân bổ slot, thống kê liên quan theo version.
+- `CLUSTER INFO`: cluster state, slot counts, version-dependent stats.
 - `CLUSTER NODES`: node identity/flags, slot ranges, migration state.
-- `CLUSTER SLOTS/SHARDS`: topology từ góc nhìn node đang hỏi.
-- `CLUSTER KEYSLOT`: xác minh slot của key và hash tag.
-- `INFO replication`: role của node và replica lag.
-- `INFO commandstats`: tần suất/chi phí command, không tự thay metric redirect ở client.
-- `SLOWLOG`: thời gian xử lý trên Redis; không tính toàn bộ RTT hoặc thời gian chờ pool.
-- `LATENCY LATEST`: sự kiện latency khi monitor đã được cấu hình.
+- `CLUSTER SLOTS/SHARDS`: topology from the queried node's perspective.
+- `CLUSTER KEYSLOT`: verify key slot and hash tag.
+- `INFO replication`: node role and replica lag.
+- `INFO commandstats`: command frequency/cost; does not replace client redirect metrics.
+- `SLOWLOG`: server-side execution time; excludes full RTT or pool wait time.
+- `LATENCY LATEST`: latency spike events when latency monitor is configured.
 
-### 16.3. Phân biệt hành vi bình thường với sự cố
+### 16.3. Distinguishing Normal Behavior from Incidents
 
-Một đợt `MOVED` ngắn sau reshard/failover có thể hoàn toàn bình thường nếu client slot cache hội tụ và latency hồi phục. `ASK` có thể xuất hiện khi slot đang migration.
+A brief burst of `MOVED` after reshard/failover is completely normal while client caches converge and latency stabilizes. `ASK` is expected while a slot migrates.
 
-Nhưng các trường hợp sau đáng báo động:
+However, the following warrant alarms:
 
-- MOVED liên tục nhiều giờ mà không có maintenance/topology thay đổi.
-- ASK kéo dài vì một slot migration bị kẹt.
-- TRYAGAIN tăng và làm nhiều transaction/multi-key request hết hạn.
-- Client vượt redirect budget hoặc nhận redirect vòng qua nhiều node.
-- Driver nhận endpoint không thể kết nối từ network namespace ứng dụng.
-- Cluster state FAIL hoặc thiếu slot coverage.
-- Số key/giá trị nghiệp vụ sai sau failover hoặc thay đổi topology.
+- Persistent MOVED for hours without maintenance or topology changes.
+- Prolonged ASK due to a stuck slot migration.
+- Rising TRYAGAIN causing transactions/multi-key requests to time out.
+- Clients exhausting redirect budgets or bouncing across nodes.
+- Drivers receiving endpoints unreachable from the app's network namespace.
+- Cluster state FAIL or incomplete slot coverage.
+- Wrong key counts or business values after failover or topology shifts.
 
-### 16.4. Timeline sự cố nên thu
+### 16.4. Incident Timeline to Capture
 
-Một báo cáo tốt có các mốc:
-
-~~~text
-09:00  Bắt đầu reshard slot S từ A sang B
-09:01  ask_total tăng trên các key đã chuyển
-09:03  Một số multi-key request gặp TRYAGAIN
-09:05  Quyền sở hữu slot S chuyển sang B
-09:05  moved_total tăng rồi giảm khi clients refresh
-09:06  p99 quay về ngưỡng bình thường
-~~~
-
-Đây là timeline minh họa; cần thay bằng số đo thật của cluster. Nếu `MOVED` không giảm, so sánh cluster topology, client cache policy và endpoint accessibility.
-
-## 17. Độ tin cậy dữ liệu: redirect không phải xác nhận lưu bền
-
-### 17.1. Hai loại sự cố phải tách ra
-
-- **Routing error:** client gửi command tới sai node, nhận MOVED/ASK, rồi route tới đúng node.
-- **Unknown write outcome:** client đã gửi command tới node có thẩm quyền nhưng mất reply do timeout/failover.
-
-Trường hợp thứ nhất có thể được driver retry sau redirect theo semantics. Trường hợp thứ hai cần quyết định **idempotency nghiệp vụ**; không được suy rằng không nhận reply tức là chưa có write.
-
-### 17.2. Ví dụ double increment
+A thorough report captures timestamps:
 
 ~~~text
-T0  Client gửi INCR app:{course42}:views tới primary A
-T1  A tăng counter và gửi replication bất đồng bộ
-T2  Client timeout trước khi nhận reply
-T3  Client refresh topology, retry INCR tới owner mới
-T4  Counter có thể tăng hai lần hoặc write ban đầu bị mất do failover
+09:00  Started resharding slot S from A to B
+09:01  ask_total rose for migrated keys
+09:03  Some multi-key requests hit TRYAGAIN
+09:05  Slot S ownership transferred to B
+09:05  moved_total spiked then dropped as clients refreshed
+09:06  p99 returned to normal baseline
 ~~~
 
-Tùy trạng thái replication, không thể chỉ nhìn timeout để chọn retry an toàn. Nếu counter gắn với event ID cần chính xác một lần, dùng idempotency key/protocol và đối soát nguồn sự thật.
+This timeline is illustrative; use real cluster measurements. If `MOVED` never drops, compare cluster topology, client cache policies, and endpoint reachability.
 
-### 17.3. Redirection và persistence độc lập
+## 17. Data Reliability: Redirects Are Not Durability Confirmations
 
-`MOVED` hay `ASK` không nói gì về AOF fsync, RDB snapshot hoặc số replica đã nhận write. Redis Cluster replication thông thường vẫn bất đồng bộ; một primary có thể nhận write rồi fail trước khi replica có dữ liệu.
+### 17.1. Separating Two Failure Types
 
-Thiết kế RPO/RTO bằng persistence, replica topology, backup, reconciliation và hệ thống có thẩm quyền. Không mô tả việc client tự theo MOVED như một bảo đảm “zero data loss”.
+- **Routing error:** client sends a command to the wrong node, gets MOVED/ASK, and routes to the right node.
+- **Unknown write outcome:** client sends a command to the authoritative node yet loses the reply due to timeout/failover.
 
-### 17.4. TTL và key migration
+The first can be retried by the driver after redirect per semantics. The second demands **business idempotency decisions**; never assume missing reply means the write never executed.
 
-Khi một key được Redis chuyển qua cơ chế resharding, TTL là một thuộc tính của key cần được bảo toàn theo semantics migration của Redis. Tuy nhiên, key **có thể hết hạn** trong quá trình người dùng theo dõi hoặc retry.
+### 17.2. Double-Increment Example
 
-Ví dụ `GET keyS` trả nil sau một `ASK` không tự chứng minh migration làm mất key; có thể do TTL hết, key đã bị xóa, hoặc yêu cầu dùng key khác. Cần kiểm tra state/thời điểm và metrics, không vội sửa cluster topology.
+~~~text
+T0  Client sends INCR app:{course42}:views to primary A
+T1  A increments counter and sends async replication
+T2  Client times out before receiving reply
+T3  Client refreshes topology, retries INCR on new owner
+T4  Counter may increment twice, or initial write may be lost on failover
+~~~
 
-### 17.5. Streams, Lists và các lệnh non-idempotent
+Depending on replication state, a timeout alone cannot tell whether a retry is safe. If a counter tied to an event ID requires exactly-once semantics, use idempotency keys/protocols and reconcile against the source of truth.
 
-Nếu dùng `XADD` tạo event, `LPUSH` thêm job hoặc `INCR` tăng counter, retry sau timeout dễ gây duplicate. Trong một ứng dụng cần xử lý bền vững, Redis Streams với entry IDs/consumer groups, outbox/inbox và request IDs có thể giúp thiết kế phục hồi, nhưng **không tự bảo đảm exactly-once xuyên database/Redis**.
+### 17.3. Redirection and Persistence Are Independent
 
-Không coi việc một `XADD` được route đúng slot sau MOVED là bằng chứng event sẽ tồn tại sau mọi failover. Routing và durability phải được kiểm chứng riêng.
+`MOVED` and `ASK` say nothing about AOF fsync, RDB snapshots, or how many replicas received a write. Standard Redis Cluster replication stays asynchronous; a primary can accept a write and crash before replicas receive it.
+
+Design RPO/RTO with persistence, replica topology, backups, reconciliation, and authoritative stores. Never describe a client following MOVED as a "zero data loss" guarantee.
+
+### 17.4. TTL and Key Migration
+
+When Redis transfers a key during resharding, TTL is preserved per Redis migration semantics. Nonetheless, a key **can still expire** while a client is observing or retrying.
+
+For example, `GET keyS` returning nil after an `ASK` does not prove migration lost the key; TTL may have expired, the key may have been deleted, or the request used another key. Check state, timing, and metrics before hastily touching cluster topology.
+
+### 17.5. Streams, Lists, and Non-Idempotent Commands
+
+When using `XADD` to emit events, `LPUSH` to enqueue jobs, or `INCR` to bump counters, retrying after timeouts risks duplicates. For durable processing, Redis Streams with entry IDs/consumer groups, outbox/inbox, and request IDs aid recovery, yet **do not automatically guarantee exactly-once across database/Redis**.
+
+Never treat an `XADD` routed cleanly after MOVED as proof the event survives every failover. Routing and durability must be verified separately.
 
 
-## 18. Bài thực hành: MOVED, ASK và định tuyến Redis Cluster
+## 18. Hands-On Exercises: MOVED, ASK, and Redis Cluster Routing
 
-**Môi trường:** một Redis Cluster **lab/staging riêng** có nhiều primary, và nếu cần một replica cho mỗi primary. Những bài chỉ đọc có thể chạy trên cluster test; bài reshard/failover thay đổi topology **không thực hiện trên production**. Không chạy `FLUSHALL`, `CLUSTER SETSLOT`, `CLUSTER ADDSLOTS` hoặc `redis-cli --cluster reshard` trên một hệ thống chia sẻ chỉ để thử bài.
+**Environment:** an **isolated lab/staging** Redis Cluster with multiple primaries and, if needed, one replica per primary. Read-only exercises can run on a test cluster; reshard/failover exercises that mutate topology **must never run in production**. Never run `FLUSHALL`, `CLUSTER SETSLOT`, `CLUSTER ADDSLOTS`, or `redis-cli --cluster reshard` on a shared system just to practice.
 
-### Bài 1 — Hash slot và cùng tag
+### Exercise 1 — Hash Slots and Same Tags
 
-Sử dụng:
+Use:
 
 ~~~redis
 CLUSTER KEYSLOT app:{course42}:lesson:101
@@ -1227,16 +1227,16 @@ CLUSTER KEYSLOT app:{course42}:participants
 CLUSTER KEYSLOT app:{course77}:lesson:101
 ~~~
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Chứng minh ba key `course42` cùng slot.
-2. Giải thích vì sao việc tính `String.hashCode()` ở Java không tương đương CRC16 Redis.
-3. Xác định việc khác hash tag có thể tình cờ cùng slot hay không.
-4. Nêu rủi ro nếu toàn bộ khóa học dùng `{global}`.
+1. Prove the three `course42` keys share a slot.
+2. Explain why Java `String.hashCode()` is not equivalent to Redis CRC16.
+3. Determine whether different hash tags can coincidentally share a slot.
+4. State the risk of placing all courses under `{global}`.
 
-### Bài 2 — Phác họa slot map
+### Exercise 2 — Sketching the Slot Map
 
-Giả sử có ba primary:
+Suppose there are three primaries:
 
 ~~~text
 A: 0–5500
@@ -1244,198 +1244,198 @@ B: 5501–11000
 C: 11001–16383
 ~~~
 
-**Yêu cầu:** vẽ quá trình `key → hash slot → primary`. Giải thích tại sao sau thêm node Redis di chuyển **quyền sở hữu slot**, không thay CRC16 khi N node thay đổi.
+**Task:** diagram `key → hash slot → primary`. Explain why adding nodes moves **slot ownership** rather than altering CRC16 when N nodes change.
 
-### Bài 3 — Quan sát MOVED với redis-cli thường
+### Exercise 3 — Observing MOVED with Plain redis-cli
 
-1. Kết nối một node Cluster lab bằng `redis-cli` không có `-c`.
-2. Dùng `CLUSTER KEYSLOT` để biết key thuộc slot nào.
-3. Dùng `CLUSTER SLOTS` để xác định node sở hữu slot.
-4. Từ node không sở hữu slot đó, gửi `GET` cho key.
-5. Ghi nhận `MOVED slot endpoint`, xác minh owner được chỉ định.
+1. Connect to a Cluster lab node using `redis-cli` without `-c`.
+2. Use `CLUSTER KEYSLOT` to find a key's slot.
+3. Use `CLUSTER SLOTS` to identify which node owns that slot.
+4. From a node not owning that slot, send `GET` for the key.
+5. Record `MOVED slot endpoint` and verify the designated owner.
 
-**Yêu cầu:** giải thích vì sao Redis không tự chuyển lệnh GET từ node A qua node B trong connection hiện tại mà trả redirect cho client.
+**Task:** explain why Redis does not silently proxy the GET from node A to node B over the current connection and instead returns a redirect to the client.
 
-### Bài 4 — Quan sát redirect tự động bằng redis-cli -c
+### Exercise 4 — Observing Automatic Redirects with redis-cli -c
 
 ~~~bash
 redis-cli -c -h 127.0.0.1 -p 7000
 ~~~
 
-Trong CLI lab, dùng `GET` trên key thuộc node khác.
+In the lab CLI, run `GET` on a key owned by another node.
 
-**Yêu cầu:** so sánh với Bài 3. CLI `-c` đã xử lý trách nhiệm gì? Vì sao không thể suy từ đó rằng mọi Redis client library mặc định cũng Cluster-aware?
+**Task:** compare with Exercise 3. What responsibility did CLI `-c` take over? Why cannot we assume every Redis client library is Cluster-aware by default?
 
-### Bài 5 — ASK trong lúc migration
+### Exercise 5 — ASK During Migration
 
-Dùng một môi trường lab đã có resharding được điều phối đúng, đưa một slot S vào trạng thái MIGRATING ở A và IMPORTING ở B. Không cần tự thao tác lệnh quản trị nếu đã có lab script hoặc cluster operator chuẩn bị.
+Use a lab environment with properly coordinated resharding, placing slot S into MIGRATING on A and IMPORTING on B. You do not need to run admin commands manually if a lab script or cluster operator sets it up.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Xác minh trạng thái slot bằng output `CLUSTER NODES`.
-2. Phân biệt key đã chuyển và key còn ở A.
-3. Ghi nhận một trường hợp ASK từ A tới B.
-4. Trên **một connection tới B**, gửi `ASKING` rồi command tương ứng.
-5. Giải thích tại sao không cập nhật `slotCache[S]=B` chỉ từ ASK.
+1. Verify slot state via `CLUSTER NODES` output.
+2. Distinguish a moved key from a key still on A.
+3. Observe an ASK redirect from A to B.
+4. On **a single connection to B**, send `ASKING` followed by the corresponding command.
+5. Explain why `slotCache[S]=B` is not updated from ASK alone.
 
-### Bài 6 — ASKING sai connection
+### Exercise 6 — ASKING on the Wrong Connection
 
-Giả sử:
+Suppose:
 
 ~~~text
-conn1 tới B: ASKING
-conn2 tới B: GET keyS
+conn1 to B: ASKING
+conn2 to B: GET keyS
 ~~~
 
-**Yêu cầu:** dự đoán vì sao có thể nhận redirect thay vì dữ liệu, mô tả cách sửa bằng bảo đảm `ASKING` và command chạy trên cùng connection, đúng thứ tự và không bị command khác chen vào.
+**Task:** predict why a redirect may occur instead of data, and describe how to fix it by ensuring `ASKING` and the command run on the same connection, in order, with no intervening commands.
 
-### Bài 7 — MOVED sau khi chuyển xong slot
+### Exercise 7 — MOVED After Slot Transfer Completes
 
-Khi slot S được resharding hoàn tất sang B, giữ một client/slot map cũ `S→A`.
+When slot S finishes resharding to B, keep a client with stale slot map `S→A`.
 
-**Yêu cầu:** phân biệt reply MOVED với ASK trước đó, mô tả cập nhật slot cache/refresh topology và lý do không cần `ASKING` khi nhận MOVED.
+**Task:** contrast the resulting MOVED reply against earlier ASK replies, describe updating the slot cache/refreshing topology, and explain why `ASKING` is unnecessary on MOVED.
 
-### Bài 8 — CROSSSLOT và cùng hash tag
+### Exercise 8 — CROSSSLOT and Shared Hash Tags
 
-Thử (trong lab):
+Try (in lab):
 
 ~~~redis
 MGET app:{course42}:views app:{course77}:views
 MGET app:{course42}:views app:{course42}:lesson:101
 ~~~
 
-**Yêu cầu:** đo slot của từng key rồi giải thích điều kiện gây CROSSSLOT. Nêu vì sao chuyển lệnh sang primary khác hoặc dùng ASKING không thể tạo transaction hai slot.
+**Task:** check each key's slot and explain what causes CROSSSLOT. State why switching primaries or sending ASKING cannot create a two-slot transaction.
 
-### Bài 9 — Multi-key trong giai đoạn rehashing
+### Exercise 9 — Multi-Key During Rehashing
 
-Thiết kế kịch bản hai key của **cùng slot** nhưng đang ở hai node trong thời gian migration.
+Design a scenario where two keys of the **same slot** sit across two nodes mid-migration.
 
-**Yêu cầu:** giải thích vì sao một lệnh multi-key có thể gặp `TRYAGAIN`, cách retry bounded và tại sao không được tự chia transaction thành hai lệnh không nguyên tử.
+**Task:** explain why a multi-key command can receive `TRYAGAIN`, how to do bounded retries, and why a transaction must not be split into two non-atomic commands.
 
-### Bài 10 — Java/JedisCluster
+### Exercise 10 — Java/JedisCluster
 
-Chạy `ClusterRoutingDemo` với các seed của Redis Cluster lab thật. Kiểm tra `SET`, `INCR` và `GET` trước/sau khi di chuyển một slot trong lab.
+Run `ClusterRoutingDemo` against real Redis Cluster lab seeds. Verify `SET`, `INCR`, and `GET` before and after moving a slot in the lab.
 
-**Yêu cầu:** ghi nhận lần refresh/routing, bảo đảm ứng dụng không phải parse chuỗi MOVED thủ công. Phân tích behavior của driver nếu node đích quảng bá địa chỉ không reachable.
+**Task:** observe refreshes/routing, confirming the app never parses MOVED strings manually. Analyze driver behavior if the target node advertises an unreachable address.
 
-### Bài 11 — Timeout khác MOVED
+### Exercise 11 — Timeout vs. MOVED
 
-Một client gọi `INCR`; có hai kịch bản:
+A client calls `INCR`; two scenarios:
 
 ~~~text
-A. Node trả MOVED, client route lại.
-B. Primary thực thi INCR rồi mất network reply.
+A. Node returns MOVED, client reroutes.
+B. Primary executes INCR then network reply is lost.
 ~~~
 
-**Yêu cầu:** giải thích vì sao trường hợp A có redirect response cụ thể còn B là kết quả không rõ. Thiết kế cách chống double increment theo eventId khi cần exactly-once về mặt nghiệp vụ.
+**Task:** explain why A has an explicit redirect response while B has an unknown outcome. Design duplicate-increment protection using eventId when business logic requires exactly-once behavior.
 
-### Bài 12 — EVALSHA chuyển node
+### Exercise 12 — EVALSHA Switching Nodes
 
-Client đã `SCRIPT LOAD` một Lua script trên A, slot của key được chuyển sang B, sau đó client gọi `EVALSHA` trên owner mới.
+Client ran `SCRIPT LOAD` for a Lua script on A, the key's slot moves to B, then client calls `EVALSHA` on the new owner.
 
-**Yêu cầu:** giải thích khả năng `NOSCRIPT` ở B, cách giữ script source và tải lại đúng node. Nếu dùng Functions, nêu quy trình bảo đảm function library sẵn sàng trên mọi primary.
+**Task:** explain the possibility of `NOSCRIPT` on B, retaining script source and reloading on the right node. If using Functions, outline how to ensure function libraries exist on all primaries.
 
-### Bài 13 — Đọc từ replica
+### Exercise 13 — Reading from a Replica
 
-Một client được phép đọc replica qua `READONLY` nhưng replica trễ 200 ms so với primary.
+A client reads a replica via `READONLY`, yet the replica lags 200 ms behind its primary.
 
-**Yêu cầu:** giải thích vì sao MOVED/ASK không sửa được vấn đề dữ liệu stale; đề xuất read preference cho UI cache so với thao tác kiểm tra số chỗ còn lại.
+**Task:** explain why MOVED/ASK cannot fix stale data; propose read preferences for UI caching vs. checking remaining seat capacity.
 
-### Bài 14 — Phân tích lỗi sau failover
+### Exercise 14 — Post-Failover Error Analysis
 
-Giả sử primary A mất, replica A' được promote nhưng client vẫn có cache cũ và Java báo timeout/`READONLY`/redirect trong vài giây.
+Suppose primary A dies, replica A' is promoted, yet clients retain stale caches and Java logs timeouts/`READONLY`/redirects for several seconds.
 
-**Yêu cầu:** tách vấn đề topology, connection và data consistency; đề xuất metrics cần xem, cách driver reconnect và các request phải reconcile.
+**Task:** separate topology, connection, and data consistency issues; propose metrics to watch, driver reconnect behavior, and requests requiring reconciliation.
 
-### Bài 15 — Redis Cluster trên Docker/Kubernetes
+### Exercise 15 — Redis Cluster on Docker/Kubernetes
 
-Bootstrap thành công qua seed nhưng `MOVED` trỏ tới IP private không thể truy cập từ app.
+Bootstrap succeeds via seed, yet `MOVED` points to a private IP unreachable from the app.
 
-**Yêu cầu:** xác định đây là lỗi endpoint announce/network; lập checklist DNS, cluster-announce, port, TLS và routing. Không sửa bằng cách tăng max redirects vô hạn.
+**Task:** identify this as an endpoint announce/network issue; build a checklist covering DNS, cluster-announce, ports, TLS, and routing. Do not "fix" by raising max redirects infinitely.
 
-### Bài 16 — Thiết kế kiểm thử tổng hợp
+### Exercise 16 — End-to-End Integration Test Design
 
-Tạo 1.000 key lab phân tán nhiều slot, phát read/write hợp lệ trong lúc reshard một slot theo quy trình thử nghiệm. Ghi metrics:
+Create 1,000 lab keys spread across slots, issue valid reads/writes while resharding one slot in a test procedure. Capture metrics:
 
 ~~~text
 MOVED count, ASK count, TRYAGAIN count
 Redirect limit errors, topology refresh count
 p50 / p95 / p99 client latency
-Connection failures / timeout
+Connection failures / timeouts
 Data invariant violations
 ~~~
 
-**Điều kiện PASS:** thao tác đã hoàn tất có kết quả hợp lệ; không có vòng redirect vô hạn, không có lost/double write do ứng dụng retry sai, và các invariant được kiểm tra so với nguồn dữ liệu phù hợp.
+**PASS criteria:** completed operations return valid results; zero infinite redirect loops, zero lost/double writes caused by improper app retries, and invariants verified against an appropriate data source.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-1. Redis Cluster có bao nhiêu hash slot và chúng được đánh số từ đâu đến đâu?
-2. Công thức CRC16 modulo 16384 dùng với dữ liệu nào của key?
-3. Hash tag trong tên key giúp giải quyết tình huống multi-key nào?
-4. Hai hash tag khác nhau có chắc chắn vào hai slot khác nhau không?
-5. `CLUSTER KEYSLOT`, `CLUSTER SLOTS` và `CLUSTER SHARDS` phục vụ những mục đích khác nhau thế nào?
-6. Slot map trong Cluster client là dữ liệu cấu hình cố định hay cache có thể stale?
-7. Vì sao sau khi resharding hoàn tất, client có thể nhận `MOVED`?
-8. Một `-MOVED 12830 B:6379` có nghĩa gì?
-9. Sau MOVED, client nên cập nhật slot map như thế nào?
-10. Tại sao không gửi `ASKING` chỉ vì gặp MOVED?
-11. `ASK` có ý nghĩa ngắn hạn nào khi slot đang di chuyển?
-12. Vì sao client **không** cập nhật owner slot lâu dài chỉ do ASK?
-13. `ASKING` phải được gửi tới node nào và trên connection nào?
-14. Nếu `ASKING` chạy trên conn1 nhưng lệnh GET trên conn2 thì có vấn đề gì?
-15. `MIGRATING` ở nguồn và `IMPORTING` ở đích khác nhau thế nào?
-16. Trong migration, tại sao A có thể xử lý key1 nhưng trả ASK với key2 cùng slot?
-17. Sau finalization, A có thể trả MOVED thay vì ASK trong điều kiện nào?
-18. Vì sao một node B đang IMPORTING không tự trở thành slot owner chính thức?
-19. `redis-cli -c` khác redis-cli thường ra sao?
-20. Vì sao lỗi CROSSSLOT không thể được sửa chỉ bằng cách đổi IP node?
-21. Khi nào có thể xuất hiện TRYAGAIN trong lúc slot rehashing?
-22. Vì sao CLUSTERDOWN không đồng nghĩa một MOVED redirect?
-23. JedisCluster giúp gì mà một Jedis connection standalone không giải quyết mặc định?
-24. Dùng connection pool sai cách có thể làm hỏng giao thức ASKING như thế nào?
-25. Nếu client gọi `MGET` qua hai slot bằng hai GET riêng, có snapshot nguyên tử không?
-26. WATCH/MULTI/EXEC có thể tự chuyển state giữa hai connection khi redirect không?
-27. Lua/EVALSHA và Redis Functions có thể gặp vấn đề gì khi chuyển sang node mới?
-28. Replica read với READONLY có bảo đảm giá trị mới nhất không?
-29. Redis Cluster failover ảnh hưởng slot cache và role/node routing như thế nào?
-30. Khi MOVE/ASK target không reachable từ Kubernetes pod, cần kiểm tra cấu hình nào?
-31. Vì sao retry `INCR` sau timeout có thể gây double write?
-32. Có thể khẳng định dữ liệu không mất chỉ vì client xử lý MOVED thành công không?
-33. Vì sao metrics ASK có thể tăng khi resharding, còn MOVED tăng khi slot owner đổi?
-34. Có nên gọi `CLUSTER SETSLOT` trên production để “sửa” một MOVED error của app không?
-35. Những tiêu chí nào chứng minh một client phục hồi chính xác sau resharding/failover?
+1. How many hash slots does Redis Cluster have, and how are they numbered?
+2. Which portion of a key does the CRC16 modulo 16384 formula hash?
+3. Which multi-key scenarios do hash tags solve?
+4. Do two different hash tags necessarily map to two different slots?
+5. How do `CLUSTER KEYSLOT`, `CLUSTER SLOTS`, and `CLUSTER SHARDS` serve different purposes?
+6. Is a Cluster client's slot map static config or a cache that can become stale?
+7. Why might a client receive `MOVED` after resharding finishes?
+8. What does `-MOVED 12830 B:6379` mean?
+9. After MOVED, how should the client update its slot map?
+10. Why shouldn't `ASKING` be sent merely on encountering MOVED?
+11. What short-term meaning does `ASK` carry while a slot migrates?
+12. Why must a client **not** permanently update slot ownership from ASK alone?
+13. Which node and connection must receive `ASKING`?
+14. What goes wrong if `ASKING` runs on conn1 while GET runs on conn2?
+15. How do `MIGRATING` on source and `IMPORTING` on destination differ?
+16. During migration, why can A handle key1 yet return ASK for key2 in the same slot?
+17. Under what condition after finalization does A return MOVED instead of ASK?
+18. Why does an IMPORTING node B not automatically become the official slot owner?
+19. How does `redis-cli -c` differ from plain redis-cli?
+20. Why can CROSSSLOT never be fixed merely by changing node IPs?
+21. When can TRYAGAIN appear during slot rehashing?
+2. Why does CLUSTERDOWN not mean a simple MOVED redirect?
+23. What does JedisCluster provide that a standalone Jedis connection lacks by default?
+24. How can misusing a connection pool break the ASKING protocol?
+25. If a client simulates cross-slot `MGET` with two separate GETs, is there an atomic snapshot?
+26. Can WATCH/MULTI/EXEC automatically carry state across two connections upon redirect?
+27. What issues can Lua/EVALSHA and Redis Functions face when moving to a new node?
+28. Does a replica read with READONLY guarantee the newest value?
+29. How does Redis Cluster failover affect slot caches and role/node routing?
+30. When a MOVED/ASK target is unreachable from a Kubernetes pod, which config needs checking?
+31. Why can retrying `INCR` after a timeout cause a double write?
+32. Can we claim no data was lost just because the client handled MOVED cleanly?
+33. Why do ASK metrics rise during resharding while MOVED rises when slot owners shift?
+34. Should you call `CLUSTER SETSLOT` in production to "fix" an app's MOVED errors?
+35. What criteria prove a client recovers cleanly after resharding/failover?
 
-## 20. Tổng kết và checklist xử lý redirect
+## 20. Summary and Redirect Handling Checklist
 
-| Triệu chứng hoặc yêu cầu | Ý nghĩa | Hành động phù hợp |
+| Symptom or requirement | Meaning | Appropriate action |
 |---|---|---|
-| `MOVED slot target` | Slot owner được chỉ về node khác | Route lại, update/refresh slot map |
-| `ASK slot target` | Lệnh tạm sang importing node | `ASKING` rồi command trên **cùng connection**; giữ slot map |
-| `CROSSSLOT` | Các key trong command khác slot | Sửa key design/command, không auto redirect |
-| `TRYAGAIN` | Trạng thái tạm trong migration hoặc trường hợp tương ứng | Retry có giới hạn, quan sát reshard |
-| `CLUSTERDOWN` | Cluster không sẵn sàng theo cấu hình | Kiểm tra cluster health/slots/nodes |
-| `READONLY` khi ghi | Gửi write nhầm replica | Refresh primary routing/role |
-| `NOSCRIPT` ở node đích | Script cache không có SHA | Tải source lại hoặc triển khai Functions |
-| Network timeout | Command có thể đã chạy hoặc chưa | Không retry non-idempotent mù quáng |
-| MOVED liên tục | Slot cache stale hoặc topology/endpoint lỗi | Refresh mapping, điều tra cluster state |
-| ASK kéo dài bất thường | Migration có thể bị kẹt | Kiểm tra MIGRATING/IMPORTING và runbook |
-| Bootstrap OK nhưng redirect timeout | Announced endpoint không reachable | Kiểm tra network, NAT, TLS, DNS |
-| Replica trả state cũ | Replication lag | Quy định read preference, đối soát |
+| `MOVED slot target` | Slot owner points to another node | Reroute, update/refresh slot map |
+| `ASK slot target` | Command temporarily goes to importing node | `ASKING` then command on **same connection**; keep slot map |
+| `CROSSSLOT` | Keys in command belong to different slots | Fix key design/command, do not auto-redirect |
+| `TRYAGAIN` | Temporary state during migration or similar | Bounded retry, inspect resharding |
+| `CLUSTERDOWN` | Cluster not ready per configuration | Check cluster health/slots/nodes |
+| `READONLY` on write | Write sent to replica | Refresh primary routing/roles |
+| `NOSCRIPT` on target node | Script cache lacks SHA | Reload source or deploy Functions |
+| Network timeout | Command may or may not have run | Do not blindly retry non-idempotent ops |
+| Continuous MOVED | Stale slot cache or broken topology/endpoint | Refresh map, investigate cluster state |
+| Abnormally prolonged ASK | Migration may be stuck | Check MIGRATING/IMPORTING and runbook |
+| Bootstrap OK yet redirect times out | Announced endpoint unreachable | Check network, NAT, TLS, DNS |
+| Replica returns stale state | Replication lag | Define read preferences, reconcile |
 
-### Checklist trước khi đưa Java client vào production
+### Checklist Before Deploying the Java Client to Production
 
-- [ ] Dùng Cluster-aware driver đã kiểm thử với version Redis/Jedis/Lettuce hiện tại.
-- [ ] Bootstrap từ nhiều seed endpoints hợp lệ.
-- [ ] Tính và route slot đúng, có hỗ trợ hash tag.
-- [ ] MOVED cập nhật/refresh topology; ASK gửi ASKING trên đúng connection và không đổi slot owner lâu dài.
-- [ ] Có redirect budget, connect timeout, command timeout và cơ chế topology refresh không gây storm.
-- [ ] ACL/TLS/endpoint của **mọi primary/replica mục tiêu** truy cập được từ ứng dụng.
-- [ ] Các key cần multi-key operation được thiết kế cùng slot.
-- [ ] Có xử lý TRYAGAIN, CROSSSLOT, CLUSTERDOWN và lỗi connection rõ ràng.
-- [ ] Retry non-idempotent được bảo vệ bằng idempotency/reconciliation ở nghiệp vụ.
-- [ ] Script/Function sẵn sàng trên những node có thể nhận key sau migration.
-- [ ] Quan sát MOVED/ASK counts, p95/p99, topology refresh và retry failures.
-- [ ] Đã test resharding, failover và node endpoint discovery trong môi trường lab.
-- [ ] Đã xác định RPO/RTO và cách đối soát Redis state sau failover.
+- [ ] Use a Cluster-aware driver tested with your current Redis/Jedis/Lettuce version.
+- [ ] Bootstrap from multiple valid seed endpoints.
+- [ ] Compute and route slots accurately, supporting hash tags.
+- [ ] MOVED updates/refreshes topology; ASK sends ASKING on the exact connection without permanently changing slot ownership.
+- [ ] Enforce redirect budgets, connect timeouts, command timeouts, and topology refresh limits to avoid storms.
+- [ ] ACLs/TLS/endpoints of **all target primaries/replicas** are reachable from the application.
+- [ ] Keys needing multi-key operations are designed in the same slot.
+- [ ] Explicit handling for TRYAGAIN, CROSSSLOT, CLUSTERDOWN, and connection errors.
+- [ ] Non-idempotent retries protected by business idempotency/reconciliation.
+- [ ] Scripts/Functions deployed to nodes that may receive keys after migration.
+- [ ] Monitor MOVED/ASK counts, p95/p99, topology refreshes, and retry failures.
+- [ ] Tested resharding, failover, and endpoint discovery in a lab environment.
+- [ ] Defined RPO/RTO and post-failover Redis state reconciliation.
 
-**Ghi nhớ:** Redis Cluster dùng **16.384 hash slots**, còn client giữ một **bảng định tuyến có thể cũ**. `MOVED` hướng dẫn cập nhật/refresh chủ sở hữu slot. `ASK` chỉ hướng dẫn gửi **lệnh hiện tại** sang importing node và yêu cầu `ASKING` ngay trước command trên **cùng connection**; không cập nhật slot map chỉ vì ASK. Khi cluster reshard hoặc failover, driver phải xử lý redirect có giới hạn và làm mới topology. **Routing đúng không phải bảo đảm durability hoặc exactly-once**: timeout, replica lag, multi-key migration và giới hạn transaction xuyên slot vẫn cần thiết kế ở lớp ứng dụng.
+**Remember:** Redis Cluster uses **16,384 hash slots**, while clients hold a **routing table that can go stale**. `MOVED` instructs updating/refreshing the slot owner. `ASK` directs only **the current command** to an importing node and requires `ASKING` immediately before the command on **the same connection**; never update the slot map solely on ASK. During resharding or failover, drivers must handle bounded redirects and refresh topology. **Correct routing does not guarantee durability or exactly-once execution**: timeouts, replica lag, multi-key migration, and cross-slot transaction limits still require application-layer design.

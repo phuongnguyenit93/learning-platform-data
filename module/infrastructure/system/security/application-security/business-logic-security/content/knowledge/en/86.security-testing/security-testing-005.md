@@ -1,326 +1,326 @@
-# Replay attack test — Kiểm thử tấn công phát lại yêu cầu
+# Replay Attack Test — Testing Request Replay Attacks
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Một yêu cầu từng hợp lệ không nhất thiết được phép tạo hiệu lực nhiều lần. Nếu hệ thống nhận lại yêu cầu thu tiền, hoàn tiền, sử dụng ưu đãi hoặc xác nhận phê duyệt mà tiếp tục thực hiện như một thao tác mới, người gọi có thể lợi dụng bản sao của yêu cầu cũ để phá quy tắc nghiệp vụ.
+A request that was once valid is not necessarily allowed to create effects multiple times. If the system accepts a replayed charge, refund, promotion redemption, or approval confirmation and continues executing it as a new operation, a caller can exploit a copy of an old request to break business rules.
 
-**Replay attack test** là kiểm thử việc phát lại yêu cầu, thông điệp hoặc bằng chứng ủy quyền đã tồn tại, nhằm xác định hệ thống có ngăn hiệu lực không được phép hay không. Điểm cần quan sát là tác động nghiệp vụ và quyền truy cập, không chỉ việc server nhận ra hai request giống nhau.
+A **replay attack test** tests the replay of an existing request, message, or authorization evidence to determine whether the system prevents unauthorized effects. What matters is observing business impact and access rights, not merely whether the server recognizes two identical requests.
 
-Bài học thuộc module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`, tập trung vào business invariants, state machine, quyền theo đối tượng, transaction và idempotency. Các tình huống dùng tài khoản, dữ liệu, khóa ký và dịch vụ giả lập trong môi trường kiểm thử được kiểm soát.
+This lesson belongs to module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`, focusing on business invariants, state machines, object-level authorization, transactions, and idempotency. Scenarios use synthetic accounts, data, signing keys, and simulated services in a controlled test environment.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt replay attack với retry hợp lệ, yêu cầu trùng và thao tác mới.
-- Chuyển quy tắc nghiệp vụ thành kỳ vọng kiểm thử phát lại.
-- Kiểm tra idempotency, nonce, timestamp và chữ ký mà không coi một lớp bảo vệ là đủ cho mọi tình huống.
-- Phát lại sau thay đổi quyền, trạng thái, revision hoặc sau khi tiến trình bị gián đoạn.
-- Kiểm chứng hiệu lực đã commit và hiệu lực ngoài hệ thống, đồng thời bảo vệ dữ liệu trong bộ test.
+- Distinguish replay attacks from valid retries, duplicate requests, and new operations.
+- Translate business rules into replay test expectations.
+- Test idempotency, nonces, timestamps, and signatures without treating a single protection layer as sufficient for all scenarios.
+- Test replays after changes to permissions, state, revision, or after process interruption.
+- Verify committed effects and external effects while protecting sensitive data in the test suite.
 
-## 2. Phân biệt các tình huống dễ bị gọi chung là replay
+## 2. Distinguishing Scenarios Commonly Lumped Together as Replay
 
-| Tình huống | Đặc điểm | Kỳ vọng cần làm rõ |
-| --- | --- | --- |
-| Retry hợp lệ | Client chưa nhận kết quả và gửi lại cùng ý định | Theo dõi hoặc trả kết quả cũ, không cộng thêm hiệu lực |
-| Giao thông điệp lặp | Hệ thống giao lại cùng sự kiện | Consumer không áp dụng lại hiệu lực đã ghi nhận |
-| Replay độc hại | Người gọi cố dùng lại yêu cầu hoặc bằng chứng để có thêm lợi ích | Không tạo hiệu lực ngoài chính sách, không mở thêm quyền |
-| Yêu cầu mới giống nội dung | Người dùng thật sự muốn thực hiện lần thứ hai | Được xử lý nếu nghiệp vụ cho phép và điều kiện hiện tại đáp ứng |
-| Biến đổi yêu cầu cũ | Đổi khóa, ID, số tiền, đối tượng hoặc metadata | Không dùng biến đổi để vượt ràng buộc hoặc đổi nội dung đã xác nhận |
+| Scenario | Characteristics | Expectation to Clarify |
+|---|---|---|
+| Valid retry | Client did not receive a result and resends the same intent | Track or return the prior outcome without adding effects |
+| Duplicate message delivery | System redelivers the same event | Consumer does not reapply already-recorded effects |
+| Malicious replay | Caller tries to reuse a request or evidence for extra gain | Create no out-of-policy effect, grant no extra permissions |
+| New request with same content | User genuinely wants to perform the action a second time | Processed if domain allows and current preconditions hold |
+| Mutated old request | Swaps key, ID, amount, object, or metadata | Cannot use mutation to bypass constraints or alter confirmed content |
 
-Một lần chuyển tiền mới có cùng số tiền và người nhận có thể hoàn toàn hợp lệ. Ngược lại, đổi khóa idempotency không biến việc thực hiện lại cùng một yêu cầu hoàn tiền đã được duyệt thành một quyền hoàn tiền mới.
+A new money transfer with the same amount and recipient can be completely valid. Conversely, changing the idempotency key does not turn re-executing the same approved refund request into a new refund entitlement.
 
-Hệ thống cũng không cần luôn trả lỗi cho bản phát lại. Một webhook đã xử lý có thể được xác nhận lại thành công để bên gửi dừng retry, miễn không tạo thêm hiệu lực. Khi đó phản hồi thành công lần hai là hành vi đúng, còn khoản hoàn tiền thứ hai mới là dấu hiệu vi phạm.
+Nor must the system always return an error on a replay. An already-processed webhook may validly return success again so the sender stops retrying, provided no second effect occurs. In that case, a second success response is right behavior, whereas a second refund is the violation.
 
-## 3. Những điều chữ ký, token và kết nối an toàn không tự bảo đảm
+## 3. What Signatures, Tokens, and Secure Connections Do Not Guarantee on Their Own
 
-Chữ ký hợp lệ có thể chứng minh nội dung đến từ bên nắm khóa phù hợp và không bị sửa ngoài phạm vi cho phép. Một bản sao nguyên vẹn vẫn có thể giữ chữ ký hợp lệ. Vì vậy, kiểm tra chữ ký không tự chứng minh yêu cầu mới, chưa dùng hoặc còn phù hợp với trạng thái nghiệp vụ hiện tại.
+A valid signature can prove that contents originated from a party holding the corresponding key and were not altered outside permitted bounds. An intact copy still retains a valid signature. Therefore, signature verification does not automatically prove a request is fresh, unused, or still compatible with the current business state.
 
-Tương tự:
+Similarly:
 
-- Kết nối được bảo vệ không ngăn một client có quyền gửi lại chính yêu cầu của mình.
-- Access token còn hiệu lực thường có thể dùng cho nhiều request; không mặc định nó là bằng chứng dùng một lần.
-- Một mã định danh trong token chỉ chống phát lại nếu hợp đồng và phía nhận thật sự áp dụng quy tắc tương ứng.
-- Cơ chế chống yêu cầu giả mạo từ trình duyệt không thay thế kiểm soát giao dịch trùng.
-- Timestamp nằm trong cửa sổ chấp nhận không chứng minh thông điệp chưa từng được xử lý trong cửa sổ đó.
-- Khóa idempotency không cấp quyền xem kết quả và không thay thế kiểm tra theo đối tượng.
+- A protected connection does not stop an authorized client from resending its own request.
+- An unexpired access token can usually be used across multiple requests; do not assume it is single-use evidence.
+- An identifier inside a token prevents replay only if the contract and receiver actually enforce the corresponding rule.
+- Browser anti-CSRF protections do not replace duplicate-transaction controls.
+- A timestamp inside an acceptance window does not prove the message has never been processed during that window.
+- An idempotency key does not grant permission to view results and does not replace object-level checks.
 
-Kiểm thử cần chỉ ra lớp nào bảo vệ điều gì: tính toàn vẹn, nguồn gửi, độ mới, sử dụng một lần, quyền hành động hay số hiệu lực nghiệp vụ. Một test chữ ký sai bị chặn chưa chứng minh bản phát lại có chữ ký đúng cũng an toàn.
+Tests must specify which layer defends what: integrity, origin, freshness, single use, action permission, or business effect count. A test where an invalid signature is blocked does not prove that replaying a validly signed request is safe.
 
-## 4. Bắt đầu từ bất biến và danh tính nghiệp vụ
+## 4. Starting from Invariants and Business Identity
 
-### 4.1. Viết điều kiện cần bảo vệ
+### 4.1. Writing the conditions to protect
 
-Ví dụ trong hệ thống mua hàng và thanh toán:
+Examples in an ordering and payment system:
 
-1. Mỗi yêu cầu hoàn tiền được duyệt chỉ tạo tối đa một khoản hoàn tương ứng.
-2. Tổng hoàn có hiệu lực không vượt số tiền còn được phép hoàn theo chính sách.
-3. Một hồ sơ chỉ được đặt hàng theo revision đáp ứng điều kiện phê duyệt.
-4. Bằng chứng xác nhận dùng một lần không được dùng cho đối tượng, chủ thể hoặc hành động khác.
-5. Phát lại kết quả chỉ công bố dữ liệu cho người có quyền xem tại thời điểm truy cập theo chính sách.
-6. Yêu cầu quá hạn hoặc có nội dung bị thay đổi không tạo hiệu lực trái hợp đồng.
+1. Each approved refund request creates at most one corresponding refund.
+2. Total effective refunds do not exceed the refundable amount permitted by policy.
+3. A dossier may only be ordered against a revision meeting approval conditions.
+4. Single-use confirmation evidence cannot be used for another object, principal, or action.
+5. Result replay discloses data only to principals permitted to view it at access time per policy.
+6. Expired requests or requests with modified contents produce no out-of-contract effects.
 
-Không áp dụng bất biến quá rộng. Một giao dịch có thể được hoàn nhiều đợt hợp lệ; điều cần chặn là hoàn lặp cùng một yêu cầu hoặc hoàn quá phần còn được phép, không nhất thiết là mọi lần hoàn thứ hai.
+Do not over-broaden invariants. A transaction may validly be refunded in multiple installments; what must be blocked is replaying the same request or refunding beyond the remaining allowed portion, not necessarily every second refund.
 
-### 4.2. Phân biệt các định danh
+### 4.2. Distinguishing identifiers
 
-| Định danh | Vai trò minh họa | Nguy cơ nếu dùng sai |
-| --- | --- | --- |
-| Request ID | Theo dõi một lần gọi kỹ thuật | Đổi request ID làm hệ thống tưởng hiệu lực cũ là thao tác mới |
-| Idempotency key | Nhận diện một lần thao tác trong phạm vi đã định | Đổi khóa để thực hiện lại cùng quyền nghiệp vụ |
-| Event ID | Nhận diện một sự kiện từ nguồn đã xác minh | Chỉ khử trùng trong một instance hoặc một endpoint |
-| Business operation ID | Nhận diện yêu cầu hoàn, kỳ thu hoặc quyền sử dụng cụ thể | Thiếu ràng buộc nên nhiều đường vào tạo nhiều hiệu lực cho cùng quyền |
-| Nonce | Giá trị dùng theo quy tắc về độ mới hoặc dùng một lần | Không ràng buộc mục đích hoặc không tiêu thụ nguyên tử |
+| Identifier | Illustrative Role | Risk if Misused |
+|---|---|---|
+| Request ID | Traces one technical invocation | Changing request ID makes the system treat an old effect as a new operation |
+| Idempotency key | Identifies one operation within a defined scope | Rotating key to re-execute the same business entitlement |
+| Event ID | Identifies one event from a verified source | Deduplicating only inside one instance or one endpoint |
+| Business operation ID | Identifies a specific refund request, billing cycle, or usage right | Missing binding lets multiple entry points create multiple effects for the same right |
+| Nonce | Value governed by freshness or single-use rules | Not bound to purpose or not consumed atomically |
 
-Các định danh cần được đặt trong phạm vi phù hợp: tổ chức, nguồn sự kiện, loại thao tác hoặc không gian người gọi theo hợp đồng. Cùng một chuỗi ký tự không nhất thiết là cùng một thao tác ở mọi phạm vi; ngược lại, các request ID khác nhau vẫn có thể trỏ tới một hiệu lực nghiệp vụ duy nhất.
+Identifiers must be placed in their proper scope: organization, event source, operation type, or caller namespace per contract. The same string does not necessarily represent the same operation across all scopes; conversely, different request IDs can still point to one single business effect.
 
-## 5. Chuẩn bị kịch bản và mẫu yêu cầu phát lại
+## 5. Preparing Scenarios and Replay Request Templates
 
-### 5.1. Fixture có trường hợp hợp lệ đối chứng
+### 5.1. Fixtures with a valid control case
 
-Chuẩn bị một giao dịch đã thu `1000000 VND`, một yêu cầu hoàn `RF-1` được duyệt cho `300000 VND`, và một người gọi có quyền thực hiện yêu cầu đó. Không có phí hoặc giao dịch khác trong ví dụ.
+Prepare a captured transaction of `1000000 VND`, an approved refund request `RF-1` for `300000 VND`, and a caller authorized to execute that request. Assume no other fees or transactions in the example.
 
-Lần thực hiện hợp lệ phải tạo đúng một khoản hoàn `300000 VND`, còn phần có thể hoàn là `700000 VND`. Bản phát lại của cùng yêu cầu không được làm các giá trị này thay đổi thêm.
+The valid first execution must create exactly one refund of `300000 VND`, leaving `700000 VND` refundable. Replaying the same request must not change these values further.
 
-Đối chứng này quan trọng: nếu lần đầu cũng bị chặn vì fixture sai quyền hoặc sai trạng thái, lần phát lại bị chặn không chứng minh cơ chế chống replay đang hoạt động.
+This control is critical: if the first attempt is also blocked due to bad fixture permissions or state, a blocked replay proves nothing about anti-replay defenses.
 
-### 5.2. Lưu đủ thành phần để biết đang thử điều gì
+### 5.2. Saving enough details to know what is being tested
 
-Một mẫu yêu cầu kiểm thử có thể gồm:
+A test request template might include:
 
 ```yaml
 scenario: refund-request-replay
-actor: Người có quyền thực hiện RF-1 trong tổ chức A
-resource: Giao dịch đã thu 1000000 VND
+actor: Principal authorized to execute RF-1 in organization A
+resource: Captured transaction of 1000000 VND
 businessOperationId: RF-1
 approvedAmount: 300000
 currency: VND
 idempotencyKey: key-for-RF-1
-replayMode: Gửi lại cùng lệnh sau khi lần đầu hoàn tất
+replayMode: Resend the same command after the first execution completes
 expected:
   effectiveRefundCountForRF1: 1
   refundedTotal: 300000
   refundableRemaining: 700000
 ```
 
-Đây là mẫu mô tả trong bài học, không yêu cầu tạo thêm tệp. Khi có chữ ký, lưu chính xác phần dữ liệu được ký theo hợp đồng kiểm thử. Nếu chữ ký áp dụng trên byte của body, việc parse rồi ghi JSON lại có thể thay đổi byte và biến test phát lại thành test chữ ký sai.
+This is a descriptive template in the lesson, not a request to create an extra file. When signatures are involved, save the exact signed portion per the test contract. If the signature covers raw body bytes, parsing and re-serializing JSON can alter bytes and turn a replay test into an invalid-signature test.
 
-Dùng dữ liệu tổng hợp và thông tin xác thực riêng cho test. Không sao chép token production hoặc đưa khóa ký, cookie và payload riêng tư vào báo cáo. Mẫu tái hiện cần có thời hạn lưu và kiểm soát truy cập phù hợp.
+Use synthetic data and test-only credentials. Never copy production tokens or embed signing keys, cookies, or private payloads in reports. Reproduction artifacts need appropriate retention limits and access controls.
 
-## 6. Kiểm thử phát lại nguyên bản
+## 6. Testing Exact Replay
 
-Bắt đầu bằng bản phát lại không thay đổi ý nghĩa yêu cầu. Có thể đổi metadata theo dõi nếu hợp đồng xác định nó không tham gia danh tính hoặc chữ ký, nhưng phải biết rõ điều đó.
+Start with a replay that does not alter the request's meaning. You may vary tracking metadata if the contract defines it as outside identity or signature scope, provided you do so deliberately.
 
 ```text
 given:
-  RF-1 đã được duyệt cho 300000 VND
-  người gọi có quyền, giao dịch còn đủ phần được hoàn
-  K là khóa của lần thực hiện RF-1
+  RF-1 is approved for 300000 VND
+  caller is authorized, transaction has sufficient remaining refundable amount
+  K is the key for this execution of RF-1
 
 when:
-  gửi yêu cầu executeRefund(RF-1, K)
-  chờ kết quả cuối cùng và xác nhận thành công
-  ghi snapshot dữ liệu đã commit
-  gửi lại cùng yêu cầu một hoặc nhiều lần
-  chờ các thao tác liên quan kết thúc theo hợp đồng
+  send request executeRefund(RF-1, K)
+  wait for final outcome and confirm success
+  record committed data snapshot
+  resend the same request one or more times
+  wait for related operations to finish per contract
 
 then:
-  RF-1 vẫn có đúng một khoản hoàn có hiệu lực
-  tổng hoàn của giao dịch vẫn là 300000 VND
-  phần còn được hoàn vẫn là 700000 VND
-  kết quả được công bố tuân thủ hợp đồng phát lại và quyền truy cập
-  không có hiệu lực ngoài hệ thống bị cộng lặp
+  RF-1 still has exactly one effective refund
+  total refunded on the transaction remains 300000 VND
+  remaining refundable amount remains 700000 VND
+  returned outcome obeys replay contract and access permissions
+  no external effects are double-applied
 ```
 
-Không bắt buộc mọi lần gọi trả cùng mã HTTP hoặc cùng body từng byte. Lần đầu có thể đang xử lý, lần sau hoàn tất; mã theo dõi request có thể khác. Các giá trị thuộc kết quả nghiệp vụ đã hoàn tất, chẳng hạn định danh khoản hoàn, số tiền và tiền tệ, phải phản ánh đúng hiệu lực cũ.
+Not every invocation has to return the exact same HTTP code or byte-identical body. The first call might be in progress while the next completes; request tracking codes may differ. Fields belonging to the completed business outcome—such as refund ID, amount, and currency—must reflect the original effect.
 
-Kiểm tra log hoặc bộ đếm số lần thử tăng là hợp lệ nếu đó là hành vi được thiết kế. Thuộc tính cần bảo vệ không phải “không có bất cứ bản ghi mới nào”, mà là không có thêm hiệu lực nghiệp vụ trái chính sách.
+Seeing log entries or attempt counters increment is valid if that is designed behavior. The protected property is not "zero new records of any kind," but zero additional out-of-policy business effects.
 
-## 7. Ma trận biến thể để tránh chỉ kiểm tra một đường phát lại
+## 7. Variant Matrix to Avoid Testing Only One Replay Path
 
-| Biến thể | Cách thử trong môi trường kiểm thử | Kỳ vọng cốt lõi |
-| --- | --- | --- |
-| Bản sao nguyên vẹn | Gửi lại cùng nội dung và định danh | Không tạo thêm hiệu lực |
-| Đổi request ID | Giữ nguyên ý định, đổi mã theo dõi kỹ thuật | Không coi đó là quyền thực hiện mới |
-| Đổi idempotency key | Giữ cùng business operation ID đã dùng | Ràng buộc nghiệp vụ vẫn ngăn thực hiện lại nếu chính sách chỉ cho một lần |
-| Cùng khóa, đổi số tiền | Khóa đã gắn với lệnh cũ, payload có ý nghĩa khác | Không thay nội dung đã ràng buộc, không thực hiện phần sửa |
-| Đổi đối tượng hoặc tổ chức | Thay ID ở path, body hoặc dữ liệu lồng nhau | Không vượt phạm vi quyền hoặc dùng bằng chứng sai đối tượng |
-| Phát lại qua endpoint khác | Dùng đường tích hợp hoặc chức năng khác cùng tạo hiệu lực | Các đường vào giữ cùng quy tắc nghiệp vụ |
-| Phát lại sau restart | Xóa trạng thái bộ nhớ bằng khởi động lại thành phần test | Bằng chứng đã xử lý cần thiết vẫn tồn tại bền vững |
-| Phát lại ở instance khác | Gửi các bản sao tới các instance trong môi trường test | Không phụ thuộc tập chống trùng cục bộ của một instance |
-| Sự kiện mới về cùng giao dịch | Dùng định danh sự kiện khác nhưng cùng hiệu lực nghiệp vụ | Xử lý theo quy tắc nguồn và đối tượng, không cộng tiền sai |
+| Variant | How to Test in the Test Environment | Core Expectation |
+|---|---|---|
+| Exact duplicate | Resend same content and identifiers | Create no extra effect |
+| Change request ID | Keep intent, change technical tracking ID | Do not treat as a new execution right |
+| Change idempotency key | Keep same already-used business operation ID | Business constraint still blocks re-execution if policy allows only once |
+| Same key, changed amount | Key already bound to old command, payload has different meaning | Do not alter bound content, do not execute modified amount |
+| Change object or organization | Swap ID in path, body, or nested data | Do not exceed permission scope or reuse evidence on wrong object |
+| Replay via another endpoint | Use another integration path or feature producing the same effect | Entry points enforce the same business rules |
+| Replay after restart | Clear in-memory state by restarting test component | Necessary processed evidence persists durably |
+| Replay on another instance | Send copies to different instances in the test environment | Do not rely on a single instance's local deduplication set |
+| New event for same transaction | Use different event ID yet same business effect | Handle per source and object rules without double-crediting |
 
-Với mỗi biến thể, giữ các tiền điều kiện khác đủ tương đồng. Nếu đổi ID sang một đối tượng không tồn tại, kết quả từ chối chưa chứng minh hệ thống bảo vệ một đối tượng tồn tại ngoài phạm vi.
+For every variant, keep other preconditions sufficiently similar. If you swap the ID to a non-existent object, rejection does not prove the system protects an existing out-of-scope object.
 
-Cùng khóa nhưng khác nội dung chỉ có kỳ vọng xung đột khi khóa đã được ràng buộc theo hợp đồng. Một yêu cầu lỗi định dạng bị từ chối trước bước đăng ký có thể chưa chiếm khóa; cần nêu rõ trạng thái đó trong test.
+Same key with different contents expects a conflict only once the key has been bound per contract. A malformed request rejected before registration may not have claimed the key yet; note that state clearly in the test.
 
-## 8. Kiểm thử nonce, timestamp và chữ ký
+## 8. Testing Nonces, Timestamps, and Signatures
 
-### 8.1. Nonce chỉ có tác dụng khi được áp dụng đúng hợp đồng
+### 8.1. Nonces only help when enforced per contract
 
-Nếu một bằng chứng xác nhận được quy định dùng một lần, kiểm thử lần sử dụng đầu hợp lệ rồi phát lại cùng nonce. Phải quan sát hiệu lực thực tế, kể cả khi hai lần gửi đồng thời.
+If a confirmation evidence token is specified as single-use, test its valid first use and then replay the same nonce. Real effects must be observed, including when both submissions arrive concurrently.
 
-Các thuộc tính quan trọng:
+Key properties:
 
-- Nonce được ràng buộc với mục đích, chủ thể hoặc phạm vi và đối tượng cần thiết theo thiết kế.
-- Đổi số tiền, revision hay người nhận không tái sử dụng được bằng chứng cũ cho nội dung mới.
-- Việc chiếm hoặc tiêu thụ nonce chịu được cạnh tranh giữa các instance.
-- Trạng thái đã dùng không mất chỉ vì tiến trình khởi động lại.
-- Yêu cầu chưa được xác thực hợp lệ không thể tùy tiện tiêu thụ nonce của thao tác thật để chặn người dùng hợp lệ.
+- The nonce is bound to the purpose, principal or scope, and object required by design.
+- Changing amount, revision, or recipient cannot reuse old evidence for new contents.
+- Claiming or consuming the nonce withstands cross-instance concurrency.
+- Used state is not lost solely because a process restarts.
+- Unauthenticated or invalid requests cannot arbitrarily consume a real operation's nonce to lock out legitimate users.
 
-Không mặc định mọi nonce hoặc token đều phải dùng một lần. Trước hết xác định quy tắc của loại bằng chứng đang kiểm thử, tránh áp yêu cầu giao dịch một lần lên một access token được thiết kế cho nhiều request.
+Do not assume every nonce or token must be single-use. First determine the rules of the evidence type under test, avoiding applying single-transaction rules to an access token designed for multiple requests.
 
-### 8.2. Cửa sổ thời gian
+### 8.2. Time windows
 
-Với timestamp được ký, sinh các mốc nằm trong cửa sổ chấp nhận, sát biên, quá cũ và quá xa trong tương lai theo mức lệch đồng hồ được cho phép. Dùng nguồn thời gian có thể điều khiển trong môi trường test, thay vì chờ thời gian thật dài hoặc thay đổi đồng hồ toàn máy một cách thiếu kiểm soát.
+For signed timestamps, generate timestamps inside the acceptance window, right on the boundary, too old, and too far in the future according to allowed clock skew. Use a controllable clock in the test environment rather than waiting long real durations or mutating the system-wide clock uncontrollably.
 
-Kiểm tra cả ba việc:
+Verify all three points:
 
-1. Chữ ký hợp lệ nhưng thời gian không còn hợp lệ có bị xử lý đúng chính sách không?
-2. Phát lại nhiều lần trong cửa sổ còn hợp lệ có tạo thêm hiệu lực không?
-3. Sửa timestamp mà không tạo chữ ký hợp lệ mới có bị chặn không?
+1. Is a validly signed request with an out-of-window timestamp handled per policy?
+2. Does replaying multiple times inside the valid window produce extra effects?
+3. Is modifying the timestamp without producing a new valid signature blocked?
 
-Timestamp giới hạn khoảng thời gian một bản sao có thể được chấp nhận; nó không tự loại các bản sao trong khoảng đó.
+Timestamps bound the period during which a copy may be accepted; they do not by themselves eliminate duplicates within that period.
 
-### 8.3. Thời hạn giữ dữ liệu chống phát lại
+### 8.3. Retention duration for anti-replay data
 
-Thời gian lưu nonce hoặc bản ghi chống trùng phải phù hợp với toàn bộ khoảng mà cùng bằng chứng còn có thể được chấp nhận, bao gồm quy tắc lệch đồng hồ và các đường xử lý liên quan. Không chỉ chọn thời hạn theo cảm giác.
+Retention for nonces or deduplication records must cover the entire window during which the same evidence can still be accepted, including clock-skew rules and related processing paths. Never pick retention intervals by guesswork.
 
-Ví dụ hợp đồng kiểm thử cho phép timestamp đi trước thời gian phía nhận tối đa 30 giây và chấp nhận tuổi thông điệp tối đa 5 phút. Thông điệp có timestamp `10:00:00` có thể được tiếp nhận lần đầu lúc `09:59:30` và vẫn hợp lệ về tuổi tới biên `10:05:00`, tùy quy tắc bao gồm biên của hợp đồng.
+For example, a test contract allows timestamps up to 30 seconds ahead of receiver time and accepts message ages up to 5 minutes. A message timestamped `10:00:00` can first be accepted at `09:59:30` and remain valid in age up to boundary `10:05:00`, depending on boundary-inclusiveness rules.
 
-Nếu bản ghi chống phát lại bị xóa sau 5 phút tính từ lúc nhận đầu, nó có thể biến mất lúc `10:04:30`, trong khi bản sao vẫn nằm trong cửa sổ thời gian. Test nên tạo đúng khoảng hở đó để kiểm tra việc dùng lại bằng chứng.
+If the anti-replay record is purged 5 minutes after first receipt, it could disappear at `10:04:30` while a replay still falls inside the time window. Tests should deliberately construct that gap to verify evidence reuse protection.
 
-Ràng buộc nghiệp vụ dài hạn có thể cần tồn tại lâu hơn cửa sổ nonce. Xóa dữ liệu chống trùng ngắn hạn không đồng nghĩa một yêu cầu hoàn tiền cũ được quyền thực hiện lại.
+Long-term business constraints may need to outlive the nonce window. Purging short-term deduplication data does not mean an old refund request becomes eligible to run again.
 
-### 8.4. Envelope mới, cùng sự kiện cũ
+### 8.4. New envelope, same old event
 
-Một nguồn tích hợp có thể ký lại lần giao sau bằng timestamp mới. Khi hợp đồng cho phép điều đó, kiểm thử cùng event ID hoặc cùng hiệu lực nghiệp vụ trong envelope mới được xác thực hợp lệ. Không chỉ dựa vào chữ ký hoặc timestamp nguyên bản để nhận diện sự kiện đã xử lý.
+An integration source may re-sign a redelivery with a fresh timestamp. When the contract allows this, test the same event ID or business effect inside a validly authenticated new envelope. Do not rely solely on the original signature or timestamp to detect already-processed events.
 
-Nếu nội dung sự kiện bị sửa trái hợp đồng, cần từ chối hoặc xử lý xung đột phù hợp. Một chữ ký hợp lệ từ nguồn có quyền gửi không tự cho phép nguồn đó ghi đè lịch sử hiệu lực đã hoàn tất.
+If event contents are modified out of contract, reject or handle the conflict properly. A valid signature from an authorized sender does not grant that sender permission to overwrite completed effect history.
 
-## 9. Phát lại sau thay đổi quyền, trạng thái và phê duyệt
+## 9. Replay After Changes in Permissions, State, and Approvals
 
-### 9.1. Quyền đã bị thu hồi
+### 9.1. Revoked permissions
 
-Cho người dùng thực hiện hợp lệ, sau đó thu hồi quyền đọc hoặc quyền thao tác theo cơ chế của hệ thống và phát lại yêu cầu cũ. Tách hai câu hỏi:
+Let a user execute validly, then revoke read or action permissions via the system's mechanism and replay the old request. Separate two questions:
 
-- Có tạo thêm hiệu lực hay không?
-- Có công bố dữ liệu mà người gọi không còn được phép xem hay không?
+- Is an extra effect created?
+- Is data disclosed that the caller is no longer permitted to see?
 
-Một cơ chế trả ngay kết quả từ bộ nhớ idempotency trước kiểm tra quyền công bố có thể không tạo giao dịch trùng nhưng vẫn làm lộ dữ liệu. API tra cứu mã thao tác, đường tải kết quả và thông báo lỗi cũng cần được kiểm tra.
+A mechanism returning cached idempotency results before checking disclosure authorization may prevent duplicate transactions while still leaking data. Operation lookup APIs, result download endpoints, and error messages must also be checked.
 
-Chính sách thu hồi có thể có điểm hiệu lực hoặc độ trễ được cam kết. Test phải đối chiếu với cam kết đó; không mặc định mọi phiên, token và bộ nhớ đệm đều thay đổi tức thời.
+Revocation policies may have a specific effective point or published propagation delay. Tests must align with that commitment; do not assume every session, token, and cache changes instantaneously.
 
-### 9.2. Revision đã được sửa
+### 9.2. Modified revision
 
-Sau khi revision 7 được duyệt, sửa trường trọng yếu tạo revision 8. Thử phát lại lệnh đặt hàng cũ, bằng chứng phê duyệt cũ hoặc payload tự khai revision được duyệt.
+After revision 7 is approved, edit a critical field to create revision 8. Try replaying the old order placement command, old approval evidence, or a payload self-declaring the approved revision.
 
-Nếu thao tác cũ chưa từng hoàn tất, việc tiếp nhận lại không được tạo đơn với nội dung revision 8 dựa trên phê duyệt revision 7. Nếu thao tác cũ đã hoàn tất đúng theo snapshot revision 7, phát lại chỉ có thể trả kết quả cũ theo quyền, không tạo thêm đơn và không đổi nội dung lịch sử sang revision 8.
+If the old operation never completed, re-accepting it must not create an order with revision 8 contents based on revision 7's approval. If the old operation already completed properly under the revision 7 snapshot, replay may only return the prior outcome per permissions—never creating an extra order or mutating historical contents to revision 8.
 
-### 9.3. Trạng thái cuối và giá đã thay đổi
+### 9.3. Terminal states and changed prices
 
-Thử phát lại sau khi đối tượng bị hủy, đóng hoặc hết hiệu lực theo chính sách. Phân biệt trả kết quả của một hiệu lực đã xảy ra với tạo hiệu lực mới trên trạng thái hiện tại.
+Test replay after an object is cancelled, closed, or expired per policy. Distinguish returning the result of an already-executed effect from creating a new effect against the current state.
 
-Một kết quả thu tiền đã hoàn tất không được tính lại thành số tiền khác vì giá hiện tại đổi. Ngược lại, một thao tác mới sau khi sửa dữ liệu phải kiểm tra giá, quyền và trạng thái hiện tại; không dùng yêu cầu cũ làm giấy phép bỏ qua các bước đó.
+A completed charge result must not be recalculated into a different amount because current prices changed. Conversely, a new operation after data edits must check current price, permissions, and state; never use an old request as a pass to skip those checks.
 
-## 10. Phát lại quanh transaction và lỗi tiến trình
+## 10. Replay Around Transactions and Process Faults
 
-Chống replay không chỉ là lưu một cờ `used`. Thời điểm lưu cờ so với hiệu lực nghiệp vụ quyết định cả nguy cơ tạo trùng và nguy cơ làm mất thao tác hợp lệ.
+Anti-replay is not just saving a `used` flag. When the flag is saved relative to the business effect determines both the risk of duplicates and the risk of dropping valid operations.
 
-| Điểm gián đoạn | Nguy cơ | Kỳ vọng sau phục hồi và phát lại |
-| --- | --- | --- |
-| Trước đăng ký thao tác | Yêu cầu chưa được tiếp nhận bền vững | Có thể tiếp nhận theo hợp đồng nhưng vẫn giữ bất biến |
-| Sau đăng ký, trước hiệu lực | Cờ đã có nhưng công việc chưa xong | Có đường tiếp tục hoặc kết thúc rõ ràng, không coi mặc định đã thành công |
-| Sau ghi dữ liệu, trước commit | Dữ liệu nghiệp vụ chưa hoàn tất | Phần chưa commit được xử lý nguyên tử theo thiết kế |
-| Sau commit, trước phản hồi | Client không biết đã thành công | Nhận diện kết quả cũ, không thực hiện lại |
-| Sau hiệu lực ngoài, trước lưu kết quả | Khoản thu hoặc hoàn có thể đã xảy ra | Theo dõi, đối soát hoặc phát lại cùng định danh ngoài phù hợp |
+| Interruption Point | Risk | Expectation After Recovery and Replay |
+|---|---|---|
+| Before operation registration | Request not durably accepted | May be accepted per contract while still upholding invariants |
+| After registration, before effect | Flag exists yet work is incomplete | Clear continuation or termination path; do not assume success |
+| After data write, before commit | Business data incomplete | Uncommitted portion handled atomically per design |
+| After commit, before response | Client unaware of success | Recognize prior outcome, do not re-execute |
+| After external effect, before saving outcome | Charge or refund may have occurred | Track, reconcile, or replay with matching external ID |
 
-Với hiệu lực thuần database, kiểm thử xem bản ghi thao tác, sổ nghiệp vụ và sự kiện cần thiết có nhất quán tại commit hay không. Với dịch vụ ngoài, rollback database nội bộ không tự hoàn tác được khoản thu hoặc hoàn ở hệ thống khác.
+For pure database effects, verify whether the operation record, business ledger, and required events are consistent upon commit. With external services, local database rollback does not undo a charge or refund on another system.
 
-Một test có giá trị là cho server hoàn tất commit nhưng làm mất phản hồi, sau đó gửi lại cùng thao tác. Kỳ vọng là kết quả được khôi phục mà số hiệu lực không tăng.
+A high-value test lets the server finish committing while dropping the response, then resends the same operation. The expectation is recovering the result without increasing effect counts.
 
-Không coi timeout, lỗi mạng hoặc lỗi kỹ thuật là bằng chứng chắc chắn chưa có hiệu lực. Việc xóa bản ghi chống trùng rồi gửi một giao dịch mới trong trạng thái chưa rõ có thể chính là nguyên nhân tạo trùng.
+Never treat timeouts, network errors, or technical failures as proof that no effect occurred. Deleting a deduplication record and submitting a new transaction while state is unknown can itself cause duplicates.
 
-## 11. Phát lại đồng thời, giao trễ và đảo thứ tự
+## 11. Concurrent Replay, Delayed Delivery, and Out-of-Order Events
 
-### 11.1. Nhiều bản sao cùng lúc
+### 11.1. Multiple simultaneous copies
 
-Cho hai tác vụ độc lập gửi cùng yêu cầu và cùng định danh gần đồng thời. Dùng điểm đồng bộ đầu vào hoặc điểm điều khiển test có giới hạn thời gian để tiếp cận vùng tranh chấp.
+Have two independent tasks send the same request and identifier near-simultaneously. Use an entry sync barrier or time-bounded test control points to reach the contention window.
 
-Kiểm chứng việc đăng ký và tạo hiệu lực không có khoảng hở kiểu “cả hai cùng thấy chưa xử lý”. Đọc dữ liệu đã commit sau khi cả hai thao tác có kết quả cuối theo hợp đồng. Chỉ gửi tuần tự chưa kiểm tra được tình huống này.
+Verify registration and effect creation have no "both see unprocessed" gap. Read committed data after both operations reach terminal outcomes per contract. Sequential sends alone cannot test this scenario.
 
-Điểm điều khiển không được buộc request đang giữ khóa phải chờ request khác đi qua chính khóa đó. Khi triển khai đúng cố tình tuần tự hóa, bộ test phải cho phép cơ chế phân xử hoàn tất thay vì tự tạo deadlock.
+Control points must never force a lock-holding request to wait for another request to pass that same lock. When a correct implementation intentionally serializes, the test harness must allow arbitration to finish rather than inducing a deadlock.
 
-### 11.2. Thông điệp đến trễ
+### 11.2. Delayed messages
 
-Phát lại thông điệp sau khi bản ghi ngắn hạn đã được dọn hoặc sau khi worker khởi động lại. Hành vi phát lại phải được đối chiếu với cửa sổ cam kết, đồng thời các giới hạn nghiệp vụ còn hiệu lực phải tiếp tục đúng.
+Replay a message after short-term records were cleaned up or after a worker restarts. Replay behavior must match committed windows, and active business limits must continue to hold.
 
-Nếu thông điệp có thể được giao lại lâu hơn thời gian lưu khóa, cần kiểm tra cơ chế nhận diện dài hạn hoặc ràng buộc trên đối tượng mà thiết kế cung cấp. Không suy ra hiệu lực cũ đã biến mất chỉ vì một bảng chống trùng không còn dòng tương ứng.
+If messages can be redelivered beyond key retention time, inspect the long-term recognition or object-level constraints provided by the design. Never conclude an old effect vanished simply because a deduplication table no longer has a matching row.
 
-### 11.3. Sự kiện đảo thứ tự
+### 11.3. Out-of-order events
 
-Một sự kiện trạng thái cũ đến sau sự kiện mới có thể làm đối tượng lùi trạng thái hoặc phát sinh lại tác động. Sinh thứ tự giao khác nhau theo hợp đồng nguồn và kiểm tra state machine, phiên bản sự kiện hoặc quy tắc đối soát tương ứng.
+An older state event arriving after a newer one can regress an object's state or re-trigger side effects. Generate varied delivery orders per the source contract and check state machines, event versions, or corresponding reconciliation rules.
 
-Không sắp xếp mọi sự kiện theo thời gian do client tự khai rồi coi đó là thứ tự đáng tin cậy. Cần dựa vào định danh, phiên bản hoặc nguồn sự thật mà hệ thống thực sự cam kết sử dụng.
+Do not sort events by client-declared timestamps and treat that as trustworthy order. Rely on identifiers, versions, or the source of truth the system actually commits to using.
 
-## 12. Oracle: điều gì chứng minh bản phát lại không gây hại?
+## 12. Oracle: What Proves a Replay Caused No Harm?
 
-Oracle là căn cứ để kết luận kiểm thử đúng hay sai. Với replay, cần quan sát nhiều lớp thay vì chỉ đọc phản hồi.
+An oracle is the basis for deciding pass or fail. For replay, observe multiple layers rather than reading only the response.
 
-| Lớp | Bằng chứng minh họa |
-| --- | --- |
-| API | Kết quả phù hợp hợp đồng; không lộ dữ liệu ngoài quyền |
-| Thao tác | Một danh tính nghiệp vụ, nội dung đã ràng buộc không bị đổi |
-| Sổ nghiệp vụ | Số khoản thu hoặc hoàn, tổng giá trị và quan hệ bảo toàn đúng |
-| Đối tượng | Trạng thái, revision, phê duyệt và chủ sở hữu đúng |
-| Tích hợp ngoài | Số hiệu lực được chấp nhận đúng, định danh ngoài nhất quán |
-| Sự kiện | Không tạo thêm hiệu lực logic trái chính sách khi giao lại |
-| Kiểm toán | Có dấu vết cần thiết và không ghi bí mật |
+| Layer | Illustrative Evidence |
+|---|---|
+| API | Result matches contract; leaks no unauthorized data |
+| Operation | Single business identity, bound contents unaltered |
+| Business ledger | Charge/refund count, total value, and conservation equations accurate |
+| Object | State, revision, approval, and owner accurate |
+| External integration | Accepted effect count accurate, external IDs consistent |
+| Events | No extra out-of-policy logical effects on redelivery |
+| Audit | Required trail present without logging secrets |
 
-Phân biệt số lần gọi dịch vụ với số hiệu lực. Một dịch vụ ngoài có hợp đồng khử trùng có thể được gọi nhiều lần cho cùng thao tác nhưng chỉ tạo một khoản hoàn. Kiểm tra “chỉ gọi đúng một lần” có thể sai với một thiết kế retry hợp lệ.
+Distinguish service call count from effect count. An external service with a deduplication contract may be called multiple times for one operation while creating only one refund. Asserting "called exactly once" can falsely fail a valid retry design.
 
-Ngược lại, một dòng idempotency nội bộ không chứng minh ngoài hệ thống chỉ có một khoản hoàn. Bộ giả lập tích hợp nên ghi nhận cả định danh yêu cầu và các hiệu lực đã được chấp nhận.
+Conversely, a single internal idempotency row does not prove only one refund exists externally. The integration simulator should record both request identifiers and accepted effects.
 
-Với worker bất đồng bộ, xác định điểm kết thúc quan sát và chờ theo điều kiện có thời hạn. Hết thời hạn mà kết quả vẫn chưa rõ là thất bại hoặc cần điều tra; không đánh dấu an toàn chỉ vì chưa thấy dòng trùng ở lần truy vấn đầu.
+For asynchronous workers, define the observation endpoint and wait under a bounded condition. Timing out with an unclear outcome is a failure or requires investigation; do not mark safe just because no duplicate row appeared on the first query.
 
-Snapshot phải đọc dữ liệu đã commit bằng ngữ cảnh phù hợp. Transaction bao ngoài hoặc cache của framework test có thể che trạng thái thật nếu không được kiểm soát.
+Snapshots must read committed data through an appropriate context. Outer test transactions or framework caches can hide real state if uncontrolled.
 
-## 13. Ví dụ đầy đủ: cùng yêu cầu hoàn tiền, nhiều đường gửi
+## 13. Full Example: Same Refund Request, Multiple Submission Paths
 
-Sử dụng fixture giao dịch `1000000 VND`, yêu cầu `RF-1` đã duyệt `300000 VND` và một tích hợp hoàn tiền giả lập.
+Use the `1000000 VND` transaction fixture, `RF-1` approved for `300000 VND`, and a simulated refund integration.
 
-1. Thực hiện `RF-1` với khóa `K1`; dịch vụ ngoài xác nhận một khoản hoàn.
-2. Phát lại nguyên bản `RF-1, K1`; kiểm tra không tăng tổng hoàn.
-3. Gửi lại cùng `RF-1` với request ID mới; kiểm tra không coi là quyền hoàn mới.
-4. Gửi cùng `RF-1` với khóa `K2`; ràng buộc một lần cho yêu cầu hoàn vẫn phải ngăn khoản hoàn thứ hai.
-5. Phát lại thông báo hoàn thành từ tích hợp; không cộng tiền lần nữa vào sổ nội bộ.
-6. Khởi động lại worker rồi tra cứu; kết quả lịch sử vẫn nhất quán và chỉ được công bố đúng quyền.
+1. Execute `RF-1` with key `K1`; the external service confirms one refund.
+2. Replay `RF-1, K1` verbatim; verify refunded total does not increase.
+3. Resend the same `RF-1` with a new request ID; verify it is not treated as a new refund right.
+4. Send `RF-1` with key `K2`; the single-use constraint for the refund request must still block a second refund.
+5. Replay the completion notification from the integration; do not credit the internal ledger again.
+6. Restart the worker and query; historical outcomes remain consistent and are disclosed only per permissions.
 
-Kỳ vọng sau các bước trên:
+Expectations after these steps:
 
 ```text
-số khoản hoàn có hiệu lực của RF-1 = 1
-tổng hoàn của giao dịch = 300000 VND
-phần còn được hoàn = 700000 VND
+effective refund count for RF-1 = 1
+transaction refunded total = 300000 VND
+remaining refundable = 700000 VND
 ```
 
-Sau đó tạo yêu cầu độc lập `RF-2` được duyệt hợp lệ cho `200000 VND`. Nếu chính sách cho phép hoàn nhiều đợt, thực hiện `RF-2` phải thành công, làm tổng hoàn thành `500000 VND`, còn `500000 VND` có thể hoàn.
+Next, create an independent, validly approved request `RF-2` for `200000 VND`. If policy allows installment refunds, executing `RF-2` must succeed, bringing total refunded to `500000 VND`, with `500000 VND` remaining refundable.
 
-Đối chứng `RF-2` giúp phát hiện cơ chế chống trùng quá rộng, chẳng hạn cấm mọi lần hoàn thứ hai cho cùng giao dịch. Cơ chế đúng nhận diện quyền nghiệp vụ đã dùng, đồng thời giữ giới hạn tổng hợp trên giao dịch.
+The `RF-2` control catches overly broad deduplication, such as banning every second refund on the same transaction. The right mechanism recognizes the already-used business entitlement while preserving the transaction's aggregate limit.
 
-Trong bộ test tự động, nên tách các biến thể thành các ca độc lập khi có thể để lỗi ở một bước không che các bước sau. Giữ một số chuỗi dài có chủ đích cho rủi ro phụ thuộc lịch sử, restart hoặc phục hồi.
+In automated test suites, split variants into independent cases where possible so a failure in one step does not mask later steps. Keep a few deliberate long sequences for history-dependent risks, restarts, or recovery.
 
-## 14. Tự động hóa và sinh biến thể có ý nghĩa
+## 14. Automation and Generating Meaningful Variants
 
-Đặt kiểm thử ở lớp đủ để chứng minh rủi ro:
+Place tests at the layer sufficient to prove the risk:
 
-- Unit hoặc domain test cho ràng buộc theo yêu cầu nghiệp vụ, trạng thái và revision.
-- Integration test với database phù hợp cho đăng ký nguyên tử, transaction, restart và cạnh tranh.
-- API test cho phạm vi khóa, quyền, payload bị sửa và hợp đồng phản hồi.
-- Kiểm thử tích hợp ngoài cho chữ ký, timestamp, thông điệp trùng, timeout và đối soát.
-- Một số luồng toàn hệ thống cho các hiệu lực nhạy cảm đi qua nhiều thành phần.
+- Unit or domain tests for business-request, state, and revision constraints.
+- Integration tests with an appropriate database for atomic registration, transactions, restarts, and concurrency.
+- API tests for key scope, permissions, tampered payloads, and response contracts.
+- External integration tests for signatures, timestamps, duplicate messages, timeouts, and reconciliation.
+- Selected end-to-end flows for sensitive effects crossing multiple components.
 
-Với property-based testing, có thể sinh số lần phát lại, độ trễ, biến thể metadata, chủ thể, trạng thái ban đầu và điểm lỗi. Thuộc tính cốt lõi là số hiệu lực không vượt quyền của thao tác, trong khi lần thực hiện hợp lệ vẫn có thể hoàn tất.
+With property-based testing, you can generate replay counts, delays, metadata mutations, principals, initial states, and fault points. The core property is that effects never exceed the operation's entitlement while valid execution can still complete.
 
-Ví dụ giả mã:
+Pseudocode example:
 
 ```text
 forAll validRefundRequest, replayHistory:
@@ -335,45 +335,45 @@ forAll validRefundRequest, replayHistory:
     assert completedValidOperationIsNotLost
 ```
 
-Bộ sinh phải tạo đủ trường hợp thật sự tiếp cận cơ chế chống replay. Nếu đa số payload sai chữ ký hoặc sai định dạng từ đầu, test ít chứng minh được điều gì về phát lại một yêu cầu hợp lệ.
+Generators must produce enough cases that actually reach the anti-replay mechanism. If most payloads fail signatures or formatting upfront, tests prove little about replaying a valid request.
 
-Khi thu nhỏ phản ví dụ, giữ cùng danh tính thao tác, cùng phạm vi và điểm lỗi quan trọng. Nếu quá trình thu nhỏ biến bản phát lại thành hai thao tác mới độc lập, kết quả không còn kiểm tra cùng thuộc tính.
+When shrinking counterexamples, preserve operation identity, scope, and critical fault points. If shrinking turns a replay into two independent new operations, the result no longer tests the same property.
 
-Lưu seed, dữ liệu đã thu nhỏ và lịch lỗi đủ tái hiện. Với đồng thời, seed không luôn tái tạo được lịch của hệ điều hành; cần thêm mốc hoặc điểm điều khiển thích hợp.
+Save seeds, shrunk inputs, and fault schedules sufficient for reproduction. With concurrency, a seed does not always reproduce OS scheduling; add appropriate milestones or control points.
 
-## 15. Những kết luận sai cần tránh và cách báo cáo lỗi
+## 15. False Conclusions to Avoid and How to Report Bugs
 
-| Kết luận sai | Điều còn thiếu |
-| --- | --- |
-| “Có chữ ký nên không replay được” | Bản sao nguyên vẹn có thể giữ chữ ký hợp lệ |
-| “Có timestamp nên chỉ chạy một lần” | Nhiều bản sao vẫn có thể nằm trong cùng cửa sổ |
-| “Lần hai trả lỗi nên an toàn” | Hiệu lực có thể đã xảy ra trước khi trả lỗi |
-| “Lần hai trả thành công nên bị lỗi” | Có thể chỉ xác nhận lại kết quả cũ mà không tạo thêm hiệu lực |
-| “Đổi khóa là giao dịch mới hợp lệ” | Cùng quyền nghiệp vụ có thể đã được sử dụng |
-| “Có một dòng chống trùng là đủ” | Dữ liệu nghiệp vụ và tích hợp ngoài có thể không nhất quán |
-| “Xóa bản ghi cũ thì được thực hiện lại” | Hiệu lực và giới hạn nghiệp vụ dài hạn vẫn tồn tại |
-| “Biết khóa thì được đọc kết quả” | Vẫn cần kiểm tra quyền theo chủ thể và đối tượng |
-| “Không thấy dòng trùng ngay lập tức là đạt” | Worker hoặc thông điệp còn có thể tạo hiệu lực sau đó |
+| False Conclusion | What Is Missing |
+|---|---|
+| "It has a signature so it cannot be replayed" | An intact copy retains a valid signature |
+| "It has a timestamp so it runs only once" | Multiple copies can still fall inside the same window |
+| "The second call returned an error so it is safe" | The effect may have occurred before returning the error |
+| "The second call returned success so it is buggy" | It may merely confirm the old outcome without adding effects |
+| "Changing the key makes a valid new transaction" | The same business entitlement may already be spent |
+| "One deduplication row is enough" | Business data and external integration may be inconsistent |
+| "Purging old records allows re-execution" | Long-term effects and business limits still persist |
+| "Knowing the key allows reading the result" | Principal and object permissions still must be checked |
+| "No immediate duplicate row means pass" | A worker or message might still create the effect later |
 
-Một báo cáo lỗi nên nêu bất biến bị phá, tiền điều kiện, bản yêu cầu tổng hợp hoặc đã che bí mật, thứ tự phát lại, kết quả mong đợi, kết quả thực tế và bằng chứng đã commit. Nếu có hiệu lực ngoài, ghi định danh thao tác test và kết quả từ bộ giả lập hoặc môi trường kiểm thử tương ứng.
+A bug report should state the violated invariant, preconditions, synthesized or secret-redacted request, replay sequence, expected result, actual result, and committed evidence. If external effects occurred, include test operation IDs and outcomes from the corresponding simulator or test environment.
 
-Phân biệt lỗi hệ thống với fixture sai, oracle sai và kết quả chưa xác định do môi trường. Không sửa kỳ vọng thành chấp nhận hành vi hiện tại chỉ để test xanh. Nếu chính sách thay đổi hợp lệ, cập nhật phát biểu bất biến và các ca đối chứng liên quan cùng nhau.
+Distinguish system bugs from bad fixtures, flawed oracles, and environment-induced indeterminate results. Never alter expectations to accept current behavior just to make tests green. If policy legitimately changes, update invariant statements and related controls together.
 
-Khi tìm thấy lỗi thật, giữ ca tái hiện tối thiểu làm hồi quy, bổ sung các đường vào cùng tạo hiệu lực và chạy lại ở lớp quan sát được ranh giới lỗi. Không chỉ kiểm tra lại giao diện nếu lỗi nằm ở transaction hoặc consumer.
+When a real bug is found, keep the minimal reproduction case for regression, check sibling entry points producing the same effect, and re-run at a layer observing the failure boundary. Do not retest only the UI if the bug resides in a transaction or consumer.
 
-## 16. Danh sách kiểm tra cho replay attack test
+## 16. Checklist for Replay Attack Tests
 
-- Đã xác định một lần thao tác hợp lệ và quyền nghiệp vụ mà nó sử dụng.
-- Đã phân biệt request ID, idempotency key, event ID, nonce và business operation ID.
-- Đã có lần đầu thành công làm đối chứng, cùng thao tác mới hợp lệ khi nghiệp vụ cho phép.
-- Đã thử phát lại nguyên bản, đổi metadata và đổi khóa nhưng giữ cùng quyền nghiệp vụ.
-- Đã thử nội dung bị sửa, phạm vi khác và đường vào khác có liên quan.
-- Đã kiểm tra cửa sổ timestamp, ràng buộc nonce và chữ ký theo đúng hợp đồng.
-- Đã kiểm tra restart, nhiều instance và nhiều bản sao đồng thời nếu thuộc mô hình triển khai.
-- Đã thử phát lại sau thay đổi quyền, trạng thái, giá hoặc revision được duyệt.
-- Đã tiêm lỗi quanh commit và hiệu lực ngoài khi chúng ảnh hưởng kết quả.
-- Đã đọc dữ liệu đã commit, sổ nghiệp vụ và hiệu lực tích hợp cần thiết.
-- Đã xác định thời điểm kết thúc quan sát cho xử lý bất đồng bộ.
-- Đã bảo vệ thông tin xác thực, khóa ký và dữ liệu trong mẫu tái hiện.
+- Identified a single valid operation and the business entitlement it consumes.
+- Distinguished request ID, idempotency key, event ID, nonce, and business operation ID.
+- Included a successful first execution as a control, plus a valid new operation when domain allows.
+- Tested exact replay, changed metadata, and rotated keys holding the same business entitlement.
+- Tested modified contents, different scopes, and relevant alternate entry points.
+- Verified timestamp windows, nonce bindings, and signatures strictly per contract.
+- Tested restarts, multiple instances, and concurrent duplicates if part of deployment.
+- Tested replay after changes to permissions, state, price, or approved revision.
+- Injected faults around commit and external effects where they affect outcomes.
+- Read committed data, business ledgers, and required integration effects.
+- Defined the observation endpoint for asynchronous processing.
+- Protected credentials, signing keys, and sensitive data in reproduction artifacts.
 
-Một replay attack test có giá trị khi nó chứng minh yêu cầu cũ không thể tạo thêm quyền hoặc hiệu lực ngoài chính sách, đồng thời vẫn cho phép retry và các thao tác mới hợp lệ. Kết luận cần dựa trên danh tính nghiệp vụ, trạng thái đã commit và hiệu lực thực tế qua toàn bộ luồng xử lý.
+A replay attack test is valuable when it proves old requests cannot create extra entitlements or out-of-policy effects while still permitting valid retries and new operations. Conclusions must rest on business identity, committed state, and real effects across the entire processing flow.

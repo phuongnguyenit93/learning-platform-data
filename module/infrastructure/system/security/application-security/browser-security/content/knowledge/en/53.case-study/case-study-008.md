@@ -1,148 +1,148 @@
-# Case study: OAuth redirect URI cấu hình sai
+# Case study: Misconfigured OAuth Redirect URI
 
-Một ứng dụng web dùng đăng nhập một lần (SSO) qua OAuth 2.0 và OpenID Connect (OIDC). Sau khi đội vận hành đổi domain, người dùng bắt đầu gặp lỗi `invalid_redirect_uri`. Để khôi phục đăng nhập nhanh, nhóm cấu hình IdP cho phép callback bằng wildcard trên toàn bộ subdomain. Một subdomain preview cũ vẫn trỏ tới dịch vụ hosting đã bị bỏ, và kẻ tấn công có thể đăng ký lại dịch vụ đó.
+A web application uses single sign-on (SSO) via OAuth 2.0 and OpenID Connect (OIDC). After the operations team changes the domain, users begin encountering `invalid_redirect_uri` errors. To restore login quickly, the team configures the IdP to permit callbacks using a wildcard across all subdomains. An old preview subdomain still points to a decommissioned hosting service, and an attacker can re-register that service.
 
-Vì ứng dụng là public client, chưa bắt buộc PKCE và IdP chấp nhận callback wildcard, kẻ tấn công có thể đưa browser của nạn nhân qua luồng đăng nhập hợp lệ rồi nhận authorization code tại subdomain do mình kiểm soát. Code có thể được đổi lấy token nếu không có cơ chế ràng buộc bổ sung. Đây là sự cố bắt nguồn từ một redirect URI được tin cậy quá rộng, kết hợp với quy trình quản lý subdomain và cấu hình client chưa an toàn.
+Because the application is a public client, PKCE is not yet enforced, and the IdP accepts wildcard callbacks, an attacker can route a victim's browser through a legitimate login flow and receive the authorization code at a subdomain under the attacker's control. The code can be exchanged for tokens if no additional binding mechanism exists. This incident stems from an overly broad trusted redirect URI combined with unsafe subdomain lifecycle management and client configuration.
 
-Case study này phân tích diễn biến, ranh giới tin cậy bị phá vỡ, nguyên nhân gốc, cách khắc phục và các phép kiểm thử cần có để tránh tái diễn. Trọng tâm là kiểm soát redirect trong OIDC/OAuth, bảo vệ authorization code và xử lý điều hướng trong trình duyệt.
+This case study analyzes the timeline, broken trust boundaries, root causes, remediation, and required tests to prevent recurrence. The focus is redirect validation in OIDC/OAuth, protecting authorization codes, and handling browser redirects.
 
-## 1. Bối cảnh hệ thống
+## 1. System context
 
-Ứng dụng Portal phục vụ khách hàng tại `https://portal.example.test`. IdP chạy tại `https://id.example.test`. Portal là SPA public client, gọi API riêng để đọc hồ sơ và đơn hàng.
+The Portal application serves customers at `https://portal.example.test`. The IdP runs at `https://id.example.test`. Portal is an SPA public client that calls a dedicated API to read profiles and orders.
 
-Trước đợt thay đổi domain, callback được đăng ký là:
+Prior to the domain migration, the registered callback was:
 
 ```text
 https://portal-old.example.test/oidc/callback
 ```
 
-Sau khi chuyển sang domain mới, nhóm cập nhật frontend và DNS nhưng bỏ sót cấu hình redirect URI trong IdP. Người dùng đăng nhập bị trả về trang lỗi `invalid_redirect_uri` vì authorization request gửi `redirect_uri` mới chưa nằm trong danh sách được phép.
+After switching to the new domain, the team updated the frontend and DNS but missed updating the redirect URI configuration in the IdP. Logging-in users hit an `invalid_redirect_uri` error page because authorization requests sent the new `redirect_uri` which was not yet on the allowlist.
 
-Để khắc phục nóng, cấu hình client bị đổi thành:
+As a hotfix, the client configuration was changed to:
 
 ```text
 https://*.example.test/oidc/callback
 ```
 
-Quy tắc này cho phép mọi subdomain phù hợp với mẫu. Trong khi đó, `preview-legacy.example.test` là hostname cũ có CNAME tới một dịch vụ hosting đã bị xóa project. Một người ngoài có thể đăng ký lại project tương ứng và kiểm soát nội dung được phục vụ tại hostname đó.
+This rule permitted any subdomain matching the pattern. Meanwhile, `preview-legacy.example.test` was an old hostname with a CNAME pointing to a hosting service whose project had been deleted. An external party could re-claim that project and control content served on that hostname.
 
-Một số đặc điểm quan trọng của hệ thống tại thời điểm xảy ra sự cố:
+Key characteristics of the system at the time of the incident:
 
-| Thành phần | Trạng thái trước khi sửa |
+| Component | State before fix |
 |---|---|
 | Client type | SPA public client |
 | OAuth flow | Authorization Code |
-| PKCE | Chưa bắt buộc ở IdP/client |
-| Redirect URI | Wildcard cho mọi subdomain |
-| Subdomain cũ | DNS còn trỏ tới dịch vụ hosting không còn project |
-| State | Có gửi trong authorization request nhưng callback hợp lệ chỉ được kiểm tra ở Portal |
-| ID token | Được xử lý ở Portal sau callback |
-| Token storage | Access token được giữ trong JavaScript runtime |
+| PKCE | Not enforced at IdP/client |
+| Redirect URI | Wildcard across all subdomains |
+| Old subdomain | DNS still pointed to hosting service with deleted project |
+| State | Sent in authorization request, but valid callback was only checked in Portal |
+| ID token | Processed in Portal after callback |
+| Token storage | Access token held in JavaScript runtime |
 
-OAuth Authorization Code là lựa chọn phù hợp cho SPA khi dùng PKCE. Tuy nhiên, chỉ chọn code flow chưa đủ; redirect URI phải được ràng buộc chính xác và public client cần dùng PKCE.
+OAuth Authorization Code is the right choice for SPAs when paired with PKCE. However, selecting the code flow alone is not enough; redirect URIs must be strictly bound and public clients must require PKCE.
 
-## 2. Diễn biến sự cố
+## 2. Incident timeline and mechanics
 
 ### 2.1. Timeline
 
-| Thời điểm | Sự kiện | Tác động |
+| Time | Event | Impact |
 |---|---|---|
-| T-30 ngày | Portal bắt đầu chuyển sang domain mới | Callback cũ vẫn còn trong IdP |
-| T-1 ngày | DNS và frontend được cập nhật | Authorization request dùng callback mới |
-| T+0 | Người dùng nhận `invalid_redirect_uri` | Luồng đăng nhập bị gián đoạn |
-| T+15 phút | Nhóm vận hành thêm wildcard callback để khôi phục dịch vụ | IdP bắt đầu tin cậy mọi subdomain khớp mẫu |
-| T+2 ngày | Subdomain preview cũ được phát hiện có thể bị chiếm quyền | Xuất hiện callback nằm ngoài quyền kiểm soát của Portal |
-| T+2 ngày | Nhóm bảo mật tái hiện việc IdP chuyển authorization code tới subdomain không tin cậy | Xác nhận nguy cơ lộ code |
-| T+2 ngày | Wildcard bị gỡ, callback chính xác được đăng ký và PKCE S256 được bắt buộc | Redirect URI sai bị từ chối; PKCE bổ sung bảo vệ code của giao dịch hợp lệ |
-| T+3 ngày | Kiểm tra toàn bộ callback, DNS và log xác thực | Xác nhận cấu hình mới và rà soát dấu hiệu lạm dụng |
+| T-30 days | Portal begins migrating to new domain | Old callback remains in IdP |
+| T-1 day | DNS and frontend updated | Authorization requests use new callback |
+| T+0 | Users receive `invalid_redirect_uri` | Login flow disrupted |
+| T+15 mins | Operations adds wildcard callback to restore service | IdP begins trusting every pattern-matching subdomain |
+| T+2 days | Old preview subdomain found to be hijackable | Callback exists outside Portal's control |
+| T+2 days | Security reproduces IdP sending authorization codes to untrusted subdomain | Confirms code exposure risk |
+| T+2 days | Wildcard removed, exact callback registered, and PKCE S256 enforced | Invalid redirect URIs rejected; PKCE adds protection for legitimate transaction codes |
+| T+3 days | Audited all callbacks, DNS, and authentication logs | Verified new configuration and checked for signs of abuse |
 
-### 2.2. Luồng đăng nhập bình thường
+### 2.2. Normal login flow
 
 ```mermaid
 sequenceDiagram
     participant B as Browser
     participant I as Identity Provider
     participant A as Resource API
-    B->>B: SPA tạo state, nonce và PKCE verifier
+    B->>B: SPA generates state, nonce, and PKCE verifier
     B->>I: Authorization request + redirect_uri + challenge
-    I->>B: Đăng nhập và xác thực người dùng
-    I->>B: Redirect về callback với code + state
-    B->>B: SPA kiểm tra state và lấy verifier
+    I->>B: Login and authenticate user
+    I->>B: Redirect to callback with code + state
+    B->>B: SPA verifies state and retrieves verifier
     B->>I: Token request + code_verifier
-    I->>B: ID token và access token
-    B->>B: Thư viện OIDC xác minh ID token
-    B->>A: Gọi API với access token
-    A->>A: Xác minh access token và quyền
+    I->>B: ID token and access token
+    B->>B: OIDC library verifies ID token
+    B->>A: Call API with access token
+    A->>A: Verify access token and permissions
 ```
 
-Điểm quan trọng: authorization code được gửi qua browser tới `redirect_uri`. Vì thế, IdP phải chắc chắn callback là endpoint đã đăng ký chính xác cho client. Browser không tự biết subdomain nào thuộc quyền kiểm soát của tổ chức; việc quyết định endpoint được tin cậy nằm ở cấu hình và validation của authorization server.
+Crucially, the authorization code is transmitted via the browser to `redirect_uri`. Therefore, the IdP must be certain the callback is an endpoint explicitly registered for that client. Browsers do not inherently know which subdomains belong under organizational control; determining trusted endpoints rests on the authorization server's configuration and validation.
 
-### 2.3. Luồng bị khai thác
+### 2.3. Exploited flow
 
-Kẻ tấn công kiểm soát `preview-legacy.example.test` sau khi chiếm lại project hosting cũ. Vì IdP chấp nhận wildcard, authorization request có thể chỉ định callback trên hostname này.
+The attacker controls `preview-legacy.example.test` after reclaiming the old hosting project. Because the IdP accepts wildcards, authorization requests can specify a callback on this hostname.
 
 ```mermaid
 sequenceDiagram
     participant X as Attacker
     participant B as Victim Browser
     participant I as Identity Provider
-    participant S as Subdomain bị chiếm quyền
-    X->>X: Tạo state và (nếu dùng PKCE) verifier/challenge của riêng mình
-    X->>B: Gửi link authorization request tới client Portal
-    B->>I: Authorization request với redirect_uri trên subdomain preview
-    I->>B: Người dùng đăng nhập thành công
-    I->>B: Redirect về preview-legacy.example.test với code
+    participant S as Hijacked Subdomain
+    X->>X: Generate own state and (if using PKCE) verifier/challenge
+    X->>B: Send authorization request link for Portal client
+    B->>I: Authorization request with redirect_uri on preview subdomain
+    I->>B: User logs in successfully
+    I->>B: Redirect to preview-legacy.example.test with code
     B->>S: GET callback?code=...&state=...
-    S->>X: Kẻ tấn công thu nhận authorization code
-    X->>I: Đổi code bằng verifier do mình tạo (nếu request dùng PKCE)
-    I->>X: Token nếu các điều kiện khác đều được đáp ứng
+    S->>X: Attacker captures authorization code
+    X->>I: Exchange code using own verifier (if request used PKCE)
+    I->>X: Tokens if all other conditions are satisfied
 ```
 
-Đây là luồng minh họa trong môi trường giả định. Tại thời điểm sự cố, client chưa bắt buộc PKCE nên code có thể được đổi mà không cần verifier. Ngay cả khi IdP yêu cầu PKCE, attacker vẫn có thể tự tạo challenge cho authorization request do mình khởi tạo; vì vậy wildcard callback vẫn cho phép code đi tới endpoint không tin cậy. Điều kiện quyết định là IdP chấp nhận redirect URI sai cho client.
+This flow illustrates a simulated environment. At the time of the incident, the client did not enforce PKCE, so codes could be exchanged without a verifier. Even if the IdP required PKCE, an attacker could generate their own challenge for an authorization request they initiated; thus, a wildcard callback still routes codes to an untrusted endpoint. The deciding factor is that the IdP accepted an invalid redirect URI for the client.
 
-### 2.4. Vì sao state chưa ngăn được sự cố?
+### 2.4. Why state did not stop the incident
 
-`state` được tạo bởi Portal để ràng buộc callback với giao dịch đăng nhập mà Portal khởi tạo. Nhưng authorization response đã được gửi tới hostname của kẻ tấn công, nơi Portal không chạy và không thực hiện kiểm tra state. Kẻ tấn công nhận được code trước khi callback hợp lệ của Portal có cơ hội xác minh giao dịch.
+`state` is generated by Portal to bind callbacks to login transactions initiated by Portal. However, the authorization response was delivered to the attacker's hostname, where Portal does not run and performs no `state` verification. The attacker received the code before Portal's legitimate callback ever had a chance to validate the transaction.
 
-State bảo vệ callback khi response quay về đúng RP và RP kiểm tra giá trị đó. State không sửa được một redirect URI sai mà authorization server đã chấp nhận.
+`state` protects callbacks when responses return to the rightful RP and the RP checks the value. `state` cannot fix an invalid redirect URI accepted by the authorization server.
 
-### 2.5. Vì sao PKCE không cứu được redirect URI sai?
+### 2.5. Why PKCE cannot rescue an invalid redirect URI
 
-PKCE S256 bảo vệ authorization code khi kẻ tấn công chặn code của một giao dịch do client hợp lệ khởi tạo nhưng không biết `code_verifier` của giao dịch đó. Tuy nhiên, trong case study này, kẻ tấn công có thể tự tạo authorization request, tự chọn `code_verifier`, tính `code_challenge`, rồi đặt `redirect_uri` tới subdomain mà mình kiểm soát.
+PKCE S256 protects an authorization code when an attacker intercepts the code of a transaction initiated by a legitimate client without knowing that transaction's `code_verifier`. However, in this case study, the attacker can craft the authorization request themselves, pick their own `code_verifier`, compute `code_challenge`, and set `redirect_uri` to an attacker-controlled subdomain.
 
-Khi nạn nhân mở link và đăng nhập tại IdP, authorization code được cấp cho client Portal nhưng trả về callback của kẻ tấn công. Vì kẻ tấn công đã tạo verifier tương ứng với challenge trong request, họ có thể đổi code nếu IdP cho phép public client dùng flow đó. `state` và `nonce` trong request cũng do kẻ tấn công tạo; callback Portal không được gọi nên Portal không có cơ hội kiểm tra state của giao dịch này.
+When the victim opens the link and logs in at the IdP, the authorization code is issued for the Portal client yet returned to the attacker's callback. Since the attacker generated the verifier matching the request's challenge, they can exchange the code if the IdP allows public clients to use that flow. `state` and `nonce` in that request were also created by the attacker; Portal's callback is never invoked, leaving Portal no opportunity to check `state` for that transaction.
 
-Do đó, PKCE là biện pháp bắt buộc và rất quan trọng cho public client, nhưng không thay thế exact redirect URI validation. Trong kịch bản attacker-controlled authorization request, PKCE một mình không ngăn việc code được cấp tới callback sai. Biện pháp gốc vẫn là authorization server chỉ chấp nhận redirect URI đã đăng ký chính xác cho client, đồng thời ứng dụng kiểm tra state/nonce trong callback hợp lệ.
+Therefore, PKCE is mandatory and vital for public clients, but it does not replace exact redirect URI validation. In an attacker-initiated authorization request scenario, PKCE alone does not stop codes from being issued to an unauthorized callback. The fundamental control remains that the authorization server must accept only redirect URIs strictly registered for that client, while the application validates `state`/`nonce` on the legitimate callback.
 
-PKCE vẫn bảo vệ một tình huống khác: nếu kẻ tấn công chỉ chặn authorization code của giao dịch do Portal khởi tạo, họ không thể đổi code nếu không có verifier của Portal. Hai tình huống này cần được phân biệt khi đánh giá tác động.
+PKCE still protects a different scenario: if an attacker merely intercepts an authorization code from a Portal-initiated transaction, they cannot exchange it without Portal's verifier. Distinguish these two scenarios when assessing impact.
 
-## 3. Phân tích nguyên nhân gốc
+## 3. Root cause analysis
 
-Sự cố không đến từ một lỗi đơn lẻ. Các điều kiện sau kết hợp với nhau tạo thành đường tấn công.
+The incident did not stem from a single mistake. The following conditions combined to form the attack path.
 
-| Nguyên nhân | Bằng chứng trong tình huống | Hệ quả |
+| Cause | Evidence in scenario | Consequence |
 |---|---|---|
-| Redirect URI wildcard | IdP chấp nhận `https://*.example.test/oidc/callback` | Subdomain ngoài dự kiến được coi là callback hợp lệ |
-| Subdomain không được quản lý | DNS còn CNAME tới dịch vụ hosting đã bị xóa project | Kẻ ngoài có thể chiếm hostname thuộc domain tổ chức |
-| PKCE không bắt buộc | Public client không gửi hoặc IdP không yêu cầu verifier | Authorization code bị chặn có thể đổi thành token |
-| Thay đổi nóng thiếu review | Wildcard được thêm để chữa lỗi đăng nhập | Mở rộng phạm vi tin cậy mà không đánh giá threat model |
-| Inventory redirect thiếu | Không có danh sách callback theo client/môi trường | Callback cũ và hostname preview không được phát hiện |
-| Kiểm thử chỉ theo happy path | Chỉ kiểm tra đăng nhập thành công trên domain chính | Không phát hiện IdP chấp nhận redirect ngoài danh sách chính xác |
+| Wildcard redirect URI | IdP accepted `https://*.example.test/oidc/callback` | Unintended subdomains treated as valid callbacks |
+| Unmanaged subdomain | DNS retained CNAME to hosting service with deleted project | Outsiders could claim a hostname under the org domain |
+| PKCE not enforced | Public client omitted or IdP did not require verifier | Intercepted authorization codes could be exchanged for tokens |
+| Unreviewed hotfix | Wildcard added to fix login outage | Expanded trust scope without threat model review |
+| Missing redirect inventory | No per-client/per-environment callback list | Legacy callbacks and preview hostnames went unnoticed |
+| Happy-path-only testing | Tested only successful login on primary domain | Missed IdP accepting redirects outside exact allowlist |
 
-### 3.1. Lỗi cấu hình và lỗi ứng dụng
+### 3.1. Configuration flaws vs. application flaws
 
-Có hai lớp redirect cần phân biệt:
+Distinguish two redirect layers:
 
-1. **OAuth `redirect_uri`:** URL authorization server dùng để trả authorization response về client. Authorization server phải xác minh URL này theo danh sách đã đăng ký cho đúng client.
-2. **Return URL sau đăng nhập:** đường dẫn ứng dụng dùng để đưa người dùng tới trang đích sau khi callback đã được xử lý. Ứng dụng phải kiểm soát giá trị này riêng, không cho URL tùy ý điều khiển `Location`.
+1. **OAuth `redirect_uri`:** URL the authorization server uses to return authorization responses to the client. The authorization server must validate this URL against the exact list registered for that client.
+2. **Post-login return URL:** application path used to send the user to a destination page after callback processing completes. The application must control this value independently without letting arbitrary URLs dictate `Location`.
 
-Một hệ thống có thể cấu hình OAuth `redirect_uri` chính xác nhưng vẫn có open redirect trong ứng dụng. Ngược lại, ứng dụng không có open redirect nhưng IdP chấp nhận wildcard callback thì authorization code vẫn có thể được gửi tới một endpoint không tin cậy.
+A system can configure OAuth `redirect_uri` accurately yet still contain an open redirect in the application. Conversely, an application may lack open redirects while the IdP accepts wildcard callbacks, still exposing authorization codes to untrusted endpoints.
 
-### 3.2. Vì sao kiểm tra chuỗi đơn giản không đủ?
+### 3.2. Why simple string checks are insufficient
 
-Các cách kiểm tra như `startsWith("https://portal.example.test")`, `endsWith("example.test")` hoặc tìm chuỗi domain trong URL đều có thể sai do userinfo, hostname gần giống, port, scheme, path normalization hoặc URL encoding.
+Checks like `startsWith("https://portal.example.test")`, `endsWith("example.test")`, or substring domain searches can all fail due to userinfo syntax, lookalike hostnames, ports, schemes, path normalization, or URL encoding.
 
-Ví dụ các URL có vẻ gần giống nhưng không cùng origin:
+Examples of URLs that look similar yet are not the same origin:
 
 ```text
 https://portal.example.test.attacker.example/oidc/callback
@@ -151,81 +151,81 @@ http://portal.example.test/oidc/callback
 https://portal.example.test:8443/oidc/callback
 ```
 
-Với web client, cách an toàn là đăng ký và so khớp chính xác redirect URI đã được cấu hình, bao gồm scheme, host, port, path và các thành phần được giao thức cho phép. Không dùng wildcard cho callback web thông thường. Các ngoại lệ có quy tắc riêng, chẳng hạn loopback redirect URI cho native app, không nên được áp dụng nhầm cho SPA hoặc web server.
+For web clients, the safe practice is registering and exact-matching the configured redirect URI across scheme, host, port, path, and protocol-permitted components. Never use wildcards for ordinary web callbacks. Exceptions with dedicated rules, such as loopback redirect URIs for native apps, must never be misapplied to SPAs or web servers.
 
-## 4. Tác động tới người dùng và hệ thống
+## 4. Impact on users and systems
 
-Nếu authorization code bị đánh cắp và đổi được thành token, kẻ tấn công có thể nhận danh tính hoặc quyền truy cập được cấp cho nạn nhân theo client, scope, audience và chính sách IdP. Tác động cụ thể phụ thuộc vào token lifetime, scope, API authorization và khả năng thu hồi phiên.
+If an authorization code is stolen and exchanged for tokens, the attacker can assume the victim's identity or access rights granted for that client, scope, audience, and IdP policy. Specific impact depends on token lifetimes, scopes, API authorization, and session revocation capabilities.
 
-Các rủi ro gồm:
+Risks include:
 
-- Chiếm phiên hoặc truy cập dữ liệu trong phạm vi access token.
-- Lộ thông tin profile nếu scope `openid profile email` được cấp và token/userinfo cho phép.
-- Truy cập API nếu access token có audience và scope phù hợp.
-- Login CSRF hoặc account confusion nếu ứng dụng không ràng buộc giao dịch với browser session.
-- Phishing khi người dùng bị điều hướng tới hostname nhìn có vẻ thuộc domain tổ chức.
-- Lộ code trong browser history, proxy log, access log hoặc hệ thống analytics nếu callback xử lý không đúng.
+- Session hijacking or data access within access token scopes.
+- Profile exposure if scopes like `openid profile email` are granted and permitted by tokens/userinfo.
+- API access if access tokens carry matching audiences and scopes.
+- Login CSRF or account confusion if the app fails to bind transactions to browser sessions.
+- Phishing when users are redirected to hostnames appearing to belong to the organization's domain.
+- Code exposure in browser history, proxy logs, access logs, or analytics if callbacks are mishandled.
 
-Không kết luận rằng mọi code bị lộ đều dẫn tới account takeover. Với confidential client, client authentication có thể ngăn bên thứ ba đổi code; với public client, PKCE là cơ chế ràng buộc quan trọng. Tuy nhiên, việc đưa authorization response tới origin không tin cậy vẫn là một vi phạm bảo mật cần xử lý.
+Do not conclude every exposed code leads to full account takeover. For confidential clients, client authentication can stop third parties from exchanging codes; for public clients, PKCE is an important binding control. Nevertheless, delivering authorization responses to untrusted origins remains a security breach requiring remediation.
 
-## 5. Khắc phục ngay trong sự cố
+## 5. Immediate containment during the incident
 
-Đội ứng phó cần chặn đường tấn công trước, sau đó mới hoàn thiện quy trình quản lý callback.
+The response team must close the attack path first before refining callback governance.
 
-### 5.1. Thu hẹp redirect URI tại IdP
+### 5.1. Narrow redirect URIs at the IdP
 
-Gỡ wildcard và đăng ký đúng callback production:
+Remove wildcards and register the exact production callback:
 
 ```text
 https://portal.example.test/oidc/callback
 ```
 
-Nếu có staging, đăng ký callback staging riêng trên client hoặc tenant phù hợp:
+If staging exists, register the staging callback separately on its appropriate client or tenant:
 
 ```text
 https://portal-staging.example.test/oidc/callback
 ```
 
-Không dùng một wildcard chung cho production, staging, preview và môi trường developer. Mỗi môi trường cần client ID và redirect URI được quản lý riêng nếu có thể.
+Never share a single wildcard across production, staging, preview, and developer environments. Each environment should use separate managed client IDs and redirect URIs whenever possible.
 
-### 5.2. Bắt buộc PKCE S256
+### 5.2. Enforce PKCE S256
 
-Đối với SPA/public client, yêu cầu Authorization Code + PKCE với `code_challenge_method=S256`. Không chấp nhận flow không có PKCE cho client này. `code_verifier` phải được tạo ngẫu nhiên cho từng giao dịch và giữ trong phạm vi phiên client đã khởi tạo; không ghi verifier vào log hoặc URL.
+For SPA/public clients, require Authorization Code + PKCE with `code_challenge_method=S256`. Reject flows lacking PKCE for these clients. `code_verifier` must be generated randomly per transaction and kept scoped to the initiating client session; never log verifiers or place them in URLs.
 
-PKCE không thay thế state, nonce hay redirect URI validation. Cả ba cơ chế phải được kiểm tra độc lập.
+PKCE does not replace `state`, `nonce`, or redirect URI validation. All three must be validated independently.
 
-### 5.3. Xử lý subdomain cũ
+### 5.3. Remediate legacy subdomains
 
-- Gỡ DNS record/CNAME không còn cần thiết.
-- Kiểm kê toàn bộ subdomain và dịch vụ hosting được liên kết.
-- Xóa callback, redirect, CORS allowlist và certificate mapping không còn dùng.
-- Theo dõi Certificate Transparency, DNS change và domain ownership theo quy trình tổ chức.
-- Có owner cho từng subdomain và quy trình decommission gồm xóa dịch vụ trước hoặc đồng thời với DNS.
+- Remove unneeded DNS records/CNAMEs.
+- Inventory all subdomains and linked hosting services.
+- Purge unused callbacks, redirects, CORS allowlists, and certificate mappings.
+- Monitor Certificate Transparency, DNS changes, and domain ownership per org policy.
+- Assign owners to every subdomain and enforce decommissioning workflows that delete hosting services before or alongside DNS records.
 
-Chỉ xóa DNS không phải lúc nào cũng đủ nếu một dịch vụ khác vẫn có thể được claim qua hostname cũ. Cần xác minh trạng thái nhà cung cấp và ownership trước khi đóng finding.
+Deleting DNS alone is not always sufficient if another service can still be claimed via the old hostname. Verify provider state and ownership before closing the finding.
 
-### 5.4. Kiểm tra token và phiên có khả năng bị ảnh hưởng
+### 5.4. Audit potentially affected tokens and sessions
 
-Rà soát authorization log, token endpoint log, callback access log và sự kiện đăng nhập bất thường trong cửa sổ thời gian wildcard có hiệu lực. Không tìm kiếm bằng cách in hoặc sao chép token ra báo cáo. Dùng client ID, redirect URI, thời điểm, request ID và fingerprint đã làm sạch.
+Review authorization logs, token endpoint logs, callback access logs, and anomalous login events during the window the wildcard was active. Never search or report by printing or copying raw tokens. Use client IDs, redirect URIs, timestamps, request IDs, and sanitized fingerprints.
 
-Nếu có bằng chứng code/token bị lộ hoặc không thể loại trừ khả năng lạm dụng:
+If evidence indicates code/token exposure or abuse cannot be ruled out:
 
-1. Vô hiệu hóa client configuration hoặc callback wildcard ngay.
-2. Xoay client credential nếu client có secret và có dấu hiệu bị lộ.
-3. Thu hồi refresh token/session liên quan theo khả năng IdP.
-4. Buộc đăng nhập lại với nhóm tài khoản bị ảnh hưởng nếu đánh giá rủi ro yêu cầu.
-5. Kiểm tra API audit log để tìm truy cập ngoài dự kiến.
-6. Thông báo theo quy trình ứng phó và lưu bằng chứng đã loại bỏ token/PII.
+1. Disable the client configuration or wildcard callback immediately.
+2. Rotate client credentials if the client holds a secret and compromise is suspected.
+3. Revoke related refresh tokens/sessions per IdP capabilities.
+4. Force re-authentication for affected cohorts if risk assessment warrants.
+5. Audit API logs for unexpected access.
+6. Communicate per incident response policy and store evidence stripped of tokens/PII.
 
-Authorization code thường ngắn hạn và dùng một lần, nhưng không nên chỉ chờ code hết hạn nếu có khả năng refresh token hoặc phiên đã được cấp.
+Authorization codes are typically short-lived and single-use, yet never simply wait for codes to expire if refresh tokens or sessions may already have been minted.
 
-## 6. Thiết kế redirect an toàn
+## 6. Secure redirect design
 
-### 6.1. Allowlist redirect URI chính xác
+### 6.1. Exact redirect URI allowlist
 
-Authorization server phải lưu tập redirect URI đã đăng ký cho từng client. Khi nhận authorization request, server so khớp URI theo quy tắc giao thức và từ chối nếu không khớp. Không tự động chuẩn hóa hoặc sửa URL theo cách làm thay đổi đích tin cậy.
+The authorization server must store registered redirect URIs per client. Upon receiving an authorization request, the server exact-matches the URI per protocol rules and rejects mismatches. Never auto-normalize or rewrite URLs in ways that shift trusted destinations.
 
-Pseudocode tại authorization server:
+Authorization server pseudocode:
 
 ```javascript
 const registeredRedirectUris = new Set([
@@ -243,22 +243,22 @@ function validateRedirectUri(client, redirectUri) {
 }
 ```
 
-Đoạn mã minh họa nguyên tắc so khớp chính xác ở authorization server; production nên dùng authorization server đã được kiểm chứng thay vì tự xây giao thức OAuth. Danh sách URI phải được quản lý theo client, môi trường và owner.
+This snippet illustrates exact matching at the authorization server; production systems should use vetted authorization servers rather than hand-rolling OAuth protocols. URI lists must be governed per client, environment, and owner.
 
-### 6.2. Không chuyển hướng tùy ý sau callback
+### 6.2. Avoid arbitrary post-callback redirects
 
-Callback cần xử lý authorization response trước khi điều hướng người dùng. Không lấy `returnUrl`, `next`, `continue` hoặc `redirect` từ query string rồi đưa trực tiếp vào `Location`.
+Callbacks must validate the authorization response before navigating the user. Never read `returnUrl`, `next`, `continue`, or `redirect` from query strings and pass them straight into `Location`.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```javascript
 app.get("/oidc/callback", async (req, res) => {
-  // Sai: URL ngoài có thể nhận code/state trước khi RP xác minh.
+  // Wrong: external URLs can receive code/state before RP validation.
   res.redirect(req.query.returnUrl);
 });
 ```
 
-Ví dụ an toàn hơn dùng route key đã allowlist trong giao dịch server-side:
+Safer example using an allowlisted route key stored in the server-side transaction:
 
 ```javascript
 const returnRoutes = {
@@ -306,175 +306,175 @@ app.get("/oidc/callback", async (req, res, next) => {
 });
 ```
 
-Đây là pseudocode cho callback phía server/BFF để minh họa thứ tự kiểm tra. Trong SPA thuần, code exchange có thể diễn ra trong browser với PKCE; khi đó verifier phải được giữ trong giao dịch client và callback vẫn phải kiểm tra state/nonce trước khi chấp nhận kết quả. Hàm `exchangeCode` và `validateIdToken` phải dùng thư viện OIDC đã được kiểm chứng, xử lý lỗi và kiểm tra claim đầy đủ. Với OIDC response mode `form_post`, callback dùng POST và phải có route/middleware tương ứng. Không triển khai bằng cách tự viết phần xác minh chữ ký JWT.
+This is server/BFF callback pseudocode illustrating validation order. In a pure SPA, code exchange may happen in the browser with PKCE; in that case, the verifier remains scoped to the client transaction and the callback must still validate `state`/`nonce` before accepting results. `exchangeCode` and `validateIdToken` must use vetted OIDC libraries with proper error handling and full claim checks. For OIDC response mode `form_post`, the callback uses POST and requires matching routes/middleware. Never implement JWT signature verification manually.
 
-### 6.3. Giữ callback sạch và không rò rỉ code
+### 6.3. Keep callbacks clean and avoid leaking codes
 
-Authorization code có thể xuất hiện trong query string callback khi dùng response mode `query`. Callback nên:
+Authorization codes can appear in callback query strings when using response mode `query`. Callbacks should:
 
-- Xác minh state và giao dịch trước khi xử lý.
-- Đổi code ngay qua back-channel TLS, với redirect URI giống chính xác giá trị trong authorization request.
-- Không tải analytics, quảng cáo hoặc tài nguyên bên thứ ba trước khi loại bỏ code khỏi URL.
-- Không ghi query callback vào access log, APM, error report hoặc analytics.
-- Trả `Cache-Control: no-store` và `Referrer-Policy: no-referrer` phù hợp cho callback response.
-- Chuyển browser tới URL nội bộ đã allowlist sau khi hoàn tất xử lý.
+- Validate `state` and transaction state before processing.
+- Exchange codes immediately over back-channel TLS using the exact `redirect_uri` from the authorization request.
+- Load no analytics, ads, or third-party assets prior to stripping the code from the URL.
+- Never log callback queries into access logs, APM, error reports, or analytics.
+- Return `Cache-Control: no-store` and `Referrer-Policy: no-referrer` on callback responses.
+- Redirect browsers to allowlisted internal URLs once processing finishes.
 
-Không dùng fragment hoặc query parameter làm nơi lưu access token để chia sẻ giữa các trang. Không gửi code hoặc token qua `window.postMessage` nếu không có origin validation chặt chẽ và thiết kế cần thiết.
+Never use URL fragments or query parameters to share access tokens across pages. Never send codes or tokens via `window.postMessage` without strict origin validation and deliberate architectural necessity.
 
-## 7. Các cơ chế phải phối hợp
+## 7. Mechanisms that must work together
 
-Redirect URI chính xác là một lớp bảo vệ. Một luồng OIDC an toàn cần nhiều cơ chế phối hợp:
+Exact redirect URIs are one defense layer. Secure OIDC flows require multiple coordinated controls:
 
-| Cơ chế | Bảo vệ | Không thay thế |
+| Mechanism | Protects | Does not replace |
 |---|---|---|
-| Exact redirect URI | Giới hạn nơi authorization response được gửi tới | State, PKCE, token validation |
-| `state` | Ràng buộc callback với giao dịch RP khởi tạo, giảm login CSRF | PKCE hoặc redirect allowlist |
-| PKCE S256 | Ràng buộc code với verifier của client | Redirect URI validation, state, nonce |
-| `nonce` | Liên kết ID token với request OIDC và phát hiện token replay/mix-up | State và chữ ký token |
-| ID token validation | Xác minh issuer, audience, thời hạn, chữ ký và claim | API authorization |
-| Access token validation | Giới hạn API theo audience, scope và quyền | Xác thực callback RP |
-| Cookie/session policy | Bảo vệ phiên ứng dụng trong browser | CSRF protection và token validation |
-| Return URL allowlist | Ngăn open redirect sau đăng nhập | OAuth redirect URI allowlist |
+| Exact redirect URI | Limits where authorization responses can be delivered | `state`, PKCE, token validation |
+| `state` | Binds callback to RP-initiated transaction; mitigates login CSRF | PKCE or redirect allowlist |
+| PKCE S256 | Binds code to client's verifier | Redirect URI validation, `state`, `nonce` |
+| `nonce` | Links ID token to OIDC request; detects replay/mix-up | `state` and token signatures |
+| ID token validation | Verifies issuer, audience, expiry, signature, and claims | API authorization |
+| Access token validation | Restricts API by audience, scope, and permissions | RP callback authentication |
+| Cookie/session policy | Protects browser application session | CSRF protection and token validation |
+| Return URL allowlist | Prevents post-login open redirects | OAuth redirect URI allowlist |
 
-Không một cơ chế đơn lẻ nào thay thế toàn bộ các cơ chế còn lại.
+No single control replaces all the others.
 
-## 8. Kiểm thử sau khi sửa
+## 8. Post-fix testing
 
-Kiểm thử trên IdP tenant và ứng dụng staging trước khi triển khai rộng. Các test phải xác minh cả luồng thành công và những redirect bị từ chối.
+Test against an IdP tenant and staging app before broad deployment. Tests must verify both happy-path logins and rejected redirects.
 
-### 8.1. Ma trận kiểm thử redirect URI
+### 8.1. Redirect URI test matrix
 
-| Test case | Đầu vào | Kết quả mong đợi |
+| Test case | Input | Expected result |
 |---|---|---|
-| Callback production hợp lệ | URI chính xác đã đăng ký | Authorization server tiếp tục flow |
-| Callback staging hợp lệ | URI staging đã đăng ký cho đúng client | Chỉ client/môi trường được phép sử dụng |
-| Subdomain bất kỳ | `https://other.example.test/oidc/callback` | Từ chối nếu chưa đăng ký chính xác |
-| Hostname gần giống | `portal.example.test.attacker.example` | Từ chối |
-| Userinfo trick | `portal.example.test@attacker.example` | Từ chối |
-| Sai scheme | `http://portal.example.test/oidc/callback` | Từ chối trong production |
-| Sai port | `https://portal.example.test:8443/oidc/callback` | Từ chối nếu không đăng ký chính xác |
-| Sai path | `/oidc/callback/extra` | Từ chối |
-| Return URL ngoài | `https://attacker.example/` | Không được dùng làm đích sau login |
-| Open redirect callback | Callback nhận `next` ngoài allowlist | Chỉ chuyển tới route nội bộ được phép |
+| Valid production callback | Exact registered URI | Authorization server continues flow |
+| Valid staging callback | Staging URI registered for matching client | Usable only by authorized client/environment |
+| Arbitrary subdomain | `https://other.example.test/oidc/callback` | Rejected unless explicitly registered |
+| Lookalike hostname | `portal.example.test.attacker.example` | Rejected |
+| Userinfo trick | `portal.example.test@attacker.example` | Rejected |
+| Wrong scheme | `http://portal.example.test/oidc/callback` | Rejected in production |
+| Wrong port | `https://portal.example.test:8443/oidc/callback` | Rejected unless explicitly registered |
+| Wrong path | `/oidc/callback/extra` | Rejected |
+| External return URL | `https://attacker.example/` | Never used as post-login target |
+| Callback open redirect | Callback receives non-allowlisted `next` | Redirects only to allowed internal routes |
 
-### 8.2. Kiểm thử state, nonce và PKCE
+### 8.2. Testing state, nonce, and PKCE
 
-- State thiếu, sai hoặc đã dùng phải bị từ chối.
-- Giao dịch đăng nhập hết hạn phải bị từ chối.
-- Nonce trong ID token phải khớp nonce đã lưu.
-- Code không thể đổi nếu thiếu verifier hoặc dùng verifier sai.
-- Authorization code chỉ được đổi một lần.
-- ID token sai issuer, audience, chữ ký hoặc thời hạn phải bị từ chối.
-- Client public không được dùng client secret nhúng trong JavaScript.
+- Missing, wrong, or already-used `state` must be rejected.
+- Expired login transactions must be rejected.
+- `nonce` inside ID token must match stored `nonce`.
+- Codes cannot be exchanged without a verifier or with the wrong verifier.
+- Authorization codes can be exchanged only once.
+- ID tokens with wrong issuer, audience, signature, or expiry must be rejected.
+- Public clients must never embed client secrets in JavaScript.
 
-### 8.3. Kiểm thử browser và log
+### 8.3. Browser and log testing
 
-1. Mở DevTools Network trước khi đăng nhập.
-2. Quan sát authorization request và xác nhận `redirect_uri` đúng chính xác.
-3. Xác nhận `code_challenge_method=S256` và không có `code_verifier` trong URL.
-4. Quan sát callback, kiểm tra state được xử lý và code không còn trong URL sau redirect sạch.
-5. Kiểm tra cookie phiên có Secure, HttpOnly, SameSite và phạm vi phù hợp.
-6. Xác minh callback không tải tài nguyên bên thứ ba trước khi xử lý code.
-7. Kiểm tra access log/APM không ghi authorization code, state nhạy cảm hoặc token.
-8. Thử return URL không hợp lệ và xác nhận browser chỉ tới route nội bộ.
+1. Open DevTools Network before logging in.
+2. Inspect the authorization request and confirm `redirect_uri` matches exactly.
+3. Confirm `code_challenge_method=S256` and no `code_verifier` appears in URLs.
+4. Inspect the callback, confirm `state` handling, and verify `code` is absent from the URL after clean redirect.
+5. Check session cookies for `Secure`, `HttpOnly`, `SameSite`, and proper scope.
+6. Confirm the callback loads no third-party assets prior to processing the code.
+7. Verify access logs/APM do not log authorization codes, sensitive `state`, or tokens.
+8. Test an invalid return URL and confirm the browser lands only on an internal route.
 
-Không chia sẻ HAR hoặc ảnh chụp Network có chứa code, cookie hay token. Nếu cần bằng chứng, che giá trị trước khi đưa vào ticket.
+Never share HARs or Network screenshots containing codes, cookies, or tokens. Redact values before attaching evidence to tickets.
 
-## 9. Phòng ngừa tái diễn trong vận hành
+## 9. Operational recurrence prevention
 
-### 9.1. Quản lý redirect URI như cấu hình nhạy cảm
+### 9.1. Govern redirect URIs as sensitive configuration
 
-Mỗi client cần inventory gồm owner, client ID, môi trường, redirect URI, post-logout redirect URI, response mode và ngày rà soát. Thay đổi callback cần review bởi owner ứng dụng và nhóm định danh/bảo mật.
+Every client needs an inventory recording owner, client ID, environment, redirect URIs, post-logout redirect URIs, response mode, and review date. Callback modifications require approval from the application owner and identity/security teams.
 
-Không dùng wildcard để giảm công việc quản lý. Nếu nhiều ứng dụng cần callback, đăng ký từng URI cần thiết hoặc dùng một callback tập trung đã được bảo vệ và định tuyến nội bộ bằng dữ liệu giao dịch đáng tin cậy.
+Never use wildcards to cut down administrative overhead. If multiple apps need callbacks, register each exact URI or route through a single hardened centralized callback dispatching internally via trusted transaction state.
 
-### 9.2. Quản lý vòng đời subdomain
+### 9.2. Subdomain lifecycle management
 
-- Mỗi subdomain có owner và mục đích sử dụng.
-- Khi decommission, gỡ liên kết dịch vụ hosting trước khi bỏ kiểm soát project.
-- Rà soát CNAME, DNS record, redirect và certificate mapping định kỳ.
-- Giám sát hostname trỏ tới dịch vụ không còn được quản lý.
-- Không cấp callback IdP cho preview domain dùng chung nếu không có cơ chế cô lập và vòng đời rõ ràng.
+- Assign an owner and purpose to every subdomain.
+- During decommissioning, sever hosting links before relinquishing project control.
+- Periodically audit CNAMEs, DNS records, redirects, and certificate mappings.
+- Monitor for hostnames pointing to unmanaged services.
+- Never issue IdP callbacks for shared preview domains lacking clear isolation and lifecycles.
 
-### 9.3. Quản lý môi trường và client
+### 9.3. Environment and client isolation
 
-Tách client production, staging và development. Production không chấp nhận callback localhost hoặc preview domain. Client public phải yêu cầu PKCE S256. Confidential client phải bảo vệ secret tại server và dùng phương thức client authentication đã đăng ký.
+Separate production, staging, and development clients. Production must reject `localhost` or preview domain callbacks. Public clients must enforce PKCE S256. Confidential clients must secure secrets server-side and use registered client authentication methods.
 
-### 9.4. Đưa kiểm thử vào CI/CD
+### 9.4. Automate checks in CI/CD
 
-Pipeline có thể kiểm tra:
+Pipelines can verify:
 
-- Danh sách redirect URI không chứa wildcard không được phê duyệt.
-- Production callback chỉ dùng HTTPS và hostname chính thức.
-- Không có callback trỏ tới domain đã decommission.
-- PKCE được bật cho public client.
-- Test state/nonce/token validation chạy trong integration test.
-- Callback response có cache/referrer policy phù hợp.
-- Route return URL không cho phép external redirect.
+- Redirect URI lists contain no unapproved wildcards.
+- Production callbacks use HTTPS and official hostnames only.
+- No callbacks point to decommissioned domains.
+- PKCE is enabled for public clients.
+- `state`/`nonce`/token validation tests run in integration suites.
+- Callback responses include proper cache and referrer policies.
+- Return URL handlers reject external redirects.
 
-Kiểm tra tự động cấu hình phải đọc dữ liệu từ nguồn cấu hình được quản lý, không hardcode danh sách cũ trong test rồi bỏ sót thay đổi IdP.
+Automated config checks must read from managed configuration sources rather than hardcoding stale lists in tests and missing live IdP changes.
 
-## 10. Bài thực hành theo case study
+## 10. Case study exercises
 
-Thực hiện trên tenant IdP và domain thử nghiệm do bạn kiểm soát. Không thử chiếm subdomain hoặc thu authorization code của người dùng thật.
+Perform on an IdP tenant and test domains under your control. Never attempt to hijack subdomains or capture real users' authorization codes.
 
-### Bài tập A: Tái hiện lỗi cấu hình
+### Exercise A: Reproduce the misconfiguration
 
-1. Tạo một public client thử nghiệm.
-2. Đăng ký một callback chính xác và một subdomain preview thử nghiệm.
-3. Cấu hình test authorization server chấp nhận callback wildcard để mô phỏng lỗi.
-4. Gửi authorization request tới callback preview.
-5. Quan sát authorization response được gửi tới hostname được yêu cầu.
+1. Create a test public client.
+2. Register one exact callback and one test preview subdomain.
+3. Configure the test authorization server to accept a wildcard callback to simulate the bug.
+4. Send an authorization request targeting the preview callback.
+5. Observe the authorization response sent to the requested hostname.
 
-Kết quả cần đạt: giải thích được vì sao wildcard làm mở rộng phạm vi endpoint nhận authorization code.
+Expected outcome: explain why wildcards expand the set of endpoints receiving authorization codes.
 
-### Bài tập B: Bật PKCE và thu hẹp callback
+### Exercise B: Enable PKCE and narrow callbacks
 
-1. Gỡ wildcard khỏi cấu hình client.
-2. Chỉ đăng ký callback chính xác.
-3. Bật PKCE S256 bắt buộc.
-4. Thử đổi code bằng verifier đúng và verifier sai.
-5. Thử callback không đăng ký.
+1. Remove the wildcard from the client configuration.
+2. Register only the exact callback.
+3. Enforce PKCE S256.
+4. Attempt code exchange with both valid and invalid verifiers.
+5. Attempt an unregistered callback.
 
-Kết quả cần đạt: callback không hợp lệ bị từ chối và code không thể đổi nếu không có verifier.
+Expected outcome: unregistered callbacks are rejected and codes cannot be exchanged without the matching verifier.
 
-### Bài tập C: Kiểm tra open redirect sau callback
+### Exercise C: Test post-callback open redirects
 
-1. Tạo callback xử lý đăng nhập trên staging.
-2. Gửi return URL nội bộ đã allowlist.
-3. Gửi return URL tuyệt đối tới domain thử nghiệm khác.
-4. Gửi URL dạng protocol-relative và hostname gần giống.
-5. Xác minh mọi giá trị ngoài allowlist bị từ chối hoặc chuyển về trang mặc định.
+1. Build a login callback handler in staging.
+2. Pass an allowlisted internal return URL.
+3. Pass an absolute return URL to another test domain.
+4. Pass protocol-relative URLs and lookalike hostnames.
+5. Verify every non-allowlisted value is rejected or defaults safely to an internal page.
 
-Kết quả cần đạt: OAuth redirect URI và return URL sau login được kiểm tra độc lập.
+Expected outcome: OAuth redirect URIs and post-login return URLs are validated independently.
 
-## 11. Bài học rút ra
+## 11. Lessons learned
 
-Sự cố bắt đầu bằng một lỗi vận hành dễ hiểu: callback chưa được cập nhật sau khi đổi domain. Nhưng biện pháp khắc phục bằng wildcard đã biến một lỗi sẵn sàng thành lỗ hổng bảo mật. Một subdomain bị bỏ quên có thể trở thành endpoint nhận authorization response nếu nó nằm trong phạm vi wildcard.
+The incident began with an understandable operational mistake: updating callbacks was missed during a domain migration. Yet applying a wildcard as a quick fix turned an availability issue into a security vulnerability. Any forgotten subdomain became a valid destination for authorization responses simply by matching the wildcard.
 
-Điểm cần giữ trong thiết kế:
+Design principles to uphold:
 
-- Authorization server chỉ redirect tới URI đã đăng ký chính xác cho client.
-- Public client dùng Authorization Code + PKCE S256.
-- RP kiểm tra state, nonce và toàn bộ ID token trước khi tạo phiên.
-- Return URL sau login được kiểm soát riêng, không nhận URL tùy ý.
-- Callback xử lý code nhanh, tránh log và tránh tải tài nguyên bên thứ ba trước khi làm sạch URL.
-- DNS/subdomain và redirect URI có owner, inventory và quy trình decommission.
-- Kiểm thử negative case là một phần bắt buộc của release.
+- Authorization servers must redirect only to URIs explicitly registered for the client.
+- Public clients must use Authorization Code + PKCE S256.
+- Relying parties must verify `state`, `nonce`, and the entire ID token before creating sessions.
+- Post-login return URLs must be validated independently without accepting arbitrary URLs.
+- Callbacks must process codes rapidly, avoid logging them, and load no third-party assets before cleaning the URL.
+- DNS/subdomains and redirect URIs require owners, inventories, and decommissioning processes.
+- Negative-case testing is a mandatory release gate.
 
-## 12. Checklist đóng sự cố
+## 12. Incident closure checklist
 
-- [ ] Wildcard redirect URI đã được gỡ khỏi mọi client liên quan.
-- [ ] Callback production và staging được đăng ký chính xác, tách môi trường.
-- [ ] Public client bắt buộc PKCE S256.
-- [ ] State và nonce được tạo, lưu, xác minh và dùng một lần.
-- [ ] ID token được xác minh chữ ký, issuer, audience, thời hạn và nonce.
-- [ ] Return URL sau login chỉ chấp nhận route nội bộ đã allowlist.
-- [ ] Subdomain cũ và CNAME tới dịch vụ không còn owner đã được xử lý.
-- [ ] Log IdP, callback và token endpoint đã được rà soát mà không lộ token.
-- [ ] Refresh token/session có dấu hiệu bị ảnh hưởng đã được thu hồi theo đánh giá rủi ro.
-- [ ] Test redirect URI sai, host gần giống, scheme/port/path sai đều bị từ chối.
-- [ ] Browser test xác nhận callback sạch, cookie đúng policy và không tải third-party sớm.
-- [ ] Inventory, owner và quy trình review thay đổi redirect đã được cập nhật.
+- [ ] Wildcard redirect URIs removed from all affected clients.
+- [ ] Production and staging callbacks registered precisely and isolated by environment.
+- [ ] Public clients enforce PKCE S256.
+- [ ] `state` and `nonce` generated, stored, validated, and consumed once.
+- [ ] ID tokens verified for signature, issuer, audience, expiry, and `nonce`.
+- [ ] Post-login return URLs accept allowlisted internal routes only.
+- [ ] Legacy subdomains and dangling CNAMEs to unowned services resolved.
+- [ ] IdP, callback, and token endpoint logs audited without leaking tokens.
+- [ ] Potentially affected refresh tokens/sessions revoked per risk assessment.
+- [ ] Tests verify invalid redirect URIs, lookalike hosts, and wrong schemes/ports/paths are rejected.
+- [ ] Browser tests confirm clean callbacks, compliant cookies, and no early third-party loads.
+- [ ] Inventory, ownership, and redirect change review processes updated.
 
-OAuth redirect an toàn phụ thuộc vào việc giới hạn chính xác nơi authorization response được gửi tới và ràng buộc response với giao dịch mà client đã khởi tạo. Wildcard callback, subdomain không được quản lý và return URL tùy ý có thể phá vỡ ranh giới tin cậy của browser. Exact redirect URI, PKCE, state/nonce, token validation và kiểm thử negative case giúp ngăn một lỗi cấu hình đăng nhập trở thành sự cố lộ danh tính hoặc token.
+Secure OAuth redirects depend on strictly confining where authorization responses can be sent and binding responses to client-initiated transactions. Wildcard callbacks, unmanaged subdomains, and arbitrary return URLs break browser trust boundaries. Exact redirect URIs, PKCE, `state`/`nonce`, full token validation, and negative testing prevent a login configuration error from becoming an identity or token compromise incident.

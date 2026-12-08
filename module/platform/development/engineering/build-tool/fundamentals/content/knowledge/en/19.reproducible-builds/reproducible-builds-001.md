@@ -1,24 +1,24 @@
-# Build lặp lại được và artifact tái lập từng byte
+# Repeatable Builds and Byte-for-Byte Reproducible Artifacts
 
-Một build đáng tin cậy có thể được chạy lại với cùng bộ đầu vào được quản lý và tạo ra cùng kết quả. Với phần mềm phát hành, mục tiêu mạnh hơn là **artifact có thể tái lập từng byte**: hai lần build độc lập từ cùng source, dependency, cấu hình và toolchain tạo ra file đầu ra giống hệt nhau ở cấp byte.
+A reliable build can be re-run with the same managed set of inputs and produce the same result. For released software, the stronger goal is **byte-for-byte reproducible artifacts**: two independent builds from the same source, dependencies, configuration, and toolchain produce output files that are identical at the byte level.
 
-Điều này quan trọng vì artifact là thứ được kiểm thử, lưu trong repository và triển khai lên môi trường thật. Nếu hai lần build cùng một commit tạo ra hai JAR khác checksum mà không có lý do được giải thích, nhóm khó xác nhận binary nào đã được kiểm thử, khó điều tra sự cố và khó chứng minh nguồn gốc sản phẩm.
+This matters because the artifact is what gets tested, stored in a repository, and deployed to production. If two builds of the same commit produce two JARs with different checksums without an explained reason, the team has difficulty confirming which binary was tested, investigating incidents, and proving product provenance.
 
-Tái lập build không chỉ là chạy lại lệnh build. Nó đòi hỏi kiểm soát các yếu tố có thể ảnh hưởng đầu ra: source, dependency, plugin, JDK, hệ điều hành, biến môi trường, thời gian, thứ tự file, encoding, đường dẫn, quyền file và cách đóng gói archive. Mỗi yếu tố không được quản lý đều có thể khiến artifact thay đổi.
+Build reproducibility is not just re-running the build command. It requires controlling factors that can affect the output: source, dependencies, plugins, JDK, operating system, environment variables, time, file order, encoding, paths, file permissions, and archive packaging. Every unmanaged factor can cause the artifact to change.
 
-## 1. Các khái niệm cần phân biệt
+## 1. Concepts to Distinguish
 
-### 1.1. Build lặp lại được
+### 1.1. Repeatable Build
 
-Một build lặp lại được là build có thể chạy lại với cùng đầu vào đã xác định và tạo ra kết quả tương đương theo hợp đồng của dự án. Trong thực tế, cụm từ này đôi khi được dùng rộng để nói rằng quy trình có thể thực hiện nhiều lần một cách ổn định.
+A repeatable build is a build that can be re-run with the same defined inputs and produce an equivalent result according to the project's contract. In practice, this phrase is sometimes used broadly to mean that the process can be executed multiple times reliably.
 
-Ví dụ, chạy build hai lần đều tạo ra ứng dụng có cùng hành vi, cùng class và cùng resource cần thiết. Tuy nhiên, file JAR vẫn có thể khác checksum vì timestamp bên trong archive hoặc metadata được sinh theo thời điểm chạy.
+For example, running the build twice produces an application with the same behavior, the same classes, and the same required resources. However, the JAR files may still differ in checksum because timestamps inside the archive or metadata are generated at runtime.
 
-### 1.2. Reproducible build
+### 1.2. Reproducible Build
 
-Một reproducible build theo nghĩa nghiêm ngặt có thể được tái tạo độc lập: cùng source và các đầu vào được xác định sẽ tạo ra artifact giống hệt từng byte. Người khác có thể build lại trong môi trường được mô tả và so sánh checksum để kiểm chứng.
+A reproducible build in the strict sense can be independently recreated: the same source and defined inputs produce a byte-for-byte identical artifact. Someone else can rebuild in the described environment and compare checksums to verify.
 
-Ví dụ:
+For example:
 
 ~~~text
 Build A: inventory-service-1.4.0.jar
@@ -27,91 +27,91 @@ SHA-256: 4f...a9
 Build B: inventory-service-1.4.0.jar
 SHA-256: 4f...a9
 
-Kết quả: hai file có nội dung byte-for-byte giống nhau.
+Result: the two files have identical byte-for-byte content.
 ~~~
 
-Checksum trùng nhau là bằng chứng mạnh rằng hai file có cùng nội dung, với giả định thuật toán hash không bị phá vỡ. Nó không tự chứng minh source hoặc quy trình phát hành đáng tin cậy; nguồn gốc và chữ ký cần được quản lý riêng.
+Matching checksums are strong evidence that two files have the same content, assuming the hash algorithm has not been broken. It does not by itself prove that the source or release process is trustworthy; provenance and signatures must be managed separately.
 
-### 1.3. Deterministic build
+### 1.3. Deterministic Build
 
-Build deterministic là build mà cùng một tập đầu vào tạo ra cùng một đầu ra. Tính xác định là điều kiện cốt lõi để có thể tái lập từng byte.
+A deterministic build is a build where the same set of inputs produces the same output. Determinism is a core condition for achieving byte-for-byte reproducibility.
 
-Một task có thể không deterministic nếu nó:
+A task can be non-deterministic if it:
 
-- chèn thời gian hiện tại vào file sinh ra;
-- dùng số ngẫu nhiên không có seed cố định;
-- duyệt danh sách file theo thứ tự không ổn định;
-- phụ thuộc vào biến môi trường hoặc đường dẫn máy mà không khai báo;
-- tải dữ liệu thay đổi từ Internet trong lúc build;
-- đọc trạng thái bên ngoài mà không được cố định.
+- inserts the current time into a generated file;
+- uses random numbers without a fixed seed;
+- traverses a file list in an unstable order;
+- depends on machine environment variables or paths without declaring them;
+- downloads changing data from the Internet during the build;
+- reads external state that is not pinned.
 
-### 1.4. Reproducible build khác build cache
+### 1.4. Reproducible Build vs. Build Cache
 
-Build cache lưu kết quả của công việc để lần sau có thể dùng lại khi input phù hợp. Reproducible build yêu cầu các lần thực thi độc lập tạo cùng output từ cùng input.
+The build cache stores work outputs so they can be reused later when inputs match. Reproducible builds require independent executions to produce the same output from the same inputs.
 
-| Khái niệm | Câu hỏi được trả lời |
+| Concept | Question Answered |
 |---|---|
-| Incremental build | Có thể bỏ qua công việc không cần chạy lại không? |
-| Build cache | Có thể tái sử dụng kết quả đã tạo trước đó không? |
-| Deterministic task | Cùng input có luôn tạo cùng output không? |
-| Reproducible build | Build độc lập có tạo artifact giống hệt từng byte không? |
-| Provenance | Ai hoặc hệ thống nào đã build artifact, từ source và quy trình nào? |
+| Incremental build | Can work that does not need to be re-run be skipped? |
+| Build cache | Can previously produced results be reused? |
+| Deterministic task | Do the same inputs always produce the same output? |
+| Reproducible build | Do independent builds produce a byte-for-byte identical artifact? |
+| Provenance | Who or which system built the artifact, from which source and process? |
 
-Một build dùng cache nhanh không nhất thiết tái lập được. Nếu task phụ thuộc thời gian nhưng khai báo input thiếu, cache có thể trả về kết quả cũ trong một lần chạy và thực thi lại trong lần khác, tạo ra hành vi khó đoán. Ngược lại, một build không bật cache vẫn có thể reproducible nếu mọi đầu vào được kiểm soát và mọi task deterministic.
+A fast cached build is not necessarily reproducible. If a task depends on time but under-declares its inputs, the cache may return an old result in one run and re-execute in another, creating unpredictable behavior. Conversely, a build without caching enabled can still be reproducible if all inputs are controlled and all tasks are deterministic.
 
-## 2. Vì sao hai lần build cùng source có thể tạo file khác nhau?
+## 2. Why Can Two Builds of the Same Source Produce Different Files?
 
-Source code chỉ là một phần của đầu vào. Artifact cuối còn chịu ảnh hưởng từ compiler, plugin, dependency, tài nguyên, metadata và môi trường thực thi.
+Source code is only part of the inputs. The final artifact is also affected by the compiler, plugins, dependencies, resources, metadata, and execution environment.
 
-Những nguồn khác biệt thường gặp:
+Common sources of variation:
 
-| Nguồn biến thiên | Ví dụ | Hệ quả |
+| Source of Variation | Example | Consequence |
 |---|---|---|
-| Timestamp | ZIP entry ghi thời gian tạo file | JAR/ZIP khác checksum |
-| Thứ tự file | Duyệt thư mục theo thứ tự filesystem | Entry trong archive có thứ tự khác |
-| Version dependency động | 1.+ hoặc latest.release | Hai lần build chọn phiên bản khác |
-| Snapshot mutable | Cùng tọa độ snapshot được publish lại | Nội dung dependency thay đổi |
-| JDK/compiler | Khác phiên bản javac hoặc toolchain | Bytecode hoặc metadata khác |
-| Plugin/build tool | Khác phiên bản Maven/Gradle/plugin | Cách biên dịch và đóng gói khác |
-| Biến môi trường | BUILD_NUMBER, USER, HOME, locale | File sinh ra hoặc manifest khác |
-| Thời gian/múi giờ | Local date/time trong resource | Nội dung khác theo máy và thời điểm |
-| Encoding/line endings | UTF-8 so với encoding khác, LF so với CRLF | Byte trong resource khác |
-| Đường dẫn tuyệt đối | Ghi workspace path vào generated file | Máy khác tạo output khác |
-| Quyền và thuộc tính file | Unix mode hoặc symlink | Archive khác metadata |
-| Mạng | Tải schema hoặc dữ liệu mới nhất | Input không cố định |
-| Randomness | UUID hoặc random seed khi generate | Nội dung khác mỗi lần |
-| Race condition | Hai task cùng ghi một output | Kết quả phụ thuộc thứ tự chạy |
+| Timestamp | ZIP entry records file creation time | JAR/ZIP has a different checksum |
+| File order | Traversing directories in filesystem order | Entries in the archive have different order |
+| Dynamic dependency version | 1.+ or latest.release | Two builds pick different versions |
+| Mutable snapshot | Same snapshot coordinates republished | Dependency content changes |
+| JDK/compiler | Different javac or toolchain version | Different bytecode or metadata |
+| Plugin/build tool | Different Maven/Gradle/plugin version | Different compilation and packaging behavior |
+| Environment variable | BUILD_NUMBER, USER, HOME, locale | Generated files or manifest differ |
+| Time/timezone | Local date/time in resources | Content differs by machine and execution time |
+| Encoding/line endings | UTF-8 vs. another encoding, LF vs. CRLF | Bytes in resources differ |
+| Absolute path | Writing workspace path into generated file | Different machine produces different output |
+| File permissions and attributes | Unix mode or symlink | Archive has different metadata |
+| Network | Downloading latest schema or data | Unpinned input |
+| Randomness | UUID or random seed during generation | Content differs each run |
+| Race condition | Two tasks write to the same output | Result depends on execution order |
 
-Để tìm nguyên nhân, cần xem artifact khác nhau ở đâu: bytecode, resource, manifest, archive metadata hay dependency. Chỉ nhìn checksum cho biết file khác, chưa chỉ ra lý do.
+To find the cause, check where the artifacts differ: bytecode, resources, manifest, archive metadata, or dependencies. Looking at the checksum alone tells you the files differ, not why.
 
-## 3. Kiểm soát đầu vào của build
+## 3. Controlling Build Inputs
 
-Muốn tái lập output, trước hết phải xác định đầy đủ input.
+To reproduce output, all inputs must first be fully identified.
 
-### 3.1. Source và generated source
+### 3.1. Source and Generated Source
 
-Source phải được xác định bằng commit hoặc source archive cụ thể. Generated source cũng phải có quy tắc rõ ràng:
+Source must be identified by a specific commit or source archive. Generated source must also have clear rules:
 
-- generator và phiên bản generator được khóa;
-- schema/template đầu vào được quản lý trong repository hoặc artifact có version;
-- thứ tự đầu vào ổn định;
-- không đưa timestamp hoặc đường dẫn máy vào source được sinh nếu không cần;
-- output cũ không được dùng thay cho source mới.
+- the generator and generator version are locked;
+- input schemas/templates are managed in the repository or versioned artifacts;
+- input order is stable;
+- timestamps or machine paths are not embedded in generated source if unnecessary;
+- stale output is not used in place of new source.
 
-Nếu generated source được tạo bởi một công cụ ngoài build mà không lưu lại lệnh và version, người khác có thể không tạo được cùng output.
+If generated source is produced by a tool outside the build without recording the command and version, others may not be able to produce the same output.
 
-### 3.2. Khóa dependency version
+### 3.2. Locking Dependency Versions
 
-Tránh dùng version động trong release build, ví dụ:
+Avoid dynamic versions in release builds, for example:
 
 ~~~kotlin
 dependencies {
-    // Không phù hợp cho build phát hành cần tái lập.
+    // Not suitable for release builds that need reproducibility.
     implementation("com.example:catalog-core:1.+")
 }
 ~~~
 
-Ưu tiên version cụ thể:
+Prefer explicit versions:
 
 ~~~kotlin
 dependencies {
@@ -119,21 +119,21 @@ dependencies {
 }
 ~~~
 
-Với Maven, khai báo version cụ thể hoặc quản lý qua BOM/dependencyManagement. Với Gradle, dùng version catalog, constraints hoặc dependency locking để kiểm soát phiên bản được chọn.
+With Maven, declare explicit versions or manage them via a BOM/dependencyManagement. With Gradle, use a version catalog, constraints, or dependency locking to control selected versions.
 
-Một tọa độ release version nên bất biến. Nếu repository cho phép ghi đè JAR dưới cùng version, cùng một POM có thể resolve thành binary khác theo thời điểm. Snapshot và changing module cần được giới hạn trong môi trường phát triển có chính sách rõ ràng.
+Release version coordinates should be immutable. If a repository allows overwriting a JAR under the same version, the same POM can resolve to different binaries over time. Snapshots and changing modules should be restricted to development environments with clear policies.
 
-### 3.3. Khóa plugin và build tool
+### 3.3. Locking Plugins and Build Tools
 
-Plugin cũng là dependency của quy trình build. Nếu không khóa version, hai máy có thể chạy cùng source nhưng dùng plugin khác nhau.
+Plugins are also dependencies of the build process. If versions are not locked, two machines may run the same source using different plugins.
 
-Maven nên khai báo version plugin trong POM hoặc parent POM, thường qua pluginManagement. Gradle nên chỉ định version plugin rõ ràng trong plugins block hoặc quản lý tập trung bằng convention plugin/version catalog phù hợp.
+Maven should declare plugin versions in the POM or parent POM, typically via `pluginManagement`. Gradle should specify explicit plugin versions in the `plugins` block or manage them centrally via convention plugins or a version catalog as appropriate.
 
-Dùng Maven Wrapper hoặc Gradle Wrapper để cố định phiên bản build tool mà dự án yêu cầu. Wrapper không tự cố định JDK; toolchain cần được quản lý riêng.
+Use the Maven Wrapper or Gradle Wrapper to pin the build tool version required by the project. The wrapper does not automatically pin the JDK; the toolchain must be managed separately.
 
-### 3.4. Khóa JDK và compiler toolchain
+### 3.4. Locking the JDK and Compiler Toolchain
 
-Compiler có thể tạo bytecode và metadata khác nhau giữa các phiên bản JDK. Hãy khai báo Java toolchain hoặc compiler release để project nêu rõ môi trường cần dùng.
+The compiler can produce different bytecode and metadata across JDK versions. Declare a Java toolchain or compiler release so the project explicitly states the required environment.
 
 Gradle:
 
@@ -153,32 +153,32 @@ Maven Compiler Plugin:
 </properties>
 ~~~
 
-Thuộc tính release xác định mức API Java và bytecode mục tiêu. Nó không tự bảo đảm mọi máy dùng cùng bản phân phối JDK hoặc cùng bản vá compiler. Nếu yêu cầu tái lập nghiêm ngặt, cần cố định cả JDK distribution/version trong CI hoặc build image.
+The `release` property defines the Java API level and target bytecode. It does not automatically guarantee that every machine uses the same JDK distribution or the same compiler patch. If strict reproducibility is required, also pin the JDK distribution/version in CI or the build image.
 
-### 3.5. Quản lý repository và dependency metadata
+### 3.5. Managing Repositories and Dependency Metadata
 
-Một build có thể khác nếu repository thay đổi metadata, snapshot hoặc artifact dưới cùng tọa độ. Nên:
+A build can differ if a repository changes metadata, snapshots, or artifacts under the same coordinates. You should:
 
-- dùng repository được quản lý và có chính sách version bất biến;
-- ưu tiên HTTPS và nguồn dependency được cho phép;
-- tránh tải file tùy tiện từ URL không có checksum/version;
-- dùng dependency verification khi phù hợp;
-- lưu lockfile hoặc dependency resolution result khi công cụ hỗ trợ;
-- không phụ thuộc artifact chỉ tồn tại trong local repository của một developer.
+- use managed repositories with an immutable version policy;
+- prefer HTTPS and approved dependency sources;
+- avoid downloading arbitrary files from URLs without checksums/versions;
+- use dependency verification when appropriate;
+- store lockfiles or dependency resolution results when supported by the tool;
+- avoid depending on artifacts that only exist in one developer's local repository.
 
-### 3.6. Đưa mọi đầu vào quan trọng vào hợp đồng task
+### 3.6. Putting All Significant Inputs into the Task Contract
 
-Với custom task, khai báo input/output đầy đủ. Nếu task đọc file cấu hình, biến môi trường, version generator hoặc schema thì các giá trị ảnh hưởng kết quả phải được thể hiện trong input model hoặc được cố định trong môi trường build.
+For custom tasks, declare inputs and outputs completely. If a task reads a config file, environment variable, generator version, or schema, the values affecting the result must be represented in the input model or pinned in the build environment.
 
-Một task khai báo thiếu input có thể được đánh dấu up-to-date hoặc cache hit dù dữ liệu thực tế đã thay đổi. Điều đó làm kết quả không đáng tin cậy.
+A task with missing input declarations can be marked up-to-date or produce a cache hit even though the underlying data has changed. That makes the result unreliable.
 
-## 4. Loại bỏ thời gian khỏi artifact
+## 4. Removing Time from Artifacts
 
-Timestamp là một nguồn khác biệt phổ biến vì archive format có thể lưu thời gian của từng entry. Hai lần đóng gói cùng một file ở hai thời điểm có thể tạo JAR khác checksum.
+Timestamps are a common source of differences because archive formats can store the timestamp of each entry. Packaging the same file at two different times can produce JARs with different checksums.
 
-### 4.1. Chuẩn hóa timestamp trong Maven
+### 4.1. Normalizing Timestamps in Maven
 
-Maven hỗ trợ property chuẩn project.build.outputTimestamp để cung cấp thời điểm ổn định cho các plugin archive hỗ trợ nó. Có thể khai báo một giá trị cố định hoặc giá trị được quản lý trong quy trình release:
+Maven supports the standard property `project.build.outputTimestamp` to provide a stable timestamp for archive plugins that support it. You can declare a fixed value or a value managed in the release process:
 
 ~~~xml
 <properties>
@@ -186,7 +186,7 @@ Maven hỗ trợ property chuẩn project.build.outputTimestamp để cung cấp
 </properties>
 ~~~
 
-Với Maven JAR Plugin, có thể cấu hình:
+With the Maven JAR Plugin, you can configure:
 
 ~~~xml
 <plugin>
@@ -199,13 +199,13 @@ Với Maven JAR Plugin, có thể cấu hình:
 </plugin>
 ~~~
 
-Plugin archive cần hỗ trợ thuộc tính outputTimestamp thì cấu hình mới có tác dụng. Nếu project tạo WAR, ZIP hoặc assembly bằng plugin khác, hãy kiểm tra tham số timestamp tương ứng của chính plugin đó. Không nên giả định property này tự động chuẩn hóa mọi file mà build tạo ra.
+The archive plugin must support the `outputTimestamp` property for this configuration to take effect. If the project creates a WAR, ZIP, or assembly using another plugin, check the corresponding timestamp parameter of that specific plugin. Do not assume this property automatically normalizes every file the build produces.
 
-Một số quy trình dùng SOURCE_DATE_EPOCH làm nguồn timestamp chuẩn. Nếu dùng biến môi trường này, hãy chuyển nó thành property mà plugin hỗ trợ và bảo đảm giá trị giống nhau giữa các build độc lập.
+Some workflows use `SOURCE_DATE_EPOCH` as a standard timestamp source. If using this environment variable, pass it to a property supported by the plugin and ensure the value is identical across independent builds.
 
-### 4.2. Chuẩn hóa timestamp trong Gradle
+### 4.2. Normalizing Timestamps in Gradle
 
-Gradle archive tasks cung cấp thuộc tính để không giữ timestamp gốc của file và sắp xếp entry theo thứ tự có thể tái lập:
+Gradle archive tasks provide properties to avoid preserving original file timestamps and to sort entries in a reproducible order:
 
 ~~~kotlin
 import org.gradle.api.tasks.bundling.AbstractArchiveTask
@@ -216,35 +216,35 @@ tasks.withType<AbstractArchiveTask>().configureEach {
 }
 ~~~
 
-Thiết lập này áp dụng cho các task archive kế thừa AbstractArchiveTask trong build. Cần kiểm tra các plugin archive khác hoặc task tùy chỉnh nếu chúng không dùng loại task này.
+This setting applies to archive tasks extending `AbstractArchiveTask` in the build. Check other archive plugins or custom tasks if they do not use this task type.
 
-isPreserveFileTimestamps = false yêu cầu archive không giữ timestamp gốc của từng file theo cách mặc định. isReproducibleFileOrder = true giúp thứ tự entry trong archive ổn định.
+`isPreserveFileTimestamps = false` instructs the archive not to keep the original timestamp of each file by default. `isReproducibleFileOrder = true` ensures the entry order in the archive is stable.
 
-### 4.3. Timestamp trong nội dung file
+### 4.3. Timestamps in File Content
 
-Chuẩn hóa timestamp của archive chưa đủ nếu chính file resource hoặc generated source chứa thời gian hiện tại.
+Normalizing archive timestamps is not enough if resource files or generated sources themselves contain the current time.
 
-Ví dụ không deterministic:
+Non-deterministic example:
 
 ~~~java
 String buildInfo = "Built at: " + java.time.Instant.now();
 ~~~
 
-Mỗi lần chạy sẽ tạo nội dung khác. Nếu cần ghi thời điểm build để phục vụ truy vết, hãy phân biệt:
+Each run produces different content. If recording build time is needed for traceability, distinguish between:
 
-- metadata provenance bên ngoài artifact hoặc gắn với build run;
-- timestamp chuẩn được cố định cho các lần tái lập;
-- timestamp thực tế của lần build, vốn làm artifact khác nhau.
+- provenance metadata external to the artifact or attached to the build run;
+- a canonical timestamp fixed for reproducible builds;
+- the actual timestamp of the build run, which makes artifacts differ.
 
-Không nên đưa thời gian hiện tại vào artifact nếu nó không cần thiết cho ứng dụng.
+Do not put the current time into an artifact if it is not required by the application.
 
-## 5. Ổn định thứ tự file và dữ liệu sinh ra
+## 5. Stabilizing File Order and Generated Data
 
-Một thư mục có thể trả file theo thứ tự khác nhau giữa hệ điều hành, filesystem hoặc lần chạy. Nếu task đưa kết quả duyệt file trực tiếp vào archive hoặc file index, output có thể thay đổi.
+A directory can return files in different orders depending on the operating system, filesystem, or run. If a task passes directory traversal results directly into an archive or index file, the output can change.
 
-### 5.1. Sắp xếp file trước khi xử lý
+### 5.1. Sorting Files Before Processing
 
-Ví dụ Kotlin:
+Kotlin example:
 
 ~~~kotlin
 val orderedFiles = sourceFiles.sortedBy {
@@ -252,13 +252,13 @@ val orderedFiles = sourceFiles.sortedBy {
 }
 ~~~
 
-Sử dụng đường dẫn tương đối chuẩn hóa thay vì đường dẫn tuyệt đối của máy. Điều này giúp thứ tự ổn định và tránh workspace path xuất hiện trong output.
+Use normalized relative paths instead of machine absolute paths. This keeps the order stable and avoids workspace paths appearing in the output.
 
-### 5.2. Không phụ thuộc thứ tự collection không được bảo đảm
+### 5.2. Not Relying on Un-guaranteed Collection Order
 
-Nếu output được tạo từ Map/Set hoặc dữ liệu truy vấn, hãy sắp xếp theo khóa rõ ràng trước khi serialize. Không nên dựa vào thứ tự tình cờ của cấu trúc dữ liệu.
+If output is generated from a `Map`/`Set` or query results, sort by an explicit key before serializing. Do not rely on the incidental order of a data structure.
 
-Ví dụ Java:
+Java example:
 
 ~~~java
 entries.stream()
@@ -266,42 +266,42 @@ entries.stream()
     .forEach(this::writeEntry);
 ~~~
 
-Nếu thứ tự có ý nghĩa nghiệp vụ, hãy định nghĩa thứ tự đó trong hợp đồng thay vì sắp xếp tùy tiện.
+If order carries business meaning, define that order in the contract instead of sorting arbitrarily.
 
-### 5.3. Chuẩn hóa JSON/YAML/XML
+### 5.3. Normalizing JSON/YAML/XML
 
-Hai file có thể biểu diễn cùng dữ liệu nhưng khác byte do thứ tự key, khoảng trắng, newline hoặc cách serialize số/ngày tháng. Nếu cần artifact tái lập, serializer cần có cấu hình canonical hoặc quy tắc định dạng ổn định.
+Two files can represent the same data while differing at the byte level due to key order, whitespace, newlines, or how numbers/dates are serialized. If reproducible artifacts are required, the serializer needs canonical configuration or stable formatting rules.
 
-Các điểm cần kiểm soát:
+Points to control:
 
-- thứ tự key/property;
-- encoding UTF-8;
-- line ending LF hoặc quy ước thống nhất;
-- format số và decimal separator;
-- timezone và định dạng ngày;
-- khoảng trắng, indent và newline cuối file.
+- key/property order;
+- UTF-8 encoding;
+- LF line endings or a consistent convention;
+- number format and decimal separator;
+- timezone and date format;
+- whitespace, indentation, and trailing newline.
 
-### 5.4. Randomness trong code generator
+### 5.4. Randomness in Code Generators
 
-Generator có thể tạo tên định danh, thứ tự file hoặc giá trị ngẫu nhiên. Nếu randomness là cần thiết, dùng seed được khai báo như input. Nếu không cần randomness, loại bỏ nó.
+A generator may create identifier names, file ordering, or random values. If randomness is needed, use a seed declared as an input. If randomness is not needed, remove it.
 
-Không dùng UUID ngẫu nhiên hoặc timestamp để đặt tên file output khi tên đó có thể được xác định từ input ổn định.
+Do not use random UUIDs or timestamps to name output files when the name can be determined from stable inputs.
 
-## 6. Kiểm soát môi trường build
+## 6. Controlling the Build Environment
 
-Build có thể đọc nhiều thuộc tính môi trường mà người viết không để ý.
+A build can read many environment properties without the author noticing.
 
-### 6.1. Locale và timezone
+### 6.1. Locale and Timezone
 
-Locale có thể ảnh hưởng định dạng số, ngày, tên tháng hoặc thứ tự sắp xếp chuỗi. Timezone có thể làm thay đổi timestamp hoặc ngày được sinh ra.
+Locale can affect number formatting, dates, month names, or string sorting order. Timezone can change generated timestamps or dates.
 
-CI nên quy định locale/timezone thống nhất, ví dụ UTC và locale phù hợp với công cụ. Tốt hơn nữa, code build nên dùng định dạng bất biến và truyền timezone rõ ràng thay vì dựa vào cấu hình máy.
+CI should specify a consistent locale/timezone, such as UTC and a tool-appropriate locale. Better yet, build code should use invariant formats and pass timezones explicitly rather than relying on machine configuration.
 
-### 6.2. Encoding và line endings
+### 6.2. Encoding and Line Endings
 
-Hãy thống nhất UTF-8 cho resource và file sinh ra. Có thể dùng .editorconfig và .gitattributes để quy định encoding/line endings trong repository.
+Standardize on UTF-8 for resources and generated files. You can use `.editorconfig` and `.gitattributes` to enforce encoding/line endings in the repository.
 
-Ví dụ .gitattributes:
+Example `.gitattributes`:
 
 ~~~text
 *.java text eol=lf
@@ -313,48 +313,48 @@ Ví dụ .gitattributes:
 *.bat text eol=crlf
 ~~~
 
-Quy tắc cụ thể phụ thuộc project và nền tảng chạy script. Mục tiêu là không để Git checkout cùng file thành byte khác nhau chỉ vì cấu hình line ending trên máy.
+Exact rules depend on the project and script execution platform. The goal is to prevent Git from checking out the same file with different bytes merely because of a machine's line ending configuration.
 
-### 6.3. Đường dẫn và tên người dùng
+### 6.3. Paths and Usernames
 
-Không ghi đường dẫn tuyệt đối như C:\Users\Alice\workspace\project hoặc /home/bob/project vào artifact. Đường dẫn này thay đổi theo máy và có thể tiết lộ thông tin không cần thiết.
+Do not write absolute paths such as `C:\Users\Alice\workspace\project` or `/home/bob/project` into the artifact. These paths vary by machine and can leak unnecessary information.
 
-Nếu compiler hoặc generator ghi source path vào metadata, hãy xem tùy chọn path mapping/debug info mà công cụ hỗ trợ. Dùng đường dẫn tương đối hoặc prefix mapping khi có thể.
+If a compiler or generator writes source paths into metadata, check the path mapping/debug info options supported by the tool. Use relative paths or prefix mapping when possible.
 
-### 6.4. Biến môi trường
+### 6.4. Environment Variables
 
-Các biến như USER, HOME, BUILD_NUMBER, CI, JAVA_HOME hoặc biến do pipeline tự đặt có thể ảnh hưởng output. Hãy liệt kê biến nào thực sự cần thiết và truyền chúng rõ ràng.
+Variables like `USER`, `HOME`, `BUILD_NUMBER`, `CI`, `JAVA_HOME`, or variables set by the pipeline can affect output. List which variables are genuinely required and pass them explicitly.
 
-Không đọc mọi biến môi trường rồi đưa vào generated file. Nếu một biến làm thay đổi output, nó phải được xem là input có chủ đích và được ghi nhận trong build provenance.
+Do not read all environment variables and dump them into a generated file. If a variable changes the output, it must be treated as an intentional input and recorded in build provenance.
 
-### 6.5. Hệ điều hành và filesystem
+### 6.5. Operating System and Filesystem
 
-Khác biệt giữa Windows, Linux và macOS có thể ảnh hưởng:
+Differences between Windows, Linux, and macOS can affect:
 
-- separator của đường dẫn;
-- phân biệt chữ hoa/chữ thường;
-- permission và executable bit;
-- symlink;
+- path separators;
+- case sensitivity;
+- permissions and executable bits;
+- symlinks;
 - line endings;
-- công cụ native được gọi từ build;
-- thứ tự file và quy tắc nén.
+- native tools invoked from the build;
+- file ordering and compression rules.
 
-Nếu artifact cần reproducible giữa các OS, build phải tránh phụ thuộc các khác biệt này hoặc chuẩn hóa chúng. Nếu artifact có thành phần native theo OS/architecture, mục tiêu tái lập phải xác định rõ nền tảng tương ứng.
+If an artifact must be reproducible across OSes, the build must avoid depending on these differences or normalize them. If the artifact contains OS/architecture-specific native components, the reproducibility target must explicitly define the corresponding platform.
 
-## 7. Kiểm soát compiler, toolchain và plugin
+## 7. Controlling Compiler, Toolchain, and Plugins
 
-### 7.1. Maven Wrapper và Gradle Wrapper
+### 7.1. Maven Wrapper and Gradle Wrapper
 
 ~~~bash
 ./mvnw -version
 ./gradlew --version
 ~~~
 
-Wrapper giúp project yêu cầu phiên bản build tool cụ thể. Hãy commit wrapper scripts và wrapper configuration theo quy ước của repository. Không nên để mỗi developer tự chọn Maven/Gradle version toàn cục.
+Wrappers allow a project to require a specific build tool version. Commit wrapper scripts and wrapper configuration according to repository conventions. Individual developers should not choose global Maven/Gradle versions independently.
 
-### 7.2. Java toolchain
+### 7.2. Java Toolchain
 
-Gradle có thể chọn JDK theo toolchain:
+Gradle can select the JDK via a toolchain:
 
 ~~~kotlin
 java {
@@ -364,9 +364,9 @@ java {
 }
 ~~~
 
-Maven có thể cấu hình toolchains plugin hoặc quản lý JDK trong CI image. Chỉ đặt maven.compiler.release không có nghĩa Maven tự tải và dùng cùng một JDK distribution ở mọi máy.
+Maven can configure the toolchains plugin or manage the JDK in the CI image. Setting `maven.compiler.release` alone does not mean Maven will automatically download and use the same JDK distribution on every machine.
 
-### 7.3. Pin plugin version
+### 7.3. Pinning Plugin Versions
 
 Maven:
 
@@ -398,17 +398,17 @@ plugins {
 }
 ~~~
 
-Version minh họa cần được thay bằng version tương thích với dự án. Điều quan trọng là version plugin không thay đổi âm thầm giữa hai lần build.
+Illustrative versions should be replaced with versions compatible with the project. What matters is that plugin versions do not silently change between two builds.
 
-### 7.4. Annotation processor và generator
+### 7.4. Annotation Processors and Generators
 
-Annotation processor có thể sinh mã dựa trên metadata, thứ tự symbol hoặc version compiler. Hãy pin version processor và cấu hình processor path riêng. Không để processor tải schema hoặc đọc file ngoài hợp đồng trong lúc compile.
+Annotation processors can generate code based on metadata, symbol ordering, or compiler version. Pin processor versions and configure a separate processor path. Do not let processors download schemas or read out-of-contract files during compilation.
 
-Nếu processor sinh timestamp hoặc đường dẫn tuyệt đối, hãy xem nó có tùy chọn deterministic output hay không. Nếu không, cần thay thế hoặc bọc generator bằng bước chuẩn hóa được kiểm soát.
+If a processor generates timestamps or absolute paths, check whether it has a deterministic output option. If not, replace or wrap the generator with a controlled normalization step.
 
-## 8. Maven: cấu hình archive có thể tái lập
+## 8. Maven: Configuring Reproducible Archives
 
-Một ví dụ POM rút gọn:
+A minimal POM example:
 
 ~~~xml
 <project>
@@ -447,13 +447,13 @@ Một ví dụ POM rút gọn:
 </project>
 ~~~
 
-Ví dụ này khóa compiler plugin, JAR plugin, encoding, release target và timestamp của archive. Nó là một phần của cấu hình reproducible build, không phải bảo đảm toàn bộ build đã deterministic.
+This example locks the compiler plugin, JAR plugin, encoding, release target, and archive timestamp. It is one part of a reproducible build configuration, not a guarantee that the entire build is deterministic.
 
-Các plugin khác tạo ZIP, WAR, assembly, generated source hoặc metadata cần được cấu hình tương ứng. Dependency version, Maven Wrapper, JDK distribution, property môi trường và task tùy chỉnh cũng phải được kiểm soát.
+Other plugins producing ZIPs, WARs, assemblies, generated sources, or metadata must be configured accordingly. Dependency versions, Maven Wrapper, JDK distribution, environment properties, and custom tasks must also be controlled.
 
-## 9. Gradle: cấu hình archive có thể tái lập
+## 9. Gradle: Configuring Reproducible Archives
 
-Với Gradle, có thể chuẩn hóa thứ tự và timestamp cho archive tasks:
+With Gradle, you can normalize order and timestamps for archive tasks:
 
 ~~~kotlin
 import org.gradle.api.tasks.bundling.AbstractArchiveTask
@@ -464,7 +464,7 @@ tasks.withType<AbstractArchiveTask>().configureEach {
 }
 ~~~
 
-Kết hợp với version plugin cố định, toolchain rõ ràng và dependency locking/verification:
+Combine this with fixed plugin versions, an explicit toolchain, and dependency locking/verification:
 
 ~~~kotlin
 plugins {
@@ -486,23 +486,23 @@ dependencyLocking {
 }
 ~~~
 
-Để tạo lock state, chạy task phù hợp với cấu hình dependency của project:
+To create the lock state, run the task appropriate for your project's dependency configuration:
 
 ~~~bash
 ./gradlew dependencies --write-locks
 ~~~
 
-Gradle dependency verification có thể dùng file verification metadata được tạo và kiểm tra theo quy trình của project. Không nên tự tin chỉ vì có lockfile; cần xác nhận dependency được khóa đúng và checksum/signature metadata được quản lý đáng tin cậy.
+Gradle dependency verification can use verification metadata files generated and checked according to the project's workflow. Do not assume that having a lockfile alone is sufficient; confirm that dependencies are locked properly and that checksum/signature metadata is reliably managed.
 
-Gradle có thể tạo archive reproducible theo cấu hình trên, nhưng task tùy chỉnh vẫn phải deterministic. Nếu một task ghi timestamp vào file, archive timestamp đã chuẩn hóa cũng không làm nội dung file giống nhau.
+Gradle can produce reproducible archives with the configuration above, but custom tasks must still be deterministic. If a task writes a timestamp into a file, a normalized archive timestamp will not make the file contents identical.
 
-## 10. Dependency locking và verification
+## 10. Dependency Locking and Verification
 
-### 10.1. Dependency locking
+### 10.1. Dependency Locking
 
-Dependency locking ghi nhận phiên bản dependency được resolve để các lần build sau chọn cùng phiên bản trong phạm vi cấu hình đã khóa.
+Dependency locking records the resolved dependency versions so subsequent builds select the same versions within the locked configurations.
 
-Gradle có thể bật locking:
+Gradle can enable locking:
 
 ~~~kotlin
 dependencyLocking {
@@ -510,40 +510,40 @@ dependencyLocking {
 }
 ~~~
 
-Sau đó tạo hoặc cập nhật lock state bằng task phù hợp, ví dụ:
+Then generate or update the lock state with the appropriate task, for example:
 
 ~~~bash
 ./gradlew dependencies --write-locks
 ~~~
 
-Khi dependency graph thay đổi có chủ đích, cần cập nhật lockfile và review thay đổi như một phần của source change.
+When the dependency graph changes intentionally, update the lockfile and review the diff as part of the source change.
 
-### 10.2. Maven dependency management
+### 10.2. Maven Dependency Management
 
-Maven có thể quản lý version bằng dependencyManagement, parent POM hoặc BOM. Maven không dùng cơ chế lockfile tiêu chuẩn giống Gradle trong mọi dự án. Nếu cần tái lập nghiêm ngặt, phải bảo đảm tất cả dependency version và repository metadata được quản lý, kể cả dependency bắc cầu.
+Maven can manage versions via `dependencyManagement`, a parent POM, or a BOM. Maven does not use a standard lockfile mechanism like Gradle in all projects. If strict reproducibility is needed, ensure all dependency versions and repository metadata are managed, including transitive dependencies.
 
-Không dùng version range hoặc version động trong release build nếu không có chính sách khóa và xác minh kết quả resolve.
+Do not use version ranges or dynamic versions in release builds unless there is a policy to lock and verify resolution results.
 
-### 10.3. Gradle dependency verification
+### 10.3. Gradle Dependency Verification
 
-Gradle dependency verification cho phép lưu checksum hoặc chữ ký mong đợi của dependency trong metadata verification. Khi resolve, Gradle kiểm tra artifact tải về theo metadata này.
+Gradle dependency verification stores expected checksums or signatures for dependencies in verification metadata. When resolving, Gradle verifies downloaded artifacts against this metadata.
 
-Điều này giúp phát hiện artifact bị thay đổi hoặc nguồn cung cấp không khớp giá trị tin cậy. Nó bổ sung cho dependency locking:
+This helps detect modified artifacts or supply sources that do not match trusted values. It complements dependency locking:
 
-- locking kiểm soát phiên bản được chọn;
-- verification kiểm tra nội dung artifact được tải.
+- locking controls which versions are selected;
+- verification checks the content of downloaded artifacts.
 
-Hai cơ chế giải quyết hai vấn đề khác nhau và nên được cập nhật có kiểm soát.
+The two mechanisms solve different problems and should be updated in a controlled manner.
 
-## 11. Tính xác định của custom task
+## 11. Determinism of Custom Tasks
 
-Một custom task có thể phá vỡ reproducibility dù các plugin tiêu chuẩn đã được cấu hình tốt.
+A custom task can break reproducibility even when standard plugins are well configured.
 
-### 11.1. Khai báo input/output đầy đủ
+### 11.1. Declaring Complete Inputs and Outputs
 
-Gradle task nên khai báo input files, input properties và output files/directories. Task action chỉ nên dựa trên những input đã được mô tả.
+Gradle tasks should declare input files, input properties, and output files/directories. The task action should rely only on the described inputs.
 
-Ví dụ không tốt:
+Bad example:
 
 ~~~kotlin
 tasks.register("generateBuildInfo") {
@@ -554,70 +554,70 @@ tasks.register("generateBuildInfo") {
 }
 ~~~
 
-Task này đọc thời gian hiện tại nhưng không khai báo nó như input. Output thay đổi mỗi lần chạy và không thể tái lập.
+This task reads the current time without declaring it as an input. The output changes on every run and cannot be reproduced.
 
-Nếu timestamp thực sự là yêu cầu, cần xác định timestamp chuẩn từ một input cố định, ví dụ SOURCE_DATE_EPOCH hoặc build parameter được quản lý. Nếu không cần timestamp, bỏ nó khỏi nội dung.
+If a timestamp is genuinely required, derive a canonical timestamp from a fixed input, such as `SOURCE_DATE_EPOCH` or a managed build parameter. If no timestamp is needed, omit it from the content.
 
-### 11.2. Tránh đọc trạng thái ngầm
+### 11.2. Avoiding Implicit State Reads
 
-Task không nên âm thầm đọc:
+A task should not silently read:
 
-- file ngoài project không được khai báo;
-- biến môi trường tùy ý;
-- dữ liệu mạng thay đổi;
-- đồng hồ hệ thống;
-- thư mục home của developer;
-- trạng thái service bên ngoài.
+- undeclared files outside the project;
+- arbitrary environment variables;
+- changing network data;
+- the system clock;
+- a developer's home directory;
+- external service state.
 
-Nếu cần các giá trị đó, đưa chúng vào cấu hình rõ ràng và ghi nhận như input. Nếu giá trị không thể cố định, task có thể không phù hợp với cache/reproducibility.
+If those values are needed, bring them into explicit configuration and record them as inputs. If a value cannot be pinned, the task may not be suitable for caching/reproducibility.
 
-### 11.3. Không ghi output chung từ nhiều task
+### 11.3. Not Writing to a Shared Output from Multiple Tasks
 
-Hai task cùng ghi một file có thể tạo race condition. Kết quả cuối phụ thuộc task nào ghi sau hoặc cách filesystem xử lý.
+Two tasks writing to the same file can create a race condition. The final result depends on which task writes last or how the filesystem handles it.
 
-Mỗi output nên có một task sở hữu. Nếu cần nhiều bước, hãy tạo output trung gian riêng rồi nối task dependency theo thứ tự.
+Each output should be owned by a single task. If multiple steps are required, create separate intermediate outputs and chain task dependencies in order.
 
-### 11.4. Sắp xếp và chuẩn hóa output
+### 11.4. Sorting and Normalizing Output
 
-Generator cần sắp xếp input, chuẩn hóa newline/encoding và tránh thông tin máy cục bộ. Nếu serialize Map/Set, hãy định nghĩa thứ tự. Nếu tạo archive, bật reproducible file order.
+Generators need to sort inputs, normalize newlines/encoding, and avoid local machine information. If serializing a `Map`/`Set`, define an order. If creating an archive, enable reproducible file order.
 
-### 11.5. Tách side effect khỏi artifact generation
+### 11.5. Separating Side Effects from Artifact Generation
 
-Task tạo JAR có thể deterministic và cacheable. Task publish lên repository hoặc gửi thông báo là side effect bên ngoài, không nên coi nó là cùng một công việc có thể bỏ qua bằng cache.
+A task that produces a JAR can be deterministic and cacheable. Tasks that publish to a repository or send notifications are external side effects and should not be treated as work that can be skipped via caching.
 
-Tách:
+Separate:
 
-- tạo artifact từ input xác định;
-- xác minh artifact;
-- publish/promote artifact theo quyền và quy trình riêng.
+- generating the artifact from deterministic inputs;
+- verifying the artifact;
+- publishing/promoting the artifact under separate permissions and workflows.
 
-## 12. Tái lập artifact không đồng nghĩa build không phụ thuộc môi trường
+## 12. Reproducible Artifacts Do Not Mean Environment-Independent Builds
 
-Một số sản phẩm phụ thuộc nền tảng một cách hợp lệ. Ví dụ native executable hoặc image cho ARM64 khác sản phẩm cho x86_64. Khi đó, mục tiêu không phải tạo cùng một binary cho mọi kiến trúc, mà là tái lập trong từng target platform đã xác định.
+Some products legitimately depend on the platform. For example, a native executable or image for ARM64 differs from one for x86_64. In that case, the goal is not to produce the exact same binary across all architectures, but to reproduce within each defined target platform.
 
-Hãy ghi rõ build target:
+Explicitly document the build target:
 
-- OS và architecture;
+- OS and architecture;
 - JDK/toolchain;
-- native compiler và linker;
+- native compiler and linker;
 - container base image;
-- libc hoặc runtime phụ thuộc;
-- biến cấu hình build được phép.
+- dependent libc or runtime;
+- allowed build configuration variables.
 
-Một artifact native Linux x86_64 có thể tái lập trong môi trường Linux x86_64 được khóa, nhưng không thể mong nó byte-for-byte giống artifact macOS ARM64.
+A Linux x86_64 native artifact can be reproducible within a locked Linux x86_64 environment, but cannot be expected to be byte-for-byte identical to a macOS ARM64 artifact.
 
-## 13. Container image và reproducibility
+## 13. Container Images and Reproducibility
 
-Nếu ứng dụng được phân phối bằng container image, việc tái lập cần kiểm soát nhiều lớp hơn JAR:
+If the application is distributed as a container image, reproducibility requires controlling more layers than a JAR:
 
-- base image phải được khóa bằng digest thay vì chỉ tag có thể thay đổi;
-- package manager và OS packages cần version cụ thể;
-- build context phải được xác định;
-- file copy và timestamp cần được chuẩn hóa khi có thể;
-- build argument và environment phải được ghi nhận;
-- image layer và metadata cần được kiểm soát.
+- the base image must be locked by digest instead of only a mutable tag;
+- package managers and OS packages need explicit versions;
+- the build context must be deterministic;
+- file copies and timestamps should be normalized where possible;
+- build arguments and environment must be recorded;
+- image layers and metadata must be controlled.
 
-Ví dụ Dockerfile có base image dùng digest:
+Example Dockerfile with a base image pinned by digest:
 
 ~~~dockerfile
 FROM eclipse-temurin:21-jre@sha256:<approved-digest>
@@ -626,49 +626,49 @@ COPY build/libs/inventory-service.jar /app/app.jar
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ~~~
 
-Digest ở đây là placeholder minh họa; cần dùng digest thật được tổ chức phê duyệt. Chỉ khóa base image chưa đủ nếu build còn cài package không khóa version hoặc tải file thay đổi từ mạng.
+The digest here is an illustrative placeholder; use the actual digest approved by the organization. Locking only the base image is not enough if the build also installs unpinned packages or downloads mutable files over the network.
 
-Container image có metadata và layer digest. Hai image có thể khác do timestamp hoặc config metadata dù ứng dụng JAR bên trong giống nhau. Nếu yêu cầu reproducibility ở mức image, cần kiểm soát cả quy trình image build.
+Container images have metadata and layer digests. Two images can differ due to timestamps or config metadata even if the application JAR inside is identical. If reproducibility at the image level is required, the image build process must also be controlled.
 
-## 14. Cách kiểm chứng artifact tái lập từng byte
+## 14. How to Verify Byte-for-Byte Reproducible Artifacts
 
-Một kiểm chứng thực tế cần hai build độc lập, lý tưởng trong hai workspace sạch và môi trường được mô tả giống nhau.
+A practical verification requires two independent builds, ideally in two clean workspaces with the same described environment.
 
-### 14.1. Build từ hai workspace sạch
+### 14.1. Building from Two Clean Workspaces
 
-Quy trình khái niệm:
+Conceptual workflow:
 
-1. Checkout cùng commit vào workspace A.
-2. Checkout cùng commit vào workspace B.
-3. Dùng cùng wrapper, JDK/toolchain, dependency lock và cấu hình.
-4. Build artifact trong cả hai workspace.
-5. Tính SHA-256 cho từng artifact.
-6. So sánh checksum.
-7. Nếu khác, so sánh cấu trúc archive và nội dung bên trong.
+1. Check out the same commit into workspace A.
+2. Check out the same commit into workspace B.
+3. Use the same wrapper, JDK/toolchain, dependency locks, and configuration.
+4. Build the artifact in both workspaces.
+5. Compute SHA-256 for each artifact.
+6. Compare checksums.
+7. If they differ, compare archive structure and internal contents.
 
-Ví dụ:
+Example:
 
 ~~~bash
 ./mvnw clean verify
 sha256sum target/inventory-service-1.4.0.jar
 ~~~
 
-Hoặc Gradle:
+Or Gradle:
 
 ~~~bash
 ./gradlew clean build
 sha256sum build/libs/inventory-service-1.4.0.jar
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 Get-FileHash target/inventory-service-1.4.0.jar -Algorithm SHA256
 ~~~
 
-Chạy lệnh phù hợp với artifact và workspace đang kiểm tra.
+Run the command appropriate for the artifact and workspace being verified.
 
-### 14.2. So sánh checksum
+### 14.2. Comparing Checksums
 
 Linux/macOS:
 
@@ -684,17 +684,17 @@ Get-FileHash build-a/app.jar -Algorithm SHA256
 Get-FileHash build-b/app.jar -Algorithm SHA256
 ~~~
 
-Nếu hash giống nhau, hai file có cùng nội dung theo SHA-256. Nếu hash khác nhau, cần điều tra thay vì kết luận ngay rằng bytecode khác.
+If the hashes match, the two files have identical content according to SHA-256. If the hashes differ, investigate rather than immediately concluding the bytecode differs.
 
-### 14.3. So sánh nội dung archive
+### 14.3. Comparing Archive Contents
 
-JAR là ZIP archive. Có thể liệt kê entry:
+A JAR is a ZIP archive. You can list its entries:
 
 ~~~bash
 jar --list --file app.jar
 ~~~
 
-Giải nén hai file vào hai thư mục riêng rồi so sánh:
+Extract both files into separate directories and compare:
 
 ~~~bash
 mkdir extracted-a extracted-b
@@ -703,35 +703,35 @@ unzip -q build-b/app.jar -d extracted-b
 diff -ru extracted-a extracted-b
 ~~~
 
-Nếu file đã giải nén giống nhau nhưng JAR checksum khác, khác biệt có thể nằm ở archive metadata, timestamp, compression hoặc thứ tự entry. Nếu file bên trong khác, tiếp tục xác định class/resource/manifest nào khác.
+If the extracted files are identical but the JAR checksums differ, the difference may lie in archive metadata, timestamps, compression, or entry order. If internal files differ, continue identifying which class, resource, or manifest differs.
 
-### 14.4. Công cụ phân tích khác biệt
+### 14.4. Diff Analysis Tools
 
-Các công cụ như diffoscope có thể phân tích hai archive và chỉ ra khác biệt ở metadata, file nội bộ hoặc nội dung nhị phân. Công cụ này hữu ích khi archive phức tạp và so sánh thủ công mất thời gian.
+Tools like `diffoscope` can inspect two archives and pinpoint differences in metadata, internal files, or binary content. This tool is useful when archives are complex and manual comparison is time-consuming.
 
-Kết quả so sánh nên được lưu cùng build record nếu reproducibility là yêu cầu phát hành. Không cần chạy phân tích sâu cho mọi build hằng ngày; có thể chạy ở pipeline xác minh định kỳ hoặc release.
+Comparison results should be saved alongside the build record if reproducibility is a release requirement. Deep analysis does not need to run on every daily build; it can run in periodic verification or release pipelines.
 
-## 15. Phân loại khác biệt khi hash không giống nhau
+## 15. Classifying Differences When Hashes Do Not Match
 
-Khi hai artifact khác checksum, hãy phân loại:
+When two artifacts have different checksums, classify the difference:
 
-| Khác biệt quan sát được | Nguyên nhân cần kiểm tra |
+| Observed Difference | Cause to Investigate |
 |---|---|
-| Chỉ timestamp ZIP/JAR khác | Archive timestamp chưa chuẩn hóa |
-| Thứ tự entry khác | File collection hoặc archive task chưa có thứ tự ổn định |
-| Manifest khác | Version, build number, timestamp hoặc property môi trường |
-| Resource khác | Filtering, encoding, line endings hoặc biến môi trường |
-| Class file khác | JDK/compiler, annotation processor, debug info hoặc input source |
-| Dependency JAR khác | Version động, snapshot mutable hoặc repository thay đổi |
-| File generated khác | Generator version, thời gian, random seed hoặc thứ tự input |
-| Permission khác | OS/filesystem hoặc cách đóng gói file mode |
-| Chỉ container image khác | Base image, layer metadata, timestamp hoặc image config |
+| Only ZIP/JAR timestamps differ | Archive timestamps are not normalized |
+| Entry order differs | File collection or archive task lacks stable ordering |
+| Manifest differs | Version, build number, timestamp, or environment property |
+| Resources differ | Filtering, encoding, line endings, or environment variables |
+| Class files differ | JDK/compiler, annotation processor, debug info, or input source |
+| Dependency JARs differ | Dynamic version, mutable snapshot, or repository change |
+| Generated files differ | Generator version, time, random seed, or input order |
+| Permissions differ | OS/filesystem or how file modes are packaged |
+| Only container image differs | Base image, layer metadata, timestamp, or image config |
 
-Nếu khác biệt là có chủ đích, hãy ghi nhận lý do và đầu vào làm thay đổi artifact. Nếu không có chủ đích, loại bỏ nguồn biến thiên và chạy lại kiểm chứng.
+If a difference is intentional, record the reason and the input that changed the artifact. If unintentional, eliminate the source of variation and re-run verification.
 
-## 16. Build một lần và promote cùng artifact
+## 16. Build Once and Promote the Same Artifact
 
-Một cách giảm rủi ro giữa test và production là build artifact một lần, kiểm thử nó, publish nó với version bất biến rồi promote chính file đó qua các môi trường.
+One way to reduce risk between test and production is to build the artifact once, test it, publish it with an immutable version, and promote that exact file through environments.
 
 ~~~text
 Commit
@@ -753,108 +753,108 @@ Publish immutable version
   +----> Promote same artifact to production
 ~~~
 
-Nếu mỗi môi trường chạy build lại, artifact có thể khác do property, dependency, timestamp hoặc môi trường. Khi đó, việc staging thành công không chứng minh binary production giống binary đã được test.
+If each environment runs a rebuild, the artifact can differ due to properties, dependencies, timestamps, or environment. In that case, passing in staging does not prove the production binary is identical to the tested binary.
 
-Ưu tiên externalize cấu hình môi trường để cùng một artifact chạy ở nhiều môi trường. Nếu phải tạo artifact riêng theo môi trường, hãy dùng version/metadata khác nhau và ghi lại cấu hình build.
+Prefer externalizing environment configuration so the same artifact runs across multiple environments. If separate per-environment artifacts must be built, use distinct versions/metadata and record the build configuration.
 
-## 17. Provenance, checksum, chữ ký và SBOM
+## 17. Provenance, Checksums, Signatures, and SBOM
 
-Reproducibility là một phần của chuỗi cung ứng phần mềm, nhưng không thay thế các bằng chứng khác.
+Reproducibility is one part of the software supply chain, but it does not replace other forms of evidence.
 
-### 17.1. Checksum
+### 17.1. Checksums
 
-Checksum xác nhận nội dung file có khớp với giá trị hash được ghi nhận hay không. Nó hữu ích khi truyền artifact giữa CI, repository và môi trường triển khai.
+A checksum confirms whether a file's content matches a recorded hash value. It is useful when transferring artifacts between CI, repositories, and deployment environments.
 
-Nếu kẻ tấn công có thể thay cả artifact lẫn file checksum trên cùng kênh không tin cậy, checksum đơn lẻ không xác minh được nguồn phát hành.
+If an attacker can replace both the artifact and the checksum file on the same untrusted channel, a standalone checksum does not verify the publishing source.
 
-### 17.2. Chữ ký số
+### 17.2. Digital Signatures
 
-Chữ ký số giúp xác minh artifact được ký bởi khóa tương ứng và nội dung chưa bị thay đổi kể từ khi ký. Người tiêu thụ cần biết public key nào đáng tin cậy và cách kiểm tra chữ ký.
+Digital signatures help verify that an artifact was signed by the corresponding key and that its content has not been altered since signing. Consumers must know which public keys are trusted and how to verify signatures.
 
-Chữ ký không tự bảo đảm source code an toàn; nó chứng minh mối liên hệ với khóa ký và tính toàn vẹn của nội dung.
+A signature does not by itself guarantee that source code is safe; it proves linkage to the signing key and content integrity.
 
-### 17.3. Build provenance
+### 17.3. Build Provenance
 
-Provenance ghi lại artifact được tạo bởi hệ thống nào, từ source revision nào, dùng builder/toolchain nào và với tham số nào. Thông tin này giúp truy vết và điều tra.
+Provenance records which system created the artifact, from which source revision, using which builder/toolchain, and with which parameters. This information aids traceability and incident investigation.
 
-Một provenance record tốt có thể chứa:
+A good provenance record may contain:
 
-- repository và commit;
+- repository and commit;
 - build run ID;
 - builder identity;
-- JDK/build tool/plugin version;
+- JDK/build tool/plugin versions;
 - dependency lock/verification state;
-- tham số build quan trọng;
-- digest của artifact đầu ra.
+- important build parameters;
+- digest of the output artifact.
 
-Provenance không đồng nghĩa artifact reproducible. Nó mô tả nguồn gốc một lần build; reproducibility cho phép bên khác tái tạo và đối chiếu kết quả.
+Provenance does not mean the artifact is reproducible. It describes the origin of a build; reproducibility allows another party to recreate and cross-check the result.
 
 ### 17.4. SBOM
 
-Software Bill of Materials liệt kê thành phần phần mềm được đưa vào sản phẩm, thường gồm dependency, version và metadata liên quan. SBOM giúp kiểm kê, phân tích lỗ hổng và đáp ứng yêu cầu quản trị.
+A Software Bill of Materials lists the software components included in a product, typically including dependencies, versions, and related metadata. An SBOM helps with inventory, vulnerability analysis, and governance requirements.
 
-SBOM cần gắn với đúng artifact/version/digest. Nếu build lại tạo artifact khác, cần biết SBOM thuộc binary nào.
+An SBOM must be bound to the exact artifact/version/digest. If a rebuild produces a different artifact, it must be clear which binary the SBOM belongs to.
 
-## 18. Quy trình thực hiện reproducible build trong nhóm
+## 18. Process for Implementing Reproducible Builds in a Team
 
-Một lộ trình thực tế:
+A practical roadmap:
 
-1. **Chọn artifact cần tái lập:** ví dụ JAR release, WAR hoặc container image.
-2. **Xác định target environment:** OS, architecture, JDK và runtime.
-3. **Khóa source revision:** dùng commit/tag cụ thể.
-4. **Khóa dependency:** version cụ thể, lockfile/BOM và dependency verification.
-5. **Khóa toolchain:** Maven/Gradle Wrapper, JDK, compiler và plugin version.
-6. **Chuẩn hóa môi trường:** locale, timezone, encoding, line endings và biến môi trường.
-7. **Chuẩn hóa archive:** timestamp, thứ tự entry, permissions và metadata.
-8. **Làm deterministic task:** loại thời gian/randomness ngầm, sắp xếp input và khai báo input/output.
-9. **Build trong CI sạch:** tránh artifact cục bộ hoặc trạng thái không được quản lý.
-10. **Build lại độc lập:** dùng workspace hoặc runner khác nhưng cùng bộ input đã khóa.
-11. **So sánh digest:** xác nhận byte-for-byte.
-12. **Điều tra khác biệt:** dùng archive listing, extraction hoặc diffoscope.
-13. **Lưu provenance:** gắn digest với source, toolchain và build record.
-14. **Promote đúng artifact:** triển khai file đã được kiểm thử và xác minh.
+1. **Choose the artifact to reproduce:** e.g., release JAR, WAR, or container image.
+2. **Define the target environment:** OS, architecture, JDK, and runtime.
+3. **Lock source revision:** use a specific commit/tag.
+4. **Lock dependencies:** explicit versions, lockfile/BOM, and dependency verification.
+5. **Lock toolchain:** Maven/Gradle Wrapper, JDK, compiler, and plugin versions.
+6. **Normalize environment:** locale, timezone, encoding, line endings, and environment variables.
+7. **Normalize archives:** timestamps, entry order, permissions, and metadata.
+8. **Make tasks deterministic:** eliminate implicit time/randomness, sort inputs, and declare inputs/outputs.
+9. **Build in clean CI:** avoid local artifacts or unmanaged state.
+10. **Rebuild independently:** use a different workspace or runner with the same locked inputs.
+11. **Compare digests:** confirm byte-for-byte identity.
+12. **Investigate differences:** use archive listing, extraction, or `diffoscope`.
+13. **Store provenance:** link the digest to source, toolchain, and build record.
+14. **Promote the exact artifact:** deploy the file that was tested and verified.
 
-Không nhất thiết phải đạt reproducibility byte-for-byte ngay trong một bước. Có thể bắt đầu bằng việc khóa dependency/toolchain, chuẩn hóa archive và loại timestamp; sau đó xử lý các task tùy chỉnh và thành phần khó kiểm soát.
+You do not need to achieve byte-for-byte reproducibility in a single step. Start by locking dependencies/toolchains, normalizing archives, and removing timestamps; then address custom tasks and harder-to-control components.
 
-## 19. Những hiểu lầm thường gặp
+## 19. Common Misconceptions
 
-### 19.1. Cùng commit nghĩa là cùng artifact
+### 19.1. Same Commit Means Same Artifact
 
-Không đúng nếu dependency, plugin, JDK, timestamp, môi trường hoặc repository metadata thay đổi. Commit chỉ khóa source revision, không tự khóa toàn bộ build input.
+Not true if dependencies, plugins, JDK, timestamps, environment, or repository metadata change. A commit only locks the source revision; it does not automatically lock all build inputs.
 
-### 19.2. Build thành công hai lần là reproducible
+### 19.2. Two Successful Builds Mean Reproducible
 
-Hai lần build cùng thành công chỉ chứng minh cả hai lần hoàn thành. Muốn kiểm tra byte-for-byte, cần so sánh artifact hoặc checksum.
+Two builds succeeding only proves both runs completed. To check byte-for-byte reproducibility, compare the artifacts or checksums.
 
-### 19.3. Checksum giống nhau chứng minh source an toàn
+### 19.3. Identical Checksums Prove the Source Is Safe
 
-Checksum giống nhau chứng minh hai file có cùng nội dung theo hash đã chọn. Nó không chứng minh source không có mã độc, builder đáng tin cậy hoặc dependency được chọn an toàn.
+Identical checksums prove two files have the same content under the chosen hash. They do not prove the source is free of malicious code, the builder is trustworthy, or the chosen dependencies are safe.
 
-### 19.4. Bật build cache là đủ
+### 19.4. Enabling Build Cache Is Enough
 
-Cache chỉ tái sử dụng kết quả dựa trên input/output và cache key. Task không deterministic hoặc khai báo input thiếu vẫn có thể làm cache trả kết quả sai hoặc tạo artifact khác khi thực thi thật.
+The cache only reuses results based on declared inputs/outputs and cache keys. Non-deterministic tasks or under-declared inputs can still cause the cache to return wrong results or produce different artifacts on real execution.
 
-### 19.5. Chỉ cần chuẩn hóa timestamp của JAR
+### 19.5. Only JAR Timestamps Need to Be Normalized
 
-Archive timestamp chỉ là một nguồn biến thiên. Nội dung file, manifest, generated code, dependency, compression, permission và môi trường vẫn có thể làm artifact khác.
+Archive timestamps are only one source of variation. File contents, manifests, generated code, dependencies, compression, permissions, and environment can still cause artifacts to differ.
 
-### 19.6. Dùng cùng version dependency là đủ
+### 19.6. Using the Same Dependency Version Is Enough
 
-Version có thể bị ghi đè trong repository, snapshot có thể thay đổi, hoặc metadata bắc cầu có thể khác. Cần repository policy, lock/verification và artifact integrity.
+Versions can be overwritten in a repository, snapshots can change, or transitive metadata can differ. Repository policies, locking/verification, and artifact integrity are needed.
 
-### 19.7. Reproducible build có nghĩa build trên mọi OS ra cùng một file
+### 19.7. Reproducible Build Means Building on Any OS Produces the Same File
 
-Không nhất thiết. Native artifact phụ thuộc OS/architecture. Mục tiêu cần xác định platform; reproducibility được đánh giá giữa các build có cùng target và input.
+Not necessarily. Native artifacts depend on OS/architecture. The target platform must be defined; reproducibility is evaluated between builds with the same target and inputs.
 
-## 20. Bài tập thực hành
+## 20. Hands-on Exercises
 
-### Bài 1 — So sánh hai JAR được build liên tiếp
+### Exercise 1 — Compare Two Consecutive JAR Builds
 
-Tạo một project Java nhỏ, build JAR hai lần ở hai thời điểm khác nhau rồi tính SHA-256. Nếu hash khác, liệt kê nội dung archive và tìm entry có timestamp hoặc metadata khác.
+Create a small Java project, build the JAR twice at different times, and compute SHA-256. If the hashes differ, list archive contents and find entries with differing timestamps or metadata.
 
-### Bài 2 — Chuẩn hóa Gradle archive
+### Exercise 2 — Normalize Gradle Archives
 
-Thêm cấu hình:
+Add the configuration:
 
 ~~~kotlin
 tasks.withType<AbstractArchiveTask>().configureEach {
@@ -863,44 +863,44 @@ tasks.withType<AbstractArchiveTask>().configureEach {
 }
 ~~~
 
-Build lại hai lần và so sánh checksum. Nếu vẫn khác, giải nén archive và so sánh nội dung file.
+Rebuild twice and compare checksums. If they still differ, extract the archives and compare file contents.
 
-### Bài 3 — Chuẩn hóa Maven JAR
+### Exercise 3 — Normalize Maven JAR
 
-Khai báo project.build.outputTimestamp và cấu hình Maven JAR Plugin dùng giá trị đó. Chạy clean package ở hai workspace và so sánh SHA-256.
+Declare `project.build.outputTimestamp` and configure the Maven JAR Plugin to use that value. Run `clean package` in two workspaces and compare SHA-256.
 
-### Bài 4 — Phát hiện version động
+### Exercise 4 — Detect Dynamic Versions
 
-Thử khai báo dependency version động trong project thử nghiệm. Xem dependency report ở hai thời điểm hoặc sau khi repository có version mới. Chuyển sang version cụ thể/locking và so sánh kết quả.
+Try declaring a dynamic dependency version in a test project. Inspect the dependency report at two different times or after a new version is published to the repository. Switch to an explicit version/locking and compare results.
 
-### Bài 5 — Loại bỏ thời gian trong generated file
+### Exercise 5 — Remove Time from Generated Files
 
-Tạo task sinh build info có timestamp hiện tại. Build hai lần và so sánh output. Sau đó bỏ timestamp hoặc truyền một timestamp cố định làm input. Kiểm tra task có tạo cùng output hay không.
+Create a task that generates build info with the current timestamp. Build twice and compare output. Then remove the timestamp or pass a fixed timestamp as an input. Verify whether the task produces the same output.
 
-### Bài 6 — Build độc lập ở hai workspace
+### Exercise 6 — Build Independently in Two Workspaces
 
-Checkout cùng commit vào hai thư mục khác nhau. Dùng wrapper và toolchain đã khóa, build artifact ở cả hai nơi, sau đó so sánh checksum. Nếu khác, kiểm tra đường dẫn tuyệt đối, môi trường, file order và archive metadata.
+Check out the same commit into two different directories. Using the locked wrapper and toolchain, build the artifact in both places, then compare checksums. If they differ, check absolute paths, environment, file order, and archive metadata.
 
-### Bài 7 — Kiểm tra đúng artifact được triển khai
+### Exercise 7 — Verify the Exact Artifact Is Deployed
 
-Tạo pipeline khái niệm build, test, publish và deploy. Tính checksum sau test và trước deploy. Xác nhận stage deploy dùng cùng file đã kiểm thử, không chạy lại build để tạo một artifact mới.
+Design a conceptual pipeline for build, test, publish, and deploy. Compute the checksum after testing and before deployment. Confirm the deploy stage uses the exact tested file without rebuilding to create a new artifact.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-1. Build lặp lại được khác reproducible build từng byte ở điểm nào?
-2. Deterministic task cần đáp ứng điều gì?
-3. Build cache có bảo đảm artifact tái lập từng byte không?
-4. Vì sao cùng commit vẫn có thể tạo hai JAR khác checksum?
-5. Timestamp của ZIP/JAR ảnh hưởng checksum như thế nào?
-6. Maven project.build.outputTimestamp dùng để làm gì?
-7. Gradle preserveFileTimestamps và reproducibleFileOrder điều khiển điều gì?
-8. Vì sao phải khóa JDK, build tool, plugin và dependency?
-9. Dependency locking khác dependency verification như thế nào?
-10. Những biến môi trường nào có thể làm output thay đổi?
-11. Vì sao custom task cần khai báo đầy đủ input và output?
-12. Làm thế nào loại bỏ khác biệt do thứ tự file hoặc Map/Set?
-13. Vì sao build một lần rồi promote cùng artifact giúp tăng độ tin cậy?
-14. Checksum, chữ ký số, provenance và SBOM chứng minh những điều gì?
-15. Làm thế nào kiểm tra hai artifact khác nhau ở archive metadata hay nội dung bên trong?
+1. How does a repeatable build differ from a byte-for-byte reproducible build?
+2. What must a deterministic task satisfy?
+3. Does the build cache guarantee byte-for-byte reproducible artifacts?
+4. Why can the same commit still produce two JARs with different checksums?
+5. How do ZIP/JAR timestamps affect checksums?
+6. What is Maven `project.build.outputTimestamp` used for?
+7. What do Gradle `preserveFileTimestamps` and `reproducibleFileOrder` control?
+8. Why must the JDK, build tool, plugins, and dependencies be locked?
+9. How does dependency locking differ from dependency verification?
+10. Which environment variables can cause output to change?
+11. Why must custom tasks declare complete inputs and outputs?
+12. How do you eliminate differences caused by file order or `Map`/`Set` iteration?
+13. Why does building once and promoting the same artifact increase reliability?
+14. What do checksums, digital signatures, provenance, and SBOMs prove?
+15. How do you check whether two artifacts differ in archive metadata or internal content?
 
-Khi hiểu các nguồn biến thiên và biết cách khóa đầu vào, chuẩn hóa archive, thiết kế task deterministic và so sánh checksum, bạn có thể tiến tới quy trình build mà người khác có thể tái tạo độc lập. Artifact tái lập từng byte giúp nhóm xác nhận binary phát hành đúng là binary đã được kiểm thử, tăng khả năng truy vết và củng cố niềm tin vào chuỗi cung ứng phần mềm.
+Once you understand the sources of variation and know how to lock inputs, normalize archives, design deterministic tasks, and compare checksums, you can move toward a build process that others can independently reproduce. Byte-for-byte reproducible artifacts help teams verify that the released binary is the exact binary that was tested, improve traceability, and strengthen confidence in the software supply chain.

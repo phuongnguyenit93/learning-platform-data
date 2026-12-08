@@ -1,47 +1,47 @@
-# Chuẩn bị thư mục đầu ra bằng `mkdir`
+# Preparing Output Directories with `mkdir`
 
-Trong một dự án sử dụng Apache Ant, các bước biên dịch, kiểm thử và đóng gói thường tạo ra nhiều tệp trung gian. Nên gom những tệp này vào các thư mục đầu ra riêng, chẳng hạn `build/classes` để chứa bytecode, `build/reports` để chứa báo cáo và `dist` để chứa gói phát hành. Trước khi ghi tệp vào những vị trí đó, build cần bảo đảm các thư mục đã tồn tại.
+In a project using Apache Ant, compilation, testing, and packaging steps typically generate many intermediate files. These files should be grouped into separate output directories, such as `build/classes` for bytecode, `build/reports` for reports, and `dist` for release packages. Before writing files to those locations, the build needs to ensure the directories already exist.
 
-Ant cung cấp task tích hợp `<mkdir>` để tạo thư mục ngay trong `build.xml`. Khi đặt task này vào một target khởi tạo, những target biên dịch hoặc đóng gói có thể phụ thuộc vào target khởi tạo đó. Nhờ vậy, việc chuẩn bị cấu trúc thư mục trở thành một phần có thể lặp lại của quy trình build.
+Ant provides the built-in `<mkdir>` task to create directories directly inside `build.xml`. When this task is placed in an initialization target, compilation or packaging targets can depend on that initialization target. As a result, preparing the directory structure becomes a repeatable part of the build process.
 
-## 1. `<mkdir>` là gì?
+## 1. What is `<mkdir>`?
 
-`<mkdir>` là một Ant task dùng để tạo thư mục được chỉ định bởi thuộc tính `dir`:
+`<mkdir>` is an Ant task used to create the directory specified by the `dir` attribute:
 
 ```xml
 <mkdir dir="build/classes"/>
 ```
 
-Task này có các đặc điểm quan trọng:
+This task has several important characteristics:
 
-- Nếu thư mục chưa tồn tại, Ant tạo thư mục đó.
-- Nếu một hoặc nhiều thư mục cha chưa tồn tại, Ant tạo cả các thư mục cha cần thiết.
-- Nếu đường dẫn đã là một thư mục, task có thể chạy lại mà không báo lỗi chỉ vì thư mục đã tồn tại.
-- Nếu tại đường dẫn đó đang có một tệp thông thường thay vì thư mục, Ant không thể dùng tệp ấy làm thư mục và bước build sẽ thất bại.
-- Task chỉ tạo cấu trúc thư mục; nó không tự tạo tệp, không xóa nội dung cũ và không biên dịch mã nguồn.
+- If the directory does not exist yet, Ant creates it.
+- If one or more parent directories do not exist yet, Ant creates all necessary parent directories as well.
+- If the path is already a directory, the task can run again without failing just because the directory already exists.
+- If a regular file exists at that path instead of a directory, Ant cannot use that file as a directory and the build step will fail.
+- The task only creates the directory structure; it does not create files, delete old contents, or compile source code.
 
-Ví dụ, với lệnh:
+For example, with:
 
 ```xml
 <mkdir dir="build/classes/com/example"/>
 ```
 
-nếu dự án chưa có thư mục `build`, Ant tạo lần lượt các cấp cần thiết để có đường dẫn `build/classes/com/example`. Không cần viết riêng một task cho từng thư mục cha.
+if the project does not yet have a `build` directory, Ant creates each required level in turn to establish `build/classes/com/example`. You do not need to write a separate task for each parent directory.
 
-## 2. Phân biệt Ant task với lệnh `mkdir` của hệ điều hành
+## 2. Distinguishing the Ant Task from the OS `mkdir` Command
 
-Tên gọi giống nhau nhưng hai cách dùng nằm ở hai nơi khác nhau:
+The names are similar, but the two forms live in different places:
 
-| Cách dùng | Viết ở đâu? | Khi nào chạy? |
+| Usage | Written Where? | When Does It Run? |
 |---|---|---|
-| `mkdir build` | Command Prompt, PowerShell hoặc shell của hệ điều hành | Khi người dùng nhập lệnh trong terminal |
-| `<mkdir dir="build"/>` | Tệp cấu hình `build.xml` | Khi Ant thực thi target chứa task đó |
+| `mkdir build` | Command Prompt, PowerShell, or OS shell | When the user enters the command in a terminal |
+| `<mkdir dir="build"/>` | Configuration file `build.xml` | When Ant executes the target containing that task |
 
-Ví dụ, nếu người dùng tạo thư mục bằng terminal trước, dự án có thể chạy được trên máy đó. Nhưng một máy khác checkout mã nguồn sẽ không tự có thư mục vừa tạo. Đưa `<mkdir>` vào `build.xml` giúp Ant tự chuẩn bị thư mục trên mỗi máy khi target tương ứng được chạy.
+For example, if a user creates directories manually in the terminal beforehand, the project might run on that machine. However, another machine checking out the source code will not automatically have those created directories. Putting `<mkdir>` into `build.xml` lets Ant prepare directories automatically on every machine when the corresponding target runs.
 
-## 3. Tạo target chuẩn bị thư mục đầu ra
+## 3. Creating an Output Directory Preparation Target
 
-Một tệp `build.xml` tối thiểu có thể khai báo target `prepare-output` như sau:
+A minimal `build.xml` file can declare a `prepare-output` target as follows:
 
 ```xml
 <project name="sample-ant-project" default="prepare-output" basedir=".">
@@ -56,26 +56,26 @@ Một tệp `build.xml` tối thiểu có thể khai báo target `prepare-output
 </project>
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `<project>` khai báo dự án Ant. `default="prepare-output"` chọn target mặc định khi chạy Ant mà không chỉ rõ tên target.
-- `<target>` gom các bước chuẩn bị dưới tên `prepare-output`.
-- Mỗi `<mkdir>` tạo một thư mục đầu ra.
-- `description` mô tả mục đích của target và giúp người đọc hiểu vai trò của nó.
+- `<project>` declares the Ant project. `default="prepare-output"` chooses the default target when running Ant without explicitly specifying a target name.
+- `<target>` groups the preparation steps under the name `prepare-output`.
+- Each `<mkdir>` creates an output directory.
+- `description` describes the target's purpose and helps readers understand its role.
 
-Có thể lưu đoạn cấu hình trên vào tệp `build.xml` tại thư mục gốc dự án. Mở terminal ở thư mục chứa tệp rồi chạy:
+You can save the configuration above to `build.xml` at the project root. Open a terminal in the directory containing the file and run:
 
 ```sh
 ant prepare-output
 ```
 
-Vì `prepare-output` cũng là target mặc định trong ví dụ, lệnh sau có kết quả tương đương:
+Since `prepare-output` is also the default target in the example, the following command has the same result:
 
 ```sh
 ant
 ```
 
-Sau khi chạy, cấu trúc thư mục dự kiến là:
+After running, the expected directory structure is:
 
 ```text
 sample-ant-project/
@@ -86,13 +86,13 @@ sample-ant-project/
 └── dist/
 ```
 
-Tên target là do người viết `build.xml` đặt. `mkdir` là task nằm bên trong target; `prepare-output` không phải tên khác của task `mkdir`.
+The target name is chosen by the author of `build.xml`. `mkdir` is the task inside the target; `prepare-output` is not an alias for the `mkdir` task.
 
-## 4. Dùng property để quản lý đường dẫn
+## 4. Using Properties to Manage Paths
 
-Khi dự án lớn hơn, nhiều target có thể cùng sử dụng một thư mục đầu ra. Nếu viết lặp lại đường dẫn ở nhiều vị trí, việc đổi tên hoặc chuyển vị trí thư mục sẽ cần sửa nhiều dòng. Ant property giúp khai báo đường dẫn một lần rồi tái sử dụng.
+As a project grows, multiple targets may use the same output directory. If paths are repeated in multiple places, renaming or moving a directory requires editing multiple lines. Ant properties allow declaring a path once and reusing it.
 
-Ví dụ:
+For example:
 
 ```xml
 <project name="sample-ant-project" default="prepare-output" basedir=".">
@@ -111,21 +111,21 @@ Ví dụ:
 </project>
 ```
 
-Các biểu thức `${build.dir}`, `${classes.dir}`, `${reports.dir}` và `${dist.dir}` được Ant thay bằng giá trị property tương ứng khi thực thi. Thuộc tính `location` khai báo một vị trí trên hệ thống tệp và chuẩn hóa giá trị thành đường dẫn tuyệt đối.
+The expressions `${build.dir}`, `${classes.dir}`, `${reports.dir}`, and `${dist.dir}` are replaced by Ant with the corresponding property values at execution time. The `location` attribute declares a filesystem location and normalizes the value into an absolute path.
 
-Trong ví dụ trên, `build.dir` được đặt thành thư mục `build` bên dưới project base directory. Hai property `classes.dir` và `reports.dir` được xây dựng từ `build.dir`, vì vậy cả hai cùng nằm dưới một thư mục gốc. Nếu muốn chuyển toàn bộ đầu ra biên dịch sang một vị trí khác, có thể bắt đầu bằng cách đổi giá trị `build.dir`.
+In the example above, `build.dir` is set to the `build` directory beneath the project base directory. Both `classes.dir` and `reports.dir` are constructed from `build.dir`, so both sit under a common root directory. If you want to move all compilation outputs to another location, you can start by changing `build.dir`.
 
-Ant tự cung cấp property `${basedir}` để biểu diễn thư mục cơ sở của project. Khi cần diễn đạt rõ đường dẫn gắn với thư mục gốc dự án, có thể viết:
+Ant automatically provides the `${basedir}` property to represent the project's base directory. When you want to explicitly express a path anchored to the project root, you can write:
 
 ```xml
 <property name="build.dir" location="${basedir}/build"/>
 ```
 
-Với cấu hình project không chỉ định `basedir`, Ant mặc định dùng thư mục chứa tệp build làm thư mục cơ sở. Nếu có khai báo `basedir` riêng, các đường dẫn tương đối được hiểu theo thư mục cơ sở đã khai báo đó.
+When a project configuration does not specify `basedir`, Ant defaults to using the directory containing the build file as the base directory. If an explicit `basedir` is declared, relative paths are interpreted relative to that declared base directory.
 
-## 5. Dùng target khởi tạo làm prerequisite cho các bước build
+## 5. Using the Initialization Target as a Prerequisite for Build Steps
 
-Thông thường, target biên dịch cần có thư mục để ghi `.class`; target đóng gói cần có nơi chứa JAR. Ta có thể khai báo quan hệ phụ thuộc bằng thuộc tính `depends` của target.
+Typically, a compile target needs a directory to write `.class` files; a packaging target needs a place to put the JAR. You can declare dependency relationships using a target's `depends` attribute.
 
 ```xml
 <project name="sample-ant-project" default="compile" basedir=".">
@@ -141,37 +141,37 @@ Thông thường, target biên dịch cần có thư mục để ghi `.class`; t
 
     <target name="compile" depends="prepare-output"
             description="Compile Java source files">
-        <!-- Các task biên dịch được đặt ở đây. -->
+        <!-- Compilation tasks are placed here. -->
     </target>
 
 </project>
 ```
 
-Khi chạy:
+When running:
 
 ```sh
 ant compile
 ```
 
-Ant thực hiện `prepare-output` trước rồi mới chạy phần thân của target `compile`. Điều này bảo đảm các thư mục đầu ra được tạo trước khi các task tiếp theo cần dùng đến chúng.
+Ant executes `prepare-output` first and then runs the body of the `compile` target. This ensures the output directories are created before subsequent tasks need to use them.
 
-Một target khác cũng có thể phụ thuộc vào `prepare-output`:
+Other targets can also depend on `prepare-output`:
 
 ```xml
 <target name="test" depends="prepare-output">
-    <!-- Các task kiểm thử được đặt ở đây. -->
+    <!-- Test tasks are placed here. -->
 </target>
 
 <target name="package" depends="prepare-output">
-    <!-- Các task đóng gói được đặt ở đây. -->
+    <!-- Packaging tasks are placed here. -->
 </target>
 ```
 
-Khai báo phụ thuộc giúp mỗi target có thể được gọi độc lập mà vẫn chuẩn bị được thư mục cần thiết. Nếu một target cần kết quả của target khác, có thể mô tả quan hệ phụ thuộc theo chuỗi phù hợp với quy trình build của dự án.
+Declaring dependencies allows each target to be invoked independently while still preparing the required directories. If a target needs the outputs of another target, you can describe the dependency chain to match the project's build workflow.
 
-## 6. Chuẩn bị nhiều cấp thư mục và nhiều khu vực đầu ra
+## 6. Preparing Multiple Directory Levels and Output Areas
 
-Một dự án Java có thể cần các thư mục riêng cho bytecode, tài nguyên đã sao chép, báo cáo kiểm thử và gói phát hành. Có thể tạo chúng trong cùng target:
+A Java project may need separate directories for bytecode, copied resources, test reports, and release packages. You can create them within the same target:
 
 ```xml
 <property name="build.dir" location="build"/>
@@ -190,7 +190,7 @@ Một dự án Java có thể cần các thư mục riêng cho bytecode, tài ng
 </target>
 ```
 
-Sau khi target chạy, cấu trúc có thể trông như sau:
+After the target runs, the structure might look like this:
 
 ```text
 project/
@@ -208,23 +208,23 @@ project/
 └── dist/
 ```
 
-Đây là cách tổ chức thường gặp, không phải cấu trúc bắt buộc của Ant. Dự án có thể chọn tên thư mục khác, miễn các task biên dịch, sao chép, kiểm thử và đóng gói cùng tham chiếu đúng các property đã khai báo.
+This is a common organization, not a mandatory Ant layout. A project can choose different directory names as long as the compile, copy, test, and package tasks all reference the declared properties consistently.
 
-## 7. Đường dẫn tương đối, tuyệt đối và thư mục có dấu cách
+## 7. Relative Paths, Absolute Paths, and Directories with Spaces
 
-Thuộc tính `dir` nhận đường dẫn thư mục. Có thể truyền đường dẫn tương đối:
+The `dir` attribute accepts a directory path. You can pass a relative path:
 
 ```xml
 <mkdir dir="build/generated"/>
 ```
 
-hoặc đường dẫn được tạo từ `basedir`:
+or a path constructed from `basedir`:
 
 ```xml
 <mkdir dir="${basedir}/build/generated"/>
 ```
 
-Với property dùng `location`, có thể khai báo đường dẫn đầy đủ:
+With a property using `location`, you can declare a full path:
 
 ```xml
 <property name="output.dir" location="D:/workspace/sample/output"/>
@@ -234,19 +234,19 @@ Với property dùng `location`, có thể khai báo đường dẫn đầy đ�
 </target>
 ```
 
-Trong XML, giá trị thuộc tính được đặt trong dấu nháy nên đường dẫn có dấu cách vẫn có thể được viết trực tiếp:
+In XML, attribute values are enclosed in quotes, so paths with spaces can still be written directly:
 
 ```xml
 <mkdir dir="D:/Java Projects/sample/build/output"/>
 ```
 
-Để cấu hình dễ chuyển giữa Windows, Linux và macOS, nên ưu tiên đường dẫn tương đối với project hoặc ghép từ property. Tránh gắn đường dẫn cá nhân của một máy vào `build.xml` nếu dự án cần được build trên nhiều máy.
+To keep configurations portable across Windows, Linux, and macOS, prefer paths relative to the project or composed from properties. Avoid hardcoding personal machine paths into `build.xml` if the project needs to be built on multiple machines.
 
-## 8. Tính lặp lại của target chuẩn bị thư mục
+## 8. Repeatability of the Directory Preparation Target
 
-Một build thường được chạy nhiều lần trong quá trình phát triển. Target chuẩn bị thư mục nên có thể chạy lại mà không cần người dùng xóa thư mục trước.
+A build is typically run many times during development. A directory preparation target should be re-runnable without requiring the user to delete directories beforehand.
 
-Ví dụ:
+For example:
 
 ```xml
 <target name="prepare-output">
@@ -255,35 +255,35 @@ Ví dụ:
 </target>
 ```
 
-Lần chạy đầu tiên, Ant tạo các thư mục còn thiếu. Ở lần chạy tiếp theo, nếu chúng vẫn là thư mục hợp lệ, task không báo lỗi chỉ vì chúng đã tồn tại. Đây là lý do có thể đặt target này làm prerequisite cho nhiều bước khác.
+On the first run, Ant creates the missing directories. On subsequent runs, as long as they remain valid directories, the task does not report an error simply because they already exist. This is why this target can be placed as a prerequisite for many other steps.
 
-Hãy phân biệt việc tạo thư mục với việc làm sạch dữ liệu cũ:
+Distinguish between creating directories and cleaning old data:
 
-- `<mkdir>` chỉ bảo đảm thư mục tồn tại.
-- `<mkdir>` không xóa tệp cũ bên trong thư mục.
-- Nếu quy trình cần làm sạch đầu ra cũ, đó là một yêu cầu riêng cần được thiết kế bằng target và task phù hợp. Không nên giả định rằng gọi `mkdir` sẽ làm mới toàn bộ nội dung thư mục.
+- `<mkdir>` only ensures the directory exists.
+- `<mkdir>` does not delete old files inside the directory.
+- If a workflow needs to clean stale outputs, that is a separate requirement that must be designed using an appropriate target and task. Do not assume that calling `mkdir` refreshes the entire contents of a directory.
 
-Giữ hai trách nhiệm này tách bạch giúp tránh vô tình xóa kết quả build hoặc dữ liệu mà người dùng vẫn cần.
+Keeping these two responsibilities separate helps avoid accidentally deleting build outputs or data the user still needs.
 
-## 9. Chạy và quan sát kết quả
+## 9. Running and Observing Results
 
-Đứng tại thư mục dự án có `build.xml`, chạy target:
+From the project directory containing `build.xml`, run the target:
 
 ```sh
 ant prepare-output
 ```
 
-Một số lệnh hữu ích khi tìm hiểu build:
+Useful commands when exploring a build:
 
 ```sh
 ant -p
 ant -verbose prepare-output
 ```
 
-- `ant -p` liệt kê các target có mô tả trong project.
-- `ant -verbose prepare-output` chạy target với thông tin chi tiết hơn để quan sát quá trình Ant thực thi.
+- `ant -p` lists targets that have descriptions in the project.
+- `ant -verbose prepare-output` runs the target with more detailed information to observe Ant's execution process.
 
-Sau khi chạy, kiểm tra trực tiếp thư mục đầu ra bằng File Explorer hoặc terminal. Trên Windows có thể dùng:
+After running, inspect the output directories directly using File Explorer or a terminal. On Windows you can use:
 
 ```bat
 dir build
@@ -292,41 +292,41 @@ dir build\reports
 dir dist
 ```
 
-Trên Linux/macOS có thể dùng:
+On Linux/macOS you can use:
 
 ```sh
 find build dist -type d
 ```
 
-Nếu target kết thúc thành công nhưng thư mục xuất hiện ở vị trí không mong đợi, hãy kiểm tra `basedir`, các property chứa đường dẫn và thư mục làm việc của lệnh Ant.
+If the target finishes successfully but directories appear in an unexpected location, check `basedir`, path properties, and the working directory of the Ant command.
 
-## 10. Lỗi thường gặp
+## 10. Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Ant báo không tạo được thư mục | Tiến trình không có quyền ghi tại thư mục cha hoặc ổ đĩa không khả dụng | Kiểm tra quyền truy cập, đường dẫn và dung lượng ổ đĩa |
-| Đường dẫn được tạo sai vị trí | Hiểu nhầm thư mục cơ sở hoặc property đang chứa giá trị khác dự kiến | Kiểm tra `basedir`, `location` và giá trị property được dùng trong `dir` |
-| Ant báo lỗi vì đường dẫn đã tồn tại | Đường dẫn đang là một tệp, không phải thư mục | Kiểm tra đúng đường dẫn và xử lý xung đột tên tệp/thư mục trước khi chạy lại |
-| Target biên dịch chạy trước khi có thư mục đầu ra | Target biên dịch chưa khai báo phụ thuộc vào target chuẩn bị | Thêm `depends="prepare-output"` vào target cần thư mục |
-| Thư mục đã có nhưng tệp cũ vẫn còn | `<mkdir>` không có chức năng xóa nội dung | Xác định riêng yêu cầu làm sạch đầu ra và thiết kế bước đó có chủ đích |
-| Lệnh Ant không tìm thấy `build.xml` | Terminal đang ở sai thư mục hoặc tệp build có tên/vị trí khác | Chuyển tới thư mục dự án hoặc chỉ định tệp bằng tùy chọn `-f` |
+| Ant reports failure to create directory | The process lacks write permission in the parent directory or the drive is unavailable | Check access permissions, path, and disk space |
+| Directory is created in the wrong location | Misunderstanding of base directory or property holds an unexpected value | Check `basedir`, `location`, and property values used in `dir` |
+| Ant reports an error because the path already exists | The path is currently a file, not a directory | Check the exact path and resolve the file/directory name conflict before re-running |
+| Compile target runs before output directories exist | Compile target has not declared a dependency on the preparation target | Add `depends="prepare-output"` to the target needing the directory |
+| Directory exists but old files remain | `<mkdir>` has no content-deletion functionality | Define output cleanup as a separate requirement and design that step intentionally |
+| Ant command cannot find `build.xml` | Terminal is in the wrong directory or the build file has another name/location | Navigate to the project directory or specify the file with `-f` |
 
-Nếu tệp build không nằm trong thư mục hiện tại, có thể chỉ định đường dẫn tệp:
+If the build file is not in the current directory, you can specify the file path:
 
 ```sh
 ant -f path/to/build.xml prepare-output
 ```
 
-Khi dùng cách này, hãy nhớ rằng đường dẫn tương đối trong project được diễn giải theo project base directory. Kiểm tra `basedir` trong tệp build nếu vị trí đầu ra khác với mong đợi.
+When using this approach, remember that relative paths in the project are interpreted relative to the project base directory. Check `basedir` in the build file if the output location differs from expectations.
 
-## 11. Checklist trước khi dùng trong build
+## 11. Checklist Before Using in a Build
 
-- [ ] Mỗi `<mkdir>` có thuộc tính `dir` trỏ tới đúng thư mục cần tạo.
-- [ ] Các đường dẫn đầu ra được gom thành property khi nhiều target cùng sử dụng.
-- [ ] Target chuẩn bị thư mục có tên và mô tả rõ mục đích.
-- [ ] Target biên dịch, kiểm thử hoặc đóng gói khai báo phụ thuộc vào target chuẩn bị khi cần các thư mục đó.
-- [ ] Đường dẫn tương đối được hiểu theo project base directory đã cấu hình.
-- [ ] Có thể chạy lại target mà không cần tạo thủ công hoặc xóa thư mục trước.
-- [ ] Đã kiểm tra vị trí thư mục thực tế sau khi chạy target.
+- [ ] Each `<mkdir>` has a `dir` attribute pointing to the exact directory to create.
+- [ ] Output paths are grouped into properties when shared across multiple targets.
+- [ ] The directory preparation target has a name and description that clearly state its purpose.
+- [ ] Compile, test, or packaging targets declare a dependency on the preparation target when they need those directories.
+- [ ] Relative paths are interpreted relative to the configured project base directory.
+- [ ] The target can be re-run without manual directory creation or prior deletion.
+- [ ] Actual directory locations have been verified after running the target.
 
-Khi tổ chức như vậy, `<mkdir>` trở thành bước khởi tạo đơn giản và đáng tin cậy cho các target tiếp theo. Ant có thể tự tạo cấu trúc đầu ra cần thiết mỗi khi build, giúp dự án dễ chạy trên máy mới và giảm phụ thuộc vào thao tác chuẩn bị thủ công.
+When organized this way, `<mkdir>` becomes a simple and reliable initialization step for subsequent targets. Ant can automatically create the required output structure on every build, making the project easier to run on new machines and reducing reliance on manual setup.

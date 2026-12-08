@@ -1,39 +1,39 @@
-# DSU ngoại tuyến và các truy vấn kết nối
+# Offline DSU and Connectivity Queries
 
-**DSU ngoại tuyến (offline disjoint-set union)** là một kỹ thuật giải các câu hỏi kết nối trên **đồ thị vô hướng** khi đã biết trước toàn bộ lịch sử thêm cạnh, xóa cạnh và truy vấn. DSU/Union–Find thông thường xử lý **thêm cạnh** rất hiệu quả, nhưng không có phép **tách thành phần** đơn giản khi xóa cạnh tùy ý. Tính chất *offline* cho phép chúng ta biến lịch sử thay đổi thành những khoảng thời gian có hiệu lực, rồi khôi phục trạng thái DSU khi cần.
+**Offline DSU (offline disjoint-set union)** is a technique for answering connectivity queries on an **undirected graph** when the entire history of edge additions, edge deletions, and queries is known in advance. Standard DSU/Union–Find handles **edge additions** very efficiently, yet has no simple **component split** operation for arbitrary edge deletions. Being *offline* lets us turn change history into active time intervals and restore DSU state as needed.
 
-Bài thuộc nhóm **Truy vấn và ngoại tuyến** trong **Computer Science Algorithms**, với chủ đề chính **DSU ngoại tuyến và các truy vấn kết nối**. Nội dung có hai kỹ thuật: **xử lý ngược thời gian khi chỉ có xóa cạnh** và **segment tree trên thời gian kết hợp DSU rollback cho cả thêm/xóa**. Ta sẽ làm rõ giới hạn của DSU thông thường, phép gộp cạnh, interval nửa mở, snapshot/rollback, truy vấn kích thước/số thành phần, bảo đảm tính đúng, độ phức tạp, đồ thị có cạnh song song và self-loop.
+This lesson belongs to **Queries and Offline** in **Computer Science Algorithms**, focusing on **Offline DSU and Connectivity Queries**. It covers two techniques: **reversing time when only deletions occur**, and a **time segment tree paired with rollback DSU for mixed additions/deletions**. We clarify the limits of plain DSU, edge merging, half-open intervals, snapshot/rollback, component size and component count queries, correctness guarantees, complexity, parallel edges, and self-loops.
 
-Phần thực hành có **Java 17** tự chạy, oracle BFS độc lập, đầu ra xác định và kiểm thử các chuỗi thao tác hợp lệ. Ngoài demo, mô hình kiểm chứng riêng đã đối chiếu **88.465 chuỗi vét cạn**, **12.000 chuỗi ngẫu nhiên** và **5.000 kịch bản chỉ xóa cạnh** với BFS. Kết quả hữu hạn giúp tìm lỗi; **chứng minh bằng bất biến** mới là nền tảng cho mọi lịch thao tác hợp lệ.
+The practical section includes standalone **Java 17** code, an independent BFS oracle, deterministic output, and valid-sequence tests. Beyond the demo, a separate verification model cross-checked **88,465 exhaustive sequences**, **12,000 random sequences**, and **5,000 deletion-only scenarios** against BFS. Finite testing helps catch bugs; **invariant proofs** form the foundation for all valid operation histories.
 
-## 1. Đặc tả sự kiện và đồ thị
+## 1. Event and graph specification
 
-Cho n đỉnh, đánh số 0 đến n−1, với n≥1. Đồ thị là **vô hướng**, ban đầu **không có cạnh** trong chương trình tổng quát ở cuối bài. Mỗi chỉ số thời gian t từ 0 tới q−1 chứa đúng **một thao tác**:
+Given `n` vertices numbered `0` to `n−1`, with `n≥1`. The graph is **undirected**, initially **empty (no edges)** in the general program at the end of the lesson. Each time index `t` from `0` to `q−1` holds exactly **one operation**:
 
-| Thao tác | Ý nghĩa |
+| Operation | Meaning |
 | --- | --- |
-| `ADD(u,v)` | Thêm một **bản sao** cạnh vô hướng (u,v) |
-| `REMOVE(u,v)` | Xóa một bản sao cạnh đang tồn tại |
-| `CONNECTED(u,v)` | Trả `YES` khi có đường đi vô hướng u↔v, nếu không trả `NO` |
-| `SIZE(u)` | Trả số đỉnh trong thành phần liên thông chứa u |
-| `COMPONENTS()` | Trả số thành phần liên thông của toàn đồ thị |
+| `ADD(u,v)` | Add one **copy** of undirected edge `(u,v)` |
+| `REMOVE(u,v)` | Remove one existing copy of the edge |
+| `CONNECTED(u,v)` | Return `YES` if an undirected path `u↔v` exists, else `NO` |
+| `SIZE(u)` | Return the number of vertices in the connected component containing `u` |
+| `COMPONENTS()` | Return the number of connected components in the whole graph |
 
-Mỗi cạnh được chuẩn hóa thành `(min(u,v),max(u,v))`, do đó `(u,v)` và `(v,u)` là **cùng một key**. Bài dùng **multiset edges**: nếu cạnh được ADD ba lần rồi REMOVE hai lần, vẫn còn một bản sao, nên cạnh vẫn có hiệu lực đối với kết nối. Nếu `REMOVE` xảy ra khi bộ đếm cạnh đã bằng 0, chương trình báo **input không hợp lệ** bằng `IllegalArgumentException`.
+Each edge is normalized as `(min(u,v),max(u,v))`, so `(u,v)` and `(v,u)` share **the same key**. The lesson uses **multiset edges**: if an edge is `ADD`ed three times and `REMOVE`d twice, one copy remains, so the edge stays active for connectivity. If `REMOVE` occurs when the edge multiplicity is already 0, the program reports **invalid input** via `IllegalArgumentException`.
 
-**Self-loop** `(u,u)` hợp lệ nhưng không thể gộp hai thành phần khác nhau. Một truy vấn `CONNECTED(u,u)` luôn trả YES, kể cả khi không có cạnh.
+**Self-loops** `(u,u)` are valid yet cannot merge two distinct components. A `CONNECTED(u,u)` query always returns `YES`, even with no edges.
 
-**Thứ tự sự kiện được quy định rõ:** một thao tác tại thời điểm t không đồng thời là một query. Query tại t nhìn thấy mọi thay đổi trước nó. Nếu dữ liệu thực có nhiều thao tác cùng timestamp, phải thống nhất **độ ưu tiên/thứ tự nội bộ của batch** trước khi ánh xạ thành t=0..q−1.
+**Event ordering is strictly defined:** an operation at time `t` is not simultaneous with a query. A query at `t` sees every change before it. If real-world logs contain multiple operations with the same timestamp, you must fix an **internal batch tie-breaking order** before mapping to `t=0..q−1`.
 
-## 2. Vì sao DSU thường không biết xóa cạnh?
+## 2. Why can't plain DSU delete edges?
 
-DSU lưu phân hoạch đỉnh theo các thành phần liên thông. Hai phép chính là:
+DSU maintains a partition of vertices into connected components. Its two main operations are:
 
-- `find(x)`: trả đại diện (root) của thành phần chứa x;
-- `union(u,v)`: gộp hai thành phần nếu root khác nhau.
+- `find(x)`: returns the representative (root) of the component containing `x`;
+- `union(u,v)`: merges two components if their roots differ.
 
-Kết nối được kiểm tra bằng `find(u)==find(v)`. Với **union by size/rank và path compression**, mỗi thao tác trên DSU thông thường có chi phí amortized O(α(n)) rất nhỏ.
+Connectivity is checked via `find(u)==find(v)`. With **union by size/rank and path compression**, each plain DSU operation has tiny O(α(n)) amortized cost.
 
-Nhưng DSU không lưu đủ **cấu trúc các đường đi** để biết một cạnh xóa đi có làm tách thành phần hay không:
+However, DSU does not store enough **path structure** to know whether deleting an edge disconnects a component:
 
 ~~~text
 ADD(0,1)
@@ -43,78 +43,78 @@ REMOVE(1,2)
 CONNECTED(0,2) -> NO
 ~~~
 
-DSU đã gọi `union(0,1)` và `union(1,2)` vẫn xem 0,1,2 là một tập sau lần REMOVE, nên sẽ trả **YES sai** nếu không có cấu trúc bổ sung. Ngược lại, trong một tam giác 0–1–2–0, xóa cạnh 1–2 không làm hai đỉnh hết kết nối vì còn đường 1–0–2.
+A DSU that executed `union(0,1)` and `union(1,2)` still sees 0, 1, 2 in one set after `REMOVE`, returning a **false `YES`** without extra structure. Conversely, in a triangle `0–1–2–0`, deleting edge `1–2` leaves the vertices connected via `1–0–2`.
 
-Không thể tự suy ra một phép `split(u,v)` đúng với mọi lần xóa. **Rollback DSU** chỉ hoàn tác các union theo **thứ tự LIFO** đã lưu; cách sắp xếp DFS theo thời gian bảo đảm những union cần hoàn tác luôn có dạng stack.
+You cannot invent a generic `split(u,v)` for arbitrary deletions. **Rollback DSU** only undoes unions in recorded **LIFO order**; DFS traversal over time guarantees the unions to undo always follow a stack discipline.
 
-## 3. Khi nào đảo ngược thời gian là đủ?
+## 3. When is reversing time enough?
 
-Giả sử biết danh sách cạnh **ban đầu**, còn các sự kiện tiếp theo chỉ là **REMOVE và CONNECTED**, không có ADD mới. Ta làm ngược thời gian:
+Suppose the **initial** edge list is known, and all subsequent events are only **`REMOVE` and `CONNECTED`**, with no new `ADD`s. We reverse time:
 
-1. Từ đồ thị ban đầu, trừ toàn bộ số lần REMOVE theo từng cạnh và kiểm tra không xóa quá số bản sao. Đó là **đồ thị cuối**.
-2. Tạo DSU bình thường trên n đỉnh; union các cạnh có bội số dương trong đồ thị cuối.
-3. Duyệt sự kiện từ q−1 xuống 0.
-4. Với CONNECTED, đọc kết quả từ DSU hiện tại.
-5. Với REMOVE ở chiều thuận, trong chiều ngược **khôi phục một bản sao**. Chỉ union nếu bộ đếm chuyển từ **0 lên 1**.
-6. Đảo ngược danh sách câu trả lời để trả về đúng thứ tự các query ban đầu.
+1. From the initial graph, subtract all `REMOVE` counts per edge and verify we never delete more copies than exist. That forms the **final graph**.
+2. Create a plain DSU over `n` vertices; union edges with positive multiplicity in the final graph.
+3. Traverse events backwards from `q−1` down to `0`.
+4. For `CONNECTED`, read the answer from the current DSU.
+5. For a forward `REMOVE`, in reverse time **restore one copy**. Call `union` only when the edge count transitions from **0 to 1**.
+6. Reverse the answer list to restore original query order.
 
-**Bất biến:** trước khi xử lý một sự kiện trong vòng lặp ngược, DSU biểu diễn đồ thị **sau sự kiện đó**. Bước ngược đi qua REMOVE tức là thêm lại một bản sao, khôi phục đồ thị trước REMOVE. Chứng minh bằng quy nạp theo t giảm dần.
+**Invariant:** before processing an event in the reverse loop, the DSU represents the graph **after that event**. Stepping backward past `REMOVE` restores one copy, recovering the graph before `REMOVE`. Proof follows by induction on decreasing `t`.
 
-Ví dụ đa cạnh:
+Multi-edge example:
 
 ~~~text
 initial = (0,1), (1,2), (2,3), (2,3)
 
 t=0 CONNECTED(0,3) -> YES
-t=1 REMOVE(2,3)    -> van con mot ban sao
+t=1 REMOVE(2,3)    -> one copy remains
 t=2 CONNECTED(0,3) -> YES
-t=3 REMOVE(2,3)    -> het ban sao
+t=3 REMOVE(2,3)    -> zero copies left
 t=4 CONNECTED(0,3) -> NO
 ~~~
 
-Sau lần xóa thứ nhất, vẫn còn một cạnh 2–3 nên vẫn nối được 0→3.
+After the first deletion, one `2–3` edge remains, keeping `0→3` connected.
 
-**Độ phức tạp:** O((n+m+q)α(n)) với m cạnh ban đầu, q sự kiện, giả sử quản lý bội số bằng HashMap có chi phí băm trung bình O(1) và dùng DSU có path compression. Không cần rollback ở trường hợp này vì khi đi ngược **chỉ phải thêm**, không phải xóa.
+**Complexity:** `O((n+m+q)α(n))` with `m` initial edges and `q` events, assuming average O(1) HashMap multiplicity tracking and path-compressed DSU. No rollback is needed here because moving backward **only adds edges**, never deletes.
 
-**Giới hạn:** nếu lịch thuận có cả ADD và REMOVE, lịch ngược cũng vẫn có cả REMOVE và ADD. DSU thường chưa giải được thao tác xóa; cần segment tree thời gian và rollback.
+**Limitation:** if the forward timeline has both `ADD` and `REMOVE`, the reversed timeline still has both `REMOVE` and `ADD`. Plain DSU still cannot handle deletions; a time segment tree with rollback is needed.
 
-## 4. Chuyển ADD/REMOVE thành các khoảng hoạt động
+## 4. Turning `ADD`/`REMOVE` into active intervals
 
-Đối với mỗi cạnh vô hướng đã chuẩn hóa e, quét toàn bộ lịch để duy trì `count[e]` và `start[e]`:
+For each normalized undirected edge `e`, scan the full timeline maintaining `count[e]` and `start[e]`:
 
-- ADD làm count **0→1**: ghi `start=t`, mở một **activation interval**.
-- ADD khi count≥1: chỉ tăng bội số, **không mở khoảng mới**.
-- REMOVE khi count>1: giảm bội số, cạnh vẫn active.
-- REMOVE khi count **1→0**: đóng khoảng **[start,t)**.
-- Kết thúc timeline khi count>0: đóng **[start,q)**.
-- REMOVE khi count=0: input không hợp lệ.
+- `ADD` taking count **0→1**: record `start=t`, opening an **activation interval**.
+- `ADD` when `count≥1`: increment multiplicity only, **do not open a new interval**.
+- `REMOVE` when `count>1`: decrement multiplicity; edge stays active.
+- `REMOVE` taking count **1→0**: close interval **`[start,t)`**.
+- End of timeline with `count>0`: close **`[start,q)`**.
+- `REMOVE` when `count=0`: invalid input.
 
-Mỗi khoảng **nửa mở [L,R)** bao gồm các thời điểm L,L+1,...,R−1. Với một event trên một chỉ số t, không có query đồng thời với một ADD hoặc REMOVE tại t; quy ước [add_time,remove_time) vì thế đúng với tất cả **lá thời gian có query**.
+Each **half-open interval `[L,R)`** covers time steps `L,L+1,...,R−1`. With one event per index `t`, no query coincides with an `ADD` or `REMOVE` at `t`; hence the `[add_time,remove_time)` convention matches all **query leaves**.
 
-Ví dụ:
+Example:
 
 ~~~text
 t=0 ADD(0,1)         count=1, start=0
 t=1 ADD(1,0)         count=2
-t=2 CONNECTED(0,1)  YES
-t=3 REMOVE(0,1)      count=1, van active
-t=4 CONNECTED(0,1)  YES
-t=5 REMOVE(0,1)      count=0, dong [0,5)
-t=6 CONNECTED(0,1)  NO
+t=2 CONNECTED(0,1)   YES
+t=3 REMOVE(0,1)      count=1, still active
+t=4 CONNECTED(0,1)   YES
+t=5 REMOVE(0,1)      count=0, close [0,5)
+t=6 CONNECTED(0,1)   NO
 t=7 ADD(0,1)         count=1, start=7
-t=8 CONNECTED(0,1)  YES
-t=9 REMOVE(1,0)      count=0, dong [7,9)
+t=8 CONNECTED(0,1)   YES
+t=9 REMOVE(1,0)      count=0, close [7,9)
 ~~~
 
-Một cạnh có thể có **nhiều khoảng kích hoạt rời nhau**. Nếu đưa mỗi ADD thành một interval độc lập rồi xóa ngay ở REMOVE đầu tiên, sẽ sai với cạnh trùng. Chỉ **count>0** mới xác định một quan hệ cạnh có hiệu lực.
+An edge may have **multiple disjoint activation intervals**. Turning each `ADD` into an independent interval closed on the first `REMOVE` breaks on duplicate edges. Only **`count>0`** defines an active edge relation.
 
-Để hỗ trợ **cạnh có sẵn trước sự kiện đầu tiên**, có thể coi bội số ban đầu dương và start=0, sau đó gộp logic REMOVE/ADD như trên. Không được tự thêm cạnh ban đầu sau một query mà vẫn mong kết quả giống nhau.
+To support **edges present before the first event**, start with positive initial multiplicity and `start=0`, applying the same `REMOVE`/`ADD` logic thereafter. Never defer initial edges past an earlier query and expect matching results.
 
-## 5. Segment tree trên trục thời gian
+## 5. Segment tree over the time axis
 
-Dựng một **segment tree** với miền [0,q). Mỗi lá là một chỉ số thời gian, mỗi node biểu diễn nửa khoảng [lo,hi). Với mỗi khoảng hoạt động [L,R) của cạnh e, đặt e vào một tập **O(log q) node** có khoảng quản lý nằm hoàn toàn bên trong [L,R) và hợp các khoảng ấy bằng đúng [L,R).
+Build a **segment tree** over `[0,q)`. Each leaf is a time index, and each node represents half-open interval `[lo,hi)`. For each active interval `[L,R)` of edge `e`, place `e` into a set of **O(log q) nodes** whose ranges lie completely inside `[L,R)` and whose union equals `[L,R)`.
 
-Đây là cách **segment decomposition**: không cần đưa cạnh tới từng lá trong interval, chỉ cần lưu ở các node tối đa.
+This is **segment decomposition**: rather than pushing the edge to every leaf in the interval, store it only at maximal covering nodes.
 
 ~~~text
                   time segment tree [0,q)
@@ -127,26 +127,26 @@ Dựng một **segment tree** với miền [0,q). Mỗi lá là một chỉ số
               query?                  query?
 ~~~
 
-**Bất biến root→leaf(t):** cạnh e có hiệu lực tại thời điểm t **khi và chỉ khi** một node trên đường từ root tới lá t chứa e trong bucket của nó. Các node phủ một activation interval là các đoạn rời nhau, nên một thời điểm t thuộc interval gặp đúng một bucket mang e của interval ấy.
+**Root→leaf(t) invariant:** edge `e` is active at time `t` **if and only if** some node along the path from root to leaf `t` holds `e` in its bucket. Nodes covering one activation interval are disjoint, so a time `t` inside that interval hits exactly one bucket carrying `e` for that interval.
 
-Điều này cho phép một DSU khi đi sâu từ root kế thừa các union của mọi bucket trên đường đi. Nếu thêm cạnh vào một node **rộng hơn** interval thực, query ở thời gian chưa/không còn cạnh sẽ sai; nếu lưu cạnh trên từng lá thì tốn bộ nhớ lớn hơn đáng kể.
+This lets a DSU descending from the root inherit unions from every bucket along the path. Inserting an edge into a node **wider** than its true interval leaks the edge into inactive times; storing edges on individual leaves uses far more memory.
 
-## 6. Rollback DSU với union by size
+## 6. Rollback DSU with union by size
 
-Để đi từ node cha xuống con rồi quay lại trạng thái cha, DSU cần **snapshot/rollback**.
+To descend from parent to children and return cleanly to the parent's state, DSU needs **snapshot/rollback**.
 
-Trạng thái gồm:
-- `parent[v]`: cha của v;
-- `size[root]`: kích thước thành phần của root;
-- `components`: số thành phần (ban đầu n);
-- `history`: stack các thay đổi của **union thành công**.
+State comprises:
+- `parent[v]`: parent of `v`;
+- `size[root]`: component size of `root`;
+- `components`: component count (initially `n`);
+- `history`: stack of changes from **successful unions**.
 
-Một union:
+A `union`:
 
 ~~~text
 union(u,v):
     a=find(u); b=find(v)
-    if a==b: return false      // no-op, khong push
+    if a==b: return false      // no-op, do not push
     if size[a]<size[b]: swap(a,b)
     history.push(a,b,oldSizeA)
     parent[b]=a
@@ -155,7 +155,7 @@ union(u,v):
     return true
 ~~~
 
-Hoàn tác về thời điểm đã lưu:
+Undoing back to a saved checkpoint:
 
 ~~~text
 checkpoint = history.size()
@@ -168,15 +168,15 @@ rollback(checkpoint):
         components++
 ~~~
 
-Vì mỗi union thành công chỉ sửa parent của root nhỏ, size của root lớn và components, bản ghi trên đủ để hoàn nguyên. Những union nằm sâu hơn sẽ được rollback trước do LIFO.
+Because each successful union alters only the smaller root's `parent`, the larger root's `size`, and `components`, that record suffices to revert. Deeper unions roll back first by LIFO.
 
-**Không bật path compression** trong bản DSU rollback đơn giản này! `find` với path compression sẽ tự sửa nhiều `parent` dọc đường nhưng history chỉ log thay đổi union root; rollback khi đó không phục hồi hết và có thể làm nhánh DFS khác trả sai. Một DSU rollback có compression vẫn có thể được thiết kế nếu log **mọi** thay đổi parent, nhưng phức tạp hơn và không phải lựa chọn của bài.
+**Do not enable path compression** in this simple rollback DSU! `find` with path compression mutates multiple intermediate `parent`s while `history` logs only root merges; rollback would fail to restore them, corrupting sibling DFS branches. A rollback DSU with compression can be built by logging **every** `parent` mutation, yet it is more complex and not used here.
 
-Chỉ dùng union by size, độ cao cây DSU là O(log n): mỗi khi một đỉnh tăng độ sâu thì thành phần chứa nó ít nhất **gấp đôi kích thước**. Vì vậy find và union O(log n) worst-case, rollback O(1) trên mỗi bản ghi thay đổi đã log.
+Using union by size alone keeps DSU tree height O(log n): whenever a vertex gains depth, its component at least **doubles in size**. Hence `find` and `union` are O(log n) worst-case, and `rollback` is O(1) per logged change.
 
-**Union no-op:** khi hai root bằng nhau, không đổi DSU và **không push** history. Snapshot là kích thước history, **không phải số lần union đã gọi**. Một triển khai dùng marker no-op cũng hợp lệ nếu snapshot và rollback có cùng quy ước; không trộn hai cách.
+**No-op union:** when both roots already match, nothing changes and **nothing is pushed** to `history`. The snapshot is `history.size()`, **not the number of `union` calls made**. Using a no-op marker also works if snapshot and rollback share the convention; never mix the two.
 
-## 7. DFS trên segment tree
+## 7. DFS over the segment tree
 
 ~~~text
 dfs(node, lo, hi):
@@ -199,56 +199,56 @@ dfs(node, lo, hi):
     dsu.rollback(checkpoint)
 ~~~
 
-Mỗi lá được thăm khi DSU đang chứa **toàn bộ cạnh active tại lá đó**. Khi ra khỏi nhánh, rollback xóa mọi union **chỉ thuộc nhánh**; vì vậy các cạnh của một thời điểm không rò sang thời điểm khác.
+Each leaf is visited while DSU holds **every edge active at that leaf**. Upon exiting a subtree, rollback reverts all unions **exclusive to that subtree**, preventing edges of one time point from leaking into another.
 
-DSU có thể trả thêm:
-- **SIZE(u)** qua size của root;
-- **COMPONENTS()** bằng biến giảm khi union thành công và tăng khi rollback;
-- **CONNECTED(u,v)** bằng so root.
+DSU can also answer:
+- **`SIZE(u)`** via the root's `size`;
+- **`COMPONENTS()`** via the counter decremented on successful `union` and incremented on `rollback`;
+- **`CONNECTED(u,v)`** by comparing roots.
 
-ADD/REMOVE leaf không in query. DFS theo thứ tự nhánh trái rồi phải bảo đảm câu trả lời được thu theo **thứ tự thời gian**.
+`ADD`/`REMOVE` leaves emit no query output. Traversing left child then right child collects answers in **chronological order**.
 
-## 8. Chứng minh tính đúng
+## 8. Proof of correctness
 
-**Bất biến A — khoảng hoạt động đúng.** Quét sự kiện duy trì đúng bội số cạnh; cạnh active iff count>0. Mỗi lần 0→1 mở interval và 1→0 đóng interval. Các khoảng thu được mô tả chính xác các thời điểm có ít nhất một bản sao cạnh.
+**Invariant A — accurate active intervals.** Scanning events maintains exact edge multiplicities; an edge is active iff `count>0`. Transitions `0→1` open intervals and `1→0` close intervals. Resulting intervals match the exact times when at least one edge copy exists.
 
-**Bất biến B — DSU ở leaf đúng.** Phân rã segment tree đặt cạnh e vào đường root→leaf(t) iff t thuộc một interval của e. DFS gộp tất cả cạnh trên đường đi, đồng thời rollback sạch các thay đổi của nhánh trước. Vì vậy tại leaf t, DSU biểu diễn **đúng thành phần liên thông của đồ thị ở t**.
+**Invariant B — DSU at leaves is accurate.** Segment tree decomposition places `e` onto the `root→leaf(t)` path iff `t` belongs to an active interval of `e`. DFS unites all edges along the path while cleanly rolling back prior branches. Hence at leaf `t`, DSU represents the **exact connected components of the graph at `t`**.
 
-**Bất biến C — các loại query đúng.** Với đồ thị vô hướng, hai đỉnh liên thông iff cùng đại diện DSU. Kích thước thành phần và số thành phần được cộng/trừ nhất quán trong mỗi union thành công/rollback. Vậy CONNECTED, SIZE, COMPONENTS đều đúng khi được hỏi.
+**Invariant C — all query types are accurate.** In undirected graphs, two vertices are connected iff they share the same DSU root. Component sizes and counts update consistently on every successful union and rollback. Thus `CONNECTED`, `SIZE`, and `COMPONENTS` are all accurate when queried.
 
-Ba bất biến chứng minh thuật toán đúng cho **mọi lịch event hợp lệ thuộc mô hình đã nêu**. Việc hàng chục nghìn test nhỏ đạt kết quả giống oracle chỉ là bằng chứng kiểm thử bổ sung.
+These three invariants prove correctness for **every valid event sequence in the stated model**. Passing tens of thousands of small tests against an oracle serves as additional verification evidence.
 
-## 9. Ví dụ 25 sự kiện, có cạnh trùng và self-loop
+## 9. Example with 25 events, duplicate edges, and self-loop
 
-| t | Sự kiện | Diễn giải |
+| t | Event | Explanation |
 | ---: | --- | --- |
-| 0 | ADD(0,1) | tạo cạnh 0–1 |
-| 1 | ADD(1,2) | nối 0 tới 2 |
-| 2 | CONNECTED(0,2) | YES |
-| 3 | ADD(2,3) | mọi đỉnh nối |
-| 4 | CONNECTED(0,3) | YES |
-| 5 | REMOVE(1,2) | tách thành hai phần |
-| 6 | CONNECTED(0,3) | NO |
-| 7 | CONNECTED(2,3) | YES |
-| 8 | COMPONENTS() | 2 |
-| 9 | ADD(0,2) | nối lại |
-| 10 | CONNECTED(0,3) | YES |
-| 11 | ADD(0,1) | thêm bản sao thứ hai |
-| 12 | REMOVE(0,1) | vẫn còn một bản sao |
-| 13 | CONNECTED(0,1) | YES |
-| 14 | REMOVE(0,1) | hết bản sao |
-| 15 | CONNECTED(0,1) | NO |
-| 16 | SIZE(2) | 3, gồm {0,2,3} |
-| 17 | COMPONENTS() | 2 |
-| 18 | REMOVE(0,2) | tách đỉnh 0 |
-| 19 | CONNECTED(0,3) | NO |
-| 20 | COMPONENTS() | 3 |
-| 21 | ADD(2,2) | self-loop không làm đổi thành phần |
-| 22 | CONNECTED(2,2) | YES |
-| 23 | REMOVE(2,2) | xóa self-loop |
-| 24 | CONNECTED(2,3) | YES |
+| 0 | `ADD(0,1)` | creates edge 0–1 |
+| 1 | `ADD(1,2)` | connects 0 to 2 |
+| 2 | `CONNECTED(0,2)` | `YES` |
+| 3 | `ADD(2,3)` | all vertices connected |
+| 4 | `CONNECTED(0,3)` | `YES` |
+| 5 | `REMOVE(1,2)` | splits into two parts |
+| 6 | `CONNECTED(0,3)` | `NO` |
+| 7 | `CONNECTED(2,3)` | `YES` |
+| 8 | `COMPONENTS()` | 2 |
+| 9 | `ADD(0,2)` | reconnects |
+| 10 | `CONNECTED(0,3)` | `YES` |
+| 11 | `ADD(0,1)` | adds second copy |
+| 12 | `REMOVE(0,1)` | one copy remains |
+| 13 | `CONNECTED(0,1)` | `YES` |
+| 14 | `REMOVE(0,1)` | zero copies remain |
+| 15 | `CONNECTED(0,1)` | `NO` |
+| 16 | `SIZE(2)` | 3, namely {0,2,3} |
+| 17 | `COMPONENTS()` | 2 |
+| 18 | `REMOVE(0,2)` | disconnects vertex 0 |
+| 19 | `CONNECTED(0,3)` | `NO` |
+| 20 | `COMPONENTS()` | 3 |
+| 21 | `ADD(2,2)` | self-loop does not merge components |
+| 22 | `CONNECTED(2,2)` | `YES` |
+| 23 | `REMOVE(2,2)` | removes self-loop |
+| 24 | `CONNECTED(2,3)` | `YES` |
 
-Các câu trả lời:
+Answers:
 
 ~~~text
 t=2 CONNECTED(0,2)=YES
@@ -267,49 +267,49 @@ t=22 CONNECTED(2,2)=YES
 t=24 CONNECTED(2,3)=YES
 ~~~
 
-Đặc biệt, query t=13 vẫn YES vì REMOVE tại t=12 chỉ bỏ **một** trong hai bản sao cạnh 0–1. Ở t=15, bản sao cuối đã mất nên đỉnh 1 cô lập. Ở t=20, ba thành phần là {0}, {1} và {2,3}.
+Notably, query `t=13` stays `YES` because `REMOVE` at `t=12` removed only **one** of the two copies of edge `0–1`. At `t=15`, the last copy disappears, isolating vertex 1. At `t=20`, the three components are `{0}`, `{1}`, and `{2,3}`.
 
-## 10. Độ phức tạp
+## 10. Complexity
 
-Đặt n là số đỉnh, q là số sự kiện, m là số **activation intervals** của tất cả cạnh; m không nhất thiết bằng số cạnh duy nhất nhưng không vượt số lần mở interval từ ADD.
+Let `n` be vertex count, `q` event count, and `m` the number of **activation intervals** across all edges; `m` need not equal distinct edge count yet never exceeds `ADD` count.
 
-- Xây interval bằng HashMap: **O(q) kỳ vọng** nếu thao tác băm O(1) trung bình.
-- Mỗi interval được gán vào **O(log q)** node của segment tree.
-- Tổng lời gọi union: O(m log q).
-- Union/find trong rollback DSU có union by size, không compression: **O(log n)**.
-- Query CONNECTED/SIZE O(log n), COMPONENTS O(1); toàn DFS có O(q) node/lá.
+- Building intervals with HashMap: **expected O(q)** assuming O(1) average hashing.
+- Each interval inserts into **O(log q)** segment tree nodes.
+- Total `union` calls: O(m log q).
+- `union`/`find` in rollback DSU with union by size and no compression: **O(log n)**.
+- `CONNECTED`/`SIZE` queries O(log n), `COMPONENTS` O(1); full DFS visits O(q) nodes/leaves.
 
-Với q,n≥2:
+For `q,n≥2`:
 
 \[
 T=O\bigl(q+(q+m\log q)\log n\bigr)
 \]
 
-thường ghi gọn **O((q+m log q) log n)** nếu không tách riêng hash; bộ nhớ **O(n+q+m log q)** cho input, DSU, segment tree buckets. Stack rollback sống tại một thời điểm chứa tối đa n−1 union thành công (mỗi union giảm components), mặc dù tổng union được gọi cả DFS có thể rất nhiều.
+often written concisely as **O((q+m log q) log n)** when not separating hashing; memory **O(n+q+m log q)** for inputs, DSU, and segment tree buckets. The live rollback stack holds at most `n−1` successful unions at any moment (each successful union drops `components` by 1), even though total `union` calls across the whole DFS can be much higher.
 
-| Phương pháp | Phạm vi | Đánh đổi |
+| Method | Scope | Trade-off |
 | --- | --- | --- |
-| DSU online có compression | ADD + query | Gần O(α(n)) mỗi phép amortized |
-| Đảo thời gian + DSU thường | Chỉ REMOVE + query | Đơn giản, không cần rollback |
-| Segment time + rollback DSU | ADD/REMOVE/query hỗn hợp | O((q+m log q) log n), cần lịch offline |
-| BFS/DFS cho từng query | Cả add/remove/query | Dễ làm oracle, chậm khi nhiều query lớn |
-| Fully dynamic online connectivity | Cập nhật/trả lời ngay | Cấu trúc phức tạp hơn, không phải thuật toán bài |
+| Online DSU with compression | `ADD` + query | Roughly O(α(n)) amortized per op |
+| Reverse time + plain DSU | `REMOVE`-only + query | Simple, no rollback needed |
+| Time segment tree + rollback DSU | Mixed `ADD`/`REMOVE`/query | O((q+m log q) log n), requires offline history |
+| Per-query BFS/DFS | Mixed add/remove/query | Easy oracle, slow for many large queries |
+| Fully dynamic online connectivity | Immediate update/answer | More complex structures, not this lesson's algorithm |
 
-Nếu q=0, trả rỗng; q=1 xử lý bằng một lá. Không lấy log(0) trong những trường hợp suy biến. Nếu cần worst-case cho xử lý map thay vì kỳ vọng, có thể dùng bản đồ cây cân bằng với nhân tử log cho lookup/update.
+If `q=0`, return empty; `q=1` uses a single leaf. Avoid taking `log(0)` on degenerate inputs. If worst-case map guarantees are needed instead of expected time, use a balanced-tree map adding a log factor for lookups/updates.
 
-## 11. Chương trình Java 17 chạy độc lập
+## 11. Standalone Java 17 program
 
-**OfflineDsuConnectivityDemo.java** có:
-- Record Event với năm loại sự kiện;
-- Edge.of chuẩn hóa cạnh vô hướng;
-- Map<Edge,Activation> lưu bội số và thời điểm start;
-- Segment chứa các bucket cạnh cho interval;
-- RollbackDSU lưu history, union by size, **không path compression**;
-- Hàm offline trả đáp án theo thời gian;
-- Oracle BFS hoàn toàn khác DSU;
-- Tự kiểm **88.465 chuỗi hợp lệ dài không quá 5** trên n=2;
-- Tự kiểm **2.000 chuỗi ngẫu nhiên** có ADD/REMOVE/QUERY;
-- Chặn REMOVE inactive và hỗ trợ q=0.
+**`OfflineDsuConnectivityDemo.java`** contains:
+- `Event` record with five event types;
+- `Edge.of` normalizing undirected edges;
+- `Map<Edge,Activation>` tracking multiplicity and `start` time;
+- `Segment` holding edge buckets for intervals;
+- `RollbackDSU` storing history, union by size, **no path compression**;
+- `offline` method returning answers in chronological order;
+- BFS oracle completely independent of DSU;
+- Self-test of **88,465 valid sequences up to length 5** on `n=2`;
+- Self-test of **2,000 random sequences** with `ADD`/`REMOVE`/`QUERY`;
+- Rejects inactive `REMOVE` and supports `q=0`.
 
 ~~~java
 import java.util.ArrayList;
@@ -385,7 +385,7 @@ public class OfflineDsuConnectivityDemo {
             }
         }
 
-        // Khong path compression.
+        // No path compression.
         int find(int x) {
             while (parent[x] != x) x = parent[x];
             return x;
@@ -534,7 +534,7 @@ public class OfflineDsuConnectivityDemo {
         return List.copyOf(out);
     }
 
-    // Oracle BFS, KHONG dung DSU.
+    // BFS oracle, WITHOUT using DSU.
     static boolean[] reach(int n, Map<Edge,Integer> active,
                            int start) {
         boolean[][] adj = new boolean[n][n];
@@ -637,7 +637,7 @@ public class OfflineDsuConnectivityDemo {
         Event.size(0), Event.size(1), Event.components()
     };
 
-    // Moi chuoi do dai 0..5 tren n=2, chi REMOVE hop le.
+    // Every sequence length 0..5 on n=2, valid REMOVEs only.
     static void exhaustive(
             List<Event> current, int[] multiplicity,
             int remaining, int[] checked) {
@@ -773,7 +773,7 @@ public class OfflineDsuConnectivityDemo {
 }
 ~~~
 
-### Biên dịch và đầu ra dự kiến
+### Compilation and expected output
 
 ~~~bash
 javac OfflineDsuConnectivityDemo.java
@@ -802,211 +802,211 @@ verified.emptyEventsSupported=true
 verification=PASS
 ~~~
 
-Các dòng đầu là **14 câu trả lời** theo thứ tự truy vấn. Hai dòng đếm self-test là kết quả dự kiến khi các assert của Java không ném lỗi. Dòng `verified.invalidRemoveRejected=true` cho thấy REMOVE trước ADD bị phát hiện; dòng `verified.emptyEventsSupported=true` xác nhận thuật toán trả list rỗng khi q=0.
+The first lines are the **14 answers** in query order. The self-test counters match expected values when Java assertions do not throw. `verified.invalidRemoveRejected=true` shows a `REMOVE` before `ADD` is caught; `verified.emptyEventsSupported=true` confirms an empty list is returned when `q=0`.
 
-**Cẩn trọng:** mã Java này được kiểm tra tĩnh về cú pháp và logic, còn đầu ra ví dụ được đối chiếu bằng mô hình độc lập; không khẳng định đã chạy javac trong phiên biên soạn. Người học có thể chạy lệnh trên máy có JDK 17 để tái hiện.
+**Caveat:** this Java code was checked statically for syntax and logic, while the sample output was verified against an independent model; running `javac` during authoring is not claimed. Learners can run the commands on any machine with JDK 17 to reproduce.
 
-## 12. Oracle BFS không dựa vào DSU
+## 12. BFS oracle independent of DSU
 
-Kiểm chứng một thuật toán DSU bằng bản DSU khác có nguy cơ **cùng mắc lỗi** về interval, rollback hoặc parent. Vì vậy chương trình viết oracle đơn giản hơn: duy trì số bản sao cạnh khi xử lý ADD/REMOVE **theo thời gian thật**, dựng ma trận kề từ những cạnh có count>0 trước mỗi query rồi BFS.
+Verifying a DSU algorithm with another DSU implementation risks **sharing the same bug** in intervals, rollback, or parent pointers. Thus the program implements a simpler oracle: maintain edge copy counts across `ADD`/`REMOVE` **in real time**, build an adjacency matrix from edges with `count>0` before each query, and run BFS.
 
-- CONNECTED(u,v): BFS từ u có thăm được v không?
-- SIZE(u): số đỉnh BFS từ u thăm được?
-- COMPONENTS(): BFS từ mọi đỉnh chưa thăm, đếm số lần khởi tạo BFS.
+- `CONNECTED(u,v)`: can BFS from `u` reach `v`?
+- `SIZE(u)`: how many vertices does BFS from `u` visit?
+- `COMPONENTS()`: run BFS from every unvisited vertex, counting BFS starts.
 
-Oracle chậm hơn và dùng O(n²) bộ nhớ cho ma trận, nhưng độc lập về cấu trúc và dễ đối chiếu trên đồ thị nhỏ. Bộ test còn kiểm tra **cạnh trùng, self-loop, truy vấn trước ADD, chuỗi rỗng**.
+The oracle is slower and uses O(n²) memory for the matrix, yet is structurally independent and easy to verify on small graphs. The tests also cover **duplicate edges, self-loops, queries before `ADD`, and empty sequences**.
 
-## 13. Kiểm thử vét cạn và ngẫu nhiên độc lập
+## 13. Independent exhaustive and random testing
 
-Không chỉ chạy một ví dụ thuận lợi, ta cần kiểm tra các chuỗi thao tác ngắn để bắt các bug khó thấy.
+Beyond running one happy-path example, we test short operation sequences to catch subtle bugs.
 
-**Vét cạn n=2:** ba loại cạnh có thể tồn tại là `(0,0)`, `(0,1)`, `(1,1)`. Tại mỗi bước có 3 ADD, 3 CONNECTED (0,0;0,1;1,1), 2 SIZE, 1 COMPONENTS và REMOVE với mỗi cạnh đang có count>0. Duyệt **mọi chuỗi hợp lệ dài 0..5** cho ra **88.465 chuỗi** với **432.480 vị trí event** khi cộng toàn bộ độ dài các chuỗi. Kết quả của thuật toán interval/rollback khớp oracle BFS ở tất cả các query.
+**Exhaustive `n=2`:** the three possible edge keys are `(0,0)`, `(0,1)`, `(1,1)`. At each step, we try 3 `ADD`s, 3 `CONNECTED`s (`0,0; 0,1; 1,1`), 2 `SIZE`s, 1 `COMPONENTS`, and `REMOVE` for every edge with `count>0`. Enumerating **all valid sequences of length `0..5`** yields **88,465 sequences** totaling **432,480 event positions** across all sequence lengths. The interval/rollback algorithm matches the BFS oracle on all queries.
 
-**Kiểm chứng độc lập lớn hơn:** một mô hình khác bằng JavaScript tạo **12.000 chuỗi** trên đồ thị 1..6 đỉnh, dài dưới 42, tổng cộng **244.129 event**. Với mỗi query, kết quả offline trùng BFS; ba trường hợp REMOVE inactive đều bị từ chối.
+**Larger independent verification:** another model in JavaScript generated **12,000 sequences** on 1..6-vertex graphs, length under 42, totaling **244,129 events**. On every query, offline results matched BFS; three inactive `REMOVE` attempts were all rejected.
 
-**Xử lý ngược thời gian:** **5.000 kịch bản** chỉ REMOVE và QUERY, mỗi kịch bản 20 event (**100.000 event**), có **75.184 truy vấn**. Trong số đó, **16.823 lần xóa** vẫn còn bản sao cùng cạnh. DSU đảo thời gian và oracle BFS cho kết quả trùng nhau.
+**Reverse-time processing:** **5,000 scenarios** with only `REMOVE` and `QUERY`, 20 events each (**100,000 events**), including **75,184 queries**. Among those, **16,823 deletions** still left another copy of the same edge. Reverse-time DSU and the BFS oracle matched identically.
 
-**Không suy luận quá mức:** kiểm thử hữu hạn không thay thế chứng minh cho mọi n và q; bản oracle cũng có thể có bug riêng. Ba bất biến ở mục 8 mới là bằng chứng tổng quát trong mô hình đã định.
+**Avoid overgeneralizing:** finite tests do not replace a proof for all `n` and `q`; even an oracle can have its own bugs. The three invariants in Section 8 constitute the general proof in the defined model.
 
-## 14. Trường hợp biên và lỗi triển khai
+## 14. Edge cases and implementation bugs
 
-| Tình huống hoặc lỗi | Hậu quả | Cách xử lý |
+| Situation or bug | Consequence | Fix |
 | --- | --- | --- |
-| DSU thường bỏ qua REMOVE | Kết nối cũ vẫn tồn tại | Reverse-only hoặc rollback |
-| Path compression trong rollback không có history | Parent không khôi phục | Không compression; hoặc log mọi thay đổi |
-| Quên snapshot khi vào node | Undo sai trạng thái | Ghi history.size() |
-| Rollback theo số union gọi | No-op làm lệch stack | Rollback theo history thực |
-| Quên rollback giữa hai nhánh | Cạnh nhánh trước bị giữ lại | Rollback sau DFS node |
-| Xóa bản sao đầu tiên như xóa cả cạnh | Query sai | Count bội số; chỉ đóng 1→0 |
-| Không chuẩn hóa cạnh vô hướng | ADD(u,v) và REMOVE(v,u) không khớp | Edge.of min/max |
-| Interval off-by-one | Cạnh sai thời điểm | Chốt [L,R) và event semantics |
-| Bucket node quá rộng | Cạnh active ngoài interval | Phân rã segment tree chuẩn |
-| Cập nhật components cho union no-op | Đếm số thành phần sai | Chỉ giảm khi root khác |
-| Không restore size root cũ | SIZE sau rollback sai | Log oldSizeBig |
-| Self-loop làm giảm components | Sai phân hoạch | union(u,u) no-op |
-| REMOVE cạnh inactive được bỏ qua vô điều kiện | Che lỗi input | Báo lỗi theo hợp đồng |
-| Không xử lý q=0 | DFS trên cây rỗng | Trả list rỗng ngay |
-| Query trước ADD bị trả YES | Rò trạng thái từ nhánh khác | Kiểm rollback/interval |
-| Directed reachability bằng DSU | Bỏ qua hướng | Dùng thuật toán đồ thị có hướng |
-| Nghĩ O(1) HashMap là worst-case tuyệt đối | Sai cận | Nêu expected hoặc dùng map cân bằng |
-| Dùng nguyên 4q khi q quá lớn | Overflow/thiếu RAM | Kiểm giới hạn trước cấp mảng |
-| Test pass vài input rồi kết luận proof | Chưa bao phủ mọi lịch | Chứng minh bất biến và differential test |
+| Plain DSU ignores `REMOVE` | Old connections stay active | Reverse-only or rollback |
+| Path compression in rollback without logging | Parents aren't restored | Disable compression; or log every parent change |
+| Forgetting snapshot upon entering node | Undoes wrong state | Record `history.size()` |
+| Rolling back by number of `union` calls | No-ops misalign stack | Roll back by actual `history` length |
+| Forgetting rollback between two branches | Prior branch's edges leak | Roll back after node DFS |
+| Deleting first copy as if deleting entire edge | Wrong queries | Track multiplicity; close only `1→0` |
+| Failing to normalize undirected edges | `ADD(u,v)` and `REMOVE(v,u)` mismatch | `Edge.of` min/max |
+| Off-by-one interval | Edge active at wrong times | Lock `[L,R)` and event semantics |
+| Overly wide node buckets | Edge active outside its interval | Standard segment tree decomposition |
+| Decrementing `components` on no-op union | Wrong component count | Decrement only when roots differ |
+| Failing to restore large root's old size | Wrong `SIZE` after rollback | Log `oldSizeBig` |
+| Self-loop decrementing `components` | Wrong partition count | `union(u,u)` is a no-op |
+| Silently ignoring `REMOVE` on inactive edge | Hides input errors | Throw per contract |
+| Not handling `q=0` | DFS on empty tree | Return empty list immediately |
+| Query before `ADD` returning `YES` | State leaks from other branch | Check rollback/intervals |
+| Directed reachability via DSU | Ignores edge direction | Use directed graph algorithms |
+| Treating HashMap O(1) as absolute worst-case | Inaccurate bound | State expected or use balanced map |
+| Using `4q` directly for huge `q` | Overflow / out of memory | Check bounds before allocating |
+| Passing a few inputs and claiming a proof | Does not cover all schedules | Prove invariants and differential-test |
 
-**Lưu ý về chu trình:** xóa một cạnh trong chu trình có thể không đổi kết nối vì vẫn có đường đi thay thế. **Lưu ý về đa cạnh:** hai bản sao của cùng key là hai sự kiện đếm riêng, nhưng khi count>0, DSU chỉ cần union đại diện một lần trên mỗi nhánh thời gian; nhiều lần union no-op không thay đổi đáp án.
+**Note on cycles:** deleting an edge in a cycle may leave connectivity unchanged due to an alternate path. **Note on multi-edges:** two copies of the same key are separate count events, yet when `count>0`, DSU only needs to merge their representatives once per active branch; extra no-op unions do not alter answers.
 
-## 15. Bài tập có đáp án
+## 15. Exercises with answers
 
-**Bài 1.** DSU thông thường có hỗ trợ xóa cạnh tùy ý không?
+**Ex 1.** Does standard DSU support arbitrary edge deletions?
 
-*Đáp án:* Không. DSU biết gộp, không biết tách một component theo một cạnh bị xóa.
+*Answer:* No. DSU knows how to merge, not how to split a component upon deleting an edge.
 
-**Bài 2.** Trường hợp nào chỉ cần đảo thời gian?
+**Ex 2.** When is reversing time enough?
 
-*Đáp án:* Biết đồ thị ban đầu và các thao tác sau đó chỉ gồm REMOVE và QUERY.
+*Answer:* When the initial graph is known and all subsequent operations are only `REMOVE` and `QUERY`.
 
-**Bài 3.** Vì sao đảo thời gian không đủ cho chuỗi ADD/REMOVE hỗn hợp?
+**Ex 3.** Why isn't reversing time enough for mixed `ADD`/`REMOVE` sequences?
 
-*Đáp án:* ADD ở chiều thuận thành REMOVE ở chiều ngược, DSU thường vẫn không hỗ trợ.
+*Answer:* Forward `ADD` becomes reverse `REMOVE`, which plain DSU still does not support.
 
-**Bài 4.** Cấu trúc chính của lời giải tổng quát là gì?
+**Ex 4.** What are the core structures of the general solution?
 
-*Đáp án:* Segment tree trên thời gian và DSU rollback.
+*Answer:* A segment tree over time and a rollback DSU.
 
-**Bài 5.** Tại sao dùng interval [start,end)?
+**Ex 5.** Why use `[start,end)` intervals?
 
-*Đáp án:* Cạnh có hiệu lực sau ADD và trước REMOVE; leaf query tuân cùng quy ước thời gian.
+*Answer:* An edge is active after `ADD` and before `REMOVE`; query leaves follow the same time convention.
 
-**Bài 6.** ADD(0,1), ADD(1,0), REMOVE(0,1): còn cạnh không?
+**Ex 6.** `ADD(0,1), ADD(1,0), REMOVE(0,1)`: does an edge remain?
 
-*Đáp án:* Có, còn một bản sao với count=1.
+*Answer:* Yes, one copy remains with `count=1`.
 
-**Bài 7.** Khi nào mở interval?
+**Ex 7.** When is an interval opened?
 
-*Đáp án:* Khi count chuyển 0→1.
+*Answer:* When `count` transitions `0→1`.
 
-**Bài 8.** Khi nào đóng interval?
+**Ex 8.** When is an interval closed?
 
-*Đáp án:* Khi count chuyển 1→0 hoặc tại q nếu vẫn active.
+*Answer:* When `count` transitions `1→0`, or at `q` if still active.
 
-**Bài 9.** Một interval cần gắn vào bao nhiêu node segment tree?
+**Ex 9.** How many segment tree nodes store one interval?
 
-*Đáp án:* O(log q) node.
+*Answer:* O(log q) nodes.
 
-**Bài 10.** DSU ở leaf t chứa cạnh nào?
+**Ex 10.** Which edges does DSU contain at leaf `t`?
 
-*Đáp án:* Đúng các cạnh active ở t, từ buckets trên đường root→leaf.
+*Answer:* Exactly the edges active at `t`, from buckets along the `root→leaf` path.
 
-**Bài 11.** Snapshot DSU rollback là gì?
+**Ex 11.** What is a rollback DSU snapshot?
 
-*Đáp án:* Kích thước stack history trước khi thực hiện các union của node.
+*Answer:* The size of the `history` stack before executing the node's unions.
 
-**Bài 12.** Vì sao không path-compress nếu history chỉ lưu union root?
+**Ex 12.** Why disable path compression if `history` logs only root merges?
 
-*Đáp án:* Compression sửa thêm parent trung gian, rollback sẽ phục hồi thiếu.
+*Answer:* Compression mutates intermediate parents too, so rollback would restore state incompletely.
 
-**Bài 13.** Union by size cần lưu gì để undo?
+**Ex 13.** What must union by size save to undo?
 
-*Đáp án:* Root lớn/nhỏ, size cũ của root lớn và tăng lại components lúc rollback.
+*Answer:* Larger/smaller roots, the larger root's old size, and increment `components` on rollback.
 
-**Bài 14.** Union khi hai root đã bằng nhau có giảm components không?
+**Ex 14.** Does uniting two already-equal roots decrement `components`?
 
-*Đáp án:* Không, no-op.
+*Answer:* No, it is a no-op.
 
-**Bài 15.** Vì sao union by size không compression vẫn có find O(log n)?
+**Ex 15.** Why does union by size without compression still give O(log n) `find`?
 
-*Đáp án:* Mỗi lần đỉnh sâu thêm một mức, component chứa nó ít nhất gấp đôi.
+*Answer:* Each time a vertex's depth grows by one level, its component size at least doubles.
 
-**Bài 16.** SIZE(u) tính thế nào?
+**Ex 16.** How is `SIZE(u)` computed?
 
-*Đáp án:* size[find(u)].
+*Answer:* `size[find(u)]`.
 
-**Bài 17.** COMPONENTS() tính thế nào?
+**Ex 17.** How is `COMPONENTS()` computed?
 
-*Đáp án:* Biến đếm bắt đầu n, giảm khi union thành công, tăng khi rollback.
+*Answer:* A counter starting at `n`, decremented on successful union and incremented on rollback.
 
-**Bài 18.** Self-loop (v,v) có tăng số đỉnh hoặc giảm components không?
+**Ex 18.** Does self-loop `(v,v)` increase vertex count or decrease `components`?
 
-*Đáp án:* Không.
+*Answer:* No.
 
-**Bài 19.** CONNECTED(v,v) trả gì khi đồ thị rỗng?
+**Ex 19.** What does `CONNECTED(v,v)` return on an empty graph?
 
-*Đáp án:* YES, có đường đi độ dài 0.
+*Answer:* `YES`, via the zero-length path.
 
-**Bài 20.** Vì sao normalize Edge(u,v) thành (min,max)?
+**Ex 20.** Why normalize `Edge(u,v)` to `(min,max)`?
 
-*Đáp án:* Để ADD(u,v) và REMOVE(v,u) tác động cùng edge key vô hướng.
+*Answer:* So `ADD(u,v)` and `REMOVE(v,u)` refer to the same undirected edge key.
 
-**Bài 21.** Có 5 đỉnh ban đầu riêng lẻ, 2 union thành công, còn mấy components?
+**Ex 21.** With 5 initially isolated vertices and 2 successful unions, how many components remain?
 
-*Đáp án:* 3.
+*Answer:* 3.
 
-**Bài 22.** Nếu q=0 thì thuật toán làm gì?
+**Ex 22.** What does the algorithm do if `q=0`?
 
-*Đáp án:* Trả danh sách đáp án rỗng.
+*Answer:* Returns an empty answer list.
 
-**Bài 23.** Với m activation intervals, cần bao nhiêu union calls trong DFS?
+**Ex 23.** With `m` activation intervals, how many `union` calls happen in DFS?
 
-*Đáp án:* O(m log q), bao gồm cả union no-op.
+*Answer:* O(m log q), including no-op unions.
 
-**Bài 24.** Trong ví dụ ở t=15, CONNECTED(0,1) là gì?
+**Ex 24.** In the example at `t=15`, what is `CONNECTED(0,1)`?
 
-*Đáp án:* NO; hai bản sao cạnh 0–1 đã bị xóa hết.
+*Answer:* `NO`; both copies of edge `0–1` were deleted.
 
-**Bài 25.** Trong ví dụ ở t=16, SIZE(2) là bao nhiêu?
+**Ex 25.** In the example at `t=16`, what is `SIZE(2)`?
 
-*Đáp án:* 3, thành phần {0,2,3}.
+*Answer:* 3, component `{0,2,3}`.
 
-**Bài 26.** Ở t=20, COMPONENTS() bằng bao nhiêu?
+**Ex 26.** At `t=20`, what is `COMPONENTS()`?
 
-*Đáp án:* 3: {0}, {1}, {2,3}.
+*Answer:* 3: `{0}`, `{1}`, `{2,3}`.
 
-**Bài 27.** Khi đi ngược với multi-edge, tại lần tăng count 0→1 cần làm gì?
+**Ex 27.** When going backward with multi-edges, what happens when `count` increases `0→1`?
 
-*Đáp án:* Union hai đầu mút; tăng bội số khi count>0 không làm thay đổi kết nối.
+*Answer:* Union the two endpoints; incrementing multiplicity when `count>0` does not change connectivity.
 
-**Bài 28.** REMOVE cạnh không tồn tại trong bài được xử lý ra sao?
+**Ex 28.** How is `REMOVE` of a nonexistent edge handled in this lesson?
 
-*Đáp án:* Ném IllegalArgumentException, không im lặng bỏ qua.
+*Answer:* Throws `IllegalArgumentException`, not silently ignored.
 
-**Bài 29.** Có thể dùng DSU giải reachability có hướng không?
+**Ex 29.** Can DSU solve directed reachability?
 
-*Đáp án:* Không, DSU chỉ mô tả kết nối vô hướng.
+*Answer:* No, DSU models undirected connectivity only.
 
-**Bài 30.** Vì sao dùng BFS làm oracle thay vì thêm một bản DSU tương tự?
+**Ex 30.** Why use BFS as an oracle instead of another similar DSU?
 
-*Đáp án:* Độc lập cấu trúc, ít nguy cơ cùng lỗi trong rollback/segment tree.
+*Answer:* Structural independence avoids shared bugs in rollback or the segment tree.
 
-**Bài 31.** 88.465 test n=2 đã chứng minh mọi trường hợp lớn chưa?
+**Ex 31.** Do 88,465 tests on `n=2` prove all larger cases?
 
-*Đáp án:* Chưa. Bất biến interval, đường root→leaf và rollback mới là chứng minh tổng quát.
+*Answer:* Not yet. The interval, `root→leaf` path, and rollback invariants form the general proof.
 
-**Bài 32.** Khi nào dùng DSU online thường là lựa chọn tốt hơn?
+**Ex 32.** When is plain online DSU the better choice?
 
-*Đáp án:* Khi chỉ thêm cạnh và hỏi, không có xóa.
+*Answer:* When only adding edges and querying, with no deletions.
 
-## 16. Checklist triển khai
+## 16. Implementation checklist
 
-1. Xác định đồ thị vô hướng và tất cả loại query cần hỗ trợ.
-2. Viết rõ semantics đa cạnh, self-loop, xóa thiếu.
-3. Chốt một event mỗi time index và khoảng nửa mở [L,R).
-4. Chuẩn hóa edge key bằng min/max.
-5. Mở interval khi count 0→1, đóng khi count 1→0.
-6. Mỗi interval được lưu ở O(log q) bucket node.
-7. Rollback DSU union by size, **không path compression**.
-8. Snapshot trước node; rollback sau khi xử lý toàn bộ node.
-9. Không cập nhật components cho union no-op.
-10. Kiểm size[root] và số component sau rollback.
-11. Giữ output theo thứ tự query thời gian, không dựa vào HashMap iteration.
-12. Kiểm edge trùng, self-loop, chu trình, q=0, n=1, query trước ADD.
-13. Reject thao tác REMOVE vượt bội số nếu đặc tả yêu cầu.
-14. Dùng BFS oracle trên input nhỏ và cả random lẫn exhaustive tests.
-15. Nếu chỉ có xóa cạnh, ưu tiên reverse-time DSU đơn giản.
-16. Không dùng bản này thay cho thuật toán online fully dynamic khi chưa biết tương lai.
-17. Kiểm giới hạn bộ nhớ O(n+q+m log q) và khả năng cấp phát trên dữ liệu thật.
-18. Tách **bằng chứng thực nghiệm** khỏi **chứng minh bằng bất biến**.
+1. Confirm the graph is undirected and list all required query types.
+2. Specify multi-edge, self-loop, and missing-deletion semantics clearly.
+3. Enforce one event per time index and half-open `[L,R)` intervals.
+4. Normalize edge keys via `min`/`max`.
+5. Open intervals on `0→1` and close on `1→0`.
+6. Store each interval in O(log q) node buckets.
+7. Rollback DSU uses union by size, **no path compression**.
+8. Snapshot before processing a node; roll back after exiting the entire node.
+9. Do not update `components` on no-op unions.
+10. Verify `size[root]` and component count after rollback.
+11. Keep output in chronological query order, never relying on HashMap iteration order.
+12. Test duplicate edges, self-loops, cycles, `q=0`, `n=1`, and queries before `ADD`.
+13. Reject `REMOVE` exceeding multiplicity if specified by the contract.
+14. Use a BFS oracle on small inputs with both random and exhaustive tests.
+15. If only deletions exist, prefer simpler reverse-time DSU.
+16. Do not use this offline method in place of fully dynamic online algorithms when the future is unknown.
+17. Check O(n+q+m log q) memory limits and allocation capacity on real data.
+18. Separate **empirical evidence** from **invariant proofs**.
 
-## Tổng kết
+## Summary
 
-**DSU thường** tối ưu cho thêm cạnh nhưng không tự biết tách thành phần khi xóa. Khi có toàn bộ lịch thao tác, bài **chỉ xóa** dùng DSU đi ngược thời gian; bài **thêm/xóa hỗn hợp** dùng các khoảng hiệu lực của cạnh, segment tree trên thời gian và **rollback DSU theo LIFO**.
+**Standard DSU** excels at adding edges yet cannot split components on deletion. When the full operation history is known, **deletion-only** problems use DSU in reverse time; **mixed addition/deletion** problems turn edge lifetimes into active intervals, place them on a time segment tree, and traverse via **LIFO rollback DSU**.
 
-Tính đúng dựa trên ba bất biến: bộ đếm cạnh tạo **interval active chính xác**, các bucket trên **root→leaf** chứa đúng cạnh tại mỗi query, và **rollback** phục hồi trạng thái sạch giữa các nhánh. Với n đỉnh, q sự kiện, m activation intervals, thời gian đặc trưng O((q+m log q) log n), bộ nhớ O(n+q+m log q). Java 17 cung cấp ví dụ chạy độc lập và oracle BFS, còn các kiểm chứng vét cạn và ngẫu nhiên củng cố việc cài đặt theo mô hình đã nêu.
+Correctness rests on three invariants: edge counters create **accurate active intervals**, buckets along **`root→leaf`** hold the exact active edges at each query, and **rollback** cleanly restores state between branches. With `n` vertices, `q` events, and `m` activation intervals, typical time is `O((q+m log q) log n)` and memory is `O(n+q+m log q)`. Java 17 provides a standalone example and BFS oracle, while exhaustive and random verification reinforce the implementation within the stated model.

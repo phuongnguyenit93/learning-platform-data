@@ -1,29 +1,29 @@
-# Tạo chuỗi init, compile, test, jar và clean
+# Creating the init, compile, test, jar, and clean Chain
 
-Một build Ant thường được chia thành các target nhỏ, mỗi target đảm nhiệm một bước có tên rõ ràng. Với một ứng dụng Java, chuỗi cơ bản có thể gồm `init` để chuẩn bị thư mục, `compile` để biên dịch mã nguồn, `test` để chạy kiểm thử, `jar` để đóng gói và `clean` để xóa kết quả build cũ.
+An Apache Ant build is typically divided into small targets, each responsible for a clearly named step. For a Java application, a basic chain can consist of `init` to prepare directories, `compile` to compile source code, `test` to run tests, `jar` to package, and `clean` to remove old build outputs.
 
-Mục tiêu của bài học là tạo được một `build.xml` hoàn chỉnh, hiểu thứ tự thực thi giữa các target và biết cách gọi từng bước hoặc toàn bộ quy trình từ terminal. Ví dụ sử dụng JUnit 4 để minh họa task test của Ant; phần cấu hình test có thể thay bằng runner phù hợp nếu dự án dùng JUnit 5.
+The goal of this lesson is to create a complete `build.xml`, understand the execution order among targets, and know how to invoke individual steps or the entire workflow from the terminal. The example uses JUnit 4 to illustrate Ant's test task; the test configuration can be replaced with an appropriate runner if the project uses JUnit 5.
 
-## 1. Hiểu vai trò của từng target
+## 1. Understanding the Role of Each Target
 
-Mỗi target nên đại diện cho một công việc dễ mô tả và có thể gọi độc lập khi cần.
+Each target should represent an easily describable piece of work and be independently invocable when needed.
 
-| Target | Trách nhiệm | Kết quả chính |
+| Target | Responsibility | Main Output |
 |---|---|---|
-| `init` | Tạo các thư mục đầu ra cần thiết | `build/classes`, `build/test-classes`, `build/reports`, `dist` |
-| `compile` | Biên dịch mã nguồn chính | Các file `.class` trong `build/classes` |
-| `compile-test` | Biên dịch mã nguồn kiểm thử | Các file `.class` trong `build/test-classes` |
-| `test` | Chạy bộ kiểm thử sau khi đã compile | Kết quả test và báo cáo trong `build/reports` |
-| `jar` | Đóng gói class chính thành JAR | `dist/hello-app.jar` |
-| `clean` | Xóa các thư mục do build tạo ra | Output cũ được loại bỏ |
+| `init` | Create required output directories | `build/classes`, `build/test-classes`, `build/reports`, `dist` |
+| `compile` | Compile main source code | `.class` files in `build/classes` |
+| `compile-test` | Compile test source code | `.class` files in `build/test-classes` |
+| `test` | Run the test suite after compilation | Test results and reports in `build/reports` |
+| `jar` | Package main classes into a JAR | `dist/hello-app.jar` |
+| `clean` | Remove build-generated directories | Stale outputs are removed |
 
-`compile-test` là target hỗ trợ để tách riêng việc biên dịch test. Nhờ vậy, target `test` tập trung vào việc thực thi kiểm thử, còn lỗi cú pháp hoặc lỗi biên dịch trong test được phát hiện ở bước trước.
+`compile-test` is a supporting target to keep test compilation separate. That way, the `test` target focuses on executing tests, while syntax or compilation errors in tests are caught in the preceding step.
 
-Thông thường, `jar` chỉ được chạy khi test thành công. Nếu một test thất bại, Ant dừng build và không tạo artifact phát hành mới. `clean` có vai trò khác: nó xóa output và không phải điều kiện bắt buộc của mỗi lần build.
+Normally, `jar` runs only when tests succeed. If a test fails, Ant stops the build and does not produce a new release artifact. `clean` serves a different role: it removes outputs and is not a mandatory prerequisite for every build.
 
-## 2. Cấu trúc dự án mẫu
+## 2. Sample Project Structure
 
-Tạo một dự án nhỏ với cấu trúc sau:
+Create a small project with the following layout:
 
 ```text
 hello-app/
@@ -38,20 +38,20 @@ hello-app/
 │   └── test/
 │       └── java/
 │           └── com/example/AppTest.java
-├── build/                 # Ant tạo khi chạy init
+├── build/                 # created by Ant when running init
 │   ├── classes/
 │   ├── test-classes/
 │   └── reports/
-└── dist/                  # Ant tạo khi chạy init
+└── dist/                  # created by Ant when running init
 ```
 
-`src/main/java` chứa mã nguồn ứng dụng. `src/test/java` chứa mã nguồn kiểm thử. `lib` chứa thư viện test được dùng trong ví dụ. Hai thư mục `build` và `dist` là output được tạo tự động, không phải nơi lưu source.
+`src/main/java` contains application source code. `src/test/java` contains test source code. `lib` holds test libraries used in this example. Both `build` and `dist` are automatically generated output directories, not places to store source code.
 
-Ví dụ này dùng JUnit 4.13.2 và Hamcrest 1.3. Đặt hai JAR tương ứng trong `lib` trước khi chạy build. Task `<junit>` còn cần task library `ant-junit` có mặt trên classpath của chính Ant, thường được cài trong thư mục `ANT_HOME/lib`. Hai JAR JUnit/Hamcrest của dự án và JAR `ant-junit` của Ant có hai vai trò khác nhau.
+This example uses JUnit 4.13.2 and Hamcrest 1.3. Place both corresponding JARs into `lib` before running the build. The `<junit>` task also needs the `ant-junit` task library on Ant's own classpath, typically installed in `ANT_HOME/lib`. The project's JUnit/Hamcrest JARs and Ant's `ant-junit` JAR serve two distinct roles.
 
-## 3. Tạo mã nguồn và test mẫu
+## 3. Creating Sample Source Code and Tests
 
-Tạo `src/main/java/com/example/App.java`:
+Create `src/main/java/com/example/App.java`:
 
 ```java
 package com.example;
@@ -69,7 +69,7 @@ public class App {
 }
 ```
 
-Tạo `src/test/java/com/example/AppTest.java`:
+Create `src/test/java/com/example/AppTest.java`:
 
 ```java
 package com.example;
@@ -89,11 +89,11 @@ public class AppTest {
 }
 ```
 
-Test kiểm tra hành vi của lớp `App`. Khi thay đổi logic của `add`, bước test sẽ giúp phát hiện trường hợp kết quả không còn đúng như mong đợi.
+The test verifies the behavior of the `App` class. When the logic of `add` changes, the test step helps detect cases where the result is no longer as expected.
 
-## 4. Khai báo property và classpath
+## 4. Declaring Properties and Classpath
 
-Đầu file `build.xml`, khai báo tên ứng dụng, lớp chính và các đường dẫn:
+At the top of `build.xml`, declare the application name, main class, and paths:
 
 ```xml
 <project name="hello-app" default="build" basedir=".">
@@ -113,13 +113,13 @@ Test kiểm tra hành vi của lớp `App`. Khi thay đổi logic của `add`, b
     <property name="reports.dir" location="${build.dir}/reports"/>
     <property name="dist.dir" location="${basedir}/dist"/>
 
-    <!-- Các target sẽ được khai báo bên dưới. -->
+    <!-- Targets will be declared below. -->
 </project>
 ```
 
-`basedir` xác định thư mục gốc để các đường dẫn tương đối được tính nhất quán. Thuộc tính `location` dùng để khai báo đường dẫn và Ant chuẩn hóa giá trị thành đường dẫn tuyệt đối. Các property của Ant có tính bất biến: khi một property đã được đặt, lần khai báo sau thường không ghi đè được giá trị cũ. Vì vậy, hãy khai báo giá trị mặc định có chủ đích và dùng tham số dòng lệnh để truyền giá trị cần thay đổi.
+`basedir` specifies the root directory so relative paths are resolved consistently. The `location` attribute declares a path, and Ant normalizes its value to an absolute path. Ant properties are immutable: once a property is set, subsequent declarations generally do not overwrite the old value. Therefore, declare default values intentionally and use command-line parameters to pass values that need overriding.
 
-Classpath của test cần chứa class ứng dụng, class test và thư viện JUnit/Hamcrest:
+The test classpath needs to contain application classes, test classes, and JUnit/Hamcrest libraries:
 
 ```xml
 <path id="test.classpath">
@@ -132,11 +132,11 @@ Classpath của test cần chứa class ứng dụng, class test và thư viện
 </path>
 ```
 
-`path` gom nhiều phần tử classpath thành một reference có `id`. Các task có thể dùng lại reference bằng `refid`, nhờ đó cấu hình classpath được tập trung ở một chỗ. Nếu dự án có dependency riêng cho mã nguồn chính, hãy tạo thêm `main.classpath` và chỉ đưa các dependency cần thiết vào đó; ví dụ hiện tại không có thư viện runtime bên ngoài.
+`path` groups multiple classpath entries into a reference with an `id`. Tasks can reuse the reference via `refid`, keeping classpath configuration centralized in one place. If the project has separate dependencies for main source code, create an additional `main.classpath` and include only the required dependencies there; the current example has no external runtime libraries.
 
-## 5. Tạo target init
+## 5. Creating the init Target
 
-Target `init` chuẩn bị những thư mục mà các bước sau sẽ ghi file:
+The `init` target prepares the directories where subsequent steps will write files:
 
 ```xml
 <target name="init" description="Create build output directories">
@@ -147,13 +147,13 @@ Target `init` chuẩn bị những thư mục mà các bước sau sẽ ghi file
 </target>
 ```
 
-Task `<mkdir>` tạo thư mục nếu thư mục chưa tồn tại. Nếu thư mục đã có, task không làm hỏng output hiện tại. Vì vậy `init` có thể được gọi trước nhiều bước mà không cần tự kiểm tra thư mục bằng các câu lệnh điều kiện.
+The `<mkdir>` task creates a directory if it does not exist yet. If the directory already exists, the task does not disturb existing outputs. Thus, `init` can be invoked before multiple steps without needing manual directory checks using conditional statements.
 
-Không đặt source vào các thư mục do `init` tạo. Output được tách riêng để `clean` có thể xóa an toàn các kết quả build mà không đụng đến mã nguồn.
+Do not put source files into directories created by `init`. Outputs are kept separate so `clean` can safely delete build outputs without touching source code.
 
-## 6. Tạo target compile
+## 6. Creating the compile Target
 
-Target `compile` phụ thuộc `init`, nên Ant luôn chuẩn bị thư mục trước khi gọi compiler:
+The `compile` target depends on `init`, so Ant always prepares directories before invoking the compiler:
 
 ```xml
 <target name="compile" depends="init"
@@ -167,9 +167,9 @@ Target `compile` phụ thuộc `init`, nên Ant luôn chuẩn bị thư mục tr
 </target>
 ```
 
-Task `<javac>` tìm các file Java trong `src.main` và ghi bytecode vào `classes.dir`. `encoding` xác định encoding của source. `source` và `target` minh họa cách đặt mức ngôn ngữ và bytecode; cần chọn giá trị phù hợp với JDK mà dự án hỗ trợ. Với JDK mới, có thể cân nhắc thuộc tính `release` nếu phiên bản Ant và compiler đang dùng hỗ trợ.
+The `<javac>` task finds Java files in `src.main` and writes bytecode to `classes.dir`. `encoding` sets the source encoding. `source` and `target` illustrate setting language and bytecode levels; choose values suited to the JDK your project supports. On newer JDKs, consider the `release` attribute if supported by your Ant version and compiler.
 
-`includeantruntime="false"` ngăn thư viện nội bộ của Ant bị thêm vào classpath biên dịch một cách vô tình. Nếu ứng dụng dùng thư viện ngoài, thêm classpath của ứng dụng vào task `javac`:
+`includeantruntime="false"` prevents Ant's internal libraries from being inadvertently added to the compilation classpath. If the application uses external libraries, add the application classpath to the `javac` task:
 
 ```xml
 <javac srcdir="${src.main}"
@@ -179,11 +179,11 @@ Task `<javac>` tìm các file Java trong `src.main` và ghi bytecode vào `class
 </javac>
 ```
 
-Ant có thể chỉ biên dịch lại source đã thay đổi dựa trên timestamp. Tuy nhiên, nếu source bị xóa hoặc cấu trúc output thay đổi, class cũ có thể còn sót lại. Một lần build sạch giúp xác nhận kết quả không phụ thuộc vào file tồn dư.
+Ant can recompile only modified sources based on timestamps. However, if a source file is deleted or the output structure changes, stale class files may remain behind. A clean build verifies that results do not depend on leftover files.
 
-## 7. Tạo target compile-test
+## 7. Creating the compile-test Target
 
-Test cần class ứng dụng đã biên dịch và các thư viện test. Vì vậy `compile-test` phụ thuộc `compile`:
+Tests require compiled application classes and test libraries. Therefore, `compile-test` depends on `compile`:
 
 ```xml
 <target name="compile-test" depends="compile"
@@ -199,7 +199,7 @@ Test cần class ứng dụng đã biên dịch và các thư viện test. Vì v
 </target>
 ```
 
-Thứ tự thực hiện đến đây là:
+The execution order up to this point is:
 
 ```text
 init
@@ -207,11 +207,11 @@ init
         └── compile-test
 ```
 
-Khi gọi `ant compile-test`, Ant lần lượt thực hiện các dependency trước rồi mới chạy target được yêu cầu. Người dùng không cần gọi riêng `init` và `compile` trước.
+When running `ant compile-test`, Ant executes dependencies in order before running the requested target. The user does not need to invoke `init` and `compile` separately beforehand.
 
-## 8. Tạo target test
+## 8. Creating the test Target
 
-Với JUnit 4, Ant cung cấp task `<junit>` thông qua thư viện tùy chọn `ant-junit`. Target `test` có thể viết như sau:
+For JUnit 4, Ant provides the `<junit>` task through the optional `ant-junit` library. The `test` target can be written as follows:
 
 ```xml
 <target name="test" depends="compile-test"
@@ -232,22 +232,22 @@ Với JUnit 4, Ant cung cấp task `<junit>` thông qua thư viện tùy chọn 
 </target>
 ```
 
-Các thuộc tính quan trọng:
+Key attributes:
 
-- `printsummary="yes"` in tổng kết test ra log.
-- `haltonfailure="yes"` làm build thất bại khi có assertion thất bại.
-- `haltonerror="yes"` làm build thất bại khi test gặp lỗi thực thi.
-- `fork="true"` chạy test trong JVM riêng, giúp tách biệt tiến trình test với tiến trình Ant.
-- `formatter` chọn cách xuất kết quả. Formatter `plain` hiển thị trên console; formatter `xml` tạo báo cáo trong `reports.dir`.
-- `batchtest` tìm các class có tên khớp `**/*Test.class` trong thư mục test đã biên dịch.
+- `printsummary="yes"` prints a test summary to the log.
+- `haltonfailure="yes"` fails the build when an assertion fails.
+- `haltonerror="yes"` fails the build when a test encounters a runtime error.
+- `fork="true"` runs tests in a separate JVM, isolating the test process from the Ant process.
+- `formatter` selects how results are output. The `plain` formatter prints to the console; the `xml` formatter writes reports into `reports.dir`.
+- `batchtest` searches for classes matching `**/*Test.class` in the compiled test directory.
 
-Để target này chạy được, cần có JUnit và Hamcrest trong `lib`, đồng thời task library `ant-junit` phải được Ant nạp. Nếu Ant báo không tìm thấy task `junit` hoặc class `JUnitTask`, hãy kiểm tra phần cài đặt optional task của Ant. Nếu task chạy nhưng không tìm thấy `org.junit.Test`, hãy kiểm tra classpath của dự án.
+For this target to run, JUnit and Hamcrest must be in `lib`, and the `ant-junit` task library must be loaded by Ant. If Ant reports it cannot find the `junit` task or the `JUnitTask` class, check Ant's optional task installation. If the task runs but cannot find `org.junit.Test`, check the project's classpath.
 
-Ví dụ trên dùng JUnit 4. Với JUnit 5, cần một runner tương thích như JUnit Platform Console Launcher và gọi runner bằng task `<java>` hoặc cấu hình một integration phù hợp. Không nên giả định task `<junit>` cổ điển tự động chạy được mọi test JUnit 5.
+The example above uses JUnit 4. For JUnit 5, use a compatible runner such as the JUnit Platform Console Launcher and invoke the runner via the `<java>` task or configure a suitable integration. Do not assume the classic `<junit>` task automatically runs all JUnit 5 tests.
 
-## 9. Tạo target jar
+## 9. Creating the jar Target
 
-Target `jar` phụ thuộc `test`, vì vậy artifact chỉ được tạo sau khi mã nguồn và test đều biên dịch, test chạy thành công:
+The `jar` target depends on `test`, so the artifact is created only after both source and tests compile and tests pass:
 
 ```xml
 <target name="jar" depends="test"
@@ -261,13 +261,13 @@ Target `jar` phụ thuộc `test`, vì vậy artifact chỉ được tạo sau k
 </target>
 ```
 
-Task `<jar>` đóng gói nội dung trong `classes.dir`. Các class test nằm ở `test.classes.dir`, do đó không bị đưa vào artifact ứng dụng. Manifest khai báo `Main-Class`, cho phép JVM biết lớp chứa phương thức `main` khi chạy bằng `java -jar`.
+The `<jar>` task packages the contents of `classes.dir`. Test classes live in `test.classes.dir`, so they are not placed into the application artifact. The manifest declares `Main-Class`, allowing the JVM to locate the class containing `main` when running with `java -jar`.
 
-Ví dụ này không đóng gói thư viện bên ngoài vào JAR. Nếu ứng dụng có dependency runtime, cần phân phối các JAR đó cùng ứng dụng và khai báo classpath trong manifest, hoặc chọn cách đóng gói phù hợp như tạo fat JAR bằng công cụ chuyên dụng. Chỉ có `Main-Class` chưa đủ để một JAR chạy độc lập khi thiếu dependency.
+This example does not bundle external libraries inside the JAR. If the application has runtime dependencies, distribute those JARs alongside the application and declare the classpath in the manifest, or choose an appropriate packaging strategy such as creating a fat JAR with a dedicated tool. `Main-Class` alone is not enough for a JAR to run standalone when dependencies are missing.
 
-## 10. Tạo target clean
+## 10. Creating the clean Target
 
-Target `clean` xóa output do build tạo ra:
+The `clean` target deletes build-generated outputs:
 
 ```xml
 <target name="clean" description="Remove generated build output">
@@ -276,13 +276,13 @@ Target `clean` xóa output do build tạo ra:
 </target>
 ```
 
-`clean` không phụ thuộc `init`, `compile`, `test` hay `jar`. Khi chạy `ant clean`, Ant chỉ xóa các thư mục output đã khai báo. Không trỏ task `<delete>` vào `src`, `lib` hoặc thư mục gốc của dự án.
+`clean` does not depend on `init`, `compile`, `test`, or `jar`. When running `ant clean`, Ant only deletes the declared output directories. Do not point `<delete>` at `src`, `lib`, or the project root directory.
 
-Giữ `clean` độc lập có hai lợi ích. Người dùng có thể dọn output mà không kích hoạt build lại, và có thể kết hợp `clean` với target build trong cùng một lệnh theo đúng thứ tự mong muốn.
+Keeping `clean` independent has two benefits. Users can clean outputs without triggering a rebuild, and they can combine `clean` with build targets in the same command in the desired order.
 
-## 11. Ghép thành build.xml hoàn chỉnh
+## 11. Assembling the Complete build.xml
 
-File dưới đây kết hợp các phần đã tạo. Target mặc định là `build`, target này phụ thuộc `jar`; chuỗi dependency đảm bảo thứ tự `init` → `compile` → `compile-test` → `test` → `jar`.
+The file below combines all the created pieces. The default target is `build`, which depends on `jar`; the dependency chain enforces the order `init` → `compile` → `compile-test` → `test` → `jar`.
 
 ```xml
 <project name="hello-app" default="build" basedir=".">
@@ -379,11 +379,11 @@ File dưới đây kết hợp các phần đã tạo. Target mặc định là 
 </project>
 ```
 
-Trong target `rebuild`, danh sách dependency `clean,build` thể hiện thứ tự: dọn output trước, sau đó chạy chuỗi build. Target `build` vẫn có thể được gọi riêng để tận dụng cơ chế biên dịch cập nhật của Ant.
+In the `rebuild` target, the dependency list `clean,build` expresses the order: clean outputs first, then run the build chain. The `build` target can still be invoked on its own to leverage Ant's incremental compilation mechanism.
 
-## 12. Đọc đồ thị dependency và thứ tự chạy
+## 12. Reading the Dependency Graph and Execution Order
 
-Các quan hệ phụ thuộc của ví dụ:
+The dependency relationships in the example:
 
 ```text
 build
@@ -398,73 +398,73 @@ rebuild
   └── build
 ```
 
-Mũi tên trong sơ đồ thể hiện target phía trên phụ thuộc vào target phía dưới. Khi một target được gọi, Ant thực hiện các dependency trước rồi mới thực hiện nội dung của target đó. Trong một lần gọi build, một target chỉ được thực hiện một lần dù nó được tham chiếu từ nhiều nhánh dependency.
+Arrows/connections in the diagram indicate that the target above depends on the target below. When a target is invoked, Ant executes its dependencies first before executing the target's own body. Within a single build invocation, a target runs only once even if referenced from multiple dependency branches.
 
-`clean` không nằm trong dependency của `build`, nên gọi `ant build` không tự xóa output. Nếu thêm `clean` vào dependency của `build`, mọi lần build đều bắt đầu bằng xóa toàn bộ output và mất lợi ích của compile tăng dần. Chỉ dùng `rebuild` khi cần xác minh build từ trạng thái sạch.
+`clean` is not part of `build`'s dependencies, so calling `ant build` does not automatically delete outputs. If `clean` were added as a dependency of `build`, every build would start by wiping all outputs and lose the benefit of incremental compilation. Only use `rebuild` when you need to verify a build from a clean state.
 
-## 13. Chạy từng target từ terminal
+## 13. Running Each Target from the Terminal
 
-Mở terminal tại thư mục chứa `build.xml`.
+Open a terminal in the directory containing `build.xml`.
 
-| Lệnh | Tác dụng |
+| Command | Effect |
 |---|---|
-| `ant -p` | Liệt kê target và mô tả |
-| `ant init` | Tạo thư mục đầu ra |
-| `ant compile` | Chạy `init` rồi biên dịch source chính |
-| `ant compile-test` | Chạy chuỗi chuẩn bị, compile và biên dịch test |
-| `ant test` | Chạy toàn bộ dependency đến compile-test rồi thực thi test |
-| `ant jar` | Chạy test thành công rồi tạo JAR |
-| `ant build` | Chạy target mặc định tổng hợp compile, test và package |
-| `ant clean` | Xóa `build` và `dist` |
-| `ant clean build` | Chạy clean trước, sau đó build |
-| `ant rebuild` | Gọi target tổng hợp clean rồi build |
+| `ant -p` | List targets and descriptions |
+| `ant init` | Create output directories |
+| `ant compile` | Run `init` then compile main sources |
+| `ant compile-test` | Run preparation, compile, and compile tests |
+| `ant test` | Run all dependencies through `compile-test` and execute tests |
+| `ant jar` | Run tests successfully then create JAR |
+| `ant build` | Run the default composite target for compile, test, and package |
+| `ant clean` | Delete `build` and `dist` |
+| `ant clean build` | Run clean first, then build |
+| `ant rebuild` | Invoke the composite target that runs clean then build |
 
-Nếu không ghi target, lệnh `ant` gọi target được khai báo trong thuộc tính `default` của `<project>`. Với file mẫu này, `ant` tương đương `ant build`.
+If no target is specified, the `ant` command invokes the target declared in the `default` attribute of `<project>`. With this sample file, `ant` is equivalent to `ant build`.
 
-Có thể truyền property khi chạy:
+You can pass properties at runtime:
 
 ```bash
 ant -Djava.source=17 -Djava.target=17 rebuild
 ```
 
-Giá trị truyền từ dòng lệnh cho phép chọn mức Java mà không sửa `build.xml`. Chỉ dùng giá trị mà JDK và phiên bản Ant hiện tại hỗ trợ.
+Command-line values allow selecting the Java level without editing `build.xml`. Only use values supported by your current JDK and Ant version.
 
-## 14. Quan sát output sau mỗi bước
+## 14. Observing Outputs After Each Step
 
-Sau `ant init`, các thư mục output được tạo nhưng chưa có class. Sau `ant compile`, `build/classes` chứa `com/example/App.class`. Sau `ant compile-test`, `build/test-classes` có `com/example/AppTest.class`. Sau `ant test`, log thể hiện số test chạy và báo cáo XML nằm trong `build/reports`. Sau `ant jar`, file `dist/hello-app.jar` được tạo.
+After `ant init`, the output directories are created with no classes yet. After `ant compile`, `build/classes` contains `com/example/App.class`. After `ant compile-test`, `build/test-classes` has `com/example/AppTest.class`. After `ant test`, the log shows the number of tests run and XML reports are placed in `build/reports`. After `ant jar`, `dist/hello-app.jar` is created.
 
-Có thể kiểm tra nội dung JAR bằng công cụ JDK:
+You can inspect JAR contents using the JDK tool:
 
 ```bash
 jar tf dist/hello-app.jar
 ```
 
-Kết quả cần có `com/example/App.class` và `META-INF/MANIFEST.MF`. Không nên có `AppTest.class` trong JAR phát hành.
+The output should contain `com/example/App.class` and `META-INF/MANIFEST.MF`. `AppTest.class` should not appear in the release JAR.
 
-Để kiểm tra manifest và chạy ứng dụng:
+To verify the manifest and run the application:
 
 ```bash
 java -jar dist/hello-app.jar
 ```
 
-Với ví dụ không dùng dependency runtime, chương trình sẽ in kết quả phép cộng. Nếu thêm dependency ngoài, cần bảo đảm các thư viện đó có mặt khi chạy JAR.
+For this example with no runtime dependencies, the program prints the addition result. If external libraries are added, ensure those libraries are present when running the JAR.
 
-Sau `ant clean`, hai thư mục `build` và `dist` không còn. Source trong `src` và thư viện trong `lib` vẫn được giữ nguyên. Chạy `ant build` sau đó sẽ tạo lại output từ đầu.
+After `ant clean`, both `build` and `dist` are gone. Sources in `src` and libraries in `lib` remain intact. Running `ant build` afterward regenerates outputs from scratch.
 
-## 15. Những lỗi thường gặp và cách xử lý
+## 15. Common Errors and How to Handle Them
 
-| Lỗi | Nguyên nhân có thể | Hướng kiểm tra |
+| Error | Possible Cause | Troubleshooting Direction |
 |---|---|---|
-| `srcdir` không tồn tại | Cấu trúc source chưa được tạo hoặc property sai | Kiểm tra `src.main` và `src.test` |
-| `package org.junit does not exist` | JUnit chưa có trong classpath biên dịch test | Kiểm tra JAR trong `lib` và `test.classpath` |
-| Không tìm thấy task `junit` | Ant chưa nạp optional task library `ant-junit` | Kiểm tra cài đặt Ant và classpath của Ant |
-| Không tìm thấy `JUnitTask` | Thiếu JAR chứa implementation task | Bổ sung/cấu hình `ant-junit` tương thích với phiên bản Ant |
-| Test fail nhưng JAR vẫn được tạo | Target test không truyền lỗi về Ant hoặc jar không phụ thuộc test | Dùng `haltonfailure`, `haltonerror` và `depends="test"` |
-| JAR thiếu class chính | `javac` chưa biên dịch source hoặc `basedir` của jar sai | Kiểm tra `classes.dir` và nội dung output |
-| `java -jar` báo không tìm thấy class | Manifest sai hoặc thiếu dependency runtime | Kiểm tra `Main-Class` và classpath khi chạy |
-| Output cũ vẫn xuất hiện sau khi xóa source | Class cũ còn trong thư mục build | Chạy `ant clean build` để tạo lại output sạch |
+| `srcdir` does not exist | Source structure not created yet or property is wrong | Check `src.main` and `src.test` |
+| `package org.junit does not exist` | JUnit is missing from the test compilation classpath | Check JARs in `lib` and `test.classpath` |
+| Task `junit` not found | Ant has not loaded the optional `ant-junit` task library | Check Ant installation and Ant's classpath |
+| `JUnitTask` not found | Missing JAR containing the task implementation | Add/configure an `ant-junit` version compatible with Ant |
+| Test fails yet JAR is still built | `test` target does not propagate failure to Ant or `jar` does not depend on `test` | Use `haltonfailure`, `haltonerror`, and `depends="test"` |
+| JAR is missing main class | `javac` did not compile sources or `jar` `basedir` is wrong | Check `classes.dir` and output contents |
+| `java -jar` reports class not found | Manifest is wrong or runtime dependency is missing | Check `Main-Class` and runtime classpath |
+| Stale output still appears after deleting source | Old class remains in the build directory | Run `ant clean build` to regenerate clean output |
 
-Khi debug, chạy riêng target gây lỗi và quan sát target dependency mà Ant thực hiện. Có thể tăng log bằng:
+When debugging, run the failing target directly and observe which dependency targets Ant executes. You can increase log verbosity with:
 
 ```bash
 ant -verbose test
@@ -472,16 +472,16 @@ ant -debug jar
 ant -diagnostics
 ```
 
-`-verbose` cung cấp thêm thông tin về task và target; `-debug` hiển thị log chi tiết hơn; `-diagnostics` cung cấp thông tin môi trường Ant. Hãy kiểm tra lỗi đầu tiên trong log vì các lỗi phía sau có thể chỉ là hệ quả của bước trước thất bại.
+`-verbose` provides extra information about tasks and targets; `-debug` prints more detailed logs; `-diagnostics` provides Ant environment information. Always inspect the first error in the log, because later errors may simply be consequences of an earlier failed step.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-1. Tạo dự án theo cấu trúc mẫu và viết `App.java` có một phương thức xử lý đơn giản.
-2. Tạo target `init`, sau đó gọi `ant init` và xác nhận các thư mục output đã xuất hiện.
-3. Viết target `compile` phụ thuộc `init`; gọi `ant compile` và kiểm tra file `.class`.
-4. Thêm một test JUnit, tạo `compile-test` phụ thuộc `compile` và tạo target `test` phụ thuộc `compile-test`.
-5. Cố tình làm assertion sai để xác nhận build thất bại và target `jar` không chạy.
-6. Sửa test cho đúng, gọi `ant jar` và kiểm tra manifest cùng nội dung JAR.
-7. Gọi `ant clean`, xác nhận output bị xóa nhưng source vẫn còn; cuối cùng gọi `ant rebuild`.
+1. Create the project following the sample structure and write `App.java` with a simple processing method.
+2. Create an `init` target, then run `ant init` and verify the output directories appear.
+3. Write a `compile` target depending on `init`; run `ant compile` and check the `.class` file.
+4. Add a JUnit test, create `compile-test` depending on `compile`, and create a `test` target depending on `compile-test`.
+5. Intentionally make an assertion fail to verify the build fails and the `jar` target does not run.
+6. Fix the test, run `ant jar`, and inspect the manifest and JAR contents.
+7. Run `ant clean`, verify outputs are deleted while sources remain; finally run `ant rebuild`.
 
-Khi hoàn thành, người học cần giải thích được vì sao `jar` phụ thuộc `test`, vì sao `test` phụ thuộc `compile-test`, vì sao `compile` phụ thuộc `init` và vì sao `clean` thường đứng riêng. Đây là nền tảng để mở rộng build script với resource, dependency ngoài, nhiều module và pipeline CI.
+Upon completion, you should be able to explain why `jar` depends on `test`, why `test` depends on `compile-test`, why `compile` depends on `init`, and why `clean` normally stands alone. This is the foundation for extending build scripts with resources, external dependencies, multiple modules, and CI pipelines.

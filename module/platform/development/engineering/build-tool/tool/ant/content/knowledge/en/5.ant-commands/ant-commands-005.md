@@ -1,59 +1,59 @@
-# Tìm buildfile trong cây thư mục bằng -find
+# Finding a buildfile in the directory tree with -find
 
-Khi làm việc với Apache Ant, bạn thường cần chạy một build file nằm ở thư mục gốc dự án trong khi terminal đang mở tại một thư mục con. Thay vì phải chuyển về thư mục gốc hoặc tự gõ đường dẫn tương đối đến build file, Ant cung cấp tùy chọn dòng lệnh **`-find`** để tìm build file trong các thư mục cha.
+When working with Apache Ant, you often need to run a build file located in the project root directory while your terminal is open in a subdirectory. Instead of changing back to the root directory or manually typing a relative path to the build file, Ant provides the **`-find`** command-line option to search for a build file in parent directories.
 
-Tùy chọn này đặc biệt hữu ích khi dự án có nhiều module hoặc nhiều thư mục làm việc. Lập trình viên có thể đứng tại thư mục đang thao tác và yêu cầu Ant đi ngược lên cây thư mục để tìm build file cần dùng.
+This option is especially useful when a project has multiple modules or multiple working directories. Developers can stay in the directory they are working in and instruct Ant to walk up the directory tree to locate the build file to use.
 
-## 1. Cú pháp của -find
+## 1. Syntax of -find
 
-Cú pháp tổng quát:
+General syntax:
 
 ```
 ant -find [buildfile] [target ...]
 ```
 
-Trong đó:
+Where:
 
-- `ant` khởi chạy Apache Ant.
-- `-find` yêu cầu Ant tìm build file từ thư mục làm việc hiện tại rồi lần lượt kiểm tra các thư mục cha.
-- `[buildfile]` là tên build file cần tìm. Nếu không chỉ định tên, Ant tìm tệp mặc định `build.xml`.
-- `[target ...]` là một hoặc nhiều target muốn thực thi sau khi tìm thấy build file.
+- `ant` launches Apache Ant.
+- `-find` tells Ant to search for a build file starting from the current working directory and checking parent directories in turn.
+- `[buildfile]` is the name of the build file to look for. If omitted, Ant searches for the default file `build.xml`.
+- `[target ...]` is one or more targets to execute once the build file is found.
 
-Ví dụ dùng build file mặc định:
+Example using the default build file:
 
 ```bash
 ant -find
 ```
 
-Lệnh này tìm `build.xml` trong thư mục hiện tại hoặc một trong các thư mục cha, sau đó chạy target mặc định được khai báo trong project.
+This command searches for `build.xml` in the current directory or one of its parent directories, then runs the default target declared in the project.
 
-Chỉ định rõ tên build file và target:
+Specifying both the build file name and a target explicitly:
 
 ```bash
 ant -find build.xml compile
 ```
 
-Ant tìm `build.xml` theo hướng từ thư mục hiện tại lên các thư mục cha, sau đó chạy target `compile`.
+Ant searches for `build.xml` upward from the current directory through parent directories, then runs the `compile` target.
 
-Nếu build file có tên riêng:
+If the build file has a custom name:
 
 ```bash
 ant -find release-build.xml package
 ```
 
-Ant tìm `release-build.xml` trong cùng chuỗi thư mục và thực hiện target `package`.
+Ant searches for `release-build.xml` along the same directory chain and executes the `package` target.
 
-Tùy chọn ngắn `-s` là bí danh của `-find` trong Ant:
+The short option `-s` is an alias for `-find` in Ant:
 
 ```bash
 ant -s build.xml compile
 ```
 
-Khi làm việc trong nhóm, nên thống nhất cách viết trong tài liệu dự án. Dạng `-find` diễn đạt rõ mục đích hơn; `-s` hữu ích khi cần lệnh ngắn.
+When working in a team, standardize the form used in project documentation. The `-find` form expresses intent more clearly; `-s` is useful when a shorter command is desired.
 
-## 2. Ant tìm build file theo hướng nào?
+## 2. Which direction does Ant search for the build file?
 
-Hãy hình dung dự án có cấu trúc:
+Imagine a project with this structure:
 
 ```text
 workspace/
@@ -70,19 +70,19 @@ workspace/
     └── reports/
 ```
 
-Build file nằm tại `workspace/build.xml`. Giả sử terminal đang mở tại:
+The build file is located at `workspace/build.xml`. Suppose the terminal is open in:
 
 ```text
 workspace/services/billing/scripts/
 ```
 
-Khi chạy:
+When running:
 
 ```bash
 ant -find build.xml compile
 ```
 
-Ant lần lượt tìm theo chuỗi thư mục:
+Ant searches through the directory chain in order:
 
 ```text
 workspace/services/billing/scripts/build.xml
@@ -91,15 +91,15 @@ workspace/services/build.xml
 workspace/build.xml
 ```
 
-Khi tìm thấy tệp phù hợp đầu tiên, Ant sử dụng build file đó. Trong ví dụ này, nó tìm thấy `workspace/build.xml` và chạy target `compile`.
+When it finds the first matching file, Ant uses that build file. In this example, it finds `workspace/build.xml` and runs the `compile` target.
 
-Điểm quan trọng là **`-find` tìm từ vị trí hiện tại đi lên các thư mục cha**. Nó không duyệt xuống các thư mục con, không tìm trong thư mục anh em và cũng không quét toàn bộ ổ đĩa. Nếu build file nằm ở một nhánh khác không phải tổ tiên của thư mục hiện tại, `-find` không thể tự tìm thấy nó.
+The key point is that **`-find` searches from the current location upward through parent directories**. It does not traverse downward into subdirectories, does not search sibling directories, and does not scan the entire drive. If the build file sits on a different branch that is not an ancestor of the current directory, `-find` cannot find it automatically.
 
-Nếu có nhiều build file cùng tên trong các thư mục lồng nhau, build file gần thư mục làm việc nhất sẽ được tìm thấy trước. Điều này có thể hữu ích khi mỗi module có build file riêng, nhưng cũng có thể khiến bạn chạy nhầm project nếu không chú ý vị trí terminal.
+If there are multiple build files with the same name in nested directories, the build file closest to the working directory is found first. This can be useful when each module has its own build file, but it can also cause you to run the wrong project if you do not pay attention to the terminal's location.
 
-## 3. Ví dụ thực hành từ thư mục con
+## 3. Practical example from a subdirectory
 
-Tạo cấu trúc đơn giản:
+Create a simple structure:
 
 ```text
 ant-find-demo/
@@ -109,7 +109,7 @@ ant-find-demo/
         └── placeholder.txt
 ```
 
-Nội dung `build.xml`:
+Contents of `build.xml`:
 
 ```xml
 <project name="ant-find-demo" default="help" basedir=".">
@@ -117,45 +117,45 @@ Nội dung `build.xml`:
     <property name="module.dir" location="${basedir}/module-a"/>
 
     <target name="help">
-        <echo message="Build file gốc đã được tìm thấy"/>
+        <echo message="Root build file found"/>
         <echo message="Module directory: ${module.dir}"/>
     </target>
 
     <target name="compile">
-        <echo message="Thực hiện bước compile của project"/>
+        <echo message="Executing project compile step"/>
     </target>
 
     <target name="package">
-        <echo message="Thực hiện bước package của project"/>
+        <echo message="Executing project package step"/>
     </target>
 
 </project>
 ```
 
-Mở terminal tại thư mục `ant-find-demo/module-a/source`:
+Open a terminal in `ant-find-demo/module-a/source`:
 
 ```bash
 cd ant-find-demo/module-a/source
 ant -find build.xml
 ```
 
-Ant đi lên các thư mục cha cho đến khi tìm được `ant-find-demo/build.xml`. Vì không chỉ định target, Ant chạy target mặc định `help`.
+Ant walks up the parent directories until it finds `ant-find-demo/build.xml`. Because no target is specified, Ant runs the default target `help`.
 
-Chạy một target cụ thể:
+Running a specific target:
 
 ```bash
 ant -find build.xml compile
 ```
 
-Chạy nhiều target:
+Running multiple targets:
 
 ```bash
 ant -find build.xml compile package
 ```
 
-Ant thực hiện các target theo thứ tự được yêu cầu, đồng thời vẫn áp dụng quan hệ `depends` giữa các target nếu có.
+Ant executes the targets in the requested order while still applying `depends` relationships between targets if present.
 
-Bạn có thể thêm quan hệ phụ thuộc để thể hiện quy trình:
+You can add a dependency relationship to express a workflow:
 
 ```xml
 <target name="compile">
@@ -167,11 +167,11 @@ Bạn có thể thêm quan hệ phụ thuộc để thể hiện quy trình:
 </target>
 ```
 
-Khi chạy `ant -find build.xml package`, Ant thực hiện `compile` trước `package` vì target `package` phụ thuộc vào `compile`.
+When running `ant -find build.xml package`, Ant executes `compile` before `package` because the `package` target depends on `compile`.
 
-## 4. Tìm build file có tên tùy chỉnh
+## 4. Finding a build file with a custom name
 
-Không phải dự án nào cũng dùng tên `build.xml`. Bạn có thể đặt tên khác cho các build file, ví dụ:
+Not every project uses the name `build.xml`. You can give build files other names, for example:
 
 ```text
 workspace/
@@ -181,68 +181,68 @@ workspace/
     └── src/
 ```
 
-Từ thư mục `workspace/module/src`, tìm build file phát hành:
+From `workspace/module/src`, locate the release build file:
 
 ```bash
 ant -find build-release.xml package
 ```
 
-Ant tìm đúng tên `build-release.xml` theo chuỗi thư mục cha và chạy target `package` của file tìm được.
+Ant searches for the exact name `build-release.xml` up the parent directory chain and runs the `package` target of the file it finds.
 
-Điều này cho phép một dự án có các quy trình riêng:
+This allows a project to have dedicated workflows:
 
-| Build file | Mục đích có thể dùng |
+| Build file | Possible purpose |
 |---|---|
-| `build.xml` | Build mặc định cho phát triển |
-| `build-dev.xml` | Các target hỗ trợ môi trường development |
-| `build-release.xml` | Kiểm tra và đóng gói bản phát hành |
-| `build-docs.xml` | Sinh tài liệu |
+| `build.xml` | Default build for development |
+| `build-dev.xml` | Targets supporting the development environment |
+| `build-release.xml` | Verification and packaging for releases |
+| `build-docs.xml` | Documentation generation |
 
-Tên file chỉ là ví dụ. Mỗi build file phải thực sự tồn tại trong một thư mục thuộc chuỗi từ thư mục làm việc hiện tại lên thư mục gốc. Nếu file nằm ở một thư mục con hoặc nhánh khác, hãy chuyển đến nhánh đó hoặc chỉ định đường dẫn bằng tùy chọn build file tường minh.
+Filenames are just examples. Each build file must actually exist in a directory along the chain from the current working directory up to the root directory. If the file is in a subdirectory or another branch, change to that branch or specify the path using an explicit build file option.
 
-## 5. Phân biệt -find với -f và -buildfile
+## 5. Distinguishing -find from -f and -buildfile
 
-Ant có nhiều tùy chọn để chọn build file. Hai cách thường gặp là tìm theo thư mục cha và chỉ định đường dẫn trực tiếp.
+Ant has multiple options for choosing a build file. Two common approaches are searching up parent directories and specifying a path directly.
 
-| Tùy chọn | Cách hoạt động | Khi nên dùng |
+| Option | How it works | When to use |
 |---|---|---|
-| `-find [file]` hoặc `-s [file]` | Tìm tên file từ thư mục hiện tại đi lên các thư mục cha | Muốn chạy build file tổ tiên mà không cần tự tính đường dẫn |
-| `-f file` | Dùng đúng đường dẫn file được chỉ định | Biết rõ đường dẫn tương đối hoặc tuyệt đối đến build file |
-| `-file file` | Bí danh của `-f` | Muốn dùng tên tùy chọn đầy đủ |
-| `-buildfile file` | Bí danh của `-f` | Muốn câu lệnh dễ đọc trong script |
+| `-find [file]` or `-s [file]` | Searches for a filename starting from the current directory up through parent directories | You want to run an ancestor build file without computing the relative path manually |
+| `-f file` | Uses the exact file path specified | You know the exact relative or absolute path to the build file |
+| `-file file` | Alias of `-f` | You want to use the full option name |
+| `-buildfile file` | Alias of `-f` | You want a readable command inside scripts |
 
-Ví dụ, nếu terminal đang ở `workspace/module/src` và build file nằm tại `workspace/build.xml`, có thể chạy:
+For example, if the terminal is at `workspace/module/src` and the build file is at `workspace/build.xml`, you can run:
 
 ```bash
 ant -find build.xml compile
 ```
 
-Hoặc chỉ định đường dẫn tương đối:
+Or specify the relative path:
 
 ```bash
 ant -f ../../../build.xml compile
 ```
 
-Trong lệnh thứ hai, đường dẫn được tính từ thư mục làm việc hiện tại của terminal. Bạn phải tự bảo đảm số cấp `..` là chính xác.
+In the second command, the path is resolved from the terminal's current working directory. You must ensure the number of `..` levels is exact.
 
-Nếu build file nằm ở vị trí không thuộc chuỗi thư mục cha, hãy dùng đường dẫn rõ ràng:
+If the build file sits in a location not on the parent directory chain, use an explicit path:
 
 ```bash
 ant -f ../../shared/build.xml compile
 ```
 
-Đường dẫn trong ví dụ chỉ mang tính minh họa; hãy thay bằng vị trí thực tế của dự án.
+The path in the example is illustrative; replace it with your project's actual layout.
 
-Không nên xem `-find` và `-f` là hai cách viết tương đương. `-find` thực hiện tìm kiếm theo tên file trong các thư mục cha; `-f` mở file tại đường dẫn đã cho. Nếu đường dẫn với `-f` sai, Ant không tự chuyển sang tìm kiếm ở các thư mục cha.
+Do not treat `-find` and `-f` as equivalent aliases. `-find` performs a filename search upward through parent directories; `-f` opens the file at the given path. If the path passed to `-f` is wrong, Ant does not automatically fall back to searching parent directories.
 
-## 6. Thư mục làm việc và basedir của project
+## 6. Working directory and project basedir
 
-Khi sử dụng `-find`, cần phân biệt hai khái niệm:
+When using `-find`, distinguish between two concepts:
 
-- **Thư mục làm việc hiện tại (working directory):** thư mục mà terminal đang đứng khi bạn gọi lệnh `ant`. Ant dùng vị trí này làm điểm bắt đầu để tìm kiếm build file.
-- **Project basedir:** thư mục gốc mà build file sử dụng để phân giải các đường dẫn tương đối trong cấu hình.
+- **Current working directory:** the directory the terminal is in when you invoke `ant`. Ant uses this location as the starting point to search for the build file.
+- **Project basedir:** the root directory the build file uses to resolve relative paths in its configuration.
 
-Ví dụ:
+Example:
 
 ```xml
 <project name="sample" default="show-paths">
@@ -257,29 +257,29 @@ Ví dụ:
 </project>
 ```
 
-Nếu không khai báo thuộc tính `basedir` trong thẻ `project`, Ant mặc định dùng thư mục chứa build file làm base directory. Nếu khai báo `basedir="."`, dấu chấm được phân giải theo vị trí của build file. Các đường dẫn tương đối trong task thường được tính dựa trên project basedir.
+If the `basedir` attribute is omitted on the `project` tag, Ant defaults to using the directory containing the build file as the base directory. If `basedir="."` is declared, the dot is resolved relative to the build file's location. Relative paths inside tasks are normally calculated relative to the project basedir.
 
-Vì vậy, nếu bạn đang ở một thư mục con và dùng `-find` để tìm build file gốc, Ant vẫn xử lý các đường dẫn tương đối theo cấu hình project. Nó không tự chuyển toàn bộ các đường dẫn trong build file sang thư mục terminal đang đứng.
+Therefore, if you are in a subdirectory and use `-find` to locate the root build file, Ant still resolves relative paths according to the project configuration. It does not shift all paths in the build file to the directory where your terminal is located.
 
-Ví dụ, với build file tại `workspace/build.xml` và `basedir="."`, property:
+For example, with a build file at `workspace/build.xml` and `basedir="."`, the property:
 
 ```xml
 <property name="src.dir" location="src"/>
 ```
 
-sẽ trỏ đến `workspace/src`, dù lệnh Ant được gọi từ `workspace/module-a/source`.
+will point to `workspace/src`, even when the Ant command is invoked from `workspace/module-a/source`.
 
-Điều này giúp build file có thể được gọi từ nhiều vị trí mà không cần thay đổi mọi đường dẫn. Tuy nhiên, nếu build file cố ý phụ thuộc vào working directory (ví dụ một script ngoài được gọi bằng đường dẫn tương đối của shell), bạn cần kiểm tra riêng hành vi đó.
+This allows a build file to be invoked from many locations without changing all its paths. However, if a build file intentionally relies on the working directory (for instance, an external script invoked via a shell-relative path), you must check that behavior separately.
 
-## 7. Kết hợp -find với các tùy chọn dòng lệnh khác
+## 7. Combining -find with other command-line options
 
-Ngoài target, Ant còn nhận property và các tùy chọn điều khiển build. Có thể kết hợp chúng khi cần:
+In addition to targets, Ant accepts properties and build-control options. You can combine them as needed:
 
 ```bash
 ant -find build.xml -Denv=dev compile
 ```
 
-Build file có thể đọc property:
+The build file can read the property:
 
 ```xml
 <project name="sample" default="show-env">
@@ -291,9 +291,9 @@ Build file có thể đọc property:
 </project>
 ```
 
-Lệnh truyền giá trị `dev` cho property `env`. Nếu property không được truyền và build file không đặt giá trị mặc định, Ant không có giá trị để thay thế `${env}` trong thông báo. Với property quan trọng, hãy khai báo mặc định hoặc kiểm tra bắt buộc trong build file.
+The command passes the value `dev` to the `env` property. If the property is not passed and the build file does not set a default value, Ant has no value to substitute for `${env}` in the message. For important properties, declare a default or validate them as required in the build file.
 
-Có thể dùng các tùy chọn thông dụng khác:
+Other common options can also be used:
 
 ```bash
 ant -find build.xml -verbose compile
@@ -301,15 +301,15 @@ ant -find build.xml -projecthelp
 ant -find build.xml -Drelease=true package
 ```
 
-- `-verbose` tăng mức chi tiết của log.
-- `-projecthelp` hiển thị thông tin về project và các target có mô tả.
-- `-Dname=value` truyền property cho build.
+- `-verbose` increases log detail.
+- `-projecthelp` displays project information and targets with descriptions.
+- `-Dname=value` passes a property to the build.
 
-Khi ghép nhiều tùy chọn, đặt tên build file ngay sau `-find` để câu lệnh rõ ràng và tránh nhầm lẫn giữa tên file với tên target.
+When combining multiple options, place the build file name immediately after `-find` so the command stays clear and avoids confusing a filename with a target name.
 
-## 8. Tình huống thường gặp trong dự án nhiều module
+## 8. Common scenario in multi-module projects
 
-Giả sử một repository có build file dùng chung:
+Suppose a repository has a shared build file:
 
 ```text
 java-workspace/
@@ -325,42 +325,42 @@ java-workspace/
     └── scripts/
 ```
 
-Lập trình viên đang làm việc trong `modules/customer/src` và muốn chạy target `test` của build file gốc:
+A developer working inside `modules/customer/src` wants to run the `test` target of the root build file:
 
 ```bash
 ant -find build.xml test
 ```
 
-Một thành viên khác đang đứng trong `tools/scripts` nhưng vẫn muốn chạy target đóng gói:
+Another team member standing in `tools/scripts` still wants to run the packaging target:
 
 ```bash
 ant -find build.xml package
 ```
 
-Hai lệnh có thể cùng tìm thấy `java-workspace/build.xml`, vì build file nằm trên đường đi từ cả hai thư mục làm việc lên gốc repository.
+Both commands can find the same `java-workspace/build.xml`, because the build file lies on the path from both working directories up to the repository root.
 
-Tuy nhiên, nếu `modules/customer` có thêm một file `build.xml` riêng, lệnh từ `modules/customer/src` sẽ tìm thấy file gần nhất trước. Khi muốn chạy build file gốc trong trường hợp này, hãy chỉ định đường dẫn rõ ràng bằng `-f`, hoặc chọn một tên build file gốc riêng biệt và tìm tên đó bằng `-find`.
+However, if `modules/customer` also has its own `build.xml`, running the command from `modules/customer/src` will find the nearest file first. When you want to run the root build file in that situation, specify the path explicitly with `-f`, or give the root build file a distinct name and search for that name with `-find`.
 
-Ví dụ:
+Example:
 
 ```bash
 ant -f ../../build.xml test
 ```
 
-Lệnh này chỉ phù hợp khi đường dẫn tương đối từ working directory hiện tại đến build file gốc đúng với cấu trúc thực tế. Khi chạy trong script CI, đường dẫn và working directory cần được xác định rõ để tránh việc kết quả phụ thuộc vào vị trí mà runner khởi chạy lệnh.
+This command is only valid when the relative path from the current working directory to the root build file matches the actual layout. When running in CI scripts, paths and the working directory should be specified explicitly so results do not depend on where the runner launches the command.
 
-## 9. Lỗi thường gặp khi dùng -find
+## 9. Common errors when using -find
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to resolve |
 |---|---|---|
-| Không tìm thấy build file | Không có file mang tên yêu cầu trong thư mục hiện tại hoặc các thư mục cha | Kiểm tra vị trí terminal và tên file |
-| Tìm thấy build file khác dự kiến | Có file cùng tên ở một thư mục gần hơn | Kiểm tra chuỗi thư mục cha; dùng tên riêng hoặc đường dẫn với `-f` |
-| Chạy target không tồn tại | Đã tìm thấy build file nhưng file đó không khai báo target yêu cầu | Dùng `-projecthelp` hoặc kiểm tra tên target |
-| Đường dẫn nguồn hoặc output bị sai | Hiểu nhầm working directory với project basedir | Kiểm tra thuộc tính `basedir` và các đường dẫn trong build file |
-| Lệnh chạy được trên máy cá nhân nhưng thất bại trong CI | CI khởi chạy từ thư mục khác hoặc checkout có cấu trúc khác | Đặt working directory rõ ràng hoặc dùng đường dẫn build file tường minh |
-| File tùy chỉnh không được tìm thấy | Tên truyền sau `-find` sai hoặc file không nằm trong chuỗi thư mục cha | Kiểm tra chính tả, phần mở rộng và vị trí file |
+| Build file not found | No file with the requested name exists in the current directory or parent directories | Check terminal location and filename |
+| Found a different build file than expected | A file with the same name exists in a closer directory | Inspect the parent directory chain; use a distinct name or an explicit path with `-f` |
+| Running a non-existent target | Found a build file, but that file does not declare the requested target | Use `-projecthelp` or check target names |
+| Source or output paths are wrong | Confusing working directory with project basedir | Check the `basedir` attribute and paths inside the build file |
+| Works on local machine but fails in CI | CI launches from a different directory or checkout has a different layout | Set working directory explicitly or use an explicit build file path |
+| Custom-named file is not found | Name passed after `-find` is wrong or file is not in the parent directory chain | Check spelling, extension, and file location |
 
-Một số cách kiểm tra hữu ích:
+Some useful verification commands:
 
 ```bash
 ant -version
@@ -368,46 +368,46 @@ ant -find build.xml -projecthelp
 ant -find build.xml -verbose compile
 ```
 
-Trên Windows PowerShell, có thể xem thư mục làm việc hiện tại bằng:
+On Windows PowerShell, you can inspect the current working directory with:
 
 ```powershell
 Get-Location
 ```
 
-Trên Linux hoặc macOS:
+On Linux or macOS:
 
 ```bash
 pwd
 ```
 
-Khi cần xác nhận Ant đang chọn file nào, hãy kiểm tra build file ở từng cấp thư mục cha hoặc chạy với log chi tiết. Đặc biệt trong repository có nhiều build file cùng tên, đừng chỉ nhìn thấy lệnh `ant` chạy thành công rồi kết luận rằng đúng project đã được chọn.
+When you need to confirm which file Ant is selecting, check for build files at each parent directory level or run with verbose logging. Especially in repositories with multiple build files sharing the same name, do not just see `ant` succeed and assume the right project was selected.
 
-## 10. Khi nào nên dùng -find?
+## 10. When should you use -find?
 
-Nên dùng `-find` khi:
+Use `-find` when:
 
-- Bạn thường xuyên chạy Ant từ các thư mục con của cùng một dự án.
-- Build file nằm ở một thư mục cha ổn định.
-- Nhiều script hoặc thành viên cần gọi cùng build file mà không phải tự tính đường dẫn tương đối.
-- Muốn giữ nguyên vị trí terminal để tiếp tục thao tác với mã nguồn trong module hiện tại.
+- You frequently run Ant from subdirectories of the same project.
+- The build file resides in a stable parent directory.
+- Multiple scripts or team members need to invoke the same build file without calculating relative paths manually.
+- You want to keep your terminal in place to continue working with source code in the current module.
 
-Nên dùng `-f` khi:
+Use `-f` when:
 
-- Build file nằm ở một nhánh khác, không phải thư mục cha của vị trí hiện tại.
-- Repository có nhiều build file cùng tên và bạn muốn chọn chính xác một file.
-- Script CI cần ghi rõ file build sẽ được thực thi.
-- Đường dẫn build file đã được cấu hình sẵn trong script hoặc biến môi trường.
+- The build file sits on a different branch, not in a parent directory of the current location.
+- The repository has multiple build files with the same name and you want to select one specific file.
+- A CI script needs to state explicitly which build file will execute.
+- The build file path is already configured in a script or environment variable.
 
-Trong dự án lớn, hãy chọn quy ước đặt tên build file và cách gọi thống nhất. Nếu build file gốc thường được gọi từ nhiều module, một tên riêng như `root-build.xml` có thể giúp tránh việc `-find build.xml` vô tình chọn build file cục bộ của module.
+In large projects, adopt consistent build file naming and invocation conventions. If the root build file is frequently invoked from multiple modules, a distinct name like `root-build.xml` can prevent `-find build.xml` from accidentally picking up a module's local build file.
 
-## 11. Ghi nhớ
+## 11. Key takeaways
 
-- `-find` yêu cầu Ant tìm build file từ thư mục làm việc hiện tại đi lên các thư mục cha.
-- Nếu không ghi tên file, Ant tìm `build.xml`; có thể chỉ định tên khác ngay sau `-find`.
-- Ant sử dụng build file đầu tiên tìm thấy theo thứ tự từ gần đến xa.
-- `-find` không tìm xuống thư mục con, thư mục anh em hoặc toàn bộ repository.
-- `-f`, `-file` và `-buildfile` dùng đường dẫn build file được chỉ định; chúng không thực hiện tìm kiếm ngược lên thư mục cha như `-find`.
-- Working directory là điểm bắt đầu tìm build file; project basedir quyết định cách phân giải phần lớn đường dẫn tương đối trong build file.
-- Khi có nhiều build file cùng tên, hãy xác nhận file được chọn trước khi chạy target quan trọng.
+- `-find` instructs Ant to search for a build file from the current working directory upward through parent directories.
+- If no filename is given, Ant searches for `build.xml`; you can specify another name right after `-find`.
+- Ant uses the first build file found in nearest-to-farthest order.
+- `-find` does not search downward into subdirectories, sibling directories, or the entire repository.
+- `-f`, `-file`, and `-buildfile` use the specified build file path; they do not search upward through parent directories like `-find`.
+- The working directory is the starting point for locating the build file; the project basedir determines how most relative paths inside the build file are resolved.
+- When there are multiple build files with the same name, verify which file was selected before running critical targets.
 
-Với `-find`, bạn có thể gọi build file của dự án từ nhiều thư mục con một cách thuận tiện. Chỉ cần hiểu rõ hướng tìm kiếm và phân biệt working directory với project basedir, bạn sẽ tránh được nhiều lỗi do chọn nhầm build file hoặc phân giải sai đường dẫn.
+With `-find`, you can conveniently invoke a project's build file from many subdirectories. As long as you understand the search direction and distinguish the working directory from the project basedir, you will avoid many mistakes caused by selecting the wrong build file or misresolving paths.

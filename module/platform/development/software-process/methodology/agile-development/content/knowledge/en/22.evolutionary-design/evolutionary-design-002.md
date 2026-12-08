@@ -1,160 +1,160 @@
-# Cân bằng thiết kế đủ dùng với rủi ro phải làm lại
+# Balancing Good-Enough Design with the Risk of Rework
 
-Một Scrum Team phát triển nền tảng học trực tuyến được giao tính năng **lưu khóa học yêu thích**. Một Developer đề xuất xây ngay một hệ thống gợi ý cá nhân hóa có thể mở rộng tới hàng triệu người dùng, vì “sau này chắc chắn cần”. Người khác cho rằng chỉ cần thêm nút hình trái tim và lưu trạng thái trong trình duyệt vì “Agile không thiết kế trước”. Hai phương án đều nghe có lý nếu chỉ nhìn vào một nửa vấn đề: phương án thứ nhất muốn tránh làm lại về sau, phương án thứ hai muốn giao nhanh và tránh đầu tư vô ích.
+A Scrum Team developing an online learning platform is assigned the feature **saving favorite courses**. One Developer proposes building a personalized recommendation system right away that can scale to millions of users, because "we will definitely need it later." Another argues that they only need to add a heart button and store state in the browser because "Agile doesn't do upfront design." Both options sound reasonable if you only look at half the problem: the first wants to avoid future rework, while the second wants to deliver fast and avoid wasted effort.
 
-Nhưng giả sử người dùng cần xem lại danh sách sau khi đổi thiết bị, dữ liệu phải tách đúng giữa các tài khoản và hệ thống cần xử lý thao tác lưu lặp. Nếu chỉ đổi màu nút, tính năng chưa hoàn tất. Ngược lại, nếu dành ba Sprint xây cơ sở hạ tầng gợi ý quy mô lớn khi chưa có bằng chứng về nhu cầu, đội đã trì hoãn phản hồi người dùng để bảo vệ một tương lai tưởng tượng.
+Suppose, however, that users need to view their list after switching devices, data must be properly isolated across accounts, and the system must handle duplicate save actions. Changing only a button's color leaves the feature incomplete. Conversely, spending three Sprints building large-scale recommendation infrastructure without evidence of demand delays user feedback to protect an imaginary future.
 
-**Thiết kế tiến hóa (evolutionary design)** tìm cách giải quyết sự căng thẳng này: xây **thiết kế đơn giản nhất có thể đáp ứng các yêu cầu đã hiểu và rủi ro cần kiểm soát**, đồng thời duy trì khả năng thay đổi an toàn khi học thêm. “Đủ dùng” không phải “cứ viết tạm rồi sửa”; “tránh làm lại” không phải “thiết kế toàn bộ tương lai ngay từ đầu”.
+**Evolutionary design** seeks to resolve this tension: build **the simplest design that satisfies understood requirements and controlled risks**, while preserving the ability to change safely as you learn more. "Good enough" does not mean "write a sloppy hack and fix it later"; "avoiding rework" does not mean "designing the entire future from day one."
 
-Bài thuộc chương **Thiết kế tiến hóa** của module **AGILE_DEVELOPMENT**, gắn với mục tiêu hiểu nguyên tắc Agile, nhận phản hồi sớm, giao phần mềm tăng dần và cải tiến liên tục. Các ví dụ kết nối user story, Product Backlog, Scrum, Kanban, XP, kiểm thử, refactoring và đo lường dòng công việc để chọn mức đầu tư thiết kế phù hợp.
+This lesson belongs to the **Evolutionary Design** chapter of the **AGILE_DEVELOPMENT** module, connecting to the goals of understanding Agile principles, receiving early feedback, delivering software incrementally, and continuously improving. Its examples tie together user stories, the Product Backlog, Scrum, Kanban, XP, testing, refactoring, and workflow measurement to choose an appropriate level of design investment.
 
-> **Câu hỏi trung tâm:** Với thông tin có hôm nay, điều gì phải thiết kế chắc ngay để bảo vệ tính đúng đắn và khả năng thay đổi, còn điều gì có thể hoãn đến khi có bằng chứng mà không tạo rủi ro làm lại quá lớn?
+> **Core question:** Given the information available today, what must be designed solidly right now to protect correctness and adaptability, and what can wait until evidence arrives without creating excessive rework risk?
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích thiết kế tiến hóa, thiết kế vừa đủ, **YAGNI** (*You Aren't Gonna Need It*) và **refactoring**, đồng thời phân biệt chúng với lập trình thiếu kế hoạch hoặc hạ chất lượng.
-2. Nhận diện hai loại chi phí đối nghịch: **xây quá sớm một khả năng không cần** và **làm lại quá đắt vì không chuẩn bị những quyết định khó đảo ngược**.
-3. Đánh giá quyết định thiết kế theo **mức bất định, khả năng đảo ngược, mức độ ảnh hưởng, chi phí chuyển đổi và thời điểm có thông tin mới**.
-4. Chọn những ràng buộc cần làm rõ sớm: quyền truy cập, dữ liệu, tính đúng đắn giao dịch, tính tương thích, hiệu năng, vận hành và nghĩa vụ tuân thủ.
-5. Dùng các kỹ thuật như lát cắt dọc, thiết kế mô-đun, refactoring, automated tests, CI, thử nghiệm có thời hạn và migration kiểu **expand–migrate–contract** để hỗ trợ thay đổi.
-6. Giải thích cách Scrum, Kanban và XP có thể hỗ trợ các quyết định thiết kế mà không biến story point, số ticket hoặc bộ kiểm thử thành mục tiêu tự thân.
-7. Áp dụng mô hình quyết định có giả định, bằng chứng, guardrails và mốc xem lại trong tình huống phát triển nền tảng học trực tuyến.
+1. Explain evolutionary design, good-enough design, **YAGNI** (*You Aren't Gonna Need It*), and **refactoring**, and distinguish them from unplanned coding or lowering quality.
+2. Identify two opposing costs: **building an unneeded capability too early** and **costly rework from failing to prepare for hard-to-reverse decisions**.
+3. Evaluate design decisions by **uncertainty, reversibility, impact, switching cost, and timing of new information**.
+4. Select constraints that need early clarification: access control, data, transaction correctness, compatibility, performance, operations, and compliance obligations.
+5. Use techniques such as vertical slices, modular design, refactoring, automated tests, CI, timeboxed experiments, and **expand–migrate–contract** migrations to support change.
+6. Explain how Scrum, Kanban, and XP support design decisions without turning story points, ticket counts, or test suites into ends in themselves.
+7. Apply a decision model with assumptions, evidence, guardrails, and review triggers in an online learning platform scenario.
 
-## 1. Thiết kế tiến hóa là gì — và không phải gì?
+## 1. What Evolutionary Design Is—and Is Not
 
-**Thiết kế tiến hóa** là cách phát triển cấu trúc phần mềm qua những bước nhỏ, liên tục điều chỉnh dựa trên yêu cầu hiện tại và điều học được từ kiểm thử, vận hành, người dùng và bối cảnh kỹ thuật. Thiết kế không chỉ diễn ra trong một giai đoạn trước khi lập trình; nó được rà soát khi hiểu biết thay đổi.
+**Evolutionary design** is the practice of evolving software structure through small steps, continuously adjusting based on current requirements and lessons learned from testing, operations, users, and technical context. Design does not happen only in a phase prior to coding; it is revisited as understanding shifts.
 
-Theo nguyên tắc Agile, việc chú trọng **technical excellence** và **good design** có thể nâng cao sự linh hoạt. Vì vậy thiết kế tiến hóa không chống lại thiết kế; nó chống lại sự giả định rằng có thể biết đủ mọi yêu cầu tương lai để khóa toàn bộ cấu trúc từ đầu.
+Under Agile principles, attention to **technical excellence** and **good design** enhances agility. Therefore, evolutionary design does not oppose design; it opposes the assumption that we can know enough future requirements to lock in the entire structure upfront.
 
-### 1.1. Ba lập trường dễ nhầm
+### 1.1. Three Easily Confused Stances
 
-| Lập trường | Điều được ưu tiên | Rủi ro nếu áp dụng cực đoan |
+| Stance | What is prioritized | Risk if applied to an extreme |
 |---|---|---|
-| **Big Design Up Front** cho mọi chi tiết | Cố dự đoán toàn bộ tương lai trước khi giao chức năng | Chi phí thiết kế/speculative infrastructure cao, phản hồi người dùng muộn, nhiều giả định lỗi thời |
-| **Không thiết kế, chỉ code** | Hoàn tất một phần trước mắt với ít suy nghĩ về cấu trúc | Dữ liệu sai, phụ thuộc chặt, hồi quy, khó tích hợp, chi phí thay đổi tăng |
-| **Thiết kế tiến hóa có kỷ luật** | Thiết kế đủ cho giá trị gần và rủi ro có thật, giữ khả năng đổi | Cần đầu tư kiểm thử, tích hợp, hiểu biết hệ thống và ra quyết định thường xuyên |
+| **Big Design Up Front** for every detail | Trying to predict the entire future before delivering functionality | High design/speculative infrastructure cost, late user feedback, many outdated assumptions |
+| **No design, just code** | Finishing an immediate piece with little thought about structure | Corrupted data, tight coupling, regressions, difficult integration, rising cost of change |
+| **Disciplined evolutionary design** | Designing enough for near-term value and real risks while preserving adaptability | Requires investment in testing, integration, system understanding, and frequent decision-making |
 
-Không nên biến bảng thành tuyên bố rằng **mọi thiết kế ban đầu đều xấu**. Một quyết định về ranh giới dữ liệu nhạy cảm hoặc định dạng tích hợp với đối tác có thể cần phân tích sớm vì thay đổi sau này rất đắt. Ngược lại, chọn trước ba mươi biến thể giao diện chưa có người dùng thường ít căn cứ.
+Do not turn this table into a claim that **all upfront design is bad**. A decision about sensitive data boundaries or partner integration formats may require early analysis because changing it later is very expensive. Conversely, pre-building thirty UI variants with no users yet usually lacks justification.
 
-### 1.2. “Đủ dùng” phải đủ theo **toàn bộ chất lượng cần thiết**
+### 1.2. "Good Enough" Must Be Good Enough Across **All Necessary Quality Dimensions**
 
-Một thiết kế chỉ đủ dùng khi đáp ứng đồng thời:
+A design is good enough only when it simultaneously satisfies:
 
-- **Hành vi cần thiết:** người dùng thực hiện được tác vụ trong phạm vi đã công bố.
-- **Tính đúng đắn và an toàn:** dữ liệu, quyền truy cập, giao dịch và trạng thái tuân theo ràng buộc áp dụng.
-- **Mức chất lượng thích hợp:** kiểm thử, độ tin cậy, khả năng truy cập, vận hành và hiệu năng liên quan đủ cho bối cảnh sử dụng.
-- **Khả năng sửa đổi hợp lý:** cấu trúc hiện tại không buộc mọi thay đổi nhỏ đều trở thành sửa chữa lớn không cần thiết.
-- **Bằng chứng kiểm chứng:** có cách xác minh những khẳng định quan trọng, không chỉ dựa vào cảm giác “chạy được trên máy tôi”.
+- **Required behavior:** users can perform the task within the declared scope.
+- **Correctness and safety:** data, access permissions, transactions, and state obey applicable constraints.
+- **Appropriate quality level:** relevant testing, reliability, accessibility, operability, and performance suffice for the usage context.
+- **Reasonable modifiability:** the current structure does not turn every minor edit into unnecessary major surgery.
+- **Verifiable evidence:** there is a way to verify important claims, not just relying on "it works on my machine."
 
-Ví dụ, với yêu thích khóa học, lưu một bản ghi liên kết **user_id–course_id** và kiểm soát quyền truy cập có thể đủ cho phiên bản đầu. Việc xây ngay bộ máy gợi ý AI có thể chưa cần. Nhưng lưu mọi yêu thích trong bộ nhớ tạm, mất hết sau khi đăng xuất, **không đủ** nếu mục tiêu người dùng là lưu để xem sau.
+For example, for course favorites, storing a **user_id–course_id** association record and enforcing access control may suffice for the first version. Building an AI recommendation engine right away may be unnecessary. Yet storing favorites in temporary memory that disappears on logout is **not good enough** if the user's goal is saving courses to revisit later.
 
-### 1.3. Thiết kế tiến hóa không bảo đảm chi phí thay đổi luôn thấp
+### 1.3. Evolutionary Design Does Not Guarantee Low Change Cost Everywhere
 
-Một số thay đổi rẻ: đổi nhãn nút, thêm loại hiển thị khi dữ liệu đã tách lớp rõ. Một số thay đổi có thể rất đắt: đổi khóa định danh đã phát tán sang hệ thống đối tác, tách cơ sở dữ liệu có hàng triệu bản ghi, thay cơ chế phân quyền hoặc sửa mô hình nhất quán của giao dịch tiền.
+Some changes are cheap: renaming a button label, adding a display variant when data is cleanly separated. Some changes can be very expensive: changing an identifier already distributed to partner systems, splitting a database with millions of records, replacing an authorization mechanism, or altering the consistency model of monetary transactions.
 
-Chi phí thay đổi phụ thuộc **kiến trúc, dữ liệu, kiểm thử, phụ thuộc, tải thực, nghĩa vụ hợp đồng và kỹ năng đội**. Thiết kế tiến hóa giảm rủi ro bằng cách nhận diện khác biệt đó sớm; nó không biến mọi lựa chọn thành đảo ngược dễ dàng.
+The cost of change depends on **architecture, data, tests, dependencies, actual load, contractual obligations, and team skills**. Evolutionary design lowers risk by recognizing that difference early; it does not magically make every choice easily reversible.
 
-## 2. Hai thái cực gây lãng phí: xây quá mức và làm lại quá lớn
+## 2. Two Wasteful Extremes: Overengineering and Excessive Rework
 
-Một thiết kế có thể thất bại theo hai hướng:
+A design can fail in two directions:
 
-1. **Overengineering:** đầu tư vào cấu trúc, tính tổng quát hoặc hạ tầng cho một khả năng chưa đủ xác suất xuất hiện hay chưa đáng ưu tiên.
-2. **Underdesign:** bỏ qua những đặc tính kỹ thuật đã có bằng chứng cần thiết, khiến việc hoàn tất hiện tại hoặc thay đổi gần phải trả giá lớn.
+1. **Overengineering:** investing in structure, generality, or infrastructure for a capability whose probability or priority does not justify it yet.
+2. **Underdesign:** omitting technical qualities for which evidence of need already exists, causing high costs to finish current work or make near-term changes.
 
-### 2.1. Bảng so sánh bằng ví dụ
+### 2.1. Comparative Table by Example
 
-| Quyết định | Overengineering | Underdesign | Thiết kế đủ dùng |
+| Decision | Overengineering | Underdesign | Good-enough design |
 |---|---|---|---|
-| **Lưu khóa yêu thích** | Xây recommendation engine, event bus và phân cụm cho nhu cầu chưa xác nhận | Chỉ đổi biểu tượng UI, mất dữ liệu sau đăng nhập lại | Lưu bền vững theo tài khoản, xử lý lưu lặp, phân quyền đúng |
-| **Thanh toán một phương thức** | Xây bộ điều phối cho mọi nhà cung cấp chưa được chọn | Cấp quyền học ngay khi bấm Pay | Xác thực kết quả đáng tin, xử lý callback lặp và trạng thái lỗi; cô lập chỗ tích hợp khó đổi |
-| **Tìm kiếm khóa học** | Triển khai search cluster phân tán trước khi có dữ liệu về truy vấn và tải | Tạo truy vấn thiếu chỉ mục dù tải thực đã khiến trang không dùng được | Truy vấn/chỉ mục phù hợp tải hiện tại, đo latency và xác định ngưỡng xem lại |
-| **Thông báo email** | Tự xây nền tảng workflow và template động phức tạp cho một thông báo | Gửi đồng bộ trong request khiến API treo hoặc báo thành công giả | Tách xử lý theo nhu cầu đáng tin, ghi nhận trạng thái và retry phù hợp |
-| **Báo cáo quản trị** | Xây data lake toàn tổ chức trước một báo cáo đơn giản | Cho truy vấn mọi dữ liệu không kiểm soát quyền | Tạo lát cắt báo cáo đúng đối tượng và chính sách dữ liệu, mở rộng theo nhu cầu |
+| **Save favorite courses** | Building a recommendation engine, event bus, and clustering for unconfirmed needs | Only toggling UI icon color, losing data after re-login | Persist per account, handle duplicate saves, enforce proper permissions |
+| **Single payment method** | Building an orchestrator for every unselected provider | Granting course access immediately upon clicking Pay | Verify trusted result, handle duplicate callbacks and error states; isolate hard-to-change integration points |
+| **Course search** | Deploying a distributed search cluster before having query and load data | Creating unindexed queries even when real load renders the page unusable | Queries/indexes suited to current load, measure latency, and define review thresholds |
+| **Email notifications** | Building a complex dynamic workflow and template platform from scratch for one notification | Sending synchronously inside the request, hanging the API or falsely reporting success | Decouple processing based on reliability needs, record status, and retry appropriately |
+| **Admin reporting** | Building an enterprise data lake before a single simple report | Allowing unrestricted queries across all data without permission checks | Build a report slice matching target audience and data policy; expand as needed |
 
-Không có cột “thiết kế đủ dùng” áp dụng y nguyên cho mọi tổ chức. Nếu một hệ thống thanh toán phải tích hợp nhiều đối tác theo hợp đồng đã ký, thiết kế giao diện thay thế đối tác sớm có thể là cần thiết. Nếu sản phẩm chỉ phục vụ mười người dùng thử và không lưu dữ liệu nhạy cảm, một số lựa chọn có thể đơn giản hơn.
+No single "good-enough design" column applies verbatim to every organization. If a payment system must integrate multiple providers under signed contracts, designing a provider-swappable interface early may be necessary. If a product serves only ten pilot users and stores no sensitive data, some choices can be simpler.
 
-### 2.2. YAGNI đúng nghĩa
+### 2.2. True Meaning of YAGNI
 
-**YAGNI — You Aren't Gonna Need It** là một heuristic quen thuộc trong XP: **đừng xây chức năng hoặc độ tổng quát chỉ vì tưởng tượng có thể cần trong tương lai**. Nó giúp tránh:
+**YAGNI — You Aren't Gonna Need It** is a familiar XP heuristic: **do not build features or generality merely because you imagine you might need them in the future**. It helps avoid:
 
-- Thêm nhiều chế độ cấu hình chưa có trường hợp sử dụng.
-- Thiết kế lớp kế thừa cho các loại đối tượng chưa xuất hiện.
-- Tạo API công khai phức tạp trước khi biết nhu cầu tích hợp.
-- Chuẩn bị một cụm hạ tầng lớn khi dữ liệu tải thực còn nhỏ.
-- Viết trước tính năng dành cho “khách hàng tương lai” chưa có bằng chứng.
+- Adding multiple configuration modes without real use cases.
+- Designing inheritance hierarchies for object types that have not appeared.
+- Creating complex public APIs before knowing integration needs.
+- Provisioning a large infrastructure cluster when actual load is small.
+- Writing features ahead of time for "future customers" without evidence.
 
-YAGNI **không phải** lời khuyên bỏ:
+YAGNI is **not** advice to skip:
 
-- Kiểm thử cần để bảo vệ tính đúng đắn.
-- Phân quyền, bảo mật, tính toàn vẹn dữ liệu.
-- Kết quả thiết kế cần để bảo đảm Increment hoạt động được.
-- Migrations hoặc khả năng nâng cấp khi dữ liệu thật đã tồn tại.
-- Những ràng buộc pháp lý, kỹ thuật hoặc hợp đồng đã được xác nhận.
+- Tests needed to protect correctness.
+- Authorization, security, and data integrity.
+- Design work required to ensure the Increment works.
+- Migrations or upgrade paths when real data already exists.
+- Confirmed legal, technical, or contractual constraints.
 
-Phân biệt **“chưa cần tính năng”** với **“cần năng lực để thay đổi an toàn”**. Một test và một ranh giới mô-đun đơn giản có thể chưa trực tiếp tạo nút mới, nhưng giúp đội đáp ứng nhu cầu đã biết và tránh làm lại ở những Sprint sau.
+Distinguish **"don't need the feature yet"** from **"need the capability to change safely."** A test and a simple module boundary might not directly create a new button, yet they enable the team to satisfy known needs and avoid rework in later Sprints.
 
-### 2.3. Chi phí không chỉ là số giờ viết mã ban đầu
+### 2.3. Cost Is Not Just Initial Coding Hours
 
-Một thay đổi có thể tiêu tốn:
+A change can incur:
 
 \[
-C_{\text{toàn phần}} =
-C_{\text{thiết kế/xây}}+
-C_{\text{kiểm thử/tích hợp}}+
-C_{\text{triển khai/di trú}}+
-C_{\text{vận hành}}+
-C_{\text{làm lại/rủi ro}}
+C_{\text{total}} =
+C_{\text{design/build}}+
+C_{\text{test/integrate}}+
+C_{\text{deploy/migrate}}+
+C_{\text{operations}}+
+C_{\text{rework/risk}}
 \]
 
-Đây là **mô hình tư duy**, không phải công thức định giá có thể tính chính xác bằng một vài giờ ước lượng. Những thành phần có thể trùng lặp hoặc phụ thuộc nhau; khi so sánh cần nhất quán cách tính và dùng khoảng ước lượng phù hợp.
+This is a **mental model**, not a pricing formula yielding exact figures from a few estimated hours. Components may overlap or depend on each other; when comparing, be consistent in how you account for them and use appropriate estimation ranges.
 
-Ví dụ một giải pháp tạm có chi phí code thấp nhưng đòi hỏi thao tác sửa dữ liệu bằng tay mỗi tuần; sau vài tháng, tổng chi phí có thể cao hơn giải pháp đơn giản nhưng có kiểm chứng và tự động hóa từ đầu.
+For instance, a quick workaround with low coding cost might require manual data fixes every week; after a few months, its total cost can exceed a simple solution that was verified and automated from the start.
 
-## 3. Đánh giá mức độ cần thiết của thiết kế bằng rủi ro và khả năng đảo ngược
+## 3. Assessing How Much Design Is Needed via Risk and Reversibility
 
-Không phải quyết định nào cũng xứng đáng có cùng mức phân tích. Một cách phân loại hữu ích là **mức bất định** và **chi phí đảo ngược**.
+Not every decision deserves the same depth of analysis. A useful classification uses **uncertainty** and **reversal cost**.
 
-### 3.1. Ma trận bốn trường hợp
+### 3.1. Four-Quadrant Matrix
 
-| | **Dễ đảo ngược / thay đổi rẻ** | **Khó đảo ngược / thay đổi đắt** |
+| | **Easy to reverse / cheap to change** | **Hard to reverse / expensive to change** |
 |---|---|---|
-| **Thông tin tương đối chắc** | Chọn phương án đơn giản, làm và kiểm tra nhanh | Thiết kế đủ sâu cho ràng buộc đã biết, ghi quyết định và phương án chuyển đổi |
-| **Thông tin còn bất định** | Giữ lựa chọn mở, giao lát cắt nhỏ, học từ thực tế | Giảm bất định sớm bằng spike/prototype/đo; trì hoãn cam kết không cần thiết, thiết kế đường thoát hoặc phối hợp cấp có thẩm quyền |
+| **Relatively certain information** | Pick a simple option, build and verify quickly | Design deeply enough for known constraints; document decisions and transition paths |
+| **Uncertain information** | Keep options open, deliver a small slice, learn from reality | Reduce uncertainty early via spike/prototype/measurement; defer unneeded commitments, design exit paths or coordinate with decision authorities |
 
-**Ví dụ dễ đảo ngược, bất định cao:** vị trí nút “Lưu khóa” trên giao diện. Có thể thử phương án đơn giản và quan sát học viên.
+**Easy to reverse, high uncertainty example:** placement of the "Save course" button on the UI. You can try a simple layout and observe learners.
 
-**Ví dụ khó đảo ngược, tương đối chắc:** hệ thống có dữ liệu cá nhân và quyền truy cập theo tài khoản. Cần thiết kế phân quyền và cách lưu dữ liệu ngay từ lát cắt đầu.
+**Hard to reverse, relatively certain example:** the system holds personal data and per-account access control. Authorization and data storage must be designed from the first slice.
 
-**Ví dụ khó đảo ngược, bất định cao:** có nên đưa dữ liệu đăng ký sang một hệ thống đối tác chưa chốt hợp đồng, dùng khóa định danh của bên đó làm khóa chính mọi nơi? Nên xác minh ràng buộc, thử tích hợp nhỏ và tránh làm cấu trúc lõi phụ thuộc sâu khi chưa biết đối tác cuối.
+**Hard to reverse, high uncertainty example:** should registration data be sent to a partner system whose contract is not yet signed, using their ID as the primary key everywhere? Verify constraints, test a small integration, and avoid coupling the core structure before the final partner is confirmed.
 
-### 3.2. Năm câu hỏi trước một quyết định kỹ thuật
+### 3.2. Five Questions Before a Technical Decision
 
-1. **Điều gì đã có bằng chứng?** Yêu cầu hiện tại, dữ liệu tải, hành vi người dùng, nghĩa vụ và tình trạng hệ thống nào là thật?
-2. **Điều gì mới chỉ là giả thuyết?** Có phải ta đang xây cho một tương lai “có lẽ sẽ xảy ra”?
-3. **Nếu quyết định sai, đổi lại khó đến đâu?** Ảnh hưởng bao nhiêu module, dữ liệu, API công khai, hệ thống ngoài và người dùng?
-4. **Khi nào chúng ta có thông tin tốt hơn?** Sau một thử nghiệm, vài bản phát hành, dữ liệu traffic hay quyết định hợp đồng?
-5. **Có cách nào giữ đường thay đổi rẻ hơn?** Một ranh giới mô-đun, test, contract, migration theo bước hoặc option được ghi rõ?
+1. **What has evidence?** Which current requirements, load data, user behaviors, obligations, and system states are real?
+2. **What is merely a hypothesis?** Are we building for a "might happen" future?
+3. **If the decision is wrong, how hard is it to reverse?** How many modules, data records, public APIs, external systems, and users are affected?
+4. **When will we have better information?** After an experiment, a few releases, traffic data, or a contract decision?
+5. **Is there a way to keep the change path cheaper?** A module boundary, test, contract, staged migration, or explicitly documented option?
 
-Không cần lập bảng điểm cho mọi phương thức Java. Nhưng với quyết định cấu trúc dữ liệu, xác thực giao dịch hoặc tích hợp lâu dài, những câu hỏi này có thể tránh chi phí lớn.
+You do not need a scorecard for every Java method. Yet for data structure choices, transaction verification, or long-term integrations, these questions can prevent major costs.
 
-### 3.3. Expected rework: một mô hình ra quyết định đơn giản
+### 3.3. Expected Rework: A Simple Decision Model
 
-Giả sử có hai lựa chọn:
+Suppose there are two options:
 
-- **A:** thiết kế gọn cho một nhà cung cấp hiện tại; có thể cần làm lại nếu thêm nhà cung cấp B.
-- **B:** đầu tư ngay lớp tích hợp linh hoạt để hỗ trợ nhiều nhà cung cấp.
+- **A:** lean design for one current provider; may require rework if provider B is added.
+- **B:** invest upfront in a flexible integration layer supporting multiple providers.
 
-Ước lượng giả định:
+Hypothetical estimates:
 
-| Thành phần | A — Gọn | B — Tổng quát sớm |
+| Component | A — Lean | B — Early generalization |
 |---|---:|---:|
-| Chi phí xây hôm nay (đơn vị công sức minh họa) | 4 | 9 |
-| Chi phí mở rộng nếu thật sự cần B | 8 | 2 |
-| Xác suất cần B trong khoảng thời gian đang xét | 25% | 25% |
+| Build cost today (illustrative effort units) | 4 | 9 |
+| Extension cost if B is genuinely needed | 8 | 2 |
+| Probability of needing B within the timeframe considered | 25% | 25% |
 
-Nếu **chỉ** xét chi phí kỳ vọng đơn giản:
+Considering **only** simple expected cost:
 
 \[
 E[C_A]=4 + 0{,}25\times 8=6
@@ -164,107 +164,107 @@ E[C_A]=4 + 0{,}25\times 8=6
 E[C_B]=9 + 0{,}25\times 2=9{,}5
 \]
 
-Với giả định này, **A có chi phí kỳ vọng thấp hơn**. Nhưng **không** nên kết luận A luôn tốt hơn: nếu việc thay sau này làm mất dữ liệu, ngừng hệ thống hai tháng hoặc vi phạm hợp đồng, tác động không thể chỉ phản ánh bằng “8 đơn vị công sức”; nếu nhu cầu thêm B đã được ký, xác suất không còn 25%.
+Under these assumptions, **A has a lower expected cost**. However, do **not** conclude A is always better: if changing later loses data, causes a two-month outage, or breaches a contract, the impact cannot be captured merely as "8 effort units"; and if adding B is already contracted, the probability is no longer 25%.
 
-Phép tính có ích để **bộc lộ các giả định** chứ không tự tạo độ chính xác. Hãy nhạy cảm với thay đổi xác suất và mức thiệt hại; với rủi ro an toàn hoặc không chấp nhận được, **guardrails** quan trọng hơn tối ưu kỳ vọng trung bình.
+The calculation is useful to **surface assumptions**, not to manufacture precision. Be sensitive to changes in probability and severity; for safety or unacceptable risks, **guardrails** matter more than optimizing expected averages.
 
-### 3.4. Giá trị của việc trì hoãn quyết định
+### 3.4. The Value of Deferring Decisions
 
-Trong tư duy quản lý lựa chọn (*real options* như một phép ẩn dụ), khi quyết định **khó đảo ngược** và thông tin mới có khả năng xuất hiện sớm, có thể có giá trị khi **giữ nhiều phương án mở thêm một thời gian hợp lý**.
+In options thinking (*real options* as a metaphor), when a decision is **hard to reverse** and new information is likely to arrive soon, there can be value in **keeping multiple options open for a reasonable time**.
 
-Ví dụ, thay vì mua hạ tầng xử lý video ở quy mô lớn ngay, nhóm thử một đường xử lý nhỏ và đo:
+For example, instead of buying large-scale video processing infrastructure upfront, the team trials a small processing pipeline and measures:
 
-- Số lượng video tải lên, kích cỡ và yêu cầu mã hóa thực.
-- Thời gian xử lý và mức chi phí tại lưu lượng hiện tại.
-- Nghĩa vụ lưu trữ, riêng tư và quyền truy cập.
-- Ranh giới tích hợp nếu phải đổi dịch vụ.
+- Actual uploaded video counts, sizes, and encoding needs.
+- Processing time and cost at current traffic.
+- Retention, privacy, and access control obligations.
+- Integration boundaries if a provider switch becomes necessary.
 
-Trì hoãn quyết định **không đồng nghĩa trì hoãn mọi hành động**. Nhóm có thể xây lát cắt và thu dữ liệu để giảm bất định. Hoãn quá lâu một quyết định đã ảnh hưởng bản ghi dữ liệu hoặc API công khai lại có thể làm tăng chi phí thay đổi.
+Deferring a decision **does not mean deferring all action**. The team can build a slice and collect data to reduce uncertainty. Deferring too long on a decision that already shapes persisted records or public APIs can actually increase the cost of change.
 
-### 3.5. Tín hiệu cho biết cần quyết định sớm
+### 3.5. Signals That an Early Decision Is Needed
 
-Hãy tăng đầu tư thiết kế khi:
+Increase design investment when:
 
-- Mô hình dữ liệu sẽ được nhiều bên ngoài phụ thuộc và rất khó di trú.
-- Có ràng buộc bảo mật, pháp lý, an toàn hoặc tiền tệ.
-- Lựa chọn không thể đảo ngược sau khi phát hành hoặc khi người dùng đã lưu dữ liệu.
-- Một điểm nghẽn kiến trúc được quan sát lặp lại và ảnh hưởng nhiều tính năng.
-- Kết quả spike cho thấy giả định thiết kế cũ không đáp ứng yêu cầu.
-- Hợp đồng, tích hợp hoặc giới hạn tài nguyên đã đủ xác nhận để ảnh hưởng cách làm.
+- The data model will be depended on by multiple external parties and will be very hard to migrate.
+- Security, legal, safety, or monetary constraints apply.
+- The choice is irreversible after release or once users save data.
+- An architectural bottleneck is observed repeatedly across multiple features.
+- Spike results show old design assumptions cannot meet requirements.
+- Contracts, integrations, or resource limits are confirmed enough to affect the approach.
 
-Hãy cân nhắc **chưa thiết kế tổng quát** khi:
+Consider **deferring generalization** when:
 
-- Chưa có người dùng hoặc cam kết cho biến thể tương lai.
-- Chi phí đổi sau này nhỏ và đã có test bảo vệ.
-- Chỉ cần chỉnh một vùng code rõ ràng, không lan sang nhiều module.
-- Bằng chứng mới sẽ có sớm qua một lát cắt nhỏ.
-- Cấu trúc tổng quát sẽ tạo nhiều lớp cấu hình, bảo trì và vận hành không cần thiết.
+- There are no users or commitments yet for future variants.
+- Future change cost is small and protected by tests.
+- Edits stay within one clear code area without spreading across modules.
+- New evidence will arrive soon through a small slice.
+- A generalized structure would introduce excessive configuration, maintenance, and operational layers.
 
-## 4. “Thiết kế đủ dùng” không phải “bỏ kiến trúc trước Sprint”
+## 4. "Good-Enough Design" Does Not Mean "Skipping Architecture Before the Sprint"
 
-Thiết kế tiến hóa vẫn cần nhìn **kiến trúc**: những quyết định về ranh giới thành phần, mô hình dữ liệu, giao tiếp, trách nhiệm và thuộc tính chất lượng. Điều khác biệt là chọn **mức chi tiết vừa đủ để giảm rủi ro quan trọng**, không khóa mọi đường phát triển tương lai.
+Evolutionary design still requires looking at **architecture**: decisions about component boundaries, data models, communication, responsibilities, and quality attributes. The difference lies in choosing **just enough detail to mitigate important risks**, without locking down every future path.
 
-### 4.1. Những câu hỏi nên làm rõ trước lát cắt đầu
+### 4.1. Questions to Clarify Before the First Slice
 
-| Chủ đề | Câu hỏi cần trả lời sớm | Vì sao có thể khó sửa muộn? |
+| Topic | Questions to answer early | Why can late fixes be expensive? |
 |---|---|---|
-| **Danh tính và phân quyền** | Dữ liệu gắn với ai, ai được đọc/sửa, xác thực bằng cách nào? | Rò rỉ dữ liệu, thay đổi toàn hệ thống, ảnh hưởng người dùng |
-| **Tính toàn vẹn dữ liệu** | Có ràng buộc duy nhất, nhất quán và nguồn sự thật nào? | Dữ liệu trùng hoặc sai, phải làm sạch/di trú |
-| **Giao dịch và idempotency** | Gửi yêu cầu/callback lặp thì sao? | Thanh toán, cấp quyền hoặc ghi nhận trùng |
-| **Tích hợp ngoài** | Hợp đồng API, định dạng sự kiện, thời gian phản hồi, thất bại? | Bên thứ ba/đội khác phụ thuộc vào giao diện đã công bố |
-| **Khả năng quan sát** | Làm sao phát hiện lỗi, xác định nơi sai và điều tra sự cố? | Lỗi production khó tái hiện nếu thiếu dữ liệu cần thiết |
-| **Quản lý thay đổi** | Có thể deploy/rollback/migrate theo bước không? | Thay đổi dữ liệu hoặc dịch vụ có thể gây gián đoạn |
-| **Hiệu năng/thông lượng** | Có SLO hay tải tối thiểu đã biết nào? | Thiết kế đồng bộ/chờ lâu có thể không chịu tải thực |
-| **Khả năng truy cập** | Nhóm người dùng và tiêu chuẩn áp dụng là gì? | UI có thể phải thiết kế lại nếu bỏ qua từ đầu |
-| **Nghĩa vụ tuân thủ** | Cần ghi dấu vết và phê duyệt nào? | Không thể bổ sung bằng chứng lịch sử đã bỏ qua |
+| **Identity and authorization** | Who owns the data, who can read/edit, how is identity verified? | Data leaks, system-wide changes, user impact |
+| **Data integrity** | What uniqueness, consistency, and source-of-truth constraints exist? | Duplicate or corrupted data requiring cleanup/migration |
+| **Transactions and idempotency** | What happens on duplicate requests/callbacks? | Duplicate charges, access grants, or records |
+| **External integrations** | API contracts, event formats, latency, failures? | Third parties/other teams depend on published interfaces |
+| **Observability** | How to detect errors, pinpoint failures, and investigate incidents? | Production issues are hard to reproduce without needed telemetry |
+| **Change management** | Can it be deployed/rolled back/migrated incrementally? | Data or service changes may cause downtime |
+| **Performance/throughput** | Are there known SLOs or minimum loads? | Synchronous/blocking designs may fail under real load |
+| **Accessibility** | What are the user groups and applicable standards? | UI may need redesign if ignored from the start |
+| **Compliance obligations** | Which audit trails and approvals are required? | Missing historical evidence cannot be retroactively fabricated |
 
-Mức độ nghiên cứu tùy rủi ro. Ví dụ, với một biểu mẫu không lưu dữ liệu nhạy cảm, không cần thiết kế kiến trúc phân tán. Với hệ thống thanh toán, làm rõ trạng thái, quyền và dữ liệu là công việc cần thiết ngay từ đầu.
+Research depth depends on risk. For a form storing no sensitive data, distributed architecture is unnecessary. For a payment system, clarifying states, permissions, and data upfront is essential.
 
-### 4.2. Đường tiến hóa kiến trúc — không cần biết trước mọi nhánh
+### 4.2. Evolutionary Architecture Path — Without Knowing Every Branch Ahead of Time
 
 ~~~mermaid
 flowchart TD
-    A["Ràng buộc đã xác nhận và mục tiêu người dùng"] --> B["Thiết kế lát cắt nhỏ có chất lượng"]
-    B --> C["Kiểm thử / tích hợp / triển khai an toàn"]
-    C --> D["Dữ liệu thật và phản hồi người dùng"]
-    D --> E{"Thiết kế hiện tại còn đáp ứng?"}
-    E -->|"Có"| F["Giữ đơn giản; giao lát cắt kế"]
-    E -->|"Không"| G["Chỉ ra nguyên nhân, rủi ro và lựa chọn sửa"]
-    G --> H["Refactor / migrate / đổi ranh giới theo bước"]
+    A["Confirmed constraints and user goals"] --> B["Design a small, quality slice"]
+    B --> C["Test / integrate / deploy safely"]
+    C --> D["Real data and user feedback"]
+    D --> E{"Does the current design still suffice?"}
+    E -->|"Yes"| F["Keep it simple; deliver the next slice"]
+    E -->|"No"| G["Identify root causes, risks, and fix options"]
+    G --> H["Refactor / migrate / adjust boundaries incrementally"]
     H --> C
     F --> B
 ~~~
 
-Sơ đồ là chu trình học tập, **không phải bảo đảm mọi vấn đề đều sửa được bằng refactoring nhỏ**. Khi hệ thống cần di trú dữ liệu lớn hoặc đổi giao thức công khai, có thể cần chương trình thay đổi theo nhiều bản phát hành và kế hoạch khôi phục.
+The diagram is a learning cycle, **not a guarantee that every issue can be fixed with small refactoring**. When a system needs large data migrations or public protocol changes, it may require a multi-release transition program and a recovery plan.
 
-### 4.3. Ranh giới mô-đun đơn giản thường có giá trị
+### 4.3. Simple Module Boundaries Are Often Valuable
 
-Một dấu hiệu thiết kế tốt là **thay đổi một quy tắc không buộc sửa những phần không liên quan**. Trong nền tảng học, ví dụ:
+A sign of good design is that **changing one rule does not force edits in unrelated parts**. In the learning platform, for example:
 
-- Quy tắc ghi danh nên được thực thi ở thành phần nghiệp vụ thích hợp, không chỉ ở UI.
-- Mã định danh tài khoản phải được xác thực trước khi truy xuất dữ liệu riêng tư.
-- Giao tiếp với nhà cung cấp email hoặc thanh toán nên có ranh giới rõ khi nguy cơ thay đối tác là thật.
-- Những trường hợp lỗi quan trọng phải có cách biểu diễn nhất quán.
+- Enrollment rules should be enforced in the appropriate business component, not only in the UI.
+- Account identifiers must be authenticated before retrieving private data.
+- Communication with email or payment providers should have clear boundaries when provider-switching risk is real.
+- Important error cases must have consistent representations.
 
-Nhưng ranh giới không đòi hỏi xây ngay một **microservice cho mỗi user story**. Một **modular monolith** có ranh giới trách nhiệm rõ có thể là lựa chọn đủ dùng tốt hơn mạng lưới dịch vụ phân tán, nhất là khi đội còn nhỏ và yêu cầu tải chưa buộc tách dịch vụ.
+Boundaries do not require building a **microservice for every user story**. A **modular monolith** with clear responsibility boundaries can be a better good-enough choice than a distributed service mesh, especially when the team is small and load requirements do not yet force service separation.
 
-### 4.4. Tránh trừu tượng hóa dựa trên một ví dụ
+### 4.4. Avoid Abstracting from a Single Example
 
-Giả sử hiện chỉ có một loại thông báo email. Một Developer muốn tạo:
+Suppose there is currently only one type of email notification. A Developer wants to create:
 
 ~~~text
 MessageProviderFactory
   -> AbstractMessageStrategy
       -> EmailAdapter
-      -> SmsAdapter (chưa dùng)
-      -> PushAdapter (chưa dùng)
+      -> SmsAdapter (unused)
+      -> PushAdapter (unused)
   -> GenericWorkflowRuleEngine
   -> MultiTenantRoutingConfiguration
 ~~~
 
-Cấu trúc này có thể cần trong một sản phẩm thật với nhiều kênh đã được xác nhận, nhưng nếu hiện chỉ có một thông báo email, nó có thể tạo chi phí cấu hình, test và hiểu biết cao hơn ích lợi.
+This structure might be needed in a real product with multiple confirmed channels, but if there is currently only one email notification, it can create configuration, testing, and comprehension overhead exceeding its benefits.
 
-Thiết kế đủ dùng có thể là:
+A good-enough design could be:
 
 ~~~text
 EnrollmentService
@@ -272,90 +272,90 @@ EnrollmentService
        -> EmailNotificationSender
 ~~~
 
-Một giao diện nhỏ chỉ có ích khi có **ranh giới trách nhiệm hoặc nhu cầu thay đổi thực**, không phải vì “mọi lớp đều phải có interface”. Khi thêm kênh thứ hai và thấy phần khác biệt, nhóm có thể rút ra abstraction dựa trên **hai ví dụ thật** thay vì dự đoán sẵn mọi biến thể.
+A small interface is useful only when there is a **responsibility boundary or real need to change**, not because "every class must have an interface." When adding a second channel and seeing what actually varies, the team can extract an abstraction grounded in **two real examples** rather than predicting every variant upfront.
 
 ### 4.5. Architectural Decision Record (ADR)
 
-Một **ADR** ngắn có thể giúp ghi lại những quyết định khó hiểu hoặc khó đảo ngược:
+A short **ADR** can document decisions that are hard to understand or hard to reverse:
 
 ~~~text
-ADR-007 — Luu yeu thich theo tai khoan trong cung CSDL
+ADR-007 — Store favorites per account in the same database
 
-BOI CANH:
-  Nhu cau hien tai: hoc vien luu khoa va xem lai sau dang nhap.
-  Chua co bang chung can he thong goi y phan tan.
+CONTEXT:
+  Current need: learners save courses and revisit them after login.
+  No evidence yet requiring a distributed recommendation system.
 
-QUYET DINH:
-  Luu (user_id, course_id) trong mot bang co rang buoc duy nhat.
-  Truy cap phai kiem tra danh tinh tai khoan.
+DECISION:
+  Store (user_id, course_id) in one table with a unique constraint.
+  Access must verify account identity.
 
-LUA CHON DA XEM:
-  A. Local storage trong trinh duyet.
-  B. Co so du lieu hien tai.
-  C. Dich vu yeu thich rieng.
+OPTIONS CONSIDERED:
+  A. Local storage in the browser.
+  B. Current database.
+  C. Separate favorites service.
 
-LY DO:
-  B dap ung nhu cau dong bo va quyen voi chi phi hien tai hop ly.
+RATIONALE:
+  B meets synchronization and permission needs at a reasonable current cost.
 
-RUI RO / DOI DOI:
-  Can quan sat so luong yeu thich, tai va cache neu lon.
+RISKS / TRADE-OFFS:
+  Need to monitor favorites count, load, and caching if volume grows large.
 
-TRIGGER XEM LAI:
-  Khi co yeu cau tich hop/luu luong duoc kiem chung,
-  hoac do tre truy van vuot muc muc tieu da thong nhat.
+REVIEW TRIGGERS:
+  When validated integration/traffic demands arise,
+  or query latency exceeds agreed target thresholds.
 ~~~
 
-ADR là **thực hành tùy chọn**, không phải artifact chính thức của Scrum. Một quyết định đơn giản có thể không cần ADR; những quyết định ảnh hưởng nhiều đội, dữ liệu hoặc giao thức thường có lợi khi ghi bối cảnh, lý do và điều kiện xem lại.
+An ADR is an **optional practice**, not an official Scrum artifact. A simple decision may not need an ADR; decisions affecting multiple teams, data, or protocols often benefit from recording context, rationale, and review conditions.
 
-## 5. Refactoring là công cụ giữ chi phí thay đổi thấp
+## 5. Refactoring as a Tool to Keep Change Cost Low
 
-**Refactoring** là điều chỉnh cấu trúc nội bộ của phần mềm mà không chủ đích thay đổi hành vi quan sát được. Trong thiết kế tiến hóa, refactoring giúp làm thiết kế hiện tại rõ hơn khi hiểu biết tăng.
+**Refactoring** is adjusting the internal structure of software without intentionally changing observable behavior. In evolutionary design, refactoring makes the current design clearer as understanding grows.
 
-Ví dụ:
+Examples:
 
-- Tách quy tắc cấp quyền khỏi controller.
-- Đặt tên lại các khái niệm nghiệp vụ bị hiểu sai.
-- Loại bỏ nhánh điều kiện trùng lặp.
-- Chia một hàm quá lớn thành các thành phần có trách nhiệm rõ.
-- Đổi nơi quản lý kết nối tới hệ thống ngoài mà giữ hợp đồng hành vi.
+- Extracting authorization rules from a controller.
+- Renaming misunderstood business concepts.
+- Eliminating duplicated conditional branches.
+- Splitting an oversized function into components with clear responsibilities.
+- Changing where external system connections are managed while preserving the behavioral contract.
 
-### 5.1. Refactoring khác thêm tính năng và sửa lỗi
+### 5.1. Refactoring Differs from Adding Features and Fixing Bugs
 
-| Hoạt động | Mục đích | Thay đổi hành vi ngoài? | Bằng chứng thường cần |
+| Activity | Purpose | External behavior change? | Evidence typically needed |
 |---|---|---|---|
-| **Refactoring** | Cải thiện cấu trúc/code | Không chủ đích thay đổi | Regression tests, review, so sánh hợp đồng |
-| **Thêm tính năng** | Bổ sung hành vi người dùng cần | Có | AC, test mới, kiểm tra tác động |
-| **Sửa lỗi** | Khắc phục hành vi sai | Có, để đưa về đúng | Test tái hiện lỗi, regression |
-| **Thay kiến trúc/di trú** | Thay ranh giới hoặc hạ tầng đáng kể | Có thể giữ hành vi, nhưng có rủi ro dữ liệu/vận hành | Migration test, kiểm tra tương thích, triển khai từng phần |
+| **Refactoring** | Improve structure/code | No intentional change | Regression tests, review, contract comparison |
+| **Adding a feature** | Add behavior users need | Yes | ACs, new tests, impact checks |
+| **Fixing a bug** | Correct erroneous behavior | Yes, to restore correctness | Bug reproduction test, regression |
+| **Changing architecture/migration** | Significantly change boundaries or infrastructure | May preserve behavior, but carries data/operational risk | Migration tests, compatibility checks, staged rollout |
 
-Không nên gọi một lần viết lại 50% hệ thống là “refactor nhỏ” chỉ để giảm cảm nhận rủi ro. Các thay đổi lớn có thể đòi hỏi kế hoạch chuyển đổi, khả năng chạy song song và xử lý dữ liệu.
+Never label a 50% system rewrite a "small refactor" just to downplay perceived risk. Major changes may require transition plans, parallel-run capabilities, and data handling.
 
-### 5.2. Refactoring thường xuyên thay vì “dọn nợ một lần”
+### 5.2. Frequent Refactoring Instead of "One-Off Cleanup"
 
-Nếu đội luôn hứa sẽ “làm sạch code vào cuối quý”, độ phụ thuộc và khó hiểu có thể tích lũy, khiến mỗi PBI sau đắt hơn. Cách tiếp cận thực dụng:
+If a team keeps promising to "clean up code at the end of the quarter," coupling and confusion accumulate, making every subsequent PBI more expensive. A pragmatic approach:
 
-1. Khi sửa một vùng code cho nhu cầu thật, xem xét cấu trúc nào đang cản thay đổi.
-2. Bổ sung kiểm thử cần thiết để biết hành vi không đổi.
-3. Refactor từng bước nhỏ, chạy lại kiểm thử và tích hợp thường xuyên.
-4. Không tự ý mở rộng thành một cuộc viết lại không liên quan đến mục tiêu.
-5. Với khoản đầu tư kỹ thuật lớn, đưa nó vào lựa chọn sản phẩm/kỹ thuật với lý do rủi ro và kết quả mong đợi.
+1. When modifying a code area for a real need, inspect which structures obstruct the change.
+2. Add necessary tests to verify behavior does not change.
+3. Refactor in small steps, re-run tests, and integrate frequently.
+4. Do not unilaterally expand into an unrelated rewrite.
+5. For large technical investments, bring them into product/technical prioritization with risk rationale and expected outcomes.
 
-**Không nên hiểu “luôn refactor” là cải tiến thẩm mỹ vô hạn.** Một refactoring tốt giải quyết chi phí hoặc rủi ro có thật, không đổi tên lớp chỉ để thống nhất sở thích cá nhân khi việc đó không giúp hệ thống.
+**"Refactor continuously" must not be taken as endless aesthetic polishing.** Good refactoring addresses real cost or risk—not renaming classes merely to match personal preferences when it does not help the system.
 
-### 5.3. Một ví dụ Java: tách quy tắc nghiệp vụ mà không phức tạp hóa
+### 5.3. A Java Example: Separating Business Rules Without Overcomplicating
 
-Ban đầu, quy tắc “đã xác nhận giao dịch hợp lệ mới cấp quyền” được nhúng trong controller:
+Initially, the rule "grant access only after confirming a valid transaction" is embedded in a controller:
 
 ~~~java
 public void handlePaymentCallback(PaymentEvent event) {
-    // Sai nếu chỉ tin trạng thái do request bên ngoài tự khai báo.
+    // Wrong if trusting only the status self-reported by the external request.
     if ("SUCCESS".equals(event.status())) {
         grantCourseAccess(event.orderId());
     }
 }
 ~~~
 
-Trong triển khai thật, cần xác thực nguồn sự kiện, kiểm tra liên hệ giữa giao dịch/đơn, trạng thái và việc xử lý lặp. Một thiết kế được làm rõ hơn có thể tách ranh giới:
+In a real implementation, we must authenticate the event source, verify the transaction/order association, check status, and handle duplicates. A clarified design can separate boundaries:
 
 ~~~java
 public final class EnrollmentPaymentHandler {
@@ -373,8 +373,8 @@ public final class EnrollmentPaymentHandler {
         if (!payment.isConfirmed()) {
             return;
         }
-        // Repository phải xử lý idempotency và tính nguyên tử phù hợp;
-        // method này là minh họa ranh giới, chưa phải hệ thống thanh toán đầy đủ.
+        // Repository must handle idempotency and proper atomicity;
+        // this method illustrates the boundary, not a complete payment system.
         enrollments.grantAccessOnce(payment.orderId(),
                                     payment.courseId(),
                                     payment.userId());
@@ -382,23 +382,23 @@ public final class EnrollmentPaymentHandler {
 }
 ~~~
 
-Ví dụ thứ hai **không tự tạo bảo mật chỉ vì thêm interface**. Tính đúng đắn phụ thuộc vào implementation của \`PaymentVerifier\`, ràng buộc dữ liệu, xử lý giao dịch/đua tranh, audit và kiểm thử thực tế. Tuy nhiên, ranh giới này giúp tách **xác thực nhà cung cấp** khỏi **quy tắc cấp quyền**, có thể thuận lợi khi cần thay đổi tích hợp hoặc kiểm thử.
+The second example **does not automatically create security merely by adding an interface**. Correctness depends on the implementation of `PaymentVerifier`, data constraints, transaction/race handling, auditing, and real tests. However, this boundary separates **provider verification** from **access-granting rules**, which helps when changing integrations or testing.
 
-Đừng tạo thêm \`PaymentStrategyRegistryFactory\` nếu chỉ có một tích hợp và chưa thấy lý do thực. Sự đơn giản nằm ở **trách nhiệm rõ và ít giả định thừa**, không ở số lớp tối thiểu hay tối đa.
+Do not create `PaymentStrategyRegistryFactory` when there is only one integration and no real reason for it. Simplicity lies in **clear responsibilities and minimal unnecessary assumptions**, not in a minimum or maximum number of classes.
 
-## 6. TDD, kiểm thử và CI tạo điều kiện cho thiết kế tiến hóa
+## 6. TDD, Testing, and CI Enable Evolutionary Design
 
-Đội chỉ có thể thay đổi thiết kế thường xuyên khi có cách **phát hiện hồi quy đáng tin**. Nếu refactor xong phải kiểm tra thủ công toàn bộ sản phẩm trong nhiều tuần, chi phí thay đổi rất cao và nhóm sẽ ngại cải thiện cấu trúc.
+A team can change design frequently only when they have a **reliable way to detect regressions**. If refactoring requires weeks of manual regression testing across the entire product, change cost skyrockets and the team will avoid structural improvements.
 
-### 6.1. TDD trong XP
+### 6.1. TDD in XP
 
-**Test-Driven Development** thường dùng vòng:
+**Test-Driven Development** commonly uses the loop:
 
-1. **Red:** viết một test nhỏ thất bại cho hành vi cần có.
-2. **Green:** bổ sung mức mã cần thiết để test đạt.
-3. **Refactor:** cải thiện cấu trúc khi test vẫn bảo vệ hành vi.
+1. **Red:** write a small failing test for the desired behavior.
+2. **Green:** add the minimal code needed to make the test pass.
+3. **Refactor:** improve structure while tests continue protecting behavior.
 
-Ví dụ quy tắc **lưu cùng khóa yêu thích hai lần không tạo bản ghi trùng**:
+Example of the rule **saving the same favorite course twice does not create duplicate records**:
 
 ~~~java
 @Test
@@ -410,130 +410,130 @@ void savingTheSameCourseTwiceDoesNotCreateDuplicates() {
 }
 ~~~
 
-Test trên chỉ minh họa điều kiện nghiệp vụ; \`favorites\` là fixture hoặc đối tượng kiểm thử do đội định nghĩa. Với hệ thống thật, vẫn cần test về **truy cập trái quyền, lưu trữ bền vững, cạnh tranh đồng thời và lỗi dịch vụ** ở lớp thích hợp.
+The test above only illustrates the business condition; `favorites` is a fixture or test subject defined by the team. In a real system, tests for **unauthorized access, durable persistence, concurrency contention, and service errors** are still needed at appropriate layers.
 
-### 6.2. BDD/Acceptance tests giúp tránh refactor “đúng code nhưng sai nhu cầu”
+### 6.2. BDD/Acceptance Tests Prevent Refactoring "Right Code for the Wrong Need"
 
-Khi một lát cắt cần hành vi rõ ràng, Product Owner/đại diện nghiệp vụ, Developers và testers có thể trao đổi các ví dụ:
+When a slice needs clear behavior, the Product Owner/business representatives, Developers, and testers can discuss examples:
 
 ~~~gherkin
-Feature: Luu khoa hoc yeu thich
+Feature: Save favorite courses
 
-  Scenario: Hoc vien xem lai khoa da luu
-    Given hoc vien A da dang nhap
-    And khoa X ton tai va duoc phep hien thi
-    When A luu khoa X vao danh sach yeu thich
-    And A dang xuat va dang nhap lai
-    Then danh sach yeu thich cua A co khoa X
+  Scenario: Learner revisits a saved course
+    Given learner A is logged in
+    And course X exists and is visible
+    When A saves course X to their favorites list
+    And A logs out and logs back in
+    Then A's favorites list contains course X
 
-  Scenario: Khong tao yeu thich trung
-    Given A da luu khoa X
-    When A gui lai yeu cau luu khoa X
-    Then he thong khong tao ban ghi yeu thich trung
+  Scenario: Do not create duplicate favorites
+    Given A has saved course X
+    When A submits another request to save course X
+    Then the system does not create a duplicate favorite record
 
-  Scenario: Tai khoan khac khong duoc doc du lieu cua A
-    Given hoc vien B da dang nhap
-    And A co danh sach yeu thich rieng
-    When B yeu cau doc danh sach cua A
-    Then he thong tu choi theo chinh sach phan quyen
+  Scenario: Another account cannot read A's data
+    Given learner B is logged in
+    And A has a private favorites list
+    When B requests to read A's list
+    Then the system denies access per the authorization policy
 ~~~
 
-**File Gherkin không phải bằng chứng test đã chạy.** Cần bước kiểm thử thực thi, dữ liệu, phiên bản build và điều kiện môi trường phù hợp. BDD giúp làm rõ **đúng điều cần xây**, còn TDD và chiến lược kiểm thử khác hỗ trợ **xây đúng và thay đổi an toàn**.
+**A Gherkin file is not proof that tests ran.** Executable test steps, test data, build versions, and proper environment conditions are required. BDD clarifies **the right thing to build**, while TDD and other testing strategies support **building it right and changing safely**.
 
-### 6.3. Nhiều lớp kiểm chứng bảo vệ những rủi ro khác nhau
+### 6.3. Multiple Verification Layers Protect Against Different Risks
 
-| Kỹ thuật | Rủi ro được phát hiện tốt | Giới hạn |
+| Technique | Risks detected well | Limitations |
 |---|---|---|
-| **Unit tests** | Logic, trường hợp biên và contract nội bộ | Không tự chứng minh tích hợp dữ liệu, phân quyền toàn hệ thống |
-| **API/contract tests** | Hợp đồng giao tiếp và quy tắc dịch vụ | Không thay thế luồng UI và quyền xuyên suốt |
-| **Integration tests** | Tương tác database, message broker, đối tác/mock có kiểm soát | Môi trường thử phải phản ánh rủi ro và giới hạn thực |
-| **End-to-end tests** | Hành trình người dùng qua nhiều thành phần | Thường chậm/khó duy trì nếu dùng thay mọi lớp khác |
-| **Kiểm thử khám phá** | Các cách dùng, lỗi UX và giả định ít được nghĩ tới | Phụ thuộc kỹ năng, bối cảnh, ghi nhận và thời gian |
-| **Kiểm tra bảo mật, hiệu năng, accessibility** | Thuộc tính chất lượng quan trọng | Cần tiêu chuẩn và điều kiện kiểm chứng theo sản phẩm |
+| **Unit tests** | Logic, edge cases, and internal contracts | Do not prove data integration or system-wide permissions on their own |
+| **API/contract tests** | Communication contracts and service rules | Do not replace end-to-end UI flows and permissions |
+| **Integration tests** | Database, message broker, controlled partner/mock interactions | Test environment must reflect real risks and constraints |
+| **End-to-end tests** | User journeys across multiple components | Often slow/hard to maintain if used in place of every other layer |
+| **Exploratory testing** | Unexpected usage patterns, UX flaws, and overlooked assumptions | Depends on skill, context, documentation, and time |
+| **Security, performance, accessibility checks** | Critical quality attributes | Require product-specific standards and verification conditions |
 
-Không có tỷ lệ unit/integration/E2E chuẩn do Scrum hay XP bắt buộc cho mọi đội. **Chọn test theo rủi ro thực** và duy trì chúng sao cho kết quả tin cậy.
+There is no universal unit/integration/E2E ratio mandated by Scrum or XP for every team. **Select tests based on real risk** and maintain them so results remain trustworthy.
 
-### 6.4. Continuous Integration hỗ trợ thay đổi từng bước
+### 6.4. Continuous Integration Supports Incremental Change
 
-**CI** giúp phát hiện sớm lỗi khi những thay đổi nhỏ được tích hợp thường xuyên vào phiên bản chung. Một năng lực CI hữu ích thường cần:
+**CI** catches bugs early when small changes are integrated frequently into the shared mainline. Useful CI capability typically requires:
 
-- Build có thể lặp lại.
-- Kiểm thử phù hợp chạy trên thay đổi tích hợp, không chỉ máy cá nhân.
-- Lỗi hoặc test bị skip được nhìn thấy và xử lý.
-- Thay đổi nhỏ, dễ truy vết; giảm nhánh tồn tại quá lâu.
-- Có cách khôi phục build ổn định khi cần.
+- Repeatable builds.
+- Appropriate tests running on integrated changes, not just local developer machines.
+- Failures or skipped tests made visible and addressed.
+- Small, traceable changes; minimizing long-lived branches.
+- A way to restore a stable build when needed.
 
-**CI không tự bảo đảm code đúng hoặc sản phẩm tạo giá trị.** Pipeline “xanh” với test không đại diện có thể cho cảm giác an toàn giả. Tuy nhiên, nếu thiếu tích hợp thường xuyên và test hồi quy, việc refactor và giao Increment nhỏ sẽ khó giữ chất lượng.
+**CI does not automatically guarantee correct code or valuable products.** A "green" pipeline with unrepresentative tests creates a false sense of security. Still, without frequent integration and regression tests, refactoring and delivering small Increments make quality hard to maintain.
 
-### 6.5. Definition of Done là ranh giới, không phải thứ để hạ cho vừa Sprint
+### 6.5. Definition of Done Is a Boundary, Not Something to Lower to Fit a Sprint
 
-Nếu dùng Scrum, **Definition of Done (DoD)** mô tả chính thức trạng thái Increment khi các tiêu chuẩn chất lượng áp dụng cho sản phẩm đã được đáp ứng. Một PBI chưa đáp ứng DoD không thể được tính là phần của Increment.
+When using Scrum, the **Definition of Done (DoD)** formally describes the state of the Increment when quality measures required for the product are met. A PBI that fails the DoD cannot be counted as part of an Increment.
 
-Trong thiết kế tiến hóa, có thể **giảm phạm vi tính năng chưa cần**, nhưng không nên **giảm chất lượng của phạm vi đã chọn**. Ví dụ:
+In evolutionary design, you can **reduce unneeded feature scope**, but you should not **reduce the quality of the selected scope**. For example:
 
-- Có thể chưa xây bộ lọc gợi ý nâng cao.
-- Không thể bỏ kiểm tra A/B tách dữ liệu tài khoản chỉ để tính tính năng yêu thích là Done.
-- Có thể chọn một nhà cung cấp thanh toán cho lát cắt đầu.
-- Không thể cấp quyền học khi giao dịch chưa được xác nhận đáng tin rồi hứa “sẽ thêm an toàn Sprint sau”.
+- You can defer building advanced recommendation filters.
+- You cannot skip account isolation A/B checks just to mark the favorites feature Done.
+- You can pick a single payment provider for the first slice.
+- You cannot grant course access before reliably confirming the transaction and promise to "add security next Sprint."
 
-Kết hợp test, CI, DoD và review giúp nhóm cải thiện thiết kế mà vẫn giao phần mềm có thể sử dụng.
+Combining tests, CI, DoD, and reviews enables the team to improve design while still delivering usable software.
 
-## 7. Quản lý “nợ kỹ thuật” mà không dùng nó làm nhãn cho mọi thiết kế đơn giản
+## 7. Managing "Technical Debt" Without Using It as a Label for Every Simple Design
 
-**Technical debt** thường được dùng như ẩn dụ về việc lựa chọn giải pháp kỹ thuật làm tăng chi phí thay đổi hoặc rủi ro về sau. Nó không đồng nghĩa **mọi code chưa hoàn hảo** hoặc **mọi giải pháp đơn giản** đều là nợ xấu.
+**Technical debt** is commonly used as a metaphor for technical choices that increase future change cost or risk. It does **not** mean **all imperfect code** or **every simple solution** is bad debt.
 
-### 7.1. Ba loại tình huống cần phân biệt
+### 7.1. Three Situations to Distinguish
 
-| Tình huống | Ví dụ | Cách ứng xử |
+| Situation | Example | How to handle |
 |---|---|---|
-| **Thiết kế đơn giản có chủ đích** | Dùng một database và service mô-đun rõ cho quy mô hiện tại | Giữ khi đáp ứng yêu cầu, theo dõi trigger mở rộng |
-| **Đánh đổi tạm thời được công bố** | Dùng luồng xử lý nhỏ để kiểm chứng giá trị, biết sẽ cần sửa khi traffic tăng | Ghi giả định, thời hạn/trigger, rủi ro và đường di trú |
-| **Chất lượng thiếu khiến rủi ro không chấp nhận được** | Bỏ phân quyền hoặc tính toàn vẹn giao dịch để đóng ticket | Không xem đây là cách “vay nợ” hợp lệ nếu vi phạm yêu cầu bắt buộc; phải sửa trước khi gọi Done/phát hành theo quy định |
+| **Intentional simple design** | Using one database and a clearly modularized service for current scale | Keep while it meets needs; watch scaling triggers |
+| **Explicitly disclosed temporary trade-off** | Using a small processing flow to validate value, knowing it will need rework as traffic grows | Document assumptions, timeline/triggers, risks, and migration path |
+| **Missing quality causing unacceptable risk** | Skipping authorization or transaction integrity to close a ticket | Do not treat this as valid "borrowing" if it violates mandatory requirements; fix before calling it Done/releasing per policy |
 
-Một prototype có giới hạn dùng nội bộ **không phải production feature**. Nếu nhóm thử một giải pháp tạm trong sandbox, cần nói rõ nơi có thể sử dụng và điều gì chưa được kiểm chứng.
+An internal-only bounded prototype is **not a production feature**. If the team tries a temporary solution in a sandbox, clarify where it may be used and what has not been verified.
 
-### 7.2. Theo dõi nợ bằng tác động, không chỉ bằng điểm “code smell”
+### 7.2. Tracking Debt by Impact, Not Just by "Code Smell" Scores
 
-Một bản ghi nợ kỹ thuật hữu ích:
+A useful technical debt record:
 
 ~~~text
-MUC:
-  Phan logic tinh quyen hoc dang trung lap o 3 vi tri.
+ITEM:
+  Course access eligibility logic is duplicated in 3 places.
 
-TAC DONG:
-  Moi thay doi chinh sach phai sua nhieu noi, da co mot loi hoi quy.
+IMPACT:
+  Every policy change requires editing multiple places; already caused one regression bug.
 
-BANG CHUNG:
-  Duong code lien quan, su co, test thieu, thong tin cycle time.
+EVIDENCE:
+  Related code paths, incident, missing tests, cycle time data.
 
-PHUONG AN:
-  Dua quy tac vao thanh phan chung co test bao ve.
+OPTIONS:
+  Consolidate rule into a shared component protected by tests.
 
-RUI RO NEU TRI HOAN:
-  Sai quyen hoc, tang thoi gian sua cac story lien quan.
+RISK IF DEFERRED:
+  Incorrect course permissions, slower delivery of related stories.
 
-CHI PHI / PHU THUOC:
-  Uoc luong, test, pham vi migration va anh huong.
+COST / DEPENDENCIES:
+  Estimate, tests, migration scope, and impact.
 
-TRIGGER / MOC:
-  Truoc khi mo rong quy tac, hoac khi thay doi tiet lo rui ro cao.
+TRIGGER / MILESTONE:
+  Before expanding rules, or when a change reveals high risk.
 ~~~
 
-Không nên biến danh sách “nợ kỹ thuật” thành mọi sở thích refactoring chưa có hậu quả rõ. Cũng không nên bỏ công việc kỹ thuật quan trọng chỉ vì nó không tạo màn hình mới: khả năng giao giá trị trong tương lai phụ thuộc chất lượng của hệ thống hôm nay.
+Do not turn the "technical debt" list into every refactoring preference lacking clear consequences. Nor should you skip vital technical work simply because it adds no new screen: future value delivery depends on today's system quality.
 
-### 7.3. Nợ kỹ thuật và Product Backlog
+### 7.3. Technical Debt and the Product Backlog
 
-Trong Scrum, Product Owner chịu trách nhiệm tối đa hóa giá trị và quản lý Product Backlog hiệu quả, Developers chịu trách nhiệm chất lượng và tạo Increment. Các khoản đầu tư kỹ thuật ảnh hưởng sản phẩm cần được thảo luận bằng **rủi ro, chi phí trì hoãn và năng lực cần tạo**.
+In Scrum, the Product Owner is accountable for maximizing value and effective Product Backlog management, while Developers are accountable for quality and creating a valuable, useful Increment. Technical investments affecting the product should be discussed in terms of **risk, cost of delay, and needed capability**.
 
-Không phải mỗi refactor một dòng đều phải thành một Product Backlog Item riêng; cải thiện cấu trúc nhỏ trong khi triển khai có thể là phần của công việc đạt DoD. Nhưng một đợt thay thế kiến trúc có tác động lớn, cần năng lực nhiều Sprint hoặc ảnh hưởng roadmap nên được làm minh bạch ở mức kế hoạch phù hợp.
+Not every one-line refactor needs its own Product Backlog Item; small structural improvements during implementation can be part of meeting the DoD. Yet a major architectural replacement requiring multi-Sprint capacity or affecting the roadmap should be made transparent at an appropriate planning level.
 
-## 8. Thay đổi schema và dữ liệu: nơi thiết kế quá muộn có thể rất đắt
+## 8. Changing Schemas and Data: Where Designing Too Late Can Be Very Expensive
 
-Dữ liệu đã lưu thật, nhất là dữ liệu có nhiều consumer và nghĩa vụ lưu trữ, thường **khó đảo ngược hơn code giao diện**. Không nên dùng khẩu hiệu “cứ đổi database khi cần” mà không tính tới tương thích, migration, tính nhất quán và khả năng khôi phục.
+Persisted real data—especially data with multiple consumers and retention obligations—is usually **harder to reverse than UI code**. Never use the slogan "just change the database later" without considering compatibility, migration, consistency, and recoverability.
 
-### 8.1. Ví dụ đổi mô hình yêu thích khóa học
+### 8.1. Example: Evolving the Course Favorites Model
 
-Phiên bản đầu có bảng:
+The first version has the table:
 
 ~~~sql
 CREATE TABLE favorite_course (
@@ -544,158 +544,158 @@ CREATE TABLE favorite_course (
 );
 ~~~
 
-Ví dụ này phù hợp với nhu cầu **mỗi tài khoản lưu một khóa tối đa một lần** trong một hệ thống có kiểu định danh nêu trên. Trong sản phẩm thực, phải thiết kế thêm khóa ngoại, chính sách xóa, truy vấn/chỉ mục, bảo vệ dữ liệu và chuẩn thời gian tương ứng với cơ sở dữ liệu được chọn.
+This example fits the requirement **each account saves a course at most once** in a system with those identifier types. In a real product, you must also design foreign keys, deletion policies, queries/indexes, data protection, and timestamp conventions suited to the chosen database.
 
-Sau đó Product Owner xác nhận nhu cầu **nhiều danh sách riêng** (ví dụ “Muốn học”, “Đang xem”, “Gửi bạn bè”), với quy tắc một khóa có thể thuộc nhiều danh sách. Việc thêm \`list_id\` có thể tác động API, UI, bảng dữ liệu và consumer. Đây là yêu cầu mới có bằng chứng; không có nghĩa nhóm đã sai khi chưa xây mọi loại danh sách từ đầu.
+Later, the Product Owner confirms the need for **multiple custom lists** (e.g., "Want to learn," "Watching," "Shared with friends"), where one course can belong to multiple lists. Adding `list_id` can impact APIs, UI, database tables, and consumers. This is a new requirement backed by evidence; it does not mean the team was wrong for not building every list type from the start.
 
-### 8.2. Expand–migrate–contract thay vì đổi schema phá vỡ ngay
+### 8.2. Expand–Migrate–Contract Instead of Immediate Breaking Schema Changes
 
-Một kế hoạch tiến hóa thường gồm:
+An evolutionary plan typically includes:
 
-1. **Expand:** thêm cấu trúc mới tương thích (bảng/column/API) mà consumer cũ vẫn hoạt động.
-2. **Migrate:** di trú dữ liệu hiện có, cập nhật writers/readers theo từng bước, kiểm chứng tính toàn vẹn và quan sát.
-3. **Contract:** chỉ loại bỏ cấu trúc cũ sau khi consumer đã chuyển, dữ liệu được đối chiếu và có điều kiện an toàn.
+1. **Expand:** add compatible new structures (tables/columns/APIs) while old consumers still work.
+2. **Migrate:** migrate existing data, update writers/readers incrementally, verify integrity, and monitor.
+3. **Contract:** remove old structures only after consumers have switched, data is reconciled, and safety conditions hold.
 
 ~~~mermaid
 flowchart LR
-    A["Dữ liệu/schema cũ đang dùng"] --> B["Expand: thêm cấu trúc tương thích"]
-    B --> C["Migrate: backfill, dual-read/write nếu cần"]
-    C --> D["Kiểm chứng, theo dõi, chuyển consumer"]
-    D --> E{"Đủ bằng chứng và rollback plan?"}
-    E -->|"Chưa"| C
-    E -->|"Có"| F["Contract: loại bỏ phần cũ có kiểm soát"]
+    A["Old data/schema in use"] --> B["Expand: add compatible structures"]
+    B --> C["Migrate: backfill, dual-read/write if needed"]
+    C --> D["Verify, monitor, switch consumers"]
+    D --> E{"Sufficient evidence and rollback plan?"}
+    E -->|"No"| C
+    E -->|"Yes"| F["Contract: remove old parts in a controlled way"]
 ~~~
 
-**Dual-write không tự an toàn**: viết hai nơi có thể lệch dữ liệu nếu lỗi giữa chừng. Cần lựa chọn cách đồng bộ, idempotency, transaction/outbox hoặc reconciliation theo kiến trúc thực. **Rollback schema** có thể không đủ khi dữ liệu đã di trú bất khả nghịch; đôi khi cần kế hoạch roll-forward hoặc phục hồi từ bản sao đã kiểm chứng.
+**Dual-write is not automatically safe**: writing to two places can diverge if errors happen mid-flight. Choose synchronization, idempotency, transaction/outbox, or reconciliation mechanisms suited to the actual architecture. **Schema rollback** may be insufficient once data has migrated irreversibly; sometimes you need a roll-forward plan or restoration from a verified backup.
 
-### 8.3. Một kế hoạch migration cần trả lời
+### 8.3. Questions a Migration Plan Must Answer
 
-| Vấn đề | Câu hỏi |
+| Issue | Questions |
 |---|---|
-| **Compatibility** | Những phiên bản app/client/đối tác nào vẫn dùng cấu trúc cũ? |
-| **Data correctness** | Làm sao bảo đảm không mất hoặc tạo trùng quan hệ yêu thích? |
-| **Cutover** | Khi nào readers/writers chuyển; có thể chuyển từng nhóm không? |
-| **Observability** | Đo số bản ghi, lỗi đọc/ghi, độ trễ, dữ liệu không khớp bằng gì? |
-| **Rollback/recovery** | Khi gặp lỗi, đường khôi phục phù hợp cho code và dữ liệu là gì? |
-| **Privacy/retention** | Dữ liệu cũ có chứa thông tin phải được xóa hoặc hạn chế truy cập không? |
-| **Scale** | Backfill có thể gây khóa bảng, tải hoặc thời gian gián đoạn không? |
+| **Compatibility** | Which app/client/partner versions still use the old structure? |
+| **Data correctness** | How do we ensure no favorite relationships are lost or duplicated? |
+| **Cutover** | When do readers/writers switch; can they switch in cohorts? |
+| **Observability** | How are record counts, read/write errors, latency, and mismatches measured? |
+| **Rollback/recovery** | On failure, what is the right recovery path for code and data? |
+| **Privacy/retention** | Does legacy data hold information that must be deleted or access-restricted? |
+| **Scale** | Can backfilling cause table locks, heavy load, or downtime? |
 
-Không phải một migration nhỏ cần chương trình phê duyệt lớn, nhưng **mức độ thận trọng cần theo tính khó đảo và tác động**.
+Not every small migration needs a massive approval program, but **the level of caution must match irreversibility and impact**.
 
-## 9. Hiệu năng và khả năng mở rộng: thiết kế theo ngưỡng đã hiểu
+## 9. Performance and Scalability: Designing to Understood Thresholds
 
-Một lỗi overengineering phổ biến là chọn kiến trúc phân tán “cho quy mô tương lai” trước khi có dữ liệu tải. Lỗi underdesign tương ứng là **không đo hiệu năng và mặc kệ bottleneck đã có bằng chứng**.
+A common overengineering mistake is picking distributed architecture "for future scale" before having load data. The corresponding underdesign mistake is **failing to measure performance and ignoring evidenced bottlenecks**.
 
-### 9.1. Trả lời câu hỏi về tải trước khi chọn hạ tầng
+### 9.1. Answer Load Questions Before Choosing Infrastructure
 
-- Số người dùng đồng thời và dạng phân phối tải hiện tại là bao nhiêu?
-- Tác vụ nào cần độ trễ thấp và ngưỡng nào là nghĩa vụ thật?
-- Tỷ lệ đọc/ghi và sự tăng trưởng được dự báo dựa trên nguồn nào?
-- Có thời điểm cao điểm theo kỳ khai giảng hoặc chiến dịch không?
-- Những truy vấn nào chậm, vì sao: thiếu chỉ mục, khóa, mạng, xử lý đồng bộ?
-- Thất bại của một thành phần ảnh hưởng gì tới trải nghiệm?
-- Có thể mở rộng theo bước và kiểm tra trước khi phải thay kiến trúc lớn không?
+- What are current concurrent user counts and load distributions?
+- Which operations require low latency, and which thresholds are real obligations?
+- On what sources are read/write ratios and growth forecasts based?
+- Are there seasonal peaks around enrollment openings or campaigns?
+- Which queries are slow, and why: missing indexes, locks, network, or synchronous processing?
+- How does a component failure affect the user experience?
+- Can scaling proceed incrementally and be tested before major architectural changes are required?
 
-### 9.2. Một ví dụ quyết định theo bằng chứng
+### 9.2. An Evidence-Based Decision Example
 
-**Giả định để minh họa:** ở hiện tại, truy vấn danh sách yêu thích đạt độ trễ tốt theo yêu cầu được thống nhất. Chỉ số sử dụng tăng và nhóm đo thấy truy vấn bắt đầu chậm do thiếu chỉ mục theo \`user_id\`. Thay vì lập tức xây cache phân tán, nhóm có thể:
+**Illustrative assumption:** currently, querying the favorites list achieves good latency under agreed requirements. Usage grows, and the team measures that queries begin slowing down due to a missing index on `user_id`. Instead of immediately building a distributed cache, the team can:
 
-1. Xác minh truy vấn và kế hoạch thực thi của database.
-2. Bổ sung/chỉnh chỉ mục phù hợp và kiểm tra tác động lên ghi dữ liệu.
-3. Đo latency, tài nguyên và lỗi sau thay đổi trên tải đại diện.
-4. Xem việc phân trang hoặc giới hạn kích thước kết quả.
-5. Chỉ xem cache/đọc phân tán khi có bằng chứng cần và kế hoạch nhất quán dữ liệu.
+1. Inspect the query and database execution plan.
+2. Add/tune appropriate indexes and verify write-path impact.
+3. Measure latency, resource usage, and errors after the change under representative load.
+4. Consider pagination or result-size limits.
+5. Consider distributed caching/read replicas only when evidence confirms the need and a data consistency plan exists.
 
-Đây là thiết kế tiến hóa: **giải quyết bottleneck được đo**, không chọn công nghệ theo độ nổi tiếng. Nếu hợp đồng đã yêu cầu khối lượng lớn ngay ngày đầu, cần kiểm chứng hiệu năng tương ứng **trước** khi phát hành, không đợi production hỏng.
+This is evolutionary design: **solving measured bottlenecks**, not picking technologies by popularity. If a contract already demands massive volume on day one, verify matching performance **before** release rather than waiting for production to break.
 
-### 9.3. Feature flags và triển khai từng phần
+### 9.3. Feature Flags and Incremental Rollout
 
-Feature flag có thể giảm rủi ro khi thử một thiết kế mới:
+Feature flags can lower risk when trying a new design:
 
-- Bật cho nhóm nhỏ phù hợp.
-- So sánh lỗi/latency hoặc kết quả tác vụ.
-- Tắt nhanh một khả năng nếu an toàn để tắt.
-- Chuyển dần người dùng sau khi có dữ liệu.
+- Enable for an appropriate small group.
+- Compare errors/latency or task outcomes.
+- Quickly disable a capability if safe to disable.
+- Gradually transition users after gathering data.
 
-Nhưng feature flag **không giải quyết mọi thay đổi dữ liệu**, không đảm bảo rollback và có thể tạo nhánh logic phức tạp nếu không được dọn. Cần người phụ trách, thời hạn/điều kiện loại flag và kiểm tra cả trạng thái bật/tắt theo rủi ro.
+However, feature flags **do not solve all data changes**, do not guarantee rollback, and can create complex branching logic if left uncleaned. Assign an owner, set expiration/removal criteria, and test both on/off states based on risk.
 
-### 9.4. Kiến trúc có thể quan sát được là khoản đầu tư “đủ dùng”
+### 9.4. Observable Architecture Is a "Good-Enough" Investment
 
-Nếu nhóm không biết phần mềm lỗi ở đâu, mỗi thay đổi đều khó xác minh. Logging phù hợp, metrics, tracing, correlation ID và cảnh báo có thể tạo **đường kiểm tra thiết kế sau phát hành**. Mức độ đầu tư theo rủi ro; ghi log phải tránh lộ dữ liệu cá nhân hoặc bí mật.
+If a team cannot tell where software is failing, every change is hard to verify. Appropriate logging, metrics, tracing, correlation IDs, and alerts create a **post-release design validation loop**. Invest proportionally to risk; logging must avoid exposing personal data or secrets.
 
-## 10. Tạo thông tin mới trước một quyết định đắt: spikes, prototypes và experiments
+## 10. Creating New Information Before Expensive Decisions: Spikes, Prototypes, and Experiments
 
-Khi thiếu dữ liệu, một phương án thiết kế tốt là **chủ động giảm bất định** thay vì đoán chắc hoặc trì hoãn vô thời hạn.
+When data is lacking, a strong design strategy is **proactively reducing uncertainty** instead of guessing or deferring indefinitely.
 
-### 10.1. Phân biệt ba loại hoạt động
+### 10.1. Distinguishing Three Activities
 
-| Hoạt động | Câu hỏi thường trả lời | Kết quả cần có | Cảnh báo |
+| Activity | Question typically answered | Needed output | Warning |
 |---|---|---|---|
-| **Technical spike** | Có tích hợp API, đạt latency hoặc migrate dữ liệu được không? | Bằng chứng khả thi, giới hạn, rủi ro và lựa chọn tiếp theo | Spike code có thể bỏ, không tự là Increment production |
-| **Prototype** | Giao diện/luồng giải pháp có dễ hiểu không? | Phản hồi người dùng hoặc kiểm tra thiết kế | Prototype chưa đạt an toàn/DoD không được ngụy trang thành sản phẩm |
-| **Product experiment** | Tính năng có cải thiện outcome không? | Dữ liệu hành vi và quyết định đầu tư hay đổi hướng | Kết quả cần phương pháp đo và giới hạn suy luận phù hợp |
+| **Technical spike** | Can we integrate the API, hit latency targets, or migrate data? | Feasibility evidence, limits, risks, and next options | Spike code may be thrown away; it is not automatically a production Increment |
+| **Prototype** | Is the UI/solution flow understandable? | User feedback or design validation | An unsafe/non-DoD prototype must not masquerade as production software |
+| **Product experiment** | Does the feature improve outcomes? | Behavioral data and a decision to invest or pivot | Results require sound measurement methods and proper inference limits |
 
-Một spike tốt có **câu hỏi cụ thể, thời hạn hoặc giới hạn công sức, điều kiện kết thúc và cách báo kết quả**.
+A good spike has **a specific question, timebox or effort cap, exit criteria, and a reporting format**.
 
-### 10.2. Ví dụ spike thanh toán
+### 10.2. Payment Spike Example
 
 ~~~text
-SPK-PAY-01 — Kiem chung callback lap va den muon
+SPK-PAY-01 — Verify duplicate and late callbacks
 
-CAU HOI:
-  Doi tac co the gui callback trung, sai thu tu hoac cham khong?
-  Co cach xac thuc su kien va truy van trang thai dang tin khong?
+QUESTION:
+  Can the partner send duplicate, out-of-order, or delayed callbacks?
+  Is there a reliable way to authenticate events and query status?
 
-PHAM VI:
-  Chi lam ket noi sandbox, xu ly mot bo tinh huong doi tac cong bo.
+SCOPE:
+  Sandbox connection only, exercising a published set of partner scenarios.
 
-BANG CHUNG:
-  Log/trace da an thong tin nhay cam, ket qua test, gioi han sandbox,
-  tai lieu contract va cac truong hop chua kiem chung.
+EVIDENCE:
+  Redacted logs/traces, test results, sandbox limitations,
+  contract docs, and unverified edge cases.
 
-THOI HAN:
-  Ngan, duoc nhom thoa thuan theo gia tri cua thong tin can thu.
+DURATION:
+  Short, agreed by the team based on the value of the information sought.
 
-QUYET DINH SAU SPIKE:
-  Giao dien tich hop, quy tac idempotency, duong loi va pham vi dau tien.
+POST-SPIKE DECISION:
+  Integration interface, idempotency rules, error paths, and first slice scope.
 
-KHONG TUYEN BO:
-  Chua coi giao dich production da an toan hoac dat DoD.
+NON-CLAIMS:
+  Does not claim production transactions are safe or meet DoD.
 ~~~
 
-Spike có thể tạo thông tin quan trọng giúp tránh thiết kế sai mô hình giao dịch. Nhưng nếu thời gian điều tra kéo dài không giới hạn hoặc không dẫn tới quyết định, hoạt động ấy không còn giúp học sớm.
+Spikes generate vital information that prevents designing the wrong transaction model. If investigation drags on without limits or fails to yield a decision, it stops serving early learning.
 
-### 10.3. Quy tắc chọn lúc thực nghiệm
+### 10.3. Rules for Deciding When to Experiment
 
-Hỏi:
+Ask:
 
-1. **Bất định nào có tác động lớn nhất đến thiết kế?**
-2. **Thí nghiệm nhỏ nhất** có thể phân biệt các lựa chọn là gì?
-3. Dữ liệu nào đủ tin cậy để ra quyết định?
-4. Nếu kết quả không rõ, có thể giữ đường thay đổi mở thêm không?
-5. Có rủi ro an toàn/hợp đồng khiến thử trên production không phù hợp không?
+1. **Which uncertainty has the greatest impact on design?**
+2. What is the **smallest experiment** that can distinguish between options?
+3. What data is trustworthy enough to make a decision?
+4. If results are inconclusive, can we keep the change path open a bit longer?
+5. Are there safety/contractual risks making production testing inappropriate?
 
-Với dữ liệu nhạy cảm, nên dùng dữ liệu giả hoặc đã xử lý theo chính sách; không đưa người dùng thật vào một thử nghiệm có rủi ro chưa được phê duyệt.
+For sensitive data, use synthetic or policy-compliant sanitized data; never put real users into an unapproved risky experiment.
 
-## 11. Tình huống xuyên suốt: phát triển tính năng lưu khóa học yêu thích
+## 11. End-to-End Case Study: Developing the Save Favorite Courses Feature
 
-> **Tình huống hoàn toàn giả định để học tập.** Tất cả thời gian, tỷ lệ, mức chi phí và quyết định ở phần này chỉ minh họa cách lập luận; không phải số liệu thực nghiệm hoặc chuẩn kỹ thuật áp dụng chung.
+> **Entirely hypothetical learning scenario.** All durations, percentages, cost levels, and decisions in this section illustrate reasoning only; they are not empirical benchmarks or universal engineering standards.
 
-Một Scrum Team xây nền tảng học trực tuyến với Product Goal: **“Học viên tìm và bắt đầu những khóa phù hợp mà không mất thời gian tìm lại.”** Dữ liệu nghiên cứu ban đầu cho thấy học viên hay mở nhiều khóa để so sánh, nhưng chưa có bằng chứng họ cần một hệ thống gợi ý thông minh hay chia sẻ danh sách cho bạn bè.
+A Scrum Team builds an online learning platform with the Product Goal: **"Learners find and start suitable courses without wasting time searching again."** Initial research shows learners often open multiple courses to compare, yet there is no evidence they need an intelligent recommender or sharing lists with friends.
 
-Product Owner đề xuất PBI:
+The Product Owner proposes a PBI:
 
-> Là học viên đã đăng nhập, tôi muốn lưu khóa học đang quan tâm và xem lại danh sách của mình để tiếp tục so sánh hoặc đăng ký sau.
+> As a logged-in learner, I want to save courses of interest and revisit my list so I can continue comparing or enroll later.
 
-Developers nhận thấy có ba nhóm quyết định:
+Developers identify three groups of decisions:
 
-1. **Hành vi phải đúng ngay:** lưu bền vững, xem lại sau đăng nhập, phân quyền theo tài khoản, không tạo bản ghi trùng, xử lý lỗi trung thực.
-2. **Cấu trúc cần đủ tốt:** trách nhiệm UI/API/storage rõ, dữ liệu có khóa duy nhất, có kiểm thử để sửa an toàn.
-3. **Khả năng còn là giả thuyết:** nhiều danh sách, đồng bộ qua bên thứ ba, social sharing, AI ranking, xử lý tải lớn.
+1. **Behavior that must be right immediately:** durable storage, revisit after login, per-account authorization, no duplicate records, honest error handling.
+2. **Structure that must be good enough:** clear UI/API/storage responsibilities, unique key constraint on data, tests enabling safe edits.
+3. **Capabilities that remain hypotheses:** multiple lists, third-party sync, social sharing, AI ranking, massive load handling.
 
-### 11.1. Hai phương án cực đoan
+### 11.1. Two Extreme Options
 
-**Phương án A — xây trước tương lai chưa có bằng chứng:**
+**Option A — Pre-building an unconfirmed future:**
 
 ~~~text
 Favorites Microservice
@@ -707,899 +707,899 @@ Favorites Microservice
 -> Reporting Data Pipeline
 ~~~
 
-Rủi ro: đội mất nhiều thời gian trước khi học viên dùng được một hành vi đơn giản; độ phức tạp vận hành, tích hợp và kiểm thử tăng. Nếu người dùng chỉ cần lưu và xem lại, phần lớn hạ tầng có thể không đem lại giá trị.
+Risk: the team spends months before learners can use a simple behavior; operational, integration, and testing complexity spikes. If users only need save-and-revisit, most of this infrastructure adds zero value.
 
-**Phương án B — làm tạm đến mức sai nhu cầu:**
+**Option B — Cutting corners until it breaks the need:**
 
 ~~~text
 UI heart.toggleColor()
 -> localStorage["favorites"] = courseId
--> Không xác thực user_id khi đọc API
--> Không có dữ liệu bền vững giữa thiết bị
+-> No user_id verification when reading API
+-> No durable persistence across devices
 ~~~
 
-Rủi ro: user story chưa được đáp ứng, quyền truy cập có thể sai, dữ liệu mất và buộc làm lại luồng đã công bố là hoàn tất.
+Risk: the user story is unmet, permissions may be broken, data gets lost, and the team is forced to redo flows already declared complete.
 
-### 11.2. Phương án C — một lát cắt đúng và có đường phát triển
+### 11.2. Option C — A Solid Slice with Growth Paths
 
-Nhóm thiết kế:
+The team designs:
 
 ~~~mermaid
 flowchart LR
     UI["Course UI / Favorites list"] --> API["Favorites API"]
-    API --> AUTH["Xác thực và phân quyền"]
+    API --> AUTH["Authentication and authorization"]
     API --> SVC["Favorites application logic"]
     SVC --> DB[("favorite_course<br/>unique(user_id, course_id)")]
-    API -. "Mã lỗi và phản hồi" .-> UI
-    TEST["Test API + DB + hai tài khoản"] -. "Kiểm chứng" .-> API
+    API -. "Error codes and responses" .-> UI
+    TEST["API + DB + two-account tests"] -. "Verifies" .-> API
 ~~~
 
-Điều cần giữ:
+What must be preserved:
 
-- UI không là nơi duy nhất quyết định ai sở hữu bản ghi.
-- API kiểm tra danh tính và quyền truy cập tương ứng.
-- Dữ liệu lưu bền vững với ràng buộc duy nhất thích hợp.
-- Yêu cầu lặp được xử lý theo ngữ nghĩa đã thống nhất.
-- Khi lưu thất bại, UI không báo thành công giả.
-- Mã được tích hợp, kiểm thử và đạt DoD áp dụng.
+- UI is never the sole authority deciding record ownership.
+- API verifies identity and corresponding access permissions.
+- Data persists durably with appropriate unique constraints.
+- Duplicate requests follow agreed idempotency semantics.
+- When saving fails, UI never reports false success.
+- Code is integrated, tested, and meets the applicable DoD.
 
-Điều **chưa** cần nếu chưa có bằng chứng:
+What is **not** needed yet without evidence:
 
-- Nhiều loại danh sách công khai.
-- Thuật toán gợi ý dựa trên hành vi.
-- Tích hợp mạng xã hội và API bên ngoài.
-- Hạ tầng phân tán chuyên dụng.
+- Multiple public list types.
+- Behavioral recommendation algorithms.
+- Social media and external API integrations.
+- Dedicated distributed infrastructure.
 
-Một điểm quan trọng: **thiết kế đơn giản không loại trừ ranh giới rõ**. Mô hình sử dụng một database và vài thành phần rõ trách nhiệm có thể dễ bảo trì hơn hệ thống nhiều dịch vụ cho quy mô hiện tại.
+A key takeaway: **simple design does not exclude clear boundaries**. Using one database and a few well-bounded components can be easier to maintain than a multi-service architecture at current scale.
 
-### 11.3. Làm rõ acceptance criteria với Product Owner
+### 11.3. Clarifying Acceptance Criteria with the Product Owner
 
-| ID | Tiêu chí chấp nhận minh họa | Lý do kỹ thuật |
+| ID | Illustrative acceptance criterion | Technical rationale |
 |---|---|---|
-| **AC-01** | Học viên A lưu khóa X và thấy trong danh sách sau đăng xuất/đăng nhập lại | Cần lưu bền vững theo tài khoản |
-| **AC-02** | A lưu X nhiều lần không tạo bản ghi trùng hoặc trạng thái sai | Cần ngữ nghĩa lặp và tính toàn vẹn |
-| **AC-03** | Học viên B không được đọc/sửa danh sách của A | Cần phân quyền server-side, không chỉ ẩn UI |
-| **AC-04** | Khi lưu thất bại, hệ thống không khẳng định thành công và có hướng xử lý phù hợp | Cần xử lý lỗi và phản hồi trung thực |
-| **AC-05** | Khi khóa bị ẩn/xóa theo quy tắc, danh sách không tiết lộ thông tin trái quyền | Cần làm rõ dữ liệu liên kết và chính sách hiển thị |
-| **AC-06** | Giao diện lưu và danh sách có thể sử dụng theo yêu cầu truy cập áp dụng | Tránh thiết kế chỉ chạy với chuột hoặc một trạng thái UI |
+| **AC-01** | Learner A saves course X and sees it in their list after logging out and back in | Requires durable per-account persistence |
+| **AC-02** | Saving X multiple times by A creates no duplicate records or invalid states | Requires idempotency semantics and integrity |
+| **AC-03** | Learner B cannot read or modify A's list | Requires server-side authorization, not just UI hiding |
+| **AC-04** | When saving fails, the system does not claim success and handles the failure appropriately | Requires error handling and honest feedback |
+| **AC-05** | When a course is hidden/removed by policy, the list leaks no unauthorized details | Requires clarifying linked data and visibility policies |
+| **AC-06** | Save controls and list UI are usable per applicable accessibility requirements | Avoids mouse-only or single-state UI designs |
 
-AC là ví dụ **cần được điều chỉnh theo sản phẩm thật**. Với một ứng dụng chỉ cho phép khách vãng lai lưu tạm mà mục tiêu là xem trong cùng thiết bị, chính sách lưu bền vững có thể khác; lúc đó user story phải mô tả đúng mong đợi.
+ACs are examples **that must be adapted to the real product**. For an app letting anonymous guests save temporarily within one device, persistence policy may differ; the user story must reflect exact expectations.
 
-### 11.4. Giai đoạn 1 — chọn cấu trúc ít cam kết không cần thiết
+### 11.4. Phase 1 — Choosing a Structure with Minimal Unnecessary Commitment
 
-Developers cân nhắc ba lựa chọn:
+Developers weigh three options:
 
-| Lựa chọn | Ưu điểm | Rủi ro |
+| Option | Pros | Risks |
 |---|---|---|
-| Local storage | Triển khai rất nhanh, không cần backend | Không đáp ứng đồng bộ theo tài khoản; nguy cơ dùng sai quyền nếu kết hợp API thiếu kiểm tra |
-| DB trong ứng dụng hiện tại | Dễ tích hợp và vận hành, phù hợp dữ liệu bền vững theo tài khoản | Cần đặt ranh giới và kiểm soát schema tốt khi mở rộng |
-| Microservice riêng | Có thể cô lập vòng đời triển khai | Thêm mạng, auth, theo dõi sự cố, CI/CD, dữ liệu và vận hành; lợi ích chưa chắc bù chi phí |
+| Local storage | Very fast to build, no backend needed | Fails cross-device account sync; permission misuse risk if paired with unchecked APIs |
+| DB inside current application | Easy to integrate and operate, fits durable per-account data | Needs clear boundaries and schema discipline as it grows |
+| Dedicated microservice | Isolates deployment lifecycle | Adds networking, auth, incident tracking, CI/CD, data, and ops overhead; benefits unlikely to offset costs yet |
 
-Đội chọn **DB trong ứng dụng hiện tại** vì đáp ứng AC và rủi ro với mức phức tạp hợp lý. Đây không phải khẳng định “monolith luôn tốt hơn microservice”; nếu một hệ thống đã có kiến trúc dịch vụ và yêu cầu khác, lựa chọn có thể thay đổi.
+The team chooses **DB inside the current application** because it meets ACs and risks at reasonable complexity. This does not claim "monolith is always better than microservice"; if a system already has a service architecture and different requirements, the choice may differ.
 
-### 11.5. Giai đoạn 2 — xây Increment có thể kiểm chứng
+### 11.5. Phase 2 — Building a Verifiable Increment
 
-Nhóm thực hiện:
+The team carries out:
 
-1. Tạo ràng buộc dữ liệu, API và kiểm tra server-side.
-2. Bổ sung unit/API/integration tests theo trường hợp quan trọng.
-3. Thử với hai tài khoản tách biệt và qua hai phiên đăng nhập.
-4. Tích hợp thường xuyên với build chung.
-5. Kiểm tra UI trong các trạng thái loading, lỗi, đã lưu/chưa lưu và khả năng truy cập.
-6. Hoàn tất DoD trước khi coi story Done.
-7. Cung cấp cho người dùng phù hợp để nhận phản hồi sau khi đủ điều kiện phát hành.
+1. Creating database constraints, API, and server-side checks.
+2. Adding unit/API/integration tests for key scenarios.
+3. Testing with two separate accounts across two login sessions.
+4. Integrating frequently into the shared build.
+5. Verifying UI across loading, error, saved/unsaved, and accessibility states.
+6. Completing DoD before considering the story Done.
+7. Releasing to appropriate users for feedback once release criteria are met.
 
-Tại Sprint Review, Product Owner và stakeholders kiểm tra Increment thật thay vì chỉ xem mockup. Nếu vẫn chưa có tính năng production, nhóm nói rõ đó là prototype hay kết quả spike; không đánh tráo mức hoàn tất.
+At the Sprint Review, the Product Owner and stakeholders inspect a real Increment instead of mockups. If production functionality is not ready yet, the team clearly labels it a prototype or spike outcome—never misrepresenting completion status.
 
-### 11.6. Giai đoạn 3 — phản hồi giúp quyết định có mở rộng không
+### 11.6. Phase 3 — Feedback Guides Expansion Decisions
 
-Giả sử sau bản phát hành nhỏ, dữ liệu và phỏng vấn cho thấy:
+Suppose after a small release, analytics and interviews reveal:
 
-- Nhiều người dùng quay lại danh sách đã lưu.
-- Một số học viên muốn phân nhóm khóa theo dự định học.
-- Nhiều người không quan tâm việc chia sẻ ra ngoài.
-- Độ trễ truy vấn vẫn trong ngưỡng chất lượng đang áp dụng.
+- Many users return to their saved list.
+- Some learners want to group courses by learning intent.
+- Most users do not care about external sharing.
+- Query latency stays within active quality thresholds.
 
-Product Owner cân nhắc ưu tiên **nhiều danh sách** trước **social sharing**. Developers nhận thấy schema hiện tại cần mở rộng; nhóm thiết kế migration theo bước thay vì bỏ bảng cũ ngay.
+The Product Owner considers prioritizing **multiple lists** ahead of **social sharing**. Developers see the current schema needs extension; the team designs a staged migration instead of dropping the old table immediately.
 
-Đây là **chi phí tiến hóa có căn cứ từ nhu cầu mới**. Không nên gọi mọi thay đổi schema là “nợ do thiết kế kém” nếu lựa chọn ban đầu đã phù hợp với dữ liệu và rủi ro lúc đó.
+This is **evidence-based evolution cost driven by new needs**. Never call every schema change "bad-design debt" when the initial choice fit the data and risks known at the time.
 
-### 11.7. Giai đoạn 4 — khi tải lớn lên
+### 11.7. Phase 4 — When Load Grows
 
-Giả sử lượng yêu thích tăng mạnh theo kỳ khai giảng, nhóm đo thấy:
+Suppose favorites surge during an enrollment season, and the team observes:
 
-- Một truy vấn danh sách chậm khi trả về quá nhiều khóa.
-- Một số request không được phân trang.
-- CPU database tăng trong đợt marketing.
+- One list query slows down when returning too many courses.
+- Some requests are unpaginated.
+- Database CPU spikes during marketing campaigns.
 
-Nhóm không lập tức tách microservice. Trước tiên:
+The team does not immediately split out a microservice. First:
 
-1. Đối chiếu SLO hoặc ngưỡng thực đã thỏa thuận.
-2. Tối ưu truy vấn/indexing và thêm phân trang phù hợp.
-3. Kiểm tra tải đại diện, nhất là trường hợp đọc đồng thời.
-4. Cân nhắc cache hoặc replica nếu số liệu vẫn cho thấy cần.
-5. Đặt điều kiện và đường chuyển nếu cần tách thành dịch vụ sau này.
+1. Check agreed SLOs or real thresholds.
+2. Optimize queries/indexing and add appropriate pagination.
+3. Run representative load tests, especially concurrent reads.
+4. Evaluate caching or read replicas if metrics still show need.
+5. Define conditions and transition paths if separating into a service is needed later.
 
-Một kiến trúc phân tán có thể hợp lý ở tương lai, nhưng **mốc đầu tư xuất hiện khi lợi ích vượt chi phí và rủi ro** chứ không vì một tỷ lệ traffic bất kỳ được chép từ bài hướng dẫn khác.
+Distributed architecture may make sense in the future, yet **the investment threshold arrives when benefits outweigh costs and risks**—not at an arbitrary traffic number copied from another blog post.
 
-### 11.8. Những điều cần học từ tình huống
+### 11.8. Lessons from the Scenario
 
-**Làm tốt:** hoàn tất tính năng hiện tại với dữ liệu, quyền và chất lượng đúng; có test, ranh giới và cách đo để thay đổi sau.
+**Done well:** completed the current feature with sound data, permissions, and quality; established tests, boundaries, and measurements enabling future change.
 
-**Không cần làm ngay:** mô hình gợi ý hoặc nền tảng phân tán chưa có nhu cầu được chứng minh.
+**Unnecessary right away:** recommender models or distributed infrastructure lacking evidenced demand.
 
-**Không được bỏ:** tính đúng đắn, DoD, bảo mật, khả năng khôi phục dữ liệu và bằng chứng kiểm thử liên quan.
+**Non-negotiable:** correctness, DoD, security, data recoverability, and relevant test evidence.
 
-**Khi thay đổi:** mở rộng khi có dữ liệu, đánh giá chi phí di trú và dùng từng bước tương thích để tránh rủi ro “big bang”.
+**When changing:** expand based on data, assess migration costs, and use compatible incremental steps to avoid "big bang" risk.
 
-## 12. Khi nào nên đầu tư thêm thiết kế trước khi thêm tính năng?
+## 12. When Should You Invest More in Design Before Adding Features?
 
-Độ sâu thiết kế phải tỷ lệ với **nguy cơ nếu sai**, không phải với độ hấp dẫn công nghệ.
+Design depth must be proportional to the **danger of getting it wrong**, not the allure of technology.
 
-### 12.1. Một bảng gợi ý quyết định
+### 12.1. Decision Guidance Table
 
-| Tình huống | Dấu hiệu | Can thiệp phù hợp |
+| Situation | Signals | Appropriate intervention |
 |---|---|---|
-| **Thêm trường UI ít rủi ro** | Đã hiểu hành vi, thay đổi cục bộ, có test | Thiết kế đơn giản và thử nhanh |
-| **Thêm đối tác thanh toán** | API chưa rõ, callback lặp, dữ liệu có tiền | Spike/contract tests, ranh giới tích hợp, idempotency, kiểm tra bảo mật |
-| **Thêm loại khóa học mới** | Quy tắc đang lặp qua nhiều module | Refactor phần chung đã hiểu; tránh tạo framework tổng quát trước khi thấy biến thể thực |
-| **Tách database** | Nhiều consumer, dữ liệu lịch sử lớn | ADR, kế hoạch tương thích/migration, đo và rollback/roll-forward |
-| **Tăng tải rõ rệt** | Latency vượt mục tiêu, truy vấn nóng | Đo bottleneck, tối ưu theo bằng chứng, cân nhắc kiến trúc mới theo ngưỡng |
-| **Một tính năng chưa rõ nhu cầu** | Có giả thuyết nhưng ít bằng chứng người dùng | Prototype hoặc experiment giới hạn; trì hoãn đầu tư kiến trúc lớn |
-| **Báo lỗi hồi quy lặp đi lặp lại** | Mỗi thay đổi nhỏ gây hỏng nơi khác | Tăng test, cải thiện CI, refactor vùng phụ thuộc cao |
-| **Khung/phương pháp tổ chức không hiệu quả** | Họp đủ nhưng nhiều item chưa Done | Nhìn DoD, phụ thuộc, WIP và quyền quyết định; không giải quyết bằng thêm ceremony đơn thuần |
+| **Low-risk UI field addition** | Behavior understood, local edit, tests exist | Simple design and quick trial |
+| **Adding a payment partner** | Unclear API, duplicate callbacks, monetary data | Spike/contract tests, integration boundary, idempotency, security checks |
+| **Adding a new course type** | Rules duplicated across modules | Refactor understood common parts; avoid generic framework before seeing real variants |
+| **Splitting a database** | Multiple consumers, large historical data | ADR, compatibility/migration plan, measurement, and rollback/roll-forward |
+| **Clear load increase** | Latency exceeds targets, hot queries | Measure bottlenecks, optimize by evidence, consider new architecture at thresholds |
+| **Feature with unclear demand** | Hypothesis exists but little user evidence | Limited prototype or experiment; defer major architectural investment |
+| **Repeated regression reports** | Every small edit breaks something elsewhere | Increase tests, strengthen CI, refactor tightly coupled areas |
+| **Ineffective team process** | Meetings held but many items remain undone | Examine DoD, dependencies, WIP, and decision authority; don't add ceremonies blindly |
 
-Đây là **heuristic để thảo luận**, không phải máy tự quyết kiến trúc. Hai đội có hệ thống và mức rủi ro khác nhau có thể chọn đầu tư khác nhau.
+These are **discussion heuristics**, not an automated architecture decision machine. Two teams with different systems and risk profiles may choose different investments.
 
-### 12.2. Cách nhìn theo “chi phí làm lại” và “chi phí chuẩn bị”
+### 12.2. Comparing "Rework Cost" vs. "Preparation Cost"
 
-Giả sử hai phương án cho cùng một chức năng:
+Suppose two options exist for the same capability:
 
-| Thành phần cân nhắc | Chuẩn bị thêm hôm nay | Không chuẩn bị, sửa sau |
+| Factor | More preparation today | Less preparation, fix later |
 |---|---|---|
-| Phí thiết kế/kiểm chứng ban đầu | Cao hơn | Thấp hơn |
-| Khả năng cần phần bổ sung | Có thể thấp hoặc chưa biết | Có thể thấp hoặc chưa biết |
-| Rủi ro di trú dữ liệu | Có thể giảm nếu thiết kế đúng | Có thể tăng nếu quyết định đầu phụ thuộc nhiều |
-| Chi phí vận hành duy trì | Có thể tăng nếu thêm hạ tầng | Có thể thấp hơn ở giai đoạn đầu |
-| Thời gian đến phản hồi người dùng | Có thể lâu hơn | Có thể sớm hơn |
-| Độ linh hoạt khi thay đổi | Phụ thuộc thiết kế thật, không chỉ số lớp | Phụ thuộc ranh giới, tests và dữ liệu đã công bố |
+| Initial design/verification cost | Higher | Lower |
+| Likelihood of needing the extra capability | May be low or unknown | May be low or unknown |
+| Data migration risk | May be lower if designed well | May rise if early choices acquire many dependents |
+| Ongoing operational cost | May rise if extra infrastructure is added | Likely lower early on |
+| Time to user feedback | May be longer | Likely shorter |
+| Flexibility when changing | Depends on real design, not class count | Depends on boundaries, tests, and published data |
 
-Đội cần **đặt thời gian đến phản hồi và giá trị học tập vào phép so sánh**, không chỉ số giờ code hôm nay và số giờ refactor trong tương lai.
+The team must **factor time to user feedback and learning value into the comparison**, not just coding hours today versus refactoring hours tomorrow.
 
-### 12.3. “Thiết kế trước ít” không có nghĩa “để trống những ràng buộc”
+### 12.3. "Less Upfront Design" Does Not Mean "Leaving Constraints Blank"
 
-Ví dụ sản phẩm phải xử lý dữ liệu tài chính hoặc đáp ứng khả năng truy cập theo chuẩn đã áp dụng. Một thiết kế đủ dùng có thể rất nhỏ về phạm vi, nhưng phải **đủ kỹ để thỏa điều kiện đó**.
+Suppose a product handles financial data or must meet applicable accessibility standards. A good-enough design can be very narrow in scope, yet must be **thorough enough to satisfy those conditions**.
 
-Nếu người ra quyết định yêu cầu “cắt toàn bộ logging và test để giảm tiến độ”, Developers cần giải thích:
+If a decision-maker demands "cut all logging and tests to hit the schedule," Developers need to explain:
 
-- Những rủi ro nào tăng và không thể chấp nhận?
-- Có thể **giảm phạm vi** mà vẫn giữ điều kiện chất lượng không?
-- Có thể **tự động hóa** hoặc **dùng lại hạ tầng** để giảm chi phí kiểm chứng không?
-- Ai có quyền quyết định rủi ro ngoài phạm vi nhóm?
+- Which risks increase unacceptably?
+- Can we **reduce scope** while preserving quality conditions?
+- Can we **automate** or **reuse infrastructure** to lower verification costs?
+- Who holds authority to accept risks outside the team's scope?
 
-Không tự chọn bỏ kiểm soát có nghĩa vụ pháp lý; cũng không gọi mọi bước giấy tờ là “bắt buộc” nếu chưa kiểm tra căn cứ thật.
+Never choose to drop legally mandated controls; equally, never label every paperwork step "mandatory" without verifying real grounds.
 
-## 13. Scrum, Kanban và XP giúp thiết kế tiến hóa như thế nào?
+## 13. How Scrum, Kanban, and XP Support Evolutionary Design
 
-Thiết kế tiến hóa không phải sự kiện Scrum mới hoặc kỹ thuật được Kanban bắt buộc. Nó là cách ra quyết định kỹ thuật được hỗ trợ bởi **phản hồi, chất lượng và quản lý dòng công việc**.
+Evolutionary design is not a new Scrum event or a practice mandated by Kanban. It is a way of making technical decisions supported by **feedback, quality, and workflow management**.
 
-### 13.1. Scrum: mục tiêu và Increment tạo nhịp học
+### 13.1. Scrum: Goals and Increments Create Learning Cadence
 
-Trong Scrum:
+In Scrum:
 
-- **Product Goal** giúp đánh giá vì sao một khoản đầu tư thiết kế đáng làm.
-- **Product Backlog** phản ánh cả giá trị, rủi ro và khả năng sản phẩm cần được cải thiện.
-- **Sprint Goal** tạo trọng tâm để Developers chọn lát cắt và cân nhắc những công việc kỹ thuật hỗ trợ.
-- **Definition of Done** bảo vệ Increment khỏi trạng thái “code xong nhưng chưa tích hợp”.
-- **Sprint Review** giúp kiểm tra phần mềm và bối cảnh người dùng, điều chỉnh thứ tự.
-- **Sprint Retrospective** giúp đội cải tiến cách thiết kế, kiểm thử, cộng tác và xử lý phụ thuộc.
+- **Product Goal** helps assess why a design investment is worth making.
+- **Product Backlog** reflects value, risk, and product capabilities needing improvement.
+- **Sprint Goal** provides focus so Developers select slices and weigh supporting technical work.
+- **Definition of Done** protects the Increment from "coded but unintegrated."
+- **Sprint Review** inspects the software and user context to adjust ordering.
+- **Sprint Retrospective** helps the team improve design, testing, collaboration, and dependency handling.
 
-Scrum Guide không quy định một công thức kiến trúc hay bắt buộc TDD, ADR, microservice, story point hoặc CI tool cụ thể. Nhóm phải chọn thực hành kỹ thuật phù hợp để **thực sự tạo Increment đáp ứng DoD**.
+The Scrum Guide does not prescribe an architecture formula or mandate TDD, ADRs, microservices, story points, or specific CI tools. The team must select technical practices suited to **actually creating an Increment that meets the DoD**.
 
-**Quan trọng:** Không thể gọi một PBI chưa đạt DoD là Done với lý do “chúng ta theo thiết kế tiến hóa, sẽ sửa sau”. Thiết kế tiến hóa điều chỉnh cấu trúc sau khi học, không hợp thức hóa phần mềm thiếu chất lượng.
+**Important:** You cannot call a PBI that fails DoD "Done" on the grounds that "we follow evolutionary design and will fix it later." Evolutionary design adjusts structure after learning; it does not legitimize substandard software.
 
-### 13.2. Kanban: kiểm soát số thay đổi dở dang
+### 13.2. Kanban: Controlling Work-in-Progress Changes
 
-Khi nhiều tính năng được bắt đầu trước khi cái cũ tích hợp xong, việc cải thiện thiết kế sẽ khó: có nhiều nhánh code, nhiều migration song song, nhiều phụ thuộc và khó biết thay đổi nào gây lỗi.
+When many features start before earlier ones finish integrating, improving design becomes difficult: multiple code branches, parallel migrations, tangled dependencies, and unclear blame for failures.
 
-Kanban có thể giúp:
+Kanban helps by:
 
-- Trực quan hóa workflow phát triển–review–kiểm thử–triển khai.
-- Giới hạn **WIP** để giảm số thay đổi cùng dở.
-- Kéo công việc theo năng lực của bước sau.
-- Dùng **work item age** để thấy item đang bị chặn.
-- Dùng **cycle time** và **throughput** để nhìn khả năng hoàn tất.
-- Tạo chính sách rõ cho bug, nợ kỹ thuật, migration và việc khẩn.
+- Visualizing the develop–review–test–deploy workflow.
+- Limiting **WIP** to reduce concurrent unfinished changes.
+- Pulling work according to downstream capacity.
+- Using **work item age** to spot blocked items.
+- Using **cycle time** and **throughput** to see completion capability.
+- Establishing clear policies for bugs, technical debt, migrations, and urgent items.
 
-Không nhất thiết mọi item refactor phải đứng thành cột riêng. Nhưng nếu một thay đổi kiến trúc lớn nhiều Sprint không được nhìn thấy trong dòng công việc và dự báo, nhóm dễ tự che chi phí của nó.
+Not every refactor item needs a separate column. However, if a large multi-Sprint architectural change stays invisible in workflow tracking and forecasts, the team masks its true cost.
 
-### 13.3. XP: kỹ thuật để chi phí thay đổi không tăng mất kiểm soát
+### 13.3. XP: Engineering Practices Keep Change Costs Controlled
 
-XP đóng góp những thực hành thường phù hợp với thiết kế tiến hóa:
+XP contributes practices well aligned with evolutionary design:
 
-- **TDD** để phát hiện lỗi logic và hỗ trợ refactoring.
-- **Refactoring** liên tục để cải thiện cấu trúc có căn cứ.
-- **Simple design** để tránh tính tổng quát không cần.
-- **Continuous Integration** và phát hành nhỏ để kiểm tra thay đổi sớm.
-- **Pair programming/collective ownership** khi phù hợp để chia sẻ hiểu biết.
-- **On-site customer/Whole Team** để làm rõ ưu tiên và hành vi thường xuyên.
-- **Sustainable pace** giúp nhóm cải tiến bền vững qua nhiều vòng, không phải trả giá bằng kiệt sức.
+- **TDD** to catch logic defects and support refactoring.
+- **Continuous refactoring** to improve structure based on evidence.
+- **Simple design** to avoid unneeded generality.
+- **Continuous Integration** and small releases to verify changes early.
+- **Pair programming/collective ownership** when helpful to share understanding.
+- **On-site customer/Whole Team** to clarify priorities and behavior regularly.
+- **Sustainable pace** so the team improves steadily over cycles instead of burning out.
 
-**Không phải cứ dùng XP thì mọi thay đổi sẽ rẻ.** Migration dữ liệu lớn, tích hợp đối tác hoặc thay giao thức công khai vẫn cần phân tích rủi ro, kế hoạch triển khai và bằng chứng.
+**Using XP does not make every change cheap.** Large data migrations, partner integrations, or public protocol changes still require risk analysis, rollout plans, and evidence.
 
-### 13.4. Một bảng tổng hợp
+### 13.4. Summary Table
 
-| Cách tiếp cận | Phần hỗ trợ thiết kế tiến hóa | Giới hạn cần nhớ |
+| Approach | How it supports evolutionary design | Limitations to remember |
 |---|---|---|
-| **Scrum** | Mục tiêu, cơ hội kiểm tra Increment và cải tiến định kỳ | Không chỉ định toàn bộ kiến trúc/kiểm thử |
-| **Kanban** | Giới hạn việc dở, nhìn điểm chặn và thời gian dòng công việc | Không tự làm code dễ thay hay chứng minh giá trị |
-| **XP** | Simple design, tests, CI, refactoring, phản hồi khách hàng | Không xóa rủi ro dữ liệu, hệ thống ngoài và tổ chức |
-| **DevOps** | Triển khai theo bước, quan sát production, kiểm soát thay đổi | Tăng deploy không có nghĩa tự động an toàn |
-| **Product discovery** | Giảm đầu tư vào giải pháp sai nhu cầu | Prototype/khảo sát không tự là tính năng đạt DoD |
-| **Lean** | Nhìn toàn dòng giá trị và tránh làm quá sớm | “Giảm lãng phí” không đồng nghĩa cắt kiểm thử/tuân thủ |
+| **Scrum** | Goals, regular Increment inspection, and periodic improvement | Does not specify full architecture or testing techniques |
+| **Kanban** | Limits unfinished work, surfaces bottlenecks and flow times | Does not automatically make code changeable or prove value |
+| **XP** | Simple design, tests, CI, refactoring, customer feedback | Does not erase data, external system, and organizational risks |
+| **DevOps** | Incremental deployment, production observability, change control | More deployments do not automatically mean safe deployments |
+| **Product discovery** | Reduces investment in solutions for wrong needs | Prototypes/research are not automatically DoD-compliant features |
+| **Lean** | Views the whole value stream and avoids premature work | "Reducing waste" does not mean cutting testing or compliance |
 
-Các thực hành có thể kết hợp có chủ đích theo trở ngại được quan sát. Không cần áp mọi kỹ thuật như một danh sách chứng nhận “Agile đủ bộ”.
+Practices can be combined deliberately to address observed obstacles. You do not need every technique as a checklist for "full Agile compliance."
 
-## 14. Kiểm tra mức độ linh hoạt của kiến trúc bằng bằng chứng
+## 14. Verifying Architectural Flexibility with Evidence
 
-Một câu dễ gây hiểu lầm là: **“Chúng ta phải thiết kế cho dễ thay đổi.”** Dễ thay đổi ở đâu, cho nhu cầu nào, bằng chứng gì?
+An easily misunderstood statement is: **"We must design for easy change."** Easy to change where, for what needs, and by what evidence?
 
-### 14.1. Một số tín hiệu định tính
+### 14.1. Qualitative Signals
 
-- Developers có thể xác định tương đối nhanh phần code chịu trách nhiệm cho một quy tắc.
-- Thay đổi nghiệp vụ nhỏ ít khi buộc sửa nhiều module không liên quan.
-- Các quyết định quan trọng có lý do và đường xem lại.
-- Phần phụ thuộc đối tác được cô lập đủ để kiểm thử và thay đổi.
-- Phân quyền, dữ liệu, validation và error handling không bị rải rác khó kiểm soát.
-- Hệ thống có thể sửa, tích hợp và triển khai với rủi ro hợp lý.
+- Developers can locate the code responsible for a rule relatively quickly.
+- Minor business changes rarely require editing multiple unrelated modules.
+- Major decisions record rationale and review triggers.
+- Partner dependencies are sufficiently isolated for testing and replacement.
+- Authorization, data, validation, and error handling are not scattered uncontrollably.
+- The system can be modified, integrated, and deployed at reasonable risk.
 
-### 14.2. Một số phép đo có thể dùng
+### 14.2. Measurable Signals
 
-| Tín hiệu | Câu hỏi được hỗ trợ | Cảnh báo diễn giải |
+| Signal | Question supported | Interpretation warning |
 |---|---|---|
-| **Change lead/cycle time** | Thay đổi thông thường mất bao lâu tới khi đạt Done? | Phụ thuộc kích thước, loại việc, môi trường, đội |
-| **Lỗi hồi quy sau thay đổi** | Kiến trúc và kiểm thử có bảo vệ hành vi cũ không? | Cần xem mức nghiêm trọng, số thay đổi và cách phát hiện |
-| **Số vùng mã bị ảnh hưởng khi thay đổi một quy tắc** | Có phụ thuộc lan rộng bất hợp lý không? | Một thay đổi lớn hợp lệ vẫn có thể đụng nhiều module |
-| **Thời gian phát hiện/sửa lỗi tích hợp** | CI và ranh giới có cho phản hồi sớm không? | Không chỉ đo số lỗi, vì phát hiện sớm có thể tăng số lỗi được ghi nhận |
-| **Thời gian và sự cố khi migration** | Dữ liệu có thể thay đổi an toàn không? | Gắn với độ lớn và tính bất khả nghịch của dữ liệu |
-| **Latency/error rate của luồng trọng yếu** | Thiết kế có đáp ứng chất lượng sử dụng không? | Cần ngưỡng theo nhu cầu thực, không dùng chuẩn tưởng tượng |
-| **Work item age/WIP** | Công việc thiết kế hoặc refactor có bị kẹt không? | Không tự chứng minh cấu trúc tốt hay xấu |
+| **Change lead/cycle time** | How long does a typical change take to reach Done? | Depends on item size, work type, environment, and team |
+| **Post-change regressions** | Do architecture and tests protect existing behavior? | Consider severity, change volume, and detection methods |
+| **Code areas touched per rule change** | Is there unreasonable change propagation? | A legitimate large feature can validly touch many modules |
+| **Integration bug detection/fix time** | Do CI and boundaries provide early feedback? | Do not count bug totals alone; earlier detection can raise recorded counts |
+| **Migration duration and incidents** | Can data evolve safely? | Tied to data volume and irreversibility |
+| **Critical flow latency/error rate** | Does design meet operational quality? | Needs thresholds tied to real demand, not imaginary targets |
+| **Work item age/WIP** | Are design or refactor items getting stuck? | Does not alone prove good or bad structure |
 
-Không có chỉ số đơn lẻ nào đo được “độ tốt của kiến trúc”. Các chỉ số chỉ có giá trị khi nối với **thay đổi cụ thể và quyết định cụ thể**.
+No single metric measures "architectural goodness." Metrics only hold value when tied to **specific changes and specific decisions**.
 
-### 14.3. Architecture fitness functions
+### 14.3. Architecture Fitness Functions
 
-Trong thực hành kiến trúc tiến hóa, **architecture fitness functions** là những phép kiểm chứng hoặc đánh giá giúp xem hệ thống còn đáp ứng đặc tính kiến trúc mong muốn không. Chúng có thể:
+In evolutionary architecture practice, **architecture fitness functions** are checks or evaluations assessing whether the system continues to preserve desired architectural characteristics. They can be:
 
-- **Tự động:** test bảo vệ ranh giới package/module; kiểm tra dependency rules; test contract; kiểm tra hiệu năng dưới tải đại diện.
-- **Bán tự động:** kiểm tra migration, phục hồi hoặc cấu hình triển khai.
-- **Thủ công theo chu kỳ:** rà soát rủi ro kiến trúc, khả năng bảo trì hoặc nghĩa vụ pháp lý chưa tự động hóa được.
+- **Automated:** package/module boundary tests; dependency rule checks; contract tests; performance checks under representative load.
+- **Semi-automated:** migration, recovery, or deployment configuration checks.
+- **Periodic manual reviews:** assessing architectural risks, maintainability, or legal obligations not yet automated.
 
-Ví dụ:
+Example:
 
 ~~~text
-Thuoc tinh can bao ve:
-  Logic cap quyen khong phu thuoc truc tiep UI controller.
+Characteristic to protect:
+  Authorization logic must not depend directly on UI controllers.
 
-Phep kiem chung:
-  Test kien truc/kiem tra dependency + code review tai module lien quan.
+Verification check:
+  Architecture/dependency test + code review in related modules.
 
-Trigger xem lai:
-  Khi them mot kenh moi hay thay doi mo hinh phan quyen.
+Review trigger:
+  When adding a new channel or changing the authorization model.
 ~~~
 
-Không phải dự án nhỏ phải xây một nền tảng đo fitness phức tạp. Chỉ thêm kiểm tra khi chúng **bảo vệ một quyết định đáng giá và có nguy cơ bị phá vỡ**.
+Small projects do not need a complex fitness measurement platform. Add checks only when they **protect a worthwhile decision at risk of erosion**.
 
-### 14.4. Dùng thang thay đổi thay vì thang công nghệ
+### 14.4. Use a Change Scale Instead of a Technology Scale
 
-Không hỏi chỉ:
+Do not ask merely:
 
-> “Chúng ta dùng microservice hay monolith, PostgreSQL hay NoSQL, synchronous hay event-driven?”
+> "Should we use microservices or monolith, PostgreSQL or NoSQL, synchronous or event-driven?"
 
-Hãy hỏi:
+Ask:
 
-- Khi quy tắc nghiệp vụ đổi, **phạm vi ảnh hưởng** là gì?
-- Khi lỗi xuất hiện, **phát hiện và khôi phục** mất bao lâu?
-- Khi dữ liệu cần di trú, **có thể chuyển từng bước** không?
-- Khi người dùng yêu cầu tính năng chưa dự đoán, **chi phí thêm** có hợp lý không?
-- Từ lúc một giả thuyết xuất hiện tới lúc **nhận phản hồi người dùng** mất bao lâu?
+- When a business rule changes, what is the **blast radius**?
+- When an error happens, how long do **detection and recovery** take?
+- When data must migrate, can it **transition incrementally**?
+- When users request an unforeseen feature, is the **cost of addition** reasonable?
+- From when a hypothesis forms to **receiving user feedback**, how long does it take?
 
-Sự linh hoạt không nằm ở tên công nghệ; nó thể hiện qua **khả năng thay đổi sản phẩm đúng và an toàn trong bối cảnh thật**.
+Flexibility does not reside in technology names; it shows up in **the ability to change the product accurately and safely in its real context**.
 
-## 15. Những ranh giới của thiết kế tiến hóa
+## 15. Boundaries of Evolutionary Design
 
-### 15.1. Phần cứng, chứng nhận và an toàn nghiêm ngặt
+### 15.1. Hardware, Certification, and Strict Safety
 
-Trong thiết bị y tế, điều khiển công nghiệp hoặc các hệ thống có điều kiện chứng nhận đặc biệt, không thể dùng cách “phát hành rồi xem người dùng phản hồi” cho các nguy cơ an toàn chưa được xử lý.
+In medical devices, industrial controls, or systems with strict certification mandates, you cannot use "release and watch user feedback" for unmitigated safety hazards.
 
-Có thể vẫn phát triển tăng dần bằng mô phỏng, nguyên mẫu, thử nghiệm có kiểm soát và bằng chứng từng giai đoạn, nhưng phải **đáp ứng điều kiện kiểm định** trước khi sử dụng trong bối cảnh tương ứng. Thiết kế trước có thể cần sâu hơn ở những phần khó đảo ngược hoặc có rủi ro lớn.
+You can still develop incrementally using simulations, prototypes, controlled trials, and staged evidence, yet you must **satisfy certification criteria** before deployment in the target context. Upfront design may need greater depth for irreversible or high-hazard parts.
 
-### 15.2. Hệ thống legacy khó thay đổi
+### 15.2. Hard-to-Change Legacy Systems
 
-Một hệ thống cũ không có test, dữ liệu ràng buộc chặt và deploy thủ công có chi phí refactor cao. “Cứ thay đổi nhỏ” là lời khuyên chưa đủ.
+An old system lacking tests, with tightly coupled data and manual deployments, carries high refactoring costs. "Just make small changes" is insufficient advice.
 
-Cách tiếp cận có thể gồm:
+Approaches can include:
 
-1. Xây **characterization tests** hoặc kiểm chứng hành vi hiện có ở vùng cần sửa.
-2. Tạo seam hoặc ranh giới để thay đổi từng phần mà không viết lại toàn bộ.
-3. Đặt điểm quan sát lỗi/dữ liệu để biết thay đổi có gây hồi quy không.
-4. Chọn lát cắt có giá trị để tập trung cải tiến.
-5. Di trú theo giai đoạn khi có phụ thuộc nhiều consumer.
+1. Building **characterization tests** or verifying current behavior in areas being edited.
+2. Creating seams or boundaries to replace parts incrementally rather than rewriting all at once.
+3. Adding error/data observability to detect regressions.
+4. Picking valuable slices to focus improvement efforts.
+5. Migrating in stages when multiple consumers depend on the system.
 
-Không nhất thiết phải hiểu hoặc viết lại mọi góc của hệ thống trước khi tạo giá trị, nhưng **không thể bỏ qua những chỗ không an toàn chỉ bằng cách gọi đó là legacy**.
+You do not have to understand or rewrite every corner of the system before delivering value, yet you **cannot ignore unsafe areas simply by calling them legacy**.
 
-### 15.3. API công khai và hợp đồng đối tác
+### 15.3. Public APIs and Partner Contracts
 
-Một API đã có khách hàng bên ngoài sử dụng khó thay đổi tự do như hàm private. Cần nghĩ sớm về:
+An API already used by external customers cannot be modified as freely as a private method. Think early about:
 
-- Versioning và tương thích ngược.
-- Ngữ nghĩa trường dữ liệu, mã lỗi và định danh.
-- Quy tắc xác thực, phân quyền và giới hạn sử dụng.
-- Kế hoạch thông báo, chuyển consumer và loại phiên bản cũ.
+- Versioning and backward compatibility.
+- Semantics of fields, error codes, and identifiers.
+- Authentication, authorization, and rate-limiting rules.
+- Communication, consumer migration, and deprecation schedules.
 
-Thiết kế API “đủ dùng” không có nghĩa thêm mọi tham số dự đoán trước; nó có nghĩa **hợp đồng hiện tại rõ, có kiểm chứng và có đường tiến hóa được quản lý**.
+"Good-enough" API design does not mean adding every speculative parameter upfront; it means **a clear current contract, verified and equipped with a managed evolutionary path**.
 
-### 15.4. Hệ thống phân tán và nhất quán dữ liệu
+### 15.4. Distributed Systems and Data Consistency
 
-Thêm message queue hoặc tách service có thể giải quyết một số yêu cầu, nhưng cũng tạo:
+Adding a message queue or splitting services may solve certain needs, yet also introduces:
 
-- Xử lý sự kiện lặp, sai thứ tự hoặc thất lạc.
-- Retry và idempotency.
-- Quan sát xuyên service.
-- Quản lý bí mật, quyền và mạng.
-- Migration đồng bộ dữ liệu.
-- Khả năng rollback khi dữ liệu đã thay đổi.
+- Duplicate, out-of-order, or lost events.
+- Retries and idempotency.
+- Cross-service observability.
+- Secrets, permissions, and network management.
+- Synchronized data migrations.
+- Rollback constraints once data has changed.
 
-Không nên chọn phân tán “để dễ mở rộng sau này” nếu chưa có lý do và năng lực vận hành. Ngược lại, nếu một sản phẩm đã có ràng buộc phân tán xác nhận, cần thiết kế các trường hợp lỗi đó ngay; không thể trì hoãn bằng YAGNI.
+Do not pick distributed systems "to scale easily later" without need and operational capability. Conversely, if a product already has confirmed distributed constraints, design those failure modes right away; do not defer them via YAGNI.
 
-### 15.5. Deadline cố định, dữ liệu chưa đủ
+### 15.5. Fixed Deadlines with Insufficient Data
 
-Khi có mốc giao không thể dời, đội cần xác định **phạm vi tối thiểu đáp ứng nghĩa vụ và chất lượng**, chọn quyết định kiến trúc theo rủi ro đã xác nhận, thử sớm phụ thuộc và công khai những điều chưa chắc.
+When a delivery date cannot move, the team must define **the minimum scope meeting obligations and quality**, make risk-driven architectural choices, test dependencies early, and disclose uncertainties openly.
 
-Không một nguyên tắc “thiết kế tối giản” nào cho phép hứa cả phạm vi lớn, thời gian ngắn và chất lượng không thay đổi khi dữ liệu cho thấy không khả thi. Quyết định đánh đổi cần đúng thẩm quyền sản phẩm, hợp đồng và an toàn.
+No "minimal design" principle permits promising massive scope, tight timelines, and uncompromised quality when data shows it is infeasible. Trade-off decisions require proper product, contractual, and safety authority.
 
-### 15.6. Đội thiếu năng lực kiểm thử hoặc CI
+### 15.6. Teams Lacking Testing or CI Capability
 
-Nếu không có regression tests đáng tin, mỗi refactor có nguy cơ lớn và làm chậm toàn hệ thống. Việc nâng năng lực kiểm thử/CI có thể trở thành **khoản đầu tư mở đường cho thiết kế tiến hóa**, chứ không phải chờ “đủ thời gian” mới làm.
+Without reliable regression tests, every refactor carries high risk and slows the entire system. Strengthening testing/CI capability can become **an investment unlocking evolutionary design**, rather than waiting until "there is time."
 
-Nhưng không nên theo đuổi 100% coverage hay một stack test đắt chỉ để đạt mục tiêu bề mặt; hãy ưu tiên **luồng giá trị và rủi ro quan trọng**.
+Still, do not chase 100% coverage or an expensive test stack for superficial metrics; prioritize **critical value flows and key risks**.
 
-## 16. Quy trình tám bước chọn thiết kế đủ dùng
+## 16. Eight-Step Process for Choosing Good-Enough Design
 
-Một quy trình thực dụng cho PBI hoặc quyết định kiến trúc quan trọng:
+A pragmatic process for a PBI or significant architectural decision:
 
-### Bước 1 — Gắn quyết định với mục tiêu người dùng
+### Step 1 — Tie the Decision to User Goals
 
-Viết một câu:
+Write one sentence:
 
-> “Học viên muốn lưu khóa X để quay lại sau khi đăng nhập.”
+> "Learners want to save course X to revisit it after logging in."
 
-Hỏi bằng chứng nào cho thấy đó là nhu cầu, độ ưu tiên so với các vấn đề khác và cách sẽ kiểm tra outcome.
+Ask what evidence supports the need, its priority relative to other problems, and how outcomes will be measured.
 
-### Bước 2 — Liệt kê các điều kiện phải đúng
+### Step 2 — List Conditions That Must Hold True
 
-Xác định hành vi, AC, điều kiện DoD, bảo mật, dữ liệu, hiệu năng, khả năng truy cập, vận hành và quy định áp dụng. Phân biệt những điều **bắt buộc bây giờ** với biến thể tương lai chưa xác nhận.
+Identify behavior, ACs, DoD conditions, security, data, performance, accessibility, operations, and applicable regulations. Separate **mandatory now** from unconfirmed future variants.
 
-### Bước 3 — Phân loại bất định và chi phí đảo ngược
+### Step 3 — Classify Uncertainty and Reversal Cost
 
-Cho mỗi quyết định chính, hỏi:
+For each major decision, ask:
 
-| Câu hỏi | Ghi ngắn |
+| Question | Short note |
 |---|---|
-| Chúng ta biết chắc gì? | Yêu cầu, dữ liệu tải, hợp đồng, ràng buộc |
-| Chưa biết gì? | Nhu cầu nhiều danh sách, đối tác mới, quy mô |
-| Nếu sai thì sao? | Thay code nhỏ, migrate dữ liệu, ngừng dịch vụ, rủi ro an toàn |
-| Khi nào sẽ biết hơn? | Sau prototype, test tích hợp, phát hành thử, quyết định hợp đồng |
-| Có đường thoát nào? | Interface/seam cần thiết, tests, expand–contract, feature flag |
+| What do we know for sure? | Requirements, load data, contracts, constraints |
+| What is unknown? | Multi-list demand, new partners, scale |
+| What if we are wrong? | Minor code edit, data migration, downtime, safety risk |
+| When will we know more? | After prototype, integration tests, pilot release, contract decision |
+| What exit paths exist? | Needed interfaces/seams, tests, expand–contract, feature flags |
 
-### Bước 4 — So sánh hai hoặc ba phương án thực tế
+### Step 4 — Compare Two or Three Realistic Options
 
-Không so một giải pháp đơn giản với một kiến trúc lý tưởng không giới hạn thời gian. Hãy so những phương án đội **có thể xây và vận hành**:
+Do not compare a simple solution against an idealized architecture with unlimited time. Compare options the team **can actually build and operate**:
 
-- Mức công sức hiện tại.
-- Chi phí vận hành, kiểm thử và triển khai.
-- Rủi ro đúng/sai và tác động dữ liệu.
-- Chi phí thay đổi khi có nhu cầu mới.
-- Thời gian đến phản hồi người dùng.
-- Khả năng quan sát và khôi phục.
+- Current effort level.
+- Operational, testing, and deployment costs.
+- Correctness risks and data impact.
+- Cost of change when new needs arise.
+- Time to user feedback.
+- Observability and recoverability.
 
-### Bước 5 — Giảm bất định đắt trước khi cam kết
+### Step 5 — Reduce Expensive Uncertainty Before Committing
 
-Nếu quyết định khó đảo ngược và chưa chắc, thử spike, test contract, prototype hoặc đo tải. Chỉ dùng sản phẩm thật hoặc dữ liệu thật trong điều kiện an toàn/được cho phép.
+If a decision is hard to reverse and uncertain, run a spike, contract tests, prototype, or load measurement. Only involve production or real data under safe, authorized conditions.
 
-### Bước 6 — Chọn lát cắt nhỏ và giữ đường kiểm chứng
+### Step 6 — Pick a Small Slice and Preserve Verification Paths
 
-Thiết kế phần nhỏ nhất có ý nghĩa **đạt chất lượng áp dụng**, tạo test bảo vệ, tích hợp liên tục và phân chia trách nhiệm rõ. Nếu một lớp abstraction không giúp giải quyết ranh giới hoặc rủi ro hiện có, cân nhắc bỏ nó.
+Design the smallest meaningful piece **meeting applicable quality**, add protective tests, integrate continuously, and keep responsibilities clear. If an abstraction solves no current boundary or risk, consider omitting it.
 
-### Bước 7 — Ghi quyết định và trigger xem lại
+### Step 7 — Document the Decision and Review Triggers
 
-Với thay đổi đáng kể, ghi ngắn:
+For significant changes, briefly record:
 
-- Vì sao chọn.
-- Giả định nào còn có thể sai.
-- Phương án đã cân nhắc.
-- Ngưỡng hoặc sự kiện khiến quyết định cần xem lại.
-- Điều kiện vận hành/di trú nếu thay sau.
+- Why it was chosen.
+- Which assumptions might still be wrong.
+- Which alternatives were considered.
+- Thresholds or events triggering a review.
+- Operational/migration conditions if changed later.
 
-### Bước 8 — Kiểm tra qua Increment và dữ liệu thực
+### Step 8 — Validate Through Increments and Real Data
 
-Sau khi triển khai và có phản hồi:
+After deployment and feedback:
 
-- Hành vi/AC đạt chưa?
-- DoD và chất lượng được giữ chưa?
-- Người dùng có đạt kết quả mong muốn không?
-- Cycle time và lỗi liên quan thay đổi có ra sao?
-- Cần refactor hay mở rộng ranh giới nào dựa trên bằng chứng?
+- Were behaviors/ACs met?
+- Were DoD and quality upheld?
+- Did users achieve desired outcomes?
+- How did cycle time and change-related defects look?
+- Which boundaries need refactoring or expansion based on evidence?
 
-Nếu câu trả lời khác giả định, **thay đổi có chủ đích**. Không bảo vệ thiết kế cũ chỉ vì đã đầu tư nhiều công sức; cũng không viết lại mọi thứ mỗi khi có một ý kiến mới.
+If answers diverge from assumptions, **change deliberately**. Do not defend old designs merely due to sunk effort; nor rewrite everything at every new opinion.
 
-### 16.1. Sơ đồ quyết định nhanh
+### 16.1. Quick Decision Flowchart
 
 ~~~mermaid
 flowchart TD
-    A["Yêu cầu hay rủi ro vừa xuất hiện"] --> B{"Có ràng buộc bắt buộc?"}
-    B -->|"Có"| C["Thiết kế + kiểm chứng ràng buộc trước khi dùng"]
-    B -->|"Không"| D{"Quyết định khó đảo ngược?"}
-    D -->|"Không"| E["Chọn đơn giản, kiểm thử và học"]
-    D -->|"Có"| F{"Thông tin đã đủ chắc?"}
-    F -->|"Có"| G["Thiết kế vừa sâu theo rủi ro, ghi ADR"]
-    F -->|"Chưa"| H["Spike/đo/prototype, giữ phương án mở"]
-    C --> I["Lát cắt có chất lượng + bằng chứng"]
+    A["Requirement or risk just surfaced"] --> B{"Are there mandatory constraints?"}
+    B -->|"Yes"| C["Design + verify constraints before use"]
+    B -->|"No"| D{"Is the decision hard to reverse?"}
+    D -->|"No"| E["Pick simple option, test and learn"]
+    D -->|"Yes"| F{"Is information certain enough?"}
+    F -->|"Yes"| G["Design deeply enough for risk, record ADR"]
+    F -->|"No"| H["Spike/measure/prototype, keep options open"]
+    C --> I["Quality slice + evidence"]
     E --> I
     G --> I
     H --> I
-    I --> J["Theo dõi và xem lại khi có dữ liệu mới"]
+    I --> J["Monitor and revisit when new data arrives"]
 ~~~
 
-Không thể ép mọi quyết định kỹ thuật vào một sơ đồ nhị phân. Sơ đồ chỉ nhắc **phải có lý do trước khi thiết kế quá sâu hoặc quá ít**.
+Not every technical decision fits a binary flowchart. The diagram simply reminds us to **have a reason before designing either too deeply or too lightly**.
 
-## 17. Những ngộ nhận và phản mẫu
+## 17. Misconceptions and Anti-Patterns
 
-### Ngộ nhận 1: “Agile không cần thiết kế trước”
+### Misconception 1: "Agile requires no upfront design"
 
-**Vấn đề:** bỏ nghiên cứu ranh giới dữ liệu, quyền và phụ thuộc trước khi viết code.
+**Problem:** skipping analysis of data boundaries, permissions, and dependencies before coding.
 
-**Điều chỉnh:** thiết kế trước **đủ cho rủi ro và nghĩa vụ đã biết**, rồi tiến hóa khi có dữ liệu mới.
+**Adjustment:** design upfront **enough for known risks and obligations**, then evolve as new data arrives.
 
-### Ngộ nhận 2: “YAGNI nghĩa là không viết test hoặc không cần clean code”
+### Misconception 2: "YAGNI means skipping tests or clean code"
 
-**Vấn đề:** nhầm tính năng chưa chắc cần với điều kiện để sửa và phát hành an toàn.
+**Problem:** confusing uncertain features with the conditions required to edit and release safely.
 
-**Điều chỉnh:** không xây chức năng phỏng đoán; vẫn giữ chất lượng, test và thiết kế rõ cho yêu cầu thật.
+**Adjustment:** do not build speculative features; preserve quality, tests, and clear design for real needs.
 
-### Ngộ nhận 3: “Thiết kế đơn giản nhất là ít dòng code nhất”
+### Misconception 3: "The simplest design is the fewest lines of code"
 
-**Vấn đề:** dồn nhiều quy tắc vào một controller, bỏ xử lý lỗi hoặc phân quyền.
+**Problem:** cramming rules into one controller, dropping error handling or authorization.
 
-**Điều chỉnh:** đánh giá mức đơn giản bằng **khả năng hiểu, tính đúng đắn, sự phù hợp và chi phí thay đổi**, không chỉ số lớp/hàm.
+**Adjustment:** evaluate simplicity by **understandability, correctness, fitness, and change cost**, not class/function counts.
 
-### Ngộ nhận 4: “Để tránh làm lại, phải xây khả năng mở rộng toàn diện ngay”
+### Misconception 4: "To avoid rework, build full scalability right away"
 
-**Vấn đề:** xây mọi abstraction, microservice, queue, cache khi chưa có nhu cầu xác thực.
+**Problem:** building every abstraction, microservice, queue, and cache without validated demand.
 
-**Điều chỉnh:** phân loại rủi ro theo tác động và khả năng đảo ngược; đầu tư ở nơi đổi sau thật sự đắt.
+**Adjustment:** classify risks by impact and reversibility; invest where changing later is genuinely expensive.
 
-### Ngộ nhận 5: “Nếu yêu cầu thay đổi, thiết kế ban đầu chắc chắn sai”
+### Misconception 5: "If requirements change, the initial design was definitely wrong"
 
-**Vấn đề:** đánh đồng học từ người dùng với thất bại của thiết kế.
+**Problem:** equating learning from users with design failure.
 
-**Điều chỉnh:** so sánh quyết định với thông tin đã có khi ra quyết định; kiểm tra đường tiến hóa và hậu quả thực, không phán xét bằng hiểu biết có được sau này.
+**Adjustment:** judge decisions against information available at decision time; inspect evolution paths and actual outcomes rather than applying hindsight bias.
 
-### Ngộ nhận 6: “Mọi thay đổi đều có thể giải quyết bằng refactoring nhỏ”
+### Misconception 6: "Every change can be solved with small refactoring"
 
-**Vấn đề:** xem nhẹ migration dữ liệu, API công khai, bên thứ ba và sự cố vận hành.
+**Problem:** trivializing data migrations, public APIs, third parties, and operational incidents.
 
-**Điều chỉnh:** phân biệt refactor nội bộ với thay đổi kiến trúc/di trú; lập kế hoạch tương thích, theo dõi và khôi phục khi cần.
+**Adjustment:** distinguish internal refactoring from architectural/migration changes; plan compatibility, monitoring, and recovery where needed.
 
-### Ngộ nhận 7: “Có nhiều interface thì hệ thống càng linh hoạt”
+### Misconception 7: "More interfaces make a system more flexible"
 
-**Vấn đề:** tạo nhiều tầng abstraction khi chưa có biến thể thật và không có ranh giới cần bảo vệ.
+**Problem:** adding layers of abstraction with no real variants and no boundaries to protect.
 
-**Điều chỉnh:** đặt abstraction khi có chức năng, phụ thuộc hoặc thay đổi được quan sát; giữ cấu trúc dễ hiểu.
+**Adjustment:** introduce abstractions when observed functionality, dependencies, or change drivers demand them; keep structures comprehensible.
 
-### Ngộ nhận 8: “Khi performance kém, phải tách microservice”
+### Misconception 8: "When performance is poor, split into microservices"
 
-**Vấn đề:** chọn kiến trúc phân tán trước khi tìm bottleneck.
+**Problem:** picking distributed architecture before locating bottlenecks.
 
-**Điều chỉnh:** đo tải/latency, xem truy vấn, chỉ mục, xử lý đồng bộ và tài nguyên trước; mở rộng theo bằng chứng.
+**Adjustment:** measure load/latency, inspect queries, indexes, synchronous calls, and resources first; scale based on evidence.
 
-### Ngộ nhận 9: “Spike chứng minh production đã sẵn sàng”
+### Misconception 9: "A spike proves production readiness"
 
-**Vấn đề:** demo sandbox hoặc mock được dùng thay bằng chứng tích hợp, bảo mật và vận hành.
+**Problem:** treating sandbox or mock demos as substitutes for integration, security, and operational evidence.
 
-**Điều chỉnh:** công bố phạm vi và điều chưa được kiểm chứng; chỉ gọi Done khi đạt DoD tương ứng.
+**Adjustment:** disclose scope and unverified areas; only call work Done when the applicable DoD is met.
 
-### Ngộ nhận 10: “Nợ kỹ thuật là mọi code không theo phong cách mình thích”
+### Misconception 10: "Technical debt is any code not written in my preferred style"
 
-**Vấn đề:** biến sở thích kỹ thuật thành lý do chiếm ưu tiên backlog.
+**Problem:** turning stylistic preferences into excuses to jump the backlog queue.
 
-**Điều chỉnh:** nêu ảnh hưởng thực tới khả năng thay đổi, rủi ro, chất lượng hoặc vận hành; giải thích lựa chọn bằng chi phí và giá trị.
+**Adjustment:** articulate real impacts on changeability, risk, quality, or operations; justify options via cost and value.
 
-### Ngộ nhận 11: “Nếu còn deadline, cứ cắt quality”
+### Misconception 11: "If the deadline is tight, cut quality"
 
-**Vấn đề:** giảm kiểm thử, bảo mật hoặc điều kiện dữ liệu để giữ ngày.
+**Problem:** dropping tests, security, or data integrity to hold a date.
 
-**Điều chỉnh:** thương lượng phạm vi, chia lát cắt, làm rõ ràng buộc và mốc; không gọi chưa đạt chuẩn là Done.
+**Adjustment:** negotiate scope, slice smaller, clarify constraints and milestones; never call substandard work Done.
 
-### Ngộ nhận 12: “Số story point tăng chứng minh kiến trúc tốt hơn”
+### Misconception 12: "Higher story points prove better architecture"
 
-**Vấn đề:** story point phụ thuộc cách ước lượng; có thể đổi mà không tăng giá trị.
+**Problem:** story points depend on estimation habits and can rise without adding value.
 
-**Điều chỉnh:** xem thời gian đến Increment đạt DoD, lỗi hồi quy, chi phí sửa, phản hồi và outcome.
+**Adjustment:** look at time to DoD-compliant Increment, regressions, fix costs, feedback, and outcomes.
 
-### Ngộ nhận 13: “Schema có thể đổi một lần là xong”
+### Misconception 13: "Schemas can always be changed in one shot"
 
-**Vấn đề:** bỏ qua consumer cũ, dữ liệu tồn tại, migration/backfill và rollback.
+**Problem:** ignoring old consumers, existing data, migration/backfill, and rollback.
 
-**Điều chỉnh:** dùng expand–migrate–contract khi phù hợp, kiểm tra tương thích và dữ liệu trước khi loại bỏ phần cũ.
+**Adjustment:** use expand–migrate–contract when appropriate; verify compatibility and data before dropping old structures.
 
-### Ngộ nhận 14: “Khi design chưa đủ hoàn hảo, chưa thể giao gì”
+### Misconception 14: "Nothing can ship until the design is perfected"
 
-**Vấn đề:** trì hoãn mọi phản hồi vì đợi kiến trúc tương lai hoàn chỉnh.
+**Problem:** delaying all feedback while waiting for a complete future architecture.
 
-**Điều chỉnh:** tìm lát cắt nhỏ đúng, an toàn và có thể kiểm chứng để giao sớm; dùng thực tế điều hướng mở rộng.
+**Adjustment:** find a small, correct, safe, verifiable slice to ship early; use reality to steer expansion.
 
-### Ngộ nhận 15: “Refactoring là một dự án dọn dẹp tách khỏi giá trị”
+### Misconception 15: "Refactoring is a cleanup project separate from value"
 
-**Vấn đề:** chỉ refactor cuối năm hoặc ngược lại tổ chức các đợt viết lại khổng lồ không rõ tác dụng.
+**Problem:** only refactoring at year-end, or conversely running massive rewrites with unclear value.
 
-**Điều chỉnh:** cải thiện cấu trúc khi có thay đổi liên quan và test bảo vệ; với khoản đầu tư lớn, giải thích rủi ro/giá trị và đo kết quả.
+**Adjustment:** improve structure alongside related changes under test protection; for large investments, explain risk/value and measure outcomes.
 
-### Ngộ nhận 16: “Đã có test nên mọi thay đổi đều an toàn”
+### Misconception 16: "Because we have tests, every change is safe"
 
-**Vấn đề:** test chỉ bao phủ một số điều kiện, mock quá nhiều, bỏ qua dữ liệu/đua tranh/production.
+**Problem:** tests cover only selected conditions, over-mock, and miss data/concurrency/production realities.
 
-**Điều chỉnh:** chọn test theo rủi ro, kiểm tra môi trường và các điều kiện vận hành; theo dõi sau triển khai.
+**Adjustment:** select tests by risk, verify environments and operational conditions, and monitor post-deployment.
 
-### Ngộ nhận 17: “Thiết kế tiến hóa là đổi kiến trúc liên tục theo xu hướng”
+### Misconception 17: "Evolutionary design means constantly switching architecture to match trends"
 
-**Vấn đề:** chạy theo công nghệ, gây migration tốn kém mà không có bằng chứng nhu cầu.
+**Problem:** chasing technologies and incurring costly migrations with no evidenced need.
 
-**Điều chỉnh:** chỉ thay khi một trở ngại hoặc cơ hội đã được xác nhận, nêu giả thuyết và mốc xem lại.
+**Adjustment:** change only when a confirmed obstacle or opportunity exists, stating hypotheses and review triggers.
 
-### Ngộ nhận 18: “Một lựa chọn được ưa chuộng trong công ty phải phù hợp mọi nhóm”
+### Misconception 18: "A popular choice inside the company must fit every team"
 
-**Vấn đề:** sao chép microservice, event-driven hoặc framework của sản phẩm khác mà bỏ qua đội ngũ, tải và nghĩa vụ.
+**Problem:** copying another product's microservices, event-driven style, or framework regardless of team size, load, and obligations.
 
-**Điều chỉnh:** so sánh theo bối cảnh thực và khả năng vận hành của nhóm; dùng chuẩn tổ chức khi có lý do/chính sách rõ, không vì phong trào.
+**Adjustment:** compare against real context and team operational capacity; adopt organizational standards where backed by clear policy/rationale, not fashion.
 
-## 18. Workshop: chọn thiết kế cho một yêu cầu có tương lai chưa chắc
+## 18. Workshop: Choosing a Design for an Uncertain Future Requirement
 
-Một workshop 75–90 phút có thể giúp Product Owner, Developers, tester và người phụ trách vận hành phân biệt **nhu cầu đã có bằng chứng** với **dự đoán kỹ thuật tương lai**. Đây là bài thực hành gợi ý, không phải sự kiện chính thức của Scrum hay XP.
+A 75–90 minute workshop can help the Product Owner, Developers, testers, and operations staff separate **evidenced needs** from **future technical guesses**. This is a suggested exercise, not a formal Scrum or XP event.
 
-### 18.1. Đề bài nhóm
+### 18.1. Group Prompt
 
-Một nền tảng học trực tuyến chuẩn bị cho phép **học viên lưu nhiều khóa học muốn xem lại**. Đội có bốn Developers và một người thường phụ trách kiểm thử. Product Owner kỳ vọng sẽ mở rộng sang gợi ý AI, danh sách học nhóm và tích hợp ứng dụng di động trong năm sau, nhưng chưa có quyết định ngân sách hoặc dữ liệu xác nhận. Hiện tại nền tảng có một database quan hệ, hệ thống tài khoản và pipeline tích hợp cơ bản.
+An online learning platform is preparing to let **learners save multiple courses they want to revisit**. The team has four Developers and one person primarily focused on testing. The Product Owner expects to expand into AI recommendations, study group lists, and mobile app integration next year, though no budget decision or confirmed data exists yet. Currently the platform has one relational database, an account system, and a basic integration pipeline.
 
-Một thành viên đề xuất **xây microservice riêng với event broker**. Một người khác đề xuất **dùng local storage rồi đổi sau**.
+One member proposes **building a separate microservice with an event broker**. Another proposes **using local storage and changing later**.
 
-**Nhiệm vụ:** đưa ra lựa chọn cho lát cắt đầu, những điều cần kiểm chứng ngay, giả định được phép hoãn, cách đo và trigger để xem lại.
+**Task:** select an option for the first slice, specify what must be verified immediately, which assumptions can be deferred, how to measure, and review triggers.
 
-### 18.2. Vai trò và thời gian minh họa
+### 18.2. Illustrative Roles and Timing
 
-| Phần | Thời lượng | Hoạt động | Kết quả |
+| Segment | Duration | Activity | Output |
 |---|---:|---|---|
-| **Mở vấn đề** | 10 phút | Product Owner mô tả người dùng, giá trị và điều chưa chắc | Một phát biểu mục tiêu, tách sự thật/giả thuyết |
-| **Nhìn rủi ro** | 15 phút | Developers/tester nêu rủi ro quyền, dữ liệu, tính lặp, tích hợp và tương lai | Danh sách ràng buộc và mức đảo ngược |
-| **So sánh phương án** | 20 phút | Thảo luận local storage, modular monolith/DB và service riêng | Bảng ưu/nhược và quyết định có lý do |
-| **Chọn lát cắt** | 15 phút | Viết AC, DoD, cách kiểm tra và triển khai | Một Increment ứng viên có thể xác minh |
-| **Kiểm tra kịch bản mới** | 10 phút | Người hướng dẫn đưa thông tin “cần thêm nhiều danh sách” | Phương án di trú, mức làm lại chấp nhận |
-| **Kết luận** | 10–20 phút | Ghi ADR/decision note, đo lường và trigger | Quyết định và bằng chứng cần theo dõi |
+| **Problem framing** | 10 min | Product Owner describes users, value, and uncertainties | Goal statement separating facts/hypotheses |
+| **Risk scan** | 15 min | Developers/testers surface permission, data, idempotency, integration, and future risks | List of constraints and reversibility levels |
+| **Option comparison** | 20 min | Discuss local storage, modular monolith/DB, and separate service | Pros/cons table and reasoned decision |
+| **Slice selection** | 15 min | Write ACs, DoD, verification, and deployment approach | Verifiable candidate Increment |
+| **Stress-test new scenario** | 10 min | Facilitator introduces "need multiple lists" | Migration path, acceptable rework level |
+| **Wrap-up** | 10–20 min | Record ADR/decision note, metrics, and triggers | Decision and evidence to monitor |
 
-### 18.3. Thẻ tình huống bất ngờ
+### 18.3. Curveball Scenario Cards
 
-**Thẻ A — Người dùng không quan tâm AI:** thử nghiệm cho thấy chức năng lưu và xem lại hữu ích, nhưng khả năng gợi ý AI không cải thiện hành trình. Nhóm nên thay đổi kế hoạch đầu tư hạ tầng thế nào?
+**Card A — Users don't care about AI:** trials show save-and-revisit is useful, yet AI recommendations do not improve journeys. How should the team revise infrastructure investment plans?
 
-**Thẻ B — Quy tắc phân quyền mới:** một người dùng báo có thể gọi API để lấy danh sách của tài khoản khác. Điều gì cần sửa trước khi release, và việc nào không được viện dẫn YAGNI để hoãn?
+**Card B — New permission rule:** a user reports calling the API to read another account's list. What must be fixed before release, and what cannot cite YAGNI to defer?
 
-**Thẻ C — Cần nhiều danh sách:** dữ liệu cho thấy học viên muốn phân nhóm “Muốn học” và “Học sau”. Schema cũ có hàng trăm nghìn bản ghi, đang được API cũ sử dụng. Nhóm sẽ chuyển theo bước thế nào?
+**Card C — Need multiple lists:** data shows learners want "Want to learn" and "Study later" groups. The old schema has hundreds of thousands of rows used by legacy APIs. How will the team migrate incrementally?
 
-**Thẻ D — Tải cao đột ngột:** sau một chiến dịch, tỷ lệ lỗi và độ trễ tăng. Nhóm nên đo gì trước khi quyết định tách service?
+**Card D — Sudden high load:** after a campaign, error rates and latency climb. What should the team measure before deciding to split services?
 
-**Thẻ E — Nhà cung cấp thay đổi:** một bên thứ ba đề xuất tích hợp danh sách yêu thích nhưng hợp đồng chưa ký. Quyết định kiến trúc nào nên hoãn và đâu là ranh giới có thể chuẩn bị với chi phí hợp lý?
+**Card E — Partner change:** a third party proposes integrating favorite lists, but no contract is signed. Which architectural decisions should wait, and which boundaries can be prepared at reasonable cost?
 
-### 18.4. Tiêu chí đánh giá bài làm
+### 18.4. Evaluation Criteria
 
-- Lựa chọn có **phục vụ user story và Product Goal** không?
-- Có phân biệt **điều bắt buộc** với **tính năng dự đoán** không?
-- Có nhận diện quyết định **khó đảo ngược** và đường migration không?
-- Có thể **test và đạt DoD** cho lát cắt đầu không?
-- Có bằng chứng, giới hạn, owner và trigger xem lại không?
-- Khi đưa thông tin mới, nhóm có **thay đổi lập luận theo bằng chứng**, không bảo vệ phương án cũ bằng cảm tính không?
+- Does the choice **serve the user story and Product Goal**?
+- Does it distinguish **mandatory requirements** from **speculative features**?
+- Does it identify **hard-to-reverse** decisions and migration paths?
+- Can the first slice be **tested and meet DoD**?
+- Are evidence, limits, owners, and review triggers included?
+- When new information arrives, does the team **adapt its reasoning to evidence** rather than defending the old option emotionally?
 
-## 19. Mẫu ghi nhận quyết định thiết kế và rủi ro làm lại
+## 19. Templates for Recording Design Decisions and Rework Risks
 
-### 19.1. Mẫu quyết định cho một PBI
+### 19.1. Decision Template for a PBI
 
 ~~~text
-PBI / MUC TIEU:
-  [Nguoi dung can lam duoc gi? Product Goal lien quan?]
+PBI / GOAL:
+  [What do users need to accomplish? Related Product Goal?]
 
-BANG CHUNG HIEN TAI:
-  [Du lieu su dung, nghia vu, test, dieu kien van hanh]
+CURRENT EVIDENCE:
+  [Usage data, obligations, tests, operational conditions]
 
-GIA THUYET CHUA CHUNG MINH:
-  [Nhu cau tuong lai, tai, doi tac, kenh mo rong]
+UNPROVEN HYPOTHESES:
+  [Future needs, load, partners, expansion channels]
 
-BAT BUOC TU NGAY DAU:
-  [AC, DoD, an toan, du lieu, performance can thiet]
+MANDATORY FROM DAY ONE:
+  [ACs, DoD, security, data, required performance]
 
-QUYET DINH KIEN TRUC:
-  [Luu tru, ranh gioi, contract, phuong an tich hop]
+ARCHITECTURAL DECISION:
+  [Storage, boundaries, contract, integration approach]
 
-PHUONG AN KHAC DA XEM:
+ALTERNATIVES CONSIDERED:
   A:
   B:
   C:
 
-CHI PHI HOM NAY:
-  [Cong suc, test, ha tang, van hanh, thoi gian den phan hoi]
+COST TODAY:
+  [Effort, tests, infrastructure, operations, time to feedback]
 
-RUI RO LAM LAI SAU:
-  [Dieu gi thay doi? Muc do tac dong? Kho dao nguoc?]
+FUTURE REWORK RISK:
+  [What changes? Impact level? Hard to reverse?]
 
-DUONG THAY DOI:
-  [Test, seam/interface, feature flag, migrate, rollback/roll-forward]
+CHANGE PATH:
+  [Tests, seams/interfaces, feature flags, migrate, rollback/roll-forward]
 
-BANG CHUNG KIEM CHUNG:
-  [Test can chay, build/moi truong, phep do, ket qua nguoi dung]
+VERIFICATION EVIDENCE:
+  [Tests to run, build/environment, measurements, user outcomes]
 
 GUARDRAILS:
-  [Nhung dieu khong duoc danh doi]
+  [Non-negotiable constraints]
 
-TRIGGER XEM LAI:
-  [Su kien, nguong, du lieu, nghia vu moi]
+REVIEW TRIGGERS:
+  [Events, thresholds, data, new obligations]
 
-QUYEN QUYET DINH / NGUOI THAM GIA:
-  [Ai phu trach ky thuat, uu tien va rui ro]
+DECISION AUTHORITY / PARTICIPANTS:
+  [Who owns technical aspects, priority, and risk]
 
-KET LUAN:
-  [Chon phuong an, ly do va dieu kien con mo]
+CONCLUSION:
+  [Selected option, rationale, and open conditions]
 ~~~
 
-Mẫu không phải biểu mẫu chính thức trong Scrum, Kanban hay XP. Với một thay đổi nhỏ ít rủi ro, vài câu trao đổi có thể đủ; với schema, giao thức công khai hoặc bảo mật, cần ghi rõ để các bên không quên giả định.
+This template is not a mandatory form in Scrum, Kanban, or XP. For a small, low-risk edit, a brief conversation may suffice; for schemas, public protocols, or security, documenting clearly keeps assumptions from being forgotten.
 
-### 19.2. Mẫu review định kỳ quyết định cũ
+### 19.2. Periodic Review Template for Past Decisions
 
-| Quyết định | Giả định lúc chọn | Tín hiệu hiện tại | Tiếp tục hay đổi? | Bước tiếp |
+| Decision | Assumptions when chosen | Current signals | Keep or change? | Next step |
 |---|---|---|---|---|
-| Lưu yêu thích trong DB hiện tại | Chưa có nhu cầu nhiều danh sách, tải thấp | Người dùng yêu cầu nhóm danh sách, truy vấn vẫn ổn | Mở rộng schema có kiểm soát, chưa cần service riêng | Thiết kế expand–migrate–contract |
-| Chưa dùng cache phân tán | Latency đáp ứng SLO hiện tại | Tải cao có lỗi truy vấn | Điều tra trước khi đổi kiến trúc | Đo plan truy vấn và tối ưu |
-| Tách xác thực thanh toán khỏi cấp quyền | Có rủi ro callback lặp và đối tác ngoài | Integration tests phát hiện sai trạng thái | Giữ và hoàn thiện | Sửa tính nguyên tử, kiểm tra an toàn |
-| Chưa xây AI recommendation | Chưa có bằng chứng giá trị | Thử nghiệm không cải thiện outcome | Tiếp tục hoãn | Ưu tiên luồng giúp người học vào bài |
+| Store favorites in current DB | No multi-list demand yet, low load | Users request list grouping, queries still fast | Extend schema safely, no separate service needed yet | Design expand–migrate–contract |
+| Defer distributed cache | Latency meets current SLO | High load causes query errors | Investigate before changing architecture | Inspect query plan and optimize |
+| Separate payment verification from access grant | Duplicate callback and external partner risk | Integration tests catch wrong state | Keep and refine | Fix atomicity, verify security |
+| Defer AI recommendation | No value evidence yet | Experiment did not improve outcomes | Continue deferring | Prioritize flow helping learners start lessons |
 
-### 19.3. Mẫu thuyết phục Product Owner bằng ngôn ngữ giá trị
+### 19.3. Template for Persuading the Product Owner in Value Language
 
-Thay vì:
+Instead of:
 
-> “Chúng tôi cần refactor PaymentManager vì code không SOLID.”
+> "We need to refactor PaymentManager because the code isn't SOLID."
 
-Hãy nêu:
+State:
 
-> “Mỗi lần thêm phương thức thanh toán, nhóm hiện phải sửa quy tắc cấp quyền tại ba nơi. Trong hai lần thay đổi gần nhất đã phát sinh lỗi hồi quy. Chúng tôi đề xuất gom quy tắc về một ranh giới có test bảo vệ trước khi thêm phương thức B, nhằm giảm nguy cơ cấp quyền sai và giúp giao những thay đổi tiếp theo an toàn hơn. Chúng tôi sẽ đo lỗi tích hợp, thời gian hoàn tất các PBI liên quan và tác động lên kế hoạch gần.”
+> "Every time we add a payment method, the team currently edits access-granting rules in three places. Our last two changes introduced regressions. We propose consolidating the rule behind one test-protected boundary before adding method B, to lower the risk of incorrect access grants and ship subsequent changes more safely. We will track integration defects, completion time of related PBIs, and near-term schedule impact."
 
-Thông điệp cho thấy **đầu tư thiết kế nhằm giảm rủi ro và tăng khả năng giao giá trị**, không chỉ nhằm đạt một chuẩn phong cách mã.
+This message shows **design investment lowers risk and improves value delivery**, rather than merely chasing a coding style standard.
 
-## 20. Bài tập vận dụng
+## 20. Applied Exercises
 
-### Bài tập A — Nhận diện overengineering và underdesign
+### Exercise A — Identifying Overengineering and Underdesign
 
-Đội cần tính năng lưu khóa học để học viên xem lại sau đăng nhập. Một kỹ sư đề xuất microservice độc lập cùng event broker; người khác đề xuất chỉ dùng local storage trong trình duyệt.
+The team needs a feature to save courses so learners can revisit them after logging in. One engineer proposes an independent microservice with an event broker; another proposes browser local storage only.
 
-**Yêu cầu:** Nêu rủi ro của từng phương án và đề xuất thiết kế đủ dùng.
+**Prompt:** State the risks of each option and propose a good-enough design.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answer</summary>
 
-Microservice và event broker có thể làm tăng hạ tầng, kiểm thử, vận hành khi chưa có nhu cầu về phân tán hoặc tích hợp ngoài. Local storage không đáp ứng mục tiêu xem lại theo tài khoản/thiết bị nếu đó là AC và có thể tạo hiểu nhầm hoặc rủi ro dữ liệu. Phương án đủ dùng có thể dùng DB hiện tại, khóa duy nhất theo user–course, API kiểm tra phân quyền, xử lý yêu cầu lặp và test đăng nhập lại/hai tài khoản. Vẫn có thể thay đổi nếu có bằng chứng mới về tải hoặc nhiều loại danh sách.
+A microservice and event broker increase infrastructure, testing, and operational overhead without verified needs for distribution or external integration. Local storage fails account/device-independent revisit goals if required by ACs and introduces confusion or data risks. A good-enough option can use the current database, a unique user–course constraint, an authorization-checking API, duplicate-request handling, and tests for re-login and two separate accounts. It can still evolve when new evidence on load or multiple list types emerges.
 
 </details>
 
-### Bài tập B — Áp dụng ma trận khả năng đảo ngược
+### Exercise B — Applying the Reversibility Matrix
 
-Hãy phân loại bốn quyết định:
+Classify four decisions:
 
-1. Vị trí nút “Lưu khóa” trên trang chi tiết.
-2. Chọn ID dùng trong API công khai đã có ba đối tác.
-3. Có dùng cache cho danh sách yêu thích khi tải hiện rất thấp.
-4. Quy tắc cấp quyền học sau thanh toán đã được xác nhận.
+1. Placement of the "Save course" button on the detail page.
+2. Choosing an ID format used in a public API with three partners.
+3. Whether to add caching for the favorites list when current load is very low.
+4. Rules for granting course access after confirmed payment.
 
-**Yêu cầu:** Điều gì nên thử nhanh, điều gì cần thiết kế/kiểm chứng sâu hơn?
+**Prompt:** Which should be trialed quickly, and which need deeper design/verification?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answer</summary>
 
-(1) thường dễ đổi, có thể thử nhanh với người dùng. (2) khó đổi vì nhiều consumer nên cần contract, tương thích và migration ngay trong quyết định. (3) có thể hoãn cache cho tới khi có bằng chứng về độ trễ hoặc tải, nhưng giữ phép đo/ranh giới phù hợp. (4) là điều kiện nghiệp vụ và an toàn đã biết, cần thiết kế và test ngay; không dùng YAGNI để bỏ kiểm soát giao dịch.
+(1) is generally easy to change and can be trialed quickly with users. (2) is hard to reverse due to multiple consumers, requiring contracts, compatibility, and migration planning upfront. (3) can defer caching until latency or load evidence emerges, while keeping sensible measurements/boundaries. (4) is a known business and safety condition requiring upfront design and testing; never cite YAGNI to skip transaction controls.
 
 </details>
 
-### Bài tập C — Tính chi phí kỳ vọng một cách thận trọng
+### Exercise C — Calculating Expected Cost Cautiously
 
-Hai lựa chọn cho khả năng hỗ trợ nhà cung cấp thứ hai:
+Two options for supporting a second provider:
 
-| Phương án | Xây hôm nay | Mở rộng khi cần | Xác suất cần trong năm tới |
+| Option | Build today | Extend when needed | Probability needed next year |
 |---|---:|---:|---:|
-| A — Làm gọn | 5 đơn vị | 9 đơn vị | 20% |
-| B — Tổng quát sớm | 11 đơn vị | 2 đơn vị | 20% |
+| A — Lean | 5 units | 9 units | 20% |
+| B — Early generalization | 11 units | 2 units | 20% |
 
-**Yêu cầu:** Tính chi phí kỳ vọng thô và nêu ba lý do khiến kết quả không phải đáp án cuối.
+**Prompt:** Calculate rough expected costs and name three reasons the result is not the final answer.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answer</summary>
 
-E[A] = 5 + 0,2 × 9 = 6,8. E[B] = 11 + 0,2 × 2 = 11,4. Trong mô hình đơn giản, A thấp hơn. Nhưng xác suất có thể sai, chi phí có thể không bao gồm gián đoạn dữ liệu/hợp đồng, việc thêm đối tác có thể có mức độ khẩn khác và thời gian đến phản hồi người dùng cũng là chi phí cơ hội. Cần xem khả năng đảo ngược, guardrails và thông tin có thể thu sớm.
+E[A] = 5 + 0.2 × 9 = 6.8. E[B] = 11 + 0.2 × 2 = 11.4. In the simple model, A is lower. However, the probability estimate may be wrong, costs may exclude data/contract disruption, adding a partner may carry different urgency, and time to user feedback is also an opportunity cost. Consider reversibility, guardrails, and information that can be gathered early.
 
 </details>
 
-### Bài tập D — Refactoring hay thêm tính năng?
+### Exercise D — Refactoring or Adding a Feature?
 
-Một controller có bốn khối điều kiện giống nhau để kiểm tra quyền xem khóa học. Nhóm cần thêm một quy tắc quyền mới, nhưng mỗi lần sửa controller đều dễ tạo hồi quy.
+A controller has four identical conditional blocks checking course viewing permission. The team needs to add a new permission rule, yet every controller edit easily causes regressions.
 
-**Yêu cầu:** Phân biệt phần refactoring và phần thay đổi hành vi; đề xuất cách kiểm chứng.
+**Prompt:** Distinguish the refactoring part from the behavior change part; propose verification.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answer</summary>
 
-Đưa các quy tắc đang lặp vào thành phần có trách nhiệm rõ, giữ hành vi cũ, là refactoring. Bổ sung quy tắc quyền mới là thay đổi hành vi. Nên bổ sung characterization/regression tests cho quy tắc hiện có, refactor từng bước và chạy CI; sau đó viết test cho quy tắc mới, integration tests phân quyền UI/API và kiểm tra tài khoản khác. Không đánh đồng code ít lặp hơn với bằng chứng đã an toàn.
+Extracting duplicated rules into a clearly responsible component while preserving old behavior is refactoring. Adding the new permission rule is a behavior change. Add characterization/regression tests for existing rules, refactor incrementally, and run CI; then write tests for the new rule, UI/API authorization integration tests, and cross-account checks. Do not equate less code duplication with proof of safety.
 
 </details>
 
-### Bài tập E — Di trú schema theo bước
+### Exercise E — Incremental Schema Migration
 
-Ban đầu một học viên chỉ có một danh sách yêu thích. Giờ khách hàng muốn nhiều danh sách. Có ứng dụng di động phiên bản cũ vẫn đọc API hiện tại.
+Initially each learner has only one favorites list. Now customers want multiple lists. Legacy mobile app versions still read the current API.
 
-**Yêu cầu:** Phác thảo các bước expand–migrate–contract và rủi ro cần quản lý.
+**Prompt:** Outline expand–migrate–contract steps and risks to manage.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answer</summary>
 
-Expand: thêm schema/API có thể hỗ trợ nhiều danh sách mà consumer cũ vẫn hoạt động. Migrate: backfill dữ liệu hiện tại vào danh sách mặc định, thay readers/writers từng bước, đối chiếu số liệu và quan sát lỗi. Contract: chỉ bỏ schema/API cũ khi client được chuyển hoặc có chính sách phiên bản/hết hỗ trợ rõ. Cần đánh giá dual-write, idempotency, tính nguyên tử, rollback/roll-forward, backup, thời gian backfill, quyền truy cập và người dùng đang chạy bản di động cũ.
+Expand: add schemas/APIs supporting multiple lists while keeping legacy consumers working. Migrate: backfill existing data into a default list, switch readers/writers incrementally, reconcile metrics, and monitor errors. Contract: drop legacy schemas/APIs only after clients migrate or clear versioning/deprecation policies apply. Assess dual-write risks, idempotency, atomicity, rollback/roll-forward, backups, backfill duration, access permissions, and users on older mobile releases.
 
 </details>
 
-### Bài tập F — Trình bày đầu tư kỹ thuật cho Product Owner
+### Exercise F — Presenting Technical Investment to the Product Owner
 
-Developers muốn bổ sung integration tests và sửa module thanh toán trước khi thêm một phương thức mới. Product Owner nói: “Điều đó không tạo nút mới cho người dùng”.
+Developers want to add integration tests and fix the payment module before adding a new payment method. The Product Owner says: "That doesn't create a new button for users."
 
-**Yêu cầu:** Viết một giải thích ngắn gắn với giá trị, rủi ro và phép đo.
+**Prompt:** Write a brief explanation tied to value, risk, and measurement.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answer</summary>
 
-Có thể giải thích: “Module hiện có nhiều nơi cấp quyền sau thanh toán; việc thêm phương thức có nguy cơ tạo giao dịch trùng hoặc cấp quyền sai. Chúng tôi muốn xây test tích hợp và gom quy tắc vào một thành phần để phát hiện lỗi trước khi phát hành, giảm sự cố và tốc độ sửa những biến thể kế tiếp. Chúng tôi sẽ theo dõi lỗi sau thay đổi, số item đạt DoD và thời gian kiểm chứng của PBI liên quan.” Product Owner cùng đội cân nhắc thứ tự và năng lực, không hạ bảo mật bắt buộc.
+You can explain: "The module currently grants access after payment in several places; adding a new method risks duplicate transactions or incorrect access grants. We want to build integration tests and consolidate the rule into one component to catch defects before release, reduce incidents, and speed up subsequent variants. We will track post-change defects, DoD-compliant items, and verification time for related PBIs." The Product Owner and team weigh priority and capacity together without weakening mandatory security.
 
 </details>
 
-### Bài tập G — Chọn khi nào cần spike
+### Exercise G — Choosing When to Spike
 
-Hệ thống phải tích hợp một API thanh toán chưa từng dùng, tài liệu không nói rõ callback đến muộn hoặc gửi lặp. Nhà cung cấp hứa rằng “mọi sự kiện luôn đúng thứ tự”.
+The system must integrate a new payment API whose documentation is unclear about late or duplicate callbacks. The vendor promises "events always arrive in order."
 
-**Yêu cầu:** Bạn có xây toàn bộ luồng ngay không? Thiết kế một spike và tiêu chí kết thúc.
+**Prompt:** Should you build the whole flow immediately? Design a spike and exit criteria.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answer</summary>
 
-Không nên xây toàn bộ trên giả định chưa kiểm chứng nếu dữ liệu/giao dịch có rủi ro cao. Spike có thể thử sandbox với sự kiện thành công, thất bại, lặp, đến muộn, hết hạn và lỗi kết nối; kiểm tra cơ chế xác thực sự kiện, query trạng thái đáng tin và quyền truy cập. Kết quả là chứng cứ, các giới hạn chưa kiểm tra, lựa chọn idempotency và phạm vi triển khai kế tiếp. Mock/sandbox pass không đồng nghĩa production an toàn.
+Do not build the entire flow on unverified assumptions when data/transactions carry high risk. A spike can exercise the sandbox with success, failure, duplicate, late, expired, and network-error events; verify event authentication, trusted status queries, and permissions. Outputs are evidence, untested limits, idempotency choices, and scope for the next slice. Sandbox/mock passes do not equal production safety.
 
 </details>
 
-### Bài tập H — Không nhầm performance với kiến trúc thời thượng
+### Exercise H — Do Not Confuse Performance with Trendy Architecture
 
-Đội nhận phản ánh trang danh sách khóa yêu thích chậm khi có nhiều khóa. Một thành viên đề nghị chuyển sang microservices và dùng message queue.
+The team receives reports that the favorites page is slow with many courses. One member suggests switching to microservices and a message queue.
 
-**Yêu cầu:** Viết năm câu hỏi cần điều tra và hai cải tiến nhỏ có thể thử trước.
+**Prompt:** Write five diagnostic questions and two small improvements to try first.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answer</summary>
 
-Hỏi: ngưỡng latency đã thống nhất là gì, request nào chậm, kích thước tập kết quả, execution plan và chỉ mục ra sao, tỷ lệ đọc/ghi và mức lỗi thế nào, giới hạn môi trường/tải cao điểm nào có thật. Có thể thử phân trang, tối ưu truy vấn/indexing và đo tác dụng; kiểm tra cache sau khi hiểu nhu cầu nhất quán. Microservices chỉ nên cân nhắc khi có bằng chứng lợi ích vượt chi phí phân tán.
+Ask: what is the agreed latency threshold, which requests are slow, how large is the result set, what do execution plans and indexes look like, what are read/write ratios and error rates, and what real environment/peak-load limits exist. Try pagination, query/index optimization, and measure impact; evaluate caching once consistency requirements are understood. Consider microservices only when evidence shows benefits exceed distribution costs.
 
 </details>
 
-### Bài tập I — Kết hợp thiết kế tiến hóa với Scrum/Kanban/XP
+### Exercise I — Combining Evolutionary Design with Scrum/Kanban/XP
 
-Scrum Team chọn sáu PBI trong Sprint, Development WIP limit = 2, sử dụng TDD và CI. Giữa Sprint, phát hiện kiến trúc hiện tại khiến xử lý phân quyền rất khó và một PBI không thể đạt DoD như dự kiến.
+A Scrum Team selects six PBIs for the Sprint, with Development WIP limit = 2, using TDD and CI. Mid-Sprint, they discover current architecture makes authorization hard and one PBI cannot meet DoD as planned.
 
-**Yêu cầu:** Những hành động nào phù hợp Scrum, Kanban và XP? Có thể chuyển item Done rồi sửa sau không?
+**Prompt:** Which actions fit Scrum, Kanban, and XP? Can the item be moved to Done and fixed later?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answer</summary>
 
-Developers kiểm tra ảnh hưởng tới Sprint Goal, điều chỉnh Sprint Backlog và trao đổi với Product Owner về phạm vi trong giới hạn Scrum; không hạ DoD. Dùng giới hạn WIP để tránh mở thêm việc trong lúc sửa điểm nghẽn, theo dõi item bị blocked. Dùng test, refactoring/CI theo XP để cô lập và sửa quy tắc quyền. Nếu PBI chưa đạt DoD thì chưa là phần của Increment Done; các bên cần cập nhật dự báo trung thực.
+Developers assess impact on the Sprint Goal, adjust the Sprint Backlog, and discuss scope with the Product Owner within Scrum boundaries without lowering DoD. Use the WIP limit to avoid starting new work while fixing the bottleneck, and track blocked items. Apply XP testing, refactoring, and CI to isolate and fix permission rules. If the PBI fails DoD, it is not part of a Done Increment; update forecasts honestly.
 
 </details>
 
-### Bài tập J — Phân tích một quyết định đáng tiếc mà không dùng “biết trước”
+### Exercise J — Evaluating a Regrettable Decision Without Hindsight Bias
 
-Sáu tháng trước nhóm chọn một database vì người dùng ít, không có yêu cầu dữ liệu phân tán và có test tốt. Hiện nay tải tăng mạnh, đội phải đầu tư cache hoặc tách phần đọc dữ liệu. Một người kết luận “Thiết kế ban đầu sai vì không dự đoán được”.
+Six months ago the team chose a single database because user counts were low, no distributed data needs existed, and tests were strong. Now load has surged and the team must add caching or separate read paths. Someone concludes: "The initial design was wrong because it didn't predict this."
 
-**Yêu cầu:** Bạn đánh giá quyết định ban đầu thế nào cho công bằng và hữu ích?
+**Prompt:** How do you evaluate the initial decision fairly and constructively?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answer</summary>
 
-Hãy đánh giá với thông tin **đã có khi quyết định được đưa ra**: nhu cầu, tải, ràng buộc, chi phí phân tán, khả năng di trú và bằng chứng. Nếu phương án ban đầu đáp ứng đầy đủ chất lượng và có đường mở rộng hợp lý, việc phải cải tiến khi tăng trưởng có thể là thiết kế tiến hóa thành công, không phải sai. Nếu nhóm bỏ qua các rủi ro đã biết, làm mất dữ liệu hoặc tạo phụ thuộc khó đảo không cần thiết, có lý do cải tiến cách ra quyết định. Cần dùng dữ liệu hiện tại để chọn bước tiếp thay vì trách móc bằng hindsight.
+Evaluate against the information available when the decision was made: demand, load, constraints, distribution costs, migration options, and evidence. If the initial choice met full quality standards and left reasonable extension paths, needing improvements during growth can reflect successful evolutionary design—not a mistake. If the team ignored known risks, lost data, or created needless irreversible coupling, there is reason to improve decision-making. Use current data to pick next steps rather than assigning hindsight blame.
 
 </details>
 
-### Bài tập K — YAGNI trước nghĩa vụ an toàn
+### Exercise K — YAGNI vs. Safety Obligations
 
-Một nhóm phát triển tính năng cấp quyền học sau thanh toán. Người quản lý đề nghị “để idempotency và kiểm tra phân quyền Sprint sau vì chưa có khách hàng lớn”.
+A team is building post-payment course access provisioning. A manager suggests "leaving idempotency and authorization checks for next Sprint because we don't have enterprise customers yet."
 
-**Yêu cầu:** Tại sao đây không phải áp dụng YAGNI đúng? Có thể giảm phạm vi bằng cách nào?
+**Prompt:** Why is this a misuse of YAGNI? How can scope be reduced instead?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answer</summary>
 
-Idempotency và phân quyền có thể là điều kiện tính đúng đắn/an toàn của luồng thanh toán hiện tại, không phải tính năng chưa cần. Bỏ chúng tạo rủi ro trùng giao dịch/cấp quyền hoặc lộ dữ liệu và có thể vi phạm DoD. Đội có thể chỉ triển khai một phương thức được hỗ trợ, phạm vi release nhỏ và hoãn khuyến mãi/báo cáo, nhưng vẫn kiểm tra các trạng thái lỗi bắt buộc và điều kiện an toàn cho lát cắt đã chọn.
+Idempotency and authorization can be correctness/safety conditions of the current payment flow, not unneeded features. Skipping them risks duplicate charges/grants or data exposure and may violate DoD. The team can implement only one supported payment method, keep release scope small, and defer promotions/reporting—while still enforcing required error states and safety checks for the selected slice.
 
 </details>
 
-## 21. Checklist tự đánh giá thiết kế đủ dùng và nguy cơ làm lại
+## 21. Self-Assessment Checklist for Good-Enough Design and Rework Risk
 
-Hãy trả lời bằng **một quyết định thiết kế gần đây**, không chỉ bằng khẩu hiệu:
+Answer using **a recent design decision**, not slogans:
 
-1. Người dùng đang cần đạt điều gì và có bằng chứng nào cho nhu cầu đó?
-2. Hạng mục có phạm vi đủ nhỏ để tạo Increment có thể kiểm chứng không?
-3. Những ràng buộc về bảo mật, dữ liệu, an toàn, accessibility và vận hành đã rõ chưa?
-4. Có đang xây một khả năng tương lai chỉ vì “sẽ có lúc cần” mà chưa có dữ liệu không?
-5. Có bỏ một điều kiện cần cho nhu cầu hiện tại để hoàn tất nhanh không?
-6. Các quyết định chính có được phân loại theo **độ bất định** và **chi phí đảo ngược** không?
-7. Nếu quyết định sai, phải sửa bao nhiêu module, dữ liệu, API, đối tác và người dùng?
-8. Có thể thu thông tin mới bằng spike, prototype hoặc thử nghiệm nhỏ trước khi cam kết lớn không?
-9. Có đường thay đổi rõ nếu một giả định quan trọng bị bác bỏ không?
-10. Ranh giới thành phần có phản ánh trách nhiệm thật hay chỉ là thêm lớp cho đủ “kiến trúc”?
-11. Các abstraction đã có ít nhất một lý do kỹ thuật hoặc biến thể thực đáng giá không?
-12. Có kiểm thử hồi quy đủ tin để refactor mà không phá hành vi cũ không?
-13. CI có giúp phát hiện lỗi tích hợp sớm, hay nhiều nhánh/chưa chạy test bị dồn cuối?
-14. Acceptance criteria có kiểm chứng các trường hợp thành công, lỗi, lặp và phân quyền khi áp dụng không?
-15. Increment có đáp ứng Definition of Done và nghĩa vụ chất lượng trước khi tính Done không?
-16. Các quyết định dữ liệu có tính tới phiên bản cũ, migration, backup, rollback hoặc roll-forward không?
-17. Những quyết định khó đảo ngược có ADR hoặc ghi nhận lý do/điều kiện xem lại không?
-18. Những khoản nợ kỹ thuật lớn có tác động/rủi ro cụ thể thay vì chỉ là sở thích mã không?
-19. Thời gian sửa, lỗi hồi quy, cycle time và work item age có được quan sát theo bối cảnh không?
-20. Thiết kế hiện tại có đáp ứng mục tiêu hiệu năng thật, hay đang tối ưu tải tưởng tượng?
-21. Khi tải vượt ngưỡng, nhóm có kế hoạch đo bottleneck trước khi đổi kiến trúc không?
-22. Feature flags và các thay đổi tạm có owner, trigger dọn và cách kiểm chứng không?
-23. Có cơ chế để Product Owner và Developers cân nhắc đầu tư kỹ thuật theo giá trị/rủi ro không?
-24. Các lựa chọn có xem **thời gian đến phản hồi người dùng** như một chi phí cơ hội không?
-25. Đội có phân biệt prototype/spike với tính năng production đạt chất lượng không?
-26. Khi thiết kế cũ không còn phù hợp, nhóm có sẵn sàng đổi theo bằng chứng mà không chỉ trích bằng hindsight không?
-27. Có người có thẩm quyền hỗ trợ khi quyết định liên quan hợp đồng, hạ tầng hoặc dữ liệu ngoài đội không?
-28. Đầu tư vào thiết kế có tạo **năng lực thay đổi thật** hay chỉ thêm tài liệu và tầng trừu tượng?
+1. What are users trying to achieve, and what evidence supports that need?
+2. Is the item scoped small enough to yield a verifiable Increment?
+3. Are security, data, safety, accessibility, and operational constraints clear?
+4. Are we building a future capability merely because "it might be needed someday" without data?
+5. Are we dropping a condition needed right now just to finish quickly?
+6. Are major decisions classified by **uncertainty** and **reversal cost**?
+7. If a decision is wrong, how many modules, data records, APIs, partners, and users must change?
+8. Can we gather new information via a spike, prototype, or small trial before making a large commitment?
+9. Is there a clear change path if a key assumption is disproven?
+10. Do component boundaries reflect real responsibilities rather than adding layers for "architecture's sake"?
+11. Does every abstraction have at least one worthwhile technical reason or real variant?
+12. Are regression tests trustworthy enough to refactor without breaking existing behavior?
+13. Does CI catch integration bugs early, or do unmerged branches and untested changes pile up at the end?
+14. Do acceptance criteria verify success, error, duplicate, and authorization cases where applicable?
+15. Does the Increment meet the Definition of Done and quality obligations before being called Done?
+16. Do data decisions account for old versions, migrations, backups, rollback, or roll-forward?
+17. Do hard-to-reverse decisions have ADRs or documented rationale and review triggers?
+18. Are major technical debts described by concrete impacts/risks rather than coding style preferences?
+19. Are fix times, regression bugs, cycle times, and work item ages observed in context?
+20. Does the current design meet real performance targets rather than optimizing imaginary load?
+21. When load exceeds thresholds, does the team plan to measure bottlenecks before changing architecture?
+22. Do feature flags and temporary changes have owners, cleanup triggers, and verification?
+23. Is there a mechanism for the Product Owner and Developers to weigh technical investments by value/risk?
+24. Do options consider **time to user feedback** as an opportunity cost?
+25. Does the team distinguish prototypes/spikes from quality-compliant production features?
+26. When an old design no longer fits, is the team willing to adapt based on evidence without hindsight blame?
+27. Do authorized stakeholders engage when decisions span external contracts, infrastructure, or cross-team data?
+28. Does design investment build **real adaptability** or merely add documents and abstraction layers?
 
-Nếu nhiều câu trả lời chưa rõ, đừng lập tức chọn giữa “viết lại toàn bộ” và “không làm gì”. Hãy chọn **một luồng thay đổi gây tốn kém hoặc rủi ro nhất**, làm rõ nguyên nhân, bổ sung test/bằng chứng và thử một thay đổi nhỏ có thể đánh giá được.
+If many answers are unclear, do not immediately choose between "rewrite everything" and "do nothing." Pick **one change flow that is most expensive or risky**, clarify root causes, add tests/evidence, and try one small, evaluable change.
 
-## 22. Ghi nhớ
+## 22. Key Takeaways
 
-- **Thiết kế tiến hóa không có nghĩa bỏ thiết kế trước.** Nó có nghĩa thiết kế theo nhu cầu và rủi ro được hiểu hiện tại, học thêm từ Increment và thay đổi cấu trúc có chủ đích.
-- **Thiết kế đủ dùng** phải đáp ứng hành vi, tính đúng đắn, chất lượng, khả năng truy cập, bảo mật và nghĩa vụ áp dụng. Nó không chỉ là giải pháp ít dòng code hoặc giao diện demo nhanh.
-- **Overengineering** gây chi phí cho tương lai chưa chắc; **underdesign** khiến khả năng thay đổi và tính đúng đắn bị tổn hại. Sự cân bằng phụ thuộc xác suất, tác động và khả năng đảo ngược.
-- **YAGNI** giúp hoãn chức năng không có bằng chứng cần thiết, **không** cho phép hoãn kiểm thử hoặc yêu cầu an toàn vốn đã có.
-- **Những quyết định khó đảo ngược** — dữ liệu, giao thức, phân quyền, hợp đồng, nghĩa vụ — đáng được làm rõ sớm hơn những quyết định dễ sửa như vị trí UI.
-- **Refactoring, TDD, BDD, kiểm thử tự động và CI** giúp xây bằng chứng để sửa cấu trúc an toàn. Không kỹ thuật nào tự biến migration lớn hoặc yêu cầu sai thành đơn giản.
-- **Thử nghiệm có thời hạn** và quan sát sản phẩm giúp giảm bất định trước khi đầu tư một kiến trúc lớn. Prototype và spike phải được công bố đúng giới hạn.
-- **Dữ liệu thật cần đường tiến hóa:** những thay đổi lớn có thể cần expand–migrate–contract, kiểm tra tương thích, tính nhất quán và phương án khôi phục.
-- **Scrum, Kanban và XP bổ sung những cơ chế khác nhau:** mục tiêu/phản hồi/DoD, quản lý dòng công việc và kỹ thuật duy trì khả năng thay đổi.
-- **Đánh giá quyết định theo bối cảnh lúc ra quyết định**, không dùng thông tin xuất hiện sáu tháng sau để kết luận mọi lựa chọn đơn giản trước đây đều sai.
-- **Mục tiêu cuối không phải kiến trúc hiện đại nhất.** Mục tiêu là phần mềm có giá trị, đáng tin và có thể tiếp tục được cải tiến với chi phí/rủi ro hợp lý.
+- **Evolutionary design does not mean skipping upfront design.** It means designing for currently understood needs and risks, learning from Increments, and changing structure deliberately.
+- **Good-enough design** must satisfy behavior, correctness, quality, accessibility, security, and applicable obligations—not merely fewer lines of code or a quick demo UI.
+- **Overengineering** incurs costs for an uncertain future; **underdesign** harms adaptability and correctness. The balance depends on likelihood, impact, and reversibility.
+- **YAGNI** helps defer features lacking evidence of need; it **never** permits deferring testing or existing safety requirements.
+- **Hard-to-reverse decisions**—data, protocols, authorization, contracts, obligations—deserve earlier clarification than easy-to-change details like UI placement.
+- **Refactoring, TDD, BDD, automated testing, and CI** build evidence for safe structural changes. No technique magically turns large migrations or wrong requirements into trivial tasks.
+- **Timeboxed experiments** and product observation reduce uncertainty before large architectural investments. Prototypes and spikes must disclose their exact limits.
+- **Real data needs evolutionary paths:** major changes may require expand–migrate–contract, compatibility checks, consistency handling, and recovery plans.
+- **Scrum, Kanban, and XP contribute complementary mechanisms:** goals/feedback/DoD, workflow management, and engineering practices preserving adaptability.
+- **Judge past decisions by the context at decision time**, not using information discovered six months later to conclude every earlier simple choice was wrong.
+- **The ultimate goal is not the trendiest architecture.** The goal is software that is valuable, reliable, and continuously improvable at reasonable cost and risk.
 
-Khi chuẩn bị thiết kế một khả năng mới, hãy hỏi:
+When preparing to design a new capability, ask:
 
-> **“Với bằng chứng hiện tại, điều đơn giản nhất vẫn đáp ứng đầy đủ chất lượng là gì? Nếu nhu cầu đổi, phần nào sẽ khó sửa và chúng ta có thể tạo đường thay đổi rẻ hơn ngay bây giờ không? Đâu là dấu hiệu thực khiến ta nên đầu tư sâu thêm?”**
+> **"Given current evidence, what is the simplest option that still meets full quality? If needs change, what will be hard to fix, and can we create a cheaper change path right now? What real signals tell us to invest deeper?"**
 
-Trả lời ba câu hỏi ấy một cách trung thực là bước quan trọng để **cân bằng thiết kế đủ dùng với rủi ro phải làm lại** trong phát triển phần mềm thích ứng.
+Answering those three questions honestly is a major step toward **balancing good-enough design with the risk of rework** in adaptive software development.
 
-## Tài liệu tham khảo định hướng
+## Guiding References
 
-- [Manifesto for Agile Software Development](https://agilemanifesto.org/): giá trị về phần mềm hoạt động, hợp tác với khách hàng và phản hồi thay đổi.
-- [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html): chất lượng kỹ thuật và thiết kế tốt tăng sự linh hoạt; phát triển bền vững, giao sản phẩm và cải tiến thường xuyên.
-- **Martin Fowler — _Refactoring: Improving the Design of Existing Code_ (ấn bản thứ hai)**: khái niệm refactoring, kỹ thuật cải thiện thiết kế mà giữ hành vi.
-- [Martin Fowler — Refactoring](https://refactoring.com/): tài liệu về refactoring và thực hành cải thiện cấu trúc mã.
-- **Kent Beck & Cynthia Andres — _Extreme Programming Explained: Embrace Change_ (ấn bản thứ hai)**: YAGNI, simple design, TDD, refactoring, small releases và phản hồi kỹ thuật/nghiệp vụ.
-- **Pramod Sadalage & Martin Fowler — _Refactoring Databases: Evolutionary Database Design_**: khái niệm tiến hóa schema, migration từng bước và quản lý tính tương thích.
-- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html): Product Goal, Sprint Goal, Increment, Definition of Done và vòng kiểm tra/thích ứng trong Scrum.
-- [The Kanban Guide](https://kanbanguides.org/the-kanban-guide/): Definition of Workflow, WIP, throughput, cycle time và work item age cho năng lực dòng công việc.
-- [Cucumber — Gherkin Reference](https://cucumber.io/docs/gherkin/reference/): ví dụ hành vi Given–When–Then để làm rõ điều kiện chấp nhận.
-- [DORA](https://dora.dev/): nghiên cứu và thực hành về khả năng giao phần mềm và vận hành, hữu ích khi đánh giá vòng phản hồi và độ tin cậy.
-- **Neal Ford, Rebecca Parsons & Patrick Kua — _Building Evolutionary Architectures_**: khái niệm kiến trúc tiến hóa và fitness functions.
+- [Manifesto for Agile Software Development](https://agilemanifesto.org/): values of working software, customer collaboration, and responding to change.
+- [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html): technical excellence and good design enhance agility; sustainable development, frequent delivery, and regular improvement.
+- **Martin Fowler — _Refactoring: Improving the Design of Existing Code_ (2nd edition)**: refactoring concepts and techniques for improving design while preserving behavior.
+- [Martin Fowler — Refactoring](https://refactoring.com/): resources on refactoring and practices for improving code structure.
+- **Kent Beck & Cynthia Andres — _Extreme Programming Explained: Embrace Change_ (2nd edition)**: YAGNI, simple design, TDD, refactoring, small releases, and technical/business feedback.
+- **Pramod Sadalage & Martin Fowler — _Refactoring Databases: Evolutionary Database Design_**: schema evolution, incremental migrations, and compatibility management.
+- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html): Product Goal, Sprint Goal, Increment, Definition of Done, and empiricism in Scrum.
+- [The Kanban Guide](https://kanbanguides.org/the-kanban-guide/): Definition of Workflow, WIP, throughput, cycle time, and work item age for workflow capability.
+- [Cucumber — Gherkin Reference](https://cucumber.io/docs/gherkin/reference/): Given–When–Then behavior examples to clarify acceptance conditions.
+- [DORA](https://dora.dev/): research and practices on software delivery and operational performance, useful for evaluating feedback loops and reliability.
+- **Neal Ford, Rebecca Parsons & Patrick Kua — _Building Evolutionary Architectures_**: evolutionary architecture concepts and fitness functions.

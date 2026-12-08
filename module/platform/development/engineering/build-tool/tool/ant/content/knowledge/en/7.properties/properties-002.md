@@ -1,8 +1,8 @@
-# Tính bất biến thông thường và nguyên tắc giá trị được đặt trước
+# Standard Immutability and the First-Value-Wins Principle
 
-## 1. Property trong Ant là gì?
+## 1. What is a property in Ant?
 
-Apache Ant dùng property để lưu các giá trị cấu hình của một lần build. Một property có tên và một giá trị dạng chuỗi, ví dụ:
+Apache Ant uses properties to store configuration values for a build. A property has a name and a string value, for example:
 
 ```text
 build.profile=development
@@ -10,7 +10,7 @@ app.version=1.4.0
 output.dir=build/development
 ```
 
-Trong build file, property được tham chiếu bằng cú pháp `${property.name}`:
+In a buildfile, properties are referenced using the `${property.name}` syntax:
 
 ```xml
 <project name="sample" default="show-config">
@@ -24,15 +24,15 @@ Trong build file, property được tham chiếu bằng cú pháp `${property.na
 </project>
 ```
 
-Khi chạy `ant show-config`, Ant thay các biểu thức property bằng giá trị đã được thiết lập. Property thường dùng để xác định profile, phiên bản artifact, thư mục đầu ra, đường dẫn công cụ, tùy chọn kiểm thử hoặc thông tin môi trường.
+When running `ant show-config`, Ant replaces property expressions with the values that have been set. Properties are commonly used to specify profiles, artifact versions, output directories, tool paths, test options, or environment information.
 
-Điểm khác biệt quan trọng của property Ant là **một property thông thường chỉ được đặt giá trị một lần trong phạm vi của nó**. Khi tên đó đã có giá trị, lần đặt tiếp theo bằng cơ chế property thông thường sẽ không thay đổi giá trị cũ.
+The important distinction of Ant properties is that **a standard property can only be assigned a value once within its scope**. Once that name has a value, subsequent assignments using standard property mechanisms will not change the old value.
 
-Quy tắc này thường được gọi là *first value wins* (giá trị được đặt trước sẽ được giữ lại).
+This rule is commonly known as *first value wins*.
 
-## 2. Nguyên tắc giá trị được đặt trước
+## 2. The first-value-wins principle
 
-Xét ví dụ:
+Consider this example:
 
 ```xml
 <project name="property-demo" default="show">
@@ -45,30 +45,30 @@ Xét ví dụ:
 </project>
 ```
 
-Kết quả là:
+The output is:
 
 ```text
 Profile: development
 ```
 
-Task `<property>` đầu tiên đã đặt `build.profile` thành `development`. Task thứ hai gặp cùng tên property nên không ghi đè được giá trị đã tồn tại. Ant không báo lỗi chỉ vì lần đặt thứ hai bị bỏ qua.
+The first `<property>` task set `build.profile` to `development`. The second task encounters the same property name and therefore cannot overwrite the existing value. Ant does not report an error simply because the second assignment is ignored.
 
-Quy tắc này áp dụng cho property thông thường được đặt bằng các cách như:
+This rule applies to standard properties set through mechanisms such as:
 
 - `<property name="..." value="..."/>`.
-- `<property file="..."/>` hoặc `<property url="..."/>`.
-- Nạp property từ resource hoặc môi trường bằng task property.
-- Các property được Ant cung cấp từ môi trường Java và thông tin của Ant.
+- `<property file="..."/>` or `<property url="..."/>`.
+- Loading properties from resources or the environment using the `property` task.
+- Properties provided by Ant from the Java environment and Ant metadata.
 
-Nếu một nguồn đã đặt tên property, nguồn được xử lý sau không thể thay giá trị đó bằng một lần đặt property thông thường.
+If one source has already set a property name, a source processed later cannot change that value through a standard property assignment.
 
-### "Được đặt trước" là trước theo thời điểm thực thi
+### "Set first" means first in execution time
 
-Không nên hiểu quy tắc này chỉ là dòng nào xuất hiện trước trong file XML. Điều cần xét là **lần gán thành công đầu tiên trong quá trình Ant thực thi build**.
+Do not interpret this rule as simply whichever line appears earlier in the XML file. What matters is **the first successful assignment during Ant's build execution**.
 
-Các phần tử cấu hình ở cấp project được xử lý khi Ant đọc build file. Task nằm bên trong target chỉ chạy khi target đó được thực hiện. Vì vậy, một property đặt ở cấp project có thể tồn tại trước khi bất kỳ target nào bắt đầu.
+Project-level configuration elements are processed when Ant reads the buildfile. Tasks inside a target only run when that target is executed. Therefore, a property placed at the project level can already exist before any target begins.
 
-Ví dụ:
+Example:
 
 ```xml
 <project name="property-order" default="release">
@@ -81,13 +81,13 @@ Ví dụ:
 </project>
 ```
 
-Khi chạy target `release`, property ở cấp project đã được đặt trong lúc đọc build file. Task trong target không thể đổi nó thành `production`. Kết quả vẫn là `development`.
+When running the `release` target, the project-level property was already set while reading the buildfile. The task inside the target cannot change it to `production`. The output remains `development`.
 
-## 3. Thứ tự target và quan hệ depends
+## 3. Target order and `depends` relationships
 
-Khi property được đặt bên trong target, thứ tự chạy target quyết định target nào đặt giá trị trước.
+When properties are set inside targets, the target execution order determines which target sets the value first.
 
-Ví dụ:
+Example:
 
 ```xml
 <project name="property-order" default="release">
@@ -103,22 +103,22 @@ Ví dụ:
 </project>
 ```
 
-Khi chạy `ant release`:
+When running `ant release`:
 
-1. Ant thực hiện target `defaults` vì `release` phụ thuộc vào target này.
-2. `defaults` đặt `artifact.suffix` thành `-dev`.
-3. Ant tiếp tục target `release`.
-4. Task property trong `release` không thể thay giá trị đã có.
-5. Cả hai dòng echo đều hiển thị `-dev`.
+1. Ant executes the `defaults` target because `release` depends on it.
+2. `defaults` sets `artifact.suffix` to `-dev`.
+3. Ant proceeds to the `release` target.
+4. The property task in `release` cannot change the existing value.
+5. Both echo lines display `-dev`.
 
-Kết quả:
+Output:
 
 ```text
 Defaults target: -dev
 Release target: -dev
 ```
 
-Nếu muốn `release` có cấu hình riêng, không nên cố ghi đè cùng một property. Hãy thiết kế các property có mục đích khác nhau:
+If you want `release` to have its own configuration, do not try to overwrite the same property. Design properties with distinct purposes:
 
 ```xml
 <project name="property-order" default="release">
@@ -134,15 +134,15 @@ Nếu muốn `release` có cấu hình riêng, không nên cố ghi đè cùng m
 </project>
 ```
 
-Kết quả là hai giá trị cùng tồn tại, mỗi giá trị có ý nghĩa và phạm vi sử dụng rõ ràng.
+The result is that both values coexist, each with a clear meaning and scope of use.
 
-Với những target độc lập, hãy khai báo quan hệ `depends` khi một target cần giá trị do target khác thiết lập. Không nên dựa vào thứ tự tình cờ của các target trong file để tạo ra một cấu hình mà build thực tế không bảo đảm.
+For independent targets, declare a `depends` relationship when one target needs a value set by another target. Do not rely on the coincidental order of targets in the file to produce a configuration that the actual build does not guarantee.
 
-## 4. Property mặc định và property truyền từ bên ngoài
+## 4. Default properties and externally passed properties
 
-Tính bất biến cho phép Ant kết hợp cấu hình mặc định với cấu hình do người chạy build cung cấp.
+Immutability allows Ant to combine default configurations with configurations provided by the person running the build.
 
-### Giá trị mặc định trong build file
+### Default values in the buildfile
 
 ```xml
 <project name="sample" default="show">
@@ -156,32 +156,32 @@ Tính bất biến cho phép Ant kết hợp cấu hình mặc định với c�
 </project>
 ```
 
-Khi không truyền cấu hình, Ant dùng `local` và thư mục `build/local`. Đây là cách khai báo giá trị mặc định để build có thể chạy ngay trong môi trường phát triển.
+When no configuration is passed, Ant uses `local` and the `build/local` directory. This is how default values are declared so that the build can run right away in a development environment.
 
-### Ghi đè mặc định bằng -D
+### Overriding defaults with `-D`
 
-Người chạy có thể truyền user property trên command line:
+The caller can pass a user property on the command line:
 
 ```bash
 ant -Dbuild.profile=ci show
 ```
 
-Property `build.profile` đã được cung cấp trước khi build file đặt giá trị mặc định. Do đó, task `<property>` trong file không thể thay nó bằng `local`.
+The `build.profile` property is already provided before the buildfile sets its default value. Consequently, the `<property>` task in the file cannot replace it with `local`.
 
-Kết quả:
+Output:
 
 ```text
 Profile: ci
 Output: build/ci
 ```
 
-Đây là cơ chế ghi đè mặc định được hỗ trợ có chủ đích. Người chạy chọn giá trị trước khi build bắt đầu; các task trong build sử dụng giá trị đó.
+This is an intentionally supported default-override mechanism. The caller chooses the value before the build starts; tasks in the build use that value.
 
-User property từ command line có mức ưu tiên cao hơn property thông thường được đặt trong build file. Một task `<property>` không thể sửa user property này.
+User properties from the command line have higher precedence than standard properties set in the buildfile. A `<property>` task cannot modify this user property.
 
-### Kết hợp property file và giá trị mặc định
+### Combining a property file with default values
 
-Có thể nạp file cấu hình trước, sau đó khai báo giá trị mặc định:
+You can load a configuration file first, and then declare default values:
 
 ```xml
 <project name="sample" default="show">
@@ -196,16 +196,16 @@ Có thể nạp file cấu hình trước, sau đó khai báo giá trị mặc �
 </project>
 ```
 
-Nếu `config/build.properties` chứa:
+If `config/build.properties` contains:
 
 ```properties
 build.profile=ci
 output.dir=build/ci
 ```
 
-thì hai giá trị trong file được giữ lại. Nếu file không khai báo `build.profile`, task property phía sau mới đặt giá trị mặc định `local`.
+then the two values in the file are retained. If the file does not declare `build.profile`, the subsequent property task sets the default value `local`.
 
-Thứ tự ngược lại sẽ cho kết quả khác:
+Reversing the order produces a different result:
 
 ```xml
 <project name="sample" default="show">
@@ -218,15 +218,15 @@ Thứ tự ngược lại sẽ cho kết quả khác:
 </project>
 ```
 
-Trong trường hợp này, `build.profile` đã được đặt thành `local` trước khi file được nạp. Nếu file khai báo `build.profile=ci`, giá trị `local` vẫn được giữ lại.
+In this case, `build.profile` was already set to `local` before the file was loaded. Even if the file declares `build.profile=ci`, the value `local` is retained.
 
-Vì vậy, khi dùng property file như nguồn cấu hình có thể ghi đè mặc định, hãy nạp file trước các task đặt giá trị mặc định.
+Therefore, when using a property file as a configuration source that can override defaults, load the file before the tasks that declare default values.
 
-## 5. Property được nội suy tại thời điểm đặt giá trị
+## 5. Properties are interpolated at assignment time
 
-Property trong Ant không phải biến liên kết động. Khi một giá trị được tạo từ property khác, biểu thức được thay thế theo các giá trị đang có tại thời điểm property đó được đặt.
+Properties in Ant are not dynamically bound variables. When a value is constructed from another property, the expression is substituted according to the values available at the moment that property is set.
 
-Ví dụ:
+Example:
 
 ```xml
 <project name="property-expansion" default="show">
@@ -241,35 +241,35 @@ Ví dụ:
 </project>
 ```
 
-Kết quả:
+Output:
 
 ```text
 Profile: development
 Output: build/development
 ```
 
-Có hai điều xảy ra:
+Two things happen:
 
-- Lần đặt thứ hai của `build.profile` bị bỏ qua, nên profile vẫn là `development`.
-- `output.dir` đã được tạo từ `build.profile` tại thời điểm profile là `development`. Giá trị này không phải một công thức được đánh giá lại mỗi khi profile thay đổi.
+- The second assignment of `build.profile` is ignored, so the profile remains `development`.
+- `output.dir` was constructed from `build.profile` at the time the profile was `development`. This value is not a formula re-evaluated whenever the profile changes.
 
-Điều này cũng giải thích vì sao chỉ truyền một property đầu vào mới không tự cập nhật mọi property dẫn xuất đã được thiết lập trước đó.
+This also explains why passing only one new input property does not automatically update every derived property that was already set earlier.
 
-Ví dụ, nếu file cấu hình đã đặt cả `build.profile` và `output.dir`, việc truyền `-Dbuild.profile=release` không tự tính lại `output.dir`. Nếu muốn đường dẫn theo profile, hãy để property file chỉ cung cấp profile và để build file tính giá trị mặc định của đường dẫn, hoặc truyền trực tiếp đường dẫn mong muốn.
+For example, if the configuration file already set both `build.profile` and `output.dir`, passing `-Dbuild.profile=release` does not automatically recalculate `output.dir`. If you want the path to follow the profile, have the property file provide only the profile and let the buildfile compute the default path, or pass the desired path directly.
 
-## 6. Những nguồn property thường gặp và cách chúng tương tác
+## 6. Common property sources and how they interact
 
-Ant có thể nhận property từ nhiều nguồn. Điều quan trọng là xác định nguồn nào đã đặt tên property trước khi một nguồn khác cố gắng đặt lại.
+Ant can receive properties from multiple sources. The key is determining which source set a property name before another source attempts to set it again.
 
-| Nguồn | Cách sử dụng | Đặc điểm |
+| Source | Usage | Characteristics |
 |---|---|---|
-| Command line | `ant -Dname=value target` | Tạo user property, ưu tiên hơn giá trị mặc định trong build file |
-| Property file | `<property file="config.properties"/>` hoặc `-propertyfile` | Nạp một tập property; giá trị đã tồn tại không bị thay |
-| Build file | `<property name="name" value="value"/>` | Thường dùng để khai báo mặc định |
-| System properties | Được JVM cung cấp cho Ant | Có sẵn trong môi trường Java của tiến trình Ant |
-| Environment | `<property environment="env"/>` | Nạp biến môi trường với tiền tố được chỉ định, ví dụ `env.PATH` |
+| Command line | `ant -Dname=value target` | Creates a user property; takes precedence over default values in the buildfile |
+| Property file | `<property file="config.properties"/>` or `-propertyfile` | Loads a set of properties; existing values are not replaced |
+| Buildfile | `<property name="name" value="value"/>` | Commonly used to declare defaults |
+| System properties | Provided by the JVM to Ant | Available in the Java environment of the Ant process |
+| Environment | `<property environment="env"/>` | Loads environment variables with a specified prefix, e.g., `env.PATH` |
 
-Một ví dụ kết hợp:
+A combined example:
 
 ```xml
 <project name="sample" default="show">
@@ -287,34 +287,34 @@ Một ví dụ kết hợp:
 </project>
 ```
 
-Trong ví dụ này:
+In this example:
 
-- Biến môi trường được nạp thành các property có tiền tố `env.`.
-- File cấu hình được nạp trước các giá trị mặc định.
-- `build.profile` và `build.owner` chỉ được đặt nếu chưa có giá trị từ nguồn trước.
-- `java.version` là property hệ thống do JVM cung cấp và được Ant công bố cho build.
+- Environment variables are loaded into properties prefixed with `env.`.
+- The configuration file is loaded before default values.
+- `build.profile` and `build.owner` are only set if they do not already have values from an earlier source.
+- `java.version` is a system property provided by the JVM and exposed by Ant to the build.
 
-Không nên suy ra một thứ tự ưu tiên chung giữa mọi nguồn chỉ từ bảng này. Với mỗi tên property, hãy xét nguồn nào đã đặt nó và loại property được tạo ra. Đặc biệt, user property trên command line có ưu tiên cao hơn giá trị mặc định mà build file đặt.
+Do not infer a single universal precedence order across all sources solely from this table. For each property name, examine which source set it and what kind of property was created. In particular, user properties on the command line have higher precedence than default values set by the buildfile.
 
-## 7. Vì sao Ant chọn tính bất biến?
+## 7. Why did Ant choose immutability?
 
-Tính bất biến giúp build có hành vi dễ dự đoán. Khi một cấu hình đã được xác định, các task tiếp theo có thể sử dụng cùng giá trị mà không lo một target khác âm thầm thay đổi nó.
+Immutability makes build behavior predictable. Once a configuration has been determined, subsequent tasks can use the same value without worrying about another target silently changing it.
 
-Các lợi ích chính gồm:
+The main benefits include:
 
-- **Tính nhất quán:** nhiều target cùng đọc một property sẽ nhận cùng một giá trị trong lần build.
-- **Dễ truy vết:** khi kiểm tra log hoặc cấu hình, có thể tìm nguồn đã đặt giá trị đầu tiên.
-- **Giảm phụ thuộc vào thứ tự ngẫu nhiên:** một target không thể vô tình thay cấu hình chung do target khác đặt.
-- **Hỗ trợ giá trị mặc định:** build file có thể cung cấp mặc định mà không ghi đè cấu hình đã được truyền từ bên ngoài.
-- **Dễ tái lập:** cùng một bộ property đầu vào sẽ tạo ra cùng cấu hình cho các task sử dụng chúng, miễn là các đầu vào khác cũng ổn định.
+- **Consistency:** multiple targets reading the same property receive the same value during a build run.
+- **Traceability:** when inspecting logs or configuration, you can locate the source that set the first value.
+- **Reduced accidental order dependence:** one target cannot inadvertently alter shared configuration set by another target.
+- **Support for defaults:** the buildfile can provide defaults without overwriting configuration passed from outside.
+- **Reproducibility:** the same set of input properties will produce the same configuration for the tasks using them, provided other inputs are also stable.
 
-Đổi lại, người viết build phải thiết kế luồng cấu hình ngay từ đầu. Nếu cần một giá trị thay đổi theo giai đoạn, hãy đặt tên riêng cho từng giai đoạn hoặc tách thành các lần gọi build với đầu vào khác nhau.
+In return, the build author must design the configuration flow upfront. If a value needs to change across phases, use distinct names for each phase or split into separate build invocations with different inputs.
 
-## 8. Cách xử lý khi thật sự cần giá trị thay đổi
+## 8. How to handle cases where a value genuinely needs to vary
 
-Nếu build cần các giá trị khác nhau ở các giai đoạn, hãy chọn cách biểu diễn phù hợp thay vì cố ghi đè một property thông thường.
+If the build needs different values across phases, choose an appropriate representation instead of trying to overwrite a standard property.
 
-### Dùng các tên property riêng biệt
+### Use distinct property names
 
 ```xml
 <project name="sample" default="show">
@@ -330,11 +330,11 @@ Nếu build cần các giá trị khác nhau ở các giai đoạn, hãy chọn 
 </project>
 ```
 
-Mỗi property mô tả một giá trị khác nhau, nên không cần ghi đè.
+Each property describes a different value, so overwriting is unnecessary.
 
-### Dùng cấu hình đầu vào cho từng lần chạy
+### Use input configuration per run
 
-Nếu cần chạy cùng một build cho nhiều môi trường, truyền giá trị khác nhau khi gọi Ant:
+If you need to run the same build for multiple environments, pass different values when invoking Ant:
 
 ```bash
 ant -Dbuild.profile=development package
@@ -342,51 +342,50 @@ ant -Dbuild.profile=staging package
 ant -Dbuild.profile=production package
 ```
 
-Mỗi lần gọi là một tiến trình build với bộ property đầu vào riêng. Đây là cách đơn giản để tách cấu hình giữa các môi trường.
+Each invocation is a separate build process with its own set of input properties. This is a simple way to separate configuration across environments.
 
-### Dùng cơ chế có phạm vi riêng
+### Use scoped mechanisms
 
-Ant có hỗ trợ property cục bộ trong các phiên bản hiện đại thông qua task `<local>`. Cơ chế này giúp giới hạn khả năng nhìn thấy property trong một target hoặc một khối thực thi, hữu ích khi macro hoặc target được gọi nhiều lần với dữ liệu riêng.
+Modern versions of Ant support local properties through the `<local>` task. This mechanism limits a property's visibility to a target or an execution block, which is useful when a macro or target is invoked multiple times with its own data.
 
-Phạm vi cục bộ không nên bị nhầm với một biến có thể thay đổi tùy ý. Vẫn cần thiết kế thời điểm đặt property và nơi đọc nó. Nếu thực sự cần biến có thể gán lại, phải dùng một task hoặc extension chuyên dụng; ví dụ `<var>` của Ant-Contrib không thuộc Ant core và cần được cài đặt riêng. Chỉ nên dùng biến mutable khi bài toán thực sự cần trạng thái thay đổi trong một lần chạy.
+Local scope should not be confused with an arbitrarily mutable variable. You still need to design when the property is set and where it is read. If you truly need a reassignable variable, you must use a specialized task or extension; for example, Ant-Contrib's `<var>` is not part of Ant core and must be installed separately. Only use mutable variables when the problem genuinely requires changing state within a single run.
 
-## 9. Lỗi thường gặp
+## 9. Common errors
 
-### Đặt property lần thứ hai nhưng giá trị không thay đổi
+### Setting a property a second time, but the value does not change
 
-Đây là hành vi chuẩn. Tìm lần đặt đầu tiên của tên property, bao gồm command line, property file, phần cấu hình cấp project và các target dependency đã chạy trước.
+This is standard behavior. Find the first assignment of the property name, including the command line, property files, project-level configuration, and target dependencies that ran earlier.
 
-### Target sau không thể thay giá trị do target trước đặt
+### A later target cannot change a value set by an earlier target
 
-Kiểm tra quan hệ `depends` và thứ tự thực thi. Nếu hai target cần hai giá trị khác nhau, hãy dùng hai tên property hoặc tách cấu hình theo lần chạy.
+Check `depends` relationships and execution order. If two targets need two different values, use two property names or separate configurations per run.
 
-### File cấu hình không ghi đè được giá trị mặc định
+### The configuration file fails to override the default value
 
-Có thể build file đã đặt property trước khi nạp file. Hãy nạp property file trước task khai báo mặc định, rồi kiểm tra xem tên property có khớp chính xác không.
+The buildfile may have set the property before loading the file. Load the property file before the task declaring the default, and verify that the property names match exactly.
 
-### Property dẫn xuất vẫn giữ đường dẫn cũ
+### A derived property still keeps the old path
 
-Giá trị dẫn xuất đã được nội suy tại thời điểm nó được đặt. Đặt lại property đầu vào không làm giá trị dẫn xuất được tính lại. Hãy sắp xếp thứ tự nạp cấu hình, hoặc truyền giá trị cuối cùng một cách tường minh.
+The derived value was interpolated at the time it was set. Resetting the input property does not cause the derived value to be recomputed. Arrange the configuration loading order properly, or pass the final value explicitly.
 
-### Nhầm property của Ant với system property của JVM
+### Confusing Ant properties with JVM system properties
 
-`ant -Dname=value` là tùy chọn của Ant, tạo user property cho build. `-Dname=value` trong `ANT_OPTS` là tùy chọn JVM, tạo system property cho tiến trình chạy Ant. Hai cách có thể cùng xuất hiện trong tập property mà build đọc được nhưng được xử lý ở những tầng khác nhau.
+`ant -Dname=value` is an Ant option that creates a user property for the build. `-Dname=value` in `ANT_OPTS` is a JVM option that creates a system property for the process running Ant. Both can appear in the set of properties read by the build, but they are handled at different layers.
 
-### Tên property không khớp
+### Mismatched property names
 
-Tên property được so sánh theo chuỗi. `build.profile`, `Build.profile` và `build_profile` là các tên khác nhau. Dùng một quy ước đặt tên nhất quán và kiểm tra đúng chính tả khi tham chiếu.
+Property names are compared as exact strings. `build.profile`, `Build.profile`, and `build_profile` are different names. Use a consistent naming convention and check spelling carefully when referencing properties.
 
-## 10. Nguyên tắc thiết kế
+## 10. Design principles
 
-- Khai báo giá trị mặc định ở cấp project hoặc tại target chuyên trách cấu hình.
-- Nạp property file trước các giá trị mặc định nếu muốn file có thể cung cấp cấu hình.
-- Dùng `-Dname=value` cho những giá trị cần chọn theo từng lần chạy.
-- Dùng `depends` để thể hiện rõ target nào phải đặt property trước target nào sử dụng nó.
-- Không dựa vào việc một task `<property>` có thể ghi đè property đã tồn tại.
-- Tránh tạo property dẫn xuất trước khi các property đầu vào đã được nạp đầy đủ.
-- Dùng tên riêng cho các giá trị thuộc các giai đoạn hoặc mục đích khác nhau.
-- Khi cần thay đổi cấu hình giữa các môi trường, ưu tiên nhiều property file hoặc nhiều lần gọi Ant với bộ đầu vào riêng.
-- Chỉ dùng extension mutable khi thật sự cần trạng thái thay đổi và nhóm hiểu rõ tác động của extension đó.
+- Declare default values at the project level or in a dedicated configuration target.
+- Load property files before default values if you want the files to supply configuration.
+- Use `-Dname=value` for values that need to be chosen per run.
+- Use `depends` to explicitly express which target must set a property before another target uses it.
+- Do not rely on a `<property>` task being able to overwrite an existing property.
+- Avoid creating derived properties before input properties have been fully loaded.
+- Use separate names for values belonging to different phases or purposes.
+- When configuration needs to vary across environments, prefer multiple property files or multiple Ant invocations with separate input sets.
+- Only use mutable extensions when changing state is truly needed and the team understands the impact of those extensions.
 
-Tính bất biến của property là quy tắc nền tảng trong cách Ant quản lý cấu hình: lần đặt thành công đầu tiên xác định giá trị mà các task tiếp theo nhìn thấy. Khi nắm được thứ tự nạp property, thứ tự thực thi target và thời điểm nội suy, bạn có thể xây dựng cấu hình có mặc định rõ ràng, cho phép ghi đè có chủ đích từ bên ngoài và tránh những thay đổi ngoài dự kiến trong quá trình build.
-
+Property immutability is a foundational rule in how Ant manages configuration: the first successful assignment determines the value seen by subsequent tasks. Once you understand property loading order, target execution order, and interpolation timing, you can build configurations with clear defaults, allow intentional external overrides, and prevent unexpected changes during a build.

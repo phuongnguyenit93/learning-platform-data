@@ -1,145 +1,145 @@
-# Đánh đổi của bitset khi miền giá trị dày hoặc thưa
+# Bitset Trade-Offs Across Dense and Sparse Value Domains
 
-> **Chương:** Chuỗi và dãy bit  
-> **Học phần:** `COMPUTER_SCIENCE_DATA_STRUCTURES`
+> **Chapter:** Strings and Bit Sequences  
+> **Module:** `COMPUTER_SCIENCE_DATA_STRUCTURES`
 
-Giả sử cần lưu một tập hợp các mã số nguyên và trả lời câu hỏi: “Mã `x` đã xuất hiện chưa?”. Một cách lưu rất gọn là **bitset** (*bitmap*, *bit vector*): dành đúng **một bit cho mỗi giá trị có thể xuất hiện**, đặt bit bằng `1` nếu giá trị thuộc tập hợp và `0` nếu không.
+Suppose we need to store a set of integer codes and answer: "Has code `x` appeared yet?". A very compact representation is a **bitset** (*bitmap*, *bit vector*): dedicate exactly **one bit to every value that could possibly appear**, setting the bit to `1` if the value is in the set and `0` otherwise.
 
-Cách này có thể tiết kiệm bộ nhớ và hỗ trợ nhiều phép tập hợp cực nhanh khi miền mã số nhỏ hoặc đủ **dày**. Nhưng nếu chỉ có vài mã nằm rải rác trong một miền số nguyên khổng lồ, bitset thông thường có thể lãng phí bộ nhớ nghiêm trọng. Để chọn đúng giữa bitset, bảng băm, mảng sắp xếp và bitmap nén, cần xét **kích thước miền**, **mật độ phần tử**, **loại thao tác** và **chi phí mở rộng miền**.
+This saves memory and accelerates bulk set operations when the code domain is small or sufficiently **dense**. However, if only a handful of codes lie scattered across an enormous integer range, a naive bitset wastes massive memory. Choosing properly among bitsets, hash sets, sorted arrays, and compressed bitmaps requires evaluating **universe size**, **element density**, **operation mix**, and **domain-expansion cost**.
 
-Bài học kết nối biểu diễn bit với các chủ đề của `COMPUTER_SCIENCE_DATA_STRUCTURES`: bất biến và thao tác của mảng, stack, queue, bảng băm, cây, heap và đồ thị; mục tiêu là lựa chọn cấu trúc dữ liệu dựa trên độ phức tạp thời gian và bộ nhớ thực tế.
+This lesson connects bit representations to the broader topics of `COMPUTER_SCIENCE_DATA_STRUCTURES`: invariants and operations across arrays, stacks, queues, hash tables, trees, heaps, and graphs, aiming to choose data structures based on realistic time and memory complexity.
 
-## 1. Bitset biểu diễn tập hợp bằng một ánh xạ bit
+## 1. Bitsets Represent Sets via a Bit Mapping
 
-Giả sử tập giá trị được phép là một miền số nguyên liên tiếp:
+Suppose the allowed values form a contiguous integer domain:
 
 ```text
 D = {L, L+1, ..., H}
-U = H - L + 1  (số giá trị có thể có)
+U = H - L + 1  (number of possible values)
 ```
 
-Ta ánh xạ mỗi giá trị `x` trong `D` tới một vị trí bit duy nhất:
+We map each value `x` in `D` to a unique bit position:
 
 ```text
 offset(x) = x - L
-bit[offset(x)] = 1  ⇔  x thuộc tập S
-bit[offset(x)] = 0  ⇔  x không thuộc tập S
+bit[offset(x)] = 1  ⇔  x is in set S
+bit[offset(x)] = 0  ⇔  x is not in set S
 ```
 
-Ví dụ, miền `D = {0,1,2,3,4,5,6,7}` và tập `S = {1,3,6}`:
+For example, domain `D = {0,1,2,3,4,5,6,7}` and set `S = {1,3,6}`:
 
 ```text
-Giá trị x:     0   1   2   3   4   5   6   7
+Value x:       0   1   2   3   4   5   6   7
 Bit S[x]:      0   1   0   1   0   0   1   0
 
                   ↑       ↑           ↑
                 x = 1   x = 3       x = 6
 ```
 
-Chỉ cần **8 bit**, tức một byte, để biểu diễn sự có mặt/vắng mặt của cả tám giá trị. Đây là một **tập hợp** (*set*): thêm cùng một mã hai lần không tạo hai bản sao. Nếu ứng dụng cần biết mã xuất hiện **bao nhiêu lần**, cần thêm cấu trúc đếm (chẳng hạn mảng số đếm hoặc bảng băm).
+Only **8 bits**, i.e., one byte, are needed to represent presence/absence for all eight values. This models a **set**: adding the same code twice does not store two copies. If an application needs **how many times** a code appears, a counting structure (such as an array of counters or a hash map) is needed.
 
-Bitset thông thường cũng không lưu trực tiếp dữ liệu đi kèm mã, như tên khách hàng hoặc trọng số; khi mỗi khóa phải ánh xạ đến một giá trị bất kỳ, mảng chỉ số hoặc bảng băm có thể cần thiết.
+Plain bitsets also do not store per-code associated data such as customer names or weights; whenever each key maps to an arbitrary value, an indexed array or hash map may be required.
 
-### 1.1. Phân biệt kích thước miền, số phần tử và mật độ
+### 1.1. Distinguishing Universe Size, Element Count, and Density
 
-Ba đại lượng quyết định chi phí:
+Three quantities determine costs:
 
-- `U = |D|`: **kích thước miền giá trị khả dĩ** (*universe size*).
-- `n = |S|`: **số giá trị khác nhau thực sự xuất hiện**, với `0 ≤ n ≤ U`.
-- `p = n / U`: **mật độ chiếm dụng** của tập hợp trong miền, khi `U > 0`.
+- `U = |D|`: **universe size** (number of possible values).
+- `n = |S|`: **number of distinct values actually present**, with `0 ≤ n ≤ U`.
+- `p = n / U`: **occupancy density** of the set within the universe, when `U > 0`.
 
-Ví dụ:
+Examples:
 
-| Trường hợp | Miền cho phép `D` | `U` | Tập đang có `S` | `n` | `p` |
+| Case | Allowed domain `D` | `U` | Current set `S` | `n` | `p` |
 |---|---|---:|---|---:|---:|
-| Khá dày | `0..7` | 8 | `{0,1,3,4,5,6}` | 6 | 75% |
-| Thưa trong miền nhỏ | `0..7` | 8 | `{1,6}` | 2 | 25% |
-| Rất thưa trong miền lớn | `0..999999` | 1.000.000 | Chỉ 1.000 giá trị | 1.000 | 0,1% |
+| Fairly dense | `0..7` | 8 | `{0,1,3,4,5,6}` | 6 | 75% |
+| Sparse in small domain | `0..7` | 8 | `{1,6}` | 2 | 25% |
+| Very sparse in large domain | `0..999999` | 1,000,000 | Only 1,000 values | 1,000 | 0.1% |
 
-“**Miền dày**” đôi khi được dùng để chỉ các khóa nguyên có phạm vi **nhỏ, liên tiếp** và thuận lợi để lập chỉ số trực tiếp. “**Tập dày**” mô tả tỷ lệ `n/U` cao. Hai ý này liên quan nhưng không giống nhau: một tập có rất ít phần tử vẫn có thể dùng bitset hợp lý nếu `U` cực nhỏ; ngược lại một tập có 100.000 phần tử vẫn có thể rất thưa nếu `U` lên tới hàng tỷ.
+"**Dense domain**" sometimes refers to integer keys spanning a **small, contiguous** range suited to direct indexing. "**Dense set**" describes a high `n/U` ratio. These two ideas are related yet distinct: a set with very few elements can still justify a bitset if `U` is tiny; conversely, a set with 100,000 elements can remain very sparse if `U` reaches billions.
 
-Để tránh nhầm, bài học sẽ luôn nêu cả `U` và `n` khi so sánh.
+To avoid ambiguity, this lesson always cites both `U` and `n` when comparing.
 
-### 1.2. Miền có số âm và miền không bắt đầu từ 0
+### 1.2. Negative Domains and Non-Zero-Based Domains
 
-Không cần bắt đầu ở 0. Với `D = {-2,-1,0,1,2,3,4,5}`:
+Domains need not start at 0. With `D = {-2,-1,0,1,2,3,4,5}`:
 
 ```text
-Giá trị:      -2  -1   0   1   2   3   4   5
+Value:        -2  -1   0   1   2   3   4   5
 Offset x-L:    0   1   2   3   4   5   6   7
 Bit:           1   0   1   0   0   0   0   1
 
 S = {-2, 0, 5}
 ```
 
-Công thức `x-L` đưa mã số âm về chỉ số không âm. Trước khi đọc/ghi bit phải kiểm tra `L ≤ x ≤ H`. Nếu chỉ biết khóa âm/dương rất xa nhau, dùng `max-min+1` có thể khiến bitset không còn khả thi.
+The formula `x-L` shifts negative codes to non-negative indices. Before reading/writing a bit, check `L ≤ x ≤ H`. If keys simply span wide positive and negative ranges far apart, `max-min+1` can render a plain bitset impractical.
 
-## 2. Bộ nhớ bitset phụ thuộc vào miền, không phụ thuộc số phần tử đang có
+## 2. Bitset Memory Depends on Universe Size, Not Element Count
 
-Một bitset không nén cần đúng `U` bit hữu ích; nếu lưu bằng byte thì cần:
+An uncompressed bitset requires `U` useful bits; stored in bytes, that is:
 
 \[
-B_{\text{bitset}}=\left\lceil\frac{U}{8}\right\rceil\text{ byte}.
+B_{\text{bitset}}=\left\lceil\frac{U}{8}\right\rceil\text{ bytes}.
 \]
 
-Nếu dùng mảng các từ máy có `W` bit mỗi từ, cần `\lceil U/W\rceil` từ. Một số bit ở cuối từ/byte cuối có thể là **bit đệm** và phải được bỏ qua khi đọc hoặc thực hiện phép bù.
+With an array of `W`-bit machine words, it needs `\lceil U/W\rceil` words. Trailing bits in the final word/byte may be **padding bits** and must be ignored during reads or complements.
 
-| `U`: số giá trị trong miền | Dung lượng bit hữu ích | Bộ nhớ tối thiểu khi đóng gói theo byte |
+| `U`: values in domain | Useful bit capacity | Minimum packed byte memory |
 |---:|---:|---:|
-| 64 | 64 bit | 8 byte |
-| 1.000 | 1.000 bit | 125 byte |
-| 1.000.000 | 1.000.000 bit | 125.000 byte ≈ 122,1 KiB |
-| 100.000.000 | 100.000.000 bit | 12.500.000 byte ≈ 11,9 MiB |
-| 1.000.000.000 | 1.000.000.000 bit | 125.000.000 byte ≈ 119,2 MiB |
+| 64 | 64 bits | 8 bytes |
+| 1,000 | 1,000 bits | 125 bytes |
+| 1,000,000 | 1,000,000 bits | 125,000 bytes ≈ 122.1 KiB |
+| 100,000,000 | 100,000,000 bits | 12,500,000 bytes ≈ 11.9 MiB |
+| 1,000,000,000 | 1,000,000,000 bits | 125,000,000 bytes ≈ 119.2 MiB |
 
-Đây là chi phí **riêng vùng bit**, chưa tính metadata của đối tượng, bộ cấp phát hay phần bộ nhớ phụ của chương trình. Lợi thế lớn nhất là **mỗi giá trị có thể có chỉ tiêu tốn một bit**, không cần thêm một đối tượng hoặc nút cho từng phần tử đang hiện diện.
+These are costs for the **bit storage alone**, excluding object metadata, allocator overhead, or auxiliary program memory. Its major advantage is **each possible value consumes only one bit**, needing no per-element object or node for present items.
 
-Nhưng đặc điểm ấy đồng thời là điểm yếu của bitset thô: dù tập rỗng, nếu đã cấp cố định miền `U` thì vẫn dùng chừng ấy bit. Đối với `U = 1.000.000.000` và chỉ `n = 100` mã xuất hiện, bitset vẫn cần khoảng **119 MiB** chỉ cho dữ liệu bit.
+Yet that trait is simultaneously the raw bitset's weakness: even when empty, allocating a fixed universe `U` still consumes all those bits. For `U = 1,000,000,000` with only `n = 100` active codes, a bitset still requires ~**119 MiB** just for bit payload.
 
-### 2.1. So sánh với bảng băm và mảng sắp xếp
+### 2.1. Comparison with Hash Sets and Sorted Arrays
 
-Giả sử `n` khóa số nguyên riêng biệt:
+Suppose we have `n` distinct integer keys:
 
-| Biểu diễn | Bộ nhớ khái quát | Phần phụ thuộc vào |
+| Representation | General memory | Scales with |
 |---|---|---|
-| Bitset không nén | `Θ(U)` **bit** | Kích thước miền cho phép |
-| Tập hợp bảng băm (*hash set*) | `Θ(n)` mục, hệ số hằng phụ thuộc container | Số khóa thực sự có; bucket, metadata, khoảng trống |
-| Mảng chứa `n` khóa sắp xếp | `Θ(n)` phần tử | Số khóa thực sự có và kích thước mỗi khóa |
-| Danh sách liên kết các khóa | `Θ(n)` nút | Số khóa và overhead liên kết mỗi nút |
-| Bitmap nén thích nghi | Phụ thuộc phân bố khóa và cách nén | Số phần tử, các đoạn liên tiếp, cấu trúc các nhóm bit |
+| Uncompressed bitset | `Θ(U)` **bits** | Size of allowed universe |
+| Hash set | `Θ(n)` entries, constant factor container-dependent | Actual keys present; buckets, metadata, load factor slack |
+| Sorted array of `n` keys | `Θ(n)` elements | Actual keys present and key width |
+| Linked list of keys | `Θ(n)` nodes | Key count and per-node link overhead |
+| Adaptive compressed bitmap | Depends on key distribution and compression format | Element count, contiguous runs, bit-group structure |
 
-Bảng băm và mảng sắp xếp **không cấp slot cho mọi giá trị vắng mặt** trong miền rộng. Vì vậy, chúng thường phù hợp hơn nếu mã số cực lớn và phân tán.
+Hash sets and sorted arrays **do not allocate slots for absent values** across a wide domain. Hence they usually win when codes are huge and scattered.
 
-Bitset cũng có thể được dùng làm **mảng đánh dấu trực tiếp** khi khóa chỉ là các ID nguyên trong phạm vi nhỏ. Nhưng với khóa chuỗi, UUID hoặc số nguyên cực lớn, cần cơ chế ánh xạ khóa sang ID gọn; nếu đã cần bảng băm cho phép ánh xạ đó, phải tính chi phí của bảng băm vào giải pháp tổng thể.
+A bitset also acts as a **direct marker array** when keys are small integer IDs. For string keys, UUIDs, or huge integers, you first need a mapping to compact IDs; if a hash map is needed for that mapping, include the hash map's cost in the total solution.
 
-### 2.2. Tính ngưỡng hòa vốn về bộ nhớ
+### 2.2. Computing the Memory Break-Even Threshold
 
-Để ước lượng, giả sử một cách lưu thưa tiêu tốn trung bình `h` byte cho **mỗi khóa đang có** (đã gộp overhead), thì:
+As a rough estimate, suppose a sparse representation uses an average of `h` bytes per **present key** (including overhead):
 
 ```text
-Bitset:       khoảng U / 8 byte
-Lưu thưa:     khoảng h × n byte
+Bitset:        roughly U / 8 bytes
+Sparse store:  roughly h × n bytes
 
-Bitset nhỏ hơn khi:
+Bitset is smaller when:
     U / 8 < h × n
 ⇔   n / U > 1 / (8h)
 ⇔   p > 1 / (8h)
 ```
 
-Ví dụ **minh họa** nếu `h = 32 byte/khóa`:
+**Illustrative** example if `h = 32 bytes/key`:
 
 ```text
-Ngưỡng lý thuyết:
-p > 1 / (8 × 32) = 1 / 256 ≈ 0,39%
+Theoretical threshold:
+p > 1 / (8 × 32) = 1 / 256 ≈ 0.39%
 ```
 
-Với `U = 1.000.000`, bitset khoảng `125.000 byte`. Nếu có `n = 1.000` khóa và giả định lưu thưa mất `32.000 byte` thì lưu thưa tiết kiệm hơn; nếu `n = 50.000` khóa thì ước lượng lưu thưa là `1.600.000 byte`, vượt xa bitset.
+With `U = 1,000,000`, the bitset takes ~`125,000 bytes`. With `n = 1,000` keys and an assumed sparse store of `32,000 bytes`, sparse storage is smaller; with `n = 50,000` keys, sparse storage estimates to `1,600,000 bytes`, far exceeding the bitset.
 
-**Không dùng 0,39% như một ngưỡng cố định cho mọi hệ thống.** Giá trị `h` ở đây do giả định để tính toán, không phải kích thước chuẩn của `set` Python, `unordered_set` C++ hay bất kỳ container cụ thể nào. Overhead, hệ số tải, loại khóa, allocator, bitmap nén và yêu cầu hiệu năng đều có thể thay đổi kết quả.
+**Never treat 0.39% as a universal constant across systems.** Here `h` is an illustrative assumption, not the exact footprint of Python `set`, C++ `unordered_set`, or any specific container. Overhead, load factor, key type, allocator, compressed bitmaps, and speed requirements can all shift the crossover point.
 
-## 3. Thao tác cơ bản trên bitset
+## 3. Basic Bitset Operations
 
-Cho khóa `x` có offset `i = x-L`, số thứ tự byte và vị trí bit trong byte là:
+Given key `x` with offset `i = x-L`, byte index and in-byte bit index are:
 
 ```text
 byte_index = i // 8
@@ -147,27 +147,27 @@ bit_index  = i % 8
 mask       = 1 << bit_index
 ```
 
-Các thao tác:
+Operations:
 
 ```text
 contains(x): (data[byte_index] & mask) != 0
 add(x):      data[byte_index] |= mask
 remove(x):   data[byte_index] &= ~mask
-toggle(x):   data[byte_index] ^= mask   (đảo trạng thái bit)
+toggle(x):   data[byte_index] ^= mask   (flips bit state)
 ```
 
-Trong mô hình RAM, khi miền và vùng nhớ đã được cấp sẵn, **kiểm tra, thêm hoặc bỏ một giá trị có chỉ số hợp lệ** thực hiện số phép tính cố định và truy cập một byte/từ máy, nên có thời gian `O(1)`.
+In the RAM model with domain and memory preallocated, **checking, adding, or removing an in-domain value** executes a fixed number of arithmetic/bit ops and touches one byte/machine word, taking `O(1)` time.
 
-- `add(x)` có tính **idempotent**: thêm cùng `x` nhiều lần vẫn chỉ có một bit 1.
-- `remove(x)` có thể định nghĩa là xóa nếu có, không làm gì nếu vắng mặt.
-- `toggle(x)` **khác** với thêm: nếu bit đang bằng 1, thao tác này biến nó thành 0.
-- Các phép dịch và mask phải sử dụng kiểu số đủ rộng, tránh dịch vượt số bit của từ máy theo quy tắc ngôn ngữ.
+- `add(x)` is **idempotent**: adding `x` multiple times leaves a single `1` bit.
+- `remove(x)` can be defined as removing if present and no-op if absent.
+- `toggle(x)` **differs** from adding: if the bit is already 1, toggling turns it into 0.
+- Shifts and masks must use wide-enough integer types, avoiding shifting past word width per language rules.
 
-Cần ghi rõ hành vi với `x` **ngoài miền**. Một API có thể báo lỗi khi thêm khóa ngoài miền, nhưng trả `False` khi hỏi thành viên ngoài miền. Đây là lựa chọn hợp đồng; không được tính offset rồi truy cập bộ nhớ trước khi kiểm tra cận.
+Document behavior for **out-of-domain** `x`. An API might raise an error on adding out-of-domain keys while returning `False` on membership queries. That is a contract choice; never compute an offset and touch memory before bounds checking.
 
-### 3.1. Ví dụ Python: bitset bằng `bytearray`
+### 3.1. Python Example: Bitset Backed by `bytearray`
 
-Mã dưới đây dùng `bytearray` để thấy rõ **mỗi byte chứa tám bit**, hỗ trợ miền có số âm. Dữ liệu bit luôn được cấp đúng `ceil(U/8)` byte. Ví dụ tương thích Python 3.10 trở lên.
+The code below uses `bytearray` to show **eight bits per byte**, supporting negative domains. Bit payload always allocates `ceil(U/8)` bytes. Compatible with Python 3.10+.
 
 ```python
 class BitSetRange:
@@ -189,7 +189,7 @@ class BitSetRange:
         byte_index, bit_index = self._locate(value)
         mask = 1 << bit_index
         if self._data[byte_index] & mask:
-            return False  # đã có
+            return False  # already present
         self._data[byte_index] |= mask
         self._count += 1
         return True
@@ -237,11 +237,11 @@ s = BitSetRange(-2, 5)
 assert s.add(-2)
 assert s.add(0)
 assert s.add(5)
-assert not s.add(0)       # không nhân đôi phần tử
+assert not s.add(0)       # does not duplicate element
 assert len(s) == 3
 assert s.contains(-2)
 assert not s.contains(3)
-assert not s.contains(100)  # ngoài miền trả False
+assert not s.contains(100)  # out-of-domain returns False
 assert list(s) == [-2, 0, 5]
 
 t = BitSetRange(-2, 5)
@@ -255,35 +255,35 @@ assert not s.discard(-2)
 assert list(s) == [0, 5]
 ```
 
-Trong lớp minh họa:
+In this illustrative class:
 
-- `_count` đếm số bit đang bằng 1, không phải `_width`. Bất biến là `0 ≤ _count ≤ _width` và `_count` bằng số bit 1 trong miền.
-- `_data` có `ceil(_width/8)` byte; các bit đệm của byte cuối luôn giữ bằng 0 vì chỉ thêm giá trị trong miền.
-- `add`, `contains` và `discard` truy cập một byte: `O(1)` theo số giá trị trong miền trong mô hình truy cập mảng.
-- `intersection` duyệt mọi byte: `O(ceil(U/8))` với mã Python này. Triển khai tối ưu dùng từ máy `W` bit có thể xử lý `W` giá trị trong một phép toán.
-- `__iter__` phải quét qua mọi byte, kể cả byte hoàn toàn bằng 0, rồi phát ra các bit đang bật: `O(ceil(U/8) + n)` trong mô hình mã trên.
+- `_count` tracks `1` bits, not `_width`. Invariant: `0 ≤ _count ≤ _width` and `_count` equals the number of `1` bits in the domain.
+- `_data` has `ceil(_width/8)` bytes; padding bits in the last byte stay 0 because only in-domain values can be added.
+- `add`, `contains`, and `discard` access one byte: `O(1)` in universe size under an array-access model.
+- `intersection` scans every byte: `O(ceil(U/8))` in this Python code. Optimized `W`-bit-word implementations process `W` values per operation.
+- `__iter__` must scan every byte, including all-zero bytes, before emitting set bits: `O(ceil(U/8) + n)` in this code model.
 
-Dòng `_count` giúp trả số phần tử trong `O(1)`, nhưng yêu cầu mọi thao tác cập nhật phải giữ nó đồng bộ. Nếu bỏ `_count` và tính lại bằng cách đếm tất cả bit 1, việc đếm sẽ tốn thời gian tỷ lệ với số byte hoặc số từ máy.
+Maintaining `_count` enables `O(1)` element count queries at the cost of updating it accurately on every mutation. Omitting `_count` and summing `1` bits on demand shifts counting cost to the number of bytes or words.
 
-**Lưu ý thực thi:** nếu yêu cầu miền trải dài hàng tỷ giá trị, không nên cấp `bytearray` khổng lồ chỉ để thử ví dụ; hãy đánh giá dung lượng cần thiết trước.
+**Execution note:** if asked for a domain spanning billions of values, do not allocate a massive `bytearray` blindly just to test an example; estimate required memory first.
 
-## 4. Phép tập hợp: nơi bitset thường có lợi thế lớn
+## 4. Set Operations: Where Bitsets Often Excel
 
-Bitset xử lý các phép tập hợp bằng phép toán logic trên những từ bit tương ứng. Giả sử `A` và `B` được ánh xạ trên **cùng một miền** và cùng quy ước offset.
+Bitsets perform set operations via logic operations over corresponding bit words. Assume `A` and `B` share **the same domain** and offset convention.
 
-| Phép tập hợp | Phép toán bit | Ý nghĩa |
+| Set operation | Bit operation | Meaning |
 |---|---|---|
-| Hợp `A ∪ B` | `bitsA OR bitsB` | Có mặt trong ít nhất một tập |
-| Giao `A ∩ B` | `bitsA AND bitsB` | Có mặt trong cả hai tập |
-| Hiệu `A \\ B` | `bitsA AND NOT bitsB` | Có trong A nhưng không có trong B |
-| Hiệu đối xứng `A △ B` | `bitsA XOR bitsB` | Có trong đúng một tập |
-| Bù `D \\ A` | `NOT bitsA`, **chặn trong U bit hợp lệ** | Những giá trị thuộc miền nhưng chưa có trong A |
+| Union `A ∪ B` | `bitsA OR bitsB` | Present in at least one set |
+| Intersection `A ∩ B` | `bitsA AND bitsB` | Present in both sets |
+| Difference `A \\ B` | `bitsA AND NOT bitsB` | In A but not in B |
+| Symmetric difference `A △ B` | `bitsA XOR bitsB` | In exactly one set |
+| Complement `D \\ A` | `NOT bitsA`, **masked to U valid bits** | Values in domain not in A |
 
-Ví dụ:
+Example:
 
 ```text
 D = {0,1,2,3,4,5,6,7}
-A = {0,2,5}       00100101   (hiển thị bit 7 ở bên trái)
+A = {0,2,5}       00100101   (bit 7 on the left)
 B = {1,2,5,7}     10100110
 
 A OR B            10100111   = {0,1,2,5,7}
@@ -291,252 +291,252 @@ A AND B           00100100   = {2,5}
 A XOR B           10000011   = {0,1,7}
 ```
 
-Khi lưu `U` bit trong các từ máy rộng `W` bit, một phép hợp/giao trên toàn miền có thể thực hiện bằng khoảng `ceil(U/W)` phép toán từ:
+When storing `U` bits in `W`-bit machine words, union/intersection over the whole domain takes roughly `ceil(U/W)` word operations:
 
 \[
 T_{\mathrm{union}}(U)=\Theta\!\left(\left\lceil\frac{U}{W}\right\rceil\right).
 \]
 
-Với bảng băm, hợp/giao thường phải duyệt các phần tử thực sự có mặt và thực hiện các phép tìm/đưa vào tập, tốn trung bình theo `n_A` và `n_B` dưới giả định băm thích hợp. Vì thế:
+With hash sets, union/intersection iterates present elements and performs lookups/insertions, costing roughly proportional to `n_A` and `n_B` on average under good hashing assumptions. Hence:
 
-- **Miền nhỏ hoặc tập dày, cần lặp nhiều lần phép giao/hợp:** bitset thường rất hiệu quả.
-- **Miền rất rộng nhưng mỗi tập chỉ có vài phần tử:** bitset thô vẫn phải duyệt `U/W` từ, trong khi duyệt các tập thưa có thể rẻ hơn.
+- **Small domain or dense sets with frequent intersections/unions:** bitsets are often highly efficient.
+- **Huge domain with only a few elements per set:** a raw bitset still scans `U/W` words, whereas iterating sparse sets can be much cheaper.
 
-Một lưu ý quan trọng: nếu `U` không chia hết cho `W` hoặc 8, phép bù `NOT` còn đảo cả các **bit đệm ngoài miền**. Phải dùng mask để đặt chúng về 0 trước khi xem đó là tập hợp hợp lệ.
+Important reminder: when `U` is not divisible by `W` or 8, `NOT` also flips **out-of-domain padding bits**. Always mask them back to 0 before treating the result as a valid set.
 
-### 4.1. Đếm, liệt kê, tìm phần tử tiếp theo
+### 4.1. Counting, Enumerating, and Finding the Next Element
 
-Nhiều CPU hỗ trợ phép **population count** (*popcount*) để đếm số bit 1 trong một từ máy. Với `m = ceil(U/W)` từ, đếm số phần tử bằng tổng popcount các từ trong `O(m)`. Nếu duy trì bộ đếm được cập nhật chính xác sau thêm/xóa, có thể lấy `n` trong `O(1)`, đánh đổi thêm một trường và logic cập nhật.
+Many CPUs support **population count** (*popcount*) to count `1` bits in a machine word. Across `m = ceil(U/W)` words, counting elements sums word popcounts in `O(m)`. Keeping an accurate counter updated on add/remove returns `n` in `O(1)`, trading an extra field and update logic.
 
-Để **liệt kê mọi giá trị đang có**, một bitset đơn giản phải quét cả các phần không chứa phần tử. Với bitmap thô, giới hạn thường là `O(U/W + n)` nếu quét theo từ máy rồi trích từng bit bật. Trong bảng băm hoặc mảng chứa trực tiếp `n` khóa, duyệt tất cả khóa thường là `O(n)`.
+To **enumerate all present values**, a simple bitset must scan empty regions too. On a raw bitmap, scanning words and extracting set bits takes `O(U/W + n)`. In a hash set or array storing `n` keys directly, enumerating all keys is typically `O(n)`.
 
-Bitset **không tự động** hỗ trợ thao tác `rank(x)` (đếm số bit 1 tới vị trí x) hay `select(k)` (tìm vị trí của bit 1 thứ k) trong `O(1)`; những cấu trúc dữ liệu bit nén/có chỉ mục phụ trợ có thể hỗ trợ hiệu quả hơn nhưng cần thêm bộ nhớ và công xây dựng chỉ mục.
+Bitsets **do not automatically** support `rank(x)` (count `1` bits up to position `x`) or `select(k)` (find position of `k`-th `1` bit) in `O(1)`; succinct/indexed bit structures support those efficiently at the cost of extra index memory and build overhead.
 
-## 5. Khi miền dày: tình huống bitset có lợi
+## 5. When the Domain Is Dense: Where Bitsets Win
 
-### 5.1. Các khóa nguyên nhỏ, liên tiếp và được tra cứu nhiều
+### 5.1. Small, Contiguous, Frequently Queried Integer Keys
 
-Một hệ thống theo dõi ID phòng học từ 0 tới 4095 và cần đánh dấu phòng nào đang sử dụng. Miền `U = 4096` chỉ cần:
+A system tracks classroom IDs 0 through 4095 to mark rooms in use. Domain `U = 4096` needs just:
 
 ```text
-4096 / 8 = 512 byte
+4096 / 8 = 512 bytes
 ```
 
-Kể cả chỉ có một phần số phòng đang dùng, 512 byte là chi phí nhỏ để nhận được kiểm tra thành viên và cập nhật nhanh. Nếu có nhiều tập phòng (phòng được phép, phòng đang sửa, phòng đã đặt) và cần giao/hợp liên tục, phép bitwise còn là lợi thế rõ rệt.
+Even if only part of the rooms are active, 512 bytes is a negligible cost for fast membership tests and updates. With multiple room sets (available, under maintenance, booked) needing frequent intersections/unions, bitwise operations provide a clear advantage.
 
-### 5.2. Sàng số nguyên tố
+### 5.2. Sieve of Eratosthenes
 
-Thuật toán sàng Eratosthenes đánh dấu số nguyên trong miền `0..N` là còn khả năng nguyên tố hay đã bị loại. Nếu dùng bitset, mỗi số cần khoảng một bit thay vì một byte hoặc một đối tượng Boolean riêng, tùy cách cài đặt.
+The Sieve of Eratosthenes marks integers in `0..N` as potentially prime or composite. Using a bitset reduces storage to roughly one bit per number instead of a byte or boolean object, depending on implementation.
 
-Tuy nhiên, độ phức tạp của **thuật toán sàng** không biến thành `O(N/W)` chỉ vì dùng bitset: vẫn phải thực hiện các bước đánh dấu theo các bội số. Bitset giúp tiết kiệm vùng đánh dấu và có thể cải thiện locality, không xóa đi công việc thuật toán.
+However, **sieve complexity** does not become `O(N/W)` just from using a bitset: the algorithm must still mark multiples one by one. A bitset saves marking space and can improve cache locality without eliminating algorithmic work.
 
-### 5.3. Tập đỉnh đã thăm trong đồ thị
+### 5.3. Visited Vertex Set in Graphs
 
-Với đồ thị có `V` đỉnh được gán mã liên tiếp `0..V-1`, thuật toán BFS/DFS cần một tập `visited` để đánh dấu đỉnh đã gặp. Bitset dùng khoảng `V/8` byte cho trạng thái đã thăm; truy cập đánh dấu theo ID trong `O(1)`.
+For a graph with `V` vertices assigned contiguous IDs `0..V-1`, BFS/DFS needs a `visited` set to record encountered vertices. A bitset takes ~`V/8` bytes for visited flags and marks/tests by ID in `O(1)`.
 
-Dù visited ban đầu rỗng, mảng bit vẫn hữu ích nếu `V` vừa phải và có thể sẽ thăm nhiều đỉnh. Ngược lại, khi đồ thị có tập ID rất lớn nhưng một truy vấn chỉ đi qua một cụm nhỏ, lưu thưa các đỉnh đã gặp có thể hợp lý hơn.
+Even starting empty, a bit array pays off if `V` is moderate and many vertices may be visited. Conversely, if the graph has a vast ID space yet a query explores only a small local component, sparse storage of visited vertices can be preferable.
 
-### 5.4. Ma trận kề dưới dạng các bitset
+### 5.4. Adjacency Matrix as Bitsets
 
-Nếu đồ thị có `V` đỉnh, ta có thể dành cho mỗi đỉnh một bitset dài `V` bit, trong đó bit `v` ở hàng `u` bằng 1 khi có cạnh `u → v`.
+With `V` vertices, each vertex can store a `V`-bit bitset where bit `v` in row `u` is 1 iff edge `u → v` exists.
 
-- Bộ nhớ: `Θ(V²)` bit cho toàn bộ ma trận bit.
-- Kiểm tra cạnh `(u,v)`: `O(1)`.
-- Giao các tập láng giềng của hai đỉnh: khoảng `O(V/W)` phép toán từ máy.
+- Memory: `Θ(V²)` bits for the entire bit matrix.
+- Edge test `(u,v)`: `O(1)`.
+- Common-neighbor intersection of two vertices: roughly `O(V/W)` machine-word operations.
 
-Mô hình này có thể hợp lý với **đồ thị dày** có nhiều cạnh hoặc ứng dụng thường xuyên cần phép giao tập láng giềng. Với đồ thị thưa có `E ≪ V²`, danh sách kề lưu `O(V+E)` thông tin (theo mô hình thông thường) thường tiết kiệm hơn đáng kể.
+This fits **dense graphs** with many edges or workloads heavily querying neighbor intersections. On sparse graphs where `E ≪ V²`, adjacency lists storing `O(V+E)` information (in standard models) are far more economical.
 
-## 6. Khi miền thưa: vì sao bitset thô trở nên bất lợi?
+## 6. When the Domain Is Sparse: Why Raw Bitsets Become Disadvantageous
 
-### 6.1. Khoảng giá trị rất rộng, chỉ vài khóa được sử dụng
+### 6.1. Vast Value Range with Only a Few Active Keys
 
-Giả sử tập mã đơn hàng là:
+Suppose order IDs are:
 
 ```text
 S = {12, 1_000_000_000, 2_000_000_000}
 ```
 
-Nếu chọn miền liên tiếp từ 0 tới 2 tỷ, một bitset cần trên **250 triệu byte** chỉ để lưu ba bit 1. Dùng `set` hoặc một mảng sắp xếp chứa đúng ba mã có chi phí nhỏ hơn rất nhiều.
+Allocating a contiguous range from 0 to 2 billion needs over **250 million bytes** just to hold three `1` bits. A `set` or sorted array holding those three keys uses vastly less memory.
 
-Dù chọn `L = min(S) = 12`, độ rộng miền vẫn gần 2 tỷ, vì hiệu `max(S)-min(S)+1` vẫn cực lớn. **Dịch điểm bắt đầu không giải quyết được những khoảng trống khổng lồ giữa các khóa.**
+Even setting `L = min(S) = 12`, domain span stays nearly 2 billion because `max(S)-min(S)+1` remains huge. **Shifting the origin does not fix massive gaps between keys.**
 
-### 6.2. Bài toán có vài phần tử nhưng thay đổi miền liên tục
+### 6.2. Few Elements with a Continuously Expanding Domain
 
-Nếu mỗi ngày lại xuất hiện một ID lớn hơn nhiều so với ID cũ, bitset có thể phải mở rộng từ `U` bit lên một phạm vi mới, sao chép dữ liệu cũ và cấp thêm lượng lớn bit 0. Nếu xuất hiện khóa nhỏ hơn `L`, cần **đổi offset của mọi khóa** hoặc thiết kế biểu diễn linh hoạt hơn.
+If each day brings a new ID far larger than previous ones, a bitset must reallocate from `U` bits to a larger range, copy old bits, and zero-fill huge stretches. If a key smaller than `L` arrives, every existing bit's **offset must be shifted** or a more flexible representation must be designed.
 
-Bảng băm thường chỉ cần thêm khóa mới; kích thước phụ thuộc số khóa thực sự có, không phụ thuộc độ lớn số nguyên làm khóa. Vì vậy bảng băm thường thích hợp với ID rời rạc, khó dự đoán hoặc không tuần tự.
+Hash tables simply insert new keys; size depends on actual keys present, not integer key magnitude. Thus hash sets suit sparse, unpredictable, or non-sequential IDs.
 
-### 6.3. Quét tất cả phần tử đang có
+### 6.3. Scanning All Present Elements
 
-Nếu `U = 10^9` và `n = 100`, việc quét một bitset thô để liệt kê 100 phần tử vẫn phải xem rất nhiều từ 0. Một bảng băm hoặc mảng chứa các khóa hiện có có thể duyệt khoảng `100` khóa.
+With `U = 10^9` and `n = 100`, scanning a raw bitset to list the 100 items must still inspect vast numbers of zero words. A hash table or array of active keys iterates roughly `100` entries.
 
-Tính chất `O(1)` của phép `contains` **không** có nghĩa mọi phép trên bitset đều `O(1)`. Những thao tác liên quan toàn miền như đếm toàn bộ, hợp/giao, tìm bit bật tiếp theo hoặc liệt kê có thể trả giá theo `U`.
+Having `O(1)` `contains` **does not** mean every bitset operation is `O(1)`. Domain-wide operations such as full count, union/intersection, next-set-bit search, or enumeration pay costs scaling with `U`.
 
-## 7. Bitset, hash set, mảng sắp xếp và bitmap nén: chọn thế nào?
+## 7. Bitset, Hash Set, Sorted Array, and Compressed Bitmap: How to Choose?
 
-Bảng sau dùng `U` là số giá trị có thể có, `n` là số giá trị đang lưu, `W` là số bit trong một từ máy. Các cận của bảng băm là **kỳ vọng/trung bình với giả định thích hợp**, không phải cam kết trường hợp xấu nhất cho mọi dữ liệu.
+In the table below, `U` is possible universe values, `n` is stored values, and `W` is bits per machine word. Hash-set bounds are **expected/average under appropriate hashing assumptions**, not worst-case guarantees for arbitrary inputs.
 
-| Tiêu chí | Bitset thô | Hash set | Mảng khóa sắp xếp | Bitmap nén thích nghi |
+| Criterion | Raw bitset | Hash set | Sorted key array | Adaptive compressed bitmap |
 |---|---|---|---|---|
-| Bộ nhớ | `Θ(U)` bit | `Θ(n)` mục + bucket/metadata | `Θ(n)` khóa | Phụ thuộc phân bố và dạng nén |
-| `contains(x)` | `O(1)` với chỉ số trong miền | `O(1)` kỳ vọng; xấu nhất có thể cao | `O(log n)` bằng tìm kiếm nhị phân | Phụ thuộc container/chỉ mục của dạng nén |
-| `add(x)` | `O(1)` khi miền cố định | `O(1)` khấu hao kỳ vọng | `O(n)` để giữ thứ tự | Phụ thuộc biểu diễn và chuyển chế độ |
-| `discard(x)` | `O(1)` khi miền cố định | `O(1)` kỳ vọng | `O(n)` trường hợp xấu nhất | Phụ thuộc biểu diễn |
-| Hợp/giao hai tập | `O(ceil(U/W))` theo từ máy | Duyệt và tra cứu theo số phần tử, kỳ vọng | Có thể gộp hai dãy trong `O(n+m)` | Tùy dạng nén và phân bố |
-| Liệt kê phần tử | `O(U/W+n)` | `O(n)` mục dưới giả định duyệt container | `O(n)` theo thứ tự tăng | Tùy dạng nén; có thể hiệu quả với tập thưa |
-| Thứ tự tăng | Tự nhiên theo vị trí bit nếu quét từ trái sang phải | Không bảo đảm | Có sẵn | Thường có thể liệt kê theo thứ tự tùy API |
-| Miền số nguyên rất rộng, rất thưa | Thường tốn nhiều bộ nhớ | Thường phù hợp | Thường phù hợp nếu ít cập nhật | Có thể phù hợp, cần kiểm chứng |
+| Memory | `Θ(U)` bits | `Θ(n)` entries + buckets/metadata | `Θ(n)` keys | Depends on distribution and compression |
+| `contains(x)` | `O(1)` for in-domain index | Expected `O(1)`; worst case can be high | `O(log n)` via binary search | Depends on container/index of compression |
+| `add(x)` | `O(1)` when domain fixed | Amortized expected `O(1)` | `O(n)` to keep sorted | Depends on representation and container conversion |
+| `discard(x)` | `O(1)` when domain fixed | Expected `O(1)` | `O(n)` worst case | Depends on representation |
+| Union/intersection of two sets | `O(ceil(U/W))` in word ops | Iterate & probe by element count, expected | Merge two sorted arrays in `O(n+m)` | Depends on compression and distribution |
+| Enumerate elements | `O(U/W+n)` | `O(n)` entries assuming container traversal | `O(n)` in sorted order | Depends on compression; can be efficient for sparse |
+| Sorted iteration order | Natural via bit index left-to-right | Not guaranteed | Built in | Usually ordered depending on API |
+| Very wide, very sparse integer domain | Usually wasteful in memory | Usually suitable | Suitable if rarely updated | Can fit; requires verification |
 
-### 7.1. Bitmap nén: trung gian giữa bitset thô và danh sách khóa
+### 7.1. Compressed Bitmaps: Middle Ground Between Raw Bitsets and Key Lists
 
-Các họ **compressed bitmap**, chẳng hạn **Roaring bitmap**, tổ chức dữ liệu theo khối và có thể chọn biểu diễn khác nhau cho từng khối: danh sách giá trị ngắn, bitmap đặc, hoặc đoạn liên tiếp (*runs*), tùy phiên bản và cách cài đặt.
+**Compressed bitmap** families such as **Roaring bitmaps** partition data into chunks and select different encodings per chunk: short value lists, dense bitmaps, or contiguous *runs*, depending on version and implementation.
 
-Ý tưởng là tránh phải cấp một bit cho **toàn bộ** miền cực lớn khi chỉ một số vùng có dữ liệu, nhưng vẫn tận dụng phép toán bit nhanh ở những vùng đủ dày. Trong những tập có nhiều dải giá trị liên tiếp, biểu diễn các dải có thể tiết kiệm hơn lưu từng khóa.
+The goal is to avoid allocating a bit for **every** element of a huge domain when only certain regions are populated, while preserving fast bitwise ops in dense chunks. When data contains long contiguous intervals, run-length encoding saves even more than listing individual keys.
 
-Không nên kết luận “bitmap nén luôn tốt nhất”: hiệu năng và bộ nhớ phụ thuộc phân bố khóa, thao tác cần dùng, chi phí nén/giải nén, kích thước khối và thư viện cụ thể. Khi cần đánh giá, nên thử với **phân bố dữ liệu thật**.
+Never assume "compressed bitmaps are always best": performance and footprint depend on key distribution, operation mix, compression/decompression cost, chunk size, and the concrete library. Always benchmark against **realistic data distributions**.
 
-### 7.2. Trường hợp khóa không phải số nguyên gọn
+### 7.2. When Keys Are Not Compact Integers
 
-Với khóa là chuỗi, UUID hoặc đối tượng, bitset cần một bước **mã hóa khóa thành chỉ số nguyên nhỏ**. Nếu gán ID liên tiếp cho từng đối tượng, cần duy trì ánh xạ giữa khóa ngoài và ID đó. Chi phí ánh xạ này có thể lớn hơn chính vùng bit.
+For strings, UUIDs, or objects, a bitset requires an extra step **mapping keys to small integer IDs**. Assigning sequential IDs requires maintaining a bidirectional or forward mapping between external keys and IDs. That mapping's cost can exceed the bit payload itself.
 
-Không được lấy `hash(key) mod U` rồi coi một bit bật là bằng chứng chắc chắn rằng **đúng khóa ấy** đã có: hai khóa khác nhau có thể va chạm cùng chỉ số. Cơ chế dùng nhiều hàm băm và chấp nhận *false positive* là ý tưởng của **Bloom filter** (cấu trúc xác suất), khác với bitset tập hợp chính xác đang xét.
+Never compute `hash(key) mod U` and treat a set bit as proof that **that exact key** is present: distinct keys can collide at the same index. Using multiple hashes while accepting *false positives* is a **Bloom filter** (probabilistic structure), distinct from the exact bitset studied here.
 
-## 8. Thời gian truy cập, mở rộng và các bất biến biểu diễn
+## 8. Access Time, Resizing, and Representation Invariants
 
-### 8.1. Bất biến cần duy trì
+### 8.1. Invariants to Maintain
 
-Với miền cố định `[L,H]` có `U=H-L+1>0`, một bitset chính xác nên thỏa:
-
-```text
-len(buffer) = ceil(U / 8) byte
-offset(x) = x - L, với L <= x <= H
-bit ở offset(x) = 1 khi và chỉ khi x thuộc tập
-các bit đệm ngoài U vị trí hợp lệ không được xem là phần tử
-nếu có biến count: count = tổng số bit 1 trong miền, 0 <= count <= U
-```
-
-Sau `add(x)` thành công, bit của `x` phải bằng 1 và mọi bit khác không đổi. Sau `discard(x)`, bit của `x` bằng 0 và những bit khác không đổi. Nếu cấu trúc duy trì biến đếm phần tử thì **chỉ tăng/giảm khi trạng thái bit thật sự đổi**, không tăng đếm mỗi lần gọi `add`.
-
-### 8.2. Miền tĩnh và miền mở rộng
-
-**Miền tĩnh:** biết trước `L` và `H`; cấp một lần, truy cập trực tiếp. Rất phù hợp để làm tập đỉnh đã thăm, quyền theo ID gọn hoặc bộ lọc mã định sẵn.
-
-**Miền mở rộng:** nếu khóa mới vượt `H`, có thể mở rộng cuối; nếu khóa mới nhỏ hơn `L`, có thể phải dịch toàn bộ bit để đổi ánh xạ. Chi phí mở rộng có thể là `Θ(U/W)` hoặc hơn tùy cách biểu diễn; không được mặc định `add` luôn `O(1)` khi miền không được cố định từ trước.
-
-Cũng cần tránh tràn số khi tính `U = H-L+1` trong ngôn ngữ dùng số nguyên độ rộng cố định và tránh cấp bộ nhớ trước khi kiểm tra khả năng đáp ứng giới hạn hệ thống.
-
-### 8.3. Bitset khác với `bool[]` và mảng byte
-
-Một **mảng boolean** có thể dùng một byte hoặc nhiều hơn cho mỗi phần tử tùy ngôn ngữ/container. Bitset đóng gói **tám giá trị boolean vào một byte** hoặc nhiều bit trong một từ máy. Do vậy:
+Over a fixed domain `[L,H]` with `U=H-L+1>0`, a sound bitset must satisfy:
 
 ```text
-1.000.000 giá trị:
-- Mảng byte:  khoảng 1.000.000 byte (chưa overhead)
-- Bitset:     khoảng   125.000 byte (chưa overhead)
+len(buffer) = ceil(U / 8) bytes
+offset(x) = x - L, for L <= x <= H
+bit at offset(x) = 1 if and only if x belongs to the set
+padding bits outside the U valid positions are never treated as elements
+if a count field exists: count = total 1 bits in domain, 0 <= count <= U
 ```
 
-Chỉ số trên bitset có thêm phép chia/lấy dư, shift/mask; CPU có thể xử lý hiệu quả nhưng ghi vào một bit đôi khi cần đọc–sửa–ghi cả từ chứa nó. Với truy cập đồng thời từ nhiều luồng, **hai bit khác nhau nằm cùng một từ** vẫn có thể tranh chấp; cần cơ chế đồng bộ hoặc atomic phù hợp. Không nên suy ra bitset tự an toàn cho ghi đồng thời chỉ vì các bit logic khác nhau.
+After a successful `add(x)`, `x`'s bit must equal 1 and all other bits stay unchanged. After `discard(x)`, `x`'s bit equals 0 and other bits stay unchanged. If tracking an element count, **increment/decrement only when the bit actually flips**, never on redundant `add` calls.
 
-## 9. Bốn tình huống thiết kế để ra quyết định
+### 8.2. Static Domains vs. Expandable Domains
 
-### Tình huống A — Quyền truy cập 2.048 tính năng
+**Static domain:** `L` and `H` are known upfront; allocate once, index directly. Great for visited sets, compact feature flags, and predefined code filters.
 
-Một ứng dụng có 2.048 mã tính năng cố định; mỗi tài khoản được cấp một tập quyền và cần kiểm tra nhanh một quyền, đồng thời kết hợp các nhóm quyền bằng phép OR/AND.
+**Expandable domain:** if a new key exceeds `H`, the tail can grow; if a new key falls below `L`, all existing bits may need shifting to rebase offsets. Resizing can cost `Θ(U/W)` or more depending on layout; never assume `add` is always `O(1)` when the domain is not fixed beforehand.
 
-- Miền `U=2048`; bitset một tài khoản dùng `2048/8 = 256` byte.
-- `contains` theo ID là `O(1)`; hợp/giao hai nhóm quyền có thể xử lý theo từ máy.
-- Nếu mỗi quyền còn phải lưu hạn dùng hoặc mô tả riêng theo tài khoản, cần dữ liệu bổ trợ; bitset chỉ lưu **có/không**.
+Also guard against integer overflow when computing `U = H-L+1` in fixed-width integer languages, and verify allocation limits before requesting memory.
 
-**Lựa chọn gợi ý:** bitset khi mã tính năng ổn định, gọn và thao tác tập hợp nhiều.
+### 8.3. Bitsets Differ from `bool[]` and Byte Arrays
 
-### Tình huống B — Mã đơn hàng trải đến hàng tỷ
+A **boolean array** often uses one byte or more per element depending on language/container. A bitset packs **eight booleans per byte** or many bits per machine word. Hence:
 
-Một dịch vụ chỉ cần ghi nhận 500 ID đơn hàng đã xử lý, trong khi ID có thể từ 1 tới nhiều tỷ.
+```text
+1,000,000 values:
+- Byte array: ~1,000,000 bytes (excluding overhead)
+- Bitset:     ~  125,000 bytes (excluding overhead)
+```
 
-- Bitset thô dùng hàng trăm MB, kể cả với 500 khóa.
-- Hash set chỉ cần không gian tỷ lệ với số ID đang có, hỗ trợ tra cứu nhanh kỳ vọng.
-- Nếu số ID gần như không đổi, muốn duyệt theo thứ tự tăng, mảng sắp xếp cũng đáng cân nhắc.
+Bitset indexing adds division/modulo and shift/mask instructions; CPUs handle those efficiently, yet updating a single bit can require a read-modify-write on the enclosing word. Under multi-threaded access, **two different bits inside the same word** can still race; proper synchronization or atomics are required. Never assume bitsets are automatically thread-safe for concurrent writes merely because logical bits differ.
 
-**Lựa chọn gợi ý:** hash set hoặc mảng sắp xếp tùy tần suất cập nhật và yêu cầu thứ tự.
+## 9. Four Design Scenarios for Decision-Making
 
-### Tình huống C — Nhiều phép giao láng giềng đồ thị
+### Scenario A — Permissions for 2,048 Features
 
-Một đồ thị có 10.000 đỉnh đánh số liên tiếp; thuật toán thường tính số hàng xóm chung của hai đỉnh. Nếu mỗi đỉnh lưu một bitset 10.000 bit:
+An application has 2,048 fixed feature codes; each account holds a permission set requiring fast single-permission checks and OR/AND combinations across groups.
 
-- Mỗi hàng khoảng `1.250 byte`.
-- Toàn bộ 10.000 hàng khoảng `12.500.000 byte ≈ 11,9 MiB`, chưa overhead.
-- Hai hàng có thể lấy AND rồi popcount để tìm số hàng xóm chung với khoảng `ceil(10.000/W)` từ máy.
+- Domain `U=2048`; one account's bitset uses `2048/8 = 256` bytes.
+- `contains` by ID is `O(1)`; combining two permission groups runs in machine words.
+- If permissions also need per-account expiration timestamps or metadata, auxiliary storage is needed; bitsets only store **yes/no**.
 
-Nếu đồ thị rất thưa và mỗi đỉnh chỉ có vài hàng xóm, danh sách kề theo mảng hoặc cấu trúc nén có thể tiết kiệm bộ nhớ hơn. **Mật độ cạnh** và tần suất phép giao quyết định lựa chọn.
+**Suggested choice:** bitset, because feature codes are stable, compact, and frequently combined via set operations.
 
-### Tình huống D — Các dải ID gần liên tiếp
+### Scenario B — Order IDs Reaching Billions
 
-Một hệ thống có ID được bật theo các khoảng dài, chẳng hạn 10.000–19.999 và 50.000–59.999, nhưng miền hợp lệ còn rộng hơn rất nhiều.
+A service tracks 500 processed order IDs, while IDs range from 1 into the billions.
 
-- Hash set phải lưu từng ID và có overhead cho mỗi mục.
-- Bitset thô tốn chỗ cho toàn bộ khoảng trống ngoài hai dải.
-- Bitmap nén theo đoạn (*run*) hoặc cấu trúc lưu các khoảng có thể biểu diễn gọn và hỗ trợ một số phép tập hợp hiệu quả.
+- Raw bitsets waste hundreds of MB even for 500 keys.
+- Hash sets take space proportional to active IDs with expected fast lookup.
+- If IDs are nearly static and sorted traversal is desired, a sorted array is also worth considering.
 
-**Lựa chọn gợi ý:** đánh giá bitmap nén hoặc tập các khoảng; yêu cầu tra cứu/chèn một giá trị giữa khoảng có thể thay đổi hiệu năng.
+**Suggested choice:** hash set or sorted array depending on update frequency and ordering needs.
 
-## 10. Những nhầm lẫn thường gặp
+### Scenario C — Frequent Graph Neighbor Intersections
 
-| Nhầm lẫn | Cách hiểu đúng |
+A graph has 10,000 sequentially numbered vertices; algorithms frequently count common neighbors of two vertices. Storing a 10,000-bit bitset per vertex:
+
+- Each row takes ~`1,250 bytes`.
+- All 10,000 rows take ~`12,500,000 bytes ≈ 11.9 MiB`, excluding overhead.
+- Two rows can be ANDed and popcounted in ~`ceil(10,000/W)` machine words.
+
+If the graph is very sparse with only a few neighbors per vertex, array-based adjacency lists or compressed structures save memory. **Edge density** and intersection query frequency drive the choice.
+
+### Scenario D — Nearly Contiguous ID Ranges
+
+A system enables IDs in long ranges such as 10,000–19,999 and 50,000–59,999, yet the allowed domain is vastly wider.
+
+- Hash sets store every individual ID with per-entry overhead.
+- Raw bitsets waste space on huge empty gaps outside those two ranges.
+- Compressed bitmaps using *runs* or interval-set structures store ranges compactly while supporting set ops efficiently.
+
+**Suggested choice:** evaluate a compressed bitmap or interval set; mid-range single-value insertions/lookups can sway performance.
+
+## 10. Common Misconceptions
+
+| Misconception | Accurate view |
 |---|---|
-| “Bitset có `n` phần tử thì dùng `n` bit.” | Bitset thô cần khoảng `U` bit, với `U` là số giá trị **có thể có** trong miền. |
-| “Bitset luôn tốt hơn set vì một khóa chỉ cần một bit.” | Miền rộng và thưa khiến bitset cấp rất nhiều bit 0 không dùng đến. |
-| “Cứ có rất nhiều phần tử là bitset phù hợp.” | Cần so cả `n` và `U`; hàng triệu phần tử vẫn có thể thưa trong miền cực lớn. |
-| “Bitset chỉ chứa được số nguyên không âm.” | Có thể dùng offset `x-L` cho cả miền có số âm, miễn cận đã biết. |
-| “Phép tra cứu `O(1)` nên liệt kê phần tử cũng `O(n)`.” | Bitset thô thường phải quét cả vùng bit, chi phí có thành phần `U/W`. |
-| “Lấy mã lớn modulo kích thước bitset vẫn là tập hợp chính xác.” | Hai mã có thể va chạm; khi đó một bit không còn đại diện duy nhất cho một mã. |
-| “Bitset lưu được tần suất xuất hiện.” | Một bit chỉ ghi **có/không**; muốn lưu số lần cần cấu trúc đếm. |
-| “Bù một bitset là đảo vô hạn các bit.” | Phép bù chỉ có nghĩa trên **miền hữu hạn đã xác định**; phải bỏ bit đệm. |
-| “Bitset và mảng byte giống nhau về bộ nhớ.” | Bitset đóng gói nhiều giá trị boolean trong một byte hoặc một từ máy. |
-| “Bitset luôn an toàn khi nhiều luồng ghi các bit khác nhau.” | Những bit cùng một từ có thể cần thao tác đọc–sửa–ghi có đồng bộ phù hợp. |
-| “Bitmap nén luôn rẻ hơn bitset thô.” | Nén có overhead; với miền dày, bitset thô có thể hiệu quả hơn. |
+| "A bitset with `n` elements uses `n` bits." | A raw bitset uses ~`U` bits, where `U` is the **universe** of possible values. |
+| "Bitsets always beat sets because one key takes one bit." | Wide, sparse domains leave bitsets allocating vast numbers of unused `0` bits. |
+| "Having millions of elements automatically suits a bitset." | Compare both `n` and `U`; millions of items can still be sparse in a massive domain. |
+| "Bitsets can only hold non-negative integers." | Offset `x-L` handles negative domains too, as long as bounds are known. |
+| "O(1) lookup implies enumerating elements is O(n)." | Raw bitsets typically scan the whole bit region, adding a `U/W` term. |
+| "Taking large codes modulo bitset size still gives an exact set." | Two codes can collide; one bit no longer uniquely identifies a single code. |
+| "Bitsets can store frequency counts." | One bit only records **presence/absence**; counts require a counting structure. |
+| "Complementing a bitset flips infinitely many bits." | Complement is only meaningful over a **specified finite domain**; strip padding bits. |
+| "Bitsets and byte arrays use the same memory." | Bitsets pack multiple booleans into one byte or machine word. |
+| "Bitsets are always thread-safe when threads write different bits." | Bits sharing a machine word require synchronized read-modify-write operations. |
+| "Compressed bitmaps are always cheaper than raw bitsets." | Compression has overhead; for dense domains, raw bitsets can outperform them. |
 
-## 11. Câu hỏi tự luyện có gợi ý
+## 11. Self-Check Questions with Hints
 
-**Bài 1 — Đọc mật độ.** Miền số nguyên từ 0 tới 999 có 100 giá trị khác nhau đã xuất hiện. Tính `U`, `n`, `p` và số byte vùng bit tối thiểu khi dùng bitset đóng gói.
+**Exercise 1 — Reading density.** An integer domain from 0 to 999 has 100 distinct values present. Calculate `U`, `n`, `p`, and minimum packed bit-payload bytes.
 
-*Gợi ý:* `U = 1000`, `n = 100`, `p = 10%`; `ceil(1000/8) = 125` byte.
+*Hint:* `U = 1000`, `n = 100`, `p = 10%`; `ceil(1000/8) = 125` bytes.
 
-**Bài 2 — Miền thưa.** Tập `{7, 1.000.000.007}` chỉ có hai khóa. Nếu dùng bitset với `L=7` và `H=1.000.000.007` thì cần khoảng bao nhiêu bộ nhớ? Vì sao đổi `L` thành giá trị nhỏ nhất vẫn chưa giải quyết vấn đề?
+**Exercise 2 — Sparse domain.** Set `{7, 1,000,000,007}` has only two keys. Using a bitset with `L=7` and `H=1,000,000,007`, roughly how much memory is needed? Why doesn't shifting `L` to the minimum key solve the issue?
 
-*Gợi ý:* `U=1.000.000.001`, cần `ceil(U/8)=125.000.001` byte; khoảng cách giữa hai khóa quá lớn.
+*Hint:* `U=1,000,000,001`, needing `ceil(U/8)=125,000,001` bytes; the gap between the two keys is huge.
 
-**Bài 3 — Cài đặt thao tác.** Với `L=-3`, `H=12`, tính vị trí byte và bit của giá trị `x=5` theo quy tắc byte chứa tám bit, bit thấp nhất đánh số 0.
+**Exercise 3 — Operation setup.** With `L=-3`, `H=12`, find the byte index and bit index of `x=5` assuming 8 bits per byte, least significant bit numbered 0.
 
-*Gợi ý:* `offset=5-(-3)=8`, `byte_index=1`, `bit_index=0`.
+*Hint:* `offset=5-(-3)=8`, `byte_index=1`, `bit_index=0`.
 
-**Bài 4 — Hợp và giao.** Cho `D={0,...,7}`, `A={0,2,4,6}` và `B={1,2,3,6}`. Liệt kê `A∪B`, `A∩B` và `A\\B`.
+**Exercise 4 — Union and intersection.** Given `D={0,...,7}`, `A={0,2,4,6}`, and `B={1,2,3,6}`, list `A∪B`, `A∩B`, and `A\\B`.
 
-*Gợi ý:* Hợp là `{0,1,2,3,4,6}`; giao là `{2,6}`; hiệu là `{0,4}`. Có thể tìm bằng OR/AND/AND-NOT trên hai byte bit.
+*Hint:* Union is `{0,1,2,3,4,6}`; intersection is `{2,6}`; difference is `{0,4}`. Obtainable via OR/AND/AND-NOT on two bit bytes.
 
-**Bài 5 — Tính bộ nhớ.** Miền `U=8.000.000` chứa `n=5.000` mã. Bitset thô cần bao nhiêu byte? Nếu mô hình lưu thưa giả định trung bình 24 byte cho một khóa, phương án nào nhỏ hơn **theo các giả định này**?
+**Exercise 5 — Memory calculation.** Domain `U=8,000,000` holds `n=5,000` codes. How many bytes does a raw bitset take? If a sparse model assumes 24 bytes per key on average, which uses less memory **under those assumptions**?
 
-*Gợi ý:* Bitset cần `1.000.000` byte; mô hình lưu thưa cần `5.000×24=120.000` byte. Không dùng hằng số 24 này làm kích thước của mọi hash set.
+*Hint:* Bitset takes `1,000,000` bytes; sparse model takes `5,000×24=120,000` bytes. Do not treat 24 as a universal size for every hash set.
 
-**Bài 6 — Độ phức tạp.** Hai tập có cùng miền `U=1.000.000` nhưng mỗi tập chỉ chứa 20 phần tử. So sánh thời gian giao của bitset thô theo từ máy `W=64` với giải pháp duyệt tập nhỏ và tra cứu ở hash set.
+**Exercise 6 — Complexity.** Two sets share domain `U=1,000,000`, yet each contains only 20 items. Compare intersection time using a `W=64` raw bitset versus iterating the smaller set and probing a hash set.
 
-*Gợi ý:* Bitset cần xử lý khoảng `ceil(1.000.000/64)=15.625` từ; hash set có thể kiểm tra khoảng 20 khóa với chi phí kỳ vọng hằng số mỗi lần. Hệ số hằng thực tế tùy môi trường.
+*Hint:* The bitset processes ~`ceil(1,000,000/64)=15,625` words; the hash set probes ~20 keys at expected constant cost each. Actual constant factors depend on the environment.
 
-**Bài 7 — Bất biến.** Một phương thức `add(x)` của bitset tăng `count` mỗi lần gọi, kể cả nếu bit của `x` đã bằng 1. Sai ở đâu?
+**Exercise 7 — Invariants.** A bitset's `add(x)` method increments `count` on every call, even if `x`'s bit was already 1. What is wrong?
 
-*Gợi ý:* `count` phải bằng số bit bật, tức số khóa **khác nhau**, nên chỉ tăng khi bit chuyển từ 0 sang 1.
+*Hint:* `count` must equal set bits, i.e., **distinct** keys, so increment only when the bit transitions from 0 to 1.
 
-**Bài 8 — Miền mở rộng.** Bitset lưu miền `[100,199]`, sau đó nhận khóa `x=-10^9`. Điều gì xảy ra nếu cố giữ biểu diễn miền nguyên liên tiếp? Khi nào nên chuyển sang hash set hoặc bitmap nén?
+**Exercise 8 — Expanding domains.** A bitset stores `[100,199]` and then receives `x=-10^9`. What happens if you insist on keeping a contiguous integer range? When should you switch to a hash set or compressed bitmap?
 
-*Gợi ý:* Muốn chứa cả khóa mới phải mở rộng và thay offset, có thể tăng bộ nhớ rất lớn; nếu chỉ có ít khóa rời rạc nên xem cấu trúc lưu thưa.
+*Hint:* Accommodating the new key requires expanding and shifting offsets, potentially ballooning memory; with few scattered keys, switch to a sparse structure.
 
-**Bài 9 — Đồ thị.** Với `V=100.000` đỉnh nhưng chỉ `E=150.000` cạnh, tại sao ma trận kề bitset `V×V` có thể không hợp lý, dù tra cứu cạnh rất nhanh?
+**Exercise 9 — Graphs.** With `V=100,000` vertices and only `E=150,000` edges, why is a `V×V` bitset adjacency matrix likely unsuitable despite O(1) edge checks?
 
-*Gợi ý:* Ma trận cần khoảng `V²/8 ≈ 1,25` tỷ byte vùng bit, trong khi danh sách kề lưu lượng thông tin theo `V+E` (còn tùy biểu diễn và đồ thị vô hướng/hữu hướng).
+*Hint:* The matrix takes ~`V²/8 ≈ 1.25` billion bytes of bit payload, whereas adjacency lists store information proportional to `V+E` (details vary by directed/undirected representation).
 
-**Bài 10 — Chọn biểu diễn.** Một tập ID nằm chủ yếu trong hàng trăm đoạn số nguyên liên tiếp nhưng tổng miền có hàng tỷ giá trị. Hãy đề xuất hai cách lưu và nêu phép thao tác sẽ giúp phân biệt.
+**Exercise 10 — Choosing a representation.** An ID set mostly consists of hundreds of contiguous integer intervals within a billion-value universe. Propose two storage options and name the operations that differentiate them.
 
-*Gợi ý:* Bitmap nén theo runs hoặc tập các khoảng; so sánh tra cứu thành viên, hợp/giao khoảng và tần suất chèn/xóa các giá trị giữa đoạn với dữ liệu thực tế.
+*Hint:* Run-compressed bitmaps or interval sets; benchmark membership queries, interval union/intersection, and mid-interval insert/delete frequency on realistic data.
 
 ---
 
-**Điểm cần nắm:** Bitset thô tốn khoảng **`U/8` byte** để biểu diễn một tập trong miền `U` giá trị, bất kể hiện có `n` phần tử. Khi miền gọn và tập đủ dày hoặc thường xuyên cần các phép **OR/AND/XOR**, bitset có thể rất hiệu quả về bộ nhớ và CPU. Khi miền trải rộng và các giá trị hiện diện thưa, **hash set, mảng sắp xếp hoặc bitmap nén** thường phù hợp hơn. Muốn quyết định đúng, hãy tính `U`, `n`, mật độ `n/U` và chi phí của **những thao tác thực sự cần dùng**.
+**Key takeaway:** Raw bitsets consume roughly **`U/8` bytes** to represent a set over a `U`-value universe, regardless of the `n` elements currently stored. When the domain is compact and dense—or when **OR/AND/XOR** operations dominate—bitsets excel in both memory and CPU efficiency. When the domain is wide and active values are sparse, **hash sets, sorted arrays, or compressed bitmaps** are usually better fits. To decide soundly, compute `U`, `n`, density `n/U`, and the costs of the **operations actually required**.

@@ -1,35 +1,35 @@
-# Ánh xạ lỗi vào từng trường và thông báo chung
+# Mapping Errors to Individual Fields and Global Messages
 
-Trong module **MODEL_VIEW_CONTROLLER**, Controller tiếp nhận dữ liệu biểu mẫu, kiểm tra đầu vào và điều phối use case. Khi dữ liệu không hợp lệ hoặc nghiệp vụ từ chối thao tác, ứng dụng cần giúp người dùng hiểu điều gì cần sửa. Một lỗi gắn với trường cụ thể nên xuất hiện ngay cạnh trường đó; một lỗi liên quan đến cả biểu mẫu hoặc toàn bộ thao tác nên được trình bày thành thông báo chung.
+In the **MODEL_VIEW_CONTROLLER** module, the Controller receives form data, validates input, and orchestrates the use case. When data is invalid or business logic rejects the operation, the application must help users understand what needs fixing. An error tied to a specific field should appear right beside that field; an error relating to the entire form or overall operation should be presented as a global message.
 
-Ánh xạ lỗi đúng vị trí giúp người dùng sửa nhanh, giảm việc gửi form nhiều lần và giữ cho quy tắc nghiệp vụ nhất quán. Trong ứng dụng Spring MVC, **BindingResult** lưu các lỗi binding và validation; **FieldError** mô tả lỗi của một trường; **ObjectError** mô tả lỗi của toàn bộ đối tượng form. View nhận các lỗi này và trình bày theo cách dễ hiểu, còn Controller giữ trách nhiệm nối kết kết quả kiểm tra với response.
+Mapping errors to the right place helps users fix mistakes quickly, reduces repeated form submissions, and keeps business rules consistent. In Spring MVC applications, **BindingResult** stores binding and validation errors; **FieldError** describes an error on a single field; **ObjectError** describes an error on the entire form object. The View receives these errors and presents them clearly, while the Controller remains responsible for connecting validation outcomes to responses.
 
-## 1. Phân biệt lỗi theo trường và lỗi chung
+## 1. Distinguishing Field Errors from Global Errors
 
-Một biểu mẫu có thể có nhiều loại lỗi:
+A form may have multiple types of errors:
 
-- **Lỗi theo trường (field error):** một giá trị riêng lẻ không đúng định dạng, thiếu, quá dài hoặc vi phạm điều kiện của trường. Ví dụ email không hợp lệ hoặc mật khẩu quá ngắn.
-- **Lỗi chung của biểu mẫu (global/object error):** lỗi liên quan đến nhiều trường hoặc toàn bộ đối tượng form. Ví dụ ngày kết thúc phải sau ngày bắt đầu.
-- **Lỗi nghiệp vụ của thao tác:** dữ liệu có định dạng hợp lệ nhưng không thể thực hiện hành động trong trạng thái hiện tại. Ví dụ mã khuyến mãi đã hết hạn hoặc không thể đặt chỗ ở khung giờ đã kín.
-- **Lỗi hệ thống:** lỗi hạ tầng hoặc lỗi ngoài dự kiến. Người dùng cần nhận thông báo an toàn, còn chi tiết kỹ thuật được ghi log phía server.
+- **Field error:** an individual value is malformed, missing, too long, or violates a field constraint—such as an invalid email or a password that is too short.
+- **Global/object error:** an error spanning multiple fields or the whole form object—such as an end date that must come after a start date.
+- **Operation business error:** data is well-formed, yet the action cannot proceed in the current state—such as an expired promo code or a fully booked time slot.
+- **System error:** an infrastructure failure or unexpected fault. Users should receive a safe message, while technical details are logged server-side.
 
-Ví dụ form đặt lịch có các trường ngày bắt đầu, ngày kết thúc và ghi chú:
+Example booking form with start date, end date, and notes:
 
-| Lỗi | Vị trí trình bày phù hợp |
-| --- | --- |
-| Ngày bắt đầu không đúng định dạng | Ngay dưới trường ngày bắt đầu |
-| Ngày kết thúc bị bỏ trống | Ngay dưới trường ngày kết thúc |
-| Ngày kết thúc sớm hơn ngày bắt đầu | Thông báo chung của form hoặc gắn vào trường ngày kết thúc nếu đó là cách sửa rõ ràng |
-| Khung giờ đã kín | Thông báo chung giải thích thao tác không thể hoàn tất |
-| Dịch vụ đặt lịch tạm thời không khả dụng | Thông báo lỗi chung, không tiết lộ chi tiết máy chủ |
+| Error | Appropriate Display Location |
+|---|---|
+| Invalid start date format | Directly beneath the start date field |
+| End date left blank | Directly beneath the end date field |
+| End date earlier than start date | Global form message, or attached to the end date field if that makes the fix clearer |
+| Time slot already full | Global message explaining the operation cannot be completed |
+| Booking service temporarily unavailable | Global error message without exposing server details |
 
-Không nên đưa mọi lỗi vào một đoạn thông báo chung. Khi người dùng có thể sửa một trường cụ thể, hãy chỉ rõ trường đó. Ngược lại, không nên gán một lỗi tổng thể vào một trường tùy tiện nếu điều kiện liên quan đến nhiều giá trị.
+Do not lump every error into one generic paragraph. When the user can fix a specific field, point directly to that field. Conversely, do not attach an overall error to an arbitrary field when the condition involves multiple values.
 
-## 2. Tạo đối tượng nhận dữ liệu biểu mẫu
+## 2. Creating a Form Input Object
 
-Nên dùng một form object hoặc request DTO dành cho biểu mẫu thay vì binding trực tiếp vào entity nghiệp vụ. Form object xác định các trường người dùng được phép gửi và các ràng buộc đầu vào cơ bản.
+Use a dedicated form object or request DTO rather than binding directly into a domain entity. The form object defines which fields users are allowed to send and their basic input constraints.
 
-Ví dụ form đăng ký:
+Example registration form:
 
 ~~~java
 public class RegistrationForm {
@@ -44,17 +44,17 @@ public class RegistrationForm {
     @NotBlank
     private String displayName;
 
-    // getter và setter
+    // getters and setters
 }
 ~~~
 
-Các annotation như **@NotBlank**, **@Email** và **@Size** mô tả điều kiện của từng trường. Khi Spring MVC binding dữ liệu form và chạy Bean Validation, lỗi sẽ được ghi nhận trong **BindingResult**.
+Annotations such as **@NotBlank**, **@Email**, and **@Size** describe single-field conditions. When Spring MVC binds form data and runs Bean Validation, errors are recorded in **BindingResult**.
 
-Form object giúp kiểm soát dữ liệu đầu vào. Nó không thay thế kiểm tra quyền hoặc quy tắc nghiệp vụ. Ví dụ, form không có trường **role** thì client không thể yêu cầu đổi role qua binding thông thường; use case vẫn cần xác định vai trò nào được phép thực hiện thao tác.
+Form objects help control input data. They do not replace authorization checks or business rules. For example, if the form omits a **role** field, clients cannot request a role change via standard binding; the use case must still verify which roles are allowed to perform the operation.
 
-## 3. BindingResult và cách đọc lỗi
+## 3. `BindingResult` and Reading Errors
 
-Trong Spring MVC, phương thức Controller có thể nhận đối tượng form cùng **BindingResult**:
+In Spring MVC, a Controller method can accept the form object alongside **BindingResult**:
 
 ~~~java
 @PostMapping("/registrations")
@@ -72,25 +72,25 @@ public String register(
 }
 ~~~
 
-**BindingResult** cần được đặt ngay sau tham số được binding để nhận lỗi tương ứng. Nếu có lỗi, Controller trả lại View của form để người dùng sửa. Nếu không có lỗi, Controller tiếp tục gọi use case.
+**BindingResult** must immediately follow the bound parameter to receive its errors. If errors exist, the Controller returns the form View so the user can correct them. If there are no errors, the Controller proceeds to invoke the use case.
 
-Các phương thức thường dùng:
+Commonly used methods:
 
-| Phương thức | Ý nghĩa |
-| --- | --- |
-| **hasErrors()** | Có ít nhất một lỗi binding hoặc validation |
-| **hasFieldErrors("email")** | Trường email có lỗi |
-| **getFieldErrors("email")** | Lấy các lỗi của trường email |
-| **hasGlobalErrors()** | Có lỗi áp dụng cho toàn bộ đối tượng |
-| **getGlobalErrors()** | Lấy các lỗi chung |
-| **rejectValue("email", code)** | Thêm lỗi vào một trường |
-| **reject(code)** | Thêm lỗi chung cho đối tượng |
+| Method | Meaning |
+|---|---|
+| **hasErrors()** | At least one binding or validation error exists |
+| **hasFieldErrors("email")** | The `email` field has errors |
+| **getFieldErrors("email")** | Retrieves errors for the `email` field |
+| **hasGlobalErrors()** | Errors exist applying to the entire object |
+| **getGlobalErrors()** | Retrieves global errors |
+| **rejectValue("email", code)** | Adds an error to a specific field |
+| **reject(code)** | Adds a global error to the object |
 
-Lỗi binding và lỗi validation có thể cùng xuất hiện. Ví dụ người dùng nhập chữ vào trường số nguyên; framework không chuyển đổi được giá trị nên tạo lỗi binding. Khi chuyển đổi thành công, Bean Validation mới kiểm tra các ràng buộc như giá trị tối thiểu hoặc tối đa.
+Binding errors and validation errors can occur together. For example, a user enters text in an integer field; the framework fails to convert the value and records a binding error. Once conversion succeeds, Bean Validation evaluates constraints such as minimum or maximum bounds.
 
-## 4. Hiển thị lỗi của từng trường trong View
+## 4. Displaying Field Errors in the View
 
-Với Thymeleaf, **th:field** liên kết input với thuộc tính của form object và **th:errors** hiển thị lỗi của trường đó. Ví dụ:
+With Thymeleaf, **th:field** binds an input to a form object property and **th:errors** renders that field's errors. Example:
 
 ~~~html
 <form th:action="@{/registrations}"
@@ -108,7 +108,7 @@ Với Thymeleaf, **th:field** liên kết input với thuộc tính của form o
   </div>
 
   <div>
-    <label for="displayName">Tên hiển thị</label>
+    <label for="displayName">Display Name</label>
     <input id="displayName"
            type="text"
            th:field="*{displayName}" />
@@ -116,17 +116,17 @@ Với Thymeleaf, **th:field** liên kết input với thuộc tính của form o
        th:errors="*{displayName}"></p>
   </div>
 
-  <button type="submit">Đăng ký</button>
+  <button type="submit">Register</button>
 </form>
 ~~~
 
-Khi email sai định dạng hoặc bị bỏ trống, thông báo xuất hiện ngay dưới trường email. Người dùng có thể nhận ra trường cần sửa mà không phải đoán từ một danh sách lỗi ở đầu trang.
+When the email is malformed or left blank, the message appears directly beneath the email field. Users immediately recognize which field needs fixing rather than guessing from a list at the top of the page.
 
-View chỉ trình bày lỗi mà Controller và tầng validation cung cấp. Không nên viết lại quy tắc nghiệp vụ trong template hoặc chỉ dùng JavaScript để quyết định dữ liệu có hợp lệ hay không.
+The View only presents errors provided by the Controller and validation layer. Do not rewrite business rules inside templates or rely solely on JavaScript to determine data validity.
 
-## 5. Hiển thị thông báo chung của biểu mẫu
+## 5. Displaying Global Form Messages
 
-Lỗi chung thường được thêm khi điều kiện liên quan đến nhiều trường hoặc một thao tác không thể hoàn thành. Với Spring MVC, có thể dùng **BindingResult.reject(...)** để thêm lỗi ở cấp đối tượng:
+Global errors are typically added when a condition spans multiple fields or an operation cannot be completed. In Spring MVC, **BindingResult.reject(...)** adds an object-level error:
 
 ~~~java
 if (form.getEndDate() != null
@@ -134,12 +134,12 @@ if (form.getEndDate() != null
         && form.getEndDate().isBefore(form.getStartDate())) {
     result.reject(
             "booking.dateRange.invalid",
-            "Ngày kết thúc phải sau ngày bắt đầu."
+            "End date must be after start date."
     );
 }
 ~~~
 
-Thymeleaf có thể hiển thị nhóm lỗi chung ở đầu form:
+Thymeleaf can render the global error block at the top of the form:
 
 ~~~html
 <div th:if="${#fields.hasGlobalErrors()}"
@@ -150,13 +150,13 @@ Thymeleaf có thể hiển thị nhóm lỗi chung ở đầu form:
 </div>
 ~~~
 
-Một form có thể có nhiều lỗi chung. Hiển thị chúng thành danh sách giúp người dùng biết các điều kiện chưa đạt. Nếu chỉ có một thông báo, vẫn nên giữ cấu trúc nhất quán để giao diện dễ mở rộng.
+A form can have multiple global errors. Displaying them as a list informs the user of all unmet conditions. Even when there is only one message, maintain a consistent structure so the UI scales cleanly.
 
-## 6. Ánh xạ lỗi nghiệp vụ vào trường phù hợp
+## 6. Mapping Business Errors to Appropriate Fields
 
-Không phải mọi lỗi đều được phát hiện trước khi gọi use case. Một số lỗi chỉ có thể biết khi kiểm tra trạng thái hiện tại hoặc dữ liệu trong hệ thống. Ví dụ email đã được sử dụng, mã giảm giá đã hết hạn hoặc khung giờ vừa được người khác đặt.
+Not every error is detected before invoking the use case. Some errors are only discovered when checking current state or system data—for example, an email already in use, an expired promo code, or a time slot just booked by someone else.
 
-Nếu lỗi có thể được sửa bằng cách thay đổi một trường, Controller có thể dùng **rejectValue**:
+If the error can be resolved by changing a specific field, the Controller can call **rejectValue**:
 
 ~~~java
 try {
@@ -165,13 +165,13 @@ try {
     result.rejectValue(
             "email",
             "registration.email.taken",
-            "Email này đã được sử dụng."
+            "This email is already in use."
     );
     return "registrations/new";
 }
 ~~~
 
-Nếu lỗi liên quan đến toàn bộ thao tác, dùng **reject**:
+If the error applies to the whole operation, call **reject**:
 
 ~~~java
 try {
@@ -179,39 +179,39 @@ try {
 } catch (BookingUnavailableException exception) {
     result.reject(
             "booking.slot.unavailable",
-            "Khung giờ này vừa hết chỗ. Vui lòng chọn thời gian khác."
+            "This time slot is no longer available. Please choose another time."
     );
     return "bookings/new";
 }
 ~~~
 
-Ví dụ cho thấy Controller chuyển lỗi nghiệp vụ thành lỗi giao diện. Quy tắc xác định email có bị trùng hoặc khung giờ còn chỗ vẫn thuộc về use case/Model và cần được thực thi ở server. Không chỉ kiểm tra ở trình duyệt vì trạng thái có thể thay đổi giữa lúc hiển thị form và lúc gửi form.
+These examples show the Controller translating business errors into UI errors. The rules determining whether an email is taken or a slot is available still belong to the use case/Model and must execute server-side. Do not rely solely on browser checks because state can change between form display and form submission.
 
-Với luồng công khai, cần cân nhắc việc thông báo quá cụ thể có thể giúp người khác dò tìm tài khoản. Nếu việc xác nhận email tồn tại là nhạy cảm, hãy dùng thông báo trung tính phù hợp với chính sách sản phẩm.
+For public flows, consider whether overly specific messages could enable account enumeration. If confirming whether an email exists is sensitive, use a neutral message aligned with product policy.
 
-## 7. Lỗi liên quan đến nhiều trường
+## 7. Errors Spanning Multiple Fields
 
-Một số điều kiện không thuộc riêng một trường. Ví dụ:
+Some conditions do not belong to a single field alone. Examples:
 
-- Ngày kết thúc phải sau ngày bắt đầu.
-- Mật khẩu xác nhận phải trùng mật khẩu.
-- Ít nhất một trong email hoặc số điện thoại phải được cung cấp.
-- Khoảng số lượng tối thiểu phải nhỏ hơn hoặc bằng số lượng tối đa.
+- End date must be after start date.
+- Password confirmation must match password.
+- At least one of email or phone number must be provided.
+- Minimum quantity must be less than or equal to maximum quantity.
 
-Có hai cách trình bày thường dùng:
+Two common presentation approaches exist:
 
-1. **Lỗi chung:** dùng khi điều kiện liên quan đến nhiều trường và không có một trường duy nhất chịu trách nhiệm.
-2. **Lỗi gắn với trường đại diện:** dùng khi có một trường cụ thể mà người dùng nên sửa, chẳng hạn ngày kết thúc không hợp lệ so với ngày bắt đầu.
+1. **Global error:** used when the condition involves multiple fields and no single field bears sole responsibility.
+2. **Error attached to a representative field:** used when there is a specific field the user should adjust, such as an end date invalid relative to the start date.
 
-Bean Validation hỗ trợ constraint ở cấp lớp để kiểm tra nhiều thuộc tính. Ví dụ, có thể tạo annotation **@ValidDateRange** trên form và validator kiểm tra quan hệ giữa hai ngày. Khi constraint ở cấp lớp thất bại, Spring thường ghi nhận một object-level error. Nếu muốn gắn lỗi vào một trường, validator có thể xây dựng violation với property node tương ứng.
+Bean Validation supports class-level constraints to check multiple properties. For instance, you can create a **@ValidDateRange** annotation on the form and a validator comparing the two dates. When a class-level constraint fails, Spring normally records an object-level error. To attach the error to a specific field instead, the validator can build a violation targeting the corresponding property node.
 
-Không nên tạo nhiều lỗi trùng lặp cho cùng một điều kiện, chẳng hạn vừa báo lỗi chung “ngày không hợp lệ” vừa báo hai lỗi riêng ở cả ngày bắt đầu và ngày kết thúc nếu người dùng không biết cần sửa trường nào. Thông báo nên hướng dẫn một hành động cụ thể.
+Avoid creating duplicate errors for the same condition—such as showing a global "invalid dates" message plus two separate errors on both start date and end date if that leaves users unsure which field to edit. Messages should guide one concrete action.
 
-## 8. Dùng mã lỗi và MessageSource cho thông báo nhất quán
+## 8. Using Error Codes and `MessageSource` for Consistent Messages
 
-Không nên rải các câu thông báo cố định trong mọi Controller và template. Dùng mã thông báo giúp tái sử dụng, thay đổi câu chữ và hỗ trợ nhiều ngôn ngữ.
+Do not scatter hardcoded messages across every Controller and template. Using message keys enables reuse, wording updates, and multilingual support.
 
-Ví dụ, Controller thêm lỗi bằng mã:
+For example, the Controller adds an error by code:
 
 ~~~java
 result.rejectValue(
@@ -220,7 +220,7 @@ result.rejectValue(
 );
 ~~~
 
-Trong file message bundle tiếng Việt, có thể khai báo:
+In a Vietnamese message bundle file, you can declare:
 
 ~~~properties
 registration.email.taken=Email này đã được sử dụng.
@@ -228,36 +228,36 @@ booking.dateRange.invalid=Ngày kết thúc phải sau ngày bắt đầu.
 booking.slot.unavailable=Khung giờ này vừa hết chỗ. Vui lòng chọn thời gian khác.
 ~~~
 
-Spring sử dụng **MessageSource** và cơ chế phân giải message code để tìm thông báo phù hợp. Có thể cung cấp bundle theo locale, ví dụ **messages_vi.properties** và **messages_en.properties**. View hiển thị thông báo đã được phân giải theo locale hiện tại.
+Spring uses **MessageSource** and message code resolution to find matching messages. Locale-specific bundles can be provided, such as **messages_vi.properties** and **messages_en.properties**. The View displays the message resolved for the active locale.
 
-Mã lỗi nên ổn định và mô tả nguyên nhân, còn câu chữ có thể thay đổi theo ngôn ngữ và trải nghiệm sản phẩm. Không dùng mã lỗi nội bộ của database hoặc exception làm message công khai.
+Error codes should be stable and describe the cause, while wording can evolve with language and product UX. Never expose internal database or exception error codes as public messages.
 
-## 9. Giữ lại dữ liệu người dùng đã nhập
+## 9. Preserving User-Entered Data
 
-Khi form có lỗi, người dùng không nên phải nhập lại mọi trường. BindingResult và form object cho phép View hiển thị lại các giá trị đã binding thành công.
+When a form has errors, users should not have to retype every field. `BindingResult` and the form object allow the View to re-display successfully bound values.
 
-Tuy nhiên, không phải trường nào cũng nên được điền lại:
+However, not every field should be pre-filled:
 
-- Có thể giữ tên, email, lựa chọn danh mục hoặc ghi chú không nhạy cảm.
-- Không nên hiển thị lại mật khẩu, mã xác thực, token hoặc dữ liệu nhạy cảm sau lỗi.
-- Không đưa dữ liệu bị từ chối hoặc dữ liệu không đáng tin cậy vào HTML thô.
-- Không ghi toàn bộ form object vào log nếu nó chứa thông tin bí mật.
+- Name, email, category selections, and non-sensitive notes can be preserved.
+- Passwords, verification codes, tokens, or sensitive data should not be re-displayed after errors.
+- Rejected values or untrusted input must never be inserted into raw HTML.
+- Do not log the entire form object if it contains secret information.
 
-Với Thymeleaf, **th:field** thường lấy giá trị từ binding result và form object để dựng lại input. Với các trường nhạy cảm như password, hãy để input trống sau khi render lại form và yêu cầu người dùng nhập lại nếu cần.
+With Thymeleaf, **th:field** typically pulls values from `BindingResult` and the form object to repopulate inputs. For sensitive fields like passwords, leave the input empty when re-rendering the form and ask the user to re-enter it if needed.
 
-## 10. Kết hợp lỗi trường, lỗi chung và khả năng truy cập
+## 10. Combining Field Errors, Global Errors, and Accessibility
 
-Thông báo lỗi cần dễ nhận biết với người dùng sử dụng chuột, bàn phím hoặc công nghệ hỗ trợ:
+Error messages must be perceivable by users relying on a mouse, keyboard, or assistive technologies:
 
-- Đặt thông báo cạnh trường bị lỗi và dùng câu chữ cụ thể.
-- Đánh dấu trường không hợp lệ bằng **aria-invalid="true"** khi có lỗi.
-- Liên kết trường với thông báo bằng **aria-describedby** khi phù hợp.
-- Hiển thị tóm tắt lỗi chung ở đầu form khi có nhiều lỗi hoặc lỗi toàn biểu mẫu.
-- Dùng vùng thông báo phù hợp như **role="alert"** hoặc **aria-live** để công nghệ hỗ trợ nhận biết nội dung mới.
-- Không chỉ dùng màu đỏ để biểu thị lỗi; cần có văn bản hoặc biểu tượng kèm ý nghĩa.
-- Khi submit thất bại, cân nhắc đưa focus đến phần tóm tắt lỗi hoặc trường đầu tiên có lỗi.
+- Place messages beside the invalid field and use specific wording.
+- Mark invalid fields with **aria-invalid="true"** when errors exist.
+- Link fields to their messages with **aria-describedby** where appropriate.
+- Show a summary of global errors at the top of the form when there are multiple errors or form-wide failures.
+- Use semantic live regions such as **role="alert"** or **aria-live** so assistive technologies announce updates.
+- Never use red color alone to signal errors; include text or meaningful icons.
+- On failed submission, consider moving focus to the error summary or the first invalid field.
 
-Ví dụ một trường có thể liên kết tới thông báo lỗi:
+Example of a field linked to its error message:
 
 ~~~html
 <label for="email">Email</label>
@@ -265,73 +265,73 @@ Ví dụ một trường có thể liên kết tới thông báo lỗi:
        name="email"
        aria-invalid="true"
        aria-describedby="email-help email-error" />
-<small id="email-help">Dùng địa chỉ email bạn có thể truy cập.</small>
-<p id="email-error">Vui lòng nhập email hợp lệ.</p>
+<small id="email-help">Use an email address you can access.</small>
+<p id="email-error">Please enter a valid email address.</p>
 ~~~
 
-Nếu có cả tóm tắt lỗi và lỗi cạnh trường, tránh đọc lặp quá nhiều nội dung. Tóm tắt có thể liệt kê ngắn gọn các trường cần sửa và liên kết đến từng trường.
+When having both an error summary and inline field errors, avoid overly repetitive announcements. The summary can briefly list the fields needing attention and link directly to each field.
 
-## 11. Render lại form hay redirect khi có lỗi?
+## 11. Re-Render Form or Redirect on Error?
 
-Khi form không hợp lệ, cách thường dùng là render lại cùng View trong response hiện tại để giữ BindingResult, các lỗi và dữ liệu đã nhập. Nếu redirect ngay sau lỗi, request kế tiếp không tự giữ BindingResult; muốn giữ phải dùng flash attribute hoặc cơ chế lưu tạm riêng.
+When a form is invalid, the standard approach is to re-render the same View in the current response to keep `BindingResult`, errors, and entered data. Redirecting immediately on error does not automatically preserve `BindingResult` in the next request; preserving it requires flash attributes or a dedicated temporary storage mechanism.
 
-Sau khi xử lý thành công một thao tác POST, có thể dùng **Post/Redirect/Get** để trình duyệt chuyển sang trang kết quả. Như vậy:
+After successfully processing a POST operation, **Post/Redirect/Get** can send the browser to a result page. Thus:
 
-| Kết quả | Phản hồi thường dùng |
-| --- | --- |
-| Form không hợp lệ | Render lại form cùng lỗi |
-| Quy tắc nghiệp vụ từ chối nhưng người dùng có thể sửa | Render lại form cùng lỗi phù hợp |
-| Thao tác thành công | Redirect đến trang hoàn tất hoặc trang chi tiết |
-| Lỗi hệ thống | Trang lỗi chung hoặc response lỗi phù hợp |
+| Outcome | Typical Response |
+|---|---|
+| Form invalid | Re-render form with errors |
+| Business rule rejected, user can fix | Re-render form with appropriate errors |
+| Operation succeeded | Redirect to completion or detail page |
+| System error | Generic error page or appropriate error response |
 
-Không nên redirect sau mọi lỗi theo một quy tắc cứng. Chọn cách phản hồi dựa trên việc người dùng có cần tiếp tục sửa form hay không và loại client đang gửi request.
+Do not follow a rigid rule to redirect on every error. Choose the response based on whether the user needs to keep editing the form and what kind of client sent the request.
 
-## 12. Phân biệt lỗi form với lỗi API
+## 12. Distinguishing Form Errors from API Errors
 
-HTML form thường cần lỗi gắn với trường và thông báo chung để người dùng sửa trực tiếp. API thường trả một cấu trúc lỗi có thể đọc bằng máy, gồm mã lỗi, thông báo và danh sách lỗi theo đường dẫn trường.
+HTML forms typically need field-attached errors and global messages so users can make edits directly. APIs usually return a machine-readable error structure containing an error code, message, and list of errors by field path.
 
-Ví dụ cấu trúc JSON:
+Example JSON structure:
 
 ~~~json
 {
   "code": "VALIDATION_FAILED",
-  "message": "Dữ liệu gửi lên chưa hợp lệ.",
+  "message": "Submitted data is invalid.",
   "fieldErrors": [
     {
       "field": "email",
       "code": "INVALID_FORMAT",
-      "message": "Vui lòng nhập email hợp lệ."
+      "message": "Please enter a valid email."
     }
   ],
   "globalErrors": [
     {
       "code": "DATE_RANGE_INVALID",
-      "message": "Ngày kết thúc phải sau ngày bắt đầu."
+      "message": "End date must be after start date."
     }
   ]
 }
 ~~~
 
-Đây là một hợp đồng minh họa, không phải cấu trúc bắt buộc của HTTP. Có thể dùng **400 Bad Request** hoặc **422 Unprocessable Content** theo quy ước API đã công bố. Client có thể ánh xạ **fieldErrors** vào input tương ứng và hiển thị **globalErrors** ở đầu form.
+This is an illustrative contract, not a mandatory HTTP format. **400 Bad Request** or **422 Unprocessable Content** can be used according to your published API convention. Clients can map **fieldErrors** to corresponding inputs and show **globalErrors** at the top of the form.
 
-Không trả stack trace, câu SQL, tên lớp hoặc nội dung exception thô trong lỗi API. Mã lỗi công khai nên ổn định để client không phải phân tích câu chữ nhằm quyết định hành vi.
+Never return stack traces, SQL statements, class names, or raw exception messages in API errors. Public error codes should be stable so clients do not have to parse prose to decide behavior.
 
-## 13. Kiểm thử ánh xạ lỗi
+## 13. Testing Error Mapping
 
-Kiểm thử cần xác nhận không chỉ form bị từ chối mà lỗi được gắn đúng vị trí và View nhận đủ dữ liệu cần thiết.
+Tests must verify not only that the form was rejected, but also that errors were attached in the right place and the View received all required data.
 
-Các trường hợp nên kiểm tra:
+Cases worth testing:
 
-- Email trống tạo field error ở **email**.
-- Email sai định dạng tạo thông báo phù hợp ở trường email.
-- Ngày kết thúc trước ngày bắt đầu tạo global error hoặc lỗi ở trường được chọn.
-- Khung giờ hết chỗ tạo lỗi nghiệp vụ chung.
-- Form được render lại với các giá trị không nhạy cảm đã nhập.
-- Trường password không được điền lại sau lỗi.
-- Lỗi hệ thống không tiết lộ chi tiết nội bộ.
-- Response API trả mã lỗi và đường dẫn trường đúng hợp đồng.
+- Blank email creates a field error on **email**.
+- Malformed email produces the appropriate message on the email field.
+- End date before start date creates a global error or an error on the designated field.
+- Full time slot creates a global business error.
+- Form re-renders with preserved non-sensitive values.
+- Password field is not pre-filled after an error.
+- System errors do not disclose internal details.
+- API responses return error codes and field paths matching the contract.
 
-Ví dụ kiểm thử Spring MVC:
+Spring MVC test example:
 
 ~~~java
 @WebMvcTest(RegistrationController.class)
@@ -355,25 +355,25 @@ class RegistrationControllerTest {
 }
 ~~~
 
-Ví dụ minh họa kiểm tra lỗi validation được ánh xạ vào đúng thuộc tính form. Tùy cấu hình Spring Security, test POST có thể cần thêm CSRF token. Với lỗi chung hoặc lỗi nghiệp vụ, có thể mock use case ném exception tương ứng và kiểm tra **BindingResult** có global error hoặc field error đúng như thiết kế.
+This example demonstrates asserting that a validation error maps to the right form property. Depending on Spring Security configuration, POST tests may need a CSRF token. For global or business errors, mock the use case to throw the corresponding exception and assert that **BindingResult** contains the global or field error as designed.
 
-## 14. Quy trình xử lý lỗi cho một biểu mẫu
+## 14. Form Error Handling Workflow
 
-Khi triển khai form mới, có thể đi theo trình tự:
+When implementing a new form, follow this sequence:
 
-1. Xác định các trường, kiểu dữ liệu và ràng buộc đầu vào.
-2. Tạo form object riêng với validation phù hợp.
-3. Phân loại điều kiện nào là lỗi trường, điều kiện nào là lỗi nhiều trường hoặc lỗi nghiệp vụ chung.
-4. Trong Controller, nhận form cùng BindingResult và kiểm tra lỗi sau binding/validation.
-5. Nếu use case phát hiện lỗi nghiệp vụ, ánh xạ lỗi vào trường phù hợp bằng **rejectValue** hoặc vào form bằng **reject**.
-6. Khi có lỗi, cung cấp lại dữ liệu phụ cần cho View và render form.
-7. Dùng message code để hỗ trợ ngôn ngữ và giữ câu chữ nhất quán.
-8. Hiển thị lỗi dễ nhận biết, gắn với input và hỗ trợ công nghệ truy cập.
-9. Không điền lại trường nhạy cảm và không tiết lộ chi tiết kỹ thuật.
-10. Kiểm thử cả field error, global error, dữ liệu được giữ lại và response cuối cùng.
+1. Identify fields, data types, and input constraints.
+2. Create a dedicated form object with appropriate validation.
+3. Classify which conditions are field errors, multi-field errors, or global business errors.
+4. In the Controller, accept the form alongside `BindingResult` and check for errors after binding/validation.
+5. If the use case detects a business error, map it to a field using **rejectValue** or to the form using **reject**.
+6. On error, reload auxiliary data needed by the View and render the form.
+7. Use message codes to support localization and consistent wording.
+8. Display errors prominently, bound to inputs, and accessible to assistive technologies.
+9. Never re-fill sensitive fields or expose technical details.
+10. Test field errors, global errors, preserved data, and final responses.
 
-Ví dụ, form đặt lịch có thể kiểm tra định dạng ngày ở từng trường, kiểm tra khoảng ngày ở cấp form và kiểm tra chỗ trống trong use case. Controller ánh xạ từng loại lỗi thành phản hồi phù hợp; View trình bày lỗi ngay nơi người dùng có thể hành động.
+For instance, a booking form can validate date formats per field, validate the date range at the form level, and check slot availability inside the use case. The Controller maps each error type into an appropriate response; the View presents errors right where the user can take action.
 
-## Kết luận
+## Conclusion
 
-Lỗi theo trường cần được hiển thị cạnh input để người dùng biết chính xác giá trị nào cần sửa; lỗi chung phù hợp với điều kiện liên quan đến nhiều trường hoặc toàn bộ thao tác. Trong Spring MVC, BindingResult, FieldError, ObjectError, rejectValue và reject giúp biểu diễn các loại lỗi này. Khi Controller ánh xạ lỗi đúng vị trí, View trình bày bằng thông báo rõ ràng và kiểm thử xác nhận cả lỗi lẫn dữ liệu được giữ lại, biểu mẫu MVC trở nên dễ sử dụng và đáng tin cậy hơn.
+Field errors should appear beside inputs so users know exactly which value to correct; global errors fit conditions spanning multiple fields or the entire operation. In Spring MVC, `BindingResult`, `FieldError`, `ObjectError`, `rejectValue`, and `reject` represent these error types. When the Controller maps errors accurately, the View presents clear messages, and tests verify both errors and preserved data, MVC forms become easier to use and more reliable.

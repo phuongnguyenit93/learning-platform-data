@@ -1,67 +1,67 @@
-# Đánh giá khi chi phí tiền xử lý không đáng với số truy vấn
+# Evaluating When Preprocessing Cost Is Not Worth the Query Count
 
-Nhiều thuật toán đổi **thời gian chuẩn bị** lấy **truy vấn nhanh hơn**: tính mảng tổng tiền tố để trả tổng đoạn, sắp xếp để tìm kiếm nhị phân, xây bảng băm để tra cứu, tạo sparse table để hỏi giá trị nhỏ nhất một đoạn, hoặc lập chỉ mục cho dữ liệu lớn. Những kỹ thuật này rất hữu ích khi có **nhiều truy vấn trên dữ liệu ít thay đổi**. Nhưng nếu chỉ có một vài truy vấn, mỗi truy vấn xét rất ít phần tử, dữ liệu thường xuyên cập nhật, hoặc bộ nhớ hạn chế, việc chuẩn bị cấu trúc phụ có thể tốn hơn rất nhiều so với giải trực tiếp.
+Many algorithms trade **upfront preparation time** for **faster queries**: computing prefix sum arrays for range sums, sorting for binary search, building hash tables for lookups, creating sparse tables for range minimum queries, or indexing large datasets. These techniques excel when serving **many queries over rarely changing data**. However, when there are only a few queries, each query inspects very few elements, data mutates frequently, or memory is tight, building auxiliary structures can cost far more than solving directly.
 
-Bài học thuộc nhóm **Biến đổi và tiền xử lý**. Mục tiêu không phải học thuộc “prefix sum `O(1)` mỗi truy vấn” mà biết trả lời câu hỏi quan trọng hơn:
+This lesson belongs to **Transformations and Preprocessing**. The goal is not memorizing "`O(1)` prefix sum per query" but knowing how to answer the more important question:
 
-> **Tính cả vòng đời dữ liệu và số truy vấn thực tế, liệu khoản đầu tư tiền xử lý có được bù lại không?**
+> **Across the data lifecycle and actual query count, will the upfront preprocessing investment pay for itself?**
 
-Ta sẽ lập mô hình tổng chi phí, tìm ngưỡng hòa vốn, so sánh các phương án, xét tác động của cập nhật, xây một bộ chọn chiến lược Java 17+ và kiểm thử các kết quả bằng một cách độc lập.
+We will model total cost, find break-even thresholds, compare approaches, analyze update impacts, build a Java 17+ strategy planner, and verify results independently.
 
-## 1. Phân biệt chi phí dựng cấu trúc và chi phí trả truy vấn
+## 1. Separating Structure Build Cost from Query Cost
 
-Giả sử dữ liệu gốc có kích thước `n`, cần trả `q` truy vấn. Có hai hướng:
+Suppose the original dataset has size `n` and must answer `q` queries. There are two approaches:
 
-- **Xử lý trực tiếp (on-demand):** Mỗi truy vấn đọc dữ liệu gốc và tính kết quả ngay, không xây chỉ mục toàn cục.
-- **Tiền xử lý (preprocessing):** Trả một khoản chi phí ban đầu để xây cấu trúc hỗ trợ, sau đó trả lời mỗi truy vấn với ít việc hơn.
+- **Direct processing (on-demand):** each query reads the original data and computes the answer immediately, without building a global index.
+- **Preprocessing:** pay an upfront cost to build an auxiliary structure, then answer each query with less work.
 
-Gọi:
+Let:
 
-- `D(n)`: chi phí trung bình của một truy vấn trực tiếp, với **phân bố truy vấn đang xét**.
-- `P(n)`: chi phí dựng cấu trúc tiền xử lý.
-- `F(n)`: chi phí của một truy vấn trên cấu trúc đã dựng.
-- `M(n)`: bộ nhớ phụ dùng để giữ cấu trúc tiền xử lý.
-- `q`: số truy vấn **thực sự sẽ chạy trên cùng phiên bản dữ liệu**.
+- `D(n)`: average cost of one direct query under **the query distribution under consideration**.
+- `P(n)`: cost to build the preprocessed structure.
+- `F(n)`: cost of one query against the built structure.
+- `M(n)`: auxiliary memory needed to retain the preprocessed structure.
+- `q`: number of queries **that will actually run against the same data version**.
 
-Trong mô hình đơn giản, dữ liệu không thay đổi và mỗi truy vấn tương đương nhau:
+In a simple model where data does not mutate and all queries have uniform cost:
 
 ```text
 T_direct(q) = q * D(n)
 T_pre(q)    = P(n) + q * F(n)
 ```
 
-Tiền xử lý có lợi về tổng công việc khi:
+Preprocessing wins on total work when:
 
 ```text
 P(n) + q*F(n) < q*D(n)
 
 => q*(D(n) - F(n)) > P(n)
 
-=> q > P(n) / (D(n) - F(n))   nếu D(n) > F(n)
+=> q > P(n) / (D(n) - F(n))   if D(n) > F(n)
 ```
 
-Nếu `D(n)≤F(n)`, mô hình này **không có ngưỡng truy vấn dương** đủ để bù khoản tiền xử lý `P(n)>0`. Nếu `D(n)>F(n)`, điểm hòa vốn là nơi chi phí trực tiếp bằng chi phí tiền xử lý + truy vấn; cần **vượt** điểm đó để có lợi thật sự. Nếu hai chiến lược ngang nhau về chi phí ước tính, ưu tiên phương án ít bộ nhớ/phức tạp hơn, trừ khi có ràng buộc khác.
+If `D(n)≤F(n)`, this model **has no positive query threshold** capable of paying back `P(n)>0`. If `D(n)>F(n)`, the break-even point is where direct cost equals preprocessing + query cost; `q` must **exceed** that point for real savings. When two strategies tie on estimated cost, prefer the one with lower memory/complexity unless other constraints dictate otherwise.
 
-**Điểm cần nhớ:** `O(1)` mỗi truy vấn không có nghĩa **tổng chương trình `O(1)`**. Khi xây prefix sum `O(n)` rồi trả một truy vấn `O(1)`, toàn bộ công việc vẫn `O(n)`, trong khi quét đúng ba phần tử có thể chỉ tốn ba bước.
+**Remember:** `O(1)` per query does not mean **the whole program is `O(1)`**. Building an `O(n)` prefix sum to answer a single `O(1)` query still costs `O(n)` overall, whereas scanning three elements takes just three steps.
 
-### Khi chi phí của mỗi truy vấn không giống nhau
+### When query costs are not uniform
 
-Với truy vấn `i` có chi phí trực tiếp `D_i`, công thức đúng hơn là:
+For query `i` with direct cost `D_i`, the more accurate formula is:
 
 ```text
 T_direct = sum(D_i), i=1..q
 T_pre    = P + sum(F_i), i=1..q
 ```
 
-Do đó **số truy vấn đơn thuần không đủ**. Mười truy vấn trên các đoạn chỉ dài 1–2 phần tử có thể rẻ hơn một truy vấn quét toàn bộ dữ liệu; mười truy vấn quét đoạn dài có thể đảo ngược kết luận.
+Hence **query count alone is insufficient**. Ten queries over ranges of length 1–2 can be cheaper than one full-dataset scan; ten queries over long ranges can flip the conclusion.
 
-Các biểu thức trên là **mô hình chi phí**, không phải dự đoán chính xác thời gian chạy bằng nanosecond. Lệnh cấp phát, cache, locality, kiểm tra biên, GC, JIT, chi phí so sánh/hash, việc làm nóng dữ liệu và phân bố input đều làm thay đổi hằng số. Dùng Big-O để loại phương án rõ ràng không phù hợp, rồi đo trên khối lượng thật khi hiệu năng là yêu cầu quan trọng.
+These expressions are **cost models**, not nanosecond-accurate runtime predictions. Allocations, caching, locality, bounds checks, GC, JIT, comparison/hash cost, data warm-up, and input distribution all shift constant factors. Use Big-O to rule out clearly unsuitable approaches, then benchmark on realistic workloads when performance matters.
 
-## 2. Ví dụ nền tảng: tổng đoạn trực tiếp hay mảng tổng tiền tố?
+## 2. Foundational Example: Direct Range Sum vs. Prefix Sum Array?
 
-Cho mảng có thể chứa cả số âm, cần trả tổng đoạn **bao gồm hai đầu mút** `[l,r]` với `0≤l≤r<n`.
+Given an array possibly containing negative numbers, return the sum of the **inclusive** range `[l,r]` with `0≤l≤r<n`.
 
-### Cách A — tính trực tiếp cho từng truy vấn
+### Approach A — compute directly for each query
 
 ```java
 static long directSum(int[] a, int left, int right) {
@@ -73,117 +73,117 @@ static long directSum(int[] a, int left, int right) {
 }
 ```
 
-Đây là **đoạn phương thức minh họa**, chưa phải chương trình Java độc lập. Truy vấn dài `L=r−l+1` thực hiện `L` lần cộng/đọc phần tử, nên:
+This is an **illustrative method snippet**, not a standalone Java program. A query of length `L=r−l+1` performs `L` additions/reads, so:
 
-- Thời gian một truy vấn: `Θ(L)`, **không nhất thiết `Θ(n)`**.
-- Bộ nhớ phụ: `O(1)`.
-- Không cần chuẩn bị; nếu giá trị tại một vị trí thay đổi, lần quét tiếp theo đọc giá trị mới.
+- Time per query: `Θ(L)`, **not necessarily `Θ(n)`**.
+- Auxiliary memory: `O(1)`.
+- Zero setup; if a value changes at one position, the next scan automatically reads the updated value.
 
-### Cách B — dựng tổng tiền tố một lần
+### Approach B — build prefix sums once
 
-Đặt `prefix[0]=0` và:
+Set `prefix[0]=0` and:
 
 ```text
 prefix[i+1] = prefix[i] + a[i]       (0 <= i < n)
 sum(l,r)    = prefix[r+1] - prefix[l]
 ```
 
-Ví dụ:
+Example:
 
 ```text
 a      = [ 3, -1, 4, 1, 5, -9, 2, 6 ]
 prefix = [ 0,  3, 2, 6, 7, 12, 3, 5, 11 ]
 ```
 
-Tổng `[2,5]` là `prefix[6]−prefix[2]=3−2=1`, đúng bằng `4+1+5−9=1`.
+The sum of `[2,5]` is `prefix[6]−prefix[2]=3−2=1`, matching `4+1+5−9=1`.
 
-- Xây prefix: `Θ(n)` thời gian, mảng `long[n+1]` dùng `Θ(n)` bộ nhớ.
-- Mỗi truy vấn tổng đoạn: `Θ(1)` thời gian, hai lần đọc prefix và một phép trừ.
-- Với `q` truy vấn: `Θ(n+q)` thay vì `Θ(∑L_i)` của cách trực tiếp.
+- Building prefix sums: `Θ(n)` time, `long[n+1]` uses `Θ(n)` memory.
+- Each range-sum query: `Θ(1)` time, two prefix reads and one subtraction.
+- For `q` queries: `Θ(n+q)` instead of `Θ(∑L_i)` for the direct approach.
 
-Dùng `long` cho prefix và tổng để tránh tràn `int` khi cộng nhiều số nguyên; việc dùng `long` là một phần hợp đồng dữ liệu, không làm mọi overflow tùy ý biến mất với các kiểu đầu vào rộng hơn.
+Use `long` for prefixes and sums to avoid `int` overflow when adding many integers; using `long` is part of the data contract and does not make overflow disappear automatically for wider input types.
 
-### Khi nào prefix “không đáng”?
+### When are prefix sums "not worth it"?
 
-Xét mô hình minh họa **đếm đơn vị truy cập/tính toán tương đương**:
+Consider an illustrative model **counting equivalent access/compute units**:
 
-- Quét trực tiếp: xấp xỉ `L` đơn vị cho đoạn dài `L`.
-- Xây prefix: xấp xỉ `n` đơn vị.
-- Mỗi truy vấn prefix: xấp xỉ `2` đơn vị đọc prefix, bỏ qua các chi phí nhỏ khác.
+- Direct scan: roughly `L` units for a segment of length `L`.
+- Build prefix: roughly `n` units.
+- Each prefix query: roughly `2` units for two prefix reads, ignoring minor overhead.
 
-Khi các đoạn có độ dài trung bình `L>2`:
+When segments have average length `L>2`:
 
 ```text
 q * L > n + 2*q
 => q > n / (L - 2)
 ```
 
-Ví dụ `n=100.000` và độ dài trung bình `L=10`: phải có **hơn 12.500 truy vấn** mới có lợi theo mô hình đơn vị này. Nếu chỉ có `50` truy vấn, việc quét 10 phần tử mỗi lần (tổng khoảng `500` phần tử) rõ ràng ít công việc hơn xây một mảng prefix cho 100.000 phần tử.
+For example, with `n=100,000` and average length `L=10`: it takes **more than 12,500 queries** to pay off under this unit model. With only `50` queries, scanning `10` elements each time (roughly `500` elements total) is far less work than building a prefix array over `100,000` elements.
 
-Nếu `L=500`, ngưỡng là `q>100.000/498≈200,8`, tức từ **201 truy vấn** theo mô hình. Một chương trình có khoảng 1.000 truy vấn loại này có lý do để dùng prefix, nếu dữ liệu tĩnh và bộ nhớ đủ.
+If `L=500`, the threshold is `q>100,000/498≈200.8`, i.e., **201 queries** under the model. A program running around `1,000` such queries has good reason to use prefix sums, provided data is static and memory allows.
 
-**Không diễn giải số 12.500 hoặc 201 thành benchmark thực tế:** Công thức cố ý gán trọng số đơn giản để minh họa quyết định. Trên máy thật, một bước cộng, một lần truy cập bộ nhớ, cấp phát mảng, nhánh điều kiện và bộ nhớ đệm **không** có chi phí đồng nhất. Điều quan trọng là **tính cả n, độ dài truy vấn và số lần truy vấn**, không chỉ nhãn `O(1)`.
+**Do not interpret 12,500 or 201 as actual machine benchmarks:** the formula intentionally assigns simple weights to illustrate the decision. On real hardware, additions, memory reads, array allocations, branches, and CPU caches do **not** have uniform costs. What matters is **factoring in `n`, query length, and query count**, not just the `O(1)` label.
 
-### Khi độ dài mỗi đoạn khác nhau
+### When each range has a different length
 
-Không cần lấy trung bình nếu đã biết toàn bộ truy vấn:
+No average is needed if all queries are known upfront:
 
 ```text
 directUnits = sum(right_i - left_i + 1)
 prefixUnits = n + 2*q
 
-Chọn PREFIX trong mô hình khi directUnits > prefixUnits.
+Choose PREFIX in the model when directUnits > prefixUnits.
 ```
 
-Với `a=[3,-1,4,1,5,-9,2,6]`:
+With `a=[3,-1,4,1,5,-9,2,6]`:
 
-| Bộ truy vấn | Số lượt `q` | Tổng độ dài quét trực tiếp | `n+2q` | Phương án ít đơn vị hơn |
+| Query batch | Count `q` | Total direct scan length | `n+2q` | Strategy with fewer units |
 | --- | ---: | ---: | ---: | --- |
-| `[0,0]`, `[3,4]`, `[5,7]` | 3 | `1+2+3=6` | `8+6=14` | **Quét trực tiếp** |
-| `[2,5]` lặp lại 10 lần | 10 | `10×4=40` | `8+20=28` | **Prefix** trong hai cách đang so |
-| Không có truy vấn | 0 | `0` | `8` | **Không tiền xử lý** |
+| `[0,0]`, `[3,4]`, `[5,7]` | 3 | `1+2+3=6` | `8+6=14` | **Direct scan** |
+| `[2,5]` repeated 10 times | 10 | `10×4=40` | `8+20=28` | **Prefix** between the two compared |
+| No queries | 0 | `0` | `8` | **No preprocessing** |
 
-Trường hợp truy vấn `[2,5]` lặp lại y hệt còn có **phương án thứ ba**: tính một lần rồi **cache đúng câu trả lời**, sau đó tái sử dụng nếu input không đổi. Khi nhiều truy vấn giống nhau, cache theo khóa truy vấn có thể tốt hơn cả quét lặp lẫn prefix toàn mảng. Bảng trên cố ý chỉ so sánh **hai chiến lược** để dạy cách tính điểm hòa vốn.
+The case where `[2,5]` repeats identically also has a **third option**: compute once and **cache that exact answer**, then reuse it while the input is unchanged. When identical queries repeat heavily, caching by query key can beat both repeated scanning and full-array prefixing. The table above intentionally compares **two strategies** to teach break-even calculation.
 
-## 3. Vì sao tiền xử lý có thể lãng phí dù truy vấn nhanh?
+## 3. Why Can Preprocessing Be Wasteful Despite Fast Queries?
 
-Có bốn nguồn lãng phí khác nhau:
+There are four distinct sources of waste:
 
-1. **Số truy vấn nhỏ:** Chi phí xây cấu trúc chưa được thu hồi. Một lần hỏi min của 20 phần tử không cần sparse table cho mảng dài một triệu.
-2. **Truy vấn rẻ sẵn:** Nếu đoạn cần hỏi rất ngắn, hoặc giá trị cần tìm thường nằm sớm trong quét tuyến tính, lợi ích `D−F` nhỏ.
-3. **Dữ liệu thay đổi liên tục:** Dữ liệu đã tiền xử lý có thể **cũ**; cập nhật chỉ mục, dựng lại hoặc đồng bộ snapshot tạo chi phí mới.
-4. **Bộ nhớ và hằng số lớn:** Mảng, bảng băm, object, pointer, GC và cache làm hiệu năng thực tế tệ hơn mô hình bậc lớn trong một số trường hợp.
+1. **Low query count:** the structure build cost is never amortized. Asking once for the minimum of 20 elements does not justify building a sparse table for a million-element array.
+2. **Already cheap queries:** if queried segments are very short, or target values typically appear early in linear scans, the savings `D−F` are tiny.
+3. **Frequently changing data:** preprocessed data can go **stale**; updating indices, rebuilding, or synchronizing snapshots introduces new cost.
+4. **High memory and constant factors:** arrays, hash tables, objects, pointers, GC, and cache misses can make real performance worse than Big-O suggests in some scenarios.
 
-Ngoài tổng thời gian, yêu cầu của ứng dụng còn có thể là **trả lời truy vấn đầu tiên nhanh**, khởi động ngắn, bộ nhớ thấp hoặc đảm bảo không để cấu trúc stale. Một chỉ mục có throughput tốt sau khi dựng chưa chắc thỏa mục tiêu **độ trễ đầu tiên (cold-start latency)**.
+Beyond total runtime, application requirements may include **fast first-query response**, short startup, low memory footprint, or strict freshness guarantees. An index with great post-build throughput may fail **cold-start latency** targets.
 
-### Nếu truy vấn có thể dừng sớm
+### When queries can terminate early
 
-Giả sử câu hỏi “có giá trị `x` trong mảng chưa sắp không?” và `x` có thể xuất hiện ở chỉ số đầu tiên. Quét tuyến tính có **trường hợp tốt nhất `O(1)`**, xấu nhất `O(n)`. Xây bảng băm vẫn phải đọc toàn mảng `O(n)` kỳ vọng. Không nên dùng chi phí trung bình `n` cho mọi truy vấn nếu dữ liệu thực tế khiến tìm kiếm hay dừng sớm.
+Suppose the question is "does value `x` exist in an unsorted array?" and `x` may appear near index `0`. Linear search has **best-case `O(1)`**, worst-case `O(n)`. Building a hash set still reads the entire array in expected `O(n)`. Avoid assuming average cost `n` for every query when real workloads frequently stop early.
 
-Điều tương tự đúng với thuật toán kiểm tra tính khả thi: nếu một vài phần tử đầu đã cung cấp chứng cứ để trả `false`, tạo toàn bộ chỉ mục trước một truy vấn như vậy có thể tốn hơn cách kiểm trực tiếp.
+The same holds for feasibility checks: if inspecting the first few elements suffices to return `false`, building a full index before such a query can cost more than checking directly.
 
-## 4. So sánh nhiều loại tiền xử lý quen thuộc
+## 4. Comparing Familiar Preprocessing Types
 
-| Bài toán | Không tiền xử lý | Tiền xử lý và truy vấn | Khi dễ **không đáng** |
+| Problem | Without preprocessing | Preprocessing & queries | When easily **not worth it** |
 | --- | --- | --- | --- |
-| Tổng đoạn `[l,r]` trên mảng tĩnh | Quét `O(L)` | Prefix build `O(n)`, hỏi `O(1)`, space `O(n)` | Ít truy vấn hoặc đoạn rất ngắn |
-| Tìm giá trị trong mảng chưa sắp | Quét `O(n)` xấu nhất, có thể dừng sớm | `HashSet`: build `O(n)` kỳ vọng, hỏi `O(1)` kỳ vọng, space `O(n)` | Một vài lần tìm; RAM hạn chế; cần tần suất thay vì có/không |
-| Tìm nhiều khóa trên mảng chưa sắp | Quét `O(n)`/khóa | Sao chép & sort `O(n log n)`, binary search `O(log n)`/khóa | Một vài khóa, phải bảo toàn thứ tự/chỉ số gốc và không có ngân sách sort |
-| Min/max đoạn tĩnh | Quét `O(L)` | Sparse table build `O(n log n)`, space `O(n log n)`, min query `O(1)` | Ít truy vấn hoặc cần sửa giá trị thường xuyên |
-| Min/sum đoạn có cập nhật điểm | Quét `O(L)`, cập nhật mảng `O(1)` | Segment tree build `O(n)`, truy vấn & cập nhật `O(log n)`, space `O(n)` | Ít truy vấn và cập nhật, hoặc chỉ hỏi đoạn rất ngắn |
-| Tổng hình chữ nhật trên ma trận tĩnh | Quét `O(diện tích hình)` | Prefix 2D build `O(RC)`, hỏi `O(1)`, space `O(RC)` | Chỉ hỏi vài hình nhỏ, ma trận quá lớn |
-| Câu hỏi “bao nhiêu lần giá trị x xuất hiện?” | Đếm tuyến tính `O(n)` | `HashMap<value,count>` build `O(n)` kỳ vọng; hỏi `O(1)` kỳ vọng | Chỉ một vài giá trị; hash map cấp phát quá đắt |
-| Nhiều truy vấn đường đi trên đồ thị | Chạy thuật toán tìm đường theo nguồn/query | Có thể tiền xử lý cấu trúc phù hợp với loại đồ thị, trọng số và số truy vấn | Chỉ một vài nguồn; bộ nhớ chỉ mục lớn; đồ thị liên tục thay đổi |
+| Range sum `[l,r]` on static array | Scan `O(L)` | Prefix build `O(n)`, query `O(1)`, space `O(n)` | Few queries or very short ranges |
+| Search value in unsorted array | Scan `O(n)` worst-case, can stop early | `HashSet`: expected `O(n)` build, `O(1)` query, space `O(n)` | Few lookups; tight RAM; need frequencies rather than presence |
+| Search many keys in unsorted array | Scan `O(n)`/key | Copy & sort `O(n log n)`, binary search `O(log n)`/key | Few keys, must preserve original order/indices with no sort budget |
+| Static range min/max | Scan `O(L)` | Sparse table build `O(n log n)`, space `O(n log n)`, min query `O(1)` | Few queries or frequent value updates |
+| Point-updated range min/sum | Scan `O(L)`, array update `O(1)` | Segment tree build `O(n)`, query & update `O(log n)`, space `O(n)` | Few queries and updates, or only tiny ranges |
+| Rectangle sum on static matrix | Scan `O(rect area)` | 2D prefix build `O(RC)`, query `O(1)`, space `O(RC)` | Only a few small rectangles, huge matrix |
+| "How many times does `x` appear?" | Linear count `O(n)` | `HashMap<value,count>` expected `O(n)` build; `O(1)` query | Only a few values; map allocation too costly |
+| Many graph path queries | Run path search per source/query | Preprocess structure suited to graph type, weights, and query count | Only a few sources; huge index memory; graph changes constantly |
 
-**Đừng nhầm “có tồn tại” với “đếm số lần xuất hiện”.** `HashSet` loại bỏ bản sao và chỉ lưu sự tồn tại; muốn đếm cần bản đồ tần suất hoặc cấu trúc tương ứng. Tương tự, binary search sau sort có thể tìm nhóm trùng bằng lower/upper bound nhưng phải tính cả chi phí sort, và việc sort trực tiếp có thể làm mất **chỉ số gốc**.
+**Do not confuse "existence" with "occurrence count."** `HashSet` deduplicates and tracks presence only; counting requires a frequency map or matching structure. Likewise, binary search after sorting can count duplicate groups via lower/upper bound, yet must include the sort cost, and direct sorting destroys **original indices**.
 
-**Sparse table** với phép `min` dùng hai đoạn độ dài `2^k` có thể **chồng lên nhau** vì `min(x,x)=x` (tính idempotent); không được lấy ngay công thức truy vấn `O(1)` này rồi áp cho phép **cộng** trên hai đoạn chồng, vì sẽ đếm đôi phần giao nhau.
+**Sparse tables** for `min` overlap two blocks of length `2^k` safely because `min(x,x)=x` (idempotence); never copy that `O(1)` overlapping-block formula directly to **addition**, as overlaps get double-counted.
 
-**Segment tree** thích hợp khi cập nhật, nhưng nếu chỉ có một lần lấy tổng trên đoạn dài 5 thì việc dựng cả cây `O(n)` để tiết kiệm từ 5 bước xuống `O(log n)` là không cần thiết.
+**Segment trees** suit updates well, yet for a single range sum of length 5, building an `O(n)` tree just to turn 5 steps into `O(log n)` is unnecessary.
 
-## 5. Tính cả cập nhật: chi phí tiền xử lý có thể phải trả nhiều lần
+## 5. Accounting for Updates: Preprocessing Costs May Be Paid Repeatedly
 
-Mô hình `P+qF` giả định **dữ liệu tĩnh** hoặc chỉ mục luôn cập nhật miễn phí. Nếu có `u` cập nhật, phải so sánh cả chi phí duy trì:
+The `P+qF` model assumes **static data** or zero-cost index updates. With `u` updates, include maintenance costs:
 
 ```text
 T_direct = sum(queryDirectCost_i) + sum(updateDirectCost_j)
@@ -191,104 +191,104 @@ T_direct = sum(queryDirectCost_i) + sum(updateDirectCost_j)
 T_index  = P_initial
          + sum(queryIndexedCost_i)
          + sum(indexMaintenanceCost_j)
-         + các lần rebuild nếu không cập nhật tăng dần được
+         + rebuilds when incremental updates are unsupported
 ```
 
-Ví dụ mảng tổng tiền tố với thay đổi `a[pos] += delta`:
+Example with prefix sums under `a[pos] += delta`:
 
-- Mảng gốc: cập nhật một phần tử là `O(1)`.
-- Prefix tĩnh: mọi `prefix[i]` với `i>pos` phải cộng `delta`, hoặc cần dựng lại. Cập nhật này có thể mất **`Θ(n)`** trong trường hợp xấu.
-- Nếu luôn trả truy vấn theo mảng prefix **cũ** mà không cập nhật, kết quả có thể **sai**.
+- Original array: updating one element takes `O(1)`.
+- Static prefix: every `prefix[i]` with `i>pos` must add `delta`, or the array must be rebuilt. That update can take **`Θ(n)`** worst-case.
+- Answering queries with the **stale** prefix without updating yields **wrong** results.
 
-Với ví dụ:
+Concrete example:
 
 ```text
-a ban đầu       = [3,-1,4,1,5,-9,2,6]
+initial a       = [3,-1,4,1,5,-9,2,6]
 sum(2,4)        = 4+1+5 = 10
 
-sửa a[3] từ 1 lên 11
-sum(2,4) mới    = 4+11+5 = 20
+update a[3] from 1 to 11
+new sum(2,4)    = 4+11+5 = 20
 
-prefix cũ        vẫn cho 10  -> sai với dữ liệu hiện tại
+old prefix      still returns 10 -> wrong for current data
 ```
 
-Nếu có cập nhật điểm và hỏi tổng đoạn thường xuyên, có thể cân nhắc **Fenwick tree (Binary Indexed Tree)**: xây `O(n)` bằng thuật toán tuyến tính phù hợp (hoặc `O(n log n)` nếu thêm lần lượt), cập nhật `O(log n)`, tổng tiền tố `O(log n)`, tổng đoạn từ hai tổng tiền tố `O(log n)`. Segment tree có phân tích tương tự cho nhiều loại phép hợp đoạn hơn.
+When point updates and range-sum queries occur frequently, consider a **Fenwick tree (Binary Indexed Tree)**: `O(n)` linear-time build (or `O(n log n)` via sequential inserts), `O(log n)` update, `O(log n)` prefix sum, and `O(log n)` range sum from two prefix sums. Segment trees share a similar trade-off across broader range merges.
 
-**Nhưng Fenwick/segment tree cũng không tự động đáng dùng.** Nếu chỉ có một vài truy vấn và cập nhật, quét trực tiếp cộng với chỉnh phần tử gốc có thể ít công việc hơn dựng và duy trì cây.
+**Yet Fenwick/segment trees are not automatically worthwhile either.** With only a handful of queries and updates, direct scanning plus array writes can do less work than building and maintaining a tree.
 
-### Mức độ “tĩnh” phải được hiểu theo thời gian sống của dữ liệu
+### "Staticness" must be measured over data lifetimes
 
-Cùng một mảng được sử dụng bởi:
+The same array may serve:
 
-- Một hàm nhận 3 truy vấn rồi kết thúc;
-- Một dịch vụ nhận 10.000 truy vấn trước khi dữ liệu thay đổi;
-- Một ứng dụng sửa mảng sau mỗi truy vấn;
-- Nhiều phiên đồng thời, mỗi phiên có một snapshot riêng.
+- A function taking 3 queries and exiting;
+- A service handling 10,000 queries before data mutates;
+- An application mutating the array after every query;
+- Concurrent sessions each holding a separate snapshot.
 
-Bốn tình huống có **ngưỡng hòa vốn khác nhau**. Nếu phiên bản dữ liệu bị thay đổi thường xuyên đến mức chỉ mục phải dựng lại nhiều lần, không thể cộng mọi truy vấn suốt tháng vào một `q` duy nhất mà bỏ qua số lượt rebuild. **Hãy tính `q` theo từng thời kỳ mà chỉ mục còn hợp lệ**, hoặc tính chính xác chi phí duy trì chỉ mục xuyên các cập nhật.
+These four cases have **different break-even points**. If data changes so frequently that an index is rebuilt repeatedly, do not sum all queries across a month into a single `q` while ignoring rebuilds. **Count `q` per valid lifetime of the index**, or include index-maintenance costs across updates.
 
-Với cache truy vấn, key phải gắn với **phiên bản dữ liệu** hoặc có cơ chế invalidation phù hợp. Cache theo `(l,r)` mà không cập nhật khi dữ liệu thay đổi sẽ trả kết quả cũ dù công thức cộng hoàn toàn đúng.
+For query caches, keys must carry the **data version** or use a sound invalidation mechanism. Caching by `(l,r)` without invalidating on data edits returns stale results even when the addition formula itself is spotless.
 
-## 6. Số truy vấn biết trước (offline) và truy vấn đến dần (online)
+## 6. Known Queries Upfront (Offline) vs. Arriving Incrementally (Online)
 
-**Offline:** Biết trước toàn bộ các truy vấn hoặc ít nhất thống kê độ dài và số lượng. Ta có thể:
+**Offline:** all queries—or at least length and count statistics—are known beforehand. We can:
 
-- Tính chính xác `∑L_i` để so sánh với chi phí tạo prefix.
-- Nhận diện các truy vấn giống nhau để cache kết quả.
-- Nhóm truy vấn theo vùng, thứ tự hoặc cấu trúc phù hợp; đôi khi một thuật toán offline đặc thù tiết kiệm hơn cả dựng index toàn cục.
-- Quyết định một lần trước khi bắt đầu thực thi, với ngưỡng bộ nhớ cụ thể.
+- Compute `∑L_i` accurately and compare against prefix build cost.
+- Detect duplicate queries to cache results.
+- Group queries by region, order, or structure; sometimes a specialized offline algorithm beats even a global index.
+- Decide once before execution within a fixed memory budget.
 
-**Online:** Truy vấn đến từng cái và không biết trước tổng số. Không thể dựa vào một `q` tương lai không chắc chắn để tuyên bố tiền xử lý chắc chắn đáng dùng. Các chiến lược thực tế có thể là:
+**Online:** queries arrive one by one with unknown total count. We cannot bank on an uncertain future `q` to claim preprocessing is guaranteed to pay off. Practical strategies include:
 
-1. Ban đầu trả trực tiếp, theo dõi **số truy vấn và độ dài/chi phí thực tế**.
-2. Ước lượng **lượng truy vấn tương lai** trước khi dữ liệu bị cập nhật hoặc phiên kết thúc; chỉ dựng index khi số việc dự kiến còn lại đủ bù khoản dựng mới.
-3. Có thể dựng **lười (lazy)** ở truy vấn đầu tiên thực sự cần, thay vì khi khởi động ứng dụng.
-4. Tái sử dụng chỉ mục cho các truy vấn tiếp theo; có đường invalidation khi dữ liệu thay đổi.
-5. Đặt giới hạn bộ nhớ; nếu index không còn được dùng, cân nhắc giải phóng.
+1. Start by answering directly while tracking **actual query counts and lengths/costs**.
+2. Estimate **remaining future queries** before data updates or session end; build an index only when expected remaining work justifies a fresh build.
+3. Build **lazily** on the first query that truly justifies it, rather than eagerly at startup.
+4. Reuse the index for subsequent queries; invalidate cleanly when data changes.
+5. Enforce memory caps; release unused indices when appropriate.
 
-**Bẫy tính toán:** Những truy vấn đã trả trực tiếp **đã trả chi phí rồi**. Khi đang cân nhắc dựng index ở thời điểm `t`, không lấy toàn bộ chi phí trong quá khứ làm lý do chắc chắn để dựng; chỉ lợi ích từ **những truy vấn tương lai** mới có thể bù khoản chuẩn bị mới. Nếu build trễ, mô hình phải cộng cả chi phí lịch sử vào tổng đã thực hiện, nhưng quyết định hiện tại dựa vào phần **còn lại**.
+**Sunk-cost trap:** queries already answered directly **have already paid their cost**. When deciding at time `t` whether to build an index, do not count past work as justification to build; only savings on **future queries** can pay back a new build. If building late, your historical total includes past direct work, while the build decision depends strictly on what **remains**.
 
-Một cách kiểm soát thực tế là định nghĩa `P99` của thời gian chuẩn bị và ngân sách RAM trước khi quyết định. Nếu hệ thống cần phản hồi truy vấn đầu tiên trong 10 ms, một tiền xử lý mất vài giây có thể bị loại **ngay cả khi tổng throughput sau đó cao hơn**.
+A practical safeguard is defining a `P99` setup-time SLA and RAM budget before deciding. If a system must answer its first query within 10 ms, a multi-second preprocessing step may be disqualified **even if later throughput is higher**.
 
-## 7. Mô hình “đầu tư – hòa vốn” với số liệu cụ thể
+## 7. "Investment vs. Break-Even" Model with Concrete Numbers
 
-Giả sử một tác vụ có:
+Suppose a workload has:
 
-- `n=100.000` số nguyên tĩnh;
-- `q` truy vấn tổng đoạn;
-- Mỗi truy vấn trung bình quét `L` phần tử;
-- Mỗi lần quét trực tiếp tốn `L` đơn vị; dựng prefix tốn `n` đơn vị; hỏi qua prefix tốn `2` đơn vị.
+- `n=100,000` static integers;
+- `q` range-sum queries;
+- Average scanned length `L` elements per query;
+- Direct scan costs `L` units; building prefixes costs `n` units; querying via prefix costs `2` units.
 
-| Tình huống | `q` | `L` | Direct `q·L` | Prefix `n+2q` | Kết luận theo mô hình |
+| Scenario | `q` | `L` | Direct `q·L` | Prefix `n+2q` | Model conclusion |
 | --- | ---: | ---: | ---: | ---: | --- |
-| Một vài đoạn ngắn | 10 | 5 | 50 | 100.020 | Trực tiếp ít việc hơn rất nhiều |
-| Vài chục đoạn dài | 50 | 1.000 | 50.000 | 100.100 | Trực tiếp ít việc hơn |
-| Nhiều đoạn dài | 500 | 1.000 | 500.000 | 101.000 | Prefix ít việc hơn |
-| Rất nhiều đoạn cực ngắn | 10.000 | 2 | 20.000 | 120.000 | Trực tiếp ít việc hơn |
-| Nhiều đoạn trung bình | 1.000 | 200 | 200.000 | 102.000 | Prefix ít việc hơn |
+| A few short ranges | 10 | 5 | 50 | 100,020 | Direct does far less work |
+| A few dozen long ranges | 50 | 1,000 | 50,000 | 100,100 | Direct does less work |
+| Many long ranges | 500 | 1,000 | 500,000 | 101,000 | Prefix does less work |
+| Many tiny ranges | 10,000 | 2 | 20,000 | 120,000 | Direct does less work |
+| Many medium ranges | 1,000 | 200 | 200,000 | 102,000 | Prefix does less work |
 
-**Giải thích:** Cột tổng truy vấn `q` tự nó không nói được phương án nào thắng; `L` và `n` thay đổi lợi ích. Một hệ thống có 10.000 truy vấn rất ngắn vẫn có thể không cần prefix, trong khi một hệ thống có 500 truy vấn dài đã đủ để hoàn vốn.
+**Explanation:** total query count `q` alone cannot pick the winner; `L` and `n` shift the balance. A workload with 10,000 tiny queries may not need prefixes, while one with 500 long queries already pays back the build.
 
-Các con số trong bảng là **đơn vị mô hình**, không phải số phép CPU chính xác hoặc thời gian mili giây. Trong triển khai có thêm giá của việc xét độ dài từng truy vấn, cấp phát mảng `long[]`, tính prefix, kiểm tra đầu vào và hiệu ứng cache.
+Table figures are **model units**, not exact CPU instruction counts or milliseconds. Real implementations also pay for checking query lengths, allocating `long[]`, computing prefixes, bounds checks, and cache effects.
 
-### Không chỉ so bằng Big-O
+### Don't compare by Big-O alone
 
-Một bảng băm có expected lookup `O(1)` nhưng dùng bộ nhớ, boxing và tính hash; quét vài phần tử liên tục trong mảng thường rất thân thiện với CPU cache. Sắp xếp `O(n log n)` có thể tốn thêm bản sao và thay đổi thứ tự, khiến một bài tìm kiếm lẻ không còn đơn giản. Các tối ưu tiền xử lý có thể đáng giá **ở kích thước lớn và số lượt đủ nhiều**, không phải mọi `n,q`.
+A hash table offers expected `O(1)` lookup yet incurs memory overhead, boxing, and hashing; linearly scanning a handful of contiguous array elements is very CPU-cache friendly. An `O(n log n)` sort can require cloning and alter order, complicating a one-off search. Preprocessing optimizations tend to pay off **at large sizes and high reuse counts**, not for every `(n,q)`.
 
-## 8. Java 17+ — bộ lập kế hoạch chọn quét hoặc prefix cho truy vấn offline
+## 8. Java 17+ — Planner Selecting Direct Scan or Prefix for Offline Queries
 
-Chương trình dưới đây minh họa một quyết định có thể **kiểm chứng được**:
+The program below demonstrates a **verifiable** decision:
 
-- Đầu vào là `int[] values` và tập truy vấn đóng `[l,r]` đã biết trước.
-- `directSum` duyệt trực tiếp đoạn cần hỏi; `buildPrefix` tạo `long[]` và `prefixSum` trả tổng trong `O(1)`.
-- `planAndAnswer` xác thực truy vấn, tính `directUnits=∑(r−l+1)` và `prefixUnits=n+2q`, rồi chọn **PREFIX nếu và chỉ nếu `directUnits>prefixUnits`**; ngược lại chọn **DIRECT**.
-- Hai nhánh đều trả **mảng kết quả mới** và **không sửa input**. Đây là **mô hình quyết định bằng số đơn vị**, không phải máy đo thời gian thực.
-- Khi dữ liệu đổi, prefix cũ cho kết quả stale; ví dụ cho thấy phải dựng lại hoặc dùng cấu trúc hỗ trợ cập nhật.
-- Có kiểm thử exhaustive với mọi mảng độ dài `0..5` từ các giá trị `−2,−1,0,1,2`, và mọi đoạn hợp lệ, đối chiếu direct/prefix.
+- Inputs are `int[] values` and a pre-known array of closed queries `[l,r]`.
+- `directSum` scans the queried segment directly; `buildPrefix` constructs `long[]` and `prefixSum` answers in `O(1)`.
+- `planAndAnswer` validates queries, computes `directUnits=∑(r−l+1)` and `prefixUnits=n+2q`, and chooses **PREFIX if and only if `directUnits>prefixUnits`**; otherwise **DIRECT**.
+- Both branches return a **new answer array** and **never mutate the input**. This is a **unit-count decision model**, not a wall-clock profiler.
+- When data mutates, old prefixes return stale values; the demo shows rebuilding or switching to an updatable structure is necessary.
+- Includes exhaustive testing over all arrays of lengths `0..5` drawn from `−2,−1,0,1,2` and all valid ranges, cross-checking direct vs. prefix.
 
-### Mã Java đầy đủ
+### Complete Java code
 
-Lưu tệp **PreprocessingCostDemo.java**:
+Save as **`PreprocessingCostDemo.java`**:
 
 ```java
 import java.util.Arrays;
@@ -327,14 +327,14 @@ public class PreprocessingCostDemo {
 
     static long prefixSum(long[] prefix, int left, int right) {
         Objects.requireNonNull(prefix, "prefix");
-        // Vì prefix có độ dài n+1, đoạn hợp lệ cần right<n.
+        // Since prefix has length n+1, a valid range needs right<n.
         if (left < 0 || left > right || right + 1 >= prefix.length) {
             throw new IllegalArgumentException("invalid [left,right]");
         }
         return prefix[right + 1] - prefix[left];
     }
 
-    // Có sẵn các truy vấn: chọn theo lượng việc ước tính.
+    // Queries known upfront: choose by estimated unit work.
     static Plan planAndAnswer(int[] values, int[][] queries) {
         Objects.requireNonNull(values, "values");
         Objects.requireNonNull(queries, "queries");
@@ -368,8 +368,8 @@ public class PreprocessingCostDemo {
         return new Plan("PREFIX", directUnits, prefixUnits, answers);
     }
 
-    // Sinh mọi input độ dài 0..5 từ 5 giá trị;
-    // đếm 3906 mảng, 53955 khoảng [l,r] hợp lệ.
+    // Generate all inputs of length 0..5 from 5 values;
+    // verifies 3906 arrays and 53955 valid [l,r] intervals.
     static CheckCount checkSmallCases() {
         int variations = 1;
         int arrays = 0;
@@ -421,7 +421,7 @@ public class PreprocessingCostDemo {
                         }
                     }
 
-                    // Với 10 đoạn dài n: 10*n > n+20 khi n>=3.
+                    // For 10 ranges of length n: 10*n > n+20 when n>=3.
                     String expectedMethod = n >= 3 ? "PREFIX" : "DIRECT";
                     if (!expectedMethod.equals(plan.strategy())) {
                         throw new AssertionError("wrong method");
@@ -471,7 +471,7 @@ public class PreprocessingCostDemo {
 
         int[] mutable = values.clone();
         long[] stale = buildPrefix(mutable);
-        mutable[3] += 10; // Từ 1 thành 11.
+        mutable[3] += 10; // From 1 to 11.
         System.out.println(
             "Stale prefix [2,4]: " + prefixSum(stale, 2, 4));
         System.out.println(
@@ -491,14 +491,14 @@ public class PreprocessingCostDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or higher:
 
 ```bash
 javac -encoding UTF-8 PreprocessingCostDemo.java
 java PreprocessingCostDemo
 ```
 
-Stdout dự kiến:
+Expected stdout:
 
 ```text
 Few: DIRECT | direct=6 | prefix=14 | [3, 6, -1]
@@ -511,93 +511,93 @@ Input unchanged: true
 Exhaustive: 3906 arrays, 53955 intervals OK
 ```
 
-### Ý nghĩa của kết quả
+### Meaning of the Results
 
-- Bộ `few` chỉ quét tổng cộng **6 phần tử** qua ba truy vấn, ít hơn **14 đơn vị** của phương án có prefix trong mô hình; chọn **DIRECT**.
-- Bộ `many` hỏi đoạn dài 4 **10 lần**, nên direct là **40 đơn vị**, prefix là **8+2×10=28**; chọn **PREFIX**. Vì truy vấn lặp chính xác, cache kết quả một đoạn cũng có thể là phương án thực tế tốt hơn, nhưng không được cài trong ví dụ chỉ so hai chiến lược.
-- Không có truy vấn: `q=0`, không nên phí `n` bước để dựng prefix.
-- Khi thay `a[3]` từ `1` lên `11`, tổng `[2,4]` tăng từ 10 lên 20; **prefix cũ vẫn trả 10**. Dựng lại hoặc bảo trì cấu trúc cập nhật mới trả đúng.
-- Hàm `checkSmallCases` tạo `1+5+25+125+625+3125=3906` mảng, trong đó mảng rỗng có 0 khoảng hợp lệ. Tổng số khoảng được kiểm là **53.955**, bằng tổng `5^n·n(n+1)/2` với `n=0..5`. Các kiểm tra so sánh trực tiếp, prefix và bộ lập kế hoạch; với truy vấn lặp cũng kiểm thử nhánh PREFIX khi có lợi trong mô hình.
-- Chương trình không sửa mảng của người gọi khi lập kế hoạch, nhưng đoạn minh họa cập nhật dùng một **bản sao riêng `mutable`**. Các truy vấn không hợp lệ (ngoài biên, `left>right`) và input `null` được từ chối rõ ràng.
+- The `few` batch scans only **6 elements** across three queries, less than the **14 units** of prefixing in the model; it selects **DIRECT**.
+- The `many` batch queries a length-4 range **10 times**, so direct costs **40 units** while prefixing costs **8+2×10=28**; it selects **PREFIX**. Because the exact same query repeats, caching that single range's result could be even better in practice, though not implemented in this two-strategy comparison.
+- No queries: `q=0`, no reason to waste `n` steps building prefixes.
+- When changing `a[3]` from `1` to `11`, the sum of `[2,4]` rises from `10` to `20`; **the stale prefix still returns `10`**. Rebuilding or maintaining an updatable structure is needed for the right answer.
+- `checkSmallCases` generates `1+5+25+125+625+3125=3906` arrays, where the empty array has `0` valid ranges. Total checked intervals equal **53,955**, summing `5^n·n(n+1)/2` for `n=0..5`. Checks compare direct, prefix, and the planner; repeated queries also verify the `PREFIX` branch when favored by the model.
+- The program never mutates the caller's array during planning, while the update demo operates on a **separate clone `mutable`**. Invalid ranges (out-of-bounds, `left>right`) and `null` inputs are explicitly rejected.
 
-**Ranh giới mô hình:** `directUnits` và `prefixUnits` chỉ là phép đếm đại diện, chưa tính chi phí **quét tập truy vấn để ra quyết định** (`O(q)`), kiểm tra input, bộ nhớ mảng `long[]` và tác động CPU cache. Nếu gọi planner một lần trên tập truy vấn rất nhỏ, ngay bản thân công việc lập kế hoạch cũng có thể không đáng; khi đó chọn cách trực tiếp theo hợp đồng thay vì chạy một bộ tối ưu hóa phức tạp.
+**Model boundary:** `directUnits` and `prefixUnits` are proxy unit counts, excluding the cost of **scanning the query batch to decide** (`O(q)`), input validation, `long[]` memory allocation, and CPU cache effects. Calling a planner once on a tiny query batch can make planning itself cost more than just answering directly per contract instead of running an optimizer.
 
-## 9. Cách đo công bằng khi có nhiều lựa chọn
+## 9. How to Measure Fairly Across Multiple Options
 
-Nếu cần ra quyết định hiệu năng cho một ứng dụng thật, phải đo **đúng khối lượng và vòng đời**, không chỉ một phép lookup:
+When making real-world performance decisions for an application, measure **the full workload and lifecycle**, not just a single lookup:
 
-1. **Xác định workload:** `n` là bao nhiêu, `q` trong một phiên là bao nhiêu, độ dài phân bố `L_i` ra sao, truy vấn có lặp, cập nhật xảy ra khi nào?
-2. **Giữ cùng đầu ra và hợp đồng:** Cả hai phiên bản phải cho kết quả chính xác như nhau; không lấy phương án sửa input rồi so với phiên bản phải giữ nguyên input mà bỏ qua chi phí copy.
-3. **Tính thời gian end-to-end:** Bao gồm lấy dữ liệu, cấp phát, xây index, query, bảo trì khi cập nhật và giải phóng nếu cần.
-4. **Đo cả latency và throughput:** Lần đầu trả lời có đáp ứng SLA không? Sau khi warm-up, một nghìn truy vấn có nhanh hơn không?
-5. **Theo dõi tài nguyên:** RAM đỉnh, lượng cấp phát, số lần GC, kích thước cache, khả năng nhiều phiên cùng có index.
-6. **Thử các phân bố khác nhau:** Ít/nhiều truy vấn, đoạn ngắn/dài, thành công/thất bại khi tìm, giá trị lặp, gần biên, dữ liệu tĩnh/động.
-7. **Lặp phép đo hợp lý:** JVM có JIT/warm-up và GC; đo nhiều lần, tách dữ liệu chuẩn bị và đo, tránh để compiler loại bỏ công việc vì kết quả không được dùng. Với benchmark Java nghiêm túc, cân nhắc công cụ phù hợp như JMH.
-8. **Áp ràng buộc hệ thống:** Một phương án nhanh hơn 5% nhưng tốn gấp đôi RAM có thể không chấp nhận được khi chạy đồng thời hàng trăm phiên.
+1. **Characterize the workload:** what are `n`, `q` per session, the distribution of `L_i`, query repetition, and update timing?
+2. **Keep outputs and contracts identical:** both versions must produce identical exact answers; never compare an input-mutating option against an input-preserving option without counting the copy cost.
+3. **Measure end-to-end time:** include data ingestion, allocation, index construction, querying, update maintenance, and cleanup if needed.
+4. **Measure both latency and throughput:** does the first answer meet SLA? After warm-up, are a thousand queries faster?
+5. **Track resources:** peak RAM, allocation rate, GC pauses, cache size, and per-session index multiplication.
+6. **Test varied distributions:** few/many queries, short/long ranges, hits/misses, duplicate values, near-boundary inputs, static/dynamic data.
+7. **Repeat measurements properly:** JVM has JIT/warm-up and GC; run multiple iterations, separate setup from timed code, and prevent dead-code elimination. For rigorous Java benchmarking, consider tools like JMH.
+8. **Apply system constraints:** an option 5% faster that uses double the RAM may be unacceptable when running hundreds of concurrent sessions.
 
-**Benchmark không thay thế chứng minh tính đúng.** Một phiên bản đọc prefix stale có thể “nhanh” nhưng trả sai. Hãy kiểm tra kết quả trên dữ liệu cập nhật rồi mới tin phép đo.
+**Benchmarks never replace correctness proofs.** Reading a stale prefix can look "fast" while returning wrong numbers. Verify outputs on updated data before trusting timings.
 
-## 10. Những lỗi tư duy và triển khai phổ biến
+## 10. Common Conceptual and Implementation Mistakes
 
-**Lỗi 1 — Chỉ nhìn `O(1)` mỗi truy vấn.** Tổng chi phí phải gồm dựng `O(n)` hoặc `O(n log n)`, bộ nhớ và số lần truy vấn. Một truy vấn đơn lẻ có thể rẻ hơn nếu giải trực tiếp.
+**Mistake 1 — Looking only at `O(1)` per query.** Total cost must include `O(n)` or `O(n log n)` build, space, and query count. A single query can be cheaper directly.
 
-**Lỗi 2 — Đồng nhất mọi truy vấn có chi phí `O(n)`.** Tổng đoạn dài `L` quét `O(L)`, không phải lúc nào cũng quét toàn mảng. Phân bố độ dài truy vấn thay đổi điểm hòa vốn.
+**Mistake 2 — Treating every direct query as `O(n)`.** Summing a segment of length `L` scans `O(L)`, not always the whole array. Query-length distribution shifts the break-even point.
 
-**Lỗi 3 — Đếm cả các truy vấn quá khứ để “hoàn vốn” cho index dựng ở hiện tại.** Những lần đã chạy không thể được tăng tốc ngược. Quyết định hiện tại cần ước lượng lợi ích **tương lai**.
+**Mistake 3 — Counting past queries to "pay off" an index built now.** Past queries already ran and cannot be retroactively sped up. Present build decisions must weigh **future** savings.
 
-**Lỗi 4 — Dùng `n` và `q` toàn hệ thống thay vì theo phiên bản dữ liệu.** Mỗi lần cập nhật có thể đòi bảo trì hoặc dựng lại index. Chỉ mục cũ không tự cập nhật theo dữ liệu mới.
+**Mistake 4 — Using global system `n` and `q` instead of per-version lifetimes.** Every update can force index maintenance or rebuilding. Old indices do not auto-sync with new data.
 
-**Lỗi 5 — Bỏ qua memory budget.** Một sparse table `O(n log n)` hoặc bảng băm nhiều object có thể không vừa RAM, dù lý thuyết truy vấn nhanh.
+**Mistake 5 — Ignoring the memory budget.** An `O(n log n)` sparse table or object-heavy hash map may exceed RAM despite fast theoretical queries.
 
-**Lỗi 6 — So sánh hai phương án thiếu chi phí copy.** Nếu sort không được sửa input thì phải tạo bản sao; nếu giữ chỉ số gốc còn cần ánh xạ chỉ số hoặc cấu trúc phụ.
+**Mistake 6 — Comparing options while omitting copy costs.** If sorting must not mutate input, a clone is needed; preserving original indices also requires index maps or wrapper structs.
 
-**Lỗi 7 — Dùng `HashSet` để đếm tần suất.** Set chỉ có thông tin tồn tại; muốn số bản sao cần map đếm hoặc giải pháp khác.
+**Mistake 7 — Using `HashSet` to count frequencies.** Sets record presence only; multiplicities require a counting map or another structure.
 
-**Lỗi 8 — Quên invalidate cache và prefix.** Kết quả từ dữ liệu trước cập nhật có thể sai; cần thông tin phiên bản hoặc cấu trúc hỗ trợ cập nhật.
+**Mistake 8 — Forgetting to invalidate caches and prefixes.** Pre-update results turn wrong; versioning or updatable structures are needed.
 
-**Lỗi 9 — Khẳng định `HashMap` luôn `O(1)`.** Thời gian tra cứu là `O(1)` kỳ vọng trong mô hình băm thông thường; va chạm, hashing, kiểu khóa và cấu trúc cài đặt ảnh hưởng hiệu năng.
+**Mistake 9 — Asserting `HashMap` is always `O(1)`.** Lookups are expected `O(1)` under standard hashing assumptions; collisions, hash cost, key types, and implementation affect performance.
 
-**Lỗi 10 — Tự động chọn index cho mọi input.** Một hệ thống với số truy vấn, độ dài đoạn và khả năng cập nhật thay đổi có thể cần ngưỡng quyết định, lazy build hoặc một chiến lược khác.
+**Mistake 10 — Always choosing an index for every input.** Systems with varying query counts, segment lengths, and update rates may need decision thresholds, lazy builds, or fallback strategies.
 
-**Lỗi 11 — Không đếm truy vấn giống hệt.** Nếu cùng một câu hỏi được hỏi lặp với dữ liệu tĩnh, memoization/caching có thể tránh tính lại với chi phí chuẩn bị thấp hơn một index toàn mảng.
+**Mistake 11 — Not spotting identical repeated queries.** When the exact same question repeats on static data, memoization/caching avoids recomputation with lower setup than a full-array index.
 
-**Lỗi 12 — Nhầm mô hình đơn vị với thời gian thực.** Điều kiện `∑L_i>n+2q` chỉ là một giả định minh họa. Không được tuyên bố đó là ngưỡng tối ưu chính xác cho mọi JVM và CPU.
+**Mistake 12 — Confusing unit models with real execution time.** `∑L_i>n+2q` is purely an illustrative assumption. Never claim it as the exact optimal threshold for every JVM and CPU.
 
-## 11. Bài tự luyện
+## 11. Self-Practice Exercises
 
-**Bài 1 — Tìm điểm hòa vốn.** Có `n=120.000` phần tử, mỗi truy vấn tổng đoạn quét trung bình `L=302` phần tử. Dùng mô hình `P=n, F=2` để tính số truy vấn nguyên tối thiểu khiến prefix ít đơn vị hơn quét.
+**Exercise 1 — Finding the break-even point.** Given `n=120,000` elements and range-sum queries scanning an average of `L=302` elements each. Use the `P=n, F=2` model to compute the minimum integer query count where prefixing uses fewer units than scanning.
 
-*Gợi ý:* `q>120.000/(302−2)=400`, nên từ **401 truy vấn**.
+*Hint:* `q>120,000/(302−2)=400`, so from **401 queries** onward.
 
-**Bài 2 — Nhiều truy vấn rất ngắn.** Có 20.000 truy vấn, mỗi truy vấn chỉ hỏi đúng một phần tử. Vì sao prefix `O(1)` và direct `O(1)` không cho phép kết luận xây prefix đáng giá? Tính hai tổng theo mô hình đơn vị.
+**Exercise 2 — Many ultra-short queries.** Given `20,000` queries, each asking for just a single element. Why doesn't "`O(1)` prefix vs. `O(1)` direct" justify building prefixes? Compute both totals in the unit model.
 
-**Bài 3 — Dữ liệu thường xuyên thay đổi.** Một mảng dài 100.000 có 100 truy vấn và 100 cập nhật điểm đan xen. So sánh quét trực tiếp, prefix phải dựng lại, Fenwick tree và segment tree. Cần biết thêm phân bố độ dài truy vấn gì để kết luận?
+**Exercise 3 — Frequently mutating data.** A `100,000`-element array sees `100` queries and `100` point updates interleaved. Compare direct scanning, rebuilt prefixes, Fenwick tree, and segment tree. What additional query-length distribution details are needed to decide?
 
-**Bài 4 — Tìm kiếm có nhiều khóa.** Với mảng chưa sắp, so sánh linear search, sao chép + sort + binary search, và `HashSet` khi `q=1` và khi `q=100.000`. Nếu cần tìm **chỉ số xuất hiện đầu tiên của một giá trị**, chiến lược nào cần thay đổi?
+**Exercise 4 — Multi-key search.** On an unsorted array, compare linear search, copy + sort + binary search, and `HashSet` when `q=1` vs. `q=100,000`. If the **first occurrence index of a value** is needed, which strategy must change?
 
-**Bài 5 — Prefix bị stale.** Cho `a=[3,-1,4,1,5,-9,2,6]`, xây prefix, tăng `a[3]` thêm `10`. Tự tính tổng `[2,4]` bằng prefix cũ, bằng mảng mới và bằng prefix dựng lại; giải thích sự khác nhau.
+**Exercise 5 — Stale prefix.** Given `a=[3,-1,4,1,5,-9,2,6]`, build prefixes, then add `10` to `a[3]`. Compute `[2,4]` using the stale prefix, the updated array, and a rebuilt prefix; explain the difference.
 
-**Bài 6 — Hòa vốn với nhiều nhóm truy vấn.** Một phiên có 30 truy vấn dài 2 phần tử và 300 truy vấn dài 500 phần tử, mảng dài `100.000`. Tính `∑L_i` và so với `n+2q`; chọn hướng nào trong mô hình, và vì sao nên lưu ý cache khi các đoạn giống nhau?
+**Exercise 6 — Break-even across mixed query groups.** A session has `30` length-2 queries and `300` length-500 queries on an array of length `100,000`. Compute `∑L_i` vs. `n+2q`; pick the winning approach in the model, and explain why caching matters if ranges repeat.
 
-**Bài 7 — Index và bộ nhớ.** Tại sao sparse table cho range minimum chỉ nên cân nhắc khi dữ liệu tĩnh, nhiều truy vấn và RAM đủ? So sánh với segment tree nếu cần thay đổi từng phần tử.
+**Exercise 7 — Indices and memory.** Why should a range-minimum sparse table only be considered for static data, many queries, and ample RAM? Compare with a segment tree when single elements change.
 
-**Bài 8 — Online policy.** Một API nhận truy vấn rải rác và dữ liệu có thể cập nhật bất cứ lúc nào. Hãy phác họa một bộ đếm workload và quy tắc dự đoán lợi ích **các truy vấn còn lại** trước khi lazy-build. Đề xuất cách invalidation khi dữ liệu thay đổi.
+**Exercise 8 — Online policy.** An API receives sporadic queries and data can mutate anytime. Sketch a workload counter and a rule predicting **remaining query** benefit before lazy-building. Propose an invalidation strategy when data updates.
 
-**Bài 9 — Đo thực nghiệm.** Thiết kế hai bộ workload cùng `n` và `q` nhưng có phân bố đoạn khác nhau. Đo end-to-end cả chi phí dựng, truy vấn và cập nhật, ghi lại kết quả đúng/không đúng; vì sao benchmark chỉ gọi query sau khi đã dựng prefix là thiên lệch?
+**Exercise 9 — Empirical measurement.** Design two workloads with identical `n` and `q` but different range-length distributions. Measure end-to-end build, query, and update costs while logging correctness; why is a benchmark timing only queries after pre-building prefixes biased?
 
-## 12. Checklist lựa chọn tiền xử lý
+## 12. Preprocessing Selection Checklist
 
-Trước khi chuyển một lời giải trực tiếp thành cấu trúc tiền xử lý, hãy lần lượt trả lời:
+Before turning a direct solution into a preprocessed structure, answer sequentially:
 
-1. **Đặc tả truy vấn:** Tính gì, trên đoạn/khoảng nào, có thể dừng sớm không, và kết quả có cần đúng theo phiên bản dữ liệu mới nhất không?
-2. **Quy mô sử dụng:** Bao nhiêu `n`, bao nhiêu `q` **trước lần cập nhật/invalidation**, phân bố độ dài truy vấn và tỷ lệ trùng nhau ra sao?
-3. **Chi phí tổng:** Đã tính `P + ∑F_i + maintenance/rebuild` và so với `∑D_i` chưa? Có điểm hòa vốn dương thực sự không?
-4. **Bộ nhớ:** Index cần `O(n)`, `O(n log n)` hay hơn? Có cần bản sao input, cấu trúc chứa object, hoặc nhiều phiên bản đồng thời không?
-5. **Tính động:** Cập nhật hỗ trợ tăng dần, cần dựng lại hay có thể dùng Fenwick/segment tree? Khi nào cache trở thành stale?
-6. **Hợp đồng input:** Tiền xử lý có sắp xếp/biến đổi input gốc, thay đổi chỉ số hay thứ tự không? Có phải copy trước không?
-7. **Offline hay online:** Có biết các truy vấn tương lai không? Nếu không, việc lazy-build dựa vào dự đoán phần tương lai chứ không chỉ lịch sử.
-8. **Hiệu năng thực:** Đã kiểm tra latency đầu tiên, throughput, RAM, cache, GC và benchmark công bằng trên dữ liệu đại diện chưa?
-9. **Lựa chọn đơn giản:** Một vài truy vấn nhỏ có thể giải trực tiếp hoặc cache theo truy vấn; không tạo index chỉ vì có thể.
-10. **Kiểm thử đúng:** Có so sánh với oracle trực tiếp ở dữ liệu rỗng, một phần tử, số âm, đoạn ngắn/dài, cập nhật và các trường hợp biên không?
+1. **Query spec:** what is computed, on what ranges, can it stop early, and must answers reflect the latest data version?
+2. **Usage scale:** how large is `n`, how many queries `q` occur **before an update/invalidation**, what are query lengths and repetition rates?
+3. **Total cost:** have you compared `P + ∑F_i + maintenance/rebuild` against `∑D_i`? Is there a real positive break-even point?
+4. **Memory:** does the index need `O(n)`, `O(n log n)`, or more? Are input copies, object wrappers, or concurrent snapshots required?
+5. **Mutability:** are updates incremental, full-rebuild, or suited to Fenwick/segment trees? When does cached data go stale?
+6. **Input contract:** does preprocessing sort/mutate original inputs, shifting indices or order? Must inputs be copied first?
+7. **Offline vs. online:** are future queries known? If not, lazy-building must rely on predicted future queries rather than sunk past work.
+8. **Real performance:** have cold-start latency, throughput, RAM, cache, GC, and fair representative benchmarks been checked?
+9. **Simpler option:** a few small queries can be solved directly or cached per query; do not build an index just because you can.
+10. **Correctness testing:** have you cross-checked against a direct oracle on empty arrays, single elements, negatives, short/long ranges, updates, and boundary cases?
 
-**Tiêu chí hoàn thành:** Bạn biết lập bất đẳng thức **`P+qF<qD`**, tính được điểm hòa vốn theo khối lượng truy vấn, phân biệt phí xây dựng với phí truy vấn, nhận ra khi **quét ngắn/ít truy vấn/cập nhật nhiều** khiến tiền xử lý không đáng giá, và lựa chọn hướng xử lý phù hợp kèm kiểm chứng tính đúng, bộ nhớ và chi phí end-to-end.
+**Completion criteria:** you can formulate **`P+qF<qD`**, compute workload break-even points, distinguish build cost from query cost, recognize when **short scans / few queries / frequent updates** make preprocessing wasteful, and pick an appropriate strategy backed by verified correctness, memory accounting, and end-to-end cost.

@@ -1,690 +1,690 @@
-# Thiết kế phần tăng trưởng đủ nhỏ để nhận phản hồi sớm
+# Designing Increments Small Enough for Early Feedback
 
-Một nhóm phát triển nền tảng học lập trình Java muốn nâng tỷ lệ người học hoàn thành bài luyện tập. Nhóm đề xuất một tính năng lớn: **“Hệ thống luyện tập thông minh”**, gồm ngân hàng câu hỏi, chấm điểm, giải thích đáp án, gợi ý ôn tập, thống kê giáo viên, xếp hạng và cá nhân hóa bằng AI. Theo bản kế hoạch ban đầu, toàn bộ tính năng cần tám tuần; chỉ khi đó nhóm mới mời người học sử dụng.
+A team developing a Java learning platform wants to increase the rate at which learners complete practice exercises. The team proposes a large feature: **"Smart Practice System,"** including a question bank, grading, answer explanations, study recommendations, teacher analytics, leaderboards, and AI personalization. Under the initial plan, the full feature requires eight weeks; only then would the team invite learners to use it.
 
-Sau bốn tuần, giao diện đã gần hoàn chỉnh, API đang tích hợp và nhiều phần được báo “90%”. Nhưng chưa có học viên nào tự làm được một câu hỏi đầu cuối. Nhóm chưa biết người học gặp khó vì **không hiểu đáp án**, vì **giao diện nộp bài** hay vì **thiếu động lực ôn tập**. Sự chậm trễ không chỉ là chậm viết code; đó là chậm **học điều gì thực sự tạo giá trị**.
+After four weeks, the UI is nearly complete, APIs are being integrated, and several parts are reported as "90%." Yet not a single learner has completed one question end-to-end. The team does not know whether learners struggle because they **do not understand the answers**, because of the **submission UI**, or because they **lack motivation to review**. The delay is not just slow coding; it is a delay in **learning what truly creates value**.
 
-Một cách khác là chọn **phần tăng trưởng nhỏ đầu tiên**: học viên được cấp quyền mở một câu trắc nghiệm Java, chọn đáp án, nộp và nhận phản hồi đúng/sai rõ ràng. Phần này được tích hợp, kiểm thử, đáp ứng tiêu chuẩn hoàn tất và có thể đưa cho một nhóm học viên thật dùng sớm. Sau đó, nhóm quan sát cách họ làm bài, hỏi thêm những điểm khó hiểu và quyết định liệu nên bổ sung **giải thích đáp án**, **gợi ý ôn tập** hay một nhu cầu khác.
+An alternative is selecting the **first small Increment**: learners with access can open a single Java multiple-choice question, select an answer, submit it, and receive clear right/wrong feedback. This slice is integrated, tested, meets completion standards, and can be given early to a group of real learners. Afterward, the team observes how they work through it, asks about confusing points, and decides whether to add **answer explanations**, **study recommendations**, or address another need.
 
-Đó là trọng tâm của bài **“Thiết kế phần tăng trưởng đủ nhỏ để nhận phản hồi sớm”**, thuộc chương **Phản hồi và phát hành** của module **AGILE_DEVELOPMENT**. Bài kết nối các giá trị Agile – cộng tác, phần mềm hoạt động, đáp ứng thay đổi – với thực hành user story, Product Backlog, Scrum, Kanban, XP và đo lường dòng công việc, giúp nhóm **giao giá trị tăng dần và điều chỉnh dựa trên phản hồi đáng tin**, thay vì chỉ hoàn thành nhiều đầu việc kỹ thuật.
+That is the focus of **"Designing Increments Small Enough for Early Feedback,"** part of the **Feedback and Release** chapter in the **AGILE_DEVELOPMENT** module. It connects Agile values—collaboration, working software, responding to change—with user stories, Product Backlog, Scrum, Kanban, XP, and workflow measurement, helping teams **deliver value incrementally and adapt based on trustworthy feedback**, rather than just completing technical tasks.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **phần tăng trưởng có thể sử dụng (Increment)** với task, bản demo, prototype, MVP và một lần release.
-2. Xác định thế nào là một lát công việc **đủ nhỏ nhưng vẫn có ý nghĩa và an toàn**.
-3. Chia một yêu cầu lớn thành các **lát dọc đầu cuối (vertical slices)** có thể kiểm tra hành vi người dùng.
-4. Kết nối mỗi lát với **giả thuyết, đối tượng, tín hiệu phản hồi và quyết định tiếp theo**.
-5. Đặt acceptance criteria và Definition of Done để tránh “giao sớm” bằng cách hạ chất lượng.
-6. Tổ chức phát hành có kiểm soát, thu phản hồi định tính/định lượng và tránh suy diễn từ dữ liệu yếu.
-7. Xử lý phụ thuộc kỹ thuật, phát hành theo nhóm, quyền riêng tư và những rủi ro khi thử nghiệm trên người dùng.
-8. Dùng Scrum, Kanban và XP để rút ngắn chu kỳ **xây dựng – kiểm chứng – học hỏi**.
-9. Thực hành thiết kế chuỗi Increment cho một tình huống sản phẩm thực tế.
+1. Distinguish a **usable Increment** from a task, demo, prototype, MVP, and release.
+2. Determine what makes a work slice **small enough yet still meaningful and safe**.
+3. Break a large requirement into **end-to-end vertical slices** capable of testing user behavior.
+4. Connect each slice to a **hypothesis, target audience, feedback signal, and next decision**.
+5. Set acceptance criteria and a Definition of Done to avoid "delivering early" by lowering quality.
+6. Organize controlled releases, collect qualitative/quantitative feedback, and avoid over-interpreting weak data.
+7. Handle technical dependencies, cohort releases, privacy, and risks when testing with users.
+8. Use Scrum, Kanban, and XP to shorten the **build–verify–learn** cycle.
+9. Practice designing an Increment sequence for a realistic product scenario.
 
-## 1. Vì sao kích thước phần tăng trưởng quyết định tốc độ học?
+## 1. Why Increment Size Determines Learning Speed
 
-Trong Agile, nhóm không chỉ cần **tạo phần mềm**, mà còn cần kiểm tra những giả định về **nhu cầu, khả năng sử dụng và giá trị**. Một yêu cầu lớn thường chứa nhiều giả định chưa được xác nhận cùng lúc:
+In Agile, teams do not just need to **build software**—they also need to test assumptions about **need, usability, and value**. A large requirement typically bundles many unverified assumptions at once:
 
-- Người dùng có thật sự cần khả năng này không?
-- Họ có tìm thấy và hiểu cách sử dụng không?
-- Luồng thao tác có đủ đơn giản không?
-- Thông tin trả về có giúp họ ra quyết định không?
-- Hệ thống có đúng, an toàn và đủ tin cậy không?
-- Khả năng này có cải thiện kết quả mà sản phẩm hướng tới không?
+- Do users actually need this capability?
+- Can they find it and understand how to use it?
+- Is the interaction flow simple enough?
+- Does the returned information help them make decisions?
+- Is the system accurate, secure, and sufficiently reliable?
+- Does this capability improve the outcome the product aims for?
 
-Nếu triển khai mọi thành phần rồi mới quan sát, nhóm có thể phát hiện giả định sai **sau khi chi phí đã phát sinh lớn**. Khi phần tăng trưởng nhỏ, nhóm có thể học sớm và chọn đầu tư bước tiếp theo dựa trên bằng chứng.
+If the team implements every component before observing, they may discover wrong assumptions **after large costs have already been incurred**. When the Increment is small, the team can learn early and decide where to invest next based on evidence.
 
-### 1.1. Hai nhịp làm việc đối lập
+### 1.1. Two contrasting work cadences
 
-| Cách làm | Điều nhóm làm đầu tiên | Khi nào có phản hồi giá trị? | Rủi ro |
+| Approach | What the team does first | When is value feedback available? | Risks |
 | --- | --- | --- | --- |
-| **Gói tính năng lớn** | Xây giao diện, API, báo cáo, AI, thống kê và nhiều luồng cùng lúc. | Sau khi gần như toàn bộ tích hợp hoàn tất. | Sai giả định được phát hiện muộn; chi phí sửa và tích hợp lớn. |
-| **Các lát nhỏ có thể sử dụng** | Giao một hành vi người dùng trọn vẹn, rồi mở rộng theo phản hồi. | Ngay sau khi lát đầu đạt chất lượng và được thử bởi đối tượng phù hợp. | Cần kỷ luật chọn phạm vi, hợp đồng, chất lượng và đo lường. |
+| **Large feature batch** | Build UI, APIs, reports, AI, analytics, and multiple flows simultaneously. | After nearly all integration finishes. | Wrong assumptions found late; high rework and integration cost. |
+| **Small usable slices** | Deliver one complete user behavior, then expand based on feedback. | Right after the first slice meets quality standards and is tried by an appropriate group. | Requires discipline in scoping, contracts, quality, and measurement. |
 
-**Nhỏ hơn không tự động tốt hơn.** Nếu một lát quá nhỏ đến mức chỉ có “tạo bảng database” hoặc “vẽ nút Nộp” mà không có hành vi dùng được, nhóm không thể nhận phản hồi đáng tin về giá trị người dùng. Kích thước tốt là **nhỏ nhất để tạo một kết quả có ý nghĩa và có thể kiểm chứng**.
+**Smaller is not automatically better.** If a slice is so small that it only "creates database tables" or "draws a Submit button" with no usable behavior, the team cannot gather reliable feedback on user value. Good sizing is the **smallest slice that produces a meaningful and verifiable result**.
 
-### 1.2. Học nhanh khác với làm ẩu
+### 1.2. Learning fast differs from cutting corners
 
-Giao sớm phải đi cùng **độ tin cậy**. Một tính năng sai quyền truy cập, tính sai điểm hoặc mất dữ liệu có thể khiến phản hồi méo mó và gây thiệt hại. Do đó, mục tiêu là **rút ngắn thời gian từ giả thuyết đến bằng chứng hữu ích với tiêu chuẩn chất lượng không bị hạ**, không phải rút ngắn bằng cách bỏ kiểm thử.
+Early delivery must go hand in hand with **reliability**. A feature with broken access control, miscalculated scores, or lost data can distort feedback and cause harm. Therefore, the goal is to **shorten the time from hypothesis to useful evidence without lowering quality standards**, not to shorten it by skipping testing.
 
-## 2. Phân biệt Increment, user story, prototype, MVP và release
+## 2. Distinguishing Increment, User Story, Prototype, MVP, and Release
 
-Các khái niệm thường bị dùng lẫn nhau, dẫn đến định nghĩa “đã xong” không rõ.
+These concepts are often used interchangeably, leading to an unclear definition of "done."
 
-| Khái niệm | Bản chất | Có nhất thiết được người dùng thật sử dụng ngay? | Điều cần lưu ý |
+| Concept | Essence | Must it be used by real users immediately? | Things to note |
 | --- | --- | --- | --- |
-| **User story** | Cách diễn đạt một nhu cầu/hành vi từ góc nhìn người dùng. | Không. | Là kỹ thuật hỗ trợ trao đổi, không phải hiện vật bắt buộc của Scrum. |
-| **Task kỹ thuật** | Một phần công việc cần thực hiện. | Không. | Hoàn thành task không có nghĩa người dùng đã có khả năng mới. |
-| **Prototype** | Bản thử để khám phá hoặc kiểm tra giả định. | Không. | Có thể là màn hình mô phỏng hoặc thử nghiệm chưa đủ điều kiện vận hành. |
-| **MVP (Minimum Viable Product)** | Phiên bản/giải pháp tối thiểu giúp kiểm tra giả thuyết quan trọng về sản phẩm trong bối cảnh cụ thể. | Tùy hình thức thí nghiệm và đối tượng. | Không đồng nghĩa “sản phẩm lỗi nhưng rẻ”; cần đúng mục đích học và an toàn. |
-| **Increment trong Scrum** | Một bước tiến cụ thể hướng tới Product Goal, tích hợp với các Increment trước, đáp ứng Definition of Done và có thể sử dụng. | Không bắt buộc đã release rộng, nhưng phải có thể sử dụng. | Có thể có nhiều Increment trong một Sprint. |
-| **Deployment** | Đưa phần mềm lên một môi trường chạy. | Không. | Có thể deploy với feature flag tắt hoặc chỉ phục vụ nội bộ. |
-| **Release** | Mở khả năng sản phẩm cho đối tượng người dùng đã xác định. | Có, trong phạm vi đã mở. | Quyết định và điều kiện release khác với trạng thái Done. |
-| **Experiment/thử nghiệm** | Một thiết kế để kiểm chứng giả thuyết bằng bằng chứng. | Tùy phương pháp. | Có thể dùng prototype, phỏng vấn hoặc Increment thật. |
+| **User story** | A way to express a need/behavior from the user's perspective. | No. | A conversation aid, not a mandatory Scrum artifact. |
+| **Technical task** | A piece of work to be performed. | No. | Completing a task does not mean users gained a new capability. |
+| **Prototype** | A trial version to explore or test assumptions. | No. | May be a mockup screen or an experiment not ready for production operation. |
+| **MVP (Minimum Viable Product)** | Minimum version/solution that tests an important product hypothesis in a specific context. | Depends on experiment format and audience. | Not synonymous with "a buggy but cheap product"; must fit learning goals and safety. |
+| **Increment in Scrum** | A concrete stepping stone toward the Product Goal, integrated with prior Increments, meeting Definition of Done, and usable. | Does not have to be broadly released, but must be usable. | Multiple Increments can exist within one Sprint. |
+| **Deployment** | Placing software onto a running environment. | No. | Can be deployed with a feature flag off or for internal use only. |
+| **Release** | Opening a product capability to a defined user audience. | Yes, within the opened scope. | Release decisions and conditions differ from Done status. |
+| **Experiment** | A design to test a hypothesis with evidence. | Depends on method. | Can use prototypes, interviews, or a real Increment. |
 
-**Ví dụ:** Một prototype giao diện đáp án giúp phỏng vấn người học về mức dễ hiểu, nhưng chưa chắc là Increment vì chưa tích hợp với logic chấm điểm. Một Increment đã đạt DoD có thể được triển khai với feature flag tắt, rồi release cho lớp thử khi điều kiện phù hợp. Một MVP có thể gồm **nhiều Increment nhỏ**, tùy câu hỏi cần kiểm chứng.
+**Example:** A prototype of an answer-explanation UI helps interview learners on clarity, yet is not an Increment because it is not integrated with grading logic. An Increment meeting DoD can be deployed behind a disabled feature flag, then released to a pilot class when conditions are met. An MVP may consist of **multiple small Increments**, depending on the question being tested.
 
-### 2.1. Đừng đánh đồng “đã Done” với “đã tạo outcome”
+### 2.1. Do not equate "Done" with "achieved outcome"
 
-- **Output:** nhóm đã cung cấp khả năng trả lời trắc nghiệm.
-- **Outcome:** người học hiểu lỗi sai và tiếp tục học hiệu quả hơn.
-- **Impact:** sau một thời gian, tỷ lệ đạt mục tiêu học tập hoặc duy trì học được cải thiện.
+- **Output:** the team delivered the ability to answer multiple-choice questions.
+- **Outcome:** learners understand their mistakes and continue practicing more effectively.
+- **Impact:** over time, learning-goal attainment or study retention improves.
 
-Một Increment đạt DoD giúp bảo đảm phần mềm **có thể sử dụng và đúng chuẩn**, nhưng không tự chứng minh outcome. Phản hồi sau release hoặc thử nghiệm là đầu vào quan trọng để kiểm tra giá trị.
+An Increment meeting DoD ensures the software is **usable and up to standard**, but does not by itself prove an outcome. Post-release or trial feedback is a crucial input for validating value.
 
-## 3. Tiêu chí của một phần tăng trưởng “nhỏ nhưng đúng nghĩa”
+## 3. Criteria for a "Small Yet Meaningful" Increment
 
-Để đánh giá một lát ứng viên, hãy dùng sáu câu hỏi:
+To evaluate a candidate slice, use six questions:
 
-| Tiêu chí | Câu hỏi | Dấu hiệu chưa đạt |
+| Criterion | Question | Warning signs |
 | --- | --- | --- |
-| **Có hành vi người dùng hoặc năng lực tích hợp rõ** | Ai có thể làm được điều gì sau lát này? | Chỉ có bảng dữ liệu hoặc endpoint rời rạc không được sử dụng. |
-| **Đầu cuối trong phạm vi chọn** | Có đi qua những lớp cần thiết để hành vi hoạt động thật không? | UI dùng dữ liệu giả, API chưa nối, dữ liệu chưa lưu đúng. |
-| **Đủ nhỏ để hoàn tất và nhận phản hồi nhanh** | Có thể làm, kiểm tra và tích hợp trong một khoảng ngắn phù hợp năng lực nhóm không? | Nhiều vai trò, quy tắc và phụ thuộc chưa được cắt nghĩa. |
-| **Đạt tiêu chuẩn chất lượng** | DoD, phân quyền, dữ liệu, kiểm thử và rủi ro liên quan có được bảo vệ không? | “Sẽ kiểm tra bảo mật ở Sprint sau.” |
-| **Có đối tượng và cách quan sát** | Ai sẽ thử, phản hồi qua đâu, tín hiệu nào quan trọng? | “Ra mắt rồi sẽ biết”, nhưng không có người thử hay số đo. |
-| **Có quyết định tiếp theo** | Phản hồi nào khiến nhóm tiếp tục, sửa, thu hẹp hay bỏ hướng này? | Dù phản hồi thế nào, roadmap vẫn cố định hoàn toàn. |
+| **Clear user behavior or integrated capability** | Who can do what after this slice? | Only database tables or isolated unused endpoints. |
+| **End-to-end within chosen scope** | Does it pass through the necessary layers for the behavior to actually work? | UI uses mock data, API unconnected, data not persisted properly. |
+| **Small enough to complete and get fast feedback** | Can it be built, verified, and integrated in a short span matching team capacity? | Many unclarified roles, rules, and dependencies. |
+| **Meets quality standards** | Are DoD, authorization, data, testing, and related risks protected? | "We'll check security next Sprint." |
+| **Has an audience and observation method** | Who will try it, through what channel, and what signals matter? | "We'll see once it launches," with no testers or metrics. |
+| **Has a follow-up decision** | What feedback would make the team continue, fix, narrow, or drop this direction? | Regardless of feedback, the roadmap stays completely fixed. |
 
-Một lát không nhất thiết phải có đầy đủ mọi tính năng của trải nghiệm hoàn chỉnh. Nó cần **hoàn chỉnh trong phạm vi được công bố**, không làm người dùng hiểu nhầm hoặc gặp rủi ro do “để phần thiết yếu làm sau”.
+A slice does not need every feature of the final polished experience. It must be **complete within its stated scope**, without misleading users or creating risk by "leaving essentials for later."
 
-### 3.1. Kiểm tra bằng một câu diễn đạt
+### 3.1. Test with a single sentence
 
-Hãy thử hoàn thành câu:
+Try completing this sentence:
 
-> “Sau khi Increment này đạt DoD và được đưa tới **[nhóm người dùng]**, họ có thể **[hành vi cụ thể]**, giúp chúng tôi quan sát **[tín hiệu]** để quyết định **[bước tiếp theo]**.”
+> "Once this Increment meets DoD and reaches **[user group]**, they can **[specific behavior]**, enabling us to observe **[signal]** to decide **[next step]**."
 
-Ví dụ:
+Example:
 
-> “Sau khi Increment đầu được mở cho 20 học viên trong lớp thử, họ có thể làm một câu Java và xem đúng/sai; chúng tôi quan sát việc hoàn tất, chỗ họ không hiểu và lỗi nộp bài, để quyết định có nên ưu tiên giải thích đáp án trước báo cáo điểm.”
+> "Once the first Increment is opened to 20 learners in the pilot class, they can complete one Java question and view right/wrong; we observe completion, where they get confused, and submission errors, to decide whether to prioritize answer explanations before score reports."
 
-Nếu không thể diễn đạt **ai làm gì và học được gì**, lát có thể đang là một tập task chứ chưa phải một phần tăng trưởng phục vụ phản hồi.
+If you cannot state **who does what and what will be learned**, the slice may just be a bundle of tasks rather than a feedback-serving Increment.
 
-## 4. Vòng phản hồi: từ giả thuyết tới quyết định
+## 4. The Feedback Loop: From Hypothesis to Decision
 
-Giao nhỏ chỉ có ý nghĩa khi nhóm **sẵn sàng thay đổi quyết định từ bằng chứng**. Một vòng học có thể mô tả bằng sáu bước:
+Delivering small only matters when the team is **willing to change decisions based on evidence**. A learning loop can be described in six steps:
 
-1. Xác định **vấn đề người dùng** hoặc kết quả sản phẩm cần cải thiện.
-2. Nêu **giả thuyết** về hành vi và giá trị.
-3. Chọn **lát nhỏ** đủ kiểm tra một phần quan trọng của giả thuyết.
-4. Xây, kiểm thử, tích hợp và cung cấp cho đối tượng phù hợp.
-5. Thu **phản hồi định lượng/định tính** cùng tín hiệu chất lượng.
-6. Quyết định **giữ, cải thiện, mở rộng, đổi hướng hoặc dừng**.
+1. Identify the **user problem** or product result to improve.
+2. State a **hypothesis** about behavior and value.
+3. Choose a **small slice** sufficient to test an important part of the hypothesis.
+4. Build, test, integrate, and provide it to an appropriate audience.
+5. Gather **quantitative/qualitative feedback** along with quality signals.
+6. Decide to **keep, improve, expand, pivot, or stop**.
 
 ~~~mermaid
 flowchart TD
-    A["Vấn đề người dùng / Product Goal"] --> B["Giả thuyết cần kiểm chứng"]
-    B --> C["Chọn lát dọc nhỏ, có giá trị"]
-    C --> D["Phát triển + tích hợp + DoD"]
-    D --> E{"Đủ điều kiện thử hoặc release?"}
-    E -->|"Chưa"| F["Giải quyết chất lượng, vận hành hoặc thẩm quyền"]
+    A["User problem / Product Goal"] --> B["Hypothesis to validate"]
+    B --> C["Select small, valuable vertical slice"]
+    C --> D["Develop + integrate + DoD"]
+    D --> E{"Ready to test or release?"}
+    E -->|"Not yet"| F["Resolve quality, ops, or authority gaps"]
     F --> E
-    E -->|"Có"| G["Cho nhóm người dùng phù hợp trải nghiệm"]
-    G --> H["Quan sát hành vi + hỏi nguyên nhân + theo dõi lỗi"]
-    H --> I{"Bằng chứng hỗ trợ giả thuyết?"}
-    I -->|"Có / đủ tự tin"| J["Mở rộng hoặc chọn lát kế tiếp"]
-    I -->|"Chưa rõ"| K["Điều chỉnh cách đo hoặc thử thêm"]
-    I -->|"Không"| L["Sửa giải pháp, đổi hướng hoặc dừng"]
+    E -->|"Yes"| G["Expose to suitable user group"]
+    G --> H["Observe behavior + ask why + monitor errors"]
+    H --> I{"Evidence supports hypothesis?"}
+    I -->|"Yes / sufficient confidence"| J["Expand or pick next slice"]
+    I -->|"Unclear"| K["Adjust measurement or test further"]
+    I -->|"No"| L["Fix solution, pivot, or stop"]
     J --> B
     K --> B
     L --> B
 ~~~
 
-Đây là **mô hình học hỏi**, không phải một quy trình công việc bắt buộc hay bảo đảm nhân quả. Trong thực tế, nhóm có thể phỏng vấn trước khi code, kiểm tra prototype, quan sát một nhóm nhỏ hoặc release theo giai đoạn. Chọn kênh phản hồi theo **rủi ro và điều chưa biết**.
+This is a **learning model**, not a mandatory workflow or proof of causality. In practice, teams may interview before coding, test prototypes, observe a small group, or roll out in stages. Select feedback channels based on **risk and unknowns**.
 
-### 4.1. Giả thuyết nên đủ cụ thể
+### 4.1. Hypotheses should be specific enough
 
-**Mơ hồ:** “Tính năng AI sẽ làm học viên thích học hơn.”
+**Vague:** "The AI feature will make learners enjoy studying more."
 
-**Có thể kiểm chứng hơn:**
+**More testable:**
 
-> “Với học viên mới luyện Java, nếu sau khi chọn đáp án sai họ được xem lời giải ngắn gắn với khái niệm đang học, thì nhiều người sẽ hoàn tất câu ôn tập kế tiếp hơn so với trải nghiệm chỉ báo sai, trong khi thời gian phản hồi và lỗi hiển thị không vượt ngưỡng chấp nhận.”
+> "For new Java learners, if after picking a wrong answer they see a short explanation tied to the concept being studied, then more learners will complete the next practice question compared to a right/wrong-only experience, while response time and display errors stay within acceptable thresholds."
 
-Từ giả thuyết, nhóm có thể thử **lời giải ngắn do giảng viên biên soạn** trước, chưa cần hệ thống AI. Đây là cách giảm chi phí kiểm tra **giá trị của lời giải**, thay vì buộc phải kiểm chứng cả giá trị và một công nghệ phức tạp cùng lúc.
+From this hypothesis, the team can first test **short instructor-authored explanations**, without needing an AI system yet. That lowers the cost of testing **the value of explanations**, instead of forcing simultaneous validation of both value and a complex technology.
 
-## 5. Xếp hạng giả định trước khi chia công việc
+## 5. Ranking Assumptions Before Splitting Work
 
-Một yêu cầu lớn chứa nhiều giả định khác loại. Không phải lúc nào lát có nhiều giao diện nhất cũng giúp học nhanh nhất.
+A large requirement holds different kinds of assumptions. The slice with the most UI does not always teach the fastest.
 
-### Các loại bất định
+### Types of uncertainty
 
-| Loại giả định | Câu hỏi | Cách thu bằng chứng phù hợp |
+| Assumption type | Question | Appropriate way to gather evidence |
 | --- | --- | --- |
-| **Nhu cầu (desirability)** | Học viên có thật sự cần giải thích chi tiết sau câu sai? | Phỏng vấn, quan sát, thử bản đơn giản với người học. |
-| **Dễ sử dụng (usability)** | Học viên có tìm thấy và hiểu nút xem lời giải? | Task-based usability test, quan sát lỗi/nhầm thao tác. |
-| **Giá trị (value/outcome)** | Lời giải có giúp họ làm câu tiếp theo tốt hơn không? | Đo hành vi và chất lượng học tập, kết hợp định tính. |
-| **Khả thi kỹ thuật (feasibility)** | Logic chấm và trả phản hồi có đúng dưới tải và tình huống lỗi? | Spike kỹ thuật, prototype, integration/performance tests. |
-| **Khả năng vận hành (operability)** | Có giám sát, xử lý lỗi, hỗ trợ khi hệ thống chấm bị chậm không? | Thử nghiệm vận hành, diễn tập khôi phục phù hợp. |
-| **An toàn/tuân thủ** | Có lộ đáp án cá nhân hoặc sử dụng dữ liệu trái quyền không? | Threat modeling và kiểm thử bảo mật với người có thẩm quyền. |
-| **Khả năng kinh doanh (viability)** | Chi phí tạo nội dung lời giải có phù hợp nguồn lực không? | Thử với phạm vi nhỏ, đo thời gian biên soạn và vận hành. |
+| **Desirability** | Do learners actually need detailed explanations after a wrong answer? | Interviews, observation, testing a simple version with learners. |
+| **Usability** | Can learners find and understand the view-explanation button? | Task-based usability test, observing errors/misclicks. |
+| **Value / outcome** | Do explanations help them do better on the next question? | Measuring behavior and learning quality, combined with qualitative input. |
+| **Technical feasibility** | Are grading and feedback logic accurate under load and error cases? | Technical spike, prototype, integration/performance tests. |
+| **Operability** | Are monitoring, error handling, and support ready if grading slows down? | Operational testing, suitable recovery drills. |
+| **Safety / compliance** | Could private answers leak or data be used without authorization? | Threat modeling and security testing with authorized specialists. |
+| **Viability** | Does the cost of creating explanations fit available resources? | Small-scale trial, measuring authoring and operational time. |
 
-### 5.1. Bản đồ giả định
+### 5.1. Assumption mapping
 
-Đối với mỗi giả định, ghi:
+For each assumption, note:
 
-- **Mức ảnh hưởng nếu sai:** nhỏ, trung bình, lớn.
-- **Mức tự tin hiện tại:** có bằng chứng thực hay chỉ dự đoán?
-- **Chi phí kiểm chứng:** phỏng vấn, prototype hay Increment thật?
-- **Rủi ro thử nghiệm:** ảnh hưởng ai, có cần giới hạn đối tượng?
-- **Lựa chọn sau thử:** kết quả nào khiến nhóm đổi kế hoạch?
+- **Impact if wrong:** low, medium, high.
+- **Current confidence:** backed by real evidence or just guesswork?
+- **Verification cost:** interview, prototype, or real Increment?
+- **Experiment risk:** who is affected, does audience need limiting?
+- **Post-test options:** what result would make the team change plans?
 
-Nên ưu tiên các giả định **tác động lớn, chưa chắc chắn và có thể kiểm chứng tương đối rẻ**, nhưng không được bỏ qua kiểm soát an toàn bắt buộc chỉ vì chúng khó thử.
+Prioritize assumptions that are **high-impact, uncertain, and relatively cheap to test**, while never skipping mandatory safety controls simply because they are hard to test.
 
-### 5.2. Đừng dùng Increment để kiểm tra một câu hỏi có thể hỏi trước
+### 5.2. Do not use an Increment to test a question you can ask upfront
 
-Nếu chưa rõ người học muốn lời giải văn bản hay video, vài buổi phỏng vấn và một prototype có thể giúp nhóm hiểu cách họ diễn đạt nhu cầu. Điều đó không thay thế việc kiểm chứng sản phẩm chạy thật, nhưng giúp **tránh xây sai lát đầu tiên**.
+If it is unclear whether learners prefer text or video explanations, a few interviews and a prototype can help the team understand how they articulate the need. That does not replace testing working software, but it helps **avoid building the wrong first slice**.
 
-Một prototype chưa đạt DoD **không nên bị báo thành Increment Done**. Cách làm hữu ích là phân biệt rõ **hoạt động khám phá** với **bước tiến của sản phẩm**.
+A prototype that has not met the DoD **must never be reported as a Done Increment**. A helpful habit is clearly separating **discovery activities** from **product progress**.
 
-## 6. Chia lát dọc: từ thao tác người dùng tới dữ liệu thật
+## 6. Vertical Slicing: From User Action to Real Data
 
-Một lỗi phổ biến là chia yêu cầu theo lớp kỹ thuật:
+A common mistake is splitting requirements along technical layers:
 
 > Database → Backend → Frontend → QA → Integration.
 
-Mỗi bộ phận có thể xong phần mình nhưng đến cuối vẫn không có hành vi đầu cuối. Phản hồi người dùng phải chờ tích hợp toàn bộ.
+Each group may finish its part, yet at the end there is still no end-to-end behavior. User feedback must wait for full integration.
 
-**Vertical slicing** là chia theo **hành vi hoàn chỉnh đủ nhỏ**, đi qua những lớp cần thiết: giao diện, nghiệp vụ, dữ liệu, tích hợp, kiểm thử và điều kiện vận hành trong phạm vi lát đó.
+**Vertical slicing** means splitting by a **small enough complete behavior**, crossing whatever layers are needed: UI, business logic, data, integration, testing, and operational conditions within that slice's scope.
 
 ~~~mermaid
 flowchart LR
-    subgraph H["Chia ngang theo lớp: phải đợi ghép"]
-      D1["Toàn bộ DB"] --> D2["Toàn bộ API"] --> D3["Toàn bộ UI"] --> D4["QA cuối kỳ"]
+    subgraph H["Horizontal layer split: must wait to assemble"]
+      D1["Full DB"] --> D2["Full API"] --> D3["Full UI"] --> D4["End-of-cycle QA"]
     end
-    subgraph V["Chia dọc theo giá trị: mỗi lát đủ dùng"]
-      S1["Lát 1:\n1 câu + nộp + phản hồi"] --> S2["Lát 2:\ngiải thích câu sai"]
-      S2 --> S3["Lát 3:\nđi tới bài ôn tập"]
+    subgraph V["Vertical value split: each slice is usable"]
+      S1["Slice 1:\n1 question + submit + feedback"] --> S2["Slice 2:\nexplain wrong answer"]
+      S2 --> S3["Slice 3:\ngo to review lesson"]
     end
 ~~~
 
-Sơ đồ đơn giản hóa cách làm; thực tế các nhóm có thể làm nhiều việc song song và vẫn cần tích hợp. Điều quan trọng là **đơn vị kiểm tra kết quả** được chọn theo hành vi người dùng, không phải theo ranh giới nghề nghiệp.
+The diagram simplifies reality; in practice teams can work on multiple parts in parallel and still need integration. What matters is that the **unit of inspecting results** follows user behavior rather than functional silos.
 
-### 6.1. Đối chiếu một yêu cầu
+### 6.1. Comparing splits for one requirement
 
-**Yêu cầu lớn:** “Làm hệ thống kiểm tra kiến thức Java hoàn chỉnh.”
+**Large requirement:** "Build a complete Java knowledge testing system."
 
-**Chia ngang yếu:**
+**Weak horizontal split:**
 
-- PBI 1: thiết kế toàn bộ cơ sở dữ liệu câu hỏi.
-- PBI 2: xây tất cả API chấm điểm.
-- PBI 3: xây tất cả màn hình câu hỏi.
-- PBI 4: kiểm thử tích hợp sau khi ba PBI xong.
+- PBI 1: design the entire question database.
+- PBI 2: build all grading APIs.
+- PBI 3: build all question screens.
+- PBI 4: integration testing after the three PBIs finish.
 
-**Chia dọc có thể kiểm chứng:**
+**Testable vertical split:**
 
-- PBI A: học viên có quyền trả lời **một câu trắc nghiệm** và xem phản hồi đúng/sai.
-- PBI B: với câu trả lời sai, học viên xem **một lời giải ngắn đúng ngữ cảnh**.
-- PBI C: từ lời giải, học viên mở **một nội dung ôn tập liên quan**.
-- PBI D: người học xem lại **kết quả đã lưu** của một lượt làm bài.
+- PBI A: authorized learner can answer **one multiple-choice question** and see right/wrong feedback.
+- PBI B: on a wrong answer, learner sees **one short context-relevant explanation**.
+- PBI C: from the explanation, learner opens **one related review lesson**.
+- PBI D: learner reviews **saved results** from a practice attempt.
 
-Mỗi PBI phải đáp ứng **acceptance criteria và DoD** khi được coi là Done. Nếu các PBI này được triển khai như những Increment lần lượt tích hợp vào sản phẩm, nhóm có thể quan sát người học sau từng phần; không phải chờ tất cả D mới xin phản hồi.
+Each PBI must satisfy **acceptance criteria and DoD** to be considered Done. If these PBIs are delivered as sequential Increments integrated into the product, the team can observe learners after each piece without waiting for D to ask for feedback.
 
-### 6.2. Lát dọc không đồng nghĩa mỗi story tự đứng một mình hoàn toàn
+### 6.2. A vertical slice does not mean each story stands completely alone
 
-Một lát mới có thể **bổ sung** hành vi lên sản phẩm và Increment trước đó. PBI B sử dụng khả năng nộp đáp án từ PBI A; điều cần giữ là **bản tích hợp sau B có thể sử dụng và đạt DoD**, chứ không bắt B tự triển khai lại toàn bộ A.
+A new slice can **build upon** the product and previous Increments. PBI B uses the answer-submission capability from PBI A; what must be preserved is that the **integrated product after B is usable and meets DoD**, rather than forcing B to re-implement all of A.
 
-Cũng không nên bắt mỗi lát là một microservice, một repository hay một nhóm độc lập. **Ranh giới sản phẩm và hành vi** là trọng tâm của chia lát.
+Nor should every slice be forced into a separate microservice, repository, or independent team. **Product and behavioral boundaries** are the focus of slicing.
 
-## 7. Mười kỹ thuật chia nhỏ yêu cầu lớn
+## 7. Ten Techniques for Splitting Large Requirements
 
-Khi một epic quá lớn, hãy thử các hướng chia sau. Không kỹ thuật nào là quy tắc bắt buộc; lựa chọn phải giữ **giá trị và an toàn**.
+When an epic is too large, try the following slicing directions. None are mandatory rules; choices must preserve **value and safety**.
 
-| Kỹ thuật | Câu hỏi gợi ý | Ví dụ trên nền tảng học |
+| Technique | Guiding question | Example on learning platform |
 | --- | --- | --- |
-| **Theo bước quy trình** | Người dùng cần bước đầu có ích nào? | Nộp một câu trước; sau đó mới làm bài nhiều câu và xem tổng kết. |
-| **Theo biến thể dữ liệu** | Có thể bắt đầu với loại dữ liệu phổ biến nhất? | Câu nhiều lựa chọn một đáp án; sau đó câu nhiều đáp án hoặc điền code. |
-| **Theo quy tắc nghiệp vụ** | Quy tắc nào đơn giản nhưng tạo hành vi thật? | Chấm một đáp án chính xác; sau đó thêm điểm từng phần hoặc quy tắc thi lại. |
-| **Theo kênh/giao diện** | Một kênh có thể cung cấp giá trị trước? | Giao diện web đáp ứng thiết bị phổ biến; sau đó tối ưu trải nghiệm offline. |
-| **Theo nhóm người dùng có quyền** | Đối tượng thử nào đại diện và an toàn? | Một lớp học thử được cấp quyền trước khi mở rộng. |
-| **Theo phạm vi nội dung** | Có thể thử một loại bài hoặc một chủ đề? | Câu hỏi Java cơ bản, sau đó mở thêm chủ đề khác. |
-| **Theo mức độ tự động hóa** | Có thể làm bước thủ công minh bạch để học giá trị? | Giảng viên biên soạn lời giải; chưa cần AI tự sinh lời giải. |
-| **Theo độ phong phú trải nghiệm** | Hành vi cơ bản nào đủ hữu ích trước các tiện ích nâng cao? | Phản hồi đúng/sai trước dashboard thống kê chi tiết. |
-| **Theo rủi ro/kiến thức cần học** | Lát nào kiểm chứng giả định quan trọng nhất? | Thử lời giải với nhóm nhỏ để xem có giúp người học tiếp tục không. |
-| **Theo đường tích hợp bên ngoài** | Có thể bắt đầu với một đường gọi thật được kiểm soát? | Kết nối một bộ câu hỏi thật trước khi thêm nhiều nhà cung cấp nội dung. |
+| **Workflow steps** | Which initial step is useful to the user? | Submit one question first; later multi-question quizzes and summaries. |
+| **Data variations** | Can we start with the most common data type? | Single-choice multiple-choice first; later multi-select or code-fill questions. |
+| **Business rules** | Which rule is simple yet creates real behavior? | Grade one exact answer; later partial credit or retake rules. |
+| **Channels / interfaces** | Can one channel deliver value first? | Web UI supporting common devices; later offline experience optimization. |
+| **Authorized user segments** | Which trial audience is representative and safe? | One authorized pilot class before expanding broadly. |
+| **Content scope** | Can we try one exercise type or one topic? | Basic Java questions first, then expand to other topics. |
+| **Automation level** | Can a transparent manual step help learn value? | Instructor-written explanations; no AI auto-generation yet. |
+| **Experience richness** | Which basic behavior is useful before advanced polish? | Right/wrong feedback before detailed analytics dashboards. |
+| **Risk / learning need** | Which slice tests the most critical assumption? | Test explanations with a small group to see if they keep learners going. |
+| **External integration paths** | Can we start with one controlled real call path? | Connect one real question set before adding multiple content providers. |
 
-### 7.1. Chia theo trường hợp phổ biến trước ngoại lệ
+### 7.1. Split common cases before exceptions
 
-Ví dụ, bản đầu hỗ trợ câu hỏi **một đáp án đúng**; bản sau hỗ trợ nhiều đáp án, điểm một phần và câu tự luận. Cách chia có thể hợp lý nếu bản đầu **thật sự hoàn chỉnh trong phạm vi một đáp án**, và không vô tình chấm sai hoặc mở ra những loại câu hỏi chưa hỗ trợ.
+For instance, the first version supports **single-correct-answer** questions; later versions add multi-select, partial credit, and free-text. This split can make sense if the first version is **truly complete within single-answer scope** and does not accidentally misgrade or expose unsupported question types.
 
-**Phạm vi được giới hạn phải hiển thị rõ** cho người dùng. Nếu hệ thống âm thầm nhận loại câu hỏi không hỗ trợ rồi trả điểm sai, đó không phải lát nhỏ an toàn.
+**Scope limits must be clearly surfaced** to users. If the system silently accepts an unsupported question type and returns a wrong score, that is not a safe small slice.
 
-### 7.2. Chia theo đối tượng không được phá quyền truy cập
+### 7.2. Splitting by audience must not break access control
 
-Release cho một lớp thử là cách giới hạn quy mô, nhưng không được hiểu là **được bỏ xác thực, kiểm tra quyền hoặc bảo vệ dữ liệu** vì “chỉ có 20 người”. Các điều kiện an toàn thiết yếu phải đúng ngay với nhóm nhỏ.
+Releasing to a pilot class limits scale, but must never be interpreted as **skipping authentication, authorization checks, or data protection** because "there are only 20 people." Essential safety conditions must be right even for a small group.
 
-### 7.3. Chia theo rủi ro không có nghĩa chỉ làm thử nghiệm nội bộ mãi
+### 7.3. Splitting by risk does not mean doing only internal experiments forever
 
-Một **spike** về thư viện chấm code có thể giải quyết câu hỏi kỹ thuật; nhưng nếu chỉ có spike mà không bao giờ tạo hành vi người dùng, nhóm vẫn chưa kiểm chứng giá trị. Sau spike, nên chọn một lát đủ nhỏ để tích hợp thật và nhận phản hồi phù hợp.
+A **spike** on a code-grading library can answer a technical question; however, if the team only runs spikes and never creates user behavior, they still have not validated value. After a spike, select a slice small enough to integrate for real and gather appropriate feedback.
 
-### 7.4. Chia theo thời gian không thay thế chia giá trị
+### 7.4. Splitting by time is not splitting by value
 
-“Làm epic này trong ba ngày đầu, ba ngày giữa, ba ngày cuối” chỉ chia lịch. Nếu sau mỗi chặng không có khả năng rõ để kiểm tra, đó chưa phải chia Increment có ích.
+"Work on this epic in the first three days, middle three days, and final three days" only splits a schedule. If each stage yields no clear capability to inspect, it is not useful Increment slicing.
 
-## 8. Cách xác định lát nhỏ nhất đủ học được điều quan trọng
+## 8. How to Identify the Smallest Slice That Learns Something Important
 
-Trong nhiều trường hợp có nhiều lát hợp lý. Hãy chọn bằng quy trình ngắn:
+Often multiple slices are reasonable. Choose using a short process:
 
-1. **Chọn câu hỏi cần học:** ví dụ “Người học có hiểu thông báo sai và biết làm gì tiếp không?”
-2. **Xác định hành vi nhỏ nhất trả lời được:** học viên làm một câu, được báo sai và có lời giải ngắn.
-3. **Loại tính năng không cần cho câu hỏi:** chưa cần xếp hạng, AI, phân tích toàn khóa.
-4. **Giữ điều kiện đúng và an toàn:** xác thực/quyền, đáp án đúng, dữ liệu không lộ, lỗi được xử lý.
-5. **Xác định nhóm thử và cách quan sát:** học viên mới ở một lớp Java, nhiệm vụ cụ thể và phản hồi.
-6. **Chọn ngưỡng ra quyết định mang tính giả thuyết:** điều gì cho thấy nên tiếp tục/đổi hướng?
-7. **Đánh giá khả năng hoàn tất:** nếu vẫn quá lớn, chia theo quy tắc, dữ liệu hoặc hành vi tiếp mà không làm mất tính hoàn chỉnh.
+1. **Pick the learning question:** e.g., "Do learners understand wrong-answer feedback and know what to do next?"
+2. **Define the smallest behavior that answers it:** learner answers one question, gets wrong feedback, and sees a short explanation.
+3. **Strip features unnecessary for that question:** no leaderboards, AI, or course-wide analytics yet.
+4. **Preserve correctness and safety conditions:** auth/permissions, accurate answers, no data leaks, errors handled.
+5. **Select trial group and observation plan:** new learners in one Java class, specific tasks, and feedback.
+6. **Choose hypothetical decision thresholds:** what indicates continuing vs. pivoting?
+7. **Assess ability to finish:** if still too large, split further by rules, data, or behavior without losing completeness.
 
-### Ma trận quyết định lát ứng viên
+### Candidate slice decision matrix
 
-| Lát ứng viên | Giá trị có thể nhận ngay | Khả năng học | Chi phí/rủi ro | Nhận xét |
+| Candidate slice | Immediate receivable value | Learning potential | Cost / risk | Assessment |
 | --- | --- | --- | --- | --- |
-| Tạo mọi bảng dữ liệu câu hỏi | Chưa có hành vi học viên | Thấp về giá trị người dùng | Có thể thấp cục bộ, cao khi tích hợp muộn | Là task kỹ thuật, không nên gọi Increment độc lập. |
-| Một câu + nộp + đúng/sai | Có hành vi đầu cuối rõ | Biết mức dễ dùng và lỗi xử lý | Phù hợp nếu kiểm thử/DoD rõ | Ứng viên lát đầu tốt. |
-| Toàn bộ bảng xếp hạng và huy hiệu | Có thể tạo hứng thú về sau | Chưa kiểm tra được vấn đề hiểu câu sai | Phạm vi lớn | Nên chờ bằng chứng ưu tiên. |
-| Một câu sai + lời giải ngắn | Giúp người học hiểu sai ở đâu | Kiểm chứng trực tiếp giả thuyết lời giải | Cần nội dung đúng và cách đánh giá | Ứng viên lát tiếp theo có giá trị học cao. |
-| Hệ thống AI tự sinh mọi lời giải | Nhiều khả năng nếu hoạt động tốt | Trộn giả định giá trị và tính khả thi AI | Rủi ro sai nội dung/chi phí cao | Nên kiểm chứng nhu cầu bằng lời giải biên soạn trước. |
+| Create all question database tables | No learner behavior yet | Low on user value | Locally low, high at late integration | Technical task; should not be called an independent Increment. |
+| One question + submit + right/wrong | Clear end-to-end behavior | Reveals usability and submission errors | Suitable with clear testing/DoD | Strong first-slice candidate. |
+| Full leaderboard and badges | May create engagement later | Does not test wrong-answer comprehension | Large scope | Should wait for priority evidence. |
+| One wrong answer + short explanation | Helps learners see where they erred | Directly tests explanation hypothesis | Needs accurate content and evaluation | High-learning next-slice candidate. |
+| AI system auto-generating all explanations | High potential if reliable | Mixes value assumption with AI feasibility | High wrong-content risk / high cost | Validate need using authored explanations first. |
 
-**Đừng áp một công thức “càng ít ngày càng tốt” cứng nhắc.** Kích thước phù hợp phụ thuộc năng lực nhóm, độ rủi ro, phụ thuộc và cách thu phản hồi. Điều có ích là **phần đầu đủ nhỏ để được hoàn tất và quan sát trước khi quyết định đầu tư phần lớn kế hoạch**.
+**Do not impose a rigid "fewest days possible" formula.** Appropriate size depends on team capability, risk, dependencies, and feedback mechanisms. What helps is having **an initial slice small enough to finish and observe before committing most of the plan**.
 
-## 9. Ví dụ xuyên suốt: biến epic luyện tập thành chuỗi Increment
+## 9. End-to-End Example: Turning a Practice Epic into an Increment Sequence
 
-**Product Goal giả định:** “Giúp học viên mới học Java luyện tập đều đặn, hiểu lỗi sai và hoàn thành các bài ôn tập cốt lõi.”
+**Hypothetical Product Goal:** "Help new Java learners practice consistently, understand mistakes, and complete core review exercises."
 
-**Vấn đề quan sát ban đầu:** nhiều học viên mở bài trắc nghiệm nhưng bỏ dở sau khi trả lời sai. Chưa rõ nguyên nhân chính.
+**Initial observed problem:** many learners open practice quizzes but abandon after getting a wrong answer. The main cause is unclear.
 
-**Epic đề xuất:** “Xây hệ thống luyện tập và gợi ý ôn tập cá nhân hóa.”
+**Proposed Epic:** "Build a personalized practice and study recommendation system."
 
-### 9.1. Chuỗi Increment ứng viên
+### 9.1. Candidate Increment sequence
 
-| Phần | Người học có thể làm gì? | Giả thuyết/tín hiệu cần học | Chưa làm để giữ nhỏ |
+| Slice | What can learners do? | Hypothesis / signal to learn | Left out to stay small |
 | --- | --- | --- | --- |
-| **I1 – Một câu trắc nghiệm hoạt động thật** | Mở một câu Java có quyền, chọn đáp án, nộp và nhận phản hồi đúng/sai. | Học viên có tìm và sử dụng được luồng nộp bài không? | Chưa có dashboard, AI, bài thi nhiều câu. |
-| **I2 – Giải thích câu trả lời sai** | Sau khi nộp sai, xem lời giải ngắn, đúng nội dung và không lộ trước khi nộp. | Lời giải có giúp hiểu nguyên nhân và tiếp tục làm câu khác không? | Chưa tự tạo lời giải bằng AI, chưa cá nhân hóa. |
-| **I3 – Đi tới nội dung ôn tập liên quan** | Từ lời giải mở một bài học phù hợp với kiến thức thiếu. | Học viên có đi ôn tập thay vì rời sản phẩm không? | Chưa tạo lộ trình học tự động toàn khóa. |
-| **I4 – Nhớ trạng thái luyện tập** | Xem lại kết quả câu đã làm trong phạm vi đã hỗ trợ. | Việc lưu tiến độ có giúp người học quay lại dễ hơn không? | Chưa có thống kê giáo viên nâng cao. |
-| **I5 – Mở rộng có điều kiện** | Thực hiện nhiều câu/biến thể đã được ưu tiên sau phản hồi. | Các cải tiến có giữ kết quả tốt khi mở rộng không? | Chưa xây mọi nhánh tương lai cùng lúc. |
+| **I1 – One real working multiple-choice question** | Open an authorized Java question, pick an answer, submit, and see right/wrong feedback. | Can learners find and use the submission flow? | No dashboard, AI, or multi-question exam. |
+| **I2 – Explanation for wrong answers** | After a wrong submission, view a short, accurate explanation not leaked before submission. | Does the explanation help understand the cause and continue to another question? | No AI-generated explanations, no personalization. |
+| **I3 – Navigate to related review content** | From the explanation, open a lesson matching the missing knowledge. | Do learners go review instead of leaving the product? | No automated full-course learning path. |
+| **I4 – Remember practice state** | Review saved results from completed questions within supported scope. | Does saving progress make returning easier? | No advanced teacher analytics yet. |
+| **I5 – Conditional expansion** | Handle more questions/variants prioritized after feedback. | Do improvements maintain good results as scope expands? | Not building all future branches at once. |
 
-Bảng là **lộ trình ứng viên**, không phải hợp đồng phải làm đủ năm phần. Nếu sau I1, học viên không thể hiểu thông báo kết quả hoặc trải nghiệm nộp bài lỗi, nhóm nên **sửa vấn đề trước khi vội làm I2**. Nếu dữ liệu cho thấy người học cần một dạng hỗ trợ khác lời giải, PO có thể đổi thứ tự Product Backlog.
+This table is a **candidate roadmap**, not a contract requiring all five slices. If after I1 learners cannot understand the result message or the submission flow breaks, the team should **fix the problem before rushing into I2**. If data shows learners need another kind of help besides explanations, the PO can reorder the Product Backlog.
 
-### 9.2. Mỗi Increment phải tích hợp vào sản phẩm
+### 9.2. Each Increment must integrate into the product
 
-Để gọi I1 là Increment Done, không chỉ có màn hình:
+To call I1 a Done Increment, having only a screen is not enough:
 
-- Câu hỏi được lấy từ nguồn dữ liệu thực phù hợp.
-- Việc nộp đáp án được xử lý đúng và có phản hồi rõ.
-- Người dùng không thể thao tác hoặc xem dữ liệu trái quyền.
-- Có kiểm tra các trường hợp lỗi cần thiết.
-- Chức năng hoạt động với phần sản phẩm hiện có, đạt DoD.
+- Questions come from an appropriate real data source.
+- Answer submission is processed accurately with clear feedback.
+- Users cannot act on or view unauthorized data.
+- Necessary error cases are verified.
+- The feature works with the existing product and meets DoD.
 
-I2 bổ sung lời giải **trên luồng đã dùng được** của I1. Nhóm không cần triển khai lại I1, nhưng phải bảo đảm sau khi thêm I2, sản phẩm tích hợp vẫn đạt tiêu chuẩn chất lượng.
+I2 adds explanations **on top of the working flow** from I1. The team does not need to re-implement I1, but must ensure that after adding I2, the integrated product still meets quality standards.
 
-### 9.3. Bản đồ học sau mỗi lần phát hành
+### 9.3. Post-release learning map
 
-| Sau phần | Nên hỏi người học | Nên quan sát | Quyết định có thể phát sinh |
+| After slice | What to ask learners | What to observe | Decisions that may arise |
 | --- | --- | --- | --- |
-| **I1** | “Bạn có biết bấm gì để nộp và hiểu kết quả không?” | Tỷ lệ nộp thành công, lỗi, nơi thoát, ghi chú quan sát. | Sửa luồng thao tác hoặc cải thiện phản hồi cơ bản. |
-| **I2** | “Lời giải có chỉ ra đúng lý do bạn sai không?” | Số lần mở lời giải, khả năng giải thích lại, tiếp tục câu kế. | Sửa nội dung/độ dài lời giải hoặc ưu tiên nội dung ôn tập. |
-| **I3** | “Bài ôn tập có giúp bạn giải quyết điểm chưa hiểu?” | Click qua bài học, hoàn tất bài ôn, quay lại luyện tập. | Giữ liên kết thủ công hay thử gợi ý phù hợp hơn. |
-| **I4** | “Bạn có tìm lại câu đã làm một cách dễ dàng không?” | Lượt quay lại, truy cập lịch sử, lỗi dữ liệu. | Cải thiện khả năng quay lại hoặc ngừng mở rộng tính năng không cần. |
+| **I1** | "Did you know what to click to submit and understand the result?" | Submission success rate, errors, drop-off point, observation notes. | Fix interaction flow or improve basic feedback. |
+| **I2** | "Did the explanation show exactly why your answer was wrong?" | Explanation opens, ability to explain back, continuing to next question. | Revise explanation content/length or prioritize review content. |
+| **I3** | "Did the review lesson help resolve what you didn't understand?" | Click-through to lesson, finishing review, returning to practice. | Keep manual links or test better recommendations. |
+| **I4** | "Can you easily find the questions you already attempted?" | Return visits, history access, data errors. | Improve return flow or stop expanding unneeded features. |
 
-Không chỉ đếm lượt click. Một học viên mở lời giải nhiều lần **có thể vì lời giải hữu ích hoặc vì khó hiểu**. Cần kết hợp hành vi và câu hỏi định tính để diễn giải.
+Do not count clicks alone. A learner opening an explanation multiple times **could mean it is useful or that it is confusing**. Combine behavioral and qualitative questions to interpret.
 
-## 10. Thiết kế user story và acceptance criteria đủ hẹp
+## 10. Designing User Stories and Acceptance Criteria Narrowly Enough
 
-Một user story có thể theo mẫu:
+A user story can follow this template:
 
-> **Là** học viên đã được cấp quyền luyện tập Java, **tôi muốn** nộp một đáp án cho câu hỏi trắc nghiệm và nhận phản hồi rõ ràng, **để** biết mình trả lời đúng hay sai và có thể tiếp tục.
+> **As** a learner authorized for Java practice, **I want** to submit an answer to a multiple-choice question and receive clear feedback, **so that** I know whether I answered right or wrong and can continue.
 
-Đây là cách diễn đạt nhu cầu; không phải bản đặc tả đầy đủ. Các câu hỏi cần trao đổi thêm:
+This expresses a need; it is not a full specification. Questions to discuss further:
 
-- Người học có được sửa lựa chọn sau khi nộp không?
-- Có giới hạn thời gian hay số lần nộp không?
-- Khi mạng lỗi, giao diện thông báo thế nào?
-- Câu hỏi có một hay nhiều đáp án đúng?
-- Ai được xem đáp án đúng và ở thời điểm nào?
-- Có lưu lại đáp án không, hay đây là lượt thử không lưu?
-- Người dùng khác có thể xem lịch sử của học viên này không?
+- Can learners edit their selection after submitting?
+- Are there time limits or attempt limits?
+- When the network fails, how does the UI notify?
+- Does the question have one or multiple correct answers?
+- Who can see the right answer and when?
+- Is the answer saved, or is this an unsaved trial attempt?
+- Can other users view this learner's history?
 
-**Không cần giải hết mọi biến thể để có I1.** Nhưng phải xác định rõ **phạm vi và hành vi của những trường hợp được hỗ trợ**, nhất là dữ liệu và quyền.
+**You do not need to solve every variant to ship I1.** However, you must clearly define the **scope and behavior of supported cases**, especially data and permissions.
 
-### 10.1. Gherkin cho Increment I1
+### 10.1. Gherkin for Increment I1
 
 ~~~gherkin
-Feature: Trả lời một câu hỏi trắc nghiệm Java
+Feature: Answer a Java multiple-choice question
 
-Scenario: Học viên nộp đáp án hợp lệ
-  Given học viên đã đăng nhập và có quyền luyện tập "Java cơ bản"
-  And câu hỏi đang mở cho phép chọn đúng một đáp án
-  When học viên chọn một đáp án hợp lệ và bấm "Nộp"
-  Then hệ thống đánh giá theo quy tắc chấm điểm đã cấu hình
-  And hiển thị phản hồi đúng hoặc sai rõ ràng
-  And không cung cấp dữ liệu riêng của học viên khác
+Scenario: Learner submits a valid answer
+  Given the learner is logged in and authorized for "Basic Java" practice
+  And the open question allows selecting exactly one answer
+  When the learner selects a valid answer and clicks "Submit"
+  Then the system evaluates according to the configured grading rule
+  And displays clear right or wrong feedback
+  And does not expose private data of other learners
 
-Scenario: Chưa chọn đáp án
-  Given học viên có quyền làm câu hỏi
-  And chưa chọn đáp án nào
-  When học viên bấm "Nộp"
-  Then hệ thống không ghi nhận câu trả lời hợp lệ
-  And hướng dẫn học viên chọn đáp án trước khi nộp
+Scenario: No answer selected
+  Given the learner is authorized to take the question
+  And has not selected any answer
+  When the learner clicks "Submit"
+  Then the system does not record a valid answer
+  And guides the learner to select an answer before submitting
 
-Scenario: Không có quyền vào bài luyện tập
-  Given tài khoản không có quyền truy cập bài luyện tập
-  When tài khoản đó gửi yêu cầu nộp đáp án
-  Then hệ thống từ chối theo chính sách
-  And không tiết lộ đáp án hoặc tiến độ riêng tư trái quyền
+Scenario: Unauthorized access to practice exercise
+  Given an account has no permission to access the practice exercise
+  When that account sends an answer submission request
+  Then the system rejects per policy
+  And does not disclose answers or private progress without authorization
 
-Scenario: Dịch vụ xử lý nộp bài gặp lỗi
-  Given học viên có quyền và đã chọn một đáp án
-  And hệ thống không thể xử lý yêu cầu nộp bài
-  When học viên bấm "Nộp"
-  Then giao diện không thông báo sai rằng bài đã được ghi nhận thành công
-  And hiển thị cách xử lý hoặc thử lại phù hợp
+Scenario: Submission service encounters an error
+  Given the learner is authorized and has selected an answer
+  And the system cannot process the submission request
+  When the learner clicks "Submit"
+  Then the UI does not falsely report that the submission succeeded
+  And displays an appropriate recovery or retry action
 
-Scenario: Câu hỏi thuộc loại chưa được hỗ trợ
-  Given bản tăng trưởng hiện tại chỉ hỗ trợ câu hỏi một đáp án đúng
-  When học viên mở một câu hỏi ngoài phạm vi hỗ trợ
-  Then hệ thống không chấm sai theo quy tắc một đáp án
-  And hiển thị trạng thái hoặc hành động phù hợp với phạm vi sản phẩm
+Scenario: Question belongs to an unsupported type
+  Given the current Increment only supports single-correct-answer questions
+  When the learner opens a question outside supported scope
+  Then the system does not misgrade it using single-answer rules
+  And displays a status or action matching the product scope
 ~~~
 
-Những tình huống trên là **mẫu để thảo luận**; sản phẩm thật cần xác định chính xác chính sách lưu đáp án, giới hạn nộp, khả năng thử lại và thông điệp lỗi.
+These scenarios are **discussion templates**; a real product must specify exact answer-persistence policies, attempt limits, retry behavior, and error messages.
 
-### 10.2. Gherkin cho Increment I2
+### 10.2. Gherkin for Increment I2
 
 ~~~gherkin
-Feature: Hiển thị lời giải sau câu trả lời sai
+Feature: Display explanation after a wrong answer
 
-Scenario: Học viên sai và có lời giải
-  Given học viên có quyền làm câu hỏi "JAVA-01"
-  And học viên đã nộp một đáp án sai
-  And lời giải đã được biên soạn và kiểm chứng cho "JAVA-01"
-  When học viên xem kết quả
-  Then hệ thống hiển thị lời giải ngắn gắn với đáp án đúng
-  And lời giải được trình bày dễ đọc trong phạm vi thiết bị hỗ trợ
+Scenario: Learner answers wrong and explanation exists
+  Given the learner is authorized to take question "JAVA-01"
+  And the learner has submitted a wrong answer
+  And an explanation has been authored and verified for "JAVA-01"
+  When the learner views the result
+  Then the system displays the short explanation tied to the correct answer
+  And the explanation is readable within supported devices
 
-Scenario: Học viên chưa nộp
-  Given học viên có quyền mở câu hỏi "JAVA-01"
-  And chưa hoàn tất lần nộp theo quy tắc bài luyện tập
-  When học viên đang chọn đáp án
-  Then hệ thống không tiết lộ lời giải trước thời điểm được phép
+Scenario: Learner has not submitted yet
+  Given the learner is authorized to open question "JAVA-01"
+  And has not completed a submission per practice rules
+  When the learner is selecting an answer
+  Then the system does not reveal the explanation before the allowed time
 
-Scenario: Thiếu nội dung lời giải
-  Given một câu hỏi chưa có lời giải được phê duyệt
-  When học viên đã nộp sai và xem kết quả
-  Then hệ thống không tạo nội dung lời giải sai sự thật
-  And hiển thị phản hồi phù hợp với phạm vi hỗ trợ đã công bố
+Scenario: Missing explanation content
+  Given a question has no approved explanation yet
+  When the learner submits a wrong answer and views the result
+  Then the system does not generate fabricated explanation content
+  And displays feedback consistent with the stated support scope
 ~~~
 
-Ở I2, “lời giải ngắn” có thể được giảng viên biên soạn; nhóm không cần AI nếu giá trị cần kiểm chứng chỉ là **có lời giải hay không**. Kiểm soát tính đúng đắn nội dung vẫn là điều kiện quan trọng.
+In I2, the "short explanation" can be authored by instructors; the team does not need AI if the value to validate is simply **having an explanation or not**. Content accuracy verification remains an essential condition.
 
-## 11. Definition of Done bảo vệ sự hoàn chỉnh của lát nhỏ
+## 11. Definition of Done Protects Completeness of Small Slices
 
-**Acceptance criteria** mô tả hành vi cụ thể của một PBI; **Definition of Done (DoD)** là tiêu chuẩn chất lượng chính thức để một phần tiến bộ được coi là Increment hoàn tất trong Scrum.
+**Acceptance criteria** describe the specific behavior of a PBI; the **Definition of Done (DoD)** is the formal quality standard for work to be considered a completed Increment in Scrum.
 
-Trong Scrum Guide 2020:
+In the Scrum Guide 2020:
 
-- Increment là bước tiến cụ thể hướng tới Product Goal.
-- Mỗi Increment bổ sung vào những Increment trước đó và được kiểm tra để chúng hoạt động cùng nhau.
-- Increment phải **có thể sử dụng** và đáp ứng DoD.
-- Một PBI **chưa đáp ứng DoD không thể coi là một phần Increment**; có thể được đưa lại Product Backlog để xem xét tiếp.
-- **Có thể tạo nhiều Increment trong một Sprint.**
+- An Increment is a concrete stepping stone toward the Product Goal.
+- Each Increment is additive to all prior Increments and thoroughly verified, ensuring that all Increments work together.
+- An Increment must be **usable** and meet the DoD.
+- A PBI that **does not meet the DoD cannot be considered part of an Increment**; it may return to the Product Backlog for future consideration.
+- **Multiple Increments may be created within a Sprint.**
 
-### DoD minh họa cho I1/I2
+### Illustrative DoD for I1/I2
 
-| Nhóm | Ví dụ điều kiện hoàn tất |
+| Area | Example completion condition |
 | --- | --- |
-| **Tích hợp** | Giao diện, logic chấm và nguồn dữ liệu hoạt động cùng sản phẩm hiện có. |
-| **Hành vi** | Acceptance criteria, nhánh lỗi và trường hợp biên thiết yếu được kiểm chứng. |
-| **Dữ liệu** | Không ghi/trả dữ liệu sai hoặc lộ dữ liệu người học khác. |
-| **Phân quyền** | Các đường vào bài học và xem kết quả phải kiểm tra quyền phù hợp. |
-| **Kiểm thử** | Kiểm thử tự động/thủ công phù hợp chạy và có kết quả; hồi quy không bị phá. |
-| **Quan sát** | Có khả năng nhận diện lỗi nộp bài hoặc sự cố quan trọng theo nhu cầu vận hành. |
-| **Tài liệu hỗ trợ** | Phần hướng dẫn, nội dung lời giải, thay đổi cấu hình cần thiết được cập nhật theo tiêu chuẩn. |
-| **Tương thích** | Không làm hỏng những hành vi của phiên bản/Increment trước. |
+| **Integration** | UI, grading logic, and data sources work together with the existing product. |
+| **Behavior** | Acceptance criteria, error paths, and essential edge cases are verified. |
+| **Data** | Does not write/return wrong data or expose other learners' data. |
+| **Authorization** | Paths to exercises and result viewing enforce appropriate permission checks. |
+| **Testing** | Appropriate automated/manual tests run and pass; regressions are not broken. |
+| **Observability** | Ability to detect submission errors or critical incidents per operational needs. |
+| **Supporting docs** | Guides, explanation content, and required config changes updated to standard. |
+| **Compatibility** | Does not break behaviors of prior versions/Increments. |
 
-Đây là **ví dụ**, không phải DoD chính thức của mọi nhóm. Nếu tổ chức đã có tiêu chuẩn chất lượng áp dụng, chúng là mức tối thiểu cần tuân thủ; nếu không, Scrum Team xây DoD phù hợp.
+This is an **example**, not a universal official DoD for every team. If the organization already has applicable quality standards, those are the minimum floor; otherwise, the Scrum Team builds an appropriate DoD.
 
-### 11.1. “Chia nhỏ” không đồng nghĩa trì hoãn lỗi nghiêm trọng
+### 11.1. "Slicing small" does not mean deferring serious defects
 
-Không nên dùng các lát sau để “hoàn thiện” những điều **bắt buộc có từ đầu**, chẳng hạn:
+Later slices must not be used to "patch in" things **mandatory from the start**, such as:
 
-- I1 cho phép xem kết quả người khác, hứa I3 sẽ thêm kiểm tra quyền.
-- I1 chấm sai khi hai lần nộp cạnh tranh, hứa I4 mới sửa đúng đắn.
-- I1 luôn thông báo thành công dù dữ liệu không được ghi.
-- I1 dùng dữ liệu thật trái quy định với lý do “chỉ bản thử”.
+- I1 lets users view others' results, promising I3 will add permission checks.
+- I1 misgrades concurrent submissions, promising I4 will fix correctness.
+- I1 always displays success even when data was not persisted.
+- I1 uses real data improperly under the excuse "it's just a trial build."
 
-Các phần chưa có thể là **năng lực mở rộng**, không phải **việc che một phần chưa đạt DoD**.
+Deferred items may be **extended capabilities**, never **hiding work that fails the DoD**.
 
-### 11.2. Nếu chưa Done, phải làm gì?
+### 11.2. What if it is not Done yet?
 
-Nếu luồng đang tích hợp nhưng phát hiện kiểm thử phân quyền thất bại, phần đó **chưa được gọi là Increment Done**. Nhóm cần hoàn thiện phù hợp, trao đổi tác động với Product Owner và điều chỉnh kế hoạch. Không đổi nhãn Done chỉ vì Sprint Review sắp diễn ra.
+If a flow is being integrated and authorization tests fail, that piece **cannot be called a Done Increment**. The team must finish it properly, discuss the impact with the Product Owner, and adapt the plan. Never change the label to Done just because the Sprint Review is approaching.
 
-## 12. Từ Increment đến phản hồi: thử với ai, ở đâu và khi nào?
+## 12. From Increment to Feedback: Test with Whom, Where, and When?
 
-Increment đã Done **có thể được bàn giao trước khi Sprint kết thúc**. **Sprint Review không phải cổng phát hành bắt buộc**, nhưng release phải phù hợp điều kiện an toàn, vận hành, thẩm quyền và nhu cầu sản phẩm.
+A Done Increment **can be delivered before the Sprint ends**. **The Sprint Review is not a mandatory release gate**, though releasing must fit safety, operational, authorization, and product-need conditions.
 
-### 12.1. Một số cách đưa Increment tới phản hồi
+### 12.1. Ways to bring an Increment to feedback
 
-| Cách | Mục đích | Ưu điểm | Điều cần kiểm tra |
+| Method | Purpose | Pros | What to check |
 | --- | --- | --- | --- |
-| **Thử nội bộ theo nhiệm vụ** | Phát hiện lỗi sử dụng và vấn đề ban đầu. | Dễ tổ chức sớm. | Người nội bộ có thể không đại diện người học thật. |
-| **Nhóm học viên thử có chủ đích** | Kiểm tra hành vi và giá trị thực ở phạm vi nhỏ. | Phản hồi gần thực tế, giới hạn ảnh hưởng. | Quyền, đồng ý tham gia khi cần, hỗ trợ, chọn mẫu. |
-| **Canary/rollout dần** | Quan sát độ tin cậy và hành vi ở mức rủi ro kiểm soát. | Có thể dừng trước khi ảnh hưởng rộng. | Ngưỡng dừng, monitoring, khả năng rollback. |
-| **Feature flag** | Bật/tắt chức năng cho đối tượng định sẵn. | Tách deploy và release; mở rộng dần. | Flag không tự sửa lỗi dữ liệu hoặc thay DoD. |
-| **Phát hành rộng** | Cung cấp giá trị cho toàn bộ đối tượng mục tiêu phù hợp. | Nhận dữ liệu sử dụng lớn hơn. | Rủi ro và khả năng hỗ trợ cao hơn. |
-| **Prototype/phỏng vấn** | Học về nhu cầu, hiểu biết hoặc mô hình tương tác. | Ít chi phí trước khi xây. | Phản hồi trên mô phỏng không thay bằng chứng từ sử dụng thật. |
+| **Task-based internal trial** | Catch usability defects and initial issues. | Easy to run early. | Internal staff may not represent real learners. |
+| **Purposeful pilot learner group** | Test real behavior and value at small scale. | Realistic feedback, limited impact. | Permissions, consent when needed, support, sampling. |
+| **Canary / gradual rollout** | Observe reliability and behavior under controlled risk. | Can stop before broad impact. | Stop thresholds, monitoring, rollback capability. |
+| **Feature flag** | Enable/disable feature for a defined target group. | Decouples deploy from release; gradual expansion. | Flags do not auto-fix data errors or replace DoD. |
+| **Broad release** | Deliver value to all eligible target users. | Larger usage dataset. | Higher risk and support demands. |
+| **Prototype / interviews** | Learn about needs, comprehension, or interaction models. | Low cost before building. | Feedback on mockups does not replace real-usage evidence. |
 
-**Không phải mọi phản hồi đều cần một release production rộng.** Nhưng nếu câu hỏi liên quan khả năng vận hành trong điều kiện thật, ý định sử dụng lặp lại hoặc hành vi thực, một prototype tĩnh có thể chưa đủ.
+**Not every piece of feedback requires a broad production release.** However, if the question involves operational reliability in live conditions, repeat-usage intent, or real behavior, a static prototype may not suffice.
 
-### 12.2. Điều kiện release nên công khai
+### 12.2. Release conditions should be explicit
 
-Trước khi mở I1 cho lớp thử, hỏi:
+Before opening I1 to a pilot class, ask:
 
-- Phạm vi nào **thực sự đã đạt DoD**?
-- Nhóm nào được cấp quyền và họ được thông báo những giới hạn gì?
-- Có điều kiện bảo mật, riêng tư, dữ liệu, hợp đồng hoặc vận hành nào?
-- Người nào có thẩm quyền quyết định release theo tổ chức?
-- Có giám sát lỗi, hỗ trợ và cách dừng/khôi phục tương xứng không?
-- Những chỉ số và phản hồi nào sẽ được xem sau release?
+- Which scope **truly meets DoD**?
+- Which group gets access, and what limitations are communicated to them?
+- What security, privacy, data, contractual, or operational conditions apply?
+- Who holds authority to approve the release in the organization?
+- Are error monitoring, support, and proportional stop/recovery paths ready?
+- Which metrics and feedback will be reviewed post-release?
 
-**Scrum không quy định một chức danh duy nhất phải phê duyệt mọi release**. Tổ chức cần làm rõ quyền đó, không dùng Sprint Review làm cửa ký mặc định nếu không có ràng buộc thực.
+**Scrum does not prescribe a single job title to approve every release.** The organization must clarify that authority, rather than using Sprint Review as a default sign-off gate when no real constraint requires it.
 
-## 13. Thiết kế kênh phản hồi trước khi viết tính năng
+## 13. Design Feedback Channels Before Coding the Feature
 
-Nếu nhóm xây xong mới hỏi “đo bằng cách nào?”, nhiều dữ liệu cần thiết có thể không được thu hoặc người dùng không biết kênh góp ý.
+If a team finishes building and only then asks "how do we measure this?", crucial data may go uncollected or users may not know where to give feedback.
 
-### 13.1. Phản hồi định tính
+### 13.1. Qualitative feedback
 
-Một số cách phù hợp:
+Suitable methods:
 
-- **Quan sát người học làm nhiệm vụ thật:** họ có tìm đúng câu hỏi, hiểu phản hồi, biết bước tiếp theo không?
-- **Phỏng vấn ngắn sau tác vụ:** hỏi điều gì họ nghĩ sẽ xảy ra và điều gì khiến họ khó hiểu.
-- **Phản hồi từ giảng viên/hỗ trợ:** phát hiện lỗi nội dung, nhu cầu bối cảnh và rào cản không thấy trong số liệu.
-- **Phiên dùng thử có kịch bản:** cho học viên mới giải một câu thay vì chỉ hỏi họ có thích ý tưởng không.
+- **Observe learners performing real tasks:** do they find the right question, understand feedback, and know the next step?
+- **Short post-task interviews:** ask what they expected to happen and what confused them.
+- **Instructor / support feedback:** uncover content errors, contextual needs, and barriers invisible in metrics.
+- **Scripted trial sessions:** have new learners solve a question rather than merely asking if they like the idea.
 
-Câu hỏi hữu ích thường là:
+Useful questions often include:
 
-- “Bạn vừa muốn làm gì khi nhấn nút đó?”
-- “Tại sao bạn dừng ở bước này?”
-- “Bạn hiểu thông báo này theo cách nào?”
-- “Nếu không có lời giải, bạn thường xử lý câu sai ra sao?”
+- "What were you trying to do right when you clicked that button?"
+- "Why did you pause at this step?"
+- "How do you interpret this message?"
+- "Without an explanation, how do you usually handle a wrong answer?"
 
-Nên hạn chế câu hỏi dẫn dắt như “Tính năng mới tiện hơn đúng không?”, vì người dùng có thể trả lời lịch sự thay vì mô tả trải nghiệm thật.
+Avoid leading questions like "The new feature is more convenient, isn't it?", as users may answer politely instead of describing their real experience.
 
-### 13.2. Phản hồi định lượng
+### 13.2. Quantitative feedback
 
-Dùng các sự kiện hoặc chỉ số có ý nghĩa:
+Use meaningful events or metrics:
 
-| Sự kiện/đại lượng | Câu hỏi hỗ trợ | Rủi ro diễn giải |
+| Event / metric | Question supported | Interpretation risk |
 | --- | --- | --- |
-| **QuestionViewed** | Bao nhiêu người thật sự thấy câu hỏi? | Có thể đếm mở lại/trùng nếu không định nghĩa phiên. |
-| **AnswerSubmitted** | Người học đã nộp thành công hay chỉ bấm nút? | Cần phân biệt yêu cầu gửi và xử lý thành công. |
-| **AnswerFeedbackViewed** | Người học có nhìn thấy phản hồi không? | Nhìn thấy không chứng minh hiểu. |
-| **ExplanationOpened** | Có ai tìm lời giải không? | Click cao có thể do hữu ích hoặc do thiếu rõ ràng. |
-| **NextQuestionStarted** | Học viên có tiếp tục luyện tập không? | Phải xét động cơ, độ khó và bối cảnh nhóm. |
-| **ReviewLessonOpened** | Liên kết ôn tập có được dùng không? | Mở bài không đồng nghĩa đã học xong. |
-| **SubmissionError** | Có lỗi nộp bài hoặc timeout không? | Logging thiếu có thể khiến số lỗi thấp giả. |
+| **QuestionViewed** | How many people actually saw the question? | Can count re-opens/duplicates if session is undefined. |
+| **AnswerSubmitted** | Did the learner submit successfully or just click? | Must distinguish request sent from processed successfully. |
+| **AnswerFeedbackViewed** | Did the learner see the feedback? | Seeing does not prove understanding. |
+| **ExplanationOpened** | Did anyone look for the explanation? | High clicks may reflect usefulness or lack of clarity. |
+| **NextQuestionStarted** | Did the learner continue practicing? | Must consider motivation, difficulty, and cohort context. |
+| **ReviewLessonOpened** | Are review links being used? | Opening a lesson does not mean finishing it. |
+| **SubmissionError** | Are there submission errors or timeouts? | Missing logging can make error counts look artificially low. |
 
-### 13.3. Event phải có ngữ nghĩa rõ
+### 13.3. Events must have clear semantics
 
-Đừng ghi cùng tên **AnswerSubmitted** cho cả “người dùng nhấn nút” và “hệ thống xác nhận đã lưu”. Hai sự kiện này hỗ trợ hai câu hỏi khác nhau. Nếu không phân biệt, tỷ lệ hoàn tất có thể bị thổi phồng.
+Do not emit the same **AnswerSubmitted** name for both "user clicked the button" and "system confirmed persistence." Those two events answer different questions. Failing to distinguish them can inflate completion rates.
 
-Một định nghĩa tối thiểu:
+A minimal definition:
 
 ~~~text
 Event: AnswerSubmissionSucceeded
-Đối tượng: người học có quyền trong bài luyện tập đã được hỗ trợ
-Điều kiện phát: hệ thống xử lý và xác nhận kết quả hợp lệ
-Đơn vị đếm: một lần nộp được chấp nhận, có cách xử lý trùng
-Thuộc tính cần thiết: loại câu hỏi, phiên bản trải nghiệm, nhóm thử (nếu hợp lệ)
-Không thu: nội dung cá nhân không cần thiết hoặc dữ liệu nhạy cảm trái mục đích
-Phục vụ: tỷ lệ nộp thành công và phát hiện lỗi theo nhóm/phiên bản
+Subject: authorized learner within a supported practice exercise
+Trigger: system processes and confirms a valid result
+Counting unit: one accepted submission, with deduplication handling
+Required attributes: question type, experience version, trial group (if valid)
+Exclude: unnecessary personal content or sensitive data unrelated to purpose
+Serves: submission success rate and error detection by cohort/version
 ~~~
 
-Sự kiện là **công cụ quan sát**, không phải lý do thu mọi dữ liệu có thể thu. Cần tuân thủ quyền riêng tư, thời gian lưu trữ và cơ chế thông báo/đồng ý theo chính sách áp dụng.
+Events are **observation instruments**, not an excuse to collect every possible datum. Privacy, retention limits, and notice/consent mechanisms must be followed per applicable policy.
 
-## 14. Chọn chỉ số theo giả thuyết, có guardrails
+## 14. Choose Metrics From Hypotheses, With Guardrails
 
-Một nhóm nên tách **chỉ số chính để học**, **chỉ số chất lượng/an toàn không được đánh đổi** và **tín hiệu chẩn đoán**.
+A team should separate **primary learning metrics**, **non-negotiable quality/safety metrics**, and **diagnostic signals**.
 
-### Ví dụ cho I2 – lời giải câu sai
+### Example for I2 – wrong-answer explanations
 
-| Loại | Ví dụ | Mục đích |
+| Type | Example | Purpose |
 | --- | --- | --- |
-| **Outcome gần** | Tỷ lệ người nộp sai nhưng tiếp tục câu ôn tập tiếp theo trong khoảng thời gian được định nghĩa. | Kiểm tra liệu lời giải hỗ trợ tiếp tục học không. |
-| **Tín hiệu hiểu bài** | Người học có thể tự giải thích lý do sai hoặc trả lời câu tương tự sau đó. | Tránh đồng nhất click với học tập. |
-| **Tín hiệu sử dụng** | Tỷ lệ mở lời giải, thời gian đọc phù hợp, phản hồi định tính. | Chẩn đoán giao diện/nội dung. |
-| **Guardrail kỹ thuật** | Tỷ lệ lỗi nộp, độ trễ phản hồi, sự cố phân quyền và dữ liệu. | Phát hiện hại do thay đổi. |
-| **Guardrail trải nghiệm** | Người học không bị che đáp án quá sớm, không bị tăng thao tác gây nhầm. | Bảo vệ người dùng khỏi một cải tiến phản tác dụng. |
-| **Chi phí duy trì** | Thời gian tạo/cập nhật lời giải và số lỗi nội dung. | Đánh giá tính khả thi khi mở rộng. |
+| **Proximal outcome** | Share of wrong-submission users who continue to the next review question within a defined window. | Check whether explanations support continued practice. |
+| **Comprehension signal** | Learners can explain why they erred or answer a similar question afterward. | Avoid equating clicks with learning. |
+| **Usage signal** | Explanation open rate, reasonable reading time, qualitative feedback. | Diagnose UI/content. |
+| **Technical guardrail** | Submission error rate, response latency, authorization and data incidents. | Detect harm caused by the change. |
+| **Experience guardrail** | Learners do not get answers spoiled too early, nor encounter confusing extra clicks. | Protect users from a counterproductive improvement. |
+| **Maintenance cost** | Time to author/update explanations and content defect count. | Assess viability when scaling. |
 
-### 14.1. Mẫu giả thuyết có điều kiện
+### 14.1. Conditional hypothesis template
 
-> “Trong nhóm học viên mới đã đồng ý tham gia thử nghiệm phù hợp, hiển thị lời giải ngắn sau câu sai sẽ làm tăng tỷ lệ tiếp tục câu ôn tập kế tiếp so với trải nghiệm chỉ báo sai. Chúng ta theo dõi lỗi/độ trễ và đánh giá cả phản hồi định tính trước khi quyết định mở rộng.”
+> "Among new learners who appropriately consented to the trial, showing a short explanation after a wrong answer will increase continuation to the next review question compared to a wrong-only experience. We will monitor errors/latency and evaluate qualitative feedback before deciding to expand."
 
-Không cần biến mọi giả thuyết thành một con số độ chính xác cao khi chưa có dữ liệu nền. Nếu chưa biết mức hiện tại, **đo baseline hoặc thử khám phá trước**, rồi đặt ngưỡng ra quyết định phù hợp.
+You do not need to force every hypothesis into a high-precision number before baseline data exists. If current performance is unknown, **measure a baseline or run exploratory trials first**, then set appropriate decision thresholds.
 
-### 14.2. “North Star Metric” không đủ thay cả hệ thống
+### 14.2. A "North Star Metric" cannot replace the whole system
 
-Một chỉ số tổng như “tỷ lệ quay lại học” có thể giúp định hướng, nhưng thường thay đổi vì nhiều yếu tố: kỳ thi, chất lượng nội dung, thời khóa biểu, khuyến mãi. Một lát nhỏ cần **tín hiệu gần với hành vi nó tác động**, đồng thời kiểm tra chất lượng và kết quả dài hạn khi có đủ thời gian.
+An aggregate metric like "return-to-study rate" helps set direction, yet often moves due to many factors: exams, content quality, schedules, or promotions. A small slice needs **signals close to the behavior it affects**, while also checking quality and long-term outcomes once enough time passes.
 
-## 15. Đọc dữ liệu phản hồi mà không tự kết luận quá mức
+## 15. Reading Feedback Data Without Over-Concluding
 
-Giả sử nhóm thử I2 trên hai lớp có số học viên như nhau:
+Suppose the team tests I2 across two classes with equal learner counts:
 
-| Nhóm quan sát | Người từng trả lời sai | Người tiếp tục câu ôn tập | Tỷ lệ quan sát |
+| Observed group | Learners who answered wrong | Learners continuing to review question | Observed rate |
 | --- | ---: | ---: | ---: |
-| **A – chỉ thông báo sai** | 100 | 38 | 38% |
-| **B – có lời giải ngắn** | 100 | 54 | 54% |
+| **A – wrong notice only** | 100 | 38 | 38% |
+| **B – with short explanation** | 100 | 54 | 54% |
 
-Chênh lệch quan sát là:
+The observed difference is:
 
 \[
-54\%-38\%=16\ \text{điểm phần trăm}
+54\%-38\%=16\ \text{percentage points}
 \]
 
-Đây chỉ là **ví dụ dữ liệu minh họa**, không phải kết quả nghiên cứu và **chưa đủ chứng minh lời giải là nguyên nhân**. Hai lớp có thể khác về trình độ, độ khó câu hỏi, người dạy hoặc động lực. Số lượng mẫu và phương pháp phân nhóm có thể chưa đủ để rút kết luận chắc chắn.
+This is purely **illustrative example data**, not real study results, and is **not sufficient to prove the explanation was the cause**. The two classes may differ in skill level, question difficulty, instructors, or motivation. Sample size and grouping method may not support firm conclusions.
 
-### 15.1. Những câu hỏi phải xem trước khi ra quyết định
+### 15.1. Questions to check before deciding
 
-1. Hai nhóm được chọn thế nào? Có ngẫu nhiên hay có khác biệt biết trước?
-2. Câu hỏi và thời điểm thực hiện có tương đương không?
-3. Người học có bị đo trùng nhiều lần hoặc loại khỏi mẫu theo cách gây lệch không?
-4. “Tiếp tục” được định nghĩa là nhấn nút hay thực sự bắt đầu câu kế tiếp?
-5. Có lỗi chỉ xuất hiện ở một phiên bản không?
-6. Lời giải có sai nội dung hoặc vô tình tiết lộ đáp án trước khi nộp không?
-7. Có quan sát định tính để hiểu **vì sao** một số người vẫn rời bỏ không?
-8. Có đủ thời gian và số mẫu để đánh giá ổn định khi mở rộng không?
+1. How were the two groups chosen? Was it randomized or were there known differences?
+2. Were the questions and timing equivalent?
+3. Were learners double-counted or excluded in ways that introduce bias?
+4. Is "continuing" defined as clicking a button or actually starting the next question?
+5. Did errors occur in only one version?
+6. Did explanations contain wrong content or accidentally reveal answers before submission?
+7. Are there qualitative observations explaining **why** some still dropped off?
+8. Is there enough time and sample size to assess stability upon scaling?
 
-Nếu cần đánh giá tác động nhân quả đáng tin hơn, có thể thiết kế **thử nghiệm có đối chứng và phân nhóm phù hợp**, kèm xem xét thống kê và đạo đức thử nghiệm. Trong nhiều tình huống, một **usability test nhỏ** đã đủ chỉ ra lỗi thiết kế cần sửa trước khi làm phép so sánh quy mô lớn.
+If more reliable causal estimation is needed, design a **controlled experiment with appropriate grouping**, considering statistics and experimentation ethics. In many situations, a **small usability test** suffices to reveal design flaws needing fixes before running large-scale comparisons.
 
-### 15.2. Quyết định nên dựa trên bằng chứng và rủi ro
+### 15.2. Decisions should rest on evidence and risk
 
-Một kết quả như trên có thể cho thấy **lời giải đáng tiếp tục khám phá**, chứ không tự động cho phép mở cho toàn bộ người dùng. Nếu lỗi nộp bài tăng hoặc nội dung lời giải thiếu chính xác, nhóm cần khắc phục trước.
+A result like the one above may indicate **explanations are worth exploring further**, not automatic permission to open to all users. If submission errors rise or explanation accuracy is lacking, the team must fix those first.
 
-**Đừng tối ưu chỉ số bằng cách gây hại trải nghiệm.** Ví dụ, buộc người học nhấn “Câu tiếp theo” mới đóng hộp thoại có thể làm số lần nhấn tăng mà không cải thiện hiểu bài.
+**Do not optimize a metric by harming the experience.** For example, forcing learners to click "Next question" just to close a dialog can inflate clicks without improving comprehension.
 
-## 16. Tối ưu thời gian đến phản hồi bằng số đo dòng công việc
+## 16. Optimizing Time to Feedback via Workflow Metrics
 
-Lát nhỏ có thể làm nhanh hơn, nhưng nếu nằm chờ review, kiểm thử hoặc release lâu, phản hồi người dùng vẫn đến muộn.
+Small slices can be built faster, yet if they sit waiting for review, testing, or release, user feedback still arrives late.
 
-### 16.1. Bốn mốc cần phân biệt
+### 16.1. Four milestones to distinguish
 
-- **Lead time:** thời gian từ điểm yêu cầu được ghi nhận/chấp nhận đến mốc hoàn tất theo chính sách đã định nghĩa.
-- **Cycle time:** thời gian từ lúc công việc bắt đầu tới khi hoàn tất theo Definition of Workflow.
-- **Time from Done to Released:** khoảng chờ sau khi Increment đạt DoD tới khi nhóm người dùng có thể sử dụng.
-- **Time to feedback:** thời gian từ lúc đặt câu hỏi/ra quyết định thử đến khi có bằng chứng đủ để cân nhắc bước tiếp theo.
+- **Lead time:** time from when a request is recorded/accepted to completion per defined policy.
+- **Cycle time:** time from when work begins to completion per the Definition of Workflow.
+- **Time from Done to Released:** waiting time after an Increment meets DoD until user groups can use it.
+- **Time to feedback:** time from posing a question/deciding to test until sufficient evidence exists to consider the next step.
 
-Nhóm cần **công bố ranh giới đo**. Một story có thể Done vào ngày 4, release ngày 6 và có phản hồi sau ngày 9; không nên báo “feedback lead time 4 ngày” chỉ vì cycle time tới Done là bốn ngày.
+Teams must **publish measurement boundaries**. A story might be Done on day 4, released on day 6, and yield feedback after day 9; do not report "feedback lead time of 4 days" just because cycle time to Done was four days.
 
-### 16.2. Ví dụ bản đồ luồng một lát nhỏ
+### 16.2. Example flow map of a small slice
 
 ~~~mermaid
 flowchart LR
-    A["Làm rõ và chia lát\n0,5 ngày"] --> B["Chờ quyết định nội dung\n1 ngày"]
-    B --> C["Lập trình + test\n1,5 ngày"]
-    C --> D["Chờ review\n1 ngày"]
-    D --> E["Tích hợp, đạt DoD\n0,5 ngày"]
-    E --> F["Chờ đủ điều kiện release\n0,5 ngày"]
-    F --> G["Thử với học viên\n1 ngày"]
-    G --> H["Phân tích phản hồi và quyết định"]
+    A["Clarify & slice\n0.5 days"] --> B["Wait for content decision\n1 day"]
+    B --> C["Code + test\n1.5 days"]
+    C --> D["Wait for review\n1 day"]
+    D --> E["Integrate, meet DoD\n0.5 days"]
+    E --> F["Wait for release readiness\n0.5 days"]
+    F --> G["Trial with learners\n1 day"]
+    G --> H["Analyze feedback & decide"]
 ~~~
 
-Tổng thời lượng minh họa từ bắt đầu làm rõ đến hoàn tất thử là:
+Illustrative total duration from start of clarification to completion of the trial:
 
 \[
-0{,}5+1+1{,}5+1+0{,}5+0{,}5+1=6\ \text{ngày làm việc}
+0.5+1+1.5+1+0.5+0.5+1=6\ \text{working days}
 \]
 
-Trong ví dụ, phần **chờ** là 2,5 ngày (quyết định nội dung, review và release). Nếu rút thời gian lập trình từ 1,5 xuống 1 ngày nhưng giữ nguyên các hàng chờ, phản hồi chỉ tới sớm hơn 0,5 ngày. Nhóm nên xem các điểm nghẽn thực trước khi tăng tốc code.
+In this example, **waiting** accounts for 2.5 days (content decisions, review, and release). Cutting coding time from 1.5 to 1 day while keeping all queues unchanged only brings feedback 0.5 days earlier. Teams should inspect real bottlenecks before pushing coding speed.
 
-Các số liệu trên là **giả định minh họa**, không phải chuẩn thời gian cho mọi story hoặc năng lực cá nhân.
+These figures are **illustrative assumptions**, not standard durations for every story or individual capacity.
 
-### 16.3. Theo dõi thêm các tín hiệu
+### 16.3. Additional signals to monitor
 
-| Chỉ số | Dùng để hiểu | Lưu ý |
+| Metric | Used to understand | Caution |
 | --- | --- | --- |
-| **WIP (work in progress)** | Có quá nhiều lát đang dở không? | WIP cao thường làm hàng chờ dài; ngưỡng theo bối cảnh. |
-| **Work item age** | Lát nào đang mở quá lâu và vì sao? | Hỗ trợ xử lý blocker, không xếp hạng cá nhân. |
-| **Throughput** | Hệ thống hoàn tất được bao nhiêu mục trong một khoảng? | Đếm nhiều ticket hơn không tự chứng minh giá trị. |
-| **Blocked time** | Đang chờ quyền, nội dung, review hoặc môi trường bao lâu? | Ghi lý do rõ, tránh giấu điểm nghẽn. |
-| **Lỗi sau release** | Giao sớm có làm chất lượng giảm không? | Đọc cùng mức nghiêm trọng, số người bị ảnh hưởng. |
-| **Thời gian tới phản hồi hữu ích** | Nhóm học và thay đổi ưu tiên nhanh không? | Nhanh nhưng dữ liệu sai lệch có thể gây quyết định tệ. |
+| **WIP (work in progress)** | Are too many slices half-done? | High WIP usually lengthens queues; thresholds are contextual. |
+| **Work item age** | Which slice has been open too long and why? | Supports resolving blockers, not ranking individuals. |
+| **Throughput** | How many items does the system finish per period? | Closing more tickets does not by itself prove value. |
+| **Blocked time** | How long are items waiting on permissions, content, reviews, or environments? | Record reasons clearly; avoid hiding bottlenecks. |
+| **Post-release defects** | Is early delivery reducing quality? | Read alongside severity and affected user count. |
+| **Time to useful feedback** | Is the team learning and reprioritizing quickly? | Fast yet biased data can lead to poor decisions. |
 
-### 16.4. Đừng dùng kích thước story để chấm năng suất cá nhân
+### 16.4. Do not use story size to grade individual productivity
 
-Nếu dùng story points, điểm chỉ hỗ trợ trao đổi/ước lượng theo bối cảnh nhóm. Không nên quy “người A làm 13 points” thành năng suất hơn “người B làm 8 points”. Nhiều công việc quan trọng như kiểm thử, hỗ trợ review, gỡ phụ thuộc và chăm sóc chất lượng là đóng góp tập thể.
+If story points are used, points only support team-level conversation and estimation. Never equate "person A did 13 points" with higher productivity than "person B did 8 points." Many vital contributions—testing, helping with reviews, clearing dependencies, and safeguarding quality—are collective efforts.
 
-## 17. Scrum: dùng Sprint Goal và Product Backlog để chọn lát có giá trị
+## 17. Scrum: Using Sprint Goal and Product Backlog to Pick Valuable Slices
 
-Trong **Scrum**, người dùng và kết quả sản phẩm được kết nối với những cấu trúc có mục đích:
+In **Scrum**, users and product outcomes connect to purposeful structures:
 
-- **Product Owner:** chịu trách nhiệm tối đa hóa giá trị và quản lý Product Backlog hiệu quả, bao gồm thứ tự các mục.
-- **Developers:** chọn các Product Backlog Items cho Sprint trong Sprint Planning sau trao đổi và tự lập kế hoạch thực hiện để tạo Increment đạt DoD.
-- **Scrum Master:** hỗ trợ Scrum được áp dụng đúng, Scrum Team hiệu quả, giúp trở ngại được tháo gỡ.
-- **Product Goal:** định hướng dài hạn của sản phẩm.
-- **Sprint Goal:** mục tiêu chung trong Sprint, giúp nhóm thích ứng kế hoạch mà vẫn tập trung.
-- **Increment/DoD:** tiêu chuẩn có thể sử dụng, không chỉ “đã làm một phần”.
-- **Sprint Review:** kiểm tra kết quả Sprint và cùng bên liên quan xác định điều chỉnh tiếp theo; **không phải cổng bắt buộc để release**.
-- **Sprint Retrospective:** cải tiến cách phối hợp và chất lượng, gồm cả năng lực chia lát/thu phản hồi.
+- **Product Owner:** accountable for maximizing value and effective Product Backlog management, including ordering items.
+- **Developers:** select Product Backlog Items for the Sprint during Sprint Planning after discussion and plan the work to create a DoD-compliant Increment.
+- **Scrum Master:** supports proper Scrum adoption and Scrum Team effectiveness, helping remove impediments.
+- **Product Goal:** long-term product objective.
+- **Sprint Goal:** shared objective within the Sprint, allowing plan adaptation while maintaining focus.
+- **Increment / DoD:** usable quality standard, not just "partially done."
+- **Sprint Review:** inspects Sprint outcomes and collaborates with stakeholders on next adaptations; **not a mandatory release gate**.
+- **Sprint Retrospective:** improves collaboration and quality, including slicing and feedback-gathering capability.
 
-### 17.1. Một Sprint Goal tốt không phải danh sách ticket
+### 17.1. A good Sprint Goal is not a ticket list
 
-**Danh sách yếu:** “Hoàn thành UI, API, database và ba báo cáo.”
+**Weak list:** "Finish UI, API, database, and three reports."
 
-**Mục tiêu có giá trị hơn:**
+**More valuable goal:**
 
-> “Học viên mới có thể làm một câu trắc nghiệm Java và nhận phản hồi đúng/sai đáng tin cậy để tiếp tục luyện tập.”
+> "New learners can complete one Java multiple-choice question and receive reliable right/wrong feedback to continue practicing."
 
-Một Sprint có thể tạo **nhiều Increment**, nhưng không nhất thiết mọi PBI phải phát hành riêng. Những lát nhỏ giúp nhóm có cơ hội giao/phản hồi trước Sprint Review khi thích hợp.
+One Sprint can produce **multiple Increments**, though not every PBI needs a separate release. Small slices give the team opportunities to deliver/gather feedback before Sprint Review when appropriate.
 
-### 17.2. Khi phản hồi đến giữa Sprint
+### 17.2. When feedback arrives mid-Sprint
 
-Nếu I1 được thử sớm và học viên hiểu nhầm phản hồi, Developers và PO trao đổi tác động tới Sprint Goal. Có thể điều chỉnh Sprint Backlog để giải quyết vấn đề quan trọng, giữ DoD và mục tiêu chung. **Không nên bắt nhóm làm tất cả ticket ban đầu bất chấp bằng chứng**.
+If I1 is tried early and learners misunderstand the feedback, Developers and the PO discuss the impact on the Sprint Goal. The Sprint Backlog can be adapted to address important issues while preserving DoD and the shared goal. **Do not force the team to finish all initial tickets regardless of evidence.**
 
-Tuy nhiên, nhận phản hồi mới không có nghĩa bất kỳ ai cũng được giao task trực tiếp làm thay đổi kế hoạch ngầm. Trong Scrum, Product Owner chịu trách nhiệm thứ tự Product Backlog, Developers quản lý kế hoạch thực hiện, còn các bên phối hợp minh bạch.
+However, receiving new feedback does not mean anyone can drop in tasks directly to alter plans informally. In Scrum, the Product Owner is accountable for Product Backlog ordering, Developers manage the implementation plan, and everyone collaborates transparently.
 
-## 18. Kanban và XP: giảm lãng phí trước khi tăng tốc release
+## 18. Kanban and XP: Reducing Waste Before Speeding Up Releases
 
-### 18.1. Kanban: nhìn thấy nơi một lát đang chờ
+### 18.1. Kanban: seeing where a slice waits
 
-Một bảng luồng minh họa:
+An illustrative flow board:
 
 ~~~text
 Ready -> Develop (WIP <= 3) -> Review (WIP <= 2) -> Verify -> Done
@@ -694,383 +694,383 @@ Ready -> Develop (WIP <= 3) -> Review (WIP <= 2) -> Verify -> Done
 Done -> Release ready -> Released -> Feedback observed
 ~~~
 
-Các cột và giới hạn WIP trên chỉ là **ví dụ thiết kế**, không phải cấu trúc Kanban bắt buộc. Nếu các lát nhỏ liên tục nằm chờ review ba ngày, hãy xử lý hàng chờ và khả năng review, không tiếp tục mở thêm việc mới để mọi người “có task”.
+These columns and WIP limits are only **design examples**, not a mandatory Kanban structure. If small slices repeatedly sit in Review for three days, fix the queue and review capacity rather than pulling more new work so everyone "has a task."
 
-**Chính sách hữu ích:** khi cột Review đầy, Developers ưu tiên giúp các mục đang chờ hoàn tất hoặc làm rõ trở ngại; chỉ kéo việc mới khi phù hợp. Cần có đường riêng cho sự cố khẩn khi sản phẩm yêu cầu, với tiêu chí rõ để tránh mọi yêu cầu đều thành expedite.
+**Useful policy:** when the Review column is full, Developers prioritize helping items waiting to finish or clearing blockers; only pull new work when appropriate. An explicit expedite path for urgent incidents can exist if the product requires it, with strict criteria so not every request becomes urgent.
 
-### 18.2. XP: giữ chất lượng ở mỗi lát
+### 18.2. XP: preserving quality on every slice
 
-Các thực hành **Extreme Programming (XP)** hỗ trợ giao tăng dần:
+**Extreme Programming (XP)** practices support incremental delivery:
 
-- **TDD:** viết kiểm thử cho hành vi mong đợi, triển khai đủ, rồi refactor.
-- **Continuous Integration:** tích hợp thường xuyên, phát hiện lỗi sớm.
-- **Refactoring:** giữ khả năng thay đổi khi các lát liên tục được bổ sung.
-- **Pair Programming/review:** trao đổi hiểu biết nghiệp vụ và giảm thiếu sót.
-- **Simple Design:** chưa xây AI, hàng chục cấu hình hoặc kiến trúc dự đoán nếu lát đầu không cần.
-- **Small Releases:** tạo khả năng phản hồi với phạm vi phù hợp, không xem ngày cuối Sprint là cửa release mặc định.
+- **TDD:** write tests for expected behavior, implement just enough, then refactor.
+- **Continuous Integration:** integrate frequently, catch defects early.
+- **Refactoring:** preserve adaptability as slices are continuously added.
+- **Pair Programming / review:** share domain understanding and reduce oversights.
+- **Simple Design:** avoid building AI, dozens of settings, or speculative architecture if the first slice does not need them.
+- **Small Releases:** enable feedback at an appropriate scope without treating the Sprint's last day as a default release gate.
 
-Những thực hành này không loại bỏ nhu cầu hiểu người dùng. Nhóm có thể viết mã rất tốt cho một tính năng **không ai cần**. Vì vậy, kỹ thuật và phản hồi giá trị phải đi cùng nhau.
+These practices do not eliminate the need to understand users. A team can write clean code for a feature **nobody needs**. Therefore, engineering excellence and value feedback must go together.
 
-### 18.3. Lean: tối ưu toàn bộ vòng học hỏi
+### 18.3. Lean: optimizing the entire learning loop
 
-Một nhóm có thể phát hành hằng ngày nhưng **không quan sát người dùng**, hoặc thu hàng trăm ý kiến nhưng **không thay đổi backlog**. Lean nhắc nhóm xem toàn bộ luồng từ nhu cầu → Increment → sử dụng → học → quyết định, giảm **chờ, bàn giao, làm lại và WIP**.
+A team can release daily yet **never observe users**, or collect hundreds of comments without **changing the backlog**. Lean reminds teams to look across the whole flow from need → Increment → usage → learning → decision, reducing **waiting, handoffs, rework, and WIP**.
 
-## 19. Phụ thuộc liên nhóm không được trở thành lý do để trì hoãn mọi phản hồi
+## 19. Cross-Team Dependencies Must Not Delay All Feedback
 
-Một lát đầu cuối có thể đi qua **nhiều nhóm chuyên môn**: nội dung câu hỏi, ứng dụng web, dịch vụ chấm điểm, Identity và vận hành. Nếu mỗi nhóm chỉ hoàn tất phần mình rồi bàn giao tuần tự, nhóm sản phẩm có thể không nhận được Increment đúng hạn.
+An end-to-end slice may cross **multiple specialist teams**: question content, web app, grading service, Identity, and operations. If each group only completes its layer and hands off sequentially, the product team may not get an Increment on time.
 
-### 19.1. Phối hợp theo hành vi thay vì giao nguyên tầng
+### 19.1. Collaborate by behavior instead of handing off full layers
 
-| Tình huống | Cách dễ gây chờ | Cách phối hợp có giá trị hơn |
+| Situation | Delay-prone approach | Higher-value collaboration |
 | --- | --- | --- |
-| API chấm điểm và UI | Backend hoàn thành toàn bộ API, sau đó frontend bắt đầu. | Thống nhất hợp đồng cho một câu hỏi, tích hợp lát đầu sớm. |
-| Nội dung lời giải | Đợi giảng viên biên soạn mọi lời giải toàn khóa. | Chọn vài câu quan trọng có lời giải được kiểm chứng để thử giá trị. |
-| Quyền truy cập | “Tính năng xong rồi mới nhờ Identity kiểm tra.” | Làm rõ quyền ngay khi chia lát, có negative tests từ đầu. |
-| Môi trường test | Đợi cuối Sprint mới có môi trường tích hợp. | Thiết lập môi trường và test hợp đồng phù hợp sớm. |
-| Quyết định release | Đợi cuộc họp định kỳ không có nghĩa vụ thực. | Công khai điều kiện release, đầu mối và phương án đưa vào thử khi đủ chuẩn. |
+| Grading API and UI | Backend finishes the whole API, then frontend starts. | Agree on the contract for one question; integrate the first slice early. |
+| Explanation content | Wait for instructors to author explanations for the whole course. | Pick a few key questions with verified explanations to test value. |
+| Access control | "Ask Identity to review once the feature is done." | Clarify permissions when slicing, with negative tests from the start. |
+| Test environment | Wait until end of Sprint for an integration environment. | Set up environments and contract tests early. |
+| Release decision | Wait for a recurring meeting with no real obligation. | Publish release conditions, owners, and criteria to trial once ready. |
 
-### 19.2. Một thay đổi hợp đồng cần có chủ sở hữu
+### 19.2. A contract change needs an owner
 
-Nếu dịch vụ chấm điểm thay cấu trúc phản hồi, UI và phần lưu tiến độ có thể bị ảnh hưởng. Cần xác định **ai sở hữu hợp đồng, consumer nào phụ thuộc, kiểm thử tương thích và thời điểm chuyển đổi**.
+If the grading service alters response structure, the UI and progress-saving layer may be affected. Identify **who owns the contract, which consumers depend on it, compatibility tests, and cutover timing**.
 
-Không nên tạo một lát “đầu cuối” giả bằng cách bỏ tích hợp thật rồi tuyên bố Done. **Mock/prototype** có ích để khám phá, nhưng phải được gọi đúng trạng thái và rủi ro.
+Do not fake an "end-to-end" slice by skipping real integration and declaring Done. **Mocks/prototypes** are useful for discovery, but must be labeled accurately with their state and risks.
 
-### 19.3. Chia theo giá trị có thể cần hợp tác liên chức năng
+### 19.3. Value slicing may require cross-functional collaboration
 
-Một story nhỏ về người học có thể chứa nhiều task kỹ thuật. Điều đó không làm story “quá to” nếu nhóm có khả năng phối hợp, triển khai và kiểm chứng trong khoảng hợp lý. **Đừng biến mọi task thành story** chỉ để báo số lượng hoàn tất tăng.
+A small learner story may contain several technical tasks. That does not make the story "too big" if the team can coordinate, implement, and verify it within a reasonable timeframe. **Do not turn every task into a story** just to report higher completion counts.
 
-## 20. Phản hồi sớm và quyền riêng tư: không thử nghiệm bằng mọi giá
+## 20. Early Feedback and Privacy: Do Not Experiment at All Costs
 
-Thử sản phẩm sớm trên người dùng thật đặt ra trách nhiệm rõ về an toàn và sự tin cậy.
+Testing products early on real users brings clear responsibilities for safety and trust.
 
-### 20.1. Các nguyên tắc thực hành
+### 20.1. Practical principles
 
-- **Giới hạn thu thập dữ liệu** theo câu hỏi cần kiểm chứng; không ghi đáp án cá nhân hoặc thông tin nhận dạng không cần thiết.
-- **Phân quyền đúng** cho người học, giảng viên và bộ phận hỗ trợ.
-- **Thông báo mục đích và cơ chế tham gia** thử nghiệm theo chính sách/pháp luật áp dụng; tôn trọng lựa chọn của người dùng.
-- **Không làm sai lệch trải nghiệm học quan trọng** hoặc cố ý gây bất lợi cho người học chỉ để tăng chỉ số.
-- **Không giấu chức năng còn giới hạn:** phạm vi thử phải được mô tả trung thực.
-- **Có phương án hỗ trợ khi xảy ra lỗi**, kể cả khi chỉ mở cho nhóm nhỏ.
-- **Không sử dụng dữ liệu nhạy cảm trong log, ảnh chụp hoặc test** nếu không có cơ chế kiểm soát phù hợp.
-- **Đảm bảo khả năng tiếp cận** ở mức cần thiết; người học sử dụng thiết bị/công nghệ hỗ trợ không nên bị loại khỏi thiết kế mặc định mà không được cân nhắc.
+- **Limit data collection** to the question being validated; do not log personal answers or unnecessary identifying info.
+- **Enforce proper permissions** for learners, instructors, and support staff.
+- **Disclose purpose and participation mechanisms** for trials per applicable policies/laws; respect user choice.
+- **Do not degrade essential learning experiences** or deliberately disadvantage learners just to boost a metric.
+- **Do not hide limitations:** trial scope must be described honestly.
+- **Provide support when errors occur**, even when open only to a small group.
+- **Do not use sensitive data in logs, screenshots, or tests** without appropriate controls.
+- **Ensure accessibility** at a necessary level; learners using assistive tech/devices should not be excluded by default without consideration.
 
-### 20.2. Canary không thay cho chất lượng
+### 20.2. Canary does not replace quality
 
-Một lỗi phân quyền nghiêm trọng ảnh hưởng 1% người dùng vẫn là lỗi nghiêm trọng. **Rollout nhỏ chỉ giới hạn phạm vi tiếp xúc**, không hợp thức hóa phần chưa đạt DoD.
+A severe authorization bug affecting 1% of users is still a severe bug. **Small rollouts only limit exposure scope**; they do not legitimize work failing the DoD.
 
-### 20.3. Feature flag không chữa được lỗi dữ liệu
+### 20.3. Feature flags do not fix data defects
 
-Tắt flag có thể ngăn người dùng truy cập giao diện, nhưng không tự hoàn tác dữ liệu đã ghi sai, sự kiện đã phát hoặc tác vụ nền đã chạy. Với lát liên quan tới lịch sử bài làm, cần đánh giá **tính nhất quán dữ liệu và phương án khôi phục**, không chỉ có nút bật/tắt.
+Turning off a flag can block UI access, but does not automatically undo miswritten data, emitted events, or already executed background jobs. For slices touching exercise history, assess **data consistency and recovery plans**, not just an on/off toggle.
 
-## 21. Khi nào nên dừng, mở rộng hoặc đổi hướng?
+## 21. When to Stop, Expand, or Pivot
 
-Mục đích phản hồi không phải xác nhận trước quyết định của nhóm, mà là **giảm bất định và đưa ra quyết định tốt hơn**.
+The goal of feedback is not to rubber-stamp the team's prior decision, but to **reduce uncertainty and make better decisions**.
 
-### Khung quyết định sau một lát
+### Post-slice decision framework
 
-| Kết quả quan sát | Câu hỏi cần hỏi | Hành động phù hợp có thể chọn |
+| Observed result | Question to ask | Suitable actions to choose from |
 | --- | --- | --- |
-| Người dùng hoàn tất tác vụ, chất lượng ổn, giá trị phù hợp. | Cần tăng phạm vi hay còn điều cần xác nhận? | Mở rộng theo giai đoạn hoặc chọn lát tiếp. |
-| Người dùng tìm thấy nhưng không hiểu phản hồi. | Ngôn ngữ/giao diện có gây nhầm không? | Sửa tương tác cơ bản trước khi thêm tính năng. |
-| Người dùng không mở tính năng. | Có vấn đề về nhu cầu, khả năng tìm thấy, phân quyền hay cách tuyển mẫu? | Phỏng vấn/quan sát thêm, có thể thay vị trí hoặc giả thuyết. |
-| Nhiều người click lời giải nhưng vẫn không làm tiếp. | Nội dung có khó hiểu, sai hoặc không gắn ngữ cảnh? | Cải thiện nội dung, kiểm tra năng lực hiểu bài. |
-| Lỗi nộp bài tăng. | Có vi phạm DoD, hạ tầng hoặc tải mới? | Hạn chế rollout, khắc phục, phân tích nguyên nhân. |
-| Dữ liệu không đủ kết luận. | Mẫu, cách đo hoặc thời gian có phù hợp không? | Điều chỉnh thí nghiệm/đo, chưa tuyên bố thắng. |
-| Giả định giá trị không được hỗ trợ. | Có giải pháp đơn giản khác đáng thử không? | Đổi hướng hoặc dừng đầu tư, cập nhật Product Backlog. |
+| Users complete the task, quality is stable, value fits. | Should we expand scope or is more confirmation needed? | Expand in stages or pick the next slice. |
+| Users find it yet misunderstand the feedback. | Are wording/UI causing confusion? | Fix basic interaction before adding features. |
+| Users do not open the feature. | Is it an issue of need, discoverability, permissions, or sampling? | Interview/observe more; possibly change placement or hypothesis. |
+| Many click explanations yet still quit. | Is content confusing, inaccurate, or lacking context? | Improve content, test comprehension. |
+| Submission errors rise. | Is DoD, infrastructure, or new load violated? | Restrict rollout, fix, run root-cause analysis. |
+| Data inconclusive. | Are sample, measurement, or duration appropriate? | Adjust experiment/measurement; do not declare win yet. |
+| Value hypothesis unsupported. | Is there a simpler alternative worth trying? | Pivot or stop investment; update Product Backlog. |
 
-Đừng áp ngưỡng máy móc cho mọi sản phẩm. Điều quan trọng là **nêu tiêu chí ra quyết định trước khi nhìn số liệu**, nhưng vẫn chấp nhận phát hiện bất ngờ và xem các rủi ro không dự báo được.
+Do not apply mechanical thresholds to every product. What matters is **stating decision criteria before looking at numbers**, while staying open to unexpected findings and unforeseen risks.
 
-### 21.1. Một kết quả “thất bại” có thể tiết kiệm đầu tư
+### 21.1. A "failed" result can save investment
 
-Nếu I2 cho thấy lời giải do giảng viên biên soạn không cải thiện việc người học tiếp tục, nhóm có thể **dừng kế hoạch xây AI giải thích hàng loạt** và tìm nguyên nhân. Đó là một kết quả học tập hữu ích, không nhất thiết là thất bại quản lý dự án.
+If I2 shows that instructor-authored explanations do not improve continuation, the team can **halt plans to build mass AI explanations** and investigate why. That is a valuable learning result, not necessarily a project-management failure.
 
-Mục tiêu không phải mỗi giả thuyết đều đúng, mà là **kiểm tra giả định quan trọng trước khi đầu tư sâu**.
+The goal is not for every hypothesis to be right, but to **test important assumptions before investing heavily**.
 
-## 22. Những anti-patterns khi chia Increment
+## 22. Anti-Patterns When Slicing Increments
 
-| Anti-pattern | Vì sao gây hại | Cách điều chỉnh |
+| Anti-pattern | Why it harms | Correction |
 | --- | --- | --- |
-| **Chia theo database/API/UI** | Mỗi phần riêng lẻ không tạo hành vi người dùng; phản hồi chờ tích hợp. | Chia lát dọc có luồng đầu cuối và DoD. |
-| **“MVP” là bản thiếu an toàn** | Gây lỗi dữ liệu, lộ quyền hoặc làm mất niềm tin. | Giảm phạm vi tính năng, không hạ điều kiện chất lượng. |
-| **Mở mọi story cùng lúc** | WIP cao, nhiều việc gần xong, ít kết quả Done. | Giới hạn WIP, ưu tiên hoàn tất lát nhỏ. |
-| **Tính năng đầu tiên chứa mọi biến thể** | Chi phí và bất định cao, học được muộn. | Bắt đầu với một luồng phổ biến có giá trị, giới hạn công khai. |
-| **Chỉ làm prototype rồi báo Done** | Chưa có Increment tích hợp, không đủ bằng chứng hành vi thật. | Phân biệt prototype với phần sản phẩm đã đạt DoD. |
-| **Không định nghĩa câu hỏi học tập** | Thu nhiều dữ liệu nhưng không biết quyết định gì. | Gắn từng lát với giả thuyết và tín hiệu cụ thể. |
-| **Chỉ đếm click để suy ra hiểu bài** | Click có thể tăng vì khó hiểu hoặc thao tác bắt buộc. | Đo outcome gần hơn và hỏi người học. |
-| **Chạy A/B không kiểm tra nhóm và mẫu** | Sai lệch do cohort, mùa vụ hoặc cách đo. | Công khai giới hạn, kiểm soát yếu tố quan trọng. |
-| **Đợi cuối Sprint mới cho ai thử** | Feedback đến muộn dù Increment đã Done. | Bàn giao/release khi đủ điều kiện, Sprint Review không là cổng mặc định. |
-| **Release liên tục mà không quan sát** | Output tăng, nhưng không biết giá trị hoặc lỗi. | Thiết kế telemetry và kênh feedback trước release. |
-| **Hạ Definition of Done để báo nhiều Increment** | Chất lượng giảm, các lát sau chịu nợ lớn. | Giữ DoD, giảm phạm vi hoặc xử lý nút thắt. |
-| **Chia chuyện kỹ thuật thành ticket nhỏ để tăng throughput** | Số ticket đẹp, người dùng vẫn chưa nhận giá trị. | Phân biệt task và PBI/Increment; dùng outcome. |
-| **Nhồi nhiều giả thuyết vào một thí nghiệm** | Không biết phần nào tạo tác động. | Thử giả định quan trọng với thay đổi đủ đơn giản. |
-| **Không xử lý phản hồi trái giả thuyết** | Roadmap không đổi dù dữ liệu cảnh báo. | Cập nhật Product Backlog, chọn tiếp tục/đổi/dừng. |
-| **Canary làm lý do bỏ bảo mật** | Nhóm nhỏ vẫn có người dùng thật và dữ liệu thật. | Giữ chuẩn bắt buộc, chỉ giới hạn rollout khi đủ điều kiện. |
-| **Coi story points là tốc độ cá nhân** | Khuyến khích ước lượng phình và chia ticket vụn. | Dùng số đo hệ thống, chất lượng và giá trị. |
-| **Lát đầu không có ai dùng thử** | Không nhận được phản hồi dù code hoàn chỉnh. | Xác định cohort, điều kiện release và kênh phản hồi sớm. |
-| **Chờ mọi tính năng mới có tài liệu/hỗ trợ** | Có thể trì hoãn giá trị không cần thiết. | Chuẩn bị tài liệu/hỗ trợ **đúng phạm vi lát được mở**, không làm trọn roadmap trước. |
+| **Splitting by database/API/UI** | Isolated parts create no user behavior; feedback waits on integration. | Cut vertical slices with end-to-end flow and DoD. |
+| **"MVP" as an unsafe build** | Causes data corruption, permission leaks, or loss of trust. | Reduce feature scope, never lower quality conditions. |
+| **Starting all stories at once** | High WIP, lots of nearly-done work, few Done results. | Limit WIP, prioritize finishing small slices. |
+| **First feature includes all variants** | High cost and uncertainty, late learning. | Start with one common valuable flow, transparently scoped. |
+| **Building only a prototype and calling it Done** | No integrated Increment, insufficient real-behavior evidence. | Distinguish prototypes from DoD-compliant product increments. |
+| **Not defining learning questions** | Lots of data collected with no clarity on what to decide. | Tie each slice to a specific hypothesis and signal. |
+| **Counting clicks to infer comprehension** | Clicks can rise from confusion or forced steps. | Measure closer outcomes and ask learners. |
+| **Running A/B without checking groups/samples** | Distorted by cohorts, seasonality, or measurement changes. | Disclose limits, control key confounders. |
+| **Waiting until end of Sprint for anyone to try** | Feedback arrives late even when Increments are Done. | Deliver/release when ready; Sprint Review is not a default gate. |
+| **Releasing continuously without observing** | Output increases, yet value or errors remain unknown. | Design telemetry and feedback channels pre-release. |
+| **Lowering DoD to report more Increments** | Quality drops; later slices pay heavy debt. | Protect DoD; shrink scope or fix bottlenecks. |
+| **Splitting technical work into tiny tickets to boost throughput** | Ticket counts look good while users still receive no value. | Distinguish tasks from PBIs/Increments; use outcomes. |
+| **Stuffing multiple hypotheses into one test** | Impossible to tell which change caused the effect. | Test key assumptions with simple enough changes. |
+| **Ignoring feedback that contradicts hypotheses** | Roadmap stays unchanged despite warning data. | Update Product Backlog; choose continue/change/stop. |
+| **Using canary as an excuse to skip security** | Small groups still contain real users and real data. | Keep mandatory standards; only limit rollout when ready. |
+| **Treating story points as individual speed** | Encourages inflated estimates and fragmented tickets. | Use systemic, quality, and value measures. |
+| **First slice has no trial users** | Zero feedback even though code is complete. | Identify cohort, release conditions, and feedback channels early. |
+| **Waiting for docs/support for all future features** | Can delay value unnecessarily. | Prepare docs/support **matching the opened slice scope**, not the whole roadmap upfront. |
 
-## 23. Workshop nhanh: chia một epic thành lát nhận phản hồi
+## 23. Quick Workshop: Splitting an Epic Into Feedback Slices
 
-Một nhóm có thể thực hiện workshop với Product Owner, Developers và người hiểu nghiệp vụ/kiểm thử. Scrum Master hoặc người hỗ trợ luồng có thể giúp cuộc trao đổi hiệu quả.
+A team can run a workshop with the Product Owner, Developers, and domain/testing specialists. A Scrum Master or flow facilitator can help make the discussion effective.
 
-### Bước 1 — Nêu outcome và người dùng
+### Step 1 — State the outcome and user
 
-Viết một câu:
+Write one sentence:
 
-> “Chúng ta muốn **[nhóm người dùng]** đạt được **[kết quả]**, vì hiện họ gặp **[vấn đề quan sát]**.”
+> "We want **[user group]** to achieve **[result]**, because they currently face **[observed problem]**."
 
-Ví dụ: “Học viên mới hiểu vì sao chọn sai và biết ôn tiếp, vì nhiều người rời bài sau khi xem thông báo sai”.
+Example: "New learners understand why they chose wrong and know how to review next, because many leave the exercise after seeing an error notice."
 
-### Bước 2 — Liệt kê giả định chưa biết
+### Step 2 — List unknown assumptions
 
-Tách giả định về nhu cầu, cách dùng, khả thi kỹ thuật, chất lượng, bảo mật, dữ liệu và năng lực vận hành. Đánh dấu **tác động lớn và tự tin thấp**.
+Separate assumptions about desirability, usability, technical feasibility, quality, security, data, and operational capacity. Highlight **high-impact and low-confidence** items.
 
-### Bước 3 — Vẽ hành trình người dùng
+### Step 3 — Sketch the user journey
 
-Ví dụ:
+Example:
 
-> Mở câu hỏi → chọn đáp án → nộp → xem phản hồi → hiểu lý do → chọn bước ôn tập → quay lại làm tiếp.
+> Open question → pick answer → submit → view feedback → understand reason → pick review step → return and continue.
 
-Nhóm tìm **đoạn nhỏ đầu tiên có thể hoàn tất đầu cuối**. Nếu đoạn vẫn lớn, giới hạn loại câu, nhóm người dùng, nội dung hoặc quy tắc, không bỏ tiêu chuẩn chất lượng.
+The team looks for **the smallest first segment that can finish end-to-end**. If the segment is still large, constrain question type, user group, content, or rules—without dropping quality standards.
 
-### Bước 4 — Viết các lát ứng viên
+### Step 4 — Write candidate slices
 
-Mỗi lát cần một tên hành vi, acceptance criteria cơ bản, phạm vi còn thiếu được công bố, phụ thuộc, điều kiện DoD và cách thử.
+Each slice needs a behavioral name, basic acceptance criteria, explicitly stated out-of-scope limits, dependencies, DoD conditions, and a trial plan.
 
-### Bước 5 — Chọn câu hỏi học tập và kênh feedback
+### Step 5 — Select learning questions and feedback channels
 
-Trả lời:
+Answer:
 
-- Ai sẽ thử và trong hoàn cảnh nào?
-- Quan sát điều gì để biết họ thực hiện được tác vụ?
-- Cần hỏi gì để hiểu nguyên nhân?
-- Số đo chất lượng/an toàn nào phải theo dõi?
-- Khi nào và ai quyết định lát tiếp?
+- Who will try it and under what conditions?
+- What will we observe to know they can perform the task?
+- What should we ask to understand root reasons?
+- Which quality/safety metrics must be tracked?
+- When and who decides the next slice?
 
-### Bước 6 — Kiểm tra năng lực hoàn tất
+### Step 6 — Check capacity to finish
 
-Developers đánh giá khả thi và rủi ro. Nếu chưa thể tích hợp một lát trong khoảng mong muốn, xem tiếp **quy tắc, dữ liệu, biến thể, phụ thuộc** có thể chia mà vẫn giữ hành vi dùng được.
+Developers assess feasibility and risks. If a slice cannot be integrated within the desired timeframe, examine further **rules, data, variants, or dependencies** that can be split while retaining usable behavior.
 
-### Bước 7 — Cam kết kiểm tra lại sau phản hồi
+### Step 7 — Commit to re-inspecting after feedback
 
-Không biến toàn bộ danh sách lát ứng viên thành kế hoạch bất biến. Chọn một bước đầu đủ rõ; phần tiếp theo được **ưu tiên lại theo dữ liệu thực tế và Product Goal**.
+Do not turn the whole list of candidate slices into an immutable plan. Pick a clear first step; subsequent items are **re-prioritized based on real data and the Product Goal**.
 
-## 24. Bài tập tình huống: thiết kế Increment cho chức năng tìm khóa học
+## 24. Case Exercise: Designing Increments for Course Search
 
-Một đội phát triển nền tảng học trực tuyến nhận yêu cầu từ Product Owner:
+An online learning platform team receives a request from the Product Owner:
 
-> “Người học cần nhanh chóng tìm thấy khóa Java phù hợp với trình độ.”
+> "Learners need to quickly find Java courses matching their skill level."
 
-Đề xuất ban đầu từ các bên liên quan gồm:
+Initial stakeholder proposals include:
 
-- Tìm theo từ khóa.
-- Lọc theo giá, ngôn ngữ, trình độ, chủ đề, giảng viên và đánh giá.
-- Gợi ý cá nhân hóa bằng AI.
-- Tìm bằng giọng nói.
-- Xếp hạng theo lịch sử hành vi.
-- Bộ lọc nâng cao và lưu bộ lọc.
-- Giao diện mobile, tablet và desktop.
-- Dashboard quản trị về hành vi tìm kiếm.
+- Keyword search.
+- Filters by price, language, level, topic, instructor, and rating.
+- AI-personalized recommendations.
+- Voice search.
+- Ranking by behavioral history.
+- Advanced filters and saved filters.
+- Mobile, tablet, and desktop layouts.
+- Admin dashboard for search behavior.
 
-Nhóm chưa biết người học thường tìm theo **tên khóa**, **trình độ** hay **vấn đề họ muốn giải quyết**. Nếu triển khai toàn bộ mới thử, có thể mất nhiều tuần.
+The team does not yet know whether learners usually search by **course title**, **level**, or **problem they want to solve**. Building everything before testing could take many weeks.
 
-### Nhiệm vụ
+### Tasks
 
-1. Viết một **outcome** cụ thể hơn “xây tìm kiếm thông minh”.
-2. Chỉ ra ít nhất **năm giả định** cần kiểm chứng.
-3. Đề xuất **bốn lát dọc** theo thứ tự có thể thay đổi, mỗi lát có hành vi và đối tượng rõ.
-4. Chọn **lát đầu nhỏ nhất có giá trị**, giải thích những gì chưa làm và những gì **không được bỏ**.
-5. Viết ít nhất **ba acceptance scenarios**, gồm không có kết quả, quyền xem và lỗi.
-6. Chọn hai **tín hiệu giá trị**, hai **guardrails chất lượng** và cách thu phản hồi định tính.
-7. Đề xuất một cách phát hành có kiểm soát cho lát đầu.
-8. Giả sử chỉ **5 trong 20** người thử tìm được khóa phù hợp trong một nhiệm vụ đã thống nhất. Có thể kết luận gì và chưa thể kết luận gì?
-9. Sau phản hồi, người dùng cho biết “tôi không biết khóa nào dành cho người mới”, trong khi tìm theo tên khóa hoạt động tốt. Bạn sẽ ưu tiên lát nào tiếp?
-10. Nếu kiểm thử phát hiện kết quả tìm kiếm hiển thị khóa học chưa được phép công khai, có thể phát hành để thu feedback rồi sửa sau không?
+1. Write a more specific **outcome** than "build smart search."
+2. Identify at least **five assumptions** needing validation.
+3. Propose **four vertical slices** in a changeable order, each with clear behavior and audience.
+4. Select the **smallest valuable first slice**, explaining what is deferred and what **must not be skipped**.
+5. Write at least **three acceptance scenarios**, covering no results, view permissions, and errors.
+6. Choose two **value signals**, two **quality guardrails**, and a qualitative feedback method.
+7. Propose a controlled release approach for the first slice.
+8. Suppose only **5 out of 20** test users find a suitable course in an agreed task. What can and cannot be concluded?
+9. After feedback, users say "I don't know which courses are for beginners," while title search works well. Which slice will you prioritize next?
+10. If testing reveals search results expose unpublished courses, can you release to gather feedback and fix later?
 
-## 25. Hướng giải tham khảo cho bài tập
+## 25. Reference Solution Guide for the Exercise
 
-### 25.1. Outcome và giả định
+### 25.1. Outcome and assumptions
 
-**Outcome minh họa:**
+**Illustrative outcome:**
 
-> “Người mới học Java có thể tìm và mở đúng trang khóa học phù hợp với nhu cầu trong một nhiệm vụ thử rõ ràng, không bị dẫn tới nội dung không có quyền truy cập.”
+> "New Java learners can find and open the right course page matching their needs in a clear test task, without being routed to content they lack permission to access."
 
-Một số giả định:
+Some assumptions:
 
-- Người học biết tên khóa hoặc từ khóa phù hợp.
-- Họ hiểu cách hệ thống biểu diễn trình độ.
-- Kết quả tìm kiếm có thứ tự đủ hữu ích.
-- Dữ liệu tiêu đề/mô tả khóa được cập nhật và tìm đúng.
-- Người dùng phân biệt khóa công khai với khóa giới hạn.
-- Chức năng tìm hoạt động đủ nhanh ở dữ liệu thật.
-- Người học sẽ sử dụng lọc trình độ nếu được cung cấp.
-- Việc tìm đúng khóa dẫn đến việc mở trang khóa và bắt đầu học.
+- Learners know course titles or relevant keywords.
+- They understand how the system labels skill levels.
+- Search result ordering is helpful enough.
+- Course titles/descriptions are up to date and matched accurately.
+- Users distinguish public courses from restricted courses.
+- Search performs fast enough on real data.
+- Learners will use level filters if provided.
+- Finding the right course leads to opening the course page and starting study.
 
-### 25.2. Bốn lát dọc ứng viên
+### 25.2. Four candidate vertical slices
 
-| Lát | Kết quả người học có được | Giả thuyết cần kiểm tra |
+| Slice | Result learners get | Hypothesis to test |
 | --- | --- | --- |
-| **S1 – Tìm theo tên/từ khóa cơ bản** | Người học nhập từ khóa và mở trang một khóa công khai phù hợp, có xử lý không có kết quả và lỗi. | Luồng tìm cơ bản có tìm và sử dụng được không? |
-| **S2 – Thể hiện trình độ rõ trong kết quả** | Người học thấy nhãn trình độ được kiểm chứng, hiểu khóa dành cho ai. | Thiếu thông tin trình độ có là nguyên nhân chọn sai? |
-| **S3 – Lọc theo trình độ được hỗ trợ** | Người học giới hạn kết quả theo mức nhập môn/trung cấp trong phạm vi đã định nghĩa. | Bộ lọc có giúp tìm khóa phù hợp nhanh hơn? |
-| **S4 – Sắp thứ tự theo tiêu chí có nghĩa** | Người học thấy kết quả được sắp theo một tiêu chí minh bạch dựa trên nhu cầu. | Thứ tự có cải thiện việc tìm khóa phù hợp không? |
+| **S1 – Basic title/keyword search** | Learner enters keyword and opens a matching public course page, handling no-results and errors. | Is the basic search flow discoverable and usable? |
+| **S2 – Clear level display in results** | Learner sees verified level labels, understanding who the course is for. | Is missing level info the cause of wrong picks? |
+| **S3 – Filter by supported level** | Learner narrows results by beginner/intermediate within defined scope. | Do filters help find matching courses faster? |
+| **S4 – Order by meaningful criteria** | Learner sees results sorted by a transparent need-based criterion. | Does sorting improve finding the right course? |
 
-**Tìm bằng giọng nói và AI** chưa cần nếu giả định cốt lõi chưa được kiểm chứng. Các lát có thể đổi thứ tự: nếu S1 cho thấy vấn đề chính là thông tin trình độ chứ không phải từ khóa, S2 có thể được ưu tiên nhanh.
+**Voice search and AI** are unnecessary before core assumptions are tested. Slices can be reordered: if S1 reveals the main barrier is level info rather than keywords, S2 can be prioritized quickly.
 
-**Không được bỏ:** phân quyền và trạng thái xuất bản khóa, xử lý dữ liệu/đường dẫn an toàn, kết quả đúng trong phạm vi, lỗi và DoD.
+**Must not be skipped:** permissions and course publish status, safe data/URL handling, accurate results within scope, error handling, and DoD.
 
-### 25.3. Gherkin cho lát S1
+### 25.3. Gherkin for slice S1
 
 ~~~gherkin
-Feature: Tìm khóa học công khai theo từ khóa
+Feature: Search public courses by keyword
 
-Scenario: Từ khóa có kết quả
-  Given người học đang xem danh mục khóa học được phép hiển thị
-  And tồn tại khóa học công khai "Java căn bản" khớp từ khóa "Java"
-  When người học nhập "Java" và thực hiện tìm kiếm
-  Then hệ thống hiển thị khóa "Java căn bản" theo quy tắc tìm kiếm đã định
-  And người học có thể mở trang chi tiết được phép truy cập
+Scenario: Keyword matches courses
+  Given the learner is viewing the catalog of authorized visible courses
+  And public course "Basic Java" matches the keyword "Java"
+  When the learner enters "Java" and performs a search
+  Then the system displays "Basic Java" according to defined search rules
+  And the learner can open the authorized detail page
 
-Scenario: Không có khóa khớp
-  Given không có khóa học được phép hiển thị nào khớp "QuantumJavaXYZ"
-  When người học tìm "QuantumJavaXYZ"
-  Then hệ thống thông báo không có kết quả rõ ràng
-  And không hiển thị dữ liệu khóa học trái quyền
+Scenario: No matching course
+  Given no authorized visible course matches "QuantumJavaXYZ"
+  When the learner searches for "QuantumJavaXYZ"
+  Then the system clearly states no results were found
+  And does not display unauthorized course data
 
-Scenario: Khóa học chưa được công khai
-  Given tồn tại một khóa Java chưa được phép công khai
-  When người học không có quyền tìm kiếm "Java"
-  Then kết quả không tiết lộ thông tin riêng của khóa đó
-  And đường dẫn trực tiếp tới khóa vẫn được kiểm tra quyền theo chính sách
+Scenario: Unpublished course
+  Given an unpublished Java course exists
+  When an unauthorized learner searches for "Java"
+  Then results do not disclose private details of that course
+  And direct URLs to the course remain protected by access checks
 
-Scenario: Dịch vụ tìm kiếm lỗi
-  Given dịch vụ tìm kiếm tạm thời không thể trả kết quả
-  When người học thực hiện tìm kiếm
-  Then giao diện không báo sai rằng không có khóa nào tồn tại
-  And hiển thị thông báo hoặc cách thử lại phù hợp
+Scenario: Search service fails
+  Given the search service temporarily cannot return results
+  When the learner performs a search
+  Then the UI does not falsely report that no courses exist
+  And displays an appropriate notice or retry option
 ~~~
 
-Lát S1 vẫn cần kiểm tra injection, phân quyền, tính đúng đắn truy vấn và thời gian phản hồi theo mức rủi ro; Gherkin là ví dụ hành vi, không thay bộ kiểm thử hoặc DoD.
+Slice S1 still needs checks for injection, authorization, query accuracy, and response times proportional to risk; Gherkin illustrates behavior and does not replace test suites or DoD.
 
-### 25.4. Tín hiệu và phát hành
+### 25.4. Signals and release
 
-**Tín hiệu giá trị:**
+**Value signals:**
 
-- Tỷ lệ người tham gia hoàn tất nhiệm vụ tìm và mở đúng khóa trong bài thử được định nghĩa.
-- Mức độ người học hiểu vì sao kết quả phù hợp, qua quan sát/phỏng vấn; có thể theo dõi tỷ lệ mở trang khóa phù hợp trong môi trường thực sau khi định nghĩa cách đo.
+- Share of participants completing the task of finding and opening the right course in a defined test.
+- How well learners understand why results fit, via observation/interviews; real-world rate of opening suitable course pages can follow once measurement is defined.
 
 **Guardrails:**
 
-- Không hiển thị nội dung khóa trái quyền hoặc chưa công khai.
-- Tỷ lệ lỗi/độ trễ tìm kiếm không vượt tiêu chí sản phẩm đã thống nhất.
+- Never expose unauthorized or unpublished course content.
+- Search error rate/latency stay within agreed product criteria.
 
-**Phản hồi:** tổ chức thử nhiệm vụ với nhóm học viên mới phù hợp, quan sát cách họ nhập từ khóa và hỏi điều họ trông đợi. Có thể mở S1 cho một nhóm dùng thử theo điều kiện release an toàn.
+**Feedback:** run task tests with a suitable group of new learners, observe how they enter keywords, and ask what they expected. S1 can be opened to a pilot group under safe release conditions.
 
-**Kết quả 5/20:** có thể nhận thấy **nhiều người tham gia mẫu chưa hoàn tất nhiệm vụ**, cần điều tra giao diện, từ khóa, dữ liệu và quy tắc khớp. Chưa đủ để kết luận toàn bộ người học đều thất bại hoặc nguyên nhân nằm ở thuật toán; mẫu nhỏ và cách chọn người có thể lệch.
+**5/20 result:** you can observe that **many participants in the sample did not complete the task**, requiring investigation of UI, keywords, data, and matching rules. It is insufficient to conclude all learners fail or that the algorithm alone is at fault; sample size and selection may be skewed.
 
-**Ưu tiên tiếp theo:** Nếu vấn đề là hiểu khóa dành cho ai, thử **thông tin trình độ rõ (S2)** trước AI. Nếu kiểm thử lộ khóa chưa công khai, **không được release như một Increment Done** để “lấy feedback”; cần khắc phục quyền và chất lượng trước.
+**Next priority:** if the issue is knowing who a course is for, test **clear level info (S2)** before AI. If testing exposes unpublished courses, **do not release as a Done Increment** just to "get feedback"; fix permissions and quality first.
 
-## 26. Tự kiểm tra kiến thức
+## 26. Self-Check Questions
 
-**Câu 1.** Một API đã chạy nhưng chưa có luồng người dùng sử dụng. Có tự động là Increment Done không?
+**Q1.** An API works, but no user flow uses it yet. Is it automatically a Done Increment?
 
-**Đáp án:** Không. Cần xét phần tiến bộ có thể sử dụng, đã tích hợp và đáp ứng DoD của sản phẩm. Một task API hoàn tất chưa chắc tạo Increment có ý nghĩa.
+**Answer:** No. You must evaluate usable progress, integration, and compliance with the product's DoD. Completing an API task does not guarantee a meaningful Increment.
 
-**Câu 2.** Vì sao chia ngang theo backend/frontend/QA thường khiến phản hồi người dùng đến muộn?
+**Q2.** Why does horizontal splitting by backend/frontend/QA often delay user feedback?
 
-**Đáp án:** Các phần riêng rẽ chưa tạo hành vi đầu cuối; phải đợi ghép và kiểm thử tổng thể mới có phần mềm sử dụng được.
+**Answer:** Separate parts create no end-to-end behavior; you must wait for full assembly and end-to-end testing before usable software exists.
 
-**Câu 3.** Lát nhỏ có được bỏ kiểm thử quyền truy cập để release cho 10 người dùng không?
+**Q3.** Can a small slice skip authorization testing when releasing to 10 users?
 
-**Đáp án:** Không. Giới hạn số người dùng không xóa nghĩa vụ bảo vệ dữ liệu, quyền và DoD.
+**Answer:** No. Limiting user count does not remove obligations for data protection, permissions, and DoD.
 
-**Câu 4.** MVP, prototype và Increment có phải một khái niệm không?
+**Q4.** Are MVP, prototype, and Increment the same concept?
 
-**Đáp án:** Không. Prototype phục vụ khám phá; MVP là cách tối thiểu kiểm chứng giả thuyết quan trọng; Increment trong Scrum là bước tiến tích hợp, có thể sử dụng, đạt DoD. Một MVP có thể có nhiều Increment.
+**Answer:** No. A prototype serves discovery; an MVP is a minimum way to test key hypotheses; a Scrum Increment is an integrated, usable step meeting DoD. An MVP can contain multiple Increments.
 
-**Câu 5.** Nếu học viên click lời giải rất nhiều, có thể kết luận họ học tốt hơn không?
+**Q5.** If learners click explanations frequently, can we conclude they learn better?
 
-**Đáp án:** Không. Cần đo tín hiệu học tập/hành vi gần outcome và phản hồi định tính; click có thể tăng vì nội dung khó hiểu.
+**Answer:** No. You need learning/behavioral signals closer to outcomes and qualitative feedback; clicks can rise because content is confusing.
 
-**Câu 6.** Scrum có bắt buộc chờ Sprint Review mới release Increment không?
+**Q6.** Does Scrum require waiting for the Sprint Review to release an Increment?
 
-**Đáp án:** Không. Increment đạt DoD có thể được bàn giao trước khi Sprint kết thúc nếu các điều kiện release phù hợp. Sprint Review dùng để kiểm tra kết quả và thích ứng.
+**Answer:** No. A Done Increment can be delivered before the Sprint ends when release conditions fit. Sprint Review is for inspecting results and adapting.
 
-**Câu 7.** Nếu có một story rất lớn, nên chia nó bằng cách nào?
+**Q7.** If a story is very large, how should it be split?
 
-**Đáp án:** Chọn hành vi người dùng nhỏ, đi qua các lớp cần thiết; giới hạn biến thể, quy tắc hoặc đối tượng khi phù hợp, nhưng giữ khả năng sử dụng và chất lượng.
+**Answer:** Pick a small user behavior passing through necessary layers; constrain variants, rules, or audience when suitable while maintaining usability and quality.
 
-**Câu 8.** Điều gì khác giữa “đã phát hành” và “đã tạo giá trị”?
+**Q8.** What differs between "released" and "delivered value"?
 
-**Đáp án:** Phát hành là đưa khả năng tới người dùng; giá trị cần được kiểm chứng bằng hành vi, kết quả, phản hồi và bối cảnh phù hợp.
+**Answer:** Releasing delivers capability to users; value must be validated through behavior, results, feedback, and appropriate context.
 
-**Câu 9.** Một phiên bản có tỷ lệ tiếp tục luyện tập 54%, phiên bản khác 38%. Có thể khẳng định tính năng tạo tăng trưởng 16 điểm phần trăm do quan hệ nhân quả không?
+**Q9.** One version has a 54% practice continuation rate, another 38%. Can we claim the feature caused a 16 percentage-point causal gain?
 
-**Đáp án:** Chưa đủ. Đây là chênh lệch quan sát; phải xét cách chọn mẫu, độ khó, thời điểm, đo lường và thiết kế thử nghiệm.
+**Answer:** Not yet. That is an observed difference; sampling, difficulty, timing, measurement, and experiment design must be checked.
 
-**Câu 10.** Vì sao cần phân biệt Done, Released và Feedback Observed trên bảng luồng?
+**Q10.** Why separate Done, Released, and Feedback Observed on a flow board?
 
-**Đáp án:** Để thấy công việc đã đạt chất lượng nhưng còn chờ phát hành, hoặc đã phát hành nhưng chưa có bằng chứng giá trị. Mỗi khoảng trễ có nguyên nhân và hướng cải tiến khác nhau.
+**Answer:** To see work that has met quality standards yet awaits release, or work released without value evidence. Each delay has different causes and improvement paths.
 
-**Câu 11.** User story chia nhỏ có cần được viết theo một khuôn mẫu cố định để là Agile không?
+**Q11.** Must split user stories follow a fixed template to be Agile?
 
-**Đáp án:** Không. Mẫu user story là công cụ trao đổi; điều quan trọng là hiểu nhu cầu, hành vi, tiêu chí kiểm chứng và tạo giá trị.
+**Answer:** No. Story templates are conversation tools; what matters is understanding the need, behavior, verification criteria, and value creation.
 
-**Câu 12.** Nếu phản hồi cho thấy giả định ban đầu sai, nhóm nên làm gì?
+**Q12.** If feedback shows the initial assumption was wrong, what should the team do?
 
-**Đáp án:** Đánh giá chất lượng bằng chứng, làm rõ nguyên nhân và điều chỉnh Product Backlog hoặc hướng giải pháp. Dừng một hướng không có giá trị có thể là kết quả học hỏi tốt.
+**Answer:** Assess evidence quality, clarify causes, and adjust the Product Backlog or solution direction. Stopping a low-value direction can be a positive learning result.
 
-## 27. Checklist trước khi chọn và phát hành một lát
+## 27. Checklist Before Choosing and Releasing a Slice
 
-### Giá trị và giả thuyết
+### Value and hypothesis
 
-- [ ] Có một vấn đề người dùng hoặc kết quả sản phẩm được mô tả rõ.
-- [ ] Biết lát này kiểm tra giả định nào và vì sao cần học sớm.
-- [ ] Có đối tượng sẽ dùng/thử và điều kiện tham gia phù hợp.
-- [ ] Có cách thu phản hồi định tính hoặc định lượng đủ trả lời câu hỏi.
-- [ ] Biết quyết định nào có thể thay đổi sau phản hồi.
+- [ ] A user problem or product outcome is clearly described.
+- [ ] Know which assumption this slice tests and why learning early matters.
+- [ ] Target trial/user group and participation conditions are defined.
+- [ ] Qualitative or quantitative feedback mechanisms sufficient to answer the question exist.
+- [ ] Know which decisions could change after feedback.
 
-### Kích thước và tính hoàn chỉnh
+### Size and completeness
 
-- [ ] Lát thể hiện hành vi **đầu cuối**, không chỉ một tầng kỹ thuật.
-- [ ] Phạm vi biến thể, quy tắc và nhóm dùng thử được nêu rõ.
-- [ ] Kích thước đủ nhỏ để nhóm hoàn tất và kiểm tra trong nhịp phù hợp.
-- [ ] Các phụ thuộc và người chịu trách nhiệm được làm rõ sớm.
-- [ ] Không trì hoãn yếu tố đúng đắn, phân quyền hoặc chất lượng bắt buộc.
+- [ ] The slice demonstrates **end-to-end** behavior, not just one technical layer.
+- [ ] Variant, rule, and pilot-group scope are stated clearly.
+- [ ] Small enough for the team to finish and verify in an appropriate cadence.
+- [ ] Dependencies and accountable owners are clarified early.
+- [ ] Correctness, authorization, and mandatory quality are not deferred.
 
-### Kiểm chứng và release
+### Verification and release
 
-- [ ] Acceptance criteria có cả trường hợp chính, lỗi và rủi ro quan trọng.
-- [ ] Increment được tích hợp và đáp ứng Definition of Done.
-- [ ] Đã phân biệt **Done**, **Deployed** và **Released**.
-- [ ] Người có quyền release và chính sách vận hành/tuân thủ đã rõ.
-- [ ] Có giám sát lỗi, hỗ trợ và cách ngừng/khôi phục phù hợp với rủi ro.
-- [ ] Không thu dữ liệu người học quá mức hoặc trái mục đích.
+- [ ] Acceptance criteria cover main, error, and key risk scenarios.
+- [ ] Increment is integrated and meets the Definition of Done.
+- [ ] **Done**, **Deployed**, and **Released** are distinguished.
+- [ ] Release authority and operational/compliance policies are clear.
+- [ ] Error monitoring, support, and stop/recovery mechanisms match risk.
+- [ ] Learner data is not collected excessively or outside stated purpose.
 
-### Học hỏi và điều chỉnh
+### Learning and adaptation
 
-- [ ] Số đo có định nghĩa rõ, không nhầm click với outcome.
-- [ ] Có guardrails cho an toàn, chất lượng và trải nghiệm.
-- [ ] Đã xem giới hạn mẫu, cách chọn người và khả năng suy diễn.
-- [ ] Có thời điểm xem lại kết quả và người quyết định bước tiếp theo.
-- [ ] Product Backlog/roadmap có thể được cập nhật từ bằng chứng.
-- [ ] Nhóm cải thiện cả thời gian làm việc **và thời gian chờ phản hồi**.
+- [ ] Metrics are clearly defined, not confusing clicks with outcomes.
+- [ ] Safety, quality, and experience guardrails are in place.
+- [ ] Sample limits, recruitment, and inference boundaries are considered.
+- [ ] Review point and decision-maker for next steps are identified.
+- [ ] Product Backlog/roadmap can be updated from evidence.
+- [ ] The team improves both active work time **and waiting time for feedback**.
 
-Checklist phục vụ trao đổi, không phải một cổng phê duyệt hành chính mới. Với lát rất nhỏ, có thể sử dụng phiên bản rút gọn nhưng **không bỏ những điều kiện an toàn cần thiết**.
+Checklists serve conversation, not a new bureaucratic approval gate. For very small slices, use a lighter version while **preserving essential safety conditions**.
 
-## 28. Ghi nhớ trọng tâm
+## 28. Key Takeaways
 
-- **Phần tăng trưởng tốt không chỉ nhỏ; nó phải có thể sử dụng, đúng phạm vi, đạt chất lượng và giúp học được điều quan trọng.**
-- **Chia lát dọc theo hành vi người dùng**, không chỉ chia backend/frontend/database/QA thành các gói chưa tích hợp.
-- **Kết nối lát với giả thuyết, đối tượng thử, số đo và quyết định tiếp theo.** Nếu không ai quan sát hoặc thay đổi quyết định, “giao nhỏ” chưa tạo vòng học hỏi.
-- **Prototype, MVP, Increment, deploy và release khác nhau.** Gọi đúng trạng thái để không nhầm demo với sản phẩm Done hoặc output với outcome.
-- **Chia bằng quy trình, biến thể, quy tắc, phạm vi dữ liệu, đối tượng, độ phong phú hoặc bất định**; không chia bằng cách trì hoãn chất lượng bắt buộc.
-- **Definition of Done bảo vệ khả năng sử dụng.** Một phần chưa đạt DoD không được ghi là Increment chỉ để kịp ngày.
-- **Sprint Review không phải cổng phát hành mặc định.** Increment có thể được bàn giao trước khi Sprint kết thúc khi đủ điều kiện.
-- **Phản hồi phải được thiết kế trước:** phỏng vấn, quan sát, telemetry và guardrails cần trả lời câu hỏi cụ thể, có quyền riêng tư.
-- **Dữ liệu từ một nhóm nhỏ là tín hiệu để học, không tự chứng minh quan hệ nhân quả.** Kết hợp định lượng, định tính và bối cảnh.
-- **Kanban giúp thấy WIP/hàng chờ; Scrum giữ mục tiêu và nhịp kiểm tra; XP giữ kỹ thuật giúp mỗi lát đạt DoD; Lean tối ưu toàn bộ vòng phản hồi.**
-- **Không phải mọi lát ứng viên đều phải xây.** Sau mỗi lần kiểm chứng, nhóm nên có quyền tiếp tục, mở rộng, cải thiện, đổi hướng hoặc dừng.
-- **Mục tiêu cuối là thời gian từ một giả định quan trọng tới hiểu biết đáng tin cậy và giá trị thật**, không phải số lượng story đóng hoặc tần suất release bằng mọi giá.
+- **A good Increment is not merely small; it must be usable, properly scoped, high quality, and enable learning something important.**
+- **Slice vertically by user behavior**, not into unintegrated backend/frontend/database/QA packages.
+- **Tie slices to hypotheses, trial audiences, metrics, and follow-up decisions.** If nobody observes or changes decisions, "shipping small" fails to create a learning loop.
+- **Prototype, MVP, Increment, deploy, and release differ.** Name states accurately so demos are not confused with Done products or outputs with outcomes.
+- **Split by workflow, variations, rules, data scope, audience, richness, or uncertainty**—never by deferring mandatory quality.
+- **Definition of Done protects usability.** Incomplete work must never be logged as an Increment just to hit a date.
+- **Sprint Review is not a default release gate.** Increments can be delivered before the Sprint ends when conditions are met.
+- **Feedback must be designed upfront:** interviews, observations, telemetry, and guardrails should answer specific questions while protecting privacy.
+- **Small-group data is a learning signal, not proof of causality.** Combine quantitative, qualitative, and contextual evidence.
+- **Kanban reveals WIP/queues; Scrum maintains goals and inspection cadences; XP supplies engineering discipline so every slice meets DoD; Lean optimizes the whole feedback loop.**
+- **Not every candidate slice has to be built.** After each check, the team should have the option to continue, expand, improve, pivot, or stop.
+- **The ultimate goal is time from a key assumption to trustworthy understanding and real value**, not closed story counts or release frequency at all costs.
 
-Khi thiết kế phần tăng trưởng, hãy bắt đầu bằng câu hỏi **“Phần nhỏ nhất nào người dùng có thể thực sự trải nghiệm một cách an toàn, và trải nghiệm đó giúp chúng ta quyết định điều gì?”**. Trả lời được câu hỏi này, rồi hoàn thiện lát tới DoD, mở cho đúng đối tượng và chủ động học từ phản hồi, là cách biến Agile thành dòng phát triển **giao giá trị tăng dần, giảm làm lại và thích ứng liên tục**.
+When designing Increments, start with the question: **"What is the smallest thing users can safely experience for real, and what decision does that experience help us make?"** Answering this, finishing the slice to DoD, opening it to the right audience, and actively learning from feedback is how Agile becomes a flow of **incremental value delivery, reduced rework, and continuous adaptation**.

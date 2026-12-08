@@ -1,14 +1,14 @@
-# Tuần tự hóa: phân định bản ghi, kiểu dữ liệu và khả năng tương thích
+# Serialization: Record Framing, Data Types, and Compatibility
 
-Trong module **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS**, người học xây dựng kiến thức nền tảng về hệ thống máy tính từ biểu diễn nhị phân, logic số, CPU, bộ nhớ và biên dịch đến tiến trình, luồng và hệ điều hành; đồng thời kết nối cơ chế lưu trữ, mạng, ảo hóa, container và hệ phân tán để giải thích hiệu năng, đồng bộ và độ tin cậy. Tuần tự hóa là một mắt xích quan trọng trong bức tranh đó: nó cho phép dữ liệu rời khỏi vùng nhớ của một chương trình để đi qua tệp, socket, hàng đợi thông điệp hoặc ranh giới giữa các dịch vụ mà vẫn có thể được khôi phục và diễn giải đúng.
+In the **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS** module, learners build foundational knowledge of computer systems from binary representation, digital logic, CPU, memory, and compilation to processes, threads, and operating systems; while connecting storage, networking, virtualization, containers, and distributed systems to explain performance, synchronization, and reliability. Serialization is a vital link in that picture: it allows data to leave a program's memory to cross files, sockets, message queues, or service boundaries while remaining recoverable and accurately interpretable.
 
-## 1. Tuần tự hóa giải quyết vấn đề gì?
+## 1. What Problem Does Serialization Solve?
 
-Một chương trình thường làm việc với các giá trị có cấu trúc trong bộ nhớ: số nguyên, chuỗi, danh sách, bản ghi, đối tượng và các cấu trúc lồng nhau. Cách một ngôn ngữ tổ chức những giá trị này trong RAM phụ thuộc vào runtime, kiến trúc máy và cách biên dịch. Địa chỉ con trỏ của tiến trình này không có ý nghĩa trực tiếp trong tiến trình khác; bố cục của một đối tượng trong bộ nhớ cũng không phải hợp đồng ổn định để lưu lâu dài.
+Programs normally operate on structured values in memory: integers, strings, lists, records, objects, and nested structures. How a language organizes these values in RAM depends on the runtime, machine architecture, and compilation. Pointer addresses from one process have no direct meaning in another process; an object's in-memory layout is likewise not a stable contract for long-term persistence.
 
-**Tuần tự hóa (serialization)** chuyển một giá trị hoặc cấu trúc dữ liệu thành một chuỗi byte theo một định dạng và quy tắc đã thống nhất. **Giải tuần tự hóa (deserialization)** đọc chuỗi byte đó và tái tạo giá trị tương ứng. Chuỗi byte có thể được ghi xuống đĩa, gửi qua mạng, đưa vào hàng đợi, lưu trong cache hoặc chuyển giữa các tiến trình.
+**Serialization** converts a value or data structure into a byte sequence according to an agreed format and set of rules. **Deserialization** reads that byte sequence and reconstructs the corresponding value. The byte sequence can be written to disk, sent over a network, placed in a queue, stored in a cache, or transferred across processes.
 
-Ví dụ, một chương trình có thể biểu diễn thông tin thiết bị dưới dạng:
+For example, a program might represent device info as:
 
 ~~~text
 Device {
@@ -18,7 +18,7 @@ Device {
 }
 ~~~
 
-Khi tuần tự hóa thành JSON, dữ liệu có thể có dạng:
+When serialized to JSON, the data might take the form:
 
 ~~~json
 {
@@ -28,21 +28,21 @@ Khi tuần tự hóa thành JSON, dữ liệu có thể có dạng:
 }
 ~~~
 
-Một chương trình khác đọc các byte JSON, phân tích cú pháp rồi tạo lại cấu trúc tương ứng. Hai chương trình không cần dùng cùng ngôn ngữ lập trình hoặc cùng cách bố trí bộ nhớ; chúng chỉ cần tuân theo cùng hợp đồng dữ liệu.
+Another program reads the JSON bytes, parses them, and reconstructs the corresponding structure. The two programs need not share the same programming language or memory layout; they only need to follow the same data contract.
 
-Cần phân biệt ba khái niệm:
+Three concepts must be distinguished:
 
-- **Biểu diễn dữ liệu** mô tả cách mã hóa giá trị thành bit hoặc byte, chẳng hạn số nguyên không dấu 16 bit hay ký tự UTF-8.
-- **Tuần tự hóa** mô tả cách đóng gói một cấu trúc gồm nhiều giá trị thành dữ liệu có thể lưu hoặc truyền, bao gồm tên trường, thứ tự, kiểu và cấu trúc lồng nhau.
-- **Đóng khung bản ghi (framing)** xác định điểm bắt đầu và kết thúc của từng thông điệp trong một luồng byte. Đây là vấn đề về ranh giới thông điệp, không chỉ là cú pháp của nội dung.
+- **Data representation** describes how individual values are encoded into bits or bytes, such as a 16-bit unsigned integer or UTF-8 characters.
+- **Serialization** describes how a structure of multiple values is packed into storable or transmissible data, including field names, ordering, types, and nested structures.
+- **Record framing** determines where each message starts and ends within a byte stream. This concerns message boundaries, not merely payload syntax.
 
-Một định dạng tuần tự hóa có thể quy định cấu trúc và kiểu dữ liệu nhưng vẫn cần một giao thức bên ngoài để phân định nhiều bản ghi liên tiếp. Vì vậy, khi thiết kế hệ thống, cần xác định rõ định dạng nội dung, lược đồ dữ liệu, quy tắc đóng khung và chính sách phiên bản.
+A serialization format may specify structure and data types while still requiring an external protocol to separate consecutive records. Therefore, when designing systems, clearly define content format, data schema, framing rules, and versioning policy.
 
-## 2. Bản ghi, trường và cấu trúc dữ liệu
+## 2. Records, Fields, and Data Structures
 
-Một **bản ghi (record)** là một đơn vị dữ liệu có ý nghĩa trong ứng dụng, thường gồm nhiều trường. Mỗi trường có tên hoặc mã định danh, giá trị và quy tắc kiểu dữ liệu. Bản ghi có thể chứa các giá trị đơn, danh sách, bản ghi con hoặc tập hợp ánh xạ khóa–giá trị.
+A **record** is a meaningful unit of data in an application, typically comprising multiple fields. Each field has a name or identifier, a value, and data type rules. A record may contain scalar values, lists, nested sub-records, or key–value maps.
 
-Ví dụ, một bản ghi đo đạc có thể gồm mã thiết bị, thời điểm đo và giá trị nhiệt độ:
+For example, a measurement record might contain a device ID, measurement timestamp, and temperature reading:
 
 ~~~json
 {
@@ -52,29 +52,29 @@ Ví dụ, một bản ghi đo đạc có thể gồm mã thiết bị, thời đ
 }
 ~~~
 
-Ở đây, tên trường giúp người đọc nhận biết ý nghĩa của từng giá trị. Trường `temperatureC` là một số, còn `deviceId` và `measuredAt` được biểu diễn bằng chuỗi. Tuy nhiên, chỉ nhìn cú pháp JSON chưa đủ để biết `measuredAt` phải là thời điểm UTC, chuỗi theo định dạng nào, hay có được phép bỏ trường đó hay không. Những quy tắc này cần được mô tả trong lược đồ hoặc tài liệu giao thức.
+Here, field names help readers identify each value's meaning. `temperatureC` is a number, while `deviceId` and `measuredAt` are represented as strings. However, looking at JSON syntax alone is not enough to know that `measuredAt` must be in UTC, which string format is expected, or whether the field may be omitted. Those rules must be documented in a schema or protocol specification.
 
-Bản ghi cũng có thể được biểu diễn theo vị trí thay vì tên trường, chẳng hạn một dòng CSV:
+Records can also be represented positionally rather than by field name, such as a CSV row:
 
 ~~~csv
 sensor-a,2026-11-30T01:45:00Z,28.5
 ~~~
 
-Biểu diễn theo vị trí gọn hơn nhưng phụ thuộc chặt vào thứ tự cột. Nếu một bên đổi thứ tự cột mà bên kia không cập nhật, giá trị có thể bị hiểu sai dù dữ liệu vẫn phân tích cú pháp thành công. Với mọi định dạng, các bên cần thống nhất cách xác định trường và ý nghĩa của trường.
+Positional representation is more compact, yet tightly coupled to column order. If one side changes column order without updating the other, values can be misinterpreted even though parsing still succeeds. Across all formats, parties must agree on how fields are identified and what they mean.
 
-## 3. Phân định ranh giới bản ghi
+## 3. Delimiting Record Boundaries
 
-Khi lưu một bản ghi trong tệp riêng, điểm kết thúc tệp thường cho biết điểm kết thúc dữ liệu. Khi truyền nhiều bản ghi qua cùng một kết nối hoặc ghi nối tiếp vào một tệp, bên nhận phải biết byte nào thuộc bản ghi hiện tại và byte nào bắt đầu bản ghi kế tiếp. Có một số cách phổ biến.
+When storing a single record in its own file, end-of-file usually marks the end of data. When transmitting multiple records over the same connection or appending sequentially to one file, the receiver must know which bytes belong to the current record and which begin the next. There are several common approaches.
 
-### 3.1. Độ dài cố định
+### 3.1. Fixed Length
 
-Mỗi bản ghi chiếm đúng một số byte đã biết trước. Nếu mỗi bản ghi dài 32 byte, bên nhận đọc lần lượt từng khối 32 byte.
+Each record occupies an exact predetermined number of bytes. If each record is 32 bytes long, the receiver reads 32-byte blocks sequentially.
 
-Cách này đơn giản và dễ tính vị trí bản ghi, nhưng thường chỉ phù hợp khi kích thước dữ liệu cố định. Nếu một trường có độ dài thay đổi, giao thức phải quy định vùng đệm, giới hạn hoặc cách biểu diễn độ dài của trường đó.
+This is simple and makes record offsets easy to compute, though it generally fits only fixed-size data. If a field has variable length, the protocol must define padding, maximum bounds, or how that field's length is represented.
 
-### 3.2. Dấu phân cách
+### 3.2. Delimiters
 
-Mỗi bản ghi kết thúc bằng một ký hiệu hoặc chuỗi byte được dành riêng làm dấu phân cách, chẳng hạn ký tự xuống dòng. Định dạng JSON Lines (JSONL) dùng một đối tượng JSON trên mỗi dòng:
+Each record ends with a reserved symbol or byte sequence acting as a delimiter, such as a newline character. The JSON Lines (JSONL) format puts one JSON object per line:
 
 ~~~text
 {"id":1,"state":"ready"}
@@ -82,105 +82,105 @@ Mỗi bản ghi kết thúc bằng một ký hiệu hoặc chuỗi byte được
 {"id":3,"state":"idle"}
 ~~~
 
-Cách này thuận tiện cho xử lý luồng, ghi log và đọc từng dòng. Để hoạt động chính xác, giao thức phải quy định cách xử lý khi dữ liệu bên trong chứa dấu phân cách. JSONL dựa trên cú pháp JSON nên ký tự xuống dòng nằm trong giá trị chuỗi được biểu diễn bằng escape, không trở thành dấu kết thúc dòng vật lý. CSV cần quy tắc trích dẫn và escape riêng để dấu phẩy hoặc xuống dòng bên trong một ô không bị nhầm là ranh giới.
+This is convenient for stream processing, logging, and line-by-line reading. To work reliably, the protocol must specify how to handle cases where payload data contains the delimiter. JSONL builds on JSON syntax, so newlines inside string values are escaped rather than appearing as physical line breaks. CSV requires its own quoting and escaping rules so commas or newlines inside a cell are not mistaken for boundaries.
 
-Nếu dùng dấu phân cách tùy chỉnh mà không có quy tắc escape rõ ràng, nội dung có thể vô tình chứa chính dấu phân cách và làm lệch toàn bộ phần dữ liệu phía sau.
+If using custom delimiters without clear escaping rules, content may accidentally include the delimiter and misalign all subsequent data.
 
-### 3.3. Tiền tố độ dài
+### 3.3. Length Prefix
 
-Bản ghi bắt đầu bằng một trường độ dài, sau đó là đúng số byte nội dung được khai báo. Ví dụ, giao thức có thể dùng 4 byte đầu theo thứ tự byte lớn (big-endian) để biểu diễn độ dài payload:
+A record starts with a length field, followed by the exact declared number of payload bytes. For example, a protocol might use a 4-byte big-endian prefix to express payload length:
 
 ~~~text
 [length: 4 bytes][payload: length bytes]
 ~~~
 
-Nếu trường độ dài có giá trị 25, bên nhận đọc tiếp đúng 25 byte để lấy payload. Sau đó, nó tiếp tục đọc tiền tố của bản ghi kế tiếp. Cách này phù hợp với thông điệp có kích thước thay đổi và không cần dành riêng một ký tự làm dấu kết thúc.
+If the length field is 25, the receiver reads the next 25 bytes for the payload, then proceeds to read the length prefix of the following record. This suits variable-size messages and avoids reserving any sentinel termination character.
 
-Hai phía phải thống nhất ít nhất các điểm sau: độ rộng của trường độ dài, thứ tự byte, độ dài tính theo byte hay ký tự, độ dài có bao gồm phần header hay chỉ payload, và giới hạn kích thước tối đa. Bên nhận cần kiểm tra độ dài trước khi cấp phát bộ nhớ hoặc chờ đọc payload.
+Both sides must agree on at least: width of the length field, byte order, whether length counts bytes or characters, whether length includes the header or only the payload, and maximum allowed size. The receiver must validate the length before allocating memory or reading the payload.
 
-### 3.4. So sánh các cách đóng khung
+### 3.4. Comparing Framing Approaches
 
-| Cách đóng khung | Ưu điểm | Điểm cần chú ý | Trường hợp phù hợp |
+| Framing method | Advantages | Caveats | Best fit |
 | --- | --- | --- | --- |
-| Độ dài cố định | Đơn giản, dễ tính vị trí | Kích thước bản ghi khó thay đổi | Bản ghi có cấu trúc và kích thước ổn định |
-| Dấu phân cách | Dễ đọc, dễ xử lý theo dòng | Cần quy tắc escape hoặc trích dẫn | Log, JSONL, CSV và luồng văn bản |
-| Tiền tố độ dài | Hỗ trợ payload có độ dài thay đổi | Phải kiểm tra header và giới hạn độ dài | Giao thức nhị phân, socket và thông điệp lớn |
-| Cấu trúc tự mô tả | Có thể xác định ranh giới nhờ mã hóa nội dung | Cần bộ phân tích cú pháp đúng định dạng; vẫn có thể cần framing bên ngoài | Định dạng nhị phân có mã hóa độ dài cho mảng, chuỗi và cấu trúc lồng nhau |
+| Fixed length | Simple, easy offset math | Hard to vary record size | Records with stable structure and size |
+| Delimiters | Human-readable, easy line-by-line processing | Requires escaping or quoting rules | Logs, JSONL, CSV, and text streams |
+| Length prefix | Supports variable-length payloads | Must validate header and length limits | Binary protocols, sockets, and large messages |
+| Self-describing structure | Can determine boundaries via encoded content | Needs format-specific parser; may still need outer framing | Binary formats encoding lengths for arrays, strings, and nested structures |
 
-Một định dạng có cấu trúc tự mô tả như CBOR có thể mã hóa độ dài của chuỗi, mảng và bản đồ ngay trong nội dung. Điều đó giúp phân tích cấu trúc, nhưng không tự động giải quyết mọi vấn đề của giao thức truyền tải. Hệ thống vẫn cần biết một thông điệp kết thúc ở đâu, đặc biệt khi nhiều thông điệp được ghép liên tiếp trong cùng một luồng.
+A self-describing format like CBOR encodes the lengths of strings, arrays, and maps inside the payload. That aids structural parsing, yet does not automatically solve all transport framing issues. Systems still need to know where one message ends, especially when multiple messages are concatenated in a single stream.
 
-### 3.5. Vì sao TCP không tự phân định thông điệp?
+### 3.5. Why Does TCP Not Frame Messages Automatically?
 
-TCP cung cấp một **luồng byte có thứ tự**, không cung cấp ranh giới bản ghi ở tầng ứng dụng. Một lần gửi dữ liệu có thể được bên nhận đọc thành nhiều lần; ngược lại, dữ liệu từ nhiều lần gửi có thể xuất hiện trong cùng một lần đọc. Vì thế, chương trình không được giả định rằng một lần gọi `send` tương ứng với một lần gọi `recv`.
+TCP provides an **ordered byte stream**, not application-layer record boundaries. One send operation may be read across multiple receives; conversely, data from multiple sends may arrive in a single read. Therefore, programs must never assume one `send` call corresponds to one `recv` call.
 
-Với giao thức dùng tiền tố độ dài, bên nhận thường thực hiện các bước:
+With a length-prefixed protocol, the receiver typically follows these steps:
 
-1. Đọc đủ số byte của header, kể cả khi phải đọc nhiều lần.
-2. Giải mã độ dài và kiểm tra giá trị có hợp lệ, có vượt giới hạn hay không.
-3. Đọc đủ số byte payload theo độ dài đã xác định.
-4. Chuyển payload cho bộ giải tuần tự hóa.
-5. Tiếp tục xử lý phần byte còn lại như bản ghi tiếp theo.
+1. Read all header bytes, even across multiple reads.
+2. Decode the length and verify it is valid and within bounds.
+3. Read the exact number of payload bytes indicated by the length.
+4. Pass the payload to the deserializer.
+5. Continue processing any remaining bytes as the next record.
 
-Nếu kết nối đóng trước khi nhận đủ payload, bản ghi bị thiếu và phải được xem là không hoàn chỉnh. Nếu bên nhận chỉ đọc một phần rồi bỏ qua trạng thái còn dang dở, dữ liệu của các bản ghi sau có thể bị diễn giải sai.
+If the connection closes before the full payload arrives, the record is truncated and must be treated as incomplete. If a receiver reads partially and drops the intermediate state, subsequent records can be misinterpreted.
 
-## 4. Kiểu dữ liệu được biểu diễn như thế nào?
+## 4. How Are Data Types Represented?
 
-Cùng một chuỗi byte có thể mang nhiều ý nghĩa tùy theo kiểu dữ liệu và lược đồ. Chẳng hạn, giá trị `42` có thể là số nguyên, mã định danh, số lượng hoặc một chuỗi gồm hai ký tự. Định dạng và lược đồ phải giúp bên nhận biết cách diễn giải giá trị.
+The same byte sequence can carry different meanings depending on data type and schema. For instance, `42` could be an integer, an identifier, a quantity, or a two-character string. Formats and schemas must tell the receiver how to interpret values.
 
-### 4.1. Kiểu tường minh và kiểu suy ra từ lược đồ
+### 4.1. Explicit Types vs. Schema-Inferred Types
 
-Một số định dạng mang thông tin kiểu ngay trong dữ liệu. Định dạng nhị phân có thể phân biệt số nguyên, chuỗi, mảng và bản đồ bằng các mã kiểu (type tags). Một số định dạng khác dựa vào lược đồ được hai bên chia sẻ. Ví dụ, Protocol Buffers mô tả trường và kiểu trong tệp schema; dữ liệu nhị phân mang mã trường cùng thông tin cần thiết để giải mã.
+Some formats embed type tags directly in the data. Binary formats may distinguish integers, strings, arrays, and maps via type tags. Other formats rely on a schema shared between both sides. For example, Protocol Buffers describes fields and types in a schema file; the binary data carries field numbers along with decoding metadata.
 
-JSON có cú pháp cho object, array, string, number, boolean và null. Nó không có kiểu ngày giờ, byte, số nguyên 32 bit, số nguyên 64 bit hay số thập phân chính xác riêng biệt. Những ý nghĩa này thường được quy ước ở tầng ứng dụng. Ví dụ, một timestamp có thể được truyền dưới dạng chuỗi ISO 8601 hoặc số giây kể từ một mốc thời gian; hai bên phải thống nhất đơn vị, múi giờ và độ chính xác.
+JSON has syntax for object, array, string, number, boolean, and null. It lacks dedicated types for datetimes, raw bytes, 32-bit integers, 64-bit integers, or exact decimals. Those semantics are typically agreed upon at the application layer. For example, a timestamp might be sent as an ISO 8601 string or seconds since an epoch; both sides must agree on units, time zone, and precision.
 
-CSV thường chỉ lưu các trường dưới dạng văn bản phân tách bằng dấu phẩy. Bên đọc phải suy ra kiểu từ schema, cấu hình hoặc dữ liệu mẫu. Việc suy luận tự động có thể gây lỗi, ví dụ mã bưu chính `01234` bị đọc thành số `1234`, làm mất số 0 ở đầu.
+CSV usually stores all fields as comma-separated text. Readers must infer types from schema, configuration, or sample rows. Automatic type inference can cause errors—for instance, postal code `01234` being parsed as number `1234`, dropping the leading zero.
 
-### 4.2. Các khác biệt kiểu dễ gây lỗi
+### 4.2. Type Discrepancies Prone to Bugs
 
-| Trường hợp | Các biểu diễn có thể gặp | Hợp đồng cần quy định |
+| Case | Possible representations | Contract must specify |
 | --- | --- | --- |
-| Số và chuỗi | `42` và `"42"` | Trường là số hay văn bản; có cho phép chuyển đổi hay không |
-| Số nguyên | Số có dấu, không dấu, 32 bit, 64 bit | Miền giá trị, dấu và cách xử lý khi vượt miền |
-| Số thực | Giá trị dấu phẩy động | Độ chính xác, sai số chấp nhận được và cách xử lý NaN/vô cực |
-| Thời gian | Chuỗi, số giây hoặc mili giây | Mốc thời gian, múi giờ, đơn vị và độ chính xác |
-| Dữ liệu vắng mặt | Không có trường, `null`, chuỗi rỗng, số 0 | Ý nghĩa riêng của từng trạng thái |
-| Dữ liệu nhị phân | Mảng byte, Base64 hoặc kiểu byte riêng | Cách mã hóa, giới hạn kích thước và cách giải mã |
+| Numbers vs. strings | `42` and `"42"` | Whether the field is numeric or text; whether coercion is permitted |
+| Integers | Signed, unsigned, 32-bit, 64-bit | Value range, sign, and out-of-range handling |
+| Real numbers | Floating-point values | Precision, acceptable error, and NaN/infinity handling |
+| Time | String, seconds, or milliseconds | Epoch, time zone, unit, and precision |
+| Absent data | Omitted field, `null`, empty string, `0` | Distinct meaning of each state |
+| Binary data | Byte array, Base64, or dedicated bytes type | Encoding, size limits, and decoding |
 
-Đặc biệt, **trường không xuất hiện** và **trường có giá trị null** không nhất thiết giống nhau. Trường không xuất hiện có thể có nghĩa là bên gửi không biết giá trị, không muốn cập nhật giá trị hoặc đang dùng phiên bản schema cũ. `null` có thể có nghĩa là giá trị được xác định rõ là không có. Chuỗi rỗng và số 0 lại là những giá trị cụ thể. Nếu hệ thống nhập tất cả các trạng thái này thành một, dữ liệu nghiệp vụ có thể thay đổi ý nghĩa.
+In particular, an **omitted field** and a **null-valued field** do not necessarily mean the same thing. An omitted field may mean the sender does not know the value, does not wish to update it, or uses an older schema version. `null` may mean the value is explicitly absent. Empty strings and `0` are concrete values. Collapsing all these states into one can alter domain semantics.
 
-Số nguyên lớn cũng cần được chú ý khi dữ liệu đi qua nhiều ngôn ngữ. Một runtime có thể biểu diễn chính xác số nguyên 64 bit, trong khi môi trường khác chỉ giữ chính xác số nguyên đến một giới hạn nhỏ hơn nếu dùng kiểu số dấu phẩy động. Khi truyền mã định danh hoặc bộ đếm lớn, hãy chọn kiểu có miền giá trị tương thích và kiểm tra cách thư viện JSON của từng môi trường xử lý chúng.
+Large integers also require care when data crosses multiple languages. One runtime may represent 64-bit integers exactly, while another environment loses precision beyond a smaller limit if using floating-point numbers. When transmitting large IDs or counters, choose compatible types and verify how each environment's JSON library handles them.
 
-### 4.3. Lược đồ dữ liệu là hợp đồng
+### 4.3. Data Schemas as Contracts
 
-Lược đồ (schema) mô tả tên hoặc mã trường, kiểu, tính bắt buộc, giá trị mặc định, ràng buộc và ý nghĩa. Nó giúp các nhóm phát triển độc lập tạo dữ liệu và đọc dữ liệu theo cùng một quy ước.
+A schema documents field names or tags, types, requiredness, defaults, constraints, and semantics. It lets independent teams produce and consume data under a shared convention.
 
-Một schema tốt cần trả lời được những câu hỏi cụ thể:
+A good schema should answer concrete questions:
 
-- Trường nào bắt buộc, trường nào có thể vắng mặt?
-- Giá trị null có hợp lệ không?
-- Số đo dùng đơn vị nào?
-- Chuỗi được mã hóa bằng UTF-8 hay một quy tắc khác?
-- Timestamp dùng UTC hay có thể mang múi giờ địa phương?
-- Bên nhận phải làm gì khi gặp trường hoặc giá trị enum chưa biết?
-- Độ dài tối đa của chuỗi, mảng và toàn bộ bản ghi là bao nhiêu?
+- Which fields are required, and which may be omitted?
+- Is `null` valid?
+- What units do numeric measurements use?
+- Are strings encoded in UTF-8 or another encoding?
+- Do timestamps use UTC or allow local time zones?
+- What must the receiver do upon encountering unknown fields or enum values?
+- What are the maximum lengths of strings, arrays, and entire records?
 
-Có thể lưu schema cùng mã nguồn, phát hành qua một schema registry hoặc mô tả trong đặc tả giao thức. Dù chọn cách nào, phiên bản schema mà producer và consumer sử dụng phải được quản lý rõ ràng.
+Schemas can live alongside source code, be published via a schema registry, or be documented in protocol specs. Regardless of approach, schema versions used by producers and consumers must be clearly managed.
 
-## 5. Khả năng tương thích khi schema thay đổi
+## 5. Compatibility When Schemas Evolve
 
-Dữ liệu thường tồn tại lâu hơn một lần chạy chương trình. Một tệp log có thể được đọc sau nhiều tháng; một thông điệp có thể nằm trong hàng đợi trong lúc dịch vụ được nâng cấp; hai dịch vụ có thể triển khai phiên bản mới ở các thời điểm khác nhau. Vì vậy, schema cần được thiết kế để thay đổi có kiểm soát.
+Data frequently outlives a single program run. A log file may be read months later; a message may sit in a queue while a service upgrades; two services may deploy new versions at different times. Schemas must therefore be designed for controlled evolution.
 
-Trong bài này, dùng các định nghĩa sau:
+In this lesson, we use these definitions:
 
-- **Tương thích ngược (backward compatibility):** consumer dùng schema mới có thể đọc dữ liệu được tạo theo schema cũ.
-- **Tương thích xuôi (forward compatibility):** consumer dùng schema cũ có thể đọc dữ liệu được tạo theo schema mới.
-- **Tương thích đầy đủ (full compatibility):** đáp ứng cả hai hướng trên.
+- **Backward compatibility:** a consumer using the new schema can read data produced under the old schema.
+- **Forward compatibility:** a consumer using the old schema can read data produced under the new schema.
+- **Full compatibility:** satisfies both directions above.
 
-Tên gọi trong một số công cụ hoặc hệ sinh thái có thể được quy ước khác. Khi cấu hình schema registry hoặc viết chính sách phát hành, nhóm cần xác nhận rõ công cụ đang dùng định nghĩa hướng tương thích như thế nào.
+Terminology in specific tools or ecosystems may follow different conventions. When configuring a schema registry or writing release policies, teams should confirm how their chosen tool defines compatibility directions.
 
-### 5.1. Thêm trường tùy chọn
+### 5.1. Adding Optional Fields
 
-Giả sử phiên bản đầu có các trường `id` và `name`. Phiên bản sau thêm `region`:
+Suppose version one has fields `id` and `name`. A later version adds `region`:
 
 ~~~json
 {
@@ -190,34 +190,34 @@ Giả sử phiên bản đầu có các trường `id` và `name`. Phiên bản 
 }
 ~~~
 
-Thay đổi này thường dễ tương thích nếu consumer cũ bỏ qua trường chưa biết và consumer mới có cách xử lý khi dữ liệu cũ không chứa `region`. Nếu consumer cũ từ chối mọi trường lạ, việc thêm trường vẫn có thể làm hỏng tích hợp. Do đó, hành vi khi gặp trường chưa biết phải là một phần của hợp đồng.
+This change is usually straightforwardly compatible if old consumers ignore unknown fields and new consumers handle old records missing `region`. If an old consumer rejects any unfamiliar field, adding a field can still break integration. Hence, unknown-field behavior must be part of the contract.
 
-### 5.2. Thêm trường bắt buộc hoặc thay đổi kiểu
+### 5.2. Adding Required Fields or Changing Types
 
-Nếu consumer mới yêu cầu `region` luôn hiện diện nhưng producer cũ chưa gửi trường này, consumer mới có thể không đọc được bản ghi cũ. Có thể giảm rủi ro bằng cách cung cấp giá trị mặc định có ý nghĩa, cho phép trường vắng mặt trong giai đoạn chuyển tiếp hoặc triển khai producer trước khi bật yêu cầu mới ở consumer.
+If a new consumer requires `region` to always be present while old producers do not send it, the new consumer may fail to read old records. Risk can be reduced by providing meaningful defaults, keeping the field optional during a transition phase, or deploying producers before enforcing the requirement in consumers.
 
-Đổi kiểu của trường hiện có cũng có thể phá vỡ tương thích. Ví dụ, trường `id` từng là số nguyên nhưng sau đó chuyển thành chuỗi để chứa mã có ký tự chữ. Consumer cũ có thể cố phân tích chuỗi thành số và thất bại; ngay cả khi chuyển đổi thành công, các giá trị có số 0 ở đầu có thể bị thay đổi. Khi cần thay đổi ý nghĩa hoặc kiểu, thường an toàn hơn nếu thêm trường mới, chuyển đổi theo giai đoạn và ngừng dùng trường cũ sau khi các consumer đã cập nhật.
+Changing an existing field's type can also break compatibility. For example, an `id` field originally an integer is changed to a string to allow alphanumeric codes. Old consumers may attempt to parse the string as a number and fail; even when conversion succeeds, values with leading zeros can be altered. When meaning or type must change, it is usually safer to introduce a new field, migrate in phases, and retire the old field after consumers have updated.
 
-### 5.3. Giữ ổn định định danh trường
+### 5.3. Keeping Field Identifiers Stable
 
-Một số định dạng nhị phân nhận diện trường bằng số thay vì tên. Trong Protocol Buffers, số trường là một phần của wire format. Khi đã phát hành schema, không nên dùng lại số trường đã xóa cho một ý nghĩa khác. Nếu trường không còn dùng, hãy đánh dấu số đó là đã dành riêng theo quy tắc của định dạng. Nếu tái sử dụng, dữ liệu cũ có thể bị giải mã thành trường mới và tạo ra lỗi khó phát hiện.
+Some binary formats identify fields by numbers rather than names. In Protocol Buffers, field numbers are part of the wire format. Once a schema is published, never reuse a deleted field number for a different meaning. If a field is retired, mark its number as reserved per format rules. Reusing it can cause old data to decode into the new field, creating subtle bugs.
 
-Tương tự, với enum, consumer nên có cách xử lý giá trị chưa biết. Nếu phiên bản mới thêm trạng thái `PAUSED`, consumer cũ cần giữ được khả năng hoạt động an toàn khi gặp giá trị đó, chẳng hạn ghi nhận giá trị chưa hỗ trợ hoặc chuyển sang nhánh xử lý mặc định đã định nghĩa.
+Similarly, for enums, consumers should handle unknown values gracefully. If a new version adds a `PAUSED` state, old consumers must continue operating safely when encountering it—for example, logging the unsupported value or falling back to a defined default branch.
 
-### 5.4. Thứ tự triển khai và phiên bản dữ liệu
+### 5.4. Rollout Order and Data Versioning
 
-Trong hệ thống có nhiều dịch vụ, producer và consumer thường không được cập nhật đồng thời. Một trình tự triển khai an toàn thường là:
+In multi-service systems, producers and consumers are rarely updated simultaneously. A safe rollout sequence is typically:
 
-1. Phát hành consumer có thể đọc cả dữ liệu cũ và dữ liệu mới, đồng thời xử lý trường mới khi có mặt.
-2. Cập nhật producer để bắt đầu ghi trường mới.
-3. Theo dõi các consumer và dữ liệu cũ còn tồn tại.
-4. Chỉ loại bỏ trường cũ sau khi xác nhận không còn thành phần phụ thuộc.
+1. Deploy consumers capable of reading both old and new data and handling the new field when present.
+2. Update producers to start writing the new field.
+3. Monitor remaining old consumers and legacy data.
+4. Remove the old field only after confirming no dependent components remain.
 
-Phiên bản schema có thể được quản lý bằng registry, metadata bên ngoài, hoặc trường phiên bản trong envelope của thông điệp. Không phải mọi bản ghi đều cần mang một số phiên bản riêng nếu hệ thống đã có cách xác định schema đáng tin cậy. Điều quan trọng là bên nhận phải biết dùng quy tắc nào để giải mã dữ liệu.
+Schema versions can be managed via a registry, external metadata, or a version field in a message envelope. Not every record needs an individual version number if the system already has a reliable way to determine the schema. What matters is that the receiver knows which rules to apply when decoding data.
 
-## 6. Ví dụ xuyên suốt: gửi số liệu giám sát
+## 6. End-to-End Example: Sending Monitoring Metrics
 
-Một dịch vụ giám sát thu thập phần trăm sử dụng CPU của các máy và gửi số liệu đến dịch vụ lưu trữ. Bản ghi JSON có thể như sau:
+A monitoring agent collects CPU usage percentages from hosts and sends metrics to a storage service. A JSON record might look like:
 
 ~~~json
 {
@@ -228,73 +228,73 @@ Một dịch vụ giám sát thu thập phần trăm sử dụng CPU của các 
 }
 ~~~
 
-Để trao đổi tin cậy, hai dịch vụ cần thống nhất nhiều hơn cú pháp JSON:
+To exchange data reliably, both services must agree on more than JSON syntax:
 
-- `schemaVersion` xác định schema hoặc quy tắc diễn giải của bản ghi.
-- `host` là định danh máy, được xử lý như chuỗi.
-- `capturedAt` dùng thời điểm UTC theo định dạng đã thống nhất.
-- `cpuPercent` là số thực trong miền 0 đến 100, với chính sách làm tròn rõ ràng.
-- Bản ghi được đóng khung bằng JSONL hoặc một header độ dài nếu truyền qua socket.
-- Consumer kiểm tra trường bắt buộc, kiểu và miền giá trị trước khi ghi vào kho dữ liệu.
+- `schemaVersion` identifies the record's schema or interpretation rules.
+- `host` is a machine identifier, treated as a string.
+- `capturedAt` uses UTC timestamps in the agreed format.
+- `cpuPercent` is a floating-point number in the 0–100 range with clear rounding policy.
+- Records are framed with JSONL or a length header if sent over a socket.
+- Consumers validate required fields, types, and value ranges before writing to storage.
 
-Ở phiên bản tiếp theo, dịch vụ có thể thêm trường `region`. Consumer mới cần chấp nhận bản ghi phiên bản 1 không có trường này; consumer cũ cần có chính sách rõ ràng khi gặp trường mới. Nếu hai dịch vụ giao tiếp qua TCP, chúng vẫn cần cơ chế framing để biết mỗi payload JSON kết thúc ở đâu. Việc JSON có dấu ngoặc đóng không thay thế cho hợp đồng framing của luồng truyền tải khi nhiều payload được ghép nối.
+In the next version, the service might add a `region` field. New consumers must accept version 1 records without this field; old consumers need an explicit policy when encountering the new field. If the two services communicate over TCP, they still need framing to know where each JSON payload ends. Closing braces in JSON do not replace a transport stream framing contract when multiple payloads are concatenated.
 
-Ví dụ này cho thấy ba lớp cần phối hợp: framing xác định ranh giới thông điệp, schema xác định cấu trúc và kiểu, còn chính sách tương thích giúp dữ liệu tiếp tục được đọc khi phần mềm thay đổi.
+This example illustrates three layers working together: framing defines message boundaries, schema defines structure and types, and compatibility policy keeps data readable as software evolves.
 
-## 7. Lựa chọn định dạng tuần tự hóa
+## 7. Choosing a Serialization Format
 
-Không có một định dạng phù hợp cho mọi trường hợp. Một số lựa chọn thường gặp:
+No single format fits every scenario. Common options:
 
-| Định dạng | Đặc điểm | Thường phù hợp khi |
+| Format | Characteristics | Usually suitable when |
 | --- | --- | --- |
-| JSON | Văn bản, dễ đọc, hỗ trợ rộng; kiểu dữ liệu cơ bản tương đối ít | API, cấu hình và tích hợp giữa nhiều ngôn ngữ |
-| CSV | Văn bản dạng bảng, đơn giản; kiểu và tên cột phụ thuộc quy ước | Trao đổi dữ liệu bảng và nhập/xuất với công cụ phân tích |
-| Protocol Buffers | Nhị phân, dựa trên schema, mã hóa gọn; trường có số định danh | Giao tiếp dịch vụ và hệ thống cần schema có quản lý |
-| CBOR hoặc MessagePack | Nhị phân, hỗ trợ nhiều kiểu cấu trúc và thường gọn hơn JSON | Thiết bị, thông điệp nhị phân hoặc môi trường cần giảm kích thước |
+| JSON | Text-based, readable, broad support; relatively few primitive types | APIs, configuration, and cross-language integration |
+| CSV | Tabular text, simple; types and column names rely on convention | Tabular data exchange and import/export with analytics tools |
+| Protocol Buffers | Binary, schema-driven, compact encoding; numbered fields | Service-to-service communication and systems needing managed schemas |
+| CBOR or MessagePack | Binary, supports rich structures, typically more compact than JSON | Devices, binary messaging, or size-constrained environments |
 
-Khi lựa chọn, hãy cân nhắc khả năng đọc và gỡ lỗi, kích thước dữ liệu, tốc độ mã hóa/giải mã, hỗ trợ của các ngôn ngữ, yêu cầu schema, khả năng tiến hóa và chi phí vận hành. Định dạng nhị phân không mặc nhiên nhanh hơn trong mọi tình huống; hiệu năng còn phụ thuộc thư viện, kích thước payload, cấp phát bộ nhớ và cách sử dụng. Định dạng dễ đọc cũng không mặc nhiên an toàn: mọi dữ liệu đầu vào vẫn cần được kiểm tra.
+When choosing, weigh readability and debugging, payload size, encoding/decoding speed, language support, schema needs, evolvability, and operational cost. Binary formats are not automatically faster in every situation; performance also depends on libraries, payload size, memory allocation, and usage patterns. Human-readable formats are not automatically safe either: all input data still requires validation.
 
-## 8. Kiểm tra dữ liệu và an toàn khi giải tuần tự hóa
+## 8. Data Validation and Deserialization Safety
 
-Dữ liệu đến từ tệp, mạng hoặc dịch vụ khác phải được xem là đầu vào có thể sai hoặc không đáng tin cậy. Một payload phân tích cú pháp thành công chưa chắc hợp lệ về nghiệp vụ. Ví dụ, `cpuPercent` có thể là một số nhưng mang giá trị 900; `host` có thể dài hàng trăm megabyte; hoặc trường bắt buộc có thể bị thiếu.
+Data arriving from files, networks, or other services must be treated as potentially malformed or untrusted input. A payload that parses syntactically is not necessarily valid semantically. For example, `cpuPercent` could be a number holding `900`; `host` could be hundreds of megabytes long; or a required field could be missing.
 
-Bộ giải tuần tự hóa và tầng xác thực nên kiểm tra:
+The deserializer and validation layer should check:
 
-- **Kích thước:** giới hạn độ dài bản ghi, chuỗi, mảng và độ sâu lồng nhau trước khi cấp phát tài nguyên lớn.
-- **Kiểu và miền giá trị:** từ chối hoặc xử lý có chủ đích khi gặp kiểu sai, số vượt miền, timestamp không hợp lệ hay enum chưa hỗ trợ.
-- **Cấu trúc:** kiểm tra trường bắt buộc, trường trùng lặp, cấu trúc lồng nhau và dữ liệu thừa theo chính sách của định dạng.
-- **Tính nhất quán:** kiểm tra quan hệ giữa các trường, chẳng hạn thời điểm kết thúc không được sớm hơn thời điểm bắt đầu.
-- **Lỗi truyền tải:** phát hiện header thiếu, payload bị cắt, độ dài không hợp lệ và kết nối đóng giữa chừng.
+- **Size:** cap record, string, array lengths and nesting depth before allocating large resources.
+- **Types and ranges:** reject or handle intentionally when encountering wrong types, out-of-range numbers, invalid timestamps, or unsupported enums.
+- **Structure:** validate required fields, duplicate fields, nested structures, and extra data per format policy.
+- **Consistency:** check cross-field invariants, such as end time not preceding start time.
+- **Transport errors:** detect missing headers, truncated payloads, invalid lengths, and premature connection closure.
 
-Tránh giải tuần tự hóa dữ liệu không tin cậy thành đối tượng native có khả năng thực thi hành vi hoặc gọi cơ chế khởi tạo tùy ý. Một số cơ chế tuần tự hóa đối tượng gắn với runtime có thể khôi phục lớp, trạng thái hoặc hành vi phức tạp; nếu xử lý dữ liệu do bên ngoài kiểm soát, điều này có thể mở ra lỗ hổng thực thi mã hoặc truy cập tài nguyên. Với dữ liệu liên dịch vụ, nên ưu tiên định dạng dữ liệu có cấu trúc rõ ràng, schema kiểm soát được và bước xác thực trước khi sử dụng.
+Avoid deserializing untrusted data into native objects capable of executing behavior or triggering arbitrary initialization hooks. Some runtime-coupled object serialization mechanisms can reconstruct arbitrary classes, state, or complex behavior; if fed externally controlled data, this can open code-execution or resource-access vulnerabilities. For cross-service data, favor structured data formats with controllable schemas and validation before use.
 
-Khi ghi dữ liệu ra đĩa, cần quan tâm thêm đến tính toàn vẹn. Một lần ghi có thể bị gián đoạn, khiến bản ghi cuối cùng không hoàn chỉnh. Hệ thống có thể dùng checksum, ghi theo cơ chế tạm rồi đổi tên, hoặc nhật ký có quy tắc phục hồi để phát hiện và xử lý dữ liệu bị hỏng. Với truyền tải, checksum ở tầng phù hợp và cơ chế xác nhận của giao thức giúp phát hiện lỗi theo yêu cầu của hệ thống.
+When writing data to disk, also consider integrity. A write can be interrupted, leaving the final record incomplete. Systems can use checksums, write-to-temp-then-rename, or logs with recovery rules to detect and handle corrupted data. For transport, checksums at appropriate layers and protocol acknowledgments detect errors per system requirements.
 
-## 9. Quy trình thiết kế một giao thức dữ liệu
+## 9. Process for Designing a Data Protocol
 
-Khi xây dựng một định dạng trao đổi dữ liệu, có thể đi theo trình tự sau:
+When building a data interchange format, follow this sequence:
 
-1. **Xác định đơn vị nghiệp vụ:** mỗi bản ghi đại diện cho sự kiện, ảnh chụp trạng thái hay một phần dữ liệu liên tục?
-2. **Định nghĩa schema:** liệt kê trường, kiểu, đơn vị, tính bắt buộc, giá trị mặc định và miền hợp lệ.
-3. **Chọn định dạng:** cân bằng giữa khả năng đọc, kích thước, hiệu năng, hỗ trợ thư viện và nhu cầu tiến hóa.
-4. **Chọn framing:** quy định độ dài cố định, dấu phân cách hay tiền tố độ dài; mô tả cách xử lý bản ghi chưa hoàn chỉnh.
-5. **Đặt giới hạn và xác thực:** giới hạn kích thước, độ sâu, số phần tử và kiểm tra dữ liệu trước khi dùng.
-6. **Đặt chính sách tương thích:** xác định cách xử lý trường lạ, trường vắng mặt, giá trị enum mới và thay đổi kiểu.
-7. **Kiểm thử nhiều phiên bản:** dùng dữ liệu mẫu từ phiên bản cũ và mới để xác nhận producer và consumer có thể phối hợp trong giai đoạn nâng cấp.
+1. **Identify the domain unit:** does each record represent an event, a state snapshot, or a chunk of continuous data?
+2. **Define the schema:** list fields, types, units, requiredness, defaults, and valid ranges.
+3. **Choose the format:** balance readability, size, performance, library support, and evolution needs.
+4. **Choose framing:** specify fixed length, delimiters, or length prefix; describe how incomplete records are handled.
+5. **Set limits and validation:** cap sizes, nesting depth, element counts, and validate data before use.
+6. **Define compatibility policy:** decide how unknown fields, missing fields, new enum values, and type changes are handled.
+7. **Test across versions:** use sample payloads from old and new versions to verify producers and consumers interoperate during upgrades.
 
-Một bộ kiểm thử hữu ích nên bao gồm bản ghi hợp lệ, bản ghi thiếu trường, trường sai kiểu, giá trị ngoài miền, payload bị cắt, độ dài khai báo quá lớn, trường chưa biết và dữ liệu được tạo bởi schema phiên bản trước. Kiểm thử chéo giữa các ngôn ngữ cũng giúp phát hiện khác biệt về số nguyên, số thực, Unicode và thời gian.
+A thorough test suite should include valid records, missing fields, wrong-typed fields, out-of-range values, truncated payloads, oversized declared lengths, unknown fields, and data generated by prior schema versions. Cross-language testing also uncovers discrepancies in integers, floats, Unicode, and timestamps.
 
-## 10. Những điểm cần ghi nhớ
+## 10. Key Takeaways
 
-Tuần tự hóa tạo ra hợp đồng để dữ liệu có thể đi qua ranh giới tiến trình, tệp và mạng. Để hợp đồng đó hoạt động lâu dài, cần giải quyết đồng thời ba câu hỏi: bản ghi bắt đầu và kết thúc ở đâu, mỗi trường được diễn giải theo kiểu và quy tắc nào, và phần mềm cũ cùng phần mềm mới có thể trao đổi dữ liệu ra sao.
+Serialization establishes a contract so data can cross process, file, and network boundaries. For that contract to endure, three questions must be solved simultaneously: where a record starts and ends, what types and rules govern each field, and how older and newer software exchange data.
 
-Framing bảo vệ ranh giới thông điệp trong luồng byte; schema bảo vệ ý nghĩa của trường và kiểu dữ liệu; chính sách tương thích bảo vệ khả năng đọc dữ liệu qua các lần nâng cấp. Khi thiết kế cả ba lớp rõ ràng, hệ thống giảm được lỗi mất đồng bộ, sai kiểu, đọc nhầm bản ghi và gián đoạn tích hợp giữa các thành phần.
+Framing protects message boundaries inside a byte stream; schemas protect field meanings and data types; compatibility policies protect readability across upgrades. Designing all three layers clearly reduces desynchronization, type errors, misread records, and integration outages between components.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao một lần gửi dữ liệu qua TCP không nhất thiết tương ứng với một lần đọc dữ liệu ở phía nhận?
-2. Khi nào nên dùng dấu phân cách, và vì sao cần quy tắc escape?
-3. Trường không xuất hiện khác `null` như thế nào? Vì sao cần quy định rõ?
-4. Thêm một trường tùy chọn có thể gây lỗi với consumer cũ trong trường hợp nào?
-5. Vì sao không nên tái sử dụng số định danh của trường đã xóa trong một schema nhị phân?
-6. Ngoài kiểm tra cú pháp, bộ giải tuần tự hóa cần kiểm tra những giới hạn nào để tránh tiêu thụ tài nguyên quá mức?
+1. Why does one send over TCP not necessarily correspond to one read on the receiving side?
+2. When should delimiters be used, and why are escaping rules needed?
+3. How does an omitted field differ from `null`? Why must this be specified clearly?
+4. Under what circumstances can adding an optional field break an old consumer?
+5. Why should deleted field numbers not be reused in a binary schema?
+6. Beyond syntax checking, what limits should a deserializer enforce to prevent excessive resource consumption?

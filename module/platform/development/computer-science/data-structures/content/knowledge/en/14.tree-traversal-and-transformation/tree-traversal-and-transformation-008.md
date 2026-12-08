@@ -1,29 +1,29 @@
-# Dựng lại cây nhị phân từ các thứ tự duyệt và điều kiện duy nhất
+# Reconstructing Binary Trees from Traversal Orders and Uniqueness Conditions
 
-Một cây nhị phân có thể được duyệt theo nhiều thứ tự: **preorder** (gốc–trái–phải), **inorder** (trái–gốc–phải), **postorder** (trái–phải–gốc) và **level-order** (theo tầng). Nếu chỉ nhận một hoặc hai dãy giá trị được duyệt, ta có thể dựng lại chính xác cây ban đầu hay không? Câu trả lời phụ thuộc vào **cặp thứ tự duyệt**, **nhãn nút có phân biệt hay không**, và **những ràng buộc bổ sung về hình dạng cây**.
+A binary tree can be traversed in several orders: **preorder** (root–left–right), **inorder** (left–root–right), **postorder** (left–right–root), and **level-order** (by level). Given only one or two traversed value sequences, can we reconstruct the exact original tree? The answer depends on the **pair of traversal orders**, **whether node labels are distinct**, and **additional constraints on tree shape**.
 
-Với các nút có nhãn duy nhất, hai cặp **preorder + inorder** và **postorder + inorder** xác định duy nhất một cây nhị phân có thứ tự. Ngược lại, **preorder + postorder** nói chung chưa đủ: nếu một nút chỉ có một con, ta không biết con đó nằm bên trái hay bên phải. Cặp này trở nên đủ trong điều kiện quan trọng như cây nhị phân đầy đủ (mỗi nút có 0 hoặc 2 con) và các nhãn nút phân biệt.
+When nodes have unique labels, the two pairs **preorder + inorder** and **postorder + inorder** each uniquely determine an ordered binary tree. By contrast, **preorder + postorder** is generally insufficient: if a node has only one child, you cannot tell whether that child is on the left or on the right. That pair becomes sufficient under an important constraint such as a full/proper binary tree (every node has 0 or 2 children) with distinct labels.
 
-Bài thuộc chương **Duyệt và biến đổi cây** của mô-đun **COMPUTER_SCIENCE_DATA_STRUCTURES**. Mô-đun xây dựng nền tảng qua **mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị**, tập trung vào bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Bài này giải thích điều kiện dựng lại duy nhất, thuật toán chia đoạn bằng chỉ số, cách xác minh dữ liệu đầu vào và các trường hợp không thể suy ra một cấu trúc duy nhất.
+This lesson belongs to the **Tree Traversal and Transformation** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds a foundation across **arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs**, focusing on invariants, operations, and time/space complexity to select suitable structures. Here we explain uniqueness conditions for reconstruction, index-splitting algorithms, input validation, and cases where a single structure cannot be deduced.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhắc lại chính xác thứ tự **preorder**, **inorder**, **postorder** và vai trò của từng thứ tự khi dựng lại cây.
-2. Giải thích vì sao **preorder + inorder** xác định duy nhất cây nhị phân khi mọi nút có nhãn phân biệt.
-3. Dựng cây từ **postorder + inorder** bằng cách lấy gốc từ cuối postorder và xây cây con phải trước.
-4. Dùng bảng băm ánh xạ nhãn nút sang vị trí trong inorder để đạt **O(n) thời gian kỳ vọng**.
-5. Kiểm tra độ dài, tập nhãn, tính duy nhất và tính nhất quán của hai dãy duyệt.
-6. Chứng minh vì sao **preorder + postorder** không xác định duy nhất cây nhị phân tổng quát.
-7. Dựng cây duy nhất từ preorder + postorder khi biết cây là **full/proper binary tree** và các nhãn phân biệt.
-8. Nhận diện ảnh hưởng của **giá trị trùng**, nút có một con, dữ liệu sai và giới hạn đệ quy.
-9. Phân biệt dựng cây từ các dãy duyệt với **serialization có marker null**, vốn có thể mang đủ thông tin cấu trúc.
-10. Chọn cấu trúc phụ trợ và phân tích thời gian, bộ nhớ cho từng phương pháp.
+1. Recall the exact **preorder**, **inorder**, and **postorder** sequences and the role of each when reconstructing a tree.
+2. Explain why **preorder + inorder** uniquely determines a binary tree when all nodes have distinct labels.
+3. Reconstruct a tree from **postorder + inorder** by reading roots from the end of postorder and building the right subtree first.
+4. Use a hash table mapping node labels to inorder indices to achieve **expected O(n) time**.
+5. Validate length, label sets, uniqueness, and consistency across two traversal sequences.
+6. Prove why **preorder + postorder** does not uniquely determine a general binary tree.
+7. Uniquely reconstruct a tree from preorder + postorder when given that the tree is a **full/proper binary tree** with distinct labels.
+8. Recognize the impact of **duplicate values**, single-child nodes, invalid input, and recursion limits.
+9. Distinguish reconstructing from traversal sequences versus **serialization with null markers**, which encodes structural information directly.
+10. Choose auxiliary structures and analyze time and space complexity for each method.
 
-## 2. Các thứ tự duyệt cần biết
+## 2. Traversal Orders to Know
 
-Xét cây nhị phân có thứ tự:
+Consider an ordered binary tree:
 
 ~~~text
              A
@@ -35,105 +35,105 @@ Xét cây nhị phân có thứ tự:
           G
 ~~~
 
-Ba phép duyệt DFS thường gặp:
+Three common DFS traversals:
 
-| Tên | Quy tắc | Kết quả trên cây ví dụ |
+| Name | Rule | Output on example tree |
 | --- | --- | --- |
-| **Preorder** | Gốc → cây con trái → cây con phải | `A, B, D, E, G, C, F` |
-| **Inorder** | Cây con trái → gốc → cây con phải | `D, B, G, E, A, F, C` |
-| **Postorder** | Cây con trái → cây con phải → gốc | `D, G, E, B, F, C, A` |
+| **Preorder** | Root → left subtree → right subtree | `A, B, D, E, G, C, F` |
+| **Inorder** | Left subtree → root → right subtree | `D, B, G, E, A, F, C` |
+| **Postorder** | Left subtree → right subtree → root | `D, G, E, B, F, C, A` |
 
-**Level-order** dùng hàng đợi FIFO và thăm theo tầng:
+**Level-order** uses a FIFO queue and visits by depth:
 
 ~~~text
 A, B, C, D, E, F, G
 ~~~
 
-Trong bài này, từ “cây nhị phân” được hiểu là **cây nhị phân có thứ tự**: con trái và con phải là hai vị trí khác nhau. Đổi chỗ hai cây con có thể tạo ra một cây khác, ngay cả khi tập nút vẫn giống nhau.
+In this lesson, "binary tree" means an **ordered binary tree**: left child and right child are distinct positions. Swapping two subtrees produces a different tree, even when the set of nodes stays the same.
 
-### 2.1. Vai trò của gốc trong từng dãy
+### 2.1. Role of the Root in Each Sequence
 
-- **Preorder:** phần tử đầu tiên luôn là gốc của cây (hoặc cây con) đang xét.
-- **Inorder:** vị trí của gốc chia dãy thành phần thuộc cây con trái và cây con phải.
-- **Postorder:** phần tử cuối cùng luôn là gốc của cây (hoặc cây con) đang xét.
-- **Level-order:** phần tử đầu tiên là gốc; các nút sau được nhóm theo độ sâu nhưng cần thêm quy tắc/marker để xác định chính xác con trái, con phải và vị trí trống.
+- **Preorder:** the first element is always the root of the current tree (or subtree).
+- **Inorder:** the root's position splits the sequence into the left subtree's part and the right subtree's part.
+- **Postorder:** the last element is always the root of the current tree (or subtree).
+- **Level-order:** the first element is the root; subsequent nodes are grouped by depth, requiring extra rules/markers to pin down exact left children, right children, and empty positions.
 
-Để dựng cây từ hai dãy, ta thường tìm **vị trí của gốc trong inorder**, rồi dùng độ dài hai đoạn trái/phải để chia dãy duyệt còn lại.
+To build a tree from two sequences, we typically locate **the root's position in inorder**, then use the lengths of the left and right segments to partition the remaining sequence.
 
-## 3. Cặp thứ tự duyệt nào xác định duy nhất cây?
+## 3. Which Pairs of Traversal Orders Uniquely Determine a Tree?
 
-Điều kiện cơ bản trong các định lý sau:
+Baseline assumptions in the theorems below:
 
-- Cây là **cây nhị phân có thứ tự**.
-- Mỗi nút có một **nhãn phân biệt**, tức không có hai nút khác nhau cùng giá trị dùng làm nhãn trong dãy.
-- Hai dãy thực sự là traversal của **cùng một cây**, không chỉ tình cờ có cùng độ dài.
+- The tree is an **ordered binary tree**.
+- Every node has a **distinct label**, meaning no two distinct nodes share the same label value in the sequence.
+- Both sequences genuinely come from traversing **the same tree**, rather than merely happening to have the same length.
 
-| Dữ liệu được cung cấp | Có xác định duy nhất cây nhị phân tổng quát không? | Điều kiện hoặc lý do |
+| Supplied data | Uniquely determines a general binary tree? | Condition or reason |
 | --- | --- | --- |
-| Preorder + inorder | **Có** | Nhãn phân biệt |
-| Postorder + inorder | **Có** | Nhãn phân biệt |
-| Preorder + postorder | **Không, nói chung** | Nút có một con không cho biết con trái hay phải |
-| Chỉ preorder | **Không, nói chung** | Không biết ranh giới giữa cây con trái/phải |
-| Chỉ inorder | **Không, nói chung** | Không biết nút nào là gốc |
-| Preorder + postorder + full-tree constraint | **Có** | Mỗi nút có 0 hoặc 2 con và nhãn phân biệt |
+| Preorder + inorder | **Yes** | Distinct labels |
+| Postorder + inorder | **Yes** | Distinct labels |
+| Preorder + postorder | **No, in general** | A single-child node leaves left vs. right ambiguous |
+| Preorder alone | **No, in general** | No boundary between left and right subtrees |
+| Inorder alone | **No, in general** | Cannot identify which node is the root |
+| Preorder + postorder + full-tree constraint | **Yes** | Every node has 0 or 2 children, and labels are distinct |
 
-“Xác định duy nhất” nghĩa là **không tồn tại hai cây nhị phân có thứ tự khác nhau cùng thỏa toàn bộ dữ liệu và điều kiện đã cho**. Nó không chỉ có nghĩa thuật toán có thể dựng ra một cây nào đó.
+"Uniquely determines" means **there do not exist two distinct ordered binary trees satisfying all given data and constraints**. It does not merely mean an algorithm can construct *some* tree.
 
-## 4. Vì sao preorder + inorder xác định duy nhất?
+## 4. Why Does Preorder + Inorder Uniquely Determine the Tree?
 
-### 4.1. Phần tử đầu preorder là gốc
+### 4.1. First Element of Preorder Is the Root
 
-Với preorder:
+In preorder:
 
 \[
 \text{Root},\ \text{Preorder(left)},\ \text{Preorder(right)}
 \]
 
-phần tử đầu tiên của dãy luôn là gốc. Khi nhãn phân biệt, ta tìm được **đúng một vị trí** của gốc trong inorder:
+the first element of the sequence is always the root. With distinct labels, we find **exactly one position** for the root in inorder:
 
 \[
 \text{Inorder(left)},\ \text{Root},\ \text{Inorder(right)}.
 \]
 
-Vị trí đó chia inorder thành hai đoạn:
+That position splits inorder into two segments:
 
-- Các nút đứng trước gốc thuộc cây con trái.
-- Các nút đứng sau gốc thuộc cây con phải.
+- Nodes before the root belong to the left subtree.
+- Nodes after the root belong to the right subtree.
 
-Gọi số nút ở cây con trái là L. Vì preorder cũng duyệt toàn bộ cây con trái ngay sau gốc, ta biết chính xác:
+Let L be the number of nodes in the left subtree. Because preorder also traverses the entire left subtree right after the root, we know precisely:
 
-- Phần tử đầu: gốc.
-- L phần tử tiếp theo: preorder của cây con trái.
-- Phần còn lại: preorder của cây con phải.
+- First element: root.
+- Next L elements: preorder of the left subtree.
+- Remaining elements: preorder of the right subtree.
 
-Ta đã chia bài toán lớn thành hai bài toán nhỏ cùng dạng. Lặp lại cho từng cây con.
+We have decomposed the large problem into two smaller subproblems of the same form. Repeat for each subtree.
 
-### 4.2. Ví dụ chia đoạn
+### 4.2. Splitting Example
 
-Cho:
+Given:
 
 ~~~text
 Preorder = [A, B, D, E, C, F]
 Inorder  = [D, B, E, A, F, C]
 ~~~
 
-Bước đầu:
+First step:
 
 ~~~text
 Preorder: [A | B, D, E | C, F]
-           ^   cây con trái  cây con phải
-           gốc
+           ^   left sub   right sub
+           root
 
 Inorder:  [D, B, E | A | F, C]
-          cây con trái gốc cây con phải
+           left sub root right sub
 ~~~
 
-Gốc A ở vị trí 3 trong inorder (đánh chỉ số từ 0), nên cây con trái có 3 nút và cây con phải có 2 nút.
+Root A is at index 3 in inorder (0-indexed), so the left subtree has 3 nodes and the right subtree has 2 nodes.
 
-- Cây con trái: preorder `[B,D,E]`, inorder `[D,B,E]`.
-- Cây con phải: preorder `[C,F]`, inorder `[F,C]`.
+- Left subtree: preorder `[B,D,E]`, inorder `[D,B,E]`.
+- Right subtree: preorder `[C,F]`, inorder `[F,C]`.
 
-Tiếp tục chia từng đoạn:
+Continuing recursively on each segment yields:
 
 ~~~text
              A
@@ -143,40 +143,40 @@ Tiếp tục chia từng đoạn:
         D   E F
 ~~~
 
-Mỗi lần chia là duy nhất vì vị trí gốc trong inorder là duy nhất.
+Every split is unique because the root's position in inorder is unique.
 
-### 4.3. Lập luận duy nhất bằng quy nạp
+### 4.3. Uniqueness Proof by Induction
 
-- Với cây rỗng, chỉ có một cấu trúc rỗng.
-- Với cây một nút, preorder và inorder đều chứa đúng nhãn ấy; chỉ có một cây.
-- Giả sử mọi cây nhỏ hơn thỏa điều kiện nhãn phân biệt đều dựng duy nhất.
-- Với cây n nút, phần tử đầu preorder xác định gốc. Inorder xác định duy nhất ranh giới và số nút của hai cây con.
-- Hai cặp dãy con được xác định duy nhất; theo giả thiết quy nạp, cây con trái và phải đều duy nhất.
-- Ghép chúng dưới gốc đã xác định tạo ra đúng một cây.
+- For an empty tree, there is only one empty structure.
+- For a single-node tree, preorder and inorder both contain that single label; there is only one tree.
+- Assume all smaller trees with distinct labels are uniquely determined.
+- For an n-node tree, the first element of preorder determines the root. Inorder uniquely determines the boundaries and node counts of both subtrees.
+- The two pairs of sub-sequences are uniquely determined; by the inductive hypothesis, both the left and right subtrees are unique.
+- Attaching them under the identified root yields a unique tree.
 
-Do đó, **preorder + inorder xác định duy nhất cây nhị phân có thứ tự khi nhãn nút phân biệt**.
+Therefore, **preorder + inorder uniquely determines an ordered binary tree when node labels are distinct**.
 
-## 5. Dựng cây từ preorder + inorder bằng bảng băm
+## 5. Building from Preorder + Inorder Using a Hash Table
 
-### 5.1. Vì sao cần bảng băm?
+### 5.1. Why Use a Hash Table?
 
-Nếu mỗi lần dựng một cây con, ta quét inorder để tìm vị trí của gốc, một trường hợp xấu có thể tốn:
+If for each subtree we linearly scan inorder to locate the root, a worst-case skewed tree costs:
 
 \[
 n+(n-1)+\cdots+1=O(n^2).
 \]
 
-Ta có thể tạo một bảng:
+Instead, precompute a lookup table:
 
 \[
-\text{position}[value]=\text{index trong inorder}.
+\text{position}[value]=\text{index in inorder}.
 \]
 
-Khi ấy, tra vị trí gốc trong bảng băm có **O(1) kỳ vọng**. Mỗi nút được tạo đúng một lần; tổng thời gian xây cây là **O(n) kỳ vọng**.
+Then looking up the root's position in the hash table takes **expected O(1)**. Each node is created once, so total construction time is **expected O(n)**.
 
-### 5.2. Mã Python
+### 5.2. Python Code
 
-Các ví dụ dùng nút có hai liên kết `left` và `right`. `eq=False` giúp đối tượng nút được phân biệt theo danh tính nếu sau này cần đưa vào tập đã thăm.
+Examples use nodes with `left` and `right` links. `eq=False` ensures node objects are distinguished by identity if later placed in a visited set.
 
 ~~~python
 from dataclasses import dataclass
@@ -190,22 +190,22 @@ class Node:
 
 
 def validate_unique_traversals(first, second):
-    """Kiểm tra hai dãy có cùng nhãn phân biệt, đều hashable."""
+    """Validate that both sequences share distinct, hashable labels."""
     if len(first) != len(second):
-        raise ValueError("Hai dãy phải có cùng số phần tử")
+        raise ValueError("Both sequences must have the same length")
 
     try:
         first_set = set(first)
         second_set = set(second)
         positions = {value: i for i, value in enumerate(second)}
     except TypeError as exc:
-        raise TypeError("Nhãn phải hashable trong cách cài đặt này") from exc
+        raise TypeError("Labels must be hashable in this implementation") from exc
 
     if len(first_set) != len(first) or len(second_set) != len(second):
-        raise ValueError("Cần nhãn phân biệt để dựng duy nhất")
+        raise ValueError("Distinct labels are required for unique reconstruction")
 
     if first_set != second_set:
-        raise ValueError("Hai dãy không chứa cùng tập nhãn")
+        raise ValueError("The two sequences do not contain the same label set")
 
     return positions
 
@@ -218,23 +218,23 @@ def build_from_preorder_inorder(preorder, inorder):
     def build(in_left, in_right):
         nonlocal preorder_index
 
-        # Dùng đoạn nửa mở [in_left, in_right).
+        # Use half-open interval [in_left, in_right).
         if in_left == in_right:
             return None
 
         if preorder_index >= n:
-            raise ValueError("Preorder không nhất quán với inorder")
+            raise ValueError("Preorder is inconsistent with inorder")
 
         value = preorder[preorder_index]
         preorder_index += 1
 
         middle = positions[value]
         if not in_left <= middle < in_right:
-            raise ValueError("Hai dãy không phải traversal của cùng cây")
+            raise ValueError("Sequences are not traversals of the same tree")
 
         node = Node(value)
 
-        # Preorder đi cây con trái trước cây con phải.
+        # Preorder visits left subtree before right subtree.
         node.left = build(in_left, middle)
         node.right = build(middle + 1, in_right)
 
@@ -243,7 +243,7 @@ def build_from_preorder_inorder(preorder, inorder):
     root = build(0, n)
 
     if preorder_index != n:
-        raise ValueError("Preorder còn phần tử chưa sử dụng")
+        raise ValueError("Preorder has unused trailing elements")
 
     return root
 
@@ -259,7 +259,7 @@ def preorder_values(root):
         node = stack.pop()
         result.append(node.value)
 
-        # Stack LIFO: đẩy phải trước để lấy trái trước.
+        # LIFO stack: push right first so left is popped first.
         if node.right is not None:
             stack.append(node.right)
         if node.left is not None:
@@ -294,117 +294,117 @@ assert preorder_values(tree) == pre
 assert inorder_values(tree) == ino
 ~~~
 
-### 5.3. Ý nghĩa của đoạn nửa mở
+### 5.3. Meaning of Half-Open Intervals
 
-Hàm `build(in_left, in_right)` nhận đoạn inorder:
+`build(in_left, in_right)` operates on the inorder slice:
 
 \[
 [in\_left,\ in\_right)
 \]
 
-tức có lấy phần tử ở `in_left`, nhưng **không** lấy phần tử ở `in_right`.
+which includes `in_left` and **excludes** `in_right`.
 
-Nếu gốc nằm ở `middle`:
+If the root sits at `middle`:
 
-- Cây con trái dùng `[in_left, middle)`.
-- Gốc ở `middle`.
-- Cây con phải dùng `[middle+1, in_right)`.
+- The left subtree uses `[in_left, middle)`.
+- The root is at `middle`.
+- The right subtree uses `[middle+1, in_right)`.
 
-Cách dùng đoạn nửa mở tránh phải xử lý nhiều trường hợp `middle - 1` và đoạn có chỉ số âm. Đoạn rỗng khi `in_left == in_right`, trả về `None`.
+Using half-open intervals avoids special-casing `middle - 1` and negative indices. An empty interval occurs when `in_left == in_right`, returning `None`.
 
-### 5.4. Bất biến của hàm đệ quy
+### 5.4. Invariants of the Recursive Builder
 
-Tại mỗi lời gọi `build(in_left, in_right)`:
+At each call `build(in_left, in_right)`:
 
-1. Đoạn inorder xác định chính xác tập nút của cây con cần dựng.
-2. `preorder_index` trỏ tới phần tử preorder đầu tiên chưa được tiêu thụ; theo quy tắc preorder, đó phải là gốc cây con hiện tại.
-3. Vị trí gốc `middle` phải nằm trong đoạn inorder đang xét.
-4. Hai lời gọi đệ quy tiêu thụ đúng các phần tương ứng của preorder, theo thứ tự trái trước phải.
-5. Khi đoạn inorder rỗng, cây con tương ứng không có nút và không tiêu thụ preorder.
+1. The inorder slice specifies the exact set of nodes for the subtree to be built.
+2. `preorder_index` points to the first unconsumed preorder element; by preorder rules, this must be the root of the current subtree.
+3. The root's index `middle` must lie within the current inorder slice.
+4. Both recursive calls consume the exact corresponding slices of preorder, left before right.
+5. When the inorder slice is empty, the subtree has no nodes and consumes nothing from preorder.
 
-Nếu một gốc được tra thấy **nằm ngoài đoạn inorder đang xét**, hai dãy không thể mô tả cùng một cây theo các giả định đã nêu, nên hàm báo lỗi.
+If a looked-up root lies **outside the current inorder slice**, the two sequences cannot represent the same tree under our assumptions, so the function raises an error.
 
-## 6. Kiểm tra đầu vào trước và sau khi dựng
+## 6. Validating Inputs Before and After Reconstruction
 
-Một thuật toán dựng cây nên từ chối dữ liệu sai một cách rõ ràng, thay vì tạo ra cấu trúc có vẻ hợp lệ nhưng không khớp traversal.
+A reconstruction algorithm should reject invalid input cleanly instead of producing a seemingly valid tree whose traversals do not match.
 
-### 6.1. Kiểm tra độ dài
+### 6.1. Length Check
 
-Hai traversal của cùng một cây phải chứa cùng số nút:
+Two traversals of the same tree must contain the same number of nodes:
 
 ~~~python
 preorder = ["A", "B", "C"]
 inorder = ["B", "A"]
 
-# Độ dài khác nhau -> không thể là hai traversal của cùng cây.
+# Different lengths -> cannot be two traversals of the same tree.
 ~~~
 
-### 6.2. Kiểm tra tập nhãn và tính duy nhất
+### 6.2. Label Set and Uniqueness Check
 
-Trong cách cài đặt dùng dictionary vị trí, nhãn phải **hashable và phân biệt**. Các kiểm tra trong `validate_unique_traversals` bảo đảm:
+In the position-dictionary implementation, labels must be **hashable and distinct**. The checks in `validate_unique_traversals` enforce:
 
-- Không có nhãn lặp trong mỗi dãy.
-- Hai dãy có cùng tập nhãn.
-- Mỗi nhãn có đúng một vị trí inorder.
+- No duplicate labels within either sequence.
+- Both sequences share the exact same label set.
+- Each label has a unique inorder position.
 
-Nếu dữ liệu chứa list/dict làm nhãn, `set` và dictionary vị trí không dùng trực tiếp được. Có thể chuyển sang **ID nút hashable riêng**, hoặc dùng một quy tắc đối sánh khác với chi phí có thể cao hơn.
+If data uses lists/dicts as labels, `set` and dictionary lookups cannot be used directly. Assign **hashable node IDs**, or use another comparison rule with potentially higher cost.
 
-### 6.3. Cùng tập nhãn vẫn chưa đủ
+### 6.3. Sharing the Same Label Set Is Still Not Enough
 
-Ví dụ:
+Example:
 
 ~~~text
 Preorder = [A, B, C]
 Inorder  = [C, A, B]
 ~~~
 
-Hai dãy có cùng độ dài và cùng tập nhãn phân biệt. Nhưng gốc A nằm giữa inorder, do đó cây con trái chỉ chứa C, cây con phải chỉ chứa B. Trong preorder, sau A lại là B; B thuộc cây con phải, nhưng preorder bắt buộc phải duyệt hết cây con trái trước. Thuật toán phát hiện B không nằm trong đoạn inorder trái và báo lỗi.
+Both sequences have the same length and the same set of distinct labels. Yet root A sits in the middle of inorder, so the left subtree contains only C and the right subtree contains only B. In preorder, however, B immediately follows A; B belongs to the right subtree, whereas preorder must finish the entire left subtree first. The algorithm catches that B lies outside the left inorder interval and raises an error.
 
-Vì thế cần cả ba lớp kiểm tra:
+Hence all three layers of checking are needed:
 
-1. **Độ dài bằng nhau**.
-2. **Tập nhãn và tính duy nhất phù hợp**.
-3. **Các vị trí chia đoạn nhất quán trong suốt quá trình dựng**.
+1. **Equal lengths**.
+2. **Matching label sets and uniqueness**.
+3. **Consistent split positions throughout construction**.
 
-### 6.4. Xác minh bằng cách duyệt lại
+### 6.4. Verification by Re-Traversing
 
-Sau khi dựng, có thể chạy lại các traversal tương ứng rồi so với đầu vào:
+After building the tree, you can run the corresponding traversals and compare with the inputs:
 
 ~~~python
 assert preorder_values(tree) == pre
 assert inorder_values(tree) == ino
 ~~~
 
-Đây là bước kiểm chứng hữu ích trong chương trình kiểm thử, chuyển đổi dữ liệu hoặc đọc định dạng cây từ nguồn bên ngoài. Nó không thay thế các kiểm tra tiền điều kiện; nó giúp xác nhận kết quả cuối cùng khớp đúng hai dãy đã cho.
+This is a useful verification step in test suites, format converters, or external tree parsers. It does not replace precondition checks; it confirms the final tree reproduces the exact given sequences.
 
-## 7. Dựng cây từ postorder + inorder
+## 7. Building from Postorder + Inorder
 
-Cặp **postorder + inorder** cũng xác định duy nhất cây khi nhãn nút phân biệt. Khác biệt chính là thứ tự xây hai cây con.
+The pair **postorder + inorder** also uniquely determines a tree when node labels are distinct. The key difference is the order in which the two subtrees are built.
 
-### 7.1. Lấy gốc từ cuối postorder
+### 7.1. Taking the Root from the End of Postorder
 
-Postorder có dạng:
+Postorder has the structure:
 
 \[
 \text{Postorder(left)},\ \text{Postorder(right)},\ \text{Root}.
 \]
 
-Vì thế, phần tử cuối cùng của postorder là gốc. Khi chia inorder tại vị trí gốc:
+Therefore, the last element of postorder is the root. Splitting inorder at the root's position:
 
-- Đoạn bên trái thuộc cây con trái.
-- Đoạn bên phải thuộc cây con phải.
+- The left slice belongs to the left subtree.
+- The right slice belongs to the right subtree.
 
-Nhưng nếu ta đọc postorder **từ cuối về đầu**, thứ tự các phần tử là:
+However, if we read postorder **from back to front**, elements appear in the order:
 
 \[
-\text{Root},\ \text{Postorder(right) đảo},\ \text{Postorder(left) đảo}.
+\text{Root},\ \text{Reversed Postorder(right)},\ \text{Reversed Postorder(left)}.
 \]
 
-Do đó, khi dùng một chỉ số lùi từ cuối postorder, phải dựng **cây con phải trước cây con trái**.
+Consequently, when stepping an index backward from the end of postorder, you must build the **right subtree before the left subtree**.
 
-### 7.2. Mã Python
+### 7.2. Python Code
 
-Dùng lại lớp `Node` và hàm `validate_unique_traversals` ở mục 5:
+Reusing `Node` and `validate_unique_traversals` from Section 5:
 
 ~~~python
 def build_from_postorder_inorder(postorder, inorder):
@@ -418,18 +418,18 @@ def build_from_postorder_inorder(postorder, inorder):
             return None
 
         if postorder_index < 0:
-            raise ValueError("Postorder không nhất quán với inorder")
+            raise ValueError("Postorder is inconsistent with inorder")
 
         value = postorder[postorder_index]
         postorder_index -= 1
 
         middle = positions[value]
         if not in_left <= middle < in_right:
-            raise ValueError("Hai dãy không phải traversal của cùng cây")
+            raise ValueError("Sequences are not traversals of the same tree")
 
         node = Node(value)
 
-        # Đọc postorder từ phải sang trái:
+        # Reading postorder right-to-left:
         # root, right subtree, left subtree.
         node.right = build(middle + 1, in_right)
         node.left = build(in_left, middle)
@@ -439,7 +439,7 @@ def build_from_postorder_inorder(postorder, inorder):
     root = build(0, len(inorder))
 
     if postorder_index != -1:
-        raise ValueError("Postorder còn phần tử chưa sử dụng")
+        raise ValueError("Postorder has unused elements")
 
     return root
 
@@ -450,7 +450,7 @@ ino = ["D", "B", "G", "E", "A", "F", "C"]
 tree2 = build_from_postorder_inorder(post, ino)
 
 assert inorder_values(tree2) == ino
-# Hàm postorder kiểm chứng:
+# Postorder helper for verification:
 def postorder_values(root):
     if root is None:
         return []
@@ -476,50 +476,50 @@ def postorder_values(root):
 assert postorder_values(tree2) == post
 ~~~
 
-### 7.3. Lỗi phổ biến: dựng trái trước
+### 7.3. Common Bug: Building Left First
 
-Nếu đọc postorder từ cuối mà vẫn gọi:
+If you read postorder from the end yet still write:
 
 ~~~python
-# Sai thứ tự khi postorder_index đang giảm:
+# Wrong order when postorder_index is decrementing:
 node.left = build(in_left, middle)
 node.right = build(middle + 1, in_right)
 ~~~
 
-thì phần tử tiếp theo đang trỏ tới **gốc cây con phải**, nhưng hàm lại mong nó thuộc đoạn trái. Kết quả có thể báo lỗi hoặc tạo cây không khớp dữ liệu. Quy tắc cần nhớ:
+then the next element points to the **right subtree's root**, while the call expects it in the left slice. The result either raises an error or builds a mismatched tree. Rule to remember:
 
-- Preorder đọc từ đầu: **trái trước, phải sau**.
-- Postorder đọc từ cuối: **phải trước, trái sau**.
+- Reading preorder forward: **left first, right second**.
+- Reading postorder backward: **right first, left second**.
 
-## 8. Vì sao preorder + postorder chưa đủ cho cây nhị phân bất kỳ?
+## 8. Why Is Preorder + Postorder Insufficient for Arbitrary Binary Trees?
 
-### 8.1. Một nút có một con tạo ra sự mơ hồ
+### 8.1. A Node with One Child Creates Ambiguity
 
-Cho hai dãy:
+Given two sequences:
 
 ~~~text
 Preorder  = [A, B]
 Postorder = [B, A]
 ~~~
 
-Có ít nhất hai cây khác nhau:
+There are at least two distinct trees:
 
 ~~~text
-Cây 1:              Cây 2:
+Tree 1:             Tree 2:
 
    A                   A
   /                     \
  B                       B
 ~~~
 
-Cả hai có cùng preorder `[A,B]` và cùng postorder `[B,A]`. Hai dãy không cho biết B là **con trái** hay **con phải** của A.
+Both have the exact same preorder `[A,B]` and postorder `[B,A]`. Neither sequence tells whether B is the **left child** or **right child** of A.
 
-Vì tồn tại ít nhất hai cây thỏa cùng dữ liệu, preorder + postorder **không xác định duy nhất** cây nhị phân tổng quát.
+Because at least two distinct trees match the same data, preorder + postorder **does not uniquely determine** a general binary tree.
 
-### 8.2. Thêm nhiều nút vẫn có thể mơ hồ
+### 8.2. Adding More Nodes Can Still Remain Ambiguous
 
 ~~~text
-Cây 1:               Cây 2:
+Tree 1:              Tree 2:
 
       A                    A
      /                    /
@@ -527,33 +527,33 @@ Cây 1:               Cây 2:
    /                      \
   C                        C
 
-Preorder cả hai:  A, B, C
-Postorder cả hai: C, B, A
+Preorder for both:  A, B, C
+Postorder for both: C, B, A
 ~~~
 
-Dãy preorder và postorder chỉ cho biết thứ tự các nút được gặp, không ghi vị trí con trái/phải ở nơi có một con duy nhất.
+Preorder and postorder record only the order in which nodes are entered and exited, not whether an only child sits on the left or right.
 
-### 8.3. Không thể giải quyết bằng cách “chọn luôn con trái”
+### 8.3. You Cannot Solve Uniqueness by "Always Picking Left"
 
-Một chương trình có thể tự đặt quy ước:
+A program might adopt a convention:
 
-> Nếu chỉ thấy một con, luôn dựng nó thành con trái.
+> If only one child is present, always attach it as the left child.
 
-Quy tắc này tạo ra **một cây nhất quán với dữ liệu** trong nhiều trường hợp, nhưng nó không chứng minh cây ấy là cấu trúc ban đầu. Nó chỉ chọn một trong các khả năng theo quy ước bổ sung.
+This produces **a tree consistent with the data** in many cases, yet it does not prove that tree was the original structure. It merely selects one possibility under an added convention.
 
-Nếu hệ thống nguồn có cam kết mọi nút một con luôn nằm bên trái, đó là **thông tin bổ sung** có thể làm bài toán xác định hơn. Nếu không có cam kết ấy, không được tuyên bố kết quả khôi phục duy nhất.
+If the source system guarantees that every single-child node puts its child on the left, that is **additional structural information** that makes the problem more determined. Without such a guarantee, you cannot claim unique recovery.
 
-## 9. Khi nào preorder + postorder xác định duy nhất?
+## 9. When Does Preorder + Postorder Uniquely Determine the Tree?
 
-Một điều kiện đủ quan trọng là **cây nhị phân đầy đủ (full/proper binary tree)**:
+An important sufficient condition is a **full (proper) binary tree**:
 
-> Mỗi nút có **hoặc 0 con hoặc đúng 2 con**; không có nút nào có đúng 1 con.
+> Every node has **either 0 children or exactly 2 children**; no node has exactly 1 child.
 
-Kết hợp với nhãn phân biệt và quy ước trái/phải, preorder + postorder xác định duy nhất cây.
+Combined with distinct labels and left/right ordering, preorder + postorder uniquely determines the tree.
 
-### 9.1. Trực giác
+### 9.1. Intuition
 
-Với một nút không phải lá, cây full buộc nó có cả hai cây con:
+For any non-leaf node, the full-tree property forces it to have both subtrees:
 
 ~~~text
          Root
@@ -561,38 +561,38 @@ Với một nút không phải lá, cây full buộc nó có cả hai cây con:
    Left tree  Right tree
 ~~~
 
-Trong preorder, phần tử ngay sau Root là gốc của **cây con trái**. Tìm nhãn ấy trong postorder sẽ cho biết **vị trí kết thúc** của toàn bộ cây con trái, bởi postorder của cây con trái được xuất thành một đoạn liên tục trước cây con phải.
+In preorder, the element immediately after Root is the root of the **left subtree**. Locating that label in postorder reveals the **end position** of the entire left subtree, because the left subtree's postorder appears as a contiguous block before the right subtree.
 
-Vì nút hiện tại có hai con, sau đoạn cây con trái phải còn một đoạn không rỗng cho cây con phải. Không còn lựa chọn “chỉ có một con nằm bên trái hay bên phải”.
+Since the current node has two children, after the left subtree's block there must remain a non-empty block for the right subtree. There is no longer an ambiguity of "a single child on the left vs. right."
 
-### 9.2. Phân biệt full, complete và perfect
+### 9.2. Distinguishing Full, Complete, and Perfect
 
-| Thuật ngữ | Điều kiện |
+| Term | Condition |
 | --- | --- |
-| **Full / proper** | Mỗi nút có 0 hoặc 2 con |
-| **Complete** | Mọi tầng trừ có thể tầng cuối được lấp đầy; tầng cuối điền từ trái sang phải |
-| **Perfect** | Mọi nút trong có 2 con và mọi lá ở cùng một độ sâu |
+| **Full / proper** | Every node has 0 or 2 children |
+| **Complete** | All levels except possibly the last are filled; the last level is filled left to right |
+| **Perfect** | Every internal node has 2 children and all leaves are at the same depth |
 
-Full tree **không bắt buộc** mọi lá ở cùng độ sâu. Đừng nhầm “full” với “complete” hoặc “perfect”. Điều kiện dùng để dựng duy nhất từ preorder + postorder ở đây là **full/proper** cùng nhãn phân biệt.
+A full tree **does not require** all leaves to sit at the same depth. Do not confuse "full" with "complete" or "perfect." The condition enabling unique reconstruction from preorder + postorder here is **full/proper** together with distinct labels.
 
-### 9.3. Lập luận xác định cây con trái
+### 9.3. Reasoning That Identifies the Left Subtree
 
-Giả sử preorder và postorder đang mô tả một cây con:
+Suppose preorder and postorder describe a subtree:
 
-- Gốc là phần tử đầu preorder và cuối postorder.
-- Nếu cây con chỉ có một nút, nó là lá.
-- Nếu còn nút khác, do cây full, gốc phải có cả trái và phải.
-- Phần tử tiếp theo trong preorder là gốc cây con trái.
-- Vị trí của gốc trái trong postorder là cuối đoạn postorder của cây con trái.
-- Phần còn lại trước gốc hiện tại là cây con phải.
+- The root is the first element of preorder and the last element of postorder.
+- If the subtree has only one node, it is a leaf.
+- If more nodes remain, because the tree is full, the root must have both left and right children.
+- The next element in preorder is the left subtree's root.
+- That left root's index in postorder marks the end of the left subtree's postorder segment.
+- Everything after that up to (but excluding) the current root belongs to the right subtree.
 
-Lặp lại cho hai cây con. Mỗi bước xác định duy nhất hai đoạn, nên cây được xác định duy nhất.
+Repeat for both subtrees. Every step uniquely fixes both segments, so the tree is uniquely determined.
 
-## 10. Dựng cây full từ preorder + postorder
+## 10. Building a Full Tree from Preorder + Postorder
 
-### 10.1. Mã Python với kiểm tra điều kiện full
+### 10.1. Python Code Enforcing the Full-Tree Condition
 
-Dùng lại `Node` và `validate_unique_traversals` ở mục 5:
+Reusing `Node` and `validate_unique_traversals` from Section 5:
 
 ~~~python
 def build_full_from_preorder_postorder(preorder, postorder):
@@ -603,37 +603,37 @@ def build_full_from_preorder_postorder(preorder, postorder):
     def build(post_left, post_right):
         nonlocal preorder_index
 
-        # Đoạn postorder nửa mở [post_left, post_right).
+        # Half-open postorder segment [post_left, post_right).
         if post_left == post_right:
             return None
 
         if preorder_index >= n:
-            raise ValueError("Preorder không nhất quán với postorder")
+            raise ValueError("Preorder is inconsistent with postorder")
 
         value = preorder[preorder_index]
         preorder_index += 1
 
-        # Gốc của cây con phải là phần tử cuối đoạn postorder.
+        # The subtree root must be the last element of this postorder segment.
         if value != postorder[post_right - 1]:
-            raise ValueError("Hai dãy không nhất quán")
+            raise ValueError("Both sequences are inconsistent")
 
         node = Node(value)
 
-        # Đoạn chỉ có một nút: lá.
+        # Single-node segment: leaf.
         if post_right - post_left == 1:
             return node
 
-        # Cây con không phải lá phải có đủ hai cây con.
+        # Non-leaf subtree must have both children.
         if preorder_index >= n:
-            raise ValueError("Thiếu gốc cây con trái")
+            raise ValueError("Missing left subtree root")
 
         left_root = preorder[preorder_index]
         middle = positions[left_root]
 
-        # Cần đoạn trái không rỗng và còn đoạn phải không rỗng.
+        # Must leave a non-empty left segment and a non-empty right segment.
         if not post_left <= middle < post_right - 2:
             raise ValueError(
-                "Không thỏa điều kiện full binary tree"
+                "Does not satisfy full binary tree condition"
             )
 
         node.left = build(post_left, middle + 1)
@@ -647,7 +647,7 @@ def build_full_from_preorder_postorder(preorder, postorder):
     root = build(0, n)
 
     if preorder_index != n:
-        raise ValueError("Preorder còn phần tử chưa sử dụng")
+        raise ValueError("Preorder has unused elements")
 
     return root
 
@@ -661,18 +661,18 @@ assert preorder_values(full_tree) == pre
 assert postorder_values(full_tree) == post
 ~~~
 
-**Lưu ý:** đoạn mã chỉ dựng cây theo điều kiện full. Nó từ chối các dãy buộc phải tạo một nút chỉ có một con. Kiểm tra gốc cuối mỗi đoạn và vị trí chia giúp phát hiện nhiều dạng dữ liệu không nhất quán; xác minh lại hai traversal sau khi dựng là bước kiểm tra hữu ích.
+**Note:** this code constructs trees only under the full-tree constraint. It rejects sequences that would force a node to have a single child. Checking the root at the end of each segment and the split index catches many inconsistent inputs; re-verifying both traversals afterward is a helpful safeguard.
 
-### 10.2. Vì sao kiểm tra `middle < post_right - 2`?
+### 10.2. Why Check `middle < post_right - 2`?
 
-Đoạn postorder đang xét là `[post_left, post_right)`; phần tử cuối đoạn là gốc hiện tại. Phần tử preorder kế tiếp là gốc cây con trái. Vị trí của gốc ấy trong postorder phải:
+The current postorder segment is `[post_left, post_right)`; its last element (`post_right - 1`) is the current root. The next preorder element is the left subtree's root. Its position `middle` in postorder must satisfy:
 
-- Không nhỏ hơn `post_left`: cây con trái có ít nhất một nút.
-- Nhỏ hơn `post_right - 2`: sau khi kết thúc cây con trái vẫn phải còn **ít nhất một nút** dành cho cây con phải trước gốc hiện tại.
+- At least `post_left`: the left subtree has at least one node.
+- Strictly less than `post_right - 2`: after the left subtree ends (`middle + 1`), there must remain **at least one node** for the right subtree before the current root (`post_right - 1`).
 
-Nếu `middle == post_right - 2`, phần bên phải trước gốc chỉ rỗng; nút hiện tại chỉ có một cây con. Điều đó vi phạm điều kiện full.
+If `middle == post_right - 2`, the right-subtree range `[post_right - 1, post_right - 1)` is empty, meaning the current node has only one child. That violates the full-tree condition.
 
-### 10.3. Trường hợp cây chỉ có một nút
+### 10.3. Single-Node Tree Case
 
 ~~~python
 one = build_full_from_preorder_postorder(["X"], ["X"])
@@ -681,47 +681,47 @@ assert preorder_values(one) == ["X"]
 assert postorder_values(one) == ["X"]
 ~~~
 
-Nút lá có 0 con, nên thỏa điều kiện full. Cây rỗng cũng được trả về `None` với hai dãy rỗng. Nếu ứng dụng không chấp nhận cây rỗng, đó là tiền điều kiện riêng của ứng dụng.
+A leaf has 0 children, satisfying the full-tree condition. An empty tree also returns `None` for two empty sequences. If an application disallows empty trees, that is an application-specific precondition.
 
-## 11. Nhãn trùng: tại sao điều kiện phân biệt quan trọng?
+## 11. Duplicate Labels: Why Does Uniqueness Matter?
 
-Các chứng minh duy nhất ở trên dựa trên việc **tìm được đúng một vị trí của nhãn gốc trong inorder hoặc postorder**.
+The uniqueness proofs above depend on finding **exactly one position of the root's label in inorder or postorder**.
 
-Nếu nhiều nút có cùng giá trị, phép tra:
+If multiple nodes share the same value, a lookup like:
 
 ~~~python
 positions = {value: index for index, value in enumerate(inorder)}
 ~~~
 
-chỉ giữ **một vị trí cuối cùng** cho mỗi giá trị. Nó không thể đại diện cho các nút khác nhau cùng nhãn.
+retains only the **last index** for each value. It cannot distinguish different nodes with the same label.
 
-### 11.1. Ví dụ mơ hồ với hai nhãn X
+### 11.1. Ambiguous Example with Two `X` Labels
 
 ~~~text
-Cây 1:              Cây 2:
+Tree 1:             Tree 2:
 
     X                   X
    /                     \
   X                       X
 
-Preorder cả hai: [X, X]
-Inorder cả hai:  [X, X]
+Preorder for both: [X, X]
+Inorder for both:  [X, X]
 ~~~
 
-Hai cây khác nhau nhưng hai dãy giống nhau. Vì vậy, **preorder + inorder không bảo đảm duy nhất nếu nhãn có thể trùng**.
+Two distinct trees produce identical pairs of sequences. Thus, **preorder + inorder does not guarantee uniqueness if labels may repeat**.
 
-### 11.2. Dùng ID nút riêng biệt
+### 11.2. Using Distinct Node IDs
 
-Nếu giá trị nghiệp vụ có thể trùng, hãy dùng một định danh duy nhất cho mỗi nút:
+If domain values can repeat, give each node a unique identifier:
 
 ~~~python
-# Thay vì chỉ dùng value:
+# Instead of using value alone:
 # ["A", "X", "X"]
 
 preorder_ids = ["n1", "n2", "n3"]
 inorder_ids = ["n2", "n1", "n3"]
 
-# Dựng cấu trúc theo ID, sau đó tra nội dung value riêng.
+# Build structure by ID, then look up payload values separately.
 values_by_id = {
     "n1": "A",
     "n2": "X",
@@ -729,17 +729,17 @@ values_by_id = {
 }
 ~~~
 
-Mỗi ID biểu diễn **một nút cụ thể**, còn `value` có thể lặp. Dùng ID để dựng cấu trúc, sau đó gắn hoặc tra giá trị nghiệp vụ. Cách này giữ đúng phân biệt giữa **danh tính nút** và **nội dung nút**.
+Each ID represents **a specific node**, while `value` may repeat. Use IDs to reconstruct the shape, then attach or look up domain values. This preserves the separation between **node identity** and **node content**.
 
-### 11.3. Có thể dùng vị trí xuất hiện thay cho ID không?
+### 11.3. Can Occurrence Positions Replace IDs?
 
-Một số bài toán biết rõ quy tắc phân biệt lần xuất hiện, ví dụ đánh số các lần xuất hiện của giá trị trong một thứ tự nhất định. Khi đó có thể biến mỗi lần xuất hiện thành một nhãn duy nhất như `(value, occurrence_id)`.
+Some problems define an unambiguous rule numbering occurrences of a value in a given order, turning each occurrence into a unique tag like `(value, occurrence_id)`.
 
-Tuy nhiên, **không được tự gán ID chỉ từ vị trí trong một dãy nếu không có quy tắc tương ứng giữa các dãy**. Phải biết occurrence nào trong preorder tương ứng với occurrence nào trong inorder/postorder. Nếu không có thông tin đó, việc ghép ID có thể chọn một cây bất kỳ và không khôi phục được cấu trúc gốc.
+However, **do not assign IDs purely from positions in one sequence without a known correspondence rule across sequences**. You must know which occurrence in preorder corresponds to which occurrence in inorder/postorder. Without that mapping, assigning IDs may select an arbitrary tree rather than recovering the original structure.
 
-## 12. Kiểm tra thêm bằng các traversal sau khi dựng
+## 12. Extra Verification Using Traversals After Reconstruction
 
-Một cách kiểm chứng thực tế là triển khai đủ các thứ tự duyệt rồi so sánh kết quả. Các hàm preorder, inorder và postorder lặp sau đây không phụ thuộc đệ quy của thuật toán dựng:
+A practical validation step is implementing all traversals and checking the outputs. These iterative preorder, inorder, and postorder functions do not depend on the recursive builder:
 
 ~~~python
 def preorder_values(root):
@@ -802,61 +802,61 @@ def postorder_values(root):
     return result
 ~~~
 
-Với cây được dựng từ preorder + inorder:
+For the tree built from preorder + inorder:
 
 ~~~python
 assert preorder_values(tree) == pre
 assert inorder_values(tree) == ino
 ~~~
 
-Với cây dựng từ postorder + inorder:
+For the tree built from postorder + inorder:
 
 ~~~python
 assert postorder_values(tree2) == post
 assert inorder_values(tree2) == ino
 ~~~
 
-Với cây full dựng từ preorder + postorder:
+For the full tree built from preorder + postorder:
 
 ~~~python
 assert preorder_values(full_tree) == pre
 assert postorder_values(full_tree) == post
 ~~~
 
-Các kiểm tra này đặc biệt hữu ích khi thuật toán được dùng trong quá trình **nhập dữ liệu cây**, chuyển đổi định dạng, khôi phục cấu trúc từ log hoặc kiểm thử một parser.
+These checks are particularly valuable when tree reconstruction runs during **tree ingestion**, format conversion, log recovery, or parser testing.
 
-## 13. Độ phức tạp thời gian và bộ nhớ
+## 13. Time and Memory Complexity
 
-Gọi n là số nút, H là chiều cao cây (tính theo số nút trên đường dài nhất).
+Let n be the number of nodes and H be the tree height (measured in nodes on the longest path).
 
-| Cách làm | Thời gian | Bộ nhớ phụ | Ghi chú |
+| Method | Time | Auxiliary memory | Notes |
 | --- | --- | --- | --- |
-| Mỗi lần quét inorder tìm gốc | **O(n²)** trường hợp xấu | O(H) stack đệ quy | Có thể chậm với cây lệch |
-| Bảng băm value → vị trí inorder + preorder | **O(n) kỳ vọng** | O(n) bảng vị trí + O(H) stack | Mỗi vị trí tra kỳ vọng O(1) |
-| Bảng băm value → vị trí inorder + postorder | **O(n) kỳ vọng** | O(n) bảng vị trí + O(H) stack | Dựng phải trước khi đọc ngược |
-| Bảng băm vị trí postorder + preorder cho full tree | **O(n) kỳ vọng** | O(n) bảng vị trí + O(H) stack | Cần kiểm tra điều kiện hai cây con |
-| Duyệt lại để xác minh | O(n) | O(H) với traversal lặp/đệ quy tương ứng | Không đổi bậc tổng thể |
+| Linear scan of inorder per root | **O(n²)** worst case | O(H) recursion stack | Slow on skewed trees |
+| Hash map value → inorder index + preorder | **Expected O(n)** | O(n) index map + O(H) stack | Expected O(1) index lookup |
+| Hash map value → inorder index + postorder | **Expected O(n)** | O(n) index map + O(H) stack | Build right before reading backward |
+| Hash map of postorder index + preorder for full tree | **Expected O(n)** | O(n) index map + O(H) stack | Must enforce two-subtree constraint |
+| Re-traversing for verification | O(n) | O(H) for matching iterative/recursive traversal | Does not change overall order |
 
-Các cận O(n) kỳ vọng giả định:
+Expected O(n) bounds assume:
 
-- Tạo và tra dictionary vị trí có chi phí hash/equality hợp lý.
-- Nhãn phân biệt và hashable.
-- Mỗi nút được tạo đúng một lần.
-- Mỗi lời gọi xử lý một đoạn inorder/postorder xác định.
+- Building and querying the index dictionary have reasonable hash/equality costs.
+- Labels are distinct and hashable.
+- Each node is allocated once.
+- Each call handles a well-defined inorder/postorder slice.
 
-### 13.1. Bộ nhớ của cây kết quả và bộ nhớ phụ
+### 13.1. Output Tree Memory vs. Auxiliary Memory
 
-Cây kết quả có n nút nên bản thân nó cần **O(n) bộ nhớ**. Ngoài cây, thuật toán dùng:
+The resulting tree has n nodes and therefore takes **O(n) memory**. Beyond the tree itself, the algorithm uses:
 
-- Bảng vị trí: O(n).
-- Ngăn xếp lời gọi đệ quy: O(H).
-- Các biến chỉ số và tham chiếu tạm: O(1) mỗi lời gọi.
+- Position lookup table: O(n).
+- Recursive call stack: O(H).
+- Index variables and temporary references: O(1) per call.
 
-Nếu tính cả cây kết quả, tổng bộ nhớ vẫn O(n). Khi nói “bộ nhớ phụ O(n+H)” thường đang **không tính các nút kết quả** hoặc tách riêng chúng để dễ phân tích.
+Including the output tree, total memory remains O(n). Saying "auxiliary memory O(n+H)" typically **excludes the output nodes** or separates them for clarity.
 
-### 13.2. Cây lệch có thể làm đệ quy quá sâu
+### 13.2. Skewed Trees Can Make Recursion Too Deep
 
-Với cây gần cân bằng, H thường O(log n). Nhưng cây lệch:
+On a near-balanced tree, H is typically O(log n). Yet on a skewed tree:
 
 ~~~text
 A
@@ -870,27 +870,27 @@ A
         E
 ~~~
 
-có H=n. Thuật toán đệ quy có thể tạo n lời gọi lồng nhau và vượt giới hạn recursion của Python với dữ liệu đủ lớn.
+we have H=n. A recursive algorithm creates n nested calls and can exceed Python's recursion limit on large inputs.
 
-Khi cần xử lý cây rất sâu, cân nhắc:
+When handling very deep trees, consider:
 
-- Dùng thuật toán dựng **lặp với stack tường minh**.
-- Giới hạn kích thước đầu vào theo khả năng hệ thống.
-- Dùng ngôn ngữ/runtime có cơ chế stack phù hợp hơn nếu ứng dụng yêu cầu.
-- Không tùy tiện tăng recursion limit mà không đánh giá stack và tài nguyên tiến trình.
+- Using an **iterative builder with an explicit stack**.
+- Bounding input sizes according to system capacity.
+- Using a language/runtime with appropriate stack handling if required.
+- Not blindly raising the recursion limit without evaluating stack and process resource limits.
 
-Việc dùng bảng băm giảm thời gian tìm vị trí nhưng **không tự làm giảm chiều sâu đệ quy**.
+Using a hash map speeds up index lookup, **not recursion depth**.
 
-## 14. Dựng bằng cách quét tuyến tính: dễ hiểu nhưng có thể O(n²)
+## 14. Linear-Scan Reconstruction: Easy to Understand, Potentially O(n²)
 
-Trước khi tối ưu bằng bảng băm, có thể hiểu ý tưởng với hàm tìm vị trí tuyến tính. Đoạn mã minh họa dưới đây chỉ dùng nhãn phân biệt và giả định dữ liệu hợp lệ:
+Before optimizing with a hash table, you can understand the core logic using a linear scan. The snippet below assumes distinct labels and valid input:
 
 ~~~python
 def find_inorder_index(inorder, value, left, right):
     for index in range(left, right):
         if inorder[index] == value:
             return index
-    raise ValueError("Không tìm thấy gốc trong đoạn inorder")
+    raise ValueError("Root not found in inorder slice")
 
 
 def build_slow(preorder, inorder):
@@ -915,31 +915,31 @@ def build_slow(preorder, inorder):
         return node
 
     if len(preorder) != len(inorder):
-        raise ValueError("Độ dài khác nhau")
+        raise ValueError("Lengths differ")
 
     return build(0, len(inorder))
 ~~~
 
-Mỗi nút có thể cần quét một đoạn inorder để tìm vị trí gốc. Nếu cây lệch, các đoạn tìm kiếm có kích thước n, n−1, ..., 1; tổng có thể O(n²).
+Each node may scan an inorder slice to find the root index. On a skewed tree, scanned slice sizes are n, n−1, ..., 1, totaling O(n²).
 
-**Bảng băm không thay đổi logic chia cây**. Nó chỉ thay bước “tìm gốc ở đâu?” từ quét tuyến tính sang tra vị trí kỳ vọng O(1). Đây là một ví dụ điển hình của việc kết hợp **bảng băm** với **đệ quy trên cây** để cải thiện độ phức tạp.
+**The hash table does not alter the tree-splitting logic.** It simply replaces "where is the root?" from a linear scan to an expected O(1) lookup. This is a classic combination of a **hash table** with **tree recursion** to improve time complexity.
 
-## 15. Dựng cây BST từ preorder với điều kiện bổ sung
+## 15. Reconstructing a BST from Preorder with Additional Constraints
 
-Có một trường hợp khác đáng biết: nếu ta được cho **preorder của một Binary Search Tree (BST)** hợp lệ và biết quy tắc khóa duy nhất, preorder một mình có thể đủ để dựng lại BST. Lý do là bất biến BST cung cấp thêm thông tin:
+Another notable case: if you are given the **preorder of a valid Binary Search Tree (BST)** under a unique-key rule, preorder alone can suffice to reconstruct the BST. The BST invariant supplies the missing split information:
 
-- Mọi khóa ở cây con trái nhỏ hơn gốc.
-- Mọi khóa ở cây con phải lớn hơn gốc (với quy ước khóa phân biệt).
-- Preorder cho biết gốc trước, các vùng giá trị quyết định nơi chia trái/phải.
+- All keys in the left subtree are less than the root.
+- All keys in the right subtree are greater than the root (assuming distinct keys).
+- Preorder gives the root first, while value bounds determine the left/right split.
 
-Đây là **bài toán có ràng buộc BST**, không mâu thuẫn với nhận xét “preorder đơn lẻ không đủ cho cây nhị phân tổng quát”. Nếu không có bất biến thứ tự BST, cùng preorder có thể ứng với nhiều hình dạng khác nhau.
+This is a **BST-constrained problem**, not a contradiction of "preorder alone is insufficient for general binary trees." Without the BST ordering invariant, the same preorder can correspond to many different shapes.
 
-Ví dụ:
+Example:
 
 ~~~text
 Preorder = [8, 3, 1, 6, 10, 14]
 
-Với điều kiện BST, có thể dựng:
+Under the BST condition, we can build:
 
           8
         /   \
@@ -948,13 +948,13 @@ Với điều kiện BST, có thể dựng:
      1   6      14
 ~~~
 
-Khi khóa có thể trùng, cần định nghĩa quy tắc rõ: khóa bằng nhau luôn về trái, luôn về phải, hay có bộ khóa phụ. Nếu không, tính duy nhất có thể mất.
+When duplicate keys are allowed, specify an explicit tie-breaking rule: equal keys always go left, always go right, or carry a secondary key. Otherwise uniqueness is lost.
 
-## 16. Serialization và marker null: cách lưu đủ hình dạng cây
+## 16. Serialization and Null Markers: Storing Complete Tree Shape
 
-Một dãy preorder chỉ ghi **giá trị nút** không nói rõ con trái/phải nào không tồn tại. Nhưng nếu serialization thêm **marker cho nút null**, một traversal đơn lẻ có thể mang đủ thông tin để dựng lại cây.
+A preorder sequence listing only **node values** does not record which left/right children are missing. However, if serialization includes **markers for null nodes**, a single traversal contains enough information to reconstruct the tree.
 
-Ví dụ cây:
+Example tree:
 
 ~~~text
     A
@@ -964,15 +964,15 @@ Ví dụ cây:
 D
 ~~~
 
-Preorder kèm marker null có thể là:
+Preorder with null markers can be:
 
 ~~~text
 [A, B, D, null, null, null, C, null, null]
 ~~~
 
-Mỗi nút được ghi trước các cây con; khi gặp marker null, parser biết vị trí con ấy **thực sự không tồn tại**. Định dạng phải quy định rõ marker và cách mã hóa giá trị để không nhầm giá trị dữ liệu với null.
+Each node is emitted before its subtrees; encountering a null marker tells the parser that the child position **truly does not exist**. The format must specify the marker and value encoding so data values are never confused with null.
 
-### 16.1. Dựng lại từ preorder có marker null
+### 16.1. Rebuilding from Preorder with Null Markers
 
 ~~~python
 from dataclasses import dataclass
@@ -992,7 +992,7 @@ def build_from_preorder_with_nulls(tokens):
         nonlocal index
 
         if index >= len(tokens):
-            raise ValueError("Thiếu token khi dựng cây")
+            raise ValueError("Missing token while building tree")
 
         value = tokens[index]
         index += 1
@@ -1008,7 +1008,7 @@ def build_from_preorder_with_nulls(tokens):
     root = build()
 
     if index != len(tokens):
-        raise ValueError("Còn token thừa sau khi dựng cây")
+        raise ValueError("Trailing tokens after building tree")
 
     return root
 
@@ -1017,173 +1017,173 @@ encoded = ["A", "B", "D", None, None, None, "C", None, None]
 decoded = build_from_preorder_with_nulls(encoded)
 ~~~
 
-Đây là serialization theo **cấu trúc có marker null**, không phải preorder thông thường ở các mục trước. Nó có thể phân biệt cây con trái/phải bị thiếu vì các marker biểu diễn cả những vị trí trống.
+This is **null-marked structural serialization**, not bare preorder as in earlier sections. It distinguishes missing left vs. right subtrees because markers encode empty positions explicitly.
 
-Trong hệ thống thật, nếu `None` có thể là giá trị dữ liệu hợp lệ, hãy dùng một **token sentinel riêng** hoặc một định dạng có tag kiểu. Nếu dữ liệu có thể không tin cậy, parser cần giới hạn số token, độ sâu và kích thước để tránh cạn tài nguyên hoặc đệ quy quá sâu.
+In real systems, if `None` can be a valid payload value, use a **distinct sentinel token** or a type-tagged format. If input may be untrusted, the parser should enforce token count, depth, and size bounds to prevent resource exhaustion or excessive recursion.
 
-## 17. Các lỗi triển khai thường gặp
+## 17. Common Implementation Pitfalls
 
-**Lỗi 1 — Cho rằng mọi cặp traversal đều dựng duy nhất.** Preorder + postorder không đủ cho cây nhị phân tổng quát; cần điều kiện bổ sung như full tree.
+**Pitfall 1 — Assuming every pair of traversals gives unique reconstruction.** Preorder + postorder is insufficient for general binary trees; an extra condition such as full tree is needed.
 
-**Lỗi 2 — Quên điều kiện nhãn phân biệt.** Nếu hai nút cùng giá trị, tra value → vị trí trong inorder không còn xác định một vị trí duy nhất.
+**Pitfall 2 — Forgetting the distinct-labels condition.** If two nodes share a value, mapping `value → inorder index` no longer identifies a unique position.
 
-**Lỗi 3 — Dùng preorder đầu làm gốc nhưng chia sai đoạn.** Số nút cây con trái phải lấy từ vị trí gốc trong inorder, không lấy theo phỏng đoán.
+**Pitfall 3 — Taking the preorder head as root but splitting segments wrongly.** Left-subtree node count must come from the root's index in inorder, not guesswork.
 
-**Lỗi 4 — Đọc postorder từ cuối nhưng vẫn dựng trái trước.** Khi chỉ số postorder giảm dần, thứ tự tiêu thụ là root, right, left; phải dựng cây con phải trước.
+**Pitfall 4 — Reading postorder backward yet still building left first.** When `postorder_index` decrements, consumption order is root, right, left; you must build the right subtree first.
 
-**Lỗi 5 — Chỉ kiểm tra hai dãy cùng độ dài.** Cần kiểm tra nhãn, tính duy nhất và vị trí chia đoạn có nhất quán hay không.
+**Pitfall 5 — Checking only that both sequences have equal length.** Also verify label sets, uniqueness, and split consistency.
 
-**Lỗi 6 — Chỉ kiểm tra cùng tập nhãn.** Hai dãy cùng tập vẫn có thể là traversal không hợp lệ của cùng một cây; thuật toán phải kiểm tra các đoạn con.
+**Pitfall 6 — Checking only that both sequences share the same label set.** Two sequences with the same set can still be inconsistent traversals; the algorithm must validate subtree segments.
 
-**Lỗi 7 — Dùng dictionary comprehension khi nhãn lặp.** Các vị trí trùng bị ghi đè; dữ liệu lặp cần ID riêng hoặc một đặc tả khác.
+**Pitfall 7 — Using a dictionary comprehension when labels repeat.** Duplicate entries overwrite positions; repeated data needs unique IDs or a different specification.
 
-**Lỗi 8 — Nhầm full tree với complete tree.** Điều kiện cần ở đây là mỗi nút có 0 hoặc 2 con, không phải tầng cuối điền từ trái.
+**Pitfall 8 — Confusing a full tree with a complete tree.** The requirement here is 0 or 2 children per node, not filling the bottom level from the left.
 
-**Lỗi 9 — Tự chọn con trái khi preorder + postorder chỉ ra một con.** Đó là quy ước mới do chương trình đặt, không phải thông tin khôi phục từ dữ liệu.
+**Pitfall 9 — Defaulting a single child to the left in preorder + postorder.** That imposes a program-chosen convention rather than recovering guaranteed structure from the data.
 
-**Lỗi 10 — Bỏ qua cây rỗng và cây một nút.** Đoạn rỗng phải trả `None`; cây một nút là trường hợp cơ sở của mọi thuật toán.
+**Pitfall 10 — Ignoring empty and single-node trees.** Empty slices must return `None`; single-node trees are the base case for every builder.
 
-**Lỗi 11 — Quên xác minh traversal sau khi dựng.** Duyệt lại giúp bắt lỗi chia đoạn hoặc xử lý chỉ số sai.
+**Pitfall 11 — Skipping traversal verification after reconstruction.** Re-traversing catches off-by-one splits or index bugs.
 
-**Lỗi 12 — Không xét giới hạn đệ quy.** Cây lệch n nút có thể tạo độ sâu lời gọi O(n), dù thời gian tổng là O(n).
+**Pitfall 12 — Ignoring recursion limits.** An n-node skewed tree produces O(n) call depth, even when total work is O(n).
 
-**Lỗi 13 — Dùng giá trị nghiệp vụ thay cho danh tính nút.** Nếu hai nút có cùng tên hiển thị, hãy dùng ID riêng để ghép các lần xuất hiện.
+**Pitfall 13 — Using domain display values instead of node identities.** If two nodes share a display name, use unique IDs to match occurrences.
 
-**Lỗi 14 — Nghĩ traversal phẳng là serialization đầy đủ.** Dãy giá trị thường không ghi các vị trí null; muốn phục hồi hình dạng cần marker hoặc dữ liệu bổ sung.
+**Pitfall 14 — Treating flat traversals as complete serialization.** Plain value sequences omit null slots; recovering arbitrary shape requires markers or extra structural data.
 
-## 18. Bài tập vận dụng có đáp án
+## 18. Practice Exercises with Answers
 
-### Bài 1 — Dựng từ preorder và inorder
+### Exercise 1 — Reconstruct from Preorder and Inorder
 
-Cho:
+Given:
 
 ~~~text
 Preorder = [M, B, A, D, Q, P, Z]
 Inorder  = [A, B, D, M, P, Q, Z]
 ~~~
 
-Hãy xác định gốc và các cây con trực tiếp của gốc.
+Identify the root and the roots of its immediate subtrees.
 
-**Đáp án:** Gốc là M (đầu preorder). Inorder chia thành trái `[A,B,D]` và phải `[P,Q,Z]`. Cây con trái có preorder `[B,A,D]`, gốc B; cây con phải có preorder `[Q,P,Z]`, gốc Q.
+**Answer:** Root is M (first in preorder). Inorder splits into left `[A,B,D]` and right `[P,Q,Z]`. Left subtree has preorder `[B,A,D]`, root B; right subtree has preorder `[Q,P,Z]`, root Q.
 
-### Bài 2 — Dựng từ postorder và inorder
+### Exercise 2 — Reconstruct from Postorder and Inorder
 
-Cho:
+Given:
 
 ~~~text
 Postorder = [A, D, B, P, Z, Q, M]
 Inorder   = [A, B, D, M, P, Q, Z]
 ~~~
 
-Gốc của cây là gì? Vì sao khi đọc postorder từ cuối phải dựng cây con phải trước?
+What is the root? Why must the right subtree be built first when reading postorder from the end?
 
-**Đáp án:** Gốc là M (cuối postorder). Khi đọc ngược, phần tử sau gốc thuộc cây con phải trước cây con trái, nên phải dựng phải trước để tiêu thụ đúng chỉ số postorder.
+**Answer:** Root is M (last in postorder). Reading backward, elements immediately preceding the root belong to the right subtree before the left subtree, so building right first consumes `postorder_index` in the right order.
 
-### Bài 3 — Kiểm tra cặp dãy không hợp lệ
+### Exercise 3 — Detecting Invalid Sequence Pairs
 
-Cho:
+Given:
 
 ~~~text
 Preorder = [A, C, B]
 Inorder  = [B, A, C]
 ~~~
 
-Hai dãy có cùng tập nhãn. Có dựng được cùng một cây không?
+Both sequences share the same label set. Can they come from the same tree?
 
-**Đáp án:** Không. Gốc A chia inorder thành trái `[B]`, phải `[C]`; preorder sau A phải duyệt B trước C, nhưng lại gặp C. Vị trí C nằm ngoài đoạn inorder trái nên thuật toán phát hiện mâu thuẫn.
+**Answer:** No. Root A splits inorder into left `[B]` and right `[C]`; preorder after A must visit B before C, yet C comes next. C's index lies outside the left inorder segment, so the algorithm catches the contradiction.
 
-### Bài 4 — Preorder và postorder có đủ không?
+### Exercise 4 — Is Preorder + Postorder Enough?
 
-Cho:
+Given:
 
 ~~~text
 Preorder  = [A, B]
 Postorder = [B, A]
 ~~~
 
-Liệt kê hai cây khác nhau có cùng hai dãy.
+List two distinct trees sharing both sequences.
 
-**Đáp án:** A có B là con trái; hoặc A có B là con phải. Vì vậy không xác định duy nhất cây nhị phân tổng quát.
+**Answer:** A with B as left child; or A with B as right child. Hence general binary trees are not uniquely determined.
 
-### Bài 5 — Điều kiện full tree
+### Exercise 5 — Full-Tree Condition
 
-Một cây có nút gốc A và chỉ một con B. Cây có thỏa điều kiện full/proper không? Preorder + postorder có xác định bên trái/phải không?
+A tree has root A and a single child B. Does it satisfy the full/proper condition? Does preorder + postorder determine left vs. right?
 
-**Đáp án:** Không thỏa full vì A có đúng một con. Hai traversal không cho biết B ở bên trái hay phải.
+**Answer:** It is not full because A has exactly one child. The two traversals do not specify whether B is on the left or right.
 
-### Bài 6 — Nhãn trùng
+### Exercise 6 — Duplicate Labels
 
-Hai cây gồm một gốc X và một nút con X; một cây có con trái, cây còn lại có con phải. Preorder + inorder theo giá trị là gì?
+Two trees each have root X and one child X; one has a left child, the other a right child. What are their value-based preorder + inorder sequences?
 
-**Đáp án:** Cả hai đều `[X,X]` cho cả preorder và inorder. Giá trị trùng không phân biệt được nút, nên cần ID riêng hoặc thông tin cấu trúc bổ sung.
+**Answer:** Both yield `[X,X]` for preorder and `[X,X]` for inorder. Duplicate values cannot distinguish nodes, requiring unique IDs or extra structural info.
 
-### Bài 7 — Tính chi phí quét tuyến tính
+### Exercise 7 — Linear Scan Cost
 
-Nếu mỗi lần tìm gốc trong inorder đều quét đoạn hiện tại và cây bị lệch, tổng số phần tử có thể phải kiểm tra có bậc nào?
+If finding the root in inorder scans the current slice each time on a skewed tree, what is the asymptotic order of total elements inspected?
 
-**Đáp án:** Có thể là `n+(n-1)+...+1 = Θ(n²)`. Dùng bảng băm giá trị → vị trí inorder để giảm xuống O(n) kỳ vọng.
+**Answer:** Up to `n+(n-1)+...+1 = Θ(n²)`. A hash map from value to inorder index reduces this to expected O(n).
 
-### Bài 8 — Bất biến của chỉ số preorder
+### Exercise 8 — Preorder Index Invariant
 
-Trong thuật toán preorder + inorder, tại đầu lời gọi `build(left,right)`, `preorder_index` đại diện cho điều gì?
+In the preorder + inorder algorithm, at the start of `build(left,right)`, what does `preorder_index` represent?
 
-**Đáp án:** Nó trỏ tới phần tử preorder đầu tiên chưa tiêu thụ, chính là gốc của cây con ứng với đoạn inorder hiện tại. Sau đó chỉ số tăng, xây trái trước rồi phải.
+**Answer:** It points to the first unconsumed preorder element, which is the root of the subtree for the current inorder slice. Then the index advances, building left before right.
 
-### Bài 9 — Vì sao full-tree preorder + postorder duy nhất?
+### Exercise 9 — Why Is Full-Tree Preorder + Postorder Unique?
 
-Nút không phải lá có hai cây con. Phần tử ngay sau gốc trong preorder cho biết điều gì? Vị trí nó trong postorder cho biết điều gì?
+A non-leaf node has two subtrees. What does the element right after the root in preorder tell us? What does its index in postorder tell us?
 
-**Đáp án:** Nó là gốc cây con trái; vị trí trong postorder là điểm kết thúc đoạn cây con trái. Do cây full còn có cây con phải không rỗng, ranh giới hai cây con được xác định duy nhất.
+**Answer:** It is the left subtree's root; its position in postorder marks the end of the left subtree's segment. Because a full tree must also have a non-empty right subtree, the boundary between the two subtrees is uniquely determined.
 
-### Bài 10 — Hashable labels
+### Exercise 10 — Hashable Labels
 
-Tại sao ví dụ dùng dictionary `positions[value] = index` cần nhãn hashable? Nếu giá trị nghiệp vụ là list, giải pháp nào phù hợp?
+Why does `positions[value] = index` require hashable labels? If domain data consists of lists, what is a good solution?
 
-**Đáp án:** Khóa dictionary Python phải hashable; list mutable không hashable. Có thể cấp ID nút hashable riêng, hoặc chuyển nội dung sang biểu diễn bất biến/hashable theo ngữ nghĩa đã định.
+**Answer:** Python dictionary keys must be hashable; mutable lists are unhashable. Assign separate hashable node IDs, or map content to an immutable/hashable representation per domain rules.
 
-### Bài 11 — Cây lệch và đệ quy
+### Exercise 11 — Skewed Trees and Recursion
 
-Một cây có n=100.000 nút lệch phải. Thuật toán đệ quy có thể gặp vấn đề gì dù số thao tác lý thuyết O(n)?
+A right-skewed tree has n=100,000 nodes. What problem can a recursive builder hit despite O(n) theoretical operations?
 
-**Đáp án:** Độ sâu lời gọi có thể O(n), vượt recursion limit hoặc stack của tiến trình. Dùng cách dựng lặp với stack tường minh hoặc kiểm soát giới hạn dữ liệu.
+**Answer:** Call depth can reach O(n), exceeding Python's recursion limit or process stack. Use an iterative stack-based builder or bound input size.
 
-### Bài 12 — Serialization có marker null
+### Exercise 12 — Null-Marked Serialization
 
-Vì sao preorder `[A,B]` không đủ biết B ở trái hay phải, nhưng preorder kèm marker null có thể đủ?
+Why is preorder `[A,B]` insufficient to tell if B is left or right, whereas null-marked preorder is sufficient?
 
-**Đáp án:** Dãy phẳng không ghi vị trí con vắng mặt. Marker null ghi rõ cả hai vị trí left/right tồn tại hay không, nên parser có thể phục hồi cấu trúc theo quy tắc serialization.
+**Answer:** Flat value lists omit absent children. Null markers explicitly record whether left and right slots exist, allowing the parser to recover exact shape per serialization rules.
 
-## 19. Quy trình lựa chọn phương pháp dựng cây
+## 19. Workflow for Choosing a Reconstruction Method
 
-Trước khi viết thuật toán, hãy trả lời theo thứ tự:
+Before coding, answer in order:
 
-1. **Có những dãy traversal nào?** Preorder, inorder, postorder hay level-order?
-2. **Nhãn nút có phân biệt không?** Nếu trùng, có ID nút hoặc quy tắc ghép lần xuất hiện nào được cung cấp không?
-3. **Có ràng buộc hình dạng nào?** Cây nhị phân tổng quát, BST, full/proper, complete hay một loại khác?
-4. **Cây có thứ tự trái/phải không?** Có được phép hoán đổi con mà vẫn xem là cùng cấu trúc không?
-5. **Dữ liệu có hợp lệ không?** Kiểm tra độ dài, tập nhãn và tính nhất quán của các đoạn.
-6. **Kích thước và chiều cao có thể lớn đến đâu?** Chọn đệ quy hay stack lặp để tránh tràn stack.
-7. **Cần xác minh kết quả thế nào?** Duyệt lại theo thứ tự đầu vào, kiểm tra số nút và bất biến cấu trúc.
-8. **Có cần phục hồi đầy đủ cả vị trí null không?** Nếu có, dùng serialization chứa marker null hoặc định dạng cấu trúc tương đương.
+1. **Which traversal sequences are given?** Preorder, inorder, postorder, or level-order?
+2. **Are node labels distinct?** If duplicates exist, are node IDs or an occurrence-matching rule provided?
+3. **What shape constraints apply?** General binary tree, BST, full/proper, complete, or something else?
+4. **Is left/right order significant?** Can children be swapped and still count as the same tree?
+5. **Is the input validated?** Check lengths, label sets, and segment consistency.
+6. **How large can size and height get?** Choose recursion vs. explicit stack to avoid stack overflow.
+7. **How will results be verified?** Re-traverse against input sequences, check node count and structural invariants.
+8. **Is full recovery of null slots needed?** If so, use null-marked serialization or an equivalent structural encoding.
 
-Tóm tắt lựa chọn:
+Summary of choices:
 
-- **Preorder + inorder:** lựa chọn chuẩn khi nhãn phân biệt; hash map vị trí inorder, xây trái trước phải.
-- **Postorder + inorder:** tương tự; đọc postorder từ cuối, xây phải trước trái.
-- **Preorder + postorder:** chỉ đủ duy nhất khi có điều kiện cấu trúc bổ sung như full binary tree; nếu không, phải báo mơ hồ hoặc chấp nhận một quy ước chọn cây.
-- **Nhãn trùng:** bổ sung ID/định danh nút hoặc thông tin phân biệt; không tự đoán.
-- **Cần serialization có thể phục hồi:** thêm marker null hoặc ghi rõ cấu trúc liên kết.
+- **Preorder + inorder:** standard choice when labels are distinct; hash map of inorder indices, build left before right.
+- **Postorder + inorder:** similar; read postorder from the end, build right before left.
+- **Preorder + postorder:** unique only with extra constraints like full binary tree; otherwise report ambiguity or apply an explicit tie-breaking convention.
+- **Duplicate labels:** add node IDs or disambiguating metadata; do not guess.
+- **Recoverable serialization:** add null markers or encode explicit child links.
 
-## 20. Tổng kết
+## 20. Summary
 
-Dựng lại cây nhị phân từ traversal là bài toán về **thông tin có đủ để xác định cấu trúc hay không**, chứ không chỉ là viết đệ quy:
+Reconstructing a binary tree from traversals is a question of **whether enough information exists to determine structure**, not just writing recursion:
 
-- **Preorder + inorder** xác định duy nhất cây khi nhãn phân biệt: preorder cho gốc, inorder chia trái/phải.
-- **Postorder + inorder** cũng xác định duy nhất: postorder cho gốc ở cuối; khi đọc ngược phải dựng cây con phải trước.
-- **Preorder + postorder** không đủ cho cây nhị phân tổng quát vì một nút có một con không cho biết vị trí trái hay phải. Nếu cây **full/proper** và nhãn phân biệt, ranh giới hai cây con được xác định duy nhất.
-- **Nhãn trùng** làm mất khả năng tìm vị trí gốc duy nhất; dùng ID nút hoặc ràng buộc bổ sung.
-- **Bảng băm vị trí** giảm việc tìm gốc từ quét tuyến tính O(n²) trường hợp xấu xuống O(n) kỳ vọng, với O(n) bộ nhớ cho bảng vị trí.
-- **Xác minh đầu vào và traversal sau dựng** giúp phát hiện dữ liệu mâu thuẫn; cây lệch cần cân nhắc giới hạn đệ quy.
-- **Serialization có marker null** mang nhiều thông tin hơn traversal phẳng và có thể khôi phục cả những vị trí con vắng mặt.
+- **Preorder + inorder** uniquely determines the tree when labels are distinct: preorder gives the root, inorder splits left/right.
+- **Postorder + inorder** also uniquely determines it: postorder gives the root at the end; reading backward requires building the right subtree first.
+- **Preorder + postorder** is insufficient for general binary trees because a single-child node leaves left vs. right unknown. When the tree is **full/proper** and labels are distinct, subtree boundaries are uniquely determined.
+- **Duplicate labels** break unique root lookup; use node IDs or extra constraints.
+- **Index hash tables** cut root lookup from O(n²) worst-case linear scan down to expected O(n), using O(n) space for the index table.
+- **Input validation and post-build re-traversal** catch inconsistent inputs; skewed trees require attention to recursion limits.
+- **Null-marked serialization** carries more structural information than flat traversals and recovers missing child slots directly.
 
-Khi thiết kế hệ thống lưu hoặc truyền cây, hãy chọn dữ liệu đầu vào sao cho **các nút được nhận diện rõ, điều kiện hình dạng được công bố và cấu trúc có thể kiểm chứng**. Đây là cách kết hợp cây, bảng băm, stack và các phép duyệt để biến một dãy thứ tự thành một cấu trúc có bất biến rõ ràng.
+When designing storage or wire formats for trees, choose inputs so **nodes are uniquely identified, shape constraints are explicit, and structures are verifiable**. That is how trees, hash tables, stacks, and traversals work together to turn linear sequences back into structures with clear invariants.

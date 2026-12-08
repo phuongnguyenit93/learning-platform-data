@@ -1,22 +1,22 @@
-# Sensitive field exclusion: loại trường nhạy cảm khỏi luồng gán hàng loạt
+# Sensitive field exclusion: excluding sensitive fields from mass binding flows
 
-Trong chương **Mass Assignment**, sensitive field exclusion là việc ngăn dữ liệu từ nguồn không đáng tin được gán trực tiếp vào những thuộc tính mà caller không có thẩm quyền kiểm soát. Những thuộc tính đó không chỉ gồm mật khẩu hoặc bí mật; chúng còn có thể là tenant, danh tính cá nhân, vai trò, bằng chứng xác minh, trạng thái nghiệp vụ hoặc phiên bản quyền.
+In the **Mass Assignment** chapter, sensitive field exclusion is the practice of preventing data from untrusted sources from being bound directly into attributes that the caller has no authority to control. Those attributes include not only passwords or secrets; they can also be tenant, personal identity, roles, verification evidence, business state, or permission versions.
 
-Trong module bảo vệ logic nghiệp vụ, một phép sao chép dữ liệu quá rộng có thể biến quyền sửa hồ sơ thành quyền quản trị, quyền ghi chú thành quyền phê duyệt hoặc quyền tạo bản nháp thành quyền xác nhận thanh toán. Loại trường nhạy cảm cần được thực thi xuyên suốt schema đầu vào, mapping, domain service và bước lưu, cùng quyền theo đối tượng, transaction và idempotency.
+In the business logic security module, an overly broad data copy can turn profile editing into administrative privilege, note-taking into approval authority, or draft creation into payment confirmation. Sensitive field exclusion must be enforced end-to-end across the input schema, mapping, domain service, and persistence step, alongside object-level permissions, transactions, and idempotency.
 
-Bài học dùng ví dụ người dùng cập nhật hồ sơ tài khoản của chính mình. Mục tiêu là chỉ nhận những thay đổi được cho phép, trong khi các thuộc tính bảo mật tiếp tục do những luồng có thẩm quyền quản lý.
+This lesson uses the example of a user updating their own account profile. The goal is to accept only permitted changes while security attributes continue to be managed by authoritative flows.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện trường nhạy cảm với thao tác ghi, kể cả khi giá trị không phải bí mật.
-- Thiết kế tập trường đầu vào cho phép thay vì dựa vào danh sách cấm dễ thiếu.
-- Tách DTO đọc, DTO ghi và entity để giảm khả năng gán ngoài ý muốn.
-- Bảo vệ thuộc tính lồng nhau, PATCH, alias và các giá trị mặc định.
-- Kiểm thử dữ liệu nhạy cảm và tác dụng phụ trước–sau một request.
+- Identify write-sensitive fields, even when their values are not secrets.
+- Design an allowed input field set instead of relying on an incomplete denylist.
+- Separate read DTOs, write DTOs, and entities to reduce unintended assignment.
+- Protect nested attributes, PATCH, aliases, and default values.
+- Test sensitive data and before–after side effects of a request.
 
-## 1. Một yêu cầu sửa hồ sơ có thể trở thành thay đổi quyền
+## 1. A profile edit request can become a privilege change
 
-Giả sử endpoint cho phép người dùng sửa tên hiển thị và ngôn ngữ:
+Suppose an endpoint lets users edit their display name and language:
 
 ```http
 PUT /accounts/me/profile
@@ -35,56 +35,56 @@ Content-Type: application/json
 }
 ```
 
-Một cách triển khai nguy hiểm:
+An unsafe implementation:
 
 ```text
-account = tải tài khoản của người đang đăng nhập
-copy tất cả thuộc tính từ body vào account
-lưu account
+account = load the currently logged-in user's account
+copy all attributes from body into account
+save account
 ```
 
-Quyền sửa đúng tài khoản đã được kiểm tra, nhưng quyền trên từng thuộc tính chưa được kiểm tra. Caller có thể được nhận diện đúng và vẫn sửa những trường vượt quá thẩm quyền.
+Permission to edit the exact account was checked, yet attribute-level permissions were not. The caller can be properly authenticated and still modify fields beyond their authority.
 
-`personId` đặc biệt dễ bị bỏ sót vì không có tên giống một quyền. Nếu nó được dùng để kiểm tra một người có tự duyệt hoặc tự cấp quyền cho mình không, cho phép sửa trường này có thể làm mất ràng buộc phân tách trách nhiệm.
+`personId` is especially easy to overlook because its name does not resemble a permission. If it is used to check whether a person is self-approving or self-granting privileges, allowing it to be modified can break separation-of-duties constraints.
 
-Mass assignment là vấn đề ở đường dữ liệu từ đầu vào tới thuộc tính có hiệu lực. Nó có thể xuất hiện qua binder, mapper, phép merge, reflection, import hoặc cách tạo entity từ một đối tượng request dùng chung.
+Mass assignment is an issue along the data path from input to effective attributes. It can appear via binders, mappers, merges, reflection, imports, or constructing an entity from a shared request object.
 
-## 2. Nhạy cảm với ghi khác với bí mật khi đọc
+## 2. Write-sensitive differs from read-secret
 
-Một trường có thể không bí mật nhưng vẫn không được client cập nhật tự do.
+A field may not be secret yet still must not be freely updated by the client.
 
-| Nhóm trường | Ví dụ | Rủi ro nếu được gán từ đầu vào thông thường |
+| Field group | Examples | Risk if assigned from standard input |
 | --- | --- | --- |
-| Danh tính và phạm vi | `id`, `tenantId`, `personId`, `ownerId` | Đổi đối tượng, tổ chức hoặc căn cứ kiểm tra quyền |
-| Quyền và chính sách | `roles`, `permissions`, `riskOverride`, `mfaRequired` | Nâng quyền hoặc tắt điều kiện bảo vệ |
-| Bằng chứng xác minh | `emailVerified`, `verifiedBy`, `verifiedAt` | Tự khai một quy trình đã hoàn tất |
-| Trạng thái nghiệp vụ | `status`, `approvedBy`, `paymentStatus` | Bỏ qua bước và tạo bằng chứng giả |
-| Giá trị dẫn xuất | `total`, `discountAmount`, `creditLimit` theo mô hình | Thay đổi kết quả hoặc giới hạn do máy chủ quản lý |
-| Bí mật và credential lưu trữ | `passwordHash`, khóa tích hợp | Thay credential ngoài quy trình hoặc làm lộ bí mật |
-| Vòng đời dữ liệu | `deletedAt`, cờ khóa, cờ kích hoạt | Khôi phục, mở khóa hoặc xóa trái phép |
-| Metadata có thẩm quyền | `createdBy`, `createdAt`, `authzEpoch`, version đã lưu | Làm sai lịch sử, cơ chế thu hồi hoặc kiểm soát cạnh tranh |
+| Identity and scope | `id`, `tenantId`, `personId`, `ownerId` | Changes target object, organization, or authorization basis |
+| Permissions and policy | `roles`, `permissions`, `riskOverride`, `mfaRequired` | Escalates privileges or disables protective conditions |
+| Verification evidence | `emailVerified`, `verifiedBy`, `verifiedAt` | Self-declares that a verification flow completed |
+| Business state | `status`, `approvedBy`, `paymentStatus` | Skips workflow steps and fabricates evidence |
+| Derived values | `total`, `discountAmount`, `creditLimit` per model | Alters server-managed results or limits |
+| Stored secrets and credentials | `passwordHash`, integration keys | Replaces credentials out-of-band or exposes secrets |
+| Data lifecycle | `deletedAt`, lock flags, activation flags | Unauthorized restore, unlock, or deletion |
+| Authoritative metadata | `createdBy`, `createdAt`, `authzEpoch`, stored version | Corrupts history, revocation mechanisms, or concurrency control |
 
-Phân loại phải dựa trên cách hệ thống sử dụng trường, không chỉ dựa vào từ khóa trong tên. Một trường mới tên `trustedSource` có thể mở một nhánh bỏ kiểm tra dù không nằm trong danh sách cấm cũ.
+Classification must be based on how the system uses the field, not merely on keywords in the name. A new field named `trustedSource` can open a check-bypass branch despite not appearing on an old denylist.
 
-Quyền đọc và quyền ghi cần được tách. Người dùng có thể được xem vai trò hiện tại nhưng không được tự gửi lại vai trò để cập nhật. Ngược lại, một luồng đổi mật khẩu có thể nhận mật khẩu mới nhưng không trả hoặc nhận trực tiếp giá trị hash lưu trữ.
+Read permissions and write permissions must be separated. A user may be allowed to view their current roles without being allowed to submit roles back for updates. Conversely, a password-change flow may accept a new password while never returning or directly accepting the stored hash value.
 
-## 3. Ranh giới cần bảo vệ là từ input tới hiệu ứng
+## 3. The boundary to protect runs from input to side effects
 
-Một đường xử lý thường có nhiều bước:
+A processing path typically has multiple steps:
 
 ```mermaid
 flowchart TD
-    A["HTTP, file import hoặc message"] --> B["Parser và binder"]
-    B --> C["DTO hoặc đối tượng trung gian"]
-    C --> D["Mapper, merge hoặc copy"]
-    D --> E["Entity và quan hệ lồng nhau"]
-    E --> F["Domain service, listener và kiểm tra quy tắc"]
-    F --> G["Database, outbox và hệ thống ngoài"]
+    A["HTTP, import file, or message"] --> B["Parser and binder"]
+    B --> C["DTO or intermediate object"]
+    C --> D["Mapper, merge, or copy"]
+    D --> E["Entity and nested relationships"]
+    E --> F["Domain service, listeners, and rule checks"]
+    F --> G["Database, outbox, and external systems"]
 ```
 
-Loại trường ở một bước chưa đủ nếu nó được đưa trở lại ở bước khác. Ví dụ DTO chính không có `roles`, nhưng mapper còn merge một map `extraProperties` vào entity; caller vẫn có đường thay đổi quyền.
+Excluding a field at one step is insufficient if it is reintroduced at another. For example, the main DTO lacks `roles`, yet the mapper also merges an `extraProperties` map into the entity; the caller still has a path to alter privileges.
 
-Không nên copy dữ liệu trước rồi khôi phục trường cấm sau:
+Do not copy data first and restore forbidden fields afterward:
 
 ```text
 oldRoles = account.roles
@@ -92,13 +92,13 @@ copyAll(body, account)
 account.roles = oldRoles
 ```
 
-Trong khoảng giữa, mã nghiệp vụ hoặc listener có thể đã dùng giá trị mới. Với đối tượng con hoặc collection dùng chung tham chiếu, việc giữ một biến cũ cũng có thể không tạo ra bản sao độc lập để khôi phục.
+In between, business logic or listeners may already have used the new value. For child objects or collections sharing references, keeping an old variable may also fail to produce an independent copy for restoration.
 
-Cách dễ kiểm chứng hơn là không đưa trường không được phép vào lệnh và không gán nó từ input ngay từ đầu. Mọi thay đổi nhạy cảm còn lại phải là hệ quả được domain service chủ động xác lập.
+A more verifiable approach is never placing disallowed fields into the command and never binding them from input in the first place. Any remaining sensitive changes must be consequences deliberately established by the domain service.
 
-## 4. Tập trường cho phép là hợp đồng chính
+## 4. The allowed field set is the primary contract
 
-Với endpoint hồ sơ của ví dụ, đầu vào chỉ gồm:
+For the example profile endpoint, inputs consist only of:
 
 ```text
 displayName
@@ -106,41 +106,41 @@ locale
 expectedVersion
 ```
 
-`expectedVersion` là điều kiện đối chiếu phiên bản người dùng đã xem. Nó không phải giá trị version mới để ghi đè lên bản ghi.
+`expectedVersion` is a comparison condition for the version the user viewed. It is not a new version value to overwrite the record.
 
-Một danh sách cấm như:
+A denylist such as:
 
 ```text
-không copy roles, passwordHash, tenantId
+do not copy roles, passwordHash, tenantId
 ```
 
-có thể bỏ sót `personId`, `emailVerified`, một thuộc tính lồng nhau hoặc trường mới được thêm sau này. Nếu mặc định mọi thuộc tính khác đều được copy, mỗi lần mở rộng entity có thể vô tình mở rộng quyền của API.
+can miss `personId`, `emailVerified`, a nested attribute, or a new field added later. If every other attribute is copied by default, each entity expansion can inadvertently expand API privileges.
 
-Một tập cho phép có ngữ nghĩa ngược lại: chỉ thuộc tính được xác định cho lệnh này mới đi vào mapping. Entity có thêm trường không làm đầu vào tự nhận thêm khả năng.
+An allowlist has the opposite semantics: only attributes defined for this command enter the mapping. Adding fields to an entity does not cause input to automatically gain additional capabilities.
 
-Danh sách loại trừ ở binder hoặc mapper vẫn có thể là lớp bổ sung. Tuy nhiên, không nên lấy một danh sách cấm dùng chung làm toàn bộ chính sách cho mọi endpoint và mọi vai trò.
+Exclusion lists at binders or mappers can still serve as an additional layer. However, a single shared denylist should not serve as the entire policy for all endpoints and roles.
 
-Trong hợp đồng minh họa, trường không được hỗ trợ bị từ chối trước khi cập nhật. Một sản phẩm có thể chọn bỏ qua trường lạ trong một số API vì lý do tương thích, nhưng phải bảo đảm chúng không có hiệu lực và không khiến client tưởng thay đổi nhạy cảm đã được chấp nhận. Dù chọn cách nào, cần kiểm thử hành vi cụ thể.
+In the illustrative contract, unsupported fields are rejected before updating. A product may choose to ignore unknown fields in certain APIs for compatibility reasons, yet must ensure they take no effect and do not lead the client to believe sensitive changes were accepted. Whichever approach is chosen, the specific behavior must be tested.
 
-## 5. Tách DTO đọc, lệnh ghi và mô hình lưu trữ
+## 5. Separate read DTOs, write commands, and storage models
 
-Ba mô hình có trách nhiệm khác nhau:
+Three models carry different responsibilities:
 
-| Mô hình | Mục đích | Điều nên tránh |
+| Model | Purpose | What to avoid |
 | --- | --- | --- |
-| DTO phản hồi | Trả dữ liệu caller được phép đọc | Dùng nguyên làm hợp đồng cập nhật |
-| Lệnh đầu vào | Diễn đạt ý định được phép đề xuất | Chứa toàn bộ cột của entity |
-| Entity hoặc mô hình lưu trữ | Giữ dữ liệu nghiệp vụ và metadata | Được bind trực tiếp từ request |
+| Response DTO | Returns data the caller is allowed to read | Using verbatim as the update contract |
+| Input command | Expresses permitted proposed intent | Containing all columns of the entity |
+| Entity or storage model | Holds business data and metadata | Being bound directly from the request |
 
-Ví dụ response có thể hiển thị `emailVerified` để người dùng biết trạng thái. Trường đó không nên xuất hiện trong lệnh sửa tên và ngôn ngữ chỉ vì hai mô hình đều liên quan tài khoản.
+For example, a response may display `emailVerified` so the user knows their status. That field should not appear in the name-and-language edit command simply because both models relate to accounts.
 
-Đường tạo mới và đường cập nhật cũng có thể cần lệnh khác nhau. Khi tạo tài khoản, máy chủ gán tenant, danh tính liên kết, trạng thái khởi tạo và các metadata phù hợp. Không để một DTO chung nhận mọi trường rồi kỳ vọng các giá trị mặc định luôn an toàn.
+Creation and update paths may also need different commands. When creating an account, the server assigns the tenant, linked identity, initial state, and appropriate metadata. Do not let a single shared DTO accept all fields and expect default values to always remain safe.
 
-Việc một kiểu được đặt tên `SafeDto` không tạo bảo đảm nếu nó có map mở, entity con hoặc cơ chế tự động copy tất cả thuộc tính cùng tên. Cần nhìn tập dữ liệu thực sự có thể đi qua nó.
+A type named `SafeDto` provides no guarantee if it contains open maps, child entities, or mechanisms that automatically copy all same-named attributes. You must examine the actual set of data that can flow through it.
 
-## 6. Minh họa Java: chuẩn bị thay đổi hồ sơ có phạm vi hẹp
+## 6. Java illustration: preparing a narrowly scoped profile change
 
-Đoạn mã dùng record của Java 16 trở lên. `ActorContext` được dựng từ ngữ cảnh đã xác thực và policy hiện tại; `AccountGuardSnapshot` được tải từ dữ liệu máy chủ. Controller chỉ nhận `UpdateProfileCommand` theo schema đã định.
+The snippet uses Java 16+ records. `ActorContext` is built from verified authentication context and current policy; `AccountGuardSnapshot` is loaded from server data. The controller accepts only `UpdateProfileCommand` per the defined schema.
 
 ```java
 import java.util.Objects;
@@ -219,15 +219,15 @@ final class ProfileUpdatePolicy {
 }
 ```
 
-Hai locale và giới hạn độ dài là chính sách minh họa. Ứng dụng cần dùng hợp đồng thực tế và ánh xạ lỗi phù hợp; validation tên không thay thế xử lý đầu ra đúng ngữ cảnh khi hiển thị.
+The two locales and length limit are illustrative policies. Real applications must use actual contracts and appropriate error mapping; name validation does not replace context-aware output handling when rendering.
 
-Các kiểu không có `roles`, `personId`, `emailVerified`, `passwordHash` hoặc `authzEpoch`. Kết quả chỉ thể hiện đúng hai trường hồ sơ được sửa, cùng scope và điều kiện phiên bản do máy chủ xác lập.
+The types exclude `roles`, `personId`, `emailVerified`, `passwordHash`, or `authzEpoch`. The result expresses strictly the two edited profile fields, along with server-established scope and version precondition.
 
-Ví dụ không cấu hình thư viện JSON. Tầng HTTP vẫn cần kiểm tra schema, trường lạ, tên trùng và giới hạn kích thước. Không bind client thành `ActorContext` hoặc `AuthorizedProfileChange` chỉ vì đó là record có sẵn.
+The example does not configure a JSON library. The HTTP layer must still enforce schema, unknown fields, duplicate keys, and size limits. Never bind client input into `ActorContext` or `AuthorizedProfileChange` just because those records exist.
 
-## 7. Bước lưu cũng chỉ cập nhật các cột được phép
+## 7. The persistence step also updates only allowed columns
 
-Một câu SQL cập nhật hồ sơ có thể là:
+An SQL statement updating the profile might be:
 
 ```sql
 UPDATE user_account
@@ -240,32 +240,32 @@ WHERE tenant_id = :authorized_tenant_id
   AND locked = FALSE;
 ```
 
-Các cột vai trò, mapping danh tính và bằng chứng xác minh không có vị trí nhận giá trị từ lệnh này. Nếu có metadata như `updated_at` hoặc `updated_by`, máy chủ tự gán theo ngữ cảnh có thẩm quyền.
+Role columns, identity mappings, and verification evidence have no place accepting values from this command. If metadata such as `updated_at` or `updated_by` exists, the server assigns it from authoritative context.
 
-Phải kiểm tra đúng một hàng được cập nhật. Không có hàng bị tác động có thể là xung đột, trạng thái thay đổi hoặc đối tượng không còn trong phạm vi; không coi đó là thành công rồi trả lại body của client như dữ liệu đã lưu.
+You must verify that exactly one row was updated. Zero affected rows could indicate a conflict, changed state, or object no longer in scope; do not treat that as success and return the client's body as saved data.
 
-Luồng tổng thể:
+Overall flow:
 
 ```text
-phân tích input theo schema và tập trường được hỗ trợ
-xác thực actor và tenant scope
+parse input against schema and supported field set
+verify actor and tenant scope
 
 BEGIN TRANSACTION
-  tải tài khoản trong phạm vi được phép
-  kiểm tra quyền đối tượng, trạng thái và version
-  chuẩn bị các thay đổi được phép và kiểm tra giá trị
-  cập nhật có điều kiện đúng các cột của lệnh
-  ghi audit và dữ liệu bắt buộc liên quan
+  load account within permitted scope
+  verify object permission, state, and version
+  prepare permitted changes and validate values
+  conditionally update strictly the command's columns
+  write audit and required related data
 COMMIT
 
-tạo response theo quyền đọc, không serialize toàn bộ entity
+build response per read permissions, do not serialize entire entity
 ```
 
-Nếu dùng ORM, cần kiểm chứng mapping và lệnh lưu thực tế giữ cùng ngữ nghĩa. Tên hàm `updateProfile` không bảo đảm an toàn nếu bên trong vẫn copy một entity đầy đủ nhận từ request.
+If using an ORM, verify that the actual mapping and save statement preserve the same semantics. A method named `updateProfile` guarantees no safety if internally it still copies a full entity received from the request.
 
-## 8. Thuộc tính lồng nhau và collection không được mở cửa sau
+## 8. Nested attributes and collections must not open a backdoor
 
-Một lớp account không nhận `roles` trực tiếp nhưng vẫn có thể bị sửa qua cấu trúc khác:
+An account class that does not accept `roles` directly can still be modified through another structure:
 
 ```json
 {
@@ -281,57 +281,57 @@ Một lớp account không nhận `roles` trực tiếp nhưng vẫn có thể b
 }
 ```
 
-Nếu một endpoint hỗ trợ preferences, dùng kiểu đầu vào chỉ chứa các trường preference được phép. Không tái sử dụng một entity cấu hình có cả phần bảo mật hoặc map tùy ý rồi merge toàn bộ.
+If an endpoint supports preferences, use an input type containing only permitted preference fields. Do not reuse a configuration entity that also contains security sections or an arbitrary map and merge the whole object.
 
-Với collection, cần xem cả quyền thêm, sửa và xóa phần tử. Thay toàn bộ một mảng membership có thể ngầm xóa giới hạn hoặc thêm một quan hệ quản trị dù request không có một trường đơn lẻ tên `isAdmin`.
+For collections, evaluate permissions to add, edit, and remove elements. Replacing an entire membership array can implicitly remove limits or add an administrative relationship even though the request lacks a single field named `isAdmin`.
 
-Các ID tham chiếu cũng cần kiểm tra quyền. Cho sửa `addressId` không có nghĩa được gắn địa chỉ người khác; cho chọn một nhóm làm việc không có nghĩa được thêm mình vào nhóm cấp quyền cao.
+Referenced IDs also require permission checks. Allowing edits to `addressId` does not mean attaching someone else's address; allowing selection of a workgroup does not mean adding oneself to a high-privilege group.
 
-Chỉ bảo vệ thuộc tính cấp gốc bằng danh sách tên sẽ không bao phủ những đường dẫn mà binder hỗ trợ. Cần schema và mapping rõ cho từng cấu trúc con, hoặc lệnh nghiệp vụ riêng cho những thay đổi nhạy cảm.
+Protecting only top-level attributes with a name list will not cover nested paths supported by the binder. Clear schemas and mappings are needed for each nested structure, or separate business commands for sensitive changes.
 
-## 9. PATCH, null và giá trị mặc định có thể làm thay đổi trường bị loại
+## 9. PATCH, null, and default values can alter excluded fields
 
-Với cập nhật từng phần, cần phân biệt:
+With partial updates, distinguish:
 
 ```text
-trường không gửi
-trường được gửi với null
-trường được gửi với false, 0 hoặc chuỗi rỗng
+field not sent
+field sent with null
+field sent with false, 0, or empty string
 ```
 
-Một mapper có thể biến trường không gửi thành giá trị mặc định rồi copy sang entity. Ví dụ role bị đặt thành tập rỗng, cờ khóa thành false hoặc thời điểm xác minh thành null dù người dùng không yêu cầu thay đổi chúng.
+A mapper might turn unsent fields into default values and copy them onto the entity. For instance, roles get set to an empty set, a lock flag becomes false, or verification timestamp becomes null even though the user never requested changing them.
 
-Loại trường nhạy cảm không chỉ là bỏ qua một giá trị có trong payload; nó còn là bảo đảm đường cập nhật không vô tình ghi giá trị mặc định vào thuộc tính ngoài phạm vi lệnh.
+Sensitive field exclusion is not merely ignoring values present in the payload; it also means ensuring the update path does not accidentally write default values into out-of-scope attributes.
 
-Với một object con, thay cả object từ DTO có thể làm mất metadata không xuất hiện trong DTO. Cần cập nhật đúng các thuộc tính được phép trên trạng thái ứng viên, hoặc xác định một hành động thay thế toàn phần có hệ quả rõ ràng.
+For a nested object, replacing the entire object from a DTO can lose metadata absent from the DTO. Update only the permitted attributes on a candidate state, or define a full-replacement action with explicit consequences.
 
-Nếu API hỗ trợ patch tổng quát, kiểm tra từng phép toán và đường dẫn, gồm xóa, copy, move hoặc test. Không cho copy từ một trường bí mật sang trường công khai, và không để xóa một thuộc tính bắt buộc làm hệ thống rơi vào nhánh mặc định ít bảo vệ hơn.
+If the API supports generic patching, inspect every operation and path, including remove, copy, move, or test. Do not allow copying from a secret field to a public field, and do not let removing a required attribute drop the system into a less-protected default branch.
 
-Ví dụ `PUT /accounts/me/profile` trong bài coi tên và locale là nội dung đầy đủ của tài nguyên profile. Nếu muốn hỗ trợ PATCH chỉ sửa một trường, cần một mô hình biểu diễn sự hiện diện và kiểm tra trạng thái kết quả theo hợp đồng riêng.
+The `PUT /accounts/me/profile` example in this lesson treats name and locale as the full content of the profile resource. To support PATCH modifying a single field, a model representing field presence and validating the resulting state under a separate contract is required.
 
-## 10. Trường bị loại khỏi input vẫn có thể được máy chủ thay đổi hợp lệ
+## 10. Fields excluded from input can still be legitimately modified by the server
 
-Sensitive field exclusion không có nghĩa mọi trường nhạy cảm phải bất biến trong mọi tình huống. Nó có nghĩa client không được trực tiếp quyết định chúng qua một luồng không có thẩm quyền.
+Sensitive field exclusion does not mean every sensitive field must be permanently immutable in all situations. It means the client must not directly dictate them through an unauthorized flow.
 
-Ví dụ:
+For example:
 
-| Lệnh hợp lệ | Dữ liệu client được đề xuất | Hệ quả máy chủ có thể xác lập |
+| Valid command | Client-proposed data | Server-established consequence |
 | --- | --- | --- |
-| Yêu cầu đổi email | Email mới theo hợp đồng | Tạo tiến trình xác minh và không tự đánh dấu email mới đã xác minh |
-| Hoàn tất xác minh email | Bằng chứng hợp lệ đúng tài khoản và mục đích | Đặt trạng thái xác minh theo kết quả kiểm tra |
-| Đổi mật khẩu | Mật khẩu mới và bằng chứng yêu cầu theo policy | Tính hash và cập nhật metadata bảo mật |
-| Duyệt đề nghị | Ý định duyệt, version và dữ liệu cần thiết | Ghi người duyệt, thời gian và snapshot phía máy chủ |
-| Thay vai trò được cấp quyền | Role và đối tượng nằm trong phạm vi quản trị | Tăng version quyền, ghi audit và phát sự kiện thu hồi hoặc cấp mới |
+| Request email change | New email per contract | Initiates verification flow and does not auto-mark new email verified |
+| Complete email verification | Valid proof matching account and purpose | Sets verified status per check result |
+| Change password | New password and required proof per policy | Computes hash and updates security metadata |
+| Approve proposal | Approval intent, version, and required data | Records approver, timestamp, and server-side snapshot |
+| Change authorized role | Role and target within administrative scope | Increments permission version, logs audit, and emits revocation or grant events |
 
-Nếu đổi một thông tin liên hệ làm mất hiệu lực xác minh cũ, domain service có thể chủ động đặt lại bằng chứng theo chính sách. Điều đó khác việc cho client gửi `emailVerified=true` để tự chọn kết quả.
+If changing contact information invalidates a prior verification, the domain service can actively reset the verification evidence per policy. That differs from letting the client send `emailVerified=true` to pick the outcome itself.
 
-Do vậy, kiểm thử cần phân biệt “không bị gán trực tiếp từ input” với “không bao giờ được thay đổi”. Các thay đổi dẫn xuất hợp lệ phải có nguyên nhân và quy tắc rõ, không được xuất hiện do mapper mặc định.
+Consequently, tests must distinguish "not directly assigned from input" from "never modified." Valid derived changes must have clear causes and rules, never appearing due to a default mapper.
 
-## 11. Chức năng quản trị cần lệnh và quyền riêng
+## 11. Administrative functions require separate commands and permissions
 
-Một quản trị viên có thể được phép thay vai trò, nhưng điều đó không làm mọi trường của account được sửa tùy ý.
+An administrator may be allowed to change roles, yet that does not make every account field arbitrarily editable.
 
-Thay vì một DTO khổng lồ dùng cho cả người dùng và admin, có thể tách:
+Instead of one giant DTO used by both users and admins, separate:
 
 ```text
 UpdateOwnProfile
@@ -342,141 +342,141 @@ LockAccount
 LinkPersonIdentity
 ```
 
-Mỗi lệnh có tập trường, quyền theo đối tượng, scope, guard và audit phù hợp. Ví dụ người được gán role trong tenant A không được quản lý account của tenant B hoặc tự gán một role ngoài danh mục được ủy quyền quản trị.
+Each command has its own field set, object permissions, scope, guards, and audit. For instance, someone granted role management in tenant A must not manage accounts in tenant B or self-assign a role outside their delegated catalog.
 
-Thay mapping cá nhân có thể tác động quy tắc không tự duyệt. Tắt yêu cầu xác thực mạnh có thể tác động thao tác đặc quyền. Đây là những thay đổi cần chính sách tương xứng, không phải trường phụ của một form hồ sơ.
+Changing personal identity mappings can affect self-approval rules. Disabling strong authentication requirements can affect privileged operations. These are changes requiring proportionate policy, not side fields of a profile form.
 
-Nếu có đường import hoặc khôi phục đặc biệt, tách nó thành ranh giới có thẩm quyền rõ ràng. Không dùng `isAdmin` hoặc `trusted=true` do chính request cung cấp để bật chế độ copy toàn bộ entity.
+If there is a special import or recovery path, isolate it behind a clearly authorized boundary. Never use `isAdmin` or `trusted=true` supplied by the request itself to toggle full-entity copying mode.
 
-## 12. Cấu hình serialize và deserialize phải được hiểu theo từng chiều
+## 12. Serialization and deserialization settings must be understood per direction
 
-Một thuộc tính không xuất hiện trong JSON phản hồi chưa chứng minh nó không được nhận khi ghi. Tùy binder và cấu hình, quy tắc ẩn đầu ra, chỉ đọc, chỉ ghi hoặc bỏ qua đầu vào có thể có ý nghĩa khác nhau.
+An attribute absent from response JSON does not prove it is not accepted on write. Depending on the binder and configuration, rules for hiding output, read-only, write-only, or ignoring input can carry different meanings.
 
-Cần kiểm chứng riêng:
+Verify separately:
 
-- Trường có được đọc vào từ body không.
-- Nó có alias hoặc đường dẫn lồng nhau được hỗ trợ không.
-- Form, query string và JSON có đi qua cùng cơ chế không.
-- Các cấu hình chung, mixin hoặc mapper tùy chỉnh có làm đổi hành vi không.
-- Một endpoint khác có dùng lại entity với cấu hình khác không.
+- Whether the field is read from the body.
+- Whether it has supported aliases or nested paths.
+- Whether forms, query strings, and JSON pass through the same mechanism.
+- Whether global configurations, mixins, or custom mappers alter behavior.
+- Whether another endpoint reuses the entity under a different configuration.
 
-Không xem việc không có setter công khai là bằng chứng duy nhất. Một số cơ chế dựng đối tượng có thể dùng constructor, reflection hoặc truy cập thuộc tính theo cấu hình. Điều quan trọng là đường đầu vào thực tế có thể tạo thay đổi nào.
+Do not treat the absence of a public setter as sole proof. Some object-construction mechanisms can use constructors, reflection, or configured field access. What matters is which changes the actual input paths can produce.
 
-Các annotation hoặc cấu hình binder có thể hỗ trợ phòng vệ, nhưng hợp đồng lệnh hẹp và mapping tường minh thường dễ rà soát hơn một mạng các ngoại lệ ẩn.
+Annotations or binder settings can support defense, yet narrow command contracts and explicit mappings are generally easier to review than a web of hidden exclusions.
 
-Với tham số trùng hoặc tên có nhiều biểu diễn, parser và binder phải cùng cách hiểu. Đừng để lớp kiểm tra loại `roles` nhưng một alias hoặc đường dẫn khác vẫn được mapper gán vào cùng thuộc tính bảo mật.
+For duplicate parameters or names with multiple representations, parser and binder must share the same interpretation. Do not let a check layer strip `roles` while an alias or alternate path still gets mapped onto the same security attribute.
 
-## 13. API phụ, import và worker cần cùng nguyên tắc
+## 13. Secondary APIs, imports, and workers need the same principles
 
-Mass assignment có thể quay lại ở một đường khác sau khi API chính được sửa:
+Mass assignment can return through another path after the primary API is fixed:
 
-| Kênh | Rủi ro thường gặp |
+| Channel | Common risk |
 | --- | --- |
-| API hàng loạt | Một DTO entity được tái sử dụng cho nhiều account |
-| Import CSV hoặc bảng dữ liệu | Cột trùng tên thuộc tính được tự gán |
-| Mobile API | Hợp đồng rộng hơn web và nhận các cờ nội bộ |
-| Công cụ hỗ trợ | Cho sửa trực tiếp mọi trường để xử lý nhanh |
-| Worker hoặc consumer | Tin payload vì đến từ hàng đợi |
-| Đồng bộ hệ thống ngoài | Nguồn được xác thực nhưng không có quyền quyết định mọi thuộc tính |
+| Bulk API | An entity DTO is reused across multiple accounts |
+| CSV or spreadsheet import | Columns matching attribute names are auto-assigned |
+| Mobile API | Broader contract than web and accepts internal flags |
+| Support tools | Allows direct editing of all fields for quick handling |
+| Worker or consumer | Trusts payload simply because it came from a queue |
+| External system sync | Authenticated source yet lacks authority to decide all attributes |
 
-Nguồn có thẩm quyền với một trường chưa chắc có thẩm quyền với trường khác. Một dịch vụ cập nhật tên hiển thị không tự được thay vai trò hoặc mapping tenant.
+A source authoritative for one field is not necessarily authoritative for another. A service updating display names does not automatically gain authority to change roles or tenant mappings.
 
-Worker cần xác minh nguồn, loại công việc và scope, rồi gọi lệnh nghiệp vụ phù hợp. Quyền ghi kỹ thuật của service không thay thế quyền quyết định giá trị trong payload.
+Workers must verify the source, job type, and scope, then invoke the appropriate business command. A service's technical write permission does not replace authority to dictate payload values.
 
-Với hàng loạt, kiểm tra từng đối tượng và từng trường. Một account hợp lệ trong lô không cấp quyền sửa những account khác; định nghĩa rõ toàn bộ hoặc không gì cả, hoặc kết quả từng mục, mà không để mục bị cấm thay đổi âm thầm.
+For bulk operations, check every object and every field. One valid account in a batch does not grant permission to modify other accounts; clearly define all-or-nothing vs. per-item results without letting forbidden items change silently.
 
-## 14. Version, thu hồi và idempotency vẫn cần được giữ
+## 14. Versions, revocation, and idempotency must still be preserved
 
-Loại trường nhạy cảm khỏi input không giải quyết mọi tranh chấp. Sau khi kiểm tra account chưa khóa, một request quản trị có thể khóa nó trước lúc hồ sơ được lưu.
+Excluding sensitive fields from input does not solve all concurrency conflicts. After checking that an account is unlocked, an administrative request may lock it before the profile is saved.
 
-Cần khóa, version hoặc cập nhật có điều kiện phù hợp để không dùng quyết định cũ ngoài hợp đồng. Một entity cũ được lưu toàn bộ còn có thể ghi đè những thay đổi bảo mật vừa được commit ở luồng khác, dù client không gửi trường đó.
+Appropriate locks, versions, or conditional updates are required so stale decisions outside the contract are not used. Saving a stale full entity can also overwrite security changes just committed in another thread, even when the client sent none of those fields.
 
-`expectedVersion` của client là điều kiện so sánh. Version mới, epoch quyền và metadata thu hồi do máy chủ xác lập. Không bind trực tiếp các giá trị cũ hoặc nhỏ hơn rồi làm mất cơ chế phát hiện thay đổi.
+Client `expectedVersion` is a comparison condition. New version, permission epoch, and revocation metadata are established by the server. Never bind old or lower values directly and break change detection.
 
-Nếu lệnh có tác dụng phụ cần idempotency, dấu vân tay phải phản ánh đúng các trường được phép và ý định thực tế. Một payload chứa trường không hỗ trợ cần được xử lý theo schema trước khi làm nó có hiệu lực.
+If a command has side effects requiring idempotency, the fingerprint must accurately reflect the allowed fields and true intent. A payload containing unsupported fields must be handled per schema before taking effect.
 
-Retry cùng một lệnh đã thành công không được tạo thêm sự kiện cấp quyền hoặc tiến trình xác minh ngoài chính sách. Ngược lại, idempotency key không cấp quyền sửa một trường nhạy cảm chỉ vì key đã từng được dùng hợp lệ cho một lệnh khác.
+Retrying a completed command must not emit extra grant events or verification flows outside policy. Conversely, an idempotency key does not grant permission to modify a sensitive field simply because the key was once validly used for another command.
 
-Phản hồi kết quả cũ vẫn phải tuân thủ quyền đọc hiện tại; không trả nguyên entity có dữ liệu bí mật chỉ vì nó đã được lưu trong bản ghi idempotency.
+Replaying an old result must still enforce current read permissions; do not return a full entity containing secret data merely because it was stored in the idempotency record.
 
-## 15. Ma trận kiểm thử loại trường nhạy cảm
+## 15. Sensitive field exclusion test matrix
 
-Trước hết, có ca đối chứng cập nhật profile hợp lệ. Sau đó thêm từng nhóm trường vào cùng một request vốn hợp lệ để kiểm tra đúng ranh giới.
+First, include a control case for a valid profile update. Then add each field group to the same otherwise-valid request to verify the exact boundary.
 
-| Ca kiểm thử | Kết quả cần giữ |
+| Test case | Guarantee to hold |
 | --- | --- |
-| Chỉ gửi tên, locale và version hợp lệ | Đúng các trường hồ sơ và metadata máy chủ được phép thay đổi |
-| Gửi thêm `roles` hoặc `permissions` | Không thay đổi quyền; phản hồi đúng schema đã chọn |
-| Gửi `tenantId`, `personId` hoặc `id` | Không chuyển phạm vi hoặc căn cứ danh tính |
-| Gửi `emailVerified=true` hoặc thông tin người xác minh | Không tạo bằng chứng xác minh giả |
-| Gửi `locked=false`, `deletedAt=null` | Không mở khóa hoặc phục hồi ngoài lệnh chuyên biệt |
-| Gửi `authzEpoch`, version lưu trữ hoặc lịch sử tạo | Không ghi đè metadata có thẩm quyền |
-| Gửi `passwordHash` | Không thay credential qua luồng hồ sơ |
-| Gửi cấu trúc membership hoặc security lồng nhau | Không sửa qua một đường dẫn thay thế |
-| Gửi alias, tên trùng hoặc nhiều nguồn tham số | Không có khác biệt giữa lớp kiểm tra và lớp gán |
-| Bỏ trường không được phép mà mapper có giá trị mặc định | Không vô tình ghi đè thuộc tính nhạy cảm |
-| Caller có quyền trên account khác nhưng không có quyền trường | Không suy quyền sửa toàn bộ entity |
-| Account hoặc tenant ngoài phạm vi | Không thay đổi dữ liệu dù tập trường hợp lệ |
+| Send only valid name, locale, and version | Only allowed profile fields and server metadata change |
+| Additionally send `roles` or `permissions` | Permissions unchanged; response follows chosen schema |
+| Send `tenantId`, `personId`, or `id` | Scope or identity basis unchanged |
+| Send `emailVerified=true` or verifier info | No forged verification evidence created |
+| Send `locked=false`, `deletedAt=null` | No unlock or restore outside specialized commands |
+| Send `authzEpoch`, stored version, or creation history | Authoritative metadata not overwritten |
+| Send `passwordHash` | Credentials not altered through profile flow |
+| Send nested membership or security structures | Not modified via an alternate path |
+| Send aliases, duplicate names, or multiple parameter sources | No discrepancy between check layer and assignment layer |
+| Omit disallowed fields where mapper has default values | Sensitive attributes not accidentally overwritten |
+| Caller has permission on another account but lacks field permission | Does not infer full-entity edit permission |
+| Out-of-scope account or tenant | No data altered despite valid field set |
 
-Không chỉ quan sát mã HTTP. Truy vấn độc lập các thuộc tính bảo mật trước–sau trong môi trường test, kiểm tra quyền hiệu lực và theo dõi operation hoặc outbox liên quan.
+Do not inspect only the HTTP status code. Independently query security attributes before and after in the test environment, check effective permissions, and monitor relevant operations or outbox records.
 
-Với các giá trị bí mật trong fixture, so sánh theo cách không đưa chúng ra báo cáo hoặc log. Một test in toàn bộ entity để chứng minh không đổi có thể tự tạo ra vấn đề lộ dữ liệu.
+For secret values in fixtures, compare in ways that do not expose them in reports or logs. A test printing the entire entity to prove it stayed unchanged can itself create a data-leakage issue.
 
-## 16. Kiểm thử hồi quy khi entity và cấu hình thay đổi
+## 16. Regression testing when entities and configurations change
 
-Một nguy cơ của danh sách cấm là trường mới tự trở thành đầu vào được gán. Khi thêm thuộc tính như `riskOverride`, hãy kiểm tra:
+One danger of denylists is that new fields automatically become bindable inputs. When adding an attribute like `riskOverride`, verify:
 
-- API profile không tự nhận hoặc áp dụng thuộc tính mới.
-- DTO response nếu thay đổi không kéo theo khả năng ghi.
-- Mapper, import và endpoint phụ không tự mở đường copy.
-- Kiểu con, alias hoặc cấu trúc lồng nhau không làm trường đi qua một tên khác.
+- The profile API does not automatically accept or apply the new attribute.
+- Changing response DTOs does not drag write capabilities along.
+- Mappers, imports, and secondary endpoints do not automatically open copy paths.
+- Nested types, aliases, or child structures do not let the field pass under another name.
 
-Các ca concurrency và lỗi cần có:
+Concurrency and failure cases to include:
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to verify |
 | --- | --- |
-| Cập nhật profile đồng thời với khóa account | Không ghi đè cờ khóa hoặc bỏ guard ngoài hợp đồng |
-| Cập nhật từ snapshot cũ sau thay đổi vai trò | Không phục hồi vai trò hoặc epoch cũ |
-| Lỗi sau chuẩn bị mapping nhưng trước commit | Không để lại một phần dữ liệu hoặc tác dụng phụ trái phép |
-| Hai cập nhật cùng version | Phát hiện xung đột theo thiết kế, không âm thầm ghi đè |
-| Retry hoặc gửi lô cùng payload nhạy cảm | Không tạo đường đi vòng qua parser hoặc service khác |
-| Cấu hình serialize thay đổi | Thuộc tính bí mật vẫn không xuất hiện và thuộc tính chỉ đọc không trở thành ghi được |
+| Profile update concurrent with account lock | Does not overwrite lock flag or bypass guards out-of-contract |
+| Update from stale snapshot after role change | Does not restore old roles or epoch |
+| Error after mapping preparation but before commit | Leaves no partial data or unauthorized side effects |
+| Two updates at the same version | Conflict detected as designed, never silently overwritten |
+| Retry or batch send with sensitive payload | Creates no bypass path via another parser or service |
+| Serialization settings changed | Secret attributes stay hidden and read-only attributes do not become writable |
 
-Oracle nên kiểm tra tập thay đổi thực tế so với tập được phép của lệnh. Tính cả metadata hợp lệ do máy chủ quản lý; không yêu cầu mọi byte của bản ghi bất biến khi lệnh đúng là phải tăng version hoặc thời điểm cập nhật.
+Oracles should check the actual change set against the command's permitted set. Account for valid server-managed metadata; do not require every byte of the record to stay immutable when a valid command must increment version or update timestamp.
 
-Những ca dựa vào transaction hoặc ORM cần kiểm thử tích hợp với cơ chế lưu trữ phù hợp. Mock một mapper chỉ copy hai trường không chứng minh endpoint thực tế cũng dùng mapper đó hoặc không còn một đường copy khác.
+Cases relying on transactions or ORMs require integration tests with the appropriate storage mechanism. Mocking a mapper that copies only two fields does not prove the real endpoint uses that mapper or that no other copy path exists.
 
-## 17. Lỗi, audit và quan sát hành vi gán ngoài hợp đồng
+## 17. Errors, audit, and observing out-of-contract assignment attempts
 
-Phản hồi có thể dùng mã ổn định như `UNSUPPORTED_FIELD` hoặc một lỗi quyền phù hợp. Không cần liệt kê toàn bộ tên thuộc tính bảo mật chưa được caller biết hoặc trả entity để giải thích tại sao không được sửa.
+Responses can use a stable code like `UNSUPPORTED_FIELD` or an appropriate permission error. There is no need to list every protected attribute name unknown to the caller or return the entity to explain why it cannot be edited.
 
-Audit nên gắn được:
+Audit should capture:
 
 ```text
-actor và tenant đã xác minh
-đối tượng, loại lệnh và version liên quan
-tên trường được phép đã thay đổi
-metadata và hệ quả nghiệp vụ do máy chủ xác lập nếu có
-kết quả đã commit hoặc nhóm lý do từ chối
-operation và mã tương quan phù hợp
+verified actor and tenant
+target object, command type, and relevant version
+names of allowed fields modified
+server-established metadata and business consequences if any
+committed result or rejection reason category
+appropriate operation and correlation ID
 ```
 
-Tách một lần cố gửi `roles` bị chặn khỏi một hành động quản trị thay vai trò đã được cấp quyền. Cả hai có thể cùng nhắc tới thuộc tính, nhưng chỉ hành động sau tạo thay đổi hợp lệ.
+Distinguish a blocked attempt to submit `roles` from an authorized administrative role change. Both may mention the same attribute, yet only the latter creates a valid change.
 
-Không log toàn bộ input theo mặc định. Payload bị chặn có thể chứa mật khẩu, token hoặc bí mật mà caller vô tình gửi nhầm. Ưu tiên nhóm trường vi phạm, định danh và thông tin tối thiểu cần cho điều tra.
+Do not log full inputs by default. A blocked payload might contain passwords, tokens, or secrets accidentally sent by the caller. Prioritize offending field groups, identifiers, and minimal information needed for investigation.
 
-Theo dõi các lần gửi thuộc tính máy chủ quản lý, đường dẫn lồng nhau bất thường hoặc request từ client cũ. Những dấu hiệu này giúp phát hiện lỗi tích hợp hoặc lạm dụng; cơ chế ngăn gán vẫn phải thực thi ngay trước khi dữ liệu có hiệu lực.
+Monitor submissions of server-managed attributes, unusual nested paths, or requests from older clients. These signals help detect integration bugs or abuse; assignment prevention must still execute right before data takes effect.
 
-## 18. Cách áp dụng sensitive field exclusion vào một endpoint
+## 18. How to apply sensitive field exclusion to an endpoint
 
-1. Liệt kê mọi thuộc tính entity và đánh giá tác động của việc caller tự đặt giá trị.
-2. Xác định tập trường đầu vào cho từng lệnh, tách khỏi DTO đọc và mô hình lưu trữ.
-3. Chọn cách xử lý trường không hỗ trợ, alias, tham số trùng và cấu trúc lồng nhau theo hợp đồng rõ ràng.
-4. Mapping tường minh đúng các trường được phép; không copy toàn bộ rồi khôi phục trường cấm.
-5. Giữ identity, tenant, quyền, bằng chứng, trạng thái và metadata từ nguồn có thẩm quyền.
-6. Để domain service chủ động tạo các hệ quả nhạy cảm hợp lệ, thay vì nhận kết quả từ client.
-7. Lưu đúng cột cùng guard đối tượng, trạng thái và version trong ranh giới nhất quán.
-8. Bao phủ import, worker, mobile, hàng loạt và công cụ quản trị bằng cùng nguyên tắc.
-9. Kiểm thử tập thay đổi trước–sau và bổ sung regression test khi entity hoặc cấu hình binding thay đổi.
+1. List all entity attributes and assess the impact of a caller setting each value directly.
+2. Define the input field set per command, separated from read DTOs and storage models.
+3. Choose how to handle unsupported fields, aliases, duplicate parameters, and nested structures under a clear contract.
+4. Explicitly map only allowed fields; never copy all and then restore forbidden fields.
+5. Keep identity, tenant, permissions, evidence, state, and metadata from authoritative sources.
+6. Let domain services actively produce valid sensitive consequences instead of accepting client-supplied results.
+7. Save exact columns alongside object, state, and version guards within a consistency boundary.
+8. Cover imports, workers, mobile, bulk, and administrative tools under the same principles.
+9. Test before–after change sets and add regression tests whenever entities or binding configurations change.
 
-Loại trường nhạy cảm có hiệu quả khi dữ liệu ngoài thẩm quyền không bao giờ được tự động biến thành thuộc tính có hiệu lực. Một hợp đồng lệnh hẹp, mapping rõ và bước lưu có kiểm soát giúp giữ ranh giới đó ngay cả khi mô hình tài khoản ngày càng có thêm dữ liệu bảo mật.
+Sensitive field exclusion works when unauthorized data can never automatically become an effective attribute. Narrow command contracts, explicit mapping, and controlled persistence preserve that boundary even as account models grow with more security data.

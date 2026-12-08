@@ -1,78 +1,78 @@
-# Kiểm tra client chỉ phụ thuộc abstraction ở các ranh giới đã xác định
+# Checking That the Client Depends Only on Abstractions at Defined Boundaries
 
-> **Chương:** Đánh giá thiết kế  
-> **Module:** `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` — Học về abstract factory trong design pattern.
+> **Chapter:** Design Evaluation  
+> **Module:** `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` — Learning about Abstract Factory in Design Patterns.
 
-## 1. Mục tiêu của bài đánh giá
+## 1. Purpose of the Evaluation
 
-Abstract Factory giúp client làm việc với **nhiều họ sản phẩm có liên quan** mà không phải tự khởi tạo từng class cụ thể. Khi đánh giá thiết kế, không chỉ hỏi “có interface `Factory` hay không”, mà cần xác định **class nào được phép chọn họ, class nào tạo sản phẩm và class nào chỉ sử dụng chúng**.
+Abstract Factory allows a client to work with **multiple related product families** without having to instantiate concrete classes itself. When evaluating a design, do not merely ask "is there a `Factory` interface?"; you must determine **which class is allowed to select the family, which class creates products, and which class only uses them**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Chỉ ra các **ranh giới phụ thuộc** trong một thiết kế Abstract Factory.
-- Phát hiện client phụ thuộc vào concrete factory/concrete product qua `new`, kiểu dữ liệu, ép kiểu, kiểm tra kiểu hoặc nhánh điều kiện.
-- Kiểm tra việc tạo ra một bộ sản phẩm **cùng họ**, kể cả khi client chỉ khai báo interface.
-- Đánh giá thiết kế thông qua ma trận trách nhiệm, sơ đồ phụ thuộc, ví dụ Java và bộ tiêu chí kiểm tra.
-- Phân biệt chỗ cần dùng abstraction với chỗ hợp lệ để biết concrete class, tránh áp dụng interface một cách máy móc.
+- Point out the **dependency boundaries** in an Abstract Factory design.
+- Detect client dependencies on concrete factories/concrete products through `new`, data types, casts, type checks, or conditional branches.
+- Verify the creation of a product set from the **same family**, even when the client only declares interfaces.
+- Evaluate a design using a responsibility matrix, dependency diagram, Java examples, and an evaluation rubric.
+- Distinguish where abstractions are required from where knowing concrete classes is valid, avoiding mechanical application of interfaces.
 
-## 2. “Client chỉ phụ thuộc abstraction” có nghĩa gì?
+## 2. What Does "Client Depends Only on Abstractions" Mean?
 
-Trong ngữ cảnh Abstract Factory, **client** là đoạn mã cần dùng các sản phẩm (ví dụ: `SettingsScreen`), còn **abstraction** là hợp đồng chung của nhà máy (`UIFactory`) và sản phẩm (`Button`, `Checkbox`).
+In the context of Abstract Factory, the **client** is the code that needs to use products (for example, `SettingsScreen`), while **abstractions** are the shared contracts of the factory (`UIFactory`) and products (`Button`, `Checkbox`).
 
-Giả sử có hai họ thành phần giao diện:
+Suppose there are two UI component families:
 
-| Loại sản phẩm | Họ Light | Họ Dark |
+| Product Type | Light Family | Dark Family |
 | --- | --- | --- |
-| Nút thao tác | `LightButton` | `DarkButton` |
-| Ô chọn | `LightCheckbox` | `DarkCheckbox` |
+| Action button | `LightButton` | `DarkButton` |
+| Checkbox | `LightCheckbox` | `DarkCheckbox` |
 | Factory | `LightUIFactory` | `DarkUIFactory` |
 
-Khi đã nhận một `UIFactory`, màn hình có thể yêu cầu `createButton()` và `createCheckbox()`, rồi gọi hành vi trên `Button` và `Checkbox`. Màn hình **không cần phụ thuộc ở thời điểm biên dịch** vào `LightButton` hoặc `DarkUIFactory`.
+Once it receives a `UIFactory`, the screen can request `createButton()` and `createCheckbox()`, and then invoke behavior on `Button` and `Checkbox`. The screen **does not need a compile-time dependency** on `LightButton` or `DarkUIFactory`.
 
-Điều này **không có nghĩa là toàn bộ ứng dụng không được nhắc đến concrete class**. Để chương trình thực sự chạy, một thành phần lắp ghép phải tạo hoặc lấy `LightUIFactory` hay `DarkUIFactory`. Concrete factory cũng phải biết class sản phẩm mà nó tạo. Quy tắc cần áp dụng **tại ranh giới đã chọn**, chẳng hạn ranh giới giữa màn hình và họ thành phần giao diện.
+This **does not mean the entire application is forbidden from mentioning concrete classes**. For the program to actually run, a wiring component must create or obtain `LightUIFactory` or `DarkUIFactory`. A concrete factory must also know the product classes it creates. The rule must be applied **at the chosen boundary**, such as the boundary between the screen and the UI component families.
 
-### Ma trận ranh giới
+### Boundary Matrix
 
-| Vị trí | Được biết concrete class? | Phụ thuộc nên có |
+| Location | Allowed to Know Concrete Classes? | Expected Dependencies |
 | --- | --- | --- |
-| `ApplicationBootstrap` / composition root | **Có**, để chọn họ và nối các thành phần | Concrete factories và interface của factory |
-| `LightUIFactory` / `DarkUIFactory` | **Có**, để xây dựng sản phẩm của họ mình | Abstract factory, abstract products, concrete products cùng họ |
-| `SettingsScreen` (client sử dụng UI) | **Không cần** biết concrete UI | `UIFactory`, `Button`, `Checkbox` |
-| Lớp xử lý hành vi của màn hình | **Không cần** biết concrete UI | Product interfaces và hợp đồng nghiệp vụ |
-| Kiểm thử riêng concrete factory/product | **Có**, trong phạm vi kiểm thử | Class được kiểm thử và hợp đồng tương ứng |
+| `ApplicationBootstrap` / composition root | **Yes**, to select the family and wire components | Concrete factories and the factory interface |
+| `LightUIFactory` / `DarkUIFactory` | **Yes**, to build products of their own family | Abstract factory, abstract products, concrete products of the same family |
+| `SettingsScreen` (client using UI) | **Does not need** to know concrete UI | `UIFactory`, `Button`, `Checkbox` |
+| Screen behavior handler class | **Does not need** to know concrete UI | Product interfaces and business contracts |
+| Isolated tests of concrete factory/product | **Yes**, within test scope | Class under test and corresponding contract |
 
-**Nguyên tắc đánh giá:** Ở phía client của ranh giới Abstract Factory, sự phụ thuộc tĩnh hướng tới **interface**. Phía lắp ghép và hiện thực được phép phụ thuộc vào **class cụ thể** vì đó là trách nhiệm của chúng.
+**Evaluation principle:** On the client side of the Abstract Factory boundary, static dependencies point toward **interfaces**. The wiring and implementation sides are allowed to depend on **concrete classes** because that is their responsibility.
 
-## 3. Vẽ ranh giới trước khi review code
+## 3. Draw Boundaries Before Reviewing Code
 
-Một sơ đồ làm rõ quyết định thiết kế:
+A diagram clarifies design decisions:
 
 ```mermaid
 flowchart TB
-    subgraph W["Điểm lắp ghép / lựa chọn họ"]
+    subgraph W["Wiring point / family selection"]
         B["ApplicationBootstrap"]
     end
-    subgraph A["Abstractions (hợp đồng)"]
+    subgraph A["Abstractions (contracts)"]
         F["UIFactory"]
         P1["Button"]
         P2["Checkbox"]
     end
-    subgraph I["Các hiện thực của họ"]
+    subgraph I["Family implementations"]
         LF["LightUIFactory"]
         DF["DarkUIFactory"]
         LP["LightButton, LightCheckbox"]
         DP["DarkButton, DarkCheckbox"]
     end
-    subgraph C["Client sử dụng sản phẩm"]
+    subgraph C["Client using products"]
         S["SettingsScreen"]
     end
 
-    B -->|"chọn implementation"| LF
-    B -->|"chọn implementation"| DF
-    B -->|"truyền UIFactory"| S
-    S -->|"phụ thuộc"| F
-    S -->|"phụ thuộc"| P1
-    S -->|"phụ thuộc"| P2
+    B -->|"selects implementation"| LF
+    B -->|"selects implementation"| DF
+    B -->|"passes UIFactory"| S
+    S -->|"depends on"| F
+    S -->|"depends on"| P1
+    S -->|"depends on"| P2
     LF -.->|"implements"| F
     DF -.->|"implements"| F
     LF -->|"creates"| LP
@@ -83,50 +83,50 @@ flowchart TB
     DP -.->|"implements"| P2
 ```
 
-Trong sơ đồ này, đường phụ thuộc `SettingsScreen → UIFactory/Button/Checkbox` là **hợp lệ**. Nếu thêm mũi tên `SettingsScreen → DarkButton` hoặc `SettingsScreen → LightUIFactory`, cần kiểm tra vì ranh giới đã bị vượt qua.
+In this diagram, the dependency edges `SettingsScreen → UIFactory/Button/Checkbox` are **valid**. If arrows like `SettingsScreen → DarkButton` or `SettingsScreen → LightUIFactory` are added, they must be inspected because the boundary has been crossed.
 
-Một sơ đồ lớp chỉ là bằng chứng định hướng; phần review còn phải đọc chữ ký hàm, thân hàm và đường khởi tạo thực tế.
+A class diagram is only directional evidence; reviewing still requires reading method signatures, method bodies, and actual instantiation paths.
 
-## 4. Nhận diện vi phạm ranh giới
+## 4. Identifying Boundary Violations
 
-### 4.1. Client khởi tạo concrete product trực tiếp
+### 4.1. Client Instantiates a Concrete Product Directly
 
 ```java
-// Ví dụ vi phạm: client tự chọn sản phẩm Light.
+// Violation example: client selects a Light product itself.
 class SettingsScreen {
     private final Button saveButton = new LightButton();
 }
 ```
 
-`SettingsScreen` đã biết `LightButton`. Khi cần Dark, client phải sửa mã hoặc thêm nhánh điều kiện. Đây là một phụ thuộc cụ thể tại đúng ranh giới đáng ra phải độc lập với họ sản phẩm.
+`SettingsScreen` already knows `LightButton`. When Dark is needed, the client must modify code or add conditional branches. This is a concrete dependency right at the boundary that should be independent of product families.
 
-### 4.2. Client chọn từng sản phẩm bằng các nhánh riêng lẻ
+### 4.2. Client Picks Individual Products via Separate Branches
 
 ```java
-// Ví dụ vi phạm: tạo nhiều biến thể bằng nhiều quyết định độc lập.
+// Violation example: creating multiple variants through independent decisions.
 Button button = darkMode ? new DarkButton() : new LightButton();
 Checkbox checkbox = darkMode ? new DarkCheckbox() : new LightCheckbox();
 ```
 
-Ngay cả khi hiện tại hai nhánh cùng sử dụng `darkMode`, client vẫn phải biết cả hai họ. Một lần sửa thiếu điều kiện có thể tạo bộ sản phẩm không cùng họ. Nên chọn **một factory cho một phạm vi cần nhất quán**, rồi gọi các phương thức tạo của factory ấy.
+Even if both branches currently use `darkMode`, the client still has to know both families. A missed edit in one condition can produce a product set from different families. Select **one factory for a scope requiring consistency**, then call its creation methods.
 
-### 4.3. Phụ thuộc cụ thể rò rỉ qua chữ ký
+### 4.3. Concrete Dependency Leaks Through Signatures
 
 ```java
-// Vi phạm: hợp đồng factory phơi bày một concrete product.
+// Violation: factory contract exposes a concrete product.
 interface UIFactory {
     DarkButton createButton();
 }
 
-// Mong muốn:
+// Desired:
 interface UIFactory {
     Button createButton();
 }
 ```
 
-Đặt tên interface cho factory là chưa đủ. Nếu phương thức trả về `DarkButton`, mã gọi vẫn phụ thuộc vào biến thể Dark; các họ mới sẽ không thể tuân theo cùng một hợp đồng chung một cách tự nhiên.
+Naming an interface a factory is not enough. If the method returns `DarkButton`, calling code still depends on the Dark variant; new families will not be able to follow the same shared contract naturally.
 
-### 4.4. Client ép kiểu hoặc kiểm tra kiểu hiện thực
+### 4.4. Client Casts or Checks Concrete Implementation Types
 
 ```java
 Button button = factory.createButton();
@@ -136,29 +136,29 @@ if (button instanceof DarkButton) {
 }
 ```
 
-Client đang dựa vào hành vi chỉ có trên `DarkButton`. Điều này phá vỡ khả năng thay thế bằng `LightButton`. Hãy hỏi liệu hành vi đó có phải **khả năng chung của mọi nút** hay là **cấu hình nội bộ** của họ Dark. Nếu là khả năng chung, cân nhắc đưa hợp đồng phù hợp vào abstraction; nếu là cấu hình riêng, đưa xử lý vào phía hiện thực hoặc một cơ chế cấu hình hợp lý.
+The client is relying on behavior that only exists on `DarkButton`. This breaks substitutability with `LightButton`. Ask whether that behavior is a **common capability of all buttons** or an **internal configuration** of the Dark family. If it is a common capability, consider putting an appropriate contract in the abstraction; if it is family-specific configuration, move that handling into the implementation side or an appropriate configuration mechanism.
 
-Không nên thêm mọi phương thức riêng của từng họ vào interface: như vậy interface sẽ ngày càng đầy các hành vi không có ý nghĩa với họ khác.
+Do not add every family-specific method to the interface: otherwise, the interface will grow full of behaviors meaningless to other families.
 
-### 4.5. Client gọi bộ chọn factory ở nhiều nơi
+### 4.5. Client Calls a Factory Selector in Multiple Places
 
 ```java
-// Mùi thiết kế: client biết registry và chọn lại family khi tạo từng sản phẩm.
+// Design smell: client knows the registry and re-selects the family per product.
 Button button = FactoryRegistry.forTheme(theme).createButton();
 Checkbox checkbox = FactoryRegistry.forTheme(otherTheme).createCheckbox();
 ```
 
-Dù registry trả về `UIFactory`, việc client chọn lại họ cho từng sản phẩm vẫn khiến quyết định cấu hình trộn vào mã sử dụng. Với phạm vi giao diện cần đồng bộ, hãy chọn factory tại điểm lắp ghép rồi truyền instance đó cho client.
+Even though the registry returns `UIFactory`, having the client re-select the family for each product still mixes configuration decisions into usage code. For a UI scope that needs synchronization, select the factory at the wiring point and pass that instance to the client.
 
-## 5. Ví dụ Java: thiết kế tuân thủ ranh giới
+## 5. Java Example: A Boundary-Compliant Design
 
-Ví dụ sau giữ các lớp thực thi nằm phía sau `UIFactory`, `Button` và `Checkbox`. Điểm được phép biết `LightUIFactory`/`DarkUIFactory` là `chooseFactory()`.
+The following example keeps implementation classes behind `UIFactory`, `Button`, and `Checkbox`. The point allowed to know `LightUIFactory`/`DarkUIFactory` is `chooseFactory()`.
 
-Lưu thành `BoundaryEvaluationDemo.java`:
+Save as `BoundaryEvaluationDemo.java`:
 
 ```java
 public class BoundaryEvaluationDemo {
-    // Hai abstract products.
+    // Two abstract products.
     interface Button {
         void click();
     }
@@ -167,13 +167,13 @@ public class BoundaryEvaluationDemo {
         void toggle();
     }
 
-    // Abstract factory: không lộ tên Light/Dark trong chữ ký.
+    // Abstract factory: no Light/Dark names exposed in signatures.
     interface UIFactory {
         Button createButton();
         Checkbox createCheckbox();
     }
 
-    // Các concrete products thuộc họ Light.
+    // Concrete products belonging to the Light family.
     static final class LightButton implements Button {
         @Override
         public void click() {
@@ -188,7 +188,7 @@ public class BoundaryEvaluationDemo {
         }
     }
 
-    // Các concrete products thuộc họ Dark.
+    // Concrete products belonging to the Dark family.
     static final class DarkButton implements Button {
         @Override
         public void click() {
@@ -203,7 +203,7 @@ public class BoundaryEvaluationDemo {
         }
     }
 
-    // Concrete factories: nơi hợp lệ để biết và tạo concrete products.
+    // Concrete factories: valid places to know and instantiate concrete products.
     static final class LightUIFactory implements UIFactory {
         @Override
         public Button createButton() {
@@ -228,7 +228,7 @@ public class BoundaryEvaluationDemo {
         }
     }
 
-    // Client: chỉ biết hợp đồng factory và hợp đồng sản phẩm.
+    // Client: knows only the factory contract and product contracts.
     static final class SettingsScreen {
         private final Button button;
         private final Checkbox checkbox;
@@ -244,7 +244,7 @@ public class BoundaryEvaluationDemo {
         }
     }
 
-    // Composition root: được quyền chọn concrete factory.
+    // Composition root: permitted to select the concrete factory.
     static UIFactory chooseFactory(String theme) {
         if ("light".equalsIgnoreCase(theme)) {
             return new LightUIFactory();
@@ -264,120 +264,120 @@ public class BoundaryEvaluationDemo {
 }
 ```
 
-Biên dịch/chạy bằng JDK:
+Compile/run with the JDK:
 
 ```bash
 javac BoundaryEvaluationDemo.java
 java BoundaryEvaluationDemo dark
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 Nhấn nút [Dark]
 Đổi trạng thái ô chọn [Dark]
 ```
 
-Khi đổi tham số thành `light`, chỉ `chooseFactory()` quyết định hiện thực được cấp. Code `SettingsScreen` không thay đổi. Đây là bằng chứng trực tiếp rằng ranh giới client không bị buộc vào một họ cụ thể.
+When changing the argument to `light`, only `chooseFactory()` determines which implementation is supplied. `SettingsScreen` code does not change. This is direct evidence that the client boundary is not tied to a concrete family.
 
-**Lưu ý:** Khi cần đổi theme sau khi màn hình đã tạo sản phẩm, ứng dụng thường phải tái tạo màn hình/sản phẩm hoặc áp dụng cơ chế cập nhật phù hợp. Đổi biến trỏ tới factory không tự chuyển những đối tượng đã tạo sang họ mới.
+**Note:** When a theme needs to change after the screen has already created products, the application typically must recreate the screen/products or apply an appropriate update mechanism. Reassigning a variable pointing to a factory does not automatically switch already-created objects to the new family.
 
-## 6. Quy trình review phụ thuộc theo từng bước
+## 6. Step-by-Step Dependency Review Process
 
-### Bước 1 — Chốt phạm vi cần tính thay thế
+### Step 1 — Lock Down the Scope Requiring Substitutability
 
-Ghi rõ cấu hình nào quyết định họ sản phẩm và những loại sản phẩm nào phải đi cùng nhau.
+Specify which configuration determines the product family and which product types must go together.
 
-Ví dụ: “Trong một màn hình cài đặt, mọi `Button` và `Checkbox` đều thuộc họ Light hoặc đều thuộc họ Dark”. Đây là **bất biến** của phạm vi đang đánh giá.
+For example: "Within a settings screen, every `Button` and `Checkbox` belongs to the Light family or all belong to the Dark family." This is the **invariant** of the scope under evaluation.
 
-### Bước 2 — Định danh phía client và phía lắp ghép
+### Step 2 — Identify the Client Side and the Wiring Side
 
-Trên sơ đồ hoặc trong tài liệu thiết kế, đánh dấu:
+On the diagram or in design documents, mark:
 
-- **Phía chọn họ:** `main`, composition root, provider/registry được gọi khi khởi tạo.
-- **Phía tạo:** concrete factories và concrete products.
-- **Phía sử dụng:** màn hình, service hoặc use case thực thi hành vi.
+- **Family-selection side:** `main`, composition root, provider/registry called at initialization.
+- **Creation side:** concrete factories and concrete products.
+- **Usage side:** screens, services, or use cases executing behavior.
 
-Không nên đánh giá một đoạn `new LightUIFactory()` là sai chỉ vì có từ khóa `new`. Nó hợp lệ ở composition root, nhưng đáng nghi khi xuất hiện trong mã xử lý hành vi của màn hình.
+Do not judge a line like `new LightUIFactory()` as wrong merely because it uses the `new` keyword. It is valid in the composition root, but suspicious when it appears in screen behavior handling code.
 
-### Bước 3 — Kiểm tra phụ thuộc tĩnh của client
+### Step 3 — Check Static Dependencies of the Client
 
-Đọc **import, kiểu trường, tham số constructor, kiểu trả về và thân phương thức** của từng client. Tìm các dấu hiệu:
+Read the **imports, field types, constructor parameters, return types, and method bodies** of each client. Look for signals:
 
-| Dấu hiệu trong client | Câu hỏi review |
+| Signal in Client | Review Question |
 | --- | --- |
-| `new LightButton()` | Tại sao client tự tạo sản phẩm thay vì yêu cầu factory? |
-| `LightUIFactory factory` | Client có cần biết loại factory cụ thể hay chỉ cần `UIFactory`? |
-| `DarkButton button` | Có thể khai báo biến theo `Button` không? |
-| `instanceof LightButton` hoặc ép kiểu | Có hành vi nào bị rò khỏi abstraction không? |
-| `switch(theme)`/`if (providerId)` quanh thao tác sản phẩm | Quyết định chọn họ có đang nằm trong client? |
-| `FactoryRegistry.getCurrent()` ở nhiều nơi | Client có đang ngầm chọn lại factory, gây lệch họ hoặc phụ thuộc trạng thái toàn cục? |
+| `new LightButton()` | Why is the client creating products itself instead of asking the factory? |
+| `LightUIFactory factory` | Does the client need to know the concrete factory type or only `UIFactory`? |
+| `DarkButton button` | Can the variable be declared using `Button`? |
+| `instanceof LightButton` or casting | Is any behavior leaking out of the abstraction? |
+| `switch(theme)`/`if (providerId)` around product operations | Is the family-selection decision living inside the client? |
+| `FactoryRegistry.getCurrent()` in multiple places | Is the client implicitly re-selecting a factory, risking family mismatch or global state coupling? |
 
-Đây là **danh sách tìm điểm cần đọc kỹ**, không phải quy tắc cấm mọi `new`, `if` hay phụ thuộc cụ thể trong toàn bộ codebase.
+This is a **checklist for finding code to inspect closely**, not a rule banning every `new`, `if`, or concrete dependency across the entire codebase.
 
-### Bước 4 — Kiểm tra abstraction có đủ và ổn định
+### Step 4 — Check That Abstractions Are Sufficient and Stable
 
-Kiểm tra `UIFactory` trả về đúng các product interface, còn product interface khai báo những hành vi client cần mà không gắn với một họ cụ thể.
+Verify that `UIFactory` returns the proper product interfaces, and that product interfaces declare the behaviors the client needs without tying to a concrete family.
 
-Nếu client vẫn phải ép kiểu, nguyên nhân thường là **hợp đồng chưa khớp nhu cầu thực tế** hoặc trách nhiệm đang đặt sai lớp. Không chữa bằng cách thêm `instanceof` cho mọi họ.
+If the client still has to cast, the root cause is usually that **the contract does not match actual needs** or responsibilities are placed in the wrong class. Do not patch it by adding `instanceof` for every family.
 
-### Bước 5 — Kiểm tra từng concrete factory
+### Step 5 — Check Each Concrete Factory
 
-Dùng ma trận để rà soát đầu ra:
+Use a matrix to audit outputs:
 
-| Phương thức | `LightUIFactory` | `DarkUIFactory` |
+| Method | `LightUIFactory` | `DarkUIFactory` |
 | --- | --- | --- |
 | `createButton()` | `LightButton` | `DarkButton` |
 | `createCheckbox()` | `LightCheckbox` | `DarkCheckbox` |
 
-Một factory có thể **đúng interface nhưng sai họ**. Ví dụ, `DarkUIFactory.createCheckbox()` trả về `LightCheckbox` vẫn hợp lệ về kiểu `Checkbox`, nhưng vi phạm bất biến Light/Dark. Vì vậy cần kiểm tra cả **cài đặt concrete factory** và các tình huống chạy thực tế.
+A factory can **implement the right interface but return the wrong family**. For example, `DarkUIFactory.createCheckbox()` returning `LightCheckbox` is still valid for the `Checkbox` type, yet violates the Light/Dark invariant. Therefore, both **concrete factory implementations** and actual runtime scenarios must be checked.
 
-### Bước 6 — Kiểm tra nơi chọn và truyền factory
+### Step 6 — Check Where the Factory Is Selected and Passed
 
-Đặt quyết định chọn họ ở điểm hợp lý như composition root, sau đó truyền `UIFactory` vào client bằng constructor hoặc cơ chế dependency injection của ứng dụng.
+Place the family-selection decision at a sensible point such as the composition root, then pass `UIFactory` into the client via constructor or the application's dependency injection mechanism.
 
-Nếu một request/màn hình phải dùng chung họ, các đối tượng trong phạm vi đó cần nhận cùng quyết định factory. Tránh một trạng thái `currentFactory` toàn cục có thể bị thay đổi bất ngờ giữa nhiều request hoặc luồng chạy.
+If a request/screen must share a family, objects within that scope need to receive the same factory decision. Avoid a global `currentFactory` state that can be mutated unexpectedly across concurrent requests or execution threads.
 
-### Bước 7 — Kiểm chứng kịch bản thay đổi
+### Step 7 — Verify Change Scenarios
 
-Đặt hai yêu cầu giả định:
+Pose two hypothetical requirements:
 
-1. **Thêm họ `HighContrast`:** Có thể viết `HighContrastUIFactory`, `HighContrastButton` và `HighContrastCheckbox`, sau đó cập nhật điểm lựa chọn, mà không sửa `SettingsScreen` không?
-2. **Thêm loại sản phẩm `Slider`:** Có cần cập nhật `UIFactory` và tất cả concrete factories không? Nếu có, đó là chi phí mở rộng **theo loại sản phẩm** vốn có của Abstract Factory.
+1. **Add the `HighContrast` family:** Can you write `HighContrastUIFactory`, `HighContrastButton`, and `HighContrastCheckbox`, and then update the selection point, without modifying `SettingsScreen`?
+2. **Add the `Slider` product type:** Must you update `UIFactory` and all concrete factories? If yes, that is the inherent extension cost **along the product-type axis** of Abstract Factory.
 
-Nếu thêm họ mới luôn buộc sửa các nhánh xử lý trong client, mục tiêu tách phụ thuộc đã không đạt.
+If adding a new family always forces editing conditional branches inside the client, the decoupling goal has not been achieved.
 
-## 7. Chỉ dựa vào interface có đủ không?
+## 7. Is Relying Only on Interfaces Enough?
 
-**Chưa đủ.** Một client chỉ khai báo `Button` và `Checkbox` vẫn có thể nhận sản phẩm không tương thích nếu việc chọn họ không thống nhất hoặc concrete factory tạo sai sản phẩm.
+**Not enough.** A client declaring only `Button` and `Checkbox` can still receive incompatible products if family selection is inconsistent or a concrete factory creates the wrong product.
 
-Phân biệt hai tầng kiểm tra:
+Distinguish two verification layers:
 
-| Tầng | Cần xác minh | Ví dụ lỗi |
+| Layer | What to Verify | Error Example |
 | --- | --- | --- |
-| **Cấu trúc tại thời điểm biên dịch** | Client chỉ phụ thuộc vào abstract factory/product ở ranh giới đã chọn | `SettingsScreen` sử dụng `DarkButton` trong chữ ký |
-| **Tính nhất quán khi tạo ở runtime** | Mỗi factory tạo đầy đủ sản phẩm của một họ và client nhận đúng factory theo phạm vi | `DarkUIFactory` trả về `LightCheckbox` |
-| **Luồng cấu hình và vòng đời** | Factory được chọn đúng thời điểm, đúng phạm vi và sản phẩm được cập nhật/tạo lại khi cần | Theme đã đổi nhưng màn hình vẫn giữ sản phẩm cũ |
+| **Compile-time structure** | Client depends only on abstract factory/products at the chosen boundary | `SettingsScreen` uses `DarkButton` in a signature |
+| **Runtime creation consistency** | Each factory creates a complete set of one family and the client receives the right factory for its scope | `DarkUIFactory` returns `LightCheckbox` |
+| **Configuration and lifecycle flow** | Factory is chosen at the right time and scope, and products are updated/recreated when needed | Theme changed, yet screen still holds old products |
 
-Abstraction giảm kết nối với hiện thực, nhưng **không tự chứng minh các sản phẩm cùng họ hay cấu hình lúc chạy là đúng**.
+Abstractions reduce coupling to implementations, but **do not automatically prove that products share a family or that runtime configuration is correct**.
 
-## 8. Kiểm thử và tiêu chí chấp nhận
+## 8. Testing and Acceptance Criteria
 
-Những kiểm thử sau có thể hỗ trợ đánh giá:
+The following tests can support evaluation:
 
-| Ca kiểm tra | Cách thực hiện | Kết quả cần đạt |
+| Test Case | How to Execute | Expected Result |
 | --- | --- | --- |
-| Client dùng factory giả | Cấp một `UIFactory` giả trả về `Button`/`Checkbox` ghi nhận lời gọi | Client khởi tạo và hoạt động mà không cần concrete Light/Dark |
-| Họ Light | Gọi hai phương thức tạo của `LightUIFactory` | Cả hai sản phẩm là biến thể Light |
-| Họ Dark | Gọi hai phương thức tạo của `DarkUIFactory` | Cả hai sản phẩm là biến thể Dark |
-| Chuyển cấu hình | Chạy ứng dụng lần lượt với `light` và `dark` | Hành vi thay đổi theo họ; client không đổi |
-| Thêm họ thứ ba (bài tập giả định) | Thiết kế `HighContrastUIFactory` | Không cần thêm nhánh vào `SettingsScreen` |
-| Thử lỗi chọn cấu hình | Truyền giá trị theme không hỗ trợ | Bị từ chối rõ ràng; không tự trộn biến thể của hai họ |
+| Client uses a fake factory | Supply a fake `UIFactory` returning `Button`/`Checkbox` that record calls | Client initializes and works without concrete Light/Dark classes |
+| Light family | Call both creation methods on `LightUIFactory` | Both products are Light variants |
+| Dark family | Call both creation methods on `DarkUIFactory` | Both products are Dark variants |
+| Configuration switch | Run the application sequentially with `light` and `dark` | Behavior changes by family; client does not change |
+| Add a third family (hypothetical exercise) | Design `HighContrastUIFactory` | No need to add branches to `SettingsScreen` |
+| Test invalid configuration error | Pass an unsupported theme value | Clearly rejected; does not silently mix variants from two families |
 
-Ví dụ một factory giả đơn giản để kiểm thử phía client:
+Example of a simple fake factory for testing the client side:
 
 ```java
-// Đặt trong test hoặc trong phạm vi phù hợp với các interface đã khai báo.
+// Place in tests or within an appropriate scope with the declared interfaces.
 final class FakeUIFactory implements UIFactory {
     int buttonsCreated;
     int checkboxesCreated;
@@ -385,46 +385,46 @@ final class FakeUIFactory implements UIFactory {
     @Override
     public Button createButton() {
         buttonsCreated++;
-        return () -> { /* ghi nhận click nếu cần */ };
+        return () -> { /* record click if needed */ };
     }
 
     @Override
     public Checkbox createCheckbox() {
         checkboxesCreated++;
-        return () -> { /* ghi nhận toggle nếu cần */ };
+        return () -> { /* record toggle if needed */ };
     }
 }
 
-// Test tạo SettingsScreen bằng FakeUIFactory, sau đó kiểm tra
-// buttonsCreated == 1 và checkboxesCreated == 1.
+// Test creates SettingsScreen with FakeUIFactory, then checks
+// buttonsCreated == 1 and checkboxesCreated == 1.
 ```
 
-Factory giả sử dụng lambda vì `Button` và `Checkbox` trong ví dụ mỗi interface chỉ có một phương thức trừu tượng. Trong dự án thực, có thể dùng fake, stub hoặc mock phù hợp với bộ công cụ kiểm thử.
+The fake factory uses lambdas because `Button` and `Checkbox` in the example each have only one abstract method. In real projects, use a fake, stub, or mock suitable for your testing toolkit.
 
-## 9. Phiếu đánh giá thiết kế
+## 9. Design Evaluation Scorecard
 
-Chấm mỗi tiêu chí **0 = chưa đạt, 1 = đạt một phần, 2 = đạt**.
+Score each criterion **0 = not met, 1 = partially met, 2 = met**.
 
-| Tiêu chí | Dấu hiệu đạt 2 điểm | Điểm |
+| Criterion | Signs of Scoring 2 Points | Score |
 | --- | --- | ---: |
-| Xác định ranh giới | Phân biệt rõ composition root, factory implementation và client | /2 |
-| Phụ thuộc tĩnh của client | Không tham chiếu concrete factory/product trong client qua kiểu, tạo mới, ép kiểu hay nhánh phân loại | /2 |
-| Hợp đồng abstraction | Abstract factory trả về product interface; hành vi client cần có trong hợp đồng phù hợp | /2 |
-| Nhất quán trong họ | Mỗi concrete factory tạo các biến thể đúng họ và đủ loại sản phẩm | /2 |
-| Khả năng thay thế và kiểm thử | Đổi họ hoặc cung cấp fake factory không cần sửa code client | /2 |
-| **Tổng** | **10 điểm** | **/10** |
+| Boundary identification | Clearly distinguishes composition root, factory implementation, and client | /2 |
+| Static client dependencies | No references to concrete factory/product in client via types, instantiation, casts, or classification branches | /2 |
+| Abstraction contracts | Abstract factory returns product interfaces; behaviors needed by client are in appropriate contracts | /2 |
+| Within-family consistency | Each concrete factory creates variants of the right family across all product types | /2 |
+| Substitutability and testability | Swapping families or supplying a fake factory requires no client code changes | /2 |
+| **Total** | **10 points** | **/10** |
 
-**Gợi ý kết luận:**
+**Interpretation suggestions:**
 
-- **9–10:** Ranh giới rõ, cấu trúc tốt; vẫn cần kiểm tra hành vi và vòng đời theo yêu cầu thực tế.
-- **7–8:** Phần lớn đúng; cần xử lý một số chỗ phụ thuộc hoặc thiếu bằng chứng kiểm thử.
-- **0–6:** Cần xem lại thiết kế tại ranh giới Abstract Factory trước khi mở rộng họ sản phẩm.
+- **9–10:** Clear boundaries, good structure; still verify behavior and lifecycle against real requirements.
+- **7–8:** Mostly correct; address remaining dependencies or missing test evidence.
+- **0–6:** Revisit the design at the Abstract Factory boundary before expanding product families.
 
-Thang điểm chỉ là công cụ hướng dẫn review, không thay thế yêu cầu nghiệp vụ hoặc kiểm thử chạy thật.
+The scorecard is only a review guide and does not replace business requirements or real runtime testing.
 
-## 10. Bài tập tự đánh giá
+## 10. Self-Evaluation Exercise
 
-Xem đoạn code sau:
+Inspect the following code snippet:
 
 ```java
 class ProfileScreen {
@@ -445,15 +445,15 @@ class ProfileScreen {
 }
 ```
 
-Hãy trả lời:
+Answer:
 
-1. Constructor của `ProfileScreen` đã tuân thủ ranh giới abstraction chưa?
-2. Biểu thức `instanceof DarkButton` cho thấy phụ thuộc nào vẫn bị rò vào client?
-3. Nếu chỉ muốn hiển thị văn bản “Đang dùng giao diện tối”, có nhất thiết phải truy vấn kiểu của `Button` không? Thông tin trạng thái theme nên do thành phần nào chịu trách nhiệm cung cấp?
-4. Nếu thêm `HighContrastButton`, client này có thật sự mở rộng mà không sửa không?
-5. Hãy viết lại phần `show()` sao cho không phụ thuộc vào concrete product.
+1. Does the constructor of `ProfileScreen` comply with the abstraction boundary?
+2. What dependency does the `instanceof DarkButton` expression show is still leaking into the client?
+3. If you only want to display the text "Đang dùng giao diện tối" ("Using dark theme"), is it strictly necessary to query the `Button` type? Which component should be responsible for providing theme status information?
+4. If `HighContrastButton` is added, is this client truly open for extension without modification?
+5. Rewrite `show()` so that it does not depend on concrete products.
 
-**Hướng trả lời:** Constructor đã nhận abstraction; điểm vi phạm là kiểm tra concrete type trong `show()`. Trạng thái theme có thể được cung cấp như dữ liệu cấu hình/hình thức hiển thị tách khỏi việc xác định loại `Button`. Sau khi bỏ đoạn kiểm tra kiểu, phần hành vi của client chỉ cần:
+**Guided answer:** The constructor already accepts an abstraction; the violation is checking the concrete type in `show()`. Theme status can be provided as configuration/display data separate from identifying the `Button` type. After removing the type check, the client's behavior code only needs:
 
 ```java
 void show() {
@@ -462,16 +462,16 @@ void show() {
 }
 ```
 
-Không phải thông tin theme nào cũng nên được thêm vào `Button`. Hãy đặt dữ liệu tại thành phần có trách nhiệm sở hữu trạng thái đó.
+Not every piece of theme information should be added to `Button`. Place the data in the component responsible for owning that state.
 
-## 11. Kết luận kiểm tra
+## 11. Inspection Conclusion
 
-Một thiết kế Abstract Factory đạt mục tiêu **“client chỉ phụ thuộc abstraction ở ranh giới đã xác định”** khi có thể chỉ ra rõ:
+An Abstract Factory design achieves the goal **"client depends only on abstractions at defined boundaries"** when it can clearly demonstrate:
 
-1. **Ranh giới nằm ở đâu:** chẳng hạn giữa `SettingsScreen` và nhóm thành phần UI.
-2. **Client dùng hợp đồng nào:** `UIFactory`, `Button`, `Checkbox`.
-3. **Class cụ thể xuất hiện ở đâu:** composition root và các concrete factories/products.
-4. **Các sản phẩm được tạo có nhất quán không:** mỗi factory cung cấp trọn họ của mình.
-5. **Bằng chứng khi đổi họ:** thêm hoặc thay họ mà client không phải viết lại phần sử dụng sản phẩm.
+1. **Where the boundary lies:** for example, between `SettingsScreen` and the UI component group.
+2. **Which contracts the client uses:** `UIFactory`, `Button`, `Checkbox`.
+3. **Where concrete classes appear:** the composition root and concrete factories/products.
+4. **Whether created products are consistent:** each factory supplies its complete family.
+5. **Evidence when swapping families:** adding or changing a family does not require rewriting the client's product-usage logic.
 
-**Ghi nhớ:** Đánh giá Abstract Factory bằng cả **hướng phụ thuộc** và **tính nhất quán của họ sản phẩm**. Interface là công cụ để tách client khỏi hiện thực; ranh giới trách nhiệm và cách chọn factory mới quyết định thiết kế có thực sự linh hoạt hay không.
+**Key takeaway:** Evaluate Abstract Factory by both **dependency direction** and **product-family consistency**. Interfaces are tools to decouple the client from implementations; responsibility boundaries and how factories are selected determine whether the design is genuinely flexible.

@@ -1,40 +1,40 @@
-# Thứ tự giữa giao dịch, thử lại và ghi nhận kết quả trong AOP
+# Ordering Between Transactions, Retries, and Result Recording in AOP
 
-## 1. Tại sao thứ tự advice quyết định hành vi?
+## 1. Why does advice ordering determine behavior?
 
-Trong lập trình hướng khía cạnh (Aspect-Oriented Programming, AOP), nhiều **aspect** có thể tác động lên cùng một join point. Ví dụ, một lời gọi nghiệp vụ có thể đồng thời cần:
+In Aspect-Oriented Programming (AOP), multiple **aspects** can affect the same join point. For example, a business call may simultaneously need:
 
-- **Giao dịch (transaction):** xác lập ranh giới commit hoặc rollback cho những thao tác thuộc giao dịch.
-- **Thử lại (retry):** thực hiện lại khi gặp một số lỗi được xác định là có thể phục hồi.
-- **Ghi nhận kết quả (result recording):** ghi log, metric, audit hoặc phát sự kiện về thành công và thất bại.
+- **Transaction:** establish a commit or rollback boundary for transactional operations.
+- **Retry:** re-execute when encountering errors classified as recoverable.
+- **Result recording:** write logs, metrics, audits, or emit events about successes and failures.
 
-Mỗi concern có lý do tồn tại riêng, nhưng **thứ tự bao quanh** của các advice làm thay đổi phạm vi nhìn thấy, vòng đời tài nguyên, số lần thực thi nghiệp vụ và ý nghĩa của “thành công”.
+Each concern has its own reason to exist, but the **wrapping order** of the advices changes visibility scope, resource lifecycles, the number of business executions, and the meaning of “success”.
 
-Giả sử hành vi đích là **operation()**. Biểu thức:
+Suppose the target behavior is **operation()**. The expression:
 
 ~~~text
 Retry(Transaction(operation))
 ~~~
 
-có nghĩa: retry ở ngoài, mỗi lượt retry đi vào transaction mới. Ngược lại:
+means: retry is on the outside, and each retry attempt enters a new transaction. Conversely:
 
 ~~~text
 Transaction(Retry(operation))
 ~~~
 
-có nghĩa: mở một transaction bên ngoài, rồi thử lại nhiều lần bên trong transaction ấy. Hai biểu thức không tương đương.
+means: open one transaction on the outside, then retry multiple times inside that transaction. The two expressions are not equivalent.
 
-Đây là ký pháp mô hình hóa thứ tự bao quanh, **không phải cú pháp khai báo của một thư viện AOP**. Công cụ AOP cụ thể có thể dùng precedence, priority, explicit ordering hoặc quy tắc weaving riêng. Cần kiểm tra thứ tự thực tế ở runtime thay vì suy đoán từ tên aspect hoặc thứ tự xuất hiện trong mã nguồn.
+This is a notation for modeling wrapping order, **not the declaration syntax of any specific AOP library**. A given AOP tool may use precedence, priority, explicit ordering, or its own weaving rules. You must verify actual runtime order rather than guessing from aspect names or source-file declaration order.
 
-**Mục tiêu học tập:** từ một tập advice và một join point, xác định chính xác advice nào là lớp ngoài, lớp trong; transaction bắt đầu và kết thúc lúc nào; lỗi nào dẫn đến retry; trạng thái nào được ghi theo từng attempt và trạng thái nào thực sự là kết quả cuối.
+**Learning objective:** given a set of advices and a join point, determine accurately which advice is outer and which is inner; when transactions begin and end; which errors trigger retries; which state is recorded per attempt; and which state is truly the final result.
 
-## 2. Ba chính sách phải được xác định độc lập
+## 2. Three policies must be defined independently
 
-### 2.1. Chính sách giao dịch
+### 2.1. Transaction policy
 
-Một transaction cung cấp ranh giới thống nhất cho các thao tác tài nguyên có tham gia vào transaction đó. Trong trường hợp thông thường, thành công có nghĩa transaction đã **commit thành công**; thất bại cần xử lý **rollback** hoặc một trạng thái chưa chắc chắn tùy hệ thống.
+A transaction provides a unified boundary for operations on resources participating in that transaction. Normally, success means the transaction **committed successfully**; failure requires handling **rollback** or an uncertain state depending on the system.
 
-Một advice bao giao dịch thường tuân theo trình tự khái niệm:
+A transaction-wrapping advice typically follows the conceptual sequence:
 
 ~~~text
 transaction advice:
@@ -44,21 +44,21 @@ transaction advice:
         commit transaction
         return value
     catch failure:
-        rollback nếu còn phù hợp
+        rollback if still appropriate
         rethrow failure
     finally:
         release/restore transaction context and resources
 ~~~
 
-Đây là giản lược để học cách xếp lớp. Khi **commit thất bại**, một số hệ thống đã kết thúc transaction, một số có trạng thái kết quả không chắc chắn, và thao tác rollback sau đó có thể không còn hợp lệ. Implementation thực phải tuân theo hợp đồng transaction manager, tài nguyên và giao thức commit. Không giả định rằng cứ bắt được lỗi commit là chắc chắn không có thay đổi nào đã được ghi nhận.
+This is a simplification for learning layering. When **commit fails**, some systems have already terminated the transaction, some leave the outcome state uncertain, and a subsequent rollback operation may no longer be valid. Real implementations must follow the contracts of the transaction manager, resource, and commit protocol. Never assume that catching a commit error guarantees no changes were persisted.
 
-Ngoài ra, transaction chỉ bao phủ tài nguyên thực sự tham gia. Một cuộc gọi HTTP hoặc email gửi từ trong transaction cơ sở dữ liệu không tự bị rollback theo dữ liệu cơ sở dữ liệu.
+Additionally, a transaction covers only actually participating resources. An HTTP call or email sent from inside a database transaction is not automatically rolled back along with database data.
 
-### 2.2. Chính sách retry
+### 2.2. Retry policy
 
-Retry quyết định **lỗi nào** được thử lại, **số lượt tối đa**, khoảng chờ, deadline, cancellation và cách báo lỗi cuối. Retry phải bảo toàn nguyên nhân lỗi cho người gọi khi không còn điều kiện thử tiếp.
+Retry decides **which errors** are retried, **maximum attempts**, wait intervals, deadlines, cancellation, and final error reporting. Retry must preserve the error cause for the caller when no further attempts are allowed.
 
-Ví dụ:
+Example:
 
 ~~~text
 retry advice:
@@ -73,27 +73,27 @@ retry advice:
             wait according to backoff/deadline policy
 ~~~
 
-Một vài lỗi có thể tạm thời như tranh chấp khóa, deadlock được báo có thể retry hoặc sự cố kết nối ngắn hạn; lỗi cú pháp, dữ liệu không hợp lệ hoặc bất biến nghiệp vụ bị vi phạm thường không thể sửa chỉ bằng gọi lại. Phân loại phải dựa trên **hợp đồng thực tế của hệ thống và ngữ nghĩa lỗi**, không dựa vào tên ngoại lệ một cách tùy tiện.
+Some errors may be transient such as lock contention, deadlocks documented as retryable, or brief connection glitches; syntax errors, invalid data, or violated business invariants usually cannot be fixed merely by calling again. Classification must rely on **the actual system contract and error semantics**, not arbitrarily on exception names.
 
-Retry không phải lúc nào cũng an toàn. Nếu lần trước đã gửi thanh toán hoặc commit thành công nhưng phản hồi bị mất, gọi lại có thể gây tác động phụ lặp. Vì vậy **idempotency** và trạng thái commit là một phần bắt buộc của thiết kế retry.
+Retry is not always safe. If the previous attempt already sent a payment or committed successfully but the response was lost, calling again can cause duplicate side effects. Therefore **idempotency** and commit state are a mandatory part of retry design.
 
-### 2.3. Chính sách ghi nhận kết quả
+### 2.3. Result recording policy
 
-“Ghi nhận kết quả” có thể mang nhiều nghĩa:
+“Result recording” can carry multiple meanings:
 
-- Ghi **mỗi attempt**: biết lần đầu thất bại, lần thứ hai thành công.
-- Ghi **kết quả cuối của operation**: người gọi cuối cùng nhận thành công hay lỗi sau tất cả các attempt.
-- Ghi **kết quả commit**: xác nhận transaction đã commit hay thất bại.
-- Ghi **audit bền vững**: lưu bằng chứng được yêu cầu vào kho lưu trữ phù hợp.
-- Phát **sự kiện hậu giao dịch**: hệ thống khác phải thấy thay đổi đã cam kết.
+- Recording **each attempt**: knowing the first attempt failed and the second succeeded.
+- Recording the **final operation outcome**: whether the caller ultimately receives success or error across all attempts.
+- Recording the **commit outcome**: confirming whether the transaction committed or failed.
+- Recording a **durable audit**: storing required evidence in an appropriate persistent store.
+- Emitting a **post-transaction event**: other systems must observe committed changes.
 
-Những kết quả này không thể tráo đổi. Một attempt thất bại có thể nằm trong operation thành công; một hàm nghiệp vụ trả về bình thường có thể đi trước một lần commit thất bại; một bản ghi log được in ra không phải bằng chứng chắc chắn rằng commit đã xảy ra.
+These outcomes are not interchangeable. A failed attempt can occur within a successful operation; a business function returning normally can precede a failed commit; a printed log line is not conclusive proof that a commit occurred.
 
-Muốn ghi nhận đúng, phải xác định **đối tượng được ghi**, **mốc thời gian**, **định nghĩa outcome**, **độ bền dữ liệu yêu cầu** và **ai chịu trách nhiệm khi ghi nhận thất bại**.
+To record accurately, define **what is being recorded**, **at what point in time**, **the definition of outcome**, **required durability**, and **who handles recording failures**.
 
-## 3. Cách đọc thứ tự khi advice lồng nhau
+## 3. How to read ordering when advices are nested
 
-Có thể hình dung mỗi around advice như một hàm nhận vào hành vi phía trong:
+Each around advice can be pictured as a function taking an inner behavior:
 
 ~~~text
 Outer(
@@ -105,11 +105,11 @@ Outer(
 )
 ~~~
 
-Lượt đi vào: Outer → Middle → Inner → operation. Lượt trở về bình thường: operation → Inner → Middle → Outer. Ngoại lệ có thể đi qua các lớp ngược chiều, trừ khi một lớp bắt rồi xử lý hoặc biến đổi nó.
+Entry path: Outer → Middle → Inner → operation. Normal return path: operation → Inner → Middle → Outer. Exceptions propagate outward in reverse order unless a layer catches and handles or transforms them.
 
-Một chi tiết quan trọng: **lớp bao ngoài nhìn thấy toàn bộ việc hoàn tất của lớp phía trong**. Do đó, nếu Transaction bao quanh operation và thực hiện commit trước khi trả về, một advice ghi kết quả đặt bên ngoài Transaction có thể đánh giá cả outcome của commit; advice đặt bên trong Transaction thường chưa biết commit cuối cùng thành công hay chưa.
+A crucial detail: **the outer layer sees the complete execution of the inner layer**. Thus, if Transaction wraps operation and commits before returning, a result-recording advice outside Transaction can evaluate the commit outcome too; an advice inside Transaction usually does not yet know whether the final commit succeeded.
 
-Sơ đồ:
+Diagram:
 
 ~~~text
 Record(
@@ -118,12 +118,12 @@ Record(
   )
 )
 
-vào: Record -> begin -> operation
-ra thành công: operation -> commit -> Record thấy success
-ra lỗi: operation/commit -> xử lý transaction -> Record thấy failure
+entry: Record -> begin -> operation
+success exit: operation -> commit -> Record sees success
+error exit: operation/commit -> transaction handling -> Record sees failure
 ~~~
 
-So với:
+Compared with:
 
 ~~~text
 Transaction(
@@ -132,16 +132,16 @@ Transaction(
   )
 )
 
-vào: begin -> Record -> operation
-ra: operation -> Record ghi success -> commit
-                                   ^ commit vẫn có thể thất bại
+entry: begin -> Record -> operation
+exit: operation -> Record records success -> commit
+                                         ^ commit can still fail
 ~~~
 
-Đặt Record bên trong Transaction còn có thể khiến log hoặc ghi nhận “success” xảy ra trước commit, trong khi transaction có thể rollback về sau. Đối với log chẩn đoán, có thể chấp nhận nếu sự kiện được đặt tên là “business-returned” hoặc “attempt-finished-before-commit”; đối với báo cáo **đã cam kết**, đó là sai ranh giới.
+Placing Record inside Transaction can also cause “success” to be logged or recorded before commit, while the transaction may later roll back. For diagnostic logs, this may be acceptable if the event is named “business-returned” or “attempt-finished-before-commit”; for **committed** reporting, that is the wrong boundary.
 
-## 4. Thứ tự giữa retry và transaction: lựa chọn nền tảng
+## 4. Ordering between retry and transaction: a foundational choice
 
-### 4.1. Retry bao transaction: mỗi attempt có transaction riêng
+### 4.1. Retry wrapping transaction: each attempt gets its own transaction
 
 ~~~text
 Retry(
@@ -151,14 +151,14 @@ Retry(
 )
 ~~~
 
-Dòng thời gian khi attempt đầu thất bại có thể retry:
+Timeline when the first attempt fails with a retryable error:
 
 ~~~text
 Retry attempt #1
     Transaction T1: begin
         operation -> transient failure
     Transaction T1: rollback/close
-Retry quyết định thử tiếp
+Retry decides to try again
 
 Retry attempt #2
     Transaction T2: begin
@@ -167,19 +167,19 @@ Retry attempt #2
 Retry returns success
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-1. Mỗi attempt có ranh giới transaction mới, nếu transaction advice thực sự tạo scope mới theo hợp đồng.
-2. Lỗi được retry sẽ được nhìn thấy **sau khi** lớp transaction đã xử lý thất bại và trả quyền điều khiển ra ngoài.
-3. Nếu commit được thực hiện trong lớp transaction, retry có thể quan sát cả lỗi commit được truyền ra.
-4. Một attempt đã thất bại không khiến transaction đang dùng cho attempt sau bị giữ trong trạng thái rollback-only hoặc aborted.
-5. Các tác động phụ ngoài transaction vẫn phải được quản lý để retry không tạo kết quả lặp.
+1. Each attempt gets a fresh transaction boundary, provided the transaction advice actually creates a new scope per contract.
+2. Retried errors are observed **after** the transaction layer has handled the failure and returned control outward.
+3. If commit executes inside the transaction layer, retry can also observe commit errors propagated outward.
+4. A failed attempt does not leave the transaction used by the next attempt stuck in rollback-only or aborted state.
+5. Non-transactional side effects must still be managed so retry does not create duplicate results.
 
-Đây thường là cấu trúc phù hợp cho retry **toàn bộ một đơn vị công việc giao dịch**, đặc biệt khi một lỗi khiến transaction hiện hành không còn có thể tiếp tục. Tuy nhiên, vẫn cần điều kiện retry cụ thể, idempotency và kiểm tra trường hợp kết quả commit không chắc chắn.
+This is usually the right structure for retrying **an entire transactional unit of work**, especially when an error renders the current transaction unusable. However, explicit retry conditions, idempotency, and handling uncertain commit outcomes are still needed.
 
-**Điều kiện then chốt:** lớp Transaction phải thật sự tạo transaction độc lập cho mỗi attempt. Nếu cơ chế giao dịch ngầm tái sử dụng một transaction bao ngoài hiện hữu, biểu thức hình thức trên chưa chứng minh rằng mỗi attempt có một giao dịch mới. Phải kiểm tra chính sách join/create của giao dịch và môi trường thực thi.
+**Key condition:** the Transaction layer must genuinely create an independent transaction for each attempt. If the transaction mechanism implicitly reuses an existing outer transaction, the formal expression above does not prove each attempt has a new transaction. You must check transaction join/create policy and runtime environment.
 
-### 4.2. Transaction bao retry: mọi attempt trong một transaction
+### 4.2. Transaction wrapping retry: all attempts in one transaction
 
 ~~~text
 Transaction(
@@ -189,43 +189,43 @@ Transaction(
 )
 ~~~
 
-Dòng thời gian:
+Timeline:
 
 ~~~text
 Transaction T1: begin
     Retry attempt #1
         operation -> failure
-        Retry bắt lỗi
+        Retry catches error
     Retry attempt #2
         operation -> returns
 Transaction T1: commit?
 ~~~
 
-Rủi ro không nằm ở cú pháp, mà ở **trạng thái transaction sau thất bại đầu tiên**:
+The risk lies not in syntax, but in **transaction state after the first failure**:
 
-- Một số hệ quản trị đánh dấu transaction là aborted sau một loại lỗi, nên những câu lệnh tiếp theo không thể chạy thành công cho đến khi rollback.
-- Một cơ chế quản lý transaction có thể đánh dấu transaction **rollback-only**, kể cả khi lớp Retry bắt ngoại lệ. Lần commit cuối vì vậy vẫn thất bại hoặc dẫn đến rollback.
-- Trạng thái trung gian của attempt trước có thể còn tác động tới attempt tiếp theo nếu chưa rollback đến một ranh giới hợp lệ.
-- Lock hoặc resource có thể bị giữ xuyên suốt các attempt, tăng thời gian chờ và nguy cơ tranh chấp.
+- Some DBMSs mark a transaction as aborted after certain errors, so subsequent statements cannot succeed until rollback.
+- A transaction manager may mark the transaction **rollback-only**, even when the Retry layer catches the exception. The final commit therefore still fails or rolls back.
+- Intermediate state from an earlier attempt may still affect the next attempt if not rolled back to a valid boundary.
+- Locks or resources may be held across attempts, increasing wait times and contention risk.
 
-Cấu trúc này **không phải luôn sai**: đôi khi nhiều phép thử được thiết kế để cùng thuộc một giao dịch, hoặc có cơ chế savepoint phù hợp. Nhưng không được giả định “bắt được exception thì transaction sạch như trước”. Muốn dùng, phải chứng minh mọi lỗi được retry cho phép tiếp tục transaction theo hợp đồng và có chiến lược rollback/savepoint chính xác.
+This structure is **not always wrong**: sometimes multiple attempts are designed to share one transaction, or an appropriate savepoint mechanism is used. But never assume “catching the exception leaves the transaction clean as before.” To use it, you must prove every retried error allows continuing the transaction per contract and have an exact rollback/savepoint strategy.
 
-### 4.3. Savepoint và transaction lồng nhau
+### 4.3. Savepoints and nested transactions
 
-Savepoint có thể cho phép quay lại một trạng thái bên trong transaction hiện tại để thử một bước khác mà không bỏ cả transaction ngoài. Tuy nhiên:
+Savepoints can allow rolling back to a state inside the current transaction to retry a step without discarding the entire outer transaction. However:
 
-- Savepoint không đồng nghĩa một transaction top-level độc lập.
-- Khả năng recovery sau lỗi phụ thuộc loại lỗi và hệ quản trị tài nguyên.
-- Một số lỗi làm cả transaction mất khả năng tiếp tục, bất kể có ý định rollback tới savepoint.
-- Các tác động phụ bên ngoài transaction không được khôi phục nhờ savepoint.
+- A savepoint is not equivalent to an independent top-level transaction.
+- Error recovery depends on the error type and resource manager.
+- Some errors render the entire transaction uncontinuable, regardless of intent to roll back to a savepoint.
+- Side effects outside the transaction are not restored by savepoints.
 
-Hãy chọn savepoint khi thật sự muốn giữ transaction ngoài và có bằng chứng runtime hỗ trợ; nếu mục tiêu là retry toàn bộ đơn vị giao dịch, tạo transaction mới mỗi attempt thường là mô hình rõ ràng hơn.
+Choose savepoints when you genuinely want to keep the outer transaction and have proof of runtime support; if the goal is retrying an entire transactional unit, creating a new transaction per attempt is usually the clearer model.
 
-## 5. Đặt advice ghi nhận kết quả ở đâu?
+## 5. Where to place result-recording advice?
 
-Không có một vị trí Record duy nhất đúng cho mọi mục đích. Phải phân biệt **record final** và **record attempt**.
+There is no single Record position right for every purpose. Distinguish **record final** and **record attempt**.
 
-### 5.1. Ghi nhận kết quả cuối cùng sau retry và commit
+### 5.1. Recording final result after retry and commit
 
 ~~~text
 RecordFinal(
@@ -237,13 +237,13 @@ RecordFinal(
 )
 ~~~
 
-RecordFinal ở ngoài cùng quan sát một lượt xử lý logic hoàn chỉnh. Nếu Retry kết thúc thành công sau attempt thứ ba và transaction cuối commit thành công, RecordFinal ghi **một lần success**. Nếu hết lượt hoặc gặp lỗi không được retry, RecordFinal ghi **một lần failure**.
+RecordFinal on the outside observes one complete logical processing flow. If Retry finishes successfully after the third attempt and the last transaction commits, RecordFinal records **one success**. If attempts are exhausted or a non-retryable error occurs, RecordFinal records **one failure**.
 
-Vì RecordFinal bao quanh Transaction, điều kiện “success” có thể bao gồm commit, với giả định transaction wrapper chỉ return sau khi commit được xác nhận.
+Because RecordFinal wraps Transaction, “success” can include commit, assuming the transaction wrapper only returns after commit is confirmed.
 
-RecordFinal **không tự có thông tin chi tiết về từng attempt** nếu Retry không xuất số attempt hoặc không có observer bên trong.
+RecordFinal **does not automatically have per-attempt details** if Retry does not expose attempt counts or there is no inner observer.
 
-### 5.2. Ghi nhận từng attempt, bao gồm transaction outcome
+### 5.2. Recording each attempt, including transaction outcome
 
 ~~~text
 Retry(
@@ -255,11 +255,11 @@ Retry(
 )
 ~~~
 
-Mỗi lượt Retry đều đi qua RecordAttempt. RecordAttempt thấy commit/rollback outcome của attempt đó theo hợp đồng của Transaction. Ví dụ, attempt 1 thất bại, attempt 2 thành công thì có hai bản ghi.
+Every Retry iteration passes through RecordAttempt. RecordAttempt sees that attempt's commit/rollback outcome per Transaction's contract. For instance, if attempt 1 fails and attempt 2 succeeds, there are two records.
 
-Nếu chỉ sử dụng Recorder ở vị trí này mà dùng tổng số bản ghi failure để suy ra số operation thất bại, số liệu sẽ sai: một operation có thể thành công sau retry nhưng có một hoặc nhiều attempt lỗi.
+If you only place a Recorder here and use total failure records to infer failed operations, the metric will be wrong: an operation can succeed after retry while having one or more failed attempts.
 
-### 5.3. Kết hợp hai mức quan sát
+### 5.3. Combining both observation levels
 
 ~~~text
 RecordFinal(
@@ -273,26 +273,26 @@ RecordFinal(
 )
 ~~~
 
-Đây là mô hình tham khảo khi cần **cả outcome tổng thể lẫn từng lượt thử**:
+This is the reference model when **both overall outcome and per-attempt outcomes** are needed:
 
-- RecordFinal ghi đúng một outcome của operation tại mốc cuối.
-- RecordAttempt ghi outcome của mỗi attempt sau phần xử lý transaction.
-- Transaction sở hữu begin/commit/rollback của attempt.
-- Retry quyết định có tạo attempt tiếp theo hay dừng.
+- RecordFinal records exactly one operation outcome at the end.
+- RecordAttempt records each attempt's outcome after transaction handling.
+- Transaction owns begin/commit/rollback of the attempt.
+- Retry decides whether to issue another attempt or stop.
 
-Ví dụ attempt 1 thất bại, attempt 2 thành công:
+Example where attempt 1 fails and attempt 2 succeeds:
 
 ~~~text
 attempt=1 outcome=failure   (transaction T1 rollback)
 attempt=2 outcome=success   (transaction T2 commit)
-operation outcome=success   (retry kết thúc)
+operation outcome=success   (retry finished)
 ~~~
 
-Bản ghi **attempt=failure** không mâu thuẫn với **operation=success**, vì chúng mô tả hai đơn vị đếm khác nhau.
+The **attempt=failure** record does not contradict **operation=success**, because they describe two different counting units.
 
-Nếu metric phân biệt hai mức, đặt tên rõ như operation_attempts_total và operations_total (tên chỉ minh họa); không cộng chung thành “số request lỗi”.
+If metrics separate the two levels, name them clearly such as `operation_attempts_total` and `operations_total` (illustrative names); do not sum them together as “failed requests”.
 
-### 5.4. Ghi nhận bên trong transaction: khi nào hợp lệ?
+### 5.4. Recording inside a transaction: when is it valid?
 
 ~~~text
 Transaction(
@@ -302,15 +302,15 @@ Transaction(
 )
 ~~~
 
-Record nhìn thấy operation trả về nhưng chưa thấy commit. Vị trí này hợp lý nếu mục đích là log chẩn đoán *business returned*, quan sát những sự kiện trước commit hoặc ghi một phần dữ liệu nghiệp vụ **cùng transaction** để dữ liệu ấy rollback cùng dữ liệu chính.
+Record sees the operation return before seeing commit. This position makes sense if the purpose is diagnostic *business returned* logging, observing pre-commit events, or writing a business record **in the same transaction** so it rolls back together with the primary data.
 
-Nhưng một audit ghi cùng transaction sẽ bị rollback nếu transaction rollback; nó **không thể** làm nguồn ghi nhận bền vững cho mọi lần thất bại. Nếu cần audit thất bại tồn tại dù giao dịch chính rollback, phải dùng một cơ chế lưu bền độc lập và cân nhắc tính nhất quán/bảo mật, chứ không chỉ đổi tên advice thành audit.
+However, an audit written in the same transaction will roll back if the transaction rolls back; it **cannot** serve as a durable record for all failures. If failure audits must survive even when the main transaction rolls back, you must use an independent durable storage mechanism and consider consistency/security, rather than just renaming the advice to audit.
 
-## 6. Ví dụ Java 17+ chạy được: thứ tự ghi nhận đầy đủ
+## 6. Runnable Java 17+ example: complete recording order
 
-Đoạn mã sau **mô phỏng chuỗi around advice bằng các wrapper Java thuần**, không phải implementation transaction database hay cơ chế weaving. Wrapper Transaction chỉ in begin/commit/rollback nhằm làm rõ thứ tự; attempt đầu cố ý ném lỗi tạm thời, attempt thứ hai thành công.
+The following code **simulates an around-advice chain using plain Java wrappers**, not a database transaction implementation or weaving mechanism. The Transaction wrapper only prints begin/commit/rollback to make ordering clear; the first attempt intentionally throws a transient error, and the second succeeds.
 
-Tạo tệp **AdviceOrderDemo.java**:
+Create file **AdviceOrderDemo.java**:
 
 ~~~java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -414,14 +414,14 @@ public final class AdviceOrderDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac AdviceOrderDemo.java
 java AdviceOrderDemo
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 retry attempt=1
@@ -438,21 +438,21 @@ operation outcome=success
 caller result=OK
 ~~~
 
-Kết quả minh họa các điều cần quan sát:
+The output illustrates what to observe:
 
-1. Retry là lớp ở ngoài Transaction: attempt 1 dùng T1, attempt 2 dùng T2.
-2. RecordAttempt đặt bên ngoài Transaction: ghi failure **sau rollback** và success **sau commit** của wrapper.
-3. RecordFinal đặt bên ngoài Retry: chỉ ghi một success cuối, dù trước đó có thất bại tạm thời.
-4. Retry bắt riêng TransientFailure. Các RuntimeException khác truyền lên ngay; không bị thử lại vô điều kiện.
-5. RecordAttempt và RecordFinal ném lại lỗi, không thay thế outcome của hành vi đích.
+1. Retry is outside Transaction: attempt 1 uses T1, attempt 2 uses T2.
+2. RecordAttempt sits outside Transaction: logs failure **after rollback** and success **after commit** of the wrapper.
+3. RecordFinal sits outside Retry: logs only one final success, despite the earlier transient failure.
+4. Retry catches `TransientFailure` specifically. Other `RuntimeException`s propagate immediately without unconditional retry.
+5. RecordAttempt and RecordFinal rethrow errors without altering the target behavior's outcome.
 
-Trong hệ thống thực, lệnh commit có thể ném ngoại lệ, có thể có rollback-only hoặc kết quả chưa chắc chắn; wrapper mô phỏng này không thay thế transaction manager. Việc ghi log đơn giản cũng không đảm bảo audit bền vững hay “exactly once”.
+In a real system, commit can throw exceptions, rollback-only or uncertain outcomes can occur; this simulated wrapper does not replace a transaction manager. Simple logging also does not guarantee durable auditing or “exactly once”.
 
-## 7. Cơ chế lỗi theo vị trí phát sinh
+## 7. Failure mechanics by origin
 
-### 7.1. Lỗi trong phương thức nghiệp vụ
+### 7.1. Error inside the business method
 
-Nếu operation ném lỗi trước commit:
+If operation throws before commit:
 
 ~~~text
 RecordFinal -> Retry -> RecordAttempt -> Transaction -> operation throws
@@ -462,172 +462,172 @@ Retry classifies failure, either repeats or rethrows
 RecordFinal records final outcome after Retry finishes
 ~~~
 
-Nếu lỗi không retryable, không tạo attempt mới. Nếu retryable và chưa hết budget, lặp lại Transaction ở lượt mới. Dù retry quyết định thế nào, ghi kết quả cuối phải phản ánh trạng thái người gọi thực sự nhận được từ toàn bộ composition.
+If the error is not retryable, no new attempt is created. If retryable and budget remains, Transaction repeats in a new attempt. Regardless of retry's decision, final result recording must reflect the state the caller actually receives from the entire composition.
 
-### 7.2. Lỗi tại commit
+### 7.2. Error at commit
 
-Có trường hợp operation **đã trả về bình thường**, nhưng transaction commit lỗi. Nếu Record ở bên trong Transaction, nó đã ghi success quá sớm. Nếu RecordAttempt bên ngoài Transaction, nó nhìn thấy lỗi commit được wrapper truyền ra.
+Sometimes operation **has returned normally**, yet transaction commit fails. If Record sits inside Transaction, it already recorded success prematurely. If RecordAttempt sits outside Transaction, it sees the commit error propagated by the wrapper.
 
-Tuy nhiên, **commit exception không đồng nghĩa chắc chắn rollback**. Ví dụ, phản hồi xác nhận có thể bị mất sau khi hệ thống lưu trữ đã hoàn tất commit. Retry mù toàn bộ operation trong tình huống này có thể tạo bản ghi hoặc tác động phụ lần hai.
+However, a **commit exception does not guarantee rollback**. For example, the confirmation response may be lost after the storage system already finished committing. Blindly retrying the entire operation here can create duplicate records or side effects.
 
-Cách xử lý phụ thuộc vào tính chất resource manager và giao thức commit: dùng idempotency key, khóa nghiệp vụ duy nhất, kiểm tra trạng thái theo một mã yêu cầu ổn định hoặc cơ chế reconciliation. Trong log, outcome có thể cần trạng thái **unknown/in-doubt** thay vì ép về failure có rollback chắc chắn.
+Handling depends on the resource manager and commit protocol: use an idempotency key, unique business key, state lookup via a stable request ID, or reconciliation. In logs, the outcome may need an **unknown/in-doubt** status instead of forcing it into a definitely-rolled-back failure.
 
-### 7.3. Lỗi khi rollback
+### 7.3. Error during rollback
 
-Rollback cũng có thể thất bại. Cần giữ thông tin về **lỗi nghiệp vụ ban đầu** và lỗi rollback để chẩn đoán. Không tùy tiện thay thế lỗi gốc bằng lỗi xuất hiện khi ghi log hoặc dọn dẹp.
+Rollback can also fail. Information about both the **initial business error** and the rollback error must be preserved for diagnostics. Do not arbitrarily replace the original error with an error thrown during logging or cleanup.
 
-Trong Java, khi dùng cơ chế đóng tài nguyên chuẩn, ngoại lệ thứ cấp có thể được lưu làm suppressed exception; còn việc kết hợp ngoại lệ nghiệp vụ và rollback phụ thuộc transaction API. Advice phải có chính sách bảo toàn nguyên nhân lỗi rõ ràng.
+In Java, when using standard resource-closing mechanisms, secondary exceptions can be recorded as suppressed exceptions; combining business and rollback exceptions depends on the transaction API. Advice must have an explicit policy preserving error causes.
 
-### 7.4. Lỗi trong advice ghi nhận
+### 7.4. Error in recording advice
 
-Nếu một recorder bên trong Retry ném ngoại lệ, Retry có thể vô tình coi lỗi **telemetry** là lỗi của operation và kích hoạt thêm attempt. Việc chỉ đặt đúng thứ tự lớp chưa đủ; phải xác định recorder là:
+If a recorder inside Retry throws an exception, Retry may accidentally treat a **telemetry** error as an operation error and trigger another attempt. Simply getting layer order right is not enough; the recorder must be defined as:
 
-- **Best effort observation:** thất bại ghi log/metric không làm thay đổi kết quả nghiệp vụ; bắt và xử lý lỗi trong observer theo chính sách chẩn đoán.
-- **Required durable write:** lỗi ghi audit là lỗi thực sự của operation; phải thiết kế vị trí transaction, retry và cơ chế bảo đảm dữ liệu một cách rõ ràng.
+- **Best effort observation:** logging/metric failure does not change the business outcome; catch and handle observer errors per diagnostic policy.
+- **Required durable write:** audit write failure is a real operation failure; design transaction placement, retry, and durability guarantees explicitly.
 
-Không nên giữ nguyên recorder có thể throw tùy ý rồi đặt nó trong Retry mà không xét việc throw ấy khiến nghiệp vụ bị gọi lại.
+Do not leave an arbitrarily throwing recorder inside Retry without considering that throwing will re-invoke business logic.
 
-### 7.5. Lỗi vĩnh viễn, timeout và cancellation
+### 7.5. Permanent errors, timeouts, and cancellation
 
-Một lỗi dữ liệu không hợp lệ thường nên kết thúc ngay. Timeout có thể là **hết thời gian chờ kết quả**, không chứng minh thao tác gốc đã ngừng; cancellation cũng có thể chỉ hủy việc chờ. Trước khi retry, cần biết lần trước có thể còn đang thực hiện, có khả năng commit và có thể tạo side effect hay không.
+An invalid-data error should normally stop immediately. A timeout may mean **waiting for the result expired**, not proof that the underlying operation stopped; cancellation may also merely cancel waiting. Before retrying, you must know whether the previous attempt might still be running, might commit, and might produce side effects.
 
-Nếu có deadline tổng thể, mọi khoảng backoff và thời gian của từng attempt phải nằm trong budget đó; không được chỉ tăng số lượt rồi kéo dài operation vô hạn.
+If there is an overall deadline, all backoff intervals and attempt durations must fit within that budget; do not simply increase attempt counts and extend the operation indefinitely.
 
-## 8. Retry chỉ an toàn khi effect có cơ chế chống lặp
+## 8. Retry is only safe when effects have anti-duplication mechanisms
 
-Thứ tự `Retry(Transaction(operation))` giúp tách giao dịch mỗi attempt **nếu transaction manager thật sự tạo scope mới**, nhưng **không** tự ngăn side effect ở nơi khác. Đặc biệt, attempt đầu có thể đã commit thanh toán trong khi response bị mất; attempt kế tiếp sẽ tạo hiệu ứng thứ hai nếu backend không nhận ra cùng **logical operation**.
+The order `Retry(Transaction(operation))` isolates transactions per attempt **if the transaction manager genuinely creates a new scope**, yet **does not** automatically prevent side effects elsewhere. In particular, the first attempt may have committed a payment while the response was lost; the next attempt will create a second effect unless the backend recognizes the same **logical operation**.
 
 ~~~text
 attempt=1  charge(key=PAY-104) → committed; response lost
 attempt=2  charge(key=PAY-104) → return prior receipt; NO new charge
 ~~~
 
-An toàn cần **idempotency key giữ nguyên qua attempts**, phạm vi khóa đúng tenant/operation, kiểm tra payload fingerprint khi sử dụng lại khóa, và lưu/cập nhật trạng thái đủ **nguyên tử, bền vững** ở nơi sở hữu effect. Correlation ID để trace và attempt ID để quan sát **không đương nhiên** là khóa chống trùng.
+Safety requires an **idempotency key preserved across attempts**, proper tenant/operation scoping, payload fingerprint checking when reusing a key, and sufficiently **atomic, durable** state storage where the effect is owned. Trace correlation IDs and observation attempt IDs are **not automatically** deduplication keys.
 
-Nội dung chính của bài này là **thứ tự các advice và mốc ghi kết quả**: recorder cần ghi attempt khác với operation, còn lỗi commit không chắc chắn phải được đối soát trước retry. Đối với HTTP/email/message nằm ngoài giao dịch DB, áp dụng deduplication, outbox hoặc cơ chế phối hợp theo hợp đồng; rollback DB không tự thu hồi effect đó.
+The core lesson here is **advice ordering and result-recording points**: the recorder must distinguish attempt from operation, and uncertain commit errors must be reconciled before retrying. For HTTP/email/messaging outside the DB transaction, apply deduplication, outbox, or contractual coordination; DB rollback does not automatically revoke those effects.
 
-## 9. Ghi nhận kết quả bền vững sau commit
+## 9. Durable result recording after commit
 
-Một log in ra màn hình, bộ đếm metric và bản ghi audit trong database có **độ bảo đảm khác nhau**:
+A console log line, a metric counter, and a database audit record have **different guarantees**:
 
-| Loại ghi nhận | Có thể ghi ở đâu? | Điều phải hiểu |
+| Recording type | Where can it be recorded? | What must be understood |
 | --- | --- | --- |
-| Log chẩn đoán per-attempt | Sau Transaction trong RecordAttempt | Ghi cả lỗi tạm thời; log có thể mất hoặc trùng tùy pipeline |
-| Metric outcome cuối | Sau Retry trong RecordFinal | Một operation có một outcome; không dùng attempt failure làm operation failure |
-| Audit là dữ liệu nghiệp vụ bắt buộc | Trong giao dịch thích hợp hoặc cơ chế lưu bền được thiết kế | Độ bền và rollback theo hợp đồng dữ liệu |
-| Sự kiện công bố sau commit | Sau xác nhận commit hoặc qua cơ chế outbox | Không thể đảm bảo công bố một lần chỉ bằng gọi callback sau commit |
-| Audit thất bại phải còn dù rollback | Kênh lưu bền độc lập với giao dịch bị rollback | Cần định nghĩa độ tin cậy, quyền truy cập và lỗi của kênh này |
+| Per-attempt diagnostic log | After Transaction in RecordAttempt | Records transient errors too; logs can be lost or duplicated depending on pipeline |
+| Final outcome metric | After Retry in RecordFinal | One operation has one outcome; do not treat attempt failure as operation failure |
+| Audit as mandatory business data | Inside appropriate transaction or designed durable mechanism | Durability and rollback follow the data contract |
+| Post-commit published event | After commit confirmation or via outbox | Cannot guarantee single publication merely by calling a callback after commit |
+| Failure audit that must survive rollback | Durable channel independent of the rolled-back transaction | Must define reliability, access control, and failure handling of this channel |
 
-### 9.1. Vì sao “ghi sau commit” vẫn có khe hở?
+### 9.1. Why does “write after commit” still have a gap?
 
-Xét:
+Consider:
 
 ~~~text
 commit database -> process crash -> publish event
 ~~~
 
-Database đã commit nhưng event không được gửi. Nếu đổi thứ tự:
+The database committed, but the event was not sent. Reversing the order:
 
 ~~~text
 publish event -> process crash -> database rollback
 ~~~
 
-Event đã đến nơi khác dù transaction chưa commit. Chỉ thay đổi thứ tự hai lời gọi **không tạo tính nguyên tử** giữa hai hệ thống độc lập.
+The event reached elsewhere even though the transaction did not commit. Merely reordering the two calls **does not create atomicity** across two independent systems.
 
 ### 9.2. Transactional outbox
 
-Nếu cần dữ liệu đã commit cuối cùng phải dẫn đến một thông điệp, có thể dùng transactional outbox:
+If committed data must eventually produce a message, a transactional outbox can be used:
 
 ~~~text
-Trong cùng database transaction:
-    cập nhật dữ liệu nghiệp vụ
-    lưu outbox record với event ID duy nhất
-    commit cùng nhau
+Within the same database transaction:
+    update business data
+    save outbox record with unique event ID
+    commit together
 
-Sau commit:
-    publisher đọc outbox
-    gửi thông điệp
-    đánh dấu trạng thái đã gửi theo cơ chế đáng tin cậy
-    retry việc gửi khi cần
+After commit:
+    publisher reads outbox
+    sends message
+    marks sent status reliably
+    retries sending when needed
 
 Consumer:
-    xử lý idempotent/deduplicate bằng event ID
+    process idempotently / deduplicate by event ID
 ~~~
 
-Outbox thu hẹp khe hở giữa dữ liệu nghiệp vụ và ý định phát sự kiện, nhưng publisher có thể gửi **nhiều lần** nếu crash giữa send và đánh dấu đã gửi. Vì vậy consumer cần xử lý trùng lặp hoặc một giao thức tương đương. “Exactly once” không tự xuất hiện chỉ vì có aspect và outbox.
+Outbox narrows the gap between business data and event emission intent, though the publisher may send **multiple times** if it crashes between sending and marking sent. Hence the consumer needs deduplication or an equivalent protocol. “Exactly once” does not appear automatically just by having an aspect and an outbox.
 
-**Lưu ý:** outbox là một chiến lược nghiệp vụ hạ tầng, không phải chức năng tự có của mọi advice. Một aspect có thể áp dụng chính sách, nhưng việc ghi outbox cần đúng transaction, schema và cơ chế phân phối.
+**Note:** outbox is an infrastructure-business strategy, not an inherent feature of every advice. An aspect can enforce policy, while outbox writes need the right transaction, schema, and delivery mechanism.
 
-## 10. Quan sát attempt và operation cho đúng thống kê
+## 10. Observing attempts and operations for accurate statistics
 
-Giả sử 100 operation đến hệ thống. Có 20 operation phải retry một lần; trong 20 operation ấy, 18 cuối cùng thành công và 2 thất bại.
+Suppose 100 operations arrive at the system. 20 operations have to retry once; of those 20, 18 eventually succeed and 2 fail.
 
-Khi đó các số liệu có thể là:
+Then the metrics can be:
 
-| Chỉ số | Diễn giải |
+| Metric | Interpretation |
 | --- | --- |
-| operations_total | 100 operation gốc |
-| operations_failed_total | 2 operation cuối cùng thất bại nếu 80 operation còn lại đều thành công |
-| attempts_total | 120 lượt attempt |
-| attempts_failed_total | Ít nhất 20 attempt đầu thất bại; số chính xác còn tùy outcome của lượt retry sau |
-| retries_total | 20 lượt thử bổ sung |
+| operations_total | 100 original operations |
+| operations_failed_total | 2 ultimately failed operations if the remaining 80 all succeeded |
+| attempts_total | 120 attempts |
+| attempts_failed_total | At least 20 first attempts failed; exact total also depends on retry attempt outcomes |
+| retries_total | 20 additional attempts |
 
-Các giá trị giả định phục vụ phân biệt đơn vị đếm. Không lấy attempts_failed_total làm tỷ lệ lỗi cuối của người dùng. Có thể tính tỷ lệ cần retry từ số operation có attempt vượt 1, trong khi tỷ lệ lỗi cuối lấy từ RecordFinal.
+These hypothetical numbers distinguish counting units. Do not use `attempts_failed_total` as the user-facing final error rate. Retry rate can be computed from operations with attempts > 1, while final error rate comes from RecordFinal.
 
-Độ trễ cũng có hai định nghĩa:
+Latency also has two definitions:
 
-- **Attempt duration:** thời gian của một lần Transaction + operation, có thể bao gồm commit/rollback.
-- **Operation duration:** thời gian từ lúc vào RecordFinal đến lúc tất cả retry kết thúc, gồm cả backoff nếu policy có backoff.
+- **Attempt duration:** duration of one Transaction + operation, possibly including commit/rollback.
+- **Operation duration:** time from entering RecordFinal until all retries finish, including backoff if the policy has backoff.
 
-Cùng một operation có thể có attempt nhanh nhưng operation tổng kéo dài. Metric nên có nhãn ổn định như operation, outcome, error_class đã chuẩn hóa; không dùng correlation ID hoặc idempotency key làm nhãn metric cardinality cao.
+The same operation can have fast attempts yet a long total operation. Metrics should use stable labels such as operation, outcome, and normalized `error_class`; do not use high-cardinality correlation IDs or idempotency keys as metric labels.
 
-Một bản ghi nên thể hiện scope, ví dụ:
+A log record should reflect scope, for example:
 
 ~~~text
 event=attempt.finished operation=placeOrder attempt=2 outcome=success tx=committed
 event=operation.finished operation=placeOrder attempts=2 outcome=success
 ~~~
 
-Không cần ghi thông tin nhạy cảm vào log chỉ để tương quan; dùng ID và dữ liệu đã được kiểm soát.
+Avoid logging sensitive data just for correlation; use controlled IDs and data.
 
-## 11. Tương tác với thời gian và giới hạn retry
+## 11. Interaction with timing and retry limits
 
-Một chính sách retry cần nhiều thứ hơn maxAttempts:
+A retry policy needs more than `maxAttempts`:
 
-1. **Backoff:** khoảng nghỉ giữa attempt, có thể tăng dần; thêm jitter khi nhiều client có nguy cơ retry đồng thời.
-2. **Deadline tổng:** giới hạn thời gian operation, không chỉ từng attempt.
-3. **Timeout mỗi attempt:** hạn chế một lượt bị kẹt; phải hiểu hành vi của tài nguyên sau timeout.
-4. **Phân loại lỗi:** thử lại khi có bằng chứng lỗi tạm thời và việc lặp an toàn.
-5. **Cancellation:** dừng tạo attempt mới nếu operation đã bị hủy hoặc thread bị interrupt theo hợp đồng.
-6. **Retry budget:** giới hạn lượng công việc bổ sung tránh gây quá tải khi dịch vụ downstream đang lỗi.
+1. **Backoff:** pause between attempts, possibly growing exponentially; add jitter when many clients risk retrying together.
+2. **Total deadline:** time limit for the whole operation, not just each attempt.
+3. **Per-attempt timeout:** prevents a single attempt from hanging; resource behavior after timeout must be understood.
+4. **Error classification:** retry only with evidence of transient error and safe repeatability.
+5. **Cancellation:** stop issuing new attempts if the operation was cancelled or the thread was interrupted per contract.
+6. **Retry budget:** cap extra work to avoid overloading a failing downstream service.
 
-Nếu advice retry sử dụng Thread.sleep để chờ backoff trong một API đồng bộ, cần xử lý InterruptedException đúng ngữ nghĩa (thường khôi phục cờ interrupt và chấm dứt retry hoặc truyền tín hiệu lên theo hợp đồng), thay vì nuốt ngắt. Trong API bất đồng bộ, nên dùng cơ chế lập lịch phi chặn tương ứng.
+If retry advice uses `Thread.sleep` for backoff in a synchronous API, handle `InterruptedException` properly (usually restoring the interrupt flag and terminating retry or propagating the signal per contract), instead of swallowing the interrupt. In asynchronous APIs, use a corresponding non-blocking scheduler.
 
-**Đặc biệt tránh giữ transaction mở trong thời gian backoff** chỉ vì Transaction nằm ngoài Retry. Transaction dài có thể giữ lock và tài nguyên, làm nặng thêm nguyên nhân lỗi ban đầu.
+**Specifically avoid keeping a transaction open during backoff** just because Transaction sits outside Retry. Long transactions hold locks and resources, worsening the original cause of failure.
 
-## 12. Giá trị trả về, ngoại lệ và trạng thái nghiệp vụ
+## 12. Return values, exceptions, and business states
 
-Advice thường dựa trên việc return/throw, nhưng không phải mọi thất bại nghiệp vụ đều được biểu diễn bằng exception:
+Advice often relies on return/throw, yet not every business failure is represented by an exception:
 
 ~~~text
 operation() -> Result(status = DECLINED)
 ~~~
 
-Nếu Transaction coi return bình thường là điều kiện commit và Recorder coi return là success, hệ thống có thể vừa commit vừa ghi “success”, dù về nghiệp vụ kết quả là từ chối.
+If Transaction treats normal return as commit condition and Recorder treats return as success, the system may both commit and log “success”, even though the business outcome was declined.
 
-Phải thống nhất hợp đồng:
+The contract must be aligned:
 
-- **Technical success:** phương thức hoặc transaction hoàn tất theo giao thức mà không có lỗi kỹ thuật.
-- **Business outcome:** APPROVED, DECLINED, NOT_FOUND, PARTIAL… tùy domain.
-- **Final delivery outcome:** người gọi nhận được kết quả hay lỗi, có thể khác trạng thái hệ thống bên dưới trong trường hợp timeout/mất phản hồi.
+- **Technical success:** the method or transaction completes per protocol without technical error.
+- **Business outcome:** APPROVED, DECLINED, NOT_FOUND, PARTIAL… depending on domain.
+- **Final delivery outcome:** whether the caller receives a result or error, which may differ from underlying system state in timeout/lost-response cases.
 
-Nếu một kết quả kiểu DECLINED cần rollback, adapter nghiệp vụ/transaction phải có chính sách tường minh. Nếu DECLINED là kết quả hợp lệ cần lưu lại thì commit có thể đúng. Không tự cho rằng mọi giá trị “false” phải rollback hoặc mọi return đều là thành công nghiệp vụ.
+If a `DECLINED` result requires rollback, the business/transaction adapter must have an explicit policy. If `DECLINED` is a valid state to persist, committing may be right. Do not assume every “false” value must roll back or every return is business success.
 
-Retry cũng vậy: retry một kết quả nghiệp vụ chỉ khi hợp đồng rõ ràng cho phép; không mặc định retry tất cả exception hoặc tất cả mã trạng thái khác success.
+The same applies to retry: retry a business result only when the contract explicitly allows it; do not default to retrying all exceptions or all non-success status codes.
 
-## 13. Transaction propagation, transaction bao ngoài và thứ tự thực tế
+## 13. Transaction propagation, outer transactions, and actual order
 
-Ngay cả khi thiết kế có vẻ là Retry(Transaction(operation)), kết quả còn phụ thuộc chính sách transaction khi đã tồn tại transaction bên ngoài:
+Even when a design looks like `Retry(Transaction(operation))`, the outcome also depends on transaction policy when an outer transaction already exists:
 
 ~~~text
 External transaction T0
@@ -637,22 +637,22 @@ External transaction T0
              -> operation
 ~~~
 
-Nếu Transaction wrapper chỉ tham gia T0, mọi attempt có thể vẫn ở cùng T0. Muốn khởi tạo transaction mới mỗi attempt phải cấu hình/triển khai chính sách phù hợp với transaction manager và xác định hậu quả của việc tách transaction.
+If the Transaction wrapper simply joins T0, every attempt may remain in T0. To start a new transaction per attempt, you must configure/implement the appropriate policy with the transaction manager and evaluate the consequences of separating transactions.
 
-Cũng cần phân biệt:
+Also distinguish:
 
-- **Transaction nested** có thể dùng savepoint và vẫn thuộc một transaction top-level.
-- **Transaction independent/new** có thể commit riêng, không tự rollback cùng transaction ngoài.
-- **Distributed transaction** hoặc nhiều resource có thể có nhiều trạng thái commit khác nhau.
-- **Tài nguyên ngoài giao dịch** không được bao phủ chỉ vì code nằm giữa begin và commit.
+- **Nested transactions** may use savepoints and still belong to one top-level transaction.
+- **Independent/new transactions** can commit separately and do not automatically roll back with the outer transaction.
+- **Distributed transactions** or multiple resources may have differing commit states.
+- **Non-transactional resources** are not covered merely because code runs between begin and commit.
 
-Đừng dùng tên advice, annotation hoặc vị trí trong source file làm chứng cứ về ranh giới thực. Kiểm tra scope và outcome ở runtime.
+Do not treat advice names, annotations, or source-file ordering as proof of real boundaries. Verify scope and outcomes at runtime.
 
-## 14. Điều gì xảy ra nếu có nhiều aspect chồng lên nhau?
+## 14. What happens when many aspects stack together?
 
-Một điểm cắt có thể đồng thời bị ảnh hưởng bởi retry, transaction, cache, authorization, correlation, timeout và result recording. Khi đó thứ tự cần được xác định cùng nhau.
+A pointcut may simultaneously be affected by retry, transaction, cache, authorization, correlation, timeout, and result recording. Their order must then be determined together.
 
-Ví dụ:
+Example:
 
 ~~~text
 CorrelationScope(
@@ -670,17 +670,17 @@ CorrelationScope(
 )
 ~~~
 
-Ví dụ chỉ minh họa cách đọc thứ tự, **không đề xuất duy nhất** thứ tự cho authorization. Có hệ thống cần kiểm tra quyền một lần, có hệ thống cần kiểm tra lại mỗi attempt; lựa chọn ảnh hưởng semantics, chi phí và an toàn.
+This example only illustrates how to read ordering, **not a single prescribed order** for authorization. Some systems check authorization once, others re-check per attempt; the choice affects semantics, cost, and safety.
 
-Tương tự, nếu Cache ở ngoài Transaction, một cache hit có thể khiến Transaction không chạy; điều đó có thể đúng khi không cần nghiệp vụ cập nhật, nhưng sai nếu audit hoặc invariant bắt buộc phải đi qua transaction. Nếu timeout ở ngoài Retry, nó thường là deadline toàn operation; nếu ở trong, timeout có thể được tính riêng từng attempt. Nếu correlation ở trong Retry, mỗi attempt có thể vô tình nhận correlation ID mới; nếu bên ngoài, có thể giữ chung ID và tạo attempt ID riêng.
+Similarly, if Cache sits outside Transaction, a cache hit may prevent Transaction from running; that may be right when no update is needed, but wrong if auditing or invariants require passing through a transaction. If timeout sits outside Retry, it usually acts as an operation-wide deadline; if inside, timeout may apply per attempt. If correlation sits inside Retry, each attempt might accidentally get a new correlation ID; if outside, it can keep a shared ID and create per-attempt IDs.
 
-**Bài học:** cần vẽ chuỗi bao quanh hoàn chỉnh cho join point thực tế, không đánh giá từng aspect tách rời.
+**Lesson:** draw the complete wrapping chain for the actual join point rather than evaluating each aspect in isolation.
 
-Ngoài ra, ở một số kiểu AOP, advice chỉ áp dụng cho các join point thật sự được weaving hoặc dispatch qua cơ chế interception. Tự gọi phương thức trong cùng đối tượng, phương thức không thuộc phạm vi điểm cắt hoặc lời gọi đi tắt cơ chế interception có thể không kích hoạt advice tùy công cụ. Phải kiểm chứng đường gọi thực tế trước khi tin rằng transaction/retry/record đang hoạt động.
+Additionally, in some AOP styles, advice applies only to join points actually woven or dispatched through the interception mechanism. Self-calls within the same object, methods outside pointcut scope, or calls bypassing interception may not trigger advice depending on the tool. Verify actual call paths before trusting that transaction/retry/record are active.
 
-## 15. Bất đồng bộ làm thay đổi ranh giới “kết thúc”
+## 15. Asynchrony changes the “completion” boundary
 
-Nếu một phương thức trả về CompletableFuture hoặc một handle bất đồng bộ, around advice theo **lượt thực thi phương thức** có thể kết thúc ngay lúc phương thức trả về handle, trong khi công việc vẫn đang diễn ra.
+If a method returns a `CompletableFuture` or an async handle, around advice based on **method execution** may finish as soon as the method returns the handle while work is still running.
 
 ~~~text
 RecordFinal(
@@ -692,48 +692,48 @@ RecordFinal(
 )
 ~~~
 
-Biểu thức ấy **không chứng minh** transaction sống đến khi future hoàn tất, không chứng minh retry quan sát lỗi xảy ra về sau và không chứng minh RecordFinal nhìn thấy outcome cuối. Nếu methodReturningFuture trả về future bình thường nhưng future hoàn tất lỗi sau đó, các advice theo return/throw đồng bộ có thể đã báo “success” quá sớm.
+That expression **does not prove** the transaction stays alive until the future completes, does not prove retry observes errors occurring later, and does not prove RecordFinal sees the final outcome. If `methodReturningFuture` returns a future normally and the future later completes exceptionally, advices keyed to synchronous return/throw may have already reported “success” prematurely.
 
-Muốn áp dụng chính sách vào tác vụ bất đồng bộ thực sự, cần định nghĩa:
+To apply policies to genuinely asynchronous tasks, define:
 
-- **Ranh giới operation:** completion của future, callback cuối, hoặc terminal signal được API công bố.
-- **Ranh giới transaction:** tài nguyên và thread nào thực hiện công việc; transaction được mở/đóng lúc nào, ai sở hữu nó.
-- **Ranh giới retry:** mỗi attempt mới khởi tạo công việc và tài nguyên mới hay chỉ lấy lại handle cũ.
-- **Ranh giới recorder:** ghi outcome cuối sau completion hợp đồng, không chỉ sau khi trả về future.
-- **Truyền context:** correlation, cancellation và transaction context phải có cơ chế propagation thích hợp; không giả định ThreadLocal tự truyền sang executor khác.
+- **Operation boundary:** future completion, final callback, or terminal signal published by the API.
+- **Transaction boundary:** which resource and thread execute the work; when the transaction opens/closes, and who owns it.
+- **Retry boundary:** whether each new attempt creates new work and resources or merely retrieves an old handle.
+- **Recorder boundary:** record final outcome after contractual completion, not just after returning the future.
+- **Context propagation:** correlation, cancellation, and transaction context must have appropriate propagation; never assume `ThreadLocal` transfers automatically to another executor.
 
-Một transaction gắn với thread không thể tùy tiện giữ mở xuyên qua các callback chạy bất kỳ thread nào chỉ bằng cách trì hoãn return. Thiết kế cần cơ chế transaction thật sự hỗ trợ mô hình thực thi đang dùng, hoặc đặt transaction quanh phần công việc diễn ra tại worker.
+A thread-bound transaction cannot arbitrarily be kept open across callbacks on arbitrary threads merely by delaying return. The design needs a transaction mechanism that genuinely supports the execution model in use, or must place the transaction around the work executing on the worker.
 
-## 16. Điều kiện đảm bảo mỗi kết quả chỉ được ghi một lần
+## 16. Conditions to guarantee each result is recorded once
 
-Ngay cả RecordFinal nằm ngoài Retry, lời gọi có thể được thực hiện lại bởi client hoặc hệ thống hàng đợi, khiến toàn bộ composition được chạy lại. Vì vậy “một RecordFinal trên một lượt gọi” **khác** với “một bản ghi bền vững cho một hành động nghiệp vụ toàn cục”.
+Even with RecordFinal outside Retry, a call may be retried by a client or queue system, causing the entire composition to run again. Thus “one RecordFinal per invocation” **differs** from “one durable record per global business action”.
 
-Có ít nhất ba mức đảm bảo:
+There are at least three guarantee levels:
 
-1. **Một callback trong một lượt advice:** lập trình đúng scope để callback/observer không kích hoạt hai lần không chủ đích.
-2. **Một outcome logic trong một execution:** recorder ngoài cùng chỉ ghi sau khi Retry kết thúc; tránh ghi final trong từng attempt.
-3. **Một bản ghi nghiệp vụ bền vững qua retry/restart:** dùng khóa định danh nghiệp vụ, transaction, unique constraint, trạng thái bền và quy trình deduplication tương ứng.
+1. **One callback per advice invocation:** code the scope properly so callbacks/observers do not fire twice unintentionally.
+2. **One logical outcome per execution:** the outermost recorder records only after Retry finishes; avoid recording final inside each attempt.
+3. **One durable business record across retries/restarts:** use a business identifier key, transaction, unique constraint, durable state, and corresponding deduplication workflow.
 
-Nếu hệ thống cần audit thất bại **và** audit thành công ngay cả khi tiến trình crash, một lời gọi log trong finally chưa đảm bảo điều đó. Cần cơ chế lưu trữ và xác nhận có thể kiểm tra lại sau sự cố.
+If the system needs failure auditing **and** success auditing even across process crashes, a log statement in `finally` does not guarantee it. You need a storage and confirmation mechanism verifiable after crashes.
 
-## 17. Kiểm thử thứ tự: kiểm tra sự kiện, không chỉ kết quả trả về
+## 17. Testing order: verify events, not just the return value
 
-Kết quả cuối “OK” chưa đủ chứng minh advice được xếp đúng. Cần kiểm tra **chuỗi sự kiện** và trạng thái giao dịch.
+A final “OK” result is not enough to prove advices are ordered properly. You must verify the **event sequence** and transaction state.
 
-| Tình huống kiểm thử | Kỳ vọng của mô hình tham khảo |
+| Test scenario | Expectation of the reference model |
 | --- | --- |
-| Thành công ngay attempt 1 | Một transaction commit, một attempt success, một final success |
-| Attempt 1 lỗi retryable; attempt 2 thành công | T1 rollback, T2 begin/commit; hai attempt records, một final success |
-| Lỗi không retryable | Không có attempt tiếp; rollback phù hợp, một final failure |
-| Hết maxAttempts | Số lần gọi không vượt budget, final failure chỉ một lần |
-| Lỗi tại commit | Attempt phải thể hiện commit failure/uncertain; không ghi committed success giả |
-| Lỗi tại recorder best effort | Không vô tình gây retry nghiệp vụ |
-| Recorder bắt buộc thất bại | Lỗi được xử lý theo hợp đồng về độ bền và transaction |
-| Retry sau phản hồi commit bị mất | Không tạo side effect trùng nhờ idempotency/reconciliation |
-| Transaction có sẵn bên ngoài | Xác minh thực tế transaction mới hay tham gia transaction cũ |
-| Lời gọi trả về future | Không đánh đồng return handle với completion logic |
+| Succeeds on attempt 1 | One transaction commit, one attempt success, one final success |
+| Attempt 1 retryable error; attempt 2 succeeds | T1 rollback, T2 begin/commit; two attempt records, one final success |
+| Non-retryable error | No next attempt; appropriate rollback, one final failure |
+| Exhausts maxAttempts | Call count does not exceed budget, final failure recorded once |
+| Error at commit | Attempt reflects commit failure/uncertain; no false committed success |
+| Best-effort recorder error | Does not accidentally trigger business retry |
+| Mandatory recorder fails | Error handled per durability and transaction contract |
+| Retry after lost commit response | No duplicate side effects thanks to idempotency/reconciliation |
+| Pre-existing outer transaction | Verify whether new transaction or joined existing transaction actually occurred |
+| Call returning a future | Do not equate returning the handle with logical completion |
 
-Một kỹ thuật hữu ích là tiêm fake/stub có khả năng ghi thứ tự sự kiện:
+A useful technique is injecting a fake/stub capable of recording event order:
 
 ~~~text
 events = [
@@ -751,76 +751,76 @@ events = [
 ]
 ~~~
 
-Bài kiểm thử quan trọng ở đây là **quan hệ thứ tự và số lần xảy ra**. Trong thực tế, nên có thêm integration test với transaction manager và loại database sử dụng để xác nhận rollback-only, lock, commit failure và cấu hình propagation. Một fake in log không thể chứng minh transaction thật có đúng hành vi.
+What matters here is **ordering relations and occurrence counts**. In practice, add integration tests with the real transaction manager and database to confirm rollback-only, locking, commit failures, and propagation settings. A log-printing fake cannot prove real database transaction behavior.
 
-## 18. Cách ra quyết định khi thiết kế chính sách thực thi
+## 18. How to make decisions when designing execution policies
 
-Khi chuẩn bị nhiều advice cho một operation, lần lượt trả lời:
+When preparing multiple advices for an operation, answer in order:
 
-1. **Đơn vị retry là gì?** Một câu lệnh, một thao tác nghiệp vụ, hay toàn bộ giao dịch?
-2. **Mỗi attempt cần transaction mới không?** Nếu có, phải bảo đảm transaction boundary được tạo lại thật sự.
-3. **Lỗi nào retryable?** Phân loại theo hợp đồng, khả năng phục hồi và idempotency.
-4. **Điều kiện thành công là gì?** Return bình thường, business result hợp lệ, commit xác nhận, hay phản hồi từ hệ thống downstream?
-5. **Ghi nhận từng attempt hay chỉ final?** Nếu cả hai, dùng recorder ở hai tầng và đặt tên event khác nhau.
-6. **Độ bền của bản ghi cần đến đâu?** Log/metric chẩn đoán, audit bắt buộc hay event hậu commit cần thiết kế khác nhau.
-7. **Có side effect nằm ngoài transaction không?** Payment/email/message cần idempotency hoặc cơ chế riêng.
-8. **Có transaction bao ngoài không?** Xem xét propagation, nested transaction, savepoint và trạng thái rollback-only.
-9. **Join point có thực sự được instrument không?** Kiểm tra precedence, weaving, đường gọi và ranh giới bất đồng bộ.
-10. **Trường hợp commit in-doubt sẽ xử lý thế nào?** Tránh retry mù; cần reconciliation nếu không biết kết quả.
-11. **Khi observer lỗi thì sao?** Quy định best effort hay mandatory, tránh biến lỗi log thành retry nghiệp vụ ngoài ý muốn.
-12. **Có thể quan sát trực tiếp chuỗi sự kiện không?** Dùng test xác minh số attempt, số commit, số final record và thời lượng.
+1. **What is the unit of retry?** A single statement, a business operation, or an entire transaction?
+2. **Does each attempt need a new transaction?** If yes, ensure the transaction boundary is actually re-created.
+3. **Which errors are retryable?** Classify by contract, recoverability, and idempotency.
+4. **What is the success condition?** Normal return, valid business result, confirmed commit, or downstream confirmation?
+5. **Record per attempt or only final?** If both, use recorders at two layers with distinct event names.
+6. **How durable must records be?** Diagnostic logs/metrics, mandatory audits, and post-commit events require different designs.
+7. **Are there non-transactional side effects?** Payments/emails/messages need idempotency or dedicated mechanisms.
+8. **Is there an outer transaction?** Examine propagation, nested transactions, savepoints, and rollback-only state.
+9. **Is the join point truly instrumented?** Verify precedence, weaving, call paths, and async boundaries.
+10. **How are in-doubt commits handled?** Avoid blind retry; use reconciliation when outcomes are unknown.
+11. **What if an observer fails?** Define best effort vs. mandatory, avoiding turning log errors into unintended business retries.
+12. **Can the event sequence be observed directly?** Use tests verifying attempt count, commit count, final record count, and durations.
 
-## 19. Các lỗi phổ biến và cách sửa
+## 19. Common mistakes and fixes
 
-**Lỗi 1: Transaction bao Retry nhưng kỳ vọng có transaction mới mỗi attempt.** Đây là nhầm ranh giới. Hãy đặt Retry ngoài wrapper tạo transaction, hoặc dùng cơ chế transaction explicit per-attempt có hợp đồng tương đương, rồi xác minh trong integration test.
+**Mistake 1: Transaction wrapping Retry while expecting a new transaction per attempt.** This is a boundary error. Place Retry outside the transaction-creating wrapper, or use an explicit per-attempt transaction mechanism with an equivalent contract, then verify in integration tests.
 
-**Lỗi 2: Ghi success của nghiệp vụ trước commit.** Advice ghi kết quả nằm trong Transaction có thể thấy operation trả về nhưng chưa biết commit. Hãy ghi trạng thái “returned” nếu chỉ đo lượt gọi; nếu cần “committed”, đặt observer ở vị trí nhìn thấy commit hoặc dùng cơ chế sau commit đủ tin cậy.
+**Mistake 2: Recording business success before commit.** A result-recording advice inside Transaction sees the operation return before knowing commit outcome. Log “returned” if only measuring invocation; if “committed” is needed, place the observer where it sees commit or use a reliable post-commit mechanism.
 
-**Lỗi 3: Ghi final failure cho từng attempt lỗi.** Người dùng có thể vẫn nhận success sau retry. Hãy phân biệt RecordAttempt và RecordFinal, với outcome cuối chỉ được ghi sau Retry.
+**Mistake 3: Recording final failure on every failed attempt.** The user might still receive success after retry. Separate RecordAttempt and RecordFinal, recording final outcome only after Retry.
 
-**Lỗi 4: Retry mọi RuntimeException.** Có thể retry cả lỗi dữ liệu, vi phạm nghiệp vụ và lỗi của chính hệ thống ghi log. Hãy giới hạn loại lỗi, max attempts, backoff, deadline và idempotency.
+**Mistake 4: Retrying every RuntimeException.** This can retry data errors, business violations, and errors from the logging system itself. Restrict error types, max attempts, backoff, deadline, and idempotency.
 
-**Lỗi 5: Cho rằng rollback database thu hồi luôn side effect ngoài database.** Gửi email hoặc thanh toán ở attempt 1 có thể tồn tại sau rollback; attempt 2 có thể lặp tác động. Dùng outbox, idempotency key, deduplication hoặc điều phối tác vụ phù hợp.
+**Mistake 5: Assuming database rollback recalls non-database side effects.** Emails or payments from attempt 1 can persist after rollback; attempt 2 may duplicate effects. Use outbox, idempotency keys, deduplication, or proper orchestration.
 
-**Lỗi 6: Cho rằng lỗi commit chứng minh operation chưa từng commit.** Phản hồi commit có thể bị mất. Hãy phân biệt failure chắc chắn với trạng thái unknown và dùng cơ chế kiểm tra/đối soát.
+**Mistake 6: Assuming a commit error proves the operation never committed.** Commit responses can be lost. Distinguish certain failure from unknown state and use status checks/reconciliation.
 
-**Lỗi 7: Đặt recorder có thể throw bên trong Retry mà không phân biệt nguồn lỗi.** Một lỗi telemetry có thể làm operation bị thực thi lại. Định nghĩa recorder best effort hoặc bắt lỗi recorder riêng; nếu mandatory, thiết kế transaction và retry cho nó độc lập.
+**Mistake 7: Placing a throwing recorder inside Retry without separating error sources.** A telemetry error can re-execute the operation. Define best-effort recorders or catch recorder errors separately; if mandatory, design its transaction and retry independently.
 
-**Lỗi 8: Dùng metric failure của attempt làm failure rate của operation.** Hãy đo hai cấp độ và giữ mẫu số thống nhất.
+**Mistake 8: Using attempt failure metrics as operation failure rate.** Measure both levels and keep denominators consistent.
 
-**Lỗi 9: Retry bên trong transaction trong lúc chờ backoff dài.** Transaction có thể giữ resource/lock và làm tăng tải. Ưu tiên giải phóng transaction sau mỗi attempt khi chính sách yêu cầu giao dịch mới.
+**Mistake 9: Retrying inside a transaction while waiting through long backoff.** Transactions can hold resources/locks and amplify load. Prefer releasing the transaction after each attempt when policy calls for a new transaction.
 
-**Lỗi 10: Bỏ qua hợp đồng asynchronous.** Method return future không đồng nghĩa task hoàn tất. Áp dụng transaction, retry và recorder vào đúng vòng đời logic của tác vụ và đúng đơn vị thực thi.
+**Mistake 10: Ignoring asynchronous contracts.** A method returning a future does not mean the task finished. Apply transaction, retry, and recorder to the task's actual logical lifecycle and execution unit.
 
-## 20. Tình huống tự kiểm tra
+## 20. Self-check scenarios
 
-**Tình huống A.** Một operation ném lỗi transient ở lần đầu, rồi trả về thành công ở lần thứ hai. Nếu dùng RecordFinal(Retry(RecordAttempt(Transaction(operation)))), có bao nhiêu record?
+**Scenario A.** An operation throws a transient error on the first attempt, then returns success on the second. With `RecordFinal(Retry(RecordAttempt(Transaction(operation))))`, how many records are produced?
 
-**Đáp án:** hai record ở cấp attempt (một failure, một success) và một record ở cấp operation (success). Transaction có hai lượt riêng nếu wrapper thật sự tạo mới mỗi lần. Final success chỉ xuất hiện sau khi commit của lượt thành công được xác nhận.
+**Answer:** two attempt-level records (one failure, one success) and one operation-level record (success). There are two separate transactions if the wrapper genuinely creates a new one each time. Final success appears only after the successful attempt's commit is confirmed.
 
-**Tình huống B.** Transaction(Retry(operation)) nhận một lỗi làm database đánh dấu transaction là aborted. Retry bắt lỗi và gọi lại ngay trong transaction ấy. Lần tiếp theo có chắc chạy thành công không?
+**Scenario B.** `Transaction(Retry(operation))` receives an error causing the database to mark the transaction aborted. Retry catches the error and immediately calls again in the same transaction. Is the next call guaranteed to run successfully?
 
-**Đáp án:** không. Retry đã nuốt exception nhưng không làm transaction trở về trạng thái hợp lệ. Cần rollback transaction và tạo transaction mới, hoặc một cơ chế phục hồi/savepoint được tài nguyên thực sự hỗ trợ.
+**Answer:** no. Retry swallowed the exception without restoring the transaction to a valid state. Roll back the transaction and create a new one, or use a recovery/savepoint mechanism truly supported by the resource.
 
-**Tình huống C.** Operation cập nhật database và gửi email trước commit. Attempt đầu gửi email thành công rồi lỗi DB rollback, attempt sau chạy lại. Có rủi ro nào?
+**Scenario C.** Operation updates the database and sends an email before commit. Attempt 1 sends the email successfully, then a DB error rolls back; the next attempt retries. What is the risk?
 
-**Đáp án:** email có thể được gửi hai lần vì email không tham gia rollback DB. Cần thiết kế idempotency, transactional outbox hoặc một chiến lược tách side effect theo hợp đồng.
+**Answer:** the email may be sent twice because email does not participate in DB rollback. Design idempotency, transactional outbox, or a strategy separating side effects per contract.
 
-**Tình huống D.** Business method trả về bình thường, nhưng commit ném lỗi. Recorder nằm ngay trong transaction wrapper và đã ghi “committed”. Đúng không?
+**Scenario D.** The business method returns normally, but commit throws an error. A recorder right inside the transaction wrapper already logged “committed”. Is that right?
 
-**Đáp án:** sai. Recorder bên trong chỉ biết business method return, chưa biết commit. Nên quan sát transaction outcome ở bên ngoài hoặc ghi sự kiện mô tả đúng “business returned”.
+**Answer:** wrong. An inner recorder only knows the business method returned, not that it committed. Observe transaction outcome on the outside or log an event accurately described as “business returned”.
 
-**Tình huống E.** Một log exporter tạm thời không truy cập được, RecordAttempt ném lỗi và Retry gọi lại nghiệp vụ. Lỗi thiết kế ở đâu?
+**Scenario E.** A log exporter becomes temporarily unreachable, RecordAttempt throws, and Retry re-invokes business logic. Where is the design flaw?
 
-**Đáp án:** nguồn lỗi telemetry bị trộn với nguồn lỗi nghiệp vụ để retry. Cần chính sách best effort/mandatory tường minh và không cho lỗi log tự kích hoạt lặp nghiệp vụ ngoài dự kiến.
+**Answer:** telemetry error sources were mixed with business error sources for retry. Define explicit best-effort/mandatory policy and prevent log errors from triggering unexpected business repetition.
 
-**Tình huống F.** Operation lần đầu đã commit nhưng client timeout và gửi lại cùng idempotency key. Retry an toàn cần gì?
+**Scenario F.** Attempt 1 committed, but the client timed out and resent the same idempotency key. What does safe retry require?
 
-**Đáp án:** xử lý idempotent ở phía thực thi, ví dụ unique key bền vững và trả lại kết quả đã có; timeout không phải bằng chứng rollback. Có thể cần reconciliation nếu không xác định được outcome.
+**Answer:** idempotent handling on the execution side, such as a durable unique key returning the existing result; timeout is not proof of rollback. Reconciliation may be needed if the outcome is undetermined.
 
-## 21. Kết luận kỹ thuật
+## 21. Technical conclusion
 
-Thứ tự aspect là một phần của **hợp đồng thực thi**. Với một nghiệp vụ đồng bộ có retry toàn giao dịch, cấu trúc tham khảo rõ ràng là:
+Aspect ordering is part of the **execution contract**. For synchronous business logic with full-transaction retry, a clear reference structure is:
 
 ~~~text
 RecordFinal(
@@ -834,6 +834,6 @@ RecordFinal(
 )
 ~~~
 
-Cấu trúc này cho phép mỗi attempt đi qua một transaction theo đúng chính sách tạo transaction; recorder bên trong retry ghi từng attempt **sau xử lý transaction**, recorder ngoài cùng ghi outcome **cuối cùng** sau toàn bộ retry. Tính đúng đắn vẫn phụ thuộc loại lỗi được retry, trạng thái commit, idempotency, độ bền của ghi nhận, transaction propagation và ranh giới thực thi bất đồng bộ.
+This structure lets each attempt pass through a transaction according to the transaction-creation policy; the recorder inside retry logs each attempt **after transaction handling**, and the outermost recorder logs the **final** outcome after all retries. Correctness still depends on which errors are retried, commit status, idempotency, recording durability, transaction propagation, and asynchronous execution boundaries.
 
-Khi thiết kế, luôn xác định rõ **cái gì được lặp**, **cái gì được commit**, **khi nào được gọi là thành công**, và **mỗi bản ghi đại diện cho một attempt hay một operation**. Sau đó kiểm tra thứ tự sự kiện trên implementation thật.
+When designing, always state clearly **what is repeated**, **what is committed**, **when something counts as success**, and **whether each record represents an attempt or an operation**. Then verify the event sequence on the real implementation.

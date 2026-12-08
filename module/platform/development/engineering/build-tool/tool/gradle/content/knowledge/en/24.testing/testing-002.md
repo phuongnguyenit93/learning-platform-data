@@ -1,30 +1,30 @@
-# Cấu hình JUnit Platform và các test engine trong Gradle
+# Configuring JUnit Platform and Test Engines in Gradle
 
-## 1. Mục tiêu của bài học
+## 1. Lesson Objectives
 
-Khi chuyển một dự án Java từ JUnit 4 sang JUnit Jupiter, lỗi thường không nằm ở method `@Test` mà ở **cách Gradle chọn test framework và các engine có mặt trên test runtime classpath**. Một project có thể biên dịch mọi class trong `src/test/java` thành công nhưng task `test` không chạy một test nào, vì thiếu engine, dùng nhầm `useJUnit()` thay `useJUnitPlatform()`, hoặc lọc mất toàn bộ tests.
+When migrating a Java project from JUnit 4 to JUnit Jupiter, errors often lie not in the `@Test` method itself, but in **how Gradle selects the test framework and which engines are present on the test runtime classpath**. A project may compile every class in `src/test/java` successfully yet the `test` task runs zero tests because an engine is missing, `useJUnit()` was used instead of `useJUnitPlatform()`, or filters excluded all tests.
 
-JUnit Platform không đồng nghĩa JUnit Jupiter. Trong hệ sinh thái JUnit 5:
+JUnit Platform is not synonymous with JUnit Jupiter. In the JUnit 5 ecosystem:
 
-- **JUnit Platform** là nền tảng khám phá và khởi chạy các test engines.
-- **JUnit Jupiter** cung cấp programming model, annotations, assertions, extensions và `junit-jupiter-engine` để chạy các bài test viết theo Jupiter API.
-- **JUnit Vintage** là engine tương thích để chạy phần lớn JUnit 3/4 tests trên cùng JUnit Platform trong giai đoạn migration.
-- Các engine khác cũng có thể tích hợp với Platform; không phải mọi test chạy trên Platform đều dùng `org.junit.jupiter.api.Test`.
+- **JUnit Platform** is the foundation for discovering and launching test engines.
+- **JUnit Jupiter** provides the programming model, annotations, assertions, extensions, and `junit-jupiter-engine` to run tests written with the Jupiter API.
+- **JUnit Vintage** is the compatibility engine for running most JUnit 3/4 tests on the same JUnit Platform during migration.
+- Other engines can also integrate with the Platform; not every test running on the Platform uses `org.junit.jupiter.api.Test`.
 
-Sau bài này, bạn sẽ biết:
+After this lesson, you will know how to:
 
-1. Phân biệt Platform, Launcher, engine API, Jupiter API và Vintage engine.
-2. Cấu hình `useJUnitPlatform()` trong Gradle `Test` và các dependencies ở đúng scope.
-3. Align JUnit artifact versions bằng JUnit BOM; tránh trộn tùy tiện Jupiter 5.x với Platform 1.x không phù hợp.
-4. Viết và chạy ví dụ **Java 17 + Gradle Kotlin DSL + JUnit Jupiter**, có tests độc lập và parameterized tests.
-5. Thêm JUnit 4 legacy tests rồi chạy chúng qua Vintage **cùng một Gradle `test` task**.
-6. Lọc theo engine, tag, class hoặc method; hiểu lúc nào tests bị loại.
-7. Chẩn đoán `Cannot create Launcher without at least one TestEngine`, `No tests found`, `No tests discovered` và test runtime classpath thiếu engine.
-8. Tổ chức nhiều test suites, CI reports và quy trình migration an toàn.
+1. Distinguish Platform, Launcher, engine API, Jupiter API, and the Vintage engine.
+2. Configure `useJUnitPlatform()` in a Gradle `Test` task and place dependencies in the right scopes.
+3. Align JUnit artifact versions with the JUnit BOM; avoid arbitrarily mixing incompatible Jupiter 5.x and Platform 1.x versions.
+4. Write and run a **Java 17 + Gradle Kotlin DSL + JUnit Jupiter** example with standalone tests and parameterized tests.
+5. Add JUnit 4 legacy tests and run them via Vintage **in the same Gradle `test` task**.
+6. Filter by engine, tag, class, or method; understand when tests get excluded.
+7. Diagnose `Cannot create Launcher without at least one TestEngine`, `No tests found`, `No tests discovered`, and a test runtime classpath missing an engine.
+8. Organize multiple test suites, CI reports, and a safe migration workflow.
 
-**Nguyên tắc:** `useJUnitPlatform()` chỉ **bật cơ chế Platform** cho task Test; một hoặc nhiều **TestEngine implementations phải có mặt trên runtime classpath**, và test APIs cần hiện diện khi biên dịch test sources.
+**Principle:** `useJUnitPlatform()` only **enables the Platform mechanism** for the `Test` task; one or more **TestEngine implementations must be present on the runtime classpath**, and test APIs must be present when compiling test sources.
 
-## 2. Kiến trúc: Gradle Test task, Platform, engine và test API
+## 2. Architecture: Gradle Test Task, Platform, Engines, and Test APIs
 
 ```text
 Gradle Java plugin
@@ -34,7 +34,7 @@ Gradle Java plugin
     |       +-- testCompileClasspath
     |              junit-jupiter-api
     |              junit-jupiter-params
-    |              (junit:junit cho legacy JUnit 4)
+    |              (junit:junit for legacy JUnit 4)
     |
     +-- task test  [useJUnitPlatform()]
             |
@@ -42,7 +42,7 @@ Gradle Java plugin
             |       junit-platform-launcher
             |       junit-platform-engine APIs
             |       junit-jupiter-engine       [TestEngine ID: junit-jupiter]
-            |       junit-vintage-engine       [TestEngine ID: junit-vintage, tùy chọn]
+            |       junit-vintage-engine       [TestEngine ID: junit-vintage, optional]
             |       test classes + main classes + dependencies
             |
             +-- forked Test JVM
@@ -50,49 +50,49 @@ Gradle Java plugin
                     +-- JUnit Platform Launcher
                     |      discover / select / execute
                     |
-                    +-- TestEngines qua ServiceLoader
+                    +-- TestEngines via ServiceLoader
                            |
                            +-- Jupiter -> @Test, @ParameterizedTest, ...
                            |
                            +-- Vintage -> org.junit.Test JUnit 4/3
                            |
-                           +-- Engine bên thứ ba nếu được khai báo
+                           +-- Third-party engine if declared
 ```
 
-**Đọc đúng sơ đồ:** Gradle `Test` task chọn framework adapter `useJUnitPlatform()`, rồi JUnit Platform phát hiện các `TestEngine` từ runtime classpath. Gradle không tự biến một JAR có annotation `@Test` thành test engine. Compiler và test process sử dụng **hai classpaths có vai trò khác nhau**.
+**Reading the diagram accurately:** Gradle's `Test` task selects the `useJUnitPlatform()` framework adapter, and JUnit Platform discovers `TestEngine` implementations from the runtime classpath. Gradle does not automatically turn a JAR containing `@Test` annotations into a test engine. The compiler and the test process use **two classpaths with distinct roles**.
 
-### 2.1. Các artifact cần phân biệt
+### 2.1. Artifacts to Distinguish
 
-| Artifact / API | Dùng ở đâu? | Chức năng |
+| Artifact / API | Where used? | Function |
 | --- | --- | --- |
 | `org.junit.jupiter:junit-jupiter-api` | `testImplementation` | `@Test`, `@BeforeEach`, `Assertions`, extension API |
-| `org.junit.jupiter:junit-jupiter-params` | `testImplementation` | `@ParameterizedTest`, `@CsvSource`, sources của parameterized tests |
-| `org.junit.jupiter:junit-jupiter-engine` | `testRuntimeOnly` | Implementation `TestEngine` chạy Jupiter tests |
-| `org.junit.jupiter:junit-jupiter` | `testImplementation` | Aggregator kéo Jupiter API/params/engine để cấu hình ngắn |
-| `org.junit.platform:junit-platform-launcher` | `testRuntimeOnly` | Launcher API/implementation dùng để discover/execute tests |
-| `org.junit.platform:junit-platform-engine` | Thường transitive | `TestEngine` SPI và discovery model; **không phải một engine thực thi đủ dùng** |
-| `org.junit.vintage:junit-vintage-engine` | `testRuntimeOnly` | Engine chạy JUnit 3/4 test classes |
-| `junit:junit:4.13.2` | `testImplementation` hoặc `testCompileOnly` theo migration | JUnit 4 annotations/assertions/runner APIs |
-| `org.junit:junit-bom` | `platform(...)` | Đồng bộ versions của Jupiter, Platform và Vintage artifacts |
+| `org.junit.jupiter:junit-jupiter-params` | `testImplementation` | `@ParameterizedTest`, `@CsvSource`, parameterized test sources |
+| `org.junit.jupiter:junit-jupiter-engine` | `testRuntimeOnly` | `TestEngine` implementation running Jupiter tests |
+| `org.junit.jupiter:junit-jupiter` | `testImplementation` | Aggregator pulling in Jupiter API/params/engine for concise configuration |
+| `org.junit.platform:junit-platform-launcher` | `testRuntimeOnly` | Launcher API/implementation used to discover and execute tests |
+| `org.junit.platform:junit-platform-engine` | Usually transitive | `TestEngine` SPI and discovery model; **not a sufficient execution engine on its own** |
+| `org.junit.vintage:junit-vintage-engine` | `testRuntimeOnly` | Engine running JUnit 3/4 test classes |
+| `junit:junit:4.13.2` | `testImplementation` or `testCompileOnly` depending on migration | JUnit 4 annotations/assertions/runner APIs |
+| `org.junit:junit-bom` | `platform(...)` | Synchronizes versions of Jupiter, Platform, and Vintage artifacts |
 
-**Không viết nhầm:** `org.junit.platform:junit-platform-engine` cung cấp **interface** để viết engine. Có interface mà không có `junit-jupiter-engine`/`junit-vintage-engine` hoặc engine khác thì Platform vẫn không có implementation để thực thi tests.
+**Do not miswrite:** `org.junit.platform:junit-platform-engine` provides the **interface** for writing engines. Having the interface without `junit-jupiter-engine`/`junit-vintage-engine` or another engine still leaves the Platform with no implementation to execute tests.
 
-### 2.2. Engine ID không phải dependency coordinates
+### 2.2. An Engine ID Is Not Dependency Coordinates
 
 - Jupiter engine ID: `junit-jupiter`.
 - Vintage engine ID: `junit-vintage`.
-- Maven dependency Jupiter engine: `org.junit.jupiter:junit-jupiter-engine`.
-- Maven dependency Vintage engine: `org.junit.vintage:junit-vintage-engine`.
+- Jupiter engine Maven dependency: `org.junit.jupiter:junit-jupiter-engine`.
+- Vintage engine Maven dependency: `org.junit.vintage:junit-vintage-engine`.
 
-Trong `includeEngines("junit-jupiter")` phải dùng **engine ID**, không dùng `"junit-jupiter-engine"` và cũng không dùng `"org.junit.jupiter:junit-jupiter-engine"`.
+In `includeEngines("junit-jupiter")`, you must use the **engine ID**, not `"junit-jupiter-engine"` and not `"org.junit.jupiter:junit-jupiter-engine"`.
 
-### 2.3. Không phải cái gì có chữ “JUnit” cũng là cùng một phiên bản
+### 2.3. Not Everything With “JUnit” in Its Name Shares the Same Version
 
-Với **JUnit 5.14.1** làm ví dụ đã publish: Jupiter/Vintage artifacts dùng phiên bản **5.14.1**, còn JUnit Platform artifacts tương ứng được BOM ràng buộc ở phiên bản **1.14.1**. Không buộc tất cả group IDs về literal `5.14.1` — Platform có version line riêng. Dùng `org.junit:junit-bom:5.14.1` để Gradle chọn đúng tương quan versions thay vì đoán thủ công.
+Using **JUnit 5.14.1** as a published example: Jupiter/Vintage artifacts use version **5.14.1**, while the corresponding JUnit Platform artifacts are constrained by the BOM at version **1.14.1**. Do not force all group IDs to the literal `5.14.1` — Platform has its own version line. Use `org.junit:junit-bom:5.14.1` so Gradle picks the right version correlation instead of guessing manually.
 
-Version trong bài là **một baseline đã xác minh tồn tại**, không phải tuyên bố đó là release mới nhất trên mọi thời điểm. Khi nâng version, chọn BOM/plugin/Gradle Wrapper tương thích và kiểm chứng trên CI.
+The version in this lesson is **a verified existing baseline**, not a claim that it is the latest release at all times. When upgrading versions, pick compatible BOM/plugin/Gradle Wrapper releases and verify on CI.
 
-## 3. Cấu hình tối thiểu JUnit Jupiter với Gradle
+## 3. Minimal JUnit Jupiter Configuration with Gradle
 
 ### 3.1. Kotlin DSL `build.gradle.kts`
 
@@ -121,9 +121,9 @@ tasks.named<Test>("test") {
 }
 ```
 
-Cách ngắn này dùng **`junit-jupiter` aggregator**: module đó transitively mang Jupiter API, parameterized support và engine. Gradle docs cùng JUnit docs khuyến nghị thêm launcher rõ trên test runtime classpath để không phụ thuộc phiên bản launcher mà IDE/build tool cung cấp ngầm.
+This concise form uses the **`junit-jupiter` aggregator**: that module transitively brings in the Jupiter API, parameterized support, and engine. Both Gradle docs and JUnit docs recommend adding the launcher explicitly on the test runtime classpath so you do not rely on whatever launcher version the IDE or build tool supplies implicitly.
 
-Khi viết Java tests, chỉ `src/test/java` cần các test APIs. Không khai báo JUnit như `implementation`/`api` của application nếu code production không sử dụng nó.
+When writing Java tests, only `src/test/java` needs the test APIs. Do not declare JUnit as `implementation` or `api` of the application if production code does not use it.
 
 ### 3.2. Groovy DSL `build.gradle`
 
@@ -152,38 +152,38 @@ tasks.named('test', Test) {
 }
 ```
 
-**Chọn một DSL** theo build hiện có; không đặt song song `build.gradle` và `build.gradle.kts` trong cùng một project để cấu hình trùng.
+**Choose one DSL** matching your existing build; do not place `build.gradle` and `build.gradle.kts` side by side in the same project with duplicate configurations.
 
-### 3.3. Ý nghĩa của `useJUnitPlatform()`
+### 3.3. Meaning of `useJUnitPlatform()`
 
-`tasks.named<Test>("test") { useJUnitPlatform() }` bảo Gradle dùng JUnit Platform adapter thay vì cơ chế `useJUnit()` dành cho JUnit 3/4 hoặc `useTestNG()`. Nó:
+`tasks.named<Test>("test") { useJUnitPlatform() }` tells Gradle to use the JUnit Platform adapter instead of `useJUnit()` (for JUnit 3/4) or `useTestNG()`. It:
 
-- Chỉ ảnh hưởng **task `test` cụ thể** được cấu hình.
-- Cho phép khám phá các Jupiter/Vintage/third-party engines có sẵn trên **test runtime classpath**.
-- Cho phép lọc theo tags và engine IDs.
-- **Không tự thêm dependencies**, không tự download Jupiter/Vintage engine.
-- **Không tự tạo test classes**, không thay đổi source set path và không bảo đảm test nào có thể được khám phá.
+- Affects only the **specific `test` task** being configured.
+- Enables discovery of Jupiter/Vintage/third-party engines available on the **test runtime classpath**.
+- Enables filtering by tags and engine IDs.
+- **Does not automatically add dependencies** and does not automatically download the Jupiter/Vintage engine.
+- **Does not create test classes**, does not change source set paths, and does not guarantee any tests will be discovered.
 
-Nếu có một `integrationTest` task khác, hãy cấu hình Platform riêng cho task đó hoặc dùng `tasks.withType<Test>().configureEach { useJUnitPlatform() }` khi muốn **mọi Test task** của build dùng Platform. Cẩn thận với plugin khác có test framework riêng.
+If you have another `integrationTest` task, configure Platform separately for that task or use `tasks.withType<Test>().configureEach { useJUnitPlatform() }` when you want **all `Test` tasks** in the build to use Platform. Be careful with other plugins that have their own test frameworks.
 
-## 4. Các scope Gradle dễ bị nhầm
+## 4. Commonly Confused Gradle Scopes
 
-| Configuration | Nội dung điển hình | Vai trò |
+| Configuration | Typical Contents | Role |
 | --- | --- | --- |
-| `testImplementation` | JUnit Jupiter API/aggregator, assertion libs, JUnit 4 API | Dùng để compile test source; được đưa vào runtime graph theo Java plugin |
-| `testRuntimeOnly` | Jupiter Engine, Vintage Engine, Platform Launcher | Chỉ cần lúc chạy test |
-| `testCompileOnly` | Một API chỉ cần compile (ví dụ JUnit 4 test API trong một setup legacy có runtime khác đảm bảo) | Không tự bảo đảm API tồn tại ở runtime |
-| `testRuntimeClasspath` | `testImplementation` + `testRuntimeOnly` + test/main outputs... | **Resolvable classpath** thực tế của Gradle Test worker |
-| `testCompileClasspath` | Inputs để `compileTestJava` biên dịch | Có API không đồng nghĩa có engine |
-| `implementation` | Main program dependencies | Không nên thêm test-only libs vào main app |
+| `testImplementation` | JUnit Jupiter API/aggregator, assertion libs, JUnit 4 API | Used to compile test sources; included in the runtime graph per Java plugin |
+| `testRuntimeOnly` | Jupiter Engine, Vintage Engine, Platform Launcher | Needed only when running tests |
+| `testCompileOnly` | An API needed only at compile time (e.g. JUnit 4 test API in a legacy setup where runtime is provided otherwise) | Does not guarantee the API exists at runtime |
+| `testRuntimeClasspath` | `testImplementation` + `testRuntimeOnly` + test/main outputs... | Actual **resolvable classpath** of the Gradle Test worker |
+| `testCompileClasspath` | Inputs for `compileTestJava` compilation | Having the API does not imply having the engine |
+| `implementation` | Main program dependencies | Do not add test-only libs into the main app |
 
-**Quan trọng:** `testImplementation` chứa JUnit Jupiter aggregator có thể đưa engine vào runtime transitively, nhưng với setup API riêng lẻ `testImplementation("org.junit.jupiter:junit-jupiter-api")`, bạn phải chủ động khai báo `testRuntimeOnly("org.junit.jupiter:junit-jupiter-engine")`. Đây là nguyên nhân “test compile được nhưng không chạy” rất phổ biến.
+**Important:** `testImplementation` with the JUnit Jupiter aggregator brings the engine into runtime transitively, whereas with a split API setup `testImplementation("org.junit.jupiter:junit-jupiter-api")`, you must explicitly declare `testRuntimeOnly("org.junit.jupiter:junit-jupiter-engine")`. This is a very common cause of “tests compile but do not run”.
 
-Thêm `junit-platform-launcher` mà **không** thêm bất cứ engine implementation nào cũng không đủ. Ngược lại thêm `junit-jupiter-engine` nhưng quên `useJUnitPlatform()` sẽ khiến Gradle không chạy Jupiter theo engine đó như bạn mong đợi.
+Adding `junit-platform-launcher` **without** adding any engine implementation is also insufficient. Conversely, adding `junit-jupiter-engine` while forgetting `useJUnitPlatform()` causes Gradle not to run Jupiter via that engine as expected.
 
-## 5. Dùng JUnit BOM để không trộn versions
+## 5. Using the JUnit BOM to Avoid Mixing Versions
 
-Một cấu hình minh bạch theo từng artifact:
+An explicit configuration per artifact:
 
 ```kotlin
 dependencies {
@@ -195,21 +195,21 @@ dependencies {
 }
 ```
 
-Lợi ích:
+Benefits:
 
-- Gradle BOM cung cấp version constraints cho `org.junit.jupiter`, `org.junit.platform` và `org.junit.vintage`.
-- Không cần viết `junit-platform-launcher:1.14.1` thủ công rồi vô tình lệch khi nâng Jupiter.
-- Dễ thấy engine là **runtime dependency**, còn `api` và `params` là **compile dependencies**.
-- Khi thêm Vintage, có thể khai báo không version nếu BOM có constraint cho nó.
-- Giảm lỗi `NoSuchMethodError`/`NoClassDefFoundError` do các modules JUnit lệch major/minor.
+- The Gradle BOM provides version constraints for `org.junit.jupiter`, `org.junit.platform`, and `org.junit.vintage`.
+- No need to manually write `junit-platform-launcher:1.14.1` and risk mismatch when upgrading Jupiter.
+- Clearly shows the engine is a **runtime dependency**, while `api` and `params` are **compile dependencies**.
+- When adding Vintage, it can be declared without a version if the BOM includes a constraint for it.
+- Reduces `NoSuchMethodError`/`NoClassDefFoundError` caused by JUnit modules having mismatched major/minor versions.
 
-JUnit Jupiter aggregator cũng có thể kéo BOM transitively theo metadata của publisher. Trong bài thực hành, dùng **BOM tường minh** để người học nhìn thấy rõ version alignment, nhất là khi quản lý cả Jupiter + Vintage.
+The JUnit Jupiter aggregator can also pull the BOM transitively via publisher metadata. In hands-on practice, using an **explicit BOM** helps learners clearly see version alignment, especially when managing both Jupiter and Vintage.
 
-**Không nhầm JUnit BOM với Gradle version catalog:** version catalog quản lý aliases/requested versions; BOM tham gia dependency graph để căn chỉnh artifact versions. Cả hai có thể cùng tồn tại.
+**Do not confuse JUnit BOM with Gradle version catalog:** a version catalog manages aliases and requested versions; a BOM participates in the dependency graph to align artifact versions. Both can coexist.
 
-### 5.1. Nếu phải dùng version catalog
+### 5.1. If Using a Version Catalog
 
-Trong `gradle/libs.versions.toml`, ví dụ:
+In `gradle/libs.versions.toml`, for example:
 
 ```toml
 [versions]
@@ -223,7 +223,7 @@ junit-jupiter-engine = { module = "org.junit.jupiter:junit-jupiter-engine" }
 junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher" }
 ```
 
-Sau đó trong `build.gradle.kts`:
+Then in `build.gradle.kts`:
 
 ```kotlin
 dependencies {
@@ -235,13 +235,13 @@ dependencies {
 }
 ```
 
-Mẫu này là **một phương án thay thế** cho block dependencies trước, không dán cả hai. Chú ý các aliases trong TOML được chuyển thành subgroup accessors; nếu dự án đang dùng aliases xung đột, chọn tên rõ hơn. Catalog không tự áp dụng engine hay `useJUnitPlatform()`; việc đó vẫn nằm ở test task.
+This pattern is an **alternative** to the previous dependencies block; do not paste both. Note that TOML aliases become subgroup accessors; if the project already has conflicting aliases, choose clearer names. A catalog does not automatically apply an engine or `useJUnitPlatform()`; that still belongs in the test task.
 
-## 6. Thực hành độc lập: Java 17, JUnit Jupiter và các engine
+## 6. Standalone Lab: Java 17, JUnit Jupiter, and Engines
 
-Đây là demo **chạy được khi có Gradle Wrapper, JDK 17 và Maven Central**. Không cần code của ứng dụng thật, không cần database hay dịch vụ bên ngoài. Các file phải được đặt đúng đường dẫn.
+This is a demo that **runs when you have Gradle Wrapper, JDK 17, and Maven Central**. No real application code, database, or external service is needed. Files must be placed at the exact paths.
 
-### 6.1. Cấu trúc dự án
+### 6.1. Project Structure
 
 ```text
 junit-engines-lab/
@@ -258,7 +258,7 @@ junit-engines-lab/
     └── test/java/example/math/CalculatorTest.java
 ```
 
-Nếu project mới chưa có Wrapper, tạo bằng một Gradle được cài tạm để chạy `gradle wrapper`, rồi commit đủ bốn file Wrapper. Từ sau đó luôn dùng `./gradlew` trên Unix hoặc `.\gradlew.bat` trên Windows. Maven Central dùng để tải JUnit lần đầu hoặc khi chưa có artifact trong cache.
+If a new project does not yet have a Wrapper, generate it using a temporarily installed Gradle to run `gradle wrapper`, then commit all four Wrapper files. From then on, always use `./gradlew` on Unix or `.\gradlew.bat` on Windows. Maven Central is used to download JUnit on the first run or when artifacts are not yet cached.
 
 `settings.gradle.kts`:
 
@@ -266,7 +266,7 @@ Nếu project mới chưa có Wrapper, tạo bằng một Gradle được cài t
 rootProject.name = "junit-engines-lab"
 ```
 
-### 6.2. Toàn bộ `build.gradle.kts` của demo
+### 6.2. Complete `build.gradle.kts` of the Demo
 
 ```kotlin
 import org.gradle.api.tasks.testing.Test
@@ -286,14 +286,14 @@ java {
 }
 
 dependencies {
-    // BOM đồng bộ Jupiter (5.14.1) và Platform (1.14.1).
+    // BOM aligns Jupiter (5.14.1) and Platform (1.14.1).
     testImplementation(platform("org.junit:junit-bom:5.14.1"))
 
-    // API dùng khi biên dịch tests.
+    // API used when compiling tests.
     testImplementation("org.junit.jupiter:junit-jupiter-api")
     testImplementation("org.junit.jupiter:junit-jupiter-params")
 
-    // Engine thật và launcher dùng lúc chạy test.
+    // Actual engine and launcher used at test runtime.
     testRuntimeOnly("org.junit.jupiter:junit-jupiter-engine")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
@@ -308,17 +308,17 @@ tasks.named<Test>("test") {
 }
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- `java` là Gradle core plugin, tạo source sets, configurations `testImplementation`/`testRuntimeOnly` và task `test`.
-- `java.toolchain=17` chọn JDK compiler/default test launcher theo Java plugin. Nó không buộc Gradle Daemon cũng phải chạy trên JDK 17.
-- `testImplementation(platform(...))` thêm JUnit BOM; version cho các JUnit artifacts có thể bỏ ở dependency declarations.
-- `junit-jupiter-api` có `org.junit.jupiter.api.Test`; `junit-jupiter-params` có `ParameterizedTest`/`CsvSource`.
-- `junit-jupiter-engine` là **runtime engine** thật. `junit-platform-launcher` đưa Launcher đúng version vào runtime graph.
-- `useJUnitPlatform()` bảo task test chạy discovery/execution qua Platform.
-- `testLogging` hiển thị PASSED/FAILED/SKIPPED và standard output test; output cụ thể phụ thuộc Gradle console version.
+- `java` is a Gradle core plugin creating source sets, `testImplementation`/`testRuntimeOnly` configurations, and the `test` task.
+- `java.toolchain=17` selects the JDK compiler/default test launcher via the Java plugin. It does not force the Gradle Daemon itself to run on JDK 17.
+- `testImplementation(platform(...))` adds the JUnit BOM; versions for the JUnit artifacts can be omitted in dependency declarations.
+- `junit-jupiter-api` contains `org.junit.jupiter.api.Test`; `junit-jupiter-params` contains `ParameterizedTest`/`CsvSource`.
+- `junit-jupiter-engine` is the actual **runtime engine**. `junit-platform-launcher` brings the matching Launcher version into the runtime graph.
+- `useJUnitPlatform()` tells the `test` task to run discovery and execution through Platform.
+- `testLogging` shows `PASSED`/`FAILED`/`SKIPPED` and test standard output; exact output formatting depends on the Gradle console version.
 
-### 6.3. Source production: `Calculator.java`
+### 6.3. Production Source: `Calculator.java`
 
 File `src/main/java/example/math/Calculator.java`:
 
@@ -335,9 +335,9 @@ public final class Calculator {
 }
 ```
 
-`Math.addExact` là Java API có từ Java 8; ở đây chỉ dùng làm phép cộng có kiểm tra integer overflow, không phụ thuộc JUnit hay frameworks bên ngoài.
+`Math.addExact` is a Java API available since Java 8; here it simply performs addition with integer overflow checking, with no JUnit or external framework dependencies.
 
-### 6.4. Source Jupiter: `CalculatorTest.java`
+### 6.4. Jupiter Source: `CalculatorTest.java`
 
 File `src/test/java/example/math/CalculatorTest.java`:
 
@@ -379,11 +379,11 @@ class CalculatorTest {
 }
 ```
 
-**Vì sao có cả `@Test` và `@ParameterizedTest`?** Jupiter engine nhận hai test styles. `ParameterizedTest` với hai hàng `CsvSource` tạo **hai lần thực thi** trong reports. `@Tag("fast")`/`@Tag("slow")` dùng để minh họa filtering, **không tự làm Gradle bỏ qua test** khi chưa cấu hình include/exclude tags.
+**Why have both `@Test` and `@ParameterizedTest`?** The Jupiter engine supports both test styles. A `ParameterizedTest` with two `CsvSource` rows produces **two executions** in reports. `@Tag("fast")`/`@Tag("slow")` illustrate filtering and **do not cause Gradle to skip tests automatically** unless include/exclude tags are configured.
 
-Test class có package-private visibility, các methods không cần `public` — điều Jupiter cho phép. Điều này **khác JUnit 4 truyền thống** vốn thường yêu cầu public test class/method với runner mặc định.
+The test class has package-private visibility and the methods do not need `public` — which Jupiter allows. This **differs from traditional JUnit 4**, which usually required `public` test classes and methods with the default runner.
 
-### 6.5. Lệnh chạy và kết quả
+### 6.5. Run Commands and Output
 
 Linux/macOS:
 
@@ -399,18 +399,18 @@ Windows PowerShell:
 .\gradlew.bat clean test
 ```
 
-Khi build và JUnit resolution thành công, task `test` chạy **bốn test invocations** (1 `addsTwoNumbers` + 2 lần `addsParameterized` + 1 `stillRunsByDefault`), không có test failure.
+When the build and JUnit resolution succeed, the `test` task executes **four test invocations** (1 `addsTwoNumbers` + 2 runs of `addsParameterized` + 1 `stillRunsByDefault`), with no test failures.
 
-Vì đã bật `showStandardStreams = true`, phần output của tests gồm hai dòng chương trình in, thường nằm dưới các nhãn `STANDARD_OUT` của Gradle:
+Because `showStandardStreams = true` is enabled, test output includes the two lines printed by the program, typically under Gradle's `STANDARD_OUT` labels:
 
 ```text
 JUPITER_ENGINE_OK
 SLOW_TEST_OK
 ```
 
-**Không khẳng định chỉ có đúng hai dòng trong toàn bộ console:** Gradle in tasks, report, trạng thái build; thứ tự hai dòng test có thể tùy test runner scheduling. Nếu test pass, kết quả tổng thể là `BUILD SUCCESSFUL`; JUnit engines được xử lý từ runtime classpath của task.
+**Do not claim these are the only two lines in the entire console:** Gradle prints tasks, reports, and build status; the order of the two test lines may depend on test runner scheduling. If tests pass, the overall result is `BUILD SUCCESSFUL`; JUnit engines are resolved from the task's runtime classpath.
 
-### 6.6. Kiểm tra báo cáo
+### 6.6. Inspecting Reports
 
 ```text
 build/
@@ -420,37 +420,37 @@ build/
     └── binary/...
 ```
 
-Tên và cách chia XML có thể khác chút theo Gradle version; `build/reports/tests/test/index.html` và `build/test-results/test` là các **đường mặc định phổ biến** của task Java `test`. Mở HTML report để xem từng method/parameterized invocation, timing, failures và stdout nếu có.
+Names and XML splitting may vary slightly across Gradle versions; `build/reports/tests/test/index.html` and `build/test-results/test` are **common default paths** for the Java `test` task. Open the HTML report to see each method/parameterized invocation, timing, failures, and stdout if present.
 
-Báo cáo XML hữu ích cho CI/test visualization. **Một report HTML hiện hữu không chứng minh tests mới đã chạy trong lượt build vừa rồi**; xem timestamp và task outcome, dùng `clean test` hoặc `--rerun-tasks test` khi chẩn đoán.
+XML reports are useful for CI and test visualization. **An existing HTML report does not prove fresh tests ran in the most recent build**; check timestamps and task outcomes, and use `clean test` or `--rerun-tasks test` when diagnosing.
 
-## 7. Phân biệt Jupiter engine và Vintage engine trong migration
+## 7. Distinguishing the Jupiter Engine and Vintage Engine During Migration
 
-Khi một codebase còn JUnit 4 tests, thay `useJUnit()` bằng `useJUnitPlatform()` mà **không thêm Vintage engine** khiến phần lớn JUnit 4 tests không được phát hiện bởi Jupiter engine. Bởi vì:
+When a codebase still has JUnit 4 tests, replacing `useJUnit()` with `useJUnitPlatform()` **without adding the Vintage engine** causes most JUnit 4 tests not to be discovered by the Jupiter engine. Because:
 
-- `org.junit.Test` (JUnit 4) và `org.junit.jupiter.api.Test` (Jupiter) là **hai annotation khác nhau**.
-- Jupiter engine xử lý Jupiter tests, không tự nhận JUnit 4 test methods.
-- Vintage là engine riêng nhận JUnit 3/4 test conventions khi các APIs tương ứng có trên classpath.
+- `org.junit.Test` (JUnit 4) and `org.junit.jupiter.api.Test` (Jupiter) are **two different annotations**.
+- The Jupiter engine handles Jupiter tests and does not recognize JUnit 4 test methods automatically.
+- Vintage is a separate engine that recognizes JUnit 3/4 test conventions when the corresponding APIs are on the classpath.
 
-### 7.1. Thêm Vintage vào demo
+### 7.1. Adding Vintage to the Demo
 
-Giữ nguyên `build.gradle.kts` ở phần 6, chỉ thêm **hai dependencies** vào block `dependencies`:
+Keep `build.gradle.kts` from Section 6 and only add **two dependencies** to the `dependencies` block:
 
 ```kotlin
-// Dành cho JUnit 4 test source.
+// For JUnit 4 test sources.
 testImplementation("junit:junit:4.13.2")
 
-// Engine để Platform khám phá/chạy test JUnit 4.
+// Engine for the Platform to discover/run JUnit 4 tests.
 testRuntimeOnly("org.junit.vintage:junit-vintage-engine")
 ```
 
-BOM `org.junit:junit-bom:5.14.1` đã có trong demo sẽ cung cấp version cho `junit-vintage-engine`. Version `4.13.2` của artifact `junit:junit` **không** nằm trong các JUnit 5 artifact constraints đó nên phải ghi rõ.
+The `org.junit:junit-bom:5.14.1` already in the demo provides the version for `junit-vintage-engine`. Version `4.13.2` of `junit:junit` is **not** part of those JUnit 5 artifact constraints, so it must be specified explicitly.
 
-**Trong một project sử dụng Gradle mà chỉ cần compile JUnit 4 API**, đôi khi người ta dùng `testCompileOnly("junit:junit:4.13.2")` và dựa vào Vintage engine kéo JUnit 4 ở runtime. Nhưng với người học và migration đơn giản, dùng `testImplementation` rõ ràng hơn để cả compile/runtime có API ổn định.
+**In a Gradle project that only needs to compile the JUnit 4 API**, people sometimes use `testCompileOnly("junit:junit:4.13.2")` and rely on the Vintage engine pulling in JUnit 4 at runtime. However, for learners and straightforward migrations, using `testImplementation` is clearer so both compile and runtime have a stable API.
 
-### 7.2. Thêm class `LegacyCalculatorTest.java`
+### 7.2. Adding `LegacyCalculatorTest.java`
 
-Tạo file `src/test/java/example/math/LegacyCalculatorTest.java`:
+Create `src/test/java/example/math/LegacyCalculatorTest.java`:
 
 ```java
 package example.math;
@@ -469,40 +469,40 @@ public class LegacyCalculatorTest {
 }
 ```
 
-Đây là test **JUnit 4 thực sự**: import `org.junit.Test`, `org.junit.Assert`, class và method `public` theo conventions của JUnit 4 runner. Không dùng `org.junit.jupiter.api.Test` trong file này.
+This is a **genuine JUnit 4 test**: importing `org.junit.Test` and `org.junit.Assert`, with a `public` class and method following JUnit 4 runner conventions. `org.junit.jupiter.api.Test` is not used in this file.
 
-Chạy:
+Run:
 
 ```bash
 ./gradlew clean test
 ```
 
-Khi cả Jupiter và Vintage engines có mặt trên `testRuntimeClasspath`, Gradle Platform có thể chạy **5 test invocations**: 4 từ `CalculatorTest` và 1 từ `LegacyCalculatorTest`. Vì bật standard streams, sẽ thấy thêm:
+When both Jupiter and Vintage engines are on `testRuntimeClasspath`, Gradle Platform can run **5 test invocations**: 4 from `CalculatorTest` and 1 from `LegacyCalculatorTest`. With standard streams enabled, you will also see:
 
 ```text
 VINTAGE_ENGINE_OK
 ```
 
-Không phụ thuộc vào thứ tự in so với Jupiter tests. Hai engines chạy **trong cùng Gradle Test task**, nhưng không có nghĩa Gradle tự di chuyển JUnit 4 annotations sang Jupiter.
+Do not rely on print order relative to Jupiter tests. Both engines run **within the same Gradle `Test` task**, though this does not mean Gradle automatically migrates JUnit 4 annotations to Jupiter.
 
-### 7.3. Cần biết giới hạn Vintage
+### 7.3. Knowing Vintage's Limitations
 
-Vintage phục vụ **migration** và khả năng chạy test cũ, không phải một lời hứa mọi JUnit 4 extension/runner tương thích hoàn hảo với mọi ecosystem versions. Đặc biệt các custom runners, `@RunWith`, Rules, Categories, Spring/Mockito extensions, JUnit 4.12+ API behavior có thể cần kiểm thử riêng.
+Vintage exists for **migration** and running legacy tests, not as a guarantee that every JUnit 4 extension/runner is perfectly compatible across all ecosystem versions. In particular, custom runners, `@RunWith`, Rules, Categories, Spring/Mockito extensions, and JUnit 4.12+ API behaviors may require separate verification.
 
-Nếu dự án muốn ngừng JUnit 4:
+If a project wants to retire JUnit 4:
 
-1. Đếm số lượng JUnit 4 classes còn lại.
-2. Migrates `org.junit.Test` sang `org.junit.jupiter.api.Test`, cập nhật lifecycle annotations và assertions.
-3. Thay JUnit 4 Rules/Runner bằng Jupiter extensions khi phù hợp.
-4. Loại các Java/JUnit 4 dependencies không còn dùng.
-5. Gỡ Vintage engine khỏi testRuntimeOnly.
-6. Chạy toàn bộ suite và kiểm tra số tests không giảm bất ngờ.
+1. Count remaining JUnit 4 classes.
+2. Migrate `org.junit.Test` to `org.junit.jupiter.api.Test`, updating lifecycle annotations and assertions.
+3. Replace JUnit 4 Rules/Runners with Jupiter extensions where appropriate.
+4. Remove unused Java/JUnit 4 dependencies.
+5. Remove the Vintage engine from `testRuntimeOnly`.
+6. Run the entire suite and verify test counts did not drop unexpectedly.
 
-Đừng gỡ Vintage chỉ vì `BUILD SUCCESSFUL`: nếu test task không còn phát hiện JUnit 4 classes, build có thể báo success nhưng coverage giảm.
+Do not remove Vintage just because `BUILD SUCCESSFUL` appears: if the test task stops discovering JUnit 4 classes, the build may still report success while coverage drops.
 
-## 8. Lọc theo test engine
+## 8. Filtering by Test Engine
 
-Khi **hai engines đều tồn tại**, có thể chọn Jupiter-only trong một task:
+When **both engines exist**, you can choose Jupiter-only in a task:
 
 ```kotlin
 tasks.named<Test>("test") {
@@ -512,7 +512,7 @@ tasks.named<Test>("test") {
 }
 ```
 
-Hoặc Vintage-only:
+Or Vintage-only:
 
 ```kotlin
 tasks.named<Test>("test") {
@@ -522,23 +522,23 @@ tasks.named<Test>("test") {
 }
 ```
 
-Đây là **các phương án thay thế**, không dán cả hai `includeEngines` nếu bạn muốn chỉ một engine. Nếu bỏ `includeEngines` và `excludeEngines`, JUnit Platform mặc định dùng **mọi engines có trên test runtime classpath** phù hợp discovery selectors/filters.
+These are **alternative options**; do not paste both `includeEngines` calls if you only want one engine. If you omit `includeEngines` and `excludeEngines`, JUnit Platform defaults to using **all engines on the test runtime classpath** matching the discovery selectors and filters.
 
-**Lưu ý:** viết `includeEngines("junit-vintage")` không tự download Vintage. Nếu chưa khai báo `junit-vintage-engine`, filter không sinh ra một engine. Nếu đã khai báo engine nhưng không có JUnit 4 tests, task có thể khám phá 0 tests.
+**Note:** writing `includeEngines("junit-vintage")` does not automatically download Vintage. If `junit-vintage-engine` is not declared, the filter will not conjure up an engine. If the engine is declared but there are no JUnit 4 tests, the task may discover 0 tests.
 
-### 8.1. Lọc engine và test class là hai việc khác nhau
+### 8.1. Filtering by Engine vs. Filtering by Test Class
 
-- `includeEngines("junit-jupiter")`: giới hạn **loại TestEngine** được sử dụng.
-- `--tests example.math.CalculatorTest`: Gradle lọc **class/method test** theo test filter.
-- `includeTags("fast")`: JUnit Platform/Jupiter lọc các **test descriptors có tag tương ứng**.
-- `test.include("**/*Test.class")`: Gradle lọc **class files**, có thể loại classes theo pattern.
-- `excludeEngines("junit-vintage")`: loại engine Vintage khỏi discovery/execution, không gỡ dependency khỏi classpath.
+- `includeEngines("junit-jupiter")`: restricts the **type of `TestEngine`** used.
+- `--tests example.math.CalculatorTest`: Gradle filters **test classes/methods** via test filter.
+- `includeTags("fast")`: JUnit Platform/Jupiter filters **test descriptors carrying the matching tag**.
+- `test.include("**/*Test.class")`: Gradle filters **class files**, potentially excluding classes by pattern.
+- `excludeEngines("junit-vintage")`: excludes the Vintage engine from discovery/execution without removing the dependency from the classpath.
 
-Không thay `includeEngines` bằng `--tests junit-jupiter`. Một engine không phải là tên test class.
+Do not replace `includeEngines` with `--tests junit-jupiter`. An engine is not a test class name.
 
-### 8.2. Khi cần cho chạy cả Jupiter và Vintage trong migration
+### 8.2. Running Both Jupiter and Vintage During Migration
 
-Trong `test` mặc định:
+In the default `test` task:
 
 ```kotlin
 tasks.named<Test>("test") {
@@ -546,11 +546,11 @@ tasks.named<Test>("test") {
 }
 ```
 
-Không thêm engine filter; cả hai engines được chọn nếu có mặt và phù hợp. Dùng số test từ report làm baseline, kiểm tra JUnit 4 legacy tests vẫn được execute.
+Do not add an engine filter; both engines are selected when present and applicable. Use the test count from the report as a baseline and verify that legacy JUnit 4 tests are still executed.
 
-## 9. Lọc theo tag: `@Tag` và Gradle `includeTags`/`excludeTags`
+## 9. Filtering by Tag: `@Tag` and Gradle `includeTags`/`excludeTags`
 
-JUnit Jupiter có `@Tag`:
+JUnit Jupiter provides `@Tag`:
 
 ```java
 @Test
@@ -560,9 +560,9 @@ void quicklyChecksSum() {
 }
 ```
 
-Đây là **đoạn minh họa trong một Jupiter test class** đã import Test, Tag và Assertions; không phải file Java độc lập.
+This is an **illustrative snippet inside a Jupiter test class** that already imports `Test`, `Tag`, and `Assertions`; it is not a standalone Java file.
 
-Để chỉ chạy fast tests, thay `useJUnitPlatform()` của demo bằng:
+To run only fast tests, replace `useJUnitPlatform()` in the demo with:
 
 ```kotlin
 tasks.named<Test>("test") {
@@ -572,9 +572,9 @@ tasks.named<Test>("test") {
 }
 ```
 
-Trong demo phần 6, dự kiến chạy `addsTwoNumbers` và hai invocation của `addsParameterized`, **không chạy** `stillRunsByDefault` vì nó mang tag `slow`. Trường hợp sau khi thêm Vintage, test JUnit 4 thông thường không tự có `@Tag("fast")` nên cũng không được chọn bởi filter này.
+In the Section 6 demo, this is expected to run `addsTwoNumbers` and both invocations of `addsParameterized`, **without running** `stillRunsByDefault` because it carries the `slow` tag. If Vintage is added later, normal JUnit 4 tests do not automatically have `@Tag("fast")`, so they are not selected by this filter either.
 
-Để loại slow nhưng chạy các untagged tests:
+To exclude `slow` while running untagged tests:
 
 ```kotlin
 tasks.named<Test>("test") {
@@ -584,18 +584,18 @@ tasks.named<Test>("test") {
 }
 ```
 
-Khác biệt:
+Differences:
 
-- `includeTags("fast")` chỉ chọn tests có tag `fast` theo cơ chế tag inheritance/filtering.
-- `excludeTags("slow")` giữ tests không mang `slow`, kể cả tests không có tag (nếu không bị loại bởi filter khác).
-- Không có filter, cả fast và slow đều được chạy.
-- Class-level `@Tag` có thể được kế thừa trong Jupiter model; tag không phải Gradle task group.
-- JUnit Platform còn hỗ trợ **tag expressions**, ví dụ `"fast & !integration"`, khi dùng đúng API/version.
-- Engine khác có thể có cơ chế tag khác; không giả định annotation Jupiter `@Tag` có hiệu lực với mọi engine.
+- `includeTags("fast")` selects only tests having the `fast` tag according to tag inheritance/filtering rules.
+- `excludeTags("slow")` keeps tests not carrying `slow`, including untagged tests (unless excluded by another filter).
+- Without filters, both `fast` and `slow` run.
+- Class-level `@Tag` can be inherited in the Jupiter model; a tag is not a Gradle task group.
+- JUnit Platform also supports **tag expressions**, such as `"fast & !integration"`, when using the appropriate API/version.
+- Other engines may have different tag mechanisms; do not assume Jupiter's `@Tag` annotation applies to every engine.
 
-### 9.1. Lọc nhiều tags
+### 9.1. Filtering Multiple Tags
 
-Ví dụ một task chỉ cho phép smoke hoặc fast nhưng loại flaky:
+Example of a task allowing only `smoke` or `fast` while excluding `flaky`:
 
 ```kotlin
 tasks.named<Test>("test") {
@@ -606,11 +606,11 @@ tasks.named<Test>("test") {
 }
 ```
 
-`fast | smoke` là một tag expression, **không phải tên của một tag duy nhất**. JUnit Platform diễn giải toán tử `|`/`&`/`!` theo tài liệu tag expressions.
+`fast | smoke` is a tag expression, **not the name of a single tag**. JUnit Platform interprets operators `|`, `&`, and `!` according to the tag expressions specification.
 
-Để chạy “mọi test trừ integration”, đặt `excludeTags("integration")` hoặc thiết kế riêng task integration suite. Không dùng thay đổi tên package/thư mục làm phương án phân nhóm duy nhất khi project có thể sử dụng tags rõ hơn.
+To run “all tests except integration”, set `excludeTags("integration")` or design a separate integration suite task. Do not rely solely on package/directory renaming for grouping when the project can use tags more clearly.
 
-### 9.2. Test class/method filter qua command line
+### 9.2. Test Class/Method Filtering via Command Line
 
 Linux/macOS:
 
@@ -628,19 +628,19 @@ PowerShell:
 .\gradlew.bat test --tests "*CalculatorTest"
 ```
 
-`--tests` là bộ lọc của **Gradle Test task**, không cần sửa source file. Đối với parameterized/dynamic tests, Gradle/JUnit Platform có thể dùng display names hoặc descriptors nên lọc method cụ thể có thể phức tạp hơn một test method thông thường. Lúc đó lọc theo class hoặc `@Tag` thường ổn định hơn.
+`--tests` is a filter of the **Gradle `Test` task** and requires no source file edits. For parameterized or dynamic tests, Gradle/JUnit Platform may use display names or descriptors, making filtering a specific method more complex than a normal test method. In those cases, filtering by class or `@Tag` is usually more reliable.
 
-**Quan trọng:** filter `--tests` được kết hợp với các filters đã cấu hình trong build. Nếu build đã `includeTags("fast")` mà bạn chọn một method chỉ mang `slow`, kết quả có thể là **không test nào phù hợp**, không phải `--tests` vô hiệu lực.
+**Important:** the `--tests` filter combines with filters already configured in the build. If the build already has `includeTags("fast")` and you select a method tagged only `slow`, the result may be **no matching tests**, not that `--tests` was ignored.
 
-## 10. Cấu hình JUnit Platform qua file `junit-platform.properties`
+## 10. Configuring JUnit Platform via `junit-platform.properties`
 
-Một số hành vi của JUnit Platform/Jupiter không có DSL tương ứng trong `useJUnitPlatform()`. JUnit hỗ trợ file cấu hình:
+Some JUnit Platform/Jupiter behaviors do not have a corresponding DSL inside `useJUnitPlatform()`. JUnit supports a configuration file:
 
 ```text
 src/test/resources/junit-platform.properties
 ```
 
-Ví dụ:
+Example:
 
 ```properties
 junit.jupiter.testinstance.lifecycle.default = per_method
@@ -648,9 +648,9 @@ junit.jupiter.execution.parallel.enabled = false
 junit.jupiter.displayname.generator.default = org.junit.jupiter.api.DisplayNameGenerator$Standard
 ```
 
-File được Java plugin đưa vào `testRuntimeClasspath` qua test resources; Platform tự tìm nó. Trong Java 17 demo, không cần tạo file này để chạy các tests mặc định; nó minh họa nơi giữ **framework configuration parameters**.
+The file is placed onto `testRuntimeClasspath` by the Java plugin via test resources; the Platform finds it automatically. In the Java 17 demo, creating this file is not required to run the default tests; it illustrates where to keep **framework configuration parameters**.
 
-Có thể đặt các tham số tương ứng vào `Test.systemProperty(...)`:
+You can pass corresponding parameters via `Test.systemProperty(...)`:
 
 ```kotlin
 tasks.named<Test>("test") {
@@ -661,46 +661,46 @@ tasks.named<Test>("test") {
 }
 ```
 
-**Ưu tiên một nơi làm nguồn chuẩn cho từng parameter**. Nếu thiết lập cùng key ở nhiều nơi (Gradle system property, `junit-platform.properties`, Launcher configuration), JUnit có precedence riêng; khi debug phải xem đường override thực tế, không chỉ mở một file.
+**Prefer one authoritative source for each parameter**. If the same key is set in multiple places (Gradle system property, `junit-platform.properties`, Launcher configuration), JUnit has its own precedence rules; when debugging, inspect the actual override path rather than checking only one file.
 
-### 10.1. Test lifecycle
+### 10.1. Test Lifecycle
 
-`per_method` mặc định tạo một test class instance mới cho từng test invocation trong Jupiter. `per_class` dùng một instance cho nhiều methods trong một class, giúp dùng non-static `@BeforeAll` nhưng cũng tạo nguy cơ shared mutable state/race khi chạy parallel.
+`per_method` (the default) creates a new test class instance for each test invocation in Jupiter. `per_class` reuses one instance across multiple methods in a class, enabling non-static `@BeforeAll`, but also introducing the risk of shared mutable state or races when running in parallel.
 
-Nếu bật parallel execution:
+If enabling parallel execution:
 
 ```properties
 junit.jupiter.execution.parallel.enabled = true
 junit.jupiter.execution.parallel.mode.default = concurrent
 ```
 
-phải đảm bảo tests thread-safe, không dùng chung database/file/system properties không kiểm soát. **`junit.jupiter.execution.parallel.enabled` không đồng nghĩa `Test.maxParallelForks`**: một cái điều khiển **threads trong JUnit engine**, một cái điều khiển **số JVM worker processes của Gradle**.
+you must ensure tests are thread-safe and do not share databases, files, or system properties without synchronization. **`junit.jupiter.execution.parallel.enabled` is not synonymous with `Test.maxParallelForks`**: one controls **threads inside the JUnit engine**, while the other controls **the number of Gradle JVM worker processes**.
 
-### 10.2. Đừng sao chép `junit-platform.properties` nhiều bản
+### 10.2. Do Not Duplicate Multiple Copies of `junit-platform.properties`
 
-Nếu nhiều modules/libraries trên runtime classpath đều chứa `junit-platform.properties`, JUnit Platform có thể cảnh báo hoặc chọn một tài nguyên theo cơ chế classloader; điều này gây cấu hình khó đoán. Cần giữ một policy rõ trong test resources của từng suite, hoặc dùng test system properties được quản trị trong convention plugin.
+If multiple modules or libraries on the runtime classpath contain `junit-platform.properties`, JUnit Platform may warn or pick one resource according to classloader order, causing unpredictable configuration. Maintain a clear policy in each suite's test resources, or use test system properties governed by a convention plugin.
 
-## 11. Các test engines khác: Platform không chỉ có Jupiter và Vintage
+## 11. Other Test Engines: Platform Is Not Just Jupiter and Vintage
 
-JUnit Platform định nghĩa `TestEngine` SPI. Một engine implementation bên ngoài có thể discover và execute những framework/test descriptors khác miễn là tương thích với Platform API.
+JUnit Platform defines the `TestEngine` SPI. External engine implementations can discover and execute other frameworks or test descriptors as long as they are compatible with the Platform API.
 
-Ví dụ:
+Examples:
 
-- **Spock 2.x** dùng JUnit Platform engine cho Spock specifications.
-- Một custom/internal test engine có thể dùng `TestEngine` SPI do Gradle test task khám phá.
-- JUnit Platform Suite Engine có thể chạy suite selectors/declarations khi các artifacts và engines cần thiết có mặt.
+- **Spock 2.x** uses a JUnit Platform engine for Spock specifications.
+- A custom or internal test engine can implement the `TestEngine` SPI to be discovered by Gradle's `Test` task.
+- The JUnit Platform Suite Engine can run suite selectors and declarations when the necessary artifacts and engines are present.
 
-**Nguyên tắc chung:** engine phải nằm trên `testRuntimeClasspath`, tương thích với Platform/Launcher APIs, có descriptor đăng ký đúng, và framework cần đủ compile/runtime dependencies. Không tự suy rằng “JUnit Platform” chỉ đồng nghĩa với Jupiter.
+**General rule:** the engine must be on `testRuntimeClasspath`, be compatible with the Platform/Launcher APIs, have its descriptor properly registered, and the framework must have complete compile/runtime dependencies. Never assume “JUnit Platform” only means Jupiter.
 
-Với JUnit Platform Suite, có thể khai báo `@Suite` và selectors thông qua `junit-platform-suite` modules; đây là một mô hình tổ chức suite **khác** với `@Tag` filters được viết trực tiếp ở Gradle task. Khi thêm suite engine, cần kiểm tra tránh chạy trùng tests vừa do suite vừa do trực tiếp engine discovery nếu configuration cho phép.
+With JUnit Platform Suite, you can declare `@Suite` and selectors via `junit-platform-suite` modules; this is a suite organization model **different from** `@Tag` filters written directly on a Gradle task. When adding the suite engine, check that tests are not executed twice—once by the suite and once by direct engine discovery—if the configuration permits both.
 
-### 11.1. Xung đột ID hoặc API version
+### 11.1. ID Conflicts or API Version Mismatches
 
-Nếu có hai engine implementations trùng `getId()` hoặc một engine được biên dịch với Platform API không tương thích, Launcher có thể fail khi khởi tạo/discover. Giải pháp là loại engine thừa, căn chỉnh BOM/framework dependencies, xem `testRuntimeClasspath` và release notes; không tắt fail-on-no-tests để che lỗi.
+If two engine implementations share the same `getId()` or an engine was compiled against an incompatible Platform API, the Launcher may fail during initialization or discovery. The fix is to remove the duplicate engine, align BOM/framework dependencies, inspect `testRuntimeClasspath`, and check release notes; do not disable fail-on-no-tests to hide the error.
 
-### 11.2. Nhận biết engine đã được tải
+### 11.2. Verifying an Engine Was Loaded
 
-Khi cần chẩn đoán:
+When diagnosing:
 
 ```bash
 ./gradlew dependencies --configuration testRuntimeClasspath
@@ -709,11 +709,11 @@ Khi cần chẩn đoán:
 ./gradlew dependencyInsight --dependency junit-vintage-engine --configuration testRuntimeClasspath
 ```
 
-Trong demo ban đầu không có Vintage, report `dependencyInsight` cho Vintage có thể không có kết quả — **đó là điều đúng** cho Jupiter-only setup. Nếu engine được thêm rồi nhưng vẫn không chạy, kiểm tra filters, source classes, plugin và Test task classpath.
+In the initial demo without Vintage, the `dependencyInsight` report for Vintage may return no results — **that is correct** for a Jupiter-only setup. If an engine was added yet tests still do not run, check filters, source classes, plugins, and the `Test` task classpath.
 
-**Dependency report phản ánh module graph**, không trực tiếp chứng minh test engine đã khám phá test nào. Cần chạy test và xem report/XML/logs để kết luận.
+**Dependency reports reflect the module graph**; they do not directly prove the test engine discovered any tests. You must run the tests and inspect reports/XML/logs to conclude.
 
-## 12. Test discovery, execution và report là ba pha khác nhau
+## 12. Test Discovery, Execution, and Reporting Are Three Distinct Phases
 
 ```text
 src/test/java sources
@@ -741,35 +741,35 @@ Engines execute selected test invocations
 Gradle test results XML + HTML, CI reporting
 ```
 
-Các tình huống khác nhau:
+Different failure scenarios:
 
-- `compileTestJava FAILED` vì import `org.junit.jupiter.api.Test` không tồn tại: **test compile classpath thiếu API**.
-- `test` không khởi chạy được do thiếu Launcher hoặc engine: **test runtime classpath/framework configuration**.
-- Gradle báo `NO-SOURCE`: có thể không có source/test classes tương ứng; **không chứng minh engine đã chạy đúng**.
-- `test` chạy nhưng 0 discovered: filters, annotations, engine hoặc class layout có vấn đề.
-- Test discovered và executed rồi fail assertion: **code/test behavior**, không phải engine absence.
-- Task `UP-TO-DATE`: Gradle có thể không chạy test JVM ở invocation này vì inputs/outputs không thay đổi; dùng `--rerun-tasks` nếu cần quan sát thực thi.
-- Tests thành công nhưng báo cáo CI không xuất hiện: có thể do đường XML/reporting, cấu hình CI, hoặc task test chưa được gọi.
+- `compileTestJava FAILED` because `import org.junit.jupiter.api.Test` does not exist: **test compile classpath is missing the API**.
+- `test` fails to launch due to missing Launcher or engine: **test runtime classpath/framework configuration**.
+- Gradle reports `NO-SOURCE`: corresponding source/test classes may be absent; **does not prove the engine ran properly**.
+- `test` runs but 0 discovered: problem with filters, annotations, engine, or class layout.
+- Tests discovered and executed, then fail assertion: **code/test behavior**, not a missing engine.
+- Task `UP-TO-DATE`: Gradle may skip running the test JVM in this invocation because inputs/outputs are unchanged; use `--rerun-tasks` to observe execution.
+- Tests pass yet CI reports do not appear: may be XML/reporting paths, CI configuration, or the test task was not invoked.
 
-## 13. `No tests found` và `No tests discovered`: chẩn đoán đúng
+## 13. `No tests found` and `No tests discovered`: Proper Diagnosis
 
-Khi gặp thông báo “No tests found for given includes”:
+When encountering “No tests found for given includes”:
 
-1. Xác nhận Gradle Test task đúng project/source set. `./gradlew projects`, `./gradlew :app:tasks --all`.
-2. Kiểm tra source có trong `src/test/java` và `compileTestJava` chạy.
-3. Xem import annotation: Jupiter `org.junit.jupiter.api.Test` hay JUnit 4 `org.junit.Test`?
-4. Kiểm tra `useJUnitPlatform()` hoặc suite DSL.
-5. Xem `testRuntimeClasspath` có `junit-jupiter-engine`/`junit-vintage-engine` tương ứng không.
-6. Xem `--tests`, `includeTags`/`excludeTags`, `includeEngines`/`excludeEngines` có vô tình loại test không.
-7. Chạy test với filter nhỏ nhất có ý nghĩa và xem HTML/XML reports.
-8. Nếu project dùng custom `Test` task, kiểm tra `testClassesDirs`, `classpath` và source set liên quan.
+1. Confirm the Gradle `Test` task belongs to the right project/source set: `./gradlew projects`, `./gradlew :app:tasks --all`.
+2. Verify sources are in `src/test/java` and `compileTestJava` runs.
+3. Check the annotation import: Jupiter `org.junit.jupiter.api.Test` or JUnit 4 `org.junit.Test`?
+4. Check `useJUnitPlatform()` or the suite DSL.
+5. Check whether `testRuntimeClasspath` contains `junit-jupiter-engine`/`junit-vintage-engine` as needed.
+6. Check whether `--tests`, `includeTags`/`excludeTags`, or `includeEngines`/`excludeEngines` inadvertently excluded the tests.
+7. Run tests with the minimal meaningful filter and inspect HTML/XML reports.
+8. If the project uses a custom `Test` task, check `testClassesDirs`, `classpath`, and the associated source set.
 
-**Phân biệt hai chế độ fail:**
+**Distinguish two failure modes:**
 
-- `Test.filter.failOnNoMatchingTests` điều khiển lỗi khi **test filtering** yêu cầu các tests không tìm thấy.
-- `Test.failOnNoDiscoveredTests` (Property<Boolean> trên Gradle hiện hành, mặc định true khi có test sources) kiểm soát trường hợp **test sources có nhưng Platform không discover test nào**.
+- `Test.filter.failOnNoMatchingTests` controls failing when **test filtering** requests tests that cannot be found.
+- `Test.failOnNoDiscoveredTests` (`Property<Boolean>` in current Gradle, defaulting to `true` when test sources exist) controls the case where **test sources exist but the Platform discovers zero tests**.
 
-Ví dụ configuration:
+Configuration example:
 
 ```kotlin
 tasks.named<Test>("test") {
@@ -781,41 +781,41 @@ tasks.named<Test>("test") {
 }
 ```
 
-Đây là một đoạn **cấu hình cho Gradle có hỗ trợ `failOnNoDiscoveredTests`**; kiểm tra Wrapper nếu build cũ hơn. Không bật hai cờ với hy vọng chúng sẽ **tạo ra test** — chúng chỉ đảm bảo lỗi không bị im lặng.
+This is a **configuration snippet for Gradle versions supporting `failOnNoDiscoveredTests`**; check your Wrapper if using an older build. Do not turn on both flags hoping they will **create tests** — they only ensure silent failures are prevented.
 
-**Không nên** sửa `No tests found` bằng cách đặt cả hai false trong CI. Làm vậy có thể khiến một test suite trống được báo success.
+**Do not** fix `No tests found` by setting both to `false` in CI. Doing so can allow an empty test suite to report success.
 
-### 13.1. `scanForTestClasses` không chữa lỗi Platform
+### 13.1. `scanForTestClasses` Does Not Fix Platform Issues
 
-Theo tài liệu Gradle, khi dùng **JUnit Platform**, chỉ patterns `includes`/`excludes` được dùng cho lớp test; `scanForTestClasses` không có tác dụng như với JUnit 3/4 detection. Đừng liên tục bật/tắt `scanForTestClasses` để tìm Jupiter tests. Thay vào đó xác minh engine, annotations và các selectors/filters thực sự.
+According to Gradle documentation, when using **JUnit Platform**, only `includes`/`excludes` patterns are used for test classes; `scanForTestClasses` does not operate the same way as with JUnit 3/4 detection. Do not repeatedly toggle `scanForTestClasses` to locate Jupiter tests. Instead, verify the engine, annotations, and actual selectors/filters.
 
-### 13.2. Class name không nhất thiết kết thúc bằng `Test`
+### 13.2. Class Names Do Not Have to End with `Test`
 
-JUnit Jupiter có thể discover test methods trong class package-private như `CalculatorTest`; mặc định không nên dựa hoàn toàn vào hậu tố `Test` khi phân tích engine. Tuy nhiên một build có **custom Gradle include patterns**, filters hoặc tools có thể chỉ chạy tên lớp theo convention. Hãy đọc source sets/`test` configuration thực tế.
+JUnit Jupiter can discover test methods in a package-private class like `CalculatorTest`; by default, do not rely solely on a `Test` suffix when analyzing engine discovery. However, a build with **custom Gradle include patterns**, filters, or tools might only run class names matching a convention. Read the actual source sets and `test` configuration.
 
-## 14. Chẩn đoán lỗi Runtime classpath và engine
+## 14. Diagnosing Runtime Classpath and Engine Errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| `Cannot create Launcher without at least one TestEngine` | Có launcher nhưng không có engine implementation tương thích | Thêm `junit-jupiter-engine`/`junit-vintage-engine` hoặc aggregator đúng |
-| `TestEngine with ID 'junit-jupiter' failed to discover tests` | API/engine/launcher mismatch, classpath, lỗi initialization | Đồng bộ BOM và xem `--stacktrace`/cause gốc |
-| `NoClassDefFoundError: ...junit/platform/...` | Thiếu hoặc lệch JUnit Platform module ở runtime | Xem `testRuntimeClasspath`/dependencyInsight, BOM |
-| Jupiter `@Test` compile nhưng bị bỏ qua | Quên `useJUnitPlatform()` hoặc thiếu Jupiter engine | Chọn Platform và thêm engine runtime |
-| JUnit 4 tests không chạy sau chuyển sang Platform | Chưa có Vintage engine, JUnit 4 API bị loại | Thêm `junit-vintage-engine` và JUnit4 API khi migration |
-| `No tests found for given includes` | `--tests` filter pattern sai hoặc bị kết hợp tag/engine filters | Bỏ filters tạm, chạy class-level, kiểm tra tên/package |
-| Tests báo `NO-SOURCE` | Không có compiled test classes trong source set | Kiểm tra `src/test/java`, `compileTestJava`, task |
-| Test class có Jupiter annotation nhưng Gradle vẫn nhìn JUnit 4 | Task chưa chọn Platform adapter | Kiểm tra `useJUnitPlatform()` trên đúng Test task |
-| Có `junit-platform-engine` mà không chạy test | Chỉ có SPI, chưa có implementation | Thêm `junit-jupiter-engine` hoặc engine khác |
-| Một module kéo JUnit Platform 1.x khác phiên bản | Version alignment bị lệch vì dependency graph | Bật BOM đúng, dùng `dependencyInsight` và constraints |
-| Test có chạy trong IDE nhưng Gradle CLI không chạy | IDE runner/classpath khác Gradle Test task | Chọn Gradle runner, đối chiếu `testRuntimeClasspath` |
-| `failOnNoDiscoveredTests` phát hiện 0 tests | Engine/filters/configuration tạo suite trống | Xác minh tests thực có và các filters |
-| Vintage chạy nhưng custom runner JUnit4 fail | Runner/Rules hoặc framework integration không tương thích | Giữ JUnit4 runner riêng trong migration, sửa extension |
-| JUnit Jupiter @Tag filter không tác dụng như tưởng | Chỉ dùng `@Tag` cho Jupiter test; engine khác khác semantics | Xem engine/tag descriptors thực tế |
-| `Test worker exited unexpectedly` | JVM args/heap/agent/native crash hoặc framework crash | `--info`/`--stacktrace`, test logs, worker JVM settings |
-| Dùng `includeEngines("junit-vintage")` nhưng chỉ có Jupiter tests | Không có tests dành cho engine được chọn | Bỏ filter/đảm bảo Vintage tests và engine runtime |
-| CI chạy 0 tests sau migration vẫn xanh | Fail-on-no-tests bị tắt hoặc custom tasks không chạy | Bật fail flags, kiểm số lượng tests, gate HTML/XML reports |
+| `Cannot create Launcher without at least one TestEngine` | Launcher present but no compatible engine implementation | Add `junit-jupiter-engine`/`junit-vintage-engine` or the right aggregator |
+| `TestEngine with ID 'junit-jupiter' failed to discover tests` | API/engine/launcher mismatch, classpath, initialization error | Align BOM and inspect `--stacktrace`/root cause |
+| `NoClassDefFoundError: ...junit/platform/...` | Missing or mismatched JUnit Platform module at runtime | Inspect `testRuntimeClasspath`/`dependencyInsight`, BOM |
+| Jupiter `@Test` compiles but is ignored | Forgot `useJUnitPlatform()` or missing Jupiter engine | Enable Platform and add runtime engine |
+| JUnit 4 tests stop running after switching to Platform | Missing Vintage engine, JUnit 4 API removed | Add `junit-vintage-engine` and JUnit 4 API during migration |
+| `No tests found for given includes` | Wrong `--tests` pattern or combined with tag/engine filters | Remove temporary filters, run at class level, check names/packages |
+| Tests report `NO-SOURCE` | No compiled test classes in source set | Check `src/test/java`, `compileTestJava`, task |
+| Test class has Jupiter annotation but Gradle still expects JUnit 4 | Task has not selected the Platform adapter | Check `useJUnitPlatform()` on the right `Test` task |
+| `junit-platform-engine` present yet no tests run | Only the SPI is present, no implementation | Add `junit-jupiter-engine` or another engine |
+| A module pulls a different JUnit Platform 1.x version | Version alignment broken in dependency graph | Enable BOM properly, use `dependencyInsight` and constraints |
+| Tests run in IDE but not via Gradle CLI | IDE runner/classpath differs from Gradle `Test` task | Select Gradle runner, compare `testRuntimeClasspath` |
+| `failOnNoDiscoveredTests` detects 0 tests | Engine/filters/configuration leave suite empty | Verify tests actually exist and inspect filters |
+| Vintage runs but a custom JUnit 4 runner fails | Incompatible Runner/Rules or framework integration | Keep separate JUnit 4 runner during migration or update extension |
+| JUnit Jupiter `@Tag` filter does not behave as expected | `@Tag` only applies to Jupiter tests; other engines have different semantics | Check actual engine/tag descriptors |
+| `Test worker exited unexpectedly` | JVM args/heap/agent/native crash or framework crash | `--info`/`--stacktrace`, test logs, worker JVM settings |
+| Using `includeEngines("junit-vintage")` with only Jupiter tests | No tests for the selected engine | Remove filter or ensure Vintage tests and engine runtime exist |
+| CI runs 0 tests after migration yet stays green | Fail-on-no-tests disabled or custom tasks not run | Enable fail flags, verify test counts, gate HTML/XML reports |
 
-### 14.1. Quy trình lệnh ngắn khi test mất tích
+### 14.1. Short Command Workflow When Tests Go Missing
 
 ```bash
 ./gradlew --version
@@ -826,13 +826,13 @@ JUnit Jupiter có thể discover test methods trong class package-private như `
 ./gradlew test --tests example.math.CalculatorTest --stacktrace
 ```
 
-Trên Windows thay `./gradlew` bằng `.\gradlew.bat`. Một build multi-project cần thêm `:module:test` và `:module:dependencies` đúng đường dẫn. Không dùng root test report để kết luận tất cả subprojects đã chạy nếu chỉ gọi một task con.
+On Windows, replace `./gradlew` with `.\gradlew.bat`. A multi-project build requires scoped paths like `:module:test` and `:module:dependencies`. Do not use the root test report to conclude all subprojects ran if only one subproject task was invoked.
 
-Khi lỗi discovery xuất hiện, đọc **root cause** trong stack trace trước khi tăng memory hoặc sửa test naming. Nhiều lỗi do conflict dependencies/platform APIs chứ không phải assertions của test.
+When discovery errors occur, read the **root cause** in the stack trace before increasing memory or renaming tests. Many errors stem from dependency or Platform API conflicts rather than test assertions.
 
-## 15. JVM Test Suite plugin so với `tasks.named<Test>("test")`
+## 15. JVM Test Suite Plugin vs. `tasks.named<Test>("test")`
 
-Gradle hiện đại có **JVM Test Suite** model để khai báo test suites rõ ràng:
+Modern Gradle provides the **JVM Test Suite** model for declaring test suites clearly:
 
 ```kotlin
 plugins {
@@ -848,28 +848,28 @@ testing {
 }
 ```
 
-Đây là **một phương án cấu hình thay thế** cho demo thủ công, không dán chồng nếu sẽ gây trùng version/framework settings. `java` plugin cung cấp các DSL types liên quan trong build hiện đại. `useJUnitJupiter("5.14.1")` cấu hình Jupiter framework cho suite theo cơ chế Gradle, giảm một phần khai báo dependencies/test framework thủ công.
+This is an **alternative configuration approach** to the manual demo; do not stack both if it causes duplicate version or framework settings. The `java` plugin provides the related DSL types in modern builds. `useJUnitJupiter("5.14.1")` configures the Jupiter framework for the suite using Gradle's mechanism, reducing manual dependency and framework boilerplate.
 
-Phải phân biệt:
+Distinguish clearly:
 
-- Gradle **`JvmTestSuite`** quản lý **source set/task/dependencies của một suite** (ví dụ unit vs integration).
-- JUnit Platform **TestEngine** chạy test descriptors trong task mà Gradle cung cấp.
-- JUnit Platform **Suite Engine** chạy test suite annotations/selectors theo JUnit Platform.
+- Gradle **`JvmTestSuite`** manages the **source set, task, and dependencies of a suite** (e.g., unit vs. integration).
+- JUnit Platform **`TestEngine`** executes test descriptors inside the task provided by Gradle.
+- JUnit Platform **Suite Engine** executes `@Suite` annotations and selectors under JUnit Platform.
 
-Ba từ “suite”/“engine” ở ba lớp khác nhau; không dùng `@Suite` để mong tự tạo Gradle `integrationTest` task.
+These three uses of “suite”/“engine” operate at three different layers; do not use `@Suite` expecting it to create a Gradle `integrationTest` task.
 
-### 15.1. Tách unit và integration tests
+### 15.1. Separating Unit and Integration Tests
 
-Một hệ thống có thể dùng source `src/test/java` cho unit tests và `src/integrationTest/java` cho integration. Thay vì chỉ dựa vào tags:
+A system may use `src/test/java` for unit tests and `src/integrationTest/java` for integration tests. Instead of relying solely on tags:
 
-- Tạo `integrationTest` JVM test suite thông qua `testing.suites.register<JvmTestSuite>("integrationTest")` theo Gradle docs.
-- Chọn `useJUnitJupiter(...)` cho suite đó hoặc cấu hình `Test.useJUnitPlatform()` trên target tasks.
-- Khai báo integration dependencies/runtime classpath riêng.
-- Cho `check` phụ thuộc integration test task khi đó là policy.
-- Không tự giả định mọi custom suite **tự chạy** khi gọi `./gradlew test`.
-- Đặt output reports riêng để CI biết suites nào pass/fail.
+- Create an `integrationTest` JVM test suite via `testing.suites.register<JvmTestSuite>("integrationTest")` per Gradle docs.
+- Choose `useJUnitJupiter(...)` for that suite or configure `Test.useJUnitPlatform()` on target tasks.
+- Declare integration dependencies and runtime classpath separately.
+- Make `check` depend on the integration test task when policy requires it.
+- Do not assume custom suites **run automatically** when invoking `./gradlew test`.
+- Keep output reports separate so CI knows which suites passed or failed.
 
-Một mẫu cấu hình **phải đặt trong project có Java/JVM Test Suite support**:
+An architectural pattern that **must be placed inside a project with Java/JVM Test Suite support**:
 
 ```kotlin
 testing {
@@ -895,11 +895,11 @@ tasks.named("check") {
 }
 ```
 
-Đây là **mẫu kiến trúc cần tích hợp vào project thật**, không phải toàn bộ runnable build script. Khi cấu hình JVM Test Suite, cần xác minh API của Gradle Wrapper đang dùng, source set `src/integrationTest/java`, task và dependency graph. Custom suites có hành vi dependency inheritance riêng, không mặc định nhận toàn bộ `testImplementation` của unit tests.
+This is an **architectural pattern to integrate into a real project**, not a complete runnable build script. When configuring JVM Test Suite, verify the API of your Gradle Wrapper, the `src/integrationTest/java` source set, tasks, and dependency graph. Custom suites have their own dependency inheritance behavior and do not inherit all of unit tests' `testImplementation` by default.
 
-### 15.2. Khi nào chỉ cần một `test` task?
+### 15.2. When Is One `test` Task Enough?
 
-Với thư viện nhỏ có tất cả tests dùng Jupiter và không có isolation requirements, cấu hình thủ công ở phần 6 là đủ:
+For a small library where all tests use Jupiter and have no isolation requirements, the manual configuration in Section 6 is sufficient:
 
 ```kotlin
 tasks.named<Test>("test") {
@@ -907,56 +907,56 @@ tasks.named<Test>("test") {
 }
 ```
 
-Khi cần integration/migration/compatibility matrices, tạo thêm suites hoặc Test tasks riêng cho mục đích rõ ràng; tránh chỉ đặt `includeTags` nhiều lần trên một task rồi nghĩ chúng là nhiều suites độc lập.
+When integration, migration, or compatibility matrices are needed, create additional suites or separate `Test` tasks for explicit purposes; avoid simply applying `includeTags` multiple times on one task and treating them as independent suites.
 
-## 16. Test lifecycle, extensions, parameterized và dynamic tests
+## 16. Test Lifecycle, Extensions, Parameterized, and Dynamic Tests
 
-### 16.1. Jupiter lifecycle annotations
+### 16.1. Jupiter Lifecycle Annotations
 
-Jupiter sử dụng:
+Jupiter uses:
 
 ```java
 @BeforeEach
 void prepare() {
-    // Chuẩn bị fixture cho từng invocation.
+    // Prepare fixture for each invocation.
 }
 
 @AfterEach
 void cleanup() {
-    // Dọn dẹp fixture sau từng invocation.
+    // Clean up fixture after each invocation.
 }
 ```
 
-Đây là **mẫu method bên trong Jupiter test class**, cần import `org.junit.jupiter.api.BeforeEach`/`AfterEach`. Chúng không thuộc `org.junit.Before`/`After` của JUnit 4. `@BeforeAll`/`@AfterAll` có quy tắc static/non-static theo lifecycle `PER_METHOD` hoặc `PER_CLASS`, không nên thay vì cần dọn database một lần mà không xét concurrency.
+This is a **method pattern inside a Jupiter test class**, requiring imports `org.junit.jupiter.api.BeforeEach` and `AfterEach`. They are distinct from JUnit 4's `org.junit.Before`/`After`. `@BeforeAll`/`@AfterAll` have static/non-static rules depending on `PER_METHOD` or `PER_CLASS` lifecycle and should not be substituted blindly when cleaning a database once without considering concurrency.
 
-### 16.2. Extensions Jupiter không phải engines
+### 16.2. Jupiter Extensions Are Not Engines
 
-Một extension implements Jupiter `Extension` SPI, chẳng hạn `BeforeEachCallback` hoặc `ParameterResolver`, **chạy bên trong Jupiter engine**. Nó không phải JUnit Platform `TestEngine` độc lập. Đăng ký bằng `@ExtendWith` hoặc cơ chế auto-detection được cấu hình.
+An extension implements Jupiter's `Extension` SPI, such as `BeforeEachCallback` or `ParameterResolver`, and **runs inside the Jupiter engine**. It is not a standalone JUnit Platform `TestEngine`. Register it with `@ExtendWith` or configured auto-detection.
 
-Ví dụ `@ExtendWith(SomeExtension.class)` chỉ hợp lệ nếu extension class đã tồn tại trên test classpath. Việc gắn extension không thể chữa thiếu `junit-jupiter-engine`.
+For instance, `@ExtendWith(SomeExtension.class)` is only valid if the extension class is on the test classpath. Attaching an extension cannot fix a missing `junit-jupiter-engine`.
 
-### 16.3. Parameterized tests
+### 16.3. Parameterized Tests
 
-`@ParameterizedTest` + `@CsvSource`, `@MethodSource` hay `@ValueSource` cần `junit-jupiter-params`. Trong demo đã có params ở `testImplementation`.
+`@ParameterizedTest` + `@CsvSource`, `@MethodSource`, or `@ValueSource` requires `junit-jupiter-params`. The demo already includes `params` in `testImplementation`.
 
-Nếu compile báo không tìm `org.junit.jupiter.params.ParameterizedTest`, thêm `junit-jupiter-params` vào compile classpath (hoặc dùng Jupiter aggregator). Nếu method xuất hiện thành nhiều invocations, CI report count có thể cao hơn số methods `@Test`. Không nhầm đó là chạy trùng engine.
+If compilation fails to find `org.junit.jupiter.params.ParameterizedTest`, add `junit-jupiter-params` to the compile classpath (or use the Jupiter aggregator). When a method produces multiple invocations, CI report counts can exceed the number of `@Test` methods. Do not mistake this for running a duplicate engine.
 
-### 16.4. Dynamic tests và factory
+### 16.4. Dynamic Tests and Factories
 
-Jupiter `@TestFactory` có thể trả `DynamicTest` hoặc streams. Chúng được discover/execute theo model của Jupiter; display names và reporting có thể khác methods tĩnh. Khi lọc qua Gradle `--tests` ở mức method, cần kiểm tra Gradle/JUnit version vì dynamic descriptor matching không giống test method thông thường.
+Jupiter `@TestFactory` can return `DynamicTest` instances or streams. They are discovered and executed under Jupiter's model; display names and reporting may differ from static methods. When filtering via Gradle `--tests` at the method level, check your Gradle/JUnit versions because dynamic descriptor matching differs from regular test methods.
 
-Đừng dùng một Jupiter test method làm “tạo tasks Gradle mới”: discovery/execution của tests xảy ra **trong Test worker**, sau configuration phase của Gradle.
+Do not use a Jupiter test method to “create new Gradle tasks”: test discovery and execution happen **inside the Test worker**, after Gradle's configuration phase.
 
-## 17. Parallel execution, isolation và hiệu năng
+## 17. Parallel Execution, Isolation, and Performance
 
-Có **hai tầng song song** độc lập:
+There are **two independent levels of parallelism**:
 
-| Tầng | Điều khiển | Thực thi |
+| Level | Controlled By | Execution |
 | --- | --- | --- |
-| Gradle Test task forks | `maxParallelForks`, `forkEvery` | Nhiều JVM worker processes, mỗi worker có classloader/test runtime |
-| JUnit Jupiter parallel execution | `junit.jupiter.execution.parallel.enabled` và mode settings | Nhiều test executions/threads **trong** JUnit Platform engine |
+| Gradle Test task forks | `maxParallelForks`, `forkEvery` | Multiple JVM worker processes, each with its own classloader/test runtime |
+| JUnit Jupiter parallel execution | `junit.jupiter.execution.parallel.enabled` and mode settings | Multiple test executions/threads **inside** the JUnit Platform engine |
 
-Một cấu hình Gradle Test task:
+A Gradle `Test` task configuration:
 
 ```kotlin
 tasks.named<Test>("test") {
@@ -967,26 +967,26 @@ tasks.named<Test>("test") {
 }
 ```
 
-Một file `src/test/resources/junit-platform.properties` có thể bật Jupiter parallel execution riêng:
+A `src/test/resources/junit-platform.properties` file can enable Jupiter parallel execution separately:
 
 ```properties
 junit.jupiter.execution.parallel.enabled = true
 junit.jupiter.execution.parallel.mode.default = concurrent
 ```
 
-Nếu cả hai được bật, có thể tạo **nhiều worker JVM, mỗi JVM chạy nhiều test threads**, làm tăng tải CPU, RAM và khả năng race. Không bật đồng thời chỉ vì thấy tests chạy nhanh hơn trên laptop; nên kiểm tra test isolation, tài nguyên CI, database ports/files và locks.
+If both are enabled, **multiple worker JVMs, each running multiple test threads**, can be active, increasing CPU/RAM load and race risk. Do not turn both on merely because tests run faster on a laptop; verify test isolation, CI resources, database ports/files, and locks.
 
-### 17.1. Test worker JVM không phải Gradle Daemon JVM
+### 17.1. The Test Worker JVM Is Not the Gradle Daemon JVM
 
-Task `Test` chạy test trong JVM forked riêng. `maxHeapSize`/`jvmArgs` trên Test quản lý test worker, không điều chỉnh `org.gradle.jvmargs` của Gradle Daemon. Java toolchain chọn `javaLauncher` cho worker; JUnit engine chỉ là library trong process đó. Vì vậy thay JDK của Gradle Daemon không tự giải quyết engine version mismatch trong `testRuntimeClasspath`.
+The `Test` task runs tests in a separate forked JVM. `maxHeapSize`/`jvmArgs` on `Test` govern the test worker, not `org.gradle.jvmargs` of the Gradle Daemon. The Java toolchain selects `javaLauncher` for the worker; JUnit engines are simply libraries inside that process. Changing the Gradle Daemon's JDK will not fix an engine version mismatch on `testRuntimeClasspath`.
 
-### 17.2. Không dùng `forkEvery=1` làm thuốc chữa
+### 17.2. Do Not Use `forkEvery=1` as a Cure-All
 
-`forkEvery` có thể giúp cô lập leaks/static global state nhưng tốn startup time; nó không sửa classpath thiếu engine, không sửa Jupiter/Vintage version mismatch, cũng không bảo đảm test framework thread-safe. Ưu tiên sửa test fixtures và state management.
+`forkEvery` can help isolate leaks or static global state at the cost of startup time; it does not fix a classpath missing an engine, does not fix a Jupiter/Vintage version mismatch, and does not make a test framework thread-safe. Prefer fixing test fixtures and state management.
 
-## 18. CI, báo cáo và xác nhận không mất tests
+## 18. CI, Reporting, and Verifying No Tests Are Lost
 
-Với demo Jupiter-only, một pipeline cơ bản:
+For the Jupiter-only demo, a basic pipeline:
 
 ```bash
 ./gradlew --version
@@ -994,64 +994,64 @@ Với demo Jupiter-only, một pipeline cơ bản:
 ./gradlew test --rerun-tasks --info
 ```
 
-Dòng `--dependency-verification strict` **chỉ phù hợp khi build đã có verification metadata được thiết lập đầy đủ**; demo mới chưa có `gradle/verification-metadata.xml` thì không cần áp dụng ngay. Với môi trường học tập, lệnh cốt lõi là:
+`--dependency-verification strict` is **only suitable when the build already has verification metadata fully set up**; a brand-new demo without `gradle/verification-metadata.xml` does not need it immediately. In a learning environment, the core command is:
 
 ```bash
 ./gradlew clean test
 ```
 
-Trong CI của dự án thật:
+In real-project CI:
 
-1. Pin **Gradle Wrapper** và JDK/toolchains; tránh runner có môi trường Java ngầm định khác.
-2. Resolve và kiểm tra JUnit dependencies với BOM, không tự mix phiên bản platform/engine.
-3. Tạo test report XML/HTML để CI ingest; publish kết quả test dưới dạng artifact.
-4. Bật failure khi **tests có source nhưng không được discover** để tránh green build giả.
-5. Nếu migration Vintage → Jupiter, so **số test invocations** và coverage trước/sau.
-6. Phân tách integration test suite khi có hạ tầng riêng, tránh chạy database/network trong unit suite.
-7. Giới hạn parallel forks/threads theo quota CI, tránh tests flaky.
-8. Không đặt secret vào test system properties/logs hoặc standard output.
-9. Nâng Gradle/JUnit/IDE version qua PR có review; test lại discovery, engine behavior và classpath.
-10. Nếu project có `junit-platform.properties`, commit và review nó như một phần behavior của tests.
+1. Pin the **Gradle Wrapper** and JDK/toolchains; avoid runners with an implicit differing Java environment.
+2. Resolve and verify JUnit dependencies with a BOM; never manually mix platform/engine versions.
+3. Generate XML/HTML test reports for CI ingestion; publish test results as artifacts.
+4. Enable failure when **test sources exist but zero tests are discovered** to prevent false-green builds.
+5. During Vintage → Jupiter migration, compare **test invocation counts** and coverage before and after.
+6. Separate integration test suites when dedicated infrastructure is involved, avoiding running database/network tests inside the unit suite.
+7. Cap parallel forks/threads according to CI quotas to prevent flaky tests.
+8. Never put secrets in test system properties, logs, or standard output.
+9. Upgrade Gradle/JUnit/IDE versions via reviewed PRs; re-verify discovery, engine behavior, and classpaths.
+10. If the project has `junit-platform.properties`, commit and review it as part of test behavior.
 
-### 18.1. Không dựa vào một dấu hiệu duy nhất
+### 18.1. Do Not Rely on a Single Signal
 
-- `BUILD SUCCESSFUL` không nhất thiết chứng minh mọi tests đã chạy đúng nếu filters/suites bị cấu hình sai.
-- `compileTestJava UP-TO-DATE` không có nghĩa `test` đã chạy.
-- `test SKIPPED/NO-SOURCE` không phải “all passed”.
-- Một class trong `src/test/java` không bảo đảm Jupiter/Vintage engine sẽ discover nó.
-- `--tests` chạy một class thành công không chứng minh các classes còn lại được chạy.
-- `testRuntimeClasspath` có engine không đồng nghĩa tests đã discover; cần reports.
-- IDE hiển thị test pass không tự đảm bảo Gradle CLI/CI chạy cùng launcher/engines.
+- `BUILD SUCCESSFUL` does not prove all tests ran properly if filters/suites are misconfigured.
+- `compileTestJava UP-TO-DATE` does not mean `test` ran.
+- `test SKIPPED/NO-SOURCE` is not “all passed”.
+- A class inside `src/test/java` is not guaranteed to be discovered by the Jupiter/Vintage engine.
+- Running one class successfully with `--tests` does not prove the remaining classes ran.
+- Having an engine on `testRuntimeClasspath` does not mean tests were discovered; inspect reports.
+- Passing tests in an IDE does not guarantee Gradle CLI/CI uses the same launcher and engines.
 
-## 19. Quy trình debug từ đầu đến cuối
+## 19. End-to-End Debugging Workflow
 
-**Bước 1 — kiểm tra Gradle/JDK:**
+**Step 1 — Check Gradle and JDK:**
 
 ```bash
 ./gradlew --version
 ./gradlew javaToolchains
 ```
 
-Nếu JVM không khởi động được, giải quyết Gradle/Java compatibility trước; chưa đến bước JUnit discovery.
+If the JVM fails to start, resolve Gradle/Java compatibility first before looking at JUnit discovery.
 
-**Bước 2 — xác định đúng project/Task:**
+**Step 2 — Identify the Right Project and Task:**
 
 ```bash
 ./gradlew tasks --all
 ./gradlew test --dry-run
 ```
 
-Với multi-project, dùng `./gradlew :module:tasks --all` và `./gradlew :module:test`. `--dry-run` chỉ xem task graph, **không thực thi JUnit**.
+For multi-project builds, use `./gradlew :module:tasks --all` and `./gradlew :module:test`. `--dry-run` only shows the task graph and **does not execute JUnit**.
 
-**Bước 3 — kiểm tra test sources:**
+**Step 3 — Check Test Sources:**
 
 ```bash
 ./gradlew clean compileTestJava
 ```
 
-Nếu Java compile fail, kiểm tra annotations/imports, `testImplementation` và source set. Compiler success chỉ chứng minh API compile đủ.
+If Java compilation fails, check annotations/imports, `testImplementation`, and source sets. Compiler success only proves the compile API is sufficient.
 
-**Bước 4 — kiểm tra runtime graph:**
+**Step 4 — Check the Runtime Graph:**
 
 ```bash
 ./gradlew dependencies --configuration testRuntimeClasspath
@@ -1059,106 +1059,106 @@ Nếu Java compile fail, kiểm tra annotations/imports, `testImplementation` v�
 ./gradlew dependencyInsight --dependency junit-platform-launcher --configuration testRuntimeClasspath
 ```
 
-Tìm đúng engine artifacts, BOM constraints, versions và runtime-only dependencies. Không dùng `implementation` thay cho `testRuntimeOnly` theo thói quen.
+Verify the right engine artifacts, BOM constraints, versions, and runtime-only dependencies. Do not routinely replace `testRuntimeOnly` with `implementation`.
 
-**Bước 5 — kiểm tra `useJUnitPlatform()` và filters.** Xem có plugin/convention logic ghi đè `useJUnit()` hoặc thêm `includeTags`/`includeEngines`? Có `--tests` trong CI command không? Một filter quá hẹp dễ loại toàn bộ suite.
+**Step 5 — Check `useJUnitPlatform()` and Filters.** Is any plugin or convention logic overriding `useJUnit()` or adding `includeTags`/`includeEngines`? Is `--tests` present in the CI command? An overly narrow filter easily excludes the entire suite.
 
-**Bước 6 — chạy thật để xem discovery:**
+**Step 6 — Run for Real to Observe Discovery:**
 
 ```bash
 ./gradlew test --rerun-tasks --info --stacktrace
 ```
 
-Đọc root cause, test worker logs, kết quả HTML/XML. Nếu launcher/engine lỗi, không sửa từng assertion.
+Read the root cause, test worker logs, and HTML/XML results. If the launcher/engine fails, do not edit individual assertions.
 
-**Bước 7 — test từng engine.** Nếu có cả Jupiter/Vintage, có thể tạm chọn `includeEngines("junit-jupiter")` hoặc `includeEngines("junit-vintage")` ở một branch test để khoanh vùng. Sau đó trả lại cấu hình chạy cả hai nếu migration còn cần.
+**Step 7 — Test Each Engine.** If both Jupiter and Vintage are present, temporarily select `includeEngines("junit-jupiter")` or `includeEngines("junit-vintage")` on a test branch to isolate the issue. Restore running both engines afterward if migration still requires it.
 
-**Bước 8 — xác nhận CI gate.** Chạy clean job, kiểm counts/coverage, fail-on-no-tests, artifacts reports và JDK. Dọn workaround sau khi xác minh nguyên nhân thay vì giữ `lenient`/`ignoreFailures` lâu dài.
+**Step 8 — Confirm the CI Gate.** Run a clean job and check counts/coverage, fail-on-no-tests, report artifacts, and JDK. Clean up workarounds once the cause is verified instead of leaving `lenient`/`ignoreFailures` in place long-term.
 
-## 20. Bảng các lỗi và anti-patterns
+## 20. Table of Errors and Anti-Patterns
 
-| Cấu hình/hành vi | Tại sao sai hoặc nguy hiểm? | Cách đúng |
+| Configuration / Behavior | Why Wrong or Dangerous? | Right Approach |
 | --- | --- | --- |
-| Chỉ dùng `testImplementation("junit-jupiter-api")` | Có compile API nhưng **không có runtime engine** | Thêm `junit-jupiter-engine`/aggregator |
-| Chỉ dùng `junit-platform-launcher` | Launcher không phải engine | Thêm ít nhất một `TestEngine` |
-| Có Jupiter engine nhưng dùng `useJUnit()` | Gradle dùng adapter cũ dành JUnit 3/4 | Dùng `useJUnitPlatform()` |
-| Nhập `includeEngines("junit-jupiter-engine")` | Sai ID, đó là artifact name | Dùng `"junit-jupiter"` |
-| Đặt JUnit dependencies trong `implementation` | Đưa test-only libraries vào main runtime classpath | Dùng `testImplementation`/`testRuntimeOnly` |
-| Trộn Jupiter 5.14.x và Platform 1.8.x | Có nguy cơ API linkage/NoSuchMethodError | Dùng đúng BOM/version alignment |
-| Di chuyển JUnit 4 tests nhưng gỡ Vintage sớm | Legacy tests không được khám phá | Duy trì Vintage tới khi migration hoàn tất |
-| Chỉ thấy `BUILD SUCCESSFUL` nên coi tất cả tests chạy | Filters/suites có thể chạy 0 test | Xem report counts và fail-on-no-tests |
-| `includeTags("fast")` nhưng tất cả tests untagged | Filter loại mọi test | Tag tests hoặc dùng `excludeTags("slow")` phù hợp |
-| Bật parallel Jupiter và Gradle forks không kiểm soát | Race/global state/CI quá tải | Thiết kế isolation và giới hạn concurrency |
-| Thêm `junit-platform.properties` vào nhiều jars | Có thể xung đột cấu hình | Một nguồn config rõ và review |
-| Cho Gradle `test` chạy Maven Surefire settings | Hai build systems có config độc lập | Cấu hình Gradle `Test.useJUnitPlatform`/classpath đúng |
-| Chạy `--tests` với tên package sai | Không match class/method | Kiểm tên class và source set thực tế |
-| Dùng `scanForTestClasses` để chữa Platform | Flag không hoạt động như JUnit 4 detector với Platform | Xem class includes/excludes, engine và annotations |
-| Tắt fail-on-no-tests để CI xanh | Che suite trống | Sửa discovery và bật fail flags |
-| Test report của lần chạy trước | Artifact cũ không chứng minh invocation hiện tại | `clean test` hoặc `--rerun-tasks test` |
-| Đổi `Test.maxHeapSize` khi thiếu engine | Heap không sinh ra engine | Kiểm runtime classpath |
-| Quên JUnit 4 API khi thêm Vintage | Legacy source không compile hoặc runtime thiếu API | Thêm `junit:junit:4.13.2` và Vintage |
-| Custom suite không chạy khi `./gradlew test` | Suite có task riêng, không tự thuộc task `test` | Thêm task dependency/check lifecycle theo policy |
-| IDE test runner dùng launcher khác | Kết quả IDE và CLI khác | Align IDE Gradle runner, BOM và classpath |
-| Coi `@ExtendWith` là một engine | Jupiter extension không phải Platform engine | Đảm bảo Jupiter engine/runtime, rồi đăng ký extension |
+| Using only `testImplementation("junit-jupiter-api")` | Has compile API but **no runtime engine** | Add `junit-jupiter-engine` or the aggregator |
+| Using only `junit-platform-launcher` | Launcher is not an engine | Add at least one `TestEngine` |
+| Having Jupiter engine while using `useJUnit()` | Gradle uses the legacy adapter for JUnit 3/4 | Use `useJUnitPlatform()` |
+| Passing `includeEngines("junit-jupiter-engine")` | Wrong ID; that is the artifact name | Use `"junit-jupiter"` |
+| Placing JUnit dependencies in `implementation` | Leaks test-only libraries into main runtime classpath | Use `testImplementation`/`testRuntimeOnly` |
+| Mixing Jupiter 5.14.x and Platform 1.8.x | Risk of API linkage errors / `NoSuchMethodError` | Use proper BOM/version alignment |
+| Migrating JUnit 4 tests while removing Vintage too early | Legacy tests are not discovered | Keep Vintage until migration is complete |
+| Seeing `BUILD SUCCESSFUL` and assuming all tests ran | Filters/suites might run 0 tests | Inspect report counts and fail-on-no-tests |
+| `includeTags("fast")` when all tests are untagged | Filter excludes every test | Tag tests or use `excludeTags("slow")` appropriately |
+| Enabling Jupiter parallel and Gradle forks unchecked | Races / shared global state / CI overload | Design isolation and bound concurrency |
+| Including `junit-platform.properties` in multiple JARs | May cause conflicting configuration | Keep one clear, reviewed config source |
+| Configuring Gradle `test` with Maven Surefire settings | Two build systems have independent configs | Configure Gradle `Test.useJUnitPlatform`/classpath properly |
+| Running `--tests` with the wrong package name | Does not match class/method | Check actual class names and source sets |
+| Using `scanForTestClasses` to fix Platform discovery | Flag does not act like a JUnit 4 detector under Platform | Check class includes/excludes, engine, and annotations |
+| Disabling fail-on-no-tests for green CI | Masks empty suites | Fix discovery and enable fail flags |
+| Using a test report from an earlier run | Stale artifacts do not prove the current invocation | `clean test` or `--rerun-tasks test` |
+| Changing `Test.maxHeapSize` when an engine is missing | Heap size does not conjure an engine | Inspect runtime classpath |
+| Forgetting JUnit 4 API when adding Vintage | Legacy sources fail to compile or runtime lacks API | Add `junit:junit:4.13.2` and Vintage |
+| Expecting custom suites to run on `./gradlew test` | Suites have separate tasks and are not part of `test` | Wire task dependencies / `check` lifecycle per policy |
+| IDE test runner using a different launcher | IDE and CLI results diverge | Align IDE Gradle runner, BOM, and classpath |
+| Treating `@ExtendWith` as an engine | A Jupiter extension is not a Platform engine | Ensure Jupiter engine/runtime, then register extension |
 
-## 21. Bài tập tự kiểm tra
+## 21. Self-Check Exercises
 
-1. **`useJUnitPlatform()` đã bật, nhưng chỉ có `junit-jupiter-api`: chạy được không?** Không đủ; test compile được nhưng thiếu Jupiter engine runtime. Thêm `junit-jupiter-engine` hoặc dùng Jupiter aggregator.
-2. **`junit-platform-engine` có phải là engine Jupiter không?** Không. Đây là Platform SPI/API; Jupiter implementation là `junit-jupiter-engine`.
-3. **Muốn giữ JUnit 4 tests khi chuyển sang Platform thì cần gì?** `junit:junit:4.13.2` cho API và `junit-vintage-engine` trên runtime classpath, cùng `useJUnitPlatform()`.
-4. **Jupiter TestEngine ID là gì?** `junit-jupiter`, không phải tọa độ Maven của engine.
-5. **Muốn chạy fast tests, chọn tag hay engine filter?** Dùng `includeTags("fast")` nếu fast là đặc tính của tests; engine filter giới hạn framework (Jupiter/Vintage).
-6. **Dùng `includeTags("fast")` có chạy untagged tests không?** Thông thường không; kiểm tra tag expressions/inheritance/filter khác.
-7. **Dùng `excludeTags("slow")` có giữ untagged tests không?** Có, nếu không bị filters khác loại.
-8. **Chạy `--tests example.math.CalculatorTest` có giới hạn engine không?** Không trực tiếp; nó lọc class/method, còn engines có trên runtime classpath và Platform filter quyết định.
-9. **Vì sao cần BOM khi dùng Jupiter + Vintage + Platform Launcher?** Để đồng bộ các artifact versions thuộc ba nhóm JUnit và giảm binary API mismatch.
-10. **Có JUnit Jupiter 5.14.1 thì Platform artifact phải là 5.14.1?** Không. JUnit BOM 5.14.1 align Platform artifacts vào 1.14.1.
-11. **`maxParallelForks=2` có nghĩa Jupiter chạy hai threads trong một JVM không?** Không. Đó là Gradle Test worker process forks; Jupiter parallel threads có settings riêng.
-12. **Test task outcome `UP-TO-DATE` có chạy JUnit engine ở invocation hiện tại không?** Thường không, task được Gradle skip; dùng `--rerun-tasks` khi cần quan sát.
-13. **`failOnNoDiscoveredTests` và `failOnNoMatchingTests` khác nhau?** Một kiểm 0 discovered tests khi có test sources, một kiểm filter không match; cả hai không tạo test.
-14. **Dùng `@Suite` của JUnit có tự tạo `integrationTest` Gradle task không?** Không; JUnit Suite Engine khác Gradle JVM Test Suite DSL.
-15. **Khi nào có thể gỡ Vintage khỏi build?** Khi đã chuyển hoặc loại bỏ mọi JUnit 3/4 tests cần chạy và CI xác minh counts/coverage không giảm bất ngờ.
+1. **`useJUnitPlatform()` is enabled, but only `junit-jupiter-api` is present: will tests run?** Not enough; tests compile, but the Jupiter runtime engine is missing. Add `junit-jupiter-engine` or use the Jupiter aggregator.
+2. **Is `junit-platform-engine` the Jupiter engine?** No. It is the Platform SPI/API; the Jupiter implementation is `junit-jupiter-engine`.
+3. **What is needed to keep JUnit 4 tests running when switching to Platform?** `junit:junit:4.13.2` for the API and `junit-vintage-engine` on the runtime classpath, together with `useJUnitPlatform()`.
+4. **What is the Jupiter `TestEngine` ID?** `junit-jupiter`, not the engine's Maven coordinates.
+5. **To run fast tests, choose a tag filter or an engine filter?** Use `includeTags("fast")` when “fast” is a property of the tests; engine filters restrict the framework (Jupiter/Vintage).
+6. **Does `includeTags("fast")` run untagged tests?** Normally no; verify tag expressions, inheritance, and other filters.
+7. **Does `excludeTags("slow")` keep untagged tests?** Yes, unless excluded by other filters.
+8. **Does running `--tests example.math.CalculatorTest` restrict the engine?** Not directly; it filters class/method names, while engines on the runtime classpath and Platform filters decide engine selection.
+9. **Why is a BOM needed when using Jupiter + Vintage + Platform Launcher?** To synchronize artifact versions across the three JUnit groups and reduce binary API mismatches.
+10. **With JUnit Jupiter 5.14.1, must the Platform artifact also be 5.14.1?** No. JUnit BOM 5.14.1 aligns Platform artifacts to 1.14.1.
+11. **Does `maxParallelForks=2` mean Jupiter runs two threads inside one JVM?** No. Those are Gradle `Test` worker process forks; Jupiter parallel threads have separate settings.
+12. **Does a `Test` task outcome of `UP-TO-DATE` run the JUnit engine in the current invocation?** Usually no, the task is skipped by Gradle; use `--rerun-tasks` when you need to observe execution.
+13. **How do `failOnNoDiscoveredTests` and `failOnNoMatchingTests` differ?** One checks for 0 discovered tests when test sources exist, the other checks when a filter matches nothing; neither creates tests.
+14. **Does using JUnit's `@Suite` automatically create an `integrationTest` Gradle task?** No; JUnit Suite Engine differs from Gradle's JVM Test Suite DSL.
+15. **When can Vintage be removed from the build?** Once all JUnit 3/4 tests that need to run have been migrated or removed and CI verifies counts/coverage have not dropped unexpectedly.
 
-## 22. Checklist trước khi merge
+## 22. Pre-Merge Checklist
 
-- [ ] Chọn Gradle Wrapper/JDK hợp lệ với Java 17+ target của dự án.
-- [ ] Java/Java Library plugin tạo đúng source set `src/test/java` và Test tasks.
-- [ ] `useJUnitPlatform()` có trên đúng task hoặc test suite tương ứng.
-- [ ] `junit-jupiter-api`/`junit-jupiter-params` có khi compile tests; engine có lúc runtime.
-- [ ] `junit-platform-launcher` được khai báo tường minh ở test runtime để căn chỉnh tốt với IDE/Gradle.
-- [ ] BOM align Jupiter/Vintage 5.x và Platform 1.x đúng mapping.
-- [ ] Nếu có JUnit 4 legacy tests, thêm Vintage runtime và JUnit4 API; đếm tests.
-- [ ] Không nhầm engine IDs với Maven artifact IDs.
-- [ ] Tag/engine/class filters phù hợp mục đích, không làm suite rỗng.
-- [ ] Có báo cáo XML/HTML, CI thu nhận và fail khi test thất bại.
-- [ ] Có cơ chế phát hiện 0 test khi test sources tồn tại.
-- [ ] Parallel test workers/threads có giới hạn và fixtures thread-safe.
-- [ ] Không lạm dụng `ignoreFailures` hay disable engine verification để CI xanh giả.
-- [ ] Nếu dùng integration suite, task và dependencies của suite được cấu hình/kiểm tra riêng.
-- [ ] Chạy Gradle CLI ngoài IDE để xác nhận discovery thực tế.
-- [ ] Sau migration, so số test invocations và coverage trên CI trước/sau.
-- [ ] Các JUnit version bumps đi cùng kiểm tra runtime classpath và test reports.
+- [ ] Valid Gradle Wrapper/JDK selected for the project's Java 17+ target.
+- [ ] Java / Java Library plugin properly creates the `src/test/java` source set and `Test` tasks.
+- [ ] `useJUnitPlatform()` is present on the corresponding `Test` task or test suite.
+- [ ] `junit-jupiter-api`/`junit-jupiter-params` available at test compile time; engine available at runtime.
+- [ ] `junit-platform-launcher` explicitly declared at test runtime for clean alignment with IDE/Gradle.
+- [ ] BOM aligns Jupiter/Vintage 5.x and Platform 1.x versions accurately.
+- [ ] If legacy JUnit 4 tests exist, Vintage runtime and JUnit 4 API are added; test counts verified.
+- [ ] Engine IDs are not confused with Maven artifact IDs.
+- [ ] Tag/engine/class filters match intent and do not leave the suite empty.
+- [ ] XML/HTML reports are generated, ingested by CI, and fail on test failures.
+- [ ] Detection mechanism exists for 0 tests when test sources are present.
+- [ ] Parallel test workers/threads are bounded and fixtures are thread-safe.
+- [ ] No abuse of `ignoreFailures` or disabling engine verification for a false-green CI.
+- [ ] If using an integration suite, its task and dependencies are configured and verified separately.
+- [ ] Gradle CLI run outside the IDE to confirm real discovery.
+- [ ] After migration, test invocation counts and coverage compared before and after on CI.
+- [ ] JUnit version bumps accompanied by runtime classpath and test report checks.
 
-## 23. Ghi nhớ
+## 23. Key Takeaways
 
-- **JUnit Platform là hạ tầng**, **Jupiter và Vintage là các test engines**.
-- **`useJUnitPlatform()` là lựa chọn Test framework của Gradle**, không phải dependency runtime và không tự thêm engine.
-- **Jupiter API dùng khi compile**, **Jupiter Engine + Platform Launcher dùng lúc chạy**; dùng aggregator Jupiter nếu muốn khai báo gọn.
-- **JUnit Vintage** cho phép tiếp tục chạy JUnit 3/4 tests trong giai đoạn migration.
-- **JUnit BOM** giúp đồng bộ Jupiter/Vintage/Platform artifacts, tránh tự đoán version Platform.
-- **Engine IDs `junit-jupiter`/`junit-vintage` khác artifact names**.
-- **`--tests` lọc class/method**, **`includeTags`/`excludeTags` lọc tags**, **`includeEngines` lọc frameworks**.
-- **Gradle Test forks JVM riêng**, report test có thể chứa nhiều invocations hơn số test methods khi dùng parameterized tests.
-- **`No tests found` không tự có nghĩa là tests pass**. Kiểm tra source set, Test engine runtime, Platform configuration, filters, reports và fail-on-no-tests.
-- **Gradle JVM Test Suite** và **JUnit Platform Suite Engine** là hai tầng khác nhau; không thay thế lẫn nhau.
+- **JUnit Platform is the infrastructure**; **Jupiter and Vintage are test engines**.
+- **`useJUnitPlatform()` is Gradle's `Test` framework selection**, not a runtime dependency and does not add engines automatically.
+- **Jupiter API is for compilation**, **Jupiter Engine + Platform Launcher are for runtime**; use the `junit-jupiter` aggregator for concise declarations.
+- **JUnit Vintage** lets JUnit 3/4 tests continue running during migration.
+- **JUnit BOM** aligns Jupiter/Vintage/Platform artifacts, avoiding manual guesses for Platform versions.
+- **Engine IDs `junit-jupiter`/`junit-vintage` differ from artifact names**.
+- **`--tests` filters class/method names**, **`includeTags`/`excludeTags` filter tags**, and **`includeEngines` filters frameworks**.
+- **Gradle `Test` forks separate JVMs**; test reports can record more invocations than test methods when using parameterized tests.
+- **`No tests found` never implies tests passed**. Check source sets, test engine runtime, Platform configuration, filters, reports, and fail-on-no-tests.
+- **Gradle JVM Test Suite** and **JUnit Platform Suite Engine** operate at two different layers and do not replace each other.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Gradle — Testing in Java and JVM Projects](https://docs.gradle.org/current/userguide/java_testing.html): `useJUnitPlatform()`, Jupiter/Vintage, engine/tag filters, Test reports và detection behavior.
-- [Gradle — Test Task DSL](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.testing.Test.html): `failOnNoDiscoveredTests`, `Test` runtime, logging, filters và fork settings.
-- [Gradle — JVM Test Suite Plugin](https://docs.gradle.org/current/userguide/jvm_test_suite_plugin.html): `JvmTestSuite`, `useJUnitJupiter` và custom suites.
+- [Gradle — Testing in Java and JVM Projects](https://docs.gradle.org/current/userguide/java_testing.html): `useJUnitPlatform()`, Jupiter/Vintage, engine/tag filters, `Test` reports, and discovery behavior.
+- [Gradle — Test Task DSL](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.testing.Test.html): `failOnNoDiscoveredTests`, `Test` runtime, logging, filters, and fork settings.
+- [Gradle — JVM Test Suite Plugin](https://docs.gradle.org/current/userguide/jvm_test_suite_plugin.html): `JvmTestSuite`, `useJUnitJupiter`, and custom suites.
 - [Gradle — Viewing and Debugging Dependencies](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html): runtime classpath/`dependencyInsight`.
-- [JUnit 5.14.1 — Build Support](https://docs.junit.org/5.14.1/running-tests/build-support.html): BOM, Jupiter aggregator, Vintage, Platform launcher và Gradle setup.
+- [JUnit 5.14.1 — Build Support](https://docs.junit.org/5.14.1/running-tests/build-support.html): BOM, Jupiter aggregator, Vintage, Platform launcher, and Gradle setup.
 - [JUnit 5.14.1 — User Guide](https://docs.junit.org/5.14.1/_exports/junit-user-guide-5.14.1.html): architecture, annotations, extensions, parameters, engines, discovery.
-- [JUnit 5.14.1 — IDE Support](https://docs.junit.org/5.14.1/running-tests/ide-support.html): Launcher/Engine dependencies và IDE compatibility.
-- [Maven Central — JUnit BOM 5.14.1](https://central.sonatype.com/artifact/org.junit/junit-bom/5.14.1): artifact/version constraints của Jupiter, Platform và Vintage.
+- [JUnit 5.14.1 — IDE Support](https://docs.junit.org/5.14.1/running-tests/ide-support.html): Launcher/Engine dependencies and IDE compatibility.
+- [Maven Central — JUnit BOM 5.14.1](https://central.sonatype.com/artifact/org.junit/junit-bom/5.14.1): artifact/version constraints of Jupiter, Platform, and Vintage.

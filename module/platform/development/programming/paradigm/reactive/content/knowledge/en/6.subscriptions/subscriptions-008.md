@@ -1,77 +1,77 @@
-# Quan sát vòng đời bằng các điểm móc trước và sau tín hiệu
+# Observing Lifecycles with Pre- and Post-Signal Hooks
 
-Một pipeline reactive có thể phát dữ liệu, hoàn tất, lỗi hoặc bị hủy. Khi vận hành ứng dụng, ta thường cần ghi log, đo thời gian, đếm phần tử, theo dõi nhu cầu và giải phóng tài nguyên ở những thời điểm cụ thể của vòng đời đó. Project Reactor cung cấp các toán tử quan sát (side-effect hooks) để thực hiện những công việc này ngay tại vị trí mong muốn trong pipeline.
+A reactive pipeline can emit data, complete, error, or be cancelled. When operating an application, we often need to log, measure duration, count elements, track demand, and release resources at specific points in that lifecycle. Project Reactor provides observation operators (side-effect hooks) to perform these tasks right at the desired position in the pipeline.
 
-Bài học thuộc chương **Đăng ký nhận** của module **REACTIVE_PROGRAMMING**. Module tập trung vào tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và backpressure của Reactive Streams; các kỹ thuật quan sát vòng đời ở đây sẽ hỗ trợ việc sử dụng Mono, Flux, toán tử, scheduler, xử lý lỗi và kiểm thử pipeline Java.
+This lesson belongs to the **Subscriptions** chapter of the **REACTIVE_PROGRAMMING** module. The module focuses on reactive thinking through asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure; the lifecycle observation techniques covered here support using Mono, Flux, operators, schedulers, error handling, and Java pipeline testing.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định thời điểm các hook được gọi so với tín hiệu mà chúng quan sát.
-- Chọn đúng hook để theo dõi subscription, demand, phần tử, lỗi, hoàn tất và hủy.
-- Phân biệt hook chạy trước khi tín hiệu đi xuống với hook chạy sau khi tín hiệu kết thúc đã được truyền xuống.
-- Giải thích vì sao vị trí của hook trong pipeline làm thay đổi dữ liệu và tín hiệu mà nó quan sát.
-- Dùng doFinally để ghi nhận trạng thái kết thúc, kể cả khi subscription bị hủy.
-- Kiểm thử hành vi của hook bằng StepVerifier và tránh đưa tác dụng phụ nặng vào đường xử lý reactive.
+- Identify when hooks are invoked relative to the signals they observe.
+- Choose the right hook to track subscription, demand, elements, errors, completion, and cancellation.
+- Distinguish hooks that run before a signal travels downstream from hooks that run after a terminal signal has propagated downstream.
+- Explain why a hook's position in the pipeline changes the data and signals it observes.
+- Use doFinally to record termination state, including when a subscription is cancelled.
+- Test hook behavior with StepVerifier and avoid placing heavy side effects on the reactive processing path.
 
-## 1. Hook quan sát là gì?
+## 1. What Are Observation Hooks?
 
-Các toán tử như map, filter và flatMap biến đổi dữ liệu hoặc cách kết hợp các Publisher. Ngược lại, những toán tử bắt đầu bằng doOn, cùng doAfterTerminate và doFinally, chủ yếu thêm một hành động phụ khi một sự kiện xảy ra. Hành động phụ thường dùng cho logging, metrics, tracing, audit hoặc dọn dẹp trạng thái quan sát.
+Operators such as map, filter, and flatMap transform data or how Publishers are combined. In contrast, operators starting with doOn, along with doAfterTerminate and doFinally, primarily attach a side action when an event occurs. Side actions are typically used for logging, metrics, tracing, auditing, or cleaning up observation state.
 
-Ví dụ:
+Example:
 
 ~~~java
 Flux<Integer> numbers =
     Flux.range(1, 3)
-        .doOnNext(value -> log.info("Nguồn phát {}", value))
+        .doOnNext(value -> log.info("Source emitted {}", value))
         .map(value -> value * 10)
-        .doOnNext(value -> log.info("Sau map: {}", value));
+        .doOnNext(value -> log.info("After map: {}", value));
 ~~~
 
-Hai hook doOnNext không quan sát cùng một giá trị. Hook trước map nhìn thấy 1, 2, 3; hook sau map nhìn thấy 10, 20, 30. Cả hai đều quan sát phần tử tại vị trí của chúng trong chuỗi.
+The two doOnNext hooks do not observe the same values. The hook before map sees 1, 2, 3; the hook after map sees 10, 20, 30. Both observe elements at their respective positions in the chain.
 
-Một hook không tự tạo subscription. Publisher chỉ thực thi pipeline khi có subscriber đăng ký, và một hook chỉ được kích hoạt khi tín hiệu đi qua vị trí mà hook được đặt. Vì vậy, việc khai báo một Flux rồi không subscribe hoặc không có subscriber nào khác kích hoạt nó sẽ không làm các hook của pipeline đó chạy.
+A hook does not create a subscription on its own. A Publisher executes the pipeline only when a subscriber subscribes, and a hook triggers only when a signal passes through the position where the hook is placed. Therefore, declaring a Flux without subscribing—or without another subscriber activating it—will not cause those pipeline hooks to run.
 
-Các hook thường không thay thế xử lý nghiệp vụ. Chúng phù hợp để quan sát và ghi nhận. Nếu cần biến đổi giá trị, hãy dùng toán tử biến đổi; nếu cần khôi phục từ lỗi, hãy dùng các toán tử xử lý lỗi như onErrorResume hoặc onErrorReturn.
+Hooks generally do not replace business processing. They are suited for observation and recording. If you need to transform values, use transformation operators; if you need to recover from errors, use error-handling operators like onErrorResume or onErrorReturn.
 
-Các đoạn mã dưới đây minh họa cách dùng Reactor. Những tên như log, customerRepository, Customer và remoteSource đại diện cho logger hoặc thành phần thuộc ứng dụng; hãy thay bằng kiểu và bean thực tế của dự án.
+The code snippets below illustrate Reactor usage. Names such as log, customerRepository, Customer, and remoteSource represent application loggers or components; replace them with your project's actual types and beans.
 
-## 2. Quan sát lúc đăng ký và lúc có yêu cầu dữ liệu
+## 2. Observing at Subscription Time and Data Request Time
 
-### doOnSubscribe: khi Subscription đi qua pipeline
+### doOnSubscribe: When Subscription Passes Through the Pipeline
 
-doOnSubscribe nhận Subscription tại vị trí hook khi một subscriber đăng ký:
+doOnSubscribe receives the Subscription at the hook's position when a subscriber subscribes:
 
 ~~~java
 Flux<Integer> source =
     Flux.range(1, 3)
         .doOnSubscribe(subscription ->
-            log.info("Có subscription mới: {}", subscription)
+            log.info("New subscription: {}", subscription)
         );
 ~~~
 
-Hook này hữu ích để đếm số lần đăng ký, gắn thông tin trace hoặc ghi nhận một lượt tiêu thụ mới. Nó không phải là nơi phù hợp để xử lý từng phần tử vì chỉ liên quan đến sự kiện đăng ký.
+This hook is useful for counting subscriptions, attaching trace information, or recording a new consumption session. It is not the right place to process individual elements because it relates only to the subscription event.
 
-Một Publisher có thể được subscribe nhiều lần. Với nguồn lạnh như Flux.range, mỗi subscription thường khởi tạo một lượt thực thi mới và hook doOnSubscribe tương ứng được gọi cho lượt đó. Nếu một toán tử như retry làm upstream được đăng ký lại, hook nằm phía upstream của retry có thể chạy lại theo từng lần thử.
+A Publisher can be subscribed to multiple times. With a cold source like Flux.range, each subscription usually starts a new execution and the corresponding doOnSubscribe hook is invoked for that run. If an operator such as retry causes upstream to be re-subscribed, a hook placed upstream of retry can run again on each attempt.
 
-Không nên kết luận rằng doOnSubscribe luôn chỉ chạy một lần trong toàn bộ vòng đời của đối tượng Flux. Số lần chạy phụ thuộc vào số subscription thực tế và vị trí của hook so với các toán tử có thể đăng ký lại upstream.
+Do not assume doOnSubscribe always runs only once across a Flux object's entire lifetime. Execution count depends on the actual number of subscriptions and the hook's position relative to operators that can re-subscribe upstream.
 
-### doOnRequest: quan sát demand
+### doOnRequest: Observing Demand
 
-doOnRequest được gọi khi vị trí đó nhận một yêu cầu dữ liệu từ phía downstream:
+doOnRequest is invoked when that position receives a data request from downstream:
 
 ~~~java
 Flux<Integer> source =
     Flux.range(1, 10)
-        .doOnRequest(n -> log.info("Demand nhận được: {}", n));
+        .doOnRequest(n -> log.info("Demand received: {}", n));
 ~~~
 
-Tham số n là số phần tử được yêu cầu trong lần request đó. Mỗi lần request có thể được quan sát riêng; nhiều yêu cầu tạo thành demand tích lũy theo hợp đồng Subscription. Nếu subscriber yêu cầu Long.MAX_VALUE, đó là yêu cầu không giới hạn.
+The parameter n is the number of elements requested in that request call. Each request can be observed individually; multiple requests accumulate into total demand under the Subscription contract. If a subscriber requests Long.MAX_VALUE, that is an unbounded request.
 
-Cần phân biệt demand ở subscriber cuối với request mà từng toán tử trung gian gửi upstream. Các toán tử có thể yêu cầu trước (prefetch), lưu đệm hoặc điều chỉnh nhu cầu để thực hiện công việc. Do đó, doOnRequest đặt ở các vị trí khác nhau có thể ghi nhận các giá trị khác nhau.
+Distinguish between demand at the final subscriber and requests that intermediate operators send upstream. Operators can prefetch, buffer, or adjust demand to perform their work. Consequently, doOnRequest placed at different positions may record different values.
 
-Ví dụ sau chủ động điều khiển demand bằng BaseSubscriber:
+The following example actively controls demand using BaseSubscriber:
 
 ~~~java
 import org.reactivestreams.Subscription;
@@ -79,7 +79,7 @@ import reactor.core.publisher.BaseSubscriber;
 import reactor.core.publisher.Flux;
 
 Flux.range(1, 5)
-    .doOnRequest(n -> log.info("Nguồn nhận request: {}", n))
+    .doOnRequest(n -> log.info("Source received request: {}", n))
     .subscribe(new BaseSubscriber<Integer>() {
         @Override
         protected void hookOnSubscribe(Subscription subscription) {
@@ -88,146 +88,146 @@ Flux.range(1, 5)
 
         @Override
         protected void hookOnNext(Integer value) {
-            log.info("Đã xử lý {}", value);
+            log.info("Processed {}", value);
             request(1);
         }
     });
 ~~~
 
-Subscriber yêu cầu hai phần tử ban đầu, sau đó yêu cầu thêm một phần tử sau mỗi lần xử lý. Hook doOnRequest giúp quan sát các lần yêu cầu tại điểm đặt hook. Trong ví dụ này, nguồn hữu hạn có năm phần tử nên subscription hoàn tất sau khi tất cả phần tử được tiêu thụ.
+The subscriber requests two elements initially, then requests one more element after each processing step. The doOnRequest hook observes the request calls at the hook's position. In this example, the finite source has five elements so the subscription completes once all elements are consumed.
 
-Nếu dùng overload subscribe với Consumer đơn giản, Reactor thường yêu cầu dữ liệu không giới hạn. Khi cần học hoặc đo backpressure, hãy dùng BaseSubscriber hoặc StepVerifier với initial request được kiểm soát để quan sát demand có ý nghĩa.
+If you use a simple Consumer overload of subscribe, Reactor typically requests unbounded data. When learning or measuring backpressure, use BaseSubscriber or StepVerifier with a controlled initial request to observe meaningful demand.
 
-## 3. Quan sát các phần tử được phát
+## 3. Observing Emitted Elements
 
-### doOnNext: trước khi onNext đi xuống
+### doOnNext: Before onNext Travels Downstream
 
-doOnNext chạy khi một phần tử được phát tại vị trí của hook. Hành động phụ được thực hiện trước khi tín hiệu onNext tương ứng được truyền tiếp xuống downstream:
+doOnNext runs when an element is emitted at the hook's position. The side action executes before the corresponding onNext signal is forwarded downstream:
 
 ~~~java
 Flux<Integer> result =
     Flux.range(1, 3)
-        .doOnNext(value -> log.info("Nhận từ nguồn: {}", value))
+        .doOnNext(value -> log.info("Received from source: {}", value))
         .map(value -> value * 10)
-        .doOnNext(value -> log.info("Giá trị sau biến đổi: {}", value));
+        .doOnNext(value -> log.info("Value after transform: {}", value));
 ~~~
 
-Hook đầu tiên ghi nhận giá trị từ nguồn. Hook thứ hai ghi nhận giá trị sau map. Điều này giúp đặt metrics hoặc log ở ranh giới cụ thể: trước khi biến đổi, sau khi lọc, hoặc sau khi kết hợp dữ liệu.
+The first hook records values from the source. The second hook records values after map. This lets you place metrics or logs at specific boundaries: before transformation, after filtering, or after combining data.
 
-doOnNext không làm thay đổi phần tử được phát. Nếu cần sửa giá trị, dùng map; nếu cần bỏ phần tử theo điều kiện, dùng filter. Tránh dùng hook để âm thầm thay đổi trạng thái nghiệp vụ, vì điều đó làm pipeline khó hiểu và khó kiểm thử.
+doOnNext does not modify the emitted element. If you need to alter values, use map; if you need to drop elements conditionally, use filter. Avoid using hooks to silently mutate business state, as that makes pipelines harder to understand and test.
 
-### doOnEach: quan sát tín hiệu dưới dạng Signal
+### doOnEach: Observing Signals as Signal Objects
 
-doOnEach cho phép nhận một đối tượng Signal đại diện cho tín hiệu mà pipeline phát ra. Nó hữu ích khi muốn gom việc quan sát onNext, onError và onComplete vào cùng một điểm:
+doOnEach receives a Signal object representing the signal emitted by the pipeline. It is useful when you want to consolidate observing onNext, onError, and onComplete in one place:
 
 ~~~java
 Flux<String> names =
-    Flux.just("An", "Bình")
+    Flux.just("An", "Binh")
         .doOnEach(signal -> {
             if (signal.isOnNext()) {
-                log.info("Giá trị: {}", signal.get());
+                log.info("Value: {}", signal.get());
             } else if (signal.isOnError()) {
-                log.error("Luồng lỗi", signal.getThrowable());
+                log.error("Stream error", signal.getThrowable());
             } else if (signal.isOnComplete()) {
-                log.info("Nguồn hoàn tất");
+                log.info("Source completed");
             }
         });
 ~~~
 
-Signal cung cấp loại tín hiệu và dữ liệu tương ứng. Chỉ gọi get() khi Signal là onNext; chỉ đọc getThrowable() khi Signal là onError. Tín hiệu hoàn tất không có phần tử dữ liệu. Không nên giả định mọi Signal đều chứa giá trị.
+Signal provides the signal type and its associated payload. Only call get() when Signal is onNext; only read getThrowable() when Signal is onError. A completion signal carries no data element. Do not assume every Signal holds a value.
 
-Signal cũng có thể cung cấp ContextView của Reactor để quan sát dữ liệu ngữ cảnh gắn với subscription, chẳng hạn correlation ID. Context thuộc về subscription và có quy tắc truyền riêng; nó không phải một biến ThreadLocal thông thường. Khi ghi log hoặc tracing, hãy đọc context ở đúng vị trí và tránh đưa dữ liệu nhạy cảm vào log.
+Signal can also provide Reactor's ContextView for observing contextual data attached to the subscription, such as a correlation ID. Context belongs to the subscription and has its own propagation rules; it is not an ordinary ThreadLocal variable. When logging or tracing, read the context at the right position and avoid putting sensitive data into logs.
 
-## 4. Quan sát lỗi và hoàn tất
+## 4. Observing Errors and Completion
 
-Một pipeline có thể kết thúc bình thường bằng onComplete hoặc kết thúc bất thường bằng onError. Hai tín hiệu này loại trừ nhau cho một subscription.
+A pipeline can terminate normally with onComplete or abnormally with onError. These two signals are mutually exclusive for a single subscription.
 
-### doOnError: ghi nhận lỗi trước khi truyền tiếp
+### doOnError: Recording Errors Before Forwarding
 
-doOnError chạy khi pipeline gặp lỗi tại vị trí hook. Nó phù hợp để ghi log, tăng bộ đếm lỗi hoặc gắn thông tin chẩn đoán:
+doOnError runs when the pipeline encounters an error at the hook's position. It is suitable for logging, incrementing error counters, or attaching diagnostic details:
 
 ~~~java
 Mono<Customer> customer =
     customerRepository.findById(customerId)
         .doOnError(error ->
-            log.error("Không tải được khách hàng {}", customerId, error)
+            log.error("Failed to load customer {}", customerId, error)
         );
 ~~~
 
-doOnError chỉ quan sát lỗi. Nó không biến lỗi thành kết quả thành công và không khôi phục pipeline. Lỗi vẫn tiếp tục đi xuống downstream nếu không có toán tử xử lý lỗi khác.
+doOnError only observes the error. It does not turn the error into a successful result and does not recover the pipeline. The error continues downstream unless another error-handling operator intercepts it.
 
-Nếu muốn chuyển sang giá trị mặc định hoặc nguồn dự phòng, hãy dùng toán tử phục hồi:
+If you want to switch to a default value or fallback source, use a recovery operator:
 
 ~~~java
 Mono<Customer> customer =
     customerRepository.findById(customerId)
-        .doOnError(error -> log.warn("Dùng dữ liệu dự phòng", error))
+        .doOnError(error -> log.warn("Using fallback data", error))
         .onErrorResume(error -> customerCache.findById(customerId));
 ~~~
 
-Hook ghi nhận lỗi ban đầu. onErrorResume quyết định thay thế nhánh lỗi bằng một Publisher khác. Nếu Publisher dự phòng thành công, subscriber cuối có thể nhận giá trị dự phòng và onComplete thay vì nhận onError ban đầu.
+The hook records the initial error. onErrorResume decides to replace the error branch with another Publisher. If the fallback Publisher succeeds, the final subscriber can receive the fallback value and onComplete instead of the original onError.
 
-### doOnComplete: quan sát hoàn tất bình thường của Flux
+### doOnComplete: Observing Normal Completion of Flux
 
-doOnComplete được gọi khi Flux hoàn tất bình thường, trước khi tín hiệu hoàn tất được truyền xuống downstream:
+doOnComplete is invoked when a Flux completes normally, before the completion signal is forwarded downstream:
 
 ~~~java
 Flux<Integer> values =
     Flux.range(1, 3)
-        .doOnComplete(() -> log.info("Đã phát hết dữ liệu"));
+        .doOnComplete(() -> log.info("Finished emitting all data"));
 ~~~
 
-Hook này không chạy khi luồng kết thúc bằng lỗi và cũng không chạy chỉ vì subscriber hủy subscription. Nó phù hợp để ghi nhận một lượt xử lý hoàn tất bình thường.
+This hook does not run when the stream ends with an error, nor does it run simply because the subscriber cancelled the subscription. It is appropriate for recording a normal completion run.
 
-Với Mono, thường dùng doOnSuccess để quan sát hoàn tất thành công. Consumer của doOnSuccess nhận giá trị nếu Mono phát một phần tử; nếu Mono hoàn tất rỗng, tham số được truyền là null. Giá trị null này chỉ là cách biểu diễn trạng thái rỗng trong callback doOnSuccess, không phải một phần tử null được phát qua onNext.
+With Mono, doOnSuccess is commonly used to observe successful completion. The doOnSuccess Consumer receives the value if Mono emits an element; if Mono completes empty, the passed argument is null. This null value is only how empty state is represented in the doOnSuccess callback, not a null element emitted via onNext.
 
 ~~~java
 Mono<Customer> customer =
     customerRepository.findById(customerId)
         .doOnSuccess(value -> {
             if (value == null) {
-                log.info("Không tìm thấy khách hàng");
+                log.info("Customer not found");
             } else {
-                log.info("Đã tải khách hàng {}", value.id());
+                log.info("Loaded customer {}", value.id());
             }
         });
 ~~~
 
-### doAfterTerminate: sau khi tín hiệu kết thúc đã đi xuống
+### doAfterTerminate: After the Terminal Signal Has Propagated Downstream
 
-doAfterTerminate chạy sau khi tín hiệu onComplete hoặc onError đã được truyền xuống subscriber:
+doAfterTerminate runs after the onComplete or onError signal has been forwarded to the subscriber:
 
 ~~~java
 Flux<Integer> values =
     Flux.range(1, 3)
-        .doAfterTerminate(() -> log.info("Tín hiệu kết thúc đã được truyền xuống"));
+        .doAfterTerminate(() -> log.info("Terminal signal has been forwarded downstream"));
 ~~~
 
-Tên gọi nhấn mạnh thời điểm sau khi kết thúc đã được chuyển tiếp. Hook này không được gọi khi subscription chỉ bị cancel. Vì vậy, nếu cần quan sát cả hoàn tất, lỗi và hủy, doFinally phù hợp hơn.
+The name emphasizes timing after termination has been propagated. This hook is not invoked when a subscription is merely cancelled. Therefore, if you need to observe completion, error, and cancellation alike, doFinally is more suitable.
 
-## 5. doFinally: quan sát mọi kiểu kết thúc
+## 5. doFinally: Observing All Termination Types
 
-doFinally là hook tổng quát để quan sát trạng thái kết thúc của một subscription. Callback nhận SignalType, cho biết chuỗi kết thúc bằng onComplete, onError hay cancel:
+doFinally is the general-purpose hook for observing a subscription's termination state. The callback receives a SignalType indicating whether the chain ended via onComplete, onError, or cancel:
 
 ~~~java
 Flux<Integer> values =
     Flux.range(1, 10)
         .doFinally(signalType ->
-            log.info("Subscription kết thúc với {}", signalType)
+            log.info("Subscription ended with {}", signalType)
         );
 ~~~
 
-Các loại thường cần phân biệt:
+Common types to distinguish:
 
-| SignalType | Ý nghĩa |
+| SignalType | Meaning |
 |---|---|
-| ON_COMPLETE | Nguồn hoàn tất bình thường |
-| ON_ERROR | Nguồn kết thúc do lỗi |
-| CANCEL | Downstream hủy subscription |
+| ON_COMPLETE | Source completed normally |
+| ON_ERROR | Source terminated due to error |
+| CANCEL | Downstream cancelled the subscription |
 
-doFinally chạy sau khi tín hiệu kết thúc đã được truyền xuống downstream. Với trường hợp cancel, hook được gọi sau khi thao tác hủy được thực hiện tại vị trí đó. Điều này khiến doFinally hữu ích để dừng bộ đếm thời gian, kết thúc span tracing hoặc ghi nhận kết quả cuối của một lượt tiêu thụ.
+doFinally runs after the terminal signal has been forwarded downstream. For cancellation, the hook is invoked after the cancellation operation is performed at that position. This makes doFinally useful for stopping timers, ending tracing spans, or recording the final outcome of a consumption run.
 
-Ví dụ, đo thời gian một subscription tồn tại:
+Example measuring how long a subscription lives:
 
 ~~~java
 AtomicLong startedAt = new AtomicLong();
@@ -237,90 +237,90 @@ Flux<Integer> measured =
         .doOnSubscribe(subscription -> startedAt.set(System.nanoTime()))
         .doFinally(signalType -> {
             long elapsed = System.nanoTime() - startedAt.get();
-            log.info("Kết thúc với {}, thời gian {} ns", signalType, elapsed);
+            log.info("Finished with {}, duration {} ns", signalType, elapsed);
         });
 ~~~
 
-Ví dụ minh họa cách đo đơn giản cho một subscription. Nếu cùng một đối tượng Publisher được nhiều subscriber dùng đồng thời, không nên lưu thời điểm bắt đầu vào một AtomicLong dùng chung như trên vì các subscription có thể ghi đè dữ liệu của nhau. Hãy tạo trạng thái riêng cho từng subscription, chẳng hạn dùng Flux.defer hoặc Mono.defer để khởi tạo biến đo trong mỗi lượt đăng ký.
+The example illustrates simple measurement for a single subscription. If the same Publisher object is used concurrently by multiple subscribers, do not store start times in a shared AtomicLong like above because subscriptions can overwrite one another's data. Create per-subscription state, for example using Flux.defer or Mono.defer to initialize measurement variables per subscription.
 
-doFinally là hook quan sát. Nếu cần quản lý vòng đời một tài nguyên gắn với publisher, hãy cân nhắc các toán tử chuyên dụng như using hoặc usingWhen để việc cấp phát và giải phóng được gắn với subscription, hoàn tất, lỗi và hủy theo đúng hợp đồng tài nguyên.
+doFinally is an observation hook. If you need to manage the lifecycle of a resource tied to a publisher, consider dedicated operators such as using or usingWhen so allocation and release are bound to subscription, completion, error, and cancellation according to the proper resource contract.
 
-## 6. So sánh các hook theo thời điểm
+## 6. Comparing Hooks by Timing
 
-Bảng sau giúp chọn hook theo sự kiện cần quan sát:
+The table below helps select a hook based on the event to observe:
 
-| Nhu cầu | Hook phù hợp | Thời điểm và giới hạn |
+| Need | Appropriate hook | Timing and limitations |
 |---|---|---|
-| Đếm lượt đăng ký | doOnSubscribe | Khi Subscription đi qua vị trí hook |
-| Theo dõi lượng dữ liệu được yêu cầu | doOnRequest | Khi request đi qua vị trí hook |
-| Ghi nhận mỗi phần tử | doOnNext | Khi phần tử đến hook, trước khi onNext đi xuống |
-| Quan sát nhiều loại tín hiệu | doOnEach | Khi onNext, onError hoặc onComplete đi qua hook |
-| Ghi log lỗi | doOnError | Trước khi onError được truyền xuống |
-| Ghi nhận Flux hoàn tất bình thường | doOnComplete | Trước khi onComplete được truyền xuống |
-| Ghi nhận Mono thành công | doOnSuccess | Khi Mono thành công; giá trị null nếu hoàn tất rỗng |
-| Hành động sau complete hoặc error | doAfterTerminate | Sau khi tín hiệu kết thúc được truyền xuống; không bao gồm cancel |
-| Ghi nhận việc hủy | doOnCancel | Khi downstream hủy subscription |
-| Ghi nhận mọi kiểu kết thúc | doFinally | Sau complete, error hoặc cancel; nhận SignalType |
+| Count subscriptions | doOnSubscribe | When Subscription passes the hook position |
+| Track requested data volume | doOnRequest | When request passes the hook position |
+| Record each element | doOnNext | When element reaches the hook, before onNext goes downstream |
+| Observe multiple signal types | doOnEach | When onNext, onError, or onComplete passes the hook |
+| Log errors | doOnError | Before onError is forwarded downstream |
+| Record normal Flux completion | doOnComplete | Before onComplete is forwarded downstream |
+| Record Mono success | doOnSuccess | When Mono succeeds; null value if completed empty |
+| Action after complete or error | doAfterTerminate | After terminal signal is forwarded downstream; excludes cancel |
+| Record cancellation | doOnCancel | When downstream cancels the subscription |
+| Record all termination types | doFinally | After complete, error, or cancel; receives SignalType |
 
-Một số hook có tên gần nhau nhưng thời điểm khác nhau. doOnComplete và doOnError chạy trước khi tín hiệu kết thúc đi xuống. doAfterTerminate chạy sau khi tín hiệu complete hoặc error đã đi xuống. doFinally cũng chạy sau khi kết thúc nhưng còn nhận biết được cancel. Chọn sai hook có thể làm metrics thiếu lượt hủy hoặc ghi nhận thời gian trước khi downstream hoàn tất xử lý tín hiệu.
+Several hooks have similar names yet different timing. doOnComplete and doOnError run before the terminal signal travels downstream. doAfterTerminate runs after complete or error has traveled downstream. doFinally also runs after termination but recognizes cancel as well. Choosing the wrong hook can cause metrics to miss cancellations or record timing before downstream finishes processing the signal.
 
-## 7. Vị trí hook quyết định phạm vi quan sát
+## 7. Hook Position Determines Observation Scope
 
-Mỗi hook chỉ quan sát tín hiệu tại vị trí được đặt trong chuỗi. Hãy xem ví dụ:
+Each hook observes signals only at the position where it is placed in the chain. Consider this example:
 
 ~~~java
 Flux<Integer> pipeline =
     Flux.range(1, 3)
-        .doOnNext(value -> log.info("A - nguồn: {}", value))
+        .doOnNext(value -> log.info("A - source: {}", value))
         .map(value -> value * 10)
-        .doOnNext(value -> log.info("B - sau map: {}", value))
+        .doOnNext(value -> log.info("B - after map: {}", value))
         .filter(value -> value >= 20)
-        .doOnNext(value -> log.info("C - sau filter: {}", value));
+        .doOnNext(value -> log.info("C - after filter: {}", value));
 ~~~
 
-Kết quả quan sát:
+Observed output:
 
-| Điểm móc | Giá trị được quan sát |
+| Hook point | Observed values |
 |---|---|
-| A - trước map | 1, 2, 3 |
-| B - sau map | 10, 20, 30 |
-| C - sau filter | 20, 30 |
+| A - before map | 1, 2, 3 |
+| B - after map | 10, 20, 30 |
+| C - after filter | 20, 30 |
 
-Hook A nhìn thấy cả ba phần tử nguồn. Hook B nhìn thấy giá trị đã nhân mười. Hook C chỉ nhìn thấy các phần tử vượt qua filter. Khi điều tra dữ liệu bị mất hoặc bị biến đổi ngoài dự kiến, đặt hook ở hai phía của toán tử nghi vấn sẽ giúp xác định ranh giới thay đổi.
+Hook A sees all three source elements. Hook B sees values multiplied by ten. Hook C sees only elements that pass the filter. When investigating lost or unexpectedly transformed data, placing hooks on both sides of a suspected operator helps pinpoint the boundary of change.
 
-Với request, luồng tín hiệu điều khiển đi theo hướng ngược với dữ liệu: request được truyền từ downstream lên upstream. Vì thế, vị trí doOnRequest cũng có ý nghĩa. Một hook đặt trước publishOn hoặc flatMap có thể quan sát demand khác hook đặt sau chúng do các toán tử có thể prefetch hoặc điều chỉnh số lượng yêu cầu.
+For requests, control signals travel in the opposite direction of data: requests flow from downstream to upstream. Thus, the position of doOnRequest matters as well. A hook placed before publishOn or flatMap may observe different demand than a hook placed after them because operators can prefetch or adjust request counts.
 
-## 8. Retry và nhiều lượt đăng ký
+## 8. Retry and Multiple Subscriptions
 
-retry có thể tạo thêm subscription đến phần upstream để thử lại khi gặp lỗi. Vị trí hook quyết định nó quan sát từng lần thử hay toàn bộ lượt tiêu thụ bên ngoài:
+retry can create additional subscriptions to the upstream portion to retry upon errors. Hook placement determines whether it observes each attempt or the overall outer consumption:
 
 ~~~java
 Flux<Integer> retried =
     remoteSource()
-        .doOnSubscribe(s -> log.info("Đăng ký upstream"))
-        .doOnError(error -> log.warn("Một lượt upstream gặp lỗi", error))
+        .doOnSubscribe(s -> log.info("Upstream subscribed"))
+        .doOnError(error -> log.warn("An upstream attempt failed", error))
         .retry(2)
-        .doOnSubscribe(s -> log.info("Subscriber đăng ký pipeline retry"));
+        .doOnSubscribe(s -> log.info("Subscriber subscribed to retry pipeline"));
 ~~~
 
-Hook đặt trước retry nằm trong phần upstream mà retry đăng ký lại, nên có thể được gọi ở mỗi lần thử. Hook đặt sau retry quan sát subscription của pipeline bên ngoài. Khi đọc log, cần phân biệt số lần đăng ký upstream với số lượt subscriber cuối đăng ký.
+Hooks placed before retry sit inside the upstream portion that retry re-subscribes to, so they can be invoked on every attempt. Hooks placed after retry observe subscriptions to the outer pipeline. When reading logs, distinguish upstream subscription attempts from final-subscriber subscriptions.
 
-Tương tự, doFinally đặt trước retry có thể quan sát kết thúc của từng lượt upstream, bao gồm lỗi khiến retry thực hiện lại. doFinally đặt sau retry quan sát kết quả cuối của pipeline sau khi retry đã hết hoặc thành công. Nếu không xác định vị trí, metrics số lượt hoàn tất và số lỗi có thể bị đếm khác với điều mà người vận hành mong đợi.
+Similarly, doFinally placed before retry can observe the termination of each upstream attempt, including errors that trigger retries. doFinally placed after retry observes the final outcome of the pipeline after retries are exhausted or succeed. Without checking placement, completion and error metrics may be counted differently from what operators expect.
 
-## 9. Giữ hook nhẹ và an toàn
+## 9. Keeping Hooks Lightweight and Safe
 
-Hook chạy trên luồng thực thi mà pipeline đang dùng tại thời điểm tín hiệu đi qua. Vì vậy, hành động phụ trong hook cần nhanh, không chặn và không tạo thêm độ trễ đáng kể.
+Hooks execute on whatever thread the pipeline is currently using as signals pass through. Therefore, side actions inside hooks must be fast, non-blocking, and not introduce significant latency.
 
-Một số nguyên tắc thực tế:
+Practical guidelines:
 
-- Dùng logger và bộ đếm metrics có chi phí thấp; tránh gọi HTTP hoặc truy vấn cơ sở dữ liệu đồng bộ ngay trong doOnNext.
-- Không dùng hook để thực hiện công việc nghiệp vụ bắt buộc mà kết quả phụ thuộc vào việc hook có chạy hay không. Hook là công cụ quan sát, còn nghiệp vụ nên nằm trong các toán tử xử lý dữ liệu.
-- Không ném exception từ callback hook. Lỗi phát sinh trong side effect có thể làm thay đổi kết quả pipeline và che khuất lỗi gốc.
-- Không giữ trạng thái mutable dùng chung cho nhiều subscription nếu chưa có đồng bộ. Dùng defer để tạo trạng thái riêng theo từng lượt đăng ký.
-- Không giả định cancel sẽ gọi doOnComplete hoặc doAfterTerminate. Dùng doOnCancel hoặc doFinally để ghi nhận hủy.
-- Không ghi dữ liệu cá nhân, token hoặc nội dung nhạy cảm vào log chỉ vì hook có thể nhìn thấy phần tử.
+- Use low-overhead loggers and metric counters; avoid making synchronous HTTP calls or database queries directly inside doOnNext.
+- Do not use hooks to perform mandatory business work whose outcome depends on whether the hook ran. Hooks are observation tools; business logic belongs in data-processing operators.
+- Do not throw exceptions from hook callbacks. Errors raised inside side effects can alter the pipeline result and mask the original error.
+- Do not hold mutable state shared across multiple subscriptions without synchronization. Use defer to create separate state per subscription.
+- Do not assume cancel will invoke doOnComplete or doAfterTerminate. Use doOnCancel or doFinally to record cancellations.
+- Do not log personal data, tokens, or sensitive content merely because a hook can inspect elements.
 
-Ví dụ tạo đồng hồ riêng cho mỗi subscription:
+Example creating a separate timer per subscription:
 
 ~~~java
 Flux<Long> measured =
@@ -333,19 +333,19 @@ Flux<Long> measured =
             )
             .doFinally(signalType -> {
                 long elapsed = System.nanoTime() - startedAt.get();
-                log.info("Lượt đăng ký kết thúc: {}, {} ns",
+                log.info("Subscription ended: {}, {} ns",
                     signalType, elapsed);
             });
     });
 ~~~
 
-Mỗi lần subscribe, defer tạo một AtomicLong mới. Các subscriber độc lập vì vậy không ghi đè mốc thời gian của nhau. Flux.interval là nguồn vô hạn; khi muốn kết thúc ví dụ, downstream có thể dùng take hoặc cancel.
+On each subscribe, defer creates a new AtomicLong. Independent subscribers therefore do not overwrite each other's timestamps. Flux.interval is an unbounded source; to finish the example, downstream can use take or cancel.
 
-## 10. Kiểm thử hành vi hook
+## 10. Testing Hook Behavior
 
-Hook là một phần hành vi quan sát được của pipeline, nên có thể kiểm thử bằng cách ghi nhận số lần gọi hoặc loại tín hiệu. StepVerifier cho phép điều khiển demand và hủy subscription một cách xác định.
+Hooks are an observable part of pipeline behavior, so they can be tested by recording invocation counts or signal types. StepVerifier allows controlling demand and cancelling subscriptions deterministically.
 
-### Kiểm thử hook theo dõi phần tử
+### Testing an Element-Tracking Hook
 
 ~~~java
 AtomicInteger observed = new AtomicInteger();
@@ -361,9 +361,9 @@ StepVerifier.create(source)
 assertEquals(3, observed.get());
 ~~~
 
-Kiểm thử xác nhận pipeline phát ba phần tử và hook được gọi ba lần.
+The test verifies that the pipeline emits three elements and the hook is invoked three times.
 
-### Kiểm thử hook nhận biết hủy
+### Testing a Cancellation-Aware Hook
 
 ~~~java
 AtomicReference<SignalType> finalSignal = new AtomicReference<>();
@@ -380,9 +380,9 @@ StepVerifier.create(source)
 assertEquals(SignalType.CANCEL, finalSignal.get());
 ~~~
 
-Sau khi nhận phần tử đầu tiên, StepVerifier hủy subscription. doFinally ghi nhận SignalType.CANCEL. Kiểm thử này giúp phát hiện trường hợp dùng doOnComplete để đếm tất cả lượt kết thúc, dẫn đến bỏ sót các lượt bị hủy.
+After receiving the first element, StepVerifier cancels the subscription. doFinally records SignalType.CANCEL. This test helps catch cases where doOnComplete is used to count all terminations, missing cancelled runs.
 
-### Kiểm thử demand
+### Testing Demand
 
 ~~~java
 AtomicLong requested = new AtomicLong();
@@ -400,23 +400,23 @@ StepVerifier.create(source, 0)
 assertEquals(2L, requested.get());
 ~~~
 
-Trong ví dụ nguồn đồng bộ đơn giản này, subscriber bắt đầu với demand bằng không, sau đó yêu cầu hai phần tử rồi hủy. Hook ở nguồn ghi nhận lượng request được gửi đến vị trí đó. Với pipeline có toán tử prefetch hoặc điều chỉnh demand, giá trị quan sát có thể khác lượng request mà StepVerifier gửi; khi kiểm thử, hãy đặt hook ở đúng ranh giới cần xác nhận.
+In this simple synchronous source example, the subscriber starts with zero demand, then requests two elements and cancels. The hook at the source records the request amount delivered to that position. In pipelines with prefetching or demand-adjusting operators, the observed value may differ from the request sent by StepVerifier; when testing, place the hook at the exact boundary to verify.
 
-## 11. Bài tập vận dụng
+## 11. Practice Exercise
 
-Một API trả về Flux<Order> từ dịch vụ đơn hàng. Pipeline lọc đơn đã hủy, chuyển đổi dữ liệu sang OrderSummary, rồi gửi kết quả đến subscriber HTTP. Đội vận hành cần theo dõi số lượt đăng ký, số phần tử đi qua từng bước, lỗi từ dịch vụ, thời điểm hoàn tất và lượt hủy khi client ngắt kết nối.
+An API returns Flux<Order> from an order service. The pipeline filters out cancelled orders, transforms data into OrderSummary, and sends results to an HTTP subscriber. Operations needs to track subscription count, elements passing through each step, service errors, completion timing, and cancellations when clients disconnect.
 
-Hãy thiết kế vị trí các hook và giải thích lựa chọn:
+Design hook placements and explain your choices:
 
-1. Đặt doOnSubscribe ở đâu để đếm lượt đăng ký vào pipeline?
-2. Đặt doOnNext trước và sau filter/map thế nào để phân biệt số đơn nhận từ nguồn, số đơn còn lại và số OrderSummary được tạo?
-3. Dùng doOnError để ghi nhận lỗi nguồn. Nếu nghiệp vụ có thể trả về danh sách rỗng khi dịch vụ lỗi, dùng toán tử nào để phục hồi?
-4. Dùng doOnComplete để đếm lượt hoàn tất bình thường và doFinally để ghi nhận cả ON_COMPLETE, ON_ERROR lẫn CANCEL.
-5. Đặt doOnRequest ở vị trí nào để quan sát demand từ subscriber HTTP? Những toán tử nào ở giữa có thể làm thay đổi lượng request quan sát được?
-6. Viết một kiểm thử StepVerifier xác nhận hook doFinally nhận CANCEL khi client hủy sau một phần tử.
+1. Where should doOnSubscribe be placed to count subscriptions to the pipeline?
+2. How should doOnNext be placed before and after filter/map to distinguish orders received from the source, remaining orders, and created OrderSummary items?
+3. Use doOnError to record source errors. If business rules allow returning an empty list when the service fails, which operator should be used for recovery?
+4. Use doOnComplete to count normal completions and doFinally to record ON_COMPLETE, ON_ERROR, and CANCEL alike.
+5. Where should doOnRequest be placed to observe demand from the HTTP subscriber? Which intermediate operators could alter the observed request count?
+6. Write a StepVerifier test verifying that the doFinally hook receives CANCEL when the client cancels after one element.
 
-Một thiết kế tốt phải phân biệt rõ dữ liệu đi qua pipeline, demand được truyền ngược lên nguồn và trạng thái kết thúc của subscription. Hãy giữ hook ngắn, đặt chúng tại ranh giới cần quan sát và kiểm thử cả trường hợp hoàn tất, lỗi lẫn hủy.
+A good design clearly distinguishes data flowing through the pipeline, demand propagating back upstream, and subscription termination states. Keep hooks short, place them at the boundaries to observe, and test completion, error, and cancellation cases alike.
 
-## Kết luận
+## Conclusion
 
-Các hook của Reactor cho phép quan sát vòng đời một pipeline tại những điểm cụ thể. doOnSubscribe và doOnRequest theo dõi đăng ký cùng nhu cầu; doOnNext và doOnEach quan sát dữ liệu và tín hiệu; doOnError, doOnComplete ghi nhận hai kiểu kết thúc; doAfterTerminate chạy sau complete hoặc error; doFinally còn bao gồm cancel. Khi đặt hook đúng vị trí, hiểu thứ tự truyền tín hiệu và giữ side effect nhẹ, bạn có thể xây dựng logging, metrics và tracing đáng tin cậy mà vẫn giữ được luồng xử lý reactive rõ ràng.
+Reactor hooks let you observe a pipeline's lifecycle at specific points. doOnSubscribe and doOnRequest track subscriptions and demand; doOnNext and doOnEach observe data and signals; doOnError and doOnComplete record the two signal terminations; doAfterTerminate runs after complete or error; doFinally includes cancel as well. By placing hooks in the right positions, understanding signal propagation order, and keeping side effects lightweight, you can build reliable logging, metrics, and tracing while keeping reactive processing clear.

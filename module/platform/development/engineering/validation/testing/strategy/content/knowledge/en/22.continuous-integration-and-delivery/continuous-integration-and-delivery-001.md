@@ -1,439 +1,439 @@
-# Phân bổ kiểm tra theo thời điểm commit, pull request, tích hợp và phát hành
+# Allocating Checks Across Commit, Pull Request, Integration, and Release Stages
 
-Một pipeline CI/CD hiệu quả cần trả lời hai câu hỏi: thay đổi có đủ an toàn để đi tiếp không, và nhóm cần nhận bằng chứng nào ở từng thời điểm để đưa ra quyết định đó? Nếu chạy toàn bộ kiểm thử sau mỗi commit, phản hồi có thể quá chậm và tốn tài nguyên. Nếu chỉ chạy vài kiểm thử nhanh rồi chờ đến trước phát hành mới kiểm tra sâu, lỗi có thể đã lan rộng và khó xác định nguyên nhân.
+An effective CI/CD pipeline must answer two questions: is a change safe enough to move forward, and what evidence does the team need at each point to make that decision? If every test runs after every commit, feedback can be too slow and consume excessive resources. If only a few quick checks run and deep verification waits until right before release, defects may have already spread and become difficult to isolate.
 
-Vì vậy, cần phân bổ hoạt động kiểm thử theo các điểm kiểm soát của vòng đời thay đổi: commit, pull request, tích hợp, tạo bản dựng phát hành và triển khai. Mỗi giai đoạn có mục tiêu, phạm vi, thời gian phản hồi và mức rủi ro khác nhau. Các kiểm tra nhanh giúp phát hiện lỗi gần thời điểm viết mã; các kiểm tra rộng hơn xác minh tương tác giữa thành phần và hành vi toàn hệ thống; các kiểm tra trước và sau phát hành cung cấp bằng chứng cho quyết định triển khai và vận hành.
+Therefore, testing activities must be allocated across the checkpoints of a change's lifecycle: commit, pull request, integration, release build creation, and deployment. Each stage has a different goal, scope, feedback time, and risk level. Fast checks detect defects close to the moment code is written; broader checks verify component interactions and end-to-end system behavior; pre-release and post-release checks provide evidence for deployment and operational decisions.
 
-## 1. Nguyên tắc phân bổ kiểm tra trong CI/CD
+## 1. Principles of Check Allocation in CI/CD
 
-CI (Continuous Integration — tích hợp liên tục) đưa thay đổi mã vào nhánh chung thường xuyên, tự động xây dựng và kiểm tra để phát hiện xung đột hoặc sai lệch sớm. CD có thể chỉ việc phân phối liên tục (Continuous Delivery) hoặc triển khai liên tục (Continuous Deployment), tùy quy trình tổ chức. Dù dùng cách nào, kiểm thử cần được gắn với quyết định chuyển thay đổi qua từng giai đoạn.
+CI (Continuous Integration) frequently merges code changes into a shared branch, automatically building and checking them to detect conflicts or regressions early. CD can refer to Continuous Delivery or Continuous Deployment, depending on the organization's process. Regardless of the model, testing must be tied to the decision to promote a change through each stage.
 
-Các nguyên tắc quan trọng:
+Key principles:
 
-- **Phản hồi sớm:** chạy kiểm tra nhanh ngay sau khi thay đổi được tạo để người viết có thể sửa khi ngữ cảnh còn rõ.
-- **Phạm vi tăng theo rủi ro:** càng gần tích hợp và phát hành, càng cần thêm bằng chứng về tương tác, hành trình và thuộc tính chất lượng.
-- **Đúng kiểm tra ở đúng thời điểm:** không phải mọi kiểm tra đều cần chạy ở mọi commit; chọn theo chi phí, tốc độ và hậu quả nếu lỗi lọt qua.
-- **Tự động hóa quyết định lặp lại:** build, test, scan, đóng gói và triển khai cần có kết quả có thể truy vết.
-- **Cổng chất lượng minh bạch:** quy định điều kiện đạt, thất bại, cảnh báo và ngoại lệ trước khi pipeline chạy.
-- **Kết quả có thể chẩn đoán:** lưu log, báo cáo, artifact và thông tin phiên bản để người xử lý biết lỗi xảy ra ở đâu.
-- **Bảo vệ môi trường và dữ liệu:** kiểm thử không được tạo tác động ngoài ý muốn lên dịch vụ, tài khoản hoặc dữ liệu thật.
-- **Cải tiến dựa trên số liệu:** theo dõi thời gian phản hồi, độ ổn định, lỗi lọt và chi phí để điều chỉnh phân bổ.
+- **Early feedback:** run fast checks immediately after a change is created so the author can fix issues while context is still fresh.
+- **Risk-scaled scope:** the closer a change gets to integration and release, the more evidence is needed regarding interactions, journeys, and quality attributes.
+- **Right check at the right time:** not every check needs to run on every commit; choose based on cost, speed, and the impact if a defect slips through.
+- **Automate repeatable decisions:** builds, tests, scans, packaging, and deployments must produce traceable results.
+- **Transparent quality gates:** define pass, fail, warning, and exception conditions before the pipeline runs.
+- **Diagnosable results:** store logs, reports, artifacts, and version metadata so responders know where a failure occurred.
+- **Protect environments and data:** testing must not cause unintended side effects on real services, accounts, or data.
+- **Metrics-driven improvement:** track feedback time, stability, escaped defects, and cost to refine allocation.
 
-Không có một sơ đồ pipeline duy nhất phù hợp cho mọi sản phẩm. Dịch vụ backend, ứng dụng di động, hệ thống dữ liệu và nền tảng có nhiều tích hợp sẽ cần các tập kiểm tra khác nhau. Khung phân bổ phải xuất phát từ kiến trúc, rủi ro và mục tiêu phát hành.
+There is no single pipeline blueprint that fits every product. Backend services, mobile apps, data systems, and integration-heavy platforms require different sets of checks. The allocation framework must be derived from architecture, risk, and release goals.
 
-## 2. Bốn thời điểm kiểm tra chính
+## 2. Four Primary Checkpoints
 
-| Thời điểm | Mục tiêu chính | Loại kiểm tra tiêu biểu | Quyết định |
+| Checkpoint | Primary Goal | Typical Checks | Decision |
 |---|---|---|---|
-| Commit | Phản hồi nhanh về thay đổi nhỏ | Format/lint, static analysis, unit test, kiểm tra cấu hình và secret cơ bản | Thay đổi có đủ điều kiện để tiếp tục review không? |
-| Pull request (PR) | Đánh giá thay đổi trong ngữ cảnh tích hợp vào nhánh chung | Unit/component mở rộng, contract test, API test, kiểm tra bảo mật và review | Có thể merge thay đổi không? |
-| Tích hợp | Xác minh các thành phần và bản dựng hoạt động cùng nhau | Integration test, system test, migration, message/event, một số E2E và kiểm tra phi chức năng phù hợp | Bản dựng tích hợp có đủ tin cậy để tạo ứng viên phát hành không? |
-| Phát hành | Xác minh ứng viên phát hành và điều kiện triển khai | Regression chọn lọc, E2E quan trọng, kiểm tra bảo mật/hiệu năng, cấu hình, smoke test sau triển khai | Có thể triển khai hoặc tiếp tục mở rộng phát hành không? |
+| Commit | Fast feedback on small changes | Format/lint, static analysis, unit tests, basic config and secret checks | Is the change eligible to proceed to review? |
+| Pull request (PR) | Evaluate the change in the context of integrating into the shared branch | Extended unit/component tests, contract tests, API tests, security checks, and review | Can the change be merged? |
+| Integration | Verify components and builds work together | Integration tests, system tests, migrations, message/event checks, selected E2E, and appropriate non-functional checks | Is the integrated build reliable enough to produce a release candidate? |
+| Release | Verify the release candidate and deployment readiness | Selective regression, critical E2E, security/performance checks, configuration, post-deploy smoke tests | Can it be deployed or continue expanding the rollout? |
 
-Các giai đoạn này có thể ánh xạ vào nhiều pipeline hoặc một pipeline nhiều stage. Một nhóm nhỏ có thể gộp PR và tích hợp; hệ thống lớn có thể tách chúng thành nhiều workflow. Điều quan trọng là mục tiêu và tiêu chí của từng điểm kiểm soát phải rõ.
+These stages can map to multiple pipelines or a single multi-stage pipeline. A small team may combine PR and integration; large systems may split them into multiple workflows. What matters is that the goal and criteria for each checkpoint are clear.
 
-## 3. Kiểm tra tại thời điểm commit
+## 3. Checks at Commit Time
 
-Commit là thời điểm thích hợp để chạy những kiểm tra có thời gian phản hồi ngắn, ít phụ thuộc môi trường và giúp người viết sửa lỗi ngay.
+Commit time is suitable for running checks with short feedback times, minimal environment dependencies, and immediate fixability for the author.
 
-### 3.1. Mục tiêu
+### 3.1. Goals
 
-- Ngăn lỗi cú pháp, định dạng và cấu hình cơ bản đi xa hơn.
-- Xác minh logic nhỏ vừa thay đổi.
-- Phát hiện lỗi biên dịch, kiểu dữ liệu hoặc dependency.
-- Phát hiện một số vấn đề bảo mật rõ ràng như secret vô tình được thêm vào mã nguồn.
-- Giữ chất lượng mã và quy ước dự án nhất quán.
+- Prevent basic syntax, formatting, and configuration errors from progressing further.
+- Verify newly changed small-scope logic.
+- Detect compilation, type, or dependency errors.
+- Catch obvious security issues such as secrets accidentally committed to source code.
+- Keep code quality and project conventions consistent.
 
-### 3.2. Kiểm tra phù hợp
+### 3.2. Suitable Checks
 
-- Format, lint và kiểm tra quy ước mã.
-- Biên dịch hoặc build module bị ảnh hưởng.
-- Unit test cho logic thay đổi và các thành phần liên quan.
-- Static analysis và kiểm tra kiểu dữ liệu.
-- Kiểm tra dependency hoặc secret ở mức nhanh.
-- Kiểm tra tính hợp lệ của file cấu hình, schema hoặc migration.
+- Formatting, linting, and code convention checks.
+- Compilation or building of affected modules.
+- Unit tests for changed logic and related components.
+- Static analysis and type checking.
+- Fast-level dependency or secret checks.
+- Validity checks for configuration files, schemas, or migrations.
 
-Không nên đưa một bộ E2E dài, phụ thuộc nhiều dịch vụ vào mọi lần commit nếu thời gian chạy làm gián đoạn vòng lặp phát triển. Tuy nhiên, với mã có rủi ro cao như xác thực, mã hóa, tính tiền hoặc kiểm soát quyền, có thể cần thêm một số kiểm tra chuyên biệt ngay ở bước này.
+Avoid putting a long, multi-service-dependent E2E suite on every commit if its runtime disrupts the development loop. However, for high-risk code such as authentication, cryptography, billing, or access control, specialized checks may be needed right at this step.
 
-### 3.3. Cách tổ chức
+### 3.3. How to Organize
 
-Có thể chạy kiểm tra trước khi push bằng hook cục bộ, nhưng kết quả quyết định cần được xác minh lại trên CI vì môi trường máy cá nhân khác nhau. CI nên chạy tập kiểm tra nhanh trên commit hoặc nhánh cập nhật, dùng cache và build incremental khi phù hợp.
+Checks can be run before pushing via local hooks, but the decisive result must be re-verified on CI because personal machine environments differ. CI should run a fast check suite on commits or branch updates, using caching and incremental builds where appropriate.
 
-Nếu một kiểm thử thất bại, báo cáo nên chỉ ra tên test, dòng lỗi, log và commit liên quan. Người viết cần biết lỗi thuộc mã nguồn, cấu hình, môi trường hay test không ổn định.
+If a test fails, the report should pinpoint the test name, failing line, logs, and related commit. The author needs to know whether the failure lies in source code, configuration, environment, or an unstable test.
 
-### 3.4. Cổng chất lượng ở commit
+### 3.4. Quality Gate at Commit
 
-Điều kiện tối thiểu thường gồm:
+Minimum conditions typically include:
 
-- Build/compile thành công đối với phạm vi cần kiểm tra.
-- Lint hoặc quy tắc bắt buộc đạt.
-- Unit test trọng yếu đạt.
-- Không phát hiện secret hoặc lỗi static analysis nghiêm trọng theo chính sách.
-- Artifact và kết quả được gắn với commit cụ thể.
+- Build/compile succeeds for the scope under check.
+- Mandatory lint or convention rules pass.
+- Critical unit tests pass.
+- No secrets or severe static analysis violations detected per policy.
+- Artifacts and results are linked to the specific commit.
 
-Có thể cho phép cảnh báo không chặn đối với một số rule có độ tin cậy thấp, nhưng cần người sở hữu và thời hạn xử lý. Không nên biến cảnh báo thành trạng thái xanh vĩnh viễn mà không có rà soát.
+Non-blocking warnings may be permitted for certain low-confidence rules, but they require an owner and a resolution deadline. Warnings must not become a permanent green state without review.
 
-## 4. Kiểm tra tại thời điểm pull request
+## 4. Checks at Pull Request Time
 
-PR là điểm kiểm soát quan trọng trước khi hợp nhất thay đổi vào nhánh chung. Ở đây, nhóm cần đánh giá không chỉ mã mới mà cả tác động của nó lên hợp đồng và hành vi của thành phần liên quan.
+The PR is a critical checkpoint before merging changes into the shared branch. Here, the team must evaluate not only the new code, but also its impact on contracts and the behavior of related components.
 
-### 4.1. Mục tiêu
+### 4.1. Goals
 
-- Xác minh thay đổi đáp ứng yêu cầu và tiêu chí chấp nhận.
-- Phát hiện lỗi do tương tác với thành phần khác.
-- Kiểm tra tính tương thích của API, schema và sự kiện.
-- Xem xét rủi ro bảo mật, chất lượng mã và tác động dữ liệu.
-- Bảo đảm thay đổi không phá vỡ hành vi đã có.
+- Verify the change meets requirements and acceptance criteria.
+- Detect defects caused by interactions with other components.
+- Check API, schema, and event compatibility.
+- Review security risks, code quality, and data impact.
+- Ensure the change does not break existing behavior.
 
-### 4.2. Kiểm tra phù hợp
+### 4.2. Suitable Checks
 
-- Toàn bộ unit test của module bị ảnh hưởng.
-- Component test và kiểm thử API.
-- Contract test giữa consumer và provider.
-- Integration test có phụ thuộc nhẹ hoặc môi trường tạm thời.
-- Kiểm tra migration, schema và tương thích ngược.
-- Static analysis, SAST, dependency scan và kiểm tra license theo chính sách.
-- Kiểm thử hồi quy chọn lọc theo vùng mã và rủi ro.
-- Kiểm tra coverage hoặc mutation testing theo phạm vi khi phù hợp.
+- All unit tests for affected modules.
+- Component tests and API tests.
+- Contract tests between consumers and providers.
+- Integration tests with lightweight dependencies or ephemeral environments.
+- Migration, schema, and backward-compatibility checks.
+- Static analysis, SAST, dependency scans, and license checks per policy.
+- Selective regression testing based on code area and risk.
+- Scoped coverage or mutation testing where appropriate.
 
-Không nên chỉ chạy test được sửa trong PR. Thay đổi một interface có thể ảnh hưởng đến nhiều consumer; thay đổi schema có thể ảnh hưởng đến dữ liệu cũ; thay đổi cấu hình có thể ảnh hưởng đến cả ứng dụng. Cần xác định phạm vi phụ thuộc để chọn test liên quan.
+Do not run only tests modified in the PR. Changing an interface can affect multiple consumers; changing a schema can affect legacy data; changing configuration can affect the entire application. Dependency scope must be identified to select relevant tests.
 
-### 4.3. Review và bằng chứng
+### 4.3. Review and Evidence
 
-Tự động hóa không thay thế review của con người. PR nên có:
+Automation does not replace human review. A PR should include:
 
-- Mô tả mục tiêu và phạm vi thay đổi.
-- Liên kết yêu cầu, issue hoặc tiêu chí chấp nhận.
-- Kết quả kiểm thử tự động và artifact.
-- Giải thích migration hoặc thay đổi hợp đồng nếu có.
-- Rủi ro còn lại và hướng kiểm soát.
-- Phê duyệt của người có trách nhiệm theo chính sách nhánh.
+- Description of the goal and scope of the change.
+- Links to requirements, issues, or acceptance criteria.
+- Automated test results and artifacts.
+- Explanation of migrations or contract changes, if any.
+- Remaining risks and mitigation controls.
+- Approvals from responsible reviewers per branch policy.
 
-Các kiểm tra bắt buộc có thể được cấu hình thành required status checks. PR chỉ được merge khi tất cả điều kiện bắt buộc đạt và review đã hoàn tất. Ngoại lệ cần có người phê duyệt, lý do và dấu vết.
+Mandatory checks can be configured as required status checks. A PR is only merged when all required conditions pass and reviews are complete. Exceptions require an approver, rationale, and audit trail.
 
-### 4.4. Kiểm tra theo phạm vi thay đổi
+### 4.4. Change-Scoped Testing
 
-Có thể dùng danh sách file, dependency graph, module hoặc tag để chạy test liên quan. Tuy nhiên, chọn test theo diff có nguy cơ bỏ sót ảnh hưởng gián tiếp. Cần có một tập kiểm tra nền chạy rộng hơn theo lịch hoặc sau khi merge để phát hiện những phụ thuộc chưa được nhận diện.
+File lists, dependency graphs, modules, or tags can be used to run relevant tests. However, selecting tests purely by diff risks missing indirect impacts. A broader baseline suite should run on a schedule or post-merge to catch unidentified dependencies.
 
-## 5. Kiểm tra tại thời điểm tích hợp
+## 5. Checks at Integration Time
 
-Sau khi thay đổi được hợp nhất hoặc một nhóm thành phần được ghép thành bản dựng, cần kiểm tra hành vi khi chúng hoạt động cùng nhau.
+Once changes are merged or a set of components is assembled into a build, their behavior must be verified when working together.
 
-### 5.1. Mục tiêu
+### 5.1. Goals
 
-- Xác minh giao tiếp giữa dịch vụ, database, broker và hệ thống ngoài.
-- Phát hiện lỗi cấu hình, thứ tự khởi động và phụ thuộc.
-- Kiểm tra migration và tương thích dữ liệu.
-- Xác minh trạng thái và sự kiện xuyên qua các ranh giới.
-- Kiểm tra nhánh lỗi, retry, timeout và phục hồi.
-- Đánh giá một số yêu cầu hệ thống và phi chức năng trong môi trường đại diện.
+- Verify communication across services, databases, brokers, and external systems.
+- Detect configuration, startup order, and dependency errors.
+- Check migrations and data compatibility.
+- Verify state and events across boundaries.
+- Test error paths, retries, timeouts, and recovery.
+- Evaluate relevant system and non-functional requirements in a representative environment.
 
-### 5.2. Kiểm tra phù hợp
+### 5.2. Suitable Checks
 
-- Integration test với database, broker hoặc dịch vụ nội bộ thật trong môi trường kiểm soát.
-- Contract verification ở provider và consumer.
-- System test cho các yêu cầu quan trọng.
-- E2E cho hành trình nghiệp vụ có giá trị cao.
-- Kiểm tra migration từ phiên bản dữ liệu trước.
-- Kiểm thử xử lý bất đồng bộ, callback, retry và idempotency.
-- Smoke test trên bản dựng tích hợp.
-- Kiểm tra hiệu năng hoặc tải ở quy mô phù hợp nếu bản dựng cần đánh giá năng lực.
+- Integration tests with real databases, brokers, or internal services in a controlled environment.
+- Contract verification on both provider and consumer sides.
+- System tests for critical requirements.
+- E2E tests for high-value business journeys.
+- Migration tests from previous data versions.
+- Tests for asynchronous processing, callbacks, retries, and idempotency.
+- Smoke tests on the integrated build.
+- Performance or load tests at appropriate scale if the build requires capacity evaluation.
 
-### 5.3. Môi trường tích hợp
+### 5.3. Integration Environment
 
-Môi trường cần có phiên bản và cấu hình được quản lý. Nếu dùng service virtualization hoặc stub cho phụ thuộc bên ngoài, ghi rõ giới hạn và bổ sung kiểm thử sandbox hoặc môi trường gần production khi rủi ro yêu cầu.
+The environment must have managed versioning and configuration. If service virtualization or stubs are used for external dependencies, document their limitations and supplement with sandbox or production-like environment tests when risk warrants it.
 
-Nên dùng dữ liệu có thể tái lập, tài khoản thử nghiệm và namespace riêng. Mỗi lần chạy cần có run ID để truy vết log, metric, trace và trạng thái dữ liệu. Các job tích hợp không nên ghi đè dữ liệu của nhau.
+Use reproducible data, test accounts, and isolated namespaces. Each run should have a run ID to trace logs, metrics, traces, and data state. Integration jobs must not overwrite each other's data.
 
-### 5.4. Tích hợp liên tục và chất lượng bản dựng
+### 5.4. Continuous Integration and Build Quality
 
-Khi có commit mới vào nhánh tích hợp, CI nên tạo bản dựng bất biến, gắn mã phiên bản hoặc commit SHA và chạy tập kiểm tra phù hợp. Artifact đã kiểm thử cần là artifact được đưa sang bước phát hành; tránh build lại từ mã nguồn khác mà không xác minh tương đương.
+When a new commit lands on the integration branch, CI should produce an immutable build, tag it with a version or commit SHA, and run the appropriate check suite. The tested artifact should be the exact artifact promoted to the release step; avoid rebuilding from another source state without verifying equivalence.
 
-Nếu integration test thất bại, cần phân biệt lỗi sản phẩm với lỗi môi trường, dữ liệu hoặc dịch vụ phụ thuộc. Không nên tự động bỏ qua test để pipeline tiếp tục xanh mà không ghi nhận quyết định.
+If an integration test fails, distinguish product defects from environment, data, or dependent-service failures. Do not automatically skip tests to keep the pipeline green without recording the decision.
 
-## 6. Kiểm tra tại thời điểm phát hành
+## 6. Checks at Release Time
 
-Trước khi triển khai, nhóm cần đánh giá ứng viên phát hành (release candidate) trên một tập bằng chứng đã xác định. Mức kiểm tra phụ thuộc rủi ro thay đổi, mức ảnh hưởng và khả năng quay lui.
+Before deployment, the team must evaluate the release candidate against a defined set of evidence. The level of checking depends on change risk, blast radius, and rollback capability.
 
-### 6.1. Mục tiêu
+### 6.1. Goals
 
-- Xác minh artifact cuối cùng đúng phiên bản và đã qua các cổng trước đó.
-- Kiểm tra hồi quy các hành trình quan trọng.
-- Xác minh cấu hình, secret, migration và khả năng tương thích triển khai.
-- Đánh giá rủi ro bảo mật, hiệu năng, khả năng phục hồi và vận hành.
-- Bảo đảm có kế hoạch rollback hoặc roll-forward và theo dõi sau triển khai.
+- Verify the final artifact matches the exact version and has passed all prior gates.
+- Regression-test critical journeys.
+- Verify configuration, secrets, migrations, and deployment compatibility.
+- Assess security, performance, resilience, and operational risks.
+- Ensure a rollback or roll-forward plan and post-deployment monitoring are in place.
 
-### 6.2. Kiểm tra trước phát hành
+### 6.2. Pre-Release Checks
 
-- Regression suite ưu tiên cao.
-- E2E cho hành trình có tác động lớn như đăng nhập, thanh toán, tạo đơn hoặc cập nhật dữ liệu.
-- Kiểm tra API và hợp đồng với phiên bản phụ thuộc dự kiến.
-- Kiểm tra migration, backward compatibility và khả năng khôi phục dữ liệu.
-- Security scan và kiểm thử chuyên sâu theo mức rủi ro.
-- Performance/load test khi thay đổi có thể ảnh hưởng năng lực.
-- Kiểm tra cấu hình, feature flag, secret và quyền.
-- Kiểm tra runbook, dashboard, alert và readiness của vận hành.
+- High-priority regression suite.
+- E2E tests for high-impact journeys such as login, payment, order creation, or data updates.
+- API and contract checks against expected dependency versions.
+- Migration, backward compatibility, and data recovery checks.
+- Security scans and in-depth testing scaled to risk.
+- Performance/load tests when changes may affect capacity.
+- Configuration, feature flag, secret, and permission checks.
+- Runbook, dashboard, alert, and operational readiness checks.
 
-Không cần chạy mọi bài kiểm thử dài ở mọi bản phát hành nếu không có rủi ro tương ứng. Tuy nhiên, các kiểm tra bắt buộc theo chính sách, quy định hoặc mức độ nghiêm trọng không được bỏ qua chỉ vì thời gian.
+It is not necessary to run every long-running test on every release if the corresponding risk is absent. However, checks mandated by policy, regulation, or severity must not be skipped merely for time.
 
-### 6.3. Kiểm tra sau triển khai
+### 6.3. Post-Deployment Checks
 
-Kiểm thử không kết thúc khi deployment hoàn tất. Cần xác minh ứng dụng đã sẵn sàng trong môi trường đích:
+Testing does not end when deployment finishes. Verify that the application is ready in the target environment:
 
-- Health check và readiness đạt.
-- Smoke test cho các endpoint và hành trình quan trọng.
-- Xác minh cấu hình, kết nối và migration.
-- Theo dõi error rate, latency, saturation và log.
-- Kiểm tra một giao dịch tổng hợp an toàn nếu phù hợp.
-- Xác minh không có lỗi mới trong các luồng nghiệp vụ chính.
+- Health checks and readiness pass.
+- Smoke tests for critical endpoints and journeys.
+- Verify configuration, connectivity, and migrations.
+- Monitor error rate, latency, saturation, and logs.
+- Run a safe synthetic transaction if appropriate.
+- Verify no new errors occur in core business flows.
 
-Với triển khai canary hoặc progressive delivery, mở rộng lưu lượng theo từng bước khi các chỉ số và smoke test đạt. Nếu vượt ngưỡng, dừng rollout hoặc quay lui theo chính sách đã định.
+With canary or progressive delivery, expand traffic incrementally as metrics and smoke tests pass. If thresholds are breached, halt the rollout or roll back according to defined policy.
 
-## 7. Ma trận phân bổ kiểm tra theo thời điểm
+## 7. Check Allocation Matrix Across Checkpoints
 
-Ma trận dưới đây là khung tham khảo. Nhóm cần điều chỉnh theo kiến trúc, tốc độ pipeline và rủi ro.
+The matrix below serves as a reference framework. Teams should adapt it based on architecture, pipeline speed, and risk.
 
-| Loại kiểm tra | Commit | Pull request | Tích hợp | Phát hành |
+| Check Type | Commit | Pull Request | Integration | Release |
 |---|---|---|---|---|
-| Format/lint | Mặc định | Có thể xác minh lại | Theo cấu hình | Không cần lặp nếu artifact đã xác minh |
-| Compile/build | Phạm vi thay đổi | Build đầy đủ cần thiết | Build artifact tích hợp | Xác minh artifact bất biến |
-| Unit test | Test nhanh/liên quan | Suite module hoặc toàn bộ phù hợp | Có thể chạy lại theo bản dựng | Không nhất thiết chạy lại toàn bộ |
-| Component test | Chọn lọc | Có | Có | Theo rủi ro |
-| API test | Một số test nhanh | Suite liên quan | Suite tích hợp | Smoke/regression chọn lọc |
-| Contract test | Có thể chạy theo thay đổi hợp đồng | Ưu tiên | Provider verification | Xác minh tương thích phiên bản |
-| Integration test | Chọn lọc nếu nhanh | Một phần | Trọng tâm | Smoke hoặc tập rủi ro cao |
-| System test | Hiếm khi chạy đầy đủ | Có thể chạy chọn lọc | Trọng tâm | Tập xác nhận release |
-| E2E | Chỉ smoke rất nhanh nếu cần | Một số luồng quan trọng | Luồng nghiệp vụ đại diện | Regression hành trình ưu tiên cao |
-| Security scan | Secret/static check nhanh | SAST/dependency scan | DAST hoặc kiểm tra môi trường phù hợp | Kiểm tra theo chính sách và rủi ro |
-| Performance/load | Microbenchmark chọn lọc | Benchmark nếu thay đổi liên quan | Test tải ở môi trường phù hợp | Xác minh năng lực khi cần |
-| Migration/data | Kiểm tra schema hoặc script | Kiểm tra tương thích | Chạy trên dữ liệu đại diện | Diễn tập, xác minh backup/rollback |
-| Smoke/readiness | Không phải mục tiêu chính | Có thể chạy trên preview | Sau deploy vào môi trường tích hợp | Sau deploy ở môi trường đích |
+| Format/lint | Default | Can re-verify | Per configuration | No need to repeat if artifact verified |
+| Compile/build | Scope of change | Full build as needed | Integrated artifact build | Verify immutable artifact |
+| Unit test | Fast/relevant tests | Module suite or full as appropriate | Can re-run against build | Not necessarily re-run in full |
+| Component test | Selective | Yes | Yes | Risk-based |
+| API test | Selected fast tests | Relevant suite | Integration suite | Selective smoke/regression |
+| Contract test | Can run on contract changes | Priority | Provider verification | Version compatibility verification |
+| Integration test | Selective if fast | Partial | Primary focus | Smoke or high-risk subset |
+| System test | Rarely run in full | Selective if needed | Primary focus | Release confirmation subset |
+| E2E | Very fast smoke only if needed | Selected critical flows | Representative business journeys | High-priority journey regression |
+| Security scan | Fast secret/static check | SAST/dependency scan | DAST or appropriate env check | Policy- and risk-based checks |
+| Performance/load | Selective microbenchmarks | Benchmark if change relevant | Load test in suitable env | Capacity verification when needed |
+| Migration/data | Schema or script check | Compatibility check | Run on representative data | Rehearsal, backup/rollback verification |
+| Smoke/readiness | Not primary goal | Can run on preview | After deploy to integration env | After deploy in target env |
 
-Một loại kiểm tra có thể xuất hiện ở nhiều giai đoạn nhưng mục đích khác nhau. Ví dụ, API test ở PR có thể xác minh hành vi của module; API test ở tích hợp xác minh nhiều dịch vụ phối hợp; smoke API sau triển khai xác minh môi trường đích đang phục vụ.
+A check type can appear at multiple stages with different purposes. For example, API tests at PR verify module behavior; API tests at integration verify multiple collaborating services; post-deploy smoke API checks verify the target environment is serving requests.
 
-## 8. Xây dựng cổng chất lượng (quality gates)
+## 8. Building Quality Gates
 
-Quality gate là tập điều kiện cần đạt để thay đổi được chuyển sang giai đoạn tiếp theo. Cổng cần có ngưỡng, nguồn bằng chứng, người chịu trách nhiệm và quy trình xử lý ngoại lệ.
+A quality gate is the set of conditions that must be met for a change to advance to the next stage. A gate needs thresholds, evidence sources, owners, and an exception-handling process.
 
-### 8.1. Cổng commit
+### 8.1. Commit Gate
 
-Ví dụ điều kiện:
+Example conditions:
 
-- Build hoặc compile thành công.
-- Unit test trọng yếu đạt.
-- Không có lỗi lint hoặc static analysis bị cấm.
-- Không phát hiện secret theo chính sách.
-- Báo cáo được lưu gắn với commit.
+- Build or compile succeeds.
+- Critical unit tests pass.
+- No prohibited lint or static analysis errors.
+- No secrets detected per policy.
+- Reports are stored and linked to the commit.
 
-### 8.2. Cổng pull request
+### 8.2. Pull Request Gate
 
-- Các kiểm tra bắt buộc đã hoàn tất và đạt.
-- Contract/API test liên quan không có lỗi chưa xử lý.
-- Không có lỗ hổng bảo mật vượt ngưỡng chấp nhận.
-- Review và phê duyệt theo quy định nhánh đã hoàn tất.
-- Migration và thay đổi schema có phương án tương thích.
-- Rủi ro còn lại được ghi nhận và có người chấp nhận nếu cần.
+- Mandatory checks have completed and passed.
+- Relevant contract/API tests have no unresolved failures.
+- No security vulnerabilities exceeding accepted thresholds.
+- Reviews and approvals per branch rules are complete.
+- Migrations and schema changes have a compatibility plan.
+- Remaining risks are documented and accepted if needed.
 
-### 8.3. Cổng tích hợp
+### 8.3. Integration Gate
 
-- Artifact được tạo thành công và có định danh bất biến.
-- Integration/system test ưu tiên cao đạt.
-- Các phụ thuộc và môi trường ở trạng thái sẵn sàng.
-- Không còn lỗi nghiêm trọng trong hành trình chính.
-- Log, metric và trace đủ để điều tra.
-- Migration và xử lý lỗi có bằng chứng.
+- Artifact is built successfully and has an immutable identifier.
+- High-priority integration/system tests pass.
+- Dependencies and environments are in a ready state.
+- No severe unresolved defects in core journeys.
+- Logs, metrics, and traces are sufficient for investigation.
+- Evidence exists for migrations and error handling.
 
-### 8.4. Cổng phát hành
+### 8.4. Release Gate
 
-- Release candidate đã qua các kiểm tra bắt buộc.
-- Artifact và cấu hình đúng phiên bản đã xác minh.
-- Không còn lỗi nghiêm trọng chưa được xử lý hoặc chấp nhận.
-- Kế hoạch triển khai, rollback/roll-forward và giám sát đã sẵn sàng.
-- Smoke test sau triển khai đạt trước khi mở rộng rollout.
-- Người có thẩm quyền đưa ra quyết định phát hành theo chính sách.
+- Release candidate has passed mandatory checks.
+- Artifact and configuration match the verified versions.
+- No unresolved or unaccepted critical defects remain.
+- Deployment, rollback/roll-forward, and monitoring plans are ready.
+- Post-deployment smoke tests pass before expanding rollout.
+- Authorized owner makes the release decision per policy.
 
-### 8.5. Quản lý ngoại lệ
+### 8.5. Exception Management
 
-Không phải mọi cảnh báo đều có thể chặn pipeline, nhưng ngoại lệ cần minh bạch. Một bản ghi ngoại lệ nên có:
+Not every warning can block a pipeline, but exceptions must be transparent. An exception record should include:
 
-- Kiểm tra hoặc rule bị bỏ qua.
-- Lý do và phạm vi ảnh hưởng.
-- Rủi ro và biện pháp bù đắp.
-- Người phê duyệt.
-- Thời hạn hết hiệu lực.
-- Ticket hoặc hành động khắc phục.
+- Check or rule being waived.
+- Rationale and blast radius.
+- Risk and compensating controls.
+- Approver.
+- Expiration date.
+- Remediation ticket or action item.
 
-Ngoại lệ không nên tồn tại vô thời hạn. Pipeline cần báo cáo rõ kiểm tra nào bị skip, vì sao và ai đã chấp nhận.
+Exceptions should not exist indefinitely. The pipeline should clearly report which checks were skipped, why, and who approved them.
 
-## 9. Tổ chức thời gian phản hồi và tài nguyên pipeline
+## 9. Organizing Feedback Time and Pipeline Resources
 
-Phân bổ kiểm tra cần cân bằng giữa độ bao phủ và thời gian phản hồi.
+Check allocation must balance coverage against feedback time.
 
-### 9.1. Chia tầng theo tốc độ
+### 9.1. Tiering by Speed
 
-- **Nhanh:** lint, compile, unit test nhỏ, secret check.
-- **Trung bình:** component, API, contract và integration test chọn lọc.
-- **Rộng/chậm:** system, E2E, regression lớn, performance, security chuyên sâu.
+- **Fast:** lint, compile, small unit tests, secret checks.
+- **Medium:** component, API, contract, and selective integration tests.
+- **Broad/slow:** system, E2E, large regression, performance, and deep security checks.
 
-Có thể chạy song song những kiểm tra độc lập, nhưng cần giới hạn tài nguyên và tránh các job tranh chấp dữ liệu hoặc môi trường. Một pipeline song song quá mức có thể chậm hơn do CPU, database, browser hoặc quota bị bão hòa.
+Independent checks can run in parallel, but resources must be bounded and jobs must avoid contending over data or environments. An overly parallelized pipeline can actually run slower due to saturated CPUs, databases, browsers, or quotas.
 
-### 9.2. Chạy theo thay đổi và chạy định kỳ
+### 9.2. Change-Triggered vs. Scheduled Runs
 
-Một số kiểm tra có thể chạy theo diff hoặc dependency graph để phản hồi nhanh. Các suite rộng hơn nên chạy sau merge, theo lịch, ban đêm hoặc trước phát hành. Chọn cách nào cần dựa trên khả năng nhận diện tác động và hậu quả nếu bỏ sót.
+Some checks can run based on diffs or dependency graphs for fast feedback. Broader suites should run post-merge, on a schedule, nightly, or before release. The choice must be grounded in impact traceability and the consequences of a miss.
 
-Không nên chỉ chạy test theo file thay đổi khi có quan hệ gián tiếp. Thay đổi thư viện dùng chung, schema hoặc cấu hình có thể ảnh hưởng nhiều module không nằm trong diff trực tiếp.
+Do not run tests solely by changed files when indirect relationships exist. Changes to shared libraries, schemas, or configurations can affect many modules outside the direct diff.
 
-### 9.3. Quản lý flaky test
+### 9.3. Managing Flaky Tests
 
-Test không ổn định làm giảm niềm tin vào cổng chất lượng. Cần:
+Unstable tests erode confidence in quality gates. Teams must:
 
-- Theo dõi tỷ lệ flaky theo test và môi trường.
-- Lưu log, trace, screenshot hoặc dữ liệu tái hiện.
-- Phân loại lỗi sản phẩm, test, dữ liệu và hạ tầng.
-- Có owner và thời hạn sửa test flaky.
-- Chỉ quarantine khi có lý do, thời hạn và kiểm tra bù đắp.
-- Không biến retry thành cách che giấu lỗi.
+- Track flakiness rates per test and environment.
+- Preserve logs, traces, screenshots, or reproduction data.
+- Classify failures into product, test, data, or infrastructure issues.
+- Assign an owner and deadline to fix flaky tests.
+- Quarantine only with a documented reason, expiration, and compensating check.
+- Never turn retries into a way to mask real defects.
 
-Nếu một test bắt buộc đang bị quarantine, quality gate cần hiển thị rõ khoảng trống và rủi ro.
+If a mandatory test is quarantined, the quality gate must explicitly display the gap and associated risk.
 
-## 10. Ví dụ pipeline cho một dịch vụ Java
+## 10. Example Pipeline for a Java Service
 
-Giả sử nhóm phát triển dịch vụ đặt hàng bằng Java, dùng build tool, unit test, database quan hệ, message broker và một nhà cung cấp thanh toán. Có thể phân bổ kiểm tra như sau:
+Suppose a team develops an order service in Java using a build tool, unit tests, a relational database, a message broker, and a payment provider. Checks can be allocated as follows:
 
 ### 10.1. Commit
 
-- Format/lint và compile module thay đổi.
-- Unit test cho logic tính giá, quyền và trạng thái đơn.
-- Static analysis và secret scan nhanh.
-- Lưu kết quả theo commit SHA.
+- Format/lint and compile changed modules.
+- Unit tests for pricing, permissions, and order state logic.
+- Fast static analysis and secret scan.
+- Store results against the commit SHA.
 
-### 10.2. Pull request
+### 10.2. Pull Request
 
-- Chạy toàn bộ unit/component test liên quan.
-- Kiểm tra API và contract của Order Service.
-- Kiểm tra migration schema và tương thích dữ liệu.
-- Chạy integration test với database/broker thử nghiệm.
-- SAST và dependency scan.
-- Yêu cầu review và các status check bắt buộc đạt.
+- Run all relevant unit/component tests.
+- Verify Order Service APIs and contracts.
+- Check schema migrations and data compatibility.
+- Run integration tests against test database/broker instances.
+- SAST and dependency scans.
+- Require reviews and all mandatory status checks to pass.
 
-### 10.3. Tích hợp
+### 10.3. Integration
 
-- Tạo artifact từ commit đã merge.
-- Deploy vào môi trường tích hợp có phiên bản và cấu hình cố định.
-- Chạy integration/system test cho tạo đơn, cập nhật trạng thái và sự kiện.
-- Chạy E2E thanh toán sandbox, callback và xử lý lặp.
-- Kiểm tra smoke, log, trace và một số mục tiêu hiệu năng.
+- Build the artifact from the merged commit.
+- Deploy to an integration environment with pinned versions and configuration.
+- Run integration/system tests for order creation, status updates, and events.
+- Run E2E sandbox payment, callback, and retry/duplicate handling tests.
+- Verify smoke checks, logs, traces, and selected performance targets.
 
-### 10.4. Phát hành
+### 10.4. Release
 
-- Tạo release candidate từ artifact đã xác minh.
-- Chạy regression cho đăng nhập, tạo đơn, thanh toán và xem lịch sử.
-- Kiểm tra cấu hình, secret, migration và khả năng rollback.
-- Triển khai canary hoặc theo nhóm nhỏ.
-- Chạy readiness và smoke test an toàn.
-- Theo dõi error rate, latency, giao dịch thất bại và backlog trước khi mở rộng rollout.
+- Promote the verified artifact as a release candidate.
+- Run regression for login, order creation, payment, and history viewing.
+- Verify configuration, secrets, migrations, and rollback readiness.
+- Deploy via canary or small cohort.
+- Run readiness and safe smoke tests.
+- Monitor error rate, latency, failed transactions, and backlog before expanding the rollout.
 
 ~~~mermaid
 flowchart TD
     A["Commit<br/>Lint, compile, unit, secret check"]
     B["Pull request<br/>Component, API, contract, SAST, review"]
-    C["Merge / tích hợp<br/>Build artifact và deploy môi trường tích hợp"]
-    D["Integration / system<br/>Database, broker, system test"]
-    E["E2E và hồi quy chọn lọc<br/>Hành trình nghiệp vụ quan trọng"]
+    C["Merge / integration<br/>Build artifact and deploy integration env"]
+    D["Integration / system<br/>Database, broker, system tests"]
+    E["E2E and selective regression<br/>Critical business journeys"]
     F["Release candidate<br/>Security, performance, migration, config"]
     G["Deploy canary / progressive"]
-    H["Readiness, smoke và observability"]
-    I{"Ngưỡng vận hành đạt?"}
-    J["Mở rộng rollout"]
-    K["Dừng rollout / rollback / điều tra"]
+    H["Readiness, smoke, and observability"]
+    I{"Operational thresholds met?"}
+    J["Expand rollout"]
+    K["Halt rollout / rollback / investigate"]
     A --> B --> C --> D --> E --> F --> G --> H --> I
-    I -->|Có| J
-    I -->|Không| K
+    I -->|Yes| J
+    I -->|No| K
 ~~~
 
-Đây là ví dụ cho một dịch vụ có tích hợp và giao dịch. Với thư viện dùng chung, ứng dụng di động hoặc hệ thống dữ liệu, tập kiểm tra và thứ tự có thể khác.
+This is an example for a transactional, integration-heavy service. For shared libraries, mobile apps, or data systems, the check suite and ordering may differ.
 
-## 11. Artifact, truy vết và khả năng tái lập
+## 11. Artifacts, Traceability, and Reproducibility
 
-Mỗi lần chạy CI/CD cần gắn kết quả với phiên bản cụ thể. Nên lưu:
+Every CI/CD run must tie results to a specific version. Store:
 
-- Commit SHA, branch, pull request và build ID.
-- Phiên bản compiler/runtime, dependency và container image.
-- Cấu hình pipeline, test tag và tập kiểm tra đã chạy.
-- Phiên bản môi trường, dữ liệu hoặc fixture.
-- Báo cáo test, log, screenshot, video và trace khi phù hợp.
-- Kết quả scan, coverage và thông tin quality gate.
-- Artifact đã build và checksum hoặc định danh bất biến.
-- Người phê duyệt và các ngoại lệ đã chấp nhận.
+- Commit SHA, branch, pull request, and build ID.
+- Compiler/runtime, dependency, and container image versions.
+- Pipeline configuration, test tags, and executed check set.
+- Environment, data, or fixture versions.
+- Test reports, logs, screenshots, videos, and traces as appropriate.
+- Scan results, coverage, and quality gate metadata.
+- Built artifact and checksum or immutable identifier.
+- Approvers and accepted exceptions.
 
-Nếu phát hành dùng artifact được build lại từ cùng nhánh thay vì artifact đã kiểm thử, cần có cơ chế bảo đảm tính tương đương hoặc kiểm tra lại. Tốt hơn là promote cùng một artifact qua các môi trường, chỉ thay cấu hình được quản lý và xác minh.
+If a release uses an artifact rebuilt from the same branch rather than the tested artifact, there must be a mechanism to guarantee equivalence or re-verify it. It is better to promote the exact same artifact across environments, changing only managed and verified configuration.
 
-## 12. Đo lường hiệu quả phân bổ kiểm tra
+## 12. Measuring Check Allocation Effectiveness
 
-Theo dõi các chỉ số sau để điều chỉnh pipeline:
+Track the following metrics to tune the pipeline:
 
-- Thời gian từ commit đến phản hồi đầu tiên.
-- Thời gian PR chờ đủ các required checks.
-- Thời gian chạy theo từng stage và từng loại test.
-- Tỷ lệ pipeline thất bại do sản phẩm, test, dữ liệu hoặc hạ tầng.
-- Tỷ lệ flaky test và số lần retry.
-- Số lỗi phát hiện ở commit/PR so với lỗi phát hiện sau merge hoặc production.
-- Tỷ lệ lỗi lọt và mức độ nghiêm trọng.
-- Tỷ lệ kiểm tra bị skip hoặc được miễn trừ.
-- Mức sử dụng runner, database, browser và môi trường.
-- Thời gian từ phát hiện lỗi đến khi khắc phục.
+- Time from commit to first feedback.
+- Time PRs wait for all required checks.
+- Runtime per stage and per test type.
+- Pipeline failure rate attributed to product, test, data, or infrastructure.
+- Flaky test rate and retry count.
+- Number of defects caught at commit/PR versus post-merge or production.
+- Escaped defect rate and severity.
+- Rate of skipped or waived checks.
+- Utilization of runners, databases, browsers, and environments.
+- Time from defect detection to resolution.
 
-Không nên tối ưu chỉ số thời gian bằng cách bỏ kiểm thử quan trọng. Mục tiêu là giảm thời gian phản hồi không tạo giá trị trong khi vẫn giữ đủ bằng chứng cho rủi ro cần kiểm soát.
+Do not optimize duration metrics by dropping critical tests. The goal is to cut non-value-adding wait time while preserving sufficient evidence for the risks being controlled.
 
-## 13. Những sai lầm thường gặp
+## 13. Common Pitfalls
 
-- **Chạy toàn bộ suite ở mọi commit:** làm phản hồi chậm và tốn tài nguyên; cần phân tầng theo thời gian và rủi ro.
-- **Chỉ chạy unit test trước merge:** bỏ sót hợp đồng, tích hợp, migration và tương tác liên dịch vụ.
-- **Chỉ chạy test ở cuối pipeline:** lỗi được phát hiện muộn và khó truy nguyên.
-- **Dựa hoàn toàn vào test theo diff:** bỏ sót tác động gián tiếp qua thư viện, schema hoặc cấu hình dùng chung.
-- **Xem pipeline xanh là bảo đảm phát hành:** vẫn cần đánh giá artifact, cấu hình, rủi ro và môi trường đích.
-- **Bỏ qua test flaky bằng retry:** che giấu tín hiệu và làm giảm độ tin cậy.
-- **Không phân biệt lỗi sản phẩm và lỗi hạ tầng:** dẫn đến quyết định sai về chất lượng.
-- **Không lưu artifact và phiên bản:** không thể tái lập hoặc chứng minh bản nào đã được kiểm thử.
-- **Bỏ qua kiểm tra sau triển khai:** deployment thành công không chứng minh ứng dụng đã sẵn sàng.
-- **Ngoại lệ không có thời hạn:** các kiểm tra bị bỏ qua có thể trở thành khoảng trống lâu dài.
-- **Không điều chỉnh theo rủi ro:** mọi thay đổi bị áp dụng cùng một pipeline dù mức ảnh hưởng khác nhau.
+- **Running the full suite on every commit:** slows feedback and wastes resources; tier by speed and risk.
+- **Running only unit tests before merge:** misses contract, integration, migration, and cross-service interaction bugs.
+- **Running tests only at the end of the pipeline:** defects are detected late and hard to root-cause.
+- **Relying exclusively on diff-based test selection:** misses indirect impacts via shared libraries, schemas, or configurations.
+- **Treating a green pipeline as a release guarantee:** still need to evaluate artifacts, configuration, risk, and target environment.
+- **Ignoring flaky tests with retries:** masks signals and erodes trust.
+- **Failing to separate product bugs from infrastructure failures:** leads to flawed quality decisions.
+- **Not storing artifacts and versions:** impossible to reproduce or prove which build was tested.
+- **Skipping post-deployment checks:** deployment success does not prove the application is ready.
+- **Indefinite exceptions:** skipped checks can become permanent blind spots.
+- **Not scaling checks to risk:** every change goes through the exact same pipeline regardless of blast radius.
 
-## 14. Checklist phân bổ kiểm tra trong CI/CD
+## 14. Checklist for Check Allocation in CI/CD
 
-- [ ] Mục tiêu và rủi ro của từng điểm kiểm soát đã rõ.
-- [ ] Commit chạy các kiểm tra nhanh và có phản hồi dễ xử lý.
-- [ ] PR chạy kiểm tra liên quan đến thay đổi và phụ thuộc.
-- [ ] Có contract/API/integration test cho ranh giới quan trọng.
-- [ ] Nhánh chung có pipeline tích hợp và bản dựng có định danh.
-- [ ] System/E2E được chọn theo hành trình và rủi ro.
-- [ ] Release candidate có regression, security, performance hoặc migration check khi cần.
-- [ ] Có smoke/readiness sau triển khai và theo dõi chỉ số vận hành.
-- [ ] Quality gate có ngưỡng, owner và quy trình ngoại lệ.
-- [ ] Flaky test được theo dõi, quarantine có thời hạn và người chịu trách nhiệm.
-- [ ] Runner, dữ liệu và môi trường được phân bổ để tránh tranh chấp ngoài ý muốn.
-- [ ] Artifact đã kiểm thử được truy vết và promote nhất quán.
-- [ ] Báo cáo, log, trace và kết quả scan được lưu theo build.
-- [ ] Các chỉ số thời gian, độ ổn định, lỗi lọt và chi phí được theo dõi.
+- [ ] Goals and risks for each checkpoint are clear.
+- [ ] Commits run fast checks with actionable feedback.
+- [ ] PRs run checks covering changes and dependencies.
+- [ ] Contract/API/integration tests exist for critical boundaries.
+- [ ] Shared branch has an integration pipeline and identifiable builds.
+- [ ] System/E2E tests are selected by journey and risk.
+- [ ] Release candidates include regression, security, performance, or migration checks as needed.
+- [ ] Post-deployment smoke/readiness checks and operational monitoring are in place.
+- [ ] Quality gates have thresholds, owners, and an exception process.
+- [ ] Flaky tests are tracked, time-boxed in quarantine, and assigned an owner.
+- [ ] Runners, data, and environments are isolated to prevent unintended contention.
+- [ ] Tested artifacts are traced and consistently promoted.
+- [ ] Reports, logs, traces, and scan results are stored per build.
+- [ ] Metrics on time, stability, escaped defects, and cost are tracked.
 
-## 15. Quy trình điều chỉnh theo rủi ro và phản hồi
+## 15. Risk- and Feedback-Based Adjustment Process
 
 ~~~mermaid
 flowchart TD
-    A["Phân loại thay đổi và rủi ro"]
-    B["Chọn kiểm tra nhanh cho commit"]
-    C["Bổ sung kiểm tra PR theo phụ thuộc"]
-    D["Chạy kiểm tra tích hợp theo ranh giới"]
-    E["Chọn regression và kiểm tra phát hành"]
-    F["Đánh giá quality gate và bằng chứng"]
-    G{"Đạt tiêu chí chuyển giai đoạn?"}
-    H["Chuyển tiếp hoặc triển khai"]
-    I["Điều tra, sửa lỗi hoặc chấp nhận ngoại lệ có hạn"]
-    J["Theo dõi production và cập nhật chiến lược"]
+    A["Classify change and risk"]
+    B["Select fast checks for commit"]
+    C["Add PR checks by dependency"]
+    D["Run integration checks across boundaries"]
+    E["Select regression and release checks"]
+    F["Evaluate quality gates and evidence"]
+    G{"Stage promotion criteria met?"}
+    H["Promote or deploy"]
+    I["Investigate, fix, or grant time-boxed exception"]
+    J["Monitor production and update strategy"]
     A --> B --> C --> D --> E --> F --> G
-    G -->|Có| H --> J
-    G -->|Không| I --> B
-    J -. "Lỗi lọt và thay đổi rủi ro" .-> A
+    G -->|Yes| H --> J
+    G -->|No| I --> B
+    J -. "Escaped defects and risk shifts" .-> A
 ~~~
 
-Phân bổ kiểm tra theo commit, pull request, tích hợp và phát hành giúp nhóm nhận phản hồi với độ sâu tăng dần theo mức rủi ro. Kiểm tra nhanh bảo vệ vòng lặp phát triển; kiểm tra PR bảo vệ nhánh chung; kiểm tra tích hợp xác minh các thành phần phối hợp; kiểm tra phát hành và sau triển khai cung cấp bằng chứng cho quyết định rollout. Khi mỗi stage có mục tiêu, quality gate, artifact và chủ sở hữu rõ ràng, CI/CD trở thành cơ chế kiểm soát chất lượng liên tục thay vì chỉ là nơi tự động chạy lệnh build và test.
+Allocating checks across commit, pull request, integration, and release gives teams feedback with depth proportional to risk. Fast checks protect the inner development loop; PR checks protect the shared branch; integration checks verify collaborating components; release and post-deployment checks supply evidence for rollout decisions. When each stage has clear goals, quality gates, artifacts, and ownership, CI/CD becomes a continuous quality-control mechanism rather than merely an automated runner for build and test commands.

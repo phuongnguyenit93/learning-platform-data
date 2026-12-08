@@ -1,29 +1,29 @@
-# So sánh chi phí thêm loại sản phẩm với chi phí thêm họ sản phẩm
+# Comparing the Cost of Adding a Product Type vs. Adding a Product Family
 
-> **Chương:** Thêm loại sản phẩm  
-> **Học phần:** `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` — Học về Abstract Factory trong Design Pattern.  
-> **Mục tiêu:** Phân biệt hai chiều mở rộng của Abstract Factory, ước lượng phạm vi sửa đổi, hiểu tác động đến khả năng tương thích API và chọn cách tổ chức factory phù hợp với hướng thay đổi có khả năng xảy ra.
+> **Chapter:** Adding Product Types  
+> **Course:** `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` — Learning about Abstract Factory in Design Patterns.  
+> **Goal:** Distinguish the two extension dimensions of Abstract Factory, estimate modification scope, understand API compatibility impact, and choose a factory organization suited to the likely direction of change.
 
-## 1. Cùng là mở rộng, nhưng thay đổi theo hai chiều khác nhau
+## 1. Both are extensions, yet they change along two different dimensions
 
-Trong một ứng dụng desktop đa nền tảng, màn hình cài đặt cần những thành phần giao diện có thể sử dụng theo **cùng phong cách**. Ví dụ ban đầu có hai loại sản phẩm:
+In a cross-platform desktop application, the settings screen needs UI components usable in a **consistent style**. The initial example has two product types:
 
-- **Button:** nút Lưu cấu hình.
-- **Checkbox:** tùy chọn Bật thông báo.
+- **Button:** Save configuration button.
+- **Checkbox:** Enable notifications option.
 
-Ứng dụng có hai họ giao diện:
+The application has two UI families:
 
-- **Windows:** `WindowsButton` và `WindowsCheckbox`.
-- **macOS:** `MacButton` và `MacCheckbox`.
+- **Windows:** `WindowsButton` and `WindowsCheckbox`.
+- **macOS:** `MacButton` and `MacCheckbox`.
 
-Sơ đồ ma trận ban đầu:
+Initial matrix diagram:
 
-| Họ sản phẩm \ Loại sản phẩm | Button | Checkbox |
+| Product family \ Product type | Button | Checkbox |
 | --- | --- | --- |
 | Windows | `WindowsButton` | `WindowsCheckbox` |
 | macOS | `MacButton` | `MacCheckbox` |
 
-Abstract Factory có thể biểu diễn ma trận này bằng một hợp đồng tạo đối tượng:
+Abstract Factory can represent this matrix with an object-creation contract:
 
 ~~~java
 interface UiFactory {
@@ -32,144 +32,144 @@ interface UiFactory {
 }
 ~~~
 
-Trong đó `Button` và `Checkbox` là **product interface**; `WindowsFactory` và `MacFactory` là **concrete factory**. Mỗi concrete factory cung cấp các sản phẩm thuộc đúng họ của mình.
+Here `Button` and `Checkbox` are **product interfaces**; `WindowsFactory` and `MacFactory` are **concrete factories**. Each concrete factory provides products belonging to its own family.
 
-Giờ nhóm nhận hai yêu cầu độc lập:
+Now the team receives two independent requests:
 
-1. **Yêu cầu A — Thêm họ sản phẩm:** triển khai giao diện cho **Linux**, vẫn chỉ cần Button và Checkbox.
-2. **Yêu cầu B — Thêm loại sản phẩm:** cần thêm **Slider** điều chỉnh âm lượng trên **cả Windows lẫn macOS**.
+1. **Request A — Add a product family:** implement the UI for **Linux**, still needing only Button and Checkbox.
+2. **Request B — Add a product type:** need to add a volume **Slider** on **both Windows and macOS**.
 
-Hai yêu cầu đều làm số lượng lớp tăng, nhưng **đụng vào các điểm mở rộng khác nhau**. Đây là nguyên nhân khiến chi phí bảo trì của chúng thường khác nhau.
+Both requests increase the number of classes, yet they **touch different extension points**. This is why their maintenance costs usually differ.
 
-## 2. Thêm họ là thêm hàng; thêm loại là thêm cột
+## 2. Adding a family adds a row; adding a type adds a column
 
-### Yêu cầu A: thêm họ Linux
+### Request A: add the Linux family
 
-| Họ \ Loại | Button | Checkbox |
+| Family \ Type | Button | Checkbox |
 | --- | --- | --- |
 | Windows | `WindowsButton` | `WindowsCheckbox` |
 | macOS | `MacButton` | `MacCheckbox` |
-| **Linux (mới)** | **`LinuxButton`** | **`LinuxCheckbox`** |
+| **Linux (new)** | **`LinuxButton`** | **`LinuxCheckbox`** |
 
-Thay đổi chính:
+Main changes:
 
-- Tạo `LinuxButton implements Button`.
-- Tạo `LinuxCheckbox implements Checkbox`.
-- Tạo `LinuxFactory implements UiFactory`, trả về hai concrete product trên.
-- Đăng ký hoặc cấu hình lựa chọn Linux ở **composition root**.
-- Kiểm thử LinuxFactory tạo đúng họ và các sản phẩm Linux đáp ứng hợp đồng.
+- Create `LinuxButton implements Button`.
+- Create `LinuxCheckbox implements Checkbox`.
+- Create `LinuxFactory implements UiFactory`, returning those two concrete products.
+- Register or configure the Linux option in the **composition root**.
+- Test that `LinuxFactory` creates the right family and Linux products satisfy the contract.
 
-**Không cần đổi chữ ký** của `UiFactory.createButton()` hoặc `UiFactory.createCheckbox()`. Hai concrete factory Windows/macOS đang hoạt động cũng không nhất thiết phải sửa.
+**No signature changes are needed** for `UiFactory.createButton()` or `UiFactory.createCheckbox()`. The two working Windows/macOS concrete factories do not necessarily need edits either.
 
-### Yêu cầu B: thêm loại Slider
+### Request B: add the Slider type
 
-| Họ \ Loại | Button | Checkbox | Slider mới |
+| Family \ Type | Button | Checkbox | New Slider |
 | --- | --- | --- | --- |
 | Windows | `WindowsButton` | `WindowsCheckbox` | **`WindowsSlider`** |
 | macOS | `MacButton` | `MacCheckbox` | **`MacSlider`** |
 
-Thay đổi chính:
+Main changes:
 
-- Tạo **product interface mới** `Slider`.
-- Tạo `WindowsSlider implements Slider` và `MacSlider implements Slider`.
-- Thêm `Slider createSlider()` vào **`UiFactory`**.
-- **Cập nhật cả `WindowsFactory` và `MacFactory`** để hiện thực phương thức mới.
-- Cập nhật những client cần Slider; bổ sung kiểm thử hợp đồng và tính cùng họ.
+- Create **new product interface** `Slider`.
+- Create `WindowsSlider implements Slider` and `MacSlider implements Slider`.
+- Add `Slider createSlider()` to **`UiFactory`**.
+- **Update both `WindowsFactory` and `MacFactory`** to implement the new method.
+- Update clients needing Slider; add contract and same-family tests.
 
-Với thiết kế interface factory có các phương thức trừu tượng, **mọi concrete factory** đều phải cung cấp sản phẩm thuộc loại mới, kể cả khi một màn hình hiện tại chưa gọi `createSlider()`.
+With a factory interface design using abstract methods, **every concrete factory** must provide the new product type, even if an existing screen does not call `createSlider()` yet.
 
-### So sánh nhanh
+### Quick comparison
 
-| Câu hỏi | Thêm họ Linux | Thêm loại Slider |
+| Question | Adding Linux family | Adding Slider type |
 | --- | --- | --- |
-| Đang mở rộng theo chiều nào? | Hàng của ma trận | Cột của ma trận |
-| Cần product interface mới? | Thường không | Có |
-| Cần concrete product mới? | Một cho **mỗi loại hiện có** | Một cho **mỗi họ hiện có** |
-| Cần concrete factory mới? | Có | Thường không |
-| Phải sửa `UiFactory`? | Thường không | Có, thêm phương thức tạo |
-| Phải sửa **mọi** concrete factory cũ? | Thường không | Có nếu phương thức mới bắt buộc |
-| Điểm chọn biến thể cần cập nhật? | Có thể có | Không nhất thiết |
-| Rủi ro lớn | Đăng ký sai, factory trộn họ, tích hợp nền tảng mới | Phá hợp đồng factory, bỏ sót implementation, tương thích plugin |
-| Client cũ có thể giữ nguyên? | Thường có | Thường có về lời gọi, nhưng factory đang dùng phải được nâng cấp |
+| Which dimension is extending? | Matrix row | Matrix column |
+| Need a new product interface? | Usually no | Yes |
+| Need new concrete products? | One per **existing type** | One per **existing family** |
+| Need a new concrete factory? | Yes | Usually no |
+| Must modify `UiFactory`? | Usually no | Yes, add creation method |
+| Must modify **every** old concrete factory? | Usually no | Yes if the new method is mandatory |
+| Variant selection point needs updating? | Possibly | Not necessarily |
+| Major risk | Misregistration, factory mixing families, new platform integration | Breaking factory contract, omitting implementations, plugin compatibility |
+| Can old clients remain unchanged? | Usually yes | Usually yes for calls, though the factory in use must be upgraded |
 
-Từ **“thường”** rất quan trọng: chi phí thực tế phụ thuộc vào kiến trúc, cơ chế đăng ký, phần mềm bên thứ ba và độ phức tạp của sản phẩm, không chỉ phụ thuộc vào tên mẫu thiết kế.
+The word **"usually"** is very important: actual cost depends on architecture, registration mechanisms, third-party software, and product complexity, not merely on the design pattern's name.
 
-## 3. Đếm số đối tượng để hiểu phạm vi thay đổi
+## 3. Counting objects to understand change scope
 
-Đặt:
+Let:
 
-- `F` = số **họ sản phẩm** đã hỗ trợ.
-- `P` = số **loại sản phẩm** trong mỗi họ.
+- `F` = number of supported **product families**.
+- `P` = number of **product types** in each family.
 
-Khi tất cả các họ cung cấp đầy đủ các loại sản phẩm, số **lớp ConcreteProduct** là:
+When all families supply all product types completely, the number of **ConcreteProduct classes** is:
 
 \[
 C = F \times P
 \]
 
-Giả sử mỗi loại có một product interface, và mỗi họ có một concrete factory triển khai cùng một factory interface.
+Assume each type has one product interface, and each family has one concrete factory implementing the same factory interface.
 
-### Khi thêm một họ sản phẩm
+### When adding one product family
 
-Hệ thống từ `F` thành `F + 1` họ; số ConcreteProduct tăng:
-
-\[
-\Delta C_{\text{thêm họ}} = (F+1)P-FP = P
-\]
-
-Tối thiểu về mặt cấu trúc, thường cần:
-
-- `P` concrete product mới.
-- `1` concrete factory mới.
-- Đăng ký biến thể mới và kiểm thử tương ứng.
-
-### Khi thêm một loại sản phẩm
-
-Hệ thống từ `P` thành `P + 1` loại; số ConcreteProduct tăng:
+The system goes from `F` to `F + 1` families; the number of ConcreteProducts increases by:
 
 \[
-\Delta C_{\text{thêm loại}} = F(P+1)-FP = F
+\Delta C_{\text{add family}} = (F+1)P-FP = P
 \]
 
-Tối thiểu về mặt cấu trúc, thường cần:
+Structurally at minimum, you usually need:
 
-- `1` product interface mới.
-- `F` concrete product mới.
-- `1` phương thức tạo mới trên abstract factory.
-- `F` concrete factory hiện có được cập nhật.
-- Kiểm thử hợp đồng mới ở từng họ.
+- `P` new concrete products.
+- `1` new concrete factory.
+- Registration for the new variant and corresponding tests.
 
-### Ví dụ với số lượng cụ thể
+### When adding one product type
 
-| Số họ `F` | Số loại `P` | ConcreteProduct ban đầu | Thêm 1 họ: lớp ConcreteProduct mới | Thêm 1 loại: lớp ConcreteProduct mới |
+The system goes from `P` to `P + 1` types; the number of ConcreteProducts increases by:
+
+\[
+\Delta C_{\text{add type}} = F(P+1)-FP = F
+\]
+
+Structurally at minimum, you usually need:
+
+- `1` new product interface.
+- `F` new concrete products.
+- `1` new creation method on the abstract factory.
+- `F` existing concrete factories updated.
+- New contract tests per family.
+
+### Concrete numeric examples
+
+| Families `F` | Types `P` | Initial ConcreteProducts | Add 1 family: new ConcreteProduct classes | Add 1 type: new ConcreteProduct classes |
 | ---: | ---: | ---: | ---: | ---: |
 | 2 | 2 | 4 | 2 | 2 |
 | 3 | 5 | 15 | 5 | 3 |
 | 8 | 3 | 24 | 3 | 8 |
 | 10 | 12 | 120 | 12 | 10 |
 
-**Không thể kết luận “thêm loại luôn đắt hơn thêm họ” chỉ vì cách Abstract Factory được mô tả.** Nếu có nhiều loại nhưng rất ít họ, thêm họ mới có thể cần viết nhiều ConcreteProduct hơn. Nếu có rất nhiều họ, thêm loại mới có thể làm việc cập nhật factory lan rộng.
+**You cannot conclude "adding a type is always costlier than adding a family" merely from how Abstract Factory is described.** If there are many types yet very few families, adding a new family may require writing more ConcreteProducts. If there are very many families, adding a new type can make factory updates spread widely.
 
-Các con số này đo **phạm vi thay đổi cơ học**. Chúng chưa biểu diễn công sức tích hợp một widget hệ điều hành, mức độ phức tạp của hành vi, tài liệu API, sự phụ thuộc giữa các module, quy trình phát hành hoặc rủi ro dữ liệu.
+These numbers measure **mechanical change scope**. They do not capture the effort of integrating an OS widget, behavioral complexity, API documentation, inter-module dependencies, release processes, or data risks.
 
-## 4. Chi phí nào không hiện trong phép đếm lớp?
+## 4. Which costs do not show up in class counts?
 
-Có bốn nhóm chi phí nên đánh giá riêng.
+There are four cost categories that should be assessed separately.
 
-| Nhóm chi phí | Thêm họ | Thêm loại |
+| Cost category | Adding a family | Adding a type |
 | --- | --- | --- |
-| **Mã triển khai** | Viết toàn bộ các sản phẩm của nền tảng mới và một factory mới | Viết một sản phẩm mới cho từng họ và mở rộng các factory hiện có |
-| **Lan truyền thay đổi** | Chủ yếu ở họ mới và điểm chọn/đăng ký | Chạm vào interface chung cùng mọi implementation của interface đó |
-| **Kiểm thử** | Test đầy đủ từng loại sản phẩm của họ mới | Test loại sản phẩm mới trong tất cả họ và test lại factory |
-| **Phát hành/tương thích** | Có thể chỉ thêm plugin hoặc module mới | Có thể buộc các plugin/library cũ triển khai API mới |
+| **Implementation code** | Write all products for the new platform and a new factory | Write one new product per family and extend existing factories |
+| **Change propagation** | Mostly in the new family and selection/registration site | Touches the shared interface and every implementation of that interface |
+| **Testing** | Fully test every product type of the new family | Test the new product type across all families and re-test factories |
+| **Release / compatibility** | Can possibly just add a new plugin or module | Can force older plugins/libraries to implement the new API |
 
-Ví dụ, một `LinuxButton` dùng thư viện hệ thống khó tích hợp có thể tốn nhiều ngày hơn việc thêm một `Slider` rất đơn giản vào năm họ đang có. Ngược lại, thay đổi `UiFactory` đang được nhiều plugin bên ngoài implement có thể đòi hỏi phối hợp phiên bản phức tạp dù `Slider` dễ viết.
+For example, a `LinuxButton` using a hard-to-integrate system library might take days longer than adding a very simple `Slider` across five existing families. Conversely, changing a `UiFactory` implemented by many external plugins may require complex version coordination even if `Slider` is easy to write.
 
-**Do đó, hãy dùng mô hình `F × P` để phát hiện diện tích thay đổi, sau đó đánh giá độ khó kỹ thuật và phụ thuộc phát hành để dự toán thực tế.**
+**Therefore, use the `F × P` model to spot the change surface area, then evaluate technical difficulty and release dependencies for a realistic estimate.**
 
-## 5. Tại sao thêm loại tác động đến hợp đồng Abstract Factory?
+## 5. Why does adding a type impact the Abstract Factory contract?
 
-Giả sử trước thay đổi, một interface có hai phương thức trừu tượng:
+Suppose before the change, an interface has two abstract methods:
 
 ~~~java
 interface UiFactory {
@@ -178,7 +178,7 @@ interface UiFactory {
 }
 ~~~
 
-Các factory đã triển khai:
+Implemented factories:
 
 ~~~java
 final class WindowsFactory implements UiFactory {
@@ -192,7 +192,7 @@ final class WindowsFactory implements UiFactory {
 }
 ~~~
 
-Nếu bổ sung `Slider`:
+If `Slider` is added:
 
 ~~~java
 interface Slider {
@@ -204,11 +204,11 @@ interface Slider {
 interface UiFactory {
     Button createButton();
     Checkbox createCheckbox();
-    Slider createSlider(); // Thành phần mới của hợp đồng
+    Slider createSlider(); // New part of the contract
 }
 ~~~
 
-Thì `WindowsFactory` ở trên **không còn là implementation đầy đủ** của interface khi biên dịch lại. Tương tự, `MacFactory` cũng phải bổ sung:
+Then `WindowsFactory` above **is no longer a complete implementation** of the interface when recompiled. Similarly, `MacFactory` must also add:
 
 ~~~java
 final class WindowsFactory implements UiFactory {
@@ -226,28 +226,28 @@ final class WindowsFactory implements UiFactory {
 }
 ~~~
 
-Nếu không có `createSlider()`, trình biên dịch có thể báo lỗi tương đương:
+Without `createSlider()`, the compiler may report an error equivalent to:
 
 ~~~text
 WindowsFactory is not abstract and does not override
 abstract method createSlider() in UiFactory
 ~~~
 
-Đây là **chi phí lan truyền hợp đồng** mà thao tác thêm một concrete factory cho **họ mới** thông thường không gây ra.
+This is **contract propagation cost** that adding a concrete factory for a **new family** normally does not cause.
 
-### Phân biệt tương thích nguồn và tương thích nhị phân trong Java
+### Distinguishing source compatibility and binary compatibility in Java
 
-Thêm một phương thức trừu tượng vào Java interface:
+Adding an abstract method to a Java interface:
 
-- **Không tương thích nguồn** với những class concrete cũ khi biên dịch lại mà chúng chưa triển khai phương thức mới.
-- **Có thể tương thích nhị phân theo quy tắc liên kết của Java** đối với các class cũ đã biên dịch trước đó; vì vậy không nên khẳng định chắc chắn mọi class cũ đều lỗi ngay khi load.
-- **Có thể gây `AbstractMethodError` lúc chạy** nếu mã mới gọi phương thức mới trên một implementation cũ không cung cấp nó.
+- **Is not source-compatible** with older concrete classes when recompiling if they have not yet implemented the new method.
+- **Can be binary-compatible under Java linkage rules** for older already-compiled classes; therefore, do not claim with certainty that every old class immediately fails upon loading.
+- **Can cause `AbstractMethodError` at runtime** if new code calls the new method on an old implementation that does not supply it.
 
-Ví dụ, ứng dụng sử dụng plugin đóng gói riêng có thể vẫn tải được một factory cũ, nhưng khi màn hình mới gọi `factory.createSlider()`, phiên bản factory ấy không đáp ứng hợp đồng vừa mở rộng. Do đó phải có kế hoạch phát hành, kiểm tra phiên bản API hoặc ràng buộc khả năng hỗ trợ.
+For example, an application using separately packaged plugins might still load an old factory, yet when a new screen calls `factory.createSlider()`, that factory version does not satisfy the newly extended contract. Thus, you must have a release plan, API version checks, or capability support constraints.
 
-### Vì sao `default createSlider()` chưa chắc là lời giải?
+### Why isn't `default createSlider()` necessarily the answer?
 
-Đôi khi người viết API thử thêm:
+Sometimes API authors try adding:
 
 ~~~java
 interface UiFactory {
@@ -260,13 +260,13 @@ interface UiFactory {
 }
 ~~~
 
-Factory cũ không phải triển khai ngay, nhưng client gọi `createSlider()` có thể nhận lỗi thời gian chạy. Điều này **làm yếu lời hứa** rằng một `UiFactory` cung cấp toàn bộ họ sản phẩm.
+Old factories do not have to implement it right away, but clients calling `createSlider()` can receive a runtime error. This **weakens the promise** that a `UiFactory` provides the full product family.
 
-Cách dùng `default` chỉ phù hợp nếu hợp đồng chấp nhận **tính năng tùy chọn** và client có chính sách xử lý khi sản phẩm không khả dụng. Nếu tất cả họ bắt buộc hỗ trợ Slider, nên cập nhật implementation và kiểm thử rõ ràng.
+Using `default` is only appropriate if the contract accepts **optional features** and clients have a policy for handling unavailable products. If all families are required to support Slider, you should update implementations and test explicitly.
 
-## 6. Thêm họ mới thường giữ ổn định hợp đồng cũ
+## 6. Adding a new family usually keeps the old contract stable
 
-Với cùng hợp đồng `UiFactory` có Button và Checkbox, khi thêm Linux chỉ cần hiện thực một factory mới:
+With the same `UiFactory` contract having Button and Checkbox, adding Linux only requires implementing a new factory:
 
 ~~~java
 final class LinuxFactory implements UiFactory {
@@ -282,7 +282,7 @@ final class LinuxFactory implements UiFactory {
 }
 ~~~
 
-`WindowsFactory` và `MacFactory` không cần biết `LinuxFactory` được tạo ra. Màn hình cũng có thể tiếp tục nhận `UiFactory` qua constructor:
+`WindowsFactory` and `MacFactory` do not need to know `LinuxFactory` was created. Screens can also keep receiving `UiFactory` via constructor:
 
 ~~~java
 final class SettingsScreen {
@@ -296,55 +296,55 @@ final class SettingsScreen {
 }
 ~~~
 
-Khi client đã sử dụng đúng interface, có thể truyền `new LinuxFactory()` mà không sửa `SettingsScreen`.
+Once the client already uses the right interface, you can pass `new LinuxFactory()` without modifying `SettingsScreen`.
 
-**Tuy nhiên, chọn hoặc công bố Linux vẫn có chi phí:**
+**However, selecting or publishing Linux still has costs:**
 
-- Nếu dùng `switch (platform)` tập trung, bổ sung nhánh Linux.
-- Nếu dùng `EnumMap<Platform, Supplier<UiFactory>>`, cập nhật enum nếu cần và thêm đăng ký factory Linux.
-- Nếu dùng `ServiceLoader<UiFactory>` và plugin độc lập, đóng gói provider Linux cùng descriptor/`provides`; host có thể giữ nguyên mã nếu dùng định danh mở và API tương thích.
-- Nếu Linux yêu cầu thư viện bản địa (*native dependency*), quy trình build, đóng gói và kiểm thử nền tảng mới có thể phức tạp.
+- If using a centralized `switch (platform)`, add the Linux branch.
+- If using `EnumMap<Platform, Supplier<UiFactory>>`, update the enum if needed and add the Linux factory registration.
+- If using `ServiceLoader<UiFactory>` and independent plugins, package the Linux provider with its descriptor/`provides`; the host may remain unchanged if it uses open identifiers and a compatible API.
+- If Linux requires native libraries (*native dependency*), building, packaging, and testing the new platform can be complex.
 
-Vì vậy, mẫu Abstract Factory chủ yếu giảm **lan truyền thay đổi tới client**, chứ không loại bỏ công sức triển khai một nền tảng mới.
+Thus, the Abstract Factory pattern mainly reduces **change propagation to clients**, rather than eliminating the effort of implementing a new platform.
 
-## 7. Theo dõi thay đổi bằng sơ đồ
+## 7. Tracking changes with a diagram
 
 ~~~mermaid
 flowchart LR
-    subgraph Existing["Trước thay đổi: 2 họ × 2 loại"]
+    subgraph Existing["Before change: 2 families × 2 types"]
         EF["UiFactory"]
         EW["WindowsFactory"]
         EM["MacFactory"]
         EF --> EW
         EF --> EM
     end
-    A["Thêm họ Linux"] --> LF["LinuxFactory"]
+    A["Add Linux family"] --> LF["LinuxFactory"]
     LF --> LP["LinuxButton + LinuxCheckbox"]
-    B["Thêm loại Slider"] --> SI["Slider interface"]
+    B["Add Slider type"] --> SI["Slider interface"]
     B --> AF["UiFactory.createSlider()"]
-    AF --> UW["WindowsFactory: sửa"]
-    AF --> UM["MacFactory: sửa"]
+    AF --> UW["WindowsFactory: edit"]
+    AF --> UM["MacFactory: edit"]
     UW --> WS["WindowsSlider"]
     UM --> MS["MacSlider"]
 ~~~
 
-Ở nhánh **thêm họ**, thay đổi tập trung vào một nhóm lớp mới và nơi đăng ký. Ở nhánh **thêm loại**, một phương thức của hợp đồng chung kéo theo việc sửa nhiều lớp hiện có.
+On the **add family** branch, changes center on a new group of classes and the registration point. On the **add type** branch, a single method on the shared contract triggers edits across multiple existing classes.
 
-### Ma trận sau khi thực hiện cả hai yêu cầu
+### Matrix after fulfilling both requests
 
-| Họ \ Loại | Button | Checkbox | Slider |
+| Family \ Type | Button | Checkbox | Slider |
 | --- | --- | --- | --- |
 | Windows | `WindowsButton` | `WindowsCheckbox` | `WindowsSlider` |
 | macOS | `MacButton` | `MacCheckbox` | `MacSlider` |
 | Linux | `LinuxButton` | `LinuxCheckbox` | `LinuxSlider` |
 
-Lúc này hệ thống có `F = 3`, `P = 3`, tức `9` loại ConcreteProduct cụ thể theo ma trận. Mỗi concrete factory phải trả về đủ ba sản phẩm của họ mình.
+At this point the system has `F = 3`, `P = 3`, meaning `9` concrete ConcreteProduct classes in the matrix. Each concrete factory must return all three products of its own family.
 
-## 8. Ví dụ Java tự chứa sau khi mở rộng theo cả hai chiều
+## 8. Self-contained Java example after extending along both dimensions
 
-Ví dụ sau minh họa trạng thái **sau khi** đã hỗ trợ Linux và Slider. Nó cho phép kiểm tra rằng client dùng chung interface và mỗi factory tạo đầy đủ ba sản phẩm của cùng họ.
+The following example illustrates the state **after** supporting both Linux and Slider. It lets you verify that clients use a shared interface and each factory creates all three products of the same family.
 
-Lưu thành `ExpansionCostDemo.java`:
+Save as `ExpansionCostDemo.java`:
 
 ~~~java
 public class ExpansionCostDemo {
@@ -404,7 +404,7 @@ public class ExpansionCostDemo {
         }
     }
 
-    // Có thể dùng lớp cơ sở chung để tái sử dụng quy tắc giá trị.
+    // A shared base class can be used to reuse value rules.
     static abstract class BaseSlider implements Slider {
         private int value;
 
@@ -509,7 +509,7 @@ public class ExpansionCostDemo {
         }
     }
 
-    // Chỉ ở phần kiểm thử mới cần biết các lớp cụ thể.
+    // Only in the testing part do we need to know concrete classes.
     static void verifyFamily(
             UiFactory factory,
             Class<? extends Button> expectedButton,
@@ -558,14 +558,14 @@ public class ExpansionCostDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK:
+Compile and run with the JDK:
 
 ~~~bash
 javac -encoding UTF-8 ExpansionCostDemo.java
 java ExpansionCostDemo
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 Windows Button | Windows Checkbox | Windows Slider(60)
@@ -574,126 +574,126 @@ Linux Button | Linux Checkbox | Linux Slider(60)
 PASS: 3 families
 ~~~
 
-Đoạn mã đặt mỗi ConcreteProduct vào một lớp lồng nên có thể biên dịch bằng **một file Java**. Trong dự án thực, các lớp thường được chia thành module hoặc package riêng để thể hiện ranh giới API và triển khai.
+The code places each ConcreteProduct in a nested class so it can compile as **a single Java file**. In a real project, classes are usually split into separate modules or packages to express API and implementation boundaries.
 
-Ba factory **cùng dùng một hợp đồng** gồm `createButton()`, `createCheckbox()` và `createSlider()`. Khi chuyển họ được truyền vào `SettingsScreen`, mã màn hình **không phải đổi**. Khi thêm loại Slider, mặt khác, **cả ba factory** trong trạng thái cuối đều phải biết tạo Slider.
+The three factories **share one contract** consisting of `createButton()`, `createCheckbox()`, and `createSlider()`. When switching the family passed into `SettingsScreen`, the screen code **does not need to change**. When adding the Slider type, on the other hand, **all three factories** in the final state must know how to create Slider.
 
-## 9. Kiểm thử chi phí thay đổi: những phép kiểm nào phải bổ sung?
+## 9. Testing the cost of change: which checks must be added?
 
-Số lượng class không đủ để đánh giá mức độ sẵn sàng của thay đổi. Cần nhìn vào kiểm thử đặc thù.
+Class count alone is insufficient to assess readiness of a change. You must look at specific tests.
 
-### Với thay đổi thêm họ Linux
+### For the add-Linux-family change
 
-- Kiểm tra `LinuxFactory.createButton()` trả `LinuxButton`.
-- Kiểm tra `LinuxFactory.createCheckbox()` trả `LinuxCheckbox`.
-- Nếu hệ thống đã có Slider, kiểm tra `LinuxFactory.createSlider()` trả `LinuxSlider`.
-- Kiểm thử hành vi chung của các product interface cho các ConcreteProduct Linux.
-- Kiểm thử bước chọn hoặc đăng ký Linux trong composition root.
-- Kiểm thử hồi quy để bảo đảm việc thêm Linux không làm thay đổi Windows/macOS.
+- Check `LinuxFactory.createButton()` returns `LinuxButton`.
+- Check `LinuxFactory.createCheckbox()` returns `LinuxCheckbox`.
+- If the system already has Slider, check `LinuxFactory.createSlider()` returns `LinuxSlider`.
+- Test shared product-interface behaviors for the Linux ConcreteProducts.
+- Test the Linux selection or registration step in the composition root.
+- Run regression tests to ensure adding Linux did not alter Windows/macOS.
 
-### Với thay đổi thêm loại Slider
+### For the add-Slider-type change
 
-- Kiểm thử `setValue(0)`, `setValue(100)` và đọc lại bằng `getValue()` ở **mọi họ**.
-- Kiểm thử các giá trị ngoài khoảng, ví dụ `-1` và `101`.
-- Kiểm tra `WindowsFactory`, `MacFactory` và bất kỳ factory nào khác đều tạo Slider đúng họ.
-- Kiểm thử các client mới sử dụng Slider qua `UiFactory`.
-- Xác minh việc thay đổi abstract factory không phá bản build của provider ở module/plugin khác.
-- Kiểm thử hồi quy Button và Checkbox, đặc biệt sau khi cập nhật interface và wiring factory.
+- Test `setValue(0)`, `setValue(100)`, and reading back with `getValue()` across **every family**.
+- Test out-of-range values, such as `-1` and `101`.
+- Verify `WindowsFactory`, `MacFactory`, and any other factories create right-family Sliders.
+- Test new clients using Slider via `UiFactory`.
+- Verify changing the abstract factory does not break provider builds in other modules/plugins.
+- Regression-test Button and Checkbox, especially after updating interfaces and factory wiring.
 
-### Phân biệt kiểm thử sản phẩm và kiểm thử factory
+### Distinguishing product tests from factory tests
 
-| Kiểm thử | Trả lời câu hỏi |
+| Test | Question answered |
 | --- | --- |
-| **Product contract test** | `Slider` ở mọi họ có giữ ràng buộc giá trị 0–100 không? |
-| **Factory family test** | `WindowsFactory` có tạo đúng `WindowsSlider` không? |
-| **Client integration test** | `SettingsScreen` nhận `UiFactory` có render được trọn bộ không? |
-| **API compatibility test** | Plugin cũ có tương thích khi thêm `createSlider()` không? |
+| **Product contract test** | Does `Slider` across all families uphold the 0–100 value constraint? |
+| **Factory family test** | Does `WindowsFactory` actually create `WindowsSlider`? |
+| **Client integration test** | Does `SettingsScreen` receiving `UiFactory` render the full suite? |
+| **API compatibility test** | Do legacy plugins stay compatible when `createSlider()` is added? |
 
-Một product có thể hoạt động đúng nhưng được **factory sai họ** tạo ra; một factory tạo đúng lớp nhưng implementation vẫn có lỗi hành vi. Vì vậy các kiểm thử này bổ sung cho nhau.
+A product can work properly yet be created by a **wrong-family factory**; a factory can create the right class whose implementation still has behavioral bugs. These tests therefore complement one another.
 
-## 10. Dự toán bằng mô hình chi phí có thể điều chỉnh
+## 10. Estimating with an adjustable cost model
 
-Để tránh dùng những nhận định như “luôn dễ” hoặc “luôn khó”, có thể lập mô hình công sức theo **số hạng**. Đây là **mô hình đánh giá**, không phải thời gian chuẩn cho mọi dự án.
+To avoid blanket statements like "always easy" or "always hard," you can model effort by **terms**. This is an **evaluation model**, not standard timing for every project.
 
-Đặt:
+Let:
 
-- `c_p`: công sức trung bình tạo và kiểm thử **một ConcreteProduct mới**.
-- `c_f`: công sức tạo và kiểm thử **một ConcreteFactory mới**.
-- `c_u`: công sức sửa và kiểm thử **một ConcreteFactory hiện có** khi thêm phương thức.
-- `c_a`: công sức thiết kế, công bố và kiểm tra thay đổi **factory API**.
-- `c_r`: công sức cấu hình/đăng ký biến thể mới, cùng các kiểm thử tích hợp liên quan.
+- `c_p`: average effort to create and test **one new ConcreteProduct**.
+- `c_f`: effort to create and test **one new ConcreteFactory**.
+- `c_u`: effort to edit and test **one existing ConcreteFactory** when adding a method.
+- `c_a`: effort to design, publish, and verify a **factory API** change.
+- `c_r`: effort to configure/register a new variant, plus related integration tests.
 
-Khi thêm **một họ**:
-
-\[
-E_{\text{họ}} \approx P \cdot c_p + c_f + c_r
-\]
-
-Khi thêm **một loại**:
+When adding **one family**:
 
 \[
-E_{\text{loại}} \approx F \cdot c_p + F \cdot c_u + c_a
+E_{\text{family}} \approx P \cdot c_p + c_f + c_r
 \]
 
-Đây là công thức **giản lược**. Kiểm thử hồi quy, tài liệu, tích hợp hệ điều hành, quy trình phát hành và nâng cấp plugin cần cộng thêm nếu dự án có những yêu cầu đó. Hệ số `c_p` cũng có thể khác rất lớn giữa các họ hoặc các loại sản phẩm; khi cần chính xác hơn, dùng tổng của từng công việc thay cho số trung bình.
+When adding **one type**:
 
-### Ví dụ minh họa, không phải số liệu thực tế
+\[
+E_{\text{type}} \approx F \cdot c_p + F \cdot c_u + c_a
+\]
 
-Giả sử hệ thống có `F = 4` họ, `P = 3` loại; nhóm tự ước lượng:
+These are **simplified** formulas. Regression testing, documentation, OS integration, release processes, and plugin upgrades must be added if the project has those requirements. The `c_p` coefficient can also vary drastically across families or product types; when greater precision is needed, sum individual tasks instead of using an average.
 
-- `c_p = 2` đơn vị công sức.
+### Illustrative example, not real-world metrics
+
+Suppose a system has `F = 4` families, `P = 3` types; the team estimates:
+
+- `c_p = 2` effort units.
 - `c_f = 2`.
 - `c_r = 1`.
 - `c_u = 1`.
 - `c_a = 3`.
 
-Khi đó:
+Then:
 
 \[
-E_{\text{họ}} \approx 3(2)+2+1 = 9
+E_{\text{family}} \approx 3(2)+2+1 = 9
 \]
 
 \[
-E_{\text{loại}} \approx 4(2)+4(1)+3 = 15
+E_{\text{type}} \approx 4(2)+4(1)+3 = 15
 \]
 
-Với **những giả định này**, thêm một loại tốn nhiều hơn thêm một họ. Nhưng nếu nền tảng mới cần viết một hệ adapter GUI phức tạp, hoặc `P` tăng lên 20 loại, kết luận có thể đảo chiều.
+Under **these assumptions**, adding a type costs more than adding a family. However, if the new platform requires writing a complex GUI adapter layer, or `P` grows to 20 types, the conclusion can flip.
 
-Điểm hữu ích của công thức là làm lộ **giả định và hạng mục chi phí**, giúp nhóm thảo luận dựa trên đặc điểm dự án thay vì định kiến rằng một kiểu mở rộng luôn rẻ hơn kiểu còn lại.
+The value of the formulas is exposing **assumptions and cost items**, helping the team discuss based on project characteristics rather than preconceived notions that one extension style is always cheaper than the other.
 
-## 11. Kết nối với Open/Closed Principle
+## 11. Connection to the Open/Closed Principle
 
-Abstract Factory thường được đánh giá theo **Open/Closed Principle (OCP)**: thành phần nên mở cho mở rộng nhưng hạn chế sửa mã đã ổn định.
+Abstract Factory is often evaluated against the **Open/Closed Principle (OCP)**: components should be open for extension while limiting modifications to stable code.
 
-### Mở rộng theo họ
+### Extending by family
 
-Khi thêm `LinuxFactory`, các interface `Button`, `Checkbox` và `UiFactory` thường **không đổi**. Các client chỉ sử dụng interface cũng không đổi. Vì vậy, Abstract Factory thường có tính **mở rộng tốt theo chiều họ sản phẩm**.
+When adding `LinuxFactory`, the `Button`, `Checkbox`, and `UiFactory` interfaces usually **remain unchanged**. Clients using only interfaces also remain unchanged. Hence, Abstract Factory generally exhibits **good extensibility along the product-family dimension**.
 
-### Mở rộng theo loại
+### Extending by type
 
-Khi thêm `Slider`, hợp đồng `UiFactory` phải mở rộng; mọi concrete factory cũ cần triển khai phương thức mới. Điều này cho thấy **mẫu thiết kế không đóng hoàn toàn trước mọi loại thay đổi**.
+When adding `Slider`, the `UiFactory` contract must expand; all older concrete factories must implement the new method. This shows that **a design pattern is not completely closed against every kind of change**.
 
-Một kiến trúc không thể tối ưu đồng thời cho mọi chiều mở rộng mà không có đánh đổi. Việc chọn Abstract Factory nên dựa vào **hướng thay đổi thường xảy ra và các bất biến phải giữ**:
+An architecture cannot simultaneously optimize for every extension dimension without trade-offs. Choosing Abstract Factory should be based on **the frequent direction of change and the invariants that must hold**:
 
-- Thường thêm **nền tảng/họ** nhưng loại widget khá ổn định → Abstract Factory rất phù hợp.
-- Thường thêm **loại widget** trong khi có nhiều họ triển khai → cân nhắc chi phí nâng cấp interface chung.
-- Cả hai chiều đều thay đổi nhanh → đánh giá cách chia nhóm sản phẩm, versioning API và ranh giới plugin ngay từ đầu.
+- Frequently adding **platforms/families** while widget types stay fairly stable → Abstract Factory fits very well.
+- Frequently adding **widget types** while having many implementing families → weigh the cost of upgrading the shared interface.
+- Both dimensions changing rapidly → evaluate product grouping, API versioning, and plugin boundaries from the start.
 
-## 12. Khi nào nên tách factory hoặc thay đổi thiết kế?
+## 12. When should you split factories or change the design?
 
-Không nên tách interface chỉ để tránh sửa vài dòng mã. Việc phân nhỏ cũng làm tăng số phụ thuộc và có thể đánh mất ràng buộc tạo **cùng họ**.
+Do not split interfaces just to avoid editing a few lines of code. Fragmentation also increases dependency count and can lose the guarantee of creating **same-family** objects.
 
-Các lựa chọn có thể cân nhắc:
+Options to consider:
 
-| Cách tiếp cận | Khi phù hợp | Đánh đổi |
+| Approach | When suitable | Trade-off |
 | --- | --- | --- |
-| **Một `UiFactory` có đủ phương thức** | Các loại sản phẩm thật sự là một bộ bắt buộc cùng họ | Thêm loại mới đòi hỏi cập nhật mọi concrete factory |
-| **Interface mở rộng** `UiFactoryWithSlider extends UiFactory` | Slider chỉ có ở một số họ hoặc cần nâng cấp plugin theo giai đoạn | Client phải biết/có cách kiểm tra khả năng hỗ trợ interface mở rộng |
-| **Nhiều factory nhỏ theo nhóm widget** | Các nhóm sản phẩm có vòng đời thay đổi độc lập | Cần cơ chế phối hợp để giữ tính nhất quán phong cách nếu dùng chúng cùng nhau |
-| **Theme/stylesheet** | Khác biệt chỉ là màu, font, kích thước với cùng implementation | Không giải quyết tốt khác biệt về hành vi hoặc API nền tảng |
-| **Factory registry theo loại sản phẩm** | Loại sản phẩm rất mở, được nạp như extension độc lập | Có thể mất bảo đảm compile-time rằng mọi họ có đủ tất cả loại; cần kiểm tra runtime |
+| **One `UiFactory` with all methods** | Product types are genuinely a mandatory same-family suite | Adding a new type requires updating every concrete factory |
+| **Extended interface** `UiFactoryWithSlider extends UiFactory` | Slider exists only in some families or plugins must upgrade in phases | Clients must know or have a way to check support for the extended interface |
+| **Multiple small factories per widget group** | Product groups have independent change lifecycles | Requires coordination mechanisms to maintain style consistency when used together |
+| **Theme/stylesheet** | Differences are only colors, fonts, or sizes with the same implementation | Does not handle behavioral or platform-API differences well |
+| **Factory registry by product type** | Product types are very open and loaded as independent extensions | Can lose compile-time guarantees that every family has all types; needs runtime checks |
 
-Ví dụ, `UiFactoryWithSlider` có thể được dùng ở giai đoạn chuyển tiếp:
+For example, `UiFactoryWithSlider` can be used during a transition period:
 
 ~~~java
 interface UiFactoryWithSlider extends UiFactory {
@@ -701,73 +701,72 @@ interface UiFactoryWithSlider extends UiFactory {
 }
 ~~~
 
-Những plugin cũ chỉ triển khai `UiFactory` có thể tiếp tục phục vụ màn hình không cần Slider. Màn hình mới cần một factory triển khai `UiFactoryWithSlider` hoặc một chính sách từ chối/fallback rõ ràng.
+Old plugins implementing only `UiFactory` can continue serving screens that do not need Slider. New screens need a factory implementing `UiFactoryWithSlider` or an explicit rejection/fallback policy.
 
-Cách làm này **không miễn phí**: client và composition root cần xử lý khả năng một biến thể chưa hỗ trợ Slider. Nếu yêu cầu sản phẩm bắt buộc mọi họ đều có Slider, việc cập nhật toàn bộ factory theo hợp đồng chung có thể đơn giản và dễ kiểm soát hơn.
+This approach **is not free**: clients and the composition root must handle the possibility that a variant does not yet support Slider. If product requirements mandate Slider across all families, updating all factories to the shared contract may be simpler and easier to control.
 
-## 13. Checklist đánh giá trước khi triển khai một thay đổi
+## 13. Evaluation checklist before implementing a change
 
-Khi nhóm phát triển nhận yêu cầu mới, hãy trả lời lần lượt:
+When the development team receives a new requirement, answer in order:
 
-1. **Thay đổi theo hàng hay theo cột?** Thêm họ mới hay thêm loại sản phẩm mới?
-2. **Có bao nhiêu họ `F` và loại `P` hiện tại?** Ma trận có đầy đủ các cặp không?
-3. **Cần tạo bao nhiêu ConcreteProduct?** Với thêm họ là khoảng `P`; thêm loại là khoảng `F`.
-4. **Có sửa abstract factory interface không?** Nếu có, những module nào đang implement interface đó?
-5. **Có provider/plugin được phát hành độc lập không?** Cần kế hoạch tương thích và versioning API nào?
-6. **Tính cùng họ được bảo đảm ở đâu?** Mỗi factory có trả đúng các ConcreteProduct của mình không?
-7. **Mã client có đang phụ thuộc vào lớp cụ thể không?** Nếu có, phải sửa thêm những điểm nào?
-8. **Bộ kiểm thử nào cần bổ sung?** Product contract, factory wiring, integration, hồi quy?
-9. **Có thể phân biệt chức năng bắt buộc và tùy chọn không?** Tránh dùng `UnsupportedOperationException` thay cho một hợp đồng không rõ ràng.
-10. **Các hệ số chi phí có hợp với dự án không?** Nền tảng mới có công cụ native khó tích hợp, hay loại sản phẩm mới ảnh hưởng đến nhiều plugin?
+1. **Row or column change?** Adding a new family or adding a new product type?
+2. **How many families `F` and types `P` currently exist?** Is the matrix populated for all pairs?
+3. **How many ConcreteProducts must be created?** Around `P` for adding a family; around `F` for adding a type.
+4. **Is the abstract factory interface modified?** If so, which modules implement that interface?
+5. **Are there independently released providers/plugins?** What compatibility and API versioning plan is needed?
+6. **Where is same-family consistency guaranteed?** Does each factory return its own ConcreteProducts?
+7. **Does client code depend on concrete classes?** If so, what additional sites must be modified?
+8. **Which test suites need additions?** Product contract, factory wiring, integration, regression?
+9. **Can mandatory and optional features be distinguished?** Avoid using `UnsupportedOperationException` in place of an unclear contract.
+10. **Do the cost coefficients fit the project?** Does a new platform have hard-to-integrate native tooling, or does a new product type impact many plugins?
 
-Khi trả lời được những câu hỏi trên, nhóm có cơ sở để chọn phương án và ước lượng tác động.
+Once these questions are answered, the team has a solid basis to pick an approach and estimate impact.
 
-## 14. Bài tập vận dụng
+## 14. Practice exercises
 
-### Bài 1 — Đếm thay đổi
+### Exercise 1 — Counting changes
 
-Một ứng dụng có **6 họ**, mỗi họ có **4 loại sản phẩm**; mọi factory đều implement chung một interface.
+An application has **6 families**, each with **4 product types**; all factories implement a single shared interface.
 
-- Có bao nhiêu ConcreteProduct trước thay đổi?
-- Thêm họ thứ 7 cần tối thiểu bao nhiêu ConcreteProduct mới?
-- Thêm loại sản phẩm thứ 5 cần bao nhiêu ConcreteProduct mới?
-- Với thay đổi nào cần sửa **6 concrete factory** cũ?
+- How many ConcreteProducts exist before the change?
+- Adding a 7th family requires at least how many new ConcreteProducts?
+- Adding a 5th product type requires how many new ConcreteProducts?
+- Which change requires modifying **6 existing concrete factories**?
 
-**Gợi ý:** Ban đầu `6 × 4 = 24` ConcreteProduct; thêm họ cần `4` ConcreteProduct; thêm loại cần `6` ConcreteProduct và cập nhật cả `6` factory cũ.
+**Hint:** Initially `6 × 4 = 24` ConcreteProducts; adding a family needs `4` ConcreteProducts; adding a type needs `6` ConcreteProducts and updates to all `6` existing factories.
 
-### Bài 2 — Phân tích tương thích API
+### Exercise 2 — API compatibility analysis
 
-Ứng dụng phát hành `ui-api.jar` với `UiFactory` chỉ có Button và Checkbox, còn các khách hàng phát triển plugin factory riêng. Nhà cung cấp muốn thêm `Slider createSlider()`.
+An application publishes `ui-api.jar` with `UiFactory` having only Button and Checkbox, while customers develop their own factory plugins. The vendor wants to add `Slider createSlider()`.
 
-Hãy phân biệt:
+Distinguish:
 
-- Điều gì xảy ra khi khách hàng **biên dịch lại** concrete factory cũ với API mới?
-- Điều gì có thể xảy ra nếu chương trình mới gọi `createSlider()` trên **class plugin cũ đã biên dịch**?
-- Bạn sẽ chọn nâng cấp đồng loạt, interface mở rộng hay `default` trong hoàn cảnh nào?
+- What happens when customers **recompile** an old concrete factory against the new API?
+- What can happen if the new program calls `createSlider()` on **an already-compiled legacy plugin class**?
+- Under what circumstances would you choose a synchronized upgrade, an extended interface, or `default`?
 
-### Bài 3 — So sánh hướng thay đổi bằng dữ liệu
+### Exercise 3 — Comparing change directions with data
 
-Giả sử `F = 3`, `P = 12`, `c_p = 1`, `c_f = 2`, `c_r = 1`, `c_u = 1` và `c_a = 2`.
+Suppose `F = 3`, `P = 12`, `c_p = 1`, `c_f = 2`, `c_r = 1`, `c_u = 1`, and `c_a = 2`.
 
-Tính `E_{\text{họ}}` và `E_{\text{loại}}` theo công thức ở mục 10. Giải thích vì sao kết quả có thể khác trực giác “thêm loại lúc nào cũng tốn hơn”.
+Compute `E_{\text{family}}` and `E_{\text{type}}` using the formulas in Section 10. Explain why the result can differ from the intuition "adding a type always costs more."
 
-### Bài 4 — Nhận diện lựa chọn thiết kế
+### Exercise 4 — Identifying design choices
 
-Một ứng dụng có 20 theme chỉ khác màu sắc và có hai loại widget. Một ứng dụng khác có ba hệ điều hành, mỗi hệ điều hành dùng API widget riêng với 15 loại thành phần. Có nên dùng cùng một chiến lược Abstract Factory cho cả hai? Hãy chỉ ra điều kiện khiến theme là đủ và điều kiện cần ConcreteProduct theo nền tảng.
+One application has 20 themes differing only in colors and has two widget types. Another application has three operating systems, each using separate widget APIs with 15 component types. Should the same Abstract Factory strategy be used for both? Point out the conditions where theming suffices and the conditions requiring platform-specific ConcreteProducts.
 
-### Bài 5 — Kiểm thử sau thay đổi
+### Exercise 5 — Testing after changes
 
-Dùng ví dụ `ExpansionCostDemo`, cố ý sửa `MacFactory.createSlider()` thành trả `new WindowsSlider()`. Dự đoán test nào phát hiện sai phạm. Sau đó trả đúng `MacSlider` và thử đặt giá trị 101 để kiểm tra quy tắc chung.
+Using the `ExpansionCostDemo` example, intentionally edit `MacFactory.createSlider()` to return `new WindowsSlider()`. Predict which test detects the violation. Then restore `MacSlider` and try setting the value to 101 to verify the shared rule.
 
-## 15. Câu hỏi tự kiểm tra và kết luận
+## 15. Self-check questions and conclusion
 
-1. Vì sao thêm một họ sản phẩm thường không đòi hỏi thay đổi `UiFactory`?
-2. Vì sao thêm một loại sản phẩm có thể làm mọi concrete factory cũ phải sửa?
-3. Công thức `F × P` đo được điều gì và **không** đo được điều gì?
-4. Vì sao không thể kết luận chi phí chỉ bằng số lớp mới?
-5. Rủi ro lớn của việc thêm phương thức trừu tượng vào interface được plugin bên ngoài implement là gì?
-6. Làm thế nào kiểm thử cả hành vi Slider lẫn tính nhất quán họ sản phẩm?
-7. Khi nào nên cân nhắc interface mở rộng hoặc nhiều factory nhỏ?
+1. Why does adding a product family usually not require changing `UiFactory`?
+2. Why can adding a product type force every existing concrete factory to be modified?
+3. What does the formula `F × P` measure, and what does it **not** measure?
+4. Why can you not determine cost solely from the number of new classes?
+5. What is the major risk of adding an abstract method to an interface implemented by external plugins?
+6. How do you test both Slider behavior and product-family consistency?
+7. When should you consider an extended interface or multiple smaller factories?
 
-**Kết luận:** Trong Abstract Factory, **thêm họ sản phẩm** thường có chi phí tập trung vào **một concrete factory và các sản phẩm thuộc họ mới**; **thêm loại sản phẩm** thường có chi phí lan tới **hợp đồng abstract factory và mọi concrete factory hiện có**. Số ConcreteProduct cần thêm lần lượt là khoảng `P` và `F` với ma trận đầy đủ. Chi phí triển khai cuối cùng còn phụ thuộc độ khó hành vi, tích hợp, kiểm thử và tương thích API. Chọn thiết kế tốt nghĩa là hiểu chiều thay đổi nào đáng tối ưu và bảo đảm mọi họ sản phẩm tiếp tục đáp ứng hợp đồng chung.
-
+**Conclusion:** In Abstract Factory, **adding a product family** typically concentrates cost on **one concrete factory and the products of the new family**; **adding a product type** typically spreads cost to **the abstract factory contract and all existing concrete factories**. The number of ConcreteProducts to add is roughly `P` and `F` respectively for a full matrix. Final implementation cost also depends on behavioral difficulty, integration, testing, and API compatibility. Choosing a good design means knowing which dimension of change is worth optimizing for and ensuring all product families continue to fulfill the shared contract.

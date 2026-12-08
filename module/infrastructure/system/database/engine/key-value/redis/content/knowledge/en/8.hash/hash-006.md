@@ -1,86 +1,86 @@
-# Phân biệt trường không tồn tại và khóa không tồn tại trong Redis Hash
+# Distinguishing a Missing Field from a Missing Key in Redis Hash
 
-## 1. Vì sao phải phân biệt hai kiểu “không tìm thấy”?
+## 1. Why Must We Distinguish Two Kinds of "Not Found"?
 
-Redis là hệ thống dữ liệu khóa–giá trị với các cấu trúc String, Hash, Set, Sorted Set, Streams và các cơ chế TTL, persistence, replication, clustering. Trong module `DATABASE_ENGINE_KEY_VALUE_REDIS`, khi thiết kế một đối tượng nghiệp vụ bằng **Redis Hash**, phải hiểu rõ hai cấp định danh:
+Redis is a key–value data system offering String, Hash, Set, Sorted Set, and Streams structures along with TTL, persistence, replication, and clustering mechanisms. In module `DATABASE_ENGINE_KEY_VALUE_REDIS`, when modeling a business object with a **Redis Hash**, you must clearly understand two levels of identity:
 
-- **Redis key**: tên khóa trong keyspace, ví dụ `customer:42:profile`.
-- **Hash field**: tên trường bên trong Hash ấy, ví dụ `nickname`, `email` hoặc `status`.
+- **Redis key**: the key name in the keyspace, e.g., `customer:42:profile`.
+- **Hash field**: the field name inside that Hash, e.g., `nickname`, `email`, or `status`.
 
-Nếu gọi `HGET customer:42:profile nickname` và nhận phản hồi null, có ít nhất **hai khả năng**: key `customer:42:profile` chưa tồn tại, hoặc key này đang là một Hash nhưng chưa có field `nickname`. Hai khả năng có thể mang ý nghĩa nghiệp vụ khác nhau: “chưa tạo hồ sơ khách hàng” khác với “đã có hồ sơ nhưng người dùng chưa nhập biệt danh”.
+If you call `HGET customer:42:profile nickname` and receive a null reply, there are at least **two possibilities**: the key `customer:42:profile` does not exist yet, or the key exists as a Hash but does not contain the `nickname` field. Those two possibilities can carry different business meanings: "customer profile has not been created yet" differs from "profile exists, but the user has not entered a nickname."
 
-Một tình huống thứ ba cũng rất quan trọng: field `nickname` **có tồn tại** nhưng chứa chuỗi rỗng `""`. Trường hợp này không phải null và không phải thiếu field. Nếu Java code dùng `isEmpty()` để suy ra “field không tồn tại”, nó có thể ghi đè dữ liệu hợp lệ hoặc tạo các cache miss không cần thiết.
+A third scenario is also very important: field `nickname` **exists** but holds an empty string `""`. This case is neither null nor a missing field. If Java code uses `isEmpty()` to infer "field does not exist," it can overwrite valid data or trigger unnecessary cache misses.
 
-Bài học này giúp bạn:
+This lesson helps you:
 
-1. Dự đoán phản hồi của `HGET`, `HEXISTS`, `EXISTS`, `TYPE`, `HLEN`, `HMGET` và `HGETALL`.
-2. Phân biệt **key thiếu**, **Hash có nhưng field thiếu**, **field tồn tại chứa String rỗng**, và **key có kiểu dữ liệu khác Hash**.
-3. Ánh xạ RESP null, empty bulk string và các kết quả rỗng sang Java/Lettuce.
-4. Hiểu sự thay đổi trạng thái khi `HSET`, `HDEL`, `DEL` hoặc TTL làm dữ liệu biến mất.
-5. Biết khi nào kết hợp nhiều lệnh chỉ đủ cho quan sát gần đúng và khi nào cần thao tác nguyên tử.
+1. Predict the replies of `HGET`, `HEXISTS`, `EXISTS`, `TYPE`, `HLEN`, `HMGET`, and `HGETALL`.
+2. Distinguish **missing key**, **Hash exists with missing field**, **field exists holding an empty String**, and **key holding a non-Hash type**.
+3. Map RESP null, empty bulk string, and empty collection replies into Java/Lettuce.
+4. Understand state transitions when `HSET`, `HDEL`, `DEL`, or TTL causes data to vanish.
+5. Know when combining multiple commands suffices for approximate inspection versus when an atomic operation is needed.
 
-## 2. Mô hình dữ liệu: một Hash được lưu dưới một Redis key
+## 2. Data Model: One Hash Stored Under One Redis Key
 
-Xem đối tượng khách hàng được mô tả như sau:
+Consider a customer object described as follows:
 
 ```text
 Redis key: customer:42:profile         TYPE = hash
           |
           +-- field "name"     -> "Nguyễn An"
           +-- field "email"    -> "an@example.test"
-          +-- field "nickname" -> ""                  (0 byte)
+          +-- field "nickname" -> ""                  (0 bytes)
 
-Redis key: customer:43:profile         <không tồn tại>
+Redis key: customer:43:profile         <does not exist>
 ```
 
-Các trường `name`, `email` và `nickname` **không phải** ba Redis key độc lập. `EXISTS customer:42:profile` chỉ xét sự hiện diện của **toàn bộ Hash key**. Để xét một field bên trong nó phải dùng `HEXISTS customer:42:profile nickname`, hoặc quan sát kết quả `HGET` trong đúng điều kiện.
+The fields `name`, `email`, and `nickname` are **not** three independent Redis keys. `EXISTS customer:42:profile` checks only the presence of **the entire Hash key**. To inspect an individual field inside it, you must use `HEXISTS customer:42:profile nickname`, or inspect the result of `HGET` under the right conditions.
 
-| Lớp | Câu hỏi | Lệnh phù hợp | Ví dụ kết quả |
+| Layer | Question | Appropriate command | Example result |
 |---|---|---|---|
-| Keyspace | Key `customer:42:profile` có tồn tại không? | `EXISTS customer:42:profile` | `1` nếu có, `0` nếu không |
-| Kiểu key | Key hiện có là Hash hay kiểu khác? | `TYPE customer:42:profile` | `hash`, `none`, `string`… |
-| Hash | Hash có bao nhiêu field? | `HLEN customer:42:profile` | `3` ở ví dụ trên |
-| Field | Hash có field `nickname` không? | `HEXISTS customer:42:profile nickname` | `1` dù nickname rỗng |
-| Field value | Giá trị của `nickname` là gì? | `HGET customer:42:profile nickname` | Empty String `""` |
+| Keyspace | Does key `customer:42:profile` exist? | `EXISTS customer:42:profile` | `1` if present, `0` if absent |
+| Key type | Is the existing key a Hash or another type? | `TYPE customer:42:profile` | `hash`, `none`, `string`… |
+| Hash | How many fields does the Hash have? | `HLEN customer:42:profile` | `3` in the example above |
+| Field | Does the Hash have field `nickname`? | `HEXISTS customer:42:profile nickname` | `1` even though nickname is empty |
+| Field value | What is the value of `nickname`? | `HGET customer:42:profile nickname` | Empty String `""` |
 
-Redis Hash là một cấu trúc ánh xạ **field → value**; tên field và value đều là chuỗi byte, không nhất thiết là một đối tượng JSON có schema. Dấu hai chấm trong tên key chỉ là quy ước đặt tên. Key và field phải được xây dựng theo schema thống nhất để các service Java không vô tình dùng một key cho hai kiểu Redis khác nhau.
+A Redis Hash is a structure mapping **field → value**; both field names and values are byte strings, not necessarily a schema-enforced JSON object. Colons in key names are merely a naming convention. Keys and fields must follow a consistent schema so Java services do not accidentally reuse the same key for two different Redis types.
 
-## 3. Bốn trạng thái cần nhận biết
+## 3. Four States to Recognize
 
-### 3.1. So sánh hành vi theo từng trạng thái
+### 3.1. Comparing Behavior Across States
 
-Giả sử chúng ta luôn truy vấn field `nickname`:
+Suppose we always query field `nickname`:
 
-| Trạng thái ban đầu | `TYPE h` | `EXISTS h` | `HGET h nickname` | `HEXISTS h nickname` |
+| Initial state | `TYPE h` | `EXISTS h` | `HGET h nickname` | `HEXISTS h nickname` |
 |---|---|---|---|---|
-| **A. Key h không tồn tại** | `none` | `0` | Null reply | `0` |
-| **B. Key h là Hash nhưng thiếu nickname** | `hash` | `1` | Null reply | `0` |
-| **C. Key h là Hash, nickname = `""`** | `hash` | `1` | Empty bulk string `""` | `1` |
-| **D. Key h là String/List/Set, không phải Hash** | `string`/`list`/… | `1` | Lỗi `WRONGTYPE` | Lỗi `WRONGTYPE` |
+| **A. Key h does not exist** | `none` | `0` | Null reply | `0` |
+| **B. Key h is a Hash, missing nickname** | `hash` | `1` | Null reply | `0` |
+| **C. Key h is a Hash, nickname = `""`** | `hash` | `1` | Empty bulk string `""` | `1` |
+| **D. Key h is String/List/Set, not Hash** | `string`/`list`/… | `1` | `WRONGTYPE` error | `WRONGTYPE` error |
 
-Kết luận trực tiếp:
+Direct conclusion:
 
-- **Chỉ riêng `HGET` không phân biệt được A và B.** Cả hai đều trả null vì không có giá trị ở cặp `(h, nickname)`.
-- **Chỉ riêng `HEXISTS` cũng không phân biệt được A và B.** Cả hai đều trả `0`.
-- Để phân biệt, cần biết **key tồn tại hay không** bằng `EXISTS` hoặc `TYPE`, và kết hợp với thông tin field.
-- Nếu `HGET` trả String `""` thì field **thật sự đang tồn tại và chứa giá trị rỗng** tại thời điểm lệnh được xử lý.
-- Nếu key có kiểu dữ liệu khác Hash, các lệnh Hash không âm thầm coi đó là Hash rỗng; chúng thường trả lỗi `WRONGTYPE`.
+- **`HGET` alone cannot distinguish A from B.** Both return null because there is no value at pair `(h, nickname)`.
+- **`HEXISTS` alone also cannot distinguish A from B.** Both return `0`.
+- To distinguish them, you need to know **whether the key exists** using `EXISTS` or `TYPE`, combined with field-level information.
+- If `HGET` returns String `""`, the field **truly exists and contains an empty value** at the moment the command is processed.
+- If the key holds a data type other than Hash, Hash commands do not silently treat it as an empty Hash; they normally return a `WRONGTYPE` error.
 
-### 3.2. Tạo ba tình huống có thể thực hành
+### 3.2. Creating Three Hands-On Scenarios
 
-Trong Redis lab, chạy các lệnh sau. Prefix `lesson:hash:` giúp tránh đụng dữ liệu thật:
+In a Redis lab, run the following commands. The `lesson:hash:` prefix avoids touching real data:
 
 ```bash
 redis-cli DEL lesson:hash:missing lesson:hash:no-nickname lesson:hash:empty-nickname
 
-# B: key là Hash, nhưng chưa có field nickname
+# B: key is a Hash, but does not yet have field nickname
 redis-cli HSET lesson:hash:no-nickname name "An"
 
-# C: key là Hash, field nickname tồn tại và là String rỗng
+# C: key is a Hash, field nickname exists as an empty String
 redis-cli HSET lesson:hash:empty-nickname nickname ""
 ```
 
-Kiểm tra:
+Verify:
 
 ```bash
 redis-cli --no-raw HGET lesson:hash:missing nickname
@@ -92,22 +92,22 @@ redis-cli HEXISTS lesson:hash:no-nickname nickname
 redis-cli HEXISTS lesson:hash:empty-nickname nickname
 ```
 
-Kết quả logic theo thứ tự:
+Logical results in order:
 
-| Lệnh | Kết quả | Cách hiểu |
+| Command | Result | Interpretation |
 |---|---|---|
-| `HGET ...:missing nickname` | Null / `(nil)` | Key thiếu |
-| `HGET ...:no-nickname nickname` | Null / `(nil)` | Hash có nhưng thiếu field |
-| `HGET ...:empty-nickname nickname` | `""` | Field tồn tại, value rỗng |
-| `HEXISTS ...:missing nickname` | `0` | Không có field |
-| `HEXISTS ...:no-nickname nickname` | `0` | Không có field |
-| `HEXISTS ...:empty-nickname nickname` | `1` | Field có thật |
+| `HGET ...:missing nickname` | Null / `(nil)` | Key missing |
+| `HGET ...:no-nickname nickname` | Null / `(nil)` | Hash exists, field missing |
+| `HGET ...:empty-nickname nickname` | `""` | Field exists, empty value |
+| `HEXISTS ...:missing nickname` | `0` | No field |
+| `HEXISTS ...:no-nickname nickname` | `0` | No field |
+| `HEXISTS ...:empty-nickname nickname` | `1` | Field truly exists |
 
-Nếu dùng `redis-cli --raw`, cả null và empty String có thể trông giống một dòng trắng; đầu ra đã được định dạng không thể thay thế hiểu biết về kiểu RESP. Để kiểm tra thủ công, dùng `--no-raw` hoặc client biết phân biệt kiểu phản hồi.
+If using `redis-cli --raw`, both null and empty String can look like a blank line; formatted terminal output cannot replace understanding RESP types. For manual inspection, use `--no-raw` or a client that distinguishes reply types.
 
-### 3.3. Kiểm tra ở cấp key
+### 3.3. Checking at the Key Level
 
-Tiếp tục với các key vừa tạo:
+Continue with the keys just created:
 
 ```bash
 redis-cli TYPE lesson:hash:missing
@@ -119,21 +119,21 @@ redis-cli EXISTS lesson:hash:no-nickname
 redis-cli EXISTS lesson:hash:empty-nickname
 ```
 
-`TYPE` lần lượt trả `none`, `hash`, `hash`; `EXISTS` lần lượt trả `0`, `1`, `1`. Đây là cách xác nhận trường hợp A với B ở **thời điểm các lệnh kiểm tra được xử lý**. Các lệnh riêng rẽ không đảm bảo quan sát cùng một snapshot nếu có nhiều client đồng thời sửa hoặc xóa key.
+`TYPE` returns `none`, `hash`, `hash` respectively; `EXISTS` returns `0`, `1`, `1`. This confirms case A vs. B **at the time the inspection commands run**. Separate commands do not guarantee observing the same snapshot if concurrent clients modify or delete keys.
 
-## 4. RESP: null, chuỗi rỗng và chuỗi ký tự “null”
+## 4. RESP: Null, Empty String, and the Literal String "null"
 
-Redis truyền kết quả bằng giao thức RESP. Trong RESP2, kết quả của `HGET` khi không có giá trị là **null bulk string**; khi field có tồn tại nhưng chứa 0 byte là **empty bulk string**.
+Redis transmits replies using the RESP protocol. In RESP2, the `HGET` reply when there is no value is a **null bulk string**; when the field exists with 0 bytes, it is an **empty bulk string**.
 
-| Ý nghĩa | RESP2 trên đường truyền | RESP3 | Giá trị Java với String codec thông thường |
+| Meaning | RESP2 on the wire | RESP3 | Java value with typical String codec |
 |---|---|---|---|
-| Field không có giá trị trả về | `$-1\r\n` | Null: `_\r\n` | `null` |
-| Field có value rỗng | `$0\r\n\r\n` | Bulk string dài 0 | `""` |
-| Field có value là chữ `null` | `$4\r\nnull\r\n` | Bulk string dài 4 | `"null"` |
+| Field has no value to return | `$-1\r\n` | Null: `_\r\n` | `null` |
+| Field has empty value | `$0\r\n\r\n` | Bulk string of length 0 | `""` |
+| Field has literal value `null` | `$4\r\nnull\r\n` | Bulk string of length 4 | `"null"` |
 
-Trong bảng, chuỗi `\r\n` mô tả hai byte CR và LF, không phải bốn ký tự gạch chéo và chữ `r`, `n` trên kết nối TCP. Redis String và Hash value có thể chứa dữ liệu nhị phân, bao gồm byte zero `0x00`, nên phải giải mã bằng **độ dài frame**, không đoán từ ký tự hiển thị.
+In the table, `\r\n` represents the two CR and LF bytes, not four literal backslash/letter characters on the TCP connection. Redis String and Hash values can contain binary data, including null bytes `0x00`, so they must be decoded using **frame length**, not guessed from printable characters.
 
-Ví dụ:
+Example:
 
 ```bash
 redis-cli HSET lesson:hash:no-nickname nickname null
@@ -141,13 +141,13 @@ redis-cli --no-raw HGET lesson:hash:no-nickname nickname
 redis-cli HSTRLEN lesson:hash:no-nickname nickname
 ```
 
-Kết quả `HGET` là chuỗi literal `"null"` và `HSTRLEN` là `4`. Đây là **giá trị đã lưu**, hoàn toàn khác null reply khi field không tồn tại. Nếu value chứa JSON text `null` và Java deserialize thành JSON null, sự chuyển đổi ấy xảy ra ở tầng application/serializer, không có nghĩa Redis đã lưu một giá trị null đặc biệt của Hash.
+The `HGET` result is the literal string `"null"` and `HSTRLEN` is `4`. This is a **stored value**, completely distinct from a null reply when a field does not exist. If a value holds JSON text `null` and Java deserializes it into JSON null, that conversion happens in the application/serializer layer, not because Redis stored a special Hash null value.
 
-**Chú ý:** Redis Hash field không có kiểu “null value” độc lập theo nghĩa Java `null`. Muốn biểu diễn “không có giá trị”, ứng dụng phải xác định rõ: xóa field bằng `HDEL`, dùng String rỗng nếu đó là giá trị hợp lệ, hoặc lưu một envelope/sentinel được định nghĩa trong schema.
+**Note:** A Redis Hash field has no independent "null value" type in the sense of Java `null`. To represent "no value," an application must choose explicitly: delete the field with `HDEL`, use an empty String if that is valid, or store a schema-defined envelope/sentinel.
 
-## 5. Không suy ra sự tồn tại chỉ bằng kích thước hoặc kết quả collection
+## 5. Do Not Infer Existence Only from Sizes or Collection Results
 
-### 5.1. HLEN và HSTRLEN
+### 5.1. HLEN and HSTRLEN
 
 ```bash
 redis-cli HLEN lesson:hash:missing
@@ -157,24 +157,24 @@ redis-cli HSTRLEN lesson:hash:no-nickname nickname
 redis-cli HSTRLEN lesson:hash:empty-nickname nickname
 ```
 
-`HLEN` trả số field của Hash; với key không tồn tại, kết quả là `0`. `HSTRLEN` trả độ dài byte của value ở field, và trả `0` cả khi key/field không tồn tại **lẫn** khi field tồn tại chứa String rỗng. Vì vậy:
+`HLEN` returns the number of fields in the Hash; for a non-existent key, the result is `0`. `HSTRLEN` returns the byte length of the field's value, returning `0` both when the key/field does not exist **and** when the field exists containing an empty String. Therefore:
 
-- `HLEN h == 0` không chứng minh h là một Hash đang tồn tại nhưng trống.
-- `HSTRLEN h f == 0` không chứng minh field `f` có tồn tại.
-- Nếu h chứa kiểu dữ liệu không phải Hash, các lệnh trên báo `WRONGTYPE` chứ không cho bạn số 0 để xử lý như trường hợp không tồn tại.
+- `HLEN h == 0` does not prove h is an existing empty Hash.
+- `HSTRLEN h f == 0` does not prove field `f` exists.
+- If h holds a non-Hash data type, these commands report `WRONGTYPE` rather than giving you 0 to treat as non-existence.
 
-Ở Redis, các thao tác dữ liệu Hash thông thường không duy trì một Hash rỗng sau khi xóa field cuối. Do đó, khi mọi field bị xóa bằng `HDEL`, **Redis key Hash cũng biến mất**. Đây là lý do không nên thiết kế nghiệp vụ yêu cầu “Hash hiện diện nhưng có đúng 0 field” như một trạng thái được giữ nguyên bằng các lệnh Hash thông thường.
+In Redis, standard Hash data operations do not preserve an empty Hash after the last field is removed. Thus, when every field is deleted with `HDEL`, **the Redis Hash key also disappears**. This is why you should not design business logic requiring "Hash present with exactly 0 fields" as a state maintained by ordinary Hash commands.
 
-### 5.2. HGETALL trả tập hợp rỗng trong nhiều tình huống
+### 5.2. HGETALL Returns an Empty Collection in Multiple Scenarios
 
 ```bash
 redis-cli --no-raw HGETALL lesson:hash:missing
 redis-cli --no-raw HGETALL lesson:hash:no-nickname
 ```
 
-Với Hash không tồn tại, `HGETALL` trả **collection rỗng**, không phải một String null. Trong RESP2, kết quả là mảng rỗng; trong RESP3, Hash thường được biểu diễn bằng kiểu Map. Với Hash còn field `name` nhưng thiếu `nickname`, `HGETALL` trả các field hiện có, ví dụ `name`, và **không chứa** field `nickname`.
+For a non-existent Hash, `HGETALL` returns an **empty collection**, not a null String. In RESP2, the reply is an empty array; in RESP3, a Hash is normally represented as a Map type. For a Hash still containing `name` but missing `nickname`, `HGETALL` returns existing fields such as `name` and **omits** `nickname`.
 
-Trên Java, nếu dùng một `Map<String,String>`:
+In Java, if using a `Map<String,String>`:
 
 ```java
 Map<String, String> fields = redis.hgetall("lesson:hash:no-nickname");
@@ -183,13 +183,13 @@ boolean hasNickname = fields.containsKey("nickname");
 String nickname = fields.get("nickname");
 ```
 
-`containsKey("nickname")` biểu thị field có mặt trong **kết quả Hash**; `get("nickname") == null` có thể do map không chứa field. Nhưng một map rỗng do `HGETALL` trả về **không đủ** để khẳng định key đang tồn tại hoặc key từng tồn tại. Muốn phân biệt key thiếu, cần thông tin về key ở một thời điểm phù hợp.
+`containsKey("nickname")` indicates whether the field appeared in the **Hash result**; `get("nickname") == null` may occur because the map lacks the field. However, an empty map returned by `HGETALL` is **not enough** to confirm whether the key exists or ever existed. To distinguish a missing key, you need key-level information at an appropriate point in time.
 
-Ngoài ra, `HGETALL` là lệnh có chi phí tăng theo số field/value phải trả về; với Hash lớn, tránh gọi chỉ để kiểm tra một field. Dùng `HGET`/`HEXISTS` khi chỉ quan tâm tới một field.
+In addition, `HGETALL` has a cost scaling with the number of fields/values returned; for large Hashes, avoid calling it merely to check one field. Use `HGET`/`HEXISTS` when you only care about one field.
 
-### 5.3. HMGET giữ vị trí nhưng vẫn nhập nhằng hai cấp “thiếu”
+### 5.3. HMGET Preserves Positions Yet Still Blurs Two Levels of "Missing"
 
-Giả sử:
+Suppose:
 
 ```redis
 HSET lesson:hash:sample name "An" nickname ""
@@ -197,23 +197,23 @@ HMGET lesson:hash:sample name nickname email
 HMGET lesson:hash:missing name nickname email
 ```
 
-`HMGET` trên Hash có thật trả mảng theo đúng thứ tự field yêu cầu, ví dụ:
+`HMGET` on an existing Hash returns an array in the exact order of requested fields, for example:
 
 ```text
 ["An", "", null]
 ```
 
-Nếu **toàn bộ Hash key không có**, từng vị trí field được hỏi cũng là null:
+If **the entire Hash key is absent**, each queried field slot is also null:
 
 ```text
 [null, null, null]
 ```
 
-Do đó, một mảng toàn null có thể là Hash không tồn tại **hoặc** Hash tồn tại nhưng thiếu toàn bộ các field bạn vừa hỏi. `HMGET` không tự thêm một cờ “key exists”. Đặc biệt, một phần tử `""` phải được giữ như một giá trị hợp lệ trong list kết quả.
+Hence, an all-null array can mean either a missing Hash key **or** an existing Hash missing every field you just queried. `HMGET` does not attach a "key exists" flag. In particular, an `""` element must be preserved as a valid value inside the result list.
 
-## 6. HSET, HSETNX, HDEL và DEL thay đổi trạng thái thế nào?
+## 6. How Do HSET, HSETNX, HDEL, and DEL Change State?
 
-### 6.1. HSET tạo key khi key chưa có
+### 6.1. HSET Creates the Key When Absent
 
 ```redis
 DEL lesson:hash:lifecycle
@@ -225,9 +225,9 @@ HEXISTS lesson:hash:lifecycle nickname
 HGET lesson:hash:lifecycle nickname
 ```
 
-Khi key vắng mặt, `HSET` tạo Hash và ghi field. Trên một Hash hiện có, nó thêm field hoặc cập nhật giá trị. `HSET` trả số **field mới được thêm**, vì vậy khi chỉ cập nhật field cũ, kết quả có thể là `0` dù giá trị đã thay đổi thành công. Không được hiểu `HSET` trả `0` là “lệnh thất bại” hoặc “key không tồn tại”.
+When the key is absent, `HSET` creates the Hash and writes the field. On an existing Hash, it adds fields or updates values. `HSET` returns the number of **newly added fields**, so when only existing fields are updated, the result can be `0` even though the value changed successfully. Never interpret `HSET` returning `0` as "command failed" or "key does not exist."
 
-Nếu ứng dụng cần đặt giá trị **chỉ khi field chưa có**, có thể dùng `HSETNX`:
+If an application needs to set a value **only when the field is absent**, it can use `HSETNX`:
 
 ```redis
 HSETNX lesson:hash:lifecycle nickname "NewName"
@@ -235,9 +235,9 @@ HGET lesson:hash:lifecycle nickname
 HSETNX lesson:hash:lifecycle preferred_language "vi"
 ```
 
-Lệnh `HSETNX ... nickname` trả `0` vì field đã tồn tại **dù đang có value rỗng**. Lệnh `HSETNX ... preferred_language` trả `1` vì field chưa có. Trên key hoàn toàn thiếu, `HSETNX` có thể tạo key Hash và field mới. Điều kiện NX áp dụng cho **field**, khác với `SET key value NX` vốn xét sự hiện diện của Redis key.
+`HSETNX ... nickname` returns `0` because the field already exists **even with an empty value**. `HSETNX ... preferred_language` returns `1` because the field did not exist. On a completely missing key, `HSETNX` can create the Hash key and the new field. The NX condition applies to the **field**, unlike `SET key value NX` which checks presence of the Redis key.
 
-### 6.2. HDEL xóa field, DEL xóa toàn bộ Hash
+### 6.2. HDEL Deletes Fields, DEL Deletes the Entire Hash
 
 ```redis
 HSET lesson:hash:lifecycle name "An" nickname ""
@@ -250,11 +250,11 @@ EXISTS lesson:hash:lifecycle
 TYPE lesson:hash:lifecycle
 ```
 
-Sau khi xóa `nickname`, Hash vẫn tồn tại vì còn `name`; `EXISTS` trả `1` và `TYPE` trả `hash`. Khi xóa nốt `name` (giả sử không còn field nào khác), Hash key biến mất; `EXISTS` trả `0`, `TYPE` trả `none`.
+After deleting `nickname`, the Hash still exists because `name` remains; `EXISTS` returns `1` and `TYPE` returns `hash`. Once `name` is also deleted (assuming no other fields remain), the Hash key disappears; `EXISTS` returns `0` and `TYPE` returns `none`.
 
-`HDEL h missingField` trả `0` nếu field không có; điều này **không phân biệt** h thiếu hay h tồn tại nhưng thiếu field. `DEL h`, ngược lại, xóa toàn bộ Redis key, bao gồm mọi field, và trả số key được xóa (thường 1 hoặc 0 khi chỉ truyền một key). Hai lệnh có phạm vi tác động khác nhau.
+`HDEL h missingField` returns `0` if the field is absent; this **does not distinguish** between h missing and h existing without that field. `DEL h`, by contrast, deletes the entire Redis key including all fields and returns the count of deleted keys (typically 1 or 0 when passing one key). The two commands have different scopes of impact.
 
-### 6.3. Lỗi WRONGTYPE cũng là một tín hiệu riêng
+### 6.3. WRONGTYPE Error Is Also a Distinct Signal
 
 ```bash
 redis-cli SET lesson:hash:wrongtype "just a string"
@@ -263,11 +263,11 @@ redis-cli HGET lesson:hash:wrongtype nickname
 redis-cli HEXISTS lesson:hash:wrongtype nickname
 ```
 
-`TYPE` trả `string`; cả `HGET` và `HEXISTS` đều báo `WRONGTYPE`. Mã Java cần tách trường hợp này khỏi cache miss hoặc “field rỗng”. Bắt mọi exception rồi trả `null` có thể che giấu lỗi schema, quyền truy cập hoặc mạng.
+`TYPE` returns `string`; both `HGET` and `HEXISTS` report `WRONGTYPE`. Java code must separate this case from a cache miss or an "empty field." Catching all exceptions and returning `null` can mask schema bugs, permission errors, or network failures.
 
-## 7. TTL: key hết hạn và field hết hạn
+## 7. TTL: Key Expiration and Field Expiration
 
-TTL là một nguyên nhân quan trọng khiến một Hash đang tồn tại có thể biến mất trước khi chương trình đọc. Redis truyền thống hỗ trợ TTL **ở cấp key**, ví dụ:
+TTL is a major reason an existing Hash can disappear before the application reads it. Traditional Redis supports TTL **at the key level**, for example:
 
 ```redis
 HSET lesson:hash:ttl nickname "An" email "an@example.test"
@@ -276,69 +276,69 @@ TTL lesson:hash:ttl
 HGET lesson:hash:ttl nickname
 ```
 
-Khi TTL của key hết, toàn bộ Hash và các field bên trong đều không còn. `HGET` lúc đó trả null như khi key chưa từng được tạo. Kết quả `TTL h` có ý nghĩa:
+When the key's TTL expires, the entire Hash and all its inner fields are gone. `HGET` then returns null just as if the key had never been created. Meaning of `TTL h`:
 
-| `TTL h` | Ý nghĩa tại thời điểm lệnh |
+| `TTL h` | Meaning at command time |
 |---|---|
-| `-2` | Key không tồn tại |
-| `-1` | Key đang tồn tại và không có thời hạn cấp key |
-| Số không âm | Key đang có TTL, đơn vị giây; `0` có thể là còn dưới một giây |
+| `-2` | Key does not exist |
+| `-1` | Key exists and has no key-level expiration |
+| Non-negative integer | Key has a TTL in seconds; `0` may mean less than one second remains |
 
-Các thao tác cập nhật Hash thông thường như `HSET` không mặc nhiên xóa TTL **cấp key** của Hash đã tồn tại. Nhưng khi key hết hạn và được tạo mới bằng `HSET`, đó là một key mới, sẽ không tự nhận lại TTL cũ. Khi đưa Hash vào cache, cần có quy tắc rõ ràng cho việc thiết lập hoặc làm mới thời hạn.
+Standard Hash updates such as `HSET` do not implicitly remove the **key-level** TTL of an existing Hash. However, once a key expires and is recreated via `HSET`, it is a new key and does not automatically inherit the old TTL. When caching Hashes, establish explicit rules for setting or refreshing lifetimes.
 
-**Hash field expiration theo phiên bản:** từ Redis 7.4, Redis bổ sung các lệnh hết hạn theo từng Hash field, ví dụ `HEXPIRE` và `HTTL`. Khi tính năng này được dùng, một field có thể tự biến mất **trong khi các field khác của Hash vẫn còn**, nên `HGET` có thể chuyển từ có giá trị sang null ngay cả khi `EXISTS h` vẫn là `1`. Tập lệnh, cách thức cập nhật expiry và quyền dùng trên managed service phải được kiểm tra theo phiên bản server thực tế.
+**Version-dependent Hash field expiration:** since Redis 7.4, Redis added per-Hash-field expiration commands such as `HEXPIRE` and `HTTL`. When this feature is used, a single field can disappear **while other fields in the Hash remain**, so `HGET` can transition from returning a value to returning null even while `EXISTS h` is still `1`. Command availability, expiry update behavior, and permissions on managed services must be verified against the actual server version.
 
-Không dùng `TTL key` để kết luận một field cụ thể còn hạn bao lâu nếu hệ thống đang sử dụng field-level expiration. Đối với Redis phiên bản có hỗ trợ, `HTTL key FIELDS 1 fieldName` là lệnh phù hợp để kiểm tra TTL cấp field. Khi có nhiều cấp TTL, cần xác định rõ cả hai: key có thể hết hạn trước field, hoặc một field hết hạn khi Hash vẫn tồn tại.
+Do not use `TTL key` to conclude how much lifetime a specific field has left if the system uses field-level expiration. On supported Redis versions, `HTTL key FIELDS 1 fieldName` is the right command to check field-level TTL. When both TTL levels are in play, account for both: the key can expire before a field, or a field can expire while the Hash still exists.
 
-## 8. Vấn đề concurrency: phân biệt bằng hai lệnh chưa chắc nguyên tử
+## 8. Concurrency Issue: Distinguishing with Two Commands Is Not Atomic
 
-Một cách debug phổ biến là:
+A common debugging flow is:
 
 ```text
 HGET h field
-  ├── có String -> field tồn tại
+  ├── returns String -> field exists
   └── null
         └── EXISTS h
-               ├── 0 -> key không tồn tại
-               └── 1 -> key tồn tại, field không tồn tại
+               ├── 0 -> key does not exist
+               └── 1 -> key exists, field does not exist
 ```
 
-Phân loại này **hữu ích tại thời điểm quan sát**, nhưng khi có client khác ghi/xóa, `HGET` và `EXISTS` có thể phản ánh **hai trạng thái khác nhau**.
+This classification is **useful for point-in-time observation**, yet when other clients write or delete concurrently, `HGET` and `EXISTS` may reflect **two different states**.
 
-### 8.1. Race condition do key bị xóa
+### 8.1. Race Condition from Key Deletion
 
 ```text
-Thời gian       Client A                              Client B
+Time            Client A                              Client B
 t1             HGET h nickname -> null
 t2                                                   DEL h
 t3             EXISTS h -> 0
 ```
 
-Client A có thể kết luận “key thiếu”. Nhưng tại t1, h vẫn có thể là một Hash còn field `name` và thiếu `nickname`; chỉ đến t2 toàn bộ key mới bị xóa. Phân loại bằng hai lệnh không phải snapshot tại một thời điểm.
+Client A may conclude "key missing." Yet at t1, h might still have been a Hash containing field `name` and lacking `nickname`; only at t2 was the whole key deleted. Classification across two commands is not a single-point-in-time snapshot.
 
-### 8.2. Race condition do field được thêm sau HGET
+### 8.2. Race Condition from Field Added After HGET
 
 ```text
-Thời gian       Client A                              Client B
+Time            Client A                              Client B
 t1             HGET h nickname -> null
 t2                                                   HSET h nickname "Ann"
 t3             EXISTS h -> 1
 ```
 
-Client A có thể kết luận “Hash tồn tại nhưng thiếu nickname”, trong khi ở t3 field đã tồn tại. Đây là lý do một cặp `HGET` + `EXISTS` không đủ để triển khai business rule “nếu thiếu field thì tạo giá trị” khi nhiều service cùng ghi.
+Client A may conclude "Hash exists but nickname is missing," whereas at t3 the field already exists. This is why `HGET` + `EXISTS` is insufficient to implement a business rule like "if field is missing, create a value" under concurrent writers.
 
-### 8.3. Trường hợp cần snapshot nhất quán: Lua script
+### 8.3. When a Consistent Snapshot Is Needed: Lua Script
 
-Với yêu cầu **phân loại và lấy value từ cùng một trạng thái Redis**, có thể dùng một script ngắn trên một key. Ví dụ script trả một mảng gồm **mã trạng thái và value**:
+When you need to **classify and read the value from the same Redis state**, you can run a short single-key script. For example, a script returning an array of **status code and value**:
 
-- `0`: key không tồn tại.
-- `1`: key là Hash nhưng thiếu field yêu cầu.
-- `2`: field tồn tại, phần tử thứ hai là String value, kể cả `""`.
-- Nếu key tồn tại nhưng không phải Hash: trả lỗi `WRONGTYPE`.
+- `0`: key does not exist.
+- `1`: key is a Hash, but requested field is missing.
+- `2`: field exists; second element is the String value, including `""`.
+- If key exists and is not a Hash: return `WRONGTYPE` error.
 
 ```lua
--- KEYS[1] = Redis key của Hash
--- ARGV[1] = tên field cần đọc
+-- KEYS[1] = Hash Redis key
+-- ARGV[1] = field name to read
 local kind = redis.call('TYPE', KEYS[1]).ok
 
 if kind == 'none' then
@@ -357,36 +357,36 @@ end
 return {2, value}
 ```
 
-Một lần chạy ví dụ (script được viết trên một dòng để thử nhanh):
+One-line example run for quick testing:
 
 ```bash
 redis-cli EVAL "local t=redis.call('TYPE',KEYS[1]).ok; if t=='none' then return {0,''} end; if t~='hash' then return redis.error_reply('WRONGTYPE expected a hash') end; local v=redis.call('HGET',KEYS[1],ARGV[1]); if v==false then return {1,''} end; return {2,v}" 1 lesson:hash:no-nickname nickname
 ```
 
-Với Redis Lua mặc định, null bulk reply của `HGET` được biểu diễn bằng `false` trong Lua. **Chuỗi rỗng vẫn là một String**, và trong Lua chuỗi rỗng là giá trị truthy, vì thế so sánh với `false` giữ được ranh giới cần thiết. Script chạy đồng bộ trên một Redis server nên các lệnh khác không chen vào giữa bước `TYPE` và `HGET`. Không dùng script dài hoặc quét Hash lớn vì script có thể chặn việc xử lý lệnh khác.
+In default Redis Lua, a null bulk reply from `HGET` is represented as `false` in Lua. **An empty string is still a String**, and in Lua an empty string is truthy, so comparing against `false` preserves the required boundary. The script runs synchronously on a single Redis server, so no other commands interleave between `TYPE` and `HGET`. Avoid long scripts or scanning large Hashes inside Lua, as scripts can block processing for other commands.
 
-**Điều cần nhớ:** kết quả script phản ánh một trạng thái tại **thời điểm script chạy**, không bảo đảm field tiếp tục tồn tại sau khi script trả về. Nếu yêu cầu nghiệp vụ là “chỉ ghi field khi thiếu”, ưu tiên lệnh nguyên tử `HSETNX`. Nếu cần kiểm tra phức tạp rồi thay đổi nhiều field, có thể đặt cả điều kiện và cập nhật trong script/Redis Function hoặc dùng optimistic transaction với `WATCH`/`MULTI`/`EXEC` và retry có giới hạn. Script một key tương thích hơn với ràng buộc hash slot trong Redis Cluster.
+**Keep in mind:** the script result reflects the state **at the moment the script runs**, and does not guarantee the field remains present after the script returns. If the business requirement is "write the field only when missing," prefer the atomic command `HSETNX`. If complex checks followed by multi-field mutations are needed, place both condition and update inside a script/Redis Function, or use optimistic transactions with `WATCH`/`MULTI`/`EXEC` and bounded retries. Single-key scripts fit Redis Cluster hash-slot constraints better.
 
-## 9. Java client: giữ nguyên ngữ nghĩa null và String rỗng
+## 9. Java Client: Preserving Null and Empty String Semantics
 
-### 9.1. Lettuce trả gì cho HGET và HEXISTS?
+### 9.1. What Does Lettuce Return for HGET and HEXISTS?
 
-Với Lettuce dùng String codec và `RedisCommands<String, String> redis`:
+With Lettuce using a String codec and `RedisCommands<String, String> redis`:
 
-| Redis | Java result phổ biến | Cách xử lý |
+| Redis | Common Java result | How to handle |
 |---|---|---|
-| `HGET h f` khi field không có hoặc Hash không có | `null` | Chưa đủ thông tin để phân biệt hai trường hợp |
-| `HGET h f` khi value rỗng | `""` | Giá trị String hợp lệ |
-| `HGET h f` khi value là literal “null” | `"null"` | String có 4 ký tự |
-| `HEXISTS h f` khi field có | `Boolean.TRUE` | Field tồn tại |
-| `HEXISTS h f` khi field hoặc key thiếu | `Boolean.FALSE` | Không phân biệt hai trường hợp |
-| `EXISTS h` khi key có | `1L` (truy vấn một key) | Key tồn tại, chưa xác định có phải Hash không |
-| `TYPE h` khi key thiếu | `"none"` | Không có key tại thời điểm truy vấn |
-| `HGET` trên key kiểu khác Hash | Exception từ Redis | Xử lý lỗi schema khác với thiếu field |
+| `HGET h f` when field or Hash is absent | `null` | Not enough information to distinguish the two cases |
+| `HGET h f` when value is empty | `""` | Valid String value |
+| `HGET h f` when value is literal "null" | `"null"` | 4-character String |
+| `HEXISTS h f` when field exists | `Boolean.TRUE` | Field exists |
+| `HEXISTS h f` when field or key is missing | `Boolean.FALSE` | Does not distinguish the two cases |
+| `EXISTS h` when key exists | `1L` (single-key query) | Key exists; not yet confirmed to be a Hash |
+| `TYPE h` when key is missing | `"none"` | No key at query time |
+| `HGET` on a non-Hash key | Redis exception | Handle schema error separately from missing field |
 
-### 9.2. Ví dụ chạy trực tiếp với Lettuce
+### 9.2. Direct Lettuce Example
 
-Ví dụ cần dependency Lettuce tương thích và Redis lab chạy trên `127.0.0.1:6379`:
+This example requires a compatible Lettuce dependency and a lab Redis instance running on `127.0.0.1:6379`:
 
 ```java
 import io.lettuce.core.RedisClient;
@@ -404,7 +404,7 @@ public class RedisHashMissingDemo {
             String hashKey = "lesson:java:hash:profile";
 
             redis.del(missingKey, hashKey);
-            redis.hset(hashKey, "name", "An");       // Hash có, nickname thiếu
+            redis.hset(hashKey, "name", "An");       // Hash exists, nickname missing
 
             String fromMissingHash = redis.hget(missingKey, "nickname");
             String fromMissingField = redis.hget(hashKey, "nickname");
@@ -426,11 +426,11 @@ public class RedisHashMissingDemo {
 }
 ```
 
-Ví dụ chỉ dùng các key trong namespace `lesson:java:` và không thao tác lên dữ liệu production. Trong hệ thống thực, kết nối phải có ACL/TLS và chính sách timeout/retry phù hợp; một Redis exception không nên bị biến thành `null` vì sẽ làm lỗi hạ tầng trông giống thiếu dữ liệu.
+The example uses only keys in the `lesson:java:` namespace and does not touch production data. In real systems, connections must include ACL/TLS and appropriate timeout/retry policies; a Redis exception must never be turned into `null`, which makes infrastructure failures look like missing data.
 
-### 9.3. Thiết kế kiểu kết quả cho tầng nghiệp vụ
+### 9.3. Designing an Explicit Result Type for the Business Layer
 
-Nếu API phải phân biệt key thiếu, field thiếu và field có dữ liệu, hãy biểu diễn trạng thái tường minh:
+If an API must distinguish missing key, missing field, and present field, model the states explicitly:
 
 ```java
 enum HashLookupStatus {
@@ -456,11 +456,11 @@ static HashLookup lookupForInspection(
 }
 ```
 
-Hàm trên **chỉ minh họa phân loại để quan sát**: nó không đảm bảo kết quả được chụp nguyên tử giữa `HGET` và `EXISTS`. Nó cũng giả định namespace chỉ chứa Hash. Nếu key bị tạo thành kiểu String/List, `HGET` sẽ phát sinh exception; cần xử lý theo schema của ứng dụng. Khi logic phân loại ảnh hưởng đến quyền truy cập, cập nhật tồn kho hoặc yêu cầu nhất quán khác, hãy dùng script ở mục 8.3 hoặc một quy trình transaction phù hợp.
+The method above **only illustrates classification for observation**: it does not guarantee an atomic capture between `HGET` and `EXISTS`. It also assumes the namespace contains only Hashes. If a key was created as a String/List, `HGET` will throw an exception; handle that according to your application schema. When classification drives authorization, inventory updates, or other consistency-critical logic, use the script from Section 8.3 or an appropriate transaction workflow.
 
-### 9.4. Khi dùng Map hoặc Optional
+### 9.4. When Using Map or Optional
 
-Java `Map.get(field)` trả `null` khi key không có; `Map.containsKey(field)` dùng để kiểm tra field trong map. Một Redis Hash value rỗng được String codec giải mã thành `""` và phải được giữ nguyên:
+Java `Map.get(field)` returns `null` when the key is absent; `Map.containsKey(field)` checks whether the field is in the map. An empty Redis Hash value is decoded by the String codec as `""` and must be kept intact:
 
 ```java
 var profile = redis.hgetall("lesson:java:hash:profile");
@@ -468,77 +468,77 @@ boolean nicknamePresent = profile.containsKey("nickname");
 String nickname = profile.get("nickname");
 ```
 
-`Optional.ofNullable(redis.hget(h, f))` có thể biểu diễn “không trả về value” bằng `Optional.empty()` và field có value `""` bằng `Optional.of("")`. Tuy nhiên, **Optional riêng lẻ không phân biệt** key thiếu với field thiếu vì `HGET` đã gộp hai trạng thái đó.
+`Optional.ofNullable(redis.hget(h, f))` can represent "no value returned" as `Optional.empty()` and a field holding `""` as `Optional.of("")`. However, **`Optional` alone does not distinguish** a missing key from a missing field because `HGET` already collapses those two states.
 
-Không viết điều kiện `value == null || value.isBlank()` nếu String rỗng hoặc khoảng trắng là một giá trị nghiệp vụ hợp lệ. `isBlank()` phản ánh nội dung văn bản, **không phản ánh** key hoặc field có tồn tại trong Redis hay không.
+Do not write `value == null || value.isBlank()` if an empty string or whitespace is a valid business value. `isBlank()` inspects text content, **not** whether the key or field exists in Redis.
 
-## 10. Ứng dụng thực tế: hồ sơ người dùng, cache và schema
+## 10. Real-World Usage: User Profiles, Caching, and Schemas
 
-### 10.1. Định nghĩa ba trạng thái ở domain
+### 10.1. Defining the Three States in the Domain
 
-Một API trả hồ sơ người dùng có thể gặp:
+An API serving user profiles can encounter:
 
-| Tình huống Redis | Ý nghĩa domain ví dụ | Phản ứng có thể phù hợp |
+| Redis state | Example domain meaning | Potentially suitable response |
 |---|---|---|
-| Hash `user:42:profile` không có | Chưa tạo hồ sơ hoặc cache miss của cả profile | Load cả profile từ nguồn dữ liệu chính, nếu thiết kế cache yêu cầu |
-| Hash có, thiếu field `nickname` | Hồ sơ có nhưng nickname chưa được đặt, hoặc cache chỉ nạp một phần | Trả trạng thái field chưa khai báo; quyết định fallback theo schema |
-| Field `nickname` tồn tại và bằng `""` | Người dùng đã chủ động để trống nickname | Trả chuỗi rỗng, không tự load lại |
-| Field `nickname` có chuỗi `"null"` | Literal dữ liệu hoặc JSON text được mã hóa | Decode theo schema; không suy diễn là Hash field vắng mặt |
-| Key là String thay vì Hash | Lỗi xung đột schema/key namespace | Ghi nhận lỗi vận hành; không trả “không có profile” một cách âm thầm |
+| Hash `user:42:profile` absent | Profile not created yet or full profile cache miss | Load full profile from primary data source if cache design requires |
+| Hash present, field `nickname` missing | Profile exists without nickname set, or cache loaded only partially | Return unset-field state; apply schema-defined fallback |
+| Field `nickname` exists and equals `""` | User intentionally left nickname blank | Return empty string; do not reload from DB |
+| Field `nickname` holds `"null"` | Literal data or serialized JSON text | Decode per schema; do not assume Hash field is absent |
+| Key is a String instead of a Hash | Schema/key-namespace collision bug | Record operational error; do not silently report "no profile" |
 
-Đây là các **quy ước nghiệp vụ cần được viết rõ**, không phải Redis tự biết điều gì là “hồ sơ chưa tạo” hay “nickname chưa nhập”. Nếu Redis chỉ là cache, key bị eviction hoặc hết TTL cũng tạo trạng thái thiếu; không được đồng nhất “key Redis không có” với “bản ghi ở database nguồn không tồn tại”.
+These are **explicit business conventions that must be documented**, not something Redis automatically knows about "uncreated profiles" or "blank nicknames." When Redis serves only as a cache, eviction or TTL expiration also produces missing-key states; never equate "key absent in Redis" with "record absent in the source database."
 
-### 10.2. HSETNX phù hợp hơn HGET rồi HSET khi khởi tạo mặc định
+### 10.2. HSETNX Is Better Than HGET Followed by HSET for Default Initialization
 
-Giả sử nhiều service Java đồng thời muốn đặt nickname mặc định `Guest` nhưng không được ghi đè nickname do người dùng nhập. Cách không an toàn:
+Suppose multiple Java services concurrently want to set a default nickname `Guest` without overwriting a user-supplied nickname. Unsafe way:
 
 ```text
 HGET user:42:profile nickname -> null
-... client khác vừa HSET nickname "An" ...
+... another client just ran HSET nickname "An" ...
 HSET user:42:profile nickname "Guest"
 ```
 
-Hành vi cuối cùng ghi đè giá trị mới. Thay bằng một lệnh:
+The last write overwrites the newer value. Replace with a single command:
 
 ```redis
 HSETNX user:42:profile nickname "Guest"
 ```
 
-Redis kiểm tra và thêm field trong **một lệnh nguyên tử**. Nếu field đã tồn tại, kể cả value rỗng, lệnh không ghi đè và trả `0`. Nếu field chưa có, lệnh đặt value và trả `1`. Khi key ban đầu thiếu, Hash có thể được tạo và field mặc định được ghi; vì vậy nếu nghiệp vụ tuyệt đối cấm tạo Hash khi chưa có hồ sơ, phải thêm điều kiện **key đã có** vào một script/transaction có thiết kế cụ thể.
+Redis checks and adds the field in **one atomic command**. If the field already exists—even with an empty value—the command does not overwrite and returns `0`. If the field does not exist yet, it sets the value and returns `1`. When the key was initially absent, the Hash can be created with that default field; therefore, if business rules strictly forbid creating a Hash when no profile exists yet, add a **key-already-exists** condition inside a purpose-built script/transaction.
 
-### 10.3. Tránh Hash quá lớn và kiểm tra toàn bộ dữ liệu
+### 10.3. Avoid Oversized Hashes and Full-Data Checks
 
-Đối với hồ sơ theo user, key `user:{id}:profile` thường dễ quản lý hơn một Hash toàn hệ thống `all-users` với hàng triệu field. Nhưng quyết định phụ thuộc pattern truy cập, lượng dữ liệu và Redis Cluster. Dùng `HGET`/`HMGET` cho field cần thiết; không gọi `HGETALL` trên mỗi request khi Hash có thể rất lớn.
+For per-user profiles, a key like `user:{id}:profile` is generally easier to manage than a global `all-users` Hash with millions of fields. Still, the choice depends on access patterns, data volume, and Redis Cluster. Use `HGET`/`HMGET` for needed fields; do not call `HGETALL` on every request when a Hash can grow large.
 
-Hash key có thể được phân bổ theo slot trong Redis Cluster; nếu nhiều key cần thao tác nguyên tử cùng nhau, phải cân nhắc hash tag và ràng buộc cross-slot. Một Hash key duy nhất nằm trên một primary; thêm node không tự chia một Hash khổng lồ ra nhiều primary.
+Hash keys can be distributed across slots in Redis Cluster; if multiple keys need atomic operations together, consider hash tags and cross-slot restrictions. A single Hash key resides on a single primary; adding nodes does not automatically split one huge Hash across multiple primaries.
 
-### 10.4. Giữ trạng thái “hồ sơ đã tạo nhưng chưa có thông tin”
+### 10.4. Representing "Profile Created, No Details Yet"
 
-Vì Redis không giữ Hash rỗng theo thao tác thông thường, nếu domain cần lưu “hồ sơ đã được tạo” ngay cả khi chưa có field nghiệp vụ nào, có thể dùng một field marker có chủ đích:
+Because Redis does not keep an empty Hash under normal operations, if the domain needs to record "profile created" even before any business fields exist, an explicit marker field can be used:
 
 ```redis
 HSET user:42:profile _initialized "1"
 ```
 
-Khi ấy Hash có ít nhất một field, nên có thể tồn tại trong khi `nickname` chưa có. Nhưng marker cũng là dữ liệu: cần quy định schema, TTL, quyền cập nhật và cách xóa; không tùy tiện giữ marker chỉ để né việc mô hình hóa domain. Một lựa chọn khác là lưu sự tồn tại của hồ sơ trong database nguồn và coi Redis Hash là cache có thể bị evict.
+Then the Hash has at least one field, allowing it to exist while `nickname` is absent. However, a marker is still data: you must define its schema, TTL, update permissions, and deletion rules; do not keep markers arbitrarily just to avoid modeling the domain properly. Another option is storing profile existence in the primary database and treating the Redis Hash purely as an evictable cache.
 
-## 11. Chẩn đoán các lỗi hay gặp
+## 11. Diagnosing Common Failures
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| `HGET` trả null, không rõ thiếu key hay field | Cả hai đều cùng trả null | `TYPE`/`EXISTS` để quan sát; script nếu cần snapshot nguyên tử |
-| `HEXISTS` trả 0 nhưng `EXISTS` trả 1 | Hash có nhưng thiếu field; hoặc key vừa đổi giữa lệnh | Kiểm tra `TYPE` và race condition |
-| `HSTRLEN` trả 0 | Field rỗng **hoặc** field/key thiếu | `HGET` hoặc `HEXISTS` để phân biệt tại thời điểm thực thi |
-| `HGETALL` trả map rỗng | Key thiếu, không có field trả về | Dùng `TYPE`; lưu ý Hash rỗng không tồn tại bền như một trạng thái thông thường |
-| `HSET` trả 0 | Field cũ được cập nhật, không có field mới thêm | Đọc lại value nếu cần, không coi 0 là lỗi |
-| `HSETNX` trả 0 | Field đã có, kể cả value = `""` | `HEXISTS`/`HGET` để hiểu trạng thái |
-| `HDEL` field cuối rồi `EXISTS` trả 0 | Redis xóa Hash key khi không còn field | Kiểm tra vòng đời schema, cân nhắc marker nếu nghiệp vụ cần |
-| `WRONGTYPE` | Key bị dùng cho String/List/Set khác | `TYPE` và namespace key |
-| Field biến mất dù key còn | Field bị `HDEL`, thay đổi bởi client khác hoặc hết field TTL trên Redis hỗ trợ | Kiểm tra quyền ghi, audit, cấu hình field expiration |
-| Java gọi database liên tục dù nickname rỗng | Code coi `""` là missing | Kiểm tra null thay cho `isEmpty()`/`isBlank()` |
-| Thỉnh thoảng phân loại key/field thiếu sai | `HGET` và `EXISTS` không chạy trong cùng snapshot | Script/transaction phù hợp nếu cần đúng tại một thời điểm |
+| `HGET` returns null; unclear if key or field is missing | Both return null | `TYPE`/`EXISTS` to inspect; script if an atomic snapshot is needed |
+| `HEXISTS` returns 0 while `EXISTS` returns 1 | Hash exists without field; or key changed between commands | Check `TYPE` and consider race conditions |
+| `HSTRLEN` returns 0 | Empty field **or** missing field/key | `HGET` or `HEXISTS` to distinguish at execution time |
+| `HGETALL` returns an empty map | Key missing, no fields returned | Use `TYPE`; note empty Hashes do not persist normally |
+| `HSET` returns 0 | Existing field updated, no new field added | Re-read value if needed; do not treat 0 as error |
+| `HSETNX` returns 0 | Field already exists, even with value `""` | `HEXISTS`/`HGET` to inspect state |
+| `HDEL` last field makes `EXISTS` return 0 | Redis deletes the Hash key when no fields remain | Review schema lifecycle; consider a marker if domain needs it |
+| `WRONGTYPE` | Key is used for String/List/Set elsewhere | `TYPE` and key namespace inspection |
+| Field disappears even though key remains | Field was deleted via `HDEL`, mutated by another client, or expired by field TTL on supported Redis | Check write permissions, audit logs, field expiration settings |
+| Java repeatedly queries DB despite empty nickname | Code treats `""` as missing | Check for null rather than `isEmpty()`/`isBlank()` |
+| Intermittent misclassification of missing key vs. field | `HGET` and `EXISTS` did not run on the same snapshot | Use a script/transaction when point-in-time accuracy is required |
 
-Các lệnh hỗ trợ quan sát:
+Observation helper commands:
 
 ```bash
 redis-cli TYPE user:42:profile
@@ -549,11 +549,11 @@ redis-cli HLEN user:42:profile
 redis-cli TTL user:42:profile
 ```
 
-Không dựa vào log text “null” hoặc kết quả in trống của `redis-cli --raw` để kết luận. Cần xem **kiểu phản hồi** và lệnh nguồn; lỗi mạng, ACL, timeout hoặc `WRONGTYPE` phải tách khỏi trạng thái key/field thiếu.
+Do not rely on text logs saying `"null"` or blank lines from `redis-cli --raw` to draw conclusions. Check the **reply type** and originating command; network, ACL, timeout, or `WRONGTYPE` errors must be separated from missing key/field states.
 
-## 12. Bài tập thực hành có lời giải định hướng
+## 12. Practice Exercises with Guided Solutions
 
-### Bài 1 — Nhận diện ba trạng thái
+### Exercise 1 — Identify Three States
 
 ```redis
 DEL lab:hash:a lab:hash:b lab:hash:c
@@ -567,11 +567,11 @@ HEXISTS lab:hash:b nickname
 HEXISTS lab:hash:c nickname
 ```
 
-**Yêu cầu:** ghi lại giá trị `HGET` và `HEXISTS`, rồi dùng `TYPE`/`EXISTS` để phân biệt ba trường hợp.
+**Task:** record the `HGET` and `HEXISTS` values, then use `TYPE`/`EXISTS` to distinguish the three cases.
 
-**Đáp án định hướng:** a thiếu key nên `HGET = null`, `HEXISTS = 0` và `TYPE = none`; b có Hash nhưng thiếu field nên `HGET = null`, `HEXISTS = 0` và `TYPE = hash`; c chứa value rỗng nên `HGET = ""`, `HEXISTS = 1` và `TYPE = hash`.
+**Guided answer:** a lacks the key so `HGET = null`, `HEXISTS = 0`, and `TYPE = none`; b has a Hash lacking the field so `HGET = null`, `HEXISTS = 0`, and `TYPE = hash`; c holds an empty value so `HGET = ""`, `HEXISTS = 1`, and `TYPE = hash`.
 
-### Bài 2 — Xóa field cuối
+### Exercise 2 — Deleting the Last Field
 
 ```redis
 HSET lab:hash:only nickname ""
@@ -582,9 +582,9 @@ TYPE lab:hash:only
 HLEN lab:hash:only
 ```
 
-**Đáp án định hướng:** trước `HDEL` key tồn tại; sau khi xóa field cuối, key biến mất. `TYPE` trả `none` và `HLEN` trả `0`. Giải thích tại sao không thể coi `HLEN = 0` là bằng chứng một Hash rỗng đang tồn tại.
+**Guided answer:** before `HDEL`, the key exists; after deleting the last field, the key disappears. `TYPE` returns `none` and `HLEN` returns `0`. Explain why `HLEN = 0` cannot be used as proof that an empty Hash exists.
 
-### Bài 3 — HSETNX với chuỗi rỗng
+### Exercise 3 — HSETNX with an Empty String
 
 ```redis
 HSET lab:hash:nx nickname ""
@@ -593,9 +593,9 @@ HGET lab:hash:nx nickname
 HSETNX lab:hash:nx status "new"
 ```
 
-**Đáp án định hướng:** `HSETNX nickname` trả `0` và nickname vẫn là `""`; `HSETNX status` trả `1`. Bởi vì điều kiện NX xét **sự hiện diện của field**, không kiểm tra độ dài String.
+**Guided answer:** `HSETNX nickname` returns `0` and nickname remains `""`; `HSETNX status` returns `1`. Because the NX condition tests **field presence**, not string length.
 
-### Bài 4 — Đọc nhiều field
+### Exercise 4 — Reading Multiple Fields
 
 ```redis
 HSET lab:hash:multi name "Linh" nickname ""
@@ -603,55 +603,55 @@ HMGET lab:hash:multi name nickname status
 HMGET lab:hash:missing name nickname status
 ```
 
-**Yêu cầu:** giải thích sự khác nhau giữa các phần tử `"Linh"`, `""`, null và lý do `HMGET` trên key thiếu trả nhiều phần tử null mà không cho biết nguyên nhân từng phần tử. Phân tích tại sao việc gọi `HGETALL` để giải quyết nghi vấn có thể tốn kém với Hash lớn.
+**Task:** explain the difference between `"Linh"`, `""`, and null, and why `HMGET` on a missing key returns multiple null elements without explaining each one. Analyze why calling `HGETALL` to resolve the ambiguity can be expensive for large Hashes.
 
-### Bài 5 — Tránh race condition khi khởi tạo
+### Exercise 5 — Avoiding Initialization Race Conditions
 
-Hai service đồng thời xử lý thông tin nickname của cùng user. Service A muốn đặt mặc định `Guest` nếu nickname chưa có; Service B nhận tên thật `Mai` từ người dùng. Hãy:
+Two services concurrently process nickname data for the same user. Service A wants to set default `Guest` if nickname is absent; Service B receives the real name `Mai` from the user. Tasks:
 
-1. Viết một lịch thực thi `HGET` rồi `HSET` khiến A ghi đè tên thật.
-2. Chuyển thao tác của A thành `HSETNX`.
-3. Nêu khác biệt nếu toàn bộ Hash key chưa tồn tại và nghiệp vụ **không cho phép tự tạo hồ sơ mới**.
-4. Đề xuất cách kiểm tra tồn tại key + thiếu field + ghi mặc định trong **một script nguyên tử**.
+1. Write an execution schedule using `HGET` then `HSET` where A overwrites the real name.
+2. Convert A's operation to `HSETNX`.
+3. State what differs if the whole Hash key does not exist yet and business rules **forbid automatically creating a new profile**.
+4. Propose how to check key existence + missing field + write default inside **one atomic script**.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. `HGET h f` trả null có chứng minh Redis key `h` không tồn tại không? Vì sao?
-2. `HEXISTS h f` trả `0` phân biệt được key thiếu và field thiếu không?
-3. Cần dùng lệnh nào để biết `h` là Hash, String hay key không tồn tại?
-4. Vì sao một field có String rỗng `""` vẫn làm `HEXISTS h f` trả `1`?
-5. `HSTRLEN h f` bằng `0` có bao nhiêu cách giải thích thông thường?
-6. `HGETALL` trên key thiếu trả collection rỗng hay null bulk string?
-7. `HMGET` trả nhiều null có đủ chứng minh Hash key thiếu không?
-8. `HSET` trả `0` có đồng nghĩa ghi thất bại không?
-9. Khi xóa field cuối cùng bằng `HDEL`, Redis key Hash sẽ thế nào?
-10. `HSETNX h f v` khác `SET h v NX` ở cấp kiểm tra nào?
-11. TTL của Redis key và TTL của Hash field khác nhau ra sao trên phiên bản hỗ trợ field expiration?
-12. Tại sao `HGET` rồi `EXISTS` có thể cho kết luận sai khi nhiều client cùng ghi?
-13. Nếu Redis `HGET` trả null nhưng tầng Java trả chuỗi `"null"`, cần kiểm tra những bước chuyển đổi nào?
-14. Khi nào bạn nên dùng một Lua script thay vì kết hợp `TYPE` và `HGET` qua hai lần gọi từ Java?
+1. Does `HGET h f` returning null prove Redis key `h` does not exist? Why or why not?
+2. Does `HEXISTS h f` returning `0` distinguish a missing key from a missing field?
+3. Which command tells you whether `h` is a Hash, a String, or a non-existent key?
+4. Why does a field with empty String `""` still cause `HEXISTS h f` to return `1`?
+5. How many common explanations exist when `HSTRLEN h f` equals `0`?
+6. Does `HGETALL` on a missing key return an empty collection or a null bulk string?
+7. Is `HMGET` returning multiple nulls enough to prove the Hash key is missing?
+8. Does `HSET` returning `0` mean the write failed?
+9. When the last field is deleted using `HDEL`, what happens to the Hash key?
+10. At what level does `HSETNX h f v` check compared to `SET h v NX`?
+11. How do Redis key TTL and Hash field TTL differ on versions supporting field expiration?
+12. Why can `HGET` followed by `EXISTS` give a misleading conclusion under concurrent writers?
+13. If Redis `HGET` returns null yet the Java layer returns the string `"null"`, which conversion steps should be inspected?
+14. When should you use a Lua script instead of combining `TYPE` and `HGET` across two calls from Java?
 
-## 14. Nguyên tắc cần nhớ
+## 14. Principles to Remember
 
-| Câu hỏi | Kiểm tra trực tiếp | Giới hạn cần nhớ |
+| Question | Direct check | Limit to remember |
 |---|---|---|
-| Key có tồn tại không? | `EXISTS h` hoặc `TYPE h` | Kết quả chỉ đúng tại thời điểm lệnh; không nói field nào có |
-| Key có phải Hash không? | `TYPE h` | Key kiểu khác gây `WRONGTYPE` khi dùng lệnh Hash |
-| Field có tồn tại không? | `HEXISTS h f` | Trả `0` cả khi key thiếu |
-| Giá trị field là gì? | `HGET h f` | Null không phân biệt key thiếu/field thiếu |
-| Field có String rỗng không? | `HGET` trả `""`, hoặc `HEXISTS = 1` và `HSTRLEN = 0` | Tránh tách các lệnh khi cần snapshot nguyên tử |
-| Hash còn bao nhiêu field? | `HLEN h` | Bằng `0` trên key thiếu; không chứng minh có Hash rỗng |
-| Tạo field mặc định an toàn? | `HSETNX h f value` | Có thể tạo cả Hash nếu key ban đầu thiếu |
-| Cần phân loại key và field trong cùng trạng thái? | Lua script/Redis Function ngắn trên cùng key | Không tự bảo đảm trạng thái vẫn như thế sau khi trả kết quả |
+| Does the key exist? | `EXISTS h` or `TYPE h` | Result is valid only at command time; does not say which fields exist |
+| Is the key a Hash? | `TYPE h` | Non-Hash keys trigger `WRONGTYPE` on Hash commands |
+| Does the field exist? | `HEXISTS h f` | Returns `0` even when the key itself is missing |
+| What is the field's value? | `HGET h f` | Null does not separate missing key from missing field |
+| Does the field hold an empty String? | `HGET` returns `""`, or `HEXISTS = 1` and `HSTRLEN = 0` | Avoid splitting commands when an atomic snapshot is needed |
+| How many fields are in the Hash? | `HLEN h` | Equals `0` on a missing key; does not prove an empty Hash exists |
+| Safely set a default field? | `HSETNX h f value` | Can create the Hash itself if the key was initially missing |
+| Classify key and field in the same state? | Short single-key Lua script / Redis Function | Does not guarantee state remains unchanged after returning |
 
-**Kết luận:** `HGET` và `HEXISTS` trả kết quả “không tìm thấy field” giống nhau khi **Hash key thiếu** hoặc **field thiếu trong một Hash hiện có**. Muốn hiểu đầy đủ trạng thái phải quan sát thêm cấp key; muốn quyết định nghiệp vụ đúng trước concurrency, dùng primitive nguyên tử hoặc một nhóm thao tác có bảo đảm nhất quán phù hợp. Giữ rõ ranh giới giữa **null reply**, **String rỗng**, **giá trị literal “null”** và **lỗi giao thức/kiểu dữ liệu** khi lập trình Redis bằng Java.
+**Conclusion:** `HGET` and `HEXISTS` return the same "field not found" signal whether **the Hash key is missing** or **the field is missing inside an existing Hash**. To understand the full state, observe the key level as well; to make correct business decisions under concurrency, use atomic primitives or a multi-operation mechanism with appropriate consistency guarantees. Maintain a strict boundary between **null reply**, **empty String**, **literal `"null"` value**, and **protocol/type errors** when programming Redis in Java.
 
-### Tài liệu tham khảo
+### References
 
-- [Redis HGET](https://redis.io/docs/latest/commands/hget/) — kết quả khi field không tồn tại.
-- [Redis HEXISTS](https://redis.io/docs/latest/commands/hexists/) — kiểm tra sự hiện diện của field.
-- [Redis HSET](https://redis.io/docs/latest/commands/hset/) và [HSETNX](https://redis.io/docs/latest/commands/hsetnx/) — ghi và tạo field có điều kiện.
-- [Redis HDEL](https://redis.io/docs/latest/commands/hdel/) — xóa field, bao gồm trường hợp field cuối.
-- [Redis HGETALL](https://redis.io/docs/latest/commands/hgetall/) và [HMGET](https://redis.io/docs/latest/commands/hmget/) — phản hồi collection và nhiều field.
-- [Redis HLEN](https://redis.io/docs/latest/commands/hlen/), [HSTRLEN](https://redis.io/docs/latest/commands/hstrlen/), [TYPE](https://redis.io/docs/latest/commands/type/) và [EXISTS](https://redis.io/docs/latest/commands/exists/).
-- [Redis HEXPIRE](https://redis.io/docs/latest/commands/hexpire/) và [HTTL](https://redis.io/docs/latest/commands/httl/) — tham khảo khi sử dụng TTL cấp field trên Redis hỗ trợ.
+- [Redis HGET](https://redis.io/docs/latest/commands/hget/) — result when a field does not exist.
+- [Redis HEXISTS](https://redis.io/docs/latest/commands/hexists/) — checking field presence.
+- [Redis HSET](https://redis.io/docs/latest/commands/hset/) and [HSETNX](https://redis.io/docs/latest/commands/hsetnx/) — writing and conditional field creation.
+- [Redis HDEL](https://redis.io/docs/latest/commands/hdel/) — deleting fields, including the last-field case.
+- [Redis HGETALL](https://redis.io/docs/latest/commands/hgetall/) and [HMGET](https://redis.io/docs/latest/commands/hmget/) — collection and multi-field replies.
+- [Redis HLEN](https://redis.io/docs/latest/commands/hlen/), [HSTRLEN](https://redis.io/docs/latest/commands/hstrlen/), [TYPE](https://redis.io/docs/latest/commands/type/), and [EXISTS](https://redis.io/docs/latest/commands/exists/).
+- [Redis HEXPIRE](https://redis.io/docs/latest/commands/hexpire/) and [HTTL](https://redis.io/docs/latest/commands/httl/) — reference when using per-field TTL on supported Redis versions.

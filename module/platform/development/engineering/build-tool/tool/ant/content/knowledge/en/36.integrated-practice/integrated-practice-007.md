@@ -1,16 +1,16 @@
-# Điều phối hệ thống nhiều dự án với ant hoặc subant
+# Orchestrating Multi-Project Systems with `ant` or `subant`
 
-Trong một hệ thống Java có nhiều ứng dụng, thư viện và dịch vụ, từng dự án có thể sở hữu một `build.xml` riêng. Mỗi dự án biên dịch, kiểm thử, đóng gói và quản lý tài nguyên theo yêu cầu của mình; đồng thời nhóm phát triển vẫn muốn có **một lệnh chung** để kiểm tra hoặc tạo bản phân phối toàn hệ thống. Apache Ant cung cấp hai task rất hữu ích cho tình huống này: `<ant>` để gọi **một dự án con**, và `<subant>` để gọi **một nhóm dự án con**.
+In a Java system containing multiple applications, libraries, and services, each project may own its own `build.xml`. Each project compiles, tests, packages, and manages resources according to its own requirements; at the same time, the development team still wants **a single common command** to verify or build a system-wide distribution. Apache Ant provides two very useful tasks for this scenario: `<ant>` to invoke **a single subproject**, and `<subant>` to invoke **a group of subprojects**.
 
-Điều phối nhiều dự án không chỉ là chạy hàng loạt file XML. Build tổng phải xác định được dự án nào được chọn, thứ tự nào có ý nghĩa, property nào được truyền xuống, lỗi nào phải dừng toàn bộ quy trình và artifact nào được tạo ra. Bài thực hành này đi từ một workspace nhỏ đến hệ thống có phụ thuộc giữa module, kèm cách đọc log và tổ chức lệnh chạy cho CI.
+Multi-project orchestration is not merely running a batch of XML files. The top-level build must decide which projects are selected, which ordering matters, which properties are passed down, which errors must halt the entire workflow, and which artifacts are produced. This exercise walks from a small workspace to a system with inter-module dependencies, along with reading logs and organizing commands for CI.
 
-## 1. Tình huống thực tế: nhiều dự án, nhiều buildfile
+## 1. Real-World Scenario: Multiple Projects, Multiple Buildfiles
 
-Giả sử một hệ thống gồm ba module Java:
+Suppose a system consists of three Java modules:
 
 ```text
 workspace/
-├── build.xml                    # Điều phối cấp hệ thống
+├── build.xml                    # System-level orchestration
 ├── modules/
 │   ├── common/
 │   │   ├── build.xml
@@ -24,61 +24,61 @@ workspace/
 └── README.md
 ```
 
-Mục tiêu mong muốn:
+Desired goals:
 
-- Một lập trình viên có thể chạy riêng `modules/service/build.xml` khi chỉ sửa `service`.
-- Pipeline có thể yêu cầu cả ba module chạy target `verify`.
-- Có thể lựa chọn chạy `common` trước `service` khi `service` thực sự sử dụng artifact của `common`.
-- Nếu một module thất bại, lệnh điều phối trả về lỗi để CI phát hiện.
-- Đường dẫn, tham số và log thể hiện rõ dự án nào đang được xử lý.
+- A developer can run `modules/service/build.xml` individually when editing only `service`.
+- A pipeline can ask all three modules to run the `verify` target.
+- `common` can be ordered to run before `service` when `service` actually consumes `common`'s artifact.
+- If any module fails, the orchestration command returns an error so CI catches it.
+- Paths, parameters, and logs clearly indicate which project is currently being processed.
 
-Không nhất thiết gộp mọi target vào một buildfile rất lớn. Mỗi module có thể giữ cấu hình nội bộ; file `workspace/build.xml` chỉ giữ vai trò điều phối.
+There is no need to merge every target into one massive buildfile. Each module can keep its internal configuration; `workspace/build.xml` solely handles orchestration.
 
-## 2. Phân biệt `ant`, `subant` và `antcall`
+## 2. Distinguishing `ant`, `subant`, and `antcall`
 
-Ba task này có vẻ gần nhau nhưng không cùng mục đích:
+These three tasks look similar yet serve different purposes:
 
-| Task | Tác dụng chính | Khi nào dùng |
+| Task | Primary Effect | When to Use |
 | --- | --- | --- |
-| `<ant>` | Chạy target trong **một buildfile/dự án Ant khác** | Gọi chính xác một module, kiểm soát thứ tự và tham số từng module |
-| `<subant>` | Chạy cùng target qua **nhiều buildfile hoặc nhiều thư mục dự án** | Quét một tập module có giao diện build tương đồng, ví dụ `verify` cho mọi module |
-| `<antcall>` | Gọi lại một target trong **cùng buildfile** theo cơ chế gọi Ant mới | Tái sử dụng một target nội bộ khi có lý do riêng; không phải công cụ chính để điều phối nhiều buildfile |
+| `<ant>` | Runs a target in **another Ant buildfile/project** | Calling a specific module, controlling order and per-module parameters |
+| `<subant>` | Runs the same target across **multiple buildfiles or project directories** | Scanning a set of modules sharing a uniform build interface, e.g., `verify` for every module |
+| `<antcall>` | Re-invokes a target in **the same buildfile** via a nested Ant call | Reusing an internal target for a specific reason; not the primary tool for multi-buildfile orchestration |
 
-Với `<ant>` và `<subant>`, mỗi lời gọi khởi tạo một ngữ cảnh project Ant con. Điều này khác với việc một target dùng `depends` để chạy các target trong cùng project. Các lời gọi con thông thường sử dụng Ant task bên trong JVM Ant đang chạy; không nên mặc định mỗi `<ant>` tự tạo một tiến trình Java độc lập.
+With `<ant>` and `<subant>`, each invocation initializes a child Ant project context. This differs from a target using `depends` to execute targets within the same project. Normal sub-invocations execute as Ant tasks inside the running Ant JVM; do not assume each `<ant>` call automatically spawns an independent Java OS process.
 
-Ví dụ cú pháp:
+Syntax examples:
 
 ```xml
-<!-- Chạy một dự án con. -->
+<!-- Run a single subproject. -->
 <ant dir="modules/common"
      antfile="build.xml"
      target="verify"/>
 ```
 
 ```xml
-<!-- Chạy target verify trong một nhóm buildfile. -->
+<!-- Run the verify target across a group of buildfiles. -->
 <subant target="verify">
     <fileset dir="modules" includes="*/build.xml"/>
 </subant>
 ```
 
-`<subant>` không suy luận được mọi phụ thuộc nghiệp vụ giữa `common`, `service` và `admin` chỉ từ tên thư mục. Nếu một dự án cần artifact do dự án khác tạo, cần mô tả sự phụ thuộc đó và chọn cách điều phối có thứ tự thích hợp.
+`<subant>` cannot infer business dependencies among `common`, `service`, and `admin` from directory names alone. When one project needs an artifact produced by another, model that dependency explicitly and choose an ordered orchestration approach.
 
-## 3. Chuẩn bị một giao diện target thống nhất cho từng module
+## 3. Preparing a Consistent Target Interface for Each Module
 
-Trước khi dùng `<subant>`, nên thống nhất ý nghĩa những target mà build tổng sẽ gọi. Ví dụ:
+Before using `<subant>`, standardize the meaning of targets that the top-level build will invoke. For example:
 
-| Target tại module | Trách nhiệm |
+| Module Target | Responsibility |
 | --- | --- |
-| `clean` | Xóa đầu ra do chính module tạo, trong phạm vi được quản lý |
-| `compile` | Biên dịch mã nguồn chính |
-| `test` | Chạy kiểm thử mà module đó hỗ trợ |
-| `package` | Tạo artifact của module |
-| `verify` | Chạy các bước kiểm tra cần thiết cho module |
+| `clean` | Removes outputs produced by the module itself, within managed scope |
+| `compile` | Compiles main source code |
+| `test` | Runs tests supported by that module |
+| `package` | Builds the module's artifact |
+| `verify` | Runs the required verification steps for the module |
 
-Không phải mọi module đều phải giống hệt nhau. Module thư viện có thể tạo JAR, module web tạo WAR, module tài nguyên tạo ZIP. Điều quan trọng là **target được build tổng gọi có ý nghĩa đủ thống nhất**. Nếu `<subant target="verify">` được dùng, mỗi module trong tập phải khai báo target `verify`.
+Not every module must be identical internally. A library module may produce a JAR, a web module a WAR, and a resource module a ZIP. What matters is that **targets called by the top-level build have sufficiently consistent semantics**. If `<subant target="verify">` is used, every selected module must declare a `verify` target.
 
-Một buildfile tối giản minh họa cho module `common`:
+Minimal illustrative buildfile for the `common` module:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -125,21 +125,21 @@ Một buildfile tối giản minh họa cho module `common`:
 </project>
 ```
 
-Ví dụ trên có target `verify` xác nhận artifact được tạo. Nó **chưa chạy unit test**; trong một dự án thật, cần bổ sung target `test` và cho `verify` phụ thuộc vào test khi kiểm thử là điều kiện bắt buộc.
+In this example, `verify` checks that the artifact was created. It **does not run unit tests yet**; in a real project, add a `test` target and make `verify` depend on tests whenever testing is mandatory.
 
-Các module `service` và `admin` có thể sử dụng cùng ý tưởng, nhưng cần đổi `project name`, tên JAR và cấu hình mã nguồn/thư viện phù hợp. Trong các ví dụ điều phối bên dưới, giả định cả ba module đã khai báo `verify` và `clean`, và thư mục nguồn cần thiết đã có.
+The `service` and `admin` modules can follow the same design, updating `project name`, JAR names, and source/library settings as needed. In the orchestration examples below, all three modules are assumed to declare `verify` and `clean` and have the required source directories.
 
-Chạy riêng module `common` để hiểu cách nó hoạt động:
+Run `common` individually to see how it works:
 
 ```bash
 ant -f modules/common/build.xml verify
 ```
 
-Lệnh trên giả định terminal đang ở thư mục `workspace`. Ant đọc file `modules/common/build.xml`; vì mỗi buildfile khai báo `basedir="."`, các đường dẫn tương đối trong project con được giải quyết theo base directory mà Ant xác định cho project đó. Để điều phối nhất quán, ví dụ tiếp theo đặt `dir` rõ ràng cho từng lời gọi con.
+This command assumes the terminal is in `workspace`. Ant reads `modules/common/build.xml`; because each buildfile specifies `basedir="."`, relative paths inside a subproject resolve relative to the base directory Ant assigns to that project. For consistent orchestration, the next examples specify `dir` explicitly for each sub-invocation.
 
-## 4. Gọi một dự án con bằng `<ant>`
+## 4. Invoking a Single Subproject with `<ant>`
 
-Tạo `workspace/build.xml`:
+Create `workspace/build.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -154,44 +154,44 @@ Tạo `workspace/build.xml`:
 </project>
 ```
 
-Gọi:
+Invoke:
 
 ```bash
 ant -f build.xml verify-common
 ```
 
-Trong lời gọi `<ant>`:
+In the `<ant>` call:
 
-- `dir="modules/common"` chỉ thư mục mà dự án con được chạy.
-- `antfile="build.xml"` chỉ file Ant của dự án con, tương đối với `dir` trong ví dụ này.
-- `target="verify"` chỉ target mà Ant con sẽ thực thi.
-- `inheritAll="false"` giảm việc kế thừa các property thông thường từ project cha.
-- `inheritRefs="false"` tránh tự động chuyển các reference từ project cha sang project con.
+- `dir="modules/common"` specifies the directory in which the subproject executes.
+- `antfile="build.xml"` specifies the subproject's Ant file, relative to `dir` in this example.
+- `target="verify"` specifies the target the child Ant execution will run.
+- `inheritAll="false"` prevents standard properties from automatically leaking from parent to child.
+- `inheritRefs="false"` avoids automatically passing parent references to the subproject.
 
-Nếu không chỉ định `target`, Ant con có thể sử dụng target mặc định của buildfile con. Khi điều phối, việc ghi rõ `target` thường dễ hiểu hơn vì parent cần một hợp đồng cụ thể, ví dụ “mỗi module phải hỗ trợ `verify`”.
+If `target` is omitted, the child Ant execution runs the default target of the child buildfile. For orchestration, specifying `target` explicitly is clearer because the parent relies on a specific contract, e.g., "every module must support `verify`."
 
-### Không nhầm thư mục làm việc với vị trí file build
+### Do Not Confuse Working Directory with Buildfile Location
 
-Một lỗi phổ biến là đặt `antfile` theo đường dẫn từ gốc repository trong khi `dir` cũng đã chỉ tới module:
+A common mistake is specifying `antfile` relative to the repository root while `dir` already points to the module:
 
 ```xml
-<!-- Dễ nhầm phạm vi đường dẫn. -->
+<!-- Easy to confuse path scope. -->
 <ant dir="modules/common"
      antfile="modules/common/build.xml"
      target="verify"/>
 ```
 
-Hãy sử dụng cặp `dir="modules/common"` và `antfile="build.xml"` như ví dụ trên để xác định rõ vị trí buildfile của project con. Khi điều tra lỗi, dùng `ant -verbose` để xem các buildfile được đọc và các đường dẫn được giải quyết.
+Use the pair `dir="modules/common"` and `antfile="build.xml"` as shown above to state the subproject buildfile location cleanly. When troubleshooting path issues, run `ant -verbose` to inspect which buildfiles are loaded and how paths resolve.
 
-### Một lời gọi Ant con có tác động gì đến build cha?
+### How Does a Child `<ant>` Call Affect the Parent Build?
 
-Ant chạy target được yêu cầu trong ngữ cảnh project con. Các task `<mkdir>`, `<javac>` và `<jar>` trong module vẫn tạo đầu ra trên filesystem chung. Vì thế, ngữ cảnh project khác nhau **không có nghĩa output được cách ly tự động**.
+Ant runs the requested target inside a child project context. Tasks such as `<mkdir>`, `<javac>`, and `<jar>` in the module still write outputs to the shared filesystem. Thus, having separate project contexts **does not automatically isolate filesystem outputs**.
 
-Mỗi module nên tạo đầu ra trong cây của chính nó (`modules/common/build`, `modules/service/build`...). Nếu tất cả cùng ghi vào `workspace/build/classes` mà không phân chia, các task có thể ghi đè hoặc sử dụng nhầm file của module khác.
+Each module should write outputs inside its own tree (`modules/common/build`, `modules/service/build`, ...). If every module wrote into `workspace/build/classes` without separation, tasks could overwrite or accidentally consume another module's files.
 
-## 5. Điều phối nhiều dự án theo thứ tự xác định bằng nhiều `<ant>`
+## 5. Orchestrating Multiple Projects in Deterministic Order with Multiple `<ant>` Calls
 
-Giả sử dịch vụ `service` sử dụng JAR do `common` tạo. Khi đó, build tổng có thể chạy `common` trước, rồi mới chạy `service`:
+Suppose `service` uses the JAR produced by `common`. The top-level build can then execute `common` first, followed by `service`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -224,7 +224,7 @@ Giả sử dịch vụ `service` sử dụng JAR do `common` tạo. Khi đó, bu
 </project>
 ```
 
-Thứ tự thực thi có chủ đích:
+Intentional execution order:
 
 ```text
 verify-all
@@ -238,21 +238,21 @@ verify-service
     v
 verify-common
 
-Thứ tự chạy thực tế:
+Actual execution order:
 common → service → admin → verify-all
 ```
 
-Chạy:
+Run:
 
 ```bash
 ant -f build.xml verify-all
 ```
 
-Ant giải quyết quan hệ `depends` của project cha trước khi gọi target con. Nếu `verify-common` thất bại, `verify-service`, `verify-admin` và `verify-all` thông thường không tiếp tục vì lỗi được truyền lên.
+Ant resolves parent `depends` relationships before invoking child targets. If `verify-common` fails, `verify-service`, `verify-admin`, and `verify-all` normally do not proceed because the failure propagates upward.
 
-**Điểm quan trọng:** `depends="verify-common"` trong build cha chỉ tạo quan hệ điều phối. Nó không tự động thêm `common.jar` vào classpath của `service`. Module `service` vẫn phải khai báo dependency vào JAR đó hoặc một artifact đã được publish.
+**Key point:** `depends="verify-common"` in the parent build only defines orchestration order. It does not automatically add `common.jar` to `service`'s classpath. The `service` module must still declare a dependency on that JAR or a published artifact.
 
-Ví dụ trong `modules/service/build.xml` nếu đang sử dụng JAR được tạo tại module khác:
+Example inside `modules/service/build.xml` when referencing a JAR built in another module:
 
 ```xml
 <path id="compile.classpath">
@@ -270,13 +270,13 @@ Ví dụ trong `modules/service/build.xml` nếu đang sử dụng JAR được 
 </target>
 ```
 
-Đoạn trên là phần minh họa cho target của service, không phải file `build.xml` hoàn chỉnh. Đường dẫn `../common/dist/common.jar` được giải quyết từ base directory của module `service`; trong repository thật, nên tách các module bằng artifact repository hoặc đường dẫn đã được khai báo thành property nếu số lượng module lớn.
+The snippet above illustrates a service target, not a complete `build.xml`. `../common/dist/common.jar` resolves relative to `service`'s base directory; in large repositories, decoupling modules via an artifact repository or explicitly declared properties is cleaner than implicit cross-directory paths.
 
-Một hệ thống nhiều module phát triển lâu dài cần giải quyết phiên bản JAR, dependency transitively và khả năng tái sử dụng artifact. `<ant>` chỉ điều phối công việc; nó không cung cấp cơ chế quản lý dependency artifact hoàn chỉnh như Maven hay Gradle.
+A long-lived multi-module system eventually needs JAR versioning, transitive dependency management, and artifact reuse. `<ant>` only orchestrates execution; it does not provide full artifact dependency management like Maven or Gradle.
 
-## 6. Chạy cùng một target trên nhiều dự án bằng `<subant>`
+## 6. Running the Same Target Across Multiple Projects with `<subant>`
 
-Khi các module độc lập cùng cung cấp target `verify`, việc lặp ba thẻ `<ant>` có thể được thay bằng một `<subant>`:
+When independent modules all expose a `verify` target, three repetitive `<ant>` elements can be replaced by one `<subant>`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -293,38 +293,38 @@ Khi các module độc lập cùng cung cấp target `verify`, việc lặp ba t
 </project>
 ```
 
-Chạy:
+Run:
 
 ```bash
 ant -f build.xml verify-modules
 ```
 
-Task `subant` lấy những buildfile khớp với `*/build.xml` trong thư mục `modules`, rồi yêu cầu target `verify` ở từng project. Nếu thêm `modules/reporting/build.xml` thỏa điều kiện, module đó cũng được đưa vào tập build mà không phải viết thêm `<ant>`.
+`<subant>` gathers buildfiles matching `*/build.xml` inside `modules` and runs the `verify` target on each project. Adding a qualifying `modules/reporting/build.xml` automatically includes it without adding another `<ant>` block.
 
-Điều kiện quan trọng khi dùng dạng này:
+Key prerequisites for using this pattern:
 
-1. Các module được chọn phải có buildfile hợp lệ.
-2. Mỗi module phải cung cấp target được yêu cầu (`verify`).
-3. Phạm vi FileSet không được vô tình bao gồm buildfile của project cha hoặc thư mục ví dụ không muốn chạy.
-4. Không dựa vào thứ tự trả về của `fileset` để đáp ứng dependency giữa các module.
-5. Mỗi module tự quản lý đầu ra và bảo đảm các thông số môi trường cần thiết.
+1. Selected modules must have valid buildfiles.
+2. Every module must provide the requested target (`verify`).
+3. The FileSet scope must not accidentally include the parent buildfile or example directories not meant to run.
+4. Never rely on `fileset` iteration order to satisfy inter-module dependencies.
+5. Each module manages its own outputs and ensures required environment settings are present.
 
-`<subant>` phù hợp với những việc “cùng một thao tác, nhiều project”, chẳng hạn kiểm tra cấu hình hoặc chạy test ở các module **độc lập**. Khi một module cần artifact của module khác, phải thiết lập thứ tự phụ thuộc rõ ràng thay vì cho rằng việc liệt kê file build đồng nghĩa đã xác định dependency.
+`<subant>` suits "same operation, many projects" tasks such as checking configurations or testing **independent** modules. When one module consumes another module's artifact, establish explicit dependency ordering instead of assuming listing buildfiles implies build order.
 
-### So sánh hai cách gọi
+### Comparing Both Approaches
 
-| Tiêu chí | Nhiều `<ant>` | Một `<subant>` |
+| Criterion | Multiple `<ant>` Calls | Single `<subant>` |
 | --- | --- | --- |
-| Số module | Ít, lựa chọn cố định hoặc cần logic riêng | Nhiều module có giao diện target đồng nhất |
-| Kiểm soát thứ tự | Rõ qua thứ tự task hoặc `depends` | Không nên dựa vào FileSet để diễn đạt dependency |
-| Cấu hình từng module | Dễ đặt property riêng cho từng lời gọi | Chủ yếu dùng cấu hình chung cho tập module |
-| Thêm module | Thường phải thêm lời gọi/target | Có thể tự được chọn bằng mẫu FileSet |
-| Dễ phát hiện lỗi module thiếu target | Rõ module nào được gọi | Lỗi xảy ra khi gặp buildfile không có target |
-| Phù hợp nhất | Hệ có dependency và bước đặc biệt | Hệ gồm nhiều module tương đương, độc lập |
+| Module count | Small, fixed selection or custom per-module steps | Many modules sharing a uniform target interface |
+| Ordering control | Explicit via task order or `depends` | Never rely on FileSet order to express dependencies |
+| Per-module configuration | Easy to pass distinct properties per call | Primarily shares common config across the module set |
+| Adding a module | Usually requires adding a call/target | Automatically picked up if matching the FileSet pattern |
+| Catching missing targets | Clear which module was invoked | Fails when encountering a buildfile lacking the target |
+| Best suited for | Systems with dependencies and specialized steps | Systems with many equivalent, independent modules |
 
-## 7. Chọn đúng module: tránh quét quá rộng
+## 7. Selecting the Right Modules: Avoid Scanning Too Broadly
 
-Ví dụ sau nguy hiểm về mặt phạm vi:
+The following example is dangerously broad in scope:
 
 ```xml
 <subant target="verify">
@@ -332,9 +332,9 @@ Ví dụ sau nguy hiểm về mặt phạm vi:
 </subant>
 ```
 
-Nó có thể chọn chính buildfile điều phối ở gốc, buildfile mẫu trong tài liệu hoặc một module bị loại khỏi quy trình. Nếu chọn lại buildfile cấp cha, một chuỗi gọi lặp có thể xuất hiện khi cha lại gọi `subant`. Việc này khác với lỗi phụ thuộc vòng tĩnh trong cùng một project và có thể khó phát hiện hơn.
+It could pick up the root orchestrator buildfile itself, sample buildfiles inside documentation, or excluded modules. Selecting the parent buildfile can trigger recursive invocation loops when the parent calls `subant` again—distinct from static circular target dependencies within one project, and harder to diagnose.
 
-Giới hạn phạm vi:
+Restrict the scope:
 
 ```xml
 <subant target="verify" failonerror="true">
@@ -345,13 +345,13 @@ Giới hạn phạm vi:
 </subant>
 ```
 
-Trong cấu trúc ví dụ, `*/build.xml` chỉ nhắm tới buildfile nằm đúng một cấp module bên dưới `modules`. Nếu project có cấu trúc sâu hơn, cần điều chỉnh mẫu theo quy ước repository; không nên tự động mở rộng lên `**/build.xml` khi chưa biết những buildfile khác đang được lưu ở đâu.
+In this layout, `*/build.xml` targets only buildfiles one directory level beneath `modules`. If a project nests modules deeper, adjust patterns to match repository conventions; never blindly widen to `**/build.xml` without knowing what other buildfiles exist.
 
-Nếu tổ chức module theo danh sách cố định, có thể điều phối bằng các lời gọi `<ant>` riêng theo thứ tự. Với một hệ thống lớn, cần phân biệt **danh sách module thực sự phải build** với “mọi thư mục tình cờ có file build.xml”.
+If modules follow a fixed list, orchestrate them via ordered `<ant>` calls. In large systems, distinguish **the official list of buildable modules** from "every folder that happens to contain a `build.xml`."
 
-## 8. Truyền cấu hình từ build cha xuống module
+## 8. Passing Configuration from Parent Build to Modules
 
-Build đa dự án thường chia sẻ một số thông số như phiên bản phát hành, chế độ chạy hoặc đường dẫn kho artifact. `<ant>` hỗ trợ các property lồng bên trong để truyền thông số có chủ đích:
+Multi-project builds frequently share parameters such as release versions, runtime profiles, or artifact repository paths. `<ant>` supports nested `<property>` elements to pass parameters intentionally:
 
 ```xml
 <target name="package-service">
@@ -365,7 +365,7 @@ Build đa dự án thường chia sẻ một số thông số như phiên bản 
 </target>
 ```
 
-Trong buildfile con có thể dùng:
+The child buildfile can read them:
 
 ```xml
 <target name="show-configuration">
@@ -374,7 +374,7 @@ Trong buildfile con có thể dùng:
 </target>
 ```
 
-Nếu muốn cho CI quyết định version, có thể khai báo property tại build cha:
+To let CI control the version, declare the property in the parent build:
 
 ```xml
 <project name="workspace" default="verify-service" basedir=".">
@@ -392,19 +392,19 @@ Nếu muốn cho CI quyết định version, có thể khai báo property tại 
 </project>
 ```
 
-Chạy:
+Run:
 
 ```bash
 ant -f build.xml -Drelease.version=2.3.0 verify-service
 ```
 
-Ant dùng cơ chế property thường được đặt một lần. Các property từ dòng lệnh (`-D`) có vai trò đặc biệt và vẫn được truyền tới lời gọi Ant con ngay cả khi `inheritAll="false"`. Vì vậy, `inheritAll="false"` là cách **giảm kế thừa cấu hình không mong muốn**, chứ không phải biện pháp cô lập tuyệt đối khỏi tất cả user property do người chạy cung cấp.
+Ant properties are normally set once. Command-line properties (`-D`) have special status and still propagate into child Ant invocations even when `inheritAll="false"`. Thus, `inheritAll="false"` **reduces unintended inheritance of parent properties**, rather than completely isolating child builds from user-supplied command-line properties.
 
-Nếu module nhận đường dẫn xóa/ghi hoặc thông số phát hành, chính module phải kiểm tra giá trị cuối cùng được sử dụng trước khi thực hiện thao tác. Không thể coi một property có giá trị mặc định ở build cha là hằng số bất biến trước tham số dòng lệnh.
+If a module receives deletion/output paths or release parameters, the module itself should validate final resolved values before acting. Never treat a parent default property as immutable against command-line overrides.
 
-### Truyền property chung cho `subant`
+### Passing Shared Properties to `subant`
 
-`subant` cũng hỗ trợ cấu hình property dùng chung cho các lời gọi con:
+`subant` also accepts shared properties for child invocations:
 
 ```xml
 <target name="verify-modules">
@@ -417,18 +417,18 @@ Nếu module nhận đường dẫn xóa/ghi hoặc thông số phát hành, ch�
 </target>
 ```
 
-Mọi module được chọn đều nhận `build.profile` theo cơ chế Ant con. Nếu một module cần cấu hình rất riêng (ví dụ endpoint thử nghiệm khác các module còn lại), thường dễ đọc hơn khi gọi module ấy bằng `<ant>` riêng thay vì cố điều kiện hóa một `subant` chung quá phức tạp.
+Every selected module receives `build.profile` according to Ant child rules. If one module needs highly specialized configuration (such as a unique test endpoint), calling it via a dedicated `<ant>` element is usually clearer than overcomplicating a shared `subant`.
 
-## 9. `inheritAll` và `inheritRefs`: kế thừa có kiểm soát
+## 9. `inheritAll` and `inheritRefs`: Controlled Inheritance
 
-Hai thuộc tính này dễ bị nhầm:
+These two attributes are often confused:
 
-| Thuộc tính | Điều khiển | Khi nào nên cân nhắc |
+| Attribute | Controls | When to Consider |
 | --- | --- | --- |
-| `inheritAll` | Việc kế thừa property thông thường từ parent sang project con | Đặt `false` để giảm việc module vô tình dựa vào property của orchestrator |
-| `inheritRefs` | Việc kế thừa các reference được đặt `id` ở parent | Đặt `false` nếu mỗi module tự khai báo path/fileset riêng |
+| `inheritAll` | Inheritance of regular properties from parent to child project | Set `false` to stop modules from accidentally relying on orchestrator properties |
+| `inheritRefs` | Inheritance of `id`-named references from parent | Set `false` when each module defines its own paths and filesets |
 
-Ant reference có thể là `path`, `fileset` hoặc kiểu dữ liệu khác có `id`:
+Ant references can be `path`, `fileset`, or other data types with an `id`:
 
 ```xml
 <path id="parent.classpath">
@@ -436,17 +436,17 @@ Ant reference có thể là `path`, `fileset` hoặc kiểu dữ liệu khác c�
 </path>
 ```
 
-Nếu module con dựa vào `parent.classpath` nhưng parent không truyền reference này, build con có thể thất bại. Ngược lại, bật kế thừa mọi reference có thể dẫn đến xung đột tên hoặc kết quả khác với chạy module độc lập.
+If a child module depends on `parent.classpath` and the parent does not pass that reference, the child build fails. Conversely, inheriting all references risks ID collisions or behavior differing from standalone module builds.
 
-Thiết kế dễ bảo trì thường là **để module con tự chứa đầy đủ cấu hình cần thiết**, rồi chỉ truyền một số property mô tả môi trường hoặc version. Trường hợp thực sự phải chia sẻ reference, cần ghi rõ tên và vai trò, cùng cách hoạt động khi build riêng.
+A maintainable design keeps **each sub-module self-contained with its own configuration**, passing only select properties describing environment or version. If sharing a reference is truly necessary, document its exact name, role, and standalone build behavior.
 
-Không nên dùng kế thừa như một cách che giấu việc module thiếu khai báo thư viện. Nếu chỉ build từ cha mới thành công còn chạy module riêng lại thất bại, đó là dấu hiệu module có phụ thuộc ngầm cần giải quyết.
+Never use inheritance to paper over missing library declarations in a module. If building from the parent succeeds while building the module directly fails, the module has an implicit dependency that needs fixing.
 
-## 10. Xử lý lỗi: thất bại ở module phải được nhìn thấy
+## 10. Error Handling: Module Failures Must Be Visible
 
-Trong CI, mong muốn phổ biến là nếu một module không biên dịch được hoặc test thất bại, toàn bộ job sẽ thất bại. `<ant>` và `<subant>` hỗ trợ `failonerror` để điều khiển việc xử lý lỗi của lời gọi con.
+In CI, if any module fails to compile or fails tests, the entire job should fail. `<ant>` and `<subant>` support `failonerror` to control failure propagation from child calls.
 
-Ví dụ:
+Example:
 
 ```xml
 <target name="verify-all">
@@ -458,24 +458,24 @@ Ví dụ:
 </target>
 ```
 
-Khi một lời gọi con lỗi, `failonerror="true"` khiến task điều phối báo thất bại và không tiếp tục bình thường. Đây là hành vi mong muốn cho build kiểm tra chất lượng.
+When a child call fails, `failonerror="true"` fails the orchestrating task and prevents normal continuation. This is the desired behavior for quality-check builds.
 
-Có thể thiết lập `failonerror="false"` khi muốn tiếp tục thử các module khác để thu thập thêm thông tin, nhưng **không nên dùng tùy tiện cho pipeline yêu cầu tất cả module phải thành công**. Nếu lỗi bị bỏ qua và target tổng kết vẫn kết thúc thành công, hệ thống CI có thể báo xanh dù một phần của hệ thống không đạt.
+You can set `failonerror="false"` when wanting to attempt remaining modules to gather diagnostics, but **never use it casually in pipelines that require every module to pass**. If failures are ignored and the summary target completes cleanly, CI may report green even though part of the system failed.
 
-Đặc biệt tránh những mẫu:
+Avoid patterns like:
 
 ```xml
-<!-- Dễ che lỗi nếu kết quả tổng được coi là thành công. -->
+<!-- Hides failures if the overall result is treated as success. -->
 <subant target="verify" failonerror="false">
     <fileset dir="modules" includes="*/build.xml"/>
 </subant>
 ```
 
-Nếu cần một báo cáo tổng hợp về nhiều lỗi, hãy thiết kế cơ chế thu thập trạng thái và báo lỗi cuối cùng rõ ràng. Bản thân việc chọn `false` không tự tổng hợp thông tin thất bại thành một kết quả chuẩn cho CI.
+If you need an aggregated failure report across multiple modules, design explicit status collection and fail at the end. Setting `false` alone does not aggregate failures into a reliable CI failure signal.
 
-## 11. Phân biệt lỗi ở build cha và lỗi ở module con
+## 11. Distinguishing Parent Build Errors from Sub-Module Errors
 
-Khi chạy `ant -f build.xml verify-all`, log có thể nhiều tầng:
+When running `ant -f build.xml verify-all`, logs can span multiple layers:
 
 ```text
 Buildfile: .../workspace/build.xml
@@ -491,31 +491,31 @@ BUILD FAILED
 .../modules/service/build.xml:...: ...
 ```
 
-Đây là log minh họa: cách hiển thị cụ thể phụ thuộc phiên bản Ant, task và chế độ log. Để tìm nguyên nhân, làm theo các bước:
+This is an illustrative log: exact formatting depends on Ant version, tasks, and logging mode. To find the root cause:
 
-1. Xác định **module đầu tiên thất bại**.
-2. Tìm thông báo lỗi thực bên trong buildfile con, trước dòng `BUILD FAILED` tổng hợp.
-3. Kiểm tra `dir`, `antfile`, target và property được truyền trong lời gọi parent.
-4. Chạy trực tiếp lệnh tương đương ở module con để cô lập lỗi.
-5. Sau khi module con chạy được, quay lại lệnh điều phối để kiểm tra thứ tự và cấu hình truyền xuống.
+1. Identify **the first failing module**.
+2. Locate the actual error message inside the child buildfile, before the outer `BUILD FAILED` summary.
+3. Check `dir`, `antfile`, target name, and properties passed by the parent call.
+4. Run the equivalent command directly inside the child module to isolate the issue.
+5. Once the child module builds standalone, return to the orchestrator command to verify ordering and passed settings.
 
-Ví dụ khi `service` thất bại:
+For example, when `service` fails:
 
 ```bash
 ant -f modules/service/build.xml -verbose verify
 ```
 
-Nếu trong build cha có truyền property `build.profile=ci`, cần bổ sung tham số tương ứng khi tái hiện độc lập:
+If the parent build passed `build.profile=ci`, include the corresponding flag when reproducing standalone:
 
 ```bash
 ant -f modules/service/build.xml -Dbuild.profile=ci -verbose verify
 ```
 
-Trong môi trường nhiều buildfile, các lỗi thường gặp gồm target không tồn tại ở một module, đường dẫn tương đối sai, JAR từ module trước chưa có, classpath thiếu thư viện, property chưa được truyền, hoặc output của module bị module khác ghi đè.
+Common multi-buildfile failures include a missing target in one module, wrong relative paths, an unbuilt upstream module JAR, missing classpath libraries, unset properties, or outputs overwritten across modules.
 
-## 12. Target giống tên nhưng khác vai trò: thiết kế “hợp đồng” build con
+## 12. Same Target Name, Different Roles: Designing a Sub-Build "Contract"
 
-Một dự án có thể khai báo:
+A project could declare:
 
 ```xml
 <target name="verify">
@@ -523,29 +523,29 @@ Một dự án có thể khai báo:
 </target>
 ```
 
-Mặc dù `<subant target="verify">` chạy thành công, điều đó không có nghĩa module đã biên dịch và kiểm thử. Hợp đồng chung nên mô tả:
+Even though `<subant target="verify">` succeeds, that does not mean the module compiled or ran tests. A shared contract should define:
 
-- `verify` kiểm tra điều gì: compile, unit test, integration test, kiểm tra static analysis, artifact?
-- Điều kiện nào khiến target thất bại?
-- Kết quả được ghi ở đâu?
-- Module có được phép bỏ qua test hay không, và với tham số nào?
-- Có tạo hoặc xóa file nào bên ngoài module không?
+- What `verify` checks: compilation, unit tests, integration tests, static analysis, artifact verification?
+- What conditions cause the target to fail?
+- Where are results written?
+- Are modules allowed to skip tests, and under what flags?
+- Does it create or delete any files outside the module?
 
-Một tập module hỗ trợ `verify` chỉ có giá trị khi nội dung target tương đương ở mức cam kết, không chỉ trùng tên. Điều này đặc biệt quan trọng khi `subant` tự chọn thêm module mới bằng mẫu FileSet.
+Having multiple modules expose `verify` is only valuable when their targets share equivalent commitments, not merely identical names. This is especially crucial when `subant` automatically discovers new modules via a FileSet pattern.
 
-Có thể đặt thuộc tính `description` cho các target công khai để người dùng xem nhanh bằng `ant -projecthelp`:
+Set the `description` attribute on public targets so users can inspect them with `ant -projecthelp`:
 
 ```xml
 <target name="verify" description="Build and verify this module">
-    <!-- compile / test / package theo chính sách module -->
+    <!-- compile / test / package per module policy -->
 </target>
 ```
 
-Lệnh `ant -f modules/common/build.xml -projecthelp` giúp hiển thị những target có mô tả. Tuy vậy, danh sách ngắn trong `-projecthelp` không nhất thiết chứa mọi target không có `description`.
+Running `ant -f modules/common/build.xml -projecthelp` displays targets with descriptions. Note that the concise `-projecthelp` listing may omit internal targets lacking `description`.
 
-## 13. Dọn đầu ra nhiều module bằng `subant`
+## 13. Cleaning Multiple Module Outputs with `subant`
 
-Giả sử mỗi module có target `clean` xóa **duy nhất** thư mục đầu ra của chính nó. Có thể tạo target dọn toàn hệ thống:
+Assume each module's `clean` target deletes **only** its own output directories. You can add a workspace-wide clean target:
 
 ```xml
 <target name="clean-modules">
@@ -557,15 +557,15 @@ Giả sử mỗi module có target `clean` xóa **duy nhất** thư mục đầu
 </target>
 ```
 
-Lệnh:
+Command:
 
 ```bash
 ant -f build.xml clean-modules
 ```
 
-Đây là thao tác có ảnh hưởng đến filesystem của nhiều module, vì vậy cần xác nhận tập module chọn chính xác và target `clean` ở từng module có phạm vi an toàn. `subant` chỉ điều phối, không tự kiểm tra target con có xóa quá phạm vi hay không.
+Because this affects the filesystem across multiple modules, verify that the module selection is exact and every module's `clean` has a safe scope. `subant` only orchestrates; it does not verify whether a child target deletes outside its boundaries.
 
-**Không nên** cấu hình kiểu:
+**Avoid** configurations like:
 
 ```xml
 <target name="clean-modules">
@@ -575,11 +575,11 @@ ant -f build.xml clean-modules
 </target>
 ```
 
-Với mẫu rộng, build tổng có thể kích hoạt cả file không dự kiến, đặc biệt nếu một số project có target `delete-all` mang ý nghĩa khác. Thiết kế an toàn hơn là công khai target `clean` có hợp đồng rõ ràng, giới hạn selection và không mặc định đưa thao tác phá hủy vào target build thông thường.
+With an overly broad pattern, the parent build could invoke unintended buildfiles, especially if some project defines `delete-all` with a different meaning. Safer design uses a standardized `clean` contract, narrow FileSet selection, and avoids embedding destructive cleans inside normal build targets by default.
 
-## 14. Áp dụng cho hệ thống có phụ thuộc giữa các module
+## 14. Applying Orchestration to Systems with Inter-Module Dependencies
 
-Xét quan hệ:
+Consider this relationship:
 
 ```text
 common
@@ -591,9 +591,9 @@ service
 admin
 ```
 
-Mũi tên ở đây thể hiện artifact đi từ nhà cung cấp sang module sử dụng: `service` cần kết quả `common`, `admin` cần kết quả `service`. Thứ tự build hợp lý là `common → service → admin`.
+Arrows show artifacts flowing from provider to consumer: `service` needs `common`'s output, and `admin` needs `service`'s output. The logical build order is `common → service → admin`.
 
-Với quan hệ này, ba target `<ant>` có thứ tự rõ ràng thường dễ kiểm soát:
+For this dependency chain, three explicitly ordered `<ant>` targets are straightforward to control:
 
 ```xml
 <project name="workspace" default="all" basedir=".">
@@ -622,13 +622,13 @@ Với quan hệ này, ba target `<ant>` có thứ tự rõ ràng thường dễ 
 </project>
 ```
 
-Trong dự án thật, thứ tự chỉ là một phần của dependency. Module `service` cần chỉ đúng JAR `common`, phiên bản và vị trí; module `admin` tương tự với `service`. Nếu dự án lớn, kết nối qua kho artifact và khai báo dependency có version sẽ dễ bảo trì hơn cách copy JAR giữa thư mục một cách ngầm định.
+In real projects, build order is only half of dependency management. `service` must reference the exact `common` JAR, version, and path; `admin` must do the same for `service`. In larger projects, connecting through an artifact repository with versioned dependency declarations is far more maintainable than implicitly copying JARs between sibling directories.
 
-Không nên dùng `<subant>` trên danh sách tự phát hiện rồi kỳ vọng tự sắp xếp đúng dependency module. Dù một lần chạy có vẻ đúng thứ tự, nó không thể hiện được quan hệ nghiệp vụ một cách đáng tin cậy.
+Never run `<subant>` over an auto-discovered list expecting it to magically sort module dependencies. Even if one run happens to succeed in order, it does not reliably model build dependencies.
 
-### Phân nhóm: phần phụ thuộc trước, phần độc lập sau
+### Grouping: Dependent Core First, Independent Features Afterward
 
-Một hệ thống có thể có một vài module lõi cần thứ tự rõ, trong khi các module dịch vụ còn lại độc lập:
+A system may have a few core modules needing strict order alongside independent feature modules:
 
 ```text
 core-api
@@ -641,7 +641,7 @@ core-impl
    +-- feature-c
 ```
 
-Có thể dùng `<ant>` để tạo lõi, rồi `<subant>` chạy target `verify` cho tập feature sau đó:
+You can use `<ant>` to build the core, then `<subant>` to run `verify` across the feature modules:
 
 ```xml
 <project name="workspace" default="all" basedir=".">
@@ -668,11 +668,11 @@ Có thể dùng `<ant>` để tạo lõi, rồi `<subant>` chạy target `verify
 </project>
 ```
 
-Ví dụ này mô tả **hai tầng điều phối**: phần lõi dùng thứ tự tường minh, nhóm feature dùng pattern vì mỗi module tuân theo hợp đồng `verify` giống nhau. Muốn một feature được build, bảo đảm nó xuất hiện trong tập FileSet và có dependency đến artifact lõi được khai báo đúng.
+This illustrates **two-tier orchestration**: core modules follow explicit ordering, while feature modules use a pattern because all follow the same `verify` contract. To include a new feature in the build, ensure it matches the FileSet pattern and properly declares dependencies on core artifacts.
 
-## 15. Chạy build tổng trong CI và trên máy phát triển
+## 15. Running the Top-Level Build in CI and Locally
 
-Các lệnh phổ biến tại gốc repository:
+Common commands at the repository root:
 
 ```bash
 ant -f build.xml -projecthelp
@@ -681,15 +681,15 @@ ant -f build.xml -Dbuild.profile=ci verify-all
 ant -f build.xml -verbose verify-all
 ```
 
-Phương án CLI nên thống nhất giữa máy phát triển và CI. Với Windows, Linux và macOS, có thể sử dụng cùng `build.xml`, nhưng cần kiểm soát Java/Ant version, file path, executable ngoài, mã hóa và permission. Những bước đó thuộc môi trường chạy, không được `subant` tự chuẩn hóa.
+CLI conventions should remain consistent between developer machines and CI. The same `build.xml` can run across Windows, Linux, and macOS, provided Java/Ant versions, file paths, external executables, encoding, and permissions are controlled. Those belong to the execution environment and are not automatically normalized by `subant`.
 
-Một pipeline thực tế có thể gồm:
+A typical pipeline:
 
 ```text
 Checkout repository
         |
         v
-Thiết lập JDK + Ant
+Set up JDK + Ant
         |
         v
 ant -f build.xml verify-all
@@ -701,16 +701,16 @@ ant -f build.xml verify-all
         +--> module admin: compile / test / package
         |
         v
-Thu thập artifact / báo cáo
+Collect artifacts / reports
 ```
 
-Nếu module cần credentials hoặc endpoint bên ngoài, CI nên quản lý secret và quyền riêng. Không lưu mật khẩu trong `build.xml` hoặc đưa credential vào log `-verbose`. Bản thân việc gọi chung qua `<ant>` không có nghĩa một module được phép truy cập mọi tài nguyên của module khác.
+If modules require credentials or external endpoints, CI should manage secrets and permissions separately. Never store passwords in `build.xml` or leak credentials into `-verbose` logs. Simply orchestrating via `<ant>` does not mean every module should access another module's sensitive resources.
 
-Điều phối build và điều phối **phát hành** nên được phân biệt. Chạy `verify-all` có thể là hoạt động thường xuyên; target `publish-all` cần yêu cầu xác nhận, version, quyền và kiểm tra đích nhận trước khi thay đổi repository hoặc môi trường đang chạy.
+Build orchestration and **release publishing** should remain distinct. `verify-all` can run routinely, whereas a `publish-all` target requires explicit approvals, versioning, permissions, and destination checks before modifying repositories or live environments.
 
-## 16. Cách tạo một bộ phát hành tổng hợp
+## 16. Assembling a Combined Distribution Bundle
 
-Sau khi từng module đã tạo artifact, một target cấp cha có thể gom chúng vào một thư mục staging:
+Once individual modules have built their artifacts, a parent target can gather them into a staging folder:
 
 ```xml
 <project name="workspace" default="bundle-all" basedir=".">
@@ -738,17 +738,17 @@ Sau khi từng module đã tạo artifact, một target cấp cha có thể gom 
 </project>
 ```
 
-Đây là ví dụ tổng hợp cho hai module; cần có `service.jar` được tạo bởi target `package` của `service`. Build cha quản lý `build/distribution`, còn mỗi module tiếp tục quản lý thư mục `dist` riêng. Chạy:
+This shows bundling two modules; `service.jar` must be created by `service`'s `package` target. The parent build manages `build/distribution`, while each module continues managing its own `dist` directory. Run:
 
 ```bash
 ant -f build.xml bundle-all
 ```
 
-Ở hệ thống thật, cần quyết định có xóa staging trước khi gom artifact hay không để tránh ZIP chứa file cũ. Đồng thời phải kiểm tra artifact đầu vào tồn tại, đúng phiên bản và không bị trộn với kết quả của lần build khác. Sự thành công của `<copy>` chỉ khẳng định file được copy theo cấu hình, chưa bảo đảm artifact đúng commit hoặc đã qua kiểm thử.
+In real systems, decide whether to clean staging before assembling artifacts so ZIPs do not retain stale files. Also verify that input artifacts exist, carry the right version, and are not mixed from prior builds. A successful `<copy>` only confirms files were copied as configured—not that the artifacts match the current commit or passed all tests.
 
-## 17. Khi nào cần dùng `target` riêng cho từng module?
+## 17. When Should You Call Module-Specific Targets?
 
-Một hệ thống có thể vừa có target chung `verify`, vừa có target chuyên biệt:
+A system may combine a shared `verify` target with specialized targets:
 
 ```xml
 <target name="verify-service">
@@ -762,48 +762,48 @@ Một hệ thống có thể vừa có target chung `verify`, vừa có target c
 </target>
 ```
 
-Không có lý do ép tất cả module cung cấp target `integration-test` khi chỉ `service` cần. Trong trường hợp này, `<ant>` làm rõ ý định và tránh làm `<subant>` quá tổng quát.
+There is no reason to force every module to implement `integration-test` when only `service` needs it. In this case, `<ant>` clarifies intent and avoids over-generalizing `<subant>`.
 
-Ngược lại, một nhóm module đều có thể chạy `lint`, `compile` hoặc `verify` với cùng giao diện là ứng viên phù hợp cho `subant`. Sự kết hợp của hai task thường giúp build tổng vừa cụ thể ở các bước quan trọng, vừa ngắn gọn ở các bước lặp.
+Conversely, a set of modules all supporting `lint`, `compile`, or `verify` with a uniform interface fits `subant` well. Combining both tasks keeps top-level builds explicit for critical steps while concise for repetitive ones.
 
-## 18. Các lỗi thường gặp khi điều phối nhiều project
+## 18. Common Multi-Project Orchestration Errors
 
-| Dấu hiệu | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `Target "verify" does not exist` | Một module được chọn không khai báo `verify` | Kiểm tra buildfile module và hợp đồng target chung |
-| `Basedir ... does not exist` | `dir` sai hoặc module đã di chuyển | Sửa đường dẫn tương đối từ build cha |
-| `Buildfile ... does not exist` | Nhầm `antfile` khi đã dùng `dir` | Dùng `dir="modules/x" antfile="build.xml"` |
-| Module con chạy riêng được nhưng từ cha lỗi | Property, reference, basedir hoặc môi trường khác | Đối chiếu `inheritAll`/`inheritRefs` và property truyền xuống |
-| Service báo thiếu class của common | Chỉ xếp thứ tự build, chưa khai báo classpath/artifact | Thêm dependency vào kết quả của common |
-| Hệ thống chạy lặp không dừng | FileSet của `subant` vô tình chọn lại orchestrator | Giới hạn thư mục và mẫu FileSet |
-| CI báo thành công dù module lỗi | `failonerror="false"` hoặc task lỗi bị bỏ qua | Đảm bảo lỗi được truyền lên và CI nhận exit code thất bại |
-| Bản phân phối chứa JAR cũ | Dùng lại output/staging của lần build trước | Dọn staging được quản lý, kiểm tra artifact nguồn |
-| Hai module ghi đè cùng file | Dùng chung thư mục output hoặc cùng tên file đích | Tách output từng module; gom có chủ đích ở parent |
-| Module cần thứ tự nhưng dùng FileSet chung | Không mô tả quan hệ module | Dùng `<ant>` và `depends` hoặc mô hình dependency riêng |
+| `Target "verify" does not exist` | A selected module lacks a `verify` target | Inspect module buildfiles and shared target contract |
+| `Basedir ... does not exist` | Wrong `dir` or module moved | Fix relative path from parent build |
+| `Buildfile ... does not exist` | Confused `antfile` when `dir` is already set | Use `dir="modules/x" antfile="build.xml"` |
+| Child module works standalone, fails from parent | Differing properties, references, basedir, or environment | Check `inheritAll`/`inheritRefs` and passed properties |
+| Service reports missing `common` classes | Build order enforced without classpath/artifact declaration | Add `common`'s artifact to `service`'s dependencies |
+| Infinite recursive build loop | `subant` FileSet accidentally matched the orchestrator | Narrow directory and FileSet patterns |
+| CI reports green despite module failure | `failonerror="false"` or error swallowed | Ensure errors propagate and CI receives non-zero exit code |
+| Distribution contains stale JARs | Reused outputs/staging from a prior run | Clean managed staging and validate source artifacts |
+| Two modules overwrite the same file | Shared output directory or duplicate destination filename | Separate per-module outputs; aggregate intentionally in parent |
+| Order-dependent modules grouped in shared FileSet | Module dependencies not modeled | Use `<ant>` with `depends` or a dedicated dependency model |
 
-Một lỗi hay gặp nữa là lệnh `ant -f build.xml clean verify-all` gây dọn dẹp và build theo thứ tự khác mong muốn khi cấu hình target lồng nhau phức tạp. Hãy đặt tên và phụ thuộc nhất quán, phân biệt `clean-modules` với target build thường, và kiểm tra phạm vi xóa trong mọi buildfile con.
+Another common issue is running `ant -f build.xml clean verify-all` causing cleanup and builds in an unexpected sequence when nested targets are complex. Keep naming and dependencies consistent, separate `clean-modules` from regular build targets, and check deletion scope in every child buildfile.
 
-### Mẹo đọc log nhanh
+### Quick Log-Reading Tips
 
-Nếu build tổng thất bại, đừng bắt đầu bằng việc sửa tất cả module. Hãy tìm **module đầu tiên có lỗi thực**, xem task và file được trỏ tới, rồi tái hiện:
+When a top-level build fails, do not start by editing every module. Find **the first module with an actual error**, inspect the pointed task and file, and reproduce locally:
 
 ```bash
 ant -f modules/service/build.xml -verbose verify
 ```
 
-Sau khi module tự chạy thành công, thử lại từ cha:
+Once the module succeeds standalone, re-run from the parent:
 
 ```bash
 ant -f build.xml -verbose verify-all
 ```
 
-Sự khác biệt giữa hai lệnh giúp phát hiện lỗi phụ thuộc ngầm vào thứ tự build hoặc property được truyền từ orchestrator.
+Comparing the two outputs quickly reveals hidden dependencies on build order or orchestrator-passed properties.
 
-## 19. Bài thực hành: từ ba module độc lập đến hệ có phụ thuộc
+## 19. Hands-On Practice: From Three Independent Modules to a Dependent System
 
-### Phần A — Chạy độc lập từng module
+### Part A — Running Each Module Independently
 
-Tạo ba module `common`, `service`, `admin` với `build.xml` riêng. Mỗi module có target `verify` tạo hoặc kiểm tra artifact của chính nó. Chạy từng module để làm rõ giới hạn trách nhiệm:
+Create three modules (`common`, `service`, `admin`) with their own `build.xml`. Each module has a `verify` target building or checking its own artifact. Run each module separately to establish clear boundaries:
 
 ```bash
 ant -f modules/common/build.xml verify
@@ -811,11 +811,11 @@ ant -f modules/service/build.xml verify
 ant -f modules/admin/build.xml verify
 ```
 
-Nếu các lệnh đều thành công, mỗi module đã có một lối vào độc lập. Nếu phải chuẩn bị file chỉ có trên một máy để một module chạy được, hãy đưa quy trình chuẩn bị vào build hoặc mô tả dependency rõ ràng.
+If all commands succeed, each module has a working standalone entry point. If any module requires machine-specific manual files to pass, move that setup into the build or declare the dependency explicitly.
 
-### Phần B — Điều phối bằng `subant`
+### Part B — Orchestrating with `subant`
 
-Viết target cha:
+Write the parent target:
 
 ```xml
 <target name="verify-all-independent">
@@ -827,17 +827,17 @@ Viết target cha:
 </target>
 ```
 
-Chạy:
+Run:
 
 ```bash
 ant -f build.xml verify-all-independent
 ```
 
-Thử thêm một module có file `build.xml` và target `verify` vào `modules`. Khi mẫu FileSet bao phủ module mới, target cha sẽ chọn thêm module đó. Thử thay tên target trong một module để quan sát Ant phát hiện module thiếu hợp đồng. Sau đó khôi phục target đúng.
+Add another module with a `build.xml` and `verify` target inside `modules`. When the FileSet pattern covers it, the parent target automatically picks it up. Temporarily rename the target in one module to observe Ant catching the missing contract, then restore the proper target name.
 
-### Phần C — Thêm phụ thuộc common → service
+### Part C — Adding a `common` → `service` Dependency
 
-Chỉnh `service` để dùng thư viện `common.jar`; khai báo classpath chính xác trong buildfile của `service`. Khi đó, chuyển build tổng thành các lời gọi có thứ tự:
+Update `service` to consume `common.jar` and declare the exact classpath in `service`'s buildfile. Switch the top-level build to ordered invocations:
 
 ```xml
 <target name="verify-common">
@@ -850,31 +850,31 @@ Chỉnh `service` để dùng thư viện `common.jar`; khai báo classpath chí
 </target>
 ```
 
-Khi chạy `verify-service` từ build cha, `common` được xử lý trước, còn `service` biết cách dùng artifact của common qua cấu hình dependency trong chính module. Không nên coi việc gọi `subant` qua tất cả module là giải pháp thứ tự khi có phụ thuộc này.
+Running `verify-service` from the parent processes `common` first, while `service` consumes `common`'s artifact through its own dependency config. Do not treat running `subant` across all modules as an ordering mechanism when such dependencies exist.
 
-### Phần D — Kiểm soát lỗi và đầu ra
+### Part D — Controlling Errors and Outputs
 
-Trong một module thử nghiệm, tạo lỗi biên dịch có thể khôi phục để quan sát build cha thất bại. Sau đó sửa lỗi, chạy lại và xác nhận artifact của từng module được tạo ở đúng thư mục. Khi gom artifact, không chọn file theo mẫu quá rộng từ cả repository.
+In a test module, introduce a recoverable compilation error to observe the parent build failing. Fix the error, re-run, and confirm each module places its artifacts in its own directory. When bundling artifacts, never collect files using an overly broad pattern across the entire repository.
 
-Với những thao tác dọn dữ liệu hoặc phát hành thật, chỉ thực hiện trên project test và đường dẫn được xác định rõ; việc hiểu cơ chế lỗi không yêu cầu xóa dữ liệu ngoài phạm vi build.
+For real cleanup or publishing operations, test only on sandbox projects and explicitly specified paths; learning failure behavior never requires deleting files outside the build scope.
 
-## 20. Thiết kế dễ mở rộng cho nhiều dự án
+## 20. Scaling Multi-Project Designs
 
-Khi số module tăng, việc điều phối cần thêm những quy tắc vận hành:
+As module counts grow, orchestration requires additional operational discipline:
 
-1. **Ranh giới module rõ ràng:** mỗi module quản lý buildfile, nguồn, dependency và output của mình.
-2. **Hợp đồng target công khai:** các target như `verify`, `package`, `clean` có ý nghĩa được tài liệu hóa.
-3. **Phụ thuộc module tường minh:** những module có quan hệ thứ tự dùng DAG rõ ràng, không dựa vào thứ tự tìm thấy trong thư mục.
-4. **Property giới hạn và có kiểm tra:** truyền tham số cần thiết; tránh kế thừa không kiểm soát từ môi trường của developer.
-5. **Phạm vi FileSet chính xác:** `subant` chỉ chọn các module được phép điều phối.
-6. **Lỗi được truyền về CI:** một module thất bại phải làm kết quả toàn hệ thống thất bại nếu đó là quy tắc pipeline.
-7. **Đầu ra phân tách:** artifact module ở một nơi xác định; việc gom distribution được thực hiện ở tầng cha.
-8. **Phát hành có kiểm soát:** build/verify thường ngày tách khỏi việc đẩy artifact hoặc deploy môi trường.
+1. **Clear module boundaries:** each module owns its buildfile, sources, dependencies, and outputs.
+2. **Public target contracts:** targets such as `verify`, `package`, and `clean` have documented semantics.
+3. **Explicit module dependencies:** ordered modules use a clear DAG rather than filesystem discovery order.
+4. **Bounded, validated properties:** pass only required parameters; avoid uncontrolled inheritance from developer environments.
+5. **Strict FileSet scoping:** `subant` selects only authorized modules.
+6. **Errors propagate to CI:** one failing module fails the system pipeline when policy requires it.
+7. **Separated outputs:** module artifacts reside in known locations; distribution assembly happens at the parent layer.
+8. **Controlled publishing:** daily build/verify runs stay separate from pushing artifacts or deploying to environments.
 
-Ant có thể điều phối tốt một tập dự án không quá phức tạp bằng `<ant>` và `<subant>`. Nhưng khi quan hệ dependency giữa hàng chục module ngày càng phức tạp, nhu cầu phân giải version, cache và build tăng dần có thể khiến Maven reactor hoặc Gradle multi-project build trở nên phù hợp hơn. Việc lựa chọn công cụ nên dựa vào yêu cầu hệ thống, không phải chỉ vào số lượng file `build.xml`.
+Ant handles small-to-medium multi-project systems well via `<ant>` and `<subant>`. Once dependency graphs span dozens of modules, needs like version resolution, caching, and incremental builds may make Maven reactor or Gradle multi-project builds a better fit. Base tool choices on system requirements rather than the sheer number of `build.xml` files.
 
-## Kết luận
+## Conclusion
 
-Để điều phối hệ thống nhiều dự án bằng Apache Ant, dùng **`<ant>` khi cần gọi một module cụ thể và kiểm soát rõ thứ tự hoặc tham số**, dùng **`<subant>` khi muốn thực hiện cùng một target trên tập buildfile có hợp đồng thống nhất**. Dù chọn cách nào, từng module vẫn phải tự khai báo dependency và quản lý output; build cha có trách nhiệm chọn module, sắp thứ tự cần thiết, truyền cấu hình có chủ đích và báo lỗi đúng khi một phần của hệ thống thất bại.
+To orchestrate a multi-project system with Apache Ant, use **`<ant>` when invoking a specific module with explicit ordering or parameters**, and use **`<subant>` when running the same target across a set of buildfiles sharing a uniform contract**. Either way, each module must still declare its own dependencies and manage its outputs; the parent build selects modules, orders prerequisites, passes intentional configuration, and fails accurately whenever any part of the system fails.
 
-Với cấu trúc đó, người phát triển có thể build riêng module để sửa lỗi nhanh, còn CI có một điểm vào chung để kiểm tra hoặc tạo bản phân phối của toàn hệ thống mà không biến buildfile cấp cao thành nơi chứa toàn bộ logic nội bộ của các dự án con.
+With this structure, developers can build individual modules quickly for fixes, while CI gains a single entry point to verify or assemble the entire system without turning the top-level buildfile into a dumping ground for every subproject's internal logic.

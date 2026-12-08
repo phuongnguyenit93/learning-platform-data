@@ -1,40 +1,40 @@
-# Tác dụng phụ trong giai đoạn cấu hình và cách loại bỏ trong Gradle
+# Configuration-Phase Side Effects and How to Eliminate Them in Gradle
 
-## 1. Mục tiêu bài học
+## 1. Lesson objectives
 
-Gradle xử lý một build theo ba giai đoạn chính: **khởi tạo (initialization)**, **cấu hình (configuration)** và **thực thi (execution)**. Một lỗi thiết kế phổ biến là đặt công việc có tác dụng bên ngoài (ghi tệp, gửi yêu cầu HTTP, gọi chương trình hệ điều hành, xóa thư mục, thay đổi dữ liệu...) ngay trong mã cấu hình. Kết quả là công việc ấy có thể chạy ngay cả khi người dùng chỉ muốn xem trợ giúp hoặc liệt kê task, đồng thời hành vi thay đổi khó lường khi bật **Configuration Cache**.
+Gradle processes a build in three main phases: **initialization**, **configuration**, and **execution**. A common design mistake is placing work with external effects (writing files, sending HTTP requests, invoking OS processes, deleting directories, mutating data, etc.) directly inside configuration code. As a result, that work can run even when the user only wants to view help or list tasks, while behavior changes unpredictably when **Configuration Cache** is enabled.
 
-Sau bài này, bạn cần:
+After this lesson, you should be able to:
 
-- Xác định dòng mã nào thuộc configuration và dòng nào thuộc execution, kể cả khi dùng `tasks.register`.
-- Phân biệt thay đổi mô hình Gradle **đúng chức năng cấu hình** với **tác dụng phụ không nên xảy ra trong cấu hình**.
-- Tìm và di chuyển các tác dụng phụ sang **task action** có input/output khai báo rõ.
-- Dùng `Provider` và `Property` để trì hoãn đọc giá trị; hiểu trường hợp đọc tệp/biến môi trường ở configuration vẫn được Gradle theo dõi nhưng không có lợi về hiệu năng.
-- Kiểm chứng bằng `help`, `tasks`, `--dry-run`, `--configuration-cache`, kết quả task `UP-TO-DATE` và output file thực tế.
+- Identify which lines belong to configuration and which belong to execution, even when using `tasks.register`.
+- Distinguish modifying the Gradle model as **legitimate configuration** from **side effects that should not occur during configuration**.
+- Find and move side effects into **task actions** with explicitly declared inputs/outputs.
+- Use `Provider` and `Property` to defer reading values; understand when reading files/environment variables in configuration is tracked by Gradle yet yields no performance benefit.
+- Verify using `help`, `tasks`, `--dry-run`, `--configuration-cache`, `UP-TO-DATE` task outcomes, and actual output files.
 
-Tất cả ví dụ chính dùng **Gradle Kotlin DSL** (`build.gradle.kts`) và Gradle Wrapper. Các lệnh có dạng `./gradlew ...` dành cho Linux/macOS; trên Windows PowerShell dùng `.\gradlew.bat ...` với các tham số tương tự.
+All primary examples use **Gradle Kotlin DSL** (`build.gradle.kts`) and Gradle Wrapper. Commands formatted as `./gradlew ...` are for Linux/macOS; on Windows PowerShell use `.\gradlew.bat ...` with the same arguments.
 
-## 2. Ba giai đoạn: mã nào được phép làm gì?
+## 2. The three phases: what is each allowed to do?
 
-| Giai đoạn | Gradle thực hiện | Ví dụ hoạt động hợp lý |
+| Phase | Gradle performs | Examples of appropriate activities |
 | --- | --- | --- |
-| **Initialization** | Đọc `settings.gradle(.kts)`, xác định các project của build và tạo mô hình project. | `include("app", "lib")`, đặt `rootProject.name`. |
-| **Configuration** | Áp dụng plugin, đánh giá build script, đăng ký/cấu hình task, thiết lập dependency và thuộc tính, tính task graph. | `tasks.register("generate")`, `tasks.named("test") { ... }`, kết nối input/output bằng provider, khai báo `dependsOn`. |
-| **Execution** | Thực thi các task được chọn và các dependency cần thiết; task có thể bỏ qua action nếu `UP-TO-DATE`, `FROM-CACHE` hoặc `SKIPPED`. | Biên dịch Java, chạy test, sinh báo cáo, viết output, gọi công cụ ngoài thông qua task. |
+| **Initialization** | Reads `settings.gradle(.kts)`, identifies build projects, and creates the project model. | `include("app", "lib")`, setting `rootProject.name`. |
+| **Configuration** | Applies plugins, evaluates build scripts, registers/configures tasks, sets up dependencies and properties, computes the task graph. | `tasks.register("generate")`, `tasks.named("test") { ... }`, wiring inputs/outputs with providers, declaring `dependsOn`. |
+| **Execution** | Executes selected tasks and necessary dependencies; tasks may skip actions if `UP-TO-DATE`, `FROM-CACHE`, or `SKIPPED`. | Compiling Java, running tests, generating reports, writing outputs, invoking external tools via tasks. |
 
-**Cấu hình không có nghĩa là “không làm gì”**: Gradle cần tạo và thay đổi **mô hình build** để quyết định việc phải chạy. Đăng ký task, thêm dependency và đặt giá trị input là công việc cấu hình bình thường. Tác dụng phụ đáng loại bỏ ở đây là **hành động có tác động quan sát được ngoài mô hình build**, không thuộc trách nhiệm quyết định task graph: sửa file, ghi database, gọi API, gửi email, thực thi lệnh triển khai, tạo artifact thực tế hoặc gọi service từ build script.
+**Configuring does not mean "doing nothing"**: Gradle needs to build and modify the **build model** to decide what must run. Registering tasks, adding dependencies, and setting input values are normal configuration work. The side effects to eliminate here are **actions with observable effects outside the build model**, outside the responsibility of determining the task graph: modifying files, writing to databases, calling APIs, sending emails, executing deployment commands, creating actual artifacts, or calling services directly from build scripts.
 
-Những tác động này nguy hiểm vì **configuration có thể chạy trước nhiều lệnh, bất kể task đích có sử dụng kết quả ấy hay không**. Chẳng hạn, `./gradlew help` không yêu cầu build application, nhưng vẫn cần chuẩn bị cấu hình (trừ khi được Configuration Cache tái sử dụng).
+These effects are dangerous because **configuration can run before many commands, regardless of whether the target task uses the result**. For instance, `./gradlew help` does not request building the application, yet still needs to prepare configuration (unless reused from Configuration Cache).
 
-## 3. Thực hành nhận biết configuration và execution
+## 3. Practice distinguishing configuration and execution
 
-Tạo hoặc dùng một dự án Gradle có Wrapper. Nếu mới tạo dự án, `settings.gradle.kts` có nội dung:
+Create or use a Gradle project with the Wrapper. If creating a new project, `settings.gradle.kts` contains:
 
 ~~~kotlin
 rootProject.name = "lifecycle-side-effects"
 ~~~
 
-Trong `build.gradle.kts`, chỉ đặt mã sau:
+In `build.gradle.kts`, place only the following code:
 
 ~~~kotlin
 println("CONFIG: đánh giá build script")
@@ -54,13 +54,13 @@ tasks.register("other") {
 }
 ~~~
 
-Thử từ thư mục gốc của dự án:
+Try from the project root directory:
 
 ~~~bash
 ./gradlew -q demo --no-configuration-cache
 ~~~
 
-Phần stdout do **chính đoạn build logic ở trên** tạo ra, trong một build thông thường không có plugin/init script in thêm thông báo:
+The stdout produced by **the build logic above itself**, in a normal build without plugins/init scripts printing extra messages:
 
 ~~~text
 CONFIG: đánh giá build script
@@ -68,36 +68,36 @@ CONFIG: cấu hình task demo
 EXEC: chạy task demo
 ~~~
 
-Giải thích:
+Explanation:
 
-1. `println` ở cấp cao nhất của `build.gradle.kts` chạy khi build script được đánh giá trong configuration.
-2. `tasks.register("demo") { ... }` **đăng ký task theo cách lazy**. Khối cấu hình của task chạy khi Gradle cần hiện thực/cấu hình task đó; trong ví dụ yêu cầu `demo` nên có dòng `CONFIG: cấu hình task demo`. Việc đặt `println` trong `tasks.register { ... }` **không** biến nó thành task action.
-3. `doLast { ... }` thêm một **task action**. Nội dung bên trong chạy ở execution nếu task được lên lịch và không bị skip.
-4. Task `other` không được chọn nên action `EXEC: chạy task other` không chạy.
+1. The top-level `println` in `build.gradle.kts` runs when the build script is evaluated during configuration.
+2. `tasks.register("demo") { ... }` **registers the task lazily**. The task's configuration block runs when Gradle needs to realize/configure that task; in this example `demo` is requested, so `CONFIG: cấu hình task demo` appears. Placing `println` inside `tasks.register { ... }` **does not** turn it into a task action.
+3. `doLast { ... }` adds a **task action**. Its body runs during execution if the task is scheduled and not skipped.
+4. Task `other` is not selected, so action `EXEC: chạy task other` does not run.
 
-Bây giờ gọi:
+Now invoke:
 
 ~~~bash
 ./gradlew -q help --no-configuration-cache
 ~~~
 
-Dòng `CONFIG: đánh giá build script` vẫn xuất hiện khi project được cấu hình; action của `demo` và `other` không chạy. Việc khối cấu hình lazy của `demo` có được thực hiện hay không phụ thuộc Gradle/task nào khiến task đó được hiện thực; **không dựa vào log của khối `tasks.register` để khẳng định đó là execution**.
+`CONFIG: đánh giá build script` still appears when the project is configured; the actions of `demo` and `other` do not run. Whether `demo`'s lazy configuration block runs depends on whether Gradle or a task forces that task to be realized; **do not rely on logs inside `tasks.register` to claim that execution occurred**.
 
-Thử hai lần lệnh:
+Run the command twice:
 
 ~~~bash
 ./gradlew -q demo --configuration-cache
 ./gradlew -q demo --configuration-cache
 ~~~
 
-Lần đầu (cache miss) Gradle cấu hình và lưu kết quả nếu build tương thích. Ở lần sau, **nếu Configuration Cache hit**, Gradle có thể bỏ qua configuration: các dòng `CONFIG...` không lặp lại, nhưng action `EXEC: chạy task demo` vẫn chạy vì task demo không khai báo output để được đánh dấu up-to-date. Nếu có thay đổi input cấu hình hoặc cache không thể tái sử dụng, các dòng cấu hình có thể xuất hiện lại. **Đừng dùng `println` trong configuration như tín hiệu bắt buộc phải phát ra ở mỗi lần chạy.**
+On the first run (cache miss), Gradle configures and stores the result if the build is compatible. On the next run, **if Configuration Cache hits**, Gradle can skip configuration: the `CONFIG...` lines do not repeat, while the `EXEC: chạy task demo` action still runs because `demo` declares no outputs to be marked up-to-date. If configuration inputs change or the cache cannot be reused, configuration lines may reappear. **Do not use configuration-time `println` as a signal expected to emit on every run.**
 
-## 4. Anti-pattern: ghi file ngay khi cấu hình
+## 4. Anti-pattern: writing files during configuration
 
-Ví dụ sau là **mã có vấn đề**, chỉ dùng để quan sát:
+The following example is **problematic code**, for observation only:
 
 ~~~kotlin
-// build.gradle.kts — ví dụ sai mục đích
+// build.gradle.kts — anti-pattern example
 val marker = layout.buildDirectory.file("generated/marker.txt").get().asFile
 marker.parentFile.mkdirs()
 marker.writeText("Hello Gradle\n", Charsets.UTF_8)
@@ -109,19 +109,19 @@ tasks.register("demo") {
 }
 ~~~
 
-Điều gì xảy ra?
+What happens?
 
-- Dòng `marker.writeText(...)` chạy khi Gradle **đánh giá build script**, trước khi xác định task `demo` có cần chạy hay không.
-- `./gradlew help` hoặc `./gradlew tasks` (trong lần cần configuration) vẫn có thể tạo/ghi đè `build/generated/marker.txt` dù không yêu cầu sinh file.
-- `./gradlew demo --dry-run` bỏ qua task actions nhưng **vẫn có thể ghi file**, vì ghi file nằm trong configuration.
-- File được ghi **không phải output đã khai báo của một task**: Gradle không có thông tin input/output để kiểm tra `UP-TO-DATE`, cache kết quả, xây dựng thứ tự dependency hoặc quản lý việc tạo file đúng lúc.
-- Khi Configuration Cache hit, Gradle có thể **không chạy lại** khối ghi file. Nếu tệp bị xóa nhưng task graph vẫn được tái sử dụng, cấu hình không bảo đảm tạo lại tệp. Hành vi giữa cache hit và miss sẽ khác nhau.
+- `marker.writeText(...)` runs when Gradle **evaluates the build script**, before determining whether task `demo` needs to run.
+- `./gradlew help` or `./gradlew tasks` (on a run requiring configuration) can still create/overwrite `build/generated/marker.txt` even though generating the file was not requested.
+- `./gradlew demo --dry-run` skips task actions yet **can still write the file**, because writing the file lives in configuration.
+- The written file is **not a declared output of any task**: Gradle lacks input/output metadata to perform `UP-TO-DATE` checks, cache results, establish dependency order, or manage timely file creation.
+- When Configuration Cache hits, Gradle can **skip re-running** the file-writing code. If the file was deleted while the task graph is reused, configuration does not guarantee recreating the file. Behavior between cache hits and misses will diverge.
 
-Đây là lỗi **sai giai đoạn thực thi**, không chỉ là vấn đề tốc độ. Đơn giản đặt đoạn ghi file trong `afterEvaluate { ... }`, `tasks.configureEach { ... }` hay một plugin callback vẫn chưa chuyển nó sang execution; đó chỉ là các thời điểm khác trong **configuration**.
+This is a **wrong execution phase** bug, not merely a speed issue. Simply putting the file write inside `afterEvaluate { ... }`, `tasks.configureEach { ... }`, or a plugin callback still does not move it to execution; those are merely other moments within **configuration**.
 
-## 5. Sửa đúng: chuyển việc ghi file sang task có input/output
+## 5. Proper fix: move file writing into a task with inputs/outputs
 
-Thay **toàn bộ ví dụ sai ở mục 4** bằng đoạn Kotlin DSL độc lập dưới đây trong `build.gradle.kts`. Ví dụ định nghĩa một task riêng, khai báo chính xác dữ liệu đầu vào và tệp đầu ra:
+Replace **the entire bad example in Section 4** with the standalone Kotlin DSL snippet below in `build.gradle.kts`. The example defines a dedicated task, accurately declaring input data and the output file:
 
 ~~~kotlin
 import org.gradle.api.DefaultTask
@@ -156,50 +156,50 @@ tasks.register<WriteMarker>("writeMarker") {
 }
 ~~~
 
-Vai trò từng phần:
+Role of each part:
 
-- `tasks.register<WriteMarker>(...)` đăng ký task theo cách lazy; chỉ cấu hình đường dẫn và kết nối provider, **không tạo file**.
-- `Property<String>` là input mang giá trị; `RegularFileProperty` là tham chiếu tới file output. Các giá trị được set ở configuration, nhưng việc ghi file chờ tới action.
-- `@Input` và `@OutputFile` khai báo dữ liệu đầu vào/đầu ra để Gradle biết khi nào phải chạy lại task.
-- `@TaskAction` đánh dấu mã chạy ở execution. Không truy cập trực tiếp `Project`, `Gradle` hoặc `Settings` trong action, giúp tương thích Configuration Cache.
-- `@CacheableTask` cho phép task đủ điều kiện sử dụng Gradle Build Cache khi đáp ứng các điều kiện khác; **không** khiến task chạy trong configuration. Output được tạo ổn định theo input.
-- `providers.gradleProperty("message").orElse("Hello Gradle")` lấy giá trị từ Gradle property theo mô hình provider; không cần tự gọi `System.getenv` hoặc đọc thủ công các file cấu hình trong lúc tạo task.
+- `tasks.register<WriteMarker>(...)` registers the task lazily; it only configures paths and connects providers, **without creating the file**.
+- `Property<String>` is a value-carrying input; `RegularFileProperty` is a reference to the output file. Values are set during configuration, while writing the file waits until the action.
+- `@Input` and `@OutputFile` declare inputs/outputs so Gradle knows when to re-run the task.
+- `@TaskAction` marks code running during execution. Not accessing `Project`, `Gradle`, or `Settings` directly in the action keeps it Configuration Cache-compatible.
+- `@CacheableTask` makes the task eligible for Gradle Build Cache when other conditions are met; it **does not** cause the task to run in configuration. Outputs are produced deterministically from inputs.
+- `providers.gradleProperty("message").orElse("Hello Gradle")` obtains the value from a Gradle property via the provider model; no need to manually call `System.getenv` or read config files while creating the task.
 
-Kiểm thử:
+Testing:
 
 ~~~bash
-# Chỉ cấu hình và hiển thị thông tin; không được tạo marker.txt
+# Only configure and display info; must not create marker.txt
 ./gradlew help --no-configuration-cache
 
-# Chạy task thực sự
+# Actually run the task
 ./gradlew -q writeMarker --no-configuration-cache
 
-# Chạy lại với cùng input: Gradle có thể xác định UP-TO-DATE
+# Re-run with the same inputs: Gradle can mark it UP-TO-DATE
 ./gradlew writeMarker --no-configuration-cache
 
-# Thay đổi input, buộc task tính lại output
+# Change input, forcing the task to recompute output
 ./gradlew -q writeMarker -Pmessage="Hello Team" --no-configuration-cache
 ~~~
 
-Lần đầu task action chạy, đoạn `println` của action in:
+The first time the task action runs, its `println` prints:
 
 ~~~text
 GENERATED: marker.txt
 ~~~
 
-Và file `build/generated/marker.txt` chứa nguyên văn:
+And `build/generated/marker.txt` contains literally:
 
 ~~~text
 Hello Gradle
 ~~~
 
-Sau lệnh truyền `-Pmessage="Hello Team"`, file chứa `Hello Team` cùng một ký tự xuống dòng. Trên lần chạy không có thay đổi input/output, Gradle có thể đánh dấu task `UP-TO-DATE` và **không in** `GENERATED: marker.txt` vì action không được gọi. Nếu bật Build Cache và có entry phù hợp, Gradle cũng có thể khôi phục output với trạng thái `FROM-CACHE` mà không chạy action.
+After the command passing `-Pmessage="Hello Team"`, the file contains `Hello Team` followed by a newline. On a run with unchanged inputs/outputs, Gradle can mark the task `UP-TO-DATE` and **not print** `GENERATED: marker.txt` because the action is not invoked. If Build Cache is enabled and a matching entry exists, Gradle can also restore the output with `FROM-CACHE` without running the action.
 
-**Điều kiện thực hành:** làm sạch tệp `build/generated/marker.txt` còn sót từ ví dụ sai trước khi kiểm tra `./gradlew help`; ví dụ dùng một dự án mới hoặc xóa riêng tệp thử nghiệm đó. Không xóa dữ liệu thực của dự án. Nội dung hiển thị ngoài log của action (ví dụ thông tin Gradle) có thể thay đổi tùy phiên bản.
+**Practice prerequisite:** clean up any leftover `build/generated/marker.txt` from the bad example before testing `./gradlew help`; for instance, use a fresh project or delete only that test file. Do not delete real project data. Output outside the action's logs (such as Gradle info lines) may vary by version.
 
-### Dạng ngắn cho tác vụ đơn giản
+### Shorter form for simple tasks
 
-Nếu một công việc rất nhỏ và không cần một class riêng, có thể dùng `doLast`. Ví dụ sau là **phương án thay thế độc lập**, không đặt đồng thời cùng task `writeMarker` với class ở trên:
+If a task is very small and does not warrant a separate class, `doLast` can be used. The following is a **standalone alternative**—do not place it alongside the `WriteMarker` class task above:
 
 ~~~kotlin
 tasks.register("writeMarker") {
@@ -216,51 +216,51 @@ tasks.register("writeMarker") {
 }
 ~~~
 
-Tác vụ này khai báo input và output, và ghi file tại execution. Tuy nhiên, khi logic trở nên phức tạp, **custom task type + `@TaskAction` + các typed properties** giúp xác định rõ vòng đời, giảm khả năng vô ý capture mô hình Project trong action và dễ tái sử dụng/test hơn. Không gọi `project.file(...)` hoặc tham chiếu `project` trong `doLast` khi hướng đến Configuration Cache; hãy tính/cấp provider tại configuration và chỉ sử dụng dữ liệu task hợp lệ trong action.
+This task declares inputs and outputs, and writes the file at execution. However, as logic grows complex, **a custom task type + `@TaskAction` + typed properties** clarifies the lifecycle, reduces the risk of accidentally capturing the `Project` model inside actions, and is easier to reuse/test. Do not call `project.file(...)` or reference `project` inside `doLast` when targeting Configuration Cache; compute/supply providers during configuration and use only valid task data inside the action.
 
-## 6. Những tác dụng phụ thường gặp và cách thay thế
+## 6. Common side effects and their replacements
 
-| Dấu hiệu trong build logic | Rủi ro | Hướng xử lý |
+| Symptom in build logic | Risk | Resolution |
 | --- | --- | --- |
-| `File.writeText`, `mkdirs`, `copy`, xóa thư mục ở cấp top-level hoặc trong callback cấu hình | Viết/xóa file ngay cả với `help`/`tasks`, đầu ra không được theo dõi. | Chuyển sang `@TaskAction`, `Copy`, `Sync`, `Delete` task phù hợp; khai báo input/output cho task tạo artifact. |
-| Gọi process bằng `ProcessBuilder`, `Runtime.exec` khi cấu hình | Công cụ ngoài được kích hoạt cho cả lệnh không liên quan; kết quả có thể khó tái tạo. | Dùng task `Exec`/`JavaExec` nếu mục đích chính là chạy process, hoặc một task type cụ thể; quản lý tham số, dữ liệu và output. |
-| Gọi API/network hoặc cập nhật database lúc áp dụng plugin hay đánh giá build script | Side effect có thể xảy ra nhiều lần, hoặc không xảy ra khi Configuration Cache hit. | Đưa thao tác triển khai/tải dữ liệu chủ động vào task chạy theo yêu cầu; không tự phát thực thi khi cấu hình. |
-| `println`, ghi log, gửi metric trong configuration mà kỳ vọng mỗi build đều phát sự kiện | Log/metric biến mất khi cache hit và không phản ánh việc task chạy. | Log tại task action nếu liên quan việc chạy task; với quan sát toàn build cần cơ chế lifecycle tương thích Configuration Cache. |
-| `System.getenv(...)`, `System.getProperty(...)`, `file(...).readText()` được gọi dày đặc tại configuration | Có thể tăng thời gian cấu hình và khiến cache bị vô hiệu hóa khi input thường xuyên đổi. | Ưu tiên `Provider` và truyền giá trị vào task input; chỉ đánh giá ở configuration khi giá trị thực sự quyết định task graph. |
-| Tính git commit bằng chạy `git` tại configuration cho mọi lệnh | Tốn process, có thể đổi giữa các lần, tăng input fingerprint. | Nếu commit chỉ cần để tạo artifact, truyền vào task qua provider hoặc ValueSource phù hợp; cân nhắc `providers.exec` khi output process thật sự là configuration input. |
-| `tasks.create`, hiện thực mọi task bằng `getByName`, các callback `all { ... }` chạy công việc nặng | Eager configuration, làm nhiều việc cho task không chạy. | Ưu tiên `tasks.register`, `tasks.named`, `configureEach`; **khối cấu hình trong các API này vẫn là configuration** nên chỉ thiết lập model. |
-| Đọc/ghi một thư mục chung từ nhiều task không khai báo quan hệ | Tác vụ tranh chấp output, nondeterministic, đặc biệt khi chạy song song. | Mỗi task có output riêng; nối producer–consumer bằng provider/`dependsOn` thích hợp; dùng Build Service để điều phối tài nguyên chia sẻ khi cần. |
+| `File.writeText`, `mkdirs`, `copy`, deleting directories at top level or in configuration callbacks | Writes/deletes files even on `help`/`tasks`; outputs are untracked. | Move to `@TaskAction`, or appropriate `Copy`, `Sync`, `Delete` tasks; declare inputs/outputs for artifact-producing tasks. |
+| Spawning processes via `ProcessBuilder`, `Runtime.exec` during configuration | External tools trigger even for unrelated commands; results may be unreproducible. | Use `Exec`/`JavaExec` tasks if the main goal is running a process, or a specific task type; manage arguments, data, and outputs. |
+| Calling APIs/network or updating databases when applying plugins or evaluating build scripts | Side effects may happen repeatedly, or vanish on a Configuration Cache hit. | Move proactive deployment/data-fetching operations into on-demand tasks; do not execute spontaneously during configuration. |
+| `println`, logging, emitting metrics in configuration expecting events on every build | Logs/metrics vanish on cache hits and do not reflect whether tasks ran. | Log in task actions if tied to task execution; for build-wide observation use Configuration Cache-compatible lifecycle mechanisms. |
+| Calling `System.getenv(...)`, `System.getProperty(...)`, `file(...).readText()` heavily during configuration | Can increase configuration time and invalidate cache whenever inputs change frequently. | Prefer `Provider` and pass values into task inputs; evaluate during configuration only when the value actually determines the task graph. |
+| Computing git commit by running `git` during configuration for every command | Spawns processes, may vary across runs, enlarges input fingerprint. | If the commit is only needed to produce an artifact, pass it to the task via an appropriate provider or `ValueSource`; consider `providers.exec` when process output truly is a configuration input. |
+| `tasks.create`, realizing every task via `getByName`, `all { ... }` callbacks doing heavy work | Eager configuration, doing work for tasks that never run. | Prefer `tasks.register`, `tasks.named`, `configureEach`; **configuration blocks in these APIs are still configuration**, so only build the model. |
+| Reading/writing a shared directory from multiple tasks without declared relationships | Tasks contend over outputs, non-deterministic, especially under parallel execution. | Give each task separate outputs; connect producer–consumer via providers/`dependsOn`; use a Build Service to coordinate shared resources when needed. |
 
-Không phải **mọi** hoạt động I/O trong configuration đều bị cấm. Chẳng hạn, Gradle có thể theo dõi trực tiếp việc đọc file, biến môi trường, system property hoặc kiểm tra sự tồn tại của file khi cấu hình và ghi chúng như **configuration inputs** để vô hiệu hóa Configuration Cache đúng lúc. Vấn đề cần đánh giá là: **có phải thực sự cần giá trị đó để quyết định cấu hình không**, hay chỉ cần khi một task thực thi? Nếu chỉ task dùng, nên đưa việc đọc vào task để thay đổi input không làm cấu hình cả build bị tính lại.
+Not **every** I/O operation in configuration is forbidden. For example, Gradle can directly track file reads, environment variables, system properties, or file existence checks during configuration and record them as **configuration inputs** to invalidate Configuration Cache appropriately. The question to evaluate is: **is that value actually needed to decide configuration**, or only when a task executes? If only a task uses it, move the read into the task so input changes do not force the entire build's configuration to recompute.
 
-Một ví dụ ngoại lệ hợp lệ: giá trị có thể phải được lấy sớm để quyết định plugin, project hoặc task graph. Khi đó không “chuyển hết sang `doLast`” một cách máy móc; hãy dùng cách cung cấp **configuration input có thể theo dõi** (chẳng hạn `ProviderFactory`/`ValueSource` phù hợp) và giữ bước cấu hình thuần túy.
+A valid exception: a value may need to be fetched early to decide plugins, projects, or the task graph. In that case, do not blindly "move everything into `doLast`"; use a mechanism providing **trackable configuration inputs** (such as an appropriate `ProviderFactory`/`ValueSource`) and keep the configuration step pure.
 
-## 7. Lazy configuration không tự động xóa side effect
+## 7. Lazy configuration does not automatically eliminate side effects
 
-Nhiều người nhầm `tasks.register` với “bên trong khối chỉ chạy tại execution”. Đây là hai đoạn hoàn toàn khác nhau:
+Many people confuse `tasks.register` with "code inside the block only runs at execution". These are two completely different sections:
 
 ~~~kotlin
 tasks.register("example") {
-    // Đây là task configuration, chạy khi task được hiện thực.
+    // This is task configuration, running when the task is realized.
     println("CONFIGURE example")
 
     doLast {
-        // Đây mới là task action, chạy trong execution khi cần.
+        // This is the task action, running during execution when needed.
         println("EXECUTE example")
     }
 }
 ~~~
 
-`tasks.register` làm **lười thời điểm hiện thực task**, nhưng vẫn tạo **khối cấu hình**. Nếu trong khối `tasks.register { ... }` gọi database, ghi file hoặc gọi process, đó vẫn là tác dụng phụ khi **task được cấu hình**, không phải task action. Lệnh `./gradlew :example --dry-run` có thể kích hoạt khối cấu hình để lập graph, dù bỏ qua mọi `doLast`.
+`tasks.register` makes **when the task is realized lazy**, yet still creates a **configuration block**. If code inside `tasks.register { ... }` calls a database, writes files, or spawns processes, that is still a side effect when **the task is configured**, not a task action. Running `./gradlew :example --dry-run` can trigger the configuration block to build the graph, even while skipping every `doLast`.
 
-Tương tự, các cơ chế `afterEvaluate` và callback cấu hình không phải phương án sửa tác dụng phụ. Di chuyển một lệnh viết file từ top-level sang `afterEvaluate` chỉ trì hoãn nó đến một thời điểm muộn hơn trong configuration. Nếu muốn tạo artifact, hãy lập một task với output thực sự; nếu cần dữ liệu trong configuration, hãy cung cấp dữ liệu một cách có kiểm soát và tránh ghi output từ đó.
+Similarly, `afterEvaluate` and configuration callbacks are not a fix for side effects. Moving a file write from top level into `afterEvaluate` merely delays it to a later point within configuration. If you want to generate an artifact, define a task with real outputs; if you need data during configuration, supply that data in a controlled manner and avoid writing outputs from there.
 
-### Không thay thế dữ liệu task bằng trạng thái toàn cục
+### Do not replace task data with global mutable state
 
-Một anti-pattern khác là đặt biến mutable bên ngoài task rồi để nhiều task đọc/ghi biến đó:
+Another anti-pattern is placing a mutable variable outside tasks and having multiple tasks read/write it:
 
 ~~~kotlin
-// Minh họa lỗi thiết kế: chia sẻ mutable state giữa các task
+// Design mistake illustration: sharing mutable state across tasks
 var generatedName = "default"
 
 tasks.register("setName") {
@@ -272,20 +272,20 @@ tasks.register("useName") {
 }
 ~~~
 
-Task graph không được khai báo phụ thuộc `useName` vào `setName`; thứ tự hành động không đảm bảo, và mutable state trong build script gây khó cho Configuration Cache/task isolation. Với dữ liệu được tạo ra bởi một task, tốt hơn là xuất ra **tệp có `@OutputFile`** rồi để task tiêu thụ khai báo **`@InputFile`** và phụ thuộc vào output provider. Nếu thực sự cần dùng tài nguyên dùng chung (như pool kết nối hoặc giới hạn tác vụ đồng thời), nghiên cứu **Shared Build Services**, không dựa vào biến mutable trong script.
+The task graph has no declared dependency from `useName` to `setName`; action ordering is unguaranteed, and mutable state in build scripts breaks Configuration Cache/task isolation. For data generated by a task, it is better to write to **a file with `@OutputFile`** and have the consuming task declare **`@InputFile`** and depend on the output provider. If you truly need a shared resource (such as a connection pool or concurrency limit), look into **Shared Build Services** rather than relying on mutable script variables.
 
-## 8. Đọc file, biến môi trường và Provider API đúng thời điểm
+## 8. Reading files, environment variables, and Provider API at the right time
 
-**Đọc file ngay khi cấu hình:**
+**Reading a file directly during configuration:**
 
 ~~~kotlin
-// Nếu config.txt thường xuyên đổi, lần đọc này trở thành configuration input.
+// If config.txt changes often, this read becomes a configuration input.
 val text = layout.projectDirectory.file("config.txt").asFile.readText()
 ~~~
 
-Đọc trực tiếp này **có thể được Gradle theo dõi** khi Configuration Cache hoạt động; không nên mô tả nó là hành vi luôn sai hoặc luôn không tương thích. Tuy nhiên, nếu thay đổi nội dung tệp chỉ ảnh hưởng một task, thực hiện việc đọc khi task chạy với `@InputFile` giúp thay đổi đó chỉ ảnh hưởng task liên quan, thay vì buộc cấu hình của toàn build bị đánh giá lại.
+This direct read **can be tracked by Gradle** when Configuration Cache is active; it should not be described as always illegal or always incompatible. However, if file content changes only affect one task, performing the read when the task runs with `@InputFile` scopes invalidation to that task instead of forcing the entire build's configuration to be re-evaluated.
 
-**Lấy provider thay vì lập tức truy xuất giá trị:**
+**Obtaining providers instead of immediately reading values:**
 
 ~~~kotlin
 val configText = providers.fileContents(
@@ -296,47 +296,47 @@ val buildLabel = providers.gradleProperty("label").orElse("local")
 val buildId = providers.environmentVariable("BUILD_ID")
 ~~~
 
-Các dòng này mô tả nguồn dữ liệu mà chưa chủ động gọi `get()` ở cấp top-level. Truyền provider cho `Property`/`RegularFileProperty` hoặc task input của task cần dữ liệu. Nếu viết `configText.get()` hoặc `buildId.get()` ngay trong configuration, việc đọc vẫn xảy ra sớm và có thể trở thành configuration input. Với Configuration Cache, một số chuỗi provider cũng có thể được Gradle tính trước khi lưu task graph; vì vậy **deferred API không có nghĩa mọi phép tính chắc chắn chỉ xảy ra trong action**. Hãy kiểm tra theo loại provider, nơi giá trị được truy cập và bài toán thực tế.
+These lines describe data sources without eagerly calling `get()` at top level. Pass the providers to `Property`/`RegularFileProperty` or inputs of the task needing the data. If you write `configText.get()` or `buildId.get()` directly during configuration, the read still happens early and can become a configuration input. With Configuration Cache, some provider chains may also be evaluated by Gradle before saving the task graph; thus **a deferred API does not guarantee every computation occurs strictly inside the action**. Verify based on the provider type, where the value is accessed, and the actual problem.
 
-Nguyên tắc chọn API:
+Rules for choosing APIs:
 
-- Dữ liệu là **đầu vào cho một task tạo output**: ưu tiên `@InputFile`/`@Input` và đọc từ `@TaskAction`; task cache/up-to-date có thể xác định chính xác.
-- Dữ liệu **quyết định cách cấu hình build**: dùng provider/`ValueSource` hoặc cơ chế Gradle hỗ trợ và cho phép Gradle theo dõi như configuration input.
-- Bí mật (token/password): không in ra log và không đưa vào file đã commit. Tùy mục đích, dùng Gradle credentials API hoặc provider từ Gradle property/environment; chú ý rằng giá trị được truy xuất lúc cấu hình có thể tham gia fingerprint/cache state. 
-- Không gọi `get()` sớm chỉ để “kiểm tra cho chắc”; thay vào đó, gắn provider vào thuộc tính của task và để Gradle quản lý thời điểm truy xuất khi có thể.
+- Data is **an input to an output-producing task**: prefer `@InputFile`/`@Input` and read inside `@TaskAction`; task caching/up-to-date checks can determine changes accurately.
+- Data **determines how the build is configured**: use providers/`ValueSource` or Gradle-supported mechanisms and let Gradle track it as a configuration input.
+- Secrets (tokens/passwords): do not log them and do not commit them to files. Depending on purpose, use Gradle credentials APIs or providers from Gradle properties/environment; note that values accessed at configuration time may participate in cache fingerprinting/state.
+- Do not call `get()` early just "to check for sure"; instead, bind providers to task properties and let Gradle manage evaluation timing whenever possible.
 
-## 9. Phân biệt Configuration Cache, Build Cache và tính đúng đắn
+## 9. Distinguishing Configuration Cache, Build Cache, and correctness
 
-| Cơ chế | Lưu cái gì? | Tác dụng phụ trong configuration gây vấn đề gì? |
+| Mechanism | What does it store? | What problem do configuration side effects cause? |
 | --- | --- | --- |
-| **Configuration Cache** | Kết quả cấu hình (task graph/trạng thái task và các dependency cấu hình) để bỏ qua cấu hình khi input cấu hình chưa đổi. | Hành động tạo file/gọi API ở configuration **không chạy trên cache hit**; dựa vào nó là không đáng tin. |
-| **Build Cache** | Output của task có khai báo đầu vào, đầu ra và đủ điều kiện cache. | File được ghi ở configuration không phải output do task quản lý nên không được cache đúng cách. |
-| **Up-to-date checks** | So sánh input/output của task với lần chạy trước. | Không thể suy ra chính xác việc có cần sinh lại file nếu code tạo file nằm ngoài action/task model. |
+| **Configuration Cache** | Configuration results (task graph/task state and configuration dependencies) to skip configuration when configuration inputs are unchanged. | File creation/API calls in configuration **do not run on a cache hit**; relying on them is unreliable. |
+| **Build Cache** | Outputs of tasks with declared inputs, outputs, and cache eligibility. | Files written during configuration are not task-managed outputs, so they are not cached properly. |
+| **Up-to-date checks** | Compares task inputs/outputs against the previous run. | Cannot accurately determine whether a file needs regeneration if the file-creation code sits outside the action/task model. |
 
-Ví dụ: nếu build script viết `build/generated/marker.txt` mỗi lần configuration, rồi task compile dùng file đó mà không khai báo phụ thuộc, cache và up-to-date checks có thể thấy nguồn đầu vào không nhất quán. Nếu bỏ đoạn ghi file khỏi configuration và giao cho task `writeMarker` có `@Input`/`@OutputFile`, Gradle có đủ thông tin để lên lịch task, kiểm tra thay đổi và dùng cache.
+For example: if a build script writes `build/generated/marker.txt` on every configuration, and a compile task uses that file without declaring a dependency, caching and up-to-date checks may see inconsistent input sources. Removing the file write from configuration and assigning it to a `writeMarker` task with `@Input`/`@OutputFile` gives Gradle the information needed to schedule the task, check changes, and use caching.
 
-**Quan trọng:** bật Configuration Cache không tự động sửa tác dụng phụ. Nó chỉ khiến sự khác biệt giữa cache miss và cache hit dễ bộc lộ hơn. Một build đúng phải không dựa vào side effect của configuration để hoàn thành task execution.
+**Important:** enabling Configuration Cache does not automatically fix side effects. It only exposes the divergence between cache misses and cache hits more clearly. A correct build must not rely on configuration-time side effects to complete task execution.
 
-Cũng cần phân biệt hai cách tránh việc chạy:
+Also distinguish two ways execution is avoided:
 
-- `--dry-run` tạo task graph và bỏ qua **task actions**; configuration có thể vẫn được chạy, vì vậy không bảo vệ khỏi side effect đặt ở configuration.
-- `--no-configuration-cache` buộc chạy configuration thay vì tái sử dụng cache; dùng cho thí nghiệm tái lập sự cố, **không phải sửa thiết kế**. `--rerun-tasks` yêu cầu thực thi lại task actions (thay vì dùng trạng thái up-to-date), nhưng không đồng nghĩa buộc Configuration Cache miss.
+- `--dry-run` builds the task graph and skips **task actions**; configuration can still run, so it does not protect against side effects placed in configuration.
+- `--no-configuration-cache` forces running configuration instead of reusing cache; use it for experiments reproducing issues, **not as a design fix**. `--rerun-tasks` requests re-executing task actions (instead of using up-to-date state), yet does not mean forcing a Configuration Cache miss.
 
-## 10. Quy trình dò và loại bỏ tác dụng phụ
+## 10. Process for detecting and eliminating side effects
 
-Thực hiện theo thứ tự sau trên một nhánh hoặc thư mục thử nghiệm phù hợp; với task có ảnh hưởng bên ngoài, không chạy thử trên môi trường production khi chưa hiểu tác động của nó.
+Follow this sequence on an appropriate branch or test directory; for tasks with external effects, do not test against production environments until you understand their impact.
 
-1. **Xác định dấu hiệu:** file bị ghi khi gọi `help`; lệnh triển khai chạy khi gọi `tasks`; build chậm trước khi task thực thi; log cấu hình biến mất ở lần build thứ hai; kết quả khác nhau giữa cache hit và miss.
-2. **Tìm nơi phát sinh:** rà soát cấp top-level trong `settings.gradle(.kts)`/`build.gradle(.kts)`, mã plugin, `buildSrc`/included build logic, `tasks.register { }`/`configureEach { }`/`afterEvaluate { }`. Tìm các lời gọi I/O, process, network, mutable state và `get()` trên provider.
-3. **Phân loại:** thao tác này cần **quyết định mô hình cấu hình** hay tạo **artifact/tác động tại lúc thực thi**? Nếu loại thứ hai, chuyển vào task action.
-4. **Thiết kế task:** chọn task built-in (`Copy`, `Sync`, `Delete`, `Exec`, `JavaExec`) hoặc custom task type. Khai báo `@Input`, `@InputFile`, `@OutputFile`, `@OutputDirectory` đúng theo hành vi; file output nên nằm trong `layout.buildDirectory`.
-5. **Nối dependency:** task cần kết quả phải sử dụng provider output của task tạo dữ liệu, hoặc khai báo `dependsOn` tường minh. Không trông chờ thứ tự ngẫu nhiên hoặc side effect từ bước cấu hình.
-6. **Kiểm thử nhiệm vụ không liên quan:** gọi `./gradlew help --no-configuration-cache` và `./gradlew tasks --no-configuration-cache`, xác nhận artifact/task action ngoài dự kiến **không** xảy ra.
-7. **Kiểm thử task thực sự:** chạy task sinh output, xác minh nội dung file; chạy lại không đổi để quan sát `UP-TO-DATE`; thay đổi input để xác nhận file được cập nhật.
-8. **Kiểm thử Configuration Cache:** chạy cùng tập task hai lần với `--configuration-cache`; xem thông báo đã lưu/tái sử dụng cache hay các vấn đề không tương thích; xác nhận output và ý nghĩa của build không đổi.
-9. **Kiểm tra task graph:** dùng `--dry-run` để xác nhận task producer được đưa vào graph khi consumer cần. Nếu side effect vẫn xuất hiện ở dry-run, tìm lại mã thực thi trong configuration.
+1. **Identify symptoms:** files written when calling `help`; deployment commands running when calling `tasks`; slow builds before tasks execute; configuration logs disappearing on the second build; different results between cache hit and miss.
+2. **Locate the source:** audit top-level code in `settings.gradle(.kts)`/`build.gradle(.kts)`, plugin code, `buildSrc`/included build logic, `tasks.register { }`/`configureEach { }`/`afterEvaluate { }`. Look for I/O, process, network, mutable state, and `get()` calls on providers.
+3. **Classify:** does this operation need to **determine the configuration model** or produce **execution-time artifacts/effects**? If the latter, move it into a task action.
+4. **Design the task:** pick a built-in task (`Copy`, `Sync`, `Delete`, `Exec`, `JavaExec`) or a custom task type. Declare `@Input`, `@InputFile`, `@OutputFile`, `@OutputDirectory` matching behavior; output files should reside under `layout.buildDirectory`.
+5. **Wire dependencies:** tasks needing the result must consume the producer task's output provider, or declare an explicit `dependsOn`. Do not rely on accidental ordering or configuration-step side effects.
+6. **Test unrelated tasks:** run `./gradlew help --no-configuration-cache` and `./gradlew tasks --no-configuration-cache`, confirming unintended artifacts/task actions do **not** happen.
+7. **Test the actual task:** run the output-producing task and verify file contents; re-run unchanged to observe `UP-TO-DATE`; change input to confirm the file updates.
+8. **Test Configuration Cache:** run the same task set twice with `--configuration-cache`; inspect stored/reused cache messages or incompatibility issues; confirm build outputs and semantics do not change.
+9. **Verify the task graph:** use `--dry-run` to confirm the producer task enters the graph when the consumer needs it. If side effects still appear during dry-run, search again for code executing during configuration.
 
-Lệnh tham khảo:
+Reference commands:
 
 ~~~bash
 ./gradlew help --no-configuration-cache
@@ -347,68 +347,68 @@ Lệnh tham khảo:
 ./gradlew writeMarker -Pmessage="Updated" --configuration-cache
 ~~~
 
-Gradle có thể tạo những file **nội bộ** như cache/log phục vụ chính công cụ; bài toán ở đây là ngăn **artifact nghiệp vụ, tác vụ bên ngoài và mutation không khai báo của build logic** khi chỉ đang cấu hình. Đừng kết luận build sai chỉ vì thư mục `.gradle` hoặc log của daemon thay đổi.
+Gradle may create **internal** files such as caches/logs for the tool itself; the issue here is preventing **business artifacts, external operations, and undeclared mutations by build logic** while merely configuring. Do not conclude a build is broken simply because `.gradle` or daemon logs change.
 
-## 11. Lưu ý nâng cao: task graph, dependency và tài nguyên dùng chung
+## 11. Advanced notes: task graph, dependencies, and shared resources
 
-Một số tác dụng phụ ở configuration xuất phát từ việc dùng nó làm “bộ điều phối thủ công”:
+Some configuration-time side effects arise from using configuration as a "manual orchestrator":
 
 ~~~kotlin
-// Không nên: sinh dữ liệu lúc cấu hình với mong muốn task khác tự dùng.
+// Do not: generate data at configuration time expecting another task to use it implicitly.
 val output = layout.buildDirectory.file("generated/data.txt").get().asFile
 output.parentFile.mkdirs()
 output.writeText("data")
 ~~~
 
-Thay vì vậy, cần cho **producer task** sở hữu `@OutputFile`, **consumer task** khai báo `@InputFile` và trỏ đến output của producer. Một file property được set từ task output provider có thể mang thông tin dependency để Gradle sắp xếp thứ tự; với trường hợp không tự suy luận được, thiết lập `dependsOn` rõ ràng. Việc này làm task graph thể hiện chính xác công việc bắt buộc và tránh kết quả tình cờ từ thứ tự cấu hình.
+Instead, have the **producer task** own `@OutputFile`, and the **consumer task** declare `@InputFile` pointing to the producer's output. A file property set from a task output provider can carry dependency metadata so Gradle orders execution; when it cannot be inferred automatically, establish an explicit `dependsOn`. This makes the task graph accurately reflect mandatory work and avoids accidental outcomes from configuration order.
 
-Khi nhiều task cần dùng tài nguyên chung như cổng mạng, service hoặc pool kết nối, đừng tạo kết nối trong mỗi build script hay giữ biến static/mutable toàn cục rồi phụ thuộc vào thứ tự task. **Shared Build Service** là cơ chế Gradle hỗ trợ để chia sẻ và quản lý tài nguyên trong execution, kể cả giới hạn số task đồng thời khi cần. Task phải mô tả input/output và quan hệ phụ thuộc đủ rõ để Gradle có thể chạy song song an toàn.
+When multiple tasks share a resource such as a network port, service, or connection pool, do not create connections in each build script or store global static/mutable variables relying on task order. **Shared Build Service** is the Gradle-supported mechanism for sharing and managing resources during execution, including limiting concurrent tasks when needed. Tasks must describe inputs/outputs and dependencies clearly enough for Gradle to run safely in parallel.
 
-Nếu cần giám sát sự kiện hoàn thành task, tránh phụ thuộc các callback lifecycle cũ vốn không chạy lại khi Configuration Cache được tái sử dụng. Với plugin có nhu cầu loại này, xem cơ chế Build Service gắn `OperationCompletionListener` theo tài liệu Configuration Cache chính thức.
+If you need to monitor task completion events, avoid relying on legacy lifecycle callbacks that do not re-run when Configuration Cache is reused. For plugins with this requirement, consult the Build Service mechanism with `OperationCompletionListener` in the official Configuration Cache documentation.
 
-## 12. Những hiểu nhầm thường gặp
+## 12. Common misconceptions
 
-| Nhận định sai | Giải thích đúng |
+| Misconception | Accurate explanation |
 | --- | --- |
-| “`tasks.register { }` là execution.” | Chỉ các `doFirst`/`doLast` hoặc `@TaskAction` là task actions. Khối configure của `tasks.register` vẫn thuộc configuration khi được hiện thực. |
-| “Chuyển I/O vào `afterEvaluate` là hết side effect.” | `afterEvaluate` vẫn là configuration; phải chuyển công việc tạo artifact sang task. |
-| “`./gradlew help` không làm gì ngoài in trợ giúp.” | Khi không tái sử dụng Configuration Cache, Gradle vẫn đánh giá build logic; side effect trong cấu hình có thể xuất hiện. |
-| “`--dry-run` sẽ ngăn mọi đoạn mã tự chạy.” | Nó bỏ qua task actions nhưng configuration vẫn có thể diễn ra. |
-| “Mọi đọc tệp/biến môi trường tại configuration đều không tương thích Configuration Cache.” | Gradle có cơ chế theo dõi nhiều loại configuration input này; tác động chính là chi phí/invalidation và đúng thời điểm sử dụng. |
-| “Có `@TaskAction` là Gradle tự biết mọi input/output.” | Cần khai báo `@Input`/`@InputFile`/`@OutputFile` hoặc API tương ứng; side effect ngoài output khai báo vẫn khó cache. |
-| “Cache hit sẽ chạy lại đoạn ghi file trong build script.” | Configuration Cache hit bỏ qua việc đánh giá build script, nên không thể dựa vào việc ghi file trong giai đoạn cấu hình. |
-| “Task chạy thêm file ở một module khác chắc do configuration.” | Có thể do task dependency graph. Kiểm tra `--dry-run` và input/output dependency, không suy luận từ log riêng lẻ. |
-| “Cứ bật `--rerun-tasks` là configuration chắc chắn chạy lại.” | `--rerun-tasks` chủ yếu điều khiển thực thi task; cần `--no-configuration-cache` để loại việc tái sử dụng Configuration Cache khỏi thử nghiệm. |
+| "`tasks.register { }` is execution." | Only `doFirst`/`doLast` or `@TaskAction` are task actions. The configuration block of `tasks.register` still belongs to configuration when realized. |
+| "Moving I/O into `afterEvaluate` eliminates side effects." | `afterEvaluate` is still configuration; artifact-generating work must move into a task. |
+| "`./gradlew help` does nothing besides printing help." | When Configuration Cache is not reused, Gradle still evaluates build logic; side effects in configuration can appear. |
+| "`--dry-run` stops all code from running on its own." | It skips task actions, yet configuration can still execute. |
+| "Every file/env read in configuration is incompatible with Configuration Cache." | Gradle has mechanisms tracking many such configuration inputs; the primary impact is cost/invalidation and proper usage timing. |
+| "Having `@TaskAction` makes Gradle automatically know all inputs/outputs." | You must declare `@Input`/`@InputFile`/`@OutputFile` or corresponding APIs; side effects outside declared outputs remain hard to cache. |
+| "A cache hit re-runs the file-writing snippet in the build script." | A Configuration Cache hit skips evaluating build scripts, so you cannot rely on file writes during the configuration phase. |
+| "A task running extra files in another module must be caused by configuration." | It may be due to the task dependency graph. Check `--dry-run` and input/output dependencies rather than guessing from isolated logs. |
+| "Passing `--rerun-tasks` guarantees configuration re-runs." | `--rerun-tasks` primarily controls task execution; `--no-configuration-cache` is needed to exclude Configuration Cache reuse from an experiment. |
 
-## 13. Checklist trước khi chốt thay đổi
+## 13. Checklist before finalizing changes
 
-- [ ] Chức năng của `settings.gradle(.kts)`/`build.gradle(.kts)` ở configuration là thiết lập **mô hình**, không tự sinh artifact nghiệp vụ.
-- [ ] Việc ghi file, gọi process, gọi API và cập nhật dữ liệu được đặt trong task action phù hợp.
-- [ ] Các task tạo output khai báo input và output, không phụ thuộc mutable state của build script.
-- [ ] `tasks.register`/`configureEach` được dùng lazy, nhưng các khối cấu hình không chứa tác dụng phụ bất ngờ.
-- [ ] Không dùng `Project`/`Settings`/`Gradle` từ task action khi cần tương thích Configuration Cache; dữ liệu được chuyển qua typed properties/provider.
-- [ ] Đọc file và biến môi trường đúng lúc; nếu chỉ một task cần thì biến thành input của task.
-- [ ] `help`, `tasks` và `--dry-run` không kích hoạt tạo/sửa artifact nghiệp vụ.
-- [ ] Chạy task lần đầu tạo kết quả đúng; chạy lại không đổi có thể `UP-TO-DATE`; thay đổi input khiến kết quả được tái tạo.
-- [ ] Chạy cùng task hai lần với Configuration Cache không thay đổi ý nghĩa build; không phụ thuộc log hay side effect configuration.
-- [ ] Các task cùng đọc/ghi dữ liệu có dependency và đường dẫn output đúng; tránh xung đột khi chạy song song.
+- [ ] The role of `settings.gradle(.kts)`/`build.gradle(.kts)` in configuration is setting up the **model**, not generating business artifacts directly.
+- [ ] File writes, process invocations, API calls, and data mutations are placed in appropriate task actions.
+- [ ] Output-producing tasks declare inputs and outputs and do not depend on mutable state in the build script.
+- [ ] `tasks.register`/`configureEach` are used lazily, and configuration blocks contain no unexpected side effects.
+- [ ] `Project`/`Settings`/`Gradle` are not used inside task actions when Configuration Cache compatibility is needed; data flows via typed properties/providers.
+- [ ] Files and environment variables are read at the right time; if only one task needs them, make them task inputs.
+- [ ] `help`, `tasks`, and `--dry-run` do not trigger creating/modifying business artifacts.
+- [ ] First task run produces the expected result; re-running unchanged can be `UP-TO-DATE`; changing inputs regenerates outputs.
+- [ ] Running the same tasks twice with Configuration Cache preserves build semantics; no reliance on configuration logs or side effects.
+- [ ] Tasks reading/writing data have accurate dependencies and output paths, avoiding conflicts under parallel execution.
 
-## 14. Tự kiểm tra
+## 14. Self-check
 
-1. Tại sao `file("x.txt").writeText("...")` ở top-level `build.gradle.kts` nguy hiểm? **Vì chạy ở configuration**, kể cả khi task đích không cần file, và có thể không chạy khi Configuration Cache hit.
-2. Có an toàn hơn nếu chuyển lời gọi trên vào `tasks.register("x") { ... }` nhưng đặt ngoài `doLast`? **Chưa**: khi task được cấu hình, lời gọi vẫn là configuration.
-3. Cần đặt chỗ ghi file ở đâu? **`@TaskAction` hoặc `doLast`**, với input/output được khai báo và task chỉ chạy khi cần.
-4. Vì sao `@OutputFile` quan trọng? Nó cho Gradle biết output thuộc task, hỗ trợ up-to-date checking, caching và quản lý dependency.
-5. `./gradlew help --dry-run` có bảo đảm không xảy ra side effect ở configuration? **Không**: dry-run bỏ qua task actions, không ngăn mã cấu hình.
-6. Đọc biến môi trường tại configuration có luôn làm Configuration Cache báo lỗi không? **Không**: Gradle có thể theo dõi biến này là configuration input; vẫn nên trì hoãn nếu chỉ task dùng.
-7. Nếu cần sinh file A trước khi task B đọc, làm cách nào? **Tạo A bằng producer task có output khai báo, khai báo input tương ứng cho consumer B và nối task dependency**, thay vì viết file A từ build script khi cấu hình.
-8. Vì sao một build có thể chạy đúng khi Configuration Cache miss nhưng sai khi hit? Vì logic phụ thuộc **tác dụng phụ configuration** đã không được chạy lại trên cache hit.
+1. Why is top-level `file("x.txt").writeText("...")` in `build.gradle.kts` dangerous? **Because it runs during configuration**, even when the target task does not need the file, and may not run on a Configuration Cache hit.
+2. Is it safer to move that call into `tasks.register("x") { ... }` while keeping it outside `doLast`? **No**: when the task is configured, that call is still configuration.
+3. Where should file writing be placed? **`@TaskAction` or `doLast`**, with declared inputs/outputs and the task running only when needed.
+4. Why is `@OutputFile` important? It tells Gradle which outputs belong to the task, enabling up-to-date checks, caching, and dependency management.
+5. Does `./gradlew help --dry-run` guarantee no configuration-time side effects occur? **No**: dry-run skips task actions, not configuration code.
+6. Does reading an environment variable during configuration always make Configuration Cache fail? **No**: Gradle can track it as a configuration input; still prefer deferring if only a task uses it.
+7. If file A must be generated before task B reads it, how should this be done? **Generate A in a producer task with declared output, declare the corresponding input on consumer B, and wire the task dependency**, instead of writing file A from the build script during configuration.
+8. Why can a build succeed on a Configuration Cache miss yet fail on a hit? Because logic relied on **configuration side effects** that were not re-executed on the cache hit.
 
-## Tài liệu Gradle chính thức
+## Official Gradle documentation
 
 - [Build Lifecycle](https://docs.gradle.org/current/userguide/build_lifecycle.html): initialization, configuration, execution, task graph.
-- [Implementing Custom Tasks](https://docs.gradle.org/current/userguide/implementing_custom_tasks.html): `@TaskAction`, `doLast`, typed inputs/outputs và incremental behavior.
-- [Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): bỏ qua configuration trên cache hit, inputs cấu hình, task isolation, giới hạn và tối ưu.
-- [Configuration Cache Requirements](https://docs.gradle.org/current/userguide/configuration_cache_requirements.html): đọc file ở configuration, provider, API không được truy cập từ task action và các vấn đề tương thích.
-- [Best Practices for Performance](https://docs.gradle.org/current/userguide/best_practices_performance.html): lazy configuration, tối ưu hóa task và cache.
-- [Lazy Configuration](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html): `tasks.register`, `tasks.named` và cấu hình task khi cần.
+- [Implementing Custom Tasks](https://docs.gradle.org/current/userguide/implementing_custom_tasks.html): `@TaskAction`, `doLast`, typed inputs/outputs, and incremental behavior.
+- [Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): skipping configuration on cache hits, configuration inputs, task isolation, limits, and optimizations.
+- [Configuration Cache Requirements](https://docs.gradle.org/current/userguide/configuration_cache_requirements.html): reading files in configuration, providers, APIs inaccessible from task actions, and compatibility issues.
+- [Best Practices for Performance](https://docs.gradle.org/current/userguide/best_practices_performance.html): lazy configuration, task optimization, and caching.
+- [Lazy Configuration](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html): `tasks.register`, `tasks.named`, and configuring tasks on demand.

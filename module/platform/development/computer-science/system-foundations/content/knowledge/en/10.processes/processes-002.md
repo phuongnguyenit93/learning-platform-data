@@ -1,270 +1,270 @@
-# Không gian địa chỉ riêng, tài nguyên riêng và tài nguyên dùng chung
+# Private Address Space, Private Resources, and Shared Resources
 
-Một hệ điều hành có thể chạy hàng chục hoặc hàng trăm tiến trình cùng lúc. Trình duyệt, trình soạn thảo, dịch vụ nền và terminal đều có thể hoạt động song song, nhưng một chương trình không được tùy ý đọc hoặc ghi biến nội bộ của chương trình khác. Nếu mọi tiến trình đều truy cập tự do cùng một vùng nhớ, lỗi trong một ứng dụng có thể làm hỏng dữ liệu của toàn hệ thống.
+An operating system can run dozens or hundreds of processes simultaneously. A browser, a text editor, background services, and a terminal can all operate in parallel, yet one program must not arbitrarily read or write the internal variables of another program. If every process could freely access the same memory region, a bug in one application could corrupt data across the entire system.
 
-Để giải quyết vấn đề đó, hệ điều hành tổ chức **mỗi tiến trình trong một không gian địa chỉ ảo riêng**, quản lý tài nguyên gắn với tiến trình và cung cấp các cơ chế chia sẻ có kiểm soát. Tuy vậy, “riêng” không có nghĩa mọi byte hoặc mọi tài nguyên vật lý đều phải có bản sao độc lập; nhiều tiến trình có thể cùng dùng một trang mã thư viện, cùng mở một tệp hoặc cùng ánh xạ một vùng bộ nhớ được chia sẻ.
+To solve this problem, the operating system organizes **each process in its own virtual address space**, manages resources associated with the process, and provides controlled sharing mechanisms. However, "private" does not mean every byte or every physical resource must have an independent copy; multiple processes can share a library code page, open the same file, or map a shared memory region.
 
-Bài học giải thích ranh giới giữa không gian địa chỉ riêng, trạng thái riêng và tài nguyên dùng chung; cách hệ điều hành tạo, kế thừa và thu hồi chúng; cũng như những hệ quả đối với bảo vệ bộ nhớ, hiệu năng, giao tiếp và độ tin cậy.
+This lesson explains the boundary between private address space, private state, and shared resources; how the operating system creates, inherits, and reclaims them; and the implications for memory protection, performance, communication, and reliability.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích không gian địa chỉ ảo riêng và phân biệt địa chỉ ảo với địa chỉ vật lý.
-2. Nhận diện trạng thái, bộ nhớ và tài nguyên thường gắn với một tiến trình.
-3. Phân biệt bảng mô tả tệp của tiến trình với đối tượng tệp hoặc trạng thái mở được dùng chung.
-4. Giải thích vì sao các tiến trình có thể dùng chung trang mã, tệp, bộ nhớ ánh xạ hoặc đối tượng kernel.
-5. Mô tả hành vi cơ bản của fork, exec và copy-on-write trên hệ Unix/Linux.
-6. Phân biệt tài nguyên dùng chung giữa các luồng trong một tiến trình với tài nguyên giữa nhiều tiến trình.
-7. Đánh giá rủi ro khi chia sẻ dữ liệu và lựa chọn cơ chế bảo vệ, đồng bộ hoặc IPC phù hợp.
+1. Explain a private virtual address space and distinguish virtual addresses from physical addresses.
+2. Identify state, memory, and resources typically associated with a process.
+3. Distinguish a process's file descriptor table from a shared kernel file object or open file state.
+4. Explain why processes can share code pages, files, mapped memory, or kernel objects.
+5. Describe the basic behavior of `fork`, `exec`, and copy-on-write on Unix/Linux systems.
+6. Distinguish resources shared among threads within a single process from resources shared across multiple processes.
+7. Assess risks when sharing data and choose appropriate protection, synchronization, or IPC mechanisms.
 
-## 1. Tiến trình và ranh giới cô lập
+## 1. Processes and Isolation Boundaries
 
-### 1.1. Tiến trình là một môi trường thực thi được quản lý
+### 1.1. A Process Is a Managed Execution Environment
 
-**Tiến trình (process)** là một thực thể thực thi do hệ điều hành quản lý. Nó có trạng thái chạy, một hoặc nhiều luồng, không gian địa chỉ ảo, thông tin bảo mật và các tham chiếu đến tài nguyên hệ thống. Một chương trình là mã và dữ liệu được lưu trữ; tiến trình là một lần thực thi chương trình cùng trạng thái và tài nguyên cần cho lần thực thi đó.
+A **process** is an execution entity managed by the operating system. It has a running state, one or more threads, a virtual address space, security information, and references to system resources. A program is stored code and data; a process is an execution of that program along with the state and resources needed for that execution.
 
-Ví dụ, mở hai cửa sổ của một trình soạn thảo có thể tạo một hoặc nhiều tiến trình tùy kiến trúc ứng dụng. Mỗi tiến trình có thể có vùng nhớ riêng, trạng thái tài liệu riêng và các tệp đang mở riêng. Nếu hai tiến trình cần trao đổi nội dung, chúng phải dùng một cơ chế được thiết kế cho việc đó.
+For example, opening two windows of a text editor may create one or more processes depending on the application architecture. Each process can have its own memory regions, document state, and open files. If two processes need to exchange content, they must use a mechanism designed for that purpose.
 
-Một hệ điều hành thường quản lý các thông tin như:
+An operating system typically manages information such as:
 
-- Mã định danh tiến trình (PID) và quan hệ cha/con.
-- Trạng thái thực thi và thông tin lập lịch.
-- Các luồng cùng trạng thái thanh ghi/ngăn xếp của từng luồng.
-- Không gian địa chỉ ảo và các vùng nhớ được ánh xạ.
-- Tham chiếu đến tệp, socket, pipe và các đối tượng kernel.
-- Thông tin người dùng, nhóm, quyền truy cập và giới hạn tài nguyên.
-- Thông tin thống kê, thời gian CPU và mức sử dụng tài nguyên.
+- Process identifier (PID) and parent/child relationships.
+- Execution state and scheduling information.
+- Threads along with each thread's register/stack state.
+- Virtual address space and mapped memory regions.
+- References to files, sockets, pipes, and kernel objects.
+- User, group, access permissions, and resource limit information.
+- Statistics, CPU time, and resource usage levels.
 
-Các chi tiết cấu trúc khác nhau giữa Linux, Windows, macOS và các hệ điều hành khác. Mô hình chung là hệ điều hành theo dõi trạng thái tiến trình, bảo vệ tài nguyên và quyết định tiến trình được sử dụng tài nguyên nào.
+Structural details vary among Linux, Windows, macOS, and other operating systems. The common model is that the operating system tracks process state, protects resources, and decides which resources a process may use.
 
-### 1.2. Vì sao cần không gian địa chỉ riêng?
+### 1.2. Why Is a Private Address Space Needed?
 
-**Không gian địa chỉ ảo (virtual address space)** là tập hợp các địa chỉ mà một tiến trình có thể sử dụng trong quá trình thực thi. CPU phát sinh địa chỉ ảo khi chạy lệnh; phần cứng quản lý bộ nhớ (MMU) phối hợp với bảng trang do hệ điều hành thiết lập để chuyển địa chỉ đó thành vị trí bộ nhớ vật lý hoặc phát sinh lỗi trang nếu ánh xạ không hợp lệ.
+A **virtual address space** is the set of addresses that a process can use during execution. The CPU generates virtual addresses when executing instructions; the memory management unit (MMU) cooperates with page tables configured by the operating system to translate those addresses into physical memory locations or raise a page fault if the mapping is invalid.
 
-Mỗi tiến trình thường có một không gian địa chỉ ảo riêng. Vì vậy, cùng một địa chỉ ảo trong hai tiến trình không mặc nhiên trỏ đến cùng một vùng nhớ vật lý.
+Each process typically has its own virtual address space. Therefore, the same virtual address in two processes does not inherently point to the same physical memory region.
 
 ~~~text
-Tiến trình A                         Tiến trình B
-Không gian địa chỉ A                 Không gian địa chỉ B
+Process A                            Process B
+Address space A                      Address space B
 
-0x1000 ──> trang A1                  0x1000 ──> trang B1
-0x2000 ──> trang A2                  0x2000 ──> trang B2
-0x3000 ──> thư viện dùng chung       0x7000 ──> thư viện dùng chung
+0x1000 ──> page A1                   0x1000 ──> page B1
+0x2000 ──> page A2                   0x2000 ──> page B2
+0x3000 ──> shared library            0x7000 ──> shared library
              │                                  │
              └──────────┬───────────────────────┘
                         ▼
-              Trang vật lý chứa mã thư viện
-              được ánh xạ vào cả hai tiến trình
+              Physical page containing library code
+              mapped into both processes
 ~~~
 
-Sơ đồ minh họa hai ý:
+The diagram illustrates two ideas:
 
-- Địa chỉ ảo 0x1000 của A và B có thể ánh xạ đến các trang vật lý khác nhau.
-- Một vùng mã thư viện có thể được ánh xạ tại các địa chỉ ảo khác nhau trong hai tiến trình nhưng cùng trỏ đến trang vật lý chứa mã thư viện.
+- Virtual address `0x1000` in A and B can map to different physical pages.
+- A library code region can be mapped at different virtual addresses in two processes while pointing to the same physical page containing the library code.
 
-**Địa chỉ ảo là góc nhìn của tiến trình; địa chỉ vật lý là vị trí trong bộ nhớ được phần cứng quản lý.** Không nên suy ra hai tiến trình dùng chung dữ liệu chỉ vì chúng in ra cùng một địa chỉ con trỏ, hoặc cho rằng địa chỉ ảo giống nhau đồng nghĩa dữ liệu giống nhau.
+**A virtual address is the process's view; a physical address is the location in memory managed by hardware.** You should not deduce that two processes share data simply because they print the same pointer address, or assume that identical virtual addresses mean identical data.
 
-### 1.3. Lợi ích của cô lập bộ nhớ
+### 1.3. Benefits of Memory Isolation
 
-Không gian địa chỉ riêng cung cấp một ranh giới bảo vệ quan trọng:
+A private address space provides an important protection boundary:
 
-- **Ngăn truy cập tùy tiện:** tiến trình A không thể trực tiếp đọc/ghi trang riêng của B nếu không có ánh xạ hoặc quyền thích hợp.
-- **Phát hiện truy cập sai:** truy cập đến địa chỉ không hợp lệ hoặc không có quyền có thể gây page fault và khiến hệ điều hành báo lỗi cho tiến trình.
-- **Cho phép tái sử dụng địa chỉ:** nhiều tiến trình có thể dùng cùng dải địa chỉ ảo mà không xung đột.
-- **Hỗ trợ quản lý bộ nhớ:** hệ điều hành có thể ánh xạ, bỏ ánh xạ, cấp phát và thu hồi trang theo vòng đời tiến trình.
-- **Giảm phạm vi sự cố:** lỗi ghi ngoài vùng nhớ của một tiến trình thường không trực tiếp ghi đè dữ liệu riêng của tiến trình khác.
+- **Prevents arbitrary access:** Process A cannot directly read/write B's private pages without an appropriate mapping and permissions.
+- **Detects invalid access:** Accessing an invalid or unpermitted address can trigger a page fault and cause the operating system to signal an error to the process.
+- **Allows address reuse:** Multiple processes can use the same range of virtual addresses without conflict.
+- **Supports memory management:** The operating system can map, unmap, allocate, and reclaim pages according to the process lifecycle.
+- **Reduces fault blast radius:** An out-of-bounds write bug in one process generally does not directly overwrite another process's private data.
 
-Cô lập bộ nhớ không có nghĩa ứng dụng được bảo vệ khỏi mọi lỗi. Tiến trình vẫn có thể làm hỏng dữ liệu của chính nó, làm cạn tài nguyên hệ thống, gửi dữ liệu độc hại qua IPC hoặc khai thác lỗ hổng của kernel. Ranh giới này là một lớp bảo vệ quan trọng trong kiến trúc nhiều lớp.
+Memory isolation does not mean an application is protected from all bugs. A process can still corrupt its own data, exhaust system resources, send malicious data over IPC, or exploit kernel vulnerabilities. This boundary is one important layer of defense in a multi-layered architecture.
 
-## 2. Những vùng thường có trong không gian địa chỉ
+## 2. Common Regions in an Address Space
 
-Một tiến trình có thể có nhiều vùng ánh xạ. Sơ đồ dưới đây là mô hình khái quát, không phải bố cục cố định cho mọi kiến trúc hay hệ điều hành.
+A process can have multiple mapped regions. The diagram below is a generalized model, not a fixed layout for every architecture or operating system.
 
 ~~~text
-Không gian địa chỉ ảo của một tiến trình
+Virtual address space of a process
 ┌──────────────────────────────────────┐
-│ Vùng ánh xạ hệ thống / thư viện       │
+│ System / library mapped region       │
 ├──────────────────────────────────────┤
-│ Stack của luồng                       │
-│ (mỗi luồng có stack riêng)            │
+│ Thread stack                         │
+│ (each thread has its own stack)      │
 ├──────────────────────────────────────┤
 │                                      │
 │ Heap                                 │
-│ (cấp phát động)                       │
+│ (dynamic allocation)                 │
 │                                      │
 ├──────────────────────────────────────┤
-│ Vùng dữ liệu tĩnh                     │
-│ (global, static)                      │
+│ Static data region                   │
+│ (global, static)                     │
 ├──────────────────────────────────────┤
-│ Vùng mã lệnh                          │
-│ (text/code)                           │
+│ Code region                          │
+│ (text/code)                          │
 └──────────────────────────────────────┘
-Địa chỉ tăng/giảm và vị trí cụ thể tùy nền tảng
+Growth direction and exact layout depend on platform
 ~~~
 
-Các vùng thường được mô tả như sau:
+These regions are commonly described as follows:
 
-| Vùng | Chứa gì? | Đặc điểm |
+| Region | What does it contain? | Characteristics |
 | --- | --- | --- |
-| **Code/Text** | Lệnh máy của chương trình | Thường có quyền đọc/thực thi; có thể được ánh xạ dùng chung nếu không cần sửa |
-| **Data/BSS** | Biến toàn cục, biến static và dữ liệu khởi tạo/không khởi tạo | Thường có thể đọc/ghi; trạng thái logic thuộc tiến trình |
-| **Heap** | Đối tượng cấp phát động | Được runtime hoặc allocator quản lý; thường tăng/giảm theo nhu cầu |
-| **Stack** | Khung gọi hàm, biến cục bộ và trạng thái gọi | Mỗi luồng thường có stack riêng |
-| **Memory-mapped region** | Tệp ánh xạ, thư viện chia sẻ, shared memory và vùng ánh xạ khác | Có thể là riêng hoặc dùng chung tùy đối tượng và cờ ánh xạ |
+| **Code/Text** | Machine instructions of the program | Typically read/execute permissions; can be mapped shared if modification is not needed |
+| **Data/BSS** | Global variables, static variables, and initialized/uninitialized data | Typically readable/writable; logical state belongs to the process |
+| **Heap** | Dynamically allocated objects | Managed by the runtime or allocator; typically grows/shrinks on demand |
+| **Stack** | Call frames, local variables, and call state | Each thread typically has its own stack |
+| **Memory-mapped region** | Mapped files, shared libraries, shared memory, and other mappings | Can be private or shared depending on the object and mapping flags |
 
-Một tiến trình có nhiều luồng thường chia sẻ code, dữ liệu toàn cục, heap và các vùng ánh xạ của tiến trình; mỗi luồng có stack và trạng thái thanh ghi riêng. Đó là một khác biệt quan trọng giữa **tiến trình** và **luồng**.
+A process with multiple threads typically shares code, global data, heap, and mapped regions of the process; each thread has its own stack and register state. That is an important difference between a **process** and a **thread**.
 
-### 2.1. Bộ nhớ riêng không nhất thiết là trang vật lý riêng ngay lập tức
+### 2.1. Private Memory Does Not Necessarily Mean Dedicated Physical Pages Immediately
 
-Hệ điều hành có thể dùng các cơ chế tối ưu như:
+The operating system can use optimization mechanisms such as:
 
-- **Demand paging:** chỉ nạp hoặc tạo trang vật lý khi tiến trình thực sự truy cập.
-- **Copy-on-write (COW):** nhiều ánh xạ có thể tạm thời cùng tham chiếu một trang cho đến khi một bên cần sửa.
-- **Shared library mapping:** mã thư viện có thể được nhiều tiến trình ánh xạ dùng chung ở dạng chỉ đọc/thực thi.
-- **Page cache:** dữ liệu tệp được lưu trong cache của kernel và có thể phục vụ nhiều tiến trình đọc cùng tệp.
+- **Demand paging:** only load or allocate physical pages when the process actually accesses them.
+- **Copy-on-write (COW):** multiple mappings can temporarily reference the same page until one party needs to write.
+- **Shared library mapping:** library code can be mapped shared across multiple processes in read/execute mode.
+- **Page cache:** file data is stored in the kernel's cache and can serve multiple processes reading the same file.
 
-Vì vậy, “không gian địa chỉ riêng” mô tả **quyền và cách nhìn logic của tiến trình**, không khẳng định mỗi vùng nhớ luôn có một bản sao vật lý độc lập.
+Therefore, "private address space" describes the **permissions and logical view of the process**, rather than guaranteeing that every memory region always has an independent physical copy.
 
-## 3. Tài nguyên riêng của tiến trình
+## 3. Process-Private Resources
 
-Ngoài bộ nhớ, một tiến trình còn có trạng thái và tham chiếu tài nguyên mà hệ điều hành quản lý. Một số tài nguyên thường được xem là riêng theo ngữ cảnh tiến trình.
+Besides memory, a process also has state and resource references managed by the operating system. Some resources are generally considered private to the process context.
 
-| Trạng thái/tài nguyên | Ý nghĩa | Lý do cần riêng hoặc gắn với tiến trình |
+| State/Resource | Meaning | Why it must be private or attached to the process |
 | --- | --- | --- |
-| **PID** | Định danh tiến trình | Cho phép hệ điều hành và công cụ quản lý xác định một lần thực thi |
-| **Không gian địa chỉ** | Bản đồ vùng nhớ ảo của tiến trình | Cô lập dữ liệu và quyền truy cập bộ nhớ |
-| **Thanh ghi và trạng thái luồng** | Bộ đếm chương trình, thanh ghi, stack và trạng thái lập lịch | Mỗi luồng cần tiếp tục thực thi từ đúng trạng thái của nó |
-| **Thư mục làm việc hiện tại** | Cơ sở để diễn giải đường dẫn tương đối | Hai tiến trình có thể làm việc ở các thư mục khác nhau |
-| **Biến môi trường** | Cấu hình mà tiến trình nhận khi khởi chạy | Cho phép mỗi lần chạy có cấu hình riêng |
-| **Bảng file descriptor/handle** | Danh sách các số hiệu hoặc handle mà tiến trình dùng để tham chiếu đối tượng | Mỗi tiến trình có tập tham chiếu và quyền sử dụng riêng |
-| **Trạng thái tín hiệu và xử lý lỗi** | Cách tiến trình nhận/ xử lý một số sự kiện theo hệ điều hành | Cần quản lý theo ngữ nghĩa của tiến trình/luồng |
-| **Thông tin quyền và giới hạn** | Danh tính, quyền truy cập, giới hạn CPU/bộ nhớ/tệp | Hệ điều hành dùng để kiểm soát hành động và tài nguyên |
+| **PID** | Process identifier | Allows the operating system and management tools to identify an execution instance |
+| **Address space** | Virtual memory map of the process | Isolates data and memory access permissions |
+| **Registers and thread state** | Program counter, registers, stack, and scheduling state | Each thread must resume execution from its exact state |
+| **Current working directory** | Base for resolving relative paths | Two processes can work in different directories |
+| **Environment variables** | Configuration received by the process at launch | Allows each execution to have its own configuration |
+| **File descriptor/handle table** | List of numbers or handles the process uses to reference objects | Each process has its own set of references and usage rights |
+| **Signal and error handling state** | How the process receives/handles certain OS-specific events | Must be managed according to process/thread semantics |
+| **Permission and limit info** | Identity, access rights, CPU/memory/file limits | Used by the operating system to control actions and resources |
 
-Cần hiểu “riêng” ở đây là **trạng thái quản lý theo tiến trình**. Một số trạng thái có thể được kế thừa khi tạo tiến trình con, được chia sẻ thông qua tham chiếu đến cùng đối tượng kernel, hoặc thay đổi khi thực thi chương trình mới. Không phải mọi trường đều được sao chép sâu hoặc tồn tại độc lập hoàn toàn.
+"Private" here should be understood as **state managed per process**. Some state can be inherited when creating a child process, shared through references to the same kernel object, or replaced when executing a new program. Not every field is deep-copied or exists completely independently.
 
-### 3.1. PID và vòng đời
+### 3.1. PID and Lifecycle
 
-Mỗi tiến trình có một định danh để công cụ quản lý, giám sát hoặc gửi tín hiệu đến đúng đối tượng. PID có thể được tái sử dụng sau khi tiến trình kết thúc và hệ điều hành thu hồi trạng thái tương ứng; vì vậy không nên lưu PID lâu dài như một định danh bền vững của ứng dụng.
+Each process has an identifier so management tools, monitors, or signal senders can target the right entity. A PID can be reused after a process terminates and the operating system reclaims the corresponding state; therefore, you should not store a PID long-term as a persistent application identifier.
 
-Tiến trình có thể được tạo bởi một tiến trình khác, kết thúc bình thường bằng mã thoát hoặc bị dừng bởi tín hiệu/lỗi. Hệ điều hành cần theo dõi trạng thái kết thúc để tiến trình cha có thể thu nhận kết quả hoặc xử lý tiến trình con.
+A process can be created by another process, terminate normally with an exit code, or be stopped by a signal/error. The operating system must track termination state so the parent process can collect the result or handle the child process.
 
-### 3.2. Thư mục làm việc và biến môi trường
+### 3.2. Working Directory and Environment Variables
 
-Hai tiến trình có thể chạy cùng một tệp thực thi nhưng có thư mục làm việc và cấu hình khác nhau:
+Two processes can run the same executable file while having different working directories and configurations:
 
 ~~~text
-Tiến trình A
+Process A
   working directory = /srv/app-a
   CONFIG_PATH = /srv/app-a/config.yml
   LOG_LEVEL = debug
 
-Tiến trình B
+Process B
   working directory = /srv/app-b
   CONFIG_PATH = /srv/app-b/config.yml
   LOG_LEVEL = info
 ~~~
 
-Khi A mở đường dẫn tương đối logs/app.log, hệ điều hành diễn giải dựa trên thư mục làm việc của A. B mở cùng chuỗi đường dẫn tương đối có thể truy cập tệp khác. Tương tự, biến môi trường được thiết lập cho một tiến trình khi khởi chạy không tự động trở thành biến toàn cục dùng chung cho mọi tiến trình.
+When A opens the relative path `logs/app.log`, the operating system resolves it based on A's working directory. When B opens the same relative path string, it may access a different file. Similarly, an environment variable set for a process at launch does not automatically become a global variable shared by all processes.
 
-Đây là lý do một ứng dụng có thể chạy tốt ở terminal này nhưng không chạy ở terminal khác: thư mục hiện hành, biến môi trường, quyền truy cập hoặc cấu hình khởi chạy có thể khác nhau.
+This is why an application may run fine in one terminal but fail in another: the current directory, environment variables, access permissions, or launch configuration may differ.
 
-## 4. Tài nguyên dùng chung giữa các tiến trình
+## 4. Shared Resources Between Processes
 
-Một số tài nguyên có thể được nhiều tiến trình sử dụng cùng lúc. Việc dùng chung có thể được hệ điều hành hỗ trợ trực tiếp hoặc được ứng dụng xây dựng bằng IPC.
+Some resources can be used by multiple processes at the same time. Sharing can be supported directly by the operating system or built by applications using IPC.
 
-| Tài nguyên dùng chung | Cách nhiều tiến trình sử dụng | Điều cần quản lý |
+| Shared resource | How multiple processes use it | What must be managed |
 | --- | --- | --- |
-| **Trang mã thư viện** | Nhiều tiến trình ánh xạ cùng mã thư viện chỉ đọc/thực thi | Bản dữ liệu có được sửa hay không; quyền mapping |
-| **Tệp và dữ liệu lưu trữ** | Nhiều tiến trình mở cùng một tệp hoặc đọc dữ liệu trong page cache | Khóa, cập nhật đồng thời, tính nhất quán và quyền |
-| **Shared memory** | Nhiều tiến trình ánh xạ cùng một đối tượng bộ nhớ | Layout dữ liệu, quyền truy cập, mutex/semaphore/atomic |
-| **Socket, pipe, queue** | Một tiến trình gửi, tiến trình khác nhận | Giao thức, thứ tự, timeout, backpressure và lỗi |
-| **Đối tượng kernel** | Nhiều handle/descriptor tham chiếu cùng đối tượng | Vòng đời, quyền, đóng tham chiếu và trạng thái dùng chung |
-| **Thiết bị và tài nguyên hệ thống** | Nhiều tiến trình cùng yêu cầu CPU, RAM, GPU, ổ đĩa, mạng | Lập lịch, phân bổ, giới hạn và tranh chấp |
+| **Library code pages** | Multiple processes map the same read/execute library code | Whether data sections are writable; mapping permissions |
+| **Files and stored data** | Multiple processes open the same file or read data in the page cache | Locking, concurrent updates, consistency, and permissions |
+| **Shared memory** | Multiple processes map the same memory object | Data layout, access permissions, mutex/semaphore/atomics |
+| **Sockets, pipes, queues** | One process sends, another process receives | Protocol, ordering, timeouts, backpressure, and errors |
+| **Kernel objects** | Multiple handles/descriptors reference the same object | Lifecycle, permissions, closing references, and shared state |
+| **Devices and system resources** | Multiple processes request CPU, RAM, GPU, disk, network | Scheduling, allocation, limits, and contention |
 
-**Dùng chung không đồng nghĩa mọi bên đều có quyền ghi.** Ví dụ, nhiều tiến trình có thể cùng ánh xạ một trang mã thư viện ở chế độ chỉ đọc. Nhiều tiến trình có thể cùng đọc tệp nhưng chỉ một tiến trình được quyền cập nhật theo chính sách ứng dụng. Một socket có thể được chia sẻ qua các handle nhưng vẫn có quy tắc đọc/ghi và trạng thái riêng của kết nối.
+**Sharing does not mean all parties have write permission.** For example, multiple processes can map a library code page in read-only mode. Multiple processes can read a file while only one process is authorized to update it under application policy. A socket can be shared across handles while still having read/write rules and per-connection state.
 
-### 4.1. Trang mã thư viện có thể dùng chung
+### 4.1. Library Code Pages Can Be Shared
 
-Giả sử nhiều tiến trình cùng sử dụng một thư viện hệ thống. Nếu mỗi tiến trình phải nạp một bản sao vật lý riêng của các trang mã giống hệt nhau, RAM sẽ bị lãng phí. Hệ điều hành có thể ánh xạ cùng các trang chứa mã thư viện vào không gian địa chỉ của nhiều tiến trình.
+Suppose multiple processes use a system library. If every process had to load its own physical copy of identical code pages, RAM would be wasted. The operating system can map the same pages containing library code into the address spaces of multiple processes.
 
-Phần dữ liệu có thể ghi của thư viện thường được tổ chức sao cho mỗi tiến trình có trạng thái riêng phù hợp. Ví dụ, mã hàm có thể dùng chung, còn biến toàn cục có thể cần bản sao riêng cho mỗi tiến trình. Các vùng có thể được ánh xạ với quyền đọc/ghi/thực thi khác nhau theo chính sách bảo vệ bộ nhớ.
+Writable data portions of the library are typically organized so that each process has appropriate private state. For example, function code can be shared, whereas global variables may need separate copies per process. Regions can be mapped with different read/write/execute permissions under memory protection policy.
 
-### 4.2. Cùng mở một tệp
+### 4.2. Opening the Same File
 
-Hai tiến trình có thể mở cùng một đường dẫn tệp. Chúng cùng tham chiếu dữ liệu lưu trữ trên thiết bị và có thể cùng hưởng lợi từ page cache của hệ điều hành. Nhưng trạng thái của thao tác mở không phải lúc nào cũng giống nhau.
+Two processes can open the same file path. They reference the same stored data on the device and can both benefit from the operating system's page cache. However, the state of the open operation is not always identical.
 
-Trên Unix/Linux, cần phân biệt:
+On Unix/Linux, it is necessary to distinguish:
 
-- **File descriptor:** số nguyên trong bảng descriptor của một tiến trình, ví dụ 3 hoặc 4. Bảng này thuộc tiến trình.
-- **Open file description:** trạng thái mở do kernel quản lý, có thể chứa offset hiện tại và cờ trạng thái tệp.
-- **Inode/vnode và dữ liệu tệp:** đối tượng biểu diễn tệp và nội dung lưu trữ.
+- **File descriptor:** an integer in a process's descriptor table, such as 3 or 4. This table belongs to the process.
+- **Open file description:** open state managed by the kernel, which can hold the current offset and file status flags.
+- **Inode/vnode and file data:** the object representing the file and its stored content.
 
-Hai lần gọi open độc lập thường tạo hai open file description riêng, nên offset đọc có thể độc lập. Ngược lại, sau fork, descriptor được kế thừa có thể tham chiếu cùng open file description với tiến trình cha; khi một bên đọc và thay đổi offset, bên kia có thể quan sát offset đã thay đổi.
+Two independent `open` calls normally create two separate open file descriptions, so read offsets can be independent. Conversely, after `fork`, an inherited descriptor can reference the same open file description as the parent process; when one side reads and advances the offset, the other side can observe the changed offset.
 
 ~~~text
-Sau fork trên Unix/Linux (mô hình khái quát):
+After fork on Unix/Linux (conceptual model):
 
-Bảng descriptor của Parent         Bảng descriptor của Child
+Parent descriptor table           Child descriptor table
 fd 3 ───────────────┐               fd 3 ───────────────┐
                     │                                   │
                     └──────────────┬────────────────────┘
                                    ▼
                          Open file description
-                         - file offset chung
+                         - shared file offset
                          - file status flags
                                    │
                                    ▼
-                             Tệp trên filesystem
+                           File on filesystem
 ~~~
 
-Điểm này thường gây bất ngờ: **bảng descriptor của hai tiến trình riêng biệt, nhưng một descriptor kế thừa có thể trỏ đến cùng trạng thái mở ở kernel**. Muốn hai tiến trình có offset độc lập, mỗi bên có thể mở tệp riêng thay vì dùng descriptor được kế thừa, tùy nhu cầu.
+This point often surprises developers: **the two processes have separate descriptor tables, yet an inherited descriptor can point to the same open state in the kernel**. If two processes need independent offsets, each side can open the file separately instead of relying on an inherited descriptor, depending on the requirement.
 
-Các quy tắc cụ thể phụ thuộc hệ điều hành và API. Khi nhiều tiến trình cùng ghi một tệp, cần thiết kế định dạng bản ghi, khóa hoặc cơ chế ghi phù hợp để tránh dữ liệu xen kẽ/hỏng.
+Specific rules depend on the operating system and API. When multiple processes write to the same file concurrently, you must design a record format, locking, or appropriate write mechanism to avoid interleaved or corrupted data.
 
-## 5. Tạo tiến trình và kế thừa tài nguyên
+## 5. Process Creation and Resource Inheritance
 
-### 5.1. fork: tạo tiến trình con trên Unix/Linux
+### 5.1. `fork`: Creating a Child Process on Unix/Linux
 
-Trên hệ Unix/Linux, fork tạo một tiến trình con dựa trên trạng thái của tiến trình cha. Sau fork, cha và con có PID khác nhau và thực thi độc lập. Về mặt ngữ nghĩa, không gian địa chỉ của chúng được cô lập; hệ điều hành thường tối ưu bằng **copy-on-write** thay vì sao chép ngay mọi trang nhớ.
+On Unix/Linux systems, `fork` creates a child process based on the state of the parent process. After `fork`, the parent and child have different PIDs and execute independently. Semantically, their address spaces are isolated; the operating system typically optimizes with **copy-on-write** instead of immediately copying every memory page.
 
-Các thuộc tính có thể được kế thừa gồm:
+Attributes that can be inherited include:
 
-- Nội dung bộ nhớ theo ngữ nghĩa fork, thường được triển khai bằng COW.
-- Thư mục làm việc và biến môi trường.
-- Các descriptor mở, với quy tắc tham chiếu đối tượng mở ở kernel.
-- Một số thông tin quyền, giới hạn và trạng thái tiến trình.
-- Quan hệ cha/con và thông tin tạo tiến trình.
+- Memory contents under `fork` semantics, typically implemented with COW.
+- Working directory and environment variables.
+- Open descriptors, with reference rules to open objects in the kernel.
+- Certain permission, limit, and process state information.
+- Parent/child relationship and process creation information.
 
-Không phải mọi thứ đều được kế thừa y hệt. Một số thuộc tính được đặt lại hoặc có quy tắc riêng; ví dụ PID của con là mới, một số bộ đếm/timer hoặc trạng thái xử lý có thể khác. Cần tham khảo tài liệu hệ điều hành khi dựa vào một thuộc tính cụ thể.
+Not everything is inherited identically. Some attributes are reset or follow specific rules; for instance, the child's PID is new, and certain counters/timers or signal-handling states may differ. Consult operating system documentation when relying on a specific attribute.
 
-### 5.2. Copy-on-write (COW)
+### 5.2. Copy-on-Write (COW)
 
-Khi fork, cha và con cần có góc nhìn bộ nhớ độc lập theo ngữ nghĩa tiến trình. Nếu kernel sao chép ngay toàn bộ RAM, thao tác tạo tiến trình sẽ tốn thời gian và bộ nhớ, kể cả khi con chỉ đọc dữ liệu hoặc sớm gọi exec.
+During `fork`, parent and child must have independent views of memory according to process semantics. If the kernel copied all of RAM immediately, process creation would consume significant time and memory, even if the child only reads data or quickly calls `exec`.
 
-**Copy-on-write** tối ưu bằng cách ban đầu cho hai tiến trình cùng tham chiếu các trang vật lý hiện có với quyền phù hợp, thường đánh dấu trang cần bảo vệ khỏi ghi trực tiếp. Khi một tiến trình ghi vào trang, kernel xử lý lỗi bảo vệ, tạo bản sao trang cần thiết và cập nhật ánh xạ của bên ghi. Bên còn lại tiếp tục nhìn thấy dữ liệu cũ.
+**Copy-on-write** optimizes this by initially having both processes reference the same existing physical pages with appropriate permissions, usually marking pages to be protected against direct writes. When either process writes to a page, the kernel handles the protection fault, allocates the necessary page copy, and updates the writer's mapping. The other side continues to see the old data.
 
 ~~~text
-Trước khi fork:
-Parent ──> Trang vật lý P (value = 10)
+Before fork:
+Parent ──> Physical page P (value = 10)
 
-Sau fork:
+After fork:
 Parent ──┐
-         ├──> Trang vật lý P (value = 10, dùng chung tạm thời)
+         ├──> Physical page P (value = 10, temporarily shared)
 Child ───┘
 
-Sau khi Child ghi:
-Parent ─────> Trang vật lý P (value = 10)
-Child  ─────> Trang vật lý C (value = 99)
+After Child writes:
+Parent ─────> Physical page P (value = 10)
+Child  ─────> Physical page C (value = 99)
 ~~~
 
-COW giúp giảm chi phí tạo tiến trình khi nhiều trang không bị sửa. Tuy nhiên, nó không có nghĩa mọi trang đều luôn dùng chung, và ghi vào nhiều trang có thể kích hoạt nhiều lần sao chép. Những thay đổi ở một tiến trình không tự động xuất hiện trong tiến trình kia.
+COW reduces process creation cost when many pages are not modified. However, it does not mean all pages remain permanently shared, and writing to many pages can trigger many copy operations. Changes in one process do not automatically appear in the other process.
 
-### 5.3. Ví dụ C minh họa fork và bộ nhớ riêng
+### 5.3. C Example Demonstrating `fork` and Private Memory
 
-Ví dụ sau dành cho môi trường Unix/Linux có hỗ trợ fork. Biến value ban đầu có giá trị 10. Tiến trình con đổi biến thành 99; tiến trình cha đợi con kết thúc rồi in giá trị của mình.
+The following example is for Unix/Linux environments supporting `fork`. The variable `value` initially holds `10`. The child process changes the variable to `99`; the parent process waits for the child to finish and then prints its own value.
 
-Lưu thành fork_memory.c:
+Save as `fork_memory.c`:
 
 ~~~c
 #include <stdio.h>
@@ -276,7 +276,7 @@ Lưu thành fork_memory.c:
 int main(void) {
     int value = 10;
 
-    /* Đảm bảo không còn dữ liệu stdout chưa flush trước fork. */
+    /* Ensure no unflushed stdout data remains before fork. */
     fflush(stdout);
 
     pid_t pid = fork();
@@ -302,29 +302,29 @@ int main(void) {
 }
 ~~~
 
-Biên dịch và chạy trên Unix/Linux:
+Compile and run on Unix/Linux:
 
 ~~~sh
 cc -Wall -Wextra fork_memory.c -o fork_memory
 ./fork_memory
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 Child: value = 99
 Parent: value = 10
 ~~~
 
-Con đã thay đổi góc nhìn bộ nhớ của chính nó; cha vẫn thấy giá trị 10. Đây là biểu hiện của ngữ nghĩa không gian địa chỉ riêng. COW là tối ưu triển khai phổ biến cho fork, còn điểm cốt lõi cần hiểu là hai tiến trình không chia sẻ biến cục bộ đó theo cách đọc/ghi thông thường.
+The child modified its own view of memory; the parent still sees `10`. This demonstrates private address space semantics. COW is a common implementation optimization for `fork`, while the core point to understand is that the two processes do not share that local variable via ordinary reads and writes.
 
-### 5.4. exec: thay chương trình trong tiến trình
+### 5.4. `exec`: Replacing the Program Inside a Process
 
-Sau khi fork, tiến trình con thường gọi exec để thay thế chương trình đang chạy bằng một chương trình khác. PID của tiến trình thường được giữ nguyên, nhưng nội dung không gian địa chỉ được thay bằng chương trình mới: mã, dữ liệu, stack và các vùng ánh xạ được thiết lập lại theo executable mới.
+After `fork`, the child process often calls `exec` to replace the running program with another program. The process's PID is normally preserved, while the contents of its address space are replaced by the new program: code, data, stack, and mapped regions are re-established according to the new executable.
 
-Một số descriptor có thể vẫn mở qua exec nếu không được đánh dấu close-on-exec; những descriptor có cờ close-on-exec sẽ được đóng khi exec thành công. Điều này cho phép shell tạo pipe, sắp xếp đầu vào/đầu ra rồi khởi chạy chương trình con với những descriptor được chuẩn bị trước.
+Some descriptors can remain open across `exec` if they are not marked close-on-exec; descriptors with the close-on-exec flag are closed when `exec` succeeds. This allows a shell to create pipes, arrange input/output, and launch a child program with prepared descriptors.
 
-Chuỗi thao tác thường gặp:
+Common sequence of operations:
 
 ~~~text
 Shell (Parent)
@@ -333,44 +333,44 @@ Shell (Parent)
     │      │
     │      └── Child process
     │              │
-    │              ├── thiết lập descriptor / môi trường
+    │              ├── set up descriptors / environment
     │              └── exec(program)
     │                     │
     │                     ▼
-    │               Chương trình mới
-    │               trong cùng tiến trình con
+    │               New program
+    │               in the same child process
     │
-    └── wait() / tiếp tục công việc
+    └── wait() / continue work
 ~~~
 
-fork tạo tiến trình mới; exec thay chương trình trong tiến trình gọi nó. Hai khái niệm này không giống nhau.
+`fork` creates a new process; `exec` replaces the program within the calling process. These two concepts are not the same.
 
-### 5.5. Không phải hệ điều hành nào cũng tạo tiến trình theo fork
+### 5.5. Not Every Operating System Creates Processes via `fork`
 
-Windows thường tạo tiến trình mới bằng API như CreateProcess, nhận đường dẫn executable và tham số khởi chạy. Mô hình này không giống fork rồi exec của Unix. Các cơ chế kế thừa handle, môi trường, thư mục làm việc và bộ nhớ được cấu hình theo API và cờ tương ứng.
+Windows typically creates a new process using an API such as `CreateProcess`, which takes an executable path and startup parameters. This model does not resemble Unix's `fork` followed by `exec`. Mechanisms for handle inheritance, environment, working directory, and memory are configured through the corresponding API and flags.
 
-Python multiprocessing cũng có các phương thức khởi tạo như spawn và fork (tùy nền tảng/cấu hình). Với spawn, tiến trình con khởi tạo interpreter mới và nhận dữ liệu cần thiết qua cơ chế tuần tự hóa; với fork trên nền tảng hỗ trợ, trạng thái tiến trình cha được kế thừa theo ngữ nghĩa fork. Vì thế, không nên giả định mọi hệ điều hành hoặc runtime đều có cùng hành vi kế thừa bộ nhớ.
+Python `multiprocessing` also provides start methods such as `spawn` and `fork` (depending on platform and configuration). With `spawn`, the child process starts a fresh interpreter and receives necessary data through serialization; with `fork` on supported platforms, parent process state is inherited under `fork` semantics. Therefore, you should not assume every operating system or runtime exhibits identical memory inheritance behavior.
 
-## 6. Luồng trong cùng tiến trình: những gì dùng chung?
+## 6. Threads Within the Same Process: What Is Shared?
 
-Một tiến trình có thể chứa nhiều luồng. Các luồng trong cùng tiến trình thường chia sẻ:
+A process can contain multiple threads. Threads within the same process typically share:
 
-- Không gian địa chỉ, bao gồm code, heap, dữ liệu toàn cục và các vùng ánh xạ.
-- Bảng descriptor/handle và nhiều tài nguyên tiến trình.
-- Thư mục làm việc, biến môi trường và một số trạng thái tiến trình.
-- Các đối tượng đồng bộ được tạo để dùng chung trong tiến trình.
+- The address space, including code, heap, global data, and mapped regions.
+- The descriptor/handle table and many process resources.
+- Working directory, environment variables, and certain process state.
+- Synchronization objects created for shared use within the process.
 
-Mỗi luồng có trạng thái thực thi riêng:
+Each thread has its own private execution state:
 
-- Bộ đếm chương trình và các thanh ghi CPU tại thời điểm chạy.
-- Stack riêng cho lời gọi hàm và biến cục bộ.
-- Thread-local storage (TLS) nếu chương trình sử dụng.
-- Trạng thái lập lịch và định danh luồng.
+- Program counter and CPU registers at runtime.
+- A private stack for function calls and local variables.
+- Thread-local storage (TLS) if used by the program.
+- Scheduling state and thread identifier.
 
 ~~~text
-Tiến trình A
+Process A
 ┌─────────────────────────────────────────────┐
-│ Không gian địa chỉ dùng chung               │
+│ Shared address space                        │
 │  Code | Global data | Heap | Mapped regions │
 │                                             │
 │  ┌───────────┐  ┌───────────┐  ┌──────────┐ │
@@ -383,25 +383,25 @@ Tiến trình A
 └─────────────────────────────────────────────┘
 ~~~
 
-Do chia sẻ heap và dữ liệu toàn cục, luồng có thể trao đổi dữ liệu dễ dàng nhưng cũng dễ gặp race condition. Ví dụ, hai luồng cùng tăng một biến đếm mà không đồng bộ có thể làm mất cập nhật. Với hai tiến trình riêng, biến thông thường không tự chia sẻ; cần IPC hoặc shared memory.
+Because they share the heap and global data, threads can exchange data easily, yet they are also prone to race conditions. For instance, two threads incrementing a counter simultaneously without synchronization can lose updates. With two separate processes, ordinary variables are not shared automatically; IPC or shared memory is required.
 
-| Thuộc tính | Hai luồng trong cùng tiến trình | Hai tiến trình riêng |
+| Attribute | Two threads in the same process | Two separate processes |
 | --- | --- | --- |
-| Không gian địa chỉ | Thường dùng chung | Riêng biệt theo mặc định |
-| Heap/global variables | Chia sẻ | Không tự chia sẻ |
-| Stack | Riêng cho mỗi luồng | Mỗi luồng của từng tiến trình có stack riêng |
-| Tệp/descriptor | Nằm trong trạng thái tiến trình và được các luồng dùng chung | Bảng descriptor riêng, nhưng có thể cùng tham chiếu đối tượng kernel |
-| Giao tiếp dữ liệu | Có thể dùng biến/đối tượng chung, cần đồng bộ | Cần IPC hoặc tài nguyên được chia sẻ rõ ràng |
-| Cô lập lỗi bộ nhớ | Lỗi bộ nhớ của một luồng có thể làm hỏng tiến trình chung | Lỗi trong không gian người dùng thường được cô lập trong tiến trình đó |
+| Address space | Typically shared | Separate by default |
+| Heap/global variables | Shared | Not automatically shared |
+| Stack | Private per thread | Each thread of each process has its own stack |
+| Files/descriptors | Part of process state and shared by threads | Separate descriptor tables, but may reference the same kernel object |
+| Data communication | Can use shared variables/objects; synchronization needed | Requires IPC or explicitly shared resources |
+| Memory fault isolation | A memory bug in one thread can corrupt the shared process | User-space faults are generally isolated to that process |
 
-## 7. Các cơ chế chia sẻ bộ nhớ và đối tượng
+## 7. Mechanisms for Sharing Memory and Objects
 
-### 7.1. Shared memory
+### 7.1. Shared Memory
 
-Hệ điều hành có thể tạo một vùng nhớ để nhiều tiến trình ánh xạ. Trên Unix/Linux có POSIX shared memory, System V shared memory hoặc ánh xạ tệp bằng mmap với chế độ chia sẻ phù hợp. Trên Windows có file mapping object.
+The operating system can create a memory region for multiple processes to map. On Unix/Linux, there are POSIX shared memory, System V shared memory, or file mapping via `mmap` with an appropriate sharing mode. On Windows, there is the file mapping object.
 
 ~~~text
-Tiến trình A                       Tiến trình B
+Process A                          Process B
 Virtual address A                  Virtual address B
       │                                  │
       ▼                                  ▼
@@ -409,166 +409,166 @@ Virtual address A                  Virtual address B
       │                                  │
       └──────────────┬───────────────────┘
                      ▼
-             Cùng vùng nhớ vật lý
-             do OS quản lý ánh xạ
+           Same physical memory region
+           with OS-managed mappings
 ~~~
 
-Shared memory hữu ích khi cần chia sẻ khối dữ liệu lớn trên cùng máy, vì các tiến trình có thể truy cập vùng dữ liệu chung thay vì gửi lại toàn bộ nội dung qua từng thông điệp. Nhưng chia sẻ vùng nhớ không tự động đồng bộ thao tác đọc/ghi. Cần thiết kế layout, quyền sở hữu, phiên bản dữ liệu và cơ chế như mutex/semaphore/atomic.
+Shared memory is useful when large blocks of data must be shared on the same machine, because processes can access the common data region directly rather than resending the entire payload through messages. However, sharing a memory region does not automatically synchronize read/write operations. You must design layout, ownership, data versioning, and mechanisms such as mutexes, semaphores, or atomics.
 
-### 7.2. Memory-mapped file
+### 7.2. Memory-Mapped Files
 
-Một tệp có thể được ánh xạ vào không gian địa chỉ của tiến trình. Thay vì gọi read/write cho từng đoạn, chương trình có thể truy cập nội dung qua vùng nhớ được ánh xạ. Tùy chế độ ánh xạ, các tiến trình có thể nhìn thấy thay đổi của nhau theo quy tắc của hệ điều hành.
+A file can be mapped into a process's address space. Instead of calling `read`/`write` for each chunk, the program can access content through the mapped memory region. Depending on the mapping mode, processes can observe each other's changes according to operating system rules.
 
-Cần phân biệt:
+It is necessary to distinguish:
 
-- Ánh xạ riêng (private mapping): thay đổi thường không được chia sẻ như cập nhật tệp với các mapping khác; trên một số nền tảng, COW được dùng để tạo hành vi riêng.
-- Ánh xạ chia sẻ (shared mapping): thay đổi được chia sẻ qua đối tượng ánh xạ và có thể được ghi lại vào tệp theo semantics của hệ điều hành.
-- Bộ nhớ ánh xạ tệp không tự thay thế mọi yêu cầu về khóa, đồng bộ, flush và tính toàn vẹn dữ liệu.
+- **Private mapping:** changes are typically not shared as file updates with other mappings; on some platforms, COW is used to provide private behavior.
+- **Shared mapping:** changes are shared through the mapped object and can be written back to the file according to operating system semantics.
+- Memory-mapped files do not automatically replace requirements for locking, synchronization, flushing, and data integrity.
 
-### 7.3. Socket, pipe và message queue
+### 7.3. Sockets, Pipes, and Message Queues
 
-Không phải mọi chia sẻ đều là cùng truy cập một vùng nhớ. Một tiến trình có thể gửi dữ liệu qua pipe, socket hoặc message queue; tiến trình kia nhận dữ liệu qua đầu còn lại. Đây là **message passing**, trong đó mỗi bên vẫn có thể giữ bản sao dữ liệu trong bộ nhớ riêng.
+Not all sharing involves accessing the same memory region. One process can send data over a pipe, socket, or message queue; the other process receives it at the other end. This is **message passing**, in which each side can still retain copies of data in its own private memory.
 
-Cách này giúp phân chia quyền sở hữu và trạng thái rõ hơn, đặc biệt khi tiến trình nằm trên các máy khác nhau (socket mạng). Đổi lại, dữ liệu cần đóng gói, truyền, nhận, kiểm tra và có thể phải sao chép qua nhiều lớp.
+This approach clarifies ownership and state boundaries, especially when processes run on different machines (network sockets). In return, data must be framed, transmitted, received, validated, and possibly copied across multiple layers.
 
-### 7.4. Tài nguyên kernel được tham chiếu chung
+### 7.4. Shared References to Kernel Resources
 
-Một file descriptor hoặc handle là một tham chiếu mà tiến trình dùng để thao tác với đối tượng kernel. Bảng tham chiếu thuộc tiến trình, nhưng đối tượng được tham chiếu có thể tồn tại độc lập và được nhiều tiến trình cùng nắm giữ.
+A file descriptor or handle is a reference that a process uses to operate on a kernel object. The reference table belongs to the process, while the referenced object can exist independently and be held by multiple processes.
 
-Ví dụ:
+Examples:
 
-- Hai tiến trình có descriptor khác nhau cùng tham chiếu một socket đã được kế thừa.
-- Nhiều tiến trình mở cùng một tệp.
-- Một tiến trình cha tạo pipe, sau đó fork để cha và con giữ hai đầu pipe.
-- Các tiến trình cùng tham chiếu một đối tượng đồng bộ hoặc đối tượng chia sẻ do hệ điều hành quản lý.
+- Two processes hold different descriptors referencing the same inherited socket.
+- Multiple processes open the same file.
+- A parent process creates a pipe, then calls `fork` so parent and child hold the two ends of the pipe.
+- Processes share references to a synchronization object or shared object managed by the operating system.
 
-Việc đóng một descriptor thường chỉ đóng tham chiếu trong bảng của tiến trình đó; đối tượng kernel chỉ được thu hồi khi không còn tham chiếu và các quy tắc vòng đời khác cho phép. Đây là mô hình tham chiếu, không đơn giản là “mỗi tiến trình sở hữu một bản sao của đối tượng”.
+Closing a descriptor normally only closes the reference in that process's table; the kernel object is reclaimed only when no references remain and other lifecycle rules allow. This is a reference model, not simply "each process owns a copy of the object."
 
-## 8. Phân biệt quyền sở hữu, tham chiếu và dữ liệu vật lý
+## 8. Distinguishing Ownership, References, and Physical Data
 
-Khi hỏi một tài nguyên là riêng hay dùng chung, hãy tách ba câu hỏi:
+When asking whether a resource is private or shared, separate three questions:
 
-1. **Ai có tham chiếu?** Tiến trình nào có thể truy cập đối tượng thông qua địa chỉ, descriptor hoặc handle?
-2. **Đối tượng thực sự nằm ở đâu?** Trong không gian người dùng của tiến trình, trong kernel, trên thiết bị lưu trữ hay trên máy khác?
-3. **Ai có quyền thay đổi?** Một bên chỉ đọc, nhiều bên cùng ghi, hay phải có khóa/ủy quyền?
+1. **Who holds a reference?** Which processes can access the object via an address, descriptor, or handle?
+2. **Where does the object actually reside?** In a process's user space, in the kernel, on a storage device, or on another machine?
+3. **Who has permission to modify it?** Does one side only read, do multiple sides write concurrently, or is locking/authorization required?
 
-Ví dụ:
+Examples:
 
-| Trường hợp | Tham chiếu | Dữ liệu/đối tượng | Quyền và trạng thái |
+| Case | References | Data/Object | Permissions and state |
 | --- | --- | --- | --- |
-| Biến cục bộ trong tiến trình A | Chỉ A (trong ngữ cảnh bình thường) | Trang nhớ thuộc mapping của A | A đọc/ghi theo quyền trang |
-| Mã thư viện dùng chung | A và B có mapping | Có thể cùng trang vật lý | Thường chỉ đọc/thực thi |
-| Hai lần open cùng tệp | Mỗi tiến trình có descriptor riêng | Cùng nội dung tệp | Offset thường độc lập nếu là hai open description riêng |
-| Descriptor kế thừa qua fork | Mỗi tiến trình có một descriptor | Có thể cùng open file description | Offset có thể được chia sẻ |
-| Shared memory | Nhiều tiến trình có mapping | Cùng vùng dữ liệu | Cần quy tắc đồng bộ và quyền ghi |
-| Hai socket kết nối đến cùng dịch vụ | Mỗi tiến trình có socket/connection riêng | Dịch vụ ở đầu kia có thể giống nhau | Trạng thái kết nối thường độc lập |
+| Local variable in Process A | Only A (in normal context) | Memory page in A's mapping | A reads/writes per page permissions |
+| Shared library code | A and B have mappings | May share the same physical page | Typically read/execute only |
+| Two `open` calls on the same file | Each process has its own descriptor | Same file content | Offsets are typically independent if they are two separate open descriptions |
+| Descriptor inherited via `fork` | Each process has a descriptor | May share the same open file description | Offset can be shared |
+| Shared memory | Multiple processes have mappings | Same data region | Requires synchronization rules and write permissions |
+| Two sockets connected to the same service | Each process has its own socket/connection | Remote service may be the same | Connection states are typically independent |
 
-Bảng này giúp tránh hai nhầm lẫn phổ biến: cùng truy cập một đối tượng không có nghĩa mọi trạng thái mở đều giống nhau; và có hai handle khác nhau không có nghĩa đối tượng kernel phía sau là hai bản sao độc lập.
+This table helps avoid two common misconceptions: accessing the same object does not mean all open state is identical; and having two different handles does not mean the underlying kernel object consists of two independent copies.
 
-## 9. Rủi ro khi dùng chung tài nguyên
+## 9. Risks When Sharing Resources
 
-Chia sẻ tài nguyên giúp tiết kiệm bộ nhớ, giảm sao chép hoặc phối hợp công việc, nhưng tạo ra những rủi ro cần kiểm soát.
+Sharing resources saves memory, reduces copying, or enables coordination, but introduces risks that must be controlled.
 
-### 9.1. Race condition và dữ liệu không nhất quán
+### 9.1. Race Conditions and Inconsistent Data
 
-Nếu nhiều tiến trình cùng sửa một vùng dữ liệu mà không có quy tắc đồng bộ, một tiến trình có thể đọc trạng thái đang được cập nhật dở. Các thao tác đọc–sửa–ghi có thể xen kẽ làm mất cập nhật.
+If multiple processes modify a data region concurrently without synchronization rules, one process may read partially updated state. Read–modify–write operations can interleave and lose updates.
 
-Cách kiểm soát:
+Controls:
 
-- Dùng mutex/semaphore liên tiến trình hoặc thao tác atomic thích hợp.
-- Xác định bên sở hữu dữ liệu và thời điểm chuyển quyền.
-- Dùng bản ghi có version, trạng thái commit hoặc giao thức công bố dữ liệu.
-- Hạn chế số bên cùng ghi; ưu tiên mô hình một writer, nhiều reader khi phù hợp.
+- Use inter-process mutexes/semaphores or appropriate atomic operations.
+- Define data ownership and handoff timing.
+- Use versioned records, commit states, or data publication protocols.
+- Limit the number of concurrent writers; prefer a single-writer, multiple-reader model when appropriate.
 
-### 9.2. Deadlock và tiến trình dừng bất thường
+### 9.2. Deadlocks and Abnormal Process Termination
 
-Một tiến trình có thể dừng khi đang giữ khóa, ghi dở cấu trúc dữ liệu hoặc giữ một tài nguyên. Các tiến trình khác có thể chờ vô hạn hoặc nhìn thấy trạng thái không hoàn chỉnh.
+A process may crash or exit while holding a lock, partially writing a data structure, or holding a resource. Other processes may wait indefinitely or observe incomplete state.
 
-Thiết kế cần cân nhắc timeout, khả năng phát hiện tiến trình chết, cơ chế khôi phục khóa, nhật ký hoặc cách tái tạo vùng dữ liệu. Không phải mọi mutex đều tự khôi phục an toàn khi chủ sở hữu bị dừng.
+Design must consider timeouts, dead-process detection, lock recovery mechanisms, journals, or ways to reconstruct the data region. Not every mutex recovers safely when its owner terminates abnormally.
 
-### 9.3. Quyền truy cập và rò rỉ dữ liệu
+### 9.3. Access Permissions and Data Leakage
 
-Nếu vùng shared memory hoặc socket có quyền quá rộng, tiến trình không đáng tin có thể đọc hoặc sửa dữ liệu. Cần:
+If a shared memory region or socket has overly broad permissions, untrusted processes can read or modify data. You should:
 
-- Cấp quyền tối thiểu cho người dùng/nhóm/tiến trình cần truy cập.
-- Xác thực phía gửi khi dùng kênh giao tiếp.
-- Kiểm tra kích thước, định dạng và nội dung thông điệp.
-- Dọn dẹp đối tượng chia sẻ và descriptor khi không còn dùng.
-- Tránh để dữ liệu nhạy cảm tồn tại lâu hơn vòng đời cần thiết.
+- Grant least privilege to users/groups/processes that need access.
+- Authenticate the sender when using communication channels.
+- Validate message size, format, and contents.
+- Clean up shared objects and descriptors when no longer needed.
+- Avoid keeping sensitive data alive longer than necessary.
 
-### 9.4. Tranh chấp tài nguyên
+### 9.4. Resource Contention
 
-Nhiều tiến trình cùng dùng CPU, RAM, I/O, GPU hoặc mạng có thể làm tăng thời gian chờ. Một tiến trình dùng quá nhiều bộ nhớ có thể khiến hệ thống phải reclaim hoặc swap, ảnh hưởng các tiến trình khác. Hệ điều hành và nền tảng triển khai thường cung cấp giới hạn/quota để quản lý.
+Multiple processes sharing CPU, RAM, I/O, GPU, or network can increase wait times. One process consuming too much memory can force the system to reclaim or swap, impacting other processes. Operating systems and deployment platforms often provide limits/quotas to manage this.
 
-Cần phân biệt **cô lập địa chỉ** với **cô lập hiệu năng**. Hai tiến trình có không gian địa chỉ riêng vẫn có thể cạnh tranh cùng CPU, băng thông bộ nhớ, cache, thiết bị lưu trữ hoặc kết nối mạng.
+Distinguish **address isolation** from **performance isolation**. Two processes with private address spaces can still contend for the same CPU, memory bandwidth, caches, storage devices, or network links.
 
-## 10. Ví dụ tình huống: trình duyệt nhiều tiến trình
+## 10. Case Study: Multi-Process Browser
 
-Một trình duyệt hiện đại có thể chia công việc thành tiến trình giao diện, tiến trình render trang, tiến trình GPU và các tiến trình dịch vụ. Cách tổ chức cụ thể tùy trình duyệt và nền tảng.
+A modern browser may divide work into a UI process, page renderer processes, a GPU process, and service processes. The exact architecture depends on the browser and platform.
 
-- Tiến trình giao diện giữ trạng thái cửa sổ, tab và điều phối.
-- Tiến trình render có không gian địa chỉ riêng để xử lý nội dung trang.
-- Tiến trình GPU giao tiếp với driver/thiết bị đồ họa.
-- Các tiến trình có thể dùng chung mã thư viện và trao đổi thông điệp qua IPC.
-- Tệp cache, dữ liệu profile hoặc cơ sở dữ liệu có thể được nhiều thành phần truy cập theo quy tắc khóa và quyền.
+- The UI process maintains window, tab, and coordination state.
+- A renderer process has a private address space for processing page content.
+- The GPU process communicates with graphics drivers/hardware.
+- Processes can share library code and exchange messages via IPC.
+- Cache files, profile data, or databases can be accessed by multiple components under locking and permission rules.
 
-Nếu một trang web gây lỗi bộ nhớ trong tiến trình render, trình duyệt có thể cô lập sự cố ở phạm vi tiến trình đó. Tuy nhiên, lỗi kernel, driver hoặc tài nguyên dùng chung vẫn có thể ảnh hưởng rộng hơn. Cô lập tiến trình là một lớp giảm phạm vi tác động, không phải bảo đảm mọi lỗi đều chỉ ảnh hưởng một tab.
+If a web page triggers a memory fault in a renderer process, the browser can contain the crash within that process. However, bugs in the kernel, drivers, or shared resources can still have wider impact. Process isolation is a layer that reduces blast radius, not a guarantee that every failure affects only a single tab.
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercises
 
-### Bài 1: cùng địa chỉ ảo có phải cùng dữ liệu?
+### Exercise 1: Does the Same Virtual Address Mean the Same Data?
 
-Tiến trình A và B đều in ra địa chỉ con trỏ 0x1000. Có thể kết luận chúng đang truy cập cùng ô RAM không?
+Processes A and B both print pointer address `0x1000`. Can we conclude they are accessing the same RAM cell?
 
-**Gợi ý:** Không. Địa chỉ ảo được diễn giải trong không gian địa chỉ của từng tiến trình. Hai địa chỉ có thể ánh xạ đến hai trang vật lý khác nhau. Chỉ khi có cơ chế ánh xạ chung hoặc đối tượng dùng chung phù hợp mới có thể cùng tham chiếu dữ liệu.
+**Hint:** No. Virtual addresses are interpreted within each process's address space. The two addresses can map to different physical pages. Only when an appropriate shared mapping or shared object is in place can they reference the same data.
 
-### Bài 2: thư viện dùng chung có làm mất cô lập?
+### Exercise 2: Do Shared Libraries Break Isolation?
 
-Hai tiến trình cùng nạp một thư viện. Chúng có thể dùng chung trang mã mà vẫn có dữ liệu riêng không?
+Two processes load the same library. Can they share code pages while still keeping private data?
 
-**Gợi ý:** Có. Mã thư viện thường có thể được ánh xạ chỉ đọc/thực thi dùng chung; dữ liệu có thể ghi được tổ chức riêng theo tiến trình hoặc dùng COW tùy cách nạp và nền tảng.
+**Hint:** Yes. Library code can typically be mapped shared as read/execute; writable data is organized privately per process or uses COW depending on the loader and platform.
 
-### Bài 3: descriptor riêng hay đối tượng mở chung?
+### Exercise 3: Private Descriptor or Shared Open Object?
 
-Trên Unix/Linux, tiến trình cha mở tệp rồi fork. Cha và con có descriptor số 3. Hai descriptor này có nhất thiết có offset độc lập không?
+On Unix/Linux, a parent process opens a file and then calls `fork`. Both parent and child have descriptor number 3. Do these two descriptors necessarily have independent offsets?
 
-**Gợi ý:** Không. Descriptor được kế thừa có thể tham chiếu cùng open file description, vì vậy offset hiện tại được chia sẻ. Nếu mỗi bên open tệp độc lập, chúng thường có open file description và offset riêng.
+**Hint:** No. An inherited descriptor can reference the same open file description, so the current offset is shared. If each side calls `open` independently, they normally have separate open file descriptions and offsets.
 
-### Bài 4: khi nào nên dùng shared memory?
+### Exercise 4: When Should Shared Memory Be Used?
 
-Một tiến trình camera tạo khung hình vài megabyte và tiến trình xử lý cần đọc khung hình trên cùng máy. Vì sao shared memory có thể hữu ích? Cần bổ sung gì?
+A camera process produces frames several megabytes in size and a processing process needs to read those frames on the same machine. Why can shared memory be helpful? What else is needed?
 
-**Gợi ý:** Shared memory có thể tránh sao chép toàn bộ payload qua một kênh cho mỗi lần trao đổi. Nhưng phải thống nhất layout, quyền sở hữu buffer, kích thước/phiên bản và đồng bộ để consumer không đọc khi producer đang ghi.
+**Hint:** Shared memory can avoid copying the entire payload over a channel for each exchange. However, you must agree on layout, buffer ownership, size/versioning, and synchronization so the consumer does not read while the producer is writing.
 
-### Bài 5: tiến trình và luồng
+### Exercise 5: Processes and Threads
 
-Hai luồng cùng tiến trình cập nhật một biến toàn cục; hai tiến trình riêng cũng có biến toàn cục cùng tên. Trường hợp nào cùng truy cập một biến theo mặc định?
+Two threads in the same process update a global variable; two separate processes also have a global variable with the same name. In which case do they access the same variable by default?
 
-**Gợi ý:** Hai luồng cùng tiến trình chia sẻ không gian địa chỉ nên có thể truy cập cùng biến toàn cục; cần đồng bộ nếu cập nhật đồng thời. Hai tiến trình riêng có vùng dữ liệu riêng theo mặc định; biến cùng tên không tự dùng chung.
+**Hint:** Two threads in the same process share an address space, so they can access the same global variable; synchronization is needed for concurrent updates. Two separate processes have private data regions by default; variables with the same name are not shared automatically.
 
-### Bài 6: phân biệt fork và exec
+### Exercise 6: Distinguishing `fork` and `exec`
 
-Một shell gọi fork, sau đó tiến trình con gọi exec để chạy lệnh. PID có đổi khi exec thành công không? Điều gì thay đổi?
+A shell calls `fork`, and then the child process calls `exec` to run a command. Does the PID change when `exec` succeeds? What changes?
 
-**Gợi ý:** Thông thường PID của tiến trình gọi exec được giữ nguyên; chương trình và không gian địa chỉ được thay bằng executable mới. Các descriptor không có cờ close-on-exec có thể vẫn mở theo quy tắc hệ điều hành.
+**Hint:** Normally the PID of the process calling `exec` is preserved; the program and address space are replaced by the new executable. Descriptors without the close-on-exec flag can remain open according to operating system rules.
 
-## 12. Thuật ngữ cốt lõi
+## 12. Core Terminology
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 | --- | --- |
-| **Process** | Thực thể thực thi được hệ điều hành quản lý |
-| **Virtual address space** | Không gian địa chỉ ảo mà tiến trình sử dụng |
-| **Physical memory** | Bộ nhớ vật lý được phần cứng quản lý |
-| **Memory mapping** | Ánh xạ vùng địa chỉ ảo tới đối tượng/trang bộ nhớ |
-| **Isolation** | Cơ chế giới hạn truy cập và phạm vi tác động giữa các tiến trình |
-| **Copy-on-write (COW)** | Chia sẻ trang tạm thời và sao chép khi một bên cần ghi |
-| **File descriptor / handle** | Tham chiếu trong bảng của tiến trình tới đối tượng hệ thống |
-| **Open file description** | Trạng thái mở do kernel quản lý, có thể chứa offset và cờ |
-| **Shared memory** | Vùng bộ nhớ được nhiều tiến trình ánh xạ |
-| **IPC** | Cơ chế giao tiếp và phối hợp giữa tiến trình |
-| **Page cache** | Cache của kernel chứa dữ liệu tệp trong bộ nhớ |
-| **fork / exec** | Tạo tiến trình con / thay chương trình đang chạy trong tiến trình |
-| **Race condition** | Kết quả phụ thuộc thứ tự truy cập đồng thời |
-| **Resource contention** | Nhiều tiến trình cạnh tranh cùng tài nguyên |
+| **Process** | An execution entity managed by the operating system |
+| **Virtual address space** | The virtual address range used by a process |
+| **Physical memory** | Physical memory managed by hardware |
+| **Memory mapping** | Mapping a virtual address region to a memory object or page |
+| **Isolation** | Mechanisms limiting access and blast radius between processes |
+| **Copy-on-write (COW)** | Temporarily sharing pages and copying when one side needs to write |
+| **File descriptor / handle** | A reference in a process's table to a system object |
+| **Open file description** | Open state managed by the kernel, which may hold an offset and flags |
+| **Shared memory** | A memory region mapped by multiple processes |
+| **IPC** | Mechanisms for communication and coordination between processes |
+| **Page cache** | A kernel cache holding file data in memory |
+| **fork / exec** | Creating a child process / replacing the running program in a process |
+| **Race condition** | Outcome depending on the order of concurrent accesses |
+| **Resource contention** | Multiple processes competing for the same resource |
 
-Khi phân tích một tiến trình, hãy tự hỏi **trạng thái nào thuộc riêng tiến trình, đối tượng nào chỉ được tham chiếu, và dữ liệu nào thực sự được chia sẻ**. Không gian địa chỉ riêng giúp bảo vệ bộ nhớ và giảm sự cố lan truyền; tài nguyên dùng chung giúp tiết kiệm chi phí và cho phép phối hợp. Thiết kế hệ thống tốt cần xác định rõ quyền sở hữu, vòng đời, quyền truy cập và cơ chế đồng bộ cho từng loại tài nguyên.
+When analyzing a process, ask yourself **which state belongs privately to the process, which objects are merely referenced, and which data is actually shared**. Private address spaces help protect memory and limit fault propagation; shared resources save overhead and enable coordination. Good system design must clearly define ownership, lifecycle, permissions, and synchronization mechanisms for each resource type.

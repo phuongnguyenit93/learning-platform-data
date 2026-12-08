@@ -1,41 +1,41 @@
-# Lược đồ ứng dụng, kiểm tra dữ liệu và chuyển đổi phiên bản khi lưu JSON trong Redis
+# Application Schemas, Data Validation, and Version Migration for JSON in Redis
 
-## 1. Vì sao JSON hợp lệ vẫn có thể làm ứng dụng lỗi?
+## 1. Why Can Valid JSON Still Break Your Application?
 
-Redis thường được dùng để cache đối tượng, lưu trạng thái session và chia sẻ dữ liệu giữa các dịch vụ Java. Cùng một đối tượng có thể được lưu dưới dạng **RedisJSON document** (khi server có khả năng JSON), **String chứa văn bản JSON** hoặc **Hash** với các field. Dù chọn cách nào, ứng dụng vẫn phải trả lời ba câu hỏi:
+Redis is frequently used to cache objects, store session state, and share data across Java services. The same object can be stored as a **RedisJSON document** (when the server has JSON capability), a **String containing JSON text**, or a **Hash** with fields. Regardless of the choice, the application must still answer three questions:
 
-1. **Lược đồ (schema):** đối tượng có những trường nào, kiểu dữ liệu là gì, trường nào bắt buộc, quan hệ giữa các trường ra sao?
-2. **Kiểm tra dữ liệu (validation):** làm sao loại bỏ dữ liệu thiếu, sai kiểu, không hợp lệ về nghiệp vụ hoặc do phiên bản cũ tạo ra?
-3. **Chuyển đổi phiên bản (migration):** khi schema thay đổi, dữ liệu đã tồn tại trong Redis được đọc và cập nhật an toàn thế nào mà không làm hỏng ứng dụng đang chạy?
+1. **Schema:** what fields does the object have, what are their types, which fields are required, and what relationships hold between them?
+2. **Data validation:** how do we reject missing, wrongly typed, business-invalid, or stale-version data?
+3. **Version migration:** when the schema evolves, how is existing data in Redis read and updated safely without breaking running applications?
 
-Xét một String JSON:
+Consider a JSON String:
 
 ```json
 {"id":"user-42","name":"An","active":true}
 ```
 
-Sau một bản triển khai mới, mã Java chuyển sang yêu cầu `displayName` và `status` có giá trị `"ACTIVE"` hoặc `"INACTIVE"`. Chuỗi JSON cũ vẫn **hợp lệ về cú pháp**, nhưng nếu mã mới đọc ngay `displayName` như trường bắt buộc, ứng dụng có thể lỗi hoặc trả kết quả không đúng.
+After a new deployment, Java code switches to requiring `displayName` and `status` with values `"ACTIVE"` or `"INACTIVE"`. The old JSON string is still **syntactically valid**, yet if new code immediately reads `displayName` as a required field, the application can crash or return wrong results.
 
-**Redis không tự biết schema nghiệp vụ của đối tượng.** Lệnh `SET` chỉ ghi byte của String. Lệnh `HSET` ghi field/value của Hash. Khả năng JSON document có thể kiểm tra cú pháp JSON, kiểu của một số thao tác và đường dẫn, nhưng **không mặc nhiên thực thi toàn bộ JSON Schema hoặc quy tắc nghiệp vụ của ứng dụng**.
+**Redis does not know your object's business schema.** `SET` only writes String bytes. `HSET` writes Hash fields/values. JSON document capability can check JSON syntax and types for certain operations and paths, **but does not automatically enforce full JSON Schema or application business rules**.
 
-Mục tiêu bài học là xây dựng một hợp đồng dữ liệu rõ ràng, đặt validation ở các ranh giới cần thiết và thiết kế migration phiên bản có thể triển khai an toàn.
+The goal of this lesson is to establish an explicit data contract, place validation at key boundaries, and design safe version migrations.
 
-## 2. Phân biệt schema, JSON syntax, schema version và revision
+## 2. Distinguishing Schema, JSON Syntax, Schema Version, and Revision
 
-Các khái niệm dưới đây liên quan nhưng không thay thế cho nhau:
+These concepts are related but not interchangeable:
 
-| Khái niệm | Trả lời câu hỏi | Ví dụ |
+| Concept | Question it answers | Example |
 | --- | --- | --- |
-| **JSON syntax** | Dữ liệu có tuân cú pháp JSON không? | `{"active":true}` hợp lệ; `{active:true}` không hợp lệ. |
-| **Application schema** | Đối tượng được phép có trường/kiểu/ràng buộc gì? | `id` là chuỗi không rỗng; `status` thuộc tập giá trị xác định. |
-| **Business validation** | Đối tượng có hợp lệ theo quy tắc nghiệp vụ không? | Tài khoản bị khóa không được chuyển thẳng sang trạng thái hoạt động. |
-| **schemaVersion** | Dữ liệu đang theo phiên bản **cấu trúc** nào? | `1` hay `2`. |
-| **revision/version ghi** | Đối tượng đã được sửa bao nhiêu lần, dùng để kiểm soát ghi đồng thời? | `revision: 17`. |
-| **API version** | Hợp đồng request/response bên ngoài thuộc phiên bản nào? | `/api/v2/users`. |
+| **JSON syntax** | Does the data obey JSON grammar? | `{"active":true}` is valid; `{active:true}` is invalid. |
+| **Application schema** | Which fields/types/constraints are allowed on the object? | `id` is a non-empty string; `status` belongs to a defined set of values. |
+| **Business validation** | Is the object valid under business rules? | A locked account cannot transition directly to active. |
+| **`schemaVersion`** | Which **structural** version does the data follow? | `1` or `2`. |
+| **`revision` / write version** | How many times has the object been modified, used for concurrency control? | `revision: 17`. |
+| **API version** | Which external request/response contract version applies? | `/api/v2/users`. |
 
-Một thay đổi dữ liệu có thể làm `revision` tăng từ 17 lên 18 mà **không đổi** `schemaVersion = 2`. Ngược lại, migration từ schema 1 sang 2 là một thay đổi cấu trúc, không có nghĩa tự động là bản API v2. Không nên dùng cùng một trường `version` mơ hồ cho cả hai nhiệm vụ.
+A data edit may increment `revision` from 17 to 18 **without changing** `schemaVersion = 2`. Conversely, migrating from schema 1 to 2 is a structural change and does not automatically mean API v2. Never overload a single ambiguous `version` field for both jobs.
 
-**Ba lớp kiểm tra:**
+**Three validation layers:**
 
 ```text
 HTTP / message / data import
@@ -47,23 +47,23 @@ HTTP / message / data import
     (2) Validate schema
            |
            v
-    (3) Validate nghiệp vụ/quyền truy cập
+    (3) Validate business rules / authorization
            |
            v
         Write Redis
            |
            v
- Read Redis -> nhận diện schemaVersion -> migrate nếu cần
+ Read Redis -> detect schemaVersion -> migrate if needed
            |
            v
-  Validate kết quả -> sử dụng trong Java
+  Validate result -> use in Java
 ```
 
-Validation lúc ghi giúp giảm dữ liệu xấu; validation lúc đọc giúp ứng dụng tự bảo vệ trước dữ liệu cũ, bản ghi hỏng, ghi từ client khác hoặc thay đổi schema chưa hoàn tất.
+Write-time validation reduces bad data entering Redis; read-time validation protects the application from old data, corrupted records, writes from other clients, or incomplete schema rollouts.
 
-## 3. Ví dụ xuyên suốt: hồ sơ người dùng từ schema v1 sang v2
+## 3. Running Example: User Profile From Schema v1 to v2
 
-**Phiên bản 1** có các trường phẳng:
+**Version 1** has flat fields:
 
 ```json
 {
@@ -75,7 +75,7 @@ Validation lúc ghi giúp giảm dữ liệu xấu; validation lúc đọc giúp
 }
 ```
 
-**Phiên bản 2** chuyển tên trường và bổ sung cấu trúc rõ hơn:
+**Version 2** renames fields and introduces clearer nesting:
 
 ```json
 {
@@ -92,25 +92,25 @@ Validation lúc ghi giúp giảm dữ liệu xấu; validation lúc đọc giúp
 }
 ```
 
-Quy tắc chuyển đổi minh họa:
+Illustrative migration rules:
 
-| V1 | V2 | Điều kiện/chính sách |
+| V1 | V2 | Condition/policy |
 | --- | --- | --- |
-| `schemaVersion: 1` | `schemaVersion: 2` | Chỉ ghi 2 khi toàn bộ đối tượng đã được chuyển đổi và xác thực thành công. |
-| `id` | `id` | Không đổi định danh. |
-| `name` | `displayName` | Không chấp nhận tên thiếu hoặc chuỗi rỗng. |
-| `active: true` | `status: "ACTIVE"` | Chuyển giá trị Boolean theo một quy tắc xác định. |
-| `active: false` | `status: "INACTIVE"` | Không tự suy luận sang trạng thái khác. |
-| `email` | `contact.email` | Bảo toàn dữ liệu sau khi kiểm tra định dạng/chính sách. |
-| Chưa có | `preferences.marketingEmail: false` | Giá trị mặc định phải được **nghiệp vụ phê duyệt**; không suy đoán sự đồng ý nhận quảng cáo. |
+| `schemaVersion: 1` | `schemaVersion: 2` | Set to 2 only once the entire object has been converted and validated. |
+| `id` | `id` | Identifier remains unchanged. |
+| `name` | `displayName` | Reject missing or empty strings. |
+| `active: true` | `status: "ACTIVE"` | Map Boolean using a deterministic rule. |
+| `active: false` | `status: "INACTIVE"` | Never infer any other status. |
+| `email` | `contact.email` | Preserve data after format/policy validation. |
+| Absent | `preferences.marketingEmail: false` | Default value must be **business-approved**; never assume marketing consent. |
 
-Ví dụ này cố ý chọn giá trị mặc định `false` cho cờ đồng ý nhận quảng cáo. Với dữ liệu nhạy cảm hoặc có quy định pháp lý, không nên tự điền `true`, không giả định “thiếu = đã đồng ý”.
+This example intentionally defaults the marketing-consent flag to `false`. For sensitive or regulated data, never default to `true`, and never treat “missing = opted in”.
 
-Khi áp dụng thật, phải xác định thêm cách xử lý trường `email` thiếu, dữ liệu `name` sai kiểu, ID trùng, tài khoản đã bị xóa và những giá trị không thể chuyển đổi tự động. Các bản ghi lỗi phải đi qua luồng kiểm tra/quarantine, không bị âm thầm biến thành dữ liệu hợp lệ giả.
+In real deployments, also define handling for missing `email`, mistyped `name`, duplicate IDs, deleted accounts, and records that cannot be auto-migrated. Invalid records must go to an inspection/quarantine path rather than being silently turned into fake valid records.
 
-## 4. JSON Schema: định nghĩa hợp đồng có thể kiểm tra bằng công cụ
+## 4. JSON Schema: Defining a Tool-Checkable Contract
 
-**JSON Schema** là cách mô tả các ràng buộc cấu trúc của tài liệu JSON. Ví dụ dưới đây sử dụng cú pháp JSON Schema Draft 2020-12 cho schema v2:
+**JSON Schema** describes structural constraints on JSON documents. The example below uses JSON Schema Draft 2020-12 syntax for schema v2:
 
 ```json
 {
@@ -164,93 +164,93 @@ Khi áp dụng thật, phải xác định thêm cách xử lý trường `email
 }
 ```
 
-Trong ví dụ này, `schemaVersion` bắt buộc bằng số nguyên 2, `status` thuộc hai giá trị định nghĩa, tên không được rỗng. `contact.email` là **tùy chọn** vì nó không nằm trong `required` của `contact`; nếu có thì phải là chuỗi. Nếu sản phẩm thực yêu cầu email bắt buộc, cần thêm `"required": ["email"]` cho object `contact` theo quyết định nghiệp vụ.
+In this example, `schemaVersion` must be integer 2, `status` must be one of two defined values, and names cannot be empty. `contact.email` is **optional** because it is not in `contact`'s `required` list; if present, it must be a string. If a real product requires an email, add `"required": ["email"]` to `contact` per business decision.
 
-**Lưu ý quan trọng về `format`:** trong JSON Schema Draft 2020-12, một số validator có thể xem `format: "email"` là chú thích nếu chưa bật chế độ kiểm tra định dạng. Do đó không được chỉ nhìn schema mà kết luận email chắc chắn được kiểm tra cú pháp. Cấu hình validator, phiên bản draft và quy tắc nghiệp vụ về email phải được kiểm thử.
+**Important note on `format`:** in JSON Schema Draft 2020-12, some validators treat `format: "email"` purely as an annotation unless format assertion is explicitly enabled. Never conclude email syntax is enforced just by reading the schema. Validator settings, draft version, and business email rules must be tested.
 
-### Khi nào dùng `additionalProperties: false`?
+### When to use `additionalProperties: false`?
 
-Chế độ nghiêm ngặt giúp phát hiện tên field sai, ví dụ `displayname` thay vì `displayName`. Nhưng nó cũng có thể **phá tương thích khi triển khai nhiều phiên bản cùng lúc**: writer mới thêm field, reader cũ dùng schema chặn mọi field lạ sẽ từ chối dữ liệu.
+Strict mode catches typos like `displayname` instead of `displayName`. However, it can **break compatibility during multi-version rollouts**: a new writer adds a field, and an old reader blocking unknown fields rejects the record.
 
-Có hai hướng:
+Two approaches:
 
-- **Schema nghiêm ngặt:** hợp khi cả luồng dữ liệu có kiểm soát, version được điều phối và người dùng không được thêm trường tự do.
-- **Reader chấp nhận trường không biết:** hợp khi cần rolling deployment; vẫn kiểm tra những trường quan trọng và không dùng field lạ cho quyết định bảo mật.
+- **Strict schema:** fits fully controlled data flows where versions are coordinated and users cannot add arbitrary fields.
+- **Reader tolerating unknown fields:** fits rolling deployments; still validates critical fields and never relies on unknown fields for security decisions.
 
-Chọn chính sách có chủ đích. Không “bỏ hết validation” chỉ để vượt lỗi rollout, và cũng không áp dụng `additionalProperties: false` cho mọi reader nếu chưa có kế hoạch tương thích xuôi.
+Choose intentionally. Do not “turn off all validation” just to get past rollout errors, and do not enforce `additionalProperties: false` on every reader without a forward-compatibility plan.
 
-### JSON Schema không thay thế business validation
+### JSON Schema does not replace business validation
 
-Một đối tượng có `status: "ACTIVE"` đúng enum vẫn có thể vi phạm quy tắc nghiệp vụ nếu tài khoản đã bị khóa trong database chính. Tương tự, `id` đúng kiểu chuỗi chưa xác nhận ID đó thuộc tenant đang truy cập.
+An object with `status: "ACTIVE"` matching the enum can still violate business rules if the account is banned in the primary database. Likewise, a string `id` does not verify that the ID belongs to the requesting tenant.
 
-Schema có thể kiểm tra hình dạng dữ liệu; quyền truy cập, quyền sở hữu, quan hệ giữa bản ghi và chuyển trạng thái hợp lệ phải được thực thi tại tầng dịch vụ/nguồn dữ liệu đáng tin cậy.
+Schema validates data shape; access control, ownership, cross-record relationships, and valid state transitions must be enforced at the service layer and authoritative data store.
 
-## 5. Redis có thực thi JSON Schema khi JSON.SET không?
+## 5. Does Redis Enforce JSON Schema on JSON.SET?
 
-**Không nên giả định như vậy.** Redis có hai khái niệm khác nhau:
+**Do not assume so.** Redis separates two concepts:
 
-- **Redis String chứa JSON:** `SET` chỉ ghi byte; Redis không tự kiểm tra byte đó có phải JSON hợp lệ hay không.
-- **Tài liệu JSON có lệnh `JSON.*`:** Redis cần dữ liệu JSON hợp lệ theo định dạng tính năng JSON; lệnh cũng thực hiện một số kiểm tra kiểu và đường dẫn, nhưng **không mặc định thực thi JSON Schema ứng dụng** nói trên.
+- **Redis String containing JSON:** `SET` only writes bytes; Redis does not check whether those bytes are valid JSON.
+- **JSON documents with `JSON.*` commands:** Redis requires valid JSON according to the JSON feature's format; commands perform certain type and path checks, **but do not automatically enforce the application JSON Schema** described above.
 
-Các lệnh `JSON.SET`, `JSON.GET` chỉ có khi server đã đăng ký khả năng JSON (ví dụ RedisJSON/Redis Stack hoặc bản phân phối có tính năng tương ứng), không phải mọi Redis standalone đều có.
+`JSON.SET` and `JSON.GET` exist only when the server registers JSON capability (e.g., RedisJSON/Redis Stack or a distribution with equivalent support), not on every standalone Redis instance.
 
-Kiểm tra trên server thử nghiệm:
+Verify on a test server:
 
 ```redis
 INFO server
 COMMAND INFO JSON.SET JSON.GET JSON.NUMINCRBY
 ```
 
-Nếu `JSON.SET` không có, dùng Redis String hoặc Hash và kiểm tra schema trong Java; không cố chạy các ví dụ `JSON.*` trên server không hỗ trợ. Nếu dùng Redis JSON với index tìm kiếm, cũng phải xác định riêng cơ chế index. **Có index không đồng nghĩa có unique constraint, foreign key hay JSON Schema validation tự động** như một database quan hệ.
+If `JSON.SET` is absent, use Redis String or Hash and validate schemas in Java; do not attempt `JSON.*` examples on an unsupported server. If using Redis JSON with search indexes, define index configuration separately. **Having an index does not imply unique constraints, foreign keys, or automatic JSON Schema validation** like a relational database.
 
-### Ví dụ một JSON document sai nghiệp vụ nhưng đúng cú pháp
+### Example of a business-invalid yet syntactically valid JSON document
 
-Trên server hỗ trợ `JSON.*`:
+On a server supporting `JSON.*`:
 
 ```redis
 JSON.SET lab:profile:schema-test $ '{"schemaVersion":2,"id":"user-42","displayName":"","status":"UNKNOWN","contact":{},"preferences":{"marketingEmail":false}}'
 JSON.GET lab:profile:schema-test $
 ```
 
-Đối tượng trên đúng cú pháp JSON nhưng **không đạt** schema v2 vì `displayName` rỗng và `status` không nằm trong enum. Không nên dựa vào việc lệnh Redis trả `OK` để kết luận dữ liệu nghiệp vụ đã hợp lệ.
+The object above is syntactically valid JSON **yet fails** schema v2 because `displayName` is empty and `status` is not in the enum. Never rely on Redis returning `OK` to conclude business data is valid.
 
-Thông thường ứng dụng nên validate **trước khi ghi**, sau đó có thể validate lại **sau khi migrate hoặc khi đọc dữ liệu rủi ro cao**.
+Generally, applications should validate **before writing**, and validate again **after migrating or when reading high-risk data**.
 
-## 6. Validation theo tầng: từ HTTP đến Redis và trở lại
+## 6. Layered Validation: From HTTP to Redis and Back
 
-Một pipeline kiểm tra dễ bảo trì thường gồm các tầng sau:
+A maintainable validation pipeline typically includes these layers:
 
-| Tầng | Nhiệm vụ | Ví dụ lỗi |
+| Layer | Responsibility | Example errors |
 | --- | --- | --- |
-| **Transport/parsing** | Kiểm tra Content-Type, kích thước request, cú pháp JSON và giới hạn độ sâu. | JSON chưa đóng dấu ngoặc, payload quá lớn. |
-| **Schema** | Kiểm tra `required`, kiểu, enum, giới hạn độ dài, cấu trúc object/array. | `schemaVersion="2"` là chuỗi thay vì số nguyên. |
-| **Semantic/business** | Kiểm tra quan hệ trường, trạng thái hợp lệ, deadline và chính sách. | Tài khoản bị cấm nhưng status yêu cầu ACTIVE. |
-| **Authorization/tenant** | Kiểm tra người gọi có quyền thao tác trên đối tượng/key. | User của tenant A sửa profile của tenant B. |
-| **Concurrency** | Kiểm tra revision/điều kiện cập nhật nếu cần. | Hai request cùng đọc revision 17 rồi ghi đè nhau. |
-| **Storage response** | Kiểm tra lỗi Redis, timeout, kiểu key, TTL/ACL. | `WRONGTYPE`, `NOPERM`, `MOVED` hoặc mất kết nối. |
-| **Read/migration** | Kiểm tra phiên bản dữ liệu đã có; chuyển đổi hoặc từ chối theo chính sách. | Redis còn schemaVersion 1 trong khi service yêu cầu v2. |
+| **Transport/parsing** | Check Content-Type, request size, JSON syntax, depth limits. | Unclosed JSON braces, oversized payload. |
+| **Schema** | Check `required`, types, enums, length bounds, object/array shape. | `schemaVersion="2"` is a string instead of integer. |
+| **Semantic/business** | Check cross-field invariants, valid states, deadlines, policies. | Banned account requesting status ACTIVE. |
+| **Authorization/tenant** | Verify caller permission on target object/key. | User in tenant A editing tenant B's profile. |
+| **Concurrency** | Check revision/update preconditions if needed. | Two requests read revision 17 and overwrite each other. |
+| **Storage response** | Handle Redis errors, timeouts, key types, TTL/ACL. | `WRONGTYPE`, `NOPERM`, `MOVED`, or connection loss. |
+| **Read/migration** | Check existing data version; migrate or reject per policy. | Redis still holds schemaVersion 1 while service expects v2. |
 
-### Không coi validation là thao tác thay thế bảo mật
+### Never treat validation as a substitute for security
 
-Hạn chế kích thước các field như `displayName`, số phần tử trong array, độ sâu JSON và kích thước toàn bộ tài liệu. Một payload có cú pháp hợp lệ nhưng chứa hàng triệu phần tử có thể gây áp lực CPU/heap khi parse ở Java hoặc chiếm nhiều bộ nhớ trong Redis.
+Bound sizes of fields like `displayName`, array element counts, JSON depth, and total document size. A syntactically valid payload with millions of elements can strain Java CPU/heap during parsing or consume large Redis memory.
 
-Với user/tenant ID, hãy xác thực ở tầng dịch vụ trước khi tạo tên khóa Redis. Redis ACL có thể giới hạn key pattern, nhưng không tự kiểm tra quyền nghiệp vụ của từng trường JSON trong một key chung.
+Validate user/tenant IDs at the service layer before constructing Redis keys. Redis ACLs can restrict key patterns, but cannot automatically enforce domain permissions across fields inside a shared JSON key.
 
-Không log toàn bộ JSON có thông tin cá nhân hoặc token khi lỗi validation; ghi mã lỗi, vị trí field và định danh trace đã được xử lý phù hợp để chẩn đoán.
+Never log entire JSON payloads containing personal info or tokens on validation errors; log error codes, field paths, and sanitized trace IDs for diagnosis.
 
-### Chuẩn hóa trước hay sau validation?
+### Normalize before or after validation?
 
-Một số quy tắc như trim khoảng trắng tên hoặc chuẩn hóa email có thể làm thay đổi dữ liệu. Cần xác định thứ tự rõ ràng:
+Rules like trimming whitespace from names or normalizing email case alter data. Establish a clear order:
 
 ```text
-Parse -> chuẩn hóa được cho phép -> validate schema -> validate nghiệp vụ -> ghi
+Parse -> allowed normalization -> validate schema -> validate business rules -> write
 ```
 
-Không tự xóa trường lạ hoặc tự sửa dữ liệu nhạy cảm chỉ để đạt schema nếu việc sửa đó làm mất thông tin. Với dữ liệu nhập cũ, nên có báo cáo các trường bị loại bỏ/biến đổi trong migration.
+Do not strip unknown fields or silently alter sensitive data just to pass schema validation if doing so drops data. For imported legacy records, report dropped or transformed fields during migration.
 
-## 7. Schema versioning: đặt trường nhận diện ở đâu?
+## 7. Schema Versioning: Where to Place the Version Identifier?
 
-Một phương án thông dụng là đặt `schemaVersion` **ở gốc của tài liệu**, có mặt trong mỗi bản ghi:
+A common pattern places `schemaVersion` **at the document root**, present in every record:
 
 ```json
 {
@@ -263,27 +263,27 @@ Một phương án thông dụng là đặt `schemaVersion` **ở gốc của t�
 }
 ```
 
-Khi đọc, ứng dụng quyết định:
+On read, the application decides:
 
 ```text
 schemaVersion == CURRENT
-    -> validate, dùng trực tiếp
+    -> validate, use directly
 
-schemaVersion < CURRENT và có đường nâng cấp được hỗ trợ
-    -> migrate từng bước, validate kết quả, sử dụng
+schemaVersion < CURRENT and a supported upgrade path exists
+    -> migrate step by step, validate result, use
 
 schemaVersion > CURRENT
-    -> reader quá cũ; không tự ghi đè
+    -> reader is too old; do not overwrite
 
-schemaVersion thiếu / sai kiểu / không có đường nâng cấp
-    -> báo lỗi dữ liệu hoặc chuyển vào quy trình sửa dữ liệu
+schemaVersion missing / wrong type / no upgrade path
+    -> report data error or route to data remediation
 ```
 
-**Không mặc định “không có schemaVersion = phiên bản 1”.** Chỉ cho phép suy luận đó khi dữ liệu legacy được nhận dạng tin cậy qua key namespace, thời điểm tạo, contract cũ hoặc metadata khác. Nếu không, một String lỗi cũng có thể bị hiểu nhầm là dữ liệu v1 rồi bị migrate sai.
+**Never assume “missing `schemaVersion` = version 1”.** Allow that inference only when legacy data can be reliably identified via key namespace, creation timestamp, legacy contract, or other metadata. Otherwise, a corrupted String could be mistaken for v1 and mis-migrated.
 
-### `schemaVersion` khác `revision`
+### `schemaVersion` differs from `revision`
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -297,85 +297,85 @@ Ví dụ:
 }
 ```
 
-`schemaVersion` diễn giải **cấu trúc**. `revision` có thể dùng cho optimistic concurrency control. Nếu dùng một revision trong payload, cần cập nhật nó cùng nội dung bằng thao tác nguyên tử/so sánh điều kiện thích hợp; đọc revision rồi ghi lại ở client không tự bảo vệ khỏi race condition.
+`schemaVersion` describes **structure**. `revision` can be used for optimistic concurrency control. If keeping a revision inside the payload, update it alongside content using appropriate atomic/conditional operations; reading revision and writing back client-side does not prevent race conditions on its own.
 
-Một lựa chọn khác là sử dụng namespace key theo phiên bản, ví dụ `profile:v1:user-42` và `profile:v2:user-42`. Điều này hữu ích khi hai phiên bản phải tồn tại song song, nhưng không thay thế việc mô tả schema trong tài liệu hoặc quản lý TTL/cutover.
+Another option is versioned key namespaces, such as `profile:v1:user-42` and `profile:v2:user-42`. This helps when two versions must coexist, though it does not replace documenting schemas inside records or managing TTL/cutover.
 
-## 8. Tương thích ngược và tương thích xuôi trong rolling deployment
+## 8. Backward and Forward Compatibility in Rolling Deployments
 
-Ứng dụng Java không nhất thiết cập nhật đồng thời trên mọi instance. Trong một khoảng triển khai, có thể tồn tại:
+Java applications do not always update across all instances simultaneously. During a deployment window, you may have:
 
 ```text
-Instance A: phiên bản phần mềm cũ, đọc/ghi schema 1
-Instance B: phiên bản phần mềm mới, đọc/ghi schema 2
-Redis: dữ liệu v1 và v2 cùng tồn tại
+Instance A: older software version, reading/writing schema 1
+Instance B: newer software version, reading/writing schema 2
+Redis: v1 and v2 records coexisting
 ```
 
-**Backward compatibility:** reader mới đọc được bản ghi do writer cũ tạo ra.
+**Backward compatibility:** newer readers can read records written by older writers.
 
-**Forward compatibility:** reader cũ đọc được dữ liệu do writer mới tạo ra, ít nhất với những trường nó biết và những ràng buộc không bị thay đổi.
+**Forward compatibility:** older readers can read data written by newer writers, at least for fields they know and unchanged constraints.
 
-Ví dụ đổi `name` thành `displayName` ngay khi một instance cũ vẫn dùng `name` có thể làm instance đó lỗi. Đổi `active: true` thành `status: "ACTIVE"` còn là **thay đổi kiểu và ý nghĩa**, nên không thể giải quyết chỉ bằng việc cho phép trường lạ.
+For instance, renaming `name` to `displayName` while an old instance still reads `name` can break that instance. Changing `active: true` to `status: "ACTIVE"` is also a **type and semantic change**, which cannot be solved merely by tolerating unknown fields.
 
-### Mô hình expand–migrate–contract
+### Expand–Migrate–Contract Pattern
 
-1. **Expand reader:** triển khai phiên bản mới biết đọc cả v1 và v2; với dữ liệu cũ, chuyển sang domain model thống nhất trong bộ nhớ.
-2. **Expand writer nếu cần:** trong giai đoạn chuyển tiếp, giữ định dạng ghi mà reader cũ vẫn hiểu hoặc áp dụng cơ chế dual-write có kiểm soát.
-3. **Migrate:** chuyển dữ liệu hiện có theo lô/đọc tới đâu chuyển tới đó, có kiểm tra và retry.
-4. **Quan sát:** theo dõi tỷ lệ bản ghi v1/v2, số lỗi validation/migration, độ trễ và consistency.
-5. **Contract:** chỉ loại bỏ hỗ trợ v1, field cũ và namespace cũ sau khi xác nhận không còn reader/writer cũ.
+1. **Expand reader:** deploy a new version that reads both v1 and v2; convert old records into the unified in-memory domain model.
+2. **Expand writer if needed:** during transition, keep writing a format old readers still understand, or perform controlled dual-writes.
+3. **Migrate:** convert existing records in batches or lazily on read, with validation and retries.
+4. **Observe:** track v1/v2 ratios, validation/migration error counts, latency, and consistency.
+5. **Contract:** remove v1 support, legacy fields, and old namespaces only after confirming no legacy readers/writers remain.
 
-Một cách đơn giản để tránh dual-write phức tạp là **triển khai reader hiểu v1/v2 trước**, chờ toàn bộ instance cũ được thay thế, rồi mới bật writer ghi v2. Mọi chiến lược cần được quyết định theo yêu cầu tương thích và khả năng triển khai của hệ thống thực.
+A simpler way to avoid complex dual-writes is **deploying v1/v2-capable readers first**, waiting until all old instances are replaced, and then enabling v2 writes. Choose the strategy based on your system's compatibility constraints and deployment tooling.
 
-Không nâng `schemaVersion` lên 2 khi chỉ đổi một field rồi các field còn lại vẫn ở cấu trúc v1: đó là bản ghi “nửa vời” không tuân thủ hợp đồng v2.
+Never bump `schemaVersion` to 2 when only changing one field while leaving remaining fields in v1 shape: that creates a “half-baked” record violating the v2 contract.
 
-## 9. Chuyển đổi bằng các hàm thuần: v1 → v2 → v3
+## 9. Migrating via Pure Functions: v1 → v2 → v3
 
-Một thiết kế dễ kiểm thử là viết **mỗi bước migration thành một hàm xác định**, có đầu vào rõ ràng:
+A highly testable design writes **each migration step as a deterministic function** with explicit inputs:
 
 ```text
 JSON v1
   |
-  +--> validate tối thiểu theo quy tắc v1
+  +--> minimal validation per v1 rules
   |
   v
 migrateV1ToV2
   |
-  +--> validate toàn bộ v2
+  +--> full validation per v2 rules
   |
   v
 JSON v2
   |
-  +--> migrateV2ToV3 (khi có bản 3)
+  +--> migrateV2ToV3 (when v3 arrives)
   |
   v
 JSON v3
 ```
 
-Các đặc tính nên có:
+Desirable properties:
 
-- **Deterministic:** với cùng input và cùng chính sách, luôn tạo cùng output; không phụ thuộc ngẫu nhiên hoặc thời gian hiện tại nếu không truyền thời gian vào rõ ràng.
-- **Không mất dữ liệu âm thầm:** những trường quan trọng bị xóa hoặc đổi nghĩa phải có chính sách và kiểm thử.
-- **Idempotent ở cấp orchestration:** nếu bản ghi đã là v2 thì không chạy lại migration v1→v2; nếu job retry sau timeout phải kiểm tra trạng thái hiện có.
-- **Có đường báo lỗi:** dữ liệu sai kiểu, phiên bản không hỗ trợ hoặc vi phạm invariant phải được ghi nhận, không tự sửa bằng giá trị giả.
-- **Không giả vờ đảo ngược được:** một migration xóa trường cũ có thể không thể rollback dữ liệu nếu chưa có bản sao nguồn hoặc dual-write.
+- **Deterministic:** given the same input and policy, always produces the same output; never rely on randomness or current time unless time is passed explicitly.
+- **No silent data loss:** important fields being dropped or reinterpreted must have explicit policies and tests.
+- **Idempotent at orchestration level:** if a record is already v2, do not rerun v1→v2; if a job retries after timeout, inspect current state first.
+- **Explicit error path:** mistyped data, unsupported versions, or invariant violations must be logged/flagged rather than patched with fabricated values.
+- **Do not pretend migrations are reversible:** a migration that drops old fields cannot roll back data without a source copy or dual-write.
 
-### Ví dụ một quy tắc migration không an toàn
+### Example of an unsafe migration rule
 
 ```text
 if active is missing:
-    status = "ACTIVE"   # Sai: tự cho phép tài khoản đang thiếu trạng thái.
+    status = "ACTIVE"   # Wrong: silently activates accounts with missing state.
 ```
 
-Thay vì tự suy luận trạng thái nhạy cảm, hãy phân biệt bản ghi legacy được xác minh rõ (`active` Boolean) và bản ghi sai schema (`active` thiếu hoặc sai kiểu). Chỉ migrate trường hợp đầu, còn trường hợp sau đưa ra luồng xử lý lỗi.
+Instead of guessing sensitive state, separate verified legacy records (`active` Boolean) from schema-broken records (`active` missing or wrong type). Migrate only the former; send the latter to an error-handling flow.
 
-### Cần dùng source of truth khi nào?
+### When to use the source of truth?
 
-Nếu Redis chỉ là **cache**, phương án tốt nhất đôi khi là **invalidate key cũ rồi xây cache v2 từ database chính**, thay vì viết migration phức tạp ngay trên Redis. Nhưng nếu Redis là nơi chứa trạng thái duy nhất của một luồng hoặc data stream quan trọng, xóa và dựng lại không đơn giản; phải có chiến lược backup, durability và đối soát riêng.
+If Redis is purely a **cache**, the cleanest approach is often **invalidating old keys and rebuilding v2 caches from the primary database** instead of writing complex in-place Redis migrations. However, if Redis holds the sole state of a critical workflow or stream, deleting and rebuilding is not trivial; you need dedicated backup, durability, and reconciliation strategies.
 
-## 10. Ví dụ RedisJSON: đọc phiên bản, nâng cấp và kiểm tra lại
+## 10. RedisJSON Example: Reading Version, Upgrading, and Re-Checking
 
-Các lệnh sau chỉ chạy được trên **server hỗ trợ JSON.***. Dữ liệu minh họa dùng key riêng:
+The following commands run only on **servers supporting `JSON.*`**. Sample data uses dedicated keys:
 
 ```redis
 JSON.SET lab:profile:json:migrate $ '{"schemaVersion":1,"id":"user-42","name":"An","active":true,"email":"an@example.invalid"}'
@@ -383,9 +383,9 @@ JSON.GET lab:profile:json:migrate '$.schemaVersion'
 JSON.GET lab:profile:json:migrate $
 ```
 
-Với JSONPath bắt đầu bằng `$`, kết quả có thể được bọc trong **mảng các kết quả khớp**. Ví dụ truy vấn `$.schemaVersion` có thể trả `[1]`, không phải một số nguyên thô. Client phải giải mã theo hợp đồng của phiên bản RedisJSON đang dùng.
+With `$`-prefixed JSONPath, results may be wrapped in a **match array**. For example, querying `$.schemaVersion` can return `[1]`, not a bare integer. The client must decode according to the running RedisJSON version's contract.
 
-Sau khi **ứng dụng đã validate v1 và chuyển toàn bộ thành v2**, có thể ghi lại gốc tài liệu:
+Once **the application has validated v1 and converted everything to v2**, the root document can be rewritten:
 
 ```redis
 JSON.SET lab:profile:json:migrate $ '{"schemaVersion":2,"id":"user-42","displayName":"An","status":"ACTIVE","contact":{"email":"an@example.invalid"},"preferences":{"marketingEmail":false}}'
@@ -393,19 +393,19 @@ JSON.GET lab:profile:json:migrate '$.schemaVersion'
 JSON.GET lab:profile:json:migrate '$.displayName'
 ```
 
-Lệnh `JSON.SET ... $` ghi giá trị JSON tại gốc; **không tự chạy hàm migrate hoặc JSON Schema validation** của ứng dụng. Ví dụ tuần tự trên chỉ minh họa kết quả mong muốn; **không an toàn trước ghi đồng thời** nếu giữa lúc đọc và ghi có client khác sửa tài liệu. Phần tiếp theo mô tả cách kiểm soát tranh chấp.
+`JSON.SET ... $` writes the JSON value at root; **it does not run application migration functions or JSON Schema validation**. This sequential example only illustrates the desired outcome; **it is not concurrency-safe** if another client edits the document between reading and writing. The next section explains contention control.
 
-### Khi nào cập nhật từng path thay vì thay cả gốc?
+### When to update individual paths instead of replacing root?
 
-Nếu chỉ cần thay `displayName`, `JSON.SET key '$.displayName' '"An"'` có thể phù hợp. Nhưng khi migrate đổi **nhiều trường có ràng buộc với nhau**, cập nhật từng path qua nhiều lệnh có thể khiến reader nhìn thấy trạng thái trung gian; khi đó nên dùng một thao tác thay toàn gốc có điều kiện, transaction hoặc script phù hợp với hạ tầng.
+If only `displayName` needs changing, `JSON.SET key '$.displayName' '"An"'` can fit. When a migration transforms **multiple coupled fields**, updating paths across several separate commands can expose intermediate states to readers; in that case, use a single conditional root replacement, transaction, or infrastructure-supported script.
 
-Không dựa vào giá trị `OK` của Redis để kết luận domain invariants đã được xác minh. Redis kiểm tra lệnh, không thay thế validator và authorization của dịch vụ.
+Never rely on Redis returning `OK` to conclude domain invariants have been verified. Redis validates commands, not service-level validation and authorization.
 
-## 11. String JSON và Hash: schema phải nằm trong contract ứng dụng
+## 11. String JSON and Hash: Schemas Must Live in Application Contracts
 
-Nếu server không hỗ trợ RedisJSON, vẫn có thể versioning với String hoặc Hash.
+If the server lacks RedisJSON support, you can still version with Strings or Hashes.
 
-### String chứa JSON
+### String containing JSON
 
 ```redis
 SET lab:profile:string:v1 '{"schemaVersion":1,"id":"user-42","name":"An","active":true}' EX 3600
@@ -413,13 +413,13 @@ GET lab:profile:string:v1
 TTL lab:profile:string:v1
 ```
 
-Ứng dụng parse String JSON, kiểm tra `schemaVersion`, migrate sang v2, validate kết quả rồi ghi lại. **Đừng** chỉ dùng `SET key newJson` trong quá trình migration khi chưa xét TTL: `SET` thông thường loại bỏ TTL cũ khi ghi đè.
+The application parses the JSON String, checks `schemaVersion`, migrates to v2, validates the result, and writes back. **Do not** blindly run `SET key newJson` during migration without considering TTL: standard `SET` clears the previous TTL on overwrite.
 
-Redis hỗ trợ `SET key value KEEPTTL` trên những phiên bản phù hợp để giữ hạn hiện có khi ghi đè. Nếu yêu cầu một deadline mới, dùng `SET ... EX/PX/EXAT/PXAT` theo quy tắc nghiệp vụ; không tự gia hạn cache vô tình chỉ vì chuyển schema.
+Redis supports `SET key value KEEPTTL` in compatible versions to keep the existing expiration on overwrite. If a new deadline is required, use `SET ... EX/PX/EXAT/PXAT` per business rules; never accidentally extend cache lifetime solely because of a schema migration.
 
 ### Redis Hash
 
-Một Hash cũng có thể lưu `schemaVersion` thành một field:
+A Hash can also store `schemaVersion` as a field:
 
 ```redis
 HSET lab:profile:hash:v1 schemaVersion "1" id "user-42" name "An" active "true"
@@ -427,60 +427,60 @@ HGET lab:profile:hash:v1 schemaVersion
 HGETALL lab:profile:hash:v1
 ```
 
-Hash field là các chuỗi byte. `schemaVersion "1"` trong Hash **không** là Number JSON; khi đọc, ứng dụng phải parse và xác minh. Migration có thể dùng `HSET` nhiều field trong **một lệnh**, kết hợp `HDEL` để bỏ field cũ nếu cần. Nhưng `HSET` và `HDEL` là hai lệnh riêng; nếu cần thay đổi toàn bộ schema nguyên tử, dùng transaction/script hoặc key namespace mới với chiến lược chuyển đổi.
+Hash fields are byte strings. `schemaVersion "1"` in a Hash is **not** a JSON Number; on read, the application must parse and verify it. Migration can use multi-field `HSET` in **one command**, paired with `HDEL` to remove obsolete fields if needed. However, `HSET` and `HDEL` are two separate commands; when an entire schema change must be atomic, use a transaction/script or a new key namespace with a cutover plan.
 
-**Không chuyển cùng một tên key từ Hash sang String/JSON document trong khi reader cũ vẫn hoạt động.** `GET` trên Hash hoặc `HGET` trên String có thể trả `WRONGTYPE`. Khi thay kiểu lưu, chọn key mới như `profile:v2:user-42` và thay đường đọc/ghi theo kế hoạch.
+**Never convert the same key name from Hash to String/JSON document while legacy readers are still active.** `GET` on a Hash or `HGET` on a String returns `WRONGTYPE`. When changing storage types, pick a new key like `profile:v2:user-42` and switch read/write paths deliberately.
 
-## 12. Tránh lost update khi migration và request người dùng cùng ghi
+## 12. Preventing Lost Updates When Migration and User Requests Write Concurrently
 
-Timeline lỗi khi service migrate theo kiểu “đọc–sửa–ghi” không bảo vệ:
+Failure timeline when a migration service runs unprotected read–modify–write:
 
 ```text
-T1  Migration đọc v1: name="An"
-T2  Request người dùng đổi tên thành "An Tran"
-T3  Migration dựa trên bản v1 cũ, ghi v2: displayName="An"
+T1  Migration reads v1: name="An"
+T2  User request updates name to "An Tran"
+T3  Migration builds v2 from stale v1, writes v2: displayName="An"
 
-=> Cập nhật mới của người dùng bị ghi đè bởi dữ liệu cũ.
+=> User's newer update is overwritten by stale data.
 ```
 
-Một lệnh `JSON.SET` hay `SET` **nguyên tử ở mức lệnh** không ngăn lost update đã hình thành từ quá trình đọc và tính toán trước đó.
+An **individual command-atomic** `JSON.SET` or `SET` does not prevent lost updates caused by reading and computing beforehand.
 
-### Optimistic locking với WATCH/MULTI/EXEC
+### Optimistic locking with WATCH/MULTI/EXEC
 
-Với một key String JSON hoặc RedisJSON, có thể sử dụng mẫu:
+For a String JSON or RedisJSON key, you can apply:
 
 ```text
 1. WATCH profile:key
-2. GET profile:key                    (hoặc JSON.GET trên server hỗ trợ)
-3. Parse, kiểm tra phiên bản, migrate và validate tại ứng dụng
+2. GET profile:key                    (or JSON.GET on supporting servers)
+3. Parse, check version, migrate, and validate in the application
 4. MULTI
-5. SET profile:key <v2> KEEPTTL       (hoặc JSON.SET key $ <v2>)
+5. SET profile:key <v2> KEEPTTL       (or JSON.SET key $ <v2>)
 6. EXEC
 
-Nếu key bị client khác thay đổi trong khoảng WATCH -> EXEC:
-  EXEC thất bại/không thực thi transaction -> đọc lại và thử lại có giới hạn.
+If another client modified the key between WATCH -> EXEC:
+  EXEC aborts/does not execute -> re-read and retry within bounded limits.
 ```
 
-Mẫu trên cần **cùng kết nối** dành cho `WATCH` và `EXEC`, không xen lẫn thao tác của request khác trên kết nối đó. Khi dùng Redis Cluster, các key trong transaction phải thỏa điều kiện hash slot tương thích. Nếu key đã hết hạn hoặc biến mất, xử lý như một trạng thái riêng; không coi migration cache đã thành công rồi vô ý tạo một key v2 vĩnh viễn.
+This pattern requires **the same connection** for `WATCH` and `EXEC`, without interleaving other requests on that connection. In Redis Cluster, keys inside a transaction must satisfy hash slot constraints. If the key expired or vanished, handle that as a distinct state; do not assume cache migration succeeded and accidentally create a permanent v2 key.
 
-Thực tế cần phân biệt:
+In practice, distinguish:
 
-- **Concurrency control:** `WATCH` phát hiện key bị đổi trong khoảng xử lý để tránh ghi đè yên lặng.
-- **Schema correctness:** validator kiểm tra v2 trước khi gửi lệnh ghi.
-- **TTL correctness:** `KEEPTTL` hoặc chiến lược deadline rõ ràng tránh thay đổi thời gian sống ngoài ý muốn.
-- **Domain correctness:** chuyển trạng thái nghiệp vụ có thể cần kiểm tra database chính hay nhiều key.
+- **Concurrency control:** `WATCH` detects modifications during processing to avoid silent overwrites.
+- **Schema correctness:** validators check v2 before sending writes.
+- **TTL correctness:** `KEEPTTL` or explicit deadline policies avoid unintended lifetime extensions.
+- **Domain correctness:** business state transitions may still require checking the primary database or multiple keys.
 
-Không kết luận `WATCH` trên một key giải quyết được mọi giao dịch nhiều hệ thống. Khi liên quan SQL và Redis, phải định nghĩa source of truth, idempotency, retry và xử lý lỗi giữa hai hệ thống.
+Do not assume single-key `WATCH` solves multi-system transactions. When SQL and Redis are involved, define the source of truth, idempotency, retries, and cross-system error handling.
 
-### Cập nhật nhiều trường trong cùng tài liệu
+### Updating multiple fields in the same document
 
-Với migration JSON document gồm `name -> displayName`, `active -> status`, `email -> contact.email`, việc ghi đè **toàn bộ v2 hợp lệ bằng một lệnh**, có `WATCH`/điều kiện thích hợp, thường dễ giữ invariant hơn gửi nhiều `JSON.SET` rời rạc rồi cuối cùng mới cập nhật `schemaVersion`.
+For JSON document migrations involving `name -> displayName`, `active -> status`, and `email -> contact.email`, overwriting **the entire valid v2 document in one command** with `WATCH`/appropriate conditions usually preserves invariants much better than firing scattered `JSON.SET` calls and bumping `schemaVersion` last.
 
-Chỉ ghi `schemaVersion:2` **khi tất cả field mới đã được tạo thành công**. Nếu dùng nhiều lệnh để chuyển, cần phối hợp atomicity hoặc reader phải biết xử lý trạng thái trung gian — vốn tăng phức tạp và dễ lỗi.
+Write `schemaVersion:2` **only when all new fields are present and valid**. Using multiple commands to convert requires coordinating atomicity or making readers handle intermediate states—which adds complexity and bugs.
 
-## 13. Java với Jackson: kiểm tra rồi migrate bằng hàm thuần
+## 13. Java with Jackson: Validate Then Migrate with Pure Functions
 
-Ví dụ sau mô tả **validation thủ công ở mức các field cốt lõi** và chuyển JSON v1 sang v2. Nó minh họa phương pháp, **không thay thế validator JSON Schema đầy đủ** cho tất cả ràng buộc của ứng dụng. Khi muốn chạy JSON Schema Draft 2020-12, hãy chọn thư viện Java hỗ trợ đúng draft và cấu hình kiểm tra `format` theo yêu cầu.
+The example below shows **manual validation of core fields** and migrating JSON v1 to v2. It illustrates the technique and **does not replace a full JSON Schema validator** for all application constraints. To run JSON Schema Draft 2020-12, choose a Java library supporting that draft and configure `format` assertion per requirements.
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -501,7 +501,7 @@ public class ProfileSchemaMigration {
                 }
                 """;
 
-        JsonNode source = MAPPER.readTree(input); // Chỉ parse cú pháp.
+        JsonNode source = MAPPER.readTree(input); // Syntax parsing only.
         JsonNode migrated = toCurrentVersion(source);
         validateV2(migrated);
         System.out.println(MAPPER.writeValueAsString(migrated));
@@ -514,7 +514,7 @@ public class ProfileSchemaMigration {
 
         int version = source.path("schemaVersion").intValue();
         if (version == 2) {
-            return source; // Vẫn phải validate ở bên gọi.
+            return source; // Caller must still validate.
         }
         if (version != 1) {
             throw new IllegalArgumentException("Unsupported schema version: " + version);
@@ -575,118 +575,118 @@ public class ProfileSchemaMigration {
 }
 ```
 
-**Điểm cần nhận xét:**
+**Key observations:**
 
-- `readTree` xác nhận văn bản parse được thành JSON, **không** tự xác nhận schema.
-- `toCurrentVersion` từ chối phiên bản không biết và dữ liệu v1 sai kiểu thay vì âm thầm sửa.
-- Bản ghi v2 được trả nguyên trạng nếu phiên bản đã đúng, nhưng **vẫn được validate**; không được tin mọi tài liệu có `schemaVersion:2`.
-- `validateV2` là ví dụ rút gọn; production phải dùng validator/DTO constraint đầy đủ, kiểm tra giới hạn độ dài, email, trường lạ, quyền truy cập và các invariant nghiệp vụ.
-- Hàm thuần chỉ **tạo dữ liệu đã chuyển trong bộ nhớ**. Đưa dữ liệu trở lại Redis phải đi qua optimistic locking/transaction hoặc quy trình ghi đã kiểm soát ở mục trước.
+- `readTree` confirms text parses as JSON, **does not** validate schema.
+- `toCurrentVersion` rejects unknown versions and mistyped v1 data instead of silently fixing them.
+- v2 records are returned as-is if the version already matches, **yet still validated**; never blindly trust any document with `schemaVersion:2`.
+- `validateV2` is an abridged example; production must enforce full validator/DTO constraints, length bounds, email checks, unknown-field rules, permissions, and business invariants.
+- The pure function only **produces migrated data in memory**. Writing back to Redis must go through optimistic locking/transactions or the controlled write flows discussed earlier.
 
-Các đoạn code Java dùng text block và `String.isBlank()`, nên cần JDK hỗ trợ (ví dụ JDK 17). `ObjectMapper` cần thư viện Jackson phù hợp. Không nhầm code chuyển đổi minh họa với một migration job đã có batching, metrics, retry hoặc rollback.
+The Java snippet uses text blocks and `String.isBlank()`, requiring a supporting JDK (e.g., JDK 17). `ObjectMapper` requires a matching Jackson library. Do not mistake illustrative conversion code for a complete migration job with batching, metrics, retries, or rollback.
 
-## 14. TTL, cache invalidation và quyết định migrate hay rebuild
+## 14. TTL, Cache Invalidation, and Deciding Between Migrate vs. Rebuild
 
-Redis sử dụng TTL ở **cấp key** cho String JSON, Hash và JSON document thông thường. Khi thay schema, phải quyết định liệu hành động đó có kéo dài thời gian sống hay không.
+Redis uses **key-level** TTL for String JSON, Hash, and standard JSON documents. When changing schemas, decide whether migration should extend key lifetimes.
 
-| Tình huống | Lựa chọn cần cân nhắc | Rủi ro |
+| Scenario | Option to consider | Risk |
 | --- | --- | --- |
-| Cache còn 20 giây TTL, migrate tại lần đọc | Giữ deadline cũ nếu chỉ đổi cấu trúc. | `SET` bình thường xóa TTL, có thể biến cache thành key vĩnh viễn. |
-| Cache gần hết hạn, nguồn dữ liệu chính có sẵn | Invalidate rồi cache lại từ nguồn với TTL mới nếu nghiệp vụ cho phép. | Thêm tải nguồn; cần chống cache stampede. |
-| State chỉ có trong Redis | Migrate có kiểm soát, xác thực và có recovery. | Xóa key để rebuild có thể làm mất dữ liệu không thể tái tạo. |
-| Dữ liệu đang bị writer cũ cập nhật | Trì hoãn migration hoặc dùng tương thích/dual-write. | Writer cũ có thể ghi đè tài liệu mới, dù migration đã thành công. |
-| Có key v1 và v2 đồng thời | TTL/retention riêng cho cả hai; quy tắc read fallback rõ. | Key cũ tồn tại vô thời hạn hoặc được dùng lại sau cutover. |
+| Cache has 20s TTL left, migrated on read | Preserve original deadline if only changing structure. | Plain `SET` wipes TTL, turning cache into permanent key. |
+| Cache nearly expired, primary data source available | Invalidate and recache from source with fresh TTL if business allows. | Extra source load; must guard against cache stampedes. |
+| State lives solely in Redis | Controlled migration with validation and recovery. | Deleting keys to rebuild can lose unrecoverable data. |
+| Data actively updated by old writers | Defer migration or use compatibility/dual-write. | Old writers can overwrite new documents even after migration succeeds. |
+| v1 and v2 keys coexist simultaneously | Separate TTL/retention for both; clear read-fallback rules. | Old keys linger forever or get reused post-cutover. |
 
-**Đặc biệt:** `SET newJson KEEPTTL` có thể giữ hạn cũ của String nếu server hỗ trợ, nhưng chỉ phù hợp khi có cùng key và đúng ngữ nghĩa chuyển đổi. Khi tạo key mới `profile:v2:...`, phải **đặt TTL cho key mới riêng**, vì `KEEPTTL` không có hạn cũ để kế thừa.
+**Specifically:** `SET newJson KEEPTTL` preserves a String's existing expiration on supporting servers, but only applies when reusing the same key and migration semantics match. When creating a new key `profile:v2:...`, **explicitly set a TTL for the new key**, since `KEEPTTL` has no prior expiration to inherit.
 
-Với JSON document, không tự suy đoán mọi lệnh `JSON.SET` có chính xác hành vi TTL giống `SET` String. Kiểm tra `PTTL key` trước/sau trên phiên bản và loại thao tác thực tế, đặc biệt khi migration thay gốc hoặc tái tạo key.
+For JSON documents, do not assume every `JSON.SET` command mirrors String `SET` TTL behavior identically. Check `PTTL key` before/after on your actual version and operation type, especially when migrating root or recreating keys.
 
-Nếu retention gắn với thời điểm cụ thể (ví dụ 7 ngày sau khi chốt đơn), hãy dùng deadline tuyệt đối/TTL còn lại từ nguồn đáng tin cậy, không tính lại 7 ngày từ mỗi lượt migrate.
+If retention is tied to a fixed point in time (e.g., 7 days after order completion), derive remaining TTL/absolute deadline from an authoritative source instead of resetting 7 days on every migration pass.
 
-## 15. Lập kế hoạch backfill và triển khai không dừng dịch vụ
+## 15. Planning Backfills and Zero-Downtime Rollouts
 
-Với hàng triệu bản ghi, không nên dùng một vòng quét nóng toàn keyspace rồi ghi lại ồ ạt. Kế hoạch thường gồm:
+With millions of records, never run a hot tight loop scanning the entire keyspace and rewriting everything at once. A typical plan includes:
 
-**Giai đoạn 1 — Đo và chuẩn bị**
+**Phase 1 — Measure and prepare**
 
-- Thống kê tỷ lệ v1/v2, số key cần migrate, kích thước tài liệu và trường hợp dữ liệu không hợp lệ.
-- Kiểm tra persistence/replication, giới hạn bộ nhớ, thời gian giữ dữ liệu và khả năng rollback.
-- Xây bộ test cho migration với bản ghi thật đã được loại thông tin nhạy cảm.
-- Định nghĩa migration ID, trạng thái job, metrics và ngưỡng dừng nếu lỗi tăng.
+- Measure v1/v2 ratios, key counts to migrate, document sizes, and malformed data cases.
+- Check persistence/replication, memory limits, retention windows, and rollback feasibility.
+- Build migration tests using sanitized real-world sample records.
+- Define migration IDs, job state, metrics, and circuit-breaker error thresholds.
 
-**Giai đoạn 2 — Mở rộng khả năng đọc**
+**Phase 2 — Expand read capability**
 
-- Triển khai reader hiểu cả v1 và v2, validate trước khi dùng.
-- Tách code `toCurrentVersion` ra khỏi luồng lưu trữ để có thể test độc lập.
-- Tránh bật writer chỉ ghi v2 cho tới khi các reader cũ không còn bị ảnh hưởng.
+- Deploy readers supporting both v1 and v2, validating before use.
+- Decouple `toCurrentVersion` from storage I/O so it can be unit-tested independently.
+- Hold off enabling v2-only writes until old readers are no longer impacted.
 
-**Giai đoạn 3 — Backfill theo lô**
+**Phase 3 — Batch backfill**
 
-- Quét key theo phạm vi đã xác định, dùng `SCAN` có giới hạn nếu cần phát hiện key (không dùng `KEYS *` trên production).
-- **`SCAN` không phải snapshot và có thể trả trùng hoặc bỏ qua key thay đổi trong lúc quét.** Job phải idempotent và có cơ chế rà soát lại.
-- Giới hạn số key/giây, CPU, băng thông và kích thước batch; tạm dừng khi p95/p99 latency hoặc lỗi vượt ngưỡng.
-- Khi tìm thấy v1, đọc dữ liệu, migrate, validate rồi ghi bằng thao tác có kiểm soát tranh chấp.
-- Ghi lại số lượng `migrated`, `already_v2`, `invalid`, `conflict_retry`, `expired`, `failed` để đối soát.
+- Scan keys within bounded scope using rate-limited `SCAN` if discovery is needed (never `KEYS *` in production).
+- **`SCAN` is not a snapshot and may return duplicates or miss keys changing mid-scan.** Jobs must be idempotent and include a verification pass.
+- Cap keys/second, CPU, bandwidth, and batch size; pause if p95/p99 latency or error rate crosses thresholds.
+- When encountering v1, read, migrate, validate, and write back under contention control.
+- Record counts of `migrated`, `already_v2`, `invalid`, `conflict_retry`, `expired`, and `failed` for reconciliation.
 
-**Giai đoạn 4 — Chuyển writer và đóng hỗ trợ cũ**
+**Phase 4 — Switch writers and retire legacy support**
 
-- Chỉ bật writer v2 khi các instance cũ và job nền không còn ghi v1.
-- Giám sát các bản ghi v1 mới xuất hiện sau cutover để phát hiện writer bị bỏ sót.
-- Sau một khoảng tương thích được xác nhận, loại bỏ code v1 và key namespace cũ.
-- Giữ phương án rollback **có thể thực thi**: nếu writer đã dùng trường v2 không thể chuyển ngược, rollback phần mềm cũ có thể không an toàn.
+- Enable v2 writers only once old instances and background jobs stop writing v1.
+- Monitor for newly appearing v1 records post-cutover to catch forgotten writers.
+- After a verified compatibility window, remove v1 code and legacy key namespaces.
+- Keep an **executable** rollback plan: if writers already rely on v2 fields that cannot be downgraded, rolling back to old software may be unsafe.
 
-### Migration khi đọc hay migration theo lô?
+### Lazy Migration on Read vs. Batch Migration?
 
-| Cách | Ưu điểm | Hạn chế |
+| Approach | Pros | Cons |
 | --- | --- | --- |
-| **Lazy migration khi đọc** | Chỉ xử lý key còn được sử dụng, giảm việc quét tất cả cache. | Tăng latency của request đầu; key ít truy cập có thể mãi ở v1. |
-| **Eager migration theo lô** | Có thể chủ động đạt tiến độ và số liệu kiểm soát. | Tạo tải Redis, cần checkpoint, retry và xử lý scan không ổn định. |
-| **Invalidate và rebuild cache** | Đơn giản khi nguồn dữ liệu chính đáng tin cậy. | Cache miss tăng, có thể gây tải nguồn đột biến. |
-| **Dual-read/dual-write có kế hoạch** | Hỗ trợ nhiều phiên bản cùng tồn tại. | Phức tạp về thứ tự cập nhật, lỗi từng nhánh và đối soát. |
+| **Lazy migration on read** | Processes only active keys; avoids scanning entire cache. | Adds latency to first read; cold keys may stay on v1 indefinitely. |
+| **Eager batch migration** | Measurable progress and controllable reconciliation metrics. | Adds Redis load; requires checkpoints, retries, and handling non-snapshot scans. |
+| **Invalidate and rebuild cache** | Simple when primary database is authoritative. | Increases cache misses; risks origin load spikes. |
+| **Planned dual-read/dual-write** | Supports multiple versions coexisting. | Complex write ordering, partial branch failures, and reconciliation. |
 
-Chọn kết hợp theo yêu cầu dữ liệu và quy mô. Không cần chạy backfill mọi cache ngắn hạn nếu key sẽ tự hết TTL trước khi writer mới bắt đầu, **miễn là** các reader cũ/mới đã được điều phối đúng.
+Choose a combination suited to data criticality and scale. Short-lived caches do not need backfilling if keys will naturally expire before new writers take over, **provided** old/new readers are coordinated properly.
 
-## 16. Xác minh sau migration và khả năng rollback
+## 16. Post-Migration Verification and Rollback Readiness
 
-Migration không hoàn tất chỉ vì Redis trả `OK` hoặc `EXEC` thành công. Cần **readback và đối soát** theo nhiều lớp:
+A migration is not complete merely because Redis returned `OK` or `EXEC` succeeded. Perform **multi-layer readback and reconciliation**:
 
-| Kiểm tra | Cách thực hiện | Ý nghĩa |
+| Check | How to perform | Purpose |
 | --- | --- | --- |
-| Định dạng | Parse lại tài liệu đã ghi. | Phát hiện lỗi serialization hoặc kiểu key sai. |
-| Phiên bản | Xác nhận `schemaVersion == 2`. | Không còn trạng thái trung gian được xem là v2. |
-| Schema | Chạy validator v2 trên dữ liệu đã đọc. | Đủ required/enum/kiểu/giới hạn. |
-| Business invariant | Kiểm tra các trường thiết yếu với nguồn dữ liệu chính. | Không mất ID, trạng thái hoặc thông tin được bảo toàn. |
-| TTL | So sánh `PTTL`/deadline theo chính sách. | Không làm key có hạn thành vĩnh viễn hay kéo hạn sai. |
-| Concurrency | Kiểm tra conflict/retry và số bản ghi bị writer cũ sửa lại. | Tránh mất cập nhật âm thầm. |
-| Metrics | Theo dõi số v1 còn lại, lỗi, latency và memory. | Xác nhận rollout an toàn. |
+| Format | Re-parse written documents. | Catch serialization bugs or wrong key types. |
+| Version | Confirm `schemaVersion == 2`. | Ensure no partial state is marked v2. |
+| Schema | Run v2 validator on readback data. | Confirm required/enum/type/bound rules. |
+| Business invariants | Cross-check critical fields against primary data source. | Ensure IDs, statuses, and key facts remain intact. |
+| TTL | Compare `PTTL`/deadlines against policy. | Prevent expiring keys becoming permanent or shifting deadlines. |
+| Concurrency | Check conflict/retry counts and records overwritten by old writers. | Catch silent lost updates. |
+| Metrics | Track remaining v1 counts, errors, latency, and memory. | Confirm safe rollout. |
 
-**Rollback software** chỉ an toàn nếu reader/writer cũ vẫn hiểu các bản ghi sau migration. **Rollback data** có thể cần bản sao v1, event log hoặc khả năng tái tạo từ source of truth; không tự động có khi schema v2 đã bỏ những trường không thể suy ngược.
+**Software rollback** is only safe if older readers/writers still understand migrated records. **Data rollback** may require v1 backups, event logs, or rebuilding from the source of truth; it is not automatic if v2 dropped fields that cannot be reconstructed.
 
-Với cache, xóa bản ghi đã migrate rồi rebuild có thể là đường rollback phù hợp. Với state nghiệp vụ chỉ nằm trong Redis, phải định nghĩa backup/restore và thời điểm kiểm tra nhất quán cụ thể, thay vì coi `DEL` là giải pháp rollback.
+For caches, deleting migrated entries and rebuilding can serve as rollback. For Redis-only business state, define explicit backup/restore and consistency checkpoints rather than treating `DEL` as a rollback strategy.
 
-## 17. Các lỗi thường gặp và hướng xử lý
+## 17. Common Errors and Remedies
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Remedy |
 | --- | --- | --- |
-| `JSON.SET` trả `OK` nhưng dữ liệu vi phạm schema. | Redis không mặc nhiên thực thi JSON Schema ứng dụng. | Validate ở Java trước khi ghi và khi đọc/migrate. |
-| Reader mới lỗi với bản ghi cũ. | Đổi tên trường hoặc kiểu dữ liệu nhưng chưa có migration/dual-read. | Triển khai reader hỗ trợ cả hai phiên bản trước. |
-| `schemaVersion: "2"` bị parse sai. | Chuỗi `"2"` khác số nguyên `2` trong JSON. | Kiểm tra đúng kiểu; không tự ép kiểu tùy tiện. |
-| Writer cũ làm mất field `status` sau migration. | Triển khai writer v2 trước khi thay thế writer v1. | Điều phối expand–migrate–contract và theo dõi v1 mới phát sinh. |
-| Một migration ghi đè tên vừa sửa. | Đọc–sửa–ghi không có optimistic locking. | Dùng WATCH/CAS hoặc cấu trúc transaction phù hợp. |
-| Cache không còn hết hạn. | Ghi đè String bằng `SET` mà không giữ/đặt TTL. | `KEEPTTL` hoặc deadline đúng; kiểm tra PTTL. |
-| Key mới mất dữ liệu sau TTL cũ. | Sao chép chính sách TTL không phù hợp với mô hình mới. | Xác định retention của v2 từ nghiệp vụ, không chỉ copy mù quáng. |
-| Validator cũ từ chối field mới. | `additionalProperties: false` trong giai đoạn nhiều phiên bản. | Mở rộng reader hoặc dùng hợp đồng tương thích có kiểm soát. |
-| Dữ liệu có `schemaVersion:99` bị ghi ngược thành v2. | Reader cũ tự downgrade phiên bản không biết. | Từ chối hoặc route cho dịch vụ mới hơn; không ghi đè. |
-| Hash sau chuyển đổi trả `WRONGTYPE`. | Đổi loại key nhưng giữ nguyên tên trong lúc còn client cũ. | Dùng namespace phiên bản và cutover có kế hoạch. |
-| `SCAN` chạy mãi hoặc xử lý trùng. | SCAN không snapshot, keyspace thay đổi. | Batch có checkpoint, idempotency và vòng rà soát cuối. |
-| Dữ liệu chuyển đổi sai nhưng test đều xanh. | Test chỉ dùng bản ghi lý tưởng, thiếu dữ liệu legacy xấu. | Thêm test cho null/missing/unknown enum/timestamp/giới hạn. |
-| RedisJSON hoạt động trên test nhưng không có trên production. | Hai deployment khác khả năng hoặc ACL. | Kiểm tra `COMMAND INFO`, phiên bản và quyền từng môi trường. |
+| `JSON.SET` returns `OK`, yet data violates schema. | Redis does not enforce application JSON Schema automatically. | Validate in Java before writes and on read/migration. |
+| New reader fails on legacy records. | Renamed fields or changed types without migration/dual-read. | Deploy dual-version readers first. |
+| `schemaVersion: "2"` fails parsing. | String `"2"` differs from integer `2` in JSON. | Enforce strict type checking; avoid loose coercion. |
+| Old writer drops `status` after migration. | Deployed v2 writer before replacing v1 writers. | Coordinate expand–migrate–contract and monitor new v1 writes. |
+| Migration overwrites newly updated name. | Read–modify–write without optimistic locking. | Use `WATCH`/CAS or appropriate transaction structures. |
+| Cache stops expiring. | Overwrote String with `SET` without keeping/setting TTL. | Use `KEEPTTL` or exact deadline; verify with `PTTL`. |
+| New key disappears on old TTL. | Copied TTL policy unsuitable for new model. | Derive v2 retention from business rules rather than copying blindly. |
+| Old validator rejects new fields. | `additionalProperties: false` during multi-version window. | Relax reader or use controlled compatibility contracts. |
+| Record with `schemaVersion:99` downgraded to v2. | Old reader blindly overwrites unknown version. | Reject or route to newer service; never overwrite. |
+| Hash after conversion throws `WRONGTYPE`. | Changed key type while keeping same key name with old clients running. | Use versioned namespaces and planned cutover. |
+| `SCAN` runs forever or processes duplicates. | `SCAN` is not a snapshot; keyspace mutates. | Batch with checkpoints, idempotency, and final sweep. |
+| Migrated data is wrong despite green tests. | Tests used only clean fixtures, missing dirty legacy data. | Add tests for null/missing/unknown enums/timestamps/bounds. |
+| RedisJSON works in test yet fails in production. | Deployments differ in capability or ACLs. | Run `COMMAND INFO`, check versions and permissions per environment. |
 
-## 18. Bài thực hành và tự đánh giá
+## 18. Exercises and Self-Assessment
 
-### Bài A — Thiết kế schema và chỉ ra dữ liệu không hợp lệ
+### Exercise A — Design Schema and Flag Invalid Data
 
-Cho schema v2 ở mục 4. Hãy đánh giá các JSON:
+Given schema v2 from Section 4, evaluate these JSON documents:
 
 ```json
 {"schemaVersion":2,"id":"user-42","displayName":"An","status":"ACTIVE","contact":{},"preferences":{"marketingEmail":false}}
@@ -696,58 +696,58 @@ Cho schema v2 ở mục 4. Hãy đánh giá các JSON:
 {"schemaVersion":"2","id":"user-42","displayName":"","status":"UNKNOWN","contact":{},"preferences":{"marketingEmail":"false"}}
 ```
 
-Tài liệu thứ nhất có hợp lệ không khi `email` là trường tùy chọn? Tài liệu thứ hai vi phạm những constraint nào? Giải thích vì sao parser JSON có thể chấp nhận cả hai nhưng schema validator chỉ chấp nhận tài liệu đáp ứng cấu trúc.
+Is the first document valid when `email` is optional? Which constraints does the second document violate? Explain why a JSON parser accepts both while a schema validator accepts only the structurally compliant one.
 
-### Bài B — Chuyển v1 sang v2
+### Exercise B — Migrating v1 to v2
 
-Cho bản ghi:
+Given record:
 
 ```json
 {"schemaVersion":1,"id":"user-77","name":"Binh","active":false}
 ```
 
-Hãy xây bản v2 có `displayName`, `status`, `contact` và `preferences` theo chính sách minh họa. Giải thích vì sao `contact` có thể là object rỗng, vì sao `marketingEmail` không nên mặc định thành `true`.
+Construct the v2 version with `displayName`, `status`, `contact`, and `preferences` per the sample policy. Explain why `contact` can be an empty object and why `marketingEmail` must not default to `true`.
 
-Thử chạy hàm `toCurrentVersion` với `schemaVersion:99`, `active:"false"` và `name:null`. Những trường hợp nào cần từ chối thay vì tự sửa?
+Trace `toCurrentVersion` on `schemaVersion:99`, `active:"false"`, and `name:null`. Which cases should be rejected instead of auto-repaired?
 
-### Bài C — Phân tích tranh chấp và TTL
+### Exercise C — Contention and TTL Analysis
 
-Một String JSON v1 có TTL còn 30 giây. Migration đọc bản ghi, user đồng thời đổi tên, migration ghi bản v2 sau 200 ms.
+A v1 JSON String has 30 seconds of TTL left. Migration reads the record, a user concurrently renames themselves, and migration writes v2 200 ms later.
 
-1. Vẽ timeline dẫn tới lost update.
-2. Viết các bước `WATCH` → `GET` → validate/migrate → `MULTI` → `SET ... KEEPTTL` → `EXEC`.
-3. Nếu `EXEC` bị hủy vì conflict, cần làm gì với dữ liệu đọc cũ?
-4. Nếu key đã hết hạn trước khi ghi, có nên tạo lại ngay không?
-5. Kiểm tra `PTTL` như thế nào để bảo đảm không vô tình kéo dài thời gian sống?
+1. Draw the timeline leading to a lost update.
+2. Write the steps `WATCH` → `GET` → validate/migrate → `MULTI` → `SET ... KEEPTTL` → `EXEC`.
+3. If `EXEC` aborts due to conflict, what should happen to the stale read data?
+4. If the key expired before writing, should it be recreated immediately?
+5. How do you check `PTTL` to verify lifetimes weren't accidentally extended?
 
-### Bài D — Rolling deployment không dừng dịch vụ
+### Exercise D — Zero-Downtime Rolling Deployment
 
-Giả sử có 12 instance Java cùng đọc/ghi Redis, một nửa chạy phần mềm v1. Hãy đề xuất trình tự:
+Suppose 12 Java instances read/write Redis concurrently, half running v1 software. Propose the sequence for:
 
-- Bổ sung reader hiểu v1/v2.
-- Thời điểm bật writer v2.
-- Cách xử lý bản ghi v1 còn sót.
-- Số liệu để biết không còn writer cũ.
-- Kế hoạch xử lý dữ liệu không thể migrate.
-- Điều kiện đủ để xóa hỗ trợ v1 và namespace cũ.
+- Adding readers understanding v1/v2.
+- When to turn on v2 writers.
+- Handling lingering v1 records.
+- Metrics proving no old writers remain.
+- Plan for unmigratable records.
+- Sufficient conditions to remove v1 support and legacy namespaces.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. JSON parse thành công có đồng nghĩa đối tượng đạt schema nghiệp vụ không?
-2. RedisJSON có mặc nhiên kiểm tra `required`, `enum`, `additionalProperties` theo JSON Schema ứng dụng không?
-3. `schemaVersion` và `revision` có cùng ý nghĩa không?
-4. Vì sao không nên diễn giải bản ghi thiếu version là v1 trong mọi trường hợp?
-5. `additionalProperties: false` có thể gây vấn đề gì khi rolling deployment?
-6. Vì sao migrate `name` sang `displayName` mà chưa thay reader cũ có thể gây lỗi?
-7. Một migration v1→v2 an toàn cần xử lý `active` không phải Boolean như thế nào?
-8. `WATCH` giúp tránh loại lost update nào, và nó không giải quyết những giao dịch ngoài Redis nào?
-9. Tại sao dùng `SET key newJson` trong migration có thể làm mất TTL?
-10. Khi nào nên invalidate/rebuild cache thay vì backfill mọi key trên Redis?
-11. Vì sao cần validate bản ghi v2 khi đọc, dù trường `schemaVersion` đã bằng 2?
-12. Rollback phần mềm có luôn tương đương rollback schema dữ liệu không?
+1. Does a successful JSON parse mean an object complies with the business schema?
+2. Does RedisJSON automatically enforce `required`, `enum`, and `additionalProperties` from an application's JSON Schema?
+3. Do `schemaVersion` and `revision` share the same meaning?
+4. Why shouldn't versionless records always be interpreted as v1?
+5. What problems can `additionalProperties: false` cause during a rolling deployment?
+6. Why can migrating `name` to `displayName` before replacing old readers cause failures?
+7. How should a safe v1→v2 migration handle a non-Boolean `active` value?
+8. What kind of lost update does `WATCH` prevent, and which non-Redis transactions does it not solve?
+9. Why can calling `SET key newJson` during migration wipe out TTL?
+10. When should you invalidate/rebuild a cache instead of backfilling every Redis key?
+11. Why validate v2 records on read even when `schemaVersion` is already 2?
+12. Is a software rollback always equivalent to a data schema rollback?
 
-## 19. Kết luận
+## 19. Conclusion
 
-Khi lưu JSON trong Redis, **lược đồ thuộc trách nhiệm của ứng dụng**: Redis String, Hash hay JSON document đều không tự thay thế validation nghiệp vụ. Cần phân biệt cú pháp JSON với schema, schemaVersion với revision, và kiểm tra dữ liệu ở cả điểm ghi lẫn điểm đọc những dữ liệu có thể đã lỗi thời.
+When storing JSON in Redis, **schemas are the application's responsibility**: Redis String, Hash, and JSON documents never replace business validation. Separate JSON syntax from schema, `schemaVersion` from `revision`, and validate both at write boundaries and when reading potentially outdated data.
 
-Chiến lược chuyển đổi nên dùng những hàm migration xác định, validate sau mỗi bước, và triển khai **expand–migrate–contract** để các instance Java không bị lệch hợp đồng. Khi ghi lại Redis, phải bảo vệ cập nhật đồng thời, TTL, kiểu key và quyền truy cập; với Redis Cluster cần xem ràng buộc hash slot cho các thao tác transaction/script nhiều key. Hãy dùng đo lường, readback và khả năng rollback có kiểm chứng trước khi tuyên bố hoàn tất nâng cấp phiên bản.
+Migration strategies should use deterministic migration functions, validate after every step, and follow **expand–migrate–contract** so Java instances never drift out of contract. When writing back to Redis, guard concurrent updates, TTL, key types, and access permissions; with Redis Cluster, account for hash slot constraints on multi-key transactions/scripts. Rely on metrics, readback verification, and tested rollback paths before declaring a version upgrade complete.

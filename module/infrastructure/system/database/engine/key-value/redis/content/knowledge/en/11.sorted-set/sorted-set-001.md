@@ -1,24 +1,24 @@
-# Phần tử duy nhất, điểm số và thứ tự sắp xếp trong Redis Sorted Set
+# Unique Elements, Scores, and Sort Order in Redis Sorted Set
 
-## 1. Sorted Set giải quyết bài toán gì?
+## 1. What Problem Does Sorted Set Solve?
 
-Redis là hệ thống dữ liệu khóa–giá trị có các kiểu String, Hash, Set, List, Sorted Set và Streams, được sử dụng cho cache, bộ đếm, xếp hạng, xử lý sự kiện và dữ liệu có TTL. Trong những bài toán cần vừa **không trùng phần tử**, vừa **truy vấn theo một thứ tự**, kiểu **Sorted Set** (còn gọi là `ZSET`) thường phù hợp.
+Redis is a key–value data system with String, Hash, Set, List, Sorted Set, and Streams types, used for caching, counters, leaderboards, event processing, and data with TTL. In problems that require both **no duplicate elements** and **querying in a specific order**, the **Sorted Set** type (also called `ZSET`) is often suitable.
 
-Ví dụ một bảng xếp hạng trò chơi có thể có nhiều người cùng đạt 100 điểm, nhưng mỗi người chỉ nên có **một bản ghi điểm hiện tại**. Một hệ thống đặt lịch có thể có nhiều công việc cùng thời điểm chạy, nhưng mỗi mã công việc không nên xuất hiện nhiều lần trong cùng danh sách đang chờ. Nếu dùng List, ứng dụng phải quản lý trùng lặp và tìm vị trí bằng cách duyệt; nếu dùng Set thuần, Redis không duy trì thứ tự theo điểm số.
+For example, a game leaderboard may have multiple players with 100 points, but each player should have only **one current score record**. A scheduling system may have multiple jobs with the same execution time, but each job ID should not appear multiple times in the same pending list. If you use a List, the application must manage duplicates and find positions by scanning; if you use a plain Set, Redis does not maintain an order by score.
 
-Sorted Set kết hợp hai thuộc tính:
+Sorted Set combines two properties:
 
-1. **Member duy nhất:** mỗi giá trị member xuất hiện tối đa một lần trong một Sorted Set.
-2. **Mỗi member gắn một score:** Redis dùng score để sắp xếp, ưu tiên score nhỏ hơn trước; khi score bằng nhau, Redis có quy tắc so sánh member để quyết định thứ tự.
+1. **Unique members:** each member value appears at most once in a Sorted Set.
+2. **Each member has an attached score:** Redis uses the score to sort, favoring smaller scores first; when scores are equal, Redis has a member comparison rule to decide the order.
 
-Sau bài này, người học có thể giải thích cách Redis quyết định thứ tự, cập nhật score cho một member đã có, đọc theo thứ hạng hoặc khoảng điểm, phân biệt score với rank, và áp dụng Sorted Set cho bảng xếp hạng, chỉ mục thời gian hoặc ứng dụng Java.
+After this lesson, learners can explain how Redis decides order, update the score for an existing member, read by rank or score range, distinguish score from rank, and apply Sorted Set to leaderboards, time indexes, or Java applications.
 
-## 2. Mô hình dữ liệu: một khóa, nhiều member có score
+## 2. Data Model: One Key, Many Scored Members
 
-Hãy hình dung một Sorted Set tên `ranking:week:01`:
+Imagine a Sorted Set named `ranking:week:01`:
 
 ```text
-Redis key: ranking:week:01     Kiểu dữ liệu: zset
+Redis key: ranking:week:01     Data type: zset
 
 Member       Score
 ---------------------
@@ -28,34 +28,34 @@ chi           180
 dung          180
 ```
 
-Khi đọc theo thứ tự mặc định tăng dần:
+When reading in the default ascending order:
 
 ```text
-Vị trí (rank)    Member       Score
+Position (rank)  Member       Score
      0           an           120
      1           chi          180
      2           dung         180
      3           binh         300
 ```
 
-`chi` và `dung` cùng 180 điểm. Redis vẫn trả chúng theo một thứ tự xác định nhờ so sánh member, thay vì lưu theo thứ tự thêm vào.
+`chi` and `dung` both have 180 points. Redis still returns them in a deterministic order by comparing members, rather than storing them in insertion order.
 
-Phân biệt ba khái niệm:
+Distinguish these concepts:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Key** | Tên của toàn bộ Sorted Set trong Redis. | `ranking:week:01` |
-| **Member** | Giá trị định danh duy nhất bên trong một key Sorted Set. | `chi` |
-| **Score** | Số dấu phẩy động gắn với member, dùng để sắp xếp. | `180` |
-| **Rank** | Vị trí khi các member đã được sắp thứ tự; bắt đầu từ `0`. | `chi` có rank 1 trong thứ tự tăng. |
+| **Key** | Name of the entire Sorted Set in Redis. | `ranking:week:01` |
+| **Member** | Unique identifier value inside a Sorted Set key. | `chi` |
+| **Score** | Floating-point number attached to a member, used for sorting. | `180` |
+| **Rank** | Position when members are sorted; starts at `0`. | `chi` has rank 1 in ascending order. |
 
-Một Redis có thể chứa nhiều key Sorted Set. Tính duy nhất của member được xét **bên trong mỗi key**, không phải toàn bộ máy chủ. Do đó cùng member `an` có thể có score khác nhau ở `ranking:week:01` và `ranking:week:02`.
+One Redis instance can hold many Sorted Set keys. Member uniqueness is evaluated **within each key**, not across the whole server. Therefore, the same member `an` can have different scores in `ranking:week:01` and `ranking:week:02`.
 
-Giá trị member về bản chất là chuỗi byte, có thể là ID, tên hoặc nội dung nhị phân. Trong ứng dụng thực tế, nên dùng ID ổn định như `user:42` thay vì tên hiển thị dễ đổi.
+A member value is essentially a byte string, which can be an ID, a name, or binary content. In real applications, prefer using a stable ID like `user:42` rather than a mutable display name.
 
-## 3. Thực hành tạo và đọc một Sorted Set
+## 3. Hands-On: Creating and Reading a Sorted Set
 
-Trên Redis thử nghiệm, dùng một key có prefix `lab:`:
+On a test Redis instance, use a key with the prefix `lab:`:
 
 ```redis
 ZADD lab:rank:basic 120 an 300 binh 180 chi 180 dung
@@ -64,7 +64,7 @@ ZCARD lab:rank:basic
 ZRANGE lab:rank:basic 0 -1 WITHSCORES
 ```
 
-`ZADD` nhận một hay nhiều cặp `score member`. Lệnh đầu tiên trả `4` nếu cả bốn member trước đó chưa có; `TYPE` trả `zset`, `ZCARD` trả `4`. `ZRANGE 0 -1 WITHSCORES` trả toàn bộ thành viên theo score **tăng dần**, kèm các score. Một cách trình bày kết quả:
+`ZADD` takes one or more `score member` pairs. The first command returns `4` if none of the four members existed beforehand; `TYPE` returns `zset`, and `ZCARD` returns `4`. `ZRANGE 0 -1 WITHSCORES` returns all members in **ascending** score order, along with their scores. One way to present the result:
 
 ```text
 an     120
@@ -73,9 +73,9 @@ dung   180
 binh   300
 ```
 
-`ZRANGE` dùng chỉ số rank: `0` là phần tử đầu; `-1` là phần tử cuối. Khoảng chỉ số của `ZRANGE` có **cả hai đầu**. `WITHSCORES` chỉ bổ sung score vào phản hồi, không làm thay đổi thứ tự.
+`ZRANGE` uses rank indices: `0` is the first element; `-1` is the last element. The index range of `ZRANGE` is **inclusive at both ends**. `WITHSCORES` only adds scores to the response and does not change the order.
 
-Đọc một member hoặc một số lượng nhỏ:
+Reading a single member or a small range:
 
 ```redis
 ZSCORE lab:rank:basic chi
@@ -84,17 +84,17 @@ ZRANGE lab:rank:basic 0 1 WITHSCORES
 ZRANGE lab:rank:basic 0 1 REV WITHSCORES
 ```
 
-- `ZSCORE key member` trả score của member, hoặc `nil` nếu member không tồn tại.
-- `ZMSCORE` trả score theo thứ tự các member được hỏi; vị trí không tìm thấy trả `nil` (lệnh này có từ Redis 6.2).
-- `ZRANGE ... REV` đảo thứ tự sắp xếp: phần tử có score lớn nhất đứng trước; khi score bằng nhau, thứ tự member cũng đảo ngược.
+- `ZSCORE key member` returns the score of the member, or `nil` if the member does not exist.
+- `ZMSCORE` returns scores in the order of the queried members; missing positions return `nil` (available since Redis 6.2).
+- `ZRANGE ... REV` reverses the sort order: the element with the highest score comes first; when scores are equal, the member order is also reversed.
 
-Nếu muốn lấy hai thành viên có điểm cao nhất trong ví dụ, `ZRANGE lab:rank:basic 0 1 REV WITHSCORES` sẽ trả `binh 300` rồi `dung 180`. `chi` cũng có 180 điểm nhưng đứng sau `dung` trong thứ tự đảo.
+If you want the two highest-scoring members in the example, `ZRANGE lab:rank:basic 0 1 REV WITHSCORES` returns `binh 300` then `dung 180`. `chi` also has 180 points but comes after `dung` in reverse order.
 
-## 4. Tính duy nhất: trùng member là cập nhật, không thêm bản sao
+## 4. Uniqueness: Duplicate Member Updates Instead of Adding a Copy
 
-Điểm cốt lõi là **member quyết định danh tính**; score là thuộc tính có thể thay đổi của member đó.
+The core point is that **the member determines identity**; the score is a mutable attribute of that member.
 
-Giả sử:
+Suppose:
 
 ```redis
 ZADD lab:zset:unique 10 alice 20 bob
@@ -104,26 +104,26 @@ ZCARD lab:zset:unique
 ZRANGE lab:zset:unique 0 -1 WITHSCORES
 ```
 
-Khi key ban đầu rỗng:
+When the key is initially empty:
 
 ```text
-ZADD lần 1 -> 2   (thêm alice và bob)
-ZCARD      -> 2
-ZADD lần 2 -> 0   (alice đã tồn tại, chỉ cập nhật score)
-ZCARD      -> 2   (không tạo bản sao alice)
-ZRANGE     -> bob 20, alice 40
+ZADD call 1 -> 2   (adds alice and bob)
+ZCARD       -> 2
+ZADD call 2 -> 0   (alice already exists, only updates score)
+ZCARD       -> 2   (does not create a duplicate of alice)
+ZRANGE      -> bob 20, alice 40
 ```
 
-Việc cập nhật điểm của `alice` từ 10 lên 40 tự làm thay đổi thứ tự sắp xếp mà không cần gọi một lệnh “sort” riêng. `ZADD` mặc định báo **số member mới được thêm**, không phải số bản ghi có score đã thay đổi.
+Updating `alice`'s score from 10 to 40 automatically changes the sort order without calling a separate "sort" command. By default, `ZADD` reports **the number of newly added members**, not the number of records whose scores changed.
 
-Một vài tình huống cần phân biệt:
+Several cases to distinguish:
 
-- **Cùng member, score khác:** cập nhật score của member hiện có; số member không tăng.
-- **Cùng score, member khác:** hai member khác nhau cùng tồn tại; Redis dùng so sánh member để phá hòa.
-- **Cùng tên member ở hai key:** hoàn toàn độc lập; cập nhật ở key này không làm thay đổi key khác.
-- **Xóa và thêm lại member:** `ZREM` loại bỏ member; `ZADD` sau đó thêm member mới với score được chỉ định. Thứ tự sau cùng vẫn phụ thuộc score và member, không phụ thuộc thời điểm thêm.
+- **Same member, different score:** updates the existing member's score; the member count does not increase.
+- **Same score, different member:** two distinct members coexist; Redis uses member comparison as a tie-breaker.
+- **Same member name in two keys:** completely independent; updating one key does not alter the other.
+- **Removing and re-adding a member:** `ZREM` removes the member; a subsequent `ZADD` adds a new member with the specified score. The final order still depends on score and member, not insertion time.
 
-Thử:
+Try:
 
 ```redis
 ZREM lab:zset:unique alice
@@ -132,16 +132,16 @@ ZSCORE lab:zset:unique alice
 ZADD lab:zset:unique 10 alice
 ```
 
-`ZREM` trả số member thực sự bị loại bỏ; `ZSCORE` trả `nil` sau khi member bị xóa. Với Sorted Set, `ZADD` lên member đã có không phải thao tác “append”.
+`ZREM` returns the number of members actually removed; `ZSCORE` returns `nil` after the member is deleted. With Sorted Set, `ZADD` on an existing member is not an "append" operation.
 
-## 5. Quy tắc thứ tự: score tăng trước, member phá hòa
+## 5. Ordering Rules: Ascending Score First, Member Tie-Breaker
 
-Redis giữ Sorted Set theo hai tiêu chí:
+Redis maintains a Sorted Set by two criteria:
 
-1. **So sánh score theo giá trị số**, tăng dần trong thứ tự thông thường.
-2. Nếu score bằng nhau, so sánh **member theo thứ tự từ điển ở mức byte (binary lexicographical order)**.
+1. **Compare score numerically**, ascending in normal order.
+2. If scores are equal, compare **members in binary lexicographical order**.
 
-Ví dụ:
+Example:
 
 ```redis
 ZADD lab:zset:tie 100 amy 100 zoe 100 bob
@@ -149,21 +149,21 @@ ZRANGE lab:zset:tie 0 -1 WITHSCORES
 ZRANGE lab:zset:tie 0 -1 REV WITHSCORES
 ```
 
-Thứ tự tăng là `amy`, `bob`, `zoe`; thứ tự đảo là `zoe`, `bob`, `amy`. Dù `ZADD` ghi `zoe` trước `bob`, thứ tự trả về không phản ánh lịch sử ghi.
+Ascending order is `amy`, `bob`, `zoe`; reverse order is `zoe`, `bob`, `amy`. Even though `ZADD` writes `zoe` before `bob`, the returned order does not reflect write history.
 
-### So sánh ở mức byte có ý nghĩa gì?
+### What Does Byte-Level Comparison Mean?
 
-Redis không tự dùng quy tắc ngôn ngữ tự nhiên để sắp xếp member. Chẳng hạn member `Alice` và `alice` là **hai chuỗi byte khác nhau**, nên có thể cùng tồn tại; chữ hoa và chữ thường có vị trí khác nhau trong thứ tự binary lexicographical. Với Unicode tiếng Việt, byte UTF-8 cũng có thể cho thứ tự khác cách sắp xếp từ điển theo tiếng Việt.
+Redis does not automatically apply natural language rules to sort members. For example, `Alice` and `alice` are **two different byte strings**, so they can coexist; uppercase and lowercase letters have different positions in binary lexicographical order. For Vietnamese Unicode text, UTF-8 byte order can also differ from Vietnamese dictionary collation.
 
-Vì vậy:
+Therefore:
 
-- Khi cần tránh trùng user, ưu tiên **ID duy nhất đã chuẩn hóa**; không lấy tên hiển thị làm member.
-- Khi cần xếp hạng theo một tiêu chí thứ cấp khác (ví dụ thời điểm đạt điểm trước), **không** dựa vào thứ tự ghi. Phải thiết kế tiêu chí phụ một cách tường minh.
-- Nếu nhiều member có cùng score, `ZRANK` vẫn có thể khác nhau giữa chúng vì Redis có tie-breaker xác định.
+- When you need to avoid duplicate users, prefer **normalized unique IDs**; do not use display names as members.
+- When you need to rank by a secondary criterion (such as who achieved the score earlier), do **not** rely on write order. Design the secondary criterion explicitly.
+- If multiple members share the same score, `ZRANK` can still differ among them because Redis has a deterministic tie-breaker.
 
-### Rank không phải score
+### Rank Is Not Score
 
-Hai member có thể cùng score nhưng rank khác nhau. Ngược lại, khi một member đổi score, rank của nó và của các member khác có thể đổi mà không làm thay đổi số lượng phần tử.
+Two members can have the same score yet different ranks. Conversely, when one member changes its score, its rank and other members' ranks can change without changing the element count.
 
 ```redis
 ZRANK lab:zset:tie amy
@@ -172,32 +172,32 @@ ZREVRANK lab:zset:tie bob
 ZSCORE lab:zset:tie bob
 ```
 
-`ZRANK` trả vị trí **0-based** theo thứ tự tăng; `ZREVRANK` theo thứ tự giảm. Đây là thứ hạng kỹ thuật theo vị trí. Trong leaderboard, nếu yêu cầu **đồng hạng** cho người cùng điểm, cần áp dụng quy tắc đồng hạng của nghiệp vụ; không thể lấy `ZREVRANK + 1` rồi mặc định mọi người cùng điểm có cùng hạng.
+`ZRANK` returns the **0-based** position in ascending order; `ZREVRANK` does so in descending order. This is a positional technical rank. In a leaderboard, if business logic requires **tied ranks** for players with equal scores, you must apply the business tie-ranking rule; you cannot simply take `ZREVRANK + 1` and assume everyone with the same score shares the same rank.
 
-## 6. Score là số dấu phẩy động, không phải chuỗi
+## 6. Scores Are Floating-Point Numbers, Not Strings
 
-Score của Sorted Set được Redis lưu bằng **số dấu phẩy động độ chính xác kép (IEEE 754 double, 64-bit)**. Điều này giúp xếp hạng theo số, cả số âm và số thập phân, nhưng có giới hạn về độ chính xác.
+Redis stores Sorted Set scores as **double-precision floating-point numbers (IEEE 754 double, 64-bit)**. This supports numerical ranking, including negative numbers and decimals, but comes with precision limits.
 
 ```redis
 ZADD lab:zset:scores -2 debt 0 neutral 2.5 bonus 10 ten
 ZRANGE lab:zset:scores 0 -1 WITHSCORES
 ```
 
-Thứ tự theo score tăng là `debt (-2)`, `neutral (0)`, `bonus (2.5)`, `ten (10)`. Nếu coi score là chuỗi và sắp xếp từ điển, `"10"` có thể đứng trước `"2.5"`; Redis **không** làm như vậy đối với score.
+The ascending score order is `debt (-2)`, `neutral (0)`, `bonus (2.5)`, `ten (10)`. If scores were treated as strings and sorted lexicographically, `"10"` could appear before `"2.5"`; Redis does **not** do that for scores.
 
-### Số nguyên chính xác và số thập phân
+### Exact Integers and Decimals
 
-Với dạng double, các số nguyên trong khoảng **-2^53 đến +2^53** có thể biểu diễn chính xác. Nhưng không phải mọi số nguyên lớn hơn phạm vi đó đều có biểu diễn riêng, và các phân số thập phân như `0.1` thường không được biểu diễn chính xác tuyệt đối bằng nhị phân.
+With doubles, integers in the range **-2^53 to +2^53** can be represented exactly. However, not every integer beyond that range has a distinct representation, and decimal fractions like `0.1` are generally not represented with absolute exactness in binary.
 
-Hệ quả trong thiết kế:
+Design implications:
 
-- Score lưu **timestamp milliseconds** hiện nay thường nằm trong khoảng số nguyên chính xác; nhưng không nên ghép một số ID quá lớn vào phần lẻ hoặc nhân liên tục score để tự tạo tiêu chí phụ nếu chưa kiểm tra độ chính xác.
-- Nếu xếp hạng điểm thưởng hoặc tiền có yêu cầu chính xác, cân nhắc biểu diễn bằng **đơn vị nguyên** (ví dụ số xu, số điểm nhỏ nhất) trong phạm vi double nguyên chính xác, thay vì trông chờ so sánh tuyệt đối trên số thập phân.
-- Hai giá trị thập phân tưởng như bằng nhau có thể bị biểu diễn khác tùy phép tính trước đó. Khi làm việc với Java, cần xác định cách làm tròn và chuẩn hóa score ở tầng nghiệp vụ.
+- Scores storing current **millisecond timestamps** usually fall within the exact integer range; however, avoid packing a large ID into the fractional part or repeatedly multiplying scores to build a secondary criterion without verifying precision.
+- If ranking reward points or money requires exactness, consider representing values in **integer units** (e.g., cents or smallest point units) within the exact integer range of double, rather than relying on exact comparisons on decimals.
+- Two decimal values that appear equal may be represented differently depending on prior arithmetic. When working with Java, define rounding and score normalization in the business layer.
 
-`ZADD` không chấp nhận score `NaN` (not-a-number). Các ký hiệu `-inf` và `+inf` thường được dùng làm **biên của truy vấn khoảng score**; không nhầm chúng với các member.
+`ZADD` does not accept `NaN` (not-a-number) as a score. The tokens `-inf` and `+inf` are commonly used as **bounds in score-range queries**; do not confuse them with members.
 
-### Tăng giảm score nguyên tử bằng `ZINCRBY`
+### Atomic Score Increment/Decrement with `ZINCRBY`
 
 ```redis
 ZADD lab:zset:counter 5 player:42
@@ -206,31 +206,31 @@ ZSCORE lab:zset:counter player:42
 ZINCRBY lab:zset:counter -2 player:42
 ```
 
-Sau lần tăng, score là 8; sau lần giảm, score là 6. Một lệnh `ZINCRBY` điều chỉnh score trên server như một thao tác đơn lẻ, tránh race condition kiểu client `ZSCORE` rồi tính toán và gọi `ZADD` ghi đè. Lệnh không làm tăng số lượng member khi chỉ sửa score của member đã tồn tại.
+After the increment, the score is 8; after the decrement, the score is 6. A single `ZINCRBY` command adjusts the score on the server as one operation, avoiding the race condition where a client calls `ZSCORE`, computes, and overwrites with `ZADD`. The command does not increase the member count when only modifying an existing member's score.
 
-Nếu member chưa tồn tại, `ZINCRBY` có thể tạo member với score bằng mức tăng. Khi yêu cầu “chỉ cộng điểm nếu người chơi đã đăng ký”, cần kiểm tra điều kiện cập nhật thích hợp thay vì dùng `ZINCRBY` vô điều kiện.
+If the member does not exist yet, `ZINCRBY` can create the member with a score equal to the increment. When the requirement is "only add points if the player is already registered", use an appropriate conditional update check instead of calling `ZINCRBY` unconditionally.
 
-## 7. Các tùy chọn `ZADD` quyết định khi nào ghi
+## 7. `ZADD` Options Controlling When Writes Happen
 
-Cú pháp cơ bản:
+Basic syntax:
 
 ```redis
 ZADD key [NX | XX] [GT | LT] [CH] [INCR] score member [score member ...]
 ```
 
-Không phải mọi kết hợp tùy chọn đều hợp lệ; ví dụ `NX` không kết hợp `GT` hoặc `LT`, và `INCR` chỉ nhận **một** cặp score/member.
+Not every combination of options is valid; for example, `NX` cannot be combined with `GT` or `LT`, and `INCR` accepts only **one** score/member pair.
 
-| Tùy chọn | Ý nghĩa | Ví dụ sử dụng |
+| Option | Meaning | Example Use |
 | --- | --- | --- |
-| Không có tùy chọn | Thêm nếu chưa có; nếu có thì cập nhật score. | Tải lại bảng điểm authoritative. |
-| `NX` | Chỉ thêm member chưa tồn tại; không sửa member đã có. | Ghi danh tính mới, không ghi đè người cũ. |
-| `XX` | Chỉ cập nhật member đã tồn tại; không thêm member mới. | Chỉ sửa dữ liệu đã được đăng ký. |
-| `GT` | Chỉ cập nhật score của member đã có nếu score mới **lớn hơn** score hiện tại; member chưa có vẫn có thể được thêm. | Giữ điểm cao nhất của người chơi. |
-| `LT` | Chỉ cập nhật nếu score mới **nhỏ hơn** score hiện tại; member chưa có vẫn có thể được thêm. | Giữ thời gian hoàn thành thấp nhất. |
-| `CH` | Đổi kết quả từ “số member thêm mới” thành “số member thêm mới **hoặc có score thay đổi**”. | Quan sát có bao nhiêu member thực sự thay đổi. |
-| `INCR` | Tăng score hiện tại bằng score được truyền; chỉ một member mỗi lệnh. | Cộng điểm, tương tự `ZINCRBY`. |
+| No option | Add if absent; update score if present. | Reloading an authoritative scoreboard. |
+| `NX` | Only add members that do not exist yet; do not modify existing members. | Registering new entries without overwriting old ones. |
+| `XX` | Only update existing members; do not add new members. | Modifying only already-registered records. |
+| `GT` | Only update an existing member's score if the new score is **greater than** the current score; absent members can still be added. | Keeping a player's highest score. |
+| `LT` | Only update if the new score is **less than** the current score; absent members can still be added. | Keeping the lowest completion time. |
+| `CH` | Change the return value from "number of newly added members" to "number of members newly added **or whose score changed**". | Observing how many members actually changed. |
+| `INCR` | Increment the current score by the passed score; only one member per command. | Adding points, similar to `ZINCRBY`. |
 
-Minh họa cập nhật có điều kiện:
+Illustrating conditional updates:
 
 ```redis
 ZADD lab:zset:best 100 player:42
@@ -242,13 +242,13 @@ ZADD lab:zset:best NX 999 player:42
 ZADD lab:zset:best XX 80 player:99
 ```
 
-Điểm của `player:42` cuối cùng là 130: `GT 90` không hạ điểm; `GT 130` nâng điểm; `NX 999` không sửa người đã có. `player:99` không được tạo bởi `XX`. Nếu muốn bảo đảm một thao tác **chỉ** cập nhật member đã có và chỉ nâng điểm, có thể dùng `XX GT` cùng nhau.
+`player:42`'s final score is 130: `GT 90` does not lower the score; `GT 130` raises the score; `NX 999` does not modify the existing player. `player:99` is not created by `XX`. To guarantee an operation **only** updates an existing member and only raises the score, you can combine `XX GT`.
 
-`CH` hữu ích khi muốn biết lệnh đã thay đổi score của một member hiện hữu hay chưa. Dù có `CH`, không nên diễn giải số trả về như số phần tử được gửi trong câu lệnh; một số cặp có thể bị bỏ qua bởi điều kiện hoặc có score không thay đổi.
+`CH` is useful when you want to know whether the command changed an existing member's score. Even with `CH`, do not interpret the returned number as the number of pairs sent in the command; some pairs may be skipped by conditions or have unchanged scores.
 
-## 8. Đọc theo thứ hạng và theo khoảng score
+## 8. Reading by Rank and by Score Range
 
-### Theo thứ tự rank
+### By Rank Order
 
 ```redis
 ZRANGE lab:rank:basic 0 2 WITHSCORES
@@ -257,76 +257,76 @@ ZRANK lab:rank:basic chi
 ZREVRANK lab:rank:basic chi
 ```
 
-Trong các bản Redis hỗ trợ cú pháp mở rộng, `ZRANGE ... REV` đọc theo chiều giảm. Với server cũ, `ZREVRANGE` từng được dùng để đọc theo chiều giảm, nhưng nên kiểm tra phiên bản và API của client thực tế. `ZRANGE` với khả năng `BYSCORE`, `BYLEX`, `REV`, `LIMIT` được mở rộng từ Redis 6.2.
+In Redis versions supporting the extended syntax, `ZRANGE ... REV` reads in descending order. On older servers, `ZREVRANGE` was used to read in descending order, so check the actual server version and client API. `ZRANGE` with `BYSCORE`, `BYLEX`, `REV`, and `LIMIT` was unified in Redis 6.2.
 
-### Theo khoảng điểm
+### By Score Range
 
-Muốn tìm các member có score từ 100 đến 200:
+To find members with scores from 100 to 200:
 
 ```redis
 ZRANGE lab:rank:basic 100 200 BYSCORE WITHSCORES
 ```
 
-Với dữ liệu ví dụ, kết quả tăng dần là `an 120`, `chi 180`, `dung 180`. Khoảng score mặc định **bao gồm biên**. Đặt dấu `(` trước một biên để loại biên đó:
+With the sample data, the ascending result is `an 120`, `chi 180`, `dung 180`. Score ranges are **inclusive** by default. Prefix a bound with `(` to exclude that bound:
 
 ```redis
 ZRANGE lab:rank:basic (120 200 BYSCORE WITHSCORES
 ZRANGE lab:rank:basic -inf +inf BYSCORE LIMIT 0 2 WITHSCORES
 ```
 
-Lệnh đầu chỉ lấy score lớn hơn 120 tới 200; lệnh thứ hai lấy tối đa hai phần tử đầu trong phạm vi tất cả score. `LIMIT offset count` chỉ áp dụng cùng truy vấn `BYSCORE`/`BYLEX`; offset lớn vẫn có thể gây chi phí tuyến tính trước khi trả dữ liệu. Đối với thứ tự giảm, kết hợp `REV` và đảo thứ tự hai biên (biên cao trước):
+The first command only retrieves scores strictly greater than 120 up to 200; the second retrieves at most the first two elements across all scores. `LIMIT offset count` applies only with `BYSCORE`/`BYLEX` queries; large offsets can still incur linear traversal cost before returning data. For descending order, combine `REV` and swap the two bounds (higher bound first):
 
 ```redis
 ZRANGE lab:rank:basic +inf -inf BYSCORE REV LIMIT 0 3 WITHSCORES
 ```
 
-Lệnh này phù hợp để lấy ba thành viên có điểm cao nhất trong một phạm vi score rộng. Các khoảng điểm cũng có thể dùng với `ZCOUNT key min max` để đếm mà không tải toàn bộ member về Java.
+This command is suitable for getting the three highest-scoring members within a broad score range. Score ranges can also be used with `ZCOUNT key min max` to count without transferring all members to Java.
 
-### Theo thứ tự từ điển
+### By Lexicographical Order
 
-Redis còn hỗ trợ truy vấn phạm vi member theo chữ (lexicographical range), ví dụ:
+Redis also supports querying a range of members lexicographically, for example:
 
 ```redis
 ZADD lab:zset:lex 0 amy 0 bob 0 zoe
 ZRANGE lab:zset:lex [a [z BYLEX
 ```
 
-Với tất cả score bằng nhau, truy vấn `BYLEX` sử dụng thứ tự từ điển của member. Cú pháp `[a` là biên **bao gồm**; `(a` là biên **loại trừ**. Truy vấn lex trên một Sorted Set có nhiều score khác nhau **không phải** phép tìm kiếm prefix/từ điển độc lập khỏi score theo cách người dùng thường kỳ vọng. Nếu cần tra cứu theo chữ thuần túy, thiết kế Sorted Set với score đồng nhất và kiểm thử quy tắc so sánh byte.
+When all scores are equal, a `BYLEX` query uses the lexicographical order of members. The syntax `[a` is an **inclusive** bound; `(a` is an **exclusive** bound. Running a lex query on a Sorted Set with varying scores is **not** a score-independent prefix/lexicographical search as users often expect. If pure text-based lookup is needed, design the Sorted Set with uniform scores and test byte-comparison rules.
 
-## 9. Bảng độ phức tạp và mã hóa nội bộ
+## 9. Complexity Table and Internal Encoding
 
-Sorted Set cho phép sắp xếp mà không phải sort toàn bộ mỗi khi cập nhật, nhờ cấu trúc dữ liệu hỗ trợ tìm kiếm theo score/member.
+Sorted Set allows ordering without re-sorting the entire set on every update, thanks to data structures that support lookup by score and member.
 
-| Lệnh | Độ phức tạp điển hình | Nhận xét |
+| Command | Typical Complexity | Notes |
 | --- | --- | --- |
-| `ZADD` một member | `O(log N)` | Cập nhật thứ tự khi thêm hoặc thay score. |
-| `ZSCORE` | `O(1)` | Tra cứu score theo member. |
-| `ZCARD` | `O(1)` | Số member được theo dõi sẵn. |
-| `ZRANK`, `ZREVRANK` | `O(log N)` | Định vị rank theo member. |
-| `ZRANGE` theo rank | `O(log N + M)` | M là số member trả về. |
-| `ZCOUNT` | `O(log N)` | Đếm member trong khoảng score. |
-| `ZREM` một member | `O(log N)` | Xóa member và duy trì thứ tự. |
-| `ZREMRANGEBYSCORE` | `O(log N + M)` | M là số member bị loại bỏ. |
-| `ZINCRBY` | `O(log N)` | Đổi score và thứ tự. |
+| `ZADD` one member | `O(log N)` | Updates order when adding or changing score. |
+| `ZSCORE` | `O(1)` | Looks up score by member. |
+| `ZCARD` | `O(1)` | Member count is tracked directly. |
+| `ZRANK`, `ZREVRANK` | `O(log N)` | Locates rank by member. |
+| `ZRANGE` by rank | `O(log N + M)` | M is the number of returned members. |
+| `ZCOUNT` | `O(log N)` | Counts members in a score range. |
+| `ZREM` one member | `O(log N)` | Removes member and maintains order. |
+| `ZREMRANGEBYSCORE` | `O(log N + M)` | M is the number of removed members. |
+| `ZINCRBY` | `O(log N)` | Changes score and order. |
 
-`N` là số member trong Sorted Set. Các lệnh xử lý nhiều member hoặc trả phản hồi lớn còn chịu chi phí cấp phát, kích thước chuỗi byte, mạng và giải mã của client.
+`N` is the number of members in the Sorted Set. Commands that process many members or return large responses also incur allocation, byte-string size, network, and client decoding costs.
 
-### Vì sao Sorted Set có thể vừa tìm member, vừa giữ thứ tự?
+### How Can Sorted Set Both Look Up Members and Maintain Order?
 
-Trong các bản Redis hiện đại, Sorted Set nhỏ đủ điều kiện thường được lưu bằng định dạng nén gọn như `listpack`. Khi lớn hơn ngưỡng, cách mã hóa thường là `skiplist`, phối hợp **bảng băm** để tra cứu trực tiếp member và **skip list** để duy trì thứ tự theo score. Điều này giải thích tại sao `ZSCORE` thường rất nhanh và tại sao truy cập theo thứ hạng không đòi sắp xếp lại cả cấu trúc mỗi lần.
+In modern Redis versions, small qualifying Sorted Sets are typically stored in a compact encoding such as `listpack`. Once larger than the thresholds, the encoding is usually `skiplist`, combining a **hash table** for direct member lookup and a **skip list** to maintain score order. This explains why `ZSCORE` is typically very fast and why rank access does not require re-sorting the entire structure each time.
 
 ```text
-Sorted Set lớn (mô hình logic)
+Large Sorted Set (logical model)
 
-      Hash table                     Skip list (theo score, member)
+      Hash table                     Skip list (by score, member)
     member -> score                  120/an -> 180/chi -> 180/dung -> 300/binh
     an     -> 120                          |
-    chi    -> 180                    đi tới rank/khoảng score
+    chi    -> 180                    navigates to rank/score range
     dung   -> 180
     binh   -> 300
 ```
 
-Để quan sát:
+To inspect:
 
 ```redis
 OBJECT ENCODING lab:rank:basic
@@ -335,13 +335,13 @@ CONFIG GET zset-max-listpack-entries
 CONFIG GET zset-max-listpack-value
 ```
 
-Các giới hạn cấu hình thường gặp trên Redis 7.x là `zset-max-listpack-entries` và `zset-max-listpack-value`; những bản cũ dùng ngưỡng `zset-max-ziplist-*` cùng cơ chế mã hóa trước đó. Giới hạn này liên quan **số member** và **kích thước byte của member** cho phép dùng mã hóa gọn. Giá trị mặc định, mã hóa trả về và quyền gọi `CONFIG` phụ thuộc phiên bản cũng như dịch vụ Redis được quản lý.
+Common configuration limits on Redis 7.x are `zset-max-listpack-entries` and `zset-max-listpack-value`; older versions used `zset-max-ziplist-*` thresholds and the earlier encoding mechanism. These limits relate to **member count** and **member byte size** allowed for compact encoding. Defaults, returned encodings, and `CONFIG` permissions depend on the version and managed Redis service.
 
-Không kết luận rằng mọi Sorted Set 4 member chắc chắn là `listpack` hoặc rằng xóa member sẽ tự đưa cấu trúc trở về mã hóa gọn. Khi cần tối ưu bộ nhớ, hãy đo `MEMORY USAGE`, số member, kích thước byte và workload thực tế.
+Do not assume that every 4-member Sorted Set is definitely `listpack` or that deleting members will automatically revert the structure back to compact encoding. When memory optimization matters, measure `MEMORY USAGE`, member count, byte sizes, and the actual workload.
 
-## 10. Tình huống thực tế: bảng xếp hạng
+## 10. Real-World Scenario: Leaderboards
 
-Một bảng xếp hạng trò chơi theo tuần:
+A weekly game leaderboard:
 
 ```redis
 ZADD leaderboard:2026:w48 50 user:42 100 user:77 75 user:91
@@ -350,40 +350,40 @@ ZREVRANK leaderboard:2026:w48 user:91
 ZSCORE leaderboard:2026:w48 user:91
 ```
 
-Nếu mỗi người chỉ được tính **điểm cao nhất** trong tuần, dùng:
+If each player only keeps their **highest score** for the week, use:
 
 ```redis
 ZADD leaderboard:2026:w48 GT 90 user:42
 ZADD leaderboard:2026:w48 GT 60 user:77
 ```
 
-Điểm `user:42` tăng từ 50 lên 90, `user:77` vẫn 100 vì 60 thấp hơn. Nếu cách tính là **tổng điểm tích lũy**, dùng `ZINCRBY` thay cho `GT`.
+`user:42`'s score increases from 50 to 90, while `user:77` remains 100 because 60 is lower. If the scoring rule is **cumulative total points**, use `ZINCRBY` instead of `GT`.
 
-**Chính sách đồng hạng:** `ZREVRANK` luôn trả một vị trí duy nhất, ngay cả khi hai người cùng score. Nếu bảng điểm cần hiển thị “đồng hạng 2”, ứng dụng phải định nghĩa hạng theo số người có score cao hơn. Chẳng hạn, với người có 100 điểm, hạng cạnh tranh (bắt đầu từ 1) bằng kết quả `ZCOUNT leaderboard:2026:w48 (100 +inf` cộng 1: biểu thức này đếm số member có score **lớn hơn 100**. Không nhầm vị trí theo member tie-breaker với điểm bằng nhau.
+**Tie-ranking policy:** `ZREVRANK` always returns a unique position, even when two players have the same score. If the scoreboard needs to show "tied for 2nd", the application must define rank based on how many players have a higher score. For example, for a player with 100 points, the competition rank (1-based) equals the result of `ZCOUNT leaderboard:2026:w48 (100 +inf` plus 1: this expression counts members with a score **strictly greater than 100**. Do not confuse tie-broken member positions with tied scores.
 
-**Quản lý danh tính:** nếu người chơi đổi tên hiển thị, member `user:42` vẫn giữ nguyên; thông tin tên nên lưu trong Hash hoặc nguồn dữ liệu khác. Điều này tránh hai member `An` và `Nguyễn An` đại diện cùng một người sau khi đổi tên.
+**Identity management:** if a player changes their display name, the member `user:42` stays the same; display names should be stored in a Hash or another data source. This prevents two members `An` and `Nguyễn An` from representing the same person after a rename.
 
-## 11. Tình huống thực tế: chỉ mục theo thời gian
+## 11. Real-World Scenario: Time-Based Index
 
-Score có thể là Unix timestamp, ví dụ thời điểm tạo một tác vụ hoặc deadline của một công việc.
+Scores can be Unix timestamps, such as task creation time or a job deadline.
 
 ```redis
 ZADD queue:due 1893456000 job:100 1893456060 job:101
 ZRANGE queue:due -inf 1893456000 BYSCORE
 ```
 
-Lệnh `ZRANGE ... BYSCORE` có thể tìm những công việc đến hạn tại thời điểm chỉ định. **Nó chỉ đọc member**, không tự xóa hoặc đánh dấu công việc đã được lấy. Hai worker cùng đọc có thể thấy cùng job. Nếu cần claim nguyên tử, cần bổ sung cơ chế như Lua script, giao dịch, hệ thống trạng thái hoặc lựa chọn queue/Streams phù hợp; không coi truy vấn Sorted Set là một queue có acknowledgement tự động.
+`ZRANGE ... BYSCORE` can find jobs due at the specified time. **It only reads members** and does not automatically remove or mark jobs as claimed. Two workers reading concurrently can see the same job. If atomic claiming is required, add a mechanism such as a Lua script, transaction, state tracking, or an appropriate queue/Streams choice; do not treat Sorted Set queries as a queue with automatic acknowledgment.
 
-Với dữ liệu theo thời gian:
+For time-based data:
 
-- Chọn rõ đơn vị **giây** hay **mili giây**, dùng thống nhất giữa Java và Redis.
-- Không dùng timestamp làm member nếu có thể trùng và cần định danh công việc; dùng ID làm member, timestamp làm score.
-- Nếu hai công việc có cùng timestamp, thứ tự trả về theo byte của ID, **không** nhất thiết là thứ tự được tạo.
-- `ZREMRANGEBYSCORE` có thể dùng để dọn những member quá cũ theo score, nhưng chính ứng dụng/worker phải chủ động chạy; Redis **không** tự hết hạn từng member chỉ vì score là thời gian đã qua.
+- Clearly choose **seconds** or **milliseconds**, and use it consistently across Java and Redis.
+- Do not use timestamps as members if collisions are possible and job identity is needed; use the ID as the member and the timestamp as the score.
+- If two jobs share the same timestamp, returned order follows the byte order of the ID, **not** necessarily creation order.
+- `ZREMRANGEBYSCORE` can clean up old members by score, but the application/worker must actively invoke it; Redis does **not** expire individual members just because their score is a past timestamp.
 
-## 12. TTL, giới hạn bộ nhớ và Redis Cluster
+## 12. TTL, Memory Limits, and Redis Cluster
 
-### TTL của key không phải TTL của từng member
+### Key TTL Is Not Per-Member TTL
 
 ```redis
 ZADD lab:zset:ttl 10 a 20 b
@@ -391,28 +391,28 @@ EXPIRE lab:zset:ttl 60
 TTL lab:zset:ttl
 ```
 
-`EXPIRE` đặt thời hạn cho **toàn bộ key Sorted Set**. Khi key hết hạn, tất cả member biến mất cùng lúc. Một score bằng mốc thời gian trong quá khứ **không** làm Redis tự xóa member. Nếu ứng dụng quản lý hàng triệu member với score là thời gian, cần tự làm sạch theo chính sách thích hợp hoặc chia các key theo kỳ để đặt TTL cho cả nhóm.
+`EXPIRE` sets an expiration on the **entire Sorted Set key**. When the key expires, all members vanish together. A score equal to a past timestamp does **not** make Redis automatically delete that member. If an application manages millions of members with time-based scores, it must clean them up according to an appropriate policy or partition keys by period to apply TTL to each group.
 
-### Một Sorted Set có thể là big key hoặc hot key
+### A Sorted Set Can Be a Big Key or Hot Key
 
-Một Sorted Set với rất nhiều member hoặc member rất dài có thể chiếm đáng kể bộ nhớ. Các lệnh `ZRANGE key 0 -1 WITHSCORES` trên key lớn còn tạo phản hồi lớn, gây áp lực băng thông và heap Java. Giới hạn số bản ghi trả về, quan sát `ZCARD`, `MEMORY USAGE`, `INFO memory` và thời gian xử lý thực.
+A Sorted Set with very many members or very long members can consume significant memory. Commands like `ZRANGE key 0 -1 WITHSCORES` on large keys also produce large responses, putting pressure on network bandwidth and the Java heap. Limit returned record counts and monitor `ZCARD`, `MEMORY USAGE`, `INFO memory`, and actual processing time.
 
-### Cluster phân phối theo key, không theo member
+### Cluster Distributes by Key, Not by Member
 
-Trong Redis Cluster, một key Sorted Set thuộc **một hash slot** trên một primary. Redis không tự chia các member của cùng leaderboard qua nhiều primary. Nếu mọi request đọc/ghi một bảng xếp hạng rất nóng, hãy cân nhắc phân vùng theo mùa giải, khu vực hoặc nhóm nghiệp vụ, kèm yêu cầu tổng hợp dữ liệu.
+In Redis Cluster, a Sorted Set key belongs to **one hash slot** on one primary. Redis does not automatically shard members of a single leaderboard across multiple primaries. If all read/write traffic hits one very hot leaderboard, consider partitioning by season, region, or business group, along with data aggregation requirements.
 
-Các thao tác liên quan **nhiều key** (ví dụ phép hợp nhất/giao Sorted Set) có thể chịu giới hạn các key phải cùng hash slot trong Cluster. Có thể dùng hash tag có chủ đích cho những key thực sự cần dùng chung trong một lệnh:
+Operations involving **multiple keys** (e.g., Sorted Set union/intersection) may be restricted to keys in the same hash slot in Cluster. You can purposefully use hash tags for keys that truly need to be accessed together in one command:
 
 ```text
 rank:{season-48}:region-a
 rank:{season-48}:region-b
 ```
 
-Hai key có cùng hash tag `{season-48}` sẽ cùng slot. Không đặt mọi key vào cùng tag nếu không cần, vì có thể dồn toàn bộ tải về một slot.
+Two keys with the same hash tag `{season-48}` map to the same slot. Do not put every key into the same tag unnecessarily, as that can funnel all load into a single slot.
 
-## 13. Sử dụng Sorted Set trong Java với Lettuce
+## 13. Using Sorted Set in Java with Lettuce
 
-Lettuce cung cấp API thao tác Sorted Set, phù hợp với ứng dụng Java truy cập Redis. Ví dụ dưới đây dành cho Redis thử nghiệm và phiên bản Lettuce có các phương thức tương ứng:
+Lettuce provides APIs for Sorted Set operations suitable for Java applications accessing Redis. The example below targets a test Redis instance and a Lettuce version with the corresponding methods:
 
 ```java
 import io.lettuce.core.RedisClient;
@@ -446,55 +446,55 @@ public class SortedSetRankingExample {
 }
 ```
 
-`zscore` và `zrank` có thể trả `null` khi member không tồn tại; mã production phải xử lý rõ trường hợp đó. Ở ví dụ, `user:77` và `user:91` cùng 180 điểm; `zrevrangeWithScores` trả `user:91` trước `user:77` vì thứ tự member bị đảo trong bảng xếp hạng giảm dần.
+`zscore` and `zrank` can return `null` when the member does not exist; production code must explicitly handle that case. In the example, `user:77` and `user:91` both have 180 points; `zrevrangeWithScores` returns `user:91` before `user:77` because member tie-breaking order is reversed in a descending leaderboard.
 
-Trong môi trường thực cần cấu hình xác thực/TLS, timeout, connection pool, giới hạn kích thước kết quả và Redis Cluster client nếu dùng cluster. Chỉ lấy `top-N` khi giao diện cần top-N, thay vì tải toàn bộ Sorted Set về Java để sắp xếp lần nữa.
+In real environments, configure authentication/TLS, timeouts, connection pooling, result size limits, and a Redis Cluster client if running against a cluster. Fetch only `top-N` when the UI needs top-N, rather than loading the whole Sorted Set into Java to sort it again.
 
-## 14. Tính đồng thời, phân trang và các giới hạn cần nhớ
+## 14. Concurrency, Pagination, and Limits to Remember
 
-### Cập nhật score từ nhiều request
+### Score Updates from Concurrent Requests
 
-Nếu hai request cùng thực hiện `ZSCORE`, tính score mới rồi `ZADD`, request ghi sau có thể ghi đè kết quả của request trước. Khi cộng điểm, `ZINCRBY` thường phù hợp hơn. Khi chỉ lưu điểm cao nhất, `ZADD GT` diễn đạt trực tiếp điều kiện cần giữ.
+If two requests both execute `ZSCORE`, compute a new score, and call `ZADD`, the later write can overwrite the earlier request's result. When adding points, `ZINCRBY` is usually more appropriate. When keeping only the highest score, `ZADD GT` directly expresses the condition to preserve.
 
-**Nguyên tử của một lệnh Redis** không có nghĩa các bước sau đó như cập nhật SQL, gửi thông báo hoặc ghi log nằm trong cùng giao dịch. Với thao tác nhiều nguồn dữ liệu, cần cơ chế idempotency và xác nhận trạng thái riêng.
+**Atomicity of a single Redis command** does not mean subsequent steps such as updating SQL, sending notifications, or writing logs happen in the same transaction. For multi-store operations, separate idempotency and state-confirmation mechanisms are required.
 
-### Trang đầu và trang sâu
+### First Pages and Deep Pages
 
 ```redis
 ZRANGE lab:rank:basic 0 9 REV WITHSCORES
 ZRANGE lab:rank:basic 10000 10009 REV WITHSCORES
 ```
 
-Redis hỗ trợ truy cập theo rank hiệu quả hơn List cho nhiều loại truy vấn, nhưng offset rất sâu và nội dung phản hồi lớn vẫn tiêu tốn tài nguyên. Đặc biệt khi điểm thay đổi giữa các request phân trang, một thành viên có thể nhảy vị trí, khiến người dùng thấy phần tử lặp hoặc bỏ sót. Với danh sách thay đổi liên tục, cân nhắc snapshot, phiên bản bảng xếp hạng hoặc phương án phân trang theo score và member với quy tắc tiếp nối rõ ràng.
+Redis supports rank-based access more efficiently than List for many queries, but very deep offsets and large payloads still consume resources. In particular, when scores change between paginated requests, a member can jump positions, causing users to see duplicates or skipped entries. For rapidly changing lists, consider snapshots, leaderboard versioning, or score-and-member cursor pagination with clear continuation rules.
 
-### Khi nào Sorted Set không đủ?
+### When Is Sorted Set Not Enough?
 
-| Nhu cầu | Giới hạn hoặc lựa chọn khác |
+| Need | Limitation or Alternative |
 | --- | --- |
-| Lưu nhiều trường nội dung của một user | Sorted Set chỉ có member và score; lưu payload chi tiết trong Hash/JSON hoặc nguồn riêng. |
-| Đảm bảo xử lý job có xác nhận/retry | Sorted Set không có consumer group/ack; Redis Streams thường phù hợp hơn. |
-| Một member có nhiều score độc lập theo các chiều khác nhau | Mỗi member trong một Sorted Set chỉ có **một score**; dùng nhiều index hoặc mô hình dữ liệu khác. |
-| Xếp hạng có nhiều tiêu chí phụ, đồng hạng theo quy tắc phức tạp | Cần thiết kế chuẩn hóa score/tie-breaker hoặc logic kết hợp có kiểm thử. |
-| TTL riêng cho mỗi member | TTL thông thường của Redis gắn với key, không gắn với member. |
+| Storing multiple content fields per user | Sorted Set only stores member and score; store detailed payloads in Hash/JSON or another source. |
+| Reliable job processing with ack/retry | Sorted Set has no consumer groups/ack; Redis Streams is usually more suitable. |
+| One member having multiple independent scores across dimensions | Each member in one Sorted Set has only **one score**; use multiple indexes or another data model. |
+| Ranking with multiple secondary criteria and complex tie rules | Requires normalized score/tie-breaker design or tested combined logic. |
+| Independent TTL per member | Standard Redis TTL attaches to the key, not individual members. |
 
-## 15. Các lỗi thường gặp và cách chẩn đoán
+## 15. Common Pitfalls and Troubleshooting
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| `ZADD` trả `0` dù score của member thay đổi. | Giá trị trả mặc định chỉ đếm member **thêm mới**. | Dùng `CH` nếu cần đếm member có score thay đổi; kiểm tra `ZSCORE`. |
-| Hai người cùng score nhưng rank khác. | Redis phá hòa bằng thứ tự member; rank là vị trí riêng biệt. | Thiết kế quy tắc đồng hạng ở tầng nghiệp vụ. |
-| Thành viên không đứng theo thứ tự thêm vào. | Sorted Set sắp theo score rồi member, không theo insertion time. | Đặt score từ timestamp nếu mục đích là thứ tự thời gian. |
-| Tên có dấu/chữ hoa sắp khác dự kiến. | So sánh member theo byte, không theo collation tiếng Việt. | Dùng ID chuẩn hóa hoặc chỉ mục từ điển riêng theo nhu cầu. |
-| Score 0.1 cộng nhiều lần có sai số. | Double không biểu diễn chính xác mọi số thập phân. | Dùng đơn vị nguyên khi cần, chuẩn hóa và kiểm tra độ chính xác. |
-| `ZADD GT` không sửa một thành viên. | Score mới không lớn hơn score hiện tại. | Kiểm tra chính sách GT/LT, đọc `ZSCORE`. |
-| `ZADD XX` không tạo thành viên mới. | `XX` chỉ cập nhật member đã tồn tại. | Dùng `NX` hoặc `ZADD` thông thường khi cần thêm mới. |
-| Score là thời gian đã qua nhưng member vẫn còn. | Score không phải TTL; Redis không tự xóa member quá thời gian. | Dọn theo `ZREMRANGEBYSCORE`, hoặc TTL cả key theo nghiệp vụ. |
-| Gọi `ZRANGE 0 -1` gây chậm/đầy heap. | Lấy toàn bộ Sorted Set lớn về client. | Giới hạn số lượng kết quả, phân trang và theo dõi độ trễ. |
-| Cluster không phân tán leaderboard nóng. | Toàn bộ member của một Sorted Set nằm trên một hash slot. | Xem xét partition theo ngữ cảnh, có kế hoạch tổng hợp. |
+| `ZADD` returns `0` even though the member's score changed. | Default return value counts only **newly added** members. | Use `CH` if you need to count score changes; verify with `ZSCORE`. |
+| Two players share the same score but have different ranks. | Redis breaks ties by member order; rank is positional. | Implement tie-ranking rules in the business layer. |
+| Members are not ordered by insertion time. | Sorted Set orders by score then member, not insertion time. | Set the score from a timestamp if chronological order is desired. |
+| Accented/uppercase names sort unexpectedly. | Byte-level comparison, not Vietnamese collation. | Use normalized IDs or a separate lexicographical index as needed. |
+| Adding score `0.1` repeatedly accumulates rounding error. | Double cannot represent every decimal fraction exactly. | Use integer units where needed, normalize, and verify precision. |
+| `ZADD GT` does not update a member. | The new score is not greater than the current score. | Check GT/LT policy and read `ZSCORE`. |
+| `ZADD XX` does not create a new member. | `XX` only updates existing members. | Use `NX` or standard `ZADD` when insertion is needed. |
+| Score is a past timestamp yet the member remains. | Score is not TTL; Redis does not auto-delete expired scores. | Clean up with `ZREMRANGEBYSCORE`, or apply key TTL per business rules. |
+| Calling `ZRANGE 0 -1` causes slowness/heap exhaustion. | Fetching an entire large Sorted Set to the client. | Limit result sizes, paginate, and monitor latency. |
+| Cluster does not distribute a hot leaderboard. | All members of one Sorted Set reside on one hash slot. | Consider contextual partitioning with an aggregation plan. |
 
-## 16. Bài thực hành
+## 16. Practice Exercises
 
-### Bài A — Phân biệt trùng member và đồng điểm
+### Exercise A — Distinguishing Duplicate Members and Tied Scores
 
 ```redis
 ZADD lab:exercise:rank 10 bob 20 alice 20 clara
@@ -505,9 +505,9 @@ ZCARD lab:exercise:rank
 ZRANGE lab:exercise:rank 0 -1 WITHSCORES
 ```
 
-Giải thích vì sao `ZCARD` không đổi sau lần ghi thứ hai và vì sao thứ tự member thay đổi. Nếu `alice` và `clara` cùng điểm 20, ai đứng trước khi đọc tăng dần và ai đứng trước khi đọc giảm dần?
+Explain why `ZCARD` does not change after the second write and why the member order changes. If `alice` and `clara` both have score 20, who comes first in ascending order and who comes first in descending order?
 
-### Bài B — Đọc theo score và rank
+### Exercise B — Reading by Score and Rank
 
 ```redis
 ZADD lab:exercise:time 100 task:a 110 task:b 110 task:c 130 task:d
@@ -518,9 +518,9 @@ ZCOUNT lab:exercise:time 110 130
 ZREVRANK lab:exercise:time task:c
 ```
 
-Hãy dự đoán từng kết quả, phân biệt ranh giới bao gồm/loại trừ và giải thích vì sao `ZREVRANK` không bằng score.
+Predict each result, distinguish inclusive/exclusive bounds, and explain why `ZREVRANK` does not equal the score.
 
-### Bài C — So sánh cập nhật có điều kiện
+### Exercise C — Comparing Conditional Updates
 
 ```redis
 ZADD lab:exercise:best 50 player:1
@@ -532,27 +532,27 @@ ZADD lab:exercise:best XX 20 player:2
 ZSCORE lab:exercise:best player:2
 ```
 
-Nêu score cuối cùng của hai member và giải thích khi nào dùng `GT`, `NX` hoặc `XX`.
+State the final score of both members and explain when to use `GT`, `NX`, or `XX`.
 
-### Bài D — Thiết kế hệ thống
+### Exercise D — System Design
 
-Một dịch vụ Java lưu leaderboard có 2 triệu người chơi. Mỗi request cần lấy top 20, lấy điểm và rank của một user; đôi khi cần thống kê số người có điểm trên 500. Hãy đề xuất lệnh Redis phù hợp cho từng truy vấn, cách lưu payload người chơi, chính sách làm mới theo mùa giải, cách tránh full scan và cách xử lý khi bảng xếp hạng trở thành hot key trong Cluster.
+A Java service stores a leaderboard of 2 million players. Each request needs the top 20, plus one user's score and rank; occasionally it needs to count how many players have a score above 500. Propose the appropriate Redis commands for each query, how to store player payloads, a seasonal refresh policy, how to avoid full scans, and how to handle the leaderboard becoming a hot key in Cluster.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Trong một Sorted Set, hai member khác nhau có thể cùng score không? Một member có thể có hai score cùng lúc không?
-2. Vì sao gọi `ZADD` với một member đã tồn tại có thể trả `0` mà thứ tự vẫn thay đổi?
-3. Quy tắc phá hòa của Redis khi hai score bằng nhau là gì? Thứ tự đó có phù hợp với collation tiếng Việt không?
-4. `ZRANK`, `ZREVRANK` và `ZSCORE` trả về ba loại thông tin gì?
-5. Khi cần bảng điểm chỉ tăng, vì sao `ZADD GT` thích hợp hơn ghép `ZSCORE` và `ZADD` ở client?
-6. Vì sao nên cân nhắc số nguyên trong phạm vi 2^53 khi score biểu thị tiền hoặc số lớn?
-7. Có thể dùng một timestamp làm score để Redis tự xóa từng member đã quá hạn không?
-8. Vì sao một Sorted Set rất lớn vẫn có thể gây bottleneck trong Redis Cluster?
-9. `ZRANGE ... BYSCORE` khác đọc theo rank ở điểm nào?
-10. Khi sản phẩm cần đồng hạng cho người cùng điểm, vì sao `ZREVRANK + 1` chưa đủ?
+1. Within one Sorted Set, can two different members share the same score? Can one member have two scores at the same time?
+2. Why can calling `ZADD` on an existing member return `0` while still changing the ordering?
+3. What is Redis's tie-breaker rule when two scores are equal? Does that order match Vietnamese collation?
+4. What three kinds of information do `ZRANK`, `ZREVRANK`, and `ZSCORE` return?
+5. When a scoreboard must only increase, why is `ZADD GT` better than combining `ZSCORE` and `ZADD` on the client?
+6. Why should you consider integers within the 2^53 range when scores represent money or large numbers?
+7. Can you use a timestamp as the score so Redis automatically deletes individual expired members?
+8. Why can a very large Sorted Set still cause a bottleneck in Redis Cluster?
+9. How does `ZRANGE ... BYSCORE` differ from reading by rank?
+10. When a product requires tied ranks for equal scores, why is `ZREVRANK + 1` not enough?
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-**Sorted Set giữ mỗi member duy nhất và gắn với một score kiểu double.** Redis sắp xếp theo score tăng dần, sau đó theo member ở mức byte khi hòa điểm; `REV` đảo thứ tự đó. Thêm lại member đã có bằng `ZADD` cập nhật score và vị trí, không tạo bản sao. Rank là vị trí bắt đầu từ 0, khác score và khác khái niệm đồng hạng của nghiệp vụ.
+**Sorted Set keeps each member unique and pairs it with a double-precision score.** Redis sorts by ascending score, then by byte-level member comparison on ties; `REV` reverses that order. Re-adding an existing member with `ZADD` updates its score and position without creating a duplicate. Rank is a 0-based positional index, distinct from score and from business tie-ranking concepts.
 
-Để triển khai bảng xếp hạng hoặc chỉ mục thời gian trong Java, dùng `ZADD`, `ZINCRBY`, `ZRANGE`, `ZCOUNT`, `ZSCORE` và `ZRANK` đúng ý nghĩa; quản lý số lượng dữ liệu, độ chính xác double, chính sách TTL và sự thay đổi thứ hạng khi phân trang. Với Redis Cluster, nhớ rằng toàn bộ member của một Sorted Set vẫn thuộc một key và một hash slot, nên việc phân vùng/giám sát tải phải được cân nhắc từ lúc thiết kế.
+To implement leaderboards or time indexes in Java, use `ZADD`, `ZINCRBY`, `ZRANGE`, `ZCOUNT`, `ZSCORE`, and `ZRANK` with their exact semantics; manage data volume, double precision, TTL policies, and rank shifts during pagination. With Redis Cluster, remember that all members of a Sorted Set still belong to one key and one hash slot, so partitioning and load monitoring must be considered from design time.

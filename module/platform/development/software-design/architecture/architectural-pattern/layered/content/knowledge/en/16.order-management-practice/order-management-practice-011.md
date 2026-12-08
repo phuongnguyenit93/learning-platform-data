@@ -1,106 +1,106 @@
-# Theo dõi hiệu năng và đánh giá ranh giới bằng một thay đổi nghiệp vụ mới
+# Tracking Performance and Evaluating Boundaries Through a New Business Change
 
-Trong chương **Thực hành hệ thống đơn hàng**, bài học này dùng một yêu cầu mới để kiểm tra đồng thời hai điều: hệ thống có đáp ứng hiệu năng sau khi thay đổi hay không, và các trách nhiệm có còn nằm đúng ranh giới kiến trúc hay không. Với module **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED**, mục tiêu là học tổ chức phần mềm theo kiến trúc phân tầng, hiểu cách tầng trình bày, ứng dụng, nghiệp vụ và truy cập dữ liệu phối hợp trong một luồng có thể đo lường và kiểm thử.
+In the **Order Management Practice** chapter, this lesson uses a new requirement to test two things simultaneously: whether the system meets performance goals after a change, and whether responsibilities still reside within the proper architectural boundaries. For the **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED** module, the goal is learning to organize software using a layered architecture and understanding how presentation, application, domain, and data access layers collaborate in a measurable, testable flow.
 
-Tình huống xuyên suốt là bổ sung **mã ưu đãi cho đơn hàng**. Client gửi mã ưu đãi khi đặt hàng; hệ thống phải xác định mã có áp dụng được cho khách hàng và các mặt hàng hay không, tính giảm giá, lưu đơn và phát sự kiện để các thành phần khác xử lý. Thay đổi này chạm đến API, ca sử dụng, quy tắc nghiệp vụ, dữ liệu và tích hợp. Nó cũng có thể làm tăng số truy vấn, thời gian xử lý và tải database.
+The running scenario is adding **order promo codes**. The client submits a promo code when placing an order; the system must determine whether the code applies to the customer and items, calculate the discount, persist the order, and emit an event for other components to process. This change touches the API, use case, business rules, data, and integrations. It can also increase query count, processing latency, and database load.
 
-Không thể đánh giá thay đổi chỉ bằng việc code chạy thành công. Cần đo trước và sau, quan sát từng bước trong luồng, xác định nơi quy tắc được thực thi, kiểm tra transaction và tính nhất quán, rồi quyết định có cần điều chỉnh ranh giới hay không. Mục tiêu là đưa ra kết luận dựa trên bằng chứng, thay vì bỏ tầng hoặc thêm lớp chỉ vì cảm giác.
+You cannot evaluate a change merely by seeing the code run successfully. You must measure before and after, observe each step in the flow, identify where rules execute, check transactions and consistency, and decide whether boundaries need adjustment. The goal is evidence-based conclusions rather than removing layers or adding abstractions by gut feeling.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Lập baseline và theo dõi hiệu năng của một ca sử dụng trước/sau thay đổi nghiệp vụ.
-- Dùng metric, trace và log để tìm phần thời gian tăng thêm.
-- Phân chia thay đổi mã ưu đãi theo trách nhiệm của từng tầng.
-- Xác định transaction boundary, consistency và cách phát sự kiện an toàn.
-- Đánh giá tác động của truy vấn, cache, khóa và lời gọi dịch vụ ngoài.
-- Triển khai thay đổi theo giai đoạn và dùng kiểm thử kiến trúc để bảo vệ ranh giới.
+- Establish a baseline and track performance of a use case before and after a business change.
+- Use metrics, traces, and logs to locate where extra latency comes from.
+- Split promo code changes across each layer's responsibilities.
+- Define transaction boundaries, consistency, and safe event emission.
+- Evaluate the impact of queries, caching, locks, and external service calls.
+- Roll out changes in phases and use architecture tests to protect boundaries.
 
-## 1. Bắt đầu từ yêu cầu nghiệp vụ có thể kiểm chứng
+## 1. Start from verifiable business requirements
 
-Yêu cầu mới cần được mô tả bằng hành vi quan sát được, không chỉ bằng một trường mới trong request.
+A new requirement must be described in terms of observable behavior, not merely a new request field.
 
-**Yêu cầu:** khách hàng có thể nhập mã ưu đãi khi đặt hàng. Mã chỉ được áp dụng khi còn hiệu lực, thuộc phạm vi sản phẩm/khách hàng được phép và đơn đạt điều kiện tối thiểu. Hệ thống phải tính tổng tiền sau giảm giá, ghi nhận mã đã dùng theo chính sách, lưu đơn và phát sự kiện `OrderPlaced` chứa kết quả cuối cùng.
+**Requirement:** customers can enter a promo code when placing an order. The code applies only if it is active, matches eligible products/customers, and the order meets minimum spend conditions. The system must calculate the post-discount total, record code usage per policy, persist the order, and emit an `OrderPlaced` event containing the final outcome.
 
-Một số quy tắc cần được làm rõ trước khi thiết kế:
+Several rules must be clarified before designing:
 
-- Mã ưu đãi có thể áp dụng cho tất cả sản phẩm hay chỉ một tập sản phẩm?
-- Có giới hạn số lần sử dụng tổng thể hoặc theo khách hàng không?
-- Điều kiện giá trị đơn tối thiểu được tính trước hay sau thuế/phí vận chuyển?
-- Mã hết hạn hoặc không hợp lệ làm request thất bại hay được bỏ qua?
-- Một mã có được dùng lại khi client gửi lại cùng yêu cầu do timeout không?
-- Khi hai request đồng thời dùng lượt ưu đãi cuối cùng, hệ thống bảo đảm điều gì?
+- Does the promo code apply to all products or only a subset of products?
+- Are there global or per-customer usage limits?
+- Is the minimum order value evaluated before or after taxes/shipping?
+- Does an expired or invalid code fail the request or get ignored?
+- Can a code be reused when the client retries the same request due to a timeout?
+- When two concurrent requests claim the last remaining promo redemption, what does the system guarantee?
 
-Các câu hỏi này quyết định invariant, dữ liệu cần đọc/ghi và chiến lược đồng thời. Nếu chưa định nghĩa chúng, nhóm có thể tối ưu một luồng nhưng vô tình làm sai nghiệp vụ.
+These questions determine invariants, data to read/write, and concurrency strategies. Leaving them undefined risks optimizing a flow while accidentally breaking business rules.
 
-## 2. Xác định đường đi qua các tầng
+## 2. Trace the path across layers
 
-Với một ứng dụng phân tầng, luồng đặt hàng có thể được tổ chức như sau:
+In a layered application, the order placement flow can be organized as follows:
 
 ~~~mermaid
 flowchart TD
     H[HTTP Controller] -->|Request DTO -> Command| A[Application: PlaceOrder]
-    A --> C[Domain: Order và PromotionPolicy]
+    A --> C[Domain: Order and PromotionPolicy]
     A --> P[Data access ports]
     P --> R[Repository adapters]
     R --> DB[(Order database)]
-    A -->|Lưu Outbox cùng transaction| DB
+    A -->|Save Outbox in same transaction| DB
     DB --> O[Outbox Publisher]
     O --> B[Message Broker]
     B --> N[Notification / Analytics consumers]
 ~~~
 
-Mỗi tầng có một vai trò:
+Each layer has a clear role:
 
-| Tầng | Trách nhiệm trong thay đổi mã ưu đãi | Không nên sở hữu |
+| Layer | Responsibility in the promo code change | Should not own |
 |---|---|---|
-| Trình bày | Nhận `promotionCode`, kiểm tra định dạng, lấy danh tính đã xác thực, chuyển request thành command và ánh xạ response | Tự tính giảm giá hoặc truy vấn bảng promotion. |
-| Ứng dụng | Điều phối đặt hàng, tải dữ liệu cần thiết, xác định transaction, gọi domain policy, lưu đơn và outbox | SQL cụ thể, quy tắc giao thức HTTP hoặc tự triển khai thuật toán giảm giá. |
-| Nghiệp vụ | Kiểm tra điều kiện áp dụng, tính mức giảm và bảo vệ invariant của đơn hàng/ưu đãi | `HttpServletRequest`, JPA repository hoặc gửi message trực tiếp. |
-| Truy cập dữ liệu | Đọc quy tắc ưu đãi, lưu đơn, ghi nhận lượt dùng và outbox qua adapter | Quyết định một request HTTP nên trả status nào hoặc tự điều phối toàn bộ ca sử dụng. |
+| Presentation | Receive `promotionCode`, validate format, extract authenticated identity, map request to command, and map response | Calculating discounts itself or querying promotion tables. |
+| Application | Orchestrate order placement, load required data, define transaction, invoke domain policy, save order and outbox | Raw SQL, HTTP protocol rules, or implementing discount math directly. |
+| Domain | Check eligibility conditions, calculate discount amount, and enforce order/promotion invariants | `HttpServletRequest`, JPA repositories, or direct message publishing. |
+| Data access | Read promo rules, save order, record usage, and write outbox via adapters | Deciding which HTTP status a request returns or orchestrating the whole use case. |
 
-Một thay đổi nghiệp vụ có thể chạm đến nhiều tầng mà vẫn có ranh giới tốt. Điều cần đánh giá là mỗi thay đổi có nằm trong đúng trách nhiệm không, các hợp đồng có rõ ràng không và có thành phần nào phải biết chi tiết nội bộ của tầng khác không.
+A business change can touch multiple layers while maintaining sound boundaries. What matters is whether each change stays within the right responsibility, contracts remain clear, and no component has to know internal details of another layer.
 
-## 3. Đặt baseline trước khi thêm tính năng
+## 3. Establish a baseline before adding the feature
 
-Trước khi sửa code, chọn một kịch bản đặt hàng đại diện và ghi nhận trạng thái hiện tại. Baseline phải dùng dữ liệu, tải và môi trường đủ gần với cách hệ thống vận hành.
+Before editing code, choose a representative order placement scenario and record its current state. The baseline must use data, load, and an environment close enough to how the system operates.
 
-Các chỉ số nên theo dõi:
+Metrics to monitor:
 
-| Nhóm | Chỉ số | Câu hỏi cần trả lời |
+| Category | Metrics | Questions to answer |
 |---|---|---|
-| Trải nghiệm | Latency p50, p95, p99 | Request thông thường và request chậm có thay đổi không? |
-| Năng lực | Throughput, request đồng thời | Hệ thống xử lý được bao nhiêu đơn trong một đơn vị thời gian? |
-| Độ tin cậy | Tỷ lệ lỗi, timeout, retry | Tính năng mới có làm tăng lỗi hoặc retry không? |
-| Database | Số query, query duration, lock wait, connection pool | Có thêm truy vấn, tranh chấp khóa hoặc chờ connection không? |
-| JVM | CPU, allocation, heap, GC pause, thread contention | Chi phí tính toán hoặc tạo object có tăng đáng kể không? |
-| Message | Outbox backlog, publish delay, consumer lag | Sự kiện có được phát và xử lý đúng nhịp không? |
+| Experience | p50, p95, p99 latency | Did typical and tail request latencies shift? |
+| Capacity | Throughput, concurrent requests | How many orders per unit time can the system handle? |
+| Reliability | Error rate, timeouts, retries | Did the new feature increase failures or retries? |
+| Database | Query count, query duration, lock waits, connection pool | Are there extra queries, lock contention, or pool waits? |
+| JVM | CPU, allocation, heap, GC pauses, thread contention | Did computation or object allocation grow significantly? |
+| Messaging | Outbox backlog, publish delay, consumer lag | Are events emitted and processed on pace? |
 
-Ví dụ baseline minh họa cho endpoint `POST /orders`:
+Illustrative baseline for the `POST /orders` endpoint:
 
-| Chỉ số | Trước thay đổi | Mục tiêu tham khảo |
+| Metric | Before change | Reference target |
 |---|---:|---:|
-| Throughput | 100 request/giây | Duy trì ít nhất 100 request/giây ở tải mục tiêu |
-| Latency p50 | 95 ms | Không tăng đáng kể |
-| Latency p95 | 210 ms | Dưới 280 ms |
-| Latency p99 | 480 ms | Dưới 600 ms |
-| Query trung bình/request | 5 | Không vượt quá mức cần thiết của tính năng |
-| Tỷ lệ lỗi | 0,2% | Không tăng |
+| Throughput | 100 requests/sec | Maintain at least 100 requests/sec at target load |
+| p50 latency | 95 ms | No significant increase |
+| p95 latency | 210 ms | Under 280 ms |
+| p99 latency | 480 ms | Under 600 ms |
+| Average queries/request | 5 | No more than required by the feature |
+| Error rate | 0.2% | No increase |
 
-Đây là số liệu giả định để minh họa cách đặt baseline, không phải chuẩn chung. Mục tiêu thực tế phải lấy từ SLO, tải dự kiến và trải nghiệm người dùng của hệ thống.
+These are hypothetical numbers illustrating how to set a baseline, not universal standards. Real targets must derive from your system's SLOs, expected traffic, and user expectations.
 
-Đo cùng một kịch bản trước và sau thay đổi: số dòng hàng, khách hàng, dữ liệu ưu đãi, cache state và mức đồng thời tương đương. Chỉ nhìn thời gian chạy một request trên máy phát triển không đủ để kết luận về hiệu năng production.
+Measure the exact same scenario before and after: equivalent line item counts, customer profiles, promotion data, cache state, and concurrency levels. Watching the runtime of a single request on a developer laptop is insufficient to draw conclusions about production performance.
 
-## 4. Instrumentation để biết thời gian nằm ở đâu
+## 4. Instrument to see where time goes
 
-### Metric ở cấp endpoint và ca sử dụng
+### Metrics at the endpoint and use case level
 
-Theo dõi latency, throughput và lỗi của `POST /orders`, sau đó phân tách theo kết quả như thành công, mã ưu đãi không hợp lệ hoặc xung đột sử dụng mã. Dùng metric tag có số lượng giá trị hữu hạn, chẳng hạn `outcome=success|invalid_promotion|conflict`.
+Track latency, throughput, and errors on `POST /orders`, broken down by outcomes such as success, invalid promo code, or usage conflict. Use bounded-cardinality metric tags, such as `outcome=success|invalid_promotion|conflict`.
 
-Không dùng `orderId`, `customerId`, email hoặc mã ưu đãi tự do làm metric label. Các giá trị có vô số khả năng sẽ tạo cardinality cao, làm tăng bộ nhớ và chi phí của hệ thống metrics. Nếu cần tra cứu một request cụ thể, dùng trace ID hoặc log có kiểm soát.
+Never use `orderId`, `customerId`, emails, or free-form promo codes as metric labels. Unbounded values create high cardinality, inflating memory and metrics backend costs. When investigating a specific request, rely on trace IDs or structured logs.
 
-### Trace theo từng bước
+### Step-by-step tracing
 
-Một trace có thể chia thời gian thành các span:
+A trace can break execution down into spans:
 
 ~~~mermaid
 flowchart LR
@@ -111,24 +111,24 @@ flowchart LR
     E --> F[Commit transaction<br/>16 ms]
 ~~~
 
-Các thời gian trong sơ đồ chỉ là ví dụ và không nhất thiết cộng chính xác thành latency endpoint vì còn overhead, span lồng nhau và thời gian chờ khác. Trace thực tế giúp biết thời gian tăng nằm ở truy vấn ưu đãi, tính toán, ghi dữ liệu hay chờ commit.
+Timings in the diagram are illustrative and do not necessarily sum exactly to endpoint latency due to overhead, nested spans, and wait times. Real traces reveal whether extra time goes into promo lookups, calculations, data writes, or commit waits.
 
-Trong Spring Boot, Micrometer Observation và tracing instrumentation có thể tạo metric/span cho HTTP server, client và các thành phần được instrument. Có thể bổ sung span cho các bước quan trọng như `promotion.lookup` hoặc `order.persist`. Đặt tên span theo thao tác ổn định, tránh đưa mã đơn hoặc mã khách hàng vào tên span.
+In Spring Boot, Micrometer Observation and tracing instrumentation generate metrics/spans for HTTP servers, clients, and instrumented components. You can add custom spans for key steps like `promotion.lookup` or `order.persist`. Name spans after stable operations; avoid embedding order IDs or customer IDs in span names.
 
-### Log có ngữ cảnh
+### Contextual logs
 
-Log nên có trace/correlation ID, tên ca sử dụng, outcome và mã lỗi đã chuẩn hóa. Ví dụ:
+Logs should include trace/correlation ID, use case name, outcome, and normalized error codes. For example:
 
 ~~~text
 event=place_order outcome=success traceId=... durationMs=127
 promotionApplied=true itemCount=3 transactionOutcome=committed
 ~~~
 
-Đây là ví dụ cấu trúc, không phải định dạng bắt buộc. Không ghi token, thông tin thanh toán hoặc toàn bộ dữ liệu khách hàng. Không log cùng một exception ở mọi tầng; hãy ghi nhận ở nơi quyết định xử lý hoặc nơi có đủ ngữ cảnh, giữ cause chain để điều tra.
+This is an illustrative structure, not a mandatory format. Never log tokens, payment details, or full customer records. Do not log the same exception at every layer; log once where it is handled or where full context exists, preserving the cause chain for diagnosis.
 
-## 5. Thiết kế hợp đồng đầu vào và ca sử dụng
+## 5. Design input and use case contracts
 
-Tầng trình bày nhận dữ liệu theo giao thức, còn tầng ứng dụng nhận command theo ngôn ngữ ca sử dụng.
+Presentation receives protocol data, while application receives commands in use case language.
 
 ~~~java
 import jakarta.validation.Valid;
@@ -148,7 +148,7 @@ public record CreateOrderRequest(
 }
 ~~~
 
-Controller lấy `customerId` từ principal đã xác thực, không tin một trường định danh tùy ý trong body:
+The controller obtains `customerId` from the authenticated principal instead of trusting an arbitrary identifier field in the body:
 
 ~~~java
 import jakarta.validation.Valid;
@@ -178,9 +178,9 @@ class OrderController {
 }
 ~~~
 
-`AppPrincipal`, mapper và response là kiểu do ứng dụng định nghĩa. Controller không tính giảm giá hoặc truy vấn repository. Nó chuyển giao thức thành command, gọi hợp đồng ca sử dụng và chuyển kết quả thành response.
+`AppPrincipal`, the mapper, and the response are application-defined types. The controller does not compute discounts or query repositories. It translates protocol input into a command, invokes the use case contract, and maps the result to a response.
 
-Ví dụ response rút gọn:
+Condensed response example:
 
 ~~~java
 import java.math.BigDecimal;
@@ -189,9 +189,9 @@ import java.util.UUID;
 public record OrderResponse(UUID orderId, BigDecimal total) {}
 ~~~
 
-Command có thể gồm `customerId`, các dòng hàng, mã ưu đãi và idempotency key. Không đưa `HttpServletRequest`, `HttpHeaders` hoặc `ResponseEntity` vào command. Nếu nhiều adapter cùng gọi ca sử dụng, chúng có thể tạo command từ HTTP, CLI, batch hoặc message mà không phải mô phỏng một request HTTP.
+The command can carry `customerId`, order lines, promo code, and idempotency key. Never place `HttpServletRequest`, `HttpHeaders`, or `ResponseEntity` inside the command. When multiple adapters invoke the use case, they can construct commands from HTTP, CLI, batch jobs, or messages without simulating an HTTP request.
 
-Một hợp đồng ứng dụng rút gọn có thể được khai báo như sau:
+A condensed application contract can be declared as:
 
 ~~~java
 import java.math.BigDecimal;
@@ -215,11 +215,11 @@ public interface PlaceOrder {
 }
 ~~~
 
-## 6. Đặt quy tắc ưu đãi ở đúng nơi
+## 6. Put promo rules in the right place
 
-Quy tắc như “mã còn hiệu lực”, “đơn đạt giá trị tối thiểu” hoặc “mỗi khách hàng chỉ dùng một lần” là quyết định nghiệp vụ. Tầng ứng dụng lấy dữ liệu cần thiết và điều phối; domain policy đánh giá điều kiện và tính kết quả.
+Rules such as "code is active," "order meets minimum spend," or "once per customer" are business decisions. The application layer fetches required data and orchestrates; domain policies evaluate conditions and compute outcomes.
 
-Ví dụ một policy thuần:
+Example of a pure policy:
 
 ~~~java
 import java.time.Instant;
@@ -246,13 +246,13 @@ public final class PromotionPolicy {
 }
 ~~~
 
-Các kiểu `Promotion`, `Money`, `CustomerId` và exception được rút gọn để làm rõ vị trí quy tắc. Policy không tự mở kết nối, đọc HTTP request hoặc gọi message broker. Nếu chính sách cần dữ liệu ngoài, tầng ứng dụng hoặc một domain service phù hợp nhận dữ liệu qua hợp đồng rồi truyền vào policy.
+`Promotion`, `Money`, `CustomerId`, and exceptions are simplified to highlight rule placement. The policy does not open connections, read HTTP requests, or call message brokers. If a policy needs external data, the application layer or an appropriate domain service receives data through contracts and passes it into the policy.
 
-Không phải mọi phép kiểm tra đều phải nằm trong domain. Định dạng mã ưu đãi có ký tự hợp lệ có thể được kiểm tra ở tầng trình bày; việc mã đó có tồn tại, còn hiệu lực và phù hợp với đơn hàng là quyết định của ứng dụng/nghiệp vụ. Tách hai loại kiểm tra tránh controller tự quyết định quyền được giảm giá.
+Not every check must live in the domain. Checking whether a promo code matches allowed character format can happen in presentation; deciding whether that code exists, is still active, and applies to the order is an application/business decision. Separating the two prevents controllers from making discount eligibility decisions.
 
-## 7. Transaction boundary và tính nhất quán khi đặt đơn
+## 7. Transaction boundaries and consistency when placing orders
 
-Giả sử đơn hàng, lượt sử dụng ưu đãi và outbox đều nằm trong cùng một cơ sở dữ liệu quan hệ và dùng cùng transaction manager. Một ranh giới transaction ở ca sử dụng có thể bảo đảm các thay đổi cục bộ cùng commit hoặc cùng rollback:
+Suppose orders, promo redemptions, and the outbox all live in the same relational database using the same transaction manager. A transaction boundary on the use case ensures local changes commit or roll back together:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -309,25 +309,25 @@ class PlaceOrderService implements PlaceOrder {
 }
 ~~~
 
-Đây là ví dụ minh họa; cần bổ sung kiểm tra tồn kho, idempotency, giới hạn ưu đãi và xử lý cạnh tranh theo chính sách của hệ thống. `reserveUse` phải là thao tác nguyên tử ở adapter, chẳng hạn cập nhật có điều kiện `remaining_uses > 0` và kiểm tra số dòng bị ảnh hưởng, hoặc dùng constraint/locking tương ứng. Các repository phải tham gia cùng transaction manager và cùng transaction resource thì các thay đổi mới có thể commit/rollback nguyên tử. Nếu `PromotionRepository` hoặc `OutboxRepository` dùng một database khác, `@Transactional` cục bộ không tự bảo đảm tính nguyên tử giữa hai nơi.
+This is an illustrative example; add inventory checks, idempotency, usage caps, and concurrency handling per system policy. `reserveUse` must be atomic in the adapter—such as a conditional update checking `remaining_uses > 0` and inspecting affected row counts, or using corresponding constraints/locks. Repositories must share the same transaction manager and transaction resource for changes to commit/roll back atomically. If `PromotionRepository` or `OutboxRepository` uses a separate database, local `@Transactional` will not guarantee atomicity across both stores.
 
-Với giới hạn theo khách hàng, có thể ghi một bản ghi sử dụng có unique constraint trên cặp `(promotion_id, customer_id)`. Với mã có thời hạn/trạng thái, thao tác reserve nên kiểm tra các điều kiện đó ngay trong câu cập nhật nguyên tử hoặc khóa/kiểm tra version phù hợp; chỉ đọc trạng thái trước đó rồi giả định nó không đổi là chưa đủ khi có cập nhật đồng thời.
+For per-customer limits, insert a usage record protected by a unique constraint on `(promotion_id, customer_id)`. For active window/status conditions, the reservation operation should verify those conditions directly in the atomic update or via appropriate locking/version checks; reading state beforehand and assuming it stays unchanged is unsafe under concurrent updates.
 
-Với cùng một database, nếu ghi đơn thành công nhưng ghi lượt sử dụng ưu đãi thất bại, transaction rollback sẽ hủy cả hai thay đổi. Nếu mọi thao tác thành công, đơn, lượt dùng và bản ghi outbox cùng commit. Cần có constraint hoặc cơ chế khóa/optimistic locking để hai request đồng thời không vượt quá giới hạn sử dụng. Chỉ đọc số lượt hiện tại rồi ghi tăng trong hai request song song là chưa đủ để bảo đảm giới hạn.
+Within a single database, if saving the order succeeds but recording promo redemption fails, transaction rollback reverts both changes. When all operations succeed, order, redemption, and outbox record commit together. Database constraints, locks, or optimistic locking are necessary so two concurrent requests cannot exceed usage caps. Merely reading the current count and incrementing it across two parallel requests does not enforce limits.
 
-Trong Spring, `@Transactional` mặc định rollback khi phương thức kết thúc bằng `RuntimeException` hoặc `Error`; checked exception không tự động rollback nếu chưa cấu hình `rollbackFor` hoặc quy tắc tương ứng. Exception cần làm rollback phải được truyền ra khỏi ranh giới transaction hoặc transaction phải được đánh dấu rollback-only. Cấu hình proxy thông thường cũng có nghĩa lời gọi nội bộ từ một method sang method khác trong cùng instance không đi qua transaction proxy; đặt ranh giới ở method public được gọi từ bean khác giúp tránh hiểu nhầm này.
+In Spring, `@Transactional` rolls back by default when a method exits with a `RuntimeException` or `Error`; checked exceptions do not roll back automatically without `rollbackFor` or equivalent configuration. Exceptions meant to trigger rollback must propagate past the transaction boundary or mark the transaction rollback-only. Standard proxy setups also mean internal calls from one method to another on the same instance bypass the transaction proxy; placing boundaries on public methods called from other beans avoids this trap.
 
-### Tránh giữ transaction mở khi gọi mạng
+### Avoid keeping transactions open across network calls
 
-Không nên gọi dịch vụ ưu đãi bên ngoài trong khi đang giữ transaction database mở. Thời gian chờ mạng có thể kéo dài, giữ connection và khóa lâu, làm tăng contention. Nếu cần lấy báo giá từ dịch vụ ngoài, có thể thực hiện bước lấy quote trước transaction, sau đó truyền quote có phiên bản/thời hạn vào ca sử dụng. Trong transaction, xác minh quote còn hợp lệ và lưu snapshot điều kiện/giá đã chấp nhận.
+Never call an external promotion service while holding a database transaction open. Network waits can drag on, holding connections and locks open and increasing contention. If you need a quote from an external service, fetch the quote before starting the transaction, then pass a versioned/time-limited quote into the use case. Inside the transaction, validate the quote is still valid and persist a snapshot of accepted terms/prices.
 
-Nếu hệ thống phải giữ chỗ ưu đãi ở dịch vụ ngoài và cập nhật đơn ở database, đây là quy trình phân tán. Một transaction JDBC thông thường không thể rollback tác dụng phụ đã xảy ra ở dịch vụ ngoài. Cần thiết kế workflow/Saga với thao tác bù, timeout, idempotency và trạng thái trung gian rõ ràng.
+If the system must reserve promo redemptions in an external service and update the order in the database, that is a distributed workflow. A regular JDBC transaction cannot roll back side effects already executed in an external service. Design a workflow/Saga with compensating actions, timeouts, idempotency, and clear intermediate states.
 
-## 8. Phát sự kiện nhất quán bằng transactional outbox
+## 8. Consistent event emission via transactional outbox
 
-Sau khi đơn được commit, các consumer có thể cần gửi email, cập nhật phân tích hoặc tạo notification. Gửi message trực tiếp trước khi transaction commit có thể tạo sự kiện cho đơn bị rollback. Gửi sau commit bằng một callback trong bộ nhớ vẫn có cửa sổ mất sự kiện nếu tiến trình dừng ngay sau commit.
+After an order commits, consumers may need to send emails, update analytics, or create notifications. Publishing messages directly before commit risks emitting events for rolled-back orders. Publishing after commit via an in-memory callback leaves a window where events are lost if the process crashes right after commit.
 
-Transactional outbox giải quyết khoảng trống này bằng cách ghi bản ghi sự kiện trong cùng transaction với đơn:
+Transactional outbox closes this gap by writing an event record in the same transaction as the order:
 
 ~~~mermaid
 sequenceDiagram
@@ -339,81 +339,81 @@ sequenceDiagram
     UseCase->>DB: INSERT order
     UseCase->>DB: INSERT promotion usage
     UseCase->>DB: INSERT outbox event
-    DB-->>UseCase: COMMIT cả ba thay đổi
-    Publisher->>DB: Đọc outbox chưa publish
+    DB-->>UseCase: COMMIT all three changes
+    Publisher->>DB: Read unpublished outbox
     Publisher->>Broker: Publish OrderPlaced
     Broker-->>Publisher: Acknowledge
-    Publisher->>DB: Đánh dấu đã publish
+    Publisher->>DB: Mark as published
     Broker->>Consumer: Deliver event
 ~~~
 
-Outbox bảo đảm dữ liệu đơn và ý định phát sự kiện được lưu cùng nhau trong một transaction cục bộ. Publisher có thể chạy bất đồng bộ và thử lại khi broker tạm thời không sẵn sàng.
+Outbox guarantees order data and emit intent are persisted together in one local transaction. The publisher can run asynchronously and retry when the broker is temporarily unavailable.
 
-Outbox thường cung cấp ngữ nghĩa giao ít nhất một lần (at-least-once), không tự bảo đảm exactly-once ở mọi thành phần. Nếu publisher gửi thành công nhưng dừng trước khi đánh dấu bản ghi đã publish, nó có thể gửi lại. Consumer cần idempotent, ví dụ lưu event ID đã xử lý với constraint duy nhất hoặc cập nhật trạng thái theo phiên bản để một event lặp không tạo tác dụng phụ hai lần.
+Outbox typically provides at-least-once delivery semantics, not automatic end-to-end exactly-once guarantees. If the publisher dispatches a message and stops before marking the record published, it may resend it. Consumers must be idempotent—for instance, storing processed event IDs under a unique constraint or applying versioned state updates so duplicate events do not trigger duplicate side effects.
 
-Không nên đánh dấu outbox đã publish trước khi broker xác nhận nhận message. Cũng cần có chính sách retry, dead-letter/đánh dấu lỗi, dọn bản ghi cũ và theo dõi tuổi của bản ghi chưa publish. Outbox giúp bảo đảm ý định phát sự kiện không bị mất cùng transaction; nó không tự bảo đảm thứ tự toàn cục giữa mọi event hoặc thứ tự xử lý ở tất cả consumer.
+Never mark an outbox record published before the broker acknowledges receipt. Also establish retry policies, dead-letter/error flagging, cleanup of old records, and monitoring for the age of unpublished records. Outbox protects emit intent across the local transaction; it does not automatically guarantee global ordering across all events or processing order across all consumers.
 
-## 9. Đo tác động của thay đổi sau khi triển khai
+## 9. Measure the change impact after implementation
 
-Sau khi thêm mã ưu đãi, đo lại đúng kịch bản baseline và thêm các kịch bản riêng:
+After adding promo codes, re-run the exact baseline scenario plus targeted new scenarios:
 
-- Đặt hàng không có mã ưu đãi.
-- Đặt hàng với mã hợp lệ.
-- Mã hết hạn hoặc không đủ điều kiện.
-- Nhiều dòng hàng và nhiều sản phẩm thuộc phạm vi ưu đãi khác nhau.
-- Hai request đồng thời sử dụng lượt cuối cùng.
-- Database chậm hoặc publisher/broker tạm thời không sẵn sàng.
+- Ordering without a promo code.
+- Ordering with a valid promo code.
+- Expired or ineligible promo codes.
+- Multiple order lines and items across different promo eligibility scopes.
+- Two concurrent requests claiming the final promo redemption.
+- Slow database or temporarily unavailable publisher/broker.
 
-Ví dụ bảng so sánh minh họa:
+Illustrative comparison table:
 
-| Chỉ số | Trước | Sau | Diễn giải |
+| Metric | Before | After | Interpretation |
 |---|---:|---:|---|
-| p95 `POST /orders` | 210 ms | 248 ms | Tăng 38 ms; cần so với SLO và mức tăng kỳ vọng. |
-| p99 `POST /orders` | 480 ms | 530 ms | Tail latency tăng; kiểm tra request có lookup ưu đãi chậm. |
-| Query trung bình | 5 | 7 | Hai query mới có thể đến từ lookup và ghi lượt dùng. |
-| Tỷ lệ lỗi | 0,2% | 0,22% | Phân loại lỗi mới, không chỉ nhìn tổng tỷ lệ. |
-| Outbox publish delay p95 | Chưa áp dụng | 1,2 giây | Theo dõi riêng vì publish bất đồng bộ sau commit. |
+| p95 `POST /orders` | 210 ms | 248 ms | +38 ms; compare against SLO and expected budget. |
+| p99 `POST /orders` | 480 ms | 530 ms | Tail latency rose; inspect requests with slow promo lookups. |
+| Average queries | 5 | 7 | Two extra queries likely from lookup and recording redemption. |
+| Error rate | 0.2% | 0.22% | Categorize new errors rather than viewing only the aggregate rate. |
+| Outbox publish delay p95 | N/A | 1.2 sec | Track separately since post-commit publish is asynchronous. |
 
-Số liệu chỉ là ví dụ. Nếu p95 tăng nhưng vẫn trong SLO, tỷ lệ lỗi không tăng và độ chính xác nghiệp vụ được bảo đảm, thay đổi có thể chấp nhận. Nếu p99 tăng do lock contention khi nhiều request dùng cùng mã, cần kiểm tra chiến lược cập nhật lượt dùng thay vì bỏ qua tầng ứng dụng.
+Numbers are illustrative. If p95 increased while staying within SLO, error rates did not rise, and business accuracy holds, the change may be acceptable. If p99 spiked due to lock contention when many requests share one popular promo code, inspect the usage-counter update strategy rather than bypassing the application layer.
 
-### Phân tích theo span
+### Span-level analysis
 
-Nếu trace cho thấy thời gian tăng nằm ở `promotion.lookup`, kiểm tra index theo code/trạng thái/thời hạn, cache phù hợp hoặc cách lấy dữ liệu theo batch. Nếu thời gian nằm ở `promotion.recordUse`, kiểm tra constraint, lock wait và cách cập nhật bộ đếm. Nếu thời gian nằm ở commit, kiểm tra transaction có quá nhiều thao tác hoặc giữ khóa lâu không.
+If traces show added time in `promotion.lookup`, check indexes on code/status/dates, appropriate caching, or batched fetches. If time concentrates in `promotion.recordUse`, inspect constraints, lock waits, and counter update mechanics. If time concentrates in commit, check whether the transaction performs too much work or holds locks too long.
 
-Nếu thời gian tăng chủ yếu do gọi dịch vụ ngoài, cân nhắc timeout, bulkhead, cache có chính sách rõ hoặc workflow bất đồng bộ. Không giải quyết bằng cách bỏ kiểm tra ưu đãi hoặc trả kết quả chưa được xác minh nếu hợp đồng yêu cầu quyết định đồng bộ.
+If latency comes primarily from external service calls, consider timeouts, bulkheads, explicit caching policies, or asynchronous workflows. Do not fix latency by skipping promo checks or returning unverified outcomes if the contract requires synchronous decisions.
 
-## 10. Đánh giá ranh giới qua nơi mã thay đổi
+## 10. Evaluate boundaries by where code changed
 
-Một thay đổi tốt có thể cần sửa nhiều tầng. Hãy đánh giá xem mỗi thay đổi có đúng trách nhiệm và hợp đồng không.
+A well-structured change may legitimately touch multiple layers. Evaluate whether each change matches its layer's responsibility and contracts.
 
-| Thành phần thay đổi | Hợp lý khi… | Dấu hiệu cần xem lại |
+| Changed component | Reasonable when… | Warning sign to review |
 |---|---|---|
-| Request DTO/controller | Nhận `promotionCode`, xác thực format và chuyển command | Controller tự tính discount hoặc đọc bảng promotion. |
-| Application use case | Điều phối đọc dữ liệu, gọi policy, transaction và lưu outbox | Service tự viết SQL, xử lý HTTP status hoặc chứa toàn bộ quy tắc tính giảm giá. |
-| Domain policy/model | Bảo vệ điều kiện ưu đãi, cách tính giảm và invariant | Domain gọi repository, đọc request context hoặc gửi message. |
-| Repository adapter | Truy vấn promotion, ghi lượt dùng và lưu order | Repository tự quyết định toàn bộ ca sử dụng hoặc gửi email. |
-| Outbox publisher | Chuyển event đã commit sang broker, retry và cập nhật trạng thái | Use case gửi message trực tiếp trong transaction mà không có bảo đảm phù hợp. |
+| Request DTO/controller | Accepting `promotionCode`, validating format, and mapping to command | Controller calculates discounts or queries promotion tables. |
+| Application use case | Orchestrating reads, policy calls, transactions, and outbox writes | Service writes raw SQL, handles HTTP statuses, or embeds full discount rules. |
+| Domain policy/model | Enforcing promo eligibility, discount math, and invariants | Domain calls repositories, reads request context, or sends messages. |
+| Repository adapter | Querying promotions, recording usage, and saving orders | Repository decides entire use case flow or sends emails. |
+| Outbox publisher | Forwarding committed events to broker, retrying, and updating status | Use case sends messages directly inside transactions without durability. |
 
-Đừng đánh giá kiến trúc bằng số file thay đổi. Một thay đổi nghiệp vụ xuyên tầng là bình thường. Câu hỏi quan trọng là liệu một thay đổi về quy tắc ưu đãi có buộc controller biết SQL, hay một thay đổi về HTTP DTO có buộc domain model đổi theo không.
+Do not judge architecture by changed file count. A business change spanning layers is normal. The real question is whether changing a promo rule forces controllers to know SQL, or changing an HTTP DTO forces the domain model to change.
 
-### Dấu hiệu ranh giới bị trộn
+### Signs of blurred boundaries
 
-- Controller truy cập `PromotionRepository` và tự quyết định mã có hợp lệ không.
-- Domain policy nhận `HttpServletRequest` để lấy customer ID.
-- Repository vừa truy vấn, vừa gửi message hoặc quyết định response code.
-- Nhiều adapter (HTTP, batch, scheduler) tự tính giảm giá theo cách khác nhau.
-- Một transaction chứa lời gọi mạng dài và không có chiến lược phục hồi phân tán.
-- Consumer nhận JPA entity hoặc phải biết tên bảng để đọc dữ liệu ưu đãi.
+- Controller accesses `PromotionRepository` and decides code validity itself.
+- Domain policy accepts `HttpServletRequest` to read customer ID.
+- Repository queries data, sends messages, and decides HTTP status codes.
+- Different adapters (HTTP, batch, scheduler) calculate discounts differently.
+- A single transaction wraps slow network calls without a distributed recovery strategy.
+- Consumers receive JPA entities or must know table names to read promo data.
 
-Khi thấy dấu hiệu, hãy lần theo một kịch bản cụ thể và kiểm tra test trước khi chuyển trách nhiệm. Không cần tạo thêm interface hoặc domain service nếu một lớp hiện có đã có hợp đồng và trách nhiệm phù hợp.
+When you spot these signs, trace a concrete scenario and check tests before shifting responsibilities. Do not introduce extra interfaces or domain services if an existing class already holds an appropriate contract and responsibility.
 
-## 11. Xử lý cạnh tranh, idempotency và consistency
+## 11. Handle concurrency, idempotency, and consistency
 
-### Hai request cùng dùng lượt ưu đãi cuối
+### Two requests claiming the last promo redemption
 
-Giả sử mã `SAVE10` còn đúng một lượt. Hai request cùng đọc `remaining_uses = 1`, cả hai đều thấy đủ điều kiện rồi cùng tạo đơn. Nếu không có bảo vệ ở database hoặc cơ chế khóa thích hợp, giới hạn có thể bị vượt.
+Suppose code `SAVE10` has one use remaining. Two requests both read `remaining_uses = 1`, both see it as eligible, and both proceed to place orders. Without database protection or proper locking, the limit can be exceeded.
 
-Một lựa chọn là cập nhật có điều kiện:
+One option is a conditional update:
 
 ~~~sql
 UPDATE promotion
@@ -422,93 +422,93 @@ WHERE id = :promotion_id
   AND remaining_uses > 0;
 ~~~
 
-Ứng dụng kiểm tra số dòng bị cập nhật. Nếu bằng 0, không còn lượt để áp dụng. Lệnh cập nhật và việc lưu đơn phải nằm trong cùng transaction trên cùng database nếu yêu cầu là hoặc cả hai cùng thành công hoặc cả hai cùng thất bại. Cú pháp placeholder và cách lấy affected row count tùy công nghệ truy cập dữ liệu.
+The application checks the affected row count. If 0, no redemptions remain. This update and saving the order must share the same transaction on the same database when the requirement is all-or-nothing. Placeholder syntax and affected-row retrieval depend on the data access technology.
 
-Một lựa chọn khác là optimistic locking với version column hoặc khóa pessimistic trong phạm vi ngắn. Chọn phương án theo tải, mức tranh chấp và khả năng chấp nhận retry. Không giữ khóa trong khi gọi dịch vụ ngoài.
+Another option is optimistic locking with a version column, or short-lived pessimistic locks. Choose based on load, contention rate, and retry tolerance. Never hold locks while calling external services.
 
-### Idempotency khi client retry
+### Idempotency on client retries
 
-Client có thể timeout sau khi server đã commit đơn nhưng trước khi nhận response. Khi gửi lại cùng request, server cần nhận diện đây là cùng một ý định tạo đơn. Có thể lưu idempotency key cùng customer/operation và kết quả; tạo unique constraint trên phạm vi khóa phù hợp. Khi request lặp đến, trả lại kết quả đã lưu thay vì trừ thêm một lượt ưu đãi hoặc tạo đơn mới.
+A client can time out after the server committed an order yet before receiving the response. When resending the same request, the server must recognize it as the same placement intent. Store the idempotency key scoped by customer/operation alongside the result, protected by a unique constraint on the key scope. On duplicate requests, return the saved result instead of deducting another promo use or creating a second order.
 
-Idempotency key cần được kiểm tra phạm vi và thời hạn lưu. Không nên dùng một key toàn cục không gắn với actor hoặc loại thao tác nếu điều đó có thể gây va chạm giữa người dùng.
+Idempotency keys must have clear scope and retention lifetimes. Avoid global keys untied to actor or operation type if collisions across users are possible.
 
-### Consistency của cache và dữ liệu ưu đãi
+### Cache consistency and promo data
 
-Cache có thể giảm thời gian đọc cấu hình ưu đãi, nhưng không nên để cache là nguồn duy nhất quyết định lượt dùng cuối cùng. Dữ liệu về trạng thái, thời hạn hoặc số lượt có thể thay đổi giữa lúc đọc cache và ghi đơn. Với điều kiện cần bảo đảm mạnh, transaction/database constraint phải là nơi quyết định cuối cùng. Cache có thể phục vụ dữ liệu ít thay đổi, còn bước reserve/use phải xác minh nguyên tử ở nơi sở hữu dữ liệu.
+Caching can speed up reading promo configurations, yet cache should never serve as the sole authority deciding the last remaining redemption. Status, validity windows, or remaining counts can change between reading cache and writing the order. For strict invariants, transactions and database constraints must make the final decision. Cache suits slow-changing configuration data, while reservation/redemption must verify atomically at the data owner.
 
-Nếu hệ thống chấp nhận eventual consistency cho báo cáo hoặc analytics, consumer có thể cập nhật read model sau khi nhận event. Không dùng read model bất đồng bộ để quyết định một invariant cần được bảo đảm đồng bộ trong giao dịch tạo đơn.
+If the system accepts eventual consistency for reporting or analytics, consumers can update read models after receiving events. Never use an eventually consistent read model to decide an invariant that must hold synchronously during order placement.
 
-## 12. Kiểm thử hành vi, ranh giới và hiệu năng
+## 12. Test behavior, boundaries, and performance
 
-Một bộ kiểm thử phù hợp nên có nhiều lớp:
+An effective test suite spans multiple layers:
 
-| Loại kiểm thử | Điều cần xác nhận | Ví dụ |
+| Test type | What to confirm | Example |
 |---|---|---|
-| Unit test domain | Quy tắc ưu đãi và invariant | Mã hết hạn bị từ chối; discount không vượt eligible subtotal. |
-| Unit test application | Điều phối và kết quả use case | Command hợp lệ tạo đơn, ghi nhận lượt dùng và yêu cầu ghi outbox. |
-| Repository integration test | SQL, constraint và cập nhật đồng thời | Hai transaction tranh lượt cuối không thể cùng reserve thành công. |
-| Transaction test | Thay đổi cục bộ commit/rollback cùng nhau | Lỗi khi ghi outbox làm order và promotion usage rollback. |
-| Outbox/consumer test | Phát lại event không gây tác dụng phụ trùng | Event ID được xử lý idempotent. |
-| Controller test | DTO, xác thực và ánh xạ response | Mã ưu đãi được chuyển vào command; lỗi nghiệp vụ thành response đúng. |
-| Architecture test | Phụ thuộc đúng hướng | Controller không phụ thuộc persistence adapter; domain không phụ thuộc Spring Web. |
-| Load/performance test | Đáp ứng SLO dưới tải đại diện | So sánh p95/p99, throughput, query count và pool usage trước/sau. |
+| Domain unit tests | Promo rules and invariants | Expired code rejected; discount never exceeds eligible subtotal. |
+| Application unit tests | Use case orchestration and results | Valid command creates order, records usage, and appends outbox entry. |
+| Repository integration tests | SQL, constraints, and concurrent updates | Two transactions racing for the final use cannot both succeed. |
+| Transaction tests | Local changes commit/roll back together | Failure writing outbox rolls back order and promo usage. |
+| Outbox/consumer tests | Redelivered events cause no duplicate side effects | Event IDs are processed idempotently. |
+| Controller tests | DTOs, validation, and response mapping | Promo code passes into command; business errors map to proper responses. |
+| Architecture tests | Correct dependency direction | Controllers do not depend on persistence adapters; domain does not depend on Spring Web. |
+| Load/performance tests | Meets SLOs under representative load | Compare p95/p99, throughput, query counts, and pool usage before/after. |
 
-Test transaction cần xác minh trạng thái dữ liệu sau khi lỗi xảy ra, không chỉ kiểm tra exception được ném. Test concurrency cần tạo tranh chấp thực tế trên database hoặc engine tương thích; mock repository không chứng minh được khóa và constraint hoạt động đúng.
+Transaction tests must verify database state after failures rather than asserting only that an exception was thrown. Concurrency tests must create real contention against a database or compatible engine; mocked repositories cannot verify locks or constraints.
 
-Load test nên có cả request có và không có mã ưu đãi, mã phổ biến gây tranh chấp và mã ít được dùng. Tải thử phải đủ dài để quan sát connection pool, GC, cache và outbox backlog; một burst ngắn có thể bỏ lỡ vấn đề tích lũy.
+Load tests should mix requests with and without promo codes, popular high-contention codes, and low-usage codes. Test runs must be long enough to observe connection pools, GC, caches, and outbox backlogs; short bursts can miss cumulative bottlenecks.
 
-## 13. Triển khai thay đổi theo giai đoạn
+## 13. Phased rollout
 
-Nếu tính năng cần cột mới hoặc bảng promotion usage, hãy dùng migration có phiên bản và kế hoạch tương thích:
+When a feature needs new columns or a promo usage table, use versioned migrations and a compatibility plan:
 
-1. **Expand:** thêm bảng/cột/index mới theo cách phiên bản ứng dụng hiện tại vẫn hoạt động.
-2. **Deploy code tương thích:** triển khai code có thể đọc dữ liệu mới nhưng chưa bật tính năng cho toàn bộ người dùng.
-3. **Backfill/configure:** nạp dữ liệu ưu đãi, kiểm tra constraint và xác nhận query plan.
-4. **Enable gradually:** bật feature flag cho nhóm nhỏ, quan sát latency, lỗi, số lượt sử dụng và outbox lag.
-5. **Contract:** chỉ xóa cấu trúc cũ hoặc code tương thích sau khi không còn consumer cần chúng.
+1. **Expand:** add new tables/columns/indexes in a way the current application version still works with.
+2. **Deploy compatible code:** roll out code able to read/write new structures while keeping the feature disabled for general users.
+3. **Backfill/configure:** load promo data, verify constraints, and check query plans.
+4. **Enable gradually:** turn on feature flags for a small cohort, monitoring latency, errors, redemption counts, and outbox lag.
+5. **Contract:** remove legacy structures or compatibility code only after no consumers depend on them.
 
-Feature flag cần có owner, giá trị mặc định an toàn và cách tắt nhanh. Nếu tính năng tạo tác dụng phụ như trừ lượt ưu đãi, tắt flag không hoàn tác các đơn đã commit; cần có quy trình nghiệp vụ rõ cho dữ liệu đã phát sinh.
+Feature flags need owners, safe defaults, and fast kill switches. If a feature creates side effects such as deducting promo uses, toggling a flag off does not undo committed orders; establish clear business procedures for already-created data.
 
-Triển khai canary hoặc theo nhóm khách hàng giúp so sánh nhóm bật/tắt trong điều kiện gần nhau. Theo dõi SLO, error budget, database load và backlog. Nếu vượt ngưỡng, dừng rollout hoặc tắt tính năng theo chính sách đã chuẩn bị. Không rollback schema một cách máy móc khi đã có dữ liệu mới; có thể cần forward fix hoặc giữ schema tương thích với phiên bản ứng dụng đang chạy.
+Canary or cohort-based rollouts let you compare enabled/disabled groups under similar conditions. Watch SLOs, error budgets, database load, and backlogs. If thresholds breach, halt rollout or disable the feature per prepared policy. Do not blindly roll back schemas once new data exists; forward fixes or backward-compatible schemas may be needed while running versions settle.
 
-## 14. Quy trình thực hành từ yêu cầu đến kết luận
+## 14. Practice workflow from requirement to conclusion
 
 ~~~mermaid
 flowchart TD
-    A[Chốt quy tắc mã ưu đãi] --> B[Chọn kịch bản và baseline]
-    B --> C[Map trách nhiệm theo tầng]
-    C --> D[Thiết kế command, policy, repository và transaction]
+    A[Finalize promo rules] --> B[Pick scenario and baseline]
+    B --> C[Map layer responsibilities]
+    C --> D[Design command, policy, repositories, and transaction]
     D --> E[Implement + unit/integration tests]
-    E --> F[Đo trace, metrics và load test]
-    F --> G{SLO và invariant đạt?}
-    G -->|Có| H[Canary và theo dõi]
-    G -->|Không| I[Tìm bottleneck / sửa ranh giới]
+    E --> F[Measure traces, metrics, and load tests]
+    F --> G{SLOs and invariants met?}
+    G -->|Yes| H[Canary and monitor]
+    G -->|No| I[Locate bottleneck / adjust boundaries]
     I --> E
-    H --> J[Đánh giá kết quả và ghi quyết định]
+    H --> J[Evaluate results and record decisions]
 ~~~
 
-Trong mỗi vòng, hãy ghi lại:
+In each iteration, record:
 
-- Quy tắc nghiệp vụ đã chốt và những giả định còn mở.
-- Baseline, tải thử, phiên bản code và cấu hình.
-- Dependency/sequence diagram cho luồng đặt hàng mới.
-- Các thay đổi theo tầng và lý do đặt trách nhiệm ở đó.
-- Transaction boundary, consistency model và cách phục hồi.
-- Kết quả test, trace, metric và quyết định rollout.
+- Finalized business rules and remaining open assumptions.
+- Baseline, load test setup, code version, and configuration.
+- Dependency/sequence diagrams for the updated order flow.
+- Per-layer changes and rationale for responsibility placement.
+- Transaction boundaries, consistency model, and recovery plan.
+- Test, trace, metric results, and rollout decisions.
 
-## 15. Tự rà soát trước khi phát hành
+## 15. Pre-release self-review
 
-1. Mã ưu đãi được kiểm tra và tính toán ở đúng tầng chưa?
-2. Controller chỉ xử lý giao thức và chuyển command chưa?
-3. Ca sử dụng có transaction boundary rõ và các repository có cùng tham gia transaction như giả định không?
-4. Lượt dùng ưu đãi có được bảo vệ trước hai request đồng thời không?
-5. Client retry có thể tạo đơn hoặc trừ lượt hai lần không?
-6. Event được ghi cùng transaction qua outbox chưa; consumer có idempotent không?
-7. Có lời gọi mạng nào đang giữ transaction hoặc database lock lâu không?
-8. Metric có cardinality kiểm soát được, trace có span hữu ích và log không lộ dữ liệu nhạy cảm không?
-9. p95/p99, throughput, error rate, query count và outbox lag có nằm trong ngưỡng không?
-10. Feature flag, canary, rollback/forward-fix và chủ sở hữu vận hành đã rõ chưa?
+1. Are promo codes validated and calculated in the right layer?
+2. Does the controller handle only protocol concerns and command conversion?
+3. Does the use case have a clear transaction boundary, and do repositories actually join the assumed transaction?
+4. Are promo usage caps protected against concurrent requests?
+5. Could client retries create duplicate orders or deduct uses twice?
+6. Are events written in the same transaction via outbox, and are consumers idempotent?
+7. Do any network calls hold transactions or database locks open for long?
+8. Do metrics have bounded cardinality, traces have useful spans, and logs avoid leaking sensitive data?
+9. Are p95/p99, throughput, error rates, query counts, and outbox lag within thresholds?
+10. Are feature flags, canaries, rollback/forward-fix plans, and operational owners clear?
 
-## Kết luận
+## Conclusion
 
-Một thay đổi nghiệp vụ mới là phép thử thực tế cho cả hiệu năng lẫn ranh giới kiến trúc. Với mã ưu đãi đơn hàng, tầng trình bày tiếp nhận dữ liệu, tầng ứng dụng điều phối transaction, domain policy bảo vệ quy tắc giảm giá và adapter dữ liệu quản lý truy vấn/ghi nhận lượt dùng. Hãy đo baseline, lần theo trace, kiểm tra concurrency và consistency, ghi event bằng outbox khi cần bảo đảm cùng commit với đơn, rồi so sánh lại dưới tải đại diện. Nếu hiệu năng chưa đạt, tối ưu đúng bottleneck và đánh giá từng trách nhiệm trước khi thay đổi đường đi giữa các tầng. Triển khai theo giai đoạn cùng metric, test và điều kiện dừng giúp tính năng mới đáp ứng nhu cầu mà hệ thống vẫn có thể hiểu, thay đổi và vận hành an toàn.
+A new business change is a real-world test of both performance and architectural boundaries. For order promo codes, presentation accepts input, application orchestrates transactions, domain policies enforce discount rules, and data adapters manage usage queries and writes. Measure baselines, follow traces, verify concurrency and consistency, record events via outbox when atomic commit with orders is needed, and re-measure under representative load. When performance falls short, optimize the actual bottleneck and review responsibilities before altering cross-layer paths. Phased rollouts backed by metrics, tests, and stop conditions ensure new features meet demand while keeping the system understandable, modifiable, and safe to operate.

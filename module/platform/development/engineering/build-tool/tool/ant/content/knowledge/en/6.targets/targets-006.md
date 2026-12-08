@@ -1,12 +1,12 @@
-# Điều kiện if và unless trên target
+# Target Conditions if and unless
 
-Trong Apache Ant, một `target` gom các task thành một bước của quá trình build. Thuộc tính `depends` xác định những target phải chạy trước; các thuộc tính `if` và `unless` cho phép Ant quyết định có thực thi phần thân của target hiện tại hay không dựa trên trạng thái của property.
+In Apache Ant, a `target` groups tasks into a step of the build process. The `depends` attribute specifies which targets must run first; the `if` and `unless` attributes allow Ant to decide whether to execute the body of the current target based on property state.
 
-Hai thuộc tính này thường được dùng để bật hoặc bỏ qua một bước như kiểm thử tích hợp, đóng gói bản phát hành, tạo tài liệu hoặc chạy một công việc chỉ phù hợp với một môi trường nhất định. Để sử dụng đúng, cần phân biệt việc kiểm tra property có tồn tại với việc kiểm tra giá trị của property, đồng thời hiểu thứ tự Ant xử lý dependency.
+These two attributes are commonly used to enable or skip a step such as integration tests, release packaging, documentation generation, or running a task that applies only to a specific environment. To use them properly, distinguish between checking whether a property is set and checking a property's value, and understand the order in which Ant processes dependencies.
 
-## 1. Cú pháp cơ bản
+## 1. Basic syntax
 
-`if` yêu cầu một property phải được thiết lập thì phần thân target mới được thực thi. `unless` yêu cầu property được chỉ định chưa được thiết lập thì phần thân target mới được thực thi.
+`if` requires a property to be set for the target body to execute. `unless` requires the specified property not to be set for the target body to execute.
 
 ```xml
 <target name="publish" if="release.enabled">
@@ -18,13 +18,13 @@ Hai thuộc tính này thường được dùng để bật hoặc bỏ qua mộ
 </target>
 ```
 
-Trong ví dụ trên:
+In the example above:
 
-- Target `publish` chỉ chạy các task bên trong khi property `release.enabled` đã tồn tại.
-- Target `unit-test` chạy các task bên trong khi property `tests.disabled` chưa tồn tại.
-- Nếu điều kiện không thỏa mãn, Ant bỏ qua phần thân của target tương ứng.
+- Target `publish` runs its inner tasks only when property `release.enabled` already exists.
+- Target `unit-test` runs its inner tasks when property `tests.disabled` does not exist yet.
+- If the condition is not satisfied, Ant skips the body of the corresponding target.
 
-Có thể dùng đồng thời cả hai thuộc tính:
+Both attributes can be used simultaneously:
 
 ```xml
 <target name="publish" if="release.enabled" unless="release.blocked">
@@ -32,20 +32,20 @@ Có thể dùng đồng thời cả hai thuộc tính:
 </target>
 ```
 
-Target trên chỉ thực thi khi `release.enabled` đã được thiết lập và `release.blocked` chưa được thiết lập. Nói cách khác, mọi điều kiện được khai báo phải cùng thỏa mãn.
+The target above executes only when `release.enabled` is set and `release.blocked` is not set. In other words, all declared conditions must be satisfied together.
 
-## 2. `if` và `unless` kiểm tra sự tồn tại của property
+## 2. `if` and `unless` check property existence
 
-Điểm quan trọng nhất là Ant kiểm tra property có được thiết lập hay không, chứ không tự phân tích nội dung của giá trị thành boolean.
+The most important point is that Ant checks whether the property is set, rather than parsing the content of its value as a boolean.
 
-| Trạng thái property | `if="flag"` | `unless="flag"` |
+| Property state | `if="flag"` | `unless="flag"` |
 |---|---|---|
-| Property chưa được thiết lập | Không thực thi target | Thực thi target |
-| Property được thiết lập với giá trị `true` | Thực thi target | Không thực thi target |
-| Property được thiết lập với giá trị `false` | Thực thi target | Không thực thi target |
-| Property được thiết lập với giá trị `0` hoặc chuỗi rỗng | Thực thi target | Không thực thi target |
+| Property is not set | Does not execute target | Executes target |
+| Property is set to `true` | Executes target | Does not execute target |
+| Property is set to `false` | Executes target | Does not execute target |
+| Property is set to `0` or empty string | Executes target | Does not execute target |
 
-Ví dụ:
+Example:
 
 ```xml
 <project name="property-presence" default="demo">
@@ -57,9 +57,9 @@ Ví dụ:
 </project>
 ```
 
-Mặc dù `feature.enabled` có giá trị là chuỗi `false`, property vẫn đã được thiết lập. Vì vậy, target `demo` vẫn chạy.
+Even though `feature.enabled` has the string value `false`, the property is still set. Therefore, target `demo` still runs.
 
-Điều này cũng ảnh hưởng tới cách truyền cờ từ command line. Với target:
+This also affects how flags are passed from the command line. With the target:
 
 ```xml
 <target name="test" unless="skip.tests">
@@ -67,23 +67,23 @@ Mặc dù `feature.enabled` có giá trị là chuỗi `false`, property vẫn �
 </target>
 ```
 
-Lệnh sau sẽ bỏ qua phần thân target:
+The following command skips the target body:
 
 ```shell
 ant -Dskip.tests=true test
 ```
 
-Ngay cả lệnh dưới đây cũng bỏ qua phần thân target:
+Even the command below skips the target body:
 
 ```shell
 ant -Dskip.tests=false test
 ```
 
-Lý do là cả hai lệnh đều thiết lập property `skip.tests`. Giá trị `false` không làm property trở thành trạng thái chưa thiết lập.
+The reason is that both commands set the `skip.tests` property. The value `false` does not make the property unset.
 
-## 3. Dùng task `condition` khi cần kiểm tra giá trị hoặc biểu thức
+## 3. Using the `condition` task when checking values or expressions
 
-Nếu muốn quyết định theo giá trị thực tế, chẳng hạn chỉ chạy kiểm thử tích hợp khi `test.mode` bằng `integration`, hãy dùng task `condition` để tạo một property cờ. Sau đó dùng tên property cờ trong `if` hoặc `unless`.
+If you want to decide based on actual values—such as running integration tests only when `test.mode` equals `integration`—use the `condition` task to create a flag property. Then use that flag property name in `if` or `unless`.
 
 ```xml
 <project name="conditional-test" default="test">
@@ -103,29 +103,29 @@ Nếu muốn quyết định theo giá trị thực tế, chẳng hạn chỉ ch
 </project>
 ```
 
-Task `condition` thiết lập `run.integration.tests` khi điều kiện con trả về đúng. Nếu `test.mode` khác `integration`, property cờ không được tạo. Khi đó, target `integration-test` bị bỏ qua.
+The `condition` task sets `run.integration.tests` when its nested condition evaluates to true. If `test.mode` differs from `integration`, the flag property is not created. In that case, target `integration-test` is skipped.
 
-Có thể chọn chế độ từ command line:
+The mode can be chosen from the command line:
 
 ```shell
 ant -Dtest.mode=integration integration-test
 ```
 
-Khi chạy lệnh này, property `test.mode` đã được truyền từ bên ngoài nên giá trị mặc định `unit` trong buildfile không ghi đè nó. Điều kiện `equals` đúng, property `run.integration.tests` được thiết lập và target tích hợp được thực thi.
+When running this command, `test.mode` is passed from the outside, so the default value `unit` in the buildfile does not override it. The `equals` condition is true, the `run.integration.tests` property is set, and the integration target executes.
 
-Task `condition` hỗ trợ nhiều loại điều kiện. Một số loại thường gặp:
+The `condition` task supports many condition types. Some common ones:
 
-| Điều kiện | Ý nghĩa | Ví dụ |
+| Condition | Meaning | Example |
 |---|---|---|
-| `isset` | Kiểm tra một property đã được thiết lập | `<isset property="release.enabled" />` |
-| `equals` | So sánh hai giá trị | `<equals arg1="${test.mode}" arg2="integration" />` |
-| `available` | Kiểm tra file, thư mục hoặc resource có sẵn | `<available file="${basedir}/config" type="dir" />` |
-| `os` | Kiểm tra hệ điều hành | `<os family="windows" />` |
-| `and` | Tất cả điều kiện con đều đúng | `<and>...</and>` |
-| `or` | Có ít nhất một điều kiện con đúng | `<or>...</or>` |
-| `not` | Phủ định điều kiện con | `<not>...</not>` |
+| `isset` | Checks whether a property is set | `<isset property="release.enabled" />` |
+| `equals` | Compares two values | `<equals arg1="${test.mode}" arg2="integration" />` |
+| `available` | Checks whether a file, directory, or resource is available | `<available file="${basedir}/config" type="dir" />` |
+| `os` | Checks the operating system | `<os family="windows" />` |
+| `and` | All child conditions are true | `<and>...</and>` |
+| `or` | At least one child condition is true | `<or>...</or>` |
+| `not` | Negates a child condition | `<not>...</not>` |
 
-Ví dụ kết hợp nhiều điều kiện:
+Example combining multiple conditions:
 
 ```xml
 <property name="test.mode" value="unit" />
@@ -142,13 +142,13 @@ Ví dụ kết hợp nhiều điều kiện:
 </target>
 ```
 
-Target chỉ được thực thi khi chế độ là `integration` và thư mục nguồn kiểm thử tích hợp tồn tại. Nếu một trong hai điều kiện sai, property `run.integration.tests` không được thiết lập.
+The target executes only when the mode is `integration` and the integration test source directory exists. If either condition is false, `run.integration.tests` is not set.
 
-## 4. Kết hợp với dependency của target
+## 4. Combining with target dependencies
 
-`if` và `unless` chỉ quyết định phần thân của target hiện tại có được thực thi hay không. Các target được khai báo trong `depends` vẫn được xử lý trước khi Ant xét điều kiện của target phụ thuộc.
+`if` and `unless` only determine whether the body of the current target executes. Targets declared in `depends` are still processed before Ant evaluates the dependent target's condition.
 
-Ví dụ:
+Example:
 
 ```xml
 <target name="prepare">
@@ -160,17 +160,17 @@ Ví dụ:
 </target>
 ```
 
-Khi chạy:
+When running:
 
 ```shell
 ant -Dskip.integration=true integration-test
 ```
 
-Ant vẫn thực thi target `prepare` trước. Sau đó, Ant thấy `skip.integration` đã được thiết lập nên bỏ qua các task bên trong `integration-test`.
+Ant still executes target `prepare` first. Afterward, Ant sees that `skip.integration` is set, so it skips the tasks inside `integration-test`.
 
-Vì vậy, không nên hiểu `unless` trên một target là công tắc tắt toàn bộ dependency graph của target đó. Nếu muốn bỏ qua một nhánh công việc, hãy đặt điều kiện trên từng target thuộc nhánh cần điều khiển, hoặc thiết kế dependency để các bước dùng chung và các bước tùy chọn được tách rõ ràng.
+Therefore, do not think of `unless` on a target as an off switch for that target's entire dependency graph. If you want to skip a branch of work, place the condition on each target belonging to the controlled branch, or design dependencies so shared steps and optional steps are clearly separated.
 
-Ví dụ đặt cùng một cờ trên các bước riêng của nhánh kiểm thử tích hợp:
+Example placing the same flag on the dedicated steps of the integration test branch:
 
 ```xml
 <target name="prepare-integration" if="run.integration.tests">
@@ -184,13 +184,13 @@ Ví dụ đặt cùng một cờ trên các bước riêng của nhánh kiểm t
 </target>
 ```
 
-Khi `run.integration.tests` chưa được thiết lập, phần thân của cả hai target đều bị bỏ qua. Nếu `prepare-integration` còn phụ thuộc vào target khác, các dependency đó vẫn được xử lý theo quy tắc tương tự; cần đặt điều kiện cho từng bước thuộc nhánh tùy chọn nếu muốn bỏ qua phần thân của chúng.
+When `run.integration.tests` is not set, the bodies of both targets are skipped. If `prepare-integration` also depends on other targets, those dependencies are still processed under the same rule; you must place conditions on each step belonging to the optional branch if you want to skip their bodies.
 
-Một dependency dùng chung như `compile` có thể được giữ vô điều kiện nếu các công việc khác cũng cần kết quả biên dịch. Việc target kiểm thử bị bỏ qua không đồng nghĩa với việc biên dịch cũng phải bị bỏ qua.
+A shared dependency like `compile` can remain unconditional if other work also needs the compilation output. Skipping a test target does not mean compilation must also be skipped.
 
-## 5. Property phải được thiết lập đúng thời điểm
+## 5. Properties must be set at the right time
 
-Ant xét điều kiện khi chuẩn bị thực thi target. Vì các dependency được thực thi trước target hiện tại, một dependency có thể thiết lập property mà target phía sau dùng trong `if` hoặc `unless`.
+Ant evaluates the condition when preparing to execute a target. Because dependencies execute before the current target, a dependency can set a property that a downstream target uses in `if` or `unless`.
 
 ```xml
 <target name="detect-platform">
@@ -204,51 +204,51 @@ Ant xét điều kiện khi chuẩn bị thực thi target. Vì các dependency 
 </target>
 ```
 
-Trình tự xử lý là:
+The processing sequence is:
 
-1. Ant chạy `detect-platform` vì đây là dependency của `windows-package`.
-2. Task `condition` kiểm tra hệ điều hành và thiết lập `is.windows` nếu đang chạy trên Windows.
-3. Ant xét điều kiện của `windows-package`.
-4. Nếu `is.windows` đã được thiết lập, phần thân target chạy; nếu chưa, phần thân bị bỏ qua.
+1. Ant runs `detect-platform` because it is a dependency of `windows-package`.
+2. The `condition` task checks the operating system and sets `is.windows` if running on Windows.
+3. Ant evaluates the condition on `windows-package`.
+4. If `is.windows` is set, the target body runs; if not, the body is skipped.
 
-Ngược lại, nếu property chỉ được thiết lập trong một target không nằm trên đường dependency đã chạy trước target cần kiểm tra, không thể giả định rằng property đó đã tồn tại. Hãy khai báo quan hệ dependency để thứ tự thiết lập cờ được rõ ràng.
+Conversely, if a property is set only inside a target that is not on a dependency path already run before the target checking it, you cannot assume that property already exists. Declare dependency relationships so the order of flag initialization is explicit.
 
-## 6. Property trong Ant có tính chất chỉ thiết lập một lần
+## 6. Ant properties are set-once
 
-Property của Ant về cơ bản là bất biến sau khi được thiết lập. Một lần khai báo sau thường không thay đổi giá trị đã có. Đây là điểm quan trọng khi kết hợp property mặc định, property truyền từ command line và property do `condition` tạo ra.
+Ant properties are essentially immutable once set. A subsequent declaration typically does not change an existing value. This is important when combining default properties, command-line properties, and properties produced by `condition`.
 
-Ví dụ:
+Example:
 
 ```xml
 <property name="test.mode" value="unit" />
 ```
 
-Nếu người dùng chạy:
+If the user runs:
 
 ```shell
 ant -Dtest.mode=integration integration-test
 ```
 
-Giá trị `integration` từ command line đã tồn tại trước khi buildfile áp dụng giá trị mặc định. Vì property không bị ghi đè, `test.mode` vẫn là `integration`.
+The `integration` value from the command line already exists before the buildfile applies the default value. Because properties are not overwritten, `test.mode` remains `integration`.
 
-Với `condition`, property đích chỉ được thiết lập khi biểu thức đúng. Nếu property đích đã được thiết lập từ trước, task không thể dùng nó để thay đổi trạng thái thành một giá trị khác. Vì vậy:
+With `condition`, the target property is set only when the expression is true. If the target property was already set earlier, the task cannot use it to change state to a different value. Therefore:
 
-- Chọn tên property cờ rõ mục đích, ví dụ `run.integration.tests` hoặc `skip.documentation`.
-- Không tái sử dụng một property làm cờ cho nhiều điều kiện có ý nghĩa khác nhau.
-- Đặt giá trị mặc định ở nơi phù hợp và cho phép người dùng ghi đè bằng `-D` khi cần.
-- Nếu cần tính toán trạng thái theo nhiều trường hợp, hãy tạo các property kết quả riêng thay vì cố gắng gán lại cùng một property.
+- Choose purposeful flag property names, such as `run.integration.tests` or `skip.documentation`.
+- Do not reuse one property as a flag for multiple conditions with different meanings.
+- Place default values in appropriate locations and allow users to override them via `-D` when needed.
+- If state must be computed across multiple cases, create separate result properties instead of trying to reassign the same property.
 
-## 7. Ví dụ buildfile hoàn chỉnh
+## 7. Complete buildfile example
 
-Ví dụ dưới đây mặc định chạy kiểm thử đơn vị. Người dùng có thể chọn chạy kiểm thử tích hợp bằng `-Dtest.mode=integration`. Target tích hợp chỉ chạy khi chế độ phù hợp và thư mục nguồn tích hợp tồn tại.
+The example below runs unit tests by default. Users can opt to run integration tests with `-Dtest.mode=integration`. The integration target runs only when the mode matches and the integration source directory exists.
 
 ```xml
 <project name="conditional-build" default="build">
 
-    <!-- Giá trị mặc định; có thể được ghi đè bằng -Dtest.mode=... -->
+    <!-- Default value; can be overridden with -Dtest.mode=... -->
     <property name="test.mode" value="unit" />
 
-    <!-- Chỉ thiết lập cờ khi cả hai điều kiện đều đúng -->
+    <!-- Set the flag only when both conditions are true -->
     <condition property="run.integration.tests">
         <and>
             <equals arg1="${test.mode}" arg2="integration" />
@@ -280,46 +280,46 @@ Ví dụ dưới đây mặc định chạy kiểm thử đơn vị. Người d�
 </project>
 ```
 
-Một số cách chạy:
+Several ways to run:
 
 ```shell
-# Chạy build với chế độ mặc định là unit
+# Run build with the default unit mode
 ant build
 
-# Chọn chế độ integration
+# Select integration mode
 ant -Dtest.mode=integration build
 
-# Đặt cờ để bỏ qua phần thân target unit-test
+# Set flag to skip the unit-test target body
 ant -Dtests.disabled=true unit-test
 ```
 
-Khi chạy `ant build`, `test.mode` có giá trị mặc định là `unit`, do đó `run.integration.tests` không được thiết lập và phần thân của `prepare-integration` cùng `integration-test` bị bỏ qua. Target `compile` vẫn chạy vì là dependency được khai báo.
+When running `ant build`, `test.mode` defaults to `unit`, so `run.integration.tests` is not set and the bodies of `prepare-integration` and `integration-test` are skipped. Target `compile` still runs because it is a declared dependency.
 
-Khi chạy với `-Dtest.mode=integration`, nếu thư mục nguồn tích hợp tồn tại, điều kiện tạo `run.integration.tests` thành công. Hai target chuẩn bị và kiểm thử tích hợp được thực thi. Nếu thư mục không tồn tại, nhánh tích hợp bị bỏ qua.
+When running with `-Dtest.mode=integration`, if the integration test source directory exists, the condition successfully creates `run.integration.tests`. Both the preparation and integration test targets execute. If the directory does not exist, the integration branch is skipped.
 
-Trong ví dụ này, `unit-test` và `integration-test` cùng phụ thuộc vào `compile`. Ant chỉ cần thực thi một lần target `compile` trong cùng một lần build. Cờ `tests.disabled` chỉ điều khiển phần thân `unit-test`; dependency `compile` vẫn chạy.
+In this example, both `unit-test` and `integration-test` depend on `compile`. Ant only needs to execute `compile` once within the same build run. The `tests.disabled` flag controls only the `unit-test` body; the `compile` dependency still runs.
 
-## 8. Lỗi thường gặp và cách xử lý
+## 8. Common mistakes and how to fix them
 
-| Cách viết hoặc hiện tượng | Vì sao xảy ra | Cách xử lý |
+| Usage or symptom | Why it happens | How to fix |
 |---|---|---|
-| `if="feature.enabled"` nhưng property có giá trị `false` và target vẫn chạy | `if` kiểm tra property có tồn tại hay không | Dùng `condition` để kiểm tra giá trị rồi tạo cờ chỉ được thiết lập khi điều kiện đúng |
-| `unless="skip.tests"` nhưng truyền `-Dskip.tests=false` vẫn bỏ qua target | Property đã được thiết lập dù giá trị là `false` | Không dùng chuỗi `false` như trạng thái chưa thiết lập; tạo cờ điều kiện riêng hoặc chỉ truyền property khi muốn bật cờ |
-| Viết `if="${feature.enabled}"` | Ant nhận giá trị sau khi thay thế property làm tên property cần kiểm tra; đó không phải cách kiểm tra boolean | Dùng `if="feature.enabled"` nếu chỉ cần kiểm tra sự tồn tại, hoặc dùng `condition` nếu cần so sánh giá trị |
-| Target bị bỏ qua nhưng dependency vẫn chạy | Dependency được xử lý trước khi Ant xét `if`/`unless` của target hiện tại | Đặt điều kiện cho từng target trong nhánh tùy chọn hoặc tách dependency dùng chung khỏi nhánh tùy chọn |
-| Target không chạy dù điều kiện đáng lẽ đúng | Property cờ chưa được thiết lập tại thời điểm target được xét | Kiểm tra target tạo cờ có nằm trong dependency đã chạy trước đó hay không |
-| Giá trị property không thay đổi sau một khai báo mới | Property của Ant chỉ được thiết lập một lần | Chọn tên cờ riêng và xác định nguồn giá trị mặc định/ghi đè ngay từ đầu |
-| Điều kiện phức tạp khó đọc khi đặt trong tên target | `if` và `unless` chỉ nhận tên property, không phải biểu thức logic | Tách biểu thức thành task `condition`, sau đó tham chiếu property kết quả |
+| `if="feature.enabled"` yet property has value `false` and target still runs | `if` checks whether the property exists | Use `condition` to check the value and create a flag set only when the condition is true |
+| `unless="skip.tests"` yet passing `-Dskip.tests=false` still skips the target | The property is set even though its value is `false` | Do not use the string `false` as an unset state; create a dedicated condition flag or pass the property only when enabling the flag |
+| Writing `if="${feature.enabled}"` | Ant treats the expanded property value as the name of the property to check; that is not how boolean checks work | Use `if="feature.enabled"` if you only need an existence check, or use `condition` if you need value comparison |
+| Target is skipped yet dependencies still run | Dependencies are processed before Ant evaluates `if`/`unless` of the current target | Place conditions on each target in the optional branch or separate shared dependencies from the optional branch |
+| Target does not run even though condition should be true | The flag property was not set at the time the target was evaluated | Check whether the target creating the flag is in a dependency that ran beforehand |
+| Property value does not change after a new declaration | Ant properties are set once | Choose separate flag names and establish defaults/overrides clearly from the start |
+| Complex conditions are hard to read when encoded in target attributes | `if` and `unless` accept only a property name, not logical expressions | Extract the expression into a `condition` task, then reference the result property |
 
-## 9. Trình tự thiết kế điều kiện cho target
+## 9. Sequence for designing target conditions
 
-Khi cần thêm điều kiện cho một target, hãy xác định rõ trạng thái nào cho phép bước đó chạy. Sau đó:
+When adding a condition to a target, clearly identify what state allows that step to run. Then:
 
-1. Quyết định điều kiện chỉ cần kiểm tra property có tồn tại hay phải so sánh giá trị, file, hệ điều hành hoặc nhiều biểu thức.
-2. Nếu chỉ kiểm tra sự tồn tại, dùng trực tiếp `if="property.name"` hoặc `unless="property.name"`.
-3. Nếu cần biểu thức, dùng task `condition` để thiết lập một property cờ khi biểu thức đúng.
-4. Bảo đảm property cờ được thiết lập trước khi Ant xét target, thường bằng cách đặt task tạo cờ ở top-level hoặc trong dependency phù hợp.
-5. Kiểm tra dependency graph: điều kiện của target không tự ngăn các dependency chạy.
-6. Chạy build với cả trường hợp property được thiết lập và chưa được thiết lập để quan sát hai nhánh.
+1. Decide whether the condition only needs to check property existence or must compare values, files, operating system, or multiple expressions.
+2. If only checking existence, use `if="property.name"` or `unless="property.name"` directly.
+3. If an expression is needed, use the `condition` task to set a flag property when the expression is true.
+4. Ensure the flag property is set before Ant evaluates the target, usually by placing the flag-creating task at top level or in an appropriate dependency.
+5. Inspect the dependency graph: a target's condition does not automatically prevent its dependencies from running.
+6. Run the build with both the property set and unset to observe both branches.
 
-`if` và `unless` giúp buildfile mô tả các bước có điều kiện bằng property, giữ cho target rõ ràng và dễ tái sử dụng. Khi cần logic phức tạp, task `condition` chịu trách nhiệm tính toán trạng thái; `if` và `unless` chỉ dùng property kết quả để quyết định phần thân target có được thực thi hay không.
+`if` and `unless` help buildfiles describe conditional steps using properties, keeping targets clear and reusable. When complex logic is needed, the `condition` task is responsible for computing state; `if` and `unless` simply use the resulting property to decide whether the target body executes.

@@ -1,16 +1,16 @@
-# Đọc doc values, xử lý giá trị thiếu và kiểu dữ liệu trong script
+# Reading Doc Values, Handling Missing Values, and Data Types in Scripts
 
-Trong Painless, cách đọc field ảnh hưởng trực tiếp đến tính đúng đắn và chi phí của script. Với những field có doc values, script có thể đọc dữ liệu theo từng document qua biến `doc`. Tuy nhiên, một document có thể không có giá trị cho field đó, field có thể chứa nhiều giá trị, hoặc kiểu dữ liệu trả về có thể khác nhau giữa keyword, số và ngày. Đọc trực tiếp `doc['field'].value` mà không kiểm tra các trường hợp này dễ gây lỗi runtime hoặc tạo kết quả sai.
+In Painless, how a field is read directly impacts both the correctness and cost of a script. For fields with doc values, a script can read per-document data via the `doc` variable. However, a document may lack a value for that field, the field may contain multiple values, or the returned data types may differ across keywords, numbers, and dates. Directly reading `doc['field'].value` without checking these cases easily causes runtime errors or produces wrong results.
 
-Bài học thuộc chương **Script và trường tính toán** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Nội dung giải thích cách doc values lưu và cung cấp dữ liệu cho script, phân biệt doc values với `_source` và fielddata, kiểm tra field mapping và giá trị thiếu, xử lý multi-valued field, ép kiểu số/ngày, xử lý null, rồi áp dụng vào runtime fields, script fields, query, sort và aggregation. Các ví dụ dùng Painless, REST API, Java API Client và Spring Data Elasticsearch.
+This lesson belongs to the **Scripting and Computed Fields** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. It explains how doc values store and expose data to scripts, distinguishes doc values from `_source` and `fielddata`, covers checking field mappings and missing values, handling multi-valued fields, casting numeric/date types, handling `null`, and applies these to runtime fields, script fields, queries, sorting, and aggregations. Examples use Painless, the REST API, Java API Client, and Spring Data Elasticsearch.
 
-Nguyên tắc xuyên suốt: **kiểm tra field có được mapping hay không, kiểm tra document hiện tại có giá trị hay không, rồi mới đọc value**. Đừng giả định mọi document đều có field, mọi field chỉ có một giá trị hoặc mọi giá trị đều có cùng kiểu.
+Core principle: **check whether the field is mapped, check whether the current document has a value, and only then read the value**. Never assume every document has the field, every field has only one value, or every value shares the same type.
 
-## 1. Doc values là gì?
+## 1. What Are Doc Values?
 
-Doc values là cấu trúc dữ liệu dạng cột (column-oriented) được Elasticsearch/Lucene xây dựng khi index những field hỗ trợ doc values. Cấu trúc này tối ưu cho việc đọc giá trị của một field trên nhiều document, đặc biệt trong aggregation, sort và script.
+Doc values are a column-oriented data structure built by Elasticsearch/Lucene when indexing fields that support doc values. This structure is optimized for reading a field's values across many documents, especially in aggregations, sorting, and scripts.
 
-Ví dụ index sản phẩm:
+Example product document:
 
 ~~~json
 {
@@ -24,7 +24,7 @@ Ví dụ index sản phẩm:
 }
 ~~~
 
-Khi mapping `category` là `keyword`, `price` là `long`, `discount_rate` là `double`, `active` là `boolean` và `created_at` là `date`, Elasticsearch thường tạo doc values cho các field này. Painless có thể đọc:
+When `category` is mapped as `keyword`, `price` as `long`, `discount_rate` as `double`, `active` as `boolean`, and `created_at` as `date`, Elasticsearch generally builds doc values for these fields. Painless can read:
 
 ~~~painless
 String category = doc['category'].value;
@@ -34,11 +34,11 @@ boolean active = doc['active'].value;
 ZonedDateTime createdAt = doc['created_at'].value;
 ~~~
 
-Đây là cách truy cập field theo document hiện tại trong các script context hỗ trợ biến `doc`. Không phải mọi context đều cung cấp cùng các biến; luôn kiểm tra script context của API đang dùng.
+This is how fields are accessed for the current document in script contexts that provide the `doc` variable. Not every context provides the same variables; always check the script context of the API being used.
 
-### 1.1. Doc values tổ chức dữ liệu theo field
+### 1.1. Doc values organize data by field
 
-Hãy hình dung dữ liệu theo hàng:
+Imagine data arranged in rows:
 
 | Document | category | price | active |
 | --- | --- | ---: | --- |
@@ -46,37 +46,37 @@ Hãy hình dung dữ liệu theo hàng:
 | P2 | mouse | 450.000 | true |
 | P3 | monitor | 3.900.000 | false |
 
-Doc values giúp truy cập cột `price` hoặc `category` trên các document mà query chọn. Đây là lý do chúng phù hợp với:
+Doc values enable fast access to the `price` or `category` column across documents selected by a query. This is why they fit:
 
-- Aggregation theo keyword hoặc numeric field.
-- Sort theo giá, ngày hoặc giá trị khác.
-- Script đọc và tính toán field.
-- Runtime field cần đọc field đã index.
+- Aggregations on `keyword` or numeric fields.
+- Sorting by price, date, or other values.
+- Scripts reading and computing on fields.
+- Runtime fields needing to read indexed fields.
 
-Doc values được lưu trên đĩa cùng segment và được tối ưu cho truy cập theo cột. Chúng không phải một bản sao JSON đầy đủ của document.
+Doc values are stored on disk alongside segments and are optimized for columnar access. They are not a full JSON copy of the document.
 
-### 1.2. Field thường có doc values
+### 1.2. Fields that typically have doc values
 
-Nhiều kiểu field có doc values mặc định:
+Many field types have doc values enabled by default:
 
-| Kiểu field | Doc values thường mặc định | Ghi chú |
+| Field Type | Doc Values Usually Default | Notes |
 | --- | --- | --- |
-| `keyword` | Có | Phù hợp đọc chuỗi, terms aggregation và sort |
-| `long`, `integer`, `short`, `byte` | Có | Giá trị số nguyên |
-| `float`, `half_float`, `scaled_float`, `double` | Có | Giá trị số thực |
-| `date`, `date_nanos` | Có | Painless thường nhận giá trị date dạng `ZonedDateTime` |
-| `boolean` | Có | Giá trị true/false |
-| `ip` | Có | Kiểu địa chỉ IP |
-| `geo_point` | Có | Có API geo-specific trong một số script context |
-| `text` | Không | Thường dùng inverted index; fielddata mặc định tắt |
+| `keyword` | Yes | Suitable for reading strings, terms aggregations, and sorting |
+| `long`, `integer`, `short`, `byte` | Yes | Integer values |
+| `float`, `half_float`, `scaled_float`, `double` | Yes | Floating-point values |
+| `date`, `date_nanos` | Yes | Painless typically receives date values as `ZonedDateTime` |
+| `boolean` | Yes | `true`/`false` values |
+| `ip` | Yes | IP address type |
+| `geo_point` | Yes | Has geo-specific APIs in some script contexts |
+| `text` | No | Uses inverted index; `fielddata` is disabled by default |
 
-Bảng là định hướng cho các field phổ biến; hãy kiểm tra mapping và tài liệu của kiểu field cụ thể. Một số field có thể tắt doc values bằng mapping parameter `doc_values: false`; một số kiểu đặc biệt có cơ chế lưu/truy cập riêng.
+This table is a guide for common fields; check the mapping and documentation for specific field types. Some fields can disable doc values via the `doc_values: false` mapping parameter; some special types have their own storage/access mechanisms.
 
-### 1.3. Vì sao text không có doc values mặc định?
+### 1.3. Why doesn't text have doc values by default?
 
-Field `text` được phân tích thành token và tối ưu cho full-text search. Nó không có doc values mặc định để tránh chi phí bộ nhớ/đĩa cho các thao tác cột mà phần lớn truy vấn text không cần.
+A `text` field is analyzed into tokens and optimized for full-text search. It does not have doc values by default to avoid memory/disk overhead for columnar operations that most text queries do not need.
 
-Ví dụ mapping:
+Example mapping:
 
 ~~~json
 {
@@ -93,7 +93,7 @@ Ví dụ mapping:
 }
 ~~~
 
-Khi cần đọc hoặc aggregate giá trị nguyên bản của tiêu đề, dùng `title.keyword`:
+When you need to read or aggregate the exact title string, use `title.keyword`:
 
 ~~~painless
 if (doc.containsKey('title.keyword') && doc['title.keyword'].size() != 0) {
@@ -101,19 +101,19 @@ if (doc.containsKey('title.keyword') && doc['title.keyword'].size() != 0) {
 }
 ~~~
 
-Không cố truy cập `doc['title']` như thể text field luôn có doc values. Có thể bật `fielddata` cho text trong một số trường hợp, nhưng fielddata được nạp vào heap và có thể tiêu thụ nhiều bộ nhớ. Với nhu cầu sort/aggregation theo chuỗi, keyword multi-field thường là lựa chọn phù hợp hơn.
+Do not try to access `doc['title']` as if a `text` field always had doc values. `fielddata` can be enabled on `text` in some cases, but fielddata is loaded into the JVM heap and can consume significant memory. For string sorting/aggregations, a `keyword` multi-field is usually the better choice.
 
-## 2. Doc values, _source và fielddata khác nhau thế nào?
+## 2. How Do Doc Values, _source, and Fielddata Differ?
 
-Ba cơ chế này có mục đích và chi phí khác nhau:
+These three mechanisms have different purposes and costs:
 
-| Cơ chế | Nội dung | Phù hợp |
+| Mechanism | Contents | Best Suited For |
 | --- | --- | --- |
-| `doc_values` | Giá trị field theo dạng cột đã index | Script, sort, aggregation |
-| `_source` | Document JSON gốc được lưu để trả về hoặc xử lý lại | Hiển thị document, reindex, ingest và một số script context |
-| `fielddata` | Cấu trúc trong heap được xây từ inverted index của text | Một số thao tác aggregation/sort trên text khi thật sự cần |
+| `doc_values` | Column-oriented indexed field values | Scripts, sorting, aggregations |
+| `_source` | Original JSON document stored for retrieval or reprocessing | Document display, reindex, ingest, and some script contexts |
+| `fielddata` | Heap-resident structure built from a text field's inverted index | Certain aggregations/sorting on `text` only when truly required |
 
-### 2.1. Đọc bằng doc values
+### 2.1. Reading via doc values
 
 ~~~painless
 if (doc['price'].size() != 0) {
@@ -121,63 +121,63 @@ if (doc['price'].size() != 0) {
 }
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Phù hợp truy cập field đã index.
-- Đọc theo cột, hiệu quả cho aggregation và sort.
-- Không cần giải mã toàn bộ document JSON cho mỗi field.
+- Suitable for accessing indexed fields.
+- Columnar reads, efficient for aggregations and sorting.
+- Does not require decoding the entire JSON document for each field.
 
-Giới hạn:
+Limitations:
 
-- Chỉ có thể truy cập field được mapping và có doc values phù hợp.
-- Không giữ thứ tự ban đầu của các giá trị trong array.
-- Một số kiểu field hoặc context không hỗ trợ cách truy cập này.
-- Giá trị trả về theo kiểu dữ liệu đã index, không nhất thiết giữ nguyên biểu diễn JSON nguồn.
+- Can only access mapped fields with appropriate doc values.
+- Does not preserve the original order of values in an array.
+- Some field types or contexts do not support this access pattern.
+- Values are returned in the indexed data type, not necessarily preserving the source JSON representation.
 
-### 2.2. Đọc từ _source
+### 2.2. Reading from _source
 
-`_source` giữ nội dung document ban đầu theo JSON (trừ khi cấu hình source filtering, synthetic source hoặc source mode khác). Nó hữu ích khi cần cấu trúc lồng nhau hoặc field không có doc values.
+`_source` preserves the original JSON document content (unless source filtering, synthetic source, or another source mode is configured). It is useful when nested structures or fields without doc values are needed.
 
-Tuy nhiên, truy cập source trong script có thể cần tải/giải mã document và thường tốn chi phí hơn doc values. Cách truy cập source và việc source có sẵn hay không phụ thuộc script context, API và cấu hình index; không giả định cú pháp hoặc khả năng này giống nhau ở mọi context.
+However, accessing source inside a script may require loading/decoding the document and is usually more expensive than doc values. How source is accessed and whether it is available depend on the script context, API, and index configuration; do not assume identical syntax or availability across all contexts.
 
-Nếu chỉ cần `price`, hãy đọc `doc['price']`. Nếu cần một cấu trúc JSON gốc không có doc values, cân nhắc xử lý ở ứng dụng hoặc dùng source trong context hỗ trợ sau khi đo chi phí.
+If you only need `price`, read `doc['price']`. If you need an original JSON structure without doc values, consider processing in the application or using source in supporting contexts after measuring cost.
 
-### 2.3. Fielddata cho text
+### 2.3. Fielddata for text
 
-Fielddata cho phép một số thao tác dựa trên term của field `text`, nhưng dữ liệu được nạp vào heap. Trên field cardinality cao hoặc index lớn, fielddata có thể gây áp lực heap và circuit breaker.
+Fielddata enables certain term-based operations on `text` fields, but the data is loaded into the heap. On high-cardinality fields or large indices, fielddata can cause heap pressure and trigger circuit breakers.
 
-Trước khi bật fielddata:
+Before enabling fielddata:
 
-1. Kiểm tra có keyword multi-field hay không.
-2. Xem có thể thêm mapping multi-field và reindex hay không.
-3. Đánh giá cardinality và heap.
-4. Chỉ bật fielddata nếu có use case rõ ràng và đã benchmark.
+1. Check if a `keyword` multi-field exists.
+2. Check whether you can add a multi-field mapping and reindex.
+3. Evaluate cardinality and heap capacity.
+4. Enable fielddata only if there is a clear use case and it has been benchmarked.
 
-## 3. Đọc doc values an toàn
+## 3. Safely Reading Doc Values
 
-Trong Painless, biểu thức:
+In Painless, the expression:
 
 ~~~painless
 doc['price'].value
 ~~~
 
-đọc một giá trị của field `price` trên document hiện tại. Nếu document không có giá trị cho field, truy cập `.value` có thể phát sinh lỗi. Luôn kiểm tra số lượng giá trị trước.
+reads a value of the `price` field on the current document. If the document has no value for that field, accessing `.value` can throw an error. Always check the value count first.
 
-### 3.1. Kiểm tra field có được mapping
+### 3.1. Checking if a field is mapped
 
-`doc.containsKey('field')` kiểm tra field có tồn tại trong mapping của index hiện tại:
+`doc.containsKey('field')` checks whether the field exists in the current index's mapping:
 
 ~~~painless
 if (doc.containsKey('discount_rate')) {
-    // Field có trong mapping; vẫn cần kiểm tra document hiện tại.
+    // Field exists in mapping; still need to check the current document.
 }
 ~~~
 
-Kiểm tra này hữu ích khi search trên alias/data stream trỏ tới nhiều index mà một số index cũ chưa có field mới.
+This check is helpful when searching across an alias/data stream pointing to multiple indices where older indices do not yet have the new field.
 
-### 3.2. Kiểm tra document có giá trị
+### 3.2. Checking if the document has a value
 
-`doc['field'].size()` cho biết số giá trị doc values của field trong document hiện tại:
+`doc['field'].size()` returns the number of doc values for the field in the current document:
 
 ~~~painless
 if (doc.containsKey('price') && doc['price'].size() > 0) {
@@ -186,16 +186,16 @@ if (doc.containsKey('price') && doc['price'].size() > 0) {
 }
 ~~~
 
-Hai điều kiện có ý nghĩa khác nhau:
+The two checks have different meanings:
 
-- `doc.containsKey`: field được khai báo trong mapping.
-- `doc['field'].size() > 0`: document này có ít nhất một giá trị được index cho field.
+- `doc.containsKey`: the field is declared in the mapping.
+- `doc['field'].size() > 0`: this document has at least one indexed value for the field.
 
-Nếu field không có trong mapping, biểu thức `doc['field']` có thể gây lỗi. Nếu field có mapping nhưng document thiếu giá trị, `.size()` thường bằng 0.
+If the field is absent from the mapping, `doc['field']` can fail. If the field is mapped but missing from the document, `.size()` is typically `0`.
 
-### 3.3. Kết hợp hai bước kiểm tra
+### 3.3. Combining both checks
 
-Mẫu an toàn khi chạy trên nhiều index:
+Safe pattern when running across multiple indices:
 
 ~~~painless
 if (!doc.containsKey('discount_rate')) {
@@ -210,11 +210,11 @@ double rate = doc['discount_rate'].value;
 emit(rate);
 ~~~
 
-Nếu tất cả index trong alias đều có mapping thống nhất, kiểm tra `containsKey` có thể không cần thiết. Nhưng kiểm tra giá trị ở từng document vẫn quan trọng.
+If all indices in an alias share a uniform mapping, checking `containsKey` may not be necessary. However, checking for values on each document remains important.
 
-### 3.4. Dùng trong runtime field
+### 3.4. Using in a runtime field
 
-Runtime field có thể bỏ qua document thiếu dữ liệu bằng cách không gọi `emit`:
+A runtime field can skip documents missing data by not calling `emit`:
 
 ~~~http
 POST /products/_search
@@ -239,28 +239,28 @@ Content-Type: application/json
 }
 ~~~
 
-Ở ví dụ này, document thiếu `price` không có giá trị runtime `price_with_tax`. Không emit tương đương field không có giá trị trên document đó; nó không tự tạo giá trị `0`.
+In this example, documents missing `price` do not get a `price_with_tax` runtime value. Not calling `emit` means the field has no value on that document; it does not automatically produce `0`.
 
-## 4. Field thiếu, null, chuỗi rỗng và null_value
+## 4. Missing Fields, Null, Empty Strings, and null_value
 
-Không nên gom tất cả trường hợp “không có dữ liệu” vào một khái niệm.
+Do not lump all "no data" cases into a single concept.
 
-| Dữ liệu trong JSON | Giá trị được index? | `doc['field'].size()` thường thấy |
+| Value in JSON | Value Indexed? | Typical `doc['field'].size()` |
 | --- | --- | ---: |
-| Không có field | Không | 0 |
-| `"field": null` | Không, nếu không cấu hình `null_value` | 0 |
-| `"field": []` | Không có phần tử | 0 |
-| `"field": [null, null]` | Không có giá trị thực | 0 |
-| `"field": ""` với keyword | Có giá trị chuỗi rỗng | 1 |
-| `"field": "   "` với keyword | Có chuỗi chứa khoảng trắng | 1 |
-| `"field": 0` | Có giá trị số 0 | 1 |
-| `"field": false` | Có giá trị boolean false | 1 |
+| Field omitted | No | 0 |
+| `"field": null` | No, unless `null_value` is configured | 0 |
+| `"field": []` | No elements | 0 |
+| `"field": [null, null]` | No actual values | 0 |
+| `"field": ""` on keyword | Empty string value indexed | 1 |
+| `"field": "   "` on keyword | Whitespace string indexed | 1 |
+| `"field": 0` | Numeric value 0 indexed | 1 |
+| `"field": false` | Boolean false indexed | 1 |
 
-Đặc biệt, đừng dùng kiểm tra `value == null` để thay cho kiểm tra missing khi truy cập doc values. Cách an toàn là kiểm tra `.size()` trước khi đọc `.value`.
+In particular, do not use `value == null` as a substitute for missing checks when accessing doc values. The safe approach is checking `.size()` before reading `.value`.
 
-### 4.1. null_value trong mapping
+### 4.1. null_value in mappings
 
-Mapping có thể thay thế giá trị `null` tường minh bằng một giá trị cấu hình cho những kiểu field hỗ trợ `null_value`:
+A mapping can replace explicit `null` values with a configured value for field types supporting `null_value`:
 
 ~~~http
 PUT /products-null-lab
@@ -282,7 +282,7 @@ Content-Type: application/json
 }
 ~~~
 
-Index:
+Index a document:
 
 ~~~http
 POST /products-null-lab/_doc/1
@@ -294,33 +294,33 @@ Content-Type: application/json
 }
 ~~~
 
-Khi đọc doc values, field có `null_value` sẽ có giá trị thay thế đã index. Giá trị gốc trong `_source` vẫn là `null`; `null_value` không viết lại JSON nguồn.
+When reading doc values, a field with `null_value` will contain the indexed replacement value. The original value in `_source` remains `null`; `null_value` does not rewrite the source JSON.
 
-### 4.2. Chọn sentinel cẩn thận
+### 4.2. Choosing sentinels carefully
 
-Nếu dùng `-1` để biểu diễn missing nhưng nghiệp vụ cho phép giá trị -1, script không thể phân biệt missing với giá trị thật. Tương tự, chuỗi `"__NULL_CATEGORY__"` có thể vô tình là dữ liệu hợp lệ.
+If `-1` is used to represent missing values, but business logic permits `-1`, scripts cannot distinguish missing from real values. Similarly, `"__NULL_CATEGORY__"` could accidentally appear as valid data.
 
-Quy tắc:
+Rules:
 
-- Chọn sentinel ngoài miền giá trị nghiệp vụ.
-- Tài liệu hóa sentinel cho mọi consumer.
-- Không trộn sentinel với giá trị mặc định nghiệp vụ như 0 nếu 0 là giá trị hợp lệ.
-- Nếu cần phân biệt rõ ràng, thêm field trạng thái hoặc giữ missing riêng thay vì thay bằng sentinel.
+- Pick a sentinel outside the domain of valid business values.
+- Document the sentinel for every consumer.
+- Do not mix sentinels with business defaults like `0` if `0` is a valid value.
+- If clear distinction is needed, add a status field or preserve missingness separately instead of replacing it with a sentinel.
 
-### 4.3. exists query và doc values
+### 4.3. exists query and doc values
 
-`exists` query kiểm tra field có giá trị được index hay không. Nó không chỉ kiểm tra JSON có chứa key:
+The `exists` query checks whether a field has an indexed value. It does not merely check if the JSON contains the key:
 
-- `null` và mảng rỗng thường không thỏa `exists`.
-- Chuỗi rỗng vẫn có thể thỏa `exists`.
-- `null_value` được index như giá trị nên có thể thỏa `exists`.
-- Field bị loại khỏi indexing hoặc không có giá trị searchable có semantics phụ thuộc mapping.
+- `null` and empty arrays usually do not match `exists`.
+- Empty strings may still match `exists`.
+- `null_value` is indexed as a value and therefore can match `exists`.
+- Fields excluded from indexing or lacking searchable values have mapping-dependent semantics.
 
-Để xử lý trong Painless, dùng `doc['field'].size()` trong context có doc values; để lọc document trước script, cân nhắc `exists` query.
+To handle this in Painless, use `doc['field'].size()` in contexts with doc values; to filter documents before a script runs, consider an `exists` query.
 
-## 5. Multi-valued fields và thứ tự giá trị
+## 5. Multi-Valued Fields and Value Ordering
 
-Elasticsearch cho phép một field chứa nhiều giá trị cùng kiểu:
+Elasticsearch allows a field to contain multiple values of the same type:
 
 ~~~json
 {
@@ -345,19 +345,19 @@ Mapping:
 }
 ~~~
 
-Đọc một giá trị qua `.value` không có nghĩa đó là phần tử đầu tiên trong JSON nguồn.
+Reading a single value via `.value` does not mean it is the first element in the source JSON.
 
-### 5.1. Doc values không bảo toàn thứ tự array ban đầu
+### 5.1. Doc values do not preserve original array order
 
-Doc values được tối ưu theo field, không giữ thứ tự phần tử ban đầu như mảng JSON:
+Doc values are optimized per field and do not retain the original element order of a JSON array:
 
-- Numeric doc values được sắp theo thứ tự số.
-- Keyword doc values được sắp theo thứ tự term.
-- Với keyword dùng sorted-set doc values, các giá trị trùng có thể được hợp nhất.
+- Numeric doc values are sorted in numerical order.
+- Keyword doc values are sorted in term order.
+- For keywords using sorted-set doc values, duplicate values may be deduplicated.
 
-Vì vậy, không dùng `doc['prices'].value` để lấy “giá đầu tiên người dùng nhập”, cũng không dùng `doc['tags'].value` để lấy “tag đầu tiên trong JSON”. Nếu thứ tự là ý nghĩa nghiệp vụ, hãy lưu thêm `position` hoặc cấu trúc dữ liệu thể hiện thứ tự rõ ràng.
+Therefore, do not use `doc['prices'].value` to get "the first price the user entered," nor `doc['tags'].value` to get "the first tag in the JSON." If order carries business meaning, store an explicit `position` or data structure representing order.
 
-### 5.2. Đếm số giá trị
+### 5.2. Counting values
 
 ~~~painless
 if (doc.containsKey('tags')) {
@@ -366,11 +366,11 @@ if (doc.containsKey('tags')) {
 }
 ~~~
 
-Đoạn script chỉ emit số giá trị khi field có trong mapping. Nếu field có mapping nhưng document không có tag, `size()` là 0 và script vẫn có thể emit 0. Đây là khác biệt với việc không emit.
+This script emits the number of values only when the field is in the mapping. If the field is mapped but the document has no tags, `size()` is `0` and the script can still emit `0`. This differs from not emitting at all.
 
-### 5.3. Duyệt tất cả giá trị
+### 5.3. Iterating over all values
 
-Ví dụ tạo runtime field cho mỗi tag (runtime field đa giá trị):
+Example emitting a runtime value for each tag (multi-valued runtime field):
 
 ~~~painless
 if (!doc.containsKey('tags')) return;
@@ -380,9 +380,9 @@ for (def tag : doc['tags']) {
 }
 ~~~
 
-Một document có thể emit nhiều giá trị. Khi truy vấn runtime field, các giá trị được xem như một field multi-valued.
+A single document can emit multiple values. When querying the runtime field, these values behave as a multi-valued field.
 
-### 5.4. Tính tổng các giá trị số
+### 5.4. Summing numeric values
 
 ~~~painless
 if (!doc.containsKey('prices')) return;
@@ -394,9 +394,9 @@ for (def price : doc['prices']) {
 emit(total);
 ~~~
 
-Ép về `Number` rồi gọi `doubleValue()` giúp xử lý các wrapper số khác nhau trong ví dụ tổng quát. Nếu mapping đã cố định là `long`, có thể dùng kiểu `long` để giữ số nguyên chính xác trong miền long.
+Casting to `Number` and calling `doubleValue()` handles different numeric wrappers in a general example. If the mapping is fixed as `long`, you can use `long` to preserve exact integers within the `long` range.
 
-### 5.5. Tìm giá trị lớn nhất
+### 5.5. Finding the maximum value
 
 ~~~painless
 if (!doc.containsKey('prices') || doc['prices'].size() == 0) return;
@@ -411,20 +411,20 @@ for (def value : doc['prices']) {
 emit(maximum);
 ~~~
 
-Đừng giả định một field là single-valued chỉ vì phần lớn document hiện tại có một giá trị. Mapping không buộc field phải là scalar; document mới có thể gửi array vào cùng field.
+Do not assume a field is single-valued just because most current documents have one value. Mappings do not restrict fields to scalars; new documents could supply arrays for the same field.
 
-## 6. Kiểu dữ liệu Painless thường đọc từ doc values
+## 6. Painless Data Types Commonly Read from Doc Values
 
-Doc values trả dữ liệu theo kiểu của field đã mapping. Hãy giữ đúng kiểu khi đọc, tính toán và emit.
+Doc values return data according to the mapped field type. Maintain proper types when reading, computing, and emitting.
 
-| Mapping type | Cách dùng thường gặp trong Painless | Lưu ý |
+| Mapping Type | Common Usage in Painless | Notes |
 | --- | --- | --- |
-| keyword | String | Giá trị chuỗi đã index |
-| long, integer, short, byte | Kiểu số nguyên | Chọn miền biểu diễn phù hợp |
-| float, half_float, scaled_float, double | Kiểu số thực | Lưu ý sai số dấu phẩy động |
-| boolean | boolean | false vẫn là một giá trị |
-| date, date_nanos | ZonedDateTime trong Painless | Có thể chuyển sang epoch milliseconds |
-| ip, geo_point | Kiểu chuyên biệt | Dùng API type-specific trong đúng context |
+| `keyword` | `String` | Indexed string value |
+| `long`, `integer`, `short`, `byte` | Integer types | Choose an appropriate representation range |
+| `float`, `half_float`, `scaled_float`, `double` | Floating-point types | Beware of floating-point precision loss |
+| `boolean` | `boolean` | `false` is still a value |
+| `date`, `date_nanos` | `ZonedDateTime` in Painless | Can be converted to epoch milliseconds |
+| `ip`, `geo_point` | Specialized types | Use type-specific APIs in appropriate contexts |
 
 ### 6.1. Keyword
 
@@ -437,7 +437,7 @@ String category = doc['category'].value;
 emit(category.toLowerCase());
 ~~~
 
-Đoạn này phù hợp với runtime field kiểu keyword. Xử lý chữ thường trong script không thay thế analyzer khi cần full-text search.
+This snippet fits a `keyword` runtime field. Lowercasing inside a script does not replace an analyzer when full-text search is needed.
 
 ### 6.2. Numeric
 
@@ -448,7 +448,7 @@ long price = doc['price'].value;
 emit(price);
 ~~~
 
-Khi mapping là long, giữ kết quả ở long nếu cần chính xác số nguyên. Với giá trị tiền tệ, lưu ý đơn vị và tránh chuyển sang double nếu cần đối soát chính xác.
+When the mapping is `long`, keep the result as `long` if integer precision is needed. For monetary values, watch units and avoid converting to `double` if exact reconciliation is required.
 
 ### 6.3. Boolean
 
@@ -459,11 +459,11 @@ boolean isActive = doc['active'].value;
 emit(isActive);
 ~~~
 
-Boolean false vẫn là một giá trị hợp lệ. Không nhầm false với missing: field có giá trị false vẫn có size bằng 1.
+Boolean `false` is still a valid value. Do not confuse `false` with missing: a field with value `false` still has `size()` equal to `1`.
 
 ### 6.4. Date
 
-Doc values của date được Painless cung cấp dưới dạng date-time object, thường là ZonedDateTime:
+Date doc values are provided to Painless as a date-time object, typically `ZonedDateTime`:
 
 ~~~painless
 if (!doc.containsKey('created_at') || doc['created_at'].size() == 0) return;
@@ -472,24 +472,24 @@ long createdAtMillis = doc['created_at'].value.toInstant().toEpochMilli();
 emit(createdAtMillis);
 ~~~
 
-Nếu runtime field khai báo type long, epoch milliseconds là kết quả phù hợp. Nếu runtime field khai báo type date, hãy emit giá trị thời gian theo định dạng được runtime date field hỗ trợ.
+If the runtime field is declared as `long`, epoch milliseconds is a suitable result. If the runtime field is declared as `date`, emit the timestamp in a format supported by runtime date fields.
 
-### 6.5. IP và geo values
+### 6.5. IP and geo values
 
-Một số field có kiểu Java/Painless chuyên biệt. Ví dụ IP có thể được biểu diễn qua địa chỉ mạng; geo_point có API geo-specific trong các script context phù hợp. Không ép mọi kiểu field về String rồi coi kết quả đó có thể dùng cho range, sort hoặc metric aggregation.
+Some fields have specialized Java/Painless types. For instance, IPs may be represented as network addresses; `geo_point` has geo-specific APIs in appropriate script contexts. Do not cast every field type to `String` and assume the result works for range, sort, or metric aggregations.
 
-Với kiểu đặc biệt:
+For special types:
 
-1. Kiểm tra mapping thực tế.
-2. Đọc tài liệu Painless cho đúng field type và script context.
-3. Ưu tiên API type-specific thay vì parse lại chuỗi.
-4. Kiểm thử giá trị biên, missing và multi-valued.
+1. Check the actual mapping.
+2. Read the Painless documentation for the exact field type and script context.
+3. Prefer type-specific APIs rather than re-parsing strings.
+4. Test boundary, missing, and multi-valued cases.
 
-## 7. Ép kiểu số và xử lý phép tính
+## 7. Numeric Casting and Arithmetic Handling
 
-Script thường kết hợp field có kiểu khác nhau. Hãy xác định kiểu kết quả trước khi tính.
+Scripts frequently combine fields of different types. Determine the result type before computing.
 
-### 7.1. Ép về Number khi kiểu đầu vào linh hoạt
+### 7.1. Casting to Number when input types vary
 
 ~~~painless
 if (!doc.containsKey('quantity') || doc['quantity'].size() == 0) return;
@@ -499,11 +499,11 @@ long quantity = rawQuantity.longValue();
 emit(quantity);
 ~~~
 
-Number có các phương thức như intValue(), longValue(), floatValue() và doubleValue(). Phép chuyển đổi có thể làm mất phần thập phân hoặc tràn miền biểu diễn nếu chọn kiểu đích quá nhỏ.
+`Number` has methods such as `intValue()`, `longValue()`, `floatValue()`, and `doubleValue()`. Conversions may truncate decimals or overflow if the target type is too narrow.
 
-### 7.2. Tránh chia nguyên ngoài ý muốn
+### 7.2. Avoiding unintended integer division
 
-Nếu cả hai toán hạng là số nguyên, phép chia có thể cho kết quả nguyên. Ví dụ 5 chia 2 theo integer arithmetic cho 2. Muốn tỷ lệ dạng số thực, chuyển một toán hạng sang double:
+If both operands are integers, division may yield an integer result. For example, 5 divided by 2 using integer arithmetic yields 2. For a floating-point ratio, cast one operand to `double`:
 
 ~~~painless
 if (doc['sold'].size() == 0 || doc['stock'].size() == 0) return;
@@ -517,11 +517,11 @@ double sellThrough = ((double) sold) / stock;
 emit(sellThrough);
 ~~~
 
-Document có stock bằng 0 không emit tỷ lệ. Nếu nghiệp vụ muốn trả 0 hoặc sentinel, hãy quy định rõ thay vì để phép chia gây lỗi.
+Documents with `stock` equal to 0 do not emit a ratio. If business logic wants to return 0 or a sentinel, define that explicitly instead of letting division cause an error.
 
-### 7.3. Tránh overflow
+### 7.3. Avoiding overflow
 
-Số nguyên long có giới hạn. Khi cộng hoặc nhân số lớn, kết quả có thể overflow. Với phép tính cần miền lớn hơn hoặc độ chính xác thập phân, hãy chọn chiến lược lưu trữ phù hợp ở ingest hoặc xử lý ở ứng dụng.
+`long` integers have limits. Adding or multiplying large numbers can overflow. For calculations requiring a larger range or decimal precision, choose an appropriate storage strategy at ingest or compute in the application.
 
 ~~~painless
 if (doc['unit_price'].size() == 0 || doc['quantity'].size() == 0) return;
@@ -529,12 +529,12 @@ if (doc['unit_price'].size() == 0 || doc['quantity'].size() == 0) return;
 long unitPrice = doc['unit_price'].value;
 long quantity = doc['quantity'].value;
 
-// Kiểm tra giới hạn nghiệp vụ trước khi nhân trong hệ thống thật.
+// Check business bounds before multiplying in real systems.
 long lineTotal = unitPrice * quantity;
 emit(lineTotal);
 ~~~
 
-### 7.4. Tính giá sau giảm
+### 7.4. Calculating discounted price
 
 ~~~painless
 if (doc['price'].size() == 0) return;
@@ -550,9 +550,9 @@ double finalPrice = price * (1.0 - discount);
 emit(finalPrice);
 ~~~
 
-Ví dụ dùng discount mặc định bằng 0 khi thiếu. Nếu field có giá trị nhưng ngoài khoảng hợp lệ, chẳng hạn nhỏ hơn 0 hoặc lớn hơn 1, cần validate hoặc áp dụng chính sách nghiệp vụ riêng.
+This example uses a default discount of 0 when missing. If the field has a value outside the valid range—such as less than 0 or greater than 1—validate or apply explicit business rules.
 
-### 7.5. Làm tròn
+### 7.5. Rounding
 
 ~~~painless
 if (doc['price'].size() == 0) return;
@@ -562,13 +562,13 @@ long roundedPrice = Math.round(price);
 emit(roundedPrice);
 ~~~
 
-Quy tắc làm tròn tiền tệ có thể khác nhau giữa hệ thống. Nếu cần decimal precision hoặc quy tắc kế toán cụ thể, cân nhắc tính ở ứng dụng bằng decimal type thay vì dựa vào binary floating point.
+Currency rounding rules vary across systems. If decimal precision or specific accounting rules are required, consider computing in the application using a decimal type instead of relying on binary floating point.
 
-## 8. Xử lý ngày tháng trong script
+## 8. Handling Dates in Scripts
 
-Date field có thể được đọc, so sánh và chuyển thành epoch time. Hãy kiểm tra missing trước khi đọc.
+Date fields can be read, compared, and converted to epoch time. Always check for missing values before reading.
 
-### 8.1. Tính số mili giây từ mốc thời gian
+### 8.1. Calculating milliseconds since a timestamp
 
 ~~~painless
 if (doc['created_at'].size() == 0) return;
@@ -580,7 +580,7 @@ long ageMillis = now - created;
 emit(ageMillis);
 ~~~
 
-Request truyền mốc thời gian qua params:
+The request passes the reference timestamp via `params`:
 
 ~~~json
 {
@@ -599,9 +599,9 @@ Request truyền mốc thời gian qua params:
 }
 ~~~
 
-Truyền thời điểm hiện tại từ ứng dụng giúp request có tính xác định và tránh script tự lấy clock trong từng document. Trong production, chọn một mốc UTC và thống nhất đơn vị milliseconds.
+Passing the current timestamp from the application makes the request deterministic and avoids scripts reading the system clock for every document. In production, standardize on UTC and consistent millisecond units.
 
-### 8.2. Lấy năm hoặc tháng
+### 8.2. Extracting year or month
 
 ~~~painless
 if (doc['created_at'].size() == 0) return;
@@ -610,9 +610,9 @@ ZonedDateTime createdAt = doc['created_at'].value;
 emit(createdAt.getYear());
 ~~~
 
-Nếu runtime field khai báo long, giá trị năm là một số nguyên. Với tháng, getMonthValue() trả về 1 đến 12. Hãy cân nhắc timezone: cùng một instant có thể thuộc ngày/tháng/năm khác nhau khi nhìn theo timezone khác.
+If the runtime field is declared as `long`, the year value is an integer. For month, `getMonthValue()` returns 1 to 12. Consider timezones: the same instant can fall on a different day/month/year when viewed in another timezone.
 
-### 8.3. So sánh ngày
+### 8.3. Comparing dates
 
 ~~~painless
 if (doc['expires_at'].size() == 0) return;
@@ -623,25 +623,25 @@ ZonedDateTime cutoff = ZonedDateTime.parse(params.cutoff);
 emit(expiresAt.isAfter(cutoff));
 ~~~
 
-Đây là runtime field kiểu boolean. Truyền cutoff ở dạng ISO-8601 có timezone rõ ràng, ví dụ 2026-12-31T23:59:59Z.
+This is a `boolean` runtime field. Pass `cutoff` in ISO-8601 format with an explicit timezone, such as `2026-12-31T23:59:59Z`.
 
-## 9. Runtime fields và emit đúng kiểu
+## 9. Runtime Fields and Emitting the Right Type
 
-Runtime field là field được tính khi truy vấn thay vì phải index giá trị tính toán trước. Script runtime field thường dùng emit(value) để xuất giá trị cho document hiện tại.
+A runtime field is computed at query time instead of pre-indexing calculated values. Runtime field scripts typically use `emit(value)` to output values for the current document.
 
-### 9.1. Quy tắc emit
+### 9.1. Emit rules
 
-- Runtime field keyword emit String.
-- Runtime field long emit số nguyên tương thích.
-- Runtime field double emit số thực.
-- Runtime field boolean emit true/false.
-- Runtime field date emit giá trị ngày theo dạng được hỗ trợ, thường là epoch milliseconds hoặc date-time phù hợp.
-- Một document có thể gọi emit nhiều lần để tạo field multi-valued.
-- Không emit null; khi thiếu dữ liệu, return mà không emit.
+- `keyword` runtime fields emit `String`.
+- `long` runtime fields emit compatible integers.
+- `double` runtime fields emit floating-point numbers.
+- `boolean` runtime fields emit `true`/`false`.
+- `date` runtime fields emit date values in a supported form, typically epoch milliseconds or a suitable date-time representation.
+- A document can call `emit` multiple times to produce a multi-valued field.
+- Never emit `null`; when data is missing, `return` without calling `emit`.
 
-Nếu script emit kiểu không tương thích với runtime field mapping, truy vấn có thể lỗi khi thực thi.
+If a script emits a type incompatible with the runtime field mapping, the query can fail at execution time.
 
-### 9.2. Runtime keyword từ hai field
+### 9.2. Runtime keyword from two fields
 
 ~~~http
 POST /customers/_search
@@ -660,11 +660,11 @@ Content-Type: application/json
 }
 ~~~
 
-Trong môi trường có nhiều index với mapping không đồng nhất, cần thêm doc.containsKey cho cả hai field trước khi truy cập.
+In environments with multiple indices having inconsistent mappings, add `doc.containsKey` for both fields before accessing them.
 
-### 9.3. Runtime field với default có chủ đích
+### 9.3. Runtime field with an intentional default
 
-Nếu nghiệp vụ quy định missing discount đồng nghĩa không giảm giá:
+If business rules define a missing discount as zero discount:
 
 ~~~json
 {
@@ -679,9 +679,9 @@ Nếu nghiệp vụ quy định missing discount đồng nghĩa không giảm gi
 }
 ~~~
 
-Ví dụ này giả định discount_rate có trong mapping. Nếu query chạy qua alias có index chưa có field đó, cần kiểm tra mapping bằng doc.containsKey trước khi đọc.
+This example assumes `discount_rate` exists in the mapping. If the query runs across an alias containing an index without that field, check the mapping with `doc.containsKey` before reading.
 
-### 9.4. Emit nhiều giá trị
+### 9.4. Emitting multiple values
 
 ~~~painless
 if (!doc.containsKey('tags')) return;
@@ -693,19 +693,19 @@ for (def tag : doc['tags']) {
 }
 ~~~
 
-Trong doc values, giá trị null thường không xuất hiện như một phần tử có thể duyệt; điều kiện tag != null là lớp phòng vệ cho script tổng quát, không thay thế việc hiểu semantics mapping.
+In doc values, `null` does not normally appear as an iterable element; the `tag != null` check is defensive for general scripts and does not replace understanding mapping semantics.
 
-## 10. Script fields, script query, script sort và runtime field
+## 10. Script Fields, Script Query, Script Sort, and Runtime Fields
 
-Các cơ chế scripting có thể đọc cùng doc values nhưng khác nhau về mục đích và cách trả kết quả:
+Different scripting mechanisms may read the same doc values, yet differ in purpose and how results are returned:
 
-| Cơ chế | Mục đích | Có thể filter/sort/aggregate như field? |
+| Mechanism | Purpose | Can filter/sort/aggregate like a field? |
 | --- | --- | --- |
-| script_fields | Thêm giá trị tính toán vào từng hit trả về | Không phải field queryable để dùng lại trong cùng search như runtime field |
-| Runtime field | Định nghĩa field tính toán trong request hoặc mapping | Có thể query, sort, aggregate và trả qua fields |
-| Script query | Kiểm tra điều kiện bằng script | Chỉ quyết định document match |
-| Script sort | Tính sort key cho từng document | Chỉ dùng làm khóa sắp xếp |
-| script_score | Tính hoặc điều chỉnh relevance score | Dùng để xếp hạng kết quả |
+| `script_fields` | Add computed values to each returned hit | Not a queryable field reusable in the same search like a runtime field |
+| Runtime field | Define a computed field in a request or mapping | Can query, sort, aggregate, and return via `fields` |
+| Script query | Check a condition via script | Only decides whether a document matches |
+| Script sort | Compute a sort key for each document | Only used as a sort key |
+| `script_score` | Compute or adjust relevance score | Used to rank results |
 
 ### 10.1. Script fields
 
@@ -728,7 +728,7 @@ Content-Type: application/json
 }
 ~~~
 
-Script field được tính cho các hit trả về. Trong script context này, script trả kết quả bằng return; không dùng emit như runtime field. Cách truy cập source và các biến có sẵn phụ thuộc context, vì vậy không sao chép nguyên script giữa các context mà không kiểm tra.
+Script fields are computed for returned hits. In this script context, the script returns its result with `return`; do not use `emit` like in a runtime field. Source access and available variables depend on the context, so never copy scripts verbatim across contexts without checking.
 
 ### 10.2. Script query
 
@@ -747,7 +747,7 @@ Script field được tính cho các hit trả về. Trong script context này, 
 }
 ~~~
 
-Script query trả về điều kiện true/false. Nó có thể đắt hơn term/range query được index tối ưu; nếu điều kiện có thể biểu diễn bằng Query DSL thông thường, hãy ưu tiên query đó.
+A script query returns a `true`/`false` condition. It can be more expensive than index-optimized `term`/`range` queries; if a condition can be expressed using standard Query DSL, prefer that query.
 
 ### 10.3. Script sort
 
@@ -768,21 +768,21 @@ Script query trả về điều kiện true/false. Nó có thể đắt hơn ter
 }
 ~~~
 
-Ở đây document thiếu giá được đưa về cuối bằng một sort key rất lớn. Chọn sentinel sort phù hợp với miền dữ liệu và chiều sort; với desc, cách xử lý sẽ khác.
+Here, documents missing a price are placed last using a very large sort key. Choose a sort sentinel suited to the data domain and sort direction; for `desc`, handling differs.
 
-### 10.4. Chọn đúng cơ chế
+### 10.4. Choosing the right mechanism
 
-- Chỉ cần hiển thị một giá trị tính toán trong hit: cân nhắc script_fields.
-- Cần lọc, sort, aggregate hoặc query một field tính toán: dùng runtime field.
-- Cần một điều kiện đặc biệt khó biểu diễn bằng DSL: cân nhắc script query sau khi đo.
-- Cần tính relevance score: dùng script_score và giữ script gọn.
-- Giá trị tính toán được dùng thường xuyên, dữ liệu lớn: cân nhắc materialize lúc ingest để tránh tính lặp lại.
+- Only need to display a computed value in hits: consider `script_fields`.
+- Need to filter, sort, aggregate, or query a computed field: use a runtime field.
+- Need a special condition difficult to express in DSL: consider a script query after measuring.
+- Need to compute relevance scores: use `script_score` and keep the script concise.
+- Computed value is used frequently on large data: consider materializing at ingest to avoid repeated calculations.
 
-## 11. Dùng runtime field trong query và aggregation
+## 11. Using Runtime Fields in Queries and Aggregations
 
-Runtime field không chỉ dùng để trả giá trị trong response. Sau khi khai báo, field có thể được dùng trong Query DSL, sort và aggregation giống một field tính toán.
+Runtime fields are not just for returning values in the response. Once declared, the field can be used in Query DSL, sorting, and aggregations like a computed field.
 
-### 11.1. Tính giá sau thuế và aggregate
+### 11.1. Computing price with tax and aggregating
 
 ~~~http
 POST /products/_search
@@ -811,9 +811,9 @@ Content-Type: application/json
 }
 ~~~
 
-Aggregation chỉ tính trên document có giá trị runtime được emit. Document thiếu price không tự động được xem là giá 0.
+The aggregation calculates only over documents with an emitted runtime value. Documents missing `price` are not automatically treated as having price `0`.
 
-### 11.2. Lọc bằng runtime field
+### 11.2. Filtering with a runtime field
 
 ~~~http
 POST /products/_search
@@ -842,11 +842,11 @@ Content-Type: application/json
 }
 ~~~
 
-Range query trên runtime field có thể tốn chi phí hơn range query trên numeric field đã index vì script phải tính giá trị trong quá trình tìm kiếm. Nếu điều kiện này được dùng thường xuyên trên tập dữ liệu lớn, cân nhắc lưu sẵn giá sau thuế khi ingest.
+A range query on a runtime field can be more costly than a range query on an indexed numeric field because the script must compute values during search. If this condition is used frequently on a large dataset, consider storing the post-tax price at ingest.
 
-### 11.3. Khai báo runtime field trong mapping
+### 11.3. Declaring a runtime field in the mapping
 
-Runtime field có thể được khai báo trong mapping của index thay vì lặp lại ở từng search request:
+A runtime field can be declared in the index mapping instead of repeating it in every search request:
 
 ~~~http
 PUT /products-runtime-lab
@@ -874,11 +874,11 @@ Content-Type: application/json
 }
 ~~~
 
-Runtime field trong mapping có thể được dùng lại bởi các search request trên index đó. Thay đổi script runtime field không cần reindex dữ liệu gốc, nhưng mọi truy vấn sử dụng field vẫn phải trả chi phí thực thi script.
+A runtime field in the mapping can be reused across search requests on that index. Modifying the runtime field script does not require reindexing original data, though every query using the field still pays script execution cost.
 
-### 11.4. Tham số hóa script
+### 11.4. Parameterizing scripts
 
-Ưu tiên truyền biến qua params:
+Prefer passing variables via `params`:
 
 ~~~json
 {
@@ -891,11 +891,11 @@ Runtime field trong mapping có thể được dùng lại bởi các search req
 }
 ~~~
 
-Không nối chuỗi để tạo source mới cho mỗi request. Giữ source ổn định và truyền dữ liệu thay đổi qua params giúp tận dụng script compilation cache, đồng thời giảm nguy cơ tạo script source ngoài ý muốn từ input người dùng.
+Do not concatenate strings to build a new source for each request. Keeping the source stable and passing varying data via `params` leverages the script compilation cache while reducing the risk of unintended script sources from user input.
 
-## 12. Cấu hình doc_values và giới hạn mapping
+## 12. doc_values Configuration and Mapping Constraints
 
-Nhiều field có doc values mặc định, nhưng mapping có thể tắt:
+Many fields have doc values by default, though mappings can disable them:
 
 ~~~json
 {
@@ -914,26 +914,26 @@ Nhiều field có doc values mặc định, nhưng mapping có thể tắt:
 }
 ~~~
 
-Khi doc_values bị tắt:
+When `doc_values` is disabled:
 
-- Field vẫn có thể tìm kiếm qua cấu trúc index phù hợp với type.
-- Không thể mặc định dùng doc['event_code'] trong script như một keyword field có doc values.
-- Sort và aggregation theo field đó có thể không được hỗ trợ theo cách thông thường.
-- Không thể bật lại doc values cho field hiện hữu bằng một thay đổi mapping đơn giản; thường cần tạo index mới và reindex.
+- The field remains searchable through its type-appropriate index structure.
+- You cannot assume `doc['event_code']` can be used in scripts like a `keyword` field with doc values.
+- Sorting and aggregations on that field may not be supported normally.
+- Doc values cannot be re-enabled on an existing field with a simple mapping change; creating a new index and reindexing is typically required.
 
-Vì vậy, chỉ tắt doc values khi đã hiểu rõ workload. Với field cần script, sort hoặc aggregation, giữ doc values là lựa chọn phổ biến.
+Therefore, disable doc values only when you thoroughly understand the workload. For fields used in scripts, sorting, or aggregations, keeping doc values is the standard choice.
 
-### 12.1. Kiểm tra mapping
+### 12.1. Inspecting mappings
 
 ~~~http
 GET /products/_mapping
 ~~~
 
-Đọc type, multi-fields, doc_values, fielddata và các runtime fields. Không suy luận mapping chỉ từ kiểu dữ liệu trong JSON nguồn.
+Read types, multi-fields, `doc_values`, `fielddata`, and `runtime` fields. Do not infer mappings solely from data types in the source JSON.
 
-### 12.2. Alias trỏ tới nhiều index
+### 12.2. Aliases pointing to multiple indices
 
-Một alias có thể trỏ tới index tạo ở nhiều thời điểm. Ví dụ index cũ chưa có discount_rate, index mới đã có field này. Khi chạy cùng script trên alias:
+An alias can point to indices created at different times. For example, an older index lacks `discount_rate`, while a newer index has it. When running the same script across the alias:
 
 ~~~painless
 if (!doc.containsKey('discount_rate')) {
@@ -945,13 +945,13 @@ if (doc['discount_rate'].size() == 0) {
 emit(doc['discount_rate'].value);
 ~~~
 
-Đây là cách bảo vệ khi field chưa tồn tại trong mapping của một index. Tuy nhiên, nếu field tồn tại nhưng có type khác nhau giữa các index (ví dụ keyword ở index cũ và double ở index mới), chỉ kiểm tra containsKey không giải quyết được xung đột kiểu. Hãy chuẩn hóa mapping hoặc tách alias/query theo nhóm index tương thích.
+This protects against the field not yet existing in an index's mapping. However, if the field exists with different types across indices (for instance, `keyword` in the old index and `double` in the new index), checking `containsKey` alone will not resolve the type conflict. Standardize mappings or split aliases/queries by compatible index groups.
 
-## 13. Thực hành: xử lý missing và multi-valued trong catalog
+## 13. Hands-On: Handling Missing and Multi-Valued Fields in a Catalog
 
-Lab tạo index sản phẩm với giá, discount, tag và ngày tạo. Mục tiêu là tạo runtime field giá cuối cùng, xử lý document thiếu dữ liệu và so sánh cách đọc một giá trị với cách duyệt nhiều giá trị.
+This lab creates a product index with prices, discounts, tags, and creation dates. The goal is creating a `final_price` runtime field, handling documents with missing data, and comparing reading a single value versus iterating over multiple values.
 
-### Bước 1. Tạo index và mapping
+### Step 1. Create index and mapping
 
 ~~~http
 PUT /products-script-lab
@@ -977,7 +977,7 @@ Content-Type: application/json
 }
 ~~~
 
-### Bước 2. Index dữ liệu có đủ và thiếu field
+### Step 2. Index data with present and missing fields
 
 ~~~http
 POST /products-script-lab/_bulk?refresh=wait_for
@@ -993,15 +993,15 @@ Content-Type: application/x-ndjson
 {"product_id":"p-4","name":"USB Hub","discount_rate":null,"active":true,"tags":["usb","accessory"],"created_at":"2026-11-01T12:00:00Z"}
 ~~~
 
-P2 thiếu discount_rate; P3 có mảng tag rỗng; P4 thiếu price và có discount null. Những trường hợp này được dùng để kiểm tra missing semantics.
+P2 lacks `discount_rate`; P3 has an empty `tags` array; P4 lacks `price` and has `discount_rate: null`. These cases test missing semantics.
 
-### Bước 3. Xem mapping và kiểm tra tồn tại
+### Step 3. Inspect mapping and check existence
 
 ~~~http
 GET /products-script-lab/_mapping
 ~~~
 
-Sau đó:
+Then:
 
 ~~~http
 POST /products-script-lab/_search
@@ -1020,9 +1020,9 @@ Content-Type: application/json
 }
 ~~~
 
-So sánh các hit với dữ liệu nguồn. P2 và P4 không có giá trị discount được index; P4 gửi null tường minh nhưng null không tự tạo doc value.
+Compare the hits against the source data. P2 and P4 have no indexed `discount_rate` value; P4 explicitly sent `null`, but `null` does not generate a doc value by itself.
 
-### Bước 4. Tạo runtime field final_price
+### Step 4. Create the final_price runtime field
 
 ~~~http
 POST /products-script-lab/_search
@@ -1045,16 +1045,16 @@ Content-Type: application/json
 }
 ~~~
 
-Kết quả mong đợi:
+Expected results:
 
-- P1: 1.125.000.
-- P2: 450.000 vì thiếu discount được quy ước là 0.
-- P3: 3.705.000.
-- P4: không có final_price vì thiếu price.
+- P1: `1,125,000`.
+- P2: `450,000` because a missing discount defaults to `0` by convention.
+- P3: `3,705,000`.
+- P4: no `final_price` because `price` is missing.
 
-Đây là quy tắc của lab; hệ thống khác có thể chọn bỏ qua discount thiếu thay vì mặc định 0.
+This is a lab convention; other systems may skip missing discounts instead of defaulting to `0`.
 
-### Bước 5. Đếm tags và tạo runtime field số lượng tag
+### Step 5. Count tags and create a tag count runtime field
 
 ~~~http
 POST /products-script-lab/_search
@@ -1076,16 +1076,16 @@ Content-Type: application/json
 }
 ~~~
 
-Kết quả:
+Results:
 
-- P1 có 3 tag.
-- P2 có 2 tag.
-- P3 có 0 tag.
-- P4 có 2 tag.
+- P1 has 3 tags.
+- P2 has 2 tags.
+- P3 has 0 tags.
+- P4 has 2 tags.
 
-P3 minh họa khác biệt giữa field có mapping nhưng array rỗng và field thiếu hoàn toàn: cả hai đều có size bằng 0, nhưng script vẫn có thể emit số 0.
+P3 illustrates the difference between a mapped field with an empty array and a completely unmapped field: both have `size()` equal to `0`, yet the script can still emit `0`.
 
-### Bước 6. Emit từng tag
+### Step 6. Emit each tag
 
 ~~~http
 POST /products-script-lab/_search
@@ -1109,9 +1109,9 @@ Content-Type: application/json
 }
 ~~~
 
-P1 trả nhiều giá trị tag_value. Thứ tự các giá trị đọc từ doc values không nhất thiết giống thứ tự array trong _source.
+P1 returns multiple `tag_value` entries. The order of values read from doc values does not necessarily match the array order in `_source`.
 
-### Bước 7. Tính average bằng runtime field
+### Step 7. Calculate average using a runtime field
 
 ~~~http
 POST /products-script-lab/_search
@@ -1137,17 +1137,17 @@ Content-Type: application/json
 }
 ~~~
 
-Chỉ ba document có price tham gia metric. Tính tay để đối chiếu kết quả và giải thích vì sao P4 không được tính.
+Only the three documents with `price` participate in the metric. Calculate manually to verify the result and explain why P4 is excluded.
 
-### Bước 8. Thử sentinel null_value trên index riêng
+### Step 8. Test null_value sentinel on a separate index
 
-Tạo một index mới có mapping discount_rate.null_value = -1, index document có discount null rồi đọc doc['discount_rate']. Xác nhận script nhìn thấy sentinel đã index trong khi _source vẫn giữ null. Không thay mapping index lab hiện tại; null_value phải được quyết định trước khi index dữ liệu.
+Create a new index with mapping `discount_rate.null_value = -1`, index a document with `discount: null`, and read `doc['discount_rate']`. Verify the script sees the indexed sentinel while `_source` retains `null`. Do not alter the current lab index mapping; `null_value` must be decided before indexing data.
 
-## 14. Tích hợp Java API Client và Spring Data Elasticsearch
+## 14. Java API Client and Spring Data Elasticsearch Integration
 
-Java API Client biểu diễn Painless script bằng Script và InlineScript. Runtime field được cấu hình trong search request bằng runtime mapping tương ứng của client version.
+The Java API Client represents Painless scripts via `Script` and `InlineScript`. Runtime fields are configured in search requests using the runtime mapping API of the client version.
 
-Ví dụ tạo script có tham số cho script query:
+Example creating a parameterized script for a script query:
 
 ~~~java
 import co.elastic.clients.elasticsearch._types.Script;
@@ -1164,11 +1164,11 @@ Query expensiveProducts = Query.of(q -> q.script(sc -> sc
 ));
 ~~~
 
-Đây là ví dụ cho script query. Với runtime field, tạo RuntimeField có type và Script, sau đó gắn vào SearchRequest.runtimeMappings(...); tên enum, package và overload có thể khác theo phiên bản Java API Client. Giữ nguyên Painless source đã kiểm thử qua REST để tránh khác biệt ngữ nghĩa khi chuyển sang builder.
+This is an example for a script query. For runtime fields, create a `RuntimeField` with `type` and `Script`, then attach it to `SearchRequest.runtimeMappings(...)`; enum names, packages, and overloads may vary by Java API Client version. Keep the Painless source tested via REST unchanged to avoid semantic differences when translating to builders.
 
-Spring Data Elasticsearch cung cấp NativeQuery và ElasticsearchOperations để chạy Query DSL phức tạp. Runtime fields và script aggregation nên được biểu diễn theo API của phiên bản Spring Data đang dùng; khi abstraction không bao phủ đầy đủ một cấu trúc, có thể gọi Java API Client trong repository adapter.
+Spring Data Elasticsearch provides `NativeQuery` and `ElasticsearchOperations` for running complex Query DSL. Runtime fields and script aggregations should be expressed using the API of your Spring Data version; when the abstraction does not fully cover a construct, you can invoke the Java API Client inside a repository adapter.
 
-Ví dụ định hướng với NativeQuery cho script query:
+Illustrative example with `NativeQuery` for a script query:
 
 ~~~java
 NativeQuery query = NativeQuery.builder()
@@ -1185,123 +1185,123 @@ SearchHits<Product> hits =
     operations.search(query, Product.class);
 ~~~
 
-Đây là khung minh họa; import, builder và overload phụ thuộc version. Kiểm tra compiler với dependency trong dự án. Với runtime field, cần khai báo runtime mapping cùng search request, không nhầm nó với script_fields.
+This is an illustrative skeleton; imports, builders, and overloads depend on versions. Verify compilation against project dependencies. For runtime fields, declare the runtime mapping alongside the search request, and do not confuse it with `script_fields`.
 
-## 15. Hiệu năng, cache và an toàn script
+## 15. Performance, Caching, and Script Safety
 
-Script có thể chạy trên nhiều document trong mỗi search. Một biểu thức ngắn vẫn có thể đắt nếu query khớp hàng triệu document hoặc script được dùng trong sort/aggregation.
+Scripts can execute on many documents in every search. Even a short expression can become expensive if a query matches millions of documents or the script is used in sorting/aggregations.
 
-### 15.1. Ưu tiên Query DSL khi có thể
+### 15.1. Prefer Query DSL whenever possible
 
-Nếu điều kiện là price >= 1000000, dùng range query thay cho script query. Query DSL tận dụng cấu trúc index và tối ưu hóa chuyên dụng.
+If the condition is `price >= 1000000`, use a `range` query instead of a script query. Query DSL leverages index structures and specialized optimizations.
 
-Chỉ dùng script khi logic không thể biểu diễn rõ bằng query thông thường hoặc khi runtime field thực sự cần thiết.
+Use scripts only when logic cannot be cleanly expressed with standard queries or when a runtime field is genuinely necessary.
 
-### 15.2. Dùng doc values và giới hạn tập document
+### 15.2. Use doc values and narrow the document set
 
-- Đặt term/range/filter query để giảm document trước khi script chạy.
-- Đọc đúng field cần thiết qua doc values.
-- Tránh duyệt _source nếu chỉ cần vài field scalar.
-- Tránh loop trên array rất lớn trong từng document.
-- Giới hạn số hit khi dùng script_fields.
-- Không tạo nhiều runtime field phức tạp trong cùng request nếu không cần.
+- Add `term`/`range`/`filter` queries to reduce documents before scripts execute.
+- Read the exact fields needed via doc values.
+- Avoid scanning `_source` if only a few scalar fields are required.
+- Avoid looping over very large arrays in every document.
+- Limit hit count when using `script_fields`.
+- Avoid creating multiple complex runtime fields in the same request unless necessary.
 
-### 15.3. Dùng params để tái sử dụng compiled script
+### 15.3. Use params to reuse compiled scripts
 
-Script source ổn định có thể được cache sau khi compile. Truyền giá trị biến thiên qua params thay vì ghép thành source mới cho mỗi request.
+Stable script sources can be cached after compilation. Pass varying values through `params` instead of concatenating a new source for each request.
 
-Nếu script source thay đổi liên tục, script compilation cache có thể bị churn và gây áp lực compile. Theo dõi script compilation rate và cache eviction theo metric của cluster.
+If script sources change constantly, the script compilation cache can churn and cause compilation pressure. Monitor script compilation rates and cache evictions in cluster metrics.
 
-### 15.4. Runtime field và index-time field
+### 15.4. Runtime fields vs. index-time fields
 
-| Tiêu chí | Runtime field | Index-time field |
+| Criterion | Runtime Field | Index-Time Field |
 | --- | --- | --- |
-| Thay đổi logic | Có thể thay script mà không reindex dữ liệu gốc | Thường cần cập nhật pipeline/ứng dụng và reindex dữ liệu cũ |
-| Chi phí ghi | Thấp hơn cho giá trị tính toán | Tốn thêm xử lý và lưu trữ khi index |
-| Chi phí đọc | Tính khi query | Đọc giá trị đã index |
-| Query/sort/aggregation | Có thể dùng nhưng tốn CPU hơn | Thường nhanh hơn |
-| Phù hợp | Logic ít dùng, exploratory, thay đổi thường xuyên | Logic ổn định, dùng thường xuyên, dữ liệu lớn |
+| Logic changes | Can change script without reindexing original data | Often requires updating pipeline/application and reindexing old data |
+| Write cost | Lower for computed values | Additional processing and storage at index time |
+| Read cost | Computed at query time | Reads pre-indexed values |
+| Query/sort/aggregation | Usable, but costs more CPU | Usually faster |
+| Best suited for | Rarely used, exploratory, or frequently changing logic | Stable, frequently used logic on large datasets |
 
-### 15.5. Giới hạn và bảo vệ script
+### 15.5. Restricting and securing scripts
 
-- Chỉ cho phép script source do ứng dụng kiểm soát.
-- Không nối trực tiếp input người dùng vào Painless source.
-- Truyền input qua params và validate kiểu/range.
-- Giới hạn kích thước tập document và số vòng lặp.
-- Tôn trọng script context và sandbox/allowlist của cluster.
-- Theo dõi timeout, circuit breaker, CPU và search latency.
-- Không cấp quyền quản trị cluster chỉ để ứng dụng chạy search script.
+- Allow only application-controlled script sources.
+- Never concatenate user input directly into Painless source.
+- Pass inputs via `params` and validate types/ranges.
+- Bound document set sizes and loop counts.
+- Respect cluster script contexts and sandbox/allowlists.
+- Monitor timeouts, circuit breakers, CPU, and search latency.
+- Do not grant cluster admin permissions just for an application to run search scripts.
 
-## 16. Lỗi thường gặp
+## 16. Common Pitfalls
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Đọc .value mà không kiểm tra missing | Script có thể lỗi trên document thiếu field | Kiểm tra .size() trước |
-| Chỉ kiểm tra containsKey | Field có mapping nhưng document không có value | Kết hợp containsKey và .size() |
-| Dùng doc trên text field như keyword | Field text thường không có doc values | Dùng keyword multi-field |
-| Bật fielddata cho text mà không đo | Tăng heap và nguy cơ circuit breaker | Ưu tiên keyword field |
-| Nhầm null với chuỗi rỗng | Điều kiện missing sai | Hiểu semantics index và kiểm tra size |
-| Nhầm false hoặc 0 với missing | Bỏ mất giá trị hợp lệ | Dùng .size() thay vì kiểm tra truthy |
-| Coi .value là phần tử đầu JSON array | Đọc sai dữ liệu do doc values sắp xếp | Duyệt values hoặc lưu position |
-| Giả định field chỉ có một giá trị | Bỏ sót giá trị hoặc tính sai | Kiểm tra .size() và duyệt khi cần |
-| Chia hai số nguyên để tính tỷ lệ | Mất phần thập phân | Ép một toán hạng sang double |
-| Ép long sang int hoặc double không cân nhắc | Overflow hoặc mất độ chính xác | Chọn kiểu đích theo miền dữ liệu |
-| Emit sai kiểu runtime field | Query lỗi khi thực thi | Khớp kiểu emit với runtime mapping |
-| Dùng return thay cho emit trong runtime field | Không tạo giá trị runtime | Dùng emit hoặc return khi bỏ qua document |
-| Dùng emit trong script_fields | Sai script context | Script fields trả bằng return |
-| Giả định _source luôn sẵn có | Script lỗi hoặc chậm | Kiểm tra context và ưu tiên doc values |
-| Dùng script query thay cho range/term | Tốn CPU hơn query được index tối ưu | Ưu tiên Query DSL |
-| Thay đổi source string mỗi request | Cache compile kém hiệu quả | Dùng params |
-| Tắt doc_values rồi vẫn đọc qua doc | Không truy cập được theo cách mong muốn | Thiết kế mapping đúng hoặc reindex |
-| Alias có mapping khác nhau giữa index | Script lỗi do field thiếu hoặc type conflict | Chuẩn hóa mapping, kiểm tra containsKey |
+| Reading `.value` without checking missing | Script can fail on documents lacking the field | Check `.size()` first |
+| Checking only `containsKey` | Field is mapped, but document has no value | Combine `containsKey` and `.size()` |
+| Using `doc` on a `text` field like a `keyword` | `text` fields usually lack doc values | Use a `keyword` multi-field |
+| Enabling `fielddata` on `text` without measuring | Increases heap usage and circuit breaker risk | Prefer a `keyword` field |
+| Confusing `null` with empty string | Incorrect missing condition | Understand index semantics and check `size` |
+| Confusing `false` or `0` with missing | Drops valid values | Use `.size()` instead of truthy checks |
+| Assuming `.value` is the first JSON array element | Reads wrong data due to doc values sorting | Iterate values or store position |
+| Assuming a field is always single-valued | Misses values or computes wrong result | Check `.size()` and iterate when needed |
+| Dividing two integers for a ratio | Truncates fractional part | Cast one operand to `double` |
+| Casting `long` to `int` or `double` carelessly | Overflow or precision loss | Choose target type matching data range |
+| Emitting wrong runtime field type | Query fails at execution time | Match emitted type to runtime mapping |
+| Using `return` instead of `emit` in runtime field | Produces no runtime value | Use `emit` or `return` when skipping document |
+| Using `emit` in `script_fields` | Wrong script context | Script fields return via `return` |
+| Assuming `_source` is always available | Script fails or runs slow | Check context and prefer doc values |
+| Using script query instead of `range`/`term` | Costs more CPU than index-optimized queries | Prefer Query DSL |
+| Changing source string on every request | Poor compilation cache efficiency | Use `params` |
+| Disabling `doc_values` then reading via `doc` | Cannot access as expected | Design mapping properly or reindex |
+| Alias with differing mappings across indices | Script fails from missing field or type conflict | Standardize mappings, check `containsKey` |
 
-## 17. Checklist viết script an toàn
+## 17. Safe Script Authoring Checklist
 
-Trước khi triển khai script:
+Before deploying a script:
 
-- [ ] Đã kiểm tra mapping và kiểu dữ liệu thật của field.
-- [ ] Đã xác nhận field có doc values trong context cần dùng.
-- [ ] Đã kiểm tra field mapping bằng doc.containsKey khi alias có mapping khác nhau.
-- [ ] Đã kiểm tra missing bằng doc['field'].size().
-- [ ] Đã phân biệt missing, null, empty string, 0 và false.
-- [ ] Đã quyết định có bỏ qua document hay dùng default/sentinel.
-- [ ] Đã kiểm tra multi-valued field và không dựa vào thứ tự _source.
-- [ ] Đã dùng kiểu số phù hợp và kiểm tra chia cho 0/overflow.
-- [ ] Đã xử lý timezone và đơn vị date nhất quán.
-- [ ] Runtime field emit đúng kiểu và không emit null.
-- [ ] Đã chọn đúng script context: runtime, script_fields, query hay sort.
-- [ ] Đã dùng params thay cho ghép source động.
-- [ ] Đã ưu tiên Query DSL khi điều kiện có thể biểu diễn bằng query chuẩn.
-- [ ] Đã benchmark trên tập document và cardinality gần production.
-- [ ] Đã cân nhắc materialize field nếu logic được dùng thường xuyên.
+- [ ] Verified actual field mappings and data types.
+- [ ] Confirmed fields have doc values in the target context.
+- [ ] Checked field mapping with `doc.containsKey` when aliases span differing mappings.
+- [ ] Checked missing values with `doc['field'].size()`.
+- [ ] Distinguished missing, `null`, empty string, `0`, and `false`.
+- [ ] Decided whether to skip the document or apply a default/sentinel.
+- [ ] Checked for multi-valued fields and avoided relying on `_source` ordering.
+- [ ] Used appropriate numeric types and checked for division by zero / overflow.
+- [ ] Handled timezones and date units consistently.
+- [ ] Runtime field emits the right type and never emits `null`.
+- [ ] Selected the right script context: runtime, `script_fields`, query, or sort.
+- [ ] Used `params` instead of dynamic source concatenation.
+- [ ] Preferred Query DSL when conditions can be expressed with standard queries.
+- [ ] Benchmarked on document counts and cardinalities close to production.
+- [ ] Considered materializing the field if the logic is used frequently.
 
-## 18. Bài tập tự kiểm tra
+## 18. Self-Check Exercises
 
-1. Doc values là cấu trúc dạng gì và vì sao phù hợp cho aggregation, sort và script?
-2. Phân biệt doc values, _source và fielddata.
-3. Vì sao field text thường không có doc values mặc định?
-4. doc.containsKey('field') và doc['field'].size() kiểm tra hai điều gì khác nhau?
-5. Phân biệt field thiếu, null, array rỗng, chuỗi rỗng, số 0 và boolean false.
-6. null_value thay đổi dữ liệu index như thế nào và có thay đổi _source không?
-7. Vì sao .value không bảo đảm trả phần tử đầu tiên trong JSON array?
-8. Làm thế nào duyệt toàn bộ giá trị của một multi-valued field?
-9. Vì sao 5 chia 2 có thể không cho tỷ lệ 2.5 trong script?
-10. Date doc values được đọc dưới dạng gì và chuyển sang epoch milliseconds thế nào?
-11. Khác biệt giữa emit của runtime field và return của script_fields là gì?
-12. Khi nào nên dùng runtime field, script query, script sort và script_fields?
-13. Vì sao nên truyền tham số qua params?
-14. Khi nào nên tính field tại ingest thay vì runtime?
-15. Thiết kế script tạo final_price có xử lý missing price và missing discount, sau đó aggregate giá trung bình.
+1. What kind of structure are doc values, and why are they suitable for aggregations, sorting, and scripts?
+2. Distinguish between doc values, `_source`, and `fielddata`.
+3. Why don't `text` fields have doc values by default?
+4. What different things do `doc.containsKey('field')` and `doc['field'].size()` check?
+5. Distinguish between an omitted field, `null`, an empty array, an empty string, the number `0`, and boolean `false`.
+6. How does `null_value` change indexed data, and does it alter `_source`?
+7. Why is `.value` not guaranteed to return the first element of a JSON array?
+8. How do you iterate over all values of a multi-valued field?
+9. Why might 5 divided by 2 not give a ratio of 2.5 in a script?
+10. In what form are date doc values read, and how are they converted to epoch milliseconds?
+11. What is the difference between `emit` in runtime fields and `return` in `script_fields`?
+12. When should you use a runtime field, script query, script sort, or `script_fields`?
+13. Why should parameters be passed via `params`?
+14. When should a field be computed at ingest rather than at runtime?
+15. Design a script to produce `final_price` handling missing `price` and missing `discount`, then aggregate the average price.
 
-## 19. Tổng kết
+## 19. Summary
 
-Doc values là cách truy cập field theo dạng cột, phù hợp cho Painless, sort và aggregation. _source giữ document JSON gốc; fielddata là cấu trúc trong heap dành cho một số thao tác trên text và có thể tốn bộ nhớ. Hãy ưu tiên doc values cho field đã index và không bật fielddata nếu keyword multi-field giải quyết được nhu cầu.
+Doc values provide columnar field access suited for Painless, sorting, and aggregations. `_source` holds the original JSON document; `fielddata` is a heap structure for certain operations on `text` and can consume substantial memory. Prefer doc values for indexed fields and avoid enabling `fielddata` when a `keyword` multi-field satisfies the requirement.
 
-Trước khi đọc giá trị, phân biệt **field có trong mapping** với **document hiện tại có giá trị**: dùng doc.containsKey cho trường hợp mapping khác nhau giữa index và doc['field'].size() cho missing ở document. null, array rỗng thường không tạo doc value; chuỗi rỗng, số 0 và false vẫn là giá trị hợp lệ. null_value có thể thay null tường minh bằng sentinel đã index nhưng không sửa _source.
+Before reading a value, distinguish between **a field existing in the mapping** and **the current document having a value**: use `doc.containsKey` when mappings vary across indices and `doc['field'].size()` for missing values on documents. `null` and empty arrays typically do not produce doc values; empty strings, `0`, and `false` are valid values. `null_value` can replace explicit `null` with an indexed sentinel without modifying `_source`.
 
-Với multi-valued field, doc values không bảo toàn thứ tự array ban đầu; hãy duyệt tất cả giá trị hoặc lưu position nếu thứ tự có ý nghĩa. Giữ đúng kiểu số và date, kiểm soát chia cho 0/overflow, emit đúng kiểu trong runtime field và dùng return trong các script context trả kết quả theo cách khác. Cuối cùng, dùng params, giới hạn tập document và ưu tiên Query DSL hoặc index-time field khi có thể để script an toàn và hiệu quả.
+For multi-valued fields, doc values do not preserve original array ordering; iterate over all values or store `position` if order matters. Maintain proper numeric and date types, guard against division by zero/overflow, emit matching types in runtime fields, and use `return` in script contexts that return results directly. Finally, use `params`, narrow document sets, and prefer Query DSL or index-time fields whenever possible to keep scripts safe and efficient.
 
-### Tài liệu tham khảo
+### References
 
 - [Elasticsearch – Doc values](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/doc-values)
 - [Elasticsearch – Painless scripting language](https://www.elastic.co/docs/reference/scripting-languages/painless/painless)
@@ -1312,4 +1312,3 @@ Với multi-valued field, doc values không bảo toàn thứ tự array ban đ�
 - [Elasticsearch – Null value mapping parameter](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/null-value)
 - [Elasticsearch Java API Client – Scripts](https://www.elastic.co/docs/reference/elasticsearch/clients/java/usage/queries)
 - [Spring Data Elasticsearch – NativeQuery](https://docs.spring.io/spring-data/elasticsearch/reference/elasticsearch/template.html)
-

@@ -1,170 +1,170 @@
-# Hai con trỏ cùng chiều và ngược chiều
+# Same-Direction and Opposite-Direction Two Pointers
 
-**Hai con trỏ (two pointers)** là kỹ thuật dùng hai vị trí để quản lý phần dữ liệu đang xét, từ đó giảm số tổ hợp phải thử. Hai biến thường được đặt tên `left` và `right`, nhưng điều quyết định không phải tên biến mà là **hướng di chuyển, bất biến và điều kiện cho phép loại bỏ ứng viên**.
+**Two pointers** is a technique that uses two positions to track the active portion of data, thereby reducing the number of combinations that must be tested. The two variables are often named `left` and `right`, though what matters is not the variable names but the **movement direction, invariant, and condition that permits discarding candidates**.
 
-Có hai hình thái chính trong xử lý dãy:
+There are two main patterns in sequence processing:
 
-1. **Cùng chiều:** hai con trỏ đều tiến từ trái sang phải. Một con trỏ có thể mở rộng đầu phải của **cửa sổ trượt**, con trỏ kia thu hẹp đầu trái; hoặc một con trỏ **đọc** và con trỏ còn lại **ghi** kết quả tại chỗ.
-2. **Ngược chiều:** một con trỏ xuất phát ở đầu trái, con trỏ kia ở đầu phải, sau đó tiến lại gần nhau. Mẫu này thường hiệu quả khi **dãy đã sắp xếp** hoặc có phép so sánh mang tính đối xứng từ hai đầu.
+1. **Same-direction:** both pointers advance from left to right. One pointer can expand the right end of a **sliding window** while the other shrinks the left end; or one pointer **reads** while the other **writes** results in-place.
+2. **Opposite-direction:** one pointer starts at the left end and the other at the right end, then they move toward each other. This pattern is typically effective when the **sequence is already sorted** or has a symmetric comparison from both ends.
 
-Một thuật toán hai con trỏ tốt trả lời được bốn câu hỏi: **trạng thái nào được duy trì; khi nào tăng/giảm mỗi con trỏ; vì sao việc bỏ qua vị trí là an toàn; và mỗi vị trí bị đi qua bao nhiêu lần?**
+A solid two-pointer algorithm answers four questions: **what state is maintained; when is each pointer incremented/decremented; why is skipping positions safe; and how many times is each position visited?**
 
-## 1. Hình dung hướng di chuyển
+## 1. Visualizing Movement Directions
 
-**Hai con trỏ cùng chiều trên một cửa sổ liên tiếp:**
+**Same-direction two pointers on a contiguous window:**
 
 ```text
-Mảng:       [2, 3, 1, 2, 4, 3]
+Array:      [2, 3, 1, 2, 4, 3]
              ^        ^
             left     right
 
-right tăng →  thêm phần tử vào cửa sổ
-left tăng  →  bỏ phần tử đầu cửa sổ
-Cửa sổ đang xét là [left, right], tính cả hai đầu
+right increases →  add element to window
+left increases  →  remove element from front of window
+Active window is [left, right], both ends inclusive
 ```
 
-Đầu phải `right` mở rộng vùng có thể chứa đáp án; đầu trái `left` chỉ tiến lên khi có cơ sở loại bớt các phần tử đầu. Cả hai đều không quay lại những vị trí đã bỏ.
+The right end `right` expands the region that could contain an answer; the left end `left` advances only when there is justification to discard leading elements. Neither pointer revisits discarded positions.
 
-**Hai con trỏ ngược chiều trong mảng đã sắp xếp:**
+**Opposite-direction two pointers in a sorted array:**
 
 ```text
-Mảng:       [1, 2, 4, 6, 8, 11]
+Array:      [1, 2, 4, 6, 8, 11]
              ^              ^
             left           right
 
-left tăng  →
-             ← right giảm
-Khoảng ứng viên hiện tại: [left, right]
+left increases  →
+             ← right decreases
+Current candidate interval: [left, right]
 ```
 
-Ở mẫu này, việc biết `a[left]` là giá trị nhỏ nhất và `a[right]` là giá trị lớn nhất trong khoảng cho phép đưa ra quyết định loại bỏ một đầu sau một lần so sánh.
+In this pattern, knowing that `a[left]` is the smallest value and `a[right]` is the largest value in the interval enables eliminating one endpoint after a single comparison.
 
-**Một biến thể cùng chiều là đọc/ghi:**
+**A same-direction read/write variant:**
 
 ```text
-Mảng đã sắp: [1, 1, 2, 2, 3, 3]
-                  → read
-                 → write
+Sorted array: [1, 1, 2, 2, 3, 3]
+                   → read
+                  → write
 
-read  = vị trí phần tử kế tiếp cần kiểm tra
-write = vị trí tiếp theo được phép ghi vào tiền tố kết quả
+read  = position of next element to inspect
+write = next position available to write into the result prefix
 ```
 
-`read` và `write` có thể không đứng liền nhau; `write` không nhất thiết là đầu một cửa sổ. Cần phân biệt hai biến thể cùng chiều này trước khi viết mã.
+`read` and `write` need not stay adjacent; `write` is not the start of a window. Distinguish these two same-direction variants before writing code.
 
-## 2. Chọn mẫu theo cấu trúc bài toán
+## 2. Choosing a Pattern Based on Problem Structure
 
-| Yêu cầu | Mẫu thường dùng | Tiền điều kiện cần kiểm tra |
+| Requirement | Common pattern | Precondition to check |
 |---|---|---|
-| Tìm đoạn liên tiếp ngắn nhất có tổng ít nhất `target` | Cùng chiều, cửa sổ trượt | Các phần tử **không âm** trong lời giải dưới đây; `target > 0` |
-| Duy trì đoạn liên tiếp dài nhất thỏa một giới hạn có thể cập nhật | Cùng chiều, cửa sổ trượt | Có cách biết khi nào cửa sổ hợp lệ và thu hẹp an toàn |
-| Xóa giá trị trùng trong mảng đã sắp, giữ một bản sao tại chỗ | Cùng chiều, đọc/ghi | Mảng **đã sắp không giảm** |
-| Tìm hai chỉ số khác nhau có tổng bằng một số | Ngược chiều | Dãy **đã sắp không giảm**, nếu dùng quy tắc dịch con trỏ theo tổng |
-| So sánh dãy đối xứng hoặc palindrome | Ngược chiều | Quy tắc so sánh hai đầu được xác định |
-| Trộn hai dãy đã sắp | Hai con trỏ cùng tiến, một trên mỗi dãy | Cả hai dãy đã sắp cùng thứ tự |
+| Find shortest contiguous subarray with sum at least `target` | Same-direction, sliding window | Elements are **non-negative** in the solution below; `target > 0` |
+| Maintain longest contiguous subarray satisfying an updatable bound | Same-direction, sliding window | A way to tell when the window is valid and shrinks safely |
+| Remove duplicates in a sorted array, keeping one copy in-place | Same-direction, read/write | Array is **sorted non-decreasing** |
+| Find two distinct indices summing to a target | Opposite-direction | Sequence is **sorted non-decreasing**, if using sum-based pointer movement |
+| Compare symmetric array or palindrome | Opposite-direction | Two-end comparison rule is defined |
+| Merge two sorted sequences | Two pointers advancing together, one per sequence | Both sequences sorted in the same order |
 
-Từ “hai con trỏ” không bảo đảm thời gian `O(n)` trong mọi bài toán: muốn có chặn này, phải chứng minh mỗi con trỏ chỉ dịch chuyển tổng cộng `O(n)` lần. Nếu đầu vào cần sắp xếp trước hoặc đầu ra chứa `Θ(n²)` phần tử, phải tính cả những chi phí đó.
+The phrase "two pointers" does not guarantee `O(n)` time in every problem: to obtain this bound, you must prove each pointer moves at most `O(n)` times total. If the input requires sorting first or the output contains `Θ(n²)` elements, those costs must be included.
 
-## 3. Cùng chiều với cửa sổ trượt: tổng đoạn con
+## 3. Same-Direction with Sliding Window: Subarray Sum
 
-**Bài toán.** Cho mảng số nguyên **không âm** `a`, một mục tiêu `target > 0`. Hãy tìm độ dài nhỏ nhất của **đoạn con liên tiếp không rỗng** có tổng `>= target`. Nếu không có, trả `0`.
+**Problem.** Given an array `a` of **non-negative** integers and a target `target > 0`, find the minimum length of a **non-empty contiguous subarray** with sum `>= target`. If none exists, return `0`.
 
-Ví dụ: `a = [2, 3, 1, 2, 4, 3]`, `target = 7`. Đáp án là `2` do đoạn `[4,3]` có tổng `7`.
+Example: `a = [2, 3, 1, 2, 4, 3]`, `target = 7`. The answer is `2` because the subarray `[4, 3]` has sum `7`.
 
-Ta duy trì cửa sổ `[left, right]`, trong đó cả hai đầu đều thuộc cửa sổ; `sum` là tổng chính xác của các phần tử hiện có. Quy trình:
+Maintain window `[left, right]`, both inclusive, with `sum` holding the exact sum of current elements. Procedure:
 
-1. Đặt `left=0`, `sum=0`, `best` chưa có đáp án.
-2. Di chuyển `right` từ `0` tới `n-1`, thêm `a[right]` vào `sum`.
-3. Trong khi `sum>=target`, cập nhật `best=min(best,right-left+1)`, bỏ `a[left]` khỏi tổng rồi tăng `left`.
-4. Khi tổng không còn đủ, ngừng thu hẹp và tiếp tục mở rộng `right`.
+1. Set `left = 0`, `sum = 0`, `best` = no answer yet.
+2. Move `right` from `0` to `n - 1`, adding `a[right]` to `sum`.
+3. While `sum >= target`, update `best = min(best, right - left + 1)`, subtract `a[left]` from `sum`, and increment `left`.
+4. Once the sum is no longer sufficient, stop shrinking and continue expanding `right`.
 
-| Khi xét `right` | Phần tử mới | Các đoạn đủ tổng được thu hẹp ở bước này | Độ dài tốt nhất |
+| At `right` | New element | Subarrays meeting sum shrunk at this step | Best length |
 |---:|---:|---|---:|
-| 0 | 2 | Chưa có | Chưa có |
-| 1 | 3 | Chưa có | Chưa có |
-| 2 | 1 | Chưa có | Chưa có |
-| 3 | 2 | `[2,3,1,2]`, tổng 8 | 4 |
-| 4 | 4 | `[3,1,2,4]` rồi `[1,2,4]` | 3 |
-| 5 | 3 | `[2,4,3]` rồi `[4,3]` | **2** |
+| 0 | 2 | None yet | None yet |
+| 1 | 3 | None yet | None yet |
+| 2 | 1 | None yet | None yet |
+| 3 | 2 | `[2, 3, 1, 2]`, sum `8` | 4 |
+| 4 | 4 | `[3, 1, 2, 4]` then `[1, 2, 4]` | 3 |
+| 5 | 3 | `[2, 4, 3]` then `[4, 3]` | **2** |
 
-### Bất biến và chứng minh
+### Invariant and Proof
 
-Trong vòng lặp, `sum` luôn là tổng của cửa sổ hiện tại. Khi thêm phần tử ở đầu phải, bất biến vẫn đúng vì tổng được cộng đúng phần tử ấy. Khi tăng `left`, ta trừ chính phần tử vừa bị loại.
+Throughout the loop, `sum` always equals the sum of the current window. When adding an element on the right, the invariant holds because that exact element is added. When incrementing `left`, the exact removed element is subtracted.
 
-Nếu cửa sổ đã đủ tổng, việc thử thu hẹp từ đầu trái giúp tìm đoạn ngắn hơn với cùng đầu phải; bởi vậy phải dùng `while`, không chỉ `if`. Nếu tổng **nhỏ hơn** mục tiêu, việc tiếp tục bỏ một giá trị **không âm** ở đầu sẽ không thể làm tổng tăng để đạt mục tiêu. Ta có quyền dừng thu hẹp và chỉ tăng đầu phải. Mỗi đầu trái đã loại cũng không cần quay lại: ở những đầu phải lớn hơn sau này, giữ đầu trái cũ sẽ chỉ tạo đoạn dài hơn.
+Once the window reaches the target sum, shrinking from the left searches for shorter subarrays with the same right endpoint; hence `while` must be used, not just `if`. Once the sum drops **below** target, continuing to drop a **non-negative** leading value cannot raise the sum to reach target. We may stop shrinking and only advance the right end. Nor do discarded left positions ever need to be revisited: for larger right endpoints later, keeping an older left endpoint would only produce longer segments.
 
-Điều kiện không âm rất quan trọng. Với `[1,-1,5]` và `target=5`, đoạn tối ưu là `[5]` dài 1. Quy trình máy móc trên sẽ gặp cả đoạn dài 3 có tổng `5`, sau khi bỏ `1` tổng giảm còn `4` nên dừng, bỏ lỡ việc bỏ tiếp `-1` để được đoạn `[5]`. Đó là **phản ví dụ** cho việc dùng cửa sổ tổng không âm với số âm. Bài toán có số âm có thể cần tiền tố tổng kết hợp deque đơn điệu hoặc thuật toán khác.
+The non-negativity condition is critical. For `[1, -1, 5]` and `target = 5`, the optimal subarray is `[5]` of length `1`. The mechanical procedure above sees the length-3 subarray summing to `5`, drops `1` reducing the sum to `4` and stops, missing the chance to drop `-1` as well to uncover `[5]`. That is a **counterexample** to using a non-negative sum window with negative numbers. Problems with negative numbers may require prefix sums combined with a monotonic deque or another algorithm.
 
-**Độ phức tạp:** `right` tăng đúng `n` lần; `left` tăng nhiều nhất `n` lần trên toàn bộ chương trình. Vì tổng số lần dịch chuyển tối đa tỷ lệ với `2n`, thời gian là `O(n)`, bộ nhớ phụ `O(1)`. Vòng `while` nằm trong `for` **không tự động tạo `O(n²)`** vì cùng một phần tử không bị bỏ hai lần.
+**Complexity:** `right` increments `n` times; `left` increments at most `n` times across the entire run. Since total pointer moves are bounded by `2n`, time is `O(n)` and auxiliary space is `O(1)`. A `while` loop inside a `for` loop **does not automatically mean `O(n²)`** because no element is removed twice.
 
-## 4. Cùng chiều bằng con trỏ đọc và ghi
+## 4. Same-Direction via Read and Write Pointers
 
-**Bài toán.** Cho mảng số nguyên đã sắp không giảm. Ghi đè tại chỗ sao cho tiền tố kết quả chứa đúng **một bản sao của mỗi giá trị**, giữ thứ tự, rồi trả độ dài tiền tố.
+**Problem.** Given a non-decreasing sorted integer array, overwrite in-place so that the resulting prefix holds **one copy of each value**, preserving order, and return the prefix length.
 
-Ví dụ:
+Example:
 
 ```text
-Ban đầu:      [1, 1, 2, 2, 2, 3, 5, 5]
-Sau xử lý:    [1, 2, 3, 5, ?, ?, ?, ?]
-Độ dài:       4
-Tiền tố hợp lệ: [1, 2, 3, 5]
+Initial:      [1, 1, 2, 2, 2, 3, 5, 5]
+Processed:    [1, 2, 3, 5, ?, ?, ?, ?]
+Length:       4
+Valid prefix: [1, 2, 3, 5]
 ```
 
-Dấu `?` chỉ những ô không thuộc kết quả; trong bộ nhớ chúng có thể còn chứa giá trị cũ.
+`?` marks slots outside the result; in memory they may still contain old values.
 
-Với mảng không rỗng, `a[0]` luôn là phần tử đầu tiên cần giữ. Khởi tạo `write=1`, rồi chạy `read` từ `1` đến cuối:
+For a non-empty array, `a[0]` is always the first element to keep. Initialize `write = 1`, and scan `read` from `1` to the end:
 
-- Nếu `a[read] == a[write-1]`, giá trị trùng với giá trị cuối đã giữ. Bỏ qua.
-- Nếu `a[read] != a[write-1]`, gán `a[write]=a[read]` rồi tăng `write`.
+- If `a[read] == a[write - 1]`, it duplicates the last kept value. Skip it.
+- If `a[read] != a[write - 1]`, assign `a[write] = a[read]` and increment `write`.
 
-**Bất biến:** trước mỗi bước đọc, tiền tố `a[0..write-1]` chứa đúng các giá trị phân biệt đã gặp và `write<=read`. Ghi tại `write` không phá phần tử chưa đọc, vì vị trí ghi không vượt qua vị trí đọc. Do dữ liệu đã sắp nên mọi bản sao của cùng một giá trị nằm cạnh nhau; so với giá trị cuối trong tiền tố là đủ để phát hiện trùng.
+**Invariant:** before each read step, prefix `a[0..write-1]` contains the exact distinct values seen so far and `write <= read`. Writing at `write` never overwrites an unread element because the write position never overtakes the read position. Because the input is sorted, all copies of the same value are adjacent; comparing against the last element in the prefix suffices to detect duplicates.
 
-Cả `read` và `write` chỉ tăng; thuật toán chạy `O(n)` thời gian và dùng `O(1)` bộ nhớ phụ. Đây là mẫu cùng chiều **đọc/ghi**, khác với cửa sổ trượt tổng ở phần trước. Thao tác không thu nhỏ vật lý kích thước của mảng Java; chỉ `[0,write)` mới là kết quả được cam kết.
+Both `read` and `write` only increase; the algorithm runs in `O(n)` time and `O(1)` auxiliary space. This is the same-direction **read/write** pattern, distinct from the sliding sum window in the previous section. The operation does not physically shrink the Java array; only `[0, write)` is guaranteed as the result.
 
-Nếu mảng **chưa sắp**, các giá trị trùng có thể nằm xa nhau; so với phần tử gần nhất đã giữ không còn đủ. Khi đó cần sửa cách giải hoặc xác định một chiến lược mới.
+If the array is **unsorted**, duplicate values may lie far apart; comparing only with the most recently kept element is no longer enough. In that case, adjust the approach or choose a different strategy.
 
-## 5. Ngược chiều: tìm cặp có tổng bằng mục tiêu
+## 5. Opposite-Direction: Finding a Pair with a Target Sum
 
-**Bài toán.** Cho mảng đã sắp xếp không giảm và `target`. Tìm hai **chỉ số khác nhau** `i<j` sao cho `a[i]+a[j]==target`; trả một cặp bất kỳ. Nếu không có, trả `[-1,-1]`.
+**Problem.** Given a non-decreasing sorted array and `target`, find two **distinct indices** `i < j` such that `a[i] + a[j] == target`; return any such pair. If none exists, return `[-1, -1]`.
 
-Ví dụ: `a=[1,2,4,6,8,11]`, `target=10`. Một đáp án là `[1,4]` vì `2+8=10`.
+Example: `a = [1, 2, 4, 6, 8, 11]`, `target = 10`. One answer is `[1, 4]` since `2 + 8 = 10`.
 
-Khởi tạo `left=0` và `right=n-1`. Trong khi `left<right`:
+Initialize `left = 0` and `right = n - 1`. While `left < right`:
 
-- Nếu tổng hai đầu bằng `target`: trả hai chỉ số.
-- Nếu tổng **nhỏ hơn** `target`: tăng `left` để thay số nhỏ bằng số không nhỏ hơn.
-- Nếu tổng **lớn hơn** `target`: giảm `right` để thay số lớn bằng số không lớn hơn.
+- If the sum of both ends equals `target`: return the two indices.
+- If the sum is **less than** `target`: increment `left` to replace the smaller value with one no smaller.
+- If the sum is **greater than** `target`: decrement `right` to replace the larger value with one no larger.
 
-### Tại sao di chuyển như vậy là đúng?
+### Why Is This Movement Correct?
 
-Giả sử `a[left]+a[right]<target`. Vì mảng không giảm, mọi `j<=right` đều có `a[left]+a[j] <= a[left]+a[right] < target`. Do đó **không có cặp hợp lệ nào sử dụng chỉ số `left` trong khoảng ứng viên**. Có thể loại đầu trái mà không mất đáp án.
+Suppose `a[left] + a[right] < target`. Since the array is non-decreasing, every `j <= right` satisfies `a[left] + a[j] <= a[left] + a[right] < target`. Therefore, **no valid pair can use index `left` within the candidate interval**. The left end can be eliminated without losing an answer.
 
-Ngược lại, nếu `a[left]+a[right]>target` thì mọi `i>=left` đều thỏa `a[i]+a[right]>=a[left]+a[right]>target`. Không cặp hợp lệ nào sử dụng đầu phải; có thể giảm `right`.
+Conversely, if `a[left] + a[right] > target`, then every `i >= left` satisfies `a[i] + a[right] >= a[left] + a[right] > target`. No valid pair can use the right end; `right` can be decremented.
 
-Bất biến: **nếu có cặp đúng chưa tìm được, ít nhất một cặp vẫn nằm trong đoạn chỉ số `[left,right]`**. Mỗi bước bỏ một đầu không thể thuộc cặp đúng; khi hai con trỏ gặp nhau, không còn cặp hai chỉ số khác nhau. Mỗi con trỏ đi nhiều nhất `n` vị trí, nên thời gian `O(n)`, bộ nhớ phụ `O(1)`.
+Invariant: **if a valid pair has not yet been found, at least one valid pair remains within `[left, right]`**. Each step eliminates an endpoint that cannot belong to a valid pair; when the pointers meet, no pair of distinct indices remains. Each pointer traverses at most `n` positions, so time is `O(n)` and auxiliary space is `O(1)`.
 
-### Điều kiện và trường hợp biên
+### Conditions and Edge Cases
 
-- **Dãy phải có thứ tự phù hợp.** Trên mảng chưa sắp `[1,7,3,5]`, `target=8`, quy tắc trên có thể bỏ lỡ cả cặp `1+7` và `3+5`.
-- **Số âm hoàn toàn hợp lệ** nếu mảng đã sắp; khác với điều kiện không âm của bài cửa sổ tổng ở phần 3.
-- Nếu có giá trị trùng, vẫn có thể dùng hai chỉ số khác nhau: mảng `[5,5]` với `target=10` trả `[0,1]`.
-- Vòng lặp phải là `left<right`, vì `left==right` sẽ dùng một phần tử hai lần.
-- Để tránh tràn kiểu khi cộng hai `int`, tính `long sum=(long)a[left]+a[right]`.
-- Nếu đề yêu cầu **tất cả cặp** hoặc đếm số cặp bao gồm bản sao, cần quy tắc xử lý trùng riêng. Hàm tìm **một cặp** không tự trả mọi nghiệm.
-- Nếu mảng đầu vào chưa sắp và phải giữ **chỉ số gốc**, không được sắp trực tiếp rồi trả chỉ số trên mảng mới mà quên ánh xạ vị trí ban đầu.
+- **Sequence must be appropriately ordered.** On unsorted `[1, 7, 3, 5]` with `target = 8`, the rule above could miss both `1 + 7` and `3 + 5`.
+- **Negative numbers are completely valid** if the array is sorted, unlike the non-negativity requirement of the sum window in Section 3.
+- Duplicate values can still form two distinct indices: `[5, 5]` with `target = 10` returns `[0, 1]`.
+- Loop condition must be `left < right`, because `left == right` would reuse the same element twice.
+- To avoid overflow when adding two `int` values, compute `long sum = (long) a[left] + a[right]`.
+- If the problem asks for **all pairs** or counts pairs including duplicates, dedicated duplicate-handling logic is needed. A **single-pair** finder does not automatically return all solutions.
+- If the input array is unsorted and **original indices** must be preserved, do not sort directly and return indices from the sorted array without mapping back to original positions.
 
-## 6. Chương trình Java 17+ chạy được
+## 6. Runnable Java 17+ Program
 
-Chương trình sau triển khai cả ba bài đã phân tích: ngược chiều tìm tổng cặp; cùng chiều đọc/ghi nén giá trị trùng; cùng chiều cửa sổ trượt tìm độ dài nhỏ nhất. Các hàm giả định mảng **khác `null`**; điều kiện sắp xếp được ghi trong chú thích; bài cửa sổ kiểm tra giá trị âm và mục tiêu.
+The program below implements all three analyzed problems: opposite-direction pair sum, same-direction read/write deduplication, and same-direction sliding window for minimum length. The methods assume non-`null` arrays; sorting preconditions are noted in comments; the window method checks for negative elements and positive target.
 
-Lưu tệp đúng tên **`TwoPointersDemo.java`**:
+Save file with the exact name **`TwoPointersDemo.java`**:
 
 ```java
 import java.util.Arrays;
 
 public final class TwoPointersDemo {
-    // Tiền điều kiện: sorted đã sắp xếp không giảm.
-    // Trả một cặp chỉ số khác nhau hoặc [-1, -1].
+    // Precondition: sorted is sorted in non-decreasing order.
+    // Returns a pair of distinct indices or [-1, -1].
     static int[] pairSumSorted(int[] sorted, long target) {
         int left = 0;
         int right = sorted.length - 1;
@@ -183,8 +183,8 @@ public final class TwoPointersDemo {
         return new int[] {-1, -1};
     }
 
-    // Tiền điều kiện: a đã sắp xếp không giảm.
-    // Chỉ tiền tố a[0..write-1] là kết quả hợp lệ.
+    // Precondition: a is sorted in non-decreasing order.
+    // Only the prefix a[0..write-1] is the valid result.
     static int uniqueSortedInPlace(int[] a) {
         if (a.length == 0) {
             return 0;
@@ -199,8 +199,8 @@ public final class TwoPointersDemo {
         return write;
     }
 
-    // Tiền điều kiện: target > 0 và mọi phần tử nums không âm.
-    // Trả 0 nếu không tồn tại đoạn liên tiếp không rỗng đủ tổng.
+    // Precondition: target > 0 and all elements of nums are non-negative.
+    // Returns 0 if no non-empty contiguous subarray meets the sum.
     static int minLengthAtLeast(int[] nums, long target) {
         if (target <= 0) {
             throw new IllegalArgumentException("target must be positive");
@@ -248,14 +248,14 @@ public final class TwoPointersDemo {
 }
 ```
 
-Dùng JDK 17 trở lên để biên dịch và chạy:
+Use JDK 17 or later to compile and run:
 
 ```bash
 javac TwoPointersDemo.java
 java TwoPointersDemo
 ```
 
-Kết quả chuẩn:
+Expected output:
 
 ```text
 Pair sum 10: [1, 4]
@@ -266,63 +266,63 @@ Min length >= 7: 2
 Empty min length: 0
 ```
 
-Giải thích: cặp ở chỉ số `1` và `4` là `2` và `8`, có tổng `10`; với `100` thì không có cặp. Tiền tố sau khi nén chứa bốn giá trị khác nhau `1,2,3,5`. Đoạn `[4,3]` dài `2` có tổng bằng `7`. Mảng rỗng không có đoạn liên tiếp không rỗng đủ điều kiện, nên hàm trả `0`.
+Explanation: the pair at indices `1` and `4` is `2` and `8`, summing to `10`; for `100` there is no pair. The deduplicated prefix holds the four distinct values `1, 2, 3, 5`. Subarray `[4, 3]` has length `2` and sum `7`. An empty array has no qualifying non-empty contiguous subarray, so the method returns `0`.
 
-Cả phép cộng hai phần tử và tổng cửa sổ dùng `long` để tránh tràn kiểu `int`. Nếu bài toán dùng đầu vào lớn hơn phạm vi `int` hoặc nhiều giá trị `long` có thể làm tràn tổng `long`, phải tiếp tục tính miền giá trị an toàn. Hãy phân biệt **đọc theo chỉ số** (không đổi mảng) với **nén tại chỗ** (`uniqueSortedInPlace` có thay đổi mảng đầu vào).
+Both the two-element sum and window sum use `long` to avoid `int` overflow. If a problem uses inputs wider than `int` or many `long` values that could overflow a `long` sum, safe value bounds must still be verified. Distinguish **indexed reading** (does not modify the array) from **in-place compaction** (`uniqueSortedInPlace` mutates the input array).
 
-## 7. Chứng minh tổng thời gian gần tuyến tính
+## 7. Proving Near-Linear Total Time
 
-Với cùng một mảng dài `n`, ba bài ở trên đều có thời gian `O(n)` nếu **tiền điều kiện đã được bảo đảm**.
+For an array of length `n`, all three problems above run in `O(n)` time if their **preconditions are satisfied**.
 
-| Mẫu | Bất biến chính | Giới hạn dịch chuyển | Thời gian | Bộ nhớ phụ |
+| Pattern | Core invariant | Movement bound | Time | Auxiliary space |
 |---|---|---|---|---|
-| Cửa sổ trượt cùng chiều | Tổng `sum` đúng cho cửa sổ `[left,right]` | Mỗi đầu tăng tối đa `n` lần | `O(n)` | `O(1)` |
-| Đọc/ghi cùng chiều | Tiền tố `[0,write)` chứa các giá trị phân biệt đã giữ | `read` tăng `n-1` lần; `write<=read` | `O(n)` | `O(1)` |
-| Ngược chiều tìm tổng cặp | Nếu còn cặp đúng, một cặp vẫn ở `[left,right]` | `left` chỉ tăng, `right` chỉ giảm | `O(n)` | `O(1)` |
+| Same-direction sliding window | `sum` is exact for window `[left, right]` | Each pointer increments at most `n` times | `O(n)` | `O(1)` |
+| Same-direction read/write | Prefix `[0, write)` holds distinct kept values | `read` increments `n - 1` times; `write <= read` | `O(n)` | `O(1)` |
+| Opposite-direction pair sum | If a valid pair exists, one remains in `[left, right]` | `left` only increases, `right` only decreases | `O(n)` | `O(1)` |
 
-**Điều kiện tiên quyết không được bỏ qua.** Nếu phải sắp xếp mảng để dùng cặp ngược chiều hoặc nén trùng, tổng thời gian có thể thành `O(n log n)` với sắp xếp so sánh điển hình; bộ nhớ phụ và khả năng giữ chỉ số gốc phụ thuộc cách cài đặt sắp xếp. Đối với bài có đầu ra là tất cả cặp hợp lệ, số lượng kết quả tự nó có thể là `Θ(n²)`, nên không thể tuyên bố xuất tất cả chỉ trong `O(n)`.
+**Preconditions cannot be overlooked.** If the array must be sorted first to use opposite-direction search or deduplication, total time typically becomes `O(n log n)` for comparison sorting; auxiliary space and whether original indices are preserved depend on the sorting setup. For problems whose output is all valid pairs, the output size itself can be `Θ(n²)`, so outputting everything in `O(n)` is impossible.
 
-### Hai con trỏ cùng chiều trên hai dãy
+### Same-Direction Two Pointers on Two Sequences
 
-Một ứng dụng liên quan là **trộn hai mảng đã sắp** bằng `i` trỏ vào mảng A và `j` trỏ vào mảng B. So sánh hai phần tử chưa xử lý; xuất phần tử nhỏ hơn rồi tăng chỉ số tương ứng. Nếu hai mảng có độ dài `n` và `m`, cả hai chỉ số cùng tiến và tổng thời gian là `O(n+m)`. Đây vẫn là tư duy loại bỏ phép so sánh dư thừa nhờ thứ tự, dù hai con trỏ không thuộc một cửa sổ của cùng một mảng.
+A related application is **merging two sorted arrays** using `i` pointing into array `A` and `j` pointing into array `B`. Compare the two unprocessed head elements; emit the smaller one and advance its index. If the arrays have lengths `n` and `m`, both indices only advance and total time is `O(n + m)`. This shares the same mindset of avoiding redundant comparisons via ordering, even though the two pointers do not bound a single window in one array.
 
-## 8. Lỗi phổ biến
+## 8. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng tìm tổng cặp ngược chiều trên dãy chưa sắp | Loại nhầm đầu và bỏ sót cặp đúng | Kiểm tra/sắp xếp dữ liệu hoặc dùng phương pháp khác |
-| Dùng cửa sổ tổng không âm khi có giá trị âm | Loại hoặc giữ phần tử sai, không tìm được đoạn tối ưu | Chứng minh tính đơn điệu hoặc đổi thuật toán |
-| Chỉ dùng `if` khi tổng cửa sổ đủ mục tiêu | Không thử các cửa sổ ngắn hơn cùng đầu phải | Thu hẹp bằng `while` khi còn thỏa |
-| Điều kiện `left<=right` khi tìm hai chỉ số khác nhau | Có thể đếm một phần tử hai lần | Dùng `left<right` |
-| Không thống nhất khoảng `[left,right]` hay `[left,right)` | Lỗi lệch một chỉ số khi đếm độ dài hoặc trừ tổng | Chọn quy ước rồi dùng nhất quán |
-| Dùng `a[write]` để so giá trị cuối khi `write` là vị trí ghi kế tiếp | So sánh với ô chưa thuộc tiền tố kết quả | So với `a[write-1]` |
-| Trả cả mảng sau khi nén tại chỗ | Phần đuôi còn dữ liệu cũ, không phải kết quả | Chỉ sử dụng tiền tố dài `write` |
-| Quên mảng rỗng hoặc mảng một phần tử | Truy cập ngoài mảng, gộp hai chỉ số thành một | Kiểm tra biên hoặc chọn điều kiện lặp tự xử lý |
-| Cộng hai giá trị `int` mà không nâng kiểu | Tràn số làm sai so sánh `target` | Dùng `(long)a[left] + a[right]` |
-| Thấy vòng `while` bên trong `for` là kết luận `O(n²)` | Đánh giá sai chi phí | Đếm tổng số lần mỗi con trỏ tăng trên cả thuật toán |
+| Using opposite-direction pair sum on an unsorted sequence | Discards the wrong endpoint and misses valid pairs | Verify/sort data or use another method |
+| Using non-negative sum window when negative values exist | Discards or retains wrong elements, missing optimal subarrays | Prove monotonicity or switch algorithms |
+| Using `if` instead of `while` when window sum meets target | Fails to try shorter windows with the same right endpoint | Shrink with `while` while still satisfied |
+| Using `left <= right` when finding two distinct indices | Can count the same element twice | Use `left < right` |
+| Mixing `[left, right]` and `[left, right)` | Off-by-one errors in length or subtracting sums | Pick one convention and stick to it |
+| Comparing against `a[write]` when `write` is the next write slot | Compares against a slot outside the result prefix | Compare against `a[write - 1]` |
+| Returning the entire array after in-place compaction | Tail still holds stale data, not part of result | Use only the prefix of length `write` |
+| Forgetting empty or single-element arrays | Out-of-bounds access or collapsing two indices into one | Check boundaries or choose loop conditions that handle them |
+| Adding two `int` values without widening | Overflow corrupts comparison with `target` | Use `(long) a[left] + a[right]` |
+| Seeing `while` inside `for` and concluding `O(n²)` | Misjudges time complexity | Count total pointer advances across the entire algorithm |
 
-## 9. Bài luyện tập
+## 9. Practice Exercises
 
-**Bài 1 — Ngược chiều.** Cho dãy đã sắp `[-5,-1,0,4,7,10]` và `target=9`. Hãy mô phỏng từng lần đổi `left/right` và giải thích tại sao có thể loại một đầu.
+**Exercise 1 — Opposite-direction.** Given sorted sequence `[-5, -1, 0, 4, 7, 10]` and `target = 9`, trace every change to `left`/`right` and explain why one endpoint can be discarded.
 
-*Đáp án:* `-5+10=5<9` nên tăng `left`; tiếp theo `-1+10=9` nên trả chỉ số `[1,5]`. Các phần tử ở đầu bị loại không thể kết hợp với bất kỳ phần tử còn lại bên phải để đạt `9`.
+*Answer:* `-5 + 10 = 5 < 9`, so increment `left`; next `-1 + 10 = 9`, so return `[1, 5]`. Elements at discarded left endpoints cannot combine with any remaining element on the right to reach `9`.
 
-**Bài 2 — Cửa sổ cùng chiều.** Với `a=[1,2,1,1,3]` và `target=4`, độ dài ngắn nhất của đoạn liên tiếp không rỗng có tổng ≥ `4` là bao nhiêu?
+**Exercise 2 — Same-direction window.** Given `a = [1, 2, 1, 1, 3]` and `target = 4`, what is the shortest length of a non-empty contiguous subarray with sum ≥ `4`?
 
-*Đáp án:* `2`, ví dụ hai phần tử `[1,3]` cuối dãy; không có phần tử đơn lẻ nào đạt `4`.
+*Answer:* `2`, e.g., the last two elements `[1, 3]`; no single element reaches `4`.
 
-**Bài 3 — Đọc/ghi.** Nén mảng đã sắp `[2,2,2,3,3,5,5,5,9]` tại chỗ. Tìm `write` sau khi kết thúc và tiền tố hợp lệ.
+**Exercise 3 — Read/write.** Compact sorted array `[2, 2, 2, 3, 3, 5, 5, 5, 9]` in-place. Find `write` at termination and the valid prefix.
 
-*Đáp án:* `write=4`; tiền tố `[2,3,5,9]`.
+*Answer:* `write = 4`; prefix `[2, 3, 5, 9]`.
 
-**Bài 4 — Phản ví dụ.** Giải thích vì sao `a=[1,-1,5]`, `target=5` khiến một bản cửa sổ trượt dành cho mảng không âm trả sai.
+**Exercise 4 — Counterexample.** Explain why `a = [1, -1, 5]`, `target = 5` makes a sliding window designed for non-negative arrays return the wrong answer.
 
-*Đáp án:* khi tổng của đoạn ba phần tử vừa đạt `5`, bỏ `1` làm tổng xuống `4` và vòng thu hẹp dừng; nếu bỏ tiếp `-1` thì tổng tăng lại thành `5`, để lộ đoạn `[5]` dài một phần tử.
+*Answer:* when the three-element segment reaches sum `5`, dropping `1` reduces the sum to `4` and the shrinking loop stops; dropping `-1` next would raise the sum back to `5`, revealing `[5]` of length `1`.
 
-**Bài 5 — Trả chỉ số gốc.** Mảng chưa sắp cần tìm hai giá trị có tổng bằng mục tiêu, đồng thời trả về chỉ số ban đầu. Nêu hai chiến lược và chi phí của chúng.
+**Exercise 5 — Returning original indices.** An unsorted array requires finding two values summing to a target and returning their original indices. State two strategies and their costs.
 
-*Gợi ý:* dùng bảng băm để tìm phần bù trong `O(n)` thời gian kỳ vọng với `O(n)` bộ nhớ phụ; hoặc sắp một mảng các cặp `(giá trị, chỉ số gốc)` rồi quét ngược chiều, tổng thời gian thường `O(n log n)`. Không đánh đồng chỉ số sau sắp xếp với chỉ số ban đầu.
+*Hint:* use a hash map to look up complements in `O(n)` expected time with `O(n)` auxiliary space; or sort an array of `(value, originalIndex)` pairs and scan with opposite-direction pointers, typically `O(n log n)` total time. Do not equate post-sort indices with original indices.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Hai con trỏ là cách dùng bất biến để loại bỏ có chứng minh những ứng viên không cần xét.** Với **cùng chiều**, hãy nghĩ đến cửa sổ mở rộng/thu hẹp hoặc tiền tố đọc/ghi; với **ngược chiều**, hãy tìm lý do dựa trên thứ tự hoặc đối xứng để bỏ đầu trái/phải. Luôn hỏi: dữ liệu có cần sắp xếp không; dấu của số có làm hỏng tính đơn điệu không; khoảng chỉ số được tính thế nào; tại sao không bỏ sót kết quả; và tổng số bước dịch con trỏ là bao nhiêu.
+**Two pointers is a way to use invariants to provably eliminate unnecessary candidates.** For **same-direction**, think of expanding/shrinking windows or read/write prefixes; for **opposite-direction**, look for reasons based on order or symmetry to discard the left or right end. Always ask: does the data need to be sorted; do element signs break monotonicity; how are index bounds defined; why are no solutions missed; and what is the total number of pointer advances?

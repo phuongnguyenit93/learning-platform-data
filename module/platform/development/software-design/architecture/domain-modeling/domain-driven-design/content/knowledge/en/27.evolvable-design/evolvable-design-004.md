@@ -1,56 +1,56 @@
-# Giảm phụ thuộc để các thành phần có thể được hiểu độc lập
+# Reducing Dependencies So Components Can Be Understood Independently
 
-Một thay đổi nhỏ trong quy tắc tính phí đôi khi buộc đội phát triển phải sửa hàng chục lớp: controller, service, repository, mapper, module báo cáo và cả những thành phần không trực tiếp liên quan. Nguyên nhân thường không nằm ở độ khó của phép tính. Các thành phần đã phụ thuộc quá chặt vào cấu trúc, dữ liệu hoặc cách triển khai của nhau, khiến một thay đổi lan rộng qua toàn hệ thống.
+A small change to a fee calculation rule sometimes forces the development team to modify dozens of classes: controllers, services, repositories, mappers, reporting modules, and even components not directly involved. The root cause is rarely the difficulty of the math itself. Components have become too tightly coupled to one another's structure, data, or implementation details, causing a single change to ripple across the entire system.
 
-Thiết kế dễ thay đổi cần giữ cho mỗi phần có thể được hiểu, kiểm thử và thay thế trong phạm vi rõ ràng. Trong Domain-Driven Design (DDD), Bounded Context xác định ranh giới mô hình và ngôn ngữ; Aggregate bảo vệ invariant; Application Service điều phối use case; repository và các port giúp cô lập domain khỏi chi tiết hạ tầng. Những cơ chế này hỗ trợ giảm phụ thuộc, nhưng chỉ hiệu quả khi contract và quyền sở hữu được thiết kế rõ.
+Evolvable design requires keeping each part understandable, testable, and replaceable within a clear scope. In Domain-Driven Design (DDD), Bounded Contexts define model and language boundaries; Aggregates protect invariants; Application Services orchestrate use cases; repositories and ports isolate the domain from infrastructure details. These mechanisms help reduce dependencies, but they work effectively only when contracts and ownership are clearly designed.
 
-**Giảm phụ thuộc không có nghĩa là loại bỏ mọi liên kết.** Các thành phần vẫn cần cộng tác để hoàn thành nghiệp vụ. Mục tiêu là làm cho mối liên kết có chủ đích, nhỏ, ổn định và dễ quan sát, để thay đổi bên trong một thành phần không buộc các thành phần khác phải hiểu chi tiết triển khai của nó.
+**Reducing dependencies does not mean eliminating every connection.** Components still must collaborate to fulfill business workflows. The goal is to make connections intentional, small, stable, and observable so that internal changes inside one component do not force other components to understand its implementation details.
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích coupling và cohesion, cũng như ảnh hưởng của chúng đến khả năng thay đổi.
-- Nhận diện phụ thuộc về mã nguồn, dữ liệu, điều khiển, thời gian và triển khai.
-- Thiết kế hướng phụ thuộc vào abstraction và contract ổn định.
-- Dùng Dependency Inversion Principle và Ports and Adapters để bảo vệ domain model.
-- Tổ chức package/module theo năng lực nghiệp vụ và Bounded Context.
-- Chọn giữa lời gọi trực tiếp, event và API tích hợp theo yêu cầu nhất quán.
-- Phát hiện dependency cycle, shared database coupling và các contract dễ vỡ.
-- Kiểm tra kiến trúc bằng test, module boundary và ví dụ thay đổi thực tế.
+- Explain coupling and cohesion, and their impact on modifiability.
+- Identify source-code, data, control, temporal, and deployment dependencies.
+- Design dependency direction toward stable abstractions and contracts.
+- Use the Dependency Inversion Principle and Ports and Adapters to protect the domain model.
+- Organize packages/modules by business capability and Bounded Context.
+- Choose between direct calls, events, and integration APIs based on consistency requirements.
+- Detect dependency cycles, shared database coupling, and brittle contracts.
+- Verify architecture through tests, module boundaries, and realistic change scenarios.
 
-## 1. Coupling và cohesion
+## 1. Coupling and cohesion
 
-Hai khái niệm cơ bản giúp đánh giá khả năng thay đổi của thiết kế là **coupling** (mức độ phụ thuộc giữa các thành phần) và **cohesion** (mức độ gắn kết trách nhiệm bên trong một thành phần).
+Two fundamental concepts for evaluating a design's modifiability are **coupling** (the degree of interdependence between components) and **cohesion** (how tightly the responsibilities within a component belong together).
 
 ### Coupling
 
-Hai thành phần có coupling khi một thành phần cần biết hoặc dựa vào điều gì đó từ thành phần còn lại để hoạt động. Ví dụ:
+Two components are coupled when one relies on or must know something about the other in order to function. For example:
 
-- Order Service gọi trực tiếp một class cụ thể của Payment Provider.
-- Controller đọc trực tiếp field nội bộ của Aggregate.
-- Module báo cáo truy vấn các bảng riêng của Inventory.
-- Một module import package implementation không được công bố của module khác.
-- Consumer phụ thuộc vào thứ tự event hoặc cấu trúc payload không có contract rõ ràng.
+- Order Service directly calls a concrete class of a Payment Provider.
+- A Controller reads an Aggregate's internal fields directly.
+- A Reporting module queries tables private to Inventory.
+- One module imports an unpublished implementation package of another module.
+- A consumer relies on event ordering or payload structure without an explicit contract.
 
-Không phải mọi coupling đều xấu. Một use case cần gọi repository là mối phụ thuộc có lý do. Vấn đề xuất hiện khi phụ thuộc không cần thiết, quá rộng, thay đổi thường xuyên hoặc khiến một thành phần phải hiểu cách thành phần khác hoạt động bên trong.
+Not all coupling is bad. A use case needing to call a repository is a justified dependency. Problems arise when dependencies are unnecessary, overly broad, change frequently, or require one component to know how another works internally.
 
 ### Cohesion
 
-Cohesion mô tả mức độ các phần bên trong một module cùng phục vụ một mục tiêu rõ ràng. Một module có cohesion tốt thường chứa những quy tắc, dữ liệu và hành vi thay đổi cùng nhau vì cùng một lý do nghiệp vụ.
+Cohesion describes how well the elements inside a module serve a single clear purpose. A highly cohesive module typically holds rules, data, and behaviors that change together for the same business reason.
 
-Ví dụ, Sales có thể sở hữu Order, chính sách chấp nhận đơn và quy trình xác nhận đơn. Nếu một module chứa Order, logic gửi email, truy vấn báo cáo nhân sự và thao tác cấu hình máy chủ chỉ vì các lớp đó được dùng trong cùng một controller, cohesion sẽ thấp.
+For example, Sales may own `Order`, order acceptance policies, and the order confirmation workflow. If a single module holds `Order`, email-sending logic, HR reporting queries, and server configuration operations simply because those classes happen to be called from the same controller, cohesion will be low.
 
-### Mối quan hệ giữa hai khái niệm
+### The relationship between the two concepts
 
-Một thiết kế thường hướng tới:
+A well-structured design generally aims for:
 
-- Cohesion cao bên trong mỗi thành phần: trách nhiệm liên quan được đặt gần nhau.
-- Coupling thấp giữa các thành phần: tương tác qua contract nhỏ, rõ và ổn định.
+- High cohesion inside each component: related responsibilities live close together.
+- Low coupling between components: interactions pass through small, clear, stable contracts.
 
-Không nên tối ưu hai chỉ số này một cách máy móc. Tách một module thành quá nhiều service nhỏ có thể làm tăng số lời gọi, cấu hình và contract mà không tạo ra ranh giới nghiệp vụ hữu ích. Hãy đánh giá theo khả năng hiểu, thay đổi, kiểm thử và triển khai của hệ thống.
+Do not optimize these two metrics mechanically. Splitting one module into too many tiny services can increase call counts, configuration, and contracts without creating useful business boundaries. Evaluate based on understandability, modifiability, testability, and deployability.
 
-## 2. Một thay đổi lan rộng như thế nào?
+## 2. How does a change propagate?
 
-Giả sử Sales cần thay đổi cách tính tổng tiền đơn hàng. Nếu nhiều module trực tiếp đọc và tự tính từ cấu trúc Order, thay đổi có thể lan rộng:
+Suppose Sales needs to change how an order's total amount is calculated. If multiple modules read directly from `Order`'s internal structure and compute totals themselves, the change can spread widely:
 
 ~~~text
 Order
@@ -63,17 +63,17 @@ Order
   +--> NotificationService
 ~~~
 
-Các thành phần có thể đang:
+Those components might be:
 
-- Đọc trực tiếp danh sách OrderLine.
-- Tự tính discount hoặc tax.
-- Giả định field luôn tồn tại.
-- Dùng cùng một enum nội bộ.
-- Ghi trực tiếp vào bảng Order.
+- Reading the `OrderLine` list directly.
+- Computing discounts or taxes themselves.
+- Assuming certain fields always exist.
+- Sharing the same internal enum.
+- Writing directly to the `Order` table.
 
-Khi Sales đổi cách lưu giá đã chốt hoặc thay đổi quy tắc khuyến mại, tất cả caller có thể phải cập nhật.
+When Sales changes how finalized prices are stored or updates promotional rules, every caller may have to change.
 
-Thiết kế có ranh giới tốt hơn để Sales sở hữu quy tắc và cung cấp contract phù hợp:
+A design with better boundaries lets Sales own the rules and expose an appropriate contract:
 
 ~~~text
                  +----------------------+
@@ -92,40 +92,40 @@ Thiết kế có ranh giới tốt hơn để Sales sở hữu quy tắc và cun
        Billing          Fulfillment        Customer View
 ~~~
 
-Billing, Fulfillment và Customer View chỉ phụ thuộc vào dữ liệu được Sales công bố. Sales có thể thay đổi cách tổ chức class hoặc lưu trữ nội bộ mà không buộc các consumer sửa theo, miễn contract vẫn giữ ý nghĩa đã cam kết.
+Billing, Fulfillment, and Customer View depend only on the data published by Sales. Sales can reorganize its classes or internal storage without forcing consumers to change, provided the contract maintains its promised meaning.
 
-## 3. Các dạng coupling thường gặp
+## 3. Common types of coupling
 
-Nhận diện đúng dạng phụ thuộc giúp chọn cách giảm nó. Một thành phần có thể đồng thời có nhiều dạng coupling.
+Identifying the exact form of dependency helps choose how to reduce it. A component can exhibit multiple types of coupling at once.
 
-| Dạng coupling | Mô tả | Ví dụ | Cách giảm |
+| Coupling type | Description | Example | How to reduce |
 |---|---|---|---|
-| Content coupling | Thành phần truy cập hoặc sửa nội bộ của thành phần khác | Sửa field private qua reflection hoặc cập nhật trực tiếp bảng nội bộ | Đóng gói state, dùng hành vi và contract |
-| Common coupling | Nhiều thành phần cùng dùng dữ liệu mutable toàn cục | Global mutable configuration hoặc static registry | Truyền dependency rõ ràng, giới hạn quyền sở hữu |
-| Control coupling | Caller truyền cờ để điều khiển nhánh xử lý nội bộ của callee | processOrder(order, mode=3) | Tách hành vi có ý nghĩa thành use case/operation rõ |
-| Stamp coupling | Truyền một cấu trúc lớn trong khi caller chỉ cần một phần | Truyền toàn bộ Order Aggregate để lấy địa chỉ giao | Dùng input/output contract vừa đủ |
-| Data coupling | Thành phần trao đổi dữ liệu cần thiết qua tham số rõ ràng | Gửi OrderId và Quantity | Thường là dạng dễ quản lý nếu contract ổn định |
-| Temporal coupling | Các thành phần phải được gọi theo thứ tự hoặc đúng thời điểm | Gọi create trước initialize, nếu không sẽ lỗi | Mô hình hóa trạng thái, transaction hoặc workflow |
-| Deployment coupling | Một thay đổi buộc nhiều module phải build/deploy cùng lúc | Chia sẻ thư viện nội bộ không tương thích | Contract versioning và ranh giới triển khai rõ |
-| Semantic coupling | Hai bên phụ thuộc vào cùng một cách hiểu ngầm | Một số 100 có lúc là VND, có lúc là phần trăm | Dùng kiểu domain và thuật ngữ cụ thể |
+| Content coupling | A component accesses or modifies another's internals | Mutating private fields via reflection or updating internal tables directly | Encapsulate state; use behaviors and contracts |
+| Common coupling | Multiple components share global mutable data | Global mutable configuration or static registry | Pass dependencies explicitly; restrict ownership |
+| Control coupling | Caller passes flags to control callee's internal branches | `processOrder(order, mode=3)` | Split meaningful behaviors into explicit use cases/operations |
+| Stamp coupling | Passing a large structure when caller/callee only needs a slice | Passing the whole `Order` Aggregate just to get a shipping address | Use minimal, focused input/output contracts |
+| Data coupling | Components exchange needed data via explicit parameters | Passing `OrderId` and `Quantity` | Usually manageable if contracts stay stable |
+| Temporal coupling | Components must be called in a specific order or timing | Calling `create` before `initialize` or failing silently | Model state, transactions, or workflows explicitly |
+| Deployment coupling | One change forces multiple modules to build/deploy together | Sharing incompatible internal libraries | Contract versioning and clear deployment boundaries |
+| Semantic coupling | Two sides rely on the same implicit interpretation | The number `100` means VND in one place and percentage in another | Use domain types and specific terminology |
 
-### Coupling qua dữ liệu thường bị đánh giá thấp
+### Data coupling is often underestimated
 
-Hai module có thể không import class của nhau nhưng vẫn phụ thuộc chặt nếu cùng đọc và ghi một bảng. Ví dụ, Sales và Inventory cùng sửa bảng Stock để cập nhật số lượng. Khi schema hoặc quy tắc giữ hàng thay đổi, cả hai phải phối hợp.
+Two modules may import none of each other's classes yet still be tightly coupled if both read and write the same table. For instance, Sales and Inventory both update the `Stock` table to adjust quantities. When the schema or reservation rules change, both must coordinate.
 
-Đây là coupling qua quyền sở hữu dữ liệu. Một ranh giới tốt xác định module nào sở hữu dữ liệu và invariant; các module khác trao đổi qua API hoặc event contract.
+This is coupling via data ownership. A good boundary clarifies which module owns the data and invariants; other modules interact through APIs or event contracts.
 
-### Temporal coupling cũng là coupling
+### Temporal coupling is also coupling
 
-Nếu Payment chỉ hoạt động sau khi một job khác khởi tạo cache, hoặc một consumer phải nhận event A trước event B nhưng contract không bảo đảm thứ tự, hệ thống có phụ thuộc về thời gian. Hãy làm trạng thái và điều kiện sẵn sàng trở nên tường minh, thay vì dựa vào giả định ngầm.
+If Payment only works after another job warms a cache, or if a consumer must receive event A before event B even though the contract does not guarantee ordering, the system has temporal coupling. Make states and readiness conditions explicit instead of relying on implicit assumptions.
 
-## 4. Tổ chức trách nhiệm để cohesion cao
+## 4. Organizing responsibilities for high cohesion
 
-Một thành phần nên gom các hành vi và dữ liệu thay đổi cùng nhau. DDD cung cấp một số ranh giới để tổ chức điều đó.
+A component should group behaviors and data that change together. DDD provides several boundaries for organizing this.
 
-### Aggregate sở hữu invariant
+### Aggregates own invariants
 
-Aggregate Root là điểm truy cập chính để thay đổi trạng thái bên trong Aggregate. Nếu OrderLine thuộc Order Aggregate, caller nên yêu cầu Order thay đổi số lượng dòng hàng, thay vì cập nhật OrderLine trực tiếp từ module khác.
+The Aggregate Root is the primary entry point for changing state inside the Aggregate. If `OrderLine` belongs to the `Order` Aggregate, callers should ask `Order` to change a line's quantity rather than updating `OrderLine` directly from another module.
 
 ~~~java
 public class Order {
@@ -148,23 +148,23 @@ public class Order {
 }
 ~~~
 
-Order giữ các quy tắc cần thiết để thay đổi dòng hàng và tổng tiền. Caller không cần biết cách Order tìm dòng hàng hoặc tính lại tổng.
+`Order` holds the rules needed to update line items and totals. Callers do not need to know how `Order` locates lines or recalculates totals.
 
-### Bounded Context sở hữu mô hình
+### Bounded Contexts own models
 
-Sales có thể gọi khái niệm Order là đơn hàng đã chấp nhận. Fulfillment có thể gọi dữ liệu nhận được là yêu cầu chuẩn bị giao. Hai context có thể dùng chung OrderId nhưng không cần dùng chung một class Order.
+Sales may view an `Order` as an accepted customer order. Fulfillment may treat the received data as a fulfillment preparation request. Both contexts can share `OrderId` without needing to share the same `Order` class.
 
-Mỗi context giữ mô hình phù hợp với ngôn ngữ và invariant của mình. Việc chia sẻ một class lớn qua nhiều context thường làm mọi bên bị buộc vào cùng một mô hình và cùng nhịp thay đổi.
+Each context maintains a model suited to its own language and invariants. Sharing one large class across multiple contexts typically locks everyone to the same model and release cadence.
 
-### Module sở hữu một năng lực nghiệp vụ
+### Modules own business capabilities
 
-Trong một modular monolith, package/module có thể được tổ chức theo năng lực như Sales, Inventory, Payment và Fulfillment. Một module chứa domain model, application use case và adapter riêng của nó. Các module khác chỉ dùng API công khai đã định nghĩa.
+In a modular monolith, packages or modules can be organized by capabilities such as Sales, Inventory, Payment, and Fulfillment. Each module contains its own domain model, application use cases, and adapters. Other modules interact only through its defined public API.
 
-## 5. Hướng phụ thuộc quan trọng hơn số lượng phụ thuộc
+## 5. Dependency direction matters more than dependency count
 
-Một kiến trúc có thể có nhiều dependency nhưng vẫn dễ thay đổi nếu hướng phụ thuộc được kiểm soát. Quy tắc phổ biến là phần chứa chính sách nghiệp vụ không nên phụ thuộc trực tiếp vào chi tiết hạ tầng dễ thay đổi.
+An architecture can have many dependencies and still remain easy to change if dependency direction is controlled. A common rule is that modules holding business policy should not depend directly on volatile infrastructure details.
 
-Ví dụ, Order Application Service cần gửi yêu cầu thanh toán. Nếu nó phụ thuộc trực tiếp vào class của nhà cung cấp cụ thể, việc thay nhà cung cấp có thể buộc sửa application logic.
+For example, the Order Application Service needs to send a payment request. If it depends directly on a specific provider's class, switching providers can force changes to application logic.
 
 ~~~text
 Order Application Service
@@ -176,9 +176,9 @@ StripePaymentClient
 Stripe SDK / HTTP
 ~~~
 
-Thiết kế này hướng dependency từ application logic vào chi tiết bên ngoài.
+This design points dependencies from application logic toward external details.
 
-Có thể đảo hướng bằng một abstraction do application/domain boundary sở hữu:
+You can invert the direction using an abstraction owned by the application/domain boundary:
 
 ~~~text
 Order Application Service
@@ -193,23 +193,23 @@ StripePaymentAdapter
 Stripe SDK / HTTP
 ~~~
 
-Application Service phụ thuộc vào contract PaymentGateway. Adapter của Stripe triển khai contract đó. Nếu đổi nhà cung cấp, có thể viết adapter mới mà không cần đưa SDK mới vào application logic.
+The Application Service depends on the `PaymentGateway` contract. Stripe's adapter implements that contract. If the provider changes, a new adapter can be written without introducing the new SDK into application logic.
 
 ## 6. Dependency Inversion Principle
 
-Dependency Inversion Principle (DIP) là một trong các nguyên tắc SOLID. Có thể diễn đạt ngắn gọn:
+The Dependency Inversion Principle (DIP) is one of the SOLID principles. Stated concisely:
 
-- Chính sách cấp cao không nên phụ thuộc vào chi tiết cấp thấp.
-- Cả hai nên phụ thuộc vào abstraction.
-- Abstraction không nên phụ thuộc vào chi tiết; chi tiết nên triển khai abstraction.
+- High-level policy should not depend on low-level details.
+- Both should depend on abstractions.
+- Abstractions should not depend on details; details should implement abstractions.
 
-Trong ví dụ thanh toán:
+In the payment example:
 
-- Chính sách cấp cao: xác nhận Order và yêu cầu thanh toán.
-- Chi tiết cấp thấp: gọi REST API của nhà cung cấp.
-- Abstraction: contract PaymentGateway diễn đạt hành vi mà use case cần.
+- High-level policy: confirming an `Order` and requesting payment.
+- Low-level detail: calling a provider's REST API.
+- Abstraction: the `PaymentGateway` contract expressing the behavior the use case requires.
 
-Ví dụ Java:
+Java example:
 
 ~~~java
 public interface PaymentGateway {
@@ -275,22 +275,22 @@ public class AcquirerPaymentAdapter implements PaymentGateway {
 }
 ~~~
 
-Đây là ví dụ rút gọn để minh họa hướng dependency. Một tích hợp thanh toán thực tế còn cần idempotency key, xử lý timeout/unknown outcome, transaction boundary và quy trình đối soát. Không nên giữ database transaction mở trong lúc gọi provider nếu có thể tránh.
+This is a simplified example illustrating dependency direction. A real payment integration also requires idempotency keys, handling timeouts/unknown outcomes, transaction boundaries, and reconciliation workflows. Avoid holding a database transaction open while calling an external provider whenever possible.
 
-### Abstraction phải thuộc về phía cần nó
+### Abstractions must belong to the side that needs them
 
-Không nên tạo interface chỉ để mọi class đều có interface. PaymentGateway hữu ích vì nó mô tả đúng khả năng mà use case cần và bảo vệ application logic khỏi SDK cụ thể.
+Do not create interfaces simply so every class has an interface. `PaymentGateway` is valuable because it describes the exact capability the use case needs and shields application logic from a concrete SDK.
 
-Nếu interface chỉ phản chiếu từng method của SDK, ví dụ authorizeV1, authorizeV2, createProviderSession, mapProviderStatus, abstraction vẫn bị ràng buộc với nhà cung cấp. Hãy thiết kế contract theo ngôn ngữ của ứng dụng.
+If the interface simply mirrors every SDK method—such as `authorizeV1`, `authorizeV2`, `createProviderSession`, `mapProviderStatus`—the abstraction remains bound to the provider. Design the contract in the application's language.
 
 ## 7. Ports and Adapters
 
-Ports and Adapters (còn gọi là Hexagonal Architecture) tổ chức ứng dụng quanh lõi nghiệp vụ và các port biểu diễn cách lõi giao tiếp với bên ngoài.
+Ports and Adapters (also known as Hexagonal Architecture) organizes an application around a business core and ports representing how the core communicates with the outside world.
 
-- **Port vào (driving port):** mô tả hành động mà bên ngoài có thể yêu cầu ứng dụng thực hiện, ví dụ PlaceOrderUseCase.
-- **Adapter vào:** chuyển giao thức bên ngoài thành lời gọi port, ví dụ REST controller, message consumer hoặc CLI.
-- **Port ra (driven port):** mô tả khả năng ứng dụng cần từ bên ngoài, ví dụ OrderRepository hoặc PaymentGateway.
-- **Adapter ra:** triển khai port bằng database, HTTP client, broker hoặc filesystem.
+- **Inbound port (driving port):** describes actions external actors can ask the application to perform, such as `PlaceOrderUseCase`.
+- **Inbound adapter:** translates external protocols into port calls, such as a REST controller, message consumer, or CLI.
+- **Outbound port (driven port):** describes capabilities the application needs from outside, such as `OrderRepository` or `PaymentGateway`.
+- **Outbound adapter:** implements a port using a database, HTTP client, message broker, or filesystem.
 
 ~~~text
        REST Controller       Message Consumer
@@ -316,13 +316,13 @@ Ports and Adapters (còn gọi là Hexagonal Architecture) tổ chức ứng d�
               Database     Payment Provider
 ~~~
 
-Hình này thể hiện hướng phụ thuộc ở mức thiết kế: core định nghĩa port cần thiết; adapter triển khai port. Runtime call có thể đi từ core ra adapter, nhưng source-code dependency vẫn hướng vào abstraction do core sở hữu.
+This diagram illustrates design-time dependency direction: the core defines the ports it needs; adapters implement those ports. At runtime, calls flow from the core out to adapters, yet source-code dependencies point inward toward abstractions owned by the core.
 
-## 8. Tách domain khỏi framework và hạ tầng
+## 8. Decoupling the domain from frameworks and infrastructure
 
-Domain model nên biểu diễn khái niệm và quy tắc nghiệp vụ. Nếu Entity domain trực tiếp kế thừa framework base class, chứa annotation persistence, gọi HTTP client hoặc đọc environment variable, nó sẽ khó kiểm thử và khó di chuyển.
+The domain model should represent business concepts and rules. If a domain Entity directly extends a framework base class, carries persistence annotations, invokes HTTP clients, or reads environment variables, it becomes harder to test and migrate.
 
-Một cách tổ chức có thể dùng:
+One possible package structure:
 
 ~~~text
 sales/
@@ -344,26 +344,26 @@ sales/
       payment/
 ~~~
 
-Domain có thể định nghĩa các interface cần thiết nếu đó là abstraction thuộc ngôn ngữ domain. Application layer điều phối use case. Adapter chịu trách nhiệm chuyển đổi giữa contract nội bộ và công nghệ cụ thể.
+The domain can define required interfaces when those abstractions belong to the domain language. The application layer orchestrates use cases. Adapters translate between internal contracts and concrete technologies.
 
-Không phải dự án nào cũng cần nhiều package con. Điều quan trọng là ranh giới dependency rõ: domain không import controller, ORM repository implementation hoặc SDK nhà cung cấp.
+Not every project needs many subpackages. What matters is clear dependency boundaries: the domain does not import controllers, ORM repository implementations, or vendor SDKs.
 
-### Mapping giữa domain object và persistence object
+### Mapping between domain objects and persistence objects
 
-Có thể dùng cùng một class cho domain và persistence nếu framework không làm mô hình bị ràng buộc quá mức. Với domain phức tạp, có thể tách persistence record/entity và domain Aggregate, rồi mapping trong adapter.
+You can use the same class for both domain and persistence if the framework does not overly constrain the model. For complex domains, you can separate persistence records/entities from domain Aggregates and map between them inside the adapter.
 
-| Dùng chung class | Tách domain và persistence model |
+| Shared class | Separate domain and persistence models |
 |---|---|
-| Ít mapping, ít code | Ranh giới rõ và domain ít phụ thuộc framework |
-| Phù hợp domain đơn giản | Phù hợp khi persistence schema khác mô hình domain |
-| Annotation có thể lan vào domain | Cần mapping và đồng bộ hai biểu diễn |
-| Dễ triển khai ban đầu | Dễ thay đổi độc lập hơn nếu mapping được quản lý tốt |
+| Less mapping, less code | Clear boundaries and minimal framework coupling in domain |
+| Fits simpler domains | Fits when persistence schema diverges from domain model |
+| Annotations can leak into domain | Requires mapping and keeping two representations in sync |
+| Easier initial setup | Easier to evolve independently if mapping is well managed |
 
-Không nên tách model chỉ theo giáo điều. Hãy dựa vào độ phức tạp domain, rủi ro coupling và lợi ích của sự độc lập.
+Do not separate models out of dogma. Base the decision on domain complexity, coupling risk, and the practical benefit of independence.
 
-## 9. Tổ chức package theo năng lực nghiệp vụ
+## 9. Organizing packages by business capability
 
-Một cấu trúc theo technical layer thường đặt tất cả controller vào một nơi, tất cả service vào nơi khác, tất cả repository vào nơi khác:
+A technical-layer structure puts all controllers in one place, all services in another, and all repositories in another:
 
 ~~~text
 com.example.app
@@ -374,9 +374,9 @@ com.example.app
   dto/
 ~~~
 
-Khi dự án lớn, một thay đổi trong năng lực Sales có thể chạm vào nhiều thư mục chung. Tên package không cho biết module nào sở hữu quy tắc.
+As a project grows, a change inside the Sales capability can touch many shared directories. Package names fail to show which module owns which rules.
 
-Một cách tổ chức theo feature hoặc Bounded Context:
+A feature- or Bounded-Context-oriented organization:
 
 ~~~text
 com.example.app
@@ -397,21 +397,21 @@ com.example.app
     infrastructure/
 ~~~
 
-Lợi ích:
+Benefits:
 
-- Các thay đổi cùng năng lực nghiệp vụ nằm gần nhau.
-- Dễ tìm owner của quy tắc và dữ liệu.
-- Có thể đặt public API rõ cho từng module.
-- Dễ kiểm tra module nào phụ thuộc module nào.
-- Có thể tách module thành service riêng nếu nhu cầu triển khai xuất hiện.
+- Changes within the same business capability stay close together.
+- Ownership of rules and data is easy to find.
+- Each module can define an explicit public API.
+- It is straightforward to check which module depends on which.
+- Modules can be extracted into separate services if deployment needs arise.
 
-Tuy nhiên, package theo context không tự tạo ra ranh giới. Nếu class trong Sales vẫn import implementation nội bộ của Inventory, hoặc hai module sửa cùng bảng, coupling vẫn tồn tại.
+However, packaging by context does not automatically create boundaries. If classes in Sales still import internal implementations of Inventory, or if two modules mutate the same table, coupling still exists.
 
-## 10. Thiết kế public contract nhỏ và ổn định
+## 10. Designing small, stable public contracts
 
-Một module nên công bố những gì caller thực sự cần. Không nên mở toàn bộ class, repository và entity nội bộ cho module khác.
+A module should expose only what callers genuinely need. It should not expose all of its internal classes, repositories, and entities to other modules.
 
-Ví dụ contract cho Inventory:
+Example contract for Inventory:
 
 ~~~java
 public interface StockReservation {
@@ -435,7 +435,7 @@ public record ReservationLine(
 ) {}
 ~~~
 
-Kết quả:
+Result:
 
 ~~~java
 public sealed interface ReservationResult
@@ -451,24 +451,24 @@ public record ReservationRejected(
 ) implements ReservationResult {}
 ~~~
 
-Caller chỉ cần biết cách yêu cầu giữ hàng và nhận kết quả. Nó không cần biết Inventory dùng bảng nào, Aggregate có field nào hoặc repository được triển khai bằng ORM nào.
+Callers only need to know how to request a stock reservation and inspect the result. They do not need to know which tables Inventory uses, which fields its Aggregate contains, or which ORM implements its repository.
 
-### Contract không nên trở thành bản sao của implementation
+### Contracts should not mirror internal implementations
 
-Một contract quá rộng, trả về toàn bộ object graph nội bộ, khiến consumer phụ thuộc vào nhiều chi tiết. Hãy:
+An overly wide contract that returns an entire internal object graph couples consumers to many details. Instead:
 
-- Chỉ nhận dữ liệu cần cho hành động.
-- Trả kết quả đủ để caller quyết định bước tiếp theo.
-- Dùng identifier và thuật ngữ ổn định.
-- Không trả ORM entity hoặc Aggregate nội bộ qua module boundary.
-- Không dùng exception của framework làm contract công khai.
-- Có quy tắc tương thích khi contract thay đổi.
+- Accept only the data needed for the action.
+- Return enough outcome information for the caller to decide the next step.
+- Use stable identifiers and terminology.
+- Never return ORM entities or internal Aggregates across module boundaries.
+- Never use framework exceptions as public contracts.
+- Maintain compatibility rules when contracts evolve.
 
-## 11. Data ownership và tránh shared database coupling
+## 11. Data ownership and avoiding shared database coupling
 
-Một trong những dạng coupling khó gỡ nhất là nhiều module cùng sở hữu và sửa dữ liệu trong một schema.
+One of the hardest forms of coupling to untangle occurs when multiple modules own and mutate data in the same schema.
 
-Ví dụ:
+For example:
 
 ~~~text
 Sales Module --------+
@@ -478,9 +478,9 @@ Inventory Module ---+----> stock table
 Reporting Module ---+
 ~~~
 
-Sales có thể trừ stock khi đặt đơn; Inventory cũng cập nhật stock khi nhập hàng; Reporting đọc bảng trực tiếp. Không rõ ai có quyền bảo vệ invariant số lượng và ai chịu trách nhiệm khi dữ liệu sai.
+Sales may deduct stock upon ordering; Inventory also updates stock on replenishment; Reporting queries the table directly. It becomes unclear who has authority to enforce quantity invariants and who is responsible when data goes wrong.
 
-Thiết kế rõ hơn:
+A clearer design:
 
 ~~~text
 Sales
@@ -495,74 +495,74 @@ Inventory owns Stock and Reservation
   +--> StockReserved / StockUnavailable
 ~~~
 
-Inventory sở hữu stock và quy tắc giữ hàng. Sales không cập nhật trực tiếp bảng Inventory. Reporting có thể dùng read model được cung cấp hoặc một pipeline dữ liệu được quản lý.
+Inventory owns stock and reservation rules. Sales does not update Inventory tables directly. Reporting can use a provided read model or a managed data pipeline.
 
-### Shared database không luôn sai
+### A shared physical database is not always wrong
 
-Trong modular monolith, nhiều module có thể dùng cùng một database vật lý để giảm chi phí vận hành. Điều cần giữ là quyền sở hữu logic và dữ liệu ở mức module:
+In a modular monolith, multiple modules may share a single physical database to reduce operational overhead. What must be preserved is logical and data ownership at the module level:
 
-- Module khác không ghi trực tiếp vào bảng nội bộ.
-- Schema hoặc bảng được coi là private nếu không có contract.
-- Truy cập xuyên module qua API hoặc query contract đã định nghĩa.
-- Migration do owner của module chịu trách nhiệm.
-- Test kiến trúc ngăn truy cập trái phép.
+- Other modules do not write directly to internal tables.
+- Schemas or tables are treated as private unless exposed by contract.
+- Cross-module access goes through defined APIs or query contracts.
+- Migrations are owned by the module owner.
+- Architecture tests prevent unauthorized access.
 
-Database vật lý chung có thể chấp nhận; shared ownership và shared assumptions mới là nguồn coupling nguy hiểm.
+A shared physical database can be acceptable; shared write ownership and shared implicit assumptions are the dangerous sources of coupling.
 
-## 12. Giao tiếp đồng bộ và bất đồng bộ
+## 12. Synchronous vs. asynchronous communication
 
-Giảm coupling không có nghĩa lúc nào cũng phải dùng message broker. Chọn cơ chế giao tiếp theo yêu cầu nghiệp vụ.
+Reducing coupling does not mean always using a message broker. Choose the communication mechanism based on business requirements.
 
-### Lời gọi đồng bộ
+### Synchronous calls
 
-Phù hợp khi caller cần kết quả ngay để tiếp tục quyết định, ví dụ kiểm tra một chính sách hoặc yêu cầu một thao tác ngắn trong cùng ứng dụng.
+Appropriate when the caller needs an immediate answer to proceed with a decision—such as checking a policy or executing a brief operation within the same application.
 
-Ưu điểm:
+Advantages:
 
-- Flow dễ theo dõi.
-- Caller nhận kết quả trực tiếp.
-- Dễ ánh xạ lỗi và kiểm soát transaction trong một process.
+- Flow is easy to trace.
+- Caller receives the result directly.
+- Easy to map errors and coordinate transactions in one process.
 
-Rủi ro:
+Risks:
 
-- Caller phụ thuộc thời gian sẵn sàng của callee.
-- Latency của callee ảnh hưởng caller.
-- Có thể tạo chuỗi gọi sâu.
-- Nếu gọi qua network, timeout có thể tạo unknown outcome.
+- Caller depends on callee availability at call time.
+- Callee latency directly affects caller latency.
+- Can create deep call chains.
+- Over a network, timeouts can produce unknown outcomes.
 
-### Event hoặc message bất đồng bộ
+### Asynchronous events or messages
 
-Phù hợp khi consumer có thể xử lý sau và domain chấp nhận trạng thái trung gian. Ví dụ Sales công bố OrderAccepted để Fulfillment tiếp tục xử lý.
+Appropriate when consumers can process later and the domain accepts intermediate states. For example, Sales publishes `OrderAccepted` so Fulfillment can continue processing.
 
-Ưu điểm:
+Advantages:
 
-- Producer không cần biết consumer cụ thể.
-- Consumer có thể mở rộng hoặc triển khai độc lập.
-- Có thể hấp thụ tải bằng queue.
+- Producer does not need to know specific consumers.
+- Consumers can scale or deploy independently.
+- Queues can absorb load spikes.
 
-Rủi ro:
+Risks:
 
 - Eventual consistency.
-- Duplicate, retry và ordering.
+- Duplicates, retries, and ordering issues.
 - Contract/schema evolution.
-- Khó truy vết nếu thiếu correlation.
-- Cần outbox hoặc cơ chế giao message bền vững.
+- Harder tracing without correlation IDs.
+- Requires an outbox or durable message delivery mechanism.
 
-### Bảng lựa chọn
+### Selection table
 
-| Câu hỏi | Gọi đồng bộ | Event/message |
+| Question | Synchronous call | Event/message |
 |---|---|---|
-| Cần kết quả ngay để quyết định? | Thường phù hợp | Có thể cần chờ response event, tăng độ phức tạp |
-| Có thể chấp nhận xử lý trễ? | Không tận dụng được lợi thế chính | Phù hợp |
-| Consumer cần biết producer? | Có dependency trực tiếp qua contract | Có thể giảm coupling producer-consumer |
-| Có cần transaction tức thời? | Dễ phối hợp trong cùng resource | Thường phải mô hình hóa trạng thái trung gian |
-| Cần retry/duplicate handling? | Có nếu network call không chắc chắn | Luôn cần thiết kế rõ |
+| Need an immediate result to decide? | Usually suitable | May require waiting for response events, adding complexity |
+| Can delayed processing be tolerated? | Does not leverage main benefit | Suitable |
+| Does consumer need to know producer? | Direct dependency via contract | Can reduce producer-consumer coupling |
+| Need immediate transaction? | Easy to coordinate within same resource | Usually requires modeling intermediate states |
+| Need retry/duplicate handling? | Yes if network call is unreliable | Always requires explicit design |
 
-Không nên dùng event chỉ để tránh một dependency đơn giản trong cùng module. Ngược lại, không nên gọi trực tiếp một service khác qua network nếu nghiệp vụ cho phép xử lý bất đồng bộ và cần độc lập vận hành.
+Do not use events merely to avoid a simple dependency inside the same module. Conversely, do not make direct synchronous network calls to another service if the business allows asynchronous processing and operational independence is needed.
 
-## 13. Tránh dependency cycle
+## 13. Avoiding dependency cycles
 
-Dependency cycle xuất hiện khi module A phụ thuộc B, B phụ thuộc C và C lại phụ thuộc A:
+A dependency cycle occurs when module A depends on B, B depends on C, and C in turn depends on A:
 
 ~~~text
 Sales ---> Inventory
@@ -571,39 +571,39 @@ Sales ---> Inventory
   +-------- Billing
 ~~~
 
-Cycle khiến khó xác định thứ tự build, ownership và nơi đặt logic. Một thay đổi nhỏ có thể lan qua cả cụm module. Nó cũng làm việc tách module hoặc deploy độc lập khó hơn.
+Cycles make build order, ownership, and logic placement unclear. A small change can ripple across the entire cluster of modules. They also make extracting or deploying modules independently much harder.
 
-### Cách phá cycle
+### Ways to break cycles
 
-- Đưa contract ổn định về phía module sở hữu khả năng được yêu cầu.
-- Đảo dependency bằng port do caller định nghĩa khi phù hợp.
-- Dùng event nếu phản ứng có thể bất đồng bộ.
-- Tách một khái niệm chung thực sự thành module riêng nếu nó có ownership và lifecycle rõ.
-- Tránh tạo Common module chứa mọi class được dùng chung.
+- Place a stable contract on the module that owns the requested capability.
+- Invert a dependency using a port defined by the caller when appropriate.
+- Use events when reactions can happen asynchronously.
+- Extract a genuinely shared concept into its own module if it has clear ownership and lifecycle.
+- Avoid creating a `Common` module holding every shared class.
 
-Ví dụ, nếu Sales cần yêu cầu Inventory giữ hàng, Sales gọi public API của Inventory hoặc gửi command qua contract. Inventory không cần import Order Aggregate; nó chỉ cần reservation request chứa SKU, quantity và reference.
+For example, if Sales needs Inventory to reserve stock, Sales calls Inventory's public API or sends a command via contract. Inventory does not need to import the `Order` Aggregate; it only needs a reservation request containing SKU, quantity, and reference.
 
-Không nên phá cycle bằng cách chuyển mọi class vào package shared. Cách đó thường che giấu coupling thay vì loại bỏ nó.
+Do not break a cycle by moving all classes into a `shared` package. That usually hides coupling rather than removing it.
 
-## 14. Shared Kernel và Common Module cần giới hạn
+## 14. Limiting Shared Kernel and Common Modules
 
-DDD có khái niệm Shared Kernel: hai team hoặc context thống nhất chia sẻ một phần mô hình nhỏ và chấp nhận cùng chịu trách nhiệm thay đổi. Shared Kernel có thể hữu ích, nhưng cần quản trị chặt:
+DDD defines the **Shared Kernel**: two teams or contexts agree to share a small portion of the model and accept joint responsibility for changing it. A Shared Kernel can be helpful, but requires strict governance:
 
-- Phạm vi rất nhỏ và có lý do nghiệp vụ rõ.
-- Có owner và quy trình thay đổi chung.
-- Hai bên hiểu tác động khi schema hoặc semantics thay đổi.
-- Có versioning và kiểm thử tương thích.
-- Không dùng làm nơi chứa mọi DTO, helper và enum dùng chung.
+- Very small scope with clear business justification.
+- Shared ownership and change-control process.
+- Both sides understand the impact when schemas or semantics change.
+- Versioning and compatibility testing.
+- Not used as a dumping ground for shared DTOs, helpers, and enums.
 
-Các kiểu primitive hoặc khái niệm phổ biến như UUID, Instant có thể dùng chung mà không cần tạo một domain model dùng chung. Nhưng một enum như OrderStatus không nên chia sẻ giữa Sales và Fulfillment nếu hai context có vòng đời đơn hàng khác nhau.
+Primitive types or ubiquitous concepts such as `UUID` and `Instant` can be shared without creating a shared domain model. However, an enum like `OrderStatus` should not be shared between Sales and Fulfillment if the two contexts have different order lifecycles.
 
-Common module phình to thường trở thành nơi chứa dependency của cả hệ thống, khiến mọi module phải build và nâng version cùng nhau.
+Bloated `common` modules often become dependency bottlenecks for the entire system, forcing every module to build and upgrade versions together.
 
-## 15. Dependency Injection và Composition Root
+## 15. Dependency Injection and the Composition Root
 
-Dependency Injection (DI) cung cấp dependency cho thành phần thay vì để thành phần tự tạo implementation cụ thể.
+Dependency Injection (DI) supplies dependencies to a component instead of letting the component instantiate concrete implementations itself.
 
-Ví dụ constructor injection:
+Example using constructor injection:
 
 ~~~java
 public class PlaceOrderService {
@@ -619,7 +619,7 @@ public class PlaceOrderService {
 }
 ~~~
 
-Application Service không tự tạo JpaOrderRepository hoặc HttpInventoryClient. Một nơi ở rìa ứng dụng, thường gọi là Composition Root, cấu hình implementation:
+The Application Service does not instantiate `JpaOrderRepository` or `HttpInventoryClient`. A place at the edge of the application, often called the **Composition Root**, wires implementations:
 
 ~~~java
 @Configuration
@@ -633,78 +633,78 @@ public class SalesConfiguration {
 }
 ~~~
 
-Framework DI có thể tự phát hiện bean và wiring. Điều quan trọng là application/domain không tự tìm dependency từ global container hoặc service locator trong mỗi method.
+DI frameworks can auto-discover beans and wire them. What matters is that application and domain code do not pull dependencies from a global container or service locator inside every method.
 
-### Vì sao constructor injection hữu ích?
+### Why is constructor injection useful?
 
-- Dependency được nhìn thấy ngay trong constructor.
-- Object không thể được tạo ở trạng thái thiếu dependency bắt buộc.
-- Unit test có thể truyền fake hoặc stub.
-- Có thể thay adapter mà không sửa business logic.
-- Dependency graph dễ phân tích và phát hiện cycle.
+- Dependencies are visible right in the constructor.
+- Objects cannot be constructed missing required dependencies.
+- Unit tests can pass fakes or stubs easily.
+- Adapters can be swapped without modifying business logic.
+- The dependency graph is easy to analyze for cycles.
 
-DI không tự làm thiết kế tốt. Nếu một service có 18 dependency, constructor injection chỉ làm vấn đề lộ ra. Đó có thể là dấu hiệu service có quá nhiều trách nhiệm hoặc use case cần được chia nhỏ.
+DI alone does not make a design good. If a service has 18 dependencies, constructor injection simply makes the problem visible. That is often a sign the service holds too many responsibilities or the use case needs splitting.
 
-## 16. Không lạm dụng abstraction
+## 16. Do not overuse abstractions
 
-Abstraction hữu ích khi nó bảo vệ một ranh giới có khả năng thay đổi hoặc làm rõ contract. Tạo interface cho mọi class có thể làm code khó điều hướng mà không giảm coupling thực tế.
+Abstractions are valuable when they protect a boundary likely to change or clarify a contract. Creating an interface for every class makes code harder to navigate without actually reducing coupling.
 
-Ví dụ, một lớp chỉ có một implementation, không có boundary và không có lý do thay thế, có thể không cần interface riêng. Ngược lại, một cổng thanh toán, repository, clock hoặc message publisher thường có boundary rõ và cần abstraction.
+For example, a class with only one implementation, no boundary, and no reason for substitution probably does not need a separate interface. Conversely, a payment gateway, repository, clock, or message publisher sits at a clear boundary and benefits from abstraction.
 
-Trước khi tạo interface, hãy hỏi:
+Before creating an interface, ask:
 
-- Có consumer nào cần contract này không?
-- Implementation có thể thay đổi độc lập không?
-- Interface có diễn đạt ngôn ngữ của caller không?
-- Nó có che giấu chi tiết thực sự hay chỉ đổi tên method?
-- Ai sở hữu contract và ai chịu trách nhiệm tương thích?
+- Are there consumers that need this contract?
+- Can implementations vary independently?
+- Does the interface speak the caller's language?
+- Does it hide real details rather than just renaming methods?
+- Who owns the contract and who is responsible for compatibility?
 
-Tránh abstraction kiểu GenericManager, BaseService hoặc UniversalRepository nếu chúng không thể hiện một capability nghiệp vụ hoặc kỹ thuật có ý nghĩa rõ.
+Avoid abstractions like `GenericManager`, `BaseService`, or `UniversalRepository` if they do not express a clear business or technical capability.
 
-## 17. Coupling qua contract và cách tiến hóa contract
+## 17. Coupling through contracts and how to evolve contracts
 
-Ngay cả khi hai module chỉ giao tiếp qua interface, chúng vẫn có thể coupling nếu contract thay đổi thường xuyên hoặc mang semantics không rõ.
+Even when two modules communicate only via interfaces, they remain coupled if the contract changes frequently or carries ambiguous semantics.
 
-Một contract tốt cần:
+A good contract should have:
 
-- Tên và field diễn đạt rõ ý nghĩa.
-- Đơn vị đo và currency rõ ràng.
-- Nullability và default được xác định.
-- Error/result semantics được công bố.
-- Quy tắc retry/idempotency được mô tả nếu có side effect.
-- Quy tắc tương thích và versioning khi cần.
+- Clear names and field meanings.
+- Explicit units of measure and currencies.
+- Defined nullability and defaults.
+- Published error and result semantics.
+- Documented retry/idempotency rules if side effects exist.
+- Compatibility and versioning rules when needed.
 
-Ví dụ, field amount không rõ là tiền trước thuế hay sau thuế. Một contract rõ hơn có thể dùng subtotal, taxAmount, totalAmount và currency.
+For example, an `amount` field is ambiguous as to pre-tax or post-tax. A clearer contract uses `subtotal`, `taxAmount`, `totalAmount`, and `currency`.
 
-### Thay đổi tương thích
+### Compatible changes
 
-Thường có thể tương thích ngược nếu thêm field tùy chọn với default an toàn mà consumer cũ bỏ qua được. Xóa field, đổi kiểu, đổi đơn vị hoặc thay ý nghĩa thường là breaking change.
+Backward compatibility can often be preserved by adding optional fields with safe defaults that older consumers can ignore. Removing fields, changing types, altering units, or changing meanings are typically breaking changes.
 
-Khi contract breaking:
+When a contract change is breaking:
 
-1. Xác định consumer hiện có.
-2. Tạo version mới hoặc cơ chế chuyển tiếp.
-3. Cho producer công bố cả contract cũ và mới trong thời gian chuyển đổi nếu cần.
-4. Nâng consumer theo kế hoạch.
-5. Theo dõi usage trước khi ngừng contract cũ.
+1. Identify existing consumers.
+2. Introduce a new version or transition mechanism.
+3. Have the producer publish both old and new contracts during migration if necessary.
+4. Upgrade consumers on a planned schedule.
+5. Monitor usage before retiring the old contract.
 
-Không nên dùng versioning để hợp thức hóa mọi thay đổi nhỏ. Version chỉ cần khi semantics hoặc schema không thể tiến hóa tương thích.
+Do not use versioning to justify breaking changes for every minor tweak. Versions are needed only when semantics or schemas cannot evolve compatibly.
 
-## 18. Dùng Value Object để giảm coupling ngữ nghĩa
+## 18. Using Value Objects to reduce semantic coupling
 
-Primitive obsession khiến nhiều module cùng dùng String, int hoặc BigDecimal nhưng hiểu chúng theo cách khác nhau.
+Primitive obsession leads multiple modules to pass `String`, `int`, or `BigDecimal` while interpreting them differently.
 
-Ví dụ:
+For example:
 
-- Một int là quantity.
-- Một int khác là percentage.
-- Một BigDecimal là VND.
-- Một BigDecimal khác là USD.
-- Một String là SKU, một String khác là customer identifier.
+- One `int` is a quantity.
+- Another `int` is a percentage.
+- One `BigDecimal` is VND.
+- Another `BigDecimal` is USD.
+- One `String` is a SKU; another `String` is a customer identifier.
 
-Compiler không thể phát hiện việc truyền nhầm các giá trị cùng kiểu primitive.
+The compiler cannot catch accidentally swapping values of the same primitive type.
 
-Value Object đặt tên cho ý nghĩa:
+Value Objects give names to meanings:
 
 ~~~java
 public record Quantity(int value) {
@@ -726,17 +726,17 @@ public record Sku(String value) {
 }
 ~~~
 
-Value Object giúp contract thể hiện ý nghĩa rõ hơn và gom validation tại một nơi. Nhưng không nên tạo kiểu mới cho mọi primitive nếu nó không mang semantics hoặc quy tắc riêng.
+Value Objects make contracts more expressive and centralize validation. However, do not create new types for every primitive if it carries no distinct semantics or rules.
 
-### Không chia sẻ Value Object chỉ vì tên giống nhau
+### Do not share Value Objects merely because they share a name
 
-Money ở Sales và Money ở Accounting có thể có precision, rounding, currency conversion và policy khác nhau. Có thể chia sẻ một kiểu giá trị rất ổn định nếu hai context thực sự thống nhất semantics. Nếu không, hãy chuyển đổi qua contract rõ ràng thay vì ép dùng một class chung.
+`Money` in Sales and `Money` in Accounting may have different precision, rounding, currency conversion, and policies. A highly stable value type can be shared if both contexts genuinely agree on its semantics. Otherwise, translate across an explicit contract rather than forcing one shared class.
 
-## 19. Giảm coupling trong kiểm thử
+## 19. Reducing coupling in tests
 
-Một thành phần dễ kiểm thử độc lập khi dependency của nó được khai báo rõ và có contract nhỏ.
+A component is easy to test independently when its dependencies are explicitly declared and have small contracts.
 
-Ví dụ test Application Service bằng fake:
+Example of testing an Application Service with fakes:
 
 ~~~java
 class InMemoryOrderRepository implements OrderRepository {
@@ -754,7 +754,7 @@ class InMemoryOrderRepository implements OrderRepository {
 }
 ~~~
 
-Test có thể dùng FakePaymentGateway để mô phỏng kết quả:
+Tests can use `FakePaymentGateway` to simulate outcomes:
 
 ~~~java
 class FakePaymentGateway implements PaymentGateway {
@@ -771,35 +771,35 @@ class FakePaymentGateway implements PaymentGateway {
 }
 ~~~
 
-Nếu test một quy tắc domain cần khởi động database, broker và HTTP server, domain có thể đang phụ thuộc quá nhiều vào hạ tầng. Nếu test chỉ kiểm tra wiring, mock mọi thứ đến mức không còn kiểm tra contract thật, test cũng có thể tạo cảm giác an toàn giả.
+If testing a domain rule requires starting a database, message broker, and HTTP server, the domain likely depends too heavily on infrastructure. Conversely, if tests only verify wiring and mock everything to the point that real contracts go untested, tests can give a false sense of security.
 
-### Các cấp kiểm thử
+### Testing levels
 
-| Loại test | Mục tiêu | Phụ thuộc nên dùng |
+| Test type | Objective | Appropriate dependencies |
 |---|---|---|
-| Domain unit test | Invariant và hành vi Aggregate | Object domain thuần |
-| Application unit test | Điều phối use case | Fake/mock các port |
-| Adapter integration test | Mapping và giao tiếp với công nghệ | Database, broker hoặc HTTP test server |
-| Contract test | Producer/consumer hiểu cùng contract | Schema hoặc provider contract |
-| Architecture test | Quy tắc module và dependency | Bytecode/package graph |
-| End-to-end test | Một luồng nghiệp vụ hoàn chỉnh | Hệ thống tích hợp gần thực tế |
+| Domain unit test | Invariants and Aggregate behavior | Pure domain objects |
+| Application unit test | Use case orchestration | Fakes/mocks for ports |
+| Adapter integration test | Mapping and technology interaction | Test database, broker, or HTTP server |
+| Contract test | Producer/consumer contract alignment | Schema or provider contract |
+| Architecture test | Module and dependency rules | Bytecode/package graph |
+| End-to-end test | Complete business flow | Near-production integrated system |
 
-Mỗi loại test kiểm tra một ranh giới khác nhau. Không cần dùng end-to-end test để thay thế mọi unit và integration test.
+Each test type verifies a different boundary. You do not need end-to-end tests to replace all unit and integration tests.
 
-## 20. Kiểm soát dependency bằng module boundary
+## 20. Enforcing dependencies with module boundaries
 
-Trong Java, package chỉ là một cách tổ chức mã nguồn. Nếu mọi package đều public và module nào cũng import được package của module khác, ranh giới chủ yếu tồn tại trong tài liệu.
+In Java, packages are primarily a way to organize source code. If every package is public and any module can import any other module's packages, boundaries exist mostly on paper.
 
-Có thể tăng cường boundary bằng:
+You can strengthen boundaries with:
 
-- Java Platform Module System (JPMS) với exports/requires khi phù hợp.
-- Module riêng trong Gradle/Maven.
-- Package-private để giới hạn truy cập nội bộ.
-- Architecture test kiểm tra package dependency.
-- Quy ước chỉ public API được import từ module khác.
-- Code review và ownership rõ ràng.
+- Java Platform Module System (JPMS) using `exports`/`requires` where suitable.
+- Separate Gradle/Maven modules.
+- Package-private visibility to restrict internal access.
+- Architecture tests checking package dependencies.
+- Conventions that only public APIs may be imported across modules.
+- Clear code review and ownership.
 
-Ví dụ JPMS:
+JPMS example:
 
 ~~~java
 module com.example.sales {
@@ -809,23 +809,23 @@ module com.example.sales {
 }
 ~~~
 
-Package domain và infrastructure không được export sẽ khó bị module khác truy cập trực tiếp qua module system. JPMS có các giới hạn và cấu hình riêng; không cần áp dụng cho mọi dự án, nhưng nó minh họa cách biến ranh giới kiến trúc thành ràng buộc kỹ thuật.
+Unexported domain and infrastructure packages cannot be directly accessed by other modules through the module system. JPMS has its own constraints and configuration requirements; it does not fit every project, yet it illustrates how architectural boundaries can become technical constraints.
 
-### Dependency rule có thể được kiểm tra tự động
+### Dependency rules can be checked automatically
 
-Một số quy tắc hữu ích:
+Useful rules include:
 
-- Domain không phụ thuộc web, persistence adapter hoặc messaging framework.
-- Sales không import package internal của Inventory.
-- Module chỉ truy cập public API của module khác.
-- Adapter không được trở thành dependency của domain.
-- Không có dependency cycle giữa các module nghiệp vụ.
+- Domain does not depend on web, persistence adapters, or messaging frameworks.
+- Sales does not import internal packages of Inventory.
+- Modules access only public APIs of other modules.
+- Adapters must not become dependencies of the domain.
+- No dependency cycles between business modules.
 
-Architecture test nên kiểm tra quy tắc có giá trị lâu dài, không biến mọi chi tiết package thành luật cứng khiến refactor vô hại trở nên khó khăn.
+Architecture tests should enforce rules with lasting value, not turn every minor package detail into a rigid law that makes harmless refactoring painful.
 
-## 21. Thay đổi một adapter mà không thay domain
+## 21. Swapping an adapter without changing the domain
 
-Giả sử ứng dụng ban đầu dùng PostgreSQL. Sau này đội cần chuyển một phần lưu trữ sang document database. Nếu Application Service phụ thuộc interface repository và domain model không chứa annotation/SQL đặc thù, có thể triển khai adapter mới:
+Suppose the application initially uses PostgreSQL. Later, the team needs to move part of storage to a document database. If the Application Service depends on a repository interface and the domain model contains no database-specific annotations or SQL, a new adapter can be implemented:
 
 ~~~text
 Before:
@@ -842,55 +842,55 @@ OrderRepository port
 PostgresOrderRepository  DocumentOrderRepository
 ~~~
 
-Application Service vẫn dùng cùng contract. Tuy nhiên, thay database không phải lúc nào cũng chỉ là thay adapter: transaction, query semantics, consistency, locking và mapping có thể khác. Nếu use case dựa vào tính năng riêng của PostgreSQL, contract có thể đang để lộ giả định storage.
+The Application Service continues using the same contract. However, changing databases is not always just swapping an adapter: transactions, query semantics, consistency, locking, and mapping may differ. If a use case relies on PostgreSQL-specific behavior, the contract may be leaking storage assumptions.
 
-Mục tiêu là để domain/application phụ thuộc vào semantics cần thiết, đồng thời làm rõ các trade-off khi adapter mới không hỗ trợ cùng semantics.
+The goal is for the domain/application to depend on needed semantics while making trade-offs explicit if a new adapter cannot support identical semantics.
 
-## 22. Những dấu hiệu cho thấy coupling đang quá cao
+## 22. Signs that coupling is too high
 
-Hãy xem xét thiết kế khi xuất hiện các dấu hiệu:
+Review the design when these warning signs appear:
 
-- Một thay đổi nhỏ buộc sửa nhiều module không liên quan.
-- Module phải import nhiều class internal của module khác.
-- Một module không thể build hoặc test nếu không khởi động cả ứng dụng.
-- Nhiều module cùng ghi một bảng hoặc cùng sở hữu một enum trạng thái.
-- DTO API và domain entity được dùng lẫn cho mọi tầng.
-- Một service có quá nhiều dependency hoặc nhiều cờ điều khiển hành vi.
-- Dependency cycle giữa package hoặc module.
-- Thay nhà cung cấp bên ngoài làm thay đổi business logic.
-- Test phải mock một object graph lớn chỉ để gọi một method.
-- Một lỗi ở hệ thống phụ làm hỏng use case không cần phụ thuộc đó.
-- Các team phải release cùng nhau vì contract nội bộ không được quản lý.
+- A small change forces edits across many unrelated modules.
+- Modules must import numerous internal classes from other modules.
+- A module cannot build or be tested without booting the entire application.
+- Multiple modules write to the same table or share ownership of a status enum.
+- API DTOs and domain entities are used interchangeably across all layers.
+- A service has excessive dependencies or numerous behavior-switching flags.
+- Dependency cycles exist between packages or modules.
+- Switching an external vendor forces changes in business logic.
+- Tests must mock a large object graph just to call a single method.
+- A failure in an auxiliary system breaks a use case that should not depend on it.
+- Teams must release together because internal contracts are unmanaged.
 
-Một dấu hiệu đơn lẻ chưa đủ chứng minh thiết kế sai. Hãy tìm nguyên nhân và chi phí thực tế: thay đổi lan rộng, lỗi lan truyền, khó test hoặc tốc độ phát triển giảm.
+A single symptom alone does not prove a bad design. Look for the root cause and real cost: sprawling edits, cascading failures, painful testing, or slowed delivery.
 
-## 23. Quy trình giảm coupling cho một luồng nghiệp vụ
+## 23. Process for decoupling a business flow
 
-Khi cần cải thiện một luồng đang phụ thuộc chặt, có thể làm theo quy trình:
+When improving a tightly coupled flow, follow these steps:
 
-**Bước 1: Chọn một use case cụ thể.** Ví dụ PlaceOrder hoặc ReserveStock. Tránh refactor toàn bộ hệ thống cùng lúc.
+**Step 1: Pick one specific use case.** For example, `PlaceOrder` or `ReserveStock`. Avoid refactoring the entire system at once.
 
-**Bước 2: Vẽ dependency hiện tại.** Ghi các module, class, bảng và dịch vụ ngoài mà use case đang gọi.
+**Step 2: Map current dependencies.** List the modules, classes, tables, and external services the use case touches.
 
-**Bước 3: Xác định owner.** Aggregate nào sở hữu invariant? Bounded Context nào sở hữu dữ liệu và quy tắc?
+**Step 3: Identify owners.** Which Aggregate owns the invariants? Which Bounded Context owns the data and rules?
 
-**Bước 4: Tách contract.** Xác định dữ liệu và hành vi caller thực sự cần. Không trả toàn bộ implementation object.
+**Step 4: Extract the contract.** Determine the data and behavior the caller truly needs. Avoid returning whole implementation objects.
 
-**Bước 5: Đặt abstraction ở đúng phía.** Port thuộc phía cần capability; adapter triển khai port bằng công nghệ cụ thể.
+**Step 5: Place abstractions on the right side.** Ports belong to the side needing the capability; adapters implement ports with specific technology.
 
-**Bước 6: Chọn cơ chế giao tiếp.** Gọi đồng bộ khi cần kết quả ngay; event/message khi chấp nhận xử lý bất đồng bộ.
+**Step 6: Choose the communication mechanism.** Synchronous calls when an immediate answer is required; events/messages when asynchronous processing is acceptable.
 
-**Bước 7: Xác định consistency và failure behavior.** Transaction, timeout, retry, idempotency, event ordering và compensation.
+**Step 7: Define consistency and failure behavior.** Transactions, timeouts, retries, idempotency, event ordering, and compensation.
 
-**Bước 8: Di chuyển từng bước.** Giữ contract cũ trong giai đoạn chuyển đổi nếu có consumer; chuyển caller sang API mới và xóa đường phụ thuộc cũ khi an toàn.
+**Step 8: Migrate incrementally.** Keep the old contract during transition if consumers exist; switch callers to the new API and remove old dependency paths once safe.
 
-**Bước 9: Thêm kiểm tra kiến trúc.** Ngăn dependency cycle, import nội bộ và truy cập dữ liệu ngoài ownership.
+**Step 9: Add architectural checks.** Prevent dependency cycles, internal imports, and out-of-ownership data access.
 
-**Bước 10: Đo kết quả.** Kiểm tra phạm vi file phải sửa cho một thay đổi, thời gian test, khả năng build module độc lập và số lỗi lan truyền.
+**Step 10: Measure results.** Check the file change scope for a typical modification, test runtime, independent module buildability, and failure propagation.
 
-## 24. Ví dụ tổng hợp: Sales phụ thuộc Inventory
+## 24. Comprehensive example: Sales depending on Inventory
 
-Thiết kế ban đầu cho phép Sales cập nhật bảng stock trực tiếp:
+An initial design lets Sales update the stock table directly:
 
 ~~~java
 public class PlaceOrderService {
@@ -902,20 +902,20 @@ public class PlaceOrderService {
             order.quantity(),
             order.sku()
         );
-        // Lưu Order...
+        // Save Order...
     }
 }
 ~~~
 
-Vấn đề:
+Problems:
 
-- Sales biết schema nội bộ của Inventory.
-- Sales tự quyết định cách trừ stock.
-- Không có một nơi duy nhất bảo vệ invariant về số lượng khả dụng.
-- Thay schema hoặc quy tắc giữ hàng buộc sửa Sales.
-- Hai luồng cập nhật đồng thời có thể không được kiểm soát đúng.
+- Sales knows Inventory's internal schema.
+- Sales decides on its own how stock is deducted.
+- There is no single authority protecting available-quantity invariants.
+- Changing the schema or reservation rules forces edits to Sales.
+- Concurrent updates may not be controlled properly.
 
-Thiết kế lại bằng contract:
+Redesigned with a contract:
 
 ~~~java
 public interface StockReservation {
@@ -957,69 +957,69 @@ public class PlaceOrderService {
 }
 ~~~
 
-Nếu StockReservation là lời gọi đồng bộ, Sales vẫn phụ thuộc vào khả năng Inventory sẵn sàng và phải xử lý timeout/unknown outcome. Nếu nghiệp vụ cho phép xử lý bất đồng bộ, Sales có thể lưu Order ở trạng thái PendingStock và gửi yêu cầu qua outbox; Inventory phát StockReserved hoặc StockUnavailable. Process Manager theo dõi kết quả.
+If `StockReservation` is a synchronous call, Sales still depends on Inventory availability and must handle timeouts/unknown outcomes. If the business allows asynchronous processing, Sales can persist `Order` in a `PendingStock` state and dispatch the request via an outbox; Inventory emits `StockReserved` or `StockUnavailable`, and a Process Manager tracks the outcome.
 
-Điểm quan trọng là Inventory sở hữu quyết định giữ hàng. Sales không còn tự sửa dữ liệu nội bộ của Inventory. Contract diễn đạt đúng capability mà Sales cần, và hai context có thể tiến hóa độc lập trong phạm vi contract.
+The key point is that Inventory owns the stock reservation decision. Sales no longer mutates Inventory's internal data directly. The contract expresses the exact capability Sales requires, allowing both contexts to evolve independently within the contract.
 
-## 25. Checklist đánh giá thiết kế
+## 25. Design review checklist
 
-- [ ] Mỗi module có mục tiêu và owner rõ ràng.
-- [ ] Các quy tắc thay đổi cùng nhau được đặt gần nhau.
-- [ ] Aggregate bảo vệ invariant của chính nó.
-- [ ] Bounded Context sở hữu mô hình và dữ liệu của mình.
-- [ ] Module khác chỉ truy cập public contract.
-- [ ] Không có truy cập trực tiếp vào field, bảng hoặc package internal của module khác.
-- [ ] Dependency cấp cao không phụ thuộc implementation cụ thể.
-- [ ] Port mô tả capability theo ngôn ngữ caller.
-- [ ] Adapter chứa chi tiết framework và nhà cung cấp.
-- [ ] Không có dependency cycle không cần thiết.
-- [ ] Shared Kernel/Common module nhỏ và có ownership.
-- [ ] Contract có semantics, đơn vị, nullability và error behavior rõ.
-- [ ] Giao tiếp đồng bộ/bất đồng bộ được chọn theo consistency requirement.
-- [ ] Timeout, retry, idempotency và duplicate được thiết kế.
-- [ ] Query/reporting không truy cập trái phép dữ liệu nội bộ.
-- [ ] Có unit, integration, contract và architecture test phù hợp.
-- [ ] Có thể thay adapter mà không viết lại domain policy.
-- [ ] Thay đổi thông thường không lan qua nhiều module không liên quan.
+- [ ] Every module has a clear purpose and owner.
+- [ ] Rules that change together are placed close together.
+- [ ] Aggregates protect their own invariants.
+- [ ] Bounded Contexts own their models and data.
+- [ ] Other modules access only public contracts.
+- [ ] No direct access to internal fields, tables, or packages of another module.
+- [ ] High-level dependencies do not depend on concrete implementations.
+- [ ] Ports describe capabilities in the caller's language.
+- [ ] Adapters isolate framework and vendor details.
+- [ ] No unnecessary dependency cycles exist.
+- [ ] Shared Kernel / Common modules are small and have clear ownership.
+- [ ] Contracts have explicit semantics, units, nullability, and error behavior.
+- [ ] Synchronous vs. asynchronous communication matches consistency requirements.
+- [ ] Timeouts, retries, idempotency, and duplicate handling are designed.
+- [ ] Queries/reporting do not illegally access internal data.
+- [ ] Appropriate unit, integration, contract, and architecture tests exist.
+- [ ] Adapters can be replaced without rewriting domain policies.
+- [ ] Routine changes do not ripple across unrelated modules.
 
-## 26. Bài tập tự kiểm tra
+## 26. Self-check exercise
 
-Một hệ thống thương mại điện tử có các module Sales, Inventory, Payment và Notification. Hiện tại:
+An e-commerce system has Sales, Inventory, Payment, and Notification modules. Currently:
 
-- Sales đọc bảng stock để kiểm tra số lượng.
-- Sales gọi trực tiếp class PaymentProviderClient.
-- Notification import Order Entity để lấy toàn bộ thông tin đơn.
-- Payment và Sales cùng sửa field paymentStatus trong bảng Order.
-- Reporting đọc bảng nội bộ của cả bốn module.
+- Sales queries the `stock` table directly to check quantities.
+- Sales directly calls `PaymentProviderClient`.
+- Notification imports the `Order` Entity to read full order information.
+- Payment and Sales both modify the `paymentStatus` field in the `Order` table.
+- Reporting reads internal tables from all four modules.
 
-Hãy trả lời:
+Answer:
 
-1. Những dạng coupling nào đang xuất hiện?
-2. Module nào nên sở hữu số lượng hàng và quy tắc reserve?
-3. Sales cần contract nào để yêu cầu giữ hàng?
-4. PaymentGateway port nên do phía nào định nghĩa và adapter nằm ở đâu?
-5. Notification cần toàn bộ Order Aggregate hay một message/DTO nhỏ?
-6. Ai sở hữu trạng thái thanh toán? Sales nên biết kết quả thanh toán qua cách nào?
-7. Reporting có thể dùng projection/read model nào để tránh truy cập trực tiếp mọi bảng?
-8. Trường hợp nào nên gọi đồng bộ, trường hợp nào nên dùng event?
-9. Làm sao phát hiện dependency cycle và ngăn truy cập package internal?
-10. Những test nào chứng minh ranh giới mới thực sự hoạt động?
+1. Which types of coupling are occurring?
+2. Which module should own stock quantities and reservation rules?
+3. What contract does Sales need to request stock reservations?
+4. Which side should define the `PaymentGateway` port and where should the adapter live?
+5. Does Notification need the entire `Order` Aggregate or a small message/DTO?
+6. Who owns payment status? How should Sales learn payment outcomes?
+7. What projection/read model can Reporting use to avoid querying every table directly?
+8. When should synchronous calls be used vs. events?
+9. How can dependency cycles be detected and internal package imports prevented?
+10. Which tests prove the new boundaries actually work?
 
-Gợi ý:
+Hints:
 
-| Vấn đề | Hướng thiết kế |
+| Issue | Design direction |
 |---|---|
-| Sales đọc bảng stock | Inventory sở hữu Stock; công bố reserve API/command |
-| Sales phụ thuộc PaymentProviderClient | Định nghĩa PaymentGateway port theo nhu cầu use case; adapter gọi provider |
-| Notification import Order Entity | Dùng notification contract hoặc Integration Event với dữ liệu cần thiết |
-| Sales và Payment cùng sửa paymentStatus | Payment sở hữu trạng thái thanh toán; Sales nhận PaymentAuthorized/PaymentFailed hoặc query contract |
-| Reporting đọc mọi bảng | Dùng projection/data pipeline được quản lý với ownership rõ |
-| Giao tiếp | Đồng bộ nếu cần kết quả ngay; event nếu chấp nhận trạng thái trung gian |
-| Architecture guard | Module boundary, package visibility, JPMS hoặc architecture tests |
-| Kiểm thử | Domain unit test, application test với fake port, adapter integration test, contract test và architecture test |
+| Sales reads `stock` table | Inventory owns Stock; expose a `reserve` API/command |
+| Sales depends on `PaymentProviderClient` | Define `PaymentGateway` port for use-case needs; adapter calls provider |
+| Notification imports `Order` Entity | Use a notification contract or Integration Event with required data |
+| Sales and Payment both edit `paymentStatus` | Payment owns payment status; Sales receives `PaymentAuthorized`/`PaymentFailed` or uses a query contract |
+| Reporting reads all tables | Use a managed projection/data pipeline with clear ownership |
+| Communication | Synchronous when immediate outcome is needed; events when intermediate states are acceptable |
+| Architecture guard | Module boundaries, package visibility, JPMS, or architecture tests |
+| Testing | Domain unit tests, application tests with fake ports, adapter integration tests, contract tests, and architecture tests |
 
-## Kết luận
+## Conclusion
 
-Thiết kế dễ thay đổi cần cohesion cao bên trong thành phần và coupling có chủ đích giữa các thành phần. DDD giúp xác định ai sở hữu mô hình, dữ liệu và invariant; Dependency Inversion cùng Ports and Adapters giúp phần nghiệp vụ phụ thuộc vào contract ổn định thay vì chi tiết hạ tầng. Public API nhỏ, Value Object có semantics rõ, dependency injection và module boundary giúp các thành phần được hiểu và kiểm thử độc lập.
+Evolvable design requires high cohesion inside components and intentional coupling between them. DDD helps clarify who owns models, data, and invariants; Dependency Inversion and Ports and Adapters keep business logic depending on stable contracts rather than infrastructure details. Small public APIs, semantically clear Value Objects, dependency injection, and module boundaries allow components to be understood and tested independently.
 
-Không có một kỹ thuật duy nhất loại bỏ mọi phụ thuộc. Gọi đồng bộ, event, shared kernel hoặc database chung đều có thể phù hợp trong một số điều kiện. Hãy chọn theo consistency requirement, ownership, khả năng phục hồi và chi phí vận hành. Khi một thay đổi có thể được thực hiện bên trong một module mà không buộc các module không liên quan sửa theo, hệ thống đang có một ranh giới tiến hóa tốt hơn.
+No single technique eliminates every dependency. Synchronous calls, events, shared kernels, or shared databases can each fit under specific conditions. Choose based on consistency requirements, ownership, resilience, and operational cost. When a change can be carried out inside one module without forcing unrelated modules to change alongside it, the system has achieved a healthier boundary for evolution.

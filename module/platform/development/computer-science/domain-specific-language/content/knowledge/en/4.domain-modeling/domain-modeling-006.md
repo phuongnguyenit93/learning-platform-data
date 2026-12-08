@@ -1,102 +1,102 @@
-# Hành động và sự kiện
+# Actions and Events
 
-Trong mô hình miền của một **Domain-Specific Language (DSL)**, hành động và sự kiện mô tả hai khía cạnh khác nhau của nghiệp vụ. **Hành động (action)** thể hiện việc một tác nhân hoặc thành phần hệ thống yêu cầu hay thực hiện một điều gì đó. **Sự kiện (event)** ghi nhận một điều có ý nghĩa trong miền đã xảy ra. Hành động hướng tới việc tạo ra thay đổi; sự kiện mô tả một sự thật sau khi thay đổi hoặc một điều kiện nghiệp vụ đã xuất hiện.
+In the domain model of a **Domain-Specific Language (DSL)**, actions and events describe two different aspects of business behavior. An **action** expresses an actor or system component requesting or performing something. An **event** records that something meaningful in the domain has occurred. Actions aim to bring about change; events describe a fact after a change or a business condition has arisen.
 
-Phân biệt rõ hai khái niệm giúp DSL diễn đạt quy trình dễ hiểu, xác định đúng thời điểm kiểm tra quy tắc và tổ chức các phản ứng giữa những thành phần trong miền. Chẳng hạn, trong hệ thống bán hàng, `placeOrder` là hành động đặt hàng, còn `OrderPlaced` là sự kiện cho biết đơn hàng đã được đặt thành công. Một hành động có thể không được chấp nhận; một sự kiện chỉ nên được phát ra khi sự việc mà nó mô tả thực sự đã xảy ra.
+Clearly distinguishing these two concepts helps a DSL express workflows intelligibly, determine the right moment to check rules, and organize reactions across domain components. For instance, in a sales system, `placeOrder` is the action of placing an order, whereas `OrderPlaced` is the event indicating an order has been placed successfully. An action may be rejected; an event should only be emitted when the occurrence it describes has actually happened.
 
-## 1. Hành động và sự kiện trong mô hình miền
+## 1. Actions and Events in a Domain Model
 
-Mô hình miền mô tả các khái niệm, quy tắc và hành vi quan trọng của một lĩnh vực nghiệp vụ. Trong mô hình đó:
+A domain model describes important concepts, rules, and behaviors of a business area. Within that model:
 
-- Hành động thể hiện ý định hoặc thao tác làm thay đổi trạng thái, yêu cầu một quyết định hoặc khởi động một quy trình.
-- Sự kiện thể hiện một sự việc có ý nghĩa đã xảy ra trong miền và có thể được các thành phần khác quan tâm.
+- Actions express intent or operations that modify state, request a decision, or initiate a workflow.
+- Events express meaningful occurrences that have taken place in the domain and may be of interest to other components.
 
-Ví dụ trong miền đặt hàng:
+Examples in an ordering domain:
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 |---|---|---|
-| Hành động | `placeOrder` | Khách hàng yêu cầu đặt một đơn hàng |
-| Sự kiện | `OrderPlaced` | Một đơn hàng đã được đặt thành công |
-| Hành động | `cancelOrder` | Người dùng yêu cầu hủy đơn hàng |
-| Sự kiện | `OrderCancelled` | Đơn hàng đã chuyển sang trạng thái bị hủy |
-| Hành động | `authorizePayment` | Hệ thống yêu cầu xác thực khoản thanh toán |
-| Sự kiện | `PaymentAuthorized` | Khoản thanh toán đã được xác thực |
+| Action | `placeOrder` | Customer requests placing an order |
+| Event | `OrderPlaced` | An order has been placed successfully |
+| Action | `cancelOrder` | User requests cancelling an order |
+| Event | `OrderCancelled` | The order has moved to cancelled status |
+| Action | `authorizePayment` | System requests payment authorization |
+| Event | `PaymentAuthorized` | Payment has been authorized |
 
-Tên hành động thường dùng động từ ở dạng mệnh lệnh hoặc cụm động từ, vì nó mô tả việc cần làm. Tên sự kiện thường dùng cụm từ ở dạng quá khứ hoặc cách diễn đạt một sự thật đã xảy ra, vì nó mô tả kết quả hoặc thay đổi đã được xác nhận. Quy ước đặt tên này giúp người đọc nhận ra vai trò của từng khai báo ngay trong DSL.
+Action names typically use imperative verbs or verb phrases because they describe work to be done. Event names typically use past-tense phrases or statements of an accomplished fact because they describe confirmed outcomes or changes. This naming convention helps readers immediately recognize each declaration's role in the DSL.
 
-## 2. Phân biệt hành động, yêu cầu và sự kiện
+## 2. Distinguishing Actions, Commands, and Events
 
-Trong thiết kế hệ thống, các từ *action*, *command* và *event* đôi khi được dùng gần nhau, nhưng chúng không hoàn toàn đồng nghĩa.
+In system design, the words *action*, *command*, and *event* are sometimes used closely together, yet they are not strictly synonymous.
 
-- **Command (lệnh/yêu cầu)** là thông điệp thể hiện ý định yêu cầu hệ thống thực hiện một hành động. Ví dụ: `PlaceOrder` yêu cầu đặt hàng.
-- **Action (hành động)** là thao tác hoặc quy tắc nghiệp vụ xử lý ý định đó. Ví dụ: kiểm tra khách hàng, xác nhận mặt hàng và tạo đơn hàng.
-- **Event (sự kiện)** là sự thật được ghi nhận sau khi một điều đã xảy ra. Ví dụ: `OrderPlaced` xác nhận đơn hàng đã được tạo.
+- **Command:** a message expressing intent asking the system to perform an action. Example: `PlaceOrder` requests placing an order.
+- **Action:** the operation or business logic that handles that intent. Example: validating the customer, verifying items, and creating the order.
+- **Event:** a fact recorded after something has occurred. Example: `OrderPlaced` confirms the order has been created.
 
-Một command có thể bị từ chối vì không thỏa mãn quy tắc. Ví dụ, `PlaceOrder` có thể bị từ chối khi giỏ hàng rỗng hoặc khách hàng không đủ điều kiện mua hàng. Khi đó, hệ thống trả về lỗi hoặc kết quả từ chối phù hợp; không được phát `OrderPlaced` như thể đơn hàng đã tồn tại.
+A command can be rejected for failing to satisfy rules. For example, `PlaceOrder` can be rejected if the cart is empty or the customer is ineligible to purchase. In that case, the system returns an error or appropriate rejection result; it must not emit `OrderPlaced` as though the order existed.
 
-Luồng khái quát:
+General flow:
 
 ```mermaid
 flowchart LR
-    A[Command: PlaceOrder] --> B[Action xử lý yêu cầu]
-    B --> C{Quy tắc nghiệp vụ hợp lệ?}
-    C -->|Không| D[Từ chối và trả lỗi]
-    C -->|Có| E[Cập nhật trạng thái đơn hàng]
-    E --> F[Phát event: OrderPlaced]
-    F --> G[Thành phần quan tâm phản ứng]
+    A[Command: PlaceOrder] --> B[Action handles request]
+    B --> C{Business rules valid?}
+    C -->|No| D[Reject and return error]
+    C -->|Yes| E[Update order state]
+    E --> F[Emit event: OrderPlaced]
+    F --> G[Interested components react]
 ```
 
-Sự kiện không phải là một yêu cầu trá hình. `OrderPlaced` không có nghĩa là “hãy đặt hàng”; nó có nghĩa “đơn hàng đã được đặt”. Thành phần nhận sự kiện có thể thực hiện hành động tiếp theo, chẳng hạn yêu cầu giữ hàng hoặc gửi email xác nhận.
+An event is not a command in disguise. `OrderPlaced` does not mean "please place the order"; it means "the order has been placed." Components receiving the event may execute follow-up actions, such as requesting inventory reservation or sending a confirmation email.
 
-## 3. Cấu trúc của một hành động
+## 3. Structure of an Action
 
-Khi mô tả hành động trong DSL, nên xác định rõ các thành phần sau:
+When describing an action in a DSL, clearly define the following elements:
 
-1. **Tên và mục đích**: hành động làm gì trong ngôn ngữ nghiệp vụ.
-2. **Tác nhân hoặc ngữ cảnh gọi**: ai hoặc thành phần nào được phép yêu cầu hành động.
-3. **Đầu vào**: dữ liệu cần thiết để xử lý, như mã đơn hàng, mặt hàng hoặc lý do hủy.
-4. **Điều kiện trước (precondition/guard)**: các điều kiện phải đúng trước khi hành động được chấp nhận.
-5. **Quy tắc xử lý**: cách kiểm tra, tính toán và phối hợp các khái niệm trong miền.
-6. **Thay đổi trạng thái**: trạng thái nào được cập nhật nếu hành động thành công.
-7. **Kết quả**: dữ liệu trả về, lỗi nghiệp vụ hoặc các sự kiện được phát ra.
+1. **Name and purpose:** what the action does in business language.
+2. **Actor or calling context:** who or which component is allowed to request the action.
+3. **Inputs:** data needed for processing, such as order ID, line items, or cancellation reason.
+4. **Preconditions (precondition/guard):** conditions that must hold before the action is accepted.
+5. **Processing rules:** how domain concepts are validated, computed, and coordinated.
+6. **State changes:** which state is updated if the action succeeds.
+7. **Outputs:** returned data, business errors, or emitted events.
 
-Ví dụ, hành động `cancelOrder` có thể yêu cầu đơn hàng tồn tại, người gọi có quyền hủy và đơn hàng chưa được giao. Nếu các điều kiện hợp lệ, hệ thống chuyển trạng thái đơn hàng sang `Cancelled` và phát sự kiện `OrderCancelled`. Nếu đơn hàng đã giao, hành động bị từ chối theo quy tắc miền.
+For example, the `cancelOrder` action may require that the order exists, the caller has cancellation permission, and the order has not yet been delivered. If conditions hold, the system transitions the order status to `Cancelled` and emits `OrderCancelled`. If the order is already delivered, the action is rejected per domain rules.
 
-Hành động không nhất thiết luôn thay đổi dữ liệu. Một hành động như `calculateShippingFee` có thể chỉ tính toán và trả về kết quả. Điều quan trọng là tên, đầu vào, điều kiện và kết quả phải diễn đạt đúng mục đích nghiệp vụ.
+An action does not always have to mutate data. An action such as `calculateShippingFee` may simply compute and return a result. What matters is that the name, inputs, conditions, and outputs accurately express the business purpose.
 
-## 4. Cấu trúc của một sự kiện
+## 4. Structure of an Event
 
-Sự kiện nên mô tả một sự thật rõ ràng và đủ dữ liệu để người nhận hiểu điều gì đã xảy ra. Một khai báo sự kiện thường có:
+An event should describe a clear fact with enough data for recipients to understand what happened. An event declaration typically contains:
 
-- **Tên sự kiện**: biểu đạt một việc đã xảy ra, ví dụ `OrderPlaced`.
-- **Định danh đối tượng miền**: cho biết sự kiện liên quan đến đơn hàng, khách hàng hoặc đối tượng nào.
-- **Dữ liệu nghiệp vụ**: các giá trị cần thiết để diễn giải sự kiện, như tổng tiền, mã khách hàng hoặc lý do hủy.
-- **Thời điểm xảy ra**: thời gian sự kiện được ghi nhận.
-- **Thông tin theo dõi**: event ID, phiên bản hoặc correlation ID khi hệ thống cần truy vết và phối hợp xử lý.
+- **Event name:** expresses something that occurred, e.g., `OrderPlaced`.
+- **Domain object identifier:** indicates which order, customer, or object the event relates to.
+- **Business payload:** values needed to interpret the event, such as total amount, customer ID, or cancellation reason.
+- **Timestamp:** when the event was recorded.
+- **Tracking metadata:** event ID, version, or correlation ID when the system requires tracing and coordination.
 
-Ví dụ, `OrderPlaced` có thể mang `orderId`, `customerId`, `totalAmount` và `occurredAt`. Người nhận sự kiện có thể dùng các dữ liệu đó để cập nhật báo cáo hoặc gửi thông báo mà không phải đoán sự kiện muốn nói đến đơn hàng nào.
+For example, `OrderPlaced` can carry `orderId`, `customerId`, `totalAmount`, and `occurredAt`. Event consumers can use those fields to update reports or send notifications without guessing which order the event refers to.
 
-Sự kiện nên được xem là dữ liệu mô tả một sự thật đã xảy ra. Sau khi công bố, nội dung của sự kiện không nên bị sửa để thay đổi lịch sử. Nếu phát hiện thông tin sai, hệ thống nên ghi nhận một sự kiện điều chỉnh hoặc quy trình sửa sai được định nghĩa rõ ràng. Cách làm này giúp các thành phần đã nhận sự kiện không có những cách hiểu khác nhau về cùng một sự việc.
+Events should be treated as data describing a past fact. Once published, an event's contents should not be edited to rewrite history. If incorrect information is discovered, the system should record a compensating/correcting event or follow a clearly defined remediation workflow. Doing so ensures components that already received the event do not hold conflicting views of the same occurrence.
 
-## 5. Hành động tạo ra sự kiện như thế nào?
+## 5. How Actions Produce Events
 
-Một hành động thường kiểm tra điều kiện, thực hiện thay đổi trong miền rồi phát ra một hoặc nhiều sự kiện để công bố kết quả. Việc phát sự kiện phải phản ánh kết quả thực tế của hành động.
+An action typically checks conditions, applies changes in the domain, and then emits one or more events to announce the outcome. Event emission must reflect the actual outcome of the action.
 
-Ví dụ, hành động đặt hàng có thể thực hiện các bước:
+For example, a place-order action might execute these steps:
 
-1. Nhận yêu cầu đặt hàng với thông tin khách hàng và danh sách mặt hàng.
-2. Kiểm tra khách hàng có thể đặt hàng và danh sách mặt hàng không rỗng.
-3. Tính tổng tiền và tạo đơn hàng ở trạng thái `Placed`.
-4. Ghi nhận sự kiện `OrderPlaced` với mã đơn hàng và dữ liệu liên quan.
-5. Trả kết quả thành công cho bên gọi.
+1. Receive an order placement request with customer info and item list.
+2. Verify the customer can place orders and the item list is non-empty.
+3. Compute the total amount and create the order in `Placed` status.
+4. Record the `OrderPlaced` event with the order ID and relevant details.
+5. Return a success result to the caller.
 
-Nếu bước kiểm tra thất bại, hành động kết thúc bằng lỗi nghiệp vụ và không phát sự kiện thành công. Nếu việc cập nhật trạng thái thành công nhưng việc công bố sự kiện thất bại do lỗi hạ tầng, hệ thống cần có cơ chế bảo đảm sự thay đổi và sự kiện được xử lý nhất quán. Trong hệ thống phân tán, mẫu Transactional Outbox thường được dùng: lưu thay đổi miền và bản ghi sự kiện chờ gửi trong cùng giao dịch cơ sở dữ liệu, sau đó một tiến trình riêng chuyển tiếp sự kiện.
+If validation fails, the action ends with a business error and emits no success event. If the state update succeeds yet publishing the event fails due to an infrastructure error, the system needs a mechanism guaranteeing the state change and event are handled consistently. In distributed systems, the Transactional Outbox pattern is commonly used: save the domain change and an outbox event record in the same database transaction, then let a separate process forward the event.
 
-Không nên phát sự kiện thành công trước khi hành động được xác nhận. Nếu phát `OrderPlaced` trước khi lưu đơn hàng và thao tác lưu thất bại, các thành phần khác có thể gửi thông báo hoặc giữ hàng cho một đơn hàng chưa từng được tạo.
+Never emit a success event before the action is confirmed. Emitting `OrderPlaced` before saving the order—when the save subsequently fails—can cause other components to send notifications or reserve inventory for an order that was never created.
 
-## 6. Ví dụ mô hình hành động và sự kiện trong DSL
+## 6. Example Action and Event Model in a DSL
 
-DSL dưới đây là ví dụ minh họa cho một mô hình miền đặt hàng. Cú pháp cụ thể có thể khác tùy ngôn ngữ được xây dựng; mục tiêu là thể hiện rõ hành động, điều kiện, chuyển trạng thái và sự kiện.
+The DSL below illustrates an order-management domain model. Exact syntax may differ depending on the language being built; the goal is clearly showing actions, conditions, state transitions, and events.
 
 ```text
 domain OrderManagement {
@@ -135,21 +135,21 @@ domain OrderManagement {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `place`, `cancel` và `markPaid` là các hành động được phép trên `Order`.
-- `require` mô tả điều kiện nghiệp vụ phải thỏa mãn.
-- `transition` mô tả thay đổi trạng thái hợp lệ.
-- `emit` công bố sự kiện sau khi hành động thành công.
-- `OrderPlaced`, `OrderCancelled` và `OrderPaid` là các sự kiện mô tả kết quả đã xảy ra.
+- `place`, `cancel`, and `markPaid` are allowed actions on `Order`.
+- `require` describes business conditions that must be satisfied.
+- `transition` describes valid state changes.
+- `emit` publishes an event after the action succeeds.
+- `OrderPlaced`, `OrderCancelled`, and `OrderPaid` are events describing accomplished outcomes.
 
-Khai báo này làm rõ cả hành vi lẫn các kết quả quan trọng của đối tượng miền. Một công cụ xử lý DSL có thể phân tích các điều kiện, kiểm tra trạng thái chuyển tiếp và tạo mã hoặc cấu hình để thực thi quy tắc đó.
+This declaration clarifies both behaviors and key outcomes of the domain object. A DSL processor can analyze conditions, check state transitions, and generate code or configuration to enforce those rules.
 
-## 7. Phản ứng với sự kiện
+## 7. Reacting to Events
 
-Một sự kiện có thể được nhiều thành phần quan tâm. DSL có thể biểu diễn phản ứng bằng một khai báo dạng `on`, `when` hoặc một cấu trúc tương tự. Thành phần xử lý sự kiện thường kiểm tra dữ liệu sự kiện rồi khởi động hành động phù hợp.
+An event may interest multiple components. A DSL can express reactions using declarations like `on`, `when`, or a similar construct. The event handler typically inspects event data and triggers an appropriate action.
 
-Ví dụ, sau khi đơn hàng được đặt, hệ thống kho có thể tiếp nhận sự kiện `OrderPlaced` và yêu cầu giữ hàng. Khi hệ thống kho xác nhận, nó phát `InventoryReserved`; bộ phận thanh toán nhận sự kiện này và bắt đầu yêu cầu xác thực thanh toán.
+For example, after an order is placed, the inventory system can receive `OrderPlaced` and request stock reservation. Once inventory confirms, it emits `InventoryReserved`; the payment module receives this event and initiates payment authorization.
 
 ```text
 on OrderPlaced(event) {
@@ -174,25 +174,25 @@ on PaymentAuthorized(event) {
 }
 ```
 
-Ở đây, sự kiện là đầu vào mô tả một sự việc đã xảy ra; hành động trong handler là công việc tiếp theo cần thực hiện. Việc giữ ranh giới này giúp luồng xử lý dễ đọc và giảm sự phụ thuộc trực tiếp giữa các thành phần. Thành phần phát sự kiện không cần biết tất cả người nhận sẽ làm gì với sự kiện đó.
+Here, the event is an input describing something that occurred; the action inside the handler is the next piece of work to execute. Maintaining this boundary keeps workflows readable and reduces direct coupling between components. The event emitter does not need to know everything every subscriber will do with the event.
 
-Một sự kiện có thể kích hoạt nhiều handler độc lập. Ví dụ, `OrderPlaced` có thể đồng thời kích hoạt việc giữ hàng, gửi email và cập nhật số liệu phân tích. Nếu các handler có thứ tự phụ thuộc, thứ tự đó cần được mô hình hóa rõ bằng sự kiện trung gian hoặc quy trình điều phối, thay vì dựa vào thứ tự ngẫu nhiên của các subscriber.
+One event can trigger multiple independent handlers. For example, `OrderPlaced` can simultaneously trigger inventory reservation, email notification, and analytics updates. If handlers have ordering dependencies, model that order explicitly using intermediate events or an orchestration workflow rather than relying on arbitrary subscriber execution order.
 
-## 8. Sự kiện miền và sự kiện tích hợp
+## 8. Domain Events and Integration Events
 
-Hai loại sự kiện thường gặp là:
+Two common kinds of events are:
 
-**Domain event (sự kiện miền)** biểu đạt một việc có ý nghĩa trong mô hình nghiệp vụ. Ví dụ: `OrderPlaced`, `CreditLimitExceeded` hoặc `SubscriptionRenewed`. Sự kiện này dùng ngôn ngữ của miền và giúp các quy tắc nghiệp vụ phối hợp với nhau.
+**Domain events** express a meaningful occurrence within the business model. Examples: `OrderPlaced`, `CreditLimitExceeded`, or `SubscriptionRenewed`. These events use the domain's language and help business rules coordinate.
 
-**Integration event (sự kiện tích hợp)** được công bố qua ranh giới giữa các hệ thống hoặc dịch vụ để thông báo một sự việc cho bên ngoài. Ví dụ, dịch vụ đơn hàng có thể công bố `OrderPlacedIntegrationEvent` cho dịch vụ kho hoặc hệ thống phân tích. Cấu trúc công khai thường cần được quản lý phiên bản và có thể khác với đối tượng sự kiện nội bộ.
+**Integration events** are published across system or service boundaries to notify external parties of an occurrence. For example, the order service may publish `OrderPlacedIntegrationEvent` for the warehouse service or analytics system. Public schemas usually require versioning and may differ from internal event objects.
 
-Không phải mọi domain event đều cần trở thành integration event. Một sự kiện nội bộ chỉ phục vụ một quy tắc trong cùng miền có thể không cần công bố ra bên ngoài. Khi chuyển sự kiện miền thành sự kiện tích hợp, nên chọn dữ liệu cần chia sẻ, tránh để lộ cấu trúc nội bộ hoặc thông tin nhạy cảm không cần thiết.
+Not every domain event needs to become an integration event. An internal event serving only a rule within the same domain may not need external publication. When converting domain events to integration events, select only data that needs sharing, avoiding exposing internal structures or unnecessary sensitive information.
 
-## 9. Sự kiện và trạng thái của đối tượng miền
+## 9. Events and Domain Object State
 
-Trạng thái mô tả tình hình hiện tại của một đối tượng; sự kiện mô tả một việc đã xảy ra làm thay đổi hoặc cung cấp thông tin về tình hình đó.
+State describes the current condition of an object; an event describes an occurrence that changed or informs that condition.
 
-Ví dụ, `Order` có trạng thái hiện tại là `Paid`. Lịch sử có thể gồm các sự kiện `OrderPlaced` và `OrderPaid`. Trạng thái hiện tại trả lời câu hỏi “đơn hàng đang ở đâu?”, trong khi chuỗi sự kiện trả lời “đơn hàng đã trải qua những việc gì?”.
+For example, `Order` has a current state of `Paid`. Its history may include `OrderPlaced` and `OrderPaid`. Current state answers "where is the order right now?", whereas the event sequence answers "what has the order been through?"
 
 ```mermaid
 flowchart LR
@@ -202,72 +202,72 @@ flowchart LR
     A -->|OrderCancelled| D
 ```
 
-Mô hình trạng thái giúp DSL xác định hành động nào được phép tại từng thời điểm. Chẳng hạn, `markPaid` chỉ hợp lệ khi đơn hàng đang ở trạng thái `Placed`; `cancel` không được phép sau khi đơn hàng đã hoàn tất giao hàng nếu quy tắc miền không cho phép điều đó.
+A state model helps a DSL determine which actions are allowed at each moment. For example, `markPaid` is valid only when the order is in `Placed`; `cancel` is disallowed after delivery completes if domain rules forbid it.
 
-Sự kiện không nhất thiết luôn làm thay đổi trạng thái. `FraudCheckRequested` có thể ghi nhận một yêu cầu kiểm tra đã được gửi đi, còn trạng thái đơn hàng có thể vẫn giữ nguyên. Điều cần bảo đảm là tên và ngữ nghĩa của sự kiện mô tả chính xác sự việc được ghi nhận.
+An event does not necessarily change state. `FraudCheckRequested` may record that a fraud check request was sent while the order state remains unchanged. What must hold is that the event's name and semantics accurately describe the recorded occurrence.
 
-## 10. Sự kiện trong Event-Driven Architecture và Event Sourcing
+## 10. Events in Event-Driven Architecture and Event Sourcing
 
-**Event-Driven Architecture (EDA)** là cách tổ chức hệ thống trong đó các thành phần trao đổi thông tin thông qua sự kiện. Một thành phần phát sự kiện khi có việc xảy ra; các thành phần quan tâm nhận và phản ứng. EDA có thể sử dụng message broker hoặc cơ chế truyền thông điệp khác, nhưng bản chất của mô hình vẫn là giao tiếp dựa trên sự kiện.
+**Event-Driven Architecture (EDA)** is a way of structuring systems where components exchange information via events. A component emits an event when something happens; interested components receive and react. EDA may use a message broker or other messaging mechanism, yet the essence of the model remains event-based communication.
 
-**Event Sourcing** là một cách lưu trữ trạng thái trong đó chuỗi sự kiện được lưu làm nguồn dữ liệu chính. Trạng thái hiện tại được tái tạo bằng cách áp dụng lần lượt các sự kiện. Đây là một quyết định về mô hình lưu trữ và truy xuất dữ liệu, không phải điều kiện bắt buộc để sử dụng domain event hay EDA.
+**Event Sourcing** is a persistence approach where the sequence of events is stored as the primary source of truth. Current state is reconstructed by sequentially applying the events. This is a storage and retrieval decision, not a prerequisite for using domain events or EDA.
 
-| Khái niệm | Trọng tâm | Câu hỏi được trả lời |
+| Concept | Focus | Question Answered |
 |---|---|---|
-| Domain event | Sự thật có ý nghĩa trong miền | Điều gì đã xảy ra trong nghiệp vụ? |
-| Event-Driven Architecture | Cách các thành phần phối hợp | Thành phần nào cần phản ứng khi sự việc xảy ra? |
-| Event Sourcing | Cách lưu và tái tạo trạng thái | Lịch sử sự kiện nào tạo nên trạng thái hiện tại? |
+| Domain event | Meaningful fact in the domain | What happened in the business? |
+| Event-Driven Architecture | How components coordinate | Which components need to react when something happens? |
+| Event Sourcing | How state is stored and reconstructed | Which event history produced the current state? |
 
-Một ứng dụng có thể phát domain event và dùng EDA nhưng vẫn lưu trạng thái hiện tại trong các bảng quan hệ thông thường. Ngược lại, một hệ thống Event Sourcing có thể lưu sự kiện làm nguồn dữ liệu chính và tạo các bản chiếu (projection) để phục vụ truy vấn.
+An application can emit domain events and use EDA while still storing current state in ordinary relational tables. Conversely, an Event Sourcing system can persist events as the primary source of truth and build projections to serve queries.
 
-## 11. Quy tắc thiết kế sự kiện đáng tin cậy
+## 11. Guidelines for Designing Reliable Events
 
-Khi đưa sự kiện vào DSL, cần định nghĩa cả nội dung lẫn cách xử lý để tránh lỗi khi hệ thống hoạt động phân tán.
+When incorporating events into a DSL, define both content and handling to avoid bugs in distributed operation.
 
-**Tên và ngữ nghĩa rõ ràng.** Tên sự kiện phải thể hiện một sự thật đã xảy ra. `OrderPlaced` rõ nghĩa hơn `ProcessOrder` vì tên thứ hai giống một yêu cầu hoặc hành động.
+**Clear names and semantics.** Event names must express a fact that already happened. `OrderPlaced` is clearer than `ProcessOrder` because the latter sounds like a request or action.
 
-**Dữ liệu đủ dùng.** Payload nên chứa định danh và những dữ kiện cần thiết cho người nhận. Không nên yêu cầu mọi consumer truy cập trực tiếp cơ sở dữ liệu nội bộ của producer để hiểu sự kiện.
+**Sufficient data.** Payloads should contain identifiers and facts needed by recipients. Avoid forcing every consumer to query the producer's internal database directly to make sense of an event.
 
-**Tính bất biến.** Khi đã công bố, sự kiện đại diện cho một sự thật lịch sử. Không cập nhật lại payload cũ để phản ánh trạng thái mới.
+**Immutability.** Once published, an event represents a historical fact. Do not mutate old payloads to reflect newer state.
 
-**Định danh và truy vết.** `eventId`, `aggregateId`, `occurredAt`, phiên bản và correlation ID có thể giúp chống xử lý trùng, theo dõi luồng và chẩn đoán sự cố.
+**Identification and tracing.** `eventId`, `aggregateId`, `occurredAt`, version, and correlation ID help prevent duplicate processing, trace flows, and diagnose incidents.
 
-**Khả năng xử lý lặp.** Trong hệ thống phân tán, một consumer có thể nhận cùng sự kiện nhiều lần. Handler nên được thiết kế idempotent hoặc có cơ chế ghi nhận event ID đã xử lý để tránh tạo tác dụng phụ lặp lại.
+**Idempotent handling.** In distributed systems, a consumer may receive the same event multiple times. Handlers should be designed idempotently or track processed event IDs to avoid duplicate side effects.
 
-**Thứ tự và phiên bản.** Nếu thứ tự sự kiện quan trọng đối với một đối tượng, cần xác định cách bảo đảm hoặc phát hiện sự kiện đến sai thứ tự. Khi thay đổi cấu trúc sự kiện công khai, cần có chính sách phiên bản và tương thích cho consumer cũ.
+**Ordering and versioning.** If event ordering matters for an object, define how to guarantee ordering or detect out-of-order arrivals. When changing a public event schema, maintain a versioning and compatibility policy for older consumers.
 
-**Lỗi và thử lại.** Cần xác định lỗi nào có thể thử lại, giới hạn số lần thử, cách đưa thông điệp lỗi vào vùng lưu riêng để điều tra và cách khôi phục sau sự cố. Không nên để một handler lỗi khiến toàn bộ luồng không có khả năng tiến triển.
+**Errors and retries.** Specify which errors are retryable, retry limits, how failed messages move to a separate store for investigation, and recovery procedures. Do not let a failing handler stall the entire pipeline indefinitely.
 
-## 12. Cách mô hình hóa hành động và sự kiện khi thiết kế DSL
+## 12. Modeling Actions and Events When Designing a DSL
 
-Một quy trình thực tế để tìm ra các hành động và sự kiện có thể bắt đầu từ mô tả nghiệp vụ bằng ngôn ngữ tự nhiên.
+A practical workflow for discovering actions and events can start from natural-language business descriptions.
 
-1. **Tìm tác nhân và mục tiêu**: xác định ai muốn đạt kết quả gì, ví dụ khách hàng muốn đặt hàng.
-2. **Tách yêu cầu khỏi kết quả**: “đặt hàng” là yêu cầu/hành động; “đơn hàng đã được đặt” là sự kiện.
-3. **Xác định điều kiện**: ghi lại quyền, trạng thái hiện tại, dữ liệu bắt buộc và các quy tắc để hành động được chấp nhận.
-4. **Xác định thay đổi trạng thái**: mô tả trạng thái trước và sau hành động.
-5. **Đặt tên sự kiện**: dùng tên biểu đạt chính xác sự thật được tạo ra bởi thay đổi hoặc quyết định nghiệp vụ.
-6. **Xác định người nhận và phản ứng**: tìm các thành phần cần biết sự kiện và các hành động tiếp theo mà chúng thực hiện.
-7. **Đặc tả dữ liệu và lỗi**: định nghĩa payload, định danh, thời điểm, kết quả từ chối và quy tắc xử lý khi giao tiếp thất bại.
+1. **Identify actors and goals:** determine who wants to achieve what outcome—for example, a customer wants to place an order.
+2. **Separate requests from outcomes:** "place an order" is the request/action; "an order has been placed" is the event.
+3. **Identify conditions:** capture permissions, current state, required inputs, and rules for accepting the action.
+4. **Identify state changes:** describe state before and after the action.
+5. **Name events:** choose names accurately expressing the fact created by the change or business decision.
+6. **Identify recipients and reactions:** find components needing to know about the event and the follow-up actions they take.
+7. **Specify payloads and failures:** define data fields, identifiers, timestamps, rejection outcomes, and handling rules when communication fails.
 
-Sau bước mô hình hóa, nhóm có thể biểu diễn các khái niệm bằng grammar, metamodel hoặc API của DSL. Cần bảo đảm DSL cho phép người viết thể hiện được điều kiện, chuyển trạng thái, sự kiện phát ra và handler một cách nhất quán. Các quy tắc như sự kiện phải được khai báo trước khi tham chiếu, trường payload phải tồn tại hoặc hành động chỉ được gọi trong trạng thái hợp lệ có thể được kiểm tra ở giai đoạn phân tích ngữ nghĩa.
+After modeling, the team can express these concepts through the DSL's grammar, metamodel, or API. Ensure the DSL lets authors express conditions, state transitions, emitted events, and handlers consistently. Rules such as declaring events before referencing them, verifying payload fields exist, or ensuring actions are invoked only in valid states can be checked during semantic analysis.
 
-## 13. Những lỗi thiết kế thường gặp
+## 13. Common Design Mistakes
 
-| Lỗi | Vì sao gây vấn đề | Hướng xử lý |
+| Mistake | Why It Causes Problems | How to Address |
 |---|---|---|
-| Đặt tên sự kiện như một mệnh lệnh, ví dụ `SendOrder` | Không rõ đó là yêu cầu gửi hay việc gửi đã hoàn tất | Dùng tên mô tả sự thật như `OrderSent` nếu việc gửi đã xảy ra |
-| Phát sự kiện thành công trước khi hành động được xác nhận | Consumer có thể phản ứng với một kết quả không tồn tại | Chỉ công bố sự kiện sau khi thay đổi miền được xác nhận |
-| Dùng event để yêu cầu consumer làm việc | Trộn lẫn ý định và sự thật đã xảy ra | Dùng command cho yêu cầu, event cho kết quả |
-| Payload chứa toàn bộ đối tượng nội bộ | Tạo phụ thuộc mạnh và làm lộ cấu trúc không cần thiết | Chỉ công bố dữ liệu có ý nghĩa với người nhận |
-| Sửa sự kiện đã công bố | Các consumer có thể giữ những phiên bản lịch sử khác nhau | Ghi sự kiện điều chỉnh hoặc phát hành schema mới |
-| Giả định mỗi sự kiện chỉ được giao đúng một lần | Consumer có thể tạo tác dụng phụ lặp khi nhận lại thông điệp | Thiết kế handler idempotent và theo dõi event ID |
-| Không mô hình hóa trạng thái hợp lệ | Hành động có thể xảy ra ở thời điểm sai | Định nghĩa transition và guard trong mô hình miền |
+| Naming events as imperatives, e.g., `SendOrder` | Unclear whether it requests sending or sending completed | Use a fact-oriented name like `OrderSent` once sending occurred |
+| Emitting success events before confirming the action | Consumers may react to a non-existent outcome | Publish events only after domain changes are confirmed |
+| Using events to command consumers to work | Blurs intent and accomplished facts | Use commands for requests, events for outcomes |
+| Including entire internal objects in payloads | Creates tight coupling and leaks unnecessary structure | Publish only data meaningful to recipients |
+| Mutating already-published events | Consumers may hold divergent histories | Record compensating events or publish a new schema version |
+| Assuming every event is delivered exactly once | Consumers can trigger duplicate side effects on redelivery | Design idempotent handlers and track event IDs |
+| Failing to model valid states | Actions may execute at invalid times | Define transitions and guards in the domain model |
 
-## 14. Giá trị của hành động và sự kiện đối với DSL
+## 14. Value of Actions and Events for a DSL
 
-Hành động và sự kiện giúp DSL diễn đạt hành vi nghiệp vụ ở mức khái niệm thay vì buộc người viết mô tả chi tiết kỹ thuật. Người đọc có thể thấy một yêu cầu được kiểm tra ra sao, trạng thái thay đổi thế nào, sự kiện nào được phát ra và những thành phần nào phản ứng.
+Actions and events allow a DSL to express business behavior at the conceptual level instead of forcing authors to write technical plumbing. Readers can see how a request is validated, how state changes, which events are emitted, and which components react.
 
-Khi được mô hình hóa rõ ràng, các khai báo này hỗ trợ nhiều công việc: kiểm tra quy tắc trước khi chạy, sinh mã xử lý, tạo tài liệu luồng nghiệp vụ, xây dựng sơ đồ chuyển trạng thái và tạo test cho các tình huống thành công hoặc thất bại. Chúng cũng giúp nhóm phát triển trao đổi với chuyên gia nghiệp vụ bằng cùng một từ vựng.
+When clearly modeled, these declarations support many tasks: pre-runtime rule checking, handler code generation, business flow documentation, state-transition diagramming, and generating tests for success and failure scenarios. They also let developers collaborate with domain experts using a shared vocabulary.
 
-Một mô hình tốt luôn giữ được ý nghĩa của từng khái niệm: hành động thể hiện điều được yêu cầu hoặc thực hiện; sự kiện ghi nhận điều đã xảy ra; trạng thái cho biết tình hình hiện tại. Khi ba khái niệm này được biểu đạt nhất quán, DSL có nền tảng rõ ràng để mô tả quy trình và các quy tắc của miền.
+A solid model always preserves each concept's meaning: actions express what is requested or performed; events record what has happened; state indicates the current condition. When these three concepts are expressed consistently, the DSL has a clear foundation for describing domain workflows and rules.

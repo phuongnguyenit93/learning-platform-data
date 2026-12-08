@@ -1,72 +1,72 @@
-# Di chuyển container và cấu hình sang Alibaba Cloud ACK
+# Migrating Containers and Configurations to Alibaba Cloud ACK
 
-## 1. Bối cảnh và mục tiêu bài học
+## 1. Context and Lesson Objectives
 
-Một ứng dụng có thể đang chạy bằng Docker Compose trên máy ảo, container trên ECS, một Kubernetes cluster tự quản hoặc một hệ thống triển khai nội bộ. Khi chuyển sang **Alibaba Cloud Container Service for Kubernetes (ACK)**, nhóm không chỉ thay nơi chạy image: còn phải chuyển **cấu hình, danh tính, kết nối mạng, dữ liệu bền vững, cách triển khai, giám sát và quy trình vận hành**. Nếu bỏ sót một phần, pod có thể báo `Running` nhưng khách hàng vẫn không truy cập được API, file người dùng bị mất hoặc một tác vụ nền chạy trùng.
+An application may currently run via Docker Compose on a VM, containers on ECS, a self-managed Kubernetes cluster, or an internal deployment system. When migrating to **Alibaba Cloud Container Service for Kubernetes (ACK)**, the team does more than change where images run: they must also migrate **configurations, identities, networking, persistent data, deployment workflows, monitoring, and operational procedures**. Missing one piece can leave pods showing `Running` while customers still cannot reach the API, user files disappear, or background tasks run twice.
 
-Bài thuộc chương **Di chuyển hệ thống lên Alibaba Cloud** của module `CLOUD_PROVIDERS_ALIBABA`. Toàn bộ module giúp người học xây dựng, bảo vệ, vận hành và tối ưu ứng dụng trên Alibaba Cloud từ tài khoản/RAM, VPC, ECS, OSS, cơ sở dữ liệu tới container, serverless, sự kiện, giám sát và chi phí. Trong bài này, ACK là môi trường đích cho workload container; **dịch chuyển an toàn** là kết quả cần đạt, không phải chỉ chứng minh có thể tạo Deployment.
+This lesson belongs to the **Migrating Systems to Alibaba Cloud** chapter of the `CLOUD_PROVIDERS_ALIBABA` module. The full module helps learners build, secure, operate, and optimize applications on Alibaba Cloud from accounts/RAM, VPC, ECS, OSS, and databases to containers, serverless, events, monitoring, and cost. Here, ACK is the target environment for containerized workloads; **safe transition** is the goal, not merely proving you can create a Deployment.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Đánh giá khả năng di chuyển từ Docker/ECS/Compose hoặc Kubernetes tự quản sang ACK.
-2. Tách và lập kế hoạch cho các lớp **container image, Kubernetes workload, configuration, secret, network/ingress, storage, dữ liệu và CI/CD**.
-3. Chọn cách quản lý image trên Alibaba Cloud Container Registry (ACR), cấu hình cluster ACK, node pool, CNI, CSI, RAM/RBAC.
-4. Chuyển biến môi trường và file cấu hình sang **ConfigMap**, quản lý bí mật riêng bằng Secret/secret manager và RAM role cho pod qua RRSA khi phù hợp.
-5. Tạo manifest Deployment, Service và Ingress, kiểm tra probes, resource limits, mở rộng và phân quyền.
-6. Thiết kế di chuyển dữ liệu RDS/OSS/PV với backup, đồng bộ tăng dần, kiểm tra tính nhất quán và rollback.
-7. Lập kế hoạch cutover, đo RPO/RTO, kiểm thử trước/sau chuyển traffic, bảo vệ SLO và kiểm soát chi phí.
+1. Assess migration readiness from Docker/ECS/Compose or self-managed Kubernetes to ACK.
+2. Separate and plan layers for **container images, Kubernetes workloads, configuration, secrets, network/ingress, storage, data, and CI/CD**.
+3. Choose how to manage images on Alibaba Cloud Container Registry (ACR) and configure ACK clusters, node pools, CNI, CSI, RAM/RBAC.
+4. Move environment variables and config files to **ConfigMaps**, manage secrets separately via Secrets/secret managers, and assign RAM roles to pods via RRSA where appropriate.
+5. Author Deployment, Service, and Ingress manifests, checking probes, resource limits, scaling, and authorization.
+6. Design RDS/OSS/PV data migrations with backups, incremental sync, consistency verification, and rollback.
+7. Plan cutover, measure RPO/RTO, test before/after traffic switching, protect SLOs, and control costs.
 
-**Tình huống xuyên suốt:** hệ thống `commerce` có API Spring Boot `order-api` đang chạy trong Docker trên ECS; ứng dụng kết nối MySQL và lưu hóa đơn trên một thư mục của máy. Đích là ACK managed cluster, image ở ACR, dữ liệu có hệ thống quản lý riêng trên ApsaraDB RDS và OSS, API được công bố qua ALB Ingress. Tên tài nguyên, region và các ID trong bài là ví dụ; luôn thay theo môi trường được phép.
+**Running Scenario:** the `commerce` system has a Spring Boot API `order-api` running in Docker on ECS; the app connects to MySQL and saves invoices in a local directory on the host. The target is an ACK managed cluster, images in ACR, data managed separately on ApsaraDB RDS and OSS, and the API exposed through ALB Ingress. Resource names, regions, and IDs in this lesson are examples; always substitute values for your authorized environment.
 
-## 2. Hiểu phạm vi di chuyển và mức độ thay đổi
+## 2. Understanding Migration Scope and Degree of Change
 
-### 2.1. Container portability không đồng nghĩa application portability
+### 2.1. Container Portability Does Not Equal Application Portability
 
-OCI/Docker image có thể được đẩy sang ACR và kéo về ACK mà không đổi code trong nhiều trường hợp. Nhưng việc chạy được process trong container chưa chứng minh ứng dụng sẵn sàng vì những phụ thuộc ngoài image:
+An OCI/Docker image can often be pushed to ACR and pulled into ACK without changing code. Yet running the process inside a container does not prove the app is ready because of dependencies outside the image:
 
-| Thành phần ở nguồn | Câu hỏi cần trả lời | Đích trên ACK/Alibaba Cloud |
+| Source Component | Questions to Answer | Target on ACK / Alibaba Cloud |
 | --- | --- | --- |
-| Docker image | Kiến trúc CPU, runtime, tag, entrypoint có phù hợp? | ACR repository, image digest, ACK container |
-| `docker-compose.yml` hoặc scripts | Bao nhiêu process, replicas, health check, startup order? | Deployment/StatefulSet/Job/CronJob, Service |
-| Environment variables | Cái nào là config, cái nào là secret? | ConfigMap, Kubernetes Secret hoặc secret manager |
-| Local bind mount | Thư mục chứa dữ liệu bắt buộc hay cache tạm? | CSI PV/PVC, NAS, OSS hoặc chuyển sang DB/object storage |
-| MySQL container/DB cũ | RPO, schema, version, transaction, lượng dữ liệu? | ApsaraDB RDS hoặc DB riêng đã kiểm thử |
-| Port publishing | Có reverse proxy, TLS, public IP, domain? | Service, Ingress/ALB, DNS, TLS |
-| Docker network | Đường gọi tới DB/cache/payment API? | VPC/vSwitch, pod/service CIDR, security group, network policy |
-| Cron trên host | Có job nền tạo side effect không? | Kubernetes CronJob/Job, scheduler có kiểm soát |
-| Registry credential | ACK kéo private image bằng quyền nào? | ACR password-free helper hoặc `imagePullSecrets` |
-| IAM/secret | Credential cloud có đang nằm trong image/host? | RAM/RRSA/STS, KMS hoặc secret manager |
-| Logs và metrics | Trước đây đọc log file hoặc host metrics? | SLS, ARMS, CloudMonitor và ACK events |
-| CI/CD | Lệnh SSH vào máy hoặc `docker-compose up`? | Build/push image, Helm/Kustomize, GitOps/rollout |
+| Docker image | CPU architecture, runtime, tag, entrypoint suitable? | ACR repository, image digest, ACK container |
+| `docker-compose.yml` or scripts | How many processes, replicas, health checks, startup order? | Deployment/StatefulSet/Job/CronJob, Service |
+| Environment variables | Which are config and which are secrets? | ConfigMap, Kubernetes Secret, or secret manager |
+| Local bind mounts | Does the directory hold mandatory data or temp cache? | CSI PV/PVC, NAS, OSS, or move to DB/object storage |
+| Legacy MySQL container/DB | RPO, schema, version, transactions, data size? | ApsaraDB RDS or tested dedicated DB |
+| Port publishing | Reverse proxy, TLS, public IP, domain? | Service, Ingress/ALB, DNS, TLS |
+| Docker networks | Paths to DB/cache/payment APIs? | VPC/vSwitch, pod/service CIDRs, security groups, network policies |
+| Host cron | Any background jobs causing side effects? | Kubernetes CronJob/Job, controlled scheduler |
+| Registry credentials | What rights does ACK use to pull private images? | ACR password-free helper or `imagePullSecrets` |
+| IAM/secrets | Are cloud credentials embedded in images/hosts? | RAM/RRSA/STS, KMS, or secret manager |
+| Logs and metrics | Previously read log files or host metrics? | SLS, ARMS, CloudMonitor, and ACK events |
+| CI/CD | SSH into host or `docker-compose up`? | Image build/push, Helm/Kustomize, GitOps/rollout |
 
-### 2.2. Ba nguồn di chuyển phổ biến
+### 2.2. Three Common Migration Sources
 
-**A. Docker hoặc Docker Compose trên một/nhiều ECS.** Phải chuyển định nghĩa process sang Kubernetes resource, tìm dữ liệu nằm trong writable layer/bind mount, bỏ giả định một host có IP cố định. Thứ tự `depends_on` không tương đương readiness giữa các dịch vụ.
+**A. Docker or Docker Compose on one or more ECS instances.** You must translate process definitions into Kubernetes resources, find data hidden in writable layers/bind mounts, and remove assumptions of a fixed host IP. Compose `depends_on` ordering does not equal Kubernetes service readiness.
 
-**B. Kubernetes tự quản/on-premises.** Có thể tái sử dụng nhiều manifest, Helm chart và policy. Nhưng phải đánh giá API versions, storage provisioner, ingress controller, CRDs, cloud load balancer integration, CNI, CSI, RBAC, namespace, cluster add-ons và khác biệt giữa các Kubernetes versions.
+**B. Self-managed / on-premises Kubernetes.** Many manifests, Helm charts, and policies can be reused. However, you must evaluate API versions, storage provisioners, ingress controllers, CRDs, cloud load balancer integration, CNI, CSI, RBAC, namespaces, cluster add-ons, and Kubernetes version differences.
 
-**C. Container platform khác hoặc nhiều cluster.** Cần export cấu hình theo phương pháp được hỗ trợ rồi chuyển sang biểu diễn Kubernetes khai báo. Không mặc định công cụ migration có thể chuyển toàn bộ features của nền tảng nguồn sang ACK một-một.
+**C. Another container platform or multiple clusters.** Configuration must be exported via supported tools and translated into declarative Kubernetes manifests. Never assume a migration tool maps every source platform feature one-to-one onto ACK.
 
-### 2.3. Chọn chiến lược
+### 2.3. Choosing a Strategy
 
-| Phương án | Khi phù hợp | Ưu điểm | Rủi ro |
+| Option | When Suitable | Pros | Risks |
 | --- | --- | --- | --- |
-| **Rehost container** | Image đã phù hợp, app stateless, ít phụ thuộc host | Di chuyển nhanh, ít sửa code | Mang theo cấu hình lỗi/secret, phụ thuộc filesystem |
-| **Replatform** | Muốn dùng ACK/RDS/OSS/ACR, app cần thay cách lưu config/data | Tăng vận hành tự động, tách trách nhiệm | Phải kiểm thử dependency và data migration |
-| **Refactor một phần** | Ứng dụng cần externalize session, queue, local files | Giảm rủi ro khi scale/rollback | Thay đổi nghiệp vụ, cần contract tests |
-| **Parallel run + cutover** | Cần rollback nhanh và kiểm thử traffic thực | Có môi trường đích sẵn sàng trước switch | Tốn tài nguyên đôi, phức tạp đồng bộ data |
-| **Backup/restore cluster** | Kubernetes tự quản có khả năng backup/restore tương thích | Tận dụng Kubernetes resources/PV backups | Hạn chế CNI/CSI/version/add-on, phải kiểm tra restore |
+| **Rehost container** | Image already fits, app is stateless, minimal host ties | Fast move, minimal code changes | Carries over bad configs/secrets, filesystem ties |
+| **Replatform** | Want ACK/RDS/OSS/ACR; app needs config/data storage updates | More automation, clearer separation of duties | Requires testing dependencies and data migration |
+| **Partial refactor** | App needs externalized sessions, queues, local files | Lowers scaling/rollback risks | Business changes, needs contract tests |
+| **Parallel run + cutover** | Need fast rollback and real-traffic testing | Target ready before switch | Double resource costs, complex data sync |
+| **Cluster backup/restore** | Self-managed Kubernetes with compatible backup/restore | Reuses Kubernetes resources/PV backups | CNI/CSI/version/add-on limits; must test restore |
 
-Không cố “lift-and-shift” các dữ liệu ghi trên local disk sang một Deployment stateless rồi scale thành nhiều replica: các pod có thể ở node khác, dữ liệu không chia sẻ hoặc mất khi thay pod.
+Never "lift-and-shift" writes to local disk into a stateless Deployment and scale to multiple replicas: pods can land on different nodes, leaving data unshared or lost when pods reschedule.
 
-## 3. Kiến trúc đích tham chiếu
+## 3. Target Reference Architecture
 
 ```mermaid
 flowchart LR
     User[Client] --> DNS[DNS / WAF]
     DNS --> ALB[ALB Ingress]
     ALB --> SVC[Service order-api]
-    subgraph ACK[ACK cluster trên VPC]
+    subgraph ACK[ACK cluster in VPC]
       SVC --> POD1[Spring Boot Pod A]
       SVC --> POD2[Spring Boot Pod B]
       CM[ConfigMap] -. config .-> POD1
@@ -86,28 +86,28 @@ flowchart LR
     GIT[GitOps / Helm / Kustomize] --> ACK
 ```
 
-Đây là **kiến trúc logic**: kết nối thật phụ thuộc VPC, vSwitch, CNI, region, RAM role, ingress add-ons, TLS và rule cụ thể. ALB Ingress cần **ALB Ingress Controller** và cấu hình `AlbConfig`/IngressClass tương ứng; không phải mọi ACK cluster mới đều có sẵn public ALB.
+This is a **logical architecture**: real connectivity depends on VPC, vSwitch, CNI, region, RAM roles, ingress add-ons, TLS, and specific rules. ALB Ingress requires the **ALB Ingress Controller** and corresponding `AlbConfig`/IngressClass setup; not every fresh ACK cluster comes with a public ALB pre-provisioned.
 
-Đối với môi trường production, cần tách cụm/node pool hoặc namespace theo yêu cầu bảo mật, sử dụng private endpoint cho dịch vụ nội vùng khi hỗ trợ, IAM tối thiểu, quota, quan sát và cơ chế backup/DR.
+For production environments, isolate clusters/node pools or namespaces per security policy, use private endpoints for intra-region services where supported, apply least-privilege IAM, verify quotas, observability, and backup/DR mechanisms.
 
-## 4. Khảo sát nguồn trước khi tạo tài nguyên đích
+## 4. Surveying the Source Before Creating Target Resources
 
-### 4.1. Inventory kỹ thuật
+### 4.1. Technical Inventory
 
-Ghi nhận tối thiểu:
+Record at minimum:
 
-1. **Application:** mã nguồn, Java/JDK/Spring Boot version, cổng HTTP, liveness/readiness, startup time, shutdown, memory/GC, workload type.
-2. **Containers:** image name, digest, base image, CPU architecture (ví dụ `linux/amd64`, `linux/arm64`), Entrypoint/CMD, người dùng trong container, writable directories.
-3. **Dependencies:** MySQL/RDS, Redis/Tair, OSS/S3-compatible API, message broker, OAuth IdP, payment API, SMTP, DNS và private services.
-4. **Configuration:** env vars, config files, startup args, feature flags, certificate/truststore; đánh dấu bí mật.
-5. **Storage:** bind mounts, named volumes, database files, file uploads, retention, snapshot/backup, migration size, checksum.
-6. **Network:** public entrypoint, domains, TLS certs, LB/reverse proxy, ports, firewall, CIDR, outgoing IP allowlists.
-7. **Operations:** autoscaling, job schedules, alert, dashboards, backup, runbook, deploy/rollback, người chịu trách nhiệm.
-8. **Business constraints:** RPO, RTO, downtime window, peak traffic, dữ liệu khu vực, hợp đồng/tuân thủ.
+1. **Application:** source code, Java/JDK/Spring Boot version, HTTP port, liveness/readiness, startup time, shutdown, memory/GC, workload type.
+2. **Containers:** image name, digest, base image, CPU architecture (e.g., `linux/amd64`, `linux/arm64`), Entrypoint/CMD, container user, writable directories.
+3. **Dependencies:** MySQL/RDS, Redis/Tair, OSS/S3-compatible APIs, message brokers, OAuth IdP, payment APIs, SMTP, DNS, and private services.
+4. **Configuration:** env vars, config files, startup args, feature flags, certificates/truststores; flag all secrets.
+5. **Storage:** bind mounts, named volumes, database files, file uploads, retention, snapshots/backups, migration size, checksums.
+6. **Network:** public entrypoints, domains, TLS certs, LB/reverse proxies, ports, firewalls, CIDRs, outbound IP allowlists.
+7. **Operations:** autoscaling, job schedules, alerts, dashboards, backups, runbooks, deploy/rollback, owners.
+8. **Business constraints:** RPO, RTO, downtime window, peak traffic, regional data rules, contracts/compliance.
 
-### 4.2. Lệnh kiểm tra nguồn Docker (chỉ đọc)
+### 4.2. Docker Source Inspection Commands (Read-Only)
 
-Trên máy chủ **được phép quản trị**:
+On an **authorized admin host**:
 
 ```bash
 docker ps --format 'table {{.Names}}\t{{.Image}}\t{{.Ports}}\t{{.Status}}'
@@ -117,11 +117,11 @@ docker volume ls
 docker network ls
 ```
 
-`docker inspect` có thể chứa environment variables/credential nhạy cảm. Không chép nguyên output vào ticket hoặc log chung. Với Docker Compose, đọc `docker compose config` trong môi trường hạn chế quyền và không publish dữ liệu chứa secret. Kiểm tra mount của mỗi container và các dữ liệu **được ghi thực tế**, không chỉ danh sách volumes được khai báo.
+`docker inspect` may expose sensitive environment variables/credentials. Never paste raw output into shared tickets or logs. For Docker Compose, run `docker compose config` in a restricted environment and never publish output containing secrets. Inspect every container mount and where data is **actually written**, not just declared volumes.
 
-### 4.3. Lệnh kiểm tra nguồn Kubernetes (chỉ đọc)
+### 4.3. Kubernetes Source Inspection Commands (Read-Only)
 
-Nếu nguồn là Kubernetes tự quản:
+If the source is self-managed Kubernetes:
 
 ```bash
 kubectl --context source-cluster get nodes -o wide
@@ -132,79 +132,79 @@ kubectl --context source-cluster get storageclass
 kubectl --context source-cluster api-resources
 ```
 
-Lệnh xuất tất cả resource bằng `kubectl get -o yaml` có thể bao gồm Secret, endpoint và metadata nội bộ. Nếu cần lưu manifest để migration, bỏ các trường động như `status`, `resourceVersion`, `uid`, `managedFields` và những annotation/identity phụ thuộc cluster. **Không copy nguyên Secret YAML giữa môi trường**: giá trị có thể là base64 của thông tin nhạy cảm, không phải mã hóa an toàn.
+Exporting all resources with `kubectl get -o yaml` can include Secrets, endpoints, and internal metadata. When saving manifests for migration, strip dynamic fields like `status`, `resourceVersion`, `uid`, `managedFields`, and cluster-bound annotations/identities. **Never copy Secret YAML verbatim across environments**: values are base64-encoded sensitive data, not secure encryption.
 
-### 4.4. Báo cáo chênh lệch nguồn → đích
+### 4.4. Source → Target Gap Report
 
-| Thành phần | Nguồn | ACK đích | Việc cần xử lý |
+| Component | Source | Target ACK | Work Required |
 | --- | --- | --- | --- |
-| Image | Docker Hub/private registry | ACR private repository | Copy/rebuild, digest và quyền pull |
-| Runtime | Docker Compose 1 host | Deployment nhiều pod | Remove host assumptions |
-| Config | `.env` file | ConfigMap + Secret manager | Tách secret/config, version hóa |
-| File upload | `/data/uploads` trên ECS | OSS bucket + DB object key | Copy + checksum + đổi code adapter |
-| MySQL | Container/VM | RDS MySQL | Full + incremental sync/PITR và cutover |
-| Nginx public | Host `:443` | ALB Ingress + TLS | Chuyển route/cert/DNS |
-| Cron | Host cron | Kubernetes CronJob | Chống chạy đồng thời hai môi trường |
-| Metrics/log | Host files | SLS/ARMS/CloudMonitor | Thay log pipeline, alert/dashboard |
+| Image | Docker Hub/private registry | ACR private repository | Copy/rebuild, pin digest, and set pull permissions |
+| Runtime | Single-host Docker Compose | Multi-pod Deployment | Remove host assumptions |
+| Config | `.env` file | ConfigMap + Secret manager | Separate secrets/config, version control |
+| File uploads | `/data/uploads` on ECS | OSS bucket + DB object key | Copy + checksum + update code adapter |
+| MySQL | Container/VM | RDS MySQL | Full + incremental sync/PITR and cutover |
+| Public Nginx | Host `:443` | ALB Ingress + TLS | Migrate routes/certs/DNS |
+| Cron | Host cron | Kubernetes CronJob | Prevent simultaneous runs across both environments |
+| Metrics/logs | Host files | SLS/ARMS/CloudMonitor | Replace log pipeline, alerts/dashboards |
 
-## 5. Kiểm tra tính sẵn sàng của môi trường ACK
+## 5. Checking ACK Environment Readiness
 
-### 5.1. Region, VPC, vSwitch và IP
+### 5.1. Region, VPC, vSwitch, and IP Planning
 
-- Chọn **region** theo vị trí người dùng/dữ liệu, kết nối mạng, năng lực sản phẩm và yêu cầu tuân thủ.
-- Chọn VPC/vSwitch đủ CIDR cho node, pod IP/ENI tùy CNI và khả năng mở rộng; tránh CIDR trùng với on-premises hoặc VPC sẽ kết nối qua CEN/VPN.
-- Phân bố node pool ở nhiều AZ nếu mục tiêu HA yêu cầu; kiểm tra zone availability của ECS instance type, RDS và ALB.
-- Dùng security group, NetworkPolicy và đường private tương ứng với dependency; **private route không thay authorization**.
-- Nếu cần duy trì truy cập on-prem trong thời kỳ song song, chuẩn bị CEN, VPN Gateway/Express Connect hoặc tuyến khác đã phê duyệt và đo latency.
+- Select **region** by user/data location, network connectivity, product capabilities, and compliance.
+- Size VPC/vSwitch CIDRs for nodes, pod IPs/ENIs per CNI, and future growth; avoid overlapping CIDRs with on-premises or VPCs peering over CEN/VPN.
+- Spread node pools across multiple AZs if HA requires it; check zone availability for ECS instance types, RDS, and ALB.
+- Apply security groups, NetworkPolicies, and private routes per dependency; **private routing does not replace authorization**.
+- If on-premises access must stay up during parallel operation, set up CEN, VPN Gateway/Express Connect, or another approved link and measure latency.
 
-### 5.2. Node pool, Kubernetes version và runtime
+### 5.2. Node Pools, Kubernetes Version, and Runtime
 
-Chọn ACK cluster/node pool và Kubernetes version được nhà cung cấp hỗ trợ cho workload và add-ons. Kubernetes từ nhánh 1.24 không còn Docker built-in runtime như `dockershim`; container image OCI thường vẫn có thể chạy trên containerd nếu image và runtime configuration phù hợp. Không gắn migration với việc copy `/var/lib/docker` từ host cũ vào node ACK.
+Choose an ACK cluster/node pool and Kubernetes version supported by Alibaba Cloud for your workloads and add-ons. From Kubernetes 1.24 onward, built-in Docker runtime (`dockershim`) is gone; OCI container images typically still run on containerd when image and runtime configs match. Never tie migration to copying `/var/lib/docker` from an old host onto ACK nodes.
 
-Kiểm tra:
+Verify:
 
-- Node allocatable CPU/RAM, reserved resources và quota ECS.
-- Khả năng pull image từ ACR trong VPC, DNS và kết nối registry.
-- CNI (ví dụ Terway hoặc Flannel) và giới hạn liên quan; cách ALB Ingress hoạt động với `ClusterIP`/`NodePort` phụ thuộc network plugin.
-- CSI storage plugin và StorageClass, AZ binding, access modes, backup/restore PV.
-- Metrics API/HPA, node scaling, SLS/ARMS/CloudMonitor add-ons.
-- CoreDNS, NTP, registry, OIDC/RRSA, CSI/ALB controllers được cài và hoạt động.
+- Node allocatable CPU/RAM, reserved resources, and ECS quotas.
+- Image pulls from ACR inside the VPC, DNS, and registry connectivity.
+- CNI (e.g., Terway or Flannel) and its constraints; how ALB Ingress works with `ClusterIP`/`NodePort` depends on the network plugin.
+- CSI storage plugins and StorageClasses, AZ binding, access modes, PV backup/restore.
+- Metrics API/HPA, node autoscaling, SLS/ARMS/CloudMonitor add-ons.
+- CoreDNS, NTP, registry, OIDC/RRSA, CSI/ALB controllers installed and healthy.
 
-### 5.3. RAM và RBAC là hai lớp khác nhau
+### 5.3. RAM and RBAC Are Two Separate Layers
 
-Trong ACK, **RAM** kiểm soát việc truy cập OpenAPI và tài nguyên cloud; **Kubernetes RBAC** quyết định người dùng/role làm gì trên Deployment, Secret, Service, Ingress trong cluster. Người có RAM quyền xem cluster chưa chắc có RBAC tạo Deployment trong namespace.
+In ACK, **RAM** controls OpenAPI access and cloud resources; **Kubernetes RBAC** determines what users/roles can do to Deployments, Secrets, Services, and Ingresses inside the cluster. A RAM user authorized to view a cluster may lack Kubernetes RBAC to create a Deployment in a namespace.
 
-Nên tách:
+Separate roles:
 
-| Danh tính | Quyền được cấp | Không nên cấp |
+| Identity | Permissions Granted | Should Not Grant |
 | --- | --- | --- |
-| CI build | Push image đúng ACR repository | Toàn quyền ACK và RDS production |
-| GitOps deploy role | Cập nhật workload/resource trong namespace đã duyệt | Đọc mọi Secret hoặc sửa cluster-wide policy |
-| ACK node role | Các API thiết yếu để node vận hành | Quyền truy cập mọi bucket dữ liệu |
-| Pod `order-api` | Quyền OSS/KMS/Cloud API cần thiết thông qua RRSA nếu phù hợp | AccessKey lâu dài hoặc quyền RAM admin |
-| DBA/migration operator | Quyền DTS/RDS và dữ liệu trong window | Truy cập production vô hạn sau cutover |
-| Incident/on-call | Quyền xem metric/log và hành động rollback được phê duyệt | Thay đổi policy toàn account không kiểm soát |
+| CI build | Push images to specific ACR repo | Full ACK and production RDS access |
+| GitOps deploy role | Update workloads/resources in approved namespace | Read all Secrets or edit cluster-wide policies |
+| ACK node role | Essential APIs for node operations | Access to all data buckets |
+| `order-api` Pod | Required OSS/KMS/Cloud API permissions via RRSA if suitable | Long-lived AccessKeys or RAM admin |
+| DBA/migration operator | DTS/RDS and data access during window | Unlimited post-cutover production access |
+| Incident/on-call | View metrics/logs and approved rollback actions | Uncontrolled account-wide policy edits |
 
-## 6. Chuẩn bị image để di chuyển sang ACR
+## 6. Preparing Images for Migration to ACR
 
-### 6.1. Kiểm tra khả năng chạy trong Kubernetes
+### 6.1. Kubernetes Readiness Check for Images
 
-Image tốt cho ACK nên:
+A good image for ACK should:
 
-1. **Không phụ thuộc host path cố định:** file bền vững ở PV/OSS/RDS; file tạm vào thư mục ghi được có giới hạn.
-2. **Không hardcode cấu hình môi trường:** DB host, OSS endpoint, region và feature flag được inject khi deploy.
-3. **Không đóng gói secret trong image:** AccessKey, DB password, private key và token không đưa vào Dockerfile/layer.
-4. **Hỗ trợ SIGTERM:** Spring Boot server dừng nhận request mới và chờ request đang xử lý trong `terminationGracePeriodSeconds`.
-5. **Có health endpoints:** readiness chỉ PASS khi có thể phục vụ traffic theo hợp đồng; liveness phản ánh process không thể phục hồi mà không gây restart storm.
-6. **Có CPU/memory baseline:** dùng JVM container awareness, đặt requests/limits và kiểm thử OOM/GC.
-7. **Chạy non-root** nếu app và thư viện hỗ trợ; không yêu cầu `privileged`, mount Docker socket hoặc host network.
+1. **Not rely on fixed host paths:** persistent files go to PV/OSS/RDS; temp files go to bounded writable paths.
+2. **Not hardcode environment config:** inject DB hosts, OSS endpoints, regions, and feature flags at deploy time.
+3. **Not bake secrets into images:** keep AccessKeys, DB passwords, private keys, and tokens out of Dockerfiles/layers.
+4. **Handle SIGTERM:** Spring Boot stops accepting new requests and drains in-flight work within `terminationGracePeriodSeconds`.
+5. **Expose health endpoints:** readiness passes only when ready to serve traffic per contract; liveness reflects unrecoverable processes without triggering restart storms.
+6. **Have CPU/memory baselines:** use container-aware JVM settings, set requests/limits, and test OOM/GC.
+7. **Run non-root** where supported by app and libraries; do not require `privileged`, Docker socket mounts, or host networking.
 
-### 6.2. Ví dụ Dockerfile multi-stage Spring Boot
+### 6.2. Multi-Stage Spring Boot Dockerfile Example
 
-Giả định repository có `pom.xml` và dùng Maven; thay version JDK theo dự án và base image đã được phê duyệt:
+Assuming a repository with `pom.xml` and Maven; adjust the JDK version and approved base images for your project:
 
 ```dockerfile
-# Ví dụ minh họa; pin digest trong môi trường có yêu cầu provenance cao.
+# Illustrative example; pin digests in high-provenance environments.
 FROM maven:3.9-eclipse-temurin-21 AS build
 WORKDIR /workspace
 COPY pom.xml ./
@@ -222,37 +222,37 @@ EXPOSE 8080
 ENTRYPOINT ["java", "-XX:MaxRAMPercentage=70", "-jar", "/app/app.jar"]
 ```
 
-Đây là **mẫu tham khảo**, không phải bằng chứng build đã chạy: nếu project có nhiều `*.jar`, Spring Boot repackage khác cấu trúc hoặc image base không có các Linux utilities tương ứng, cần sửa Dockerfile. CI nên chạy test và security scan trước khi build release; `-DskipTests` trong ví dụ giúp tách bước build image khỏi bước test đã thực hiện ở pipeline, không có nghĩa nên bỏ kiểm thử.
+This is a **reference template**, not proof of a tested build: if the project produces multiple `*.jar` files, uses custom Spring Boot repackaging, or lacks Linux utilities in the base image, adapt the Dockerfile. CI should run tests and security scans before building release images; `-DskipTests` here merely separates image packaging from an earlier pipeline test stage, not a suggestion to skip testing.
 
-Nếu app dùng temp files mà container chạy `readOnlyRootFilesystem`, cần mount `emptyDir` vào vị trí ghi tương ứng. Không đổi người dùng từ root sang non-root mà chưa kiểm tra quyền đọc certificate/truststore và volume.
+If the app writes temp files while running with `readOnlyRootFilesystem`, mount an `emptyDir` at the required write path. Never switch from root to non-root without checking permissions on certificates/truststores and mounted volumes.
 
-### 6.3. Đưa image sang ACR
+### 6.3. Pushing Images to ACR
 
-Các bước khái niệm:
+Conceptual steps:
 
-1. Tạo ACR instance/repository đúng region/account, thiết lập private access và lifecycle/retention.
-2. Cấu hình quyền RAM cho CI push, quyền pull cho ACK; lựa chọn network path tới registry.
-3. Build image theo kiến trúc node (`linux/amd64` hoặc `linux/arm64`), scan và ghi SBOM/provenance khi quy trình yêu cầu.
-4. Tag bằng version hoặc commit SHA bất biến; **ghi image digest** được registry trả về.
-5. Push image tới ACR và thử pull từ một workload test trên ACK.
+1. Create an ACR instance/repository in the target region/account with private access and lifecycle/retention rules.
+2. Configure RAM push permissions for CI, pull permissions for ACK, and network routing to the registry.
+3. Build images matching node architecture (`linux/amd64` or `linux/arm64`), scan, and generate SBOM/provenance as required.
+4. Tag with immutable version or commit SHA; **record the image digest** returned by the registry.
+5. Push the image to ACR and test pulling it from an ACK test workload.
 
-Lệnh minh họa; domain ACR phải thay bằng endpoint **đúng instance/region của bạn**:
+Illustrative commands; replace the ACR domain with **your actual instance/region endpoint**:
 
 ```bash
 docker build -t order-api:2026.11.29 .
 
-# Đăng nhập registry bằng credential ngắn hạn/cơ chế đã được phê duyệt.
-# Không lưu password trực tiếp trong script hay CLI history.
+# Log into the registry using short-lived credentials/approved mechanism.
+# Never store passwords in scripts or CLI history.
 docker tag order-api:2026.11.29 \
   registry.example.invalid/commerce/order-api:2026.11.29
 docker push registry.example.invalid/commerce/order-api:2026.11.29
 ```
 
-Không dùng `latest` như nguồn sự thật cho rollout/rollback. Có thể tham chiếu `image@sha256:<digest>` trong manifests, hoặc tag bất biến kèm policy ngăn ghi đè.
+Never rely on `latest` as the source of truth for rollouts/rollbacks. Reference `image@sha256:<digest>` in manifests, or use immutable tags enforced against overwrites.
 
-### 6.4. ACK kéo image private bằng cách nào?
+### 6.4. How Does ACK Pull Private Images?
 
-Theo tài liệu ACR cập nhật tháng 11/2026, **password-free helper** có giới hạn theo phiên bản cluster và loại ACR instance. Với cross-account, cần cả network connectivity và phân quyền cross-account. Nếu phiên bản/edition không hỗ trợ password-free pull, sử dụng `imagePullSecrets` được quản lý/rotation an toàn:
+Per ACR documentation updated November 2026, the **password-free helper** has restrictions based on cluster version and ACR instance edition. Cross-account pulls require both network connectivity and cross-account authorization. When password-free pull is unsupported for your version/edition, use safely managed/rotated `imagePullSecrets`:
 
 ```yaml
 apiVersion: v1
@@ -264,53 +264,53 @@ imagePullSecrets:
   - name: acr-pull
 ```
 
-Đoạn này **không tạo** Secret `acr-pull`; Secret phải được cấp từ quy trình quản lý credential riêng. Không commit Docker registry password hoặc YAML Secret có base64 credential vào Git. Cơ chế **RRSA cho pod gọi Alibaba Cloud APIs** và cơ chế **kubelet/image-pull credential** là hai đường cần xác nhận riêng, dù một số thành phần credential-helper có thể hỗ trợ RRSA.
+This snippet **does not create** Secret `acr-pull`; that Secret must come from a separate credential-management workflow. Never commit Docker registry passwords or base64-credential Secret YAMLs to Git. **RRSA for pods calling Alibaba Cloud APIs** and **kubelet/image-pull credentials** are two distinct paths to verify separately, even though some credential-helper components can leverage RRSA.
 
-## 7. Chuyển Docker Compose sang Kubernetes resources
+## 7. Translating Docker Compose to Kubernetes Resources
 
-Compose giúp chạy nhiều container trên một host hoặc runtime riêng; Kubernetes đưa các workload vào scheduler, Service discovery và controllers. Không có ánh xạ 1:1 cho mọi directive.
+Compose runs multiple containers on a single host or dedicated runtime; Kubernetes schedules workloads across nodes with Service discovery and controllers. Not every directive has a 1:1 mapping.
 
-| Docker/Compose | Cách chuyển phù hợp | Điểm cần lưu ý |
+| Docker/Compose | Appropriate Translation | Key Caveats |
 | --- | --- | --- |
-| `services.order-api.image` | Deployment container image | Tag/digest và pull permission |
-| `ports: "8080:8080"` | Container port + Service + Ingress | Không mở public NodePort theo thói quen |
-| `environment` | ConfigMap/Secret hoặc external secret source | Không nhúng mật khẩu trong Git |
-| `volumes: ./uploads:/data` | PVC/OSS/NAS hoặc bỏ state khỏi pod | StorageClass/AZ/access mode/data migration |
-| `depends_on` | Readiness, startup probes, retry/backoff | Không bảo đảm mọi dependency luôn sẵn sàng |
-| `restart: always` | Deployment controller và kubelet behavior | Chú ý crash loops, không thay liveness |
-| `healthcheck` | Startup/readiness/liveness probes | Chia đúng loại probe |
-| `deploy.replicas` | Deployment replicas/HPA | Check stateless + DB pool capacity |
-| `networks` | Service DNS, namespace, NetworkPolicy, VPC/SG | Không cho rằng namespace chặn network mặc định |
-| Cron/script `scheduler` | CronJob/Job hoặc dịch vụ scheduler khác | Chống trùng job trong migration |
-| `secrets` | Secret/external secret/CSI | Base64 không phải encryption |
-| `logging` | stdout/stderr + collector SLS | Rotate/index/retention và secret redaction |
+| `services.order-api.image` | Deployment container image | Tags/digests and pull permissions |
+| `ports: "8080:8080"` | Container port + Service + Ingress | Do not expose public NodePorts by habit |
+| `environment` | ConfigMap/Secret or external secret source | Never embed passwords in Git |
+| `volumes: ./uploads:/data` | PVC/OSS/NAS or externalize state from pod | StorageClass/AZ/access modes/data migration |
+| `depends_on` | Readiness, startup probes, retries/backoff | Does not guarantee all dependencies stay ready |
+| `restart: always` | Deployment controller and kubelet behavior | Watch for crash loops; does not replace liveness |
+| `healthcheck` | Startup/readiness/liveness probes | Pick the right probe semantics |
+| `deploy.replicas` | Deployment replicas/HPA | Verify statelessness + DB pool capacity |
+| `networks` | Service DNS, namespaces, NetworkPolicy, VPC/SG | Do not assume namespaces block traffic by default |
+| Cron/script `scheduler` | CronJob/Job or external scheduler service | Prevent duplicate runs during migration |
+| `secrets` | Secret/external secrets/CSI | Base64 is not encryption |
+| `logging` | stdout/stderr + SLS collector | Rotation/indexing/retention and secret redaction |
 
-### 7.1. Phân loại workload trước khi viết manifest
+### 7.1. Classifying Workloads Before Writing Manifests
 
-- **Deployment:** API stateless và worker có thể thay pod tương đối linh hoạt.
-- **StatefulSet:** cần identity/network/storage bền vững theo pod; phù hợp với một số stateful systems, nhưng phải có storage/backup phù hợp.
-- **Job:** công việc chạy một lần đến khi hoàn thành.
-- **CronJob:** công việc theo lịch; đánh giá concurrency, deadline và idempotency.
-- **DaemonSet:** agent cần chạy trên các node theo chính sách.
+- **Deployment:** stateless APIs and workers whose pods can be replaced flexibly.
+- **StatefulSet:** requires stable pod identity/network/storage; suitable for certain stateful systems only with proper storage/backups.
+- **Job:** run-to-completion tasks.
+- **CronJob:** scheduled tasks; evaluate concurrency policies, deadlines, and idempotency.
+- **DaemonSet:** agents that must run on nodes per policy.
 
-Không đưa MySQL container production vào một Deployment stateless chỉ vì trên Compose nó là một `service`. Với dữ liệu cần RPO/RTO, cân nhắc dịch vụ managed RDS hoặc stateful architecture có operator/backup được kiểm chứng.
+Never drop a production MySQL container into a stateless Deployment just because it was a `service` in Compose. For data requiring RPO/RTO, use managed RDS or a stateful architecture with proven operators and backups.
 
-## 8. ConfigMap, Secret và danh tính workload
+## 8. ConfigMaps, Secrets, and Workload Identity
 
-### 8.1. Tách configuration theo độ nhạy
+### 8.1. Separating Configuration by Sensitivity
 
-| Dữ liệu | Nên đặt ở đâu? | Vì sao |
+| Data | Where to Place | Why |
 | --- | --- | --- |
-| `SPRING_PROFILES_ACTIVE`, log level, service port | ConfigMap/Helm values không nhạy cảm | Dễ version hóa theo môi trường |
-| Feature flags không nhạy cảm | ConfigMap hoặc feature-flag service | Cho phép thay đổi có audit |
-| RDS endpoint private, OSS bucket name | ConfigMap hoặc cấu hình quản lý tập trung | Không nhất thiết là secret nhưng cần đúng region/môi trường |
-| RDS password, OAuth client secret, signing key | Secrets Manager/KMS và Kubernetes Secret được bảo vệ | Không lộ qua image/Git/log |
-| Cloud API credential | RAM role + STS qua RRSA nếu phù hợp | Tránh AccessKey dài hạn |
-| TLS private key | Secret hoặc certificate service phù hợp | Rotate và giới hạn ai đọc |
+| `SPRING_PROFILES_ACTIVE`, log level, service port | Non-sensitive ConfigMap/Helm values | Easy to version per environment |
+| Non-sensitive feature flags | ConfigMap or feature-flag service | Auditable updates |
+| Private RDS endpoint, OSS bucket name | ConfigMap or centralized config | Not necessarily secret, but must match region/env |
+| RDS password, OAuth client secret, signing key | Secrets Manager/KMS and protected Kubernetes Secret | Kept out of images/Git/logs |
+| Cloud API credentials | RAM role + STS via RRSA if applicable | Avoids long-lived AccessKeys |
+| TLS private keys | Secret or certificate service | Rotatable with restricted read access |
 
-**Không lưu secret dưới dạng plaintext trong Git**. Kubernetes Secret mặc định chứa giá trị **base64-encoded**, không phải mã hóa đầu cuối; cần bật tính năng mã hóa/kiểm soát etcd và RBAC theo cấu hình cluster, đồng thời cân nhắc integration với Alibaba Cloud KMS/Secrets Manager.
+**Never store plaintext secrets in Git.** Kubernetes Secrets store values **base64-encoded** by default, not end-to-end encrypted; enable etcd encryption and strict RBAC per cluster config, and integrate with Alibaba Cloud KMS/Secrets Manager.
 
-### 8.2. ConfigMap Spring Boot ví dụ
+### 8.2. Example Spring Boot ConfigMap
 
 ```yaml
 apiVersion: v1
@@ -326,11 +326,11 @@ data:
   APP_OSS_REGION: "ap-southeast-1"
 ```
 
-Các key `APP_OSS_BUCKET` và `APP_OSS_REGION` chỉ có tác dụng nếu ứng dụng của bạn đã được lập trình đọc chúng. Spring Boot tự đọc các biến cấu hình chuẩn như `SPRING_PROFILES_ACTIVE`; không nên giả định mọi tên `APP_*` đều tự ánh xạ vào client OSS.
+Keys like `APP_OSS_BUCKET` and `APP_OSS_REGION` only take effect if your application is coded to read them. Spring Boot natively reads standard properties like `SPRING_PROFILES_ACTIVE`; do not assume arbitrary `APP_*` variables auto-bind to the OSS client.
 
-### 8.3. Secret reference trong Deployment
+### 8.3. Secret References in a Deployment
 
-Giả định controller/secret manager đã tạo Secret `order-api-db` trong namespace `commerce` với keys `username` và `password`. Pod có thể tham chiếu mà không đưa nội dung bí mật vào manifest:
+Assuming a controller/secret manager created Secret `order-api-db` in namespace `commerce` with keys `username` and `password`, pods can reference them without putting secrets in the manifest:
 
 ```yaml
 env:
@@ -346,27 +346,27 @@ env:
         key: password
 ```
 
-Đây là **đoạn container spec**, không phải file resource đứng độc lập. Nếu Secret chưa tồn tại, pod có thể không start được. Khi cập nhật ConfigMap/Secret được inject qua env variables, **pod đang chạy không tự nhận giá trị env mới**; cần restart/rolling update theo runbook. Với ConfigMap mounted dưới dạng volume, cơ chế cập nhật file khác với env, nhưng ứng dụng cũng phải có cách reload nếu muốn thay đổi hiệu lực mà không restart.
+This is a **container spec snippet**, not a standalone resource file. If the Secret does not exist yet, pods fail to start. When updating ConfigMaps/Secrets injected as environment variables, **running pods do not pick up new env values automatically**; perform a restart/rolling update per runbook. Volume-mounted ConfigMaps update files differently, yet the app must still support reloading if changes are expected without restarting.
 
-Không dùng `kubectl create secret ... --from-literal=password=...` trong transcript chia sẻ nếu password dễ lọt vào shell history. Ưu tiên secret synchronization có RBAC/rotation và audit.
+Avoid running `kubectl create secret ... --from-literal=password=...` in shared terminals where passwords leak into shell history. Prefer secret synchronization with RBAC/rotation and audit logging.
 
-### 8.4. RRSA thay cho node-wide credentials
+### 8.4. RRSA Instead of Node-Wide Credentials
 
-Alibaba Cloud ACK hỗ trợ **RAM Roles for Service Accounts (RRSA)** theo cluster/version đủ điều kiện. Workload ServiceAccount lấy OIDC token, gọi `AssumeRoleWithOIDC` để nhận STS credential scoped theo RAM role. Khác với dùng shared Worker RAM role, RRSA giúp phân quyền theo pod/service account và tránh để mọi pod trên node dùng cùng quyền cloud.
+Alibaba Cloud ACK supports **RAM Roles for Service Accounts (RRSA)** on eligible clusters/versions. A workload ServiceAccount obtains an OIDC token and calls `AssumeRoleWithOIDC` to receive STS credentials scoped to its RAM role. Unlike sharing a Worker RAM role across nodes, RRSA enforces per-pod/ServiceAccount permissions and prevents every pod on a node from inheriting broad cloud privileges.
 
-Trước khi dùng:
+Before enabling:
 
-1. Bật RRSA/OIDC trên cluster được hỗ trợ.
-2. Tạo RAM role có trust policy giới hạn OIDC provider, audience và subject `system:serviceaccount:commerce:order-api`.
-3. Cấp OSS/KMS/Cloud API permissions tối thiểu cho role; không cho phép `oss:*` trên mọi bucket.
-4. Liên kết role với đúng Kubernetes ServiceAccount theo tài liệu ACK, kiểm tra STS refresh.
-5. Thử một pod có cùng role đọc object được phép và không đọc được bucket ngoài phạm vi.
+1. Enable RRSA/OIDC on a supported cluster.
+2. Create a RAM role whose trust policy restricts the OIDC provider, audience, and subject `system:serviceaccount:commerce:order-api`.
+3. Grant least-privilege OSS/KMS/Cloud API permissions to the role; avoid `oss:*` across all buckets.
+4. Bind the role to the target Kubernetes ServiceAccount per ACK docs and verify STS token refresh.
+5. Test that a pod with that role can read authorized objects and gets denied on out-of-scope buckets.
 
-Không ghi role ARN hoặc annotation template tùy ý mà không đối chiếu SDK/cluster addon: cách cấu hình liên kết RRSA có thể khác theo cách ACK được khởi tạo. Với ứng dụng Spring Boot, cần Alibaba Cloud SDK hỗ trợ credential provider chain/OIDC phù hợp; không tự cấp AccessKey thủ công từ RAM user.
+Never invent role ARNs or annotation formats without checking SDK/cluster add-on docs: RRSA binding configuration can vary with how ACK was provisioned. Spring Boot apps require an Alibaba Cloud SDK supporting the appropriate OIDC credential provider chain; do not manually provision static RAM user AccessKeys.
 
-## 9. Manifest mẫu: Deployment và Service cho `order-api`
+## 9. Sample Manifests: Deployment and Service for `order-api`
 
-Giả định trước khi chạy: namespace `commerce`, ServiceAccount `order-api`, ConfigMap `order-api-config`, Secret `order-api-db` và image private ACR đã tồn tại; cluster được cấu hình đúng mạng và quyền.
+Prerequisites before applying: namespace `commerce`, ServiceAccount `order-api`, ConfigMap `order-api-config`, Secret `order-api-db`, and the private ACR image already exist; cluster networking and permissions are configured.
 
 ```yaml
 apiVersion: apps/v1
@@ -459,17 +459,17 @@ spec:
       targetPort: 8080
 ```
 
-### 9.1. Những điểm phải sửa trước khi dùng
+### 9.1. Items to Fix Before Use
 
-- `registry.example.invalid` và `rds-private.example.invalid` là **placeholder không thể kết nối**, phải thay bằng endpoint thật.
-- Kiểm tra namespace, database name, schema, feature flags, JWT issuer, TLS truststore, timezone và đường đi qua VPC.
-- Bật Spring Boot Actuator probes theo version ứng dụng; không mở tất cả management endpoints công khai.
-- `resources` là baseline minh họa, phải đo CPU/RAM/GC/connection pool bằng load test. `maxUnavailable: 0` chỉ hoạt động hiệu quả khi cluster có capacity cho `maxSurge: 1`.
-- Không gắn `version: v2` trong template rồi quên đổi khi image thay; có thể dùng label theo commit/image digest để quan sát.
-- Readiness phải phản ánh khả năng nhận traffic; liveness không nên tự restart toàn bộ pod khi DB có lỗi tạm thời.
-- `Service` chỉ tạo endpoint nội bộ; public exposure cần Ingress/ALB và network policy phù hợp.
+- `registry.example.invalid` and `rds-private.example.invalid` are **unreachable placeholders** and must be replaced with real endpoints.
+- Verify namespace, database name, schema, feature flags, JWT issuer, TLS truststore, timezone, and VPC path.
+- Enable Spring Boot Actuator probes matching your app version; do not expose all management endpoints publicly.
+- `resources` values are illustrative baselines; measure CPU/RAM/GC/connection pools via load tests. `maxUnavailable: 0` only rolls smoothly if the cluster has spare capacity for `maxSurge: 1`.
+- Do not hardcode `version: v2` in templates and forget to update it across releases; use commit/image digest labels for observability.
+- Readiness must reflect ability to serve traffic; liveness should not restart every pod on transient DB glitches.
+- A `Service` creates only an internal endpoint; public exposure needs Ingress/ALB and matching network policies.
 
-### 9.2. Lệnh áp dụng có kiểm soát
+### 9.2. Controlled Apply Commands
 
 ```bash
 kubectl config get-contexts
@@ -477,22 +477,22 @@ kubectl --context ack-lab -n commerce get serviceaccount order-api
 kubectl --context ack-lab -n commerce get configmap order-api-config
 kubectl --context ack-lab -n commerce get secret order-api-db
 
-# Chỉ validate schema/cấp quyền, không ghi tài nguyên thật.
+# Only validate schemas/permissions without persisting resources.
 kubectl --context ack-lab apply --dry-run=server -f ./manifests/
 
-# Sau review và khi đã thay toàn bộ placeholder bằng giá trị lab:
+# After review and replacing all placeholders with lab values:
 kubectl --context ack-lab apply -f ./manifests/
 kubectl --context ack-lab -n commerce rollout status deployment/order-api --timeout=10m
 kubectl --context ack-lab -n commerce get deployment,pods,service -l app=order-api
 ```
 
-**Lưu ý:** lệnh `get secret` ở trên chỉ đọc metadata/name theo dạng bảng; không in giá trị Secret ra log. Cẩn trọng với `kubectl get secret -o yaml` hoặc `kubectl describe pod` vì có thể để lộ metadata nhạy cảm. `kubectl --context ack-lab` chỉ đúng nếu context tồn tại trên máy; phải đối chiếu cluster/account/region trước mọi thao tác ghi.
+**Note:** `get secret` above prints only tabular names/metadata; never dump Secret values to logs. Be careful with `kubectl get secret -o yaml` or `kubectl describe pod` as they can expose sensitive metadata. `kubectl --context ack-lab` works only if that context exists locally; verify cluster/account/region before any write command.
 
-## 10. Expose API bằng ALB Ingress
+## 10. Exposing the API via ALB Ingress
 
-ACK hỗ trợ nhiều kiểu ingress/networking tùy cluster. **ALB Ingress Controller** sử dụng `AlbConfig` để liên kết cấu hình ALB, listeners và IngressClass. Controller quan sát Ingress rồi cập nhật rules/backend trên ALB. Để chạy ví dụ bên dưới, cluster phải có ALB Ingress Controller, resource `AlbConfig` và IngressClass `alb` tương ứng, cùng TLS secret hoặc certificate được cấu hình.
+ACK supports multiple ingress/networking models depending on cluster setup. The **ALB Ingress Controller** uses `AlbConfig` to link ALB instances, listeners, and an IngressClass. The controller watches Ingresses and updates ALB rules/backends. To use the example below, the cluster must already have the ALB Ingress Controller, an `AlbConfig` resource, and the `alb` IngressClass, plus a configured TLS secret or certificate.
 
-Ví dụ Ingress trỏ `order-api`:
+Example Ingress routing to `order-api`:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -519,44 +519,44 @@ spec:
                   number: 80
 ```
 
-Đây là manifest **tham khảo**, không có hiệu lực public nếu thiếu cấu hình ALB/listener/TLS. Tùy ALB Ingress Controller, TLS certificate có thể được quản lý qua AlbConfig/Certificate Management Service và Ingress annotations thay vì Secret TLS như controller khác; cần kiểm tra tài liệu **đúng controller/version** để không cấu hình nhầm. Domain `api.example.invalid` chỉ là placeholder.
+This is a **reference manifest** and will not serve public traffic without ALB/listener/TLS setup. Depending on the ALB Ingress Controller, TLS certificates may be managed via `AlbConfig`/Certificate Management Service and Ingress annotations rather than a Kubernetes TLS Secret; check docs for your **exact controller/version** to avoid misconfiguration. `api.example.invalid` is just a placeholder.
 
-Theo tài liệu ACK, khi dùng **Flannel** để làm network plugin, backend Service cho ALB Ingress có thể phải là `NodePort` hoặc `LoadBalancer`; ví dụ `ClusterIP` ở trên giả định môi trường hỗ trợ cách kết nối đó, như các cấu hình **Terway** tương thích. Không chuyển Service type tùy ý mà không xem CNI/ALB setup.
+Per ACK docs, when using **Flannel** as the network plugin, backend Services for ALB Ingress may have to be `NodePort` or `LoadBalancer`; `ClusterIP` above assumes a compatible setup such as **Terway**. Never switch Service types arbitrarily without checking CNI/ALB requirements.
 
-### 10.1. Những việc phải kiểm tra trước cutover
+### 10.1. Pre-Cutover Checks
 
-| Hạng mục | Bằng chứng cần có |
+| Item | Required Evidence |
 | --- | --- |
-| ALB/Ingress | AlbConfig, IngressClass, listeners, backend health và route đúng host/path |
-| TLS | Certificate hợp lệ, domain/SNI, cipher policies và thời hạn |
-| Network | VPC/vSwitch, security group, NetworkPolicy, WAF, CORS hợp lệ |
-| App | Pod Ready, endpoint đúng, connection draining khi pod terminate |
-| DNS | TTL, record hiện tại và cách chuyển/fallback |
+| ALB/Ingress | `AlbConfig`, IngressClass, listeners, backend health, and host/path routing |
+| TLS | Valid certificate, domain/SNI, cipher policies, expiration |
+| Network | VPC/vSwitch, security groups, NetworkPolicy, WAF, valid CORS |
+| App | Pods Ready, right endpoints, connection draining on pod termination |
+| DNS | TTL, current records, and cutover/fallback plan |
 | Auth | OAuth/JWT issuer/audience, cookies, trusted proxy headers |
-| Cost | Phí ALB/LCU, EIP/CDT nếu public, WAF và SLS access logs |
+| Cost | ALB/LCU charges, EIP/CDT if public, WAF, and SLS access logs |
 
-Việc thay nginx container trên ECS bằng ALB **không bảo đảm hành vi HTTP giống hệt**. Hãy thử upload kích thước lớn, WebSocket/SSE, timeout, HTTP/2, header forwarding, IP nguồn `X-Forwarded-For` và rate limiting theo nhu cầu.
+Replacing an Nginx container on ECS with ALB **does not guarantee identical HTTP behavior**. Test large uploads, WebSockets/SSE, timeouts, HTTP/2, header forwarding, client source IP `X-Forwarded-For`, and rate limiting as needed.
 
-## 11. Di chuyển dữ liệu và Persistent Volumes
+## 11. Migrating Data and Persistent Volumes
 
-### 11.1. Không coi container image là nơi lưu dữ liệu
+### 11.1. Never Treat Container Images as Data Storage
 
-Dữ liệu trong writable layer của container sẽ không đi theo image khi build/push. Local volume trên host cũng không tự di chuyển khi chạy Deployment trên ACK.
+Data written to a container's writable layer does not travel with built/pushed images. Local host volumes also do not auto-migrate when launching a Deployment on ACK.
 
-| Dạng dữ liệu | Đích cân nhắc | Cách di chuyển |
+| Data Type | Target to Consider | Migration Method |
 | --- | --- | --- |
-| Database MySQL/PostgreSQL | RDS hoặc DB stateful đã được bảo vệ | Dump/restore, DTS full + incremental, backup/PITR |
-| File public/static | OSS + CDN nếu phù hợp | Sync/ossimport, checksum, metadata và URL migration |
-| File riêng tư | OSS private bucket, quyền RAM/KMS | Copy có kiểm tra và giới hạn quyền |
-| Volume có yêu cầu POSIX/shared filesystem | NAS/CPFS hoặc PVC tương thích | File-level migration, rsync, backup/restore |
-| Disk block cho stateful workload | ACK CSI cloud disk PVC | Snapshot/restore/copy theo topology/AZ |
-| Redis cache | Tair/Redis và warm-up | Nếu thật sự chỉ là cache có thể dựng lại; xem session |
-| Queue/messages | Managed queue/broker hoặc service tương thích | Export/replay/dual-run theo schema và offset |
-| Tệp tạm có thể xóa | `emptyDir` trong pod | Không cần migrate |
+| MySQL/PostgreSQL database | RDS or protected stateful DB | Dump/restore, DTS full + incremental, backup/PITR |
+| Public/static files | OSS + CDN if applicable | Sync/ossimport, checksums, metadata, and URL migration |
+| Private files | Private OSS bucket, RAM/KMS permissions | Verified copy with strict access controls |
+| Volumes needing POSIX/shared filesystem | NAS/CPFS or compatible PVC | File-level migration, rsync, backup/restore |
+| Block disks for stateful workloads | ACK CSI cloud disk PVC | Snapshot/restore/copy per topology/AZ |
+| Redis cache | Tair/Redis + warm-up | Rebuildable if truly pure cache; watch sessions |
+| Queues/messages | Managed queue/broker or compatible service | Export/replay/dual-run by schema and offset |
+| Disposable temp files | `emptyDir` inside pod | No migration needed |
 
-### 11.2. Kubernetes StorageClass/PVC trên ACK
+### 11.2. Kubernetes StorageClass/PVC on ACK
 
-ACK có các StorageClasses dùng **CSI** và cloud disk. Ví dụ PVC (tên StorageClass cần kiểm tra trên cluster đích):
+ACK provides StorageClasses backed by **CSI** and cloud disks. Example PVC (verify StorageClass name in the target cluster):
 
 ```yaml
 apiVersion: v1
@@ -573,68 +573,68 @@ spec:
       storage: 20Gi
 ```
 
-Đây là ví dụ **provision volume trống**, không mang dữ liệu từ máy chủ nguồn. `ReadWriteOnce` và cloud disk có giới hạn topology/node/AZ, không phải shared filesystem cho mọi replica. Với app có 3 pod cần đọc chung file, kiến trúc cloud disk RWO có thể không phù hợp; cân nhắc OSS/NAS hoặc tách dữ liệu khỏi container. `alicloud-disk-topology-alltype` được tài liệu ACK mô tả có `WaitForFirstConsumer`, giúp cân nhắc placement của pod trước khi tạo disk để tránh sai zone; phải xác minh nó có trong cluster đích.
+This example **provisions an empty volume** and carries no data from the source server. `ReadWriteOnce` cloud disks have node/AZ topology limits and are not shared filesystems across replicas. If 3 pods need shared file access, RWO cloud disks may be unsuitable; consider OSS/NAS or decoupling state from containers. ACK docs describe `alicloud-disk-topology-alltype` with `WaitForFirstConsumer` to account for pod scheduling before creating the disk in the right zone; verify its presence in your target cluster.
 
-**Không sao chép nguyên PV/PVC manifest có `volumeHandle`, CSI driver cũ, `claimRef` hoặc AZ affinity của cluster nguồn sang ACK rồi mong dữ liệu xuất hiện.** Cần lựa chọn restore/migration tương thích với storage backend và plugin của cluster đích.
+**Never copy source PV/PVC manifests carrying `volumeHandle`, old CSI drivers, `claimRef`, or source-cluster AZ affinity into ACK expecting data to appear.** Use restore/migration methods compatible with the target cluster's storage backend and plugins.
 
-### 11.3. Backup Center và Kubernetes migration
+### 11.3. Backup Center and Kubernetes Migration
 
-Với Kubernetes nguồn tự quản được kết nối qua **ACK One registered cluster**, Alibaba Cloud có quy trình **Backup Center** để sao lưu application resources và PV data rồi restore vào ACK đích. Tài liệu cập nhật tháng 5–9/2026 mô tả:
+For self-managed Kubernetes clusters connected as **ACK One registered clusters**, Alibaba Cloud provides **Backup Center** workflows to back up application resources and PV data and restore into target ACK clusters. Docs updated May–Sep 2026 note:
 
-- Registered source cluster, ACK destination và OSS backup bucket trong một số quy trình phải cùng region.
-- Cluster đích cần dùng **CSI**; đường migration cụ thể không hỗ trợ khôi phục vào cluster dùng **FlexVolume** hoặc csi-compatible-controller với plugin không phù hợp.
-- Các component dùng ở destination như **ACR credential helper, ALB Ingress/AlbConfig, CSI driver** cần được cài/cấu hình **trước** restore.
-- `migrate-controller` dựa trên Velero có thể backup Kubernetes resources và PV data qua snapshot/cloud backup theo phương thức hỗ trợ.
-- Kubernetes resource backup **không tự thay thế** migration của external DB, IAM/credentials, network infrastructure hay DNS.
+- In certain workflows, the registered source cluster, ACK destination, and OSS backup bucket must be in the same region.
+- Target clusters must use **CSI**; specific migration paths do not support restoring to clusters using **FlexVolume** or incompatible CSI-compatible controllers.
+- Target components such as **ACR credential helper, ALB Ingress/AlbConfig, and CSI drivers** must be installed/configured **before** restore.
+- `migrate-controller` (Velero-based) can back up Kubernetes resources and PV data via snapshots/cloud backups under supported modes.
+- Kubernetes resource backups **do not replace** migrating external DBs, IAM/credentials, network infrastructure, or DNS.
 
-Các điều kiện này áp dụng cho **quy trình cụ thể**, không phải mọi loại cluster/region đều hỗ trợ đúng một cách. Khi chuyển **cross-region**, dùng hướng dẫn cross-region riêng và kiểm tra replication, storage restore và network/permission. Không giả định Restore Job Success đồng nghĩa app đã usable.
+These constraints apply to **specific workflows** rather than every cluster/region uniformly. For **cross-region** moves, follow dedicated cross-region guides and test replication, storage restore, and network/permissions. Never equate Restore Job Success with a usable application.
 
-### 11.4. Di chuyển RDS MySQL/DB
+### 11.4. Migrating RDS MySQL/Databases
 
-Nếu MySQL nguồn đang chạy trên ECS hoặc on-premises, có thể dùng:
+If source MySQL runs on ECS or on-premises, options include:
 
-1. **Backup/dump + restore** khi dataset nhỏ hoặc có downtime đủ dài.
-2. **Data Transmission Service (DTS)** với initial full migration và incremental sync khi engine/version/network/permission hỗ trợ.
-3. **Application-level dual-write/CDC** nếu có thiết kế nghiệp vụ rõ, nhưng đây là phương án phức tạp, cần kiểm soát order, idempotency, conflict và cutover.
+1. **Backup/dump + restore** when dataset size is small or downtime can be long.
+2. **Data Transmission Service (DTS)** with initial full migration and incremental sync when engine/version/network/permissions are supported.
+3. **Application-level dual-write/CDC** with explicit business design, though complex due to ordering, idempotency, conflict, and cutover controls.
 
-Runbook khái niệm cho DTS:
+Conceptual DTS runbook:
 
-1. Xác định engine/version, schema, charset/collation, timezone, SQL modes và bảng lớn.
-2. Chuẩn bị kết nối nguồn → DTS → RDS đích, VPC/security whitelist, tài khoản có quyền tối thiểu; kiểm tra latency và băng thông.
-3. Tạo backup nguồn và **điểm phục hồi**; xác minh restore trước khi migration.
-4. Chạy full migration theo tài liệu dịch vụ, sau đó incremental sync; theo dõi replication lag và lỗi.
-5. So table count, checksum theo lô, critical orders, constraints, secondary indexes và stored routines khi có.
-6. Khi cắt chuyển, **đóng/freeze các nguồn ghi** theo kế hoạch, chờ incremental lag về mức chấp nhận, ghi last committed transaction checkpoint.
-7. Chuyển ứng dụng ACK sang RDS đích, mở traffic sau khi kiểm thử; **không cho hai hệ thống cùng ghi độc lập** nếu chưa có phương án conflict resolution.
-8. Giữ nguồn ở trạng thái phù hợp rollback window; không xóa source DB/backup ngay khi ACK bắt đầu trả 200.
+1. Identify engine/version, schema, charset/collation, timezone, SQL modes, and large tables.
+2. Prepare source → DTS → target RDS connectivity, VPC/security allowlists, and least-privilege accounts; test latency and bandwidth.
+3. Take a source backup and **recovery point**; verify restore before migrating.
+4. Run full migration per service docs, then incremental sync; monitor replication lag and errors.
+5. Compare table counts, batch checksums, critical orders, constraints, secondary indexes, and stored routines if any.
+6. At cutover, **stop/freeze write sources** per plan, wait for incremental lag to reach threshold, record the last committed transaction checkpoint.
+7. Switch ACK app to target RDS and open traffic after testing; **never let both systems write independently** without conflict resolution.
+8. Keep source available for the rollback window; do not delete source DB/backups the moment ACK starts returning 200.
 
-Các điều kiện DTS có thể khác theo source engine/target edition và region. Một số objects/tables/DDL không được đồng bộ theo cùng cách; phải xem báo cáo precheck và điều kiện hỗ trợ của job thật. **Lag bằng 0 chỉ cho biết job đồng bộ bắt kịp tại thời điểm đó**, không chứng minh toàn bộ giao dịch nghiệp vụ đã nhất quán.
+DTS conditions vary by source engine/target edition and region. Certain objects/tables/DDLs do not sync identically; inspect precheck reports and actual job support limits. **Lag = 0 only indicates sync caught up at that instant**, not that every business transaction is consistent.
 
-### 11.5. Chuyển file sang OSS
+### 11.5. Moving Files to OSS
 
-Từ một thư mục local `/data/invoices`, có thể dùng tool đồng bộ file hoặc **ossimport** theo hỗ trợ nguồn/đích. Cần:
+From a local folder `/data/invoices`, use supported file sync tools or **`ossimport`** per source/target support. Ensure you:
 
-- Lập inventory key/path, size, checksum trusted, MIME type, metadata, ACL, encryption và quyền truy cập.
-- Chọn convention object key thay vì absolute path cũ; tránh nguy cơ path traversal hoặc key collision.
-- Copy theo lô, retry có backoff, theo dõi file mới trong lúc copy.
-- Đối soát số lượng, kích thước và hash mẫu/tổng thể theo policy.
-- Nếu app cần đọc ngay file vừa ghi, xác nhận cách ứng dụng mapping DB record → object key và xử lý eventual workflows.
-- Với file riêng tư, OSS bucket private và policy RAM theo prefix; không chuyển thành public-read chỉ để đơn giản hóa URL.
+- Inventory keys/paths, sizes, trusted checksums, MIME types, metadata, ACLs, encryption, and access rights.
+- Define object key conventions instead of old absolute paths; prevent path traversal or key collisions.
+- Copy in batches, retry with backoff, monitor files arriving during transfer.
+- Reconcile counts, bytes, and sample/full hashes per policy.
+- If apps immediately read newly written files, confirm how DB records map to object keys and handle eventual workflows.
+- For private files, keep OSS buckets private with prefix-scoped RAM policies; never switch to public-read just to simplify URLs.
 
-Nếu bắt buộc có write freeze, ghi rõ thời gian freeze và last modified checkpoint; không kết luận “đã copy xong” khi người dùng vẫn tạo file mới trên nguồn. Thay đường dẫn local trong database/ứng dụng phải được thiết kế tương thích hoặc có lớp chuyển đổi.
+If a write freeze is required, log freeze time and last-modified checkpoint; never claim "copy complete" while users keep creating new files at source. Updating local file paths in DB/apps must be designed compatibly or fronted by an adapter layer.
 
-## 12. CronJob, worker, session và dependency ngoài cluster
+## 12. CronJobs, Workers, Sessions, and Out-of-Cluster Dependencies
 
-### 12.1. Tránh chạy trùng tác vụ khi parallel run
+### 12.1. Preventing Duplicate Job Runs During Parallel Run
 
-Một sai lầm lớn trong migration là để **hai môi trường nguồn và ACK cùng chạy scheduler/consumer**:
+A major migration error is letting **both source and ACK run schedulers/consumers simultaneously**:
 
-- Cron gửi email thông báo hai lần;
-- hai consumer cùng lấy job không thiết kế cạnh tranh;
-- tác vụ thanh toán được gọi lại;
-- batch job ghi bản tổng hợp đè dữ liệu.
+- Cron sends notification emails twice;
+- Two consumers grab non-competing jobs;
+- Payment tasks fire twice;
+- Batch jobs overwrite aggregated summaries.
 
-Khi chạy song song để kiểm thử, có thể tắt `CronJob` hoặc feature flags gây side effect ở đích; bật lại **đúng thời điểm cutover** sau khi có owner xác nhận. Với Kubernetes CronJob:
+While running in parallel for validation, suspend `CronJob`s or side-effect feature flags at the target; enable them **at the exact cutover moment** after owner sign-off. For a Kubernetes CronJob:
 
 ```yaml
 apiVersion: batch/v1
@@ -657,25 +657,25 @@ spec:
               image: registry.example.invalid/commerce/report-worker:2026.11.29
 ```
 
-`suspend: true` ngăn CronJob tạo job theo lịch trong giai đoạn validation; khi mở lại, cần lưu ý hành vi các missed schedules và `startingDeadlineSeconds` trong Kubernetes. `concurrencyPolicy: Forbid` chỉ ngăn chồng job **của cùng CronJob trong cùng cluster**, không bảo vệ khỏi cron host nguồn hoặc workflow bên ngoài. Idempotency vẫn là yêu cầu quan trọng.
+`suspend: true` prevents CronJob from scheduling runs during validation; upon re-enabling, watch Kubernetes missed-schedule behavior and `startingDeadlineSeconds`. `concurrencyPolicy: Forbid` only prevents overlapping runs **of that same CronJob in the same cluster**—it cannot stop the source host's cron or external workflows. Idempotency remains essential.
 
-### 12.2. Session và tính stateless
+### 12.2. Sessions and Statelessness
 
-Trước khi tăng replicas, chuyển session từ memory local sang cơ chế phù hợp như Redis/Tair hoặc token-based sessions theo kiến trúc. Khi rolling/cutover, nếu user login state chỉ có trên ECS nguồn, người dùng có thể bị đăng xuất hoặc request chạy lỗi. Sticky session tại load balancer có thể là giải pháp tạm nhưng không thay thế state management khi muốn HA thực sự.
+Before scaling replicas, move sessions from local JVM memory to an appropriate store like Redis/Tair or token-based sessions per architecture. During rollouts/cutover, if user login state resides only on source ECS, users get logged out or fail requests. Load-balancer sticky sessions can be a stopgap, not a substitute for real HA state management.
 
-### 12.3. Dependency và DNS
+### 12.3. Dependencies and DNS
 
-Liệt kê callback URLs/webhook, certificate chains, outbound IP allowlists, NAT/EIP, DNS resolution, proxy, mTLS và SSO redirect URIs. Khi ACK dùng IP egress mới, đối tác chỉ cho phép EIP cũ có thể từ chối request. **Đường outbound** và **đường inbound** là hai vấn đề riêng trong cutover.
+List callback URLs/webhooks, certificate chains, outbound IP allowlists, NAT/EIP, DNS resolution, proxies, mTLS, and SSO redirect URIs. Once ACK uses new egress IPs, partners allowlisting only old EIPs may reject calls. **Outbound paths** and **inbound paths** are separate cutover concerns.
 
-## 13. CI/CD và GitOps sau di chuyển
+## 13. Post-Migration CI/CD and GitOps
 
-Quy trình vận hành cũ thường là `ssh host && docker compose pull && docker compose up -d`. Khi chuyển ACK, nên dùng artifact và cấu hình versioned:
+Legacy ops often look like `ssh host && docker compose pull && docker compose up -d`. After moving to ACK, adopt versioned artifacts and declarative configs:
 
 ```mermaid
 flowchart LR
     SRC[Git application source] --> CI[CI test / build / scan]
     CI --> ACR[ACR image digest]
-    ACR --> PR[PR cập nhật image manifest]
+    ACR --> PR[PR updating image manifest]
     CONFIG[Git Helm/Kustomize overlays] --> PR
     PR --> REVIEW[Review + policy checks]
     REVIEW --> GITOPS[Argo CD / Flux]
@@ -685,9 +685,9 @@ flowchart LR
     DECIDE -. Revert Git .-> PR
 ```
 
-### 13.1. Môi trường nên được tách cấu hình
+### 13.1. Keep Environment Configs Separated
 
-Ví dụ Kustomize:
+Kustomize example:
 
 ```text
 k8s/
@@ -707,207 +707,207 @@ k8s/
       configmap.yaml
 ```
 
-Hoặc Helm chart có `values-dev.yaml`, `values-staging.yaml` và `values-prod.yaml`, nhưng **không** lưu secret plaintext vào Helm values được commit. Dùng secret manager integration hoặc secret reference; thay đổi liên quan RAM, storage, ALBConfig và CSI cần review riêng.
+Or Helm charts with `values-dev.yaml`, `values-staging.yaml`, and `values-prod.yaml`—**never** commit plaintext secrets inside Helm values. Use secret manager integrations or secret references; changes touching RAM, storage, `AlbConfig`, and CSI require separate review.
 
-### 13.2. Các quality gates
+### 13.2. Quality Gates
 
-- **Trước deploy:** unit/integration tests, image scan, SAST/IaC/security checks, schema compatibility, secret scanning.
-- **Trước promote:** manifest validation (schema, RBAC, quotas, NetworkPolicy), image pull test, smoke test, API contract, DB/OSS permissions.
-- **Trong rollout:** readiness, p95/5xx theo version, RDS connections, queue lag, ALB healthy targets và autoscaling.
-- **Sau cutover:** synthetic business transactions, error budget, log/traces, reconciliation data, chi phí.
+- **Pre-deploy:** unit/integration tests, image scans, SAST/IaC/security checks, schema compatibility, secret scanning.
+- **Pre-promote:** manifest validation (schema, RBAC, quotas, NetworkPolicy), image pull tests, smoke tests, API contracts, DB/OSS permissions.
+- **During rollout:** readiness, p95/5xx per version, RDS connections, queue lag, ALB healthy targets, and autoscaling.
+- **Post-cutover:** synthetic business transactions, error budgets, logs/traces, data reconciliation, costs.
 
-GitOps controller có thể ghi đè `kubectl patch`/`rollout undo` nếu Git vẫn chứa cấu hình lỗi. Cơ chế rollback bền vững cần **revert commit hoặc cập nhật desired state trong Git**, đồng thời xử lý dữ liệu nếu đã có thay đổi schema hoặc side effect không thể đảo ngược.
+A GitOps controller will overwrite manual `kubectl patch`/`rollout undo` if Git still holds the faulty config. Sustainable rollback requires **reverting the commit or updating desired state in Git**, while handling data if incompatible schema changes or irreversible side effects occurred.
 
-## 14. Kế hoạch thực hiện migration theo pha
+## 14. Phased Migration Execution Plan
 
-### Pha 0 — Assessment và phê duyệt
+### Phase 0 — Assessment and Approval
 
-1. Hoàn thành inventory, sơ đồ nguồn/đích, dependency graph và data classification.
-2. Định nghĩa RPO/RTO/SLO, tolerance downtime, mốc chốt dữ liệu và fallback.
-3. Chọn phương pháp migration phù hợp cho Docker/Compose hoặc Kubernetes tự quản.
-4. Tính sơ bộ chi phí chạy **hai môi trường song song** và phí migration (ECS/ACK, ALB, RDS, OSS, DTS, NAT, SLS, ARMS).
-5. Có owner cho app, DB, network, IAM, security, QA và incident command.
+1. Complete inventory, source/target diagrams, dependency graph, and data classification.
+2. Define RPO/RTO/SLO, downtime tolerance, data freeze points, and fallbacks.
+3. Choose the migration approach for Docker/Compose or self-managed Kubernetes.
+4. Estimate **parallel-run** costs and migration expenses (ECS/ACK, ALB, RDS, OSS, DTS, NAT, SLS, ARMS).
+5. Assign owners for app, DB, network, IAM, security, QA, and incident command.
 
-### Pha 1 — Build landing zone ACK
+### Phase 1 — Build the ACK Landing Zone
 
-1. Tạo VPC/vSwitch/node pools và ACK cluster theo chuẩn tổ chức, không dùng quyền root/main account thường trực.
-2. Cài và kiểm tra CSI/CNI, ALB Ingress Controller nếu cần, monitoring/logging, autoscaler và cluster backup component.
-3. Cấp RAM/RBAC, ServiceAccount, RRSA hoặc image-pull credentials đúng workload.
-4. Chuẩn bị RDS/OSS/queue/network private và secrets, chưa cho public traffic production.
-5. Chạy tests cơ bản về DNS, registry pull, storage provisioning, ingress health và error visibility.
+1. Create VPC/vSwitch/node pools and ACK cluster per organizational standards, avoiding routine root/main account use.
+2. Install and verify CSI/CNI, ALB Ingress Controller if needed, monitoring/logging, autoscalers, and cluster backup components.
+3. Provision RAM/RBAC, ServiceAccounts, RRSA, or workload image-pull credentials.
+4. Set up private RDS/OSS/queues/networks and secrets without enabling public production traffic.
+5. Run baseline tests for DNS, registry pulls, storage provisioning, ingress health, and error visibility.
 
-### Pha 2 — Container/image/config migration
+### Phase 2 — Container, Image, and Config Migration
 
-1. Rebuild/copy image sang ACR, quét lỗ hổng và cố định image digest.
-2. Chuyển Compose/manifest sang Deployment/Service/Ingress/ConfigMap/Secret references.
-3. Chuyển config theo environment, bỏ `localhost`, host filesystem path và container-to-host network assumptions.
-4. Triển khai staging/preview trên ACK, kiểm tra readiness, graceful shutdown, RBAC, RAM và app logging.
-5. Thử HPA/scale, workload dưới tải thực tế, node/AZ placement và DB connection budget.
+1. Rebuild/copy images to ACR, scan for vulnerabilities, and pin image digests.
+2. Translate Compose/manifests into Deployment/Service/Ingress/ConfigMap/Secret references.
+3. Externalize environment configs, removing `localhost`, host filesystem paths, and container-to-host networking assumptions.
+4. Deploy staging/preview on ACK; test readiness, graceful shutdown, RBAC, RAM, and app logging.
+5. Test HPA/scaling, realistic load, node/AZ placement, and DB connection budgets.
 
-### Pha 3 — Data migration và integrity
+### Phase 3 — Data Migration and Integrity
 
-1. Chọn backup/restore và chiến lược dữ liệu theo RPO/RTO.
-2. Chạy full copy/import cho DB và file; bật incremental sync nếu được hỗ trợ và cần downtime ngắn.
-3. Đối soát số lượng, checksum và invariant nghiệp vụ; kiểm tra quyền truy cập đối với data đích.
-4. Với stateful Kubernetes, xác minh CSI/StorageClass/restore paths; không giả định PV backup là DB consistency.
-5. Thử restoration/rollback từ dữ liệu backup trước cutover.
+1. Select backup/restore and data strategy matching RPO/RTO.
+2. Run initial DB/file bulk copy; enable incremental sync where supported if low downtime is needed.
+3. Reconcile counts, checksums, and business invariants; verify access permissions on target data.
+4. For stateful Kubernetes, verify CSI/StorageClass/restore paths; never equate PV backups with DB consistency.
+5. Test restoration/rollback from backups before cutover.
 
-### Pha 4 — Parallel validation
+### Phase 4 — Parallel Validation
 
-1. Cho ACK nhận traffic test hoặc traffic canary có kiểm soát, chỉ khi đã bảo vệ side effects.
-2. So status codes, response schema, latency, DB/OSS results, queue, tenant isolation và logs giữa nguồn/đích.
-3. Chạy performance test và smoke checkout/order creation; quan sát SLO từng revision.
-4. Xác nhận outbound IP allowlists, OAuth redirect URI, webhook callback và certificate.
-5. Sửa khác biệt, ghi change log và đóng các blockers trước cửa sổ cutover.
+1. Route test traffic or controlled canary traffic to ACK only after safeguarding side effects.
+2. Compare status codes, response schemas, latency, DB/OSS outputs, queues, tenant isolation, and logs between source/target.
+3. Run performance tests and checkout/order-creation smoke tests; watch per-revision SLOs.
+4. Confirm outbound IP allowlists, OAuth redirect URIs, webhook callbacks, and certificates.
+5. Fix discrepancies, record changelogs, and close blockers before the cutover window.
 
-### Pha 5 — Cutover và theo dõi
+### Phase 5 — Cutover and Observation
 
-1. Công bố maintenance/cutover window, đóng băng những thay đổi không liên quan.
-2. Xác định **người điều phối duy nhất** và người thực thi từng tác vụ.
-3. Giảm DNS TTL trước thời điểm cutover theo quy trình (nếu DNS là cơ chế chuyển tuyến).
-4. Khi cần, dừng hoặc hạn chế write trên nguồn; đợi đồng bộ tăng dần và ghi checkpoint.
-5. Chuyển DB/OSS references, mở worker có chủ đích và route phần traffic sang ACK.
-6. Quan sát SLO, business transactions, data consistency và dependency health; mở rộng traffic theo từng đợt nếu kiến trúc cho phép.
-7. Tuyên bố recovered/cutover complete khi các tiêu chí kỹ thuật **và nghiệp vụ** đều đạt.
-8. Giữ nguồn ở trạng thái rollback có kiểm soát cho tới hết cửa sổ đã phê duyệt; không hủy ngay.
+1. Announce maintenance/cutover window; freeze unrelated changes.
+2. Designate a **single coordinator** and task executors.
+3. Lower DNS TTL beforehand per procedure (if DNS handles routing).
+4. Where needed, pause or restrict writes on source; wait for incremental sync and record checkpoint.
+5. Switch DB/OSS references, intentionally enable workers, and route traffic to ACK.
+6. Observe SLOs, business transactions, data consistency, and dependency health; expand traffic in stages if supported.
+7. Declare recovery/cutover complete only when both technical **and business** criteria pass.
+8. Keep source in a controlled rollback-ready state through the approved window; never destroy immediately.
 
-### Pha 6 — Stabilize và decommission
+### Phase 6 — Stabilize and Decommission
 
-1. So hóa đơn/vận hành và SLO sau 1–2 chu kỳ tải phù hợp.
-2. Chạy backup/drill cho ACK/RDS/OSS mới, cập nhật runbook, alert và dashboard.
-3. Thu hồi secrets và quyền tạm, dọn NAT/EIP/ALB/host/registry resources không còn dùng sau khi đã kiểm tra phụ thuộc.
-4. Có văn bản xác nhận từ business/data owner trước khi xóa nguồn theo retention và chính sách pháp lý.
-5. Tạo post-migration review ghi action items, owner và chi phí phát sinh thực tế.
+1. Compare billing/operations and SLOs after 1–2 representative load cycles.
+2. Run backup/restore drills on new ACK/RDS/OSS, updating runbooks, alerts, and dashboards.
+3. Revoke temporary secrets/permissions; clean up unused NAT/EIP/ALB/host/registry resources after checking dependencies.
+4. Obtain written sign-off from business/data owners before deleting sources per retention and legal rules.
+5. Produce a post-migration review documenting action items, owners, and actual incurred costs.
 
-## 15. Cutover, RPO/RTO và rollback thực tế
+## 15. Cutover, RPO/RTO, and Real-World Rollback
 
-### 15.1. RPO/RTO không chỉ nằm ở backup
+### 15.1. RPO/RTO Are Not Just Backups
 
-| Chỉ số | Định nghĩa trong migration | Cách đo |
+| Metric | Definition in Migration | How to Measure |
 | --- | --- | --- |
-| **RPO** | Mức dữ liệu có thể mất khi chuyển hoặc rollback | So last committed transaction/source checkpoint với dữ liệu đích |
-| **RTO** | Thời gian khôi phục dịch vụ tới mức hoạt động được chấp nhận khi xảy ra sự cố | Từ lúc bắt đầu tác động tới business API thành công và SLO đạt |
-| **Cutover duration** | Thời gian từ bắt đầu window tới khi hệ thống đích phục vụ | Timeline của DNS, sync, validation |
-| **Rollback duration** | Thời gian đưa về trạng thái được phép phục vụ ở nguồn | Đo từ quyết định rollback tới khi giao dịch test PASS |
-| **Data consistency** | Tính chính xác RDS/OSS/events theo checkpoint | Query, hash, invariant, reconcile |
+| **RPO** | Maximum data loss tolerated during switch or rollback | Compare last committed source transaction/checkpoint with target data |
+| **RTO** | Time to restore service to acceptable operation during an incident | From impact onset until business API succeeds and SLO holds |
+| **Cutover duration** | Time from window start until target serves traffic | Timeline of DNS, sync, validation |
+| **Rollback duration** | Time to return to authorized serving at source | From rollback decision until test transactions PASS |
+| **Data consistency** | Accuracy of RDS/OSS/events against checkpoint | Queries, hashes, invariants, reconciliation |
 
-Nếu giữ nguồn và đích cùng mở ghi trong lúc canary, cần một mô hình data consistency rõ ràng; “rollback traffic bằng DNS” không thể tự động đảo ngược dữ liệu mà đích đã ghi. Với hệ thống đặt hàng, cách an toàn thường là **một nguồn ghi duy nhất** và chuyển đổi theo transaction checkpoint, hoặc một cơ chế dual-write đã được thiết kế/kiểm chứng đặc biệt.
+If both source and target stay writable during canary, a clear data-consistency model is mandatory; "rolling back traffic via DNS" cannot automatically undo data written at the target. For ordering systems, the safer pattern is typically a **single writer** switching at a transaction checkpoint, unless a purpose-built dual-write design is proven.
 
-### 15.2. DNS cutover có độ trễ
+### 15.2. DNS Cutover Has Propagation Lag
 
-DNS TTL thấp không đảm bảo mọi client lập tức chuyển IP vì resolver/cache và kết nối HTTP keep-alive. ALB canary/weighted routing nếu hỗ trợ có thể kiểm soát traffic tốt hơn, nhưng phải kiểm tra controller/region và cần telemetry theo version. Khi chuyển DNS, thử từ nhiều resolver/region/client và kiểm tra certificate/SNI, IPv4/IPv6 theo cấu hình.
+Low DNS TTLs do not guarantee every client switches IPs immediately due to resolver caches and HTTP keep-alive connections. ALB canary/weighted routing, where supported, controls traffic more precisely, though controller/region limits must be checked and per-version telemetry is needed. When shifting DNS, test from multiple resolvers/regions/clients and verify certificates/SNI and IPv4/IPv6.
 
-### 15.3. Bảng quyết định rollback
+### 15.3. Rollback Decision Table
 
-| Tình huống | Hành động cân nhắc | Giới hạn |
+| Scenario | Action to Consider | Limitations |
 | --- | --- | --- |
-| `v2` crash/5xx tăng, data vẫn tương thích | Giảm traffic ACK, quay về nguồn hoặc release cũ | DNS/LB propagation và in-flight requests |
-| RDS đích chưa đồng bộ hoàn toàn | Giữ write freeze/rollback cutover theo runbook | Dữ liệu mới đã ghi ở đích có thể cần reconcile |
-| Cấu hình RAM/OSS sai | Sửa role/policy đúng phạm vi hoặc revert release | Không mở quyền toàn bucket vì cần cứu nhanh |
-| PV restore lỗi | Dừng activate stateful app, chọn backup/restore khác | Khôi phục PV không tự rollback external DB |
-| Dữ liệu đích đã được ghi theo schema mới | Chỉ rollback khi schema/app nguồn còn đọc được hoặc có plan chuyển đổi ngược | Nguy cơ mất/đổi dữ liệu không thể đảo ngược |
-| Queue/worker chạy trùng | Tạm dừng consumer/jobs có chủ đích, kiểm tra idempotency | Cần đối soát side effects đã xảy ra |
+| `v2` crashes/5xx rises, data still compatible | Drain ACK traffic, revert to source or old release | DNS/LB propagation and in-flight requests |
+| Target RDS not fully synced | Keep write freeze/roll back cutover per runbook | New target writes may require reconciliation |
+| Wrong RAM/OSS config | Fix scoped role/policy or revert release | Never open whole-bucket rights as a quick fix |
+| PV restore fails | Stop activating stateful app, pick another backup/restore | PV restore does not automatically roll back external DB |
+| Target data written under new schema | Roll back only if old app/schema still reads it or reverse conversion exists | Risk of irreversible data loss/mutation |
+| Duplicate queue/worker runs | Intentionally pause consumers/jobs, verify idempotency | Must reconcile side effects already executed |
 
-Mọi rollback phải có **owner, trigger/threshold, bước thực hiện, bằng chứng và tiêu chí thành công**. Không để phương án khôi phục tồn tại duy nhất trong trí nhớ người triển khai.
+Every rollback requires an **owner, triggers/thresholds, execution steps, evidence, and success criteria**. Never leave recovery procedures solely inside an engineer's head.
 
-## 16. Kiểm thử trước và sau khi chuyển sang ACK
+## 16. Testing Before and After Moving to ACK
 
-### 16.1. Ma trận nghiệm thu
+### 16.1. Acceptance Matrix
 
-| Nhóm | Kiểm thử | PASS khi nào? |
+| Category | Tests | PASS Criteria |
 | --- | --- | --- |
-| Image | Pull ACR, startup, arch compat | Pod Ready, không ImagePullBackOff, digest đúng |
-| Config | ConfigMap/env/secret references | App đọc đúng config không nhạy cảm, không lộ secret |
-| IAM | ServiceAccount/RRSA/STS | App chỉ đọc/ghi tài nguyên được cấp, AccessDenied ngoài scope |
-| Network | ALB, TLS, DNS, RDS/OSS endpoints | Ingress/egress có kiểm soát, no public DB |
-| Application | API contract, authentication, checkout | Kết quả nghiệp vụ nhất quán nguồn/đích |
-| Data | RDS count/invariants, OSS hashes, queue offsets | Đạt consistency theo checkpoint đã định |
-| Resilience | Rolling update, pod termination, node failure | Không vi phạm SLO trong điều kiện thử cho phép |
-| Performance | p95/p99, 5xx, RPS, memory/GC | Đạt SLO với tải đại diện |
-| Scaling | HPA và node scaling | Không Pending kéo dài, DB pool còn headroom |
-| Observability | Traces/logs/metrics/alerts | Điều tra được request và revision lỗi |
-| Disaster recovery | Backup/restore sample, key và RAM | Restore thử PASS, có owner/runbook |
-| Cost | ACK/ECS/RDS/OSS/ALB/NAT/SLS/ACR | Có baseline và dự báo/đo chi phí mới |
+| Image | ACR pull, startup, arch compatibility | Pod Ready, no `ImagePullBackOff`, exact digest |
+| Config | ConfigMap/env/secret references | App reads expected non-sensitive config, zero leaked secrets |
+| IAM | ServiceAccount/RRSA/STS | App reads/writes only granted resources; `AccessDenied` outside scope |
+| Network | ALB, TLS, DNS, RDS/OSS endpoints | Controlled ingress/egress, no public DB |
+| Application | API contracts, authentication, checkout | Business results consistent between source and target |
+| Data | RDS counts/invariants, OSS hashes, queue offsets | Meets consistency at defined checkpoint |
+| Resilience | Rolling updates, pod termination, node failure | No SLO violation under allowed test conditions |
+| Performance | p95/p99, 5xx, RPS, memory/GC | Meets SLO under representative load |
+| Scaling | HPA and node autoscaling | No prolonged Pending, DB pool keeps headroom |
+| Observability | Traces/logs/metrics/alerts | Can trace failing requests and revisions |
+| Disaster recovery | Sample backup/restore, keys, and RAM | Restore drill PASSES, owner/runbook assigned |
+| Cost | ACK/ECS/RDS/OSS/ALB/NAT/SLS/ACR | Baseline plus new cost forecast/actuals recorded |
 
-### 16.2. Đo throughput có ý nghĩa
+### 16.2. Measuring Meaningful Throughput
 
-Không chỉ test `/actuator/health`. Với `order-api`, cần kiểm tra danh sách/chi tiết đơn hàng, tạo đơn với write DB, file attachment, cache miss, transaction rollback khi lỗi và idempotent retry. Tỷ lệ request 5xx dưới 1% nhưng ghi đơn bị trùng vẫn là migration **không đạt**.
+Do not test only `/actuator/health`. For `order-api`, test listing/fetching orders, creating orders with DB writes, file attachments, cache misses, transaction rollbacks on error, and idempotent retries. Keeping 5xx under 1% while creating duplicate orders is still a **failed** migration.
 
-### 16.3. An toàn thông tin và dữ liệu
+### 16.3. Information and Data Security
 
-- Không dùng dữ liệu production nhạy cảm ở staging không được phê duyệt.
-- Không commit credential vào Git/Kubernetes manifests; bảo vệ snapshot, backup, SQL dump và logs.
-- Không để RDS/OSS public-read/public network chỉ vì muốn kết nối từ cluster.
-- Kiểm tra Kubernetes RBAC/NetworkPolicy, pod security, image vulnerabilities, KMS/Secrets Manager permissions.
-- Dọn credential/source account sau cutover có kiểm soát; tránh thu hồi khi rollback window chưa hết.
+- Never use sensitive production data in unapproved staging environments.
+- Never commit credentials to Git/Kubernetes manifests; secure snapshots, backups, SQL dumps, and logs.
+- Never make RDS/OSS public-read or publicly exposed just to get cluster connectivity working.
+- Audit Kubernetes RBAC/NetworkPolicy, pod security, image vulnerabilities, and KMS/Secrets Manager permissions.
+- Clean up source credentials/accounts after cutover under control; avoid revoking while the rollback window remains open.
 
-## 17. Giám sát và khắc phục các lỗi migration thường gặp
+## 17. Monitoring and Troubleshooting Common Migration Errors
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `ImagePullBackOff` | ACR domain/credentials, repository/tag không tồn tại, network lỗi | Kiểm tra image digest, permission và password-free helper/imagePullSecret |
-| `CrashLoopBackOff` | Entrypoint sai, config thiếu, JVM OOM, incompatible runtime | Logs, events, startup cmd, resources và app health |
-| `CreateContainerConfigError` | Secret/ConfigMap key không tồn tại | Kiểm tra refs trong namespace, secret synchronization |
-| `Pending` | Thiếu node quota/IP, affinity/taints, PVC chưa bind | Scheduler events, node pool, StorageClass |
-| `0/1 Ready` | Probe path sai, port mismatch, app chưa khởi tạo | Spring Actuator config, readiness logs |
-| ALB trả 502/503 | Backend không healthy, Ingress/AlbConfig, CNI hoặc Service type sai | Controller logs, endpoints, targets, SG/TLS |
-| App không tới RDS | Sai private endpoint, SG whitelist, VPC route, DB credential | Test DNS/route/SG, DB connection và RAM |
-| OSS báo `AccessDenied` | RAM/RRSA hoặc bucket policy sai; KMS thiếu | Kiểm tra exact role, token, bucket/prefix, KMS |
-| ConfigMap mới không có hiệu lực | Env vars không tự cập nhật trong pod | Rolling restart theo GitOps sau change |
-| File mới mất khi đổi pod | Ghi vào writable layer/`emptyDir` thay vì OSS/PVC | Externalize storage, backup và data migration |
-| Job chạy hai lần | Source cron và ACK CronJob cùng hoạt động | Tắt một nguồn scheduler, đối soát idempotency |
-| DB count lệch | Incremental sync lag, write vẫn mở, table filtering | Freeze/checkpoint và reconcile dữ liệu |
-| Giá tăng mạnh | Chạy song song hai cluster/RDS/ALB, SLS log quá nhiều | Cost Analysis, tag, xác nhận decommission plan |
-| `kubectl forbidden` | Thiếu RAM hoặc Kubernetes RBAC | Kiểm tra cả hai lớp quyền |
-| GitOps đổi lại bản lỗi | Sửa thủ công chưa cập nhật Git desired state | Revert commit/sync và kiểm soát controller |
+| `ImagePullBackOff` | Bad ACR domain/creds, missing repo/tag, network error | Check image digest, permissions, password-free helper/`imagePullSecret` |
+| `CrashLoopBackOff` | Bad entrypoint, missing config, JVM OOM, incompatible runtime | Inspect logs, events, startup cmd, resources, app health |
+| `CreateContainerConfigError` | Missing Secret/ConfigMap key | Check refs in namespace, secret synchronization |
+| `Pending` | Insufficient node quota/IPs, affinity/taints, unbound PVC | Check scheduler events, node pool, StorageClass |
+| `0/1 Ready` | Wrong probe path, port mismatch, app slow to start | Check Spring Actuator config, readiness logs |
+| ALB returns 502/503 | Unhealthy backend, bad Ingress/`AlbConfig`, CNI or Service type | Check controller logs, endpoints, targets, SG/TLS |
+| App cannot reach RDS | Wrong private endpoint, SG allowlist, VPC route, DB creds | Test DNS/routes/SG, DB connection, and RAM |
+| OSS returns `AccessDenied` | Bad RAM/RRSA or bucket policy; missing KMS rights | Check exact role, token, bucket/prefix, KMS |
+| New ConfigMap has no effect | Env vars do not auto-refresh inside pods | Rolling restart via GitOps after change |
+| New files vanish on pod swap | Written to writable layer/`emptyDir` instead of OSS/PVC | Externalize storage, backups, and data migration |
+| Jobs run twice | Both source cron and ACK CronJob active | Disable one scheduler source, reconcile idempotency |
+| DB counts diverge | Incremental sync lag, writes still open, table filters | Freeze/checkpoint and reconcile data |
+| Cost spikes sharply | Parallel clusters/RDS/ALB running, excessive SLS logs | Cost Analysis, tags, confirm decommission plan |
+| `kubectl forbidden` | Missing RAM or Kubernetes RBAC permissions | Inspect both permission layers |
+| GitOps reverts to broken release | Manual fix omitted updating Git desired state | Revert commit/sync and control controller |
 
-Khi debug, phân loại theo lớp **image → Pod → Service/DNS → Ingress → dependency → data → identity → metrics**. Đừng sửa bằng cách cấp `cluster-admin`/RAM AdministratorAccess rộng hoặc bỏ TLS và network controls.
+When debugging, isolate by layer: **image → Pod → Service/DNS → Ingress → dependencies → data → identity → metrics**. Never "fix" problems by granting broad `cluster-admin`/RAM AdministratorAccess or disabling TLS and network controls.
 
-## 18. Bài thực hành: di chuyển `order-api` từ Docker/ECS sang ACK
+## 18. Lab Exercise: Migrating `order-api` from Docker/ECS to ACK
 
-**Môi trường lab:** một ứng dụng Spring Boot mẫu, image hiện có trên Docker/ECS, MySQL và file test, ACK cluster ở Alibaba Cloud cùng tài khoản/region đã phê duyệt. Nếu không có quyền tạo ACK/RDS/ALB, phần thiết kế có thể làm dưới dạng manifest, sơ đồ, runbook và bằng chứng `dry-run` thay cho tạo tài nguyên trả phí.
+**Lab environment:** a sample Spring Boot app, existing image on Docker/ECS, test MySQL and files, an ACK cluster in an authorized Alibaba Cloud account/region. If lacking permission to create ACK/RDS/ALB, execute the design portion as manifests, diagrams, runbooks, and `dry-run` evidence instead of billable resources.
 
-### Phần A — Inventory và đánh giá
+### Part A — Inventory and Assessment
 
-1. Liệt kê 1–2 container dịch vụ, environment variables (che secret), image version, port, mounts và dependency.
-2. Phân loại biến nào đưa vào ConfigMap, Secret, RRSA; dữ liệu nào đưa vào RDS/OSS/PVC.
-3. Xác định region/VPC/vSwitch/CNI/CSI/node pools và quota/chi phí trong môi trường đích.
-4. Ghi RPO/RTO/SLO lab: ví dụ **RPO = 5 phút**, **RTO = 30 phút**, HTTP 5xx < 1%, p95 dưới 400 ms trong test; số liệu này là mục tiêu do nhóm tự đặt.
+1. List 1–2 service containers, environment variables (redacting secrets), image versions, ports, mounts, and dependencies.
+2. Classify which variables go to ConfigMap, Secret, or RRSA; which data goes to RDS/OSS/PVC.
+3. Identify target region/VPC/vSwitch/CNI/CSI/node pools and quotas/costs.
+4. Set lab RPO/RTO/SLOs: e.g., **RPO = 5 minutes**, **RTO = 30 minutes**, HTTP 5xx < 1%, p95 under 400 ms in tests; these targets are team-defined.
 
-### Phần B — Container và manifest
+### Part B — Containers and Manifests
 
-1. Rebuild/push image vào ACR với tag bất biến và ghi digest.
-2. Tạo namespace `commerce` theo quyền và chuẩn của nhóm.
-3. Cài/cấp ConfigMap `order-api-config` và Secret `order-api-db` qua nguồn quản lý đã phê duyệt.
-4. Tạo/kiểm tra ServiceAccount và RAM role/RRSA hoặc cơ chế cloud credential phù hợp.
-5. Tạo Deployment/Service, validate manifest và apply trên ACK lab.
-6. Kiểm tra startup/readiness/liveness, graceful shutdown, logs và metrics.
+1. Rebuild/push image to ACR with an immutable tag and record the digest.
+2. Create namespace `commerce` per team permissions and conventions.
+3. Provision ConfigMap `order-api-config` and Secret `order-api-db` via approved management sources.
+4. Create/verify ServiceAccount and RAM role/RRSA or appropriate cloud credential mechanism.
+5. Create Deployment/Service, validate manifests, and apply to lab ACK.
+6. Check startup/readiness/liveness, graceful shutdown, logs, and metrics.
 
-### Phần C — Dữ liệu và ingress
+### Part C — Data and Ingress
 
-1. Dùng dataset test MySQL, chạy backup/restore hoặc migration phù hợp vào RDS test; đối soát counts/invariants.
-2. Chuyển file mẫu sang OSS private, kiểm tra object keys, metadata, checksum và quyền.
-3. Cài đặt ALB Ingress Controller/AlbConfig/IngressClass **nếu môi trường hỗ trợ và được phê duyệt**.
-4. Route API lab qua hostname test/TLS; kiểm tra `Host` header, health, TLS, response code.
-5. Tắt tác vụ có side effect thật, thử read/write bằng dữ liệu lab và kiểm tra queue/worker không chạy trùng.
+1. Using test MySQL data, run backup/restore or appropriate migration into test RDS; reconcile counts/invariants.
+2. Migrate sample files to private OSS; check object keys, metadata, checksums, and permissions.
+3. Install ALB Ingress Controller/`AlbConfig`/IngressClass **if supported and approved in the environment**.
+4. Route the lab API through a test hostname/TLS; verify `Host` header, health, TLS, response codes.
+5. Disable tasks with real side effects, test read/write with lab data, and verify queues/workers do not duplicate work.
 
-### Phần D — Cutover diễn tập và rollback
+### Part D — Cutover Rehearsal and Rollback
 
-1. Chuẩn bị source `v1` và ACK `v2` chạy song song với tập dữ liệu test.
-2. Đặt checkpoint giao dịch cuối, mô phỏng write freeze và data catch-up.
-3. Chuyển traffic test từ source sang ACK, đo mốc bắt đầu/hoàn tất.
-4. Sinh lỗi readiness/Ingress trong lab, rollback tới nguồn hoặc image v1 theo runbook; quan sát thời gian phục hồi.
-5. Kiểm tra tính nhất quán DB/OSS, xác minh GitOps desired state không tái triển khai bản lỗi.
+1. Prepare source `v1` and ACK `v2` running in parallel against test data.
+2. Set a final transaction checkpoint, simulate write freeze and data catch-up.
+3. Shift test traffic from source to ACK, recording start/completion timestamps.
+4. Inject a readiness/Ingress fault in the lab and roll back to source or v1 image per runbook; observe recovery time.
+5. Check DB/OSS consistency and verify GitOps desired state does not redeploy the broken version.
 
-### Phần E — Báo cáo nghiệm thu
+### Part E — Acceptance Report
 
 ```text
 SERVICE_NAME:          CLOUD_PROVIDERS_ALIBABA
-Lesson:                Di chuyển container và cấu hình sang ACK
+Lesson:                Migrating Containers and Configurations to ACK
 Source runtime:        <Docker Compose / ECS / self-managed Kubernetes>
 Destination:           <ACK cluster, region, namespace>
 Owners:                <App / DB / Platform / Security>
-RPO / RTO / SLO:       <mục tiêu>
+RPO / RTO / SLO:       <targets>
 Image source → ACR:   <repo, tag, digest>
 Workloads:             <Deployment/StatefulSet/Job/CronJob>
 Config/Secrets:        <ConfigMap/Secret manager/RRSA>
@@ -923,83 +923,83 @@ Outcome:               <PASS / PARTIAL / FAIL>
 Open risks/actions:    <owner, deadline, acceptance criteria>
 ```
 
-**Tiêu chí đạt:** image chạy ổn trên ACK với config/secret đúng; Service/Ingress hoạt động; RDS/OSS hoặc PV được di chuyển và kiểm chứng, ứng dụng xử lý giao dịch thật trong lab; có bằng chứng ngăn duplicate jobs và xác thực IAM tối thiểu; cutover/rollback được diễn tập, có RPO/RTO và chi phí ước tính theo phạm vi.
+**Pass criteria:** image runs stably on ACK with valid config/secrets; Service/Ingress work; RDS/OSS or PVs are migrated and verified while app handles real lab transactions; evidence shows duplicate jobs prevented and least-privilege IAM verified; cutover/rollback rehearsed with scoped RPO/RTO and cost estimates.
 
-## 19. Danh sách kiểm tra trước production cutover
+## 19. Pre-Production Cutover Checklist
 
-- [ ] Inventory workload, dependency, secret và storage đã được chủ sở hữu xác nhận.
-- [ ] ACK region/VPC/vSwitch/CNI/CSI/node pool/quotas đúng thiết kế.
-- [ ] Image ACR được pin version/digest và quét lỗ hổng.
-- [ ] RAM/RBAC, ServiceAccount/RRSA, pull credentials được kiểm tra với least privilege.
-- [ ] ConfigMap/Secret không lộ plaintext vào Git, CI logs hoặc image.
-- [ ] Database/file backups có thể restore; incremental sync và checksum/invariant đạt.
-- [ ] Không có workload giữ business state quan trọng trong writable container filesystem.
-- [ ] Ingress/ALBConfig/TLS/DNS/callback/outbound allowlists được thử đầy đủ.
-- [ ] Readiness, graceful shutdown, HPA/node capacity và monitoring sẵn sàng.
-- [ ] SLO test đạt ở traffic representative, không chỉ health endpoint.
-- [ ] Cron/consumer/webhook không gây tác vụ trùng khi nguồn và ACK cùng tồn tại.
-- [ ] Có owner, change freeze, timeline UTC, truyền thông và rollback triggers.
-- [ ] GitOps desired state nhất quán với trạng thái phục vụ, không có drift vô ý.
-- [ ] Dự toán chi phí giai đoạn chạy song song và ngày dừng tính phí môi trường cũ.
-- [ ] Đã quy định thời điểm decommission, retention/backups và thu hồi credential nguồn.
+- [ ] Workload, dependency, secret, and storage inventories confirmed by owners.
+- [ ] ACK region/VPC/vSwitch/CNI/CSI/node pools/quotas match design.
+- [ ] ACR images pinned by version/digest and vulnerability-scanned.
+- [ ] RAM/RBAC, ServiceAccount/RRSA, and pull credentials verified for least privilege.
+- [ ] ConfigMap/Secret leaks prevented in Git, CI logs, and images.
+- [ ] DB/file backups restore-tested; incremental sync and checksums/invariants pass.
+- [ ] No workload keeps critical business state inside writable container filesystems.
+- [ ] Ingress/`AlbConfig`/TLS/DNS/callbacks/outbound allowlists fully tested.
+- [ ] Readiness, graceful shutdown, HPA/node capacity, and monitoring ready.
+- [ ] SLO tests pass under representative traffic, not just health endpoints.
+- [ ] Cron/consumers/webhooks prevented from duplicating work while source and ACK coexist.
+- [ ] Owners, change freeze, UTC timeline, communications, and rollback triggers set.
+- [ ] GitOps desired state matches serving state with no unintended drift.
+- [ ] Parallel-run budget and old-environment billing stop date planned.
+- [ ] Decommission timing, retention/backups, and source credential revocation defined.
 
-## 20. Các sai lầm cần tránh
+## 20. Mistakes to Avoid
 
-1. **Chuyển image là xong migration:** ứng dụng còn phụ thuộc cấu hình, dữ liệu và network.
-2. **Đưa toàn bộ `.env` vào ConfigMap:** lộ DB password/AccessKey hoặc secret qua Git.
-3. **Dùng Secret base64 như mã hóa an toàn:** giá trị dễ giải mã nếu người đọc được Secret.
-4. **Dùng một Worker RAM role cho mọi pod:** cloud credentials có phạm vi quá rộng khi bị lộ.
-5. **Copy Kubernetes YAML có metadata động và PV source:** bị lỗi schema, claim binding hoặc data không đi theo.
-6. **Không kiểm tra CNI trước khi dùng ALB Ingress:** ClusterIP/NodePort behavior có thể không phù hợp.
-7. **Dùng `localhost` của Docker Compose cho database:** trong pod, localhost là chính pod đó.
-8. **Ghi upload vào `emptyDir` hoặc container filesystem:** dữ liệu mất khi reschedule.
-9. **Chạy source cron và ACK CronJob cùng lúc:** thao tác nghiệp vụ bị thực hiện hai lần.
-10. **Chuyển DNS mà không freeze writes/kiểm tra sync lag:** dữ liệu nguồn/đích phân kỳ.
-11. **Coi rollback traffic = rollback database:** schema và giao dịch đã ghi ở đích có thể không chuyển ngược được.
-12. **Không thử quota hoặc image pull từ node ACK:** rollout có thể Pending/ImagePullBackOff.
-13. **Không kiểm tra private endpoint/egress NAT:** application không tới OSS/RDS/payment API hoặc tăng chi phí.
-14. **GitOps liên tục sync về phiên bản lỗi sau rollback thủ công:** không sửa desired state.
-15. **Bỏ qua observability:** không thấy tỷ lệ lỗi theo revision, RDS pool, ALB target health.
-16. **Xóa môi trường cũ ngay khi nhận 200 OK:** thiếu rollback window, backup và đánh giá giao dịch.
-17. **Không tính chi phí song song:** ACK, ECS, ALB, RDS, OSS và logs cùng tính phí trong thời kỳ migration.
-18. **Không kiểm thử dữ liệu theo nghiệp vụ:** COUNT(*) tương đương không chứng minh đơn hàng/tệp hóa đơn đúng.
+1. **Thinking moving the image completes migration:** apps still rely on config, data, and networking.
+2. **Dumping the whole `.env` into a ConfigMap:** leaks DB passwords, AccessKeys, or secrets via Git.
+3. **Treating base64 Secrets as strong encryption:** values are trivially decoded by anyone with Secret read rights.
+4. **Sharing one Worker RAM role across all pods:** overly broad cloud credentials if any pod is compromised.
+5. **Copying Kubernetes YAML with dynamic metadata and source PVs:** fails on schema, claim binding, or missing data.
+6. **Ignoring CNI before using ALB Ingress:** `ClusterIP`/`NodePort` behavior may not match.
+7. **Keeping Docker Compose `localhost` for the database:** inside a pod, `localhost` is the pod itself.
+8. **Writing uploads to `emptyDir` or container filesystem:** data disappears on reschedule.
+9. **Running source cron and ACK CronJob simultaneously:** business actions execute twice.
+10. **Switching DNS without freezing writes/checking sync lag:** source and target data diverge.
+11. **Equating traffic rollback with database rollback:** new schemas and target writes may not reverse cleanly.
+12. **Skipping quota or image-pull tests from ACK nodes:** rollouts stall in `Pending` or `ImagePullBackOff`.
+13. **Overlooking private endpoints/egress NAT:** apps fail reaching OSS/RDS/payment APIs or incur surprise costs.
+14. **GitOps continuously re-syncing the broken release after manual rollback:** desired state was left unedited.
+15. **Skipping observability:** blind to per-revision error rates, RDS pools, and ALB target health.
+16. **Deleting the old environment right after getting 200 OK:** loses rollback window, backups, and transaction review.
+17. **Omitting parallel-run costs:** ACK, ECS, ALB, RDS, OSS, and logs all bill simultaneously during transition.
+18. **Skipping business-level data validation:** matching `COUNT(*)` does not prove orders/invoice files match.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-1. Vì sao image có thể chạy trên ACK nhưng ứng dụng vẫn bị coi là migration thất bại?
-2. Những thành phần nào trong Compose không thể chuyển 1:1 sang Kubernetes Deployment?
-3. Khi nào nên dùng Deployment, StatefulSet, Job và CronJob trên ACK?
-4. Vì sao `depends_on` trong Compose khác readiness/liveness của Kubernetes?
-5. Docker `volumes: ./uploads:/data` cần được xử lý thế nào khi nhiều pod ACK chạy trên các node khác nhau?
-6. ConfigMap khác Secret ra sao? Kubernetes Secret base64 có tự bảo vệ được credential không?
-7. RRSA giảm rủi ro gì so với dùng Worker RAM role chung cho tất cả pod?
-8. Vì sao RAM permission và Kubernetes RBAC đều cần được xem xét khi cấp quyền ACK?
-9. Điều kiện nào cần đáp ứng để pod pull được image từ ACR instance ở account khác?
-10. Tại sao ALB Ingress cần AlbConfig/controller và vì sao Service type có thể khác giữa Terway và Flannel?
-11. Vì sao copy PVC manifest không làm dữ liệu cloud disk trên cluster nguồn tự xuất hiện ở cluster đích?
-12. DTS full + incremental migration giúp giảm downtime thế nào, và vì sao vẫn cần checkpoint/freeze writes?
-13. Trong migration có hai CronJob nguồn/đích, `concurrencyPolicy: Forbid` có chặn được job ở cluster nguồn không?
-14. Nếu đã chuyển DNS sang ACK rồi phát hiện thiếu 100 đơn hàng, rollback route có tự bù các bản ghi đó không?
-15. Làm sao đo RPO và RTO thực tế khi di chuyển ứng dụng có RDS và OSS?
-16. Những khoản chi phí nào phát sinh trong thời gian hai môi trường chạy song song?
-17. Vì sao sửa `kubectl rollout undo` trong lúc GitOps đang auto-sync có thể không giữ được rollback?
+1. Why can an image run on ACK yet the application migration still be considered a failure?
+2. Which Compose elements cannot translate 1:1 into a Kubernetes Deployment?
+3. When should Deployment, StatefulSet, Job, and CronJob be used on ACK?
+4. Why does `depends_on` in Compose differ from Kubernetes readiness/liveness probes?
+5. How must Docker `volumes: ./uploads:/data` be handled when multiple ACK pods run across different nodes?
+6. How do ConfigMaps differ from Secrets? Does base64 encoding in a Kubernetes Secret secure credentials by itself?
+7. What risk does RRSA reduce compared to sharing a Worker RAM role across all pods?
+8. Why must both RAM permissions and Kubernetes RBAC be reviewed when granting ACK access?
+9. What conditions must be met for pods to pull images from an ACR instance in another account?
+10. Why does ALB Ingress need `AlbConfig`/controller, and why can Service types differ between Terway and Flannel?
+11. Why does copying a PVC manifest not cause cloud disk data from a source cluster to appear in the target cluster?
+12. How does DTS full + incremental migration reduce downtime, and why are checkpoints/write freezes still required?
+13. When migrating with two CronJobs (source/target), does `concurrencyPolicy: Forbid` stop jobs on the source cluster?
+14. If DNS already points to ACK and 100 orders are found missing, does rolling back routing automatically restore those records?
+15. How do you measure actual RPO and RTO when migrating an app backed by RDS and OSS?
+16. What costs arise while running both environments in parallel?
+17. Why might running `kubectl rollout undo` while GitOps auto-sync is enabled fail to keep the rollback?
 
-## 22. Tài liệu tham khảo chính thức
+## 22. Official References
 
-Các tài liệu sau cần được đọc theo **Kubernetes version, ACK edition, CNI/CSI và region** đang triển khai. Một số bước trên ACK One/Backup Center có điều kiện riêng; không mặc định phù hợp mọi cluster.
+Read the following docs according to your target **Kubernetes version, ACK edition, CNI/CSI, and region**. Some ACK One/Backup Center steps have specific prerequisites; do not assume they fit every cluster.
 
-- [Alibaba Cloud ACK — Overview of Kubernetes migration solutions](https://www.alibabacloud.com/help/en/ack/distributed-cloud-container-platform-for-kubernetes/use-cases/migration-scheme-overview): công cụ image-syncer, DTS và OSS migration.
-- [Alibaba Cloud ACK — Migrate self-managed Kubernetes clusters to ACK](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/migrate-applications-from-self-managed-kubernetes-clusters-to-ack-clusters): ACK One registered cluster, source/destination prerequisites và Backup Center.
-- [Alibaba Cloud ACK — Backup Center overview](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/backup-center-overview/): Velero, backup/restore Kubernetes resources và PV.
-- [Alibaba Cloud ACK — Migrate applications across clusters in same region](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/migrate-applications-across-clusters-in-the-same-region): hạn chế CSI, add-ons và khả năng restore.
-- [Alibaba Cloud ACK — RBAC authorization for cluster resources](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/grant-rbac-permissions-to-ram-users-or-ram-roles): khác biệt RAM và Kubernetes RBAC.
-- [Alibaba Cloud ACK — Use RRSA for pod-level RAM permissions](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/use-rrsa-to-authorize-pods-to-access-different-cloud-services): cấp credential cloud tạm qua ServiceAccount.
-- [Alibaba Cloud ACR — Cross-account password-free image pulling](https://www.alibabacloud.com/help/en/acr/user-guide/use-secret-free-components-to-pull-images-across-accounts): các điều kiện edition/version và network/RAM.
-- [Alibaba Cloud ACK — Expose services with ALB Ingress](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/create-and-use-alb-ingress-to-expose-services-to-the-public): controller, AlbConfig/IngressClass, Service type.
+- [Alibaba Cloud ACK — Overview of Kubernetes migration solutions](https://www.alibabacloud.com/help/en/ack/distributed-cloud-container-platform-for-kubernetes/use-cases/migration-scheme-overview): image-syncer, DTS, and OSS migration tools.
+- [Alibaba Cloud ACK — Migrate self-managed Kubernetes clusters to ACK](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/migrate-applications-from-self-managed-kubernetes-clusters-to-ack-clusters): ACK One registered clusters, source/target prerequisites, and Backup Center.
+- [Alibaba Cloud ACK — Backup Center overview](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/backup-center-overview/): Velero, Kubernetes resource and PV backup/restore.
+- [Alibaba Cloud ACK — Migrate applications across clusters in same region](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/migrate-applications-across-clusters-in-the-same-region): CSI, add-on, and restore limitations.
+- [Alibaba Cloud ACK — RBAC authorization for cluster resources](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/grant-rbac-permissions-to-ram-users-or-ram-roles): difference between RAM and Kubernetes RBAC.
+- [Alibaba Cloud ACK — Use RRSA for pod-level RAM permissions](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/use-rrsa-to-authorize-pods-to-access-different-cloud-services): temporary cloud credentials via ServiceAccount.
+- [Alibaba Cloud ACR — Cross-account password-free image pulling](https://www.alibabacloud.com/help/en/acr/user-guide/use-secret-free-components-to-pull-images-across-accounts): edition/version and network/RAM conditions.
+- [Alibaba Cloud ACK — Expose services with ALB Ingress](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/create-and-use-alb-ingress-to-expose-services-to-the-public): controller, `AlbConfig`/IngressClass, Service types.
 - [Alibaba Cloud ACK — Configure ALB with AlbConfig](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/use-albconfigs-to-configure-alb-instances): VPC/vSwitch/TLS/listener requirements.
-- [Alibaba Cloud ACK — Use dynamically provisioned disk volumes](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/use-dynamically-provisioned-disk-volumes): CSI PVC và StorageClass.
-- [Alibaba Cloud Data Transmission Service](https://www.alibabacloud.com/help/en/dts/): full/incremental database migration và precheck.
-- [Alibaba Cloud OSS](https://www.alibabacloud.com/help/en/oss/): object storage, data migration và quyền truy cập.
-- [Kubernetes — Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/), [ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/), [Secrets](https://kubernetes.io/docs/concepts/configuration/secret/) và [Persistent Volumes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/): khái niệm và cú pháp Kubernetes nền tảng.
+- [Alibaba Cloud ACK — Use dynamically provisioned disk volumes](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/use-dynamically-provisioned-disk-volumes): CSI PVCs and StorageClasses.
+- [Alibaba Cloud Data Transmission Service](https://www.alibabacloud.com/help/en/dts/): full/incremental database migration and prechecks.
+- [Alibaba Cloud OSS](https://www.alibabacloud.com/help/en/oss/): object storage, data migration, and access control.
+- [Kubernetes — Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/), [ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/), [Secrets](https://kubernetes.io/docs/concepts/configuration/secret/), and [Persistent Volumes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/): foundational Kubernetes concepts and syntax.
 
-**Điểm cần ghi nhớ:** di chuyển container sang ACK là một **chương trình migration theo lớp**. Đưa image vào ACR chỉ là bước đầu; cần chuyển các giả định Docker/host sang Kubernetes, tách config và secret, thiết kế RAM/RBAC/RRSA, Ingress và CSI, đồng bộ RDS/OSS/PV, kiểm soát job song song, vận hành GitOps và có runbook cutover/rollback được diễn tập. Chỉ tuyên bố hoàn thành khi **application, dữ liệu, bảo mật, SLO và chi phí** đã được kiểm chứng bằng bằng chứng thực tế.
+**Key takeaway:** migrating containers to ACK is a **layered migration program**. Pushing images into ACR is only step one; you must translate Docker/host assumptions into Kubernetes primitives, separate config from secrets, design RAM/RBAC/RRSA, Ingress, and CSI, sync RDS/OSS/PVs, guard against duplicate jobs, operate GitOps, and rehearse cutover/rollback runbooks. Declare completion only when **the application, data, security, SLOs, and costs** are proven by real evidence.

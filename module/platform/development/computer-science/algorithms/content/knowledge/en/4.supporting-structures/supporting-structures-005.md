@@ -1,67 +1,67 @@
-# Bảng băm, tập hợp và ánh xạ để tra cứu
+# Hash Tables, Sets, and Maps for Lookup
 
-Trong các bài toán thuật toán, nhiều bước có dạng **“đã gặp giá trị này chưa?”**, **“khóa này ứng với thông tin nào?”** hoặc **“giá trị này xuất hiện bao nhiêu lần?”**. Nếu mỗi truy vấn lại quét tuyến tính qua toàn bộ dữ liệu, chi phí có thể tăng nhanh. **Bảng băm (hash table)** tổ chức các mục theo khóa để việc tra cứu, thêm và xóa thường nhanh. Hai cách sử dụng phổ biến là **tập hợp (set)** và **ánh xạ (map)**.
+In algorithmic problems, many steps take the form **"have we seen this value before?"**, **"what data corresponds to this key?"**, or **"how many times does this value appear?"**. Scanning the entire dataset linearly on every query quickly becomes expensive. A **hash table** organizes entries by key so lookups, insertions, and deletions are usually fast. Two common abstractions built on top of it are **sets** and **maps**.
 
-Điều quan trọng là hiểu đúng giới hạn: bảng băm thường đạt **O(1) trung bình/kỳ vọng** cho thao tác theo khóa khi cơ chế băm hoạt động tốt; điều đó không bảo đảm mọi lần thao tác đều O(1), và bảng băm thông thường không duy trì khóa theo thứ tự tăng dần.
+It is crucial to understand the boundaries accurately: a hash table typically achieves **average/expected `O(1)`** key operations when hashing behaves well; it does not guarantee `O(1)` on every individual operation, and standard hash tables do not keep keys in sorted order.
 
-## 1. Phân biệt bảng băm, set và map
+## 1. Distinguishing hash tables, sets, and maps
 
-| Khái niệm | Lưu dữ liệu theo cách nào? | Truy vấn điển hình |
+| Concept | How is data stored? | Typical query |
 | --- | --- | --- |
-| **Hash table** | Dùng giá trị băm của khóa để xác định nơi có thể chứa mục. | Khóa `k` có trong bảng không? |
-| **Set** | Lưu các phần tử **phân biệt** theo quan hệ bằng nhau. | Giá trị `x` đã xuất hiện chưa? |
-| **Map** | Lưu các cặp **khóa → giá trị**, mỗi khóa là duy nhất. | Giá trị gắn với khóa `k` là gì? |
+| **Hash table** | Uses the key's hash value to locate where an entry may reside. | Is key `k` in the table? |
+| **Set** | Stores **distinct** elements according to equality. | Has value `x` appeared yet? |
+| **Map** | Stores **key → value** pairs, each key unique. | What value is associated with key `k`? |
 
-Set và map là **mô hình dữ liệu/hành vi thao tác**; bảng băm là một **kỹ thuật triển khai**. Trong Java 17+, `HashSet` triển khai `Set` và `HashMap` triển khai `Map` theo cơ chế băm. Ngược lại, `TreeSet` và `TreeMap` triển khai tập hợp/ánh xạ dựa trên thứ tự so sánh, nên không thể đồng nhất mọi set/map với bảng băm.
+Set and map are **abstract data models / behavioral contracts**; a hash table is one **implementation technique**. In Java 17+, `HashSet` implements `Set` and `HashMap` implements `Map` via hashing. In contrast, `TreeSet` and `TreeMap` implement sets/maps using comparison order, so not every set/map is a hash table.
 
-Ví dụ: kiểm tra mã giao dịch đã xử lý thích hợp với `Set<String>`; đếm số giao dịch của từng tài khoản thích hợp với `Map<String, Integer>`; tra tên sản phẩm theo mã thích hợp với `Map<ProductId, Product>`.
+For example: checking whether a transaction ID has been processed fits `Set<String>`; counting transactions per account fits `Map<String, Integer>`; looking up product names by ID fits `Map<ProductId, Product>`.
 
-## 2. Bảng băm chuyển khóa thành vị trí tra cứu như thế nào?
+## 2. How does a hash table turn a key into a lookup slot?
 
-Hãy hình dung một bảng gồm nhiều vùng lưu gọi là **bucket**. Khi thêm một mục có khóa `k`:
+Imagine a table composed of multiple storage slots called **buckets**. When inserting an entry with key `k`:
 
-1. Tính **giá trị băm (hash)** từ khóa.
-2. Dùng giá trị băm để chọn bucket hoặc một vị trí có thể lưu mục.
-3. Nếu tại nơi đó có mục khác, xử lý **va chạm (collision)**.
-4. Khi tra cứu, tính lại hash rồi kiểm tra khóa ứng viên bằng quan hệ **bằng nhau về logic**, không chỉ bằng hash.
+1. Compute a **hash value** from the key.
+2. Use the hash value to pick a bucket or candidate slot.
+3. If another entry already occupies that slot, resolve the **collision**.
+4. During lookup, recompute the hash and compare candidate keys using **logical equality**, not hash equality alone.
 
-Ví dụ minh họa với khóa số nguyên dương, năm bucket và công thức đơn giản `bucket = key MOD 5`:
+Illustrative example with positive integer keys, five buckets, and a simple formula `bucket = key MOD 5`:
 
-| Khóa | Bucket minh họa |
+| Key | Illustrative bucket |
 | ---: | ---: |
 | 12 | 2 |
 | 7 | 2 |
 | 18 | 3 |
 
-Khóa 12 và 7 **khác nhau nhưng cùng bucket 2**. Đó là va chạm, không phải lý do để coi hai khóa là một. Công thức trên chỉ giúp hình dung, không khẳng định Java `HashMap` dùng đúng cách tính này với mọi loại khóa.
+Keys `12` and `7` are **distinct yet map to the same bucket 2**. That is a collision, not a reason to treat the two keys as equal. The formula above is only a conceptual illustration and does not claim Java `HashMap` uses that exact formula for all key types.
 
-Hai phương pháp giải quyết va chạm thường được giới thiệu:
+Two collision-resolution families are commonly taught:
 
-- **Separate chaining:** một bucket có thể chứa nhiều mục; tra cứu tiếp tục so sánh các khóa trong bucket.
-- **Open addressing:** nếu vị trí đã dùng, thuật toán tìm vị trí khác theo quy tắc dò trong bảng.
+- **Separate chaining:** each bucket can hold multiple entries; lookups compare keys within that bucket.
+- **Open addressing:** if a slot is occupied, the algorithm probes other slots in the table according to a probing sequence.
 
-Đây là hai họ kỹ thuật băm. API `HashMap` cho người dùng hành vi ánh xạ theo khóa; chi tiết xử lý bucket thuộc về cài đặt và không nên được dùng làm bảo đảm về thứ tự hoặc thời gian của mọi lần thao tác.
+These are two families of hashing techniques. The `HashMap` API exposes key-based mapping behavior; bucket internals are implementation details and must not be relied upon for ordering or per-operation time guarantees.
 
-### Hệ số tải và việc mở rộng bảng
+### Load factor and table resizing
 
-Với `n` mục và `m` bucket, **hệ số tải** trong mô hình cơ bản là `α = n/m`. Khi nhiều mục dồn vào ít bucket, thao tác tìm có thể phải kiểm tra nhiều khóa hơn. Một cài đặt có thể cấp lại kích thước bảng và phân bố lại mục khi vượt ngưỡng phù hợp.
+With `n` entries and `m` buckets, the **load factor** in the basic model is `α = n/m`. As many entries crowd into few buckets, lookups may have to inspect more keys. An implementation can allocate a larger table and redistribute entries once a threshold is crossed.
 
-Một lần **resize/rehash** có thể tốn O(n), vì nhiều mục cần được xử lý lại. Nhận định “thêm mục trung bình O(1)” thường xét chi phí **khấu hao** của một chuỗi nhiều lần thêm, với giả định phân phối hash tốt và bảng được quản lý hợp lý.
+A single **resize/rehash** can take `O(n)` time because many entries are reprocessed. Saying "insertion is `O(1)` on average" normally refers to **amortized** cost over a sequence of insertions, assuming good hash distribution and proper table management.
 
-## 3. Tập hợp (Set): dữ liệu duy nhất và kiểm tra thành viên
+## 3. Sets: unique data and membership testing
 
-Các thao tác chính của `Set<T>` trong Java:
+Core operations of `Set<T>` in Java:
 
-| Thao tác | Hành vi |
+| Operation | Behavior |
 | --- | --- |
-| `add(x)` | Thêm phần tử tương đương `x` nếu chưa có; trả `true` nếu tập thay đổi. |
-| `contains(x)` | Kiểm tra sự tồn tại của phần tử tương đương `x`. |
-| `remove(x)` | Loại bỏ phần tử tương đương `x` nếu có. |
-| `size()` | Trả số phần tử phân biệt đang lưu. |
+| `add(x)` | Adds an element equivalent to `x` if absent; returns `true` if the set changed. |
+| `contains(x)` | Checks whether an element equivalent to `x` exists. |
+| `remove(x)` | Removes the element equivalent to `x` if present. |
+| `size()` | Returns the number of distinct elements stored. |
 
-Giả sử nhận lần lượt các mã `[A, B, A, C, B]`. Sau khi thêm tất cả vào set, số phần tử phân biệt bằng **3**; set không lưu thông tin rằng `A` và `B` xuất hiện hai lần. Nếu cần số lần xuất hiện, cần bộ đếm hoặc map.
+Suppose we receive the codes `[A, B, A, C, B]` in sequence. After adding all of them to a set, the number of distinct elements is **3**; the set does not record that `A` and `B` appeared twice. If counts are required, use a counter or map.
 
-Giả mã đếm số giá trị phân biệt:
+Pseudocode to count distinct values:
 
 ```text
 ALGORITHM DISTINCT_COUNT(A)
@@ -73,32 +73,32 @@ ALGORITHM DISTINCT_COUNT(A)
 END ALGORITHM
 ```
 
-**Bất biến:** sau khi duyệt `i` phần tử đầu của `A`, set chứa đúng các giá trị phân biệt trong phần đã duyệt. Do đó, sau phần tử cuối, `SIZE(seen)` chính là đáp án. Vòng lặp hữu hạn nên dừng; mảng rỗng trả `0`.
+**Invariant:** after scanning the first `i` elements of `A`, `seen` contains the exact set of distinct values seen so far. Hence after the final element, `SIZE(seen)` is the answer. The loop is finite so it terminates; an empty array returns `0`.
 
-Với hash phân phối tốt, mỗi lần thêm/kiểm tra thường O(1), nên thời gian kỳ vọng của thuật toán là **O(n)**, bộ nhớ phụ **O(u)** với `u` là số giá trị phân biệt (`u ≤ n`).
+With well-distributed hashes, each insert/check is typically `O(1)`, so expected time complexity is **`O(n)`**, and auxiliary space is **`O(u)`** where `u` is the number of distinct values (`u ≤ n`).
 
-**Không dựa vào thứ tự duyệt `HashSet`**. Nếu cần các phần tử theo thứ tự được chèn, sử dụng `LinkedHashSet`; nếu cần thứ tự sắp xếp, xem xét `TreeSet`.
+**Do not rely on `HashSet` iteration order.** If insertion order is required, use `LinkedHashSet`; if sorted order is required, consider `TreeSet`.
 
-## 4. Ánh xạ (Map): khóa gắn với dữ liệu
+## 4. Maps: keys associated with data
 
-Một `Map<K,V>` lưu mỗi khóa tối đa một lần nhưng nhiều khóa có thể có cùng giá trị. Các thao tác thường gặp:
+A `Map<K, V>` stores each key at most once, while multiple keys may map to the same value. Common operations:
 
-| Phương thức | Tác dụng | Lưu ý quan trọng |
+| Method | Effect | Important note |
 | --- | --- | --- |
-| `put(k,v)` | Đặt hoặc thay giá trị tại khóa `k`. | Nếu có khóa, giá trị cũ bị thay; map không giữ hai bản sao của cùng khóa. |
-| `get(k)` | Lấy giá trị tại `k`. | Giá trị trả về `null` có thể nghĩa là khóa vắng hoặc khóa có giá trị `null`. |
-| `containsKey(k)` | Kiểm tra có ánh xạ tại khóa `k` hay không. | Dùng khi cần phân biệt hai trường hợp có/không. |
-| `getOrDefault(k,d)` | Giá trị hiện tại, hoặc `d` nếu khóa vắng. | Khóa tồn tại với giá trị `null` vẫn có thể trả `null`. |
-| `remove(k)` | Xóa khóa và giá trị gắn với khóa đó nếu có. | Không ảnh hưởng khóa khác. |
-| `merge(k,1,Integer::sum)` | Thêm hoặc tăng bộ đếm nguyên. | Thích hợp map tần suất với các giá trị không `null`. |
+| `put(k, v)` | Sets or replaces the value for key `k`. | If the key exists, the old value is overwritten; the map never holds duplicate keys. |
+| `get(k)` | Retrieves the value at `k`. | A `null` return may mean the key is absent or its mapped value is `null`. |
+| `containsKey(k)` | Checks whether a mapping exists for key `k`. | Use when distinguishing an absent key from a `null` value. |
+| `getOrDefault(k, d)` | Current value, or `d` if key is absent. | If the key exists with a `null` value, it may still return `null`. |
+| `remove(k)` | Deletes key and its associated value if present. | Does not affect other keys. |
+| `merge(k, 1, Integer::sum)` | Inserts or increments an integer counter. | Convenient for frequency maps with non-`null` values. |
 
-Ví dụ với các từ `[java, db, java, api, db, java]`, map đếm số lần xuất hiện nhận kết quả `java → 3`, `db → 2`, `api → 1`. Set chỉ có thể giữ ba từ phân biệt.
+For example, given words `[java, db, java, api, db, java]`, a frequency map produces `java → 3`, `db → 2`, `api → 1`. A set would only retain the three distinct words.
 
-Cần nhớ rằng `HashMap` **không cam kết thứ tự khi duyệt các khóa hoặc các cặp key–value**. Nếu bài toán cần duyệt theo thứ tự chèn, cân nhắc `LinkedHashMap`; nếu cần thứ tự khóa, cân nhắc `TreeMap`.
+Remember that `HashMap` **makes no guarantees about iteration order over keys or key–value entries**. If insertion order is needed, consider `LinkedHashMap`; if sorted key order is needed, consider `TreeMap`.
 
-## 5. Ví dụ Java 17+ hoàn chỉnh: phát hiện giá trị mới và đếm tần suất
+## 5. Complete Java 17+ example: detecting new values and counting frequencies
 
-Tạo tệp `HashLookupDemo.java`:
+Create file `HashLookupDemo.java`:
 
 ```java
 import java.util.HashMap;
@@ -134,14 +134,14 @@ public class HashLookupDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac HashLookupDemo.java
 java HashLookupDemo
 ```
 
-Đầu ra chính xác:
+Exact output:
 
 ```text
 new=java
@@ -156,20 +156,20 @@ replaced=2
 dbNow=10
 ```
 
-Lý do kết quả có thể xác định dù dùng `HashSet`: chương trình in `new=...` **ngay khi đang duyệt mảng đầu vào**, không duyệt qua set. `seen.add(topic)` trả `true` đúng ở lần gặp đầu. `counts.merge(topic,1,Integer::sum)` thêm bộ đếm bằng 1 nếu chưa có, hoặc tăng thêm 1 nếu đã có. `put("db",10)` trả giá trị cũ `2` và đổi giá trị hiện tại thành `10`, không tạo khóa thứ tư.
+Why the output is deterministic despite using `HashSet`: the program prints `new=...` **while iterating over the input array**, not while iterating over the set. `seen.add(topic)` returns `true` only on the first encounter. `counts.merge(topic, 1, Integer::sum)` initializes the count to `1` if absent, or increments it by `1` if present. `put("db", 10)` returns the previous value `2` and updates the value to `10` without creating a fourth key.
 
-Biến được khai báo bằng `Set` và `Map` để phản ánh giao diện thao tác; đối tượng thực tế là `HashSet` và `HashMap`. `System.out.println` chỉ phục vụ quan sát, còn dữ liệu được tổ chức bên trong các cấu trúc.
+Variables are declared with `Set` and `Map` to reflect the abstract interfaces; the runtime instances are `HashSet` and `HashMap`. `System.out.println` is solely for observing output while the structures organize data internally.
 
-## 6. Khóa đúng phải có quan hệ bằng nhau ổn định
+## 6. Valid keys must maintain stable equality contracts
 
-Đối với đối tượng Java dùng làm khóa:
+For Java objects used as keys:
 
-1. Nếu `a.equals(b)` là `true`, bắt buộc `a.hashCode() == b.hashCode()`.
-2. Chiều ngược lại không bắt buộc: hai đối tượng khác nhau có thể có cùng `hashCode`.
-3. Trong thời gian một đối tượng nằm trong bảng dưới vai trò khóa, không nên đổi các thuộc tính ảnh hưởng đến `equals` hoặc `hashCode`.
-4. Toán tử `==` so sánh hai tham chiếu đối tượng có trỏ đến cùng một đối tượng không; `equals` có thể định nghĩa sự bằng nhau theo nội dung.
+1. If `a.equals(b)` is `true`, then `a.hashCode() == b.hashCode()` is mandatory.
+2. The converse is not required: two unequal objects may share the same `hashCode`.
+3. While an object is stored in a hash table as a key, do not mutate fields that affect `equals` or `hashCode`.
+4. The `==` operator tests whether two references point to the exact same object; `equals` can define content-based equality.
 
-Java `record` là công cụ thuận tiện để tạo khóa từ nhiều thành phần khi các thành phần phù hợp. Tạo tệp `RecordKeyDemo.java`:
+A Java `record` is a convenient way to create composite keys when its components are suitable. Create file `RecordKeyDemo.java`:
 
 ```java
 import java.util.HashMap;
@@ -188,29 +188,29 @@ public class RecordKeyDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac RecordKeyDemo.java
 java RecordKeyDemo
 ```
 
-Đầu ra:
+Output:
 
 ```text
 Hash Table
 false
 ```
 
-Hai biểu thức `new LessonKey("CS", 7)` tạo ra hai đối tượng khác nhau, nhưng `record` tự sinh `equals`/`hashCode` dựa trên các thành phần nên `HashMap` nhận ra chúng tương đương. Ví dụ dùng `String` và `int` có nội dung ổn định. Cẩn thận: `record` **không bảo đảm bất biến sâu** cho thành phần kiểu mảng hoặc đối tượng có thể thay đổi.
+The two `new LessonKey("CS", 7)` expressions instantiate two distinct objects, yet `record` automatically generates `equals` and `hashCode` from its components, so `HashMap` recognizes them as equivalent. The example uses `String` and `int`, whose contents are immutable. Be careful: a `record` **does not enforce deep immutability** if a component is an array or a mutable object.
 
-Một lớp tự tạo có thể bị lỗi khi định nghĩa `equals` theo `id` nhưng tính `hashCode` theo trường khác, hoặc khi sửa `id` sau lúc chèn khóa. Đây là lỗi **hợp đồng khóa**, không phải lỗi ngẫu nhiên của bảng băm.
+A custom class can break if it defines `equals` using `id` while computing `hashCode` from another field, or if `id` is mutated after insertion. This is a **key contract violation**, not random misbehavior of the hash table.
 
-## 7. Bài toán điển hình: tìm cặp hai số có tổng cho trước (Two Sum)
+## 7. Classic problem: finding two numbers with a given sum (Two Sum)
 
-**Đầu vào:** mảng số nguyên `A`, số nguyên `target`. **Đầu ra:** một cặp chỉ số khác nhau `i < j` sao cho `A[i] + A[j] = target`, hoặc `NOT_FOUND` nếu không có. Giả mã dùng số nguyên toán học; khi chuyển sang Java với `int`, phải phòng tràn số ở `target - A[i]` nếu dữ liệu có thể chạm giới hạn kiểu, chẳng hạn bằng cách dùng `long` cho phép tính trung gian và khóa phù hợp.
+**Input:** integer array `A`, integer `target`. **Output:** a pair of distinct indices `i < j` such that `A[i] + A[j] = target`, or `NOT_FOUND` if none exists. The pseudocode uses mathematical integers; when translating to Java `int`, guard against overflow in `target - A[i]` if inputs can reach type limits—for instance, by using `long` for intermediate arithmetic and map keys.
 
-Cách duyệt mọi cặp chỉ số mất O(n²) thời gian. Dùng map `giá trị → chỉ số trước đó` cho phép kiểm tra phần bù ngay khi duyệt:
+Checking every pair takes `O(n²)` time. Using a `value → previous index` map lets us check for the complement on the fly:
 
 ```text
 ALGORITHM TWO_SUM(A, target)
@@ -232,59 +232,59 @@ ALGORITHM TWO_SUM(A, target)
 END ALGORITHM
 ```
 
-**Bất biến:** trước lượt có chỉ số `i`, mọi chỉ số lưu trong map đều nhỏ hơn `i`; giá trị tại các khóa đã xuất hiện ở phần đầu mảng. Vì vậy, tìm thấy `needed` luôn tạo cặp `(p,i)` với `p<i`, không dùng một phần tử hai lần. Để duy trì bất biến, phải **kiểm tra trước khi chèn phần tử hiện tại**.
+**Invariant:** before iteration `i`, every index stored in the map is strictly less than `i`, and the keys are values already seen in the prefix of the array. Thus finding `needed` always produces a pair `(p, i)` with `p < i`, never reusing the same element twice. To preserve this invariant, you must **check before inserting the current element**.
 
-Với `A = [3, 2, 4]`, `target = 6`: lượt 0 lưu `3→0`, lượt 1 lưu `2→1`, lượt 2 cần `2` và trả `(1,2)`. Với `A = [3,3]`, `target = 6`, trả `(0,1)`; hai giá trị bằng nhau vẫn có hai chỉ số khác nhau. Với `A = [5]`, trả `NOT_FOUND`.
+With `A = [3, 2, 4]`, `target = 6`: step `0` stores `3 → 0`, step `1` stores `2 → 1`, step `2` needs `2` and returns `(1, 2)`. With `A = [3, 3]`, `target = 6`, it returns `(0, 1)`; equal values still occupy distinct indices. With `A = [5]`, it returns `NOT_FOUND`.
 
-Nếu duyệt hết mà không tìm thấy, không có cặp nào vì mỗi phần tử đã được đối chiếu với tất cả giá trị trước đó qua map. Vòng lặp hữu hạn nên kết thúc. Thời gian **O(n) kỳ vọng** nhờ tra cứu hash trung bình O(1); bộ nhớ phụ **O(n)** khi có nhiều giá trị khác nhau. Va chạm quá bất lợi có thể làm thời gian lớn hơn.
+If the loop finishes without a match, no valid pair exists because every element was checked against all preceding values via the map. The loop is finite and terminates. Time is **expected `O(n)`** via average `O(1)` hash lookups; auxiliary space is **`O(n)`** when many values are distinct. Adversarial collisions can degrade runtime.
 
-## 8. Độ phức tạp và cách chọn cấu trúc
+## 8. Complexity and structure selection
 
-| Cấu trúc | Chi phí tra cứu điển hình | Đặc điểm quan trọng |
+| Structure | Typical lookup cost | Key characteristics |
 | --- | --- | --- |
-| Mảng chưa sắp xếp | O(n) trong trường hợp xấu | Ít cấu trúc phụ trợ, hợp dữ liệu nhỏ. |
-| Mảng đã sắp xếp + tìm kiếm nhị phân | O(log n) | Không cần bảng băm; việc chèn giữ thứ tự có thể O(n). |
-| `HashSet`/`HashMap` | O(1) trung bình/kỳ vọng | Tra cứu theo khóa; không bảo đảm thứ tự. |
-| `LinkedHashSet`/`LinkedHashMap` | Tra cứu băm tương tự trong điều kiện thông thường | Có thể giữ thứ tự chèn khi duyệt. |
-| `TreeSet`/`TreeMap` | O(log n) cho các thao tác chính | Hỗ trợ thứ tự khóa và truy vấn theo khoảng. |
+| Unsorted array | `O(n)` worst-case | Minimal auxiliary overhead, suited for tiny datasets. |
+| Sorted array + binary search | `O(log n)` | No hashing needed; order-preserving insertion can be `O(n)`. |
+| `HashSet`/`HashMap` | Average/expected `O(1)` | Key-based lookup; no ordering guarantees. |
+| `LinkedHashSet`/`LinkedHashMap` | Similar hash lookup under normal conditions | Preserves insertion order during iteration. |
+| `TreeSet`/`TreeMap` | `O(log n)` for primary operations | Supports key ordering and range queries. |
 
-Bảng băm đánh đổi **bộ nhớ cho tốc độ tra cứu**. Trong mô hình số bucket giữ tương ứng với số mục, không gian dùng thường O(n), gồm mục và cấu trúc quản lý. Phép tính hash, so sánh khóa, va chạm và những lần mở rộng đều ảnh hưởng đến chi phí thật; không nên coi hiệu năng trung bình là cam kết từng thao tác.
+Hash tables trade **memory for lookup speed**. In models keeping bucket count proportional to entry count, space is typically `O(n)`, covering entries and management structures. Hash computation, key equality checks, collisions, and resizing all affect real-world cost; average performance should not be mistaken for a per-operation guarantee.
 
-Chọn `HashMap` khi ưu tiên truy vấn theo khóa và không cần thứ tự; chọn `TreeMap` khi phải duyệt từ khóa nhỏ đến lớn, tìm cận trước/sau hoặc truy vấn phạm vi; chọn mảng/list khi tập dữ liệu rất nhỏ, ít truy vấn và chi phí cấu trúc phụ có thể không đáng.
+Choose `HashMap` when key lookups dominate and order is irrelevant; choose `TreeMap` when you need sorted key iteration, predecessor/successor lookups, or range queries; choose an array/list when the dataset is tiny with few queries so auxiliary structure overhead is unjustified.
 
-`HashMap` thông thường không phù hợp cho nhiều luồng cập nhật đồng thời mà thiếu đồng bộ. Nếu chương trình có yêu cầu này, cần cơ chế đồng bộ hoặc cấu trúc như `ConcurrentHashMap`, đồng thời hiểu ngữ nghĩa của các thao tác đồng thời.
+Standard `HashMap` is unsafe for concurrent updates from multiple threads without synchronization. If concurrent access is required, use proper synchronization or a structure like `ConcurrentHashMap`, and understand its concurrency semantics.
 
-## 9. Những sai lầm thường gặp
+## 9. Common pitfalls
 
-- **Cho rằng hash là mã định danh duy nhất:** hai khóa khác nhau vẫn có thể có cùng hash; phải so sánh bằng quy tắc `equals`.
-- **Chỉ cài đặt `equals` mà bỏ `hashCode` phù hợp:** bảng băm có thể không tìm đúng khóa tương đương.
-- **Thay đổi nội dung khóa sau khi thêm:** nếu hash hoặc quan hệ bằng nhau thay đổi, mục có thể trở nên khó truy xuất theo cách thông thường.
-- **Duyệt `HashSet`/`HashMap` rồi giả định có thứ tự:** không có bảo đảm thứ tự; cần cấu trúc phù hợp khi thứ tự quan trọng.
-- **Nhầm `get(k) == null` với khóa vắng:** `HashMap` có thể lưu giá trị `null`; dùng `containsKey` khi phải phân biệt.
-- **Dùng `Set` để đếm số lần xuất hiện:** set chỉ lưu phần tử phân biệt; map mới gắn được bộ đếm với khóa.
-- **Tưởng `put` luôn làm tăng kích thước map:** khi khóa đã có, thao tác chỉ thay giá trị.
-- **Tuyên bố mọi lệnh băm luôn O(1):** va chạm, resize và công tính hash/so sánh có thể làm thao tác chậm đi.
-- **Trong Two Sum, chèn trước khi kiểm tra phần bù:** có nguy cơ tìm lại chính phần tử ở chỉ số hiện tại.
-- **Bỏ qua đầu vào rỗng hoặc khóa không tồn tại:** bài toán phải định nghĩa đáp án rõ ràng cho các trường hợp này.
+- **Assuming a hash is a unique identifier:** two distinct keys can share the same hash; equality must be verified with `equals`.
+- **Overriding `equals` without a matching `hashCode`:** the hash table may fail to locate equivalent keys.
+- **Mutating key contents after insertion:** if hash or equality changes, the entry can become unreachable via normal lookups.
+- **Iterating `HashSet`/`HashMap` assuming deterministic order:** no ordering is guaranteed; pick an ordered structure when order matters.
+- **Confusing `get(k) == null` with an absent key:** `HashMap` permits `null` values; use `containsKey` when distinguishing absence from `null`.
+- **Using `Set` to count occurrences:** sets store distinct elements only; a map is required to attach counters to keys.
+- **Assuming `put` always increases map size:** when the key already exists, `put` only replaces the value.
+- **Claiming every hash operation is strictly `O(1)`:** collisions, resizing, and hash/equality computation can slow individual operations.
+- **In Two Sum, inserting before checking the complement:** risks matching an element against its own index.
+- **Ignoring empty inputs or missing keys:** specifications must define clear behavior for these cases.
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-check exercises
 
-**Bài 1.** Thêm `["a","b","a","c"]` vào `HashSet<String>`. Kích thước cuối là gì? **Đáp án:** `3`, vì `"a"` chỉ được giữ một lần.
+**Exercise 1.** Add `["a", "b", "a", "c"]` to a `HashSet<String>`. What is the final size? **Answer:** `3`, because `"a"` is stored only once.
 
-**Bài 2.** Map có `"x"→2`. Sau `put("x",5)`, map có bao nhiêu khóa? **Đáp án:** vẫn một khóa; giá trị mới là `5`, giá trị trả về từ `put` là `2`.
+**Exercise 2.** A map contains `"x" → 2`. After `put("x", 5)`, how many keys are in the map? **Answer:** still one key; the new value is `5`, and `put` returns `2`.
 
-**Bài 3.** Hai đối tượng khác nhau có cùng `hashCode` có bắt buộc được coi là bằng nhau không? **Đáp án:** không. Cần kiểm tra `equals`; đây là va chạm hợp lệ.
+**Exercise 3.** Must two distinct objects with the same `hashCode` be treated as equal? **Answer:** no. `equals` must still be checked; this is a valid collision.
 
-**Bài 4.** Với `A=[4,4]`, `target=8`, thuật toán Two Sum trả gì? **Đáp án:** `(0,1)`, vì phần tử ở chỉ số 0 đã được lưu trước khi duyệt chỉ số 1.
+**Exercise 4.** Given `A = [4, 4]`, `target = 8`, what does Two Sum return? **Answer:** `(0, 1)`, because index `0` was stored before index `1` is processed.
 
-**Bài 5.** Tại sao một lệnh `put` đôi khi tốn O(n)? **Đáp án:** bảng có thể phải mở rộng và phân phối lại nhiều mục; độ phức tạp O(1) thường là nhận định trung bình/khấu hao.
+**Exercise 5.** Why can a single `put` call occasionally take `O(n)`? **Answer:** the table may need to resize and rehash many entries; `O(1)` refers to average/amortized cost.
 
-**Bài 6.** `get("k")` trả `null` nhưng `containsKey("k")` trả `true` có mâu thuẫn không? **Đáp án:** không; với `HashMap`, khóa `"k"` có thể tồn tại và được gắn với giá trị `null`.
+**Exercise 6.** `get("k")` returns `null` while `containsKey("k")` returns `true`—is this contradictory? **Answer:** no; in `HashMap`, key `"k"` can exist mapped to `null`.
 
-**Bài 7.** Cần in mọi khóa theo thứ tự tăng dần. Chọn `HashMap` hay `TreeMap`? **Đáp án:** `TreeMap` nếu thứ tự khóa là yêu cầu trực tiếp; `HashMap` không cam kết thứ tự duyệt.
+**Exercise 7.** You need to print all keys in ascending order. Choose `HashMap` or `TreeMap`? **Answer:** `TreeMap` if key order is a direct requirement; `HashMap` does not guarantee iteration order.
 
-## 11. Quy trình áp dụng trong bài toán mới
+## 11. Workflow for applying to new problems
 
-Trước hết xác định **loại tra cứu**: chỉ cần biết có/không, hay cần giá trị gắn với khóa hoặc tần suất. Tiếp theo kiểm tra **hợp đồng bằng nhau và tính ổn định của khóa**, yêu cầu về thứ tự, hành vi khi thiếu khóa và giới hạn bộ nhớ. Sau đó mới chọn set/map và cài đặt băm/có thứ tự phù hợp. Cuối cùng, kiểm chứng trên dữ liệu rỗng, trùng lặp, không tìm thấy, khóa va chạm về mặt khái niệm, dữ liệu lớn và các biên số học trong thuật toán.
+First identify the **lookup type**: do you only need existence (yes/no), or an associated value or frequency? Next check **key equality contracts and stability**, ordering requirements, missing-key behavior, and memory budgets. Then select the set/map abstraction and hashing or ordered implementation. Finally, test on empty inputs, duplicates, misses, conceptual key collisions, large datasets, and arithmetic edge cases in the algorithm.
 
-**Ghi nhớ:** bảng băm là công cụ hỗ trợ tra cứu, không tự bảo đảm thuật toán đúng. Muốn dùng hiệu quả, phải nắm rõ đặc tả kết quả, quan hệ bằng nhau của khóa, thứ tự cập nhật, chi phí trung bình và những trường hợp ngoại lệ.
+**Takeaway:** a hash table is a supporting lookup tool, not an automatic guarantee of algorithmic correctness. Using it effectively requires clarity on output specifications, key equality, update ordering, average-case costs, and edge cases.

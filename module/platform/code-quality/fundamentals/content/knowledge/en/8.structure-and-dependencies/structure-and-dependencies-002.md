@@ -1,173 +1,173 @@
-# Độ gắn kết bên trong một đơn vị mã
+# Internal Cohesion Within a Code Unit
 
-> **Chương:** Cấu trúc và phụ thuộc  
-> **Học phần:** Code Quality Fundamentals (`CODE_QUALITY_FUNDAMENTALS`) — hiểu những thuộc tính quyết định mã nguồn có đáng tin cậy, dễ hiểu và dễ thay đổi hay không.
+> **Chapter:** Structure and Dependencies  
+> **Module:** Code Quality Fundamentals (`CODE_QUALITY_FUNDAMENTALS`) — understanding the properties that determine whether source code is reliable, understandable, and easy to change.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **độ gắn kết (cohesion)** là gì ở cấp phương thức, lớp và module, và vì sao nó ảnh hưởng đến khả năng hiểu, kiểm tra, thay đổi mã.
-2. Nhận diện khi những phần bên trong một đơn vị mã phục vụ **một mục đích chung** hoặc đang bị gom lại do tiện tay, tên gọi chung chung hay vị trí trong dự án.
-3. Phân biệt **cohesion** với **coupling (mức phụ thuộc giữa các đơn vị)**, tránh coi chúng là cùng một chỉ số.
-4. Phân tích một ví dụ Java có trách nhiệm pha trộn, đề xuất ranh giới mới và chỉ ra tác dụng phụ, lợi ích, chi phí của việc tách.
-5. Dùng câu hỏi về hành vi, lý do thay đổi, bất biến dữ liệu và kiểm thử để đánh giá độ gắn kết, thay vì chỉ dựa vào số dòng hoặc số phương thức.
+1. Explain what **cohesion** means at the method, class, and module levels, and why it affects understandability, testability, and modifiability.
+2. Identify when parts inside a code unit serve **a shared purpose** versus when they are grouped together out of convenience, generic naming, or project location.
+3. Distinguish **cohesion** from **coupling (inter-unit dependency)**, avoiding treating them as the same metric.
+4. Analyze a Java example with mixed responsibilities, propose new boundaries, and point out side effects, benefits, and costs of splitting.
+5. Use questions about behavior, reasons to change, data invariants, and testing to evaluate cohesion instead of relying solely on line or method counts.
 
-## 1. Độ gắn kết trả lời câu hỏi gì?
+## 1. What Question Does Cohesion Answer?
 
-Hãy xem một lớp tên `CustomerManager` có các phương thức: tính tiền đơn hàng, xuất báo cáo khách hàng ra CSV, gửi email chào mừng và đổi địa chỉ giao hàng. Tất cả đều “liên quan đến khách hàng”, nhưng khi yêu cầu thay đổi định dạng CSV thì phép tính giá, nội dung email và quy tắc địa chỉ không có lý do gì phải thay đổi theo.
+Consider a class named `CustomerManager` with methods: calculate order total, export a customer CSV report, send a welcome email, and change shipping address. Everything is "customer-related," yet when a requirement changes the CSV format, price calculations, email content, and address rules have no reason to change alongside it.
 
-Ngược lại, một lớp `OrderPricing` có các thao tác kiểm tra dòng hàng, tính tổng trước ưu đãi và áp dụng chính sách giảm giá. Những thao tác này cùng hỗ trợ **một trách nhiệm rõ ràng**: xác định số tiền cần thanh toán theo quy tắc đã cho.
+Conversely, an `OrderPricing` class has operations to validate line items, calculate pre-discount subtotal, and apply discount policies. These operations together support **one clear responsibility**: determining the payable amount according to given rules.
 
-**Độ gắn kết bên trong một đơn vị mã** mô tả mức độ các thành phần của đơn vị ấy **liên hệ với nhau để thực hiện một trách nhiệm có ý nghĩa**. Thành phần có thể là các câu lệnh trong phương thức, các phương thức/trường dữ liệu trong lớp hoặc các lớp trong module.
+**Internal cohesion within a code unit** describes the degree to which the unit's internal components **relate to one another to carry out a meaningful responsibility**. Components may be statements inside a method, methods/fields inside a class, or classes inside a module.
 
-Một đơn vị có độ gắn kết phù hợp thường dễ trả lời:
+A unit with appropriate cohesion usually makes it easy to answer:
 
-- Nó tồn tại để làm **việc gì**?
-- Mỗi phần bên trong đóng góp thế nào cho công việc đó?
-- Những **quy tắc, dữ liệu, bất biến** nào nó chịu trách nhiệm bảo vệ?
-- Khi có một thay đổi nghiệp vụ cụ thể, phần nào trong đơn vị cần thay đổi cùng nhau?
+- **What job** does it exist to do?
+- How does each internal part contribute to that job?
+- Which **rules, data, and invariants** is it responsible for protecting?
+- When a specific business change occurs, which parts within the unit need to change together?
 
-Độ gắn kết **không đồng nghĩa với ít mã**. Một thuật toán dài nhưng có một mục tiêu nhất quán có thể gắn kết hơn một lớp ngắn chứa ba việc độc lập. Nó cũng không đồng nghĩa với việc mọi phương thức trong lớp phải truy cập cùng một biến.
+Cohesion **is not synonymous with small code size**. A long algorithm with one consistent goal can be more cohesive than a short class containing three independent tasks. Nor does it mean every method in a class must access the same variable.
 
-### Liên hệ với chất lượng mã nguồn
+### Relationship to Code Quality
 
-| Khía cạnh chất lượng | Khi độ gắn kết hợp lý | Khi trách nhiệm bị pha trộn |
+| Quality Aspect | When Cohesion Is Appropriate | When Responsibilities Are Mixed |
 | --- | --- | --- |
-| Dễ hiểu | Người đọc xác định được mục đích và quy tắc của đơn vị | Phải giữ trong đầu nhiều mối quan tâm không liên quan |
-| Dễ thay đổi | Sửa quy tắc thường tập trung ở vùng có trách nhiệm rõ | Sửa một việc dễ đụng mã của nhiều việc khác |
-| Dễ kiểm tra | Bài kiểm thử có phạm vi và điều kiện đầu vào rõ | Phải thiết lập các phụ thuộc không liên quan để thử một hành vi |
-| Đáng tin cậy | Bất biến và ranh giới tác dụng phụ dễ nhận biết | Trạng thái dùng chung ngoài nhu cầu có thể gây ảnh hưởng chéo |
-| Dễ tái sử dụng | Đơn vị có hợp đồng đủ rõ để dùng trong đúng ngữ cảnh | Người dùng bị buộc kéo theo những hành vi hoặc phụ thuộc thừa |
+| Understandability | Readers can identify the unit's purpose and rules | Must hold multiple unrelated concerns in mind |
+| Modifiability | Rule edits typically stay localized in the area with clear ownership | Editing one task easily touches code for other tasks |
+| Testability | Tests have clear scope and input conditions | Unrelated dependencies must be set up to test one behavior |
+| Reliability | Invariants and side-effect boundaries are easy to spot | Unnecessarily shared state can cause cross-effects |
+| Reusability | The unit has a clear enough contract to be used in the right context | Consumers are forced to pull in redundant behaviors or dependencies |
 
-Đây là xu hướng thiết kế, không phải bảo đảm tuyệt đối: hai đơn vị tách biệt vẫn có thể phụ thuộc chặt vào nhau, làm hệ thống khó sửa.
+This is a design tendency, not an absolute guarantee: two separate units can still depend tightly on each other, making the system hard to modify.
 
-## 2. Đánh giá độ gắn kết ở đúng cấp độ
+## 2. Evaluating Cohesion at the Right Level
 
-### 2.1. Bên trong một phương thức
+### 2.1. Inside a Method
 
-Hãy hỏi: *Tất cả các bước có cần thiết để hoàn thành một hành vi được đặt tên rõ không?*
+Ask: *Are all steps necessary to complete one clearly named behavior?*
 
-Một phương thức tính thuế, làm tròn và cộng vào tổng có thể rất gắn kết vì tất cả các bước phục vụ **tính số tiền sau thuế**. Nếu phương thức còn đổi mật khẩu người dùng và dọn file log định kỳ, những bước đó khó giải thích bằng cùng một mục tiêu.
+A method that computes tax, rounds, and adds it to the total can be very cohesive because all steps serve **calculating the after-tax amount**. If the method also resets user passwords and cleans periodic log files, those steps are hard to explain under the same goal.
 
-Phương thức có nhiều bước **không tự động** là có độ gắn kết thấp. Một quy trình đặt hàng có thể cần xác thực, tính giá, gửi thanh toán và lưu đơn; nếu phương thức thực sự đóng vai trò **điều phối ca sử dụng (use case)**, các bước liên tiếp vẫn có thể phục vụ một mục tiêu chung. Điều cần xem là nó có đang tự đảm nhiệm chi tiết của nhiều quy tắc không liên quan hay chỉ điều phối các thành phần có trách nhiệm riêng.
+A method with multiple steps does **not automatically** have low cohesion. An order placement flow may need validation, pricing, payment charging, and order persistence; if the method genuinely acts as a **use-case orchestrator**, consecutive steps can still serve one shared goal. What to check is whether it is implementing details of multiple unrelated rules itself or coordinating components that each own their responsibility.
 
-### 2.2. Bên trong một lớp
+### 2.2. Inside a Class
 
-Hãy hỏi: *Các trường và phương thức có cùng bảo vệ một khái niệm hoặc một nhóm bất biến không?*
+Ask: *Do the fields and methods together protect one concept or one group of invariants?*
 
-Ví dụ, `BankAccount` có `deposit`, `withdraw` và `balance`: ba hành vi cùng duy trì bất biến “số dư không được âm” nếu hợp đồng quy định như vậy. Giữ chúng gần nhau làm rõ nơi kiểm soát thay đổi số dư.
+For example, `BankAccount` has `deposit`, `withdraw`, and `balance`: three behaviors together maintain the invariant "balance must not be negative" if the contract specifies it. Keeping them close clarifies where balance changes are controlled.
 
-Một lớp `Utilities` chứa mã hóa URL, tính thuế và gửi email không thể giải thích bằng một khái niệm chung đủ cụ thể. Tên “tiện ích” chỉ nói về **cách gom mã**, chưa nói về trách nhiệm.
+A `Utilities` class containing URL encoding, tax calculation, and email sending cannot be explained by a single sufficiently concrete concept. The name "utilities" describes **how code was piled together**, not a responsibility.
 
-Không phải lớp chỉ có một phương thức mới là “đúng”. Một lớp gắn kết có thể có nhiều phương thức phụ trợ để giữ đúng bất biến; ngược lại một lớp chỉ có một phương thức rất dài vẫn có thể ôm nhiều trách nhiệm.
+A class does not need only one method to be "right." A cohesive class may have multiple helper methods to maintain invariants properly; conversely, a class with only one very long method can still shoulder too many responsibilities.
 
-### 2.3. Bên trong một module hoặc package
+### 2.3. Inside a Module or Package
 
-Hãy hỏi: *Những kiểu dữ liệu và dịch vụ ở đây cùng phục vụ năng lực nghiệp vụ hoặc trách nhiệm kỹ thuật nào?*
+Ask: *Which business capability or technical responsibility do the data types and services here serve together?*
 
-Module `billing` chứa quy tắc hóa đơn, chính sách thanh toán và các cổng tích hợp liên quan có thể gắn kết theo năng lực thanh toán. Package `common` chứa mọi thứ không biết đặt đâu thường khó xác định chủ sở hữu và ranh giới thay đổi.
+A `billing` module containing invoice rules, payment policies, and related integration ports can be cohesive around the billing capability. A `common` package holding everything without an obvious home often obscures ownership and change boundaries.
 
-Tuy nhiên, module không nhất thiết chỉ chứa một lớp hay một loại thao tác. Một module chức năng có thể bao gồm API, domain model, persistence adapter và test; mức gắn kết cần đánh giá theo **mục tiêu của module**, không chỉ theo sự tương đồng cú pháp giữa các lớp.
+However, a module need not contain only one class or one kind of operation. A functional module can include APIs, domain models, persistence adapters, and tests; cohesion should be evaluated by the **module's goal**, not merely syntactic similarity among classes.
 
-### 2.4. Độ gắn kết phụ thuộc vào cách đặt tên và mức trừu tượng
+### 2.4. Cohesion Depends on Naming and Abstraction Level
 
-Mục đích “xử lý mọi thứ liên quan tới hệ thống” quá rộng để giúp phân ranh. Mục đích “tính tổng phải trả cho một đơn hàng bằng VND” đủ cụ thể để biết code nào phù hợp.
+A purpose like "handle everything related to the system" is too broad to establish boundaries. A purpose like "calculate the amount payable in VND for an order" is concrete enough to tell which code belongs.
 
-Cùng đoạn mã có thể nhìn khác nhau ở các mức:
+The same code can look different across levels:
 
 ~~~text
-Module: Đặt hàng
-  ├─ CheckoutUseCase: điều phối hoàn tất đặt hàng
-  │    ├─ PricingPolicy: tính giá theo chính sách
-  │    ├─ PaymentPort: gửi yêu cầu thanh toán
-  │    └─ OrderStore: lưu trạng thái đơn
-  └─ OrderQuery: đọc đơn hàng cho khách hàng
+Module: Ordering
+  ├─ CheckoutUseCase: orchestrate checkout completion
+  │    ├─ PricingPolicy: calculate price per policy
+  │    ├─ PaymentPort: send payment request
+  │    └─ OrderStore: persist order state
+  └─ OrderQuery: read orders for customers
 ~~~
 
-`CheckoutUseCase` có thể gắn kết ở cấp **quy trình đặt hàng**, dù bên trong gọi nhiều dịch vụ. `PricingPolicy` có thể gắn kết ở cấp **quy tắc tính giá**. Không nên yêu cầu cả hai phải làm cùng một loại việc; mỗi đơn vị được đánh giá theo hợp đồng của chính nó.
+`CheckoutUseCase` can be cohesive at the **checkout workflow** level even though it calls multiple services internally. `PricingPolicy` can be cohesive at the **pricing rules** level. You should not require both to do the same kind of work; each unit is judged by its own contract.
 
-## 3. Những kiểu gắn kết thường gặp
+## 3. Common Types of Cohesion
 
-Một số tài liệu thiết kế phần mềm phân biệt các dạng cohesion để giải thích cách hoạt động được gom lại. Có thể dùng chúng như **khung phân tích**, không coi là bảng chấm điểm cơ học hoặc thứ tự cố định cho mọi kiến trúc.
+Some software design literature distinguishes types of cohesion to explain how activities are grouped. Use them as an **analytical framework**, not a mechanical scorecard or fixed ranking for every architecture.
 
-| Dạng | Cách các phần liên hệ | Ví dụ | Điều cần xem xét |
+| Type | How Parts Relate | Example | What to Examine |
 | --- | --- | --- | --- |
-| **Trùng hợp (coincidental)** | Không có quan hệ chức năng rõ; chỉ được đặt cạnh nhau | `MiscUtils` vừa tính thuế vừa format CSV | Thường khó tìm lý do hợp lý để cùng thay đổi |
-| **Theo loại thao tác (logical)** | Chỉ giống loại công việc kỹ thuật | Một hàm `handle(mode)` xử lý in, lưu, gửi email theo cờ | Có thể chứa nhiều đường đi độc lập và hợp đồng khó đọc |
-| **Theo thời điểm (temporal)** | Chạy cùng lúc, ví dụ khi khởi động/đóng ứng dụng | `initializeEverything()` cấu hình cache, email, database | Có thể gắn kết ở cấp điều phối lifecycle; phần triển khai chi tiết vẫn nên có chủ sở hữu rõ |
-| **Theo trình tự (procedural)** | Được gọi theo một thứ tự chung | Kiểm tra session, ghi audit, dọn cache trong một chuỗi không cùng mục đích | Thứ tự thực thi chưa đủ chứng minh cùng trách nhiệm |
-| **Theo dữ liệu (communicational)** | Dùng chung một bộ dữ liệu | Các hàm đọc/sửa thông tin một đơn hàng | Cần hỏi có cùng bảo vệ một khái niệm/bất biến hay chỉ cùng nhận một object lớn |
-| **Theo luồng dữ liệu (sequential)** | Đầu ra bước trước là đầu vào bước sau | Parse → kiểm tra → chuẩn hóa một mã định danh | Thường có mục tiêu rõ, nhưng có thể tách nếu bước có lý do thay đổi độc lập |
-| **Theo chức năng (functional)** | Mọi phần cùng hướng tới một kết quả/trách nhiệm xác định | Kiểm tra dòng hàng → tính tổng → áp dụng giảm giá | Thường giúp hiểu và kiểm chứng hành vi dễ hơn |
+| **Coincidental** | No clear functional relationship; merely placed side by side | `MiscUtils` both calculates tax and formats CSV | Usually hard to find a valid reason to change together |
+| **Logical** | Similar only in technical category of work | A `handle(mode)` function handles print, save, email via flag | May contain independent paths and a hard-to-read contract |
+| **Temporal** | Executed at the same time, e.g., startup/shutdown | `initializeEverything()` configures cache, email, database | May be cohesive at lifecycle orchestration; detailed implementations still need clear owners |
+| **Procedural** | Called in a shared sequence | Check session, write audit, clear cache in one chain without shared purpose | Execution order alone does not prove shared responsibility |
+| **Communicational** | Operate on the same dataset | Functions reading/updating info on one order | Ask whether they protect one concept/invariant or just accept one large object |
+| **Sequential** | Output of one step is input to the next | Parse → validate → normalize an identifier | Usually has a clear goal, though steps can split if they have independent change reasons |
+| **Functional** | Every part works toward one defined result/responsibility | Validate line items → sum total → apply discount | Often makes understanding and verifying behavior easier |
 
-Những dạng này có thể cùng xuất hiện. Ví dụ một phương thức xử lý yêu cầu vừa theo trình tự, vừa theo chức năng. Một bootstrapper điều phối nhiều thành phần lúc khởi động có thể là thiết kế tốt; gọi nó là “temporal cohesion” không tự động biến nó thành lỗi.
+These types can coexist. For instance, a request-handling method can be both sequential and functional. A bootstrapper coordinating multiple components at startup can be good design; labeling it "temporal cohesion" does not automatically make it a defect.
 
-Cách hỏi hữu ích hơn tên loại là: **“Nếu bỏ bước này ra, trách nhiệm đã đặt tên có còn được thực hiện đầy đủ và nhất quán không?”** Sau đó hỏi tiếp bước này có chủ sở hữu khác phù hợp hơn hay không.
+A more helpful question than category labels is: **"If this step were removed, would the named responsibility still be fulfilled completely and consistently?"** Then ask whether this step has a more suitable owner elsewhere.
 
-## 4. Phân biệt cohesion với coupling
+## 4. Distinguishing Cohesion from Coupling
 
-Hai thuộc tính liên quan nhưng không trùng nhau:
+The two properties are related but do not overlap:
 
-- **Cohesion (độ gắn kết)** nhìn **vào bên trong một đơn vị**: những thành phần có phục vụ mục tiêu chung không?
-- **Coupling (mức liên kết/phụ thuộc)** nhìn **giữa các đơn vị**: chúng cần biết và dựa vào nhau nhiều đến đâu?
+- **Cohesion** looks **inside a single unit**: do the parts serve a shared goal?
+- **Coupling** looks **between units**: how much must they know and rely on one another?
 
 ~~~mermaid
 flowchart LR
-    subgraph P["PricingPolicy — nội bộ cùng trách nhiệm tính giá"]
-        A["Kiểm tra dòng hàng"] --> B["Tính tổng"]
-        B --> C["Áp dụng ưu đãi"]
+    subgraph P["PricingPolicy — internally shares pricing responsibility"]
+        A["Validate line items"] --> B["Sum subtotal"]
+        B --> C["Apply discount"]
     end
-    X["CheckoutUseCase"] -->|"gọi qua hợp đồng"| P
-    X -->|"gửi yêu cầu"| Y["PaymentPort"]
-    X -->|"lưu đơn"| Z["OrderStore"]
+    X["CheckoutUseCase"] -->|"calls via contract"| P
+    X -->|"sends request"| Y["PaymentPort"]
+    X -->|"saves order"| Z["OrderStore"]
 ~~~
 
-Trong ví dụ trên, `PricingPolicy` được đánh giá về gắn kết giữa kiểm tra dữ liệu và tính giá; quan hệ từ `CheckoutUseCase` tới `PricingPolicy` là một **phụ thuộc giữa đơn vị**.
+In the example above, `PricingPolicy` is evaluated for cohesion between input validation and price calculation; the relation from `CheckoutUseCase` to `PricingPolicy` is an **inter-unit dependency**.
 
-Một thiết kế có thể **gắn kết cao nhưng vẫn coupling cao** nếu lớp tính giá truy cập trực tiếp hàng chục bảng và cấu hình bên ngoài. Ngược lại, một lớp rất ít phụ thuộc nhưng chứa nhiều hàm hoàn toàn không liên quan có thể coupling thấp mà cohesion thấp.
+A design can have **high cohesion yet still high coupling** if the pricing class directly accesses dozens of external tables and configurations. Conversely, a class with very few dependencies that contains completely unrelated functions can have low coupling alongside low cohesion.
 
-Tách một “god class” thành nhiều lớp không tự bảo đảm chất lượng nếu các lớp mới trao đổi trạng thái nội bộ liên tục, gọi nhau vòng vo hoặc buộc sửa đồng thời mỗi khi đổi một chính sách. Khi đề xuất tách, phải đánh giá cả **mục đích bên trong** và **ranh giới phụ thuộc mới**.
+Splitting a "god class" into multiple classes does not automatically guarantee quality if the new classes constantly exchange internal state, call each other circularly, or force simultaneous edits whenever a policy changes. When proposing a split, evaluate both **internal purpose** and **new dependency boundaries**.
 
-## 5. Dấu hiệu một đơn vị mã có độ gắn kết yếu
+## 5. Signs of Weak Cohesion in a Code Unit
 
-### 5.1. Có nhiều lý do thay đổi độc lập
+### 5.1. Multiple Independent Reasons to Change
 
-Một yêu cầu sửa quy tắc giảm giá, một yêu cầu đổi mẫu email và một yêu cầu đổi schema CSV đều buộc sửa cùng lớp `CustomerManager`. Các thay đổi này đến từ **ba nguồn quyết định khác nhau**.
+A request to change discount rules, a request to change email templates, and a request to change the CSV schema all force edits to the same `CustomerManager` class. These changes stem from **three distinct decision sources**.
 
-Câu hỏi review:
+Review question:
 
-> “Nếu tuần tới chỉ một trong các chính sách thay đổi, các thành phần còn lại trong lớp có lý do gì phải xem xét theo không?”
+> "If next week only one of these policies changes, is there any reason for the remaining parts of this class to be inspected alongside it?"
 
-Đây là cách áp dụng thực dụng nguyên lý *Single Responsibility*: chú ý **lý do thay đổi độc lập** thay vì giải thích cứng rằng “mỗi lớp chỉ được có một phương thức”.
+This is a pragmatic way to apply the *Single Responsibility Principle*: focus on **independent reasons to change** rather than rigidly interpreting it as "each class may only have one method."
 
-### 5.2. Tên rất rộng và hành vi khó tóm tắt
+### 5.2. Overly Broad Names and Hard-to-Summarize Behavior
 
-Tên `Manager`, `Handler`, `Helper`, `Common` không tự động sai. Nhưng khi phải diễn giải “lớp này làm A, và B, và C không liên quan”, đó là tín hiệu cần kiểm tra.
+Names like `Manager`, `Handler`, `Helper`, or `Common` are not automatically wrong. Yet when you have to explain "this class does A, and B, and unrelated C," that is a signal to investigate.
 
-Đặt một tên thật chung cho nhiều nhiệm vụ không tạo ra gắn kết; nó chỉ che việc chưa xác định ranh giới.
+Giving a very generic name to multiple tasks does not create cohesion; it only hides undefined boundaries.
 
-### 5.3. Có nhóm trường/phương thức không tương tác về nghiệp vụ
+### 5.3. Groups of Fields/Methods That Do Not Interact in Business Terms
 
-Ví dụ lớp chứa các trường `smtpClient`, `csvEncoder`, `discountRate`. Hàm gửi email chỉ dùng `smtpClient`, hàm xuất dữ liệu chỉ dùng `csvEncoder`, hàm tính giá chỉ dùng `discountRate`. Mỗi nhóm phát triển độc lập và không chia sẻ một bất biến. Sự tách nhóm này là tín hiệu lớp đang bao nhiều trách nhiệm.
+For example, a class holds `smtpClient`, `csvEncoder`, and `discountRate`. Email methods only use `smtpClient`, export methods only use `csvEncoder`, and pricing methods only use `discountRate`. Each group evolves independently and shares no invariant. Such clustering signals that the class covers multiple responsibilities.
 
-Tuy vậy, **không truy cập cùng một field** không đồng nghĩa chắc chắn thiếu gắn kết: lớp điều phối stateless có thể ít field mà vẫn thực hiện một use case rõ ràng.
+However, **not accessing the same field** does not prove lack of cohesion: a stateless orchestrator may have few fields while still fulfilling one clear use case.
 
-### 5.4. Khi kiểm thử một hành vi phải dựng phụ thuộc không liên quan
+### 5.4. Testing One Behavior Requires Setting Up Unrelated Dependencies
 
-Chỉ muốn xác nhận giá sau giảm mà test phải khởi động SMTP, database và trình xuất Excel, có thể hàm hoặc constructor đang gộp nhiều hành vi. Nếu mỗi test phải cấu hình rất nhiều mock mà phần lớn không liên quan, nên đánh giá lại thiết kế.
+Just to verify a discounted price, a test must spin up SMTP, a database, and an Excel exporter—the function or constructor may be bundling multiple behaviors. If every test has to configure many mocks that are mostly irrelevant, re-evaluate the design.
 
-Số lượng mock chỉ là tín hiệu, không phải bằng chứng tuyệt đối: một integration test cần nhiều thành phần có thể hoàn toàn hợp lý để xác nhận luồng tổng thể.
+Mock count is only a signal, not absolute proof: an integration test needing many components can be completely reasonable for verifying an end-to-end flow.
 
-### 5.5. Các câu lệnh chia thành nhiều cụm khó giải thích bằng một mục tiêu
+### 5.5. Statements Cluster into Unrelated Topics
 
-Một phương thức đang tính tổng hàng thì đột nhiên dọn cache không liên quan rồi gửi newsletter. Sự chuyển chủ đề bất ngờ khiến người đọc phải đổi mô hình tinh thần.
+A method is summing order items and suddenly clears an unrelated cache and sends a newsletter. Abrupt topic switches force readers to reset their mental model.
 
-Cần phân biệt với luồng nghiệp vụ hợp lệ: “tính tiền rồi lưu đơn rồi gửi xác nhận” có thể là một **chuỗi phối hợp của use case**. Điều đáng ngờ là logic chi tiết của ba trách nhiệm đều được nhồi vào cùng phương thức thay vì được diễn đạt bằng các lời gọi có hợp đồng rõ.
+Contrast this with a valid business flow: "calculate total, then save order, then send confirmation" can be a **use-case coordination sequence**. What is suspect is stuffing the detailed logic of all three responsibilities into the same method instead of expressing them via calls with clear contracts.
 
-## 6. Ví dụ Java: một lớp chứa các trách nhiệm không liên quan
+## 6. Java Example: A Class Containing Unrelated Responsibilities
 
-Giả sử hệ thống có ba yêu cầu: tính tổng đơn hàng, tạo nội dung CSV cho danh sách khách hàng và tạo lời chào mừng. Vì cả ba đều liên quan đến khách hàng hoặc đơn hàng, chúng được đặt vào một lớp:
+Suppose a system has three requirements: compute an order subtotal, generate CSV content for a customer list, and construct a welcome greeting. Because all three relate to customers or orders, they are placed in one class:
 
 ~~~java
 import java.util.List;
@@ -202,38 +202,38 @@ final class CustomerUtility {
 }
 ~~~
 
-Đoạn mã ngắn để minh họa trách nhiệm. **Không dùng trực tiếp bản xuất CSV này với dữ liệu không tin cậy**: cần escaping/quoting CSV chính xác và xem xét nguy cơ công thức bảng tính khi mở file. Hàm tính tổng cũng thiếu kiểm tra dữ liệu âm và tràn số; đó là lỗi hợp đồng số học độc lập với vấn đề cohesion.
+This snippet is brief to illustrate responsibilities. **Do not use this CSV export directly with untrusted data**: proper CSV escaping/quoting and spreadsheet formula injection risks must be addressed. The subtotal function also lacks negative-input and overflow checks; those are arithmetic contract bugs independent of cohesion.
 
-Đọc từ góc nhìn người bảo trì:
+Reading from a maintainer's perspective:
 
-| Phương thức | Mục tiêu | Lý do thay đổi chính |
+| Method | Goal | Primary Reason to Change |
 | --- | --- | --- |
-| `orderSubtotalVnd` | Cộng tiền các dòng đơn | Quy định giá, số lượng, đơn vị tiền |
-| `customerCsv` | Biểu diễn danh sách khách hàng ở định dạng CSV | Cột báo cáo, encoding/escaping, cách xuất |
-| `welcomeSubject` | Tạo tiêu đề chào mừng | Nội dung giao tiếp hoặc bản địa hóa |
+| `orderSubtotalVnd` | Sum order line amounts | Pricing rules, quantity, currency unit |
+| `customerCsv` | Represent customer list in CSV format | Report columns, encoding/escaping, export format |
+| `welcomeSubject` | Build welcome subject line | Communication copy or localization |
 
-Không có **bất biến chung** buộc cả ba phải cùng nằm trong `CustomerUtility`. Người sửa CSV có thể vô tình phải phụ thuộc vào nơi cung cấp giá hoặc template email nếu lớp tiếp tục phình ra.
+There is no **shared invariant** forcing all three to live inside `CustomerUtility`. Someone editing CSV export could accidentally become coupled to pricing sources or email templates if the class keeps growing.
 
-### 6.1. Chọn ranh giới mới theo trách nhiệm
+### 6.1. Choosing New Boundaries by Responsibility
 
-Một thiết kế rõ hơn có thể phân tách:
+A clearer design can split them as:
 
 ~~~text
 OrderPricing
-  └─ Trách nhiệm: tính tổng đơn hàng hợp lệ
+  └─ Responsibility: calculate valid order totals
 
 CustomerCsvExporter
-  └─ Trách nhiệm: xuất dữ liệu khách hàng thành CSV hợp lệ
+  └─ Responsibility: export customer data as valid CSV
 
 WelcomeMessageFactory
-  └─ Trách nhiệm: xây dựng nội dung chào mừng
+  └─ Responsibility: construct welcome message content
 ~~~
 
-Điểm mấu chốt là **mỗi đơn vị có một hợp đồng có thể nêu rõ**. Không cần tạo interface riêng cho từng lớp nếu chưa có nhu cầu thay thế cách triển khai, kiểm thử hoặc thay đổi độc lập theo hướng đó. Một utility class stateless và nhỏ vẫn hợp lý khi toàn bộ hàm cùng một nhóm hành vi có ý nghĩa.
+The crux is that **each unit has a stateable contract**. You do not need separate interfaces for each class unless there is already a need to swap implementations, test boundaries, or vary independently along that axis. A small stateless utility class remains reasonable when all its functions belong to one meaningful behavior group.
 
-### 6.2. Xem chi tiết một đơn vị gắn kết: `OrderPricing`
+### 6.2. Closer Look at One Cohesive Unit: `OrderPricing`
 
-Giả định nghiệp vụ: giá và tổng tính bằng VND nguyên; đơn giá không âm; số lượng phải dương; khi tổng từ 1.000.000 VND trở lên, khách VIP được giảm 10% tổng trước giảm; phần giảm lấy thương nguyên để phù hợp chính sách minh họa.
+Business assumptions: prices and totals are integer VND; unit price is non-negative; quantity must be positive; when subtotal is 1,000,000 VND or more, VIP customers get a 10% discount off the pre-discount subtotal; discount uses integer division to match the illustrative policy.
 
 ~~~java
 import java.util.List;
@@ -275,23 +275,23 @@ final class OrderPricing {
 }
 ~~~
 
-Các hành vi nội bộ này **có liên hệ chức năng**:
+These internal behaviors are **functionally related**:
 
-- Kiểm tra đơn giá và số lượng để bảo đảm phép tính có miền giá trị hợp lệ.
-- Tính số tiền mỗi dòng rồi cộng tổng bằng phép toán phát hiện tràn.
-- Dùng tổng vừa tính làm đầu vào để quyết định và áp dụng ưu đãi VIP.
-- Giữ quy tắc ngưỡng và cách tính giảm ở cùng nơi chịu trách nhiệm về giá.
+- Validate unit price and quantity so calculations operate within valid bounds.
+- Compute each line amount and sum totals using overflow-detecting arithmetic.
+- Use the computed subtotal as input to decide and apply the VIP discount.
+- Keep threshold rules and discount calculation together in the component responsible for pricing.
 
-Trong ví dụ này, `OrderPricing` là lớp chỉ chứa các hàm tĩnh và không giữ trạng thái; vẫn có cohesion vì các hàm cùng phục vụ **chính sách tính giá đơn hàng**. Có thể thay bằng đối tượng chính sách với các phụ thuộc được tiêm vào nếu xuất hiện yêu cầu thực tế, nhưng không cần làm vậy trước.
+In this example, `OrderPricing` holds only static functions and no state; it still has cohesion because its functions serve **order pricing policy**. It can be replaced with a policy object receiving injected dependencies if a real requirement emerges, without needing to do so prematurely.
 
-**Lưu ý về hợp đồng:** một danh sách rỗng hiện trả 0 VND. Nếu nghiệp vụ không cho phép đơn rỗng, cần bổ sung ràng buộc. Quy tắc làm tròn, khuyến mãi khác, thuế/phí và đơn vị tiền không được tự suy từ đoạn mã này; chúng cần được xác định trong hệ thống thực.
+**Contract note:** an empty list currently returns 0 VND. If the business forbids empty orders, add a constraint. Rounding rules, other promotions, taxes/fees, and currency units must not be guessed from this snippet; they must be specified in the real system.
 
-### 6.3. Vẫn có nơi cần điều phối nhiều đơn vị
+### 6.3. There Is Still a Place to Coordinate Multiple Units
 
-Việc tách tính giá không có nghĩa mọi use case phải làm một việc cực nhỏ. Lớp xử lý đặt hàng có thể điều phối:
+Separating pricing does not mean every use case must do only one tiny thing. An order placement handler can coordinate:
 
 ~~~java
-// Mã giả ở cấp use case, các kiểu bên ngoài chỉ thể hiện vai trò.
+// Use-case-level pseudocode; external types illustrate roles only.
 Receipt checkout(CheckoutCommand command) {
     long amount = OrderPricing.amountDueVnd(
             command.lines(), command.vip());
@@ -304,15 +304,15 @@ Receipt checkout(CheckoutCommand command) {
 }
 ~~~
 
-`CheckoutCommand`, `PaymentResult`, `paymentPort` và `orderStore` chưa được định nghĩa trong khối mã giả; đây không phải ví dụ độc lập để biên dịch. Mục đích là cho thấy **người đọc nhìn ngay được các bước của một use case**. Kiểm soát transaction, timeout, retry, idempotency và trạng thái thanh toán còn phải được thiết kế và kiểm tra riêng; tách lớp không tự giải quyết chúng.
+`CheckoutCommand`, `PaymentResult`, `paymentPort`, and `orderStore` are not defined in this pseudocode block; this is not a standalone compilable example. Its purpose is to show **that a reader immediately sees the steps of a use case**. Transaction control, timeouts, retries, idempotency, and payment status still have to be designed and tested separately; splitting classes does not solve them automatically.
 
-`CheckoutUseCase` có thể cohesive ở cấp “hoàn tất đặt hàng” dù gọi những thành phần có vai trò khác nhau. Nếu nó tự chứa hàng trăm dòng để tính từng loại thuế, thực hiện protocol HTTP, format email và dựng SQL, cần cân nhắc tách **chi tiết triển khai** ra khỏi điều phối.
+`CheckoutUseCase` can be cohesive at the "complete checkout" level even though it invokes components with distinct roles. If it embeds hundreds of lines calculating every tax type, executing HTTP protocols, formatting emails, and building SQL, consider extracting **implementation details** out of orchestration.
 
-## 7. Độ gắn kết với dữ liệu, trạng thái và bất biến
+## 7. Cohesion Around Data, State, and Invariants
 
-Các phương thức trong một lớp có thể liên quan vì chúng cùng **bảo vệ một bất biến**.
+Methods in a class can be related because they jointly **protect an invariant**.
 
-Giả định tài khoản không được âm:
+Assuming an account cannot go negative:
 
 ~~~java
 final class Account {
@@ -345,64 +345,64 @@ final class Account {
 }
 ~~~
 
-`deposit` và `withdraw` làm hai việc khác nhau về mặt thao tác, nhưng cả hai cùng liên quan trực tiếp đến **quản lý số dư hợp lệ**. Tách chúng thành hai lớp chỉ vì là hai động từ khác nhau có thể khiến bất biến phải sao chép và khó bảo vệ.
+`deposit` and `withdraw` perform different operations, yet both relate directly to **managing a valid balance**. Splitting them into two classes merely because they are different verbs could force invariants to be duplicated and harder to protect.
 
-Đoạn mã này dùng để minh họa phạm vi trách nhiệm. Trong hệ thống tài chính thật, cần giải quyết đồng thời, lưu trữ bền vững, giao dịch, kiểm toán và quyền truy cập; một đối tượng `Account` trong bộ nhớ chưa đủ bảo đảm tính đúng đắn giữa nhiều yêu cầu song song.
+This snippet illustrates responsibility scope. In a real financial system, concurrency, durable storage, transactions, auditing, and authorization must be addressed; an in-memory `Account` object alone is not enough to guarantee correctness across concurrent requests.
 
-**Câu hỏi trọng tâm:** “Những thành phần này có cùng giữ cho một đối tượng hoặc quy trình ở trạng thái hợp lệ không?” Nếu có, giữ chúng gần nhau đôi khi là quyết định tốt hơn tách quá nhỏ.
+**Core question:** "Do these parts together keep an object or workflow in a valid state?" If yes, keeping them close is sometimes better than over-splitting.
 
-## 8. Độ gắn kết cao không đồng nghĩa chia mã càng nhỏ càng tốt
+## 8. High Cohesion Does Not Mean Splitting Code as Small as Possible
 
-Một số cách “tăng cohesion” bề ngoài có thể làm chất lượng giảm:
+Some superficial ways of "increasing cohesion" can actually lower quality:
 
-- **Tách một công thức thành nhiều hàm không mang ý nghĩa:** người đọc phải nhảy qua sáu phương thức chỉ để thấy một phép nhân.
-- **Tạo một interface cho mỗi thao tác:** thêm nhiều tầng điều hướng mà chưa có nhu cầu thay thế, mở rộng hay kiểm thử rõ ràng.
-- **Tách các phương thức bảo vệ cùng bất biến sang nhiều lớp:** logic kiểm tra có thể bị phân tán, nhiều nơi có khả năng làm sai trạng thái.
-- **Chuyển trạng thái tạm thành đối tượng dùng chung:** để các bước giao tiếp, lớp mới phải chia sẻ dữ liệu nội bộ không cần thiết, tăng coupling và rủi ro đồng thời.
-- **Gom mọi thứ theo động từ kỹ thuật:** tất cả hàm `validate` vào một lớp, tất cả hàm `save` vào lớp khác dù liên quan tới các domain khác nhau.
+- **Splitting one formula into meaningless functions:** readers must jump through six methods just to see one multiplication.
+- **Creating an interface for every operation:** adds indirection layers without a clear need for substitution, extension, or testing.
+- **Scattering methods that protect the same invariant across classes:** validation logic gets fragmented, and multiple places can corrupt state.
+- **Turning temporary state into shared objects:** to let steps communicate, new classes share internal data unnecessarily, increasing coupling and concurrency risk.
+- **Grouping everything by technical verb:** putting all `validate` functions in one class and all `save` functions in another even when they belong to different domains.
 
-Ngược lại, **không nên cố giữ mọi thứ trong một lớp** chỉ vì tất cả thuộc cùng tính năng. Nếu chính sách tính giá thay đổi độc lập với cách xuất CSV, chúng có lý do rõ ràng để tách.
+Conversely, **do not force everything into one class** merely because it all belongs to the same feature. If pricing policy changes independently of CSV export, they have a clear reason to be separated.
 
-Một ranh giới hợp lý phải đồng thời giúp:
+A sound boundary must simultaneously help:
 
-1. **Nêu mục đích đơn giản:** người mới đọc tên và hợp đồng có thể hiểu chức năng.
-2. **Giữ quy tắc liên quan gần nhau:** một thay đổi có phạm vi rõ, không lặp chính sách ở nhiều nơi.
-3. **Giữ phụ thuộc có chủ đích:** tách ra không tạo quá nhiều lệnh gọi vòng vo hay chia sẻ trạng thái tùy tiện.
-4. **Kiểm thử ở đúng cấp:** kiểm tra quy tắc độc lập và có kiểm thử tích hợp cho toàn quy trình.
-5. **Tôn trọng chi phí thay đổi thực tế:** đầu tư cấu trúc phù hợp với độ phức tạp và tần suất thay đổi của thành phần.
+1. **State a simple purpose:** a newcomer reading the name and contract can understand what it does.
+2. **Keep related rules together:** a change has a clear scope without duplicating policy across places.
+3. **Keep dependencies intentional:** splitting does not create roundabout calls or arbitrary shared state.
+4. **Test at the right level:** test rules independently and have integration tests for the full workflow.
+5. **Respect real change costs:** invest structural complexity proportional to the component's complexity and change frequency.
 
-## 9. Có thể đo độ gắn kết bằng chỉ số tự động không?
+## 9. Can Automated Metrics Measure Cohesion?
 
-Có các chỉ số nghiên cứu và công cụ như **LCOM (Lack of Cohesion of Methods)**, tập trung xem các phương thức trong lớp chia sẻ trường dữ liệu đến mức nào. Một số biến thể LCOM hoặc heuristic tương tự giúp phát hiện **lớp có nhóm phương thức ít liên hệ về trạng thái**.
+Research metrics and tools such as **LCOM (Lack of Cohesion of Methods)** focus on how much methods in a class share data fields. Some LCOM variants or similar heuristics help detect **classes containing method groups with little state connection**.
 
-Nhưng cần đọc đúng giới hạn:
+However, read their limitations accurately:
 
-- Có **nhiều biến thể công thức LCOM** với thang đo khác nhau; không lấy ngưỡng của công cụ này áp cho công cụ khác mà không biết định nghĩa.
-- Lớp điều phối hoặc chính sách **không có trạng thái** có thể gắn kết theo chức năng dù các hàm không dùng chung trường.
-- Việc hai phương thức dùng cùng một field không chứng minh chúng phục vụ một trách nhiệm: một trường `config` chung có thể được dùng bởi nhiều việc hoàn toàn khác.
-- Framework, generated code, data-transfer object, adapter và kiểu tiện ích có mục đích chuyên biệt có thể không phù hợp với tiêu chí dành cho domain class.
+- There are **multiple LCOM formula variants** with different scales; do not apply one tool's threshold to another without knowing its definition.
+- **Stateless** orchestrator or policy classes can be functionally cohesive even when methods share no fields.
+- Two methods using the same field does not prove they serve one responsibility: a shared `config` field can be used by completely unrelated tasks.
+- Frameworks, generated code, data-transfer objects, adapters, and specialized utility types may not fit criteria meant for domain classes.
 
-Vì vậy chỉ số tự động nên dùng để **gợi ý nơi cần review**, không kết luận một lớp “xấu” hoặc bắt mọi lớp đạt cùng ngưỡng. Muốn quyết định, vẫn phải hiểu trách nhiệm và lý do thay đổi.
+Therefore, automated metrics should be used to **flag candidates for review**, not to declare a class "bad" or force every class under one threshold. Decisions still require understanding responsibilities and reasons to change.
 
-### Những tín hiệu quan sát hữu ích khi review
+### Useful Signals to Observe During Review
 
-| Tín hiệu | Câu hỏi kế tiếp |
+| Signal | Follow-Up Question |
 | --- | --- |
-| Tên lớp quá rộng | Có thể diễn đạt một mục đích cụ thể hơn không? |
-| Ba nhóm phương thức ít liên hệ | Các nhóm có lý do thay đổi độc lập không? |
-| Constructor có nhiều phụ thuộc không cùng chức năng | Một nhóm hành vi có cần tất cả phụ thuộc này không? |
-| Test một phương thức cần nhiều mock không liên quan | Có thể tách quy tắc thuần khỏi side effect không? |
-| Pull request về email phải sửa lớp tính thuế | Hai trách nhiệm đang bị ghép vì lý do gì? |
-| Thay đổi một bất biến phải sửa nhiều đơn vị | Có ranh giới đang chia nhỏ quá mức không? |
-| Phải truyền object lớn qua mọi hàm | Mỗi hàm thật sự dùng bao nhiêu trường và vì sao? |
+| Class name is too broad | Can a more concrete purpose be stated? |
+| Three method groups with little connection | Do the groups have independent reasons to change? |
+| Constructor has many functionally unrelated dependencies | Does one behavior group really need all these dependencies? |
+| Testing one method requires many unrelated mocks | Can pure rules be separated from side effects? |
+| An email pull request edits the tax calculation class | Why are these two responsibilities coupled? |
+| Changing one invariant requires editing many units | Is a boundary over-split? |
+| A huge object must be passed through every function | How many fields does each function actually use and why? |
 
-Không nên dùng số lượng method, tần suất commit hay số lớp đơn độc để chấm điểm cá nhân hoặc chất lượng kiến trúc.
+Do not use method count, commit frequency, or class count alone to score individuals or architectural quality.
 
-## 10. Kiểm thử sau khi điều chỉnh ranh giới
+## 10. Testing After Adjusting Boundaries
 
-Trước khi tách một lớp pha trộn, cần **ghi nhận hành vi đang có** và phân biệt thay đổi cấu trúc với sửa lỗi nghiệp vụ. Ví dụ `CustomerUtility.orderSubtotalVnd` không kiểm tra tràn; `OrderPricing.subtotalVnd` dùng `Math.*Exact` nên sẽ **thay đổi hành vi** ở đầu vào gây tràn. Nếu dự án có dữ liệu như vậy, phải xác định cách xử lý đúng và đưa ra như một thay đổi có chủ đích, không che trong refactor.
+Before splitting a mixed class, **record existing behavior** and distinguish structural refactoring from business bug fixes. For example, `CustomerUtility.orderSubtotalVnd` does not check for overflow; `OrderPricing.subtotalVnd` uses `Math.*Exact`, which **changes behavior** on overflowing inputs. If the project has such data, determine the proper handling and introduce it as an intentional change rather than hiding it inside a refactor.
 
-Bài kiểm thử JUnit 5 cho quy tắc tính giá đã nêu:
+JUnit 5 tests for the pricing rules described:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -448,69 +448,69 @@ class OrderPricingTest {
 }
 ~~~
 
-Các test cho thấy **một nhóm quy tắc gắn kết** có thể được kiểm tra độc lập bằng dữ liệu đơn giản. Tuy nhiên, riêng bài test tính giá không bảo đảm use case thanh toán hoạt động đúng: vẫn cần kiểm tra cách gọi gateway, lưu đơn, xử lý lỗi và dữ liệu trả về ở cấp tích hợp.
+These tests show that **a cohesive group of rules** can be verified independently using simple data. However, pricing tests alone do not guarantee the checkout use case works end-to-end: gateway calls, order persistence, error handling, and returned data still need integration-level verification.
 
-Khi tách code trong sản phẩm thật:
+When splitting code in a real product:
 
-1. Viết test mô tả **hành vi hiện tại có chủ đích**; ghi lại các bất thường chưa xác minh.
-2. Xác định ranh giới mới theo nhiệm vụ và lý do thay đổi.
-3. Chuyển từng phần với sự thay đổi tối thiểu; giữ tên/hợp đồng API khi cần tương thích.
-4. Kiểm tra kết quả và tác dụng phụ trước/sau trên các trường hợp đại diện và biên.
-5. Xem lại coupling mới: các lớp có phải truy cập lẫn nhau vòng vo hay chia sẻ trạng thái quá nhiều không?
-6. Chỉ sửa quy tắc nghiệp vụ khi đặc tả và kiểm thử kỳ vọng đã được xác nhận.
+1. Write tests describing **intentional current behavior**; document unverified anomalies.
+2. Define new boundaries by task and reason to change.
+3. Move pieces incrementally with minimal disruption; preserve API names/contracts when compatibility is needed.
+4. Check results and side effects before/after on representative and boundary cases.
+5. Re-examine new coupling: do classes call each other circularly or share too much state?
+6. Only alter business rules once specifications and expected tests have been confirmed.
 
-## 11. Cách trao đổi về cohesion trong code review
+## 11. Discussing Cohesion in Code Review
 
-Phản hồi hiệu quả nên gắn với **thay đổi hoặc khó khăn cụ thể**, không chỉ nói “lớp này thiếu cohesion”.
+Effective feedback should tie to a **concrete change or difficulty**, rather than just saying "this class lacks cohesion."
 
-Ví dụ một nhận xét mang tính xây dựng:
+Example of a constructive comment:
 
-> “Trong `CustomerUtility`, phương thức xuất CSV và phương thức tính tổng đơn hàng thay đổi theo hai bộ yêu cầu độc lập. Khi thay schema báo cáo, ta đang phải sửa và test lớp chứa cả quy tắc tính tiền. Có thể chuyển nhóm xử lý CSV sang `CustomerCsvExporter` và giữ quy tắc giá trong `OrderPricing`, đồng thời thêm test cho phần tính giá và escaping CSV không?”
+> "In `CustomerUtility`, the CSV export method and the order subtotal method change under two independent sets of requirements. When updating the report schema, we're having to edit and retest the class containing pricing logic. Could we move CSV handling to `CustomerCsvExporter` and keep pricing rules in `OrderPricing`, while adding tests for pricing and CSV escaping?"
 
-Nhận xét này có ba phần: **bằng chứng quan sát được**, **chi phí thực tế** và **hướng cải thiện có thể kiểm tra**. Ngược lại, “lớp có 200 dòng nên cần tách làm 5” không đủ chứng minh những ranh giới mới là phù hợp.
+This comment has three parts: **observable evidence**, **practical cost**, and **a testable improvement direction**. Conversely, "the class has 200 lines so split it into 5" is not enough to prove the new boundaries make sense.
 
-### Checklist đánh giá trước khi tách
+### Pre-Split Evaluation Checklist
 
-- [ ] Tôi có thể nói trách nhiệm chính của đơn vị trong một câu cụ thể.
-- [ ] Mỗi nhóm mã đều đóng góp cho trách nhiệm đó hoặc bảo vệ cùng bất biến.
-- [ ] Tôi đã nhận diện những lý do thay đổi độc lập trong các nhóm mã.
-- [ ] Tôi biết dữ liệu nào là trạng thái nội bộ, dữ liệu nào chỉ cần truyền qua tham số.
-- [ ] Tôi phân biệt điều phối một use case với tự triển khai chi tiết nhiều trách nhiệm.
-- [ ] Tôi đã cân nhắc độ gắn kết **và** mức phụ thuộc sau khi chia tách.
-- [ ] Tôi có cách kiểm tra tính đúng đắn và tác dụng phụ khi di chuyển logic.
-- [ ] Tôi không thêm interface hoặc lớp trung gian chỉ để đạt một số lượng dòng mong muốn.
+- [ ] I can state the unit's primary responsibility in one concrete sentence.
+- [ ] Each code group contributes to that responsibility or protects the same invariants.
+- [ ] I have identified independent reasons to change across code groups.
+- [ ] I know which data is internal state and which can simply be passed as parameters.
+- [ ] I distinguish orchestrating a use case from implementing details of multiple responsibilities directly.
+- [ ] I have considered both cohesion **and** coupling after splitting.
+- [ ] I have a way to verify correctness and side effects when moving logic.
+- [ ] I am not adding interfaces or intermediate classes just to hit a target line count.
 
-## 12. Những ngộ nhận thường gặp
+## 12. Common Misconceptions
 
-**“Một lớp có nhiều phương thức nghĩa là cohesion thấp.”** Nhiều phương thức có thể cùng bảo vệ một bất biến hoặc triển khai một trách nhiệm rõ.
+**"A class with many methods means low cohesion."** Multiple methods may jointly protect one invariant or implement one clear responsibility.
 
-**“Một lớp chỉ có một phương thức thì chắc chắn gắn kết cao.”** Phương thức đó vẫn có thể làm nhiều công việc độc lập và che dấu các tác dụng phụ không liên quan.
+**"A class with only one method is guaranteed high cohesion."** That method may still perform multiple independent tasks and hide unrelated side effects.
 
-**“Cùng dùng một biến nghĩa là cùng trách nhiệm.”** Chia sẻ field là một dấu hiệu cấu trúc; ý nghĩa nghiệp vụ và lý do thay đổi mới quyết định trách nhiệm.
+**"Using the same variable means sharing the same responsibility."** Field sharing is a structural cue; business meaning and reasons to change ultimately determine responsibility.
 
-**“Cùng chạy lúc khởi động thì phải ở cùng một lớp.”** Bootstrapper có thể điều phối gắn kết, nhưng chi tiết cấu hình từng phụ thuộc vẫn cần chủ sở hữu phù hợp.
+**"Running together at startup means belonging in the same class."** A bootstrapper can coordinate cohesively, yet configuration details of each dependency still need appropriate owners.
 
-**“Tách càng nhiều lớp thì cohesion càng cao.”** Quá chia nhỏ có thể làm người đọc mất dấu hành vi và tạo coupling mới.
+**"Splitting into more classes always increases cohesion."** Over-splitting can make readers lose track of behavior and introduce new coupling.
 
-**“Cohesion và coupling là hai cách gọi của một thứ.”** Cohesion là quan hệ **bên trong**; coupling là phụ thuộc **giữa** đơn vị.
+**"Cohesion and coupling are two names for the same thing."** Cohesion concerns **internal** relationships; coupling concerns dependencies **between** units.
 
-**“Chỉ số LCOM đủ để kết luận thiết kế tốt hay xấu.”** Công thức và ngữ cảnh lớp khác nhau; cần kết hợp đọc code, nghiệp vụ và lịch sử thay đổi.
+**"LCOM alone is enough to judge whether a design is good or bad."** Formulas and class contexts differ; combine metrics with reading code, domain logic, and change history.
 
-**“Muốn refactor cấu trúc thì tiện thể sửa luôn mọi lỗi.”** Sửa hành vi nên có đặc tả và kiểm thử riêng để reviewer phân biệt rủi ro và nguyên nhân.
+**"If you're refactoring structure, might as well fix every bug at the same time."** Behavioral fixes should have separate specifications and tests so reviewers can distinguish risk and root cause.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. Vì sao lớp chứa tính giá, xuất CSV và gửi email có thể có độ gắn kết thấp dù ba hành vi đều liên quan đến khách hàng?
-2. So sánh độ gắn kết ở cấp một **hàm tính giá**, một **lớp quản lý số dư** và một **module đặt hàng**.
-3. Nêu ví dụ về một đơn vị có cohesion cao nhưng coupling vẫn cao. Điều gì cần thay đổi?
-4. Một phương thức điều phối xác thực, tính giá, thanh toán và lưu đơn có chắc chắn thiếu gắn kết không? Tại sao?
-5. Việc hai phương thức cùng đọc `config` có đủ chứng minh chúng thuộc cùng trách nhiệm không?
-6. Nếu tách `CustomerUtility` thành ba đơn vị, những thay đổi nghiệp vụ nào sẽ được khoanh vùng tốt hơn? Tách có thể gây chi phí mới nào?
-7. Vì sao `Math.multiplyExact` có thể là thay đổi hành vi so với phép nhân thường khi refactor?
-8. LCOM có thể hỗ trợ review kiểu nào? Trường hợp nào khiến nó khó diễn giải?
-9. Hãy chọn một lớp bạn từng đọc, viết một câu mô tả trách nhiệm và chỉ ra hai dấu hiệu củng cố hoặc phủ nhận độ gắn kết.
-10. Hãy đề xuất một thay đổi nhỏ giúp tăng độ gắn kết nhưng vẫn có kế hoạch kiểm chứng tính đúng đắn và các tác dụng phụ.
+1. Why might a class containing pricing, CSV export, and email sending have low cohesion even though all three relate to customers?
+2. Compare cohesion at the level of a **pricing function**, a **balance management class**, and an **ordering module**.
+3. Give an example of a unit with high cohesion yet high coupling. What needs to change?
+4. Is a method that orchestrates validation, pricing, payment, and order saving necessarily lacking cohesion? Why or why not?
+5. Is two methods both reading `config` sufficient proof that they belong to the same responsibility?
+6. If `CustomerUtility` is split into three units, which business changes become better localized? What new costs could splitting introduce?
+7. Why can `Math.multiplyExact` represent a behavioral change compared to regular multiplication during a refactor?
+8. What kind of review can LCOM support? What situations make it hard to interpret?
+9. Choose a class you have read, write a one-sentence description of its responsibility, and name two signs supporting or refuting its cohesion.
+10. Propose one small change that improves cohesion while retaining a plan to verify correctness and side effects.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Độ gắn kết tốt nghĩa là các thành phần trong một đơn vị mã có lý do rõ ràng để cùng tồn tại và cùng chịu trách nhiệm.** Hãy đánh giá dựa trên mục tiêu, bất biến, luồng dữ liệu và những lý do thay đổi có thể quan sát, ở đúng cấp phương thức/lớp/module. Giữ các quy tắc liên quan gần nhau, tách những trách nhiệm thay đổi độc lập khi có lợi ích thực tế, đồng thời kiểm tra coupling và tính đúng đắn sau khi điều chỉnh cấu trúc.
+**Good cohesion means the parts inside a code unit have a clear reason to exist together and share a responsibility.** Evaluate it based on purpose, invariants, data flow, and observable reasons to change—at the right method, class, or module level. Keep related rules close, separate independently changing responsibilities when there is practical benefit, and verify coupling and correctness after structural adjustments.

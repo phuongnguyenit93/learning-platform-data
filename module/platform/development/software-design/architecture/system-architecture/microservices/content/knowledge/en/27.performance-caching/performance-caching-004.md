@@ -1,32 +1,32 @@
-# Nén, tuần tự hóa và lựa chọn kích thước thông điệp trong Microservices
+# Compression, Serialization, and Message Size Choices in Microservices
 
-Một hệ thống Microservices giao tiếp liên tục qua HTTP, gRPC, message broker và các cơ chế trao đổi dữ liệu khác. Ngay cả khi mã nghiệp vụ chạy nhanh, thời gian truyền và xử lý payload vẫn có thể làm tăng độ trễ, CPU, bộ nhớ, chi phí mạng và tải lên hàng đợi. Ngược lại, nén mọi payload ở mức cao nhất chưa chắc giúp hệ thống nhanh hơn: nén cần CPU, giải nén cần bộ nhớ, và những thông điệp rất nhỏ đôi khi còn lớn hơn sau khi nén.
+A microservices system communicates continuously over HTTP, gRPC, message brokers, and other data-exchange mechanisms. Even when business code runs fast, transferring and processing payloads can still drive up latency, CPU, memory, network costs, and queue load. Conversely, compressing every payload at maximum strength does not automatically make a system faster: compression burns CPU, decompression allocates memory, and tiny messages can actually grow larger after compression.
 
-Bài viết này giải thích ba quyết định liên quan nhưng khác nhau:
+This article explains three related yet distinct decisions:
 
-1. **Tuần tự hóa (serialization):** chuyển mô hình dữ liệu trong bộ nhớ thành một định dạng trao đổi có thể truyền/lưu, chẳng hạn JSON, Protocol Buffers hoặc Avro.
-2. **Nén (compression):** giảm kích thước biểu diễn đã được tuần tự hóa bằng một thuật toán như gzip, Zstandard, Snappy hoặc LZ4.
-3. **Thiết kế kích thước thông điệp:** chọn lượng dữ liệu hợp lý mỗi request, response, event hoặc batch; không gửi dư dữ liệu và không đẩy tất cả nghiệp vụ vào một thông điệp khổng lồ.
+1. **Serialization:** converting an in-memory data model into a transmittable/storable interchange format such as JSON, Protocol Buffers, or Avro.
+2. **Compression:** shrinking the serialized representation using an algorithm such as gzip, Zstandard, Snappy, or LZ4.
+3. **Message size design:** choosing a reasonable data volume per request, response, event, or batch; avoiding excess fields and avoiding stuffing an entire workflow into one giant message.
 
-Trong Microservices, cần xét đồng thời **chi phí encode/decode, băng thông, latency, heap, schema compatibility, giới hạn giao thức và hành vi khi lỗi**. Đây là nội dung thuộc chủ đề *Hiệu năng và bộ nhớ đệm* trong kiến trúc hệ thống Microservices.
+In microservices, evaluate **encode/decode cost, bandwidth, latency, heap impact, schema compatibility, protocol limits, and failure behavior** together. This belongs to the *Performance and Caching* topic in microservices architecture.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this article, you will be able to:
 
-- Phân biệt byte payload trước nén, sau nén và số byte thực sự đi qua mạng.
-- So sánh JSON, Protocol Buffers, Avro và một số định dạng nhị phân trong các bối cảnh API/event.
-- Hiểu tỷ lệ nén và đánh đổi CPU–latency–bandwidth của gzip, Brotli, Zstandard, Snappy, LZ4.
-- Chọn chính sách nén theo kích thước thông điệp, loại nội dung và điều kiện mạng.
-- Thiết kế request/response hoặc event không chứa dữ liệu thừa và có khả năng tiến hóa schema.
-- Xử lý thông điệp lớn bằng pagination, stream, batching hoặc tham chiếu object storage khi phù hợp.
-- Giới hạn rủi ro decompression bomb, unbounded allocation, timeout và ghi log dữ liệu nhạy cảm.
-- Đo lường bằng p50/p95/p99, throughput, CPU, heap, network, broker lag và lỗi thực tế.
-- Áp dụng ví dụ Java/Spring Boot và một số cấu hình messaging theo phạm vi phù hợp.
+- Distinguish payload bytes before compression, after compression, and actual bytes sent over the wire.
+- Compare JSON, Protocol Buffers, Avro, and other binary formats across API and event contexts.
+- Understand compression ratios and CPU–latency–bandwidth trade-offs of gzip, Brotli, Zstandard, Snappy, and LZ4.
+- Choose compression policies based on message size, content type, and network conditions.
+- Design requests, responses, and events without redundant data and with clean schema evolution.
+- Handle large payloads via pagination, streaming, batching, or object storage references when appropriate.
+- Mitigate decompression bombs, unbounded allocations, timeouts, and logging of sensitive payloads.
+- Measure using p50/p95/p99, throughput, CPU, heap, network, broker lag, and real errors.
+- Apply Java/Spring Boot examples and messaging configurations within appropriate bounds.
 
-## 2. Đường đi của một thông điệp
+## 2. Lifecycle of a message
 
-Một request phổ biến có thể được nhìn như:
+A typical request can be viewed as:
 
 ~~~text
 Domain object
@@ -35,7 +35,7 @@ Domain object
     v
 JSON / Protobuf / Avro bytes
     |
-    | Compress (nếu bật)
+    | Compress (if enabled)
     v
 Compressed payload bytes
     |
@@ -43,7 +43,7 @@ Compressed payload bytes
     v
 Bytes over the wire
     |
-    | Decompress (nếu có)
+    | Decompress (if applicable)
     v
 Serialized bytes
     |
@@ -52,26 +52,26 @@ Serialized bytes
 Domain input / business command
 ~~~
 
-Ở chiều trả về, quá trình diễn ra ngược lại. Mỗi bước có thời gian, bộ nhớ tạm, cách báo lỗi và giới hạn riêng. Nén payload **không thay thế** tuần tự hóa; thuật toán nén không hiểu một bản ghi là Order hay Payment. Ngược lại, dùng định dạng nhị phân nhỏ hơn có thể giúp giảm lượng byte truyền ngay cả khi không bật compression.
+On the return path, the process runs in reverse. Each step has its own latency, temporary memory, failure modes, and limits. Payload compression **does not replace** serialization; a compression algorithm has no concept of an Order or a Payment. Conversely, choosing a more compact binary format can cut wire bytes even with compression turned off.
 
-Trong hệ thống bất đồng bộ, producer thường serialize và có thể compress một batch record; broker lưu trữ/chuyển tiếp, consumer giải nén rồi deserialize. Tùy công nghệ, nén có thể áp dụng ở cấp record, batch, frame hoặc transport. Cần biết chính xác tầng nén để tránh đo nhầm.
+In asynchronous systems, producers typically serialize and may compress a batch of records; brokers store and forward them; consumers decompress and deserialize. Depending on the technology, compression may occur at record, batch, frame, or transport level. Know the exact compression layer to avoid misinterpreting measurements.
 
-## 3. Kích thước phải tính bằng byte, không chỉ số ký tự
+## 3. Measure size in bytes, not just character count
 
-Khi thiết kế API, nhiều nhóm kiểm tra "body có 10.000 ký tự" rồi suy rằng nó tương đương 10 KB. Điều này không chính xác với UTF-8: một ký tự ASCII có thể chiếm 1 byte, một ký tự tiếng Việt thường có thể chiếm nhiều byte, emoji có thể chiếm 4 byte. Cách mã hóa, escape JSON và metadata đều ảnh hưởng đến kích thước.
+When designing APIs, many teams check "the body has 10,000 characters" and assume it equals 10 KB. That is inaccurate in UTF-8: an ASCII character takes 1 byte, accented Vietnamese characters commonly take multiple bytes, and emojis can take 4 bytes. Encoding, JSON escaping, and metadata all affect size.
 
-Cần phân biệt:
+Distinguish:
 
-| Đại lượng | Mô tả | Dùng khi nào |
+| Measure | Description | When to use |
 |---|---|---|
-| Số ký tự | Độ dài văn bản theo cách đếm đã chọn | Giới hạn UI hoặc nội dung |
-| Serialized size | Byte sau JSON/Proto/Avro encode | Ước lượng bộ nhớ và payload gốc |
-| Compressed size | Byte sau nén | Chọn codec và ngưỡng nén |
-| Wire size | Byte truyền gồm protocol/frame/headers và overhead liên quan | Theo dõi băng thông thực tế |
-| Decoded object footprint | Bộ nhớ object/array/string được tạo sau deserialize | Phân tích GC và heap |
-| Batch size | Tổng byte và số record trong một batch | Điều chỉnh throughput, queue latency |
+| Character count | Text length per chosen counting unit | UI or content limits |
+| Serialized size | Bytes after JSON/Proto/Avro encoding | Estimating memory and raw payload |
+| Compressed size | Bytes after compression | Selecting codecs and size thresholds |
+| Wire size | Transmitted bytes including protocol/frame/headers and framing overhead | Tracking real network bandwidth |
+| Decoded object footprint | Memory of objects/arrays/strings allocated after deserialization | Analyzing GC and heap pressure |
+| Batch size | Total bytes and record count in one batch | Tuning throughput and queue latency |
 
-Ví dụ:
+Example:
 
 ~~~java
 String text = "Thông điệp tiếng Việt có dấu";
@@ -81,11 +81,11 @@ System.out.println("UTF-16 code units: " + javaChars);
 System.out.println("UTF-8 bytes: " + utf8Bytes);
 ~~~
 
-Trong Java, String.length() đếm đơn vị mã UTF-16, không phải số byte UTF-8 gửi đi. Đối với JSON, phải đo **byte của body đã serialize**, vì tên trường, dấu ngoặc, escape và định dạng số đều có thể làm payload thay đổi.
+In Java, `String.length()` counts UTF-16 code units, not UTF-8 bytes sent over the wire. For JSON, measure the **bytes of the serialized body**, because field names, braces, escaping, and numeric formatting all alter payload size.
 
-### 3.1. Ví dụ minh họa kích thước
+### 3.1. Illustrative size example
 
-Giả sử một event OrderCreated có cấu trúc như sau:
+Suppose an `OrderCreated` event has this structure:
 
 ~~~json
 {
@@ -102,41 +102,41 @@ Giả sử một event OrderCreated có cấu trúc như sau:
 }
 ~~~
 
-Event này đủ để một consumer theo dõi đơn hàng, nhưng không nên nhúng cả hồ sơ khách hàng, hàng trăm ảnh, HTML biên lai hoặc lịch sử thao tác nếu consumer không cần. Một hình ảnh 2 MB được mã hóa base64 trong JSON còn làm payload lớn hơn dữ liệu ảnh gốc do overhead của base64, trước cả khi tính JSON framing.
+This event gives a consumer enough context to track the order without embedding full customer profiles, hundreds of images, HTML receipts, or audit histories if the consumer does not need them. A 2 MB image base64-encoded inside JSON becomes even larger than the original image due to base64 expansion before even counting JSON framing.
 
-**Quy tắc:** chọn trường dữ liệu từ nhu cầu và hợp đồng nghiệp vụ trước, sau đó mới tối ưu định dạng và nén.
+**Rule:** select fields from business needs and contracts first, then optimize format and compression.
 
-## 4. Serialization: lựa chọn định dạng
+## 4. Serialization: choosing a format
 
-**Tuần tự hóa** ánh xạ object sang biểu diễn nhị phân/văn bản có thể đọc bởi các tiến trình khác. Lựa chọn serializer ảnh hưởng đến kích thước, tốc độ, ngôn ngữ hỗ trợ, khả năng quan sát, schema evolution và chi phí duy trì.
+**Serialization** maps objects into a binary or textual representation readable by other processes. Serializer choice affects size, speed, language support, observability, schema evolution, and maintenance cost.
 
-| Định dạng | Đặc điểm | Phù hợp | Đánh đổi |
+| Format | Characteristics | Good fit | Trade-offs |
 |---|---|---|---|
-| JSON | Văn bản UTF-8 phổ biến, dễ đọc/debug | Public REST API, tích hợp nhiều loại client | Tên trường lặp, parsing và kích thước có thể lớn |
-| Protocol Buffers | Nhị phân dựa trên schema .proto, field number | gRPC, giao tiếp nội bộ cần schema chặt | Cần quản lý schema/code generation, khó đọc trực tiếp |
-| Avro | Nhị phân gắn với writer/reader schema, thuận tiện trong hệ sinh thái dữ liệu | Kafka/event streaming, data pipeline | Cần chiến lược lưu/tra cứu schema và version |
-| MessagePack / CBOR | Biểu diễn nhị phân gọn cho dữ liệu dạng object | Hệ thống cần binary nhưng không muốn schema kiểu .proto | Tùy thư viện, quy ước interoperability/schema phải tự quản lý |
-| XML | Văn bản cấu trúc có namespace/schema | Hệ thống legacy hoặc hợp đồng có sẵn | Thường nhiều ký tự cấu trúc, parser cần cấu hình an toàn |
-| Java native serialization | Format gắn vào object Java | Ít phù hợp làm public wire contract | Coupling phiên bản/class, rủi ro bảo mật khi deserialize dữ liệu không tin cậy |
+| JSON | Ubiquitous UTF-8 text, easy to read/debug | Public REST APIs, heterogeneous clients | Repeated field names, larger parsing and payload size |
+| Protocol Buffers | Binary with `.proto` schema and field numbers | gRPC, internal communication needing strict schemas | Requires schema/code generation management, not human-readable directly |
+| Avro | Binary bound to writer/reader schemas, well integrated in data ecosystems | Kafka/event streaming, data pipelines | Needs schema storage/lookup strategy and versioning |
+| MessagePack / CBOR | Compact binary encoding for object-like structures | Systems wanting binary without `.proto` schemas | Interoperability and schema conventions must be managed manually |
+| XML | Structured text with namespaces/schemas | Legacy systems or existing contracts | Verbose syntax overhead, parsers require secure configuration |
+| Java native serialization | Format tightly bound to Java classes | Unsuitable as a public wire contract | Class/version coupling, severe security risks on untrusted deserialization |
 
-Không có định dạng luôn nhanh hơn trong mọi tình huống. Payload shape, thư viện, cấu hình, JIT, bộ nhớ và workload quyết định kết quả. Với API công khai, JSON thường có lợi về hỗ trợ client; giữa hai service cùng kiểm soát, Protobuf có thể phù hợp nếu chi phí schema và vận hành được chấp nhận.
+No single format is fastest in every scenario. Payload shape, library, configuration, JIT behavior, memory, and workload decide the winner. For public APIs, JSON wins on client ubiquity; between two internally controlled services, Protobuf fits well if schema and operational overhead are acceptable.
 
-### 4.1. JSON có điểm mạnh gì?
+### 4.1. Where JSON shines
 
-JSON phổ biến, dễ đọc trong log và có hệ sinh thái tooling lớn. Thêm field optional có thể tương thích với consumer bỏ qua trường lạ. Tuy nhiên, một consumer dùng parser strict, enum exhaustive hoặc validation quá chặt vẫn có thể bị phá bởi thay đổi tưởng như chỉ thêm field.
+JSON is ubiquitous, readable in logs, and backed by rich tooling. Adding an optional field can remain compatible for consumers that ignore unknown properties. However, consumers using strict parsers, exhaustive enums, or rigid validation can still break on seemingly additive changes.
 
-Các điểm cần lưu ý:
+Watch out for:
 
-- Không tự động chuyển tiền tệ sang kiểu floating point thiếu chính xác khi biểu diễn giá trị cần chính xác tuyệt đối.
-- Quy định timezone/timestamp rõ ràng; ưu tiên ISO-8601 có offset hoặc UTC theo contract.
-- Phân biệt trường **không xuất hiện**, trường bằng **null**, và trường bằng giá trị mặc định.
-- Quy định tên field, casing, enum và xử lý trường không biết.
-- Tránh object graph lồng nhau quá sâu gây tốn bộ nhớ và có thể lỗi parser.
-- Không serialize toàn bộ entity persistence trực tiếp ra API nếu kéo theo quan hệ, dữ liệu nhạy cảm hoặc lazy-loading ngoài ý muốn.
+- Never convert currency silently to imprecise floating-point types when exact precision is required.
+- Specify timezone/timestamp formats clearly; prefer ISO-8601 with offset or UTC per contract.
+- Distinguish **absent field**, **null value**, and default value.
+- Standardize field naming, casing, enums, and handling of unknown fields.
+- Avoid deeply nested object graphs that bloat memory and can fail parsers.
+- Never serialize persistence entities directly onto APIs if that pulls in relations, sensitive fields, or unintended lazy-loading.
 
 ### 4.2. Protocol Buffers
 
-Ví dụ một thông điệp gRPC:
+Example gRPC message:
 
 ~~~proto
 syntax = "proto3";
@@ -158,38 +158,38 @@ message LineItem {
 }
 ~~~
 
-Protobuf sử dụng field number và wire type để định nghĩa dữ liệu. Không tùy tiện tái sử dụng field number cũ sau khi xóa; cần dùng reserved khi loại bỏ một field theo thiết kế schema. Trường mới phải xét behavior của consumer cũ và quy tắc default/presence. Protobuf giúp loại bỏ tên field lặp trong mỗi message, nhưng vẫn cần kiểm thử kích thước với dữ liệu thực tế; một chuỗi rất dài hoặc bytes ảnh lớn vẫn chiếm không gian đáng kể.
+Protobuf uses field numbers and wire types to encode data. Never reuse old field numbers after deletion; mark removed fields with `reserved` per schema hygiene. New fields must account for legacy consumer behavior and default/presence rules. Protobuf eliminates repeated field names in every message, yet you still must test with real data; very long strings or large image byte fields still consume substantial space.
 
-### 4.3. Avro và schema registry
+### 4.3. Avro and schema registries
 
-Với Kafka event streaming, Avro thường đi cùng schema registry hoặc cơ chế quản lý schema. Producer ghi dữ liệu theo một writer schema; consumer cần có khả năng đọc phiên bản dữ liệu tương ứng. Schema registry hỗ trợ kiểm tra tính tương thích cấu trúc theo chính sách, nhưng không tự bảo đảm các thay đổi ngữ nghĩa như đổi đơn vị tiền hoặc đổi cách hiểu enum là an toàn.
+For Kafka event streaming, Avro commonly pairs with a schema registry or schema management mechanism. Producers write records using a writer schema; consumers decode using compatible reader schemas. Schema registries enforce structural compatibility rules, yet cannot automatically guarantee semantic changes—such as changing currency units or enum interpretations—are safe.
 
-Các nguyên tắc chung:
+General principles:
 
-1. Gắn schema version/revision rõ ràng với topic/event.
-2. Kiểm tra consumer cũ đọc dữ liệu mới nếu có thể nhận.
-3. Kiểm tra consumer mới đọc dữ liệu lịch sử nếu có replay.
-4. Bổ sung default/nullable có chủ đích, không đổi ý nghĩa field.
-5. Khi breaking change thực sự, dùng versioned event/adapter hoặc kế hoạch migrate rõ ràng.
+1. Bind schema versions/revisions explicitly to topics/events.
+2. Verify old consumers can read new events if they may receive them.
+3. Verify new consumers can read historical events if replays occur.
+4. Add defaults/nullability deliberately without changing field semantics.
+5. For genuine breaking changes, use versioned events/adapters or an explicit migration plan.
 
-## 5. Khi nào format nhị phân thực sự có lợi?
+## 5. When do binary formats truly pay off?
 
-Giả sử có 100.000 event/giây, mỗi event JSON chứa nhiều key name lặp. Biểu diễn nhị phân dựa trên schema có thể giảm băng thông và chi phí parse, nhưng cần đo mức tiết kiệm thực tế.
+Suppose there are 100,000 events/second, each a JSON payload repeating many key names. A schema-based binary encoding can cut bandwidth and parsing cost, though actual savings must be measured.
 
-Khi chọn định dạng, hãy hỏi:
+When choosing a format, ask:
 
-- Các client có hỗ trợ format không hay cần proxy chuyển đổi?
-- Một service sai schema version sẽ báo lỗi có chẩn đoán được không?
-- Khả năng tiến hóa schema quan trọng đến mức nào?
-- Có cần con người đọc payload trực tiếp trong quá trình điều tra sự cố không?
-- Có dữ liệu tùy chọn, polymorphic hoặc field có thể biến động mạnh không?
-- Có library/tooling, generator và test compatibility đáng tin cậy không?
+- Do all clients support the format, or will proxies need to translate it?
+- If a service uses the wrong schema version, will errors be diagnosable?
+- How critical is schema evolution?
+- Do engineers need to inspect payloads directly during incident debugging?
+- Are payloads polymorphic, optional-heavy, or rapidly shifting in shape?
+- Are reliable libraries, code generators, and compatibility tests available?
 
-Đổi từ JSON sang Protobuf chỉ để tiết kiệm vài trăm byte ở một endpoint 1 request/giây có thể tạo chi phí duy trì lớn hơn lợi ích. Ngược lại, với streaming lưu lượng lớn, tiết kiệm vài chục byte mỗi message có thể thành khoản đáng kể.
+Switching from JSON to Protobuf just to save a few hundred bytes on a 1 request/second endpoint can add more maintenance cost than value. Conversely, on high-volume streaming, saving dozens of bytes per message adds up rapidly.
 
-## 6. Compression: giảm bytes để đổi lấy CPU và bộ nhớ
+## 6. Compression: trading CPU and memory for fewer bytes
 
-Nén thường có hai bước: compressor nhận serialized bytes và sinh ra compressed bytes; decompressor tạo lại serialized bytes ở đầu nhận. Có thể đo tỷ lệ nén theo hai cách:
+Compression generally has two sides: a compressor turns serialized bytes into compressed bytes, and a decompressor restores serialized bytes at the receiver. Measure efficiency in two ways:
 
 ~~~text
 Compression ratio = Original_bytes / Compressed_bytes
@@ -198,37 +198,37 @@ Savings (%) = (Original_bytes - Compressed_bytes)
               / Original_bytes × 100
 ~~~
 
-Ví dụ 100 KB giảm còn 25 KB:
+Example reducing 100 KB to 25 KB:
 
 ~~~text
 Compression ratio = 100 / 25 = 4:1
 Savings = (100 - 25) / 100 × 100 = 75%
 ~~~
 
-Đây chỉ là ví dụ tính toán. Tỷ lệ thực tế phụ thuộc dữ liệu. Văn bản JSON nhiều key lặp thường nén tốt; dữ liệu đã nén như JPEG, PNG, ZIP hoặc ciphertext thường khó nén thêm đáng kể và đôi khi còn tăng kích thước vì header của codec.
+This is just arithmetic illustration. Real ratios depend on the data. Repetitive JSON text compresses well; already-compressed data like JPEG, PNG, ZIP, or ciphertext rarely shrinks meaningfully and can even expand due to codec headers.
 
-### 6.1. So sánh các codec phổ biến
+### 6.1. Comparing common codecs
 
-| Codec | Đặc điểm thường gặp | Ngữ cảnh sử dụng |
+| Codec | Typical characteristics | Common use cases |
 |---|---|---|
-| gzip / DEFLATE | Phổ biến, hỗ trợ HTTP rộng, mức nén có thể điều chỉnh | JSON/HTML/text qua HTTP |
-| Brotli | Hiệu quả tốt với nhiều loại nội dung web, đặc biệt nội dung tĩnh | Phân phối tài nguyên web khi client/proxy hỗ trợ |
-| Zstandard (zstd) | Cân bằng tốc độ và tỷ lệ nén, có các level khác nhau | Streaming, file/data pipeline, một số broker |
-| Snappy | Ưu tiên encode/decode nhanh, tỷ lệ nén thường thấp hơn codec nén mạnh | Event/log/batch throughput cao |
-| LZ4 | Tốc độ cao, phù hợp dữ liệu cần giải nén nhanh | Streaming/cache/storage tùy hỗ trợ |
-| Không nén | Không có chi phí codec, payload có thể lớn hơn | Message nhỏ, dữ liệu nén sẵn, CPU bottleneck |
+| gzip / DEFLATE | Ubiquitous, wide HTTP support, tunable compression levels | JSON/HTML/text over HTTP |
+| Brotli | Strong ratios on web content, especially static assets | Delivering web assets when clients/proxies support it |
+| Zstandard (zstd) | Balances speed and compression ratio across many levels | Streaming, file/data pipelines, supported brokers |
+| Snappy | Prioritizes fast encode/decode over maximum ratio | High-throughput events, logs, batches |
+| LZ4 | Very high speed, suited to fast decompression | Streaming, caches, storage where supported |
+| Uncompressed | Zero codec cost, larger payloads | Tiny messages, pre-compressed data, CPU-bound paths |
 
-Bảng phản ánh xu hướng khái quát, không xếp hạng tuyệt đối. Với codec nào cũng cần đo trên dataset đại diện, cùng cấu hình level, cùng phần cứng và cùng tỷ lệ request lớn/nhỏ.
+This table reflects general tendencies, not an absolute ranking. Always benchmark each codec on representative datasets, identical levels, identical hardware, and realistic size mixes.
 
-### 6.2. Compression level
+### 6.2. Compression levels
 
-Nhiều codec cho phép điều chỉnh độ mạnh nén. Mức nén cao thường tốn CPU hơn và có thể tăng thời gian chờ trước khi gửi bytes. Lợi ích kích thước có thể giảm dần khi tăng level.
+Many codecs expose compression strength levels. Higher levels use more CPU and can delay flushing bytes onto the wire, with diminishing size returns.
 
-Nếu một service xử lý request nhạy latency, mức nén vừa phải có thể hợp lý hơn mức mạnh nhất. Nếu tạo snapshot lớn một lần và truyền qua mạng chậm, nén mạnh có thể đáng giá. Cần xem cả **thời gian compress** lẫn **decompress**, đặc biệt khi số consumer lớn.
+For latency-sensitive requests, moderate compression levels often outperform maximum strength. For one-time large snapshots sent over slow links, stronger compression can pay off. Evaluate both **compression time** and **decompression time**, especially when fan-out produces many consumers.
 
-## 7. Tổng latency: nén có làm nhanh hơn không?
+## 7. Total latency: does compression make things faster?
 
-Có thể phân rã gần đúng:
+Break down total time roughly as:
 
 ~~~text
 End-to-end time
@@ -241,37 +241,37 @@ End-to-end time
  + application processing
 ~~~
 
-Không phải mọi bước đều tuần tự tuyệt đối: stream có thể truyền và giải nén từng phần, transport có thể pipeline, nhưng mô hình trên giúp định vị chi phí.
+Not every step is strictly sequential: streams can overlap transfer and decompression and transports can pipeline, yet this model helps locate costs.
 
-Ví dụ minh họa:
+Illustrative comparison:
 
-| Thành phần | Không nén | Nén |
+| Component | Uncompressed | Compressed |
 |---|---:|---:|
 | Serialize | 1 ms | 1 ms |
 | Compress | 0 ms | 4 ms |
 | Network | 14 ms | 3 ms |
 | Decompress | 0 ms | 2 ms |
 | Deserialize | 2 ms | 2 ms |
-| Tổng các bước liệt kê | 17 ms | 12 ms |
+| Sum of listed steps | 17 ms | 12 ms |
 
-Ở đường truyền này, nén có lợi. Nhưng với mạng nội bộ rất nhanh, thời gian network chưa nén có thể chỉ 2 ms, làm tổng thời gian nén lớn hơn. Các số liệu chỉ là **giả định để giải thích**, không phải benchmark.
+On this link, compression wins. On a very fast internal network, uncompressed transfer might take only 2 ms, making compressed total latency worse. These numbers are **illustrative assumptions**, not benchmarks.
 
-Cần chú ý latency p95/p99: một payload lớn hoặc CPU spike có thể làm tail latency tăng dù throughput trung bình cải thiện.
+Watch p95/p99 latency too: a large payload or CPU spike can degrade tail latency even when average throughput improves.
 
-### 7.1. Nén với payload rất nhỏ
+### 7.1. Compressing very small payloads
 
-Một JSON 60 byte có thể thành 80 byte khi bọc vào định dạng nén có header và metadata. Chi phí khởi tạo codec cũng đáng kể so với thời gian gửi. Vì vậy, nhiều stack có khái niệm **minimum response size** hoặc chỉ nén khi vượt ngưỡng.
+A 60-byte JSON payload can grow to 80 bytes once wrapped in codec headers and metadata. Codec initialization cost is also significant compared to sending 60 bytes. Hence many stacks enforce a **minimum response size** or compress only above a threshold.
 
-Ngưỡng hợp lý phải dựa vào phân bố kích thước thật. Có thể bắt đầu bằng việc đo bucket: dưới 1 KiB, 1–8 KiB, 8–64 KiB, 64 KiB–1 MiB, trên 1 MiB. Sau đó kiểm chứng CPU, ratio và latency cho mỗi bucket.
+Set thresholds from real size distributions. Start by bucketing payloads: under 1 KiB, 1–8 KiB, 8–64 KiB, 64 KiB–1 MiB, and over 1 MiB. Then measure CPU, ratio, and latency per bucket.
 
-## 8. Nén trên HTTP: Content-Encoding và Accept-Encoding
+## 8. HTTP compression: `Content-Encoding` and `Accept-Encoding`
 
-Với HTTP, hai header thường gặp:
+In HTTP, two headers govern compression:
 
-- **Accept-Encoding:** phía nhận công bố các content codings mà họ chấp nhận cho response, ví dụ gzip.
-- **Content-Encoding:** phía gửi thông báo body đã được mã hóa bằng codec nào.
+- **`Accept-Encoding`:** the receiver advertises content codings it accepts for responses, such as `gzip`.
+- **`Content-Encoding`:** the sender declares which codec encoded the body.
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /api/catalog HTTP/1.1
@@ -279,7 +279,7 @@ Host: catalog.internal
 Accept-Encoding: gzip, br
 ~~~
 
-Server có thể trả:
+The server may reply:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -290,24 +290,24 @@ Vary: Accept-Encoding
 [binary gzip body]
 ~~~
 
-Body thực tế là bytes nén, dù ví dụ trình bày dưới dạng ký hiệu. Client phải biết giải nén trước khi parse JSON.
+The actual body consists of compressed bytes, represented symbolically here. The client must decompress before parsing JSON.
 
-### 8.1. Những quy tắc triển khai
+### 8.1. Implementation rules
 
-1. Server chỉ chọn encoding mà client và đường truyền hỗ trợ.
-2. Khi không thể nén phù hợp, trả response không nén nếu contract và negotiation cho phép.
-3. Cấu hình proxy/CDN/gateway nhất quán; tránh nén cùng payload hai lần không cần thiết.
-4. Đối với nội dung cache theo encoding, cần thiết kế cache key và header Vary chính xác.
-5. Đừng áp dụng gzip mù cho ảnh/video/file đã nén.
-6. Khi đọc request nén, server phải hỗ trợ rõ Content-Encoding và giới hạn kích thước **sau khi giải nén**.
-7. Kiểm tra Content-Length và giới hạn request trên từng proxy, vì kích thước wire và decoded có thể khác nhau.
-8. Khi streaming, xem codec có làm tăng buffering và chậm byte đầu tiên không.
+1. The server must only pick encodings supported by the client and transport path.
+2. When compression is inappropriate, return uncompressed responses if contracts and negotiation allow.
+3. Configure proxies/CDNs/gateways consistently; avoid double-compressing the same payload unnecessarily.
+4. For cached responses varying by encoding, configure cache keys and the `Vary` header accurately.
+5. Never blindly gzip images, videos, or pre-compressed files.
+6. When accepting compressed requests, explicitly support `Content-Encoding` and enforce size limits **after decompression**.
+7. Verify `Content-Length` and request size limits at every proxy, because wire size and decoded size differ.
+8. For streaming responses, check whether the codec buffers excessively and delays time-to-first-byte.
 
-**Lưu ý:** bật response compression trên server không có nghĩa server tự động chấp nhận request body nén. Đây là hai tính năng khác nhau; phải kiểm chứng framework, filter và gateway đang dùng.
+**Note:** enabling server response compression does not mean the server automatically accepts compressed request bodies. Those are separate capabilities; verify the exact framework, filters, and gateway behavior.
 
-### 8.2. Cấu hình ví dụ với Spring Boot
+### 8.2. Spring Boot configuration example
 
-Một cấu hình có thể dùng trong ứng dụng Spring Boot hỗ trợ server response compression:
+A configuration enabling server response compression in Spring Boot:
 
 ~~~yaml
 server:
@@ -321,13 +321,13 @@ server:
       - text/html
 ~~~
 
-Ngưỡng 2 KB chỉ là lựa chọn minh họa. Cách áp dụng thực tế phụ thuộc web stack, phiên bản server/container, client negotiation và proxy phía trước. Cần kiểm tra header và số byte nhận thực tế sau khi cấu hình. Không bật nén response rồi mặc nhiên kết luận ứng dụng nhanh hơn.
+The 2 KB threshold is illustrative only. Actual behavior depends on the web stack, servlet/server version, client negotiation, and upstream proxies. Verify actual response headers and wire bytes after configuring—never enable compression and assume speed improved.
 
-### 8.3. Nén ở gateway hay tại service?
+### 8.3. Compress at the gateway or at the service?
 
-Nén tại gateway có thể giảm băng thông Internet và giữ logic ứng dụng đơn giản; nén tại service có thể giảm lưu lượng giữa các service nếu network nội bộ là nút thắt. Đổi lại, nếu proxy giải nén rồi service nén lại, tổng CPU có thể tăng mà không giảm toàn bộ quãng đường truyền.
+Compressing at the gateway saves public Internet bandwidth and keeps services simple; compressing at services cuts internal network traffic if the internal network is constrained. Conversely, if a proxy decompresses only for a downstream service to re-compress, total CPU climbs without saving end-to-end bandwidth.
 
-Sơ đồ cần xem:
+Topology to inspect:
 
 ~~~text
 Client <--(compressed?)--> Gateway <--(compressed?)--> Service
@@ -335,108 +335,108 @@ Client <--(compressed?)--> Gateway <--(compressed?)--> Service
                                  +--> downstream service
 ~~~
 
-Phải đo **từng hop**. Một response được nén tốt trên hop client–gateway chưa chắc tiết kiệm băng thông trong mạng giữa gateway và backend.
+Measure **each hop**. Compressing well on the client–gateway hop does not automatically reduce bandwidth between gateway and backends.
 
-## 9. Nén trong gRPC
+## 9. Compression in gRPC
 
-gRPC thường dùng Protocol Buffers cho payload, nhưng codec serializer và compression là hai bước khác nhau. Một protobuf message nhỏ có thể không cần nén; message lớn vẫn có thể nén nếu phía gửi và nhận hỗ trợ codec tương ứng.
+gRPC typically uses Protocol Buffers for payloads, yet serialization and compression remain distinct steps. Small protobuf messages rarely benefit from compression; large ones can be compressed if sender and receiver negotiate a shared codec.
 
-Cần xét:
+Check:
 
-- Compression method được peer/server hỗ trợ và negotiation phù hợp.
-- Chi phí compression/decompression trên request/response hoặc streaming message.
-- Giới hạn kích thước message trên cả sender và receiver.
-- Deadline, flow control và backpressure của stream.
-- Sự khác nhau giữa payload protobuf gốc, compressed message và các frame của HTTP/2.
+- Compression methods supported by peers/servers and proper negotiation.
+- Compression/decompression cost per unary or streaming message.
+- Message size limits on both sender and receiver.
+- Stream deadlines, flow control, and backpressure.
+- Differences between raw protobuf size, compressed size, and HTTP/2 frames.
 
-**Không nhầm** khả năng truyền message gRPC lớn với quyền dùng vô hạn bộ nhớ; nhiều implementation có default message size limit hoặc cơ chế bảo vệ. Nếu gửi blob vài trăm MB, thường nên cân nhắc cơ chế stream hoặc object storage được quản lý riêng.
+**Do not confuse** the ability to send large gRPC messages with permission to allocate unbounded memory; many implementations enforce default message size caps for protection. For multi-hundred-MB blobs, prefer streaming protocols or dedicated object storage.
 
-## 10. Nén trên Kafka và các message broker
+## 10. Compression in Kafka and message brokers
 
-Kafka có cơ chế nén batch record ở producer và hệ sinh thái codec tùy phiên bản client/broker. Nén các record có mẫu lặp lại trong batch thường hiệu quả hơn nén từng record rất nhỏ độc lập.
+Kafka supports batch-level record compression at the producer, with codec support depending on client and broker versions. Compressing repetitive records together in a batch is usually much more effective than compressing tiny individual records separately.
 
-Một producer configuration minh họa:
+Illustrative producer configuration:
 
 ~~~properties
-# Minh họa; codec cần được hỗ trợ bởi Kafka client/broker đang chạy
+# Illustrative; codec must be supported by running Kafka clients/brokers
 compression.type=zstd
 
-# Số byte mục tiêu producer gom thành một batch theo partition
+# Target batch size in bytes accumulated per partition
 batch.size=65536
 
-# Thời gian chờ tối đa để gom thêm record vào batch, đơn vị mili giây
+# Maximum wait time to accumulate more records, in milliseconds
 linger.ms=5
 ~~~
 
-Giá trị trên là ví dụ, không phải cấu hình tối ưu chung. Kafka có nhiều giới hạn ở producer, broker, topic, replica fetch và consumer fetch. Nếu một record quá lớn, tăng một tham số riêng lẻ thường không đủ; cần xem toàn bộ đường ghi/đọc và ảnh hưởng đến memory, disk, replication, rebalance.
+These values are examples, not universal optimal settings. Kafka enforces limits across producers, brokers, topics, replica fetches, and consumer fetches. If a single record is huge, bumping one parameter is rarely enough; inspect the entire read/write path and effects on memory, disk, replication, and rebalances.
 
-### 10.1. Batching và nén
+### 10.1. Batching and compression
 
-Batching gom nhiều record thành nhóm lớn hơn để tối ưu transport và compression. Tuy nhiên, tăng linger/batch target có thể tăng độ trễ chờ gom dữ liệu ở lưu lượng thấp. Khi tải cao, batch có thể đầy trước khi hết thời gian chờ.
+Batching groups multiple records to improve transport and compression efficiency. However, increasing `linger.ms` or `batch.size` can add batching delay during low traffic. Under heavy load, batches fill before the linger timer expires.
 
-Trade-off:
+Trade-offs:
 
-| Tăng yếu tố | Lợi ích tiềm năng | Rủi ro |
+| Increasing parameter | Potential benefit | Risk |
 |---|---|---|
-| batch.size | Nén tốt hơn, ít request hơn | Bộ nhớ producer tăng; không bảo đảm batch luôn đầy |
-| linger.ms | Gom thêm record để cải thiện throughput | Tăng latency ở traffic thấp |
-| Compression mạnh hơn | Ít byte qua mạng/broker | CPU cao, ảnh hưởng tail latency |
-| Số partition | Tăng song song khi workload phù hợp | Overhead broker/consumer và ordering phức tạp |
-| Message lớn hơn | Ít message hơn khi gộp | Retry, memory, replication và xử lý lỗi nặng hơn |
+| `batch.size` | Better compression, fewer requests | Higher producer memory; batches may still flush partial |
+| `linger.ms` | Accumulates more records for higher throughput | Higher latency during low traffic |
+| Stronger compression | Fewer bytes across network/broker | Higher CPU, worse tail latency |
+| Partition count | Higher parallelism for suitable workloads | Higher broker/consumer overhead and ordering complexity |
+| Larger messages | Fewer messages when bundled | Heavier retries, memory, replication, and error handling |
 
-### 10.2. Khác biệt giữa record, batch và consumer
+### 10.2. Differences across records, batches, and consumers
 
-Giới hạn kích thước record/batch của Kafka không đơn giản là độ dài của một object Java. Có thể có overhead của record format, headers, keys, serialized values và compression. Consumer vẫn cần đủ khả năng fetch, giải nén và deserialize dữ liệu khi batch lớn.
+Kafka's record/batch size limits do not equal the length of a single Java object. Record framing, headers, keys, serialized values, and compression add overhead. Consumers must also have enough memory and capacity to fetch, decompress, and deserialize large batches.
 
-Nếu một event có payload vài chục MB, đặt mặc định vào Kafka không phải cách tốt chỉ vì tăng limit được. Message lớn có thể kéo dài replication, tăng memory pressure và làm chậm những event nhỏ khác trong cùng pipeline.
+If an event payload is tens of megabytes, stuffing it into Kafka simply by raising size limits is poor practice. Large messages slow down replication, raise memory pressure, and delay smaller events sharing the same pipeline.
 
-### 10.3. RabbitMQ và các broker khác
+### 10.3. RabbitMQ and other brokers
 
-Các message broker khác nhau về limit, framing, ack, TTL và cơ chế truyền nội dung. Không thể áp dụng nguyên xi config Kafka sang RabbitMQ hoặc cloud queue. Dù dùng broker nào, cần khảo sát:
+Message brokers differ in limits, framing, acknowledgements, TTLs, and payload handling. Never copy Kafka settings verbatim to RabbitMQ or cloud queues. On any broker, inspect:
 
-- Message size limit và cách broker xử lý khi vượt ngưỡng.
-- Policy retry, DLQ, delivery guarantee.
-- Có nén sẵn ở transport/broker hay payload tự nén.
-- Chi phí giải nén với nhiều consumer.
-- Quan sát backlog theo **số lượng** và **tổng số byte**.
-- Cơ chế chunk/reassemble có giữ được idempotency, ordering và timeout hay không.
+- Message size limits and rejection behavior when exceeded.
+- Retry policies, DLQs, and delivery guarantees.
+- Whether transport/broker compression exists or payloads must compress themselves.
+- Decompression cost across fan-out consumers.
+- Backlog tracking by both **message count** and **total bytes**.
+- Whether chunking/reassembly preserves idempotency, ordering, and timeouts.
 
-## 11. Lựa chọn kích thước thông điệp
+## 11. Choosing message size
 
-"Message càng nhỏ càng tốt" không phải quy tắc đầy đủ. Message quá nhỏ tạo nhiều header, round trip, per-message overhead và số lần ack. Message quá lớn tạo memory spike, trễ xử lý, khó retry và rủi ro vượt limit.
+"Smaller messages are always better" is an incomplete rule. Overly tiny messages incur excessive headers, round-trips, per-message overhead, and acknowledgements. Overly huge messages cause memory spikes, processing lag, painful retries, and limit breaches.
 
-Cần chọn **granularity** phù hợp với đơn vị nghiệp vụ:
+Pick **granularity** aligned with the business unit of work:
 
-- **Một business event:** mô tả một sự kiện đã xảy ra với dữ liệu cần thiết cho consumer.
-- **Một command:** yêu cầu thực hiện một thao tác có danh tính và kết quả kiểm chứng được.
-- **Một batch:** gom nhiều phần tử để xử lý hiệu quả khi có thể tách lỗi từng phần hoặc retry an toàn.
-- **Một stream:** truyền liên tục có flow control khi tập dữ liệu lớn.
-- **Một reference:** thông điệp nhỏ chứa ID/URI đến blob đã lưu ở nơi phù hợp hơn.
+- **A business event:** describes an occurrence with the fields consumers need.
+- **A command:** requests an identifiable action with verifiable outcomes.
+- **A batch:** groups items for efficiency when partial failures or safe retries are well-defined.
+- **A stream:** transfers large datasets incrementally with flow control.
+- **A reference:** a compact message carrying an ID/URI pointing to a blob stored elsewhere.
 
-### 11.1. Cần có ngân sách kích thước
+### 11.1. Maintain a size budget
 
-Không có một con số byte chuẩn áp dụng cho mọi Microservice. Nhóm nên quy định ngân sách theo *boundary*:
+No single byte limit fits every microservice. Teams should establish budgets per *boundary*:
 
-| Boundary | Câu hỏi |
+| Boundary | Questions |
 |---|---|
-| Public HTTP API | Client/mobile có băng thông yếu không? Gateway/CDN giới hạn body bao nhiêu? |
-| Service-to-service HTTP/gRPC | Độ trễ nội bộ, memory, deadline và retry thế nào? |
-| Event broker | Producer, broker, consumer có giới hạn byte/batch nào? |
-| Cache | Value lớn có gây eviction/hot key/network amplification không? |
-| Object storage | Có phù hợp cho blob lớn, checksum và quyền truy cập không? |
-| Log/trace | Có tránh ghi payload lớn hoặc dữ liệu nhạy cảm vào observability không? |
+| Public HTTP API | Are clients on constrained mobile networks? What body caps do gateways/CDNs enforce? |
+| Service-to-service HTTP/gRPC | What are internal latency, memory, deadline, and retry constraints? |
+| Event broker | What byte/batch limits apply to producers, brokers, and consumers? |
+| Cache | Do large values trigger evictions, hot-key contention, or network amplification? |
+| Object storage | Is it suited for large blobs, checksums, and scoped access? |
+| Logs/traces | Are large payloads and sensitive fields kept out of observability streams? |
 
-Một nguyên tắc thiết kế là nêu rõ **p50, p95, p99 và maximum payload size**, cùng hành vi khi vượt ngưỡng. Chỉ dùng trung bình có thể bỏ sót một nhóm payload cực lớn gây OOM hoặc timeout.
+A solid design rule specifies **p50, p95, p99, and maximum payload sizes**, along with behavior when limits are exceeded. Relying solely on averages misses tail payloads that trigger OOMs or timeouts.
 
-### 11.2. Sự khác nhau giữa giá trị trung bình và đuôi phân bố
+### 11.2. Mean vs. distribution tail
 
-Giả sử 99% event nhỏ hơn 4 KiB nhưng 1% event chứa danh sách 10.000 item. Average có thể vẫn chấp nhận được, song những event lớn gây pause GC và tạo độ trễ ở consumer. Vì vậy, dashboard cần histogram kích thước theo endpoint/event type, không chỉ tổng băng thông.
+Suppose 99% of events are under 4 KiB while 1% carry 10,000-item lists. Average payload size looks fine, yet those giant 1% events trigger GC pauses and consumer lag spikes. Dashboards therefore need payload size histograms per endpoint/event type, not just aggregate bandwidth.
 
-## 12. Batching: gộp có chủ đích
+## 12. Batching: grouping intentionally
 
-Ví dụ Inventory Service nhận 1.000 request cập nhật tồn kho, mỗi request chỉ gồm một SKU và delta. Nếu giao thức/semantics hỗ trợ, batch 100 item có thể giảm số lần round trip so với 1.000 request độc lập.
+Suppose Inventory Service receives 1,000 inventory update requests, each with one SKU and delta. If the protocol and semantics allow, batching 100 items cuts round-trips sharply compared to 1,000 standalone requests.
 
-Request minh họa:
+Illustrative request:
 
 ~~~json
 {
@@ -448,45 +448,45 @@ Request minh họa:
 }
 ~~~
 
-Trước khi batch, phải quyết định:
+Before batching, decide:
 
-1. Batch là **atomic** (thất bại một item thì rollback toàn bộ) hay chấp nhận **partial success**?
-2. Nếu retry, có thể áp dụng lại item thành công không?
-3. Có cần giữ ordering giữa các update của cùng SKU không?
-4. Batch quá lớn được chia ở client hay server? Giới hạn item và byte là bao nhiêu?
-5. Nếu 1 item mất nhiều thời gian, có làm cả batch bị timeout không?
-6. Cách trả lỗi có liên kết với từng item không?
+1. Is the batch **atomic** (one failed item rolls back everything) or does it allow **partial success**?
+2. On retry, can already-succeeded items be safely re-applied?
+3. Must ordering be preserved across updates for the same SKU?
+4. Are oversized batches split by the client or server? What are item and byte caps?
+5. If one item is slow, will it time out the entire batch?
+6. How are errors mapped back to individual items?
 
-Batch cải thiện throughput khi overhead mỗi lần gọi đáng kể, nhưng không nhất thiết phù hợp với API cần latency thấp cho từng thao tác.
+Batching boosts throughput when per-call overhead is significant, though it is not always ideal when individual operations demand ultra-low latency.
 
-## 13. Pagination, filtering và projection cho API
+## 13. Pagination, filtering, and projections for APIs
 
-Một lỗi phổ biến là endpoint GET /orders trả toàn bộ lịch sử đặt hàng của khách trong một response, rồi nhóm cố nén JSON để xử lý. Nén có thể giảm bytes nhưng không loại bỏ việc đọc, serialize và giữ hàng nghìn entity trong heap.
+A common mistake is having `GET /orders` return a customer's entire order history in one response and then trying to gzip the JSON to cope. Compression shrinks wire bytes but does not eliminate reading, serializing, and allocating thousands of entities on the heap.
 
-Cách tốt hơn:
+Better practices:
 
-- **Pagination:** giới hạn số bản ghi và hỗ trợ lấy trang tiếp theo.
-- **Cursor-based pagination:** hữu ích với tập dữ liệu biến động, nếu cần thứ tự ổn định.
-- **Filtering:** chỉ lấy trạng thái, thời gian hoặc loại dữ liệu thực sự cần.
-- **Field projection:** chỉ trả những trường client sử dụng.
-- **Aggregation endpoint:** trả kết quả tổng hợp thay vì toàn bộ bản ghi nếu UI chỉ hiển thị số.
-- **Streaming:** truyền từng phần khi cần xuất dữ liệu lớn.
+- **Pagination:** bound returned records and support fetching subsequent pages.
+- **Cursor-based pagination:** great for mutating lists when stable ordering is required.
+- **Filtering:** fetch only the statuses, time ranges, or types actually needed.
+- **Field projection:** return only fields the client uses.
+- **Aggregation endpoints:** return computed totals/counts instead of raw records when the UI only renders summaries.
+- **Streaming:** transfer incrementally when exporting large datasets.
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /orders?status=PAID&limit=50&cursor=next-token
 ~~~
 
-Response nên có danh sách tối đa số item đã thỏa thuận và metadata/cursor. Cursor phải được validate, bảo vệ khỏi sửa đổi không hợp lệ khi cần, và không làm lộ cấu trúc dữ liệu nội bộ nhạy cảm.
+Responses should return at most the agreed item count plus metadata/cursor. Cursors must be validated, tamper-protected when necessary, and never leak sensitive internal structures.
 
-### 13.1. Tránh vấn đề N+1
+### 13.1. Avoiding the N+1 problem
 
-Một response 2 KB vẫn có thể tốn 2 giây nếu để tạo nó service gọi database 100 lần. Tối ưu payload cần đi cùng tối ưu truy vấn, cache và số lời gọi downstream. Kích thước nhỏ không đồng nghĩa xử lý rẻ.
+Even a 2 KB response can take 2 seconds if building it fires 100 database queries. Payload optimization must go hand in hand with query, caching, and downstream call reduction. Small wire size does not mean cheap execution.
 
-## 14. Large payload: dùng object storage reference
+## 14. Large payloads: using object storage references
 
-Với ảnh, video, báo cáo PDF hoặc file xuất dữ liệu lớn, thường phù hợp hơn nếu lưu blob vào object storage rồi gửi metadata qua API/event.
+For images, videos, PDF reports, or large data exports, storing the blob in object storage and sending metadata over APIs/events is usually far better.
 
 ~~~text
 Producer
@@ -501,7 +501,7 @@ Object Storage
 Consumer <--- 2. Event { objectId, version, size, checksum, type }
 ~~~
 
-Ví dụ event tham chiếu:
+Example reference event:
 
 ~~~json
 {
@@ -517,20 +517,20 @@ Ví dụ event tham chiếu:
 }
 ~~~
 
-Các trường là minh họa. Consumer cần quyền đọc object, xác thực checksum, theo dõi version và thực hiện retry nếu upload chưa hiển thị hoặc đã hết quyền. Đừng đưa URL công khai lâu dài chứa dữ liệu nhạy cảm vào message; dùng cơ chế cấp quyền có hạn và đúng danh tính.
+Fields are illustrative. Consumers need read authorization, checksum verification, version tracking, and retry logic if uploads are not yet visible or credentials expire. Never embed long-lived public URLs to sensitive data in messages; use scoped, time-bound authorization mechanisms.
 
-### 14.1. Lifecycle của object tham chiếu
+### 14.1. Lifecycle of referenced objects
 
-- Producer phải ghi object thành công rồi mới phát sự kiện phù hợp, hoặc có outbox/quy trình bù trừ khi phát event thất bại.
-- Object phải còn tồn tại đủ lâu cho retry/replay/consumer chậm.
-- Event có thể bị xử lý lại; checksum và version giúp tránh đọc nhầm nội dung.
-- Khi object hết hạn, consumer cần báo lỗi có thể chẩn đoán và chính sách retry rõ ràng.
-- Cleanup object phải xét retention, audit và trạng thái các consumer còn cần dữ liệu.
-- Nếu object chứa dữ liệu nhạy cảm, phải có encryption, authorization và logging truy cập.
+- Producers must commit the object upload before emitting the event, or use an outbox/compensation flow if event publishing fails.
+- Objects must outlive retries, replays, and lagging consumers.
+- Events can be reprocessed; checksums and versions prevent reading stale/wrong contents.
+- When an object expires, consumers need diagnosable errors and explicit retry policies.
+- Object cleanup must respect retention, auditing, and active consumer state.
+- Sensitive objects require encryption, authorization, and access logging.
 
-## 15. Chunking và streaming: không phải giải pháp miễn phí
+## 15. Chunking and streaming: not a free lunch
 
-Nếu bắt buộc chuyển một payload lớn qua message broker, có thể chia thành nhiều chunk nhỏ:
+If you are forced to move a large payload through a message broker, you can split it into smaller chunks:
 
 ~~~text
 File 100 MB
@@ -541,23 +541,23 @@ File 100 MB
    +--> Chunk 100
 ~~~
 
-Nhưng consumer phải giải quyết:
+Consumers must then handle:
 
-- Chunk thiếu hoặc đến trễ.
-- Chunk trùng do retry.
-- Thứ tự không bảo đảm theo mọi cấu hình partition/queue.
-- Thời gian giữ state để lắp lại và giới hạn memory/disk.
-- Kiểm tra integrity của từng chunk và toàn bộ dữ liệu.
-- Timeout, DLQ và cleanup job chưa hoàn tất.
-- Mối quan hệ giữa chunk và version của dữ liệu.
+- Missing or delayed chunks.
+- Duplicate chunks caused by retries.
+- Non-guaranteed ordering across certain partition/queue topologies.
+- State retention during reassembly and memory/disk bounds.
+- Integrity verification per chunk and across the full payload.
+- Timeouts, DLQs, and cleanup for incomplete jobs.
+- Mapping chunks to the right data version.
 
-Khi yêu cầu là tải file hoặc truyền luồng byte lớn, object storage hoặc giao thức streaming có flow control thường đơn giản hơn tự thiết kế protocol chunking trên queue. Nếu dùng stream, vẫn cần xử lý backpressure và giới hạn số byte đồng thời.
+When transferring files or huge byte streams, object storage or flow-controlled streaming protocols are usually simpler than inventing a custom chunking protocol atop queues. If streaming, still enforce backpressure and cap concurrent bytes in flight.
 
-## 16. CPU, allocation và garbage collection
+## 16. CPU, allocations, and garbage collection
 
-Nén và serialize không chỉ dùng CPU. Chúng có thể tạo byte array, string, buffer và object trung gian.
+Compression and serialization consume more than CPU—they allocate byte arrays, strings, buffers, and intermediate objects.
 
-Một luồng xử lý chưa tối ưu:
+An unoptimized pipeline:
 
 ~~~text
 Object graph
@@ -568,115 +568,115 @@ Object graph
    -> TLS/network buffer
 ~~~
 
-Ở đường xử lý này, có thể tồn tại đồng thời nhiều bản sao dữ liệu trong heap. Với hàng trăm request lớn song song, memory spike và GC pressure có thể đáng kể.
+Along this path, multiple copies of the same data can reside on the heap simultaneously. Across hundreds of concurrent large requests, memory spikes and GC pressure can become severe.
 
-Một số cách tối ưu:
+Optimizations:
 
-- Dùng streaming serializer/parser khi payload lớn và thư viện hỗ trợ.
-- Tránh chuyển qua String rồi về byte[] không cần thiết.
-- Hạn chế log toàn bộ request/response hoặc event lớn.
-- Giới hạn concurrency của compression và số message decode đồng thời.
-- Kiểm soát buffer pool để không giữ memory quá lâu khi traffic giảm.
-- Kiểm tra heap, direct memory, thread stacks và memory ngoài heap theo container limit.
-- Thử nghiệm với payload đại diện và quan sát GC pause, allocation rate và RSS, không chỉ heap committed.
+- Use streaming serializers/parsers for large payloads where libraries support them.
+- Avoid unnecessary `String` ↔ `byte[]` round-trips.
+- Avoid logging full request/response bodies or large events.
+- Bound concurrent compression and concurrent message decoding.
+- Manage buffer pools so idle memory shrinks when traffic drops.
+- Monitor heap, direct memory, thread stacks, and off-heap memory against container limits.
+- Test with representative payloads and measure GC pauses, allocation rates, and RSS—not just committed heap.
 
-**Lưu ý:** streaming không loại bỏ mọi buffering. Một số codec cần gom dữ liệu trước khi đạt tỷ lệ nén tốt, và thư viện/proxy có thể buffer toàn bộ body. Cần xác minh thực tế.
+**Note:** streaming does not eliminate all buffering. Some codecs buffer blocks to achieve good ratios, and proxies/libraries may buffer full bodies. Verify behavior empirically.
 
-## 17. Bảo mật khi deserialize và giải nén
+## 17. Security during deserialization and decompression
 
-Payload nhận từ mạng là dữ liệu không tin cậy, kể cả khi xuất phát từ dịch vụ nội bộ. Cần giới hạn ở nhiều tầng:
+Network payloads are untrusted input, even from internal services. Enforce multi-layer limits:
 
-1. **Compressed byte limit:** chặn request/frame vượt ngưỡng trước hoặc trong khi nhận.
-2. **Decompressed byte limit:** tránh một payload nén rất nhỏ bung thành hàng GB dữ liệu.
-3. **Tỷ lệ nén bất thường:** cảnh báo hoặc chặn khi decompressed/compressed ratio vượt ngưỡng phù hợp.
-4. **Schema/field validation:** chặn kiểu dữ liệu, độ sâu, array length, số item và string quá dài.
-5. **Timeout và CPU budget:** tránh request độc chiếm CPU để decompress/parse.
-6. **Allocation/concurrency limit:** tránh nhiều payload lớn cùng giải nén gây OOM.
-7. **Trusted serializer:** không deserialize object native Java từ nguồn không tin cậy bằng cơ chế cho phép kích hoạt gadget/class bất kỳ.
-8. **Content type/encoding validation:** không tin mù vào Content-Encoding hoặc declared schema version.
-9. **Quản lý thông tin nhạy cảm:** không đưa secret vào log/body dump, thiết kế auth và encryption phù hợp.
+1. **Compressed byte limit:** reject oversized requests/frames before or while reading.
+2. **Decompressed byte limit:** stop tiny compressed payloads from expanding into gigabytes.
+3. **Abnormal compression ratio:** alert or block when decompressed/compressed ratios exceed safe bounds.
+4. **Schema/field validation:** constrain types, nesting depth, array lengths, item counts, and string lengths.
+5. **Timeouts and CPU budgets:** prevent requests from monopolizing CPU during decompression/parsing.
+6. **Allocation/concurrency limits:** keep simultaneous large decompressions from causing OOMs.
+7. **Trusted serializers:** never deserialize native Java objects from untrusted sources via mechanisms capable of invoking arbitrary gadgets/classes.
+8. **Content-type/encoding validation:** never blindly trust `Content-Encoding` or declared schema versions.
+9. **Sensitive data hygiene:** keep secrets out of logs/body dumps and apply proper auth and encryption.
 
-### 17.1. Decompression bomb
+### 17.1. Decompression bombs
 
-Giả sử attacker gửi 10 KB dữ liệu nén nhưng nội dung giải nén vượt 500 MB. Một server chỉ kiểm tra Content-Length 10 KB rồi giải nén toàn bộ vào RAM có thể bị mất khả năng phục vụ.
+Suppose an attacker sends 10 KB of compressed data that expands past 500 MB. A server checking only `Content-Length` (10 KB) and decompressing everything into RAM can suffer denial of service.
 
-Biện pháp là **giải nén theo stream có bộ đếm byte và giới hạn cứng**, kết hợp timeout và giới hạn concurrency. Không chỉ dựa vào số byte nén hoặc tin header kích thước do client cung cấp.
+The defense is **streaming decompression with a running byte counter and hard cap**, paired with timeouts and concurrency limits. Never rely solely on compressed size or client-supplied size headers.
 
-### 17.2. Nén và thông tin nhạy cảm
+### 17.2. Compression and sensitive information
 
-Trong một số mô hình tấn công side-channel, kích thước ciphertext thay đổi theo nội dung nén có thể tiết lộ thông tin khi payload chứa secret trộn với đầu vào có thể bị attacker thao túng. Đây là lý do các hệ thống cần xem xét kỹ việc nén phản hồi có dữ liệu bí mật và phần dữ liệu do người dùng kiểm soát trong cùng compression context. Không được đánh đổi bảo mật để lấy tỷ lệ nén cao hơn một cách tự động.
+Under certain side-channel attack models, ciphertext lengths vary with compressed payload size and can leak secrets when secret data shares a compression context with attacker-controlled input. Systems must therefore carefully assess compressing responses that combine secrets with user-controlled data. Never automatically trade away security for better compression ratios.
 
-## 18. Một số yêu cầu về tương thích
+## 18. Compatibility requirements
 
-Đổi JSON sang Protobuf hoặc thêm compression có thể làm hỏng consumer nếu chưa thống nhất contract:
+Switching JSON to Protobuf or enabling compression can break consumers without coordinated contracts:
 
-- Client cũ chỉ hỗ trợ JSON nhưng service đột ngột trả protobuf.
-- Producer nén event payload thủ công nhưng consumer vẫn parse như JSON gốc.
-- Gateway giải nén response nhưng giữ nhầm Content-Encoding header.
-- Consumer nhận enum mới mà code switch không có nhánh xử lý an toàn.
-- Một request được decode qua nhiều lớp nhưng chỉ một lớp áp dụng byte limit.
-- Schema registry PASS nhưng ngữ nghĩa currency/amount thay đổi.
+- Old clients only support JSON while the service suddenly returns protobuf.
+- Producers manually compress event payloads while consumers still parse raw JSON.
+- A gateway decompresses a response yet mistakenly leaves `Content-Encoding` intact.
+- Consumers receive a new enum value in a `switch` lacking a safe fallback branch.
+- Requests pass through multiple decoding layers where only one layer enforces byte caps.
+- Schema registry checks PASS while currency/amount semantics silently change.
 
-Đối với HTTP, content negotiation và versioned endpoint/media type có thể giúp chuyển đổi. Đối với event, cần schema evolution và kế hoạch consumer migration. Chuyển format nên có ma trận active producer/consumer versions, contract tests, khả năng rollback và telemetry.
+For HTTP, content negotiation and versioned endpoints/media types ease transitions. For events, apply schema evolution and consumer migration plans. Format transitions need an active producer/consumer version matrix, contract tests, rollback plans, and telemetry.
 
-### 18.1. Tính xác định của serialization
+### 18.1. Deterministic serialization
 
-Nếu payload được dùng để ký, hash, deduplicate hoặc làm idempotency key, cần quy định byte representation chuẩn. JSON object key order hoặc whitespace khác nhau có thể làm hai payload cùng nghĩa có hash khác nhau. Không giả định serialize object bằng hai thư viện sẽ tạo cùng byte. Tùy nhu cầu, dùng canonical serialization hoặc tính hash theo trường nghiệp vụ đã chuẩn hóa.
+If payloads are used for signing, hashing, deduplication, or idempotency keys, standardize canonical byte representation. Differing JSON key ordering or whitespace produces different hashes for semantically identical payloads. Never assume two serializers emit identical bytes. Use canonical serialization or hash normalized business fields directly.
 
-## 19. Thiết kế một thí nghiệm nén
+## 19. Designing a compression experiment
 
-Một bài benchmark tốt phải dùng tập payload đại diện:
+A solid benchmark uses representative payloads:
 
-- Event nhỏ nhiều lần, ví dụ 100–500 B.
-- JSON trung bình, ví dụ 5–20 KiB.
-- JSON có danh sách dài và field lặp, ví dụ 100–500 KiB.
-- Payload đã nén sẵn hoặc entropy cao.
-- Payload chứa tiếng Việt/Unicode.
-- Các trường hợp biên: string dài, array lớn, null/missing và nested object.
+- Frequent small events, e.g., 100–500 B.
+- Medium JSON payloads, e.g., 5–20 KiB.
+- Large JSON lists with repetitive fields, e.g., 100–500 KiB.
+- Pre-compressed or high-entropy payloads.
+- Payloads containing Vietnamese / Unicode text.
+- Edge cases: long strings, large arrays, nulls/missing fields, nested objects.
 
-Ghi nhận ít nhất:
+Record at least:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Original bytes | Kích thước trước compression |
-| Compressed bytes | Kích thước sau compression |
-| Ratio / savings | Hiệu quả nén |
-| Serialize/deserialize latency | Chi phí định dạng |
-| Compress/decompress latency | Chi phí codec |
-| End-to-end p50/p95/p99 | Tác động người dùng và tail latency |
-| CPU utilization | Chi phí compute toàn hệ thống |
-| Allocation/GC | Tác động bộ nhớ tạm |
-| Throughput và error rate | Năng lực khi cùng SLO |
-| Broker lag/network egress | Tác động downstream và chi phí |
+| Original bytes | Size prior to compression |
+| Compressed bytes | Size after compression |
+| Ratio / savings | Compression efficiency |
+| Serialize/deserialize latency | Format processing cost |
+| Compress/decompress latency | Codec processing cost |
+| End-to-end p50/p95/p99 | User impact and tail latency |
+| CPU utilization | System-wide compute cost |
+| Allocation/GC | Temporary memory overhead |
+| Throughput and error rate | Capacity under identical SLOs |
+| Broker lag / network egress | Downstream impact and cost |
 
-Không nên dùng một payload cố định lặp đi lặp lại duy nhất để suy ra hiệu quả production; data entropy, kích thước và distribution thực tế mới quyết định.
+Never extrapolate production behavior from repeating one identical synthetic payload; real entropy, size variance, and distributions govern outcomes.
 
-### 19.1. Quy trình đo
+### 19.1. Measurement procedure
 
-1. Chuẩn bị dataset có phân bố kích thước/kiểu dữ liệu giống production nhưng không chứa thông tin nhạy cảm.
-2. Dùng cùng phần cứng, JVM, dataset, codec level và concurrency cho các lựa chọn.
-3. Warm up nếu benchmark trong JVM, tránh lấy kết quả JIT cold start làm hiệu suất ổn định.
-4. Đo riêng serialize, compress, transport, decompress, deserialize và end-to-end.
-5. Quan sát cả khi CPU rảnh và khi gần mức bão hòa.
-6. Lặp lại ở nhiều mức tải, có khoảng tin cậy hoặc ít nhất trung vị và phân bố.
-7. Đặt tiêu chí thành công bằng SLO/chi phí chứ không chỉ compression ratio.
-8. Kiểm thử đường lỗi, retry, payload quá lớn và fallback no-compression.
+1. Build a non-sensitive dataset matching production size and type distributions.
+2. Hold hardware, JVM, dataset, codec level, and concurrency constant across variants.
+3. Warm up JVM benchmarks to avoid mistaking JIT cold starts for steady-state performance.
+4. Measure serialize, compress, transport, decompress, deserialize, and end-to-end separately.
+5. Observe both idle CPU and near-saturation load.
+6. Repeat across load levels with confidence intervals or at least medians and distributions.
+7. Judge success by SLOs and cost, not compression ratio alone.
+8. Test error paths, retries, oversized payloads, and no-compression fallbacks.
 
-### 19.2. Ví dụ bảng kết quả cần điền
+### 19.2. Example results table to fill in
 
-| Dạng payload | Format | Codec | Raw bytes | Wire bytes | p95 latency | CPU% | Kết luận |
+| Payload shape | Format | Codec | Raw bytes | Wire bytes | p95 latency | CPU% | Conclusion |
 |---|---|---|---:|---:|---:|---:|---|
-| Small event | JSON | None | Đo thực tế | Đo thực tế | Đo | Đo | Theo số đo |
-| Small event | JSON | gzip | Đo thực tế | Đo thực tế | Đo | Đo | Theo số đo |
-| Order batch | JSON | gzip | Đo thực tế | Đo thực tế | Đo | Đo | Theo số đo |
-| Order batch | Protobuf | None | Đo thực tế | Đo thực tế | Đo | Đo | Theo số đo |
-| Order batch | Protobuf | zstd nếu hỗ trợ | Đo thực tế | Đo thực tế | Đo | Đo | Theo số đo |
+| Small event | JSON | None | Measured | Measured | Measured | Measured | Data-driven |
+| Small event | JSON | gzip | Measured | Measured | Measured | Measured | Data-driven |
+| Order batch | JSON | gzip | Measured | Measured | Measured | Measured | Data-driven |
+| Order batch | Protobuf | None | Measured | Measured | Measured | Measured | Data-driven |
+| Order batch | Protobuf | zstd if supported | Measured | Measured | Measured | Measured | Data-driven |
 
-Trước khi so sánh, phải bảo đảm các biến thể mang **cùng ý nghĩa nghiệp vụ** và được validate bằng nội dung decode lại.
+Before comparing, ensure all variants carry **identical business meaning** and validate decoded content.
 
-## 20. Ví dụ Java: đo byte và gzip round trip
+## 20. Java example: measuring bytes and gzip round-trip
 
-Đoạn Java sau minh họa trực tiếp việc nén một chuỗi JSON đã serialize, đo kích thước và xác nhận dữ liệu giải nén trùng tuyệt đối với đầu vào.
+This Java snippet demonstrates compressing a serialized JSON string, measuring byte counts, and verifying exact round-trip decompression.
 
 ~~~java
 import java.io.ByteArrayInputStream;
@@ -747,13 +747,13 @@ public class CompressionDemo {
 }
 ~~~
 
-Ví dụ này dùng Java có hỗ trợ text blocks. Kích thước của JSON mẫu rất nhỏ nên gzip có thể không giảm được bao nhiêu; **đó là kết quả hợp lý**. Đoạn mã không phải microbenchmark chuẩn: thời gian một lần chạy bị ảnh hưởng bởi JIT, allocation và scheduling. Nếu cần kết luận về hiệu năng Java, dùng benchmark có warm-up/iterations phù hợp, chẳng hạn JMH, và đo end-to-end trong dịch vụ thật.
+This example uses Java text blocks. Because the sample JSON is tiny, gzip may barely shrink it—**which is the expected lesson**. This code is not a proper microbenchmark: single-run timings reflect JIT, allocation, and OS scheduling noise. For Java performance conclusions, run warmed-up benchmarks (e.g., JMH) and end-to-end service tests.
 
-Hàm gunzip dùng byte limit giúp minh họa phòng ngừa giải nén vượt ngân sách. Hệ thống thực tế còn cần giới hạn thời gian, concurrency, input byte, content type và cách xử lý lỗi.
+`gunzip` enforces a byte cap to illustrate guarding against over-budget decompression. Production systems also need timeouts, concurrency caps, input byte limits, content-type validation, and structured error handling.
 
-## 21. Ví dụ Java: tránh serialize object graph quá lớn
+## 21. Java example: avoiding serializing huge object graphs
 
-Một controller có thể vô tình trả toàn bộ danh sách Order và mọi quan hệ:
+A controller can inadvertently return the full list of `Order` entities and every relation:
 
 ~~~java
 @GetMapping("/orders")
@@ -762,15 +762,15 @@ List<OrderEntity> listAllOrders() {
 }
 ~~~
 
-Đây là ví dụ mẫu anti-pattern trong API có tập dữ liệu lớn. Vấn đề gồm:
+This is an anti-pattern for large-dataset APIs. Problems include:
 
-- Không phân trang, rủi ro load nhiều row vào heap.
-- Entity persistence có thể chứa trường nhạy cảm hoặc quan hệ lồng nhau.
-- Serialization có thể kích hoạt lazy loading/N+1 tùy cách ORM hoạt động.
-- Thời gian GC và nén tăng mạnh ở peak traffic.
-- Response khó retry và không có giới hạn byte đáng tin cậy.
+- No pagination, risking loading huge row counts onto the heap.
+- Persistence entities may expose sensitive fields or nested relations.
+- Serialization can trigger lazy-loading / N+1 queries depending on ORM settings.
+- GC and compression times spike under peak traffic.
+- Responses are hard to retry and lack reliable byte limits.
 
-Định hướng phù hợp hơn là trả DTO có trường cần thiết và pagination có ngân sách:
+A better approach returns DTOs with only needed fields and budgeted pagination:
 
 ~~~java
 record OrderSummary(
@@ -786,98 +786,98 @@ record OrderPage(
 ) {}
 ~~~
 
-API phải implement query phân trang thực tế, xác định ordering ổn định và giới hạn limit; record ở trên chỉ thể hiện hợp đồng output, không phải toàn bộ mã chạy được.
+The API must implement real paginated queries, deterministic ordering, and capped `limit` values; the records above define only the output contract, not a complete runnable implementation.
 
-## 22. Ví dụ xuyên suốt: tối ưu OrderCreated event
+## 22. End-to-end walkthrough: optimizing an `OrderCreated` event
 
-Giả sử Order Service hiện phát event JSON 150 KiB do nhúng toàn bộ thông tin sản phẩm, ảnh và thông tin khách hàng. Có 3 consumer:
+Suppose Order Service currently emits 150 KiB JSON events embedding full product details, images, and customer info. There are 3 consumers:
 
-- Inventory cần orderId, sku, quantity.
-- Analytics cần orderId, timestamp, tổng tiền và danh sách item tối thiểu.
-- Notification cần orderId, customerId và thông tin để lấy template hoặc sở hữu luồng thông báo.
+- Inventory needs `orderId`, `sku`, `quantity`.
+- Analytics needs `orderId`, `timestamp`, total amount, and minimal item list.
+- Notification needs `orderId`, `customerId`, and identifiers to fetch templates or drive its own workflow.
 
-**Giai đoạn 1 — Định nghĩa nội dung cần thiết**
+**Phase 1 — Define essential content**
 
-Cắt các field không được consumer cần hoặc không thuộc responsibility của event. Thông tin có thể thay đổi như mô tả sản phẩm dài cần quyết định là snapshot nghiệp vụ hay reference; ảnh có thể lưu ngoài broker. Sau khi thiết kế event hợp lý, mới đo lại byte.
+Strip fields unused by consumers or outside event ownership. Mutable details like long product descriptions require deciding between a business snapshot vs. a reference; images belong outside the broker. Re-measure byte sizes after trimming the schema.
 
-**Giai đoạn 2 — Đánh giá format**
+**Phase 2 — Evaluate format**
 
-Giữ JSON nếu các consumer đa dạng và overhead chưa lớn, hoặc cân nhắc Avro/Protobuf với schema registry nếu volume cao và các team có năng lực quản lý schema. Kiểm thử consumer cũ khi thay đổi format; không đổi serializer đột ngột.
+Keep JSON if consumers are diverse and overhead is modest, or consider Avro/Protobuf with a schema registry if volume is high and teams can manage schemas. Test backward compatibility with existing consumers; never swap serializers abruptly.
 
-**Giai đoạn 3 — Đánh giá compression**
+**Phase 3 — Evaluate compression**
 
-Đo nhóm event nhỏ và event có nhiều item. So sánh no compression, gzip và codec broker hỗ trợ. Nếu dùng Kafka, thử nén theo batch producer và ảnh hưởng của linger/batch size. Không nén thêm các file đã nén.
+Measure both small events and multi-item events. Compare no compression, gzip, and broker-supported codecs. With Kafka, test producer batch compression and `linger.ms`/`batch.size` effects. Never re-compress already-compressed files.
 
-**Giai đoạn 4 — Chọn giới hạn**
+**Phase 4 — Set limits**
 
-Định nghĩa giới hạn số item trong event, kích thước serialized bytes và hành vi khi order có nhiều item bất thường. Nếu event vượt ngân sách, có thể sử dụng sự kiện tham chiếu tới snapshot dữ liệu nhất quán hoặc workflow xuất dữ liệu riêng, tùy contract consumer.
+Define max items per event, max serialized bytes, and behavior when an abnormally large order exceeds limits. For over-budget orders, emit a reference event pointing to a consistent snapshot or a separate export workflow, per consumer contract.
 
-**Giai đoạn 5 — Kiểm chứng**
+**Phase 5 — Verify**
 
-Theo dõi broker ingress/egress, producer CPU, consumer decode latency, p99 processing, consumer lag và số lỗi schema/oversize. Kiểm tra retry, duplicate event và replay lịch sử.
+Monitor broker ingress/egress, producer CPU, consumer decode latency, p99 processing, consumer lag, and schema/oversize error counts. Test retries, duplicate events, and historical replays.
 
-**Giai đoạn 6 — Rollout**
+**Phase 6 — Rollout**
 
-Triển khai consumer có khả năng đọc format mới trước khi producer bắt đầu phát, nếu bắt buộc bởi hướng tương thích. Với breaking change, có version/translator và chiến lược sunset rõ ràng. Chỉ gỡ format cũ khi tất cả consumer còn được hỗ trợ đã chuyển.
+Deploy consumers able to read the new format before producers emit it, if required by compatibility rules. For breaking changes, maintain versioned events/translators and a clear sunset schedule. Retire the old format only after all supported consumers have migrated.
 
-## 23. Anti-pattern thường gặp
+## 23. Common anti-patterns
 
-| Anti-pattern | Triệu chứng | Điều chỉnh |
+| Anti-pattern | Symptom | Adjustment |
 |---|---|---|
-| Gzip mọi response dù chỉ vài byte | CPU tăng, payload nhỏ không giảm | Ngưỡng nén theo size và content type |
-| Chỉ đo tỷ lệ nén | Codec mạnh có ratio tốt nhưng p99 xấu | Đo end-to-end latency, CPU và SLO |
-| Đổi JSON sang Protobuf không có migration | Consumer cũ không deserialize được | Contract/version/canary và fallback rõ |
-| Nhúng ảnh/file lớn trong JSON event | Broker lag, retry tốn kém | Object storage reference kèm checksum |
-| API trả toàn bộ bảng | OOM, timeout, băng thông lớn | Pagination, filter, DTO/projection |
-| Dùng base64 cho binary không cần thiết | Body tăng đáng kể | Truyền binary trực tiếp hoặc reference |
-| Bật nén nhiều lần trên cùng payload | Tốn CPU, hiếm khi giảm kích thước | Xác định compression boundary |
-| Bỏ qua kích thước sau giải nén | Rủi ro decompression bomb | Byte limit khi stream decode |
-| Tăng broker max size liên tục | Memory/replication/retry phình to | Thiết kế lại event hoặc lưu blob ngoài broker |
-| Không kiểm soát retry batch | Side effect trùng hoặc bỏ sót item | Idempotency, partial result, correlation |
-| Cache payload nhị phân không version | Client cũ đọc sai format | Gắn schema/content type/version vào key |
-| Dựa vào average payload | Bỏ sót p99 event rất lớn | Histogram và max guardrail |
-| Log nguyên payload | Tăng chi phí và lộ dữ liệu | Log metadata, IDs, sizes, hashes phù hợp |
-| Cho rằng serializer nhanh nhất trên mọi workload | Kết luận sai khi shape/size đổi | Benchmark trên dataset đại diện |
+| Gzipping every response even when tiny | Higher CPU, small payloads grow or barely shrink | Size and content-type compression thresholds |
+| Measuring only compression ratio | Strong codec hits high ratio yet worsens p99 | Measure end-to-end latency, CPU, and SLOs |
+| Swapping JSON to Protobuf without migration | Old consumers fail to deserialize | Contracts, versioning, canarying, clear fallbacks |
+| Embedding images/large files in JSON events | Broker lag, costly retries | Object storage references with checksums |
+| API returning entire tables | OOMs, timeouts, high bandwidth | Pagination, filtering, DTOs/projections |
+| Unnecessary base64 encoding for binary data | Body inflates significantly | Transfer binary directly or via reference |
+| Compressing the same payload multiple times | Wasted CPU, negligible size drop | Define clear compression boundaries |
+| Ignoring decompressed size | Decompression bomb vulnerability | Streaming decode byte caps |
+| Continuously raising broker max message size | Memory, replication, and retries bloat | Redesign events or move blobs off-broker |
+| Uncontrolled batch retries | Duplicate side effects or skipped items | Idempotency, partial results, correlation |
+| Caching unversioned binary payloads | Old clients fail decoding new formats | Embed schema/content-type/version in keys |
+| Relying on average payload size | Giant p99 events go unnoticed | Size histograms and hard max guardrails |
+| Logging full raw payloads | Bloated log cost and data exposure | Log metadata, IDs, sizes, and hashes safely |
+| Assuming one serializer is fastest everywhere | Wrong conclusions when shapes/sizes change | Benchmark on representative datasets |
 
-## 24. Bộ câu hỏi lựa chọn công nghệ
+## 24. Technology selection questionnaire
 
-Khi thiết kế một giao diện giữa hai Microservice, hãy lần lượt trả lời:
+When designing an interface between two microservices, answer in order:
 
-1. **Thông điệp chứa gì?** Dữ liệu nào thực sự cần cho nghiệp vụ?
-2. **Có thể giảm dữ liệu ngay từ model không?** Projection, DTO, cursor, business event nhỏ?
-3. **Số byte và phân bố?** p50/p95/p99/max serialized size là bao nhiêu?
-4. **Ai là consumer?** Ngôn ngữ, SDK, schema evolution, yêu cầu debugging?
-5. **Đường truyền nào?** HTTP công khai, service-to-service, gRPC, broker, cache?
-6. **Giới hạn nào áp dụng?** Proxy, frame, broker, request/response, heap, queue retention?
-7. **Đã có codec/format nào?** Tránh chuyển đổi hoặc nén lặp vô ích.
-8. **Độ trễ và throughput quan trọng đến đâu?** p99 latency hay tối ưu chi phí mạng?
-9. **CPU và memory còn dư không?** Codec mạnh có gây GC hoặc bão hòa CPU?
-10. **Có dữ liệu nhạy cảm không?** Auth, logging, compression side channel, encryption?
-11. **Khả năng lỗi và retry?** Duplicate, timeout, chunk mất, partial batch?
-12. **Có cần rollback/consumer cũ không?** Contract version và rollout order ra sao?
+1. **What must the message carry?** Which fields are genuinely required by business logic?
+2. **Can we trim data at the model level first?** Projections, DTOs, cursors, lean business events?
+3. **What are byte counts and distributions?** What are p50/p95/p99/max serialized sizes?
+4. **Who are the consumers?** Languages, SDKs, schema evolution needs, debugging needs?
+5. **Which transport is used?** Public HTTP, service-to-service, gRPC, broker, cache?
+6. **What limits apply?** Proxies, frames, brokers, request/response caps, heap, queue retention?
+7. **What codecs/formats already exist?** Avoid redundant conversions or double compression.
+8. **How critical are latency vs. throughput?** Optimizing p99 latency or network cost?
+9. **Are CPU and memory headroom available?** Will strong codecs cause GC or CPU saturation?
+10. **Is sensitive data involved?** Auth, logging, compression side channels, encryption?
+11. **What are failure and retry behaviors?** Duplicates, timeouts, missing chunks, partial batches?
+12. **Do we need rollbacks or legacy consumers?** Contract versioning and rollout order?
 
-Không cần lựa chọn codec trước khi trả lời được những câu hỏi cơ bản về dữ liệu, giới hạn và nhu cầu người dùng.
+Never choose a codec before answering the foundational questions about data, limits, and user requirements.
 
-## 25. Bài tập thực hành
+## 25. Practice exercises
 
-### Bài tập A — Nhận diện giải pháp
+### Exercise A — Identify the right lever
 
-Với mỗi trường hợp, đề xuất ưu tiên thiết kế payload, đổi serializer, bật nén, batching hay object storage:
+For each scenario, prioritize payload redesign, serializer change, compression, batching, or object storage:
 
-1. API trả 1.000 order nhưng màn hình chỉ hiển thị 20 order mỗi trang.
-2. JSON event 200 byte gửi 100 lần/giây qua mạng nội bộ tốc độ cao.
-3. Kafka batch chứa hàng nghìn JSON event có field lặp, broker egress là nút thắt.
-4. Producer gửi tệp video MP4 trong event body.
-5. Consumer fail do JSON có enum mới dù payload nhỏ.
-6. Server OOM khi giải nén request 50 KB thành dữ liệu hàng trăm MB.
-7. Mobile client mạng yếu thường tải catalog JSON 500 KB.
-8. API đơn hàng hoạt động chậm do truy vấn N+1 mặc dù response đã gzip còn 5 KB.
+1. An API returns 1,000 orders while the UI renders 20 orders per page.
+2. A 200-byte JSON event is sent 100 times/second over a fast internal network.
+3. A Kafka batch holds thousands of JSON events with repeated fields; broker egress is saturated.
+4. A producer sends an MP4 video inside an event body.
+5. Consumers fail because JSON introduced a new enum value despite a tiny payload.
+6. The server OOMs decompressing a 50 KB request into hundreds of MB.
+7. Mobile clients on weak networks repeatedly fetch a 500 KB JSON catalog.
+8. An orders API is slow due to N+1 queries even though gzipped responses are only 5 KB.
 
-Giải thích cả **lợi ích** và **rủi ro** cho lựa chọn của mình. Một vài trường hợp không được giải quyết bằng compression.
+Explain both **benefits** and **risks** for your choice. Several cases are not solved by compression.
 
-### Bài tập B — Tính toán tỉ lệ nén
+### Exercise B — Compression ratio math
 
-Một payload JSON có 120.000 byte. gzip còn 36.000 byte; zstd còn 30.000 byte. Tính:
+A JSON payload is 120,000 bytes. gzip shrinks it to 36,000 bytes; zstd shrinks it to 30,000 bytes. Calculations:
 
 ~~~text
 gzip ratio = 120000 / 36000 = 3.33:1
@@ -887,49 +887,49 @@ zstd ratio = 120000 / 30000 = 4:1
 zstd savings = (120000 - 30000)/120000 = 75%
 ~~~
 
-Nếu zstd dùng thêm 8 ms CPU nhưng chỉ giảm thêm 6 KB qua mạng nội bộ nhanh, có chắc zstd tốt hơn gzip về độ trễ không? Không. Cần benchmark end-to-end và tài nguyên trên đúng workload.
+If zstd spends 8 ms more CPU while saving only 6 KB over a fast internal link, is zstd guaranteed to yield lower latency than gzip? No. Run end-to-end and resource benchmarks on the exact workload.
 
-### Bài tập C — Thực nghiệm Spring Boot
+### Exercise C — Spring Boot experiment
 
-1. Tạo endpoint trả về danh sách DTO có thể thay đổi số item.
-2. Đo response raw bytes và p95 latency khi tắt compression.
-3. Bật server response compression với một ngưỡng xác định.
-4. Đo qua client có/không có Accept-Encoding phù hợp.
-5. So sánh body size, latency, CPU, GC, request count và cache behavior.
-6. Thử payload 100 B, 2 KB, 20 KB và 200 KB.
-7. Kiểm tra các response có Content-Encoding thích hợp và sau giải nén parse JSON đúng.
-8. Thử response chứa ảnh hoặc binary xem có bị nén thừa.
-9. Ghi kết quả, không suy đoán chỉ từ code config.
+1. Build an endpoint returning a list of DTOs with configurable item counts.
+2. Measure raw response bytes and p95 latency with compression disabled.
+3. Enable server response compression with a chosen threshold.
+4. Measure via clients with and without appropriate `Accept-Encoding`.
+5. Compare body size, latency, CPU, GC, request count, and cache behavior.
+6. Test 100 B, 2 KB, 20 KB, and 200 KB payloads.
+7. Verify responses carry matching `Content-Encoding` and parse cleanly after decompression.
+8. Test image/binary responses to confirm they are not compressed unnecessarily.
+9. Record measurements rather than guessing from config alone.
 
-### Bài tập D — Thiết kế event không vượt broker limit
+### Exercise D — Designing an event within broker limits
 
-Một service xuất báo cáo 50 MB và muốn thông báo cho ba consumer. Hãy thiết kế event chỉ mang metadata, tham chiếu object, checksum/version, quyền truy cập có hạn, retry, retention và cleanup. Nêu cách consumer phát hiện file thiếu, hết hạn hoặc bị thay đổi sau khi nhận event.
+A service exports a 50 MB report and needs to notify three consumers. Design a lean event with metadata, object reference, checksum/version, time-bound access control, retries, retention, and cleanup. Explain how consumers detect missing, expired, or altered files after receiving the event.
 
-## 26. Checklist triển khai
+## 26. Implementation checklist
 
-- [ ] Đã xác định serializer, content type và schema/version cho từng interface.
-- [ ] Đã đo byte thực tế sau serialization, compression và transport nếu cần.
-- [ ] Có histogram payload p50/p95/p99 và hard maximum.
-- [ ] Không chứa field thừa, object graph không giới hạn hoặc blob lớn trong event.
-- [ ] Format được chọn phù hợp client, schema evolution và khả năng debug.
-- [ ] Contract test kiểm tra cả producer/consumer còn được hỗ trợ.
-- [ ] Compression chỉ áp dụng ở tầng và content type có lợi; có ngưỡng cho message nhỏ.
-- [ ] Đã đo codec trên dữ liệu đại diện; đánh giá CPU, heap, GC và tail latency.
-- [ ] HTTP/gRPC có negotiation/Content-Encoding đúng, bao gồm qua gateway/proxy.
-- [ ] Broker config phù hợp producer, topic, replication và consumer; không chỉ tăng một limit.
-- [ ] Batching có giới hạn bytes/items và định nghĩa rõ partial success/idempotency.
-- [ ] Các payload lớn được phân trang, stream hoặc dùng object storage reference khi phù hợp.
-- [ ] Có hard limit cho request nén và dữ liệu sau giải nén; parser validation an toàn.
-- [ ] Có timeout, backpressure, rate limiting và memory/concurrency budget.
-- [ ] Log/trace không chứa toàn bộ payload nhạy cảm; có metadata kích thước đủ debug.
-- [ ] Đã thử payload bất thường, retry, duplicate, chunk thiếu, version cũ và rollback.
-- [ ] Đã cập nhật dashboard/alert cho oversize event, latency, CPU và broker lag.
-- [ ] Đã đánh giá chi phí băng thông/lưu trữ cùng chi phí compute và vận hành.
+- [ ] Serializer, content type, and schema/version defined per interface.
+- [ ] Actual bytes measured after serialization, compression, and transport where relevant.
+- [ ] Payload size histograms track p50/p95/p99 and hard maximums.
+- [ ] No unused fields, unbounded object graphs, or large blobs inside events.
+- [ ] Format matches client capabilities, schema evolution, and debugging requirements.
+- [ ] Contract tests cover all supported producers and consumers.
+- [ ] Compression enabled only at beneficial layers and content types, with minimum size thresholds.
+- [ ] Codecs benchmarked on representative data across CPU, heap, GC, and tail latency.
+- [ ] HTTP/gRPC negotiation and `Content-Encoding` verified end-to-end through gateways/proxies.
+- [ ] Broker limits aligned across producers, topics, replication, and consumers rather than bumping one setting.
+- [ ] Batching enforces byte/item limits and explicitly defines partial success and idempotency.
+- [ ] Large payloads use pagination, streaming, or object storage references where appropriate.
+- [ ] Hard limits enforced on both compressed requests and decompressed sizes with safe parser validation.
+- [ ] Timeouts, backpressure, rate limiting, and memory/concurrency budgets in place.
+- [ ] Logs/traces exclude full sensitive payloads while keeping diagnostic size metadata.
+- [ ] Abnormal payloads, retries, duplicates, missing chunks, old versions, and rollbacks tested.
+- [ ] Dashboards/alerts monitor oversized events, latency, CPU, and broker lag.
+- [ ] Bandwidth/storage savings weighed against compute and operational cost.
 
-## 27. Kết luận
+## 27. Conclusion
 
-Để tối ưu thông điệp giữa các Microservices, thứ tự tư duy hiệu quả là **giảm dữ liệu không cần thiết → chọn cách biểu diễn phù hợp → chọn granularity truyền → chỉ nén khi đo thấy có lợi → kiểm tra tính tương thích và an toàn**. Tuần tự hóa quyết định cách mô tả dữ liệu; compression quyết định giảm byte với chi phí CPU; thiết kế message size quyết định độ lớn của công việc mà hệ thống phải xử lý, lưu, retry và quan sát.
+To optimize messaging across microservices, follow an effective order of reasoning: **cut unnecessary data → pick a fitting representation → choose transfer granularity → compress only where measurements show gains → verify compatibility and safety**. Serialization defines how data is represented; compression trades CPU for fewer bytes; message size design governs how much work the system must process, store, retry, and observe.
 
-JSON phù hợp khi cần khả năng đọc và tương thích công cụ rộng; Protobuf hoặc Avro có thể hỗ trợ hệ thống nội bộ/streaming có schema rõ ràng và lưu lượng cao. gzip, zstd, Snappy hay LZ4 đều có ưu điểm trong bối cảnh khác nhau. Không có con số ngưỡng kích thước hoặc codec tối ưu chung cho mọi tổ chức.
+JSON excels when readability and broad tooling compatibility matter; Protobuf or Avro suit internal/streaming systems with clear schemas and high volume. gzip, zstd, Snappy, and LZ4 each shine in specific contexts. No single threshold or codec is optimal for every organization.
 
-Với Microservices, thành công không phải là đạt tỷ lệ nén cao nhất, mà là **giữ đúng hợp đồng nghiệp vụ, đáp ứng SLO về latency và throughput, sử dụng tài nguyên hợp lý và xử lý an toàn khi dữ liệu lớn hoặc bất thường**. Quyết định cuối cùng nên dựa trên phép đo với workload đại diện và có thể kiểm chứng lại sau mỗi thay đổi hệ thống.
+In microservices, success is not achieving the highest compression ratio, but **upholding business contracts, meeting latency and throughput SLOs, using resources efficiently, and handling large or malformed payloads safely**. Base final decisions on benchmarks over representative workloads, and re-verify whenever the system evolves.

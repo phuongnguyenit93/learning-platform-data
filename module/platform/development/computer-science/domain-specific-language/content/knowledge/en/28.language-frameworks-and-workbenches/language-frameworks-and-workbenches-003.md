@@ -1,10 +1,10 @@
 # JetBrains MPS
 
-**JetBrains MPS** là một language workbench dùng để thiết kế, phát triển và sử dụng các ngôn ngữ miền đặc thù (Domain-Specific Languages — DSL). Thay vì chỉ cung cấp parser cho một cú pháp văn bản, MPS cho phép người phát triển định nghĩa trực tiếp mô hình ngôn ngữ: những khái niệm nào tồn tại, cấu trúc của chúng ra sao, người dùng chỉnh sửa chúng bằng giao diện nào, các quy tắc ngữ nghĩa được kiểm tra thế nào và mô hình sẽ được sinh thành mã hoặc artifact nào.
+**JetBrains MPS** is a language workbench used to design, develop, and use Domain-Specific Languages (DSLs). Rather than merely providing a parser for textual syntax, MPS lets developers define the language model directly: what concepts exist, what their structure looks like, what interface users use to edit them, how semantic rules are checked, and what code or artifacts the model generates.
 
-Điểm đặc trưng của MPS là **projectional editing**. Trong một editor dựa trên parser truyền thống, người dùng nhập văn bản rồi parser chuyển văn bản thành cây cú pháp. Trong MPS, mô hình có cấu trúc là dữ liệu gốc; editor chiếu (*project*) mô hình đó thành một cách trình bày để người dùng thao tác. Cách trình bày có thể trông giống văn bản, bảng, biểu đồ hoặc một cấu trúc trực quan khác. Khi người dùng sửa nội dung trong projectional editor, MPS cập nhật model node trực tiếp mà không cần phân tích lại toàn bộ văn bản như một parser thông thường.
+MPS's defining characteristic is **projectional editing**. In a traditional parser-based editor, users enter text and the parser turns that text into a syntax tree. In MPS, the structured model is the underlying source of truth; the editor *projects* that model into a presentation for the user to manipulate. The presentation can look like text, tables, diagrams, or other visual structures. When users edit content in the projectional editor, MPS updates model nodes directly without re-parsing all text like a conventional parser.
 
-Ví dụ, một DSL nghiệp vụ có thể mô tả quy trình xử lý đơn hàng:
+For example, a business DSL might describe an order fulfillment process:
 
 ~~~text
 workflow FulfillOrder(order: Order) {
@@ -16,45 +16,45 @@ workflow FulfillOrder(order: Order) {
 }
 ~~~
 
-Với MPS, người thiết kế ngôn ngữ có thể định nghĩa `Workflow`, `Action`, `Condition` và `Order` thành các concept; mô tả quan hệ cha–con và reference giữa chúng; thiết kế editor cho từng concept; kiểm tra kiểu và quy tắc nghiệp vụ; rồi tạo generator chuyển mô hình thành Java, mã thực thi hoặc một dạng biểu diễn khác. Người dùng DSL chỉnh sửa các node qua editor được định nghĩa, còn MPS duy trì cấu trúc model ở bên dưới.
+With MPS, language designers can define `Workflow`, `Action`, `Condition`, and `Order` as concepts; describe parent-child containment and references between them; design editors for each concept; check types and business rules; and build generators that transform models into Java, executable code, or another representation. DSL users edit nodes through the defined editor while MPS maintains the underlying model structure.
 
-MPS phù hợp khi một tổ chức cần ngôn ngữ chuyên biệt, có cấu trúc và có thể tiến hóa cùng quy trình nghiệp vụ. Nó đặc biệt hữu ích khi cú pháp văn bản thuần không đủ diễn đạt mô hình, khi cần nhiều notation cho cùng dữ liệu hoặc khi muốn kết hợp nhiều ngôn ngữ trong một mô hình. Đổi lại, projectional editing có cách tương tác khác editor text thông thường; nhóm phát triển cần đầu tư thiết kế concept, editor, generator và quy trình quản trị ngôn ngữ.
+MPS fits when an organization needs specialized, structured languages that can evolve alongside business workflows. It is especially useful when plain text syntax cannot adequately express the model, when multiple notations are needed for the same data, or when combining multiple languages within one model. In exchange, projectional editing interacts differently from conventional text editors; teams must invest in designing concepts, editors, generators, and language governance workflows.
 
-## 1. JetBrains MPS là gì?
+## 1. What Is JetBrains MPS?
 
-MPS là một môi trường phát triển ngôn ngữ (language workbench) và một nền tảng modeling. Nó cung cấp công cụ để định nghĩa language, tạo model sử dụng language đó, kiểm tra mô hình, sinh mã và tích hợp các language với nhau.
+MPS is a language workbench and a modeling platform. It provides tools to define languages, build models using those languages, validate models, generate code, and compose languages together.
 
-Một language trong MPS không chỉ là danh sách từ khóa và grammar. Nó có thể gồm nhiều khía cạnh (*language aspects*):
+A language in MPS is more than a list of keywords and a grammar. It can consist of multiple *language aspects*:
 
-- **Structure:** định nghĩa concept, property, child role và reference role.
-- **Editor:** định nghĩa cách mỗi concept được trình bày và chỉnh sửa.
-- **Constraints:** định nghĩa điều kiện tạo node, chọn node tham chiếu và quy tắc cấu trúc bổ sung.
-- **Behavior:** định nghĩa hành vi hoặc thao tác hỗ trợ cho concept.
-- **Typesystem:** định nghĩa kiểu, suy luận kiểu và quy tắc kiểm tra ngữ nghĩa.
-- **Intentions và quick fixes:** cung cấp hành động chuyển đổi hoặc sửa mô hình trong editor.
-- **Actions:** tích hợp thao tác menu, context action hoặc công cụ hỗ trợ.
-- **Generator:** chuyển model của language nguồn thành model của language đích.
-- **Text generation:** tạo văn bản hoặc artifact từ model khi phù hợp.
+- **Structure:** defines concepts, properties, child roles, and reference roles.
+- **Editor:** defines how each concept is presented and edited.
+- **Constraints:** defines conditions for node creation, reference target selection, and additional structural rules.
+- **Behavior:** defines behaviors or helper operations for concepts.
+- **Typesystem:** defines types, type inference, and semantic checking rules.
+- **Intentions and quick fixes:** provides model transformation or repair actions inside the editor.
+- **Actions:** integrates menu actions, context actions, or supporting tools.
+- **Generator:** transforms models of a source language into models of a target language.
+- **Text generation:** generates text or artifacts from models when appropriate.
 
-Không phải language nào cũng cần tất cả các aspect. Một DSL cấu hình nhỏ có thể chỉ cần structure, editor và generator. Một DSL nghiệp vụ phức tạp có thể cần typesystem, constraints, behavior, intentions và nhiều bước generator.
+Not every language needs every aspect. A small configuration DSL might only need structure, editor, and generator. A complex business DSL may need typesystem, constraints, behavior, intentions, and multi-stage generators.
 
-### MPS khác gì một parser generator?
+### How Does MPS Differ from a Parser Generator?
 
-Parser generator tập trung vào việc mô tả grammar và sinh parser để chuyển source text thành parse tree. MPS tập trung vào việc định nghĩa mô hình có cấu trúc và projectional editor để người dùng thao tác trực tiếp trên mô hình đó. MPS vẫn có thể làm việc với văn bản và tích hợp các công cụ text-based, nhưng cách authoring cốt lõi không dựa trên việc parse mọi ký tự thành AST sau mỗi lần nhập.
+A parser generator focuses on describing a grammar and generating a parser to convert source text into a parse tree. MPS focuses on defining a structured model and a projectional editor so users manipulate that model directly. MPS can still work with text and integrate with text-based tools, but its core authoring workflow does not rely on re-parsing every character into an AST after every keystroke.
 
-### MPS khác gì một UML modeling tool?
+### How Does MPS Differ from a UML Modeling Tool?
 
-Một công cụ UML thường cung cấp một tập metamodel và notation đã được xác định cho modeling. MPS là workbench để người phát triển tạo ra language riêng, bao gồm metamodel, editor, kiểm tra và generator. Người dùng MPS có thể xây một language có notation đồ họa, dạng bảng hoặc dạng text-like, nhưng phạm vi không bị giới hạn ở một ngôn ngữ mô hình hóa dựng sẵn.
+A UML tool typically provides a predefined metamodel and notation for modeling. MPS is a workbench for developers to create custom languages, including metamodels, editors, checks, and generators. MPS users can build languages with graphical, tabular, or text-like notations without being restricted to a built-in modeling language.
 
-### MPS khác gì IDE thông thường?
+### How Does MPS Differ from a Regular IDE?
 
-IDE thông thường chủ yếu hỗ trợ viết mã theo một số language đã có. MPS cung cấp môi trường để tạo language mới và sau đó dùng language đó trong cùng workbench. Người phát triển language và người viết model có thể cùng làm việc trong MPS nhưng dùng những perspective và module khác nhau.
+A regular IDE primarily assists with writing code in existing languages. MPS provides an environment to create new languages and then use them inside the same workbench. Language developers and model authors can work within MPS using different perspectives and modules.
 
-## 2. Projectional editing – nguyên lý cốt lõi
+## 2. Projectional Editing – Core Principles
 
-Trong editor text truyền thống, source text là dữ liệu gốc. Người dùng nhập ký tự, parser đọc văn bản, sau đó tạo AST hoặc CST. Khi cú pháp chưa hoàn chỉnh, parser cần error recovery để tạo một cây tạm.
+In traditional text editors, source text is the source of truth. Users type characters, and the parser reads text to build an AST or CST. When syntax is incomplete, the parser relies on error recovery to produce a partial tree.
 
-Trong projectional editing, model có cấu trúc là dữ liệu gốc. Editor hiển thị model bằng các cell hoặc projection. Người dùng thao tác trên những thành phần có kiểu và quan hệ rõ ràng; editor chuyển thao tác thành thay đổi model.
+In projectional editing, the structured model is the source of truth. The editor renders the model using cells or projections. Users interact with elements that have explicit types and relationships; the editor translates user actions into model mutations.
 
 ~~~mermaid
 flowchart TD
@@ -70,59 +70,59 @@ flowchart TD
     G --> J[Checking and generation]
 ~~~
 
-### Không có văn bản tự do ở mọi vị trí
+### Not Free-Form Text Everywhere
 
-Vì model node có concept và role cụ thể, editor biết vị trí hiện tại đang cần một kiểu node nào. Người dùng có thể được gợi ý các node hợp lệ thay vì nhập bất kỳ chuỗi nào rồi chờ parser báo lỗi.
+Because model nodes have explicit concepts and roles, the editor knows what node type is expected at the current position. Users can be offered valid node choices rather than typing arbitrary text and waiting for a parser error.
 
-Ví dụ, trong một vị trí yêu cầu `Expression`, editor có thể cung cấp literal, reference, phép toán hoặc function call phù hợp. Trong vị trí yêu cầu `Action`, editor không cần chấp nhận một `Entity` tùy ý.
+For example, in a slot requiring an `Expression`, the editor can offer literals, references, operations, or valid function calls. In a slot requiring an `Action`, the editor does not need to accept an arbitrary `Entity`.
 
-### Editor là projection của model
+### The Editor Is a Projection of the Model
 
-Một concept có thể được trình bày bằng một dòng giống văn bản, một bảng có nhiều cột hoặc một cấu trúc nhiều hàng. Cách trình bày không nhất thiết trùng với cách model được lưu nội bộ.
+A concept can be presented as a text-like line, a multi-column table, or a multi-line block. The presentation does not have to match how the model is stored internally.
 
-### Copy, paste và nhập liệu
+### Copy, Paste, and Input
 
-Projectional editor có thể cung cấp thao tác nhập và copy/paste theo cấu trúc. Việc dán văn bản thông thường có thể cần parser hoặc importer để chuyển text thành node hợp lệ. Đây là một điểm cần cân nhắc khi người dùng quen làm việc với editor text-based.
+A projectional editor can support structured input and copy/paste operations. Pasting plain text may require a parser or importer to turn text into valid nodes. This is a key consideration when users are accustomed to text-based editors.
 
-### Ưu điểm
+### Advantages
 
-- Tránh nhiều trạng thái cú pháp không hợp lệ vì node được tạo theo concept.
-- Có thể cung cấp nhiều notation cho cùng một model.
-- Hỗ trợ language composition mà không phải ghép nhiều grammar text có thể xung đột.
-- Reference có thể trỏ đến node identity thay vì chỉ tên văn bản.
-- Editor có thể đưa ra completion theo loại node và role hiện tại.
-- Mô hình có cấu trúc thuận lợi cho transformation và code generation.
+- Avoids many invalid syntax states because nodes are created by concept.
+- Can provide multiple notations for the same model.
+- Supports language composition without merging text grammars that might conflict.
+- References can point to node identities rather than plain textual names.
+- The editor can offer completion based on current node type and role.
+- Structured models are well suited for transformation and code generation.
 
-### Đánh đổi
+### Trade-Offs
 
-- Người dùng phải học cách điều hướng và chỉnh sửa theo cell/node.
-- Các thao tác text thuần như chọn một đoạn tùy ý, sửa dấu câu hoặc dùng mọi phím tắt quen thuộc có thể khác editor thông thường.
-- Trao đổi với công cụ text-based có thể cần import/export hoặc text generation.
-- Thiết kế editor cần được đầu tư để projection dễ hiểu và không gây khó khăn khi nhập liệu.
+- Users must learn cell/node-based navigation and editing.
+- Plain-text operations such as selecting arbitrary text spans, fixing punctuation, or using familiar text shortcuts may differ from standard editors.
+- Interoperating with text-based tools may require import/export or text generation.
+- Designing editors requires effort so projections remain clear and frictionless to type.
 
-## 3. Các khái niệm nền tảng: node, concept, model và module
+## 3. Foundational Concepts: Node, Concept, Model, and Module
 
-MPS sử dụng mô hình dựa trên concept và node.
+MPS uses a model based on concepts and nodes.
 
 ### Concept
 
-Concept định nghĩa một loại phần tử trong language, tương tự một kiểu hoặc một lớp trong metamodel. Ví dụ `Entity`, `Property`, `Workflow`, `ActionCall` hoặc `Condition` có thể là các concept.
+A concept defines a kind of element in a language, similar to a type or class in a metamodel. For example, `Entity`, `Property`, `Workflow`, `ActionCall`, or `Condition` can be concepts.
 
-Concept định nghĩa những property, child role và reference role mà instance của nó có thể có. Nó cũng có thể kế thừa concept khác để chia sẻ cấu trúc hoặc hành vi.
+A concept defines the properties, child roles, and reference roles its instances may hold. It can also inherit from other concepts to share structure or behavior.
 
 ### Node
 
-Node là một instance của concept trong model. Một node `Order` có thể là instance của concept `Entity`; node `total` có thể là instance của concept `Property` và là child của `Order` theo một role được định nghĩa.
+A node is an instance of a concept within a model. An `Order` node can be an instance of concept `Entity`; a `total` node can be an instance of concept `Property` and act as a child of `Order` under a defined role.
 
 ### Model
 
-Model là tập hợp các root node và các node liên quan, được tổ chức theo cấu trúc của language. Model có thể chứa các khai báo, biểu thức, reference và metadata cần thiết.
+A model is a collection of root nodes and related nodes organized according to language structure. A model can contain declarations, expressions, references, and required metadata.
 
 ### Module
 
-Module là đơn vị tổ chức lớn hơn, có thể chứa hoặc cung cấp model, language, generator, solution hoặc devkit. Dependency giữa module xác định những language và model nào có thể được sử dụng.
+A module is a larger organizational unit that can hold or provide models, languages, generators, solutions, or devkits. Dependencies between modules govern which languages and models are accessible.
 
-### Quan hệ khái quát
+### Conceptual Hierarchy
 
 ~~~text
 Project
@@ -131,50 +131,50 @@ Project
       Root node
         Child node
           Child node
-        Reference -> node ở model khác
+        Reference -> node in another model
 ~~~
 
-Node có thể có child theo containment và reference đến node khác. Hai loại quan hệ này khác nhau: child thường thuộc cấu trúc sở hữu của node cha, còn reference liên kết đến một node có identity độc lập.
+Nodes can have children via containment and references to other nodes. These two relationships differ: children belong to the parent node's ownership structure, whereas references link to nodes with independent identities.
 
-## 4. Project và module trong MPS
+## 4. Projects and Modules in MPS
 
-Một MPS project thường chứa các module có vai trò khác nhau. Việc chia module giúp tổ chức language definition, model sử dụng language, generator và các dependency.
+An MPS project typically contains modules with distinct roles. Dividing into modules organizes language definitions, models using languages, generators, and dependencies.
 
-Các loại module thường gặp gồm:
+Common module types include:
 
-| Loại module | Vai trò |
+| Module Type | Role |
 |---|---|
-| Solution | Chứa model hoặc ứng dụng sử dụng các language đã có. |
-| Language | Định nghĩa language và các aspect của nó. |
-| Generator | Chứa quy tắc chuyển đổi model nguồn sang model đích. Trong MPS, generator thường gắn với language module. |
-| DevKit | Gom các language và solution dependency để tái sử dụng thuận tiện. |
-| Language runtime hoặc runtime solution | Cung cấp mã runtime mà model sinh ra cần dùng, tùy cách tổ chức dự án. |
+| Solution | Contains models or applications using existing languages. |
+| Language | Defines a language and its aspects. |
+| Generator | Contains rules transforming source models into target models. In MPS, generators are typically attached to language modules. |
+| DevKit | Groups languages and solution dependencies for convenient reuse. |
+| Language runtime or runtime solution | Provides runtime code required by generated models, depending on project organization. |
 
-Tên và chi tiết UI có thể thay đổi theo phiên bản MPS, nhưng ý tưởng tổ chức module theo vai trò vẫn là nền tảng.
+UI names and details may vary across MPS versions, but organizing modules by role remains foundational.
 
 ### Solution
 
-Solution thường chứa model ứng dụng hoặc ví dụ sử dụng language. Chẳng hạn, language `OrderDSL` được định nghĩa trong một language module, còn model `SalesProcess` được lưu trong một solution dùng language đó.
+Solutions typically contain application models or examples using a language. For instance, the `OrderDSL` language is defined in a language module, while the `SalesProcess` model is stored in a solution using that language.
 
-### Language module
+### Language Module
 
-Language module chứa cấu trúc và các aspect của language. Nó xác định concept, editor, typesystem, constraints, generator và các phần mở rộng liên quan.
+A language module holds the structure and aspects of a language. It defines concepts, editors, typesystems, constraints, generators, and related extensions.
 
 ### DevKit
 
-DevKit có thể gom các language mà một module khác cần sử dụng. Điều này giúp giảm việc khai báo từng dependency riêng lẻ và tạo một tập language dùng chung.
+A DevKit can bundle languages that another module needs. This reduces repetitive individual dependency declarations and establishes a shared language set.
 
-### Dependency
+### Dependencies
 
-Module cần khai báo dependency để sử dụng language, model hoặc runtime từ module khác. Dependency graph ảnh hưởng đến khả năng resolve reference, build và generation. Thiếu dependency có thể khiến editor không nhận ra concept hoặc generator không tìm thấy target language.
+Modules must declare dependencies to use languages, models, or runtimes from other modules. The dependency graph governs reference resolution, builds, and generation. Missing dependencies can prevent the editor from recognizing concepts or prevent the generator from finding the target language.
 
-## 5. Structure aspect – định nghĩa cấu trúc language
+## 5. Structure Aspect – Defining Language Structure
 
-Structure aspect mô tả các concept tạo nên language. Đây là nền tảng của model vì mọi node phải thuộc một concept.
+The structure aspect describes the concepts that make up a language. It is the foundation of the model because every node must belong to a concept.
 
-Ví dụ, một DSL mô tả entity có thể định nghĩa:
+For example, an entity-description DSL might define:
 
-~~~text
+```text
 Concept Entity
   property name: Identifier
   child properties: Property [0..*]
@@ -182,62 +182,62 @@ Concept Entity
 Concept Property
   property name: Identifier
   property type: TypeReference
-~~~
+```
 
-Trong MPS, cấu trúc được định nghĩa qua các concept declaration và role cụ thể trong language structure model.
+In MPS, structure is defined through concept declarations and explicit roles in the language's structure model.
 
 ### Properties
 
-Property lưu giá trị đơn giản gắn với node, ví dụ tên, nhãn, số lượng hoặc một cờ boolean. Property thường là giá trị dữ liệu chứ không phải node con.
+Properties store simple values attached to a node, such as names, labels, counts, or boolean flags. Properties are typically data values rather than child nodes.
 
-Ví dụ:
+Examples:
 
-- `Entity.name` lưu tên entity.
-- `Property.isRequired` lưu trạng thái bắt buộc.
-- `Workflow.timeout` lưu thời gian chờ.
+- `Entity.name` stores the entity name.
+- `Property.isRequired` stores whether it is required.
+- `Workflow.timeout` stores the timeout duration.
 
-### Child roles
+### Child Roles
 
-Child role định nghĩa node con được containment bởi node cha. Role có thể có cardinality như một child bắt buộc, child tùy chọn hoặc danh sách child.
+Child roles define child nodes contained by a parent node. A role can have cardinality such as a required child, an optional child, or a list of children.
 
-Ví dụ:
+Examples:
 
-- `Entity.properties` chứa nhiều `Property`.
-- `Function.body` chứa một `StatementList`.
-- `IfStatement.condition` chứa một `Expression`.
-- `IfStatement.thenBranch` và `elseBranch` chứa các statement block.
+- `Entity.properties` contains multiple `Property` nodes.
+- `Function.body` contains one `StatementList`.
+- `IfStatement.condition` contains one `Expression`.
+- `IfStatement.thenBranch` and `elseBranch` contain statement blocks.
 
-### Reference roles
+### Reference Roles
 
-Reference role liên kết một node với node khác mà không biến target thành child. Ví dụ `Property.type` có thể tham chiếu đến một `Type` được khai báo ở model khác; `ActionCall.action` có thể trỏ đến một `ActionDeclaration`.
+Reference roles link one node to another without making the target a child. For instance, `Property.type` can reference a `Type` declared in another model; `ActionCall.action` can point to an `ActionDeclaration`.
 
 ### Cardinality
 
-Structure cần xác định số lượng child hợp lệ. Một `Function` có thể yêu cầu đúng một return type hoặc một body; một `Entity` có thể có từ không đến nhiều property. Cardinality là một phần của metamodel và ảnh hưởng cách editor cho phép tạo node.
+Structure must specify valid child counts. A `Function` may require exactly one return type or one body; an `Entity` may have zero to many properties. Cardinality is part of the metamodel and affects how the editor lets users create nodes.
 
-### Inheritance giữa concept
+### Concept Inheritance
 
-Concept có thể kế thừa concept cơ sở để chia sẻ property, role hoặc hành vi. Ví dụ `PublicEntity` và `InternalEntity` có thể kế thừa `Entity` nếu language cần phân biệt visibility nhưng giữ cấu trúc chung.
+Concepts can inherit from base concepts to share properties, roles, or behavior. For example, `PublicEntity` and `InternalEntity` can inherit from `Entity` if the language needs visibility distinctions while sharing common structure.
 
-### Abstract concept
+### Abstract Concepts
 
-Concept trừu tượng có thể dùng làm kiểu chung cho các node con mà người dùng không tạo trực tiếp. Ví dụ `Expression` có thể là abstract concept với các subtype `Literal`, `ReferenceExpression` và `BinaryExpression`.
+Abstract concepts serve as common types for child nodes that users do not instantiate directly. For example, `Expression` can be an abstract concept with subtypes `Literal`, `ReferenceExpression`, and `BinaryExpression`.
 
-## 6. Thiết kế metamodel tốt
+## 6. Designing a Good Metamodel
 
-Metamodel quyết định những cấu trúc nào language có thể biểu diễn. Một metamodel khó hiểu sẽ dẫn đến editor phức tạp, constraints rối và generator khó bảo trì.
+The metamodel determines which structures a language can represent. A confusing metamodel leads to complex editors, tangled constraints, and hard-to-maintain generators.
 
-Các nguyên tắc hữu ích:
+Helpful principles:
 
-- Mỗi concept nên đại diện một khái niệm có ý nghĩa trong miền hoặc trong cấu trúc ngôn ngữ.
-- Phân biệt property, child và reference theo ownership và identity.
-- Đặt tên role theo ý nghĩa miền, tránh tên chung chung như `child1` hoặc `data`.
-- Định nghĩa cardinality phù hợp với trạng thái hợp lệ của model.
-- Dùng abstract concept khi nhiều node có chung semantics.
-- Tránh tạo quá nhiều concept chỉ để thay đổi cách trình bày nếu chúng không khác về cấu trúc hoặc ngữ nghĩa.
-- Để ý khả năng tiến hóa: thêm property, role hoặc subtype có ảnh hưởng đến model cũ thế nào.
+- Each concept should represent a meaningful concept in the domain or language structure.
+- Distinguish properties, children, and references by ownership and identity.
+- Name roles by domain meaning; avoid generic names like `child1` or `data`.
+- Define cardinalities matching valid model states.
+- Use abstract concepts when multiple nodes share semantics.
+- Avoid creating excessive concepts merely to change presentation if they do not differ structurally or semantically.
+- Consider evolvability: how adding properties, roles, or subtypes affects older models.
 
-### Ví dụ metamodel cho workflow
+### Workflow Metamodel Example
 
 ~~~text
 Workflow
@@ -261,158 +261,158 @@ WaitStep extends Step
   timeout: Duration?
 ~~~
 
-Mô hình này thể hiện một workflow gồm các bước, trong đó step có thể là action, điều kiện hoặc chờ sự kiện. Generator có thể xử lý từng subtype của `Step` theo semantics riêng.
+This model represents a workflow composed of steps, where each step can be an action, a conditional, or an event wait. The generator can handle each subtype of `Step` according to its semantics.
 
-## 7. Editor aspect – thiết kế projectional editor
+## 7. Editor Aspect – Designing the Projectional Editor
 
-Editor aspect định nghĩa cách một concept được hiển thị và chỉnh sửa. Trong projectional editor, editor không đơn thuần là một template in ra text; nó là giao diện thao tác trên các cell liên kết với property, child hoặc reference của node.
+The editor aspect defines how a concept is displayed and edited. In a projectional editor, an editor is not merely a text-printing template; it is an interactive interface of cells bound to a node's properties, children, or references.
 
-Ví dụ một editor cho `Property` có thể hiển thị:
+For example, an editor for `Property` might display:
 
 ~~~text
 <name> : <type> [required]
 ~~~
 
-Các vùng trong projection tương ứng với property hoặc reference của node. Người dùng có thể đặt caret vào cell tên, cell type hoặc cell cờ required để chỉnh sửa phần dữ liệu tương ứng.
+Regions in the projection correspond to the node's properties or references. Users can place the caret in the name cell, type cell, or required flag cell to edit the corresponding data.
 
 ### Cells
 
-Editor được tổ chức từ các cell. Một cell có thể hiển thị property, child node, reference, constant text hoặc một collection. Cell có thể chứa cell con để tạo projection phức tạp.
+Editors are organized into cells. A cell can display a property, child node, reference, constant text, or a collection. Cells can nest child cells to build complex projections.
 
-### Constant text
+### Constant Text
 
-Constant cell hiển thị từ khóa hoặc dấu phân cách cố định, ví dụ `entity`, `if`, `then`, `:` hoặc dấu ngoặc. Người dùng không sửa constant text như một property thông thường; nó thể hiện cấu trúc của concept.
+Constant cells display fixed keywords or punctuation, such as `entity`, `if`, `then`, `:`, or braces. Users do not edit constant text as an ordinary property; it expresses the structure of the concept.
 
-### Property cell
+### Property Cells
 
-Property cell cho phép chỉnh sửa giá trị property, chẳng hạn identifier hoặc số. Editor có thể gắn validator, completion hoặc cách trình bày phù hợp với kiểu dữ liệu.
+Property cells allow editing property values such as identifiers or numbers. The editor can attach validators, completion, or presentation suited to the data type.
 
-### Reference cell
+### Reference Cells
 
-Reference cell hiển thị target của reference role. Người dùng có thể nhập hoặc chọn target theo scope và constraints. MPS lưu liên kết đến node đích, vì vậy rename target không nhất thiết làm hỏng reference như một chuỗi tên tự do.
+Reference cells display the target of a reference role. Users can type or choose targets according to scope and constraints. MPS stores a link to the target node, so renaming the target does not break references the way a plain name string would.
 
-### Child cell
+### Child Cells
 
-Child cell chiếu node con tại vị trí tương ứng. Nó có thể hiển thị một expression, statement hoặc một danh sách node. Người dùng tạo hoặc thay đổi child bằng thao tác được editor hỗ trợ.
+Child cells project child nodes in place. They can display an expression, a statement, or a list of nodes. Users create or modify children through editor-supported actions.
 
-### Collection editor
+### Collection Editors
 
-Một role nhiều phần tử có thể được trình bày thành danh sách, bảng hoặc nhóm cell. Cần định nghĩa cách thêm, xóa, di chuyển và chọn phần tử.
+Multi-element roles can be presented as lists, tables, or cell groups. Define how elements are added, deleted, moved, and selected.
 
-## 8. Thiết kế editor dễ sử dụng
+## 8. Designing Usable Editors
 
-Projectional editor cần có quy tắc nhập liệu nhất quán. Người dùng không nên phải đoán phím nào tạo node, di chuyển qua cell hoặc thoát khỏi một cấu trúc lồng.
+Projectional editors need consistent input rules. Users should not have to guess which key creates a node, navigates between cells, or exits a nested structure.
 
-### Placeholder và empty cell
+### Placeholders and Empty Cells
 
-Khi child bắt buộc chưa được tạo, editor có thể hiển thị placeholder để người dùng biết vị trí cần nhập. Placeholder nên phân biệt rõ với dữ liệu thực và không được bị hiểu nhầm là giá trị đã có.
+When a required child has not been created yet, the editor can display a placeholder so the user knows where input is expected. Placeholders should be visually distinct from real data and must not be mistaken for populated values.
 
-### Keyboard navigation
+### Keyboard Navigation
 
-Các thao tác như Tab, Enter, Escape, Backspace, Delete và phím mũi tên có thể được dùng để di chuyển hoặc thay đổi cấu trúc. Cần tránh xung đột với thói quen nhập text và công bố hành vi nhất quán.
+Keys such as Tab, Enter, Escape, Backspace, Delete, and arrow keys can be used to navigate or modify structure. Avoid conflicting with text-typing habits and document consistent behavior.
 
 ### Completion
 
-Khi nhập reference hoặc node có nhiều subtype, editor có thể cung cấp completion theo concept, scope, kiểu và constraints. Gợi ý cần phản ánh các target hợp lệ trong ngữ cảnh hiện tại.
+When entering a reference or a node with multiple subtypes, the editor can offer completion filtered by concept, scope, type, and constraints. Suggestions should reflect valid targets in the current context.
 
-### Error indication
+### Error Indication
 
-Editor có thể đánh dấu cell hoặc node có lỗi từ typesystem hoặc validation. Diagnostic cần gắn với node/range phù hợp để người dùng biết vị trí và nguyên nhân.
+The editor can highlight cells or nodes with errors from the typesystem or validation. Diagnostics should attach to the appropriate node/range so users see the location and cause.
 
-### Formatting và readability
+### Formatting and Readability
 
-Một projection tốt cần phân cấp rõ, dùng khoảng trắng và căn chỉnh ổn định, không hiển thị quá nhiều metadata. Với DSL lớn, có thể cung cấp editor compact và editor expanded cho cùng concept.
+A good projection uses clear hierarchy, consistent whitespace and alignment, and avoids showing excessive metadata. For large DSLs, compact and expanded editors can be provided for the same concept.
 
-### Tránh editor quá thông minh
+### Avoiding Overly Clever Editors
 
-Tự động tạo quá nhiều node, chuyển đổi cấu trúc hoặc thay đổi thứ tự có thể khiến người dùng mất kiểm soát. Intention hoặc action nên giải thích được tác động và hỗ trợ undo.
+Automatically creating too many nodes, transforming structures unexpectedly, or reordering elements can make users feel out of control. Intentions or actions should have predictable effects and support undo.
 
-## 9. Constraints aspect – kiểm soát node và reference
+## 9. Constraints Aspect – Controlling Nodes and References
 
-Constraints định nghĩa điều kiện bổ sung cho việc tạo node, truy cập child hoặc chọn target reference. Nó giúp model không chỉ đúng cấu trúc cơ bản mà còn phù hợp ngữ cảnh.
+Constraints define additional conditions for creating nodes, accessing children, or selecting reference targets. They ensure models are not only structurally valid but also contextually appropriate.
 
-Ví dụ, một `ActionCall` chỉ được tham chiếu đến action có chữ ký tương thích với đối số hiện tại. Một `Property` trong entity chỉ được dùng kiểu hợp lệ. Một workflow chỉ được gọi action có capability phù hợp.
+For instance, an `ActionCall` may only reference actions whose signatures are compatible with the current arguments. A `Property` inside an entity may only use valid types. A workflow may only invoke actions with matching capabilities.
 
-### Can be child
+### Can Be Child
 
-Một số constraint xác định node concept nào được phép xuất hiện trong child role cụ thể. Ví dụ `Workflow.steps` chỉ chấp nhận subtype của `Step`, không chấp nhận `Entity`.
+Some constraints restrict which node concepts may appear in a specific child role. For example, `Workflow.steps` accepts only subtypes of `Step`, never `Entity`.
 
-### Can be referent
+### Can Be Referent
 
-Constraint có thể lọc danh sách node được chọn làm target reference. Ví dụ `ActionCall.action` chỉ tham chiếu đến action trong dependency scope hoặc module được phép.
+Constraints can filter the set of nodes eligible as reference targets. For instance, `ActionCall.action` can only reference actions within permitted dependency scopes or modules.
 
-### Default behavior
+### Default Behavior
 
-Khi tạo node mới, language có thể thiết lập giá trị mặc định hoặc tạo các child bắt buộc. Cần tránh tạo cấu trúc không hợp lệ hoặc khó hiểu khi người dùng hủy thao tác.
+When creating a new node, the language can initialize default values or create mandatory children. Avoid creating invalid or confusing structures when a user cancels an operation.
 
-### Context-sensitive constraint
+### Context-Sensitive Constraints
 
-Một lựa chọn hợp lệ có thể phụ thuộc node cha, kiểu biểu thức, module hoặc capability. Constraint nên dùng ngữ cảnh model hiện tại và tránh truy cập trạng thái ngoài không ổn định nếu không cần.
+Valid choices may depend on the parent node, expression type, module, or capabilities. Constraints should rely on the current model context and avoid accessing unstable external state unnecessarily.
 
-### Constraint không thay thế typesystem
+### Constraints Do Not Replace the Typesystem
 
-Constraint chủ yếu giới hạn cấu trúc, lựa chọn node và điều kiện hợp lệ trong model. Type checking và các quy tắc suy luận phức tạp nên được mô hình hóa trong typesystem aspect để kết quả kiểm tra có thể được tổng hợp và giải thích nhất quán.
+Constraints primarily restrict structure, node choices, and valid conditions in the model. Type checking and complex inference rules should be modeled in the typesystem aspect so check results can be aggregated and explained consistently.
 
-## 10. Behavior aspect – hành vi của concept
+## 10. Behavior Aspect – Concept Behavior
 
-Behavior aspect cho phép định nghĩa các phương thức hoặc thao tác gắn với concept. Nó có thể cung cấp logic truy vấn, tính toán hoặc helper method để các aspect khác sử dụng.
+The behavior aspect allows defining methods or operations attached to concepts. It can provide query logic, calculations, or helper methods for other aspects to use.
 
-Ví dụ, một `Workflow` có thể có behavior method tính danh sách action được gọi trực tiếp; một `Entity` có thể cung cấp danh sách property theo thứ tự; một expression có thể cung cấp kiểu hoặc biểu diễn phụ trợ.
+For example, a `Workflow` can have a behavior method computing directly invoked actions; an `Entity` can provide an ordered list of properties; an expression can expose its type or an auxiliary representation.
 
-### Behavior và semantics
+### Behavior and Semantics
 
-Behavior nên diễn đạt logic thuộc về concept. Không nên biến nó thành nơi chứa mọi logic của editor, generator hoặc runtime. Tách trách nhiệm giúp language dễ kiểm thử và bảo trì.
+Behavior should express logic belonging to the concept itself. Do not turn it into a dumping ground for all editor, generator, or runtime logic. Separating responsibilities keeps the language testable and maintainable.
 
-### Recursive traversal
+### Recursive Traversal
 
-Một method có thể duyệt node con để tìm tất cả action trong workflow. Cần chú ý reference cycle: traversal theo containment thường có cấu trúc cây, còn traversal theo reference có thể tạo vòng lặp.
+A method can traverse child nodes to find all actions in a workflow. Beware of reference cycles: traversal along containment usually forms a tree, whereas traversal along references can introduce loops.
 
-### Truy cập model và side effects
+### Model Access and Side Effects
 
-Các thao tác thay đổi model cần được thực hiện trong command/transaction phù hợp với môi trường MPS. Helper method chỉ đọc dữ liệu nên tách khỏi action chỉnh sửa để tránh tác dụng phụ bất ngờ khi editor hoặc generator gọi.
+Operations that mutate the model must execute inside appropriate MPS commands/transactions. Read-only helper methods should be separated from mutating actions to prevent unexpected side effects when invoked by editors or generators.
 
-## 11. Typesystem aspect – kiểm tra ngữ nghĩa và kiểu
+## 11. Typesystem Aspect – Semantic and Type Checking
 
-Typesystem aspect định nghĩa quy tắc kiểu cho language. Nó giúp kiểm tra expression, reference, function call và quan hệ giữa các giá trị trước khi generation hoặc execution.
+The typesystem aspect defines typing rules for the language. It helps verify expressions, references, function calls, and relationships between values prior to generation or execution.
 
-Ví dụ DSL:
+DSL example:
 
 ~~~text
 let total: Money = order.total;
 let count: Integer = order.items.size;
 ~~~
 
-Typesystem có thể xác nhận `order.total` có kiểu `Money`, `order.items.size` có kiểu `Integer` và phép gán phù hợp.
+The typesystem can verify that `order.total` has type `Money`, `order.items.size` has type `Integer`, and the assignment is valid.
 
-### Type inference
+### Type Inference
 
-Không phải mọi biểu thức đều cần khai báo kiểu tường minh. Typesystem có thể suy luận kiểu từ literal, reference, function signature và toán tử.
+Not every expression needs explicit type annotations. The typesystem can infer types from literals, references, function signatures, and operators.
 
-### Type equation và rule
+### Type Equations and Rules
 
-Một cách tiếp cận là tạo các quy tắc quan hệ kiểu giữa expression và expected type. Ví dụ phép cộng yêu cầu hai toán hạng có kiểu tương thích và trả về kiểu theo quy tắc của language.
+One approach is defining rules relating expressions and expected types. For instance, addition requires two compatible operand types and produces a result type dictated by language rules.
 
 ### Subtyping
 
-Nếu DSL hỗ trợ kiểu con, typesystem cần quy định assignment compatibility, variance, method lookup và cách xử lý ambiguity.
+If the DSL supports subtypes, the typesystem must specify assignment compatibility, variance, method lookup, and ambiguity handling.
 
 ### Overloading
 
-Nếu nhiều function có cùng tên, engine kiểm tra candidate dựa trên kiểu và số lượng đối số. Nếu có nhiều candidate phù hợp ngang nhau, cần diagnostic ambiguity thay vì chọn tùy tiện.
+If multiple functions share a name, the engine evaluates candidates based on argument types and counts. If multiple candidates match equally well, emit an ambiguity diagnostic rather than picking arbitrarily.
 
-### Error reporting
+### Error Reporting
 
-Typesystem cần cung cấp diagnostic gắn với node nguồn, kiểu mong đợi, kiểu thực tế và có thể chỉ ra declaration liên quan. Không nên chỉ báo một lỗi chung “type mismatch” nếu có thể cung cấp ngữ cảnh cụ thể.
+The typesystem should emit diagnostics attached to the source node, specifying expected type, actual type, and optionally the relevant declaration. Avoid reporting a generic "type mismatch" when concrete context can be provided.
 
-### Kiểm tra gia tăng
+### Incremental Checking
 
-Thay đổi type của một declaration có thể ảnh hưởng expression phụ thuộc. Typesystem cần tích hợp với dependency/invalidation của MPS để các node liên quan được tính lại.
+Changing a declaration's type can affect dependent expressions. The typesystem should integrate with MPS dependency/invalidation tracking so affected nodes are recomputed.
 
-## 12. Scoping và reference resolution
+## 12. Scoping and Reference Resolution
 
-Một language thường cần quy tắc phạm vi: tên nào được nhìn thấy ở đâu, import hoạt động thế nào và reference được resolve ra sao.
+A language typically requires scoping rules: which names are visible where, how imports behave, and how references resolve.
 
-Ví dụ:
+Example:
 
 ~~~text
 module Sales {
@@ -423,25 +423,25 @@ module Sales {
 }
 ~~~
 
-Reference `Customer` trong workflow cần được resolve đến declaration phù hợp trong scope.
+The `Customer` reference inside the workflow must resolve to the matching declaration in scope.
 
-Các quyết định quan trọng:
+Key decisions:
 
-- Scope lexical hay scope theo module/package.
-- Khai báo có được forward reference không.
-- Import có alias hay wildcard không.
-- Tên có phân biệt hoa thường không.
-- Có hỗ trợ shadowing không.
-- Visibility `public`, `internal`, `private` được áp dụng thế nào.
-- Reference đến model hoặc module bên ngoài được quản lý ra sao.
+- Lexical scope vs. module/package scope.
+- Whether forward references are permitted.
+- Whether imports support aliases or wildcards.
+- Case sensitivity of names.
+- Whether shadowing is supported.
+- How `public`, `internal`, and `private` visibility apply.
+- How references to external models or modules are managed.
 
-MPS lưu reference như quan hệ giữa node, nhưng language designer vẫn phải xác định quy tắc resolve và cách editor cho phép người dùng chọn target.
+MPS stores references as node links, but the language designer must still define resolution rules and how editors let users select targets.
 
-## 13. Language composition – kết hợp nhiều language
+## 13. Language Composition – Combining Multiple Languages
 
-Một ưu điểm quan trọng của MPS là khả năng kết hợp các language trong cùng một model. Một concept có thể chứa node từ language khác nếu cấu trúc và dependency cho phép.
+A major strength of MPS is composing multiple languages within a single model. A concept can contain nodes from another language if structure and dependencies permit.
 
-Ví dụ, một workflow DSL có thể dùng expression language để viết điều kiện, một language kiểu dữ liệu để khai báo schema và một language truy vấn để đọc dữ liệu.
+For example, a workflow DSL can use an expression language for conditions, a data-type language for schema declarations, and a query language for reading data.
 
 ~~~text
 workflow ApproveOrder(order: Order) {
@@ -451,33 +451,33 @@ workflow ApproveOrder(order: Order) {
 }
 ~~~
 
-Trong mô hình, điều kiện có thể dùng các concept expression từ một language khác, còn action thuộc workflow language.
+In the model, the condition can use expression concepts from another language, while actions belong to the workflow language.
 
-### Tái sử dụng language có sẵn
+### Reusing Existing Languages
 
-MPS có các language nền tảng và hệ sinh thái language có thể tái sử dụng. BaseLanguage là một ví dụ về language kiểu Java được dùng trong môi trường MPS để viết một số logic hoặc tích hợp với hệ sinh thái Java.
+MPS includes foundational languages and an ecosystem of reusable languages. BaseLanguage is an example of a Java-like language used inside MPS for writing logic or integrating with the Java ecosystem.
 
-### Không cần ghép grammar bằng text
+### No Textual Grammar Merging Required
 
-Vì model node có concept identity, composition không phụ thuộc vào việc ghép hai grammar text có cùng token hoặc precedence. Tuy vậy, language composition vẫn cần giải quyết scope, typesystem, editor, dependency và generator.
+Because model nodes have concept identities, composition does not depend on merging two text grammars that might share tokens or precedence rules. Still, language composition must address scoping, typesystems, editors, dependencies, and generators.
 
-### Editor composition
+### Editor Composition
 
-Một editor có thể chứa cell hiển thị node từ language khác. Cần bảo đảm projection của các language lồng nhau dễ hiểu và thao tác điều hướng không gây xung đột.
+An editor can contain cells rendering nodes from another language. Ensure projections of nested languages remain legible and navigation actions do not conflict.
 
-### Type-system composition
+### Type-System Composition
 
-Expression từ language này có thể cần type được định nghĩa trong language khác. Cần thiết kế type rules và dependency rõ ràng để tránh vòng phụ thuộc hoặc kết quả không nhất quán.
+Expressions from one language may require types defined in another language. Design clear typing rules and dependencies to avoid circular dependencies or inconsistent results.
 
-### Generator composition
+### Generator Composition
 
-Generator của nhiều language có thể tham gia pipeline. Thứ tự và target của các generator phải được xác định để model cuối cùng có thể được hạ cấp hoặc sinh thành artifact mong muốn.
+Generators from multiple languages may participate in a pipeline. Generator ordering and targets must be defined so the final model can be lowered or generated into the desired artifacts.
 
-## 14. Generator – chuyển model thành model hoặc mã đích
+## 14. Generator – Transforming Models into Target Models or Code
 
-Generator chuyển model của một language nguồn thành model của language đích. Đây là bước quan trọng để biến DSL cấp cao thành chương trình có thể build hoặc chạy.
+A generator transforms a model of a source language into a model of a target language. This is a key step in turning a high-level DSL into a buildable or runnable program.
 
-Ví dụ:
+Example:
 
 ~~~text
 OrderWorkflow DSL
@@ -492,173 +492,173 @@ BaseLanguage / Java model
 Java source / executable artifact
 ~~~
 
-### Mapping rules
+### Mapping Rules
 
-Generator thường sử dụng mapping rules để xác định node nguồn được chuyển thành node đích nào. Một `ActionCall` có thể trở thành method invocation; một `IfStep` trở thành cấu trúc `if`; một `Workflow` trở thành class hoặc method.
+Generators commonly use mapping rules to specify which target nodes correspond to source nodes. An `ActionCall` may become a method invocation; an `IfStep` becomes an `if` statement; a `Workflow` becomes a class or method.
 
-### Reduction và template
+### Reduction and Templates
 
-Generator có thể dùng template hoặc quy tắc giảm dần để chuyển concept cấp cao thành các concept đơn giản hơn. Sau nhiều bước, model có thể được đưa về language đích mà compiler hoặc text generator hiểu.
+Generators can use templates or reduction rules to lower high-level concepts into simpler ones. After several steps, the model reaches a target language understood by a compiler or text generator.
 
-### Template model
+### Template Models
 
-Template có thể chứa node đích làm khuôn, với macro hoặc placeholder lấy dữ liệu từ node nguồn. Cách này giúp code generation có cấu trúc và kiểm tra được thay vì ghép chuỗi tùy ý.
+Templates can contain target nodes as blueprints, with macros or placeholders pulling data from source nodes. This keeps code generation structured and checkable rather than relying on ad-hoc string concatenation.
 
-### Mapping labels
+### Mapping Labels
 
-Khi generator tạo node mới, mapping label có thể giúp theo dõi quan hệ giữa node nguồn và node đích. Điều này hữu ích cho debug, traceability và các bước generation tiếp theo.
+When a generator creates new nodes, mapping labels help track relationships between source and target nodes. This aids debugging, traceability, and subsequent generation passes.
 
-### Generator priority và dependencies
+### Generator Priorities and Dependencies
 
-Nếu có nhiều generator hoặc mapping rule cùng xử lý một phần model, cần xác định thứ tự và dependency. Generator không nên phụ thuộc vào thứ tự tình cờ của các module.
+If multiple generators or mapping rules process parts of a model, ordering and dependencies must be defined. Generators must not depend on accidental module ordering.
 
-### Generator không phải formatter
+### A Generator Is Not a Formatter
 
-Generator tạo một mô hình đích hoặc artifact có semantics tương ứng. Formatter chỉ thay đổi cách trình bày. Một generator có thể biến đổi cấu trúc đáng kể, ví dụ chuyển workflow thành state machine hoặc Java control flow.
+A generator produces a target model or artifact with corresponding semantics. A formatter only changes visual layout. A generator can substantially transform structure, such as turning a workflow into a state machine or Java control flow.
 
-## 15. Text generation
+## 15. Text Generation
 
-Sau khi model được chuyển về language đích hoặc một model phù hợp, text generation có thể tạo source file, cấu hình hoặc tài liệu.
+Once a model has been transformed into a target language or suitable model, text generation can emit source files, configurations, or documentation.
 
-Ví dụ, Java model có thể được chuyển thành `.java` source; một model cấu hình có thể được chuyển thành JSON, YAML hoặc XML; một DSL báo cáo có thể tạo SQL.
+For example, a Java model can be rendered to `.java` source; a configuration model to JSON, YAML, or XML; a reporting DSL to SQL.
 
-### TextGen aspect
+### TextGen Aspect
 
-MPS có cơ chế text generation để định nghĩa cách node được render thành văn bản. Nó thường được dùng khi model đã ở dạng phù hợp với output format.
+MPS provides a text generation mechanism to define how nodes render as text. It is typically used once the model is already in a form matching the output format.
 
-### Line mapping
+### Line Mapping
 
-Khi sinh mã, source mapping có thể liên kết đoạn output với node nguồn. Điều này giúp compiler error ở mã đích được ánh xạ ngược về DSL.
+During code generation, source mappings can link output segments back to source nodes. This allows compiler errors in target code to be mapped back to the DSL.
 
-### Generated output
+### Generated Output
 
-Output cần được quản lý như artifact sinh ra, có thể build lại từ model. Không nên chỉnh sửa thủ công file generated nếu lần generation sau sẽ ghi đè.
+Output should be managed as generated artifacts reproducible from the model. Do not manually edit generated files if future generation runs will overwrite them.
 
-### Deterministic generation
+### Deterministic Generation
 
-Nếu cùng model và cùng toolchain cần tạo output giống nhau, generator nên tránh phụ thuộc timestamp, thứ tự collection không xác định hoặc dữ liệu môi trường ẩn. Tính xác định giúp review diff, cache và tái lập build.
+When the same model and toolchain must yield identical output, generators should avoid depending on timestamps, nondeterministic collection orders, or hidden environment data. Determinism improves diff reviews, caching, and build reproducibility.
 
-## 16. Intentions, quick fixes và refactoring
+## 16. Intentions, Quick Fixes, and Refactoring
 
-Intentions cung cấp thao tác chuyển đổi có ngữ cảnh mà người dùng có thể chủ động gọi trong editor. Quick fix thường gắn với diagnostic để đề xuất cách sửa.
+Intentions provide contextual transformations that users can invoke explicitly in the editor. Quick fixes are typically attached to diagnostics to propose repairs.
 
-Ví dụ:
+Examples:
 
-- Tạo property còn thiếu.
-- Chuyển literal sang constant.
-- Thêm import cho reference chưa resolve.
-- Đổi một action thành subtype phù hợp.
-- Sinh nhánh `else` còn thiếu.
-- Chuyển biểu thức sang dạng chuẩn theo quy tắc language.
+- Create a missing property.
+- Extract a literal into a constant.
+- Add an import for an unresolved reference.
+- Convert an action into an appropriate subtype.
+- Generate a missing `else` branch.
+- Canonicalize an expression according to language rules.
 
-### Intention
+### Intentions
 
-Intention thường được cung cấp khi caret nằm trên node phù hợp. Nó có thể kiểm tra điều kiện khả dụng và áp dụng model transformation khi người dùng chọn.
+Intentions are typically offered when the caret sits on an applicable node. They check applicability conditions and apply a model transformation when selected.
 
-### Quick fix
+### Quick Fixes
 
-Quick fix liên kết với lỗi hoặc warning. Ví dụ unresolved reference có thể đề xuất tạo declaration hoặc import module tương ứng.
+Quick fixes are associated with errors or warnings. For example, an unresolved reference can offer to create a declaration or import the corresponding module.
 
 ### Refactoring
 
-Refactoring như rename, move hoặc extract cần dựa trên node identity, reference graph và transaction của model. Không nên chỉ sửa chuỗi tên hiển thị vì reference trong MPS là quan hệ model.
+Refactorings such as rename, move, or extract must rely on node identities, the reference graph, and model transactions. Do not merely edit display name strings, since references in MPS are model relationships.
 
-### Undo/redo
+### Undo/Redo
 
-Các thao tác intention/refactoring nên chạy trong command phù hợp để người dùng có thể undo/redo nhất quán. Một thao tác nhiều node cần được xử lý như một đơn vị thay đổi logic.
+Intention and refactoring actions should run within appropriate commands so users can undo/redo consistently. Multi-node operations should be handled as a single logical unit of change.
 
-## 17. Kiểm tra model và validation
+## 17. Model Checking and Validation
 
-MPS cung cấp các cơ chế kiểm tra model thông qua typesystem, constraints và các kiểm tra bổ sung của language. Mục tiêu là phát hiện mô hình không hợp lệ trước khi generator hoặc runtime sử dụng.
+MPS provides model checking via the typesystem, constraints, and additional language checks. The goal is to catch invalid models before generators or runtimes consume them.
 
-Các nhóm kiểm tra có thể gồm:
+Check categories may include:
 
-- Cấu trúc: child bắt buộc có tồn tại, cardinality đúng.
-- Reference: target tồn tại, đúng loại và trong scope.
-- Kiểu: expression tương thích với expected type.
-- Ngữ nghĩa miền: trạng thái và quan hệ đáp ứng quy tắc nghiệp vụ.
-- Generator readiness: node có đủ dữ liệu để được chuyển đổi.
-- Dependency: language/model cần thiết đã được khai báo.
+- Structural: required children exist, cardinalities are valid.
+- Reference: targets exist, have the right type, and are in scope.
+- Type: expressions are compatible with expected types.
+- Domain semantics: states and relationships satisfy business rules.
+- Generator readiness: nodes contain sufficient data for transformation.
+- Dependencies: required languages/models are declared.
 
-### Error, warning và informational message
+### Errors, Warnings, and Informational Messages
 
-Không phải mọi vấn đề đều ngăn generation. Một warning có thể báo deprecated concept; error có thể ngăn model được xem là hợp lệ; informational message có thể gợi ý tối ưu hoặc convention.
+Not every issue blocks generation. A warning may flag a deprecated concept; an error prevents the model from being considered valid; an informational message can suggest optimizations or conventions.
 
-### Validation theo giai đoạn
+### Phased Validation
 
-Một số quy tắc có thể kiểm tra ngay khi người dùng sửa node; một số cần toàn model hoặc nhiều module. Cần tránh chạy kiểm tra toàn workspace quá thường xuyên nếu nó làm editor chậm.
+Some rules can run immediately as users edit nodes; others require inspecting the whole model or multiple modules. Avoid running workspace-wide checks too frequently if doing so slows down the editor.
 
-### Kiểm tra trước generation
+### Pre-Generation Checks
 
-Generator nên được chạy trên model đã đáp ứng các invariant cần thiết. Nếu vẫn cho phép node lỗi đi vào generator, phải có chính sách rõ ràng về fallback hoặc diagnostic generation.
+Generators should run on models satisfying required invariants. If erroneous nodes are still allowed into the generator, establish a clear fallback or diagnostic generation policy.
 
-## 18. Models, roots và persistence
+## 18. Models, Roots, and Persistence
 
-Model trong MPS lưu các root node và cấu trúc node liên quan. Model có thể có reference đến model khác và metadata về language hoặc import.
+Models in MPS store root nodes and associated node hierarchies. Models can hold references to other models along with metadata about languages and imports.
 
-### Root node
+### Root Nodes
 
-Root node là điểm bắt đầu của một cấu trúc trong model. Ví dụ một model có thể chứa root `Entity`, `Workflow` hoặc `Policy`.
+A root node is the entry point of a structure in a model. For instance, a model might contain `Entity`, `Workflow`, or `Policy` roots.
 
-### Model reference
+### Model References
 
-Reference giữa model cần xác định model đích và node đích. MPS quản lý model identity và node identity để reference không chỉ dựa trên vị trí hoặc tên văn bản.
+Cross-model references must identify both the target model and target node. MPS manages model identities and node identities so references do not rely solely on text positions or names.
 
 ### Persistence
 
-MPS có định dạng persistence riêng cho model. Người dùng thường thao tác qua workbench và không cần chỉnh trực tiếp file lưu trữ nội bộ. Nếu cần tích hợp ngoài, nên dùng API hoặc cơ chế export/import được hỗ trợ thay vì phụ thuộc vào chi tiết serialization nội bộ có thể thay đổi giữa phiên bản.
+MPS uses its own persistence format for models. Users typically interact through the workbench rather than editing internal storage files directly. For external integrations, use supported APIs or export/import mechanisms instead of depending on internal serialization details that may change across versions.
 
-### Model import và language dependency
+### Model Imports and Language Dependencies
 
-Một model sử dụng concept từ language khác cần khai báo language dependency phù hợp. Model reference đến dữ liệu bên ngoài cũng cần import hoặc dependency được quản lý rõ.
+A model using concepts from another language must declare the appropriate language dependency. References to external model data also require properly managed imports or dependencies.
 
-### Version control
+### Version Control
 
-Model và language definition có thể được quản lý trong hệ thống version control. Team cần thống nhất cách commit, merge và xử lý xung đột model; tránh sửa trực tiếp file persistence khi không hiểu cấu trúc và invariant của nó.
+Models and language definitions can be stored under version control. Teams should establish conventions for committing, merging, and resolving model conflicts; avoid editing persistence files as arbitrary plain text without understanding their structure and invariants.
 
-## 19. Generator và runtime dependency
+## 19. Generator and Runtime Dependencies
 
-Model được sinh thành Java hoặc ngôn ngữ đích khác thường phụ thuộc vào runtime library. Ví dụ DSL workflow có thể sinh code gọi `WorkflowRuntime`, `ActionRegistry` hoặc `TransactionManager`.
+Models generated to Java or other target languages often depend on a runtime library. For example, a workflow DSL might emit code calling `WorkflowRuntime`, `ActionRegistry`, or `TransactionManager`.
 
-### Runtime contract
+### Runtime Contract
 
-Generator và runtime cần thống nhất API. Nếu runtime đổi chữ ký, generator hoặc generated code cần được cập nhật tương ứng.
+The generator and runtime must agree on APIs. If the runtime changes signatures, the generator or generated code must be updated accordingly.
 
-### Runtime module
+### Runtime Modules
 
-Có thể tổ chức runtime trong solution/module riêng để language generator thêm dependency cho output. Điều này giúp model DSL không cần biết chi tiết implementation của service host.
+Runtime code can be organized into a separate solution/module so the language generator adds it as a dependency for the output. This keeps DSL models decoupled from host service implementation details.
 
-### Generated code ownership
+### Generated Code Ownership
 
-Generated code thường là derived artifact. Người dùng nên chỉnh sửa model nguồn hoặc runtime library thay vì sửa output thủ công, trừ khi quy trình có vùng code extension được thiết kế riêng.
+Generated code is usually a derived artifact. Users should edit the source model or runtime library rather than modifying output manually, unless the workflow designates explicit extension regions.
 
-### Build integration
+### Build Integration
 
-Build cần chạy generation trước compile output. Dependency graph phải đảm bảo model/language/generator được build theo đúng thứ tự. CI nên dùng cùng toolchain và cấu hình đã pin để output có thể tái lập.
+Builds must run generation before compiling output. The dependency graph must ensure models, languages, and generators build in the proper order. CI should use the same pinned toolchain and configuration so outputs remain reproducible.
 
-## 20. BaseLanguage và tích hợp Java
+## 20. BaseLanguage and Java Integration
 
-BaseLanguage là một language trong hệ sinh thái MPS có cú pháp và khái niệm gần với Java. Nó cho phép xây dựng một số logic trong môi trường MPS và là target phổ biến cho generator.
+BaseLanguage is a language in the MPS ecosystem whose syntax and concepts closely mirror Java. It enables writing logic within MPS and serves as a common generator target.
 
-### Dùng BaseLanguage làm target
+### Using BaseLanguage as a Target
 
-Một DSL nghiệp vụ có thể sinh model BaseLanguage, sau đó text generation tạo Java source. Điều này cho phép tái sử dụng type system, cấu trúc chương trình và hệ sinh thái Java.
+A business DSL can generate a BaseLanguage model, after which text generation emits Java source. This lets you reuse Java's type system, program structure, and ecosystem.
 
-### Dùng Java code trong language implementation
+### Using Java Code in Language Implementations
 
-Một số phần triển khai language hoặc runtime có thể tích hợp Java. Cần phân biệt code dùng để triển khai language với model DSL mà người dùng cuối tạo.
+Parts of a language implementation or runtime can integrate Java. Distinguish between code used to implement the language and DSL models authored by end users.
 
 ### Interoperability
 
-Generated Java có thể gọi thư viện Java thông thường. Ngược lại, MPS model có thể tham chiếu đến class hoặc API đã được import vào project. Cần quản lý classpath và dependency để editor, generator và build nhìn thấy cùng API.
+Generated Java can invoke standard Java libraries. Conversely, MPS models can reference classes or APIs imported into the project. Manage classpaths and dependencies so the editor, generator, and build see the same APIs.
 
-### Không để DSL phụ thuộc quá sâu vào Java
+### Avoid Over-Coupling the DSL to Java
 
-Nếu mục tiêu là language đa nền tảng, nên giữ semantic model độc lập với Java và chỉ đặt Java-specific logic ở generator/runtime adapter. Nếu không, language có thể trở thành wrapper cho Java thay vì một DSL có semantics miền rõ ràng.
+If the goal is a cross-platform language, keep the semantic model independent of Java and confine Java-specific logic to generator/runtime adapters. Otherwise, the language risks becoming a thin Java wrapper instead of a DSL with clear domain semantics.
 
-## 21. Quy trình phát triển một language trong MPS
+## 21. Language Development Workflow in MPS
 
-Một quy trình phát triển thường đi từ metamodel đến editor, kiểm tra và generation.
+A typical development process progresses from metamodel to editor, validation, and generation.
 
 ~~~mermaid
 flowchart TD
@@ -674,57 +674,57 @@ flowchart TD
     J --> K[Iterate on language design]
 ~~~
 
-### Bước 1: Xác định miền và use case
+### Step 1: Identify Domain and Use Cases
 
-Xác định người dùng, khái niệm nghiệp vụ, loại tài liệu, hành vi cần biểu diễn và output mong muốn. Không nên bắt đầu bằng việc tạo nhiều concept trước khi hiểu các use case chính.
+Identify users, business concepts, document types, behaviors to express, and desired outputs. Do not start by creating many concepts before understanding the main use cases.
 
-### Bước 2: Tạo language module
+### Step 2: Create the Language Module
 
-Tạo module language để chứa định nghĩa language. Xác định dependency tới language nền tảng, runtime hoặc các language khác.
+Create a language module to house the language definition. Declare dependencies on foundational languages, runtimes, or other languages.
 
-### Bước 3: Định nghĩa structure
+### Step 3: Define the Structure
 
-Tạo concept, property, child role, reference role, cardinality và inheritance. Kiểm tra metamodel bằng các ví dụ nhỏ.
+Create concepts, properties, child roles, reference roles, cardinalities, and inheritance. Validate the metamodel with small examples.
 
-### Bước 4: Thiết kế editor
+### Step 4: Design the Editor
 
-Tạo projection dễ đọc và dễ thao tác. Xác định constant text, property cell, reference cell, child cell, placeholder và keyboard navigation.
+Build readable, ergonomic projections. Define constant text, property cells, reference cells, child cells, placeholders, and keyboard navigation.
 
-### Bước 5: Thêm constraints và behavior
+### Step 5: Add Constraints and Behavior
 
-Giới hạn node hợp lệ, lựa chọn reference và cung cấp các method hỗ trợ cho concept.
+Restrict valid nodes and reference choices, and provide helper methods on concepts.
 
-### Bước 6: Định nghĩa typesystem
+### Step 6: Define the Typesystem
 
-Thêm type inference, compatibility và diagnostic cho biểu thức hoặc quan hệ cần kiểm tra.
+Add type inference, compatibility checks, and diagnostics for expressions or relationships requiring verification.
 
-### Bước 7: Xây generator
+### Step 7: Build the Generator
 
-Chọn target language, tạo mapping rules và template model, xác định thứ tự generator và runtime dependency.
+Select the target language, write mapping rules and template models, and establish generator ordering and runtime dependencies.
 
-### Bước 8: Tạo solution mẫu
+### Step 8: Create Sample Solutions
 
-Tạo model thực tế sử dụng language. Model mẫu giúp kiểm tra xem concept và editor có diễn đạt được use case không.
+Author realistic models using the language. Sample models verify whether concepts and editors adequately express use cases.
 
-### Bước 9: Kiểm tra và generation
+### Step 9: Validate and Generate
 
-Chạy validation, sửa lỗi và kiểm tra generated model/source. Kiểm thử hành vi output thay vì chỉ xác nhận generation không báo lỗi.
+Run validation, fix errors, and inspect generated models/sources. Test output behavior rather than merely confirming generation succeeds without errors.
 
-### Bước 10: Tiến hóa language
+### Step 10: Evolve the Language
 
-Khi use case mới xuất hiện, đánh giá tác động đến metamodel, editor, type rules, generator và model đã tồn tại. Có thể cần migration hoặc compatibility strategy.
+As new use cases emerge, assess impacts on the metamodel, editors, type rules, generators, and existing models. Migration or compatibility strategies may be needed.
 
-## 22. Ví dụ thiết kế DSL đơn hàng với MPS
+## 22. Example: Designing an Order DSL with MPS
 
-Giả sử cần một DSL để mô tả quy trình phê duyệt và hoàn tất đơn hàng.
+Suppose we need a DSL describing order approval and fulfillment workflows.
 
-### Khái niệm miền
+### Domain Concepts
 
-- `Order`: đơn hàng có mã, khách hàng và tổng tiền.
-- `ApprovalPolicy`: tập quy tắc quyết định cần phê duyệt.
-- `Workflow`: chuỗi bước xử lý.
-- `Action`: thao tác như giữ hàng hoặc tạo vận đơn.
-- `Condition`: điều kiện rẽ nhánh.
+- `Order`: an order with an ID, customer, and total amount.
+- `ApprovalPolicy`: a set of rules determining whether approval is needed.
+- `Workflow`: a sequence of processing steps.
+- `Action`: operations such as reserving stock or creating a shipment.
+- `Condition`: branching conditions.
 
 ### Structure
 
@@ -750,317 +750,317 @@ WorkflowStep (abstract)
   WaitStep
 ~~~
 
-### Editor projection
+### Editor Projection
 
-Một `ApprovalRule` có thể hiển thị:
+An `ApprovalRule` can be projected as:
 
 ~~~text
 when <condition> then <decision>
 ~~~
 
-Một `ActionStep` có thể hiển thị:
+An `ActionStep` can be projected as:
 
 ~~~text
 perform <action reference> with <arguments>
 ~~~
 
-Một `IfStep` có thể hiển thị condition ở dòng đầu, sau đó là hai vùng `then` và `else`.
+An `IfStep` can display the condition on the first line followed by `then` and `else` regions.
 
 ### Constraints
 
-- `ApprovalPolicy.rules` phải có ít nhất một rule.
-- `ActionStep.action` chỉ tham chiếu action có capability phù hợp.
-- `Order.total` phải là kiểu `Money`.
-- `IfStep.condition` phải có kiểu boolean.
-- `WaitStep.timeout` nếu có phải là duration dương.
+- `ApprovalPolicy.rules` must contain at least one rule.
+- `ActionStep.action` may only reference actions with matching capabilities.
+- `Order.total` must have type `Money`.
+- `IfStep.condition` must be boolean.
+- `WaitStep.timeout`, if present, must be a positive duration.
 
 ### Typesystem
 
-Typesystem xác nhận phép so sánh `Money` với `Money`, không cho phép cộng `Money` với `Customer`, và yêu cầu condition có kiểu boolean.
+The typesystem validates comparisons between `Money` and `Money`, disallows adding `Money` to `Customer`, and requires conditions to be boolean.
 
 ### Generator
 
-Generator có thể chuyển:
+The generator can lower:
 
-- `Workflow` thành Java class hoặc method.
-- `IfStep` thành Java `if` statement.
-- `ActionStep` thành lời gọi runtime action registry.
-- `ApprovalRule` thành rule representation hoặc decision table.
+- `Workflow` into a Java class or method.
+- `IfStep` into a Java `if` statement.
+- `ActionStep` into a call to the runtime action registry.
+- `ApprovalRule` into a rule representation or decision table.
 
 ### Runtime
 
-Generated code có thể gọi `OrderRepository`, `InventoryService`, `PaymentService` và `WorkflowRuntime`. Các service này nằm ngoài language model và được cung cấp bởi ứng dụng host.
+Generated code can invoke `OrderRepository`, `InventoryService`, `PaymentService`, and `WorkflowRuntime`. These services sit outside the language model and are supplied by the host application.
 
-Ví dụ cho thấy MPS hỗ trợ một language xuyên suốt từ metamodel, editor và validation đến generation và runtime integration.
+This example illustrates how MPS supports a language end-to-end from metamodel, editor, and validation through generation and runtime integration.
 
-## 23. Kiểm thử language và generator
+## 23. Testing Languages and Generators
 
-Một language không thể chỉ được đánh giá bằng việc editor hiển thị đẹp. Cần kiểm thử cấu trúc, ngữ nghĩa và output.
+A language cannot be evaluated solely by how attractive its editor looks. Structure, semantics, and output must all be tested.
 
-### Structure tests
+### Structure Tests
 
-Kiểm tra concept, inheritance, role cardinality, reference và model constraints.
+Verify concepts, inheritance, role cardinalities, references, and model constraints.
 
-### Editor tests
+### Editor Tests
 
-Kiểm tra projection hiển thị đúng property/child/reference, nhập liệu, completion, navigation và thao tác cấu trúc.
+Verify projections display properties/children/references accurately, along with typing, completion, navigation, and structural edits.
 
-### Typesystem tests
+### Typesystem Tests
 
-Kiểm tra expression hợp lệ, lỗi kiểu, overload, reference resolution và diagnostic.
+Verify valid expressions, type errors, overloads, reference resolution, and diagnostics.
 
-### Generator tests
+### Generator Tests
 
-Tạo model fixture, chạy generator và so sánh generated model hoặc output với expected result. Khi có source mapping, kiểm tra mapping từ output về source node.
+Create model fixtures, run the generator, and compare generated models or outputs against expected results. When source mapping exists, check mappings from output back to source nodes.
 
-### End-to-end tests
+### End-to-End Tests
 
-Build model được sinh, chạy chương trình hoặc kiểm tra artifact cuối. Điều này xác nhận generator và runtime contract tương thích.
+Build generated models, run the resulting program, or inspect final artifacts. This confirms compatibility between the generator and runtime contract.
 
-### Regression tests
+### Regression Tests
 
-Khi thay đổi structure hoặc generator, chạy lại các model mẫu cũ để phát hiện breaking change. Cần lưu ý model có thể được serialize theo format/version khác với language version.
+When modifying structure or generators, re-run older sample models to catch breaking changes. Keep in mind that models may be serialized in a format/version older than the current language version.
 
-### Test migration
+### Migration Tests
 
-Nếu language evolution thay đổi concept hoặc role, kiểm tra model cũ có được migrate đúng và reference vẫn trỏ đúng node.
+If language evolution modifies concepts or roles, verify that older models migrate accurately and references continue pointing to the right nodes.
 
-## 24. Debugging và quan sát quá trình generation
+## 24. Debugging and Observing Generation
 
-Khi output không đúng, cần biết lỗi nằm ở model nguồn, type rules, generator mapping hay runtime.
+When output is incorrect, determine whether the bug lies in the source model, type rules, generator mappings, or runtime.
 
-### Kiểm tra model nguồn
+### Inspecting the Source Model
 
-Xác nhận node có concept và property đúng, reference trỏ đúng target và model không chứa lỗi validation.
+Confirm nodes have the right concepts and properties, references point to the right targets, and the model has no validation errors.
 
-### Kiểm tra generator trace
+### Inspecting Generator Traces
 
-Theo dõi mapping rule nào đã được áp dụng, node nguồn nào tạo node đích nào và bước reduction tiếp theo.
+Trace which mapping rules applied, which source nodes produced which target nodes, and subsequent reduction steps.
 
-### Kiểm tra generated model
+### Inspecting Generated Models
 
-Nếu generator tạo một intermediate model, mở và kiểm tra model đó trước khi text generation. Điều này giúp phân biệt lỗi mapping với lỗi render text.
+If the generator produces an intermediate model, open and inspect it before text generation. This helps separate mapping bugs from text-rendering bugs.
 
-### Source mapping
+### Source Mapping
 
-Mapping từ node nguồn đến generated code giúp điều hướng lỗi compiler hoặc runtime về đúng phần DSL. Nếu không có mapping, người dùng có thể chỉ thấy lỗi ở Java output mà không biết sửa node nào.
+Mappings from source nodes to generated code trace compiler or runtime errors back to the exact DSL location. Without mappings, users may only see errors in Java output without knowing which node to fix.
 
-### Build logs
+### Build Logs
 
-Build log cần phân biệt lỗi language module, generator, dependency, text generation và compile target. Một lỗi dependency có thể khiến concept không được resolve dù editor vẫn mở được model cũ.
+Build logs should distinguish failures in language modules, generators, dependencies, text generation, and target compilation. A dependency error can prevent a concept from resolving even if the editor can still open an older model.
 
-## 25. Quản lý language version và model evolution
+## 25. Managing Language Versions and Model Evolution
 
-Language được dùng trong nhiều model có thể cần tiến hóa trong thời gian dài. Thay đổi metamodel có thể ảnh hưởng model đã lưu, editor, constraints và generator.
+A language used across many models may evolve over a long period. Metamodel changes can impact stored models, editors, constraints, and generators.
 
-### Thêm concept hoặc property
+### Adding Concepts or Properties
 
-Thêm một concept hoặc property mới có thể tương thích nếu có default hoặc migration rõ ràng. Cần xem model cũ có thể được đọc và chỉnh sửa không.
+Adding a new concept or property can remain compatible if defaults or clear migrations exist. Check whether older models can still be read and edited.
 
-### Đổi hoặc xóa role
+### Renaming or Deleting Roles
 
-Đổi tên child/reference role hoặc thay cardinality có thể làm persistence và generator cũ không còn phù hợp. Cần migration và regression test.
+Renaming child/reference roles or changing cardinalities can break older persistence and generators. Migrations and regression tests are required.
 
-### Thay đổi semantics
+### Changing Semantics
 
-Một property giữ nguyên tên nhưng thay meaning là breaking change về ngữ nghĩa. Có thể cần tăng language version hoặc cung cấp migration có chủ đích.
+Keeping a property's name while changing its meaning is a semantic breaking change. Incrementing the language version or providing an explicit migration may be necessary.
 
-### Generator version
+### Generator Versions
 
-Generator mới có thể sinh output khác từ cùng model. Nên ghi nhận toolchain version trong build để tái lập output.
+A newer generator may emit different output from the same model. Record toolchain versions in the build to reproduce outputs.
 
-### Model migration
+### Model Migration
 
-Migration có thể chuyển node concept, property, role và reference. Phải bảo toàn node identity khi phù hợp hoặc cập nhật mọi reference đến node được thay thế.
+Migrations can transform node concepts, properties, roles, and references. Preserve node identities when appropriate or update all references pointing to replaced nodes.
 
-## 26. Làm việc nhóm và version control
+## 26. Team Collaboration and Version Control
 
-Language definition và model thường được phát triển bởi nhiều người. Team cần quy ước ownership và workflow để tránh xung đột.
+Language definitions and models are often developed by multiple contributors. Teams need ownership conventions and workflows to avoid conflicts.
 
-### Tách language và solution
+### Separating Languages and Solutions
 
-Nhóm language platform có thể sở hữu language module, còn nhóm nghiệp vụ sở hữu solution chứa model. Điều này giúp quản lý release và dependency rõ ràng.
+A language platform team can own language modules, while business teams own solutions containing models. This keeps releases and dependencies clear.
 
-### Commit theo đơn vị logic
+### Committing in Logical Units
 
-Commit nên chứa thay đổi có thể hiểu được: concept mới cùng editor, type rules và generator tương ứng; hoặc model được cập nhật theo language version mới.
+Commits should contain understandable changes: a new concept alongside its corresponding editor, type rules, and generator; or models updated to a new language version.
 
-### Merge model
+### Merging Models
 
-Merge file model có thể phức tạp nếu hai người cùng sửa node hoặc reference. Cần dùng quy trình merge được hỗ trợ và kiểm tra model sau merge, không xử lý file persistence như văn bản tùy ý.
+Merging model files can be tricky if two people modify the same nodes or references. Use supported merge workflows and validate models after merging; do not treat persistence files as arbitrary plain text.
 
-### Shared language release
+### Shared Language Releases
 
-Language được dùng bởi nhiều project nên có version và release note. Thay đổi breaking cần được thông báo và có kế hoạch migration.
+Languages used across multiple projects should have versions and release notes. Breaking changes should be announced with a migration plan.
 
 ### CI
 
-CI có thể build language module, kiểm tra generator, build solution mẫu và chạy regression test. Nên pin MPS version và dependency để kết quả nhất quán giữa máy phát triển và CI.
+CI can build language modules, verify generators, build sample solutions, and run regression tests. Pin MPS versions and dependencies so results stay consistent between developer machines and CI.
 
-## 27. Tích hợp với công cụ và hệ sinh thái bên ngoài
+## 27. Integrating with External Tools and Ecosystems
 
-MPS có thể tham gia một quy trình phát triển lớn hơn, nơi source, generated code và dữ liệu được trao đổi với công cụ khác.
+MPS can participate in a broader development workflow where sources, generated code, and data are exchanged with external tools.
 
-### Import từ text DSL
+### Importing from Text DSLs
 
-Nếu tổ chức đã có source text, có thể xây importer hoặc parser chuyển text thành MPS model. Cần định nghĩa grammar, mapping và cách xử lý cấu trúc không biểu diễn được trong metamodel.
+If an organization already has source text, an importer or parser can convert text into MPS models. Define the grammar, mappings, and handling for structures not directly representable in the metamodel.
 
-### Export sang text
+### Exporting to Text
 
-Text generation có thể tạo cú pháp DSL chuẩn, JSON, XML, SQL hoặc mã đích. Cần xác định output là canonical representation hay chỉ là artifact trình bày.
+Text generation can emit canonical DSL syntax, JSON, XML, SQL, or target code. Decide whether the output is a canonical representation or solely a derived presentation artifact.
 
-### API và automation
+### APIs and Automation
 
-Các tác vụ tạo model, chạy generator hoặc kiểm tra model có thể được tích hợp vào build/automation theo API và công cụ được MPS hỗ trợ. Cần tránh phụ thuộc vào internal implementation không ổn định.
+Tasks such as creating models, running generators, or checking models can be integrated into builds/automation via MPS-supported APIs and tools. Avoid relying on unstable internal implementations.
 
-### IDE và plugin
+### IDEs and Plugins
 
-MPS có thể mở rộng qua plugin hoặc tích hợp với các công cụ trong hệ sinh thái JetBrains. Khi phát triển plugin, cần kiểm tra API compatibility với phiên bản MPS/IDE mục tiêu.
+MPS can be extended via plugins or integrated with tools in the JetBrains ecosystem. When developing plugins, verify API compatibility against the target MPS/IDE version.
 
-### Interchange format
+### Interchange Formats
 
-Nếu nhiều hệ thống cần trao đổi model, nên định nghĩa format trung gian có schema và version thay vì phụ thuộc vào file persistence nội bộ. Import/export phải bảo toàn ID, reference và semantics cần thiết.
+If multiple systems must exchange models, define an intermediate schema with explicit versioning rather than relying on internal persistence files. Imports/exports must preserve required IDs, references, and semantics.
 
-## 28. Khi nào nên chọn MPS?
+## 28. When Should You Choose MPS?
 
-MPS phù hợp khi lợi ích của structured modeling và language composition lớn hơn chi phí học projectional editing và phát triển language workbench.
+MPS fits when the benefits of structured modeling and language composition outweigh the learning curve of projectional editing and language workbench development.
 
-Các tình huống phù hợp:
+Suitable scenarios:
 
-- DSL có cấu trúc phong phú và nhiều loại node.
-- Cần kết hợp nhiều language trong cùng model.
-- Cần notation không thuần văn bản như bảng, form hoặc diagram.
-- Muốn reference có identity và navigation chính xác.
-- Cần typesystem và validation riêng cho miền nghiệp vụ.
-- Muốn sinh code hoặc artifact từ model có cấu trúc.
-- Language được dùng lâu dài bởi nhiều nhóm và cần quản trị evolution.
-- Người dùng cuối có thể hưởng lợi từ editor được giới hạn theo concept và context.
+- DSLs with rich structure and many node kinds.
+- Need to compose multiple languages in the same model.
+- Need non-textual notations such as tables, forms, or diagrams.
+- Want references with identity and accurate navigation.
+- Need domain-specific typesystems and validation.
+- Want to generate code or artifacts from structured models.
+- Long-lived languages maintained across teams requiring evolution governance.
+- End users benefit from an editor constrained by concepts and context.
 
-### Khi nào có thể chọn công cụ text-based?
+### When to Choose Text-Based Tools Instead?
 
-Nếu DSL rất nhỏ, cú pháp gần JSON/YAML, người dùng chủ yếu chỉnh sửa bằng text editor và không cần language composition phức tạp, một parser truyền thống cùng schema validator có thể đơn giản hơn.
+If the DSL is very small, has JSON/YAML-like syntax, users mainly edit in text editors, and complex language composition is unnecessary, a traditional parser paired with a schema validator can be simpler.
 
-Nếu mục tiêu chính là cấu hình ngắn, dễ diff và chỉnh sửa bằng bất kỳ editor nào, projectional workbench có thể là quá nặng. Nếu người dùng cần thao tác text tự do hoặc quy trình tích hợp Git dựa nhiều vào line-oriented diff, cần đánh giá trải nghiệm projectional editor trước khi quyết định.
+If the main goal is short configs that are easy to diff and edit in any editor, a projectional workbench may be overkill. If users need free-form text manipulation or Git workflows heavily reliant on line-oriented diffs, evaluate the projectional editor experience before committing.
 
-### Các tiêu chí lựa chọn
+### Selection Criteria
 
-| Tiêu chí | MPS có lợi thế khi... | Cần cân nhắc khi... |
+| Criterion | MPS has an advantage when... | Reconsider when... |
 |---|---|---|
-| Cấu trúc language | Metamodel nhiều concept và quan hệ. | Cú pháp đơn giản, schema tĩnh. |
-| Editor | Cần projection nhiều dạng. | Người dùng chỉ muốn text editor. |
-| Composition | Nhiều language cần lồng ghép. | Một grammar đơn giản là đủ. |
-| Validation | Có type rules và constraints miền. | Kiểm tra JSON Schema hoặc lint đơn giản là đủ. |
-| Generation | Cần nhiều bước model transformation. | Chỉ cần template text nhỏ. |
-| Adoption | Có thể đào tạo người dùng và chuẩn hóa workbench. | Người dùng phân tán, không thể thay đổi thói quen editor. |
-| Governance | Language là tài sản nền tảng dài hạn. | Nhu cầu chỉ mang tính tạm thời hoặc thử nghiệm nhỏ. |
+| Language structure | Metamodel has many concepts and relationships. | Syntax is simple with a static schema. |
+| Editor | Multiple projection forms are needed. | Users strictly want a text editor. |
+| Composition | Multiple languages must be nested together. | A single simple grammar suffices. |
+| Validation | Domain constraints and typing rules exist. | JSON Schema or simple linting suffices. |
+| Generation | Multi-stage model transformations are needed. | Only small text templates are required. |
+| Adoption | Users can be trained and the workbench standardized. | Users are distributed and cannot change editor habits. |
+| Governance | The language is a long-term platform asset. | Needs are temporary or small experiments. |
 
-## 29. Các hạn chế và rủi ro khi sử dụng MPS
+## 29. Limitations and Risks of Using MPS
 
-### Đường cong học tập
+### Learning Curve
 
-Người phát triển cần học concept, model, editor cells, typesystem, generator và cách MPS quản lý project. Người dùng cuối cũng cần làm quen với projectional editing.
+Developers must learn concepts, models, editor cells, typesystems, generators, and MPS project management. End users must also adapt to projectional editing.
 
-### Thiết kế editor tốn công
+### Editor Design Effort
 
-Editor khó sử dụng có thể khiến người dùng mất nhiều thời gian hơn so với text editor. Cần thử nghiệm với người dùng thực tế, đặc biệt với thao tác nhập liệu, copy/paste và navigation.
+A clumsy editor can slow users down compared to a text editor. Test with real users, especially typing flows, copy/paste, and navigation.
 
 ### Interoperability
 
-Các công cụ text-based không thể luôn chỉnh sửa trực tiếp model MPS. Cần importer/exporter hoặc canonical interchange format nếu hệ sinh thái yêu cầu.
+Text-based tools cannot always edit MPS models directly. Importers/exporters or a canonical interchange format are required if the ecosystem demands them.
 
-### Generator complexity
+### Generator Complexity
 
-Generator nhiều bước có thể khó debug nếu mapping và dependency không được tổ chức rõ. Cần chia generator thành các transformation có mục tiêu cụ thể và test từng bước.
+Multi-stage generators can be hard to debug if mappings and dependencies are poorly organized. Split generators into focused transformations and test each stage.
 
-### Language evolution
+### Language Evolution
 
-Thay đổi metamodel có thể ảnh hưởng nhiều model đã tồn tại. Cần versioning và migration strategy từ đầu, không đợi đến khi có breaking change.
+Metamodel changes can impact many existing models. Establish versioning and migration strategies early rather than waiting until a breaking change occurs.
 
-### Dependency và version compatibility
+### Dependencies and Version Compatibility
 
-Language, plugin, generator và MPS platform cần tương thích. Việc nâng cấp nền tảng cần được kiểm thử với project và model quan trọng.
+Languages, plugins, generators, and the MPS platform must remain compatible. Platform upgrades should be tested against critical projects and models.
 
-### Hiệu năng
+### Performance
 
-Model lớn, nhiều reference và typesystem rule phức tạp có thể làm editor hoặc validation chậm. Cần thiết kế dependency và kiểm tra gia tăng, tránh truy vấn toàn workspace không cần thiết trong mỗi thao tác.
+Large models, heavy cross-references, and complex typesystem rules can slow down editors or validation. Design dependencies and incremental checks carefully, avoiding unnecessary workspace-wide queries on every edit.
 
-## 30. Những lỗi thiết kế language thường gặp
+## 30. Common Language Design Mistakes
 
-**Bắt đầu từ editor trước metamodel.** Nếu concept và quan hệ chưa rõ, editor sẽ chứa nhiều workaround và khó tiến hóa.
+**Starting with the editor before the metamodel.** If concepts and relationships are unclear, the editor accumulates workarounds and becomes hard to evolve.
 
-**Tạo concept quá nhỏ hoặc quá nhiều.** Mô hình trở nên phức tạp nhưng không tăng giá trị ngữ nghĩa. Chỉ tạo concept riêng khi nó có cấu trúc, hành vi hoặc semantics đáng kể.
+**Creating overly granular or too many concepts.** The model grows complex without adding semantic value. Create distinct concepts only when structure, behavior, or semantics truly differ.
 
-**Dùng property cho dữ liệu cần identity/reference.** Một tên kiểu lưu dưới dạng chuỗi khó bảo đảm resolve, rename và navigation. Nếu nó đại diện một node trong model, cân nhắc reference role.
+**Using properties for data needing identity/references.** Storing type names as strings makes resolution, renaming, and navigation brittle. If it represents a model node, consider a reference role.
 
-**Nhầm child với reference.** Containment và cross-reference có vòng đời khác nhau. Chọn sai có thể gây lỗi khi xóa, copy hoặc migrate node.
+**Confusing children with references.** Containment and cross-references have different lifecycles. Choosing the wrong one causes bugs during deletion, copying, or migration.
 
-**Editor projection quá khác tư duy miền.** Người dùng phải hiểu cách MPS tổ chức node thay vì cách nghiệp vụ diễn đạt. Projection nên ưu tiên ngôn ngữ của người dùng.
+**Editor projections too far from domain thinking.** Users end up having to understand how MPS structures nodes instead of domain terminology. Projections should prioritize the user's language.
 
-**Constraints chứa logic ngữ nghĩa quá lớn.** Quy tắc type và semantics nên đặt đúng aspect để dễ kiểm tra và tái sử dụng.
+**Overloading constraints with heavy semantic logic.** Type rules and semantics belong in their proper aspects for testability and reuse.
 
-**Generator làm quá nhiều việc trong một bước.** Transformation lớn khó debug và khó kiểm thử. Nên chia thành các giai đoạn có intermediate model rõ.
+**Doing too much in a single generator step.** Monolithic transformations are hard to debug and test. Split into stages with clear intermediate models.
 
-**Không kiểm thử generated output.** Generation thành công không chứng minh chương trình đích đúng. Cần build hoặc thực thi output trong test.
+**Not testing generated output.** Successful generation does not prove the target program is correct. Build or execute the output in tests.
 
-**Không có migration cho model cũ.** Một thay đổi structure có thể làm project cũ không mở hoặc không generate được.
+**Lacking migrations for old models.** A structural change can prevent older projects from opening or generating.
 
-**Phụ thuộc vào file persistence nội bộ.** Tích hợp ngoài dựa vào chi tiết lưu trữ không công bố có thể hỏng khi nâng cấp MPS.
+**Depending on internal persistence files.** External integrations relying on unpublished storage details can break on MPS upgrades.
 
-**Không kiểm tra trải nghiệm người dùng.** Projectional editor cần được thử nghiệm với người viết model, không chỉ với người phát triển language.
+**Skipping user experience testing.** Projectional editors must be tested with actual model authors, not just language developers.
 
-## 31. Quy trình triển khai một dự án DSL bằng MPS
+## 31. Workflow for Delivering a DSL Project with MPS
 
-Một quy trình dự án có thể được tổ chức như sau:
+A project workflow can be organized as follows:
 
-1. **Khám phá miền:** phỏng vấn người dùng, thu thập thuật ngữ, quy trình, dữ liệu và ví dụ.
-2. **Xác định phạm vi DSL:** chọn use case quan trọng và ranh giới với hệ thống host.
-3. **Thiết kế metamodel:** concept, property, child, reference, cardinality và inheritance.
-4. **Thiết kế projection:** tạo editor cho các thao tác thường dùng và thử với người dùng.
-5. **Định nghĩa semantics:** constraints, scope, behavior và typesystem.
-6. **Xây language composition:** chọn language nền tảng và dependency cần tái sử dụng.
-7. **Thiết kế generator:** xác định target model, transformation stages, runtime contract và mapping.
-8. **Tạo sample models:** dùng ví dụ thực tế để kiểm chứng language có diễn đạt đủ miền không.
-9. **Kiểm thử:** structure, editor, typesystem, generator, runtime và migration.
-10. **Đóng gói và phát hành:** quản lý module, dependency, version và tài liệu sử dụng.
-11. **Tích hợp CI:** build language, generate model và kiểm thử output trên toolchain đã pin.
-12. **Thu thập phản hồi:** cải thiện editor, semantics và migration theo nhu cầu thực tế.
+1. **Domain discovery:** Interview users; gather terminology, workflows, data, and examples.
+2. **Scope the DSL:** Select key use cases and boundaries with the host system.
+3. **Design the metamodel:** Concepts, properties, children, references, cardinalities, and inheritance.
+4. **Design projections:** Create editors for common tasks and test them with users.
+5. **Define semantics:** Constraints, scoping, behavior, and typesystem.
+6. **Build language composition:** Select foundational languages and reusable dependencies.
+7. **Design generators:** Define target models, transformation stages, runtime contracts, and mappings.
+8. **Build sample models:** Use realistic examples to verify the language expresses the domain adequately.
+9. **Test:** Structure, editor, typesystem, generator, runtime, and migration tests.
+10. **Package and release:** Manage modules, dependencies, versioning, and user documentation.
+11. **Integrate with CI:** Build languages, generate models, and test outputs on a pinned toolchain.
+12. **Gather feedback:** Refine editors, semantics, and migrations based on real usage.
 
-## 32. Checklist trước khi phát hành một language MPS
+## 32. Pre-Release Checklist for an MPS Language
 
-Trước khi cung cấp language cho người dùng, cần xác nhận:
+Before releasing a language to users, verify:
 
-- Metamodel có phản ánh đúng khái niệm và quan hệ miền không?
-- Concept, property, child role và reference role được phân biệt rõ không?
-- Cardinality và inheritance có hợp lý không?
-- Editor có dễ nhập liệu, điều hướng và hiểu không?
-- Projection có hỗ trợ completion và placeholder phù hợp không?
-- Constraints có lọc node/reference theo context đúng không?
-- Typesystem có kiểm tra các biểu thức và kiểu quan trọng không?
-- Diagnostic có chỉ ra vị trí và nguyên nhân đủ rõ không?
-- Language composition và dependency có được khai báo đầy đủ không?
-- Generator có output ổn định và mapping có thể truy vết không?
-- Runtime dependency có version và contract rõ không?
-- Model cũ có thể được đọc hoặc migrate khi language thay đổi không?
-- CI có build language và kiểm thử generated artifact không?
-- Import/export có bảo toàn identity và reference cần thiết không?
-- Người dùng cuối đã thử projectional editing trên use case thực tế chưa?
-- Có tài liệu về version, limitation và quy trình hỗ trợ không?
+- Does the metamodel accurately reflect domain concepts and relationships?
+- Are concepts, properties, child roles, and reference roles clearly distinguished?
+- Are cardinalities and inheritance reasonable?
+- Is the editor easy to type in, navigate, and understand?
+- Do projections support suitable completion and placeholders?
+- Do constraints filter nodes/references properly by context?
+- Does the typesystem check critical expressions and types?
+- Do diagnostics pinpoint locations and causes clearly enough?
+- Are language composition and dependencies completely declared?
+- Do generators emit deterministic output with traceable mappings?
+- Are runtime dependencies explicitly versioned with clear contracts?
+- Can older models be loaded or migrated when the language changes?
+- Does CI build the language and test generated artifacts?
+- Do import/export paths preserve necessary identities and references?
+- Have end users tested projectional editing on real use cases?
+- Is documentation available covering versions, limitations, and support processes?
 
-## 33. Kết quả cần có sau khi thiết kế DSL bằng MPS
+## 33. Expected Deliverables from Designing a DSL with MPS
 
-Một dự án language workbench hoàn chỉnh thường tạo ra:
+A complete language workbench project typically produces:
 
-- **Language metamodel:** concept, property, child role, reference role, cardinality và inheritance.
-- **Projectional editor:** editor cells, placeholder, navigation, completion và presentation cho từng concept.
-- **Constraints:** quy tắc tạo node, chọn reference và điều kiện cấu trúc theo context.
-- **Behavior:** helper method và hành vi gắn với concept.
-- **Typesystem:** type inference, compatibility và semantic diagnostics.
-- **Language composition:** dependency và cách sử dụng các language khác.
-- **Generator:** mapping rules, template model, transformation pipeline và source mapping.
-- **Text generation/runtime:** output format, runtime contract và generated artifact.
-- **Sample solutions:** model thực tế chứng minh language diễn đạt được use case.
-- **Test suite:** structure, editor, type, generator, runtime và migration tests.
-- **Release strategy:** module ownership, versioning, compatibility và migration.
-- **User documentation:** cách tạo, chỉnh sửa, kiểm tra, generate và tích hợp model.
+- **Language metamodel:** concepts, properties, child roles, reference roles, cardinalities, and inheritance.
+- **Projectional editor:** editor cells, placeholders, navigation, completion, and presentations per concept.
+- **Constraints:** node creation rules, reference filtering, and context-sensitive structural conditions.
+- **Behavior:** helper methods and behaviors attached to concepts.
+- **Typesystem:** type inference, compatibility, and semantic diagnostics.
+- **Language composition:** dependencies and integration with other languages.
+- **Generator:** mapping rules, template models, transformation pipelines, and source mappings.
+- **Text generation/runtime:** output formats, runtime contracts, and generated artifacts.
+- **Sample solutions:** realistic models proving the language expresses target use cases.
+- **Test suite:** structure, editor, type, generator, runtime, and migration tests.
+- **Release strategy:** module ownership, versioning, compatibility, and migrations.
+- **User documentation:** how to create, edit, validate, generate, and integrate models.
 
-JetBrains MPS là một language workbench giúp xây dựng DSL dựa trên mô hình có cấu trúc và projectional editor. Người phát triển định nghĩa concept và quan hệ trong structure aspect, thiết kế cách trình bày trong editor aspect, bổ sung constraints, behavior và typesystem, rồi dùng generator để chuyển model sang language hoặc artifact đích. Cách tiếp cận này tạo điều kiện cho language composition, reference có identity và nhiều notation trên cùng một mô hình. Để dự án thành công, cần đầu tư vào metamodel dễ hiểu, editor phù hợp với người dùng, generator có thể truy vết, kiểm thử output và chiến lược tiến hóa model. MPS đặc biệt có giá trị khi DSL là một tài sản dài hạn của tổ chức và cần một workbench thống nhất từ định nghĩa language đến sử dụng và sinh mã.
+JetBrains MPS is a language workbench for building DSLs centered on structured models and projectional editors. Developers define concepts and relationships in the structure aspect, design presentations in the editor aspect, add constraints, behavior, and typesystems, and use generators to convert models into target languages or artifacts. This approach enables language composition, identity-based references, and multiple notations over a single model. To succeed, invest in an intuitive metamodel, user-friendly editors, traceable generators, output testing, and a model evolution strategy. MPS is especially valuable when a DSL is a long-term organizational asset needing a unified workbench from language definition through authoring and code generation.

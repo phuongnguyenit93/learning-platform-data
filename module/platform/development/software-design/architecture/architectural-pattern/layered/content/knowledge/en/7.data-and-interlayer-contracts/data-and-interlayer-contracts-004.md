@@ -1,48 +1,48 @@
-# Đặt mapper tại biên phù hợp và kiểm soát chi phí ánh xạ
+# Placing mappers at the right boundary and controlling mapping overhead
 
-Bài học này thuộc module **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED**, trong chương **Dữ liệu và hợp đồng giữa các tầng**. Module hướng tới cách tổ chức phần mềm theo kiến trúc phân tầng, trong đó presentation, application, business/domain và data access có trách nhiệm riêng, cộng tác qua các hợp đồng có chủ đích. Bài này tập trung vào việc đặt mapper đúng ranh giới và kiểm soát chi phí khi chuyển dữ liệu giữa các mô hình.
+This lesson belongs to the module **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED**, in the chapter **Data and contracts between layers**. The module focuses on organizing software using layered architecture, where presentation, application, business/domain, and data access have distinct responsibilities and collaborate through intentional contracts. This lesson focuses on placing mappers at the right boundaries and controlling the costs of transferring data between models.
 
-Mapper là thành phần chuyển đổi dữ liệu từ một cấu trúc hoặc hợp đồng sang cấu trúc khác. Một mapper tốt giúp hai phía thay đổi độc lập và làm rõ ý nghĩa dữ liệu tại ranh giới. Tuy nhiên, mỗi lần ánh xạ cũng tạo thêm mã, đối tượng, phép chuyển đổi và khả năng sai lệch. Vì vậy, cần chọn vị trí và mức độ ánh xạ theo nhu cầu thực tế của ứng dụng.
+A mapper is a component that converts data from one structure or contract into another. A good mapper enables both sides to evolve independently and clarifies data meaning at the boundary. However, each mapping also adds code, object allocations, conversions, and potential discrepancies. Therefore, mapper placement and mapping granularity must be chosen based on the real needs of the application.
 
-## 1. Mapper giải quyết vấn đề gì?
+## 1. What problem do mappers solve?
 
-Trong ứng dụng phân tầng, một thông tin có thể xuất hiện dưới nhiều hình dạng. Ví dụ, yêu cầu tạo đơn hàng từ HTTP, dữ liệu mà ca sử dụng cần, mô hình nghiệp vụ và cấu trúc lưu trong cơ sở dữ liệu có thể khác nhau:
+In a layered application, one piece of information can appear in multiple shapes. For example, an HTTP order creation request, the data required by the use case, the domain model, and the structure persisted in the database may all differ:
 
-| Mô hình dữ liệu | Mục đích | Ví dụ |
+| Data model | Purpose | Example |
 |---|---|---|
-| HTTP request/response DTO | Hợp đồng với client và giao thức HTTP | `CreateOrderRequest`, `OrderResponse` |
-| Application command/result | Đầu vào và kết quả của một ca sử dụng | `PlaceOrderCommand`, `PlaceOrderResult` |
-| Domain model | Trạng thái, hành vi và quy tắc nghiệp vụ | `Order`, `OrderLine`, `Money` |
-| Persistence model/entity | Biểu diễn phù hợp với schema và ORM | `OrderJpaEntity`, `OrderLineJpaEntity` |
+| HTTP request/response DTO | Contract with client and HTTP protocol | `CreateOrderRequest`, `OrderResponse` |
+| Application command/result | Input and output of a use case | `PlaceOrderCommand`, `PlaceOrderResult` |
+| Domain model | State, behavior, and business rules | `Order`, `OrderLine`, `Money` |
+| Persistence model/entity | Representation suited to schema and ORM | `OrderJpaEntity`, `OrderLineJpaEntity` |
 
-Các mô hình này có thể trùng nhau trong ứng dụng đơn giản. Chúng nên tách ra khi có khác biệt về mục đích, quyền truy cập, ngữ nghĩa hoặc vòng đời thay đổi.
+These models may overlap in a simple application. They should be separated when there are differences in purpose, access control, semantics, or change lifecycles.
 
-Ví dụ, API có thể nhận `productCode` và `quantity`; application command biểu diễn ý định đặt hàng; domain cần `ProductId` và một dòng hàng hợp lệ; entity JPA cần khóa ngoại và các trường phục vụ lưu trữ. Mapper chuyển dữ liệu giữa các hình dạng đó.
+For instance, an API may accept `productCode` and `quantity`; the application command expresses the intent to place an order; the domain requires a `ProductId` and a valid order line; the JPA entity requires foreign keys and persistence fields. Mappers convert data between those shapes.
 
-Nếu dùng chung một đối tượng cho mọi tầng, thay đổi schema có thể ảnh hưởng API, annotation ORM có thể rò rỉ vào mô hình nghiệp vụ, hoặc client có thể gửi những trường nội bộ mà họ không được phép quyết định. Nếu tạo quá nhiều mô hình gần như giống hệt nhau, nhóm phải duy trì nhiều mapper và kiểm tra sự nhất quán giữa chúng.
+If a single object is shared across all layers, schema changes can impact the API, ORM annotations can leak into the domain model, or clients can submit internal fields they are not allowed to decide. If too many nearly identical models are created, the team has to maintain many mappers and verify consistency among them.
 
-Mục tiêu không phải tạo càng nhiều DTO càng tốt. Mục tiêu là dùng mapper tại nơi hai hợp đồng thực sự gặp nhau, để mỗi phía giữ được trách nhiệm và quyền kiểm soát của mình.
+The goal is not to create as many DTOs as possible. The goal is to use mappers where two contracts genuinely meet, so each side retains its own responsibilities and control.
 
-## 2. Đặt mapper ở biên nào?
+## 2. Which boundary should a mapper sit at?
 
-Một nguyên tắc thực dụng là: **mapper thuộc về adapter hoặc tầng đang chuyển đổi dữ liệu từ hợp đồng bên ngoài sang hợp đồng mà nó gọi, hoặc ngược lại**. Mapper cần hiểu cả kiểu nguồn và kiểu đích, vì vậy nên đặt ở phía có trách nhiệm kết nối hai phía đó.
+A practical rule is: **a mapper belongs to the adapter or layer converting data from an external contract into the contract it calls, or vice versa**. A mapper needs to understand both source and target types, so it should sit on the side responsible for bridging those two ends.
 
-Trong ứng dụng Java/Spring, các vị trí thường gặp:
+In Java/Spring applications, common placements include:
 
-| Ranh giới | Chuyển đổi | Vị trí mapper thường phù hợp |
+| Boundary | Conversion | Typically suitable mapper location |
 |---|---|---|
-| HTTP vào application | Request DTO → command/input model | Presentation adapter hoặc package API |
-| Application ra HTTP | Result/domain view → response DTO | Presentation adapter hoặc package API |
-| Domain/application vào lưu trữ | Domain model → persistence entity | Persistence adapter |
-| Lưu trữ trả dữ liệu | Persistence entity/projection → domain/read model | Persistence adapter |
-| Message vào ca sử dụng | Message payload → command | Messaging adapter |
-| Kết quả ca sử dụng ra message | Result/event → message payload | Messaging adapter |
+| HTTP into application | Request DTO → command/input model | Presentation adapter or API package |
+| Application out to HTTP | Result/domain view → response DTO | Presentation adapter or API package |
+| Domain/application into storage | Domain model → persistence entity | Persistence adapter |
+| Storage returning data | Persistence entity/projection → domain/read model | Persistence adapter |
+| Message into use case | Message payload → command | Messaging adapter |
+| Use case result out to message | Result/event → message payload | Messaging adapter |
 
-### 2.1. Mapper ở biên HTTP
+### 2.1. Mapper at the HTTP boundary
 
-Controller hoặc presentation adapter biết cấu trúc JSON, kiểu dữ liệu của request và định dạng response. Nó chuyển request DTO thành command mà application service hiểu được. Chiều ngược lại, nó chuyển kết quả ca sử dụng thành response DTO.
+The controller or presentation adapter knows the JSON structure, request data types, and response format. It converts the request DTO into a command understood by the application service. Conversely, it converts the use case result into a response DTO.
 
-Ví dụ:
+Example:
 
 ```java
 public record CreateOrderRequest(
@@ -76,7 +76,7 @@ public record OrderResponse(
 ) {}
 ```
 
-Mapper HTTP có thể được viết thủ công:
+The HTTP mapper can be written manually:
 
 ```java
 @Component
@@ -97,7 +97,7 @@ class OrderHttpMapper {
 }
 ```
 
-Controller dùng mapper rồi gọi ca sử dụng:
+The controller uses the mapper and then calls the use case:
 
 ```java
 @RestController
@@ -121,11 +121,11 @@ class OrderController {
 }
 ```
 
-Ở đây mapper không quyết định đơn hàng có hợp lệ hay khách hàng có được đặt hàng hay không. Nó chuyển đổi cấu trúc dữ liệu. Validation cú pháp ở biên HTTP có thể kiểm tra trường bắt buộc hoặc định dạng; quy tắc nghiệp vụ vẫn phải được bảo vệ trong application/domain để các đường gọi khác như tác vụ nền hoặc message consumer cũng tuân thủ.
+Here, the mapper does not decide whether the order is valid or whether the customer is permitted to place an order. It transforms data structures. Syntactic validation at the HTTP boundary can check required fields or formatting; business rules must still be enforced in application/domain so other entry points such as background jobs or message consumers obey them as well.
 
-### 2.2. Mapper ở biên lưu trữ
+### 2.2. Mapper at the persistence boundary
 
-Persistence adapter biết entity JPA, repository cụ thể và cách đọc/ghi dữ liệu. Nó chuyển mô hình mà application/domain sử dụng sang entity, rồi chuyển kết quả truy vấn trở lại.
+The persistence adapter knows JPA entities, concrete repositories, and how to read/write data. It converts the model used by application/domain into an entity, then converts query results back.
 
 ```java
 @Repository
@@ -153,132 +153,132 @@ class JpaOrderStore implements OrderStore {
 }
 ```
 
-`OrderStore` là hợp đồng mà application/domain cần; `JpaOrderStore` là adapter triển khai hợp đồng bằng Spring Data JPA. Mapper lưu trữ có thể nằm trong cùng package với adapter vì nó phụ thuộc vào cả mô hình nghiệp vụ và entity JPA.
+`OrderStore` is the contract needed by application/domain; `JpaOrderStore` is the adapter implementing the contract using Spring Data JPA. The persistence mapper can live in the same package as the adapter because it depends on both the domain model and the JPA entity.
 
-Không phải mọi ứng dụng đều cần tách domain model và entity. Với CRUD đơn giản, ít quy tắc và một vòng đời dữ liệu gần như thống nhất, application service có thể làm việc trực tiếp với entity. Khi đó có thể không cần mapper riêng. Nếu quyết định tách, mapper nên được giữ ở phía persistence để domain không phải biết về annotation, quan hệ hoặc kiểu dữ liệu của JPA.
+Not every application needs to separate the domain model from the entity. For simple CRUD with few rules and a largely unified data lifecycle, the application service can work directly with entities. In that case, a separate mapper may not be necessary. If you decide to separate them, keep the mapper on the persistence side so the domain does not need to know about JPA annotations, relationships, or types.
 
-### 2.3. Mapper không thuộc lõi nghiệp vụ
+### 2.3. Mappers do not belong in the business core
 
-Một mapper HTTP không nên được gọi từ domain vì domain sẽ phải biết kiểu request/response của Spring MVC. Mapper JPA cũng không nên đặt trong domain nếu nó kéo theo annotation hoặc kiểu của Hibernate.
+An HTTP mapper should not be called from the domain because the domain would have to know about Spring MVC request/response types. A JPA mapper should also not reside in the domain if it drags in Hibernate annotations or types.
 
-Lõi nghiệp vụ có thể cung cấp constructor, factory hoặc phương thức khôi phục trạng thái để adapter tạo đối tượng hợp lệ. Ví dụ, `Order.place(...)` có thể tạo đơn hàng mới và kiểm tra bất biến; `Order.reconstitute(...)` có thể khôi phục trạng thái đã lưu theo hợp đồng được thiết kế rõ. Mapper gọi những điểm vào đó, còn quy tắc vẫn thuộc domain.
+The business core can provide constructors, factories, or state-restoration methods so adapters can construct valid objects. For instance, `Order.place(...)` can create a new order and check invariants; `Order.reconstitute(...)` can restore persisted state under a clearly designed contract. Mappers call those entry points while rules stay within the domain.
 
-Cũng không nên tạo một `CommonMapper` khổng lồ dùng chung cho toàn ứng dụng nếu nó gom các chuyển đổi không cùng trách nhiệm. Các mapper nhỏ theo ranh giới thường dễ hiểu, kiểm thử và thay đổi hơn.
+Nor should you create a giant application-wide `CommonMapper` if it lumps together unrelated conversions. Small mappers scoped by boundary are usually easier to understand, test, and modify.
 
-## 3. Chuyển đổi cấu trúc không đồng nghĩa với thực thi nghiệp vụ
+## 3. Structural conversion is not the same as business execution
 
-Mapper nên tập trung vào việc biểu diễn cùng một thông tin dưới hình dạng khác. Một số việc thường phù hợp với mapper:
+Mappers should focus on representing the same information in another shape. Tasks generally suited to a mapper:
 
-- Đổi tên trường hoặc chuyển cấu trúc lồng nhau.
-- Chuyển kiểu dữ liệu có quy tắc biểu diễn rõ ràng, chẳng hạn chuỗi thành mã định danh.
-- Chuyển danh sách phần tử sang danh sách tương ứng.
-- Bỏ trường nội bộ khỏi response hoặc đặt giá trị mặc định theo hợp đồng kỹ thuật đã xác định.
-- Chuyển kiểu ngày giờ giữa hai biểu diễn có cùng ngữ nghĩa.
+- Renaming fields or transforming nested structures.
+- Converting data types with clear representational rules, such as a string to an identifier.
+- Converting lists of elements into corresponding lists.
+- Omitting internal fields from responses or setting default values per an explicit technical contract.
+- Converting date/time types between two representations sharing the same semantics.
 
-Một số việc không nên bị giấu trong mapper:
+Tasks that should not be hidden inside a mapper:
 
-- Tính giá bán, chiết khấu hoặc thuế theo chính sách.
-- Kiểm tra quyền người dùng hoặc điều kiện chuyển trạng thái.
-- Tự truy vấn repository để tìm dữ liệu liên quan.
-- Phát sự kiện, gửi email hoặc thực hiện side effect.
-- Quyết định một đối tượng nghiệp vụ có hợp lệ hay không.
+- Calculating selling prices, discounts, or taxes according to policies.
+- Checking user permissions or state transition conditions.
+- Querying repositories on its own to look up related data.
+- Emitting events, sending emails, or performing side effects.
+- Deciding whether a business object is valid.
 
-Ví dụ, mapper có thể chuyển `productCode` thành `ProductId`, nhưng việc sản phẩm có tồn tại và có được phép bán hay không thuộc application/domain. Mapper có thể chuyển số tiền từ một DTO sang kiểu `Money`, nhưng quy tắc tổng tiền, giới hạn chiết khấu và làm tròn thuộc chính sách nghiệp vụ.
+For example, a mapper can convert `productCode` into `ProductId`, but whether the product exists and is allowed for sale belongs to application/domain. A mapper can convert an amount from a DTO into a `Money` type, while subtotal rules, discount limits, and rounding belong to business policies.
 
-Nếu mapper phải gọi database hoặc dịch vụ mạng, ranh giới trách nhiệm đang bị mờ. Việc lấy dữ liệu nên do application service hoặc adapter có trách nhiệm điều phối thực hiện; sau đó mapper chuyển đổi dữ liệu đã có. Điều này giúp mapper dễ kiểm thử, không phát sinh I/O bất ngờ và không che giấu chi phí truy vấn.
+If a mapper has to call the database or a network service, responsibility boundaries are blurring. Fetching data should be performed by the orchestrating application service or responsible adapter; the mapper then converts the already-available data. This keeps mappers easy to test, free of unexpected I/O, and prevents hiding query costs.
 
-## 4. Kiểm soát các chi phí của ánh xạ
+## 4. Controlling mapping costs
 
-Ánh xạ có nhiều loại chi phí. Không nên chỉ nhìn vào thời gian CPU của một phép gán thuộc tính.
+Mapping carries several kinds of costs. Do not look only at the CPU time of a property assignment.
 
-### 4.1. Chi phí xử lý và cấp phát bộ nhớ
+### 4.1. Processing and memory allocation costs
 
-Mỗi lần chuyển đổi có thể tạo đối tượng mới, duyệt collection, chuyển đổi kiểu hoặc sao chép dữ liệu. Trong một request đơn lẻ, chi phí thường nhỏ so với I/O. Nhưng nếu hệ thống xử lý hàng chục nghìn bản ghi, ánh xạ nhiều lượt qua các mô hình gần giống nhau có thể làm tăng allocation và áp lực garbage collection.
+Each conversion can allocate new objects, iterate collections, convert types, or copy data. In a single request, the cost is usually small compared to I/O. However, if the system processes tens of thousands of records, mapping multiple times across nearly identical models can increase allocations and garbage collection pressure.
 
-Ví dụ, một luồng có thể chuyển entity thành read model, read model thành application DTO, rồi lại thành response DTO dù các mô hình không có khác biệt có ý nghĩa. Hãy xem xét có thể trả về một projection phù hợp ngay từ truy vấn hay không, hoặc liệu một mô hình có thể phục vụ hai ranh giới mà không làm rò rỉ trách nhiệm.
+For example, a flow might convert an entity into a read model, the read model into an application DTO, and then into a response DTO even when the models have no meaningful differences. Examine whether an appropriate projection can be returned directly from the query, or whether a single model can serve two boundaries without leaking responsibilities.
 
-Không nên tối ưu bằng cách bỏ mọi mapper. Hãy đo thời gian và allocation trước khi thay đổi. Một lần chuyển đổi rõ ràng có thể rẻ hơn nhiều so với sự phụ thuộc chặt chẽ và chi phí bảo trì mà nó giúp tránh.
+Do not optimize by removing every mapper. Measure execution time and allocations before making changes. One clean conversion can be far cheaper than the tight coupling and maintenance cost it prevents.
 
-### 4.2. Chi phí truy vấn phát sinh trong lúc ánh xạ
+### 4.2. Query costs triggered during mapping
 
-Một mapper có thể trông như chỉ đọc thuộc tính, nhưng entity JPA có quan hệ lazy. Khi mapper duyệt qua collection hoặc gọi getter của quan hệ chưa tải, Hibernate có thể phát sinh truy vấn bổ sung. Lặp qua nhiều entity có thể tạo ra vấn đề N+1.
+A mapper may look like it is only reading properties, yet JPA entities have lazy relationships. When the mapper iterates over a collection or calls a getter on an unloaded association, Hibernate can emit additional queries. Looping over many entities can create an N+1 problem.
 
-Ví dụ, chuyển danh sách 100 đơn hàng và đọc `order.getLines()` có thể tạo một truy vấn lấy đơn hàng và thêm nhiều truy vấn lấy dòng hàng, tùy cấu hình và cách tải dữ liệu. Chi phí chính ở đây là I/O cơ sở dữ liệu, không phải phép chuyển đổi Java.
+For instance, converting a list of 100 orders and reading `order.getLines()` can issue one query to fetch the orders plus many additional queries to fetch the order lines, depending on configuration and fetch strategy. The primary cost here is database I/O, not Java conversion overhead.
 
-Cách kiểm soát:
+How to control this:
 
-- Xác định dữ liệu mà use case hoặc màn hình thực sự cần.
-- Tải dữ liệu phù hợp bằng fetch join, entity graph hoặc truy vấn riêng có chủ đích.
-- Dùng projection khi chỉ cần một tập trường đọc.
-- Phân trang khi xử lý tập dữ liệu lớn.
-- Tránh để mapper tự truy vấn hoặc tự quyết định chiến lược tải.
-- Kiểm tra số lượng SQL trong integration test hoặc công cụ quan sát khi có nguy cơ N+1.
+- Identify the data the use case or screen actually needs.
+- Load required data upfront via fetch joins, entity graphs, or dedicated queries intentionally.
+- Use projections when only a subset of read fields is needed.
+- Paginate when processing large datasets.
+- Avoid letting mappers query on their own or decide loading strategies.
+- Verify SQL query counts in integration tests or observability tools when N+1 risks exist.
 
-Mapper nên nhận dữ liệu đã được chuẩn bị phù hợp. Việc truy vấn và tối ưu tải dữ liệu thuộc repository/adapter và application orchestration.
+A mapper should receive data already prepared appropriately. Querying and fetch optimization belong to the repository/adapter and application orchestration.
 
-### 4.3. Chi phí bảo trì và đồng bộ hợp đồng
+### 4.3. Maintenance and contract synchronization costs
 
-Khi một trường mới được thêm vào, mọi mapper liên quan có thể cần cập nhật. Nếu hệ thống có nhiều bản sao mô hình, nguy cơ quên ánh xạ, ánh xạ sai hoặc mất thông tin tăng lên.
+When a new field is added, every related mapper may need updating. If the system has many model copies, the risk of forgetting a mapping, mapping incorrectly, or losing data increases.
 
-Ví dụ, thêm `deliveryInstruction` vào request nhưng quên chuyển nó vào command khiến dữ liệu biến mất trước khi tới application service. Thêm `currency` vào domain nhưng mapper response chỉ trả số tiền có thể khiến client hiểu sai giá trị. Những lỗi này thường không được phát hiện nếu test chỉ kiểm tra đối tượng có được tạo hay không.
+For example, adding `deliveryInstruction` to a request but forgetting to map it into the command causes the data to vanish before reaching the application service. Adding `currency` to the domain while the response mapper only returns the amount can cause clients to misinterpret the value. These bugs often go undetected if tests only assert that an object was created.
 
-Hãy quản lý hợp đồng một cách có chủ đích:
+Manage contracts intentionally:
 
-- Đặt tên trường theo ý nghĩa ở từng phía; không cố ép tên phải giống nhau nếu ngữ nghĩa khác.
-- Xác định rõ trường nào bắt buộc, tùy chọn, chỉ đọc hoặc chỉ được hệ thống quyết định.
-- Khi thêm trường, kiểm tra toàn bộ đường đi của dữ liệu từ nguồn tới nơi sử dụng.
-- Với API công khai, cân nhắc tương thích ngược và phiên bản hợp đồng.
-- Với message được lưu hoặc truyền lâu dài, xác định cách xử lý khi consumer nhận phiên bản cũ hoặc mới.
+- Name fields according to their meaning on each side; do not force identical names if semantics differ.
+- Clearly specify which fields are required, optional, read-only, or system-determined.
+- When adding a field, trace the entire data path from source to destination.
+- For public APIs, consider backward compatibility and contract versioning.
+- For long-lived stored or transmitted messages, define how consumers handle older or newer versions.
 
-## 5. Những trường hợp ánh xạ cần xử lý cẩn thận
+## 5. Mapping edge cases to handle carefully
 
-### 5.1. Null, trường vắng mặt và cập nhật một phần
+### 5.1. Null, absent fields, and partial updates
 
-Trong request tạo mới, `null` có thể có nghĩa là không cung cấp giá trị. Trong request cập nhật một phần, ba trạng thái có thể khác nhau:
+In a creation request, `null` may mean no value was provided. In a partial update request, three states can differ:
 
-- Trường không xuất hiện: giữ nguyên giá trị hiện tại.
-- Trường xuất hiện với `null`: xóa giá trị nếu hợp đồng cho phép.
-- Trường xuất hiện với giá trị: cập nhật thành giá trị đó.
+- Field absent: keep the current value.
+- Field present with `null`: clear the value if the contract permits.
+- Field present with a value: update to that value.
 
-Nếu mapper chuyển cả trường vắng mặt và `null` thành cùng một giá trị Java, nó có thể xóa dữ liệu ngoài ý muốn. Cần dùng kiểu dữ liệu hoặc cấu trúc biểu diễn được sự khác biệt này, chẳng hạn wrapper có trạng thái hiện diện, JSON Merge Patch hoặc command có các thao tác cập nhật rõ ràng.
+If a mapper turns both an absent field and `null` into the same Java value, it may unintentionally erase data. Use a type or structure capable of expressing this distinction, such as a presence-tracking wrapper, JSON Merge Patch, or a command with explicit update operations.
 
-Không nên dùng phép sao chép toàn bộ thuộc tính từ request vào entity rồi lưu trực tiếp. Cách đó có thể cho phép client ghi vào `id`, `status`, `ownerId`, `createdAt` hoặc các trường chỉ hệ thống được quyền quyết định. Hãy ánh xạ danh sách trường được phép cập nhật và để application/domain thực hiện quy tắc tương ứng.
+Do not copy all properties blindly from a request into an entity and save directly. That approach can allow clients to overwrite `id`, `status`, `ownerId`, `createdAt`, or fields only the system is authorized to set. Map only the allowlisted fields permitted for update and let application/domain enforce the corresponding rules.
 
-### 5.2. Tiền tệ và số
+### 5.2. Currency and numbers
 
-Không chuyển tiền sang `double` chỉ để thuận tiện ánh xạ. Dùng `BigDecimal` hoặc kiểu tiền tệ phù hợp, xác định rõ scale, currency và quy tắc làm tròn. Hai giá trị `100` có thể mang ý nghĩa khác nhau nếu một bên là VND và bên kia là USD.
+Do not convert money to `double` merely for mapping convenience. Use `BigDecimal` or an appropriate monetary type, clearly specifying scale, currency, and rounding rules. Two values of `100` carry different meanings if one is VND and the other is USD.
 
-Mapper có thể chuyển cấu trúc như `amount` và `currencyCode` thành một đối tượng `Money`, nhưng cần bảo đảm cách biểu diễn giữ nguyên độ chính xác. Quy tắc cộng, đổi tỷ giá và làm tròn thuộc nghiệp vụ hoặc dịch vụ chuyên trách.
+A mapper can convert fields like `amount` and `currencyCode` into a `Money` object, ensuring the representation preserves precision. Rules for addition, exchange rates, and rounding belong to business logic or a dedicated service.
 
-### 5.3. Thời gian và múi giờ
+### 5.3. Time and time zones
 
-`LocalDate`, `LocalDateTime`, `OffsetDateTime` và `Instant` biểu diễn các khái niệm khác nhau. Không nên chuyển đổi máy móc chỉ vì hai trường cùng được lưu dưới dạng timestamp.
+`LocalDate`, `LocalDateTime`, `OffsetDateTime`, and `Instant` represent different concepts. Do not convert them mechanically just because two fields are both stored as timestamps.
 
-Ví dụ, ngày giao hàng có thể là ngày lịch theo múi giờ địa phương; thời điểm tạo đơn là một thời điểm tuyệt đối. Mapper cần biết hợp đồng nguồn và đích, còn quy tắc xác định múi giờ mặc định phải được thống nhất ở tầng phù hợp. Chuyển sai có thể làm ngày hoặc thời điểm lệch khi client ở múi giờ khác.
+For example, a delivery date may be a calendar date in a local time zone; an order creation timestamp is an absolute instant in time. The mapper needs to understand both source and target contracts, while rules for default time zones must be agreed upon in the appropriate layer. Incorrect conversion can shift dates or instants when clients operate in different time zones.
 
-### 5.4. Enum và trạng thái
+### 5.4. Enums and states
 
-Tên enum nội bộ không nhất thiết là mã công khai của API hoặc giá trị lưu trong database. Nếu đổi tên `CONFIRMED` thành `ACCEPTED` trong Java, dữ liệu lưu theo `EnumType.STRING` có thể bị ảnh hưởng; API cũng có thể cần giữ mã cũ để tương thích.
+Internal enum names do not have to match public API codes or values stored in the database. Renaming `CONFIRMED` to `ACCEPTED` in Java can affect data persisted with `EnumType.STRING`; the API might also need to retain the old code for compatibility.
 
-Nên ánh xạ enum một cách tường minh khi giá trị có ý nghĩa hợp đồng. Tránh dùng ordinal vì thay đổi thứ tự enum có thể làm dữ liệu cũ được diễn giải sai. Với trạng thái nghiệp vụ, mapper chỉ chuyển biểu diễn; việc chuyển từ trạng thái này sang trạng thái khác phải được domain thực hiện theo quy tắc.
+Map enums explicitly when values carry contract significance. Avoid using ordinals because reordering enum constants can misinterpret historical data. For business states, a mapper only translates representations; transitioning from one state to another must be performed by the domain according to rules.
 
-### 5.5. Collection, quan hệ hai chiều và vòng tham chiếu
+### 5.5. Collections, bidirectional relationships, and circular references
 
-Entity có thể có quan hệ hai chiều như `Order` chứa `OrderLine`, còn `OrderLine` lại tham chiếu về `Order`. Ánh xạ đệ quy cả hai chiều có thể gây vòng lặp hoặc tạo đồ thị đối tượng rất lớn. Response API cũng không nên vô tình trả toàn bộ đồ thị ORM.
+Entities can have bidirectional relationships such as `Order` holding `OrderLine` while `OrderLine` references `Order`. Recursively mapping both directions can cause infinite loops or build massive object graphs. API responses should also avoid accidentally returning the entire ORM graph.
 
-Hãy chọn rõ hướng và độ sâu của dữ liệu cần chuyển. Ví dụ response đơn hàng có thể chứa danh sách dòng hàng với mã và số lượng, nhưng không cần lồng lại toàn bộ đơn hàng trong từng dòng. Với collection lớn, cân nhắc phân trang hoặc endpoint riêng.
+Explicitly choose the direction and depth of data to convert. For example, an order response can contain a list of order lines with IDs and quantities without nesting the entire order back inside each line. For large collections, consider pagination or a separate endpoint.
 
-## 6. Chọn cách triển khai mapper
+## 6. Choosing how to implement mappers
 
-Không có một công cụ duy nhất phù hợp cho mọi dự án. Ba lựa chọn phổ biến:
+No single tool fits every project. Three common options:
 
-| Cách triển khai | Phù hợp khi | Điểm cần chú ý |
+| Implementation approach | Suitable when | Notes |
 |---|---|---|
-| Ánh xạ thủ công | Chuyển đổi ít trường, có điều kiện hoặc quy tắc rõ ràng | Có thể lặp mã nếu số mô hình và trường tăng |
-| MapStruct | Nhiều chuyển đổi có cấu trúc ổn định, muốn sinh mã lúc biên dịch | Cần cấu hình rõ trường đặc biệt và kiểm tra mã sinh ra |
-| Reflection/runtime mapper | Mô hình linh hoạt hoặc có nhu cầu cấu hình động | Có thể khó theo dõi lỗi lúc biên dịch và có chi phí runtime |
+| Manual mapping | Few fields, explicit conditions or rules | Can become repetitive as models and fields grow |
+| MapStruct | Many stable structural conversions, compile-time code generation desired | Requires explicit configuration for special fields and reviewing generated code |
+| Reflection/runtime mapper | Flexible models or dynamic configuration needs | Errors can be harder to catch at compile time and carries runtime cost |
 
-Ánh xạ thủ công thường dễ đọc:
+Manual mapping is often easy to read:
 
 ```java
 OrderResponse toResponse(OrderView view) {
@@ -290,7 +290,7 @@ OrderResponse toResponse(OrderView view) {
 }
 ```
 
-Với MapStruct, có thể khai báo hợp đồng chuyển đổi:
+With MapStruct, you can declare the conversion contract:
 
 ```java
 @Mapper(componentModel = "spring")
@@ -301,24 +301,24 @@ public interface OrderHttpMapper {
 }
 ```
 
-MapStruct sinh mã Java khi biên dịch, giúp nhiều lỗi ánh xạ có thể được phát hiện sớm. Tuy nhiên, công cụ không tự hiểu ý nghĩa nghiệp vụ. Những chuyển đổi như enum công khai, múi giờ, trường bị bỏ qua hoặc giá trị mặc định cần được cấu hình và xem xét rõ ràng. Dùng thư viện không loại bỏ trách nhiệm thiết kế hợp đồng.
+MapStruct generates Java code at compile time, allowing many mapping errors to be caught early. However, the tool does not automatically understand business meaning. Conversions such as public enums, time zones, ignored fields, or default values must be configured and reviewed explicitly. Using a library does not eliminate the responsibility of contract design.
 
-Reflection mapper có thể hữu ích trong một số hệ thống cần cấu hình động, nhưng việc ánh xạ theo tên trường có thể che giấu sai lệch cho đến khi chạy. Cần cân nhắc khả năng debug, hiệu năng, an toàn kiểu và mức độ phức tạp của cấu hình.
+Reflection mappers can be useful in certain systems requiring dynamic configuration, though mapping by field name can hide mismatches until runtime. Consider debuggability, performance, type safety, and configuration complexity.
 
-Không nên tạo abstraction chung cho mapper chỉ để mọi lớp tuân theo một interface giống nhau. Một mapper có thể là một lớp đơn giản với vài phương thức. Chỉ thêm interface hoặc framework khi nó tạo lợi ích thực tế như thay thế implementation, chuẩn hóa một lượng chuyển đổi lớn hoặc hỗ trợ kiểm tra hợp đồng.
+Do not create a generic mapper abstraction just to make every class conform to the same interface. A mapper can be a simple class with a few methods. Introduce interfaces or frameworks only when they yield tangible benefits such as swapping implementations, standardizing large volumes of conversions, or aiding contract verification.
 
-## 7. Kiểm thử mapper và đường đi dữ liệu
+## 7. Testing mappers and data paths
 
-Kiểm thử nên tập trung vào những chuyển đổi có thể làm thay đổi ý nghĩa hoặc làm mất dữ liệu. Không cần viết một test riêng cho mọi phép gán hiển nhiên nếu test ở ranh giới đã bảo vệ được hành vi.
+Tests should focus on conversions that can alter meaning or lose data. You do not need a separate test for every trivial assignment if boundary tests already protect the behavior.
 
-Một số mức kiểm thử:
+Several testing levels:
 
-- **Unit test mapper:** kiểm tra trường bắt buộc, trường tùy chọn, enum, tiền, thời gian, collection và các trường hợp null/vắng mặt.
-- **Test hợp đồng HTTP/message:** kiểm tra payload thực tế và cách chuyển đổi thành command hoặc response.
-- **Integration test persistence adapter:** kiểm tra entity mapping, truy vấn, quan hệ lazy, transaction và dữ liệu sau khi đọc lại.
-- **Test đường đi end-to-end của dữ liệu:** hữu ích với luồng quan trọng khi dữ liệu qua nhiều ranh giới có nguy cơ bị mất hoặc đổi nghĩa.
+- **Mapper unit tests:** verify required fields, optional fields, enums, money, time, collections, and null/absent cases.
+- **HTTP/message contract tests:** verify realistic payloads and their conversion into commands or responses.
+- **Persistence adapter integration tests:** verify entity mapping, queries, lazy relationships, transactions, and round-trip reloaded data.
+- **End-to-end data path tests:** useful for critical flows where data crosses multiple boundaries and risks getting lost or changing meaning.
 
-Ví dụ unit test cho mapper:
+Example unit test for a mapper:
 
 ```java
 class OrderHttpMapperTest {
@@ -342,48 +342,47 @@ class OrderHttpMapperTest {
 }
 ```
 
-Ví dụ giả định MapStruct đã sinh `OrderHttpMapperImpl`. Nếu mapper được viết thủ công, test có thể khởi tạo trực tiếp lớp mapper. Điều quan trọng là kiểm tra kết quả có giữ đúng dữ liệu và ý nghĩa, không phụ thuộc vào công cụ sinh mã.
+This example assumes MapStruct generated `OrderHttpMapperImpl`. If the mapper is handwritten, the test can instantiate the mapper class directly. What matters is checking that the output preserves data and meaning without depending on the code generation tool.
 
-Với mapper persistence, cần test thêm hành vi mà unit test không thể xác minh, chẳng hạn entity có được lưu và khôi phục đúng hay không, enum được ghi đúng dạng hay quan hệ có gây truy vấn ngoài dự kiến không. Đừng chỉ mock repository trong mọi test rồi kết luận mapping JPA đã chính xác.
+For persistence mappers, test behaviors that unit tests cannot verify—such as whether the entity is saved and restored accurately, whether enums are persisted in the right format, or whether relationships trigger unexpected queries. Do not mock the repository in every test and conclude JPA mapping is correct.
 
-## 8. Quy trình chọn mapper và kiểm soát chi phí
+## 8. Process for selecting mappers and controlling costs
 
-Khi thêm một ranh giới hoặc thay đổi mô hình, có thể thực hiện theo trình tự:
+When adding a boundary or modifying a model, follow this sequence:
 
-1. **Xác định hai hợp đồng:** dữ liệu đến từ đâu, sẽ được dùng ở đâu, ai sở hữu mỗi mô hình?
-2. **Xác định khác biệt ngữ nghĩa:** trường nào chỉ đổi tên, trường nào đổi kiểu, trường nào cần kiểm tra hoặc biến đổi đặc biệt?
-3. **Chọn nơi đặt mapper:** presentation adapter, persistence adapter hay messaging adapter tùy ranh giới đang kết nối.
-4. **Chỉ ánh xạ dữ liệu cần thiết:** tránh tải và chuyển cả đồ thị đối tượng nếu use case chỉ cần một vài trường.
-5. **Giữ mapper thuần:** không truy vấn database, gọi mạng hoặc thực thi chính sách nghiệp vụ bên trong mapper.
-6. **Kiểm thử các trường hợp có rủi ro:** null/vắng mặt, enum, tiền, thời gian, collection, trường được phép cập nhật.
-7. **Đo khi có vấn đề hiệu năng:** xem số truy vấn, allocation, thời gian xử lý và kích thước dữ liệu trước khi tối ưu.
-8. **Rà soát đường đi dữ liệu khi hợp đồng đổi:** bảo đảm trường mới được chuyển đến đúng nơi và không vô tình lộ dữ liệu nội bộ.
+1. **Identify both contracts:** where does data come from, where will it be used, and who owns each model?
+2. **Identify semantic differences:** which fields are simply renamed, which change types, and which need special validation or transformation?
+3. **Choose mapper placement:** presentation adapter, persistence adapter, or messaging adapter depending on the boundary being connected.
+4. **Map only necessary data:** avoid loading and converting an entire object graph if the use case only needs a few fields.
+5. **Keep mappers pure:** do not query the database, make network calls, or execute business policies inside a mapper.
+6. **Test risky cases:** null/absent, enums, money, time, collections, and allowlisted updatable fields.
+7. **Measure when performance issues arise:** examine query counts, allocations, processing time, and payload sizes before optimizing.
+8. **Review data paths when contracts change:** ensure new fields reach the right destination and do not accidentally leak internal data.
 
-Một ví dụ về quyết định tối ưu: nếu API danh sách đơn hàng chỉ hiển thị mã đơn, ngày tạo và tổng tiền, không nhất thiết tải toàn bộ aggregate cùng các dòng hàng rồi ánh xạ tất cả. Một projection hoặc truy vấn đọc riêng có thể phù hợp hơn. Ngược lại, nếu ca sử dụng cần xác minh bất biến của đơn hàng trước khi thay đổi trạng thái, phải tải đủ dữ liệu cần thiết để domain thực hiện quy tắc. Tối ưu dữ liệu không được làm mất kiểm tra nghiệp vụ.
+An example optimization decision: if an order listing API only displays the order ID, creation date, and total amount, it does not necessarily need to load the entire aggregate along with all order lines and map everything. A projection or dedicated read query may be more suitable. Conversely, if a use case needs to verify order invariants before changing state, sufficient data must be loaded for the domain to execute rules. Data optimization must never bypass business validation.
 
-## 9. Dấu hiệu cần xem lại thiết kế ánh xạ
+## 9. Signs it is time to revisit your mapping design
 
-Hãy xem lại thiết kế nếu gặp một trong các tình huống sau:
+Re-examine the design if you encounter any of the following situations:
 
-- Một mapper chứa logic giá, quyền, trạng thái hoặc gọi repository.
-- Nhiều mapper chuyển đổi qua các mô hình trung gian giống nhau mà không tạo ranh giới hữu ích.
-- Một trường thường xuyên bị quên khi cập nhật DTO, command hoặc entity.
-- Mapper response làm lộ entity hoặc quan hệ ORM ra API.
-- Việc chuyển đổi kích hoạt nhiều truy vấn database mà người gọi không nhận ra.
-- Một phép copy toàn bộ thuộc tính cho phép client ghi vào trường nội bộ.
-- Lỗi mapping chỉ xuất hiện ở runtime dù hợp đồng có thể kiểm tra lúc biên dịch.
-- Nhóm tối ưu bằng cách dùng chung mọi mô hình dù các phía có quyền và vòng đời khác nhau.
+- A mapper contains pricing, authorization, or state logic, or calls a repository.
+- Multiple mappers convert across identical intermediate models without establishing useful boundaries.
+- A field is frequently forgotten when updating DTOs, commands, or entities.
+- A response mapper leaks ORM entities or relationships out to the API.
+- Conversion triggers numerous database queries without callers realizing it.
+- A bulk property copy allows clients to write to internal fields.
+- Mapping errors only surface at runtime even though contracts could be checked at compile time.
+- The team "optimizes" by sharing every model even though sides have different permissions and lifecycles.
 
-Giải pháp có thể là chuyển mapper về đúng adapter, làm rõ hợp đồng, giảm số mô hình, dùng projection, tải dữ liệu theo use case hoặc bổ sung test. Không nên mặc định rằng thêm framework hay thêm một tầng mới sẽ giải quyết được vấn đề.
+Solutions may include moving the mapper back to the right adapter, clarifying contracts, reducing model count, using projections, loading data tailored to the use case, or adding tests. Do not assume adding a framework or adding another layer will fix the problem.
 
-## 10. Ghi nhớ
+## 10. Takeaways
 
-- Mapper chuyển đổi giữa các hợp đồng dữ liệu; nó nên nằm ở adapter hoặc tầng chịu trách nhiệm kết nối hai phía.
-- Mapper HTTP thường thuộc presentation adapter; mapper JPA thường thuộc persistence adapter; mapper message thuộc messaging adapter.
-- Domain không nên phụ thuộc DTO HTTP hoặc entity JPA chỉ để thực hiện chuyển đổi.
-- Mapper nên tập trung vào cấu trúc và biểu diễn dữ liệu. Quy tắc nghiệp vụ, truy vấn và side effect thuộc trách nhiệm khác.
-- Chi phí ánh xạ gồm cấp phát đối tượng, CPU, truy vấn phát sinh, nguy cơ mất dữ liệu và chi phí duy trì nhiều hợp đồng.
-- Cần chú ý null/vắng mặt, tiền, thời gian, enum, collection và quan hệ lazy.
-- Chọn ánh xạ thủ công, MapStruct hoặc công cụ runtime theo quy mô và độ phức tạp; công cụ không thay thế việc thiết kế hợp đồng.
-- Kiểm thử các chuyển đổi có rủi ro và đo hiệu năng trước khi tối ưu. Chỉ tách mô hình khi lợi ích độc lập và kiểm soát thay đổi bù được chi phí duy trì.
-
+- Mappers convert between data contracts; they should live in the adapter or layer responsible for bridging both sides.
+- HTTP mappers typically belong to presentation adapters; JPA mappers belong to persistence adapters; message mappers belong to messaging adapters.
+- The domain should not depend on HTTP DTOs or JPA entities just to perform conversions.
+- Mappers should focus on structure and data representation. Business rules, queries, and side effects belong elsewhere.
+- Mapping costs include object allocation, CPU, extra queries, risk of data loss, and maintaining multiple contracts.
+- Pay attention to null/absent values, money, time, enums, collections, and lazy relationships.
+- Choose manual mapping, MapStruct, or runtime tools based on scale and complexity; tools do not replace contract design.
+- Test risky conversions and measure performance before optimizing. Only separate models when independence and change control justify the maintenance cost.

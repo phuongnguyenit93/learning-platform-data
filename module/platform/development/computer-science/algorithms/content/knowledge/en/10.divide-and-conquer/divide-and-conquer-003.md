@@ -1,49 +1,49 @@
-# Các bài toán con độc lập và các bài toán con chồng lặp
+# Independent vs. Overlapping Subproblems
 
-## 1. Vì sao cần phân biệt hai kiểu bài toán con?
+## 1. Why Distinguish Between These Two Types of Subproblems?
 
-Khi giải một bài toán bằng đệ quy, ta thường gọi cùng một kiểu hàm trên các đầu vào nhỏ hơn. Mỗi lời gọi đó tương ứng với một **bài toán con (subproblem)**. Điều quan trọng là hai lời gọi ở các nhánh khác nhau có đang xử lý **hai trạng thái thật sự khác nhau**, hay đang yêu cầu tính lại **cùng một kết quả**.
+When solving a problem recursively, we repeatedly call the same function on smaller inputs. Each call corresponds to a **subproblem**. The crucial question is whether calls on different branches process **genuinely distinct states**, or repeatedly ask to compute **the exact same result**.
 
-- **Bài toán con độc lập theo phân rã:** các nhánh xử lý những phạm vi hoặc trạng thái khác nhau; trong cùng một lần thực hiện không giải lại cùng một bài toán con. Ví dụ điển hình là hai nửa chỉ số rời nhau của Merge sort.
-- **Bài toán con chồng lặp (overlapping subproblems):** nhiều nhánh trong cây gọi dẫn tới cùng một trạng thái toán học. Nếu mỗi nhánh giải từ đầu, công việc sẽ lặp lại. Ví dụ điển hình là tính Fibonacci bằng đệ quy thuần túy.
+- **Independent subproblems by decomposition:** branches operate on different regions or states; within a single execution, no subproblem is solved twice. A classic example is the two disjoint index halves of Merge sort.
+- **Overlapping subproblems:** multiple branches in the call tree lead to the same mathematical state. If each branch solves it from scratch, work is duplicated. A classic example is naive recursive Fibonacci.
 
-Sự phân biệt này giúp lựa chọn cách tổ chức:
+This distinction guides how you structure the solution:
 
-1. **Divide and conquer (chia để trị):** chia thành các phần, giải các phần và kết hợp. Khi các phần không trùng trạng thái, tính nhớ kết quả thường không giúp gì.
-2. **Memoization (ghi nhớ):** giải từ trên xuống, lưu kết quả của từng trạng thái, tránh tính lại khi gặp trạng thái đó lần nữa.
-3. **Tabulation (lập bảng):** giải các trạng thái theo thứ tự phụ thuộc từ nhỏ tới lớn.
-4. **Rolling state (trạng thái cuốn chiếu):** chỉ giữ một vài kết quả gần đây khi công thức truy hồi cho phép, thay vì lưu cả bảng.
+1. **Divide and conquer:** split into parts, solve the parts, and combine. When parts do not share states, caching results usually does not help.
+2. **Memoization:** solve top-down, storing each state's result to avoid recomputing it when encountered again.
+3. **Tabulation:** solve states in dependency order from smallest to largest.
+4. **Rolling state:** keep only a few recent results instead of the full table when the recurrence allows it.
 
-Các tên gọi này không phải ranh giới tuyệt đối. Một công thức có thể có bước **chia** đồng thời dẫn tới **chồng lặp** trên toàn cây tìm kiếm; lúc đó quy hoạch động có thể cải thiện đáng kể. Ngược lại, đệ quy có hai nhánh không có nghĩa là phải dùng memoization.
+These labels are not rigid boundaries. A recurrence can have a **divide** step while also causing **overlap** across the full search tree; in that case dynamic programming can yield major speedups. Conversely, having two recursive branches does not automatically mean you should use memoization.
 
-## 2. “Cùng bài toán con” nghĩa là cùng trạng thái nào?
+## 2. What Does "Same Subproblem" Mean in Terms of State?
 
-Để nhận diện sự trùng lặp, trước hết xác định **bộ tham số đủ để quyết định kết quả**. Hai lời gọi chỉ được xem là cùng bài toán con khi chúng thực sự cần cùng một kết quả dưới cùng điều kiện dữ liệu.
+To spot duplication, first identify the **set of parameters sufficient to determine the result**. Two calls are the same subproblem only when they genuinely require the same answer under the same data conditions.
 
-| Bài toán | Trạng thái phù hợp | Khi nào hai lời gọi trùng nhau? |
+| Problem | Appropriate State | When Do Two Calls Overlap? |
 | --- | --- | --- |
-| Merge sort | Khoảng chỉ số [left, right) trên một mảng cố định | Cùng phạm vi cần sắp xếp trong cùng ngữ cảnh |
-| Fibonacci | Số nguyên n | Cùng F(n) |
-| Đếm đường đi trên lưới | Tọa độ (row, column), cùng bản đồ và đích | Cùng ô và cùng dữ liệu lưới |
-| Knapsack 0/1 | (index, remainingCapacity), cùng danh sách vật phẩm | Cùng chỉ số vật phẩm tiếp theo và dung lượng còn lại |
-| Bài toán trên đoạn | Cặp biên (l, r) và các điều kiện bổ sung | Cùng đoạn, cùng điều kiện và dữ liệu |
-| Đếm cách đổi tiền | (coinIndex, remainingAmount) với tập tiền cố định | Cùng loại tiền được phép dùng và số tiền còn lại |
+| Merge sort | Index range `[left, right)` on a fixed array | Same range to sort in the same context |
+| Fibonacci | Integer `n` | Same `F(n)` |
+| Grid path counting | Coordinates `(row, column)`, same grid and target | Same cell and same grid data |
+| 0/1 Knapsack | `(index, remainingCapacity)`, same item list | Same next item index and remaining capacity |
+| Interval problems | Boundary pair `(l, r)` and extra constraints | Same interval, constraints, and data |
+| Coin change counting | `(coinIndex, remainingAmount)` with fixed coin set | Same allowed coin types and remaining amount |
 
-**Trùng giá trị chưa chắc là trùng trạng thái.** Hai đoạn [0, 3) và [5, 8) có thể cùng chứa dãy [2, 1, 3] nhưng chúng nằm ở hai vùng khác nhau. Khi sắp xếp trực tiếp trên mảng, hai phạm vi đó là hai nhiệm vụ khác nhau. Ngược lại, F(4) luôn có cùng kết quả trong cùng định nghĩa Fibonacci, bất kể nó được gọi từ F(5) hay F(6).
+**Identical values do not imply identical states.** Two slices `[0, 3)` and `[5, 8)` might both contain `[2, 1, 3]`, yet they occupy different regions. When sorting an array in place, those two ranges are distinct tasks. By contrast, `F(4)` always has the same value under the same Fibonacci definition, whether called from `F(5)` or `F(6)`.
 
-**Hai phép tính đọc dữ liệu giao nhau cũng chưa chắc là cùng bài toán con.** Tổng đoạn [0, 4) và tổng đoạn [2, 6) đọc chung một số phần tử nhưng trả về hai câu hỏi khác nhau. Có thể khai thác phần tính toán chia sẻ qua tổng tiền tố, song không thể lưu cả hai dưới một khóa chỉ vì chúng giao nhau.
+**Two computations reading overlapping data are also not automatically the same subproblem.** The sum of `[0, 4)` and the sum of `[2, 6)` read some shared elements, yet they answer two different questions. You can exploit shared work via prefix sums, but you cannot store both under one cache key merely because they overlap.
 
-Khi lưu cache, khóa phải chứa mọi thứ ảnh hưởng tới kết quả: chỉ số, dung lượng, target, giới hạn, phiên bản dữ liệu, trạng thái lựa chọn... Lưu sai khóa có thể cho đáp án sai dù chương trình chạy nhanh.
+When caching, the key must include everything that affects the outcome: indices, capacity, target, bounds, data version, choice state, and so on. Using an incomplete key can return wrong answers even though the program runs fast.
 
-## 3. Merge sort: chia các phần không giao nhau
+## 3. Merge Sort: Splitting into Disjoint Parts
 
-Merge sort sắp xếp một đoạn [left, right) bằng ba bước:
+Merge sort sorts a range `[left, right)` in three steps:
 
-1. Tách tại mid = left + (right − left)/2, thành [left, mid) và [mid, right).
-2. Gọi đệ quy sắp xếp từng nửa.
-3. Trộn hai nửa đã có thứ tự để tạo đoạn tăng không giảm.
+1. Split at `mid = left + (right − left) / 2` into `[left, mid)` and `[mid, right)`.
+2. Recursively sort each half.
+3. Merge the two sorted halves into a non-decreasing range.
 
-Với a = [8, 3, 5, 3, 9, 1]:
+For `a = [8, 3, 5, 3, 9, 1]`:
 
 ~~~text
                          [8, 3, 5, 3, 9, 1]
@@ -54,12 +54,12 @@ Với a = [8, 3, 5, 3, 9, 1]:
                           /   \                /   \
                         [3]   [5]            [9]   [1]
 
-Trộn: [3, 5] và [1, 9]
-      [3, 5, 8] và [1, 3, 9]
-      [1, 3, 3, 5, 8, 9]
+Merge: [3, 5] and [1, 9]
+       [3, 5, 8] and [1, 3, 9]
+       [1, 3, 3, 5, 8, 9]
 ~~~
 
-Nếu xét bằng chỉ số:
+Viewing it by index ranges:
 
 ~~~text
 [0, 6)
@@ -75,41 +75,41 @@ Nếu xét bằng chỉ số:
       └─ [5, 6)
 ~~~
 
-Các nửa con của mỗi nút rời nhau về chỉ số và phủ toàn bộ đoạn cha. Trong lần thực hiện Merge sort chuẩn, một khoảng con cụ thể không bị giải lại theo hai đường đệ quy khác nhau. **Không có trạng thái trùng cần memoize** chỉ vì cây có nhiều lời gọi.
+Every node's child halves are disjoint in indices and cover the entire parent range. During a standard Merge sort run, no subrange is solved twice via two different recursion paths. **There are no duplicate states to memoize** just because the tree has many calls.
 
-Với n≥1, cây chia đôi tới đoạn một phần tử có n lá và mỗi nút trong có hai con, nên số nút/lời gọi là 2n−1. Ví dụ n=6 cho 11 lời gọi, tất cả các nút tương ứng các khoảng khác nhau. Nhưng số lời gọi Θ(n) **không phải** thời gian toàn thuật toán: mỗi nút còn phải trộn các phần tử.
+For `n ≥ 1`, splitting down to single-element ranges produces `n` leaves and every internal node has two children, giving `2n − 1` nodes/calls. For `n = 6`, there are 11 calls, all corresponding to distinct ranges. However, having `Θ(n)` calls **is not** the total runtime of the algorithm: every node also has to merge its elements.
 
-### Độc lập không đồng nghĩa không cần phối hợp
+### Independence Does Not Mean No Coordination Is Needed
 
-Hai nửa có thể được giải độc lập về **kết quả con**, nhưng cần kết hợp bằng phép merge. Nếu triển khai song song, còn phải bảo đảm các nhánh không ghi cùng vùng bộ nhớ; tính độc lập về trạng thái toán học không tự chứng minh một chương trình đa luồng là an toàn.
+The two halves can be solved independently for their **sub-results**, yet they must be combined via the merge step. In a parallel implementation, you must also ensure branches do not write to the same memory locations; mathematical state independence alone does not prove a multithreaded program is thread-safe.
 
-Một triển khai đúng có thể dùng cùng mảng tạm nếu chỉ chạy tuần tự hoặc phân chia rõ các vùng ghi. Cần tách câu hỏi “có cùng trạng thái lặp lại không?” khỏi câu hỏi “hai nhánh có thể chạy đồng thời không?”.
+A correct implementation can share one temporary array if run sequentially or if write regions are strictly partitioned. Keep the question "does the same state repeat?" separate from "can two branches run concurrently?".
 
-## 4. Phân tích thời gian Merge sort: chi phí kết hợp
+## 4. Merge Sort Time Analysis: The Combine Cost
 
-Với việc chia thành hai nửa gần bằng nhau và trộn n phần tử ở mỗi nút cha:
+With nearly equal splits and merging `n` elements at each parent node:
 
 ~~~text
 T(n) = T(floor(n/2)) + T(ceil(n/2)) + Θ(n)
 T(0) = T(1) = Θ(1)
 ~~~
 
-Khi n là lũy thừa của 2:
+When `n` is a power of 2:
 
 ~~~text
 T(n) = 2T(n/2) + Θ(n)
      = Θ(n log n)
 ~~~
 
-Cây đệ quy cao Θ(log n); ở mỗi tầng, tổng kích thước các đoạn cần trộn là O(n). Vì có nhiều tầng trộn, tổng chi phí Θ(n log n).
+The recursion tree has height `Θ(log n)`; at each level, the total size of the ranges being merged is `O(n)`. Across all levels, total work is `Θ(n log n)`.
 
-Phiên bản Java bên dưới tạo một bản sao của đầu vào và một mảng tạm dài n, nên bộ nhớ phụ **Θ(n)**, chưa kể stack đệ quy O(log n). Không được chỉ tính stack rồi kết luận thuật toán dùng O(log n) bộ nhớ.
+The Java version below creates a copy of the input and a temporary array of length `n`, so auxiliary memory is **`Θ(n)`**, not counting the `O(log n)` recursion stack. Never count only the stack and claim the algorithm uses `O(log n)` space.
 
-Đây là ví dụ điển hình cho thấy **các bài toán con không chồng lặp vẫn có tổng chi phí lớn hơn O(n)** vì bước kết hợp ở mỗi tầng. Cách phân tích đúng là chi phí từng nhánh **cộng** chi phí kết hợp, chứ không chỉ đếm số nhánh.
+This is a classic illustration that **non-overlapping subproblems can still have total cost larger than `O(n)`** due to the combine step at each level. The right analysis sums the branch costs **plus** the combine cost, rather than just counting branches.
 
-## 5. Fibonacci: cùng trạng thái xuất hiện trên nhiều nhánh
+## 5. Fibonacci: The Same State Appears Across Multiple Branches
 
-Định nghĩa dãy Fibonacci:
+Definition of the Fibonacci sequence:
 
 ~~~text
 F(0) = 0
@@ -117,7 +117,7 @@ F(1) = 1
 F(n) = F(n - 1) + F(n - 2), n >= 2
 ~~~
 
-Đệ quy trực tiếp có dạng:
+Direct recursion looks like:
 
 ~~~java
 static long naive(int n) {
@@ -128,9 +128,9 @@ static long naive(int n) {
 }
 ~~~
 
-Đây chỉ là phần lõi minh họa, **chưa tự xử lý n âm hoặc tràn long**. Phần chương trình hoàn chỉnh bên dưới sẽ có các ràng buộc này.
+This is only a core snippet and **does not handle negative `n` or `long` overflow**. The complete program below includes those checks.
 
-Với F(5), các lời gọi tạo ra cây:
+For `F(5)`, the calls form this tree:
 
 ~~~text
                           F(5)
@@ -144,68 +144,68 @@ Với F(5), các lời gọi tạo ra cây:
             F(1) F(0)
 ~~~
 
-F(3) được tính hai lần; F(2) được tính ba lần. Lời gọi F(2) ở bất kỳ nhánh nào vẫn cần cùng kết quả F(2)=1. Khi tăng n, các bản sao của trạng thái F(k) xuất hiện ở nhiều vị trí trong cây gọi.
+`F(3)` is computed twice; `F(2)` is computed three times. Calling `F(2)` on any branch still needs the exact same result `F(2) = 1`. As `n` grows, copies of state `F(k)` appear in many places across the call tree.
 
-Đặt C(n) là số lần vào hàm đệ quy trực tiếp, **kể cả lời gọi ban đầu**:
+Let `C(n)` be the number of entries into the direct recursive function, **including the initial call**:
 
 ~~~text
 C(0) = C(1) = 1
-C(n) = 1 + C(n-1) + C(n-2) khi n >= 2
+C(n) = 1 + C(n-1) + C(n-2) for n >= 2
 ~~~
 
-Suy ra C(2)=3, C(3)=5, C(4)=9, C(5)=15, C(10)=177. Thời gian phát triển theo **Θ(φ^n)**, với φ=(1+√5)/2, trong khi số giá trị trạng thái khác nhau chỉ là n+1: F(0)...F(n). Độ sâu stack lớn nhất O(n).
+This gives `C(2) = 3`, `C(3) = 5`, `C(4) = 9`, `C(5) = 15`, `C(10) = 177`. Runtime grows as **`Θ(φ^n)`**, where `φ = (1 + √5) / 2`, while the number of distinct states is only `n + 1`: `F(0)...F(n)`. Maximum stack depth is `O(n)`.
 
-Với F(10), **177 lời gọi** cùng tính toán các trạng thái từ một tập chỉ có **11 giá trị khác nhau**. Đây chính là lợi ích có thể thu được khi ghi nhớ kết quả: giảm số lần tính lại cùng một F(k), chứ không thay đổi công thức toán học của Fibonacci.
+For `F(10)`, **177 calls** evaluate states drawn from a set of just **11 distinct values**. That is the benefit gained by caching results: reducing how often the same `F(k)` is recomputed, without changing the mathematical definition of Fibonacci.
 
-## 6. Từ cây lời gọi thành DAG trạng thái
+## 6. From Call Tree to State DAG
 
-Một cây đệ quy thường có **một nút cho mỗi lần gọi**, kể cả khi cùng tham số xuất hiện nhiều lần. Trong khi đó, **đồ thị phụ thuộc trạng thái (DAG)** có thể chỉ giữ **một đỉnh cho mỗi trạng thái duy nhất** và cạnh chỉ quan hệ phụ thuộc.
+A recursion tree normally has **one node per call**, even when the same arguments appear multiple times. By contrast, a **state dependency graph (DAG)** can keep **one vertex per unique state**, with edges representing dependencies.
 
-Ví dụ, F(5) cần F(4),F(3); F(4) cần F(3),F(2); F(3) cần F(2),F(1). Hai lần “cần F(3)” có thể trỏ đến **cùng một đỉnh F(3)**. Nếu đã biết giá trị, dùng lại thay vì giải một cây mới từ F(3).
+For instance, `F(5)` needs `F(4)` and `F(3)`; `F(4)` needs `F(3)` and `F(2)`; `F(3)` needs `F(2)` and `F(1)`. Both requests for "`F(3)`" can point to the **same vertex `F(3)`**. Once its value is known, reuse it instead of expanding a fresh subtree from `F(3)`.
 
-Đối với Fibonacci, mọi cạnh đi từ n tới n−1 hoặc n−2, tức chỉ số giảm, nên đồ thị phụ thuộc **không có chu trình** và cuối cùng chạm trạng thái cơ sở 0 hoặc 1. Đây là cơ sở để memoization hoặc tabulation tính mỗi trạng thái một lần.
+For Fibonacci, every edge goes from `n` to `n − 1` or `n − 2`, meaning the index decreases, so the dependency graph is **acyclic** and terminates at base states `0` or `1`. This enables memoization or tabulation to compute each state once.
 
-Không phải mọi bài toán đệ quy đều tự cho một DAG hữu hạn. Nếu trạng thái có thể phụ thuộc ngược tới chính nó mà chưa có cách xử lý chu trình, chỉ gắn một Map vào hàm đệ quy không đủ để bảo đảm chương trình kết thúc hay cho đáp án đúng.
+Not every recursive problem yields a finite DAG automatically. If a state can depend back on itself without cycle handling, merely attaching a `Map` to a recursive function is not enough to guarantee termination or correctness.
 
-Trong Merge sort, mỗi khoảng [l,r) trong một lần phân rã xuất hiện một lần; “gộp các nút trùng trạng thái” không làm cây nhỏ đi. Trong Fibonacci, nhiều nút của cây được gộp vào cùng đỉnh, giảm khối lượng công việc đáng kể.
+In Merge sort, each `[l, r)` range in a decomposition appears once; "merging duplicate state nodes" does not shrink the tree. In Fibonacci, many tree nodes collapse into the same vertex, drastically cutting down the work.
 
-## 7. Memoization: quy hoạch động từ trên xuống
+## 7. Memoization: Top-Down Dynamic Programming
 
-**Memoization** giải theo nhu cầu:
+**Memoization** solves on demand:
 
-1. Nhận yêu cầu tính trạng thái S.
-2. Nếu có kết quả S trong cache, trả ngay.
-3. Nếu chưa có, giải các trạng thái mà S phụ thuộc, tính kết quả, lưu rồi trả.
+1. Receive a request to compute state `S`.
+2. If `S`'s result is already in the cache, return it immediately.
+3. Otherwise, solve the states `S` depends on, compute the result, store it, and return it.
 
-Với Fibonacci, cache có thể là mảng memo[n] vì trạng thái chỉ cần số nguyên n:
+For Fibonacci, the cache can be an array `memo[n]` since the state is just the integer `n`:
 
 ~~~text
 solve(n):
     if n == 0: return 0
     if n == 1: return 1
-    if memo[n] đã có: return memo[n]
+    if memo[n] is present: return memo[n]
 
     memo[n] = solve(n - 1) + solve(n - 2)
     return memo[n]
 ~~~
 
-Bất biến quan trọng: khi memo[k] đánh dấu “đã tính”, nó phải lưu **đúng** F(k); mọi lần dùng lại trả đúng giá trị đó. Kết quả phải **xác định** theo khóa k. Nếu thay đổi dữ liệu đầu vào giữa các lượt hoặc hàm có hiệu ứng phụ, phải thiết kế lại khóa và chính sách hết hạn cache.
+Critical invariant: once `memo[k]` is marked "computed", it must hold the **true** `F(k)`; every reuse returns that exact value. The result must be **deterministic** given key `k`. If the underlying input changes between runs or the function has side effects, you must redesign the key and cache invalidation policy.
 
-Với n≥2, mỗi F(k) được tính mới tối đa một lần. Có n+1 trạng thái khả dĩ, mỗi lần tính mới chỉ cộng hai giá trị, nên thời gian **Θ(n)**. Bảng nhớ dài n+1 dùng Θ(n) bộ nhớ; stack đệ quy sâu O(n); tổng bộ nhớ phụ Θ(n).
+For `n ≥ 2`, each `F(k)` is freshly computed at most once. There are `n + 1` possible states, and each new computation merely adds two values, yielding **`Θ(n)`** time. A memo table of length `n + 1` takes `Θ(n)` space; the recursion stack reaches `O(n)` depth; total auxiliary space is `Θ(n)`.
 
-**Phân biệt số lượt vào hàm và số lần tính mới:** chương trình Java bên dưới đếm cả lượt gặp cache hit. Khi tính F(10), helper vẫn được gọi **19 lần**, nhưng chỉ **9 trạng thái không phải cơ sở**, F(2)...F(10), được tính mới. Hai trường hợp cơ sở F(0) và F(1) trả trực tiếp.
+**Distinguish function entries from fresh computations:** the Java program below also counts cache hits. When computing `F(10)`, the helper is still invoked **19 times**, yet only **9 non-base states**, `F(2)...F(10)`, are newly computed. The two base cases `F(0)` and `F(1)` return directly.
 
-Nếu một kết quả hợp lệ có thể là −1, không được dùng −1 làm “chưa tính” mà không có biến đánh dấu riêng. Trong ví dụ Fibonacci, kết quả hợp lệ luôn không âm, nên mảng long điền −1 an toàn trong miền n được hỗ trợ.
+If `-1` can be a valid answer, do not use `-1` as a sentinel for "uncomputed" without a separate marker flag. In the Fibonacci example, valid results are always non-negative, so a `long` array filled with `-1` is safe over the supported `n` range.
 
-### Khi cache không mang lại lợi ích
+### When Caching Brings No Benefit
 
-Nếu các trạng thái đều duy nhất trong lần thực thi, như các khoảng riêng của một lần Merge sort, cache không giảm số phép tính. Nó còn tạo chi phí phụ cho ghi/tra cứu và dùng bộ nhớ. Cũng không nên suy luận rằng **mọi thuật toán có trạng thái trùng đều thành O(n)**: cần đếm số trạng thái phân biệt và chi phí xử lý từng trạng thái.
+If every state in an execution is unique—such as the distinct ranges in a single Merge sort run—caching does not reduce operations. It adds lookup/write overhead and memory usage. Likewise, do not assume **every problem with overlapping states becomes `O(n)`**: you must count the number of distinct states and the work per state.
 
-## 8. Tabulation: quy hoạch động từ dưới lên
+## 8. Tabulation: Bottom-Up Dynamic Programming
 
-**Tabulation** xác định một thứ tự tính mà tại thời điểm tính S, mọi trạng thái S phụ thuộc đã có kết quả.
+**Tabulation** establishes a computation order such that when computing `S`, every state `S` depends on already has its answer.
 
-Với Fibonacci:
+For Fibonacci:
 
 ~~~text
 dp[0] = 0
@@ -215,9 +215,9 @@ for i = 2 .. n:
 return dp[n]
 ~~~
 
-Có n+1 phần tử bảng, mỗi phần tử tính O(1), nên thời gian Θ(n), bộ nhớ Θ(n).
+There are `n + 1` table entries, each taking `O(1)` to compute, giving `Θ(n)` time and `Θ(n)` space.
 
-Nếu chỉ cần F(n), không cần lưu toàn bộ bảng: từ công thức, mỗi F(i) chỉ phụ thuộc F(i−1) và F(i−2). Ta có thể dùng hai biến:
+If you only need `F(n)`, you do not need to store the entire table: by the recurrence, each `F(i)` depends only on `F(i − 1)` and `F(i − 2)`. You can use two variables:
 
 ~~~text
 previous = 0
@@ -231,30 +231,30 @@ for i = 2 .. n:
 return current
 ~~~
 
-Cách **rolling state** này giữ thời gian Θ(n) và giảm bộ nhớ phụ xuống **Θ(1)**. Đây là tối ưu hóa cách lưu trữ, **không có nghĩa công thức Fibonacci không còn chồng lặp**.
+This **rolling state** approach keeps `Θ(n)` time and reduces auxiliary space to **`Θ(1)`**. This is a storage optimization—it **does not mean the Fibonacci recurrence stopped overlapping**.
 
-| Tiêu chí | Memoization (top-down) | Tabulation (bottom-up) |
+| Criterion | Memoization (Top-Down) | Tabulation (Bottom-Up) |
 | --- | --- | --- |
-| Cách duyệt | Từ yêu cầu cuối, đi xuống các phụ thuộc | Từ trường hợp cơ sở tới trạng thái cần |
-| Trạng thái được tính | Thường chỉ trạng thái thực sự được thăm | Thường tính một miền trạng thái theo thứ tự |
-| Ngăn xếp | Có thể sâu, ví dụ O(n) ở Fibonacci | Thường không cần đệ quy |
-| Tổ chức bộ nhớ | Cache theo khóa trạng thái | Bảng/rolling array theo thứ tự phụ thuộc |
-| Điểm dễ sai | Khóa thiếu tham số, nhầm “chưa tính” | Sai thứ tự, ghi đè trạng thái còn cần |
-| Độ phù hợp | Hình thức đệ quy tự nhiên, trạng thái thưa | Phụ thuộc rõ, miền dễ liệt kê |
+| Traversal direction | From final target down to dependencies | From base cases up to target state |
+| Computed states | Usually only states actually visited | Usually fills a domain of states in order |
+| Call stack | Can be deep, e.g., `O(n)` for Fibonacci | Usually no recursion needed |
+| Memory layout | Cache keyed by state | Table/rolling array ordered by dependencies |
+| Common pitfalls | Missing parameters in key, misusing "uncomputed" sentinel | Wrong iteration order, overwriting needed states |
+| Best suited for | Natural recursive structure, sparse reachable states | Clear dependencies, easily enumerated domain |
 
-Không có cách nào mặc định tốt hơn trong mọi bài toán. Khi nhiều trạng thái không bao giờ được thăm từ mục tiêu, top-down có thể tiết kiệm tính toán; khi cần hạn chế stack hoặc phụ thuộc theo lớp, bottom-up có thể thuận lợi hơn.
+Neither approach is universally better for all problems. When many states are never visited from the goal, top-down can save work; when you want to bound stack depth or iterate layer by layer, bottom-up can be advantageous.
 
-## 9. Ví dụ Java 17+ hoàn chỉnh
+## 9. Complete Java 17+ Example
 
-Chương trình độc lập sau gồm:
+The standalone program below includes:
 
-- Merge sort tạo **mảng mới**, hai lời gọi trên các đoạn **không giao nhau**, trộn từng đoạn bằng một mảng tạm chung trong thực thi tuần tự.
-- Fibonacci đệ quy trực tiếp, đếm số lượt gọi.
-- Fibonacci có memoization, đếm số lượt gọi helper và số trạng thái thực sự tính mới.
-- Fibonacci bottom-up với **hai biến**.
-- Giới hạn giá trị n để không tràn long; đầu vào âm gây IllegalArgumentException.
+- Merge sort returning a **new array**, making two calls on **disjoint** ranges, merging each range using one shared temporary array in sequential execution.
+- Direct recursive Fibonacci, counting total calls.
+- Memoized Fibonacci, counting helper calls and freshly computed states.
+- Bottom-up Fibonacci using **two variables**.
+- Bounds on `n` to prevent `long` overflow; negative inputs throw `IllegalArgumentException`.
 
-Lưu đúng tệp **IndependentVsOverlapping.java**:
+Save cleanly as **`IndependentVsOverlapping.java`**:
 
 ~~~java
 import java.util.Arrays;
@@ -393,14 +393,14 @@ public final class IndependentVsOverlapping {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac IndependentVsOverlapping.java
 java IndependentVsOverlapping
 ~~~
 
-Stdout dự kiến chính xác:
+Exact expected stdout:
 
 ~~~text
 Input: [8, 3, 5, 3, 9, 1]
@@ -412,142 +412,142 @@ Rolling F(50)=12586269025
 Empty merge: []
 ~~~
 
-Các số đếm là **theo đúng cách cài đặt này**: phiên bản memo gọi F(0)/F(1) trực tiếp mà không điền cache cho hai trạng thái cơ sở; `computed` đếm các trạng thái F(2) tới F(10). Đừng đọc “19 lời gọi” thành “19 trạng thái phân biệt”: trạng thái riêng chỉ có 11 giá trị F(0)..F(10).
+These counts reflect **this exact implementation**: the memoized version handles `F(0)`/`F(1)` directly without populating the cache for those two base states; `computed` counts states `F(2)` through `F(10)`. Do not misread "19 calls" as "19 distinct states": there are only 11 distinct states `F(0)..F(10)`.
 
-F(92)=7.540.113.804.746.346.429 vẫn chứa vừa kiểu long có dấu, còn F(93) thì không. Bản memo/rolling giới hạn n≤92. Bản đệ quy ngây thơ giới hạn n≤40 để tránh vô tình chạy công việc cấp số mũ rất lâu. Muốn tính số Fibonacci lớn hơn có thể dùng BigInteger nhưng phải phân tích thêm chi phí cộng các số ngày càng dài.
+`F(92) = 7,540,113,804,746,346,429` still fits in a signed `long`, while `F(93)` overflows. The memo/rolling versions cap `n ≤ 92`. The naive recursive version caps `n ≤ 40` to avoid accidentally running exponential work for too long. Computing larger Fibonacci numbers can use `BigInteger`, though you must also account for the cost of adding increasingly long integers.
 
-## 10. Chứng minh tính đúng của các thuật toán
+## 10. Proving Algorithm Correctness
 
-### 10.1. Merge sort
+### 10.1. Merge Sort
 
-**Cơ sở:** một đoạn 0 hoặc 1 phần tử đã có thứ tự.
+**Base case:** a range of 0 or 1 element is already sorted.
 
-**Bước quy nạp:** giả sử mọi lời gọi trên đoạn ngắn hơn đều sắp xếp đúng. Khi đoạn dài ít nhất 2 được chia tại mid, hai nửa có độ dài nhỏ hơn và rời nhau. Theo giả thiết quy nạp, sau hai lời gọi, mỗi nửa đã tăng không giảm. Khi trộn, chọn giá trị nhỏ hơn ở đầu hai nửa còn lại, nên mỗi phần tử ghi vào vùng output là nhỏ nhất trong các phần tử chưa trộn. Khi một nửa hết, chép phần còn lại của nửa kia. Kết quả tăng không giảm và giữ đủ các phần tử ban đầu.
+**Inductive step:** assume all calls on shorter ranges sort correctly. When a range of length at least 2 is split at `mid`, the two halves are strictly shorter and disjoint. By the inductive hypothesis, after both recursive calls, each half is non-decreasing. During merging, picking the smaller value at the heads of the remaining halves ensures every element written to the output region is the minimum among unmerged elements. When one half finishes, the remainder of the other is copied. The result is non-decreasing and preserves all original elements. On equal head values, this example prefers the left side (`<=`), matching stable merging when records carry keys; for plain `int`s, stability is not observable by value.
 
-Mỗi lần tách giảm độ dài, và phép trộn đưa các con trỏ tiến về phía phải, nên thuật toán kết thúc. Khi hai giá trị ở đầu bằng nhau, bản ví dụ chọn bên trái trước (dấu `<=`), phù hợp với nguyên tắc trộn ổn định khi dữ liệu là bản ghi có nhãn; với int đơn thuần, tính ổn định không quan sát được bằng giá trị.
+Each split reduces length and merging advances pointers rightward, so the algorithm terminates.
 
-### 10.2. Fibonacci có memoization
+### 10.2. Memoized Fibonacci
 
-**Cơ sở:** F(0)=0, F(1)=1.
+**Base case:** `F(0) = 0`, `F(1) = 1`.
 
-**Bước quy nạp:** giả sử lời gọi với số nhỏ hơn n đều đúng. Nếu F(n) chưa được lưu, chương trình tính đúng F(n−1) và F(n−2), cộng ra F(n), lưu vào memo[n]. Nếu F(n) đã được lưu, giá trị ấy từng được tính đúng nên dùng lại vẫn đúng. Mọi lời gọi chưa có kết quả giảm n và cuối cùng chạm cơ sở.
+**Inductive step:** assume calls for numbers smaller than `n` are correct. If `F(n)` has not been cached yet, the program computes `F(n − 1)` and `F(n − 2)` correctly, adds them to get `F(n)`, and stores it in `memo[n]`. If `F(n)` was already cached, that value was previously computed correctly, so reusing it remains correct. Every uncached call decreases `n` and eventually hits a base case.
 
-Chứng minh dựa vào tính xác định của F(n) theo **chỉ n**. Nếu hàm cần thêm tham số, dữ liệu thay đổi hoặc hiệu ứng bên ngoài, cache chỉ theo n không còn được bảo đảm đúng.
+This proof relies on `F(n)` being deterministic given **only `n`**. If a function depends on extra parameters, mutable data, or external side effects, caching solely by `n` is no longer guaranteed correct.
 
-### 10.3. Fibonacci rolling
+### 10.3. Rolling Fibonacci
 
-Trước vòng lặp, previous=F(0), current=F(1). Sau bước i≥2, next=F(i−2)+F(i−1)=F(i); gán previous=current và current=next khôi phục bất biến previous=F(i−1), current=F(i). Khi i=n hoàn thành, current là F(n). Vòng lặp hữu hạn nên kết thúc.
+Before the loop, `previous = F(0)`, `current = F(1)`. After step `i ≥ 2`, `next = F(i − 2) + F(i − 1) = F(i)`; assigning `previous = current` and `current = next` restores the invariant `previous = F(i − 1)`, `current = F(i)`. When `i = n` finishes, `current` equals `F(n)`. The loop is finite, so it terminates.
 
-## 11. Bảng so sánh chi phí
+## 11. Cost Comparison Table
 
-| Cách làm | Số trạng thái hoặc lời gọi | Thời gian | Bộ nhớ phụ | Giải thích |
+| Approach | States or Calls | Time | Auxiliary Space | Explanation |
 | --- | --- | --- | --- | --- |
-| Merge sort n≥2 | 2n−1 lời gọi với n≥1; khoảng riêng | Θ(n log n) | Θ(n) cho bản sao và scratch | Có bước merge ở mỗi tầng |
-| Fibonacci đệ quy thuần | Θ(φ^n) lời gọi | Θ(φ^n) | O(n) stack | Tính trùng nhiều F(k) |
-| Fibonacci memo | O(n) trạng thái phân biệt | Θ(n) | Θ(n) bảng và stack | Tính mới mỗi F(k) một lần |
-| Fibonacci tabulation mảng | n+1 ô trạng thái | Θ(n) | Θ(n) | Duyệt trạng thái theo phụ thuộc |
-| Fibonacci rolling | Không lưu cả bảng | Θ(n) | Θ(1) | Chỉ cần hai giá trị trước |
+| Merge sort `n ≥ 2` | `2n − 1` calls for `n ≥ 1`; disjoint ranges | `Θ(n log n)` | `Θ(n)` for copy and scratch | Merge step at every level |
+| Naive recursive Fibonacci | `Θ(φ^n)` calls | `Θ(φ^n)` | `O(n)` stack | Recomputes many `F(k)` |
+| Memoized Fibonacci | `O(n)` distinct states | `Θ(n)` | `Θ(n)` table and stack | Computes each `F(k)` once |
+| Array-tabulated Fibonacci | `n + 1` state cells | `Θ(n)` | `Θ(n)` | Evaluates states in dependency order |
+| Rolling Fibonacci | Does not store full table | `Θ(n)` | `Θ(1)` | Only needs previous two values |
 
-Bảng dùng mô hình **phép cộng số nguyên có chi phí O(1)** trong giới hạn không tràn. Nếu dùng số nguyên độ chính xác tùy ý với n rất lớn, chi phí các phép cộng phụ thuộc độ dài bit và cần phân tích lại.
+This table assumes **`O(1)` integer addition** within non-overflowing bounds. If using arbitrary-precision integers for very large `n`, addition cost depends on bit length and must be re-analyzed.
 
-Số trạng thái ≠ số lời gọi ≠ tổng thời gian. Merge sort có số lời gọi tuyến tính nhưng mỗi cấp phải trộn; Fibonacci ngây thơ có số lời gọi cấp số mũ nhưng mỗi lời gọi chỉ làm một vài phép cộng. Memoization giảm số lần tính mới, không tự làm mọi bài toán thành O(n).
+Number of states ≠ number of calls ≠ total time. Merge sort makes a linear number of calls yet must merge at every level; naive Fibonacci makes an exponential number of calls yet each call only performs a few additions. Memoization reduces recomputations; it does not automatically make every problem `O(n)`.
 
-## 12. Ví dụ khác về chồng lặp
+## 12. More Examples of Overlapping Subproblems
 
-### 12.1. Đếm đường đi trong lưới
+### 12.1. Counting Paths on a Grid
 
-Cho lưới R×C, chỉ đi sang phải hoặc xuống. Gọi ways(r,c) là số đường từ ô (r,c) tới đích với lưới và đích giữ nguyên:
+Given an `R × C` grid where you can only move right or down, let `ways(r, c)` be the number of paths from cell `(r, c)` to the destination with the grid and target fixed:
 
 ~~~text
 ways(r,c) = ways(r+1,c) + ways(r,c+1)
 ~~~
 
-Một ô có thể được đi tới từ nhiều nhánh của cây đệ quy. Số cách đi tiếp từ **cùng ô** là cùng trạng thái, nên có thể cache bằng cặp (r,c). Với mỗi ô tính một lần và xử lý O(1) chuyển tiếp, thời gian O(RC), bộ nhớ bảng O(RC). Phải định nghĩa đúng trường hợp cơ sở, biên ngoài lưới, vật cản và các hạn chế đường đi; nếu ô đích hoặc vật cản thay đổi, cache cũ có thể không còn đúng.
+A cell can be reached from multiple branches of the recursion tree. The number of paths onward from the **same cell** is the same state, so it can be cached by `(r, c)`. Computing each cell once with `O(1)` transitions gives `O(RC)` time and `O(RC)` table space. Base cases, out-of-bounds edges, obstacles, and path constraints must be defined properly; if the target cell or obstacles change, the old cache may become invalid.
 
-### 12.2. Knapsack 0/1
+### 12.2. 0/1 Knapsack
 
-Gọi best(i, capacity) là giá trị tối ưu khi chỉ còn các vật phẩm từ i trở đi, với dung lượng còn lại capacity. Một nhánh chọn vật phẩm và một nhánh bỏ vật phẩm có thể **gặp lại đúng cặp (i, capacity)** theo các con đường khác nhau. Khi có n vật phẩm, W là dung lượng nguyên và mỗi trạng thái có số chuyển tiếp hằng số, DP chuẩn có O(nW) trạng thái/thời gian giả đa thức, bộ nhớ O(nW) nếu lưu toàn bộ bảng.
+Let `best(i, capacity)` be the optimal value when considering items from index `i` onward with remaining capacity `capacity`. One branch taking an item and another skipping an item can **reach the exact same `(i, capacity)` pair** along different paths. With `n` items, integer capacity `W`, and constant transitions per state, standard DP has `O(nW)` states and pseudo-polynomial time, and `O(nW)` space if storing the full table.
 
-Cache chỉ theo i là **sai** vì cùng i nhưng dung lượng khác nhau có thể có kết quả khác nhau. Không phải mọi bộ dữ liệu đều khiến các nhánh chồng lặp đáng kể; điều đó phụ thuộc các trạng thái thực tế được thăm.
+Caching solely by `i` is **wrong** because the same `i` with different remaining capacities yields different results. Not every dataset causes heavy overlap across branches; it depends on which states are actually visited.
 
-### 12.3. Matrix-chain multiplication
+### 12.3. Matrix-Chain Multiplication
 
-Bài toán tìm cách đặt ngoặc nhân n ma trận với ít phép nhân vô hướng nhất thường dùng trạng thái m(i,j): chi phí tối ưu để nhân các ma trận từ i tới j. Khi thử các điểm tách k, nhiều phương án phụ thuộc các **đoạn (i,j) giống nhau**. Chia để trị thuần túy sẽ tính lại nhiều đoạn; DP giải mỗi trạng thái đoạn một lần.
+Finding how to parenthesize multiplying `n` matrices with the fewest scalar multiplications commonly uses the state `m(i, j)`: the optimal cost to multiply matrices `i` through `j`. When trying split points `k`, many choices depend on the **same sub-intervals `(i, j)`**. Pure divide and conquer would recompute many intervals; DP solves each interval state once.
 
-Với n ma trận, có O(n²) đoạn và mỗi đoạn có thể thử O(n) điểm tách, nên thời gian chuẩn O(n³), bộ nhớ O(n²). Đây là ví dụ công thức *chia bài toán* nhưng các trạng thái *chồng lặp qua nhiều phương án*, cần phân biệt với Merge sort có một cách tách cố định cho mỗi đoạn.
+With `n` matrices, there are `O(n²)` intervals and each interval tries up to `O(n)` split points, yielding standard `O(n³)` time and `O(n²)` space. This is an example where the recurrence *splits the problem* yet states *overlap across choices*, distinct from Merge sort which has one fixed split per range.
 
-## 13. Cách chọn lời giải và các lỗi thường gặp
+## 13. Choosing a Solution and Common Mistakes
 
-Quy trình thực hành:
+Practical workflow:
 
-1. **Viết định nghĩa trạng thái chính xác.** Những tham số nào quyết định kết quả? Có dữ liệu ngoài nào phải cố định?
-2. **Vẽ cây lời gọi cho n nhỏ.** Ghi trạng thái trên từng nút, không chỉ giá trị của phần tử.
-3. **Nhận ra trạng thái lặp.** Hai nhánh có gọi lại đúng bài toán S hay chỉ xử lý hai vùng khác nhau?
-4. **Viết truy hồi và trường hợp cơ sở.** Mọi cạnh phụ thuộc có tiến tới trạng thái nhỏ hơn hoặc một thứ tự tính hợp lệ không?
-5. **Đếm trạng thái và chuyển tiếp.** Tổng thời gian DP thường là tổng công việc của các trạng thái được xử lý, không chỉ “bao nhiêu tầng đệ quy”.
-6. **Chọn memoization hay tabulation.** Cân nhắc số trạng thái được thăm, khả năng liệt kê bảng, stack và bộ nhớ.
-7. **Tối ưu nếu có thể.** Từ một bảng n ô xuống hai biến chỉ hợp lệ khi công thức không còn cần các trạng thái cũ hơn.
-8. **Kiểm thử tính đúng trước khi đo tốc độ.** Các thuật toán so sánh phải trả kết quả tương đương trên cùng miền đầu vào.
+1. **Write the exact state definition.** Which parameters determine the outcome? What external data must stay fixed?
+2. **Draw the call tree for small `n`.** Label nodes with states, not just element values.
+3. **Spot repeated states.** Do two branches invoke the exact same subproblem `S` or merely process different regions?
+4. **Write the recurrence and base cases.** Does every dependency edge move to a smaller state or follow a valid evaluation order?
+5. **Count states and transitions.** Total DP time is usually the sum of work across processed states, not just "recursion depth".
+6. **Choose memoization or tabulation.** Weigh visited state count, table enumeration, stack depth, and memory.
+7. **Optimize if possible.** Collapsing an `n`-cell table into two variables is valid only when older states are no longer needed by the recurrence.
+8. **Test correctness before benchmarking.** Alternative algorithms must agree on the same input domain.
 
-Những lỗi hay xảy ra:
+Common pitfalls:
 
-- **Có hai lời gọi đệ quy → mặc định chồng lặp.** Sai với Merge sort: hai nửa là phạm vi khác nhau.
-- **Hai đoạn có giá trị giống nhau → dùng cùng khóa cache.** Sai nếu trạng thái thực tế bao gồm vị trí hoặc ngữ cảnh khác.
-- **Memoization luôn thành O(n).** Sai: số trạng thái có thể là O(n²), O(nW), thậm chí quá lớn để lưu.
-- **Lưu cache theo khóa thiếu tham số.** Ví dụ knapsack không được bỏ remainingCapacity.
-- **Cho rằng bài toán con độc lập không cần kết hợp.** Merge sort vẫn trả chi phí Θ(n) cho từng bước trộn ở cấp cha.
-- **Bỏ qua tính hợp lệ của cache.** Dữ liệu sửa giữa chừng hoặc hàm có tác động phụ có thể làm kết quả lưu sai.
-- **Quên ngăn xếp và mảng phụ.** Memo Fibonacci cần cả bảng và stack; Merge sort cần scratch.
-- **Cho rằng chia để trị luôn O(log n) độ sâu.** Phân chia mất cân bằng có thể tạo độ sâu O(n).
-- **Đo Fibonacci ngây thơ với n quá lớn.** Số lời gọi tăng nhanh; cần giới hạn n và dùng DP khi phù hợp.
-- **Nhầm số lần vào helper với số lần tính mới.** Cache hit vẫn là một lần gọi nhưng không giải lại cả cây.
-- **Không phân biệt bài toán tối ưu với đếm cách.** Khái niệm “cấu trúc con tối ưu” quan trọng cho DP tối ưu; với bài toán đếm, cần truy hồi đếm đúng mà không nhất thiết dùng thuật ngữ tối ưu.
-- **Để đệ quy có chu trình không xử lý.** Memoization thuần không tự sửa công thức không có điều kiện dừng.
+- **Two recursive calls → assume overlap.** False for Merge sort: the two halves are distinct ranges.
+- **Two ranges hold equal values → share the same cache key.** False if the true state includes position or other context.
+- **Memoization always yields `O(n)`.** False: state count can be `O(n²)`, `O(nW)`, or too large to store.
+- **Caching with missing key parameters.** For example, knapsack cannot omit `remainingCapacity`.
+- **Assuming independent subproblems need no combine step.** Merge sort still pays `Θ(n)` at each parent merge.
+- **Ignoring cache validity.** Mutating data mid-run or having side effects can make cached values stale.
+- **Forgetting stack and auxiliary arrays.** Memoized Fibonacci needs both table and stack; Merge sort needs `scratch`.
+- **Assuming divide and conquer always has `O(log n)` depth.** Unbalanced splits can reach `O(n)` depth.
+- **Benchmarking naive Fibonacci on too large `n`.** Call counts explode; bound `n` and switch to DP where appropriate.
+- **Confusing helper call count with newly computed states.** A cache hit is still a function call, just without expanding the subtree.
+- **Confusing optimization problems with counting problems.** "Optimal substructure" matters for optimization DP; counting problems need a sound counting recurrence without forcing optimization terminology.
+- **Leaving cyclic recursion unhandled.** Plain memoization does not fix a recurrence lacking termination conditions.
 
-## 14. Kế hoạch kiểm thử và bài tập
+## 14. Test Plan and Exercises
 
-### Kiểm thử bắt buộc
+### Required Tests
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Result |
 | --- | --- |
-| Merge sort [8,3,5,3,9,1] | [1,3,3,5,8,9] |
-| Merge sort [] | [] |
-| Merge sort [5] | [5] |
-| Merge sort [-3,2,0,-3] | [-3,-3,0,2] |
-| Merge sort input null | NullPointerException |
-| Merge sort | Không sửa đầu vào |
-| Fibonacci F(0), F(1) | 0 và 1 |
-| Fibonacci F(10) | 55 với cả ba cách |
-| Fibonacci F(50) | 12586269025 với memo/rolling |
-| Fibonacci F(92) | 7540113804746346429 với long |
-| Fibonacci n âm | IllegalArgumentException |
-| Fibonacci n>40 ở bản naive | IllegalArgumentException |
-| Fibonacci n>92 ở bản memo/rolling | IllegalArgumentException |
-| Thống kê F(10) ở ví dụ | naive 177 calls; memo 19 calls và computed 9 |
+| Merge sort `[8,3,5,3,9,1]` | `[1,3,3,5,8,9]` |
+| Merge sort `[]` | `[]` |
+| Merge sort `[5]` | `[5]` |
+| Merge sort `[-3,2,0,-3]` | `[-3,-3,0,2]` |
+| Merge sort `null` input | `NullPointerException` |
+| Merge sort | Leaves input unchanged |
+| Fibonacci `F(0)`, `F(1)` | `0` and `1` |
+| Fibonacci `F(10)` | `55` across all three methods |
+| Fibonacci `F(50)` | `12586269025` with memo/rolling |
+| Fibonacci `F(92)` | `7540113804746346429` with `long` |
+| Fibonacci negative `n` | `IllegalArgumentException` |
+| Fibonacci `n > 40` in naive version | `IllegalArgumentException` |
+| Fibonacci `n > 92` in memo/rolling versions | `IllegalArgumentException` |
+| `F(10)` stats in example | naive `177` calls; memo `19` calls and `9` computed |
 
-Với Merge sort, sinh các mảng nhỏ chứa số âm/dương/trùng và so sánh với `Arrays.sort` trên một bản sao; đối chiếu mảng gốc không thay đổi. Với Fibonacci, kiểm tra memo và rolling cho n=0..92; chỉ kiểm tra naive cho n nhỏ để tránh công việc cấp số mũ.
+For Merge sort, generate small arrays with negatives, positives, and duplicates and compare against `Arrays.sort` on a copy; verify the original array is untouched. For Fibonacci, test memo and rolling for `n = 0..92`; only test naive on small `n` to avoid exponential work.
 
-### Câu hỏi tự luyện
+### Practice Questions
 
-1. Với n=8, Merge sort tạo bao nhiêu nút/lời gọi khi mỗi đoạn dài ít nhất 2 đều chia hai? Các nửa ở mỗi nút có giao nhau không?
-2. Vẽ cây F(6); đánh dấu những trạng thái F(k) xuất hiện nhiều lần. Có bao nhiêu **giá trị trạng thái khác nhau**, so với tổng số lời gọi?
-3. Nếu Fibonacci memo chỉ lưu n chẵn, còn n lẻ luôn tính lại, điều gì xảy ra với tổng công việc?
-4. Khi chỉ cần F(n), vì sao có thể giảm bảng DP xuống hai biến? Trường hợp nào muốn truy vết toàn bộ dãy F(0)..F(n) thì không thể chỉ trả hai biến như vậy?
-5. Với knapsack, vì sao cache best(i) là không đủ? Hãy cho hai lời gọi có cùng i nhưng dung lượng khác nhau.
-6. Với Matrix-chain multiplication, vì sao công thức trông giống chia để trị nhưng vẫn cần lưu các trạng thái m(i,j) để tránh trùng lặp?
+1. For `n = 8`, how many nodes/calls does Merge sort generate when every range of length ≥ 2 splits in two? Do the halves at any node overlap?
+2. Draw the `F(6)` call tree; mark states `F(k)` that appear multiple times. How many **distinct state values** exist compared to the total number of calls?
+3. If memoized Fibonacci only caches even `n` while always recomputing odd `n`, what happens to total work?
+4. When you only need `F(n)`, why can the DP table be reduced to two variables? When needing to reconstruct the entire sequence `F(0)..F(n)`, why can you not return just two variables?
+5. For knapsack, why is caching `best(i)` insufficient? Give two calls with the same `i` but different capacities.
+6. For Matrix-chain multiplication, why does the recurrence look like divide and conquer yet still require storing `m(i, j)` states to avoid duplicate work?
 
-## 15. Checklist tổng kết
+## 15. Summary Checklist
 
-- [ ] Đã định nghĩa **trạng thái bài toán con** bằng đủ tham số?
-- [ ] Đã phân biệt **các đoạn rời nhau** với **trạng thái thực sự chồng lặp**?
-- [ ] Có nhiều nhánh cần tính lại cùng một kết quả không?
-- [ ] Đã viết công thức truy hồi, cơ sở và chứng minh tính kết thúc?
-- [ ] Với chia để trị, đã tính cả chi phí **kết hợp** ở cấp cha?
-- [ ] Nếu memoize, khóa cache đủ thông tin và kết quả ổn định theo khóa?
-- [ ] Nếu tabulate, thứ tự tính tuân theo quan hệ phụ thuộc?
-- [ ] Đã đếm số trạng thái và công việc mỗi trạng thái?
-- [ ] Đã tính đầy đủ bộ nhớ phụ gồm cache, scratch và stack?
-- [ ] Đã bảo vệ chương trình trước input không hợp lệ và tràn số?
-- [ ] Đã kiểm thử tính đúng trên đầu vào nhỏ trước khi đo hiệu năng?
+- [ ] Defined the **subproblem state** with all sufficient parameters?
+- [ ] Distinguished **disjoint ranges** from **truly overlapping states**?
+- [ ] Do multiple branches recompute the exact same result?
+- [ ] Written the recurrence, base cases, and termination proof?
+- [ ] For divide and conquer, included the **combine** cost at parent levels?
+- [ ] If memoizing, does the cache key carry all necessary info and stay deterministic per key?
+- [ ] If tabulating, does evaluation order respect all dependencies?
+- [ ] Counted both the number of states and the work per state?
+- [ ] Accounted for all auxiliary memory including cache, scratch arrays, and stack?
+- [ ] Guarded against invalid inputs and numeric overflow?
+- [ ] Tested correctness on small inputs before measuring performance?
 
-**Kết luận:** bài toán con độc lập thường nên giải trực tiếp rồi kết hợp, như hai đoạn rời nhau của Merge sort. Bài toán con chồng lặp cần nhận diện theo **cùng trạng thái toán học**, như F(k) trong nhiều nhánh Fibonacci; khi ấy memoization hoặc tabulation có thể tránh tính lại. Điều quyết định lựa chọn không phải số lời gọi con tại mỗi nút, mà là **số trạng thái duy nhất, quan hệ phụ thuộc, chi phí xử lý từng trạng thái và bộ nhớ cần dùng**.
+**Conclusion:** independent subproblems are usually best solved directly and combined, like the disjoint ranges of Merge sort. Overlapping subproblems must be recognized by **identical mathematical state**, like `F(k)` across Fibonacci branches; in those cases memoization or tabulation prevents recomputation. What drives the choice is not the branching factor at each node, but **the number of distinct states, dependency structure, work per state, and memory budget**.

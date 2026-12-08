@@ -1,41 +1,41 @@
-# Service worker độc hại: phân tích sự cố và khôi phục an toàn
+# Malicious Service Worker: Incident Analysis and Safe Recovery
 
-Service worker là một script chạy trong background của browser, có thể điều phối request của các trang thuộc phạm vi kiểm soát, phục vụ nội dung từ cache và xử lý sự kiện như push hoặc background sync. Cơ chế này hỗ trợ ứng dụng web hoạt động offline và cải thiện hiệu năng. Nếu service worker bị thay thế bằng mã độc, browser có thể tiếp tục sử dụng logic độc hại ngay cả sau khi server đã được sửa.
+A service worker is a script running in the browser background that can intercept requests from pages within its scope, serve content from cache, and handle events such as push or background sync. This mechanism enables offline web applications and improves performance. If a service worker is replaced with malicious code, browsers can continue executing the malicious logic even after the server has been fixed.
 
-Case study này mô phỏng sự cố một service worker trên cổng khách hàng bị thay đổi sau một lần triển khai frontend. Worker mới kiểm soát các trang trong scope của ứng dụng, trả về nội dung đã bị sửa từ Cache Storage và quan sát một số request của người dùng. Nhóm ứng phó phải xác định worker nào đang kiểm soát browser, bảo toàn bằng chứng, ngăn mã độc tiếp tục được phân phối, thu hồi credential có khả năng bị lộ, làm sạch trạng thái browser và xác minh bản worker hợp lệ đã hoạt động.
+This case study simulates an incident where a service worker on a customer portal is modified following a frontend deployment. The new worker controls pages within the app's scope, returns altered content from Cache Storage, and observes certain user requests. The response team must identify which worker controls the browser, preserve evidence, stop further distribution of malicious code, revoke potentially exposed credentials, clean browser state, and verify that the clean worker is active.
 
-Bài học đặt sự cố trong bối cảnh bảo mật browser: origin, cookie, Same-Origin Policy, CSP, cache, XSS, pipeline phát hành và quyền của service worker. Các bước thực hành chỉ dùng môi trường lab hoặc hệ thống bạn được phép kiểm thử.
+The lesson situates the incident within browser security concepts: origins, cookies, Same-Origin Policy, CSP, caching, XSS, release pipelines, and service worker capabilities. Hands-on steps must be performed strictly in lab environments or authorized test systems.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích service worker, registration, scope, lifecycle và client control.
-- Nhận diện cách một worker độc hại có thể tác động tới trang và request.
-- Phân biệt service worker độc hại với extension, XSS và nội dung cache cũ.
-- Xác định registration, script URL, scope, trạng thái và các client bị kiểm soát.
-- Thu thập bằng chứng trước khi unregister hoặc xóa cache.
-- Containment từ server, CDN, deployment pipeline và browser.
-- Đánh giá token, session và dữ liệu có thể đã bị truy cập.
-- Xử lý Cache Storage, IndexedDB, push subscription và background sync.
-- Khôi phục worker sạch mà không để browser tiếp tục tải bản độc hại.
-- Thiết kế kiểm soát triển khai, CSP, cache header và giám sát để ngăn tái diễn.
+- Explain service workers, registrations, scope, lifecycle, and client control.
+- Identify how a malicious worker can impact pages and requests.
+- Distinguish a malicious service worker from browser extensions, XSS, and stale cached content.
+- Inspect registrations, script URLs, scopes, states, and controlled clients.
+- Preserve evidence prior to unregistering or clearing caches.
+- Execute containment across servers, CDNs, deployment pipelines, and browsers.
+- Assess tokens, sessions, and data that may have been accessed.
+- Clean Cache Storage, IndexedDB, push subscriptions, and background sync state.
+- Restore a clean worker without leaving browsers loading malicious versions.
+- Design deployment controls, CSP, cache headers, and monitoring to prevent recurrence.
 
-## 1. Bối cảnh case study
+## 1. Case study context
 
-Một doanh nghiệp vận hành cổng khách hàng tại `https://portal.example.test`. Ứng dụng dùng service worker ở đường dẫn `/app/sw.js` với scope `/app/` để cache shell ứng dụng, ảnh, stylesheet và một số response phục vụ chế độ offline.
+An organization operates a customer portal at `https://portal.example.test`. The app uses a service worker at `/app/sw.js` with scope `/app/` to cache the app shell, images, stylesheets, and certain offline responses.
 
-Sau một lần phát hành frontend, đội hỗ trợ nhận được nhiều báo cáo:
+After a frontend release, the support team receives multiple reports:
 
-- Một số người dùng thấy biểu mẫu đăng nhập có nội dung và giao diện khác thường.
-- Một số trang tiếp tục hiển thị JavaScript cũ dù CDN đã được cập nhật.
-- DevTools cho thấy request tới `/app/` được trả từ service worker.
-- Một vài người dùng báo tài khoản có hoạt động không do họ thực hiện.
-- Browser trên thiết bị đã đóng mở lại vẫn tải nội dung bất thường.
+- Some users see a login form with unusual text and styling.
+- Certain pages keep loading old JavaScript even though the CDN was updated.
+- DevTools shows requests to `/app/` are fulfilled by a service worker.
+- A few users report unauthorized account activity.
+- Browsers closed and reopened on devices still load abnormal content.
 
-Điều tra ban đầu cho thấy registration đang hoạt động tại scope `/app/`, nhưng script URL và nội dung script không khớp artifact của release đã phê duyệt. Cache Storage chứa một số entry không thuộc danh sách cache của ứng dụng. Nhóm ứng phó nghi ngờ worker đã bị thay thế thông qua pipeline frontend bị xâm nhập hoặc một script cùng origin có quyền đăng ký worker.
+Initial investigation shows an active registration at scope `/app/`, but the script URL and contents do not match the approved release artifact. Cache Storage contains entries outside the application's expected cache list. The response team suspects the worker was replaced via a compromised frontend pipeline or a same-origin script authorized to register a worker.
 
-### 1.1 Kiến trúc trước sự cố
+### 1.1 Pre-incident architecture
 
 ~~~text
 Browser
@@ -56,38 +56,38 @@ https://portal.example.test
         +-- offline fallback
 ~~~
 
-Trang trong scope có thể được service worker kiểm soát sau khi registration được kích hoạt và client nhận quyền control. Khi một client đã được kiểm soát, worker có thể nhận các sự kiện fetch từ client đó và quyết định trả response từ network, cache hoặc logic fallback.
+Pages inside the scope come under the service worker's control once the registration activates and clients are claimed or navigated. Once controlled, the worker receives fetch events from those clients and decides whether to return responses from network, cache, or fallback logic.
 
-### 1.2 Giả thuyết sự cố
+### 1.2 Incident hypotheses
 
-Nhóm đưa ra các giả thuyết cần kiểm chứng:
+The team formulates hypotheses to verify:
 
-1. Pipeline hoặc tài khoản triển khai bị xâm nhập, khiến file worker bị thay đổi.
-2. Một lỗ hổng XSS hoặc script bên thứ ba chạy cùng origin đã đăng ký worker ngoài dự kiến.
-3. File worker hợp lệ bị thay thế tại CDN, static hosting hoặc object storage.
-4. Một worker cũ vẫn hoạt động và tiếp tục phục vụ cache cũ sau khi server đã phát hành bản sửa.
-5. Extension hoặc phần mềm trên endpoint can thiệp vào trang, khiến hiện tượng bị nhầm là service worker độc hại.
+1. Deployment pipeline or deploy credentials were compromised, altering the worker file.
+2. An XSS vulnerability or third-party same-origin script registered an unexpected worker.
+3. The legitimate worker file was replaced on the CDN, static hosting, or object storage.
+4. An older worker remained active and continued serving stale caches after a server release.
+5. An endpoint browser extension or software injected into pages, mimicking a malicious service worker.
 
-Không kết luận nguyên nhân chỉ từ việc thấy nội dung cũ hoặc request có nhãn “from ServiceWorker”. Cần đối chiếu registration, script thực tế, release artifact và log phân phối.
+Never conclude root cause solely from seeing stale content or requests marked "from ServiceWorker." Cross-check registrations, live script content, release artifacts, and distribution logs.
 
-## 2. Service worker hoạt động như thế nào?
+## 2. How service workers operate
 
-Service worker là một loại Web Worker gắn với một origin và một scope. Nó chạy trong môi trường riêng, không có quyền truy cập trực tiếp vào DOM của trang, nhưng có thể giao tiếp với các client qua message và xử lý những sự kiện được browser gửi tới.
+A service worker is a type of Web Worker bound to an origin and a scope. It runs in an isolated global context without direct access to page DOM, yet communicates with clients via messages and handles browser-dispatched events.
 
-Service worker thường được dùng cho:
+Service workers are commonly used to:
 
-- Intercept request từ các client đang được kiểm soát.
-- Cache tài nguyên và response.
-- Trả nội dung offline.
-- Nhận push event.
-- Xử lý background sync khi browser hỗ trợ.
-- Quản lý trải nghiệm cài đặt ứng dụng web.
+- Intercept requests from controlled clients.
+- Cache assets and responses.
+- Serve offline content.
+- Receive push events.
+- Process background sync where supported.
+- Manage web app installation experiences.
 
-Service worker yêu cầu secure context, thông thường là HTTPS. `localhost` được browser xem là secure context cho mục đích phát triển. Script đăng ký phải cùng origin với document đăng ký.
+Service workers require a secure context, typically HTTPS (`localhost` is treated as a secure context for development). The registered script must be same-origin with the registering document.
 
-### 2.1 Registration và scope
+### 2.1 Registration and scope
 
-Trang đăng ký worker:
+Page registering the worker:
 
 ~~~javascript
 navigator.serviceWorker.register("/app/sw.js", {
@@ -95,37 +95,37 @@ navigator.serviceWorker.register("/app/sw.js", {
 });
 ~~~
 
-Registration liên kết một script URL với một scope. Scope xác định các document URL có thể được worker kiểm soát. Mặc định scope thường dựa trên thư mục chứa script; tùy chọn `scope` có thể thu hẹp phạm vi đó.
+A registration associates a script URL with a scope. Scope defines which document URLs the worker can control. By default, scope is bounded by the script's directory; the `scope` option can narrow that scope.
 
-Response của script có thể dùng header `Service-Worker-Allowed` để cho phép scope rộng hơn thư mục mặc định. Vì vậy, cần kiểm tra cả URL script, scope được yêu cầu và header server trả về.
+The script response can include the `Service-Worker-Allowed` header to allow a broader scope than the default directory. Inspect the script URL, requested scope, and server-returned headers together.
 
-Ví dụ:
+Example:
 
 ~~~http
 Service-Worker-Allowed: /
 ~~~
 
-Header này có thể cho phép script ở `/app/sw.js` đăng ký scope rộng hơn `/app/`, trong trường hợp ứng dụng chủ động thiết kế như vậy. Nếu header bị thêm ngoài dự kiến, phạm vi kiểm soát có thể lớn hơn dự định.
+This header allows a script at `/app/sw.js` to register a broader scope than `/app/` when intentionally designed. If added unexpectedly, control can extend farther than intended.
 
 ### 2.2 Lifecycle
 
-Lifecycle cơ bản có các trạng thái:
+Basic lifecycle states:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| **installing** | Browser đang cài worker mới |
-| **installed / waiting** | Worker đã cài nhưng có thể phải chờ worker cũ và các client |
-| **activating** | Worker đang kích hoạt |
-| **activated** | Worker đã kích hoạt và có thể xử lý sự kiện |
-| **redundant** | Worker không còn được dùng, ví dụ cài đặt thất bại hoặc bị thay thế |
+| **installing** | Browser is installing the new worker |
+| **installed / waiting** | Worker is installed but may wait for the old worker and clients |
+| **activating** | Worker is transitioning to active |
+| **activated** | Worker is active and can handle events |
+| **redundant** | Worker is no longer used, e.g., install failed or replaced |
 
-Worker mới thường chờ worker cũ kết thúc vòng đời và các client cũ không còn bị kiểm soát. Code có thể gọi `skipWaiting()` để yêu cầu worker mới bỏ qua giai đoạn chờ. Sau khi activate, `clients.claim()` có thể yêu cầu worker nhận quyền kiểm soát các client phù hợp đang mở.
+New workers typically wait until old workers finish and existing clients close or navigate away. Code can call `skipWaiting()` to instruct the new worker to bypass waiting. Upon activation, `clients.claim()` lets the worker immediately take control of eligible open clients.
 
-Hai API này hữu ích trong triển khai bình thường nhưng làm thay đổi thời điểm chuyển worker. Nếu mã độc gọi chúng, worker mới có thể nhanh chóng tiếp quản các trang đang mở.
+Both APIs are useful during normal deployments but shift handover timing. If malicious code invokes them, a new worker can rapidly take over open tabs.
 
-### 2.3 Worker và client control
+### 2.3 Worker and client control
 
-Một document có thể kiểm tra worker đang kiểm soát nó:
+A document can inspect its controlling worker:
 
 ~~~javascript
 const controller = navigator.serviceWorker.controller;
@@ -133,165 +133,165 @@ const controller = navigator.serviceWorker.controller;
 console.log(controller ? controller.scriptURL : "No controller");
 ~~~
 
-`navigator.serviceWorker.controller` cho biết worker hiện đang kiểm soát document. Giá trị này có thể là `null` nếu trang chưa được kiểm soát.
+`navigator.serviceWorker.controller` reveals which worker currently controls the document; it is `null` if the page is uncontrolled.
 
-Một registration có thể có `installing`, `waiting` và `active` worker. Cần kiểm tra cả ba, vì worker đáng ngờ có thể đang chờ kích hoạt hoặc worker cũ vẫn còn hoạt động.
+A registration may simultaneously hold `installing`, `waiting`, and `active` workers. Check all three, as a suspicious worker may be waiting to activate while an older worker remains active.
 
-### 2.4 Worker không có DOM nhưng vẫn có quyền đáng kể
+### 2.4 No direct DOM access, yet substantial power
 
-Service worker không thể trực tiếp gọi `document.querySelector()` hoặc đọc DOM như script trong trang. Tuy nhiên, worker có thể:
+Service workers cannot directly call `document.querySelector()` or read page DOM like page scripts. However, workers can:
 
-- Quan sát request được gửi từ client đang bị kiểm soát.
-- Thay đổi response mà client nhận được.
-- Trả HTML, JavaScript hoặc JSON đã bị chỉnh sửa.
-- Phục vụ nội dung từ cache do nó quản lý.
-- Gửi request mạng trong giới hạn của browser và policy áp dụng.
-- Giao tiếp với client bằng message.
-- Xử lý push hoặc background sync nếu được cấu hình.
+- Observe requests issued by controlled clients.
+- Alter responses delivered to clients.
+- Return modified HTML, JavaScript, or JSON.
+- Serve content from caches they manage.
+- Issue network requests within browser and policy constraints.
+- Exchange messages with clients.
+- Handle push or background sync events if configured.
 
-Một worker độc hại có thể làm trang tải script bị sửa hoặc làm thay đổi nội dung UI. Nếu trang thực thi nội dung đó, tác động có thể lan tới JavaScript context của trang.
+A malicious worker can cause pages to load altered scripts or modify UI content. If the page executes that content, impact extends into the page's JavaScript context.
 
-### 2.5 Giới hạn của service worker
+### 2.5 Limits of service workers
 
-Không phóng đại quyền của worker:
+Do not overstate worker capabilities:
 
-- Worker không trực tiếp đọc DOM.
-- Worker không thể đọc cookie `HttpOnly` bằng `document.cookie`.
-- Worker chỉ kiểm soát các client thuộc registration và scope của nó.
-- Worker không tự động vượt qua Same-Origin Policy hoặc CORS.
-- CORS và request mode vẫn ảnh hưởng việc đọc response cross-origin.
-- Worker không có quyền tùy ý đọc mọi dữ liệu của browser hoặc các origin khác.
+- Workers cannot directly read page DOM.
+- Workers cannot read `HttpOnly` cookies via `document.cookie`.
+- Workers only control clients matching their registration and scope.
+- Workers do not automatically bypass Same-Origin Policy or CORS.
+- CORS and request modes still govern reading cross-origin responses.
+- Workers cannot arbitrarily read all browser data or other origins.
 
-Tuy nhiên, worker có thể tác động tới request do client được kiểm soát khởi tạo. Nếu client dùng session cookie để gọi API cùng origin, worker độc hại có thể quan sát hoặc thay đổi luồng request/response trong phạm vi browser cho phép. Vì vậy cookie `HttpOnly` không đủ để loại bỏ rủi ro từ worker độc hại.
+Still, workers can influence requests initiated by controlled clients. When a client sends session cookies to same-origin APIs, a malicious worker can observe or modify request/response flows within browser rules. Thus, `HttpOnly` cookies do not eliminate the risk of a malicious worker.
 
-## 3. Service worker độc hại có thể gây ra điều gì?
+## 3. What can a malicious service worker do?
 
-Mức độ ảnh hưởng phụ thuộc vào scope, client được kiểm soát, loại request, dữ liệu trong response và các quyền mà ứng dụng cấp cho worker.
+Impact depends on scope, controlled clients, request types, response contents, and permissions granted to the worker.
 
-### 3.1 Phục vụ nội dung đã bị sửa
+### 3.1 Serving altered content
 
-Worker có thể trả response từ cache thay vì network hoặc sửa nội dung trước khi trả cho trang. Hậu quả có thể gồm:
+A worker can serve cached responses instead of going to the network or modify responses before returning them. Consequences can include:
 
-- Trang đăng nhập giả mạo được hiển thị trong origin hợp lệ.
-- JavaScript ứng dụng bị thay bằng phiên bản độc hại.
-- Nội dung thông báo hoặc giao dịch bị thay đổi.
-- Trang hiển thị dữ liệu cũ hoặc dữ liệu không chính xác.
-- Một số request được trả về response giả để che giấu hoạt động.
+- Phishing or fake login forms rendered under the legitimate origin.
+- Application JavaScript swapped for malicious versions.
+- Notifications or transaction details altered.
+- Stale or inaccurate data displayed to users.
+- Fabricated responses returned to mask unauthorized activity.
 
-Nếu worker trả nội dung từ cùng origin, browser có thể xem nội dung đó như nội dung của ứng dụng gốc. Đây là lý do worker độc hại có thể nguy hiểm ngay cả khi HTTPS vẫn hợp lệ.
+Because content is served under the same origin, browsers treat it as part of the legitimate application. This makes malicious workers dangerous even when HTTPS certificates are valid.
 
-### 3.2 Quan sát request và response
+### 3.2 Observing requests and responses
 
-Fetch handler có thể nhận event cho request do client được kiểm soát khởi tạo. Worker có thể kiểm tra metadata request và, tùy loại response, xử lý dữ liệu response trước khi trả về client.
+Fetch handlers receive events for requests made by controlled clients. Workers can inspect request metadata and, depending on response type, process response payloads before handing them back to the client.
 
-Phạm vi thực tế phụ thuộc request mode, credentials, CORS, response type và policy của browser. Không giả định worker có thể đọc mọi response cross-origin hoặc bỏ qua CORS.
+Actual visibility depends on request mode, credentials, CORS, response type, and browser policy. Never assume a worker can read every cross-origin response or bypass CORS.
 
-### 3.3 Tác động tới session và token
+### 3.3 Impact on sessions and tokens
 
-Worker không đọc trực tiếp cookie `HttpOnly`, nhưng có thể ảnh hưởng luồng request được gửi từ trang có session. Ví dụ, nó có thể thay đổi form hoặc script được phục vụ để khiến trang thực hiện hành động không mong muốn.
+Workers cannot directly read `HttpOnly` cookies, but they can affect authenticated requests originating from controlled pages—for instance, altering served forms or scripts to trigger unwanted actions.
 
-Nếu access token nằm trong Web Storage hoặc biến JavaScript của trang, nội dung script độc hại được worker phân phối có thể tìm cách đọc token trong context trang. Vì vậy cần đánh giá XSS và nơi lưu token cùng lúc với điều tra worker.
+If access tokens reside in Web Storage or JavaScript variables, malicious scripts delivered by the worker can read those tokens in the page context. Always evaluate XSS and token storage alongside worker investigations.
 
-### 3.4 Duy trì nội dung độc hại qua cache
+### 3.4 Persistence via cache
 
-Cache Storage tồn tại độc lập với việc một tab đã đóng. Worker có thể lưu shell hoặc asset đã bị sửa để phục vụ trong lần truy cập tiếp theo, kể cả khi server đã phát hành bản sạch.
+Cache Storage persists independently of closed tabs. A worker can store tampered shells or assets to serve on future visits, even after the server deploys clean files.
 
-Unregister worker không tự động chứng minh mọi cache, IndexedDB hoặc dữ liệu đã lưu đều được xóa. Phải kiểm kê và xử lý các vùng lưu trữ liên quan.
+Unregistering a worker does not guarantee all caches, IndexedDB, or stored data are wiped. Inventory and clean related storage areas explicitly.
 
-### 3.5 Push notification và background sync
+### 3.5 Push notifications and background sync
 
-Nếu ứng dụng có push subscription hoặc background sync, worker có thể nhận các event đó. Worker độc hại có thể hiển thị notification giả hoặc thực hiện tác vụ nền ngoài dự kiến.
+If the app uses push subscriptions or background sync, the worker receives those events. A malicious worker can display spoofed notifications or run unexpected background tasks.
 
-Cần kiểm tra push subscription, endpoint liên quan, dữ liệu sync queue và permission notification. Thu hồi subscription ở server và browser khi cần; gỡ worker không thay thế việc thu hồi dữ liệu đăng ký ở backend.
+Audit push subscriptions, endpoints, sync queue items, and notification permissions. Revoke subscriptions server-side and in the browser when needed; removing the worker does not remove backend subscription records.
 
-## 4. Các con đường cài đặt worker độc hại
+## 4. Vectors for installing a malicious worker
 
-Service worker script phải được đăng ký từ cùng origin với trang đăng ký, nhưng một attacker có thể chiếm quyền phân phối nội dung của origin đó theo nhiều cách.
+A service worker script must be same-origin with the registering page, yet an attacker can compromise content delivery for that origin through multiple vectors.
 
-### 4.1 XSS trong origin
+### 4.1 Same-origin XSS
 
-Nếu attacker thực thi JavaScript trong một trang cùng origin, script có thể gọi `navigator.serviceWorker.register()` với một file script cùng origin mà attacker có thể khiến server phân phối.
+If an attacker executes JavaScript on a same-origin page, the script can call `navigator.serviceWorker.register()` pointing to a same-origin script file the attacker can make the server serve.
 
-Điều kiện quan trọng là attacker phải có khả năng khiến browser tải script worker hợp lệ theo quy tắc same-origin. XSS đơn thuần không tự tạo ra quyền ghi file lên server, nhưng có thể tận dụng upload endpoint, file script sẵn có, cấu hình sai hoặc quyền triển khai bị lộ.
+Critically, the attacker must make the browser load a valid same-origin worker script. XSS alone does not grant server write access, though it can exploit upload endpoints, existing script files, misconfigurations, or leaked deploy credentials.
 
-### 4.2 Pipeline CI/CD hoặc tài khoản triển khai bị xâm nhập
+### 4.2 Compromised CI/CD pipeline or deploy account
 
-Attacker có quyền ghi static asset hoặc pipeline có thể thay `/app/sw.js`, thêm mã vào bundle hoặc thay đổi header `Service-Worker-Allowed`.
+Attackers with write access to static assets or pipelines can overwrite `/app/sw.js`, inject code into bundles, or alter `Service-Worker-Allowed` headers.
 
-Dấu hiệu cần kiểm tra:
+Indicators to check:
 
-- Commit hoặc release không được phê duyệt.
-- Artifact hash khác build đã ký.
-- Tài khoản deploy đăng nhập bất thường.
-- Workflow hoặc secret CI/CD bị thay đổi.
-- Object storage/CDN có upload ngoài lịch.
-- File worker được sửa mà không có thay đổi source tương ứng.
+- Unapproved commits or releases.
+- Artifact hashes differing from signed builds.
+- Anomalous logins to deploy accounts.
+- Modified CI/CD workflows or secrets.
+- Unscheduled uploads to object storage or CDNs.
+- Worker file modified without matching source changes.
 
-### 4.3 CDN, static hosting hoặc object storage bị cấu hình sai
+### 4.3 Misconfigured CDN, static hosting, or object storage
 
-Nếu origin phục vụ worker lấy file từ bucket hoặc CDN, người có quyền ghi vào vùng lưu trữ có thể thay nội dung worker. Cần kiểm tra ACL, upload token, deployment role, cache purge và lịch sử object version.
+If worker files are served from storage buckets or CDNs, unauthorized write access lets attackers swap worker contents. Check ACLs, upload tokens, deployment roles, cache purges, and object version history.
 
-HTTPS chỉ bảo vệ đường truyền tới endpoint được tin cậy; nó không bảo đảm file được phục vụ từ endpoint đó là artifact đúng.
+HTTPS protects transport to a trusted endpoint; it does not guarantee the file served by that endpoint matches the intended artifact.
 
-### 4.4 Dependency hoặc build plugin bị xâm nhập
+### 4.4 Compromised dependency or build plugin
 
-Một dependency, plugin build hoặc script postinstall có thể chèn mã vào bundle hoặc file worker. Kiểm tra lockfile, dependency diff, provenance, build log và artifact output.
+A compromised dependency, build plugin, or `postinstall` script can inject code into bundles or worker scripts. Inspect lockfiles, dependency diffs, provenance, build logs, and build outputs.
 
-Nếu worker được tạo từ source code hoặc template trong pipeline, so sánh cả source lẫn artifact. Source sạch không chứng minh artifact sạch nếu build environment bị xâm nhập.
+If the worker is generated from source or templates during build, inspect both source and output artifacts. Clean source code does not guarantee a clean artifact if the build environment was compromised.
 
-### 4.5 Scope quá rộng
+### 4.5 Overly broad scope
 
-Một worker được đăng ký ở scope `/` có thể kiểm soát nhiều trang hơn worker chỉ có scope `/app/`. Header `Service-Worker-Allowed` có thể mở rộng scope tối đa mà script được phép yêu cầu.
+A worker registered at scope `/` controls far more pages than one scoped to `/app/`. `Service-Worker-Allowed` can expand the maximum allowed scope a script can request.
 
-Nếu một ứng dụng nhỏ có worker scope rộng ở origin dùng chung, sự cố có thể ảnh hưởng các ứng dụng khác cùng origin. Kiến trúc nên giới hạn scope ở mức nhỏ nhất cần thiết và tránh chia sẻ origin giữa các ứng dụng có mức tin cậy khác nhau.
+If a minor app shares an origin and registers a broad-scope worker, compromise can spill over into other apps on that origin. Limit scopes strictly to the minimum needed and avoid sharing origins across apps with different trust levels.
 
-### 4.6 Extension hoặc phần mềm endpoint
+### 4.6 Browser extensions or endpoint software
 
-Extension có thể inject script vào trang hoặc thay đổi hành vi browser. Một số dấu hiệu nhìn giống worker độc hại nhưng không có registration lạ.
+Extensions can inject scripts into pages or alter browser behavior. Some symptoms resemble a malicious worker without any unexpected registration.
 
-Cần kiểm tra profile browser sạch, danh sách extension được phép và thiết bị khác. Nếu hiện tượng chỉ xảy ra trên một máy, không vội kết luận server hoặc worker bị xâm nhập.
+Test in a clean browser profile, check allowed extension lists, and inspect other devices. If an issue appears on a single endpoint only, do not immediately conclude server or worker compromise.
 
-## 5. Dựng timeline sự cố
+## 5. Building an incident timeline
 
-Case study sử dụng timeline giả lập:
+This case study uses a simulated timeline:
 
-| Thời điểm | Sự kiện | Ý nghĩa |
+| Time | Event | Significance |
 |---|---|---|
-| 09:00 | Release frontend được phê duyệt | Mốc artifact chuẩn |
-| 09:18 | File /app/sw.js trên CDN thay đổi | Cần đối chiếu với release |
-| 09:22 | Browser bắt đầu tải worker mới | Có thể phát sinh registration/update |
-| 09:24 | Worker chuyển sang active | Client mới có thể bị kiểm soát |
-| 09:40 | Người dùng báo UI bất thường | Dấu hiệu tác động |
-| 10:05 | Đội vận hành phát hiện cache lạ | Mở rộng phạm vi điều tra |
-| 10:12 | Incident được khai báo | Bắt đầu containment |
-| 10:20 | CDN và static hosting bị khóa quyền ghi bất thường | Ngăn tái phân phối |
-| 10:28 | Worker sạch được phát hành tại script URL | Cho browser cập nhật |
-| 10:45 | Session và token có nguy cơ bị lộ được revoke | Giảm nguy cơ chiếm tài khoản |
-| 11:10 | Client test xác nhận worker sạch | Kiểm tra khôi phục |
-| Sau đó | Theo dõi các client còn dùng worker cũ | Xác minh phạm vi còn lại |
+| 09:00 | Approved frontend release | Baseline clean artifact |
+| 09:18 | `/app/sw.js` changed on CDN | Compare against release |
+| 09:22 | Browsers begin fetching new worker | Registration/update activity |
+| 09:24 | Worker transitions to active | New clients become controlled |
+| 09:40 | Users report abnormal UI | Impact indicator |
+| 10:05 | Operations discovers unfamiliar caches | Expands investigation scope |
+| 10:12 | Incident declared | Containment begins |
+| 10:20 | Anomalous CDN/static write permissions locked | Stops redistribution |
+| 10:28 | Clean worker published at script URL | Enables browser updates |
+| 10:45 | Potentially exposed sessions/tokens revoked | Reduces account takeover risk |
+| 11:10 | Test client confirms clean worker | Recovery verification |
+| Afterwards | Monitor clients still on old worker | Tracks remaining exposure |
 
-Các mốc trên chỉ phục vụ bài tập. Trong sự cố thực tế, phải dùng timestamp từ log và ghi rõ timezone, độ lệch đồng hồ và mức độ tin cậy của từng nguồn.
+Timestamps above are for exercise purposes. Real incidents require log-sourced timestamps noting timezones, clock skew, and source reliability.
 
-### 5.1 Câu hỏi điều tra
+### 5.1 Investigation questions
 
-- Worker bắt đầu bị thay đổi từ thời điểm nào?
-- File worker được phân phối từ server, CDN hay bucket nào?
-- Registration có scope gì?
-- Có bao nhiêu browser client đang bị kiểm soát?
-- Worker gọi `skipWaiting()` hoặc `clients.claim()` không?
-- Cache nào được tạo hoặc sửa?
-- Request/API nào có thể đã bị quan sát hoặc thay đổi?
-- Có token, session hoặc dữ liệu nhạy cảm trong luồng bị ảnh hưởng không?
-- Worker có nhận push hoặc background sync không?
-- Có ứng dụng nào khác cùng origin bị ảnh hưởng không?
+- When was the worker first modified?
+- Which server, CDN, or bucket served the worker file?
+- What scope does the registration hold?
+- How many browser clients are controlled?
+- Did the worker invoke `skipWaiting()` or `clients.claim()`?
+- Which caches were created or modified?
+- Which requests/APIs could have been observed or altered?
+- Were tokens, sessions, or sensitive data present in affected flows?
+- Did the worker handle push or background sync events?
+- Were other apps sharing the same origin affected?
 
-## 6. Phát hiện worker đáng ngờ trong browser
+## 6. Detecting suspicious workers in the browser
 
-Trước khi unregister hoặc xóa cache, cần thu thập thông tin đủ để xác định worker và phạm vi. Nếu có thể, dùng browser profile điều tra riêng hoặc bản sao profile để bảo toàn bằng chứng.
+Before unregistering or clearing caches, gather enough evidence to identify the worker and scope. Where possible, use a dedicated investigation profile or profile copy to preserve evidence.
 
-### 6.1 Kiểm tra worker đang kiểm soát trang
+### 6.1 Checking the controlling worker
 
-Trong DevTools Console:
+In DevTools Console:
 
 ~~~javascript
 const controller = navigator.serviceWorker.controller;
@@ -302,9 +302,9 @@ const controller = navigator.serviceWorker.controller;
 });
 ~~~
 
-So sánh script URL với kiến trúc và release được phê duyệt. Một script URL lạ là tín hiệu điều tra, nhưng URL đúng cũng không chứng minh nội dung script an toàn.
+Compare the script URL against architecture docs and approved releases. An unfamiliar script URL is a strong signal, though a familiar URL does not prove the script contents are clean.
 
-### 6.2 Liệt kê registration
+### 6.2 Listing registrations
 
 ~~~javascript
 const registrations = await navigator.serviceWorker.getRegistrations();
@@ -318,170 +318,170 @@ registrations.map((registration) => ({
 }));
 ~~~
 
-Đoạn này liệt kê registration của origin hiện tại. Không dùng output để suy ra registration ở origin khác; mỗi origin có storage và registration riêng.
+This lists registrations for the current origin only. Do not infer registrations on other origins; each origin maintains isolated storage and registrations.
 
-### 6.3 Kiểm tra trong DevTools
+### 6.3 Inspecting in DevTools
 
-Trong Chrome/Chromium DevTools, mở Application panel và xem Service Workers:
+In Chrome/Chromium DevTools, open the Application panel and check Service Workers:
 
-- Scope của registration.
+- Registration scope.
 - Script URL.
-- Trạng thái worker.
-- Client đang được kiểm soát.
-- Console của worker.
-- Nút update hoặc unregister trong môi trường điều tra.
+- Worker lifecycle states.
+- Controlled clients.
+- Worker console.
+- Update or unregister buttons in test environments.
 
-Trong Cache Storage, kiểm tra tên cache và entry. Ghi lại URL, timestamp, response header và nội dung mẫu phù hợp với quy trình evidence. Không mở hoặc chia sẻ file chứa token raw nếu chưa redact.
+In Cache Storage, inspect cache names and entries. Record URLs, timestamps, response headers, and sample payloads per evidence procedures. Never open or share raw token-containing files without redaction.
 
-Tên cache lạ có thể là dấu hiệu, nhưng ứng dụng có thể tạo cache động. Cần so sánh với danh sách cache dự kiến từ release.
+Unfamiliar cache names are a helpful clue, though apps can create dynamic caches. Compare against expected cache names from release manifests.
 
-### 6.4 Kiểm tra Network
+### 6.4 Inspecting Network
 
-Lọc request liên quan tới script worker và tài nguyên do worker trả về:
+Filter requests for the worker script and worker-served resources:
 
-- Request tới script URL.
-- Header response, ETag, Last-Modified và Cache-Control.
-- Initiator và thông tin “from ServiceWorker”.
-- Request bị trả về từ cache.
-- Request outbound bất thường từ client.
-- Response có hash hoặc nội dung khác release.
+- Requests to the script URL.
+- Response headers, `ETag`, `Last-Modified`, and `Cache-Control`.
+- Initiator and "from ServiceWorker" markers.
+- Requests served from cache.
+- Unexpected outbound requests from clients.
+- Responses with hashes or content differing from the release.
 
-“From ServiceWorker” chỉ cho biết worker tham gia xử lý request; nó không tự chứng minh worker độc hại.
+"From ServiceWorker" merely indicates the worker handled the request; it does not by itself prove the worker is malicious.
 
-### 6.5 Phân biệt worker cũ với worker độc hại
+### 6.5 Distinguishing stale workers from malicious workers
 
-Một worker cũ có thể tiếp tục hoạt động do lifecycle bình thường. So sánh:
+An older legitimate worker can stay active due to normal lifecycle rules. Compare:
 
-- Script URL và scope.
-- Hash nội dung script.
-- Version cache.
-- Release ID trong asset.
-- Logic install/activate/fetch.
-- Thay đổi so với artifact đã phê duyệt.
-- Thời điểm browser cập nhật worker.
+- Script URL and scope.
+- Script content hash.
+- Cache versions.
+- Release IDs in assets.
+- `install`/`activate`/`fetch` logic.
+- Diffs against approved artifacts.
+- When browsers check for worker updates.
 
-Nếu nội dung script đúng artifact nhưng cache chứa asset cũ, vấn đề có thể nằm ở chiến lược cache/versioning thay vì xâm nhập.
+If script content matches an old approved artifact while caches hold stale assets, the issue is likely caching/versioning rather than compromise.
 
-## 7. Bảo toàn bằng chứng
+## 7. Preserving evidence
 
-Không bắt đầu bằng thao tác unregister hoặc clear storage trên profile duy nhất có bằng chứng. Các thao tác đó có thể làm mất dữ liệu hữu ích.
+Never begin by unregistering or clearing storage on the sole profile containing evidence. Those actions can destroy critical investigative data.
 
-### 7.1 Bằng chứng cần thu thập
+### 7.1 Evidence to collect
 
-- Origin và URL trang đang mở.
-- Script URL và scope.
-- Trạng thái installing, waiting và active.
-- Script hash và bản script được lấy từ browser/server.
+- Origin and open page URL.
+- Script URL and scope.
+- `installing`, `waiting`, and `active` states.
+- Script hash and script copy retrieved from browser/server.
 - Registration metadata.
-- Danh sách cache và entry đáng ngờ.
-- Console log của page và worker.
-- Network log liên quan tới script và request bị ảnh hưởng.
-- Response header của script worker.
-- Release ID, commit và artifact hash chuẩn.
-- Log CDN, object storage và CI/CD.
-- Audit log của tài khoản deploy.
-- Dữ liệu push subscription và background sync nếu liên quan.
+- Cache list and suspicious entries.
+- Page and worker console logs.
+- Network logs for script fetches and affected requests.
+- Worker script response headers.
+- Approved release ID, commit, and artifact hash.
+- CDN, object storage, and CI/CD logs.
+- Deploy account audit logs.
+- Push subscription and background sync data if applicable.
 
-### 7.2 Bảo vệ dữ liệu nhạy cảm
+### 7.2 Protecting sensitive data
 
-HAR, console log và cache entry có thể chứa cookie, Authorization header, URL có token hoặc dữ liệu cá nhân.
+HARs, console logs, and cache entries may contain cookies, `Authorization` headers, token-bearing URLs, or personal data.
 
-- Lưu bản gốc trong evidence store hạn chế quyền.
-- Tạo bản phân tích đã redact.
-- Không đính kèm token raw vào ticket hoặc chat.
-- Ghi ai thu thập, thời gian và công cụ.
-- Giữ hash của artifact để kiểm tra tính toàn vẹn.
-- Áp dụng retention theo quy trình incident.
+- Store originals in an access-restricted evidence store.
+- Create redacted copies for analysis.
+- Never attach raw tokens to tickets or chats.
+- Record who collected evidence, when, and with which tools.
+- Retain artifact hashes for integrity verification.
+- Apply retention policies per incident procedures.
 
-### 7.3 Không chỉ dựa vào ảnh chụp DevTools
+### 7.3 Do not rely solely on DevTools screenshots
 
-Ảnh chụp giúp minh họa nhưng không đủ để chứng minh script content, registration scope hoặc thời điểm thay đổi. Cần giữ metadata và bản artifact có thể đối chiếu.
+Screenshots help illustrate symptoms but cannot prove exact script contents, registration scope, or modification timestamps. Preserve verifiable metadata and artifacts.
 
-## 8. Đánh giá phạm vi ảnh hưởng
+## 8. Assessing blast radius
 
-Phạm vi không chỉ là số registration. Cần xác định client, route, dữ liệu và credential mà worker có thể tác động.
+Scope goes beyond counting registrations. Identify affected clients, routes, data, and credentials.
 
-### 8.1 Scope và client
+### 8.1 Scope and clients
 
-Registration có scope `/app/` có thể kiểm soát document URL phù hợp trong `/app/`. Registration scope `/` có thể ảnh hưởng nhiều route hơn trên cùng origin.
+A registration with scope `/app/` controls matching documents under `/app/`. A `/` scope can affect many more routes on the same origin.
 
-Kiểm tra:
+Check:
 
-- Các route nằm trong scope.
-- Các ứng dụng khác dùng chung origin.
-- Các subpath được reverse proxy tới service khác.
-- Các client đang mở và đã bị kiểm soát.
-- Browser profile, thiết bị và phiên bản browser liên quan.
+- Routes falling within scope.
+- Other applications sharing the origin.
+- Subpaths reverse-proxied to separate services.
+- Open clients currently controlled.
+- Affected browser profiles, devices, and browser versions.
 
-Không cộng tất cả người dùng đã tải trang thành người dùng bị compromise. Cần xác định trang đã thực sự được worker kiểm soát và thời điểm đó.
+Do not count every visitor who loaded the site as compromised. Determine which pages were actually controlled by the worker and during which timeframe.
 
-### 8.2 Request và dữ liệu
+### 8.2 Requests and data
 
-Xem xét loại request mà worker có thể nhận từ client:
+Review request types the worker can receive from clients:
 
-- Navigation request.
-- Script, stylesheet, image và font.
-- API request cùng origin.
-- Request tới dịch vụ ngoài do ứng dụng khởi tạo.
-- Response được cache.
-- Request gửi khi offline hoặc khi reconnect.
+- Navigation requests.
+- Scripts, stylesheets, images, and fonts.
+- Same-origin API requests.
+- App-initiated calls to external services.
+- Cached responses.
+- Requests queued offline or on reconnect.
 
-Xác định dữ liệu nào có thể xuất hiện trong URL, header, body hoặc response. Không giả định worker có thể đọc mọi cross-origin response; kiểm tra request mode, CORS, opaque response và browser policy.
+Identify what data may appear in URLs, headers, bodies, or responses. Never assume workers can read all cross-origin responses; check request mode, CORS, opaque responses, and browser policies.
 
-### 8.3 Credential và session
+### 8.3 Credentials and sessions
 
-Kiểm tra liệu các luồng sau có bị ảnh hưởng:
+Evaluate whether these flows were exposed:
 
-- Session cookie và request authenticated.
-- Access token trong memory hoặc Web Storage.
-- Refresh token.
-- OAuth callback và authorization code.
-- CSRF token.
-- API key hoặc credential được nhúng vào frontend.
-- Token gửi qua postMessage.
-- Form đổi mật khẩu hoặc thay đổi MFA.
+- Session cookies and authenticated requests.
+- Access tokens in memory or Web Storage.
+- Refresh tokens.
+- OAuth callbacks and authorization codes.
+- CSRF tokens.
+- Frontend-embedded API keys or credentials.
+- Tokens passed via `postMessage`.
+- Password change or MFA change forms.
 
-Nếu có khả năng token bị lộ, revoke theo loại credential và kiểm tra hành vi sau thời điểm worker độc hại có thể kiểm soát client.
+If token exposure is plausible, revoke credentials according to credential type and audit activity occurring after the malicious worker could have taken control.
 
-### 8.4 Dữ liệu đã lưu cục bộ
+### 8.4 Locally stored data
 
-Kiểm tra Cache Storage, IndexedDB và local storage liên quan. Service worker có thể tạo cache mới hoặc sửa cache hiện có. Dữ liệu trong cache có thể tồn tại sau khi worker bị unregister.
+Inspect Cache Storage, IndexedDB, and related local storage. Service workers can create or modify caches, and cached data can outlive worker unregistration.
 
-Không xóa toàn bộ origin storage ngay nếu chưa hiểu ứng dụng có dữ liệu offline hoặc bản nháp người dùng cần bảo toàn. Cân nhắc mức độ rủi ro và phạm vi dữ liệu.
+Do not wipe all origin storage immediately before checking whether users rely on offline data or unsaved drafts. Weigh risk against data preservation.
 
-## 9. Containment: chặn việc tiếp tục phân phối mã độc
+## 9. Containment: stopping ongoing distribution of malicious code
 
-Containment cần xử lý cả nguồn phát hành và trạng thái browser. Nếu chỉ sửa server nhưng browser vẫn dùng worker độc hại, client hiện tại có thể tiếp tục nhận nội dung sai. Nếu chỉ unregister trên một máy nhưng server vẫn phục vụ script độc hại, worker có thể được đăng ký lại.
+Containment must address both the distribution source and browser state. Fixing only the server leaves existing controlled clients running malicious workers; unregistering on one device while the server still serves the malicious script allows re-registration.
 
-### 9.1 Khóa nguồn phân phối
+### 9.1 Lock down distribution sources
 
-- Tạm khóa quyền ghi vào static hosting hoặc bucket bị nghi ngờ.
-- Thu hồi credential CI/CD hoặc deploy token liên quan.
-- Tạm dừng workflow phát hành bị xâm nhập.
-- Khôi phục file worker từ artifact đã xác minh.
-- Purge CDN cache sau khi origin đã có nội dung sạch.
-- Kiểm tra replica, region và mirror.
-- Giữ lại bản worker nghi vấn làm bằng chứng trong kho an toàn.
+- Temporarily lock write permissions on suspect static hosting or buckets.
+- Revoke implicated CI/CD credentials or deploy tokens.
+- Pause compromised release workflows.
+- Restore the worker file from a verified artifact.
+- Purge CDN caches once the origin is confirmed clean.
+- Check all replicas, regions, and mirrors.
+- Preserve the suspect worker file as evidence in a secure store.
 
-Không purge CDN trước khi xác định nguồn origin đã sạch; nếu không, CDN có thể lấy lại bản độc hại.
+Never purge the CDN before confirming the origin is clean; otherwise the CDN may re-fetch and cache the malicious version.
 
-### 9.2 Phát hành worker sạch tại cùng script URL
+### 9.2 Publish a clean worker at the same script URL
 
-Nếu worker độc hại được đăng ký tại `/app/sw.js`, một phương án khôi phục là triển khai script sạch tại chính URL đó sau khi đã kiểm soát nguồn phân phối.
+If the malicious worker was registered at `/app/sw.js`, one recovery approach is deploying a clean script at that exact URL once distribution is secured.
 
-Browser kiểm tra update của service worker bằng cơ chế riêng. Khi phát hiện script mới, browser có thể cài worker mới rồi chuyển trạng thái theo lifecycle. Cần xác nhận browser thực sự tải bản mới và worker sạch đã active.
+Browsers check for service worker updates via dedicated rules. Upon detecting a modified script, the browser installs the new worker and transitions it per lifecycle rules. Confirm browsers actually fetch the clean file and activate it.
 
-Đảm bảo:
+Verify:
 
-- Nội dung mới khớp artifact đã xác minh.
-- CDN không còn trả script cũ.
-- Response header của script cho phép browser kiểm tra update phù hợp.
-- Worker sạch không tái tạo cache độc hại.
-- Các import hoặc dependency của worker cũng sạch.
+- New contents match the verified artifact.
+- CDN no longer serves the old script.
+- Script response headers permit proper browser revalidation.
+- The clean worker does not recreate malicious caches.
+- Worker imports and dependencies are also clean.
 
-### 9.3 Gỡ registration ở browser
+### 9.3 Unregistering in the browser
 
-Trong browser profile bị ảnh hưởng, có thể tìm registration cụ thể rồi unregister:
+In affected browser profiles, locate the specific registration and unregister it:
 
 ~~~javascript
 const expectedScope = new URL("/app/", location.origin).href;
@@ -497,63 +497,63 @@ if (target) {
 }
 ~~~
 
-Đây là thao tác trên origin hiện tại. Chỉ áp dụng scope đã xác định; không xóa registration của ứng dụng khác trên cùng origin nếu chưa đánh giá tác động.
+This operates on the current origin. Target only the identified scope; do not delete registrations belonging to unrelated same-origin apps without assessing impact.
 
-Unregister không có nghĩa mọi tab đang mở lập tức mất quyền control. Client hiện tại có thể tiếp tục được kiểm soát cho tới khi đóng hoặc điều hướng; cần kiểm tra và yêu cầu reload/đóng mở lại theo quy trình khôi phục.
+Unregistering does not immediately strip control from already open tabs. Existing clients can remain controlled until closed or navigated; verify and instruct users to reload or restart tabs per recovery procedures.
 
-### 9.4 Điều hướng và reload client
+### 9.4 Navigating and reloading clients
 
-Sau khi worker sạch đã được phát hành hoặc registration bị gỡ:
+Once the clean worker is deployed or the registration is removed:
 
-- Đóng các tab ứng dụng đang mở theo hướng dẫn vận hành.
-- Mở lại trang từ network sau khi xác minh server/CDN.
-- Kiểm tra `navigator.serviceWorker.controller`.
-- Kiểm tra registration và active script URL.
-- Kiểm tra nội dung trang và request không còn bị worker cũ xử lý.
-- Theo dõi client chưa cập nhật.
+- Close open app tabs per operational guidance.
+- Reopen the page from network after verifying server and CDN state.
+- Check `navigator.serviceWorker.controller`.
+- Verify registrations and active script URLs.
+- Confirm page contents and requests are no longer handled by the old worker.
+- Track clients that have not yet updated.
 
-Không yêu cầu người dùng reload trước khi nguồn script đã sạch; reload sớm có thể khiến browser tiếp tục tải nội dung độc hại.
+Never ask users to reload before the script source is clean; premature reloads can keep browsers downloading malicious content.
 
-### 9.5 Clear-Site-Data và dữ liệu origin
+### 9.5 Clear-Site-Data and origin data
 
-Response header `Clear-Site-Data` có thể được dùng trong một số browser để yêu cầu xóa dữ liệu thuộc origin, bao gồm storage hoặc cache theo directive được hỗ trợ.
+The `Clear-Site-Data` response header can instruct supporting browsers to clear origin-scoped data, including storage or caches per supported directives.
 
-Ví dụ:
+Example:
 
 ~~~http
 Clear-Site-Data: "storage"
 ~~~
 
-Đây là biện pháp có phạm vi rộng: có thể xóa dữ liệu offline, đăng nhập và dữ liệu cục bộ của ứng dụng. Hỗ trợ và hành vi cần được kiểm tra trên browser mục tiêu. Không dùng header này như biện pháp duy nhất, và chỉ triển khai sau khi đã cân nhắc tác động tới người dùng và bảo toàn bằng chứng.
+This is a broad action: it can wipe offline data, login state, and local app data. Support and behavior must be tested on target browsers. Never use this header as the sole measure, and deploy it only after weighing user impact and preserving evidence.
 
-### 9.6 Thu hồi credential
+### 9.6 Revoking credentials
 
-Nếu worker có thể đã quan sát hoặc tác động tới luồng xác thực:
+If the worker could have observed or tampered with authentication flows:
 
-- Revoke session liên quan.
-- Revoke refresh token và token family.
-- Revoke access token nếu issuer hỗ trợ.
-- Rotate API key hoặc secret frontend bị lộ.
-- Yêu cầu người dùng đăng nhập lại.
-- Kiểm tra hoạt động sau thời điểm compromise.
-- Kiểm tra MFA, email và recovery setting có bị thay đổi không.
+- Revoke affected sessions.
+- Revoke refresh tokens and token families.
+- Revoke access tokens if supported by the issuer.
+- Rotate exposed frontend API keys or secrets.
+- Require users to sign in again.
+- Audit account activity after the potential compromise time.
+- Check whether MFA, email, or recovery settings were modified.
 
-Unregister service worker không thu hồi token đã bị sao chép.
+Unregistering a service worker does not revoke exfiltrated tokens.
 
-## 10. Làm sạch Cache Storage và dữ liệu liên quan
+## 10. Cleaning Cache Storage and related data
 
-Cache Storage được quản lý theo origin và có thể được dùng bởi nhiều phần của ứng dụng. Không xóa tất cả cache chỉ dựa vào tên lạ; cần xác định cache do worker bị xâm nhập tạo ra và các ứng dụng cùng origin phụ thuộc vào nó.
+Cache Storage is managed per origin and may be shared across parts of an application. Do not blindly delete all caches based on unfamiliar names; identify caches created by the compromised worker and check which same-origin apps depend on them.
 
-### 10.1 Liệt kê cache
+### 10.1 Listing caches
 
 ~~~javascript
 const cacheNames = await caches.keys();
 console.log(cacheNames);
 ~~~
 
-Ghi lại danh sách trước khi xóa. So sánh với cache name/version đã được release phê duyệt.
+Record the list before deleting. Compare against approved cache names/versions from releases.
 
-### 10.2 Kiểm tra entry
+### 10.2 Inspecting entries
 
 ~~~javascript
 for (const cacheName of await caches.keys()) {
@@ -567,9 +567,9 @@ for (const cacheName of await caches.keys()) {
 }
 ~~~
 
-URL trong cache có thể chứa query parameter hoặc dữ liệu nhạy cảm. Redact trước khi chia sẻ kết quả.
+Cached URLs may include query parameters or sensitive data. Redact before sharing outputs.
 
-### 10.3 Xóa cache đã xác định
+### 10.3 Deleting identified caches
 
 ~~~javascript
 const suspiciousCacheNames = [
@@ -582,44 +582,44 @@ for (const cacheName of suspiciousCacheNames) {
 }
 ~~~
 
-Chỉ dùng danh sách cache đã được xác minh trong incident. Cache API không cung cấp quyền sở hữu độc quyền theo từng registration; xóa nhầm cache có thể làm hỏng offline mode của ứng dụng khác cùng origin.
+Delete only cache names confirmed during the incident. The Cache API does not enforce exclusive ownership per registration; deleting the wrong cache can break offline mode for another same-origin app.
 
-### 10.4 IndexedDB và các vùng lưu trữ khác
+### 10.4 IndexedDB and other storage
 
-Kiểm tra IndexedDB, localStorage, sessionStorage và dữ liệu offline. Service worker có thể phối hợp với page script để lưu dữ liệu ở các vùng này.
+Inspect IndexedDB, `localStorage`, `sessionStorage`, and offline data. Service workers can coordinate with page scripts to persist data in these stores.
 
-Xác định schema và owner trước khi xóa. Nếu cần xóa dữ liệu người dùng, thông báo tác động và bảo toàn dữ liệu cần thiết theo quy trình.
+Identify schemas and owners before deleting. If user data must be wiped, communicate impact and preserve essential data per policy.
 
-### 10.5 Push subscription và background sync
+### 10.5 Push subscriptions and background sync
 
-Kiểm tra push subscription của registration bị ảnh hưởng. Nếu subscription không còn hợp lệ hoặc có nguy cơ bị lạm dụng:
+Check push subscriptions on affected registrations. If invalid or at risk of abuse:
 
-- Unsubscribe ở browser theo API phù hợp.
-- Xóa hoặc đánh dấu subscription ở backend.
-- Thu hồi endpoint/key liên quan nếu cần.
-- Kiểm tra notification đã gửi.
-- Xem xét các tác vụ background sync còn pending.
+- Unsubscribe in the browser via the appropriate API.
+- Remove or mark subscriptions invalid on the backend.
+- Revoke related endpoints/keys if needed.
+- Audit previously dispatched notifications.
+- Inspect pending background sync tasks.
 
-Không giả định unregister tự động xóa mọi dữ liệu phía push service hoặc backend.
+Do not assume unregistering automatically deletes state on push services or backends.
 
-## 11. Khôi phục worker và ứng dụng
+## 11. Recovering the worker and application
 
-Khôi phục cần bắt đầu từ một artifact sạch, được xác minh, rồi mới đưa browser trở lại trạng thái bình thường.
+Recovery must start from a clean, verified artifact before returning browsers to normal state.
 
-### 11.1 Xác minh artifact
+### 11.1 Artifact verification
 
-- So sánh worker script với source code đã review.
-- Xác minh commit và build provenance.
-- Tạo hash của artifact.
-- Kiểm tra dependency và import.
-- Kiểm tra header scope.
-- Kiểm tra file worker được phân phối từ mọi CDN region.
-- Kiểm tra cache name và version.
-- Xác nhận không có secret trong script hoặc bundle.
+- Compare the worker script against reviewed source code.
+- Verify commit and build provenance.
+- Compute artifact hashes.
+- Audit dependencies and imports.
+- Check scope headers.
+- Verify the worker file distributed across all CDN regions.
+- Check cache names and versions.
+- Confirm no secrets are embedded in scripts or bundles.
 
-### 11.2 Chiến lược cache an toàn
+### 11.2 Safe caching strategy
 
-Dùng cache name có version và xóa cache cũ có kiểm soát trong lifecycle. Ví dụ:
+Use versioned cache names and clean up old caches cleanly during lifecycle events. For example:
 
 ~~~javascript
 const CACHE_NAME = "portal-shell-v13";
@@ -637,7 +637,7 @@ self.addEventListener("install", (event) => {
 });
 ~~~
 
-Trong activate, chỉ xóa cache thuộc namespace ứng dụng và phiên bản đã biết:
+During `activate`, delete only caches belonging to the app's namespace and prior versions:
 
 ~~~javascript
 const CURRENT_CACHE = "portal-shell-v13";
@@ -659,76 +659,76 @@ self.addEventListener("activate", (event) => {
 });
 ~~~
 
-Ví dụ này giả định ứng dụng sở hữu mọi cache có prefix `portal-`. Trong hệ thống thực tế, prefix phải là namespace riêng đã được thống nhất; không xóa cache của ứng dụng khác.
+This example assumes the app owns all caches prefixed with `portal-`. In production systems, use a unique agreed-upon namespace prefix so caches of other apps are never deleted.
 
-### 11.3 Không cache response nhạy cảm
+### 11.3 Avoid caching sensitive responses
 
-Tránh cache response chứa:
+Avoid caching responses containing:
 
-- Session hoặc token.
-- Dữ liệu tài khoản cá nhân.
-- Kết quả API có quyền riêng tư.
-- Nội dung phụ thuộc user/tenant.
-- Response chứa CSRF token nếu vòng đời không phù hợp.
+- Sessions or tokens.
+- Personal account data.
+- Privileged API results.
+- User- or tenant-specific content.
+- Responses containing CSRF tokens with incompatible lifetimes.
 
-Nếu cần offline data, xác định rõ dữ liệu được phép lưu, thời gian lưu, mã hóa ở mức cần thiết và cách xóa khi logout hoặc revoke session.
+If offline data is required, explicitly define permitted fields, retention limits, encryption where needed, and cleanup on logout or session revocation.
 
-### 11.4 Cập nhật script worker
+### 11.4 Updating the worker script
 
-Service worker script cần được cấu hình để browser có thể kiểm tra bản cập nhật phù hợp. Thường dùng `Cache-Control: no-cache` cho file script worker để browser có thể revalidate; asset có hash có thể dùng cache dài hạn và immutable.
+Service worker scripts must allow browsers to check for updates properly. Typically use `Cache-Control: no-cache` on the worker script so browsers revalidate; hashed assets can use long-lived immutable caching.
 
-Ví dụ:
+Example:
 
 ~~~http
 Cache-Control: no-cache
 Content-Type: text/javascript; charset=utf-8
 ~~~
 
-Kiểm tra thêm `updateViaCache` nếu ứng dụng dùng import script. Không dựa vào query string ngẫu nhiên hoặc một lần purge CDN để chứng minh mọi browser đã cập nhật.
+Also inspect `updateViaCache` if the app uses `importScripts`. Never rely on random query strings or a single CDN purge to prove every browser updated.
 
-### 11.5 Kiểm tra scope
+### 11.5 Verifying scope
 
-Chỉ yêu cầu scope cần thiết. Nếu script nằm trong `/app/`, không mở rộng ra `/` trừ khi kiến trúc có lý do rõ ràng.
+Request only the minimum required scope. If the script resides under `/app/`, do not widen scope to `/` without clear architectural justification.
 
-Review `Service-Worker-Allowed` và response header trên script. Đảm bảo header không bị thêm bởi cấu hình proxy dùng chung hoặc rule CDN.
+Audit `Service-Worker-Allowed` and response headers on the script. Ensure shared proxy configurations or CDN rules do not inject the header unexpectedly.
 
-## 12. CSP và các kiểm soát liên quan
+## 12. CSP and related controls
 
-CSP có thể giới hạn nguồn worker được phép tải thông qua directive `worker-src`. Ví dụ:
+CSP can restrict permitted worker script sources via the `worker-src` directive. For example:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'self'
 ~~~
 
-`worker-src 'self'` giới hạn nguồn worker theo origin hiện tại. Tuy nhiên, nếu origin đó đã bị xâm nhập và file worker cùng origin bị thay đổi, directive này vẫn có thể cho phép script độc hại. CSP kiểm soát nguồn được phép tải, không xác minh artifact có đúng bản phát hành hay không.
+`worker-src 'self'` restricts worker scripts to the current origin. However, if that origin is compromised and a same-origin worker file is altered, this directive still permits the malicious script. CSP restricts allowed origins; it does not verify artifact integrity against releases.
 
-Các kiểm soát bổ sung:
+Additional controls:
 
-- Giới hạn quyền ghi vào worker script.
-- Dùng build artifact đã ký hoặc provenance có thể xác minh.
-- Review mọi thay đổi tới file worker.
-- Bảo vệ CI/CD secret và deploy role.
-- Giám sát thay đổi script URL, scope và header.
-- Giới hạn third-party script và xử lý XSS.
-- Tách ứng dụng có mức tin cậy khác nhau sang origin riêng khi phù hợp.
+- Restrict write permissions on worker scripts.
+- Use signed build artifacts or verifiable provenance.
+- Require review on every change to worker scripts.
+- Protect CI/CD secrets and deploy roles.
+- Monitor changes to script URLs, scopes, and headers.
+- Restrict third-party scripts and remediate XSS.
+- Isolate applications with different trust levels onto separate origins where appropriate.
 
-### 12.1 Trusted Types và XSS
+### 12.1 Trusted Types and XSS
 
-Trusted Types có thể giúp kiểm soát một số DOM sink nguy hiểm trong browser hỗ trợ. Nó không ngăn mọi cách đăng ký worker và không thay thế kiểm soát deployment.
+Trusted Types helps govern dangerous DOM sinks in supporting browsers. It does not block all worker registration vectors and does not replace deployment controls.
 
-Nếu XSS là con đường cài worker, cần sửa source/sink, output encoding, sanitizer và CSP. Sau khi sửa XSS, vẫn phải revoke token/session có thể đã bị truy cập.
+If XSS was the entry vector for worker installation, fix sources/sinks, output encoding, sanitizers, and CSP. Even after patching XSS, revoke any tokens or sessions potentially accessed.
 
-### 12.2 CORS và Same-Origin Policy
+### 12.2 CORS and Same-Origin Policy
 
-Service worker không vô hiệu hóa SOP hoặc CORS. Một worker có thể tham gia xử lý request từ client được kiểm soát, nhưng quyền đọc response cross-origin vẫn phụ thuộc request mode, CORS và response type.
+Service workers do not disable SOP or CORS. While a worker handles requests from controlled clients, cross-origin response readability still depends on request mode, CORS, and response type.
 
-Không dùng CORS như biện pháp để ngăn worker độc hại cùng origin. Tập trung vào kiểm soát script, registration, scope, storage và quyền phát hành.
+Do not use CORS to guard against malicious same-origin workers. Focus on script integrity, registrations, scopes, storage, and release permissions.
 
-## 13. Kiểm thử sau khôi phục
+## 13. Post-recovery testing
 
-Dùng browser profile sạch và profile đã bị ảnh hưởng để xác minh các trạng thái khác nhau.
+Test on both clean browser profiles and previously affected profiles to verify all states.
 
-### 13.1 Kiểm tra registration và controller
+### 13.1 Inspecting registrations and controller
 
 ~~~javascript
 const registrations = await navigator.serviceWorker.getRegistrations();
@@ -746,288 +746,288 @@ console.log({
 });
 ~~~
 
-Kết quả phải khớp registration và script URL đã phê duyệt. Nếu ứng dụng chủ động không dùng service worker, không còn registration thuộc scope đó.
+Outputs must match approved registrations and script URLs. If the app intentionally disables service workers, confirm no registration remains for that scope.
 
-### 13.2 Kiểm tra response từ network
+### 13.2 Checking network responses
 
-Trong Network panel:
+In the Network panel:
 
-- Xác nhận worker script tải từ đúng origin và URL.
-- Kiểm tra nội dung script hoặc hash so với artifact.
-- Xác nhận request của app không còn nhận response cũ từ worker đáng ngờ.
-- Kiểm tra cache version.
-- Kiểm tra CDN và origin cùng trả nội dung sạch.
-- Kiểm tra response header và scope.
+- Confirm the worker script loads from the right origin and URL.
+- Compare script contents or hash against the approved artifact.
+- Confirm app requests no longer receive stale responses from suspicious workers.
+- Verify cache versions.
+- Confirm both CDN and origin serve clean content.
+- Inspect response headers and scope.
 
-### 13.3 Kiểm tra hành vi ứng dụng
+### 13.3 Verifying application behavior
 
-Chạy lại các luồng:
+Re-run core workflows:
 
-- Đăng nhập và đăng xuất.
-- Tải dashboard và dữ liệu tài khoản.
-- Gửi form và gọi API.
-- Refresh session.
-- Hoạt động offline nếu được hỗ trợ.
-- Push notification nếu được dùng.
-- Background sync nếu được dùng.
-- Điều hướng giữa các route trong scope.
+- Login and logout.
+- Loading dashboards and account data.
+- Form submissions and API calls.
+- Session refresh.
+- Offline functionality if supported.
+- Push notifications if used.
+- Background sync if used.
+- Navigating across routes inside the scope.
 
-Xác nhận không có response bị thay đổi, request lạ hoặc dữ liệu cũ được phục vụ.
+Confirm no altered responses, unfamiliar outbound requests, or stale data are served.
 
-### 13.4 Kiểm tra client cũ
+### 13.4 Checking legacy clients
 
-Browser đang mở từ trước incident có thể tiếp tục chịu ảnh hưởng của worker cũ. Xác định quy trình thông báo reload/close tab, theo dõi tỷ lệ client cập nhật và xử lý thiết bị lâu ngày offline khi chúng quay lại.
+Browsers left open since before the incident may continue under the old worker. Establish user guidance for reloading/closing tabs, track client update adoption rates, and account for long-offline devices returning online.
 
-Không chỉ test một browser mới cài. Phải có test profile đã từng đăng ký worker và có cache cũ.
+Do not test only on freshly installed browsers. Test with profiles that previously registered the old worker and hold stale caches.
 
-## 14. Phòng ngừa tái diễn
+## 14. Preventing recurrence
 
-### 14.1 Bảo vệ worker script như mã thực thi production
+### 14.1 Protect worker scripts as production executable code
 
-Worker script có quyền điều phối nội dung của client trong scope. Vì vậy:
+Worker scripts control content delivered to clients within scope. Therefore:
 
-- Review code owner và pull request.
-- Bảo vệ branch và release approval.
-- Hạn chế quyền deploy.
-- Tách quyền ghi static asset khỏi quyền vận hành ứng dụng.
-- Dùng artifact immutable hoặc versioned.
-- Kiểm tra hash/provenance trước phát hành.
-- Audit mọi thay đổi worker script.
+- Enforce code owner and pull request reviews.
+- Protect branches and release approvals.
+- Apply least-privilege deploy permissions.
+- Separate static-asset write permissions from general app operations.
+- Use immutable or versioned artifacts.
+- Verify hashes/provenance prior to release.
+- Audit all modifications to worker scripts.
 
-### 14.2 Giới hạn scope
+### 14.2 Restrict scope
 
-Chọn scope nhỏ nhất đáp ứng chức năng. Không dùng scope `/` chỉ vì thuận tiện. Review header `Service-Worker-Allowed` và cấu hình proxy/CDN.
+Choose the smallest scope fulfilling requirements. Never register scope `/` purely for convenience. Review `Service-Worker-Allowed` headers and proxy/CDN rules.
 
-### 14.3 Giảm bề mặt XSS
+### 14.3 Reduce XSS surface
 
-- Dùng output encoding theo context.
-- Tránh DOM sink không cần thiết.
-- Dùng sanitizer cho rich HTML.
-- Triển khai CSP với nonce/hash.
-- Dùng Trusted Types nếu phù hợp.
-- Review third-party script và dependency.
-- Không cho user upload file script có thể phục vụ cùng origin.
+- Use context-appropriate output encoding.
+- Avoid unnecessary DOM sinks.
+- Use sanitizers for rich HTML.
+- Deploy CSP with nonces/hashes.
+- Use Trusted Types where appropriate.
+- Audit third-party scripts and dependencies.
+- Never allow user-uploaded script files to be served same-origin.
 
-### 14.4 Bảo vệ upload và static hosting
+### 14.4 Protect uploads and static hosting
 
-Không để nội dung người dùng tải lên được phục vụ như JavaScript cùng origin của ứng dụng. Dùng domain tách biệt cho nội dung không tin cậy, với cookie và policy phù hợp.
+Never allow user-uploaded content to be served as same-origin JavaScript. Host untrusted content on an isolated domain with separate cookies and policies.
 
-Hạn chế quyền ghi bucket/CDN, dùng origin access control và audit log. Tách deployment credential theo môi trường và service.
+Restrict bucket/CDN write access, use origin access controls, and enable audit logging. Separate deployment credentials per environment and service.
 
-### 14.5 Cache có namespace và version
+### 14.5 Namespace and version caches
 
-Dùng cache name có prefix riêng, version rõ ràng và quy tắc dọn cache chỉ xóa namespace ứng dụng sở hữu. Không cache token hoặc response cá nhân nếu không có thiết kế rõ ràng.
+Use unique prefixed cache names, clear versioning, and cleanup logic deleting only app-owned namespaces. Never cache tokens or personal responses without an explicit security design.
 
-### 14.6 Giám sát registration và artifact
+### 14.6 Monitor registrations and artifacts
 
-Có thể theo dõi:
+Monitor:
 
-- Thay đổi hash worker script.
-- Thay đổi scope và header `Service-Worker-Allowed`.
-- Registration mới trên các route quan trọng qua telemetry phù hợp.
-- Tên cache không thuộc namespace.
-- Request worker script ngoài release window.
-- Thay đổi quyền deploy và bucket.
-- Tỷ lệ worker update thất bại hoặc client dùng version cũ.
+- Worker script hash changes.
+- Scope and `Service-Worker-Allowed` header changes.
+- New registrations on key routes via appropriate telemetry.
+- Cache names outside expected namespaces.
+- Worker script requests outside release windows.
+- Deploy and bucket permission changes.
+- Worker update failure rates or clients stuck on old versions.
 
-Telemetry từ browser cũng là dữ liệu không đáng tin cậy; đối chiếu với log server và release pipeline.
+Browser telemetry itself is untrusted; correlate it against server logs and release pipelines.
 
-## 15. Phân biệt service worker độc hại với các nguyên nhân khác
+## 15. Distinguishing malicious service workers from other causes
 
-| Hiện tượng | Dấu hiệu phân biệt | Cách kiểm tra |
+| Symptom | Distinguishing indicator | How to verify |
 |---|---|---|
-| Service worker độc hại | Registration/script hoặc nội dung worker khác artifact; response bị worker thay đổi | Kiểm tra Application, script hash, scope và Cache Storage |
-| Cache CDN cũ | Response cũ nhưng registration/worker đúng hoặc không có worker | Kiểm tra CDN age, ETag, origin response và purge |
-| Browser extension | Chỉ xảy ra ở profile có extension; registration có thể không thay đổi | Thử profile sạch, kiểm tra extension policy |
-| XSS | Script lạ chạy trong page context; có thể đăng ký worker nếu cùng origin và có đường script | Kiểm tra DOM, CSP report, source/sink và script initiator |
-| Build/dependency compromise | Artifact đầu ra khác source đã review hoặc dependency bất thường | So sánh lockfile, build log, provenance và artifact hash |
-| Worker cũ hợp lệ | Script hash thuộc release cũ; cache version cũ; không có thay đổi trái phép | Kiểm tra lifecycle và update policy |
+| Malicious service worker | Registration/script or worker content differs from artifact; responses altered by worker | Check Application panel, script hash, scope, and Cache Storage |
+| Stale CDN cache | Stale responses yet registration/worker is valid or absent | Check CDN age, ETag, origin response, and purge status |
+| Browser extension | Occurs only in profiles with extensions; registration unchanged | Test in clean profile; check extension policy |
+| XSS | Unfamiliar script runs in page context; may register worker if same-origin script path exists | Inspect DOM, CSP reports, source/sink, and script initiator |
+| Build/dependency compromise | Output artifact differs from reviewed source or dependency is suspicious | Compare lockfiles, build logs, provenance, and artifact hashes |
+| Legitimate stale worker | Script hash matches old release; old cache version; no unauthorized edits | Check lifecycle and update policy |
 
-Một sự cố có thể có nhiều nguyên nhân đồng thời. Ví dụ XSS có thể là điểm xâm nhập ban đầu, còn worker độc hại giúp duy trì tác động sau khi trang bị reload.
+Multiple causes may occur together. For example, XSS may be the initial entry point while a malicious service worker maintains persistence across reloads.
 
-## 16. Những lỗi xử lý thường gặp
+## 16. Common remediation mistakes
 
-### 16.1 Chỉ unregister mà không sửa nguồn phân phối
+### 16.1 Unregistering without fixing the distribution source
 
-Nếu server vẫn phục vụ worker độc hại, browser có thể đăng ký lại. Phải khóa nguồn phân phối và phát hành bản sạch trước hoặc đồng thời với client cleanup.
+If the server still serves the malicious worker, browsers can re-register it. Lock down distribution and deploy clean code before or alongside client cleanup.
 
-### 16.2 Chỉ xóa Cache Storage
+### 16.2 Clearing Cache Storage only
 
-Worker vẫn có thể tiếp tục hoạt động và tạo cache mới. Xử lý registration, script và nguồn phát hành cùng lúc.
+The worker may remain active and repopulate caches. Address registrations, scripts, and distribution sources together.
 
-### 16.3 Chỉ purge CDN
+### 16.3 Purging CDN only
 
-Browser đã có worker active và cache local. Purge CDN không tự thu hồi registration hoặc cache trong từng profile.
+Browsers already hold active workers and local caches. CDN purges do not revoke local registrations or clear profile caches.
 
-### 16.4 Chỉ cập nhật server
+### 16.4 Updating the server only
 
-Worker độc hại có thể tiếp tục kiểm soát client cũ. Cần xác minh browser update, unregister và trạng thái controller.
+Malicious workers can continue controlling older clients. Verify browser updates, unregistrations, and controller status.
 
-### 16.5 Xóa toàn bộ origin storage mà không đánh giá
+### 16.5 Wiping all origin storage blindly
 
-Có thể làm mất dữ liệu offline, bản nháp hoặc trạng thái ứng dụng không liên quan. Bảo toàn bằng chứng và xác định cache namespace trước khi xóa.
+Blindly clearing everything can destroy offline data, drafts, or unrelated app state. Preserve evidence and identify cache namespaces prior to deletion.
 
-### 16.6 Cho rằng worker đọc được HttpOnly cookie
+### 16.6 Assuming workers can read HttpOnly cookies
 
-Worker không dùng `document.cookie` để đọc cookie HttpOnly. Rủi ro nằm ở request được thực hiện trong browser có session và dữ liệu ứng dụng mà worker có thể xử lý.
+Workers cannot read `HttpOnly` cookies via `document.cookie`. The risk lies in authenticated requests made by controlled clients and app data the worker processes.
 
-### 16.7 Cho rằng worker vượt CORS
+### 16.7 Assuming workers bypass CORS
 
-Service worker không vô hiệu hóa CORS. Đánh giá request mode, credentials và response type trước khi kết luận dữ liệu cross-origin đã bị đọc.
+Service workers do not disable CORS. Assess request mode, credentials, and response type before concluding cross-origin data was read.
 
-### 16.8 Bỏ qua scope và header
+### 16.8 Ignoring scope and headers
 
-Một worker có scope rộng hơn dự kiến có thể ảnh hưởng nhiều route. Kiểm tra `Service-Worker-Allowed` và registration scope thực tế.
+A worker with an unexpectedly broad scope impacts more routes. Inspect `Service-Worker-Allowed` and actual registration scopes.
 
-### 16.9 Không kiểm tra worker waiting
+### 16.9 Overlooking waiting workers
 
-Worker độc hại có thể đang ở trạng thái waiting, chưa active. Nếu chỉ xem controller hiện tại, có thể bỏ sót bản script đang chờ kích hoạt.
+A malicious worker may sit in the `waiting` state rather than `active`. Inspecting only the active controller can miss pending scripts.
 
-### 16.10 Không xử lý credential
+### 16.10 Neglecting credentials
 
-Xóa worker không thu hồi token đã bị sao chép. Revoke session và token có nguy cơ bị lộ, sau đó xác minh request cũ bị từ chối.
+Removing a worker does not revoke exfiltrated tokens. Revoke exposed sessions and tokens, then confirm old credentials are rejected.
 
-## 17. Checklist ứng phó Service worker độc hại
+## 17. Malicious service worker response checklist
 
-### Phát hiện và bảo toàn
+### Detection and preservation
 
-- [ ] Ghi origin, route, thời điểm và browser profile.
-- [ ] Thu thập script URL và registration scope.
-- [ ] Ghi trạng thái installing, waiting và active.
-- [ ] Ghi worker đang kiểm soát document.
-- [ ] Bảo toàn script, hash, response header và release artifact.
-- [ ] Ghi danh sách Cache Storage và entry liên quan.
-- [ ] Thu thập Network/Console evidence đã bảo vệ dữ liệu nhạy cảm.
-- [ ] Kiểm tra log CDN, storage và CI/CD.
-- [ ] Không unregister hoặc clear storage trước khi bảo toàn bằng chứng cần thiết.
+- [ ] Recorded origin, route, timestamp, and browser profile.
+- [ ] Collected script URL and registration scope.
+- [ ] Recorded `installing`, `waiting`, and `active` states.
+- [ ] Recorded the worker currently controlling documents.
+- [ ] Preserved script contents, hashes, response headers, and release artifacts.
+- [ ] Recorded Cache Storage names and relevant entries.
+- [ ] Collected Network/Console evidence with sensitive data protected.
+- [ ] Inspected CDN, storage, and CI/CD logs.
+- [ ] Avoided unregistering or clearing storage before preserving necessary evidence.
 
 ### Containment
 
-- [ ] Khóa quyền ghi và pipeline bị nghi xâm nhập.
-- [ ] Xác minh origin hosting đã sạch.
-- [ ] Khôi phục script worker tại URL được đăng ký.
-- [ ] Purge CDN sau khi origin đã sạch.
-- [ ] Xác định client và scope bị ảnh hưởng.
-- [ ] Cập nhật hoặc unregister registration cụ thể.
-- [ ] Hướng dẫn reload/đóng mở client cũ.
-- [ ] Revoke token/session có khả năng bị lộ.
-- [ ] Kiểm tra push subscription và background sync.
+- [ ] Locked write permissions and suspected compromised pipelines.
+- [ ] Verified origin hosting is clean.
+- [ ] Restored worker script at the registered URL.
+- [ ] Purged CDN after confirming clean origin.
+- [ ] Identified affected clients and scopes.
+- [ ] Updated or unregistered targeted registrations.
+- [ ] Issued reload/tab-restart guidance for legacy clients.
+- [ ] Revoked potentially exposed tokens and sessions.
+- [ ] Audited push subscriptions and background sync.
 
-### Khôi phục
+### Recovery
 
-- [ ] Xác minh artifact và hash của worker sạch.
-- [ ] Xác minh mọi CDN region trả đúng script.
-- [ ] Kiểm tra registration và controller trong browser.
-- [ ] Xóa cache đáng ngờ theo namespace đã xác minh.
-- [ ] Kiểm tra IndexedDB và storage liên quan.
-- [ ] Kiểm tra luồng login, API, offline và push.
-- [ ] Xác nhận token cũ bị từ chối.
-- [ ] Theo dõi client cũ chưa cập nhật.
+- [ ] Verified clean worker artifact and hash.
+- [ ] Verified all CDN regions serve the right script.
+- [ ] Verified registrations and controllers in browsers.
+- [ ] Deleted suspicious caches by verified namespace.
+- [ ] Audited IndexedDB and related storage.
+- [ ] Tested login, API, offline, and push workflows.
+- [ ] Confirmed legacy tokens are rejected.
+- [ ] Monitored legacy clients yet to update.
 
-### Phòng ngừa
+### Prevention
 
-- [ ] Giới hạn scope nhỏ nhất cần thiết.
-- [ ] Review header `Service-Worker-Allowed`.
-- [ ] Bảo vệ CI/CD, bucket và static hosting.
-- [ ] Kiểm tra provenance/hash artifact.
-- [ ] Dùng cache namespace và version rõ ràng.
-- [ ] Không cache token hoặc response nhạy cảm.
-- [ ] Giảm XSS và third-party script.
-- [ ] Triển khai CSP phù hợp, gồm `worker-src`.
-- [ ] Giám sát thay đổi worker script và quyền deploy.
-- [ ] Diễn tập quy trình unregister, update và revoke định kỳ.
+- [ ] Enforced least-privilege scope.
+- [ ] Reviewed `Service-Worker-Allowed` headers.
+- [ ] Hardened CI/CD, buckets, and static hosting.
+- [ ] Enforced artifact provenance/hash checks.
+- [ ] Enforced clear cache namespaces and versioning.
+- [ ] Prohibited caching tokens or sensitive responses.
+- [ ] Reduced XSS and third-party script exposure.
+- [ ] Deployed appropriate CSP including `worker-src`.
+- [ ] Monitored worker script changes and deploy permissions.
+- [ ] Regularly drilled unregistration, update, and revocation procedures.
 
-## 18. Bài thực hành
+## 18. Hands-on exercises
 
-Thực hiện trong local lab với hai phiên bản worker giả lập, không triển khai worker độc hại lên website công khai.
+Perform in a local lab using two simulated worker versions; never deploy malicious workers to public websites.
 
-### Bài 1: Quan sát registration
+### Exercise 1: Observe registration
 
-Tạo một ứng dụng lab đăng ký worker trong scope `/app/`. Dùng DevTools và `getRegistrations()` để ghi script URL, scope, active state và controller.
+Build a lab app registering a worker with scope `/app/`. Use DevTools and `getRegistrations()` to record script URL, scope, active state, and controller.
 
-### Bài 2: Kiểm tra lifecycle
+### Exercise 2: Inspect lifecycle
 
-Phát hành phiên bản worker mới và quan sát trạng thái installing, waiting, activating và activated. So sánh hành vi khi có và không có `skipWaiting()`/`clients.claim()`.
+Publish a new worker version and observe `installing`, `waiting`, `activating`, and `activated`. Compare behavior with and without `skipWaiting()`/`clients.claim()`.
 
-### Bài 3: Kiểm tra scope
+### Exercise 3: Test scope
 
-Đăng ký worker với scope `/app/`, sau đó thử điều hướng tới `/admin/`. Xác nhận document ngoài scope không bị worker đó kiểm soát. Kiểm tra header `Service-Worker-Allowed` trong môi trường lab.
+Register a worker with scope `/app/`, then navigate to `/admin/`. Confirm documents outside scope are uncontrolled by that worker. Test `Service-Worker-Allowed` in the lab.
 
-### Bài 4: Kiểm tra Cache Storage
+### Exercise 4: Inspect Cache Storage
 
-Tạo cache có version, lưu một asset lab và liệt kê entry. Phát hành version mới rồi xác nhận activate cleanup chỉ xóa cache namespace của ứng dụng.
+Create a versioned cache, store a lab asset, and list entries. Publish a new version and confirm `activate` cleanup deletes only the app's cache namespace.
 
-### Bài 5: Diễn tập worker không khớp artifact
+### Exercise 5: Drill artifact mismatch
 
-Thay đổi nội dung worker lab, ghi lại hash và so sánh với artifact chuẩn. Quan sát browser phát hiện update. Không dùng script để thu thập credential hoặc gửi dữ liệu ra ngoài.
+Modify the lab worker content, record its hash, and compare against the baseline artifact. Observe the browser detecting an update. Do not write code to collect credentials or exfiltrate data.
 
-### Bài 6: Diễn tập containment
+### Exercise 6: Containment drill
 
-Trong profile test, ghi lại registration và cache trước. Phát hành worker sạch tại cùng script URL, xác nhận update, rồi unregister registration lab nếu kịch bản yêu cầu. Reload client và kiểm tra controller.
+In a test profile, record registrations and caches first. Publish a clean worker at the same script URL, verify update, then unregister the lab registration if the drill calls for it. Reload clients and inspect controller.
 
-### Bài 7: Kiểm tra dữ liệu nhạy cảm
+### Exercise 7: Sensitive data check
 
-Đặt dữ liệu giả trong một API response lab. Kiểm tra ứng dụng không cache response chứa token hoặc dữ liệu cá nhân. Xác minh log không ghi cookie hoặc Authorization header.
+Place dummy data in a lab API response. Verify the app does not cache responses holding tokens or personal data. Confirm logs exclude cookies and `Authorization` headers.
 
-### Bài 8: Kiểm tra Clear-Site-Data
+### Exercise 8: Test Clear-Site-Data
 
-Trong origin lab, gửi header `Clear-Site-Data: "storage"` và quan sát registration/storage theo browser mục tiêu. Ghi nhận dữ liệu bị xóa và tác động tới offline state.
+In the lab origin, send `Clear-Site-Data: "storage"` and observe registration/storage effects in the target browser. Document cleared data and offline-state impact.
 
-### Bài 9: Kiểm tra CSP worker-src
+### Exercise 9: Test CSP worker-src
 
-Thử đăng ký worker từ các nguồn trong và ngoài allowlist ở lab. Xác nhận CSP báo hoặc chặn nguồn không được phép. Sau đó thử worker cùng origin có nội dung khác để hiểu giới hạn của source allowlist.
+Attempt registering workers from allowlisted and non-allowlisted sources in the lab. Confirm CSP reports or blocks disallowed sources. Then test a same-origin worker with modified contents to understand the limits of source allowlisting.
 
-### Bài 10: Diễn tập incident
+### Exercise 10: Incident drill
 
-Dùng một worker test có script hash không khớp artifact. Lập timeline, bảo toàn evidence, khóa nguồn phân phối, phát hành worker sạch, revoke token giả và hoàn thành checklist.
+Use a test worker whose script hash mismatches the artifact. Build a timeline, preserve evidence, lock distribution, deploy a clean worker, revoke dummy tokens, and complete the checklist.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-check questions
 
-**1. Service worker kiểm soát những trang nào?**
+**1. Which pages does a service worker control?**
 
-Các document URL phù hợp với scope của registration và được browser kiểm soát bởi worker đó.
+Document URLs matching the registration's scope that are controlled by that worker in the browser.
 
-**2. Worker có thể đọc DOM trực tiếp không?**
+**2. Can a worker read the DOM directly?**
 
-Không. Worker chạy trong global context riêng. Nó có thể giao tiếp với client và xử lý fetch event nhưng không có DOM API như document.
+No. Workers execute in a separate global context. They can communicate with clients and intercept fetch events, but lack DOM APIs like `document`.
 
-**3. Vì sao unregister không đủ?**
+**3. Why is unregistering insufficient?**
 
-Server có thể vẫn phục vụ script độc hại khiến worker được đăng ký lại; client đang mở có thể còn bị kiểm soát; cache và credential bị lộ vẫn tồn tại.
+The server may still serve the malicious script causing re-registration; open tabs may stay controlled; and exposed caches and credentials still persist.
 
-**4. Cache Storage có tự bị xóa khi unregister không?**
+**4. Is Cache Storage automatically wiped upon unregistration?**
 
-Không nên giả định như vậy. Cache Storage là vùng lưu trữ theo origin và cần kiểm tra/xóa entry thuộc ứng dụng theo namespace.
+Do not assume so. Cache Storage is origin-scoped and requires inspecting and deleting app entries by namespace.
 
-**5. HttpOnly có bảo vệ hoàn toàn khỏi worker độc hại không?**
+**5. Does HttpOnly completely protect against malicious workers?**
 
-Không. Worker không đọc cookie qua JavaScript nhưng có thể ảnh hưởng request được gửi từ client có session và response mà ứng dụng xử lý.
+No. Workers cannot read cookies via JavaScript, yet can manipulate requests sent from authenticated clients and responses processed by the app.
 
-**6. Worker có vượt qua CORS không?**
+**6. Can a worker bypass CORS?**
 
-Không. SOP và CORS vẫn áp dụng. Khả năng đọc response phụ thuộc request mode, CORS và response type.
+No. SOP and CORS still apply. Response readability depends on request mode, CORS, and response type.
 
-**7. Service-Worker-Allowed dùng để làm gì?**
+**7. What is Service-Worker-Allowed used for?**
 
-Header này có thể cho phép registration yêu cầu scope rộng hơn thư mục mặc định của script. Cần giới hạn theo kiến trúc.
+This header permits registrations to request a scope broader than the script's default directory. Restrict it per architecture.
 
-**8. skipWaiting và clients.claim có ý nghĩa gì?**
+**8. What do skipWaiting and clients.claim do?**
 
-skipWaiting yêu cầu worker mới bỏ qua giai đoạn waiting; clients.claim yêu cầu worker active nhận control các client phù hợp. Chúng thay đổi thời điểm chuyển worker.
+`skipWaiting` tells a new worker to skip the waiting phase; `clients.claim` requests an active worker to take control of eligible open clients. They shift worker transition timing.
 
-**9. Vì sao cần bảo toàn bằng chứng trước khi clear storage?**
+**9. Why preserve evidence before clearing storage?**
 
-Unregister và xóa cache có thể làm mất script, entry và trạng thái cần thiết để xác định nguyên nhân và phạm vi.
+Unregistering and deleting caches can destroy scripts, cache entries, and state needed to establish root cause and blast radius.
 
-**10. Khi nào có thể kết luận đã khôi phục?**
+**10. When can recovery be declared complete?**
 
-Khi nguồn phân phối đã sạch, browser dùng worker đúng artifact hoặc không còn registration ngoài dự kiến, cache đã được xử lý, credential liên quan bị thu hồi và các luồng ứng dụng đã được kiểm thử.
+When distribution sources are clean, browsers run the exact approved worker artifact (or hold no unexpected registrations), caches are cleaned, exposed credentials are revoked, and application workflows have been tested.
 
-## Ghi nhớ
+## Key takeaways
 
-Service worker có thể điều phối request và nội dung của các trang thuộc scope, nên worker bị thay thế có thể duy trì tác động ngay cả sau khi server đã sửa. Điều tra phải bắt đầu bằng việc xác định origin, scope, script URL, lifecycle, client và cache; bảo toàn bằng chứng trước khi unregister hoặc xóa storage. Containment cần khóa nguồn phát hành, triển khai script sạch, xử lý registration và cache ở browser, đồng thời revoke session/token có khả năng bị lộ. Unregister, purge CDN hoặc xóa cache riêng lẻ đều chưa chứng minh sự cố đã kết thúc. Chỉ khôi phục khi artifact, browser client, credential và luồng ứng dụng đều được xác minh.
+Service workers mediate requests and content for pages within scope, meaning a tampered worker can sustain impact even after servers are patched. Investigations must start by identifying origin, scope, script URL, lifecycle state, controlled clients, and caches—preserving evidence before unregistering or wiping storage. Containment requires locking distribution sources, deploying clean scripts, addressing browser registrations and caches, and revoking potentially exposed sessions and tokens. Unregistering, purging CDNs, or clearing caches individually does not prove the incident is over. Recovery is achieved only once artifacts, browser clients, credentials, and application workflows are all verified.
 
-## Tài liệu tham khảo
+## References
 
 - [MDN: Service Worker API](https://developer.mozilla.org/en-US/docs/Web/API/Service_Worker_API)
 - [MDN: ServiceWorkerContainer.register()](https://developer.mozilla.org/en-US/docs/Web/API/ServiceWorkerContainer/register)

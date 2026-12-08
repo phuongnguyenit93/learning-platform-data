@@ -1,43 +1,43 @@
-# R2DBC: kết nối, truy vấn và ánh xạ kết quả theo luồng
+# R2DBC: Connecting, Querying, and Mapping Results as Streams
 
-Ứng dụng reactive cần truy cập cơ sở dữ liệu mà không chặn thread trong lúc chờ I/O. JDBC truyền thống thường thực hiện truy vấn đồng bộ: thread gọi `executeQuery()` phải chờ database trả kết quả. R2DBC (*Reactive Relational Database Connectivity*) cung cấp SPI để truy cập cơ sở dữ liệu quan hệ bằng các publisher Reactive Streams. Trong Spring, `DatabaseClient`, Spring Data R2DBC và `R2dbcEntityTemplate` giúp xây dựng truy vấn, ánh xạ hàng dữ liệu và kết hợp thao tác database với `Mono` hoặc `Flux`.
+Reactive applications need to access databases without blocking threads while waiting for I/O. Traditional JDBC typically executes queries synchronously: the thread calling `executeQuery()` must wait for the database to return results. R2DBC (*Reactive Relational Database Connectivity*) provides an SPI for accessing relational databases using Reactive Streams publishers. In Spring, `DatabaseClient`, Spring Data R2DBC, and `R2dbcEntityTemplate` help build queries, map data rows, and combine database operations with `Mono` or `Flux`.
 
-Module `REACTIVE_PROGRAMMING` tập trung vào các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và backpressure của Reactive Streams; đồng thời thực hành `Mono`, `Flux`, operator, scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Bài học này trình bày cách cấu hình kết nối R2DBC, truy vấn một hoặc nhiều hàng, ánh xạ kết quả, quản lý transaction reactive và kiểm soát tài nguyên khi xử lý dữ liệu theo luồng.
+The `REACTIVE_PROGRAMMING` module focuses on asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure; it also practices `Mono`, `Flux`, operators, schedulers, error handling, and pipeline testing in the Java ecosystem. This lesson presents how to configure an R2DBC connection, query one or many rows, map results, manage reactive transactions, and control resources when processing data as a stream.
 
-## 1. R2DBC khác JDBC ở đâu?
+## 1. Where Does R2DBC Differ from JDBC?
 
-JDBC cung cấp API blocking quen thuộc: ứng dụng mở `Connection`, tạo `Statement`, chạy truy vấn và đọc `ResultSet` trên thread gọi. Cách này phù hợp với ứng dụng đồng bộ, nhưng nếu dùng trực tiếp trên event loop của WebFlux, thread phục vụ nhiều request có thể bị giữ trong lúc database phản hồi.
+JDBC provides a familiar blocking API: the application opens a `Connection`, creates a `Statement`, runs a query, and reads a `ResultSet` on the calling thread. This fits synchronous applications, but if used directly on WebFlux's event loop, threads serving many requests can be held while the database responds.
 
-R2DBC định nghĩa API bất đồng bộ dựa trên Reactive Streams. Việc lấy connection, thực thi statement và đọc kết quả được biểu diễn bằng publisher. Subscriber nhận dữ liệu theo demand và có thể hủy subscription khi không còn cần kết quả.
+R2DBC defines an asynchronous API based on Reactive Streams. Acquiring a connection, executing a statement, and reading results are represented by publishers. Subscribers receive data according to demand and can cancel subscriptions when results are no longer needed.
 
-| Khía cạnh | JDBC | R2DBC |
+| Aspect | JDBC | R2DBC |
 |---|---|---|
-| Lấy connection | API đồng bộ trả về `Connection`. | `ConnectionFactory.create()` trả về `Publisher<Connection>`. |
-| Thực thi query | `Statement.executeQuery()` trả `ResultSet`. | `Statement.execute()` trả publisher các `Result`. |
-| Đọc hàng | Vòng lặp đồng bộ trên `ResultSet`. | Kết quả có thể được chuyển thành publisher các hàng. |
-| Chờ I/O | Thread gọi thường bị chặn. | API được thiết kế để không cần giữ thread trong lúc chờ I/O. |
-| Backpressure | Không có hợp đồng Reactive Streams ở API JDBC. | Publisher và subscriber phối hợp demand theo Reactive Streams. |
-| Tích hợp Spring | JDBC, `JdbcTemplate`, transaction manager đồng bộ. | `DatabaseClient`, Spring Data R2DBC, `R2dbcTransactionManager`. |
+| Acquiring connection | Synchronous API returning `Connection`. | `ConnectionFactory.create()` returns `Publisher<Connection>`. |
+| Executing query | `Statement.executeQuery()` returns `ResultSet`. | `Statement.execute()` returns a publisher of `Result`s. |
+| Reading rows | Synchronous loop over `ResultSet`. | Results can be transformed into a publisher of rows. |
+| Waiting for I/O | Calling thread is typically blocked. | API is designed so threads do not need to be held while waiting for I/O. |
+| Backpressure | No Reactive Streams contract in the JDBC API. | Publisher and subscriber coordinate demand per Reactive Streams. |
+| Spring integration | JDBC, `JdbcTemplate`, synchronous transaction manager. | `DatabaseClient`, Spring Data R2DBC, `R2dbcTransactionManager`. |
 
-R2DBC không làm database truy vấn nhanh hơn một cách tự động. Nó thay đổi cách ứng dụng chờ I/O và điều phối kết quả. Hiệu năng còn phụ thuộc database, driver, query plan, connection pool, chỉ mục và cách pipeline tiêu thụ dữ liệu.
+R2DBC does not automatically make database queries faster. It changes how the application waits for I/O and coordinates results. Performance still depends on the database, driver, query plan, connection pool, indexes, and how the pipeline consumes data.
 
-### Chọn R2DBC khi nào?
+### When to Choose R2DBC?
 
-R2DBC phù hợp khi ứng dụng đã dùng WebFlux/Reactor và cần giữ đường đi I/O bất đồng bộ đến database. Nó cũng hữu ích với các luồng đọc nhiều hàng, nơi kết quả có thể được xử lý dần theo demand.
+R2DBC fits when an application already uses WebFlux/Reactor and needs to keep the I/O path asynchronous down to the database. It is also useful for multi-row read streams, where results can be processed incrementally according to demand.
 
-JDBC vẫn có thể phù hợp với ứng dụng blocking, batch job đồng bộ hoặc thư viện chỉ hỗ trợ JDBC. Không nên chuyển sang R2DBC chỉ vì muốn dùng một API có hậu tố `Reactive`; hãy đánh giá driver hỗ trợ, tính năng database cần dùng, transaction, migration, quan sát và năng lực vận hành.
+JDBC can still be appropriate for blocking applications, synchronous batch jobs, or libraries that only support JDBC. Do not switch to R2DBC simply to use an API with a `Reactive` suffix; evaluate driver support, required database features, transactions, migrations, observability, and operational readiness.
 
-## 2. Cấu hình driver và `ConnectionFactory`
+## 2. Configuring the Driver and `ConnectionFactory`
 
-R2DBC SPI dùng `ConnectionFactory` làm điểm tạo connection. Mỗi database cần driver R2DBC tương ứng, ví dụ PostgreSQL, MariaDB, MySQL, SQL Server hoặc H2. Dependency phải khớp với database và phiên bản Spring/R2DBC trong dự án.
+The R2DBC SPI uses `ConnectionFactory` as the entry point for creating connections. Each database requires a corresponding R2DBC driver, such as PostgreSQL, MariaDB, MySQL, SQL Server, or H2. Dependencies must match the database and Spring/R2DBC version in the project.
 
-Một cấu hình URL thường có dạng:
+A typical URL configuration looks like:
 
 ```text
 r2dbc:postgresql://db-host:5432/orders
 ```
 
-Trong ứng dụng Spring Boot, cấu hình thường được đặt trong `application.yml`:
+In a Spring Boot application, configuration is commonly placed in `application.yml`:
 
 ```yaml
 spring:
@@ -47,9 +47,9 @@ spring:
     password: ${DB_PASSWORD}
 ```
 
-Thông tin xác thực nên lấy từ biến môi trường hoặc secret manager. Không ghi mật khẩu thật vào source control, log hoặc ví dụ chia sẻ.
+Credentials should be sourced from environment variables or a secret manager. Do not hardcode real passwords in source control, logs, or shared examples.
 
-Khi không dùng Spring Boot auto-configuration, có thể tạo `ConnectionFactory` trực tiếp:
+When not using Spring Boot auto-configuration, you can create a `ConnectionFactory` directly:
 
 ```java
 ConnectionFactory connectionFactory = ConnectionFactories.get(
@@ -64,19 +64,19 @@ ConnectionFactory connectionFactory = ConnectionFactories.get(
 );
 ```
 
-`ConnectionFactories.get(...)` tìm driver phù hợp với tùy chọn kết nối. Driver chịu trách nhiệm giao tiếp giao thức với database. Trong ứng dụng Spring, thường nên để framework quản lý `ConnectionFactory` và các bean liên quan để transaction manager, repository và client dùng chung cấu hình.
+`ConnectionFactories.get(...)` finds a matching driver for the connection options. The driver handles protocol communication with the database. In a Spring application, it is usually best to let the framework manage the `ConnectionFactory` and related beans so the transaction manager, repositories, and clients share the configuration.
 
-### Connection pool
+### Connection Pool
 
-Mở một kết nối mạng mới cho mỗi thao tác có thể tốn chi phí. Trong môi trường production, ứng dụng thường dùng connection pool R2DBC để tái sử dụng connection. Pool cần có giới hạn kích thước, thời gian chờ lấy connection, thời gian idle và chính sách validation phù hợp.
+Opening a new network connection for every operation can be expensive. In production, applications typically use an R2DBC connection pool to reuse connections. The pool needs appropriate limits on size, connection acquisition wait time, idle time, and validation policies.
 
-Pool không làm tăng vô hạn năng lực database. Nếu pool cho phép quá nhiều connection đồng thời, database có thể tốn tài nguyên cho quản lý session, lock và query đang chạy. Hãy đặt giới hạn dựa trên năng lực database và tổng số instance ứng dụng, không chỉ dựa trên một instance.
+A pool does not infinitely scale database capacity. If the pool allows too many concurrent connections, the database can spend excessive resources managing sessions, locks, and running queries. Set limits based on database capacity and the total number of application instances, not just a single instance.
 
-Một connection đang được sử dụng bởi query hoặc transaction không nên được chia sẻ tùy tiện giữa nhiều luồng xử lý độc lập. Hãy để `DatabaseClient` hoặc transaction manager quản lý việc lấy và trả connection theo scope thao tác.
+A connection currently in use by a query or transaction should not be arbitrarily shared across multiple independent processing flows. Let `DatabaseClient` or the transaction manager handle acquiring and releasing connections per operation scope.
 
-## 3. Truy vấn bằng Spring `DatabaseClient`
+## 3. Querying with Spring `DatabaseClient`
 
-`DatabaseClient` cung cấp API fluent để tạo SQL, bind tham số, ánh xạ hàng và chọn cách lấy kết quả. Đây là lựa chọn phù hợp khi cần SQL tường minh nhưng vẫn muốn kết quả ở dạng reactive.
+`DatabaseClient` provides a fluent API for constructing SQL, binding parameters, mapping rows, and choosing how to retrieve results. It is a good choice when explicit SQL is needed while keeping results in reactive form.
 
 ```java
 @Repository
@@ -104,18 +104,18 @@ class CustomerQueries {
 }
 ```
 
-Các bước chính:
+Key steps:
 
-1. `sql(...)` tạo một thao tác SQL.
-2. `bind(...)` gắn giá trị vào named parameter.
-3. `map((row, metadata) -> ...)` chuyển mỗi hàng thành object domain.
-4. `one()` yêu cầu tối đa một hàng và trả `Mono<Customer>`.
+1. `sql(...)` creates an SQL operation.
+2. `bind(...)` binds values to named parameters.
+3. `map((row, metadata) -> ...)` transforms each row into a domain object.
+4. `one()` requires at most one row and returns `Mono<Customer>`.
 
-Named parameter như `:id` giúp câu SQL dễ đọc. `DatabaseClient` chuyển named parameter sang placeholder mà driver sử dụng. Không nối chuỗi trực tiếp từ dữ liệu người dùng vào SQL; bind parameter giúp tránh SQL injection và xử lý giá trị theo quy tắc driver.
+Named parameters like `:id` make SQL queries easier to read. `DatabaseClient` translates named parameters into the placeholders used by the driver. Never concatenate user input directly into SQL strings; parameter binding helps prevent SQL injection and handles values according to driver rules.
 
-### Bind giá trị null
+### Binding Null Values
 
-Nếu một tham số có thể null, không gọi `bind(name, null)`. Dùng `bindNull(name, Type.class)` để khai báo kiểu của tham số null:
+If a parameter can be null, do not call `bind(name, null)`. Use `bindNull(name, Type.class)` to declare the type of the null parameter:
 
 ```java
 DatabaseClient.GenericExecuteSpec spec = databaseClient
@@ -131,28 +131,28 @@ if (displayName == null) {
 Mono<Long> inserted = spec.fetch().rowsUpdated();
 ```
 
-Khai báo kiểu giúp driver biết kiểu SQL cần dùng cho giá trị null. Kiểu Java cần tương thích với kiểu cột và khả năng chuyển đổi của driver.
+Declaring the type informs the driver of the SQL type to use for the null value. The Java type must be compatible with the column type and the driver's conversion capabilities.
 
-### `one()`, `first()` và `all()`
+### `one()`, `first()`, and `all()`
 
-`DatabaseClient` cung cấp các cách tiêu thụ kết quả khác nhau:
+`DatabaseClient` provides different ways to consume results:
 
-| Phương thức | Kiểu kết quả | Ngữ nghĩa |
+| Method | Return Type | Semantics |
 |---|---|---|
-| `one()` | `Mono<T>` | Yêu cầu tối đa một hàng; nếu query trả nhiều hơn một hàng thì phát lỗi. |
-| `first()` | `Mono<T>` | Lấy hàng đầu tiên nếu có; các hàng còn lại không được chuyển xuống. |
-| `all()` | `Flux<T>` | Phát các hàng của kết quả theo luồng. |
-| `rowsUpdated()` | `Mono<Long>` | Phát số hàng được cập nhật bởi thao tác ghi. |
+| `one()` | `Mono<T>` | Requires at most one row; emits an error if the query returns more than one row. |
+| `first()` | `Mono<T>` | Takes the first row if present; remaining rows are not forwarded downstream. |
+| `all()` | `Flux<T>` | Emits the query result rows as a stream. |
+| `rowsUpdated()` | `Mono<Long>` | Emits the number of rows affected by a write operation. |
 
-Nếu truy vấn có thể trả nhiều hàng nhưng nghiệp vụ chỉ cần một hàng bất kỳ, `first()` có thể phù hợp. Tuy nhiên, nếu cần kết quả xác định, hãy thêm `ORDER BY` rõ ràng. SQL không bảo đảm thứ tự hàng nếu không có `ORDER BY`.
+If a query can return multiple rows but business logic only needs any one row, `first()` may fit. However, if a deterministic result is needed, add an explicit `ORDER BY`. SQL does not guarantee row order without `ORDER BY`.
 
-`one()` hữu ích khi truy vấn theo khóa duy nhất và muốn phát hiện dữ liệu sai giả định. Nếu cột được cho là duy nhất nhưng query trả hai hàng, lỗi của `one()` giúp phát hiện vấn đề thay vì âm thầm chọn một hàng.
+`one()` is useful when querying by a unique key and wanting to catch violated data assumptions. If a column is expected to be unique but the query returns two rows, the error from `one()` exposes the issue instead of silently picking a row.
 
-## 4. Ánh xạ hàng dữ liệu thành object domain
+## 4. Mapping Data Rows to Domain Objects
 
-R2DBC SPI biểu diễn một hàng bằng `Row` và metadata bằng `RowMetadata`. `DatabaseClient.map(...)` cho phép ánh xạ từng hàng sang kiểu Java mà ứng dụng sử dụng.
+The R2DBC SPI represents a row with `Row` and metadata with `RowMetadata`. `DatabaseClient.map(...)` lets you map each row to the Java type used by the application.
 
-Ví dụ ánh xạ kiểu dữ liệu và null:
+Example mapping data types and null values:
 
 ```java
 record OrderRow(
@@ -182,15 +182,15 @@ Flux<OrderRow> findRecentOrders() {
 }
 ```
 
-Một số lưu ý khi ánh xạ:
+Notes when mapping:
 
-- Tên cột trong `row.get(...)` phải khớp với tên hoặc alias mà query trả về.
-- Giá trị nullable có thể trả về `null`; record/domain constructor cần chấp nhận hoặc xử lý trường hợp đó.
-- Kiểu Java cần tương thích với kiểu dữ liệu và codec của driver. Không phải mọi database đều ánh xạ cùng một kiểu SQL sang cùng một kiểu Java.
-- Với kiểu JSON, enum, UUID hoặc kiểu database riêng, có thể cần codec hoặc converter tương ứng.
-- Chỉ lấy những cột cần thiết để giảm dữ liệu truyền qua mạng và chi phí ánh xạ.
+- Column names in `row.get(...)` must match the column names or aliases returned by the query.
+- Nullable values can return `null`; the record/domain constructor must accept or handle that case.
+- Java types must be compatible with the driver's data types and codecs. Not all databases map the same SQL type to the same Java type.
+- For JSON, enum, UUID, or database-specific types, corresponding codecs or converters may be needed.
+- Fetch only the columns you need to reduce network transfer and mapping overhead.
 
-Không nên thực hiện truy vấn khác hoặc gọi service mạng bên trong mapper đồng bộ của từng hàng. Mapper nên là bước chuyển đổi nhẹ. Nếu cần enrich bất đồng bộ, hãy chuyển sang operator sau khi đã ánh xạ:
+Do not execute another query or make a network service call inside a synchronous per-row mapper. A mapper should be a lightweight transformation step. If asynchronous enrichment is needed, move to an operator after mapping:
 
 ```java
 Flux<OrderView> views = findRecentOrders()
@@ -199,11 +199,11 @@ Flux<OrderView> views = findRecentOrders()
     , 8);
 ```
 
-Trong ví dụ, concurrency của `flatMap` được giới hạn ở tám publisher con. Nếu cần giữ thứ tự đầu ra theo thứ tự query, cân nhắc `flatMapSequential` hoặc `concatMap`.
+In the example, `flatMap` concurrency is limited to eight inner publishers. If output order must match query order, consider `flatMapSequential` or `concatMap`.
 
-## 5. Truy vấn nhiều hàng và xử lý theo luồng
+## 5. Querying Multiple Rows and Processing as a Stream
 
-Khi query trả về nhiều hàng, `all()` cung cấp `Flux<T>`. Subscriber có thể yêu cầu dữ liệu theo demand và xử lý từng hàng khi publisher phát ra.
+When a query returns multiple rows, `all()` provides a `Flux<T>`. Subscribers can request data by demand and process each row as the publisher emits it.
 
 ```java
 Flux<Customer> activeCustomers() {
@@ -223,7 +223,7 @@ Flux<Customer> activeCustomers() {
 }
 ```
 
-Sau đó có thể nối các bước xử lý reactive:
+You can then chain reactive processing steps:
 
 ```java
 Mono<Long> countProcessed = activeCustomers()
@@ -232,17 +232,17 @@ Mono<Long> countProcessed = activeCustomers()
     .count();
 ```
 
-`concatMap` giữ thứ tự xử lý và chỉ chạy publisher con tiếp theo sau khi publisher hiện tại hoàn tất. Nếu các thao tác độc lập và database/service downstream có thể chịu tải song song, dùng `flatMap` với concurrency hữu hạn.
+`concatMap` preserves processing order and only starts the next inner publisher after the current one completes. If operations are independent and the downstream database/service can handle parallel load, use `flatMap` with bounded concurrency.
 
-### `Flux` không đồng nghĩa với việc toàn bộ driver luôn stream từng hàng từ server
+### `Flux` Does Not Mean Every Driver Always Streams Row by Row from the Server
 
-API trả `Flux<T>` cho phép ứng dụng tiêu thụ kết quả theo hợp đồng reactive. Tuy nhiên, mức độ streaming thực tế còn phụ thuộc driver, database protocol, fetch size, cursor và cấu hình. Một driver có thể fetch theo batch hoặc giữ một phần dữ liệu trong bộ nhớ trước khi phát xuống.
+An API returning `Flux<T>` lets the application consume results under the reactive contract. However, actual streaming behavior still depends on the driver, database protocol, fetch size, cursor, and configuration. A driver may fetch in batches or keep part of the data in memory before emitting downstream.
 
-Khi truy vấn dữ liệu lớn, hãy kiểm tra tài liệu driver và cấu hình fetch phù hợp. Không nên mặc định rằng `all()` luôn đồng nghĩa database chỉ gửi đúng một hàng mỗi lần request. Đồng thời, tránh `collectList()` trên kết quả không giới hạn vì nó gom toàn bộ hàng vào bộ nhớ trước khi phát một danh sách.
+When querying large datasets, check driver documentation and configure fetching appropriately. Do not assume `all()` always means the database sends only one row per request. Also, avoid `collectList()` on unbounded results because it collects all rows into memory before emitting a list.
 
-### Phân trang theo keyset cho tập dữ liệu lớn
+### Keyset Pagination for Large Datasets
 
-Với bảng lớn, phân trang bằng `OFFSET` cao có thể tốn chi phí vì database vẫn phải đi qua nhiều hàng trước vị trí cần lấy. Keyset pagination dùng giá trị cuối của trang trước để lấy trang tiếp theo:
+For large tables, pagination with a high `OFFSET` can be expensive because the database still has to walk through many rows before the target position. Keyset pagination uses the last value of the previous page to fetch the next page:
 
 ```java
 Flux<OrderRow> nextPage(long afterId, int pageSize) {
@@ -266,11 +266,11 @@ Flux<OrderRow> nextPage(long afterId, int pageSize) {
 }
 ```
 
-Ví dụ giả định `id` tăng đơn điệu và là khóa sắp xếp duy nhất. Nếu thứ tự dựa trên nhiều cột, cursor cần chứa đủ các cột để tạo điều kiện tiếp theo không bỏ sót hoặc lặp hàng. Keyset pagination phù hợp cho quá trình quét dữ liệu theo lô và có thể được nối bằng `expand` hoặc một vòng điều khiển reactive, nhưng cần xác định ranh giới dữ liệu khi bảng vẫn thay đổi trong lúc đọc.
+The example assumes `id` increases monotonically and is a unique sort key. If ordering relies on multiple columns, the cursor must include all required columns to construct the next condition without skipping or duplicating rows. Keyset pagination fits batch scanning and can be chained using `expand` or a reactive control loop, though data boundaries must be considered when the table continues changing during reads.
 
-## 6. Thao tác ghi và số hàng bị ảnh hưởng
+## 6. Write Operations and Affected Row Counts
 
-`rowsUpdated()` trả `Mono<Long>` cho biết số hàng bị ảnh hưởng bởi câu lệnh ghi. Đây là tín hiệu hữu ích để kiểm tra kết quả insert, update hoặc delete.
+`rowsUpdated()` returns a `Mono<Long>` indicating the number of rows affected by a write statement. This is a useful signal for checking the result of an insert, update, or delete.
 
 ```java
 Mono<Long> updateCustomerEmail(long id, String email) {
@@ -286,7 +286,7 @@ Mono<Long> updateCustomerEmail(long id, String email) {
 }
 ```
 
-Ứng dụng có thể kiểm tra số hàng được cập nhật:
+The application can validate the updated row count:
 
 ```java
 Mono<Void> changeEmail(long id, String email) {
@@ -302,13 +302,13 @@ Mono<Void> changeEmail(long id, String email) {
 }
 ```
 
-Nếu update theo khóa chính, số hàng khác 1 có thể cho biết bản ghi không tồn tại hoặc giả định dữ liệu bị vi phạm. Với câu lệnh update hàng loạt, số hàng lớn hơn một có thể là kết quả mong muốn. Quy tắc kiểm tra phải phản ánh nghiệp vụ.
+When updating by primary key, a row count other than 1 can indicate a missing record or a violated data assumption. For bulk update statements, a row count greater than one may be expected. Validation rules must reflect business semantics.
 
-### Insert và giá trị được sinh
+### Inserts and Generated Values
 
-Khả năng trả về generated key phụ thuộc database và driver. Với `DatabaseClient`, có thể dùng `filter` hoặc API hỗ trợ generated values theo phiên bản Spring và driver. Khi cần tính di động, hãy kiểm tra tài liệu driver cho cú pháp `RETURNING` hoặc generated values.
+Support for returning generated keys depends on the database and driver. With `DatabaseClient`, you can use `filter` or the generated values API provided by your Spring and driver versions. When portability is needed, check the driver documentation for `RETURNING` syntax or generated value support.
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```java
 Mono<Long> insertOrder(String orderNumber, BigDecimal total) {
@@ -324,11 +324,11 @@ Mono<Long> insertOrder(String orderNumber, BigDecimal total) {
 }
 ```
 
-`RETURNING` là cú pháp PostgreSQL; không nên giả định mọi hệ quản trị quan hệ đều hỗ trợ cú pháp này. Nếu cần hỗ trợ nhiều database, hãy đặt phần khác biệt vào repository/adapter tương ứng.
+`RETURNING` is PostgreSQL syntax; do not assume every relational database management system supports it. If multiple databases need to be supported, place the differences inside the respective repository/adapter.
 
-## 7. Sử dụng Spring Data R2DBC Repository
+## 7. Using Spring Data R2DBC Repositories
 
-Nếu thao tác dữ liệu phù hợp với CRUD và quy ước entity, Spring Data R2DBC có thể giảm lượng SQL và mapper phải viết thủ công.
+When data operations fit CRUD and entity conventions, Spring Data R2DBC can reduce boilerplate SQL and manual mappers.
 
 ```java
 @Table("customer")
@@ -351,9 +351,9 @@ public interface CustomerRepository
 }
 ```
 
-`ReactiveCrudRepository` cung cấp các thao tác CRUD trả về `Mono` hoặc `Flux`. Query method có thể được suy ra từ tên phương thức nếu biểu thức truy vấn được Spring Data hỗ trợ. Với query phức tạp hoặc cần kiểm soát SQL cụ thể, có thể dùng `@Query` hoặc `DatabaseClient`.
+`ReactiveCrudRepository` provides CRUD operations returning `Mono` or `Flux`. Query methods can be derived from method names if the query expression is supported by Spring Data. For complex queries or when explicit SQL control is needed, you can use `@Query` or `DatabaseClient`.
 
-Ví dụ service:
+Service example:
 
 ```java
 @Service
@@ -382,15 +382,15 @@ class CustomerService {
 }
 ```
 
-`findById` trả `Mono.empty()` nếu không tìm thấy. `switchIfEmpty` chuyển trường hợp rỗng thành lỗi domain. `flatMap(repository::save)` nối thao tác lưu bất đồng bộ vào pipeline.
+`findById` returns `Mono.empty()` if not found. `switchIfEmpty` turns the empty case into a domain error. `flatMap(repository::save)` chains the asynchronous save operation into the pipeline.
 
-### `save` không phải lúc nào cũng chỉ là INSERT
+### `save` Is Not Always Just an INSERT
 
-Spring Data R2DBC dùng thông tin entity và trạng thái mới/cũ để quyết định insert hay update theo quy tắc của phiên bản và entity. Với entity có ID tự sinh, cần hiểu cơ chế xác định entity mới; khi cần kiểm soát rõ, có thể dùng `Persistable` hoặc chiến lược ID phù hợp. Không nên giả định mọi lời gọi `save` luôn tạo một hàng mới.
+Spring Data R2DBC uses entity information and new/existing state to decide whether to insert or update according to version and entity rules. For entities with generated IDs, understand how newness is detected; when explicit control is needed, use `Persistable` or an appropriate ID strategy. Do not assume every `save` call always creates a new row.
 
-## 8. Dùng `R2dbcEntityTemplate` khi cần thao tác entity linh hoạt
+## 8. Using `R2dbcEntityTemplate` for Flexible Entity Operations
 
-`R2dbcEntityTemplate` cung cấp API fluent cho truy vấn và thao tác entity mà không cần tạo repository method cho mọi trường hợp.
+`R2dbcEntityTemplate` provides a fluent API for entity queries and operations without creating repository methods for every case.
 
 ```java
 Flux<CustomerEntity> findActiveCustomers(R2dbcEntityTemplate template) {
@@ -402,24 +402,24 @@ Flux<CustomerEntity> findActiveCustomers(R2dbcEntityTemplate template) {
 }
 ```
 
-Có thể dùng `insert`, `update`, `delete` và các API query tương ứng để thao tác entity. `R2dbcEntityTemplate` phù hợp khi muốn dùng mapping metadata của Spring Data nhưng cần tạo query động hoặc thao tác linh hoạt hơn repository.
+You can use `insert`, `update`, `delete`, and corresponding query APIs to manipulate entities. `R2dbcEntityTemplate` fits when you want Spring Data's mapping metadata but need dynamic queries or more flexible operations than repositories provide.
 
-Chọn công cụ theo mức độ trừu tượng:
+Choosing a tool by abstraction level:
 
-| Công cụ | Khi phù hợp |
+| Tool | When Appropriate |
 |---|---|
-| `ReactiveCrudRepository` | CRUD và query method phổ biến, API repository rõ ràng. |
-| `R2dbcEntityTemplate` | Query động, thao tác entity linh hoạt, vẫn dùng mapping metadata. |
-| `DatabaseClient` | SQL tường minh, join/phép tổng hợp phức tạp hoặc cần kiểm soát câu lệnh. |
-| R2DBC SPI trực tiếp | Adapter cấp thấp, driver feature đặc thù hoặc cần quản lý connection/statement thủ công. |
+| `ReactiveCrudRepository` | Common CRUD and query methods, clean repository API. |
+| `R2dbcEntityTemplate` | Dynamic queries, flexible entity operations, still using mapping metadata. |
+| `DatabaseClient` | Explicit SQL, complex joins/aggregations, or direct statement control needed. |
+| Direct R2DBC SPI | Low-level adapters, specific driver features, or manual connection/statement management needed. |
 
-Không nên trộn nhiều tầng truy cập dữ liệu trong cùng một phương thức nếu không có lý do. Chọn một abstraction phù hợp giúp transaction, mapping và kiểm thử nhất quán hơn.
+Avoid mixing multiple data access layers in the same method without a clear reason. Choosing one appropriate abstraction keeps transactions, mapping, and testing more consistent.
 
-## 9. Quản lý connection và kết quả ở mức R2DBC SPI
+## 9. Managing Connections and Results at the R2DBC SPI Level
 
-Trong đa số ứng dụng Spring, `DatabaseClient` và repository quản lý connection theo operation. Khi viết adapter cấp thấp, cần nhớ rằng `ConnectionFactory.create()` trả về publisher và `Connection.close()` cũng là một publisher. Không được mở connection rồi bỏ qua việc close.
+In most Spring applications, `DatabaseClient` and repositories manage connections per operation. When writing low-level adapters, remember that `ConnectionFactory.create()` returns a publisher and `Connection.close()` is also a publisher. Never open a connection and skip closing it.
 
-Ví dụ đọc một hàng bằng SPI và quản lý connection với `Mono.usingWhen`:
+Example reading a single row using the SPI and managing the connection with `Mono.usingWhen`:
 
 ```java
 Mono<Customer> findOne(ConnectionFactory factory, long id) {
@@ -445,21 +445,21 @@ Mono<Customer> findOne(ConnectionFactory factory, long id) {
 }
 ```
 
-Ví dụ này minh họa các ý chính:
+This example illustrates the key points:
 
-- `Mono.from(factory.create())` lấy một connection từ factory.
-- `createStatement(...).bind(0, id)` tạo statement và bind positional parameter.
-- `execute()` trả publisher các `Result`.
-- `Result.map(...)` ánh xạ hàng thành object.
-- `usingWhen` đóng connection trong cả complete, error và cancel.
+- `Mono.from(factory.create())` acquires a connection from the factory.
+- `createStatement(...).bind(0, id)` creates a statement and binds a positional parameter.
+- `execute()` returns a publisher of `Result`s.
+- `Result.map(...)` maps a row into an object.
+- `usingWhen` closes the connection on complete, error, and cancel.
 
-Cú pháp placeholder và cách bind phụ thuộc driver. Ví dụ dùng `$1` theo kiểu PostgreSQL. Với query trả nhiều hàng, dùng `Flux.usingWhen` và chuyển `Result.map(...)` thành `Flux`; cần bảo đảm result được consume đúng cách và connection chỉ được đóng sau khi publisher đọc kết quả kết thúc hoặc bị hủy.
+Placeholder syntax and binding depend on the driver. The example uses `$1` in PostgreSQL style. For queries returning multiple rows, use `Flux.usingWhen` and convert `Result.map(...)` into a `Flux`; ensure the result is consumed properly and the connection is only closed after the result-reading publisher completes or is canceled.
 
-Trong mã ứng dụng Spring thông thường, ưu tiên `DatabaseClient` hoặc Spring Data vì chúng giảm nguy cơ quản lý sai connection và transaction. Chỉ dùng SPI trực tiếp khi cần điều khiển thấp hơn và đã hiểu vòng đời `Connection`, `Statement`, `Result`.
+In typical Spring application code, prefer `DatabaseClient` or Spring Data because they reduce the risk of mishandling connections and transactions. Only use the SPI directly when lower-level control is required and you understand the lifecycle of `Connection`, `Statement`, and `Result`.
 
-## 10. Transaction reactive với `R2dbcTransactionManager`
+## 10. Reactive Transactions with `R2dbcTransactionManager`
 
-Transaction reactive cần phối hợp connection và transaction state theo subscription context. Spring cung cấp `R2dbcTransactionManager` để quản lý transaction cho một `ConnectionFactory`, và `TransactionalOperator` để kết hợp transaction với `Mono`/`Flux`.
+Reactive transactions need to coordinate connections and transaction state along the subscription context. Spring provides `R2dbcTransactionManager` to manage transactions for a `ConnectionFactory`, and `TransactionalOperator` to compose transactions with `Mono`/`Flux`.
 
 ```java
 @Configuration
@@ -478,7 +478,7 @@ class DatabaseConfiguration {
 }
 ```
 
-Service có thể đặt nhiều thao tác database trong cùng transaction:
+A service can place multiple database operations inside the same transaction:
 
 ```java
 Mono<OrderEntity> createOrder(
@@ -498,13 +498,13 @@ Mono<OrderEntity> createOrder(
 }
 ```
 
-`tx.transactional(work)` điều phối transaction cho publisher. Nếu publisher hoàn tất bình thường, transaction được commit; nếu phát lỗi, transaction được rollback theo cơ chế transaction manager. Các repository cần tham gia cùng transaction manager và `ConnectionFactory` để dùng chung transaction context.
+`tx.transactional(work)` coordinates the transaction for the publisher. If the publisher completes normally, the transaction is committed; if it emits an error, the transaction is rolled back according to the transaction manager's mechanism. Repositories must participate in the same transaction manager and `ConnectionFactory` to share the transaction context.
 
-### Transaction reactive không dựa trên ThreadLocal như transaction imperative
+### Reactive Transactions Do Not Rely on ThreadLocal Like Imperative Transactions
 
-Trong reactive pipeline, các tín hiệu có thể đi qua nhiều thread. Transaction state được gắn với Reactor Context thông qua cơ chế Spring quản lý, không dựa vào việc mọi bước luôn chạy trên cùng một thread. Vì vậy, hãy giữ các thao tác trong cùng chuỗi publisher và tránh tự subscribe lồng nhau hoặc gọi `block()` giữa transaction.
+In a reactive pipeline, signals can traverse multiple threads. Transaction state is attached to the Reactor Context via Spring's management mechanism rather than relying on all steps always running on the same thread. Therefore, keep operations in the same publisher chain and avoid nested manual subscriptions or calling `block()` inside a transaction.
 
-Không nên:
+Avoid:
 
 ```java
 Mono<OrderEntity> unsafe = tx.transactional(
@@ -515,15 +515,15 @@ Mono<OrderEntity> unsafe = tx.transactional(
 );
 ```
 
-`block()` tạo một subscription riêng và phá vỡ chuỗi transaction reactive. Hãy dùng `flatMap`, `then` hoặc operator tương ứng để nối thao tác tiếp theo.
+`block()` creates a separate subscription and breaks the reactive transaction chain. Use `flatMap`, `then`, or an appropriate operator to chain subsequent operations.
 
-### Transaction phải ngắn và chỉ bao gồm công việc cần tính nguyên tử
+### Transactions Must Be Short and Cover Only Atomic Work
 
-Không giữ transaction mở trong lúc gọi API mạng chậm hoặc chờ người dùng. Một transaction dài giữ connection và có thể giữ lock, làm giảm throughput và tăng nguy cơ timeout. Nếu quy trình cần gọi dịch vụ bên ngoài rồi cập nhật database, hãy cân nhắc saga, outbox/inbox hoặc quy trình bù trừ thay vì giữ transaction database trong suốt thời gian gọi mạng.
+Do not hold a transaction open while calling slow network APIs or waiting for users. A long transaction holds connections and possibly locks, reducing throughput and increasing timeout risk. If a workflow needs to call an external service and then update the database, consider sagas, outbox/inbox, or compensating workflows instead of holding a database transaction across network calls.
 
-## 11. Xử lý lỗi database và retry có điều kiện
+## 11. Database Error Handling and Conditional Retries
 
-Lỗi R2DBC có thể đến từ kết nối, timeout, vi phạm constraint, cú pháp SQL, mapping hoặc transaction. Hãy phân loại lỗi trước khi chọn operator.
+R2DBC errors can stem from connectivity, timeouts, constraint violations, SQL syntax, mapping, or transactions. Classify errors before choosing an operator.
 
 ```java
 Mono<Customer> loadCustomer(long id) {
@@ -534,11 +534,11 @@ Mono<Customer> loadCustomer(long id) {
 }
 ```
 
-`onErrorMap` chuyển lỗi kỹ thuật thành lỗi ở tầng ứng dụng. Không nên đổi mọi exception thành cùng một lỗi chung nếu cần phân biệt not found, constraint violation và database unavailable.
+`onErrorMap` translates technical errors into application-level errors. Do not map every exception to the same generic error if you need to distinguish not found, constraint violation, and database unavailable.
 
-### Retry chỉ an toàn khi thao tác có thể lặp
+### Retries Are Only Safe When Operations Are Repeatable
 
-Một truy vấn đọc thường có thể retry khi gặp lỗi kết nối tạm thời. Một lệnh ghi có thể đã được database thực hiện nhưng response bị mất; retry mù quáng có thể tạo bản ghi trùng hoặc lặp side effect.
+A read query can usually be retried on transient connection errors. A write command might already have been executed by the database while the response was lost; blind retries can create duplicate records or repeat side effects.
 
 ```java
 Mono<Customer> readWithRetry(long id) {
@@ -548,28 +548,28 @@ Mono<Customer> readWithRetry(long id) {
 }
 ```
 
-Với thao tác ghi, hãy dùng khóa idempotency, unique constraint hoặc transaction boundary phù hợp trước khi retry. Retry cần giới hạn số lần, có backoff và không retry lỗi dữ liệu vĩnh viễn như vi phạm constraint.
+For write operations, use idempotency keys, unique constraints, or appropriate transaction boundaries before retrying. Retries must bound attempts, use backoff, and avoid retrying permanent data errors such as constraint violations.
 
-### Không che giấu lỗi bằng giá trị rỗng
+### Do Not Hide Errors with Empty Values
 
-`onErrorResume(error -> Mono.empty())` biến lỗi thành hoàn tất rỗng. Điều này có thể khiến caller hiểu nhầm rằng không có dữ liệu hoặc thao tác thành công mà không có kết quả. Chỉ dùng fallback rỗng khi nghiệp vụ định nghĩa rõ lỗi đó có thể được bỏ qua.
+`onErrorResume(error -> Mono.empty())` turns an error into an empty completion. This can mislead callers into thinking no data exists or that the operation succeeded without a result. Only use an empty fallback when business logic explicitly defines that the error can be ignored.
 
-## 12. Backpressure, streaming và tài nguyên database
+## 12. Backpressure, Streaming, and Database Resources
 
-Một `Flux<Row>` có thể phát nhiều hàng theo demand, nhưng query vẫn sử dụng connection trong thời gian kết quả còn được tiêu thụ. Nếu downstream xử lý chậm, connection có thể bị giữ lâu hơn dự kiến.
+A `Flux<Row>` can emit many rows on demand, yet the query still holds a connection while results are being consumed. If downstream processes slowly, the connection may be held longer than expected.
 
-Một số nguyên tắc:
+Guidelines:
 
-- Chọn cột cần thiết thay vì `SELECT *`.
-- Dùng filter, sort và limit ở SQL để giảm dữ liệu phải truyền về ứng dụng.
-- Đọc theo batch hoặc keyset pagination với tập dữ liệu lớn.
-- Tránh `collectList()` nếu số hàng không có giới hạn rõ ràng.
-- Không gọi API mạng chậm trong lúc đang giữ cursor/connection nếu có thể tách thành giai đoạn khác.
-- Giới hạn concurrency của các truy vấn đồng thời theo connection pool và năng lực database.
-- Đặt timeout cho query và thời gian chờ lấy connection.
-- Theo dõi pool usage, query latency, số connection đang mượn và thời gian xử lý từng hàng.
+- Select only required columns instead of `SELECT *`.
+- Apply filtering, sorting, and limits in SQL to reduce data transferred to the application.
+- Read in batches or use keyset pagination for large datasets.
+- Avoid `collectList()` if the row count has no clear upper bound.
+- Do not call slow network APIs while holding a cursor/connection if it can be split into a separate stage.
+- Limit concurrency of parallel queries according to the connection pool and database capacity.
+- Set timeouts for queries and connection acquisition wait times.
+- Monitor pool usage, query latency, borrowed connections, and per-row processing time.
 
-Ví dụ giới hạn số truy vấn đồng thời:
+Example limiting concurrent queries:
 
 ```java
 Flux<CustomerSummary> summaries = customerIds.flatMap(
@@ -579,15 +579,15 @@ Flux<CustomerSummary> summaries = customerIds.flatMap(
 );
 ```
 
-Concurrency 12 có nghĩa tối đa 12 publisher con đang hoạt động qua `flatMap`. Giá trị phù hợp phụ thuộc kích thước pool, số connection dành cho các luồng khác, thời gian query và giới hạn database. Không nên đặt concurrency bằng kích thước pool mà quên rằng health check, transaction khác và request khác cũng cần connection.
+A concurrency of 12 means at most 12 inner publishers are active via `flatMap`. The right value depends on pool size, connections reserved for other flows, query duration, and database limits. Do not set concurrency equal to pool size while forgetting that health checks, other transactions, and other requests also need connections.
 
-### Backpressure không thay thế giới hạn truy vấn
+### Backpressure Does Not Replace Query Limits
 
-Backpressure điều tiết việc phát và tiêu thụ phần tử trong pipeline. Nó không tự giới hạn chi phí query, số hàng database phải scan hoặc lượng dữ liệu driver đã fetch. Cần tối ưu SQL, index, fetch strategy và pagination cùng với demand.
+Backpressure regulates element emission and consumption inside the pipeline. It does not automatically bound query cost, the number of rows the database must scan, or how much data the driver has already fetched. Optimize SQL, indexes, fetch strategy, and pagination alongside demand.
 
-## 13. Không trộn JDBC blocking vào pipeline R2DBC
+## 13. Do Not Mix Blocking JDBC into an R2DBC Pipeline
 
-R2DBC chỉ giữ được lợi ích non-blocking nếu toàn bộ đường đi I/O không bị chặn bởi một API đồng bộ. Nếu một bước vẫn phải dùng JDBC hoặc thư viện blocking, hãy cô lập nó trên `Schedulers.boundedElastic()`.
+R2DBC only retains its non-blocking benefits if the entire I/O path is free from synchronous blocking APIs. If one step still requires JDBC or a blocking library, isolate it on `Schedulers.boundedElastic()`.
 
 ```java
 Mono<LegacyCustomer> loadLegacyCustomer(long id) {
@@ -596,13 +596,13 @@ Mono<LegacyCustomer> loadLegacyCustomer(long id) {
 }
 ```
 
-Không chạy JDBC trên event loop hoặc `Schedulers.parallel()`. Không dùng `block()` để nối JDBC với R2DBC. Nếu có thể, hãy chuyển phần truy cập dữ liệu đó sang driver reactive để giữ pipeline non-blocking xuyên suốt.
+Do not run JDBC on the event loop or `Schedulers.parallel()`. Do not use `block()` to bridge JDBC with R2DBC. When possible, migrate that data access to a reactive driver to keep the pipeline non-blocking end to end.
 
-## 14. Kiểm thử truy vấn và mapping bằng `StepVerifier`
+## 14. Testing Queries and Mapping with `StepVerifier`
 
-Vì repository và `DatabaseClient` trả publisher, có thể kiểm thử logic service bằng `StepVerifier`. Unit test thường mock repository để xác minh cách pipeline xử lý kết quả, empty và error.
+Because repositories and `DatabaseClient` return publishers, service logic can be tested with `StepVerifier`. Unit tests typically mock repositories to verify how the pipeline handles results, empty, and errors.
 
-Ví dụ kiểm thử kết quả:
+Example testing a result:
 
 ```java
 when(customerRepository.findById(42L))
@@ -616,7 +616,7 @@ StepVerifier.create(customerService.loadCustomer(42L))
     .verifyComplete();
 ```
 
-Kiểm thử trường hợp không tìm thấy:
+Testing the not-found case:
 
 ```java
 when(customerRepository.findById(99L))
@@ -627,26 +627,26 @@ StepVerifier.create(customerService.loadCustomer(99L))
     .verify();
 ```
 
-Kiểm thử mapping SQL thực tế cần một database test tương thích R2DBC, chẳng hạn Testcontainers với image database phù hợp hoặc H2 R2DBC nếu cú pháp và tính năng được dùng tương thích. Unit test mock không phát hiện được lỗi tên cột, bind parameter, kiểu dữ liệu, SQL dialect hoặc transaction thực tế.
+Testing real SQL mapping requires an R2DBC-compatible test database, such as Testcontainers with the matching database image or H2 R2DBC if the syntax and features used are compatible. Mocked unit tests cannot catch column name errors, parameter binding issues, data type mismatches, SQL dialect errors, or real transaction behavior.
 
-### Những trường hợp cần kiểm thử
+### Cases to Test
 
-- Query trả đúng một hàng, không có hàng và nhiều hơn một hàng khi dùng `one()`.
-- `first()` chọn hàng theo `ORDER BY` xác định.
-- `all()` phát đúng số hàng và không gom toàn bộ dữ liệu ngoài ý muốn.
-- Null parameter được bind bằng `bindNull` đúng kiểu.
-- Kiểu SQL được ánh xạ đúng sang Java, gồm timestamp, decimal, UUID và enum nếu có.
-- `rowsUpdated()` trả số hàng phù hợp với điều kiện update/delete.
-- Transaction commit khi thành công và rollback khi lỗi.
-- Retry chỉ áp dụng cho lỗi tạm thời và không lặp side effect ngoài ý muốn.
-- Cancellation dừng việc tiêu thụ kết quả và trả connection về pool.
-- Query timeout và connection acquisition timeout được xử lý đúng.
+- Queries returning exactly one row, zero rows, and more than one row when using `one()`.
+- `first()` selecting rows according to a deterministic `ORDER BY`.
+- `all()` emitting the expected number of rows without unintentionally buffering all data.
+- Null parameters bound via `bindNull` with the right type.
+- SQL types correctly mapped to Java types, including timestamps, decimals, UUIDs, and enums if used.
+- `rowsUpdated()` returning expected row counts for update/delete conditions.
+- Transactions committing on success and rolling back on error.
+- Retries applying only to transient errors without repeating unintended side effects.
+- Cancellation stopping result consumption and returning the connection to the pool.
+- Query timeouts and connection acquisition timeouts handled properly.
 
-Với kiểm thử transaction, cần xác minh dữ liệu sau khi transaction kết thúc, không chỉ xác minh publisher phát complete. Với kiểm thử cancellation, cần quan sát connection pool hoặc tài nguyên để xác nhận connection được trả về.
+For transaction tests, verify database state after the transaction finishes, not just that the publisher emits complete. For cancellation tests, observe the connection pool or resources to confirm connections are returned.
 
-## 15. Tình huống thực tế: đọc đơn hàng và chi tiết theo luồng
+## 15. Practical Scenario: Reading Orders and Totals as a Stream
 
-Một API cần trả về danh sách đơn hàng gần đây cùng tổng tiền. Có thể để database thực hiện join và aggregate thay vì tải từng bảng rồi gọi nhiều query riêng:
+An API needs to return a list of recent orders along with their total amounts. You can let the database perform the join and aggregation instead of loading each table and issuing multiple separate queries:
 
 ```java
 record OrderSummary(
@@ -679,7 +679,7 @@ Flux<OrderSummary> recentOrderSummaries(int limit) {
 }
 ```
 
-API có thể chuyển kết quả thành response reactive:
+The API can expose the result as a reactive response:
 
 ```java
 @GetMapping("/orders/recent")
@@ -690,27 +690,27 @@ Flux<OrderSummary> recentOrders(
 }
 ```
 
-`limit` được kiểm soát trong ứng dụng và bind vào query. SQL join và aggregate giảm số lượt gọi database so với N+1 query. `Flux` cho phép server chuyển kết quả theo luồng; kích thước trang vẫn cần giới hạn để bảo vệ database và ứng dụng.
+`limit` is bounded in the application and bound into the query. SQL join and aggregation reduce database round trips compared to N+1 queries. `Flux` lets the server stream results; page size still needs bounds to protect the database and application.
 
-Nếu API cần transaction nhất quán giữa nhiều query, hãy đưa các publisher database vào cùng `TransactionalOperator`. Nếu chỉ có một query đọc, transaction tường minh thường không cần thiết trừ khi yêu cầu isolation của nghiệp vụ đòi hỏi.
+If an API needs a consistent transaction across multiple queries, place the database publishers inside the same `TransactionalOperator`. If there is only a single read query, an explicit transaction is usually unnecessary unless business isolation requirements demand it.
 
-## 16. Checklist khi xây dựng truy cập dữ liệu R2DBC
+## 16. Checklist for Building R2DBC Data Access
 
-- Chọn driver R2DBC tương thích database và phiên bản framework.
-- Quản lý URL, username và password qua cấu hình an toàn.
-- Cấu hình connection pool với giới hạn dựa trên tổng tải database.
-- Dùng `DatabaseClient`, `ReactiveCrudRepository` hoặc `R2dbcEntityTemplate` theo mức độ truy vấn cần thiết.
-- Bind mọi giá trị đầu vào; dùng `bindNull` cho tham số null có kiểu.
-- Chọn `one()`, `first()`, `all()` hoặc `rowsUpdated()` theo cardinality và ý nghĩa kết quả.
-- Thêm `ORDER BY` khi thứ tự hàng có ý nghĩa.
-- Ánh xạ từng hàng bằng mapper nhẹ; không thực hiện I/O khác bên trong mapper.
-- Xử lý tập dữ liệu lớn bằng streaming, batch hoặc keyset pagination; tránh gom toàn bộ vào list.
-- Dùng `usingWhen` nếu quản lý connection trực tiếp ở SPI; bảo đảm cleanup trên complete, error và cancel.
-- Dùng `R2dbcTransactionManager`/`TransactionalOperator` cho transaction reactive.
-- Giữ transaction ngắn; không gọi `block()` hoặc `subscribe()` lồng nhau trong transaction.
-- Phân loại lỗi database; retry có giới hạn và chỉ với thao tác an toàn khi lặp.
-- Giới hạn concurrency theo pool và năng lực database.
-- Không chạy JDBC blocking trên event loop; cô lập legacy I/O trên `boundedElastic`.
-- Kiểm thử cả logic publisher và SQL thực tế bằng database tương thích R2DBC.
+- Choose an R2DBC driver compatible with your database and framework version.
+- Manage URLs, usernames, and passwords through secure configuration.
+- Configure the connection pool with limits based on total database load.
+- Use `DatabaseClient`, `ReactiveCrudRepository`, or `R2dbcEntityTemplate` according to the query control needed.
+- Bind all input values; use `bindNull` for typed null parameters.
+- Choose `one()`, `first()`, `all()`, or `rowsUpdated()` based on cardinality and result semantics.
+- Add `ORDER BY` when row order matters.
+- Map each row using a lightweight mapper; avoid other I/O inside the mapper.
+- Handle large datasets via streaming, batching, or keyset pagination; avoid collecting everything into a list.
+- Use `usingWhen` if managing connections directly at the SPI; ensure cleanup on complete, error, and cancel.
+- Use `R2dbcTransactionManager`/`TransactionalOperator` for reactive transactions.
+- Keep transactions short; do not call `block()` or nested `subscribe()` inside transactions.
+- Classify database errors; retry with limits and only on operations safe to repeat.
+- Bound concurrency according to pool size and database capacity.
+- Do not run blocking JDBC on the event loop; isolate legacy I/O on `boundedElastic`.
+- Test both publisher logic and real SQL using an R2DBC-compatible database.
 
-R2DBC đưa truy cập cơ sở dữ liệu quan hệ vào mô hình Publisher–Subscriber để ứng dụng có thể kết hợp query, mapping và transaction với `Mono`/`Flux`. `DatabaseClient` và Spring Data R2DBC giúp quản lý phần lớn vòng đời kết nối, còn `usingWhen` phù hợp khi cần thao tác trực tiếp ở SPI. Khi phối hợp demand, query có giới hạn, connection pool, transaction reactive và kiểm thử với database thật, pipeline có thể xử lý dữ liệu bất đồng bộ mà vẫn kiểm soát được tài nguyên và tính nhất quán.
+R2DBC brings relational database access into the Publisher–Subscriber model so applications can compose queries, mapping, and transactions with `Mono`/`Flux`. `DatabaseClient` and Spring Data R2DBC manage most of the connection lifecycle, while `usingWhen` fits direct SPI usage. By combining demand, bounded queries, connection pools, reactive transactions, and testing against a real database, pipelines can process data asynchronously while maintaining resource control and consistency.

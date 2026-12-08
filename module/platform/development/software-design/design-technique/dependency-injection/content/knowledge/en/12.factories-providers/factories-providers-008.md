@@ -1,26 +1,26 @@
-# Tránh biến provider tổng quát thành Service Locator ẩn
+# Avoiding Turning a Generic Provider Into a Hidden Service Locator
 
-> **Chương:** Factory và Provider  
-> **Bối cảnh:** Dependency Injection (DI), Inversion of Control (IoC), constructor injection, composition root và quản lý scope/vòng đời trong Java thuần trước khi dùng DI container.
+> **Chapter:** Factory and Provider  
+> **Context:** Dependency Injection (DI), Inversion of Control (IoC), constructor injection, composition root, and scope/lifecycle management in plain Java before using a DI container.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **factory chuyên biệt**, **provider được định kiểu** và **Service Locator**.
-2. Nhận biết vì sao API trả về dependency bất kỳ bằng `get(Class<T>)`, `resolve(String)` hay `Map<String, Object>` có thể che giấu phụ thuộc.
-3. Quyết định khi nào nên inject trực tiếp một object, inject `Provider<T>` hoặc dùng một factory cho một họ đối tượng xác định.
-4. Tổ chức việc chọn implementation tại **composition root**, vẫn cho phép chọn một biến thể theo từng lời gọi khi nghiệp vụ cần.
-5. Viết ví dụ và kiểm thử bằng Java thuần với **constructor injection** và fake.
-6. Nêu rõ chính sách **cùng instance hay instance mới**, scope, ownership và cách xử lý lỗi từ provider/factory.
+1. Distinguish **specialized factories**, **typed providers**, and **Service Locator**.
+2. Recognize why APIs returning arbitrary dependencies via `get(Class<T>)`, `resolve(String)`, or `Map<String, Object>` can hide dependencies.
+3. Decide when to inject an object directly, inject `Provider<T>`, or use a factory for a defined family of objects.
+4. Keep implementation selection at the **composition root**, while still allowing variant selection per call when business logic requires it.
+5. Write examples and tests in plain Java using **constructor injection** and fakes.
+6. Specify policies for **same vs. new instance**, scope, ownership, and error handling from providers/factories.
 
-## 2. Dấu hiệu ban đầu: service chỉ nhận một resolver
+## 2. Initial Sign: A Service Accepts Only One Resolver
 
-Giả sử `OrderService` cần ba cộng tác viên: `OrderRepository`, `PaymentGateway` và `AuditSink`. Một thiết kế dễ gặp là:
+Suppose `OrderService` needs three collaborators: `OrderRepository`, `PaymentGateway`, and `AuditSink`. A common design looks like:
 
 ```java
-// Phản ví dụ; Order, OrderRepository, PaymentGateway, AuditSink
-// là các kiểu nghiệp vụ giả định đã khai báo ở nơi khác.
+// Counterexample; Order, OrderRepository, PaymentGateway, AuditSink
+// are hypothetical business types declared elsewhere.
 interface DependencyResolver {
     <T> T resolve(Class<T> type);
 }
@@ -38,42 +38,42 @@ final class OrderService {
         PaymentGateway gateway =
                 resolver.resolve(PaymentGateway.class);
         AuditSink audit = resolver.resolve(AuditSink.class);
-        // Xử lý đơn hàng...
+        // Process order...
     }
 }
 ```
 
-Constructor chỉ cho biết lớp cần `DependencyResolver`. Nhưng bên trong, `placeOrder` yêu cầu ba service thật sự khác nhau. Để test lớp này, caller phải tạo resolver có khả năng trả đúng các service; để chạy production, phải đăng ký các binding cần thiết. Những yêu cầu đó **không hiện diện trong constructor**.
+The constructor only tells us the class needs `DependencyResolver`. Internally, however, `placeOrder` requires three distinct real services. To test this class, the caller must construct a resolver capable of returning the right services; to run in production, the required bindings must be registered. Those requirements are **not visible in the constructor**.
 
-Thiết kế này dẫn tới:
+This design leads to:
 
-- **Hidden dependencies:** người đọc chữ ký constructor không biết service cần repository, gateway và audit.
-- **Runtime configuration failures:** chương trình có thể biên dịch ngay cả khi registry thiếu `PaymentGateway`; lỗi chỉ xuất hiện khi nhánh tra cứu chạy.
-- **Test setup phình to:** test dựng một registry giả hoặc cấu hình container thay vì truyền vài fake cần thiết.
-- **Coupling với cơ chế tra cứu:** lớp nghiệp vụ phải biết cách tìm service, thay vì chỉ biết hợp đồng sử dụng.
-- **Khó lần theo object graph:** các dependency có thể bị truy vấn rải rác trong nhiều method, tạo mới quá muộn hoặc sai scope.
+- **Hidden dependencies:** readers of the constructor signature cannot tell that the service needs a repository, gateway, and audit sink.
+- **Runtime configuration failures:** the program compiles even if the registry lacks `PaymentGateway`; the error surfaces only when that lookup branch executes.
+- **Bloated test setup:** tests build a fake registry or configure a container instead of passing a few needed fakes.
+- **Coupling to the lookup mechanism:** business classes must know how to look up services, rather than only knowing the contracts they use.
+- **Hard-to-trace object graph:** dependencies can be queried scattered across many methods, instantiated too late, or resolved in the wrong scope.
 
-Về hành vi, `DependencyResolver` ở đây chính là một **Service Locator**, dù nó được đưa vào qua constructor. **Inject một locator không đồng nghĩa với việc các dependency thực của service đã được khai báo theo DI.**
+Behaviorally, `DependencyResolver` here is a **Service Locator**, even though it is passed through the constructor. **Injecting a locator does not mean the service's true dependencies have been declared via DI.**
 
-## 3. Factory, provider và Service Locator khác nhau thế nào?
+## 3. How Do Factory, Provider, and Service Locator Differ?
 
-| Kiểu API | Ví dụ | Phạm vi trả về | Consumer bộc lộ nhu cầu gì? |
+| API style | Example | Return scope | What need does the consumer expose? |
 | --- | --- | --- | --- |
-| **Inject trực tiếp** | `OrderService(PaymentGateway gateway)` | Một dependency đã chuẩn bị | Nêu rõ kiểu dependency cần dùng. |
-| **Provider được định kiểu** | `Provider<ReportSession>.get()` | Một kiểu `ReportSession` | Cần khả năng lấy session vào thời điểm sử dụng. |
-| **Factory chuyên biệt** | `MessageSenderFactory.forChannel(channel)` | Các `MessageSender` theo kênh | Cần khả năng chọn sender theo ngữ cảnh đã định nghĩa. |
-| **Service Locator tổng quát** | `resolver.resolve(PaymentGateway.class)` | Bất kỳ service/binding nào registry chứa | Chỉ thấy quyền truy cập registry, không thấy đầy đủ dependency. |
+| **Direct injection** | `OrderService(PaymentGateway gateway)` | One prepared dependency | States the exact dependency type needed. |
+| **Typed provider** | `Provider<ReportSession>.get()` | One `ReportSession` type | Needs capability to obtain a session at usage time. |
+| **Specialized factory** | `MessageSenderFactory.forChannel(channel)` | `MessageSender` instances by channel | Needs capability to choose a sender by a defined context. |
+| **General Service Locator** | `resolver.resolve(PaymentGateway.class)` | Any service/binding held by the registry | Shows only registry access, hiding full dependencies. |
 
-**Tên class không quyết định bản chất.** Một class tên `Factory` nhưng có phương thức `<T> T get(Class<T>)` cho mọi bean vẫn có thể là Service Locator. Ngược lại, một class tên `Provider<T>` với `T get()` không tự động là Service Locator.
+**The class name does not decide its nature.** A class named `Factory` with a method `<T> T get(Class<T>)` for any bean can still be a Service Locator. Conversely, a class named `Provider<T>` with `T get()` is not automatically a Service Locator.
 
-### 3.1. Provider có generic type là trường hợp khác
+### 3.1. A Generically Typed Provider Is a Different Case
 
 ```java
 interface Provider<T> {
     T get();
 }
 
-// ReportSession là kiểu minh họa được định nghĩa trong ứng dụng.
+// ReportSession is an illustrative type defined in the application.
 final class ReportService {
     private final Provider<ReportSession> sessions;
 
@@ -83,27 +83,27 @@ final class ReportService {
 }
 ```
 
-`Provider<ReportSession>` chỉ có thể cung cấp `ReportSession` theo hợp đồng kiểu. Consumer **không thể dùng cùng API này để yêu cầu `PaymentGateway` hoặc `OrderRepository` tùy ý**. Một typed provider có thể hợp lý khi cần trì hoãn tạo dependency, mở một đối tượng mới mỗi thao tác hoặc resolve một object trong scope hợp lệ.
+`Provider<ReportSession>` can supply only `ReportSession` by type contract. The consumer **cannot use this same API to arbitrarily ask for `PaymentGateway` or `OrderRepository`**. A typed provider can make sense when dependency creation must be deferred, a new object must be opened per operation, or an object must be resolved in a valid scope.
 
-Tuy nhiên, phương thức `get()` tự nó **không nói** đối tượng có được tạo mới, cache, chia sẻ hay tự đóng hay không. Các điều này cần được công bố bằng contract. Nếu dependency ổn định và đã sẵn sàng, inject trực tiếp thường đơn giản hơn.
+However, the `get()` method itself **does not state** whether the object is newly created, cached, shared, or self-closing. Those details must be published in the contract. If a dependency is stable and ready, direct injection is usually simpler.
 
-### 3.2. Những biến thể ẩn khác
+### 3.2. Other Disguised Variants
 
-Không cần có class tên `ServiceLocator` mới tạo ra vấn đề. Một service có thể truy cập:
+A class does not have to be named `ServiceLocator` to cause the same issue. A service might access:
 
-- `ApplicationContext.getBean(...)` hoặc API truy vấn container chung.
-- `Map<String, Object>` rồi ép kiểu thủ công theo khóa `"paymentGateway"`.
-- `Function<Class<?>, Object>` được dùng để lấy nhiều loại service.
-- Một `ApplicationFactory` có hàng chục hàm `getRepository()`, `getGateway()`, `getLogger()` và được inject vào mọi lớp.
+- `ApplicationContext.getBean(...)` or a general container query API.
+- `Map<String, Object>` followed by manual casting by key like `"paymentGateway"`.
+- `Function<Class<?>, Object>` used to obtain multiple service types.
+- An `ApplicationFactory` with dozens of `getRepository()`, `getGateway()`, `getLogger()` methods injected into every class.
 
-Nếu những API này đem đến cho business service quyền **tra cứu toàn bộ object graph**, dependency bị che giấu giống Service Locator. Cần đánh giá **cách dùng** và mức độ rộng của API, không chỉ kiểu hay tên class.
+If these APIs grant a business service the power to **look up across the entire object graph**, dependencies are hidden just like with a Service Locator. Evaluate **usage** and the breadth of the API, not merely type or class names.
 
-## 4. Dependency ổn định: đưa thẳng vào constructor
+## 4. Stable Dependencies: Put Them Straight Into the Constructor
 
-Với những dependency bắt buộc trong suốt vòng đời `OrderService`, thiết kế đơn giản là:
+For dependencies required throughout `OrderService`'s lifetime, the straightforward design is:
 
 ```java
-// Ví dụ thiết kế; các interface nghiệp vụ là kiểu minh họa.
+// Design example; business interfaces are illustrative types.
 final class OrderService {
     private final OrderRepository repository;
     private final PaymentGateway gateway;
@@ -120,28 +120,28 @@ final class OrderService {
 }
 ```
 
-Từng dependency hiện ra tại constructor. Test truyền fake trực tiếp; composition root có thể chọn implementation phù hợp với môi trường và lắp ghép trước khi xử lý yêu cầu.
+Each dependency appears explicitly in the constructor. Tests pass fakes directly; the composition root can select environment-appropriate implementations and wire them before handling requests.
 
 ```mermaid
 flowchart TB
-    Root["Composition root"] -->|"tạo và inject"| Orders["OrderService"]
+    Root["Composition root"] -->|"creates and injects"| Orders["OrderService"]
     Orders --> Repo["OrderRepository"]
     Orders --> Pay["PaymentGateway"]
     Orders --> Audit["AuditSink"]
 ```
 
-Không bắt buộc mọi dependency phải là interface; inject một concrete class vẫn là DI. Trừu tượng hóa hữu ích khi cần ranh giới nghiệp vụ/hạ tầng hoặc khả năng thay implementation.
+Not every dependency must be an interface; injecting a concrete class is still DI. Abstractions are useful when you need a business/infrastructure boundary or the ability to swap implementations.
 
-Nếu constructor có quá nhiều dependency không liên quan, đó có thể là dấu hiệu service chịu nhiều trách nhiệm. **Đổi toàn bộ thành một resolver chung chỉ che đi dấu hiệu đó**, không cải thiện thiết kế.
+If a constructor accumulates too many unrelated dependencies, that may signal the service holds too many responsibilities. **Replacing all of them with one general resolver merely hides that signal**, rather than improving the design.
 
-## 5. Trường hợp hợp lý để inject factory chuyên biệt
+## 5. A Legitimate Case for Injecting a Specialized Factory
 
-Một hệ thống thông báo chọn **email hay SMS theo từng yêu cầu**, vì vậy việc lựa chọn có hai cấp:
+A notification system chooses **email or SMS per request**, so selection happens at two levels:
 
-1. **Ở khởi động:** tạo adapter cụ thể, xác định cấu hình và quản lý vòng đời.
-2. **Khi xử lý request:** chọn kênh nghiệp vụ theo thông tin của request.
+1. **At startup:** create concrete adapters, establish configuration, and manage lifecycles.
+2. **When handling a request:** select the business channel according to request data.
 
-Một factory có hợp đồng hẹp đáp ứng nhu cầu này:
+A narrowly contracted factory fits this need:
 
 ```java
 interface MessageSenderFactory {
@@ -149,11 +149,11 @@ interface MessageSenderFactory {
 }
 ```
 
-Consumer có quyền yêu cầu **một `MessageSender` theo một `Channel`**, không có quyền lấy repository hay gateway tùy ý. Hợp đồng thể hiện nhu cầu chọn sender theo kênh; phần triển khai hạ tầng vẫn được quyết định ở composition root.
+The consumer has permission to request **a `MessageSender` for a `Channel`**, without permission to grab arbitrary repositories or gateways. The contract expresses the need to choose a sender by channel; infrastructure implementations are still decided at the composition root.
 
-## 6. Ví dụ Java thuần chạy được
+## 6. Runnable Plain Java Example
 
-Tạo file `Main.java`. Các adapter `EmailSender` và `SmsSender` dưới đây **chỉ in console**, không gửi email hay SMS thật.
+Create `Main.java`. The `EmailSender` and `SmsSender` adapters below **print only to the console**; they do not send real emails or SMS.
 
 ```java
 import java.util.Objects;
@@ -184,7 +184,7 @@ final class SmsSender implements MessageSender {
     }
 }
 
-// Factory hẹp: chọn các object đã được root tạo.
+// Narrow factory: selects objects already created by the root.
 final class ConfiguredSenderFactory implements MessageSenderFactory {
     private final MessageSender emailSender;
     private final MessageSender smsSender;
@@ -232,13 +232,13 @@ final class NotificationService {
                 senders.forChannel(
                         Objects.requireNonNull(channel, "channel")),
                 "sender");
-        sender.send(destination, "Xác nhận đơn hàng " + orderId);
+        sender.send(destination, "Order confirmation " + orderId);
     }
 }
 
 public class Main {
     public static void main(String[] args) {
-        // Composition root: quyết định các lớp cụ thể và scope.
+        // Composition root: decides concrete classes and scopes.
         MessageSender email = new EmailSender();
         MessageSender sms = new SmsSender();
         MessageSenderFactory factory =
@@ -246,7 +246,7 @@ public class Main {
         NotificationService notifications =
                 new NotificationService(factory);
 
-        // Chỉ tham số nghiệp vụ thay đổi theo từng lời gọi.
+        // Only business parameters vary per call.
         notifications.confirmOrder(
                 "ORD-101", "a@example.test", Channel.EMAIL);
         notifications.confirmOrder(
@@ -255,18 +255,18 @@ public class Main {
 }
 ```
 
-Biên dịch và chạy bằng JDK:
+Compile and run with the JDK:
 
 ```bash
 javac -encoding UTF-8 Main.java
 java Main
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
-EMAIL to a@example.test: Xác nhận đơn hàng ORD-101
-SMS to +84000000000: Xác nhận đơn hàng ORD-102
+EMAIL to a@example.test: Order confirmation ORD-101
+SMS to +84000000000: Order confirmation ORD-102
 ```
 
 ```mermaid
@@ -277,22 +277,22 @@ flowchart TD
     Factory["ConfiguredSenderFactory"]
     Service["NotificationService"]
 
-    Root -->|"tạo"| Email
-    Root -->|"tạo"| Sms
-    Root -->|"lắp ghép"| Factory
+    Root -->|"creates"| Email
+    Root -->|"creates"| Sms
+    Root -->|"wires"| Factory
     Email --> Factory
     Sms --> Factory
     Root -->|"constructor injection"| Service
     Service -->|"forChannel(channel)"| Factory
 ```
 
-**Vì sao thiết kế này không biến factory thành Service Locator?** `NotificationService` không tra cứu service bất kỳ theo `Class` hoặc key. Nó cần duy nhất năng lực chọn `MessageSender` cho một `Channel` đã xác định. Việc tạo `EmailSender` và `SmsSender` nằm tại ranh giới khởi động; service chỉ sử dụng hợp đồng.
+**Why does this design prevent the factory from becoming a Service Locator?** `NotificationService` does not look up arbitrary services by `Class` or string key. It needs solely the capability to pick a `MessageSender` for a defined `Channel`. Creating `EmailSender` and `SmsSender` stays at the startup boundary; the service merely uses the contract.
 
-**Lưu ý về tên factory:** `ConfiguredSenderFactory` **không tạo một sender mới sau mỗi lần `forChannel`**. Nó trả lại instance đã được truyền vào constructor. “Factory” ở đây là đối tượng cung cấp/chọn sản phẩm thuộc một họ có nghĩa; chính sách chia sẻ được quy định rõ. Nếu cần tạo mới, hãy thiết kế contract khác tương ứng.
+**Note on the name "factory":** `ConfiguredSenderFactory` **does not create a new sender on every `forChannel` call**. It returns instances passed into its constructor. "Factory" here denotes an object provisioning/selecting products from a meaningful family; the sharing policy is explicitly stated. If fresh creation is needed, design the contract accordingly.
 
-### 6.1. Không phải trường hợp nào cũng cần factory
+### 6.1. Not Every Case Needs a Factory
 
-Nếu mọi thông báo của service đều đi qua cùng một kênh đã chọn khi khởi động, hãy cân nhắc inject `MessageSender` trực tiếp:
+If all notifications from a service go through a single channel chosen at startup, consider injecting `MessageSender` directly:
 
 ```java
 final class SimpleNotificationService {
@@ -308,11 +308,11 @@ final class SimpleNotificationService {
 }
 ```
 
-Factory chỉ đáng thêm vào khi có yêu cầu thực về **chọn biến thể, khởi tạo theo thời điểm hoặc scope**. Mỗi abstraction bổ sung đều có chi phí hiểu và bảo trì.
+A factory is worth adding only when there is a real requirement for **variant selection, timed initialization, or scope**. Every extra abstraction carries comprehension and maintenance cost.
 
-## 7. Kiểm thử bằng Java thuần, không dựng registry
+## 7. Testing in Plain Java Without Building a Registry
 
-Giữ `Main.java` ở mục 6 và tạo thêm `NotificationServiceTest.java` cùng thư mục:
+Keep `Main.java` from section 6 and create `NotificationServiceTest.java` in the same directory:
 
 ```java
 final class RecordingSender implements MessageSender {
@@ -341,7 +341,7 @@ public class NotificationServiceTest {
         check(sms.callCount == 0, "SMS must not be used yet");
         check("a@example.test".equals(email.lastDestination),
                 "Wrong EMAIL destination");
-        check("Xác nhận đơn hàng ORD-A".equals(email.lastContent),
+        check("Order confirmation ORD-A".equals(email.lastContent),
                 "Wrong EMAIL content");
 
         service.confirmOrder("ORD-B", "0900000000", Channel.SMS);
@@ -349,7 +349,7 @@ public class NotificationServiceTest {
         check(sms.callCount == 1, "SMS should be used");
         check("0900000000".equals(sms.lastDestination),
                 "Wrong SMS destination");
-        check("Xác nhận đơn hàng ORD-B".equals(sms.lastContent),
+        check("Order confirmation ORD-B".equals(sms.lastContent),
                 "Wrong SMS content");
 
         boolean rejected = false;
@@ -385,24 +385,24 @@ javac -encoding UTF-8 Main.java NotificationServiceTest.java
 java NotificationServiceTest
 ```
 
-Kết quả mong đợi: `PASS`. Test cho thấy service gửi qua đúng adapter, dữ liệu không hợp lệ bị từ chối và constructor thể hiện dependency bắt buộc. Nó không xác minh việc gửi qua mạng; phần này cần integration test với adapter thật.
+Expected output: `PASS`. The test shows the service sends through the right adapter, invalid data is rejected, and the constructor expresses mandatory dependencies. It does not verify network delivery; that belongs in integration tests with a real adapter.
 
-## 8. Provider hợp lệ khi cần tạo hoặc lấy đối tượng đúng thời điểm
+## 8. When a Provider Is Valid for Obtaining or Creating Objects at the Right Time
 
-Một provider được định kiểu như `Provider<ReportSession>` hoặc `Supplier<ReportSession>` có thể phù hợp khi session phải xuất hiện theo **từng lần xử lý** thay vì được giữ trong toàn bộ vòng đời service.
+A typed provider such as `Provider<ReportSession>` or `Supplier<ReportSession>` can fit when a session must appear **per execution** instead of being retained for the service's entire lifetime.
 
-Tuy vậy, `get()` không mặc nhiên có nghĩa “tạo instance mới”. Nó có thể trả lại singleton, một instance theo request hoặc đối tượng vừa tạo, tùy implementation. Contract nên làm rõ:
+Even so, `get()` does not inherently mean "create a new instance". It may return a singleton, a per-request instance, or a newly created object, depending on implementation. The contract should clarify:
 
-- Mỗi lần gọi trả **cùng hay khác instance**?
-- Có trả `null` hoặc ném ngoại lệ không? Lỗi vận hành được báo ra sao?
-- Kết quả có thể được dùng chung giữa nhiều luồng không?
-- **Ai sở hữu và đóng** đối tượng trả về?
-- Nếu khởi tạo một phần thất bại thì ai dọn dẹp tài nguyên đã mở?
+- Does each call return **the same or a different instance**?
+- Can it return `null` or throw an exception? How are operational errors reported?
+- Can the result be shared across multiple threads?
+- **Who owns and closes** the returned object?
+- If partial initialization fails, who cleans up already opened resources?
 
-### 8.1. Factory mở tài nguyên: caller sở hữu kết quả
+### 8.1. Factory Opening Resources: Caller Owns the Result
 
 ```java
-// Ví dụ độc lập minh họa hợp đồng tạo session.
+// Standalone example illustrating a session-creation contract.
 interface ReportSession extends AutoCloseable {
     void export(String reportId);
 
@@ -411,7 +411,7 @@ interface ReportSession extends AutoCloseable {
 }
 
 interface ReportSessionFactory {
-    /** Mở session mới; caller có trách nhiệm đóng. */
+    /** Opens a new session; caller is responsible for closing. */
     ReportSession open();
 }
 
@@ -430,106 +430,106 @@ final class ReportExporter {
 }
 ```
 
-Ở đây `ReportExporter` **mượn** `ReportSessionFactory` được inject, nhưng **sở hữu session mới** do `open()` trả về theo contract. `try-with-resources` đóng session khi kết thúc thao tác, kể cả lúc `export(...)` ném ngoại lệ.
+Here `ReportExporter` **borrows** the injected `ReportSessionFactory`, yet **owns the new session** returned by `open()` per contract. `try-with-resources` closes the session when the operation finishes, even if `export(...)` throws an exception.
 
-Ngược lại, `ConfiguredSenderFactory.forChannel(...)` trả về **sender dùng chung** mà composition root đã tạo. `NotificationService` **không được đóng** sender đó sau mỗi lần gửi.
+In contrast, `ConfiguredSenderFactory.forChannel(...)` returns **shared senders** created by the composition root. `NotificationService` **must not close** those senders after each send.
 
-| Trường hợp | Ai thường sở hữu kết quả? | Quy tắc vòng đời |
+| Case | Who usually owns the result? | Lifecycle rule |
 | --- | --- | --- |
-| `forChannel(EMAIL)` trả adapter dùng chung | Composition root | Consumer sử dụng nhưng không đóng. |
-| `open()` tạo session ngắn hạn | Caller nếu contract quy định | Dùng và đóng trong cùng đơn vị công việc. |
-| Pool cấp `Connection` | Pool sở hữu tài nguyên nền; caller sở hữu lease | `close()` của connection thường trả lease về pool; owner của pool shutdown pool. |
-| Provider trả đối tượng theo request | Scope manager/owner theo contract | Không giữ trực tiếp trong singleton sau khi request hết hiệu lực. |
+| `forChannel(EMAIL)` returns shared adapter | Composition root | Consumer uses it without closing. |
+| `open()` creates short-lived session | Caller if contract specifies | Used and closed within the same unit of work. |
+| Pool issues a `Connection` | Pool owns underlying resource; caller owns lease | Connection's `close()` usually returns the lease to the pool; pool's owner shuts down the pool. |
+| Provider returns per-request object | Scope manager/owner per contract | Do not retain directly in a singleton after the request expires. |
 
-Từ khóa `Factory` hay `Provider` không xác lập ownership tự động. Điều này phải được ghi rõ trong API.
+The keywords `Factory` or `Provider` do not establish ownership automatically. It must be stated explicitly in the API.
 
-## 9. Scope, concurrency và vòng phụ thuộc
+## 9. Scope, Concurrency, and Dependency Cycles
 
-### 9.1. Provider không tự bảo đảm thread safety
+### 9.1. A Provider Does Not Automatically Guarantee Thread Safety
 
-Nếu factory luôn trả một adapter dùng chung, adapter đó phải đáp ứng yêu cầu dùng chung giữa các luồng. Nếu factory tạo một object mới mỗi lần, object có thể vẫn phụ thuộc vào tài nguyên nền không an toàn. **Scope và thread safety là các cam kết riêng**, không thể suy ra chỉ từ kiểu trả về `T`.
+If a factory always returns a shared adapter, that adapter must meet cross-thread sharing requirements. If a factory creates a new object each time, that object may still depend on an unsafe underlying resource. **Scope and thread safety are separate commitments**, not inferable from the return type `T` alone.
 
-### 9.2. Không giữ tài nguyên request trong singleton
+### 9.2. Do Not Retain Request Resources in a Singleton
 
-Một service sống suốt ứng dụng không nên lấy `RequestSession` từ provider đúng một lần trong constructor rồi lưu mãi khi session chỉ hợp lệ cho một request. Nếu cần session theo thao tác, hãy mở và đóng trong scope thao tác, hoặc inject một factory/scope manager rõ ràng.
+An application-lived service must not fetch `RequestSession` from a provider once in its constructor and retain it forever when the session is valid for only one request. If a session is needed per operation, open and close it within the operation's scope, or inject a clear factory/scope manager.
 
-### 9.3. Lazy provider không tự phá vòng logic
+### 9.3. A Lazy Provider Does Not Automatically Break Logical Cycles
 
-`Provider<B>` có thể trì hoãn tạo hoặc resolve `B` để tránh một số lỗi vòng khởi tạo. Nhưng nếu `A` gọi `B` rồi `B` gọi `A` không có điều kiện kết thúc, vòng hành vi vẫn tồn tại. Khi gặp circular dependency, nên kiểm tra phân chia trách nhiệm và object graph trước khi dùng lazy/proxy để đi vòng.
+`Provider<B>` can defer creating or resolving `B` to bypass certain initialization cycle errors. However, if `A` calls `B` and `B` calls `A` without a termination condition, the behavioral cycle remains. When encountering a circular dependency, inspect responsibility boundaries and the object graph before using laziness/proxies to route around it.
 
-### 9.4. Xử lý lỗi cấp phát
+### 9.4. Allocation Error Handling
 
-Factory mở kết nối mới có thể ném exception do thiếu cấu hình hoặc dịch vụ ngoài không khả dụng. Hợp đồng phải nêu cách báo lỗi, điều kiện retry và dọn dẹp phần tài nguyên đã tạo. Với dependency bắt buộc và ổn định, kiểm tra cấu hình tại composition root thường giúp phát hiện lỗi sớm hơn.
+A factory opening new connections can throw exceptions due to missing configuration or unavailable external services. The contract must state how errors are reported, retry conditions, and cleanup of partially created resources. For mandatory, stable dependencies, validating configuration at the composition root usually surfaces errors earlier.
 
-## 10. Factory chuyên biệt khi nào bị biến tướng?
+## 10. When Does a Specialized Factory Become Distorted?
 
-Những dấu hiệu cần review:
+Signs requiring review:
 
-1. Một `ApplicationFactory` được inject vào mọi service và liên tục bổ sung `getRepository()`, `getPaymentGateway()`, `getClock()`...
-2. Factory cung cấp `<T> T create(Class<T> type)` cho **bất kỳ class nào**, thay vì một họ sản phẩm có hợp đồng.
-3. Service lấy `Map<String, Object>` hoặc `Supplier<Object>` rồi ép kiểu theo chuỗi cấu hình.
-4. Cùng một dependency ổn định được tra cứu lặp lại tại runtime dù có thể inject trực tiếp.
-5. Một thay đổi nghiệp vụ chỉ thêm một lệnh lookup mới sâu trong method, khiến constructor không phản ánh nhu cầu tăng thêm.
+1. An `ApplicationFactory` is injected into every service and keeps growing with `getRepository()`, `getPaymentGateway()`, `getClock()`...
+2. A factory exposes `<T> T create(Class<T> type)` for **any class**, rather than a contracted product family.
+3. A service obtains `Map<String, Object>` or `Supplier<Object>` and casts by configuration strings.
+4. The same stable dependency is repeatedly looked up at runtime when it could be injected directly.
+5. A business change merely adds another lookup deep inside a method, so constructors no longer reflect growing needs.
 
-Một factory **không xấu** vì có nhiều implementation. `FormatterFactory.forLocale(locale)` hoặc `MessageSenderFactory.forChannel(channel)` có ý nghĩa nếu lựa chọn theo ngữ cảnh là một phần của hợp đồng. Câu hỏi quan trọng là: factory cung cấp **một năng lực cụ thể**, hay trao cho consumer **quyền tra cứu cả container**?
+A factory is **not bad** for having multiple implementations. `FormatterFactory.forLocale(locale)` or `MessageSenderFactory.forChannel(channel)` makes sense when context-driven selection is part of the contract. The key question is: does the factory supply **one specific capability**, or grant the consumer **access to query the entire container**?
 
-## 11. Đặt việc tra cứu container ở đúng ranh giới
+## 11. Keeping Container Lookups at the Right Boundary
 
-Khi dùng một DI container, cơ chế registry/binding có thể cần thiết trong quá trình bootstrap. Composition root được phép biết concrete implementation, cấu hình và các API của container để xây object graph:
+When using a DI container, registry/binding mechanisms may be necessary during bootstrap. The composition root is allowed to know concrete implementations, configuration, and container APIs to construct the object graph:
 
 ```text
 Main / composition root
-    ├── kiểm tra cấu hình
-    ├── tạo EmailSender và SmsSender
-    ├── tạo ConfiguredSenderFactory(email, sms)
-    └── tạo NotificationService(senderFactory)
-            └── mỗi request gọi forChannel(channel)
+    ├── validates configuration
+    ├── creates EmailSender and SmsSender
+    ├── creates ConfiguredSenderFactory(email, sms)
+    └── creates NotificationService(senderFactory)
+            └── each request calls forChannel(channel)
 ```
 
-Với Java thuần, có thể tự viết các dòng `new` ở `Main.main`. Khi dùng Spring hoặc một container khác, binding và bootstrap có thể tạo/wire object graph tự động. **Lớp nghiệp vụ vẫn nên công bố dependency qua constructor hoặc một hợp đồng factory hẹp**, tránh trực tiếp gọi `container.getBean(...)` để yêu cầu bean bất kỳ.
+In plain Java, you can write the `new` statements in `Main.main`. When using Spring or another container, bindings and bootstrap can build/wire the object graph automatically. **Business classes should still declare dependencies via constructors or a narrow factory contract**, avoiding direct calls to `container.getBean(...)` to request arbitrary beans.
 
-Không phải mọi trường hợp dùng API container đều là lỗi: code ở tầng tích hợp framework, module wiring và scope manager có thể cần dùng nó. Hãy khoanh quyền truy cập ấy trong **ranh giới khởi động/hạ tầng**.
+Not every use of a container API is a bug: framework integration layers, module wiring, and scope managers may need it. Confine that access within the **startup/infrastructure boundary**.
 
-## 12. Quy trình refactor từ Service Locator ẩn
+## 12. Process for Refactoring Away from a Hidden Service Locator
 
-1. **Tìm mọi điểm tra cứu:** thống kê `resolve(Class)`, `get(String)` hoặc đọc từ registry trong từng service.
-2. **Liệt kê dependency thực:** ghi rõ kiểu nào bắt buộc, kiểu nào tùy chọn, kiểu nào cần thay đổi theo request.
-3. **Chuyển dependency ổn định sang constructor:** cho phép test truyền fake trực tiếp, xác thực `null` khi khởi tạo.
-4. **Đổi lookup động thành factory hẹp khi cần:** ví dụ `MessageSenderFactory.forChannel(channel)`, `ReportSessionFactory.open()`.
-5. **Lắp ghép ở composition root:** tạo adapter, thiết lập factory và scope, rồi truyền dependency vào consumer.
-6. **Xóa resolver khỏi nghiệp vụ:** bỏ mã tra cứu service tổng quát, tránh để đường cũ tồn tại song song.
-7. **Kiểm thử riêng từng phần:** service với fake, factory theo contract, bootstrap với cấu hình hợp lệ/sai và adapter thật bằng integration test phù hợp.
+1. **Find all lookup points:** catalog `resolve(Class)`, `get(String)`, or registry reads inside each service.
+2. **List real dependencies:** mark which types are mandatory, optional, or vary per request.
+3. **Move stable dependencies to constructors:** allow tests to pass fakes directly and validate `null` on construction.
+4. **Convert dynamic lookups to narrow factories when needed:** e.g. `MessageSenderFactory.forChannel(channel)`, `ReportSessionFactory.open()`.
+5. **Wire at the composition root:** create adapters, set up factories and scopes, and pass dependencies into consumers.
+6. **Delete the resolver from business logic:** remove general service-lookup code and avoid leaving both paths running in parallel.
+7. **Test each part separately:** service with fakes, factory against its contract, bootstrap with valid/invalid configs, and real adapters via appropriate integration tests.
 
-Nếu sau refactor constructor có quá nhiều dependency độc lập, hãy xem lại ranh giới trách nhiệm của lớp. Đừng bọc mọi thứ vào một `DependenciesBag` hoặc locator chỉ để chữ ký trông ngắn đi.
+If after refactoring a constructor has too many independent dependencies, review the class's responsibility boundaries. Do not bundle everything into a `DependenciesBag` or locator merely to make the signature look shorter.
 
-## 13. Các nhầm lẫn thường gặp
+## 13. Common Misconceptions
 
-**“Mọi provider là Service Locator.”** Sai. Provider định kiểu `Provider<T>` có thể là dependency rõ ràng khi cần lazy hoặc per-call lifecycle; vấn đề là khả năng tra cứu tùy ý và việc che giấu dependency.
+**"Every provider is a Service Locator."** False. A typed `Provider<T>` can be an explicit dependency when lazy or per-call lifecycles are needed; the problem is arbitrary lookup capability and hidden dependencies.
 
-**“Đã truyền locator bằng constructor là đạt DI.”** Chưa đủ. Consumer vẫn tự quyết định lấy những service nào bên trong method.
+**"Passing a locator via constructor achieves DI."** Insufficient. The consumer still decides internally within methods which services to pull.
 
-**“Factory phải luôn tạo bằng `new`.”** Không bắt buộc. Factory có thể trả instance đã có, lấy từ pool hoặc tạo mới; cần ghi rõ semantics.
+**"A factory must always create via `new`."** Not required. A factory can return an existing instance, draw from a pool, or create fresh; semantics must be documented.
 
-**“Có DI container thì không cần composition root.”** Container hỗ trợ lắp ghép, nhưng vẫn cần bootstrap, chính sách scope, ownership và quyết định chọn implementation.
+**"With a DI container, you don't need a composition root."** Containers assist with wiring, yet you still need bootstrap, scope policies, ownership, and implementation choices.
 
-**“Interface đảm bảo hai implementation tương đương.”** Compiler chỉ bảo vệ chữ ký và kiểu; còn hợp đồng hành vi, lỗi, retry và tài nguyên cần được thiết kế và kiểm thử.
+**"An interface guarantees two implementations are equivalent."** The compiler protects only signatures and types; behavioral contracts, errors, retries, and resource rules must be designed and tested.
 
-**“Gom mọi dependency vào một factory là giảm coupling.”** Một factory tổng quát dùng khắp ứng dụng thường trở thành mối phụ thuộc tập trung và làm mờ object graph.
+**"Grouping all dependencies into one factory reduces coupling."** A generic factory used across the application usually becomes a central coupling hub and obscures the object graph.
 
-## 14. Bài tập tự luyện
+## 14. Self-Practice Exercises
 
-**Bài 1 — Phân loại:** So sánh `A(PaymentGateway gateway)`, `B(Provider<PaymentGateway> gateway)` và `C(DependencyResolver resolver)`. Trường hợp nào rõ dependency trực tiếp? Trường hợp nào phù hợp lazy/per-call? Trường hợp nào dễ là Service Locator?
+**Exercise 1 — Classify:** Compare `A(PaymentGateway gateway)`, `B(Provider<PaymentGateway> gateway)`, and `C(DependencyResolver resolver)`. Which explicitly states direct dependencies? Which fits lazy/per-call usage? Which is likely a Service Locator?
 
-**Bài 2 — Refactor:** `ReportService` gọi `resolve(Clock.class)`, `resolve(ReportRepository.class)` và `resolve(PdfRenderer.class)`. Hãy viết constructor tường minh. Nếu renderer thay đổi theo định dạng báo cáo của mỗi request, bạn sẽ thiết kế factory hẹp như thế nào?
+**Exercise 2 — Refactor:** `ReportService` calls `resolve(Clock.class)`, `resolve(ReportRepository.class)`, and `resolve(PdfRenderer.class)`. Write an explicit constructor. If the renderer varies by each request's report format, how would you design a narrow factory?
 
-**Bài 3 — Kiểm thử:** Thêm vào `NotificationServiceTest` ca `Channel.SMS` với destination rỗng. Kiểm tra cả hai fake không bị gọi thêm. Test chứng minh điều gì và chưa chứng minh điều gì?
+**Exercise 3 — Test:** Add to `NotificationServiceTest` a `Channel.SMS` case with a blank destination. Verify neither fake receives additional calls. What does the test prove, and what does it not yet prove?
 
-**Bài 4 — Resource ownership:** `ReportSessionFactory.open()` tạo một session cần đóng. Vì sao không nên giữ session đó trong singleton? Hãy mô tả `try-with-resources` cho một lần xuất báo cáo.
+**Exercise 4 — Resource ownership:** `ReportSessionFactory.open()` creates a closeable session. Why shouldn't that session be kept inside a singleton? Write out `try-with-resources` for one report export.
 
-**Bài 5 — Factory biến tướng:** Một `ApplicationFactory` có `<T> T get(Class<T>)`, được inject vào hàng chục service. Vì sao đổi tên `ServiceLocator` thành `ApplicationFactory` không cải thiện tính tường minh?
+**Exercise 5 — Distorted factory:** An `ApplicationFactory` has `<T> T get(Class<T>)` and is injected into dozens of services. Why doesn't renaming `ServiceLocator` to `ApplicationFactory` improve explicitness?
 
-**Gợi ý:** (1) `A` trực tiếp, `B` là provider định kiểu hợp lý khi có yêu cầu thời điểm/scope, `C` dễ che dependency. (2) Inject `Clock`, `ReportRepository`, `PdfRenderer`; nếu cần chọn theo format, inject `RendererFactory.forFormat(format)` trả về renderer thuộc cùng hợp đồng. (3) Test xác minh validation và không gây tác dụng phụ; chưa kiểm tra mạng. (4) Session theo đơn vị công việc nên được tạo, dùng và đóng trong scope; `try (ReportSession s = factory.open()) { ... }`. (5) API vẫn cho phép lấy mọi service, khiến constructor chỉ thể hiện locator và các dependency thực vẫn bị giấu.
+**Hints:** (1) `A` is direct, `B` is a reasonable typed provider when timing/scope demands it, `C` easily hides dependencies. (2) Inject `Clock`, `ReportRepository`, `PdfRenderer`; if format-based selection is needed, inject `RendererFactory.forFormat(format)` returning renderers under the same contract. (3) The test verifies validation and lack of side effects; it does not verify networking. (4) A unit-of-work session should be created, used, and closed within scope; `try (ReportSession s = factory.open()) { ... }`. (5) The API still lets services fetch anything, so the constructor shows only a locator while real dependencies remain hidden.
 
-## 15. Ghi nhớ
+## 15. Remember
 
-**Provider được định kiểu hẹp có thể là công cụ DI hữu ích; provider tổng quát cấp quyền tra cứu tùy ý dễ trở thành Service Locator ẩn.** Hãy cho constructor mô tả những dependency bắt buộc, chỉ dùng factory/provider khi thực sự cần chọn biến thể hoặc kiểm soát thời điểm tạo và scope. Đặt việc tạo, chọn concrete implementation tại **composition root**, quy định ai sở hữu tài nguyên, rồi kiểm thử độc lập bằng Java thuần trước khi dùng DI container.
+**A narrowly typed provider can be a useful DI tool; a generic provider granting arbitrary lookup rights easily becomes a hidden Service Locator.** Let constructors declare mandatory dependencies, and use factories/providers only when variant selection or control over creation timing and scope is truly needed. Place creation and concrete implementation selection at the **composition root**, specify resource ownership, and test independently in plain Java before adopting a DI container.

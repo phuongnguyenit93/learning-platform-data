@@ -1,8 +1,8 @@
-# Lambda có receiver và cách đọc khối cấu hình có kiểu trong Gradle Kotlin DSL
+# Lambdas with Receivers and How to Read Typed Configuration Blocks in Gradle Kotlin DSL
 
-## 1. Mục tiêu và bức tranh chung
+## 1. Objectives and the Big Picture
 
-Trong Gradle Kotlin DSL (các file `build.gradle.kts`, `settings.gradle.kts`), ta thường đọc những khối như:
+In Gradle Kotlin DSL (`build.gradle.kts`, `settings.gradle.kts`), we often read blocks such as:
 
 ~~~kotlin
 plugins {
@@ -18,18 +18,18 @@ java {
 tasks.register("hello") {
     group = "learning"
     doLast {
-        println("Xin chao Gradle")
+        println("Hello Gradle")
     }
 }
 ~~~
 
-Những dấu ngoặc nhọn trên là cú pháp **lambda của Kotlin** được Gradle sử dụng làm ngôn ngữ cấu hình. Điểm đặc biệt là trong nhiều khối, ta viết `group = ...` hoặc `languageVersion.set(...)` mà không cần ghi tên đối tượng ở đầu câu lệnh. Kotlin cho phép như vậy nhờ **lambda có receiver** (lambda with receiver) và hệ thống API có kiểu của Gradle.
+The curly braces above are **Kotlin lambda** syntax used by Gradle as a configuration language. A key feature is that in many blocks, we write `group = ...` or `languageVersion.set(...)` without qualifying the object name at the start of the statement. Kotlin enables this through **lambdas with receivers** and Gradle's typed API system.
 
-Sau bài học, bạn cần giải thích được: lambda thường khác lambda có receiver ở đâu; `this` trong từng khối ám chỉ đối tượng nào; vì sao `tasks.register<Copy>` cho phép gọi `from`/`into`; `java { }` hay `implementation(...)` từ đâu xuất hiện; cách lần theo chữ ký của khối lồng nhau; và cách phân biệt cấu hình task với hành động chạy task.
+After this lesson, you should be able to explain: how a regular lambda differs from a lambda with a receiver; which object `this` refers to in each block; why `tasks.register<Copy>` allows calling `from`/`into`; where `java { }` or `implementation(...)` come from; how to trace the signatures of nested blocks; and how to distinguish task configuration from task execution actions.
 
-## 2. Lambda thường: nhận tham số qua tên hoặc `it`
+## 2. Regular Lambdas: Receiving Parameters by Name or `it`
 
-Lambda là một giá trị hàm. Ví dụ Kotlin thông thường:
+A lambda is a function value. Regular Kotlin example:
 
 ~~~kotlin
 val upper: (String) -> String = { input ->
@@ -41,32 +41,32 @@ fun main() {
 }
 ~~~
 
-Hàm có kiểu `(String) -> String`: nhận một chuỗi, trả một chuỗi. Khi chạy, chương trình in:
+The function has type `(String) -> String`: it takes a string and returns a string. When run, the program prints:
 
 ~~~text
 GRADLE
 ~~~
 
-Với một tham số duy nhất, Kotlin thường cho phép dùng `it`:
+With a single parameter, Kotlin generally allows using `it`:
 
 ~~~kotlin
 val upper: (String) -> String = { it.uppercase() }
 ~~~
 
-Ở đây, `it` là **tham số lambda**. Nó không phải `this`, và kiểu `(String) -> String` không nói rằng chuỗi truyền vào là receiver.
+Here, `it` is the **lambda parameter**. It is not `this`, and the type `(String) -> String` does not say that the passed string is a receiver.
 
-Các biểu thức sau cũng thường sử dụng tham số `it`:
+The following expressions also commonly use the `it` parameter:
 
 ~~~kotlin
 val doubled = listOf(1, 2, 3).map { it * 2 }
 val length = "Gradle".let { it.length }
 ~~~
 
-`map` nhận lambda xử lý phần tử, `let` truyền đối tượng làm tham số. Khi đọc DSL cần nhận ra kiểu lambda thực tế, không suy từ việc nhìn thấy dấu `{ ... }`.
+`map` accepts a lambda to process each element, and `let` passes the object as a parameter. When reading the DSL, recognize the actual lambda type rather than guessing just from seeing `{ ... }`.
 
-## 3. Lambda có receiver: cú pháp `T.() -> R`
+## 3. Lambdas with Receivers: `T.() -> R` Syntax
 
-Một lambda có receiver hoạt động như hàm mở rộng trên đối tượng có kiểu `T`:
+A lambda with a receiver behaves like an extension function on an object of type `T`:
 
 ~~~kotlin
 val upper: String.() -> String = {
@@ -78,18 +78,18 @@ fun main() {
 }
 ~~~
 
-Dòng in là `GRADLE`. Kiểu `String.() -> String` nghĩa là:
+The printed line is `GRADLE`. The type `String.() -> String` means:
 
-- `String` ở bên trái dấu chấm là kiểu của **receiver**;
-- trong thân lambda, `this` chính là chuỗi làm receiver;
-- `uppercase()` có thể viết gọn vì tương đương `this.uppercase()`;
-- `String` sau mũi tên là kiểu kết quả.
+- `String` to the left of the dot is the **receiver** type;
+- inside the lambda body, `this` is the string acting as the receiver;
+- `uppercase()` can be written concisely because it is equivalent to `this.uppercase()`;
+- `String` after the arrow is the return type.
 
-Tổng quát, `T.() -> Unit` rất hay gặp trong DSL: receiver là đối tượng kiểu `T` đang được cấu hình; lambda không cần trả về giá trị có ý nghĩa. `Unit` là kiểu kết quả dành cho trường hợp đó.
+In general, `T.() -> Unit` is very common in DSLs: the receiver is the object of type `T` being configured; the lambda does not need to return a meaningful value. `Unit` is the return type for that case.
 
-### 3.1. Tự viết một DSL builder bằng Kotlin
+### 3.1. Writing Your Own DSL Builder in Kotlin
 
-Một file độc lập tên **`ReceiverDemo.kt`**:
+A standalone file named **`ReceiverDemo.kt`**:
 
 ~~~kotlin
 class Endpoint {
@@ -110,38 +110,38 @@ fun main() {
 }
 ~~~
 
-Hàm `endpoint` tạo `Endpoint`, gọi lambda với đối tượng ấy làm receiver thông qua `apply`, rồi trả lại đối tượng đã được cấu hình. Vì vậy, `host = "api.local"` tương đương `this.host = "api.local"` bên trong lambda.
+The `endpoint` function creates an `Endpoint`, invokes the lambda with that object as the receiver via `apply`, and returns the configured object. Thus, `host = "api.local"` is equivalent to `this.host = "api.local"` inside the lambda.
 
-Nếu có sẵn Kotlin command-line compiler:
+If the Kotlin command-line compiler is available:
 
 ~~~bash
 kotlinc ReceiverDemo.kt -include-runtime -d receiver-demo.jar
 java -jar receiver-demo.jar
 ~~~
 
-Output chính xác:
+Exact output:
 
 ~~~text
 api.local:9090
 ~~~
 
-Đây là ví dụ Kotlin độc lập, yêu cầu cài `kotlinc` để chạy bằng lệnh trên. Build script Gradle Kotlin DSL dùng cơ chế ngôn ngữ tương tự nhưng được Gradle biên dịch và chạy; **dự án ứng dụng Java hoàn toàn có thể sử dụng `build.gradle.kts`**, không cần chuyển mã Java sang Kotlin.
+This is a standalone Kotlin example requiring `kotlinc` to run with the commands above. Gradle Kotlin DSL build scripts use a similar language mechanism, but are compiled and executed by Gradle; **Java application projects can fully use `build.gradle.kts`** without converting Java code to Kotlin.
 
-## 4. `this` và `it`: khác nhau cả về đối tượng lẫn cách đọc
+## 4. `this` and `it`: Differing in Both Object and Readability
 
-So sánh những hàm scope thông dụng của Kotlin:
+Compare common Kotlin scope functions:
 
-| Cú pháp | Cách đối tượng được đưa vào lambda | Cách truy cập |
+| Syntax | How the object enters the lambda | How it is accessed |
 | --- | --- | --- |
-| `obj.let { ... }` | Tham số | `it` hoặc tên tự đặt |
-| `obj.also { ... }` | Tham số | `it` |
-| `obj.apply { ... }` | Receiver | `this` hoặc gọi thành viên trực tiếp |
+| `obj.let { ... }` | Parameter | `it` or custom parameter name |
+| `obj.also { ... }` | Parameter | `it` |
+| `obj.apply { ... }` | Receiver | `this` or direct member calls |
 | `obj.run { ... }` | Receiver | `this` |
 | `with(obj) { ... }` | Receiver | `this` |
-| `buildString { ... }` | Receiver `StringBuilder` | `append(...)` |
-| `endpoint { ... }` ở ví dụ trên | Receiver `Endpoint` | `host`, `port` |
+| `buildString { ... }` | `StringBuilder` receiver | `append(...)` |
+| `endpoint { ... }` in the example above | `Endpoint` receiver | `host`, `port` |
 
-Ví dụ:
+Example:
 
 ~~~kotlin
 val text = buildString {
@@ -151,28 +151,28 @@ val text = buildString {
 println(text)
 ~~~
 
-`append` là thành viên của `StringBuilder`. Đây là lambda có receiver: không cần biến `builder.append(...)` trong khối. Kết quả in: `Gradle Kotlin DSL`.
+`append` is a member of `StringBuilder`. This is a lambda with a receiver: there is no need for a `builder.append(...)` variable inside the block. Printed result: `Gradle Kotlin DSL`.
 
-Cần lưu ý: **không phải bất kỳ lambda có dấu ngoặc nhọn đều nhận receiver**. Khi một đoạn tài liệu không rõ, hãy xem chữ ký hàm hoặc dùng IDE để xác định nó nhận `(T) -> Unit`, `T.() -> Unit`, một `Action<T>` của Gradle hay overload khác. Với Gradle Kotlin DSL, các API `Action<T>` thường được dùng qua cú pháp lambda có receiver hoặc các hàm hỗ trợ Kotlin DSL; phải hiểu ý nghĩa ở call site và kiểu tương ứng.
+Note: **not every curly-brace lambda receives a receiver**. When a piece of documentation is unclear, check the function signature or use the IDE to determine whether it accepts `(T) -> Unit`, `T.() -> Unit`, a Gradle `Action<T>`, or another overload. In Gradle Kotlin DSL, `Action<T>` APIs are often used via lambda-with-receiver syntax or Kotlin DSL helper functions; you must understand the meaning at the call site and the corresponding type.
 
-## 5. Trong `tasks.register { }`, receiver là task nào?
+## 5. In `tasks.register { }`, Which Task Is the Receiver?
 
-Tạo một Gradle project có Wrapper và đặt toàn bộ đoạn sau vào **`build.gradle.kts`**:
+Create a Gradle project with a Wrapper and put the entire snippet below into **`build.gradle.kts`**:
 
 ~~~kotlin
 tasks.register("chao") {
     group = "learning"
-    description = "Vi du receiver Task"
+    description = "Task receiver example"
 
     val taskName: String = name
 
     doLast {
-        println("Xin chao tu task " + taskName)
+        println("Hello from task " + taskName)
     }
 }
 ~~~
 
-Lệnh chạy từ thư mục project root:
+Command to run from the project root directory:
 
 ~~~bash
 # Linux/macOS
@@ -184,28 +184,28 @@ Lệnh chạy từ thư mục project root:
 .\gradlew.bat -q chao --no-configuration-cache
 ~~~
 
-Dòng được action của ví dụ in ra:
+Line printed by the example's action:
 
 ~~~text
-Xin chao tu task chao
+Hello from task chao
 ~~~
 
-Phân tích:
+Analysis:
 
-1. `tasks` là `TaskContainer` của project.
-2. `register("chao")` **đăng ký task lazy** tên `chao`, trả về một `TaskProvider<Task>`; chỉ đăng ký không tự thực thi task.
-3. Lambda đi kèm cấu hình task; trong khối này, receiver là đối tượng `Task` được Gradle cung cấp khi task được realize/cấu hình.
-4. `group`, `description` và `name` là các thành viên của `Task`, nên không cần ghi `this.group` hoặc `this.name`.
-5. `val taskName = name` đọc tên task trong lúc cấu hình.
-6. `doLast { ... }` **thêm một action** để chạy khi task được thực thi. Mã trong action không chạy chỉ vì Gradle cấu hình task.
+1. `tasks` is the project's `TaskContainer`.
+2. `register("chao")` **lazily registers a task** named `chao`, returning a `TaskProvider<Task>`; registering alone does not execute the task.
+3. The accompanying lambda configures the task; inside this block, the receiver is the `Task` object provided by Gradle when the task is realized/configured.
+4. `group`, `description`, and `name` are members of `Task`, so you do not need to write `this.group` or `this.name`.
+5. `val taskName = name` reads the task name during configuration time.
+6. `doLast { ... }` **adds an action** to run when the task executes. Code inside the action does not run merely because Gradle configures the task.
 
-`--no-configuration-cache` làm thí nghiệm dễ quan sát thời điểm cấu hình; với Configuration Cache đang được tái sử dụng, Gradle có thể không đánh giá lại script như lần chạy ban đầu.
+`--no-configuration-cache` makes the experiment easier to observe at configuration time; when the Configuration Cache is reused, Gradle may not re-evaluate the script as in the initial run.
 
-**Bẫy thường gặp:** cả lambda cấu hình và lambda action đều có thể dùng cú pháp receiver, nhưng **API nhận lambda quyết định ý nghĩa và thời điểm chạy**. Không thể kết luận rằng mọi `println` nằm trong `tasks.register { ... }` đều chạy lúc task execute.
+**Common pitfall:** both the configuration lambda and the action lambda can use receiver syntax, but **the API accepting the lambda determines its meaning and execution timing**. You cannot conclude that every `println` inside `tasks.register { ... }` runs when the task executes.
 
-## 6. Generic type quyết định thành viên trong khối: `register<Copy>`
+## 6. Generic Types Determine Block Members: `register<Copy>`
 
-Từ `Task` tổng quát đến task type cụ thể:
+From generic `Task` to a specific task type:
 
 ~~~kotlin
 import org.gradle.api.tasks.Copy
@@ -219,23 +219,23 @@ tasks.register<Copy>("copyDocs") {
 }
 ~~~
 
-Đây là nội dung một file **`build.gradle.kts` độc lập**. Đọc như sau:
+This is the content of a **standalone `build.gradle.kts`** file. Read it as follows:
 
-- `tasks.register<Copy>("copyDocs")` đăng ký task tên `copyDocs` với kiểu `Copy`; kết quả là `TaskProvider<Copy>`.
-- `<Copy>` là **generic type argument** của Kotlin, giúp Gradle Kotlin DSL biết kiểu đối tượng task mà lambda đang cấu hình.
-- Receiver trong khối cấu hình được hiểu theo kiểu `Copy`, nên `from(...)` và `into(...)` được phép gọi trực tiếp. Chúng thuộc API cấu hình việc sao chép.
-- `from("docs")` thiết lập nguồn, `into(...)` thiết lập đích là một thư mục con trong build directory.
-- Hai phương thức này **chưa sao chép file**. Công việc copy là action đã có của task type `Copy`, xảy ra khi Gradle thực thi task.
+- `tasks.register<Copy>("copyDocs")` registers a task named `copyDocs` with type `Copy`; the result is a `TaskProvider<Copy>`.
+- `<Copy>` is a Kotlin **generic type argument**, telling Gradle Kotlin DSL the type of the task object the lambda is configuring.
+- The receiver inside the configuration block is typed as `Copy`, so `from(...)` and `into(...)` can be called directly. They belong to the copy configuration API.
+- `from("docs")` sets the source, and `into(...)` sets the destination as a subdirectory inside the build directory.
+- These two methods **do not copy files yet**. Copying is an existing action of the `Copy` task type, occurring when Gradle executes the task.
 
-Khi tạo `docs/readme.txt`, chạy:
+After creating `docs/readme.txt`, run:
 
 ~~~bash
 ./gradlew copyDocs
 ~~~
 
-Thông thường file được sao chép sang `build/docs-copy/readme.txt` nếu build directory giữ mặc định. Nếu nguồn không có file, task có thể có trạng thái không có nguồn và không tạo output.
+Normally, the file is copied to `build/docs-copy/readme.txt` if the build directory remains at its default. If the source has no files, the task may enter a no-source state and produce no output.
 
-Nếu thay `tasks.register<Copy>` bằng:
+If you replace `tasks.register<Copy>` with:
 
 ~~~kotlin
 tasks.register("copyDocs") {
@@ -243,11 +243,11 @@ tasks.register("copyDocs") {
 }
 ~~~
 
-thì code trên có thể lỗi `Unresolved reference: from`, vì receiver giờ là `Task` thông thường, không cung cấp API `CopySpec.from`. Đây là ví dụ điển hình cho việc **phải biết type của receiver trước khi đọc thành viên của một khối**.
+then the code above can fail with `Unresolved reference: from`, because the receiver is now a plain `Task`, which does not provide the `CopySpec.from` API. This is a classic example of why you **must know the receiver's type before reading members inside a block**.
 
-## 7. `tasks.named<Test>` và `configureEach`: cấu hình có kiểu, vẫn lazy
+## 7. `tasks.named<Test>` and `configureEach`: Typed Configuration, Still Lazy
 
-Plugin Java cung cấp task `test` thuộc loại `Test`. Cấu hình có kiểu:
+The Java plugin provides a `test` task of type `Test`. Typed configuration:
 
 ~~~kotlin
 import org.gradle.api.tasks.testing.Test
@@ -262,14 +262,14 @@ tasks.named<Test>("test") {
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `plugins { java }` áp dụng Java plugin, tạo task `test`, extension Java và nhiều configuration.
-- `tasks.named<Test>("test")` tham chiếu một task **đã được đăng ký** bằng tên và kiểu, giữ cách cấu hình theo provider.
-- Trong lambda, receiver được biết là `Test`, do đó `useJUnitPlatform()` là lệnh hợp lệ để **cấu hình** task test.
-- Lệnh `useJUnitPlatform()` không tự cài JUnit và không chạy test ngay lúc cấu hình. Muốn chạy test thực, cần dependency/test classes phù hợp.
+- `plugins { java }` applies the Java plugin, creating the `test` task, Java extension, and several configurations.
+- `tasks.named<Test>("test")` references an **already-registered** task by name and type, preserving provider-based configuration.
+- Inside the lambda, the receiver is known to be `Test`, so `useJUnitPlatform()` is a valid call to **configure** the test task.
+- Calling `useJUnitPlatform()` does not install JUnit itself and does not run tests at configuration time. To actually run tests, you need appropriate dependencies and test classes.
 
-Nếu muốn cấu hình mọi task có type `Test` (bao gồm task do plugin tạo thêm về sau):
+If you want to configure every task of type `Test` (including tasks added later by plugins):
 
 ~~~kotlin
 tasks.withType<Test>().configureEach {
@@ -277,21 +277,21 @@ tasks.withType<Test>().configureEach {
 }
 ~~~
 
-`configureEach` giúp cấu hình lazy cho các phần tử kiểu `Test`. Không nên dùng `tasks.getByName("test")` hay `tasks.create(...)` chỉ để cấu hình khi có API provider/lazy phù hợp.
+`configureEach` lazily configures elements of type `Test`. Do not use `tasks.getByName("test")` or `tasks.create(...)` just to configure when suitable provider/lazy APIs exist.
 
-| API | Phạm vi | Điều cần chú ý |
+| API | Scope | What to note |
 | --- | --- | --- |
-| `tasks.register("x")` | Đăng ký task mới | Receiver là task type mặc định nếu không chỉ rõ generic |
-| `tasks.register<Copy>("x")` | Đăng ký task mới có kiểu `Copy` | Có API riêng của `Copy` |
-| `tasks.named<Test>("test")` | Cấu hình task đã đăng ký tên `test` | Tên và type phải phù hợp |
-| `tasks.withType<Test>().configureEach` | Cấu hình các task type `Test` | Dùng khi cần quy tắc chung, vẫn giữ lazy |
-| `TaskProvider<T>` | Handle cho task `T` | Hỗ trợ cấu hình mà không cần lấy đối tượng task ngay |
+| `tasks.register("x")` | Register a new task | Receiver is the default task type if no generic is specified |
+| `tasks.register<Copy>("x")` | Register a new task of type `Copy` | Provides `Copy`-specific APIs |
+| `tasks.named<Test>("test")` | Configure an already-registered task named `test` | Both name and type must match |
+| `tasks.withType<Test>().configureEach` | Configure tasks of type `Test` | Used for shared rules while staying lazy |
+| `TaskProvider<T>` | Handle for task `T` | Supports configuration without fetching the task object immediately |
 
-**Registered khác realized khác executed:** một task có thể đã được đăng ký nhưng chưa được tạo/cấu hình thực sự; có thể đã được realize/cấu hình nhưng không được chọn để chạy action. Không gộp ba trạng thái thành một.
+**Registered vs. realized vs. executed:** a task can be registered without having been created/configured yet; it can be realized/configured without being selected to run its actions. Do not conflate these three states into one.
 
-## 8. Lambda lồng nhau: receiver thay đổi theo cấp
+## 8. Nested Lambdas: Receivers Change at Each Level
 
-Xét đoạn Kotlin DSL (file `build.gradle.kts`):
+Consider the Kotlin DSL snippet (`build.gradle.kts` file):
 
 ~~~kotlin
 import org.gradle.jvm.toolchain.JavaLanguageVersion
@@ -307,7 +307,7 @@ java {
 }
 ~~~
 
-Có ba tầng quan trọng:
+There are three key layers:
 
 ~~~text
 Build script
@@ -316,19 +316,19 @@ Build script
       languageVersion.set(...)      Property<JavaLanguageVersion>
 ~~~
 
-Khối `java { ... }` cấu hình **Java extension** do plugin Java cung cấp. Khối `toolchain { ... }` cấu hình đối tượng toolchain với type `JavaToolchainSpec`. Thuộc tính `languageVersion` nằm trên receiver toolchain; lời gọi `set(...)` cấu hình một `Property<JavaLanguageVersion>`.
+The `java { ... }` block configures the **Java extension** provided by the Java plugin. The `toolchain { ... }` block configures the toolchain object of type `JavaToolchainSpec`. The `languageVersion` property resides on the toolchain receiver; the `set(...)` call configures a `Property<JavaLanguageVersion>`.
 
-Khi nhìn một tên không có tiền tố, Kotlin tìm theo kiểu và scope có sẵn, thường ưu tiên ngữ cảnh gần nhất phù hợp. Trong lambda lồng nhau có thể có **nhiều receiver ngầm**; DSL có thể áp dụng `@DslMarker` để giới hạn cách truy cập các receiver ngoài. Không nên đoán `this` luôn là Project, Java extension hoặc Task: cần xác định *khối nào đã tạo lambda đang đọc*.
+When encountering an unqualified name, Kotlin resolves it by available types and scopes, usually preferring the nearest matching context. Nested lambdas can have **multiple implicit receivers**; a DSL may apply `@DslMarker` to restrict accessing outer receivers. Do not assume `this` is always `Project`, the Java extension, or `Task`: identify *which block created the lambda you are reading*.
 
-Chẳng hạn `group` ở script cấp project có thể là thuộc tính `Project`, nhưng `group` trong một khối cấu hình task là thuộc tính `Task`. Tên giống nhau **không đảm bảo cùng đối tượng**.
+For example, `group` at the project script level may be a `Project` property, whereas `group` inside a task configuration block is a `Task` property. Identical names **do not guarantee the same object**.
 
-### 8.1. Kết hợp receiver với lambda tham số
+### 8.1. Combining Receiver Lambdas with Parameter Lambdas
 
 ~~~kotlin
-tasks.register("phanBiet") {
-    val currentName = name               // Receiver Task
+tasks.register("distinguish") {
+    val currentName = name               // Task receiver
     val numbers = listOf(1, 2, 3)
-    val doubled = numbers.map { it * 2 }  // it la tham so cua map
+    val doubled = numbers.map { it * 2 }  // it is the parameter of map
 
     doLast {
         println(currentName)
@@ -337,22 +337,22 @@ tasks.register("phanBiet") {
 }
 ~~~
 
-Nếu chạy `./gradlew -q phanBiet --no-configuration-cache`, các dòng do action in lần lượt:
+If you run `./gradlew -q distinguish --no-configuration-cache`, the lines printed by the action are:
 
 ~~~text
-phanBiet
+distinguish
 2,4,6
 ~~~
 
-Trong `map { it * 2 }`, `it` là phần tử danh sách, không phải task. `name` trong khối ngoài đến từ receiver Task. Nếu muốn tránh nhập nhằng khi lồng nhiều receiver, lưu giá trị cần thiết vào biến đặt tên rõ ràng như `currentName`.
+In `map { it * 2 }`, `it` is the list element, not the task. `name` in the outer block comes from the `Task` receiver. To avoid ambiguity when nesting multiple receivers, store needed values in clearly named variables like `currentName`.
 
-Khi viết build logic lớn, tránh capture `Project`/script state trong action `doLast` vì có thể không tương thích Configuration Cache. Nên dùng property/provider và custom task type có input/output rõ ràng.
+When writing larger build logic, avoid capturing `Project`/script state inside `doLast` actions as it may be incompatible with the Configuration Cache. Use properties/providers and custom task types with explicit inputs and outputs.
 
-## 9. Type-safe accessor: nguồn gốc của `java { }` và `implementation(...)`
+## 9. Type-Safe Accessors: Where `java { }` and `implementation(...)` Come From
 
-Một đặc điểm khác của Gradle Kotlin DSL là **type-safe model accessors**: Gradle có thể tạo các hàm/thuộc tính có kiểu để truy cập thành phần model do plugin cung cấp.
+Another feature of Gradle Kotlin DSL is **type-safe model accessors**: Gradle can generate typed functions/properties to access model elements contributed by plugins.
 
-Ví dụ:
+Example:
 
 ~~~kotlin
 plugins {
@@ -368,14 +368,14 @@ dependencies {
 }
 ~~~
 
-- `java` trong `plugins` là cách áp dụng Java plugin qua Kotlin DSL.
-- `testImplementation(...)` là accessor dành cho dependency configuration mà Java plugin cung cấp.
-- `java { ... }` ở mục trước là accessor truy cập Java extension.
-- `mavenCentral()` là API của repository handler, không phải một keyword của Kotlin.
+- `java` in `plugins` is how the Java plugin is applied via Kotlin DSL.
+- `testImplementation(...)` is an accessor for the dependency configuration provided by the Java plugin.
+- `java { ... }` in the previous section is an accessor for the Java extension.
+- `mavenCentral()` is an API of the repository handler, not a Kotlin keyword.
 
-Những tên đó **không tự tồn tại trong mọi script**. Kotlin DSL sinh nhiều accessor dựa trên các phần tử mô hình đã được biết **sau khối `plugins { ... }`**. Nếu plugin được áp dụng muộn bằng `apply(plugin = "java")` hoặc một phần tử được tạo động sau thời điểm sinh accessor, accessor ngắn gọn có thể chưa sẵn sàng.
+These names **do not automatically exist in every script**. Kotlin DSL generates many accessors based on model elements known **after the `plugins { ... }` block**. If a plugin is applied late via `apply(plugin = "java")` or an element is created dynamically after accessor generation, the concise accessor may not be available.
 
-Ví dụ dùng API dependency container tường minh:
+Example using the explicit dependency container API:
 
 ~~~kotlin
 dependencies {
@@ -383,37 +383,37 @@ dependencies {
 }
 ~~~
 
-Đây là snippet: nó chỉ hoạt động khi configuration `testImplementation` **đã tồn tại**. `add` không thay thế việc áp dụng plugin tạo configuration tương ứng.
+This is a snippet: it only works when the `testImplementation` configuration **already exists**. `add` does not replace applying the plugin that creates the corresponding configuration.
 
-Nếu extension Java đã tồn tại nhưng accessor `java { ... }` không khả dụng ở ngữ cảnh script hiện tại, API có kiểu có thể dùng:
+If the Java extension already exists but the `java { ... }` accessor is unavailable in the current script context, the typed API can be used:
 
 ~~~kotlin
 import org.gradle.api.plugins.JavaPluginExtension
 import org.gradle.jvm.toolchain.JavaLanguageVersion
 
-// Chi dung sau khi Java plugin da duoc ap dung.
+// Only use after the Java plugin has been applied.
 extensions.configure<JavaPluginExtension> {
     toolchain.languageVersion.set(JavaLanguageVersion.of(17))
 }
 ~~~
 
-Đây là snippet phụ thuộc context, không phải toàn bộ script độc lập.
+This is a context-dependent snippet, not a full standalone script.
 
-**Cách sửa lỗi `Unresolved reference`:** kiểm tra đúng plugin, file `build.gradle.kts` hay `settings.gradle.kts`, model đã tạo ra extension/configuration chưa, tên và type, phiên bản Gradle Wrapper, import và overload. Chuyển cơ học từ Groovy sang Kotlin bằng cách thêm dấu ngoặc thường chưa đủ.
+**How to fix `Unresolved reference` errors:** verify the right plugin, whether the file is `build.gradle.kts` or `settings.gradle.kts`, whether the model has created the extension/configuration yet, exact names and types, Gradle Wrapper version, imports, and overloads. Mechanically converting from Groovy to Kotlin by merely adding parentheses is often insufficient.
 
-## 10. Receiver, extension, task type, provider: đừng đánh đồng
+## 10. Receiver, Extension, Task Type, Provider: Do Not Conflate Them
 
-| Khái niệm | Ví dụ | Vai trò |
+| Concept | Example | Role |
 | --- | --- | --- |
-| Receiver | `Task` trong `tasks.register("x") { ... }` | Đối tượng mà lambda thao tác trực tiếp |
-| Extension | Java extension trong `java { ... }` | Đối tượng cấu hình do plugin gắn vào project |
-| Task type | `Copy`, `Test` | Kiểu cung cấp thuộc tính, hành vi/task actions |
-| `TaskProvider<T>` | Giá trị trả về từ `tasks.register<Copy>` | Tham chiếu cấu hình/lấy task theo cơ chế lazy |
-| `Property<T>` | `languageVersion` | Giá trị managed, có thể thiết lập bằng `set` |
-| `Provider<T>` | `layout.buildDirectory.dir("x")` | Nguồn giá trị được cung cấp/tính khi cần |
-| Type-safe accessor | `java { }`, `testImplementation(...)` | Cú pháp có kiểu để truy cập model Gradle |
+| Receiver | `Task` in `tasks.register("x") { ... }` | Object on which the lambda operates directly |
+| Extension | Java extension in `java { ... }` | Configuration object attached to the project by a plugin |
+| Task type | `Copy`, `Test` | Type providing properties and task actions/behavior |
+| `TaskProvider<T>` | Return value of `tasks.register<Copy>` | Reference to configure/fetch a task lazily |
+| `Property<T>` | `languageVersion` | Managed value, configurable via `set` |
+| `Provider<T>` | `layout.buildDirectory.dir("x")` | Source of a value supplied/computed when needed |
+| Type-safe accessor | `java { }`, `testImplementation(...)` | Typed syntax to access the Gradle model |
 
-Ví dụ:
+Example:
 
 ~~~kotlin
 import org.gradle.api.tasks.Copy
@@ -426,25 +426,25 @@ tasks.register<Copy>("copyDocs") {
 }
 ~~~
 
-`outputDir` là provider trỏ tới directory trong build output. Receiver `Copy` có API `from` và `into`. Lệnh `into(outputDir)` cấu hình đích từ provider, không có nghĩa đã đọc hay tạo ngay mọi giá trị.
+`outputDir` is a provider pointing to a directory in build output. The `Copy` receiver has `from` and `into` APIs. Calling `into(outputDir)` configures the destination from the provider; it does not mean every value has already been read or created.
 
-Nhiều API Gradle cung cấp `Property<T>` để cho phép cấu hình lazy. Khi thấy `someProperty.set(provider)`, hãy giữ cách truyền provider nếu API hỗ trợ, thay vì lấy sớm `provider.get()`. Việc gọi `get()` không đúng thời điểm có thể làm hỏng tính lazy hoặc làm build phụ thuộc thứ tự cấu hình.
+Many Gradle APIs expose `Property<T>` to allow lazy configuration. When you see `someProperty.set(provider)`, keep passing the provider if the API supports it rather than calling `provider.get()` prematurely. Calling `get()` at the wrong time can break laziness or make the build sensitive to configuration order.
 
-## 11. Phân biệt cấu hình và thực thi dù đều dùng lambda
+## 11. Distinguishing Configuration and Execution Even When Both Use Lambdas
 
 ~~~kotlin
 tasks.register("demo") {
-    println("CONFIG: cau hinh task")
+    println("CONFIG: configuring task")
 
     doLast {
-        println("ACTION: thuc thi task")
+        println("ACTION: executing task")
     }
 }
 ~~~
 
-Dòng đầu tiên nằm trực tiếp trong lambda **cấu hình** và có thể chạy khi task được realize. Dòng thứ hai nằm trong action được `doLast` đăng ký, chỉ chạy lúc thực thi task và nếu task không bị bỏ qua bởi điều kiện của Gradle.
+The first line sits directly inside the **configuration** lambda and may run when the task is realized. The second line sits inside an action registered by `doLast`, which only runs during task execution and only if the task is not skipped by Gradle conditions.
 
-Dùng các lệnh:
+Run these commands:
 
 ~~~bash
 ./gradlew -q help --no-configuration-cache
@@ -452,15 +452,15 @@ Dùng các lệnh:
 ./gradlew demo --dry-run --no-configuration-cache
 ~~~
 
-- Với `help`, task `demo` thường không được realize nếu project đơn giản và không có plugin khác đụng đến task. Vì vậy có thể không thấy dòng `CONFIG` của task và sẽ không thấy action.
-- Với `demo`, Gradle sẽ cần cấu hình task và nếu thực thi bình thường sẽ in cả hai dòng.
-- Với `--dry-run`, Gradle vẫn chuẩn bị graph và có thể chạy code cấu hình, nhưng không chạy action của task; dòng `ACTION` sẽ không được in bởi ví dụ.
+- With `help`, task `demo` is typically not realized if the project is simple and no other plugin touches the task. Therefore, you may not see the task's `CONFIG` line and will not see the action.
+- With `demo`, Gradle needs to configure the task and, during normal execution, will print both lines.
+- With `--dry-run`, Gradle still builds the task graph and may run configuration code, but skips task actions; the `ACTION` line will not be printed by the example.
 
-`UP-TO-DATE`, `FROM-CACHE`, `SKIPPED`, `NO-SOURCE` hoặc Configuration Cache có thể thay đổi việc code nào được chạy/lặp lại. Cần phân biệt **thời điểm cấu hình task** với **thời điểm action thực thi**, không lấy một lượt log làm quy luật tuyệt đối cho mọi build.
+`UP-TO-DATE`, `FROM-CACHE`, `SKIPPED`, `NO-SOURCE`, or the Configuration Cache can change which code runs or repeats. Distinguish **task configuration time** from **action execution time**, rather than treating a single run's log as an absolute rule for every build.
 
-## 12. So sánh với Groovy DSL để đọc tài liệu song ngữ
+## 12. Comparison with Groovy DSL for Reading Bilingual Documentation
 
-Gradle hỗ trợ cả Groovy DSL và Kotlin DSL. Groovy DSL thường dùng closure với cơ chế delegate linh hoạt; Kotlin DSL dựa trên kiểu Kotlin, receiver lambda và API Gradle. Hai cách viết cùng cấu hình mô hình build nhưng có quy tắc cú pháp/kiểm tra kiểu khác nhau.
+Gradle supports both Groovy DSL and Kotlin DSL. Groovy DSL often uses closures with flexible delegate mechanics; Kotlin DSL relies on Kotlin types, receiver lambdas, and Gradle APIs. Both styles configure the same build model, but have different syntax and type-checking rules.
 
 **Groovy DSL – `build.gradle`:**
 
@@ -490,13 +490,13 @@ tasks.register<Copy>("copyDocs") {
 }
 ~~~
 
-Trong ví dụ Kotlin, `<Copy>` là generic type; các lời gọi `from` và `into` được phân giải theo API có kiểu. Groovy thường có cú pháp lược dấu ngoặc và khả năng phân giải động; không nên coi closure delegate của Groovy là hoàn toàn giống receiver của Kotlin.
+In the Kotlin example, `<Copy>` is a generic type; the `from` and `into` calls are resolved against typed APIs. Groovy often omits parentheses and uses dynamic resolution; do not treat Groovy closure delegates as identical to Kotlin receivers.
 
-Khi chuyển snippet Groovy sang Kotlin cần kiểm tra: chuỗi nháy kép, dấu ngoặc, generic type, method overload, cách cấu hình `Property<T>` và thứ tự áp dụng plugin. Không chỉ thay `'... '` bằng `"..."`.
+When translating a Groovy snippet to Kotlin, check: double-quoted strings, parentheses, generic types, method overloads, how `Property<T>` is configured, and plugin application order. Do not merely replace `'...'` with `"..."`.
 
-## 13. Cách đọc khối cấu hình lạ từ tài liệu Gradle
+## 13. How to Read an Unfamiliar Configuration Block from Gradle Docs
 
-Gặp ví dụ chưa từng thấy:
+Suppose you encounter an unfamiliar example:
 
 ~~~kotlin
 tasks.register<Copy>("backup") {
@@ -505,69 +505,69 @@ tasks.register<Copy>("backup") {
 }
 ~~~
 
-Áp dụng chuỗi sáu bước:
+Apply a six-step sequence:
 
-1. **Xác định object ngoài cùng:** `tasks` là `TaskContainer`; `register` là một thao tác trên container.
-2. **Đọc tham số và generic:** `"backup"` là tên task, `Copy` là type.
-3. **Xác định receiver của lambda:** task thuộc type `Copy`, nên tìm thành viên ở type này hoặc các interface/supertype của nó.
-4. **Tra method/member:** `from` và `into` thuộc logic cấu hình `CopySpec`, nhận nguồn và đích; không thực hiện copy ngay.
-5. **Xem giá trị trả về:** `register` cung cấp `TaskProvider<Copy>` cho cấu hình lazy.
-6. **Xác định thời điểm chạy:** khối `register` cấu hình task khi được realize; action `Copy` làm công việc khi Gradle thực thi.
+1. **Identify the outermost object:** `tasks` is a `TaskContainer`; `register` is an operation on the container.
+2. **Read arguments and generics:** `"backup"` is the task name, `Copy` is the type.
+3. **Determine the lambda receiver:** the task has type `Copy`, so look for members on this type or its interfaces/supertypes.
+4. **Look up methods/members:** `from` and `into` belong to `CopySpec` configuration logic, accepting source and destination; they do not copy immediately.
+5. **Check the return value:** `register` returns a `TaskProvider<Copy>` for lazy configuration.
+6. **Determine execution timing:** the `register` block configures the task when realized; the `Copy` action performs work when Gradle executes it.
 
-Trong IDE, dùng *Go to Definition*, *Quick Documentation* và gợi ý type để xem chữ ký của `register`, `named`, `configureEach` và các property. Khi API có nhiều overload, hãy chọn đúng phiên bản và type đang dùng.
+In the IDE, use *Go to Definition*, *Quick Documentation*, and type hints to inspect the signatures of `register`, `named`, `configureEach`, and properties. When an API has multiple overloads, verify you select the exact version and types in use.
 
-Cần hỏi thêm: plugin nào tạo task/extension? Khối đang nằm trong `build.gradle.kts`, `settings.gradle.kts` hay precompiled script plugin? Acccessor có được sinh ở ngữ cảnh đó không? Các câu hỏi này thường giải thích phần lớn lỗi `Unresolved reference`.
+Also ask: which plugin creates the task/extension? Is the block inside `build.gradle.kts`, `settings.gradle.kts`, or a precompiled script plugin? Are accessors generated in that context? These questions usually explain most `Unresolved reference` errors.
 
-## 14. Lỗi phổ biến và cách xử lý
+## 14. Common Errors and How to Handle Them
 
-| Hiện tượng | Nguyên nhân điển hình | Giải pháp |
+| Symptom | Typical Cause | Solution |
 | --- | --- | --- |
-| `Unresolved reference: from` | Receiver là `Task` thay vì `Copy` | Dùng `register<Copy>` hoặc `named<Copy>` phù hợp |
-| `Unresolved reference: useJUnitPlatform` | Receiver không có kiểu `Test` | Kiểm tra Java plugin và cấu hình `named<Test>` / `withType<Test>` |
-| `Unresolved reference: java` | Java extension chưa được áp dụng hoặc accessor không được sinh | Kiểm tra `plugins { java }`; cân nhắc `extensions.configure<JavaPluginExtension>` |
-| `Unresolved reference: testImplementation` | Configuration/accessor chưa tồn tại ở ngữ cảnh đó | Kiểm tra plugin, cách áp dụng và configuration thật |
-| Mong có `it` trong `java { ... }` | Nhầm receiver lambda với lambda nhận tham số | Xem chữ ký và dùng `this` hoặc thành viên trực tiếp |
-| `this` truy cập nhầm thành viên | Nhiều receiver lồng nhau, tên bị shadow | Xem receiver gần nhất và dùng biến tường minh |
-| Gán trực tiếp vào `Property<T>` bị lỗi type | API nhận property/provider chứ không phải kiểu primitive đơn thuần | Dùng `.set(...)` với đúng kiểu, ưu tiên truyền provider nếu có |
-| Task được cấu hình dù không chạy action | Task được realize do graph hoặc plugin | Phân biệt code cấu hình với `doLast` và kiểm tra `--dry-run` |
-| Script cấu hình nặng/chậm | Thực hiện I/O trong khối cấu hình, ép task eager | Đặt công việc vào task action/custom task, dùng provider/lazy APIs |
-| Configuration Cache không hoạt động | Action capture đối tượng Project/script hoặc truy cập state không phù hợp | Sử dụng input/output managed properties, tham khảo quy tắc cache |
-| Copy snippet Groovy báo `Unexpected tokens` | Sai dấu ngoặc, chuỗi hoặc kiểu API Kotlin | Đọc Kotlin tab của tài liệu và kiểm tra overload |
+| `Unresolved reference: from` | Receiver is `Task` instead of `Copy` | Use `register<Copy>` or `named<Copy>` appropriately |
+| `Unresolved reference: useJUnitPlatform` | Receiver is not typed as `Test` | Check the Java plugin and configure via `named<Test>` / `withType<Test>` |
+| `Unresolved reference: java` | Java extension not applied or accessor not generated | Check `plugins { java }`; consider `extensions.configure<JavaPluginExtension>` |
+| `Unresolved reference: testImplementation` | Configuration/accessor does not exist in that context | Check plugin, application method, and actual configuration |
+| Expecting `it` inside `java { ... }` | Confusing a receiver lambda with a parameter lambda | Check signature and use `this` or direct member calls |
+| `this` accesses the wrong member | Multiple nested receivers, name shadowed | Identify the nearest receiver and use explicit variables |
+| Direct assignment to `Property<T>` gives type error | API expects a property/provider rather than a plain primitive type | Use `.set(...)` with the right type, preferring a provider if available |
+| Task is configured even though its action did not run | Task was realized due to graph or plugin | Distinguish configuration code from `doLast` and test with `--dry-run` |
+| Configuration script is heavy/slow | Performing I/O inside configuration blocks, forcing eager tasks | Move work into task actions/custom tasks, use providers/lazy APIs |
+| Configuration Cache does not work | Action captures `Project`/script object or accesses unsupported state | Use managed input/output properties, follow cache rules |
+| Copying Groovy snippet reports `Unexpected tokens` | Wrong parentheses, strings, or Kotlin API types | Read the Kotlin tab in docs and check overloads |
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-**Bài A.** Đoạn `listOf(1, 2).map { it + 1 }` có receiver kiểu `Int` không?  
-**Đáp án:** không. `it` là tham số của lambda cho từng phần tử.
+**Exercise A.** Does `listOf(1, 2).map { it + 1 }` have a receiver of type `Int`?  
+**Answer:** No. `it` is the lambda parameter for each element.
 
-**Bài B.** Vì sao trong `endpoint { host = "x" }` ta không cần biến `endpoint.host`?  
-**Đáp án:** hàm nhận `Endpoint.() -> Unit` nên `this` trong khối là đối tượng `Endpoint`.
+**Exercise B.** Why don't we need a variable `endpoint.host` inside `endpoint { host = "x" }`?  
+**Answer:** The function takes `Endpoint.() -> Unit`, so `this` inside the block is the `Endpoint` object.
 
-**Bài C.** Trong `tasks.register<Copy>("copyDocs") { from("docs") }`, `from` thuộc kiểu nào?  
-**Đáp án:** `Copy` cung cấp API cấu hình thông qua `CopySpec`; generic `Copy` xác định receiver task có các thành viên đó.
+**Exercise C.** In `tasks.register<Copy>("copyDocs") { from("docs") }`, which type does `from` belong to?  
+**Answer:** `Copy` provides configuration APIs via `CopySpec`; the `<Copy>` generic specifies that the task receiver has those members.
 
-**Bài D.** Trong `java { toolchain { languageVersion.set(...) } }`, receiver gần nhất của `languageVersion` là gì?  
-**Đáp án:** `JavaToolchainSpec`.
+**Exercise D.** In `java { toolchain { languageVersion.set(...) } }`, what is the nearest receiver of `languageVersion`?  
+**Answer:** `JavaToolchainSpec`.
 
-**Bài E.** Có `tasks.register("x") { println("A"); doLast { println("B") } }`. Dòng `A` có bắt buộc đợi tới lúc action chạy không?  
-**Đáp án:** không; nó nằm trong code cấu hình task và chạy khi task được realize. Dòng `B` là action và cần task được thực thi.
+**Exercise E.** Given `tasks.register("x") { println("A"); doLast { println("B") } }`, does line `A` have to wait until action execution?  
+**Answer:** No; it sits in task configuration code and runs when the task is realized. Line `B` is an action and requires the task to be executed.
 
-**Bài F.** Dùng `tasks.named<Test>("test")` và `tasks.withType<Test>().configureEach` khác gì?  
-**Đáp án:** một cách cấu hình task `test` theo tên; cách kia cấu hình các task thuộc type `Test` trong container.
+**Exercise F.** How do `tasks.named<Test>("test")` and `tasks.withType<Test>().configureEach` differ?  
+**Answer:** One configures the task named `test` by name; the other configures tasks of type `Test` in the container.
 
-**Bài G.** Vì sao `testImplementation(...)` hợp lệ khi áp dụng Java plugin trong `plugins { }`, nhưng có thể lỗi ở script khác?  
-**Đáp án:** accessor được tạo theo model/plugin có sẵn và ngữ cảnh của từng script; cần kiểm tra plugin/timing.
+**Exercise G.** Why is `testImplementation(...)` valid when applying the Java plugin in `plugins { }`, yet may fail in another script?  
+**Answer:** Accessors are generated based on the available model/plugins and each script's context; check plugin and timing.
 
-**Bài H.** Muốn tự xác nhận một khối dùng receiver gì thì nên làm gì trước?  
-**Đáp án:** đọc chữ ký hàm/overload trong Gradle Kotlin DSL API hoặc IDE, rồi xác định generic type, extension/task type và plugin cung cấp nó.
+**Exercise H.** If you want to verify for yourself what receiver a block uses, what should you do first?  
+**Answer:** Read the function/overload signature in the Gradle Kotlin DSL API or IDE, then identify the generic type, extension/task type, and the plugin providing it.
 
-## 16. Tài liệu chính thức và hướng đọc tiếp
+## 16. Official Documentation and Further Reading
 
-- [Gradle Kotlin DSL Primer](https://docs.gradle.org/current/userguide/kotlin_dsl.html): nền tảng Kotlin DSL, model accessors và các lưu ý về DSL có kiểu.
-- [Gradle Kotlin DSL API](https://docs.gradle.org/current/kotlin-dsl/): tra overload, kiểu receiver, các hàm hỗ trợ và signature chính xác.
-- [Gradle Build Lifecycle](https://docs.gradle.org/current/userguide/build_lifecycle.html): phân biệt configuration và execution.
+- [Gradle Kotlin DSL Primer](https://docs.gradle.org/current/userguide/kotlin_dsl.html): Kotlin DSL fundamentals, model accessors, and typed DSL considerations.
+- [Gradle Kotlin DSL API](https://docs.gradle.org/current/kotlin-dsl/): look up overloads, receiver types, helper functions, and exact signatures.
+- [Gradle Build Lifecycle](https://docs.gradle.org/current/userguide/build_lifecycle.html): distinguishing configuration and execution.
 - [Task Configuration Avoidance](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html): `register`, `named`, `TaskProvider`, `configureEach`.
-- [Gradle Tasks](https://docs.gradle.org/current/userguide/more_about_tasks.html): task types, actions, quan hệ phụ thuộc và cấu hình.
-- [Kotlin: Lambdas](https://kotlinlang.org/docs/lambdas.html): function types và function types with receiver.
-- [Kotlin: Scope Functions](https://kotlinlang.org/docs/scope-functions.html): khác nhau giữa `this` và `it`, `apply`/`run`/`with`/`let`/`also`.
+- [Gradle Tasks](https://docs.gradle.org/current/userguide/more_about_tasks.html): task types, actions, dependencies, and configuration.
+- [Kotlin: Lambdas](https://kotlinlang.org/docs/lambdas.html): function types and function types with receivers.
+- [Kotlin: Scope Functions](https://kotlinlang.org/docs/scope-functions.html): differences between `this` and `it`, `apply`/`run`/`with`/`let`/`also`.
 
-**Điểm cần nhớ:** nhìn một khối cấu hình Kotlin DSL, hãy tìm **kiểu receiver**, **API nhận lambda**, **plugin hoặc task type tạo ra đối tượng**, **nguồn gốc type-safe accessor**, và **thời điểm code chạy**. Hiểu những điều này giúp đọc đúng tài liệu Gradle và tự phát hiện lỗi mà không cần chép nguyên mẫu.
+**Key takeaway:** When looking at a Kotlin DSL configuration block, find the **receiver type**, the **API accepting the lambda**, the **plugin or task type creating the object**, the **origin of type-safe accessors**, and **when the code runs**. Understanding these helps you read Gradle documentation accurately and spot errors yourself without copying templates blindly.

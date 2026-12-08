@@ -1,103 +1,103 @@
-# Xác minh bản sửa và kết quả sau khi thay đổi bộ quy tắc
+# Verifying Fixes and Results After Ruleset Changes
 
-Trong module `CODE_QUALITY_FUNDAMENTALS`, chúng ta học cách đánh giá những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không. Ở chương **Kiểm tra tự động**, một kết quả “đã hết cảnh báo” chỉ có giá trị khi ta biết **điều gì đã thay đổi** và **bằng chứng nào chứng minh bản sửa thực sự cải thiện chất lượng**.
+In the `CODE_QUALITY_FUNDAMENTALS` module, we learn to evaluate the properties that make source code **reliable, understandable, and easy to change**. In the **Automated Checks** chapter, a "warnings cleared" result only has value when we know **what changed** and **what evidence proves the fix genuinely improved quality**.
 
-Giả sử hệ thống phân tích tĩnh báo một điều kiện có khả năng gây `NullPointerException`. Lập trình viên thay mã, chạy lại bộ kiểm tra và thấy cảnh báo biến mất. Điều này là tín hiệu tốt, nhưng vẫn có nhiều câu hỏi: logic nghiệp vụ có giữ nguyên không? Cảnh báo biến mất vì mã đã được xử lý đúng, vì dòng code bị đưa ra ngoài phạm vi phân tích, hay vì quy tắc đã bị vô hiệu hóa? Nếu cùng lúc nhóm phát triển nâng phiên bản analyzer hoặc thay bộ quy tắc, số cảnh báo trước/sau còn so sánh trực tiếp được không?
+Suppose a static analyzer flags a potential `NullPointerException`. A developer edits the code, reruns checks, and sees the warning disappear. That is an encouraging signal, yet questions remain: was business logic preserved? Did the warning vanish because the code handles it properly, because that line fell outside analysis scope, or because the rule was disabled? If the team also upgraded the analyzer or changed the ruleset at the same time, are before/after warning counts still directly comparable?
 
-Ngược lại, đổi một quy tắc để phát hiện thêm lỗi có thể khiến dashboard từ 20 cảnh báo tăng lên 35, trong khi **mã nguồn không thay đổi**. Việc tăng đó không nhất thiết chứng minh mã xấu đi: nó có thể cho biết phạm vi phát hiện đã được mở rộng. Vì thế, cần xác minh **hai loại thay đổi có quan hệ nhưng độc lập**: bản sửa của mã hoặc quy trình, và thay đổi của **bộ quy tắc kiểm tra**.
+Conversely, tightening a rule to catch more bugs can jump dashboard alerts from 20 to 35 while **source code did not change at all**. That jump does not prove code got worse: it may simply mean detection expanded. Therefore, we must verify **two related yet independent axes of change**: fixes to code or workflows, and changes to **the checking ruleset**.
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-- Phân biệt kết quả kiểm tra, hành vi sản phẩm và mức độ bao phủ của cơ chế phát hiện.
-- Tạo mốc đo (*baseline*) có thể tái lập trước khi sửa hoặc đổi quy tắc.
-- Xác định cảnh báo đã được khắc phục thực chất hay chỉ bị ẩn, đổi mức độ hoặc mất khỏi phạm vi kiểm tra.
-- So sánh kết quả khi cùng lúc có thay đổi mã nguồn, cấu hình, phiên bản công cụ và đường chạy CI.
-- Xác minh bản sửa bằng kiểm thử hồi quy, bằng chứng analyzer, review và kiểm thử tích hợp phù hợp.
-- Thiết kế quality gate và báo cáo thay đổi mà không chạy theo số lượng cảnh báo một cách máy móc.
+- Distinguish check results, product behavior, and detection coverage.
+- Establish a reproducible *baseline* before fixing code or changing rules.
+- Verify whether a warning was genuinely resolved versus hidden, reclassified, or dropped from scope.
+- Compare results when source code, configuration, tool versions, and CI paths change together.
+- Verify fixes using regression tests, analyzer evidence, reviews, and appropriate integration tests.
+- Design quality gates and change reports without mechanically chasing warning counts.
 
-## 1. Thế nào là một kết quả xác minh đáng tin?
+## 1. What makes a verification result trustworthy?
 
-Một **kết quả kiểm tra tự động** là quan sát của một bộ kiểm tra khi chạy trên **một phiên bản mã**, với **một cấu hình quy tắc**, **một môi trường** và **một tập đầu vào hoặc phạm vi phân tích** cụ thể.
+An **automated check result** is an observation produced by a check suite running against **one code revision**, with **one rule configuration**, **one environment**, and **one defined input set or analysis scope**.
 
-Ta có thể mô hình hóa đơn giản:
+We can model it simply as:
 
 \[
 R = Check(S, Q, T, E, P)
 \]
 
-Trong đó:
+Where:
 
-- `S` (*source*) là phiên bản mã và các tệp được phân tích.
-- `Q` (*quality rules*) là bộ quy tắc, mức nghiêm trọng, ngưỡng, ngoại lệ và cách phân loại.
-- `T` (*toolchain*) gồm công cụ/phiên bản analyzer, trình biên dịch và plugin cần thiết.
-- `E` (*environment*) là JDK, hệ điều hành, biến môi trường, dependency và các điều kiện thực thi liên quan.
-- `P` (*pipeline/scope*) là lệnh chạy, nhánh, module, tập bài kiểm thử, loại trừ và quality gate được áp dụng.
-- `R` là kết quả: những cảnh báo, trạng thái pass/fail, báo cáo bao phủ và các dữ liệu cần chẩn đoán.
+- `S` (*source*) is the code revision and files analyzed.
+- `Q` (*quality rules*) is the ruleset, severities, thresholds, waivers, and classification rules.
+- `T` (*toolchain*) covers analyzer tools/versions, compilers, and required plugins.
+- `E` (*environment*) is the JDK, OS, environment variables, dependencies, and execution conditions.
+- `P` (*pipeline/scope*) is the command, branch, modules, test suite, exclusions, and quality gate applied.
+- `R` is the outcome: warnings, pass/fail status, coverage reports, and diagnostic outputs.
 
-Đây là **mô hình suy luận**, không phải API hay công thức thống kê của một công cụ cụ thể. Nếu nhiều đầu vào thay đổi cùng lúc, hiệu số giữa hai kết quả **không thể tự động quy về một bản sửa mã**.
+This is a **reasoning model**, not an API or statistical formula of any specific tool. When multiple inputs shift at once, the delta between two results **cannot automatically be attributed to a code fix**.
 
-### Ba mệnh đề không tương đương
+### Three non-equivalent statements
 
-| Mệnh đề | Đã chứng minh được gì? | Điều chưa chứng minh |
+| Statement | What is proven? | What remains unproven |
 | --- | --- | --- |
-| “Analyzer không còn báo cảnh báo A” | Trong lần chạy này, công cụ không tạo finding A theo cấu hình hiện tại | Hành vi đã đúng; rule còn bật; đường code còn trong phạm vi |
-| “Test hồi quy cho lỗi A đã pass” | Các assertion của ca test đã thỏa ở những điều kiện được kiểm tra | Không có lỗi ở mọi đầu vào hoặc mọi môi trường |
-| “Bản sửa đã được xác minh” | Có tập bằng chứng đủ với tiêu chí chấp nhận đã định, bao gồm hành vi và tác động tới kiểm tra | Không có rủi ro nào còn tồn tại tuyệt đối |
+| "Analyzer no longer reports warning A" | In this run, the tool emitted no finding A under current config | Behavior is right; rule stayed on; code stayed in scope |
+| "Regression test for bug A passed" | Assertions passed under tested conditions | Bug is absent for all inputs or all environments |
+| "Fix is verified" | Sufficient evidence meets defined acceptance criteria, covering behavior and check impact | Absolute zero remaining risk |
 
-Không một bằng chứng đơn lẻ nào thay thế được những bằng chứng còn lại. Một warning không phải test, test không phải đặc tả đầy đủ và quality gate xanh không phải giấy chứng nhận hệ thống chắc chắn đúng.
+No single piece of evidence replaces the others. Warnings are not tests, tests are not complete specs, and green quality gates are not certificates that a system is guaranteed bug-free.
 
-## 2. Bản sửa mã và thay đổi quy tắc là hai trục khác nhau
+## 2. Code fixes and ruleset changes are two distinct axes
 
-Để suy luận đúng nguyên nhân thay đổi, nên tách `S` (mã) và `Q` (bộ quy tắc) khi so sánh:
+To attribute changes accurately, separate `S` (source) and `Q` (ruleset) when comparing:
 
-| Mã nguồn | Bộ quy tắc | Câu hỏi có thể trả lời |
+| Source code | Ruleset | Question you can answer |
 | --- | --- | --- |
-| Không đổi | Không đổi | Có thể tái lập kết quả baseline không? Môi trường hoặc dữ liệu có gây biến động không? |
-| **Đổi** | Giữ nguyên | Bản sửa mã làm findings, test hoặc hành vi thay đổi như thế nào? |
-| Giữ nguyên | **Đổi** | Quy tắc mới phát hiện, loại bỏ hoặc phân loại lại điều gì trên cùng mã? |
-| **Đổi** | **Đổi** | Kết quả cuối thay đổi, nhưng cần thêm thí nghiệm để phân biệt ảnh hưởng của từng trục |
+| Unchanged | Unchanged | Is the baseline reproducible? Do environment or data cause variance? |
+| **Changed** | Unchanged | How did the code fix change findings, tests, or behavior? |
+| Unchanged | **Changed** | What did the new rules detect, drop, or reclassify on the same code? |
+| **Changed** | **Changed** | Final results shifted, yet extra experiments are needed to isolate each axis's impact |
 
-Khi cả mã và ruleset đổi trong một PR, cách so sánh thuyết phục thường là chạy **cả hai bộ quy tắc trên cùng mã** hoặc chạy **mã trước/sau với cùng bộ quy tắc**. Nếu có thể, hình thành ma trận:
+When both code and ruleset change in one PR, a persuasive comparison runs **both rulesets on the same code** or **before/after code under the same ruleset**. Where feasible, fill a four-cell matrix:
 
-| | Quy tắc cũ `Q0` | Quy tắc mới `Q1` |
+| | Old ruleset `Q0` | New ruleset `Q1` |
 | --- | --- | --- |
-| Mã cũ `S0` | `R00`: baseline | `R01`: tác động của ruleset trên mã cũ |
-| Mã mới `S1` | `R10`: tác động của bản sửa dưới ruleset cũ | `R11`: kết quả đề xuất phát hành |
+| Old code `S0` | `R00`: baseline | `R01`: ruleset impact on old code |
+| New code `S1` | `R10`: fix impact under old ruleset | `R11`: proposed release result |
 
-Từ ma trận này có thể phân tích:
+From this matrix you can analyze:
 
-- `R10` so với `R00`: tác động của việc sửa mã **khi giữ cố định quy tắc cũ**.
-- `R01` so với `R00`: tác động của việc đổi quy tắc **khi giữ mã cũ**.
-- `R11` so với `R10`: tác động của quy tắc mới **trên mã mới**.
-- `R11` so với `R00`: thay đổi tổng hợp; **không** tự tiết lộ toàn bộ nguyên nhân.
+- `R10` vs. `R00`: effect of the code fix **holding old rules fixed**.
+- `R01` vs. `R00`: effect of changing rules **holding old code fixed**.
+- `R11` vs. `R10`: effect of new rules **on new code**.
+- `R11` vs. `R00`: combined shift; **does not** isolate cause by itself.
 
-Trong thực tế không phải pipeline nào cũng dễ chạy đủ bốn tổ hợp. Nếu thiếu tổ hợp nào, cần ghi rõ giới hạn. Ví dụ, một quy tắc mới chỉ hỗ trợ cú pháp Java mới không thể chạy đáng tin trên phiên bản analyzer cũ; khi đó cần giữ các yếu tố khác cố định tối đa và không khẳng định sự phân rã đã được chứng minh.
+In practice, not every pipeline can run all four combinations easily. When a cell is missing, state the limitation explicitly. For example, a new rule supporting new Java syntax may not run reliably on an older analyzer; keep other variables as fixed as possible rather than claiming full attribution.
 
-### Ví dụ “ít warning hơn” chưa chắc tốt hơn
+### Why "fewer warnings" is not automatically better
 
-Giả sử trước khi cập nhật analyzer có 80 findings, sau cập nhật có 50. Các nguyên nhân có thể là:
+Suppose an analyzer reported 80 findings before an update and 50 afterward. Possible explanations include:
 
-- 30 lỗi thực sự đã được sửa.
-- Một nhóm cảnh báo bị đổi severity và không còn nằm trong bộ lọc dashboard.
-- Một thư mục quan trọng bị thêm vào danh sách exclude.
-- Các rule cũ bị bỏ, đổi ID hoặc ngừng hỗ trợ.
-- Công cụ phân tích không chạy hết vì timeout nhưng pipeline vẫn thu được báo cáo một phần.
-- Bộ lọc chỉ hiển thị cảnh báo *new code* thay vì toàn bộ codebase.
+- 30 bugs were genuinely fixed.
+- A batch of warnings changed severity and dropped below dashboard filters.
+- A key directory was added to exclusions.
+- Old rules were dropped, renamed, or deprecated.
+- Analysis timed out halfway yet the pipeline collected a partial report.
+- Filters switched to showing only *new code* instead of the whole codebase.
 
-Vì vậy, phải kiểm tra **danh sách rule đang áp dụng, phạm vi tệp, trạng thái thực thi và các finding cụ thể**, không chỉ tổng số.
+Therefore, inspect **active rules, file scope, execution completion, and specific findings**, never raw totals alone.
 
-## 3. Tạo baseline trước khi thay đổi
+## 3. Establish a baseline before changing anything
 
-Baseline là một mốc so sánh **có thể tái lập**, không đơn thuần là ảnh chụp dashboard hôm trước. Ít nhất cần ghi:
+A baseline is a **reproducible comparison point**, not merely a screenshot of yesterday's dashboard. Record at minimum:
 
-1. **Định danh mã:** commit hash, nhánh, module và phạm vi tệp.
-2. **Công cụ:** analyzer, phiên bản, plugin, runtime Java và dependency liên quan.
-3. **Ruleset:** file cấu hình, định danh phiên bản hoặc checksum, rule IDs, mức nghiêm trọng, tham số, suppressions.
-4. **Lệnh chạy:** nhiệm vụ build/test/analyze, các tham số, biến môi trường có ảnh hưởng và thời điểm đo.
-5. **Kết quả có cấu trúc:** trạng thái thành công/thất bại, tổng finding theo rule/severity, định danh finding, những tệp bị phân tích, thông tin các trường hợp skip.
-6. **Bằng chứng kiểm thử:** ca hồi quy liên quan, số test đã thực thi, trạng thái skipped, báo cáo lỗi và độ bao phủ nếu có.
+1. **Code identity:** commit hash, branch, modules, and file scope.
+2. **Toolchain:** analyzer, versions, plugins, Java runtime, and key dependencies.
+3. **Ruleset:** config files, version IDs or checksums, rule IDs, severities, parameters, suppressions.
+4. **Invocation:** build/test/analyze tasks, flags, relevant environment variables, timestamp.
+5. **Structured results:** completion/pass/fail status, finding counts by rule/severity, finding IDs, analyzed files, skipped items.
+6. **Test evidence:** related regression tests, executed test counts, skipped counts, failure logs, coverage if collected.
 
-Một bản ghi baseline mang tính minh họa:
+Illustrative baseline record:
 
 ```yaml
 sourceRevision: a1b2c3d
@@ -123,28 +123,28 @@ findings:
     UNUSED_CODE: 5
 ```
 
-Đây là dữ liệu **giả định** để trình bày phương pháp, không phải định dạng cấu hình hay report chuẩn của một sản phẩm cụ thể. Với một công cụ thật, trích xuất định dạng mà công cụ hỗ trợ và tránh ghi dữ liệu nhạy cảm hoặc bí mật vào artifact công khai.
+This is **hypothetical data** illustrating methodology, not a config or standard report schema of any specific tool. With real tools, export supported formats and keep secrets or sensitive fields out of public artifacts.
 
-### Các câu hỏi cần trả lời trước khi đọc số liệu
+### Questions to answer before reading numbers
 
-- Analyzer có chạy **thành công và đầy đủ** không, hay bước phân tích bị bỏ qua hoặc report lỗi?
-- Phạm vi tệp có bao gồm mã đang sửa không?
-- Có rule nào được bật/tắt, đổi severity hoặc chuyển từ cảnh báo sang lỗi chặn build không?
-- Các kết quả đến từ **cùng nhánh, cùng phạm vi** (toàn dự án hay chỉ new code) không?
-- Các test nào thực sự **được chạy**, test nào skip/disabled, test nào thất bại ở setup?
-- Đang so sánh các lần chạy có công cụ/phiên bản giống nhau không?
+- Did the analyzer run **successfully and completely**, or did a step skip or error out?
+- Does the file scope still cover the modified code?
+- Were any rules toggled, re-rated in severity, or switched between warn and build-fail?
+- Are results from the **same branch and scope** (full codebase vs. new code only)?
+- Which tests **actually ran**, which were skipped/disabled, and did any fail in setup?
+- Are runs using equivalent toolchains and versions?
 
-Nếu không biết các thông tin trên, câu “tổng warning đã giảm 20%” có thể là số liệu đúng về giao diện hiển thị nhưng không có ý nghĩa đáng tin về bản sửa.
+Without answers to these questions, "total warnings dropped 20%" may describe a UI filter change rather than a trustworthy fix.
 
-## 4. Xác minh một bản sửa cảnh báo trong Java
+## 4. Verifying a warning fix in Java
 
-Giả sử một phương thức đăng ký khách hàng tra cứu email nhưng chưa kiểm tra giá trị trả về từ repository.
+Suppose a customer notification helper looks up an email without checking the repository's return value.
 
-### 4.1. Mã ban đầu và hành vi lỗi
+### 4.1. Original code and failure mode
 
 ```java
 interface CustomerRepository {
-    Customer findById(String customerId); // Có thể trả null nếu không tìm thấy
+    Customer findById(String customerId); // May return null if not found
 }
 
 record Customer(String id, String email) {}
@@ -158,16 +158,16 @@ final class CustomerNotifier {
 
     String recipient(String customerId) {
         Customer customer = repository.findById(customerId);
-        return customer.email().trim(); // Có thể ném NullPointerException
+        return customer.email().trim(); // Can throw NullPointerException
     }
 }
 ```
 
-Một rule phân tích tĩnh có thể cảnh báo **khả năng dereference null** tại `customer.email()`. Nhưng trước khi sửa, cần xác nhận **hợp đồng của repository**: trả `null` khi không tìm thấy, hay luôn trả đối tượng hợp lệ và ném lỗi khi không có? Trong ví dụ này, hợp đồng comment ghi rõ có thể trả null.
+A static rule may warn of a **possible null dereference** at `customer.email()`. Before fixing, confirm the **repository contract**: does it return `null` when missing, or always return a valid object and throw when absent? Here the comment documents `null` is possible.
 
-Yêu cầu nghiệp vụ: khi không tìm thấy khách hàng, phương thức phải trả một lỗi **có ngữ nghĩa rõ**, không làm phát sinh `NullPointerException` ngoài dự kiến. Hành vi với email rỗng hoặc không hợp lệ cần được quy định riêng; ví dụ này chỉ tập trung trường hợp không tìm thấy.
+Business requirement: when a customer is not found, the method must throw an error **with clear domain semantics**, rather than an unexpected `NullPointerException`. Handling blank or invalid emails must be specified separately; this example isolates the missing-customer case.
 
-### 4.2. Bản sửa có chủ đích
+### 4.2. Intentional fix
 
 ```java
 import java.util.Objects;
@@ -191,21 +191,21 @@ final class CustomerNotifier {
 final class CustomerNotFoundException extends RuntimeException {
     CustomerNotFoundException(String customerId) {
         super("Customer not found");
-        // Không tự động chép customerId vào thông điệp công khai/log đại trà.
+        // Do not blindly copy customerId into public messages or broad logs.
     }
 }
 ```
 
-Tại nơi trình bày API, lỗi này có thể được chuyển thành mã nghiệp vụ ổn định như `CUSTOMER_NOT_FOUND` theo hợp đồng, không gửi stack trace cho người dùng. Nếu ứng dụng cần phân biệt lỗi email `null` hoặc không hợp lệ thì phải bổ sung logic và ca kiểm thử tương ứng; việc sửa một dereference không có nghĩa tất cả dữ liệu liên quan đã được xác thực.
+At the API presentation edge, this exception can map to a stable business error code like `CUSTOMER_NOT_FOUND` per contract, without returning stack traces to users. If the app must also distinguish `null` or malformed emails, add corresponding logic and tests; fixing one dereference does not validate all related fields.
 
-**Cảnh báo biến mất chưa đủ để xác nhận bản sửa.** Ta còn cần:
+**A disappearing warning is insufficient to verify the fix.** You also need:
 
-- Cơ chế khi không tìm thấy khách hàng đúng với yêu cầu.
-- Hành vi với khách hàng tồn tại không bị đổi ngoài ý muốn.
-- Analyzer vẫn bật rule null-dereference và vẫn phân tích phương thức.
-- Không thay thế lỗi bằng cách nuốt exception, bỏ qua tình huống hoặc tắt rule.
+- Missing-customer behavior matching requirements.
+- Existing-customer behavior preserved unintentionally unchanged.
+- The analyzer still keeps null-dereference active and still scans this method.
+- The fix did not swallow exceptions, drop cases, or silence the rule.
 
-### 4.3. Kiểm thử hồi quy hai nhánh
+### 4.3. Two-branch regression tests
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -237,86 +237,86 @@ class CustomerNotifierTest {
 }
 ```
 
-Đây là các ca kiểm thử đơn vị JUnit 5 **minh họa**. Khi code được đặt trong dự án thực, kiểu repository có thể là interface với nhiều phương thức, và cần adapter/fake tương ứng. Hai ca này chứng minh hành vi với hai đầu vào được mô phỏng; chúng không chứng minh mọi trạng thái của DB thật hoặc mọi dữ liệu email đều hợp lệ.
+These are **illustrative** JUnit 5 unit tests. In a real project, the repository interface may have multiple methods and need a real adapter or fake. These two cases verify behavior for two simulated inputs; they do not prove real DB states or email validity.
 
-Sau khi chạy kiểm thử, cần kiểm tra **danh sách test thật sự được thực thi** thay vì chỉ đọc chữ `BUILD SUCCESS`. Nếu nhiệm vụ test bị skip, bộ test không chạy hoặc analyzer không có quyền đọc tệp, kết luận xác minh phải phản ánh khoảng trống đó.
+After running tests, verify the **list of actually executed tests** instead of reading only `BUILD SUCCESS`. If test tasks were skipped, suites did not run, or the analyzer lacked file permissions, verification conclusions must reflect those gaps.
 
-## 5. Khi bộ quy tắc đổi, ý nghĩa của kết quả cũng có thể đổi
+## 5. When rulesets change, result meaning can change too
 
-Một “bộ quy tắc” không chỉ là danh sách bật/tắt của analyzer. Những yếu tố sau đều ảnh hưởng cách hệ thống đưa ra kết luận:
+A "ruleset" is more than an on/off toggle list. All of these shape tool conclusions:
 
-- **Rule ID và phiên bản thuật toán:** cùng một ID nhưng analyzer phiên bản mới có thể phát hiện các mẫu mã khác.
-- **Mức nghiêm trọng và danh mục:** `ERROR`, `WARNING`, `INFO` hoặc nhãn bảo mật/khả năng bảo trì tùy nền tảng; việc đổi nhãn không nhất thiết đổi hiện tượng trong mã.
-- **Tham số ngưỡng:** chẳng hạn độ phức tạp chu trình được phép tối đa là 10 hay 15.
-- **Phạm vi:** tệp mã sản phẩm, tệp kiểm thử, code sinh tự động, thư mục bên thứ ba, phần mã cũ hay phần mã mới.
-- **Suppressions/waivers:** các ngoại lệ có lý do, thời hạn và chủ sở hữu; bao gồm annotation trong mã và danh sách bỏ qua ở cấu hình.
-- **Quality gate:** điều kiện làm pipeline fail, ví dụ “không có finding nghiêm trọng mới”, khác với toàn bộ tập finding công cụ phát hiện.
-- **Chính sách xử lý false positive:** phương thức xác nhận, lưu bằng chứng và xem xét lại khi nâng phiên bản analyzer.
+- **Rule ID and algorithm version:** the same ID in a newer analyzer may match different patterns.
+- **Severity and category:** `ERROR`, `WARNING`, `INFO`, or security/maintainability tags per platform; relabeling changes dashboards without changing code.
+- **Threshold parameters:** e.g., maximum cyclomatic complexity set to 10 versus 15.
+- **Scope:** production sources, test sources, generated code, third-party paths, legacy versus new code.
+- **Suppressions/waivers:** justified, time-bound, owned exceptions, both in-code annotations and config excludes.
+- **Quality gate:** pipeline fail conditions, e.g., "zero new critical findings," differing from the full set of detected findings.
+- **False-positive policy:** how FPs are confirmed, documented, and revisited on analyzer upgrades.
 
-Ví dụ một analyzer phát hiện độ phức tạp chu trình cao khi `V(G)>10`. Nhóm đổi ngưỡng thành `V(G)>15`; phương thức có giá trị 12 sẽ **không còn bị cảnh báo**, nhưng cấu trúc luồng điều khiển của phương thức không tự nhiên trở nên dễ hiểu hơn. Sự thay đổi phản ánh **chính sách ngưỡng**, không phải bản sửa mã.
+Suppose an analyzer flags high cyclomatic complexity at `V(G)>10`. The team raises the limit to `V(G)>15`; a method scoring 12 **no longer triggers an alert**, yet its control flow did not magically grow simpler. The delta reflects a **policy threshold edit**, not a code fix.
 
-### 5.1. Phân loại thay đổi finding theo nguyên nhân
+### 5.1. Classifying finding deltas by root cause
 
-Khi so sánh hai báo cáo, một finding không còn xuất hiện có thể thuộc nhiều loại:
+When comparing two reports, a vanished finding can fall into several categories:
 
-| Loại thay đổi | Ví dụ | Kết luận hợp lý |
+| Change type | Example | Sound conclusion |
 | --- | --- | --- |
-| **Fixed by source** | Đã thêm kiểm tra `null` giữ đúng hành vi | Có bằng chứng sửa lỗi nếu test và rule tiếp tục áp dụng |
-| **No longer applicable** | Đã xóa chức năng không còn sử dụng theo yêu cầu | Finding biến mất vì phạm vi hành vi được loại bỏ hợp lệ |
-| **Rule disabled or threshold changed** | Tăng ngưỡng độ phức tạp từ 10 lên 15 | Kết quả đổi do chính sách, không chứng minh mã đã tốt hơn |
-| **Severity/category changed** | Finding cũ chuyển từ cảnh báo sang thông tin | Số lỗi trong dashboard đổi nhưng vấn đề có thể còn |
-| **File/path excluded** | Thêm cả `src/main/java` vào danh sách exclude | Báo cáo sạch một cách giả tạo; kiểm tra không còn bao phủ mã chính |
-| **Suppressed/accepted risk** | Thêm suppression có lý do được chấp thuận | Rủi ro được chấp nhận, **không** đồng nghĩa vấn đề đã sửa |
-| **Analyzer upgraded** | Phiên bản mới nhận diện khác hoặc đổi fingerprint | Cần đối chiếu thuật toán/định danh mới trước khi kết luận |
-| **Analysis incomplete** | Bộ phân tích timeout và xuất báo cáo thiếu | Chưa đủ bằng chứng, quality gate không nên xem là pass |
+| **Fixed by source** | Added `null` guard preserving contract | Fix evidence exists if tests and rules still apply |
+| **No longer applicable** | Removed deprecated feature per requirement | Finding vanished because behavior scope was legitimately removed |
+| **Rule disabled or threshold changed** | Raised complexity limit from 10 to 15 | Result shifted due to policy; does not prove code improved |
+| **Severity/category changed** | Finding downgraded from warning to info | Dashboard count shifted while issue may persist |
+| **File/path excluded** | Added `src/main/java` to excludes | Artificially clean report; main code is no longer checked |
+| **Suppressed/accepted risk** | Added approved justified suppression | Risk accepted; **does not** mean bug was fixed |
+| **Analyzer upgraded** | New version detects differently or alters fingerprints | Cross-check new algorithms/IDs before concluding |
+| **Analysis incomplete** | Analyzer timed out and wrote partial output | Insufficient evidence; quality gates must not pass |
 
-Ngược lại, finding **mới** có thể do mã mới thực sự tạo nguy cơ, do rule mới bật, do analyzer phát hiện được mẫu trước đây bị bỏ sót hoặc do đổi phạm vi. Cần phân loại nguyên nhân trước khi yêu cầu nhóm phát triển “sửa hết lỗi mới”.
+Conversely, **new** findings may stem from risky new code, newly enabled rules, patterns newly spotted by an upgraded engine, or scope expansion. Classify causes before demanding teams "fix all new errors."
 
-### 5.2. Không nhầm đếm finding với theo dõi cùng một vấn đề
+### 5.2. Do not confuse finding counts with tracking the same issue
 
-Kết quả phân tích có thể xác định finding bằng tổ hợp rule, đường dẫn, dòng, vị trí và dấu vân tay (*fingerprint*) do công cụ cung cấp. Khi refactor làm dịch chuyển dòng hoặc đổi tên file, finding cũ có thể được xem thành “đã hết”, còn finding mới mang nội dung gần như giống hệt.
+Reports may identify findings by rule, path, line, column, and tool-generated *fingerprints*. When refactoring shifts line numbers or renames files, an old finding can appear "resolved" while an almost identical "new" finding pops up.
 
-Vì vậy, khi ghép hai báo cáo:
+When matching two reports:
 
-1. Ưu tiên dùng **định danh ổn định** hoặc cơ chế tracking của công cụ nếu có.
-2. Khi định danh đổi, dùng rule, đoạn mã/ngữ nghĩa, vị trí tương đối và commit diff để đối chiếu thủ công các trường hợp quan trọng.
-3. Tách **đối chiếu được**, **không đối chiếu được** và **đã được xác minh giải quyết**.
-4. Không biến việc đổi tên tệp, đổi số dòng hoặc đổi format báo cáo thành thành tích “đã xử lý hàng trăm lỗi”.
+1. Prefer **stable identifiers** or tool-native issue tracking when supported.
+2. When IDs shift, match important cases manually via rule, code snippet/semantics, relative position, and commit diff.
+3. Separate **matched**, **unmatched**, and **verified resolved**.
+4. Never turn file renames, line shifts, or report format changes into claims of "hundreds of bugs fixed."
 
-Không có thuật toán ghép finding nào luôn chính xác; khi so sánh kết quả liên quan bảo mật hoặc dữ liệu quan trọng, cần người hiểu nghiệp vụ xác nhận.
+No finding-matching algorithm is infallible; for security or critical data comparisons, have someone familiar with the domain confirm.
 
-### 5.3. Ví dụ thay rule trên cùng mã nguồn
+### 5.3. Example changing rules on unchanged code
 
-Cho một tập mã không đổi, báo cáo trước/sau nâng bộ quy tắc như sau (số minh họa):
+Given unchanged source code, before/after ruleset upgrade reports show (illustrative numbers):
 
-| Chỉ tiêu | Quy tắc cũ `Q0` | Quy tắc mới `Q1` | Diễn giải ban đầu |
+| Metric | Old rules `Q0` | New rules `Q1` | Initial interpretation |
 | --- | ---: | ---: | --- |
-| Null-dereference | 3 | 3 | Không đổi số lượng, nhưng vẫn cần đối chiếu từng vị trí |
-| Complexity | 12 | 5 | Có thể do nâng ngưỡng hoặc thay cách đếm |
-| Hardcoded secret | 0 | 4 | Có thể do mới bật rule bảo mật |
-| Tổng findings | 15 | 12 | Tổng giảm 3, nhưng xuất hiện 4 cảnh báo bảo mật cần phân loại |
-| File được phân tích | 80 | 80 | Phạm vi đếm tệp có vẻ giữ nguyên; cần kiểm tra danh sách cụ thể |
+| Null-dereference | 3 | 3 | Count unchanged, yet still verify exact locations |
+| Complexity | 12 | 5 | May reflect raised threshold or changed counting formula |
+| Hardcoded secret | 0 | 4 | Likely due to newly enabled security rule |
+| Total findings | 15 | 12 | Total dropped by 3, yet 4 new security warnings need triage |
+| Analyzed files | 80 | 80 | File count looks unchanged; confirm exact file list |
 
-Nếu chỉ báo “giảm từ 15 xuống 12”, đội phát triển có thể bỏ sót bốn cảnh báo bảo mật mới. Cách báo tốt hơn là: **“Trong cùng mã nguồn, bộ Q1 bớt bảy finding complexity và thêm bốn finding hardcoded secret; ba finding null vẫn còn. Cần xác minh từng finding bảo mật, đồng thời giải thích thay đổi ngưỡng/cách tính complexity.”**
+Reporting only "dropped from 15 to 12" risks overlooking four new security alerts. A clearer report states: **"On identical code, Q1 cleared seven complexity findings and surfaced four hardcoded-secret findings; three null findings remain. Each security finding needs verification, alongside explaining the complexity threshold/counting change."**
 
-## 6. Xác minh rằng thay đổi bộ quy tắc có chủ đích
+## 6. Verifying that ruleset changes are intentional
 
-Thay đổi ruleset cũng giống sửa mã: cần **mục tiêu, test, dấu vết review và phương án khôi phục**.
+Changing a ruleset is like changing code: it needs **intent, tests, review trails, and rollback paths**.
 
-Một checklist cho PR đổi ruleset:
+Checklist for a ruleset-change PR:
 
-1. **Nêu lý do:** giảm false positive lặp lại, tăng phát hiện lỗi bảo mật, hỗ trợ phiên bản Java mới hay chuẩn hóa các module?
-2. **Chỉ rõ diff:** những rule ID bật/tắt, tham số, severity, suppression, đường dẫn, ngưỡng và phiên bản công cụ thay đổi.
-3. **Dự kiến tác động:** loại finding nào sẽ xuất hiện/mất đi, có dự án nào chịu ảnh hưởng khác nhau không?
-4. **Chạy so sánh trên mã cố định:** nếu khả thi, chạy `Q0` và `Q1` trên cùng commit và cùng môi trường.
-5. **Phân loại finding mới:** lỗi thật, false positive có bằng chứng, hành vi được chấp nhận, hay cần thay đổi cấu trúc mã?
-6. **Kiểm tra coverage:** bảo đảm không vô tình loại mất mã chính hoặc vô hiệu hóa bước phân tích.
-7. **Đánh giá quality gate:** thay đổi về điều kiện chặn có hợp lý không, có chính sách chuyển tiếp cho mã cũ không?
-8. **Ghi nhận quyết định:** người review, lý do, vấn đề còn tồn tại, thời hạn và cách đo tác động sau triển khai.
+1. **State rationale:** reduce recurring FPs, boost security detection, support a newer Java version, or standardize modules?
+2. **Show exact diff:** which rule IDs toggled, parameters, severities, suppressions, paths, thresholds, and tool versions changed.
+3. **Predict impact:** which finding types will appear/disappear, and will different projects be affected differently?
+4. **Compare on pinned code:** if practical, run `Q0` and `Q1` on the exact same commit and environment.
+5. **Triage new findings:** real bugs, evidenced FPs, accepted behavior, or code needing refactoring?
+6. **Verify coverage:** confirm main code was not accidentally excluded or analysis steps disabled.
+7. **Evaluate quality gates:** are blocking criteria sensible, and is there a transition plan for legacy code?
+8. **Record decision:** reviewer, rationale, open issues, deadlines, and post-rollout impact tracking.
 
-### Những thay đổi “nhỏ” nhưng có thể làm yếu kiểm soát
+### "Small" edits that can silently weaken controls
 
-Ví dụ cấu hình sau chỉ là **minh họa khái niệm**, không phải cú pháp của Checkstyle, SpotBugs, PMD hoặc SonarQube:
+The config below is a **conceptual illustration**, not Checkstyle, SpotBugs, PMD, or SonarQube syntax:
 
 ```yaml
 rulesetRevision: quality-rules-v4
@@ -337,160 +337,160 @@ scope:
     - generated-sources
 ```
 
-Nếu trước đó `maxCyclomaticComplexity` bằng 10, đổi thành 15 cần được review như một **quyết định chính sách**. Có thể nhóm đã xác nhận rule ở ngưỡng 10 gây quá nhiều cảnh báo không hữu ích trong miền nghiệp vụ; cũng có thể chỉ đang cố làm pipeline xanh. Chỉ số cảnh báo không thay thế được lập luận thiết kế.
+If `maxCyclomaticComplexity` was previously 10, raising it to 15 requires review as a **policy decision**. Perhaps the team confirmed 10 created unhelpful noise in this domain; or perhaps someone just wanted a green pipeline. Alert metrics never substitute for design reasoning.
 
-Nếu thay `exclude` thành `src/main/java`, quality gate có thể pass vì gần như toàn bộ mã sản phẩm không còn được phân tích. Một bước kiểm tra tốt nên **xác minh phạm vi** hoặc có điều kiện cảnh báo khi số tệp được phân tích đột ngột giảm, không chỉ kiểm tra “không có ERROR”.
+Changing `exclude` to `src/main/java` would let the quality gate pass by skipping nearly all production code. Good pipelines **verify scan scope** or alert when analyzed file counts drop suddenly, rather than merely checking "zero ERRORs."
 
-### 6.1. Test cơ chế phát hiện bằng mẫu dương và mẫu âm
+### 6.1. Testing detection with positive and negative fixtures
 
-Khi có khả năng kiểm thử rule analyzer, dùng những đoạn mã nhỏ có **finding kỳ vọng** và **không có finding kỳ vọng**:
+When analyzer rules can be tested, maintain small fixtures with **expected findings** and **expected non-findings**:
 
-- **Mẫu dương (positive fixture):** đoạn mã cố tình chứa mẫu vi phạm mà rule phải phát hiện.
-- **Mẫu âm (negative fixture):** đoạn mã có hình dạng gần giống nhưng đúng, không nên bị báo sai.
-- **Mẫu biên:** trường hợp ngay tại ngưỡng và ngay vượt ngưỡng, hoặc cú pháp Java mới mà analyzer hỗ trợ.
+- **Positive fixture:** code intentionally containing the flaw pattern the rule must catch.
+- **Negative fixture:** similarly shaped valid code that must not trigger false alerts.
+- **Boundary fixture:** cases right at and one step past thresholds, or new Java syntax supported by the analyzer.
 
-Ví dụ, với rule “khả năng dereference null”, mẫu dương có thể là `Customer customer = repository.findById(id); customer.email();` khi hợp đồng cho phép `null`. Mẫu âm có kiểm tra `customer == null` và xử lý rõ trước khi gọi `email()`. Analyzer khác nhau có thể nhận biết hợp đồng null theo annotation, cách xây dựng CFG và mức phân tích liên thủ tục khác nhau; test phải phù hợp năng lực công cụ thực.
+For a "possible null dereference" rule, a positive fixture might be `Customer customer = repository.findById(id); customer.email();` when `null` is allowed. A negative fixture checks `customer == null` and handles it explicitly before calling `email()`. Analyzers vary in annotation recognition, CFG construction, and interprocedural depth; tailor fixtures to real tool capabilities.
 
-Một rule không phát hiện mẫu dương sau nâng cấp là tín hiệu đáng điều tra: rule bị tắt, mẫu không nằm trong phạm vi, cách diễn giải thay đổi hay engine gặp lỗi. Tương tự, mẫu âm bị báo là bằng chứng cần phân tích false positive, không phải lý do tự động tắt rule trên toàn dự án.
+A rule failing to flag its positive fixture after an upgrade is a signal to investigate: rule disabled, pattern out of scope, interpretation changed, or engine bug. Conversely, a negative fixture triggering alerts calls for FP analysis, not disabling the rule project-wide.
 
-### 6.2. Suppression là chấp nhận hoặc trì hoãn, không phải sửa lỗi
+### 6.2. Suppressions are acceptance or deferral, not fixes
 
-Nếu một finding là false positive hoặc có ngoại lệ chính đáng, suppression có thể hợp lý. Nhưng mỗi suppression nên có:
+When a finding is an FP or legitimate exception, suppression can be reasonable. Each suppression should record:
 
-- Rule ID và phạm vi nhỏ nhất có thể.
-- Lý do kỹ thuật/nghiệp vụ cụ thể; khi được phép có liên kết tới vấn đề hoặc quyết định review.
-- Người chịu trách nhiệm hoặc quy trình xem xét.
-- Điều kiện hoặc thời điểm kiểm tra lại nếu nguy cơ có thể thay đổi.
-- Xác minh rằng suppression **không** che những lỗi khác cùng nhóm.
+- Rule ID and narrowest possible scope.
+- Concrete technical/business rationale, linking to an issue or review decision where appropriate.
+- Owner or review process.
+- Re-verification trigger or date if risk context can shift.
+- Verification that the suppression **does not** mask unrelated flaws of the same group.
 
-Không dùng suppression tràn lan để lách quality gate hoặc thay cho sửa lỗi bảo mật có thật. Ngay cả khi rule không còn hiển thị một vấn đề đã được chấp nhận rủi ro, báo cáo chất lượng phải phân biệt **resolved** và **accepted/suppressed**.
+Never scatter suppressions to bypass quality gates or avoid fixing real security defects. Even when a rule stops surfacing an accepted risk, quality reports must distinguish **resolved** from **accepted/suppressed**.
 
-## 7. Quality gate: chặn đúng rủi ro, không chạy theo số lượng
+## 7. Quality gates: block real risks, not chase raw counts
 
-**Quality gate** là điều kiện CI/CD dùng để quyết định một thay đổi có đáp ứng yêu cầu kiểm soát tối thiểu hay không. Nó có thể kết hợp nhiều tín hiệu: biên dịch, test tự động, kiểm tra style, bug patterns, kiểm tra an toàn, rủi ro phụ thuộc, các tiêu chí về phạm vi mã mới...
+A **quality gate** is a CI/CD condition deciding whether a change meets minimum controls. It can combine compilation, automated tests, style checks, bug patterns, security checks, dependency risk, new-code scope rules, and more.
 
-Ví dụ một chính sách nội bộ có thể yêu cầu:
+An internal policy might require:
 
-| Điều kiện | Tín hiệu cần kiểm tra | Điều không nên suy ra |
+| Condition | Signal to check | What not to infer |
 | --- | --- | --- |
-| Build/compile thành công | Mã có thể biên dịch với toolchain đã chọn | Hành vi nghiệp vụ chắc chắn đúng |
-| Test hồi quy bắt buộc thành công | Những ca được chạy và assertion đạt | Không có lỗi ngoài tập ca đó |
-| Không xuất hiện lỗi nghiêm trọng mới đã xác minh | Findings ở phần mã mới theo ruleset đang áp dụng | Mã cũ tự động hết nợ kỹ thuật |
-| Phân tích tĩnh hoàn tất đúng phạm vi | Analyzer hoàn thành, tệp và rule phù hợp | Không có false negative |
-| Không tăng suppression không có lý do | Ngoại lệ được review và có dấu vết | Mọi vấn đề đã được xử lý tận gốc |
-| Hợp đồng API/DB liên quan được kiểm thử | Những tích hợp cụ thể được kiểm chứng | Tất cả môi trường production đều giống test |
+| Build/compile succeeds | Code compiles on chosen toolchain | Business behavior is definitely right |
+| Mandatory regression tests pass | Executed cases and assertions succeeded | Zero bugs outside those cases |
+| Zero new confirmed critical bugs | Findings in new code under active ruleset | Legacy code is automatically debt-free |
+| Static analysis completed in right scope | Analyzer finished, files and rules match | Zero false negatives |
+| No unjustified suppression growth | Exceptions reviewed and traceable | All root causes resolved |
+| Related API/DB contracts tested | Specific integrations verified | All production environments match test |
 
-**Fail closed hay fail open khi công cụ kiểm tra không chạy được?** Đây là quyết định về rủi ro và khả năng vận hành:
+**Fail closed or fail open when a check tool breaks?** That is a risk and operational decision:
 
-- Với kiểm soát bắt buộc, không nên đánh dấu thay đổi đạt chỉ vì analyzer bị lỗi, timeout hoặc không tải được rule.
-- Nếu quy trình có cơ chế ngoại lệ khi hạ tầng kiểm tra gặp sự cố, ngoại lệ cần có người phê duyệt, phạm vi/hạn dùng và bằng chứng kiểm tra bù; không được đánh đồng “tool unavailable” với “no findings”.
-- Với kiểm tra tư vấn không chặn, trạng thái nên thể hiện **không có kết quả**, thay vì hiển thị như đã chạy thành công.
+- For mandatory controls, never mark a change passed simply because the analyzer crashed, timed out, or failed to load rules.
+- If emergency override procedures exist during check-infra outages, require an approver, bounded scope/expiry, and compensating checks; never equate "tool unavailable" with "no findings."
+- For non-blocking advisory checks, surface status as **inconclusive / no result**, rather than displaying a pass.
 
-Quality gate hữu ích khi nó **bảo vệ rủi ro thực** mà người phát triển hiểu được. Một ngưỡng quá nhiều false positive có thể khiến mọi người quen với việc bỏ qua cảnh báo; một ngưỡng quá lỏng sẽ tạo cảm giác an toàn giả. Việc hiệu chỉnh cần dựa trên kết quả điều tra, không chỉ tỷ lệ pass mong muốn.
+Quality gates work when they **protect real risks** understood by developers. High-FP thresholds train teams to ignore warnings; overly lax thresholds foster false safety. Tune gates from investigation outcomes, not desired pass percentages.
 
-## 8. Quy trình xác minh trước và sau một thay đổi
+## 8. Pre- and post-change verification workflow
 
-Một quy trình có thể áp dụng trong code review hoặc CI, với phạm vi tùy theo rủi ro:
+A workflow usable in code review or CI, scaled to risk:
 
-**Bước 1 — Mô tả vấn đề và tiêu chí thành công.** Cảnh báo ban đầu là gì, có tác động nghiệp vụ hay rủi ro gì? Bản sửa nhằm thay đổi hành vi nào? Nếu đổi ruleset, mục tiêu là phát hiện điều gì tốt hơn hoặc giảm cảnh báo sai nào?
+**Step 1 — State the problem and success criteria.** What was the original alert, business impact, or risk? Which behavior should the fix alter? If changing rulesets, what detection gain or noise reduction is targeted?
 
-**Bước 2 — Chốt baseline.** Ghi commit, tập tệp, rule, version tool, cấu hình, số test thực thi và danh sách findings liên quan. Lưu kết quả có thể đối chiếu lại, không chỉ ảnh chụp số tổng.
+**Step 2 — Lock baseline.** Record commit, file set, rules, tool version, config, executed test count, and relevant findings. Save comparable structured outputs, not just total-count screenshots.
 
-**Bước 3 — Xác định biến thay đổi.** Ghi rõ PR sửa mã, đổi rule, đổi toolchain, đổi phạm vi phân tích hay kết hợp. Nếu kết hợp, thiết kế phép so sánh tách ảnh hưởng theo ma trận ở mục 2 khi khả thi.
+**Step 3 — Isolate variables.** Specify whether the PR edits code, rules, toolchain, scan scope, or a mix. When mixed, use the Section 2 matrix to separate effects where feasible.
 
-**Bước 4 — Thiết kế phép xác minh.** Viết hoặc chọn test hồi quy mô tả lỗi thực; giữ ca đối chứng để phát hiện sửa sai phạm vi. Khi thay rule, chọn mẫu dương, mẫu âm và các finding tiêu biểu để đối chiếu.
+**Step 4 — Design verification.** Write or pick regression tests capturing the real flaw; keep control cases to catch over-corrections. For rule edits, test positive, negative, and representative findings.
 
-**Bước 5 — Thực hiện bản sửa hoặc cập nhật cấu hình.** Giữ diff nhỏ và dễ review. Nếu phải đổi cả luật lẫn mã, giải thích vì sao và cố gắng tách commit hoặc tách pha đo.
+**Step 5 — Apply fix or config update.** Keep diffs small and reviewable. If both code and rules must change, justify why and separate commits or measurement phases if possible.
 
-**Bước 6 — Chạy lại cùng điều kiện.** Xác nhận **mọi bước bắt buộc thật sự chạy và hoàn tất**: compile, unit test, integration test phù hợp, analyzer, quality gate và xuất báo cáo. Nếu điều kiện không tương đương, ghi sự khác biệt.
+**Step 6 — Rerun under matching conditions.** Confirm **every mandatory step actually ran and finished**: compile, unit tests, relevant integration tests, analyzer, quality gate, and report export. Note any differences if conditions could not stay identical.
 
-**Bước 7 — Đối chiếu từng finding và kết quả test.** Phân loại resolved, new, persistent, reclassified, suppressed, out-of-scope, unmatched; kiểm tra cảnh báo cũ đã được sửa hay chỉ đổi cách hiển thị.
+**Step 7 — Reconcile each finding and test result.** Classify resolved, new, persistent, reclassified, suppressed, out-of-scope, or unmatched; verify old alerts were fixed rather than hidden.
 
-**Bước 8 — Review bằng chứng và quyết định.** Không chỉ đọc màu pipeline. Reviewer xác nhận mục tiêu, rủi ro, hành vi nghiệp vụ và các trường hợp còn thiếu.
+**Step 8 — Review evidence and decide.** Never read pipeline colors alone. Reviewers verify intent, risks, business behavior, and remaining gaps.
 
-**Bước 9 — Giữ dấu vết sau merge.** Lưu phiên bản ruleset và report đủ để điều tra khi cảnh báo mới phát sinh. Nếu thay ruleset ảnh hưởng nhiều repo hoặc nhiều nhóm, theo dõi số false positive, thời gian xử lý, lỗi bị bỏ sót và điều chỉnh có kiểm soát.
+**Step 9 — Keep post-merge traceability.** Retain ruleset versions and reports to investigate future alerts. For cross-repo or cross-team ruleset updates, monitor FP rates, triage times, and escaped defects, tuning with justification.
 
-### Sơ đồ quá trình
+### Process diagram
 
 ```mermaid
 flowchart TD
-    A["Phát hiện vấn đề / đề xuất đổi rule"] --> B["Xác nhận hợp đồng và baseline"]
-    B --> C["Tách thay đổi: mã / ruleset / môi trường"]
-    C --> D["Đặt phép thử và tiêu chí đạt"]
-    D --> E["Sửa mã hoặc cấu hình"]
-    E --> F["Chạy test + analyzer + quality gate"]
-    F --> G{"Chạy đầy đủ và so sánh được?"}
-    G -->|Không| H["Ghi blocker, khôi phục khả năng kiểm tra"]
+    A["Issue detected / rule edit proposed"] --> B["Confirm contract and baseline"]
+    B --> C["Separate changes: code / ruleset / environment"]
+    C --> D["Define tests and pass criteria"]
+    D --> E["Edit code or config"]
+    E --> F["Run tests + analyzer + quality gate"]
+    F --> G{"Ran completely and comparable?"}
+    G -->|No| H["Log blocker, restore check integrity"]
     H --> F
-    G -->|Có| I["Đối chiếu findings và hành vi"]
-    I --> J{"Đạt tiêu chí và không mất phạm vi?"}
-    J -->|Không| K["Điều tra nguyên nhân, cập nhật bản sửa"]
+    G -->|Yes| I["Reconcile findings and behavior"]
+    I --> J{"Meets criteria without losing scope?"}
+    J -->|No| K["Investigate root cause, revise fix"]
     K --> E
-    J -->|Có| L["Review, lưu bằng chứng, theo dõi"]
+    J -->|Yes| L["Review, archive evidence, monitor"]
 ```
 
-Sơ đồ nhấn mạnh hai điều kiện độc lập: **bản kiểm tra đã chạy đúng** và **kết quả đã đáp ứng tiêu chí**. Một pipeline có analyzer bị bỏ qua mà vẫn trả màu xanh không được xem là bằng chứng đạt yêu cầu kiểm soát đã đặt ra.
+The diagram stresses two independent gates: **checks ran properly** and **results met criteria**. A pipeline whose analyzer was skipped yet shows green is never evidence of meeting required controls.
 
-## 9. Dùng báo cáo kết quả để giải thích thay đổi, không chỉ đếm số
+## 9. Use result reports to explain change, not just count alerts
 
-Một báo cáo sau thay đổi nên làm rõ:
+A post-change report should clarify:
 
-| Nhóm dữ liệu | Câu hỏi cần trả lời |
+| Data category | Questions to answer |
 | --- | --- |
-| Phạm vi nguồn | Những file/module nào thay đổi và file nào thực sự được phân tích? |
-| Công cụ và ruleset | Version công cụ, checksum/config, rule IDs/threshold/severity trước/sau có gì khác? |
-| Trạng thái pipeline | Compile/test/analyzer có chạy hết không, có skip hoặc hạ cấp lỗi không? |
-| Lỗi gốc | Finding ban đầu có còn xuất hiện trên cùng mã và rule phù hợp không? |
-| Bằng chứng hành vi | Ca hồi quy nào fail trước và pass sau; test đối chứng nào vẫn pass? |
-| Findings mới | Rule mới phát hiện gì; trường hợp nào là lỗi thật, false positive hay cần review? |
-| Suppressions | Bao nhiêu ngoại lệ thêm/bỏ và mỗi ngoại lệ có lý do gì? |
-| Rủi ro còn lại | Chưa chạy integration test nào, còn cảnh báo nào chưa phân loại, phụ thuộc môi trường nào? |
-| Quyết định | Ai đã review, chấp nhận hay yêu cầu sửa, hành động theo dõi sau merge? |
+| Source scope | Which files/modules changed and which were actually analyzed? |
+| Tool and ruleset | What changed in tool version, checksum/config, rule IDs/thresholds/severities? |
+| Pipeline status | Did compile/tests/analyzer run completely, with any skips or downgraded failures? |
+| Original issue | Does the original finding still appear on matching code and rule? |
+| Behavioral evidence | Which regression case failed before and passed after; which control tests stayed green? |
+| New findings | What did new rules catch; which are real bugs, FPs, or pending review? |
+| Suppressions | How many exceptions added/removed and what rationale backs each? |
+| Residual risks | Which integration tests did not run, which alerts remain untriaged, what env assumptions remain? |
+| Decision | Who reviewed, approved or requested changes, and what post-merge follow-up applies? |
 
-### Báo cáo minh họa cho một bản sửa và thay ruleset
+### Illustrative report for a fix alongside a ruleset upgrade
 
-Giả sử team nâng cấp ruleset từ `v3` lên `v4`, đồng thời sửa null dereference của `CustomerNotifier`. Báo cáo tóm tắt phù hợp có thể là:
+Suppose a team upgrades its ruleset from `v3` to `v4` while fixing the null dereference in `CustomerNotifier`. A clear summary report could read:
 
-> **Phạm vi:** mã checkout từ commit `C0` sang `C1`; ruleset từ `v3` sang `v4`; cùng toolchain và tập tệp sản phẩm đã được xác minh.
+> **Scope:** checkout code from commit `C0` to `C1`; ruleset from `v3` to `v4`; verified identical toolchain and production source set.
 >
-> **Lỗi mục tiêu:** ở `C0/v3`, rule null-dereference báo `CustomerNotifier.recipient` khi khách hàng không tồn tại. Ở `C1/v3` và `C1/v4`, finding này không còn; rule vẫn bật, phương thức vẫn được phân tích.
+> **Target issue:** on `C0/v3`, null-dereference flagged `CustomerNotifier.recipient` when customer is missing. On `C1/v3` and `C1/v4`, that finding cleared; rule remains active and method remains in scan scope.
 >
-> **Kiểm thử hồi quy:** ca khách hàng không tồn tại fail trước khi sửa vì `NullPointerException`, pass sau khi sửa vì `CustomerNotFoundException`; ca khách hàng có email hợp lệ vẫn pass.
+> **Regression tests:** missing-customer case failed pre-fix with `NullPointerException`, passes post-fix with `CustomerNotFoundException`; valid-email customer case remains green.
 >
-> **Ảnh hưởng ruleset:** khi giữ mã `C1`, `v4` bổ sung hai cảnh báo mới về cách xử lý tài nguyên. Một finding là lỗi thật đã được ghi nhận để sửa; finding còn lại đang được review, chưa đánh dấu false positive.
+> **Ruleset impact:** holding code fixed at `C1`, `v4` added two new resource-handling warnings. One is a confirmed defect queued for fix; the other is under review, not yet marked FP.
 >
-> **Giới hạn:** chưa kiểm thử repository và giao thức API thực tế ở môi trường tích hợp; không kết luận toàn bộ tính đúng đắn của dịch vụ chỉ từ unit test và analyzer.
+> **Limits:** real repository and HTTP API protocol not yet tested in integration environment; do not infer full service correctness from unit tests and analyzer alone.
 
-Đây là ví dụ giả định cho phương pháp báo cáo, không phải kết quả thật của một repository. Điểm quan trọng là người đọc phân biệt được **hiệu quả bản sửa**, **ảnh hưởng ruleset** và **khoảng trống kiểm chứng**.
+This is a hypothetical example of reporting methodology, not a live repository run. The point is enabling readers to distinguish **fix effectiveness**, **ruleset impact**, and **verification gaps**.
 
-### Đừng coi phần trăm giảm cảnh báo là thước đo duy nhất
+### Do not treat alert-reduction percentage as the sole metric
 
-Nếu số findings giảm từ 50 xuống 40 khi công cụ và phạm vi thực sự giữ nguyên, ta có thể nói **số findings được báo giảm 10 (20%)**. Nhưng cần đối chiếu loại và mức độ:
+If findings fall from 50 to 40 with truly unchanged tool and scope, you can state **reported findings fell by 10 (20%)**. Yet also compare type and severity:
 
-- Một cảnh báo bảo mật nghiêm trọng mới có thể quan trọng hơn nhiều cảnh báo style đã biến mất.
-- Một suppression mới có thể khiến cảnh báo “khỏi báo” nhưng rủi ro không đổi.
-- Đổi cách nhóm/định danh findings có thể làm số lượng tổng khác.
-- Khi ruleset thay đổi, mẫu số và ý nghĩa thống kê thường không còn tương đương.
+- One new critical security alert can outweigh ten cleared style warnings.
+- One new suppression removes a warning from reports without altering risk.
+- Changing finding grouping/fingerprints alters total counts.
+- When rulesets change, denominators and statistical meaning shift.
 
-Vì vậy, dùng xu hướng về **finding được xác minh**, **mật độ trong phạm vi rõ ràng**, **thời gian khắc phục**, **tỷ lệ false positive** và **sự cố thực tế** nếu tổ chức có dữ liệu phù hợp. Không biến metric thành mục tiêu để đội chỉ tối ưu con số hiển thị.
+Instead, track **verified findings**, **density within clear scope**, **remediation lead time**, **FP rate**, and **escaped incidents** where reliable data exists. Never turn metrics into targets teams game by optimizing displayed numbers.
 
-## 10. Ví dụ CI: giữ kiểm tra bắt buộc và hiển thị rõ trạng thái
+## 10. CI example: keeping mandatory checks enforced and statuses explicit
 
-Trong một dự án Java, quy trình tự động thường có các nhóm bước:
+In a Java project, automation typically follows these stages:
 
 ```text
-1. Checkout mã đúng commit
-2. Chuẩn bị toolchain và dependency xác định được phiên bản
-3. Compile và chạy test liên quan
-4. Chạy analyzer với ruleset có phiên bản
-5. Xuất báo cáo findings, phạm vi và trạng thái hoàn tất
-6. So sánh finding mục tiêu và áp dụng quality gate
-7. Gắn artifact/report vào PR để review
+1. Check out exact commit
+2. Provision pinned toolchain and dependencies
+3. Compile and run relevant tests
+4. Run analyzer with versioned ruleset
+5. Export findings report, scope, and completion status
+6. Compare target findings and apply quality gate
+7. Attach artifacts/reports to PR for review
 ```
 
-Các bước phải được cấu hình để **failure của một bước bắt buộc không biến thành pass**. Tùy nền tảng CI, cần kiểm tra cách xử lý lỗi lệnh, điều kiện chạy tiếp, cache, artifact thiếu và việc xuất kết quả cuối.
+Steps must be configured so **failure of a mandatory step never turns into pass**. Depending on CI platform, inspect exit-code handling, conditional execution, caching, missing artifacts, and final status aggregation.
 
-Ví dụ cấu trúc giả định, không phải cấu hình YAML của một CI cụ thể:
+Hypothetical conceptual structure, not valid YAML for a specific CI tool:
 
 ```yaml
 pipeline:
@@ -518,92 +518,92 @@ pipeline:
       - ruleset-metadata
 ```
 
-Trong sản phẩm CI thật, cần chuyển các ý tưởng trên sang cú pháp được hỗ trợ, bảo đảm các bước tạo artifact có tên thật, không để biến chưa khai báo và không lộ secret. Ví dụ trên giải thích **những thông tin cần giữ**, không phải đoạn cấu hình có thể dán nguyên vào bất kỳ nền tảng nào.
+In real CI setups, translate these ideas into supported syntax, ensure steps emit real named artifacts, avoid undeclared variables, and protect secrets. This snippet illustrates **what evidence to retain**, not a copy-paste config.
 
-### Các trạng thái cần tách rõ
+### Statuses that must stay distinct
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| `PASSED` | Bước đã chạy và đạt điều kiện trong phạm vi xác định |
-| `FAILED` | Bước đã chạy nhưng vi phạm điều kiện kiểm tra |
-| `SKIPPED` | Bước không chạy theo điều kiện cấu hình |
-| `ERROR/BLOCKED` | Không thể thực hiện đầy đủ phép kiểm tra do toolchain, môi trường hoặc lỗi chạy |
-| `INCONCLUSIVE` | Kết quả có được nhưng không đủ căn cứ để kết luận, ví dụ report bị thiếu phần quan trọng |
+| `PASSED` | Step ran and satisfied conditions within defined scope |
+| `FAILED` | Step ran and violated check criteria |
+| `SKIPPED` | Step did not run due to configured conditions |
+| `ERROR/BLOCKED` | Check could not complete due to toolchain, environment, or execution error |
+| `INCONCLUSIVE` | Output produced yet insufficient to conclude, e.g., missing report sections |
 
-Nhãn có thể khác theo công cụ, nhưng điều quan trọng là không đánh đồng **chưa chạy** với **đã chạy và không có lỗi**. Nếu một tác vụ phân tích bị lỗi khi truy cập license server hoặc kho dependency, không được coi báo cáo rỗng như xác nhận “không phát hiện vấn đề”.
+Exact labels vary by platform, yet never conflate **did not run** with **ran cleanly**. If an analysis task fails contacting a license server or dependency repo, an empty report must never pass as "no issues found."
 
-### Chiến lược khi ruleset mới gây nhiều finding
+### Strategy when a new ruleset triggers many findings
 
-Khi đưa một rule mới vào hệ thống có nhiều mã cũ, có thể cân nhắc cách chuyển tiếp:
+When adopting a new rule in a legacy codebase, consider a transition plan:
 
-1. Chạy thử trên baseline để đo ảnh hưởng và phân loại mẫu.
-2. Ưu tiên sửa finding nghiêm trọng hoặc có rủi ro thật, không bỏ qua chỉ vì tồn tại từ trước.
-3. Nếu có chính sách cho phép, quản lý phần nợ cũ bằng baseline được review và đặt quality gate cho **phần mã mới hoặc thay đổi**.
-4. Ghi chủ sở hữu, mức ưu tiên và lộ trình giảm nợ cũ; tránh baseline trở thành nơi chôn vĩnh viễn mọi cảnh báo.
-5. Sau một thời gian, đo tỷ lệ false positive, việc phát hiện lỗi thực và điều chỉnh rule có căn cứ.
+1. Trial against baseline to measure impact and classify samples.
+2. Fix critical or genuinely high-risk findings promptly regardless of age.
+3. Where policy allows, manage legacy debt under a reviewed baseline and gate **new or modified code**.
+4. Assign owners, priorities, and paydown schedules so baselines do not become permanent graveyards.
+5. Periodically track FP rates and real bug catches, tuning rules with evidence.
 
-Chính sách “new code only” có thể phù hợp để giữ tốc độ phát triển trong khi xử lý nợ kỹ thuật, nhưng không có nghĩa các vấn đề nguy hiểm ở mã cũ được phép tồn tại vô hạn. Phạm vi áp dụng cần dựa vào hậu quả rủi ro.
+"New code only" policies can preserve velocity during debt paydown, yet never justify leaving dangerous legacy flaws unaddressed indefinitely. Enforcement scope should reflect risk consequences.
 
-## 11. Những sai lầm phổ biến trong xác minh sau thay đổi
+## 11. Common mistakes when verifying post-change results
 
-| Sai lầm | Vì sao kết luận không đáng tin | Cách làm phù hợp hơn |
+| Mistake | Why conclusions fail | Better practice |
 | --- | --- | --- |
-| Chỉ nhìn badge xanh ở PR | Không biết công cụ nào bị skip hoặc chạy thiếu phạm vi | Kiểm tra logs, trạng thái mỗi bước, số test và tệp phân tích |
-| Sửa code và tắt rule trong cùng PR, rồi nói lỗi đã hết | Không phân biệt tác động mã và cấu hình | Chạy so sánh tách trục và giữ dấu vết rule |
-| Tăng ngưỡng để warning biến mất | Thay chính sách phát hiện, chưa cải thiện hành vi | Giải thích ngưỡng và tác động; chỉ sửa mã khi có lợi ích thực |
-| Dùng suppression chung cho cả package | Có thể che nhiều lỗi mới không liên quan | Suppression nhỏ nhất, có lý do và lịch review |
-| Test pass sau khi xóa assertion | Đánh mất bằng chứng cho hành vi cần bảo vệ | Giữ assertion có căn cứ; xác nhận hợp đồng nếu kỳ vọng thay đổi |
-| Analyzer bị lỗi nhưng xuất report rỗng | Tạo false pass và làm kết quả trước/sau không so sánh được | Ghi BLOCKED/INCONCLUSIVE cho kiểm tra bắt buộc |
-| So sánh warning count khác tool version như số tương đương | Thuật toán phát hiện và rule ID có thể đổi | Giữ cùng tool hoặc công bố ranh giới không tương đương |
-| Chỉ chạy test tại trường hợp lỗi, bỏ ca đối chứng | Bản sửa có thể làm hỏng luồng hợp lệ | Thêm kiểm thử hồi quy cả trường hợp lỗi và thành công |
-| Chỉ kiểm tra vị trí dòng trong report | Refactor dịch chuyển dòng làm tracking sai | Dùng fingerprint/semantics và review finding quan trọng |
-| Gộp mọi finding mới thành lỗi code | Rule mới bật hoặc phạm vi đổi có thể là nguyên nhân | Phân loại nguyên nhân và mức rủi ro trước khi xử lý |
-| Chỉ tối ưu tỷ lệ pass của gate | Dễ khuyến khích tắt kiểm tra khó hoặc bỏ qua rủi ro | Theo dõi chất lượng bằng chứng, findings thật và hậu quả thực tế |
+| Looking only at green PR badge | Hides skipped tasks or narrowed scan scope | Inspect logs, per-step statuses, test counts, analyzed files |
+| Editing code and disabling rule in the same PR, claiming fixed | Conflates code and config impact | Run axis-separated comparisons and keep rule audit trails |
+| Raising thresholds so warnings vanish | Changes detection policy without improving behavior | Justify thresholds and impact; edit code only for real benefit |
+| Adding package-wide suppressions | Can mask unrelated future defects | Narrowest suppression with rationale and review schedule |
+| Deleting assertions so tests pass | Drops protection for required behavior | Keep grounded assertions; verify spec if expectations changed |
+| Analyzer fails yet emits empty report | Creates false pass and breaks before/after comparisons | Mark mandatory checks BLOCKED/INCONCLUSIVE on failure |
+| Comparing warning counts across tool versions as equal | Detection logic and rule IDs may shift | Hold versions steady or document non-equivalence |
+| Testing only the failing case, skipping controls | Fix may break valid paths | Regression-test both failure and happy paths |
+| Tracking only line numbers in reports | Refactoring shifts lines and breaks tracking | Use fingerprints/semantics and review critical findings |
+| Treating all new findings as code bugs | Newly enabled rules or expanded scope may be responsible | Classify root cause and risk before acting |
+| Optimizing solely for gate pass rates | Encourages dropping hard checks or hiding risks | Track evidence quality, real findings, and real impact |
 
-Mỗi sai lầm trên có một điểm chung: **nhìn một con số hoặc trạng thái cuối mà không kiểm tra điều kiện tạo ra nó**. Xác minh đáng tin đòi hỏi nhìn được chuỗi từ lý do thay đổi tới phép đo, bản sửa, kết quả và giới hạn kết luận.
+All of these share one flaw: **judging a single number or final status without checking what produced it**. Reliable verification traces the chain from change rationale to measurement, fix, outcome, and conclusion limits.
 
-## 12. Bài tập thực hành
+## 12. Practice exercises
 
-### Bài 1 — Phân biệt bốn tổ hợp mã và quy tắc
+### Exercise 1 — Separating the four code-and-rule combinations
 
-Giả sử mã `S0` có ba cảnh báo null và năm cảnh báo complexity với quy tắc `Q0`. Khi giữ mã nhưng nâng lên `Q1`, analyzer phát hiện thêm hai điểm null và bỏ ba cảnh báo complexity vì đổi ngưỡng. Khi sửa mã thành `S1` dưới `Q0`, hai trong ba điểm null cũ được xử lý.
+Suppose code `S0` has three null warnings and five complexity warnings under ruleset `Q0`. Keeping code unchanged while upgrading to `Q1` uncovers two more null spots and drops three complexity warnings due to a higher threshold. Fixing code to `S1` under `Q0` resolves two of the three original null spots.
 
-Hãy tạo bảng bốn ô `S0/Q0`, `S0/Q1`, `S1/Q0`, `S1/Q1`. Chỉ điền những ô có dữ liệu đã biết, không suy đoán ô thiếu. Nêu rõ muốn xác định kết quả của `S1/Q1` phải chạy phép kiểm tra bổ sung nào.
+Build a four-cell table for `S0/Q0`, `S0/Q1`, `S1/Q0`, `S1/Q1`. Fill only cells backed by given data—do not guess missing cells. State what additional run is required to determine `S1/Q1`.
 
-### Bài 2 — Cảnh báo biến mất nhưng không phải được sửa
+### Exercise 2 — Warnings vanished without a real fix
 
-Một PR thêm annotation suppression lên toàn bộ lớp và tăng ngưỡng complexity từ 10 lên 20. Trước PR có bốn findings, sau PR không còn finding nào. Hãy viết nhận định kỹ thuật không đánh đồng “không còn hiển thị” với “mã đã tốt hơn”, và nêu những bằng chứng cần có trước khi chấp nhận PR.
+A PR adds a class-wide suppression annotation and raises complexity limit from 10 to 20. Before the PR there were four findings; afterward there are zero. Write a technical assessment avoiding equating "no longer displayed" with "code improved," and list evidence required before approving the PR.
 
-### Bài 3 — Từ null warning đến ca hồi quy
+### Exercise 3 — From null warning to regression suite
 
-Dựa trên `CustomerNotifier`, viết các ca kiểm thử cho khách hàng tồn tại, khách hàng không tồn tại và địa chỉ email không hợp lệ theo hợp đồng bạn đề xuất. Phân biệt lỗi mà analyzer có thể cảnh báo với lỗi nghiệp vụ cần kiểm thử. Kiểm tra rule null vẫn được bật sau bản sửa.
+Based on `CustomerNotifier`, write test cases for an existing customer, a missing customer, and an invalid email per a contract you propose. Distinguish bugs an analyzer can warn about from business bugs needing tests. Confirm null rules stay enabled post-fix.
 
-### Bài 4 — Analyzer đổi thuật toán
+### Exercise 4 — Analyzer changes algorithm
 
-Cùng một commit, analyzer phiên bản mới báo nhiều findings hơn phiên bản cũ dù file cấu hình rule không đổi. Hãy lập danh sách các biến cần kiểm tra: rule implementation, plugin, scope, annotation hỗ trợ, fingerprint, loại tệp được phân tích và trạng thái hoàn tất. Viết kết luận phù hợp khi chưa có bằng chứng quy lỗi cho mã nguồn.
+On the exact same commit, a newer analyzer reports more findings than the older version even though the rule config file did not change. List variables to check: rule implementations, plugins, scope, supported annotations, fingerprints, analyzed file types, and completion status. Write an appropriate conclusion before blaming source code.
 
-### Bài 5 — Quality gate xanh vì kiểm tra bị skip
+### Exercise 5 — Quality gate green because checks skipped
 
-Một pipeline chỉ báo `BUILD SUCCESSFUL`; kiểm tra log thấy test task và static analysis task đều bị skip vì điều kiện cấu hình. Hãy xác định trạng thái chính xác của từng loại bằng chứng và đề xuất cách làm để quality gate bắt buộc **không** pass trong tình huống đó.
+A pipeline reports `BUILD SUCCESSFUL`; inspecting logs reveals both test and static analysis tasks were skipped due to conditional rules. State the accurate status for each evidence type and propose how mandatory quality gates should avoid passing in that scenario.
 
-### Bài 6 — Nâng bộ quy tắc bảo mật
+### Exercise 6 — Upgrading security ruleset
 
-Sau khi bật rule phát hiện hardcoded secret, công cụ báo một khóa thực, hai dữ liệu giả trong unit test và một chuỗi trùng mẫu trong tài liệu. Hãy đề xuất cách xác minh, ưu tiên xử lý, giới hạn quyền xem và suppression có lý do khi phù hợp. Nêu vì sao không nên tắt hẳn rule chỉ vì có false positive.
+After enabling a hardcoded-secret rule, the tool flags one real key, two dummy strings in unit tests, and one pattern match in documentation. Propose verification, triage priority, access restrictions on findings, and justified suppressions where apt. Explain why the rule should not be turned off entirely due to false positives.
 
-### Bài 7 — Báo cáo thay đổi có bằng chứng
+### Exercise 7 — Evidence-backed change report
 
-Soạn báo cáo cho PR sửa mã và thay bộ quy tắc theo mẫu mục 9. Tối thiểu ghi commit trước/sau, quy tắc trước/sau, phạm vi phân tích, tình trạng test, danh sách finding được giải quyết, finding mới, suppression, rủi ro còn lại và quyết định review. Người khác phải có khả năng giải thích **vì sao** kết quả khác nhau.
+Draft a report for a PR fixing code and changing rulesets following Section 9's template. At minimum include before/after commits, before/after rules, analysis scope, test status, resolved findings, new findings, suppressions, remaining risks, and review decision. Readers must be able to see **why** results changed.
 
-### Bài 8 — Đánh giá chính sách “new code only”
+### Exercise 8 — Evaluating a "new code only" policy
 
-Một repository tồn tại hàng trăm cảnh báo cũ và nhóm muốn đặt gate chỉ chặn cảnh báo nghiêm trọng trên mã mới. Hãy đề xuất điều kiện để dùng chính sách chuyển tiếp, cách quản lý nợ cũ, trường hợp rủi ro không được trì hoãn và tiêu chí rà soát lại sau một thời gian.
+A repository holds hundreds of legacy warnings, and the team wants a gate blocking only critical warnings in new code. Propose entry criteria for this transition policy, how to manage legacy debt, risk classes that cannot be deferred, and review milestones later on.
 
-### Bài 9 — Thử mẫu dương và mẫu âm cho rule
+### Exercise 9 — Positive and negative rule fixtures
 
-Thiết kế hai đoạn Java nhỏ cho một rule về truy cập có thể `null` và hai đoạn cho ngưỡng complexity: một trường hợp đúng ngưỡng, một trường hợp vượt ngưỡng. Nêu expected finding theo quy ước đếm của analyzer đang thử; nếu công cụ cho kết quả khác, cần thu thập thông tin gì để phân biệt bug của rule với cách hiểu sai quy ước?
+Design two small Java snippets for a potential-`null` access rule and two snippets for a complexity threshold: one right at the threshold, one just above it. State expected findings under the tested analyzer's counting rules; if the tool disagrees, what data must you gather to separate a rule bug from misreading its convention?
 
-**Tiêu chí tự đánh giá:** có thể xác định biến thay đổi, tạo baseline tái lập, phân loại finding dựa trên bằng chứng, viết test hồi quy phù hợp, xác minh phạm vi analyzer, giải thích quality gate và nêu rõ điều chưa được kiểm chứng. Một câu trả lời chỉ nói “warning đã giảm” hoặc “CI xanh” là chưa đủ.
+**Self-assessment criteria:** ability to isolate variables, create reproducible baselines, triage findings by evidence, write proper regression tests, verify analyzer scope, explain quality gates, and state unverified gaps. Answers saying only "warnings dropped" or "CI is green" are insufficient.
 
-## Ghi nhớ
+## Key takeaways
 
-**Xác minh bản sửa** đòi hỏi chứng minh hành vi quan trọng vẫn đúng hoặc đã được sửa theo hợp đồng, chứ không chỉ nhìn cảnh báo biến mất. **Xác minh sau thay đổi bộ quy tắc** đòi hỏi giữ được mốc so sánh và giải thích sự khác biệt trong tập rule, phiên bản công cụ, phạm vi, ngưỡng, severity và suppression. Khi cả mã và ruleset cùng thay đổi, hãy tách ảnh hưởng của từng trục nếu khả thi. Kết hợp kiểm thử hồi quy, kết quả analyzer đầy đủ, quality gate có ý nghĩa và review bằng chứng để kết luận đúng mức. Mục tiêu là mã nguồn **đáng tin cậy, dễ hiểu và dễ thay đổi**, không phải dashboard có càng ít cảnh báo càng tốt.
+**Verifying fixes** requires proving key behaviors hold or were corrected per contract, rather than watching warnings disappear. **Verifying after ruleset changes** requires preserving baselines and explaining shifts in rules, tool versions, scope, thresholds, severities, and suppressions. When both code and rulesets change together, isolate each axis's effect where practical. Combine regression tests, complete analyzer outputs, meaningful quality gates, and evidence reviews to draw calibrated conclusions. The goal is source code that is **reliable, understandable, and easy to change**, not dashboards with as few alerts as possible.

@@ -1,12 +1,12 @@
-# Quản lý thư viện thủ công trong `lib` và mô tả nguồn gốc phiên bản
+# Manual Library Management in `lib` and Version Provenance Documentation
 
-Một dự án Java thường cần thư viện bên ngoài để làm việc với cơ sở dữ liệu, xử lý JSON, ghi log hoặc cung cấp các chức năng dùng chung. Với Apache Ant, dự án có thể quản lý những JAR này trực tiếp trong thư mục `lib` và khai báo chúng trong classpath của các task biên dịch, kiểm thử hoặc chạy ứng dụng.
+A Java project often needs external libraries to work with databases, process JSON, write logs, or provide shared functionality. With Apache Ant, a project can manage these JARs directly in a `lib` directory and declare them on the classpaths of compile, test, or application-execution tasks.
 
-Quản lý thủ công có nghĩa là nhóm phát triển tự tải, lựa chọn, lưu trữ và cập nhật từng thư viện. Vì buildfile không tự giải quyết dependency và dependency bắc cầu, dự án cần ghi rõ thư viện nào được dùng, lấy từ đâu, phiên bản nào, giấy phép nào và cách kiểm tra tệp JAR. Nếu thiếu thông tin nguồn gốc, một JAR trong `lib` có thể trở thành một binary không rõ xuất xứ, khó cập nhật và khó tái lập build.
+Manual management means the development team downloads, selects, stores, and updates each library themselves. Because the buildfile does not automatically resolve dependencies and transitive dependencies, the project must clearly record which libraries are used, where they come from, which versions and licenses apply, and how to verify the JAR files. Without provenance information, a JAR in `lib` can become an unverified binary of unknown origin that is hard to update and hard to reproduce in builds.
 
-## 1. Cấu trúc thư mục `lib`
+## 1. Structure of the `lib` Directory
 
-Một cách tổ chức đơn giản là đặt các JAR runtime của ứng dụng trong `lib`:
+A simple organization places the application's runtime JARs in `lib`:
 
 ```text
 inventory-app/
@@ -24,9 +24,9 @@ inventory-app/
 └── dist/
 ```
 
-Tên JAR nên thể hiện tên artifact và phiên bản cụ thể. Ví dụ `jackson-core-2.17.2.jar` dễ nhận biết hơn `jackson-core.jar` hoặc `latest.jar`. Khi có nhiều phiên bản của cùng thư viện, tên file giúp người đọc thấy ngay phiên bản nào đang được lưu trong repository.
+JAR filenames should state the artifact name and specific version. For example, `jackson-core-2.17.2.jar` is easier to identify than `jackson-core.jar` or `latest.jar`. When multiple versions of the same library exist, the filename lets readers immediately see which version is stored in the repository.
 
-Với dự án lớn hơn, có thể phân nhóm theo mục đích:
+For larger projects, libraries can be grouped by purpose:
 
 ```text
 lib/
@@ -37,43 +37,43 @@ lib/
 └── metadata/
 ```
 
-- `compile`: thư viện cần để biên dịch mã nguồn.
-- `runtime`: thư viện cần khi ứng dụng chạy.
-- `test`: framework và thư viện chỉ dùng khi biên dịch hoặc chạy kiểm thử.
-- `tools`: thư viện hoặc công cụ hỗ trợ build nếu dự án thực sự cần quản lý chúng tại đây.
-- `metadata`: danh sách dependency, thông tin giấy phép, checksum hoặc tài liệu nguồn gốc.
+- `compile`: libraries required to compile source code.
+- `runtime`: libraries required when the application runs.
+- `test`: frameworks and libraries used only when compiling or running tests.
+- `tools`: build support libraries or tools if the project genuinely needs to manage them here.
+- `metadata`: dependency lists, license information, checksums, or provenance documentation.
 
-Đây là quy ước của dự án, không phải cấu trúc bắt buộc của Ant. Có thể dùng một thư mục `lib` duy nhất nếu dự án nhỏ, miễn cách đặt tên và phạm vi sử dụng rõ ràng.
+This is a project convention, not a mandatory Ant directory layout. A single `lib` directory can be used for small projects, provided naming and scope of use remain clear.
 
-## 2. Ghi lại nguồn gốc và phiên bản của từng thư viện
+## 2. Recording the Provenance and Version of Each Library
 
-Mỗi JAR nên có một bản ghi giúp trả lời được các câu hỏi: thư viện này là gì, do ai phát hành, lấy từ đâu, dùng phiên bản nào, vì sao cần, giấy phép nào áp dụng và có dependency nào khác đi kèm?
+Each JAR should have a record answering: what is this library, who published it, where was it obtained, which version is used, why is it needed, what license applies, and what other dependencies accompany it?
 
-Một bảng trong `lib/README.md` có thể dùng cấu trúc như sau:
+A table in `lib/README.md` can use the following structure:
 
-| Artifact | Version | Nguồn tải | License | Mục đích |
+| Artifact | Version | Download Source | License | Purpose |
 |---|---|---|---|---|
-| `jackson-core` | `2.17.2` | Maven Central, group `com.fasterxml.jackson.core` | Apache-2.0 | Đọc/ghi JSON ở runtime |
-| `jackson-databind` | `2.17.2` | Maven Central, group `com.fasterxml.jackson.core` | Apache-2.0 | Ánh xạ JSON sang đối tượng Java |
-| `jackson-annotations` | `2.17.2` | Maven Central, group `com.fasterxml.jackson.core` | Apache-2.0 | Annotation dùng bởi Jackson |
-| `slf4j-api` | `2.0.16` | Maven Central, group `org.slf4j` | MIT | API ghi log |
+| `jackson-core` | `2.17.2` | Maven Central, group `com.fasterxml.jackson.core` | Apache-2.0 | Reading/writing JSON at runtime |
+| `jackson-databind` | `2.17.2` | Maven Central, group `com.fasterxml.jackson.core` | Apache-2.0 | Mapping JSON to Java objects |
+| `jackson-annotations` | `2.17.2` | Maven Central, group `com.fasterxml.jackson.core` | Apache-2.0 | Annotations used by Jackson |
+| `slf4j-api` | `2.0.16` | Maven Central, group `org.slf4j` | MIT | Logging API |
 
-Các giá trị trên là ví dụ minh họa cách ghi metadata. Khi đưa thư viện vào dự án thật, hãy xác minh phiên bản, nguồn phân phối và giấy phép của đúng artifact đã tải. Không suy ra giấy phép của một JAR chỉ từ tên file.
+The values above are illustrative examples of how to record metadata. When adding a library to a real project, verify the version, distribution source, and license of the exact artifact downloaded. Never infer a JAR's license from its filename alone.
 
-Thông tin nên lưu cho mỗi dependency:
+Information to record for each dependency:
 
-- **Tên artifact và phiên bản:** xác định chính xác binary được sử dụng.
-- **Group hoặc namespace nhà phát hành:** phân biệt các thư viện trùng tên.
-- **Nguồn tải:** URL repository hoặc trang phát hành chính thức, kèm ngày tải nếu quy trình yêu cầu.
-- **Checksum:** SHA-256 của chính tệp JAR đã đưa vào dự án.
-- **License:** giấy phép và liên kết tới văn bản giấy phép áp dụng.
-- **Mục đích sử dụng:** thành phần nào cần thư viện và ở compile, test hay runtime.
-- **Dependency bắc cầu:** những thư viện khác cần có để thư viện này hoạt động.
-- **Ghi chú cập nhật:** lý do chọn phiên bản, hạn chế tương thích hoặc thay đổi quan trọng.
+- **Artifact name and version:** identifies the exact binary in use.
+- **Publisher group or namespace:** distinguishes libraries with similar names.
+- **Download source:** repository URL or official release page, along with download date if required by process.
+- **Checksum:** SHA-256 of the exact JAR file placed in the project.
+- **License:** license identifier and link to the applicable license text.
+- **Intended usage:** which component needs the library and whether it is for compile, test, or runtime.
+- **Transitive dependencies:** other libraries required for this library to function.
+- **Update notes:** rationale for choosing the version, compatibility constraints, or notable changes.
 
-## 3. Tạo tệp metadata cho dependency
+## 3. Creating a Metadata File for Dependencies
 
-Có thể duy trì một tệp `lib/README.md` hoặc `lib/dependencies.properties` cùng repository. Ví dụ:
+You can maintain a `lib/README.md` or `lib/dependencies.properties` file in the repository. For example:
 
 `lib/dependencies.properties`:
 
@@ -91,7 +91,7 @@ slf4j.version=2.0.16
 slf4j.api=slf4j-api-2.0.16.jar
 ```
 
-Tệp này là metadata do dự án tự quản lý. Ant có thể đọc nó bằng task `<property file="..."/>` nếu buildfile cần dùng lại phiên bản hoặc tên JAR trong nhiều nơi:
+This file is project-managed metadata. Ant can load it using `<property file="..."/>` if the buildfile needs to reuse versions or JAR filenames across multiple places:
 
 ```xml
 <property file="lib/dependencies.properties"/>
@@ -104,11 +104,11 @@ Tệp này là metadata do dự án tự quản lý. Ant có thể đọc nó b�
 </path>
 ```
 
-Việc đặt tên file trong metadata giúp tránh lặp phiên bản ở nhiều chỗ. Tuy nhiên, metadata không tự tải JAR và cũng không kiểm tra rằng nội dung tệp có đúng artifact được ghi hay không. Nhóm phát triển vẫn phải đưa đúng binary vào `lib` và xác minh checksum.
+Storing filenames in metadata avoids repeating version strings in multiple places. However, metadata does not download JARs automatically and does not verify that file contents match the recorded artifact. The team must still place the exact binaries in `lib` and verify checksums.
 
-## 4. Khai báo classpath tường minh trong `build.xml`
+## 4. Declaring Classpaths Explicitly in `build.xml`
 
-Sau khi đặt JAR vào `lib`, khai báo chúng trong datatype `Path`:
+After placing JARs into `lib`, declare them in a `Path` datatype:
 
 ```xml
 <path id="compile.classpath">
@@ -119,7 +119,7 @@ Sau khi đặt JAR vào `lib`, khai báo chúng trong datatype `Path`:
 </path>
 ```
 
-Sau đó dùng path này trong task `javac`:
+Then use this path in the `javac` task:
 
 ```xml
 <target name="compile">
@@ -133,7 +133,7 @@ Sau đó dùng path này trong task `javac`:
 </target>
 ```
 
-Và dùng path runtime khi chạy ứng dụng:
+And use a runtime path when running the application:
 
 ```xml
 <target name="run" depends="compile">
@@ -148,11 +148,11 @@ Và dùng path runtime khi chạy ứng dụng:
 </target>
 ```
 
-`Path` cho phép kết hợp các phần tử tường minh và path đã khai báo. Cách này giúp buildfile thể hiện chính xác những JAR nào tham gia compile và runtime.
+`Path` allows combining explicit elements and previously declared paths. This makes the buildfile show exactly which JARs participate in compilation and runtime.
 
-### Dùng FileSet để lấy tất cả JAR
+### Using FileSet to Include All JARs
 
-Với dự án nhỏ, có thể thêm toàn bộ JAR trong thư mục bằng FileSet:
+For small projects, all JARs in a directory can be included via FileSet:
 
 ```xml
 <path id="application.classpath">
@@ -161,13 +161,13 @@ Với dự án nhỏ, có thể thêm toàn bộ JAR trong thư mục bằng Fil
 </path>
 ```
 
-Đây là cách ngắn gọn, nhưng cần hiểu tác động của nó: bất kỳ JAR nào được đặt vào thư mục `lib` đều có thể tự động đi vào classpath. Nếu trong đó có JAR chỉ dùng để compile, JAR kiểm thử, bản cũ hoặc bản mới thay thế, build có thể nạp nhầm thư viện. Với dự án cần kiểm soát chặt, nên khai báo từng JAR hoặc dùng các FileSet riêng theo nhóm có quy ước rõ.
+This is concise, but its effect must be understood: any JAR placed in `lib` automatically enters the classpath. If that directory contains compile-only JARs, test JARs, old versions, or replacement versions, the build may load unintended libraries. For projects requiring strict control, declare each JAR individually or use separate FileSets grouped by clear conventions.
 
-Không nên giữ hai phiên bản của cùng artifact trong một thư mục được quét bằng `*.jar`. Cả hai có thể xuất hiện trong classpath và kết quả phụ thuộc thứ tự nạp lớp. Xóa bản cũ khỏi tập hợp đang dùng hoặc phân nhóm chúng ra ngoài classpath hiện hành.
+Do not keep two versions of the same artifact in a directory scanned by `*.jar`. Both can appear on the classpath, making behavior depend on classloading order. Remove the old version from the active set or separate it outside the active classpath.
 
-## 5. Phân biệt compile, runtime và test dependency
+## 5. Distinguishing Compile, Runtime, and Test Dependencies
 
-Không phải thư viện nào cũng cần ở mọi giai đoạn. Ví dụ, API của một thư viện có thể cần để biên dịch, trong khi một implementation cụ thể chỉ được nạp ở runtime. Framework kiểm thử chỉ cần cho target test.
+Not every library is needed at every stage. For example, a library's API may be required to compile, while a specific implementation is only loaded at runtime. Test frameworks are needed only for test targets.
 
 ```xml
 <path id="compile.classpath">
@@ -189,15 +189,15 @@ Không phải thư viện nào cũng cần ở mọi giai đoạn. Ví dụ, API
 </path>
 ```
 
-Ví dụ này minh họa cách chia scope. Một số JAR có thể cần ở cả compile và runtime, nên chúng có thể xuất hiện trong cả hai path. Tránh thêm thư viện kiểm thử vào runtime của ứng dụng phát hành nếu ứng dụng không cần chúng.
+This example illustrates scope separation. Some JARs may be needed at both compile and runtime, so they can appear in both paths. Avoid adding test libraries to the runtime of a released application if the application does not need them.
 
-## 6. Quản lý dependency bắc cầu
+## 6. Managing Transitive Dependencies
 
-Một JAR có thể phụ thuộc vào những JAR khác. Ví dụ, thư viện A sử dụng thư viện B; nếu chỉ thêm A vào `lib`, ứng dụng có thể biên dịch được nhưng lỗi khi chạy do thiếu lớp của B.
+One JAR may depend on other JARs. For example, library A uses library B; if only A is added to `lib`, the application may compile yet fail at runtime due to missing classes from B.
 
-Khi quản lý thủ công, dự án phải ghi lại dependency bắc cầu và tự thêm các artifact cần thiết. Ant không tự đọc metadata Maven của JAR để giải quyết và tải các dependency bắc cầu như một dependency manager chuyên dụng.
+When managing dependencies manually, the project must document transitive dependencies and add the required artifacts by hand. Ant does not automatically read Maven metadata from JARs to resolve and download transitive dependencies like a dedicated dependency manager.
 
-Một bản ghi dependency có thể bao gồm:
+A dependency record may include:
 
 ```text
 Application
@@ -206,93 +206,93 @@ Application
     └── jackson-annotations 2.17.2
 ```
 
-Đây là ví dụ về cách thể hiện quan hệ. Hãy lấy danh sách dependency chính xác từ metadata phát hành của phiên bản đang dùng, chẳng hạn POM tương ứng trên repository hoặc tài liệu chính thức của thư viện. Đừng suy đoán dependency bắc cầu từ tên các JAR đang có trong thư mục.
+This illustrates how relationships can be represented. Obtain the exact dependency list from the release metadata of the version in use, such as the corresponding POM in a repository or the library's official documentation. Do not guess transitive dependencies from JAR filenames currently sitting in a directory.
 
-Nếu thư viện cần dependency bắc cầu nhưng không có trong `lib`, các lỗi thường gặp là `NoClassDefFoundError` hoặc `ClassNotFoundException` khi chạy. Khi đó, hãy xác định lớp bị thiếu thuộc artifact nào, bổ sung đúng phiên bản tương thích và cập nhật metadata.
+If a library needs a transitive dependency that is missing from `lib`, common errors are `NoClassDefFoundError` or `ClassNotFoundException` at runtime. When this happens, identify which artifact contains the missing class, add the appropriate compatible version, and update the metadata.
 
-## 7. Ghi checksum để xác minh binary
+## 7. Recording Checksums to Verify Binaries
 
-Checksum giúp phát hiện JAR bị thay đổi, tải thiếu hoặc bị thay bằng một binary khác có cùng tên file. SHA-256 là lựa chọn phổ biến để ghi dấu vân tay của tệp.
+Checksums help detect a modified JAR, an incomplete download, or a binary replaced by a different file with the same name. SHA-256 is a common choice for recording a file's fingerprint.
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 Get-FileHash .\lib\jackson-core-2.17.2.jar -Algorithm SHA256
 ```
 
-Trên Linux:
+On Linux:
 
 ```sh
 sha256sum lib/jackson-core-2.17.2.jar
 ```
 
-Trên macOS:
+On macOS:
 
 ```sh
 shasum -a 256 lib/jackson-core-2.17.2.jar
 ```
 
-Ghi giá trị checksum thu được vào metadata cùng tên file và nguồn tải. Khi nhận JAR từ một máy khác hoặc khôi phục từ kho lưu trữ, tính lại checksum rồi so sánh với giá trị đã ghi.
+Record the resulting checksum value in metadata along with the filename and download source. When receiving the JAR from another machine or restoring from storage, recompute the checksum and compare it against the recorded value.
 
-Ví dụ metadata:
+Metadata example:
 
 ```text
 File: jackson-core-2.17.2.jar
 Artifact: com.fasterxml.jackson.core:jackson-core:2.17.2
 Source: https://repo.maven.apache.org/maven2/
-SHA-256: <ghi-gia-tri-da-xac-minh>
+SHA-256: <record-verified-value>
 License: Apache-2.0
 ```
 
-Không sao chép một checksum từ một phiên bản khác hoặc một trang không phải nguồn đáng tin cậy. Checksum chỉ xác minh nội dung tệp khớp với giá trị tham chiếu; nó không chứng minh nhà phát hành là ai nếu nguồn của checksum không đáng tin cậy. Khi repository cung cấp checksum hoặc chữ ký số, hãy lấy từ kênh phát hành chính thức và tuân theo quy trình xác minh của tổ chức.
+Do not copy a checksum from another version or an untrusted page. A checksum only verifies that file contents match a reference value; it does not prove who published the file if the checksum source itself is untrusted. When a repository provides checksums or digital signatures, obtain them from official release channels and follow organizational verification procedures.
 
-## 8. Kiểm tra nội dung JAR và thông tin phát hành
+## 8. Inspecting JAR Contents and Release Information
 
-JAR là tệp ZIP có cấu trúc. Có thể xem danh sách nội dung bằng lệnh:
+A JAR is a structured ZIP file. You can list its contents with:
 
 ```sh
 jar tf lib/jackson-core-2.17.2.jar
 ```
 
-Để xem manifest:
+To inspect the manifest:
 
 ```sh
 jar xf lib/jackson-core-2.17.2.jar META-INF/MANIFEST.MF
 ```
 
-Lệnh thứ hai giải nén manifest vào thư mục hiện tại. Nếu chỉ muốn đọc mà không làm thay đổi thư mục làm việc, có thể dùng công cụ ZIP phù hợp để in nội dung entry. Manifest có thể chứa tên implementation, phiên bản hoặc thông tin đóng gói, nhưng không phải mọi JAR đều cung cấp đầy đủ metadata và nội dung manifest không thay thế nguồn phát hành chính thức.
+The second command extracts the manifest into the current directory. If you only want to read it without modifying the working directory, use an appropriate ZIP tool to print the entry contents. The manifest may contain implementation titles, versions, or packaging metadata, though not every JAR provides complete metadata and manifest entries do not replace official release sources.
 
-Với JAR có thể là module Java, dùng:
+For JARs that may be Java modules, use:
 
 ```sh
 jar --describe-module --file lib/some-library.jar
 ```
 
-Để xem dependency và tham chiếu lớp ở mức bytecode, có thể dùng `jdeps`:
+To inspect dependencies and class references at the bytecode level, you can use `jdeps`:
 
 ```sh
 jdeps --summary lib/some-library.jar
 ```
 
-Các công cụ này giúp điều tra binary đang dùng, nhưng không thay thế việc ghi tọa độ artifact, phiên bản, nguồn tải và giấy phép vào metadata của dự án.
+These tools help investigate the binaries in use, but they do not replace recording artifact coordinates, versions, download sources, and licenses in project metadata.
 
-## 9. Ghi nhận giấy phép và nghĩa vụ phân phối
+## 9. Recording Licenses and Distribution Obligations
 
-Thư viện bên ngoài đi kèm điều kiện giấy phép. Trước khi đưa JAR vào repository hoặc gói phát hành, cần xác định license của đúng phiên bản và kiểm tra nghĩa vụ áp dụng cho cách sử dụng của dự án.
+External libraries come with license terms. Before placing a JAR into a repository or release package, identify the license of the exact version and check the obligations applicable to your project's usage.
 
-Một số việc cần lưu ý:
+Key points to check:
 
-- Lưu tên license và bản văn license hoặc liên kết tới nguồn chính thức.
-- Kiểm tra yêu cầu giữ copyright notice, license notice hoặc tệp NOTICE.
-- Xác định có cần đưa các tệp thông báo vào gói phân phối hay không.
-- Kiểm tra license của dependency bắc cầu, không chỉ thư viện được khai báo trực tiếp.
-- Ghi lại nếu dự án có sửa đổi hoặc đóng gói lại binary so với bản phát hành ban đầu.
+- Record the license name and either the license text or a link to the official source.
+- Check requirements for preserving copyright notices, license notices, or `NOTICE` files.
+- Determine whether notice files must be included in distribution packages.
+- Check licenses of transitive dependencies, not only directly declared libraries.
+- Document if the project modifies or repackages a binary compared to the original release.
 
-Không nên kết luận rằng mọi JAR tải từ Maven Central đều có cùng giấy phép. Cùng một repository có thể lưu trữ artifact với nhiều license khác nhau; hãy xem metadata và tài liệu đi kèm của từng artifact/version.
+Do not assume that every JAR downloaded from Maven Central carries the same license. The same repository hosts artifacts under many different licenses; inspect the metadata and accompanying documentation for each artifact and version.
 
-## 10. Quy tắc đặt tên và khóa phiên bản
+## 10. Naming Rules and Version Pinning
 
-Tên file có phiên bản giúp tránh thay thế binary âm thầm. Ví dụ:
+Versioned filenames prevent silent binary replacement. For example:
 
 ```text
 lib/
@@ -301,36 +301,36 @@ lib/
 └── logback-classic-1.5.8.jar
 ```
 
-Nên áp dụng các nguyên tắc:
+Recommended principles:
 
-1. Dùng tên artifact và phiên bản chính xác trong tên file.
-2. Không dùng tên chung như `library.jar`, `new.jar` hoặc `latest.jar`.
-3. Không ghi đè một JAR đang dùng bằng binary phiên bản mới nhưng giữ nguyên tên file.
-4. Cập nhật buildfile và metadata trong cùng một thay đổi khi nâng phiên bản.
-5. Nếu cần giữ bản cũ để so sánh, đặt nó ngoài thư mục được đưa vào classpath.
-6. Ghi rõ nguồn tải và checksum cho binary mới.
+1. Include the exact artifact name and version in the filename.
+2. Do not use generic names such as `library.jar`, `new.jar`, or `latest.jar`.
+3. Never overwrite an active JAR with a new version's binary while keeping the old filename.
+4. Update the buildfile and metadata in the same change when upgrading a version.
+5. If an old version must be kept for comparison, place it outside any directory included on the classpath.
+6. Record the download source and checksum for the new binary.
 
-Việc pin phiên bản giúp mọi máy build dùng cùng một dependency. Nếu chỉ quét `lib/*.jar` mà không có quy ước, người khác có thể thêm một JAR bất kỳ và vô tình làm thay đổi classpath của ứng dụng.
+Pinning versions ensures all build machines use the same dependencies. If `lib/*.jar` is scanned without conventions, someone can add an arbitrary JAR and inadvertently alter the application's classpath.
 
-## 11. Cập nhật hoặc thay thế một thư viện
+## 11. Updating or Replacing a Library
 
-Khi nâng cấp thư viện, không chỉ thay file JAR. Cần xử lý toàn bộ thông tin liên quan:
+When upgrading a library, do more than just swap the JAR file. Handle all related information:
 
-1. Xác định lý do nâng cấp, chẳng hạn sửa lỗi, yêu cầu tính năng, tương thích JDK hoặc bản vá bảo mật.
-2. Chọn phiên bản cụ thể và kiểm tra ghi chú phát hành.
-3. Xác định dependency bắc cầu và các phiên bản tương thích.
-4. Tải binary từ nguồn phát hành tin cậy.
-5. Xác minh checksum và license.
-6. Đặt JAR mới vào đúng thư mục, cập nhật `Path` trong `build.xml` và metadata.
-7. Xóa JAR cũ khỏi classpath đang sử dụng để tránh hai phiên bản cùng được nạp.
-8. Biên dịch, chạy kiểm thử và khởi động ứng dụng với cấu hình mới.
-9. Ghi lại thay đổi và lý do trong lịch sử phiên bản của dự án.
+1. Identify the reason for upgrading, such as bug fixes, feature requirements, JDK compatibility, or security patches.
+2. Select a specific version and review its release notes.
+3. Identify transitive dependencies and compatible versions.
+4. Download the binary from a trusted release source.
+5. Verify checksum and license.
+6. Place the new JAR in the proper directory, and update `Path` in `build.xml` and metadata.
+7. Remove the old JAR from the active classpath to prevent two versions from being loaded together.
+8. Compile, run tests, and start the application with the new configuration.
+9. Record the change and rationale in the project's version history.
 
-Không nên giữ cả phiên bản cũ và mới trong cùng FileSet được đưa vào classpath. Hai JAR có thể chứa cùng fully qualified class name; JVM thường dùng lớp được tìm thấy đầu tiên, khiến hành vi phụ thuộc thứ tự classpath và khó chẩn đoán.
+Do not keep both the old and new versions in the same FileSet passed to a classpath. Two JARs may contain the same fully qualified class names; the JVM typically uses the first class found, making behavior dependent on classpath ordering and hard to diagnose.
 
-## 12. Tạo target kiểm tra sự hiện diện của thư viện
+## 12. Creating a Target to Check Library Presence
 
-Ant có task `<available>` để kiểm tra một tệp có tồn tại trước khi chạy target phụ thuộc. Ví dụ:
+Ant provides the `<available>` task to verify whether a file exists before running dependent targets. Example:
 
 ```xml
 <target name="check-libraries">
@@ -341,17 +341,17 @@ Ant có task `<available>` để kiểm tra một tệp có tồn tại trước
 </target>
 
 <target name="compile" depends="check-libraries">
-    <!-- Các task javac được khai báo ở đây. -->
+    <!-- javac tasks are declared here. -->
 </target>
 ```
 
-Target này kiểm tra sự hiện diện của file theo đường dẫn đã chỉ định. Nó không xác minh checksum, license hay tính tương thích của JAR. Nếu cần xác minh nội dung binary, phải bổ sung bước checksum hoặc công cụ kiểm tra phù hợp.
+This target checks for the file's presence at the specified path. It does not verify the JAR's checksum, license, or compatibility. If binary content verification is needed, add a checksum step or appropriate verification tool.
 
-Có thể kiểm tra nhiều file bằng nhiều phần tử `<available>` hoặc tạo một target kiểm tra riêng để lỗi thiếu dependency xuất hiện sớm với thông báo dễ hiểu.
+Multiple files can be checked using multiple `<available>` elements or a dedicated verification target so missing dependency errors surface early with clear messages.
 
-## 13. Một ví dụ buildfile quản lý thư viện thủ công
+## 13. Example Buildfile with Manual Library Management
 
-Ví dụ dưới đây dùng property để pin tên JAR, khai báo compile/runtime path và kiểm tra một dependency trước khi biên dịch:
+The example below uses properties to pin JAR names, declares compile/runtime paths, and checks dependencies before compilation:
 
 ```xml
 <project name="manual-library-demo" default="run" basedir=".">
@@ -408,48 +408,48 @@ Ví dụ dưới đây dùng property để pin tên JAR, khai báo compile/runt
 </project>
 ```
 
-Tệp `dependencies.properties` cần có các khóa tương ứng với tên file thực tế. Ví dụ ở phần trên chỉ minh họa cấu trúc; nếu thay phiên bản JAR, hãy cập nhật tên artifact, phiên bản, checksum, license và dependency bắc cầu cùng lúc.
+The `dependencies.properties` file must contain keys matching the actual filenames. The example above only illustrates the structure; if changing a JAR version, update the artifact name, version, checksum, license, and transitive dependencies together.
 
-## 14. Có nên commit JAR vào repository?
+## 14. Should JARs Be Committed to the Repository?
 
-Việc lưu binary trong Git có ưu điểm là checkout repository đã có dependency và build không cần truy cập mạng. Tuy nhiên, JAR làm repository tăng dung lượng, khó xem diff và cần quy trình cập nhật rõ ràng.
+Storing binaries in Git has the advantage that checking out the repository already includes dependencies and builds do not require network access. However, JARs increase repository size, make diffs hard to review, and require clear update procedures.
 
-Một số dự án lưu thư viện trực tiếp trong `lib`; dự án khác lưu binary trong kho artifact nội bộ và chỉ tải về theo hướng dẫn riêng. Nếu chọn commit JAR:
+Some projects store libraries directly in `lib`; others store binaries in an internal artifact repository and download them according to separate instructions. If choosing to commit JARs:
 
-- Chỉ lưu các binary được phép phân phối theo license.
-- Ghi nguồn gốc, checksum và phiên bản trong repository.
-- Không commit JAR tự build hoặc JAR tải không rõ nguồn.
-- Dùng tên file bất biến theo phiên bản.
-- Xem xét chính sách lưu trữ binary của tổ chức và giới hạn dung lượng repository.
+- Store only binaries whose licenses permit redistribution.
+- Record provenance, checksums, and versions in the repository.
+- Do not commit self-built JARs or JARs downloaded from unknown sources.
+- Use immutable versioned filenames.
+- Consider organizational binary storage policies and repository size limits.
 
-Nếu không commit JAR, cần cung cấp hướng dẫn tải đúng binary và xác minh checksum. Không để build âm thầm phụ thuộc vào một thư mục `lib` cá nhân không được quản lý hoặc không có hướng dẫn tái tạo.
+If JARs are not committed, provide instructions for downloading the exact binaries and verifying checksums. Do not let builds silently rely on an unmanaged personal `lib` directory or lack reproducible setup instructions.
 
-## 15. Lỗi thường gặp và cách xử lý
+## 15. Common Issues and Troubleshooting
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| `javac` báo không tìm thấy package | JAR thiếu khỏi compile classpath hoặc dependency bắc cầu chưa được thêm | Xác định artifact chứa lớp cần thiết và cập nhật Path cùng metadata |
-| Ứng dụng báo `NoClassDefFoundError` | Dependency có khi compile nhưng thiếu lúc runtime | Bổ sung JAR vào runtime classpath và kiểm tra dependency bắc cầu |
-| Chạy nhầm phiên bản thư viện | Nhiều JAR cùng artifact hoặc tên file không thể hiện version | Pin phiên bản trong tên file và loại bản cũ khỏi classpath |
-| Build chạy khác nhau trên hai máy | Một máy có JAR cục bộ không được ghi nhận hoặc classpath quét JAR không kiểm soát | Quản lý JAR và metadata trong repository hoặc cung cấp quy trình tải tái lập |
-| JAR tải về không khớp bản ghi | Binary bị thay thế, tải lỗi hoặc checksum tham chiếu sai | Tải lại từ nguồn tin cậy và xác minh SHA-256 |
-| License của thư viện không rõ | Chỉ lưu JAR mà không lưu metadata phát hành | Kiểm tra artifact/version chính xác và ghi license cùng thông báo cần phân phối |
-| Hai JAR chứa cùng lớp | Có phiên bản trùng hoặc thư viện được đóng gói lặp | Loại bản trùng, kiểm tra thứ tự classpath và dependency bắc cầu |
-| JAR có tên đúng nhưng nội dung không như mong đợi | File bị đổi tên hoặc lấy nhầm artifact | Kiểm tra manifest, danh sách nội dung, module metadata và checksum |
-| Buildfile báo thiếu file dù JAR tồn tại | Đường dẫn tương đối được tính từ project base directory khác dự kiến | Dùng `${basedir}` hoặc property `location` để tạo đường dẫn rõ ràng |
+| `javac` reports missing package | JAR missing from compile classpath or transitive dependency not added | Identify the artifact containing the required class and update Path and metadata |
+| Application throws `NoClassDefFoundError` | Dependency present at compile time but missing at runtime | Add the JAR to the runtime classpath and verify transitive dependencies |
+| Wrong library version runs | Multiple JARs for same artifact or filename lacks version | Pin version in filename and remove old version from classpath |
+| Build behaves differently on two machines | One machine has undocumented local JAR or classpath scans uncontrolled JARs | Manage JARs and metadata in repository or provide a reproducible download process |
+| Downloaded JAR does not match record | Binary replaced, corrupted download, or wrong reference checksum | Re-download from a trusted source and verify SHA-256 |
+| Library license is unknown | Only JAR saved without release metadata | Verify exact artifact/version and record license and required distribution notices |
+| Two JARs contain the same class | Duplicate versions or shaded/repackaged library | Remove duplicates, inspect classpath order and transitive dependencies |
+| JAR has right name but unexpected contents | File renamed or wrong artifact retrieved | Inspect manifest, archive listing, module metadata, and checksum |
+| Buildfile reports missing file even though JAR exists | Relative path resolved from unexpected project base directory | Use `${basedir}` or `location` property to construct explicit paths |
 
-## 16. Checklist quản lý thủ công thư viện
+## 16. Manual Library Management Checklist
 
-- [ ] Mỗi JAR có tên artifact và phiên bản cụ thể.
-- [ ] Đã xác định group/artifact/version và nhà phát hành.
-- [ ] Đã ghi nguồn tải chính thức hoặc repository tin cậy.
-- [ ] Đã xác minh và lưu SHA-256 của binary.
-- [ ] Đã ghi license và các thông báo cần giữ khi phân phối.
-- [ ] Đã ghi dependency bắc cầu và phạm vi compile/runtime/test.
-- [ ] `build.xml` khai báo classpath rõ ràng bằng `Path`, `pathelement` hoặc FileSet có phạm vi kiểm soát.
-- [ ] Không có nhiều phiên bản của cùng artifact trong classpath đang dùng.
-- [ ] Có hướng dẫn tái tạo thư mục `lib` khi checkout trên máy mới.
-- [ ] Mọi nâng cấp đều cập nhật binary, buildfile và metadata trong cùng một thay đổi.
-- [ ] Đã kiểm tra biên dịch, kiểm thử và chạy ứng dụng sau khi thay đổi dependency.
+- [ ] Each JAR has a specific artifact name and version.
+- [ ] Group/artifact/version and publisher have been identified.
+- [ ] Official download source or trusted repository has been recorded.
+- [ ] Binary SHA-256 has been verified and saved.
+- [ ] License and notices required for distribution have been recorded.
+- [ ] Transitive dependencies and compile/runtime/test scopes have been documented.
+- [ ] `build.xml` declares classpaths explicitly using `Path`, `pathelement`, or controlled FileSets.
+- [ ] No multiple versions of the same artifact exist on active classpaths.
+- [ ] Instructions exist to recreate the `lib` directory on a fresh checkout.
+- [ ] Every upgrade updates the binary, buildfile, and metadata in the same change.
+- [ ] Compilation, tests, and application startup have been verified after dependency changes.
 
-Quản lý thư viện thủ công trong `lib` phù hợp với dự án nhỏ hoặc môi trường build cần giữ dependency tại chỗ. Để cách làm này đáng tin cậy, hãy pin phiên bản, khai báo classpath có chủ đích, ghi nguồn gốc và license, lưu checksum, quản lý dependency bắc cầu và cập nhật mọi metadata cùng với binary tương ứng.
+Manual library management in `lib` suits small projects or build environments where dependencies must be kept locally. To keep this approach reliable, pin versions, declare classpaths intentionally, record provenance and licenses, store checksums, manage transitive dependencies, and update all metadata alongside the corresponding binaries.

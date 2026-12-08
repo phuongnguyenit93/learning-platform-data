@@ -1,20 +1,20 @@
-# Ghép hoặc cập nhật manifest bằng task `manifest`
+# Merging or Updating a Manifest with the `manifest` Task
 
-Manifest là tệp metadata nằm bên trong gói JAR, thường có đường dẫn `META-INF/MANIFEST.MF`. Nó mô tả thông tin về JAR như phiên bản manifest, lớp khởi chạy, classpath runtime, phiên bản sản phẩm, nhà cung cấp hoặc metadata riêng của từng package. Apache Ant cung cấp task `<manifest>` để tạo, ghép hoặc cập nhật một manifest độc lập; task đóng gói như `<jar>` cũng hỗ trợ phần tử `<manifest>` lồng để ghi metadata trực tiếp vào JAR.
+The manifest is a metadata file inside a JAR package, typically at `META-INF/MANIFEST.MF`. It describes information about the JAR such as the manifest version, main launch class, runtime classpath, product version, vendor, or per-package metadata. Apache Ant provides the `<manifest>` task to create, merge, or update a standalone manifest; packaging tasks such as `<jar>` also support a nested `<manifest>` element to write metadata directly into the JAR.
 
-Khi build cần duy trì một manifest đã có, task `manifest` cho phép thêm hoặc thay đổi các thuộc tính mà không phải tự đọc rồi ghi lại toàn bộ tệp bằng script. Chế độ `update` giữ những mục hiện có và cập nhật các mục được khai báo; chế độ `replace` tạo nội dung mới từ cấu hình hiện tại. Hiểu rõ hai chế độ này giúp tránh vô tình xóa metadata đang được công cụ phát hành hoặc ứng dụng sử dụng.
+When a build needs to maintain an existing manifest, the `manifest` task lets you add or modify attributes without manually reading and rewriting the entire file via scripts. The `update` mode preserves existing entries and updates declared ones; the `replace` mode generates new content from the current configuration. Understanding both modes helps avoid accidentally erasing metadata relied upon by release tools or the application.
 
-## 1. Manifest trong gói JAR
+## 1. The Manifest Inside a JAR Package
 
-Manifest là tệp văn bản theo định dạng Java Manifest. Trong một JAR, vị trí chuẩn là:
+A manifest is a text file in Java Manifest format. Inside a JAR, the standard location is:
 
 ```text
 META-INF/MANIFEST.MF
 ```
 
-Manifest gồm các header dạng `Tên: Giá trị`, được nhóm thành phần chính (main section) và có thể có các section riêng cho từng entry trong JAR.
+A manifest consists of headers in `Name: Value` format, grouped into a main section with optional per-entry sections inside the JAR.
 
-Ví dụ đơn giản:
+Simple example:
 
 ```text
 Manifest-Version: 1.0
@@ -23,29 +23,29 @@ Implementation-Title: Inventory Application
 Implementation-Version: 2.4.0
 ```
 
-Các header thường gặp:
+Common headers:
 
-| Header | Mục đích |
+| Header | Purpose |
 |---|---|
-| `Manifest-Version` | Phiên bản định dạng manifest; thường là `1.0` |
-| `Main-Class` | Tên đầy đủ của lớp có phương thức `public static void main(String[] args)` để chạy JAR bằng `java -jar` |
-| `Class-Path` | Danh sách URL/đường dẫn tương đối đến thư viện phụ thuộc mà launcher dùng khi chạy JAR |
-| `Implementation-Title` | Tên sản phẩm hoặc thành phần được đóng gói |
-| `Implementation-Version` | Phiên bản triển khai của sản phẩm |
-| `Implementation-Vendor` | Nhà cung cấp hoặc tổ chức phát hành |
-| `Specification-Title` | Tên đặc tả mà package hoặc sản phẩm tuân theo |
-| `Specification-Version` | Phiên bản đặc tả |
-| `Created-By` | Công cụ hoặc môi trường tạo manifest; Ant/JDK có thể tự bổ sung tùy cách đóng gói |
+| `Manifest-Version` | Manifest format version; usually `1.0` |
+| `Main-Class` | Fully qualified name of the class with `public static void main(String[] args)` to run the JAR via `java -jar` |
+| `Class-Path` | List of relative URLs/paths to dependent libraries used by the launcher when running the JAR |
+| `Implementation-Title` | Name of the packaged product or component |
+| `Implementation-Version` | Implementation version of the product |
+| `Implementation-Vendor` | Vendor or publishing organization |
+| `Specification-Title` | Name of the specification to which the package or product conforms |
+| `Specification-Version` | Specification version |
+| `Created-By` | Tool or environment that created the manifest; Ant/JDK may add this automatically depending on packaging |
 
-Tên header không phân biệt chữ hoa và chữ thường theo định dạng manifest, nhưng nên giữ cách viết chuẩn để dễ đọc và tương thích với công cụ khác. Giá trị được ghi sau dấu hai chấm và một dấu cách.
+Header names are case-insensitive according to the manifest format, though standard capitalization should be maintained for readability and tool compatibility. Values follow a colon and a single space.
 
-### 1.1. Main section và named section
+### 1.1. Main Section and Named Sections
 
-Main section nằm ở đầu manifest. Các header như `Manifest-Version`, `Main-Class` và `Class-Path` thường thuộc phần này.
+The main section appears at the top of the manifest. Headers such as `Manifest-Version`, `Main-Class`, and `Class-Path` normally belong here.
 
-Sau main section, manifest có thể chứa các section riêng. Mỗi section bắt đầu bằng header `Name`, chỉ định tên entry hoặc đường dẫn trong JAR, sau đó là các header áp dụng cho entry đó.
+After the main section, a manifest may contain individual sections. Each section begins with a `Name` header identifying an entry or path in the JAR, followed by headers applying to that entry.
 
-Ví dụ:
+Example:
 
 ```text
 Manifest-Version: 1.0
@@ -56,15 +56,15 @@ Specification-Title: Inventory API
 Specification-Version: 2.0
 ```
 
-Trong ví dụ, `Main-Class` thuộc main section; `Specification-Title` và `Specification-Version` thuộc section dành cho package `com/example/app/`.
+In this example, `Main-Class` belongs to the main section; `Specification-Title` and `Specification-Version` belong to the section for package `com/example/app/`.
 
-Trong Ant, named section được biểu diễn bằng phần tử `<section name="...">` và các `<attribute>` lồng bên trong.
+In Ant, a named section is represented by `<section name="...">` with nested `<attribute>` elements inside.
 
-## 2. Tạo manifest bằng task `manifest`
+## 2. Creating a Manifest with the `manifest` Task
 
-Task `<manifest>` tạo tệp manifest tại đường dẫn được chỉ định bởi thuộc tính `file`. Các header được khai báo bằng nested `<attribute>`, còn metadata theo từng entry được khai báo bằng `<section>`.
+The `<manifest>` task creates a manifest file at the path specified by the `file` attribute. Headers are declared using nested `<attribute>` elements, while per-entry metadata is declared with `<section>`.
 
-Ví dụ tạo manifest cho ứng dụng:
+Example creating a manifest for an application:
 
 ```xml
 <target name="create-manifest">
@@ -83,26 +83,26 @@ Ví dụ tạo manifest cho ứng dụng:
 </target>
 ```
 
-Khi target chạy, Ant ghi manifest vào `build/MANIFEST.MF`. Phần tử `<attribute>` ở cấp trực tiếp thuộc main section. Các attribute nằm trong `<section>` thuộc section tương ứng.
+When the target runs, Ant writes the manifest to `build/MANIFEST.MF`. Direct `<attribute>` elements belong to the main section. Attributes inside `<section>` belong to that section.
 
-Thuộc tính `file` là đường dẫn tệp manifest được tạo hoặc cập nhật. Nên đặt tệp trung gian dưới thư mục build để có thể tái tạo từ cấu hình và xóa bằng target `clean`.
+The `file` attribute specifies the path of the manifest file to create or update. Intermediate files should be placed under the build directory so they can be regenerated from configuration and deleted by the `clean` target.
 
-### 2.1. Thuộc tính `mode`
+### 2.1. The `mode` Attribute
 
-Task `manifest` hỗ trợ hai chế độ chính:
+The `manifest` task supports two primary modes:
 
-| `mode` | Hành vi |
+| `mode` | Behavior |
 |---|---|
-| `update` | Ghép các header và section được khai báo với nội dung manifest hiện có; header được khai báo lại sẽ nhận giá trị cập nhật, còn các mục khác được giữ lại |
-| `replace` | Thay nội dung manifest đích bằng nội dung được mô tả trong task; các mục cũ không được khai báo lại sẽ bị loại bỏ |
+| `update` | Merges declared headers and sections with existing manifest contents; redeclared headers receive updated values, while other entries are retained |
+| `replace` | Replaces target manifest contents with the content described in the task; old entries not redeclared are removed |
 
-Nếu không chỉ định `mode`, task sử dụng chế độ cập nhật theo mặc định. Dù vậy, nên ghi `mode` tường minh trong build file khi hành vi ghi manifest ảnh hưởng đến quy trình phát hành.
+If `mode` is omitted, the task uses update mode by default. Even so, specify `mode` explicitly in the build file whenever manifest writing behavior affects the release pipeline.
 
-Chọn `update` khi manifest được chia sẻ giữa nhiều bước và mỗi bước chỉ bổ sung một nhóm metadata. Chọn `replace` khi build muốn tạo manifest chuẩn từ một nguồn cấu hình có kiểm soát và không muốn giữ những header cũ.
+Choose `update` when a manifest is shared across multiple steps and each step adds only one group of metadata. Choose `replace` when the build wants to generate a clean manifest from a controlled configuration source without keeping stale headers.
 
-### 2.2. Cập nhật một header hiện có
+### 2.2. Updating an Existing Header
 
-Giả sử manifest hiện tại có:
+Suppose the current manifest contains:
 
 ```text
 Manifest-Version: 1.0
@@ -110,7 +110,7 @@ Main-Class: com.example.legacy.Main
 Implementation-Version: 1.0.0
 ```
 
-Task sau cập nhật lớp khởi chạy và phiên bản:
+The following task updates the main class and version:
 
 ```xml
 <manifest file="build/MANIFEST.MF" mode="update">
@@ -119,13 +119,13 @@ Task sau cập nhật lớp khởi chạy và phiên bản:
 </manifest>
 ```
 
-Manifest sau cập nhật giữ `Manifest-Version`, thay giá trị `Main-Class` và `Implementation-Version` theo cấu hình mới. Các header khác không được task đề cập vẫn được giữ trong chế độ update.
+After updating, the manifest preserves `Manifest-Version` and replaces `Main-Class` and `Implementation-Version` with the new values. Other headers not mentioned in the task are retained in update mode.
 
-Nếu chạy cùng cấu hình với `mode="replace"`, chỉ những mục do task tạo ra sẽ còn trong manifest mới (cùng các header mặc định mà Ant tạo theo quy tắc của nó). Vì vậy, không dùng replace chỉ để đổi một giá trị nếu cần giữ metadata khác.
+If the same configuration is run with `mode="replace"`, only the entries generated by the task remain in the new manifest (along with default headers Ant inserts per its rules). Therefore, do not use `replace` just to change one value if you need to keep other metadata.
 
-### 2.3. Thêm một section mới
+### 2.3. Adding a New Section
 
-Có thể thêm section cho package hoặc entry cụ thể:
+You can add a section for a specific package or entry:
 
 ```xml
 <manifest file="build/MANIFEST.MF" mode="update">
@@ -136,15 +136,15 @@ Có thể thêm section cho package hoặc entry cụ thể:
 </manifest>
 ```
 
-Nếu section đã tồn tại, các header được khai báo có thể được cập nhật trong section đó; những header khác được giữ theo quy tắc merge của manifest. Nếu section chưa tồn tại, Ant thêm section mới.
+If the section already exists, declared headers can be updated within that section; other headers are preserved according to manifest merge rules. If the section does not yet exist, Ant appends a new section.
 
-Tên section cần khớp với tên entry hoặc đường dẫn mà metadata áp dụng. Với package Java, tên thường dùng dấu `/` và có dấu `/` ở cuối, ví dụ `com/example/model/`.
+Section names must match the entry name or path to which the metadata applies. For Java packages, names typically use `/` and end with a trailing `/`, such as `com/example/model/`.
 
-## 3. Ghép manifest có sẵn với metadata mới
+## 3. Merging an Existing Manifest with New Metadata
 
-Một dự án có thể duy trì manifest cơ sở trong source control rồi bổ sung phiên bản hoặc thông tin build ở thời điểm đóng gói. Task `manifest` cho phép chỉ định tệp hiện có bằng thuộc tính `file`, sau đó khai báo các header cần thêm hoặc cập nhật.
+A project may maintain a base manifest in source control and supplement it with version or build information at packaging time. The `manifest` task lets you specify an existing file via the `file` attribute and then declare headers to add or update.
 
-Ví dụ tệp cơ sở `src/main/manifest/MANIFEST.MF`:
+Example base file `src/main/manifest/MANIFEST.MF`:
 
 ```text
 Manifest-Version: 1.0
@@ -152,7 +152,7 @@ Main-Class: com.example.app.Main
 Implementation-Title: Inventory Application
 ```
 
-Target sau đọc tệp đó và cập nhật phiên bản build:
+The following target reads that file and updates the build version:
 
 ```xml
 <property name="app.version" value="2.4.0"/>
@@ -166,9 +166,9 @@ Target sau đọc tệp đó và cập nhật phiên bản build:
 </target>
 ```
 
-Để merge một manifest cơ sở vào tệp đích, dùng task `manifest` với `file` trỏ đến tệp sẽ được tạo/cập nhật và phần tử `<manifest>` có thể nhận dữ liệu từ tệp manifest có sẵn theo cấu hình task của Ant. Một cách rõ ràng, dễ kiểm soát là dùng manifest cơ sở làm tệp đích làm việc trước, sau đó cập nhật trực tiếp nó; nếu muốn giữ source manifest bất biến, hãy sao chép nó vào thư mục build trước khi gọi task.
+To merge a base manifest into a target file, use the `manifest` task with `file` pointing to the file to be created/updated, and `<manifest>` can receive data from an existing manifest file per Ant task configuration. A clear, controllable pattern is to copy the base manifest into a working file first and update that copy; if you want to keep the source manifest immutable, copy it into the build directory before invoking the task.
 
-Ví dụ giữ source manifest nguyên trạng:
+Example preserving the original source manifest:
 
 ```xml
 <target name="prepare-manifest">
@@ -183,11 +183,11 @@ Ví dụ giữ source manifest nguyên trạng:
 </target>
 ```
 
-Cách này tạo bản làm việc trong `build/`, sau đó bổ sung các header do build quản lý. Mỗi lần chạy, nếu target copy lại tệp gốc trước khi update, các giá trị từ lần build trước sẽ không bị giữ lại ngoài ý muốn.
+This creates a working copy in `build/` and then adds build-managed headers. Each time the target runs, if it copies the original file again before updating, values from previous builds will not linger unintentionally.
 
-## 4. Cập nhật manifest trực tiếp khi đóng gói JAR
+## 4. Updating the Manifest Directly During JAR Packaging
 
-Nếu chỉ cần manifest cho một JAR cụ thể, thường không cần tạo tệp manifest trung gian. Task `<jar>` hỗ trợ nested `<manifest>` để khai báo header trực tiếp:
+If a manifest is only needed for one specific JAR, creating an intermediate manifest file is often unnecessary. The `<jar>` task supports a nested `<manifest>` to declare headers directly:
 
 ```xml
 <target name="package">
@@ -202,11 +202,11 @@ Nếu chỉ cần manifest cho một JAR cụ thể, thường không cần tạ
 </target>
 ```
 
-Ant tạo `META-INF/MANIFEST.MF` bên trong JAR và ghi các thuộc tính đã khai báo. `Manifest-Version` thường được Ant thêm nếu chưa có. Cách lồng này phù hợp khi metadata chỉ được sử dụng trong một artifact và không cần chia sẻ manifest thành tệp độc lập.
+Ant creates `META-INF/MANIFEST.MF` inside the JAR and writes the declared attributes. `Manifest-Version` is normally added by Ant if missing. Nesting is suitable when metadata is used by a single artifact and does not need to be shared as a standalone file.
 
-### 4.1. Dùng tệp manifest bên ngoài với task `jar`
+### 4.1. Using an External Manifest File with the `jar` Task
 
-Nếu đã tạo hoặc cập nhật manifest bằng task `manifest`, truyền tệp đó cho task `<jar>` qua thuộc tính `manifest`:
+If you have already created or updated a manifest with the `manifest` task, pass that file to `<jar>` via the `manifest` attribute:
 
 ```xml
 <target name="package" depends="prepare-manifest">
@@ -216,11 +216,11 @@ Nếu đã tạo hoặc cập nhật manifest bằng task `manifest`, truyền t
 </target>
 ```
 
-Task `<jar>` đọc manifest đã chuẩn bị và đưa nó vào vị trí chuẩn bên trong archive. Cách này hữu ích khi cùng một manifest cần được kiểm tra, tái sử dụng hoặc chuyển cho nhiều bước đóng gói.
+The `<jar>` task reads the prepared manifest and places it at the standard location inside the archive. This is useful when the same manifest needs to be inspected, reused, or passed across multiple packaging steps.
 
-### 4.2. Kết hợp manifest ngoài và nested manifest
+### 4.2. Combining an External Manifest and a Nested Manifest
 
-Task `<jar>` có thể nhận manifest từ tệp bên ngoài và các thuộc tính bổ sung qua nested `<manifest>`. Điều này cho phép dùng tệp cơ sở, sau đó bổ sung metadata chỉ dành cho artifact hiện tại:
+The `<jar>` task can accept both an external manifest file and additional attributes via a nested `<manifest>`. This lets you use a base file and supplement metadata specific to the current artifact:
 
 ```xml
 <jar destfile="build/dist/inventory-cli.jar"
@@ -233,17 +233,17 @@ Task `<jar>` có thể nhận manifest từ tệp bên ngoài và các thuộc t
 </jar>
 ```
 
-Khi cùng một header xuất hiện ở nhiều nguồn, giá trị cuối cùng phụ thuộc quy tắc merge của Ant và thứ tự xử lý manifest. Để tránh cấu hình khó hiểu, hãy chỉ định mỗi header ở một nơi nếu không thật sự cần ghi đè. Khi cần xác định chính xác kết quả, tạo manifest cuối cùng bằng task `manifest` rồi truyền một tệp duy nhất vào `<jar>`.
+When the same header appears in multiple sources, the final value depends on Ant's merge rules and manifest processing order. To avoid confusing configurations, specify each header in only one place unless an override is truly intended. When you need exact control over the result, build the final manifest with the `manifest` task and pass a single file into `<jar>`.
 
-## 5. Dùng `Main-Class` để tạo executable JAR
+## 5. Using `Main-Class` to Create an Executable JAR
 
-Header `Main-Class` cho biết lớp Java có phương thức `main` mà Java launcher cần gọi khi chạy:
+The `Main-Class` header identifies the Java class whose `main` method the Java launcher invokes when running:
 
 ```bash
 java -jar build/dist/inventory.jar
 ```
 
-Ví dụ build file:
+Build file example:
 
 ```xml
 <jar destfile="build/dist/inventory.jar"
@@ -254,15 +254,15 @@ Ví dụ build file:
 </jar>
 ```
 
-Giá trị `Main-Class` là tên đầy đủ của lớp, gồm package, dùng dấu chấm phân tách package và tên lớp. Không thêm phần mở rộng `.class` và không viết đường dẫn dạng `com/example/app/Main.class`.
+The `Main-Class` value is the fully qualified class name, including package, using dots to separate package segments and class name. Do not append `.class` and do not write paths like `com/example/app/Main.class`.
 
-Lớp đó phải tồn tại trong JAR hoặc trên classpath runtime mà launcher có thể tìm thấy. Nếu thiếu lớp hoặc sai tên, lệnh `java -jar` sẽ báo không tìm thấy main class hoặc không thể khởi chạy.
+That class must exist inside the JAR or on the runtime classpath searchable by the launcher. If the class is missing or misspelled, `java -jar` reports that the main class could not be found or fails to start.
 
-## 6. Khai báo thư viện runtime bằng `Class-Path`
+## 6. Declaring Runtime Libraries with `Class-Path`
 
-Executable JAR có thể cần thư viện phụ thuộc nằm bên ngoài. Header `Class-Path` khai báo danh sách URL tương đối đến các thư viện đó.
+An executable JAR may require external dependent libraries. The `Class-Path` header declares a list of relative URLs pointing to those libraries.
 
-Ví dụ cấu trúc phân phối:
+Example distribution structure:
 
 ```text
 dist/
@@ -272,7 +272,7 @@ dist/
     └── slf4j-api-2.0.12.jar
 ```
 
-Manifest của `inventory.jar`:
+Manifest of `inventory.jar`:
 
 ```text
 Manifest-Version: 1.0
@@ -280,7 +280,7 @@ Main-Class: com.example.app.Main
 Class-Path: lib/commons-lang3-3.14.0.jar lib/slf4j-api-2.0.12.jar
 ```
 
-Khai báo trong Ant:
+Declaration in Ant:
 
 ```xml
 <jar destfile="build/dist/inventory.jar"
@@ -293,24 +293,24 @@ Khai báo trong Ant:
 </jar>
 ```
 
-Các mục trong `Class-Path` được phân tách bằng khoảng trắng, không phải dấu `:` hoặc `;` như classpath trên command line. Đường dẫn được phân giải tương đối với vị trí JAR chứa manifest. Vì vậy, nếu JAR nằm trong `dist/`, `lib/example.jar` trỏ đến `dist/lib/example.jar`.
+Entries in `Class-Path` are separated by spaces, not by `:` or `;` as on a command-line classpath. Paths are resolved relative to the location of the JAR containing the manifest. Thus, if the JAR resides in `dist/`, `lib/example.jar` points to `dist/lib/example.jar`.
 
-Không ghi đường dẫn tuyệt đối của máy phát triển vào `Class-Path`, vì JAR sẽ không chạy trên máy khác có cấu trúc thư mục khác. Hãy thiết kế cấu trúc phân phối và giá trị tương đối nhất quán.
+Do not record absolute paths from a developer machine in `Class-Path`, because the JAR will fail on other machines with different directory layouts. Design a consistent distribution layout and relative values.
 
-### 6.1. Không nhầm `Class-Path` với classpath biên dịch
+### 6.1. Do Not Confuse `Class-Path` with the Compile Classpath
 
-Header `Class-Path` trong manifest phục vụ việc tìm thư viện khi chạy executable JAR. Nó không thay thế nested `<classpath>` của `<javac>` trong build file.
+The `Class-Path` header in the manifest serves library lookup when running an executable JAR. It does not replace the nested `<classpath>` of `<javac>` in the build file.
 
-Một build thường có hai cấu hình riêng:
+A build typically maintains two separate configurations:
 
-- Compile classpath: thư viện cần cho compiler, được truyền qua `<javac><classpath>`.
-- Runtime classpath: thư viện cần khi ứng dụng chạy, có thể được đưa vào manifest `Class-Path`, đóng gói cùng distribution hoặc cung cấp bằng script khởi chạy.
+- Compile classpath: libraries needed by the compiler, passed via `<javac><classpath>`.
+- Runtime classpath: libraries needed when running the application, provided via manifest `Class-Path`, packaged with the distribution, or supplied by a launch script.
 
-Không phải mọi thư viện compile đều cần xuất hiện trong runtime manifest. Hãy chỉ đưa các dependency cần khi chạy ứng dụng.
+Not every compile-time library needs to appear in the runtime manifest. Include only dependencies required when the application runs.
 
-## 7. Cập nhật manifest theo phiên bản build
+## 7. Updating the Manifest by Build Version
 
-Các giá trị manifest thường thay đổi theo phiên bản, số build, commit hoặc môi trường phát hành. Hãy đưa chúng thành Ant property để không phải sửa thủ công mỗi lần phát hành.
+Manifest values often change by version, build number, commit, or release environment. Parameterize them as Ant properties to avoid manual edits for every release.
 
 ```xml
 <property name="app.name" value="inventory"/>
@@ -329,19 +329,19 @@ Các giá trị manifest thường thay đổi theo phiên bản, số build, co
 </target>
 ```
 
-Giá trị `build.profile` cần được khai báo hoặc truyền từ dòng lệnh trước khi target chạy. Ví dụ:
+`build.profile` must be declared or passed on the command line before the target executes. Example:
 
 ```bash
 ant -Dapp.version=2.4.1 -Dbuild.profile=release package
 ```
 
-Ant property có quy tắc first definition wins. Nếu build file đã khai báo `app.version` trước đó, giá trị truyền bằng `-D` được ưu tiên theo cơ chế user property; nhưng một property được thiết lập sớm từ nguồn khác có thể ảnh hưởng đến giá trị được mở rộng. Hãy tổ chức các property đầu vào nhất quán và tránh khai báo lại cùng một tên với kỳ vọng nó sẽ tự ghi đè.
+Ant properties follow the "first definition wins" rule. While `-D` arguments take precedence as user properties, a property set earlier from another source can affect expanded values. Organize input properties consistently and avoid redeclaring the same name expecting it to overwrite.
 
-Không đưa password, token, private key hoặc thông tin xác thực vào manifest. Manifest nằm trong JAR và thường được phát hành công khai cùng artifact.
+Do not place passwords, tokens, private keys, or credentials into the manifest. The manifest lives inside the JAR and is typically distributed publicly with the artifact.
 
-## 8. Thêm metadata theo package bằng section
+## 8. Adding Package-Level Metadata Using Sections
 
-Một manifest có thể chứa metadata theo package thay vì đặt mọi header ở main section:
+A manifest can contain per-package metadata instead of placing every header in the main section:
 
 ```xml
 <manifest file="build/MANIFEST.MF" mode="replace">
@@ -361,23 +361,23 @@ Một manifest có thể chứa metadata theo package thay vì đặt mọi head
 </manifest>
 ```
 
-Các header trong section áp dụng cho entry được đặt tên trong header `Name` của section. Điều này hữu ích khi một JAR chứa nhiều package có metadata đặc tả hoặc triển khai khác nhau.
+Headers in a section apply to the entry named in the section's `Name` header. This is useful when a JAR contains multiple packages with different specification or implementation metadata.
 
-Không đặt `Main-Class` trong section của package nếu mục đích là khai báo lớp khởi chạy cho toàn bộ JAR. Header khởi chạy phải nằm ở main section.
+Do not place `Main-Class` inside a package section if the intent is to declare the entry-point class for the whole JAR. Launch headers must reside in the main section.
 
-## 9. Ghép manifest từ các JAR phụ thuộc
+## 9. Merging Manifests from Dependent JARs
 
-Khi tạo một JAR tổng hợp từ nhiều JAR đầu vào, mỗi JAR có thể chứa manifest riêng. Task `<jar>` có thuộc tính `filesetmanifest` để điều khiển cách xử lý manifest lấy từ các JAR trong nested fileset.
+When creating a combined JAR from multiple input JARs, each JAR may carry its own manifest. The `<jar>` task provides the `filesetmanifest` attribute to control how manifests from JARs in nested filesets are handled.
 
-Các giá trị thường dùng:
+Commonly used values:
 
-| Giá trị | Hành vi |
+| Value | Behavior |
 |---|---|
-| `skip` | Bỏ qua manifest của các JAR được đưa vào bằng fileset; đây là mặc định thông thường |
-| `merge` | Ghép manifest của các JAR đầu vào vào manifest của JAR kết quả, gồm cả main attributes theo quy tắc merge |
-| `mergewithoutmain` | Ghép các section của manifest đầu vào nhưng bỏ qua main section của chúng |
+| `skip` | Ignores manifests of JARs included via filesets; this is the normal default |
+| `merge` | Merges manifests from input JARs into the resulting JAR's manifest, including main attributes per merge rules |
+| `mergewithoutmain` | Merges sections of input manifests while ignoring their main sections |
 
-Ví dụ:
+Example:
 
 ```xml
 <jar destfile="build/dist/combined.jar"
@@ -395,41 +395,41 @@ Ví dụ:
 </jar>
 ```
 
-Ví dụ này minh họa việc lấy nội dung từ nhiều archive. Khi merge manifest từ dependency, cần xem xét các header có thể xung đột hoặc không phù hợp với JAR tổng hợp, chẳng hạn `Main-Class`, `Class-Path`, `Signature-Version` hoặc metadata đặc thù của artifact gốc.
+This example illustrates pulling contents from multiple archives. When merging manifests from dependencies, inspect headers that could conflict or become inappropriate for the combined JAR, such as `Main-Class`, `Class-Path`, `Signature-Version`, or metadata specific to the original artifacts.
 
-Đặc biệt, không nên sao chép tùy tiện các tệp chữ ký như `.SF`, `.RSA`, `.DSA` hoặc `.EC` từ JAR phụ thuộc vào một JAR đã được sửa nội dung. Chữ ký của archive gốc không còn xác nhận tính toàn vẹn của JAR tổng hợp. Nếu tạo một archive mới, cần xác định quy trình ký lại phù hợp sau khi hoàn tất đóng gói.
+In particular, do not blindly copy signature files such as `.SF`, `.RSA`, `.DSA`, or `.EC` from dependent JARs into a modified JAR. The original archive signatures no longer validate the integrity of the combined JAR. If producing a new archive, define an appropriate re-signing step after packaging completes.
 
-## 10. Quy tắc định dạng manifest cần lưu ý
+## 10. Manifest Formatting Rules to Note
 
-Manifest không phải tệp properties thông thường. Nó có quy tắc riêng về header, section, dòng trống và xuống dòng.
+A manifest is not a standard properties file. It has strict rules regarding headers, sections, blank lines, and line wrapping.
 
-### 10.1. Header và dấu phân cách
+### 10.1. Headers and Separators
 
-Mỗi header có dạng:
+Each header takes the form:
 
 ```text
 Header-Name: Header value
 ```
 
-Tên header không được chứa dấu hai chấm. Giá trị được đặt sau dấu hai chấm và một dấu cách. Không thêm dấu nháy quanh giá trị nếu chúng không phải một phần dữ liệu mong muốn.
+Header names cannot contain colons. Values follow a colon and a single space. Do not wrap values in quotes unless quotes are actually part of the intended data.
 
-### 10.2. Giới hạn độ dài dòng
+### 10.2. Line Length Limits
 
-Định dạng manifest quy định giới hạn độ dài dòng theo byte; dòng dài được chia thành nhiều dòng vật lý và dòng tiếp theo bắt đầu bằng một dấu cách để biểu thị phần nối tiếp. Ant tự xử lý việc ghi manifest qua task của nó, vì vậy nên khai báo giá trị đầy đủ trong `<attribute>` thay vì tự cắt dòng bằng tay.
+The manifest specification enforces a byte-based line length limit; long lines are split across multiple physical lines, with each continuation line starting with a single space. Ant handles manifest formatting via its tasks, so declare full values inside `<attribute>` rather than breaking lines manually.
 
-Khi đọc manifest bằng công cụ khác, cần hiểu quy tắc continuation line để ghép lại giá trị header chính xác. Không coi dấu cách ở đầu dòng tiếp theo là một phần mới của tên header.
+When parsing manifests with other tools, understand continuation-line rules to reassemble header values properly. Do not treat a leading space on the next line as the start of a new header name.
 
-### 10.3. Dòng trống phân tách section
+### 10.3. Blank Lines Separating Sections
 
-Main section và các named section được phân tách bằng dòng trống. Một section có header `Name` để chỉ entry tương ứng. Khi dùng `<section>` trong Ant, task tự tạo cấu trúc cần thiết.
+The main section and named sections are separated by blank lines. A section uses a `Name` header to indicate its target entry. When using `<section>` in Ant, the task generates the required structure automatically.
 
 ### 10.4. Encoding
 
-Manifest hiện đại sử dụng UTF-8 theo định dạng JAR. Nếu đọc tệp manifest có nguồn gốc từ công cụ cũ hoặc encoding khác, hãy kiểm tra thuộc tính encoding mà task Ant cung cấp và bảo đảm dữ liệu được chuyển đổi đúng. Tránh lưu ký tự không ASCII bằng encoding không khớp với cách công cụ đọc manifest.
+Modern manifests use UTF-8 under the JAR specification. When reading a manifest produced by older tools or a different encoding, check the encoding attributes offered by Ant tasks and ensure data is converted properly. Avoid storing non-ASCII characters in an encoding that mismatches how tools read the manifest.
 
-## 11. Tạo JAR và cập nhật manifest trong một quy trình
+## 11. Creating a JAR and Updating the Manifest in One Workflow
 
-Ví dụ sau cho thấy cách tạo manifest độc lập rồi dùng nó để đóng gói JAR:
+The following example shows how to generate a standalone manifest and then use it to package a JAR:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -469,72 +469,72 @@ Ví dụ sau cho thấy cách tạo manifest độc lập rồi dùng nó để 
 </project>
 ```
 
-Target `prepare-manifest` tạo manifest mới từ cấu hình hiện tại. Target `package` phụ thuộc vào target này, sau đó truyền tệp manifest cho `<jar>`. Thư mục `classes.dir` cần chứa các lớp đã biên dịch, bao gồm `com/example/app/Main.class`; ví dụ tập trung vào bước manifest và đóng gói nên không trình bày lại target compile.
+The `prepare-manifest` target generates a fresh manifest from the current configuration. The `package` target depends on it and passes the manifest file to `<jar>`. The `classes.dir` directory must contain the compiled classes, including `com/example/app/Main.class`; this example focuses on the manifest and packaging steps and omits the compile target.
 
-Nếu muốn giữ một manifest cơ sở được quản lý trong source control, hãy copy tệp đó vào `${build.dir}` trước rồi gọi task `<manifest mode="update">` để bổ sung giá trị build. Nếu muốn manifest phát hành luôn được tạo hoàn toàn từ cấu hình build, dùng `mode="replace"` như ví dụ.
+If you want to preserve a base manifest tracked in source control, copy that file into `${build.dir}` first and then invoke `<manifest mode="update">` to supplement build values. If you want the release manifest generated entirely from build configuration, use `mode="replace"` as shown.
 
-## 12. Kiểm tra manifest sau khi đóng gói
+## 12. Inspecting the Manifest After Packaging
 
-Sau khi tạo JAR, có thể xem nội dung manifest bằng lệnh `jar` của JDK:
+After building the JAR, you can inspect manifest contents using the JDK `jar` command:
 
 ```bash
 jar --list --file build/dist/inventory.jar
 ```
 
-Lệnh trên liệt kê các entry, trong đó cần có `META-INF/MANIFEST.MF`. Để đọc manifest, có thể dùng `unzip`:
+This lists entries, which should include `META-INF/MANIFEST.MF`. To read the manifest, you can use `unzip`:
 
 ```bash
 unzip -p build/dist/inventory.jar META-INF/MANIFEST.MF
 ```
 
-Hoặc dùng một công cụ JDK/ZIP phù hợp trên hệ điều hành. Kiểm tra các điểm quan trọng:
+Or use another appropriate JDK/ZIP tool on your OS. Verify the critical points:
 
-- `Main-Class` có đúng tên đầy đủ và lớp đó có trong JAR không?
-- `Class-Path` có trỏ đến đúng các thư viện trong cấu trúc phân phối không?
-- `Implementation-Version` có đúng phiên bản phát hành không?
-- Các section có header `Name` trỏ đến entry đúng không?
-- Có header cũ nào cần giữ bị mất do dùng `replace` không?
-- Có metadata từ JAR phụ thuộc bị ghép vào ngoài ý muốn không?
+- Does `Main-Class` have the exact fully qualified name, and is that class in the JAR?
+- Does `Class-Path` point to the right libraries in the distribution structure?
+- Does `Implementation-Version` match the release version?
+- Do sections have `Name` headers pointing to valid entries?
+- Were any required existing headers lost due to using `replace`?
+- Was any unintended metadata merged from dependent JARs?
 
-Nếu JAR là executable, chạy thử:
+If the JAR is executable, test running it:
 
 ```bash
 java -jar build/dist/inventory.jar
 ```
 
-Lệnh này xác nhận launcher tìm thấy `Main-Class` và JVM có thể khởi chạy lớp đó. Nếu ứng dụng cần tham số, truyền chúng sau tên JAR; nếu cần thư viện ngoài, kiểm tra `Class-Path` và cấu trúc thư mục phát hành.
+This confirms the launcher locates `Main-Class` and the JVM can launch that class. If the application expects arguments, pass them after the JAR name; if it requires external libraries, check `Class-Path` and the release directory layout.
 
-## 13. Các lỗi thường gặp
+## 13. Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Manifest cũ bị mất header | Dùng `mode="replace"` trong khi chỉ muốn cập nhật một vài giá trị | Dùng `mode="update"` hoặc khai báo đầy đủ mọi header cần giữ |
-| Header cũ vẫn còn sau khi chạy task | Dùng `mode="update"`, vốn giữ các mục không được thay đổi | Dùng `replace` nếu muốn tạo manifest hoàn toàn mới |
-| JAR không chạy bằng `java -jar` | Thiếu `Main-Class`, sai tên lớp hoặc lớp không nằm trong archive | Kiểm tra main class, package và nội dung JAR |
-| Không tìm thấy thư viện runtime | `Class-Path` sai, dùng đường dẫn tuyệt đối hoặc thư viện không nằm đúng vị trí tương đối | Dùng URL/đường dẫn tương đối với JAR và giữ cấu trúc distribution nhất quán |
-| Header xuất hiện hai lần hoặc giá trị không như mong đợi | Cùng header được khai báo ở manifest file, nested manifest hoặc nhiều manifest đầu vào | Chỉ định một nguồn có thẩm quyền cho từng header và kiểm tra kết quả merge |
-| Metadata package không áp dụng | Tên section không khớp đường dẫn entry hoặc đặt header ở main section thay vì section | Kiểm tra `<section name="...">` và vị trí header |
-| Dòng manifest bị hỏng khi tự ghi thủ công | Không tuân thủ quy tắc continuation line hoặc phân tách section | Dùng task `manifest` hoặc API manifest thay vì tự nối chuỗi văn bản |
-| Manifest từ dependency làm sai JAR tổng hợp | `filesetmanifest` merge cả main attributes không phù hợp | Cân nhắc `mergewithoutmain` hoặc `skip`, rồi khai báo manifest của archive đích rõ ràng |
-| JAR tổng hợp không còn chữ ký hợp lệ | Đã thay đổi nội dung nhưng giữ signature file của archive gốc | Loại bỏ chữ ký cũ và ký lại archive cuối theo quy trình phát hành |
-| Thay đổi manifest nhưng JAR không đổi như mong muốn | Task đóng gói không dùng tệp manifest vừa cập nhật hoặc target dependency sai | Đặt `depends` đúng thứ tự và truyền `manifest` file cho `<jar>` |
+| Existing manifest lost headers | Used `mode="replace"` when intending to update only a few values | Use `mode="update"` or declare all headers to keep |
+| Old headers remain after task runs | Used `mode="update"`, which retains unmodified entries | Use `replace` to create a completely clean manifest |
+| JAR fails to run with `java -jar` | Missing `Main-Class`, wrong class name, or class missing from archive | Check main class, package, and JAR contents |
+| Runtime libraries not found | Wrong `Class-Path`, absolute path used, or library not at expected relative location | Use URLs/paths relative to the JAR and keep a consistent distribution layout |
+| Header appears twice or has unexpected value | Same header declared in manifest file, nested manifest, or multiple input manifests | Designate one authoritative source per header and inspect merge output |
+| Package metadata not applied | Section name does not match entry path, or header placed in main section instead of section | Check `<section name="...">` and header placement |
+| Corrupted manifest lines when written manually | Violated continuation-line or section-separation rules | Use the `manifest` task or manifest API instead of concatenating text |
+| Dependency manifest breaks combined JAR | `filesetmanifest` merged incompatible main attributes | Consider `mergewithoutmain` or `skip`, then declare target manifest explicitly |
+| Combined JAR loses valid signature | Modified contents while retaining signature files from original archives | Strip old signatures and re-sign the final archive per release policy |
+| Manifest changed but JAR did not reflect expected changes | Packaging task did not use updated manifest file or target dependency order is wrong | Set `depends` in the right order and pass `manifest` file to `<jar>` |
 
-## 14. Checklist sử dụng task manifest
+## 14. Checklist for Using the `manifest` Task
 
-- [ ] Đã xác định manifest cần tạo độc lập hay chỉ cần khai báo trong `<jar>`.
-- [ ] Đã chọn `mode="update"` khi cần giữ metadata hiện có.
-- [ ] Đã chọn `mode="replace"` khi muốn tạo manifest mới từ cấu hình đầy đủ.
-- [ ] Header toàn JAR được đặt ở main section.
-- [ ] Metadata theo package hoặc entry được đặt trong `<section>` phù hợp.
-- [ ] `Main-Class` là tên đầy đủ của lớp có phương thức main và lớp đó nằm trong JAR.
-- [ ] `Class-Path` chỉ chứa thư viện runtime cần thiết và dùng đường dẫn tương đối phù hợp với cấu trúc phân phối.
-- [ ] Manifest file trung gian được đặt trong vùng build output và có thể tái tạo.
-- [ ] Target đóng gói phụ thuộc vào target chuẩn bị manifest.
-- [ ] Đã xác định rõ cách xử lý manifest từ các JAR đầu vào qua `filesetmanifest`.
-- [ ] Không giữ signature file cũ sau khi thay đổi nội dung archive đã ký.
-- [ ] Đã mở manifest bên trong JAR để xác nhận header và section cuối cùng.
-- [ ] Không đưa secret hoặc thông tin xác thực vào manifest được phát hành.
+- [ ] Determined whether the manifest needs to be created standalone or only declared inline in `<jar>`.
+- [ ] Selected `mode="update"` when existing metadata must be preserved.
+- [ ] Selected `mode="replace"` when generating a new manifest from complete configuration.
+- [ ] Placed JAR-wide headers in the main section.
+- [ ] Placed package- or entry-specific metadata in an appropriate `<section>`.
+- [ ] Verified `Main-Class` is the fully qualified name of a class with a `main` method present in the JAR.
+- [ ] Verified `Class-Path` contains only needed runtime libraries using relative paths matching the distribution layout.
+- [ ] Placed intermediate manifest files in the build output area so they can be regenerated.
+- [ ] Made the packaging target depend on the manifest-preparation target.
+- [ ] Explicitly decided how manifests from input JARs are handled via `filesetmanifest`.
+- [ ] Removed old signature files when modifying the contents of signed archives.
+- [ ] Opened the manifest inside the JAR to verify final headers and sections.
+- [ ] Excluded secrets or credentials from published manifests.
 
-Task `manifest` giúp quản lý metadata JAR theo cách có cấu trúc: `update` để bổ sung hoặc thay đổi một phần, `replace` để tạo lại toàn bộ, `<attribute>` để khai báo header và `<section>` để gắn metadata cho entry. Khi kết hợp với thuộc tính `manifest` hoặc nested `<manifest>` của task `<jar>`, bạn có thể tạo artifact có thông tin khởi chạy và phiên bản rõ ràng, đồng thời kiểm soát được metadata được giữ lại trong quá trình đóng gói.
+The `manifest` task enables structured management of JAR metadata: `update` to supplement or modify parts, `replace` to regenerate entirely, `<attribute>` to declare headers, and `<section>` to attach per-entry metadata. Combined with `<jar>`'s `manifest` attribute or nested `<manifest>`, you can produce artifacts with clear launch and version information while controlling what metadata is retained during packaging.
 
-Tài liệu tham khảo: [Apache Ant Manual — Manifest Task](https://ant.apache.org/manual/Tasks/manifest.html), [Apache Ant Manual — JAR Task](https://ant.apache.org/manual/Tasks/jar.html) và [JAR File Specification — Manifest](https://docs.oracle.com/en/java/javase/21/docs/specs/jar/jar.html#the-manifest).
+References: [Apache Ant Manual — Manifest Task](https://ant.apache.org/manual/Tasks/manifest.html), [Apache Ant Manual — JAR Task](https://ant.apache.org/manual/Tasks/jar.html), and [JAR File Specification — Manifest](https://docs.oracle.com/en/java/javase/21/docs/specs/jar/jar.html#the-manifest).

@@ -1,29 +1,29 @@
-# File classification — Phân loại tệp để thực thi quy tắc nghiệp vụ
+# File classification — Classifying Files to Enforce Business Rules
 
-## 1. Phân loại tệp quyết định điều gì?
+## 1. What Does File Classification Determine?
 
-Trong chương **File Business Rules**, phân loại tệp là việc xác định tệp thuộc loại nào, phục vụ nghiệp vụ gì và cần được xử lý theo chính sách nào. Kết quả phân loại phải tác động đến hành vi của hệ thống: ai được đọc, ai được gắn tệp vào hồ sơ, tệp có thể tham gia bước phê duyệt nào và khi nào được phép chia sẻ ra bên ngoài.
+In the **File Business Rules** chapter, file classification is the process of determining what type a file is, what business purpose it serves, and which policy governs its handling. Classification results must drive system behavior: who can read the file, who can attach it to a record, which approval steps it can participate in, and when external sharing is permitted.
 
-Bài học thuộc module **Business Logic Security** (`SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`). Trọng tâm là bảo vệ quy tắc nghiệp vụ trước việc giả loại tài liệu, đổi nhãn để mở quyền, thay nội dung sau phê duyệt hoặc dùng tệp không phù hợp để vượt qua một bước bắt buộc.
+This lesson belongs to the **Business Logic Security** module (`SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`). The focus is protecting business rules against document-type spoofing, relabeling to escalate access, replacing content after approval, or using inappropriate files to bypass mandatory workflow steps.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Tách định dạng kỹ thuật, loại tài liệu nghiệp vụ, mức độ nhạy cảm và trạng thái xử lý.
-- Xác định dữ liệu phân loại nào do người dùng đề xuất, dữ liệu nào do máy chủ xác nhận.
-- Thiết kế quyền theo đối tượng và điều kiện chuyển loại, đặc biệt khi giảm mức bảo vệ.
-- Gắn phân loại với đúng phiên bản nội dung, chính sách và bằng chứng kiểm tra.
-- Giữ chính sách nhất quán qua download, preview, bản chuyển đổi, tác vụ nền và retry.
+- Separate technical format, business document type, sensitivity level, and processing state.
+- Distinguish which classification data is user-proposed and which is server-confirmed.
+- Design object-level permissions and transition conditions for classification changes, especially when lowering protection.
+- Bind classification to the exact content version, policy, and inspection evidence.
+- Maintain policy consistency across downloads, previews, derived conversions, background jobs, and retries.
 
-**Bất biến trung tâm:** người dùng không được mở rộng quyền đối với một tệp chỉ bằng cách đổi tên, đổi đuôi, sửa nhãn hoặc chọn một loại tài liệu khác.
+**Core invariant:** users must never expand permissions on a file merely by renaming it, changing its extension, editing a label, or selecting a different document type.
 
-## 2. Tình huống xuyên suốt: biến hồ sơ mua hàng thành tài liệu công khai
+## 2. Running Scenario: Turning a Procurement Record into a Public Asset
 
-Một nền tảng mua hàng có hai nhóm chức năng:
+A procurement platform has two user groups:
 
-- Nhân viên mua hàng tải đề xuất mua hàng và tài liệu phê duyệt.
-- Nhân viên phụ trách danh mục đăng ảnh, tài liệu giới thiệu sản phẩm được phép công khai.
+- Buyers upload purchase proposals and approval documents.
+- Catalog managers publish product images and brochures approved for public release.
 
-Một người có quyền upload đề xuất mua hàng gửi yêu cầu:
+A user authorized to upload purchase proposals sends a request:
 
 ```json
 {
@@ -35,161 +35,161 @@ Một người có quyền upload đề xuất mua hàng gửi yêu cầu:
 }
 ```
 
-Nội dung thật là tài liệu có giá thương lượng, hạn mức và tên người duyệt. Người gửi muốn hệ thống coi tài liệu đó là tài sản truyền thông, bỏ qua quyền đọc hồ sơ mua hàng và tạo đường dẫn công khai.
+The actual content contains negotiated pricing, budget caps, and approver names. The sender wants the system to treat the document as a marketing asset, bypass procurement record read permissions, and generate a public link.
 
-Có ba lớp kiểm tra khác nhau:
+There are three distinct verification layers:
 
-1. Tệp có thực sự là định dạng được phép và có thể xử lý an toàn theo chính sách kỹ thuật không?
-2. Người gửi có được yêu cầu dùng tệp làm tài sản danh mục trong ngữ cảnh này không?
-3. Nội dung và quyết định phân loại có cho phép công khai đúng phiên bản này không?
+1. Is the file actually an allowed format that can be processed safely under technical policy?
+2. Is the sender permitted to request using the file as a catalog asset in this context?
+3. Do the content and classification decision permit making this exact version public?
 
-Nếu chỉ kiểm tra đuôi `.pdf` và cho phép client đặt `sensitivity=PUBLIC`, ứng dụng đã biến một metadata có thể sửa thành cơ chế cấp quyền.
+If the application only checks the `.pdf` extension and allows the client to set `sensitivity=PUBLIC`, it has turned editable metadata into an authorization grant mechanism.
 
-Trong thiết kế của bài, các trường client gửi chỉ có thể là **đề xuất** khi API cho phép. Máy chủ tạo bản ghi tệp riêng tư, kiểm tra quyền, thu thập bằng chứng và thực hiện quy trình xác nhận. Trường `approved` do client gửi không có giá trị phê duyệt.
+In this lesson's design, client-submitted fields can only act as **proposals** when permitted by the API. The server creates a private file record, checks permissions, gathers evidence, and runs a confirmation workflow. A client-sent `approved` field carries no approval authority.
 
-## 3. Bốn chiều phân loại cần tách riêng
+## 3. Four Classification Dimensions to Keep Separate
 
-### 3.1. Định dạng kỹ thuật
+### 3.1. Technical Format
 
-Định dạng kỹ thuật mô tả cấu trúc byte và khả năng xử lý: PDF, JPEG, CSV, DOCX hoặc ZIP.
+Technical format describes byte structure and processing compatibility: PDF, JPEG, CSV, DOCX, or ZIP.
 
-Cần phân biệt:
+Distinguish among:
 
-- Tên và phần mở rộng do người dùng gửi.
-- `Content-Type` do client khai báo.
-- Định dạng được bộ nhận diện phát hiện.
-- Kết quả parser có đọc được nội dung theo cấu hình cho phép hay không.
-- Kết quả kiểm tra mã độc hoặc nội dung chủ động theo chính sách.
+- Filename and extension submitted by the user.
+- `Content-Type` declared by the client.
+- Format detected by a content recognizer.
+- Whether the parser can read the content under permitted configuration.
+- Results of malware or active-content inspection per policy.
 
-OWASP khuyến nghị không tin `Content-Type` do người dùng gửi và không dùng dấu nhận dạng định dạng như biện pháp duy nhất. Nên giới hạn loại tệp, kích thước và quyền upload, đồng thời bảo vệ nơi lưu trữ. Xem [OWASP File Upload Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html).
+OWASP recommends not trusting user-supplied `Content-Type` and not relying on format detection as the sole control. Restrict file types, sizes, and upload permissions, and protect storage locations. See [OWASP File Upload Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html).
 
-Một tệp đúng cấu trúc PDF chưa chứng minh nó là hợp đồng, đã được duyệt hay không chứa thông tin mật.
+A structurally valid PDF does not prove it is a contract, has been approved, or contains no confidential information.
 
-### 3.2. Loại tài liệu theo nghiệp vụ
+### 3.2. Business Document Type
 
-Loại tài liệu thể hiện vai trò của tệp trong ứng dụng, ví dụ:
+Document type represents the file's role in the application, for example:
 
-- `PURCHASE_PROPOSAL`: đề xuất mua hàng.
-- `APPROVAL_EVIDENCE`: tài liệu hỗ trợ hồ sơ phê duyệt.
-- `SUPPLIER_CONTRACT`: hợp đồng nhà cung cấp.
-- `PUBLIC_CATALOG_ASSET`: nội dung dự kiến dùng cho danh mục công khai.
+- `PURCHASE_PROPOSAL`: purchase proposal.
+- `APPROVAL_EVIDENCE`: supporting document for an approval record.
+- `SUPPLIER_CONTRACT`: supplier contract.
+- `PUBLIC_CATALOG_ASSET`: content intended for a public catalog.
 
-Các loại này có thể cùng dùng PDF. Nhận diện định dạng không xác định được loại nghiệp vụ.
+These types may all use PDF. Format detection cannot determine business type.
 
-Đổi loại có thể làm thay đổi quyền đọc, điều kiện đính kèm, người được duyệt, thời hạn lưu theo chính sách nội bộ hoặc quy trình phát hành. Vì vậy, thao tác đổi loại là một hành động nghiệp vụ cần phân quyền.
+Changing the type can alter read permissions, attachment rules, eligible approvers, internal retention periods, or publication workflows. Therefore, changing type is a business action requiring authorization.
 
-### 3.3. Mức độ nhạy cảm
+### 3.3. Sensitivity Level
 
-Ứng dụng minh họa dùng thang sau:
+The illustrative application uses this scale:
 
 ```text
 PUBLIC < INTERNAL < CONFIDENTIAL < RESTRICTED
 ```
 
-Đây là quy ước của ví dụ, không phải bộ nhãn bắt buộc cho mọi tổ chức.
+This is a convention for the example, not a mandatory label set for every organization.
 
-| Mức minh họa | Ý nghĩa trong ứng dụng |
+| Illustrative Level | Meaning in the Application |
 |---|---|
-| PUBLIC | Nội dung đủ điều kiện về độ nhạy cảm để xem xét phát hành công khai |
-| INTERNAL | Chỉ dành cho người dùng nội bộ có phạm vi được phép |
-| CONFIDENTIAL | Chỉ dành cho nhóm nghiệp vụ hoặc quan hệ đối tượng xác định |
-| RESTRICTED | Chỉ dành cho tập chủ thể được cấp quyền rõ ràng và kiểm soát bổ sung |
+| PUBLIC | Content whose sensitivity qualifies it for consideration for public release |
+| INTERNAL | Restricted to internal users within authorized scope |
+| CONFIDENTIAL | Restricted to specific business groups or defined object relationships |
+| RESTRICTED | Restricted to an explicitly authorized set of subjects with additional controls |
 
-`PUBLIC` không tự động đồng nghĩa “đang được phát hành”. Ứng dụng còn cần quyết định phát hành, quyền của người phát hành và kiểm tra đúng phiên bản nội dung.
+`PUBLIC` does not automatically mean "currently published." The application still requires a publication decision, publisher authorization, and verification of the exact content version.
 
-Tương tự, `INTERNAL` không có nghĩa mọi nhân viên đều được đọc. Tenant, bộ phận, quan hệ với hồ sơ và mục đích sử dụng vẫn là điều kiện riêng.
+Similarly, `INTERNAL` does not mean every employee may read it. Tenant, department, record relationship, and business purpose remain separate conditions.
 
-### 3.4. Trạng thái xử lý và độ tin cậy của bằng chứng
+### 3.4. Processing State and Evidence Trustworthiness
 
-Các trạng thái như “đã upload”, “quét sạch”, “đã xác nhận phân loại” và “đã công khai” trả lời những câu hỏi khác nhau.
+States such as "uploaded," "scanned clean," "classification confirmed," and "published" answer different questions.
 
-| Thuộc tính | Ví dụ giá trị | Không được suy ra trực tiếp |
+| Attribute | Example Values | Must Not Be Inferred Directly |
 |---|---|---|
-| Tiếp nhận | QUARANTINED, ACCEPTED, REJECTED | ACCEPTED không có nghĩa công khai |
-| Quét mã độc | PENDING, CLEAN, DETECTED, ERROR | CLEAN không có nghĩa không chứa bí mật |
-| Phân loại | UNCLASSIFIED, PROPOSED, CONFIRMED | CONFIRMED không chứng minh đã ký hợp đồng |
-| Phát hành | PRIVATE, PUBLISHED, REVOKED | PUBLISHED không bỏ qua việc thu hồi quyền sau đó |
-| Tính xác thực tài liệu | Chưa xác minh, đã xác minh theo quy trình riêng | Đúng loại không chứng minh người có quyền đã phê duyệt |
+| Ingestion | QUARANTINED, ACCEPTED, REJECTED | ACCEPTED does not mean public |
+| Malware scan | PENDING, CLEAN, DETECTED, ERROR | CLEAN does not mean free of secrets |
+| Classification | UNCLASSIFIED, PROPOSED, CONFIRMED | CONFIRMED does not prove a contract is signed |
+| Publication | PRIVATE, PUBLISHED, REVOKED | PUBLISHED does not bypass subsequent access revocation |
+| Document authenticity | Unverified, verified via dedicated workflow | Correct type does not prove an authorized person approved it |
 
-Không nên nén toàn bộ các chiều này vào một cờ `safe` hoặc `trusted`.
+Do not collapse all these dimensions into a single `safe` or `trusted` flag.
 
-## 4. Thiết kế chính sách phân loại theo ngữ cảnh
+## 4. Designing Context-Aware Classification Policies
 
-### 4.1. Chính sách không chỉ là bảng ánh xạ phần mở rộng
+### 4.1. Policies Are Not Just Extension Mapping Tables
 
-Một cấu hình minh họa cho tenant có thể là:
+An illustrative tenant configuration might look like:
 
-| Loại tài liệu | Định dạng được chấp nhận | Mức bảo vệ tối thiểu | Được công khai? | Điều kiện nghiệp vụ đáng chú ý |
+| Document Type | Accepted Formats | Minimum Protection | Publishable? | Notable Business Conditions |
 |---|---|---|---|---|
-| PURCHASE_PROPOSAL | PDF, CSV theo schema cho phép | CONFIDENTIAL | Không theo luồng thông thường | Gắn với đúng hồ sơ mua hàng |
-| APPROVAL_EVIDENCE | PDF theo hồ sơ kiểm tra | CONFIDENTIAL | Không | Gắn đúng quyết định và đúng phiên bản tài liệu |
-| SUPPLIER_CONTRACT | PDF theo hồ sơ kiểm tra | RESTRICTED | Không theo luồng thông thường | Không ghi đè bản đã trở thành bằng chứng |
-| PUBLIC_CATALOG_ASSET | JPEG, PNG, PDF theo hồ sơ kiểm tra | PUBLIC | Có điều kiện | Cần kiểm tra nội dung và quyết định phát hành riêng |
+| PURCHASE_PROPOSAL | PDF, CSV matching allowed schema | CONFIDENTIAL | Not via normal flow | Bound to the exact procurement record |
+| APPROVAL_EVIDENCE | PDF matching inspection profile | CONFIDENTIAL | No | Bound to exact decision and exact document version |
+| SUPPLIER_CONTRACT | PDF matching inspection profile | RESTRICTED | Not via normal flow | Must not overwrite version already used as evidence |
+| PUBLIC_CATALOG_ASSET | JPEG, PNG, PDF matching inspection profile | PUBLIC | Conditionally | Requires content check and separate publication decision |
 
-Các mức trong bảng là lựa chọn cho tình huống học tập. Một tổ chức khác có thể có chính sách khác.
+The levels in the table are choices for the learning scenario. Another organization may have different policies.
 
-“Mức tối thiểu PUBLIC” của tài sản danh mục không yêu cầu mọi tệp thuộc loại đó phải được gán PUBLIC. Nếu tài liệu có nội dung nhạy cảm, ứng dụng phải giữ mức cao hơn, từ chối loại dự kiến hoặc yêu cầu tạo bản công khai đã xử lý phù hợp.
+A "PUBLIC minimum level" for catalog assets does not require every file of that type to be marked PUBLIC. If a document contains sensitive data, the application must retain a higher level, reject the intended type, or require creating a properly sanitized public version.
 
-### 4.2. Ngữ cảnh ảnh hưởng đến kết quả
+### 4.2. Context Affects the Outcome
 
-Cùng một mẫu tài liệu có thể cần bảo vệ khác nhau tùy:
+The same document template may require different protection depending on:
 
-- Tenant và bộ phận quản lý.
-- Hồ sơ nghiệp vụ mà tệp được gắn vào.
-- Tình trạng dự thảo, đã ký hoặc đã phát hành.
-- Dữ liệu cá nhân, điều khoản thương mại hoặc thông tin nội bộ có trong nội dung.
-- Nguồn tạo tệp và mức độ đầy đủ của bằng chứng phân loại.
-- Chính sách hiện hành cùng các ngoại lệ đã được phê duyệt.
+- Tenant and managing department.
+- Business record to which the file is attached.
+- Draft, signed, or published status.
+- Personal data, commercial terms, or internal information present in the content.
+- File origin and completeness of classification evidence.
+- Current policy along with approved exceptions.
 
-Một tệp có nhiều liên kết không nên nhận chính sách dễ dãi nhất trong các hồ sơ liên quan. Cần xác định chính sách tổng hợp: trong mô hình thang nhạy cảm tuyến tính của ví dụ, mức hiệu lực không thấp hơn mức cao nhất do các ngữ cảnh yêu cầu.
+A file with multiple links should not inherit the most permissive policy among related records. Determine an effective combined policy: in the example's linear sensitivity scale, the effective level is no lower than the highest level required by any context.
 
-Nếu cần bản được chia sẻ rộng hơn, có thể tạo một tài liệu dẫn xuất và xét duyệt riêng. Không giảm nhãn của bản gốc chỉ để đáp ứng một mục đích chia sẻ.
+If a wider-shared version is needed, create a derivative document and review it separately. Do not downgrade the original's label just to satisfy one sharing purpose.
 
-### 4.3. Loại nghiệp vụ không có một thứ tự chung
+### 4.3. Business Types Have No Single Global Ordering
 
-Có thể so sánh các mức nhạy cảm theo thang của ứng dụng. Không thể mặc định xếp mọi loại nghiệp vụ thành “cao” và “thấp”.
+Sensitivity levels can be compared along the application's scale. Business types cannot be assumed to all rank simply as "high" and "low."
 
-Đổi từ `APPROVAL_EVIDENCE` sang `PUBLIC_CATALOG_ASSET` có thể đồng thời:
+Changing from `APPROVAL_EVIDENCE` to `PUBLIC_CATALOG_ASSET` can simultaneously:
 
-- Mở rộng nhóm người được xem.
-- Làm mất điều kiện phải gắn với quyết định phê duyệt.
-- Thay đổi cách lưu giữ bằng chứng.
-- Mở thêm khả năng xuất bản hoặc chuyển đổi.
+- Expand the audience allowed to view it.
+- Remove the requirement to bind to an approval decision.
+- Alter evidence retention rules.
+- Enable publication or conversion capabilities.
 
-Việc đánh giá thay đổi phải so sánh các quyền và nghĩa vụ thực tế. Chỉ so sánh một con số `sensitivityLevel` sẽ bỏ sót tác động của loại nghiệp vụ.
+Evaluating a change must compare actual permissions and obligations. Comparing only a `sensitivityLevel` integer misses the impact of business type.
 
-## 5. Ai có quyền nói tệp thuộc loại nào?
+## 5. Who Has Authority to Declare a File's Classification?
 
-### 5.1. Ba nguồn thông tin
+### 5.1. Three Information Sources
 
-Hệ thống có thể kết hợp ba nhóm dữ liệu:
+The system may combine three data groups:
 
-1. **Người dùng đề xuất:** mục đích sử dụng, hồ sơ liên quan và loại tài liệu dự kiến.
-2. **Hệ thống quan sát:** định dạng, phiên bản byte, kết quả parser, quét mã độc và phát hiện nội dung.
-3. **Chính sách hoặc người có quyền xác nhận:** loại và mức bảo vệ có hiệu lực, phạm vi chia sẻ, ngoại lệ cùng lý do.
+1. **User-proposed:** intended purpose, related record, and expected document type.
+2. **System-observed:** format, byte version, parser results, malware scan, and content detection.
+3. **Policy or authorized confirmer:** effective type and protection level, sharing scope, exceptions with justification.
 
-Không biến kết quả của nhóm thứ nhất thành quyết định của nhóm thứ ba bằng cách đổi tên một field.
+Do not turn the first group's input into the third group's decision by renaming a field.
 
-Ví dụ, API nhận `requestedPurpose` rõ nghĩa hơn một API cho client cập nhật thẳng `effectivePurpose`. Phân biệt tên trường hỗ trợ thiết kế; máy chủ vẫn phải thực thi quyền và workflow.
+For example, an API accepting `requestedPurpose` is clearer than one letting the client directly update `effectivePurpose`. Distinguishing field names aids design; the server must still enforce permissions and workflows.
 
-### 5.2. Bộ nhận diện tự động là bằng chứng có giới hạn
+### 5.2. Automated Detectors Are Limited Evidence
 
-Một detector có thể nhận thấy số định danh, thông tin liên hệ hoặc từ khóa thương mại. Kết quả đó giúp đề xuất bảo vệ hoặc chuyển sang kiểm tra thủ công.
+A detector can spot identification numbers, contact details, or commercial keywords. Those findings help propose protection or route to manual review.
 
-Tuy nhiên:
+However:
 
-- Không phát hiện không đồng nghĩa không có thông tin nhạy cảm.
-- OCR có thể bỏ sót chữ trong ảnh hoặc nội dung khó đọc.
-- Tệp mã hóa có thể không cho phép phân tích đủ.
-- Metadata, trang ẩn hoặc đối tượng đính kèm có thể nằm ngoài phạm vi một detector.
-- Nội dung tự ghi “đây là tài liệu công khai” không có thẩm quyền cấp quyền.
-- Kết quả phải gắn với phiên bản tệp và phiên bản bộ kiểm tra đã chạy.
+- No detection does not mean no sensitive information exists.
+- OCR can miss text inside images or hard-to-read content.
+- Encrypted files may prevent full analysis.
+- Metadata, hidden pages, or embedded objects may fall outside a detector's scope.
+- Document text stating "this is a public document" carries no authorization authority.
+- Results must bind to the exact file version and analyzer version that ran.
 
-Nếu không đủ bằng chứng cho một thao tác mở quyền, hệ thống nên giữ tệp ở phạm vi hạn chế hoặc chờ kiểm tra. Không dùng lỗi dịch vụ phân tích làm lý do tự gán mức thấp.
+When evidence is insufficient for a permission-expanding operation, the system should keep the file restricted or queue it for review. Do not use an analysis service error as a reason to assign a low sensitivity level automatically.
 
-### 5.3. Metadata có thẩm quyền phải do máy chủ quản lý
+### 5.3. Authoritative Metadata Must Be Server-Managed
 
-Một bản ghi có thể lưu:
+A record may store:
 
 ```json
 {
@@ -197,7 +197,7 @@ Một bản ghi có thể lưu:
   "tenantId": "tenant-a",
   "businessObjectId": "purchase-request-51",
   "contentVersion": 3,
-  "contentDigest": "<digest-byte-goc>",
+  "contentDigest": "<original-bytes-digest>",
   "declaredContentType": "application/pdf",
   "detectedFormat": "PDF",
   "requestedPurpose": "PUBLIC_CATALOG_ASSET",
@@ -211,26 +211,26 @@ Một bản ghi có thể lưu:
 }
 ```
 
-Trong ví dụ, yêu cầu đổi loại đang chờ duyệt; chính sách hiệu lực vẫn là `PURCHASE_PROPOSAL / CONFIDENTIAL`.
+In this example, the type-change request is pending approval; the effective policy remains `PURCHASE_PROPOSAL / CONFIDENTIAL`.
 
-Tenant, định danh phiên bản, trạng thái xác nhận và người duyệt không được lấy trực tiếp từ field do client gửi. Tên object, tên thư mục hoặc nhãn metadata ở kho lưu trữ cũng không nên trở thành một nguồn quyền độc lập với hệ thống chính sách.
+Tenant, version identifier, confirmation status, and approver must never be taken directly from client-sent fields. Object names, directory paths, or storage metadata labels should likewise not become an independent source of authority outside the policy system.
 
-## 6. Các bất biến nghiệp vụ cần viết ra
+## 6. Business Invariants to Write Down
 
-Đối với ứng dụng minh họa, các điều kiện sau luôn phải đúng:
+For the illustrative application, the following conditions must always hold:
 
-1. Mọi quyết định phân loại gắn với một file, tenant và phiên bản nội dung xác định.
-2. Chưa phân loại xong thì không được phát hành ra ngoài.
-3. Người có quyền upload không vì thế có quyền giảm mức bảo vệ hoặc xác nhận phân loại.
-4. Quét mã độc thành công không tự mở quyền đọc hoặc quyền công khai.
-5. Thay nội dung làm mất hiệu lực các bằng chứng không còn khớp phiên bản.
-6. Đổi loại không được làm hồ sơ nghiệp vụ vượt qua một bước phê duyệt bắt buộc.
-7. Giảm mức bảo vệ hoặc mở rộng người xem phải có quyết định được cấp quyền rõ ràng.
-8. Preview, OCR, thumbnail và bản tải xuống phải tuân theo chính sách hiệu lực.
-9. Request lặp không tạo nhiều quyết định hoặc nhiều lần phát hành ngoài dự kiến.
-10. Người không có quyền với đối tượng không được nhận dữ liệu chỉ nhờ biết file ID.
+1. Every classification decision binds to a specific file, tenant, and content version.
+2. Unclassified files cannot be published externally.
+3. Upload permission does not grant permission to downgrade protection or confirm classification.
+4. Passing a malware scan does not automatically grant read or public access.
+5. Replacing content invalidates evidence that no longer matches the version.
+6. Changing type must not allow a business record to bypass a mandatory approval step.
+7. Lowering protection or expanding viewers requires an explicitly authorized decision.
+8. Previews, OCR outputs, thumbnails, and downloads must obey the effective policy.
+9. Repeated requests must not create duplicate decisions or unintended publications.
+10. Users lacking object permission must not obtain data merely by knowing a file ID.
 
-Có thể diễn tả điều kiện phát hành:
+The publication condition can be expressed as:
 
 ```text
 mayPublish =
@@ -244,52 +244,52 @@ mayPublish =
     AND noActiveRestrictionBlocksPublication
 ```
 
-Đây là tập điều kiện của ví dụ. Một hệ thống khác cần xác định chính sách riêng, thay vì mặc định mọi tệp đều có cùng quy trình.
+This is the example's condition set. Another system must define its own policies rather than assuming every file follows the same workflow.
 
-## 7. Quy trình phân loại từ lúc nhận tệp
+## 7. Classification Workflow From File Ingestion
 
-### 7.1. Giữ tệp riêng tư trong lúc chưa có quyết định
+### 7.1. Keep Files Private Until Decided
 
-Một luồng hợp lý gồm:
+A sound flow includes:
 
-1. Xác thực người gửi và quyền tạo tệp trong hồ sơ được chọn.
-2. Ghi nhận nội dung vào vùng riêng tư hoặc cách ly theo phiên bản ổn định.
-3. Tạo metadata do máy chủ quản lý, chưa cấp quyền phát hành.
-4. Kiểm tra định dạng, giới hạn xử lý và các kiểm tra kỹ thuật cần thiết.
-5. Thu thập ngữ cảnh nghiệp vụ và bằng chứng phát hiện nội dung.
-6. Đánh giá chính sách, tự xác nhận trong phạm vi cho phép hoặc yêu cầu người duyệt.
-7. Ghi quyết định phân loại có phiên bản.
-8. Chỉ sau đó mới xem xét các hành động như đính kèm, phát hành hoặc xuất dữ liệu.
+1. Authenticate the sender and verify permission to create a file in the selected record.
+2. Store content in a private or quarantined location under a stable version.
+3. Create server-managed metadata without granting publication rights.
+4. Validate format, processing limits, and required technical checks.
+5. Gather business context and content-detection evidence.
+6. Evaluate policy, auto-confirm within permitted bounds, or require an approver.
+7. Record a versioned classification decision.
+8. Only afterward consider actions like attaching, publishing, or exporting.
 
-Không lưu tệp ở vị trí công khai rồi chờ job nền gắn nhãn lại. Khoảng thời gian “chưa kịp phân loại” cũng là một trạng thái hệ thống phải bảo vệ.
+Do not store a file in a public location while waiting for a background job to relabel it. The "not yet classified" window is also a system state that must be protected.
 
-### 7.2. State machine của quyết định phân loại
+### 7.2. Classification Decision State Machine
 
 ```mermaid
 stateDiagram-v2
     [*] --> UNCLASSIFIED
-    UNCLASSIFIED --> PROPOSED: Thu thập đề xuất và ngữ cảnh
-    PROPOSED --> REVIEW_REQUIRED: Chính sách yêu cầu kiểm tra
-    PROPOSED --> CONFIRMED: Chính sách cho phép tự xác nhận
-    REVIEW_REQUIRED --> CONFIRMED: Người có quyền xác nhận
-    REVIEW_REQUIRED --> REJECTED: Không đủ điều kiện
-    CONFIRMED --> CHANGE_PENDING: Yêu cầu thay đổi
-    CHANGE_PENDING --> CONFIRMED: Duyệt thay đổi hoặc giữ quyết định cũ
-    CONFIRMED --> UNCLASSIFIED: Có phiên bản nội dung mới
+    UNCLASSIFIED --> PROPOSED: Gather proposal and context
+    PROPOSED --> REVIEW_REQUIRED: Policy requires review
+    PROPOSED --> CONFIRMED: Policy allows auto-confirmation
+    REVIEW_REQUIRED --> CONFIRMED: Authorized user confirms
+    REVIEW_REQUIRED --> REJECTED: Ineligible
+    CONFIRMED --> CHANGE_PENDING: Change requested
+    CHANGE_PENDING --> CONFIRMED: Approve change or keep prior decision
+    CONFIRMED --> UNCLASSIFIED: New content version arrives
     REJECTED --> [*]
 ```
 
-Sơ đồ mô tả workflow; trạng thái quét và phát hành được quản lý riêng. Nhánh tự xác nhận chỉ được dùng khi chính sách phía máy chủ cho phép, không do client chọn.
+The diagram describes the workflow; scan and publication states are managed separately. The auto-confirm branch may only be taken when server-side policy permits it, never by client selection.
 
-Với phiên bản mới, hệ thống có thể tạo một bản ghi phân loại mới cho phiên bản ấy thay vì xóa lịch sử của phiên bản cũ. Cách lưu phải giữ được liên hệ giữa từng quyết định và nội dung tương ứng.
+For a new version, the system can create a new classification record for that version instead of erasing the old version's history. Storage must preserve the link between each decision and its corresponding content.
 
-OWASP khuyến nghị lưu trạng thái workflow ở máy chủ và xác thực điều kiện chuyển bước tại các endpoint. Trong bài này, điều đó có nghĩa endpoint đổi loại và endpoint phát hành đều kiểm tra trạng thái hiện tại, kể cả khi giao diện chưa hiển thị nút thao tác. Xem [OWASP Business Logic Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Business_Logic_Security_Cheat_Sheet.html).
+OWASP recommends storing workflow state on the server and validating step transitions at endpoints. In this lesson, that means both the classification-change endpoint and the publication endpoint validate current state, even if the UI does not show the action button. See [OWASP Business Logic Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Business_Logic_Security_Cheat_Sheet.html).
 
-## 8. Đổi phân loại và giảm mức bảo vệ
+## 8. Changing Classification and Downgrading Protection
 
-### 8.1. Phân biệt đề xuất với trạng thái hiệu lực
+### 8.1. Distinguish Proposals From Effective State
 
-Khi người dùng yêu cầu giảm `CONFIDENTIAL` xuống `PUBLIC`, trong thời gian chờ duyệt:
+When a user requests downgrading `CONFIDENTIAL` to `PUBLIC`, while awaiting approval:
 
 ```text
 effectiveSensitivity = CONFIDENTIAL
@@ -298,81 +298,81 @@ changeStatus = PENDING
 publicationState = PRIVATE
 ```
 
-Không cập nhật nhãn hiệu lực thành PUBLIC trước rồi hy vọng một job sau đó sẽ kiểm tra.
+Do not update the effective label to PUBLIC first and hope a subsequent job validates it.
 
-Khi phát hiện dấu hiệu cần bảo vệ cao hơn, ứng dụng có thể áp dụng biện pháp hạn chế ngay, chẳng hạn tạm dừng chia sẻ và đưa vào kiểm tra. Cần phân biệt “biện pháp hạn chế tạm thời” với “quyết định phân loại đã được xác nhận”.
+When indicators requiring higher protection are detected, the application can apply immediate restrictive measures, such as pausing sharing and routing to review. Distinguish "temporary restrictive measure" from "confirmed classification decision."
 
-### 8.2. Điều kiện phê duyệt thay đổi
+### 8.2. Approval Conditions for Changes
 
-Trong ví dụ, một thay đổi mở rộng quyền xem cần:
+In the example, a change that expands view access requires:
 
-- Người yêu cầu có quyền đề xuất thay đổi trên tệp.
-- Người duyệt có quyền xét thay đổi trong đúng tenant và ngữ cảnh.
-- Người yêu cầu và người duyệt là hai chủ thể khác nhau.
-- Nội dung, phiên bản metadata và chính sách khớp với yêu cầu đã được xem xét.
-- Bằng chứng cần thiết đã có và còn phù hợp.
-- Không vi phạm mức bảo vệ tối thiểu hoặc điều kiện của hồ sơ liên quan.
-- Có lý do và dấu vết quyết định.
+- The requester has permission to propose changes on the file.
+- The approver has authority to review changes within the correct tenant and context.
+- The requester and approver are two distinct subjects.
+- Content, metadata revision, and policy match the reviewed request.
+- Required evidence is present and still applicable.
+- Minimum protection levels or related record conditions are not violated.
+- A reason and decision trail are recorded.
 
-Yêu cầu hai người là chính sách của ứng dụng minh họa, không phải mặc định cho mọi chức năng phân loại.
+A two-person requirement is a policy of the illustrative application, not a default for every classification feature.
 
-Việc đổi loại hoặc giảm nhãn không tự phát hành tệp. Sau khi quyết định thay đổi có hiệu lực, bước phát hành vẫn phải kiểm tra quyền và quyết định phát hành riêng.
+Changing type or downgrading a label does not automatically publish the file. After the change takes effect, the publication step must still check permissions and a separate publication decision.
 
-### 8.3. Đổi nhãn không phải biện pháp xóa dữ liệu nhạy cảm
+### 8.3. Relabeling Does Not Remove Sensitive Data
 
-Nếu tài liệu chứa giá nội bộ, đổi nhãn thành PUBLIC không làm giá nội bộ biến mất. Cách chia sẻ có thể là tạo một bản đã loại bỏ thông tin cần bảo vệ rồi xác nhận riêng cho bản đó.
+If a document contains internal pricing, changing its label to PUBLIC does not make internal pricing disappear. Sharing may involve creating a redacted version with protected data removed and confirming that version separately.
 
-Bản công khai phải được kiểm tra trên nội dung thực tế được phát hành, gồm các thành phần liên quan như metadata, đối tượng đính kèm hoặc nội dung ẩn. Một hình chữ nhật che chữ trong preview không tự chứng minh dữ liệu gốc đã bị loại bỏ khỏi tệp.
+The public version must be inspected on the actual published content, including related components such as metadata, embedded objects, or hidden text. A black rectangle covering text in a preview does not prove the underlying data was removed from the file.
 
-Bản gốc giữ chính sách bảo vệ và lịch sử của nó. Bản dẫn xuất giữ liên hệ nguồn gốc nhưng có quyết định riêng khi chính sách cho phép giảm mức bảo vệ.
+The original retains its protection policy and history. The derivative retains provenance links while receiving its own decision when policy permits downgrading protection.
 
-## 9. Phân loại phải đi cùng quyền theo đối tượng
+## 9. Classification Must Pair With Object-Level Authorization
 
-### 9.1. Không chỉ kiểm tra vai trò chung
+### 9.1. Do Not Check Broad Roles Alone
 
-Một người có vai trò `DOCUMENT_REVIEWER` có thể chỉ được xem tài liệu của một bộ phận hoặc nhóm hợp đồng. Quyền cần xét cả:
+A user with the `DOCUMENT_REVIEWER` role might only be permitted to view documents for one department or contract group. Authorization must consider all of:
 
 ```text
 subject + tenant + action + file + businessContext
         + effectiveClassification + currentState
 ```
 
-Tệp thuộc `tenant-a` không được đọc bởi người của `tenant-b`, dù hai người cùng có vai trò reviewer.
+Files belonging to `tenant-a` must not be readable by users of `tenant-b`, even when both users hold the reviewer role.
 
-OWASP yêu cầu kiểm tra quyền cho từng tài nguyên liên quan. Biết hoặc đoán được một ID không đủ để có quyền với tài nguyên đó. Xem [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
+OWASP requires checking permissions for every involved resource. Knowing or guessing an ID is insufficient to gain access to that resource. See [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
 
-### 9.2. Gắn tệp vào hồ sơ là một thao tác riêng
+### 9.2. Attaching a File to a Record Is a Separate Operation
 
-Giả sử người dùng có quyền đọc một tệp và quyền sửa một hồ sơ mua hàng. Họ chưa chắc được gắn tệp ấy làm bằng chứng phê duyệt của hồ sơ đó.
+Suppose a user has permission to read a file and edit a procurement record. They are not necessarily authorized to attach that file as approval evidence for that record.
 
-Thao tác đính kèm cần kiểm tra:
+The attach operation must verify:
 
-- Quyền sử dụng tệp theo mục đích dự kiến.
-- Quyền sửa hồ sơ đích.
-- Tenant, đơn vị và các quan hệ đối tượng phù hợp.
-- Loại tài liệu được chấp nhận cho trường đính kèm đó.
-- Phiên bản nội dung cùng trạng thái xác nhận cần thiết.
-- Các ràng buộc chống dùng lại chứng từ nếu nghiệp vụ yêu cầu.
+- Permission to use the file for the intended purpose.
+- Permission to edit the target record.
+- Appropriate tenant, organizational unit, and object relationships.
+- Document type accepted by that attachment field.
+- Content version and required confirmation state.
+- Constraints preventing reuse of supporting documents if required by business rules.
 
-Không cho client thay `businessPurpose` để thỏa điều kiện bắt buộc rồi đổi lại ngay sau khi hồ sơ được duyệt.
+Do not allow clients to change `businessPurpose` to satisfy a mandatory condition and immediately change it back after the record is approved.
 
-### 9.3. Đúng loại không có nghĩa đúng bằng chứng
+### 9.3. Right Type Does Not Mean Valid Evidence
 
-Một tệp được phân loại `APPROVAL_EVIDENCE` chỉ cho biết vai trò dự kiến hoặc đã được xác nhận của tài liệu. Nó không tự chứng minh:
+A file classified as `APPROVAL_EVIDENCE` only indicates the intended or confirmed role of the document. It does not by itself prove:
 
-- Người duyệt có thẩm quyền.
-- Quyết định duyệt có tồn tại.
-- Người duyệt đã đồng ý đúng nội dung hiện tại.
-- Quyết định chưa bị thu hồi.
-- Tài liệu đáp ứng đầy đủ các điều kiện xác thực của nghiệp vụ.
+- The approver had authority.
+- An approval decision exists.
+- The approver agreed to the exact current content.
+- The decision has not been revoked.
+- The document satisfies all business authenticity checks.
 
-Hệ thống phải liên kết với bản ghi phê duyệt hoặc quy trình xác minh bằng chứng riêng. Không đặt trạng thái đơn là `APPROVED` chỉ vì có một tệp mang nhãn “biên bản phê duyệt”.
+The system must link to an approval record or a separate evidence-verification workflow. Do not set an order's state to `APPROVED` merely because a file carries an "approval minutes" label.
 
-## 10. Minh họa thiết kế dịch vụ Java
+## 10. Java Service Design Illustration
 
-### 10.1. API nhận đề xuất, không nhận quyết định có hiệu lực
+### 10.1. API Accepts Proposals, Not Effective Decisions
 
-DTO có thể giới hạn đầu vào:
+The DTO can restrict input:
 
 ```java
 public record RequestClassificationChange(
@@ -385,27 +385,27 @@ public record RequestClassificationChange(
 ) {}
 ```
 
-Người dùng không truyền `tenantId`, `approvedBy`, `classificationStatus` hoặc `publicationState` để máy chủ tin và lưu thẳng.
+Users do not pass `tenantId`, `approvedBy`, `classificationStatus`, or `publicationState` for the server to trust and save directly.
 
-Máy chủ lấy danh tính từ ngữ cảnh xác thực, kiểm tra quyền với tệp, xác thực đề xuất và tạo bản ghi yêu cầu thay đổi. Bản ghi ấy chụp lại phiên bản nội dung, revision metadata, chính sách và các field được yêu cầu.
+The server extracts identity from the authentication context, checks permissions on the file, validates the proposal, and creates a change-request record. That record captures content version, metadata revision, policy, and requested fields.
 
-Không dùng:
+Do not write:
 
 ```java
-// Minh họa cách làm sai.
+// Illustrates incorrect implementation.
 file.setPurpose(request.requestedPurpose());
 file.setSensitivity(request.requestedSensitivity());
 file.setApproved(true);
 repository.save(file);
 ```
 
-Đoạn mã sai vì cho phép đề xuất tự trở thành quyết định.
+This code is wrong because it lets a proposal become a decision automatically.
 
-### 10.2. Xác nhận thay đổi trong transaction
+### 10.2. Confirming Changes in a Transaction
 
-Đoạn mã sau minh họa bước duyệt cho **một tệp gốc và nhóm bản dẫn xuất do ứng dụng quản lý**. Các repository và kiểu nghiệp vụ là hợp đồng cần triển khai, không phải chương trình độc lập có thể chạy ngay.
+The following snippet illustrates the approval step for **an original file and its application-managed derivative group**. The repositories and domain types are contracts to implement, not a standalone runnable program.
 
-`AuthenticatedActor` được tạo từ lớp xác thực phía máy chủ. Nội dung ở kho lưu trữ dùng phiên bản bất biến; các kết quả scan và detection đã được lưu với định danh phiên bản đó.
+`AuthenticatedActor` is constructed from the server-side authentication layer. Storage content uses immutable versions; scan and detection results have been saved against that version identifier.
 
 ```java
 @Transactional
@@ -424,7 +424,7 @@ public ClassificationResult approveChange(
     access.requireReviewClassification(actor, file, change);
     change.requireReviewerDifferentFromRequester(actor.id());
 
-    // Retry chỉ được trả kết quả sau khi kiểm tra quyền.
+    // Retries may only return results after authorization checks.
     if (change.isApplied()) {
         return results.load(change.resultId());
     }
@@ -460,7 +460,7 @@ public ClassificationResult approveChange(
     file.incrementAccessEpoch();
     file.setPublicationState(PublicationState.PRIVATE);
 
-    // Chỉ thu hồi grant do gateway của ứng dụng quản lý.
+    // Revokes only grants managed by the application gateway.
     gatewayGrants.revokeForLineage(file.lineageId());
 
     ClassificationResult result = results.create(
@@ -475,43 +475,43 @@ public ClassificationResult approveChange(
 }
 ```
 
-Các điều kiện quan trọng của ví dụ:
+Key conditions in the example:
 
-- Truy vấn có tenant và khóa đối tượng đến hết transaction.
-- Các thao tác thay nội dung hoặc đổi metadata cũng dùng cơ chế khóa hoặc kiểm tra phiên bản tương thích.
-- `evaluate` kiểm tra tập định dạng được phép, mức bảo vệ tối thiểu, trạng thái scan, độ đầy đủ của bằng chứng, ngữ cảnh nghiệp vụ và hạn chế đang có.
-- Kết quả quét `ERROR`, `PENDING` hoặc bằng chứng không khớp phiên bản không được hiểu như `CLEAN`.
-- `expandsAccessOrRemovesProtection` so sánh cả phạm vi người xem và ràng buộc của loại nghiệp vụ, không chỉ so sánh thứ tự các nhãn nhạy cảm.
-- Thay đổi phân loại đưa tệp về PRIVATE trong mô hình này; mở lại phát hành cần quyết định mới.
-- Revision metadata, trạng thái yêu cầu, kết quả, grant tại gateway, audit trong cơ sở dữ liệu và outbox cùng commit hoặc cùng rollback.
+- Queries include tenant and lock objects until transaction completion.
+- Operations replacing content or editing metadata also use compatible locking or version checks.
+- `evaluate` verifies allowed format set, minimum protection level, scan status, evidence completeness, business context, and active restrictions.
+- Scan outcomes `ERROR`, `PENDING`, or version-mismatched evidence must never be interpreted as `CLEAN`.
+- `expandsAccessOrRemovesProtection` compares both audience scope and business-type constraints, not merely the order of sensitivity labels.
+- Changing classification resets the file to PRIVATE in this model; reopening publication requires a new decision.
+- Metadata revision, request status, result, gateway grants, database audit, and outbox all commit or roll back together.
 
-Hai yêu cầu đổi loại khác nhau có thể cùng được đề xuất trên revision 8. Sau khi một yêu cầu commit revision 9, yêu cầu còn lại phải bị từ chối do revision không còn khớp, thay vì ghi đè quyết định mới.
+Two different change requests may be proposed against revision 8. Once one request commits revision 9, the other must be rejected due to revision mismatch rather than overwriting the new decision.
 
-Với Spring, cần bảo đảm lời gọi thực sự đi qua cơ chế quản lý transaction và cấu hình rollback phù hợp. Annotation trong ví dụ không tự thay thế cấu hình triển khai. Chỉ trả thành công sau khi commit thành công.
+In Spring, ensure calls actually pass through transaction management with proper rollback configuration. The annotation in the example does not replace deployment configuration. Return success only after a successful commit.
 
-Thu hồi grant trong cơ sở dữ liệu không tự thu hồi URL tải trực tiếp đã cấp từ dịch vụ lưu trữ, cũng không xóa bản đã tải xuống. Bảo đảm của gateway và giới hạn đó được phân tích ở phần tiếp theo.
+Revoking grants in the database does not automatically revoke direct download URLs already issued by storage, nor delete already-downloaded copies. Gateway guarantees and those limits are analyzed in the next section.
 
-## 11. Thực thi phân loại trên mọi đường đọc tệp
+## 11. Enforcing Classification Across Every File Read Path
 
-### 11.1. Một quyết định phải chi phối nhiều điểm truy cập
+### 11.1. One Decision Must Govern All Access Points
 
-Cùng một tệp có thể xuất hiện qua:
+The same file may appear via:
 
-- API tải bản gốc.
-- Preview và thumbnail.
-- Trang tìm kiếm hoặc danh sách tài liệu.
-- API OCR hoặc trích xuất văn bản.
-- Tệp ZIP xuất nhiều tài liệu.
-- Email, webhook hoặc connector gửi dữ liệu đi.
-- Đường dẫn chia sẻ và CDN.
+- Original download API.
+- Previews and thumbnails.
+- Search pages or document listings.
+- OCR or text extraction APIs.
+- Multi-document ZIP exports.
+- Emails, webhooks, or outbound data connectors.
+- Share links and CDNs.
 
-Nếu download kiểm tra nhãn nhưng preview phục vụ công khai, chính sách vẫn bị vượt qua.
+If downloads check labels while previews serve publicly, the policy is still bypassed.
 
-Các điểm truy cập nên dựa trên chính sách có thẩm quyền, đúng phiên bản nội dung và trạng thái hiệu lực. Tránh duy trì nhiều cờ độc lập như `isPublic` ở bảng tệp, metadata object và chỉ mục tìm kiếm mà không có quy tắc đồng bộ rõ ràng.
+Access points should rely on authoritative policy, the exact content version, and effective state. Avoid maintaining multiple independent flags such as `isPublic` on the file table, object metadata, and search index without clear synchronization rules.
 
-### 11.2. Phân loại không thay thế quyền đọc
+### 11.2. Classification Does Not Replace Read Permissions
 
-Điều kiện đọc nội bộ có thể là:
+Internal read conditions can be:
 
 ```text
 mayRead =
@@ -522,173 +522,173 @@ mayRead =
     AND noActiveHoldBlocksThisAccess
 ```
 
-Một bản ghi mang nhãn PUBLIC nhưng chưa được phát hành vẫn không cho phép truy cập ẩn danh trong ví dụ. Một bản ghi CONFIDENTIAL cũng không mặc định cho phép tất cả người dùng có vai trò “nhân viên”.
+A record labeled PUBLIC that has not yet been published still prohibits anonymous access in the example. A CONFIDENTIAL record likewise does not default to allowing all users with an "employee" role.
 
-### 11.3. URL ký sẵn và thời điểm thu hồi
+### 11.3. Signed URLs and Revocation Timing
 
-URL ký sẵn thường hoạt động như một quyền truy cập có thời hạn: người giữ URL có thể dùng nó theo cơ chế của dịch vụ lưu trữ. Việc đổi nhãn ở cơ sở dữ liệu ứng dụng không bảo đảm URL đó mất hiệu lực ngay.
+Signed URLs typically act as time-bound access capabilities: anyone holding the URL can use it under the storage service's rules. Changing a label in the application database does not guarantee immediate invalidation of that URL.
 
-Nếu yêu cầu nghiệp vụ cần kiểm tra quyền hiện tại cho mỗi lần đọc, có thể dùng gateway để:
+If business requirements demand current-permission checks on every read, use a gateway to:
 
-1. Xác thực chủ thể hoặc grant chia sẻ.
-2. Đọc chính sách có hiệu lực.
-3. Kiểm tra version và `accessEpoch`.
-4. Phục vụ đúng nội dung được phép.
+1. Authenticate the subject or share grant.
+2. Read the effective policy.
+3. Verify version and `accessEpoch`.
+4. Serve only permitted content.
 
-Nếu gateway kiểm tra xong rồi chuyển hướng sang một URL tải trực tiếp có thời hạn, vẫn tồn tại cửa sổ hiệu lực của URL ấy. Cần đánh giá bảo đảm thực tế, không gọi đó là thu hồi tức thời.
+If the gateway checks permissions and then redirects to a time-bound direct download URL, that URL's validity window still exists. Evaluate actual guarantees rather than calling that immediate revocation.
 
-Ngay cả với gateway, hệ thống phải định nghĩa cách xử lý lượt tải đang diễn ra khi quyền bị thu hồi. Không thể xóa dữ liệu mà người nhận đã lưu trước đó chỉ bằng việc đổi nhãn.
+Even with a gateway, the system must define how in-flight downloads are handled when access is revoked. Data previously saved by a recipient cannot be erased merely by changing a label.
 
-### 11.4. Cache phải phản ánh quyết định quyền
+### 11.4. Caches Must Reflect Authorization Decisions
 
-Cache quyền dựa duy nhất vào `fileId` có thể tiếp tục cho phép đọc sau khi phân loại đổi. Khóa cache nên tính đến các thành phần liên quan như tenant, chủ thể hoặc phạm vi chia sẻ, version nội dung, revision chính sách và epoch quyền.
+Permission caches keyed solely by `fileId` may continue permitting reads after classification changes. Cache keys should incorporate relevant components such as tenant, subject or share scope, content version, policy revision, and access epoch.
 
-Nếu cache công khai hoặc CDN đã lưu nội dung, cần có quy trình ngừng phục vụ và vô hiệu hóa cache tương ứng. Với tài liệu yêu cầu thu hồi chặt chẽ, không đặt bản gốc trong một cơ chế cache công khai không thể kiểm tra chính sách hiện tại.
+If public caches or CDNs have cached content, implement serving cutoffs and cache invalidation workflows. For documents requiring strict revocation, do not place originals in a public cache incapable of checking current policy.
 
-## 12. Bản dẫn xuất và dữ liệu trích xuất cũng cần phân loại
+## 12. Derivatives and Extracted Data Also Require Classification
 
-### 12.1. Kế thừa bảo vệ là điểm khởi đầu
+### 12.1. Inheriting Protection Is the Starting Point
 
-Các kết quả sau có thể làm lộ cùng thông tin với bản gốc:
+The following outputs can expose the same information as the original:
 
-- Thumbnail của hợp đồng.
-- Văn bản OCR.
-- PDF chuyển đổi từ tài liệu văn phòng.
-- Ảnh chụp trang.
-- Tệp nén tổng hợp.
-- Trích đoạn trong kết quả tìm kiếm.
+- Contract thumbnails.
+- OCR text.
+- PDFs converted from office documents.
+- Page images.
+- Aggregated archive files.
+- Search result snippets.
 
-Trong mô hình của bài, bản dẫn xuất giữ mức bảo vệ không thấp hơn bản nguồn và chịu điều kiện truy cập liên quan. Muốn giảm mức bảo vệ phải có quy trình riêng cho chính bản dẫn xuất.
+In this lesson's model, derivatives inherit protection no lower than the source and remain subject to related access conditions. Lowering protection requires a dedicated workflow for the derivative itself.
 
-Việc chuyển từ PDF sang ảnh không làm thông tin trở nên công khai. Xóa tên người tải lên cũng chưa chắc đã loại bỏ dữ liệu nhạy cảm trong nội dung.
+Converting a PDF to images does not make the information public. Removing the uploader's name also does not guarantee sensitive content was removed.
 
-### 12.2. Tổng hợp nhiều tệp
+### 12.2. Aggregating Multiple Files
 
-Với thang tuyến tính đã chọn, mức nhạy cảm của một tệp xuất tổng hợp không thấp hơn mức cao nhất của các đầu vào, trừ khi có quyết định cho một đầu ra đã được xử lý và kiểm tra riêng.
+Under the chosen linear scale, the sensitivity of an aggregated export file is no lower than the highest level among its inputs, unless a dedicated decision applies to an individually sanitized and verified output.
 
-Tuy nhiên, lấy mức cao nhất chưa đủ để quyết định ai được đọc. Nếu một người chỉ được đọc một trong hai tài liệu nguồn, họ không mặc nhiên được đọc gói chứa cả hai. Phạm vi người nhận phải thỏa quyền với mọi đầu vào liên quan hoặc có một cơ sở cấp quyền riêng được chính sách cho phép.
+However, taking the maximum level is insufficient to decide who can read it. If a person may read only one of two source documents, they are not automatically permitted to read a package containing both. The recipient scope must satisfy permissions for every included input or have a distinct policy-approved authorization basis.
 
-### 12.3. Job nền phải giữ liên kết phiên bản
+### 12.3. Background Jobs Must Preserve Version Links
 
-Một job tạo preview nên gắn với:
+A preview-generation job should bind to:
 
 ```text
 fileId
 contentVersion
 contentDigest
-classificationRevision hoặc accessEpoch liên quan
+related classificationRevision or accessEpoch
 transformerVersion
 outputIdentity
 ```
 
-Trước khi công bố đầu ra, worker kiểm tra job còn tương ứng với phiên bản hiện hành được phép phục vụ. Nếu tệp đã bị hạn chế hoặc thay nội dung, job cũ không được ghi đè preview hiện tại hay mở lại một grant vừa bị thu hồi.
+Before publishing output, the worker verifies the job still matches the currently servable version. If the file was restricted or had its content replaced, stale jobs must not overwrite current previews or reopen a recently revoked grant.
 
-Khi chia sẻ ra một hệ thống khác, cần xác định chính sách ở phía nhận và khả năng thu hồi thực tế. Ghi nhãn ở hệ thống nguồn không tự buộc hệ thống nhận thực thi cùng quy tắc.
+When sharing to another system, determine recipient-side policy and realistic revocation capabilities. Labeling in the source system does not force the receiving system to enforce the same rules.
 
-## 13. Idempotency, cạnh tranh và thay đổi chính sách
+## 13. Idempotency, Concurrency, and Policy Changes
 
-### 13.1. Retry yêu cầu đổi loại
+### 13.1. Retrying Classification Change Requests
 
-Khóa idempotency có thể có phạm vi:
+Idempotency keys may be scoped as:
 
 ```text
 (tenantId, authenticatedRequesterId, operation, idempotencyKey)
 ```
 
-Yêu cầu gốc cần được ràng buộc với file, phiên bản, revision nền, loại đề xuất, mức đề xuất và các tham số có ý nghĩa.
+The original request must bind to file, version, base revision, proposed type, proposed level, and meaningful parameters.
 
-- Cùng khóa và cùng yêu cầu: trả lại bản ghi thay đổi đã tạo.
-- Cùng khóa nhưng khác file hoặc khác nhãn: báo xung đột.
-- Hai yêu cầu cùng khóa chạy đồng thời: dùng ràng buộc duy nhất và transaction để chỉ tạo một bản ghi.
-- Người không có quyền hiện tại: không được nhận dữ liệu chỉ nhờ giữ khóa idempotency.
+- Same key and same request: return the already-created change record.
+- Same key but different file or different labels: report conflict.
+- Two concurrent requests with the same key: use a unique constraint and transaction to create only one record.
+- Caller lacking current permission: must not receive data merely by holding the idempotency key.
 
-Việc duyệt một yêu cầu đã hoàn tất cũng cần hành vi rõ ràng. Trong mã ví dụ, retry được cấp quyền trả lại kết quả đã có; nó không tạo một lần đổi nhãn mới.
+Approving an already-completed request also needs defined behavior. In the example code, an authorized retry returns the existing result; it does not create a new relabeling operation.
 
-### 13.2. Cạnh tranh với thay phiên bản nội dung
+### 13.2. Races With Content Version Replacement
 
-Tình huống điển hình:
+Typical scenario:
 
 ```text
-A: Người duyệt xem tệp version 3.
-B: Người tải lên tạo version 4 có thêm nội dung mật.
-A: Gửi yêu cầu xác nhận phân loại PUBLIC.
+A: Reviewer views file version 3.
+B: Uploader creates version 4 containing additional confidential content.
+A: Submits request confirming PUBLIC classification.
 ```
 
-Hệ thống phải phát hiện yêu cầu duyệt gắn với version 3. Không áp dụng nó cho version 4 chỉ vì file ID giống nhau.
+The system must detect that the approval request binds to version 3. Do not apply it to version 4 merely because the file ID matches.
 
-Nếu một phiên bản cũ vẫn được phép phát hành độc lập, quyết định phải chỉ rõ phiên bản cũ đó; đường dẫn “latest” không được âm thầm thay bằng nội dung mới.
+If an older version remains independently publishable, the decision must specify that exact older version; a "latest" path must not silently substitute the new content.
 
-### 13.3. Cạnh tranh với cập nhật chính sách
+### 13.3. Races With Policy Updates
 
-Một chính sách mới có thể nâng mức bảo vệ tối thiểu cho tài liệu hợp đồng. Một yêu cầu cũ đang chờ không nên commit theo chính sách đã hết hiệu lực mà không có quy tắc chuyển tiếp rõ ràng.
+A new policy may raise the minimum protection level for contract documents. A pending old request should not commit under an expired policy without explicit transition rules.
 
-Ví dụ chọn cách yêu cầu version chính sách khớp; nếu không khớp thì đánh giá và duyệt lại. Khi chính sách yêu cầu hạn chế ngay, cần chặn truy cập bằng chính sách hiệu lực hoặc biện pháp tạm thời, thay vì chờ tất cả tệp được job nền gắn nhãn lại.
+The example chooses to require a matching policy version; if mismatched, re-evaluate and re-approve. When policy requires immediate restriction, block access via effective policy or interim measures rather than waiting for a background job to relabel every file.
 
-Event đến muộn cũng không được ghi lùi revision. Consumer cần kiểm tra version hoặc epoch và xử lý lặp theo định danh sự kiện, thay vì áp dụng mọi thông điệp theo thứ tự nhận được.
+Late-arriving events must also never roll back revisions. Consumers should check version or epoch and deduplicate by event ID, rather than applying messages blindly in arrival order.
 
-## 14. Audit và tiêu chí kiểm thử
+## 14. Auditing and Testing Criteria
 
-### 14.1. Audit quyết định, không chỉ audit upload
+### 14.1. Audit Decisions, Not Just Uploads
 
-Một bản ghi đổi phân loại nên cho biết:
+A classification-change audit record should capture:
 
-- Tệp, tenant, phiên bản nội dung và digest liên quan.
-- Loại và mức bảo vệ trước, sau.
-- Người yêu cầu, người duyệt và thời điểm do máy chủ ghi nhận.
-- Lý do, bằng chứng hoặc tham chiếu hồ sơ.
-- Version chính sách và revision metadata.
-- Quyết định thu hồi hoặc thay đổi quyền phát hành.
-- Kết quả thành công, từ chối hay xung đột phiên bản.
+- Involved file, tenant, content version, and digest.
+- Before and after type and protection level.
+- Requester, approver, and server-recorded timestamp.
+- Reason, evidence, or record references.
+- Policy version and metadata revision.
+- Revocation decisions or publication-right changes.
+- Outcome: success, denial, or version conflict.
 
-Không ghi toàn bộ nội dung nhạy cảm vào log chỉ để giải thích vì sao tệp được phân loại cao. Quyền đọc audit, preview, lỗi xử lý và tên tệp cũng cần được kiểm soát.
+Do not log full sensitive content just to explain why a file received a high classification. Access to audits, previews, processing errors, and filenames must also be controlled.
 
-Các dấu hiệu cần theo dõi có thể gồm nhiều yêu cầu giảm nhãn, đổi qua lại giữa các loại nghiệp vụ, cố tự duyệt, hoặc liên tục chọn file của tenant khác.
+Signals to monitor may include repeated downgrade requests, toggling back and forth between business types, self-approval attempts, or repeated selection of another tenant's files.
 
-### 14.2. Ma trận tình huống lạm dụng
+### 14.2. Abuse Case Matrix
 
-Bảng sau mô tả kết quả mong đợi khi triển khai. Nó không khẳng định mã minh họa đã được chạy kiểm thử.
+The following table describes expected implementation outcomes. It does not claim the illustrative code has been executed as tests.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
-| Client gửi `approved=true` | Không tạo quyết định phê duyệt |
-| Đổi tên hợp đồng thành `catalog.pdf` | Không thay đổi loại và quyền hiệu lực |
-| Gửi MIME hợp lệ nhưng nội dung không khớp chính sách | Không được dùng cho luồng đã chọn |
-| Tệp scan CLEAN nhưng chứa giá nội bộ | Không tự gán PUBLIC hoặc phát hành |
-| Detector timeout hoặc không đọc được nội dung | Giữ hạn chế hoặc yêu cầu kiểm tra; không tự giảm mức |
-| Người có quyền upload yêu cầu giảm nhãn | Chỉ tạo đề xuất nếu được phép; không đổi quyền hiệu lực |
-| Người yêu cầu tự duyệt thay đổi trong mô hình hai người | Bị từ chối |
-| Reviewer của tenant khác dùng đúng change ID | Không đọc hoặc duyệt được yêu cầu |
-| Người dùng đổi loại sang tài sản công khai để né quyền hồ sơ mua hàng | Chính sách ngữ cảnh chặn mở quyền trái phép |
-| Đính kèm tệp đúng loại nhưng không thuộc hồ sơ được phép | Bị từ chối tại thao tác đính kèm |
-| Có tệp `APPROVAL_EVIDENCE` nhưng thiếu quyết định duyệt hợp lệ | Hồ sơ không tự chuyển sang APPROVED |
-| Người duyệt xem version 3 nhưng version 4 đã thay thế | Không áp dụng quyết định cũ cho version mới |
-| Hai thay đổi cùng dựa trên revision 8 | Tối đa một thay đổi commit; thay đổi còn lại xử lý xung đột |
-| Cùng idempotency key nhưng đổi nhãn đề xuất | Báo xung đột tham số |
-| Retry yêu cầu đã commit | Không tạo thêm quyết định hoặc mở lại phát hành |
-| Phân loại được xác nhận PUBLIC nhưng chưa duyệt phát hành | Truy cập ẩn danh vẫn bị chặn |
-| Thu hồi quyền với tệp gốc nhưng gọi URL preview | Preview áp dụng hạn chế tương ứng |
-| Job preview cũ hoàn tất sau khi tăng accessEpoch | Không công bố đầu ra theo quyền cũ |
-| Tệp ZIP chứa tài liệu có các phạm vi quyền khác nhau | Kiểm tra quyền với toàn bộ đầu vào liên quan |
-| Event cũ đến sau event đổi phân loại mới | Không ghi lùi revision hoặc mở lại grant |
-| Đổi nhãn giữa lúc URL tải trực tiếp còn hạn | Kết quả phải đúng với giới hạn thu hồi đã công bố của kiến trúc |
+| Client sends `approved=true` | Does not create an approval decision |
+| Renaming a contract to `catalog.pdf` | Does not change effective type or permissions |
+| Sending valid MIME type whose content fails policy | Cannot be used for the selected workflow |
+| File scans CLEAN but contains internal pricing | Not automatically assigned PUBLIC or published |
+| Detector times out or cannot read content | Remains restricted or routed to review; never auto-downgraded |
+| Uploader requests label downgrade | Creates proposal only if allowed; does not alter effective permissions |
+| Requester self-approves change under two-person rule | Rejected |
+| Reviewer from another tenant uses valid change ID | Cannot read or approve the request |
+| User switches type to catalog asset to bypass procurement record permissions | Context policy blocks unauthorized access expansion |
+| Attaching file of right type belonging to unauthorized record | Rejected at attach operation |
+| File labeled `APPROVAL_EVIDENCE` exists without valid approval decision | Record does not automatically transition to APPROVED |
+| Reviewer inspects version 3 while version 4 replaces it | Old decision not applied to new version |
+| Two changes both target revision 8 | At most one commits; the other handles conflict |
+| Same idempotency key but altered proposed labels | Reports parameter conflict |
+| Retry of already-committed request | Does not create another decision or reopen publication |
+| Classification confirmed PUBLIC but publication not approved | Anonymous access remains blocked |
+| Access revoked on original file while calling preview URL | Preview enforces corresponding restrictions |
+| Stale preview job completes after accessEpoch increments | Output not published under stale permissions |
+| ZIP archive mixes documents with different permission scopes | Permissions verified across all included inputs |
+| Stale event arrives after newer classification change | Does not roll back revision or reopen grants |
+| Label changes while direct download URL remains valid | Behavior matches architecture's documented revocation limits |
 
-Các kiểm tra cần quan sát cả metadata, grant có hiệu lực, nội dung thực sự được phục vụ và trạng thái domain. Chỉ xác nhận API trả lỗi chưa đủ nếu file hoặc preview đã được công khai trước đó.
+Tests must inspect metadata, effective grants, actual served content, and domain state. Asserting only that an API returns an error is insufficient if the file or preview was already exposed earlier.
 
-Kiểm thử cạnh tranh cần tạo được hai thao tác chồng lấn. Hai lời gọi tuần tự không chứng minh cơ chế khóa hoặc kiểm tra revision xử lý đúng xung đột.
+Concurrency tests must create actual overlap between operations. Two sequential calls do not prove that locking or revision checks handle conflicts properly.
 
-## 15. Những quyết định cần chốt trước khi triển khai
+## 15. Decisions to Finalize Before Implementation
 
-Nhóm phát triển nên xác định rõ:
+The engineering team should clarify:
 
-- Danh mục loại nghiệp vụ và thang nhạy cảm có ý nghĩa gì trong sản phẩm?
-- Những trường nào là đề xuất, những trường nào là quyết định phía máy chủ?
-- Ai được xác nhận, đổi loại, giảm mức bảo vệ và phát hành từng nhóm tài liệu?
-- Khi bằng chứng tự động không đầy đủ, tệp được giữ ở trạng thái nào?
-- Quyết định nào mất hiệu lực khi nội dung, metadata hoặc chính sách thay đổi?
-- Các đường đọc nào phải kiểm tra quyền hiện tại, và có chấp nhận URL trực tiếp còn hiệu lực một thời gian không?
-- Bản dẫn xuất kế thừa quyền thế nào, và ai được phép duyệt một bản công khai đã xử lý?
-- Việc đính kèm tài liệu ảnh hưởng gì đến workflow của hồ sơ?
-- Retry, event cũ và thao tác đồng thời được nhận diện bằng khóa cùng version nào?
-- Audit có đủ để giải thích vì sao một phiên bản cụ thể từng được chia sẻ cho một nhóm người cụ thể không?
+- What do the business type catalog and sensitivity scale mean in the product?
+- Which fields are proposals, and which are server-side decisions?
+- Who is authorized to confirm, change types, downgrade protection, and publish each document group?
+- When automated evidence is incomplete, in what state is the file held?
+- Which decisions become invalid when content, metadata, or policies change?
+- Which read paths must verify current permissions, and are time-limited direct URLs acceptable?
+- How do derivatives inherit rights, and who may approve a sanitized public version?
+- How does attaching documents affect record workflows?
+- Which keys and versions identify retries, stale events, and concurrent operations?
+- Is auditing sufficient to explain why a specific version was once shared with a specific group?
 
-Trong tình huống mua hàng, tài liệu không trở thành nội dung công khai nhờ tên `product-guide.pdf`, kết quả scan CLEAN hay nhãn người gửi tự chọn. Nó chỉ được sử dụng theo loại và phạm vi mà chính sách đã xác nhận cho đúng nội dung; mọi hành động mở rộng quyền tiếp tục chịu điều kiện nghiệp vụ tương ứng.
+In the procurement scenario, a document does not become public content because of the name `product-guide.pdf`, a CLEAN scan result, or a sender-chosen label. It may only be used under the type and scope confirmed by policy for that exact content; every permission-expanding action continues to be governed by corresponding business rules.

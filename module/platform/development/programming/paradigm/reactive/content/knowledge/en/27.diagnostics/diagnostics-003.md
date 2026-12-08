@@ -1,16 +1,16 @@
-# checkpoint và thông tin lắp ráp phục vụ tìm lỗi
+# checkpoint and Assembly Information for Troubleshooting
 
-Trong **REACTIVE_PROGRAMMING**, `Mono` và `Flux` mô tả pipeline bất đồng bộ theo hợp đồng `Publisher–Subscriber`, có demand, cancellation, scheduler và các tín hiệu lỗi. Khi một pipeline dài phát sinh lỗi, stack trace thông thường đôi khi chỉ cho thấy nơi lỗi được quan sát hoặc nơi callback được thực thi. Nó có thể không chỉ ra đoạn code đã lắp ráp operator gây ra lỗi.
+In **REACTIVE_PROGRAMMING**, `Mono` and `Flux` describe asynchronous pipelines following the `Publisher–Subscriber` contract, complete with demand, cancellation, schedulers, and error signals. When a long pipeline throws an error, a standard stack trace sometimes only shows where the error was observed or where a callback executed. It may not reveal the code snippet that assembled the operator causing the error.
 
-Reactor cung cấp **assembly tracing** để bổ sung thông tin về nơi Publisher được tạo và các operator được ghép. `checkpoint` đánh dấu những vị trí quan trọng trong pipeline; `Hooks.onOperatorDebug()` bật chế độ ghi nhận assembly trace trên diện rộng. Kết hợp các dấu mốc này với tên pipeline, metadata và kiểm thử giúp xác định lỗi nằm ở bước biến đổi, ghép luồng, scheduler hay ranh giới I/O.
+Reactor provides **assembly tracing** to supplement information about where Publishers were created and operators were chained. `checkpoint` marks important locations in a pipeline; `Hooks.onOperatorDebug()` enables broad assembly trace recording. Combining these markers with pipeline names, metadata, and tests helps pinpoint whether an error lies in a transformation step, stream composition, scheduler, or I/O boundary.
 
-## 1. Phân biệt assembly, subscription và execution
+## 1. Distinguishing Assembly, Subscription, and Execution
 
-Để hiểu checkpoint, trước hết cần phân biệt ba thời điểm trong vòng đời Publisher:
+To understand checkpoints, first distinguish three points in a Publisher's lifecycle:
 
-1. **Assembly:** ứng dụng gọi các operator như `map`, `filter`, `flatMap`, `publishOn` để tạo một Publisher mới. Chưa có Subscriber nhận dữ liệu chỉ vì pipeline được lắp ráp.
-2. **Subscription:** một Subscriber đăng ký vào Publisher. Reactive Streams thiết lập `Subscription`, sau đó Subscriber có thể yêu cầu demand hoặc cancel.
-3. **Execution:** các tín hiệu `onNext`, `onError`, `onComplete` và các callback thực tế chạy theo lịch thực thi của nguồn và scheduler.
+1. **Assembly:** the application calls operators like `map`, `filter`, `flatMap`, and `publishOn` to create a new Publisher. No Subscriber receives data merely because the pipeline has been assembled.
+2. **Subscription:** a Subscriber registers with the Publisher. Reactive Streams sets up a `Subscription`, after which the Subscriber can request demand or cancel.
+3. **Execution:** `onNext`, `onError`, and `onComplete` signals and actual callbacks run according to the execution schedule of the source and schedulers.
 
 ```text
 Assembly                         Subscription / Execution
@@ -23,12 +23,12 @@ source                            subscribe()
        |                              request(n)
        |                              |
        v                              v
- Publisher được tạo              onNext / onError / onComplete
+  Publisher created               onNext / onError / onComplete
 ```
 
-Assembly trace trả lời câu hỏi “Publisher/operator này được tạo ở đâu?”. Stack trace thực thi trả lời câu hỏi “lỗi đang được ném hoặc quan sát ở đâu?”. Hai vị trí có thể khác nhau, nhất là khi callback chạy trên thread khác hoặc pipeline được tạo trong một service rồi subscribe ở tầng web.
+An assembly trace answers the question "Where was this Publisher/operator created?". An execution stack trace answers the question "Where is the error being thrown or observed?". The two locations can differ, especially when callbacks run on a different thread or when a pipeline is created in a service and subscribed to in the web layer.
 
-Ví dụ, một service lắp ráp pipeline:
+For example, a service assembles a pipeline:
 
 ```java
 Mono<Invoice> loadInvoice(String id) {
@@ -39,13 +39,13 @@ Mono<Invoice> loadInvoice(String id) {
 }
 ```
 
-Publisher được lắp ráp khi `loadInvoice` được gọi. Khi một controller subscribe, quá trình thực thi mới bắt đầu. Nếu lỗi phát sinh trong phần upstream của checkpoint, assembly information có thể giúp truy ngược vị trí tạo chuỗi operator này.
+The Publisher is assembled when `loadInvoice` is called. Only when a controller subscribes does execution begin. If an error arises upstream of the checkpoint, assembly information can help trace back to where this operator chain was constructed.
 
-## 2. Stack trace thông thường có thể thiếu ngữ cảnh lắp ráp
+## 2. Standard Stack Traces May Lack Assembly Context
 
-Một pipeline reactive có thể chạy qua nhiều operator và chuyển thread bằng `publishOn` hoặc `subscribeOn`. Khi callback ném exception, stack trace thường phản ánh đường gọi tại thời điểm thực thi. Các frame của framework và scheduler có thể chiếm phần lớn stack, trong khi dòng code tạo pipeline ban đầu không còn xuất hiện rõ.
+A reactive pipeline can flow through many operators and switch threads via `publishOn` or `subscribeOn`. When a callback throws an exception, the stack trace usually reflects the call path at execution time. Framework and scheduler frames can occupy most of the stack, while the original line of code that built the pipeline no longer stands out clearly.
 
-Ví dụ:
+For example:
 
 ```java
 Flux<Integer> parsed = Flux.just("12", "not-a-number", "30")
@@ -54,13 +54,13 @@ Flux<Integer> parsed = Flux.just("12", "not-a-number", "30")
     .map(value -> 100 / value);
 ```
 
-`Integer.parseInt` có thể ném `NumberFormatException`. Nếu chỉ xem stack trace thực thi, ta có thể thấy frame của `FluxMap`, operator fuseable hoặc scheduler. Assembly tracing bổ sung dấu vết về nơi `map` và các operator liên quan được lắp ráp.
+`Integer.parseInt` can throw `NumberFormatException`. Looking only at the execution stack trace, you might see frames from `FluxMap`, fuseable operators, or the scheduler. Assembly tracing adds traces showing where `map` and the related operators were assembled.
 
-Assembly trace không thay thế stack trace gốc. Nó bổ sung thông tin để liên hệ lỗi runtime với đoạn code tạo Publisher.
+An assembly trace does not replace the original stack trace. It supplements information to correlate the runtime error with the code that constructed the Publisher.
 
-## 3. Dùng checkpoint để đánh dấu ranh giới nghiệp vụ
+## 3. Using checkpoint to Mark Business Boundaries
 
-`checkpoint` là operator được đặt trong pipeline để thêm thông tin assembly khi lỗi đi qua vị trí đó. Có thể đặt mô tả dễ tìm:
+`checkpoint` is an operator placed in a pipeline to attach assembly information when an error passes through that location. You can give it an easily searchable description:
 
 ```java
 Flux<Integer> parsed = Flux.just("12", "not-a-number", "30")
@@ -68,28 +68,28 @@ Flux<Integer> parsed = Flux.just("12", "not-a-number", "30")
     .checkpoint("invoice-import: parse amount");
 ```
 
-Khi lỗi `NumberFormatException` đi qua checkpoint, Reactor có thể gắn thông tin checkpoint vào exception dưới dạng thông tin suppressed/assembly. Khi log lỗi đầy đủ, mô tả `invoice-import: parse amount` giúp xác định pipeline và bước nghiệp vụ liên quan.
+When `NumberFormatException` passes through the checkpoint, Reactor can attach the checkpoint information to the exception as suppressed/assembly information. When logging the full error, the description `invoice-import: parse amount` helps identify the pipeline and business step involved.
 
-Nên dùng tên có ý nghĩa và ổn định, ví dụ:
+Use meaningful and stable names, for example:
 
 - `orders: validate incoming event`
 - `payments: call authorization provider`
 - `inventory: reserve stock`
 - `reporting: aggregate daily totals`
 
-Tránh mô tả quá chung như `checkpoint-1`, vì nó không giúp người đọc nhận ra ranh giới nghiệp vụ.
+Avoid overly generic descriptions like `checkpoint-1`, as they do not help readers recognize the business boundary.
 
-## 4. Checkpoint nhẹ và checkpoint có stack trace
+## 4. Lightweight Checkpoints vs. Checkpoints with Stack Traces
 
-Reactor cung cấp các overload với chi phí khác nhau:
+Reactor provides overloads with different costs:
 
-| Cách gọi | Thông tin bổ sung | Chi phí tương đối |
+| Call | Additional information | Relative cost |
 |---|---|---|
-| `checkpoint()` | Ghi nhận assembly trace kèm stack trace tại vị trí lắp ráp | Cao hơn do thu thập stack trace |
-| `checkpoint("description")` | Đánh dấu checkpoint bằng mô tả, không thu thập stack trace đầy đủ | Nhẹ hơn |
-| `checkpoint("description", true)` | Có mô tả và buộc thu thập stack trace | Cao hơn |
+| `checkpoint()` | Records an assembly trace with a stack trace at the assembly site | Higher due to stack trace capture |
+| `checkpoint("description")` | Marks the checkpoint with a description, without capturing a full stack trace | Lighter |
+| `checkpoint("description", true)` | Includes a description and forces stack trace capture | Higher |
 
-Ví dụ dùng checkpoint nhẹ tại các ranh giới nghiệp vụ:
+Example using lightweight checkpoints at business boundaries:
 
 ```java
 Mono<PaymentResult> payment = paymentRequest(command)
@@ -100,7 +100,7 @@ Mono<PaymentResult> payment = paymentRequest(command)
     .checkpoint("payment: persist authorization result");
 ```
 
-Các checkpoint có mô tả giúp nhận diện nơi lỗi đi qua. Nếu cần biết chính xác call site trong code, có thể bật stack trace ở một vị trí nghi vấn:
+Descriptive checkpoints help identify where an error passed through. If you need the exact call site in code, you can enable a stack trace at a suspected location:
 
 ```java
 Mono<PaymentResult> payment = paymentRequest(command)
@@ -108,11 +108,11 @@ Mono<PaymentResult> payment = paymentRequest(command)
     .checkpoint("payment: provider authorization", true);
 ```
 
-Không nên mặc định buộc stack trace ở mọi checkpoint trong luồng có lưu lượng lớn. Thu thập stack trace có chi phí CPU và bộ nhớ, nên ưu tiên mô tả nhẹ hoặc bật stack trace có chọn lọc trong quá trình điều tra.
+Do not force stack traces by default on every checkpoint in high-traffic streams. Capturing stack traces incurs CPU and memory costs, so prefer lightweight descriptions or turn on stack traces selectively during investigation.
 
-## 5. Vị trí đặt checkpoint quyết định lỗi nào được đánh dấu
+## 5. Checkpoint Placement Determines Which Errors Are Marked
 
-Checkpoint quan sát lỗi đi qua vị trí của nó. Do đó, vị trí đặt checkpoint ảnh hưởng đến phạm vi operator mà nó có thể giúp chẩn đoán.
+A checkpoint observes errors passing through its position. Therefore, checkpoint placement affects the range of operators it can help diagnose.
 
 ```java
 Flux<Order> orders = source
@@ -123,7 +123,7 @@ Flux<Order> orders = source
     .map(this::toView);
 ```
 
-Checkpoint thứ nhất có thể đánh dấu lỗi phát sinh ở `source` hoặc `normalize` khi lỗi đi qua nó. Checkpoint thứ hai bao phủ đoạn upstream gồm cả bước tra cứu khách hàng. Lỗi phát sinh ở `toView`, là operator phía downstream sau checkpoint thứ hai, không đi ngược qua checkpoint đó; nếu muốn đánh dấu lỗi của toàn chuỗi, có thể đặt thêm checkpoint ở cuối:
+The first checkpoint can mark errors originating in `source` or `normalize` as they pass through it. The second checkpoint covers the upstream segment including the customer lookup step. An error originating in `toView`, which is a downstream operator after the second checkpoint, does not travel backward through that checkpoint; if you want to mark errors from the entire chain, add a checkpoint at the end:
 
 ```java
 Flux<OrderView> views = source
@@ -133,42 +133,42 @@ Flux<OrderView> views = source
     .checkpoint("orders: complete view pipeline");
 ```
 
-Một checkpoint cuối pipeline thường hữu ích để xác định call site lắp ráp của cả chuỗi. Các checkpoint trung gian hữu ích hơn khi muốn thu hẹp phạm vi theo từng bước. Không cần đặt checkpoint sau mọi operator; chọn ranh giới có ý nghĩa để thông tin lỗi dễ đọc.
+A checkpoint at the end of the pipeline is often useful for identifying the assembly call site of the whole chain. Intermediate checkpoints are more useful when narrowing down scope step by step. You do not need to place a checkpoint after every operator; pick meaningful boundaries so error output remains readable.
 
-## 6. Bật assembly tracing toàn cục với Hooks.onOperatorDebug
+## 6. Enabling Global Assembly Tracing with Hooks.onOperatorDebug
 
-Khi chưa biết lỗi nằm trong pipeline nào, có thể bật chế độ debug toàn cục:
+When you do not yet know which pipeline contains the error, you can enable global debug mode:
 
 ```java
 Hooks.onOperatorDebug();
 
-// Sau đó mới lắp ráp các Mono/Flux cần theo dõi.
+// Only then assemble the Mono/Flux pipelines to monitor.
 Mono<Result> result = service.loadData()
     .map(this::transform);
 ```
 
-`Hooks.onOperatorDebug()` yêu cầu Reactor ghi nhận thông tin assembly cho các operator được lắp ráp sau khi hook được bật. Vì vậy, cần kích hoạt nó sớm trước khi ứng dụng tạo các Publisher cần chẩn đoán. Bật hook sau khi pipeline đã được tạo không bổ sung ngược assembly trace cho những Publisher cũ.
+`Hooks.onOperatorDebug()` instructs Reactor to record assembly information for operators assembled after the hook is enabled. Therefore, activate it early before the application creates the Publishers you want to diagnose. Enabling the hook after a pipeline has already been created does not retroactively add assembly traces to existing Publishers.
 
-Chế độ toàn cục có thể làm tăng chi phí lắp ráp và sử dụng bộ nhớ vì stack trace được thu thập trên diện rộng. Nên dùng trong môi trường phát triển, kiểm thử hoặc một phiên điều tra có kiểm soát; không bật vô điều kiện cho mọi request production có throughput cao.
+Global mode can increase assembly cost and memory usage because stack traces are captured broadly. Use it in development, testing, or controlled investigation sessions; do not leave it unconditionally enabled for all high-throughput production requests.
 
-Khi cần tắt hook trong test hoặc môi trường dùng chung:
+When you need to turn off the hook in tests or shared environments:
 
 ```java
 Hooks.resetOnOperatorDebug();
 ```
 
-Đặt việc bật/tắt hook trong lifecycle rõ ràng. Tránh để test này bật hook toàn cục rồi ảnh hưởng đến test khác.
+Manage enabling and resetting the hook within a clear lifecycle. Avoid letting one test enable the global hook and affect other tests.
 
-## 7. Đọc thông tin assembly trong exception
+## 7. Reading Assembly Information in Exceptions
 
-Khi một lỗi đi qua checkpoint hoặc assembly-debug hook, Reactor có thể gắn `OnAssemblyException` vào exception dưới dạng suppressed exception. Thông tin này thường chứa:
+When an error passes through a checkpoint or assembly-debug hook, Reactor can attach an `OnAssemblyException` to the exception as a suppressed exception. This information typically includes:
 
-- Operator hoặc Publisher đã được lắp ráp.
-- Vị trí assembly trace trong source code nếu có stack trace.
-- Danh sách checkpoint có mô tả đã đi qua.
-- Đường liên kết giữa lỗi runtime và chuỗi operator.
+- The operator or Publisher that was assembled.
+- The assembly trace location in source code if a stack trace was captured.
+- The list of descriptive checkpoints traversed.
+- The link between the runtime error and the operator chain.
 
-Định dạng hiển thị cụ thể có thể thay đổi theo phiên bản Reactor và cách logger in exception. Khi điều tra, hãy log exception đầy đủ, gồm cả suppressed exceptions, thay vì chỉ log `error.getMessage()`:
+The exact display format may vary across Reactor versions and how the logger prints exceptions. When investigating, log the full exception, including suppressed exceptions, rather than logging only `error.getMessage()`:
 
 ```java
 Mono<Result> result = service.loadData()
@@ -179,13 +179,13 @@ result.doOnError(error ->
 );
 ```
 
-Logger nhận cả throwable để có thể in stack trace và thông tin suppressed. Nếu chỉ ghi message, assembly trace có thể không xuất hiện trong log.
+The logger receives the full throwable so it can print the stack trace and suppressed details. If only the message is logged, the assembly trace may not appear in logs.
 
-Không nên parse nội dung stack trace để điều khiển nghiệp vụ. Assembly information dành cho chẩn đoán; logic retry, fallback hoặc mapping lỗi cần dựa trên loại exception và hợp đồng nghiệp vụ.
+Do not parse stack trace text to drive business logic. Assembly information is for diagnostics; retry, fallback, or error-mapping logic should rely on exception types and business contracts.
 
-## 8. Kết hợp checkpoint với name và tag
+## 8. Combining checkpoint with name and tag
 
-Checkpoint giúp truy nguyên assembly khi có lỗi. `name` và `tag` cung cấp metadata để nhận diện một Publisher trong công cụ introspection hoặc instrumentation:
+Checkpoints help trace assembly when an error occurs. `name` and `tag` provide metadata to identify a Publisher in introspection or instrumentation tools:
 
 ```java
 Flux<Event> events = eventSource()
@@ -195,7 +195,7 @@ Flux<Event> events = eventSource()
     .checkpoint("order-service: consume incoming events");
 ```
 
-Có thể đọc metadata bằng `Scannable`:
+Metadata can be read using `Scannable`:
 
 ```java
 Scannable scan = Scannable.from(events);
@@ -206,27 +206,27 @@ scan.tags().forEach(tag ->
 );
 ```
 
-`name` và `tag` không tự tạo stack trace và không thay thế checkpoint. Chúng giúp đặt nhãn cho pipeline; checkpoint bổ sung assembly information khi lỗi đi qua vị trí đánh dấu.
+`name` and `tag` do not generate stack traces on their own and do not replace checkpoints. They label the pipeline; checkpoints add assembly information when an error passes the marked location.
 
-Không đưa token, thông tin xác thực, dữ liệu cá nhân hoặc payload nhạy cảm vào tag hay description. Metadata chẩn đoán có thể xuất hiện trong log, metrics hoặc công cụ quan sát.
+Do not put tokens, credentials, personal data, or sensitive payloads into tags or descriptions. Diagnostic metadata can appear in logs, metrics, or observability tools.
 
-## 9. Assembly trace không tự chỉ ra nguyên nhân gốc
+## 9. Assembly Traces Alone Do Not Reveal the Root Cause
 
-Checkpoint giúp tìm nơi Publisher được lắp ráp, nhưng không tự giải thích tại sao lỗi xảy ra. Ví dụ, checkpoint có thể cho biết lỗi đi qua `payments: authorize with provider`; nguyên nhân gốc vẫn có thể là timeout, dữ liệu đầu vào sai, dịch vụ từ xa trả lỗi hoặc một bug trong mapper.
+Checkpoints help find where a Publisher was assembled, but they do not by themselves explain why the error happened. For instance, a checkpoint might show that an error passed through `payments: authorize with provider`; the root cause could still be a timeout, invalid input data, a remote service returning an error, or a bug in a mapper.
 
-Khi đọc lỗi, nên kết hợp nhiều lớp thông tin:
+When reading an error, combine multiple layers of information:
 
-1. **Exception gốc:** loại lỗi, message, cause và suppressed exceptions.
-2. **Assembly trace:** pipeline được lắp ráp ở đâu và checkpoint nào đã đi qua.
-3. **Signal context:** lỗi xuất hiện ở bước nào, sau bao nhiêu phần tử hoặc sau bao lâu.
-4. **Correlation/trace ID:** request hoặc event nào đã kích hoạt subscription.
-5. **Metrics:** timeout, retry, cancellation, queue và latency tại thời điểm xảy ra lỗi.
+1. **Root exception:** error type, message, cause, and suppressed exceptions.
+2. **Assembly trace:** where the pipeline was assembled and which checkpoints it passed through.
+3. **Signal context:** at which step the error appeared, after how many elements, or after how long.
+4. **Correlation/trace ID:** which request or event triggered the subscription.
+5. **Metrics:** timeouts, retries, cancellations, queues, and latency at the time of the error.
 
-Ví dụ, một `TimeoutException` đi qua checkpoint của HTTP client chỉ cho biết request không hoàn tất trong deadline. Cần thêm metrics connection pool, connect latency, response latency và trace phân tán để xác định request chờ ở pool, mạng hay service từ xa.
+For example, a `TimeoutException` passing through an HTTP client checkpoint only tells you the request did not finish within the deadline. You still need connection pool metrics, connect latency, response latency, and distributed traces to determine whether the request waited on the pool, the network, or the remote service.
 
-## 10. Kiểm thử lỗi và checkpoint bằng StepVerifier
+## 10. Testing Errors and Checkpoints with StepVerifier
 
-`StepVerifier` giúp xác minh tín hiệu lỗi của pipeline. Không nên khóa test vào toàn bộ nội dung stack trace vì định dạng assembly trace có thể thay đổi giữa các phiên bản Reactor.
+`StepVerifier` helps verify a pipeline's error signals. Avoid coupling tests to the full text of a stack trace because assembly trace formatting can change across Reactor versions.
 
 ```java
 Flux<Integer> parsed = Flux.just("10", "invalid", "30")
@@ -239,13 +239,13 @@ StepVerifier.create(parsed)
     .verify();
 ```
 
-Test xác minh phần tử đầu được phát rồi pipeline kết thúc bằng `NumberFormatException`. Checkpoint bổ sung assembly context để người phát triển xem khi test thất bại hoặc log exception đầy đủ.
+The test verifies that the first element is emitted and then the pipeline terminates with `NumberFormatException`. The checkpoint adds assembly context for developers when a test fails or when the full exception is logged.
 
-Nếu muốn kiểm tra thông tin chẩn đoán cụ thể, có thể dùng `expectErrorSatisfies` để kiểm tra loại lỗi, cause hoặc các thuộc tính ổn định mà ứng dụng kiểm soát. Tránh khẳng định chính xác số dòng hoặc toàn bộ chuỗi stack trace vì chúng phụ thuộc compiler, phiên bản thư viện và cấu trúc build.
+If you want to check specific diagnostic properties, use `expectErrorSatisfies` to verify the error type, cause, or stable attributes controlled by the application. Avoid asserting exact line numbers or full stack trace strings because they depend on the compiler, library versions, and build structure.
 
-## 11. Kiểm thử chế độ debug toàn cục an toàn
+## 11. Safely Testing Global Debug Mode
 
-`Hooks.onOperatorDebug()` là hook toàn cục, nên test phải khôi phục trạng thái sau khi chạy. Có thể bật trước khi lắp ráp Publisher và reset trong `finally`:
+`Hooks.onOperatorDebug()` is a global hook, so tests must restore state after running. Enable it before assembling the Publisher and reset it in `finally`:
 
 ```java
 try {
@@ -263,19 +263,19 @@ try {
 }
 ```
 
-Trong bộ test chạy song song, hook toàn cục có thể ảnh hưởng test khác. Nên cô lập nhóm test này, tránh thay đổi hook trong khi các test khác đang lắp ráp Publisher hoặc dùng checkpoint cục bộ nếu chỉ cần đánh dấu một pipeline.
+In test suites running in parallel, a global hook can affect other tests. Isolate this group of tests, avoid toggling the hook while other tests are assembling Publishers, or use local checkpoints if you only need to mark a single pipeline.
 
-## 12. Phân biệt checkpoint với log và doOnError
+## 12. Distinguishing checkpoint from Logging and doOnError
 
-Ba cơ chế có mục đích khác nhau:
+These three mechanisms serve different purposes:
 
-| Cơ chế | Trả lời câu hỏi | Tác động lên pipeline |
+| Mechanism | Question answered | Impact on pipeline |
 |---|---|---|
-| `checkpoint` | Publisher/operator được lắp ráp ở đâu? | Bổ sung assembly information cho lỗi đi qua checkpoint |
-| `doOnError` | Lỗi nào vừa đi qua vị trí này? | Quan sát lỗi; không tự phục hồi |
-| Logging/metrics | Lỗi xảy ra bao nhiêu lần, trong ngữ cảnh nào? | Ghi nhận thông tin quan sát; callback cần ngắn và an toàn |
+| `checkpoint` | Where was the Publisher/operator assembled? | Attaches assembly information to errors passing through the checkpoint |
+| `doOnError` | Which error just passed through this position? | Observes errors; does not recover on its own |
+| Logging/metrics | How often do errors occur, and in what context? | Records observability data; callbacks must be short and safe |
 
-Có thể kết hợp chúng:
+They can be combined:
 
 ```java
 Mono<Receipt> receipt = createReceipt(command)
@@ -285,48 +285,48 @@ Mono<Receipt> receipt = createReceipt(command)
     );
 ```
 
-Checkpoint cung cấp vị trí lắp ráp; `doOnError` ghi nhận lỗi và metadata nghiệp vụ. Nếu cần fallback, dùng `onErrorResume` ở vị trí phù hợp. Không nhầm việc ghi log hoặc thêm checkpoint với việc xử lý lỗi.
+Checkpoint provides the assembly location; `doOnError` logs the error and business metadata. If a fallback is needed, use `onErrorResume` at the appropriate position. Do not confuse logging or adding checkpoints with handling errors.
 
-## 13. Khi nào nên dùng từng mức chẩn đoán?
+## 13. When to Use Each Diagnostic Level
 
-| Tình huống | Cách tiếp cận |
+| Situation | Approach |
 |---|---|
-| Pipeline dài, cần biết lỗi đi qua ranh giới nghiệp vụ nào | Thêm `checkpoint("description")` tại các ranh giới chính |
-| Một đoạn cụ thể nghi có lỗi assembly | Dùng `checkpoint("description", true)` hoặc `checkpoint()` tại đoạn đó |
-| Chưa biết pipeline nào gây lỗi trong môi trường dev/test | Bật `Hooks.onOperatorDebug()` trước khi lắp ráp Publisher |
-| Cần định danh pipeline cho introspection/metrics | Dùng `name` và `tag` |
-| Cần biết số lỗi, correlation ID hoặc trạng thái request | Kết hợp logging, metrics và tracing |
-| Cần xác minh tín hiệu lỗi trong test | Dùng `StepVerifier.expectError...` và chỉ kiểm tra thuộc tính ổn định |
+| Long pipeline, need to know which business boundary an error crossed | Add `checkpoint("description")` at key boundaries |
+| Specific segment suspected of an assembly issue | Use `checkpoint("description", true)` or `checkpoint()` on that segment |
+| Unclear which pipeline causes errors in dev/test environments | Enable `Hooks.onOperatorDebug()` before assembling Publishers |
+| Need to identify a pipeline for introspection/metrics | Use `name` and `tag` |
+| Need error counts, correlation IDs, or request state | Combine logging, metrics, and tracing |
+| Need to verify error signals in tests | Use `StepVerifier.expectError...` and assert only stable properties |
 
-Một chiến lược thực tế là giữ checkpoint nhẹ tại ranh giới quan trọng trong code, sau đó bật full assembly trace có chọn lọc khi cần điều tra sâu. Như vậy, thông tin chẩn đoán vẫn hữu ích mà không phải thu thập stack trace cho mọi operator trong mọi request.
+A practical strategy is to keep lightweight checkpoints at critical boundaries in code, then selectively enable full assembly traces when deep investigation is needed. That way, diagnostic information remains useful without capturing stack traces for every operator on every request.
 
-## 14. Các lỗi thường gặp khi dùng checkpoint
+## 14. Common Mistakes When Using Checkpoints
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | How to fix |
 |---|---|---|
-| Bật `Hooks.onOperatorDebug()` sau khi pipeline đã được lắp ráp | Publisher cũ không có assembly trace được tạo bởi hook đó | Bật hook trước khi tạo Publisher cần theo dõi |
-| Chỉ log `error.getMessage()` | Mất stack trace và suppressed assembly information | Log đầy đủ throwable |
-| Đặt checkpoint trước đoạn đang nghi ngờ | Lỗi ở operator phía downstream không đi qua checkpoint đó | Đặt checkpoint sau đoạn cần đánh dấu hoặc ở cuối chuỗi |
-| Dùng mô tả checkpoint chung chung | Khó xác định pipeline trong log | Dùng tên domain, thao tác và thành phần |
-| Buộc stack trace ở mọi checkpoint | Tăng chi phí CPU và bộ nhớ | Dùng checkpoint nhẹ, force trace có chọn lọc |
-| Coi checkpoint là cơ chế retry/fallback | Lỗi vẫn truyền xuống downstream | Dùng `retryWhen`, `onErrorResume` khi nghiệp vụ yêu cầu |
-| Test khẳng định toàn bộ stack trace | Test dễ vỡ khi đổi phiên bản hoặc build | Kiểm tra loại lỗi và thông tin ổn định |
-| Để hook toàn cục ảnh hưởng test khác | Kết quả test không độc lập | Reset hook trong `finally` và cô lập test |
+| Enabling `Hooks.onOperatorDebug()` after pipelines were assembled | Existing Publishers lack assembly traces from that hook | Enable the hook before creating the Publishers to monitor |
+| Logging only `error.getMessage()` | Loses stack trace and suppressed assembly information | Log the full throwable |
+| Placing a checkpoint before the suspected segment | Errors in downstream operators do not pass through that checkpoint | Place the checkpoint after the segment to mark or at the end of the chain |
+| Using generic checkpoint descriptions | Hard to identify the pipeline in logs | Use domain, operation, and component names |
+| Forcing stack traces on every checkpoint | Increases CPU and memory cost | Use lightweight checkpoints and force traces selectively |
+| Treating checkpoint as a retry/fallback mechanism | Errors still propagate downstream | Use `retryWhen` or `onErrorResume` when required by business logic |
+| Asserting full stack traces in tests | Tests become brittle across version or build changes | Check error types and stable properties |
+| Letting a global hook affect other tests | Test results are not independent | Reset the hook in `finally` and isolate tests |
 
-## 15. Checklist chẩn đoán một pipeline lỗi
+## 15. Checklist for Diagnosing a Failing Pipeline
 
-Khi một `Mono` hoặc `Flux` phát lỗi khó truy nguyên, hãy kiểm tra:
+When a `Mono` or `Flux` emits an error that is hard to trace, check:
 
-1. Publisher được lắp ráp ở service, controller hay factory nào?
-2. Lỗi xuất hiện trong assembly, subscription hay execution?
-3. Stack trace đầy đủ có cause và suppressed exceptions không?
-4. Có checkpoint mô tả tại các ranh giới nghiệp vụ quan trọng không?
-5. Checkpoint có nằm sau đoạn operator cần quan sát để lỗi đi qua nó không?
-6. Có cần force stack trace cục bộ hay bật `Hooks.onOperatorDebug()` trong môi trường điều tra không?
-7. `name`/`tag`, correlation ID và trace ID có giúp định danh pipeline không?
-8. Lỗi là lỗi dữ liệu, lỗi scheduler, timeout, cancellation hay lỗi dependency từ xa?
-9. Metrics có cho biết demand, queue, retry, latency và số lần cancellation không?
-10. Test có xác minh tín hiệu lỗi bằng `StepVerifier` mà không phụ thuộc định dạng stack trace không?
-11. Hook debug toàn cục có được reset sau test hoặc phiên điều tra không?
+1. In which service, controller, or factory was the Publisher assembled?
+2. Did the error occur during assembly, subscription, or execution?
+3. Does the full stack trace include causes and suppressed exceptions?
+4. Are there descriptive checkpoints at key business boundaries?
+5. Is the checkpoint placed after the operator segment being observed so errors pass through it?
+6. Is forcing a local stack trace or enabling `Hooks.onOperatorDebug()` needed in an investigation environment?
+7. Do `name`/`tag`, correlation ID, and trace ID help identify the pipeline?
+8. Is the error a data error, scheduler error, timeout, cancellation, or remote dependency failure?
+9. Do metrics show demand, queues, retries, latency, and cancellation counts?
+10. Do tests verify error signals with `StepVerifier` without depending on stack trace formatting?
+11. Was the global debug hook reset after the test or investigation session?
 
-`checkpoint` và assembly tracing giúp nối lỗi runtime với vị trí tạo Publisher trong code. Dùng checkpoint nhẹ có mô tả tại ranh giới nghiệp vụ, bật stack trace hoặc `Hooks.onOperatorDebug()` có chọn lọc, và log đầy đủ throwable để giữ cả cause lẫn suppressed information. Kết hợp assembly trace với `StepVerifier`, metrics và correlation context giúp việc chẩn đoán pipeline `Mono`/`Flux` có căn cứ hơn mà vẫn kiểm soát được chi phí quan sát.
+`checkpoint` and assembly tracing help connect runtime errors with the Publisher creation site in code. Use lightweight descriptive checkpoints at business boundaries, selectively enable stack traces or `Hooks.onOperatorDebug()`, and log full throwables to preserve both causes and suppressed information. Combining assembly traces with `StepVerifier`, metrics, and correlation context makes diagnosing `Mono`/`Flux` pipelines grounded in evidence while keeping observability overhead under control.

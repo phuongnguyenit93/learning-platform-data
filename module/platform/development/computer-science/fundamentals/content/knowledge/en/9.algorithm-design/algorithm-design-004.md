@@ -1,166 +1,166 @@
-# Tham lam và điều kiện để lựa chọn cục bộ dẫn đến kết quả đúng
+# Greedy Algorithms and Conditions for Local Choices to Yield Correct Results
 
-## 1. Lựa chọn tốt ngay lúc này có luôn tạo kết quả tốt nhất?
+## 1. Does Choosing What Looks Best Right Now Always Yield the Best Overall Result?
 
-Hãy tưởng tượng một hệ thống học tập cần chọn nhiều buổi thực hành nhất có thể trong một phòng học, với điều kiện hai buổi không được trùng thời gian. Mỗi lần chỉ cần chọn **buổi kết thúc sớm nhất trong những buổi còn phù hợp**, rồi tiếp tục. Cách làm rất đơn giản nhưng lại cho số buổi tối đa.
+Imagine a learning platform trying to schedule as many hands-on sessions as possible in one classroom, subject to no two sessions overlapping. Each time, simply picking **the compatible session that finishes earliest** and repeating gives the maximum number of sessions.
 
-Tuy nhiên, nếu hệ thống đổi mục tiêu thành **tổng điểm ưu tiên của các buổi được chọn lớn nhất**, quy tắc vừa nêu có thể sai. Tương tự, chiến lược “luôn chọn đồng xu mệnh giá lớn nhất” không phải lúc nào cũng dùng ít đồng xu nhất.
+However, if the platform changes the objective to **maximizing the total priority score of selected sessions**, that rule can fail. Likewise, the strategy “always pick the largest coin denomination” does not always use the fewest coins.
 
-Hai nhận xét dẫn đến câu hỏi cốt lõi của thiết kế thuật toán:
+Both observations lead to the central question of algorithm design:
 
-> **Khi nào một quyết định tốt ở thời điểm hiện tại có thể được thực hiện vĩnh viễn mà không làm mất khả năng tìm được nghiệm tối ưu toàn cục?**
+> **When can a decision that looks best right now be committed permanently without losing the ability to reach a global optimum?**
 
-**Thuật toán tham lam (greedy algorithm)** xây dựng nghiệm từng bước, tại mỗi bước đưa ra một lựa chọn cục bộ theo một tiêu chí, và thông thường **không quay lui** để thay đổi các lựa chọn trước đó. Tiêu chí có thể là kết thúc sớm nhất, chi phí nhỏ nhất, tỉ lệ lợi ích cao nhất hoặc một cạnh có trọng số nhỏ nhất thỏa điều kiện.
+A **greedy algorithm** builds a solution step by step, making a local choice at each step according to a criterion, and typically **never backtracks** to revise earlier decisions. The criterion might be earliest finish time, lowest cost, highest value-to-weight ratio, or a minimum-weight edge satisfying a condition.
 
-Đây là một **chiến lược thiết kế**, không phải một thuật toán cụ thể. Thuật toán tham lam chỉ đúng nếu **cấu trúc của bài toán bảo đảm lựa chọn cục bộ không phá hỏng tối ưu toàn cục**.
+Greedy is a **design strategy**, not a single specific algorithm. A greedy algorithm is only correct when the **structure of the problem guarantees that local choices never ruin global optimality**.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Mô hình hóa bài toán tối ưu bằng nghiệm hợp lệ, hàm mục tiêu và ràng buộc.
-2. Nhận biết **tính chất lựa chọn tham lam** và **cấu trúc con tối ưu**; hiểu vì sao không thể chỉ dựa vào trực giác.
-3. Sử dụng chứng minh **hoán đổi (exchange argument)**, **đi trước (stays ahead)**, bất biến và tính chất **nhát cắt**.
-4. Cài đặt và lý giải các ví dụ: chọn khoảng thời gian, ba lô phân số, cây khung nhỏ nhất, đường đi ngắn nhất và mã Huffman.
-5. Phát hiện những trường hợp tham lam thất bại như đổi tiền tùy ý, ba lô 0/1, lập lịch có trọng số.
-6. Biết lúc nào cần quy hoạch động, vét cạn có cắt nhánh, thuật toán xấp xỉ hoặc cách tiếp cận khác.
+1. Formulate optimization problems in terms of feasible solutions, an objective function, and constraints.
+2. Recognize the **greedy-choice property** and **optimal substructure**, understanding why intuition alone is insufficient.
+3. Apply **exchange arguments**, **stays-ahead proofs**, invariants, and the **cut property**.
+4. Implement and justify examples: interval scheduling, fractional knapsack, minimum spanning tree, shortest paths, and Huffman coding.
+5. Spot cases where greedy fails, such as arbitrary coin change, 0/1 knapsack, and weighted interval scheduling.
+6. Know when to switch to dynamic programming, pruned search, approximation algorithms, or another approach.
 
-## 2. Đặt bài toán tối ưu trước khi chọn chiến lược
+## 2. Formulate the Optimization Problem Before Picking a Strategy
 
-Một bài toán tối ưu có ba thành phần:
+An optimization problem has three components:
 
-- **Dữ liệu đầu vào:** những đối tượng có thể chọn và đặc tính của chúng.
-- **Tập nghiệm hợp lệ** `F`: những phương án đáp ứng **toàn bộ ràng buộc**.
-- **Hàm mục tiêu** `f(S)`: giá trị cần tối thiểu hóa hoặc tối đa hóa.
+- **Input data:** the selectable items and their attributes.
+- **Feasible set** `F`: all candidates satisfying **every constraint**.
+- **Objective function** `f(S)`: the value to minimize or maximize.
 
-Ví dụ lập lịch không trùng:
+Example—non-overlapping interval scheduling:
 
-- Đầu vào là tập các khoảng thời gian `[s_i,f_i)`, với `s_i<f_i`.
-- Nghiệm hợp lệ là một tập buổi có các khoảng đôi một không chồng lấn.
-- Mục tiêu là **tối đa số buổi**: `f(S)=|S|`.
+- Input is a set of intervals `[s_i,f_i)`, with `s_i<f_i`.
+- A feasible solution is a subset of sessions whose intervals are pairwise disjoint.
+- The objective is to **maximize the number of sessions**: `f(S)=|S|`.
 
-Ký hiệu khoảng nửa mở `[s_i,f_i)` cho phép một buổi bắt đầu **đúng lúc** buổi trước kết thúc. Hai khoảng được chọn theo thứ tự tương thích khi `s_{sau}≥f_{trước}`.
+The half-open notation `[s_i,f_i)` allows one session to begin **at the exact moment** the previous session ends. Two intervals chosen in order are compatible when `s_{next}≥f_{prev}`.
 
-Nếu thay mục tiêu thành **tổng trọng số** `f(S)=∑_{i∈S}w_i`, ta đã tạo ra một bài toán khác, dù tập nghiệm hợp lệ không đổi.
+Changing the objective to **total weight** `f(S)=∑_{i∈S}w_i` creates a different problem, even though the feasible set `F` stays identical.
 
-### 2.1. Bốn câu hỏi trước khi viết mã tham lam
+### 2.1. Four Questions Before Writing Greedy Code
 
-1. **Lựa chọn tại một bước là gì?** Chọn một công việc, một cạnh, một ký tự, một phần hàng hay một bước di chuyển?
-2. **Điều kiện hợp lệ sau lựa chọn là gì?** Các lựa chọn đã thực hiện có còn thỏa mọi ràng buộc không?
-3. **Tiêu chí cục bộ là gì?** “Nhỏ nhất”, “lớn nhất”, “kết thúc sớm nhất” hay “giá trị/đơn vị tài nguyên cao nhất”?
-4. **Vì sao lựa chọn đó an toàn?** Có thể chứng minh rằng một nghiệm tối ưu **tồn tại** với lựa chọn ấy hoặc có thể biến một nghiệm tối ưu thành nghiệm chứa nó mà không làm kém kết quả?
+1. **What is the choice at one step?** Selecting a job, an edge, a symbol, a fraction of an item, or a traversal step?
+2. **What is the feasibility condition after the choice?** Do the committed choices still satisfy all constraints?
+3. **What is the local criterion?** “Smallest,” “largest,” “earliest finish,” or “highest value per unit resource”?
+4. **Why is that choice safe?** Can you prove an optimal solution **exists** containing that choice, or transform any optimal solution into one containing it without worsening the objective?
 
-Điểm thứ tư là ranh giới giữa **thuật toán tham lam có chứng minh** và **heuristic dựa trên cảm giác**.
+The fourth question separates a **provably correct greedy algorithm** from a **hunch-based heuristic**.
 
-### 2.2. Cấu trúc tổng quát
+### 2.2. General Structure
 
 ~~~text
-nghiệm = trạng_thái_ban_đầu
-tập_ứng_viên = dữ_liệu_đầu_vào
+solution = initial_state
+candidates = input_data
 
-while còn ứng viên và chưa hoàn tất:
-    chọn ứng viên tốt nhất theo tiêu chí cục bộ
-    nếu có thể đưa vào nghiệm mà vẫn hợp lệ:
-        chấp nhận ứng viên
-        cập nhật trạng thái
-    loại/đánh dấu ứng viên đã xét
+while candidates remain and solution is incomplete:
+    pick best candidate under local criterion
+    if adding it keeps solution feasible:
+        accept candidate
+        update state
+    remove/mark candidate as examined
 
-trả về nghiệm
+return solution
 ~~~
 
-Không phải mọi thuật toán tham lam đều có vòng lặp giống hệt mẫu trên. Ví dụ thuật toán Dijkstra có thể cập nhật **nhãn khoảng cách tạm thời** nhiều lần, nhưng khi chọn một đỉnh có khoảng cách nhỏ nhất để *chốt*, nó không rút lại quyết định chốt đó.
+Not every greedy algorithm fits that exact loop template. For example, Dijkstra's algorithm may update **tentative distance labels** many times, yet once it selects a minimum-distance vertex to *finalize*, it never revokes that finalization.
 
-## 3. Hai tính chất thường dùng để chứng minh tham lam đúng
+## 3. Two Properties Commonly Used to Prove Greedy Correctness
 
-### 3.1. Tính chất lựa chọn tham lam (greedy-choice property)
+### 3.1. Greedy-Choice Property
 
-Bài toán có tính chất lựa chọn tham lam đối với một quy tắc nếu có thể thực hiện lựa chọn theo quy tắc ấy mà **vẫn tồn tại một nghiệm tối ưu hoàn chỉnh tương thích với lựa chọn đã chọn**.
+A problem exhibits the greedy-choice property for a rule if we can make the choice dictated by that rule and **there still exists a complete optimal solution compatible with the choice made**.
 
-Đối với bài toán chọn nhiều khoảng không trùng nhất, có thể chọn một khoảng **kết thúc sớm nhất** rồi vẫn còn một nghiệm tối ưu bắt đầu bằng khoảng ấy. Đây là điều sẽ được chứng minh bằng hoán đổi.
+For maximizing non-overlapping intervals, we can pick an interval that **finishes earliest** and still have an optimal schedule starting with that interval. We will prove this via an exchange argument.
 
-Nói cẩn thận:
+State this carefully:
 
-- Không cần mọi nghiệm tối ưu đều chứa lựa chọn tham lam.
-- Chỉ cần **ít nhất một** nghiệm tối ưu có thể được điều chỉnh để chứa lựa chọn đó.
-- Sau khi chấp nhận, phần còn lại phải được giải đúng trên bài toán con thích hợp.
+- Not every optimal solution has to contain the greedy choice.
+- It only suffices that **at least one** optimal solution can be modified to include that choice.
+- Once accepted, the remaining subproblem must be solved accurately on the appropriate compatible candidates.
 
-Với các bài toán có lựa chọn bằng nhau, cần xem quy tắc phá hòa có giữ được tính chất an toàn không.
+When ties occur among candidates, check whether the tie-breaking rule preserves safety.
 
-### 3.2. Cấu trúc con tối ưu (optimal substructure)
+### 3.2. Optimal Substructure
 
-Một bài toán có **cấu trúc con tối ưu** nếu nghiệm tối ưu có thể được xây từ nghiệm tối ưu của những bài toán con sau khi cố định một phần quyết định phù hợp.
+A problem has **optimal substructure** if an optimal solution can be constructed from optimal solutions to subproblems once a suitable partial decision is fixed.
 
-Ví dụ, sau khi chọn một khoảng `g`, ta chỉ còn được chọn các khoảng bắt đầu không trước lúc `g` kết thúc. Nếu lựa chọn `g` là an toàn, phần lịch còn lại cũng phải có số khoảng tối đa trên tập ứng viên tương thích.
+For example, after choosing interval `g`, we may only choose remaining intervals starting no earlier than `g`'s finish time. If choosing `g` is safe, the rest of the schedule must also maximize interval count over the compatible subset.
 
-**Cấu trúc con tối ưu chưa đủ để dùng tham lam.** Ba lô 0/1 cũng có cấu trúc con tối ưu nên giải được bằng quy hoạch động trong một số mô hình, nhưng việc luôn chọn món có tỉ lệ giá trị/trọng lượng lớn nhất có thể sai.
+**Optimal substructure alone is not enough for greedy.** The 0/1 knapsack problem also has optimal substructure—allowing dynamic programming in suitable models—yet greedily picking the item with the highest value-to-weight ratio can fail.
 
-Tóm lại:
+In short:
 
 \[
-\text{Cấu trúc con tối ưu}
+\text{Optimal substructure}
 \ \not\Rightarrow\
-\text{mọi lựa chọn tham lam đều đúng}.
+\text{every greedy choice is correct}.
 \]
 
-Phải xác định **lựa chọn cụ thể nào an toàn** và chứng minh khả năng hoàn tất tối ưu.
+You must identify **which specific local choice is safe** and prove optimal completion.
 
-### 3.3. Duy trì tính hợp lệ và tối ưu là hai nghĩa vụ khác nhau
+### 3.3. Maintaining Feasibility and Optimality Are Separate Obligations
 
-Một giải thuật có thể bảo đảm mọi lựa chọn đều **hợp lệ**, nhưng nghiệm cuối vẫn **không tối ưu**.
+An algorithm may keep every step **feasible** while ending with a **suboptimal** answer.
 
-Ví dụ, chọn những buổi không trùng nhau bằng quy tắc “luôn chọn buổi bắt đầu sớm nhất” vẫn tạo lịch hợp lệ; chỉ có điều lịch đó có thể chứa ít buổi hơn lịch tối ưu.
+For instance, scheduling non-overlapping sessions by “always pick the earliest start time” yields a valid schedule, yet it may include fewer sessions than the optimum.
 
-Vì vậy chứng minh thuật toán thường gồm:
+Hence algorithm proofs usually cover three obligations:
 
-1. **Tính hợp lệ:** mọi bước giữ các ràng buộc.
-2. **Tính tối ưu:** lựa chọn không làm mất khả năng đạt giá trị tốt nhất.
-3. **Tính kết thúc:** số bước hữu hạn, hoặc có đại lượng tiến triển giảm.
+1. **Feasibility:** every step preserves constraints.
+2. **Optimality:** choices never forfeit the best achievable objective value.
+3. **Termination:** finite step count, or a strictly decreasing progress measure.
 
-## 4. Ba kiểu lập luận để chứng minh một lựa chọn cục bộ là an toàn
+## 4. Three Argument Patterns to Prove a Local Choice Safe
 
-### 4.1. Chứng minh hoán đổi (exchange argument)
+### 4.1. Exchange Argument
 
-Giả sử `G` là lựa chọn tham lam đầu tiên, còn `O` là một nghiệm tối ưu bất kỳ.
+Suppose `G` is the first greedy choice and `O` is any optimal solution.
 
-Ta tìm cách **thay** một phần trong `O` bằng `G` sao cho:
+We find a way to **replace** part of `O` with `G` such that:
 
-- Nghiệm mới vẫn **hợp lệ**.
-- Giá trị mục tiêu **không xấu hơn**.
-- Nghiệm mới chứa lựa chọn tham lam `G`.
+- The modified solution remains **feasible**.
+- The objective value is **no worse**.
+- The modified solution includes the greedy choice `G`.
 
-Như vậy tồn tại nghiệm tối ưu tương thích với `G`. Sau đó lập luận tương tự trên bài toán còn lại.
+Thus an optimal solution compatible with `G` exists. Repeating the argument handles the remaining subproblem.
 
-**Sai lầm cần tránh:** nói “đổi sang lựa chọn tốt hơn thì chắc chắn tốt hơn” mà không chỉ ra **vì sao những lựa chọn khác vẫn tương thích**. Phần kiểm tra hợp lệ sau hoán đổi thường là nội dung quan trọng nhất của chứng minh.
+**Mistake to avoid:** claiming “swapping in a better choice obviously improves things” without showing **why the other choices remain compatible**. Verifying feasibility after the swap is usually the heart of the proof.
 
-### 4.2. Chứng minh “luôn đi trước” (stays ahead)
+### 4.2. Stays-Ahead Argument
 
-So sánh tiến độ của thuật toán tham lam với **một lời giải tối ưu** ở cùng số bước. Tìm một đại lượng mà tham lam không bao giờ kém: kết thúc không muộn hơn, đã phủ được nhiều hơn, hoặc có chi phí không lớn hơn dưới điều kiện phù hợp.
+Compare the greedy algorithm's progress against **any optimal solution** step by step. Find a quantity where greedy never falls behind: finishes no later, covers at least as much, or costs no more under the model's assumptions.
 
-Đối với chọn khoảng thời gian theo thời điểm kết thúc, sau khi chọn `k` buổi, thời điểm kết thúc buổi thứ `k` của tham lam **không muộn hơn** buổi thứ `k` trong bất kỳ lịch tương thích được sắp theo thứ tự kết thúc.
+For interval scheduling by earliest finish, after choosing `k` sessions, greedy's `k`-th finish time is **no later than** the `k`-th session's finish time in any compatible schedule ordered by finish time.
 
-Nếu lịch tối ưu chọn được `m` buổi thì tham lam cũng có thể chọn ít nhất `m` buổi: nếu nó dừng sau `k<m` buổi, luôn còn ít nhất một buổi trong lịch tối ưu bắt đầu sau thời điểm tham lam đã kết thúc `k` buổi, mâu thuẫn với điều kiện tham lam không còn ứng viên tương thích.
+If an optimal schedule has `m` sessions, greedy must also pick at least `m`: if greedy stopped after `k<m` sessions, there would still remain at least one session in the optimal schedule starting after greedy finished its `k`-th session, contradicting that greedy ran out of compatible candidates.
 
-Cần phát biểu đại lượng “đi trước” đủ chặt; chỉ nói “trông có vẻ tiến nhanh hơn” không phải chứng minh.
+State the “ahead” metric tightly; saying “it looks like it moves faster” is not a proof.
 
-### 4.3. Bất biến về nghiệm tối ưu còn tương thích
+### 4.3. Invariant of a Compatible Optimal Solution
 
-Một bất biến hữu ích là:
+A useful invariant is:
 
-> Sau mỗi quyết định đã chốt, **vẫn tồn tại ít nhất một nghiệm tối ưu của bài toán gốc chứa toàn bộ các quyết định tham lam đã chốt**.
+> After every committed decision, **there exists at least one optimal solution to the original problem containing all greedy decisions committed so far**.
 
-Nếu bất biến đúng từ đầu, một bước lựa chọn duy trì nó, và khi thuật toán kết thúc nghiệm đã xây là hoàn chỉnh, ta có cơ sở chứng minh tính tối ưu.
+If this holds initially, each choice preserves it, and the completed construction is a full valid solution, optimality follows.
 
-Trong Kruskal, bất biến được phát biểu dưới dạng tập cạnh đã chọn còn là **tập con của một cây khung nhỏ nhất nào đó**. Chứng minh tính chất nhát cắt cho thấy một cạnh nhẹ nhất phù hợp có thể được thêm vào mà vẫn giữ bất biến.
+In Kruskal's algorithm, the invariant states that the chosen edge set remains a **subset of some minimum spanning tree**. The cut property proves that an appropriate minimum-weight edge can be added while keeping the invariant intact.
 
-## 5. Bài toán lập lịch khoảng thời gian: một ví dụ tham lam đúng
+## 5. Interval Scheduling: A Sound Greedy Example
 
-### 5.1. Đề bài
+### 5.1. Problem Statement
 
-Có `n` hoạt động, hoạt động `i` chạy trong khoảng `[s_i,f_i)`, với `s_i<f_i`. Chọn **nhiều hoạt động nhất** sao cho không có hai hoạt động nào cùng sử dụng một tài nguyên tại thời gian giao nhau.
+Given `n` activities, where activity `i` runs during `[s_i,f_i)` with `s_i<f_i`. Choose **as many activities as possible** such that no two activities share the single resource during overlapping times.
 
-Không xét độ quan trọng riêng của hoạt động; **mỗi hoạt động được tính một đơn vị**.
+Individual importance is ignored; **every activity counts as one unit**.
 
-Ví dụ:
+Example:
 
-| Hoạt động | Bắt đầu | Kết thúc |
+| Activity | Start | Finish |
 | --- | ---: | ---: |
 | A | 1 | 4 |
 | B | 3 | 5 |
@@ -174,23 +174,23 @@ Ví dụ:
 | J | 2 | 14 |
 | K | 12 | 16 |
 
-### 5.2. Vì sao chọn kết thúc sớm nhất?
+### 5.2. Why Pick Earliest Finish Time?
 
-**Quy tắc tham lam đúng:**
+**Correct greedy rule:**
 
-1. Sắp hoạt động theo **thời điểm kết thúc tăng dần**.
-2. Chọn hoạt động kết thúc sớm nhất.
-3. Lần lượt chọn hoạt động kế tiếp có thời điểm bắt đầu **không sớm hơn** lúc hoạt động cuối đã chọn kết thúc.
+1. Sort activities by **non-decreasing finish time**.
+2. Pick the activity that finishes earliest.
+3. Repeatedly pick the next activity whose start time is **no earlier than** the finish time of the last picked activity.
 
-Trong bảng trên, một nghiệm được chọn là:
+In the table above, one selected schedule is:
 
 ~~~text
 A [1,4) --> D [5,7) --> H [8,11) --> K [12,16)
 ~~~
 
-Tổng **4 hoạt động**.
+Total **4 activities**.
 
-Chọn hoạt động **bắt đầu sớm nhất** không nhất thiết đúng. Ví dụ:
+Picking **earliest start time** does not always work. Example:
 
 ~~~text
 A [0,10)
@@ -199,20 +199,20 @@ C [2,3)
 D [3,4)
 ~~~
 
-Nếu chọn A trước, ta chỉ chọn được **1** hoạt động. Nếu chọn B, C, D, ta chọn được **3** hoạt động. **Bắt đầu sớm** không bảo đảm để lại nhiều cơ hội tương thích; **kết thúc sớm** mới là tiêu chí có chứng minh cho mục tiêu tối đa số khoảng.
+Picking A first yields only **1** activity. Picking B, C, D yields **3** activities. **Starting early** does not guarantee leaving room for compatible activities; **finishing early** is the provable criterion for maximizing interval count.
 
-### 5.3. Cài đặt Python
+### 5.3. Python Implementation
 
 ~~~python
 def chon_nhieu_hoat_dong_nhat(activities):
     """
-    activities: iterable các bộ (start, finish, name)
-    Trả về danh sách hoạt động được chọn theo thứ tự thời gian.
+    activities: iterable of (start, finish, name) tuples
+    Returns a list of selected activities in chronological order.
     """
     ds = list(activities)
     for start, finish, _ in ds:
         if start >= finish:
-            raise ValueError("Moi hoat dong can start < finish")
+            raise ValueError("Every activity requires start < finish")
 
     ds.sort(key=lambda x: (x[1], x[0]))
     chosen = []
@@ -236,163 +236,163 @@ print([x[2] for x in chon_nhieu_hoat_dong_nhat(activities)])
 # ['A', 'D', 'H', 'K']
 ~~~
 
-Quy tắc sắp khi bằng thời điểm kết thúc có thể chọn thứ tự phá hòa theo thời điểm bắt đầu; **không ảnh hưởng số lượng tối ưu**, vì hai khoảng có cùng thời điểm kết thúc có thể thay nhau theo chứng minh.
+When finish times tie, breaking ties by start time **does not change the optimal count**, because two intervals with identical finish times are interchangeable under the proof.
 
-### 5.4. Chứng minh bằng hoán đổi
+### 5.4. Exchange Proof
 
-Gọi `g` là hoạt động có thời điểm kết thúc **nhỏ nhất** trong toàn bộ hoạt động còn xét. Gọi `O` là một lịch tối ưu với ít nhất một hoạt động và `o` là hoạt động **đầu tiên** theo thứ tự thời gian của `O`.
+Let `g` be an activity with the **smallest** finish time among all remaining activities. Let `O` be an optimal schedule with at least one activity, and let `o` be the **first** activity in chronological order of `O`.
 
-Do `g` kết thúc sớm nhất:
+Because `g` finishes earliest:
 
 \[
 f_g\le f_o.
 \]
 
-Hãy **thay `o` bằng `g`** trong `O`. Các hoạt động sau `o` của `O` đều bắt đầu tại hoặc sau `f_o`; do `f_g≤f_o`, chúng cũng bắt đầu tại hoặc sau `f_g`. Vậy lịch mới:
+**Replace `o` with `g`** inside `O`. Every activity in `O` after `o` starts at or after `f_o`; since `f_g≤f_o`, those activities also start at or after `f_g`. Thus the new schedule:
 
-- Vẫn có **cùng số hoạt động**.
-- Vẫn **không chồng lấn**.
-- Có hoạt động đầu tiên là `g`.
+- Has the **same activity count**.
+- Remains **non-overlapping**.
+- Starts with the greedy choice `g`.
 
-Tức là **tồn tại một lịch tối ưu bắt đầu bằng lựa chọn tham lam `g`**.
+Hence **an optimal schedule exists beginning with `g`**.
 
-Sau khi chọn `g`, mọi hoạt động còn có thể được chọn phải thỏa `s_i≥f_g`. Phần tiếp theo lại là **một bài toán cùng loại**. Áp dụng lập luận hoán đổi lặp lại trên bài toán con để thấy toàn bộ lịch tham lam có số hoạt động tối đa.
+After picking `g`, any further candidate must satisfy `s_i≥f_g`. What remains is **an instance of the exact same problem**. Applying the exchange argument inductively shows the full greedy schedule achieves the maximum count.
 
-Với tập hoạt động rỗng, nghiệm rỗng là tối ưu; không cần chọn `g`.
+For an empty input set, the empty schedule is optimal; no `g` needs picking.
 
-### 5.5. Bất biến, tính dừng và độ phức tạp
+### 5.5. Invariant, Termination, and Complexity
 
-Ở đầu mỗi vòng duyệt sau khi đã sắp xếp:
+At the start of each scan iteration after sorting:
 
-- Danh sách `chosen` chứa các khoảng **không chồng lấn**.
-- `last_finish` là thời điểm kết thúc khoảng cuối đã chọn (hoặc âm vô cùng khi chưa chọn).
-- Vẫn có một lịch tối ưu tương thích với những khoảng đã chốt, theo lập luận hoán đổi.
+- `chosen` holds **non-overlapping** intervals.
+- `last_finish` is the finish time of the last chosen interval (or negative infinity if none).
+- There exists an optimal schedule extending the intervals already committed, by the exchange argument.
 
-Vòng lặp duyệt đúng `n` hoạt động nên kết thúc. Sắp xếp tốn `O(n log n)`, vòng duyệt tốn `O(n)`, tổng thời gian **`O(n log n)`**, không tính chi phí đọc dữ liệu đặc biệt. Bản sao danh sách và kết quả chiếm `O(n)` bộ nhớ ngoài dữ liệu đầu vào; nếu dữ liệu đầu vào đã sắp xếp, bước lựa chọn chỉ cần `O(n)` thời gian.
+The loop visits exactly `n` activities, so it terminates. Sorting takes `O(n log n)` and scanning takes `O(n)`, totaling **`O(n log n)`** time excluding special input-loading costs. The copied list and output take `O(n)` auxiliary memory; if inputs are already sorted, selection takes `O(n)` time.
 
-### 5.6. Những thay đổi làm quy tắc không còn áp dụng
+### 5.6. Changes That Break This Rule
 
-- Nếu mỗi hoạt động có **trọng số**, chọn kết thúc sớm nhất có thể làm mất một hoạt động giá trị cao.
-- Nếu cần phân cho **nhiều phòng**, mục tiêu và ràng buộc thay đổi.
-- Nếu cần thời gian nghỉ giữa hai hoạt động, điều kiện tương thích phải đổi thành `s_{sau}≥f_{trước}+gap`.
-- Nếu cho phép hoặc không cho phép hai khoảng **chạm nhau ở biên**, phải thống nhất định nghĩa khoảng; code và chứng minh phải dùng đúng điều kiện.
+- If activities carry **weights**, picking earliest finish can miss a high-value activity.
+- If scheduling across **multiple rooms**, the objective and constraints change.
+- If a mandatory break is required between sessions, compatibility changes to `s_{next}≥f_{prev}+gap`.
+- If intervals **touching at endpoints** are allowed or forbidden, unify the interval definition; code and proof must match.
 
-Ví dụ trọng số:
+Weighted example:
 
-| Hoạt động | Khoảng | Trọng số |
+| Activity | Interval | Weight |
 | --- | --- | ---: |
 | A | [1,3) | 4 |
 | B | [3,5) | 4 |
 | C | [1,5) | 9 |
 
-Chọn theo kết thúc sớm có thể lấy A và B, tổng trọng số 8. Nhưng chọn C cho tổng trọng số 9. **Bài toán lịch có trọng số** cần kỹ thuật khác, thường là quy hoạch động.
+Earliest finish picks A and B for total weight 8. Yet C alone gives total weight 9. **Weighted interval scheduling** requires another technique, typically dynamic programming.
 
-## 6. Tham lam đúng với ba lô phân số, nhưng sai với ba lô 0/1
+## 6. Greedy Works for Fractional Knapsack, Fails for 0/1 Knapsack
 
-### 6.1. Hai biến thể có khác biệt quyết định
+### 6.1. Two Variants with a Decisive Difference
 
-Có các món hàng, mỗi món `i` có **trọng lượng `w_i>0`** và **giá trị `v_i≥0`**; ba lô có sức chứa `W≥0`.
+Given items where item `i` has **weight `w_i>0`** and **value `v_i≥0`**, and a knapsack of capacity `W≥0`.
 
-- **Ba lô phân số (fractional knapsack):** có thể lấy bất kỳ **phần thực** của một món, từ 0 đến toàn bộ; giá trị nhận được **tỉ lệ thuận** với phần đã lấy.
-- **Ba lô 0/1:** mỗi món chỉ được lấy **nguyên món hoặc không lấy**.
+- **Fractional knapsack:** you can take any **real fraction** of an item, from 0 to 100%; value gained is **proportional** to the fraction taken.
+- **0/1 knapsack:** each item is either taken **whole or left behind**.
 
-Cả hai đều tối đa hóa giá trị dưới ràng buộc tổng trọng lượng không vượt `W`. Nhưng chúng có **tập nghiệm hợp lệ khác nhau**.
+Both maximize total value subject to total weight not exceeding `W`. Yet they have **different feasible sets**.
 
-### 6.2. Quy tắc tham lam cho ba lô phân số
+### 6.2. Greedy Rule for Fractional Knapsack
 
-Tính **mật độ giá trị**:
+Compute **value density**:
 
 \[
 r_i=\frac{v_i}{w_i}.
 \]
 
-Sắp các món theo `r_i` giảm dần. Lần lượt lấy hết món có mật độ cao nhất còn chỗ, và nếu không đủ chỗ cho toàn món thì chỉ lấy đúng **phần còn lại**.
+Sort items by decreasing `r_i`. Repeatedly take all of the highest-density item while capacity permits; if the remaining capacity cannot fit a whole item, take **exactly the remaining fraction**.
 
-Với `W=50`:
+With `W=50`:
 
-| Món | Trọng lượng | Giá trị | Giá trị/đơn vị |
+| Item | Weight | Value | Value/Unit |
 | --- | ---: | ---: | ---: |
 | A | 10 | 60 | 6 |
 | B | 20 | 100 | 5 |
 | C | 30 | 120 | 4 |
 
-Tham lam lấy toàn bộ A và B (trọng lượng 30, giá trị 160), sau đó lấy `20/30` món C (giá trị 80). Tổng:
+Greedy takes all of A and B (weight 30, value 160), then takes `20/30` of C (value 80). Total:
 
 \[
 60+100+\frac{20}{30}\cdot120=240.
 \]
 
-### 6.3. Chứng minh bằng hoán đổi tỷ lệ
+### 6.3. Proof by Continuous Exchange
 
-Giả sử có một phương án khả thi mà còn lấy **một lượng dương** món `j` có mật độ thấp hơn, trong khi món `i` có mật độ cao hơn **vẫn chưa được lấy hết**.
+Suppose a feasible plan takes a **positive amount** of lower-density item `j` while higher-density item `i` is **not yet fully taken**.
 
-Ta có thể chuyển một lượng trọng lượng nhỏ `\delta>0` từ `j` sang `i` (không vượt lượng đang dùng ở `j` và sức chứa còn có thể lấy của `i`). Tổng trọng lượng **không đổi**, còn tổng giá trị tăng:
+We can shift a small weight `\delta>0` from `j` to `i` (bounded by the amount used of `j` and the untaken capacity of `i`). Total weight stays **unchanged**, while total value strictly increases:
 
 \[
 \Delta V=\delta\left(\frac{v_i}{w_i}-\frac{v_j}{w_j}\right)>0.
 \]
 
-Vậy một nghiệm tối ưu không cần ưu tiên món mật độ thấp trước khi lấy hết món mật độ cao, trừ những món có mật độ bằng nhau có thể hoán đổi ngang giá. Lập luận lặp lại cho thấy sắp mật độ giảm dần và lấy theo thứ tự là tối ưu trong mô hình **cho phép chia liên tục**.
+Thus an optimal solution never needs to prioritize lower-density items before exhausting higher-density ones, aside from equal-density items that trade evenly. Repeating this shows sorting by decreasing density and filling greedily is optimal under **continuous divisibility**.
 
-**Giả định không thể bỏ:** giá trị phải tuyến tính theo phần lấy, món chia được và không có ràng buộc phụ thuộc giữa các món. Với chi phí mở gói, lượng tối thiểu, số món tối đa hoặc hàng chỉ bán nguyên chiếc, chứng minh không còn áp dụng.
+**Indispensable assumptions:** value scales linearly with fraction taken, items are divisible, and no cross-item dependencies exist. With setup fees, minimum quantities, max item counts, or indivisible goods, the proof fails.
 
-### 6.4. Ba lô 0/1: phản ví dụ chính xác
+### 6.4. 0/1 Knapsack: Exact Counterexample
 
-Vẫn ba món và sức chứa `W=50`. Quy tắc mật độ giảm dần sẽ chọn A rồi B, tổng:
+Keep the same three items and capacity `W=50`. Decreasing density picks A then B, totaling:
 
 \[
 w=10+20=30,\qquad v=60+100=160.
 \]
 
-Món C trọng lượng 30 không còn vừa. Nhưng chọn **B và C** có:
+Item C of weight 30 no longer fits. Yet picking **B and C** achieves:
 
 \[
 w=20+30=50,\qquad v=100+120=220.
 \]
 
-Vì không thể thay **một phần nhỏ** món B hoặc C, thao tác hoán đổi theo `\delta` trong chứng minh trước **không hợp lệ**. Phương án tham lam kém nghiệm tối ưu.
+Because we cannot swap a **small fraction** `\delta` of B or C, the exchange in the previous proof is **illegal**. The greedy plan loses to the optimum.
 
-**Bài học:** cùng một tiêu chí cục bộ có thể đúng ở một biến thể và sai ở biến thể khác vì **tập quyết định hợp lệ** thay đổi.
+**Lesson:** the same local criterion can succeed in one variant and fail in another because the **set of feasible decisions** changed.
 
-## 7. Đổi tiền: chọn mệnh giá lớn nhất không luôn tối ưu
+## 7. Coin Change: Picking the Largest Coin Is Not Always Optimal
 
-Bài toán: cho các mệnh giá tiền nguyên dương và số tiền `T`, cần dùng **ít đồng xu nhất** để tạo đúng `T`, giả sử có đủ số lượng mỗi mệnh giá và có thể tạo được `T`.
+Problem: given positive integer coin denominations and an amount `T`, use the **fewest coins** summing to `T`, assuming unlimited coins of each denomination and that `T` is reachable.
 
-Một cách tham lam phổ biến là chọn **mệnh giá lớn nhất không vượt số còn thiếu**, lặp lại cho đến khi đủ.
+A popular greedy rule picks the **largest denomination not exceeding the remaining amount**, repeating until reaching zero.
 
-Với các mệnh giá:
+With denominations:
 
 \[
 \{1,3,4\}
 \]
 
-và `T=6`:
+and `T=6`:
 
-- Tham lam: `4+1+1` → **3 đồng**.
-- Tối ưu: `3+3` → **2 đồng**.
+- Greedy: `4+1+1` → **3 coins**.
+- Optimal: `3+3` → **2 coins**.
 
-Điều này **bác bỏ tính đúng tổng quát** của chiến lược mệnh giá lớn nhất.
+This **disproves general correctness** of the largest-denomination strategy.
 
-### 7.1. Tại sao trực giác “chọn lớn nhất” không đủ?
+### 7.1. Why Does “Pick the Largest” Fall Short?
 
-Mệnh giá 4 có vẻ tiết kiệm hơn 3 ở bước đầu; nhưng dùng 4 khiến phần còn lại 2 chỉ có thể ghép bằng hai đồng 1. Chọn 3 trước vẫn để lại đúng một đồng 3. Lựa chọn đầu có ảnh hưởng đến cấu trúc của bài toán còn lại.
+Coin 4 seems more efficient than 3 at the first step; yet using 4 leaves remainder 2, forcing two 1-coins. Picking 3 first leaves exact remainder 3 for a single coin. The first decision alters the structure of the remaining subproblem.
 
-Một số hệ mệnh giá có **tính chất đặc biệt** khiến quy tắc tham lam luôn tối ưu (đôi khi gọi là hệ mệnh giá *canonical*). Không được suy từ việc tham lam đúng với vài số tiền nhỏ rằng nó đúng với **mọi** số tiền.
+Certain coin systems have **special properties** making the greedy rule always optimal (sometimes called *canonical* coin systems). Never extrapolate from greedy working on a few small amounts to concluding it works for **all** amounts.
 
-### 7.2. Quy hoạch động cho mệnh giá bất kỳ
+### 7.2. Dynamic Programming for Arbitrary Denominations
 
-Một cách chính xác khác là đặt `dp[t]` bằng **số đồng ít nhất** để tạo tổng `t`, với `dp[0]=0`. Với `t>0`:
+An exact alternative defines `dp[t]` as the **minimum number of coins** to form sum `t`, with `dp[0]=0`. For `t>0`:
 
 \[
 dp[t]=1+\min_{c\in C,\ c\le t}dp[t-c].
 \]
 
-Nếu không thể tạo tổng `t`, đặt `dp[t]=+\infty`.
+If `t` cannot be formed, set `dp[t]=+\infty`.
 
 ~~~python
 def doi_tien_it_dong_nhat(coins: list[int], target: int) -> int | None:
     if target < 0 or any(c <= 0 for c in coins):
-        raise ValueError("Target phai khong am va menh gia phai duong")
+        raise ValueError("Target must be non-negative and denominations positive")
 
     inf = target + 1
     dp = [inf] * (target + 1)
@@ -409,60 +409,60 @@ def doi_tien_it_dong_nhat(coins: list[int], target: int) -> int | None:
 print(doi_tien_it_dong_nhat([1, 3, 4], 6))  # 2
 ~~~
 
-Giả định **có thể dùng không giới hạn mỗi mệnh giá**. Thuật toán tốn `O(|C|T)` lần cập nhật và `O(T)` bộ nhớ, là **giả đa thức** nếu `T` được mã hóa nhị phân.
+Assuming **unlimited supply of each coin**, the algorithm uses `O(|C|T)` updates and `O(T)` memory—which is **pseudo-polynomial** when `T` is binary-encoded.
 
-Quy hoạch động cân nhắc nhiều khả năng cho phần còn lại; nó không buộc quyết định ngay lập tức theo một tiêu chí đơn lẻ.
+Dynamic programming weighs multiple choices for the remainder instead of committing immediately to one single criterion.
 
-## 8. Chọn lịch có trọng số: khi tối ưu cục bộ khác tối ưu toàn cục
+## 8. Weighted Interval Scheduling: When Local Optimum Differs from Global Optimum
 
-Cho các hoạt động `i` với `[s_i,f_i)` và giá trị `w_i≥0`. Cần chọn các khoảng không chồng lấn sao cho **tổng trọng số tối đa**.
+Given activities `i` with `[s_i,f_i)` and value `w_i≥0`. Choose non-overlapping intervals maximizing **total weight**.
 
-Dù bài toán gần giống chọn nhiều buổi nhất, quy tắc “kết thúc sớm nhất” không còn được chứng minh tối ưu cho mục tiêu trọng số.
+Though similar to unweighted interval maximization, the “earliest finish” rule is no longer provably optimal for weighted sums.
 
-### 8.1. Chuyển sang quy hoạch động
+### 8.1. Switching to Dynamic Programming
 
-Sắp hoạt động theo thời điểm kết thúc:
+Sort activities by finish time:
 
 \[
 f_1\le f_2\le\cdots\le f_n.
 \]
 
-Gọi `p(i)` là chỉ số lớn nhất `j<i` sao cho `f_j≤s_i`; nếu không có, đặt `p(i)=0`. Đặt `OPT(i)` là tổng trọng số lớn nhất sử dụng **chỉ `i` hoạt động đầu**; `OPT(0)=0`.
+Let `p(i)` be the largest index `j<i` with `f_j≤s_i`; if none exists, set `p(i)=0`. Define `OPT(i)` as the maximum total weight using **only the first `i` activities**; `OPT(0)=0`.
 
-Mọi nghiệm tối ưu cho `i` hoạt động đầu thuộc một trong hai trường hợp:
+Every optimal solution for the first `i` activities falls into one of two cases:
 
-- **Không chọn hoạt động `i`:** tối ưu bằng `OPT(i−1)`.
-- **Chọn hoạt động `i`:** tối ưu bằng `w_i+OPT(p(i))`.
+- **Exclude activity `i`:** optimum equals `OPT(i−1)`.
+- **Include activity `i`:** optimum equals `w_i+OPT(p(i))`.
 
-Suy ra:
+Hence:
 
 \[
 OPT(i)=\max\{OPT(i-1),\ w_i+OPT(p(i))\}.
 \]
 
-Thuật toán không nhất thiết chọn hoạt động có thời điểm kết thúc sớm nhất. Nó **so sánh hai nhánh** tại mỗi trạng thái, lưu kết quả để tránh tính lại.
+The algorithm does not blindly select the earliest finishing activity. It **compares both branches** at every state, caching results to avoid recomputation.
 
-### 8.2. Ví dụ mã Python
+### 8.2. Python Code Example
 
 ~~~python
 from bisect import bisect_right
 
 def lich_trong_so(activities):
     """
-    activities: các bộ (start, finish, weight)
-    Trả tổng trọng số lớn nhất, không chồng lấn.
+    activities: tuples of (start, finish, weight)
+    Returns maximum total weight of non-overlapping activities.
     """
     jobs = sorted(activities, key=lambda x: x[1])
     for start, finish, weight in jobs:
         if not start < finish or weight < 0:
-            raise ValueError("Can start < finish va weight >= 0")
+            raise ValueError("Require start < finish and weight >= 0")
 
     n = len(jobs)
     finishes = [job[1] for job in jobs]
     dp = [0] * (n + 1)
 
     for i, (start, finish, weight) in enumerate(jobs, start=1):
-        # Chỉ tìm trong các công việc đứng trước i.
+        # Search only among jobs preceding i.
         j = bisect_right(finishes, start, 0, i - 1)
         dp[i] = max(dp[i - 1], weight + dp[j])
 
@@ -473,79 +473,79 @@ print(lich_trong_so([(1, 3, 4), (3, 5, 4), (1, 5, 9)]))
 # 9
 ~~~
 
-Ở đây `bisect_right` trả về **số hoạt động trước `i` có thời điểm kết thúc không vượt `start`** (vì `finishes` đã sắp xếp); đó chính là chỉ số `p(i)` khi chuyển về cách đánh chỉ số 1-based của công thức. Sắp xếp `O(n log n)`, tìm nhị phân `n` lần `O(n log n)`, bộ nhớ `O(n)`.
+Here `bisect_right` returns the **count of activities before `i` whose finish time does not exceed `start`** (since `finishes` is sorted), which matches the 1-based index `p(i)` in the recurrence. Sorting takes `O(n log n)`, `n` binary searches take `O(n log n)`, and memory is `O(n)`.
 
-**Kết luận:** thuật toán tham lam không phải “cách làm đơn giản hơn luôn đúng”. Nó là một lựa chọn cần chứng minh cho **đúng mục tiêu**; khi cấu trúc lựa chọn không an toàn, quy hoạch động có thể là hướng thay thế chính xác.
+**Conclusion:** greedy is not “a simpler trick that always works.” It requires proof for the **exact objective**; when local choices are unsafe, dynamic programming provides a sound alternative.
 
-## 9. Cây khung nhỏ nhất: tham lam dựa trên tính chất nhát cắt
+## 9. Minimum Spanning Tree: Greedy Based on the Cut Property
 
-### 9.1. Bài toán cây khung nhỏ nhất
+### 9.1. The Minimum Spanning Tree Problem
 
-Cho đồ thị **vô hướng, liên thông, hữu hạn** `G=(V,E)`, mỗi cạnh `e` có trọng số thực hữu hạn `w(e)`. Một **cây khung (spanning tree)** là tập cạnh:
+Given an **undirected, connected, finite graph** `G=(V,E)` where each edge `e` has a finite real weight `w(e)`. A **spanning tree** is an edge subset that:
 
-- Kết nối được tất cả đỉnh.
-- Không tạo chu trình.
-- Có đúng `|V|−1` cạnh nếu `|V|≥1`.
+- Connects all vertices.
+- Contains no cycles.
+- Has exactly `|V|−1` edges when `|V|≥1`.
 
-**Cây khung nhỏ nhất (Minimum Spanning Tree — MST)** tối thiểu hóa tổng trọng số:
+A **Minimum Spanning Tree (MST)** minimizes total edge weight:
 
 \[
 w(T)=\sum_{e\in T}w(e).
 \]
 
-Ví dụ: kết nối các máy trong một mạng nội bộ với tổng chi phí dây thấp nhất theo một mô hình đơn giản, nơi mỗi cạnh khả dĩ mang chi phí thiết lập.
+Example: connecting machines in a local network at minimum total cable cost in a simplified model where each potential link has a setup cost.
 
-MST **không phải** bài toán tìm đường đi ngắn nhất từ một đỉnh đến các đỉnh còn lại. Một cây có tổng trọng số các cạnh thấp nhất có thể không tối thiểu hóa khoảng cách đường đi từ một máy chủ gốc đến từng máy.
+MST is **not** the single-source shortest path problem. A tree minimizing total edge weight may not minimize path distance from one root server to each machine.
 
-### 9.2. Tính chất nhát cắt (cut property)
+### 9.2. The Cut Property
 
-Một **nhát cắt** chia tập đỉnh thành hai phần không rỗng `S` và `V\S`. Một cạnh **băng qua nhát cắt** nếu hai đầu mút nằm ở hai phía khác nhau.
+A **cut** partitions the vertex set into two non-empty sets `S` and `V\S`. An edge **crosses the cut** if its two endpoints lie on opposite sides.
 
-Giả sử đã có một tập cạnh `A` là tập con của **một MST nào đó**, và không cạnh nào trong `A` băng qua một nhát cắt cụ thể. Một cạnh `e` có trọng số **nhỏ nhất trong các cạnh băng qua nhát cắt ấy** là một lựa chọn **an toàn**: có một MST chứa `A∪{e}`.
+Suppose an edge set `A` is a subset of **some MST**, and no edge in `A` crosses a specific cut. An edge `e` of **minimum weight among all edges crossing that cut** is a **safe** choice: some MST contains `A∪{e}`.
 
-Điều này chính là cấu trúc chứng minh cho các thuật toán tham lam xây MST.
+This forms the proof foundation for greedy MST algorithms.
 
-### 9.3. Vì sao cạnh nhẹ nhất qua nhát cắt là an toàn?
+### 9.3. Why Is a Lightest Edge Across a Cut Safe?
 
-Lấy một MST `T` có chứa `A`. Nếu `T` đã chứa cạnh `e`, xong.
+Take an MST `T` containing `A`. If `T` already contains `e`, we are done.
 
-Nếu `T` chưa chứa `e`:
+If `T` does not contain `e`:
 
-1. Thêm `e` vào `T` sẽ tạo **một chu trình duy nhất**.
-2. Chu trình đi từ một phía nhát cắt sang phía kia qua `e` nên phải có **ít nhất một cạnh khác `f` cũng băng qua nhát cắt** để quay về.
-3. Vì không cạnh nào thuộc `A` băng qua nhát cắt, `f` không thuộc `A`.
-4. Do `e` nhẹ nhất qua nhát cắt, `w(e)≤w(f)`.
-5. Thay `f` bằng `e`: `T' = T − {f} + {e}` vẫn là cây khung, vẫn chứa `A` và có tổng trọng số **không lớn hơn** `T`.
+1. Adding `e` to `T` creates **a unique cycle**.
+2. Since the cycle crosses from one side of the cut to the other via `e`, it must contain **at least one other edge `f` crossing the cut** to return.
+3. Because no edge in `A` crosses the cut, `f` is not in `A`.
+4. Since `e` has minimum weight across the cut, `w(e)≤w(f)`.
+5. Swap `f` for `e`: `T' = T − {f} + {e}` remains a spanning tree, still contains `A`, and has total weight **no greater than** `T`.
 
-Bởi `T` đã tối ưu, `T'` cũng tối ưu. Như vậy ta đã **hoán đổi** để đưa cạnh tham lam `e` vào một MST mà không mất tính tối ưu.
+Since `T` is optimal, `T'` is also optimal. Thus we **exchanged** edges to include greedy edge `e` inside an MST without losing optimality.
 
-Đây là một chứng minh hoán đổi hoàn chỉnh: vừa giữ được **kết nối**, **không chu trình**, vừa giữ **trọng số tối ưu**.
+This is a complete exchange proof: preserving **connectivity**, **acyclicity**, and **optimal weight**.
 
-### 9.4. Thuật toán Kruskal
+### 9.4. Kruskal's Algorithm
 
-**Kruskal** duyệt các cạnh theo trọng số tăng dần. Một cạnh được chọn nếu hai đầu mút của nó hiện ở **hai thành phần liên thông khác nhau** trong rừng cạnh đã chọn; nếu hai đầu mút đã kết nối, thêm cạnh sẽ tạo chu trình nên bỏ qua.
+**Kruskal's algorithm** scans edges in non-decreasing weight order. An edge is added if its two endpoints currently lie in **different connected components** of the chosen forest; if already connected, adding it creates a cycle, so skip it.
 
 ~~~text
-Sắp các cạnh theo trọng số tăng dần.
-A := tập cạnh rỗng.
+Sort edges by non-decreasing weight.
+A := empty edge set.
 
-Với mỗi cạnh (u, v, w) theo thứ tự:
-    nếu u và v đang thuộc hai thành phần khác nhau:
-        thêm cạnh vào A
-        hợp nhất hai thành phần
+For each edge (u, v, w) in order:
+    if u and v belong to different components:
+        add edge to A
+        merge the two components
 
-Khi A có V-1 cạnh, trả về A.
+When A has V-1 edges, return A.
 ~~~
 
-Đối với một cạnh nối hai thành phần `C_1` và `C_2` được chọn bởi Kruskal, có thể xét nhát cắt `(C_1, V\C_1)`. Không có cạnh đã chọn nào băng qua nhát cắt này. Vì tất cả cạnh có trọng số nhỏ hơn đã được xét và nếu nối hai thành phần hiện tại thì đã được thêm, cạnh đang được chọn là cạnh nhẹ nhất băng qua nhát cắt phù hợp (các trường hợp bằng trọng số vẫn an toàn). Vì vậy tính chất nhát cắt bảo đảm bước chọn đúng.
+For any edge connecting components `C_1` and `C_2` chosen by Kruskal, consider the cut `(C_1, V\C_1)`. No already-chosen edge crosses this cut. Because all lighter edges have been examined—and any bridging the current components would already have been added—the chosen edge is a lightest edge crossing a valid cut (ties remain safe). Thus the cut property guarantees correctness.
 
-### 9.5. Cài đặt Kruskal bằng Disjoint Set Union
+### 9.5. Implementing Kruskal with Disjoint Set Union
 
 ~~~python
 def kruskal(n: int, edges: list[tuple[int, int, int]]):
-    """Đỉnh được đánh số 0..n-1; edges gồm (u, v, weight)."""
+    """Vertices numbered 0..n-1; edges are (u, v, weight)."""
     if n < 0:
-        raise ValueError("n phai khong am")
+        raise ValueError("n must be non-negative")
 
     parent = list(range(n))
     size = [1] * n
@@ -568,7 +568,7 @@ def kruskal(n: int, edges: list[tuple[int, int, int]]):
 
     for u, v, _ in edges:
         if not (0 <= u < n and 0 <= v < n):
-            raise ValueError("Dinh nam ngoai khoang 0..n-1")
+            raise ValueError("Vertex out of range 0..n-1")
 
     chosen = []
     total = 0
@@ -581,7 +581,7 @@ def kruskal(n: int, edges: list[tuple[int, int, int]]):
                 break
 
     if n > 0 and len(chosen) != n - 1:
-        raise ValueError("Do thi khong lien thong: khong co MST")
+        raise ValueError("Graph is disconnected: no MST exists")
 
     return total, chosen
 
@@ -593,57 +593,57 @@ edges = [
 print(kruskal(4, edges)[0])  # 7
 ~~~
 
-**Bất biến:** các cạnh trong `chosen` không tạo chu trình và vẫn có thể được mở rộng thành một MST. Khi đủ `n−1` cạnh trong đồ thị liên thông, ta có một cây khung tối ưu.
+**Invariant:** the edges in `chosen` contain no cycles and can always be extended to an MST. Once `n−1` edges are chosen in a connected graph, we have an optimal spanning tree.
 
-Với đồ thị **không liên thông**, Kruskal vẫn có thể tạo **rừng khung nhỏ nhất (minimum spanning forest)** cho từng thành phần, nhưng không có cây khung nối tất cả đỉnh. Mã trên chủ động báo lỗi trong trường hợp đó. Thuật toán có thể xử lý cạnh **trọng số âm**, vì chứng minh nhát cắt không đòi trọng số không âm. Để có thứ tự sắp xác định, trọng số phải so sánh được; các giá trị `NaN` không phù hợp với giả định thứ tự thông thường.
+On a **disconnected** graph, Kruskal can still produce a **minimum spanning forest** across components, though no single tree spans all vertices. The code above explicitly raises an error in that case. The algorithm handles **negative edge weights**, because the cut proof never requires non-negative weights. For deterministic sorting, weights must be comparable; `NaN` values break standard ordering assumptions.
 
-Thời gian sắp cạnh `O(E log E)`, cộng các thao tác DSU gần hằng số trung bình suy rộng `O(E α(V))` trong cấu trúc nén đường đi và hợp nhất theo kích thước; bộ nhớ phụ `O(V+E)` khi cần giữ bản sao thứ tự cạnh.
+Sorting edges takes `O(E log E)`, plus nearly constant amortized DSU operations `O(E α(V))` using path compression and union by size; auxiliary space is `O(V+E)` when storing a sorted copy of edges.
 
-### 9.6. Prim và sự khác biệt với “chọn cạnh nhỏ nhất bất kỳ”
+### 9.6. Prim's Algorithm vs. “Pick Any Smallest Edge”
 
-**Prim** bắt đầu từ một đỉnh, lần lượt chọn cạnh nhẹ nhất băng qua nhát cắt giữa **tập đỉnh đã có trong cây** và phần còn lại. Nó cũng dựa vào tính chất nhát cắt.
+**Prim's algorithm** starts from one vertex and repeatedly picks the lightest edge crossing the cut between **vertices already in the tree** and the remaining vertices. It also relies on the cut property.
 
-Không nên nhầm hai thuật toán với chiến lược đơn giản “luôn lấy cạnh có trọng số nhỏ nhất, không cần quan tâm cấu trúc”. Chọn cạnh nhỏ nhất mà **không kiểm tra chu trình** có thể tạo một tam giác thay vì cây khung.
+Do not confuse either algorithm with the naive rule “always take the lightest edge regardless of structure.” Taking lightest edges **without cycle checks** can form a triangle instead of a spanning tree.
 
-Kruskal dùng DSU để bảo đảm **không chu trình**; Prim duy trì một cây đang mở rộng và chọn cạnh nối từ cây sang ngoài, nên mỗi lần thêm đúng một đỉnh mới.
+Kruskal uses DSU to forbid **cycles**; Prim maintains a growing tree and selects edges connecting inside to outside, adding exactly one new vertex per step.
 
-## 10. Dijkstra: chốt đỉnh gần nhất chỉ an toàn với trọng số không âm
+## 10. Dijkstra: Finalizing the Nearest Vertex Is Only Safe with Non-Negative Weights
 
-### 10.1. Bài toán đường đi ngắn nhất
+### 10.1. Shortest Path Problem
 
-Cho đồ thị có hướng hoặc vô hướng với trọng số cạnh **không âm**, điểm xuất phát `s`. Cần tìm độ dài đường đi ngắn nhất từ `s` đến từng đỉnh.
+Given a directed or undirected graph with **non-negative** edge weights and a source vertex `s`. Find the shortest path length from `s` to every vertex.
 
-Gọi `δ(s,v)` là khoảng cách ngắn nhất thực sự từ `s` đến `v` (hoặc `+∞` nếu không thể đến). Thuật toán Dijkstra duy trì `dist[v]`, là độ dài đường đi **tốt nhất đã biết** tới `v`, và chọn đỉnh chưa chốt có `dist` **nhỏ nhất** để chốt.
+Let `δ(s,v)` denote the true shortest distance from `s` to `v` (or `+∞` if unreachable). Dijkstra maintains `dist[v]`, the **best known** distance to `v`, and picks the unfinalized vertex with the **smallest** `dist` to finalize.
 
-Một thao tác **relax (nới lỏng cạnh)** cho cạnh `u→v` trọng số `w`:
+A **relax** operation on edge `u→v` of weight `w`:
 
 \[
 dist[v]\leftarrow\min(dist[v],\ dist[u]+w).
 \]
 
-Thuật toán có thể cập nhật `dist[v]` nhiều lần trước khi chốt `v`, nhưng khi đã chốt thì không thay đổi nữa trong cách diễn giải chuẩn của Dijkstra.
+The algorithm may update `dist[v]` multiple times before finalizing `v`, yet once finalized it never changes in standard Dijkstra.
 
-### 10.2. Lý do “chốt gần nhất” là an toàn
+### 10.2. Why Finalizing the Nearest Vertex Is Safe
 
-Giả sử `u` là đỉnh **chưa chốt** có khoảng cách tạm thời nhỏ nhất. Muốn chứng minh `dist[u]=δ(s,u)`, xét một đường đi thực sự ngắn nhất `P` từ `s` đến `u` và giả sử tồn tại đường đi ngắn hơn `dist[u]`.
+Suppose `u` is the **unfinalized** vertex with smallest tentative distance. To prove `dist[u]=δ(s,u)`, consider a true shortest path `P` from `s` to `u` and suppose for contradiction `length(P) < dist[u]`.
 
-Trên `P`, lấy `y` là đỉnh **đầu tiên chưa chốt**, và `x` là đỉnh trước `y` đã chốt (ngoại trừ trường hợp chính `s` là đầu tiên; khi đó khoảng cách 0 đã được biết). Theo bất biến các đỉnh đã chốt có khoảng cách đúng, khi `x` được xử lý, cạnh `x→y` đã được nới lỏng. Vì vậy `dist[y]` không lớn hơn độ dài tiền tố của `P` tới `y`.
+Along `P`, let `y` be the **first unfinalized vertex**, and `x` be its finalized predecessor on `P` (unless `s` itself is first, whose distance 0 is already known). By the invariant that finalized vertices hold exact distances, when `x` was processed, edge `x→y` was relaxed. Thus `dist[y]` is no greater than the length of `P`'s prefix up to `y`.
 
-Do các cạnh đều **không âm**, độ dài tiền tố không lớn hơn độ dài cả `P`. Suy ra:
+Because all edges are **non-negative**, the prefix length is no greater than the total length of `P`. Hence:
 
 \[
 dist[y]\le\operatorname{length}(P)\;<\;dist[u].
 \]
 
-Nhưng `u` được chọn có `dist` nhỏ nhất trong các đỉnh chưa chốt, nên không thể tồn tại `y` chưa chốt với `dist[y]<dist[u]`. Mâu thuẫn.
+Yet `u` was chosen to have minimum `dist` among unfinalized vertices, so no unfinalized `y` can satisfy `dist[y]<dist[u]`. Contradiction.
 
-Vậy việc chốt `u` là an toàn. Sau khi chốt, các cạnh đi ra `u` được nới lỏng để cập nhật những đường đi khả dĩ cho các đỉnh còn lại.
+Thus finalizing `u` is safe. Afterward, outgoing edges from `u` are relaxed to update candidate paths to other vertices.
 
-**Chỗ dùng giả định không âm** là đoạn “độ dài tiền tố không lớn hơn độ dài toàn đường”. Nếu có cạnh âm, lập luận này có thể sai.
+**Where non-negativity is used** is in “prefix length is no greater than full path length.” With negative edges, that step can fail.
 
-### 10.3. Ví dụ cạnh âm khiến quyết định chốt không an toàn
+### 10.3. Negative-Edge Counterexample Making Finalization Unsafe
 
-Xét đồ thị có hướng:
+Consider the directed graph:
 
 ~~~text
 s --(2)--> a
@@ -651,30 +651,30 @@ s --(2)--> a
   --(5)--> b --(-4)--> a
 ~~~
 
-Khoảng cách theo cạnh trực tiếp là `dist[a]=2` và `dist[b]=5`. Dijkstra kiểu **chốt mỗi đỉnh một lần** sẽ chốt `a` trước `b` với khoảng cách 2. Nhưng đường `s→b→a` có tổng chi phí:
+Direct edges give `dist[a]=2` and `dist[b]=5`. Standard **settle-once** Dijkstra finalizes `a` before `b` at distance 2. Yet the path `s→b→a` has total cost:
 
 \[
 5+(-4)=1.
 \]
 
-Vậy khoảng cách đúng đến `a` là 1. Quy tắc chốt không còn an toàn nếu cho phép cạnh âm.
+So the true shortest distance to `a` is 1. Early finalization is no longer safe when negative edges are allowed.
 
-Điều này **không** có nghĩa mọi đồ thị chứa cạnh âm đều không có thuật toán đường đi ngắn nhất. Với đồ thị có hướng có cạnh âm nhưng **không có chu trình âm đạt được từ nguồn làm khoảng cách đến đích không có giá trị hữu hạn**, có thể dùng những thuật toán như **Bellman–Ford** để tính khoảng cách và phát hiện chu trình âm đạt được.
+This does **not** mean graphs with negative edges lack shortest-path algorithms. On directed graphs with negative edges and **no negative cycle reachable from the source making a destination's distance unbounded below**, algorithms such as **Bellman–Ford** compute distances and detect reachable negative cycles.
 
-### 10.4. Cài đặt Dijkstra với hàng đợi ưu tiên
+### 10.4. Implementing Dijkstra with a Priority Queue
 
 ~~~python
 import heapq
 
 def dijkstra(n: int, edges: list[tuple[int, int, int]], source: int):
-    """Đồ thị có hướng, các cạnh (u, v, w), w >= 0."""
+    """Directed graph, edges (u, v, w), w >= 0."""
     if n <= 0 or not (0 <= source < n):
-        raise ValueError("So dinh va dinh nguon khong hop le")
+        raise ValueError("Invalid vertex count or source vertex")
 
     adj = [[] for _ in range(n)]
     for u, v, w in edges:
         if not (0 <= u < n and 0 <= v < n) or w < 0:
-            raise ValueError("Dinh ngoai mien hoac trong so am")
+            raise ValueError("Vertex out of range or negative weight")
         adj[u].append((v, w))
 
     dist = [float("inf")] * n
@@ -683,7 +683,7 @@ def dijkstra(n: int, edges: list[tuple[int, int, int]], source: int):
 
     while queue:
         du, u = heapq.heappop(queue)
-        if du != dist[u]:  # phần tử cũ, đã có đường tốt hơn
+        if du != dist[u]:  # stale entry, better path already found
             continue
         for v, w in adj[u]:
             candidate = du + w
@@ -699,50 +699,50 @@ print(dijkstra(4, [(0, 1, 2), (0, 2, 7),
 # [0, 2, 3, 7]
 ~~~
 
-Với `V` đỉnh, `E` cạnh, dùng danh sách kề và heap nhị phân, thời gian thường được ghi `O((V+E)\log V)` trên đồ thị đơn thích hợp; khi cài đặt heap cho phép nhiều bản ghi cũ, cách biểu diễn tổng quát chính xác hơn là `O((V+E)\log(V+E))` với `O(V+E)` bộ nhớ trong trường hợp xấu nhất, vì có thể đẩy nhiều bản ghi vào heap. Không được bỏ qua chi phí kiểm tra dữ liệu hoặc xử lý trọng số kiểu lớn trong những mô hình chi tiết.
+With `V` vertices and `E` edges using adjacency lists and a binary heap, runtime is commonly stated as `O((V+E)\log V)` on appropriate simple graphs; when the heap retains stale entries, a safer general bound is `O((V+E)\log(V+E))` with `O(V+E)` worst-case memory, since multiple entries can be pushed. Do not ignore input validation or large-weight arithmetic costs in detailed cost models.
 
-Cài đặt trên sử dụng phép so sánh bình thường của Python và chỉ minh họa trọng số số học hữu hạn thông thường; nếu cho phép `NaN`, phép toán so sánh có thể phá giả định của thuật toán.
+The implementation relies on standard Python comparisons for ordinary finite numeric weights; `NaN` values break ordering assumptions.
 
-### 10.5. Phân biệt Dijkstra với Prim
+### 10.5. Distinguishing Dijkstra from Prim
 
-Cả hai đều dùng hàng đợi ưu tiên và một kiểu chọn “nhỏ nhất”, nhưng **đại lượng được tối ưu khác nhau**:
+Both use a priority queue and pick a “minimum,” yet the **optimized quantity differs**:
 
-- **Dijkstra:** chọn đỉnh có **tổng độ dài đường đi từ nguồn** tạm thời nhỏ nhất.
-- **Prim:** chọn **cạnh nhẹ nhất nối cây đang xây với phần đỉnh còn lại**.
-- **Kruskal:** chọn **cạnh nhẹ nhất toàn cục còn phù hợp với điều kiện không chu trình**.
+- **Dijkstra:** picks the vertex with smallest tentative **total path distance from the source**.
+- **Prim:** picks the **lightest edge connecting the growing tree to remaining vertices**.
+- **Kruskal:** picks the **globally lightest edge that does not create a cycle**.
 
-Các quy tắc trông tương tự, nhưng không thể hoán đổi chúng vì **bất biến và chứng minh an toàn khác nhau**.
+The rules look similar, yet cannot be swapped because their **invariants and safety proofs differ**.
 
-## 11. Huffman: ghép hai tần suất nhỏ nhất để mã hóa tối ưu
+## 11. Huffman Coding: Merging the Two Lowest Frequencies for Optimal Encoding
 
-### 11.1. Bài toán mã tiền tố
+### 11.1. The Prefix-Code Problem
 
-Một bảng chữ cái hữu hạn có các ký hiệu với tần suất xuất hiện `f_i≥0`. Ta muốn gán cho mỗi ký hiệu một chuỗi bit sao cho:
+Given a finite alphabet of symbols with frequencies `f_i≥0`. Assign each symbol a bitstring such that:
 
-- Không mã của ký hiệu nào là **tiền tố** của mã ký hiệu khác (*prefix-free code*).
-- Có thể giải mã luồng bit theo ranh giới mã mà không cần dấu phân tách từng ký hiệu.
-- Tổng độ dài có trọng số nhỏ nhất:
+- No symbol's code is a **prefix** of another symbol's code (*prefix-free code*).
+- A bitstream can be decoded at code boundaries without delimiters between symbols.
+- Weighted total length is minimized:
 
 \[
 L=\sum_i f_i\ell_i,
 \]
 
-trong đó `\ell_i` là số bit của mã ký hiệu `i`.
+where `\ell_i` is the bit length of symbol `i`'s code.
 
-Mô hình mã nhị phân có thể biểu diễn bằng một **cây nhị phân**, mỗi ký hiệu ở một lá; độ sâu của lá tương ứng với độ dài mã.
+Binary codes can be modeled as a **binary tree**, with each symbol at a leaf; leaf depth equals code length.
 
-### 11.2. Lựa chọn tham lam của Huffman
+### 11.2. Huffman's Greedy Choice
 
-**Huffman** lặp lại:
+**Huffman** repeats:
 
-1. Lấy **hai nút có trọng số nhỏ nhất**.
-2. Ghép thành nút cha có trọng số bằng tổng của chúng.
-3. Đưa nút cha trở lại hàng đợi ưu tiên.
-4. Tiếp tục cho đến khi còn một gốc.
+1. Extract the **two nodes with smallest weights**.
+2. Merge them into a parent node whose weight equals their sum.
+3. Push the parent node back into the priority queue.
+4. Repeat until one root remains.
 
-Ví dụ tần suất:
+Frequency example:
 
-| Ký hiệu | Tần suất |
+| Symbol | Frequency |
 | --- | ---: |
 | A | 5 |
 | B | 9 |
@@ -751,7 +751,7 @@ Ví dụ tần suất:
 | E | 16 |
 | F | 45 |
 
-Quá trình ghép:
+Merge steps:
 
 ~~~text
 5 + 9   -> 14
@@ -761,47 +761,47 @@ Quá trình ghép:
 45 + 55 -> 100
 ~~~
 
-Tổng số bit cho các ký hiệu xuất hiện đúng số lần như bảng là:
+Total bits for symbols occurring with these exact frequencies:
 
 \[
-L=14+25+30+55+100=224\ \text{bit}.
+L=14+25+30+55+100=224\ \text{bits}.
 \]
 
-Đây là tổng trọng số các lần ghép, bằng tổng tần suất nhân độ sâu lá trong cây kết quả. Nó **chưa bao gồm** chi phí lưu bảng mã/cây mã, header, căn chỉnh byte hay metadata của định dạng tệp thực tế.
+This equals the sum of merge weights, which equals total frequency times leaf depth in the resulting tree. It **excludes** the cost of storing the code table/tree, headers, byte padding, or metadata in real file formats.
 
-### 11.3. Vì sao hai tần suất nhỏ nhất có thể ghép trước?
+### 11.3. Why Can the Two Lowest Frequencies Be Merged First?
 
-Trong một cây mã tiền tố nhị phân tối ưu với ít nhất hai ký hiệu có tần suất dương:
+In an optimal binary prefix-code tree with at least two positive-frequency symbols:
 
-1. Ta có thể chọn một cây tối ưu mà **hai lá sâu nhất** là anh em.
-2. Các tần suất nhỏ nhất có thể được gán cho những lá sâu nhất mà **không làm tăng tổng** `∑f_i\ell_i`: nếu một ký hiệu tần suất nhỏ ở lá nông hơn và ký hiệu tần suất lớn ở lá sâu hơn, đổi chỗ chúng không tăng chi phí.
-3. Vì vậy tồn tại cây tối ưu trong đó **hai ký hiệu có tần suất nhỏ nhất là hai lá anh em sâu nhất**.
-4. Gộp hai lá đó thành một ký hiệu giả có tần suất `f_a+f_b`. Phần cây còn lại phải là một cây mã tối ưu cho bài toán nhỏ hơn; nếu không, có thể thay bằng cây tốt hơn và cải thiện nghiệm ban đầu.
-5. Lặp lập luận này cho bài toán nhỏ hơn.
+1. We can choose an optimal tree where **two deepest leaves** are siblings.
+2. The lowest frequencies can be placed at those deepest leaves **without increasing** `∑f_i\ell_i`: if a lower-frequency symbol sits shallower than a higher-frequency symbol, swapping them does not increase cost.
+3. Thus there exists an optimal tree in which the **two lowest-frequency symbols are deepest siblings**.
+4. Merging those two leaves into a virtual symbol of frequency `f_a+f_b` leaves a tree that must be optimal for the reduced problem; otherwise replacing it with a better subtree would improve the original solution.
+5. Repeat inductively on the smaller problem.
 
-Đây là **chứng minh lựa chọn tham lam** kết hợp với **cấu trúc con tối ưu**. Tính đúng không đến từ việc “hai số nhỏ nhất trông hợp lý”, mà từ khả năng **tồn tại một cây tối ưu có thể đưa chúng về cùng một nhánh**.
+This combines the **greedy-choice property** with **optimal substructure**. Correctness does not come from “merging the two smallest looks tidy,” but from proving **an optimal tree exists that places them in the same sibling branch**.
 
-### 11.4. Mã Huffman không phải mọi phương pháp nén
+### 11.4. Huffman Is Not Every Compression Method
 
-Huffman tối ưu tổng độ dài mã trong **lớp mã tiền tố nhị phân theo ký hiệu** với tần suất đã cho và các giả định thường dùng. Nó không nhất thiết tạo tệp nhỏ nhất trong mọi mô hình nén:
+Huffman minimizes total code length within **symbol-by-symbol binary prefix codes** under given frequencies and standard assumptions. It does not necessarily yield the smallest file under all compression models:
 
-- Nén theo cặp ký hiệu, từ điển hoặc mô hình ngữ cảnh có thể khai thác cấu trúc phức tạp hơn.
-- Mã nhị phân phải lưu và truyền đủ thông tin để giải mã, trong đó có mô tả bảng mã nếu phía nhận chưa biết.
-- Mã tối ưu không nhất thiết duy nhất khi có tần suất bằng nhau.
-- Với **chỉ một ký hiệu**, độ dài mã bằng 0 có thể được chấp nhận trong mô hình toán học nếu độ dài thông điệp đã biết; một định dạng thực tế thường chọn mã ít nhất một bit cho mỗi ký hiệu hoặc có quy tắc riêng.
+- Digram, dictionary, or context-based compression can exploit richer structure.
+- Binary encoding must transmit enough metadata to decode, including the code table if unknown to the receiver.
+- Optimal codes are not necessarily unique when frequencies tie.
+- With **only one symbol**, code length 0 can be accepted mathematically if message length is known; practical formats often assign at least one bit per symbol or apply custom rules.
 
-### 11.5. Tính chi phí ghép bằng heap
+### 11.5. Computing Merge Cost with a Heap
 
 ~~~python
 from heapq import heapify, heappop, heappush
 
 def huffman_weighted_bits(freq: list[int]) -> int:
     if any(x <= 0 for x in freq):
-        raise ValueError("Can tan suat nguyen duong")
+        raise ValueError("Require positive integer frequencies")
     if not freq:
         return 0
     if len(freq) == 1:
-        return freq[0]  # quy ước thực tế: mã một ký hiệu dài 1 bit
+        return freq[0]  # practical convention: 1-bit code for single symbol
 
     heap = list(freq)
     heapify(heap)
@@ -820,31 +820,31 @@ def huffman_weighted_bits(freq: list[int]) -> int:
 print(huffman_weighted_bits([5, 9, 12, 13, 16, 45]))  # 224
 ~~~
 
-Với `m` ký hiệu có tần suất dương, heap cho thời gian `O(m log m)` và bộ nhớ `O(m)` trong mô hình các phép cộng/so sánh thông thường. Hàm chỉ tính **tổng độ dài mã** theo quy ước, chưa xây chuỗi bit cụ thể cho từng ký hiệu.
+With `m` positive-frequency symbols, a heap gives `O(m log m)` time and `O(m)` memory under ordinary additions and comparisons. The function computes **total weighted code length** under that convention without building explicit bitstrings per symbol.
 
-## 12. Khi nào một quy tắc tham lam áp dụng được cho mọi trọng số? Matroid
+## 12. When Does One Greedy Rule Work for All Weights? Matroids
 
-Các ví dụ có vẻ khác nhau nhưng cùng dựa trên cấu trúc **tập nghiệm hợp lệ**. Một trong những lý thuyết tổng quát hóa chiến lược tham lam là **matroid**.
+Despite looking different, many examples share a common structure in their **feasible sets**. One theory generalizing greedy optimality is **matroid theory**.
 
-Một matroid là cặp `(E,\mathcal I)`, trong đó `E` là tập phần tử hữu hạn, còn `\mathcal I` là họ những tập con được gọi là **độc lập**, thỏa:
+A matroid is a pair `(E,\mathcal I)`, where `E` is a finite ground set and `\mathcal I` is a family of subsets called **independent sets**, satisfying:
 
-1. **Không rỗng:** `∅∈\mathcal I`.
-2. **Di truyền:** nếu `A∈\mathcal I` và `B⊆A` thì `B∈\mathcal I`.
-3. **Tiên đề trao đổi:** nếu `A,B∈\mathcal I` và `|A|<|B|`, tồn tại một `e∈B\A` sao cho `A∪{e}∈\mathcal I`.
+1. **Non-empty:** `∅∈\mathcal I`.
+2. **Hereditary:** if `A∈\mathcal I` and `B⊆A`, then `B∈\mathcal I`.
+3. **Exchange axiom:** if `A,B∈\mathcal I` and `|A|<|B|`, there exists `e∈B\A` such that `A∪{e}∈\mathcal I`.
 
-Tiên đề trao đổi là chìa khóa: tập độc lập nhỏ hơn có thể được **mở rộng bằng một phần tử** từ tập độc lập lớn hơn mà vẫn giữ tính độc lập.
+The exchange axiom is key: any smaller independent set can be **extended by one element** from a larger independent set while staying independent.
 
-### 12.1. Ví dụ: matroid đồ thị
+### 12.1. Example: Graphic Matroid
 
-Cho đồ thị vô hướng `G=(V,E)`, xét `\mathcal I` là họ các **tập cạnh không tạo chu trình**. Họ này là matroid đồ thị (*graphic matroid*). Các tập độc lập cực đại khi đồ thị liên thông chính là **cây khung**.
+For an undirected graph `G=(V,E)`, let `\mathcal I` be the family of **acyclic edge sets**. This forms the *graphic matroid*. When the graph is connected, maximal independent sets (bases) are **spanning trees**.
 
-Vì có cấu trúc trao đổi, việc chọn cạnh theo **trọng số tăng dần** và bỏ cạnh tạo chu trình (Kruskal) tìm ra một cơ sở có tổng trọng số nhỏ nhất. Lựa chọn cạnh được hỗ trợ bằng lập luận hoán đổi về cây và nhát cắt.
+Because of the exchange structure, processing edges by **increasing weight** while rejecting cycles (Kruskal) finds a minimum-weight basis. Edge selection is backed by tree and cut exchange arguments.
 
-Đối với một matroid hữu hạn, thuật toán duyệt phần tử theo **trọng số giảm dần** và chỉ thêm khi còn độc lập tìm một **cơ sở trọng số lớn nhất**. Nếu mục tiêu thay thành tập độc lập trọng số lớn nhất cho phép bỏ phần tử, cần chú ý xử lý trọng số âm; với trọng số không âm, mở rộng thành cơ sở không làm giảm mục tiêu.
+On any finite matroid, scanning elements in **decreasing weight** order and adding elements that preserve independence finds a **maximum-weight basis**. If the objective instead seeks a maximum-weight independent set allowing exclusions, negative weights must be handled carefully; with non-negative weights, extending to a basis never lowers the objective.
 
-### 12.2. Vì sao chọn khoảng không trùng không phải matroid tổng quát?
+### 12.2. Why Is Disjoint Interval Selection Not a General Matroid?
 
-Lấy ba khoảng:
+Take three intervals:
 
 ~~~text
 I = [0, 3)
@@ -852,52 +852,52 @@ J = [0, 1)
 K = [1, 3)
 ~~~
 
-Xét họ các tập khoảng **đôi một không chồng lấn**.
+Consider the family of **pairwise non-overlapping** interval sets.
 
-- `A={I}` hợp lệ.
-- `B={J,K}` cũng hợp lệ.
+- `A={I}` is independent.
+- `B={J,K}` is independent.
 - `|A|=1<2=|B|`.
-- Nhưng không thể thêm `J` hoặc `K` vào `A` vì cả hai đều chồng lấn `I`.
+- Yet neither `J` nor `K` can be added to `A` because both overlap `I`.
 
-Vậy **tiên đề trao đổi thất bại**, nên họ tập khoảng không chồng lấn nói chung không phải một matroid.
+Thus the **exchange axiom fails**, so non-overlapping intervals do not form a matroid in general.
 
-Điều này giải thích một điểm tinh tế: **tham lam kết thúc sớm nhất vẫn tối ưu cho số khoảng**, nhưng **không** có bảo đảm rằng bất cứ quy tắc sắp theo trọng số nào cũng tối ưu. Cấu trúc để tham lam đúng ở bài toán khoảng thời gian **khác** cấu trúc matroid cho mọi trọng số.
+This explains a subtle point: **earliest-finish greedy still maximizes interval count**, yet there is **no guarantee** that sorting by arbitrary weights yields an optimum. The structure enabling greedy for unweighted intervals **differs** from the matroid structure handling arbitrary weights.
 
-### 12.3. Không biến matroid thành “điều kiện cần” cho mọi tham lam
+### 12.3. Do Not Turn Matroids into a “Necessary Condition” for All Greedy Algorithms
 
-Matroid là một **điều kiện cấu trúc mạnh**, đủ cho thuật toán tham lam tối ưu theo trọng số ở lớp bài toán tương ứng. Nhưng tham lam còn đúng trong nhiều trường hợp **không phải matroid**, như:
+Matroids give a **strong sufficient condition** for weighted greedy optimality over corresponding domains. Yet greedy still works in many **non-matroid** settings, including:
 
-- Lập lịch nhiều khoảng nhất theo kết thúc sớm.
-- Ba lô phân số theo mật độ giá trị.
-- Dijkstra với trọng số cạnh không âm.
-- Huffman cho mã tiền tố có tần suất xác định.
+- Maximum non-overlapping intervals by earliest finish.
+- Fractional knapsack by value density.
+- Dijkstra with non-negative edge weights.
+- Huffman coding for prefix codes with fixed frequencies.
 
-Bởi vậy không thể kết luận “không phải matroid thì không thể dùng tham lam”. Cần tìm **định lý cấu trúc phù hợp với từng bài toán**.
+Hence you cannot say “not a matroid, therefore greedy cannot work.” Look for the **structural theorem matching each specific problem**.
 
-## 13. Tham lam đôi khi chỉ cho nghiệm xấp xỉ: bài toán Set Cover
+## 13. Greedy Sometimes Yields Only an Approximation: Set Cover
 
-### 13.1. Phát biểu bài toán
+### 13.1. Problem Statement
 
-Cho tập các phần tử cần phủ `U` và một họ tập con `S_1,\ldots,S_m`. Cần chọn **ít tập con nhất** sao cho hợp của chúng chứa toàn bộ `U`.
+Given a universe of elements `U` and a collection of subsets `S_1,\ldots,S_m`. Pick the **fewest subsets** whose union equals all of `U`.
 
-Ví dụ một nền tảng kiểm thử có tập yêu cầu cần bao phủ và mỗi bộ kiểm thử thỏa một số yêu cầu; ta muốn chọn ít bộ kiểm thử nhất để phủ đủ yêu cầu.
+For instance, a testing platform has required test criteria and each test suite covers some requirements; we want the fewest suites covering all requirements.
 
-Một thuật toán tham lam tự nhiên:
+A natural greedy algorithm:
 
-1. Bắt đầu với các phần tử chưa được phủ là toàn bộ `U`.
-2. Mỗi bước chọn tập con phủ được **nhiều phần tử chưa được phủ nhất**.
-3. Đánh dấu các phần tử mới được phủ.
-4. Lặp cho tới khi đã phủ hết hoặc không còn tập nào phủ được phần tử thiếu.
+1. Start with all of `U` uncovered.
+2. At each step, pick the subset covering the **most currently uncovered elements**.
+3. Mark the newly covered elements.
+4. Repeat until all elements are covered or no subset covers any remaining element.
 
-### 13.2. Tham lam có thể không tối ưu
+### 13.2. Greedy Can Be Suboptimal
 
-Cho:
+Let:
 
 \[
 U=\{1,2,3,4,5,6\}.
 \]
 
-Các tập:
+Subsets:
 
 \[
 A=\{1,2,3,4\},\quad
@@ -905,116 +905,116 @@ B=\{1,2,5\},\quad
 C=\{3,4,6\}.
 \]
 
-Bước đầu, A phủ 4 phần tử; B và C chỉ phủ 3, nên tham lam chọn A. Sau đó cần cả B để phủ phần tử 5 và C để phủ phần tử 6, tổng **3 tập**.
+First, A covers 4 elements while B and C cover 3, so greedy picks A. Next it needs both B (for 5) and C (for 6), totaling **3 sets**.
 
-Nhưng chọn **B và C** đã phủ toàn bộ `U`, chỉ cần **2 tập**. Lựa chọn cục bộ “phủ nhiều nhất lúc này” không tạo nghiệm tối ưu trong trường hợp này.
+Yet picking **B and C** already covers all of `U` using **2 sets**. Locally picking “most newly covered right now” fails to reach the optimum here.
 
-### 13.3. Vẫn có bảo đảm xấp xỉ
+### 13.3. Yet an Approximation Guarantee Still Holds
 
-Với **Set Cover không trọng số** và giả định họ các tập con có thể phủ toàn bộ `U`, thuật toán tham lam nói trên có **hệ số xấp xỉ không vượt số điều hòa**:
+For **unweighted Set Cover**, assuming the collection covers `U`, this greedy algorithm achieves an **approximation ratio bounded by the harmonic number**:
 
 \[
 H_{|U|}=\sum_{i=1}^{|U|}\frac1i
 \le 1+\ln|U|.
 \]
 
-Nghĩa là số tập tham lam chọn không vượt `H_|U|` lần số tập của một nghiệm tối ưu. Nó có thể **không đạt tối ưu**, nhưng chất lượng có **cận lý thuyết**.
+That means greedy picks at most `H_|U|` times the optimal number of sets. It may **miss the exact optimum**, yet its quality carries a **theoretical bound**.
 
-Trong Set Cover có **chi phí cho mỗi tập**, một biến thể chọn tập theo **chi phí trên mỗi phần tử mới được phủ**; với các giả định thông dụng cũng có bảo đảm xấp xỉ kiểu điều hòa.
+In weighted Set Cover with **subset costs**, a variant picks the subset minimizing **cost per newly covered element**, similarly achieving a harmonic approximation guarantee under standard assumptions.
 
-**Bài học:** “tham lam đúng” có nhiều cấp độ:
+**Lesson:** “greedy works” has levels:
 
-- **Tối ưu tuyệt đối** trong bài toán và giả định đã chứng minh.
-- **Xấp xỉ có bảo đảm** nhưng không chắc tối ưu.
-- **Heuristic** không có cận chất lượng đã chứng minh trong mô hình đang xét.
+- **Exact optimum** under proved problem conditions and assumptions.
+- **Bounded approximation**, though not guaranteed optimal.
+- **Heuristic** without a proved quality bound in the model.
 
-Không nên gắn nhãn cả ba là “thuật toán tham lam luôn đúng” theo cùng một nghĩa.
+Never label all three “greedy is always right” in the same sense.
 
-## 14. Tham lam trực tuyến khác tham lam ngoại tuyến
+## 14. Online Greedy Differs from Offline Greedy
 
-Các chứng minh ở trên thường ngầm giả định thuật toán **biết toàn bộ đầu vào trước khi bắt đầu lựa chọn** (*offline*).
+The proofs above implicitly assume the algorithm **sees the entire input before making choices** (*offline*).
 
-Ví dụ, muốn chọn khoảng **kết thúc sớm nhất**, thuật toán phải biết những khoảng nào tồn tại để so sánh.
+For example, to pick the **earliest-finishing** interval, the algorithm must see all intervals to compare them.
 
-Trong bài toán **trực tuyến (online)**, các hoạt động xuất hiện theo thời gian và thuật toán có thể phải quyết định chấp nhận hay từ chối **ngay khi chúng đến**, không được biết các hoạt động trong tương lai.
+In an **online** problem, items arrive over time and the algorithm must accept or reject **as each arrives**, without knowing future inputs.
 
-Ví dụ:
+Example:
 
-- Ban đầu xuất hiện một buổi `[0,10)`; thuật toán trực tuyến có thể chấp nhận.
-- Sau đó mới xuất hiện các buổi `[1,2)`, `[2,3)`, `[3,4)`, `[4,5)`.
+- First `[0,10)` arrives; an online algorithm might accept it.
+- Afterward `[1,2)`, `[2,3)`, `[3,4)`, `[4,5)` arrive.
 
-Người biết toàn bộ danh sách từ đầu có thể chọn bốn buổi ngắn; người đã chấp nhận buổi dài và không được hủy quyết định chỉ chọn được một. Đây không phải phản ví dụ bác bỏ chứng minh **tham lam kết thúc sớm nhất ngoại tuyến**, vì **mô hình thông tin và khả năng thay đổi quyết định** đã khác.
+An offline algorithm seeing everything upfront picks the four short sessions; an online algorithm locked into the long session gets only one. This does **not** contradict the **offline earliest-finish proof**, because the **information model and irrevocability** changed.
 
-Trong thuật toán online, chất lượng thường được phân tích bằng **tỉ lệ cạnh tranh (competitive ratio)** so với một thuật toán biết trước toàn bộ đầu vào. Tỉ lệ này còn phụ thuộc đối thủ có thể điều chỉnh dữ liệu, thứ tự đến, quyền trì hoãn quyết định và tính ngẫu nhiên của thuật toán.
+In online algorithms, quality is measured by **competitive ratio** against an all-knowing offline algorithm. That ratio depends on adversarial input generation, arrival order, deferral rules, and randomization.
 
-### 14.1. Một trường hợp quyết định không thể chờ
+### 14.1. When Decisions Cannot Wait
 
-Một hệ thống quảng cáo phải phân bổ suất hiển thị ngay lúc yêu cầu tới; một hệ thống lưu lượng phải đưa ra quyết định định tuyến ngay thời điểm có gói tin. Quy tắc tham lam hữu ích vì **nhanh**, nhưng tính tối ưu offline không tự đảm bảo hiệu quả online.
+An ad system must allocate impressions the moment a request arrives; a router must decide forwarding as packets arrive. Greedy rules are valuable for **speed**, yet offline optimality does not automatically yield online performance.
 
-Khi lập luận về một giải thuật, hãy hỏi: **thuật toán biết trước toàn bộ tập ứng viên hay chỉ nhìn thấy từng phần?** Đây là một **điều kiện của bài toán**, không phải chi tiết triển khai không đáng kể.
+When analyzing an algorithm, ask: **does it see all candidates upfront or only piece by piece?** That is part of the **problem definition**, not a minor implementation detail.
 
-## 15. Quy tắc phá hòa, dữ liệu đặc biệt và số học
+## 15. Tie-Breaking Rules, Edge Cases, and Arithmetic
 
-### 15.1. Lựa chọn bằng nhau có thể có nhiều nghiệm tối ưu
+### 15.1. Equal Choices Can Create Multiple Optima
 
-Trong Kruskal, nếu nhiều cạnh có trọng số bằng nhau, có thể tồn tại **nhiều cây khung nhỏ nhất khác nhau**. Chọn một cạnh nhẹ nhất trong nhát cắt phù hợp vẫn an toàn, nhưng tập cạnh cuối có thể khác giữa các lần chạy.
+In Kruskal, when edges share equal weights, **multiple distinct MSTs** may exist. Picking any lightest crossing edge stays safe, though the final edge set can vary across runs.
 
-Trong Huffman, các ký hiệu cùng tần suất có thể sinh **nhiều cây mã tối ưu** và nhiều bộ mã nhị phân khác nhau có cùng tổng độ dài.
+In Huffman, symbols with equal frequencies can produce **multiple optimal code trees** and bitstring assignments of identical total weighted length.
 
-Trong lịch không chồng lấn, hai khoảng có **cùng thời điểm kết thúc** có thể thay nhau nếu cả hai là ứng viên đang hợp lệ, vì thay thế vẫn để lại cùng thời điểm bắt đầu cho phần còn lại.
+In non-overlapping scheduling, two intervals with the **same finish time** can replace each other when both are currently compatible, leaving the exact same start boundary for remaining intervals.
 
-Tuy nhiên, **không phải mọi thuật toán tham lam đều cho phép phá hòa tùy ý**. Nếu chứng minh yêu cầu một quy tắc thứ cấp để tránh vi phạm điều kiện, code cũng phải thực thi quy tắc đó.
+However, **not every greedy algorithm allows arbitrary tie-breaking**. If a proof depends on a secondary rule to preserve constraints, the code must enforce that rule too.
 
-### 15.2. Biên và đầu vào rỗng
+### 15.2. Boundaries and Empty Inputs
 
-- Lịch hoạt động rỗng: lịch tối ưu rỗng, giá trị bằng 0.
-- Tập đỉnh chỉ có một đỉnh: MST có 0 cạnh và tổng trọng số 0.
-- Đồ thị không liên thông: không tồn tại MST nối tất cả đỉnh; cần báo lỗi hoặc tính rừng khung.
-- Đỉnh không thể tới từ nguồn Dijkstra: khoảng cách vẫn là `+∞`.
-- Ba lô phân số sức chứa 0: không lấy món nào.
-- Đổi tiền với mục tiêu 0: số đồng tối thiểu là 0.
-- Trường hợp khoảng chỉ chạm tại ranh giới: tính tương thích phụ thuộc cách định nghĩa khoảng.
+- Empty schedule: optimal schedule is empty, value 0.
+- Single-vertex graph: MST has 0 edges and weight 0.
+- Disconnected graph: no MST spans all vertices; raise an error or return a spanning forest.
+- Vertex unreachable from Dijkstra source: distance stays `+∞`.
+- Fractional knapsack with capacity 0: take nothing.
+- Coin change with target 0: minimum coins is 0.
+- Intervals touching at a boundary point: compatibility depends on the interval definition.
 
-Những trường hợp này có thể không làm thay đổi định lý, nhưng dễ bộc lộ lỗi lập trình.
+Edge cases rarely alter theorems, yet frequently expose code bugs.
 
-### 15.3. Số thực và trọng số âm
+### 15.3. Floating-Point Numbers and Negative Weights
 
-Các thuật toán không có chung giả định về trọng số:
+Algorithms do not share the same weight assumptions:
 
-| Thuật toán | Điều kiện về trọng số cần chú ý |
+| Algorithm | Weight Conditions to Watch |
 | --- | --- |
-| Kruskal / Prim cho MST | Có thể có **trọng số âm**; cần so sánh được một cách nhất quán |
-| Dijkstra | Yêu cầu **mọi trọng số cạnh không âm** trong bảo đảm chuẩn |
-| Ba lô phân số | Với chứng minh theo mật độ giá trị, cần trọng lượng dương và giá trị tuyến tính; giá trị âm không nên tự động lấy vào |
-| Huffman | Tần suất không âm; nếu bằng 0 có thể xử lý tách biệt, tùy định dạng mã |
-| Lập lịch tối đa số khoảng | Không cần trọng số; yêu cầu khoảng có điểm đầu, điểm cuối hợp lệ |
-| Lập lịch trọng số dùng DP | Trọng số có thể định nghĩa rộng hơn nếu cho phép bỏ tất cả, nhưng phải nhất quán với đặc tả |
+| Kruskal / Prim for MST | Allows **negative weights**; needs consistent comparability |
+| Dijkstra | Requires **all edge weights non-negative** for standard guarantees |
+| Fractional knapsack | Density proof needs positive weights and linear values; avoid blindly taking negative-value items |
+| Huffman | Non-negative frequencies; 0-frequency items may be handled separately depending on format |
+| Max-count interval scheduling | No weights needed; requires valid start/end bounds |
+| Weighted scheduling via DP | Weights can be generalized if skipping items is permitted, matching the spec |
 
-Nếu dữ liệu dùng số thực dấu phẩy động, những phép so sánh rất gần nhau có thể bị ảnh hưởng bởi **sai số biểu diễn**. Nếu có giá trị `NaN`, thứ tự “nhỏ hơn/lớn hơn” không còn đáp ứng tính chất sắp xếp thông thường. Với các ứng dụng tài chính, khoảng cách hoặc thời gian, nên cân nhắc kiểu số và quy ước làm tròn phù hợp.
+With floating-point weights, nearly equal comparisons can suffer from **representation rounding error**. If `NaN` appears, `<` and `>` violate total ordering. For financial, distance, or time applications, pick numeric types and rounding policies carefully.
 
-## 16. Kiểm chứng một giải thuật tham lam bằng phản ví dụ và kiểm thử
+## 16. Testing a Greedy Algorithm with Counterexamples and Differential Checks
 
-**Một chứng minh toán học** khẳng định tính đúng của quy tắc trên **mọi đầu vào hợp lệ** trong mô hình. Kiểm thử giúp phát hiện lỗi cài đặt và phản ví dụ cho giả thuyết sai, nhưng không thể thay thế chứng minh tổng quát nếu miền đầu vào rất lớn hoặc vô hạn.
+A **mathematical proof** establishes a rule across **all valid inputs** in the model. Testing catches implementation bugs and disproves flawed rules via counterexamples, yet cannot replace a general proof over huge or infinite domains.
 
-Một quy trình thực tế:
+Practical workflow:
 
-1. Viết rõ **quy tắc tham lam**, không mô tả mơ hồ “chọn tốt nhất”.
-2. Liệt kê **mọi giả định** về dữ liệu và ràng buộc.
-3. Tạo các trường hợp **cực nhỏ** để xem có phản ví dụ không.
-4. Xây dựng một **bộ giải vét cạn chính xác** cho đầu vào nhỏ.
-5. So sánh kết quả của tham lam với vét cạn trên nhiều đầu vào nhỏ, bao gồm trường hợp biên.
-6. Nếu có phản ví dụ, ghi lại **vì sao bước cục bộ gây mất tối ưu**.
-7. Nếu chưa có phản ví dụ, vẫn phải hoàn thiện **chứng minh hoán đổi hoặc bất biến** nếu muốn kết luận tổng quát.
+1. Write the **greedy rule** unambiguously—never vague “pick best.”
+2. List **every assumption** on inputs and constraints.
+3. Construct **tiny cases** to hunt for counterexamples.
+4. Write an **exact brute-force solver** for small inputs.
+5. Cross-check greedy against brute force across many small inputs, including boundary cases.
+6. Whenever a counterexample appears, document **why the local choice lost optimality**.
+7. If no counterexample appears, still complete the **exchange or invariant proof** before claiming general correctness.
 
-### 16.1. Vét cạn để đối chiếu bài toán lập lịch
+### 16.1. Brute Force to Cross-Check Interval Scheduling
 
 ~~~python
 from itertools import combinations
 
 def brute_force_interval_count(intervals):
     """
-    intervals: danh sách các bộ (start, finish).
-    Chỉ dùng cho đầu vào nhỏ vì số tập con tăng theo 2^n.
+    intervals: list of (start, finish) tuples.
+    Use only for small inputs since subsets grow as 2^n.
     """
     n = len(intervals)
     best = 0
@@ -1052,162 +1052,162 @@ assert greedy_interval_count(sample) == brute_force_interval_count(sample)
 print(greedy_interval_count(sample))  # 4
 ~~~
 
-Với `n` hoạt động, vét cạn duyệt `2^n` tập con; nếu sắp xếp từng tập con, chi phí có thể lên `O(n\log n\cdot2^n)` trong trường hợp xấu nhất. Mã này chỉ dành cho các tập nhỏ để kiểm tra cài đặt.
+For `n` activities, brute force inspects `2^n` subsets; sorting each subset brings worst-case cost up to `O(n\log n\cdot2^n)`. This code is strictly for small-input verification.
 
-**Lưu ý:** hàm kiểm tra trên giả sử tất cả khoảng hợp lệ `start<finish`. Nếu đầu vào có khoảng rỗng, thời gian không xác định hoặc số `NaN`, phải có bước xác minh đầu vào riêng.
+**Note:** the checker above assumes every interval satisfies `start<finish`. If inputs can have empty intervals, undefined timestamps, or `NaN`, validate inputs separately.
 
-### 16.2. Phản ví dụ là bằng chứng mạnh để bác bỏ một quy tắc
+### 16.2. A Single Counterexample Disproves a Rule
 
-Chỉ cần một ví dụ:
+Just one example:
 
 ~~~text
-Mệnh giá:       1, 3, 4
-Số tiền:        6
-Tham lam:       4 + 1 + 1 = 3 đồng
-Tối ưu:         3 + 3     = 2 đồng
+Denominations:  1, 3, 4
+Amount:         6
+Greedy:         4 + 1 + 1 = 3 coins
+Optimal:        3 + 3     = 2 coins
 ~~~
 
-là đủ bác bỏ mệnh đề “với **mọi** hệ mệnh giá, chọn đồng lớn nhất luôn cho số đồng ít nhất”. Ngược lại, thử hàng triệu số tiền của một hệ mệnh giá vẫn chưa đủ để chứng minh tính đúng với **mọi** số tiền nếu không có lập luận bổ sung.
+suffices to refute “for **all** coin systems, picking the largest coin always minimizes coin count.” Conversely, testing millions of amounts for one system cannot prove optimality for **all** amounts without further proof.
 
-### 16.3. Kiểm tra bất biến tại mỗi bước
+### 16.3. Check Invariants at Every Step
 
-Một số bất biến có thể đưa vào test:
+Useful runtime invariant assertions for tests:
 
-- Sau mỗi bước chọn lịch, các khoảng đã chọn không chồng lấn.
-- Sau mỗi lần thêm cạnh của Kruskal, tập cạnh đã chọn không có chu trình.
-- Với Dijkstra, các khoảng cách đã chốt khớp với khoảng cách chính xác trong mô hình trọng số không âm.
-- Với Huffman, hàng đợi ưu tiên chỉ chứa các trọng số nút hiện tại, tổng tần suất toàn bộ rừng không đổi qua mỗi lần gộp.
-- Với ba lô phân số, tổng trọng lượng đã lấy không vượt sức chứa và không lấy vượt số lượng của món.
+- After each scheduling choice, selected intervals remain non-overlapping.
+- After each Kruskal edge addition, the edge set remains acyclic.
+- In Dijkstra, finalized distances match true shortest distances under non-negative weights.
+- In Huffman, the priority queue holds current node weights and total forest frequency sum stays constant across merges.
+- In fractional knapsack, total taken weight never exceeds capacity and no item fraction exceeds 1.
 
-Kiểm tra bất biến bằng chương trình không tự chứng minh **tối ưu**, nhưng có thể chỉ ra lỗi triển khai trước khi phải gỡ lỗi ở kết quả cuối.
+Runtime invariant checks do not prove **optimality** alone, yet catch implementation bugs immediately rather than debugging only final outputs.
 
-## 17. Chọn tham lam, quy hoạch động hay phương pháp khác?
+## 17. Choosing Greedy, Dynamic Programming, or Another Method?
 
-| Tình huống | Câu hỏi cấu trúc | Hướng thường dùng |
+| Situation | Structural Question | Typical Direction |
 | --- | --- | --- |
-| Có lựa chọn cục bộ an toàn đã chứng minh | Có thể hoán đổi đưa lựa chọn vào nghiệm tối ưu? | **Tham lam** |
-| Nghiệm tối ưu phụ thuộc nhiều nhánh cạnh tranh | Có bài toán con lặp và trạng thái hữu hạn phù hợp? | **Quy hoạch động** |
-| Cần xét tổ hợp dưới nhiều ràng buộc khó | Có thể cắt bỏ nhánh chắc chắn không tối ưu? | **Quay lui / nhánh cận** |
-| Đầu vào lớn, bài toán tối ưu khó | Có thể chấp nhận nghiệm gần tối ưu? | **Xấp xỉ / heuristic** |
-| Có một cấu trúc đồ thị đặc biệt | Có nhát cắt, cây, đường đi, thứ tự topo? | Thuật toán chuyên biệt |
-| Các quyết định phải đưa ra khi dữ liệu đến | Có được biết tương lai hoặc hủy quyết định không? | **Thuật toán online** |
+| Safe local choice proved | Can an optimal solution be exchanged to include it? | **Greedy** |
+| Optimum depends on competing branches | Are subproblems overlapping with a manageable finite state space? | **Dynamic programming** |
+| Complex combinatorial constraints | Can provably suboptimal branches be pruned? | **Backtracking / branch-and-bound** |
+| Large inputs, hard optimization | Is a near-optimal answer acceptable? | **Approximation / heuristic** |
+| Special graph structure | Are there cuts, trees, paths, or topological order? | Specialized graph algorithm |
+| Decisions made as inputs arrive | Is the future hidden or are choices irrevocable? | **Online algorithm** |
 
-### 17.1. Quy hoạch động không “tốt hơn” tham lam theo mọi nghĩa
+### 17.1. Dynamic Programming Is Not Strictly “Better” Than Greedy
 
-Khi cả hai đều đúng, thuật toán tham lam thường đơn giản, dùng ít trạng thái và dễ tối ưu hóa hơn. Nhưng quy hoạch động hữu ích khi một quyết định hiện tại cần so sánh nhiều khả năng về sau.
+When both are correct, greedy is typically simpler, uses less state, and optimizes more easily. Yet dynamic programming shines when a present decision requires comparing multiple future continuations.
 
-Ví dụ chọn khoảng **không trọng số** có tham lam `O(n log n)`; chọn khoảng **có trọng số** có quy hoạch động `O(n log n)` với tiền xử lý và tìm nhị phân. Trong trường hợp này hai phương pháp có cùng bậc thời gian tiệm cận, nhưng cấu trúc chứng minh và giá trị tối ưu cần tính khác nhau.
+For instance, **unweighted** interval scheduling has an `O(n log n)` greedy algorithm; **weighted** interval scheduling has an `O(n log n)` DP algorithm using sorting and binary search. Here both share the same asymptotic time order, yet their proof structures and computed optima differ.
 
-### 17.2. Khả năng áp dụng quan trọng hơn tên thuật toán
+### 17.2. Applicability Matters More Than Algorithm Names
 
-Một đoạn code dùng sắp xếp rồi chọn phần tử đầu chưa đủ để kết luận “đang dùng tham lam đúng”. Nếu chứng minh chỉ đúng với trọng số không âm, không được dùng vô điều kiện cho dữ liệu có cạnh âm. Nếu mục tiêu là **tối đa tổng điểm**, không thể viện dẫn chứng minh cho **tối đa số lượng**.
+Sorting and picking the first element does not automatically make code a “correct greedy algorithm.” If a proof holds only for non-negative weights, never run it unchecked on negative edges. If the goal is **maximum total score**, never cite a proof written for **maximum count**.
 
-Khi thay đổi đặc tả, hãy xem lại lựa chọn cục bộ thay vì tái sử dụng một công thức cũ theo tên gọi.
+When specifications change, re-verify the local choice rather than reusing an old recipe by name.
 
-## 18. Bài tập vận dụng kèm gợi ý và lời giải
+## 18. Applied Exercises with Hints and Solutions
 
-### Bài 1. Chọn lịch
+### Exercise 1. Interval Scheduling
 
-**Đề:** Có các khoảng `A=[0,4)`, `B=[1,2)`, `C=[2,3)`, `D=[3,5)`, `E=[5,6)`. Chọn số hoạt động không chồng lấn lớn nhất.
+**Prompt:** Given intervals `A=[0,4)`, `B=[1,2)`, `C=[2,3)`, `D=[3,5)`, `E=[5,6)`. Choose the maximum number of non-overlapping activities.
 
-**Lời giải:** Sắp theo thời điểm kết thúc: B, C, A, D, E. Tham lam chọn **B [1,2)**, **C [2,3)**, **D [3,5)**, **E [5,6)**, được **4 hoạt động**. A bị bỏ vì giao với lựa chọn trước. Dù A bắt đầu sớm hơn, chọn A chỉ có thể thêm E, cho 2 hoạt động.
+**Solution:** Sort by finish time: B, C, A, D, E. Greedy picks **B [1,2)**, **C [2,3)**, **D [3,5)**, **E [5,6)**, yielding **4 activities**. A is skipped because it overlaps earlier picks. Even though A starts earliest, picking A only leaves room for E, giving 2 activities.
 
-### Bài 2. Chứng minh lựa chọn đầu tiên
+### Exercise 2. Proving the First Choice
 
-**Đề:** Trong bài toán chọn tối đa số khoảng, gọi `g` là khoảng kết thúc sớm nhất và `o` là khoảng đầu tiên của một lịch tối ưu. Vì sao đổi `o` thành `g` không làm lịch mất tính hợp lệ?
+**Prompt:** In maximizing interval count, let `g` finish earliest and let `o` be the first interval of an optimal schedule. Why does replacing `o` with `g` preserve feasibility?
 
-**Lời giải:** Vì `f_g≤f_o`, mọi khoảng khác trong lịch tối ưu bắt đầu không trước `f_o` nên cũng bắt đầu không trước `f_g`. Do đó lịch vẫn không giao nhau và vẫn có cùng số khoảng. Đây là bước hoán đổi cốt lõi.
+**Solution:** Because `f_g≤f_o`, every subsequent interval in the optimal schedule starts at or after `f_o`, and therefore also starts at or after `f_g`. Thus the schedule remains disjoint with the exact same count. This is the core exchange step.
 
-### Bài 3. Ba lô phân số
+### Exercise 3. Fractional Knapsack
 
-**Đề:** Có hai món `(w,v)=(4,20)` và `(6,24)`, ba lô sức chứa 7. Cho phép lấy phần món. Tham lam lấy bao nhiêu và được giá trị bao nhiêu?
+**Prompt:** Two items `(w,v)=(4,20)` and `(6,24)`, knapsack capacity 7. Fractions allowed. How much does greedy take and what value does it get?
 
-**Lời giải:** Mật độ món đầu 5, món sau 4. Lấy toàn bộ món đầu: trọng lượng 4, giá trị 20. Còn sức chứa 3, lấy một nửa món thứ hai: giá trị 12. Tổng **32**, trọng lượng 7.
+**Solution:** First item has density 5, second has 4. Take all of the first item: weight 4, value 20. Remaining capacity is 3, so take half of the second item: value 12. Total value **32**, weight 7.
 
-### Bài 4. Ba lô 0/1
+### Exercise 4. 0/1 Knapsack
 
-**Đề:** Với chính hai món ở bài 3, nếu không được chia món thì tham lam theo mật độ giá trị có luôn đúng không?
+**Prompt:** Using the same two items from Exercise 3, if items cannot be split, is value-density greedy still always right?
 
-**Lời giải:** Trong ví dụ riêng này, chọn món đầu giá trị 20, còn món sau không vừa; chọn món thứ hai cho giá trị 24, **tốt hơn**. Vậy quy tắc mật độ giảm dần **sai ngay ở ví dụ này** với sức chứa 7.
+**Solution:** In this specific case, taking the first item yields value 20 and the second doesn't fit; taking only the second yields value 24, **better**. Thus decreasing-density greedy **fails right here** at capacity 7.
 
-### Bài 5. Đổi tiền
+### Exercise 5. Coin Change
 
-**Đề:** Mệnh giá `{1,3,4}`, số tiền `6`. Giải thích vì sao không thể chứng minh quy tắc “lấy mệnh giá lớn nhất” bằng câu “mệnh giá lớn nhất giảm số tiền còn thiếu nhanh nhất”.
+**Prompt:** Denominations `{1,3,4}`, amount `6`. Explain why you cannot prove “pick the largest coin” via “the largest coin shrinks the remaining amount fastest.”
 
-**Lời giải:** Giảm số tiền còn thiếu **không đồng nghĩa** giảm **số đồng cuối cùng**. Sau khi lấy 4, phần 2 cần hai đồng 1; lấy 3 khiến phần 3 cần một đồng 3. Mục tiêu tính số đồng phải xét sự kết hợp còn lại.
+**Solution:** Shrinking the remaining amount **does not equate to** minimizing **final coin count**. Picking 4 leaves 2, needing two 1s; picking 3 leaves 3, needing one 3. Minimizing coin count depends on how the remainder decomposes.
 
-### Bài 6. Cạnh âm và MST
+### Exercise 6. Negative Edges and MST
 
-**Đề:** Đồ thị vô hướng liên thông có vài cạnh trọng số âm. Kruskal còn có thể áp dụng không? Có cần bỏ cạnh âm?
+**Prompt:** A connected undirected graph has several negative-weight edges. Can Kruskal still be used? Should negative edges be discarded?
 
-**Lời giải:** Kruskal vẫn đúng với trọng số âm vì tính chất nhát cắt và chứng minh hoán đổi chỉ sử dụng **quan hệ so sánh trọng số**, không yêu cầu không âm. Không được tự bỏ cạnh âm, vì chúng có thể nằm trong MST tối ưu.
+**Solution:** Kruskal remains correct with negative weights because the cut property and exchange proof use only **weight comparisons**, not non-negativity. Never drop negative edges—they may belong to the optimal MST.
 
-### Bài 7. Cạnh âm và Dijkstra
+### Exercise 7. Negative Edges and Dijkstra
 
-**Đề:** Trong đồ thị có hướng với `s→a` trọng số 2, `s→b` trọng số 5 và `b→a` trọng số −4, vì sao Dijkstra kiểu chốt mỗi đỉnh một lần không đúng?
+**Prompt:** In a directed graph with `s→a` weight 2, `s→b` weight 5, and `b→a` weight −4, why does settle-once Dijkstra fail?
 
-**Lời giải:** `a` có nhãn 2 nên bị chốt trước `b` có nhãn 5, nhưng đường đi `s→b→a` có tổng 1. Chốt sớm làm mất khả năng sửa nhãn `a` khi xử lý `b`. Điều kiện cạnh không âm là thiết yếu cho chứng minh an toàn.
+**Solution:** `a` gets distance 2 and is finalized before `b` at distance 5, even though `s→b→a` totals 1. Premature finalization prevents revising `a`'s label when processing `b`. Non-negativity is essential to the safety proof.
 
-### Bài 8. Huffman
+### Exercise 8. Huffman Coding
 
-**Đề:** Với tần suất `{2,3,7}`, hãy tính tổng độ dài có trọng số theo Huffman.
+**Prompt:** For frequencies `{2,3,7}`, compute the total weighted code length using Huffman.
 
-**Lời giải:** Ghép 2 và 3 thành 5, sau đó ghép 5 và 7 thành 12. Tổng chi phí ghép `5+12=17` bit. Cây mã có thể gán ký hiệu tần suất 7 mã dài 1 bit, hai ký hiệu kia dài 2 bit: `7×1+2×2+3×2=17`.
+**Solution:** Merge 2 and 3 into 5, then merge 5 and 7 into 12. Total merge cost is `5+12=17` bits. The code tree assigns length 1 bit to symbol 7 and length 2 bits to the other two: `7×1+2×2+3×2=17`.
 
-### Bài 9. Set Cover
+### Exercise 9. Set Cover
 
-**Đề:** Với `U={1,2,3,4,5,6}`, `A={1,2,3,4}`, `B={1,2,5}`, `C={3,4,6}`, tham lam chọn nhiều phần tử chưa phủ nhất tốn bao nhiêu tập so với tối ưu?
+**Prompt:** With `U={1,2,3,4,5,6}`, `A={1,2,3,4}`, `B={1,2,5}`, `C={3,4,6}`, how many sets does maximum-uncovered greedy pick compared to the optimum?
 
-**Lời giải:** Chọn A trước (phủ 4), sau đó phải chọn B và C để phủ 5,6: **3 tập**. Chọn B và C đã phủ đủ toàn bộ `U`: **2 tập**. Tham lam không tối ưu, dù có bảo đảm xấp xỉ ở bài toán tổng quát.
+**Solution:** Picking A first (covers 4) forces picking both B and C to cover 5 and 6: **3 sets**. Picking B and C alone covers all of `U`: **2 sets**. Greedy is suboptimal here, despite its general approximation guarantee.
 
-### Bài 10. Bất biến có đủ để chứng minh tối ưu?
+### Exercise 10. Is Feasibility Invariance Enough for Optimality?
 
-**Đề:** Một thuật toán chọn các khoảng và luôn giữ “những khoảng đã chọn không chồng lấn”. Đã đủ để kết luận nghiệm cuối có số khoảng lớn nhất chưa?
+**Prompt:** An algorithm chooses intervals while maintaining the invariant “selected intervals never overlap.” Is that enough to conclude the final schedule maximizes count?
 
-**Lời giải:** Chưa. Bất biến này chỉ chứng minh **tính hợp lệ**. Còn cần chứng minh tiêu chí lựa chọn an toàn, chẳng hạn dùng lập luận hoán đổi cho quy tắc **kết thúc sớm nhất**.
+**Solution:** No. That invariant only proves **feasibility**. You also need to prove the selection criterion is safe, e.g., via an exchange argument for **earliest finish time**.
 
-### Bài 11. Chứng minh phản ví dụ bằng vét cạn
+### Exercise 11. Disproving via Small Counterexample
 
-**Đề:** Một người đề xuất chọn khoảng có thời lượng ngắn nhất trước, rồi bỏ mọi khoảng giao nhau. Đó có luôn là lời giải tối đa số khoảng không?
+**Prompt:** Someone proposes picking the shortest-duration interval first, then discarding overlapping ones. Does that always maximize interval count?
 
-**Gợi ý:** Hãy tìm một khoảng rất ngắn nằm giữa hai khoảng **không giao nhau**, nhưng khoảng ngắn ấy giao với cả hai.
+**Hint:** Place one very short interval straddling the boundary between two **disjoint** intervals so it overlaps both.
 
-**Lời giải:** Lấy `A=[0,2)`, `B=[2,4)` và `C=[1.5,2.5)`. C có thời lượng 1, ngắn hơn A và B (mỗi khoảng dài 2). Tham lam chọn C trước, loại cả A lẫn B, chỉ được 1; nhưng chọn A và B được 2. Vậy “ngắn nhất” không phải tiêu chí cục bộ an toàn cho bài toán này.
+**Solution:** Take `A=[0,2)`, `B=[2,4)`, and `C=[1.5,2.5)`. C has duration 1, shorter than A and B (each duration 2). Greedy picks C first, eliminating both A and B for count 1; picking A and B gives 2. Thus “shortest duration” is not a safe local criterion.
 
-### Bài 12. Thay đổi mục tiêu
+### Exercise 12. Changing the Objective
 
-**Đề:** Trong bài toán lịch, nếu mỗi hoạt động có trọng số riêng, có thể dùng lại chứng minh “kết thúc sớm nhất” không?
+**Prompt:** In scheduling, if every activity has its own weight, can we reuse the “earliest finish” proof?
 
-**Lời giải:** Không, vì phép hoán đổi có thể **giảm tổng trọng số** dù giữ nguyên số hoạt động. Ví dụ chọn A [1,3) trọng số 4 và B [3,5) trọng số 4 cho tổng 8, trong khi C [1,5) trọng số 9 cho tổng 9. Có thể dùng quy hoạch động với `OPT(i)=max(OPT(i−1),w_i+OPT(p(i)))`.
+**Solution:** No, because exchanging intervals can **lower total weight** while keeping activity count equal. For example, A [1,3) weight 4 plus B [3,5) weight 4 totals 8, whereas C [1,5) weight 9 totals 9. Use dynamic programming with `OPT(i)=max(OPT(i−1),w_i+OPT(p(i)))`.
 
-## 19. Checklist chứng minh tham lam trước khi triển khai
+## 19. Greedy Proof Checklist Before Implementation
 
-1. **Bài toán tối ưu đã rõ chưa?** Mục tiêu đếm số phần tử, tổng giá trị, tổng chi phí hay khoảng cách?
-2. **Tập nghiệm hợp lệ được mô tả chính xác chưa?** Cho phép lặp, chia phần, chồng lấn, chu trình, cạnh âm hoặc ràng buộc khác không?
-3. **Một lựa chọn tham lam được xác định duy nhất bằng tiêu chí nào?** Nếu đồng hạng thì quy tắc xử lý ra sao?
-4. **Sau lựa chọn, nghiệm còn hợp lệ không?** Có điều kiện nào có thể bị vi phạm?
-5. **Có thể chứng minh lựa chọn an toàn bằng hoán đổi không?** Nghiệm tối ưu thay đổi thế nào, và giá trị mục tiêu có bị xấu đi không?
-6. **Có một đại lượng “luôn đi trước” để chứng minh không?** Đại lượng đó so sánh đúng đối tượng, cùng số bước không?
-7. **Có bài toán con tối ưu sau bước chọn không?** Việc rút gọn có bảo toàn mục tiêu và ràng buộc?
-8. **Bất biến nào mô tả phần đã chốt?** Nó có đúng ban đầu, được duy trì và đủ mạnh để suy ra tối ưu không?
-9. **Vì sao thuật toán kết thúc?** Số ứng viên có giảm hoặc bước tiến triển có giới hạn hữu hạn không?
-10. **Đã tìm phản ví dụ nhỏ cho các tiêu chí khác chưa?** Bắt đầu sớm nhất, ngắn nhất, lớn nhất hay tỉ lệ cao nhất không tương đương.
-11. **Đã kiểm tra dữ liệu biên chưa?** Rỗng, một phần tử, giá trị bằng nhau, âm, không liên thông, không đến được, mục tiêu 0?
-12. **Bảo đảm là tối ưu, xấp xỉ hay heuristic?** Có điều kiện nào bị bỏ qua khi dùng giải thuật trên dữ liệu thật không?
-13. **Độ phức tạp thực tế đến từ đâu?** Thường là sắp xếp, heap, DSU hoặc kiểm tra điều kiện — không chỉ từ số dòng của vòng lặp.
-14. **Đầu vào có biết hết từ trước không?** Bài toán online có thể đòi một lập luận hoàn toàn khác.
-15. **Đã đối chiếu bằng bộ giải chính xác trên trường hợp nhỏ chưa?** Dùng để phát hiện lỗi, không thay cho chứng minh tổng quát.
+1. **Is the optimization problem clear?** Is the goal item count, total value, total cost, or distance?
+2. **Is the feasible set precisely defined?** Are duplicates, fractions, overlaps, cycles, negative edges, or other constraints allowed?
+3. **What criterion uniquely defines the greedy choice?** How are ties broken?
+4. **Does feasibility hold after the choice?** Could any constraint be violated?
+5. **Can you prove safety via an exchange argument?** How does an optimal solution transform, and is the objective preserved?
+6. **Is there a “stays-ahead” quantity?** Does it compare corresponding objects at equal step counts?
+7. **Is there optimal substructure after the choice?** Does the reduction preserve the objective and constraints?
+8. **What invariant describes committed choices?** Does it hold initially, stay preserved, and imply optimality at completion?
+9. **Why does the algorithm terminate?** Do candidates shrink or does a finite progress measure decrease?
+10. **Have you tested small counterexamples for rival rules?** Earliest start, shortest duration, largest value, and highest ratio are not equivalent.
+11. **Have boundary inputs been checked?** Empty, single element, ties, negatives, disconnected, unreachable, target 0?
+12. **Is the guarantee optimality, approximation, or heuristic?** Are any required assumptions violated on real data?
+13. **Where does the real complexity come from?** Usually sorting, heaps, DSU, or predicate checks—not just loop lines.
+14. **Is the full input known upfront?** Online variants may demand completely different reasoning.
+15. **Have you cross-checked against an exact solver on small cases?** Useful to catch bugs, not a substitute for general proof.
 
-## 20. Kết nối với tư duy tính toán và thiết kế hệ thống
+## 20. Connecting to Computational Thinking and System Design
 
-Các thuật toán tham lam minh họa trực tiếp những tư tưởng rộng hơn của khoa học máy tính:
+Greedy algorithms illustrate broader themes across computer science:
 
-- **Tư duy phân rã:** tách bài toán thành quyết định hiện tại và phần còn lại.
-- **Logic và chứng minh:** dùng lượng từ “với mọi đầu vào hợp lệ” thay cho việc thử vài ví dụ; dùng hoán đổi, phản chứng và bất biến.
-- **Cấu trúc dữ liệu:** sắp xếp giúp chọn kết thúc sớm nhất; heap giúp lấy phần tử có trọng số nhỏ nhất; DSU giúp phát hiện chu trình trong Kruskal.
-- **Độ phức tạp:** nhiều thuật toán tham lam hiệu quả nhờ `O(n log n)` hoặc `O((V+E)\log V)` thay vì liệt kê tất cả phương án.
-- **Biểu diễn thông tin:** tần suất ký hiệu trong Huffman quyết định độ dài mã tiền tố và kích thước dữ liệu nén.
-- **Hệ điều hành và mạng:** lập lịch và định tuyến có thể cần quyết định nhanh, nhưng phải phân biệt tối ưu offline với ràng buộc thời gian và thông tin online.
-- **Cơ sở dữ liệu:** lựa chọn cục bộ để sắp lịch truy vấn, cấp tài nguyên hoặc lựa chỉ mục có thể có ích nhưng cần đo đạc và kiểm tra ràng buộc, không tự động tối ưu toàn cục.
+- **Decomposition thinking:** separating the current decision from the remaining subproblem.
+- **Logic and proof:** quantifying “for all valid inputs” instead of testing a few examples; using exchange, contradiction, and invariants.
+- **Data structures:** sorting enables earliest-finish selection; heaps extract minimum-weight items; DSU detects cycles in Kruskal.
+- **Complexity:** many greedy algorithms achieve `O(n log n)` or `O((V+E)\log V)` instead of enumerating all combinations.
+- **Information representation:** symbol frequencies in Huffman determine prefix-code lengths and compressed size.
+- **Operating systems and networks:** scheduling and routing often need fast decisions, yet offline optimality must be separated from online timing and partial-information constraints.
+- **Databases:** local heuristics for query scheduling, resource allocation, or index choice can help, yet require measurement and constraint checks rather than blindly assuming global optimality.
 
-**Kết luận quan trọng nhất:** tham lam không có nghĩa “cứ chọn cái trông tốt nhất rồi hy vọng”. Một thiết kế tham lam đáng tin cậy phải chỉ ra **điều kiện làm lựa chọn cục bộ an toàn**, có **chứng minh về sự tồn tại của nghiệm tối ưu tương thích**, bảo toàn **tính hợp lệ** và xử lý đúng **bài toán còn lại**. Khi không thể chứng minh, hãy tìm phản ví dụ và cân nhắc quy hoạch động, xấp xỉ hoặc cách tiếp cận khác phù hợp với mục tiêu của hệ thống.
+**Most important takeaway:** greedy does not mean “pick whatever looks good right now and hope.” A trustworthy greedy design must identify **conditions making the local choice safe**, provide a **proof that a compatible optimal solution exists**, preserve **feasibility**, and handle the **remaining subproblem** properly. Whenever you cannot prove it, hunt for counterexamples and consider dynamic programming, approximation, or another approach suited to your system's goals.

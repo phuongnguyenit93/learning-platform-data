@@ -1,230 +1,230 @@
-# Phân biệt kiểm chứng kỹ thuật (verification) và xác nhận nhu cầu sử dụng (validation)
+# Distinguishing Technical Verification and User Need Validation
 
-Trong chiến lược kiểm thử `VALIDATION_TESTING_STRATEGY`, hai câu hỏi cần được trả lời xuyên suốt quá trình phát triển là: **chúng ta có xây dựng sản phẩm đúng theo những gì đã đặc tả không**, và **sản phẩm đó có thực sự giải quyết đúng nhu cầu của người sử dụng không**. Câu hỏi thứ nhất thuộc về *verification* (kiểm chứng); câu hỏi thứ hai thuộc về *validation* (xác nhận).
+In the `VALIDATION_TESTING_STRATEGY` testing strategy, two questions must be answered throughout development: **are we building the product right according to what was specified**, and **does the product actually solve the right user need**. The first question belongs to *verification*; the second question belongs to *validation*.
 
-Hai hoạt động có liên quan chặt chẽ, thường dùng chung bằng chứng và có thể diễn ra song song. Tuy vậy, chúng đánh giá hai khía cạnh khác nhau. Một sản phẩm có thể vượt qua toàn bộ kiểm thử theo đặc tả nhưng vẫn không hữu ích trong công việc thực tế. Ngược lại, một ý tưởng có thể được người dùng đánh giá cao nhưng phần triển khai vẫn sai, thiếu ổn định hoặc không đáp ứng yêu cầu kỹ thuật. Chiến lược kiểm thử tốt cần có bằng chứng cho cả hai câu hỏi.
+The two activities are closely related, often share evidence, and can run in parallel. Even so, they evaluate different aspects. A product can pass all tests against its specification and still not be useful in real-world work. Conversely, an idea may be praised by users while its implementation remains buggy, unstable, or fails technical requirements. A good testing strategy needs evidence for both questions.
 
-## 1. Hai khái niệm cốt lõi
+## 1. Two Core Concepts
 
-### Verification — kiểm chứng sản phẩm có đúng với đặc tả
+### Verification — Checking Whether the Product Matches Specifications
 
-Verification đánh giá các sản phẩm công việc trong quá trình phát triển để xác định chúng có tuân thủ yêu cầu, thiết kế, hợp đồng giao tiếp, tiêu chuẩn và quy tắc đã thống nhất hay không.
+Verification evaluates work artifacts during development to determine whether they conform to agreed requirements, designs, interface contracts, standards, and rules.
 
-Câu hỏi trọng tâm:
+Core question:
 
-> Chúng ta có xây dựng sản phẩm đúng theo yêu cầu và thiết kế đã được xác định không?
+> Are we building the product right according to the defined requirements and design?
 
-Đối tượng được kiểm chứng không chỉ là phần mềm đã chạy. Có thể kiểm chứng tài liệu yêu cầu, mô hình dữ liệu, kiến trúc, thiết kế giao diện, mã nguồn, cấu hình triển khai, API và cả bộ kiểm thử. Ví dụ:
+The object being verified is not just running software. Requirements documents, data models, architecture, UI designs, source code, deployment configurations, APIs, and test suites themselves can all be verified. For example:
 
-- Rà soát tài liệu để phát hiện yêu cầu mâu thuẫn, thiếu điều kiện biên hoặc không thể kiểm thử.
-- Kiểm tra thiết kế API có đúng hợp đồng đã công bố hay không.
-- Chạy kiểm thử đơn vị để xác nhận hàm tính phí xử lý đúng các trường hợp đã đặc tả.
-- Chạy kiểm thử tích hợp để xác nhận hai dịch vụ trao đổi dữ liệu theo đúng schema và quy tắc lỗi.
-- Dùng phân tích tĩnh để tìm lỗi kiểu dữ liệu, đường đi nguy hiểm hoặc vi phạm quy tắc mã nguồn.
-- Kiểm tra cấu hình bảo mật, quyền truy cập và thông số triển khai so với baseline đã phê duyệt.
+- Reviewing documents to catch contradictory requirements, missing boundary conditions, or untestable statements.
+- Checking whether an API design matches the published contract.
+- Running unit tests to confirm a fee-calculation function handles specified cases accurately.
+- Running integration tests to confirm two services exchange data according to schema and error rules.
+- Using static analysis to detect type errors, dangerous paths, or code rule violations.
+- Inspecting security configurations, access permissions, and deployment parameters against an approved baseline.
 
-Verification có thể dùng kỹ thuật tĩnh như review, inspection, phân tích tĩnh; hoặc kỹ thuật động như chạy test. Vì vậy, không nên đồng nhất verification với “kiểm thử bằng cách chạy chương trình”.
+Verification can use static techniques like reviews, inspections, and static analysis, or dynamic techniques like running tests. Therefore, verification should not be equated solely with “testing by executing the program.”
 
-### Validation — xác nhận sản phẩm phù hợp với nhu cầu và mục đích sử dụng
+### Validation — Confirming the Product Fits Needs and Intended Use
 
-Validation đánh giá sản phẩm hoặc giải pháp trong bối cảnh sử dụng dự kiến để xác định nó có giải quyết đúng vấn đề của người dùng và các bên liên quan hay không.
+Validation evaluates the product or solution within its intended usage context to determine whether it solves the right problem for users and stakeholders.
 
-Câu hỏi trọng tâm:
+Core question:
 
-> Chúng ta có xây dựng đúng sản phẩm mà người dùng cần, và họ có thể sử dụng nó hiệu quả trong hoàn cảnh thực tế không?
+> Are we building the right product that users need, and can they use it effectively in real-world conditions?
 
-Validation xem xét mục đích, quy trình làm việc, môi trường, người dùng và kết quả mong muốn. Ví dụ:
+Validation examines purpose, workflows, environment, users, and desired outcomes. For example:
 
-- Trao đổi với người dùng để kiểm tra giả định về vấn đề cần giải quyết trước khi chốt yêu cầu.
-- Cho người dùng thực hiện tác vụ trên prototype để tìm hiểu liệu luồng thao tác có dễ hiểu hay không.
-- Thực hiện kiểm thử chấp nhận với kịch bản gần với công việc thực tế.
-- Chạy pilot hoặc beta trong môi trường đại diện để quan sát vấn đề phát sinh khi sử dụng.
-- Đo tỷ lệ hoàn thành tác vụ, thời gian xử lý, tỷ lệ bỏ dở, số yêu cầu hỗ trợ hoặc kết quả nghiệp vụ sau triển khai.
+- Talking with users to test assumptions about the problem to solve before locking requirements.
+- Having users perform tasks on a prototype to learn whether the interaction flow is understandable.
+- Conducting acceptance testing with scenarios close to actual work.
+- Running a pilot or beta in a representative environment to observe issues arising during use.
+- Measuring task completion rate, handling time, drop-off rate, support requests, or post-deployment business outcomes.
 
-Validation không chỉ là hỏi người dùng “có thích sản phẩm không”. Cần xác định trước mục tiêu sử dụng và thu thập bằng chứng phù hợp, chẳng hạn người dùng có hoàn thành tác vụ chính xác, an toàn và trong thời gian chấp nhận được hay không.
+Validation is not merely asking users “do you like the product.” Usage goals must be defined upfront and appropriate evidence gathered—such as whether users complete tasks accurately, safely, and within an acceptable time.
 
-## 2. So sánh verification và validation
+## 2. Comparing Verification and Validation
 
-| Khía cạnh | Verification — kiểm chứng | Validation — xác nhận |
+| Aspect | Verification | Validation |
 |---|---|---|
-| Trọng tâm | Sự phù hợp với yêu cầu, thiết kế và tiêu chuẩn đã xác định | Sự phù hợp với nhu cầu, mục đích và bối cảnh sử dụng |
-| Câu hỏi | Sản phẩm có được xây dựng đúng theo đặc tả không? | Đặc tả và sản phẩm có giải quyết đúng vấn đề không? |
-| Tiêu chí | Yêu cầu kỹ thuật, quy tắc, hợp đồng, tiêu chuẩn, tiêu chí chấp nhận đã ghi rõ | Mục tiêu người dùng, quy trình thực tế, kết quả nghiệp vụ, mức độ phù hợp và khả năng sử dụng |
-| Đối tượng tham gia thường gặp | Kỹ sư, tester, kiến trúc sư, người review, chuyên gia bảo mật hoặc vận hành | Người dùng đại diện, khách hàng, chủ sản phẩm, chuyên gia nghiệp vụ, vận hành và các bên liên quan |
-| Thời điểm | Từ lúc hình thành yêu cầu và thiết kế đến khi triển khai | Có thể bắt đầu từ lúc khám phá nhu cầu, qua prototype, bản chạy thử và sau khi phát hành |
-| Phương pháp | Review, inspection, phân tích tĩnh, kiểm thử đơn vị/tích hợp/hệ thống, kiểm tra hợp đồng | Phỏng vấn, quan sát tác vụ, thử nghiệm prototype, UAT, pilot, beta, thử nghiệm tại hiện trường, đo lường kết quả |
-| Bằng chứng | Biên bản review, báo cáo phân tích, kết quả test, log, độ bao phủ truy vết | Kết quả tác vụ, phản hồi có ngữ cảnh, dữ liệu sử dụng, chỉ số nghiệp vụ, xác nhận của bên liên quan |
-| Khi thất bại | Có sai lệch so với điều đã quy định hoặc thiết kế | Sản phẩm không đáp ứng nhu cầu, giả định hoặc điều kiện sử dụng thực tế |
+| Focus | Conformance to defined requirements, designs, and standards | Fitness for user needs, purpose, and usage context |
+| Question | Is the product built right according to spec? | Do the spec and product solve the right problem? |
+| Criteria | Technical requirements, rules, contracts, standards, documented acceptance criteria | User goals, real workflows, business outcomes, suitability, and usability |
+| Typical participants | Engineers, testers, architects, reviewers, security or operations specialists | Representative users, customers, product owners, domain experts, operations, and stakeholders |
+| Timing | From requirements and design formation through deployment | Can start from need discovery, through prototypes, trial builds, and post-release |
+| Methods | Review, inspection, static analysis, unit/integration/system testing, contract checks | Interviews, task observation, prototype testing, UAT, pilot, beta, field trials, outcome measurement |
+| Evidence | Review records, analysis reports, test results, logs, traceability coverage | Task results, contextual feedback, usage data, business metrics, stakeholder sign-off |
+| On failure | Deviation from specified rules or design | Product does not meet real needs, assumptions, or actual usage conditions |
 
-Các hàng trong bảng mô tả trọng tâm điển hình, không phải ranh giới tuyệt đối. Ví dụ, một bài kiểm thử chấp nhận có thể đồng thời kiểm tra tiêu chí đã ghi trong yêu cầu (verification) và đánh giá liệu quy trình có dùng được trong công việc thật (validation). Hãy phân loại theo **mục tiêu và câu hỏi mà bằng chứng đang trả lời**, không chỉ theo tên loại test hoặc người thực hiện.
+The rows in the table describe typical focuses, not absolute boundaries. For instance, an acceptance test can simultaneously verify criteria written in requirements (verification) and evaluate whether the workflow works in real tasks (validation). Classify by **the objective and the question the evidence answers**, not solely by test type name or who runs it.
 
-## 3. Không nhầm lẫn với các cặp khái niệm khác
+## 3. Do Not Confuse with Other Concept Pairs
 
-### Không phải đơn giản là “tĩnh” và “động”
+### Not Simply “Static” vs. “Dynamic”
 
-Review tài liệu hoặc phân tích tĩnh thường cung cấp bằng chứng verification, nhưng validation cũng có thể bắt đầu trước khi có phần mềm hoàn chỉnh. Một prototype, bản phác thảo quy trình hoặc mô hình tương tác có thể giúp người dùng xác nhận sớm rằng hướng giải quyết phù hợp.
+Document reviews or static analysis often provide verification evidence, yet validation can also begin before software is complete. A prototype, workflow sketch, or interactive mockup can help users confirm early that the solution direction fits.
 
-Ngược lại, chạy chương trình không tự động biến một hoạt động thành validation. Một bài test chạy trên môi trường kiểm thử nhưng chỉ so sánh kết quả tính toán với đặc tả vẫn chủ yếu là verification.
+Conversely, executing the program does not automatically turn an activity into validation. A test running in a test environment that only compares computed outputs against a specification is still primarily verification.
 
-### Không phải chỉ là “nội bộ” và “bên ngoài”
+### Not Just “Internal” vs. “External”
 
-Kỹ sư có thể tham gia validation khi họ quan sát người dùng và kiểm tra giả định về quy trình. Người dùng hoặc chuyên gia nghiệp vụ cũng có thể tham gia verification khi cùng rà soát tiêu chí chấp nhận. Vai trò tham gia có thể giao nhau; mục đích đánh giá mới là điểm phân biệt.
+Engineers can participate in validation when they observe users and test workflow assumptions. Users or business experts can also participate in verification when reviewing acceptance criteria together. Participating roles can overlap; the evaluation purpose is what distinguishes them.
 
-### Không phải hai giai đoạn tách biệt, làm xong cái này mới đến cái kia
+### Not Two Separate Sequential Phases
 
-Verification và validation diễn ra lặp lại trong suốt vòng đời sản phẩm. Một yêu cầu mới cần được xác nhận là đúng nhu cầu, sau đó được kiểm chứng về tính rõ ràng và khả năng thực hiện. Khi có bản triển khai, nhóm tiếp tục kiểm chứng hành vi theo yêu cầu và xác nhận trải nghiệm trong kịch bản sử dụng. Phản hồi validation có thể làm thay đổi yêu cầu, từ đó tạo ra vòng verification mới.
+Verification and validation occur iteratively throughout the product lifecycle. A new requirement must be validated against real needs, then verified for clarity and feasibility. When an implementation exists, the team continues verifying behavior against requirements and validating the experience in usage scenarios. Validation feedback can alter requirements, triggering a new verification cycle.
 
-## 4. Ví dụ xuyên suốt: quy trình thanh toán của cửa hàng trực tuyến
+## 4. End-to-End Example: Online Store Checkout Process
 
-Giả sử nhóm phát triển chức năng thanh toán cho một cửa hàng trực tuyến. Người mua cần đặt hàng nhanh, hiểu rõ số tiền phải trả và nhận được xác nhận đơn hàng đáng tin cậy.
+Suppose a team builds a checkout feature for an online store. Buyers need to place orders quickly, understand the amount to pay, and receive reliable order confirmation.
 
-### Bắt đầu từ nhu cầu và yêu cầu
+### Starting from Needs and Requirements
 
-Nhu cầu của người mua có thể được diễn đạt như sau: “Tôi muốn biết tổng số tiền và ngày giao dự kiến trước khi xác nhận mua, để có thể quyết định có đặt hàng hay không.” Đây là mô tả về nhu cầu sử dụng. Nhóm cần trao đổi với người mua và bộ phận vận hành để xác nhận các thông tin nào cần hiển thị, thời điểm nào cần hiển thị và ngoại lệ nào có thể xảy ra.
+A buyer's need might be expressed as: “I want to know the total amount and estimated delivery date before confirming my purchase, so I can decide whether to place the order.” This is a usage need description. The team needs to consult buyers and operations to confirm which details must be displayed, when they must appear, and what exceptions may occur.
 
-Từ nhu cầu đã được làm rõ, nhóm có thể viết yêu cầu cụ thể:
+From clarified needs, the team can write specific requirements:
 
-- Tổng tiền phải phản ánh giá sản phẩm, giảm giá, phí giao hàng và thuế theo quy tắc áp dụng.
-- Trang xác nhận phải hiển thị phần phân rã các khoản tiền trước khi người mua gửi đơn.
-- Hệ thống chỉ tạo một đơn hàng cho một yêu cầu thanh toán đã được xác nhận, kể cả khi trình duyệt gửi lại yêu cầu.
-- Nếu cổng thanh toán không phản hồi, giao diện phải thông báo trạng thái rõ ràng và cho phép người mua kiểm tra lại mà không tạo đơn trùng.
+- Total amount must reflect item prices, discounts, shipping fees, and taxes according to applicable rules.
+- The confirmation page must display the cost breakdown before the buyer submits the order.
+- The system creates only one order for one confirmed payment request, even if the browser resends the request.
+- If the payment gateway does not respond, the UI must display a clear status and allow the buyer to recheck without creating a duplicate order.
 
-### Bằng chứng verification
+### Verification Evidence
 
-Nhóm thiết kế các phép kiểm tra để chứng minh triển khai đáp ứng các yêu cầu vừa nêu:
+The team designs checks to prove the implementation satisfies those requirements:
 
-1. Kiểm thử đơn vị cho công thức tính tổng tiền: không giảm giá, có giảm giá, miễn phí giao hàng, thuế bằng không và các trường hợp làm tròn.
-2. Kiểm thử biên cho số lượng, giá trị giảm tối đa, đơn hàng đạt ngưỡng miễn phí giao hàng và các giá trị không hợp lệ.
-3. Kiểm thử tích hợp để xác nhận dữ liệu giá, tồn kho, vận chuyển và thanh toán được trao đổi đúng hợp đồng.
-4. Gửi lặp cùng một yêu cầu thanh toán để xác nhận cơ chế idempotency không tạo đơn hàng trùng.
-5. Mô phỏng timeout hoặc lỗi từ cổng thanh toán để kiểm tra trạng thái và thông báo theo đặc tả.
-6. Đối chiếu nội dung hiển thị với quy tắc đã duyệt, gồm các khoản phí và thời điểm xuất hiện.
+1. Unit tests for the total calculation formula: no discount, with discount, free shipping, zero tax, and rounding cases.
+2. Boundary tests for quantities, maximum discount value, orders reaching the free-shipping threshold, and invalid values.
+3. Integration tests to confirm price, inventory, shipping, and payment data are exchanged according to contract.
+4. Repeatedly sending the same payment request to confirm the idempotency mechanism creates no duplicate orders.
+5. Simulating payment gateway timeouts or errors to check states and messages against the spec.
+6. Comparing displayed content against approved rules, including fee items and when they appear.
 
-Nếu một đơn hàng có tổng tiền sai do hàm tính thuế dùng nhầm mức thuế, đó là lỗi verification: phần triển khai không tuân thủ quy tắc đã xác định.
+If an order has an incorrect total because the tax function used the wrong tax rate, that is a verification defect: the implementation failed to follow defined rules.
 
-### Bằng chứng validation
+### Validation Evidence
 
-Nhóm mời người mua đại diện thực hiện các kịch bản gần với thực tế:
+The team invites representative buyers to execute scenarios close to real life:
 
-1. Thêm nhiều sản phẩm vào giỏ và áp dụng mã giảm giá.
-2. Chọn địa chỉ giao hàng khác nhau để xem phí và thời gian giao dự kiến.
-3. Kiểm tra tổng tiền, giải thích khoản giảm giá rồi quyết định có đặt hàng hay không.
-4. Xử lý tình huống thanh toán chậm hoặc không rõ đã thành công hay chưa.
+1. Add multiple items to the cart and apply a promo code.
+2. Select different shipping addresses to view fees and estimated delivery times.
+3. Review the total amount, discount explanation, and decide whether to place the order.
+4. Handle a situation where payment is slow or its completion status is unclear.
 
-Nhóm quan sát xem người mua có tìm thấy thông tin cần thiết, hiểu tổng tiền, hoàn tất tác vụ và biết cách xử lý khi giao dịch gặp sự cố hay không. Có thể kết hợp quan sát với chỉ số như tỷ lệ hoàn tất thanh toán, tỷ lệ bỏ giỏ ở bước cuối, số lần liên hệ hỗ trợ và tỷ lệ đơn hàng cần xử lý thủ công.
+The team observes whether buyers find needed information, understand the total amount, complete the task, and know how to respond when a transaction hits an issue. Observation can be combined with metrics like checkout completion rate, final-step cart abandonment rate, support contact frequency, and rate of orders needing manual handling.
 
-Giả sử tất cả phép tính đều chính xác và mọi test đều pass, nhưng phí giao hàng chỉ xuất hiện sau khi người mua nhập thông tin thanh toán. Người mua thường bất ngờ và bỏ giỏ. Sản phẩm có thể đạt verification theo đặc tả hiện tại nhưng validation cho thấy trải nghiệm chưa đáp ứng nhu cầu minh bạch chi phí. Nhóm cần xem lại yêu cầu và thiết kế luồng, sau đó bổ sung kiểm chứng cho thay đổi.
+Suppose all calculations are accurate and every test passes, yet shipping fees only appear after the buyer enters payment details. Buyers are often surprised and abandon their carts. The product may pass verification under the current spec, but validation shows the experience fails the need for cost transparency. The team must revisit requirements and flow design, then add verification for the changes.
 
-Ví dụ này cho thấy một kết quả validation có thể chỉ ra rằng yêu cầu ban đầu chưa đúng hoặc chưa đầy đủ. Sửa mã nguồn không phải lúc nào cũng giải quyết được vấn đề; đôi khi cần sửa cách nhóm hiểu nhu cầu.
+This example shows a validation result can reveal that initial requirements were wrong or incomplete. Fixing source code does not always solve the problem; sometimes the team's understanding of the need must be fixed.
 
-## 5. Kết hợp hai hoạt động trong chiến lược kiểm thử
+## 5. Combining Both Activities in a Testing Strategy
 
-Một chiến lược kiểm thử nên tạo được chuỗi liên kết từ nhu cầu đến yêu cầu, từ yêu cầu đến phép kiểm chứng, và từ mục tiêu sử dụng đến kịch bản xác nhận.
+A testing strategy should establish a chain of links from needs to requirements, from requirements to verification checks, and from usage goals to validation scenarios.
 
-### Bước 1: Hiểu vấn đề và bối cảnh sử dụng
+### Step 1: Understand the Problem and Usage Context
 
-Xác định ai sẽ sử dụng sản phẩm, họ đang cố hoàn thành công việc gì, môi trường sử dụng ra sao, điều gì gây khó khăn và kết quả nào được xem là thành công. Tách biệt điều người dùng thực sự cần khỏi giải pháp mà nhóm đang giả định.
+Identify who will use the product, what job they are trying to finish, what the usage environment looks like, what causes friction, and what outcome counts as success. Separate what users actually need from the solution the team is assuming.
 
-### Bước 2: Làm rõ yêu cầu và tiêu chí thành công
+### Step 2: Clarify Requirements and Success Criteria
 
-Chuyển nhu cầu thành yêu cầu có thể thảo luận và kiểm tra. Mỗi yêu cầu nên có phạm vi, điều kiện, dữ liệu liên quan, hành vi mong đợi và ngoại lệ. Đồng thời xác định kết quả sử dụng cần đạt, chẳng hạn tỷ lệ hoàn thành tác vụ, độ chính xác, thời gian xử lý hoặc khả năng tiếp cận.
+Turn needs into requirements that can be discussed and checked. Each requirement should have scope, conditions, relevant data, expected behavior, and exceptions. Simultaneously define usage outcomes to achieve, such as task completion rate, accuracy, handling time, or accessibility.
 
-### Bước 3: Lập truy vết hai chiều
+### Step 3: Establish Bidirectional Traceability
 
-Với mỗi yêu cầu quan trọng, ghi rõ bằng chứng verification dự kiến. Với mỗi mục tiêu sử dụng quan trọng, xác định kịch bản validation và cách thu thập bằng chứng. Truy vết hai chiều giúp phát hiện yêu cầu không có kiểm tra, test không gắn với nhu cầu, hoặc mục tiêu nghiệp vụ chưa được đánh giá.
+For each key requirement, specify expected verification evidence. For each key usage goal, define validation scenarios and how to collect evidence. Bidirectional traceability helps expose untested requirements, tests unlinked to needs, or unevaluated business goals.
 
-| Nhu cầu / mục tiêu | Yêu cầu có thể kiểm chứng | Bằng chứng verification | Bằng chứng validation |
+| Need / Goal | Verifiable Requirement | Verification Evidence | Validation Evidence |
 |---|---|---|---|
-| Người mua biết tổng chi phí trước khi đặt | Hiển thị giá, giảm giá, phí giao hàng và thuế trước khi xác nhận | Test dữ liệu và quy tắc tính; kiểm tra nội dung và thời điểm hiển thị | Quan sát người mua tìm và giải thích tổng tiền trong kịch bản đặt hàng |
-| Không phát sinh đơn trùng khi gửi lại yêu cầu | Cùng một khóa idempotency chỉ tạo một đơn hàng | Test gửi lặp, kiểm tra dữ liệu và log giao dịch | Thử nghiệm tình huống mạng chập chờn để xác nhận người mua hiểu trạng thái và tiếp tục được |
-| Người mua hoàn tất thanh toán thuận tiện | Luồng thanh toán hỗ trợ các phương thức được công bố và xử lý lỗi theo quy định | Test tích hợp từng phương thức, timeout và các trạng thái lỗi | Đo tỷ lệ hoàn tất, thời gian thao tác và quan sát điểm người dùng bỏ dở |
+| Buyers know total cost before ordering | Display price, discount, shipping fee, and tax before confirmation | Data and calculation rule tests; inspect display content and timing | Observe buyers finding and explaining total amount in ordering scenario |
+| No duplicate orders on request retry | Same idempotency key creates only one order | Retry tests, inspect database records and transaction logs | Test flaky network scenario to confirm buyers understand status and can proceed |
+| Buyers complete payment smoothly | Checkout flow supports published methods and handles errors per spec | Integration tests per method, timeouts, and error states | Measure completion rate, interaction time, and observe drop-off points |
 
-### Bước 4: Chọn phương pháp theo rủi ro
+### Step 4: Choose Methods by Risk
 
-Không phải mọi tính năng đều cần cùng một mức kiểm tra. Ưu tiên các luồng có tác động lớn đến người dùng, dữ liệu, an toàn, tiền bạc, tuân thủ hoặc hoạt động vận hành. Với rủi ro kỹ thuật, tăng cường review, phân tích tĩnh, kiểm thử tự động và kiểm thử tích hợp. Với rủi ro về nhu cầu hoặc trải nghiệm, tăng cường phỏng vấn, prototype, thử nghiệm tác vụ và pilot.
+Not every feature needs the same depth of checking. Prioritize flows with high impact on users, data, safety, money, compliance, or operations. For technical risks, strengthen reviews, static analysis, automated testing, and integration testing. For need or experience risks, strengthen interviews, prototypes, task testing, and pilots.
 
-Ví dụ, một thay đổi về công thức tính thuế cần kiểm chứng kỹ tính đúng đắn và các trường hợp biên. Một thay đổi về thứ tự các bước thanh toán cần được xác nhận với người dùng sớm, vì đặc tả có thể đúng về mặt kỹ thuật nhưng làm quy trình khó hoàn thành.
+For instance, a tax formula change requires thorough verification of correctness and boundary cases. A change to checkout step order needs early user validation, because the spec may be technically valid while making the workflow hard to complete.
 
-### Bước 5: Thu thập bằng chứng sớm và lặp lại
+### Step 5: Gather Evidence Early and Iteratively
 
-Không chờ đến cuối dự án mới hỏi người dùng. Có thể xác nhận giả định bằng phỏng vấn hoặc prototype trước khi triển khai; kiểm chứng yêu cầu và thiết kế bằng review; kiểm chứng mã nguồn bằng test; sau đó xác nhận bản chạy được trong môi trường đại diện. Khi sản phẩm đã phát hành, tiếp tục theo dõi dữ liệu sử dụng và phản hồi để phát hiện nhu cầu mới hoặc tác động ngoài dự kiến.
+Do not wait until the end of the project to ask users. Assumptions can be validated via interviews or prototypes before implementation; requirements and designs verified via reviews; code verified via tests; and runnable builds validated in representative environments. Once released, continue tracking usage data and feedback to detect emerging needs or unintended impacts.
 
-### Bước 6: Phân loại phát hiện và xử lý đúng nguyên nhân
+### Step 6: Classify Findings and Address Root Causes Properly
 
-Khi có vấn đề, hãy xác định bằng chứng đang chỉ ra điều gì:
+When issues arise, identify what the evidence points to:
 
-- Nếu kết quả thực tế khác yêu cầu đã thống nhất, điều tra lỗi triển khai, dữ liệu, cấu hình hoặc môi trường — đây thường là vấn đề verification.
-- Nếu sản phẩm làm đúng yêu cầu nhưng người dùng vẫn không hoàn thành được công việc, xem lại giả định, yêu cầu, quy trình và bối cảnh — đây thường là vấn đề validation.
-- Nếu yêu cầu mơ hồ hoặc mâu thuẫn, cần làm rõ và xác nhận lại yêu cầu trước khi kết luận sản phẩm đúng hay sai.
+- If actual results differ from agreed requirements, investigate implementation, data, configuration, or environment defects—this is usually a verification issue.
+- If the product follows requirements yet users still cannot complete their task, revisit assumptions, requirements, workflows, and context—this is usually a validation issue.
+- If requirements are ambiguous or contradictory, clarify and reconfirm requirements before concluding whether the product is right or wrong.
 
-Một phát hiện có thể thuộc cả hai nhóm. Ví dụ, người dùng không thể hoàn tất một tác vụ vì yêu cầu đã bỏ sót một loại địa chỉ hợp lệ; điều này vừa bộc lộ thiếu sót trong yêu cầu, vừa tạo ra hành vi không phù hợp trong sản phẩm.
+One finding can belong to both categories. For example, users cannot complete a task because requirements omitted a valid address format; this reveals both a gap in requirements and unsuitable product behavior.
 
-### Bước 7: Ra quyết định phát hành dựa trên cả hai loại bằng chứng
+### Step 7: Make Release Decisions Based on Both Evidence Types
 
-Điều kiện phát hành cần nêu rõ những yêu cầu nào phải được kiểm chứng, kịch bản sử dụng nào phải được xác nhận, rủi ro còn lại là gì và ai có thẩm quyền chấp nhận rủi ro. Một báo cáo “100% test pass” chỉ cho biết các test đã chạy đều đạt kết quả mong đợi; nó không chứng minh rằng test bao phủ đúng nhu cầu hoặc sản phẩm phù hợp với người dùng.
+Release criteria must state which requirements must be verified, which usage scenarios must be validated, what residual risks exist, and who has authority to accept risks. A “100% test pass” report only indicates executed tests matched expected outcomes; it does not prove tests cover the right needs or that the product fits users.
 
-## 6. Chọn đúng loại bằng chứng cho từng câu hỏi
+## 6. Choosing the Right Evidence Type for Each Question
 
-Một số ví dụ dưới đây giúp phân biệt mục đích của hoạt động kiểm tra:
+Several examples below help distinguish checking objectives:
 
-| Tình huống | Verification | Validation |
+| Scenario | Verification | Validation |
 |---|---|---|
-| Tốc độ phản hồi | Đo và xác nhận API đáp ứng ngưỡng thời gian đã ghi trong yêu cầu dưới tải quy định | Quan sát độ trễ có làm gián đoạn công việc của người dùng trong điều kiện thực tế hay không |
-| Khả năng tiếp cận | Kiểm tra tuân thủ các tiêu chí accessibility đã chọn, cấu trúc semantic và điều khiển bằng bàn phím | Cho người dùng có nhu cầu tiếp cận khác nhau thực hiện tác vụ và ghi nhận trở ngại thực tế |
-| Phân quyền | Kiểm thử vai trò, quyền và các trường hợp truy cập trái phép theo ma trận quyền | Xác nhận nhân viên có thể hoàn thành công việc cần thiết mà không bị quy trình cấp quyền cản trở |
-| Báo cáo nghiệp vụ | Đối chiếu công thức, bộ lọc và dữ liệu đầu ra với định nghĩa chỉ số | Xác nhận báo cáo giúp người quản lý trả lời câu hỏi và ra quyết định mà họ cần |
-| Ứng dụng di động | Kiểm tra chức năng trên các phiên bản hệ điều hành và thiết bị nằm trong phạm vi hỗ trợ | Thử nghiệm trong điều kiện di chuyển, mạng yếu và thao tác một tay để xác nhận ứng dụng phù hợp với hoàn cảnh sử dụng |
+| Response speed | Measure and confirm API meets documented latency threshold under defined load | Observe whether latency disrupts user work under real-world conditions |
+| Accessibility | Check compliance with selected accessibility criteria, semantic structure, and keyboard navigation | Have users with diverse accessibility needs perform tasks and record real barriers |
+| Authorization | Test roles, permissions, and unauthorized access cases against permission matrix | Confirm staff can finish required work without being blocked by permission workflows |
+| Business reports | Compare formulas, filters, and output data against metric definitions | Confirm reports help managers answer questions and make needed decisions |
+| Mobile app | Test features across supported OS versions and devices | Trial while moving, on weak networks, and using one-handed operation to confirm fitness for usage context |
 
-Các chỉ số kỹ thuật như độ bao phủ mã nguồn, số lượng test pass hoặc số lỗi tìm thấy có giá trị cho verification, nhưng tự chúng không chứng minh validation. Tương tự, phản hồi tích cực của một vài người dùng không thay thế cho việc kiểm chứng tính chính xác, an toàn và độ tin cậy của hệ thống.
+Technical metrics such as code coverage, number of passing tests, or defects found have value for verification, yet by themselves do not prove validation. Similarly, positive feedback from a few users does not replace verifying system accuracy, safety, and reliability.
 
-## 7. Những sai lầm thường gặp
+## 7. Common Mistakes
 
-**Chỉ kiểm thử theo yêu cầu đã viết.** Nếu yêu cầu sai, thiếu hoặc không phản ánh nhu cầu thật, nhóm có thể chứng minh một sản phẩm không phù hợp được triển khai rất chính xác. Hãy xác nhận yêu cầu với người có hiểu biết về công việc và người dùng đại diện.
+**Testing only against written requirements.** If requirements are wrong, incomplete, or fail to reflect true needs, the team may verify that an unsuitable product was built very accurately. Confirm requirements with domain-knowledgeable people and representative users.
 
-**Coi UAT là bằng chứng duy nhất của validation.** UAT thường diễn ra gần giai đoạn bàn giao và có thể bị giới hạn bởi kịch bản đã viết. Phỏng vấn, quan sát, prototype và pilot từ sớm giúp phát hiện sai giả định trước khi chi phí sửa đổi tăng lên.
+**Treating UAT as the sole evidence for validation.** UAT often occurs near handover and can be constrained by pre-written scripts. Early interviews, observations, prototypes, and pilots uncover faulty assumptions before change costs escalate.
 
-**Coi test pass là sản phẩm đã sẵn sàng.** Test chỉ chứng minh hành vi nằm trong phạm vi và điều kiện đã kiểm tra. Cần xem cả độ bao phủ yêu cầu, chất lượng dữ liệu, rủi ro chưa kiểm tra và kết quả sử dụng.
+**Treating passing tests as product readiness.** Tests only prove behavior within tested scope and conditions. Also review requirement coverage, data quality, untested risks, and usage outcomes.
 
-**Chỉ hỏi người dùng có hài lòng không.** Câu trả lời có thể chịu ảnh hưởng bởi kỳ vọng hoặc bối cảnh buổi thử nghiệm. Hãy kết hợp lời nói với quan sát tác vụ, lỗi thực tế và chỉ số kết quả.
+**Only asking users if they are satisfied.** Answers can be skewed by expectations or test-session context. Combine verbal feedback with task observation, real errors, and outcome metrics.
 
-**Để validation đến cuối dự án.** Khi người dùng phát hiện luồng công việc không phù hợp sau khi hệ thống đã hoàn thiện, thay đổi có thể tốn kém. Hãy kiểm tra giả định quan trọng bằng prototype và ví dụ cụ thể từ sớm.
+**Leaving validation until project end.** When users discover an unsuitable workflow after the system is built, changes can be costly. Test key assumptions early with prototypes and concrete examples.
 
-**Không phân biệt lỗi triển khai với yêu cầu sai.** Nếu nhóm chỉ sửa mã nguồn trong khi vấn đề nằm ở cách hiểu nhu cầu, lỗi tương tự có thể lặp lại ở nhiều tính năng. Khi điều tra, luôn hỏi cả “đã làm đúng đặc tả chưa?” và “đặc tả có đúng với nhu cầu không?”.
+**Failing to distinguish implementation bugs from wrong requirements.** If the team only patches code while the problem lies in misunderstanding needs, similar issues will recur across features. When investigating, always ask both “did we match the spec?” and “does the spec match the need?”.
 
-## 8. Checklist áp dụng trong một dự án
+## 8. Project Application Checklist
 
-Trước khi bắt đầu triển khai:
+Before starting implementation:
 
-- [ ] Đã xác định người dùng, công việc họ cần hoàn thành và bối cảnh sử dụng.
-- [ ] Các nhu cầu quan trọng đã được trao đổi và xác nhận với bên liên quan phù hợp.
-- [ ] Yêu cầu có phạm vi, điều kiện, ngoại lệ và tiêu chí chấp nhận rõ ràng.
-- [ ] Các mục tiêu sử dụng có cách quan sát hoặc đo lường kết quả.
+- [ ] Users, the jobs they need to accomplish, and usage context are identified.
+- [ ] Key needs have been discussed and confirmed with relevant stakeholders.
+- [ ] Requirements have clear scope, conditions, exceptions, and acceptance criteria.
+- [ ] Usage goals have ways to observe or measure outcomes.
 
-Trong quá trình phát triển:
+During development:
 
-- [ ] Mỗi yêu cầu quan trọng có phương pháp verification và bằng chứng dự kiến.
-- [ ] Mỗi mục tiêu sử dụng quan trọng có kịch bản validation phù hợp.
-- [ ] Review và kiểm tra được thực hiện sớm trên yêu cầu, thiết kế, mã nguồn và cấu hình.
-- [ ] Người dùng đại diện được tham gia khi cần kiểm tra prototype hoặc luồng nghiệp vụ.
-- [ ] Phát hiện được phân loại theo sai lệch triển khai, thiếu sót yêu cầu hoặc vấn đề phù hợp với nhu cầu.
+- [ ] Every key requirement has a verification method and expected evidence.
+- [ ] Every key usage goal has suitable validation scenarios.
+- [ ] Reviews and checks are performed early on requirements, designs, code, and configs.
+- [ ] Representative users are involved when checking prototypes or business flows.
+- [ ] Findings are categorized into implementation deviations, requirement gaps, or need-fit issues.
 
-Trước và sau khi phát hành:
+Before and after release:
 
-- [ ] Có bằng chứng cho các tiêu chí verification bắt buộc và các kịch bản validation trọng yếu.
-- [ ] Rủi ro chưa được kiểm tra và giới hạn của bằng chứng đã được ghi nhận.
-- [ ] Người có thẩm quyền đã xem xét và chấp nhận các rủi ro còn lại.
-- [ ] Có kế hoạch theo dõi phản hồi, chỉ số sử dụng và vấn đề vận hành sau phát hành.
+- [ ] Evidence exists for mandatory verification criteria and critical validation scenarios.
+- [ ] Untested risks and evidence limitations are documented.
+- [ ] Authorized decision-makers have reviewed and accepted residual risks.
+- [ ] A plan exists to monitor feedback, usage metrics, and operational issues post-release.
 
-## 9. Tự kiểm tra mức độ hiểu
+## 9. Self-Check of Understanding
 
-**Tình huống 1:** Đặc tả yêu cầu màn hình đăng nhập khóa tài khoản sau năm lần nhập sai. Test tự động xác nhận tài khoản bị khóa đúng ở lần thứ năm. Đây là verification vì nhóm đang đối chiếu hành vi với quy tắc đã đặc tả. Nếu sau đó nhóm quan sát thấy người dùng hợp lệ thường bị khóa do bàn phím tự động điền mật khẩu cũ và không biết cách khôi phục, đó là bằng chứng validation cho thấy trải nghiệm khôi phục chưa phù hợp.
+**Scenario 1:** The spec requires the login screen to lock an account after five wrong attempts. Automated tests confirm the account locks right on the fifth attempt. This is verification because the team is checking behavior against a specified rule. If the team later observes legitimate users frequently locked out because keyboards autofill an old password and users do not know how to recover, that is validation evidence showing the recovery experience is unsuitable.
 
-**Tình huống 2:** Người dùng yêu cầu báo cáo “doanh thu theo tháng”. Nhóm triển khai đúng công thức được ghi trong tài liệu, nhưng người quản lý thực tế cần phân biệt doanh thu ghi nhận với tiền đã thu. Test công thức hiện tại pass là bằng chứng verification; trao đổi nghiệp vụ cho thấy định nghĩa chỉ số chưa đúng là phát hiện validation. Nhóm cần thống nhất lại ý nghĩa chỉ số trước khi sửa báo cáo.
+**Scenario 2:** Users request a “monthly revenue” report. The team implements the exact formula documented, yet managers actually need to distinguish recognized revenue from collected cash. Passing tests on the current formula provide verification evidence; business discussions showing the metric definition is wrong are a validation finding. The team must agree on metric meaning before fixing the report.
 
-**Tình huống 3:** Một API đáp ứng ngưỡng 200 ms trong bài kiểm thử tải đã định nghĩa. Đây là verification cho yêu cầu hiệu năng. Nếu ứng dụng vẫn có cảm giác chậm vì giao diện chờ nhiều API tuần tự trước khi cho phép người dùng thao tác, cần đánh giá thêm trải nghiệm tổng thể; đó là câu hỏi validation.
+**Scenario 3:** An API meets a 200 ms threshold in a defined load test. This is verification for a performance requirement. If the app still feels sluggish because the UI waits on multiple sequential API calls before letting users interact, overall experience needs further evaluation; that is a validation question.
 
-Khi gặp một hoạt động kiểm thử mới, hãy tự hỏi: **bằng chứng này đang chứng minh sản phẩm tuân thủ điều đã quy định, hay đang chứng minh giải pháp phù hợp với nhu cầu sử dụng?** Nếu câu trả lời chưa rõ, hãy làm rõ mục tiêu và tiêu chí đánh giá trước khi chọn phương pháp.
+When encountering a new testing activity, ask yourself: **is this evidence proving the product conforms to defined rules, or proving the solution fits usage needs?** If the answer is unclear, clarify the objective and evaluation criteria before selecting methods.
 
-## Kết luận
+## Conclusion
 
-Verification giúp kiểm soát tính đúng đắn của sản phẩm so với yêu cầu và thiết kế. Validation giúp kiểm soát việc sản phẩm có giải quyết đúng vấn đề trong bối cảnh sử dụng hay không. Hai hoạt động bổ sung cho nhau: validation giúp nhóm xác định đúng điều cần xây dựng; verification giúp nhóm triển khai điều đó một cách chính xác và đáng tin cậy. Một chiến lược kiểm thử đầy đủ cần lập kế hoạch, thu thập bằng chứng và ra quyết định dựa trên cả hai.
+Verification controls product correctness against requirements and design. Validation controls whether the product solves the right problem in its usage context. Both activities complement each other: validation helps the team define the right thing to build; verification helps the team build that thing accurately and reliably. A complete testing strategy plans, collects evidence, and makes decisions based on both.

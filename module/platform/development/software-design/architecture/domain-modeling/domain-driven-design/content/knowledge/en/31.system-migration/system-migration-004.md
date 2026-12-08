@@ -1,44 +1,44 @@
-# Trích xuất Value Object và hành vi miền theo từng bước
+# Extracting Value Objects and Domain Behavior Step by Step
 
-Khi đưa Domain-Driven Design (DDD) vào một hệ thống đã tồn tại, không nhất thiết phải viết lại toàn bộ ứng dụng. Một hệ thống legacy có thể đang lưu dữ liệu bằng các kiểu nguyên thủy, chứa quy tắc nghiệp vụ trong service lớn, controller hoặc stored procedure. Những quy tắc đó vẫn đang phục vụ người dùng và có thể đã tích lũy nhiều trường hợp đặc biệt qua nhiều năm.
+When introducing Domain-Driven Design (DDD) into an existing system, it is not necessary to rewrite the entire application. A legacy system may be storing data with primitive types and holding business rules inside large services, controllers, or stored procedures. Those rules are still serving users and may have accumulated many edge cases over the years.
 
-Thách thức là cải thiện mô hình mà không làm gián đoạn hành vi đang chạy. Một cách tiếp cận thực tế là chuyển đổi tăng dần: chọn một khái niệm nghiệp vụ nhỏ, bảo vệ hành vi hiện tại bằng test, trích xuất Value Object, sau đó chuyển từng quy tắc và caller sang mô hình miền mới. Mỗi bước cần có ranh giới rõ, có thể kiểm chứng và có khả năng triển khai độc lập.
+The challenge is improving the model without disrupting running behavior. A practical approach is incremental migration: choose a small business concept, protect current behavior with tests, extract Value Objects, and then migrate each rule and caller to the new domain model. Each step needs clear boundaries, verifiability, and independent deployability.
 
-Trong DDD, phạm vi chuyển đổi cần phù hợp với chiến lược tổng thể: xác định subdomain và bounded context sở hữu khái niệm, hiểu quan hệ với context khác qua context map, rồi mới chọn tactical model như Entity, Value Object, Aggregate, Repository và Domain Event. Trích xuất một class khỏi legacy code chỉ có ý nghĩa khi tên gọi và quy tắc của nó thuộc đúng mô hình nghiệp vụ.
+In DDD, the scope of migration should align with the overall strategy: identify the subdomain and bounded context owning the concept, understand relationships with other contexts via a context map, and only then choose tactical models such as Entity, Value Object, Aggregate, Repository, and Domain Event. Extracting a class from legacy code only makes sense when its name and rules belong to the right business model.
 
-Bài học này tập trung vào **trích xuất Value Object và hành vi miền theo từng bước**. Ví dụ xuyên suốt dùng quy trình đơn hàng: ban đầu hệ thống dùng String, BigDecimal và các hàm xử lý thủ tục; sau đó dần hình thành Money, Quantity, OrderLine và hành vi của Order. Mục tiêu là giữ cho hệ thống hoạt động trong suốt quá trình chuyển đổi, đồng thời làm rõ ngôn ngữ và invariant của nghiệp vụ.
+This lesson focuses on **extracting Value Objects and domain behavior step by step**. The running example uses an order workflow: initially the system uses `String`, `BigDecimal`, and procedural functions; then `Money`, `Quantity`, `OrderLine`, and `Order` behavior gradually emerge. The goal is to keep the system operational throughout migration while clarifying business language and invariants.
 
-## Sau bài học này
+## After This Lesson
 
-Bạn có thể:
+You will be able to:
 
-- Nhận diện primitive obsession và quy tắc nghiệp vụ đang bị phân tán trong legacy code.
-- Chọn một phạm vi nhỏ để chuyển đổi mà không cần viết lại cả module.
-- Dùng characterization test để ghi nhận hành vi hiện tại trước khi refactor.
-- Trích xuất Value Object bất biến với validation và equality theo giá trị.
-- Chuyển đổi API/caller từng bước bằng adapter và compatibility seam.
-- Đưa hành vi cùng invariant về Entity hoặc Aggregate phù hợp.
-- Phân biệt hành vi của Entity, Value Object, Domain Service và Application Service.
-- Di chuyển dữ liệu theo chiến lược expand-and-contract và tránh dual-write không an toàn.
-- Triển khai theo từng đợt, quan sát kết quả và có phương án rollback.
-- Biết khi nào nên dừng, giữ một phần legacy code hoặc hoãn việc trừu tượng hóa.
+- Identify primitive obsession and business rules scattered in legacy code.
+- Choose a small scope to migrate without rewriting an entire module.
+- Use characterization tests to capture current behavior before refactoring.
+- Extract immutable Value Objects with validation and value-based equality.
+- Migrate APIs/callers incrementally using adapters and compatibility seams.
+- Move behavior together with invariants into the appropriate Entity or Aggregate.
+- Distinguish behaviors of Entities, Value Objects, Domain Services, and Application Services.
+- Migrate data using expand-and-contract and avoid unsafe dual writes.
+- Roll out in waves, observe outcomes, and have a rollback plan.
+- Know when to stop, keep part of legacy code, or defer abstraction.
 
-## 1. Vì sao nên chuyển đổi từng bước?
+## 1. Why Migrate Incrementally?
 
-Legacy code không chỉ là code cũ. Nó còn chứa những hành vi mà người dùng đang dựa vào, các tích hợp chưa được tài liệu hóa và những quy tắc chỉ xuất hiện trong dữ liệu thực tế. Một cuộc viết lại lớn có thể mất nhiều tháng, trong khi hệ thống cũ vẫn phải tiếp tục nhận thay đổi và xử lý giao dịch.
+Legacy code is not just old code. It also contains behaviors users rely on, undocumented integrations, and rules that only surface in real production data. A big rewrite can take months while the legacy system must continue receiving changes and processing transactions.
 
-Chuyển đổi tăng dần giúp:
+Incremental migration helps:
 
-- Giữ hệ thống chạy trong khi thay đổi cấu trúc bên trong.
-- Phát hiện sai khác ở phạm vi nhỏ trước khi lan rộng.
-- Đưa ngôn ngữ nghiệp vụ vào code theo từng khái niệm.
-- Giảm rủi ro khi dữ liệu và API đã được nhiều caller sử dụng.
-- Cho phép dừng hoặc điều chỉnh sau mỗi bước.
-- Đưa ra giá trị sớm mà không phải chờ hoàn tất một đợt rewrite lớn.
+- Keep the system running while changing internal structure.
+- Detect discrepancies in a small scope before they spread.
+- Introduce business language into code one concept at a time.
+- Reduce risk when data and APIs are already used by many callers.
+- Allow stopping or adjusting after each step.
+- Deliver value early without waiting for a massive rewrite to finish.
 
-### Mục tiêu là thay đổi mô hình mà giữ đúng hành vi
+### The Goal Is Changing the Model While Preserving Behavior
 
-Ví dụ legacy:
+Legacy example:
 
 ~~~java
 public BigDecimal calculateLineTotal(
@@ -56,57 +56,57 @@ public BigDecimal calculateLineTotal(
 }
 ~~~
 
-Đoạn code có thể chạy đúng với các trường hợp đã biết, nhưng ngữ nghĩa còn yếu:
+The snippet may run correctly for known cases, yet its semantics are weak:
 
-- BigDecimal có thể là giá, số lượng, thuế hoặc một đại lượng khác.
-- String currency có thể chứa mã tiền tệ sai.
-- Quy tắc về precision, scale và làm tròn chưa được thể hiện.
-- Mỗi caller có thể kiểm tra giá và số lượng theo cách khác nhau.
-- Hàm chỉ tính toán; chưa có nơi rõ ràng sở hữu invariant của dòng đơn hàng.
+- `BigDecimal` could be a price, quantity, tax, or another magnitude.
+- `String currency` might contain an invalid currency code.
+- Precision, scale, and rounding rules are not expressed.
+- Each caller might validate price and quantity differently.
+- The function only computes; nothing clearly owns the order line's invariants.
 
-Mục tiêu không phải thay mọi kiểu nguyên thủy bằng class. Mục tiêu là đưa những khái niệm có quy tắc và ý nghĩa riêng thành mô hình có tên, có hành vi và có thể bảo vệ tính hợp lệ.
+The goal is not replacing every primitive with a class. The goal is turning concepts that have distinct rules and meanings into named models with behavior that can protect validity.
 
-## 2. Bắt đầu bằng việc hiểu phạm vi legacy
+## 2. Start by Understanding the Legacy Scope
 
-Trước khi thay đổi code, hãy chọn một luồng nghiệp vụ có thể theo dõi từ đầu đến cuối. Ví dụ: tạo dòng hàng, tính tổng tiền và lưu đơn.
+Before changing code, pick a business flow that can be traced end-to-end. For example: creating an order line, calculating the total, and saving the order.
 
-Thu thập đủ thông tin trong phạm vi đó:
+Gather sufficient information within that scope:
 
-- Entry point: controller, message consumer, scheduler hoặc batch job.
-- Các service, helper và repository được gọi.
-- Bảng, cột, stored procedure và dữ liệu liên quan.
-- Các caller khác đang dùng cùng hàm hoặc cùng field.
-- Quy tắc nghiệp vụ đã biết và trường hợp ngoại lệ.
-- Tác động bên ngoài như event, email, thanh toán hoặc cập nhật hệ thống khác.
-- Các lỗi và response mà caller hiện tại đang phụ thuộc.
+- Entry points: controllers, message consumers, schedulers, or batch jobs.
+- Services, helpers, and repositories invoked.
+- Related tables, columns, stored procedures, and data.
+- Other callers using the same function or fields.
+- Known business rules and exception cases.
+- External side effects such as events, emails, payments, or updates to other systems.
+- Errors and responses that existing callers depend on.
 
-Không cần lập bản đồ toàn bộ hệ thống ngay. Cần biết đủ để tránh thay đổi một hàm dùng chung mà không hiểu các caller khác.
+You do not need to map the entire system right away. You need to know enough to avoid changing a shared function without understanding its other callers.
 
-### Chọn một seam nhỏ
+### Pick a Small Seam
 
-Seam là điểm trong cấu trúc hiện tại nơi có thể thay đổi cách triển khai mà vẫn giữ hợp đồng bên ngoài. Ví dụ:
+A seam is a point in the current structure where the implementation can be swapped while keeping the external contract. Examples:
 
-- Một service method có đầu vào/đầu ra rõ.
-- Một module nội bộ chỉ có một số caller.
-- Một repository adapter.
-- Một API boundary có DTO ổn định.
-- Một luồng command có thể chuyển sang handler mới.
+- A service method with clear inputs/outputs.
+- An internal module with only a few callers.
+- A repository adapter.
+- An API boundary with stable DTOs.
+- A command flow that can be routed to a new handler.
 
-Ưu tiên phạm vi có:
+Prioritize a scope with:
 
-- Ý nghĩa nghiệp vụ tương đối rõ.
-- Số lượng caller có thể kiểm soát.
-- Dữ liệu có thể xác minh.
-- Test có thể viết hoặc bổ sung.
-- Giá trị cải thiện đủ cụ thể.
+- Relatively clear business meaning.
+- A manageable number of callers.
+- Verifiable data.
+- Tests that can be written or added.
+- Concrete improvement value.
 
-Tránh bắt đầu bằng aggregate lớn nhất, module có nhiều tích hợp nhất hoặc phần code chưa ai hiểu nếu chưa có cách kiểm chứng hành vi.
+Avoid starting with the largest aggregate, the most heavily integrated module, or code no one understands yet if there is no way to verify behavior.
 
-## 3. Ghi nhận hành vi hiện tại bằng Characterization Test
+## 3. Capture Current Behavior with Characterization Tests
 
-Khi hệ thống chưa có đặc tả đầy đủ, characterization test giúp ghi lại điều code đang thực sự làm. Test có thể chưa khẳng định behavior đó là đúng về mặt nghiệp vụ; nó ghi nhận kết quả hiện tại để đội có cơ sở so sánh khi refactor.
+When the system lacks complete specifications, characterization tests capture what the code actually does. Such tests may not yet assert that the behavior is business-correct; they record current results so the team has a baseline for comparison while refactoring.
 
-Ví dụ:
+Example:
 
 ~~~java
 class LegacyOrderCalculatorTest {
@@ -134,40 +134,40 @@ class LegacyOrderCalculatorTest {
 }
 ~~~
 
-Test thực tế nên bao gồm các trường hợp đã được quan sát:
+Real tests should cover observed cases:
 
-- Giá bằng không, giá âm và giá có nhiều chữ số thập phân.
-- Số lượng bằng không, âm và rất lớn.
-- Currency không hợp lệ hoặc khác nhau.
-- Làm tròn ở các ranh giới.
-- Chiết khấu, thuế và phí vận chuyển.
-- Null, chuỗi rỗng và dữ liệu lịch sử không chuẩn.
-- Các ngoại lệ đang được caller xử lý.
+- Zero price, negative price, and prices with many decimal places.
+- Zero quantity, negative quantity, and very large quantities.
+- Invalid or differing currencies.
+- Rounding at boundaries.
+- Discounts, taxes, and shipping fees.
+- Nulls, empty strings, and non-standard historical data.
+- Exceptions currently handled by callers.
 
-### Characterization test khác với specification test
+### Characterization Tests Differ from Specification Tests
 
-Characterization test trả lời: “Code hiện tại làm gì với đầu vào này?”. Specification test trả lời: “Nghiệp vụ muốn hệ thống làm gì?”. Nếu test hiện tại cho kết quả sai theo chuyên gia nghiệp vụ, không nên vô tình đóng băng bug thành quy tắc mới.
+Characterization tests answer: "What does the current code do with this input?". Specification tests answer: "What does the business want the system to do?". If a current test produces a result that domain experts say is wrong, do not accidentally freeze a bug into a new rule.
 
-Hãy ghi nhận sai khác đã biết và quyết định riêng: giữ tương thích trong đợt refactor, hay sửa bug bằng một thay đổi nghiệp vụ được phê duyệt.
+Record known discrepancies and decide separately: keep compatibility during this refactor, or fix the bug via an approved business change.
 
-### Test các tác động, không chỉ giá trị trả về
+### Test Side Effects, Not Just Return Values
 
-Với use case ghi, hãy ghi nhận:
+For write use cases, capture:
 
-- Bản ghi nào được tạo hoặc cập nhật.
-- Event nào được phát sinh.
-- Thứ tự gọi dịch vụ ngoài.
+- Which records are created or updated.
+- Which events are emitted.
+- Call ordering to external services.
 - Transaction commit/rollback.
-- Response và error code.
-- Quy tắc idempotency hoặc retry.
+- Responses and error codes.
+- Idempotency or retry rules.
 
-Một hàm tính toán có thể cho cùng tổng tiền nhưng use case vẫn thay đổi nếu nó phát event hai lần hoặc bỏ qua audit record.
+A calculation function might return the same total, yet the use case still changes if it emits an event twice or skips an audit record.
 
-## 4. Nhận diện Primitive Obsession
+## 4. Identify Primitive Obsession
 
-Primitive obsession xảy ra khi các kiểu nguyên thủy như String, int, long, BigDecimal hoặc UUID được dùng để biểu diễn nhiều khái niệm nghiệp vụ khác nhau, trong khi ý nghĩa và quy tắc của chúng không được đóng gói.
+Primitive obsession happens when primitive types such as `String`, `int`, `long`, `BigDecimal`, or `UUID` represent many distinct business concepts while their meanings and rules remain unencapsulated.
 
-Ví dụ:
+Example:
 
 ~~~java
 void transfer(
@@ -178,34 +178,34 @@ void transfer(
 );
 ~~~
 
-Chữ ký trên không thể hiện:
+This signature fails to express:
 
-- SourceAccount và TargetAccount có thể bị đảo vị trí.
-- amount có được âm hay bằng không không.
-- currency có nằm trong tập mã được hỗ trợ không.
-- Hai tài khoản có cùng currency không.
-- Có được chuyển tiền giữa hai tài khoản cùng chủ sở hữu không.
+- Whether `sourceAccount` and `targetAccount` could be swapped by mistake.
+- Whether `amount` can be negative or zero.
+- Whether `currency` is in the supported set of codes.
+- Whether both accounts have the same currency.
+- Whether transfers between two accounts of the same owner are allowed.
 
-### Khi nào nên trích xuất Value Object?
+### When Should a Value Object Be Extracted?
 
-Một kiểu nguyên thủy đáng được xem xét khi:
+A primitive deserves consideration when:
 
-- Có tên nghiệp vụ rõ như Money, EmailAddress, AccountNumber hoặc Quantity.
-- Có validation hoặc normalization cần dùng nhất quán.
-- Có phép toán riêng hoặc quy tắc so sánh.
-- Có nhiều field phải đi cùng nhau, như amount và currency.
-- Nhầm lẫn kiểu dữ liệu có thể gây lỗi đáng kể.
-- Khái niệm được dùng ở nhiều nơi và có cùng semantics.
+- It has a clear business name like `Money`, `EmailAddress`, `AccountNumber`, or `Quantity`.
+- It has validation or normalization that must be applied consistently.
+- It has specific operations or comparison rules.
+- Multiple fields must travel together, such as `amount` and `currency`.
+- Type confusion could cause significant errors.
+- The concept is used in many places with the same semantics.
 
-### Không tạo Value Object cho mọi primitive
+### Do Not Create a Value Object for Every Primitive
 
-Một biến đếm nội bộ không có quy tắc riêng có thể giữ kiểu int. Một String chỉ dùng làm nhãn hiển thị không nhất thiết cần class riêng. Trích xuất Value Object khi nó làm ngôn ngữ, tính hợp lệ hoặc quy tắc trở nên rõ hơn.
+An internal loop counter with no dedicated rules can remain `int`. A `String` used only as a display label does not necessarily need its own class. Extract a Value Object when it clarifies language, validity, or rules.
 
-## 5. Bước 1: Trích xuất Value Object đầu tiên
+## 5. Step 1: Extract the First Value Object
 
-Chọn một khái niệm có phạm vi nhỏ và ít phụ thuộc. Money là ví dụ phổ biến vì số tiền luôn gắn với currency và có quy tắc toán học.
+Choose a concept with small scope and few dependencies. `Money` is a common example because monetary amounts always carry a currency and arithmetic rules.
 
-### Mô hình Money
+### Modeling Money
 
 ~~~java
 public record Money(BigDecimal amount, Currency currency) {
@@ -245,31 +245,31 @@ public record Money(BigDecimal amount, Currency currency) {
 }
 ~~~
 
-Đây là ví dụ khung. Quy tắc precision, scale, rounding mode, giới hạn giá trị và việc có cho phép số âm hay không phải được xác nhận theo nghiệp vụ. Không nên coi stripTrailingZeros là quy tắc phù hợp cho mọi hệ thống tiền tệ.
+This is a skeletal example. Precision, scale, rounding modes, value bounds, and whether negative amounts are allowed must be confirmed with the business. Do not assume `stripTrailingZeros` fits every monetary system.
 
-Money đóng gói amount và currency thành một khái niệm. Caller không thể vô tình cộng USD với VND mà không đi qua kiểm tra.
+`Money` encapsulates `amount` and `currency` into one concept. Callers cannot accidentally add USD to VND without passing the check.
 
-### Value Object nên bất biến
+### Value Objects Should Be Immutable
 
-Value Object thường bất biến:
+Value Objects are typically immutable:
 
-- Không cung cấp setter thay đổi một phần trạng thái.
-- Constructor/factory bảo đảm instance hợp lệ.
-- Phép biến đổi trả về instance mới.
-- Equality dựa trên giá trị thay vì identity.
-- Có thể chia sẻ giữa các object mà không lo một caller sửa dữ liệu của caller khác.
+- Provide no setters mutating partial state.
+- Constructors/factories guarantee a valid instance.
+- Transformations return a new instance.
+- Equality is based on value rather than identity.
+- They can be shared across objects without risking one caller mutating another's data.
 
-Trong Java, record có thể phù hợp với Value Object nhỏ, nhưng record không tự bảo đảm mọi invariant. Constructor compact hoặc factory vẫn cần kiểm tra dữ liệu và defensive copy cho collection nếu có.
+In Java, `record` can suit small Value Objects, though records do not automatically enforce all invariants. Compact constructors or factories still need validation and defensive copies for collections if present.
 
-### Value Object có thể có hành vi
+### Value Objects Can Have Behavior
 
-Value Object không chỉ là túi dữ liệu. Money có thể cộng, trừ, nhân; DateRange có thể kiểm tra giao nhau; EmailAddress có thể chuẩn hóa và xác thực định dạng theo chính sách; Quantity có thể cộng và so sánh theo đơn vị.
+Value Objects are not mere data bags. `Money` can add, subtract, and multiply; `DateRange` can check overlap; `EmailAddress` can normalize and validate format by policy; `Quantity` can add and compare by unit.
 
-Hành vi nên thuộc khái niệm đó khi quy tắc không cần identity hoặc trạng thái của một Entity khác.
+Behavior belongs on the concept when rules do not require another Entity's identity or state.
 
-## 6. Bước 2: Giữ API cũ trong khi chuyển đổi caller
+## 6. Step 2: Keep the Old API While Migrating Callers
 
-Sau khi có Money, không nhất thiết phải đổi tất cả caller trong một commit. Có thể tạo một compatibility adapter tại seam hiện tại:
+Once `Money` exists, you do not have to change all callers in a single commit. You can create a compatibility adapter at the existing seam:
 
 ~~~java
 public class OrderPricing {
@@ -287,20 +287,20 @@ public class OrderPricing {
 }
 ~~~
 
-Hợp đồng cũ vẫn nhận primitive; bên trong adapter chuyển sang Value Object mới. Sau đó caller có thể được chuyển dần sang API mới.
+The old contract still accepts primitives; inside, the adapter converts to the new Value Objects. Callers can then be migrated gradually to the new API.
 
-### Quy tắc khi dùng compatibility adapter
+### Rules When Using a Compatibility Adapter
 
-- Adapter chỉ chuyển đổi dữ liệu và gọi implementation mới.
-- Không để cả adapter và implementation cùng chứa một bản logic nghiệp vụ.
-- Không duy trì hai nguồn sự thật cho cùng một trạng thái.
-- Ghi nhận caller nào còn dùng API cũ.
-- Có thời hạn hoặc điều kiện loại bỏ adapter.
-- Test tương đương giữa API cũ và API mới trong phạm vi behavior cần giữ.
+- The adapter only converts data and delegates to the new implementation.
+- Do not let both the adapter and implementation hold duplicate copies of business logic.
+- Do not maintain two sources of truth for the same state.
+- Track which callers still use the old API.
+- Set a deadline or condition to remove the adapter.
+- Test equivalence between the old and new APIs within the scope of preserved behavior.
 
-### Tránh overload gây mơ hồ
+### Avoid Ambiguous Overloads
 
-Không nên tạo quá nhiều overload như:
+Do not create too many overloads such as:
 
 ~~~java
 calculate(BigDecimal amount, String currency)
@@ -308,11 +308,11 @@ calculate(Money money)
 calculate(String amount, String currency)
 ~~~
 
-nếu caller khó biết nên dùng cách nào hoặc overload cũ tiếp tục được sử dụng vô thời hạn. Hãy đánh dấu API cũ deprecated khi phù hợp, ghi migration path và theo dõi usage.
+if callers find it hard to tell which to use or if old overloads keep getting used indefinitely. Mark old APIs deprecated where appropriate, document the migration path, and monitor usage.
 
-## 7. Bước 3: Trích xuất Quantity và các khái niệm có đơn vị
+## 7. Step 3: Extract Quantity and Unit-Based Concepts
 
-Số lượng không phải lúc nào cũng là int. Một số sản phẩm được bán theo kg, lít, mét hoặc giờ. Quantity có thể cần đơn vị đo, precision và phép cộng/trừ hợp lệ.
+Quantity is not always an `int`. Some products are sold by kg, liters, meters, or hours. `Quantity` may require units of measure, precision, and valid addition/subtraction.
 
 ~~~java
 public record Quantity(BigDecimal value, UnitOfMeasure unit) {
@@ -333,19 +333,19 @@ public record Quantity(BigDecimal value, UnitOfMeasure unit) {
 }
 ~~~
 
-Ví dụ này giả định Quantity trong ngữ cảnh dòng đơn hàng phải lớn hơn không. Với tồn kho, một phép điều chỉnh có thể cho phép số lượng âm; khi đó nên phân biệt RequestedQuantity, StockDelta hoặc kiểu có semantics phù hợp thay vì nới lỏng mọi Quantity.
+This example assumes `Quantity` in an order-line context must be greater than zero. For inventory, an adjustment might allow negative values; in that case, distinguish `RequestedQuantity`, `StockDelta`, or types with appropriate semantics rather than relaxing every `Quantity`.
 
-### Đơn vị là một phần của ngữ nghĩa
+### Units Are Part of Semantics
 
-Không cộng 2 kg với 3 lít chỉ vì cả hai đều là BigDecimal. Nếu domain cho phép chuyển đổi, phép chuyển đổi cần có quy tắc và nguồn hệ số rõ ràng. Nếu không, hãy từ chối phép toán.
+Do not add 2 kg and 3 liters just because both are `BigDecimal`. If the domain allows conversion, the conversion needs rules and an explicit factor source. Otherwise, reject the operation.
 
-### Tránh Value Object quá tổng quát
+### Avoid Overly Generic Value Objects
 
-Một class NumberValue dùng cho mọi đại lượng sẽ không thể hiện được sự khác nhau giữa số tiền, số lượng và tỷ lệ. Tên cụ thể giúp compiler và người đọc phát hiện nhầm lẫn sớm hơn.
+A `NumberValue` class used for every magnitude cannot express the difference between money, quantity, and ratio. Specific names help the compiler and readers catch mistakes earlier.
 
-## 8. Bước 4: Chuyển field primitive trong Entity sang Value Object
+## 8. Step 4: Convert Primitive Fields in Entities to Value Objects
 
-Giả sử legacy entity:
+Suppose the legacy entity is:
 
 ~~~java
 public class OrderLine {
@@ -356,7 +356,7 @@ public class OrderLine {
 }
 ~~~
 
-Mô hình mới:
+New model:
 
 ~~~java
 public final class OrderLine {
@@ -380,56 +380,56 @@ public final class OrderLine {
 }
 ~~~
 
-Ví dụ trên minh họa hướng chuyển đổi; trong một thiết kế thực tế, Quantity cần API rõ cho loại đơn vị và phép nhân Money × Quantity cần quy định đơn vị tương thích. Không nên đưa vào code một phép nhân tổng quát nếu Quantity có thể là kg, giờ hoặc đơn vị không tương thích với giá theo sản phẩm.
+The example illustrates migration direction; in a real design, `Quantity` needs a clear API for unit types and `Money × Quantity` multiplication must require compatible units. Do not introduce generic multiplication if `Quantity` could be kg, hours, or a unit incompatible with per-product pricing.
 
-### Chuyển đổi từng field
+### Converting Field by Field
 
-Một lộ trình có thể là:
+A possible path is:
 
-1. Tạo ProductId và Money.
-2. Chuyển constructor/factory mới sang nhận các kiểu đó.
-3. Chuyển các method nội bộ sang dùng Value Object.
-4. Giữ mapper cũ ở boundary để chuyển primitive.
-5. Chuyển caller theo nhóm.
-6. Khi không còn caller cũ, loại bỏ API primitive.
+1. Create `ProductId` and `Money`.
+2. Switch new constructors/factories to accept those types.
+3. Switch internal methods to use Value Objects.
+4. Keep old mappers at boundaries to convert primitives.
+5. Migrate callers in batches.
+6. Once no old callers remain, remove primitive APIs.
 
-### Không giữ hai field làm nguồn sự thật
+### Do Not Keep Two Fields as Sources of Truth
 
-Tránh lưu đồng thời:
+Avoid storing simultaneously:
 
 ~~~java
 private BigDecimal totalAmount;
 private Money total;
 ~~~
 
-và cập nhật cả hai bằng tay. Chúng có thể lệch nhau. Nếu cần giữ representation cũ cho persistence hoặc API, hãy tính nó từ Value Object ở mapper/adapter thay vì lưu hai trạng thái độc lập.
+and updating both manually. They can drift out of sync. If you must keep the old representation for persistence or APIs, derive it from the Value Object in the mapper/adapter instead of storing two independent states.
 
-## 9. Bước 5: Xác định invariant thuộc về đâu
+## 9. Step 5: Determine Where Invariants Belong
 
-Value Object bảo vệ tính hợp lệ của chính giá trị. Entity/Aggregate bảo vệ quy tắc phụ thuộc vào identity, vòng đời hoặc quan hệ giữa nhiều đối tượng.
+Value Objects protect the validity of the value itself. Entities/Aggregates protect rules depending on identity, lifecycle, or relationships among multiple objects.
 
-Ví dụ:
+Examples:
 
-| Quy tắc | Nơi phù hợp |
+| Rule | Appropriate home |
 | --- | --- |
-| Currency code phải được hỗ trợ | Money/Currency value type hoặc factory chính sách. |
-| Quantity phải lớn hơn không trong dòng đơn hàng | Quantity theo semantics hoặc OrderLine. |
-| Đơn đã hủy không thể xác nhận | Order aggregate. |
-| Tổng số lượng reservation không vượt tồn kho | Inventory aggregate/context có thẩm quyền. |
-| Actor có quyền xác nhận đơn | Application authorization policy/security boundary. |
-| Gửi event sau khi transaction commit | Application/infrastructure qua outbox. |
+| Currency code must be supported | `Money`/`Currency` value type or policy factory. |
+| Quantity must be greater than zero on order line | `Quantity` by semantics or `OrderLine`. |
+| Cancelled order cannot be confirmed | `Order` aggregate. |
+| Total reserved quantity cannot exceed stock | `Inventory` aggregate/authoritative context. |
+| Actor is authorized to confirm order | Application authorization policy/security boundary. |
+| Emit event after transaction commit | Application/infrastructure via outbox. |
 
-### Đừng nhét mọi validation vào Value Object
+### Do Not Stuff Every Validation into Value Objects
 
-Money không thể tự biết khách hàng có đủ hạn mức hay không. EmailAddress không thể tự quyết định một người có quyền truy cập tài khoản. Value Object bảo vệ quy tắc nội tại của giá trị; quy tắc liên quan đến nhiều object hoặc chính sách bên ngoài thuộc nơi khác.
+`Money` cannot know on its own whether a customer has sufficient credit limit. `EmailAddress` cannot decide whether someone has permission to access an account. Value Objects protect intrinsic rules of the value; rules involving multiple objects or external policies belong elsewhere.
 
-### Invariant phải được bảo vệ trên mọi đường ghi
+### Invariants Must Be Protected on Every Write Path
 
-Nếu aggregate chỉ được tạo hợp lệ qua factory nhưng ORM hoặc mapper có thể nạp dữ liệu sai, cần có cơ chế reconstitution/validation phù hợp. Nếu có batch job hoặc service khác ghi database, cần database constraint hoặc ranh giới tích hợp để bảo vệ dữ liệu. Chỉ chuyển một class sang Value Object không tự sửa được mọi đường ghi.
+If an aggregate can only be validly constructed via a factory yet an ORM or mapper can load invalid data, appropriate reconstitution/validation mechanisms are needed. If other batch jobs or services write to the database, database constraints or integration boundaries are needed to protect data. Converting a class to Value Objects alone does not fix all write paths.
 
-## 10. Bước 6: Trích xuất hành vi miền khỏi procedural service
+## 10. Step 6: Extract Domain Behavior from Procedural Services
 
-Legacy service thường chứa nhiều đoạn code đọc field, kiểm tra trạng thái rồi cập nhật trực tiếp:
+Legacy services often contain code that reads fields, checks status, and updates directly:
 
 ~~~java
 public void confirmOrder(String orderId) {
@@ -446,16 +446,16 @@ public void confirmOrder(String orderId) {
 }
 ~~~
 
-Quy tắc xác nhận đang nằm trong service và thao tác trực tiếp trên persistence row. Có thể chuyển từng bước:
+Confirmation rules live in the service and operate directly on the persistence row. This can be migrated step by step:
 
-1. Xác định invariant xác nhận đơn với chuyên gia nghiệp vụ.
-2. Tạo domain model Order có trạng thái rõ.
-3. Chuyển kiểm tra trạng thái và dòng hàng vào method confirm.
-4. Đưa thời điểm vào tham số để dễ kiểm thử.
-5. Ghi Domain Event khi hành vi thành công.
-6. Application handler điều phối load, authorization và save.
+1. Confirm order confirmation invariants with domain experts.
+2. Create an `Order` domain model with explicit state.
+3. Move status and line checks into the `confirm` method.
+4. Pass timestamp as a parameter for easier testing.
+5. Record a Domain Event when behavior succeeds.
+6. Application handler orchestrates load, authorization, and save.
 
-### Hành vi mới trong Aggregate
+### New Behavior in the Aggregate
 
 ~~~java
 public final class Order {
@@ -486,11 +486,11 @@ public final class Order {
 }
 ~~~
 
-Ví dụ lược giản constructor và collection policy. Aggregate giữ trạng thái và quyết định có thể chuyển từ ACCEPTED sang CONFIRMED không. Caller không được tự gán status để bỏ qua quy tắc.
+The example omits constructor and collection policies for brevity. The Aggregate holds state and decides whether transitioning from `ACCEPTED` to `CONFIRMED` is allowed. Callers may not assign `status` directly to bypass rules.
 
-### Application Service vẫn có vai trò
+### Application Service Still Has a Role
 
-Sau khi chuyển hành vi vào domain:
+After moving behavior into the domain:
 
 ~~~java
 @Service
@@ -511,27 +511,27 @@ public class ConfirmOrderHandler {
 }
 ~~~
 
-Application Service không biến mất. Nó tiếp tục điều phối use case, transaction, authorization và persistence. Domain model sở hữu quyết định nghiệp vụ bên trong aggregate.
+The Application Service does not disappear. It continues to orchestrate the use case, transaction, authorization, and persistence. The domain model owns business decisions inside the aggregate.
 
-## 11. Bước 7: Phân biệt Entity, Value Object và Domain Service
+## 11. Step 7: Distinguish Entity, Value Object, and Domain Service
 
-Khi refactor, có thể gặp quy tắc không rõ nên đặt ở đâu.
+During refactoring, you may encounter rules where placement is unclear.
 
 ### Entity
 
-Entity có identity và vòng đời. Hành vi phụ thuộc identity hoặc trạng thái của chính đối tượng thường thuộc entity/aggregate.
+An Entity has identity and a lifecycle. Behavior depending on the object's identity or state generally belongs to the entity/aggregate.
 
-Ví dụ: Order.confirm(), Subscription.cancel(), Account.debit().
+Examples: `Order.confirm()`, `Subscription.cancel()`, `Account.debit()`.
 
 ### Value Object
 
-Value Object được xác định bởi giá trị, thường bất biến. Phép toán và validation nội tại thuộc value type.
+A Value Object is defined by its value and is usually immutable. Operations and intrinsic validation belong on the value type.
 
-Ví dụ: Money.add(), DateRange.overlaps(), Quantity.convertTo() nếu quy tắc chuyển đổi thuộc khái niệm đó.
+Examples: `Money.add()`, `DateRange.overlaps()`, `Quantity.convertTo()` when conversion rules belong to that concept.
 
 ### Domain Service
 
-Domain Service phù hợp khi quy tắc nghiệp vụ không tự nhiên thuộc về một Entity hoặc Value Object, nhưng vẫn là logic miền. Ví dụ tính phí vận chuyển dựa trên nhiều yếu tố độc lập hoặc chính sách phân bổ phức tạp.
+A Domain Service fits when a business rule does not naturally belong to a single Entity or Value Object, yet is still domain logic. For example, calculating shipping fees from multiple independent factors or a complex allocation policy.
 
 ~~~java
 public final class ShippingFeePolicy {
@@ -540,26 +540,26 @@ public final class ShippingFeePolicy {
         Weight totalWeight,
         ShippingMethod method
     ) {
-        // Quy tắc nghiệp vụ tính phí vận chuyển.
+        // Business rules for calculating shipping fee.
     }
 }
 ~~~
 
-Không nên chuyển mọi hàm từ service cũ thành Domain Service. Nếu logic là điều phối repository, transaction, HTTP hoặc message broker thì đó là application/infrastructure responsibility.
+Do not turn every function from an old service into a Domain Service. If the logic coordinates repositories, transactions, HTTP, or message brokers, that is an application/infrastructure responsibility.
 
-### Dùng câu hỏi để quyết định
+### Use Questions to Decide
 
-- Quy tắc có thuộc bản chất của một giá trị không? → Value Object.
-- Quy tắc phụ thuộc identity/vòng đời/trạng thái của một entity? → Entity/Aggregate.
-- Quy tắc miền kết hợp nhiều đối tượng mà không thuộc tự nhiên về một đối tượng? → Domain Service.
-- Quy tắc chỉ điều phối một use case? → Application Service.
-- Quy tắc giao tiếp database hoặc hệ thống ngoài? → Infrastructure adapter.
+- Does the rule belong to the essence of a value? → Value Object.
+- Does the rule depend on the identity/lifecycle/state of an entity? → Entity/Aggregate.
+- Is it a domain rule combining multiple objects without naturally belonging to one? → Domain Service.
+- Does the rule only orchestrate a use case? → Application Service.
+- Does the rule talk to a database or external system? → Infrastructure adapter.
 
-## 12. Bước 8: Tạo Anti-Corruption Layer ở ranh giới legacy
+## 12. Step 8: Create an Anti-Corruption Layer at Legacy Boundaries
 
-Trong quá trình chuyển đổi, mô hình mới có thể cần giao tiếp với API hoặc database cũ. Không nên để kiểu dữ liệu và tên gọi legacy lan vào domain model mới.
+During migration, the new model may need to communicate with legacy APIs or databases. Do not allow legacy data types and names to leak into the new domain model.
 
-Anti-Corruption Layer (ACL) chuyển đổi giữa hai mô hình:
+An Anti-Corruption Layer (ACL) translates between the two models:
 
 ~~~java
 public final class LegacyOrderAdapter {
@@ -587,46 +587,46 @@ public final class LegacyOrderAdapter {
 }
 ~~~
 
-Ví dụ minh họa mapping. Mã trạng thái không nhận diện được nên được phát hiện rõ, không tự đổi sang trạng thái mặc định có thể gây sai nghiệp vụ.
+Illustrative mapping example. Unrecognized status codes should be detected explicitly, not silently defaulted to a status that could cause business errors.
 
-ACL giúp:
+ACL helps:
 
-- Domain model mới dùng ngôn ngữ của bounded context mới.
-- Thay đổi schema legacy được cô lập ở adapter.
-- Có thể thay nguồn dữ liệu cũ sau này mà ít ảnh hưởng domain.
-- Mapping và lỗi dữ liệu lịch sử có nơi xử lý rõ ràng.
+- The new domain model use the language of the new bounded context.
+- Legacy schema changes stay isolated in the adapter.
+- The old data source can be replaced later with minimal domain impact.
+- Historical data mapping and errors have a clear place to be handled.
 
-### Không biến ACL thành nơi chứa domain logic mới
+### Do Not Turn the ACL into a Second Domain Model
 
-Adapter nên chuyển đổi representation và xử lý khác biệt hợp đồng. Quy tắc như đơn có thể xác nhận không nên nằm trong mapping status từ "A" sang ACCEPTED. Quy tắc đó thuộc aggregate.
+The adapter should translate representations and handle contract differences. Rules like whether an order can be confirmed should not live inside mapping status `"A"` to `ACCEPTED`. That rule belongs to the aggregate.
 
-## 13. Bước 9: Di chuyển dữ liệu theo Expand-and-Contract
+## 13. Step 9: Migrate Data Using Expand-and-Contract
 
-Khi Value Object hoặc domain model mới thay đổi cách lưu dữ liệu, không nên đổi schema và code cùng lúc nếu có nhiều phiên bản ứng dụng đang chạy.
+When Value Objects or a new domain model change how data is stored, do not change schema and code simultaneously if multiple application versions are running.
 
-Expand-and-contract chia migration thành các bước tương thích.
+Expand-and-contract splits migration into compatible steps.
 
 ### Expand
 
-- Thêm cột/bảng hoặc cấu trúc mới mà code cũ vẫn hoạt động.
-- Triển khai reader có thể đọc representation mới và cũ theo chính sách rõ.
-- Chuẩn bị backfill dữ liệu cũ.
-- Xác định nguồn có thẩm quyền trong giai đoạn chuyển tiếp.
+- Add new columns/tables or structures so old code continues working.
+- Deploy readers capable of reading new and old representations under a clear policy.
+- Prepare historical data backfill.
+- Identify the authoritative source during transition.
 
 ### Migrate
 
-- Backfill dữ liệu cũ sang representation mới.
-- Chạy theo batch có checkpoint.
-- Có thể so sánh dữ liệu cũ và mới.
-- Theo dõi record lỗi hoặc không thể chuyển đổi.
-- Chuyển từng caller sang API/model mới.
+- Backfill legacy data into the new representation.
+- Run in checkpointed batches.
+- Compare old and new data.
+- Track failing or unconvertible records.
+- Migrate callers incrementally to the new API/model.
 
 ### Contract
 
-- Xác nhận không còn caller dùng representation cũ.
-- Ngừng ghi/đọc cột cũ.
-- Xóa cột/bảng/adapter cũ trong một đợt triển khai riêng.
-- Dọn code tương thích sau khi hết thời hạn rollback.
+- Confirm no callers use the old representation.
+- Stop writing/reading old columns.
+- Drop old columns/tables/adapters in a separate deployment.
+- Clean up compatibility code after the rollback window expires.
 
 ~~~mermaid
 flowchart LR
@@ -639,39 +639,39 @@ flowchart LR
     A --> B --> C --> D --> E --> F
 ~~~
 
-### Tránh dual-write không kiểm soát
+### Avoid Uncontrolled Dual Writes
 
-Nếu một request ghi cả cột cũ và cột mới bằng hai thao tác độc lập, một thao tác có thể thành công còn thao tác kia thất bại. Dữ liệu lệch nhau sẽ khó sửa.
+If a request writes both the old column and the new column via two independent operations, one can succeed while the other fails. Diverged data will be hard to fix.
 
-Nếu bắt buộc ghi hai representation trong giai đoạn chuyển đổi, cần một transaction bảo vệ cả hai khi cùng database, hoặc một cơ chế đồng bộ có idempotency/reconciliation nếu khác resource. Tốt hơn là xác định một nguồn có thẩm quyền và coi representation còn lại là projection có thể tái tạo.
+If writing two representations is unavoidable during transition, use a single transaction protecting both when in the same database, or a synchronization mechanism with idempotency/reconciliation across different resources. Better yet, establish a single authoritative source and treat the other representation as a rebuildable projection.
 
-### Backfill phải an toàn khi chạy lại
+### Backfill Must Be Safe to Re-Run
 
-Backfill nên:
+Backfill should:
 
-- Có khóa/checkpoint xác định vị trí đã xử lý.
-- Có batch size và giới hạn tải.
-- Có thể chạy lại mà không nhân đôi dữ liệu.
-- Ghi nhận record không chuyển đổi được.
-- Có số liệu trước/sau để đối soát.
-- Không ghi đè thay đổi mới hơn từ ứng dụng đang chạy.
+- Have keys/checkpoints tracking processed positions.
+- Have batch sizes and load limits.
+- Be re-runnable without duplicating data.
+- Record unconvertible records.
+- Have before/after counts for reconciliation.
+- Never overwrite newer changes from the running application.
 
-## 14. Bước 10: Chuyển đổi caller theo từng đợt
+## 14. Step 10: Migrate Callers in Waves
 
-Sau khi có Value Object và hành vi miền, hãy chuyển caller theo mức độ rủi ro.
+Once Value Objects and domain behavior exist, migrate callers by risk level.
 
-Ví dụ:
+Example:
 
-1. Chuyển một command handler nội bộ.
-2. Chuyển một API adapter.
-3. Chuyển một batch job.
-4. Chuyển message consumer.
-5. Chuyển báo cáo hoặc query projection.
-6. Loại bỏ compatibility adapter khi không còn usage.
+1. Migrate an internal command handler.
+2. Migrate an API adapter.
+3. Migrate a batch job.
+4. Migrate message consumers.
+5. Migrate reports or query projections.
+6. Remove compatibility adapters once usage reaches zero.
 
 ### Branch by Abstraction
 
-Branch by Abstraction tạo một interface ổn định trước, rồi chuyển implementation phía sau:
+Branch by Abstraction introduces a stable interface first, then swaps the implementation behind it:
 
 ~~~java
 public interface OrderConfirmation {
@@ -679,45 +679,45 @@ public interface OrderConfirmation {
 }
 ~~~
 
-Implementation cũ có thể gọi service thủ tục; implementation mới tải aggregate và gọi hành vi miền. Caller chỉ phụ thuộc interface. Khi implementation mới đã được xác minh, chuyển binding sang implementation mới rồi loại bỏ code cũ.
+The old implementation can invoke the procedural service; the new implementation loads the aggregate and invokes domain behavior. Callers depend only on the interface. Once the new implementation is verified, switch the binding to it and remove old code.
 
-### Feature flag
+### Feature Flags
 
-Feature flag có thể bật luồng mới cho một nhóm tenant hoặc tỷ lệ traffic nhỏ. Cần bảo đảm hai luồng không cùng thực hiện một command cho cùng request. Flag nên quyết định một implementation được chọn, không làm cả hai implementation chạy song song rồi cùng ghi.
+Feature flags can enable the new path for a group of tenants or a small percentage of traffic. Ensure both paths do not execute the same command for the same request. Flags should select one implementation, not run both implementations in parallel and let both write.
 
-### Không giữ hai implementation mãi mãi
+### Do Not Keep Two Implementations Forever
 
-Compatibility code có chi phí: test matrix lớn hơn, hai cách xử lý có thể lệch và đội phải hiểu cả hai. Mỗi adapter/flag nên có owner, tiêu chí kết thúc và kế hoạch xóa.
+Compatibility code has costs: a larger test matrix, two implementations that can drift, and the team needing to understand both. Each adapter/flag needs an owner, exit criteria, and a removal plan.
 
-## 15. So sánh kết quả cũ và mới
+## 15. Comparing Old and New Results
 
-Trong một số phạm vi, có thể chạy logic cũ và mới trên cùng input để so sánh kết quả nhưng chỉ cho một implementation tạo side effect.
+In some scopes, old and new logic can run on the same inputs to compare results while allowing only one implementation to produce side effects.
 
-Ví dụ:
+Example:
 
-- Legacy calculator tính total.
-- Domain model mới tính total.
-- Test hoặc shadow computation so sánh kết quả.
-- Chỉ implementation được chọn ghi database hoặc phát event.
+- Legacy calculator computes total.
+- New domain model computes total.
+- Tests or shadow computation compare results.
+- Only the selected implementation writes to the database or emits events.
 
-### Shadow mode không có nghĩa dual execution đầy đủ
+### Shadow Mode Does Not Mean Full Dual Execution
 
-Không chạy hai luồng cùng gửi thanh toán, giữ hàng hoặc gửi email. Nếu cần shadow, implementation phụ phải thuần hoặc bị chặn quyền ghi/tác động ngoài.
+Do not let both paths submit payments, reserve stock, or send emails. If shadowing is needed, the secondary implementation must be pure or blocked from writing/causing external effects.
 
-### Sai khác cần phân loại
+### Discrepancies Must Be Classified
 
-- Sai khác do bug legacy đã biết.
-- Sai khác do quy tắc mới được nghiệp vụ phê duyệt.
-- Sai khác do rounding/precision.
-- Sai khác do dữ liệu lịch sử không chuẩn.
-- Sai khác do thứ tự hoặc concurrency.
-- Sai khác do timezone, locale hoặc currency.
+- Discrepancies from known legacy bugs.
+- Discrepancies from new business-approved rules.
+- Discrepancies from rounding/precision.
+- Discrepancies from non-standard historical data.
+- Discrepancies from ordering or concurrency.
+- Discrepancies from timezone, locale, or currency.
 
-Không tự động sửa output mới để giống legacy nếu legacy đang sai. Cần phân biệt mục tiêu “giữ behavior” với mục tiêu “sửa nghiệp vụ”.
+Do not automatically alter new outputs to match legacy if legacy is wrong. Distinguish the goal of "preserving behavior" from "fixing business rules".
 
-## 16. Ví dụ xuyên suốt: chuyển dòng đơn hàng sang Value Object và behavior
+## 16. End-to-End Example: Moving Order Lines to Value Objects and Behavior
 
-### Trạng thái ban đầu
+### Initial State
 
 ~~~java
 public class LegacyOrderService {
@@ -741,14 +741,14 @@ public class LegacyOrderService {
 }
 ~~~
 
-### Giai đoạn A: bảo vệ behavior
+### Phase A: Protect Behavior
 
-- Viết characterization test cho lineTotal và confirm.
-- Ghi nhận rounding, status code và exception hiện tại.
-- Kiểm tra caller của LegacyOrderService.
-- Chọn một use case để chuyển trước.
+- Write characterization tests for `lineTotal` and `confirm`.
+- Record current rounding, status codes, and exceptions.
+- Check callers of `LegacyOrderService`.
+- Pick one use case to migrate first.
 
-### Giai đoạn B: trích xuất Value Object
+### Phase B: Extract Value Objects
 
 ~~~java
 public record UnitPrice(Money value) {
@@ -773,9 +773,9 @@ public record OrderQuantity(int value) {
 }
 ~~~
 
-Các kiểu cụ thể thể hiện semantics: UnitPrice không phải mọi Money; OrderQuantity khác một bộ đếm tùy ý. Nếu Quantity có đơn vị đo, hãy dùng mô hình phù hợp thay vì int.
+Specific types express semantics: `UnitPrice` is not just any `Money`; `OrderQuantity` differs from an arbitrary counter. If `Quantity` has a unit of measure, use an appropriate model instead of `int`.
 
-### Giai đoạn C: chuyển phép tính
+### Phase C: Move Calculations
 
 ~~~java
 public final class OrderLine {
@@ -789,9 +789,9 @@ public final class OrderLine {
 }
 ~~~
 
-Phép tính subtotal giờ nằm cùng khái niệm dòng hàng. Nếu thuế, discount hoặc rounding có quy tắc riêng, hãy đưa chúng vào policy/value object phù hợp thay vì nhồi mọi thứ vào một công thức.
+The `subtotal` calculation now lives with the order line concept. If tax, discounts, or rounding have distinct rules, put them into appropriate policies/value objects rather than cramming everything into one formula.
 
-### Giai đoạn D: chuyển hành vi xác nhận
+### Phase D: Move Confirmation Behavior
 
 ~~~java
 public void confirm(Instant now) {
@@ -807,116 +807,116 @@ public void confirm(Instant now) {
 }
 ~~~
 
-Application handler tải Order, kiểm tra authorization, gọi confirm, lưu aggregate và ghi outbox. Persistence mapper chuyển status enum sang mã cũ nếu schema chưa thể thay đổi ngay.
+The application handler loads `Order`, checks authorization, calls `confirm`, saves the aggregate, and writes outbox. The persistence mapper converts the status enum to the old code if the schema cannot change immediately.
 
-### Giai đoạn E: chuyển caller và schema
+### Phase E: Migrate Callers and Schema
 
-- Caller mới dùng OrderQuantity, UnitPrice và Money.
-- API cũ tiếp tục nhận primitive qua adapter.
-- Backfill currency và dữ liệu giá theo chính sách đã xác nhận.
-- Theo dõi usage của API cũ.
-- Khi tất cả caller đã chuyển, bỏ adapter và schema cũ trong đợt contract.
+- New callers use `OrderQuantity`, `UnitPrice`, and `Money`.
+- Old APIs continue accepting primitives via adapters.
+- Backfill currency and pricing data per confirmed policy.
+- Monitor usage of old APIs.
+- Once all callers have migrated, remove old adapters and schema in the contract phase.
 
-## 17. Rollout, quan sát và rollback
+## 17. Rollout, Observability, and Rollback
 
-Một đợt migration cần kế hoạch triển khai:
+A migration wave needs a deployment plan:
 
-### Trước rollout
+### Before Rollout
 
-- Test domain và characterization đều pass.
-- Có test integration cho persistence mapping.
-- Có dữ liệu backfill và báo cáo đối soát.
-- Xác định feature flag/traffic cohort.
-- Có dashboard lỗi, latency và business metric.
-- Có cách tắt implementation mới hoặc chuyển lại adapter cũ.
+- Domain and characterization tests all pass.
+- Integration tests exist for persistence mapping.
+- Backfill data and reconciliation reports exist.
+- Feature flags/traffic cohorts are defined.
+- Dashboards exist for errors, latency, and business metrics.
+- There is a way to disable the new implementation or switch back to the old adapter.
 
-### Trong rollout
+### During Rollout
 
-- Chuyển một nhóm caller/tenant nhỏ.
-- Theo dõi exception, validation rejection và transaction conflict.
-- So sánh output cũ/mới nếu có shadow computation.
-- Theo dõi số record không map được.
-- Theo dõi event, outbox và các tác động ngoài.
-- Dừng mở rộng nếu sai khác vượt ngưỡng đã định.
+- Shift a small group of callers/tenants.
+- Monitor exceptions, validation rejections, and transaction conflicts.
+- Compare old/new outputs if shadow computation is active.
+- Monitor unmappable record counts.
+- Monitor events, outbox, and external effects.
+- Halt expansion if discrepancies exceed defined thresholds.
 
-### Sau rollout
+### After Rollout
 
-- Xác nhận business metric và dữ liệu đúng.
-- Chuyển hết caller theo kế hoạch.
-- Giữ rollback window đủ dài.
-- Loại bỏ flag/adapter cũ khi đã an toàn.
-- Cập nhật tài liệu và ownership của mô hình mới.
+- Confirm business metrics and data correctness.
+- Migrate remaining callers according to plan.
+- Keep the rollback window long enough.
+- Remove old flags/adapters once safe.
+- Update documentation and ownership of the new model.
 
-### Rollback code không tự rollback dữ liệu
+### Code Rollback Does Not Automatically Roll Back Data
 
-Nếu code mới đã ghi representation mới hoặc phát event mới, quay lại binary cũ có thể không đọc được dữ liệu đó. Vì vậy:
+If new code has written new representations or emitted new events, reverting to the old binary may fail to read that data. Therefore:
 
-- Giữ schema tương thích trong thời gian chuyển tiếp.
-- Không ghi format mới mà code cũ không hiểu trước khi rollout hoàn tất.
-- Có forward-fix hoặc data repair plan.
-- Xác định rõ điều kiện rollback ứng dụng và điều kiện rollback dữ liệu.
-- Không xóa dữ liệu cũ trước khi hết rollback window.
+- Keep schemas compatible during transition.
+- Do not write a new format that old code cannot understand before rollout completes.
+- Have a forward-fix or data repair plan.
+- Define clear conditions for application rollback and data rollback.
+- Do not delete old data before the rollback window ends.
 
-## 18. Những sai lầm thường gặp
+## 18. Common Pitfalls
 
-- **Rewrite toàn bộ module cùng lúc:** phạm vi lớn, khó biết thay đổi nào gây regression.
-- **Tạo Value Object mà không có semantics:** chỉ bọc BigDecimal/String nhưng không thêm validation, equality hoặc hành vi có ích.
-- **Trích xuất quá nhiều class nhỏ:** làm mô hình khó theo dõi mà không thể hiện quy tắc nghiệp vụ.
-- **Không viết characterization test:** refactor có thể vô tình đổi rounding, error hoặc side effect.
-- **Đóng băng bug legacy thành specification:** giữ nguyên kết quả sai mà không có quyết định nghiệp vụ.
-- **Đưa mọi validation vào Value Object:** quy tắc liên quan nhiều entity hoặc authorization bị đặt sai chỗ.
-- **Để domain gọi repository/HTTP:** domain model bị gắn với infrastructure.
-- **Giữ logic ở cả service cũ và aggregate mới:** hai nguồn quyết định có thể lệch nhau.
-- **Lưu đồng thời primitive và Value Object như hai nguồn sự thật:** dữ liệu có thể không đồng bộ.
-- **Chuyển tất cả caller trong một đợt:** khó rollback và khó xác định phạm vi lỗi.
-- **Dual-write không có transaction hoặc reconciliation:** representation cũ/mới có thể lệch.
-- **Backfill không idempotent:** chạy lại tạo bản ghi trùng hoặc ghi đè dữ liệu mới.
-- **Shadow mode vẫn cho phép side effect:** hai implementation có thể cùng thu tiền hoặc giữ hàng.
-- **Feature flag không có ngày loại bỏ:** hệ thống duy trì hai đường code vô thời hạn.
-- **Rollback binary nhưng không xét schema/event:** phiên bản cũ có thể không đọc được dữ liệu mới.
-- **Không đo caller còn dùng API cũ:** adapter không bao giờ được xóa.
+- **Rewriting an entire module at once:** large scope, hard to tell which change caused a regression.
+- **Creating Value Objects without semantics:** merely wrapping `BigDecimal`/`String` without adding validation, equality, or useful behavior.
+- **Extracting too many tiny classes:** makes the model hard to follow without expressing business rules.
+- **Skipping characterization tests:** refactoring may accidentally alter rounding, errors, or side effects.
+- **Freezing legacy bugs as specifications:** keeping wrong outcomes without a business decision.
+- **Putting every validation into Value Objects:** rules spanning multiple entities or authorization get misplaced.
+- **Letting domain call repositories/HTTP:** the domain model becomes coupled to infrastructure.
+- **Keeping logic in both old services and new aggregates:** two decision sources can drift apart.
+- **Storing primitives and Value Objects simultaneously as two sources of truth:** data can get out of sync.
+- **Migrating all callers in one batch:** hard to roll back and hard to isolate failure scope.
+- **Dual writes without transactions or reconciliation:** old/new representations can diverge.
+- **Non-idempotent backfill:** re-running creates duplicate records or overwrites new data.
+- **Shadow mode still allowing side effects:** two implementations may both charge payment or reserve stock.
+- **Feature flags without removal dates:** the system maintains two code paths indefinitely.
+- **Rolling back binaries without considering schemas/events:** old versions may fail to read new data.
+- **Not measuring callers still using old APIs:** adapters never get removed.
 
-## 19. Quy trình trích xuất Value Object và behavior
+## 19. Process for Extracting Value Objects and Behavior
 
-Với một khái niệm legacy, có thể thực hiện theo thứ tự:
+For a legacy concept, proceed in order:
 
-1. **Chọn phạm vi:** xác định use case, caller và dữ liệu liên quan.
-2. **Hiểu ngôn ngữ:** hỏi chuyên gia nghiệp vụ tên, ý nghĩa, đơn vị và quy tắc.
-3. **Ghi nhận behavior:** viết characterization test và specification test cho quy tắc đã xác nhận.
-4. **Tìm primitive obsession:** xác định kiểu nguyên thủy nào đang đại diện cho khái niệm có semantics.
-5. **Tạo Value Object:** constructor/factory bảo vệ invariant nội tại, equality theo giá trị và immutable.
-6. **Giữ seam tương thích:** chuyển primitive ở adapter, không để hai implementation nghiệp vụ.
-7. **Chuyển field và caller:** từng nhóm, có test và theo dõi usage.
-8. **Tìm invariant cấp Entity/Aggregate:** chuyển quy tắc trạng thái và quan hệ vào hành vi miền.
-9. **Giữ orchestration ở Application Service:** transaction, authorization và repository nằm đúng boundary.
-10. **Cô lập legacy:** dùng mapper/ACL để chuyển representation và lỗi dữ liệu.
-11. **Di chuyển dữ liệu:** expand, backfill, verify, move callers rồi contract.
-12. **Rollout có kiểm soát:** feature flag/cohort, metrics, shadow thuần và rollback plan.
-13. **Dọn compatibility:** xóa adapter, field và đường code cũ khi không còn caller.
-14. **Đánh giá lại:** xác nhận mô hình mới làm ngôn ngữ và invariant rõ hơn.
+1. **Choose scope:** identify the use case, callers, and related data.
+2. **Understand language:** ask domain experts for names, meanings, units, and rules.
+3. **Capture behavior:** write characterization tests and specification tests for confirmed rules.
+4. **Find primitive obsession:** identify which primitives represent concepts with semantics.
+5. **Create Value Objects:** constructors/factories protect intrinsic invariants, value equality, and immutability.
+6. **Keep compatibility seams:** convert primitives in adapters without duplicating business implementations.
+7. **Migrate fields and callers:** in batches, with tests and usage monitoring.
+8. **Find Entity/Aggregate-level invariants:** move state and relationship rules into domain behavior.
+9. **Keep orchestration in Application Services:** transactions, authorization, and repositories stay at the right boundary.
+10. **Isolate legacy:** use mappers/ACL to translate representations and data errors.
+11. **Migrate data:** expand, backfill, verify, move callers, then contract.
+12. **Controlled rollout:** feature flags/cohorts, metrics, pure shadowing, and rollback plan.
+13. **Clean up compatibility:** remove adapters, fields, and old code paths when no callers remain.
+14. **Re-evaluate:** confirm the new model makes language and invariants clearer.
 
-## Checklist rà soát
+## Review Checklist
 
-- [ ] Đã chọn một seam nhỏ, hiểu caller và tác động trong phạm vi.
-- [ ] Có characterization test cho behavior legacy quan trọng.
-- [ ] Quy tắc nghiệp vụ mới đã được xác nhận với chuyên gia.
-- [ ] Value Object biểu diễn một khái niệm có semantics rõ.
-- [ ] Value Object bất biến, có validation và equality theo giá trị.
-- [ ] Đơn vị đo, currency, precision và rounding được xác định.
-- [ ] Không tạo class wrapper không có giá trị mô hình hóa.
-- [ ] Invariant nội tại thuộc Value Object; invariant trạng thái thuộc Entity/Aggregate.
-- [ ] Application Service tiếp tục điều phối use case và transaction.
-- [ ] Compatibility adapter chỉ chuyển đổi, không nhân đôi business logic.
-- [ ] Không có hai field/implementation cùng là nguồn sự thật.
-- [ ] Legacy model được cô lập qua mapper hoặc Anti-Corruption Layer.
-- [ ] Data backfill có checkpoint, idempotency và reconciliation.
-- [ ] Không dual-write qua nhiều resource mà thiếu cơ chế bảo đảm.
-- [ ] Caller được chuyển theo từng đợt và usage cũ được theo dõi.
-- [ ] Shadow mode không tạo side effect hai lần.
-- [ ] Rollout có metrics, feature flag và rollback plan.
-- [ ] Schema/event mới vẫn tương thích với phiên bản đang chạy trong giai đoạn chuyển tiếp.
-- [ ] Compatibility code có tiêu chí và thời điểm loại bỏ.
+- [ ] Selected a small seam, understanding callers and impact within scope.
+- [ ] Characterization tests exist for key legacy behaviors.
+- [ ] New business rules are confirmed with domain experts.
+- [ ] Value Objects represent concepts with clear semantics.
+- [ ] Value Objects are immutable, validated, and use value-based equality.
+- [ ] Units of measure, currency, precision, and rounding are defined.
+- [ ] No wrapper classes created without modeling value.
+- [ ] Intrinsic invariants live in Value Objects; state invariants live in Entities/Aggregates.
+- [ ] Application Services continue orchestrating use cases and transactions.
+- [ ] Compatibility adapters only translate, without duplicating business logic.
+- [ ] No two fields/implementations serve simultaneously as sources of truth.
+- [ ] Legacy models are isolated behind mappers or an Anti-Corruption Layer.
+- [ ] Data backfill has checkpoints, idempotency, and reconciliation.
+- [ ] No dual writes across resources without safety guarantees.
+- [ ] Callers migrate in waves and old usage is tracked.
+- [ ] Shadow mode does not trigger side effects twice.
+- [ ] Rollout has metrics, feature flags, and a rollback plan.
+- [ ] New schemas/events remain compatible with running versions during transition.
+- [ ] Compatibility code has removal criteria and timelines.
 
-## Kết luận
+## Conclusion
 
-Trích xuất Value Object và hành vi miền là một quá trình cải thiện mô hình theo từng bước. Hãy bắt đầu bằng việc hiểu một luồng nghiệp vụ nhỏ và ghi nhận behavior hiện tại bằng test. Sau đó tạo Value Object có semantics, validation và equality rõ ràng; chuyển caller qua adapter; đưa invariant và hành vi trạng thái về Entity/Aggregate; giữ transaction và orchestration ở Application Service. Khi dữ liệu hoặc API phải thay đổi, dùng expand-and-contract, backfill có thể chạy lại, rollout theo nhóm và quan sát kết quả. Cách làm này giúp mô hình DDD hình thành từ hệ thống đang hoạt động, giảm rủi ro rewrite và cho phép đội kiểm chứng từng thay đổi trước khi loại bỏ legacy path.
+Extracting Value Objects and domain behavior is a process of improving the model step by step. Start by understanding a small business flow and capturing current behavior with tests. Then build Value Objects with clear semantics, validation, and equality; migrate callers through adapters; move invariants and state behavior into Entities/Aggregates; and keep transactions and orchestration in Application Services. When data or APIs must change, use expand-and-contract, re-runnable backfills, phased rollouts, and outcome observability. This lets the DDD model emerge from a running system, reduces rewrite risk, and allows the team to verify each change before retiring legacy paths.

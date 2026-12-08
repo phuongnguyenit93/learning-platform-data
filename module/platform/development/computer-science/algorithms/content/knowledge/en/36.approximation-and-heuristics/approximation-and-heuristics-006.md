@@ -1,143 +1,143 @@
-# Co giãn giá trị cho lược đồ xấp xỉ bài toán ba lô
+# Value Scaling for Knapsack Approximation Schemes
 
-**Co giãn giá trị** (*value scaling*, *profit scaling*) là một kỹ thuật quan trọng để thiết kế **lược đồ xấp xỉ thời gian đa thức đầy đủ** (*Fully Polynomial-Time Approximation Scheme — FPTAS*) cho **bài toán ba lô 0/1** (*0/1 Knapsack*). Ý tưởng là **giữ nguyên trọng lượng và sức chứa**, nhưng thay các giá trị lợi ích lớn bằng những giá trị nguyên nhỏ hơn sau khi **chia cho một hệ số K rồi lấy phần nguyên xuống**. Nhờ vậy, thay vì quy hoạch động theo tổng lợi ích rất lớn, ta làm quy hoạch động trên miền lợi ích đã co giãn, được chặn bởi đa thức theo số vật phẩm n và \(1/\varepsilon\).
+**Value scaling** (*profit scaling*) is a key technique for designing a **Fully Polynomial-Time Approximation Scheme (FPTAS)** for the **0/1 Knapsack** problem. The idea is to **keep item weights and capacity unchanged**, while replacing large profit values with smaller integers obtained by **dividing by a scaling factor K and taking the floor**. Instead of running dynamic programming over huge profit totals, we run dynamic programming over scaled profits, bounded polynomially in the number of items n and \(1/\varepsilon\).
 
-Đây không chỉ là một thủ thuật giảm RAM: một FPTAS cần đồng thời thỏa mãn hai yêu cầu:
+This is not merely a RAM-saving trick: an FPTAS must simultaneously satisfy two requirements:
 
-1. **Tính khả thi:** nghiệm trả về không vượt sức chứa W.
-2. **Bảo đảm xấp xỉ:** với mọi \(\varepsilon\in(0,1]\), nếu OPT là giá trị tối ưu và ALG là giá trị của nghiệm trả về, thì:
+1. **Feasibility:** the returned solution does not exceed capacity W.
+2. **Approximation guarantee:** for every \(\varepsilon\in(0,1]\), if OPT is the optimal value and ALG is the returned solution's value, then:
 
 \[
 \boxed{(1-\varepsilon)\,OPT\le ALG\le OPT.}
 \]
 
-Ngoài ra, thời gian chạy phải **đa thức theo độ dài đầu vào và \(1/\varepsilon\)**. Đó là điểm phân biệt FPTAS với một thuật toán gần đúng không có bảo đảm hoặc một thuật toán giả đa thức phụ thuộc trực tiếp vào giá trị số của các lợi ích.
+In addition, the running time must be **polynomial in the input length and \(1/\varepsilon\)**. That distinguishes an FPTAS from unguaranteed heuristics or pseudopolynomial algorithms that depend directly on the numerical magnitude of the profits.
 
-Bài học này trình bày đúng phạm vi **bài toán ba lô 0/1 với trọng lượng và giá trị không âm**, chứng minh bảo đảm \(1-\varepsilon\), giải thích cách chọn hệ số K dựa trên **giá trị vật phẩm khả thi lớn nhất**, cài **DP theo tổng lợi ích đã co giãn**, kiểm soát trường hợp làm tròn về 0, các bẫy về số thực và tràn số, rồi xây dựng chương trình **Java 17+ chạy độc lập** dùng số học phân số chính xác bằng `BigInteger`. Các ví dụ được đối chiếu với nghiệm tối ưu tính bằng vét cạn ở dữ liệu nhỏ, cùng bộ kiểm chứng nhiều trường hợp có hạt giống ngẫu nhiên cố định.
+This lesson stays strictly within **0/1 Knapsack with nonnegative weights and values**, proves the \(1-\varepsilon\) guarantee, explains choosing K from the **largest feasible single-item value**, implements **DP over scaled profit sums**, handles items rounded down to 0, floating-point pitfalls, and integer overflow, and builds a **standalone Java 17+ program** using exact rational arithmetic with `BigInteger`. Examples are cross-checked against exact brute-force optima on small inputs, along with a verification suite using a fixed random seed.
 
-## 1. Nhắc lại bài toán ba lô 0/1
+## 1. Review of the 0/1 Knapsack Problem
 
-Cho n vật phẩm, vật phẩm i có:
+Given n items, where item i has:
 
-- **Trọng lượng** \(w_i\ge0\).
-- **Giá trị/lợi ích** \(v_i\ge0\).
-- **Sức chứa ba lô** \(W\ge0\).
+- **Weight** \(w_i\ge0\).
+- **Value/profit** \(v_i\ge0\).
+- **Knapsack capacity** \(W\ge0\).
 
-Mỗi vật phẩm được **chọn tối đa một lần**. Ta cần chọn một tập chỉ số \(S\subseteq\{0,\ldots,n-1\}\) sao cho:
+Each item may be **chosen at most once**. We want to choose an index subset \(S\subseteq\{0,\ldots,n-1\}\) such that:
 
 \[
 \sum_{i\in S}w_i\le W
 \]
 
-và tối đa hóa:
+and maximize:
 
 \[
 \boxed{V(S)=\sum_{i\in S}v_i.}
 \]
 
-Giá trị tối ưu:
+Optimal value:
 
 \[
 \boxed{OPT=\max_{\sum_{i\in S}w_i\le W}\sum_{i\in S}v_i.}
 \]
 
-Đây là bài toán **tối ưu**, không phải bài toán quyết định “có tập con tổng bằng S hay không”. Mọi nghiệm hợp lệ đều có giá trị \(\le OPT\).
+This is an **optimization** problem, not the subset-sum decision problem “does a subset sum to S”. Every valid solution has value \(\le OPT\).
 
-### Phân biệt 0/1, unbounded và fractional knapsack
+### Distinguishing 0/1, Unbounded, and Fractional Knapsack
 
-| Biến thể | Được lấy một vật phẩm bao nhiêu lần? | Có thể lấy một phần vật phẩm? | Ghi chú |
+| Variant | Copies per Item Allowed? | Fractional Items Allowed? | Notes |
 |---|---|---|---|
-| **0/1 Knapsack** | 0 hoặc 1 | Không | Đối tượng chính của bài |
-| **Unbounded Knapsack** | Nhiều lần | Không | Công thức trạng thái khác; không áp dụng nguyên xi chứng minh |
-| **Fractional Knapsack** | Có thể lấy một phần | Có | Có thuật toán tham lam theo tỉ số giá trị/trọng lượng trong giả thiết chuẩn |
+| **0/1 Knapsack** | 0 or 1 | No | Main focus of this lesson |
+| **Unbounded Knapsack** | Multiple times | No | Different state transition; proof does not transfer verbatim |
+| **Fractional Knapsack** | Fractions allowed | Yes | Greedy by value/weight ratio is exact under standard assumptions |
 
-Nếu lấy nhầm thuật toán cho **fractional** rồi áp dụng cho **0/1**, nghiệm có thể yêu cầu lấy “0,4 vật phẩm”, trái yêu cầu nguyên vẹn của bài.
+Applying the **fractional** algorithm to **0/1** by mistake could ask to take “0.4 of an item”, violating the indivisibility requirement.
 
-## 2. Vì sao bài toán cần xấp xỉ?
+## 2. Why Does This Problem Need Approximation?
 
-Ba lô 0/1 có một thuật toán quy hoạch động kinh điển theo **sức chứa** W:
-
-\[
-dpWeight[c]=\text{giá trị lớn nhất đạt được với tổng trọng lượng không vượt }c.
-\]
-
-Thời gian với ma trận đặc là \(O(nW)\), bộ nhớ có thể \(O(W)\).
-
-Một cách khác là **DP theo tổng giá trị**. Đặt:
+0/1 Knapsack has a classic dynamic programming algorithm indexed by **capacity** W:
 
 \[
-dpValue[p]=\text{trọng lượng nhỏ nhất để đạt đúng tổng lợi ích }p.
+dpWeight[c]=\text{maximum value achievable with total weight at most }c.
 \]
 
-Nếu \(V=\sum_i v_i\), thuật toán cần xét p từ 0 tới V:
+With dense transitions, time is \(O(nW)\) and space can be \(O(W)\).
+
+Another approach is **DP by total value**. Define:
 
 \[
-\boxed{\text{Thời gian }O(nV),\quad\text{bộ nhớ }O(V).}
+dpValue[p]=\text{minimum weight required to achieve exact total profit }p.
 \]
 
-Cả hai cách có thể **rất nhanh khi tham số số học nhỏ**, nhưng W hoặc V chỉ cần khoảng \(\Theta(\log W)\), \(\Theta(\log V)\) bit để được mã hóa bằng nhị phân. Nếu W hay V lớn, tạo mảng tỉ lệ với giá trị đó trở nên không thực tế.
+If \(V=\sum_i v_i\), the algorithm iterates p from 0 to V:
 
-**Ví dụ:** một vật phẩm có giá trị \(10^{12}\) chỉ cần khoảng 40 bit để lưu giá trị, nhưng mảng DP theo lợi ích \(0,\ldots,10^{12}\) cần hơn một nghìn tỷ trạng thái. Thuật toán **O(nV)** là **giả đa thức**, không phải đa thức theo số bit của V.
+\[
+\boxed{\text{Time }O(nV),\quad\text{Space }O(V).}
+\]
 
-Giải pháp FPTAS: thay \(v_i\) bằng \(v_i'\) nhỏ hơn sao cho tổng các \(v_i'\) chỉ khoảng \(O(n^2/\varepsilon)\), đồng thời chứng minh phần giá trị thật mất đi không quá \(\varepsilon OPT\).
+Both methods can be **very fast when numerical parameters are small**, yet W or V needs only \(\Theta(\log W)\) or \(\Theta(\log V)\) bits in binary encoding. When W or V is huge, allocating arrays proportional to those numbers becomes impractical.
 
-## 3. Định nghĩa FPTAS
+**Example:** an item of value \(10^{12}\) needs only about 40 bits to store, yet a profit DP array over \(0,\ldots,10^{12}\) would require over a trillion states. The **O(nV)** algorithm is **pseudopolynomial**, not polynomial in the bit length of V.
 
-Với bài toán **tối đa hóa**, một thuật toán có tham số \(\varepsilon\in(0,1]\) là một **FPTAS** nếu:
+FPTAS solution: replace \(v_i\) by smaller \(v_i'\) whose sum is only \(O(n^2/\varepsilon)\), while proving the true value lost is at most \(\varepsilon OPT\).
 
-- Với mọi input hợp lệ, luôn trả một nghiệm **khả thi**.
-- Giá trị nghiệm ALG thỏa:
+## 3. Definition of an FPTAS
+
+For a **maximization** problem, an algorithm parameterized by \(\varepsilon\in(0,1]\) is an **FPTAS** if:
+
+- For every valid input, it always returns a **feasible** solution.
+- The returned value ALG satisfies:
 
 \[
 \boxed{ALG\ge(1-\varepsilon)OPT.}
 \]
 
-- Thời gian là đa thức theo **kích thước mã hóa của input** và theo **\(1/\varepsilon\)**.
+- Running time is polynomial in **the encoded input size** and **\(1/\varepsilon\)**.
 
-### So sánh các lớp thuật toán
+### Comparing Algorithm Classes
 
-**Heuristic:** quy tắc kinh nghiệm có thể cho lời giải tốt, nhưng nếu không có chứng minh thì **không được tự nhận bảo đảm tỉ lệ**.
+**Heuristic:** a rule of thumb that may give good solutions, yet without proof **cannot claim a ratio guarantee**.
 
-**Constant-factor approximation:** cho tỉ lệ cố định, chẳng hạn ≥1/2 OPT, độc lập với một tham số tùy ý.
+**Constant-factor approximation:** achieves a fixed fraction, such as ≥1/2 OPT, independent of an arbitrary parameter.
 
-**PTAS:** với mỗi \(\varepsilon>0\) cố định, chạy đa thức theo input, nhưng bậc của đa thức có thể phụ thuộc \(1/\varepsilon\). Ví dụ về mặt hình thức, thời gian \(n^{1/\varepsilon}\) là đa thức theo n khi \(\varepsilon\) cố định, nhưng **không đa thức theo \(1/\varepsilon\)**.
+**PTAS:** for each fixed \(\varepsilon>0\), runs in time polynomial in input size, though the polynomial's degree may depend on \(1/\varepsilon\). Formally, \(n^{1/\varepsilon}\) is polynomial in n for fixed \(\varepsilon\), yet **not polynomial in \(1/\varepsilon\)**.
 
-**FPTAS:** thêm điều kiện chạy đa thức theo \(1/\varepsilon\), ví dụ \(O(n^3/\varepsilon)\) phép toán số học với cỡ số trung gian được kiểm soát đa thức.
+**FPTAS:** additionally runs in time polynomial in \(1/\varepsilon\), e.g., \(O(n^3/\varepsilon)\) arithmetic operations with polynomially bounded intermediate numbers.
 
-Điểm quan trọng: \(\varepsilon\) càng nhỏ thì chất lượng bảo đảm càng sát OPT, nhưng **thời gian và bộ nhớ có thể tăng mạnh**. Không nên đọc “FPTAS” thành “cực nhanh với mọi độ chính xác”.
+Key point: smaller \(\varepsilon\) brings the guarantee closer to OPT, yet **time and memory can grow sharply**. Do not read “FPTAS” as “blazingly fast at any precision”.
 
-## 4. Nền tảng: DP theo giá trị thật
+## 4. Foundation: DP by True Value
 
-Trước khi co giãn, xét trạng thái:
+Before scaling, consider states:
 
 \[
-D_i[p]=\text{trọng lượng nhỏ nhất để chọn từ i vật phẩm đầu và đạt đúng giá trị }p.
+D_i[p]=\text{minimum weight to pick from the first i items with exact value }p.
 \]
 
-Quy ước:
+Conventions:
 
 - \(D_0[0]=0\).
-- \(D_0[p>0]=+\infty\), nghĩa là chưa thể đạt p.
-- Với vật phẩm i có \((w_i,v_i)\):
+- \(D_0[p>0]=+\infty\), meaning p is not yet reachable.
+- For item i with \((w_i,v_i)\):
 
 \[
 \boxed{D_{i+1}[p]=
 \min\left(D_i[p],\,D_i[p-v_i]+w_i\right)}
 \]
 
-nếu \(p\ge v_i\); nếu p nhỏ hơn \(v_i\), chỉ có nhánh không chọn.
+if \(p\ge v_i\); when p is smaller than \(v_i\), only the skip branch applies.
 
-Kết quả là p lớn nhất có \(D_n[p]\le W\).
+The answer is the largest p with \(D_n[p]\le W\).
 
-### Diễn giải trạng thái
+### Interpreting the State
 
-Ở cùng một tổng lợi ích p, một nghiệm có trọng lượng 5 luôn **không kém** một nghiệm khác trọng lượng 7, vì nó để lại nhiều chỗ hơn cho các vật phẩm tiếp theo. Do đó chỉ cần giữ **trọng lượng nhỏ nhất** cho mỗi p.
+At the same total profit p, a solution of weight 5 is always **at least as good as** one of weight 7, because it leaves more room for subsequent items. Hence we only need to store the **minimum weight** for each p.
 
-Đây là lý do DP theo lợi ích là một kỹ thuật tự nhiên để tối ưu giá trị: nó giữ đúng thông tin cần thiết để kiểm điều kiện trọng lượng sau này.
+This makes profit-indexed DP a natural way to maximize value: it retains exactly the information needed to check the weight constraint later.
 
-### Tối ưu bộ nhớ xuống một chiều
+### Optimizing Space to One Dimension
 
-Có thể dùng một mảng D[p] và cập nhật **p từ lớn xuống nhỏ** để mỗi vật phẩm chỉ được dùng một lần:
+One can use a 1D array `D[p]` and update **p from high to low** so each item is used at most once:
 
 ~~~text
 D[0]=0
@@ -148,109 +148,109 @@ for each item (weight w, value v):
         D[p] = min(D[p], D[p-v] + w)
 ~~~
 
-Nếu duyệt p tăng dần, một trạng thái vừa tạo từ vật phẩm hiện tại có thể được dùng tiếp trong cùng lượt, vô tình biến bài toán 0/1 thành bài cho dùng vật phẩm lặp lại.
+If p were iterated ascending, a state just updated from the current item could be reused in the same pass, inadvertently turning 0/1 into unbounded knapsack.
 
-**Hạn chế:** miền p có độ dài \(V=\sum v_i\), có thể rất lớn dù input nhị phân ngắn. Co giãn giá trị giải quyết chính vấn đề này.
+**Limitation:** the range of p has length \(V=\sum v_i\), which can be huge even for short binary inputs. Value scaling directly resolves this.
 
-## 5. Chuẩn bị: lọc vật phẩm không cần thiết
+## 5. Preparation: Filtering Unnecessary Items
 
-Trước khi co giãn, giả sử ta có các **trọng lượng và giá trị không âm**.
+Before scaling, assume **nonnegative weights and values**.
 
-Có thể bỏ:
+We can discard:
 
-1. Vật phẩm có \(w_i>W\): không thể nằm trong bất kỳ nghiệm khả thi nào vì trọng lượng các vật phẩm khác đều không âm.
-2. Vật phẩm có \(v_i=0\): không làm tăng mục tiêu, nên bỏ đi không làm giảm giá trị tối ưu. Điều này đúng cả khi trọng lượng bằng 0.
+1. Items with \(w_i>W\): they can never belong to any feasible solution because all other item weights are nonnegative.
+2. Items with \(v_i=0\): they never increase the objective, so dropping them never lowers OPT. This holds even if their weight is 0.
 
-Gọi **m** là số vật phẩm **còn lại**. Khi ấy mỗi vật phẩm được giữ có:
+Let **m** be the number of **remaining** items. Each retained item satisfies:
 
 \[
 0\le w_i\le W,\qquad v_i>0.
 \]
 
-Nếu m=0 thì không có vật phẩm lợi ích dương nào khả thi. Tập rỗng có giá trị 0 và là nghiệm tối ưu, nên trả **0** ngay.
+If m=0, no positive-value item is feasible. The empty set has value 0 and is optimal, so return **0** immediately.
 
-### Vì sao lọc trước lại quan trọng cho chứng minh?
+### Why Is Pre-Filtering Essential to the Proof?
 
-Ta đặt:
+Define:
 
 \[
 \boxed{P=\max_{1\le i\le m}v_i.}
 \]
 
-Vì từng vật phẩm giữ lại đều **tự nó vừa ba lô**, nên có ít nhất một nghiệm khả thi là **chọn riêng vật phẩm có giá trị P**. Do đó:
+Because every retained item **fits in the knapsack on its own**, at least one feasible solution is **picking the item of value P alone**. Hence:
 
 \[
 \boxed{0<P\le OPT.}
 \]
 
-Bất đẳng thức \(P\le OPT\) là cầu nối quan trọng để chuyển một cận lỗi dựa trên P thành cận lỗi dựa trên OPT.
+The inequality \(P\le OPT\) is the bridge that converts an error bound in terms of P into one in terms of OPT.
 
-**Sai lầm nguy hiểm:** nếu chọn P là giá trị của **một vật phẩm quá nặng và không thể chọn**, có thể xảy ra P≫OPT; khi ấy cận \(\varepsilon P\) không còn bảo đảm nhỏ hơn \(\varepsilon OPT\). Vì vậy trong cách chọn K của bài, **P phải lấy trên các vật phẩm khả thi riêng lẻ**.
+**Dangerous mistake:** setting P to the value of **an overweight item that cannot be picked** can yield P≫OPT; then the bound \(\varepsilon P\) is no longer guaranteed smaller than \(\varepsilon OPT\). Hence in this scaling choice, **P must be taken over individually feasible items**.
 
-## 6. Chọn hệ số co giãn K
+## 6. Choosing the Scaling Factor K
 
-Với m>0 và \(\varepsilon\in(0,1]\), đặt:
+For m>0 and \(\varepsilon\in(0,1]\), set:
 
 \[
 \boxed{K=\frac{\varepsilon P}{m}.}
 \]
 
-Định nghĩa **giá trị sau co giãn**:
+Define the **scaled values**:
 
 \[
 \boxed{q_i=\left\lfloor\frac{v_i}{K}\right\rfloor.}
 \]
 
-Mỗi \(q_i\) là số nguyên không âm. Ta giải một bài toán ba lô 0/1 **mới** có:
+Each \(q_i\) is a nonnegative integer. We solve a **new** 0/1 knapsack problem with:
 
-- **Trọng lượng giữ nguyên** \(w_i\).
-- **Lợi ích dùng cho DP** là \(q_i\).
+- **Original weights** \(w_i\).
+- **DP profits** \(q_i\).
 
-Sau khi tìm một tập con có tổng q lớn nhất dưới ràng buộc trọng lượng, ta **đánh giá kết quả bằng tổng giá trị thật \(\sum v_i\)** của các vật phẩm đã chọn, chứ không coi tổng q là giá trị tiền/lợi ích gốc.
+After finding a weight-feasible subset maximizing total q, we **evaluate the solution using the true value sum \(\sum v_i\)** of the chosen items, not treating the sum of q as the original profit.
 
-### Phân biệt q_i và v_i
+### Distinguishing q_i and v_i
 
-Ví dụ nếu K=2, giá trị gốc 17 sẽ thành:
+For example, if K=2, an original value of 17 becomes:
 
 \[
 q_i=\lfloor17/2\rfloor=8.
 \]
 
-Nếu K=3, giá trị gốc 17 thành:
+If K=3, an original value of 17 becomes:
 
 \[
 q_i=\lfloor17/3\rfloor=5.
 \]
 
-Con số q chỉ là **điểm lợi ích đã chuẩn hóa** để DP; nó không còn cùng đơn vị với v.
+The number q is only a **normalized profit score** for DP; it no longer has the same units as v.
 
-### Vì sao dùng floor, không làm tròn gần nhất?
+### Why Floor Instead of Nearest-Integer Rounding?
 
-Với floor:
+With floor:
 
 \[
 \boxed{Kq_i\le v_i<K(q_i+1).}
 \]
 
-Hay:
+Or:
 
 \[
 \boxed{v_i-K<v_i^\text{scaled}\cdot K\le v_i}
 \]
 
-với \(v_i^\text{scaled}=q_i\). Như vậy lỗi giảm của mỗi vật phẩm là **nhỏ hơn K**, dễ cộng dồn để chứng minh mất mát tối đa mK.
+where \(v_i^\text{scaled}=q_i\). Thus the downward rounding loss per item is **strictly less than K**, easily summing to a total loss under mK.
 
-Nếu thay floor bằng round hoặc ceil mà không thay lập luận, các bất đẳng thức dùng trong chứng minh có thể không còn đúng. Một FPTAS phải gắn **quy tắc làm tròn** với **chứng minh bảo đảm**.
+Swapping floor for round or ceil without adjusting the argument can break the inequalities in the proof. An FPTAS must pair its **rounding rule** with its **guarantee proof**.
 
-## 7. Co giãn làm tổng lợi ích DP nhỏ đi thế nào?
+## 7. How Scaling Shrinks Total DP Profit
 
-Với mỗi vật phẩm giữ lại:
+For every retained item:
 
 \[
 v_i\le P.
 \]
 
-Do đó:
+Therefore:
 
 \[
 q_i=\left\lfloor\frac{v_i}{K}\right\rfloor
@@ -258,72 +258,72 @@ q_i=\left\lfloor\frac{v_i}{K}\right\rfloor
 =\frac{m}{\varepsilon}.
 \]
 
-Tổng giá trị đã co giãn:
+Total scaled value:
 
 \[
 Q=\sum_{i=1}^{m}q_i.
 \]
 
-Suy ra:
+Thus:
 
 \[
 \boxed{Q\le\frac{m^2}{\varepsilon}.}
 \]
 
-Đây là ý tưởng trung tâm của FPTAS: **Q không phụ thuộc trực tiếp vào độ lớn của các v_i**, mà bị chặn bởi m và \(1/\varepsilon\).
+This is the core idea of the FPTAS: **Q does not depend directly on the magnitude of the v_i**, and is bounded by m and \(1/\varepsilon\).
 
-Nếu chạy DP theo tổng q:
+Running DP over total q takes:
 
 \[
 \boxed{T=O(mQ)=O(m^3/\varepsilon)}
 \]
 
-và dùng mảng một chiều:
+and using a 1D array takes:
 
 \[
 \boxed{M=O(Q)=O(m^2/\varepsilon).}
 \]
 
-Cận này chưa tính chi phí bit của phép toán số lớn, nhưng với cách tính số nguyên đa độ chính xác hợp lý thì tổng thể vẫn đa thức theo kích thước input và \(1/\varepsilon\).
+This bound counts arithmetic operations rather than big-integer bit costs, yet with proper multi-precision integer arithmetic total bit complexity remains polynomial in input size and \(1/\varepsilon\).
 
-### Ví dụ về số lượng trạng thái
+### Example of State Count
 
-Nếu m=100 và \(\varepsilon=0.1\), cận tổng quát là:
+If m=100 and \(\varepsilon=0.1\), the general bound is:
 
 \[
 Q\le100^2/0.1=100\,000.
 \]
 
-Nếu các giá trị gốc là cỡ \(10^{12}\) hoặc \(10^{15}\), **cận trên Q này không vì thế tăng lên \(10^{15}\)**. Giá trị thật chỉ ảnh hưởng chi phí số học, còn **số trạng thái DP** được khống chế bởi m và ε.
+Even if original values are around \(10^{12}\) or \(10^{15}\), **this upper bound on Q does not grow to \(10^{15}\)**. Large true values only affect arithmetic cost, while the **number of DP states** is controlled by m and ε.
 
-Cần hiểu đây là **cận trên**, không phải dự báo rằng mọi input sẽ dùng đúng 100.000 trạng thái; Q thật có thể nhỏ hơn nhiều.
+Treat this as an **upper bound**, not a prediction that every input uses 100,000 states; actual Q may be much smaller.
 
-## 8. DP theo lợi ích đã co giãn
+## 8. DP over Scaled Profits
 
-Gọi:
+Let:
 
 \[
-D[s]=\text{trọng lượng nhỏ nhất của một tập con có tổng lợi ích co giãn đúng }s.
+D[s]=\text{minimum weight of a subset with scaled profit sum exactly }s.
 \]
 
-Khởi tạo:
+Initialize:
 
 \[
 D[0]=0,\qquad D[s>0]=+\infty.
 \]
 
-Với mỗi vật phẩm \((w_i,q_i)\), cập nhật:
+For each item \((w_i,q_i)\), update:
 
 \[
 \boxed{
-D_{\text{mới}}[s]
-=\min\!\left(D_{\text{cũ}}[s],D_{\text{cũ}}[s-q_i]+w_i\right)
+D_{\text{new}}[s]
+=\min\!\left(D_{\text{old}}[s],D_{\text{old}}[s-q_i]+w_i\right)
 }
 \]
 
-khi \(s\ge q_i\).
+for \(s\ge q_i\).
 
-Dùng mảng một chiều, duyệt s **giảm dần**:
+Using a 1D array, iterate s **descending**:
 
 ~~~text
 D[0] = 0
@@ -340,79 +340,79 @@ for item i:
 answerScaled = largest s with D[s] <= W
 ~~~
 
-Ở đây có thể **bỏ qua các trạng thái vượt W** ngay từ đầu, vì trọng lượng đều không âm: thêm vật phẩm sau sẽ không giảm trọng lượng. Điều này vẫn giữ nguyên tính đúng.
+Here we can **skip states exceeding W** immediately, because all weights are nonnegative: adding future items cannot reduce weight. This preserves correctness.
 
-### Trường hợp q_i=0
+### The Case q_i=0
 
-Một vật phẩm có giá trị thật v_i>0 nhưng quá nhỏ so với K có thể trở thành:
+An item with true value v_i>0 that is very small relative to K can scale to:
 
 \[
 q_i=0.
 \]
 
-Trong mã minh họa, các vật phẩm như vậy được **bỏ qua ở pha DP**. Điều này không vi phạm đảm bảo xấp xỉ: mỗi vật phẩm bị giảm chưa tới K giá trị, và chứng minh sai số tổng đã tính cả khả năng này.
+In the demo code, such items are **skipped in the DP phase**. This does not violate the approximation guarantee: each item loses less than K in value, and the total error proof already accounts for this case.
 
-Nếu bạn muốn đạt chất lượng tốt hơn, có thể thiết kế tie-break bổ sung để giữ những vật phẩm q=0 (nhất là trọng lượng 0), nhưng khi đó phải cẩn thận giữ tính đúng của trạng thái và không tăng chi phí ngoài mức phân tích.
+If you want better practical quality, you can add extra tie-breaking to retain q=0 items (especially zero-weight ones), provided you preserve state correctness and stay within the complexity analysis.
 
-Mã demo chọn **quy tắc đơn giản, dễ chứng minh**: bỏ qua vật phẩm q=0. Điều này có thể khiến lời giải xấp xỉ **không đạt OPT ngay cả khi ba lô còn chỗ**, nhưng vẫn thỏa cận \(1-\varepsilon\).
+The demo chooses the **simple, easily proven rule**: skip q=0 items. This can prevent the approximate solution from **reaching OPT even when capacity remains**, while still satisfying the \(1-\varepsilon\) bound.
 
-## 9. Chứng minh bảo đảm xấp xỉ 1−ε
+## 9. Proof of the 1−ε Approximation Guarantee
 
-Đây là phần quan trọng nhất của bài. Ta chỉ xét m>0; trường hợp m=0 đã giải tối ưu bằng tập rỗng.
+This is the most important part of the lesson. Consider m>0; m=0 is already solved optimally by the empty set.
 
-Ký hiệu:
+Notation:
 
-- \(S^\star\) là một tập con tối ưu của các vật phẩm đã lọc.
+- \(S^\star\) is an optimal subset of the filtered items.
 - \(OPT=V(S^\star)=\sum_{i\in S^\star}v_i\).
 - \(q(S)=\sum_{i\in S}q_i\).
-- \(S_A\) là tập con khả thi có **tổng q lớn nhất** do DP theo lợi ích co giãn xác định.
-- \(ALG=V(S_A)\) là **giá trị thật** của nghiệm đó.
+- \(S_A\) is a feasible subset with the **largest sum q** found by scaled-profit DP.
+- \(ALG=V(S_A)\) is the **true value** of that solution.
 
-Từ định nghĩa floor:
+From the definition of floor:
 
 \[
 q_i=\left\lfloor\frac{v_i}{K}\right\rfloor
 \ge\frac{v_i}{K}-1.
 \]
 
-Nhân hai vế với K:
+Multiply both sides by K:
 
 \[
 \boxed{Kq_i\ge v_i-K.}
 \]
 
-Cộng cho các vật phẩm thuộc \(S^\star\):
+Sum over items in \(S^\star\):
 
 \[
 Kq(S^\star)\ge
 \sum_{i\in S^\star}v_i-|S^\star|K.
 \]
 
-Vì \(|S^\star|\le m\):
+Since \(|S^\star|\le m\):
 
 \[
 \boxed{Kq(S^\star)\ge OPT-mK.}
 \]
 
-DP chọn nghiệm có tổng q lớn nhất trong các tập khả thi, nên:
+DP picks a feasible subset maximizing total q, so:
 
 \[
 q(S_A)\ge q(S^\star).
 \]
 
-Mặt khác, do làm tròn xuống:
+On the other hand, due to flooring:
 
 \[
 v_i\ge Kq_i,
 \]
 
-suy ra:
+which implies:
 
 \[
 ALG=V(S_A)\ge Kq(S_A).
 \]
 
-Ghép ba bất đẳng thức:
+Chain the three inequalities:
 
 \[
 ALG\ge Kq(S_A)
@@ -420,60 +420,60 @@ ALG\ge Kq(S_A)
 \ge OPT-mK.
 \]
 
-Thế \(K=\varepsilon P/m\):
+Substitute \(K=\varepsilon P/m\):
 
 \[
 ALG\ge OPT-\varepsilon P.
 \]
 
-Do **P≤OPT**:
+Since **P≤OPT**:
 
 \[
 OPT-\varepsilon P\ge OPT-\varepsilon OPT.
 \]
 
-Vậy:
+Hence:
 
 \[
 \boxed{ALG\ge(1-\varepsilon)OPT.}
 \]
 
-Đồng thời vì \(S_A\) vẫn là tập con thỏa sức chứa, luôn có:
+At the same time, since \(S_A\) satisfies the capacity constraint:
 
 \[
 \boxed{ALG\le OPT.}
 \]
 
-**Kết luận:** thuật toán trả nghiệm khả thi và có bảo đảm xấp xỉ **tối thiểu \(1-\varepsilon\) lần tối ưu**.
+**Conclusion:** the algorithm returns a feasible solution with an approximation guarantee of **at least \(1-\varepsilon\) times the optimum**.
 
-### Chứng minh không yêu cầu các giá trị gần nhau
+### The Proof Does Not Require Values to Be Close Together
 
-Các giá trị \(v_i\) có thể chênh lệch rất lớn. Điều kiện thiết yếu là **P được lấy từ vật phẩm khả thi**, **K chọn đúng**, **floor chính xác**, và DP giải đúng bài tối ưu theo q trên cùng trọng lượng và sức chứa W.
+Values \(v_i\) can vary enormously. What is essential is that **P comes from feasible items**, **K is chosen properly**, **floor is exact**, and DP solves the scaled optimization over q with original weights and capacity W.
 
-### Bảo đảm là cận xấu nhất, không phải giá trị kỳ vọng
+### Worst-Case Deterministic Guarantee, Not Expected Value
 
-Đây là **bảo đảm tất định**, áp dụng cho mọi đầu vào trong mô hình, không dựa vào xác suất. Nếu ε=0.2, ta có ALG≥0.8 OPT, không phải “trung bình trên các lần chạy đạt 80% OPT”.
+This is a **deterministic guarantee**, valid for every input in the model without randomness. If ε=0.2, we get ALG≥0.8 OPT, not “on average across runs it achieves 80% OPT”.
 
-## 10. Ví dụ tính tay: co giãn nhưng vẫn tối ưu
+## 10. Hand-Worked Example: Scaled Yet Still Optimal
 
-Cho:
+Given:
 
-| Vật phẩm | Trọng lượng w | Giá trị v |
+| Item | Weight w | Value v |
 |---|---:|---:|
 | A | 4 | 7 |
 | B | 5 | 8 |
 | C | 6 | 9 |
 | D | 3 | 4 |
 
-Sức chứa \(W=10\). Chọn \(\varepsilon=1/2\).
+Capacity \(W=10\). Choose \(\varepsilon=1/2\).
 
-Cả bốn vật phẩm đều vừa riêng lẻ, nên m=4 và:
+All four items fit individually, so m=4 and:
 
 \[
 P=9,\qquad K=\frac{(1/2)\cdot9}{4}=\frac98=1.125.
 \]
 
-Tính q:
+Compute q:
 
 \[
 \begin{aligned}
@@ -484,42 +484,42 @@ q_D&=\lfloor4/(9/8)\rfloor=\lfloor32/9\rfloor=3.
 \end{aligned}
 \]
 
-Bảng sau co giãn:
+Scaled table:
 
-| Vật phẩm | w gốc | v gốc | q đã co giãn |
+| Item | Original w | Original v | Scaled q |
 |---|---:|---:|---:|
 | A | 4 | 7 | 6 |
 | B | 5 | 8 | 7 |
 | C | 6 | 9 | 8 |
 | D | 3 | 4 | 3 |
 
-Tổng q của mọi vật phẩm là \(Q=6+7+8+3=24\), nên DP chỉ cần 25 trạng thái \([0,24]\).
+Total q across all items is \(Q=6+7+8+3=24\), so DP needs only 25 states \([0,24]\).
 
-Các cặp đáng xét:
+Relevant pairs:
 
-- A+B: trọng lượng 9, giá trị thật 15, tổng q=13.
-- A+C: trọng lượng 10, giá trị thật 16, tổng q=14.
-- B+D: trọng lượng 8, giá trị thật 12, tổng q=10.
-- C+D: trọng lượng 9, giá trị thật 13, tổng q=11.
-- B+C: trọng lượng 11, không khả thi.
+- A+B: weight 9, true value 15, total q=13.
+- A+C: weight 10, true value 16, total q=14.
+- B+D: weight 8, true value 12, total q=10.
+- C+D: weight 9, true value 13, total q=11.
+- B+C: weight 11, infeasible.
 
-Nghiệm tốt nhất là **A+C**, có:
+Best solution is **A+C**, giving:
 
 \[
 \boxed{ALG=16,\quad\text{weight}=10,\quad q=14.}
 \]
 
-Trong ví dụ này:
+In this example:
 
 \[
 OPT=16
 \]
 
-nên thuật toán xấp xỉ **tình cờ đạt tối ưu thật**. FPTAS chỉ cam kết ≥8 khi ε=1/2 và OPT=16; không hứa rằng mọi instance sẽ tối ưu.
+so the approximation algorithm **happens to achieve the true optimum**. The FPTAS only promises ≥8 when ε=1/2 and OPT=16; it does not promise optimality on every instance.
 
-## 11. Ví dụ làm tròn gây mất giá trị thật
+## 11. Example Where Rounding Loses True Value
 
-Xét một input khác:
+Consider another input:
 
 ~~~text
 weights = [6, 1, 2, 5]
@@ -528,100 +528,100 @@ capacity = 4
 epsilon = 1/2
 ~~~
 
-Vật phẩm trọng lượng 6 và 5 **quá nặng**, được bỏ trước. Chỉ còn:
+Items of weight 6 and 5 are **overweight** and discarded first. Remaining:
 
 ~~~text
 weight: [1,2]
 value:  [2,16]
 ~~~
 
-Do đó:
+Hence:
 
 \[
 m=2,\qquad P=16,\qquad K=(1/2)\cdot16/2=4.
 \]
 
-Giá trị co giãn:
+Scaled values:
 
 \[
 q=[\lfloor2/4\rfloor,\lfloor16/4\rfloor]=[0,4].
 \]
 
-Vì vật phẩm giá trị 2 bị làm tròn thành q=0, cách triển khai trong bài bỏ qua nó ở DP. Thuật toán chọn vật phẩm có:
+Because the item of value 2 rounds to q=0, this implementation skips it in DP. The algorithm picks the item with:
 
 \[
 \boxed{ALG=16,\qquad weight=2,\qquad q=4.}
 \]
 
-Nhưng nghiệm tối ưu thật là chọn **cả hai vật phẩm khả thi**, tổng trọng lượng 3≤4, giá trị:
+Yet the true optimum picks **both feasible items**, total weight 3≤4, value:
 
 \[
 \boxed{OPT=2+16=18.}
 \]
 
-Vậy đây là một ví dụ thật sự **không đạt tối ưu**:
+So this is a genuine **suboptimal** example:
 
 \[
 ALG=16<18=OPT.
 \]
 
-Tuy nhiên với ε=1/2, cận yêu cầu chỉ là:
+Still, for ε=1/2, the required bound is only:
 
 \[
 (1-\varepsilon)OPT=9,
 \]
 
-và 16≥9 nên vẫn đúng bảo đảm. Trên thực tế tỉ lệ của ví dụ là:
+and 16≥9, so the guarantee holds. The example's actual ratio is:
 
 \[
 ALG/OPT=16/18\approx0.8889.
 \]
 
-Cần phân biệt **cận xấu nhất đã chứng minh** với **tỉ lệ thực tế** trên một input.
+Distinguish the **proven worst-case bound** from the **actual ratio** on a given input.
 
-### Vì sao không tự cộng thêm vật phẩm q=0?
+### Why Not Automatically Add q=0 Items Back?
 
-Về mặt ý tưởng, nếu đã có nghiệm tốt nhất theo q và còn sức chứa, có thể đôi lúc thêm một vật phẩm có q=0 mà tăng lợi ích thật. Nhưng muốn thuật toán giữ các trạng thái tổng quát và có chứng minh, cần quản lý cách tái tạo nghiệm/tie-break và cấu trúc DP nhất quán.
+Conceptually, once the best solution in q is found and capacity remains, one might sometimes add a q=0 item to boost true value. However, keeping general DP states and a clean proof requires consistent solution reconstruction, tie-breaking, and DP invariants.
 
-Bản demo ưu tiên quy tắc **bỏ qua q=0** để làm nổi bật kỹ thuật làm tròn và cận mất mát. Điều này không phải bug, mà là một lựa chọn thiết kế đã được chứng minh.
+The demo keeps the **skip q=0** rule to highlight rounding and the loss bound. This is not a bug, but a proven design choice.
 
-## 12. Chọn P và K sai có thể phá bảo đảm
+## 12. Choosing P and K Wrongly Can Break the Guarantee
 
-### P phải dựa trên các vật phẩm khả thi
+### P Must Come from Feasible Items
 
-Giả sử một vật phẩm có giá trị \(10^9\) nhưng trọng lượng \(10^9\), trong khi ba lô chỉ chứa được 10; các vật phẩm thực tế vừa ba lô có giá trị 5–20.
+Suppose one item has value \(10^9\) and weight \(10^9\), while knapsack capacity is only 10; items that actually fit have values 5–20.
 
-Nếu lấy P=\(10^9\) từ **toàn input** thay vì lọc vật phẩm quá nặng, ta sẽ chọn K rất lớn, làm q của hầu hết vật phẩm khả thi thành 0. Cận mất mát \(\varepsilon P\) trở nên vô ích vì P không còn ≤OPT.
+If P=\(10^9\) is taken over the **entire input** without filtering overweight items, K becomes huge, turning q for most feasible items to 0. The loss bound \(\varepsilon P\) becomes useless because P≤OPT no longer holds.
 
-**Cách đúng:** loại những vật phẩm có w>W rồi lấy P lớn nhất từ các vật phẩm còn lại với v>0.
+**Correct way:** discard items with w>W and then take P as the maximum over the remaining items with v>0.
 
-### Không được làm tròn K lên một cách tùy tiện
+### Never Arbitrarily Round K Up
 
-Với công thức:
+In the formula:
 
 \[
 K=\varepsilon P/m,
 \]
 
-nếu tự thay K bằng \(\max(1,\lfloor K\rfloor)\), có thể làm K **lớn hơn** giá trị mong muốn khi \(K<1\). Khi đó mK có thể vượt εP, làm hỏng bước chứng minh:
+replacing K with \(\max(1,\lfloor K\rfloor)\) can make K **larger** than intended when \(K<1\). Then mK can exceed εP, breaking the proof step:
 
 \[
 mK\le\varepsilon P.
 \]
 
-Làm tròn K theo hướng khác cũng phải được phân tích riêng. Cách an toàn của bài là **không làm tròn K về số nguyên**: dùng **phân số chính xác** khi tính \(q_i\).
+Rounding K in any other direction requires separate analysis. The safe approach here is **never rounding K to an integer**: use **exact fractions** when computing \(q_i\).
 
-### Tránh sai số double làm đổi floor
+### Avoiding `double` Error Changing Floor
 
-Nếu K là phân số như \(9/8\), công thức \(\lfloor v_i/K\rfloor\) có thể được tính đúng bằng **số nguyên**.
+If K is a fraction like \(9/8\), \(\lfloor v_i/K\rfloor\) can be computed exactly using **integers**.
 
-Nếu ε được nhập dưới dạng phân số \(p/q\), với \(0<p\le q\), thì:
+If ε is given as a fraction \(p/q\) with \(0<p\le q\), then:
 
 \[
 K=\frac{pP}{qm}.
 \]
 
-Vì vậy:
+Therefore:
 
 \[
 \boxed{
@@ -629,9 +629,9 @@ q_i=\left\lfloor\frac{v_i\,q\,m}{p\,P}\right\rfloor.
 }
 \]
 
-Tử số và mẫu số đều là **số nguyên**, và phép chia nguyên cho số dương chính là floor.
+Both numerator and denominator are **integers**, and integer division of positive numbers yields the exact floor.
 
-Bản Java dùng `BigInteger` để tính các tích:
+The Java version uses `BigInteger` for the products:
 
 ~~~java
 BigInteger numerator =
@@ -646,40 +646,40 @@ BigInteger denominator =
 int scaled = numerator.divide(denominator).intValueExact();
 ~~~
 
-**Lợi ích:** tránh lỗi `double` nằm sát ranh giới nguyên và tránh tràn khi nhân nhiều `long`. Chính sách budget phải được kiểm **trước** khi ép kết quả BigInteger sang int.
+**Benefit:** avoids `double` inaccuracy near integer boundaries and prevents `long` multiplication overflow. Memory budget policies must be checked **before** narrowing the `BigInteger` result to `int`.
 
-## 13. Tại sao trong DP phải giữ trọng lượng nhỏ nhất?
+## 13. Why Must DP Keep the Minimum Weight?
 
-Sau co giãn, nhiều tập vật phẩm khác nhau có thể có cùng tổng q.
+After scaling, multiple distinct subsets can share the same total q.
 
-Ví dụ:
+Example:
 
 ~~~text
 Subset X: scaled sum = 15, weight = 8
 Subset Y: scaled sum = 15, weight = 6
 ~~~
 
-Đối với các vật phẩm chưa xét, **Y chiếm ít chỗ hơn**, nên mọi phần mở rộng khả thi từ X cũng có thể mở rộng từ Y (với trọng lượng không âm). Vì vậy chỉ cần giữ nghiệm có **trọng lượng nhỏ nhất** cho cùng s.
+For remaining items, **Y uses less capacity**, so any feasible extension of X is also a feasible extension of Y (under nonnegative weights). Hence we only need to retain the **minimum weight** solution for each s.
 
-Mã còn lưu một trường `actualValue[s]` đi kèm trọng lượng đại diện. Khi có hai nghiệm cùng s **và cùng trọng lượng**, mã ưu tiên nghiệm có giá trị thật lớn hơn. Điều này có thể làm kết quả thực tế tốt hơn, nhưng **không cần thiết** cho chứng minh tỉ lệ FPTAS.
+The code also tracks `actualValue[s]` alongside the representative weight. When two solutions share both s **and the same weight**, the code prefers the one with larger true value. This can improve practical results, though it is **not required** for the FPTAS ratio proof.
 
-### Vì sao chỉ lưu actualValue không đủ?
+### Why Keeping Only `actualValue` Is Insufficient
 
-Nếu chỉ tối đa hóa lợi ích gốc trong mỗi trạng thái s mà bỏ qua trọng lượng, một nghiệm có lợi ích gốc lớn hơn nhưng quá nặng có thể chặn nghiệm nhẹ hơn cần thiết cho việc ghép các vật phẩm sau.
+If we merely maximized true profit at each state s while ignoring weight, a heavier subset with higher true profit could displace a lighter subset needed to fit future items.
 
-**Ưu tiên đúng của trạng thái:** trước hết **minWeight[s]**, sau đó mới dùng giá trị thật làm tie-break khi trọng lượng bằng nhau.
+**Proper state priority:** **minWeight[s]** first, using true value only as a tie-breaker when weights are equal.
 
-### Tính khả thi được bảo toàn
+### Feasibility Is Preserved
 
-Khi thử thêm vật phẩm i vào trạng thái s cũ, ta chỉ chấp nhận khi:
+When trying to add item i to an old state s, we accept it only when:
 
 \[
 minWeight[s]+w_i\le W.
 \]
 
-Vì các trọng lượng không âm, không có chuyện một trạng thái vượt W ở hiện tại trở thành khả thi bằng cách thêm vật phẩm ở tương lai. Do đó có thể bỏ trạng thái vượt W.
+Because weights are nonnegative, a state currently exceeding W can never become feasible by adding future items. Hence overweight states can be discarded.
 
-Để tránh phép cộng `long` bị tràn, dùng kiểm tra:
+To prevent `long` addition overflow, use the check:
 
 ~~~java
 if (minWeight[old] > capacity - item.weight()) {
@@ -688,65 +688,65 @@ if (minWeight[old] > capacity - item.weight()) {
 long candidateWeight = minWeight[old] + item.weight();
 ~~~
 
-Điều này an toàn vì item.weight() đã được kiểm \(\le capacity\) và cả hai đều không âm. Nếu không có điều kiện trước, `minWeight+weight` có thể wrap-around sang âm rồi bị coi là nhẹ một cách sai lầm.
+This is safe because `item.weight()` has already been verified \(\le capacity\) and both are nonnegative. Without the guard first, `minWeight+weight` could wrap around to a negative number and falsely look light.
 
-## 14. Trình tự triển khai tổng quát
+## 14. General Implementation Sequence
 
-Với n vật phẩm, capacity W và ε=p/q:
+Given n items, capacity W, and ε=p/q:
 
-**Bước 1.** Kiểm input: hai mảng cùng độ dài, \(w_i,v_i\ge0\), \(W\ge0\), \(0<p\le q\).
+**Step 1.** Validate inputs: matching array lengths, \(w_i,v_i\ge0\), \(W\ge0\), \(0<p\le q\).
 
-**Bước 2.** Bỏ vật phẩm \(w_i>W\) hoặc \(v_i=0\). Nếu không còn vật phẩm, trả nghiệm rỗng giá trị 0.
+**Step 2.** Filter out items with \(w_i>W\) or \(v_i=0\). If none remain, return empty solution of value 0.
 
-**Bước 3.** Tính m số vật phẩm giữ lại và \(P=\max v_i\) trên chúng.
+**Step 3.** Compute m (count of retained items) and \(P=\max v_i\) over them.
 
-**Bước 4.** Tính chính xác:
+**Step 4.** Compute exactly:
 
 \[
 q_i=\left\lfloor\frac{v_iqm}{pP}\right\rfloor
 \]
 
-bằng số học nguyên không tràn, không dùng phép làm tròn gần nhất.
+using overflow-free integer arithmetic, not nearest-integer rounding.
 
-**Bước 5.** Tính tổng trạng thái:
+**Step 5.** Compute state total:
 
 \[
 Q=\sum_i q_i.
 \]
 
-Kiểm Q nằm trong ngân sách RAM/thời gian nếu là chương trình thực tế.
+Verify Q fits within RAM/time budget in practical software.
 
-**Bước 6.** Khởi tạo `reachable[0]=true`, `minWeight[0]=0`, `actualValue[0]=0`; các s khác chưa thể đạt.
+**Step 6.** Initialize `reachable[0]=true`, `minWeight[0]=0`, `actualValue[0]=0`; all other s unreachable.
 
-**Bước 7.** Duyệt từng vật phẩm có q>0, cập nhật s **giảm dần** từ tổng q đã xét tới q_i, chỉ nhận trạng thái có trọng lượng ≤W. Nếu cùng s chọn trọng lượng thấp nhất; nếu trọng lượng bằng nhau có thể chọn giá trị gốc cao hơn.
+**Step 7.** Iterate over items with q>0, updating s **descending** from current max q sum down to q_i, accepting only states with weight ≤W. On matching s, keep minimum weight; on equal weight, prefer higher true value.
 
-**Bước 8.** Lấy s lớn nhất có `reachable[s]=true`. Trả **giá trị thật và trọng lượng** được lưu ở trạng thái đó.
+**Step 8.** Pick the largest s with `reachable[s]=true`. Return the **true value and weight** stored at that state.
 
-### Dữ liệu chương trình trả ra
+### Data Returned by the Program
 
-Mã Java minh họa trả:
+The Java demo returns:
 
-- `value`: tổng lợi ích **thật** của một nghiệm khả thi;
-- `weight`: tổng trọng lượng của **cùng nghiệm đó**;
-- `scaledProfit`: tổng q của nghiệm;
-- `stateCount`: số vị trí DP đã cấp phát;
-- `eligibleItems`: số vật phẩm còn lại sau lọc.
+- `value`: **true** profit sum of a feasible solution;
+- `weight`: total weight of that **same solution**;
+- `scaledProfit`: sum of q of that solution;
+- `stateCount`: number of DP slots allocated;
+- `eligibleItems`: number of items remaining after filtering.
 
-Nó **không trả danh sách chỉ số vật phẩm đã chọn**. Để truy hồi tập vật phẩm cụ thể, cần bổ sung cấu trúc truy vết sao cho những trạng thái bị ghi đè không làm hỏng chuỗi predecessor; ví dụ dùng bảng DP theo lớp O(mQ) bộ nhớ hoặc một thiết kế truy hồi tương đương. Không được suy diễn chỉ số vật phẩm từ riêng giá trị kết quả.
+It **does not return the list of selected item indices**. To reconstruct the exact item set, add backtracking storage so overwritten states do not break predecessor chains—for instance, a layered DP table taking O(mQ) space or an equivalent reconstruction design. Never infer item indices from the final value alone.
 
-## 15. Java 17+: FPTAS với phân số ε chính xác
+## 15. Java 17+: FPTAS with Exact Rational ε
 
-Chương trình **KnapsackValueScalingFptasDemo.java** triển khai FPTAS theo profit scaling và kèm kiểm thử độc lập. Điểm chủ ý của thiết kế:
+The program **KnapsackValueScalingFptasDemo.java** implements the profit-scaling FPTAS together with independent tests. Key design points:
 
-- Nhập \(\varepsilon=p/q\) bằng **hai số nguyên dương**, \(0<p\le q\).
-- Dùng `BigInteger` để tính đúng floor của \(\frac{v_iqm}{pP}\).
-- Không thay đổi trọng lượng gốc, không dùng `double` để làm tròn q.
-- Giải DP theo q bằng ba mảng một chiều: `reachable`, `minWeight` và `actualValue`; dùng **duyệt giảm dần**.
-- Đặt `MAX_SCALED_SUM=150_000` làm **giới hạn tài nguyên bản demo**. Nếu vượt, ném lỗi **thay vì trả một nghiệm giả**; đây không phải giới hạn lý thuyết của FPTAS.
-- Dùng `Math.addExact` ở phép cộng giá trị gốc để phát hiện tràn `long`.
-- Có oracle vét cạn cho **n≤20**, kiểm chính xác OPT và kiểm rằng cặp `(weight,value)` trả ra thực sự đến từ ít nhất một tập con.
-- Kiểm giới hạn bảo đảm bằng **số nguyên BigInteger**, tránh sai số floating point trong so sánh \((1-\varepsilon)OPT\).
-- Gồm ví dụ đạt tối ưu, ví dụ mất lợi ích do rounding, vật phẩm trọng lượng 0, đầu vào rỗng, giới hạn RAM và test ngẫu nhiên.
+- Inputs \(\varepsilon=p/q\) as **two positive integers**, \(0<p\le q\).
+- Uses `BigInteger` to compute the exact floor of \(\frac{v_iqm}{pP}\).
+- Leaves original weights untouched; uses no `double` when rounding q.
+- Solves DP over q using three 1D arrays: `reachable`, `minWeight`, and `actualValue`, with **descending** iteration.
+- Sets `MAX_SCALED_SUM=150_000` as a **demo resource cap**. When exceeded, throws an exception **rather than returning a fake solution**; this is not a theoretical limit of FPTAS.
+- Uses `Math.addExact` when summing true values to detect `long` overflow.
+- Includes a brute-force oracle for **n≤20**, checking exact OPT and verifying that the returned `(weight,value)` pair actually comes from at least one feasible subset.
+- Verifies the guarantee bound using **exact `BigInteger` arithmetic**, avoiding floating-point error in comparing \((1-\varepsilon)OPT\).
+- Includes optimal example, rounding-loss example, zero-weight items, empty input, RAM cap, and fixed-seed random tests.
 
 ~~~java
 import java.math.BigInteger;
@@ -1174,14 +1174,14 @@ public class KnapsackValueScalingFptasDemo {
 }
 ~~~
 
-Biên dịch và chạy với **JDK 17 trở lên** (tệp trùng tên lớp public):
+Compile and run with **JDK 17 or higher** (file matching public class name):
 
 ~~~bash
 javac -encoding UTF-8 KnapsackValueScalingFptasDemo.java
 java KnapsackValueScalingFptasDemo
 ~~~
 
-**Stdout dự kiến chính xác:**
+**Exact expected stdout:**
 
 ~~~text
 Example A: value=16, weight=10, scaled=14, exact=16
@@ -1195,19 +1195,19 @@ Scaled DP budget rejected: scaled DP exceeds demo budget (150000)
 Negative weight rejected: weights and values must be nonnegative
 ~~~
 
-### Đọc đúng các con số trong output
+### Reading the Output Numbers Correctly
 
-**Example A:** ε=1/2, K=9/8, các q là [6,7,8,3], Q=24. DP đạt tổng q=14 với trọng lượng 10 và lợi ích thật 16, đúng OPT=16.
+**Example A:** ε=1/2, K=9/8, q values are [6,7,8,3], Q=24. DP reaches total q=14 with weight 10 and true profit 16, matching OPT=16.
 
-**Example B:** vật phẩm quá nặng bị lọc, còn q=[0,4]; DP bỏ q=0 và chọn vật phẩm lợi ích 16. Nghiệm tốt nhất thật là 18, minh họa trường hợp **xấp xỉ nhưng không tối ưu**.
+**Example B:** overweight items are filtered, leaving q=[0,4]; DP skips q=0 and picks the item of profit 16. True optimum is 18, illustrating an **approximate yet suboptimal** case.
 
-**Zero-weight items:** hai vật phẩm trọng lượng 0 có lợi ích dương 5 và 7, tổng giá trị 12; DP có thể chọn cả hai mà không vượt sức chứa W=0. Trọng lượng 0 hợp lệ theo giả thiết bài.
+**Zero-weight items:** two zero-weight items have positive profits 5 and 7, total value 12; DP can select both without exceeding capacity W=0. Zero weight is valid under the problem assumptions.
 
-**Empty input:** không có vật phẩm giữ lại; tập rỗng có giá trị 0, trọng lượng 0, tổng q=0.
+**Empty input:** no items retained; the empty set has value 0, weight 0, total q=0.
 
-**Random checks:** 600 bộ input nhỏ theo seed 475 và các ε=1/2,1/4,1/5,1/10 được đối chiếu với vét cạn. Mỗi bộ kiểm: không vượt capacity, không vượt OPT, đạt bất đẳng thức tỉ lệ và **tồn tại tập con có đúng cặp `(weight,value)` được báo**.
+**Random checks:** 600 small inputs under seed 475 and ε=1/2, 1/4, 1/5, 1/10 are cross-checked against brute force. Each checks: within capacity, at most OPT, satisfies ratio inequality, and **a subset exists with the exact reported `(weight,value)` pair**.
 
-**Exhaustive tiny cases:** thử tất cả 12^n cấu hình của n từ 0 đến 3, mỗi vật phẩm có trọng lượng 0..2 và lợi ích 0..3, với 7 mức capacity từ 0 tới 6. Số ca:
+**Exhaustive tiny cases:** tests all 12^n configurations for n from 0 to 3, each item with weight 0..2 and profit 0..3, across 7 capacities 0..6. Number of cases:
 
 \[
 7(12^0+12^1+12^2+12^3)
@@ -1215,126 +1215,126 @@ Negative weight rejected: weights and values must be nonnegative
 =\boxed{13\,195}.
 \]
 
-Đây là phép kiểm bao phủ toàn bộ **không gian nhỏ đã định nghĩa**, khác với random test chỉ lấy một số mẫu input.
+This exhaustively covers the **defined tiny space**, unlike random tests that only sample inputs.
 
-## 16. Giải thích những quyết định triển khai quan trọng
+## 16. Explaining Key Implementation Decisions
 
-### Tại sao dùng BigInteger ngay khi tính q?
+### Why Use `BigInteger` Right When Computing q?
 
-Biểu thức \(v_iqm\) có thể vượt `long` ngay cả khi \(v_i\), q và m riêng lẻ vừa `int`/`long`. Nếu tính bằng long rồi mới ép BigInteger, overflow có thể xảy ra **trước khi BigInteger được tạo**.
+The expression \(v_iqm\) can overflow `long` even when \(v_i\), q, and m individually fit in `int`/`long`. Multiplying as `long` before converting to `BigInteger` would overflow **before the `BigInteger` is even created**.
 
-Mã xây các toán hạng BigInteger **trước** phép nhân; phép chia `divide` với hai số nguyên dương thực hiện đúng floor:
+The code converts operands to `BigInteger` **before** multiplying; `divide` on two positive integers performs exact floor:
 
 \[
 \left\lfloor\frac{v_iqm}{pP}\right\rfloor.
 \]
 
-Như vậy **giá trị q** dùng trong bảo đảm được tính chính xác theo phân số ε đã cung cấp. Giới hạn `MAX_SCALED_SUM` được so với BigInteger trước khi chuyển thành int.
+Thus **the values q** used in the guarantee are computed exactly for the given fraction ε. The `MAX_SCALED_SUM` limit is checked against `BigInteger` before converting to `int`.
 
-### Tại sao không cần BigInteger cho mỗi ô DP?
+### Why Not Use `BigInteger` for Every DP Cell?
 
-Mã chọn `long` cho trọng lượng và tổng giá trị thật. Nó chỉ **chấp nhận nghiệm khi trọng lượng không vượt capacity**, và dùng `Math.addExact` cho tổng lợi ích để phát hiện overflow. Đây là giới hạn thiết kế minh họa, không phải chứng minh có thể lưu mọi bài Knapsack có lợi ích tùy ý trong long.
+The code uses `long` for weights and true value sums. It **accepts a solution only when weight ≤ capacity**, and uses `Math.addExact` on true profits to catch overflow. This is a demo design choice, not a claim that arbitrary Knapsack profits fit in `long`.
 
-Nếu input cần tổng lợi ích lớn hơn `Long.MAX_VALUE`, phải đổi `actualValue` thành số học đa độ chính xác và xem lại ngân sách RAM/thời gian. Phương pháp toán học FPTAS không phụ thuộc vào việc giá trị thật phải vừa một long.
+If inputs need profit sums exceeding `Long.MAX_VALUE`, switch `actualValue` to arbitrary-precision arithmetic and revisit RAM/time budgets. The mathematical FPTAS method does not depend on true values fitting in a `long`.
 
-### Ba mảng 1 chiều dùng chung một trạng thái
+### Three 1D Arrays Sharing a Single State
 
-Với mỗi s đạt được:
+For each reachable s:
 
-- `reachable[s]` báo trạng thái tồn tại.
-- `minWeight[s]` là trọng lượng thấp nhất trong các nghiệm có tổng q=s.
-- `actualValue[s]` đi kèm chính nghiệm đang đại diện ở `minWeight[s]`.
+- `reachable[s]` indicates the state exists.
+- `minWeight[s]` is the lowest weight among solutions summing to q=s.
+- `actualValue[s]` accompanies the exact representative solution at `minWeight[s]`.
 
-Khi cập nhật state s từ s−q, **cả trọng lượng và lợi ích thật** đều được ghi từ **cùng một ứng viên**. Nhờ thế cặp `(weight,value)` có một witness khả thi, không phải ghép trọng lượng của nghiệm A với giá trị của nghiệm B.
+When updating state s from s−q, **both weight and true profit** are written from **the same candidate**. That guarantees `(weight,value)` has a feasible witness rather than mixing solution A's weight with solution B's profit.
 
-### Bảo đảm không lặp vật phẩm
+### Ensuring Each Item Is Used at Most Once
 
-Đối với mỗi q>0, vòng `for (score=currentMax;score>=q;score--)` đi từ lớn xuống nhỏ. Trạng thái `score-q` có chỉ số nhỏ hơn `score`, nên chưa bị cập nhật bởi cùng vật phẩm ở lượt hiện tại. Đây là cách cài 0/1 đúng.
+For each q>0, `for (score=currentMax;score>=q;score--)` iterates high to low. State `score-q` has a smaller index than `score`, so it has not yet been updated by the current item in this pass. This is the standard 0/1 loop order.
 
-Nếu q=0, mã **skip**, không chạy vòng cập nhật. Điều này tránh lỗi tự đọc/ghi cùng trạng thái và giữ quy tắc rounding-loss đã chứng minh.
+When q=0, the code **skips** the update loop. That avoids self-updating the same slot and preserves the proven rounding-loss rule.
 
-### Khi vượt ngân sách thì sao?
+### What Happens When Exceeding the Budget?
 
-Nếu tổng q được tính có nguy cơ vượt 150.000, chương trình ném `IllegalArgumentException` với thông báo ngân sách. **Nó không trả một approximation value khi vượt ngân sách.** Do đó không được gọi kết quả lỗi là nghiệm gần đúng hoặc suy ra bài toán vô nghiệm.
+If the computed sum of q threatens to exceed 150,000, the program throws `IllegalArgumentException` with a budget message. **It does not return a fallback value when exceeding the budget.** Never call an error condition an approximate solution or conclude the problem is infeasible.
 
-Trong phân tích lý thuyết, ta có thể cấp phát O(m²/ε) trạng thái; trong phần mềm thực tế, luôn phải đối chiếu với RAM/time budget. Để giải dữ liệu vượt budget có thể cân nhắc giảm độ chính xác ε (tăng ε), dùng bộ nhớ ngoài, thuật toán xấp xỉ khác hoặc triển khai DP tối ưu hơn.
+In theoretical analysis, one may allocate O(m²/ε) states; in real software, always check against RAM/time budgets. To handle inputs beyond the budget, consider relaxing ε (increasing ε), external storage, another approximation, or a tighter DP implementation.
 
-## 17. Độ phức tạp đầy đủ
+## 17. Full Complexity Analysis
 
-Gọi m là số vật phẩm giữ lại sau lọc, m≤n. Giả sử m>0.
+Let m be the number of items retained after filtering, m≤n. Assume m>0.
 
-Tổng điểm co giãn:
+Sum of scaled scores:
 
 \[
 Q=\sum_i q_i\le m^2/\varepsilon.
 \]
 
-**Tiền xử lý và tính q:**
+**Preprocessing and computing q:**
 
-- Lọc vật phẩm: O(n).
-- Tìm P: O(m).
-- Tính m phép nhân/chia số nguyên để lấy q: O(m) **phép toán số lớn**, mỗi phép tốn thời gian đa thức theo số bit các toán hạng.
+- Item filtering: O(n).
+- Finding P: O(m).
+- m integer multiplications/divisions for q: O(m) **big-integer operations**, each taking time polynomial in operand bit lengths.
 
 **DP:**
 
-- Có Q+1 trạng thái.
-- Mỗi vật phẩm cập nhật tối đa O(Q) trạng thái.
-- Tổng O(mQ).
+- Q+1 states.
+- Each item updates at most O(Q) states.
+- Total O(mQ).
 
-Vì vậy, trong mô hình đếm phép toán số học:
+Therefore, in the arithmetic operation-counting model:
 
 \[
 \boxed{T=O(n+m^3/\varepsilon).}
 \]
 
-Nếu n=m (không lọc gì), thường viết ngắn:
+When n=m (nothing filtered), this is often written briefly as:
 
 \[
 \boxed{T=O(n^3/\varepsilon).}
 \]
 
-**Bộ nhớ của ba mảng DP:**
+**Memory for the three DP arrays:**
 
 \[
 \boxed{M=O(Q)=O(m^2/\varepsilon)}
 \]
 
-ô nhớ, cộng O(m) cho các vật phẩm giữ lại và mảng q. Nếu xét số **bit** để lưu các trọng lượng và giá trị, mỗi ô có thể dùng số bit phụ thuộc độ dài input, nhưng cận tổng vẫn đa thức theo bit-size input và \(1/\varepsilon\) khi dùng phép toán số học chính xác phù hợp.
+entries, plus O(m) for retained items and the q array. Counting **bits** to store weights and values, each cell may use bit-width dependent on input size, yet total bit complexity remains polynomial in input bit-size and \(1/\varepsilon\) when using proper exact arithmetic.
 
-### Có thể tối ưu hơn không?
+### Can It Be Optimized Further?
 
-Có những FPTAS cho Knapsack với độ phức tạp tốt hơn tùy giả định và kỹ thuật, chẳng hạn giảm số trạng thái, nhóm các vật phẩm theo quy mô lợi ích, hoặc kết hợp những thuật toán gần đúng sơ bộ. Bài này cố ý trình bày **sơ đồ scaling + DP đơn giản** với chứng minh ngắn, dễ cài và dễ kiểm.
+There exist Knapsack FPTAS algorithms with improved complexity depending on assumptions and techniques, such as state reduction, grouping items by profit scale, or combining with preliminary approximations. This lesson intentionally presents the **simple scaling + DP scheme** with a short proof, straightforward implementation, and easy verification.
 
-Không được suy luận rằng **mọi** FPTAS cho Knapsack đều cần O(n³/ε); đó chỉ là cận của cách cài được học ở đây.
+Do not conclude that **every** Knapsack FPTAS requires O(n³/ε); that is only the bound of the basic implementation studied here.
 
-## 18. Các tình huống biên
+## 18. Edge Cases
 
-| Trường hợp | Xử lý |
+| Case | Handling |
 |---|---|
-| Không có vật phẩm | Trả giá trị 0, trọng lượng 0 |
-| W=0 | Vật phẩm trọng lượng 0, lợi ích dương vẫn có thể chọn |
-| Mọi vật phẩm đều quá nặng | Không có nghiệm lợi ích dương, trả 0 |
-| Mọi lợi ích đều 0 | Trả 0; chọn rỗng là tối ưu |
-| Có vật phẩm lợi ích âm | Mã từ chối; bảo đảm được chứng minh cho \(v_i\ge0\) |
-| Có trọng lượng âm | Mã từ chối; bỏ trạng thái vượt W không còn có cơ sở |
-| ε=1/2 hoặc ε=1/10 | Hợp lệ, lần lượt bảo đảm ≥50% và ≥90% OPT |
-| ε=1 | Hợp lệ, nhưng cận \(1-\varepsilon=0\) không có sức mạnh định lượng |
-| ε=0 | Không có K>0 theo công thức; dùng thuật toán exact nếu muốn tối ưu |
-| Vật phẩm lợi ích nhỏ làm q=0 | Có thể bị bỏ trong DP, đã tính trong cận rounding loss |
-| q_i rất lớn | Chặn trước khi ép BigInteger sang int/cấp phát |
-| Tổng q vượt ngân sách | Trả lỗi tài nguyên, không báo “vô nghiệm” |
-| Hai vật phẩm cùng trọng lượng/giá trị | Vẫn là hai vị trí 0/1 khác nhau |
-| Tổng lợi ích thật vượt long | `Math.addExact` báo lỗi; cần BigInteger nếu hỗ trợ |
-| Sức chứa rất lớn | DP theo q không cần mảng dài W |
-| Yêu cầu liệt kê chỉ số vật phẩm | Cần phần truy vết bổ sung, không tự suy ra từ value/weight |
-| Sửa ε từ 1/2 thành 1/10 | Có thể tăng số trạng thái và chi phí đáng kể |
-| Bài toán nhiều ràng buộc | Không tự áp công thức cho single-constraint Knapsack |
+| No items | Return value 0, weight 0 |
+| W=0 | Zero-weight items with positive profit can still be picked |
+| All items overweight | No positive-profit solution, return 0 |
+| All profits 0 | Return 0; empty selection is optimal |
+| Negative profit item | Rejected by code; guarantee proved for \(v_i\ge0\) |
+| Negative weight | Rejected by code; dropping states >W would lose validity |
+| ε=1/2 or ε=1/10 | Valid, guaranteeing ≥50% and ≥90% OPT respectively |
+| ε=1 | Valid, though \(1-\varepsilon=0\) gives no quantitative strength |
+| ε=0 | Gives K=0 in the formula; use exact solver for optimality |
+| Low-profit item getting q=0 | Skipped in DP, accounted for in rounding-loss bound |
+| Huge q_i | Guarded before narrowing `BigInteger` to `int`/allocating |
+| Total q exceeds budget | Throw resource error, do not report “infeasible” |
+| Two items with identical weight/value | Still two distinct 0/1 positions |
+| True profit sum exceeds `long` | `Math.addExact` throws; use `BigInteger` if needed |
+| Very large capacity | DP over q avoids an array of length W |
+| Need list of item indices | Add backtracking storage; cannot infer from value/weight alone |
+| Changing ε from 1/2 to 1/10 | Can increase states and cost substantially |
+| Multi-constraint problems | Do not transfer single-constraint Knapsack formulas directly |
 
-### Trọng lượng 0 và lợi ích dương
+### Zero Weight and Positive Profit
 
-Một vật phẩm có \(w_i=0\), \(v_i>0\) là hoàn toàn hợp lệ trong 0/1 Knapsack. Nó có thể được chọn mà không làm tăng tổng trọng lượng.
+An item with \(w_i=0\), \(v_i>0\) is completely valid in 0/1 Knapsack. It can be picked without increasing total weight.
 
-Trong ví dụ:
+In the example:
 
 ~~~text
 weights=[0,0]
@@ -1342,264 +1342,264 @@ values =[5,7]
 capacity=0
 ~~~
 
-Tối ưu là 12, không phải 0. Mã giữ hai vật phẩm này trong danh sách đủ điều kiện và DP có thể nhận cả hai, vì điểm q của chúng dương trong ví dụ.
+Optimum is 12, not 0. The code keeps both items in the eligible list and DP picks both because their q values are positive in this example.
 
-### Vật phẩm quá nặng có lợi ích rất lớn
+### Overweight Items with Huge Profit
 
-Nếu có vật phẩm w>W nhưng v cực lớn, phải **lọc trước khi chọn P**. Nếu không, K có thể lớn đến mức các vật phẩm khả thi bị co giãn về 0 và bảo đảm xấp xỉ theo OPT bị phá.
+If there is an item with w>W and enormous v, it must be **filtered before choosing P**. Otherwise K can become so large that all feasible items scale to 0, breaking the approximation guarantee relative to OPT.
 
-Đây là một trong những trường hợp test quan trọng nhất của mọi triển khai profit scaling.
+This is one of the most important test cases for any profit-scaling implementation.
 
-## 19. Kiểm chứng một FPTAS như thế nào?
+## 19. How to Verify an FPTAS
 
-Một chương trình có thể in giá trị nghe hợp lý nhưng vẫn sai ở chứng minh, khả thi hoặc cách chọn trạng thái. Vì vậy nên kiểm ít nhất **bốn mặt**.
+A program can print plausible numbers while still being broken in its proof, feasibility, or state transitions. Therefore verify at least **four aspects**.
 
-### A. Tính khả thi
+### A. Feasibility
 
-Đối với nghiệm được trả, phải có:
+For the returned solution, it must hold that:
 
 \[
 \boxed{weight\le W.}
 \]
 
-Nếu có danh sách vật phẩm, phải xác nhận không vật phẩm nào được chọn hai lần. Bản demo không trả chỉ số; nó dùng một oracle độc lập trên input nhỏ để chứng minh **tồn tại ít nhất một tập con** cho đúng cặp `(weight,value)`.
+If an item list is returned, verify no item is chosen twice. The demo does not return indices; instead it uses an independent oracle on small inputs to verify **there exists at least one subset** producing the exact `(weight,value)` pair.
 
-### B. Cận trên bởi tối ưu
+### B. Upper Bound by Optimum
 
-Trên n nhỏ, vét cạn mọi tập con để tìm OPT. Bắt buộc:
+For small n, brute-force all subsets to find OPT. Required:
 
 \[
 \boxed{ALG\le OPT.}
 \]
 
-Nếu ALG>OPT, chắc chắn có lỗi: thuật toán đã vượt sức chứa, dùng vật phẩm hơn một lần hoặc tính sai lợi ích.
+If ALG>OPT, a bug is guaranteed: the algorithm exceeded capacity, reused an item, or miscalculated profit.
 
-### C. Cận dưới theo ε
+### C. Lower Bound by ε
 
-Dùng số học nguyên để kiểm:
+Use integer arithmetic to verify:
 
 \[
 ALG\ge(1-\varepsilon)OPT.
 \]
 
-Với ε=p/q, biến đổi để không dùng số thực:
+With ε=p/q, rearrange to avoid floating-point arithmetic:
 
 \[
 \boxed{ALG\cdot q\ge OPT\cdot(q-p).}
 \]
 
-Trong Java, `BigInteger` được dùng cho hai vế để tránh overflow. Đây là cách kiểm chính xác cận tỉ lệ trên dữ liệu test nguyên.
+In Java, `BigInteger` is used on both sides to prevent overflow. This exactly verifies the ratio bound on integer test data.
 
-### D. Phân phối trường hợp kiểm
+### D. Test Distribution
 
-Ngoài vài ví dụ thủ công, nên thử:
+Beyond a few hand-worked examples, test:
 
-- Ma trận trọng lượng/giá trị toàn 0.
-- Nhiều vật phẩm không vừa riêng lẻ.
-- Có vật phẩm trọng lượng 0, lợi ích dương.
-- Có vật phẩm q=0 sau scaling.
-- Hai hay nhiều tập có cùng tổng q nhưng khác trọng lượng.
-- Nhiều tập có cùng q và cùng trọng lượng nhưng giá trị thật khác nhau.
-- W rất nhỏ hoặc bằng 0.
-- ε nhỏ và tổng q gần ngưỡng bộ nhớ.
-- Giá trị gần `Long.MAX_VALUE`, kiểm phép nhân số lớn và cộng giá trị thật.
+- All-zero weights/values.
+- Many individually overweight items.
+- Zero-weight items with positive profit.
+- Items with q=0 after scaling.
+- Multiple subsets sharing the same total q but differing in weight.
+- Multiple subsets sharing both q and weight but differing in true value.
+- Very small W or W=0.
+- Small ε bringing total q near the memory cap.
+- Values near `Long.MAX_VALUE`, testing big-integer multiplication and true value addition.
 - n=1, n=2, n=0.
-- Các trường hợp quá budget để chắc chắn chương trình **báo lỗi tài nguyên** thay vì trả false hoặc nghiệm giả.
+- Over-budget cases to verify the program **throws a resource error** instead of returning false or a fake solution.
 
-Mã dùng **600 trường hợp ngẫu nhiên có seed 475L**, cùng **13.195 trường hợp liệt kê đầy đủ** ở n≤3, trọng lượng 0..2, giá trị 0..3, capacity 0..6. Các test nhỏ còn giúp phát hiện sai khi làm tròn K hoặc duyệt DP theo thứ tự không phù hợp.
+The code runs **600 random cases with seed 475L**, plus **13,195 exhaustive tiny cases** for n≤3, weights 0..2, values 0..3, capacity 0..6. Tiny tests also catch mistakes in rounding K or iterating DP in the wrong direction.
 
-### Vì sao brute force chỉ dùng cho dữ liệu nhỏ?
+### Why Use Brute Force Only on Small Data?
 
-Vét cạn xét tối đa \(2^n\) tập con, nên chi phí tăng hàm mũ theo n. Trong mã, oracle từ chối n>20. Đây là **công cụ kiểm thử độc lập**, không phải phương pháp chính cho các input mà FPTAS hướng tới.
+Brute force examines up to \(2^n\) subsets, growing exponentially in n. In the code, the oracle rejects n>20. It is an **independent testing tool**, not the solver meant for inputs an FPTAS targets.
 
-## 20. Những lỗi thường gặp khi triển khai value scaling
+## 20. Common Mistakes When Implementing Value Scaling
 
-1. **Nhầm mục tiêu của 0/1 Knapsack**, dùng công thức cho bài không giới hạn số lần chọn.
-2. **Co giãn trọng lượng thay vì giá trị** rồi vẫn dùng chứng minh tương tự, có thể vi phạm sức chứa.
-3. **Quên lọc vật phẩm w>W trước khi chọn P**, làm mất điều kiện P≤OPT.
-4. **Đặt P bằng tổng giá trị mọi vật phẩm** mà không đổi chứng minh, dẫn đến K quá lớn.
-5. **Chọn K=εP rồi bỏ chia m**, khiến lỗi cộng dồn có thể là mεP.
-6. **Làm tròn K lên 1 khi K<1**, làm mK>εP và mất cận bảo đảm.
-7. **Lấy ceil hoặc round cho q_i nhưng dùng chứng minh floor**, bất đẳng thức không đúng.
-8. **Tính \(v_iqm\) bằng long rồi mới tạo BigInteger**, tràn trước khi dùng số lớn.
-9. **Dùng double và floor mà không phân tích sai số tại ranh giới nguyên**, kết quả q có thể lệch.
-10. **Dùng q_i như giá trị lợi ích thật**, quên phải báo tổng v của nghiệm được chọn.
-11. **Lấy trạng thái s lớn nhất bất kể trọng lượng**, có thể chọn nghiệm vượt W.
-12. **Giữ nghiệm có giá trị thật cao nhất cho mỗi s nhưng bỏ qua trọng lượng**, phá tính thống trị.
-13. **Duyệt DP theo s tăng dần**, dùng một vật phẩm hai lần trong bài 0/1.
-14. **Không xử lý q_i=0 rõ ràng**, có thể tự cập nhật cùng một ô và làm sai thiết kế.
-15. **Kết luận q=0 nghĩa là vật phẩm không có giá trị thật**, trong khi v vẫn dương.
-16. **Không giữ actualValue và minWeight gắn với cùng một nghiệm**, trả cặp không khả thi.
-17. **Dùng sentinel `Long.MAX_VALUE` mà quên xử lý trường hợp trọng lượng thật có thể bằng Long.MAX_VALUE**, phân biệt trạng thái không tới được bằng boolean sẽ an toàn hơn.
-18. **Không kiểm tràn `minWeight+weight`**, có thể biến nghiệm quá nặng thành số âm.
-19. **Không kiểm tràn `actualValue+value`**, in lợi ích âm/sai khi vượt long.
-20. **Tự giảm epsilon quá nhỏ nhưng vẫn cấp phát mảng Q lớn**, gặp lỗi RAM.
-21. **Bắt lỗi vượt ngân sách rồi trả nghiệm 0 như thể có bảo đảm**, sai nếu tồn tại nghiệm giá trị lớn.
-22. **Tưởng kết quả xấp xỉ luôn bằng OPT với ví dụ nhỏ**, không kiểm trường hợp rounding mất lợi ích.
-23. **Quên rằng ε là độ chính xác, không phải xác suất thành công**, FPTAS ở đây tất định.
-24. **Tuyên bố FPTAS chỉ vì có heuristic nhanh**, thiếu chứng minh tỉ lệ và thời gian theo \(1/\varepsilon\).
-25. **Chỉ kiểm kết quả ≤OPT nhưng không kiểm ≥(1−ε)OPT**, không phát hiện nghiệm quá kém.
-26. **Chỉ kiểm tỉ lệ mà không kiểm khả thi**, một nghiệm vượt W có thể có lợi ích rất lớn.
-27. **Kiểm cận bằng double sát ngưỡng**, có thể báo sai qua sai số dấu phẩy động.
-28. **Bỏ bước lấy P từ các vật phẩm có lợi ích dương**, dẫn tới chia cho 0 khi toàn bộ lợi ích bằng 0.
-29. **Cho phép giá trị âm mà vẫn dùng chứng minh V≥Kq**, định nghĩa và tính đơn điệu phải xem lại.
-30. **Nhầm O(m³/ε) với O(m³·ε)**, sai xu hướng khi ε giảm.
-31. **Cho rằng mọi FPTAS Knapsack đều có cùng độ phức tạp**, không phân biệt các cải tiến thuật toán.
-32. **Không chỉ rõ kết quả trả về là giá trị hay danh sách vật phẩm**, khiến người dùng tưởng đã có lời giải truy vết.
-33. **Không dùng oracle độc lập**, lỗi trạng thái có thể chỉ lộ ở những tập con rất nhỏ.
-34. **Đồng nhất “có lược đồ xấp xỉ” với “bài toán dễ theo nghĩa exact”**, dù Knapsack 0/1 vẫn NP-khó khi mã hóa nhị phân.
-35. **Không phân biệt lợi ích 0 với lợi ích bị co giãn thành q=0**, hai trường hợp có vai trò khác nhau trong chứng minh.
+1. **Confusing the 0/1 Knapsack objective**, using the unbounded transition formula.
+2. **Scaling weights instead of values** while reusing the same proof, which can violate capacity.
+3. **Forgetting to filter items with w>W before choosing P**, breaking P≤OPT.
+4. **Setting P to the sum of all item values** without adapting the proof, making K unnecessarily large.
+5. **Choosing K=εP without dividing by m**, allowing cumulative error up to mεP.
+6. **Rounding K up to 1 when K<1**, making mK>εP and breaking the guarantee.
+7. **Using ceil or round for q_i with the floor proof**, invalidating the inequalities.
+8. **Computing \(v_iqm\) in `long` before creating `BigInteger`**, overflowing before big-integer promotion.
+9. **Using `double` and `floor` without analyzing boundary errors**, shifting q.
+10. **Reporting q_i as true profit**, forgetting to return the sum of original v of the selected items.
+11. **Taking the largest s regardless of weight**, potentially exceeding W.
+12. **Keeping the highest true profit for each s while ignoring weight**, breaking weight dominance.
+13. **Iterating DP in ascending s**, reusing an item twice in 0/1 Knapsack.
+14. **Not handling q_i=0 explicitly**, risking self-updating the same cell and corrupting the design.
+15. **Assuming q=0 means the item has zero true value**, even though v is positive.
+16. **Failing to keep `actualValue` and `minWeight` tied to the same solution**, returning an infeasible pair.
+17. **Using `Long.MAX_VALUE` as a sentinel while forgetting true weight can equal `Long.MAX_VALUE`**; a separate `boolean` reachability flag is safer.
+18. **Not checking `minWeight+weight` overflow**, wrapping an overweight state into a negative number.
+19. **Not checking `actualValue+value` overflow**, printing negative/corrupt profits above `long`.
+20. **Lowering ε arbitrarily while still allocating huge Q arrays**, running out of RAM.
+21. **Catching a budget error and returning 0 as if guaranteed**, wrong when high-value solutions exist.
+22. **Assuming the approximation always equals OPT on small examples**, failing to test rounding loss.
+23. **Forgetting ε is accuracy tolerance, not failure probability**; this FPTAS is deterministic.
+24. **Claiming an FPTAS merely from a fast heuristic**, lacking a ratio and \(1/\varepsilon\) time proof.
+25. **Checking only ≤OPT without checking ≥(1−ε)OPT**, missing overly weak solutions.
+26. **Checking only the ratio without checking feasibility**, as an overweight subset can have huge profit.
+27. **Checking the bound with `double` near the threshold**, causing false failures from floating-point error.
+28. **Skipping restricting P to positive-profit items**, dividing by 0 when all profits are 0.
+29. **Allowing negative values with the V≥Kq proof**, where definitions and monotonicity break.
+30. **Confusing O(m³/ε) with O(m³·ε)**, getting the wrong scaling trend as ε shrinks.
+31. **Thinking every Knapsack FPTAS has the exact same complexity**, ignoring algorithmic improvements.
+32. **Not clarifying whether the output returns values or item indices**, misleading users about reconstruction.
+33. **Not using an independent oracle**, leaving subtle state bugs hidden on small subsets.
+34. **Equating “has an FPTAS” with “easy in the exact sense”**, even though 0/1 Knapsack remains NP-hard under binary encoding.
+35. **Confusing zero true profit with profit scaled down to q=0**, which play different roles in the proof.
 
-## 21. So sánh với các kỹ thuật ba lô khác
+## 21. Comparison with Other Knapsack Techniques
 
-| Cách giải | Kết quả | Thời gian điển hình | Phụ thuộc tham số | Khi nào phù hợp |
+| Method | Result | Typical Time | Parameter Dependence | When Appropriate |
 |---|---|---|---|---|
-| Vét cạn | Tối ưu chính xác | O(n2^n) nếu tính tổng trực tiếp | n | n rất nhỏ; oracle |
-| DP theo trọng lượng | Tối ưu chính xác | O(nW) | Giá trị sức chứa W | W nhỏ |
-| DP theo giá trị thật | Tối ưu chính xác | O(nV) | Tổng lợi ích V | V nhỏ |
-| Meet-in-the-middle | Tối ưu chính xác | O(n2^(n/2)) hoặc gần cận đó | n | n nhỏ/vừa, W,V lớn |
-| Tham lam theo v/w | Không bảo đảm tối ưu 0/1 | O(n log n) | n | Heuristic hoặc bài fractional |
-| **Scaling + DP** | **≥(1−ε)OPT** | **O(n³/ε)** (bản cơ bản) | n,1/ε | Cần lời giải gần tối ưu, có bảo đảm |
-| Lược đồ xấp xỉ tối ưu hơn | ≥(1−ε)OPT | Phụ thuộc thuật toán | n,1/ε | Bài lớn đòi hiệu năng cao |
+| Brute force | Exact optimum | O(n2^n) if summing directly | n | Very small n; test oracle |
+| Weight-indexed DP | Exact optimum | O(nW) | Capacity W | Small W |
+| Value-indexed DP | Exact optimum | O(nV) | Total profit V | Small V |
+| Meet-in-the-middle | Exact optimum | O(n2^(n/2)) or near it | n | Small/medium n, large W, V |
+| Greedy by v/w | No 0/1 optimum guarantee | O(n log n) | n | Heuristic or fractional problem |
+| **Scaling + DP** | **≥(1−ε)OPT** | **O(n³/ε)** (basic version) | n, 1/ε | Near-optimal solution needed with guarantee |
+| Faster approximation schemes | ≥(1−ε)OPT | Algorithm-dependent | n, 1/ε | Large problems needing high throughput |
 
-### Tại sao có FPTAS không làm Knapsack 0/1 “hết khó”?
+### Why Having an FPTAS Does Not Make 0/1 Knapsack “Easy”
 
-Bài tối ưu 0/1 Knapsack là bài toán **NP-khó** dưới mã hóa nhị phân; phiên bản quyết định phù hợp là **NP-đầy đủ yếu**. Thuật toán giả đa thức tồn tại nên ta có thể thiết kế FPTAS bằng co giãn lợi ích.
+0/1 Knapsack optimization is **NP-hard** under binary encoding; its corresponding decision version is **weakly NP-complete**. A pseudopolynomial algorithm exists, enabling an FPTAS via profit scaling.
 
-Nhưng FPTAS với ε>0 **không phải thuật toán exact cho mọi trường hợp**. Đặt ε tiến tới 0 có thể khiến \(1/\varepsilon\) tăng khổng lồ; không thể nói “chọn ε cực kỳ bé thì đã giải chính xác trong thời gian đa thức theo input” khi ε không còn được xem như một tham số nhỏ hợp lý.
+However, an FPTAS for ε>0 **is not a general exact solver**. Sending ε toward 0 blows up \(1/\varepsilon\); one cannot claim “just pick an arbitrarily tiny ε to solve exactly in polynomial time” when ε is no longer bounded nicely.
 
-### FPTAS khác thuật toán “làm tròn bừa”
+### FPTAS vs. “Sloppy Rounding”
 
-Một phép làm tròn chỉ là thao tác số học. Để thành FPTAS, cần tất cả điều sau:
+Rounding alone is just arithmetic. To form an FPTAS, all of the following are required:
 
-1. Chứng minh **lỗi mỗi vật phẩm**.
-2. Cộng dồn lỗi và ràng buộc nó bằng εOPT.
-3. Bảo đảm **nghiệm còn khả thi**.
-4. Chứng minh số trạng thái và thời gian **đa thức theo \(1/\varepsilon\)**.
-5. Triển khai đủ chính xác để những bất đẳng thức trong chứng minh thực sự áp dụng cho số đang dùng.
+1. Bound the **per-item rounding error**.
+2. Sum errors and bound them by εOPT.
+3. Preserve **solution feasibility**.
+4. Prove state count and running time are **polynomial in \(1/\varepsilon\)**.
+5. Implement with enough numerical precision that the proof's inequalities hold on the actual numbers used.
 
-Đó là giá trị của cách chọn \(K=\varepsilon P/m\) thay vì chọn một hệ số scale theo cảm tính.
+That is the value of choosing \(K=\varepsilon P/m\) rather than guessing a scaling factor by intuition.
 
-## 22. Câu hỏi tự luyện
+## 22. Self-Check Questions
 
-**Bài 1.** Ba lô 0/1 cho phép chọn mỗi vật phẩm bao nhiêu lần?
+**Exercise 1.** How many times can 0/1 Knapsack pick each item?
 
-*Đáp án:* Tối đa **một lần**.
+*Answer:* At most **once**.
 
-**Bài 2.** Mục tiêu của bài toán ba lô 0/1 là gì?
+**Exercise 2.** What is the objective of 0/1 Knapsack?
 
-*Đáp án:* Tối đa hóa tổng giá trị lợi ích trong khi tổng trọng lượng không vượt W.
+*Answer:* Maximize total profit while keeping total weight at most W.
 
-**Bài 3.** Trong FPTAS tối đa hóa, cần bảo đảm tỉ lệ nào?
+**Exercise 3.** In a maximization FPTAS, what ratio must be guaranteed?
 
-*Đáp án:* \(\boxed{ALG\ge(1-\varepsilon)OPT}\) với nghiệm khả thi.
+*Answer:* \(\boxed{ALG\ge(1-\varepsilon)OPT}\) with a feasible solution.
 
-**Bài 4.** FPTAS yêu cầu thời gian đa thức theo những đại lượng nào?
+**Exercise 4.** An FPTAS requires running time polynomial in which quantities?
 
-*Đáp án:* Theo **độ dài input** và **\(1/\varepsilon\)**.
+*Answer:* **Input bit length** and **\(1/\varepsilon\)**.
 
-**Bài 5.** DP theo tổng giá trị thật V có nhược điểm gì?
+**Exercise 5.** What is the drawback of DP over true total profit V?
 
-*Đáp án:* Cần O(V) trạng thái và O(nV) thời gian, là **giả đa thức** nếu V rất lớn.
+*Answer:* It needs O(V) states and O(nV) time, which is **pseudopolynomial** when V is huge.
 
-**Bài 6.** Để tạo FPTAS theo scaling, giữ nguyên đại lượng nào?
+**Exercise 6.** In profit-scaling FPTAS, which quantities stay unchanged?
 
-*Đáp án:* Giữ nguyên **trọng lượng và sức chứa**; co giãn **giá trị lợi ích**.
+*Answer:* **Weights and capacity** stay unchanged; **profits/values** are scaled.
 
-**Bài 7.** Vì sao phải lọc vật phẩm có w>W trước?
+**Exercise 7.** Why filter items with w>W first?
 
-*Đáp án:* Nó không thể thuộc nghiệm khả thi; nếu lấy P từ nó thì điều kiện P≤OPT có thể sai.
+*Answer:* They cannot belong to any feasible solution; taking P from them can break P≤OPT.
 
-**Bài 8.** Với m vật phẩm hợp lệ và lợi ích lớn nhất P, K bằng bao nhiêu?
+**Exercise 8.** With m eligible items and maximum profit P, what is K?
 
-*Đáp án:* \(\boxed{K=\varepsilon P/m}\).
+*Answer:* \(\boxed{K=\varepsilon P/m}\).
 
-**Bài 9.** Giá trị co giãn của vật phẩm i là gì?
+**Exercise 9.** What is the scaled value of item i?
 
-*Đáp án:* \(\boxed{q_i=\lfloor v_i/K\rfloor}\).
+*Answer:* \(\boxed{q_i=\lfloor v_i/K\rfloor}\).
 
-**Bài 10.** Tại sao dùng floor?
+**Exercise 10.** Why use floor?
 
-*Đáp án:* Mỗi vật phẩm mất dưới K đơn vị lợi ích khi so \(v_i\) với \(Kq_i\), tạo cận tổng ≤mK.
+*Answer:* Each item loses less than K profit when comparing \(v_i\) to \(Kq_i\), yielding a total loss bound ≤mK.
 
-**Bài 11.** Tổng điểm co giãn Q lớn nhất theo bậc nào?
+**Exercise 11.** What is the asymptotic upper bound on scaled sum Q?
 
-*Đáp án:* \(Q=O(m^2/\varepsilon)\).
+*Answer:* \(Q=O(m^2/\varepsilon)\).
 
-**Bài 12.** DP cơ bản theo q có thời gian/bộ nhớ bao nhiêu?
+**Exercise 12.** What are the time and space of basic DP over q?
 
-*Đáp án:* \(O(m^3/\varepsilon)\) thời gian, \(O(m^2/\varepsilon)\) bộ nhớ trong mô hình đếm phép toán.
+*Answer:* \(O(m^3/\varepsilon)\) time and \(O(m^2/\varepsilon)\) space in the operation-counting model.
 
-**Bài 13.** Tại cùng tổng q, DP giữ nghiệm có trọng lượng thế nào?
+**Exercise 13.** At the same scaled sum q, which solution does DP keep?
 
-*Đáp án:* Nghiệm có **trọng lượng nhỏ nhất**.
+*Answer:* The solution with the **minimum weight**.
 
-**Bài 14.** Vì sao cập nhật s giảm dần?
+**Exercise 14.** Why update s descending?
 
-*Đáp án:* Để mỗi vật phẩm không được sử dụng nhiều hơn một lần.
+*Answer:* So no item is used more than once.
 
-**Bài 15.** Nếu q_i=0 nhưng v_i>0, có được bỏ vật phẩm trong FPTAS cơ bản không?
+**Exercise 15.** If q_i=0 while v_i>0, can the item be skipped in the basic FPTAS?
 
-*Đáp án:* Có; tổn thất đã nằm trong cận lỗi **<K mỗi vật phẩm**, nếu chứng minh dùng đúng K.
+*Answer:* Yes; its loss is already included in the **<K per item** error bound when K is chosen properly.
 
-**Bài 16.** Nếu ε=1/10 thì bảo đảm chất lượng tối thiểu là bao nhiêu?
+**Exercise 16.** If ε=1/10, what is the minimum quality guarantee?
 
-*Đáp án:* **90% của OPT**.
+*Answer:* **90% of OPT**.
 
-**Bài 17.** Nếu ε nhỏ đi 10 lần, cận O(m³/ε) thay đổi thế nào?
+**Exercise 17.** If ε shrinks by 10×, how does the O(m³/ε) bound change?
 
-*Đáp án:* Cận trên theo tham số ε tăng tối đa khoảng **10 lần** nếu m giữ nguyên, bỏ qua hằng số và chi phí khác.
+*Answer:* The upper bound in ε grows by at most about **10×** for fixed m, ignoring constants and other costs.
 
-**Bài 18.** Trong ví dụ A, K bằng bao nhiêu?
+**Exercise 18.** In Example A, what is K?
 
-*Đáp án:* **9/8**.
+*Answer:* **9/8**.
 
-**Bài 19.** Trong ví dụ A, các q là gì?
+**Exercise 19.** In Example A, what are the q values?
 
-*Đáp án:* **[6,7,8,3]**.
+*Answer:* **[6,7,8,3]**.
 
-**Bài 20.** Ví dụ A cho ALG và OPT bao nhiêu?
+**Exercise 20.** What are ALG and OPT in Example A?
 
-*Đáp án:* **ALG=OPT=16**.
+*Answer:* **ALG=OPT=16**.
 
-**Bài 21.** Trong ví dụ B, vì sao ALG=16 nhưng OPT=18?
+**Exercise 21.** In Example B, why is ALG=16 while OPT=18?
 
-*Đáp án:* Vật phẩm lợi ích 2 bị co giãn thành q=0 rồi bỏ qua; nghiệm thật tốt nhất chọn thêm vật phẩm ấy.
+*Answer:* The item of profit 2 scaled to q=0 and was skipped; the true optimum also includes that item.
 
-**Bài 22.** Nếu ε=p/q, có thể tính floor chính xác bằng công thức nào?
+**Exercise 22.** If ε=p/q, what formula computes exact floor?
 
-*Đáp án:* \(\lfloor v_iqm/(pP)\rfloor\), dùng số học nguyên đủ rộng.
+*Answer:* \(\lfloor v_iqm/(pP)\rfloor\), using sufficiently wide integer arithmetic.
 
-**Bài 23.** Vì sao `BigInteger` cần được dùng **trước phép nhân**?
+**Exercise 23.** Why must `BigInteger` be constructed **before multiplication**?
 
-*Đáp án:* Nếu nhân các long trước, tràn có thể xảy ra trước khi chuyển sang BigInteger.
+*Answer:* Multiplying `long`s first can overflow before promoting to `BigInteger`.
 
-**Bài 24.** Trong nghiệm trả về, phải kiểm cặp nào cùng một tập con?
+**Exercise 24.** In the returned solution, which pair must come from the same subset?
 
-*Đáp án:* **Trọng lượng thật và lợi ích thật**.
+*Answer:* **True weight and true profit**.
 
-**Bài 25.** Trên input nhỏ, muốn kiểm \((1-\varepsilon)OPT\) không dùng double thì làm sao?
+**Exercise 25.** On small inputs, how do you check \((1-\varepsilon)OPT\) without `double`?
 
-*Đáp án:* Với ε=p/q, kiểm **ALG·q≥OPT·(q−p)** bằng số học nguyên.
+*Answer:* For ε=p/q, verify **ALG·q≥OPT·(q−p)** using integer arithmetic.
 
-**Bài 26.** Nếu tổng q vượt budget, có được trả 0 và coi là nghiệm FPTAS không?
+**Exercise 26.** If total q exceeds budget, can the program return 0 and treat it as an FPTAS solution?
 
-*Đáp án:* **Không**. Phải báo lỗi tài nguyên hoặc chuyển sang phương pháp khác có bảo đảm.
+*Answer:* **No**. It must report a resource error or switch to another guaranteed method.
 
-**Bài 27.** Nếu không có vật phẩm lợi ích dương nào vừa ba lô, OPT là bao nhiêu?
+**Exercise 27.** If no positive-profit item fits in the knapsack, what is OPT?
 
-*Đáp án:* **0**, chọn tập rỗng.
+*Answer:* **0**, selecting the empty set.
 
-**Bài 28.** FPTAS này có trả tập chỉ số vật phẩm không?
+**Exercise 28.** Does this FPTAS return the selected item indices?
 
-*Đáp án:* Mã minh họa chỉ trả giá trị và trọng lượng của một nghiệm khả thi, không trả chỉ số; cần bổ sung truy vết để xuất tập vật phẩm.
+*Answer:* The demo returns only the value and weight of a feasible solution, not the indices; backtracking storage is needed to output item indices.
 
-**Bài 29.** Vì sao \(\varepsilon P\le\varepsilon OPT\)?
+**Exercise 29.** Why is \(\varepsilon P\le\varepsilon OPT\)?
 
-*Đáp án:* Vì P là giá trị một vật phẩm khả thi nên P≤OPT.
+*Answer:* Because P is the value of an individually feasible item, so P≤OPT.
 
-**Bài 30.** Lý do gì để coi profit scaling là kỹ thuật “có chứng minh”, không phải heuristic thuần túy?
+**Exercise 30.** Why is profit scaling considered a “provable” technique rather than a pure heuristic?
 
-*Đáp án:* Có **cận mất mát sau floor**, có DP tối ưu trên điểm đã co giãn, giữ khả thi và có cận thời gian đa thức theo n,1/ε.
+*Answer:* It has a **per-item floor loss bound**, solves DP optimally on scaled profits, preserves feasibility, and runs in time polynomial in n and 1/ε.
 
-**Tổng kết:** Co giãn giá trị tạo FPTAS cho **0/1 Knapsack** bằng cách giữ nguyên trọng lượng và sức chứa, lọc những vật phẩm không khả thi, chọn \(P\) là **giá trị vật phẩm khả thi lớn nhất**, đặt \(K=\varepsilon P/m\), rồi dùng \(q_i=\lfloor v_i/K\rfloor\) để giải DP theo tổng q. Do \(\sum q_i=O(m^2/\varepsilon)\), cách cài cơ bản chạy \(O(m^3/\varepsilon)\) thời gian và \(O(m^2/\varepsilon)\) bộ nhớ. Bất đẳng thức \(Kq_i>v_i-K\), cộng trên tối đa m vật phẩm, cùng với P≤OPT cho bảo đảm **\(ALG\ge(1-\varepsilon)OPT\)**. Chương trình Java 17 dùng `BigInteger` để tránh lỗi floor và overflow trong bước scaling, duyệt DP giảm dần để bảo đảm 0/1, kiểm chứng khả thi/tỉ lệ với oracle vét cạn và chủ động báo lỗi khi vượt ngân sách bộ nhớ. Khi ε giảm, chất lượng bảo đảm tăng nhưng tài nguyên cần dùng có thể tăng; luôn chọn ε và cách lưu trạng thái theo nhu cầu thực tế.
+**Summary:** Value scaling yields an FPTAS for **0/1 Knapsack** by keeping weights and capacity intact, filtering infeasible items, picking \(P\) as the **largest feasible item value**, setting \(K=\varepsilon P/m\), and solving DP over total \(q_i=\lfloor v_i/K\rfloor\). Because \(\sum q_i=O(m^2/\varepsilon)\), the basic implementation runs in \(O(m^3/\varepsilon)\) time and \(O(m^2/\varepsilon)\) space. The inequality \(Kq_i>v_i-K\), summed over at most m items together with P≤OPT, yields the guarantee **\(ALG\ge(1-\varepsilon)OPT\)**. The Java 17 program uses `BigInteger` to avoid floor errors and overflow during scaling, iterates DP descending for 0/1 correctness, checks feasibility/ratios against a brute-force oracle, and explicitly throws an error on memory-budget overflow. As ε shrinks, the quality guarantee improves while resource consumption increases; always choose ε and state storage according to practical requirements.

@@ -1,79 +1,79 @@
-# Khởi động `redis-server` và kiểm tra bằng `redis-cli`
+# Starting `redis-server` and Checking with `redis-cli`
 
-## 1. Mục tiêu và mô hình thực hành
+## 1. Objectives and Practice Model
 
-Redis là hệ thống dữ liệu khóa–giá trị thường được dùng cho cache, dữ liệu phiên, bộ đếm, hàng đợi và Streams. Trước khi thao tác với String, Hash, Set, Sorted Set, TTL, persistence hoặc kết nối từ Java, cần biết cách khởi động tiến trình Redis, kết nối đến đúng địa chỉ và kiểm tra được cả khả năng đọc lẫn ghi.
+Redis is a key–value data store commonly used for caching, session data, counters, queues, and Streams. Before working with Strings, Hashes, Sets, Sorted Sets, TTL, persistence, or connecting from Java, you need to know how to start the Redis process, connect to the right address, and verify both read and write capabilities.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt chương trình máy chủ `redis-server` với công cụ khách `redis-cli`.
-2. Khởi động một Redis dùng cho học tập qua terminal, dịch vụ hệ điều hành hoặc Docker.
-3. Kết nối bằng `redis-cli`, dùng `PING`, `SET`, `GET`, `TTL` và xem các thông tin vận hành cơ bản.
-4. Nhận diện lỗi sai host/port, trùng cổng, xác thực, TLS và cài đặt mạng.
-5. Dừng đúng tiến trình Redis do mình khởi động mà không ảnh hưởng tới instance khác.
+1. Distinguish the server program `redis-server` from the client tool `redis-cli`.
+2. Start a Redis instance for learning via a terminal, an OS service, or Docker.
+3. Connect with `redis-cli`, use `PING`, `SET`, `GET`, `TTL`, and inspect basic operational information.
+4. Identify errors from wrong host/port, port conflicts, authentication, TLS, and network settings.
+5. Stop only the Redis process you started without affecting other instances.
 
-Trong mô hình này, **`redis-server` là tiến trình phục vụ dữ liệu**; **`redis-cli` là một client** gửi lệnh qua kết nối TCP hoặc Unix socket. Lệnh `PING` trả về `PONG` chứng tỏ client đã giao tiếp được với server và server có khả năng xử lý lệnh tại thời điểm đó, nhưng chưa chứng minh dữ liệu đã được lưu bền hoặc cấu hình đủ an toàn cho production.
+In this model, **`redis-server` is the process serving data**; **`redis-cli` is a client** sending commands over a TCP or Unix socket connection. A `PING` command returning `PONG` proves that the client can communicate with the server and that the server is able to process commands at that moment, but does not yet prove that data is persisted or that the configuration is secure enough for production.
 
 ~~~mermaid
 flowchart LR
     A["Terminal A: redis-server"] --> R[("Redis instance")]
     B["Terminal B: redis-cli"] -->|"PING, SET, GET"| R
     R -->|"PONG, OK, value"| B
-    J["Ứng dụng Java"] -->|"Redis client"| R
+    J["Java Application"] -->|"Redis client"| R
 ~~~
 
-## 2. Chuẩn bị và chọn cổng phù hợp
+## 2. Preparation and Choosing an Appropriate Port
 
-Các ví dụ giả định đã có `redis-server` và `redis-cli` trong môi trường thực hành, hoặc đã có Docker và quyền chạy container. Kiểm tra sự tồn tại của binary:
+The examples assume you already have `redis-server` and `redis-cli` in your practice environment, or have Docker and permission to run containers. Check for the binaries:
 
 ~~~bash
 redis-server --version
 redis-cli --version
 ~~~
 
-Hai lệnh trên **chỉ hiển thị phiên bản chương trình**, không chứng minh Redis đang chạy. Nếu nhận thông báo `command not found` hoặc `not recognized`, kiểm tra việc cài Redis và biến môi trường `PATH`; có thể sử dụng Docker để thực hành mà không cần cài hai binary lên máy host.
+These two commands **only display the program versions**; they do not prove Redis is running. If you receive `command not found` or `not recognized`, check the Redis installation and the `PATH` environment variable; you can use Docker to practice without installing both binaries on the host machine.
 
-Trên Linux và macOS, có thể chạy binary trực tiếp khi đã cài. Trên Windows, có thể sử dụng **WSL** hoặc **Docker**; không nên mặc định rằng máy Windows có một bản `redis-server` gốc được hỗ trợ theo cách tương đương Linux.
+On Linux and macOS, you can run the binaries directly once installed. On Windows, you can use **WSL** or **Docker**; do not assume a Windows machine has a native `redis-server` supported in the same way as Linux.
 
-Quy ước cổng sử dụng trong bài:
+Port conventions used in this lesson:
 
-| Cách khởi động | Địa chỉ Redis mà client sử dụng | Mục đích |
+| Startup Method | Redis Address Used by Client | Purpose |
 |---|---|---|
-| Chạy trực tiếp trong terminal | `127.0.0.1:6380` | Instance thực hành, tránh xung đột cổng 6379 |
-| Dịch vụ được quản lý bởi hệ điều hành | Thường là `127.0.0.1:6379` nếu cấu hình mặc định của gói cài đặt | Dùng instance đã cài trên máy |
-| Docker với ánh xạ cổng ở ví dụ dưới | `127.0.0.1:6381` trên host; `6379` trong container | Instance cô lập để thử lệnh |
+| Run directly in terminal | `127.0.0.1:6380` | Practice instance, avoiding port 6379 conflict |
+| OS-managed service | Typically `127.0.0.1:6379` under default package configuration | Using an instance already installed on the machine |
+| Docker with port mapping in the example below | `127.0.0.1:6381` on host; `6379` inside container | Isolated instance for testing commands |
 
-**`6379` là cổng TCP thường dùng của Redis, không phải điều kiện bắt buộc.** Cần kiểm tra cổng thực sự được cấu hình và đang lắng nghe. Để tránh thao tác nhầm hệ thống đang phục vụ ứng dụng, hãy dùng instance riêng và prefix key `lab:startup:` trong ví dụ.
+**`6379` is the commonly used TCP port for Redis, not a mandatory requirement.** Always check the port actually configured and listening. To avoid accidentally operating on a system serving an application, use a dedicated instance and the key prefix `lab:startup:` in the examples.
 
-## 3. Cách 1 — Chạy `redis-server` trực tiếp ở terminal
+## 3. Method 1 — Running `redis-server` Directly in a Terminal
 
-### 3.1. Khởi động ở chế độ foreground
+### 3.1. Starting in Foreground Mode
 
-Trong **terminal A** trên máy có Redis, chạy:
+In **terminal A** on a machine with Redis installed, run:
 
 ~~~bash
 redis-server --bind 127.0.0.1 --port 6380 --protected-mode yes
 ~~~
 
-Ý nghĩa của các tùy chọn:
+Meaning of the options:
 
-- `--bind 127.0.0.1`: chỉ lắng nghe trên địa chỉ loopback IPv4 của máy chạy Redis, phù hợp với thực hành một máy.
-- `--port 6380`: chọn cổng riêng cho bài học.
-- `--protected-mode yes`: giữ cơ chế bảo vệ bổ sung của Redis; đây không phải giải pháp thay thế xác thực, phân vùng mạng hay TLS khi triển khai thực tế.
+- `--bind 127.0.0.1`: listens only on the IPv4 loopback address of the machine running Redis, suitable for single-machine practice.
+- `--port 6380`: selects a dedicated port for this lesson.
+- `--protected-mode yes`: keeps Redis's additional protection mechanism enabled; this is not a substitute for authentication, network segmentation, or TLS in real deployments.
 
-Khi khởi động thành công, log thường có thông tin Redis sẵn sàng nhận kết nối và địa chỉ/cổng đang dùng. **Terminal A sẽ tiếp tục chạy tiến trình Redis**, nên mở **terminal B** để thực hiện lệnh kiểm tra. Chưa đóng terminal A trong khi còn thực hành.
+Upon successful startup, the logs typically indicate that Redis is ready to accept connections along with the address/port in use. **Terminal A will continue running the Redis process**, so open **terminal B** to execute test commands. Do not close terminal A while practicing.
 
-Nếu gặp lỗi cổng đã được sử dụng (`Address already in use` hoặc tương tự), hãy kiểm tra instance hiện có hoặc chọn cổng khác rồi cập nhật `-p` trong mọi câu lệnh `redis-cli` phía sau. Không tùy tiện dừng tiến trình đang chạy chỉ để giải phóng cổng.
+If you encounter a port-in-use error (`Address already in use` or similar), inspect the existing instance or choose another port and update `-p` in all subsequent `redis-cli` commands. Do not arbitrarily kill a running process just to free up a port.
 
-### 3.2. Khởi động từ tệp cấu hình
+### 3.2. Starting from a Configuration File
 
-Redis cũng hỗ trợ đọc cấu hình từ file:
+Redis also supports reading settings from a file:
 
 ~~~bash
 redis-server /path/to/redis.conf
 ~~~
 
-Ví dụ các dòng cấu hình chính trong một file dành cho thực hành cục bộ:
+Example of key configuration lines in a file for local practice:
 
 ~~~conf
 bind 127.0.0.1
@@ -82,108 +82,108 @@ protected-mode yes
 daemonize no
 ~~~
 
-Các dòng này có tác dụng tương ứng với lựa chọn ở phần 3.1; `daemonize no` giữ tiến trình ở foreground để quan sát log và dừng bằng terminal. File ví dụ cần tồn tại ở đường dẫn được truyền vào lệnh, còn các đường dẫn, quyền ghi và thiết lập lưu bền phải phù hợp với môi trường.
+These lines correspond to the options in section 3.1; `daemonize no` keeps the process in the foreground to observe logs and stop it from the terminal. The example file must exist at the path passed to the command, and paths, write permissions, and persistence settings must match the environment.
 
-Không có nghĩa mọi instance mặc định sẽ dùng cùng bộ cấu hình: máy chủ do systemd quản lý, container và tiến trình chạy thủ công có thể nạp những file khác nhau. Đọc log lúc khởi động để biết cấu hình đang thực sự được dùng.
+Not every instance uses the same configuration set by default: servers managed by systemd, containers, and manually launched processes may load different files. Read the startup logs to see which configuration is actually in use.
 
-### 3.3. Dừng server đang chạy foreground
+### 3.3. Stopping a Server Running in the Foreground
 
-Với instance vừa khởi động trong terminal A, có thể nhấn **Ctrl+C** để yêu cầu tiến trình dừng theo đường xử lý tín hiệu của Redis. Quan sát log trước khi coi việc tắt đã hoàn tất. Cơ chế ghi RDB/AOF và những thao tác được thực hiện lúc tắt tùy thuộc cấu hình persistence.
+For the instance just started in terminal A, you can press **Ctrl+C** to request the process to stop via Redis's signal handler. Observe the logs before considering the shutdown complete. Whether RDB/AOF writes and other shutdown tasks occur depends on the persistence configuration.
 
-Không nhầm việc đóng cửa sổ `redis-cli` với dừng server: `QUIT` hoặc Ctrl+C trong terminal B chỉ kết thúc phiên client; Redis ở terminal A vẫn chạy.
+Do not confuse closing the `redis-cli` window with stopping the server: `QUIT` or Ctrl+C in terminal B only ends the client session; Redis in terminal A keeps running.
 
-## 4. Cách 2 — Kiểm tra dịch vụ Redis do hệ điều hành quản lý
+## 4. Method 2 — Checking an OS-Managed Redis Service
 
-Trên các hệ Linux dùng systemd, nếu Redis đã được cài đặt thành dịch vụ, tên unit có thể là `redis-server` (phổ biến ở một số gói Debian/Ubuntu) hoặc `redis` tùy phân phối.
+On Linux systems using systemd, if Redis is installed as a service, the unit name may be `redis-server` (common in some Debian/Ubuntu packages) or `redis` depending on the distribution.
 
 ~~~bash
 sudo systemctl start redis-server
 sudo systemctl status redis-server --no-pager
 ~~~
 
-Khi status hiển thị `active (running)`, đó là dấu hiệu dịch vụ đang hoạt động; vẫn cần dùng `redis-cli` kiểm tra cổng và phản hồi thực tế. Nếu báo `Unit redis-server.service not found`, kiểm tra tên service và cách Redis được cài đặt trong môi trường đó, thay vì lặp lại cùng lệnh.
+When status shows `active (running)`, it indicates the service is running; you should still use `redis-cli` to verify the port and actual responsiveness. If it reports `Unit redis-server.service not found`, check the service name and how Redis is installed in that environment instead of repeating the same command.
 
-Với instance dùng cổng 6379 trên loopback:
+For an instance using port 6379 on loopback:
 
 ~~~bash
 redis-cli -h 127.0.0.1 -p 6379 PING
 ~~~
 
-Nếu bạn là người quản trị instance thử nghiệm và cần dừng đúng dịch vụ vừa khởi động, có thể dùng `sudo systemctl stop redis-server`. Không dùng lệnh này với dịch vụ đang phục vụ hệ thống khác.
+If you administer a test instance and need to stop the exact service you started, you can run `sudo systemctl stop redis-server`. Do not run this command on a service serving another system.
 
-**Phân biệt ba cách quản lý tiến trình:** terminal foreground được dừng tại terminal chạy nó; Redis chạy bởi systemd được quản lý bởi systemd; Redis trong Docker được quản lý bằng lệnh Docker. Không mặc định một lệnh dừng sẽ áp dụng cho mọi trường hợp.
+**Distinguish three process management methods:** a foreground terminal process is stopped in the terminal running it; Redis run by systemd is managed by systemd; Redis in Docker is managed with Docker commands. Do not assume one stop command applies to every case.
 
-## 5. Cách 3 — Khởi động Redis bằng Docker
+## 5. Method 3 — Starting Redis with Docker
 
-Nếu có Docker, tạo container Redis thử nghiệm riêng. Ví dụ dùng tag `redis:7` để minh họa; khi triển khai lâu dài, nên chọn và cố định phiên bản image đã được kiểm thử.
+If Docker is available, create a separate test Redis container. The example uses tag `redis:7` for illustration; for long-term deployments, choose and pin a tested image version.
 
 ~~~bash
 docker run --rm -d --name redis-lab -p 127.0.0.1:6381:6379 redis:7
 ~~~
 
-Trong lệnh này:
+In this command:
 
-- `--name redis-lab` đặt tên container để dễ kiểm tra.
-- `-d` chạy container ở chế độ nền; `--rm` tự xóa container khi dừng.
-- `-p 127.0.0.1:6381:6379` ánh xạ **cổng 6381 trên loopback của host** đến **cổng 6379 bên trong container**; không công bố cổng host ra tất cả địa chỉ mạng.
-- `redis:7` là tên image/tag của ví dụ. Lệnh có thể tải image từ registry nếu máy chưa có.
+- `--name redis-lab` names the container for easy inspection.
+- `-d` runs the container in the background; `--rm` automatically removes the container when stopped.
+- `-p 127.0.0.1:6381:6379` maps **port 6381 on the host's loopback** to **port 6379 inside the container**; it does not publish the host port to all network addresses.
+- `redis:7` is the example image/tag. The command may pull the image from the registry if the machine does not have it yet.
 
-Kiểm tra container và xem log:
+Check the container and view logs:
 
 ~~~bash
 docker ps --filter name=redis-lab
 docker logs --tail 30 redis-lab
 ~~~
 
-Cách kiểm tra ít phụ thuộc cấu hình host nhất là gọi `redis-cli` **bên trong container**:
+The check least dependent on host configuration is running `redis-cli` **inside the container**:
 
 ~~~bash
 docker exec redis-lab redis-cli PING
 ~~~
 
-Kết quả kỳ vọng: `PONG`. Nếu máy host có `redis-cli` và container cho phép kết nối qua cổng ánh xạ, có thể kiểm tra từ host:
+Expected output: `PONG`. If the host has `redis-cli` and the container allows connections through the mapped port, you can test from the host:
 
 ~~~bash
 redis-cli -h 127.0.0.1 -p 6381 PING
 ~~~
 
-Nếu gọi từ host thất bại nhưng `docker exec` trả `PONG`, hãy kiểm tra port mapping, cấu hình bind/protected mode hoặc ACL của Redis trong container, cũng như firewall và cách Docker kết nối trên hệ điều hành đang dùng. Đừng tự động tắt `protected-mode` hoặc mở cổng ra mạng công cộng để khắc phục.
+If calling from the host fails while `docker exec` returns `PONG`, check the port mapping, bind/protected-mode configuration or ACLs of Redis inside the container, as well as the firewall and how Docker networking works on your operating system. Do not automatically disable `protected-mode` or open the port to public networks as a fix.
 
-Dừng **đúng container thử nghiệm** khi hoàn tất:
+Stop **only the test container** when done:
 
 ~~~bash
 docker stop redis-lab
 ~~~
 
-Ví dụ không gắn volume dữ liệu, và `--rm` sẽ xóa container khi dừng. Vì vậy, **không sử dụng container ví dụ này để chứa dữ liệu cần giữ lại**. Lưu bền dữ liệu cho Docker Redis đòi hỏi cấu hình RDB/AOF và volume phù hợp; nội dung đó thuộc phần persistence của Redis.
+This example attaches no data volume, and `--rm` removes the container upon stopping. Therefore, **do not use this example container to hold data you need to keep**. Persisting data for Docker Redis requires proper RDB/AOF configuration and volumes; that topic belongs to the Redis persistence section.
 
-## 6. Kiểm tra nhanh bằng `redis-cli`
+## 6. Quick Check with `redis-cli`
 
-### 6.1. Kết nối và `PING`
+### 6.1. Connecting and `PING`
 
-Giả sử bạn chọn **cách 1** ở cổng 6380, trong **terminal B**:
+Assuming you chose **Method 1** on port 6380, in **terminal B**:
 
 ~~~bash
 redis-cli -h 127.0.0.1 -p 6380 PING
 ~~~
 
-Đầu ra mong đợi:
+Expected output:
 
 ~~~text
 PONG
 ~~~
 
-Tham số:
+Parameters:
 
-- `-h 127.0.0.1` chỉ địa chỉ host của Redis.
-- `-p 6380` chỉ cổng TCP của Redis.
-- `PING` là lệnh được gửi tới Redis. Có thể viết chữ thường, ví dụ `ping`.
+- `-h 127.0.0.1` specifies the Redis host address.
+- `-p 6380` specifies the Redis TCP port.
+- `PING` is the command sent to Redis. It can be written in lowercase, such as `ping`.
 
-**Nếu dùng systemd hoặc Docker, thay cổng bằng cổng thực tế** đã chọn ở phần 4 hoặc 5. Với lệnh `redis-cli` không có `-h` hay `-p`, công cụ thường thử loopback và cổng 6379; điều này dễ làm bạn kiểm tra nhầm một instance khác.
+**If using systemd or Docker, replace the port with the actual port** chosen in section 4 or 5. When `redis-cli` is run without `-h` or `-p`, it typically tries loopback and port 6379; this can easily make you inspect a different instance by mistake.
 
-### 6.2. Xác minh cả ghi, đọc và TTL
+### 6.2. Verifying Write, Read, and TTL
 
-Chỉ nhận được `PONG` chưa đủ xác minh đường đọc/ghi dữ liệu. Thử một key riêng, có thời gian sống ngắn:
+Receiving only `PONG` is not enough to verify the data read/write path. Test with a dedicated key with a short time-to-live:
 
 ~~~bash
 redis-cli -h 127.0.0.1 -p 6380 SET lab:startup:message hello EX 60
@@ -193,27 +193,27 @@ redis-cli -h 127.0.0.1 -p 6380 DEL lab:startup:message
 redis-cli -h 127.0.0.1 -p 6380 EXISTS lab:startup:message
 ~~~
 
-| Lệnh | Ý nghĩa | Kết quả thường thấy |
+| Command | Meaning | Typical Output |
 |---|---|---|
-| `SET ... hello EX 60` | Ghi String với thời gian sống 60 giây | `OK` |
-| `GET ...` | Đọc giá trị vừa ghi | `"hello"` hoặc `hello` tùy chế độ hiển thị |
-| `TTL ...` | Đọc số giây còn lại | Số giây không âm nếu key chưa hết hạn |
-| `DEL ...` | Xóa key | `(integer) 1` khi key vẫn tồn tại |
-| `EXISTS ...` | Kiểm tra key sau khi xóa | `(integer) 0` |
+| `SET ... hello EX 60` | Write String with 60-second lifetime | `OK` |
+| `GET ...` | Read back the written value | `"hello"` or `hello` depending on display mode |
+| `TTL ...` | Read remaining seconds | Non-negative integer if key has not expired |
+| `DEL ...` | Delete the key | `(integer) 1` when the key still exists |
+| `EXISTS ...` | Check key after deletion | `(integer) 0` |
 
-Thời gian giữa các lệnh là yếu tố quan trọng: nếu key hết hạn trước khi `GET` hoặc `DEL`, kết quả sẽ khác ví dụ. `TTL` có thể trả `-1` nếu key tồn tại nhưng không có thời gian hết hạn, hoặc `-2` khi key không tồn tại. Không xem việc `TTL` thay đổi từng giây là lỗi Redis.
+Timing between commands matters: if the key expires before `GET` or `DEL`, the results will differ from the example. `TTL` can return `-1` if the key exists without an expiration, or `-2` when the key does not exist. Do not treat `TTL` decreasing every second as a Redis bug.
 
-Từ bài kiểm tra này, có thể xác nhận client kết nối đến server, Redis chấp nhận ghi và đọc một String, cũng như cơ chế TTL cơ bản hoạt động. Nó vẫn không thay thế kiểm tra quyền truy cập, giám sát hiệu năng hay phục hồi dữ liệu.
+From this check, you can confirm the client connects to the server, Redis accepts writing and reading a String, and the basic TTL mechanism works. It still does not replace access-control checks, performance monitoring, or data recovery testing.
 
-### 6.3. Dùng chế độ tương tác
+### 6.3. Using Interactive Mode
 
-Không cần mở kết nối mới cho mỗi lệnh. Khởi chạy `redis-cli` không kèm lệnh Redis để vào chế độ tương tác:
+You do not need to open a new connection for each command. Launch `redis-cli` without a Redis command to enter interactive mode:
 
 ~~~bash
 redis-cli -h 127.0.0.1 -p 6380
 ~~~
 
-Ví dụ một phiên thao tác:
+Example of an interactive session:
 
 ~~~text
 127.0.0.1:6380> PING
@@ -229,19 +229,19 @@ OK
 127.0.0.1:6380> QUIT
 ~~~
 
-`INCR` cho thấy Redis nhận biết số nguyên biểu diễn bằng String và có thể tăng giá trị theo thao tác nguyên tử trên một key. Prompt hiển thị có thể khác theo phiên bản và môi trường; nội dung chính cần đối chiếu là phản hồi của server. Lệnh `QUIT` chỉ kết thúc phiên tương tác.
+`INCR` shows that Redis recognizes integers represented as Strings and can increment the value atomically on a key. The displayed prompt may vary by version and environment; the main thing to verify is the server's response. The `QUIT` command only closes the interactive session.
 
-### 6.4. Phân biệt quyền truy cập và kết quả nghiệp vụ
+### 6.4. Distinguishing Access Permissions from Business Outcomes
 
-Không phải mọi lệnh hợp lệ đều được phép trên mọi Redis. Ví dụ, người dùng ứng dụng có thể được cấp quyền `GET` và `SET` nhưng không được xem `CONFIG` hoặc `INFO`. Phản hồi `NOPERM` cho biết cần kiểm tra ACL đang áp dụng, chứ không nhất thiết Redis bị lỗi.
+Not every valid command is permitted on every Redis instance. For instance, an application user might be granted `GET` and `SET` permissions but denied `CONFIG` or `INFO`. A `NOPERM` response means you need to check the applied ACL, not necessarily that Redis is broken.
 
-Trong ứng dụng Java, các thao tác tương ứng có thể được gửi bằng Lettuce, Jedis hoặc một Redis client khác. **Host, port, TLS, user, database và timeout trong cấu hình Java phải trỏ đến đúng instance** vừa được xác minh bằng `redis-cli`; nếu hai client dùng host/port khác nhau, kết quả thử nghiệm trên CLI không xác nhận ứng dụng đang dùng cùng Redis.
+In a Java application, corresponding operations can be sent using Lettuce, Jedis, or another Redis client. **Host, port, TLS, user, database, and timeout in the Java configuration must point to the exact same instance** verified with `redis-cli`; if the two clients use different hosts/ports, CLI test results do not confirm the application is hitting the same Redis.
 
-## 7. Kiểm tra thông tin server sau khi kết nối
+## 7. Checking Server Information After Connecting
 
-### 7.1. Đọc các nhóm chỉ số cơ bản
+### 7.1. Reading Basic Metric Sections
 
-Với quyền thích hợp, dùng:
+With appropriate permissions, run:
 
 ~~~bash
 redis-cli -h 127.0.0.1 -p 6380 INFO server
@@ -251,131 +251,131 @@ redis-cli -h 127.0.0.1 -p 6380 INFO persistence
 redis-cli -h 127.0.0.1 -p 6380 INFO replication
 ~~~
 
-| Nhóm | Trường gợi ý quan sát | Ý nghĩa |
+| Section | Suggested Fields to Observe | Meaning |
 |---|---|---|
-| `INFO server` | `redis_version`, `redis_mode`, `tcp_port`, `uptime_in_seconds` | Biết phiên bản, chế độ vận hành, cổng và thời gian hoạt động |
-| `INFO clients` | `connected_clients`, `blocked_clients` | Số client kết nối và số client đang chờ các lệnh blocking |
-| `INFO memory` | `used_memory_human`, `used_memory_peak_human` | Mức sử dụng bộ nhớ hiện tại và đỉnh ghi nhận |
-| `INFO persistence` | trạng thái RDB/AOF | Gợi ý tình trạng của cơ chế lưu bền nếu được bật |
-| `INFO replication` | `role` và thông tin replica | Xác định vai trò primary/replica và trạng thái replication |
+| `INFO server` | `redis_version`, `redis_mode`, `tcp_port`, `uptime_in_seconds` | Shows version, operating mode, port, and uptime |
+| `INFO clients` | `connected_clients`, `blocked_clients` | Number of connected clients and clients waiting on blocking commands |
+| `INFO memory` | `used_memory_human`, `used_memory_peak_human` | Current memory usage and recorded peak |
+| `INFO persistence` | RDB/AOF status | Indicates status of persistence mechanisms if enabled |
+| `INFO replication` | `role` and replica info | Identifies primary/replica role and replication status |
 
-Để biết server có đáp ứng thao tác thông thường, cũng có thể thử:
+To verify the server handles standard operational queries, you can also run:
 
 ~~~bash
 redis-cli -h 127.0.0.1 -p 6380 DBSIZE
 redis-cli -h 127.0.0.1 -p 6380 ROLE
 ~~~
 
-`DBSIZE` trả số lượng key trong logical database hiện chọn, không phải số lượng key trên tất cả database và không biểu thị sức khỏe của Redis. `ROLE` cho biết vai trò replication của Redis hiện tại; cách diễn giải chi tiết phụ thuộc chế độ vận hành.
+`DBSIZE` returns the number of keys in the currently selected logical database, not the total keys across all databases, and it does not indicate Redis health. `ROLE` reports the current replication role of Redis; detailed interpretation depends on the operating mode.
 
-### 7.2. Kiểm tra đúng instance và database
+### 7.2. Verifying the Right Instance and Database
 
-Nếu lệnh `PING` thành công nhưng ứng dụng không nhìn thấy key, hãy kiểm tra:
+If `PING` succeeds but the application cannot see keys, check:
 
-1. `redis-cli` và ứng dụng có dùng cùng **host, port, TLS và ACL user** hay không.
-2. Hai bên có kết nối tới cùng Redis instance, hoặc cùng cụm/node theo kiến trúc đang triển khai hay không.
-3. Trong Redis standalone, có chọn cùng **logical database** hay không; mặc định thường là database `0`.
-4. Key có prefix khác, bị xóa, bị eviction hoặc hết TTL hay không.
+1. Whether `redis-cli` and the application use the same **host, port, TLS, and ACL user**.
+2. Whether both connect to the same Redis instance, or the same cluster/node per the deployed architecture.
+3. In standalone Redis, whether both select the same **logical database**; the default is usually database `0`.
+4. Whether keys have a different prefix, were deleted, were evicted, or expired due to TTL.
 
-Với Redis standalone, có thể chọn database bằng tùy chọn `-n`:
+In standalone Redis, you can select a database with the `-n` option:
 
 ~~~bash
 redis-cli -h 127.0.0.1 -p 6380 -n 0 PING
 ~~~
 
-**Redis Cluster chỉ hỗ trợ database 0 và không hỗ trợ `SELECT` để đổi logical database.** Vì vậy đừng dùng `-n 1` làm cách kiểm tra trên Redis Cluster. Khi dùng cluster, cần cấu hình Redis client hỗ trợ theo dõi chuyển hướng và mô hình địa chỉ phù hợp.
+**Redis Cluster only supports database 0 and does not support `SELECT` to switch logical databases.** Therefore, do not use `-n 1` as a check on Redis Cluster. When using a cluster, configure the Redis client to support redirection tracking and the appropriate addressing model.
 
-### 7.3. Đo nhanh độ trễ quan sát từ client
+### 7.3. Quickly Measuring Client-Observed Latency
 
-Nếu đã xác nhận server hoạt động nhưng thao tác vẫn chậm, có thể dùng chế độ theo dõi vòng khứ hồi:
+If you have confirmed the server is up but operations remain slow, you can use round-trip latency monitoring mode:
 
 ~~~bash
 redis-cli -h 127.0.0.1 -p 6380 --latency
 ~~~
 
-Lệnh chạy liên tục cho đến khi nhấn **Ctrl+C**; số đo bao gồm đường gửi nhận và xếp hàng, **không chỉ thời gian thực thi một lệnh** trên server. Để phân tích sâu, kết hợp chỉ số p95/p99 tại ứng dụng, `SLOWLOG` và trạng thái hệ thống. Không nhầm kiểm tra `PING` một lần với kiểm tra hiệu năng hoặc tính sẵn sàng theo thời gian.
+The command runs continuously until you press **Ctrl+C**; measurements include network round-trip and queueing, **not only execution time of a single command** on the server. For deeper analysis, combine application p95/p99 metrics, `SLOWLOG`, and system state. Do not confuse a single `PING` check with performance or sustained availability testing.
 
-## 8. Kết nối khi Redis có xác thực hoặc TLS
+## 8. Connecting When Redis Uses Authentication or TLS
 
-Các lệnh không mật khẩu ở những phần trước chỉ dành cho môi trường học tập hoặc instance đã được cấu hình cho phép tương ứng. Hệ thống thực tế có thể bật ACL, xác thực và TLS.
+Passwordless commands in earlier sections are only for learning environments or instances configured to allow them. Real systems may enable ACLs, authentication, and TLS.
 
-Với Redis có ACL, có thể nhập mật khẩu qua prompt của `redis-cli`:
+With ACL-enabled Redis, you can enter the password via the `redis-cli` prompt:
 
 ~~~bash
 redis-cli -h 127.0.0.1 -p 6380 --user app-user --askpass PING
 ~~~
 
-CLI sẽ yêu cầu mật khẩu. Chỉ dùng tài khoản có quyền cần thiết; tên `app-user` ở đây là ví dụ và phải thay bằng ACL user thực tế. Ưu tiên cách hỏi mật khẩu tương tác thay vì đặt mật khẩu trực tiếp sau `-a` hoặc nhúng mật khẩu vào URI/lịch sử shell.
+The CLI will prompt for the password. Only use an account with the necessary permissions; `app-user` here is an example and must be replaced with the actual ACL user. Prefer interactive password prompts rather than putting the password directly after `-a` or embedding it in a URI/shell history.
 
-Nếu endpoint sử dụng TLS và có CA được tin cậy:
+If the endpoint uses TLS with a trusted CA:
 
 ~~~bash
 redis-cli --tls -h redis.example.internal -p 6380 --cacert /path/to/ca.pem --user app-user --askpass PING
 ~~~
 
-Host, cổng và tệp CA ở đây **là giá trị minh họa**, phải thay theo hạ tầng thực tế. Một số hệ thống còn yêu cầu client certificate và private key; khi đó cần cấu hình `--cert`, `--key` tương ứng. Kết nối TCP không TLS tới cổng chỉ chấp nhận TLS có thể bị đóng hoặc timeout.
+The host, port, and CA file here **are illustrative values** and must be replaced according to your actual infrastructure. Some systems also require a client certificate and private key; in that case configure `--cert` and `--key` accordingly. A non-TLS TCP connection to a TLS-only port may be closed or time out.
 
-Đối với Redis triển khai trong mạng, cần kiểm soát bind/firewall, ACL, TLS và mạng nội bộ theo kiến trúc. Không vô hiệu `protected-mode` hay mở `0.0.0.0:6379` ra Internet chỉ để vượt lỗi kết nối.
+For network-deployed Redis, control bind/firewall, ACLs, TLS, and internal networking according to your architecture. Do not disable `protected-mode` or expose `0.0.0.0:6379` to the Internet just to bypass a connection error.
 
-## 9. Các lỗi thường gặp và cách xác định nguyên nhân
+## 9. Common Errors and How to Identify Causes
 
-| Biểu hiện | Nguyên nhân có thể | Kiểm tra tiếp |
+| Symptom | Possible Cause | Next Check |
 |---|---|---|
-| `redis-server: command not found` hoặc `redis-cli: command not found` | Chưa có binary hoặc `PATH` chưa đúng | Xác nhận cài đặt, dùng đường dẫn binary đúng hoặc Docker |
-| Log Redis báo `Address already in use` | Cổng đã có tiến trình khác lắng nghe | Kiểm tra cổng, PID, cấu hình; chọn cổng trống cho lab |
-| `Could not connect ... Connection refused` | Không có tiến trình lắng nghe tại host:port, hoặc bind không phù hợp | Xem log server, xác minh cổng, Docker mapping và địa chỉ gọi |
-| Kết nối bị treo hoặc timeout | Lỗi đường mạng, firewall, cổng TLS/TCP khác nhau hoặc server quá tải | Xác nhận tuyến mạng, dịch vụ lắng nghe, chế độ TLS và chỉ số server |
-| `NOAUTH Authentication required` | Server yêu cầu xác thực | Dùng đúng ACL user/mật khẩu theo cấu hình |
-| `WRONGPASS` hoặc `NOPERM` | Sai thông tin xác thực hoặc thiếu quyền lệnh | Kiểm tra user, quyền ACL và chính sách truy cập |
-| `DENIED Redis is running in protected mode` | Cấu hình bảo vệ từ chối kết nối bên ngoài | Kiểm tra bind/mạng và triển khai xác thực an toàn |
-| `PING` thành công nhưng `GET` trả nil | Sai instance/database/key hoặc key đã hết TTL | Đối chiếu host/port, database, key prefix và TTL |
-| Docker container chạy nhưng host không kết nối được | Port mapping, cơ chế mạng hoặc cấu hình Redis bên trong container | Thử `docker exec ... redis-cli PING`, xem `docker ps` và log |
+| `redis-server: command not found` or `redis-cli: command not found` | Binary missing or `PATH` incorrect | Verify installation, use the exact binary path, or use Docker |
+| Redis log reports `Address already in use` | Another process is already listening on the port | Check ports, PID, configuration; pick an unused port for the lab |
+| `Could not connect ... Connection refused` | No process listening on host:port, or inappropriate bind | Check server logs, verify port, Docker mapping, and target address |
+| Connection hangs or times out | Network path issue, firewall, TLS/TCP port mismatch, or overloaded server | Verify network route, listening service, TLS mode, and server metrics |
+| `NOAUTH Authentication required` | Server requires authentication | Use the proper ACL user/password per configuration |
+| `WRONGPASS` or `NOPERM` | Invalid credentials or insufficient command permissions | Check user, ACL permissions, and access policy |
+| `DENIED Redis is running in protected mode` | Protection config rejects external connections | Check bind/network and deploy secure authentication |
+| `PING` succeeds but `GET` returns nil | Wrong instance/database/key or key TTL expired | Cross-check host/port, database, key prefix, and TTL |
+| Docker container runs but host cannot connect | Port mapping, networking mechanism, or Redis config inside container | Try `docker exec ... redis-cli PING`, check `docker ps` and logs |
 
-Trên Linux, có thể xem cổng nào đang lắng nghe bằng:
+On Linux, you can see which ports are listening using:
 
 ~~~bash
 ss -ltn
 ~~~
 
-Trên Windows PowerShell, có thể kiểm tra cổng host bằng:
+On Windows PowerShell, you can check a host port with:
 
 ~~~powershell
 Get-NetTCPConnection -LocalPort 6380 -ErrorAction SilentlyContinue
 ~~~
 
-Hai lệnh trên giúp quan sát socket nhưng cần đối chiếu thêm tiến trình, quyền truy cập và trạng thái Docker. Đừng suy từ việc cổng đang mở rằng đó chính xác là Redis instance được mong đợi.
+These two commands help inspect sockets, but you still need to cross-check the process, permissions, and Docker status. Do not assume that because a port is open it is definitely the expected Redis instance.
 
-### Quy trình chẩn đoán từng bước
+### Step-by-Step Diagnostic Flow
 
 ~~~mermaid
 flowchart TD
-    A["Gọi redis-cli PING"] --> B{"Có PONG?"}
-    B -- "Có" --> C["Thử SET / GET / TTL bằng key lab"]
-    C --> D{"Đọc ghi đúng?"}
-    D -- "Có" --> E["Xem INFO và kiểm tra ứng dụng dùng đúng endpoint"]
-    D -- "Không" --> F["Xem ACL, database, TTL và key prefix"]
-    B -- "Không" --> G{"Kết nối TCP được?"}
-    G -- "Không" --> H["Kiểm tra process, bind, host:port, Docker và firewall"]
-    G -- "Có" --> I["Kiểm tra xác thực, TLS và phản hồi lỗi"]
+    A["Run redis-cli PING"] --> B{"Got PONG?"}
+    B -- "Yes" --> C["Try SET / GET / TTL with lab key"]
+    C --> D{"Read/write works?"}
+    D -- "Yes" --> E["Inspect INFO and verify app uses same endpoint"]
+    D -- "No" --> F["Check ACL, database, TTL, and key prefix"]
+    B -- "No" --> G{"TCP connects?"}
+    G -- "No" --> H["Check process, bind, host:port, Docker, and firewall"]
+    G -- "Yes" --> I["Check authentication, TLS, and error response"]
 ~~~
 
-## 10. Bài thực hành củng cố
+## 10. Reinforcement Exercises
 
-**Bài 1 — Xác nhận hai terminal độc lập.** Khởi động Redis tại `127.0.0.1:6380` trong terminal A; từ terminal B thực hiện `PING`, `SET` và `GET`. Khi Redis vẫn chạy, đóng phiên `redis-cli`, mở lại và xác nhận server vẫn phản hồi.
+**Exercise 1 — Confirm two independent terminals.** Start Redis on `127.0.0.1:6380` in terminal A; from terminal B execute `PING`, `SET`, and `GET`. While Redis keeps running, close the `redis-cli` session, reopen it, and verify the server still responds.
 
-**Bài 2 — Quan sát TTL.** Ghi `SET lab:startup:ttl demo EX 15`, đọc `TTL` nhiều lần trong khoảng 15 giây và dùng `GET` sau khi hết hạn. Giải thích giá trị `-2` so với `-1` của `TTL`.
+**Exercise 2 — Observe TTL.** Write `SET lab:startup:ttl demo EX 15`, read `TTL` several times within 15 seconds, and run `GET` after expiration. Explain `-2` versus `-1` returned by `TTL`.
 
-**Bài 3 — Phân biệt cổng.** Nếu đang dùng Redis ở 6380, thử `redis-cli -h 127.0.0.1 -p 6382 PING` khi không có Redis nào ở 6382. So sánh thông báo kết nối thất bại với phản hồi `PONG` ở cổng đúng. Không sử dụng cổng đang thuộc ứng dụng khác để thử nghiệm.
+**Exercise 3 — Distinguish ports.** If using Redis on 6380, try `redis-cli -h 127.0.0.1 -p 6382 PING` when no Redis runs on 6382. Compare the connection failure message with the `PONG` response on the right port. Do not use a port belonging to another application for testing.
 
-**Bài 4 — Quan sát vòng đời.** Kiểm tra `INFO server` để đọc `tcp_port` và `uptime_in_seconds`. Dừng đúng instance thử nghiệm theo cách đã khởi động, sau đó chạy lại `PING` và giải thích vì sao không còn phản hồi.
+**Exercise 4 — Observe lifecycle.** Check `INFO server` to read `tcp_port` and `uptime_in_seconds`. Stop only your test instance using the method with which it was started, then run `PING` again and explain why it no longer responds.
 
-## 11. Checklist hoàn tất bài học
+## 11. Lesson Completion Checklist
 
-- [ ] Biết nơi Redis đang chạy: tiến trình foreground, systemd hay container.
-- [ ] Biết host/port chính xác và có thể chạy `redis-cli ... PING` nhận `PONG`.
-- [ ] Ghi, đọc, kiểm tra TTL và xóa được key có prefix thử nghiệm.
-- [ ] Xem được thông tin phiên bản, cổng, client và role khi được phân quyền.
-- [ ] Phân biệt lỗi kết nối, lỗi ACL/TLS và lỗi truy vấn sai database/key.
-- [ ] Dừng đúng Redis thử nghiệm theo cách khởi động và hiểu giới hạn lưu bền của môi trường.
+- [ ] Know where Redis is running: foreground process, systemd, or container.
+- [ ] Know the exact host/port and can run `redis-cli ... PING` and receive `PONG`.
+- [ ] Can write, read, check TTL, and delete a key with a test prefix.
+- [ ] Can inspect version, port, clients, and role when authorized.
+- [ ] Can distinguish connection errors, ACL/TLS errors, and queries against the wrong database/key.
+- [ ] Can stop the right test Redis instance according to how it was started and understand the environment's persistence limits.
 
-**Ghi nhớ:** `redis-server` tạo ra dịch vụ Redis; `redis-cli` chỉ là một trong các client dùng để kiểm tra và gửi lệnh. Muốn kết luận một instance hoạt động đúng, cần kiểm tra địa chỉ kết nối, phản hồi `PING`, thao tác đọc/ghi, thời gian sống của dữ liệu và cấu hình triển khai thực tế.
+**Remember:** `redis-server` provides the Redis service; `redis-cli` is just one of the clients used to inspect and send commands. To conclude an instance is working properly, verify the connection address, `PING` response, read/write operations, data lifetime, and actual deployment configuration.

@@ -1,140 +1,140 @@
-# Xây dựng giao tiếp socket với đọc, ghi một phần và áp lực ngược
+# Building Socket Communication with Partial Reads, Partial Writes, and Backpressure
 
-Socket cung cấp điểm cuối để hai tiến trình trao đổi dữ liệu qua mạng hoặc ngay trên cùng một máy. Khi dùng TCP, ứng dụng làm việc với một luồng byte có thứ tự. TCP không giữ ranh giới giữa các lần send() của bên gửi và recv() của bên nhận. Một lần gửi có thể được nhận qua nhiều lần đọc; nhiều lần gửi cũng có thể được trả về trong một lần đọc.
+Sockets provide endpoints for two processes to exchange data over a network or on the same machine. When using TCP, an application works with an ordered byte stream. TCP does not preserve boundaries between the sender's `send()` calls and the receiver's `recv()` calls. One send may be received across multiple reads; multiple sends may also be returned in a single read.
 
-Vì vậy, chương trình mạng phải tự định nghĩa cách phân chia thông điệp, xử lý đọc/ghi một phần và quản lý bộ đệm. Khi tốc độ tạo dữ liệu cao hơn tốc độ bên nhận xử lý, dữ liệu chờ có thể tích tụ trong bộ nhớ. **Áp lực ngược (backpressure)** là cơ chế làm chậm hoặc tạm dừng phía tạo dữ liệu để hàng đợi không tăng vô hạn.
+Therefore, network programs must define their own message framing, handle partial reads/writes, and manage buffers. When data production outpaces the receiver's processing speed, queued data can accumulate in memory. **Backpressure** is the mechanism that slows or pauses the data producer so queues do not grow without bound.
 
-Bài học này xây dựng một giao thức TCP có header độ dài, triển khai vòng đọc/ghi chính xác, rồi mở rộng sang socket non-blocking và event loop. Người học sẽ kết hợp kiến thức về buffer, byte order, tiến trình, luồng, đồng bộ, timeout, TCP flow control và giới hạn tài nguyên để tạo một dịch vụ chịu được client chậm hoặc gửi dữ liệu bất thường.
+This lesson builds a length-prefixed TCP protocol, implements accurate read/write loops, and then extends to non-blocking sockets and an event loop. Learners combine knowledge of buffers, byte order, processes, threads, synchronization, timeouts, TCP flow control, and resource limits to build a service resilient to slow or misbehaving clients.
 
-## 1. Socket là điểm cuối giao tiếp
+## 1. A Socket Is a Communication Endpoint
 
-Socket là một abstraction do hệ điều hành cung cấp. Ứng dụng dùng file descriptor hoặc socket handle để gửi và nhận dữ liệu; kernel quản lý trạng thái kết nối, buffer, giao thức vận chuyển và giao diện với card mạng.
+A socket is an abstraction provided by the operating system. Applications use a file descriptor or socket handle to send and receive data; the kernel manages connection state, buffers, transport protocols, and network interface interaction.
 
-Một kết nối TCP thường được nhận diện bởi bộ bốn địa chỉ:
+A TCP connection is typically identified by a 4-tuple of addresses:
 
     (source IP, source port, destination IP, destination port)
 
-Kết nối còn gắn với protocol TCP. Một server có thể lắng nghe trên một địa chỉ/port và chấp nhận nhiều kết nối client; mỗi kết nối đã accept có socket riêng.
+The connection is also associated with the TCP protocol. A server can listen on one address/port and accept many client connections; each accepted connection gets its own socket.
 
-### 1.1. Vòng đời server TCP
+### 1.1. TCP server lifecycle
 
     socket()
        |
        v
-    setsockopt()       cấu hình tùy chọn
+    setsockopt()       configure options
        |
        v
-    bind()             gắn địa chỉ local
+    bind()             bind local address
        |
        v
-    listen()           chuyển sang trạng thái lắng nghe
+    listen()           enter listening state
        |
        v
-    accept()           nhận kết nối mới
+    accept()           accept new connection
        |
        v
-    recv() / send()    trao đổi byte
+    recv() / send()    exchange bytes
        |
        v
     shutdown() / close()
 
-Client thường thực hiện:
+Clients typically perform:
 
     socket() -> connect() -> send()/recv() -> close()
 
-listen() tạo một socket lắng nghe; accept() trả về socket mới đại diện cho một kết nối cụ thể. Không dùng socket listening để trao đổi dữ liệu ứng dụng với từng client.
+`listen()` creates a listening socket; `accept()` returns a new socket representing a specific connection. Never use the listening socket to exchange application data with individual clients.
 
-### 1.2. TCP là byte stream
+### 1.2. TCP is a byte stream
 
-TCP bảo đảm byte stream có thứ tự và phát hiện mất mát/corruption theo cơ chế của giao thức. TCP không cung cấp ranh giới message cho ứng dụng.
+TCP guarantees an ordered byte stream and detects loss/corruption via protocol mechanisms. TCP does not provide message boundaries to the application.
 
-Giả sử bên gửi gọi:
+Suppose the sender calls:
 
 ~~~c
 send(fd, "HELLO", 5, 0);
 send(fd, "WORLD", 5, 0);
 ~~~
 
-Bên nhận có thể quan sát:
+The receiver might observe:
 
 ~~~text
-recv() lần 1: "HE"
-recv() lần 2: "LLOWORLD"
+recv() call 1: "HE"
+recv() call 2: "LLOWORLD"
 ~~~
 
-Hoặc:
+Or:
 
 ~~~text
-recv() lần 1: "HELLOWORLD"
+recv() call 1: "HELLOWORLD"
 ~~~
 
-Hoặc một cách phân mảnh khác. Ứng dụng phải tự xây dựng framing protocol để biết message bắt đầu và kết thúc ở đâu.
+Or another fragmentation pattern. The application must implement a framing protocol to know where messages begin and end.
 
-### 1.3. TCP không bảo đảm ứng dụng đã xử lý dữ liệu
+### 1.3. TCP does not guarantee the application processed the data
 
-Khi send() trả về số byte dương, điều đó chỉ cho biết kernel đã nhận số byte đó từ ứng dụng để gửi theo socket semantics. Nó không chứng minh peer đã nhận, parse, lưu bền vững hoặc xử lý nghiệp vụ.
+When `send()` returns a positive byte count, that only indicates the kernel accepted those bytes from the application for sending under socket semantics. It does not prove the peer received, parsed, persisted, or executed business logic on them.
 
-Muốn biết thao tác ứng dụng đã được xử lý, protocol cần response/acknowledgment ở tầng ứng dụng. Với thao tác có side effect, cần thêm request ID hoặc idempotency key để xử lý retry an toàn.
+To know an application operation completed, the protocol requires an application-level response/acknowledgment. For side-effectful operations, also include a request ID or idempotency key to handle retries safely.
 
-## 2. Vì sao phải xử lý đọc và ghi một phần?
+## 2. Why Must Partial Reads and Partial Writes Be Handled?
 
-Các API socket thường trả về số byte đã chuyển, không hứa chuyển hết buffer trong một lần gọi.
+Socket APIs typically return the number of bytes transferred; they do not promise to transfer the entire buffer in a single call.
 
 ### 2.1. Partial read
 
-Nếu ứng dụng cần 100 byte nhưng recv() trả về 24, 24 byte đó là dữ liệu hợp lệ đã đọc. Ứng dụng phải giữ lại trạng thái và đọc tiếp 76 byte còn lại.
+If an application needs 100 bytes and `recv()` returns 24, those 24 bytes are valid data already read. The application must preserve state and keep reading the remaining 76 bytes.
 
-Nguyên nhân có thể gồm:
+Causes can include:
 
-- Chỉ có một phần dữ liệu đã đến socket receive buffer.
-- Kernel trả dữ liệu hiện có thay vì chờ đủ toàn bộ buffer.
-- Socket non-blocking chỉ có dữ liệu sẵn sàng tại thời điểm gọi.
-- Một tín hiệu hoặc trạng thái socket làm lời gọi kết thúc sớm.
+- Only part of the data has arrived in the socket receive buffer.
+- The kernel returns currently available data instead of waiting for the full buffer.
+- A non-blocking socket only has partial data ready at call time.
+- A signal or socket state terminates the call early.
 
 ### 2.2. Partial write
 
-Nếu ứng dụng muốn gửi 100 byte nhưng send() chỉ trả về 40, 40 byte đầu đã được chấp nhận. 60 byte còn lại vẫn thuộc trách nhiệm của ứng dụng.
+If an application wants to send 100 bytes and `send()` returns 40, the first 40 bytes have been accepted. The remaining 60 bytes remain the application's responsibility.
 
-Nguyên nhân có thể gồm:
+Causes can include:
 
-- Socket send buffer còn chỗ cho một phần dữ liệu.
-- Socket non-blocking không thể nhận thêm byte tại thời điểm đó.
-- Giới hạn buffer hoặc điều kiện tài nguyên.
-- Lời gọi bị ngắt hoặc gặp trạng thái đặc biệt.
+- The socket send buffer only has room for part of the data.
+- A non-blocking socket cannot accept more bytes at that instant.
+- Buffer limits or resource conditions.
+- The call was interrupted or hit a special state.
 
-### 2.3. Không được gửi lại từ đầu
+### 2.3. Never resend from the beginning
 
-Nếu đã gửi thành công 40/100 byte, lần tiếp theo phải gửi từ offset 40. Gửi lại toàn bộ 100 byte sẽ làm peer nhận dữ liệu lặp và làm hỏng framing.
+If 40 out of 100 bytes were sent successfully, the next call must send from offset 40. Resending all 100 bytes causes the peer to receive duplicate data and corrupts framing.
 
-Một invariant hữu ích:
+A useful invariant:
 
     bytes_sent + bytes_remaining = total_bytes
 
-Offset chỉ tăng theo số byte mà send() thực sự chấp nhận.
+The offset advances only by the exact number of bytes `send()` actually accepted.
 
-## 3. Xây dựng framing protocol
+## 3. Building a Framing Protocol
 
-Vì TCP chỉ là byte stream, hai phía cần thống nhất cách mã hóa message. Các cách phổ biến:
+Because TCP is purely a byte stream, both sides must agree on how messages are encoded. Common approaches:
 
-- Fixed-size message: mọi message có độ dài cố định.
-- Delimiter-based: kết thúc bằng ký tự phân cách, ví dụ newline.
-- Length-prefixed: header cho biết số byte payload.
-- Self-describing format: format có cấu trúc và quy tắc parse riêng.
+- Fixed-size messages: every message has a fixed length.
+- Delimiter-based: terminated by a delimiter character, such as newline.
+- Length-prefixed: a header specifies the payload byte length.
+- Self-describing formats: formats with their own structural parsing rules.
 
-Trong bài này dùng length-prefixed framing vì dễ minh họa partial read và giới hạn kích thước.
+This lesson uses length-prefixed framing because it clearly illustrates partial reads and size limits.
 
-### 3.1. Định dạng message
+### 3.1. Message format
 
-Mỗi message gồm:
+Each message consists of:
 
-| Trường | Kích thước | Ý nghĩa |
+| Field | Size | Meaning |
 |---|---:|---|
-| Length | 4 byte | Độ dài payload, không tính header |
-| Payload | 0 đến MAX_FRAME_SIZE byte | Nội dung UTF-8 hoặc dữ liệu nhị phân theo protocol |
+| Length | 4 bytes | Payload length, excluding header |
+| Payload | 0 to MAX_FRAME_SIZE bytes | UTF-8 text or binary payload per protocol |
 
-Header là số nguyên unsigned 32-bit theo network byte order (big-endian).
+The header is an unsigned 32-bit integer in network byte order (big-endian).
 
-Ví dụ payload PING:
+Example payload `PING`:
 
 ~~~text
 00 00 00 04 50 49 4E 47
@@ -142,40 +142,40 @@ Ví dụ payload PING:
  length = 4    "PING"
 ~~~
 
-Hai bên phải thống nhất:
+Both sides must agree on:
 
-- Byte order của length.
-- Header có bao gồm chính nó hay chỉ payload.
-- Payload có được phép rỗng không.
-- Encoding của payload.
-- Giới hạn payload tối đa.
-- Cách biểu diễn lỗi và đóng kết nối.
+- Byte order of the length field.
+- Whether the header includes itself or only the payload.
+- Whether empty payloads are allowed.
+- Payload encoding.
+- Maximum payload limit.
+- How errors and connection closure are represented.
 
-### 3.2. Vì sao phải giới hạn frame size?
+### 3.2. Why limit frame size?
 
-Nếu client gửi length bằng một giá trị cực lớn, server có thể cấp phát hàng gigabyte cho một connection. Nhiều client làm điều này có thể gây cạn RAM.
+If a client sends a huge length value, the server could allocate gigabytes for a single connection. Many clients doing this can exhaust RAM.
 
-Server phải kiểm tra length trước khi cấp phát hoặc tiếp tục nhận payload:
+The server must validate `length` before allocating or reading payload:
 
     if length > MAX_FRAME_SIZE:
         reject connection
 
-Không được tin length do client gửi. Giới hạn nên phù hợp với nghiệp vụ, RAM, số connection đồng thời và giới hạn request tổng.
+Never trust a client-supplied length. Limits should align with business needs, RAM, concurrent connection counts, and overall request budgets.
 
-### 3.3. Chuyển đổi network byte order
+### 3.3. Network byte order conversion
 
-Các hàm htonl() và ntohl() chuyển đổi số nguyên 32-bit giữa host byte order và network byte order trong socket API kiểu POSIX.
+`htonl()` and `ntohl()` convert 32-bit integers between host byte order and network byte order in POSIX-style socket APIs.
 
 ~~~c
 uint32_t wire_length = htonl(payload_length);
 uint32_t host_length = ntohl(wire_length);
 ~~~
 
-Không gửi trực tiếp một uint32_t bằng cách giả định mọi máy có cùng endianness. Protocol cần định nghĩa byte order độc lập với CPU.
+Do not send a raw `uint32_t` assuming every machine shares the same endianness. Protocols must define byte order independently of CPU architecture.
 
-## 4. Đọc chính xác N byte trên blocking socket
+## 4. Reading Exactly N Bytes on a Blocking Socket
 
-Với blocking socket, helper read_exact() có thể lặp đến khi nhận đủ số byte, peer đóng kết nối hoặc xảy ra lỗi.
+On a blocking socket, a `read_exact()` helper can loop until receiving the required bytes, peer disconnect, or an error.
 
 ~~~c
 #include <errno.h>
@@ -184,10 +184,10 @@ Với blocking socket, helper read_exact() có thể lặp đến khi nhận đ�
 
 /*
  * Return:
- *   1  đủ length byte
- *   0  EOF trước khi nhận byte nào (đóng sạch giữa các frame)
- *  -2  EOF sau khi đã nhận một phần dữ liệu (frame bị cắt)
- *  -1  lỗi
+ *   1  received all length bytes
+ *   0  EOF before receiving any byte (clean close between frames)
+ *  -2  EOF after receiving partial data (truncated frame)
+ *  -1  error
  */
 int read_exact(int fd, void *buffer, size_t length) {
     unsigned char *p = buffer;
@@ -206,7 +206,7 @@ int read_exact(int fd, void *buffer, size_t length) {
         }
 
         if (errno == EINTR) {
-            continue; /* thử lại sau signal */
+            continue; /* retry after signal */
         }
 
         return -1;
@@ -216,27 +216,27 @@ int read_exact(int fd, void *buffer, size_t length) {
 }
 ~~~
 
-### 4.1. Vì sao cần kiểm tra EINTR?
+### 4.1. Why check EINTR?
 
-Một system call có thể bị ngắt bởi signal trước khi hoàn tất. Với errno == EINTR, ứng dụng thường thử lại thao tác nếu protocol và trạng thái ứng dụng cho phép.
+A system call can be interrupted by a signal before completion. When `errno == EINTR`, applications typically retry if protocol and application state permit.
 
-Không được coi mọi lỗi là EINTR. ECONNRESET, ETIMEDOUT, EBADF và các lỗi khác cần được xử lý theo chính sách riêng.
+Do not treat every error as `EINTR`. `ECONNRESET`, `ETIMEDOUT`, `EBADF`, and other errors must be handled according to distinct policies.
 
-### 4.2. EOF giữa header và payload
+### 4.2. EOF mid-header or mid-payload
 
-Nếu peer đóng kết nối khi server mới đọc được 2 trong 4 byte header, frame không hoàn chỉnh. Server phải coi đây là protocol truncation và đóng hoặc ghi nhận lỗi.
+If the peer closes the connection after the server has read 2 of 4 header bytes, the frame is incomplete. The server must treat this as protocol truncation and close or log an error.
 
-Nếu peer đóng sau khi gửi đủ header nhưng mới gửi một phần payload, frame cũng không hoàn chỉnh.
+If the peer closes after sending the full header yet only part of the payload, the frame is likewise incomplete.
 
-Chỉ khi đủ header và đủ payload mới có thể chuyển frame cho parser nghiệp vụ.
+Only after receiving both full header and full payload should the frame be passed to the business parser.
 
-### 4.3. Đọc zero-length payload
+### 4.3. Reading a zero-length payload
 
-Nếu protocol cho phép payload rỗng, sau khi đọc header có length bằng 0, frame đã hoàn chỉnh ngay. Không gọi read_exact() với length 0 để chờ thêm byte; helper sẽ trả thành công ngay.
+If the protocol allows empty payloads, after reading a header with length 0, the frame is immediately complete. Do not call `read_exact()` with length 0 expecting more bytes; the helper will return success immediately.
 
-## 5. Ghi chính xác N byte trên blocking socket
+## 5. Writing Exactly N Bytes on a Blocking Socket
 
-Helper write_all() lặp cho đến khi toàn bộ buffer được chấp nhận hoặc gặp lỗi.
+A `write_all()` helper loops until the entire buffer is accepted or an error occurs.
 
 ~~~c
 #include <errno.h>
@@ -245,8 +245,8 @@ Helper write_all() lặp cho đến khi toàn bộ buffer được chấp nhận
 
 /*
  * Return:
- *   0  toàn bộ byte đã được kernel chấp nhận
- *  -1  lỗi
+ *   0  all bytes accepted by kernel
+ *  -1  error
  */
 int write_all(int fd, const void *buffer, size_t length) {
     const unsigned char *p = buffer;
@@ -276,25 +276,25 @@ int write_all(int fd, const void *buffer, size_t length) {
 }
 ~~~
 
-### 5.1. SIGPIPE và EPIPE
+### 5.1. SIGPIPE and EPIPE
 
-Trên một số hệ POSIX, ghi vào socket đã bị peer đóng có thể phát sinh SIGPIPE. Nếu signal có hành vi mặc định, tiến trình có thể bị kết thúc.
+On some POSIX systems, writing to a socket already closed by the peer can raise `SIGPIPE`. If the signal retains its default action, the process may be terminated.
 
-Ứng dụng cần chọn chính sách rõ ràng, chẳng hạn:
+Applications must choose an explicit policy, such as:
 
-- Bỏ qua SIGPIPE ở cấp tiến trình rồi xử lý lỗi EPIPE.
-- Trên nền tảng hỗ trợ, dùng cờ MSG_NOSIGNAL cho send().
-- Dùng tùy chọn socket tương đương nếu hệ điều hành cung cấp.
+- Ignoring `SIGPIPE` process-wide and handling `EPIPE` errors.
+- On supporting platforms, passing the `MSG_NOSIGNAL` flag to `send()`.
+- Using equivalent socket options if provided by the OS.
 
-Không giả định MSG_NOSIGNAL có mặt trên mọi nền tảng. Chương trình portable cần có lớp tương thích.
+Do not assume `MSG_NOSIGNAL` exists on every platform. Portable programs need a compatibility layer.
 
-### 5.2. write_all() không phải lúc nào cũng phù hợp
+### 5.2. `write_all()` is not always appropriate
 
-Helper trên phù hợp với blocking socket. Nếu dùng non-blocking socket, send() có thể trả EAGAIN hoặc EWOULDBLOCK khi send buffer đầy. Khi đó không được quay vòng bận liên tục; ứng dụng phải giữ offset và chờ socket writable.
+The helper above suits blocking sockets. With non-blocking sockets, `send()` can return `EAGAIN` or `EWOULDBLOCK` when the send buffer is full. In that case, do not busy-spin; preserve the offset and wait until the socket becomes writable.
 
-## 6. Gửi và nhận một frame hoàn chỉnh
+## 6. Sending and Receiving a Complete Frame
 
-Hàm gửi frame cần mã hóa header, sau đó gửi header và payload. Nếu gửi hai phần bằng hai lần write_all(), TCP vẫn tạo một byte stream liên tục; peer không được giả định hai phần sẽ đến trong hai lần recv().
+A frame-sending function encodes the header and then sends header and payload. Even if two parts are sent with two `write_all()` calls, TCP still produces a continuous byte stream; the peer must not assume the two parts will arrive in two separate `recv()` calls.
 
 ~~~c
 #include <arpa/inet.h>
@@ -322,7 +322,7 @@ int send_frame(int fd, const void *payload, uint32_t length) {
 }
 ~~~
 
-Hàm nhận frame:
+Frame-receiving function:
 
 ~~~c
 #include <arpa/inet.h>
@@ -331,10 +331,10 @@ Hàm nhận frame:
 
 /*
  * Return:
- *   1  nhận được frame; caller sở hữu *payload_out
- *   0  EOF sạch trước header mới
- *  -2  EOF giữa header hoặc payload
- *  -1  lỗi I/O hoặc frame không hợp lệ
+ *   1  frame received; caller owns *payload_out
+ *   0  clean EOF before next header
+ *  -2  EOF mid-header or mid-payload
+ *  -1  I/O error or invalid frame
  */
 int recv_frame(int fd, unsigned char **payload_out, uint32_t *length_out) {
     uint32_t wire_length;
@@ -368,43 +368,43 @@ int recv_frame(int fd, unsigned char **payload_out, uint32_t *length_out) {
 }
 ~~~
 
-Đây là ví dụ minh họa giao thức. Nếu header đã được gửi nhưng payload chỉ gửi được một phần rồi gặp lỗi, stream đã chứa một frame không hoàn chỉnh; ứng dụng thường phải đóng connection thay vì tiếp tục gửi frame khác trên cùng stream. Chương trình hoàn chỉnh cần đặt timeout, xử lý lỗi có phân loại, giới hạn số frame trên mỗi connection và giải phóng payload sau khi xử lý.
+This illustrates the protocol mechanics. If a header has been sent yet the payload fails partway through, the stream now contains an incomplete frame; applications usually must close the connection rather than sending another frame on the same stream. Production programs should set timeouts, categorize errors, cap frames per connection, and free payloads after processing.
 
-## 7. Một connection có thể chứa nhiều frame
+## 7. A Connection Can Carry Multiple Frames
 
-Sau khi nhận xong một frame, server có thể tiếp tục đọc frame tiếp theo cho đến EOF hoặc lỗi. TCP không tự báo ranh giới frame; parser phải giữ trạng thái giữa các lần đọc.
+After receiving one frame, the server can continue reading subsequent frames until EOF or error. TCP does not signal frame boundaries itself; the parser must retain state across reads.
 
     TCP byte stream:
     +---------+----------+---------+----------+
     | Header1 | Payload1 | Header2 | Payload2 |
     +---------+----------+---------+----------+
 
-Một lần recv() có thể trả:
+A single `recv()` might return:
 
-- Một phần header đầu tiên.
-- Header hoàn chỉnh và một phần payload.
-- Phần cuối payload 1 cùng header 2.
-- Nhiều frame liền nhau.
+- Part of the first header.
+- A complete header plus part of the payload.
+- The tail of payload 1 together with header 2.
+- Multiple back-to-back frames.
 
-Vì vậy, code không nên gọi một lần recv() rồi parse ngay như thể buffer chứa đúng một frame.
+Hence, code must not call `recv()` once and parse immediately as if the buffer held exactly one frame.
 
-## 8. Bộ đệm nhận và parser state machine
+## 8. Receive Buffers and Parser State Machines
 
-Với non-blocking I/O hoặc event loop, thay vì chờ đủ N byte trong một hàm, connection giữ một receive buffer và parser state.
+With non-blocking I/O or an event loop, instead of blocking for N bytes inside one function, each connection maintains a receive buffer and parser state.
 
-Một state machine tối thiểu:
+A minimal state machine:
 
     NEED_HEADER
        |
-       | đủ 4 byte
+       | 4 bytes available
        v
     VALIDATE_LENGTH
        |
-       | length hợp lệ
+       | valid length
        v
     NEED_PAYLOAD
        |
-       | đủ length byte
+       | length bytes available
        v
     FRAME_READY
        |
@@ -412,46 +412,46 @@ Một state machine tối thiểu:
        v
     NEED_HEADER
 
-### 8.1. Trạng thái connection
+### 8.1. Connection state
 
-Mỗi connection có thể giữ:
+Each connection can maintain:
 
-- Receive buffer và số byte đang có.
-- Offset đã parse.
-- Số byte header còn thiếu.
-- Length của frame hiện tại.
-- Số byte payload còn thiếu.
-- Danh sách frame đã parse nhưng chưa xử lý.
-- Send queue và offset của frame đang gửi.
-- Trạng thái đọc/ghi, timeout và close.
+- Receive buffer and current byte count.
+- Parsed offset.
+- Remaining header bytes needed.
+- Current frame length.
+- Remaining payload bytes needed.
+- List of parsed frames awaiting processing.
+- Send queue and offset of the currently sending frame.
+- Read/write state, timeouts, and closing flags.
 
-Parser cần xử lý trường hợp một lần đọc chứa nhiều frame và trường hợp frame bị chia qua nhiều lần đọc.
+The parser must handle both a single read containing multiple frames and a single frame split across multiple reads.
 
-### 8.2. Không cấp phát theo header trước khi kiểm tra
+### 8.2. Never allocate from a header before validating
 
-Parser phải:
+The parser must:
 
-1. Chờ đủ 4 byte header.
-2. Giải mã length.
-3. Kiểm tra length không vượt MAX_FRAME_SIZE.
-4. Kiểm tra giới hạn buffer tổng của connection.
-5. Chỉ sau đó mới dành chỗ cho payload.
+1. Wait for all 4 header bytes.
+2. Decode `length`.
+3. Verify `length` does not exceed `MAX_FRAME_SIZE`.
+4. Check the connection's total buffer limits.
+5. Only then reserve space for the payload.
 
-Nếu dùng buffer tăng động, cần kiểm tra tràn số khi tính header_size + payload_length và khi nhân kích thước phần tử.
+When using dynamically growing buffers, check for integer overflow when computing `header_size + payload_length` and when multiplying element sizes.
 
-## 9. Socket non-blocking và readiness notification
+## 9. Non-Blocking Sockets and Readiness Notification
 
-Với blocking socket, lời gọi recv() có thể chờ dữ liệu; send() có thể chờ send buffer còn chỗ. Cách này dễ hiểu nhưng một thread bị chặn có thể không phục vụ connection khác.
+With a blocking socket, `recv()` can stall waiting for data; `send()` can stall waiting for send buffer space. This is easy to follow, yet a blocked thread cannot serve other connections.
 
-Với non-blocking socket, lời gọi không chờ vô hạn:
+With a non-blocking socket, calls do not block indefinitely:
 
-- recv() trả dữ liệu hiện có, trả 0 khi peer đóng theo chiều gửi, hoặc báo EAGAIN/EWOULDBLOCK nếu hiện chưa có dữ liệu.
-- send() gửi được một phần hoặc báo EAGAIN/EWOULDBLOCK nếu send buffer chưa nhận thêm được.
-- Ứng dụng giữ trạng thái và quay lại khi socket sẵn sàng.
+- `recv()` returns currently available data, returns 0 when the peer closes its write side, or reports `EAGAIN`/`EWOULDBLOCK` if no data is ready.
+- `send()` transfers a partial chunk or reports `EAGAIN`/`EWOULDBLOCK` if the send buffer cannot accept more.
+- The application retains state and returns when the socket is ready.
 
-### 9.1. Đặt socket non-blocking
+### 9.1. Setting a socket non-blocking
 
-Trên POSIX, có thể dùng fcntl():
+On POSIX, `fcntl()` can be used:
 
 ~~~c
 #include <fcntl.h>
@@ -465,29 +465,29 @@ int set_nonblocking(int fd) {
 }
 ~~~
 
-Trên Linux, accept4() có thể tạo accepted socket với SOCK_NONBLOCK và SOCK_CLOEXEC. Trên hệ điều hành khác, API và cách cấu hình có thể khác.
+On Linux, `accept4()` can create an accepted socket with `SOCK_NONBLOCK` and `SOCK_CLOEXEC`. On other operating systems, APIs and configuration differ.
 
-### 9.2. Readiness không phải completion
+### 9.2. Readiness is not completion
 
-poll(), select() và epoll() thông báo socket có khả năng thực hiện một thao tác mà không bị block tại thời điểm kiểm tra. Chúng không báo rằng toàn bộ message đã đến hoặc toàn bộ buffer sẽ được gửi thành công.
+`poll()`, `select()`, and `epoll()` notify you that a socket can perform an operation without blocking at the moment of the check. They do not report that an entire message has arrived or that an entire buffer will be sent completely.
 
-Sau readiness event, recv()/send() vẫn có thể chỉ xử lý một phần. Ứng dụng tiếp tục theo dõi offset và state.
+After a readiness event, `recv()`/`send()` may still process only a partial chunk. The application continues tracking offsets and state.
 
-### 9.3. Level-triggered và edge-triggered
+### 9.3. Level-triggered vs. edge-triggered
 
-- **Level-triggered:** event tiếp tục được báo khi điều kiện sẵn sàng vẫn còn. Ứng dụng có thể xử lý một phần rồi quay lại event loop.
-- **Edge-triggered:** event thường được báo khi trạng thái chuyển từ không sẵn sàng sang sẵn sàng. Ứng dụng cần đọc/ghi cho đến khi gặp EAGAIN/EWOULDBLOCK để không bỏ sót dữ liệu còn trong buffer.
+- **Level-triggered:** events continue firing as long as the readiness condition holds. The application can process a chunk and return to the event loop.
+- **Edge-triggered:** events normally fire when state transitions from not-ready to ready. The application must read/write until hitting `EAGAIN`/`EWOULDBLOCK` to avoid leaving unread data stranded in buffers.
 
-Với edge-triggered epoll, nếu chỉ đọc một lần rồi dừng dù vẫn còn dữ liệu, có thể không nhận thêm event mới và connection bị kẹt.
+With edge-triggered `epoll`, reading once and stopping while data remains can prevent further events from arriving, stalling the connection.
 
-## 10. Vòng đọc non-blocking
+## 10. Non-Blocking Read Loop
 
-Một handler đọc thường lặp recv() đến khi:
+A read handler typically loops `recv()` until:
 
-- recv() trả EAGAIN/EWOULDBLOCK: hiện đã đọc hết dữ liệu sẵn sàng.
-- recv() trả 0: peer đóng chiều gửi.
-- Gặp lỗi thật: đóng hoặc xử lý connection theo chính sách.
-- Đạt giới hạn công việc mỗi lượt: trả quyền điều khiển cho event loop để không chiếm CPU quá lâu.
+- `recv()` returns `EAGAIN`/`EWOULDBLOCK`: all currently ready data has been read.
+- `recv()` returns 0: the peer closed its write direction.
+- A real error occurs: close or handle the connection per policy.
+- A per-turn work budget is reached: yield control back to the event loop so other connections are not starved.
 
 Pseudocode:
 
@@ -519,11 +519,11 @@ on_readable(connection):
         break
 ~~~
 
-Đây là pseudocode. Buffer append phải kiểm tra capacity trước khi sao chép; parser không được xử lý frame vượt giới hạn.
+This is pseudocode. Buffer appends must verify capacity before copying; the parser must reject frames exceeding limits.
 
-## 11. Vòng ghi non-blocking và send queue
+## 11. Non-Blocking Write Loop and Send Queue
 
-Ứng dụng thường tạo response nhanh hơn khả năng gửi của network hoặc peer. Mỗi connection cần send queue chứa dữ liệu đang chờ gửi và offset của phần đã gửi.
+Applications often produce responses faster than the network or peer can accept them. Each connection needs a send queue holding pending data and the offset of the already-sent portion.
 
 Pseudocode:
 
@@ -554,165 +554,165 @@ on_writable(connection):
     maybe_resume_reading()
 ~~~
 
-### 11.1. Chỉ đăng ký writable khi có dữ liệu
+### 11.1. Register writable interest only when data is queued
 
-Một socket TCP thường được xem là writable trong phần lớn thời gian khi send buffer còn chỗ. Nếu event loop luôn đăng ký writable dù send queue rỗng, nó có thể liên tục nhận event và tiêu thụ CPU.
+A TCP socket is normally writable most of the time whenever its send buffer has room. If the event loop keeps writable interest enabled while the send queue is empty, it will wake up continuously and burn CPU.
 
-Chỉ bật write interest khi send queue có dữ liệu; tắt khi queue đã rỗng.
+Enable write interest only when the send queue is non-empty; disable it once the queue empties.
 
-### 11.2. Không bỏ offset khi EAGAIN
+### 11.2. Do not discard the offset on EAGAIN
 
-Nếu send() gửi 120 byte rồi trả EAGAIN ở lần tiếp theo, send queue phải giữ offset 120. Khi socket writable trở lại, tiếp tục từ byte 120.
+If `send()` transfers 120 bytes and returns `EAGAIN` on the next call, the send queue must retain offset 120. When the socket becomes writable again, resume at byte 120.
 
-Không tạo một bản sao message mới và gửi lại từ đầu.
+Never create a fresh copy of the message and resend from byte 0.
 
-### 11.3. Giới hạn số byte xử lý mỗi lượt
+### 11.3. Cap bytes processed per turn
 
-Một connection có thể luôn có dữ liệu. Nếu handler đọc/ghi đến khi hết vô hạn, một client bận có thể chiếm event loop và làm client khác đói CPU.
+A single connection might always have data ready. If a handler reads/writes indefinitely until drained, one busy client can monopolize the event loop and starve other clients.
 
-Có thể đặt budget theo số byte, số frame hoặc thời gian cho mỗi lượt; sau đó đưa connection về event loop để xử lý các connection khác.
+Set a per-turn budget by bytes, frames, or time, then return the connection to the event loop so other connections are served.
 
-## 12. Backpressure là gì?
+## 12. What Is Backpressure?
 
-Backpressure là tín hiệu hoặc chính sách truyền ngược từ nơi đang bị quá tải đến nơi tạo thêm công việc. Mục tiêu là giữ queue hữu hạn, bảo vệ bộ nhớ và duy trì latency có thể dự đoán.
+Backpressure is a signal or policy propagated backward from an overloaded stage to the upstream producer generating more work. Its goal is to keep queues bounded, protect memory, and maintain predictable latency.
 
-Ví dụ, server nhận request rồi tạo response lớn. Client đọc chậm, send queue tăng liên tục. Nếu server tiếp tục đọc và xử lý request mới, nó có thể tạo thêm response và làm RAM tăng không giới hạn.
+For example, a server receives requests and produces large responses. If a client reads slowly, the send queue grows continuously. If the server keeps reading and processing new requests, it produces even more responses and RAM usage grows without bound.
 
-Một chính sách backpressure:
+A backpressure policy:
 
-    Client gửi request
+    Client sends request
           |
           v
-      Server xử lý
+      Server processes
           |
           v
        Send queue
           |
-          +---- dưới high watermark ---> tiếp tục nhận
+          +---- below high watermark ---> keep receiving
           |
-          +---- đạt high watermark ----> pause đọc request mới
+          +---- hits high watermark ----> pause reading new requests
           |
           v
        Socket send buffer
           |
           v
-       Client đọc chậm
+       Slow client reads
           |
           v
-      Queue giảm xuống low watermark
+      Queue drops to low watermark
           |
           v
-       resume đọc request
+       resume reading requests
 
-### 12.1. High và low watermark
+### 12.1. High and low watermarks
 
-Một connection có thể dùng hai ngưỡng:
+A connection can use two thresholds:
 
-- **High watermark:** khi queue đạt hoặc vượt ngưỡng, tạm dừng nhận thêm công việc.
-- **Low watermark:** khi queue giảm xuống dưới ngưỡng thấp hơn, tiếp tục nhận công việc.
+- **High watermark:** when the queue meets or exceeds this threshold, pause accepting more work.
+- **Low watermark:** when the queue drains below this lower threshold, resume accepting work.
 
-Ví dụ, high watermark 1 MiB và low watermark 512 KiB. Khoảng cách giữa hai ngưỡng giúp tránh bật/tắt đọc liên tục khi queue dao động quanh một giá trị.
+For example, a 1 MiB high watermark and a 512 KiB low watermark. The gap between thresholds prevents rapid toggling of read interest when the queue hovers around one value.
 
-Ngưỡng thực tế cần dựa trên response size, số connection, RAM và SLO. Đây chỉ là ví dụ, không phải cấu hình chung.
+Actual thresholds should be tuned based on response sizes, connection count, RAM, and SLOs. These numbers are illustrative, not a universal configuration.
 
-### 12.2. Backpressure ở tầng ứng dụng
+### 12.2. Application-layer backpressure
 
-Ứng dụng có thể:
+An application can:
 
-- Tạm ngừng đọc request mới từ client.
-- Giảm số tác vụ đang chạy.
-- Giới hạn số response đang chờ.
-- Chặn producer khi bounded queue đầy.
-- Từ chối request mới bằng status hoặc protocol error phù hợp.
-- Điều tiết tốc độ gửi dữ liệu từ upstream.
+- Pause reading new requests from the client.
+- Reduce the number of concurrent in-flight tasks.
+- Cap pending responses.
+- Block producers when a bounded queue is full.
+- Reject new requests with an appropriate status or protocol error.
+- Throttle upstream data production rates.
 
-Backpressure phải được truyền đến đúng nguồn tạo dữ liệu. Chỉ tăng socket buffer thường trì hoãn thời điểm queue đầy mà không giải quyết overload.
+Backpressure must propagate all the way to the actual source generating work. Merely enlarging socket buffers usually delays when a queue fills without resolving overload.
 
-## 13. Ba cơ chế điều tiết cần phân biệt
+## 13. Three Flow-Regulation Mechanisms to Distinguish
 
-TCP và ứng dụng đều có cơ chế kiểm soát dữ liệu, nhưng chúng giải quyết vấn đề ở các phạm vi khác nhau.
+Both TCP and applications regulate data flow, yet they solve problems at different scopes.
 
-| Cơ chế | Phạm vi | Mục đích |
+| Mechanism | Scope | Purpose |
 |---|---|---|
-| TCP flow control | Giữa hai TCP endpoint | Không gửi vượt khả năng receive buffer của peer, thông qua receive window |
-| TCP congestion control | Đường truyền mạng | Điều chỉnh tốc độ gửi để tránh gây congestion trên mạng |
-| Application backpressure | Pipeline của ứng dụng | Điều tiết producer theo khả năng xử lý, queue và tài nguyên của consumer |
+| TCP flow control | Between two TCP endpoints | Avoid overflowing the peer's receive buffer via the receive window |
+| TCP congestion control | Network path | Adjust sending rate to avoid congesting the network |
+| Application backpressure | Application pipeline | Throttle producers according to consumer processing speed, queues, and resources |
 
 ### 13.1. TCP flow control
 
-Receiver quảng bá receive window (rwnd) để sender biết lượng dữ liệu có thể gửi thêm mà không vượt buffer nhận TCP của peer. Khi ứng dụng bên nhận đọc chậm, receive buffer có thể đầy và window giảm.
+The receiver advertises a receive window (`rwnd`) telling the sender how much additional data can be sent without overflowing the peer's TCP receive buffer. When the receiving app reads slowly, the receive buffer fills and the window shrinks.
 
-Điều này bảo vệ receive buffer TCP, nhưng không biết queue nghiệp vụ của ứng dụng còn bao nhiêu chỗ.
+This protects the TCP receive buffer, yet has no visibility into how much capacity remains in the application's business queues.
 
 ### 13.2. TCP congestion control
 
-Sender điều chỉnh lượng dữ liệu đang in-flight dựa trên tín hiệu congestion của mạng. Congestion control bảo vệ mạng khỏi việc sender bơm quá nhiều dữ liệu vào đường truyền.
+The sender adjusts in-flight data based on network congestion signals. Congestion control protects the network from a sender injecting too much traffic onto links.
 
-Nó không giải quyết trường hợp server đã nhận dữ liệu nhưng worker pool, database hoặc send queue ứng dụng đang quá tải.
+It does not solve situations where the server already received the data while the worker pool, database, or application send queue is overloaded.
 
 ### 13.3. Application backpressure
 
-Ứng dụng biết thêm trạng thái như:
+The application has visibility into additional state such as:
 
-- Số request đang xử lý.
-- Dung lượng send queue.
-- Số tác vụ chờ worker.
-- Mức sử dụng bộ nhớ.
-- Tốc độ consumer hoàn tất công việc.
+- Number of in-flight requests.
+- Send queue byte size.
+- Tasks waiting for workers.
+- Memory utilization.
+- Rate at which consumers finish work.
 
-Vì vậy, application backpressure có thể dừng nhận request trước khi TCP receive buffer đầy. Đây là lớp điều tiết cần thiết cho server có pipeline nhiều bước.
+Thus, application backpressure can halt request intake before TCP receive buffers even fill. This layer of regulation is essential for servers with multi-stage pipelines.
 
-## 14. Giới hạn bộ nhớ theo connection và toàn server
+## 14. Per-Connection and Server-Wide Memory Limits
 
-Giới hạn queue cho từng connection chưa đủ nếu server cho phép hàng chục nghìn connection. Cần giới hạn cả từng connection lẫn tổng tài nguyên.
+Bounding queues per connection is insufficient if the server allows tens of thousands of connections. Both per-connection and global resource budgets are required.
 
-### 14.1. Ngân sách bộ nhớ
+### 14.1. Memory budget
 
-Một connection có thể dùng bộ nhớ cho:
+A connection can consume memory for:
 
 - Receive buffer.
 - Send queue.
-- Frame đang được parse.
-- Request đang xử lý.
-- Response đang chờ.
-- Metadata, timer và cấu trúc quản lý.
+- Partially parsed frames.
+- In-flight requests.
+- Pending responses.
+- Metadata, timers, and management structures.
 
-Nếu mỗi connection được phép dùng tối đa 2 MiB và có 10.000 connection, ngân sách lý thuyết riêng cho các buffer có thể lên tới:
+If each connection is allowed up to 2 MiB and there are 10,000 connections, the theoretical budget for buffers alone can reach:
 
 \[
 2\ \text{MiB} \times 10{,}000 = 20{,}000\ \text{MiB}
 \]
 
-Tức gần 19,5 GiB, chưa tính kernel socket buffers, thread stack, allocator overhead và dữ liệu nghiệp vụ. Vì vậy, per-connection limit cần đi cùng global limit.
+That is nearly 19.5 GiB, excluding kernel socket buffers, thread stacks, allocator overhead, and business objects. Therefore, per-connection limits must pair with global limits.
 
-### 14.2. Các giới hạn nên có
+### 14.2. Recommended limits
 
 - Maximum frame size.
 - Maximum receive buffer per connection.
 - Maximum send queue per connection.
-- Maximum queued bytes toàn server.
-- Maximum in-flight request per connection.
+- Maximum queued bytes server-wide.
+- Maximum in-flight requests per connection.
 - Maximum connection count.
 - Maximum concurrent worker tasks.
-- Maximum request rate hoặc quota theo client.
-- Maximum thời gian giữ connection idle.
+- Maximum request rate or per-client quota.
+- Maximum idle connection duration.
 
-Khi đạt giới hạn, server cần có hành vi xác định: pause reading, trả lỗi, từ chối frame mới hoặc đóng connection. Không nên để allocator tự trở thành cơ chế backpressure cuối cùng.
+Upon reaching a limit, the server needs deterministic behavior: pause reading, return an error, reject new frames, or close the connection. Never let the OS allocator or OOM killer become the final backpressure mechanism.
 
-### 14.3. Queue theo byte và queue theo item
+### 14.3. Byte-based vs. item-based queues
 
-Giới hạn 100 message không bảo đảm giới hạn bộ nhớ nếu message có kích thước thay đổi từ vài byte đến vài megabyte.
+A 100-message cap does not bound memory if message sizes range from a few bytes to several megabytes.
 
-Nên giới hạn cả:
+Cap both:
 
-- Số item để kiểm soát overhead và scheduling.
-- Tổng byte để kiểm soát RAM.
+- Item count, to control overhead and scheduling.
+- Total bytes, to control RAM consumption.
 
-Với message lớn, có thể cần giới hạn thêm số frame lớn đang xử lý đồng thời.
+For large messages, you may also need to cap the number of large frames processed concurrently.
 
-## 15. Producer-consumer và bounded queue
+## 15. Producer-Consumer and Bounded Queues
 
-Trong server đa luồng, network I/O thread có thể parse request rồi đẩy vào worker queue. Worker xử lý nghiệp vụ và tạo response đưa về send queue.
+In a multithreaded server, a network I/O thread can parse requests and push them onto a worker queue. Workers execute business logic and enqueue responses back to the send queue.
 
     Socket event loop
           |
@@ -737,51 +737,51 @@ Trong server đa luồng, network I/O thread có thể parse request rồi đẩ
           v
        Socket
 
-### 15.1. Vì sao bounded queue?
+### 15.1. Why bounded queues?
 
-Nếu producer tạo request nhanh hơn worker xử lý, queue không giới hạn sẽ tăng cho đến khi hết RAM. Bounded queue tạo điểm dừng rõ ràng.
+If producers generate requests faster than workers process them, an unbounded queue grows until RAM runs out. A bounded queue establishes an explicit stopping point.
 
-Khi queue đầy:
+When the queue is full:
 
-- Producer chờ một slot.
-- Event loop tạm dừng đọc connection tạo ra công việc.
-- Server có thể từ chối request mới nếu chờ không phù hợp.
-- Worker hoàn tất một item sẽ đánh thức producer hoặc phát tín hiệu resume.
+- Producers wait for a slot (if blocking is safe).
+- The event loop pauses reading from the connection producing work.
+- The server can reject new requests if waiting is inappropriate.
+- Workers finishing an item wake producers or signal resume.
 
-### 15.2. Tránh chặn event loop
+### 15.2. Avoid blocking the event loop
 
-Nếu event loop gọi blocking push() vào worker queue đã đầy, nó có thể ngừng phục vụ tất cả connection. Thay vào đó, event loop nên thử enqueue không chặn; nếu queue đầy, ghi nhận trạng thái paused và tạm tắt read interest cho connection tương ứng.
+If the event loop calls a blocking `push()` on a full worker queue, it stalls serving all other connections. Instead, the event loop should try a non-blocking enqueue; if the queue is full, record a paused state and temporarily disable read interest for that connection.
 
-Khi worker lấy bớt item, hệ thống báo event loop bật lại read interest. Việc đánh thức có thể dùng eventfd, pipe, condition kết hợp dispatcher hoặc cơ chế phù hợp với runtime.
+When a worker pops an item, the system notifies the event loop to re-enable read interest. Wakeup notifications can use `eventfd`, a pipe, a condition with dispatcher, or another runtime-appropriate mechanism.
 
-### 15.3. Không để completion queue vô hạn
+### 15.3. Do not leave the completion queue unbounded
 
-Worker cũng có thể tạo response nhanh hơn network gửi đi. Completion queue và send queue phải có giới hạn tương ứng. Backpressure cần truyền xuyên pipeline, không chỉ ở một queue.
+Workers can also generate responses faster than the network can send them. Completion queues and send queues must have matching bounds. Backpressure must propagate across the whole pipeline, not just a single queue.
 
-## 16. Backpressure xuyên qua pipeline nhiều dịch vụ
+## 16. Backpressure Across Multi-Stage Pipelines
 
-Một request có thể đi qua nhiều stage:
+A request may traverse several stages:
 
     Socket -> Parse -> Validate -> Worker -> Database -> Encode -> Send
 
-Nếu database chậm:
+If the database slows down:
 
-1. Worker hoàn tất ít request hơn.
-2. Work queue tăng.
-3. Event loop giảm nhận request mới.
-4. Client nhận tín hiệu chậm hoặc lỗi có kiểm soát.
+1. Workers finish fewer requests.
+2. The work queue grows.
+3. The event loop slows down accepting new requests.
+4. Clients observe backpressure or controlled errors.
 
-Nếu chỉ giới hạn send queue mà không giới hạn worker queue, overload có thể tích tụ trước database. Nếu chỉ giới hạn worker queue mà response queue không giới hạn, overload có thể tích tụ ở chiều gửi.
+Bounding only the send queue without bounding the worker queue lets overload pile up in front of the database. Bounding only the worker queue while leaving the response queue unbounded lets overload accumulate on the outbound side.
 
-Mỗi stage cần:
+Each stage needs:
 
-- Capacity hữu hạn.
-- Metric về queue length và queue wait.
-- Quy tắc khi đầy.
-- Timeout hoặc deadline.
-- Cách truyền tín hiệu backpressure đến stage trước.
+- Finite capacity.
+- Metrics for queue length and queue wait time.
+- Rules for full-queue behavior.
+- Timeouts or deadlines.
+- A way to signal backpressure to the preceding stage.
 
-### 16.1. Queueing và Little's Law
+### 16.1. Queueing and Little's Law
 
 Little's Law:
 
@@ -789,104 +789,104 @@ Little's Law:
 L = \lambda W
 \]
 
-Trong đó L là số công việc trung bình trong hệ thống, lambda là tốc độ hoàn tất/đến ở trạng thái ổn định theo phạm vi đo, W là thời gian trung bình ở trong hệ thống.
+where \(L\) is the average number of items in the system, \(\lambda\) is the steady-state arrival/completion rate over the measurement window, and \(W\) is the average time an item spends in the system.
 
-Nếu server xử lý 2.000 request/giây và một request ở trong pipeline trung bình 50 ms:
+If a server processes 2,000 requests/second and a request stays in the pipeline for 50 ms on average:
 
 \[
 L \approx 2{,}000 \times 0.05 = 100
 \]
 
-Trung bình khoảng 100 request đang ở trong pipeline. Nếu throughput không tăng nhưng queue tăng, latency sẽ tăng theo.
+Roughly 100 requests are in the pipeline on average. If throughput stops rising while queues grow, latency rises proportionally.
 
-Little's Law không chọn queue limit tối ưu; nó giúp kiểm tra quan hệ giữa concurrency, throughput và thời gian chờ.
+Little's Law does not choose optimal queue limits; it helps sanity-check the relationship between concurrency, throughput, and wait time.
 
-## 17. Client chậm, Slowloris và timeout
+## 17. Slow Clients, Slowloris, and Timeouts
 
-Client có thể kết nối rồi gửi header hoặc payload rất chậm. Nếu server giữ buffer và connection vô thời hạn, kẻ tấn công có thể chiếm socket, file descriptor, memory và worker.
+A client can connect and send headers or payloads very slowly. If the server holds buffers and connections indefinitely, an attacker can exhaust sockets, file descriptors, memory, and workers.
 
-### 17.1. Các timeout nên phân biệt
+### 17.1. Timeouts to distinguish
 
-- **Connect timeout:** giới hạn thời gian thiết lập kết nối outbound.
-- **Header timeout:** giới hạn thời gian nhận đủ header/frame prefix.
-- **Body timeout:** giới hạn thời gian nhận payload.
-- **Idle timeout:** giới hạn thời gian không có hoạt động hợp lệ.
-- **Request deadline:** giới hạn tổng thời gian xử lý request.
-- **Write timeout:** giới hạn thời gian send queue bị nghẽn.
-- **Graceful shutdown deadline:** thời gian tối đa chờ request đang chạy hoàn tất.
+- **Connect timeout:** time limit to establish an outbound connection.
+- **Header timeout:** time limit to receive complete header/frame prefix.
+- **Body timeout:** time limit to receive the payload.
+- **Idle timeout:** time limit with no valid activity.
+- **Request deadline:** total end-to-end processing time limit for a request.
+- **Write timeout:** time limit for a stalled send queue.
+- **Graceful shutdown deadline:** maximum time waiting for in-flight requests to finish.
 
-Không nên dùng một timeout duy nhất cho mọi giai đoạn. Một upload lớn có thể cần thời gian body dài hơn API nhỏ, nhưng vẫn cần giới hạn tốc độ tối thiểu hoặc tổng deadline.
+Never use a single timeout for all phases. A large upload may need a longer body timeout than a small API call, yet still requires a minimum progress rate or overall deadline.
 
 ### 17.2. Minimum progress rate
 
-Ngoài deadline, server có thể kiểm tra client có tiến triển đủ nhanh không. Ví dụ, sau một khoảng thời gian, nếu payload chưa tăng thêm số byte tối thiểu, server có thể đóng connection.
+Beyond deadlines, the server can check whether a client is making sufficient progress. For example, if after an interval the payload has not grown by a minimum number of bytes, the server can close the connection.
 
-Chính sách cần cân nhắc mạng di động hoặc client có băng thông thấp; ngưỡng quá cao có thể từ chối người dùng hợp lệ.
+Policies must account for mobile networks or low-bandwidth clients; overly strict thresholds can reject legitimate users.
 
-### 17.3. Giới hạn frame và request
+### 17.3. Frame and request limits
 
-- Từ chối frame length vượt giới hạn.
-- Không cấp phát payload trước khi xác thực length.
-- Giới hạn số frame chưa xử lý trên connection.
-- Giới hạn tổng request đang chờ.
-- Đặt timeout cho frame chưa hoàn tất.
-- Giới hạn nesting hoặc độ sâu parse nếu payload là format lồng nhau.
+- Reject frame lengths exceeding limits.
+- Never allocate payload before validating length.
+- Cap unconsumed frames per connection.
+- Cap total pending requests.
+- Set timeouts on incomplete frames.
+- Limit nesting or parse depth for nested payload formats.
 
-## 18. EOF, half-close và đóng kết nối
+## 18. EOF, Half-Close, and Closing Connections
 
-TCP hỗ trợ đóng từng chiều độc lập. Một peer có thể ngừng gửi nhưng vẫn tiếp tục nhận dữ liệu.
+TCP supports closing each direction independently. One peer can stop sending while continuing to receive data.
 
-### 18.1. recv() trả 0
+### 18.1. `recv()` returns 0
 
-Với TCP stream, recv() trả 0 khi peer đã đóng chiều gửi một cách có trật tự và không còn byte nào để đọc. Đây là EOF, không phải một message rỗng.
+On a TCP stream, `recv()` returns 0 when the peer has performed an orderly close of its write direction and no unread bytes remain. This is EOF, not an empty message.
 
-Nếu protocol dùng length prefix, EOF chỉ hợp lệ giữa các frame khi parser đang ở trạng thái chờ header mới và chưa nhận byte header nào. EOF giữa header hoặc payload là frame bị cắt cụt.
+With length-prefixed protocols, EOF is valid only between frames when the parser is awaiting a new header and has received zero header bytes. EOF mid-header or mid-payload is a truncated frame.
 
-### 18.2. shutdown(SHUT_WR)
+### 18.2. `shutdown(SHUT_WR)`
 
-shutdown(fd, SHUT_WR) ngừng gửi dữ liệu trên chiều local-to-peer nhưng vẫn cho phép nhận dữ liệu từ peer. Đây là half-close.
+`shutdown(fd, SHUT_WR)` stops sending data in the local-to-peer direction while still allowing reads from the peer. This is a half-close.
 
-Ví dụ client gửi xong request rồi shutdown chiều ghi, sau đó tiếp tục đọc response đến EOF.
+For example, a client finishes sending its request, shuts down its write half, and keeps reading the response until EOF.
 
-### 18.3. close()
+### 18.3. `close()`
 
-close() giải phóng descriptor ở tiến trình. TCP teardown và việc gửi dữ liệu đã buffer phụ thuộc trạng thái socket, kernel và tùy chọn socket. Nếu cần graceful shutdown:
+`close()` releases the descriptor in the process. TCP teardown and transmission of buffered data depend on socket state, the kernel, and socket options. For graceful shutdown:
 
-1. Ngừng nhận công việc mới.
-2. Hoàn tất hoặc hủy request đang chạy theo deadline.
-3. Gửi response đã xếp hàng trong giới hạn thời gian.
-4. Có thể shutdown chiều ghi khi đã gửi hết.
-5. Đọc phần còn lại nếu protocol yêu cầu.
-6. close() socket.
+1. Stop accepting new work.
+2. Finish or cancel in-flight requests per deadline.
+3. Drain queued responses within a time budget.
+4. Optionally shut down the write half once all data is sent.
+5. Read remaining data if required by the protocol.
+6. `close()` the socket.
 
-### 18.4. Reset và timeout
+### 18.4. Resets and timeouts
 
-ECONNRESET thường cho biết peer reset kết nối. ETIMEDOUT có thể xuất hiện khi kết nối hoặc hoạt động mạng vượt thời hạn của hệ điều hành/socket. Ứng dụng cần giải phóng state và không giả định dữ liệu chưa được xử lý ở peer.
+`ECONNRESET` typically indicates the peer reset the connection. `ETIMEDOUT` can occur when a connection or network operation exceeds OS/socket timeouts. Applications must release state and never assume the peer did not process the data.
 
-Nếu request có side effect và kết nối mất trước response, client không biết server đã thực hiện hay chưa. Request ID/idempotency key giúp client retry mà không tạo thao tác trùng.
+If a request has side effects and the connection drops before the response, the client does not know whether the server executed it. Request IDs / idempotency keys allow retrying without duplicating actions.
 
-## 19. Nagle, delayed ACK và TCP_NODELAY
+## 19. Nagle's Algorithm, Delayed ACK, and `TCP_NODELAY`
 
-TCP có thể gom dữ liệu nhỏ để giảm overhead packet. Thuật toán Nagle hạn chế gửi nhiều segment nhỏ khi còn dữ liệu chưa được xác nhận; delayed ACK có thể trì hoãn ACK trong một khoảng ngắn để gom phản hồi.
+TCP can coalesce small writes to cut packet overhead. Nagle's algorithm restricts sending multiple small segments while unacknowledged data remains in flight; delayed ACK can briefly delay an ACK to piggyback on a response.
 
-Trong một số giao thức request/response nhỏ, tương tác giữa Nagle và delayed ACK có thể làm tăng latency. TCP_NODELAY tắt Nagle trên socket, cho phép gửi dữ liệu nhỏ mà không chờ gom theo thuật toán đó.
+In some small request/response protocols, interaction between Nagle and delayed ACK can raise latency. `TCP_NODELAY` disables Nagle on the socket, allowing small writes immediately without waiting for coalescing.
 
-Không nên bật TCP_NODELAY một cách mặc định cho mọi workload:
+Do not enable `TCP_NODELAY` blindly for every workload:
 
-- Có thể tăng số packet và overhead.
-- Không giải quyết partial write hoặc framing.
-- Không thay thế batching ở tầng ứng dụng.
-- Không làm mạng hoặc peer nhanh hơn.
+- It can increase packet counts and overhead.
+- It does not solve partial writes or framing.
+- It does not replace application-level batching.
+- It does not make the network or peer faster.
 
-Đo latency thực tế trước khi thay đổi socket option.
+Measure actual latency before changing socket options.
 
-## 20. Thiết kế event loop cho nhiều connection
+## 20. Designing an Event Loop for Multiple Connections
 
-Event loop quản lý nhiều socket non-blocking bằng poll(), epoll() hoặc cơ chế tương đương. Mỗi connection có state độc lập.
+An event loop manages many non-blocking sockets using `poll()`, `epoll()`, or equivalent mechanisms. Each connection keeps independent state.
 
-### 20.1. Dữ liệu connection
+### 20.1. Connection data structure
 
-Một cấu trúc khái niệm:
+A conceptual structure:
 
 ~~~c
 typedef struct {
@@ -905,9 +905,9 @@ typedef struct {
 } Connection;
 ~~~
 
-Đây là cấu trúc minh họa. Một triển khai thật thường dùng ring buffer hoặc danh sách chunk thay vì một output buffer duy nhất; cần quản lý nhiều frame và lifetime của payload.
+This is an illustrative structure. Real implementations commonly use ring buffers or chunk lists instead of a single contiguous output buffer, managing multiple frames and payload lifetimes.
 
-### 20.2. Xử lý một event
+### 20.2. Handling an event
 
 Pseudocode:
 
@@ -931,27 +931,27 @@ for each event:
     close only after protocol and pending output policy is satisfied
 ~~~
 
-### 20.3. Fairness trong event loop
+### 20.3. Fairness in the event loop
 
-Một connection luôn readable có thể khiến loop dành toàn bộ thời gian cho nó. Đặt budget byte/frame mỗi lượt để các connection khác cũng được phục vụ.
+An always-readable connection could cause the loop to spend all its time on that single socket. Set a per-turn byte/frame budget so other connections are served too.
 
-Nếu còn dữ liệu sau khi hết budget, level-triggered poller sẽ báo lại; với edge-triggered, cần một ready queue nội bộ để tiếp tục drain mà không chờ edge mới.
+If data remains when the budget expires, level-triggered pollers will notify again; with edge-triggered pollers, an internal ready queue is needed to continue draining without waiting for a new edge.
 
-## 21. Xây dựng server echo có framing và backpressure
+## 21. Building an Echo Server with Framing and Backpressure
 
-Một bài thực hành tích hợp có thể dùng protocol echo: client gửi một frame, server trả lại cùng payload. Dù nghiệp vụ đơn giản, server vẫn phải giải quyết framing, partial I/O, queue và đóng kết nối.
+An integrated lab can use an echo protocol: the client sends a frame and the server echoes back the same payload. Despite simple business logic, the server still must solve framing, partial I/O, queues, and connection teardown.
 
-### 21.1. Quy tắc protocol
+### 21.1. Protocol rules
 
-- Header 4 byte unsigned length, big-endian.
-- Payload tối đa 1 MiB.
-- Server chỉ echo frame sau khi nhận đủ header và payload.
-- Payload rỗng được phép.
-- Frame vượt giới hạn là protocol error.
-- EOF giữa hai frame là đóng sạch.
-- EOF giữa header hoặc payload là truncated frame.
+- 4-byte unsigned length header, big-endian.
+- Maximum payload 1 MiB.
+- Server echoes a frame only after receiving both complete header and payload.
+- Empty payloads are allowed.
+- Frames exceeding the limit are a protocol error.
+- EOF between two frames is a clean close.
+- EOF mid-header or mid-payload is a truncated frame.
 
-### 21.2. Luồng xử lý
+### 21.2. Processing flow
 
     accept client
          |
@@ -982,7 +982,7 @@ Một bài thực hành tích hợp có thể dùng protocol echo: client gửi 
          v
     resume reading
 
-### 21.3. Pseudocode cho connection state
+### 21.3. Pseudocode for connection state
 
 ~~~text
 on_frame(connection, frame):
@@ -1017,22 +1017,22 @@ on_write_progress(connection, bytes_sent):
         resume_reading(connection)
 ~~~
 
-Pseudocode cần được điều chỉnh khi frame được tham chiếu từ nhiều queue. Không được trừ send_bytes hai lần hoặc giải phóng payload trước khi send queue không còn tham chiếu.
+This pseudocode must be adapted when frames are referenced across multiple queues. Never subtract `send_bytes` twice or free payloads while the send queue still holds references.
 
-### 21.4. Không giữ frame ngoài giới hạn
+### 21.4. Do not hold frames beyond limits
 
-Nếu send queue đã đầy khi parser hoàn tất một frame, server có thể:
+If the send queue is already full when the parser completes a frame, the server can:
 
-- Giữ frame trong một bounded pending queue riêng nếu còn ngân sách.
-- Tạm dừng đọc trước khi parser nhận frame tiếp theo.
-- Trả lỗi overload nếu protocol cho phép.
-- Đóng connection nếu client vi phạm quota hoặc không thể tiếp tục an toàn.
+- Hold the frame in a separate bounded pending queue if budget permits.
+- Pause reading before the parser accepts the next frame.
+- Return an overload error if allowed by the protocol.
+- Close the connection if the client violates quotas or cannot proceed safely.
 
-Không được parse và cấp phát vô hạn frame rồi mới kiểm tra send queue.
+Never parse and allocate unbounded frames before checking the send queue.
 
-## 22. Accept loop và giới hạn connection
+## 22. Accept Loop and Connection Limits
 
-Server non-blocking cần xử lý socket listening tương tự các socket khác.
+A non-blocking server must handle the listening socket much like other sockets.
 
 Pseudocode:
 
@@ -1062,258 +1062,258 @@ on_listener_readable(listener):
         break
 ~~~
 
-### 22.1. Backlog không phải giới hạn tổng connection
+### 22.1. `backlog` is not a total connection limit
 
-Tham số backlog của listen() liên quan đến hàng đợi kết nối chờ accept theo semantics của hệ điều hành. Nó không phải giới hạn số connection đang hoạt động và không thay thế connection limit của ứng dụng.
+The `backlog` parameter to `listen()` relates to the queue of connections awaiting `accept()` per OS semantics. It does not cap active established connections and does not replace application connection limits.
 
-### 22.2. Giới hạn file descriptor
+### 22.2. File descriptor limits
 
-Mỗi socket thường tiêu thụ một file descriptor. Server cần xử lý:
+Each socket normally consumes a file descriptor. The server must handle:
 
-- Giới hạn descriptor của tiến trình.
-- Lỗi EMFILE/ENFILE khi không còn descriptor.
-- Giới hạn connection theo client hoặc tenant.
-- Tài nguyên cho TLS, buffer và worker.
-- Chính sách overload khi không thể accept thêm.
+- Per-process descriptor limits.
+- `EMFILE`/`ENFILE` errors when descriptors run out.
+- Per-client or per-tenant connection limits.
+- Resources for TLS, buffers, and workers.
+- Overload policies when unable to accept more connections.
 
-### 22.3. CLOEXEC và socket options
+### 22.3. `CLOEXEC` and socket options
 
-Dùng close-on-exec cho descriptor không cần truyền sang tiến trình con. Điều này tránh vô tình giữ socket mở sau exec và làm connection không đóng như mong đợi.
+Use close-on-exec for descriptors that do not need to be inherited across child processes. This prevents accidentally keeping sockets open across `exec` and stopping connections from closing as expected.
 
-SO_REUSEADDR, SO_KEEPALIVE, TCP_NODELAY và các socket option khác có semantics phụ thuộc hệ điều hành. Chỉ bật khi hiểu mục đích; chúng không thay thế timeout hoặc backpressure.
+`SO_REUSEADDR`, `SO_KEEPALIVE`, `TCP_NODELAY`, and other socket options have OS-dependent semantics. Enable them only when their purpose is understood; they do not replace timeouts or backpressure.
 
-## 23. Bảo mật giao thức socket
+## 23. Socket Protocol Security
 
-Socket server nhận dữ liệu không tin cậy. Framing và backpressure cũng là một phần của bảo mật.
+A socket server receives untrusted input. Framing and backpressure are also security controls.
 
 ### 23.1. Length validation
 
-- Kiểm tra header đủ byte trước khi decode.
-- Kiểm tra length nhỏ hơn hoặc bằng MAX_FRAME_SIZE.
-- Kiểm tra phép cộng kích thước không overflow.
-- Giới hạn tổng buffer và số frame outstanding.
-- Không parse payload trước khi frame hoàn chỉnh.
+- Verify full header bytes arrived before decoding.
+- Check `length <= MAX_FRAME_SIZE`.
+- Guard size arithmetic against integer overflow.
+- Cap total buffers and outstanding frames.
+- Never parse payloads before the frame is complete.
 
-### 23.2. Slow sender và slow reader
+### 23.2. Slow senders and slow readers
 
-Slow sender gửi từng byte rất chậm để giữ connection và parser state. Slow reader không đọc response khiến send queue tăng. Cần header/body timeout, idle timeout, write timeout, minimum progress rate và giới hạn queue.
+Slow senders drip bytes slowly to hold connections and parser state open. Slow readers fail to drain responses, inflating send queues. Enforce header/body timeouts, idle timeouts, write timeouts, minimum progress rates, and queue limits.
 
 ### 23.3. TLS
 
-Nếu dữ liệu đi qua mạng không tin cậy, cần TLS để bảo vệ confidentiality và integrity, đồng thời xác thực server. Với service-to-service, mutual TLS có thể xác thực cả hai phía.
+When traversing untrusted networks, TLS is needed for confidentiality, integrity, and server authentication. For service-to-service traffic, mutual TLS can authenticate both sides.
 
-TLS không giải quyết framing sai, buffer không giới hạn hoặc retry không idempotent. TLS record cũng không tạo message boundary cho ứng dụng; protocol framing vẫn cần thiết.
+TLS does not fix bad framing, unbounded buffers, or non-idempotent retries. TLS records do not create application message boundaries either; protocol framing remains required.
 
-### 23.4. Authentication và authorization
+### 23.4. Authentication and authorization
 
-Kết nối TCP thành công không có nghĩa client được phép gọi mọi chức năng. Protocol cần xác thực danh tính và kiểm tra quyền cho từng operation hoặc resource.
+A successful TCP connection does not mean a client is authorized for every operation. Protocols must authenticate identity and authorize each operation or resource.
 
-Không đặt token hoặc password trong log. Dùng secret handling, certificate validation và rotation phù hợp.
+Never log tokens or passwords. Use proper secret management, certificate validation, and rotation.
 
 ### 23.5. Resource exhaustion
 
-Kẻ tấn công có thể mở nhiều connection, gửi frame lớn, giữ connection idle hoặc khiến server tạo response lớn. Cần kết hợp:
+Attackers can open many connections, send huge frames, keep connections idle, or trigger large responses. Combine:
 
-- Connection limit.
-- Rate limit.
-- Frame size limit.
-- Per-connection/global queue limit.
-- Timeout và minimum progress.
-- Worker concurrency limit.
-- Admission control và load shedding.
+- Connection limits.
+- Rate limits.
+- Frame size limits.
+- Per-connection/global queue limits.
+- Timeouts and minimum progress checks.
+- Worker concurrency limits.
+- Admission control and load shedding.
 
-## 24. Lỗi thường gặp và cách xử lý
+## 24. Common Errors and Handling
 
-| Tình huống | Ý nghĩa | Hành động thường phù hợp |
+| Condition | Meaning | Typically appropriate action |
 |---|---|---|
-| recv() trả số byte dương nhỏ hơn yêu cầu | Partial read bình thường | Giữ state và đọc tiếp |
-| send() trả số byte dương nhỏ hơn buffer | Partial write bình thường | Tăng offset, gửi phần còn lại |
-| recv() trả 0 giữa frame | Peer đóng, frame bị cắt | Báo protocol truncation và đóng |
-| recv() trả 0 giữa các frame | Peer đóng sạch chiều gửi | Hoàn tất response còn lại theo policy |
-| EINTR | System call bị signal ngắt | Thử lại nếu an toàn |
-| EAGAIN/EWOULDBLOCK | Socket non-blocking chưa sẵn sàng | Chờ readiness event |
-| EPIPE/SIGPIPE | Ghi vào peer đã đóng | Dọn connection, xử lý lỗi |
-| ECONNRESET | Peer reset | Giải phóng state, không giả định nghiệp vụ chưa chạy |
-| ETIMEDOUT | Kết nối/hoạt động vượt timeout | Hủy hoặc kết thúc request theo deadline |
-| Frame length quá lớn | Protocol violation hoặc tấn công | Từ chối trước khi cấp phát |
-| Send queue đạt high watermark | Peer tiêu thụ chậm | Pause read hoặc load shed |
-| Worker queue đầy | Năng lực xử lý phía sau thiếu | Truyền backpressure đến connection tạo việc |
+| `recv()` returns positive count smaller than requested | Normal partial read | Retain state and continue reading |
+| `send()` returns positive count smaller than buffer | Normal partial write | Advance offset, send remainder |
+| `recv()` returns 0 mid-frame | Peer closed, frame truncated | Report protocol truncation and close |
+| `recv()` returns 0 between frames | Clean peer write-side close | Drain remaining responses per policy |
+| `EINTR` | System call interrupted by signal | Retry if safe |
+| `EAGAIN`/`EWOULDBLOCK` | Non-blocking socket not currently ready | Wait for readiness event |
+| `EPIPE`/`SIGPIPE` | Wrote to closed peer | Clean up connection, handle error |
+| `ECONNRESET` | Peer reset connection | Free state; do not assume business logic never ran |
+| `ETIMEDOUT` | Connection/operation timed out | Cancel or terminate request per deadline |
+| Oversized frame length | Protocol violation or attack | Reject prior to allocation |
+| Send queue hits high watermark | Slow-consuming peer | Pause reads or shed load |
+| Worker queue full | Downstream processing capacity exhausted | Propagate backpressure to work-producing connection |
 
-Không nên log toàn bộ payload khi có lỗi. Log request ID, connection ID, error class, byte count và state cần thiết; tránh lưu dữ liệu nhạy cảm.
+Do not dump full payloads into logs on error. Log request ID, connection ID, error class, byte counts, and needed state; avoid storing sensitive data.
 
-## 25. Kiểm thử partial read, partial write và backpressure
+## 25. Testing Partial Reads, Partial Writes, and Backpressure
 
-Một bài kiểm thử tốt phải chủ động tạo các trường hợp TCP có thể xảy ra, không dựa vào việc một lần chạy tình cờ phân mảnh packet.
+Good tests deliberately trigger realistic TCP edge cases rather than relying on a run happening to fragment packets by chance.
 
-### 25.1. Kiểm thử framing
+### 25.1. Testing framing
 
-1. Gửi header 4 byte thành bốn lần, mỗi lần một byte.
-2. Gửi header và payload trong một lần write.
-3. Gửi hai frame liên tiếp trong một lần write.
-4. Gửi một frame chia thành nhiều chunk ngẫu nhiên.
-5. Gửi payload length bằng 0.
-6. Gửi length đúng bằng giới hạn.
-7. Gửi length lớn hơn giới hạn.
-8. Đóng kết nối giữa header hoặc giữa payload.
+1. Send the 4-byte header in four separate 1-byte writes.
+2. Send header and payload in one write.
+3. Send two consecutive frames in one write.
+4. Send a single frame split into randomly sized chunks.
+5. Send a zero-length payload.
+6. Send a length exactly equal to the limit.
+7. Send a length exceeding the limit.
+8. Close the connection mid-header or mid-payload.
 
-### 25.2. Kiểm thử send queue
+### 25.2. Testing the send queue
 
-1. Client kết nối nhưng không đọc response.
-2. Server tạo response lớn có kiểm soát.
-3. Quan sát send queue tăng đến high watermark.
-4. Xác nhận server tạm dừng đọc request mới hoặc từ chối theo policy.
-5. Cho client đọc trở lại.
-6. Xác nhận queue giảm xuống low watermark và server resume.
-7. Xác nhận bộ nhớ không vượt global limit.
+1. Client connects without reading responses.
+2. Server produces large responses in a controlled manner.
+3. Observe the send queue grow to the high watermark.
+4. Confirm the server pauses reading new requests or rejects per policy.
+5. Let the client resume reading.
+6. Confirm the queue drains to the low watermark and the server resumes.
+7. Confirm memory stays within global limits.
 
-### 25.3. Kiểm thử concurrency
+### 25.3. Testing concurrency
 
-- Nhiều client gửi frame nhỏ liên tục.
-- Một client gửi frame lớn chậm.
-- Một client đọc response rất chậm.
-- Một client ngắt kết nối đột ngột.
-- Worker pool bị làm chậm có kiểm soát.
-- Server shutdown khi còn request và response đang chờ.
+- Many clients sending small frames continuously.
+- One client slowly sending a large frame.
+- One client reading responses very slowly.
+- One client disconnecting abruptly.
+- Worker pool deliberately slowed down.
+- Server shutting down while requests and responses are pending.
 
-### 25.4. Kiểm tra invariant
+### 25.4. Invariant checks
 
-- Byte stream được parse đúng dù phân mảnh hoặc coalescing.
-- Mỗi frame hợp lệ được dispatch đúng một lần.
-- Offset send chỉ tăng theo số byte thực gửi.
-- Queue byte không âm và không vượt limit.
-- Không xử lý frame chưa hoàn chỉnh.
-- Connection đóng thì mọi buffer/task liên quan được giải phóng hoặc hủy có kiểm soát.
+- Byte stream parses accurately despite fragmentation or coalescing.
+- Each valid frame is dispatched exactly once.
+- Send offset advances strictly by bytes actually sent.
+- Queue byte count is non-negative and never exceeds limits.
+- Incomplete frames are never processed.
+- When a connection closes, all associated buffers/tasks are freed or cancelled cleanly.
 
-## 26. Đo hiệu năng và khả năng chịu tải
+## 26. Measuring Performance and Load Capacity
 
-Các metric nên theo dõi:
+Metrics to monitor:
 
-- Connections active, accepted, rejected và closed.
-- Request rate và response rate.
+- Active, accepted, rejected, and closed connections.
+- Request rate and response rate.
 - Bytes received/sent.
-- Partial read/write count.
+- Partial read/write counts.
 - Receive/send queue bytes.
-- Work queue length và completion queue length.
-- Queue wait time theo từng stage.
+- Work queue length and completion queue length.
+- Queue wait time per stage.
 - Request processing latency p50/p95/p99.
-- Timeout, reset, protocol error và overload rejection.
-- RSS, heap usage, file descriptor và worker utilization.
+- Timeouts, resets, protocol errors, and overload rejections.
+- RSS, heap usage, file descriptors, and worker utilization.
 
-### 26.1. Throughput không đủ để đánh giá
+### 26.1. Throughput alone is insufficient for evaluation
 
-Server có thể đạt throughput cao nhưng p99 latency rất lớn do queue sâu. Cũng có thể latency thấp nhưng throughput thấp vì concurrency chưa đủ hoặc worker pool bị giới hạn.
+A server can achieve high throughput yet suffer terrible p99 latency due to deep queues. Conversely, latency can be low while throughput is low because concurrency is insufficient or the worker pool is capped.
 
-Đánh giá cần kết hợp throughput, latency, memory, queue depth và tỷ lệ lỗi.
+Evaluate throughput, latency, memory, queue depth, and error rates together.
 
-### 26.2. Load test theo nhiều tốc độ client
+### 26.2. Load testing across varied client speeds
 
-Thử:
+Test:
 
-- Client nhanh, gửi và đọc đều.
-- Client gửi nhanh nhưng đọc chậm.
-- Client gửi chậm.
-- Nhiều client đồng thời.
-- Backend worker chậm hơn network.
+- Fast clients sending and reading steadily.
+- Clients sending fast yet reading slowly.
+- Slow-sending clients.
+- Many concurrent clients.
+- Backend workers slower than the network.
 
-Backpressure tốt cần giữ bộ nhớ hữu hạn và hệ thống phục hồi sau burst mà không làm connection khỏe bị ảnh hưởng quá mức.
+Effective backpressure must keep memory bounded and let the system recover after bursts without unduly degrading healthy connections.
 
-## 27. Mô hình triển khai: thread-per-connection và event loop
+## 27. Deployment Models: Thread-per-Connection vs. Event Loop
 
 ### 27.1. Thread-per-connection
 
-Mỗi connection được phục vụ bởi một thread blocking.
+Each connection is served by a blocking thread.
 
-Ưu điểm:
+Pros:
 
-- Luồng điều khiển dễ hiểu.
-- Có thể dùng read_exact/write_all đơn giản.
-- Lỗi của một connection ít ảnh hưởng trực tiếp đến state của connection khác.
+- Straightforward control flow.
+- Can use simple `read_exact`/`write_all`.
+- One connection's fault less directly affects another connection's state.
 
-Hạn chế:
+Cons:
 
-- Nhiều connection tạo nhiều thread stack và context switch.
-- Một client chậm giữ thread trong thời gian dài.
-- Cần giới hạn thread và queue công việc.
+- Many connections create many thread stacks and context switches.
+- One slow client ties up a thread for a long time.
+- Requires thread and work-queue limits.
 
 ### 27.2. Event loop
 
-Một hoặc một số thread quản lý nhiều non-blocking socket.
+One or a few threads manage many non-blocking sockets.
 
-Ưu điểm:
+Pros:
 
-- Ít thread hơn khi có nhiều connection idle.
-- Dễ áp dụng readiness notification và per-connection state.
-- Có thể kiểm soát queue và backpressure tập trung.
+- Fewer threads when handling many idle connections.
+- Easy to apply readiness notifications and per-connection state.
+- Centralized control over queues and backpressure.
 
-Hạn chế:
+Cons:
 
-- State machine phức tạp hơn.
-- Một handler blocking có thể chặn nhiều connection.
-- Cần fairness budget, ownership và đồng bộ giữa worker với event loop.
+- More complex state machines.
+- One blocking handler can stall many connections.
+- Requires fairness budgets, ownership discipline, and synchronization between workers and the event loop.
 
 ### 27.3. Hybrid
 
-Một mô hình phổ biến là event loop xử lý socket và worker pool xử lý nghiệp vụ. Hai phần trao đổi qua bounded queue và completion queue.
+A common model runs an event loop for socket I/O and a worker pool for business logic, communicating via bounded work and completion queues.
 
-Đây là mô hình cân bằng giữa I/O concurrency và công việc CPU/blocking. Cần đảm bảo worker không trực tiếp sửa state connection nếu event loop là owner, trừ khi có cơ chế đồng bộ rõ ràng.
+This balances I/O concurrency with CPU/blocking tasks. Ensure workers do not mutate connection state directly when the event loop owns the socket unless explicit synchronization is in place.
 
-## 28. Checklist thiết kế protocol và server
+## 28. Protocol and Server Design Checklist
 
-| Nhóm | Câu hỏi cần trả lời |
+| Area | Questions to answer |
 |---|---|
-| Framing | Header, byte order, length và encoding là gì? |
-| Validation | MAX_FRAME_SIZE và overflow check ở đâu? |
-| Partial I/O | Offset và parser state được lưu ở đâu? |
-| EOF | EOF sạch và truncated frame khác nhau thế nào? |
-| Error | EINTR, EAGAIN, reset, timeout và SIGPIPE được xử lý ra sao? |
-| Backpressure | High/low watermark và queue limit là bao nhiêu? |
-| Capacity | Per-connection và global memory budget là gì? |
-| Fairness | Mỗi event được xử lý tối đa bao nhiêu byte/frame? |
-| Timeout | Header, body, idle, write và request deadline là gì? |
-| Durability | Khi nào response xác nhận thao tác đã hoàn tất? |
-| Security | TLS, authentication, authorization và rate limit ở đâu? |
-| Shutdown | Drain, half-close và deadline đóng connection thế nào? |
-| Observability | Queue, latency, throughput và error metrics nào được thu thập? |
+| Framing | What are the header, byte order, length rules, and encoding? |
+| Validation | Where are `MAX_FRAME_SIZE` and overflow checks enforced? |
+| Partial I/O | Where are offsets and parser state stored? |
+| EOF | How are clean EOF and truncated frames distinguished? |
+| Errors | How are `EINTR`, `EAGAIN`, resets, timeouts, and `SIGPIPE` handled? |
+| Backpressure | What are the high/low watermarks and queue limits? |
+| Capacity | What are the per-connection and global memory budgets? |
+| Fairness | How many bytes/frames max are processed per event turn? |
+| Timeouts | What are the header, body, idle, write, and request deadlines? |
+| Durability | When does a response confirm an operation completed? |
+| Security | Where are TLS, authentication, authorization, and rate limits? |
+| Shutdown | How are draining, half-close, and close deadlines handled? |
+| Observability | Which queue, latency, throughput, and error metrics are collected? |
 
-## 29. Những nhầm lẫn thường gặp
+## 29. Common Misconceptions
 
-- **Một send() không tương ứng một recv().** TCP cung cấp byte stream, không bảo toàn message boundary.
-- **recv() trả ít byte hơn yêu cầu không nhất thiết là lỗi.** Ứng dụng cần tích lũy đến khi đủ frame.
-- **send() trả thành công không chứng minh peer đã xử lý dữ liệu.** Cần acknowledgment ở tầng ứng dụng nếu nghiệp vụ yêu cầu.
-- **Partial write phải tiếp tục từ offset đã gửi.** Gửi lại từ đầu làm dữ liệu trùng.
-- **EAGAIN không phải lỗi kết nối.** Nó cho biết socket non-blocking hiện chưa sẵn sàng.
-- **Readiness event không có nghĩa toàn bộ message đã sẵn sàng.** Vẫn phải đọc/ghi một phần và giữ state.
-- **TCP flow control không thay thế application backpressure.** TCP không biết worker queue hoặc database đang quá tải.
-- **Tăng socket buffer không giải quyết overload.** Nó có thể chỉ làm backlog tồn tại lâu hơn.
-- **Queue limit theo số item không đủ nếu payload có kích thước biến đổi.** Cần giới hạn cả byte.
-- **Backpressure chỉ ở send queue là chưa đủ.** Worker queue và mọi stage trong pipeline cũng cần bounded capacity.
-- **EOF giữa frame là protocol truncation.** Không được chuyển payload chưa đủ cho nghiệp vụ.
-- **TLS không tạo framing và không ngăn resource exhaustion.** Vẫn cần parser limit và timeout.
-- **listen backlog không phải giới hạn connection đang hoạt động.** Ứng dụng cần connection limit riêng.
-- **Event loop không được chạy handler blocking.** Một handler có thể làm mọi connection cùng chậm.
-- **Throughput cao không bảo đảm tail latency tốt.** Cần theo dõi p95/p99 và queue wait.
+- **One `send()` does not correspond to one `recv()`.** TCP delivers a byte stream without preserving message boundaries.
+- **`recv()` returning fewer bytes than requested is not necessarily an error.** Applications must accumulate bytes until a full frame arrives.
+- **`send()` returning success does not prove the peer processed the data.** Application-layer acknowledgments are required when business logic demands them.
+- **Partial writes must resume from the sent offset.** Resending from the start duplicates data.
+- **`EAGAIN` is not a connection failure.** It indicates a non-blocking socket is not ready yet.
+- **A readiness event does not mean an entire message is ready.** Partial reads/writes and state tracking remain required.
+- **TCP flow control does not replace application backpressure.** TCP does not know whether worker queues or databases are overloaded.
+- **Enlarging socket buffers does not fix overload.** It may only allow backlogs to linger longer.
+- **Item-count queue limits alone are inadequate when payload sizes vary.** Bound total bytes too.
+- **Backpressure at the send queue alone is insufficient.** Worker queues and every pipeline stage also need bounded capacity.
+- **EOF mid-frame is protocol truncation.** Never forward incomplete payloads to business logic.
+- **TLS neither provides framing nor prevents resource exhaustion.** Parser limits and timeouts are still needed.
+- **`listen` backlog is not an active-connection limit.** Applications need their own connection caps.
+- **An event loop must never run blocking handlers.** One blocked handler stalls all connections on that loop.
+- **High throughput does not guarantee good tail latency.** Monitor p95/p99 and queue wait times.
 
-## 30. Tự kiểm tra
+## 30. Self-Check
 
-1. Socket là gì và vòng đời server TCP gồm những bước nào?
-2. Vì sao TCP được gọi là byte stream?
-3. Partial read và partial write xảy ra trong trường hợp nào?
-4. Vì sao phải lưu offset sau mỗi lần send()?
-5. Length-prefixed framing hoạt động ra sao?
-6. Vì sao header length phải dùng network byte order và giới hạn MAX_FRAME_SIZE?
-7. read_exact() cần phân biệt EOF sạch với EOF giữa frame như thế nào?
-8. EAGAIN/EWOULDBLOCK khác EINTR ra sao?
-9. Readiness notification khác completion notification như thế nào?
-10. Level-triggered và edge-triggered khác nhau ra sao?
-11. Vì sao edge-triggered handler cần drain đến EAGAIN?
-12. Send queue và receive buffer cần giới hạn những gì?
-13. High watermark và low watermark giúp tránh trạng thái nào?
-14. TCP flow control, congestion control và application backpressure khác nhau thế nào?
-15. Vì sao bounded queue cần giới hạn cả số item và tổng byte?
-16. Làm thế nào để worker queue đầy mà không chặn event loop?
-17. Slowloris và slow reader có thể chiếm tài nguyên như thế nào?
-18. EOF, half-close, shutdown() và close() khác nhau ra sao?
-19. Vì sao client mất kết nối sau khi gửi request không biết chắc server đã xử lý hay chưa?
-20. Cần kiểm thử những trường hợp nào để chứng minh framing và backpressure đúng?
+1. What is a socket, and what steps comprise the TCP server lifecycle?
+2. Why is TCP called a byte stream?
+3. Under what conditions do partial reads and partial writes occur?
+4. Why must the offset be saved after each `send()`?
+5. How does length-prefixed framing work?
+6. Why must the length header use network byte order and enforce `MAX_FRAME_SIZE`?
+7. How must `read_exact()` distinguish clean EOF from EOF mid-frame?
+8. How does `EAGAIN`/`EWOULDBLOCK` differ from `EINTR`?
+9. How does readiness notification differ from completion notification?
+10. How do level-triggered and edge-triggered modes differ?
+11. Why must an edge-triggered handler drain until `EAGAIN`?
+12. What must be bounded in send queues and receive buffers?
+13. What condition do high and low watermarks prevent?
+14. How do TCP flow control, congestion control, and application backpressure differ?
+15. Why must bounded queues cap both item counts and total bytes?
+16. How do you handle a full worker queue without blocking the event loop?
+17. How can Slowloris and slow readers exhaust resources?
+18. How do EOF, half-close, `shutdown()`, and `close()` differ?
+19. Why does a client losing its connection after sending a request not know whether the server processed it?
+20. Which test cases prove framing and backpressure work properly?
 
-Khi hoàn thành bài học và thực hành, người học có thể xây dựng protocol trên TCP byte stream, xử lý partial read/write bằng state và offset, triển khai parser length-prefixed an toàn, quản lý non-blocking socket và event loop, đồng thời truyền backpressure xuyên pipeline bằng queue hữu hạn, watermark, timeout và giới hạn tài nguyên.
+Upon completing this lesson and practice, learners can build protocols over TCP byte streams, handle partial reads/writes via state and offsets, implement safe length-prefixed parsers, manage non-blocking sockets and event loops, and propagate backpressure across pipelines using bounded queues, watermarks, timeouts, and resource limits.

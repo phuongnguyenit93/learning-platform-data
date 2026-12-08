@@ -1,38 +1,38 @@
-# Biểu diễn lỗi và kết quả nghiệp vụ có ý nghĩa rõ ràng
+# Expressing Business Errors and Outcomes Clearly
 
-Một ca sử dụng thường không chỉ có một kết quả thành công. Khi đặt hàng, hệ thống có thể tạo đơn, từ chối vì sản phẩm hết hàng, hoặc không cho phép đặt vì khách hàng đã vượt hạn mức tín dụng. Những trường hợp này mang ý nghĩa nghiệp vụ khác nhau và cần được biểu diễn đủ rõ để tầng ứng dụng quyết định bước tiếp theo, giao diện trình bày thông báo phù hợp, còn người phát triển có thể kiểm thử từng tình huống.
+A use case typically has more than a single successful outcome. When placing an order, the system may create the order, reject it because a product is out of stock, or disallow placement because the customer has exceeded their credit limit. These cases carry different business meanings and must be expressed clearly enough for the application layer to decide the next step, the UI to show appropriate messages, and developers to test each scenario.
 
-Bài học này thuộc module `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED`, tập trung vào cách tổ chức phần mềm theo kiến trúc phân tầng. Trong chương **Tầng nghiệp vụ**, ta xem cách mô hình hóa kết quả và lỗi nghiệp vụ sao cho quy tắc của bài toán không bị trộn với HTTP, cơ sở dữ liệu hoặc thông báo dành riêng cho giao diện.
+This lesson belongs to the `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED` module, focusing on organizing software using layered architecture. In the **Business Layer** chapter, we look at how to model business outcomes and errors so domain rules are not mixed with HTTP, database, or UI-specific messages.
 
-## Kết quả nghiệp vụ không chỉ là thành công hoặc thất bại
+## Business outcomes are more than success or failure
 
-Hãy xét một ca sử dụng đặt hàng. Một số kết quả có thể xảy ra:
+Consider an order-placement use case. Several outcomes can occur:
 
-| Tình huống | Ý nghĩa nghiệp vụ | Hướng xử lý có thể có |
+| Scenario | Business Meaning | Possible Handling |
 |---|---|---|
-| Đơn hàng hợp lệ và được chấp nhận | Ca sử dụng hoàn tất | Lưu đơn và trả mã đơn hàng |
-| Một sản phẩm không đủ tồn kho | Yêu cầu chưa thể được đáp ứng | Hiển thị sản phẩm và số lượng còn thiếu; người dùng có thể điều chỉnh giỏ hàng |
-| Khách hàng vượt hạn mức tín dụng | Chính sách tín dụng từ chối đơn | Thông báo lý do hoặc hướng dẫn liên hệ bộ phận phụ trách |
-| Đơn hàng đã ở trạng thái không cho phép đặt lại | Hành động không hợp lệ với trạng thái hiện tại | Đề nghị tải lại trạng thái hoặc chọn hành động khác |
-| Cơ sở dữ liệu tạm thời không khả dụng | Hệ thống không thể hoàn tất thao tác kỹ thuật | Ghi log, thử lại theo chính sách và trả lỗi hệ thống phù hợp |
+| Order is valid and accepted | Use case completed | Save order and return order ID |
+| A product lacks sufficient stock | Request cannot yet be fulfilled | Show product and shortfall quantity; user can adjust cart |
+| Customer exceeds credit limit | Credit policy rejects order | Notify reason or guide user to contact support department |
+| Order is already in a state disallowing re-placement | Action invalid for current state | Prompt to reload state or choose another action |
+| Database temporarily unavailable | System cannot complete technical operation | Log, retry per policy, and return appropriate system error |
 
-Ba trường hợp đầu tiên là các kết quả nghiệp vụ mà hệ thống có thể dự đoán trong hoạt động bình thường. Cơ sở dữ liệu không khả dụng là lỗi kỹ thuật: nó không nói rằng yêu cầu đặt hàng vi phạm chính sách của cửa hàng. Nếu gom tất cả vào một giá trị `false`, `null` hoặc một thông báo chung như “Có lỗi xảy ra”, tầng gọi sẽ không biết nên xử lý thế nào.
+The first three cases are business outcomes the system can anticipate in normal operation. Database unavailability is a technical error: it does not mean the order request violated store policy. Collapsing all of them into `false`, `null`, or a generic message like "An error occurred" leaves the calling layer unsure how to respond.
 
-Một kết quả có ý nghĩa thường trả lời được ba câu hỏi: hành động có được chấp nhận không, nếu không thì vì lý do nghiệp vụ nào, và có dữ liệu nào an toàn, hữu ích để người gọi tiếp tục xử lý không.
+A meaningful outcome usually answers three questions: was the action accepted, if not for what business reason, and is there safe, useful data for the caller to continue processing?
 
-## Phân biệt từ chối nghiệp vụ với lỗi kỹ thuật
+## Distinguishing business rejections from technical errors
 
-**Từ chối nghiệp vụ** là kết quả có thể dự đoán theo quy tắc hoặc trạng thái của bài toán. Ví dụ: không đủ tồn kho, khách hàng không đủ điều kiện hưởng ưu đãi, hoặc đơn hàng đã giao nên không thể đổi địa chỉ. Người gọi thường có thể đưa ra một hành động tiếp theo dựa trên kết quả đó.
+A **business rejection** is an outcome predictable under the problem's rules or state. Examples: insufficient stock, customer ineligible for a promotion, or order already shipped so its address cannot be changed. Callers can usually take a follow-up action based on that result.
 
-**Lỗi kỹ thuật** cho biết một thao tác cần thiết không thể hoàn tất vì môi trường hoặc hạ tầng. Ví dụ: mất kết nối cơ sở dữ liệu, timeout khi gọi dịch vụ thanh toán, lỗi giải mã dữ liệu hoặc cấu hình sai. Những lỗi này thường cần được ghi nhận, giám sát, thử lại có giới hạn hoặc chuyển thành phản hồi lỗi hệ thống.
+A **technical error** indicates a required operation could not complete due to environment or infrastructure. Examples: lost database connection, timeout calling a payment service, data decoding error, or misconfiguration. These errors generally require logging, monitoring, bounded retries, or translation into a system error response.
 
-**Lỗi lập trình hoặc vi phạm bất biến nội bộ** là trường hợp mã được gọi sai cách hoặc trạng thái nội bộ không thể xảy ra theo thiết kế. Ví dụ, một hàm yêu cầu đơn hàng đã có khách hàng nhưng lại nhận `null`. Không nên âm thầm chuyển lỗi như vậy thành “đặt hàng không thành công” vì điều đó che khuất lỗi cần được sửa.
+A **programming bug or internal invariant violation** occurs when code is called improperly or an internal state impossible by design is reached. For example, a function expecting an order with a customer receives `null`. Do not silently turn such a bug into "order placement failed," because doing so hides a defect that needs fixing.
 
-Ranh giới giữa ngoại lệ và kết quả tường minh tùy ngữ cảnh. Một quy tắc từ chối thường gặp trong hoạt động bình thường nên được cân nhắc biểu diễn thành kết quả nghiệp vụ. Một lỗi bất ngờ hoặc điều kiện khiến chương trình không thể tiếp tục thường phù hợp với exception. Không nên chọn cách biểu diễn chỉ dựa trên việc một tình huống có tên “error” hay “exception”.
+The boundary between exceptions and explicit results depends on context. A rejection rule encountered routinely in normal operation should be considered for representation as a business result. An unexpected failure or condition preventing continuation usually fits an exception. Do not choose a representation solely based on whether a situation is named "error" or "exception."
 
-## Dùng kiểu dữ liệu để biểu diễn kết quả rõ ràng
+## Using data types to express outcomes clearly
 
-Trong Java, một cách đơn giản là dùng `enum` cho mã từ chối và một kiểu kết quả chứa trạng thái cùng dữ liệu liên quan:
+In Java, a simple approach is using an `enum` for rejection codes and a result type carrying state and related data:
 
 ```java
 public enum PlaceOrderErrorCode {
@@ -66,13 +66,13 @@ public sealed interface PlaceOrderResult
 }
 ```
 
-`Accepted` biểu diễn kết quả thành công với dữ liệu mà bước tiếp theo cần dùng. `Rejected` biểu diễn một lý do nghiệp vụ có cấu trúc. `sealed interface` giới hạn các dạng kết quả được phép, giúp người đọc biết một ca sử dụng có những nhánh chính nào. `record` phù hợp với dữ liệu kết quả bất biến và có sẵn constructor, accessor, `equals` cùng `hashCode`.
+`Accepted` represents a successful outcome with data needed by the next step. `Rejected` represents a structured business reason. A `sealed interface` restricts permitted outcome forms, helping readers see the main branches of a use case. `record` fits immutable result data and provides constructors, accessors, `equals`, and `hashCode`.
 
-`details` có thể chứa các giá trị như mã sản phẩm, số lượng được yêu cầu hoặc số lượng có thể đáp ứng. Chỉ đưa vào đây dữ liệu cần thiết cho việc xử lý; không đưa thông tin nhạy cảm hoặc thông tin nội bộ của hạ tầng ra kết quả công khai. Với miền nghiệp vụ lớn, các kiểu lỗi riêng như `ProductUnavailable` hoặc `CreditLimitExceeded` có thể an toàn kiểu dữ liệu hơn một map. Chọn mức chi tiết phù hợp với số loại kết quả và nhu cầu của người gọi.
+`details` can hold values such as product ID, requested quantity, or fulfillable quantity. Include only data needed for handling; never expose sensitive data or internal infrastructure details in public results. In larger domains, dedicated error types like `ProductUnavailable` or `CreditLimitExceeded` may be more type-safe than a map. Choose a level of detail matching the number of outcome types and caller needs.
 
-## Tạo kết quả từ quy tắc nghiệp vụ
+## Producing outcomes from business rules
 
-Giả sử chính sách đặt hàng kiểm tra tồn kho và hạn mức tín dụng trước khi xác nhận đơn. Có thể mô hình hóa quyết định như sau:
+Suppose the ordering policy checks inventory and credit limit before confirming an order. The decision can be modeled as follows:
 
 ```java
 public sealed interface PlaceOrderDecision
@@ -121,13 +121,13 @@ public class OrderPolicy {
 }
 ```
 
-Đây là ví dụ minh họa cho cách trả về quyết định nghiệp vụ; trong hệ thống thực tế, việc kiểm tra và giữ chỗ tồn kho cần được thiết kế cùng cơ chế giao dịch hoặc khóa phù hợp để tránh hai yêu cầu đồng thời cùng sử dụng một lượng hàng. Một lần đọc số lượng tồn kho đơn thuần không bảo đảm hàng vẫn còn khi đơn được lưu.
+This example illustrates returning a business decision; in a real system, checking and reserving stock must be designed with appropriate transaction or locking mechanisms to prevent two concurrent requests from claiming the same inventory. A plain stock-quantity read does not guarantee stock remains available when the order is saved.
 
-Điểm quan trọng trong ví dụ là phương thức không trả `null` khi từ chối và không buộc tầng nghiệp vụ biết mã HTTP. Người gọi nhận một giá trị có cấu trúc, có thể phân biệt rõ `Ready` và `Rejected`. Nếu cần nhiều loại dữ liệu kết quả hơn, có thể mở rộng sealed hierarchy bằng những subtype có tên diễn đạt đúng ý nghĩa.
+The key point in this example is that the method does not return `null` on rejection and does not force the business layer to know HTTP status codes. The caller receives a structured value that clearly distinguishes `Ready` from `Rejected`. If more result data variants are needed, the sealed hierarchy can be extended with meaningfully named subtypes.
 
-## Tầng ứng dụng điều phối kết quả
+## Application layer orchestrating the outcome
 
-Tầng nghiệp vụ quyết định theo quy tắc của bài toán; tầng ứng dụng điều phối việc tải dữ liệu, gọi quyết định, lưu kết quả và phát sinh tác động tiếp theo. Ví dụ:
+The business layer decides based on problem rules; the application layer orchestrates loading data, invoking the decision, persisting results, and triggering follow-up effects. Example:
 
 ```java
 @Service
@@ -169,13 +169,13 @@ class PlaceOrderService {
 }
 ```
 
-Ở đây có hai kiểu kết quả vì chúng phục vụ hai ranh giới khác nhau. `PlaceOrderDecision` là quyết định nội bộ của nghiệp vụ: nhánh thành công mang aggregate `Order` đã được tạo và kiểm tra. `PlaceOrderResult` là kết quả của ca sử dụng: nó chỉ mang dữ liệu mà tầng gọi cần, như mã đơn hàng, tổng tiền hoặc lỗi có cấu trúc. Application service lưu aggregate trong nhánh `Ready`, sau đó chuyển thành kết quả ứng dụng. Nhánh từ chối không thực hiện thao tác lưu.
+Two result types exist here because they serve two different boundaries. `PlaceOrderDecision` is the internal business decision: its success branch carries the newly created and validated `Order` aggregate. `PlaceOrderResult` is the use-case outcome: it carries only the data the calling layer needs, such as order ID, total amount, or structured error. The application service saves the aggregate in the `Ready` branch, then converts it into the application result. The rejection branch performs no save operation.
 
-Giao dịch cần được cân nhắc theo toàn bộ ca sử dụng. Nếu việc kiểm tra tồn kho và trừ hoặc giữ chỗ hàng phải nguyên tử, các thao tác liên quan cần được phối hợp bằng cơ chế phù hợp ở application/infrastructure. Việc chỉ gắn `@Transactional` không tự giải quyết mọi vấn đề đồng thời, nhất là khi tồn kho nằm ở dịch vụ hoặc hệ thống khác.
+Transactions must be considered across the entire use case. If checking stock and deducting or reserving items must be atomic, related operations must be coordinated via suitable mechanisms in application/infrastructure. Simply adding `@Transactional` does not solve all concurrency issues, especially when inventory lives in another service or system.
 
-## Ánh xạ kết quả sang giao diện ở biên hệ thống
+## Mapping outcomes to interfaces at the system boundary
 
-Domain không nên trả `ResponseEntity`, `HttpStatus`, `ProblemDetail` hoặc thông điệp được viết riêng cho một màn hình. Đây là chi tiết của giao diện. Controller hoặc adapter HTTP có thể chuyển kết quả ứng dụng thành hợp đồng API:
+The domain should not return `ResponseEntity`, `HttpStatus`, `ProblemDetail`, or messages written specifically for one screen. Those are interface details. A controller or HTTP adapter can translate the application outcome into the API contract:
 
 ```java
 @PostMapping("/orders")
@@ -201,56 +201,56 @@ ResponseEntity<?> place(@Valid @RequestBody PlaceOrderRequest request) {
 }
 ```
 
-Các mã HTTP ở đây chỉ là lựa chọn cho hợp đồng API minh họa. Một hệ thống có thể dùng `409 Conflict`, `422 Unprocessable Content` hoặc cách ánh xạ khác tùy ngữ nghĩa endpoint và quy ước API. Điều cần giữ là domain chỉ biểu diễn ý nghĩa nghiệp vụ; adapter quyết định cách truyền tải ý nghĩa đó.
+The HTTP status codes here are merely illustrative choices for the API contract. A system might use `409 Conflict`, `422 Unprocessable Content`, or another mapping depending on endpoint semantics and API conventions. What must be preserved is that the domain only expresses business meaning; the adapter decides how to convey that meaning.
 
-Thông điệp hiển thị cho người dùng có thể được tạo ở giao diện dựa trên mã ổn định như `PRODUCT_UNAVAILABLE`, rồi dịch sang ngôn ngữ phù hợp. Không nên dùng trực tiếp `exception.getMessage()` hoặc chuỗi thông báo tùy tiện làm mã máy đọc được. Thông điệp có thể thay đổi theo ngôn ngữ hoặc cách trình bày; mã lỗi cần ổn định hơn để client và hệ thống giám sát có thể xử lý.
+User-facing messages can be generated in the UI from a stable code like `PRODUCT_UNAVAILABLE` and translated into the appropriate language. Avoid using `exception.getMessage()` or arbitrary message strings directly as machine-readable codes. Messages may change by language or presentation; error codes need to stay stable so clients and monitoring systems can handle them.
 
-## Khi nào nên dùng kết quả tường minh, khi nào dùng exception?
+## When to use explicit results vs. exceptions?
 
-| Tình huống | Cách biểu diễn thường phù hợp | Lý do |
+| Scenario | Usually Appropriate Representation | Reason |
 |---|---|---|
-| Hết hàng khi đặt đơn | Kết quả từ chối nghiệp vụ | Là khả năng bình thường mà người gọi có thể xử lý |
-| Không đủ điều kiện hưởng ưu đãi | Kết quả nghiệp vụ hoặc giá trị không áp dụng | Không nhất thiết là lỗi hệ thống; có thể tiếp tục với giá thông thường nếu chính sách cho phép |
-| Đơn hàng không thể hủy vì đã giao | Kết quả từ chối hoặc lỗi miền có kiểu rõ ràng | Cần diễn đạt trạng thái và lý do theo hợp đồng ca sử dụng |
-| Cơ sở dữ liệu mất kết nối | Exception kỹ thuật | Ca sử dụng không thể hoàn tất thao tác cần thiết |
-| Lỗi lập trình như truyền `null` vào tham số bắt buộc | Exception hoặc fail-fast | Đây là lỗi của mã gọi, không phải kết quả nghiệp vụ dành cho người dùng |
-| Tài nguyên không tồn tại | Kết quả vắng mặt hoặc lỗi miền tùy ngữ nghĩa | Phụ thuộc việc “không có” là kết quả bình thường hay vi phạm tiền điều kiện |
+| Out of stock when placing order | Business rejection result | Normal possibility that the caller can handle |
+| Ineligible for promotion | Business result or non-applicable value | Not necessarily a system error; may continue at regular price if policy permits |
+| Order cannot be cancelled because shipped | Rejection result or strongly typed domain error | Needs to express state and reason per use-case contract |
+| Database connection lost | Technical exception | Use case cannot complete required operation |
+| Programming error such as passing `null` for required argument | Exception or fail-fast | Calling-code bug, not a user-facing business outcome |
+| Resource does not exist | Absence result or domain error depending on semantics | Depends on whether "missing" is a normal outcome or a precondition violation |
 
-Kết quả tường minh phù hợp khi người gọi cần xem xét các nhánh hợp lệ của quy trình. Exception phù hợp khi luồng hiện tại không thể tiếp tục theo cách thông thường hoặc khi một lỗi bất ngờ cần được xử lý ở ranh giới thích hợp. Cả checked exception và unchecked exception đều có thể dùng trong Java; quyết định nên dựa trên hợp đồng và cách xử lý, không dựa vào quy tắc cứng rằng mọi lỗi nghiệp vụ phải là checked exception.
+Explicit results fit when callers need to inspect valid workflow branches. Exceptions fit when the current flow cannot continue normally or when an unexpected error must be handled at an appropriate boundary. Both checked and unchecked exceptions can be used in Java; the choice should be guided by contracts and handling, not a rigid rule that all business errors must be checked exceptions.
 
-Không nên bắt mọi exception rồi trả về một `Rejected` chung. Làm vậy sẽ che giấu sự cố cơ sở dữ liệu, lỗi lập trình và các tình trạng cần cảnh báo vận hành. Tương tự, không nên dùng exception cho mọi nhánh điều kiện bình thường nếu việc đó khiến luồng nghiệp vụ khó đọc và khó kiểm thử.
+Do not catch every exception and return a generic `Rejected`. Doing so hides database outages, programming bugs, and conditions requiring operational alerts. Similarly, do not use exceptions for every normal conditional branch if doing so makes business flow hard to read and test.
 
-## Thiết kế mã lỗi và dữ liệu chi tiết
+## Designing error codes and detail payloads
 
-Một mã lỗi tốt có tên ổn định, diễn đạt đúng ý nghĩa nghiệp vụ và không phụ thuộc vào cách hiển thị. Ví dụ `PRODUCT_UNAVAILABLE` mô tả một điều kiện có thể hiểu được; `ERROR_17` hoặc `SomethingWentWrong` không cho biết người gọi nên làm gì.
+A good error code has a stable name, expresses accurate business meaning, and does not depend on presentation. For example, `PRODUCT_UNAVAILABLE` describes an understandable condition; `ERROR_17` or `SomethingWentWrong` gives callers no clue what to do.
 
-Khi thiết kế chi tiết đi kèm, hãy cân nhắc:
+When designing accompanying details, consider:
 
-- Chỉ cung cấp dữ liệu cần thiết để người gọi hiểu hoặc khắc phục vấn đề.
-- Dùng mã định danh và giá trị có cấu trúc thay vì ghép tất cả thành một chuỗi tự do.
-- Không tiết lộ dữ liệu cá nhân, hạn mức nội bộ, thông tin bảo mật hoặc chi tiết hạ tầng.
-- Không buộc domain biết ngôn ngữ hiển thị. Việc dịch và định dạng thuộc lớp giao diện.
-- Ghi log kỹ thuật ở nơi phù hợp, nhưng tránh ghi token, mật khẩu hoặc dữ liệu nhạy cảm vào log.
+- Supply only data needed for the caller to understand or resolve the issue.
+- Use identifiers and structured values instead of concatenating everything into one free-form string.
+- Never expose personal data, internal limits, security info, or infrastructure details.
+- Do not force the domain to know display language. Translation and formatting belong to the presentation layer.
+- Log technical diagnostics where appropriate, while avoiding logging tokens, passwords, or sensitive data.
 
-Không nhất thiết phải tạo một hệ thống mã lỗi lớn ngay từ đầu. Với một miền nhỏ, enum và một record lỗi có thể đủ. Khi nhiều ứng dụng hoặc đối tác tích hợp cần hợp đồng ổn định, hãy quản lý mã lỗi và ý nghĩa của chúng như một phần của API/domain contract có kiểm soát phiên bản.
+You do not need to build a massive error-code system upfront. For a small domain, an enum and an error record may suffice. When multiple applications or integration partners rely on a stable contract, manage error codes and their meanings as part of a versioned API/domain contract.
 
-## Kiểm thử các nhánh kết quả
+## Testing outcome branches
 
-Kiểm thử nên xác nhận cả ý nghĩa kết quả lẫn tác động phụ:
+Tests should verify both outcome semantics and side effects:
 
-| Trường hợp | Điều cần xác minh |
+| Case | What to Verify |
 |---|---|
-| Đủ điều kiện và còn hàng | Trả kết quả chấp nhận với mã đơn và tổng tiền đúng |
-| Không đủ tồn kho | Trả `PRODUCT_UNAVAILABLE` với dữ liệu cần thiết; không lưu đơn |
-| Vượt hạn mức tín dụng | Trả `CREDIT_LIMIT_EXCEEDED`; không tạo đơn |
-| Trạng thái không cho phép | Trả lý do đúng và giữ nguyên trạng thái hiện tại |
-| Repository gặp lỗi kết nối | Exception kỹ thuật được truyền tới ranh giới xử lý; không biến thành từ chối nghiệp vụ |
-| Mã lỗi được chuyển sang HTTP | Adapter trả đúng status và cấu trúc API theo hợp đồng |
+| Eligible and in stock | Returns accepted result with correct order ID and total |
+| Insufficient stock | Returns `PRODUCT_UNAVAILABLE` with required details; order is not saved |
+| Credit limit exceeded | Returns `CREDIT_LIMIT_EXCEEDED`; no order created |
+| State not allowed | Returns right reason and leaves current state unchanged |
+| Repository encounters connection error | Technical exception propagates to handling boundary; not turned into business rejection |
+| Error code mapped to HTTP | Adapter returns right status and API structure per contract |
 
-Unit test cho policy hoặc domain có thể chạy không cần Spring hay cơ sở dữ liệu. Test application service xác minh việc lưu chỉ xảy ra ở nhánh được chấp nhận và lỗi kỹ thuật không bị nuốt. Test controller xác nhận kết quả domain được ánh xạ sang HTTP và DTO đúng. Với các thao tác tồn kho có cạnh tranh, cần integration test hoặc kiểm thử đồng thời phù hợp để xác nhận cơ chế giữ chỗ và giao dịch.
+Unit tests for a policy or domain can run without Spring or a database. Application service tests verify saving occurs only in the accepted branch and technical errors are not swallowed. Controller tests verify domain outcomes map properly to HTTP and DTOs. For contended inventory operations, integration tests or appropriate concurrency tests are needed to confirm reservation and transaction mechanisms.
 
-## Giữ mô hình kết quả vừa đủ
+## Keeping the result model right-sized
 
-Biểu diễn rõ ràng giúp tầng gọi xử lý đúng từng tình huống, người dùng nhận được hướng dẫn hữu ích và hệ thống tránh trộn lỗi nghiệp vụ với sự cố kỹ thuật. Tuy vậy, mỗi subtype, enum và mã lỗi cũng là một phần hợp đồng cần duy trì. Đừng tạo một hierarchy phức tạp cho mọi hàm nhỏ; bắt đầu từ những nhánh thực sự ảnh hưởng đến quyết định của người gọi.
+Clear representation helps the calling layer handle each scenario properly, gives users helpful guidance, and keeps the system from mixing business errors with technical failures. Yet every subtype, enum, and error code is also part of a contract to maintain. Do not build a complex hierarchy for every tiny function; start with branches that genuinely affect the caller's decision.
 
-Trong kiến trúc phân tầng, domain hoặc business layer diễn đạt quy tắc và kết quả theo ngôn ngữ của bài toán. Application layer điều phối và quyết định cách tiếp tục; adapter giao diện chuyển kết quả thành HTTP, màn hình hoặc thông điệp tích hợp; infrastructure xử lý lỗi kỹ thuật từ cơ sở dữ liệu và dịch vụ ngoài. Khi mỗi tầng giữ đúng ý nghĩa của mình, mã nguồn dễ kiểm thử, dễ thay đổi và không để chi tiết truyền tải quyết định cách hiểu nghiệp vụ.
+In a layered architecture, the domain or business layer expresses rules and outcomes in the language of the problem. The application layer orchestrates and decides how to proceed; interface adapters translate outcomes into HTTP, UI views, or integration messages; infrastructure handles technical errors from databases and external services. When each layer stays true to its meaning, the codebase stays easy to test, easy to change, and prevents transport details from dictating how the business is understood.

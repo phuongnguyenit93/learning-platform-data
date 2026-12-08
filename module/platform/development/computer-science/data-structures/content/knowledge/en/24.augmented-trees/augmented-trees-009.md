@@ -1,106 +1,106 @@
-# Bộ đệm khoảng trống (gap buffer) cho chỉnh sửa văn bản cục bộ
+# Gap Buffer for Local Text Editing
 
-Trong trình soạn thảo văn bản, người dùng thường gõ hoặc xóa nhiều ký tự quanh vị trí con trỏ hiện tại. Nếu văn bản được lưu trong một mảng liên tục, chèn một ký tự ở giữa thường phải dịch chuyển toàn bộ phần đuôi, tốn thời gian tỷ lệ với độ dài văn bản. **Gap buffer** giảm chi phí này bằng cách giữ một vùng ô trống ngay tại vị trí chỉnh sửa. Khi người dùng tiếp tục gõ gần đó, ký tự mới được đặt vào vùng trống mà không phải dịch chuyển phần còn lại.
+In a text editor, users often type or delete many characters around the current cursor position. If text is stored in a contiguous array, inserting a character in the middle typically requires shifting the entire tail, taking time proportional to text length. A **gap buffer** reduces this cost by keeping a region of empty slots right at the edit position. When the user keeps typing nearby, new characters are placed into the empty region without shifting the rest.
 
-Gap buffer là một cấu trúc chuỗi dựa trên mảng, được tối ưu cho chỉnh sửa cục bộ. Khi con trỏ di chuyển xa, vùng trống phải được chuyển tới vị trí mới và chi phí tỷ lệ với quãng đường di chuyển. Vì vậy cấu trúc này phù hợp với kiểu tương tác “gõ nhiều ký tự tại một chỗ, rồi di chuyển con trỏ sang chỗ khác”. Bài học cũng đặt gap buffer cạnh các cấu trúc chuỗi dựa trên cây như rope hoặc cây cân bằng có metadata kích thước đoạn để thấy khi nào cần một cấu trúc có khả năng truy cập và chỉnh sửa phân tán.
+A gap buffer is an array-based string structure optimized for local edits. When the cursor moves far away, the empty region must be moved to the new position, costing time proportional to the distance moved. Thus, this structure fits the interaction pattern of “typing many characters in one place, then moving the cursor elsewhere.” This lesson also places the gap buffer alongside tree-based string structures like ropes or balanced trees with segment-size metadata to show when a structure capable of scattered access and edits is needed.
 
-Bài thuộc chương **Cây tăng cường** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; đồng thời học bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Chủ đề trực tiếp của bài là **bộ đệm khoảng trống (gap buffer) cho chỉnh sửa văn bản cục bộ**; gap buffer tự thân là cấu trúc mảng, còn cây chuỗi tăng cường được dùng làm đối chiếu khi cần chỉnh sửa ở nhiều vị trí.
+This lesson belongs to the **Augmented Trees** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds data structure foundations across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs; while learning invariants, operations, and time/space complexity to select the right structure. The direct topic of this lesson is **the gap buffer for local text editing**; the gap buffer itself is an array structure, while augmented string trees serve as a reference when edits occur across many positions.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vấn đề khi chèn hoặc xóa giữa một mảng ký tự liên tục.
-2. Mô tả cách gap buffer biểu diễn văn bản bằng phần bên trái, khoảng trống và phần bên phải.
-3. Nêu bất biến giữa hai biên của gap và chuỗi logic mà người dùng nhìn thấy.
-4. Thực hiện di chuyển gap sang trái hoặc phải mà không đổi thứ tự văn bản.
-5. Chèn, backspace, delete-forward và xóa một đoạn tại vị trí con trỏ.
-6. Mở rộng dung lượng khi khoảng trống không đủ.
-7. Phân tích chi phí thao tác theo kích thước văn bản, kích thước gap và quãng đường di chuyển con trỏ.
-8. Cài đặt gap buffer đơn giản bằng Python và kiểm tra các bất biến.
-9. Nhận diện vấn đề Unicode, chỉ số ký tự và metadata dòng.
-10. So sánh gap buffer với mảng động, piece table, rope và cây chuỗi tăng cường.
+1. Explain the problem with inserting or deleting in the middle of a contiguous character array.
+2. Describe how a gap buffer represents text using a left part, a gap, and a right part.
+3. State the invariants between the two gap boundaries and the logical string seen by the user.
+4. Move the gap left or right without altering text order.
+5. Perform insert, backspace, delete-forward, and range deletion at the cursor position.
+6. Grow capacity when the empty gap is insufficient.
+7. Analyze operation costs in terms of text size, gap size, and cursor travel distance.
+8. Implement a simple gap buffer in Python and check invariants.
+9. Recognize Unicode, character indexing, and line metadata issues.
+10. Compare gap buffers with dynamic arrays, piece tables, ropes, and augmented string trees.
 
-## 2. Vấn đề: chèn ký tự ở giữa mảng
+## 2. The problem: inserting characters in the middle of an array
 
-Giả sử văn bản được lưu trong mảng:
+Suppose text is stored in an array:
 
 ```text
 T = ['C', 'A', 'T', ' ', 'D', 'O', 'G']
 ```
 
-Nếu muốn chèn chuỗi `"BIG "` trước từ `"DOG"`, một mảng liên tục cần dịch chuyển các ký tự ở phía sau để tạo chỗ trống:
+If we want to insert `"BIG "` before `"DOG"`, a contiguous array must shift trailing characters to make room:
 
 ```text
-Trước:  C A T _ D O G
-Chèn:   C A T _ B I G _ D O G
+Before: C A T _ D O G
+Insert: C A T _ B I G _ D O G
 ```
 
-Với mảng có `n` ký tự, chèn ở vị trí `p` có thể phải dịch chuyển `n-p` ký tự. Xóa cũng có thể phải dịch chuyển phần đuôi về phía trước để lấp chỗ trống. Nếu người dùng liên tục gõ tại cùng một vị trí, việc dịch chuyển phần đuôi sau mỗi ký tự là lãng phí.
+With an array of `n` characters, inserting at position `p` can require shifting `n-p` characters. Deletion may also require shifting the tail forward to fill the empty space. If the user types repeatedly at the same position, shifting the tail after every single character is wasteful.
 
-Gap buffer giữ sẵn một đoạn ô trống tại nơi con trỏ đang đứng. Khi chèn, ta dùng một ô trống; khi xóa, ta mở rộng khoảng trống. Phần đuôi chỉ phải di chuyển khi con trỏ đổi vị trí đáng kể.
+A gap buffer keeps a slice of empty slots ready where the cursor sits. When inserting, we consume an empty slot; when deleting, we widen the gap. The tail only moves when the cursor changes position significantly.
 
-## 3. Biểu diễn gap buffer
+## 3. Gap buffer representation
 
-Một gap buffer có một mảng lưu trữ và hai chỉ số:
+A gap buffer has a backing array and two indices:
 
-- `gap_start`: vị trí đầu tiên của khoảng trống.
-- `gap_end`: vị trí ngay sau khoảng trống.
+- `gap_start`: first position of the gap.
+- `gap_end`: position immediately after the gap.
 
-Khoảng trống là đoạn nửa mở `[gap_start, gap_end)`. Văn bản logic gồm hai phần:
+The gap is the half-open interval `[gap_start, gap_end)`. Logical text consists of two parts:
 
 \[
 \boxed{T=buffer[0:gap\_start]\;+\;buffer[gap\_end:capacity].}
 \]
 
-Hình dung:
+Visualization:
 
 ```text
-Chỉ số:  0  1  2  3  4  5  6  7  8  9 10 11
+Index:   0  1  2  3  4  5  6  7  8  9 10 11
 Buffer:  C  A  T  _  _  _  _  D  O  G  _  _
                   ^              ^
               gap_start       gap_end
 
-Văn bản logic: "CATDOG"
-Khoảng trống:  [3, 7)
+Logical text: "CATDOG"
+Gap:          [3, 7)
 ```
 
-Trong sơ đồ, ký hiệu `_` biểu thị ô trống; một triển khai có thể dùng `None` hoặc một sentinel riêng để đánh dấu các ô này.
+In the diagram, `_` denotes an empty slot; an implementation may use `None` or a dedicated sentinel to mark these slots.
 
-Con trỏ logic nằm tại `gap_start`: số ký tự ở phía trước con trỏ chính là `gap_start`. Các ký tự bên phải bắt đầu tại `gap_end`.
+The logical cursor sits at `gap_start`: the number of characters before the cursor is `gap_start`. Characters on the right start at `gap_end`.
 
-## 4. Bất biến của gap buffer
+## 4. Invariants of a gap buffer
 
-Một gap buffer hợp lệ duy trì các điều kiện:
+A valid gap buffer maintains these conditions:
 
 1. `0 ≤ gap_start ≤ gap_end ≤ capacity`.
-2. Mọi ô trong `buffer[0:gap_start]` thuộc phần văn bản bên trái.
-3. Mọi ô trong `buffer[gap_end:capacity]` thuộc phần văn bản bên phải.
-4. Các ô trong `buffer[gap_start:gap_end]` là vùng trống và không thuộc văn bản logic.
-5. Ghép phần trái với phần phải phải tạo đúng văn bản người dùng nhìn thấy.
-6. Độ dài văn bản logic là:
+2. Every slot in `buffer[0:gap_start]` belongs to the left text part.
+3. Every slot in `buffer[gap_end:capacity]` belongs to the right text part.
+4. Slots in `buffer[gap_start:gap_end]` are empty space and do not belong to the logical text.
+5. Concatenating the left part with the right part must yield the exact text seen by the user.
+6. The logical text length is:
 
 \[
 \boxed{length=gap\_start+(capacity-gap\_end)}
 \]
 
-hay tương đương:
+or equivalently:
 
 \[
 length=capacity-(gap\_end-gap\_start).
 \]
 
-Độ rộng của gap:
+Width of the gap:
 
 \[
 \boxed{gap\_size=gap\_end-gap\_start.}
 \]
 
-Hai chỉ số gap xác định cả vùng lưu trữ còn trống lẫn vị trí con trỏ. Nếu thay đổi một chỉ số mà không di chuyển đúng ký tự tương ứng, thứ tự văn bản logic sẽ bị sai.
+The two gap indices determine both remaining free storage and cursor position. Changing one index without moving the corresponding character properly corrupts the logical text order.
 
-## 5. Gap buffer giúp chèn tại con trỏ như thế nào?
+## 5. How does a gap buffer help insert at the cursor?
 
-Giả sử:
+Suppose:
 
 ```text
 Buffer:       H  E  L  _  _  _  L  O
@@ -108,45 +108,45 @@ Buffer:       H  E  L  _  _  _  L  O
                       cursor
 ```
 
-Con trỏ đang ở sau `"HEL"`. Khi chèn ký tự `"L"`:
+The cursor is right after `"HEL"`. When inserting `"L"`:
 
-1. Ghi ký tự vào ô đầu tiên của gap.
-2. Tăng `gap_start` lên một.
-3. Gap ngắn đi một ô, con trỏ tiến về bên phải một vị trí.
+1. Write the character into the first slot of the gap.
+2. Increment `gap_start` by one.
+3. The gap shrinks by one slot, and the cursor advances right by one position.
 
 ```text
-Trước:  H E L _ _ _ L O
-Sau:    H E L L _ _ L O
+Before: H E L _ _ _ L O
+After:  H E L L _ _ L O
 ```
 
-Nếu gap còn ít nhất một ô, chèn ký tự tại con trỏ chỉ cần `O(1)` thao tác. Người dùng có thể gõ liên tục trong vùng đó mà không cần dịch chuyển phần đuôi.
+If the gap has at least one slot left, inserting a character at the cursor takes only `O(1)` work. The user can type continuously in that region without shifting the tail.
 
-## 6. Di chuyển gap sang trái
+## 6. Moving the gap left
 
-Muốn đưa con trỏ từ vị trí hiện tại về một vị trí nhỏ hơn, ta chuyển từng ký tự cuối phần trái sang đầu phần phải. Mỗi lần:
+To bring the cursor from its current position to a smaller position, we move characters one by one from the end of the left part to the start of the right part. Each step:
 
-1. Lùi `gap_start` một ô.
-2. Lùi `gap_end` một ô.
-3. Chép ký tự ở vị trí mới của phần trái sang vị trí mới của phần phải.
-4. Đánh dấu ô vừa rời khỏi phần trái thành ô trống.
+1. Decrement `gap_start` by one.
+2. Decrement `gap_end` by one.
+3. Copy the character at the new left position to the new right position.
+4. Mark the slot that just left the left part as empty.
 
-Ví dụ:
+Example:
 
 ```text
-Trước:
+Before:
 Buffer:  A B C _ _ _ D E
              ^     ^
           start   end
 
-Di chuyển gap sang trái một ký tự:
+Move gap left by one character:
 Buffer:  A B _ _ _ C D E
            ^     ^
          start   end
 
-Văn bản logic trước và sau đều là "ABCDE".
+Logical text before and after is "ABCDE".
 ```
 
-Mã giả:
+Pseudocode:
 
 ```text
 while gap_start > target:
@@ -156,33 +156,33 @@ while gap_start > target:
     buffer[gap_start] = EMPTY
 ```
 
-Mỗi ký tự vượt qua gap cần một lần sao chép. Di chuyển gap sang trái một khoảng cách `d` tốn `O(d)`.
+Each character crossing the gap requires one copy. Moving the gap left by distance `d` takes `O(d)`.
 
-## 7. Di chuyển gap sang phải
+## 7. Moving the gap right
 
-Muốn đưa con trỏ tới vị trí lớn hơn, ta chuyển từng ký tự đầu phần phải sang cuối phần trái:
+To bring the cursor to a larger position, we move characters one by one from the start of the right part to the end of the left part:
 
-1. Chép ký tự tại `gap_end` vào vị trí `gap_start`.
-2. Đánh dấu ô cũ ở phần phải thành trống.
-3. Tăng cả `gap_start` và `gap_end` lên một.
+1. Copy the character at `gap_end` into `gap_start`.
+2. Mark the old slot in the right part as empty.
+3. Increment both `gap_start` and `gap_end` by one.
 
-Ví dụ:
+Example:
 
 ```text
-Trước:
+Before:
 Buffer:  A B _ _ _ C D E
            ^     ^
          start   end
 
-Di chuyển gap sang phải hai ký tự:
+Move gap right by two characters:
 Buffer:  A B C D _ _ _ E
                  ^     ^
                start   end
 
-Văn bản logic vẫn là "ABCDE".
+Logical text remains "ABCDE".
 ```
 
-Mã giả:
+Pseudocode:
 
 ```text
 while gap_start < target:
@@ -192,21 +192,21 @@ while gap_start < target:
     gap_end += 1
 ```
 
-Di chuyển gap sang phải một khoảng cách `d` cũng tốn `O(d)`.
+Moving the gap right by distance `d` also takes `O(d)`.
 
-Nếu gap có độ rộng bằng `0`, không có ô trống để sao chép. Ta có thể cập nhật đồng thời hai biên tới vị trí mới mà không thay đổi mảng; trước khi chèn, phải cấp thêm dung lượng để tạo gap.
+If the gap has width `0`, there are no empty slots to copy across. We can update both boundaries simultaneously to the new position without modifying the array; before inserting, extra capacity must be allocated to create a gap.
 
-## 8. Chèn một ký tự hoặc một chuỗi
+## 8. Inserting a character or a string
 
-Để chèn chuỗi `s` tại vị trí logic `p`:
+To insert string `s` at logical position `p`:
 
-1. Kiểm tra `0 ≤ p ≤ length`.
-2. Di chuyển gap tới `p`.
-3. Đảm bảo gap có ít nhất `len(s)` ô.
-4. Ghi từng ký tự của `s` từ `gap_start`.
-5. Tăng `gap_start` theo số ký tự vừa ghi.
+1. Check `0 ≤ p ≤ length`.
+2. Move the gap to `p`.
+3. Ensure the gap has at least `len(s)` slots.
+4. Write each character of `s` starting at `gap_start`.
+5. Increment `gap_start` by the number of characters written.
 
-Mã giả:
+Pseudocode:
 
 ```text
 INSERT(p, s):
@@ -218,18 +218,18 @@ INSERT(p, s):
         gap_start += 1
 ```
 
-Nếu gap đã nằm đúng vị trí và đủ lớn, chèn một ký tự tốn `O(1)`. Chèn chuỗi dài `k` tốn `O(k)` để ghi các ký tự. Nếu phải di chuyển gap, cộng thêm chi phí tỷ lệ với khoảng cách.
+If the gap is already at the right position and large enough, inserting one character takes `O(1)`. Inserting a string of length `k` takes `O(k)` to write the characters. If the gap must be moved, add cost proportional to the distance.
 
-## 9. Xóa ký tự: backspace và delete-forward
+## 9. Deleting characters: backspace and delete-forward
 
-Khi con trỏ ở giữa văn bản:
+When the cursor is inside the text:
 
-- **Backspace** xóa ký tự ngay trước con trỏ.
-- **Delete-forward** xóa ký tự ngay sau con trỏ.
+- **Backspace** deletes the character immediately before the cursor.
+- **Delete-forward** deletes the character immediately after the cursor.
 
-Với gap buffer:
+With a gap buffer:
 
-**Backspace:** mở rộng gap sang trái một ô:
+**Backspace:** expand the gap left by one slot:
 
 ```text
 if gap_start > 0:
@@ -237,7 +237,7 @@ if gap_start > 0:
     buffer[gap_start] = EMPTY
 ```
 
-**Delete-forward:** mở rộng gap sang phải một ô:
+**Delete-forward:** expand the gap right by one slot:
 
 ```text
 if gap_end < capacity:
@@ -245,19 +245,19 @@ if gap_end < capacity:
     gap_end += 1
 ```
 
-Mỗi thao tác xóa tại con trỏ tốn `O(1)` nếu có ký tự tương ứng. Không phải dịch chuyển phần văn bản còn lại.
+Each deletion at the cursor takes `O(1)` if a corresponding character exists. The remaining text does not need to be shifted.
 
-## 10. Xóa một đoạn
+## 10. Deleting a range
 
-Muốn xóa đoạn logic `[l,r)`:
+To delete the logical range `[l,r)`:
 
-1. Kiểm tra `0 ≤ l ≤ r ≤ length`.
-2. Di chuyển gap tới `l`.
-3. Phần cần xóa lúc này nằm ngay sau gap.
-4. Mở rộng `gap_end` thêm `r-l` ô.
-5. Các ký tự bị xóa không còn thuộc văn bản logic.
+1. Check `0 ≤ l ≤ r ≤ length`.
+2. Move the gap to `l`.
+3. The segment to delete now lies immediately after the gap.
+4. Expand `gap_end` by `r-l` slots.
+5. Deleted characters no longer belong to the logical text.
 
-Mã giả:
+Pseudocode:
 
 ```text
 DELETE-RANGE(l, r):
@@ -265,37 +265,37 @@ DELETE-RANGE(l, r):
     gap_end += r - l
 ```
 
-Trong một triển khai dùng sentinel, nên đánh dấu các ô vừa xóa thành `EMPTY` để dễ kiểm tra bất biến và tránh giữ tham chiếu không cần thiết. Chi phí gồm di chuyển gap `O(distance)` và mở rộng gap `O(1)` sau khi xác định đúng vùng.
+In an implementation using a sentinel, cleared slots should be marked as `EMPTY` to simplify invariant checking and avoid holding unnecessary references. Cost consists of moving the gap `O(distance)` and widening the gap `O(1)` after locating the region (or `O(r-l)` if clearing slots).
 
-## 11. Mở rộng dung lượng khi gap sắp hết
+## 11. Growing capacity when the gap runs low
 
-Gap buffer cần thêm dung lượng khi người dùng chèn nhiều ký tự hơn số ô trống còn lại. Khi đó:
+A gap buffer needs more capacity when the user inserts more characters than the remaining empty slots. Then:
 
-1. Cấp phát một mảng lớn hơn.
-2. Sao chép phần trái vào đầu mảng mới, giữ nguyên vị trí tương đối.
-3. Sao chép phần phải về cuối mảng mới.
-4. Phần giữa trở thành gap mới.
-5. Cập nhật `gap_end`.
+1. Allocate a larger array.
+2. Copy the left part to the start of the new array, keeping relative positions.
+3. Copy the right part to the end of the new array.
+4. The middle becomes the new gap.
+5. Update `gap_end`.
 
-Ví dụ:
+Example:
 
 ```text
-Trước, capacity = 8:
+Before, capacity = 8:
 Buffer:  A B C _ D E F G
-                 gap = 1 ô
+                 gap = 1 slot
 
-Sau khi tăng capacity = 16:
+After growing to capacity = 16:
 Buffer:  A B C _ _ _ _ _ _ _ _ _ D E F G
-                 gap = 8 ô
+                 gap = 8 slots
 ```
 
-Nếu phần trái có `L` ký tự và phần phải có `R` ký tự, ta sao chép tổng cộng `L+R=length` ký tự. Một lần tăng dung lượng tốn `O(n)`.
+If the left part has `L` characters and the right part has `R` characters, we copy `L+R=length` characters in total. One capacity growth takes `O(n)`.
 
-Để không phải tăng kích thước sau mỗi lần chèn, thường dùng chiến lược tăng hình học (geometric growth), ví dụ tăng gấp đôi dung lượng hoặc chọn dung lượng đủ cho văn bản cộng một lượng gap dự phòng.
+To avoid resizing after every insertion, a geometric growth strategy is commonly used, such as doubling capacity or picking capacity sufficient for the text plus a spare gap margin.
 
-## 12. Cài đặt Python hoàn chỉnh
+## 12. Complete Python implementation
 
-Ví dụ sau dùng danh sách Python, mỗi phần tử là một code point (một đơn vị ký tự theo cách lặp chuỗi của Python). `None` đánh dấu ô trống. Lớp hỗ trợ di chuyển con trỏ, chèn chuỗi, backspace, delete-forward, xóa đoạn và tăng dung lượng.
+The example below uses a Python list where each element is a code point (one character unit as Python iterates over strings). `None` marks an empty slot. The class supports moving the cursor, inserting strings, backspace, delete-forward, range deletion, and capacity growth.
 
 ```python
 class GapBuffer:
@@ -439,23 +439,23 @@ class GapBuffer:
         return True
 ```
 
-Trong lớp trên, `insert(text)` chèn ngay tại con trỏ hiện tại. `insert_at(position, text)` di chuyển gap trước rồi chèn. Phương thức `delete_range` nhận đoạn nửa mở `[left,right)`.
+In the class above, `insert(text)` inserts right at the current cursor. `insert_at(position, text)` moves the gap first and then inserts. The `delete_range` method takes a half-open interval `[left,right)`.
 
-## 13. Ví dụ sử dụng
+## 13. Usage example
 
 ```python
 editor = GapBuffer("Hello world", initial_gap=4)
 
-editor.move_cursor(6)       # giữa "Hello " và "world"
+editor.move_cursor(6)       # between "Hello " and "world"
 editor.insert("small ")
 print(editor.to_string())
 # Hello small world
 
-editor.backspace()          # xóa dấu cách trước con trỏ
+editor.backspace()          # delete space before cursor
 print(editor.to_string())
 # Hello smallworld
 
-editor.delete_forward()    # xóa ký tự ngay sau con trỏ
+editor.delete_forward()    # delete character right after cursor
 print(editor.to_string())
 
 editor.insert_at(5, ",")
@@ -467,244 +467,244 @@ print(editor.to_string())
 assert editor.check_invariants()
 ```
 
-Kết quả chính xác phụ thuộc vị trí con trỏ sau mỗi thao tác; điều cần quan sát là các phương thức luôn thao tác trên chuỗi logic, còn phần trái/phải trong buffer có thể thay đổi vị trí vật lý.
+The exact output depends on the cursor position after each operation; what matters is that methods always operate on the logical string, while the left/right parts in the buffer can change physical positions.
 
-## 14. Lập luận tính đúng đắn khi di chuyển gap
+## 14. Correctness argument when moving the gap
 
-Xét chuỗi logic:
+Consider the logical string:
 
 \[
 T=L+R
 \]
 
-trong đó `L` là phần trái gap và `R` là phần phải gap.
+where `L` is the left side of the gap and `R` is the right side of the gap.
 
-**Di chuyển sang trái một vị trí:** ký tự cuối `L` được lấy ra và đặt làm ký tự đầu `R`. Chuỗi mới là:
+**Moving left by one position:** the last character of `L` is taken out and placed as the first character of `R`. The new string is:
 
 \[
-(L\text{ bỏ ký tự cuối})+
-(\text{ký tự vừa chuyển}+R).
+(L\text{ without its last character})+
+(\text{the moved character}+R).
 \]
 
-Ghép lại vẫn đúng bằng `L+R` ban đầu.
+Concatenated together, it still equals the original `L+R`.
 
-**Di chuyển sang phải một vị trí:** ký tự đầu `R` được chuyển sang cuối `L`. Chuỗi logic cũng không đổi.
+**Moving right by one position:** the first character of `R` is moved to the end of `L`. The logical string is likewise unchanged.
 
-Vì mỗi bước di chuyển bảo toàn chuỗi ghép và chỉ thay đổi vị trí phân chia giữa `L` và `R`, lặp lại nhiều bước vẫn giữ nguyên văn bản. Chèn thêm ký tự vào cuối `L` làm ký tự mới xuất hiện ngay trước `R`, đúng vị trí con trỏ. Xóa ký tự bằng cách mở rộng gap chỉ loại bỏ ký tự ở biên `L` hoặc `R` khỏi chuỗi logic.
+Because each move step preserves the concatenated string and only shifts the split point between `L` and `R`, repeating many steps still preserves the text. Appending characters to the end of `L` makes new characters appear right before `R`, at the cursor position. Deleting characters by widening the gap only removes characters at the boundary of `L` or `R` from the logical string.
 
-## 15. Độ phức tạp thời gian
+## 15. Time complexity
 
-Đặt:
+Let:
 
-- `n`: số ký tự logic hiện tại.
-- `g`: số ô trống trong gap.
-- `d`: khoảng cách giữa vị trí gap hiện tại và vị trí con trỏ đích.
-- `k`: số ký tự được chèn hoặc xóa.
+- `n`: current logical character count.
+- `g`: number of empty slots in the gap.
+- `d`: distance between current gap position and target cursor position.
+- `k`: number of characters inserted or deleted.
 
-| Thao tác | Chi phí |
+| Operation | Cost |
 |---|---:|
-| Đọc chuỗi logic để xuất nội dung | `O(n)` |
-| Di chuyển gap một vị trí | `O(1)` |
-| Di chuyển gap khoảng cách `d` | `O(d)` |
-| Chèn `k` ký tự tại gap đủ rộng | `O(k)` |
-| Backspace hoặc delete-forward `k` ký tự tại gap | `O(k)` |
-| Xóa đoạn `[l,r)` sau khi gap tới `l` | `O(r-l)` để đánh dấu/điều chỉnh, ngoài chi phí di chuyển |
-| Tăng dung lượng | `O(n)` |
+| Read logical string to output content | `O(n)` |
+| Move gap by one position | `O(1)` |
+| Move gap by distance `d` | `O(d)` |
+| Insert `k` characters when gap is wide enough | `O(k)` |
+| Backspace or delete-forward `k` characters at gap | `O(k)` |
+| Delete range `[l,r)` after gap reaches `l` | `O(r-l)` to mark/adjust, besides move cost |
+| Grow capacity | `O(n)` |
 
-Nếu người dùng gõ liên tục tại cùng vị trí, gap đã nằm dưới con trỏ và mỗi lần chèn một ký tự chỉ tốn `O(1)` khi còn chỗ. Khi gap đầy, tăng dung lượng có thể tốn `O(n)`, nhưng với tăng trưởng hình học, chi phí cấp phát được phân bổ trên nhiều lần chèn và chi phí chèn tại gap có thể xem là `O(1)` khấu hao.
+If the user types continuously at the same position, the gap already sits under the cursor and each single-character insertion takes only `O(1)` while space remains. When the gap fills up, growing capacity takes `O(n)`, yet with geometric growth, allocation cost is amortized over many insertions and insertion at the gap can be viewed as `O(1)` amortized.
 
-Chuyển con trỏ từ đầu văn bản tới cuối văn bản có thể tốn `O(n)` vì gap phải đi qua từng ký tự. Gap buffer tối ưu chỉnh sửa cục bộ, không bảo đảm mọi thao tác vị trí tùy ý đều `O(1)`.
+Moving the cursor from the start of the text to the end can take `O(n)` because the gap must step across every character. A gap buffer optimizes local editing; it does not guarantee `O(1)` for arbitrary positional operations.
 
-## 16. Bộ nhớ và locality
+## 16. Memory and locality
 
-Gap buffer dùng một vùng nhớ liên tục có dung lượng `capacity`. Phần sử dụng là `n` ký tự; phần còn lại là `g` ô trống:
+A gap buffer uses one contiguous memory block of capacity `capacity`. The used portion is `n` characters; the rest is `g` empty slots:
 
 \[
 capacity=n+g.
 \]
 
-Ưu điểm:
+Advantages:
 
-- Ít đối tượng node và con trỏ hơn cấu trúc cây.
-- Dữ liệu liên tục nên tận dụng locality của cache khi đọc tuần tự.
-- Chèn/xóa cục bộ không cần cấp phát node cho từng ký tự.
+- Fewer node objects and pointers than tree structures.
+- Contiguous data leverages cache locality during sequential reads.
+- Local inserts/deletes do not allocate a node per character.
 
-Đánh đổi:
+Trade-offs:
 
-- Phải dành bộ nhớ dự phòng cho gap.
-- Khi tăng dung lượng, phải sao chép toàn bộ phần văn bản.
-- Một gap duy nhất có thể không phù hợp nếu chỉnh sửa luân phiên ở nhiều vùng xa nhau.
+- Must reserve spare memory for the gap.
+- When growing capacity, must copy the entire text.
+- A single gap may not fit alternating edits across far-apart regions.
 
-Trong Python, mỗi ký tự trong list là một tham chiếu tới đối tượng chuỗi; vì vậy bộ nhớ thực tế lớn hơn nhiều so với một mảng byte hoặc mảng code unit trong editor viết bằng ngôn ngữ hệ thống. Code ở bài này ưu tiên làm rõ thuật toán, không phải layout tiết kiệm bộ nhớ nhất.
+In Python, each character in a list is a reference to a string object; thus actual memory is much larger than a byte array or code-unit array in an editor written in a systems language. Code in this lesson prioritizes algorithmic clarity over the most memory-compact layout.
 
-## 17. Unicode: “một ký tự” có thể có nhiều cách đếm
+## 17. Unicode: “one character” can be counted in multiple ways
 
-Văn bản hiện đại không chỉ gồm ASCII. Cần xác định đơn vị mà gap buffer dịch chuyển:
+Modern text is not just ASCII. We must determine the unit that the gap buffer shifts:
 
-- **Byte:** đơn vị lưu trữ UTF-8; một ký tự có thể chiếm nhiều byte.
-- **Code unit:** ví dụ UTF-16 dùng một hoặc hai code unit cho một code point.
-- **Unicode code point:** một giá trị mã Unicode.
-- **Grapheme cluster:** đơn vị gần với ký tự mà người dùng nhìn thấy; có thể gồm nhiều code point.
+- **Byte:** UTF-8 storage unit; one character can take multiple bytes.
+- **Code unit:** e.g., UTF-16 uses one or two code units per code point.
+- **Unicode code point:** a Unicode scalar/code value.
+- **Grapheme cluster:** the unit closest to a user-perceived character; may consist of multiple code points.
 
-Ví dụ một chữ có dấu có thể được biểu diễn bằng một code point dựng sẵn hoặc bằng chữ cái cộng dấu kết hợp. Emoji gia đình có thể gồm nhiều code point nối bằng Zero Width Joiner. Nếu con trỏ di chuyển theo grapheme cluster nhưng gap buffer chỉ đếm byte, cần một lớp ánh xạ chỉ số để không đặt con trỏ vào giữa một chuỗi mã hóa.
+For example, an accented letter can be represented by a precomposed code point or by a base letter plus combining mark. A family emoji can consist of multiple code points joined by Zero Width Joiners. If the cursor moves by grapheme cluster while the gap buffer counts bytes, an index mapping layer is needed so the cursor is never placed in the middle of an encoded sequence.
 
-Code Python ở bài này lặp qua chuỗi theo code point. Nó không tự gom các grapheme cluster. Một editor hướng người dùng cần tích hợp thư viện/thuật toán phân đoạn grapheme để thao tác xóa lùi, di chuyển trái/phải theo ký tự hiển thị đúng kỳ vọng.
+The Python code in this lesson iterates over strings by code point. It does not group grapheme clusters automatically. A user-facing editor needs to integrate a grapheme segmentation library/algorithm so backspace and left/right cursor movement behave as expected for visible characters.
 
-## 18. Metadata dòng và chỉ mục văn bản
+## 18. Line metadata and text indexing
 
-Gap buffer lưu nội dung ký tự nhưng không tự động trả lời nhanh mọi câu hỏi về cấu trúc văn bản, chẳng hạn:
+A gap buffer stores character content, but does not automatically answer every structural question about the text quickly, such as:
 
-- Vị trí byte hoặc code point của đầu dòng thứ `k`.
-- Dòng hiện tại dài bao nhiêu.
-- Vị trí ký tự thứ `p` trong dòng nào.
-- Tổng số ký tự hoặc số dòng trong một đoạn lớn.
+- Byte or code-point position of the start of line `k`.
+- How long the current line is.
+- Which line contains character position `p`.
+- Total characters or lines in a large segment.
 
-Một editor có thể duy trì thêm metadata:
+An editor can maintain additional metadata:
 
-- Mảng các vị trí xuống dòng.
-- Chỉ mục line-start để chuyển từ số dòng sang offset.
-- Bộ đếm số ký tự/dòng cho các vùng.
+- An array of newline positions.
+- A line-start index to convert from line number to offset.
+- Character/line counters for regions.
 
-Nếu chỉ dùng một mảng line-start, chèn hoặc xóa newline có thể làm nhiều offset phía sau cần cập nhật. Khi tài liệu lớn và chỉnh sửa phân tán, có thể lưu các đoạn văn bản trong **rope** hoặc một cây chuỗi tăng cường. Mỗi node cây có thể lưu tổng số ký tự và số dòng trong subtree; các metadata này được cập nhật sau split, merge hoặc rotation để hỗ trợ truy cập theo offset/dòng.
+If using just a line-start array, inserting or deleting a newline can require updating many subsequent offsets. When a document is large and edits are scattered, text segments can be stored in a **rope** or an augmented string tree. Each tree node can store the total number of characters and lines in its subtree; this metadata is updated after split, merge, or rotation to support offset/line access.
 
-Đây là mối liên hệ với cây tăng cường: cây lưu chuỗi có thể bổ sung thông tin subtree để trả lời truy vấn theo vị trí. Gap buffer vẫn hữu ích cho vùng đang chỉnh sửa cục bộ, nhưng không thay thế mọi chỉ mục cấu trúc văn bản.
+This is the connection to augmented trees: a tree storing strings can add subtree information to answer positional queries. A gap buffer remains useful for locally edited regions, though it does not replace all text-structure indices.
 
-## 19. So sánh gap buffer với các cấu trúc chuỗi khác
+## 19. Comparing gap buffers with other string structures
 
-| Cấu trúc | Chèn/xóa gần vị trí hiện tại | Chỉnh sửa tại vị trí xa | Bộ nhớ và đặc điểm |
+| Structure | Insert/delete near current position | Edits at distant positions | Memory and characteristics |
 |---|---:|---:|---|
-| Mảng động | Có thể `O(n)` do dịch phần đuôi | `O(n)` trong trường hợp xấu | Liên tục, truy cập chỉ số `O(1)` |
-| Gap buffer | `O(1)` tại gap nếu đủ chỗ | `O(d)` để chuyển gap | Một mảng liên tục, cần vùng trống |
-| Linked list | `O(1)` nếu đã có node/vị trí | `O(n)` để tìm vị trí | Nhiều node và pointer, truy cập chỉ số chậm |
-| Piece table | Thêm nội dung thường chỉ cần append vào add buffer và cập nhật descriptor | Phụ thuộc cấu trúc quản lý pieces | Giữ buffer gốc, buffer thêm và danh sách đoạn tham chiếu |
-| Rope | Thường `O(log n)` để split/concat hoặc chỉnh sửa theo vị trí | `O(log n)` với cây cân bằng | Cây các chunk, có metadata độ dài |
-| Cây chuỗi tăng cường | Thường `O(log n)` theo chiều cao cây | `O(log n)` cho truy vấn/chỉnh sửa theo offset nếu được hỗ trợ | Metadata subtree như ký tự, byte hoặc số dòng |
+| Dynamic array | Can be `O(n)` due to tail shifting | `O(n)` in worst case | Contiguous, `O(1)` index access |
+| Gap buffer | `O(1)` at gap if space suffices | `O(d)` to move gap | One contiguous array, needs empty region |
+| Linked list | `O(1)` if node/position already known | `O(n)` to locate position | Many nodes and pointers, slow index access |
+| Piece table | Adding content usually only appends to add buffer and updates descriptors | Depends on piece-management structure | Keeps original buffer, add buffer, and reference segment list |
+| Rope | Usually `O(log n)` to split/concat or edit by position | `O(log n)` with balanced tree | Tree of chunks with length metadata |
+| Augmented string tree | Usually `O(log n)` in tree height | `O(log n)` for offset queries/edits if supported | Subtree metadata such as characters, bytes, or line counts |
 
-Các con số phụ thuộc chi tiết triển khai. Piece table dùng danh sách descriptor đơn giản có thể tốn `O(p)` để tìm/sửa descriptor thứ `p`; khi dùng cây cân bằng trên pieces, thao tác theo vị trí có thể nhanh hơn. Rope cũng có thể dùng nhiều biến thể cây và kích thước chunk khác nhau.
+Exact figures depend on implementation details. A piece table using a simple descriptor list can take `O(p)` to find/edit the `p`-th descriptor; when using a balanced tree over pieces, positional operations can be faster. Ropes can also use various tree variants and chunk sizes.
 
-## 20. Khi nào gap buffer phù hợp?
+## 20. When is a gap buffer suitable?
 
-Gap buffer phù hợp khi:
+A gap buffer is suitable when:
 
-- Người dùng chủ yếu gõ và xóa quanh một con trỏ đang hoạt động.
-- Văn bản vừa hoặc lớn nhưng mô hình chỉnh sửa mang tính cục bộ.
-- Cần cấu trúc tương đối đơn giản, dễ hiểu và truy cập tuần tự nhanh.
-- Muốn hạn chế việc dịch phần đuôi sau mỗi ký tự được gõ.
+- The user mainly types and deletes around one active cursor.
+- The text is medium or large, yet the editing pattern is local.
+- A relatively simple, understandable structure with fast sequential access is desired.
+- You want to avoid shifting the tail after every typed character.
 
-Gap buffer kém phù hợp hơn khi:
+A gap buffer is less suitable when:
 
-- Nhiều con trỏ chỉnh sửa ở các vùng xa nhau và thay phiên hoạt động.
-- Tài liệu rất lớn với chỉnh sửa phân tán liên tục.
-- Cần split/concat nhiều đoạn văn bản độc lập.
-- Cần truy vấn theo dòng/offset trên cây chỉ mục cân bằng.
+- Multiple cursors edit far-apart regions alternately.
+- The document is very large with continuous scattered edits.
+- Many independent text segments need to be split/concatenated.
+- Line/offset queries over a balanced index tree are needed.
 
-Trong các trường hợp đó, piece table, rope hoặc cây chuỗi tăng cường có thể phù hợp hơn. Một editor cũng có thể kết hợp: dùng gap buffer cho vùng đang nhập và cấu trúc đoạn/cây cho phần còn lại.
+In those cases, a piece table, rope, or augmented string tree may fit better. An editor can also combine approaches: use a gap buffer for the active typing region and a segment/tree structure for the rest.
 
-## 21. Các biến thể và tối ưu
+## 21. Variants and optimizations
 
-Một số hướng mở rộng:
+Several extension directions:
 
-1. **Gap lớn hơn ở vùng chỉnh sửa:** khi di chuyển con trỏ, có thể cấp gap đủ rộng cho một lượng gõ dự kiến.
-2. **Tăng dung lượng hình học:** giảm số lần cấp phát và sao chép.
-3. **Di chuyển theo khối:** dùng phép copy/move vùng nhớ thay vì vòng lặp từng ký tự, khi môi trường cho phép và hai vùng không gây ghi đè sai.
-4. **Gap theo dòng hoặc nhiều gap:** có thể giảm chi phí khi chỉnh sửa phân tán nhưng làm quản lý phức tạp hơn.
-5. **Kết hợp piece table:** dùng gap buffer cho đoạn đang hoạt động, còn nội dung cũ được giữ trong các buffer bất biến.
-6. **Metadata phụ:** duy trì thông tin newline hoặc encoding để chuyển đổi offset nhanh hơn.
+1. **Larger gap in edited region:** when moving the cursor, allocate a gap wide enough for expected typing.
+2. **Geometric capacity growth:** reduce allocations and copies.
+3. **Block moves:** use memory block copy/move instead of character-by-character loops when the environment allows and overlapping regions do not corrupt writes.
+4. **Per-line gaps or multiple gaps:** can reduce cost for scattered edits at the price of more complex management.
+5. **Combining with piece table:** use a gap buffer for the active segment while keeping old content in immutable buffers.
+6. **Auxiliary metadata:** maintain newline or encoding info for faster offset conversion.
 
-Tối ưu theo khối cần đặc biệt cẩn thận khi vùng nguồn và đích chồng lấn. Cần dùng thao tác tương đương `memmove`, không phải copy thông thường giả định hai vùng tách rời.
+Block optimizations require special care when source and destination regions overlap. You must use an operation equivalent to `memmove`, not a naive copy assuming disjoint regions.
 
-## 22. Những lỗi thường gặp
+## 22. Common mistakes
 
-| Lỗi | Hậu quả | Cách đúng |
+| Mistake | Consequence | Correct approach |
 |---|---|---|
-| Xem gap là nội dung văn bản | Chuỗi xuất ra chứa ký tự rác | Ghép prefix và suffix, bỏ qua vùng gap |
-| Chỉ tăng `gap_start` khi di chuyển gap trái | Thứ tự ký tự bị đảo hoặc mất | Dịch cả `gap_start`, `gap_end` và ký tự tương ứng |
-| Di chuyển gap phải nhưng không chép ký tự suffix | Mất ký tự đầu phần phải | Chép `buffer[gap_end]` vào `buffer[gap_start]` trước khi tăng biên |
-| Chèn khi gap không đủ chỗ | Ghi vượt dung lượng | Gọi ensure/grow trước khi ghi |
-| Tăng dung lượng nhưng đặt suffix sai vị trí | Văn bản logic đổi thứ tự | Giữ prefix ở đầu, suffix căn về cuối |
-| Xóa mà không mở rộng gap đúng phía | Xóa nhầm ký tự hoặc để ký tự cũ xuất hiện | Backspace mở rộng trái; delete-forward mở rộng phải |
-| Nhầm chỉ số logic với chỉ số vật lý | Đọc sai vị trí sau gap | Dùng phép ánh xạ qua hai vùng |
-| Giả định mọi thao tác chèn đều `O(1)` | Đánh giá thấp chi phí di chuyển gap/grow | Tính `O(d)` và chi phí cấp phát |
-| Không xử lý gap rộng bằng 0 | Di chuyển hoặc chèn có thể lỗi | Di chuyển biên logic và tạo gap trước khi insert |
-| Coi code point là ký tự hiển thị | Xóa dấu kết hợp hoặc emoji không đúng | Xử lý grapheme cluster ở tầng editor |
-| Không cập nhật chỉ mục dòng | Offset dòng sau newline bị sai | Cập nhật metadata hoặc dùng chỉ mục cây |
-| Giả định gap buffer tốt cho chỉnh sửa phân tán | Di chuyển gap qua lại tốn nhiều thời gian | Cân nhắc rope/piece table/cây chuỗi |
+| Treating gap as text content | Output string contains garbage characters | Concatenate prefix and suffix, skipping the gap |
+| Incrementing only `gap_start` when moving gap left | Character order reverses or data is lost | Shift `gap_start`, `gap_end`, and corresponding characters |
+| Moving gap right without copying suffix character | Loses first character of right part | Copy `buffer[gap_end]` to `buffer[gap_start]` before incrementing bounds |
+| Inserting when gap lacks space | Writes past capacity | Call ensure/grow before writing |
+| Growing capacity while placing suffix wrongly | Logical text changes order | Keep prefix at start, align suffix to end |
+| Deleting without widening gap on the right side | Deletes wrong character or leaves stale characters visible | Backspace widens left; delete-forward widens right |
+| Confusing logical index with physical index | Reads wrong slot after gap | Map indices across the two regions |
+| Assuming every insert is `O(1)` | Underestimates gap move/grow costs | Account for `O(d)` and allocation cost |
+| Not handling zero-width gap | Moving or inserting can fail | Move logical bounds and create gap before insert |
+| Treating code points as visible characters | Incorrectly deletes combining marks or emoji | Handle grapheme clusters at the editor layer |
+| Not updating line index | Line offsets after newlines become wrong | Update metadata or use a tree index |
+| Assuming gap buffers excel at scattered edits | Moving the gap back and forth wastes time | Consider rope/piece table/string tree |
 
-## 23. Bài tập vận dụng
+## 23. Applied exercises
 
-**Bài 1 — Biểu diễn.** Văn bản `"ABCDE"` có gap sau hai ký tự. Hãy mô tả `gap_start`, `gap_end` và hai phần trái/phải.
+**Exercise 1 — Representation.** The text `"ABCDE"` has a gap after two characters. Describe `gap_start`, `gap_end`, and the left/right parts.
 
-**Gợi ý:** Phần trái là `"AB"`, phần phải là `"CDE"`; độ rộng gap phụ thuộc capacity còn lại.
+**Hint:** Left part is `"AB"`, right part is `"CDE"`; gap width depends on remaining capacity.
 
-**Bài 2 — Bất biến.** Vì sao độ dài logic bằng `gap_start + capacity - gap_end`?
+**Exercise 2 — Invariant.** Why does logical length equal `gap_start + capacity - gap_end`?
 
-**Gợi ý:** Đó là số ô đang dùng ở phần trái cộng số ô đang dùng ở phần phải.
+**Hint:** It is the number of used slots in the left part plus the number of used slots in the right part.
 
-**Bài 3 — Di chuyển trái.** Khi gap ở sau `"ABC"` và di chuyển trái một vị trí, ký tự nào được chuyển sang phía phải?
+**Exercise 3 — Moving left.** When the gap is after `"ABC"` and moves left by one position, which character moves to the right side?
 
-**Gợi ý:** `"C"` trở thành ký tự đầu của phần phải.
+**Hint:** `"C"` becomes the first character of the right part.
 
-**Bài 4 — Di chuyển phải.** Khi gap ở trước `"CDE"` và di chuyển phải hai vị trí, ký tự nào được đưa sang trái?
+**Exercise 4 — Moving right.** When the gap is before `"CDE"` and moves right by two positions, which characters move to the left?
 
-**Gợi ý:** `"C"` rồi `"D"`.
+**Hint:** `"C"` then `"D"`.
 
-**Bài 5 — Insert.** Gap nằm ngay tại vị trí `p` và còn đủ chỗ. Chèn `k` ký tự tốn bao nhiêu?
+**Exercise 5 — Insert.** The gap is already at position `p` with sufficient room. How much does inserting `k` characters cost?
 
-**Gợi ý:** `O(k)` để ghi chuỗi; một ký tự là `O(1)`.
+**Hint:** `O(k)` to write the string; one character is `O(1)`.
 
-**Bài 6 — Backspace.** Vì sao backspace có thể chỉ cần giảm `gap_start`?
+**Exercise 6 — Backspace.** Why can backspace simply decrement `gap_start`?
 
-**Gợi ý:** Ký tự cuối phần trái bị đưa vào gap nên không còn thuộc chuỗi logic.
+**Hint:** The last character of the left part is absorbed into the gap and no longer belongs to the logical string.
 
-**Bài 7 — Delete range.** Muốn xóa `[l,r)`, vì sao phải di chuyển gap tới `l` trước?
+**Exercise 7 — Delete range.** To delete `[l,r)`, why must the gap move to `l` first?
 
-**Gợi ý:** Khi gap ở `l`, đoạn cần xóa bắt đầu ngay tại đầu phần phải; chỉ cần mở rộng `gap_end`.
+**Hint:** When the gap is at `l`, the range to delete starts immediately at the beginning of the right part; we only need to expand `gap_end`.
 
-**Bài 8 — Grow.** Vì sao phần phải thường được chép về cuối buffer mới khi tăng capacity?
+**Exercise 8 — Grow.** Why is the right part typically copied to the end of the new buffer when growing capacity?
 
-**Gợi ý:** Để tạo một gap lớn hơn ở giữa mà vẫn giữ nguyên thứ tự prefix/suffix.
+**Hint:** To create a larger gap in the middle while preserving prefix/suffix order.
 
-**Bài 9 — Complexity.** Di chuyển con trỏ từ đầu tới cuối văn bản dài `n` có thể tốn bao nhiêu?
+**Exercise 9 — Complexity.** How much can moving the cursor from the start to the end of a text of length `n` cost?
 
-**Gợi ý:** `O(n)` vì gap đi qua từng ký tự.
+**Hint:** `O(n)` because the gap steps across every character.
 
-**Bài 10 — Unicode.** Vì sao một code point chưa chắc tương ứng một ký tự mà người dùng nhìn thấy?
+**Exercise 10 — Unicode.** Why does a code point not necessarily correspond to a user-visible character?
 
-**Gợi ý:** Dấu kết hợp và emoji ghép có thể gồm nhiều code point tạo thành một grapheme cluster.
+**Hint:** Combining marks and compound emoji can consist of multiple code points forming one grapheme cluster.
 
-**Bài 11 — Chọn cấu trúc.** Ứng dụng thường xuyên sửa nhiều vị trí xa nhau trong một tài liệu lớn nên cân nhắc gì?
+**Exercise 11 — Choosing a structure.** What should an application that frequently edits many distant positions in a large document consider?
 
-**Gợi ý:** Piece table, rope hoặc cây chuỗi tăng cường thay cho một gap duy nhất.
+**Hint:** A piece table, rope, or augmented string tree instead of a single gap.
 
-**Bài 12 — Kiểm thử.** Hãy so sánh `to_string()` sau chuỗi thao tác insert, move, backspace, delete-forward với một chuỗi Python làm oracle.
+**Exercise 12 — Testing.** Compare `to_string()` after a sequence of insert, move, backspace, and delete-forward operations against a Python string oracle.
 
-**Gợi ý:** Sau mỗi thao tác, kiểm tra cả văn bản logic lẫn `check_invariants()`.
+**Hint:** After each operation, check both the logical text and `check_invariants()`.
 
-## 24. Checklist khi triển khai gap buffer
+## 24. Checklist when implementing a gap buffer
 
-Trước khi đưa gap buffer vào sử dụng, hãy kiểm tra:
+Before putting a gap buffer into use, check:
 
-1. **Representation:** buffer có hai vùng nội dung và một vùng gap?
-2. **Indices:** `gap_start` và `gap_end` có luôn nằm trong capacity?
-3. **Cursor:** vị trí con trỏ logic có bằng `gap_start`?
-4. **Logical text:** xuất nội dung có bỏ qua vùng gap?
-5. **Move left:** ký tự cuối prefix có được chuyển đúng sang suffix?
-6. **Move right:** ký tự đầu suffix có được chuyển đúng sang prefix?
-7. **Insert:** gap có đủ chỗ trước khi ghi?
-8. **Delete:** backspace và delete-forward có mở rộng đúng phía?
-9. **Delete range:** gap có được chuyển tới đầu đoạn trước khi xóa?
-10. **Resize:** prefix/suffix có giữ nguyên thứ tự khi cấp phát lại?
-11. **Empty gap:** có xử lý trường hợp gap rộng bằng `0`?
-12. **Complexity:** có tính chi phí di chuyển gap và tăng capacity?
-13. **Unicode:** đơn vị chỉ số là byte, code unit, code point hay grapheme?
-14. **Metadata:** chỉ mục newline/offset có được cập nhật?
-15. **Workload:** chỉnh sửa có chủ yếu tập trung quanh một vị trí?
-16. **Alternative:** nếu chỉnh sửa phân tán, đã cân nhắc rope hoặc piece table?
+1. **Representation:** does the buffer have two content regions and one gap region?
+2. **Indices:** do `gap_start` and `gap_end` always stay within capacity?
+3. **Cursor:** does the logical cursor position equal `gap_start`?
+4. **Logical text:** does outputting content skip the gap region?
+5. **Move left:** is the last character of prefix moved cleanly to suffix?
+6. **Move right:** is the first character of suffix moved cleanly to prefix?
+7. **Insert:** does the gap have enough room before writing?
+8. **Delete:** do backspace and delete-forward widen the right side?
+9. **Delete range:** is the gap moved to the start of the range before deletion?
+10. **Resize:** do prefix/suffix preserve order on reallocation?
+11. **Empty gap:** is the zero-width gap case handled?
+12. **Complexity:** are gap-move and capacity-growth costs accounted for?
+13. **Unicode:** is the index unit byte, code unit, code point, or grapheme?
+14. **Metadata:** are newline/offset indices updated?
+15. **Workload:** are edits mainly clustered around one position?
+16. **Alternative:** if edits are scattered, have you considered a rope or piece table?
 
-## 25. Tổng kết
+## 25. Summary
 
-**Gap buffer lưu văn bản trong một mảng có vùng trống đặt ngay tại vị trí con trỏ.** Văn bản logic là phần trước gap nối với phần sau gap. Chèn dùng các ô trống ở đầu gap; backspace và delete-forward mở rộng gap về trái hoặc phải. Khi con trỏ di chuyển, các ký tự được chuyển qua gap để giữ nguyên thứ tự văn bản.
+**A gap buffer stores text in an array with an empty region placed right at the cursor position.** Logical text is the part before the gap concatenated with the part after the gap. Insertion uses empty slots at the start of the gap; backspace and delete-forward expand the gap left or right. When the cursor moves, characters are shifted across the gap to preserve text order.
 
-Với gap đã nằm đúng vị trí, chèn hoặc xóa cục bộ tốn `O(1)` cho một ký tự; chèn/xóa `k` ký tự tốn `O(k)`. Di chuyển gap khoảng cách `d` tốn `O(d)`, còn tăng dung lượng tốn `O(n)` nhưng có thể phân bổ khấu hao bằng chiến lược tăng hình học. Vì vậy gap buffer phù hợp với chỉnh sửa tập trung quanh một con trỏ và có locality tốt.
+With the gap already in position, local insertion or deletion costs `O(1)` for a single character; inserting/deleting `k` characters costs `O(k)`. Moving the gap by distance `d` costs `O(d)`, while growing capacity costs `O(n)` but can be amortized using a geometric growth strategy. Thus, gap buffers suit edits focused around a single cursor and offer good locality.
 
-Một gap duy nhất không tối ưu cho nhiều chỉnh sửa phân tán. Khi cần truy vấn hoặc chỉnh sửa theo offset/dòng trên tài liệu lớn, piece table, rope hoặc cây chuỗi tăng cường với metadata subtree có thể phù hợp hơn. Cần xác định rõ đơn vị ký tự Unicode và cách duy trì chỉ mục dòng để gap buffer hoạt động đúng trong một trình soạn thảo thực tế.
+A single gap is not optimal for many scattered edits. When offset/line queries or edits over large documents are required, a piece table, rope, or augmented string tree with subtree metadata may fit better. Clearly define the Unicode character unit and how line indices are maintained for a gap buffer to work properly in a real editor.

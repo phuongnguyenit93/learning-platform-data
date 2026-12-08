@@ -1,38 +1,38 @@
-# Sử dụng RAM role, STS và tự làm mới credential
+# Using RAM Roles, STS, and Automatic Credential Refresh
 
-## 1. Bài toán: Java gọi Alibaba Cloud OpenAPI mà không giữ AccessKey dài hạn
+## 1. The Problem: Calling Alibaba Cloud OpenAPI from Java Without Keeping Long-Term AccessKeys
 
-Ứng dụng **Spring Boot** của một nền tảng thương mại điện tử chạy trên **Elastic Compute Service (ECS)** hoặc **Container Service for Kubernetes (ACK)**. Ứng dụng cần gọi **Alibaba Cloud OpenAPI** để xem thông tin ECS, truy cập **Object Storage Service (OSS)**, đọc/ghi cấu hình và vận hành một số tài nguyên trong phạm vi được cấp phép.
+An e-commerce platform's **Spring Boot** application runs on **Elastic Compute Service (ECS)** or **Container Service for Kubernetes (ACK)**. The application needs to call **Alibaba Cloud OpenAPI** to inspect ECS info, access **Object Storage Service (OSS)**, read/write configurations, and operate resources within permitted scopes.
 
-Cách làm cũ là chép `AccessKeyId` và `AccessKeySecret` vào `application.yml`, environment variables hoặc Docker image rồi tạo client bằng hai chuỗi đó. Cách này có nhiều vấn đề:
+The legacy approach copies `AccessKeyId` and `AccessKeySecret` into `application.yml`, environment variables, or Docker images and creates clients from those two strings. That creates many issues:
 
-- AccessKey tồn tại lâu, có thể bị lộ qua Git, SLS logs, CI artifact, container inspect, crash dump.
-- Đổi khóa đòi cập nhật bí mật và có thể phải restart nhiều pods.
-- Nếu dùng AccessKey của root account, phạm vi thiệt hại khi lộ có thể rất lớn.
-- Một ứng dụng nhiều pods dễ dùng chung quyền RAM user quá rộng.
-- Chép một STS token vào app có vẻ an toàn hơn, nhưng token sẽ **hết hạn**, và SDK không thể tự xin token mới nếu chỉ nhận ba giá trị tĩnh.
+- AccessKeys persist long-term and can leak via Git, SLS logs, CI artifacts, container inspection, or crash dumps.
+- Key rotation requires updating secrets and often restarting multiple pods.
+- Using a root account AccessKey makes the blast radius of a leak massive.
+- Multi-pod apps easily end up sharing an overly broad RAM user privilege set.
+- Copying an STS token into an app looks safer, yet the token will **expire**, and the SDK cannot obtain a new token if given only three static values.
 
-Giải pháp trên Alibaba Cloud là dùng **RAM role** không mang AccessKey dài hạn; môi trường tin cậy lấy **temporary credentials** từ **Security Token Service (STS)** và **Alibaba Cloud Credentials for Java** cung cấp provider quản lý cache, làm mới khi cần.
+The Alibaba Cloud solution uses **RAM roles** holding no long-term AccessKeys; trusted environments fetch **temporary credentials** from **Security Token Service (STS)**, and **Alibaba Cloud Credentials for Java** supplies providers managing caching and refresh as needed.
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, người học tìm hiểu xây dựng và vận hành ứng dụng trên Alibaba Cloud từ tài khoản, phân quyền RAM, VPC, ECS, OSS, RDS tới container, serverless và tích hợp sự kiện, đồng thời chú trọng bảo mật, mở rộng, giám sát và kiểm soát chi phí. Bài thuộc chương **SDK và OpenAPI cho Java**, chủ đề trực tiếp là **Sử dụng RAM role, STS và tự làm mới credential**.
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners explore building and operating Alibaba Cloud apps spanning accounts, RAM permissions, VPC, ECS, OSS, RDS, containers, serverless, and event integration, emphasizing security, scalability, monitoring, and cost control. This lesson sits in the **Java SDK and OpenAPI** chapter, focusing directly on **Using RAM roles, STS, and automatic credential refresh**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Người học có thể:
+Learners can:
 
-1. Phân biệt **RAM user**, **RAM role**, **trust policy**, **permission policy**, **STS session** và **credential provider**.
-2. Phân biệt **credential tĩnh**, **temporary credential**, **nguồn tự tái cấp** và **cache tự làm mới**.
-3. Thiết kế xác thực cho **ECS instance role**, **ACK RRSA/OIDC**, **Function Compute role**, **developer SSO** và **cross-account AssumeRole**.
-4. Cấu hình **Alibaba Cloud Credentials for Java** cùng **OpenAPI Java SDK V2.0**, không hardcode khóa.
-5. Kiểm soát **default credential provider chain**, tránh một AccessKey cũ được ưu tiên hơn RRSA/ECS role.
-6. Bảo vệ **ECS IMDSv2**, ServiceAccount OIDC token và RAM trust policies.
-7. Hiểu cache/renew khi token hết hạn; xử lý STS/metadata outages, permission denials, clock skew và retry.
-8. Kiểm thử một Java service qua vòng đời credential và tổ chức observability/incident response.
-9. Ước tính quota/chi phí và thực hành least privilege, lab ECS/ACK có cleanup.
+1. Distinguish **RAM user**, **RAM role**, **trust policy**, **permission policy**, **STS session**, and **credential provider**.
+2. Distinguish **static credentials**, **temporary credentials**, **auto-reissuing sources**, and **auto-refreshing caches**.
+3. Design authentication for **ECS instance roles**, **ACK RRSA/OIDC**, **Function Compute roles**, **developer SSO**, and **cross-account AssumeRole**.
+4. Configure **Alibaba Cloud Credentials for Java** alongside **OpenAPI Java SDK V2.0** without hardcoding keys.
+5. Control the **default credential provider chain**, preventing an old AccessKey from outranking RRSA/ECS roles.
+6. Harden **ECS IMDSv2**, ServiceAccount OIDC tokens, and RAM trust policies.
+7. Understand caching/renewal on token expiry; handle STS/metadata outages, permission denials, clock skew, and retries safely.
+8. Test a Java service across credential lifecycles and organize observability/incident response.
+9. Estimate quotas/costs and practice least privilege with cleaned-up ECS/ACK labs.
 
-> **Phạm vi:** Nội dung bám tài liệu **Alibaba Cloud Credentials for Java / OpenAPI SDK V2.0**, RAM/STS/ECS/ACK được cập nhật năm **2026**, đối chiếu ngày **29/11/2026**. SDK Java V1.0, SDK OSS chuyên biệt hoặc custom SDK có provider/API khác nhau. Các chuỗi ARN, bucket, namespace, role và endpoint là **ví dụ**, không phải credentials thật.
+> **Scope:** Content aligns with **Alibaba Cloud Credentials for Java / OpenAPI SDK V2.0**, RAM/STS/ECS/ACK documentation updated in **2026**, verified as of **29/11/2026**. Java SDK V1.0, dedicated OSS SDKs, or custom SDKs use different providers/APIs. All ARN, bucket, namespace, role, and endpoint strings are **examples**, not real credentials.
 
-## 2. Sơ đồ IAM: runtime identity, STS và OpenAPI
+## 2. IAM Diagram: Runtime Identity, STS, and OpenAPI
 
 ```mermaid
 flowchart LR
@@ -47,27 +47,27 @@ flowchart LR
     CACHE -->|"Signed requests"| OPEN
 ```
 
-Sơ đồ gộp ba luồng để dễ đọc. Với **ECS instance role**, ECS metadata cung cấp **STS credential do dịch vụ quản lý**, app không tự phải gọi AssumeRole. Với **ACK RRSA**, service account token OIDC đổi thành STS credential qua **AssumeRoleWithOIDC**. Với **developer/user-to-role**, principal đã xác thực gọi **AssumeRole**.
+The diagram merges three flows for clarity. For **ECS instance roles**, ECS metadata supplies **service-managed STS credentials**, so the app does not call `AssumeRole` itself. For **ACK RRSA**, the ServiceAccount OIDC token is exchanged for STS credentials via **`AssumeRoleWithOIDC`**. For **developer/user-to-role**, an authenticated principal calls **`AssumeRole`**.
 
-### 2.1. Bảng thuật ngữ
+### 2.1. Glossary
 
-| Thuật ngữ | Bản chất | Có AK dài hạn? |
+| Term | Nature | Has Long-Term AK? |
 |---|---|---|
-**Alibaba Cloud account** | Root identity, sở hữu tài nguyên | Có thể có root AccessKey, **không nên dùng** |
-**RAM user** | Identity người/ứng dụng, được attach policies | Có thể tạo AccessKey dài hạn |
-**RAM role** | Identity với trust policy và permissions, được assume | **Không** |
-**Trust policy** | Ai được **assume role** | Không phải quyền đọc/ghi OSS |
-**Identity/access policy** | RAM identity được làm API action nào trên resource nào | Không phải danh sách users trong role |
-**STS session credentials** | AK ID, AK secret, security token tạm thời | Hết hạn |
-**Credential provider** | Chiến lược tìm/cache/làm mới credentials | Tùy provider |
-**Default chain** | Thứ tự tìm providers khi không cấu hình tường minh | Có nguy cơ lấy nhầm identity |
-**Product OpenAPI Client** | Dùng credential để ký/gửi API requests | Nhận provider hoặc snapshot tùy SDK |
+| **Alibaba Cloud account** | Root identity, owns resources | Can have root AccessKey, **never use** |
+| **RAM user** | Human/app identity with attached policies | Can create long-term AccessKeys |
+| **RAM role** | Assumed identity with trust policy and permissions | **No** |
+| **Trust policy** | *Who* may **assume the role** | Not OSS read/write permission |
+| **Identity/access policy** | Which API actions a RAM identity can invoke on which resources | Not a list of users in a role |
+| **STS session credentials** | Temporary AK ID, AK secret, security token | Expires |
+| **Credential provider** | Strategy to locate/cache/refresh credentials | Provider-dependent |
+| **Default chain** | Lookup order when no explicit provider is configured | Risks picking the wrong identity |
+| **Product OpenAPI Client** | Uses credentials to sign/send API requests | Takes provider or snapshot per SDK |
 
-### 2.2. RAM role không phải RAM user group
+### 2.2. A RAM Role Is Not a RAM User Group
 
-Role không có danh sách “members”. Một trusted principal **assume role** và được cấp một **session**. Role có thể được nhiều principals assume độc lập theo trust policy; mỗi session có name/expiration riêng.
+A role has no list of "members." A trusted principal **assumes the role** and receives a **session**. Multiple principals can assume a role independently per its trust policy; each session gets its own name and expiration.
 
-### 2.3. “STS token” thực tế gồm **ba trường credential** và expiry
+### 2.3. An "STS Token" Actually Consists of **Three Credential Fields** Plus Expiry
 
 ```json
 {
@@ -78,49 +78,49 @@ Role không có danh sách “members”. Một trusted principal **assume role*
 }
 ```
 
-Để ký OpenAPI requests bằng STS, cần **đúng một bộ** AK ID/AK secret/security token từ cùng một lần phát hành. `SecurityToken` không phải **OAuth access token**, **OIDC JWT**, hay **IMDSv2 metadata access token**. Không ghép token của session A với AK ID của session B.
+Signing OpenAPI requests with STS requires **one matching set** of AK ID/AK secret/security token from the same issuance. `SecurityToken` is not an **OAuth access token**, **OIDC JWT**, or **IMDSv2 metadata access token**. Never mix a token from session A with an AK ID from session B.
 
-### 2.4. Làm mới không tức khắc vô hiệu hóa credential cũ
+### 2.4. Refresh Does Not Immediately Invalidate Old Credentials
 
-Khi STS cấp session B, session A có thể **vẫn có hiệu lực** đến expiration hoặc bị thu hồi. Vì vậy tự refresh giảm phụ thuộc khóa dài hạn nhưng không thay thế quyền hẹp, điều tra lộ token và cơ chế revoke.
+When STS issues session B, session A may **remain valid** until expiration or revocation. Auto-refresh therefore reduces reliance on long-lived keys but never replaces narrow permissions, leak investigations, or revocation procedures.
 
-## 3. Chọn credential source theo nơi Java service chạy
+## 3. Choosing a Credential Source by Where the Java Service Runs
 
-| Nơi chạy | Ưu tiên | Nguồn nhận STS | Cơ chế làm mới |
+| Runtime Location | Preferred | STS Source | Refresh Mechanism |
 |---|---|---|---|
-**ECS instance** | Instance RAM role + IMDSv2 | ECS metadata | `ecs_ram_role` provider |
-**ACK Pod** | **RRSA** per ServiceAccount | OIDC file → `AssumeRoleWithOIDC` | `oidc_role_arn` provider |
-**Function Compute** | Function-associated RAM role | Credentials runtime/provider của FC | Theo FC/SDK docs |
-**Developer laptop** | CloudSSO/role-based SSO | Sign-in/assume role | CLI/profile refresh hoặc re-auth |
-**On-prem/third-party compute** | Federation hoặc secure token broker | Identity → STS | OIDC/credential URI provider |
-**Multi-account access** | Role chaining | Source workload role → target `AssumeRole` | Chainable provider |
-**Legacy chưa có workload identity** | RAM user AK tối thiểu, secret manager | Static AK | Manual rotation, có sunset |
+| **ECS instance** | Instance RAM role + IMDSv2 | ECS metadata | `ecs_ram_role` provider |
+| **ACK Pod** | Per-ServiceAccount **RRSA** | OIDC file → `AssumeRoleWithOIDC` | `oidc_role_arn` provider |
+| **Function Compute** | Function-associated RAM role | FC runtime/provider credentials | Per FC/SDK docs |
+| **Developer laptop** | CloudSSO/role-based SSO | Sign-in/assume role | CLI/profile refresh or re-auth |
+| **On-prem/third-party compute** | Federation or secure token broker | Identity → STS | OIDC/credential URI provider |
+| **Multi-account access** | Role chaining | Source workload role → target `AssumeRole` | Chainable provider |
+| **Legacy lacking workload identity** | Least-privilege RAM user AK, secret manager | Static AK | Manual rotation, with sunset |
 
-**Ưu tiên workload role hơn RAM user AccessKey trong environment.** Một số client chuyên biệt chưa dùng Credentials SDK V2.0; cần xem có hỗ trợ STS, dynamic provider hoặc auth adapter riêng hay không.
+**Prefer workload roles over RAM user AccessKeys in environment variables.** Some specialized clients do not yet use Credentials SDK V2.0; verify whether they support STS, dynamic providers, or separate auth adapters.
 
-### 3.1. Hai mặt bắt buộc của ủy quyền
+### 3.1. Two Mandatory Sides of Authorization
 
-Một role được phép đọc `shop-lab-archive` chỉ hoạt động khi:
+A role permitted to read `shop-lab-archive` only works when:
 
-1. **Caller được phép assume role** theo trust policy và quyền `sts:AssumeRole` nếu dùng RAM-to-RAM AssumeRole.
-2. **Role được phép thực hiện OSS action** phù hợp resource; session policy (nếu có) không cắt quyền.
+1. **The caller is allowed to assume the role** per its trust policy and `sts:AssumeRole` permission (for RAM-to-RAM AssumeRole).
+2. **The role is allowed to perform the OSS action** on the matching resource, without a session policy cutting permissions.
 
-Có trust nhưng thiếu role access policy → **STS thành công, OpenAPI trả 403**. Có role permissions nhưng caller không được assume → **STS deny, không có session credentials**.
+Trust without role access policy → **STS succeeds, OpenAPI returns 403**. Role permissions without caller assume rights → **STS denies, no session credentials issued**.
 
-## 4. Trust policy, permission policy và session policy
+## 4. Trust Policy, Permission Policy, and Session Policy
 
-### 4.1. Các lớp policy khác nhau
+### 4.1. Distinct Policy Layers
 
-| Policy | Gắn ở đâu? | Quyết định |
+| Policy | Attached Where? | Decides |
 |---|---|---|
-**Role trust policy** | RAM role đích | *Ai* được xin role credentials |
-**Caller identity policy** | RAM user/role nguồn | Caller được `sts:AssumeRole` vào *role nào* |
-**Role access policy** | RAM role đích | Sau assumption, gọi *API actions* nào |
-**STS session policy** | Tham số `Policy` khi AssumeRole | **Thu hẹp** quyền trong session |
+| **Role trust policy** | Target RAM role | *Who* can request role credentials |
+| **Caller identity policy** | Source RAM user/role | Which *target roles* caller can `sts:AssumeRole` |
+| **Role access policy** | Target RAM role | Which *API actions* the role can call once assumed |
+| **STS session policy** | `Policy` parameter on `AssumeRole` | **Narrows** permissions within the session |
 
-Với `AssumeRoleWithOIDC`, nguồn là external OIDC identity và trust policy kiểm issuer/audience/subject, không cần cấp identity policy như một RAM user. Với instance RAM role, **ECS service principal** được role tin cậy.
+With `AssumeRoleWithOIDC`, the source is an external OIDC identity and the trust policy validates issuer/audience/subject, requiring no RAM user identity policy. With an instance RAM role, the **ECS service principal** is trusted by the role.
 
-### 4.2. Trust policy cho ECS instance role
+### 4.2. Trust Policy for an ECS Instance Role
 
 ```json
 {
@@ -137,9 +137,9 @@ Với `AssumeRoleWithOIDC`, nguồn là external OIDC identity và trust policy 
 }
 ```
 
-Đây là service trust policy. Nó **không** tự cho phép mọi RAM user gọi AssumeRole. Operator attach role cần quyền quản trị ECS/RAM phù hợp và `ram:PassRole` được scope đúng.
+This is a service trust policy. It does **not** automatically allow any RAM user to call `AssumeRole`. Operators attaching roles require appropriate ECS/RAM management rights and scoped `ram:PassRole`.
 
-### 4.3. Role policy chỉ đọc OSS object dưới prefix
+### 4.3. Role Policy Reading OSS Objects Under a Prefix
 
 ```json
 {
@@ -154,9 +154,9 @@ Với `AssumeRoleWithOIDC`, nguồn là external OIDC identity và trust policy 
 }
 ```
 
-Không cần `oss:*` hoặc `Resource:*` chỉ để tải một prefix. Nếu app cần **list objects**, phải cấp thêm bucket-level action/resource phù hợp theo OSS RAM Policy. Bucket Policy/explicit deny có thể tiếp tục chặn request dù role identity có Allow.
+No need for `oss:*` or `Resource:*` just to download one prefix. If the app needs to **list objects**, grant the appropriate bucket-level action/resource per OSS RAM Policy rules. Bucket policies or explicit denies can still block requests even when the role allows them.
 
-### 4.4. Trust policy cho RAM role nguồn gọi AssumeRole
+### 4.4. Trust Policy for a Source RAM Role Calling `AssumeRole`
 
 ```json
 {
@@ -175,7 +175,7 @@ Không cần `oss:*` hoặc `Resource:*` chỉ để tải một prefix. Nếu a
 }
 ```
 
-Đây là **trust của role đích**, cần đi cùng **caller identity policy** cho source role được phép assume target role ARN:
+This is the **target role's trust policy**, which must pair with a **caller identity policy** permitting the source role to assume the target role ARN:
 
 ```json
 {
@@ -192,17 +192,17 @@ Không cần `oss:*` hoặc `Resource:*` chỉ để tải một prefix. Nếu a
 }
 ```
 
-Không cấp `AliyunSTSAssumeRoleAccess` cho mọi roles khi chỉ cần một target role. Nếu cross-account, kiểm thêm organization policies, explicit deny và constraints của trust theo môi trường.
+Never grant `AliyunSTSAssumeRoleAccess` for all roles when only one target role is needed. Cross-account setups must also check organization policies, explicit denies, and environment trust constraints.
 
-### 4.5. Session policy chỉ có thể thu hẹp
+### 4.5. Session Policies Can Only Narrow
 
-Nếu role được phép `oss:GetObject` toàn prefix `reports/`, session policy có thể chỉ cho `reports/2026/*`. Nó **không mở rộng** quyền sang `private/*` hoặc `oss:DeleteObject` dù JSON có ghi Allow. Effective permissions là phần giao của role/session policy cùng các lớp deny khác.
+If a role allows `oss:GetObject` across `reports/`, a session policy can restrict it to `reports/2026/*`. It **cannot expand** permissions to `private/*` or `oss:DeleteObject` even if written as Allow in JSON. Effective permissions are the intersection of role/session policies and any deny layers.
 
-### 4.6. ExternalId giảm rủi ro confused deputy
+### 4.6. `ExternalId` Reduces Confused Deputy Risk
 
-Đối tác assume role cross-account có thể gặp vấn đề **confused deputy** nếu trust quá rộng. `ExternalId` là điều kiện bổ sung cho AssumeRole khi SDK/integration hỗ trợ. Hạn chế trusted role ARN, dùng ExternalId có kiểm soát và kiểm session name. **ExternalId không phải bí mật thay thế trust policy, MFA hay role permissions**.
+Cross-account role assumption by third parties faces **confused deputy** risks if trust is overly broad. `ExternalId` adds an extra condition to `AssumeRole` where supported by the SDK/integration. Restrict trusted role ARNs, manage `ExternalId` carefully, and inspect session names. **`ExternalId` is not a secret replacing trust policies, MFA, or role permissions.**
 
-## 5. Luồng STS AssumeRole và thời gian sống
+## 5. STS `AssumeRole` Flow and Session Lifetimes
 
 ```mermaid
 sequenceDiagram
@@ -225,53 +225,53 @@ sequenceDiagram
     Note over C,STS: Near expiry/expired -> provider fetches new session
 ```
 
-### 5.1. RoleSessionName hỗ trợ audit
+### 5.1. `RoleSessionName` Supports Auditing
 
-Tên như `orders-sandbox-reader-20261129` giúp tra **ActionTrail** hơn `session1`. Không đưa PII không cần thiết vào session name; tuân thủ validation limits của AssumeRole.
+A name like `orders-sandbox-reader-20261129` makes **ActionTrail** lookups far clearer than `session1`. Do not put unnecessary PII in session names; comply with `AssumeRole` validation limits.
 
-### 5.2. DurationSeconds theo tài liệu STS 2026
+### 5.2. `DurationSeconds` per 2026 STS Docs
 
-| Thông số | Giá trị |
+| Parameter | Value |
 |---|---|
-`DurationSeconds` mặc định | **3.600 giây** |
-`DurationSeconds` tối thiểu | **900 giây** |
-RAM role max session duration mặc định | **1 giờ** |
-RAM role max session duration cấu hình tối đa | **12 giờ** |
-DurationSeconds thực tế tối đa | Bị chặn bởi max session duration của role |
+| Default `DurationSeconds` | **3,600 seconds** |
+| Minimum `DurationSeconds` | **900 seconds** |
+| Default RAM role max session duration | **1 hour** |
+| Configurable max RAM role session duration | **12 hours** |
+| Effective maximum `DurationSeconds` | Capped by the role's max session duration |
 
-Các mốc này áp cho **AssumeRole family qua OpenAPI**, không đồng nghĩa tuổi thọ **IMDSv2 metadata token**, **OIDC JWT**, **OSS signed URL** hay **JDBC connection**. Duration quá dài có thể kéo dài exposure window khi credential bị lộ.
+These bounds apply to the **OpenAPI `AssumeRole` family**, not to **IMDSv2 metadata tokens**, **OIDC JWTs**, **OSS signed URLs**, or **JDBC connections**. Overly long durations widen the exposure window if credentials leak.
 
-### 5.3. Nhiều replicas có thể có nhiều STS sessions
+### 5.3. Multiple Replicas Can Hold Separate STS Sessions
 
-Mỗi Java process/Pod có provider cache riêng và có thể xin session độc lập. Không bắt buộc chia một bộ STS qua Redis để toàn cluster dùng chung. Cần giới hạn burst khi hàng trăm replicas khởi động và xem STS throttling/quota.
+Each Java process/Pod keeps its own provider cache and can request its own sessions. Sharing one STS tuple across Redis for the whole cluster is unnecessary. Bound startup bursts when hundreds of replicas boot together and check STS throttling/quotas.
 
-## 6. Các SDK Java cần phân biệt
+## 6. Java SDKs to Distinguish
 
-### 6.1. Các lớp thư viện
+### 6.1. Library Layers
 
-| Maven artifact | Vai trò | Lưu ý |
+| Maven Artifact | Role | Notes |
 |---|---|---|
-`com.aliyun:credentials-java` | Tìm/cấp lại/cache credentials | `ecs_ram_role`, `oidc_role_arn`, `ram_role_arn` |
-`com.aliyun:tea-openapi` | `com.aliyun.teaopenapi.models.Config` | Nhận dynamic `setCredential` |
-`com.aliyun:tea` | Runtime/helper theo SDK | Dùng Credentials standalone thì docs yêu cầu Tea |
-`com.aliyun:ecs20140526` | ECS OpenAPI V2.0 generated client | `DescribeRegions` demo |
-`com.aliyun:sts20150401` | STS OpenAPI V2.0 generated client | Chỉ cần nếu gọi STS trực tiếp |
-`com.aliyun:aliyun-java-sdk-core` | Alibaba Cloud Java SDK V1.0 | Provider và client API khác |
-Product-specific SDK | OSS SDK và các generated clients khác | Kiểm dynamic credential interface tương ứng |
+| `com.aliyun:credentials-java` | Find/reissue/cache credentials | `ecs_ram_role`, `oidc_role_arn`, `ram_role_arn` |
+| `com.aliyun:tea-openapi` | `com.aliyun.teaopenapi.models.Config` | Accepts dynamic `setCredential` |
+| `com.aliyun:tea` | SDK runtime/helpers | Required by docs if using Credentials standalone |
+| `com.aliyun:ecs20140526` | ECS OpenAPI V2.0 generated client | `DescribeRegions` demo |
+| `com.aliyun:sts20150401` | STS OpenAPI V2.0 generated client | Only needed when calling STS directly |
+| `com.aliyun:aliyun-java-sdk-core` | Alibaba Cloud Java SDK V1.0 | Different provider and client APIs |
+| Product-specific SDK | OSS SDK and other generated clients | Verify dynamic credential interface per SDK |
 
-### 6.2. Minimum versions và nguyên tắc dependency management
+### 6.2. Minimum Versions and Dependency Management Principles
 
-Alibaba Cloud SDK Java V2.0 **không có một số version chung** áp cho mọi product client. Một số yêu cầu tối thiểu đã được tài liệu xác nhận:
+Alibaba Cloud SDK Java V2.0 **has no single global version number** across all product clients. Confirmed minimum feature requirements from docs:
 
-- **ECS IMDSv2:** `credentials-java` phiên bản **0.3.10 trở lên**.
-- **ACK RRSA/OIDC:** SDK Credentials Java phiên bản **0.2.10 trở lên** theo tài liệu RRSA.
-- **Shared credentials file** trong default chain: `credentials-java` **0.3.8 trở lên**.
-- **Java SDK V1.0** bài xác thực cập nhật 2026 yêu cầu `aliyun-java-sdk-core 4.7.3` trở lên.
+- **ECS IMDSv2:** `credentials-java` version **0.3.10 or higher**.
+- **ACK RRSA/OIDC:** Java Credentials SDK version **0.2.10 or higher** per RRSA docs.
+- **Shared credentials file** in default chain: `credentials-java` **0.3.8 or higher**.
+- **Java SDK V1.0** auth guide updated 2026 requires `aliyun-java-sdk-core 4.7.3` or higher.
 
-Đây là **mức tối thiểu của tính năng**, không phải “latest” hay baseline bảo mật hiện hành. Chọn bản **đã công bố trên Maven Central**, xem security advisories và kiểm resolved graph; ví dụ Maven POM được mô tả bằng properties do dự án pin:
+These are **feature minimums**, not "latest" or current security baselines. Pick releases **published on Maven Central**, check security advisories, and inspect the resolved graph; e.g., a Maven POM declaring project-pinned properties:
 
 ```xml
-<!-- Mẫu Maven: khai các property versions được review trong POM cha. -->
+<!-- Maven template: declare reviewed property versions in parent POM. -->
 <dependencies>
     <dependency>
         <groupId>com.aliyun</groupId>
@@ -291,35 +291,35 @@ Alibaba Cloud SDK Java V2.0 **không có một số version chung** áp cho mọ
 </dependencies>
 ```
 
-Trong dự án thật, đặt các Maven properties (hoặc BOM/dependencyManagement) thành **phiên bản cụ thể có thật**; không dùng từ `latest-version` của tài liệu như version để resolve. Nếu chỉ dùng `credentials-java` độc lập, bổ sung `com.aliyun:tea` theo hướng dẫn chính thức. Kiểm xung đột Tea, Netty, Jackson/HTTP dependencies trước khi đưa vào Spring Boot.
+In real projects, set Maven properties (or BOM/`dependencyManagement`) to **actual concrete versions**; never pass documentation strings like `latest-version` to resolve dependencies. If using `credentials-java` standalone, include `com.aliyun:tea` per official instructions. Check Tea, Netty, and Jackson/HTTP conflicts before integrating into Spring Boot.
 
-### 6.3. V1.0 không dùng y nguyên code của V2.0
+### 6.3. V1.0 Cannot Use V2.0 Code Directly
 
-SDK V1.0 sử dụng `DefaultAcsClient` và `IAcsClient`, các providers như `InstanceProfileCredentialsProvider` và `STSAssumeRoleSessionCredentialsProvider` theo version. V2.0 thường sử dụng generated client `com.aliyun.<product-version>.Client` và `com.aliyun.teaopenapi.models.Config.setCredential`.
+SDK V1.0 uses `DefaultAcsClient` and `IAcsClient` with providers like `InstanceProfileCredentialsProvider` and `STSAssumeRoleSessionCredentialsProvider` per version. V2.0 typically uses generated `com.aliyun.<product-version>.Client` and `com.aliyun.teaopenapi.models.Config.setCredential`.
 
-Không copy ví dụ V1.0 với `DefaultProfile.getProfile(region, ak, secret, token)` vào client V2.0 rồi giả định refresh. Khi migrate:
+Never copy V1.0 examples with `DefaultProfile.getProfile(region, ak, secret, token)` into a V2.0 client expecting refresh. When migrating:
 
-1. Kiểm version `aliyun-java-sdk-core` và V1 default provider order.
-2. Chuyển sang đúng generated V2 product SDK và Credentials Java provider.
-3. Kiểm endpoint, request/response classes, exception handling, retry và timeout.
-4. Tránh tạo STS snapshot từ V1 rồi đưa vào V2 static config.
+1. Check `aliyun-java-sdk-core` version and V1 default provider ordering.
+2. Migrate to the right V2 generated product SDK and Credentials Java provider.
+3. Verify endpoints, request/response classes, exception handling, retries, and timeouts.
+4. Avoid snapshotting STS values from V1 into static V2 config.
 
-## 7. Static STS khác provider có khả năng tự làm mới
+## 7. Static STS vs. Self-Refreshing Providers
 
-| Credential type | Nguồn đầu vào | Tự làm mới STS? | Trường hợp |
+| Credential Type | Input Source | Auto-Refreshes STS? | Use Case |
 |---|---|---|---|
-`access_key` | RAM user AK ID/secret | **Không**; vẫn là AK dài hạn | Legacy hạn chế |
-`sts` | AK ID, AK secret, security token **đã phát** | **Không** | Script/debug ngắn |
-`ram_role_arn` | Source AK + target role ARN | **Có** | Migration/on-prem |
-`ecs_ram_role` | ECS metadata instance role | **Có** | App trên ECS |
-`oidc_role_arn` | RAM role ARN + OIDC provider ARN + OIDC file | **Có** | ACK RRSA |
-`credentials_uri` | Endpoint cấp STS theo contract | **Có** | External token broker |
-Default chain | Provider phù hợp nhất trong danh sách | **Tùy nguồn được chọn** | Portable code |
+| `access_key` | RAM user AK ID/secret | **No**; remains long-lived AK | Restricted legacy |
+| `sts` | **Pre-issued** AK ID, AK secret, security token | **No** | Short scripts/debugging |
+| `ram_role_arn` | Source AK + target role ARN | **Yes** | Migration/on-prem |
+| `ecs_ram_role` | ECS instance role metadata | **Yes** | Apps on ECS |
+| `oidc_role_arn` | RAM role ARN + OIDC provider ARN + OIDC file | **Yes** | ACK RRSA |
+| `credentials_uri` | Contract-compliant STS-issuing endpoint | **Yes** | External token broker |
+| Default chain | Highest-priority matching provider | **Depends on selected source** | Portable code |
 
-### 7.1. STS token tĩnh không chứa logic tái cấp
+### 7.1. Static STS Tokens Contain No Re-Issuance Logic
 
 ```java
-// Anti-pattern minh họa, không dùng trong service sống lâu.
+// Illustrative anti-pattern; never use in long-running services.
 com.aliyun.credentials.models.Config cfg =
     new com.aliyun.credentials.models.Config();
 cfg.setType("sts");
@@ -329,37 +329,37 @@ cfg.setSecurityToken(System.getenv("ALIBABA_CLOUD_SECURITY_TOKEN"));
 
 com.aliyun.credentials.Client provider =
     new com.aliyun.credentials.Client(cfg);
-// Provider có ba trường STS tĩnh; không có nguồn/identity để tự AssumeRole.
+// Provider holds three static STS fields; no source identity to call AssumeRole.
 ```
 
-Sau expiration, phiên này có thể trả `InvalidSecurityToken.Expired`. Lỗi không phải vì Java thread nào đó chưa chạy scheduler; **mô hình credential source ngay từ đầu là tĩnh**.
+After expiration, this session returns `InvalidSecurityToken.Expired`. The failure is not because a Java scheduler thread stopped running; **the credential source itself was static from the start**.
 
-### 7.2. Không chốt credential snapshot vào product client
+### 7.2. Never Freeze a Credential Snapshot into a Product Client
 
 ```java
-// PSEUDOCODE mô tả một anti-pattern.
+// PSEUDOCODE depicting an anti-pattern.
 CredentialModel once = provider.getCredential();
 productConfig.setAccessKeyId(once.getAccessKeyId());
 productConfig.setAccessKeySecret(once.getAccessKeySecret());
 productConfig.setSecurityToken(once.getSecurityToken());
-// Product client sống lâu có thể giữ bộ STS tại startup mãi.
+// A long-lived product client keeps the startup STS tuple forever.
 ```
 
-**Nên** dùng `productConfig.setCredential(provider)` nếu product client V2.0 hỗ trợ, để mỗi OpenAPI request lấy credential hiện hành từ provider. Tránh tự xây timer, lấy STS thủ công rồi rebuild client mỗi request.
+**Instead**, pass `productConfig.setCredential(provider)` where supported by the V2.0 product client so every OpenAPI request fetches active credentials from the provider. Avoid building custom timers that manually fetch STS and rebuild clients per request.
 
-### 7.3. Auto-refresh không chữa mọi tình huống
+### 7.3. Auto-Refresh Does Not Cure Everything
 
-Provider vẫn cần source identity và network. Nếu IMDS bị chặn, OIDC file thiếu, STS unreachable, role bị revoke hoặc session policy thay đổi, việc làm mới sẽ thất bại. Cần **phân biệt refresh failure với permission deny** và fail closed, không fallback sang root AK.
+Providers still depend on the source identity and networking. If IMDS is blocked, the OIDC file vanishes, STS is unreachable, the role is revoked, or session policies change, refreshes fail. Always **separate refresh failures from permission denials** and fail closed—never fall back to a root AK.
 
-## 8. Default credential provider chain: hiểu trước khi dùng `new Client()`
+## 8. Default Credential Provider Chain: Understand Before Using `new Client()`
 
-Tài liệu **Alibaba Cloud Credentials Java V2.0** mô tả thứ tự:
+**Alibaba Cloud Credentials Java V2.0** docs specify this order:
 
-1. **Java system properties:** `alibabacloud.accessKeyId`, `alibabacloud.accessKeySecret`, tùy chọn `alibabacloud.sessionToken`.
-2. **Environment variables:** `ALIBABA_CLOUD_ACCESS_KEY_ID`, `ALIBABA_CLOUD_ACCESS_KEY_SECRET`, tùy chọn `ALIBABA_CLOUD_SECURITY_TOKEN`.
-3. **OIDC role:** nếu đủ `ALIBABA_CLOUD_ROLE_ARN`, `ALIBABA_CLOUD_OIDC_PROVIDER_ARN`, `ALIBABA_CLOUD_OIDC_TOKEN_FILE`.
-4. **Shared profile file:** `~/.aliyun/config.json` hoặc đường dẫn tương ứng; từ `credentials-java 0.3.8`.
-5. **ECS instance role:** qua metadata, với `ALIBABA_CLOUD_ECS_METADATA` tùy chọn.
+1. **Java system properties:** `alibabacloud.accessKeyId`, `alibabacloud.accessKeySecret`, optional `alibabacloud.sessionToken`.
+2. **Environment variables:** `ALIBABA_CLOUD_ACCESS_KEY_ID`, `ALIBABA_CLOUD_ACCESS_KEY_SECRET`, optional `ALIBABA_CLOUD_SECURITY_TOKEN`.
+3. **OIDC role:** when `ALIBABA_CLOUD_ROLE_ARN`, `ALIBABA_CLOUD_OIDC_PROVIDER_ARN`, and `ALIBABA_CLOUD_OIDC_TOKEN_FILE` are all present.
+4. **Shared profile file:** `~/.aliyun/config.json` or configured path; since `credentials-java 0.3.8`.
+5. **ECS instance role:** via metadata, with optional `ALIBABA_CLOUD_ECS_METADATA`.
 6. **Credentials URI:** `ALIBABA_CLOUD_CREDENTIALS_URI`.
 
 ```mermaid
@@ -388,39 +388,39 @@ flowchart TD
     URI -- No --> ERR
 ```
 
-### 8.1. Chọn source theo thứ tự, không gộp quyền
+### 8.1. Picks First Source by Precedence, Never Merges Permissions
 
-Trên ACK Pod đã bật RRSA, nếu Dockerfile/Deployment vẫn có `ALIBABA_CLOUD_ACCESS_KEY_ID/SECRET` từ phiên bản cũ, **environment AK được chọn trước OIDC**, khiến app chạy dưới **sai principal**, quyền rộng hơn dự kiến hoặc hết khả năng tự refresh. Đây là **credential shadowing**, rất dễ bị bỏ qua vì app vẫn trả 200.
+On an ACK Pod with RRSA enabled, if the Dockerfile/Deployment still injects `ALIBABA_CLOUD_ACCESS_KEY_ID/SECRET` from an older version, **env AKs win over OIDC**, causing the app to run as the **wrong principal** with broader permissions or losing auto-refresh. This is **credential shadowing**, easily missed because calls still return 200.
 
-### 8.2. Profile local có thể lấn át ECS instance role
+### 8.2. Local Profiles Can Shadow ECS Instance Roles
 
-Một image vô tình chứa `~/.aliyun/config.json` có thể được ưu tiên trước ECS metadata. Không package credentials/profiles vào containers; với production, chọn explicit provider `ecs_ram_role` hoặc kiểm startup chain sạch và verify identity không lộ token.
+An image accidentally bundling `~/.aliyun/config.json` takes precedence over ECS metadata. Never bake credentials/profiles into container images; in production, pick an explicit `ecs_ram_role` provider or verify a clean startup chain and confirm identity without logging tokens.
 
-### 8.3. Các biến đáng chú ý
+### 8.3. Notable Variables
 
-| Biến | Tác dụng | Cảnh báo |
+| Variable | Effect | Warning |
 |---|---|---|
-`ALIBABA_CLOUD_ACCESS_KEY_ID` / `_SECRET` | Static AK ưu tiên trong chain | Không dùng trên ECS/ACK production role-based |
-`ALIBABA_CLOUD_SECURITY_TOKEN` | STS cùng AK ID/secret | Không tự refresh khi source là static |
-`ALIBABA_CLOUD_ROLE_ARN` | Target role ARN | Không đủ để OIDC hoạt động một mình |
-`ALIBABA_CLOUD_OIDC_PROVIDER_ARN` | OIDC identity provider ARN | Phải khớp trust issuer |
-`ALIBABA_CLOUD_OIDC_TOKEN_FILE` | Token file path được mount | Đọc token đang còn hiệu lực |
-`ALIBABA_CLOUD_PROFILE` | Chọn profile từ config.json | Prod không dùng profile dev |
-`ALIBABA_CLOUD_ECS_METADATA` | Chỉ định instance role name | Giảm role-name lookups |
-`ALIBABA_CLOUD_IMDSV1_DISABLED=true` | Enforce IMDSv2 | Instance phải hỗ trợ token |
-`ALIBABA_CLOUD_ECS_METADATA_DISABLED=true` | Loại ECS metadata khỏi default chain | Dùng cho pod isolation |
-`ALIBABA_CLOUD_CREDENTIALS_URI` | Token broker endpoint | Bảo vệ URI, TLS, auth, network |
+| `ALIBABA_CLOUD_ACCESS_KEY_ID` / `_SECRET` | High-priority static AK in chain | Never use on role-based ECS/ACK production |
+| `ALIBABA_CLOUD_SECURITY_TOKEN` | STS paired with AK ID/secret | Does not auto-refresh when source is static |
+| `ALIBABA_CLOUD_ROLE_ARN` | Target role ARN | Insufficient alone for OIDC |
+| `ALIBABA_CLOUD_OIDC_PROVIDER_ARN` | OIDC identity provider ARN | Must match trust issuer |
+| `ALIBABA_CLOUD_OIDC_TOKEN_FILE` | Mounted token file path | Reads active valid token |
+| `ALIBABA_CLOUD_PROFILE` | Selects profile from `config.json` | Prod must not use dev profiles |
+| `ALIBABA_CLOUD_ECS_METADATA` | Specifies instance role name | Saves role-name lookups |
+| `ALIBABA_CLOUD_IMDSV1_DISABLED=true` | Enforces IMDSv2 | Instance must support tokens |
+| `ALIBABA_CLOUD_ECS_METADATA_DISABLED=true` | Excludes ECS metadata from default chain | Useful for pod isolation |
+| `ALIBABA_CLOUD_CREDENTIALS_URI` | Token broker endpoint | Secure URI, TLS, auth, network |
 
-### 8.4. Khi nên explicit provider?
+### 8.4. When to Use Explicit Providers?
 
-- **ECS production:** `ecs_ram_role` với `disableIMDSv1=true` để không vô tình chọn static AK.
-- **ACK production:** `oidc_role_arn` theo RRSA, giới hạn fallback sang node metadata.
-- **Developer:** default chain qua CloudSSO/CLI profile có kiểm principal, tránh đóng gói profile đó vào image.
-- **Cross-account:** explicit chained provider có rõ role trust và session scope.
+- **ECS production:** `ecs_ram_role` with `disableIMDSv1=true` so static AKs are never chosen accidentally.
+- **ACK production:** `oidc_role_arn` for RRSA, blocking fallback to node metadata.
+- **Developers:** default chain via CloudSSO/CLI profiles with verified principal, never baked into images.
+- **Cross-account:** explicit chained providers with clear role trusts and session scopes.
 
-## 9. Credential provider singleton và product OpenAPI Java V2.0 client
+## 9. Singleton Credential Provider and Product OpenAPI Java V2.0 Client
 
-### 9.1. Mẫu không cần tự lấy AccessKey
+### 9.1. Pattern Without Manually Fetching AccessKeys
 
 ```java
 package example.identitylab;
@@ -435,8 +435,8 @@ public final class EcsReadOnlyDemo {
     private EcsReadOnlyDemo() {}
 
     public static void main(String[] args) throws Exception {
-        // Tạo một provider và tái sử dụng cho các OpenAPI calls.
-        // Trong Spring Boot production: inject thành singleton @Bean.
+        // Create one provider and reuse across OpenAPI calls.
+        // In Spring Boot production: inject as a singleton @Bean.
         Client credentials = new Client();
         Config cfg = new Config();
         cfg.setEndpoint(System.getenv("ECS_OPENAPI_ENDPOINT"));
@@ -451,15 +451,15 @@ public final class EcsReadOnlyDemo {
                     new RuntimeOptions()
                 );
 
-        // Chỉ log trạng thái, không dump credentials hoặc response nhạy cảm.
+        // Log status only; never dump credentials or sensitive responses.
         System.out.println("OpenAPI HTTP status: " + response.statusCode);
     }
 }
 ```
 
-**Điều kiện chạy:** Java SDK dependencies được pin, endpoint ECS hợp lệ theo region/account/network, caller RAM role có quyền `ecs:DescribeRegions` theo resource action, và runtime có một provider source hợp lệ. `ECS_OPENAPI_ENDPOINT` là **hostname** từ chính tài liệu/Console, không phải URL do người dùng cuối tự nhập vào để tránh SSRF/credential exfiltration.
+**Execution prerequisites:** Java SDK dependencies pinned, valid ECS endpoint per region/account/network, caller RAM role holds `ecs:DescribeRegions` per resource action, and runtime supplies a valid provider source. `ECS_OPENAPI_ENDPOINT` must be a **hostname** from official docs/Console, never an end-user URL, to prevent SSRF/credential exfiltration.
 
-### 9.2. Spring Boot @Bean dùng provider chung
+### 9.2. Spring Boot `@Bean` Sharing One Provider
 
 ```java
 package example.identitylab;
@@ -473,7 +473,7 @@ import org.springframework.context.annotation.Configuration;
 public class AlibabaOpenApiConfiguration {
     @Bean
     Client alibabaCredentialProvider() {
-        // Default chain, chỉ dùng khi environment đã được kiểm identity.
+        // Default chain; use only when environment identity is verified.
         return new Client();
     }
 
@@ -488,19 +488,19 @@ public class AlibabaOpenApiConfiguration {
 }
 ```
 
-Đối với production, tốt hơn dùng properties có validation và startup identity checks, thay vì để endpoint null. `@Bean` singleton là scope mặc định của Spring, nên credentials cache được **tái sử dụng trong process**. Không tạo `new Client()` bên trong mỗi HTTP controller call hoặc mỗi message handler.
+In production, use validated properties and startup identity checks rather than leaving endpoints unchecked. `@Bean` defaults to singleton scope in Spring, so the credentials cache is **reused across the process**. Never call `new Client()` inside every HTTP controller call or message handler.
 
-### 9.3. Tại sao không in CredentialModel ra console?
+### 9.3. Why Never Print `CredentialModel` to the Console?
 
-Tài liệu SDK có ví dụ in AK ID, AK secret và STS token để minh họa giá trị thay đổi; **không copy logging này vào production**. Chỉ ghi nhận **provider type, role ARN (nếu chính sách cho phép), expiration (không phải token), refresh success/failure**, request ID, error code và target OpenAPI operation.
+SDK docs sometimes print AK ID, AK secret, and STS token to show values changing; **never copy that logging into production**. Record only **provider type, role ARN (if policy allows), expiration (not the token), refresh success/failure**, request ID, error code, and target OpenAPI operation.
 
-### 9.4. SDK V2.0 chỉ là lớp transport/signature
+### 9.4. SDK V2.0 Is Only the Transport/Signing Layer
 
-Một client `ecs20140526.Client` dùng đúng credentials vẫn có thể nhận 403 vì role thiếu `ecs:DescribeRegions`, hoặc timeout vì DNS/network/VPC endpoint. Điều này không chứng minh provider bị lỗi. Chẩn đoán theo **tầng identity acquisition → signing → network → API authorization**.
+An `ecs20140526.Client` with valid credentials can still receive 403 if the role lacks `ecs:DescribeRegions`, or time out due to DNS/network/VPC endpoints. That does not mean the provider failed. Diagnose along **identity acquisition → signing → network → API authorization**.
 
-## 10. ECS instance RAM role và bảo vệ IMDSv2
+## 10. ECS Instance RAM Roles and IMDSv2 Protection
 
-### 10.1. Mô hình
+### 10.1. Model
 
 ```mermaid
 sequenceDiagram
@@ -520,21 +520,21 @@ sequenceDiagram
     Note over C,IMDS: Provider refreshes STS credentials automatically
 ```
 
-**IMDS token không phải STS token**: token đầu tiên bảo vệ HTTP metadata endpoint khỏi truy cập tùy tiện; response metadata sau đó mới chứa bộ STS credentials dùng gọi Alibaba Cloud APIs.
+**An IMDS token is not an STS token**: the first token guards the HTTP metadata endpoint against arbitrary access; the subsequent metadata response returns the STS credentials used to call Alibaba Cloud APIs.
 
-### 10.2. Gắn role vào ECS (Console, chỉ trong lab)
+### 10.2. Attaching a Role to ECS (Console, Lab Only)
 
-1. Tạo RAM role với trusted principal **ECS** (service `ecs.aliyuncs.com`).
-2. Gắn policy hẹp theo OpenAPI actions cần dùng (ví dụ `ecs:DescribeRegions` hoặc OSS GetObject cho bucket lab).
-3. Operator có quyền **attach/detach role** trên ECS instance và **`ram:PassRole`** phù hợp.
-4. Trong ECS Console → Instance Settings → **Attach/Detach RAM Role**, chọn role đã tạo.
-5. Đặt **Metadata Access Mode = Security Hardening Mode**, tương đương yêu cầu token cho metadata, nếu image/instance hỗ trợ.
-6. Ghi instance ID, role ARN, region và người sở hữu lab. ECS instance **chỉ gắn một RAM role**.
-7. Trên ECS, cấu hình Java app dùng `ecs_ram_role` và kiểm từ trong instance, không từ laptop.
+1. Create a RAM role trusting **ECS** (`ecs.aliyuncs.com` service).
+2. Attach a narrow policy for required OpenAPI actions (e.g., `ecs:DescribeRegions` or OSS `GetObject` on a lab bucket).
+3. The operator needs **attach/detach role** permissions on ECS instances and matching **`ram:PassRole`**.
+4. In ECS Console → Instance Settings → **Attach/Detach RAM Role**, select the created role.
+5. Set **Metadata Access Mode = Security Hardening Mode**, requiring tokens for metadata where supported by the image/instance.
+6. Record instance ID, role ARN, region, and lab owner. An ECS instance **attaches only one RAM role**.
+7. On ECS, configure the Java app to use `ecs_ram_role` and test from inside the instance, not from a laptop.
 
-**Không gắn role vào ECS có nhiều ứng dụng không tin cậy dùng chung host** khi role cấp quyền OSS/RAM nhạy cảm. Mọi process trên node có thể có đường đến IMDS nếu không có network/process isolation.
+**Never attach sensitive OSS/RAM roles to an ECS host shared by untrusted apps.** Any process on the node can reach IMDS without network/process isolation.
 
-### 10.3. Endpoint metadata
+### 10.3. Metadata Endpoints
 
 ```text
 http://100.100.100.200
@@ -549,39 +549,39 @@ Temporary credentials:
   /latest/meta-data/ram/security-credentials/<role-name>
 ```
 
-Địa chỉ metadata chỉ truy cập được trong môi trường ECS được hỗ trợ. **Không gửi request tới endpoint từ trình duyệt hoặc code client bên ngoài**, không expose response ra HTTP API. Những lệnh `curl` đọc metadata là **dữ liệu nhạy cảm**, nên trong lab ưu tiên SDK thay vì ghi raw STS token ra terminal.
+Metadata addresses are reachable only from supported ECS environments. **Never query metadata from browsers or external client code**, and never expose responses via HTTP APIs. `curl` commands reading metadata return **sensitive data**, so prefer the SDK in labs rather than printing raw STS tokens in terminals.
 
-### 10.4. IMDSv2 required và fallback
+### 10.4. IMDSv2 Enforcement and Fallback
 
-Theo tài liệu `credentials-java` cập nhật 2026:
+Per `credentials-java` docs updated 2026:
 
-- Provider thử truy cập metadata bằng **IMDSv2** trước.
-- Với `disableIMDSv1=false` (default), khi IMDSv2 fail, có thể **fallback IMDSv1**.
-- Với `disableIMDSv1=true` hoặc `ALIBABA_CLOUD_IMDSV1_DISABLED=true`, provider **chỉ dùng IMDSv2**, fail closed nếu không truy cập được.
-- Cần `credentials-java >= 0.3.10` và ECS metadata support/config thích hợp.
-- `ALIBABA_CLOUD_ECS_METADATA_DISABLED=true` khiến default chain **không dùng ECS metadata**.
+- The provider attempts **IMDSv2** first.
+- With `disableIMDSv1=false` (default), if IMDSv2 fails, it may **fall back to IMDSv1**.
+- With `disableIMDSv1=true` or `ALIBABA_CLOUD_IMDSV1_DISABLED=true`, the provider **uses IMDSv2 exclusively**, failing closed if unreachable.
+- Requires `credentials-java >= 0.3.10` and compatible ECS metadata support/config.
+- `ALIBABA_CLOUD_ECS_METADATA_DISABLED=true` excludes ECS metadata from the default chain.
 
-**Production best practice:** bật security hardening mode ở ECS **và** tắt IMDSv1 fallback trong SDK. Chỉ bật một phía chưa phải cấu hình đầy đủ.
+**Production best practice:** enforce security hardening mode on ECS **and** disable IMDSv1 fallback in the SDK. Enabling only one side is incomplete.
 
-### 10.5. Cảnh báo SSRF từ backend
+### 10.5. Backend SSRF Warning
 
-Giả sử Spring Boot có endpoint nhận URL ảnh rồi tự tải:
+Suppose Spring Boot exposes an endpoint accepting image URLs and fetching them:
 
 ```text
 POST /images/preview
 {"url":"http://100.100.100.200/latest/meta-data/ram/security-credentials/..."}
 ```
 
-Đây là **một payload minh họa rủi ro SSRF**, không phải chỉ dẫn thử trên hệ thống thật. Nếu app cho redirect/URL tùy ý và có thể truy cập metadata, attacker có thể tìm cách lấy STS credentials. Phòng vệ nhiều lớp:
+This is an **illustrative SSRF risk payload**, not an instruction to test on real systems. If an app follows arbitrary URLs/redirects and can reach metadata, attackers can exfiltrate STS credentials. Defense in depth:
 
-- Chặn URL đến metadata/private IP ranges và DNS rebinding, kiểm redirect destinations.
-- Đưa tác vụ tải URL vào isolated egress network/proxy.
-- Enforce IMDSv2, không fallback IMDSv1.
-- Scope role permissions tối thiểu.
-- Không để browser/public API đọc metadata/credential responses.
-- Ghi audit requests bất thường nhưng không log STS secrets.
+- Block metadata/private IP ranges, guard against DNS rebinding, and validate redirect targets.
+- Route URL fetches through an isolated egress network/proxy.
+- Enforce IMDSv2 with zero IMDSv1 fallback.
+- Scope role permissions minimally.
+- Never allow browsers/public APIs to read metadata/credential responses.
+- Audit anomalous requests without logging STS secrets.
 
-## 11. Java SDK explicit `ecs_ram_role` provider
+## 11. Java SDK Explicit `ecs_ram_role` Provider
 
 ```java
 package example.identitylab;
@@ -595,19 +595,19 @@ public final class EcsRoleCredentialFactory {
     public static Client createForEcs() throws Exception {
         Config cfg = new Config();
         cfg.setType("ecs_ram_role");
-        // Optional: role name đã attach, giảm metadata role-list calls.
+        // Optional: attached role name, reduces metadata role-list calls.
         String roleName = System.getenv("ALIBABA_CLOUD_ECS_METADATA");
         if (roleName != null && !roleName.isBlank()) {
             cfg.setRoleName(roleName);
         }
-        // Không cho phép fallback sang IMDSv1.
+        // Disallow fallback to IMDSv1.
         cfg.setDisableIMDSv1(true);
         return new Client(cfg);
     }
 }
 ```
 
-Kết hợp với OpenAPI product client:
+Wiring into an OpenAPI product client:
 
 ```java
 Client provider = EcsRoleCredentialFactory.createForEcs();
@@ -619,26 +619,26 @@ com.aliyun.ecs20140526.Client ecs =
     new com.aliyun.ecs20140526.Client(openApi);
 ```
 
-Đoạn thứ hai là **fragment** cần imports và endpoint thực. `Client` có thể trùng class name ở hai packages; dùng **fully-qualified class names** khi cần. Giữ provider/client dưới dạng **singleton Spring beans** thay vì tạo mới mỗi request.
+The second snippet is a **fragment** requiring imports and a real endpoint. `Client` collides across both packages; use **fully-qualified class names** where needed. Keep providers/clients as **singleton Spring beans** rather than recreating per request.
 
-### 11.1. Nếu Java chạy ngoài ECS?
+### 11.1. What If Java Runs Outside ECS?
 
-Explicit `ecs_ram_role` sẽ fail trên laptop/on-prem vì không có IMDS ECS và RAM role attachment. Đây là **fail đúng**, tránh fallback sang static credentials. Với local development, dùng **SSO/STS provider riêng** hoặc default chain được cấu hình bằng một identity được phê duyệt.
+Explicit `ecs_ram_role` fails on a laptop/on-prem because no ECS IMDS or RAM role attachment exists. That is a **correct fail-closed outcome**, preventing silent static fallback. For local dev, use a **dedicated SSO/STS provider** or a default chain backed by an approved dev identity.
 
-### 11.2. Nếu ECS role bị đổi?
+### 11.2. What If the ECS Role Is Changed?
 
-Khi admin thay role attachment hoặc role policies, credential cache có thể còn giữ session cũ một thời gian. Cần:
+When an admin swaps role attachments or policies, credential caches may hold old sessions briefly. You must:
 
-- Xác định sessions nào đã phát, TTL còn lại và authorization còn hiệu lực.
-- Làm mới provider/rotate role theo quy trình, chấp nhận propagation delay.
-- Với revoke khẩn cấp, dùng cơ chế gỡ policy/disable role phù hợp docs và xác minh token cũ không còn quyền; không chờ cache tự refresh để xem như đã thu hồi.
-- Không hardcode role name cũ trong deployment khi ops đã đổi role mới.
+- Identify issued sessions, remaining TTL, and active authorizations.
+- Refresh providers/rotate roles per procedure, accounting for propagation delay.
+- For emergency revocation, remove policies/disable roles per docs and verify old tokens lose access; never assume waiting for cache refresh equals revocation.
+- Never hardcode old role names in deployments after ops switched roles.
 
-## 12. ACK RRSA: mỗi Kubernetes ServiceAccount một RAM role
+## 12. ACK RRSA: One RAM Role per Kubernetes ServiceAccount
 
-### 12.1. Vì sao không nên dùng chung ECS node role?
+### 12.1. Why Not Share the ECS Node Role?
 
-Nhiều Pods chạy trên cùng ACK ECS worker node có thể chia sẻ quyền của **node instance role** nếu đều truy cập IMDS. **RAM Roles for Service Accounts (RRSA)** cấp một RAM role cho mỗi ServiceAccount; Pod nhận **OIDC JWT token file** được projection, rồi SDK gọi **STS AssumeRoleWithOIDC** để lấy STS credential scoped theo Pod identity.
+Multiple Pods on the same ACK ECS worker node can share the **node instance role** if all access IMDS. **RAM Roles for Service Accounts (RRSA)** assigns one RAM role per ServiceAccount; the Pod receives a projected **OIDC JWT token file**, and the SDK calls **STS `AssumeRoleWithOIDC`** for Pod-scoped STS credentials.
 
 ```mermaid
 sequenceDiagram
@@ -659,29 +659,29 @@ sequenceDiagram
     Note over K,STS: Token file rotates; provider can renew STS
 ```
 
-### 12.2. Điều kiện theo tài liệu 2026
+### 12.2. Requirements per 2026 Docs
 
-- ACK managed/Serverless/Edge editions được hỗ trợ, Kubernetes **1.22+**.
-- Cluster bật **RRSA OIDC**, có issuer URL và provider ARN.
-- RAM role có trust policy khớp **issuer, audience, subject**.
-- Pod dùng **ServiceAccount được gán role**; không vô tình dùng ServiceAccount default.
-- Token file được mount/rotated qua Kubernetes service account token projection.
-- Application dùng **Alibaba Cloud SDK V2.0** và credential provider hỗ trợ OIDC.
-- VPC cho phép đi đến **STS và OpenAPI** endpoints đúng region.
+- Supported ACK Managed/Serverless/Edge editions, Kubernetes **1.22+**.
+- Cluster **RRSA OIDC** enabled, with issuer URL and provider ARN.
+- RAM role trust policy matching **issuer, audience, subject**.
+- Pod runs with the **assigned ServiceAccount**, not accidentally `default`.
+- Token file mounted/rotated via Kubernetes service account token projection.
+- Application uses **Alibaba Cloud SDK V2.0** and an OIDC-capable credential provider.
+- VPC permits traffic to **STS and OpenAPI** endpoints in the right region.
 
-Minimum Credentials Java **0.2.10** cho RRSA theo Alibaba Cloud docs; nên chọn bản mới đã kiểm security và version tương thích.
+Minimum Java Credentials version **0.2.10** for RRSA per Alibaba Cloud docs; pick a newer release vetted for security and compatibility.
 
-### 12.3. Ba khái niệm dễ nhầm
+### 12.3. Three Commonly Confused Fields
 
-| Trường | Giá trị ví dụ | Vai trò |
+| Field | Example Value | Role |
 |---|---|---|
-RAM role ARN | `acs:ram::<account-id>:role/orders-oss-reader` | Target role của STS |
-OIDC provider ARN | `acs:ram::<account-id>:oidc-provider/ack-rrsa-...` | Trusted IdP của cluster |
-OIDC subject | `system:serviceaccount:commerce-test:orders-sa` | Condition `oidc:sub` |
+| RAM role ARN | `acs:ram::<account-id>:role/orders-oss-reader` | Target STS role |
+| OIDC provider ARN | `acs:ram::<account-id>:oidc-provider/ack-rrsa-...` | Cluster's trusted IdP |
+| OIDC subject | `system:serviceaccount:commerce-test:orders-sa` | `oidc:sub` condition |
 
-OIDC `aud` thông thường là **`sts.aliyuncs.com`** trong ACK RRSA. Đây là **audience claim**, không phải backend network endpoint; STS private endpoint có thể dùng dạng `sts-vpc.<region>.aliyuncs.com`.
+OIDC `aud` is normally **`sts.aliyuncs.com`** in ACK RRSA. That is an **audience claim**, not a network endpoint; private STS calls can use an endpoint like `sts-vpc.<region>.aliyuncs.com`.
 
-### 12.4. Trust policy giới hạn tới một namespace/ServiceAccount
+### 12.4. Trust Policy Restricted to One Namespace/ServiceAccount
 
 ```json
 {
@@ -705,22 +705,22 @@ OIDC `aud` thông thường là **`sts.aliyuncs.com`** trong ACK RRSA. Đây là
 }
 ```
 
-Thay issuer/ARN bằng đúng giá trị ACK Console. **Không wildcard toàn cluster trong `oidc:sub`** khi chỉ một ServiceAccount cần quyền. Trust cho phép STS nhưng **role access policy** vẫn phải gắn `oss:GetObject` hoặc action được phép.
+Replace issuer/ARNs with exact ACK Console values. **Never wildcard the entire cluster in `oidc:sub`** when only one ServiceAccount needs access. Trust allows STS exchange, while the **role access policy** still needs `oss:GetObject` or permitted actions attached.
 
-## 13. ACK RRSA: cấu hình webhook, ServiceAccount và token injection
+## 13. ACK RRSA: Webhook Configuration, ServiceAccounts, and Token Injection
 
-### 13.1. Quy trình theo docs
+### 13.1. Documented Workflow
 
-1. Bật **RRSA OIDC** tại ACK Cluster Information → Security and Auditing.
-2. Ghi **OIDC issuer URL** và **OIDC provider ARN**.
-3. Tạo RAM role tin OIDC IdP của cluster và `oidc:sub` ServiceAccount cụ thể.
-4. Gắn policy hẹp vào role.
-5. Cài **`ack-pod-identity-webhook`** nếu dùng auto injection.
-6. Bật namespace label `pod-identity.alibabacloud.com/injection: "on"`.
-7. Tạo ServiceAccount annotation `pod-identity.alibabacloud.com/role-name`.
-8. Deploy Pod/Deployment với đúng `serviceAccountName`, xác minh env/token file.
+1. Enable **RRSA OIDC** under ACK Cluster Information → Security and Auditing.
+2. Record the **OIDC issuer URL** and **OIDC provider ARN**.
+3. Create a RAM role trusting the cluster's OIDC IdP and exact `oidc:sub` ServiceAccount.
+4. Attach a narrow policy to the role.
+5. Install **`ack-pod-identity-webhook`** if using auto-injection.
+6. Label the namespace `pod-identity.alibabacloud.com/injection: "on"`.
+7. Annotate the ServiceAccount with `pod-identity.alibabacloud.com/role-name`.
+8. Deploy the Pod/Deployment with the right `serviceAccountName`, verifying env vars/token files.
 
-### 13.2. Manifest ServiceAccount cho lab
+### 13.2. Lab ServiceAccount Manifest
 
 ```yaml
 apiVersion: v1
@@ -739,7 +739,7 @@ metadata:
     pod-identity.alibabacloud.com/role-name: orders-oss-reader
 ```
 
-### 13.3. Manifest Deployment mẫu
+### 13.3. Sample Deployment Manifest
 
 ```yaml
 apiVersion: apps/v1
@@ -769,33 +769,33 @@ spec:
               port: 8080
 ```
 
-Đây là **manifest học tập**, không phải production-hardened Deployment. Cần image digest thật, CPU/memory limits, non-root securityContext, NetworkPolicy, graceful shutdown, logging không lộ secrets, probes và disruption budget.
+This is an **educational manifest**, not a production-hardened Deployment. Production requires real image digests, CPU/memory limits, non-root `securityContext`, `NetworkPolicy`, graceful shutdown, secret-free logging, probes, and disruption budgets.
 
-### 13.4. Biến env do webhook inject
+### 13.4. Env Variables Injected by the Webhook
 
-| Tên | Ý nghĩa |
+| Name | Meaning |
 |---|---|
-`ALIBABA_CLOUD_ROLE_ARN` | Target role ARN |
-`ALIBABA_CLOUD_OIDC_PROVIDER_ARN` | OIDC IdP ARN |
-`ALIBABA_CLOUD_OIDC_TOKEN_FILE` | Projected OIDC JWT path |
-`ALIBABA_CLOUD_STS_ENDPOINT` | STS endpoint có thể là VPC endpoint |
-`ALIBABA_CLOUD_STS_REGION` | STS region |
-`ALIBABA_CLOUD_VPC_ENDPOINT_ENABLED` | Tùy chọn VPC access |
+| `ALIBABA_CLOUD_ROLE_ARN` | Target role ARN |
+| `ALIBABA_CLOUD_OIDC_PROVIDER_ARN` | OIDC IdP ARN |
+| `ALIBABA_CLOUD_OIDC_TOKEN_FILE` | Projected OIDC JWT path |
+| `ALIBABA_CLOUD_STS_ENDPOINT` | STS endpoint (may be VPC endpoint) |
+| `ALIBABA_CLOUD_STS_REGION` | STS region |
+| `ALIBABA_CLOUD_VPC_ENDPOINT_ENABLED` | VPC access option |
 
-OIDC JWT file là **credential để trao đổi STS**, dù không phải Alibaba AK. Không log nội dung JWT, không copy sang ConfigMap hoặc environment static; ACK tự rotate file và SDK cần đọc token **hiện hành** mỗi lần authentication.
+The OIDC JWT file is a **credential exchanged with STS**, even though it is not an Alibaba AK. Never log JWT contents or copy them into ConfigMaps or static env vars; ACK rotates the file automatically, and the SDK must read the **current** token on each authentication.
 
-### 13.5. Không fallback sang node role trong ACK
+### 13.5. Prevent Fallback to the Node Role in ACK
 
-Nếu thiếu OIDC vars, default credential chain có thể tiếp tục tìm file profile hoặc ECS metadata. Điều này nguy hiểm vì service có thể chạy dưới **node role quyền rộng**. Để fail closed:
+If OIDC vars are absent, the default credential chain may keep searching profiles or ECS metadata—dangerous because the service would run as the **broad node role**. To fail closed:
 
-- Không đóng gói AK hoặc `~/.aliyun/config.json` vào image.
-- Kiểm đủ OIDC vars và token file.
-- Dùng **explicit OIDC provider** hoặc tắt metadata fallback qua `ALIBABA_CLOUD_ECS_METADATA_DISABLED=true`.
-- Negative test: Pod khác ServiceAccount không được truy cập bucket role của `orders-sa`.
+- Never bundle AKs or `~/.aliyun/config.json` into images.
+- Verify OIDC vars and token file presence.
+- Use an **explicit OIDC provider** or disable metadata fallback via `ALIBABA_CLOUD_ECS_METADATA_DISABLED=true`.
+- Negative test: a Pod with a different ServiceAccount must fail to access `orders-sa`'s bucket role.
 
-## 14. Java Credentials SDK với `oidc_role_arn`
+## 14. Java Credentials SDK with `oidc_role_arn`
 
-### 14.1. Explicit provider cho ACK
+### 14.1. Explicit Provider for ACK
 
 ```java
 package example.identitylab;
@@ -830,7 +830,7 @@ public final class RrsaCredentialFactory {
 }
 ```
 
-Provider này **không cần long-lived AK**. Kết hợp với product SDK:
+This provider **needs no long-lived AK**. Combining with a product SDK:
 
 ```java
 com.aliyun.credentials.Client provider =
@@ -839,32 +839,32 @@ com.aliyun.teaopenapi.models.Config cfg =
     new com.aliyun.teaopenapi.models.Config();
 cfg.setEndpoint("<APPROVED_OPENAPI_ENDPOINT>");
 cfg.setCredential(provider);
-// Khởi tạo đúng generated product Client; reuse singleton ở Spring Boot.
+// Instantiate the matching generated product Client; reuse as singleton in Spring Boot.
 ```
 
-Đoạn thứ hai là **fragment**, phải bổ sung endpoint/product SDK thật. Tham số session expiration phải nằm trong giới hạn role. Với ACK đã injection đúng, có thể dùng `new com.aliyun.credentials.Client()` của default chain; tuy nhiên phải tránh AK/profile shadowing.
+The second snippet is a **fragment** needing an actual endpoint and product SDK. Session expiration must fit within the role's allowed limit. Once ACK injection is verified, you could use the default chain's `new com.aliyun.credentials.Client()`, provided AK/profile shadowing is prevented.
 
-### 14.2. Ba loại token không thay thế nhau
+### 14.2. Three Tokens That Never Substitute for One Another
 
-| Token | Bên phát hành | Dùng để |
+| Token | Issuer | Purpose |
 |---|---|---|
-ServiceAccount OIDC JWT | ACK token projector | STS AssumeRoleWithOIDC |
-STS AK/Secret/SecurityToken | Alibaba STS | Ký Alibaba OpenAPI |
-Kubernetes API ServiceAccount token | Kubernetes API server | K8s API theo RBAC |
+| ServiceAccount OIDC JWT | ACK token projector | STS `AssumeRoleWithOIDC` |
+| STS AK/Secret/SecurityToken | Alibaba STS | Sign Alibaba OpenAPI |
+| Kubernetes API ServiceAccount token | Kubernetes API server | K8s API via RBAC |
 
-Không dùng K8s/OIDC JWT để ký trực tiếp `ecs:DescribeRegions`. App phải dùng provider trao đổi OIDC thành STS credential rồi gửi OpenAPI.
+Never use a K8s/OIDC JWT directly to sign `ecs:DescribeRegions`. The app must use a provider exchanging OIDC for STS credentials before calling OpenAPI.
 
-## 15. AssumeRole và cross-account role chaining
+## 15. `AssumeRole` and Cross-Account Role Chaining
 
-### 15.1. Khi nào cần AssumeRole thay vì instance role trực tiếp?
+### 15.1. When Use `AssumeRole` Instead of a Direct Instance Role?
 
-- CI/CD từ account A cần deploy vào account B nhưng không muốn giữ AK của B.
-- Developer cần nâng quyền có thời hạn trong một account thông qua role-based SSO.
-- Java service trên ECS account A cần đọc OSS bucket ở account B.
-- Automation cần session policy hẹp cho một batch job.
-- Workload external không có ECS/RRSA nhưng có nguồn identity để assume role.
+- CI/CD in account A deploying to account B without storing B's AKs.
+- Developers temporarily elevating privileges within an account via role-based SSO.
+- A Java service on ECS in account A reading an OSS bucket in account B.
+- Automation needing a narrow session policy for a batch job.
+- External workloads lacking ECS/RRSA yet holding a source identity to assume roles.
 
-### 15.2. Cross-account flow
+### 15.2. Cross-Account Flow
 
 ```mermaid
 flowchart LR
@@ -881,14 +881,14 @@ flowchart LR
 
 Checklist:
 
-1. Role A có `sts:AssumeRole` trên **ARN role B cụ thể**.
-2. Role B trust policy cho phép **role A ARN**, không tin toàn account nếu không cần.
-3. Role B permission chỉ cho phép API/resource cần thiết.
-4. Session policy có thể thu hẹp hơn nữa, không mở rộng quyền.
-5. Product client dùng **role B STS provider** được auto-renew khi cần.
-6. ActionTrail ghi rõ session name/source role; xét external ID với third-party integrations.
+1. Role A has `sts:AssumeRole` on **the exact role B ARN**.
+2. Role B trust policy permits **role A's ARN**, avoiding whole-account trust unless required.
+3. Role B permissions allow only necessary APIs/resources.
+4. Session policy can narrow further, never expand.
+5. Product client uses the **role B STS provider**, auto-renewing as needed.
+6. ActionTrail records session name/source role; consider `ExternalId` for third-party integrations.
 
-### 15.3. Credential source dùng AK: `ram_role_arn`
+### 15.3. Credential Source Using AK: `ram_role_arn`
 
 ```java
 import com.aliyun.credentials.Client;
@@ -902,14 +902,14 @@ cfg.setRoleArn(System.getenv("ALIBABA_CLOUD_ROLE_ARN"));
 cfg.setRoleSessionName("shop-lab-assume-role");
 cfg.setRoleSessionExpiration(3600);
 Client provider = new Client(cfg);
-// Provider dùng source AK để AssumeRole và renew STS.
+// Provider uses source AK to call AssumeRole and renew STS.
 ```
 
-**Chỉ là mẫu chuyển tiếp:** source vẫn có RAM user AK trong environment. Không dùng root AK; ưu tiên role-based SSO/ECS/ACK để loại bỏ permanent AK khi có thể.
+**Transitional pattern only:** the source still uses a RAM user AK in environment variables. Never use root AKs; prefer role-based SSO/ECS/ACK to eliminate permanent AKs wherever possible.
 
-### 15.4. Chaining không cần AK dài hạn
+### 15.4. Chaining Without Long-Lived AKs
 
-Theo tài liệu Credentials Java V2.0, shared profile `config.json` có **`ChainableRamRoleArn`** và `source_profile`, cho phép nguồn là instance role/ECS hoặc OIDC rồi assume target role. Cấu trúc minh họa:
+Per Credentials Java V2.0 docs, shared profile `config.json` supports **`ChainableRamRoleArn`** and `source_profile`, allowing an ECS instance role or OIDC source to assume a target role. Illustrative structure:
 
 ```json
 {
@@ -932,17 +932,17 @@ Theo tài liệu Credentials Java V2.0, shared profile `config.json` có **`Chai
 }
 ```
 
-Không commit profile chứa **AccessKey** hoặc STS secrets vào Git, không đưa `~/.aliyun/config.json` từ laptop vào image. Nếu production dùng profile chain có ECS metadata, vẫn cần IMDSv2 required, SDK đủ mới và security review.
+Never commit profiles containing **AccessKeys** or STS secrets to Git, and never copy `~/.aliyun/config.json` from a laptop into images. If production uses profile chaining with ECS metadata, enforce IMDSv2, a current SDK version, and security review.
 
-### 15.5. Limits của role chaining
+### 15.5. Limits of Role Chaining
 
-Chaining tạo thêm trust boundaries, overhead, và có các ràng buộc session duration/quota tùy STS/role model. Không mặc định `DurationSeconds=43200` luôn được chấp nhận trong chain; đọc STS docs đúng trường hợp. Cân nhắc direct role trust thay vì ba lần assume role nếu không có yêu cầu tổ chức.
+Chaining adds trust boundaries, overhead, and session duration/quota limits per STS/role rules. Never assume `DurationSeconds=43200` works inside chains; check STS docs for the scenario. Prefer direct role trust over three-hop chains unless organizationally required.
 
-## 16. Credentials URI và external token broker
+## 16. Credentials URI and External Token Brokers
 
-### 16.1. Khi ứng dụng không chạy trên ECS/ACK
+### 16.1. When Apps Run Outside ECS/ACK
 
-Một workload on-prem có thể dùng **credential broker** do tổ chức quản lý. Alibaba Cloud Credentials hỗ trợ `credentials_uri`, provider gọi một HTTP(S) endpoint có contract trả temporary credentials và cache/renew chúng.
+An on-prem workload can use an organization-managed **credential broker**. Alibaba Cloud Credentials supports `credentials_uri`, where the provider calls an HTTP(S) endpoint adhering to a contract returning temporary credentials, caching and renewing them.
 
 ```json
 {
@@ -954,7 +954,7 @@ Một workload on-prem có thể dùng **credential broker** do tổ chức qu�
 }
 ```
 
-### 16.2. Java config mẫu
+### 16.2. Sample Java Config
 
 ```java
 com.aliyun.credentials.models.Config cfg =
@@ -965,28 +965,28 @@ com.aliyun.credentials.Client provider =
     new com.aliyun.credentials.Client(cfg);
 ```
 
-### 16.3. Rủi ro broker/token proxy
+### 16.3. Broker/Token Proxy Risks
 
-Endpoint này trả **AK secret + security token** nên phải được bảo vệ nghiêm ngặt:
+This endpoint returns **AK secrets + security tokens** and must be tightly guarded:
 
-- Không lấy URI từ untrusted client input, tránh SSRF/credential exfiltration.
-- Dùng mạng private, TLS certificate validation, workload auth/mTLS nếu hỗ trợ.
-- Server broker phải kiểm **caller identity**, mapping tenant → role và scope.
-- Ghi audit issuance/expiration metadata, không ghi credential values.
-- Giới hạn request rate, có monitoring và escalation khi broker unavailable.
-- Không trả credentials của role admin chỉ vì caller có thể truy cập URL.
+- Never accept URIs from untrusted client inputs, preventing SSRF/credential exfiltration.
+- Use private networking, TLS certificate validation, and workload auth/mTLS where supported.
+- The broker server must verify **caller identity**, tenant-to-role mappings, and scopes.
+- Audit issuance/expiration metadata without logging credential values.
+- Rate-limit requests, monitor availability, and alert when the broker is down.
+- Never dispense admin role credentials just because a caller can reach the URL.
 
-## 17. Cơ chế tự làm mới (auto-refresh) trong Java Credentials
+## 17. Auto-Refresh Mechanics in Java Credentials
 
-### 17.1. Cache do provider giữ
+### 17.1. Provider-Maintained Cache
 
-Theo tài liệu **21/06/2026**, `ram_role_arn`, `ecs_ram_role`, `oidc_role_arn` và `credentials_uri` hỗ trợ tự refresh:
+Per docs dated **21/06/2026**, `ram_role_arn`, `ecs_ram_role`, `oidc_role_arn`, and `credentials_uri` support auto-refresh:
 
-1. Lần đầu `getCredential()`, provider lấy STS credential từ nguồn.
-2. Provider cache bộ credential và `Expiration`.
-3. Các lần sau cùng client instance có thể dùng cache mà không gọi STS/IMDS lại.
-4. Khi credential hết hạn, provider lấy credential mới và cập nhật cache.
-5. Riêng **`ecs_ram_role`** được docs mô tả chủ động refresh trước **15 phút** so với expiration.
+1. On the first `getCredential()`, the provider fetches STS credentials from the source.
+2. The provider caches the credential set and `Expiration`.
+3. Subsequent calls on the same client instance reuse the cache without re-calling STS/IMDS.
+4. Once expired, the provider fetches fresh credentials and updates the cache.
+5. Specifically, **`ecs_ram_role`** is documented as proactively refreshing **15 minutes** before expiration.
 
 ```mermaid
 flowchart TD
@@ -1005,14 +1005,14 @@ flowchart TD
     OK -- No --> ERR
 ```
 
-### 17.2. Không lấy quy tắc 15 phút gắn vào mọi provider
+### 17.2. Do Not Apply the 15-Minute Rule to Every Provider
 
-Tài liệu nêu **ecs_ram_role** chủ động refresh trước 15 phút. Không kết luận `ram_role_arn`/`oidc_role_arn` dùng cùng ngưỡng hoặc cùng scheduler; behavior tùy SDK/phiên bản. Cần test refresh qua vòng đời thực và theo dõi logs/STS errors.
+Docs specifically cite **15-minute** proactive refresh for **`ecs_ram_role`**. Never assume `ram_role_arn`/`oidc_role_arn` share that exact threshold or background scheduler; behavior depends on SDK/version. Test refreshes across real lifetimes and monitor logs/STS errors.
 
-### 17.3. Dùng singleton và không rebuild client mỗi request
+### 17.3. Use a Singleton and Do Not Rebuild Clients per Request
 
 ```java
-// Fragment Spring Boot @Configuration class; bổ sung imports khi dùng thật.
+// Spring Boot @Configuration fragment; add imports for real usage.
 @Bean
 com.aliyun.credentials.Client credentialsForEcs() throws Exception {
     com.aliyun.credentials.models.Config cfg =
@@ -1023,68 +1023,68 @@ com.aliyun.credentials.Client credentialsForEcs() throws Exception {
 }
 ```
 
-Một product OpenAPI client tham chiếu provider bean trong `setCredential`. Nếu ứng dụng cần hai roles, tạo **hai providers rõ scope** chứ không mutate cùng provider giữa các request threads.
+Product OpenAPI clients reference the provider bean via `setCredential`. If an app needs two roles, create **two clearly scoped providers** rather than mutating one provider across request threads.
 
-### 17.4. Timeline minh họa
+### 17.4. Illustrative Timeline
 
 ```text
-AssumeRole duration: 3.600 s.
+AssumeRole duration: 3,600 s.
 
 T+0:      Cache empty -> provider fetches session A.
 T+300:    Reuse session A.
 T+3600+:  Session A expired -> provider fetches session B when needed.
 T+3900:   Session B still valid -> reuse B.
 
-Note: ECS provider có thể proactively refresh sớm.
-Timeline chỉ để hiểu vòng đời, không phải scheduler contract.
+Note: ECS provider may proactively refresh earlier.
+Timeline illustrates lifecycle concepts, not a scheduler SLA.
 ```
 
-Không đo refresh bằng cách in toàn bộ AK secret và token ra log. Chỉ ghi **credential acquisition outcome**, role identity metadata nếu cho phép, expiration/age, request ID và OpenAPI success. Trong CI có thể dùng mock provider hoặc sandbox audit STS calls.
+Never verify refresh by printing AK secrets and tokens to logs. Log only **credential acquisition outcomes**, permitted role identity metadata, expiration/age, request IDs, and OpenAPI success. In CI, use mock providers or sandbox STS audit trails.
 
-### 17.5. Gọi STS mỗi request vừa tốn vừa rủi ro
+### 17.5. Calling STS on Every Request Is Both Costly and Risky
 
-Nếu service có 1.000 API calls/s và mỗi call tự AssumeRole mới, trong 3.600 giây sẽ có **3,6 triệu STS calls** theo phép nhân thô. Cách này tăng latency, sessions, quota usage và throttling, trong khi một shared provider cache có thể dùng cùng credential cho nhiều requests trong thời hạn cho phép.
+If a service makes 1,000 API calls/s and runs `AssumeRole` on every call, 3,600 seconds produce **3.6 million STS calls** by rough multiplication. That inflates latency, session counts, quota usage, and throttling, whereas one shared provider cache serves countless requests within the session lifetime.
 
-### 17.6. Không tự viết một timer thay SDK khi không cần
+### 17.6. Do Not Write Custom Timers Instead of Using the SDK Unnecessarily
 
-Timer tự làm cần giải quyết clock skew, race conditions, stale values, retry storm, refresh lock, atomic update của bộ ba AK/secret/token và STS outages. Ưu tiên provider chính thức; tự viết chỉ khi tích hợp không được hỗ trợ và đã có unit tests/integration/observability.
+A DIY timer must handle clock skew, races, stale reads, retry storms, refresh locks, atomic updates across AK/secret/token triples, and STS outages. Prefer official providers; write custom ones only when integrations lack official support and with thorough unit/integration/observability coverage.
 
-## 18. Concurrency, STS outages và session lifetimes trong Spring Boot
+## 18. Concurrency, STS Outages, and Session Lifetimes in Spring Boot
 
-### 18.1. Nhiều request threads cùng gặp expiration
+### 18.1. Many Request Threads Hitting Expiration Simultaneously
 
-Nếu 200 servlet threads cùng tạo `new Client()` và xin STS, sẽ có nhiều requests đồng thời không cần thiết. Dùng singleton Credentials provider/product client để tận dụng cache. Mỗi process giữ một provider, nhưng **200 ACK Pods** vẫn có nhiều caches; rolling deployment/maxSurge, backoff và quota management giúp giảm burst lúc startup.
+If 200 servlet threads each instantiate `new Client()` and call STS, massive redundant traffic ensues. Use singleton Credentials providers and product clients to share caches. Each process keeps one provider, yet **200 ACK Pods** maintain 200 caches; rolling deployments/`maxSurge`, backoff, and quota planning mitigate startup bursts.
 
-### 18.2. Clock skew và UTC
+### 18.2. Clock Skew and UTC
 
-Token expiration và request signature có thể fail khi clock ECS/Pod lệch thời gian. Đảm bảo đồng bộ NTP; kiểm `Instant.now()`/UTC khi đọc `Expiration`. Không so sánh token expiry theo múi giờ trình duyệt; không tự gia hạn STS bằng cách sửa system clock.
+Token expiration and request signatures fail if ECS/Pod clocks drift. Maintain NTP sync; use `Instant.now()`/UTC when evaluating `Expiration`. Never compare token expiry in browser timezones; never alter system clocks to "extend" STS.
 
-### 18.3. STS endpoint và mạng VPC
+### 18.3. STS Endpoints and VPC Networking
 
-ACK RRSA thường inject `ALIBABA_CLOUD_STS_ENDPOINT=sts-vpc.<region>.aliyuncs.com`. Cần kiểm:
+ACK RRSA often injects `ALIBABA_CLOUD_STS_ENDPOINT=sts-vpc.<region>.aliyuncs.com`. Verify:
 
-- Private STS endpoint đúng region/edition được hỗ trợ.
-- VPC DNS, route, NACL/SG, HTTPS 443; TLS certificate trust.
-- SDK version có đọc endpoint env hay phải đặt `STSEndpoint` explicitly.
-- Các proxy không đánh cắp HTTP headers/bodies chứa STS request/response.
+- Private STS endpoint supports your region/edition.
+- VPC DNS, routes, NACLs/SGs, HTTPS 443, and TLS trust.
+- Whether the SDK version honors the env var or needs explicit `STSEndpoint`.
+- Proxies never intercept/steal STS HTTP headers/bodies.
 
-**Metadata endpoint 100.100.100.200 không phải STS API endpoint**. Không thay thế hostname STS bằng IP metadata trong Java config.
+**Metadata endpoint `100.100.100.200` is not an STS API endpoint.** Never put the metadata IP into Java STS endpoint configuration.
 
-### 18.4. Timeout/retry không được lấn át business SLO
+### 18.4. Timeouts/Retries Must Not Breach Business SLOs
 
-Ví dụ một request GET OSS có deadline 3 giây, nhưng credential provider chờ STS 10 giây lúc token expired. Tình huống đó cần bounded timeout/bulkhead và graceful 503/ retry ở request layer; không để client threads treo vô thời hạn. Credential refresh errors và OSS permission denials **không cùng chiến lược retry**.
+Suppose an OSS GET request has a 3-second deadline, yet the credential provider waits 10 seconds on STS after token expiry. Enforce bounded timeouts/bulkheads and graceful 503/retries at the request layer; never let client threads hang indefinitely. Credential refresh errors and OSS permission denials require **different retry strategies**.
 
-### 18.5. Sau khi role bị revoke
+### 18.5. After a Role Is Revoked
 
-Provider có thể còn cache credential session cũ. Việc thay role policy có hiệu lực theo authorization pipeline; không coi cache tồn tại là quyền vẫn còn. Khi thu hồi khẩn cấp, kiểm resource access thật bằng controlled negative test và ActionTrail, đồng thời invalidate/disable role/policy theo incident response; không chờ tự refresh để xem là đã an toàn.
+Providers may still cache an earlier credential session. Role policy changes take effect in the authorization pipeline; never equate cached tokens with active permissions. In emergency revocations, verify actual resource access via controlled negative tests and ActionTrail while disabling/detaching roles/policies per incident response—never just wait for cache expiry.
 
-## 19. Khi nào cấp STS cho browser/mobile thay vì server Java?
+## 19. When Issue STS to Browser/Mobile Instead of the Java Server?
 
-### 19.1. Không nhúng permanent AK vào client bên ngoài
+### 19.1. Never Embed Permanent AKs in External Clients
 
-Ứng dụng mobile/web có thể upload ảnh trực tiếp lên OSS. Cấp **RAM user AK dài hạn** vào JavaScript/mobile APK là nguy hiểm: người dùng có thể trích xuất binary/bundle hoặc network payload.
+Mobile/web apps often upload images directly to OSS. Embedding a **long-lived RAM user AK** in JavaScript or mobile APKs is dangerous: users can extract binaries/bundles or network payloads.
 
-Giải pháp phổ biến:
+Common solution:
 
 ```mermaid
 sequenceDiagram
@@ -1102,29 +1102,29 @@ sequenceDiagram
     OSS-->>B: Upload status
 ```
 
-Backend cần chỉ cấp quyền cho **bucket/prefix/key đã xác minh người dùng có quyền**, thời gian sống ngắn, kích thước/content type constraints nếu sản phẩm/luồng hỗ trợ, và anti-abuse rate limit. Đừng phát một token có `oss:*` toàn bucket cho mọi tài khoản chỉ để tránh viết authorization.
+The backend must scope access strictly to the **bucket/prefix/key the user is authorized for**, with short lifetimes, size/content-type constraints where supported, and anti-abuse rate limits. Never issue an account-wide `oss:*` token just to skip writing authorization logic.
 
-### 19.2. STS vs presigned URL
+### 19.2. STS vs. Presigned URLs
 
-| Phương án | Khi phù hợp | Rủi ro cần kiểm |
+| Option | When Suitable | Risks to Control |
 |---|---|---|
-Temporary STS credentials | Client cần gọi nhiều OSS operations trong scope | Cấp quá nhiều actions/prefix |
-Short-lived presigned URL | Một PUT/GET cụ thể | URL leak, replay trong TTL, content constraints |
-Backend proxy upload | Cần kiểm nội dung/pháp lý trực tiếp | Băng thông/backend CPU/cost |
+| Temporary STS credentials | Client needs multiple scoped OSS operations | Over-granting actions/prefixes |
+| Short-lived presigned URL | One specific PUT/GET | URL leakage, replay within TTL, content constraints |
+| Backend proxy upload | Direct content/compliance inspection needed | Bandwidth/backend CPU/cost |
 
-**STS token không nên trả cho client theo cách cho phép tùy ý chọn RoleArn/Policy**. Backend phải tạo/pin policy server-side dựa trên quyền đã được xác minh. Nếu người dùng yêu cầu cấp role admin, phải từ chối ở application layer.
+**Never issue STS tokens letting the client pick `RoleArn` or `Policy` arbitrarily.** The backend must construct/pin policies server-side from verified permissions. Reject any client attempts requesting admin roles at the application layer.
 
-### 19.3. Vì sao không dùng ECS role credential nguyên trạng cho browser?
+### 19.3. Why Never Hand ECS Instance Role Credentials Directly to Browsers?
 
-ECS instance role có thể có quyền cho cả service. Nếu backend đọc raw metadata và trả toàn bộ STS credential của instance role cho browser, client có thể dùng các quyền nội bộ không dành cho người dùng cuối. Thay vào đó dùng role dành riêng cho upload hoặc **backend-generated presigned URL** dựa trên authorization cụ thể.
+An ECS instance role may hold service-wide privileges. Returning raw metadata STS credentials to browsers exposes internal privileges never meant for end users. Issue dedicated upload roles or **backend-generated presigned URLs** scoped to specific authorizations instead.
 
-### 19.4. Token refresh phía client khác refresh backend
+### 19.4. Client-Side Refresh Differs from Backend Refresh
 
-Java backend provider có thể tự renew role credential để gọi STS/OpenAPI trong nhiều giờ. **Mobile/browser** không tự sử dụng cùng source identity này; khi STS client-side hết hạn, phải quay lại backend đã xác thực để được cấp token/upload URL mới. Không để client tự lưu long-lived AK dùng gọi STS.
+A Java backend provider auto-renews role credentials for hours. **Mobile/browsers** do not share that source identity; when client-side STS expires, the client re-authenticates with the backend to obtain a new token/upload URL. Never store long-lived STS-issuing AKs on clients.
 
-## 20. Session permissions, role trust và resource policy: điều tra theo từng lớp
+## 20. Session Permissions, Role Trust, and Resource Policies: Layer-by-Layer Triage
 
-### 20.1. Ba giai đoạn có thể bị chặn
+### 20.1. Three Stages Where Access Can Be Blocked
 
 ```mermaid
 flowchart TD
@@ -1145,68 +1145,68 @@ flowchart TD
     RESOURCE -- Yes --> OK
 ```
 
-### 20.2. STS Assumption thành công nhưng OSS AccessDenied
+### 20.2. STS Assumption Succeeds Yet OSS Returns `AccessDenied`
 
-Đây **không phải credential refresh failure**. Kiểm:
+This is **not a credential refresh failure**. Check:
 
-- Role có action `oss:GetObject` đúng Resource ARN?
-- Bucket/Object Policy có explicit deny hoặc policy khác?
-- Session policy `Policy` của AssumeRole có cắt mất quyền?
-- Key/prefix hoặc region/bucket có bị nhập sai?
-- Bucket ownership/cross-account resource boundaries có ràng buộc?
-- STS session có đúng target role hay bị default chain chọn nhầm identity?
+- Does the role hold `oss:GetObject` on the exact Resource ARN?
+- Does a Bucket/Object Policy impose an explicit deny or extra rule?
+- Did an `AssumeRole` `Policy` session policy cut away the permission?
+- Were key/prefix or region/bucket mistyped?
+- Are there bucket ownership/cross-account resource constraints?
+- Did the STS session assume the intended role, or did the default chain pick another identity?
 
-Không cấp `AdministratorAccess` để “sửa nhanh” khi một prefix ACL sai.
+Never grant `AdministratorAccess` as a "quick fix" for a bad prefix ACL.
 
-### 20.3. STS AssumeRole AccessDenied
+### 20.3. STS `AssumeRole` Returns `AccessDenied`
 
-Kiểm đồng thời **source role/user identity policy** có `sts:AssumeRole` trên đúng target role và **target trust policy** có đúng principal ARN. Với OIDC RRSA, kiểm issuer/audience/subject/service account namespace và JWT file; external identity không cần cấp một RAM-user identity policy như trường hợp AssumeRole RAM-to-RAM.
+Verify both the **source role/user identity policy** granting `sts:AssumeRole` on the target role and the **target trust policy** listing the source principal ARN. For OIDC RRSA, check issuer/audience/subject/ServiceAccount namespace and JWT file; external OIDC identities need no RAM-user identity policy like RAM-to-RAM AssumeRole does.
 
-### 20.4. Độ dài token không cố định
+### 20.4. Token Length Is Not Fixed
 
-Tài liệu RAM FAQ 2026 nêu `SecurityToken` không có max length cố định để app tự đoán. Không định nghĩa cột DB `VARCHAR(256)` cho STS token rồi truncate. **Không lưu STS token vào RDS** trừ khi workflow credential broker đặc biệt đã được security phê duyệt; nếu phải lưu, dùng encryption, TTL, access audit và tránh plaintext logs.
+2026 RAM FAQ docs note `SecurityToken` has no fixed maximum length for apps to rely on. Never declare a `VARCHAR(256)` DB column and truncate STS tokens. **Never store STS tokens in RDS** unless a security-approved credential broker workflow specifically requires it—with encryption, TTLs, access audits, and zero plaintext logs.
 
-## 21. Hệ thống quan sát cho credential acquisition và refresh
+## 21. Observability for Credential Acquisition and Refresh
 
-### 21.1. Những metrics cần theo dõi
+### 21.1. Metrics to Track
 
-| Metric / tín hiệu | Mục đích | Tránh |
+| Metric / Signal | Purpose | Avoid |
 |---|---|---|
-`credential_acquisition_success_total` | Có lấy STS được không | Không gắn full token làm label |
-`credential_refresh_failure_total` | Lỗi renew theo provider | Không ghi AK secret |
-`credential_time_to_expiry_seconds` | Còn bao lâu trước expiry | Không alert theo timezone sai |
-`sts_assume_role_latency_ms` | STS network/authorization latency | Không log request body token |
-`sts_throttling_count` | Hạn mức STS khi rollout/burst | Không retry không giới hạn |
-`imds_v2_error_count` | ECS metadata unavailable | Không tự fallback IMDSv1 |
-`oidc_token_file_read_error_total` | ACK injection/permission/rotation issue | Không log OIDC JWT |
-`openapi_403_count` | Role/session/resource policy deny | Không trộn với STS timeout |
-`openapi_5xx_or_network_timeout` | API service/connectivity issue | Không xem là access denied |
-`wrong_identity_detected` | Default chain chọn nhầm principal | Không lộ principal data không cần thiết |
+| `credential_acquisition_success_total` | Tracks STS acquisition | Full tokens as labels |
+| `credential_refresh_failure_total` | Renewal errors per provider | Logging AK secrets |
+| `credential_time_to_expiry_seconds` | Time remaining before expiry | Wrong-timezone alerts |
+| `sts_assume_role_latency_ms` | STS network/auth latency | Logging token request bodies |
+| `sts_throttling_count` | STS quota hits during rollouts/bursts | Unbounded retries |
+| `imds_v2_error_count` | ECS metadata unreachable | Falling back to IMDSv1 |
+| `oidc_token_file_read_error_total` | ACK injection/permission/rotation bugs | Logging OIDC JWTs |
+| `openapi_403_count` | Role/session/resource policy denials | Conflating with STS timeouts |
+| `openapi_5xx_or_network_timeout` | API service/connectivity faults | Treating as access denied |
+| `wrong_identity_detected` | Default chain selected wrong principal | Exposing unnecessary principal data |
 
-Tên metrics là **gợi ý instrumentation**, không phải các metrics có sẵn mặc định trong `credentials-java` hoặc CloudMonitor. Nếu SDK không expose refresh metrics trực tiếp, wrap operation boundaries/exception handling hoặc dùng dependency-level instrumentation **không chụp raw STS values**.
+Metric names are **suggested instrumentation**, not built-in metrics from `credentials-java` or CloudMonitor. If the SDK lacks safe refresh metrics, wrap operation boundaries/exception handlers or use dependency instrumentation **without capturing raw STS values**.
 
-### 21.2. ActionTrail và STS session audit
+### 21.2. ActionTrail and STS Session Audits
 
-Khi một RAM role được assume, **STS calls** và resource access có thể để lại audit records theo khả năng ActionTrail/region/service. Ghi:
+When a RAM role is assumed, **STS calls** and resource access can produce audit trails depending on ActionTrail/region/service support. Record:
 
-- Role ARN/source account identity và session name.
-- Target OpenAPI action, resource, timestamp, result/code và `RequestId`.
-- Build SHA/image digest/Pod/instance ID để correlate.
-- Những thay đổi trust policy, permission policy, role attachment, OIDC provider.
-- Số lượng AssumeRole calls bất thường/role assumptions từ nguồn không mong muốn.
+- Role ARN/source account identity and session name.
+- Target OpenAPI action, resource, timestamp, result/code, and `RequestId`.
+- Build SHA/image digest/Pod/instance ID for correlation.
+- Changes to trust policies, permission policies, role attachments, and OIDC providers.
+- Spikes in `AssumeRole` calls or assumptions from unexpected sources.
 
-Không copy STS secret/token vào log dù được che một phần. **Log nguồn có thể là dữ liệu nhạy cảm**; phân quyền SLS/ActionTrail, retention và masking.
+Never copy STS secrets/tokens into logs even partially masked. **Source logs themselves can be sensitive data**; apply SLS/ActionTrail RBAC, retention, and masking.
 
-### 21.3. Health probe không nên phụ thuộc STS mỗi lần
+### 21.3. Health Probes Should Not Call STS Every Time
 
-Nếu `/actuator/health/readiness` gọi STS thật mỗi vài giây, hàng trăm pods sẽ tạo STS load lớn; khi STS outage ngắn, mọi Pods có thể bị loại khỏi Service, gây cascading failure dù cache credentials vẫn hợp lệ. Nên:
+If `/actuator/health/readiness` calls live STS every few seconds, hundreds of pods generate heavy STS load; during a brief STS blip, every Pod turns unready, causing cascading failures even though cached credentials are still valid. Instead:
 
-1. Liveness chỉ kiểm process, không gọi STS/OSS.
-2. Readiness có chiến lược kết hợp local state + yêu cầu nghiệp vụ, không phải mọi external dependency đều phải UP từng probe.
-3. Synthetic monitor chạy theo lịch phù hợp để kiểm credential renewal trên sandbox.
-4. Alert độc lập cho refresh failures và time-to-expiry, không giữ secrets.
+1. Liveness checks only the process, calling neither STS nor OSS.
+2. Readiness combines local state and essential business checks without requiring every external dependency to be UP on every probe.
+3. Synthetic monitors run on a controlled cadence to test credential renewal in sandboxes.
+4. Alert separately on refresh failures and time-to-expiry without storing secrets.
 
-### 21.4. Mẫu structured log **không chứa credential**
+### 21.4. Structured Log Sample **Containing Zero Credentials**
 
 ```json
 {
@@ -1222,68 +1222,68 @@ Nếu `/actuator/health/readiness` gọi STS thật mỗi vài giây, hàng tră
 }
 ```
 
-Đây là log structure **minh họa**. Không gắn `SecurityToken`, raw credentials, OIDC JWT, signed request Authorization header, tokenized signed URLs hoặc query parameters chứa secrets.
+This is an **illustrative** log structure. Never include `SecurityToken`, raw credentials, OIDC JWTs, signed `Authorization` headers, tokenized signed URLs, or secret-bearing query parameters.
 
-## 22. Xử lý retry, expiration và lỗi đặc thù STS trong Java
+## 22. Handling Retries, Expiration, and STS-Specific Errors in Java
 
-### 22.1. Bảng lỗi theo lớp
+### 22.1. Layered Error Table
 
-| Triệu chứng | Tầng lỗi | Phân tích và hướng xử lý |
+| Symptom | Error Layer | Analysis and Remediation |
 |---|---|---|
-`unable to get credentials from any provider` | Default chain | Không có configured identity; kiểm env/profile/IMDS/OIDC |
-`InvalidAccessKeyId.NotFound` | AccessKey/identity | AK stale/revoked, wrong ID/source |
-`InvalidSecurityToken.Expired` | STS expiration | Tĩnh STS hoặc auto-refresh fail; kiểm provider/source |
-`InvalidSecurityToken` | Signature/triple mismatch | Ba trường STS không từ một session, clock skew |
-`NoPermission` khi AssumeRole | STS trust/caller policy | Kiểm cả source `sts:AssumeRole` và target trust |
-`EntityNotExist.Role` / wrong ARN | RAM resource | Role ARN/account/role name sai |
-`AccessDenied` sau STS thành công | Product API permission | Role/session policy/bucket ACL/resource |
-ECS IMDS `403` | IMDSv2 required/metadata mode | Kiểm SDK version, token mode, no IMDSv1 fallback |
-Metadata `404` cho role | Role name/attachment | ECS chưa attach role hoặc tên sai |
-`Read timed out` khi OIDC STS | Network/proxy/endpoint | VPC DNS/HTTPS, NACL/SG, TLS |
-OIDC `InvalidIdentityToken`/trust deny | RRSA | Issuer/aud/sub mismatch, stale projected token |
-`Throttling`/`ServiceUnavailable` | STS/OpenAPI capacity | Bounded exponential backoff+jitter |
-App chạy được laptop nhưng Pod 403 | Wrong provider/identity | Env AK shadows OIDC hoặc role policy của Pod khác |
-Failed after scaling/redeploy | Stampede/STS quota | Reuse provider + rolling updates |
-Root AK unexpectedly used | Credential shadowing | Static env/system properties/profile được ưu tiên |
+| `unable to get credentials from any provider` | Default chain | No configured identity; check env/profile/IMDS/OIDC |
+| `InvalidAccessKeyId.NotFound` | AccessKey/identity | Stale/revoked AK, wrong ID/source |
+| `InvalidSecurityToken.Expired` | STS expiration | Static STS or failed auto-refresh; check provider/source |
+| `InvalidSecurityToken` | Signature/triple mismatch | Three STS fields not from same session, clock skew |
+| `NoPermission` on `AssumeRole` | STS trust/caller policy | Check both source `sts:AssumeRole` and target trust |
+| `EntityNotExist.Role` / wrong ARN | RAM resource | Wrong Role ARN/account/role name |
+| `AccessDenied` after STS succeeds | Product API permission | Role/session policy/bucket ACL/resource |
+| ECS IMDS `403` | IMDSv2 required/metadata mode | Check SDK version, token mode, no IMDSv1 fallback |
+| Metadata `404` for role | Role name/attachment | ECS has no attached role or wrong name |
+| `Read timed out` on OIDC STS | Network/proxy/endpoint | VPC DNS/HTTPS, NACL/SG, TLS |
+| OIDC `InvalidIdentityToken`/trust deny | RRSA | Issuer/aud/sub mismatch, stale projected token |
+| `Throttling`/`ServiceUnavailable` | STS/OpenAPI capacity | Bounded exponential backoff+jitter |
+| Works on laptop, 403 on Pod | Wrong provider/identity | Env AK shadows OIDC or wrong Pod role policy |
+| Fails after scaling/redeploy | Stampede/STS quota | Reuse provider + rolling updates |
+| Root AK unexpectedly used | Credential shadowing | Static env/system properties/profiles took precedence |
 
-Error codes cụ thể **có thể khác theo product và SDK version**. Dùng `RequestId` và error payload được mask để so với docs lỗi tương ứng, không mặc định mọi 403 có nguyên nhân giống nhau.
+Exact error codes **can vary across products and SDK versions**. Use `RequestId` and masked error payloads against the matching error docs rather than assuming all 403s share one root cause.
 
-### 22.2. Retry policy phải phân loại
+### 22.2. Retry Policies Must Classify Errors
 
-| Lỗi | Có nên retry? | Lý do |
+| Error | Retry? | Reason |
 |---|---|---|
-STS timeout / transient 5xx | **Có**, bounded backoff/jitter | Có thể hồi phục |
-STS Throttling | **Có**, theo Retry-After/backoff nếu có | Đừng gây retry storm |
-Malformed RoleArn | **Không** cho tới khi sửa config | Lỗi permanent |
-OIDC issuer/audience mismatch | **Không** cho tới khi sửa trust/token | Không được assume role |
-OpenAPI `AccessDenied` | **Không** tự retry vô hạn | Thiếu permission/scope |
-OpenAPI idempotent GET timeout | **Có thể**, hạn mức và deadline | Không có side effect |
-OpenAPI create/update/delete timeout | **Cẩn thận** | Operation có thể đã thành công dù response mất |
+| STS timeout / transient 5xx | **Yes**, bounded backoff/jitter | Potentially recoverable |
+| STS `Throttling` | **Yes**, honoring `Retry-After`/backoff | Avoid retry storms |
+| Malformed `RoleArn` | **No** until config is fixed | Permanent error |
+| OIDC issuer/audience mismatch | **No** until trust/token is fixed | Role cannot be assumed |
+| OpenAPI `AccessDenied` | **No** infinite auto-retry | Missing permissions/scope |
+| OpenAPI idempotent GET timeout | **Possible**, within budget and deadline | Side-effect free |
+| OpenAPI create/update/delete timeout | **Careful** | Operation may have succeeded despite lost response |
 
-### 22.3. Không tự assume role vô hạn trong exception handler
+### 22.3. Never Loop `AssumeRole` Infinitely in Exception Handlers
 
 Anti-pattern:
 
 ```java
-// KHÔNG NÊN: retry vô hạn và không phân loại lỗi.
+// DO NOT DO THIS: infinite uncategorized retries.
 while (true) {
     try {
         return callAlibabaApi();
     } catch (Exception ignored) {
-        // Immediately retry: có thể bị AccessDenied vĩnh viễn.
+        // Immediate retry: may hit AccessDenied forever.
     }
 }
 ```
 
-Nên:
+Instead:
 
-- SDK provider quản lý credential refresh.
-- OpenAPI retry đúng loại lỗi, **max attempts** và **overall timeout**.
-- Bảo đảm operation idempotent hoặc có request idempotency token/`ClientToken` theo API supported.
-- Giữ `RequestId` để xác minh outcome trước khi retry thay đổi tài nguyên.
-- Trả lỗi có kiểm soát cho upstream, không lộ secrets.
+- Let the SDK provider manage credential refreshes.
+- Retry OpenAPI only on retryable error classes with **max attempts** and **overall timeouts**.
+- Ensure operations are idempotent or carry `ClientToken` where supported.
+- Retain `RequestId` to verify outcomes before retrying resource mutations.
+- Return controlled errors upstream without leaking secrets.
 
-### 22.4. Ví dụ error handling có phân loại (pseudocode)
+### 22.4. Classified Error Handling Example (Pseudocode)
 
 ```java
 try {
@@ -1303,136 +1303,136 @@ try {
 }
 ```
 
-Đây là **pseudocode**, cần implement helpers, checked exception handling, metrics và SDK-specific exception parsing. Không copy nguyên fragment vào production và cho rằng đã có retry logic an toàn.
+This is **pseudocode**; implement helpers, checked exception handling, metrics, and SDK-specific exception parsing. Never copy this fragment into production claiming you have complete retry safety.
 
-## 23. Bảo mật: từ metadata SSRF đến lộ OIDC/STS credentials
+## 23. Security: From Metadata SSRF to OIDC/STS Credential Leaks
 
-### 23.1. Các đường lộ bí mật dễ bị bỏ qua
+### 23.1. Easily Overlooked Leak Paths
 
-- `System.out.println(credential)` hoặc log toàn bộ SDK Config.
-- `exception.toString()` của wrapper tự viết chứa request headers.
-- HTTP access logs ghi query string có presigned OSS URL.
-- Actuator `/env`, `/configprops` hoặc debug endpoints public.
-- `kubectl describe pod` lộ secret env vars trong một số cấu hình vận hành.
-- OIDC token file bị mount vào sidecar/container không cần quyền.
-- Docker image chứa `~/.aliyun/config.json` hoặc `application-prod.yml` có AccessKey.
-- CI/CD artifact dumps, unit test reports, APM traces, SLS log retention rộng.
-- SSRF chọc vào ECS metadata endpoint, rồi lấy STS của instance role.
+- `System.out.println(credential)` or logging full SDK Configs.
+- Custom wrapper `exception.toString()` dumping request headers.
+- HTTP access logs recording query strings with presigned OSS URLs.
+- Publicly exposed Actuator `/env`, `/configprops`, or debug endpoints.
+- `kubectl describe pod` exposing secret env vars in certain setups.
+- OIDC token files mounted into unprivileged sidecars/containers.
+- Docker images containing `~/.aliyun/config.json` or `application-prod.yml` with AccessKeys.
+- CI/CD artifact dumps, unit test reports, APM traces, or broad SLS log retention.
+- SSRF hitting the ECS metadata endpoint and stealing instance role STS credentials.
 
-### 23.2. Dùng Secrets Manager khi không còn lựa chọn workload identity
+### 23.2. Use Secrets Manager When Workload Identity Is Impossible
 
-Nếu một legacy SDK bắt buộc cần permanent AK:
+If a legacy SDK strictly requires a permanent AK:
 
-1. Dùng **RAM user AK** với least privilege (không dùng root).
-2. Lưu trong **KMS Secrets Manager**/secret system, rotate có audit.
-3. Không bake secrets vào image/IaC.
-4. Hạn chế access IAM/network, monitor use và expiration/rotation.
-5. Đặt kế hoạch migrate sang ECS role/RRSA/OIDC provider.
+1. Use a **least-privilege RAM user AK** (never root).
+2. Store in **KMS Secrets Manager**/vault with audited rotation.
+3. Never bake secrets into images/IaC.
+4. Restrict IAM/network access, monitor usage, and track expiration/rotation.
+5. Plan migration to ECS roles/RRSA/OIDC providers.
 
-KMS bảo vệ storage/distribution tốt hơn file plaintext, nhưng **không tự biến permanent AK thành temporary STS**.
+KMS protects storage/distribution far better than plaintext files, yet **never turns a permanent AK into temporary STS**.
 
-### 23.3. Policy design tối thiểu và cách đánh giá
+### 23.3. Minimal Policy Design and Evaluation
 
-| Nguyên tắc | Ví dụ |
+| Principle | Example |
 |---|---|
-Scoped action | `oss:GetObject`, không `oss:*` |
-Scoped resource | Prefix bucket cụ thể |
-Scoped trust | OIDC `sub` namespace/ServiceAccount cụ thể |
-Short session | `DurationSeconds` đủ cho job, không kéo tối đa theo thói quen |
-No static fallback | Explicit ECS/RRSA provider |
-Separation of duty | Platform admin gắn role; app role chỉ dùng data APIs |
-Transport security | STS/OpenAPI HTTPS, IMDSv2 |
-Audit | STS sessions, role/policy changes, OpenAPI requests |
-Rotation/revoke | Sẵn runbook khi lộ token/role |
+| Scoped action | `oss:GetObject`, not `oss:*` |
+| Scoped resource | Specific bucket prefix |
+| Scoped trust | Specific OIDC `sub` namespace/ServiceAccount |
+| Short session | `DurationSeconds` fit for the job, not maxed out blindly |
+| No static fallback | Explicit ECS/RRSA provider |
+| Separation of duty | Platform admin attaches roles; app roles only call data APIs |
+| Transport security | STS/OpenAPI HTTPS, IMDSv2 |
+| Audit | STS sessions, role/policy changes, OpenAPI requests |
+| Rotation/revoke | Runbooks ready for token/role exposure |
 
-### 23.4. Trust policy rộng nguy hiểm hơn tưởng tượng
+### 23.4. Broad Trust Policies Are More Dangerous Than You Think
 
-Trust policy cho toàn bộ account hoặc không ràng buộc OIDC subject có thể cho nhiều principals assume role hơn dự kiến. Khi app role có `oss:DeleteObject` hoặc quản trị ECS/VPC, blast radius lớn. Review `Principal`, `Condition`, `ExternalId` và log AssumeRole changes; không chỉ xem permission policy của role.
+A trust policy open to an entire account or unconstrained OIDC subjects lets unintended principals assume the role. If an app role has `oss:DeleteObject` or ECS/VPC admin rights, the blast radius is huge. Review `Principal`, `Condition`, `ExternalId`, and `AssumeRole` change logs—never inspect only the role's permission policy.
 
-### 23.5. Temporary credentials vẫn là credential thật
+### 23.5. Temporary Credentials Are Still Real Credentials
 
-STS token dù hết hạn sau một giờ **vẫn cho phép action trong giờ đó**. Không công khai cho người ngoài, không gắn vào browser trừ scoped delegation được kiểm soát, không cho nhân viên gửi vào ticket/chat, không log STS pair “để tiện debug”.
+Even if an STS token expires in one hour, **it authorizes real actions during that hour**. Never share publicly, never embed in browsers outside controlled scoped delegation, never paste into tickets/chats, and never log STS pairs "for debugging."
 
-## 24. Khi credentials bị lộ: kế hoạch ứng phó
+## 24. Credential Exposure Incident Response Plan
 
-### 24.1. Ưu tiên khoanh vùng
+### 24.1. Containment Priorities
 
-1. Xác định loại credential lộ: **RAM user AK**, **STS session**, **OIDC JWT**, hay **IMDS metadata token**.
-2. Ghi thời điểm, source workload, assumed role/session, resources có thể truy cập, không sao chép token vào incident notes.
-3. Giới hạn phạm vi permissions và revoke theo cơ chế RAM được hỗ trợ; với nghi lộ STS, có thể cần **remove/detach role policies**, vô hiệu hóa role hoặc hành động theo FAQ để khiến active sessions mất quyền.
-4. Thay/fix nguồn lộ (repo, debug endpoint, token file mount, CI secrets, SSRF).
-5. Kiểm ActionTrail/OSS/ECS API access logs và bất thường theo session/time.
-6. Rotate permanent AK nếu liên quan và xóa cache/log artifacts chứa secret theo chính sách.
-7. Restore quyền có kiểm soát qua role/policy đã được security review, tránh phá production ngoài kế hoạch.
-8. Test lại IMDSv2/RRSA trust và negative access từ workload khác.
+1. Identify the leaked credential type: **RAM user AK**, **STS session**, **OIDC JWT**, or **IMDS metadata token**.
+2. Record timestamp, source workload, assumed role/session, and accessible resources without copying the token into incident notes.
+3. Constrain permissions and revoke via supported RAM mechanisms; for suspected STS leaks, you may need to **remove/detach role policies**, disable the role, or follow FAQs to strip permissions from active sessions.
+4. Fix the leak source (repo, debug endpoint, token file mount, CI secrets, SSRF).
+5. Inspect ActionTrail/OSS/ECS API access logs for anomalies within the exposure window.
+6. Rotate any permanent AKs involved and purge secret-bearing caches/log artifacts per policy.
+7. Restore least-privilege access cleanly through security-reviewed roles/policies without breaking production unexpectedly.
+8. Re-test IMDSv2/RRSA trust and negative access from unrelated workloads.
 
-### 24.2. Vì sao “chờ một giờ” không phải incident response?
+### 24.2. Why "Wait One Hour" Is Not Incident Response
 
-Role max session và STS TTL có thể lên đến nhiều giờ tùy cấu hình; trước expiry attacker vẫn có thể hoạt động. Khi quyền role bị thay đổi, phải xác nhận **effective access đã bị thu hồi** bằng controlled tests và audit, không giả định Credential provider refresh bảo vệ trong lúc token cũ còn hiệu lực.
+Max role sessions and STS TTLs can span multiple hours depending on config; before expiration, attackers stay active. Once role permissions change, verify **effective access is revoked** via controlled tests and audits rather than assuming credential provider refreshes protect you while old tokens remain valid.
 
-### 24.3. Nếu OIDC JWT bị lộ
+### 24.3. If an OIDC JWT Leaks
 
-JWT có thể bị dùng để xin STS trong thời hạn còn hợp lệ và trong phạm vi trust. Cần thu hẹp trust `oidc:sub`/`aud`, giới hạn token file ACL/volumes, rotate workload/service account và kiểm cluster OIDC IdP configuration. Không thay JWT bằng static AccessKey để “chữa nhanh”.
+A JWT can be exchanged for STS within its validity window and trust scope. Narrow `oidc:sub`/`aud` trust, lock down token file ACLs/volumes, rotate workload/service accounts, and audit cluster OIDC IdP configuration. Never swap a JWT for a static AccessKey as a "quick fix."
 
-## 25. Chi phí, quota và availability của STS/SDK
+## 25. Costs, Quotas, and Availability of STS/SDKs
 
-### 25.1. RAM/STS là control plane, chi phí đến từ cả workload
+### 25.1. RAM/STS Is Control Plane; Costs Span the Whole Workload
 
-Thông thường điều quan trọng hơn một mức phí gọi STS cố định là:
+Usually far more consequential than any direct STS call fee are:
 
-- **STS API quota/throttling** khi hàng trăm Pods đồng loạt renew.
-- **ECS/ACK compute** cho Java processes và networking.
-- **OpenAPI product request quotas/fees** theo ECS, OSS, RDS, etc.
-- **ActionTrail/SLS/ARMS** lưu audit/traces/metrics.
-- **Private endpoint, NAT/Internet egress** theo network topology.
-- **KMS Secrets Manager** nếu tổ chức dùng secret broker.
+- **STS API quotas/throttling** when hundreds of Pods renew simultaneously.
+- **ECS/ACK compute** for Java processes and networking.
+- **OpenAPI product request quotas/fees** across ECS, OSS, RDS, etc.
+- **ActionTrail/SLS/ARMS** audit/trace/metric storage.
+- **Private endpoints, NAT/Internet egress** per network topology.
+- **KMS Secrets Manager** if using a secret broker.
 
-Không mặc định mọi STS call tính phí, hoặc mọi OpenAPI call miễn phí; kiểm bảng giá hiện hành từng product/region. Dùng provider cache giúp giảm STS load/quota/latency, không có nghĩa hoàn toàn bỏ mọi API costs.
+Never assume every STS call is billed or every OpenAPI call is free; check current pricing per product/region. Provider caching lowers STS load/quotas/latency, though it does not eliminate all API costs.
 
-### 25.2. Một phép tính “refresh storm”
+### 25.2. "Refresh Storm" Math
 
 ```text
 200 Pods × 1 credential refresh per hour = 200 calls/hour
-  (mô hình gần đúng; chưa tính retry, rebalances, role chaining).
+  (approximate model; excludes retries, rebalances, role chaining).
 
-Nếu mỗi HTTP request lại assume role:
+If every HTTP request assumes a role:
   200 Pods × 50 req/s/Pod × 3600 s
-  = 36.000.000 STS calls/hour.
+  = 36,000,000 STS calls/hour.
 ```
 
-Con số minh họa cho thấy lợi ích của cache; **không phải** dự báo STS billing/quota của Alibaba Cloud. Với 200 Pods, each source role/chain may need multiple STS calls. Tổ chức cần kiểm regional STS quotas và behavior khi burst.
+These illustrative numbers highlight caching benefits; they are **not** Alibaba Cloud STS billing or quota forecasts. Across 200 Pods, each source role/chain may need multiple STS calls. Check regional STS quotas and burst behavior.
 
-### 25.3. Availability và cached credentials
+### 25.3. Availability and Cached Credentials
 
-Khi STS unavailable trong thời gian ngắn:
+During a brief STS outage:
 
-- Một credential vẫn còn valid có thể tiếp tục dùng được cho product API tùy provider/cache.
-- Khi hết hạn, renew thất bại thì OpenAPI requests có thể fail.
-- Không được tự nới TTL hoặc bỏ `SecurityToken` để ký request.
-- Có thể giảm blast radius bằng staggered rollouts, backoff/jitter và tránh health probes gọi STS quá dày.
-- Chọn VPC STS endpoint theo region và test DNS/network/credential retry tại chỗ.
+- Still-valid cached credentials can keep serving product API calls per provider/cache behavior.
+- Once expired, failed renewals cause OpenAPI requests to fail.
+- Never artificially extend TTLs or strip `SecurityToken` when signing.
+- Reduce blast radius with staggered rollouts, backoff/jitter, and keeping health probes off STS.
+- Use regional VPC STS endpoints and verify DNS/networking/credential retries locally.
 
-### 25.4. Role session quá ngắn cũng có trade-off
+### 25.4. Overly Short Role Sessions Have Trade-Offs
 
-15 phút có thể phù hợp một batch job cần giảm risk, nhưng với service có hàng nghìn replicas và refresh không tối ưu, STS load tăng. Chọn duration theo **risk, quota, workload latency, role permissions, revoke model**, không đặt ngắn nhất mọi tình huống.
+A 15-minute session lowers exposure for a batch job, but across thousands of service replicas with unoptimized refreshes, STS load rises. Choose durations balancing **risk, quotas, latency, role permissions, and revocation models**, rather than blindly picking the shortest option everywhere.
 
-## 26. CI/CD, môi trường và kiểm soát danh tính qua bản phát hành
+## 26. CI/CD, Environments, and Identity Controls Across Releases
 
-### 26.1. Dev/staging/prod nên dùng identities khác nhau
+### 26.1. Dev/Staging/Prod Must Use Distinct Identities
 
-| Môi trường | Credential source | Guardrail |
+| Environment | Credential Source | Guardrail |
 |---|---|---|
-Developer local | SSO/CloudSSO + temporary role | Không export root AK, không giữ STS trong Git |
-CI build | Workload federation/short-lived role từ CI runner | Build artifacts không chứa credentials |
-Staging ECS | Instance RAM role staging | Chỉ đọc/ghi bucket staging |
-Staging ACK | RRSA role namespace staging | `oidc:sub` chỉ đúng service account staging |
-Production ECS | Instance role production | IMDSv2 required, no static fallback |
-Production ACK | RRSA role production | Separate trust, namespace, explicit permission |
-Incident tooling | Break-glass role với approval/MFA | Audit/expiry/scope nhỏ nhất |
+| Developer local | SSO/CloudSSO + temporary role | Never export root AK; never commit STS to Git |
+| CI build | Workload federation/short-lived CI runner role | Build artifacts contain zero credentials |
+| Staging ECS | Staging instance RAM role | Accesses only staging buckets |
+| Staging ACK | Staging namespace RRSA role | `oidc:sub` scoped strictly to staging SA |
+| Production ECS | Production instance role | IMDSv2 required, no static fallback |
+| Production ACK | Production RRSA role | Separate trust, namespace, explicit permissions |
+| Incident tooling | Break-glass role with approval/MFA | Audited/expiring/minimal scope |
 
-**Không dùng production role trong integration test** chỉ vì staging bị thiếu API permission. Những lệnh debug quyền cao chạy bằng identity tách biệt, có audit, không nằm trong Java app image.
+**Never use a production role inside integration tests** just because staging lacks an API permission. Privileged debugging commands run under separate audited identities, never embedded inside Java app images.
 
-### 26.2. Pipeline nên có những gates nào?
+### 26.2. Required Pipeline Gates
 
 ```mermaid
 flowchart TB
@@ -1448,71 +1448,71 @@ flowchart TB
     SRC --> DEP --> SCAN --> UNIT --> IT --> IMG --> STAGE --> DRILL --> CANARY
 ```
 
-### 26.3. Kiểm tra không có static AK trong artifacts
+### 26.3. Verifying Zero Static AKs in Artifacts
 
-- SAST/secret scanning trên source và build outputs.
-- Kiểm Docker image layers, `application*.yml`, Jenkins/GitHub Actions logs.
-- Không copy `~/.aliyun/config.json`, shell history hay token files vào image.
-- Thử startup ở staging với **không có** `ALIBABA_CLOUD_ACCESS_KEY_ID/SECRET`.
-- Ghi provider type và expected role ARN (metadata có kiểm), không dump token.
-- Đảm bảo deployment templates không thể inject root AK thông qua secret mount chung.
+- Run SAST/secret scanning on source code and build outputs.
+- Inspect Docker image layers, `application*.yml`, and Jenkins/GitHub Actions logs.
+- Never copy `~/.aliyun/config.json`, shell history, or token files into images.
+- Test staging startup with **zero** `ALIBABA_CLOUD_ACCESS_KEY_ID/SECRET`.
+- Log provider type and expected role ARN (controlled metadata), never tokens.
+- Ensure deployment templates cannot inject root AKs via shared secret mounts.
 
-### 26.4. Thay policy hoặc role trong canary
+### 26.4. Swapping Policies or Roles in a Canary
 
-Khi đổi application from static AK to RRSA:
+When migrating an app from static AKs to RRSA:
 
-1. Tạo RAM role quyền tương đương nhưng **scope hẹp**.
-2. Bật RRSA cluster và tạo ServiceAccount/trust.
-3. Deploy **một Pod canary** không có static AK env, kiểm STS identity/OSS permission.
-4. Kiểm với consumer thuộc service khác: bị deny đúng resource.
-5. Theo dõi 403/refresh error/STS rate trước mở traffic.
-6. Rollout dần, giữ rollback rõ nhưng **không rollback sang secret bị lộ**.
-7. Sau chuyển, revoke/remove static AK cũ theo change plan, verify logs.
+1. Create a RAM role with equivalent yet **narrow-scoped** permissions.
+2. Enable cluster RRSA and configure the ServiceAccount/trust.
+3. Deploy **one canary Pod** with zero static AK env vars; verify STS identity and OSS permissions.
+4. Test from another service's Pod to confirm denial on the target resource.
+5. Watch 403s, refresh errors, and STS rates before shifting traffic.
+6. Roll out incrementally with a clear rollback plan—**never rolling back to a compromised secret**.
+7. Post-cutover, revoke/remove the old static AK per change plan and audit logs.
 
-### 26.5. Rollback metadata IMDSv2
+### 26.5. Rolling Back IMDSv2 Metadata Enforcement
 
-Đổi ECS metadata mode từ optional sang required có thể làm client SDK cũ không fetch được credentials. Trước khi áp required:
+Switching ECS metadata mode from optional to required can break older SDK clients. Before enforcing required:
 
-- Inventory phiên bản `credentials-java`, SDK V1.0 và Cloud Assistant/boot agents.
-- Dùng `credentials-java >= 0.3.10` để có IMDSv2.
-- Test ECS staging với required mode và `disableIMDSv1=true`.
-- Kiểm startup, credential renew và tất cả processes/agents dùng metadata.
-- Lên kế hoạch rollback được phê duyệt khi production có SDK chưa tương thích; **không chọn IMDSv1 làm mặc định lâu dài**.
+- Inventory `credentials-java`, SDK V1.0, Cloud Assistant, and boot agents.
+- Upgrade to `credentials-java >= 0.3.10` for IMDSv2 support.
+- Test staging ECS with required mode and `disableIMDSv1=true`.
+- Verify startup, credential renewal, and all metadata-dependent processes/agents.
+- Prepare an approved rollback plan if production still runs incompatible SDKs; **never leave IMDSv1 as the permanent default**.
 
-## 27. Lab A – Spring Boot Java V2 trên ECS với instance RAM role
+## 27. Lab A – Spring Boot Java V2 on ECS with an Instance RAM Role
 
-Đây là **bài thực hành** thứ nhất, tập trung chứng minh credential được cấp và làm mới ngay trong ECS mà không cần AccessKey dài hạn. Bài thực hành thứ hai ở mục 28 dùng ACK RRSA/OIDC để so sánh hai nguồn workload identity.
+This first **hands-on lab** proves credentials are issued and refreshed directly inside ECS without long-term AccessKeys. The second lab in section 28 uses ACK RRSA/OIDC to contrast both workload identity sources.
 
-### 27.1. Mục tiêu
+### 27.1. Objective
 
-Một **ECS test** trong Alibaba Cloud VPC gọi read-only **ECS DescribeRegions** bằng Credentials Java **`ecs_ram_role`**. Không đặt AccessKey trong code/env/profile. Kiểm một OpenAPI call ngay sau startup và thêm một call sau khi credential đã qua renewal boundary; không xuất token ra logs.
+A **test ECS instance** inside an Alibaba Cloud VPC calls read-only **ECS `DescribeRegions`** using Credentials Java **`ecs_ram_role`**. Place no AccessKeys in code/env/profiles. Verify one OpenAPI call right after startup and another across a renewal boundary without printing tokens to logs.
 
-**Chỉ sử dụng sandbox/account có quyền; không attach role mới hoặc sửa metadata access mode trên production ECS.**
+**Use only an authorized sandbox/account; never attach new roles or change metadata access modes on production ECS.**
 
-### 27.2. Resource chuẩn bị
+### 27.2. Resource Preparation
 
-| Resource | Cấu hình lab | Điều cấm |
+| Resource | Lab Configuration | Prohibited |
 |---|---|---|
-ECS test | Linux, JDK 17+, VPC private | Không dùng instance chung |
-RAM role | `ecs-lab-describe-regions`, trusted ECS service | Không gán AdministratorAccess |
-Role permission | `ecs:DescribeRegions` theo policy supported | Không dùng `ecs:*` |
-IMDS | **Security Hardening Mode** | Không fallback IMDSv1 |
-Java | `credentials-java >= 0.3.10`, ECS V2 SDK | Không hardcode AK |
-Network | Đến ECS OpenAPI endpoint theo region | Không mở public 8080 không cần thiết |
-Logging | RequestId/status, expiration nếu kiểm được | Không ghi STS token/AK secret |
-Budget | ECS runtime quota/tag/cleanup | Không để instance chạy vô hạn |
+| Test ECS | Linux, JDK 17+, private VPC | Do not share instances |
+| RAM role | `ecs-lab-describe-regions`, trusts ECS service | Never attach `AdministratorAccess` |
+| Role permission | `ecs:DescribeRegions` per supported policy | Never use `ecs:*` |
+| IMDS | **Security Hardening Mode** | No IMDSv1 fallback |
+| Java | `credentials-java >= 0.3.10`, ECS V2 SDK | Never hardcode AKs |
+| Network | Route to regional ECS OpenAPI endpoint | Never expose public 8080 unnecessarily |
+| Logging | `RequestId`/status, expiration if safely available | Never log STS tokens/AK secrets |
+| Budget | ECS runtime quota/tags/cleanup | Never leave instances running indefinitely |
 
-### 27.3. Bước 1 – tạo role và attach
+### 27.3. Step 1 – Create and Attach Role
 
-1. Tạo role với **ECS trusted principal**.
-2. Attach policy hẹp `ecs:DescribeRegions` (kiểm policy format và resource scope theo ECS RAM).
-3. Gắn role lên đúng ECS test bằng ECS Console. Xác minh instance role attachment.
-4. Bật metadata **required IMDSv2**, kiểm OS/SDK support.
-5. Dùng operator identity riêng có quyền `ram:PassRole` đúng role ARN.
+1. Create a role with **ECS trusted principal**.
+2. Attach a narrow `ecs:DescribeRegions` policy (verify policy format and resource scope per ECS RAM docs).
+3. Attach the role to the test ECS instance in the ECS Console and verify attachment.
+4. Enable **IMDSv2 required** metadata mode; confirm OS/SDK compatibility.
+5. Use a dedicated operator identity holding `ram:PassRole` on that exact role ARN.
 
-### 27.4. Bước 2 – code + dependencies
+### 27.4. Step 2 – Code + Dependencies
 
-Tạo Spring Boot/Java test project có **ECS product SDK V2.0**, `credentials-java` và `tea-openapi`. Dùng **`EcsRoleCredentialFactory`** ở mục 11 và `EcsReadOnlyDemo` ở mục 9. Cung cấp endpoint theo đúng region, ví dụ **`ecs.cn-hangzhou.aliyuncs.com`** chỉ khi lab thực sự nằm ở region đó và dịch vụ có endpoint tương ứng.
+Create a Spring Boot/Java test project with **ECS product SDK V2.0**, `credentials-java`, and `tea-openapi`. Use **`EcsRoleCredentialFactory`** from section 11 and `EcsReadOnlyDemo` from section 9. Provide the matching regional endpoint, e.g., **`ecs.cn-hangzhou.aliyuncs.com`** only when the lab truly resides in that region and the service supports it.
 
 ```text
 Environment:
@@ -1526,93 +1526,93 @@ Must NOT set:
   ALIBABA_CLOUD_SECURITY_TOKEN
 ```
 
-### 27.5. Bước 3 – thực thi từ ECS
+### 27.5. Step 3 – Run from ECS
 
-Trong **ECS lab** có Java/Maven Wrapper và network đã duyệt:
+On the **lab ECS** with Java/Maven Wrapper and approved networking:
 
 ```bash
-# Ví dụ lệnh trong project thực hành, không chạy trên workspace worker.
+# Example commands in the lab project; never run on workspace workers.
 java -version
 ./mvnw -B -ntp clean verify
 ./mvnw -B -ntp exec:java -Dexec.mainClass=example.identitylab.EcsReadOnlyDemo
 ```
 
-Lệnh Maven `exec:java` yêu cầu plugin/versions đúng trong project; nếu chưa cấu hình, có thể đóng gói và chạy jar bằng `java -jar` hoặc IDE đã được cấp phép. **Không coi đoạn source code fragment của tài liệu là một project runnable hoàn chỉnh**.
+`exec:java` requires matching Maven plugin versions in the project; otherwise package a JAR and run `java -jar` or use an authorized IDE. **Never treat documentation source fragments as a complete runnable project.**
 
-### 27.6. Bước 4 – xác minh automatic refresh
+### 27.6. Step 4 – Verify Automatic Refresh
 
-1. Gọi `DescribeRegions` lần đầu, lưu **status 200 và request ID**.
-2. Duy trì **cùng JVM/provider instance**.
-3. Sau một khoảng đủ kiểm renewal thực, gọi lại `DescribeRegions`.
-4. Kiểm token validity qua **OpenAPI call success và event audit**; không in token/secret.
-5. Với provider ECS, SDK có proactive refresh trước expiry 15 phút theo docs; **không cần chờ đúng 1 giờ trong hệ thống chấm tự động** nếu có mock clock/provider.
-6. Nếu role/policy bị thu hồi trong sandbox, xác nhận permission deny và phục hồi đúng runbook.
+1. Call `DescribeRegions` once; save **status 200 and request ID**.
+2. Keep the **same JVM/provider instance** running.
+3. After sufficient time to verify renewal, call `DescribeRegions` again.
+4. Confirm token validity via **OpenAPI call success and audit events**, without printing tokens/secrets.
+5. For ECS providers, the SDK proactively refreshes 15 minutes before expiry per docs; **automated grading need not wait a full hour** if mock clocks/providers are used.
+6. If the role/policy is revoked in the sandbox, verify permission denial and recover per runbook.
 
-### 27.7. Negative tests riêng ECS
+### 27.7. ECS-Specific Negative Tests
 
-| Test | Hành động an toàn | Kỳ vọng |
+| Test | Safe Action | Expected |
 |---|---|---|
-Không role attached | ECS test không có role, explicit provider | Credential acquisition fail |
-Role không có `ecs:DescribeRegions` | Policy read-only khác, sandbox | STS fetch thành công nhưng API 403 |
-`ALIBABA_CLOUD_IMDSV1_DISABLED=true` nhưng ECS không support v2 | Test isolated | Fail closed, không downgrade |
-Wrong `ALIBABA_CLOUD_ECS_METADATA` | Role name không đúng | Metadata role fetch fail |
-Accidental static AK env (không dùng secret thật) | Kiểm chain precedence bằng mock/test process | Explicit ECS provider không chọn static AK |
-Mất metadata trong lab | Test network isolation có phê duyệt | Refresh fail/alert, không log credentials |
-STS aging | SDK provider sống đủ lâu hoặc fake provider test | Không dùng stale STS snapshot |
+| No role attached | Test ECS without role, explicit provider | Credential acquisition fails |
+| Role lacks `ecs:DescribeRegions` | Different read-only policy in sandbox | STS fetch succeeds, API returns 403 |
+| `ALIBABA_CLOUD_IMDSV1_DISABLED=true` without v2 support | Isolated test | Fails closed, no downgrade |
+| Wrong `ALIBABA_CLOUD_ECS_METADATA` | Wrong role name | Metadata role fetch fails |
+| Accidental static AK env (no real secret) | Test chain precedence via mock/test process | Explicit ECS provider ignores static AK |
+| Metadata lost in lab | Approved network isolation test | Refresh fails/alerts without logging credentials |
+| STS aging | Long-lived SDK provider or fake provider test | Never uses stale STS snapshot |
 
-**Không dùng ECS production để mô phỏng mất IMDS**; IP metadata có thể phục vụ nhiều agents khác trên instance.
+**Never use production ECS to simulate lost IMDS**; the metadata IP may serve other agents on that instance.
 
-## 28. Lab B – ACK RRSA để Java Pod đọc OpenAPI
+## 28. Lab B – ACK RRSA for Java Pods Reading OpenAPI
 
-### 28.1. Mục tiêu
+### 28.1. Objective
 
-Ứng dụng Java trên ACK test dùng **RRSA OIDC + `oidc_role_arn`** để gọi read-only Alibaba Cloud OpenAPI. Một Pod khác dùng ServiceAccount khác **không được** quyền đó.
+A Java app on test ACK uses **RRSA OIDC + `oidc_role_arn`** to invoke read-only Alibaba Cloud OpenAPI. Another Pod under a different ServiceAccount **must lack** that permission.
 
-### 28.2. Chuẩn bị
+### 28.2. Preparation
 
-- ACK test cluster hỗ trợ RRSA; version và addon theo docs.
+- ACK test cluster supporting RRSA; version and addons per docs.
 - Namespace `commerce-test`, ServiceAccount `orders-sa`.
-- RAM role `orders-oss-reader` hoặc role test khác, permission hẹp.
-- Role trust khớp `oidc:iss`, `oidc:aud` và `oidc:sub=system:serviceaccount:commerce-test:orders-sa`.
-- Webhook injection hoặc projected token mount thủ công đúng docs.
-- Java app dùng `RrsaCredentialFactory`, product SDK V2.0, **không static AK**.
-- Token file path, STS endpoint và OpenAPI endpoint reachable từ Pod/VPC.
+- RAM role `orders-oss-reader` or another narrowly scoped test role.
+- Role trust matching `oidc:iss`, `oidc:aud`, and `oidc:sub=system:serviceaccount:commerce-test:orders-sa`.
+- Webhook injection or manual projected token mount per docs.
+- Java app using `RrsaCredentialFactory` and product SDK V2.0, **zero static AKs**.
+- Token file path, STS endpoint, and OpenAPI endpoint reachable from the Pod/VPC.
 
-### 28.3. Các bước thực hiện
+### 28.3. Execution Steps
 
-1. Enable RRSA OIDC và tạo trust role như mục 12.
-2. Cài addon `ack-pod-identity-webhook` và labels/annotation như mục 13.
-3. Deploy Java app test với `serviceAccountName: orders-sa`.
-4. Dùng `kubectl get pod -o yaml` để kiểm **env names và volume mounts**, không in nội dung OIDC token.
-5. Chạy một read-only API operation có role permission và ghi `RequestId`/status.
-6. Chứng minh rằng việc **không đặt permanent AK** vẫn hoạt động.
-7. Thử Pod khác với `default` hoặc ServiceAccount `viewer-sa`, xác minh không có permission tới resource.
-8. Kiểm operator ActionTrail/session name, role trust update policy khi thay service account.
-9. Kiểm app sau rolling update và credential lifecycle bằng test/timing theo quota.
-10. Xóa workload lab và thu hồi **chỉ resource lab** khi hoàn thành; không xóa OIDC provider/role dùng chung production.
+1. Enable RRSA OIDC and create the role trust per section 12.
+2. Install the `ack-pod-identity-webhook` addon and labels/annotations per section 13.
+3. Deploy the test Java app with `serviceAccountName: orders-sa`.
+4. Run `kubectl get pod -o yaml` to inspect **env names and volume mounts**, never printing OIDC token contents.
+5. Run a permitted read-only API operation and record `RequestId`/status.
+6. Verify everything works **without permanent AKs**.
+7. Test another Pod under `default` or ServiceAccount `viewer-sa` and verify denial on the target resource.
+8. Check ActionTrail/session name and role trust update policies when changing service accounts.
+9. Verify the app across rolling updates and credential lifecycles within quotas.
+10. Delete lab workloads and revoke **only lab resources** upon completion; never delete shared production OIDC providers/roles.
 
-### 28.4. Negative test matrix ACK
+### 28.4. ACK Negative Test Matrix
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expected |
 |---|---|
-`ALIBABA_CLOUD_ROLE_ARN` trống, explicit OIDC factory | Startup fail fast |
-JWT file không có/mount sai | Credential acquisition fail, không fallback |
-Trust `oidc:sub` sai namespace | AssumeRoleWithOIDC bị deny |
-Trust `oidc:aud` sai | OIDC token không được chấp nhận |
-Role trust đúng, permission thiếu | STS success nhưng product API 403 |
-Pod dùng ServiceAccount khác | Không được assume target role |
-Static AK env vô tình tồn tại | Default chain có thể shadow OIDC; explicit OIDC tránh |
-STS VPC endpoint unreachable | Renew may fail, bounded error/alert |
-Projected token file bị copy thành string cố định | Sau JWT rotation, next AssumeRole có thể fail |
-Provider bean được tạo mỗi request | Thừa credential fetch/quota; kiểm instrumentation |
+| Blank `ALIBABA_CLOUD_ROLE_ARN` with explicit OIDC factory | Startup fails fast |
+| JWT file missing/mis-mounted | Credential acquisition fails, no fallback |
+| Trust `oidc:sub` wrong namespace | `AssumeRoleWithOIDC` denied |
+| Trust `oidc:aud` wrong | OIDC token rejected |
+| Role trust valid, permission missing | STS succeeds, product API returns 403 |
+| Pod uses different ServiceAccount | Cannot assume target role |
+| Accidental static AK env present | Default chain may shadow OIDC; explicit OIDC prevents it |
+| STS VPC endpoint unreachable | Renewal fails cleanly with bounded errors/alerts |
+| Projected token file copied into fixed string | After JWT rotation, next `AssumeRole` fails |
+| Provider bean created per request | Excess credential fetches/quota pressure; caught by instrumentation |
 
-### 28.5. Chấm kết quả
+### 28.5. Grading Criteria
 
-Lab đạt khi học viên có bằng chứng **role ARN/ServiceAccount mapping**, credentials provider type, OpenAPI success + controlled deny, đúng VPC trust/network, **không có raw token** trong logs, lifecycle test và cleanup. Chỉ chụp ảnh Pod Running là chưa đủ để kết luận RRSA và auto-refresh hoạt động.
+The lab passes when learners provide evidence of **role ARN/ServiceAccount mapping**, credential provider type, OpenAPI success + controlled deny, valid VPC trust/networking, **zero raw tokens** in logs, lifecycle testing, and cleanup. A screenshot of a Running Pod alone never proves RRSA and auto-refresh work.
 
-## 29. Runbook: Java OpenAPI lỗi credential trên ECS/ACK
+## 29. Runbook: Java OpenAPI Credential Failures on ECS/ACK
 
-### 29.1. Cây chẩn đoán
+### 29.1. Diagnostic Decision Tree
 
 ```mermaid
 flowchart TD
@@ -1637,211 +1637,211 @@ flowchart TD
     H -- Yes --> J
 ```
 
-### 29.2. Trường hợp STS expired sau 1 giờ
+### 29.2. Case: STS Expires After 1 Hour
 
-1. Kiểm client dùng **`sts` static** hay **`ecs_ram_role`/`oidc_role_arn` dynamic**.
-2. Kiểm app có **chụp `CredentialModel` lúc startup** rồi cấu hình AK fields tĩnh cho product SDK không.
-3. Kiểm cùng Java Credentials client được reuse qua các requests.
-4. Kiểm token expiry/refresh result **không log secrets**.
-5. Kiểm STS endpoint, network, role trust, NTP.
-6. Nếu provider dynamic nhưng renew fail, sửa nguồn identity/network thay vì restart liên tục che lỗi.
+1. Check whether the client uses static **`sts`** or dynamic **`ecs_ram_role`/`oidc_role_arn`**.
+2. Check whether the app **captured a `CredentialModel` at startup** and set static AK fields on the product SDK.
+3. Verify the same Java Credentials client is reused across requests.
+4. Check token expiry/refresh results **without logging secrets**.
+5. Check STS endpoints, networking, role trust, and NTP.
+6. If a dynamic provider fails renewal, fix the identity source/networking instead of masking errors via periodic restarts.
 
-### 29.3. Trường hợp ACK Pod 403 nhưng ECS cùng VPC thành công
+### 29.3. Case: ACK Pod Gets 403 While ECS in Same VPC Succeeds
 
-1. ACK Pod có RRSA vars/token file đủ chưa?
-2. Pod `serviceAccountName` đúng không, trust `oidc:sub` đúng không?
-3. Default chain có lấy static AK/shared config hoặc ECS metadata trước RRSA không?
-4. Role ARN của Pod có policy đúng target resource không?
-5. Nếu OpenAPI API AccessDenied, kiểm role/session/resource; nếu STS AssumeRoleWithOIDC deny, kiểm trust/OIDC.
-6. Khi cần, cô lập một Pod test để kiểm deny; không tăng quyền node role.
+1. Does the ACK Pod have complete RRSA vars/token files?
+2. Is Pod `serviceAccountName` right, and does trust `oidc:sub` match?
+3. Did the default chain pick a static AK, shared config, or ECS metadata ahead of RRSA?
+4. Does the Pod's role ARN have the policy for the target resource?
+5. If OpenAPI returns `AccessDenied`, check role/session/resource policies; if STS `AssumeRoleWithOIDC` denies, check trust/OIDC.
+6. Isolate a test Pod to verify denials; never raise node role permissions.
 
-### 29.4. Trường hợp ECS IMDSv2 403
+### 29.4. Case: ECS IMDSv2 Returns 403
 
-1. ECS metadata đang `HttpTokens=required` hay optional?
-2. SDK `credentials-java >=0.3.10`?
-3. `setDisableIMDSv1(true)` và ECS config có tương thích?
-4. Instance đã attach đúng role chưa?
-5. App chạy trong ECS thật hay Docker/Pod local không tiếp cận IMDS?
-6. Có proxy/host firewall/container networking chặn 100.100.100.200?
-7. Không sửa bằng cách bật IMDSv1 trong production trừ rollback có phê duyệt và kế hoạch nâng SDK.
+1. Is ECS metadata set to `HttpTokens=required` or optional?
+2. Is `credentials-java >= 0.3.10` installed?
+3. Are `setDisableIMDSv1(true)` and ECS metadata settings compatible?
+4. Does the instance actually have a role attached?
+5. Is the app running on real ECS, or inside local Docker/Pod lacking IMDS access?
+6. Is a proxy, host firewall, or container network blocking `100.100.100.200`?
+7. Never fix this by re-enabling IMDSv1 in production outside an approved temporary rollback while upgrading the SDK.
 
-### 29.5. Trường hợp static AccessKey “tự nhiên” được dùng
+### 29.5. Case: A Static AccessKey Gets Used "Automatically"
 
-1. Kiểm system properties và environment variables **theo tên, không in giá trị**.
-2. Kiểm `~/.aliyun/config.json`/`ALIBABA_CLOUD_PROFILE` có tồn tại không.
-3. Xác nhận provider code là explicit hay default chain.
-4. Xác nhận runtime identity qua **STS get-caller-identity/ActionTrail** theo công cụ được phê duyệt.
-5. Loại bỏ AK/profile thừa, rotate token bị lộ, redeploy có kiểm soát.
-6. Bổ sung CI scanner/identity assertion, nhất là khi chuyển từ AK sang RRSA.
+1. Check system properties and environment variable **names without printing values**.
+2. Check whether `~/.aliyun/config.json` / `ALIBABA_CLOUD_PROFILE` exists.
+3. Confirm whether provider code uses an explicit provider or the default chain.
+4. Confirm runtime identity via **STS `get-caller-identity`/ActionTrail** using approved tooling.
+5. Strip leftover AKs/profiles, rotate any exposed tokens, and redeploy cleanly.
+6. Add CI scanners/identity assertions, especially when migrating from AKs to RRSA.
 
-### 29.6. Trường hợp AssumeRole liên tài khoản bị NoPermission
+### 29.6. Case: Cross-Account `AssumeRole` Returns `NoPermission`
 
-Kiểm cả hai phía:
+Check both sides:
 
-- Caller role A policy có `sts:AssumeRole` trên role B ARN?
-- Role B trust có đúng caller A ARN, not root/all?
-- ExternalId/conditions có khớp?
-- Role B max session duration đủ với requested `DurationSeconds`?
-- Target role permissions đủ cho product API sau khi assume?
-- Resource policies/bucket ownership có deny?
+- Does caller role A's policy grant `sts:AssumeRole` on role B's ARN?
+- Does role B's trust policy list exact caller A's ARN (not root/all)?
+- Do `ExternalId`/conditions match?
+- Is role B's max session duration high enough for the requested `DurationSeconds`?
+- Does target role B have permissions for the product API once assumed?
+- Are resource policies/bucket ownership rules denying access?
 
-Không gỡ trust conditions hoặc cấp `AdministratorAccess` chỉ để biến error thành success.
+Never strip trust conditions or grant `AdministratorAccess` just to turn errors into successes.
 
-### 29.7. Trường hợp refresh storms khi rollout
+### 29.7. Case: Refresh Storms During Rollouts
 
-Giảm số Pods rollout đồng loạt, dùng singleton provider và bounded retry/jitter. Kiểm STS request count/latency, network ACL/DNS, token issuance rates, GC/thread pools, image startup time. Không tăng RoleSessionExpiration vượt role max; cũng không chia một root AK cho tất cả để “giảm STS traffic”.
+Reduce concurrent Pod rollouts, reuse singleton providers, and apply bounded retries/jitter. Inspect STS request counts/latency, network ACLs/DNS, token issuance rates, GC/thread pools, and image startup times. Never push `RoleSessionExpiration` past role max, and never share one root AK across everything to "cut STS traffic."
 
-## 30. Checklist Go/No-Go trước production
+## 30. Production Pre-Flight Go/No-Go Checklist
 
-| Hạng mục | GO khi | NO-GO khi |
+| Item | GO When | NO-GO When |
 |---|---|---|
-Identity | ECS instance role hoặc ACK RRSA cụ thể | Root AK/static shared AK trong app |
-Trust | ECS service/OIDC subject/caller ARN hẹp | Trust wildcard rộng không phê duyệt |
-Permissions | Chỉ actions/resources cần thiết | `AdministratorAccess`, `oss:*` toàn buckets |
-SDK | Credentials/provider và product SDK được pin | Hardcoded STS credential snapshot |
-IMDS | IMDSv2 required, no v1 fallback | Legacy metadata token-free exposure |
-OIDC | Token projection/injection/rotation hoạt động | OIDC vars thiếu, fallback node role |
-Refresh | Test sau expiry hoặc via controlled mock | Chỉ test startup dưới 1 phút |
-Network | HTTPS/private endpoints theo region | Untrusted STS URL/proxy |
-Errors | 403 vs STS timeout/expired được phân loại | Retry vô hạn mọi lỗi |
-Logging | Không có AK secret/security token/OIDC JWT | Credential dump trong SLS |
-Audit | STS sessions, role/trust changes được theo dõi | Không biết role nào phát token |
-CI | SBOM/secret scan/identity test | Image/profiles mang AK |
-Rollback | Thay role/config mà không lộ secrets | Rollback về credential đã bị compromise |
-Cost/quota | STS calls/Pods/cost/cleanup được dự toán | Mỗi HTTP request assume role |
+| Identity | Specific ECS instance role or ACK RRSA | Root AK or shared static AK in app |
+| Trust | Narrow ECS service/OIDC subject/caller ARN | Unapproved wildcard trust |
+| Permissions | Only required actions/resources | `AdministratorAccess`, `oss:*` across all buckets |
+| SDK | Credentials/providers and product SDKs pinned | Hardcoded STS credential snapshots |
+| IMDS | IMDSv2 required, no v1 fallback | Legacy tokenless metadata exposure |
+| OIDC | Token projection/injection/rotation working | Missing OIDC vars, node-role fallback |
+| Refresh | Tested past expiry or via controlled mock | Only tested <1 min after startup |
+| Network | Regional HTTPS/private endpoints | Untrusted STS URLs/proxies |
+| Errors | 403 vs. STS timeout/expired classified | Infinite retries on all errors |
+| Logging | Zero AK secrets/security tokens/OIDC JWTs | Credentials dumped to SLS |
+| Audit | STS sessions and role/trust changes tracked | Unknown which role issued tokens |
+| CI | SBOM/secret scan/identity tests | Images/profiles containing AKs |
+| Rollback | Swap roles/configs without leaking secrets | Rolling back to a compromised secret |
+| Cost/quota | STS calls/Pods/costs/cleanup estimated | `AssumeRole` on every HTTP request |
 
-**Go/No-Go không chỉ dựa trên một lời gọi `DescribeRegions` thành công.** Muốn chứng minh kiến trúc an toàn cần kiểm **đúng principal, permission scope, refresh khi token hết hạn và deny khi role không hợp lệ**.
+**Go/No-Go never rests on a single `DescribeRegions` call succeeding.** Proving a secure architecture requires verifying **right principal, permission scope, post-expiry refresh, and denial of invalid roles**.
 
-## 31. Những nhầm lẫn phổ biến về RAM role, STS và Java credentials
+## 31. Common Misconceptions About RAM Roles, STS, and Java Credentials
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Reality |
 |---|---|
-“RAM role là một loại RAM user có AccessKey.” | Role **không có** long-lived AccessKey; trusted principal assume role để lấy STS. |
-“Một RAM role có danh sách users là thành viên.” | Role có **trust policy** chứ không có members như RAM group. |
-“STS token chỉ là một chuỗi SecurityToken.” | STS credential gồm **AK ID + AK secret + SecurityToken** và expiry. |
-“STS token chính là IMDSv2 metadata access token.” | Token IMDSv2 dùng truy cập metadata; STS dùng ký OpenAPI. |
-“OIDC JWT ký được Alibaba OpenAPI trực tiếp.” | OIDC JWT được trao đổi qua STS AssumeRoleWithOIDC. |
-“Kubernetes ServiceAccount token luôn giống RRSA projected OIDC token.” | Token audience, file path và mục đích có thể khác. |
-“Role trust policy cho phép đọc OSS objects.” | Trust chỉ quyết định được assume role; role policy cho phép OSS actions. |
-“Role có OSS permission thì mọi RAM user đều assume được.” | Caller cũng cần trust và `sts:AssumeRole` nếu RAM-to-RAM. |
-“AssumeRoleWithOIDC cần một RAM user AK có `sts:AssumeRole`.” | OIDC external principal được xác minh bằng IdP/JWT/trust; không cần RAM user AK. |
-“Session policy Allow có thể cấp quyền rộng hơn role.” | Session policy chỉ **giới hạn/thu hẹp** role permissions. |
-“STS phát session B thì session A lập tức bị vô hiệu.” | Nhiều STS sessions có thể cùng còn hiệu lực. |
-“Role ARN và RoleSessionName là cùng một giá trị.” | ARN định danh role; session name giúp audit từng lần assume. |
-“Session 12 giờ luôn dùng được chỉ cần truyền DurationSeconds.” | Bị giới hạn bởi role max session duration/chaining rules. |
-“STS TTL tối thiểu 1 phút cho mọi AssumeRole.” | OpenAPI docs mặc định 3600, min **900 giây** cho AssumeRole. |
-“Bật auto-refresh nghĩa không bao giờ lỗi vì token hết hạn.” | Source identity/STS/IMDS/OIDC/network có thể fail. |
-“Credential type `sts` tự gọi lại STS khi expired.” | `sts` nhận bộ giá trị tĩnh; không có source để renew. |
-“Một `CredentialModel` lấy tại startup tự động cập nhật các String của Config.” | Chụp snapshot rồi set AK fields sẽ trở thành tĩnh. |
-“`setCredential(provider)` và `setAccessKeyId/Secret/Token` tương đương.” | Provider hỗ trợ dynamic resolution/cache; static fields không tự đổi. |
-“Cứ gọi AssumeRole mỗi HTTP request để đảm bảo token luôn mới.” | Làm tăng latency/quota/throttling và số sessions; dùng cache provider. |
-“Tạo Credentials Java client mỗi request không ảnh hưởng gì.” | Bỏ lợi ích reuse/cache, gây STS/IMDS load. |
-“Mọi Credentials Java provider proactively refresh trước 15 phút.” | Docs chỉ nêu rõ **ecs_ram_role** proactive 15 phút. |
-“JDK SDK V1.0 và V2.0 có cùng Config API.” | V1 dùng `DefaultAcsClient`; V2 dùng `teaopenapi Config` và generated SDK. |
-“`credentials-java 0.2.10` đủ để enforce ECS IMDSv2.” | IMDSv2 Java docs yêu cầu **0.3.10+**. |
-“Bật IMDSv2 trên ECS tự làm SDK không fallback v1.” | Nên đặt cả metadata **required** và `disableIMDSv1=true`. |
-“Địa chỉ 100.100.100.200 là STS endpoint công khai.” | Là ECS **instance metadata** endpoint nội bộ. |
-“Đọc metadata STS rồi trả cho browser là cách cấp token an toàn.” | Có thể lộ toàn bộ quyền instance role; dùng scoped role/presigned URL. |
-“ECS một instance gắn được tùy ý nhiều role.” | ECS instance thường chỉ attach **một instance RAM role**. |
-“App ECS chạy trên máy là tự có quyền OSS.” | Chỉ khi role được attach và policy grant đúng scope. |
-“Mọi Pods ACK đều nên dùng ECS worker-node RAM role.” | Cần RRSA để tách role theo ServiceAccount/pod. |
-“Gắn annotation role name là đủ nếu cluster chưa bật RRSA.” | Còn OIDC provider, webhook/projection, trust, env/file injection. |
-“`oidc:sub` không cần thiết vì issuer đã được tin cậy.” | Subject constraint giúp chỉ đúng namespace/SA assume role. |
-“`oidc:aud=sts.aliyuncs.com` là địa chỉ mạng phải gọi.” | Audience claim khác STS endpoint; có thể dùng STS VPC endpoint. |
-“JWT file read một lần lúc startup đủ cho Pod chạy nhiều ngày.” | Projected JWT rotate; phải đọc file hiện hành khi authentication. |
-“Pod thiếu OIDC env vars sẽ luôn fail thay vì dùng node role.” | Default chain có thể fallback tới profile/ECS metadata, gây shadowing. |
-“Default chain luôn chọn OIDC trước env AK.” | System properties/env AK có **precedence cao hơn OIDC**. |
-“Chạy app trên ECS có role nên static AK trong env không ảnh hưởng.” | Default chain chọn env AK **trước** instance role. |
-“Có `~/.aliyun/config.json` sẽ không ảnh hưởng production.” | Shared profile được tìm **trước ECS metadata**. |
-“Role B trust A là đủ cross-account AssumeRole.” | Source A còn phải có identity policy `sts:AssumeRole` trên B. |
-“Role A có quyền đọc bucket B nên không cần role B.” | Cross-account resource policy/trust/identity cần thiết theo topology. |
-“ExternalId là mật khẩu thay thế trusted role policy.” | Là guardrail bổ sung chống confused deputy. |
-“Credentials URI không phải secret vì URL chỉ trả JSON.” | Response chứa **raw temporary credentials**, cần auth/network/TLS. |
-“Một token hết hạn có thể gia hạn bằng cách sửa `Expiration`.” | Expiry do STS phát và server kiểm, không do app quyết định. |
-“Clock skew không ảnh hưởng STS/OpenAPI request.” | Time drift có thể dẫn tới expiry/signature validation errors. |
-“Credential role không có quyền nhưng 403 thì cứ retry.” | Permission deny thường là lỗi chính sách, retry vô hạn không sửa được. |
-“`InvalidSecurityToken.Expired` chứng minh OpenAPI service bị outage.” | Có thể do static credentials hoặc refresh/clock failure. |
-“Tắt TLS giúp nhanh xử lý lỗi STS VPC endpoint.” | Tăng rủi ro, cần sửa DNS/routing/cert đúng tầng. |
-“Lưu AccessKey trong KMS biến nó thành STS tạm thời.” | KMS bảo vệ lưu trữ, bản chất AK vẫn dài hạn. |
-“IMDSv2 một mình ngăn mọi SSRF.” | Cần validation URL, egress isolation, role scope và app security. |
-“STS credentials tạm thời có thể đưa vào log vì một giờ sau tự hết.” | Vẫn là secrets thật trong thời gian còn hạn. |
-“Token mới được cấp tự động thu hồi mọi token cũ.” | Có thể nhiều sessions đồng thời; incident cần revoke phù hợp. |
-“Role policy revoke thì không cần kiểm access sau sự cố.” | Phải xác minh effective deny và audit trên các resources. |
-“Actuator UP chứng minh STS refresh chắc chắn chạy suốt vòng đời.” | Cần synthetic renewal test và metrics riêng. |
-“Chỉ thử OpenAPI một lần sau startup là đủ test auto-refresh.” | Phải vượt qua boundary expiry hoặc dùng controlled test provider. |
-“Một bản SDK có Credentials provider thì mọi custom OSS SDK tự hỗ trợ.” | Product SDK cần dynamic provider interface/adapter tương thích. |
-“Không có Java AccessKey đồng nghĩa không có IAM risk.” | Trust/policy/OIDC/STS/metadata vẫn có nguy cơ nếu scope sai. |
+| "A RAM role is a type of RAM user with an AccessKey." | Roles have **no** long-lived AccessKeys; trusted principals assume them for STS. |
+| "A RAM role contains a list of member users." | Roles have **trust policies**, not member lists like RAM groups. |
+| "An STS token is just a single `SecurityToken` string." | STS credentials comprise **AK ID + AK secret + `SecurityToken`** plus expiry. |
+| "An STS token is the IMDSv2 metadata access token." | IMDSv2 tokens access metadata; STS tokens sign OpenAPI calls. |
+| "An OIDC JWT signs Alibaba OpenAPI directly." | OIDC JWTs are exchanged via STS `AssumeRoleWithOIDC`. |
+| "A Kubernetes ServiceAccount token is always identical to the RRSA projected OIDC token." | Token audience, file path, and purpose can differ. |
+| "A role trust policy grants OSS object read rights." | Trust only governs who assumes the role; role policies grant OSS actions. |
+| "If a role has OSS permissions, any RAM user can assume it." | Callers still need trust and `sts:AssumeRole` for RAM-to-RAM assumption. |
+| "`AssumeRoleWithOIDC` requires a RAM user AK with `sts:AssumeRole`." | External OIDC principals are verified via IdP/JWT/trust; no RAM user AK needed. |
+| "A session policy Allow can grant more permissions than the role." | Session policies only **restrict/narrow** role permissions. |
+| "When STS issues session B, session A immediately invalidates." | Multiple STS sessions can remain valid concurrently. |
+| "Role ARN and `RoleSessionName` are the same value." | ARN identifies the role; session name identifies an assumption instance for audits. |
+| "A 12-hour session always works just by passing `DurationSeconds`." | Capped by the role's max session duration and chaining rules. |
+| "Minimum STS TTL is 1 minute for every `AssumeRole`." | OpenAPI docs specify default 3,600s, minimum **900 seconds** for `AssumeRole`. |
+| "Enabling auto-refresh means expired-token errors never happen." | Source identity/STS/IMDS/OIDC/networking can still fail. |
+| "Credential type `sts` calls STS again automatically on expiry." | `sts` takes static values with no underlying source to renew. |
+| "A `CredentialModel` fetched at startup keeps `Config` String fields updated." | Copying static AK fields snapshots them permanently. |
+| "`setCredential(provider)` and `setAccessKeyId/Secret/Token` are equivalent." | Providers support dynamic resolution/caching; static fields never change. |
+| "Call `AssumeRole` on every HTTP request to keep tokens fresh." | Inflates latency/quotas/throttling and sessions; use a cached provider. |
+| "Creating a Java Credentials client per request has no downside." | Loses reuse/caching and hammers STS/IMDS. |
+| "Every Java Credentials provider proactively refreshes 15 minutes early." | Docs specify 15-minute proactive refresh specifically for **`ecs_ram_role`**. |
+| "SDK V1.0 and V2.0 share the same `Config` API." | V1 uses `DefaultAcsClient`; V2 uses `teaopenapi Config` and generated SDKs. |
+| "`credentials-java 0.2.10` is enough to enforce ECS IMDSv2." | IMDSv2 Java docs require **0.3.10+**. |
+| "Enabling IMDSv2 on ECS automatically stops SDKs from falling back to v1." | Configure both metadata **required** and `disableIMDSv1=true`. |
+| "`100.100.100.200` is a public STS endpoint." | It is the internal ECS **instance metadata** endpoint. |
+| "Reading metadata STS and returning it to browsers is safe." | Exposes the entire instance role; issue scoped roles or presigned URLs instead. |
+| "An ECS instance can attach arbitrarily many roles." | An ECS instance normally attaches only **one instance RAM role**. |
+| "An app on ECS automatically gets OSS permissions." | Only if a role is attached and its policy grants the exact scope. |
+| "All ACK Pods should share the ECS worker-node RAM role." | Use RRSA to isolate roles per ServiceAccount/pod. |
+| "Annotating a role name works even if the cluster has RRSA disabled." | Also requires OIDC provider, webhook/projection, trust, and env/file injection. |
+| "`oidc:sub` is unnecessary once the issuer is trusted." | Subject constraints restrict assumption to the exact namespace/SA. |
+| "`oidc:aud=sts.aliyuncs.com` is the network host to call." | Audience claims differ from STS endpoints; private VPC STS endpoints can still be used. |
+| "Reading the JWT file once at startup suffices for multi-day Pods." | Projected JWTs rotate; read the current file on each auth exchange. |
+| "A Pod lacking OIDC env vars always fails instead of using the node role." | Default chain can fall back to profiles/ECS metadata, causing shadowing. |
+| "The default chain always checks OIDC before env AKs." | System properties/env AKs have **higher precedence than OIDC**. |
+| "Running on role-attached ECS makes static env AKs harmless." | The default chain picks env AKs **before** instance roles. |
+| "Having `~/.aliyun/config.json` won't affect production." | Shared profiles are checked **before ECS metadata**. |
+| "Role B trusting A is enough for cross-account `AssumeRole`." | Source A also needs an identity policy allowing `sts:AssumeRole` on B. |
+| "Role A can read bucket B, so role B isn't needed." | Cross-account resource policies/trusts/identities depend on topology. |
+| "`ExternalId` is a password replacing trusted role policies." | It is an extra guardrail against confused deputy attacks. |
+| "A Credentials URI isn't a secret because the URL returns JSON." | The response contains **raw temporary credentials**, requiring auth/network/TLS. |
+| "An expired token can be extended by editing `Expiration`." | Expiry is issued and enforced server-side by STS, not client-side. |
+| "Clock skew doesn't affect STS/OpenAPI requests." | Drift causes expiry and signature validation failures. |
+| "If a role lacks permissions and gets 403, just retry." | Permission denials are policy errors; infinite retries fix nothing. |
+| "`InvalidSecurityToken.Expired` proves an OpenAPI outage." | Often caused by static credentials or refresh/clock failures. |
+| "Disabling TLS speeds up debugging STS VPC endpoints." | Creates MITM risk; fix DNS/routing/certs at the right layer. |
+| "Storing an AccessKey in KMS turns it into temporary STS." | KMS secures storage; the underlying AK remains long-lived. |
+| "IMDSv2 alone stops all SSRF." | Still require URL validation, egress isolation, narrow roles, and app security. |
+| "Temporary STS credentials can be logged since they expire in an hour." | They are real live credentials until expiry. |
+| "Issuing a new token automatically revokes all prior tokens." | Multiple sessions remain active concurrently; incidents need active revocation. |
+| "Revoking a role policy means no post-incident access check is needed." | Verify effective denial and audit resource activity. |
+| "Actuator UP proves STS refresh will run smoothly forever." | Dedicated synthetic renewal tests and metrics are needed. |
+| "One successful startup OpenAPI call proves auto-refresh works." | Tests must cross the expiry boundary or use controlled test providers. |
+| "If one SDK supports Credentials providers, all custom OSS SDKs do too." | Each product SDK needs a compatible dynamic provider interface/adapter. |
+| "No AccessKeys in Java means zero IAM risk." | Mis-scoped trusts/policies/OIDC/STS/metadata still pose major risks. |
 
-## 32. Câu hỏi ôn tập
+## 32. Review Questions
 
-1. Tại sao sử dụng RAM role và STS thường an toàn hơn hardcode RAM user AccessKey?
-2. Phân biệt RAM user, RAM role, RAM user group và service-linked role.
-3. Trust policy của role quyết định gì và role permission policy quyết định gì?
-4. Một bộ STS credential có những trường bắt buộc nào?
-5. `SecurityToken` của STS khác OIDC JWT và IMDSv2 metadata token ra sao?
-6. Vì sao STS `Expiration` không thể sửa bằng Java client?
-7. Có thể có hai STS sessions cùng role đồng thời không? Vì sao?
-8. RoleSessionName giúp audit/ActionTrail như thế nào?
-9. STS AssumeRole default DurationSeconds là bao nhiêu? Min/max phụ thuộc gì?
-10. Nếu một source RAM user được cấp `sts:AssumeRole` nhưng target role trust không cho phép, kết quả gì?
-11. Nếu STS assumption thành công nhưng OSS GetObject trả 403, điều tra policy theo thứ tự nào?
-12. Session policy có thể cấp `oss:DeleteObject` nếu role chỉ cho `oss:GetObject` không?
-13. Vì sao cần ExternalId trong cross-account integration với một bên thứ ba?
-14. Nêu mô hình cho Spring Boot trên ECS gọi ECS OpenAPI mà không lưu AK.
-15. ECS gắn được bao nhiêu instance RAM roles? Khi nào cần xét phân tách ứng dụng?
-16. `ram:PassRole` liên quan đến công việc nào trong ECS role attachment?
-17. Địa chỉ `100.100.100.200` là gì và ai có thể truy cập theo điều kiện ECS?
-18. IMDSv2 PUT token dùng để làm gì, khác STS credential thế nào?
-19. Tại sao nên enforce `HttpTokens=required` ở ECS?
-20. Vì sao cần `setDisableIMDSv1(true)` cùng với ECS security hardening mode?
-21. Minimum `credentials-java` để dùng IMDSv2 là phiên bản nào?
-22. Nếu ECS provider trả 403 khi metadata required, ba nguyên nhân phổ biến là gì?
-23. Rủi ro SSRF lấy STS từ metadata được giảm bằng những lớp nào?
-24. `ALIBABA_CLOUD_ECS_METADATA` có tác dụng gì?
-25. Tại sao không copy metadata response sang trình duyệt hoặc log?
-26. Phân biệt Java SDK V1.0 `DefaultAcsClient` và Java V2.0 `teaopenapi.Config`.
-27. `credentials-java` chịu trách nhiệm gì khác với product SDK `ecs20140526`?
-28. Trong V2.0, `setCredential(provider)` khác set ba AK fields tĩnh ở điểm nào?
-29. Vì sao nên khởi tạo Credentials client singleton trong Spring Boot?
-30. `new Client(Config(type="sts"))` có tự refresh không? Tại sao?
-31. Kể các provider types hỗ trợ auto-refresh theo docs 2026.
-32. Provider nào được docs nêu proactively refresh 15 phút trước expiry?
-33. Default chain của Java Credentials kiểm system properties, env và OIDC theo thứ tự nào?
-34. Nếu ACK RRSA có đủ OIDC vars nhưng environment chứa static AK, provider mặc định chọn gì?
-35. Shared `~/.aliyun/config.json` ảnh hưởng ECS default chain thế nào?
-36. Vì sao cần `ALIBABA_CLOUD_ECS_METADATA_DISABLED=true` trong một số Pod RRSA?
-37. RRSA giải quyết rủi ro shared node RAM role trong ACK thế nào?
-38. OIDC issuer, audience và subject có ý nghĩa gì trong trust policy?
-39. Viết subject `oidc:sub` cho namespace `commerce-test` và ServiceAccount `orders-sa`.
-40. Vì sao `oidc:aud=sts.aliyuncs.com` không tương đương STS private endpoint?
-41. Cần những environment variables nào cho `oidc_role_arn`?
-42. Tại sao OIDC projected JWT phải được đọc lại từ file hiện hành?
-43. Dùng webhook injection và manual projection trên ACK khác nhau ở đâu?
-44. Nếu Pod chạy bằng ServiceAccount khác nhưng vẫn đọc được OSS, bạn phải điều tra gì?
-45. Khi nào nên dùng `ram_role_arn` dựa source AK và khi nào nên dùng role chaining?
-46. Cross-account A → B cần permission/trust ở những phía nào?
-47. `ChainableRamRoleArn` shared profile biểu diễn nguồn/đích ra sao?
-48. Một external credentials URI có thể lộ những secrets nào?
-49. Trong Java product SDK, tại sao nên tránh chụp `CredentialModel` vào static Config?
-50. Nếu role session duration 3600 giây, mô tả chu kỳ cache và làm mới.
-51. Vì sao không khuyến nghị gọi STS mỗi HTTP request?
-52. Làm thế nào phát hiện wrong credential source do chain shadowing mà không in raw token?
-53. STS API throttling và OpenAPI AccessDenied khác nhau ở chiến lược retry?
-54. `InvalidSecurityToken.Expired` có thể có ba nguyên nhân nào?
-55. Vì sao clock sync/NTP quan trọng với STS và signed OpenAPI?
-56. Khi role permission bị revoke, cần làm gì để đảm bảo active sessions đã mất quyền?
-57. Một service backend cấp STS cho browser upload OSS cần những guardrails nào?
-58. STS credentials và presigned OSS URL khác nhau theo scope/expiry/operations?
-59. Hãy thiết kế negative tests ECS IMDSv2/ACK OIDC trust không lộ credentials.
-60. Viết checklist Go/No-Go về RAM role trust, policies, SDK version, refresh, security logs, CI và rollback.
+1. Why are RAM roles and STS generally safer than hardcoding RAM user AccessKeys?
+2. Distinguish RAM user, RAM role, RAM user group, and service-linked role.
+3. What does a role's trust policy decide versus its permission policy?
+4. What required fields make up an STS credential set?
+5. How does an STS `SecurityToken` differ from an OIDC JWT and an IMDSv2 metadata token?
+6. Why can't STS `Expiration` be altered by the Java client?
+7. Can two STS sessions for the same role exist concurrently? Why?
+8. How does `RoleSessionName` assist ActionTrail auditing?
+9. What is the default `DurationSeconds` for STS `AssumeRole`, and what governs min/max?
+10. If a source RAM user has `sts:AssumeRole` yet the target role's trust omits it, what happens?
+11. If STS assumption succeeds yet OSS `GetObject` returns 403, in what order do you inspect policies?
+12. Can a session policy grant `oss:DeleteObject` when the role only grants `oss:GetObject`?
+13. Why is `ExternalId` needed in third-party cross-account integrations?
+14. Outline a pattern for Spring Boot on ECS calling ECS OpenAPI without storing AKs.
+15. How many instance RAM roles can an ECS instance attach? When must apps be separated?
+16. What action does `ram:PassRole` govern in ECS role attachment?
+17. What is `100.100.100.200`, and who can reach it under ECS conditions?
+18. What is the IMDSv2 PUT token for, and how does it differ from STS credentials?
+19. Why enforce `HttpTokens=required` on ECS?
+20. Why pair `setDisableIMDSv1(true)` with ECS security hardening mode?
+21. What is the minimum `credentials-java` version for IMDSv2?
+22. If an ECS provider returns 403 under required metadata, what are three common causes?
+23. Which layers defend against SSRF stealing STS from metadata?
+24. What does `ALIBABA_CLOUD_ECS_METADATA` do?
+25. Why never copy metadata responses into browsers or logs?
+26. Distinguish Java SDK V1.0 `DefaultAcsClient` from Java V2.0 `teaopenapi.Config`.
+27. How do `credentials-java` responsibilities differ from product SDK `ecs20140526`?
+28. In V2.0, how does `setCredential(provider)` differ from setting three static AK fields?
+29. Why instantiate the Credentials client as a singleton in Spring Boot?
+30. Does `new Client(Config(type="sts"))` auto-refresh? Why or why not?
+31. List the provider types supporting auto-refresh per 2026 docs.
+32. Which provider is documented as proactively refreshing 15 minutes before expiry?
+33. In what order does Java Credentials' default chain check system properties, env, and OIDC?
+34. If ACK RRSA has complete OIDC vars yet a static AK exists in env, what does the default provider pick?
+35. How does a shared `~/.aliyun/config.json` affect the ECS default chain?
+36. Why set `ALIBABA_CLOUD_ECS_METADATA_DISABLED=true` in certain RRSA Pods?
+37. How does RRSA solve the shared node RAM role risk in ACK?
+38. What do OIDC issuer, audience, and subject represent in a trust policy?
+39. Write the `oidc:sub` condition for namespace `commerce-test` and ServiceAccount `orders-sa`.
+40. Why is `oidc:aud=sts.aliyuncs.com` not equivalent to a private STS endpoint?
+41. Which environment variables does `oidc_role_arn` require?
+42. Why must the OIDC projected JWT be re-read from the live file?
+43. How do webhook injection and manual projection differ on ACK?
+44. If a Pod running a different ServiceAccount still reads OSS, what must you investigate?
+45. When should you use `ram_role_arn` with a source AK versus role chaining?
+46. On which sides are permissions/trusts needed for cross-account A → B?
+47. How does `ChainableRamRoleArn` in a shared profile express source and target?
+48. What secrets can an external credentials URI expose?
+49. In Java product SDKs, why avoid capturing a `CredentialModel` into static Config?
+5. With a 3,600-second role session duration, describe the cache and renewal cycle.
+51. Why shouldn't STS be called on every HTTP request?
+52. How do you detect wrong credential sources from chain shadowing without printing raw tokens?
+53. How do STS API throttling and OpenAPI `AccessDenied` differ in retry strategy?
+54. What are three possible causes of `InvalidSecurityToken.Expired`?
+55. Why is clock sync/NTP critical for STS and signed OpenAPI?
+56. Once role permissions are revoked, what must you do to ensure active sessions lose access?
+57. What guardrails does a backend issuing STS for browser OSS uploads need?
+58. How do STS credentials and presigned OSS URLs compare in scope, expiry, and operations?
+59. Design negative tests for ECS IMDSv2/ACK OIDC trust without leaking credentials.
+60. Write a Go/No-Go checklist covering RAM role trust, policies, SDK versions, refresh, log security, CI, and rollback.
 
-## 33. Tài liệu tham khảo chính thức
+## 33. Official References
 
-Các tài liệu Alibaba Cloud dưới đây được tra cứu/đối chiếu ngày **29/11/2026**. Bảng, method và environment variables được dùng theo **SDK Java V2.0 / Credentials Java** trừ khi ghi chú là SDK V1.0. Trước production, xem lại **version sản phẩm, instance edition, region, STS endpoints và release notes mới nhất**.
+The Alibaba Cloud documents below were consulted/verified on **29/11/2026**. Tables, methods, and environment variables reflect **SDK Java V2.0 / Credentials Java** unless noted as SDK V1.0. Before production, review the latest **product versions, instance editions, regions, STS endpoints, and release notes**.
 
-### RAM role, STS, permissions và token lifecycle
+### RAM Roles, STS, Permissions, and Token Lifecycles
 
-- [Alibaba Cloud RAM — RAM role overview](https://www.alibabacloud.com/help/en/ram/user-guide/ram-role-overview) (cập nhật 13/10/2026).
+- [Alibaba Cloud RAM — RAM role overview](https://www.alibabacloud.com/help/en/ram/user-guide/ram-role-overview) (updated 13/10/2026).
 - [Alibaba Cloud RAM — What is STS?](https://www.alibabacloud.com/help/en/ram/user-guide/what-is-sts) (11/09/2026).
 - [Alibaba Cloud RAM — Assume a RAM role](https://www.alibabacloud.com/help/en/ram/user-guide/assume-a-ram-role) (01/09/2026).
 - [Alibaba Cloud RAM — Max session duration](https://www.alibabacloud.com/help/en/ram/user-guide/specify-the-maximum-session-duration-for-a-ram-role) (17/07/2026).
@@ -1852,7 +1852,7 @@ Các tài liệu Alibaba Cloud dưới đây được tra cứu/đối chiếu n
 - [Alibaba Cloud RAM — Overview of RAM policies](https://www.alibabacloud.com/help/en/ram/policy-overview).
 - [Alibaba Cloud OSS — RAM Policy](https://www.alibabacloud.com/help/en/oss/user-guide/ram-policy/) (12/10/2026).
 
-### Alibaba Cloud Java SDK và credential providers
+### Alibaba Cloud Java SDK and Credential Providers
 
 - [Alibaba Cloud SDK Java V2.0 — Manage credentials (default chain, types, auto-refresh)](https://www.alibabacloud.com/help/en/sdk/developer-reference/v2-manage-access-credentials) (21/06/2026).
 - [Alibaba Cloud SDK — Best practices for accessing Alibaba Cloud OpenAPI](https://www.alibabacloud.com/help/en/sdk/developer-reference/best-practices-for-using-access-credentials-to-access-alibaba-cloud-openapi) (29/09/2026).
@@ -1863,15 +1863,15 @@ Các tài liệu Alibaba Cloud dưới đây được tra cứu/đối chiếu n
 - [Alibaba Cloud Credentials Java — GitHub](https://github.com/aliyun/credentials-java).
 - [Alibaba Cloud OpenAPI Portal](https://next.api.aliyun.com/).
 
-### ECS instance RAM roles và metadata hardening
+### ECS Instance RAM Roles and Metadata Hardening
 
 - [Alibaba Cloud ECS — Attach an instance RAM role to an ECS instance](https://www.alibabacloud.com/help/en/ecs/user-guide/attach-an-instance-ram-role-to-an-ecs-instance) (23/10/2026).
 - [Alibaba Cloud ECS — Access ECS instance metadata/IMDSv2](https://www.alibabacloud.com/help/en/ecs/user-guide/view-instance-metadata/).
 - [Alibaba Cloud ECS — Security best practices](https://www.alibabacloud.com/help/en/ecs/user-guide/best-security-practices).
 - [Alibaba Cloud ECS — Account/credential leakage prevention](https://www.alibabacloud.com/help/en/ecs/user-guide/protect-alibaba-cloud-accounts-and-prevent-credential-leakage).
-- [Alibaba Cloud CLI — Temporary STS Token profiles](https://www.alibabacloud.com/help/en/cli/temporary-security-credentials-sts-token) (giải thích vì sao static StsToken profile không tự renew).
+- [Alibaba Cloud CLI — Temporary STS Token profiles](https://www.alibabacloud.com/help/en/cli/temporary-security-credentials-sts-token) (explains why static `StsToken` profiles do not auto-renew).
 
-### ACK RRSA và pod-level OIDC identity
+### ACK RRSA and Pod-Level OIDC Identity
 
 - [Alibaba Cloud ACK — RRSA pod-level access control](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/use-rrsa-to-authorize-pods-to-access-different-cloud-services) (13/10/2026).
 - [Alibaba Cloud ACK — Authorization overview](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/authorization-overview/).
@@ -1879,19 +1879,19 @@ Các tài liệu Alibaba Cloud dưới đây được tra cứu/đối chiếu n
 - [Alibaba Cloud ACS — Configure pod-level permissions with RRSA](https://www.alibabacloud.com/help/en/cs/user-guide/use-rrsa-to-configure-ram-permissions-for-serviceaccount-to-implement) (02/11/2026).
 - [Alibaba Cloud ACK Serverless — RRSA examples with STS VPC endpoint](https://www.alibabacloud.com/help/en/ack/serverless-kubernetes/user-guide/use-rrsa-to-authorize-pods-to-access-different-cloud-services).
 
-### OSS temporary access và Java runtime
+### OSS Temporary Access and Java Runtime
 
 - [Alibaba Cloud OSS — Access OSS by using STS temporary credentials](https://www.alibabacloud.com/help/en/oss/developer-reference/use-temporary-access-credentials-provided-by-sts-to-access-oss).
 - [Spring Boot — Externalized configuration and secrets](https://docs.spring.io/spring-boot/reference/features/external-config.html).
 - [Spring Boot — Actuator endpoints/health](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html).
 - [OWASP — SSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html).
 
-### Khi nguồn có ví dụ bất an hoặc khác phiên bản
+### When Sources Show Unsafe or Version-Specific Examples
 
-- Một vài trang SDK hiển thị `CredentialModel` và **in ra AccessKeySecret/SecurityToken** để minh họa refresh. **Không copy logging đó vào ứng dụng thật**.
-- Một số bài hướng dẫn RAM/OSS dùng quyền rộng `oss:*` hoặc `Resource:*` để demo. Cần thay bằng **least-privilege policy** cho role/app thực tế.
-- Java SDK **V1.0**, **V2.0**, **asynchronous SDK** và product-specific SDK có provider APIs khác nhau; không ghép code từ nhiều nhánh.
-- ECS IMDSv2 minimum `credentials-java 0.3.10` không phải mức khẳng định mọi bản mới nhất hỗ trợ trong mọi image; cần kiểm dependency tree và test instance.
-- Server-side STS session duration, OIDC JWT TTL, IMDS metadata access token TTL và presigned URL expiry là **bốn khái niệm thời gian khác nhau**.
+- Some SDK pages display `CredentialModel` and **print `AccessKeySecret`/`SecurityToken`** to demonstrate refresh. **Never copy that logging into real applications.**
+- Some RAM/OSS tutorials use broad `oss:*` or `Resource:*` permissions for demos. Replace them with **least-privilege policies** for real roles/apps.
+- Java SDK **V1.0**, **V2.0**, **asynchronous SDK**, and product-specific SDKs expose different provider APIs; never splice snippets across branches.
+- The ECS IMDSv2 minimum `credentials-java 0.3.10` does not guarantee every newer release works across every image; inspect dependency trees and test instances.
+- Server-side STS session duration, OIDC JWT TTL, IMDS metadata access token TTL, and presigned URL expiry are **four distinct time concepts**.
 
-**Kết luận:** Java service trên Alibaba Cloud nên sử dụng **workload identity** thay vì giữ AccessKey dài hạn: **ECS instance RAM role qua IMDSv2**, **ACK RRSA qua OIDC** hoặc **AssumeRole/role chaining** khi truy cập liên tài khoản. **Alibaba Cloud Credentials Java provider** giữ cache và hỗ trợ làm mới STS cho `ecs_ram_role`, `oidc_role_arn`, `ram_role_arn`, `credentials_uri`; trong khi credential type `sts` nhận bộ giá trị tĩnh **không tự gia hạn**. Kiến trúc an toàn phải kiểm đủ **trust policy, role permissions, session scope, STS expiration, provider precedence, SDK version, TLS/metadata hardening, monitoring và incident response**. Không kết luận thành công chỉ từ một OpenAPI HTTP 200 lúc startup: cần chứng minh **đúng principal, đúng quyền, token renewal và failure paths**.
+**Conclusion:** Java services on Alibaba Cloud should use **workload identities** instead of holding long-term AccessKeys: **ECS instance RAM roles via IMDSv2**, **ACK RRSA via OIDC**, or **`AssumeRole`/role chaining** for cross-account access. The **Alibaba Cloud Credentials Java provider** caches and supports refreshing STS for `ecs_ram_role`, `oidc_role_arn`, `ram_role_arn`, and `credentials_uri`, whereas credential type `sts` takes static values **that never auto-renew**. Secure architectures must verify **trust policies, role permissions, session scopes, STS expiration, provider precedence, SDK versions, TLS/metadata hardening, monitoring, and incident response**. Never declare success from a single HTTP 200 `DescribeRegions` call at startup: verify **exact principal, scoped permissions, token renewal, and failure paths**.

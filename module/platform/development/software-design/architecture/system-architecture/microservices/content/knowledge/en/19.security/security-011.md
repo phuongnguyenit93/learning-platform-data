@@ -1,31 +1,31 @@
-# Nhật ký kiểm toán và phản ứng khi thông tin xác thực bị lộ trong Microservices
+# Audit Logging and Incident Response for Exposed Credentials in Microservices
 
-> **Chủ đề:** Software Design Architecture → System Architecture → Microservices → Bảo mật.
+> **Topic:** Software Design Architecture → System Architecture → Microservices → Security.
 >
-> **Bài học:** Thiết kế nhật ký kiểm toán (audit log) đáng tin cậy để biết **ai làm gì, với tài nguyên nào, lúc nào, kết quả ra sao**, đồng thời chuẩn bị quy trình **phát hiện, thu hồi, thay thế, điều tra và phục hồi** khi mật khẩu, API key, access token, khóa ký hoặc thông tin xác thực khác bị lộ.
+> **Lesson:** Design reliable audit logging to establish **who did what, to which resource, when, and with what outcome**, while preparing workflows to **detect, revoke, replace, investigate, and recover** when passwords, API keys, access tokens, signing keys, or other credentials are exposed.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt nhật ký kiểm toán, application log, distributed trace và metric; chọn sự kiện bảo mật cần ghi ở từng ranh giới microservice.
-2. Thiết kế cấu trúc audit event nhất quán, có actor, action, target, outcome, thời gian, nguồn gốc và correlation ID mà không làm lộ secret.
-3. Giải thích yêu cầu về tính toàn vẹn, khả năng tìm kiếm, kiểm soát truy cập, thời gian lưu và xử lý sự cố của hệ thống log.
-4. Nhận diện những con đường phổ biến làm lộ thông tin xác thực: mã nguồn, CI/CD, cấu hình, log, request, hình ảnh container và máy trạm.
-5. Xây dựng runbook thu hồi/rotate credential, đánh giá phạm vi tác động, điều tra hoạt động đáng ngờ và xác nhận hệ thống phục hồi an toàn.
-6. Kiểm thử cả **audit trail** lẫn **quy trình phản ứng**, kể cả khi kẻ tấn công cố dùng credential trước lúc bị thu hồi.
+1. Distinguish audit logs, application logs, distributed traces, and metrics; select security events to record at each microservice boundary.
+2. Design consistent audit event schemas capturing actor, action, target, outcome, timestamps, origin, and correlation IDs without leaking secrets.
+3. Explain integrity, searchability, access control, retention, and failure-handling requirements for logging systems.
+4. Recognize common credential leak paths: source code, CI/CD, configs, logs, requests, container images, and workstations.
+5. Build runbooks to revoke/rotate credentials, assess blast radius, investigate suspicious activity, and verify safe system recovery.
+6. Test both the **audit trail** and the **response workflow**, including cases where attackers attempt using credentials before revocation takes effect.
 
-Các ví dụ giả định hệ thống gồm API Gateway, Identity Provider (IdP), các service nghiệp vụ, message broker, database, secrets manager và nền tảng quan sát tập trung. Không có một cấu hình áp dụng cho mọi tổ chức: quyền hạn credential, công nghệ token, yêu cầu thời gian lưu và chính sách xử lý dữ liệu cần được xác định theo hệ thống thực tế.
+Examples assume a system comprising an API Gateway, Identity Provider (IdP), business services, a message broker, databases, a secrets manager, and a centralized observability platform. No single configuration fits every organization: credential scopes, token technologies, retention periods, and data-handling policies must be tailored to the actual system.
 
-## 2. Vì sao microservices cần nhật ký kiểm toán?
+## 2. Why Do Microservices Need Audit Logs?
 
-Xét luồng đặt hàng:
+Consider an order flow:
 
 ~~~text
 Web/Mobile
     │
     ▼
-API Gateway ── xác thực bearer token ──► Identity Provider / JWKS
+API Gateway ── validate bearer token ──► Identity Provider / JWKS
     │
     ├──► Order Service ──► Inventory Service ──► Inventory DB
     │         │
@@ -33,122 +33,122 @@ API Gateway ── xác thực bearer token ──► Identity Provider / JWKS
     │
     └──► Admin Service ───► IAM / Secrets Manager
 
-Audit events từ Gateway, IdP và từng service
+Audit events from Gateway, IdP, and each service
               │
               ▼
           Audit Pipeline
               │
               ▼
-      Bảo vệ/giám sát/tìm kiếm
+      Protection/monitoring/search
 ~~~
 
-Một yêu cầu của người dùng có thể được xử lý bởi năm service và ba hệ thống lưu trữ. Nếu có giao dịch thanh toán bị thay đổi trái phép, chỉ xem log của Gateway chưa đủ:
+A single user request can touch five services and three data stores. If a payment transaction is altered without authorization, Gateway logs alone are insufficient:
 
-- Gateway có thể biết request đến từ account nào và có token hợp lệ hay không.
-- Order Service biết ai yêu cầu thay đổi đơn nào, quyền gì đã được kiểm tra và kết quả thay đổi.
-- Payment Service biết yêu cầu hoàn tiền đã thực hiện hay bị từ chối.
-- IAM/IdP biết token/credential nào được tạo, làm mới, thu hồi hoặc dùng ở một vị trí bất thường.
-- Secrets Manager biết workload nào truy cập vào secret nào.
+- Gateway knows which account sent the request and whether the token was valid.
+- Order Service knows who requested modifying which order, which permissions were checked, and the modification result.
+- Payment Service knows whether a refund command executed or was denied.
+- IAM/IdP knows which tokens/credentials were minted, refreshed, revoked, or used from an unusual location.
+- Secrets Manager knows which workloads accessed which secrets.
 
-**Audit trail** là chuỗi bằng chứng có thể nối các sự kiện liên quan nhằm trả lời một câu hỏi điều tra. Nó hỗ trợ điều tra sự cố, truy trách nhiệm, phát hiện hành vi bất thường và chứng minh rằng những kiểm soát quan trọng đã được thực thi.
+An **audit trail** is an evidentiary chain linking related events to answer investigative questions. It supports incident forensics, accountability, anomaly detection, and proving that critical controls operated.
 
-Nếu mỗi service chỉ ghi dòng “request completed” mà không lưu actor, target và quyết định cấp quyền, tổ chức khó tái dựng điều gì đã xảy ra khi một credential bị đánh cắp.
+If each service logs only `"request completed"` without recording actor, target, and authorization decisions, reconstructing what happened after credential theft becomes nearly impossible.
 
-## 3. Phân biệt các loại dữ liệu quan sát
+## 3. Distinguishing Observability Data Types
 
-| Loại | Câu hỏi chính | Ví dụ | Giới hạn |
+| Type | Primary Question | Example | Limitations |
 | --- | --- | --- | --- |
-| **Application log** | Code đang thực thi hoặc gặp lỗi gì? | “Inventory HTTP 503”, stack trace | Không nhất thiết có actor hoặc quyết định bảo mật |
-| **Distributed trace** | Request đi qua service nào, tốn bao lâu? | traceId, spanId, latency | Có thể bị sampling, không phải hồ sơ kiểm toán đầy đủ |
-| **Metric** | Tần suất, tỷ lệ, độ trễ có bất thường không? | auth failures/min, revoke count | Dữ liệu tổng hợp không đủ truy một hành động cụ thể |
-| **Audit log** | Chủ thể nào tác động lên tài nguyên nào, được cho phép hay bị từ chối, kết quả gì? | admin đổi role người dùng | Cần bảo vệ tính đầy đủ, toàn vẹn và hạn chế truy cập |
-| **Security alert** | Khi nào cần người hoặc automation phản ứng? | một token dùng từ hai khu vực lạ | Là suy luận từ bằng chứng; có thể có false positive |
+| **Application log** | What is code executing or failing on? | `"Inventory HTTP 503"`, stack trace | May lack actor or security decisions |
+| **Distributed trace** | Which services did the request traverse and how long did it take? | `traceId`, `spanId`, latency | Often sampled; not a complete audit record |
+| **Metric** | Are rates, ratios, or latencies abnormal? | auth failures/min, revoke count | Aggregated data cannot trace individual actions |
+| **Audit log** | Which subject acted on which resource, allowed or denied, with what outcome? | admin changed user role | Requires completeness, integrity, and restricted access |
+| **Security alert** | When must humans or automation respond? | one token used from two unusual regions | Derived inference; prone to false positives |
 
-Không dùng distributed tracing làm hệ thống audit duy nhất: sampling có thể bỏ mất đúng request quan trọng. Tương tự, dashboard tổng số lỗi đăng nhập không thay thế bằng chứng user nào bị thử đăng nhập, trên tenant nào và vào lúc nào.
+Never rely on distributed tracing as your sole audit system: sampling can drop the exact critical request. Likewise, a dashboard of total login failures cannot replace proof of which user was targeted, in which tenant, and at what time.
 
-**Hai nhóm sự kiện cần tách nghĩa:**
+**Separate two event classes:**
 
-- **Intent/decision:** ai yêu cầu thao tác, hệ thống chấp nhận hay từ chối quyền.
-- **Outcome/effect:** thao tác thực tế thành công, thất bại hoặc có trạng thái chưa xác định.
+- **Intent/decision:** who requested the action, and whether the system allowed or denied authorization.
+- **Outcome/effect:** whether execution actually succeeded, failed, or ended in an unknown state.
 
-Ví dụ “refund requested” khác với “refund settled”. Ghi một sự kiện khi bắt đầu tác vụ rồi coi như hoàn tất sẽ tạo dấu vết sai lệch.
+For instance, `"refund requested"` differs from `"refund settled"`. Logging one event at task start and treating it as completed creates misleading trails.
 
-## 4. Mô hình đe dọa: credential bị lộ dẫn tới điều gì?
+## 4. Threat Model: What Does Credential Exposure Lead To?
 
-**Credential** là bí mật hoặc bằng chứng được hệ thống dùng để chứng minh danh tính/quyền truy cập. Các loại thường gặp:
+A **credential** is a secret or proof used by systems to verify identity/access rights. Common types:
 
-| Credential | Ví dụ | Nguy cơ khi lộ |
+| Credential | Example | Exposure Risk |
 | --- | --- | --- |
-| API key | Key gọi Payment Provider | Lạm dụng quota, truy cập API hoặc phát sinh giao dịch trong phạm vi key |
-| Service account key | Cloud access key, JSON private key | Truy cập tài nguyên cloud theo quyền IAM của account |
-| Mật khẩu DB | Username/password JDBC | Đọc, sửa, xóa dữ liệu hoặc dùng DB làm bàn đạp |
-| OAuth access token | Bearer token ngắn hạn | Gọi API thay chủ thể tới khi token hết hạn hoặc bị vô hiệu |
-| OAuth refresh token | Token lấy access token mới | Duy trì truy cập lâu hơn nếu không thu hồi đúng cách |
-| Session cookie | Cookie phiên web | Chiếm phiên nếu vẫn hợp lệ và không có ràng buộc bảo vệ bổ sung |
-| Khóa ký JWT | Private key hoặc HMAC secret của issuer | Có thể giả mạo token trong phạm vi trust và thuật toán tương ứng |
-| mTLS client private key | Khóa riêng của workload | Giả danh client mTLS nếu certificate và trust chain còn hợp lệ |
-| SSH key | Private key để truy cập máy/bastion | Truy cập host hoặc repository trong phạm vi quyền |
-| CI/CD deploy token | Token triển khai artifact | Thay đổi phần mềm, image hoặc hạ tầng nếu quyền cho phép |
+| API key | Key calling Payment Provider | Quota abuse, API access, or initiating transactions within key scope |
+| Service account key | Cloud access key, JSON private key | Cloud resource access under the account's IAM permissions |
+| DB password | JDBC username/password | Reading, modifying, deleting data, or pivoting via DB |
+| OAuth access token | Short-lived Bearer token | Calling APIs as the subject until expiry or invalidation |
+| OAuth refresh token | Token minting new access tokens | Sustaining long-term access unless properly revoked |
+| Session cookie | Web session cookie | Session hijacking while valid without extra binding controls |
+| JWT signing key | Issuer private key or HMAC secret | Forging arbitrary tokens within matching trust and algorithms |
+| mTLS client private key | Workload private key | Impersonating mTLS client while cert and trust chain remain valid |
+| SSH key | Private key for host/bastion access | Accessing hosts or repositories within key permissions |
+| CI/CD deploy token | Artifact deployment token | Altering software, images, or infrastructure if permitted |
 
-Tác động thực tế phụ thuộc **scope, quyền, điều kiện dùng, hạn dùng, khả năng thu hồi và hệ thống đã tin credential đó**. Không nên đánh đồng một access token chỉ đọc đã hết hạn với private key ký token cho toàn bộ hệ thống.
+Real impact depends on **scope, permissions, usage constraints, lifetime, revocability, and which systems trust that credential**. Never equate an expired read-only access token with an issuer's root signing key.
 
-Các đường lộ thường gặp: commit lên repository, pull request, build log, biến môi trường in ra stdout, message queue payload, HTTP header/query string được ghi log, stack trace, bản sao cấu hình, ticket hỗ trợ, ảnh chụp màn hình, máy tính bị chiếm quyền và artifact đã phát hành.
+Common leak paths: commits to repositories, pull requests, build logs, stdout environment dumps, message queue payloads, logged HTTP headers/query strings, stack traces, config copies, support tickets, screenshots, compromised workstations, and published artifacts.
 
-### 4.1. Ranh giới tin cậy trong microservices
+### 4.1. Trust Boundaries in Microservices
 
-**External → Gateway:** kiểm tra TLS, authn, token, rate limit. Không ghi nguyên Authorization header.
+**External → Gateway:** validate TLS, authn, tokens, rate limits. Never log raw `Authorization` headers.
 
-**Gateway → Service:** service phải xác thực nguồn danh tính hoặc token/identity context được bảo vệ. Header do client tự đặt như `X-User-Id` không phải bằng chứng danh tính nếu chưa được gateway kiểm soát và đường truyền bảo vệ.
+**Gateway → Service:** services must verify identity origin or protected tokens/identity context. Client-sent headers like `X-User-Id` are not identity proof unless controlled by the gateway and protected in transit.
 
-**Service → Service:** thường dùng workload identity, mTLS hoặc token có audience/scope riêng. Không mặc định mọi service nội bộ được tin cậy toàn phần.
+**Service → Service:** typically uses workload identity, mTLS, or audience/scope-bounded tokens. Never assume all internal services are unconditionally trusted.
 
-**Service → Secrets Manager / DB:** cấp quyền tối thiểu, ghi audit việc lấy/đổi secret. Không để service tùy ý đọc tất cả credential.
+**Service → Secrets Manager / DB:** grant least privilege and audit secret reads/rotations. Never let one service freely read all credentials.
 
-**Service → Audit Pipeline:** bảo vệ đường gửi, danh tính publisher, độ bền và giới hạn quyền đọc. Kẻ tấn công chiếm service không được có quyền sửa hoặc xóa lịch sử audit đã lưu.
+**Service → Audit Pipeline:** protect ingestion paths, publisher identity, durability, and read access. An attacker compromising a service must never gain rights to alter or delete stored audit history.
 
-## 5. Những sự kiện nào phải được kiểm toán?
+## 5. Which Events Must Be Audited?
 
-Cần xây dựng **catalog sự kiện** theo rủi ro, không ghi mọi dòng debug thành audit.
+Build a risk-driven **event catalog** rather than turning every debug log into an audit entry.
 
-### 5.1. Xác thực và phiên
+### 5.1. Authentication and Sessions
 
-- Đăng nhập thành công/thất bại, khóa/mở tài khoản, MFA thành công/thất bại, thay đổi hoặc vô hiệu hóa MFA.
-- Tạo, làm mới, thu hồi token/phiên; đăng xuất; reset mật khẩu; đổi thông tin khôi phục tài khoản.
-- Tạo hoặc xoay API key, yêu cầu cấp quyền mới cho client.
-- Đăng nhập bằng workload identity, dùng service account đặc quyền, sử dụng “break-glass” account.
+- Successful/failed logins, account lock/unlock, MFA success/failure, MFA changes or disabling.
+- Token/session creation, renewal, revocation; logouts; password resets; recovery info changes.
+- API key creation/rotation, new client permission grants.
+- Workload identity logins, privileged service account usage, "break-glass" account usage.
 
-Không ghi mật khẩu, OTP, access token, refresh token, session cookie hoặc mã khôi phục; log chỉ lưu định danh sự kiện và **ID/fingerprint không có khả năng đăng nhập**.
+Never log passwords, OTPs, reset tokens, access tokens, refresh tokens, session cookies, or recovery codes; log only event identifiers and **non-loginable IDs/fingerprints**.
 
-### 5.2. Phân quyền và thay đổi quyền
+### 5.2. Authorization and Privilege Changes
 
-- Truy cập bị từ chối đối với tài nguyên nhạy cảm; hành động đặc quyền thành công.
-- Tạo, sửa, xóa role, policy, group membership, service-account permissions.
-- Gán hoặc bỏ quyền admin, thay đổi quyền cross-tenant, cấu hình ủy quyền.
-- Tạo, cập nhật hoặc vô hiệu hóa secret/credential; thay trust policy, signing key và cấu hình bảo mật.
+- Denied access to sensitive resources; successful privileged actions.
+- Creation, modification, or deletion of roles, policies, group memberships, or service-account permissions.
+- Admin role grants/revocations, cross-tenant permission edits, delegation settings.
+- Secret/credential creation, updates, or disabling; trust policy, signing key, and security config changes.
 
-Một quyết định authz nên cho biết **actor**, **action**, **target**, **decision** và **policy/rule liên quan**. Không nhất thiết ghi toàn bộ nội dung policy hoặc tài nguyên nếu chứa dữ liệu cá nhân.
+An authz decision should capture **actor**, **action**, **target**, **decision**, and **applicable policy/rule**. Avoid logging full policy contents or resources if they hold personal data.
 
-### 5.3. Sự kiện nghiệp vụ nhạy cảm
+### 5.3. Sensitive Business Events
 
-- Phê duyệt hoàn tiền, chuyển tiền, thay đổi hạn mức, cập nhật người thụ hưởng.
-- Thay đổi thông tin thanh toán, thay đổi chủ sở hữu hoặc trạng thái đơn hàng quan trọng.
-- Xuất dữ liệu số lượng lớn, tải báo cáo nhạy cảm, thay đổi giới hạn lưu giữ.
-- Đọc hoặc thay đổi tài nguyên có yêu cầu truy vết đặc biệt.
+- Refund approvals, fund transfers, limit adjustments, beneficiary updates.
+- Payment instrument changes, order ownership or critical order-state changes.
+- Bulk data exports, sensitive report downloads, retention-limit edits.
+- Reads or edits on resources under strict traceability rules.
 
-Khi một thao tác bất đồng bộ chạy qua queue, cần audit lúc **nhận yêu cầu**, lúc **thực thi** và **kết quả cuối cùng** bằng các event khác nhau có cùng correlation/operation ID.
+When an async action runs via a queue, audit at **request receipt**, **execution**, and **final outcome** using distinct events sharing the same correlation/operation ID.
 
-### 5.4. Sự kiện hạ tầng và quản trị
+### 5.4. Infrastructure and Administrative Events
 
-- Secret được truy cập, thay phiên bản, vô hiệu hóa hoặc xóa.
-- Deployment thay đổi identity/role, đổi cấu hình logging, tắt tính năng audit.
-- Quyền truy cập log và thao tác xuất log; thay retention hoặc xóa archive.
-- Phát hiện truy cập bất thường, thay policy network, phát sinh emergency access.
+- Secret reads, versioning, disabling, or deletion.
+- Deployments altering identities/roles, logging configs, or disabling auditing.
+- Log-access permissions and log exports; retention edits or archive deletions.
+- Anomalous access detections, network policy changes, emergency access activations.
 
-Mục tiêu không phải số dòng càng nhiều càng tốt. Mục tiêu là **các hành vi làm thay đổi rủi ro và quyền hạn phải tạo bằng chứng đáng tin**.
+The goal is not maximizing line volume—it is ensuring **actions altering risk or authority leave trustworthy evidence**.
 
-## 6. Thiết kế audit event có cấu trúc
+## 6. Designing Structured Audit Events
 
-Một event mẫu ở mức nghiệp vụ:
+Illustrative business-level event:
 
 ~~~json
 {
@@ -184,48 +184,48 @@ Một event mẫu ở mức nghiệp vụ:
 }
 ~~~
 
-Dữ liệu chỉ mang tính minh họa. IP trên thuộc dải tài liệu; trong hệ thống thực, việc lưu IP, user agent hoặc subject ID phải phù hợp mục đích, chính sách dữ liệu và thời gian lưu đã xác định.
+Data is illustrative. The IP above is from documentation ranges; in production systems, storing IPs, user agents, or subject IDs must comply with purpose limitation, data policies, and defined retention windows.
 
-**Ý nghĩa các trường quan trọng:**
+**Meaning of key fields:**
 
-| Trường | Vai trò |
+| Field | Role |
 | --- | --- |
-| `schemaVersion` | Cho phép thay đổi cấu trúc event có kiểm soát |
-| `eventId` | Định danh duy nhất phục vụ dedup và kiểm tra thiếu sự kiện |
-| `occurredAt` / `recordedAt` | Phân biệt thời điểm hành động và thời điểm hệ thống nhận log |
-| `service`, `environment`, `tenantId` | Giải thích phạm vi và nguồn phát sự kiện |
-| `eventType`, `action` | Định danh hành vi có cấu trúc, nhất quán giữa các service |
-| `actor` | Chủ thể thực hiện; phân biệt USER, SERVICE, SYSTEM, ADMIN |
-| `target` | Tài nguyên bị tác động, ở mức tối thiểu cần điều tra |
-| `decision` | Kết quả đánh giá quyền: ALLOW/DENY/NOT_EVALUATED |
-| `outcome` | Kết quả xử lý: SUCCESS/FAILURE/PENDING/UNKNOWN |
-| `reasonCode` | Mã lý do ổn định, thuận lợi cho truy vấn và cảnh báo |
-| `traceId`, `requestId`, `operationId` | Nối chuỗi sự kiện đồng bộ, bất đồng bộ và nghiệp vụ |
-| `source` | Ngữ cảnh nguồn request đã qua bước xác thực/chuẩn hóa |
+| `schemaVersion` | Enables controlled evolution of event structure |
+| `eventId` | Unique identifier for deduplication and gap detection |
+| `occurredAt` / `recordedAt` | Separates when the action happened from when the log pipeline ingested it |
+| `service`, `environment`, `tenantId` | Identifies scope and emitting source |
+| `eventType`, `action` | Structured, cross-service consistent action identifiers |
+| `actor` | Executing entity; distinguishes USER, SERVICE, SYSTEM, ADMIN |
+| `target` | Affected resource, minimized to what investigation requires |
+| `decision` | Authorization outcome: ALLOW / DENY / NOT_EVALUATED |
+| `outcome` | Execution result: SUCCESS / FAILURE / PENDING / UNKNOWN |
+| `reasonCode` | Stable reason code simplifying queries and alerts |
+| `traceId`, `requestId`, `operationId` | Links synchronous, asynchronous, and business chains |
+| `source` | Request origin context after authentication/normalization |
 
-**Không phải trường nào cũng luôn có giá trị.** Một job tự chạy không có user; một request bị chặn trước authentication chưa có actor xác thực. Dùng `actor.type=ANONYMOUS` và thông tin nguồn đã tin cậy thay vì gán một user tùy ý.
+**Not every field always has a value.** A scheduled job has no human user; a request rejected before authentication has no verified actor. Use `actor.type=ANONYMOUS` with trusted source metadata rather than inventing an arbitrary user.
 
-**Đừng đồng nhất `decision=ALLOW` với `outcome=SUCCESS`.** Một request có quyền thực hiện nhưng vẫn thất bại do DB timeout. Tách hai trục giúp điều tra chính xác hơn.
+**Never equate `decision=ALLOW` with `outcome=SUCCESS`.** An authorized request can still fail on a DB timeout. Separating the two axes makes investigations far sharper.
 
-### 6.1. Subject, initiator và service identity
+### 6.1. Subject, Initiator, and Service Identity
 
-Khi Admin dùng Gateway gọi Order rồi Order gọi Inventory, có thể tồn tại nhiều danh tính:
+When an Admin calls Order via Gateway and Order calls Inventory, multiple identities exist:
 
-- **Initiator:** người quản trị thực hiện hành động.
-- **Authenticated caller:** workload `order-service` đang gọi Inventory.
-- **Delegated subject:** người dùng mà Order đại diện khi được ủy quyền hợp lệ.
+- **Initiator:** the admin initiating the action.
+- **Authenticated caller:** workload `order-service` calling Inventory.
+- **Delegated subject:** the user on whose behalf Order validly acts.
 
-Audit event ở Inventory nên ghi đủ quan hệ được xác minh nếu thực sự cần: `actor.type=SERVICE`, `actor.id=order-service`, `onBehalfOf=user-173`. Không chỉ sao chép một header user mà không kiểm chứng tính xác thực và quyền ủy quyền.
+Inventory audit events should record verified relationships when genuinely needed: `actor.type=SERVICE`, `actor.id=order-service`, `onBehalfOf=user-173`. Never copy a user header blindly without verifying authenticity and delegation rights.
 
-### 6.2. Thời gian và thứ tự
+### 6.2. Time and Ordering
 
-Dùng timestamp chuẩn UTC, ví dụ ISO 8601 có `Z`. Đồng bộ đồng hồ trên host và container; giữ cả thời điểm event phát sinh và thời điểm được nhận. Hệ thống phân tán **không bảo đảm** event đến nơi theo đúng thứ tự thời gian.
+Use standardized UTC timestamps such as ISO 8601 with `Z`. Synchronize clocks across hosts and containers; record both occurrence time and ingestion time. Distributed systems **do not guarantee** events arrive in chronological order.
 
-Nếu cần tái dựng thứ tự của một thực thể, kết hợp `operationId`, sequence/version từ transaction hoặc event stream, timestamp và causal context. Đừng chỉ dựa vào mili giây của các node khác nhau.
+To reconstruct entity order, combine `operationId`, transaction/stream sequence or version numbers, timestamps, and causal context. Never rely solely on millisecond clocks across separate nodes.
 
-## 7. Correlation xuyên service
+## 7. Cross-Service Correlation
 
-Ví dụ một admin thay role rồi hệ thống phát event và cập nhật cache:
+Consider an admin changing a role, triggering an event and cache update:
 
 ~~~text
 Gateway          IAM Service              Event Bus            Audit Sink
@@ -240,19 +240,19 @@ Gateway          IAM Service              Event Bus            Audit Sink
    │◄─ 200/202      │                         │                      │
 ~~~
 
-Mỗi service tạo `eventId` độc lập nhưng mang `traceId` hoặc `operationId` phù hợp để nối lại. Với message queue, nên propagate correlation ID trong header có schema thống nhất; consumer tạo span mới nhưng giữ quan hệ nhân quả.
+Each service generates its own `eventId` while propagating `traceId` or `operationId` to link events. Over message queues, propagate correlation IDs in schema-standardized headers; consumers start new spans while preserving causal links.
 
-**Quy tắc:**
+**Rules:**
 
-1. Tạo request ID ở ingress nếu chưa có, nhưng kiểm soát độ dài/ký tự và không mặc định tin ID do client cung cấp.
-2. Không đặt token, email đầy đủ hoặc thông tin riêng tư vào correlation ID.
-3. Hạn chế lấy actor từ message payload mà không có chữ ký, quyền và nguồn phát xác thực.
-4. Mọi event thể hiện **kết quả cục bộ** của service phát, không tự tuyên bố trạng thái ở service khác đã hoàn tất.
-5. Với retry, mỗi lần thử có thể có event riêng; dùng idempotency key/operation ID để tránh tưởng một hành động thành nhiều giao dịch độc lập.
+1. Generate a request ID at ingress if missing, bounding length/characters rather than blindly trusting client-supplied IDs.
+2. Never put tokens, full emails, or private info into correlation IDs.
+3. Avoid deriving `actor` from message payloads lacking trusted signatures, permissions, and verified origin.
+4. Every event reflects the emitting service's **local outcome**, never asserting that remote services finished.
+5. On retries, each attempt may emit its own event; use idempotency keys / operation IDs to avoid mistaking retries for separate transactions.
 
-## 8. Kiến trúc thu thập và lưu trữ audit
+## 8. Audit Collection and Storage Architecture
 
-Một kiến trúc điển hình:
+Typical architecture:
 
 ~~~text
 Gateway / IdP / Order / Payment / IAM / Secrets Manager
@@ -274,23 +274,23 @@ Gateway / IdP / Order / Payment / IAM / Secrets Manager
    Audit investigator   Incident response
 ~~~
 
-Có thể dùng nhiều nhà cung cấp công nghệ khác nhau. Chức năng quan trọng là độ bền dữ liệu, nguồn gốc đáng tin, quyền truy cập và khả năng phát hiện bất thường.
+Exact vendor technologies vary. What matters are data durability, trusted provenance, access controls, and anomaly detection.
 
-### 8.1. Ghi event tại đúng điểm quyết định
+### 8.1. Emitting Events at the Exact Decision Point
 
-Gateway phù hợp để ghi kết quả authn, chặn request, source IP và rate limit. Nhưng **service nghiệp vụ** mới biết đúng hành động có thực sự thay đổi dữ liệu và vượt qua điều kiện nghiệp vụ hay không. Vì vậy audit cần đặt ở nơi quyết định hoặc commit được thực hiện.
+The Gateway is well placed to log authn results, blocked requests, source IPs, and rate limits. Yet the **business service** knows whether an action actually mutated data and satisfied business rules. Emit audits where the decision or commit occurs.
 
-Ví dụ, Admin Service trả 202 Accepted cho một yêu cầu vô hiệu hóa API key. Đó mới là **REQUEST_ACCEPTED**. Sau khi IAM xác nhận revoke thành công, phát **CREDENTIAL_REVOKED**. Nếu job thất bại, phát **REVOCATION_FAILED**, không sửa đè event trước đó.
+For example, Admin Service returns `202 Accepted` for an API key revocation request—that is `REQUEST_ACCEPTED`. Once IAM confirms revocation succeeded, emit `CREDENTIAL_REVOKED`. If the job fails, emit `REVOCATION_FAILED` rather than overwriting the prior event.
 
-### 8.2. Tránh “transaction thành công nhưng thiếu audit”
+### 8.2. Avoiding "Transaction Committed Without Audit"
 
-Một service ghi database rồi mới đẩy event qua HTTP có khoảng hở:
+Writing to the DB first and pushing an audit event over HTTP afterward leaves a gap:
 
 ~~~text
-DB commit thành công → process crash → chưa gửi audit event
+DB commit succeeds → process crashes → audit event never sent
 ~~~
 
-Đối với hành động quan trọng, **transactional outbox** có thể ghi dữ liệu nghiệp vụ và hàng outbox trong **cùng transaction**:
+For critical actions, a **transactional outbox** writes business state and the audit outbox row in the **same transaction**:
 
 ~~~sql
 BEGIN;
@@ -308,29 +308,29 @@ INSERT INTO audit_outbox (
 COMMIT;
 ~~~
 
-Worker khác đọc outbox và chuyển event đến audit pipeline, có retry và dedup theo `event_id`. Cơ chế này giảm nguy cơ **data commit nhưng không có record audit**, nhưng không tự tạo exactly-once delivery end-to-end. Consumer cần chấp nhận phát lại và dedup.
+A separate worker reads the outbox and forwards events to the audit pipeline with retries and `event_id` deduplication. This prevents **committed data with missing audit records**, though it does not by itself provide end-to-end exactly-once delivery. Consumers must tolerate replays and deduplicate.
 
-Đối với thao tác yêu cầu audit thành điều kiện bắt buộc, có thể phải **fail closed** nếu không thể ghi bằng chứng bền vững. Với chức năng ít rủi ro hơn, có thể cho phép tiếp tục khi collector tạm mất kết nối và dùng buffer bền vững. Quyết định phải được ghi thành policy nghiệp vụ, cân bằng giữa sẵn sàng và yêu cầu kiểm toán.
+For actions where auditability is mandatory, you may need to **fail closed** if durable evidence cannot be persisted. For lower-risk paths, you can allow processing to proceed when collectors temporarily drop while buffering durably. Codify this trade-off between availability and compliance as an explicit policy.
 
-### 8.3. Phân biệt audit store và search index
+### 8.3. Distinguishing the Audit Store from the Search Index
 
-Search index giúp truy vấn nhanh nhưng có thể xóa/sửa hoặc tái xây dựng. Cần một nguồn lưu bằng chứng bền vững, hạn chế sửa/xóa (ví dụ object storage có retention/immutability controls, append-only pipeline hoặc cơ chế tương ứng).
+Search indexes accelerate queries yet can be deleted, edited, or rebuilt. Maintain durable primary storage with write/delete restrictions (e.g., object storage with retention/immutability locks, append-only pipelines, or equivalent controls).
 
-Không coi việc bật TLS hoặc mã hóa at rest là đủ cho **chống sửa log**: cả hai giúp bảo mật dữ liệu, nhưng actor có quyền write/delete vẫn có thể sửa bản ghi nếu chính sách lưu trữ cho phép.
+Do not treat TLS or encryption at rest as sufficient **tamper protection**: both protect data confidentiality, yet an actor with write/delete rights can still alter records if storage policies permit it.
 
-## 9. Tính toàn vẹn và chuỗi bằng chứng
+## 9. Integrity and Chain of Evidence
 
-Audit log chỉ hữu ích nếu người điều tra có cơ sở tin vào nguồn và sự nguyên vẹn:
+Audit logs are credible only when investigators have grounds to trust their origin and completeness:
 
-- **Nguồn phát có danh tính:** publisher dùng workload identity hoặc cơ chế xác thực riêng; không để client giả service name tùy ý.
-- **Chống mất event:** buffer, retry, dead-letter queue, metric event lag, số event bị từ chối và quy trình khôi phục.
-- **Bảo vệ dữ liệu lưu:** tách quyền ghi thêm, quyền tìm kiếm, quyền export và quyền quản trị/xóa.
-- **Chống sửa:** lưu trên hệ thống hỗ trợ append-only/immutable retention khi phù hợp.
-- **Dấu vết truy cập:** ghi lại cả việc người điều tra xem, truy vấn hoặc xuất dữ liệu nhạy cảm.
-- **Kiểm tra toàn vẹn:** dùng digest, chữ ký, HMAC hoặc chuỗi hash để phát hiện thay đổi trong phạm vi thiết kế.
-- **Thời gian đáng tin:** đồng bộ đồng hồ, ghi nhận trễ ingest và đánh dấu nguồn không xác minh được.
+- **Authenticated emitters:** publishers use workload identities or dedicated auth; never allow clients to spoof arbitrary service names.
+- **Loss prevention:** buffers, retries, dead-letter queues, event-lag metrics, rejected-event counts, and recovery procedures.
+- **Storage protection:** separate append, search, export, and admin/delete permissions.
+- **Tamper resistance:** persist on systems supporting append-only / immutable retention where appropriate.
+- **Access trails:** also audit analysts querying, inspecting, or exporting sensitive logs.
+- **Integrity checks:** use digests, signatures, HMACs, or hash chains to detect tampering within design bounds.
+- **Trustworthy timestamps:** sync clocks, log ingest delays, and flag unverified origins.
 
-Ví dụ một chuỗi băm:
+Example hash chain:
 
 ~~~text
 h(1) = H(event-1 || trusted-anchor)
@@ -338,263 +338,263 @@ h(2) = H(event-2 || h(1))
 h(3) = H(event-3 || h(2))
 ~~~
 
-Nếu thay event-2 mà không cập nhật phần còn lại, xác minh chuỗi có thể phát hiện thay đổi. Nhưng **hash chain tự nó không đủ** nếu kẻ tấn công có quyền viết lại cả lịch sử, giá trị hash và anchor. Cần bảo vệ hoặc ký anchor ở hệ thống/khóa tách quyền, lưu giữ bản đối chiếu ngoài đường dữ liệu bị chiếm.
+Altering `event-2` without updating downstream entries breaks chain verification. However, **a hash chain alone is not enough** if an attacker holds permissions to rewrite history, hashes, and the anchor. Protect or sign anchors in a separate-privilege system/key, storing verification checkpoints outside compromised data paths.
 
-Ghi nhận **chain of custody** cho bằng chứng sự cố: ai xuất dữ liệu, lúc nào, truy vấn nào, phạm vi nào, nơi lưu, checksum, ai đã tiếp nhận. Giữ bản gốc hoặc bản xuất được xác minh; dùng bản sao trong quá trình phân tích.
+Maintain a **chain of custody** for incident evidence: who exported, when, exact query, scope, storage location, checksum, and recipient. Preserve originals or verified exports; analyze copies.
 
-## 10. Bảo vệ dữ liệu trong audit log
+## 10. Protecting Sensitive Data Inside Audit Logs
 
-Một lỗi phổ biến: triển khai audit “để phục vụ bảo mật” nhưng lại ghi nguyên `Authorization: Bearer ...` hoặc mật khẩu vào log, khiến hệ thống log trở thành kho credential.
+A classic mistake: implementing security auditing while logging raw `Authorization: Bearer ...` headers or passwords, turning the log platform into a credential treasure trove.
 
-**Danh mục phải tuyệt đối tránh ghi trực tiếp:**
+**Never log directly:**
 
-- Mật khẩu, OTP, reset token, refresh token, access token, session cookie, CSRF token.
-- Private key, client secret, API key, database password, secret manager response.
-- Full request/response bodies của login, payment, token exchange, password reset.
-- Connection URL kèm password; URL query chứa credential.
-- Stack trace, debug dump, env dump chứa bí mật hoặc dữ liệu nhạy cảm.
+- Passwords, OTPs, reset tokens, refresh tokens, access tokens, session cookies, CSRF tokens.
+- Private keys, client secrets, API keys, database passwords, secret-manager responses.
+- Full request/response bodies for logins, payments, token exchanges, or password resets.
+- Connection URLs with embedded passwords; query strings containing credentials.
+- Stack traces, debug dumps, or env dumps containing secrets or sensitive data.
 
-**Nên ghi gì thay thế?**
+**What to log instead?**
 
-- Credential **identifier** do issuer cấp, nếu identifier này không dùng để đăng nhập.
-- Một fingerprint dẫn xuất một chiều có kiểm soát, ví dụ HMAC keyed trên token/credential cho mục đích điều tra trùng lặp; không đưa key HMAC vào cùng nơi log.
-- ID tài nguyên; loại event; outcome; reason code; token issuer/audience hoặc scope **đã chuẩn hóa** nếu cần và được cho phép.
-- Claim hoặc metadata sau khi **xác minh chữ ký, audience, issuer, expiry**. Đừng tin payload JWT được decode nếu chưa xác thực.
+- Issuer-assigned **credential identifiers**, provided the identifier itself cannot authenticate.
+- A controlled one-way derived fingerprint, such as a keyed HMAC over the token/credential for duplicate correlation—never storing the HMAC key alongside the logs.
+- Resource IDs, event types, outcomes, reason codes, and normalized issuer/audience/scopes if permitted.
+- Claims or metadata only after **verifying signature, audience, issuer, and expiry**. Never trust decoded unverified JWT payloads.
 
-**Lưu ý bảo vệ fingerprint:** Hash SHA-256 của một secret có entropy thấp, ví dụ mật khẩu dễ đoán, có thể bị kiểm tra brute force. Dùng HMAC với khóa riêng cho pseudonymous correlation khi cần; đừng coi hash trần là biện pháp bảo vệ mọi secret. Không dùng fingerprint như credential thay thế.
+**Fingerprint protection note:** Plain SHA-256 hashes of low-entropy secrets such as guessable passwords can be brute-forced. Use keyed HMACs for pseudonymous correlation when needed; never assume plain hashes protect weak secrets. Never treat fingerprints as substitute credentials.
 
-### 10.1. Redaction theo allowlist
+### 10.1. Allowlist-Based Redaction
 
-Ưu tiên **chỉ ghi các field đã cho phép** và schema được kiểm soát. Dùng blacklist mask trên toàn bộ object request dễ bỏ sót field mới, key lồng nhau hoặc tên khác.
+Prefer **logging only explicitly allowlisted fields** under a controlled schema. Blacklist masking across arbitrary request objects easily misses new fields, nested keys, or alternate field names.
 
-Khi buộc log HTTP metadata:
+When logging HTTP metadata:
 
 ~~~text
-CHO PHÉP: method, route template, status, latency, traceId
-CÂN NHẮC: source IP đã qua policy dữ liệu, user agent đã phân loại
-CẤM: Authorization, Cookie, Set-Cookie, X-API-Key,
-     raw query string, body đăng nhập, headers tự do
+ALLOW:    method, route template, status, latency, traceId
+EVALUATE: policy-compliant source IP, categorized user-agent
+FORBID:   Authorization, Cookie, Set-Cookie, X-API-Key,
+          raw query string, login bodies, arbitrary headers
 ~~~
 
-Với đường dẫn `/users/12345/reset?token=...`, log route template `/users/{id}/reset`, không ghi nguyên URL. Không tin rằng log collector sẽ kịp xóa secret đã in ra stdout vì một hệ thống trung gian có thể đã nhận dữ liệu thô.
+For `/users/12345/reset?token=...`, log route template `/users/{id}/reset`, never the raw URL. Never rely on a log collector to strip secrets printed to stdout—an intermediate buffer may already capture raw text.
 
-### 10.2. Retention và quyền truy cập
+### 10.2. Retention and Access Control
 
-Xác định rõ:
+Define clearly:
 
-1. Loại event nào cần lưu, dùng cho mục đích gì.
-2. Thời gian lưu **active searchable** và **archive** là bao lâu.
-3. Ai có quyền query, ai được export, ai có quyền quản trị retention và ai được thực hiện legal hold theo quy trình phù hợp.
-4. Dữ liệu cần pseudonymize, minimize, redact hoặc xóa theo chính sách pháp lý áp dụng.
-5. Sau thời gian retention, xóa theo lịch có kiểm soát và ghi dấu thao tác quản trị.
+1. Which event types are stored and for what purpose.
+2. How long logs stay **active searchable** vs. **archived**.
+3. Who may query, export, manage retention, or place legal holds under approved workflows.
+4. Which fields must be pseudonymized, minimized, redacted, or deleted per privacy regulations.
+5. How expired records are deleted on schedule under audit.
 
-Không tự chọn một con số retention cho mọi ngành và vùng pháp lý. Bản lưu “immutable” phải thiết kế tương thích nghĩa vụ bảo vệ dữ liệu và yêu cầu xóa hợp lệ.
+Do not pick a single retention number for every industry and jurisdiction. "Immutable" archives must remain compatible with privacy obligations and lawful deletion requests.
 
-## 11. Khi nào được coi là thông tin xác thực đã bị lộ?
+## 11. When Is a Credential Considered Exposed?
 
-**Exposure** không đồng nghĩa đã có bằng chứng bị lạm dụng. Nếu một credential còn hiệu lực xuất hiện ở nơi người không được cấp quyền có thể đọc, cần xử lý như **potential compromise** dù chưa thấy request bất thường.
+**Exposure** does not require proof of abuse. Whenever a live credential appears where unauthorized people can read it, treat it as a **potential compromise** even before anomalous requests appear.
 
-Nguồn phát hiện:
+Detection sources:
 
-- Secret scanning trong repository, pull request, branch, tag, artifact, image.
-- CI/CD phát hiện biến môi trường/credential bị echo ra console.
-- Hệ thống log thấy pattern Bearer/API key hoặc nội dung nhạy cảm.
-- Dịch vụ cung cấp credential cảnh báo key có khả năng lộ.
-- SIEM phát hiện truy cập từ client/IP không quen, bất thường về địa lý/tần suất.
-- Tăng đột biến lỗi 401/403 rồi có chuỗi request thành công.
-- Người dùng báo tài khoản/phiên có hành động lạ.
-- Điều tra máy trạm hoặc workload bị xâm nhập.
+- Secret scanning across repositories, PRs, branches, tags, artifacts, and container images.
+- CI/CD detecting env vars or credentials echoed to console output.
+- Log pipelines matching Bearer/API-key patterns or sensitive fields.
+- Credential providers alerting on suspected public key leaks.
+- SIEM detecting unusual clients/IPs, geographic anomalies, or rate spikes.
+- Bursts of 401/403 responses followed by successful calls.
+- Users reporting unfamiliar account/session activity.
+- Investigations of compromised workstations or workloads.
 
-Hệ thống phát hiện secret cần hạn chế lưu lại **toàn bộ secret trong alert**. Gửi thông báo dạng `credentialType`, fingerprint/ID, nguồn phát hiện, đường dẫn/line tham chiếu đã làm sạch, mức độ nhạy cảm và người chịu trách nhiệm.
+Secret-detection tools must avoid storing **raw secrets in alerts**. Emit `credentialType`, fingerprint/ID, detection source, sanitized path/line reference, sensitivity, and owner.
 
-### 11.1. Câu hỏi triage đầu tiên
+### 11.1. First Triage Questions
 
-- Credential loại gì? Còn hiệu lực không? Có scope và quyền nào?
-- Secret thuộc **production**, staging, test hay tài khoản cá nhân?
-- Bị lộ ở đâu? Public repo, internal repo, log collector, ticket, chat, máy trạm hay nơi chưa rõ?
-- Ai có khả năng đọc hoặc sao chép? Có thể xác minh thời điểm bắt đầu lộ không?
-- Có bằng chứng sử dụng lạ sau thời điểm đó?
-- Có thể **revoke ngay** không? Dịch vụ nào sẽ dừng nếu revoke?
-- Cần bảo toàn bằng chứng gì trước khi thay đổi trạng thái hoặc dọn dữ liệu công khai?
-- Có dấu hiệu **issuer/signing key** hoặc pipeline cấp credential bị xâm nhập, làm nguy cơ lan rộng hơn một key đơn lẻ không?
+- What type of credential is it? Is it still active? What scopes and permissions does it hold?
+- Does it belong to **production**, staging, test, or a personal account?
+- Where did it leak—public repo, internal repo, log collector, ticket, chat, workstation, or unknown?
+- Who could read or copy it? Can the earliest exposure timestamp be bounded?
+- Is there evidence of unusual usage after that timestamp?
+- Can it be **revoked immediately**? Which services break upon revocation?
+- Which evidence must be preserved before mutating state or scrubbing public leaks?
+- Are there signs the **issuer/signing key** or credential pipeline was compromised, widening impact beyond one key?
 
-Trong tình huống khẩn cấp, **không trì hoãn vô hiệu hóa credential nguy hiểm** chỉ để hoàn thành triage. Có thể chụp metadata, event ID và bằng chứng tối thiểu trong khi người khác thực hiện containment.
+In emergencies, **never delay revoking dangerous credentials** solely to finish triage. One person can capture minimal metadata, event IDs, and evidence while another executes containment.
 
-## 12. Phân loại mức độ nghiêm trọng theo quyền và phạm vi
+## 12. Classifying Severity by Privilege and Scope
 
-| Tình huống | Đánh giá ban đầu | Ưu tiên phản ứng |
+| Scenario | Initial Assessment | Response Priority |
 | --- | --- | --- |
-| Secret giả/dummy không từng hợp lệ | Thấp, nếu đã xác minh | Xác nhận tính giả và sửa đường rò |
-| Key sandbox chỉ đọc, đã hết hạn | Thường thấp hơn | Kiểm tra quyền và log, dọn nơi lộ |
-| API key production chỉ đọc dữ liệu nhạy cảm | Cao tùy tập dữ liệu | Revoke/rotate, điều tra truy xuất dữ liệu |
-| Service account production có quyền ghi hoặc xóa | Cao | Thu hồi ngay, giảm quyền, điều tra thay đổi |
-| Refresh token/session đặc quyền | Cao | Thu hồi toàn bộ phiên/phạm vi liên quan |
-| Khóa ký token của IdP, cloud root/admin key | Rất cao hoặc nghiêm trọng | Điều phối incident nhiều hệ thống, đánh giá phạm vi trust |
+| Dummy/fake secret never valid | Low, once verified | Confirm dummy status and fix leak path |
+| Read-only expired sandbox key | Typically lower | Check permissions/logs, clean exposure |
+| Production API key reading sensitive data | High depending on dataset | Revoke/rotate, investigate data reads |
+| Production service account with write/delete rights | High | Revoke immediately, narrow scope, investigate mutations |
+| Privileged refresh token / session | High | Revoke all related sessions/grants |
+| IdP token signing key, cloud root/admin key | Very high / critical | Cross-system incident coordination, evaluate trust scope |
 
-Bảng chỉ là hướng dẫn. Severity cuối phải dựa trên **khả năng khai thác, tác động, thời gian tồn tại, phạm vi truy cập và bằng chứng hành vi**. Không tự hạ mức nghiêm trọng chỉ vì “không thấy truy cập bất thường”: log có thể thiếu, bị chậm hoặc có blind spot.
+This table is a guide only. Final severity depends on **exploitability, impact, exposure duration, access scope, and behavioral evidence**. Never downgrade severity merely because "no unusual access was logged"—logs may be incomplete, delayed, or have blind spots.
 
-## 13. Runbook 7 giai đoạn khi credential bị lộ
+## 13. Seven-Phase Runbook for Exposed Credentials
 
-### Giai đoạn 1 — Phát hiện và kích hoạt sự cố
+### Phase 1 — Detection and Incident Activation
 
-Ghi nhận incident ID, thời điểm phát hiện, nguồn báo, chủ sở hữu credential, môi trường, service bị ảnh hưởng, mức độ ưu tiên ban đầu và người điều phối.
+Record incident ID, detection time, reporter, credential owner, environment, affected services, initial priority, and incident commander.
 
-Tạo kênh phối hợp có kiểm soát quyền truy cập. **Không dán credential thật vào chat/ticket**. Nếu cần minh chứng, dùng ID, fingerprint và reference tới kho bằng chứng hạn chế quyền.
+Open an access-controlled coordination channel. **Never paste real credentials into chat or tickets.** Reference IDs, fingerprints, and restricted evidence vaults instead.
 
-Phân công tối thiểu: incident commander/điều phối, người xử lý IAM/secrets, người phụ trách hệ thống, người điều tra bằng chứng và đầu mối truyền thông khi cần.
+Assign minimum roles: incident commander, IAM/secrets operator, service owner, forensics investigator, and communications lead if needed.
 
-### Giai đoạn 2 — Khoanh vùng ảnh hưởng và lưu bằng chứng
+### Phase 2 — Scoping and Evidence Preservation
 
-Thu thập an toàn:
+Collect safely:
 
-- Nguồn lộ: commit hash, PR, build/job ID, log stream, object/artifact ID hoặc ticket reference.
-- Credential ID, issuer, principal, scope, permissions, ngày tạo/hạn dùng và tài nguyên liên quan.
-- Audit events từ lần sử dụng hợp lệ cuối cùng đến hiện tại và khoảng thời gian trước đó thích hợp.
-- IP/source, workload, user-agent class, request IDs, operation IDs, tài nguyên đã đọc/ghi.
-- Các event tạo mới credential, thay IAM, tăng quyền, disable logging, export dữ liệu hoặc triển khai bất thường.
+- Leak source: commit hash, PR, build/job ID, log stream, object/artifact ID, or ticket reference.
+- Credential ID, issuer, principal, scopes, permissions, creation/expiry dates, and linked resources.
+- Audit events from last known legitimate use through present, plus a prior baseline window.
+- Source IPs, workloads, user-agent classes, request IDs, operation IDs, and read/written targets.
+- Events minting new credentials, altering IAM, escalating privileges, disabling logging, exporting data, or unexpected deployments.
 
-Chỉ cho điều tra viên phù hợp quyền xem bằng chứng nhạy cảm. Ghi hash/checksum của bản xuất, thời điểm và nguồn. Dữ liệu log thiếu trường hoặc không có log phải được **ghi rõ là hạn chế chứng cứ**.
+Restrict sensitive evidence to authorized investigators. Record export hashes/checksums, timestamps, and sources. Missing fields or log gaps must be **explicitly documented as evidence limitations**.
 
-### Giai đoạn 3 — Chặn khả năng dùng credential
+### Phase 3 — Block Credential Usage
 
-Ưu tiên thao tác có hiệu lực nhanh nhất:
+Prioritize the fastest effective action:
 
-1. Vô hiệu hóa hoặc revoke key/token/phiên tại **issuer/provider** nếu có chức năng.
-2. Nếu không revoke tức thì được, giảm quyền, khóa principal, thu hồi session hoặc chặn luồng truy cập ở lớp phù hợp.
-3. Với token bearer không thể thu hồi theo từng token, dùng denylist, giảm hiệu lực qua session/token epoch, thay signing key hoặc đợi TTL **chỉ khi rủi ro còn lại được chấp nhận có chủ đích**.
-4. Với key ở nhiều nơi, kiểm tra mọi bản sao, alias, version và consumer.
-5. Nếu nghi issuer bị chiếm quyền, ngừng tin hoặc thay cấu hình trust liên quan; không chỉ đổi credential của một client.
+1. Disable or revoke the key/token/session at the **issuer/provider** where supported.
+2. If immediate revocation is unsupported, strip permissions, lock the principal, kill sessions, or block traffic at the appropriate layer.
+3. For bearer tokens lacking per-token revocation, use denylists, bump session/token epochs, rotate signing keys, or wait out TTL **only when residual risk is explicitly accepted**.
+4. For keys distributed across places, hunt down every copy, alias, version, and consumer.
+5. If issuer compromise is suspected, stop trusting or rotate related trust configs—do not merely swap one client credential.
 
-**Không đợi sửa repository rồi mới revoke.** Xóa file/commit hoặc tắt đường link chỉ hạn chế phát tán thêm; người khác có thể đã sao chép secret.
+**Never wait to clean up a repository before revoking.** Deleting a file, rewriting a commit, or disabling a link only slows future spread; someone may already hold a copy.
 
-### Giai đoạn 4 — Thay thế và phân phối credential mới
+### Phase 4 — Replace and Distribute New Credentials
 
-Tạo credential mới bằng issuer/secrets manager, cấp **quyền tối thiểu**, TTL phù hợp và gắn owner cụ thể. Phân phối qua secret manager, workload identity hoặc quy trình quản lý bí mật; không commit secret mới vào repository.
+Mint replacement credentials via issuer/secrets manager with **least privilege**, right TTLs, and explicit owners. Distribute via secrets manager, workload identity, or secret pipelines—never commit new secrets to repositories.
 
-Xác định consumer thật:
+Identify every real consumer:
 
-- Deployment, service replica, job chạy nền, cron, queue worker.
-- CI/CD runner, workflow, integration test, external vendor.
-- Connection pool và ứng dụng giữ secret trong bộ nhớ.
-- Các vùng/cluster/environment sử dụng cùng credential.
+- Deployments, replicas, background jobs, cron tasks, queue workers.
+- CI/CD runners, workflows, integration tests, external vendors.
+- Connection pools and apps caching secrets in memory.
+- All regions, clusters, and environments sharing the credential.
 
-Thực hiện rollout theo dependency graph để giảm gián đoạn; nhưng khi credential nguy hiểm đang bị lạm dụng, **vô hiệu hóa sớm** có thể quan trọng hơn duy trì tương thích. Cần có người phê duyệt quyết định cân bằng rủi ro nếu mở thời gian dùng song song old/new key.
+Roll out along the dependency graph to minimize disruption; however, when dangerous keys are actively abused, **early invalidation** outweighs compatibility. Require explicit approval if temporarily running old and new keys in parallel.
 
-### Giai đoạn 5 — Điều tra và loại bỏ nguyên nhân rò rỉ
+### Phase 5 — Investigate and Eliminate Root Cause
 
-- Truy ra commit, log statement, cấu hình/CI step, công cụ upload hoặc sự kiện khiến secret xuất hiện.
-- Kiểm tra các nơi sao chép: Git history, fork, cache, artifact registry, image layer, log sink, backup, ticket và message.
-- Sửa mã hoặc pipeline để không ghi secret lần nữa.
-- Dọn hoặc hạn chế truy cập tài liệu công khai theo quy trình, nhưng **không coi việc xóa bản hiển thị là thu hồi credential**.
-- Nếu log chứa secret, coi chính hệ thống log/bản export/backup liên quan là tài sản phải khoanh vùng, hạn chế quyền và xử lý lưu giữ.
-- Rà soát lateral movement: key bị lộ có thể được dùng tạo credential khác, tăng quyền hoặc thay policy.
+- Trace the commit, log statement, CI/config step, upload tool, or event that exposed the secret.
+- Check all copies: Git history, forks, caches, artifact registries, image layers, log sinks, backups, tickets, and messages.
+- Fix code or pipelines so secrets are never emitted again.
+- Clean up or restrict public artifacts per process, while **never confusing cleanup with revocation**.
+- If logs captured secrets, treat affected log indices, exports, and backups as compromised assets requiring isolation, access tightening, and retention cleanup.
+- Check for lateral movement: exposed keys may have minted new credentials, raised privileges, or edited policies.
 
-Việc rewrite Git history có thể ảnh hưởng collaborator và không xóa mọi clone/fork. Chỉ làm theo quyết định vận hành phù hợp sau khi đã revoke, bảo toàn bằng chứng và phối hợp owner.
+Rewriting Git history can disrupt collaborators and fails to erase external clones/forks. Perform it only by deliberate operational decision after revocation, evidence preservation, and owner alignment.
 
-### Giai đoạn 6 — Xác nhận phục hồi và giám sát tăng cường
+### Phase 6 — Verify Recovery and Heightened Monitoring
 
-Chứng minh bằng hành vi:
+Verify behaviorally:
 
-- Credential cũ bị từ chối trên **đường gọi thật**; nếu provider hỗ trợ, trạng thái revoked được xác minh độc lập.
-- Credential mới chỉ hoạt động với scope tối thiểu cần thiết.
-- Các service, queue worker, job nền và integration đã cập nhật; error rate và latency trở về mức chấp nhận.
-- Không còn job phát hành hoặc ghi log credential cũ/mới.
-- Không còn session/token còn hiệu lực ngoài chính sách đã xác định.
-- Đã xem xét thao tác đáng ngờ trong khoảng lộ và có hướng xử lý dữ liệu/tài nguyên bị thay đổi.
-- Alert theo dõi sử dụng key cũ, auth failures, privilege changes và data export tiếp tục hoạt động.
+- Old credential is rejected on **real call paths**; where supported, verify revoked state independently at the provider.
+- New credential works within minimal required scopes only.
+- All services, queue workers, background jobs, and integrations updated; error rates and latencies returned to normal.
+- No job emits or logs old or new credentials.
+- No sessions/tokens remain active outside defined policy.
+- Suspicious actions during the exposure window are reviewed, with data/resource remediation initiated.
+- Alerts watching for old key usage, auth failures, privilege edits, and data exports remain active.
 
-**Đổi key thành công về mặt thao tác** chưa đồng nghĩa incident đã được khống chế. Cần kiểm tra quyền truy cập phát sinh và các hành động kẻ tấn công có thể đã thực hiện trong thời gian key còn hiệu lực.
+**Operationally rotating a key does not prove the incident is contained.** Verify downstream privileges created and actions attackers may have run while the key remained live.
 
-### Giai đoạn 7 — Khép sự cố và cải tiến
+### Phase 7 — Incident Closure and Continuous Improvement
 
-Ghi timeline, root cause, blast radius, dữ liệu/tài nguyên bị tác động, biện pháp containment, bằng chứng readback/revocation, hệ thống còn chưa chắc chắn và owner cho các việc tiếp theo.
+Document timeline, root cause, blast radius, impacted data/resources, containment steps, readback/revocation proof, remaining uncertainties, and follow-up owners.
 
-Cập nhật scanner, policy IAM, logging redaction, rotation automation, secret inventory và bài tập diễn tập. Đưa sự cố vào postmortem tập trung học từ hệ thống, không gán lỗi cá nhân khi thiếu bằng chứng.
+Update scanners, IAM policies, log redaction, rotation automation, secret inventories, and tabletop drills. Conduct blameless postmortems focused on systemic fixes rather than blaming individuals without evidence.
 
-**Tiêu chí kết thúc:** credential cũ không còn dùng được, đường rò đã xử lý, consumer hoạt động bằng identity mới, điều tra phạm vi ảnh hưởng đạt yêu cầu tổ chức, giám sát ổn định và các nghĩa vụ thông báo/phê duyệt liên quan đã được xử lý.
+**Closure criteria:** old credential unusable, leak vector closed, consumers running on new identities, blast-radius investigation meets organizational standards, monitoring stable, and required notifications/approvals completed.
 
-## 14. Chiến lược revoke/rotate theo từng loại credential
+## 14. Revocation/Rotation Strategies by Credential Type
 
-### 14.1. API key tĩnh
+### 14.1. Static API Keys
 
-**Vấn đề:** key thường được sao chép vào nhiều app/config, sống lâu và khó biết ai đang dùng.
+**Challenge:** often copied across multiple apps/configs, long-lived, with unclear callers.
 
-**Hành động:**
+**Actions:**
 
-1. Xác định key ID, owner, quyền, môi trường và consumer.
-2. Disable/revoke key cũ tại API provider; kiểm tra có API revoke thực sự hay chỉ đổi trạng thái trong UI.
-3. Sinh key mới với scope tối thiểu, đặt vào secrets manager và cập nhật consumer.
-4. Giám sát request dùng key cũ và trạng thái 401/403 từ ứng dụng hợp lệ.
-5. Nếu tồn tại cửa sổ sử dụng song song old/new, ghi rõ thời hạn, điều kiện và rủi ro.
+1. Identify key ID, owner, permissions, environment, and consumers.
+2. Disable/revoke the old key at the API provider; verify actual API enforcement rather than a UI-only toggle.
+3. Mint a least-privilege new key, store in secrets manager, and update consumers.
+4. Monitor requests still sending the old key and 401/403 spikes on legitimate apps.
+5. If a dual-key overlap window is permitted, document strict expiry, conditions, and risk.
 
-Không chọn cách “sửa một dòng trong source” làm biện pháp duy nhất: các deployment hoặc artifact cũ vẫn có thể mang key.
+Never treat "edited one line in source" as complete remediation: older deployments or artifacts may still carry the key.
 
-### 14.2. Access token và refresh token OAuth/OIDC
+### 14.2. OAuth/OIDC Access Tokens and Refresh Tokens
 
-**Access token** có thể là opaque token tra cứu server hoặc JWT tự xác minh. Cách revoke thực tế khác nhau:
+**Access tokens** may be server-looked-up opaque tokens or self-contained JWTs. Revocation mechanics differ:
 
-- Opaque token có thể bị chặn tại token store/introspection endpoint.
-- JWT tự chứa có thể vẫn được service chấp nhận đến khi `exp`, nếu verifier chỉ kiểm chữ ký và không hỏi trạng thái phiên.
-- Refresh token thường cần revoke ở authorization server; kiểm tra token family/rotation và phát hiện reuse nếu triển khai có hỗ trợ.
-- Với session compromise, có thể vô hiệu hóa session, token family hoặc subject sessions trong phạm vi rủi ro.
-- Sau revoke, kiểm tra **các verifier thực** vì cache, token introspection và policy ở mỗi service có thể khác nhau.
+- Opaque tokens can be blocked at the token store / introspection endpoint.
+- Self-contained JWTs may remain accepted by services until `exp` if verifiers check only signatures without session state.
+- Refresh tokens typically require revocation at the authorization server; inspect token families/rotation and reuse detection where supported.
+- On session compromise, invalidate sessions, token families, or subject sessions matching risk scope.
+- After revocation, test against **actual verifiers**, because caches, introspection, and policies vary across services.
 
-**Không coi việc xóa token khỏi browser là thu hồi tại server.** Không ghi lại access token thô để đối chiếu; dùng token ID/`jti` đã được xác thực hoặc fingerprint không thể đăng nhập.
+**Never equate deleting a browser token with server-side revocation.** Never store raw access tokens for comparison; use verified token IDs/`jti` or non-loginable fingerprints.
 
-### 14.3. JWT signing key, JWKS và trust store
+### 14.3. JWT Signing Keys, JWKS, and Trust Stores
 
-Đây là loại sự cố khác với mất một token: nếu private key ký bị lộ, kẻ tấn công có thể ký token giả trong phạm vi issuer/algorithm/audience được tin.
+This incident differs fundamentally from losing one token: if a private signing key leaks, attackers can mint forged tokens across any trusted issuer/algorithm/audience combination.
 
-Cần:
+Required steps:
 
-1. Đánh giá tất cả ứng dụng tin issuer và `kid` liên quan.
-2. Tạo khóa ký mới trong KMS/HSM hoặc key management phù hợp.
-3. Thay public key/JWKS/trust cấu hình, kiểm soát cache và thời gian chấp nhận key cũ.
-4. Vô hiệu hóa việc tin chữ ký từ khóa đã lộ; nếu phải hỗ trợ token cũ tạm thời, cần cơ chế ngăn token giả và chấp nhận rủi ro bằng quyết định rõ ràng.
-5. Đánh giá toàn bộ token được ký trong cửa sổ nghi vấn và hành vi phát sinh.
-6. Thử các đường xác minh, clock skew, key ID, algorithm pinning và fallback key behavior.
+1. Identify every app trusting that issuer and `kid`.
+2. Generate a new signing key in KMS/HSM or appropriate key management.
+3. Update public keys/JWKS/trust configs, accounting for caches and old-key grace periods.
+4. Distrust signatures from the compromised key; if old tokens must temporarily survive, enforce forgery mitigations under explicit risk acceptance.
+5. Audit all tokens issued during the suspect window and resulting behavior.
+6. Test verification paths, clock skew, key IDs, algorithm pinning, and fallback behavior.
 
-Không tự động tin một `kid` hay URL JWKS do token không xác thực cung cấp để truy nạp khóa tùy ý. Verifier phải khóa issuer, algorithm và trust policy.
+Never trust an arbitrary `kid` or JWKS URL inside an unverified token to fetch keys. Verifiers must pin issuer, algorithms, and trust policies.
 
-### 14.4. Database password
+### 14.4. Database Passwords
 
-Khi lộ DB credential, cần xem xét cả dữ liệu và luồng kết nối:
+When DB credentials leak, examine both data and live connections:
 
-- Rotate account password, certificate hoặc identity DB theo khả năng.
-- Cập nhật pool/secret reference, restart hoặc refresh connection pool đúng cơ chế.
-- Rà soát truy vấn, thay đổi schema, data export, role và tài khoản mới được tạo.
-- Nếu account quá nhiều quyền, thu hẹp quyền sau khi đánh giá các dependency hợp lệ.
-- Kiểm tra connection còn tồn tại sau khi đổi mật khẩu: đổi password không nhất thiết cắt tất cả session/kết nối đang mở.
+- Rotate account passwords, certificates, or DB identities as supported.
+- Update pools/secret references and restart or refresh connection pools cleanly.
+- Audit queries, schema changes, data exports, roles, and newly created accounts.
+- If the account was over-privileged, narrow permissions after validating app dependencies.
+- Check lingering connections after password change: rotating passwords does not necessarily terminate already-open sessions/connections.
 
-Trường hợp mức độ nguy hiểm cao, phải ngắt session và hạn chế network hoặc khóa account trước khi rollout đầy đủ.
+In high-severity leaks, kill live sessions and restrict network access or lock the account before full rollout.
 
-### 14.5. mTLS private key và workload identity
+### 14.5. mTLS Private Keys and Workload Identities
 
-Nếu private key của workload bị lộ:
+If a workload's private key leaks:
 
-- Thu hồi certificate khi hạ tầng hỗ trợ và đẩy trust/CRL/OCSP/CA policy phù hợp.
-- Cấp cặp khóa/certificate mới bằng cơ chế đáng tin; thay deployment hoặc sidecar.
-- Kiểm tra cửa sổ chấp nhận certificate cũ, TTL, connection đang mở và identity mapping.
-- Rà soát khả năng giả danh workload để gọi service nhạy cảm.
-- Nếu nguyên nhân là CA hoặc issuer của certificate bị xâm nhập, mở rộng phạm vi ứng phó tới trust anchor.
+- Revoke the certificate where supported and push trust/CRL/OCSP/CA policy updates.
+- Mint a fresh keypair/certificate via trusted issuance; roll out deployments or sidecars.
+- Check old-cert acceptance windows, TTLs, open connections, and identity mappings.
+- Audit whether the workload identity was impersonated to call sensitive APIs.
+- If the CA or issuer itself was compromised, expand response to trust anchors.
 
-Certificate có thời hạn ngắn giảm thời gian khai thác nhưng không thay thế xử lý sự cố trong khi nó còn hợp lệ.
+Short certificate lifetimes bound exposure windows, yet do not replace incident response while certs stay valid.
 
-### 14.6. Cloud IAM/access key
+### 14.6. Cloud IAM / Access Keys
 
-- Disable/delete compromised access key hoặc session theo chức năng provider.
-- Kiểm tra cloud audit logs về login, API calls, resource creation, policy changes, access key mới, service account giả và dữ liệu đã export.
-- Phân tích quyền thực tế thông qua policy, role assumption, resource policy và điều kiện truy cập.
-- Rà soát workload tạm và long-lived resources kẻ tấn công có thể tạo để duy trì quyền.
-- Chuyển sang short-lived workload identity/role nếu kiến trúc cho phép, giảm phụ thuộc khóa tĩnh.
+- Disable/delete compromised access keys or sessions via provider controls.
+- Inspect cloud audit logs for logins, API calls, resource creation, policy edits, new access keys, rogue service accounts, and data exports.
+- Analyze effective permissions across policies, role assumptions, resource policies, and conditions.
+- Hunt for temporary workloads and long-lived persistence backdoors left by attackers.
+- Migrate to short-lived workload identities/roles where supported, reducing static keys.
 
-Không chỉ kiểm tra account gốc. Một key có quyền tạo principal mới có thể để lại **persistence** sau khi bị revoke.
+Never inspect only the original account. Keys allowed to create new principals frequently leave **persistence** surviving key revocation.
 
-## 15. Điều tra phạm vi ảnh hưởng bằng audit log
+## 15. Investigating Blast Radius Using Audit Logs
 
-Mục tiêu là trả lời: **credential bị lộ có được dùng trái phép không, để làm gì, trong khoảng thời gian nào, và kết quả thực tế là gì?**
+Goal: answer **was the exposed credential used without authorization, for what, during which window, and with what actual results?**
 
-Ví dụ giả định có `credentialRef` là ID hoặc fingerprint đã bảo vệ, không phải secret:
+Hypothetical example using `credentialRef` as a protected ID or fingerprint, never the raw secret:
 
 ~~~sql
 SELECT
@@ -613,31 +613,31 @@ WHERE credential_ref = :compromised_credential_ref
 ORDER BY occurred_at, event_id;
 ~~~
 
-Sau đó mở rộng từ request/operation ID sang những service khác và tới **thay đổi dữ liệu** nếu có. Nếu credential dùng qua nhiều client, có thể cần phân đoạn theo identity, environment, source và hành vi.
+Then pivot from request/operation IDs to downstream services and **data mutations** if any. If a credential served multiple clients, segment by identity, environment, origin, and behavior.
 
-### 15.1. Checklist câu hỏi điều tra
+### 15.1. Investigation Question Checklist
 
-- **Thời gian:** credential được tạo khi nào, lộ sớm nhất khi nào, lần dùng cuối khi nào, revoke có hiệu lực khi nào?
-- **Nguồn:** có IP/region/workload/client bất thường không? Proxy/NAT có làm dữ liệu nguồn thiếu chính xác không?
-- **Phân quyền:** có lần bị DENY rồi nhanh chóng có ALLOW? Có thay IAM, role, group, policy không?
-- **Tài nguyên:** có export dữ liệu, gọi API đặc quyền, xóa/sửa đối tượng hoặc tạo credential khác?
-- **Hậu quả:** thao tác ghi đã commit? Có hàng đợi hoặc job chưa xử lý? Cần rollback/compensating action không?
-- **Dấu vết:** có khoảng trống log, dịch vụ mất kết nối audit sink, thay logging config, timestamp lệch hoặc event bị duplicate?
-- **Tính hợp lệ của kết luận:** câu nào có bằng chứng trực tiếp; câu nào chỉ là giả thuyết?
+- **Timeline:** when was the credential created, earliest possible exposure, last use, and effective revocation time?
+- **Origin:** unusual IPs/regions/workloads/clients? Do proxies/NATs obscure true origin?
+- **Authorization:** DENYs followed quickly by ALLOWs? Any IAM, role, group, or policy changes?
+- **Resources:** data exports, privileged API calls, object deletions/edits, or new credentials created?
+- **Impact:** did writes commit? Are queued messages or pending jobs still waiting? Are rollbacks/compensations needed?
+- **Audit integrity:** log gaps, collector disconnects, logging config edits, clock skew, or duplicate events?
+- **Evidence confidence:** which findings have direct evidence vs. remaining hypotheses?
 
-### 15.2. Không suy luận quá mức từ IP hoặc vị trí
+### 15.2. Avoid Over-Inferring from IP or Geolocation
 
-IP public có thể là VPN, NAT, proxy hoặc địa chỉ egress của cloud. Vị trí địa lý từ IP có sai số; user-agent có thể bị giả. Một source IP lạ chỉ là **tín hiệu**, cần kết hợp với phiên, credential ID, action, tài nguyên và lịch sử hoạt động.
+Public IPs may belong to VPNs, NATs, proxies, or cloud egress pools. IP geolocation is imprecise and `User-Agent` strings are trivially spoofed. An unfamiliar IP is a **signal**—correlate it with sessions, credential IDs, actions, resources, and historical baselines.
 
-Tương tự, không có request trong một search index **không chứng minh** không bị lạm dụng nếu pipeline thiếu log, retention hết, một API không được instrument hoặc search chưa bao phủ vùng/cluster đúng.
+Likewise, finding zero matching requests in a search index **does not prove** zero abuse if pipelines dropped logs, retention expired, an API lacked instrumentation, or searches missed the right region/cluster.
 
-## 16. Ví dụ sự cố: service API key bị commit vào repository
+## 16. Incident Walkthrough: Service API Key Committed to a Repository
 
-Giả định một developer vô ý commit API key production của Notification Service vào repository có thể được xem công khai. Scanner phát hiện sau 7 phút.
+Suppose a developer accidentally commits Notification Service's production API key to a publicly viewable repository. A scanner catches it 7 minutes later.
 
-### 16.1. Phát hiện
+### 16.1. Detection
 
-Event của scanner nên chứa:
+The scanner event should contain:
 
 ~~~json
 {
@@ -652,60 +652,60 @@ Event của scanner nên chứa:
 }
 ~~~
 
-Không gửi API key vào SIEM, email hoặc ticket. Nếu provider có thông tin key ID, dùng ID đó để theo dõi.
+Never send the API key to SIEM, email, or tickets. If the provider assigns a key ID, track using that ID.
 
-### 16.2. Containment và rotation
+### 16.2. Containment and Rotation
 
-**T0:** tạo incident, gắn owner, xác minh key còn hiệu lực và quyền gửi thông báo.
+**T0:** open incident, assign owner, confirm key is active and check notification-sending permissions.
 
-**T0 + vài phút (minh họa, không phải SLA):** disable key trên provider; kiểm tra trạng thái từ API/provider; cập nhật secret mới trong secrets manager; triển khai consumer đã điều chỉnh.
+**T0 + a few minutes (illustrative, not an SLA):** disable the key at the provider; confirm disabled status via API/provider; store new secret in secrets manager; deploy updated consumers.
 
-**Sau containment:** tìm các request có key ID/fingerprint, số lượng gửi tăng bất thường, nguồn/IP, thông báo gửi ngoài lịch sử hợp lệ và quota bị tiêu thụ. Kiểm tra cloud build logs, image layers, caches, pull request và mọi bản sao.
+**Post-containment:** query requests matching the key ID/fingerprint, unusual send spikes, sources/IPs, messages outside normal patterns, and consumed quota. Check cloud build logs, image layers, caches, pull requests, and all mirrors.
 
-**Sau remediation:** thêm quy tắc pre-commit/CI secret scan, xóa key khỏi config/mã, hạn chế in secret trong log, chuyển sang cơ chế lấy secret tại runtime và kiểm tra tất cả deployment.
+**Post-remediation:** add pre-commit/CI secret scanning rules, purge key from configs/code, block printing secrets in logs, migrate to runtime secret retrieval, and verify all deployments.
 
-### 16.3. Điều gì được coi là bằng chứng hoàn tất?
+### 16.3. What Constitutes Evidence of Completion?
 
-- Provider đã vô hiệu hóa key cũ; request dùng key cũ bị từ chối trên đường tích hợp được kiểm soát.
-- Consumer mới hoạt động và không còn dùng key cũ.
-- Audit cho thấy khoảng phơi lộ được khoanh vùng, các request và hành động đáng ngờ đã được đánh giá.
-- Nguyên nhân đưa key vào source và các nơi chứa bản sao đã được xử lý.
-- Secret scanning và giám sát hành vi được bổ sung/kiểm chứng.
+- Provider disabled the old key; requests using the old key fail on controlled integration paths.
+- Updated consumers run cleanly without referencing the old key.
+- Audits bound the exposure window and review all suspicious requests and actions.
+- Root cause placing the key into source and every copy location are remediated.
+- Secret scanning and behavioral monitoring are added and verified.
 
-**Chỉ xóa commit trên nhánh chính không đạt tiêu chí hoàn tất**, vì lịch sử Git, fork và artifact có thể đã chứa key.
+**Deleting the commit on main alone does not meet completion criteria**, as Git history, forks, and build artifacts may still retain copies.
 
-## 17. Ví dụ sự cố: access token xuất hiện trong HTTP access log
+## 17. Incident Walkthrough: Access Token Appears in HTTP Access Logs
 
-Giả định frontend gửi `GET /download?access_token=...`; reverse proxy ghi toàn bộ query string rồi chuyển log về một hệ thống nhiều nhân viên có quyền đọc.
+Suppose the frontend sends `GET /download?access_token=...`; a reverse proxy logs the full query string and ships logs to a platform readable by many staff.
 
-**Phản ứng cần thiết:**
+**Required response:**
 
-1. Tắt ngay việc đưa bearer token vào URL; chuyển sang kênh phù hợp theo thiết kế bảo mật, thường là header được bảo vệ.
-2. Thu hồi token/phiên bị ảnh hưởng nếu còn hiệu lực và issuer hỗ trợ; xem xét token family nếu cần.
-3. Xác định thời điểm và phạm vi request/log có chứa token, mọi bản export, log mirror, backup và người có quyền truy cập.
-4. Hạn chế quyền, cô lập hoặc xử lý bản log nhiễm secret theo quy trình bằng chứng và retention. Không sao chép các dòng token sang công cụ điều tra mới.
-5. Kiểm tra truy vấn log, export log, request API trong thời gian token còn hiệu lực.
-6. Cập nhật logging middleware để ghi route template và metadata an toàn; kiểm thử tự động xác nhận không xuất token vào log.
+1. Stop placing bearer tokens in URLs immediately; switch to secure channels per design, typically protected headers.
+2. Revoke affected tokens/sessions if still active and supported by the issuer; revoke token families if needed.
+3. Scope exact timeframes and logs containing tokens, plus all exports, mirrors, backups, and readers.
+4. Restrict permissions, quarantine, or remediate tainted logs under evidence and retention workflows. Never copy raw token lines into new investigation tools.
+5. Audit log queries, log exports, and API calls made while tokens remained valid.
+6. Update logging middleware to record route templates and safe metadata; add automated tests verifying tokens never hit logs.
 
-**Một secret được ghi vào audit log có thể làm phát sinh incident thứ hai về chính audit log đó.** Vì vậy policy allowlist và kiểm thử redaction phải được thiết kế ngay từ đầu.
+**A secret written into audit logs can trigger a second security incident targeting the audit logs themselves.** Allowlist policies and redaction tests must therefore exist from day one.
 
-## 18. Ví dụ sự cố: khóa ký JWT của Identity Provider bị lộ
+## 18. Incident Walkthrough: Identity Provider JWT Signing Key Compromised
 
-Đây thường là trường hợp có blast radius rộng:
+This typically carries a wide blast radius:
 
-- Kẻ tấn công có thể tạo token trông hợp lệ nếu verifier chấp nhận chữ ký bằng khóa bị lộ.
-- Việc revoke từng JWT được biết đến **không đủ** nếu attacker có thể ký thêm token mới.
-- Phải thay trust key và xem xét tất cả service xác minh token, cache JWKS, issuer configuration và khả năng token tồn tại ngoài danh sách đã phát hành.
-- Audit cần so sánh token issuance logs với những request service đã chấp nhận, tìm dấu hiệu token có `jti` không tồn tại hoặc claim bất thường. Tuy nhiên thiếu log phát hành không tự động là kết luận cuối; hệ thống có thể dùng token issuance path khác.
-- Cần phối hợp issuer, ứng dụng tiêu thụ, security operations và vận hành để tránh trạng thái một số service tin khóa cũ, số khác đã từ chối.
+- Attackers can mint seemingly valid tokens whenever verifiers accept signatures under the compromised key.
+- Revoking individual known JWTs **is insufficient** if attackers can keep signing fresh tokens.
+- Rotate trust keys and inspect every token-verifying service, JWKS caches, issuer configs, and tokens potentially minted outside issuance logs.
+- Audits should compare token issuance logs against requests accepted by services, hunting for `jti` values never issued or anomalous claims—noting that absent issuance logs may not be conclusive if alternate issuance paths exist.
+- Coordinate issuers, consuming apps, security operations, and operations to avoid split states where some services still trust the old key while others reject it.
 
-**Tiêu chí phục hồi:** các verifier đã dùng trust configuration mới, chữ ký từ key cũ không còn được chấp nhận theo chính sách sự cố, legitimate clients hoạt động, và các dấu vết hành vi sử dụng token giả trong khoảng nghi vấn đã được điều tra.
+**Recovery criteria:** verifiers run updated trust configs, signatures from the old key are rejected per incident policy, legitimate clients operate normally, and traces of forged-token use during the suspect window are investigated.
 
-## 19. Triển khai một audit publisher trong Java / Spring Boot
+## 19. Implementing an Audit Publisher in Java / Spring Boot
 
-Đối với service Java, nên đặt lớp audit tại **ranh giới ứng dụng và quyết định nghiệp vụ**, thay vì chỉ chèn log trong HTTP filter.
+In Java services, place auditing at **application and business-decision boundaries**, rather than only logging inside HTTP filters.
 
-Ví dụ mô hình tối thiểu dùng allowlist field và một publisher chịu trách nhiệm đưa dữ liệu vào kênh audit bền vững:
+Example minimal model using allowlisted fields and a publisher delivering events to a durable audit channel:
 
 ~~~java
 import java.time.Instant;
@@ -762,12 +762,12 @@ public record AuditEvent(
 }
 ~~~
 
-Service nghiệp vụ gọi publisher sau quyết định:
+Business service invokes the publisher after the decision:
 
 ~~~java
 public interface AuditPublisher {
-    // Với thao tác quan trọng, implementation cần lưu bền vững
-    // cùng transaction hoặc theo chính sách durability đã chọn.
+    // For critical operations, implementations must persist durably
+    // in the same transaction or per chosen durability policy.
     void publish(AuditEvent event);
 }
 
@@ -818,181 +818,181 @@ public final class RoleService {
 }
 ~~~
 
-**Đây là đoạn minh họa ranh giới API**, không phải implementation hoàn chỉnh: `RoleRepository`, `AuthorizationPolicy`, `AccessDeniedException` và wiring transaction còn tùy ứng dụng.
+**This illustrates API boundaries**, not a complete implementation: `RoleRepository`, `AuthorizationPolicy`, `AccessDeniedException`, and transaction wiring depend on the application.
 
-Quan trọng hơn: nếu yêu cầu audit không thể thiếu, việc ghi `roles.changeRole` và event **phải cùng transaction** thông qua outbox hoặc cơ chế tương đương. Mẫu trên nếu publisher gửi async sau khi DB commit mà chưa ghi bền vững có thể làm mất audit khi process crash. Với `DENY` không có thay đổi dữ liệu, có thể dùng đường ghi audit độc lập nhưng phải có chính sách khi sink không sẵn sàng.
+Critically: when auditing is mandatory, `roles.changeRole` and audit persistence **must share a transaction** via an outbox or equivalent. If the publisher above dispatches asynchronously after DB commit without durable persistence, a crash drops the audit record. For `DENY` events without DB writes, an independent audit path works provided failure policy when the sink is down is defined.
 
-Không để developer viết `audit.publish(new Event(..., requestHeaders.toString()))`: schema sự kiện không nhận một blob headers/body tùy ý.
+Never allow developers to write `audit.publish(new Event(..., requestHeaders.toString()))`: event schemas must not accept arbitrary header/body blobs.
 
-### 19.1. Lấy actor từ nguồn đã xác thực
+### 19.1. Deriving Actor from Verified Sources
 
-Ở service có Spring Security, actor nên đến từ `SecurityContext` sau xác thực, hoặc từ identity context được xác minh, với xử lý rõ cho principal/service account. Không lấy `actorId` trực tiếp từ payload API nếu client có thể khai báo bất kỳ user nào.
+In Spring Security services, derive `actor` from authenticated `SecurityContext` or verified identity context, explicitly handling service principals. Never pull `actorId` directly from API payloads where clients can submit any user ID.
 
-Đối với thay đổi role, cần phân biệt **người thực hiện** và **tài khoản bị thay role**, và ghi cả hành động bị từ chối. Một event chỉ lưu `userId` mà không nói đó là actor hay target rất khó điều tra.
+For role changes, distinguish the **actor performing the change** from the **target account**, logging denied attempts too. Events recording only `userId` without clarifying actor vs. target hinder investigations.
 
-### 19.2. MDC/trace context không phải nguồn sự thật của quyền
+### 19.2. MDC/Trace Context Is Not an Authorization Truth Source
 
-`MDC` hoặc OpenTelemetry context thuận tiện cho `traceId`, `spanId` và `requestId`; tuy nhiên MDC là cơ chế truyền ngữ cảnh logging, không phải chỗ xác định quyền.
+`MDC` or OpenTelemetry contexts conveniently carry `traceId`, `spanId`, and `requestId`; however, MDC is logging context propagation, not an authorization source.
 
-Với async executor, message consumer hoặc Reactor, ngữ cảnh có thể cần cơ chế propagation riêng. Nếu không, event không có trace ID hoặc gán nhầm request. Thiết kế kiểm thử multi-thread/async và không để request khác ghi đè context.
+In async executors, message consumers, or Reactor, explicit propagation is needed so events do not lose trace IDs or pick up another request's ID. Write multi-threaded/async tests ensuring concurrent requests never overwrite context.
 
-## 20. Cảnh báo và phát hiện sớm từ audit events
+## 20. Early Alerting and Detection from Audit Events
 
-Một số detection rule thực dụng:
+Practical detection rules:
 
-| Tín hiệu | Điều kiện gợi ý | Hành động |
+| Signal | Suggested Condition | Action |
 | --- | --- | --- |
-| Token bị revoke vẫn có yêu cầu sử dụng | Request khớp credentialRef bị vô hiệu | Điều tra client còn dùng bản cũ hoặc cố ý lạm dụng |
-| Tăng quyền đột ngột | Service account tạo admin role ngoài lịch | Tạo alert ưu tiên cao và kiểm tra approval |
-| Dùng secret từ workload lạ | Secrets Manager ghi actor không thuộc allowlist | Kiểm tra credential của workload |
-| Nhiều auth failure rồi một success | Chuỗi hành vi đáng ngờ theo principal/source | Điều tra nguồn và session |
-| Cấp key rồi dùng từ vùng/ứng dụng khác thường | Credential mới có hành vi trái baseline | Xác minh người tạo và scope |
-| Xuất dữ liệu lớn bất thường | Số request hoặc kích thước vượt mức dự kiến | Kiểm tra quyền và mục đích |
-| Audit pipeline im lặng | Không có event từ service đang nhận traffic | Điều tra collector, SDK hoặc cấu hình audit |
-| Retention/policy log bị đổi | Thao tác admin tác động audit store | Cảnh báo và kiểm tra thay đổi được phê duyệt |
+| Revoked token still attempted | Request matches disabled `credentialRef` | Investigate client holding stale token or active abuse |
+| Sudden privilege escalation | Service account grants admin role off-schedule | Fire high-priority alert and check approval |
+| Secret accessed by unknown workload | Secrets Manager logs actor outside allowlist | Inspect workload credentials |
+| Burst of auth failures then success | Suspicious pattern per principal/source | Investigate origin and session |
+| Newly issued key used from odd region/app | Behavior diverges from baseline | Verify creator and scope |
+| Unusual bulk data export | Request count or size exceeds baseline | Verify authorization and business purpose |
+| Silent audit pipeline | Active service emits zero events | Check collector, SDK, or audit configs |
+| Log retention/policy modified | Admin edits audit store settings | Alert and confirm approved change |
 
-Cần baseline riêng theo workload và tenant để hạn chế false positive. Một workload chạy đồng thời từ hai region có thể là bình thường; một admin sử dụng VPN cũng vậy. Không tự động khóa rộng mọi account dựa trên một chỉ báo chưa được đánh giá.
+Establish per-workload and per-tenant baselines to reduce false positives. A workload spanning two regions simultaneously may be normal; an admin on VPN likewise. Never auto-lock broad accounts solely on an unvetted heuristic.
 
-Theo dõi **độ phủ audit**: số loại event bắt buộc thực sự được phát, độ trễ từ `occurredAt` đến `recordedAt`, tỷ lệ event schema không hợp lệ, backlog, DLQ và các service ngừng phát event.
+Track **audit coverage**: mandatory event types actively emitted, lag between `occurredAt` and `recordedAt`, schema-invalid event rates, backlog, DLQ counts, and silent services.
 
-## 21. Thiết kế quyền truy cập và quy trình điều tra
+## 21. Access Control Design and Investigation Workflows
 
-Hệ thống audit có thể chứa dữ liệu hành vi nhạy cảm; cần kiểm soát cả hai phía: **bảo vệ người dùng** và **bảo toàn bằng chứng**.
+Audit systems contain sensitive behavioral records; balance **user privacy** with **evidence preservation**.
 
-- Chỉ security analyst hoặc owner được phân quyền có thể đọc event liên quan, giới hạn theo tenant/environment/case.
-- Khả năng export raw event cần quyền riêng và có audit trail.
-- Người vận hành ứng dụng không mặc định có quyền xóa hoặc thay immutable archive.
-- Người quản lý khóa mã hóa không đồng thời dễ dàng sửa/xóa tất cả bằng chứng mà không có phê duyệt.
-- Truy cập khẩn cấp được cấp có thời hạn, ghi lý do và theo dõi sau khi sử dụng.
-- Dashboard hiển thị dữ liệu tối thiểu; truy vấn sâu phải có case/reference và quyền phù hợp.
-- Incident report dùng sự kiện đã làm sạch, không kèm secret hoặc tràn lan dữ liệu cá nhân.
+- Restrict read access to authorized security analysts or owners, scoped by tenant, environment, and case.
+- Exporting raw events requires dedicated permissions and its own audit trail.
+- Application operators should not hold default rights to delete or alter immutable archives.
+- Encryption-key administrators should not easily edit/delete all audit evidence unilaterally without approval.
+- Emergency access is time-bounded, justified, and reviewed afterward.
+- Dashboards show minimized summaries; deep queries require case references and elevated rights.
+- Incident reports use sanitized events without secrets or unnecessary personal data.
 
-Nên có quy trình xử lý yêu cầu xóa/ẩn thông tin hợp lệ mà vẫn bảo đảm nguyên tắc lưu giữ chứng cứ theo chính sách áp dụng. Không tuyên bố “audit log không bao giờ được xóa” nếu tổ chức có nghĩa vụ bảo vệ dữ liệu và giới hạn retention.
+Support legitimate data-deletion/redaction requests while preserving evidentiary integrity per policy. Never claim "audit logs can never be deleted" when privacy laws and retention limits require scheduled deletion.
 
-## 22. Kiểm thử audit trail và diễn tập incident response
+## 22. Testing Audit Trails and Incident Response Drills
 
-### 22.1. Ma trận kiểm thử kỹ thuật
+### 22.1. Technical Test Matrix
 
-| Ca thử | Kích thích | Kỳ vọng |
+| Test Case | Stimulus | Expected Outcome |
 | --- | --- | --- |
-| Authentication success | Đăng nhập thành công | Event có actor đúng, issuer/authn method phù hợp, không có token |
-| Authentication denied | Request thiếu quyền | Event DENY có reasonCode và target |
-| Business action success | Đổi role được cho phép | Event có actor khác target, outcome SUCCESS sau commit |
-| Business action failure | DB lỗi khi đổi role | Không ghi SUCCESS giả; có failure/unknown phù hợp |
-| Async workflow | Request qua queue và consumer | Event được nối bằng operation ID, phản ánh từng giai đoạn |
-| Secret in request | Authorization/API key trong header | Raw credential không xuất hiện ở log, trace, queue audit |
-| Outbox retry | Collector down rồi hồi phục | Event được gửi lại, dedup bằng eventId |
-| Source identity | Client tự gán `X-User-Id` | Không ghi actor giả nếu chưa xác thực |
-| Tampering/retention | Thử sửa/xóa event bằng quyền ứng dụng | Bị chặn hoặc kiểm tra toàn vẹn phát hiện |
-| Lost audit pipeline | Sink unavailable | Hành vi fail-open/fail-closed đúng policy, có alert backlog |
-| Credential revoke | Revoke key thử nghiệm | Key cũ bị từ chối, key mới hoạt động đúng scope |
-| Leak detection | Đưa fake secret vào fixture scanner | Alert chứa fingerprint/reference, không chứa raw secret |
+| Authentication success | Valid login | Event captures right actor, issuer/authn method, zero tokens |
+| Authentication denied | Unauthorized request | `DENY` event carries `reasonCode` and target |
+| Business action success | Permitted role change | Event separates actor and target, `SUCCESS` logged post-commit |
+| Business action failure | DB fails during role change | No false `SUCCESS`; records appropriate failure/unknown |
+| Async workflow | Request across queue and consumer | Events linked by operation ID reflecting each stage |
+| Secret in request | `Authorization`/API key header | Raw credential absent from logs, traces, audit queues |
+| Outbox retry | Collector goes down then recovers | Events redelivered and deduplicated via `eventId` |
+| Source identity | Client injects `X-User-Id` | Never records spoofed unverified actor |
+| Tampering/retention | Attempt edit/delete via app role | Blocked or detected by integrity checks |
+| Lost audit pipeline | Sink unavailable | Fail-open/fail-closed matches policy; backlog alert fires |
+| Credential revoke | Revoke test key | Old key rejected; new key works in narrow scope |
+| Leak detection | Plant fake test secret in fixture | Alert carries fingerprint/reference, zero raw secret |
 
-Dùng **secret giả chỉ phục vụ test**. Không cố tình đưa credential production vào repository, log hoặc dịch vụ scan để kiểm tra.
+Use **synthetic test secrets only**. Never deliberately commit production credentials into repositories, logs, or scanners for testing.
 
-### 22.2. Diễn tập tabletop
+### 22.2. Tabletop Drills
 
-Tình huống: phát hiện một refresh token quản trị bị lộ trong build log nội bộ lúc 14:00, nhưng token đã xuất hiện từ 10:00. Đội vận hành cần phối hợp:
+Scenario: an admin refresh token is discovered in internal build logs at 14:00, having been exposed since 10:00. Operations must coordinate:
 
-1. Ai giữ vai incident commander? Ai có quyền revoke phiên và vô hiệu hóa token family?
-2. Những log nào có thể chứa bản sao token, ai được đọc, và có export nào đã diễn ra?
-3. Nếu token đã được dùng tạo access token, cần làm gì để vô hiệu hóa access token còn hiệu lực?
-4. Những thao tác nào trong 10:00–14:00 cần xem lại: thay quyền, export dữ liệu, tạo key khác?
-5. Cần evidence nào để kết luận containment và xác nhận mọi ứng dụng chấp nhận chính sách mới?
-6. Nếu IdP/Secrets Manager bị outage, có contingency nào vừa giảm rủi ro vừa bảo vệ dịch vụ quan trọng?
+1. Who acts as incident commander? Who holds permissions to revoke sessions and kill the token family?
+2. Which logs may hold copies of the token, who can read them, and were any exported?
+3. If the refresh token minted access tokens, how are still-valid access tokens invalidated?
+4. Which actions between 10:00 and 14:00 require review: privilege edits, data exports, new keys?
+5. What evidence proves containment and confirms all services enforce updated policy?
+6. If IdP/Secrets Manager suffers an outage, what contingency reduces risk while protecting critical services?
 
-Sau tabletop, cập nhật runbook và owner thật. Một runbook chỉ ghi “rotate key” mà không chỉ rõ **ai có quyền rotate, ở đâu và ứng dụng nào dùng** có thể thất bại trong sự cố thực.
+Update runbooks and real owners after every tabletop. A runbook reading only "rotate key" without naming **who holds rotation rights, where to run it, and which consumers depend on it** fails in live incidents.
 
-## 23. Những sai lầm thường gặp
+## 23. Common Mistakes
 
-**1. Audit toàn bộ request body và header.** Dễ làm lộ secret/PII; chỉ nên ghi field đã xác định và làm sạch.
+**1. Auditing full request bodies and headers.** Leaks secrets and PII; log only defined, sanitized fields.
 
-**2. Chỉ ghi ở Gateway.** Gateway không biết domain transaction đã commit, job async đã hoàn thành hay quyết định nghiệp vụ nào xảy ra.
+**2. Auditing solely at the Gateway.** The Gateway does not know whether domain transactions committed, async jobs succeeded, or business decisions fired.
 
-**3. Tin `X-User-Id` từ client.** Dễ gán danh tính sai; identity phải đi qua xác thực và trust boundary.
+**3. Trusting client-sent `X-User-Id`.** Corrupts identity attribution; identities must cross verified authentication and trust boundaries.
 
-**4. Ghi “success” trước khi transaction commit.** Audit nói thay đổi hoàn tất trong khi DB rollback; cần tách ý định, chấp nhận và kết quả.
+**4. Logging `"success"` before transaction commit.** Audits claim completion when the DB rolled back; separate intent, acceptance, and outcome.
 
-**5. Gửi log best-effort mà không đo mất event.** Collector có thể down, queue đầy hoặc app crash; cần durability và metric.
+**5. Shipping logs best-effort without measuring loss.** Collectors go down, queues fill, or apps crash; enforce durability and metrics.
 
-**6. Cho operator sửa/xóa audit tùy ý.** Mất khả năng tin vào bằng chứng; dùng tách quyền, immutable retention và kiểm tra toàn vẹn.
+**6. Letting operators edit/delete audits freely.** Destroys evidentiary trust; separate duties, enforce immutable retention, and verify integrity.
 
-**7. Chỉ xóa secret khỏi mã nguồn mà không revoke.** Bản sao đã lộ vẫn có thể dùng được.
+**7. Removing secrets from source without revoking.** Exposed copies remain active.
 
-**8. Rotate key nhưng không tìm nơi dùng.** Job nền, deployment cũ, image và external integration có thể tiếp tục dùng key cũ hoặc gây outage.
+**8. Rotating keys without locating all consumers.** Background jobs, old deployments, images, and external integrations keep using old keys or fail.
 
-**9. Coi access token và signing key như nhau.** Signing key compromise có thể ảnh hưởng toàn bộ trust domain; revoke một token không xử lý được.
+**9. Treating access tokens and signing keys identically.** Signing-key compromise hits an entire trust domain; revoking one token fixes nothing.
 
-**10. Không điều tra các quyền phát sinh.** Key cũ bị thu hồi nhưng attacker đã tạo key mới, đổi role hoặc xuất dữ liệu.
+**10. Failing to audit derived privileges.** The old key is revoked while an attacker already minted new keys, edited roles, or exported data.
 
-**11. Tin rằng “không có log bất thường” nghĩa là an toàn.** Phải đánh giá mức độ đầy đủ, độ trễ và blind spot của audit.
+**11. Assuming "no anomalous logs" proves safety.** Audit audit completeness, latency, and blind spots first.
 
-**12. Đưa secret nguyên văn vào ticket incident.** Vô tình mở rộng phạm vi rò rỉ qua email, chat, screenshot và hệ thống ticket.
+**12. Pasting raw secrets into incident tickets.** Accidentally widens leaks across email, chat, screenshots, and ticket trackers.
 
-**13. Quá lệ thuộc IP để quyết định lạm dụng.** VPN/proxy/NAT khiến IP không khẳng định được danh tính.
+**13. Over-relying on IP addresses for abuse decisions.** VPNs/proxies/NATs prevent IPs from establishing identity.
 
-**14. Không diễn tập quyền và thao tác khẩn cấp.** Khi sự cố thực xảy ra mới tìm issuer, provider, owner hoặc quyền revoke thì containment chậm.
+**14. Never rehearsing permissions and emergency actions.** Discovering issuers, providers, owners, or revoke rights mid-incident slows containment.
 
-## 24. Bài tập tình huống
+## 24. Scenario Exercises
 
-### Bài A — Chọn field cần ghi
+### Exercise A — Selecting Fields to Log
 
-Payment Service xử lý yêu cầu hoàn tiền với `Authorization: Bearer <token>`, `paymentId`, `amount`, `currency`, `reason`. Hãy đề xuất audit event cho hai tình huống: admin được phép hoàn tiền và admin bị từ chối.
+Payment Service processes refunds receiving `Authorization: Bearer <token>`, `paymentId`, `amount`, `currency`, and `reason`. Propose audit events for two cases: authorized admin refund and denied admin refund.
 
-**Hướng giải:** có eventId, timestamp, service, actor đã xác thực, target paymentId, action REFUND, decision ALLOW/DENY, outcome, reasonCode, operationId và traceId. Chỉ lưu số tiền/lý do nếu cần cho mục đích kiểm toán và policy dữ liệu cho phép. Tuyệt đối không lưu bearer token.
+**Solution guide:** include `eventId`, timestamp, service, verified actor, target `paymentId`, action `REFUND`, decision `ALLOW`/`DENY`, outcome, `reasonCode`, `operationId`, and `traceId`. Log amount/reason only if required for auditing and permitted by data policy. Never store the bearer token.
 
-### Bài B — Phát hiện token lộ trong log
+### Exercise B — Token Found in Logs
 
-Một access token ngắn hạn xuất hiện trong access log 20 phút trước. Token hiện đã hết hạn. Có thể kết thúc incident ngay vì token hết hạn không?
+A short-lived access token appeared in access logs 20 minutes ago and is now expired. Can you close the incident immediately because it expired?
 
-**Hướng giải:** chưa đủ. Kiểm tra token từng được dùng trong cửa sổ còn hiệu lực, dữ liệu có thể đã truy xuất, vị trí bản log và ai có quyền truy cập, root cause khiến token bị ghi log; xem xét refresh/session liên quan. Hết hạn giúp giảm rủi ro tương lai nhưng không loại bỏ tác động đã xảy ra.
+**Solution guide:** insufficient. Check whether the token was used while live, what data could have been accessed, where log copies sit and who can read them, and the root cause logging the token; inspect related refresh tokens/sessions. Expiration limits future risk without erasing past impact.
 
-### Bài C — Hành động sau rotate
+### Exercise C — Post-Rotation Actions
 
-Cloud access key có quyền tạo IAM principal bị lộ. Đội đã disable key và hệ thống hoạt động bình thường trở lại. Cần kiểm tra gì nữa?
+A cloud access key allowed to create IAM principals leaked. The team disabled the key and systems are running smoothly again. What else must be checked?
 
-**Hướng giải:** tìm event tạo key/account/role mới, policy changes, resource changes, persistence, network changes và data access trong khoảng nguy cơ. Kiểm tra danh tính được tạo từ key cũ và những quyền còn hiệu lực.
+**Solution guide:** search for newly created keys/accounts/roles, policy changes, resource edits, persistence mechanisms, network changes, and data accesses during the exposure window. Audit identities minted by the old key and remaining active privileges.
 
-### Bài D — Thiếu audit sau commit
+### Exercise D — Missing Audit After Commit
 
-RoleService cập nhật DB thành công rồi publish event đến message broker. Khi broker down, service đã trả HTTP 200 nhưng không có record audit.
+`RoleService` updates the DB and publishes an event to the message broker. When the broker is down, the service returns HTTP 200 with no audit record.
 
-**Hướng giải:** với hành động cần audit bền vững, ghi outbox event trong cùng transaction với thay đổi role; dùng publisher retry và consumer dedup. Xác định policy khi không thể ghi outbox, monitor backlog và ingestion lag.
+**Solution guide:** for actions requiring durable audits, persist an outbox event in the same transaction as the role update; pair with publisher retries and consumer deduplication. Define policy when outbox writes fail, and monitor backlogs and ingestion lag.
 
-### Bài E — Phân biệt nguồn và subject
+### Exercise E — Distinguishing Origin and Subject
 
-Inventory Service nhận request từ Order Service qua mTLS. Order mang header `X-User-Id: admin-1`. Tại sao Inventory không thể đơn giản ghi `actor=admin-1`?
+Inventory Service receives requests from Order Service over mTLS carrying `X-User-Id: admin-1`. Why can Inventory not simply log `actor=admin-1`?
 
-**Hướng giải:** mTLS chỉ xác thực workload Order; không tự chứng minh user admin-1 hay quyền delegation. Inventory cần identity context được ủy quyền/xác minh hoặc ghi caller service cùng subject đáng tin cậy, tránh tin header client giả.
+**Solution guide:** mTLS proves Order's workload identity, not `admin-1` or valid delegation. Inventory needs verified/delegated identity context or must record the calling service alongside trusted subject claims, avoiding spoofable client headers.
 
-## 25. Checklist triển khai production
+## 25. Production Implementation Checklist
 
-### Thiết kế audit
+### Audit Design
 
-- [ ] Catalog event gồm authn, authz, credential lifecycle, admin action, thay đổi nghiệp vụ nhạy cảm.
-- [ ] Schema có eventId, timestamp, actor, action, target, decision, outcome, reason và correlation IDs.
-- [ ] Actor lấy từ security context/trust chain; phân biệt caller workload và delegated user.
-- [ ] Sự kiện SUCCESS phản ánh kết quả thật; tác vụ async có trạng thái rõ.
-- [ ] Audit quan trọng được ghi bền vững, có outbox/retry/dedup khi cần.
-- [ ] Audit store có kiểm soát quyền, retention, encryption và cơ chế kiểm tra toàn vẹn.
-- [ ] Có metric phát hiện log loss, ingest delay, pipeline outage và thay đổi chính sách audit.
-- [ ] Không ghi secret/PII vượt mục đích; có allowlist, masking và test chống rò.
+- [ ] Event catalog covers authn, authz, credential lifecycles, admin actions, and sensitive business mutations.
+- [ ] Schema captures `eventId`, timestamps, actor, action, target, decision, outcome, reason, and correlation IDs.
+- [ ] Actors derive from security context / trust chains; distinguishes calling workload and delegated user.
+- [ ] `SUCCESS` events reflect actual commits; async tasks track clear states.
+- [ ] Critical audits persist durably with outbox/retry/dedup where needed.
+- [ ] Audit store enforces access controls, retention, encryption, and integrity checks.
+- [ ] Metrics detect log loss, ingest delay, pipeline outages, and audit policy edits.
+- [ ] No unnecessary secrets/PII logged; allowlists, masking, and leak tests enforced.
 
-### Ứng phó credential exposure
+### Credential Exposure Response
 
-- [ ] Có inventory credential: owner, issuer, scope, consumer, hạn dùng và cách revoke.
-- [ ] Có detector cho source, CI/CD, logs, artifacts và hành vi bất thường.
-- [ ] Alert không chứa nguyên văn secret.
-- [ ] Runbook có người trực, quyền revoke, kế hoạch rotate và tác động tới consumer.
-- [ ] Biết phân biệt API key, access/refresh token, session, DB password, mTLS cert và signing key.
-- [ ] Có thủ tục bảo toàn bằng chứng, phân tích thời gian lộ và kiểm tra lateral movement.
-- [ ] Kiểm tra credential cũ thật sự bị từ chối, credential mới hoạt động đúng scope.
-- [ ] Xác nhận không có secret trong repository, image, CI log, audit export và backup dễ truy cập.
-- [ ] Có giám sát tăng cường, truyền thông phù hợp và postmortem sau containment.
-- [ ] Đã diễn tập ít nhất một tình huống revoke/rotate cùng kiểm tra log liên service.
+- [ ] Credential inventory exists: owner, issuer, scope, consumers, expiry, and revocation method.
+- [ ] Detectors cover source, CI/CD, logs, artifacts, and behavioral anomalies.
+- [ ] Alerts omit raw secrets.
+- [ ] Runbooks name on-call owners, revocation rights, rotation plans, and consumer impact.
+- [ ] Team distinguishes API keys, access/refresh tokens, sessions, DB passwords, mTLS certs, and signing keys.
+- [ ] Procedures cover evidence preservation, exposure-window forensics, and lateral-movement checks.
+- [ ] Verify old credentials fail and new credentials operate strictly within narrow scopes.
+- [ ] Confirm secrets are purged from repositories, images, CI logs, audit exports, and accessible backups.
+- [ ] Post-containment monitoring, communications, and postmortems are established.
+- [ ] Rehearsed at least one revoke/rotate drill with cross-service log verification.
 
-## 26. Ghi nhớ
+## 26. Key Takeaways
 
-Trong Microservices, **nhật ký kiểm toán là hồ sơ hành vi và quyết định bảo mật xuyên service**, không chỉ là log debug có thêm user ID. Audit hữu ích phải có sự kiện đúng điểm nghiệp vụ, danh tính được xác thực, correlation xuyên luồng, kết quả chính xác và cơ chế chống mất/sửa dữ liệu; đồng thời phải tuyệt đối tránh biến log thành nguồn phát tán credential.
+In microservices, **audit logs are the cross-service record of security actions and decisions**, not debug logs with a user ID tacked on. Effective auditing emits events at true business boundaries, carries verified identities, correlates end-to-end flows, reports accurate outcomes, and prevents log loss or tampering—while strictly avoiding turning logs into a credential leak channel.
 
-Khi thông tin xác thực bị lộ, quy trình đúng là **phát hiện → xác định phạm vi → chặn/revoke → thay thế/rotate → điều tra hành vi và đường rò → xác nhận phục hồi → cải tiến**. Cắt đường phát tán và thu hồi quyền phải diễn ra kịp thời; xử lý Git history hoặc xóa dòng log chỉ là một phần của remediation. Mục tiêu cuối là chứng minh credential cũ không còn mở cửa, những hành động phát sinh đã được đánh giá, và hệ thống có đủ bằng chứng để tin vào kết luận sự cố.
+When credentials are exposed, the right workflow is **detect → scope → block/revoke → replace/rotate → investigate actions and leak vector → verify recovery → improve**. Cutting off spread and revoking authority must happen promptly; rewriting Git history or purging log lines is only part of remediation. The ultimate goal is proving old credentials no longer open doors, derived actions are accounted for, and evidence supports every incident conclusion.

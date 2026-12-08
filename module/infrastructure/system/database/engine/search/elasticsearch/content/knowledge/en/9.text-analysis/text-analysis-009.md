@@ -1,45 +1,45 @@
-# Synonym, synonym_graph và quản lý tập từ đồng nghĩa
+# Synonym, synonym_graph, and Managing Synonym Sets
 
-## 1. Vì sao Elasticsearch cần từ đồng nghĩa trong tìm kiếm?
+## 1. Why Does Elasticsearch Need Synonyms in Search?
 
-Một cửa hàng có document tên **“Máy tính xách tay văn phòng”**, nhưng người dùng lại nhập **“laptop”**. Một khách khác nhập “tai nghe BT” trong khi tên sản phẩm là “Tai nghe Bluetooth”. Nếu analyzer chỉ tách từ, chuyển chữ thường hoặc bỏ dấu, các từ khác nhau về mặt ký tự vẫn có thể không khớp nhau. Kết quả là hệ thống bỏ sót tài liệu có liên quan mặc dù người dùng và người bán đang nói về cùng một loại sản phẩm.
+A store has a document titled **"Máy tính xách tay văn phòng"**, yet a user types **"laptop"**. Another customer types "tai nghe BT" while the product name is "Tai nghe Bluetooth". If an analyzer only tokenizes, lowercases, or folds diacritics, lexically different terms still fail to match. Consequently, the system misses relevant documents even though user and merchant are referring to the exact same product type.
 
-**Synonym (từ đồng nghĩa)** là quy tắc giúp analyzer chuyển hoặc mở rộng một cách diễn đạt sang những cách diễn đạt khác. Nó có thể xử lý viết tắt, thuật ngữ chuyên ngành, biến thể cách viết hoặc cụm nhiều từ. Trong Elasticsearch, các quy tắc này thường được thực thi thông qua **token filter** trong quá trình phân tích văn bản.
+A **synonym** is a rule instructing an analyzer to map or expand one phrasing to other phrasings. It handles abbreviations, domain terminology, spelling variants, and multi-word phrases. In Elasticsearch, these rules are typically executed via a **token filter** during text analysis.
 
-Ví dụ theo ngữ cảnh catalog máy tính:
+Example in a computer catalog context:
 
-| Người dùng nhập | Cách gọi trong tài liệu | Quy tắc có thể khai báo |
+| User Input | Phrasing in Document | Rule That Could Be Declared |
 |---|---|---|
 | `laptop` | `máy tính xách tay` | `laptop, may tinh xach tay` |
 | `tai nghe bt` | `tai nghe bluetooth` | `tai nghe bt, tai nghe bluetooth` |
 | `smartphone` | `điện thoại thông minh` | `smartphone, dien thoai thong minh` |
 | `pc` | `personal computer` | `pc, personal computer` |
 
-Các quy tắc trên **phụ thuộc domain**. Chẳng hạn, “pc” có thể mang nghĩa khác ngoài lĩnh vực máy tính; “điện thoại” và “smartphone” không phải lúc nào cũng tương đương. Không nên coi danh sách từ đồng nghĩa là từ điển ngôn ngữ tổng quát có thể áp dụng nguyên xi cho mọi ứng dụng.
+These rules are **domain-dependent**. For instance, "pc" can carry different meanings outside computers; "điện thoại" and "smartphone" are not always interchangeable. Do not treat a synonym list as a universal language dictionary safe to apply verbatim to every application.
 
-Bài thuộc chương **Phân tích văn bản** của module `DATABASE_ENGINE_SEARCH_ELASTICSEARCH`. Kiến thức liên kết trực tiếp với mappings, analyzer, Query DSL, relevance scoring và khả năng tìm kiếm trong ứng dụng Java/Spring Data Elasticsearch. Từ đồng nghĩa cũng có tác động vận hành vì tập quy tắc có thể cần thay đổi mà không làm gián đoạn hệ thống.
+This lesson belongs to the **Text Analysis** chapter of the `DATABASE_ENGINE_SEARCH_ELASTICSEARCH` module. Its concepts connect directly to mappings, analyzers, Query DSL, relevance scoring, and search features in Java/Spring Data Elasticsearch applications. Synonyms also carry operational impact because rule sets often need updates without service disruption.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích sự khác nhau giữa token filter `synonym` và `synonym_graph`.
-2. Phân biệt từ đồng nghĩa một token và nhiều token, quy tắc hai chiều và quy tắc có hướng.
-3. Chọn mở rộng synonym ở **search time** hoặc **index time** theo nhu cầu.
-4. Tạo và cập nhật synonym set bằng Elasticsearch API, hoặc quản lý qua file và reload search analyzer.
-5. Cấu hình analyzer đúng thứ tự token filter, kiểm chứng với `_analyze` và Query DSL.
-6. Quản lý chất lượng relevance, phiên bản bộ từ, lỗi rule và rủi ro vận hành.
+1. Explain the difference between the `synonym` and `synonym_graph` token filters.
+2. Distinguish single-token vs. multi-token synonyms, and bidirectional vs. directional rules.
+3. Choose **search-time** or **index-time** synonym expansion based on requirements.
+4. Create and update synonym sets via Elasticsearch APIs, or manage them via files and reload search analyzers.
+5. Configure analyzers with the right token filter ordering, and verify with `_analyze` and Query DSL.
+6. Manage relevance quality, synonym versioning, rule errors, and operational risks.
 
-## 2. Synonym nằm ở đâu trong pipeline phân tích văn bản?
+## 2. Where Do Synonyms Fit in the Text Analysis Pipeline?
 
-Elasticsearch xử lý văn bản bằng một **analyzer**, thường gồm các thành phần:
+Elasticsearch processes text with an **analyzer**, typically composed of:
 
-1. **Character filters (tùy chọn):** biến đổi chuỗi ký tự trước khi tách token.
-2. **Tokenizer:** phân chia văn bản thành token.
-3. **Token filters:** chuẩn hóa hoặc biến đổi chuỗi token, ví dụ `lowercase`, `asciifolding`, `stop` và `synonym_graph`.
+1. **Character filters (optional):** transform the character string before tokenization.
+2. **Tokenizer:** splits text into tokens.
+3. **Token filters:** normalize or transform the token stream, e.g. `lowercase`, `asciifolding`, `stop`, and `synonym_graph`.
 
 ```text
-                Chuỗi đầu vào
+                Input string
                        |
                 char filters
                        |
@@ -51,39 +51,39 @@ Elasticsearch xử lý văn bản bằng một **analyzer**, thường gồm cá
                        |
                  synonym_graph
                        |
-              Chuỗi / đồ thị token
+           Token stream / token graph
                        |
-             Query DSL sử dụng token
+          Query DSL consumes tokens
 ```
 
-Ví dụ với câu `"Máy tính xách tay"`, một analyzer dùng tokenizer `standard`, `lowercase` và `asciifolding` có thể tạo các token tương đương dạng không dấu `may`, `tinh`, `xach`, `tay`. Nếu có quy tắc `laptop, may tinh xach tay`, analyzer dùng synonym ở lúc search có thể diễn giải `laptop` tương ứng với một **đường đi nhiều token**. Điều này rất quan trọng với truy vấn cụm từ.
+For example, given `"Máy tính xách tay"`, an analyzer using `standard`, `lowercase`, and `asciifolding` produces unaccented tokens `may`, `tinh`, `xach`, `tay`. With the rule `laptop, may tinh xach tay`, a search-time synonym analyzer can interpret `laptop` as matching a **multi-token path**. This is critical for phrase queries.
 
-Phần `settings.analysis.filter` dùng để khai báo token filter; phần `settings.analysis.analyzer` dùng để kết hợp chúng thành analyzer; phần `mappings.properties.<field>` chọn analyzer cho từng field.
+`settings.analysis.filter` declares token filters; `settings.analysis.analyzer` combines them into analyzers; `mappings.properties.<field>` assigns analyzers per field.
 
-Không phải mọi loại truy vấn đều dùng analyzer. `match` và `match_phrase` trên field `text` thường phân tích chuỗi truy vấn, còn `term` không phân tích lại giá trị như `match`. Vì vậy, thêm synonym không có nghĩa mọi `term` query hoặc filter trên `keyword` tự động nhận diện các biến thể.
+Not all query types invoke analyzers. `match` and `match_phrase` on `text` fields analyze the query string, whereas `term` does not analyze values the way `match` does. Therefore, adding synonyms does not make `term` queries or `keyword` filters recognize variants automatically.
 
-## 3. Phân biệt `synonym` và `synonym_graph`
+## 3. Distinguishing `synonym` and `synonym_graph`
 
-Elasticsearch cung cấp hai token filter liên quan:
+Elasticsearch provides two related token filters:
 
-| Tiêu chí | `synonym` | `synonym_graph` |
+| Criterion | `synonym` | `synonym_graph` |
 |---|---|---|
-| Mục đích | Xử lý quy tắc từ đồng nghĩa trong chuỗi token thông thường | Xử lý từ đồng nghĩa và **cụm nhiều token** bằng đồ thị token |
-| Một từ ↔ một từ | Có thể dùng | Có thể dùng |
-| Một từ ↔ nhiều từ | Có thể khai báo nhưng có giới hạn biểu diễn cấu trúc token | Thiết kế để biểu diễn đúng đường đi nhiều token |
-| Vị trí phù hợp | Có thể dùng khi lập chỉ mục, hoặc cho trường hợp search tương ứng | **Nên dùng trong search analyzer** |
-| Độ chính xác với phrase query | Có thể không bảo toàn đầy đủ quan hệ vị trí của cụm nhiều từ | Có thể bảo toàn nhiều đường đi và độ dài token để hỗ trợ phrase query |
-| Khi cần thay đổi rule thường xuyên | Ưu tiên search-time, tránh reindex | Thường là lựa chọn ưu tiên cho search-time synonyms |
+| Purpose | Processes synonym rules in a linear token stream | Processes synonyms and **multi-token phrases** using a token graph |
+| One word ↔ one word | Supported | Supported |
+| One word ↔ multiple words | Configurable, but limited in representing token structure | Designed to represent multi-token paths accurately |
+| Recommended placement | Can be used at index time, or corresponding search cases | **Recommended in the search analyzer** |
+| Accuracy with phrase queries | May fail to preserve full positional relationships of multi-word phrases | Preserves multiple paths and token spans to support phrase queries |
+| When rules change frequently | Prefer search time to avoid reindexing | Usually the preferred choice for search-time synonyms |
 
-**Điểm phân biệt quan trọng:** `synonym_graph` tạo ra một **token graph**, trong đó một cách diễn đạt có thể đi qua nhiều token tương đương với một cách diễn đạt khác. Elasticsearch có thể tận dụng thông tin graph khi xây dựng truy vấn. `synonym_graph` được thiết kế để dùng **ở search time**; khi chủ ý áp dụng đồng nghĩa trong quá trình index, tài liệu Elasticsearch hướng dẫn dùng `synonym`.
+**Key distinction:** `synonym_graph` produces a **token graph**, where one expression can span multiple tokens equivalent to another expression. Elasticsearch can leverage graph information when constructing queries. `synonym_graph` is designed for **search time**; when intentionally applying synonyms at index time, Elasticsearch documentation recommends `synonym`.
 
-Ví dụ quy tắc:
+Example rule:
 
 ```text
 laptop, may tinh xach tay
 ```
 
-Một truy vấn `laptop` có thể mở rộng sang đường đi:
+A query for `laptop` can expand into paths:
 
 ```text
        +-------- laptop ---------+
@@ -91,19 +91,19 @@ START -+                         +-> END
        +-- may -- tinh -- xach -- tay --+
 ```
 
-Đây là hình khái niệm, **không phải ảnh chụp token output chính xác** từ một phiên bản Elasticsearch cụ thể. Những trường như `position` và `positionLength` giúp diễn giải graph. Nếu ứng dụng có synonym nhiều từ, chỉ nhìn danh sách token dạng phẳng có thể khiến bạn bỏ sót lỗi về vị trí và phrase matching.
+This is a conceptual diagram, **not an exact snapshot of token output** from a specific Elasticsearch version. Fields such as `position` and `positionLength` describe the graph. When using multi-word synonyms, looking only at a flat list of token strings can cause you to miss position and phrase-matching bugs.
 
-### Có phải cứ dùng `synonym_graph` thì mọi query đều nhận đúng cụm từ?
+### Does Using `synonym_graph` Guarantee Every Query Handles Phrases Properly?
 
-Không. Tác dụng của graph còn phụ thuộc **kiểu truy vấn**, analyzer thực sự dùng ở query time, filter đứng trước/sau synonym và cách Elasticsearch xây dựng truy vấn. Ví dụ `match_phrase` có thể sử dụng đường đi token thích hợp, trong khi `term` trên field `keyword` vẫn xử lý theo giá trị nguyên. Phải kiểm tra đúng truy vấn người dùng sẽ chạy, không dừng lại ở việc `_analyze` trả nhiều token.
+No. Graph behavior also depends on the **query type**, the analyzer actually used at query time, filters before/after the synonym filter, and how Elasticsearch rewrites the query. For instance, `match_phrase` can use valid token paths, while `term` on a `keyword` field still matches verbatim strings. Always test the exact queries users run rather than stopping once `_analyze` emits multiple tokens.
 
-## 4. Cú pháp tập từ đồng nghĩa
+## 4. Synonym Rule Syntax
 
-Elasticsearch hỗ trợ các dạng quy tắc, phổ biến nhất là **Solr format**; một số nơi còn sử dụng **WordNet format**. Với catalog sản phẩm và nhiều ứng dụng nghiệp vụ, Solr format thường dễ quản lý và review hơn.
+Elasticsearch supports multiple rule formats, most commonly **Solr format**; some setups also use **WordNet format**. For product catalogs and most business apps, Solr format is generally easier to manage and review.
 
-### 4.1. Equivalent synonyms: những cách diễn đạt tương đương
+### 4.1. Equivalent Synonyms: Interchangeable Expressions
 
-Các cách diễn đạt được phân tách bằng dấu phẩy:
+Equivalent expressions are separated by commas:
 
 ```text
 laptop, may tinh xach tay
@@ -111,13 +111,13 @@ pc, personal computer
 tai nghe bt, tai nghe bluetooth
 ```
 
-Với `expand: true` (giá trị mặc định thông dụng), quy tắc tương đương có thể tạo các hướng mở rộng giữa những mục trong cùng nhóm. Điều đó giúp query dùng bất kỳ cách diễn đạt nào có cơ hội khớp các cách còn lại.
+With `expand: true` (the typical default), equivalence rules expand mutually among members of the group. That gives queries using any phrasing a chance to match the others.
 
-Tuy nhiên, mở rộng hai chiều có thể giảm **precision** nếu hai khái niệm chỉ tương tự, không thực sự đồng nghĩa. Chẳng hạn, không nên gộp `laptop`, `computer` và `server` thành một nhóm tương đương chỉ vì đều thuộc nhóm thiết bị tin học.
+However, bidirectional expansion can reduce **precision** if two concepts are merely similar rather than true synonyms. For example, do not merge `laptop`, `computer`, and `server` into one equivalence group simply because all are computing hardware.
 
-### 4.2. Explicit synonyms: thay thế có hướng
+### 4.2. Explicit Synonyms: Directional Replacement
 
-Dấu mũi tên `=>` biểu diễn ánh xạ có hướng:
+The arrow `=>` expresses a directional mapping:
 
 ```text
 notebook pc => laptop
@@ -125,59 +125,59 @@ dien thoai di dong => dien thoai
 tai nghe bt => tai nghe bluetooth
 ```
 
-Quy tắc `notebook pc => laptop` nói rằng cụm bên trái được ánh xạ sang cụm bên phải theo cơ chế của filter. **Không tự suy ra chiều ngược lại**. Nếu cần hai chiều, phải thiết kế rule hoặc nhóm tương đương phù hợp.
+`notebook pc => laptop` states that the left-hand phrase maps to the right-hand phrase per filter semantics. **The reverse direction is not implied.** If you need both directions, design an explicit rule or equivalence group.
 
-Quy tắc có hướng thường hữu ích khi:
+Directional rules are particularly useful for:
 
-- Chuyển viết tắt hoặc cách viết lỗi về thuật ngữ chuẩn.
-- Giữ thương hiệu/model và các mã riêng biệt không bị mở rộng quá mức.
-- Kiểm soát những truy vấn nào được phép mở rộng để giảm false positives.
+- Mapping abbreviations or common misspellings to canonical terms.
+- Keeping specific brands, models, or codes from expanding too broadly.
+- Controlling which queries expand in order to curb false positives.
 
-### 4.3. `expand`, `lenient` và định dạng rule
+### 4.3. `expand`, `lenient`, and Rule Formatting
 
-| Thuộc tính | Ý nghĩa thực tế |
+| Property | Practical Meaning |
 |---|---|
-| `expand: true` | Mở rộng các nhóm equivalent synonyms theo nhiều hướng. |
-| `expand: false` | Chọn mục đầu làm biểu diễn chuẩn cho nhóm tương đương; phù hợp cách chuẩn hóa nhưng ảnh hưởng hành vi truy vấn. |
-| `lenient: true` | Bỏ qua một số rule không parse được thay vì làm quá trình nạp lỗi; có thể khiến rule quan trọng bị bỏ sót âm thầm. |
-| `lenient: false` | Báo lỗi khi gặp rule không hợp lệ theo cơ chế parser; phù hợp với validation nghiêm ngặt. |
+| `expand: true` | Expands equivalence groups across all members. |
+| `expand: false` | Picks the first item as the canonical representation for an equivalence group; useful for canonicalization, though it changes query behavior. |
+| `lenient: true` | Skips unparseable rules instead of failing loading; can silently ignore critical rules. |
+| `lenient: false` | Fails on invalid rules per parser semantics; suited for strict validation. |
 
-Mặc định của `lenient` liên quan tới giá trị `updateable` và phiên bản; nên khai báo rõ trong cấu hình khi cần vận hành dự đoán được. Với workflow có test rule trước khi xuất bản, thường nên ưu tiên phát hiện lỗi sớm thay vì lặng lẽ bỏ rule.
+The default of `lenient` depends on `updateable` and Elasticsearch version; declare it explicitly when predictable behavior is required. In workflows that validate rules before publishing, catching errors early is usually preferable to silently dropping rules.
 
-Đừng để một dòng rule chứa nhiều ánh xạ `=>` liên tiếp theo cú pháp không hợp lệ, ví dụ `a => b => c`. Đối với từ điển lớn, hãy quản lý mỗi rule với **ID ổn định**, người sở hữu và test case đi kèm.
+Never chain multiple `=>` mappings on a single invalid rule line such as `a => b => c`. For large dictionaries, manage each rule with a **stable ID**, an owner, and accompanying test cases.
 
-## 5. Search-time synonyms hay index-time synonyms?
+## 5. Search-Time Synonyms vs. Index-Time Synonyms
 
-Việc áp dụng đồng nghĩa ở giai đoạn nào quyết định khả năng cập nhật và ý nghĩa của dữ liệu đã index.
+Deciding when synonyms apply determines updatability and the semantics of indexed data.
 
-### 5.1. Index-time: mở rộng khi ghi document
+### 5.1. Index-Time: Expanding When Writing Documents
 
 ```text
-Nguồn: "Laptop học tập"
+Source: "Laptop học tập"
    |
 Index analyzer + synonym
    |
-Lucene index lưu token đã mở rộng/chuẩn hóa
+Lucene index stores expanded/normalized tokens
    |
-Search analyzer phân tích query
+Search analyzer analyzes query
 ```
 
-Ưu điểm có thể gồm việc các truy vấn đơn giản khớp những token đã mở rộng mà không cần query analyzer mở rộng tiếp. Nhưng nó mang nhiều đánh đổi:
+Advantages can include simpler queries for certain synonym types without query-time expansion. However, it comes with significant trade-offs:
 
-- Mở rộng token làm tăng footprint và có thể làm phức tạp scoring.
-- Đổi rule **không tự sửa token của document đã index**.
-- Muốn toàn bộ dữ liệu cũ tuân theo bộ rule mới, thường phải **reindex** hoặc lập chỉ mục lại document.
-- Đối với synonym nhiều token, `synonym` ở index time không biểu diễn đầy đủ graph như `synonym_graph` trong search analyzer.
+- Token expansion increases index footprint and can complicate scoring.
+- Updating rules **does not modify tokens on already-indexed documents**.
+- To bring existing data in line with new rules, you generally must **reindex** or re-ingest documents.
+- For multi-token synonyms, index-time `synonym` does not preserve full graph structures the way `synonym_graph` does in a search analyzer.
 
-Đây thường không phải lựa chọn mặc định cho từ điển nghiệp vụ liên tục thay đổi.
+It is rarely the default choice for business dictionaries that evolve continuously.
 
-### 5.2. Search-time: mở rộng khi phân tích truy vấn
+### 5.2. Search-Time: Expanding During Query Analysis
 
 ```text
 Index document:
   title = "Máy tính xách tay"
        |
-  index analyzer cơ bản
+  basic index analyzer
        |
   tokens: may, tinh, xach, tay
 
@@ -186,43 +186,43 @@ Search:
        |
   search analyzer + synonym_graph
        |
-  graph có nhánh "laptop" / "may tinh xach tay"
+  graph with branches "laptop" / "may tinh xach tay"
        |
-  Query DSL tìm trên token đã index
+  Query DSL searches indexed tokens
 ```
 
-Search-time synonyms thường phù hợp hơn khi:
+Search-time synonyms are usually a better fit when:
 
-1. Tập từ đồng nghĩa được cải thiện thường xuyên dựa trên log tìm kiếm, sản phẩm mới hoặc thuật ngữ ngành.
-2. Cần hỗ trợ nhiều từ trong một cụm.
-3. Muốn thay đổi rule mà **không reindex toàn bộ document**.
-4. Muốn áp dụng chiến lược synonym khác nhau cho các field/query trong cùng index.
+1. Synonym sets are refined regularly from search logs, new products, or industry terms.
+2. Multi-word phrases need support.
+3. You want to update rules **without reindexing all documents**.
+4. Different fields or queries in the same index need distinct synonym strategies.
 
-Nhược điểm là query có thể nở thành nhiều nhánh, tăng chi phí phân tích, xây query, CPU hoặc ảnh hưởng relevance. Cần giới hạn expansion và đo p95/p99 thay vì thêm vô hạn rule để tối ưu recall.
+The downside is that queries can expand into many branches, increasing analysis, query-rewrite, and CPU overhead or skewing relevance. Cap expansions and benchmark p95/p99 latency rather than piling on rules blindly to chase recall.
 
-### Bảng quyết định
+### Decision Matrix
 
-| Tình huống | Lựa chọn thường phù hợp | Lý do |
+| Scenario | Usually Suitable Choice | Reason |
 |---|---|---|
-| Từ viết tắt và cụm nhiều từ trong ô search | `synonym_graph` ở search analyzer | Giữ thông tin graph và dễ cập nhật. |
-| Từ điển thay đổi hàng tuần | Managed synonym set + search analyzer | Thay đổi mà không cần reindex dữ liệu đã lưu. |
-| Bộ từ bất biến, yêu cầu index-time đặc biệt | `synonym` ở index analyzer sau khi cân nhắc | Chấp nhận chi phí reindex khi thay đổi. |
-| Exact filter theo SKU, ID, category | `keyword`/`term`, không mở rộng synonym tùy tiện | Tránh match sai mã và giá trị cấu trúc. |
-| Tìm tương đồng ngữ nghĩa ngoài phạm vi thuật ngữ cố định | Vector/semantic search hoặc hybrid search | Synonym rules không hiểu mọi ý định và ngữ cảnh. |
+| Abbreviations and multi-word phrases in search box | `synonym_graph` in search analyzer | Preserves graph info and is easy to update. |
+| Dictionary updated weekly | Managed synonym set + search analyzer | Updates without reindexing stored data. |
+| Immutable dictionary with specialized index-time needs | `synonym` in index analyzer after evaluation | Accepts reindexing cost on rule changes. |
+| Exact filters on SKU, ID, category | `keyword`/`term`, no arbitrary synonym expansion | Prevents false matches on codes and structured values. |
+| Semantic similarity beyond fixed terminology rules | Vector/semantic search or hybrid search | Synonym rules cannot capture arbitrary intent and context. |
 
-## 6. Ba cách quản lý nguồn rule
+## 6. Three Ways to Manage Rule Sources
 
-Elasticsearch có thể lấy rule từ **inline definition**, **file** hoặc **Synonyms Management API**.
+Elasticsearch can load rules from **inline definitions**, **files**, or the **Synonyms Management API**.
 
-| Cách | Ví dụ cấu hình | Ưu điểm | Hạn chế |
+| Approach | Example Config | Pros | Cons |
 |---|---|---|---|
-| Inline | `"synonyms": ["pc, personal computer"]` | Dễ làm lab/POC | Rule gắn vào cấu hình analyzer, khó quản lý thay đổi lớn. |
-| File | `"synonyms_path": "analysis/catalog.txt"` | Có thể quản lý file qua quy trình triển khai | Phải phân phối file đúng các node, reload search analyzer; tùy cách triển khai cloud. |
-| Synonym set API | `"synonyms_set": "catalog-vi"` | Quản trị qua API/Kibana, cập nhật rule và reload tự động cho search analyzers dùng set | Phụ thuộc phiên bản, quyền quản trị và trạng thái synonym set. |
+| Inline | `"synonyms": ["pc, personal computer"]` | Quick for labs/POCs | Rules coupled to analyzer config; hard to manage large updates. |
+| File | `"synonyms_path": "analysis/catalog.txt"` | Can manage files via deployment pipelines | Must distribute file to every node and reload search analyzers; depends on cloud setup. |
+| Synonym Set API | `"synonyms_set": "catalog-vi"` | Manage via API/Kibana; updates reload referencing search analyzers automatically | Depends on version, cluster permissions, and synonym set state. |
 
-### 6.1. Inline rule
+### 6.1. Inline Rules
 
-Ví dụ khai báo filter đơn giản:
+Simple filter declaration example:
 
 ```json
 {
@@ -240,17 +240,17 @@ Ví dụ khai báo filter đơn giản:
 }
 ```
 
-Đây là phần `settings.analysis` trong cấu hình index, không phải một REST request độc lập. Ví dụ phù hợp khi học, test hoặc bộ rule nhỏ hầu như không thay đổi.
+This is a `settings.analysis` fragment inside an index configuration, not a standalone REST request. Suitable for learning, testing, or tiny, rarely changing rule sets.
 
-### 6.2. File rule
+### 6.2. File-Based Rules
 
-Ví dụ file cấu hình trên data node có đường dẫn tương đối từ thư mục config của Elasticsearch:
+Example file path relative to Elasticsearch's config directory on data nodes:
 
 ```text
 analysis/catalog-synonyms.txt
 ```
 
-Nội dung file:
+File contents:
 
 ```text
 laptop, may tinh xach tay
@@ -258,7 +258,7 @@ tai nghe bt, tai nghe bluetooth
 smartphone, dien thoai thong minh
 ```
 
-Và filter:
+And filter configuration:
 
 ```json
 {
@@ -268,21 +268,21 @@ Và filter:
 }
 ```
 
-File phải sẵn có ở **mọi data node liên quan** và nên được đồng bộ cả đến node có thể nhận shard sau relocation. Khi sửa file, cần thực hiện reload search analyzers theo quy trình ở mục 10. Không suy từ việc file được thay trên một máy rằng toàn cluster đã nạp phiên bản mới.
+The file must exist on **all relevant data nodes**, including nodes that may receive shards after relocation. After editing the file, reload search analyzers as shown in section 10. Never assume changing the file on one node updates the entire cluster automatically.
 
-### 6.3. Synonym set API
+### 6.3. Synonym Set API
 
-Từ Elasticsearch 8.10, Synonyms Management API cho phép tạo và sửa tập rule; khả năng và giới hạn cụ thể phải được đối chiếu theo phiên bản triển khai. Với dòng Elasticsearch hiện đại, cách này thường thuận tiện nhất cho synonym ở search time.
+Since Elasticsearch 8.10, the Synonyms Management API lets you create and edit rule sets; check exact capabilities and limits for your deployment version. On modern Elasticsearch versions, this is usually the most convenient option for search-time synonyms.
 
-Tài khoản quản trị cần quyền cluster `manage_search_synonyms`. Tài khoản ứng dụng tìm kiếm thông thường không cần và thường không nên được cấp quyền sửa synonym.
+Administrative accounts need the `manage_search_synonyms` cluster privilege. Normal application search accounts do not need—and usually should not hold—permission to modify synonyms.
 
-**Thứ tự thực hiện bắt buộc trong lab dùng managed set:** tạo synonym set **trước**, sau đó mới tạo index/analyzer tham chiếu nó. Tham chiếu set không tồn tại có thể khiến index ở trạng thái tạo dở và không hoạt động, cần xử lý phục hồi riêng.
+**Mandatory order in labs using managed sets:** create the synonym set **first**, then create the index/analyzer referencing it. Referencing a missing set can leave an index in a broken or non-functional creation state requiring separate recovery.
 
-## 7. Thực hành REST: tạo synonym set và analyzer tìm kiếm
+## 7. REST Hands-On: Creating a Synonym Set and Search Analyzer
 
-Ví dụ minh họa một catalog tiếng Việt. Chạy trong Kibana Dev Tools ở cluster thử nghiệm có hỗ trợ Synonyms API (Elasticsearch 8.10+). Các tên `catalog-synonym-lab` và `catalog-vi-synonyms-lab` dùng riêng để tránh đụng tài nguyên hiện có.
+This example illustrates a Vietnamese catalog. Run in Kibana Dev Tools on a test cluster supporting the Synonyms API (Elasticsearch 8.10+). Dedicated names `catalog-synonym-lab` and `catalog-vi-synonyms-lab` avoid colliding with existing resources.
 
-### Bước 1 — Tạo managed synonym set
+### Step 1 — Create a Managed Synonym Set
 
 ```http
 PUT /_synonyms/catalog-vi-synonyms-lab
@@ -304,11 +304,11 @@ PUT /_synonyms/catalog-vi-synonyms-lab
 }
 ```
 
-Các rule được viết dạng không dấu để dễ quan sát, còn analyzer bên dưới đặt `asciifolding` **trước** synonym filter. Trong thực tế, có thể lưu rule có dấu nếu pipeline phân tích rule và query được thiết kế/kiểm tra tương ứng.
+The rules are written without diacritics for clarity, and the analyzer below places `asciifolding` **before** the synonym filter. In production, you can store accented rules if the rule-analysis and query-analysis pipelines are designed and tested accordingly.
 
-Khi chạy lại `PUT /_synonyms/<set-id>` để cập nhật một set, chú ý ngữ nghĩa thay thế toàn bộ tập quy tắc theo mặc định của API hiện hành. Đừng gửi chỉ một rule nếu bạn muốn giữ nguyên các rule còn lại; dùng API cập nhật rule theo ID khi cần chỉnh riêng một quy tắc.
+When rerunning `PUT /_synonyms/<set-id>` to update a set, note that current API semantics replace the entire rule set by default. Do not send just one rule if you intend to keep the others; use the rule-by-ID update API when editing an individual rule.
 
-### Bước 2 — Tạo index và hai analyzer khác nhau
+### Step 2 — Create the Index with Two Different Analyzers
 
 ```http
 PUT /catalog-synonym-lab
@@ -371,17 +371,17 @@ PUT /catalog-synonym-lab
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `catalog_index_analyzer` chỉ tách từ, chuyển chữ thường và bỏ dấu. **Không mở rộng synonym lúc index**.
-- `catalog_search_analyzer` dùng thêm `synonym_graph`, xử lý các cách diễn đạt ở query time.
-- `search_analyzer` trên field `title` quyết định analyzer mặc định cho phần lớn full-text queries tìm trong field ấy.
-- `title.raw` phục vụ exact match/aggregation, không cần synonym.
-- `updateable: true` nằm trong filter dùng **chỉ ở search analyzer**.
-- `lenient: false` giúp phát hiện rule không hợp lệ khi parse/reload theo ngữ nghĩa tương ứng; các rule lab phải hợp lệ.
-- `number_of_replicas: 0` chỉ dành cho môi trường học tập một node.
+- `catalog_index_analyzer` only tokenizes, lowercases, and folds diacritics. **No synonym expansion at index time.**
+- `catalog_search_analyzer` adds `synonym_graph`, expanding expressions at query time.
+- `search_analyzer` on `title` selects the default analyzer for most full-text queries on that field.
+- `title.raw` handles exact matches/aggregations without synonyms.
+- `updateable: true` applies to the filter used **only in the search analyzer**.
+- `lenient: false` catches invalid rules during parsing/reloading per its semantics; all lab rules must be valid.
+- `number_of_replicas: 0` is solely for a single-node learning environment.
 
-### Bước 3 — Kiểm tra từng analyzer với `_analyze`
+### Step 3 — Verify Each Analyzer with `_analyze`
 
 ```http
 POST /catalog-synonym-lab/_analyze
@@ -398,9 +398,9 @@ POST /catalog-synonym-lab/_analyze
 }
 ```
 
-Kỳ vọng analyzer đầu chỉ cho token dạng `laptop`. Analyzer search có thể biểu diễn thêm đường đi `may tinh xach tay` theo synonym graph, cùng metadata vị trí/độ dài token. Cần quan sát cấu trúc phản hồi thay vì giả định output giống một danh sách phẳng với thứ tự cố định.
+Expect the first analyzer to output only `laptop`. The search analyzer is expected to also represent the `may tinh xach tay` path in the synonym graph, with position/length metadata. Inspect the actual response structure rather than assuming a flat list with fixed order.
 
-Thử thêm:
+Test further:
 
 ```http
 POST /catalog-synonym-lab/_analyze
@@ -416,9 +416,9 @@ POST /catalog-synonym-lab/_analyze
 }
 ```
 
-Trong cấu hình trên, `asciifolding` đặt trước synonym graph nên dữ liệu có dấu và rule không dấu được xử lý theo một chiến lược chuẩn hóa thống nhất. `_analyze` kiểm tra pipeline; bước tiếp theo phải kiểm tra Query DSL để biết kết quả tìm kiếm có thật sự khớp theo mục tiêu hay không.
+In this configuration, `asciifolding` precedes the synonym graph, so accented input and unaccented rules follow a unified normalization strategy. `_analyze` verifies the pipeline; the next step must verify with Query DSL whether searches actually return the intended hits.
 
-### Bước 4 — Index document mẫu
+### Step 4 — Index Sample Documents
 
 ```http
 POST /catalog-synonym-lab/_bulk?refresh=wait_for
@@ -432,9 +432,9 @@ POST /catalog-synonym-lab/_bulk?refresh=wait_for
 {"sku":"MS-1004","title":"Chuột có dây","category":"accessory","price_vnd":250000}
 ```
 
-`_bulk` nhận **NDJSON**: mỗi dòng action và document là một JSON object; body gửi thật cần newline cuối. Phản hồi phải được kiểm tra `errors` và từng phần tử `items`, vì một item lỗi không khiến tất cả item khác bị rollback. `refresh=wait_for` giúp bài lab tìm thấy các ghi thành công sau khi request hoàn tất.
+`_bulk` expects **NDJSON**: each action and document is a JSON object on its own line, and the actual payload needs a trailing newline. Inspect `errors` and each `items` entry in the response, because one failed item does not roll back others. `refresh=wait_for` makes successful writes searchable once the request returns.
 
-### Bước 5 — Search bằng từ tương đương
+### Step 5 — Search Using Equivalent Terms
 
 ```http
 GET /catalog-synonym-lab/_search
@@ -447,9 +447,9 @@ GET /catalog-synonym-lab/_search
 }
 ```
 
-Document `p-1001` có tên “Máy tính xách tay văn phòng” là ứng viên được mong đợi, mặc dù không chứa chữ `laptop` trong `_source.title`. Điều này xảy ra vì query được phân tích bằng `catalog_search_analyzer` và có thể mở rộng sang cụm `may tinh xach tay` đã index.
+Document `p-1001` ("Máy tính xách tay văn phòng") is the expected hit, even though `"laptop"` never appears in `_source.title`. That works because the query is analyzed by `catalog_search_analyzer` and expands to match the indexed `may tinh xach tay` terms.
 
-Thử tìm bằng một cụm nhiều token:
+Try searching with a multi-token phrase:
 
 ```http
 GET /catalog-synonym-lab/_search
@@ -462,9 +462,9 @@ GET /catalog-synonym-lab/_search
 }
 ```
 
-Với `synonym_graph`, truy vấn phrase có cơ sở để khớp cụm tương đương “tai nghe bluetooth”. Mức độ phù hợp và cách tạo query có thể chịu ảnh hưởng của analyzer, position và phiên bản; chạy lệnh thật và kiểm tra hit là bước xác minh cuối.
+With `synonym_graph`, the phrase query can match the equivalent `"tai nghe bluetooth"` phrase. Relevance and query construction can vary with analyzers, positions, and version; running the live command and inspecting hits is the final verification.
 
-### Bước 6 — So sánh với exact match
+### Step 6 — Compare Against Exact Matching
 
 ```http
 GET /catalog-synonym-lab/_search
@@ -477,9 +477,9 @@ GET /catalog-synonym-lab/_search
 }
 ```
 
-Truy vấn trên `title.raw` **không được mở rộng** theo synonym search analyzer của `title`. Vì các document mẫu không có tên nguyên vẹn bằng `"laptop"`, thường sẽ trả 0 hit. Đây là một phép thử hữu ích để phân biệt **full-text query analysis** và **exact keyword filter**.
+Queries on `title.raw` **are not expanded** by `title`'s search synonym analyzer. Since no sample document has the exact title `"laptop"`, this typically returns 0 hits. This is a clean test for separating **full-text query analysis** from **exact keyword filters**.
 
-### Bước 7 — Kiểm tra phần mapping và settings
+### Step 7 — Inspect Mappings and Settings
 
 ```http
 GET /catalog-synonym-lab/_mapping
@@ -489,15 +489,15 @@ GET /catalog-synonym-lab/_settings
 GET /_synonyms/catalog-vi-synonyms-lab
 ```
 
-Từ phản hồi, kiểm tra `search_analyzer`, tên `synonyms_set` và các rule thực tế. Đừng đoán rằng một tên filter đang được dùng chỉ vì nó xuất hiện trong settings; phải xem field/query trỏ đến analyzer nào.
+From the responses, verify `search_analyzer`, `synonyms_set` name, and the active rules. Do not assume a filter name is active merely because it appears in settings; confirm which analyzer the field and query point to.
 
-## 8. Thứ tự token filters quyết định nghĩa của rule
+## 8. Token Filter Order Defines Rule Meaning
 
-Analyzer áp dụng filter **theo thứ tự** trong danh sách. Elasticsearch cũng sử dụng các filter đứng trước synonym filter khi phân tích các vế của rule. Vì vậy, đặt `lowercase`, `asciifolding`, `stemmer`, `stop`, `ngram` hoặc `word_delimiter_graph` ở đâu là một quyết định thực sự ảnh hưởng đến kết quả.
+An analyzer runs filters **in list order**. Elasticsearch also runs filters positioned *before* the synonym filter when parsing the sides of each rule. Thus, placing `lowercase`, `asciifolding`, `stemmer`, `stop`, `ngram`, or `word_delimiter_graph` before or after synonyms genuinely changes results.
 
-### 8.1. Lowercase và asciifolding trước synonym
+### 8.1. `lowercase` and `asciifolding` Before Synonyms
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -509,40 +509,40 @@ Ví dụ:
 }
 ```
 
-Ưu điểm: query `"Laptop"` được chuẩn hóa thành `laptop`; rule có thể viết ở dạng chữ thường; từ tiếng Việt có dấu có thể được chuẩn hóa tương ứng. Tuy nhiên, chuẩn hóa quá mạnh có thể gộp hai từ khác nghĩa hoặc làm giảm precision. Hãy đánh giá trên tập truy vấn thực tế.
+Advantage: `"Laptop"` normalizes to `laptop`; rules can be written in lowercase; accented Vietnamese words normalize consistently. However, overly strong normalization can merge unrelated words or hurt precision. Evaluate on real query suites.
 
-### 8.2. Stop words đứng trước hoặc sau synonym
+### 8.2. Stop Words Before or After Synonyms
 
-Nếu đặt `stop` **trước** synonym filter, các stop word có thể bị loại ngay cả khi chúng là thành phần của rule nhiều token. Một rule như `"state of the art"` có thể bị thay đổi cấu trúc hoặc trở thành không hợp lệ khi các từ `of`, `the` bị xóa.
+If `stop` sits **before** the synonym filter, stop words can be stripped even when they are part of a multi-token rule. A rule such as `"state of the art"` can change structure or become invalid when `of` and `the` are removed.
 
-Nếu đặt `stop` **sau** synonym filter, những token được sinh ra từ việc mở rộng có thể lại bị xóa, làm thay đổi kết quả truy vấn. Với `lenient:false`, rule không hợp lệ có thể gây lỗi reload hoặc lỗi mở index; với `lenient:true`, một số rule bị bỏ qua làm recall giảm ngoài dự kiến.
+If `stop` sits **after** the synonym filter, tokens emitted by synonym expansion may get stripped afterward, altering query results. With `lenient:false`, invalid rules can break reloads or index opening; with `lenient:true`, rules get silently skipped, unexpectedly reducing recall.
 
-**Không có một thứ tự stop/synonym đúng cho mọi domain.** Cần thử `_analyze` và các truy vấn quan trọng, đặc biệt khi rule chứa cụm nhiều từ hoặc tên thương hiệu.
+**There is no universal stop/synonym order for all domains.** Inspect `_analyze` and key queries, especially when rules include multi-word phrases or brand names.
 
-### 8.3. Multi-token filters và lỗi stacked positions
+### 8.3. Multi-Token Filters and Stacked Position Errors
 
-Một số token filter như `ngram`, `word_delimiter_graph` hoặc `multiplexer` có thể tạo nhiều token ở cùng vị trí; khi được áp dụng trước synonym filter, quá trình parse các rule có thể thất bại hoặc hoạt động không như kỳ vọng. Không nên xếp toàn bộ filter có sẵn vào cùng một analyzer rồi hy vọng chúng cộng tác đúng.
+Token filters such as `ngram`, `word_delimiter_graph`, or `multiplexer` can emit multiple tokens at the same position; when applied before a synonym filter, rule parsing can fail or behave unexpectedly. Do not stack every available filter into one analyzer hoping they compose cleanly.
 
-Nếu cần cả synonym và biến thể n-gram/ngắt từ, có thể thiết kế **nhiều field hoặc subfield với analyzer khác nhau**, hoặc xem giải pháp phân nhánh như `multiplexer` theo hướng dẫn phiên bản đang dùng. Cần đánh giá kết quả query và chi phí index/search cho từng nhánh.
+If you need both synonyms and n-gram/word-delimiter variants, consider **separate fields or subfields with distinct analyzers**, or investigate branching filters like `multiplexer` per your version's docs. Benchmark query quality and index/search overhead for each branch.
 
-## 9. Phân biệt synonym với stemming, typo tolerance và semantic search
+## 9. Distinguishing Synonyms from Stemming, Typo Tolerance, and Semantic Search
 
-| Kỹ thuật | Vấn đề chính | Ví dụ |
+| Technique | Core Problem Solved | Example |
 |---|---|---|
-| Lowercase/asciifolding | Khác biệt chữ hoa/thường và dấu | `Laptop` ↔ `laptop`; `phím` ↔ `phim` |
-| Stemming/lemmatization | Các dạng hình thái của một từ | `running` ↔ `run` trong ngữ cảnh tiếng Anh |
-| Synonym rules | Khác cách gọi, viết tắt, thuật ngữ tương đương | `laptop` ↔ `máy tính xách tay` |
-| Fuzzy query | Sai khác ký tự do gõ nhầm | `lapotp` gần với `laptop` |
-| Prefix/edge n-gram | Tìm kiếm khi nhập chưa hết từ | `lap` gợi ý `laptop` |
-| Vector/semantic search | Ý nghĩa gần nhau vượt khỏi những rule tường minh | “máy dành cho làm việc di động” gần tài liệu laptop |
+| Lowercase / asciifolding | Case and diacritic differences | `Laptop` ↔ `laptop`; `phím` ↔ `phim` |
+| Stemming / lemmatization | Inflected forms of one word | `running` ↔ `run` in English |
+| Synonym rules | Different phrasings, abbreviations, equivalent terms | `laptop` ↔ `máy tính xách tay` |
+| Fuzzy query | Character typos | `lapotp` close to `laptop` |
+| Prefix / edge n-gram | Matching partial words while typing | `lap` suggests `laptop` |
+| Vector / semantic search | Similar meaning beyond explicit rules | "portable work computer" close to laptop documents |
 
-Không nên tạo hàng nghìn synonym rules chỉ để sửa lỗi chính tả hoặc để thay thế semantic search. Các kỹ thuật có thể kết hợp trong một chiến lược hybrid, nhưng cần phân biệt **mở rộng recall có kiểm soát** với **suy luận ngữ nghĩa**.
+Do not create thousands of synonym rules just to fix typos or substitute for semantic search. These techniques can complement each other in a hybrid strategy, while keeping **controlled recall expansion** distinct from **semantic inference**.
 
-## 10. Cập nhật và reload synonym trong production
+## 10. Updating and Reloading Synonyms in Production
 
-### 10.1. Synonym set quản lý qua API
+### 10.1. Synonym Sets Managed via API
 
-Sau khi index lab dùng set `catalog-vi-synonyms-lab`, có thể cập nhật **một rule** bằng ID:
+Once the lab index references `catalog-vi-synonyms-lab`, you can update **a single rule** by ID:
 
 ```http
 PUT /_synonyms/catalog-vi-synonyms-lab/computer-laptop
@@ -551,20 +551,20 @@ PUT /_synonyms/catalog-vi-synonyms-lab/computer-laptop
 }
 ```
 
-Với Synonyms Management API trên các phiên bản được hỗ trợ, khi update set/rule, **search analyzers tham chiếu set được reload tự động**. Ở các bản API hiện đại có tham số `refresh`, mặc định thường yêu cầu reload trước khi phản hồi, nhưng chi tiết phụ thuộc phiên bản. Kiểm tra kết quả API và thực hiện `_analyze`/search để xác minh; đừng suy từ HTTP success rằng mọi truy vấn ứng dụng đã đạt chất lượng mong muốn.
+With the Synonyms Management API on supported versions, updating a set or rule **automatically reloads referencing search analyzers**. Modern versions provide a `refresh` parameter that defaults to triggering reload before returning, though details vary by version. Check the API response and verify with `_analyze` and searches; never infer query quality solely from an HTTP success status.
 
-Khi cập nhật **toàn bộ set** với `PUT /_synonyms/catalog-vi-synonyms-lab`, phải gửi cả những rule cần giữ nếu API đang dùng có ngữ nghĩa thay thế set. Tên/ID rule ổn định cho phép review thay đổi và rollback dễ hơn.
+When updating **the entire set** via `PUT /_synonyms/catalog-vi-synonyms-lab`, include all rules you wish to keep if your API version replaces the whole set. Stable rule IDs make change reviews and rollbacks much easier.
 
-### 10.2. File-based synonyms cần reload rõ ràng
+### 10.2. File-Based Synonyms Require Explicit Reload
 
-Nếu dùng `synonyms_path`, quy trình thông dụng là:
+With `synonyms_path`, the standard workflow is:
 
-1. Chỉnh sửa và validate nội dung file trong version control.
-2. Phân phối cùng phiên bản file tới **mọi data node**, kể cả node có thể nhận shard sau này.
-3. Đảm bảo synonym filter thuộc **search analyzer** và có `updateable: true`.
-4. Gọi Reload Search Analyzers API.
-5. Xóa request cache liên quan khi cần để tránh phản hồi lấy từ cấu hình cũ.
-6. Thử `_analyze`, các query regression và theo dõi lỗi/latency.
+1. Edit and validate file contents in version control.
+2. Distribute the exact same file version to **all data nodes**, including nodes eligible to host shards later.
+3. Ensure the synonym filter is in a **search analyzer** with `updateable: true`.
+4. Call the Reload Search Analyzers API.
+5. Clear relevant request caches if needed to avoid stale cached responses.
+6. Run `_analyze`, regression queries, and monitor error rates and latency.
 
 ```http
 POST /catalog-synonym-lab/_reload_search_analyzers
@@ -572,103 +572,103 @@ POST /catalog-synonym-lab/_reload_search_analyzers
 POST /catalog-synonym-lab/_cache/clear?request=true
 ```
 
-Hai lệnh này minh họa cho **kịch bản file-based**; với lab dùng managed set, việc cập nhật qua Synonyms API đã hỗ trợ reload tự động. Chúng không thay thế việc phân phối file đúng trước đó.
+These two commands illustrate **file-based scenarios**; in the managed-set lab above, updates via the Synonyms API reload automatically. Neither command substitutes for properly distributing files across nodes beforehand.
 
-Reload Search Analyzers API hoạt động trên các node liên quan đến index; số lượng trong response không nhất thiết tương ứng từng primary/replica shard theo cách dễ đoán. Hãy kiểm tra `reload_details` và các lỗi thay vì chỉ nhìn số shard.
+The Reload Search Analyzers API runs on nodes holding shards of the index; counts in the response do not always map 1:1 to primary/replica shards intuitively. Inspect `reload_details` and errors rather than glancing only at shard counts.
 
-### 10.3. Vì sao không cần reindex ở search time?
+### 10.3. Why Is Reindexing Not Needed at Search Time?
 
-Khi chỉ đổi rule của `search_analyzer`, document đã có vẫn được index bằng cùng `index_analyzer` như trước. Truy vấn mới có thể được mở rộng theo rule mới, nên **không cần reindex chỉ để thay synonym search-time**.
+When updating only `search_analyzer` rules, existing documents remain indexed under the same `index_analyzer` as before. New queries expand using the updated rules, so **reindexing is not needed solely for search-time synonym changes**.
 
-Ngược lại, nếu đồng nghĩa đã được áp dụng ở **index analyzer**, token trong Lucene index của document cũ không tự thay đổi khi file/set đổi. Muốn dữ liệu cũ áp dụng cấu hình index-time mới, phải có kế hoạch lập chỉ mục lại.
+Conversely, if synonyms were baked into the **index analyzer**, tokens already in Lucene do not automatically update when a file or set changes. Applying new index-time rules to old data requires planning a reindex.
 
-### 10.4. Quản lý phiên bản và rollback
+### 10.4. Versioning and Rollback
 
-Nên lưu mỗi bản cập nhật như một thay đổi có review:
+Track every update as a reviewed change:
 
 ```text
 synonym-set: catalog-vi
 revision: 2026-11-29-r3
 owner: search-team
 changes:
-  - thêm notebook pc vào nhóm laptop
+  - added notebook pc to laptop group
 validation:
-  - query "laptop" phải tìm sản phẩm máy tính xách tay
-  - query "notebook pc" phải tìm cùng nhóm
-  - query "điện thoại" không được mở rộng sang laptop
+  - query "laptop" must find laptop products
+  - query "notebook pc" must find the same group
+  - query "điện thoại" must not expand to laptop
 rollout:
   - test -> staging -> canary -> production
 rollback:
-  - phục hồi phiên bản rule đã kiểm chứng
+  - restore previously verified rule revision
 ```
 
-Đây là **mẫu ghi chú quy trình**, không phải body cho Elasticsearch API. Khi rollout gặp regression, khôi phục các rule đã kiểm chứng và xác minh analyzer sau rollback. Tránh xóa hẳn một synonym set còn đang được index tham chiếu; cần kiểm tra phụ thuộc trước khi dọn dẹp tài nguyên.
+This is a **process note template**, not an Elasticsearch API request body. If a rollout introduces regressions, restore the validated rules and verify the analyzer afterward. Avoid deleting a synonym set still referenced by live indexes; check dependencies before cleanup.
 
-## 11. Thiết kế bộ từ đồng nghĩa có chất lượng
+## 11. Designing High-Quality Synonym Sets
 
-Tạo synonym là công việc **sản phẩm và dữ liệu**, không chỉ là sửa JSON:
+Curating synonyms is a **product and data task**, not just editing JSON:
 
-1. **Thu thập tín hiệu:** search logs, query không có kết quả, ticket hỗ trợ, taxonomy sản phẩm, tên viết tắt nội bộ.
-2. **Gắn phạm vi:** ngành hàng, ngôn ngữ, quốc gia, loại field, mô hình khách hàng, phiên bản catalog.
-3. **Phân loại rule:** tương đương hai chiều, chuyển chuẩn một chiều, biệt danh của thương hiệu, biến thể lỗi chính tả.
-4. **Tránh false equivalence:** không gộp các khái niệm “gần giống” khi điều đó có thể kéo theo document sai.
-5. **Tạo test cases:** mỗi rule cần query mong đợi khớp và một số query **không nên** khớp.
-6. **Đo trước/sau:** zero-result rate, recall, precision@k, NDCG/MRR nếu có nhãn relevance, conversion hoặc click-through theo cách đo phù hợp.
-7. **Theo dõi vận hành:** query latency, số nhánh expansion, lỗi analyzer/reload và ổn định search cache.
+1. **Gather signals:** search logs, zero-result queries, support tickets, product taxonomy, internal abbreviations.
+2. **Define scope:** category, language, country, field type, customer segment, catalog version.
+3. **Classify rules:** bidirectional equivalence, canonical directional mapping, brand nicknames, spelling variants.
+4. **Avoid false equivalence:** do not merge "loosely related" concepts when doing so pulls in wrong documents.
+5. **Write test cases:** each rule needs queries that should match and queries that **must not** match.
+6. **Measure before/after:** zero-result rate, recall, precision@k, NDCG/MRR if relevance labels exist, conversion or click-through as appropriate.
+7. **Monitor operations:** query latency, expansion branch count, analyzer/reload errors, and search cache stability.
 
-### Mẫu đánh giá trước/sau
+### Before/After Evaluation Template
 
-| Truy vấn | Trước cập nhật | Sau cập nhật mong đợi | Rủi ro cần kiểm tra |
+| Query | Before Update | Expected After Update | Risk to Check |
 |---|---|---|---|
-| `laptop` | Chỉ tài liệu chứa token laptop | Có thêm “máy tính xách tay” | Có kéo cả phụ kiện laptop không liên quan? |
-| `tai nghe bt` | Có thể ít kết quả | Có thêm “tai nghe Bluetooth” | Có mở rộng quá mức sang loa Bluetooth? |
-| `notebook pc` | Ít hoặc không có kết quả | Nhóm máy tính xách tay | “notebook” trong sách/văn phòng phẩm có bị ảnh hưởng? |
-| `smartphone` | Chỉ tài liệu có từ smartphone | Có thêm “điện thoại thông minh” | Có ảnh hưởng đến điện thoại phổ thông? |
+| `laptop` | Only docs containing `laptop` token | Also includes "máy tính xách tay" | Does it pull in unrelated laptop accessories? |
+| `tai nghe bt` | Possibly few hits | Also includes "tai nghe Bluetooth" | Does it over-expand to Bluetooth speakers? |
+| `notebook pc` | Few or zero hits | Laptop group | Are paper notebooks/stationery affected? |
+| `smartphone` | Only docs containing `smartphone` | Also includes "điện thoại thông minh" | Does it pollute feature-phone queries? |
 
-Tăng số hit không đồng nghĩa chất lượng tăng. Nếu expansion làm query rộng quá mức, người dùng có thể thấy nhiều sản phẩm kém liên quan hơn.
+More hits do not equal higher quality. Over-expanding queries floods users with less relevant products.
 
-### Khi có nhiều tenant hoặc nhiều domain
+### Handling Multiple Tenants or Domains
 
-Đừng gộp tất cả từ điển riêng của mọi tenant vào một synonym set dùng chung nếu nghĩa thuật ngữ giữa tenant khác nhau. Có thể tách analyzer/subfield, synonym set hoặc index theo domain và áp dụng chính sách tìm kiếm phù hợp. Nhưng số lượng analyzer/set càng nhiều cũng tăng độ phức tạp vận hành, cần hệ thống quản lý version và phân quyền rõ ràng.
+Do not dump tenant-specific dictionaries from different tenants into one shared synonym set if terms mean different things across tenants. Separate analyzers/subfields, synonym sets, or indexes per domain and apply tailored search policies. However, more analyzers and sets increase operational complexity, requiring clear versioning and access controls.
 
-## 12. Hiệu năng và giới hạn mở rộng
+## 12. Performance and Scaling Limits
 
-Synonym graph giúp recall nhưng có thể tăng chi phí tìm kiếm:
+Synonym graphs boost recall at the potential cost of query overhead:
 
-- Một query được mở rộng nhiều cách diễn đạt có thể sinh nhiều nhánh Boolean/phrase.
-- Synonym nhiều token có thể tạo graph phức tạp, đặc biệt khi kết hợp các bộ lọc khác.
-- Các truy vấn `match_phrase` và truy vấn xếp hạng có thể thực hiện thêm công việc.
-- Bộ từ điển lớn làm tăng chi phí quản lý, kiểm tra, nạp lại và vận hành.
-- Một số quy tắc có thể thay đổi score vì số token, term statistics và kiểu truy vấn được xây dựng khác trước.
+- A query expanding into many phrasings generates larger Boolean/phrase trees.
+- Multi-token synonyms create complex graphs, especially when combined with other filters.
+- `match_phrase` and scoring queries perform extra work.
+- Large dictionaries raise management, testing, reload, and operational costs.
+- Rules can shift scores because token counts, term statistics, and rewritten queries change.
 
-Không nên đưa hàng trăm biến thể vào một nhóm tương đương chỉ để “khớp càng nhiều càng tốt”. Giới hạn số nhánh theo mục tiêu chất lượng và benchmark trên dữ liệu thật.
+Do not cram hundreds of variants into one equivalence group just to "match as much as possible". Cap branching per quality targets and benchmark on real data.
 
-Giới hạn số rule của managed set có thể khác giữa các phiên bản Elasticsearch; các bản v9 hiện đại mô tả giới hạn mặc định lớn hơn một số bản v8 trước đây. Đối chiếu API docs đúng server trước khi thiết kế một bộ từ rất lớn, và cân nhắc chia theo domain nếu cần.
+Rule limits per managed set vary across Elasticsearch versions; modern v9 releases document higher default limits than earlier v8 releases. Check API docs for your exact server version before designing massive sets, and split by domain when appropriate.
 
-Khi đo:
+What to track:
 
-| Chỉ số | Lý do theo dõi |
+| Metric | Why Monitor |
 |---|---|
-| Zero-result rate | Synonym có giúp người dùng tìm được tài liệu không? |
-| Precision@k / NDCG hoặc đánh giá thủ công | Các hit mới có thực sự liên quan không? |
-| p50/p95/p99 search latency | Expansion có làm query chậm hơn không? |
-| Query volume theo loại rule | Rule có được sử dụng hay chỉ tăng chi phí quản lý? |
-| Query profile và slow logs | Thành phần query nào đang tiêu tốn tài nguyên? |
-| Reload failures | Có rule lỗi hoặc node chưa nhận cấu hình mới không? |
-| Số lượng rule và phiên bản set | Có thể kiểm soát thay đổi và rollback hay không? |
+| Zero-result rate | Are synonyms helping users find documents? |
+| Precision@k / NDCG or manual eval | Are newly surfaced hits actually relevant? |
+| p50/p95/p99 search latency | Is expansion slowing queries down? |
+| Query volume per rule | Is the rule used or just adding maintenance cost? |
+| Query profile and slow logs | Which query components consume resources? |
+| Reload failures | Are rules failing to parse or nodes out of sync? |
+| Rule count and set revision | Can changes be audited and rolled back? |
 
-## 13. Tích hợp Java và Spring Data Elasticsearch
+## 13. Java and Spring Data Elasticsearch Integration
 
-Synonym được cấu hình **ở server trong index settings/mappings**. Java API Client và Spring Data Elasticsearch không tự tạo logic synonym chỉ vì ứng dụng sử dụng `match` query. Client cần gửi truy vấn tới đúng **field** và analyzer được khai báo.
+Synonyms are configured **server-side in index settings and mappings**. Neither the Java API Client nor Spring Data Elasticsearch implements synonym logic merely because an app sends a `match` query. The client must target the right **field** and declared analyzer.
 
-### Java API Client: search theo từ đồng nghĩa
+### Java API Client: Searching with Synonyms
 
 ```java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
 import co.elastic.clients.elasticsearch.core.SearchResponse;
 
-// client là ElasticsearchClient đã được cấu hình và Product
-// là class phù hợp với _source của catalog-synonym-lab.
+// client is a configured ElasticsearchClient and Product matches
+// _source of catalog-synonym-lab.
 SearchResponse<Product> response = client.search(s -> s
         .index("catalog-synonym-lab")
         .size(10)
@@ -684,13 +684,13 @@ response.hits().hits().forEach(hit -> {
 });
 ```
 
-Đoạn code sử dụng `match` trên `title`, vì field này đã được khai báo `search_analyzer: catalog_search_analyzer`. Nếu đổi truy vấn sang `term` trên `title.raw`, không thể kỳ vọng tương tự về synonym expansion.
+This snippet uses `match` on `title`, which is configured with `search_analyzer: catalog_search_analyzer`. Switching to `term` on `title.raw` would bypass synonym expansion.
 
 ### Spring Data Elasticsearch
 
-Với Spring Data Elasticsearch, ứng dụng có thể dùng `ElasticsearchOperations` hoặc repository để chạy truy vấn. Mapping annotation như `@Field` có thể biểu diễn một phần analyzer settings, nhưng bộ từ đồng nghĩa, set được quản lý, lifecycle và quyền quản trị nên thuộc quy trình provisioning/migration có kiểm soát.
+With Spring Data Elasticsearch, apps use `ElasticsearchOperations` or repositories to run queries. Mapping annotations like `@Field` can express some analyzer references, while synonym sets, managed sets, lifecycles, and admin permissions belong in controlled provisioning/migration pipelines.
 
-Ví dụ entity minh họa:
+Illustrative entity:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -710,95 +710,95 @@ public class Product {
     )
     private String title;
 
-    // Các field, constructor, getter và setter khác
+    // Other fields, constructors, getters, and setters
 }
 ```
 
-Ví dụ dùng `createIndex = false` vì index và Synonyms API đã được thiết lập trước bằng REST. Nếu ứng dụng tự tạo index trước khi managed synonym set tồn tại, có thể gặp lỗi index không hoạt động. Nên để quy trình deployment tạo set, analyzer và index đúng thứ tự; sau đó ứng dụng mới chạy.
+The example sets `createIndex = false` because the index and Synonyms API set were provisioned ahead of time via REST. If the app auto-creates the index before the managed synonym set exists, index initialization can fail. Provision sets, analyzers, and indexes in order before starting the application.
 
-Trong các hệ thống có alias đọc/ghi, app nên cấu hình tên logic của index riêng; việc update synonym set vẫn diễn ra ở Elasticsearch và các analyzer của những index tham chiếu set có thể được nạp lại mà không cần triển khai lại bản Java.
+In systems using read/write aliases, configure logical alias names in the app; updating synonym sets happens in Elasticsearch, and referencing indexes reload without redeploying Java services.
 
-## 14. Lỗi thường gặp và cách kiểm tra
+## 14. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| `_analyze` chỉ có token gốc | Dùng nhầm index analyzer, filter không gắn vào search analyzer hoặc tên set sai | Chỉ định analyzer search trong `_analyze`, xem settings và mapping. |
-| `match` không nhận synonym | Field dùng analyzer khác hoặc query chạy trên `keyword` | Xem `search_analyzer`, field được query và pipeline thực tế. |
-| `term` không mở rộng | `term` không phân tích query như `match` | Dùng full-text query phù hợp hoặc chuẩn hóa từ khóa trước khi exact filter. |
-| Cụm nhiều từ khớp sai thứ tự | Dùng `synonym` hoặc pipeline làm mất quan hệ graph | Ưu tiên `synonym_graph` ở search time và thử `match_phrase`. |
-| Index tạo lỗi khi tham chiếu set | Synonym set chưa tồn tại | Tạo set trước; làm theo quy trình phục hồi index nếu tạo dở. |
-| Reload không thấy thay đổi file | Node thiếu file mới, filter chưa `updateable`, dùng index analyzer hoặc API reload lỗi | Phân phối file đến mọi data node, xem `reload_details`. |
-| Update set thành công nhưng thiếu rule cũ | Thay thế cả set khi chỉ gửi rule mới | Khôi phục bộ rule đầy đủ hoặc cập nhật theo rule ID. |
-| Rule bị bỏ qua âm thầm | `lenient:true` hoặc rule/token filters không tương thích | Kiểm tra parse/log, thử `lenient:false` trong CI/staging. |
-| Stop words làm mất một phần cụm | `stop` filter đặt trước/sau synonym không phù hợp | Kiểm tra token thực tế và thiết kế lại thứ tự. |
-| Search nhiều hit nhưng relevance giảm | Expansion quá rộng, từ không thật đồng nghĩa | Thu hẹp rule, dùng hướng một chiều, đo precision@k. |
-| Đổi rule index-time nhưng document cũ không đổi | Token đã được lưu trong Lucene | Reindex/lập chỉ mục lại nếu thực sự cần đổi index-time. |
+| `_analyze` returns only original token | Used index analyzer by mistake, filter missing from search analyzer, or wrong set name | Pass search analyzer to `_analyze`; check settings and mapping. |
+| `match` ignores synonyms | Field uses another analyzer or query hits a `keyword` field | Check `search_analyzer`, target field, and active pipeline. |
+| `term` does not expand | `term` does not analyze queries like `match` | Use a full-text query or normalize values before exact filtering. |
+| Multi-word phrase matches out of order | Used `synonym` or pipeline broke graph structure | Prefer `synonym_graph` at search time; test `_analyze` and `match_phrase`. |
+| Index creation fails referencing set | Synonym set does not exist yet | Create set first; follow index recovery steps if left half-created. |
+| Reload does not pick up file changes | Node lacks new file, filter lacks `updateable`, placed in index analyzer, or reload API failed | Distribute file to all data nodes; check `reload_details`. |
+| Set update succeeded, yet old rules disappeared | Replaced entire set while sending only new rules | Restore full rule set or update individual rules by ID. |
+| Rules silently skipped | `lenient:true` or incompatible rules/token filters | Check logs/parsing; test with `lenient:false` in CI/staging. |
+| Stop words drop part of a phrase | `stop` placed awkwardly before/after synonym filter | Inspect live tokens and redesign filter ordering. |
+| Search gets more hits, yet relevance drops | Over-broad expansion linking non-equivalent terms | Narrow rules, use directional `=>`, measure precision@k. |
+| Index-time rules changed, yet old docs unchanged | Tokens were already stored in Lucene | Reindex / re-ingest if index-time changes are truly needed. |
 
-### Quy trình chẩn đoán có thể lặp lại
+### Repeatable Diagnostic Workflow
 
-1. **Kiểm tra settings/mappings**: analyzer nào được dùng lúc index, analyzer nào lúc search?
-2. **Kiểm tra rule đã tải**: `GET /_synonyms/<set>` hoặc file deployment đúng phiên bản chưa?
-3. **Phân tích từng bước**: `_analyze` với query gốc, query thay thế và cụm nhiều từ.
-4. **Thử đúng Query DSL**: `match`, `match_phrase`, field `text` và `keyword` cho kết quả khác nhau ra sao?
-5. **Kiểm tra dữ liệu/refresh**: document đã index thành công và search thấy được chưa?
-6. **Đo relevance/latency**: không chỉ xem có hit mà còn xem thứ hạng và số false positives.
-7. **Xác minh rollout**: managed set có tự reload thành công hoặc file-based reload đã hoàn tất trên node chưa?
+1. **Check settings/mappings**: which analyzer is used at index time, and which at search time?
+2. **Check loaded rules**: is `GET /_synonyms/<set>` or the deployed file on the right version?
+3. **Analyze step by step**: run `_analyze` on the original query, replacement terms, and multi-word phrases.
+4. **Test the exact Query DSL**: how do `match`, `match_phrase`, `text` fields, and `keyword` fields behave differently?
+5. **Check data/refresh**: were documents indexed successfully and made searchable?
+6. **Measure relevance/latency**: look beyond hit existence to rankings and false positives.
+7. **Verify rollout**: did the managed set auto-reload cleanly, or did file-based reload complete across all nodes?
 
-## 15. Tình huống thiết kế
+## 15. Design Scenario
 
-Một dịch vụ tìm kiếm có 2 triệu sản phẩm trong ba danh mục: máy tính, âm thanh và điện thoại. Đội chăm sóc khách hàng thường nhận khiếu nại về các truy vấn:
+A search service holds 2 million products across three categories: computers, audio, and phones. Customer support frequently receives complaints about these queries:
 
-- “laptop” không tìm thấy các tên “máy tính xách tay”;
-- “tai nghe bt” không tìm thấy “tai nghe Bluetooth”;
-- “notebook” lại trả các loại sổ tay khi mục tiêu là máy tính;
-- sau khi thêm đồng nghĩa cho “phone”, nhiều phụ kiện và sản phẩm không liên quan xuất hiện.
+- `"laptop"` fails to find titles with `"máy tính xách tay"`;
+- `"tai nghe bt"` fails to find `"tai nghe Bluetooth"`;
+- `"notebook"` returns paper notebooks when the target is computers;
+- after adding synonyms for `"phone"`, many unrelated accessories and products appear.
 
-Phương án thiết kế có thể là:
+A possible design approach is:
 
-1. **Tách scope rule theo catalog/domain:** “notebook” không nhất thiết đồng nghĩa laptop trong ngành văn phòng phẩm.
-2. **Dùng search-time `synonym_graph`:** giải quyết cụm nhiều từ và cập nhật mà không phải reindex toàn bộ 2 triệu document.
-3. **Dùng rule có hướng khi cần:** chuyển viết tắt rõ nghĩa sang dạng chuẩn, tránh mở rộng hai chiều những từ nhập nhằng.
-4. **Áp dụng query filter theo category khi nghiệp vụ biết phạm vi:** không dùng một synonym “phone” để sửa mọi vấn đề taxonomy.
-5. **Thử nghiệm relevance:** xây tập truy vấn/hit mẫu và theo dõi recall, precision, zero-result rate, p95 latency trước/sau rollout.
-6. **Quản lý phiên bản và rollback:** cập nhật từng rule bằng ID trong managed set, có người duyệt và bảng kiểm trường hợp không nên khớp.
+1. **Scope rules by catalog/domain:** `"notebook"` does not necessarily mean laptop in stationery/office supplies.
+2. **Use search-time `synonym_graph`:** handles multi-word phrases and allows updates without reindexing all 2 million documents.
+3. **Use directional rules where appropriate:** map unambiguous abbreviations to canonical forms, avoiding bidirectional expansion of ambiguous words.
+4. **Apply category filters when business context knows the scope:** do not use a single `"phone"` synonym to fix taxonomy problems.
+5. **Test relevance:** build a sample query/hit set and monitor recall, precision, zero-result rate, and p95 latency before and after rollout.
+6. **Version and rollback:** update individual rules by ID inside a managed set, with peer review and a negative-case checklist.
 
-Đây là ví dụ cho thấy **chất lượng synonym phụ thuộc hiểu đúng ý nghĩa nghiệp vụ**, ngoài việc cấu hình token filter chính xác.
+This example shows that **synonym quality depends on understanding business semantics**, beyond configuring the token filter syntax correctly.
 
-## 16. Câu hỏi tự kiểm tra và bài tập
+## 16. Self-Check Questions and Exercises
 
-### Câu hỏi kiến thức
+### Knowledge Questions
 
-1. `synonym` và `synonym_graph` khác nhau ở điểm nào khi gặp cụm nhiều token?
-2. Vì sao `synonym_graph` thường đặt trong `search_analyzer` và nên tách khỏi analyzer lúc index?
-3. Quy tắc `laptop, may tinh xach tay` khác gì `laptop => may tinh xach tay`?
-4. Trong `_search`, vì sao `match` trên `title` có thể dùng synonym nhưng `term` trên `title.raw` không?
-5. Vì sao chỉ đổi synonym rule ở index time không làm document đã index có thêm token mới?
-6. Vì sao `stop` hoặc `ngram` đặt sai vị trí so với synonym filter có thể gây lỗi?
-7. Lợi ích của managed synonym set so với file là gì? File-based cần làm gì để reload đồng bộ?
-8. Một rule làm tăng 30% số hit nhưng precision@10 giảm. Bạn sẽ đánh giá và chỉnh rule thế nào?
-9. Tại sao phải tạo synonym set trước khi tạo index dùng `synonyms_set`?
-10. Cập nhật toàn set khác cập nhật một rule theo ID về nguy cơ mất quy tắc như thế nào?
+1. How do `synonym` and `synonym_graph` differ when encountering multi-token phrases?
+2. Why is `synonym_graph` typically placed in `search_analyzer` and kept separate from the index-time analyzer?
+3. How does `laptop, may tinh xach tay` differ from `laptop => may tinh xach tay`?
+4. In `_search`, why can `match` on `title` use synonyms while `term` on `title.raw` does not?
+5. Why does changing only an index-time synonym rule not give already-indexed documents the new tokens?
+6. Why can misplacing `stop` or `ngram` relative to a synonym filter cause errors?
+7. What are the benefits of a managed synonym set compared to a file? What must be done for file-based rules to reload consistently?
+8. A rule increases hit counts by 30% while precision@10 drops. How would you evaluate and adjust the rule?
+9. Why must you create the synonym set before creating an index that references `synonyms_set`?
+10. How does replacing an entire set differ from updating a single rule by ID in terms of the risk of losing rules?
 
-### Bài tập thực hành
+### Hands-On Exercises
 
-**Bài 1 — Phân tích token:** chạy `_analyze` cho `laptop`, `máy tính xách tay` và `tai nghe bt` với index/search analyzers trong lab. Ghi lại token, vị trí và kết luận về đường đi synonym.
+**Exercise 1 — Token analysis:** Run `_analyze` for `laptop`, `máy tính xách tay`, and `tai nghe bt` with the lab's index and search analyzers. Record tokens, positions, and conclusions about synonym paths.
 
-**Bài 2 — Kiểm tra phrase:** chạy `match_phrase` với các cách diễn đạt tương đương; thử đổi một rule sang dạng có hướng, dự đoán chiều khớp trước khi chạy.
+**Exercise 2 — Phrase testing:** Run `match_phrase` with equivalent expressions; try switching one rule to directional form and predict match direction before running.
 
-**Bài 3 — Cập nhật có kiểm soát:** thêm rule ID riêng cho một viết tắt mới bằng Synonyms API, xác minh analyzer đã reload, chạy một query positive case và một negative case.
+**Exercise 3 — Controlled update:** Add a rule with its own ID for a new abbreviation via the Synonyms API, verify the analyzer reloaded, and run one positive-case query and one negative-case query.
 
-**Bài 4 — So sánh hiệu năng:** trên dataset đại diện, so p95 latency của search analyzer không có synonym với analyzer có synonym; theo dõi số hit, relevancy và mức tăng CPU/query complexity.
+**Exercise 4 — Performance comparison:** On a representative dataset, compare p95 latency of a search analyzer without synonyms vs. one with synonyms; monitor hit counts, relevance, and CPU/query complexity increases.
 
-**Bài 5 — Vận hành:** mô tả cách rollback khi có rule sai dẫn tới nhiều false positives; phân biệt hướng rollback managed set và file-based.
+**Exercise 5 — Operations:** Describe how to roll back when a bad rule causes many false positives; contrast rollback steps for managed sets vs. file-based rules.
 
-## 17. Tài liệu tham khảo chính thức
+## 17. Official References
 
-- [Synonym token filter](https://www.elastic.co/docs/reference/text-analysis/analysis-synonym-tokenfilter) — cú pháp rule, `synonym` và các tham số.
-- [Synonym graph token filter](https://www.elastic.co/docs/reference/text-analysis/analysis-synonym-graph-tokenfilter) — token graph, multi-word synonyms và giới hạn search-time.
-- [Create or update a synonym set](https://www.elastic.co/docs/api/elasticsearch/operation/operation-synonyms-put-synonym) — quản lý tập rule qua API.
-- [Create or update a synonym rule](https://www.elastic.co/docs/api/elasticsearch/operation/operation-synonyms-put-synonym-rule) — cập nhật một rule theo ID.
-- [Reload search analyzers](https://www.elastic.co/docs/api/elasticsearch/operation/operation-indices-reload-search-analyzers) — nạp lại từ điển file khi filter hỗ trợ reload.
-- [Analyze API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-indices-analyze) — quan sát token và pipeline.
-- [Match query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-match-query) — cách full-text query dùng analyzer.
+- [Synonym token filter](https://www.elastic.co/docs/reference/text-analysis/analysis-synonym-tokenfilter) — rule syntax, `synonym`, and parameters.
+- [Synonym graph token filter](https://www.elastic.co/docs/reference/text-analysis/analysis-synonym-graph-tokenfilter) — token graphs, multi-word synonyms, and search-time constraints.
+- [Create or update a synonym set](https://www.elastic.co/docs/api/elasticsearch/operation/operation-synonyms-put-synonym) — managing rule sets via API.
+- [Create or update a synonym rule](https://www.elastic.co/docs/api/elasticsearch/operation/operation-synonyms-put-synonym-rule) — updating a single rule by ID.
+- [Reload search analyzers](https://www.elastic.co/docs/api/elasticsearch/operation/operation-indices-reload-search-analyzers) — reloading file-based dictionaries when filters support reload.
+- [Analyze API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-indices-analyze) — inspecting tokens and pipelines.
+- [Match query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-match-query) — how full-text queries invoke analyzers.
 
-**Ghi nhớ:** `synonym` và `synonym_graph` đều mở rộng các cách diễn đạt, nhưng **`synonym_graph` phù hợp hơn cho cụm nhiều từ và được thiết kế cho search analyzer**. Với từ điển nghiệp vụ thay đổi thường xuyên, hãy tách index analyzer và search analyzer, sử dụng managed synonym set hoặc file có quy trình reload, kiểm tra thứ tự token filters, đánh giá cả recall lẫn precision và lưu phiên bản có thể rollback. Bộ từ đồng nghĩa tốt giúp Elasticsearch tìm đúng document mà người dùng muốn, đồng thời vẫn kiểm soát được relevance, hiệu năng và rủi ro vận hành.
+**Key takeaway:** Both `synonym` and `synonym_graph` expand phrasings, but **`synonym_graph` handles multi-word phrases better and is designed for the search analyzer**. For business dictionaries that change regularly, separate the index analyzer from the search analyzer, use managed synonym sets or files with a proper reload workflow, verify token filter ordering, evaluate both recall and precision, and maintain versioned rules with rollback support. A well-crafted synonym set helps Elasticsearch surface the exact documents users expect while keeping relevance, performance, and operational risk under control.

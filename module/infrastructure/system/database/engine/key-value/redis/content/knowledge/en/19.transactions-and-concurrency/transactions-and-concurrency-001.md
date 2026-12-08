@@ -1,49 +1,49 @@
-# MULTI, EXEC và hàng đợi lệnh giao dịch trong Redis
+# MULTI, EXEC, and the Transaction Command Queue in Redis
 
-Redis xử lý nhiều thao tác dữ liệu rất nhanh, nhưng ứng dụng thường phải thực hiện **một nhóm lệnh có liên hệ về mặt nghiệp vụ**: tăng bộ đếm rồi ghi lịch sử, thêm sự kiện mới rồi cắt List về độ dài cố định, hoặc cập nhật nhiều field và công bố trạng thái nhất quán. Nếu gửi từng lệnh độc lập, client khác có thể nhìn thấy **trạng thái trung gian** hoặc lệnh thứ hai không được gửi khi client gặp lỗi.
+Redis processes many data operations very quickly, but applications often need to perform **a group of business-related commands**: incrementing a counter and then writing history, adding a new event and then trimming a List to a fixed length, or updating multiple fields and publishing a consistent state. If commands are sent independently, another client may observe an **intermediate state**, or the second command might not be sent if the client fails.
 
-Redis cung cấp cặp lệnh **`MULTI`** và **`EXEC`** để gom một chuỗi lệnh thành **giao dịch Redis**:
+Redis provides the **`MULTI`** and **`EXEC`** command pair to group a sequence of commands into a **Redis transaction**:
 
-- `MULTI` bắt đầu chế độ giao dịch trên **kết nối hiện tại**.
-- Các lệnh gửi tiếp theo được đưa vào **hàng đợi của giao dịch**, thường nhận phản hồi `QUEUED` thay vì kết quả thực thi.
-- `EXEC` yêu cầu Redis **thực thi lần lượt các lệnh đã xếp hàng**, không để lệnh từ client khác xen vào giữa giai đoạn thực thi đó.
-- `DISCARD` bỏ hàng đợi, thoát chế độ giao dịch mà không chạy những lệnh đang chờ.
+- `MULTI` starts transaction mode on the **current connection**.
+- Subsequent commands sent are placed into the **transaction queue**, typically receiving a `QUEUED` reply instead of an execution result.
+- `EXEC` instructs Redis to **execute the queued commands sequentially**, without allowing commands from other clients to interleave during that execution phase.
+- `DISCARD` clears the queue and exits transaction mode without running the pending commands.
 
-Điểm quan trọng nhất: **giao dịch Redis có tính nguyên tử về lịch thực thi của nhóm lệnh, nhưng không có rollback kiểu SQL khi một lệnh phát sinh lỗi lúc chạy**. Hiểu nhầm điều này dễ dẫn tới mất cập nhật, ghi dữ liệu nửa chừng về mặt nghiệp vụ hoặc xử lý retry không an toàn.
+The most important point: **a Redis transaction provides atomicity with respect to the execution schedule of the command group, but it has no SQL-style rollback when a command raises an error at runtime**. Misunderstanding this easily leads to lost updates, half-written business data, or unsafe retry handling.
 
-Bài thuộc chương **Giao dịch và đồng thời** của mô-đun Redis, liên hệ trực tiếp với String, Hash, Set, Sorted Set, Streams, TTL, cache, thiết kế khóa, replication, clustering, Java client và chẩn đoán hiệu năng. Nội dung tập trung vào **MULTI, EXEC và hàng đợi lệnh giao dịch**; `WATCH`, pipeline và Lua được giới thiệu trong vai trò làm rõ giới hạn và cách ứng dụng chúng an toàn.
+This lesson belongs to the **Transactions and Concurrency** chapter of the Redis module, connecting directly to String, Hash, Set, Sorted Set, Streams, TTL, caching, key design, replication, clustering, Java clients, and performance diagnostics. The content focuses on **MULTI, EXEC, and the transaction command queue**; `WATCH`, pipelining, and Lua are introduced to clarify their limits and how to apply them safely.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Mô tả vòng đời một giao dịch Redis từ `MULTI`, nhận `QUEUED`, đến `EXEC` hoặc `DISCARD`.
-2. Giải thích sự khác nhau giữa **xếp hàng lệnh**, **thực thi lệnh** và **quan sát kết quả**.
-3. Đọc đúng cấu trúc kết quả của `EXEC` và ánh xạ từng phần tử phản hồi với từng lệnh đã xếp hàng.
-4. Phân biệt **lỗi lúc đưa lệnh vào hàng đợi** với **lỗi trong quá trình EXEC** và hệ quả của từng loại.
-5. Nêu chính xác bảo đảm: các lệnh được chạy liền mạch, không có lệnh client khác xen vào, nhưng **không tự khôi phục mọi thay đổi đã chạy**.
-6. Dùng `DISCARD` để hủy giao dịch chưa thực thi và hiểu trạng thái gắn với **một kết nối client**.
-7. Nhận biết khi nào cần `WATCH` để thực hiện kiểm tra–cập nhật theo kiểu optimistic locking thay vì chỉ dùng `MULTI/EXEC`.
-8. Phân biệt transaction, pipeline và Lua; chọn giải pháp phù hợp cho update dữ liệu trong ứng dụng Java.
-9. Nhận diện những ràng buộc Redis Cluster, TTL, persistence, replication, timeout và idempotency.
-10. Tự làm lab trên Redis CLI và diễn giải các tình huống nhiều client ghi đồng thời.
+1. Describe the lifecycle of a Redis transaction from `MULTI`, receiving `QUEUED`, to `EXEC` or `DISCARD`.
+2. Explain the difference between **queuing commands**, **executing commands**, and **observing results**.
+3. Correctly read the result structure of `EXEC` and map each reply element to each queued command.
+4. Distinguish **errors when queuing a command** from **errors during EXEC**, and the consequences of each.
+5. State the exact guarantee: commands run sequentially without commands from other clients interleaving, but **it does not automatically undo all changes already executed**.
+6. Use `DISCARD` to cancel an unexecuted transaction and understand that the state is tied to **a single client connection**.
+7. Recognize when `WATCH` is needed to perform optimistic-locking check-and-update instead of using `MULTI/EXEC` alone.
+8. Distinguish transactions, pipelining, and Lua; choose the appropriate solution for data updates in a Java application.
+9. Identify constraints related to Redis Cluster, TTL, persistence, replication, timeouts, and idempotency.
+10. Perform hands-on labs on the Redis CLI and interpret concurrent multi-client write scenarios.
 
-## 2. Tại sao gom lệnh thành giao dịch?
+## 2. Why Group Commands into a Transaction?
 
-Xét một List lưu ba hoạt động gần nhất, phần tử mới ở bên trái:
+Consider a List storing the three most recent activities, with new elements added on the left:
 
 ```text
 LPUSH recent:activities:user:42 new-event
 LTRIM recent:activities:user:42 0 2
 ```
 
-Nếu hai lệnh được gửi độc lập:
+If the two commands are sent independently:
 
-1. `LPUSH` thêm một phần tử.
-2. Một client khác có thể chạy `LRANGE` **ngay sau LPUSH nhưng trước LTRIM** và thấy bốn phần tử.
-3. Nếu writer mất kết nối hoặc ứng dụng crash trước `LTRIM`, danh sách có thể còn dài hơn giới hạn.
+1. `LPUSH` adds one element.
+2. Another client might run `LRANGE` **right after LPUSH but before LTRIM** and see four elements.
+3. If the writer loses its connection or the application crashes before `LTRIM`, the list may remain longer than the limit.
 
-Nếu đặt trong transaction:
+If placed inside a transaction:
 
 ```text
 MULTI
@@ -52,33 +52,33 @@ LTRIM recent:activities:user:42 0 2
 EXEC
 ```
 
-Redis sẽ thực thi hai thao tác cập nhật **liên tiếp** khi nhận `EXEC`; client khác không thể đọc xen giữa `LPUSH` và `LTRIM` trong cùng một lần thực thi transaction.
+Redis executes the two update operations **consecutively** upon receiving `EXEC`; another client cannot read in between `LPUSH` and `LTRIM` within the same transaction execution.
 
-Đây là giá trị chính của transaction: **nhóm các lệnh theo một ranh giới thực thi có tính cô lập**.
+This is the main value of a transaction: **grouping commands into an execution boundary with isolation**.
 
-### 2.1. Những điều transaction không tự làm
+### 2.1. What a Transaction Does Not Do Automatically
 
-- Không thực thi lệnh ngay khi nhận `QUEUED`.
-- Không cung cấp khả năng dùng kết quả một lệnh đang chờ để quyết định câu lệnh kế tiếp **trong cùng giao dịch** ở phía client.
-- Không tự rollback mọi lệnh đã thành công nếu một lệnh chạy sau đó gặp lỗi.
-- Không ngăn các client khác sửa dữ liệu trong khoảng **sau `MULTI` nhưng trước `EXEC`**, vì các lệnh của transaction chưa chạy.
-- Không tự làm nhiều bước ở Redis và database ngoài Redis thành một giao dịch phân tán.
-- Không bảo đảm retry sau mất phản hồi sẽ an toàn với những lệnh không idempotent.
+- It does not execute commands immediately upon receiving `QUEUED`.
+- It does not provide the ability to use the result of a pending command to decide the next command **within the same transaction** on the client side.
+- It does not automatically roll back all previously succeeded commands if a later command fails at runtime.
+- It does not prevent other clients from modifying data in the interval **after `MULTI` but before `EXEC`**, because the transaction's commands have not run yet.
+- It does not automatically turn multiple steps across Redis and an external database into a distributed transaction.
+- It does not guarantee that retrying after a lost response is safe for non-idempotent commands.
 
-Vì vậy, transaction không thay thế thiết kế nghiệp vụ, kiểm soát concurrency và quan sát lỗi.
+Therefore, transactions do not replace business-logic design, concurrency control, and error observation.
 
-## 3. Cú pháp `MULTI`, `EXEC`, `DISCARD`
+## 3. Syntax of `MULTI`, `EXEC`, `DISCARD`
 
-| Lệnh | Cú pháp | Vai trò | Phản hồi thường gặp |
+| Command | Syntax | Role | Typical Reply |
 | --- | --- | --- | --- |
-| `MULTI` | `MULTI` | Bắt đầu transaction trên connection | `OK` |
-| Một lệnh hợp lệ trong transaction | Ví dụ `INCR key` | Đưa lệnh vào hàng đợi, chưa chạy | `QUEUED` |
-| `EXEC` | `EXEC` | Thực thi các lệnh đã xếp hàng | Mảng kết quả theo thứ tự lệnh |
-| `DISCARD` | `DISCARD` | Hủy transaction chưa chạy | `OK` |
-| `WATCH` | `WATCH key [key ...]` | Theo dõi key cho optimistic locking, **gọi trước MULTI** | `OK` |
-| `UNWATCH` | `UNWATCH` | Bỏ cơ chế theo dõi key | `OK` |
+| `MULTI` | `MULTI` | Starts a transaction on the connection | `OK` |
+| A valid command in a transaction | e.g., `INCR key` | Enqueues the command without running it yet | `QUEUED` |
+| `EXEC` | `EXEC` | Executes the queued commands | Array of results in command order |
+| `DISCARD` | `DISCARD` | Cancels an unexecuted transaction | `OK` |
+| `WATCH` | `WATCH key [key ...]` | Watches keys for optimistic locking, **called before MULTI** | `OK` |
+| `UNWATCH` | `UNWATCH` | Clears key watching | `OK` |
 
-Cách gửi trong một phiên `redis-cli` tương tác:
+How to send commands in an interactive `redis-cli` session:
 
 ```redis
 MULTI
@@ -87,46 +87,46 @@ GET demo:tx:counter
 EXEC
 ```
 
-**Mọi lệnh trên phải thuộc cùng một kết nối.** Gọi `redis-cli MULTI` trong tiến trình CLI thứ nhất, rồi `redis-cli INCR ...` ở tiến trình CLI thứ hai **không** làm lệnh thứ hai được đưa vào transaction thứ nhất.
+**All of the above commands must belong to the same connection.** Running `redis-cli MULTI` in a first CLI process and then `redis-cli INCR ...` in a second CLI process does **not** put the second command into the first transaction.
 
-### 3.1. Sơ đồ trạng thái
+### 3.1. State Diagram
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Normal: Kết nối sẵn sàng
+    [*] --> Normal: Connection ready
     Normal --> InMulti: MULTI -> OK
-    InMulti --> InMulti: Lệnh hợp lệ -> QUEUED
-    InMulti --> AbortedQueue: Lệnh lỗi lúc queue
+    InMulti --> InMulti: Valid command -> QUEUED
+    InMulti --> AbortedQueue: Queue-time error
     InMulti --> Normal: DISCARD -> OK
     InMulti --> Executing: EXEC
     AbortedQueue --> Normal: EXEC -> EXECABORT
     AbortedQueue --> Normal: DISCARD
-    Executing --> Normal: Trả mảng kết quả
+    Executing --> Normal: Return result array
     Normal --> [*]
 ```
 
-Sơ đồ là **mô hình học tập**; nó biểu diễn hành vi cốt lõi. Một connection bị đóng trước `EXEC` cũng làm hàng đợi transaction chưa chạy trên connection đó không còn khả dụng để thực thi.
+This diagram is a **learning model**; it represents the core behavior. Closing a connection before `EXEC` also makes the unexecuted transaction queue on that connection unavailable for execution.
 
-## 4. Lab 1: lần đầu quan sát `QUEUED` và `EXEC`
+## 4. Lab 1: Observing `QUEUED` and `EXEC` for the First Time
 
-Giả định có một Redis standalone dành riêng cho lab tại `127.0.0.1:6379`. Ví dụ chỉ thao tác key `demo:tx:*`.
+Assume there is a dedicated standalone Redis instance for the lab at `127.0.0.1:6379`. The examples only operate on `demo:tx:*` keys.
 
-### 4.1. Chuẩn bị key
+### 4.1. Preparing the Key
 
-Từ terminal thường:
+From a regular terminal:
 
 ```bash
 redis-cli SET demo:tx:counter 0
 redis-cli GET demo:tx:counter
 ```
 
-Kết quả `GET` là `"0"`. Sau đó mở **một phiên CLI tương tác**:
+The `GET` result is `"0"`. Then open **an interactive CLI session**:
 
 ```bash
 redis-cli
 ```
 
-Nhập tuần tự:
+Enter sequentially:
 
 ```redis
 MULTI
@@ -136,7 +136,7 @@ GET demo:tx:counter
 EXEC
 ```
 
-Phản hồi về mặt ngữ nghĩa:
+Semantic responses:
 
 ```text
 MULTI                       -> OK
@@ -150,21 +150,21 @@ EXEC ->
 3) "2"
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- Khi nhận `QUEUED`, Redis **chưa** tăng counter.
-- `EXEC` chạy lệnh thứ nhất: `INCR` biến 0 thành 1.
-- Lệnh thứ hai: `INCR` biến 1 thành 2.
-- Lệnh thứ ba: `GET` đọc trạng thái sau hai lượt tăng, là `"2"`.
-- Kết quả được trả về thành **mảng**, vị trí 1, 2, 3 tương ứng thứ tự ba lệnh đã đưa vào hàng đợi.
+- Upon receiving `QUEUED`, Redis has **not** incremented the counter yet.
+- `EXEC` runs the first command: `INCR` changes 0 to 1.
+- Second command: `INCR` changes 1 to 2.
+- Third command: `GET` reads the state after the two increments, which is `"2"`.
+- Results are returned as an **array**, with positions 1, 2, and 3 corresponding to the order of the three queued commands.
 
-Trong thực tế, output của RESP2/RESP3 hoặc thư viện Java có thể hiển thị khác, nhưng **thứ tự kết quả vẫn theo thứ tự lệnh đã chạy**.
+In practice, RESP2/RESP3 output or Java library output may display differently, but **the result order still follows the order in which commands ran**.
 
-### 4.2. Vì sao lệnh `GET` cũng bị xếp hàng?
+### 4.2. Why Is `GET` Also Queued?
 
-Giữa `MULTI` và `EXEC`, một lệnh `GET` bình thường không trả dữ liệu cho ứng dụng ngay. Nó nhận `QUEUED` và chỉ có kết quả thực sau khi `EXEC`.
+Between `MULTI` and `EXEC`, a normal `GET` command does not return data to the application immediately. It receives `QUEUED` and only has an actual result after `EXEC`.
 
-Do đó, mã dạng:
+Therefore, code like:
 
 ```text
 MULTI
@@ -173,24 +173,24 @@ if value > 0 then DECR inventory:42
 EXEC
 ```
 
-**không phải một chương trình tương tác hợp lệ như nhiều người hình dung**: giá trị trả về của `GET` chưa có lúc ứng dụng muốn quyết định nhánh `if`.
+**is not a valid interactive program as many people imagine**: the return value of `GET` is not available when the application wants to decide the `if` branch.
 
-Nếu logic phải đọc giá trị rồi **quyết định có ghi hay không**, hãy dùng `WATCH` trước transaction, hoặc dùng một script Lua/Redis Function ngắn để logic kiểm tra–cập nhật được thực thi phía Redis.
+If the logic must read a value and then **decide whether to write**, use `WATCH` before the transaction, or use a short Lua script / Redis Function so the check-and-update logic executes on the Redis side.
 
-### 4.3. Lệnh `EXEC` rỗng
+### 4.3. Empty `EXEC`
 
-Một phiên tương tác:
+An interactive session:
 
 ```redis
 MULTI
 EXEC
 ```
 
-Nếu không có lệnh nào được xếp hàng, `EXEC` trả một mảng rỗng, không làm thay đổi key. Đây là hành vi hợp lệ; đừng nhầm mảng rỗng với transaction bị hủy do `WATCH`. Trường hợp WATCH abort trả **null/nil**, khác mảng rỗng.
+If no commands were queued, `EXEC` returns an empty array and modifies no keys. This is valid behavior; do not confuse an empty array with a transaction aborted due to `WATCH`. A WATCH abort returns **null/nil**, which differs from an empty array.
 
-## 5. Hàng đợi lệnh giao dịch hoạt động thế nào?
+## 5. How Does the Transaction Command Queue Work?
 
-Khi client gọi `MULTI`, connection chuyển sang chế độ transaction. Lệnh hợp lệ gửi sau đó được **ghi nhận theo đúng thứ tự gửi**, thay vì được thực thi ngay.
+When a client calls `MULTI`, the connection switches to transaction mode. Valid commands sent afterward are **recorded in the exact order sent**, rather than executed immediately.
 
 ```mermaid
 sequenceDiagram
@@ -202,32 +202,32 @@ sequenceDiagram
     A->>R: SET demo:tx:state processing
     R-->>A: QUEUED
     B->>R: GET demo:tx:state
-    R-->>B: Giá trị trước transaction
+    R-->>B: Value before transaction
     A->>R: SET demo:tx:flag 1
     R-->>A: QUEUED
     A->>R: EXEC
-    Note over R: Thực thi SET state rồi SET flag liền nhau
+    Note over R: Execute SET state then SET flag consecutively
     R-->>A: [OK, OK]
     B->>R: GET demo:tx:state
     R-->>B: processing
 ```
 
-Sơ đồ cho thấy **giữa `MULTI` và `EXEC`**, Redis vẫn phục vụ lệnh từ những connection khác, và những lệnh đã được queue của client A **chưa tác động lên dữ liệu**.
+The diagram shows that **between `MULTI` and `EXEC`**, Redis continues serving commands from other connections, and Client A's queued commands **have not yet affected the data**.
 
-### 5.1. Hàng đợi gắn với connection, không gắn với key
+### 5.1. The Queue Is Tied to the Connection, Not to a Key
 
-Transaction state là trạng thái của **client connection**:
+Transaction state is the state of a **client connection**:
 
-- Connection A gọi `MULTI` sẽ queue các lệnh tiếp theo của **A**.
-- Connection B không tự tham gia transaction đó, dù cùng thao tác một key.
-- Nếu ứng dụng dùng **connection pool**, không được gửi `MULTI` trên connection X rồi `EXEC` trên connection Y.
-- Nếu nhiều request dùng chung một connection được để ở trạng thái transaction ngoài ý muốn, các lệnh của request khác có thể bị xếp hàng nhầm, gây lỗi rất khó tìm.
+- Connection A calling `MULTI` queues subsequent commands from **A**.
+- Connection B does not automatically join that transaction, even if operating on the same key.
+- If the application uses a **connection pool**, it must not send `MULTI` on connection X and `EXEC` on connection Y.
+- If multiple requests share a single connection that is accidentally left in transaction state, commands from other requests can be queued by mistake, causing very hard-to-trace bugs.
 
-Một số thư viện Java cung cấp API transaction có thể giữ connection hoặc tạo callback riêng. Hãy hiểu **phạm vi sở hữu kết nối** của API đó, không chỉ gọi ba phương thức rồi giả định chúng cùng phiên.
+Some Java libraries provide transaction APIs that pin a connection or create a dedicated callback. Understand the **connection ownership scope** of that API rather than just calling three methods and assuming they share a session.
 
-### 5.2. Redis thực hiện thứ tự nào?
+### 5.2. What Order Does Redis Execute In?
 
-Các lệnh **trong một EXEC** được thực thi theo thứ tự chúng đã xếp hàng. Redis không tự sắp lại để tối ưu nghiệp vụ:
+Commands **within an EXEC** are executed in the order they were queued. Redis does not reorder them for business optimization:
 
 ```text
 MULTI
@@ -237,19 +237,19 @@ GET demo:tx:a
 EXEC
 ```
 
-`GET` trong kết quả `EXEC` thấy `"2"`. Hai lệnh `SET` trước không bị gộp thành một command từ góc nhìn transaction; chúng được chạy theo thứ tự.
+`GET` in the `EXEC` result sees `"2"`. The two earlier `SET` commands are not collapsed into a single command from the transaction's perspective; they are executed in order.
 
-### 5.3. Trả kết quả sau khi chạy xong
+### 5.3. Returning Results After Execution Completes
 
-`EXEC` không trả ngay toàn bộ giá trị lúc bạn queue. Nếu một command trả mảng, số hoặc lỗi, phần tử kết quả trong mảng `EXEC` giữ đúng kiểu/ngữ nghĩa của command tương ứng.
+`EXEC` does not return all values immediately when you queue them. If a command returns an array, number, or error, the corresponding result element in the `EXEC` array preserves that command's type and semantics.
 
-Ứng dụng không nên chỉ kiểm tra rằng `EXEC` trả về “một mảng không rỗng” rồi kết luận **mọi lệnh đã thành công**: một phần tử của mảng có thể là **lỗi runtime**.
+Applications should not merely check that `EXEC` returned "a non-empty array" and conclude **every command succeeded**: an element of the array may be a **runtime error**.
 
-## 6. Bảo đảm nguyên tử của lịch thực thi
+## 6. Execution Schedule Atomicity Guarantee
 
-Trong giao dịch Redis, một khi `EXEC` bắt đầu chạy, **lệnh từ những client khác không được xen vào giữa các lệnh thuộc transaction đó** trên node thực thi. Đây là cơ sở để giữ các trạng thái liên quan nhất quán đối với những client khác.
+In a Redis transaction, once `EXEC` begins running, **commands from other clients do not interleave between the commands belonging to that transaction** on the executing node. This is the basis for keeping related states consistent with respect to other clients.
 
-Ví dụ một key có hai field Hash:
+For example, a key with two Hash fields:
 
 ```redis
 MULTI
@@ -258,40 +258,40 @@ HSET demo:tx:order:1001 updatedBy worker-a
 EXEC
 ```
 
-Một client khác đọc Hash giữa hai lệnh trên **không được thực thi xen vào giữa** transaction. Khi transaction hoàn tất, cả hai cập nhật thành công nếu chúng đều hợp lệ.
+Another client reading the Hash between those two commands **will not execute in the middle** of the transaction. Once the transaction finishes, both updates succeed if both are valid.
 
-**Nhưng** không có nghĩa việc đọc hai field bằng **hai request độc lập ở các thời điểm khác nhau** luôn tạo ra một snapshot nghiệp vụ thống nhất. Nếu consumer cần đọc một snapshot cùng thời điểm, dùng một lệnh như `HMGET`/`HGETALL` trong phạm vi phù hợp, hoặc thiết kế transaction đọc với cách diễn giải rõ.
+**However**, this does not mean reading two fields using **two independent requests at different times** always produces a consistent business snapshot. If a consumer needs to read a point-in-time snapshot, use a single command such as `HMGET`/`HGETALL` within an appropriate scope, or design a read transaction with clear interpretation.
 
-### 6.1. Các tính chất cần phân biệt
+### 6.1. Properties to Distinguish
 
-| Điều mong muốn | `MULTI/EXEC` cung cấp? | Ghi chú |
+| Desired Property | Provided by `MULTI/EXEC`? | Notes |
 | --- | --- | --- |
-| Chạy các lệnh đã queue theo thứ tự | **Có** | Lệnh chỉ chạy sau `EXEC` |
-| Client khác chen lệnh giữa các lệnh trong EXEC | **Không** | Đây là tính cô lập lúc thực thi |
-| Tự kiểm tra điều kiện theo giá trị GET đang queue | **Không** | Phải dùng WATCH / script cho read-modify-write |
-| Rollback mọi cập nhật đã thành công nếu lệnh sau lỗi | **Không** | Phân biệt lỗi queue-time và runtime |
-| Giao dịch xuyên Redis và database ngoài | **Không** | Cần thiết kế idempotency/outbox/saga theo nhu cầu |
-| Giao dịch nhiều key khác slot trong Cluster | **Không** | Thường phải cùng hash slot và node |
-| Bảo đảm không mất dữ liệu khi điện/máy chủ hỏng | **Không chỉ bằng MULTI/EXEC** | Phụ thuộc persistence/replication/backup |
-| Tự chống retry trùng tác động | **Không** | Cần idempotency ở tầng nghiệp vụ |
+| Run queued commands in order | **Yes** | Commands run only after `EXEC` |
+| Other clients interleaving commands during EXEC | **No** | This is execution-time isolation |
+| Conditionally check based on a queued GET value | **No** | Must use WATCH / script for read-modify-write |
+| Roll back all succeeded updates if a later command fails | **No** | Distinguish queue-time and runtime errors |
+| Transaction spanning Redis and an external database | **No** | Requires idempotency/outbox/saga design as needed |
+| Transaction across keys in different slots in Cluster | **No** | Generally must share hash slot and node |
+| Guarantee no data loss on power/server failure | **Not by MULTI/EXEC alone** | Depends on persistence/replication/backup |
+| Automatically prevent duplicate effects on retry | **No** | Requires application-level idempotency |
 
-### 6.2. Nguyên tử thực thi không đồng nghĩa rollback
+### 6.2. Execution Atomicity Does Not Mean Rollback
 
-Trong database quan hệ, người học thường chờ một transaction “hoặc tất cả thành công hoặc tất cả bị hoàn tác”. Redis **không hỗ trợ rollback lệnh đã thực thi bên trong `EXEC`** theo cách này.
+In relational databases, learners often expect a transaction to be "either all succeed or all are undone." Redis **does not support rolling back commands already executed inside `EXEC`** in this way.
 
-Đối với các lệnh hợp lệ và dữ liệu đúng kiểu, cách chạy liền mạch có thể đáp ứng nhu cầu ứng dụng. Nhưng khi xảy ra **lỗi runtime**, trạng thái sau `EXEC` có thể bao gồm **một số thay đổi đã thành công** và các lệnh bị lỗi.
+For valid commands and correctly typed data, consecutive execution can meet application needs. However, when a **runtime error** occurs, the post-`EXEC` state may contain **some succeeded changes** alongside failed commands.
 
-Đây là khác biệt phải nhớ trước khi dùng transaction cho chuyển tiền, trừ tồn kho hoặc những thao tác quan trọng.
+This is a distinction to remember before using transactions for money transfers, inventory deductions, or critical operations.
 
-## 7. Hai loại lỗi: lúc queue và lúc EXEC
+## 7. Two Types of Errors: Queue-Time and EXEC-Time
 
-Đây là phần thường gây nhầm lẫn nhất của `MULTI/EXEC`.
+This is the most frequently misunderstood part of `MULTI/EXEC`.
 
-### 7.1. Lỗi **lúc đưa lệnh vào hàng đợi**
+### 7.1. Errors **When Queuing a Command**
 
-Một số lỗi Redis có thể xác định **trước khi chạy lệnh**, chẳng hạn cú pháp sai, sai số lượng argument, tên command không tồn tại hoặc tình trạng Redis không thể queue command theo cơ chế bảo vệ tài nguyên.
+Some errors can be determined by Redis **before executing the command**, such as syntax errors, wrong number of arguments, non-existent command names, or conditions where Redis cannot queue the command due to resource protection mechanisms.
 
-Ví dụ trong phiên `redis-cli` tương tác:
+Example in an interactive `redis-cli` session:
 
 ```bash
 redis-cli UNLINK demo:tx:queue-error
@@ -305,7 +305,7 @@ SET demo:tx:queue-error
 EXEC
 ```
 
-Diễn giải kết quả:
+Result interpretation:
 
 ```text
 MULTI                            -> OK
@@ -314,23 +314,23 @@ SET demo:tx:queue-error          -> ERR wrong number of arguments ...
 EXEC                             -> EXECABORT Transaction discarded ...
 ```
 
-Redis đánh dấu transaction có lỗi khi queue. Khi `EXEC`, **toàn bộ transaction chưa được thực thi và bị hủy**. Lệnh `SET ... created` hợp lệ đã queue cũng **không chạy**.
+Redis flags the transaction as having a queue-time error. Upon `EXEC`, **the entire transaction is not executed and is discarded**. Even the valid queued command `SET ... created` **does not run**.
 
-Do đó:
+Therefore:
 
 ```bash
 redis-cli GET demo:tx:queue-error
 ```
 
-sẽ cho nil nếu key được chuẩn bị không tồn tại và không có client khác ghi.
+will return nil if the prepared key did not exist and no other client wrote to it.
 
-**Đừng hiểu `QUEUED` của các lệnh hợp lệ trước đó là đã ghi dữ liệu.**
+**Do not interpret `QUEUED` on earlier valid commands as data having been written.**
 
-### 7.2. Lỗi **khi EXEC đang thực thi**
+### 7.2. Errors **During EXEC Execution**
 
-Một lệnh có cú pháp hợp lệ nhưng khi chạy lại gặp dữ liệu **sai kiểu** hoặc giá trị không hợp lệ về mặt dữ liệu. Redis không nhất thiết biết trước kiểu key lúc queue, vì dữ liệu có thể thay đổi trước `EXEC`.
+A command may have valid syntax, yet when run encounter **wrong-type data** or a value invalid for the operation. Redis does not necessarily know the key type at queue time, because data can change before `EXEC`.
 
-Ví dụ:
+Example:
 
 ```bash
 redis-cli SET demo:tx:wrongtype "this-is-string"
@@ -338,7 +338,7 @@ redis-cli UNLINK demo:tx:marker
 redis-cli
 ```
 
-Trong CLI tương tác:
+In the interactive CLI:
 
 ```redis
 MULTI
@@ -347,7 +347,7 @@ SET demo:tx:marker done
 EXEC
 ```
 
-Phản hồi khái niệm:
+Conceptual response:
 
 ```text
 LPUSH ...  -> QUEUED
@@ -358,39 +358,39 @@ EXEC ->
 2) OK
 ```
 
-`LPUSH` lỗi vì `demo:tx:wrongtype` đang là **String** chứ không phải List. Nhưng lệnh `SET demo:tx:marker done` **vẫn chạy thành công**. Sau đó:
+`LPUSH` fails because `demo:tx:wrongtype` is currently a **String**, not a List. However, `SET demo:tx:marker done` **still runs and succeeds**. Afterward:
 
 ```bash
 redis-cli GET demo:tx:marker
 redis-cli TYPE demo:tx:wrongtype
 ```
 
-Kỳ vọng marker là `"done"` và key đầu vẫn có kiểu `string`.
+Expect `marker` to be `"done"` and the first key to remain type `string`.
 
-**Đây không phải lỗi của Redis.** Nó là chủ đích: Redis không rollback những command khác vì một command bị lỗi runtime.
+**This is not a Redis bug.** It is intentional: Redis does not roll back other commands because one command failed at runtime.
 
-### 7.3. Bảng phân biệt ba kết quả của `EXEC`
+### 7.3. Table Distinguishing `EXEC` Outcomes
 
-| Tình huống | Trạng thái sau `EXEC` | Kết quả |
+| Scenario | State After `EXEC` | Result |
 | --- | --- | --- |
-| Tất cả lệnh đã queue hợp lệ, lúc chạy không lỗi | Chạy đủ mọi lệnh theo thứ tự | Mảng kết quả thành công |
-| Một lệnh **lỗi lúc queue** | Transaction bị loại bỏ, không chạy lệnh nào | `EXECABORT` |
-| Một lệnh **lỗi runtime** bên trong `EXEC` | Một số lệnh thành công vẫn giữ thay đổi | Mảng có phần tử lỗi và phần tử thành công |
-| `WATCH` phát hiện key bị thay đổi trước `EXEC` | Không thực thi nhóm lệnh đã queue | Null/nil thay vì mảng kết quả |
-| Client đã `DISCARD` trước `EXEC` | Không còn transaction để chạy | `DISCARD` trả OK; `EXEC` ngoài transaction sẽ lỗi |
+| All queued commands valid, no runtime errors | All commands executed in order | Array of success results |
+| One command **fails at queue time** | Transaction discarded, no commands run | `EXECABORT` |
+| One command **fails at runtime** inside `EXEC` | Some succeeded commands retain their changes | Array containing error element(s) and success element(s) |
+| `WATCH` detects a key modified before `EXEC` | Queued commands are not executed | Null/nil instead of a result array |
+| Client called `DISCARD` before `EXEC` | No transaction left to run | `DISCARD` returns OK; `EXEC` outside transaction errors |
 
-Một ứng dụng Java phải phân biệt **lỗi của cả lần EXEC** với **lỗi nằm trong từng phần tử kết quả**. Không coi transaction là thành công chỉ vì kết nối không bị đóng.
+A Java application must distinguish **an error of the entire EXEC call** from **an error inside individual result elements**. Do not treat a transaction as successful simply because the connection was not closed.
 
-## 8. `DISCARD`: hủy hàng đợi trước khi chạy
+## 8. `DISCARD`: Canceling the Queue Before Execution
 
-`DISCARD` dùng khi một transaction chưa `EXEC` phải bị bỏ:
+`DISCARD` is used when a transaction that has not yet called `EXEC` must be abandoned:
 
 ```bash
 redis-cli SET demo:tx:discard original
 redis-cli
 ```
 
-Trong phiên tương tác:
+In an interactive session:
 
 ```redis
 MULTI
@@ -400,28 +400,28 @@ DISCARD
 GET demo:tx:discard
 ```
 
-Kỳ vọng:
+Expected behavior:
 
-- Hai lệnh `SET` và `INCR` trong transaction trả `QUEUED`.
-- `DISCARD` trả `OK`.
-- `GET demo:tx:discard` chạy **bình thường ngoài transaction** và vẫn đọc `"original"`.
-- Bộ đếm không bị tăng bởi lệnh `INCR` đã bị loại bỏ.
+- The two commands `SET` and `INCR` in the transaction return `QUEUED`.
+- `DISCARD` returns `OK`.
+- `GET demo:tx:discard` runs **normally outside the transaction** and still reads `"original"`.
+- The counter is not incremented by the discarded `INCR`.
 
-Nếu bạn gọi `EXEC` ngay sau `DISCARD`, Redis trả lỗi kiểu **EXEC without MULTI**, vì connection đã thoát chế độ transaction.
+If you call `EXEC` immediately after `DISCARD`, Redis returns an error like **EXEC without MULTI**, because the connection has already exited transaction mode.
 
-### 8.1. DISCARD không phải rollback sau khi EXEC
+### 8.1. DISCARD Is Not Rollback After EXEC
 
-`DISCARD` chỉ hủy **hàng đợi chưa thực thi**. Nó không thể hoàn tác những thay đổi của transaction đã hoàn tất.
+`DISCARD` only cancels **an unexecuted queue**. It cannot undo changes from a transaction that has already completed.
 
-Nếu công việc đã chạy một phần ở mức nghiệp vụ, cần một cơ chế **compensating action**, kiểm tra kết quả hoặc phục hồi từ nguồn dữ liệu khác. Không tìm cách gọi `DISCARD` như một lệnh `ROLLBACK` của SQL sau `EXEC`.
+If work has already partially run at the business level, you need a **compensating action**, result inspection, or recovery from another data source. Do not try to call `DISCARD` as a SQL `ROLLBACK` after `EXEC`.
 
-### 8.2. Hủy giữa lúc gặp lỗi ở ứng dụng
+### 8.2. Canceling on Application Errors
 
-Nếu service xây một transaction rồi phát hiện lỗi **trước EXEC**, nên gọi `DISCARD` hoặc đóng đúng connection để không để transaction state tồn tại cho request sau. Tuy nhiên phải phân biệt giữa “biết chắc chưa EXEC” và “đã gửi EXEC nhưng mất phản hồi”; trường hợp thứ hai có kết quả **không xác định** ở phía client và không thể giải quyết bằng DISCARD.
+If a service builds a transaction and detects an error **before EXEC**, it should call `DISCARD` or close the connection properly so transaction state does not linger for a subsequent request. However, distinguish between "definitely has not called EXEC" and "sent EXEC but lost the response"; the latter has an **indeterminate** outcome on the client side and cannot be resolved with DISCARD.
 
-## 9. Đồng thời: vì sao MULTI/EXEC chưa giải bài toán đọc–sửa–ghi?
+## 9. Concurrency: Why `MULTI/EXEC` Alone Does Not Solve Read-Modify-Write
 
-Giả sử hai service cùng muốn đặt một đơn hàng bằng cách giảm tồn kho nếu còn hàng:
+Suppose two services both want to place an order by decrementing inventory if stock remains:
 
 ```text
 stock:item:42 = 1
@@ -438,13 +438,13 @@ Client B: MULTI
           EXEC           -> -1
 ```
 
-**Cả hai transaction đều được thực thi nguyên tử**, nhưng logic nghiệp vụ “không bán vượt tồn kho” bị vi phạm. Lý do: điều kiện `stock > 0` được kiểm tra **ở ngoài** giao dịch, tại những thời điểm khác nhau.
+**Both transactions executed atomically**, yet the business rule "do not oversell inventory" was violated. The reason: the condition `stock > 0` was checked **outside** the transactions at different points in time.
 
-**Kết luận:** `MULTI/EXEC` đảm bảo không có xen lệnh **trong khi EXEC chạy**, nhưng **không tự kiểm tra một giá trị được đọc trước transaction có còn đúng vào lúc EXEC hay không**.
+**Conclusion:** `MULTI/EXEC` guarantees no command interleaving **while EXEC runs**, but **it does not automatically verify whether a value read before the transaction is still valid at EXEC time**.
 
-### 9.1. Khi chỉ cần tăng counter, ưu tiên lệnh nguyên tử đơn
+### 9.1. When Only Incrementing a Counter, Prefer Single Atomic Commands
 
-Với một counter không cần điều kiện phức tạp, dùng:
+For a counter without complex conditions, use:
 
 ```bash
 redis-cli INCR demo:tx:counter
@@ -452,36 +452,36 @@ redis-cli DECR demo:tx:counter
 redis-cli HINCRBY demo:tx:metrics hits 1
 ```
 
-Mỗi lệnh cập nhật một giá trị của Redis theo cơ chế nguyên tử ở cấp lệnh, tránh mất cập nhật do `GET → tính ở Java → SET`.
+Each command updates a Redis value atomically at the command level, avoiding lost updates from `GET → compute in Java → SET`.
 
-**Không bọc mọi `INCR` đơn lẻ trong MULTI/EXEC nếu không có lệnh phụ thuộc**. Transaction không khiến một lệnh tăng đơn trở nên “nguyên tử hơn”.
+**Do not wrap every single `INCR` in MULTI/EXEC if there are no dependent commands.** A transaction does not make a single increment command "more atomic."
 
-## 10. `WATCH`: optimistic locking trước MULTI
+## 10. `WATCH`: Optimistic Locking Before MULTI
 
-`WATCH` giúp ứng dụng theo dõi một hoặc nhiều key. Nếu các key đang WATCH bị thay đổi bởi client khác (hoặc sự kiện thay đổi được Redis tính là modification) **trước khi EXEC**, Redis có thể từ chối transaction bằng kết quả null/nil.
+`WATCH` lets an application monitor one or more keys. If any watched key is modified by another client (or by a change event Redis counts as a modification) **before EXEC**, Redis can reject the transaction with a null/nil result.
 
-**Thứ tự bắt buộc về ý tưởng:**
+**Required conceptual order:**
 
 ```text
 WATCH key
-GET key                 # đọc giá trị ở ngoài MULTI
-kiểm tra điều kiện
+GET key                 # read value outside MULTI
+check condition
 MULTI
-các lệnh cập nhật
-EXEC                    # chạy hoặc trả null nếu WATCH thất bại
+update commands
+EXEC                    # runs or returns null if WATCH failed
 ```
 
-`WATCH` là cơ chế **optimistic concurrency**, không khóa key và không khiến writer khác phải chờ.
+`WATCH` is an **optimistic concurrency** mechanism; it does not lock keys and does not make other writers wait.
 
-### 10.1. Lab hai client: quan sát WATCH abort
+### 10.1. Two-Client Lab: Observing a WATCH Abort
 
-Chuẩn bị:
+Setup:
 
 ```bash
 redis-cli SET demo:tx:watched 10
 ```
 
-Mở **hai phiên `redis-cli` tương tác riêng**.
+Open **two separate interactive `redis-cli` sessions**.
 
 **Client A:**
 
@@ -490,7 +490,7 @@ WATCH demo:tx:watched
 GET demo:tx:watched
 ```
 
-A thấy `10`. Chưa gọi MULTI.
+A sees `10`. Do not call MULTI yet.
 
 **Client B:**
 
@@ -498,9 +498,9 @@ A thấy `10`. Chưa gọi MULTI.
 INCR demo:tx:watched
 ```
 
-B làm giá trị thành `11`.
+B changes the value to `11`.
 
-**Client A tiếp tục:**
+**Client A continues:**
 
 ```redis
 MULTI
@@ -508,19 +508,19 @@ SET demo:tx:watched 9
 EXEC
 ```
 
-Vì key được WATCH đã bị B thay đổi, `EXEC` của A trả **nil/null** và **không chạy `SET ... 9`**.
+Because the watched key was modified by B, A's `EXEC` returns **nil/null** and **does not execute `SET ... 9`**.
 
-Sau đó:
+Afterward:
 
 ```redis
 GET demo:tx:watched
 ```
 
-Giá trị vẫn là `11` trong ví dụ, giả sử không có writer khác.
+The value remains `11` in this example, assuming no other writers.
 
-### 10.2. WATCH hoạt động như vòng retry có điều kiện
+### 10.2. WATCH Works Like a Conditional Retry Loop
 
-Pseudocode thuật toán trừ tồn kho:
+Pseudocode for an inventory reservation algorithm:
 
 ```text
 reserveOne(key):
@@ -546,31 +546,31 @@ reserveOne(key):
     return CONFLICT_RETRY_EXHAUSTED
 ```
 
-Những điều cần làm ở code production:
+Things to do in production code:
 
-- **Đọc GET ngoài MULTI** để biết giá trị hiện tại.
-- Kiểm tra kiểu giá trị, độ lớn, số lượng cần trừ.
-- `UNWATCH` nếu không dùng transaction sau bước kiểm tra.
-- Sau `EXEC` thành công hoặc `DISCARD`, trạng thái WATCH được xóa theo cơ chế Redis.
-- Giới hạn retry, backoff và đo conflict rate; không quay vòng vô hạn trên key nóng.
-- Nếu nhiều key liên quan, đảm bảo WATCH đúng các key cần kiểm soát và tuân thủ Redis Cluster.
+- **Read with GET outside MULTI** to know the current value.
+- Check value type, magnitude, and quantity to deduct.
+- Call `UNWATCH` if not proceeding with a transaction after the check step.
+- After a successful `EXEC` or `DISCARD`, WATCH state is cleared by Redis.
+- Limit retries, apply backoff, and measure conflict rate; do not spin indefinitely on a hot key.
+- If multiple keys are involved, ensure you WATCH all keys that must be controlled and comply with Redis Cluster rules.
 
-### 10.3. WATCH không phải giải pháp cho mọi nghiệp vụ
+### 10.3. WATCH Is Not a Solution for Every Business Case
 
-`WATCH` tránh stale-read overwrite khi điều kiện được kiểm tra đúng; nó **không**:
+`WATCH` prevents stale-read overwrites when conditions are checked properly; it does **not**:
 
-- Cung cấp transaction xuyên database ngoài.
-- Cứu một lần side effect đã thực hiện trước khi EXEC.
-- Khử duplicate request khi client retry sau timeout.
-- Giúp xử lý thuận tiện những logic phức tạp có hàng trăm vòng kiểm tra trên một key rất nóng.
+- Provide transactions across external databases.
+- Undo a side effect already executed before EXEC.
+- Deduplicate requests when a client retries after a timeout.
+- Conveniently handle complex logic with hundreds of check loops on a very hot key.
 
-Với điều kiện ngắn, ví dụ **đọc stock, kiểm tra, trừ nếu đủ**, một script Lua hoặc Redis Function có thể gộp logic vào một lần gọi, tránh vòng WATCH conflict lặp lại. Nhưng script dài cũng có chi phí và **không có rollback tổng quát cho mọi lỗi runtime**.
+For short conditions—such as **reading stock, checking, and deducting if sufficient**—a Lua script or Redis Function can combine the logic into a single call, avoiding repeated WATCH conflict loops. However, long scripts also have costs and **lack general rollback for all runtime errors**.
 
-## 11. `WATCH` và `UNWATCH`: thời điểm, expire và kết nối
+## 11. `WATCH` and `UNWATCH`: Timing, Expiration, and Connections
 
-### 11.1. WATCH phải được đặt trước MULTI
+### 11.1. WATCH Must Be Placed Before MULTI
 
-Ví dụ **đúng về ý tưởng**:
+**Conceptually correct** example:
 
 ```redis
 WATCH demo:tx:balance
@@ -580,15 +580,15 @@ SET demo:tx:balance 80
 EXEC
 ```
 
-Nếu trong cùng phiên bạn cố gọi `WATCH` sau `MULTI`, Redis sẽ không cung cấp cách thêm WATCH giống trình tự trên. Hãy dùng `WATCH` trước khi bắt đầu queue lệnh.
+If within the same session you try calling `WATCH` after `MULTI`, Redis will not provide the same watch-before-transaction semantics. Use `WATCH` before starting to queue commands.
 
-### 11.2. Những thao tác nào khiến WATCH thất bại?
+### 11.2. What Operations Cause WATCH to Fail?
 
-Key được WATCH có thể bị sửa bởi writer khác: `SET`, `DEL`, `INCR`, sửa field Hash hoặc các thay đổi phù hợp với cơ chế theo dõi của Redis. **Key hết hạn hoặc bị eviction** cũng có thể khiến WATCH bị vô hiệu, theo hành vi của phiên bản Redis được triển khai (đặc biệt Redis 6.0.9 trở lên tính key expiration như modification của WATCH).
+A watched key can be modified by another writer via `SET`, `DEL`, `INCR`, Hash field edits, or other changes recognized by Redis's watch tracking. **Key expiration or eviction** can also invalidate WATCH, depending on the deployed Redis version's behavior (notably, Redis 6.0.9 and later treat key expiration as a modification for WATCH).
 
-Khi làm việc với TTL, đừng chỉ suy luận “không có client nào sửa thì WATCH chắc chắn vẫn hợp lệ”. Các sự kiện tự động xóa key và cấu hình eviction cũng có thể tham gia.
+When working with TTL, do not assume "no client wrote to it, so WATCH must still be valid." Automatic key deletion events and eviction policies can also participate.
 
-### 11.3. UNWATCH dùng khi không tiếp tục commit
+### 11.3. Use UNWATCH When Not Proceeding to Commit
 
 ```redis
 WATCH demo:tx:balance
@@ -596,37 +596,37 @@ GET demo:tx:balance
 UNWATCH
 ```
 
-`UNWATCH` bỏ các key đang được theo dõi. Nếu ứng dụng quyết định không giao dịch vì dữ liệu không hợp lệ hoặc không đủ số dư, nên làm sạch trạng thái connection trước khi trả về pool.
+`UNWATCH` removes all watched keys. If the application decides not to transact because data is invalid or balance is insufficient, clean up the connection state before returning it to the pool.
 
-`EXEC` và `DISCARD` cũng bỏ trạng thái WATCH tương ứng, dù EXEC thành công hay transaction bị hủy. Với connection pool, luôn xét các nhánh exception, timeout và cancellation để không trả một connection đang mở transaction cho request khác.
+`EXEC` and `DISCARD` also clear the corresponding WATCH state, whether EXEC succeeds or the transaction is canceled. With connection pools, always account for exception, timeout, and cancellation branches so a connection with an open transaction is never returned to another request.
 
-## 12. Transaction khác gì với pipeline?
+## 12. How Do Transactions Differ from Pipelining?
 
-**Pipelining** là tối ưu **cách gửi lệnh qua mạng**: client gửi nhiều command mà không phải chờ từng phản hồi. **MULTI/EXEC** là cơ chế **gom lệnh để Redis thực thi liền mạch**.
+**Pipelining** optimizes **how commands are sent over the network**: the client sends multiple commands without waiting for each individual reply. **MULTI/EXEC** is a mechanism to **group commands so Redis executes them consecutively**.
 
-| Tiêu chí | Pipelining | MULTI/EXEC |
+| Criterion | Pipelining | MULTI/EXEC |
 | --- | --- | --- |
-| Mục tiêu chính | Giảm round trips/network latency | Không cho lệnh client khác xen vào giữa khi chạy nhóm lệnh |
-| Gửi nhiều lệnh trước khi đọc response | **Có** | Có thể, nhưng lệnh nhận QUEUED trước EXEC |
-| Đảm bảo các lệnh không bị xen bởi client khác | **Không chỉ vì pipeline** | **Có trong giai đoạn EXEC** |
-| Kết quả của lệnh đầu có dùng ngay để quyết định lệnh sau tại client? | Không, nếu client chưa đọc response | Không trong hàng đợi transaction |
-| Lỗi một lệnh có rollback lệnh khác? | Không | Không đối với lỗi runtime khi EXEC |
-| Dùng được với WATCH? | Có thể phối hợp bằng client API đúng trình tự | WATCH là cơ chế bổ sung cho transaction |
-| Cần giữ đúng một connection? | Thường có để giữ thứ tự pipeline | **Bắt buộc** cho trạng thái MULTI/EXEC |
-| Dùng chung được? | **Có** | Có thể pipeline cả MULTI, các lệnh, EXEC nếu client hỗ trợ |
+| Primary goal | Reduce round trips / network latency | Prevent other clients' commands from interleaving during group execution |
+| Send multiple commands before reading responses | **Yes** | Possible, though commands receive QUEUED before EXEC |
+| Guarantee commands are not interleaved by other clients | **Not from pipelining alone** | **Yes, during the EXEC phase** |
+| Can the first command's result immediately decide the next command at the client? | No, if the client has not read the response | No, inside the transaction queue |
+| Does one command error roll back other commands? | No | No, for runtime errors during EXEC |
+| Usable with WATCH? | Can be combined via proper client API sequencing | WATCH is a complementary mechanism for transactions |
+| Must hold a single connection? | Usually yes, to preserve pipeline ordering | **Mandatory** for MULTI/EXEC state |
+| Combinable together? | **Yes** | MULTI, commands, and EXEC can be pipelined if the client supports it |
 
-### 12.1. Pipeline không phải “transaction âm thầm”
+### 12.1. Pipelining Is Not a "Silent Transaction"
 
-Giả sử Java gửi qua pipeline:
+Suppose Java sends via a pipeline:
 
 ```text
 LPUSH recent:list event-A
 LTRIM recent:list 0 99
 ```
 
-Nó giảm số round trip so với hai request chờ từng câu, nhưng Redis **không được yêu cầu** thực thi như một transaction; lệnh của client khác có thể xen giữa nếu dữ liệu đến/được xử lý trong các lượt khác nhau.
+This reduces round trips compared to two sequential request-wait cycles, but Redis is **not instructed** to execute them as a transaction; another client's command could interleave if data arrives or is processed in separate turns.
 
-Nếu ứng dụng yêu cầu reader không thấy List vượt giới hạn, dùng:
+If the application requires readers never to see the List exceed the limit, use:
 
 ```text
 MULTI
@@ -635,11 +635,11 @@ LTRIM recent:list 0 99
 EXEC
 ```
 
-**Cảnh báo:** Việc dùng connection pool và async API thay đổi cách response được nhận, không thay đổi ngữ nghĩa nguyên tử. Hãy kiểm tra client/library thật sự phát `MULTI` và `EXEC`.
+**Warning:** Using connection pools and async APIs changes how responses are received, not atomic semantics. Verify that the client/library actually emits `MULTI` and `EXEC`.
 
-## 13. Transaction hay Lua cho logic kiểm tra rồi ghi?
+## 13. Transaction or Lua for Check-Then-Write Logic?
 
-Khi cần cập nhật nhiều lệnh **không cần dựa vào kết quả giữa chừng**, MULTI/EXEC thường đơn giản:
+When updating multiple commands **without depending on intermediate results**, MULTI/EXEC is usually simpler:
 
 ```redis
 MULTI
@@ -648,14 +648,14 @@ LTRIM recent:list 0 99
 EXEC
 ```
 
-Khi cần điều kiện theo dữ liệu hiện tại, bạn có hai lựa chọn điển hình:
+When a condition depends on current data, you have two typical options:
 
-1. **`WATCH` + `MULTI/EXEC`:** đọc và tính ở client, bắt xung đột trước commit, rồi retry.
-2. **Lua script / Redis Function:** chạy kiểm tra và cập nhật tại Redis trong một lần gọi nguyên tử, tránh khoảng trống giữa lần đọc và lần gửi lệnh ghi.
+1. **`WATCH` + `MULTI/EXEC`:** read and compute on the client, catch conflicts before commit, and retry.
+2. **Lua script / Redis Function:** run the check and update in Redis in a single atomic call, avoiding the gap between reading and sending write commands.
 
-### 13.1. Ví dụ Lua: trừ tồn kho khi còn đủ
+### 13.1. Lua Example: Deducting Stock When Sufficient
 
-Script minh họa một key stock số nguyên không âm:
+Script illustrating a non-negative integer stock key:
 
 ```lua
 local key = KEYS[1]
@@ -683,7 +683,7 @@ redis.call("DECRBY", key, amount)
 return 1
 ```
 
-Một ví dụ gọi trong lab bằng `EVAL` (script viết gọn):
+A lab invocation example using `EVAL` (compact script):
 
 ```bash
 redis-cli SET demo:tx:stock 2
@@ -691,19 +691,19 @@ redis-cli EVAL 'local n=tonumber(ARGV[1]); if not n or n<1 or n~=math.floor(n) t
 redis-cli GET demo:tx:stock
 ```
 
-Trong ví dụ, nếu stock ban đầu là 2, `EVAL` trả `1` và còn 1 đơn vị. Đây là bản minh họa, không bao gồm đặt chỗ có TTL, idempotency cho order ID hay bù trừ khi thanh toán lỗi.
+In this example, if initial stock is 2, `EVAL` returns `1` and 1 unit remains. This is a demonstration only; it does not include reservations with TTL, idempotency by order ID, or compensation on payment failure.
 
-**Lợi ích:** kiểm tra và trừ được chạy liền mạch trong Redis, không có client khác xen vào giữa. **Giới hạn:** script phải ngắn, tránh làm nghẽn server; lỗi runtime sau một số lệnh ghi vẫn có thể để lại thay đổi, nên validate trước các side effect.
+**Benefits:** checking and deducting run consecutively in Redis without another client interleaving. **Limits:** scripts must be short to avoid blocking the server; runtime errors after some write commands can still leave changes behind, so validate before side effects.
 
-### 13.2. Không biến Lua thành mã nghiệp vụ khổng lồ
+### 13.2. Do Not Turn Lua into Giant Business Logic
 
-Redis thực thi Lua script nguyên tử đối với các client khác trong thời gian script đang chạy. Một script duyệt hàng triệu member hoặc chạy vòng lặp lớn có thể giữ Redis bận và làm tăng latency mọi request khác.
+Redis executes a Lua script atomically with respect to other clients while the script runs. A script scanning millions of members or running large loops can keep Redis busy and increase latency for all other requests.
 
-Chọn MULTI/EXEC cho nhóm lệnh ngắn, rõ ràng; dùng WATCH hoặc script khi logic cần điều kiện, và ưu tiên lệnh Redis đơn sẵn có như `INCR`/`HINCRBY` nếu chúng đã giải quyết trực tiếp bài toán.
+Choose MULTI/EXEC for short, clear command groups; use WATCH or scripts when logic requires conditions, and prefer built-in single Redis commands like `INCR`/`HINCRBY` when they directly solve the problem.
 
-## 14. TTL và transaction: giữ trạng thái có vòng đời
+## 14. TTL and Transactions: Keeping State with a Lifecycle
 
-Một trường hợp phổ biến là ghi cache rồi đặt TTL:
+A common case is writing cache data and setting a TTL:
 
 ```redis
 MULTI
@@ -712,25 +712,25 @@ EXPIRE demo:tx:cache:42 300
 EXEC
 ```
 
-Nếu cả hai lệnh thành công, key sẽ có giá trị mới và TTL 300 giây theo thứ tự thực thi. Client khác không thấy giai đoạn đã SET mà chưa EXPIRE **trong khi EXEC chạy**.
+If both commands succeed, the key gets the new value and a 300-second TTL in execution order. Other clients do not see a state where SET ran without EXPIRE **while EXEC is running**.
 
-Tuy nhiên:
+However:
 
-- `SET` String thông thường có thể **xóa TTL cũ** nếu không dùng tùy chọn phù hợp; cần kiểm tra chính sách `KEEPTTL`, `EX` hoặc `PX`.
-- Nếu chỉ cần **một String value với TTL**, một lệnh `SET key value EX 300` đã đặt value và expiry **nguyên tử ở cấp lệnh**, đơn giản hơn MULTI.
-- `EXPIRE` trả kết quả thành công/thất bại trong mảng EXEC; ứng dụng phải kiểm tra khi TTL quan trọng.
-- Expiration/eviction có thể ảnh hưởng logic WATCH khi key được theo dõi.
-- TTL áp dụng **cho key**, không có nghĩa tất cả field Hash hoặc phần tử List đều có TTL riêng.
+- A plain String `SET` can **clear an old TTL** if appropriate options are not used; check `KEEPTTL`, `EX`, or `PX` policies.
+- If you only need **one String value with a TTL**, a single `SET key value EX 300` sets both value and expiry **atomically at the command level**, simpler than MULTI.
+- `EXPIRE` returns its success/failure result in the EXEC array; the application must check it when TTL matters.
+- Expiration/eviction can affect WATCH logic when keys are watched.
+- TTL applies **to the key**, not individually to Hash fields or List elements.
 
-### 14.1. Không dùng transaction để “trì hoãn” expiration
+### 14.1. Do Not Use Transactions to "Delay" Expiration
 
-`EXEC` thực thi khi được gửi, không phải tại một timestamp đã lên lịch. Nếu cần chạy tác vụ vào thời điểm tương lai, dùng scheduler với Sorted Set, Streams hoặc cơ chế job phù hợp; `MULTI/EXEC` không phải hàng đợi trì hoãn thực thi theo giờ.
+`EXEC` executes when sent, not at a scheduled timestamp. If you need to run a task at a future time, use a scheduler with Sorted Sets, Streams, or an appropriate job mechanism; `MULTI/EXEC` is not a time-delayed execution queue.
 
-## 15. Redis Cluster: nhiều key trong transaction phải cùng hash slot
+## 15. Redis Cluster: Multiple Keys in a Transaction Must Share the Same Hash Slot
 
-Trong Redis Cluster, các key được phân phối vào **16.384 hash slot**. Transaction với nhiều key phải tuân thủ giới hạn thao tác nhiều key, phổ biến là **mọi key thuộc cùng hash slot** và được định tuyến đúng primary sở hữu slot đó.
+In Redis Cluster, keys are distributed across **16,384 hash slots**. Multi-key transactions must obey multi-key operation limits—commonly, **all keys belong to the same hash slot** and are routed to the right primary owning that slot.
 
-Ví dụ thiết kế key liên quan:
+Example of related key design:
 
 ```text
 order:{1001}:state
@@ -738,103 +738,103 @@ order:{1001}:history
 order:{1001}:metrics
 ```
 
-Ba key có cùng **hash tag `{1001}`**, vì vậy được tính vào cùng slot. Một transaction cập nhật state và lịch sử cùng order có thể được thiết kế trên slot đó.
+The three keys share the **hash tag `{1001}`**, so they map to the same slot. A transaction updating state and history for the same order can be designed on that slot.
 
-Ví dụ sai phạm vi:
+Out-of-scope example:
 
 ```text
 user:{42}:balance
 user:{43}:balance
 ```
 
-Hai hash tag khác nhau **không bảo đảm cùng slot**, vì vậy không thể xem việc chuyển tiền giữa hai user là một transaction MULTI/EXEC thông thường xuyên nhiều shard.
+Two different hash tags **do not guarantee the same slot**, so transferring money between two users cannot be treated as an ordinary cross-shard MULTI/EXEC transaction.
 
-### 15.1. Cùng node không đủ nếu khác slot
+### 15.1. Same Node Is Not Enough If Slots Differ
 
-Trong Cluster, một primary có thể quản lý **nhiều slot**, nhưng điều kiện hợp lệ của các thao tác nhiều key không chỉ là hai key tạm nằm trên cùng host. Hai key ở slot khác nhau vẫn có thể gây lỗi `CROSSSLOT`.
+In Cluster, one primary can manage **multiple slots**, but the validity condition for multi-key operations is not merely that two keys happen to sit on the same host. Two keys in different slots can still trigger a `CROSSSLOT` error.
 
-Kiểm tra thiết kế trước:
+Verify the design beforehand:
 
 ```bash
-# Chỉ hoạt động trên Redis Cluster lab có hỗ trợ CLUSTER KEYSLOT.
+# Works only on a Redis Cluster lab that supports CLUSTER KEYSLOT.
 redis-cli -c -p 7000 CLUSTER KEYSLOT 'order:{1001}:state'
 redis-cli -c -p 7000 CLUSTER KEYSLOT 'order:{1001}:history'
 redis-cli -c -p 7000 CLUSTER KEYSLOT 'user:{42}:balance'
 redis-cli -c -p 7000 CLUSTER KEYSLOT 'user:{43}:balance'
 ```
 
-Không giả định mọi key có cùng tiền tố `order:` sẽ cùng slot; chính hash tag hợp lệ hoặc kết quả tính slot xác định điều đó.
+Do not assume keys with the same `order:` prefix share a slot; the valid hash tag or slot calculation determines that.
 
-### 15.2. Hash tag cũng có đánh đổi
+### 15.2. Hash Tags Have Trade-Offs
 
-Ép mọi key vào một tag như `{global}` để mọi transaction “đều cùng slot” có thể tạo **hot slot/hot primary**, làm mất lợi ích mở rộng của Cluster. Chọn tag theo **thực thể hoặc nhóm dữ liệu thực sự cần cập nhật chung**, không theo toàn bộ hệ thống.
+Forcing all keys into a tag like `{global}` so every transaction "shares a slot" can create a **hot slot / hot primary**, defeating Cluster's scaling benefits. Choose tags by **the entity or data group that genuinely needs joint updates**, not system-wide.
 
-Nếu một nghiệp vụ đòi thay đổi nhiều shard và database khác nhau, cần thiết kế giao thức nhất quán ở tầng ứng dụng (ví dụ outbox, idempotency, các bước bù trừ), thay vì tin MULTI/EXEC sẽ tự giải bài toán giao dịch phân tán.
+If a business workflow requires modifying multiple shards and separate databases, design an application-layer consistency protocol (e.g., outbox, idempotency, compensating steps) rather than trusting MULTI/EXEC to solve distributed transactions automatically.
 
-## 16. Client mất kết nối, timeout và câu hỏi “EXEC đã chạy chưa?”
+## 16. Client Disconnects, Timeouts, and "Did EXEC Run?"
 
-Có một trường hợp khác với `DISCARD`:
+There is a different case from `DISCARD`:
 
 ```text
-Client gửi MULTI
-Client gửi INCR + LPUSH -> QUEUED
-Client gửi EXEC
-Mạng bị đứt trước khi client nhận phản hồi EXEC
+Client sends MULTI
+Client sends INCR + LPUSH -> QUEUED
+Client sends EXEC
+Network drops before client receives EXEC reply
 ```
 
-Ứng dụng **không thể chắc chắn chỉ từ việc mất phản hồi** rằng `EXEC`:
+The application **cannot be certain solely from the lost response** whether `EXEC`:
 
-- Chưa đến Redis, vì vậy chưa chạy; **hoặc**
-- Đã đến Redis và đã chạy thành công, nhưng response bị mất.
+- Never reached Redis, and thus did not run; **or**
+- Reached Redis and ran successfully, but the response was lost.
 
-**Không tự retry mù transaction có `INCR`, `LPUSH` hoặc side effect không idempotent.** Nếu EXEC đã chạy, retry có thể đếm hai lần hoặc ghi hai sự kiện.
+**Do not blindly retry a transaction containing `INCR`, `LPUSH`, or non-idempotent side effects.** If EXEC already ran, retrying can double-count or write duplicate events.
 
-### 16.1. Thiết kế idempotency
+### 16.1. Designing Idempotency
 
-Ví dụ cập nhật điểm thưởng cho một order ID. Thay vì mỗi retry chạy `INCRBY points 10`, hãy lưu một dấu hiệu hoặc event ID “đã áp dụng order-1001” và chỉ thực hiện update nếu chưa tồn tại, trong một đơn vị cập nhật nguyên tử phù hợp.
+For example, updating reward points for an order ID. Instead of running `INCRBY points 10` on every retry, store a marker or event ID indicating "order-1001 already applied" and only perform the update if it does not yet exist, within an appropriate atomic update unit.
 
-Một cách làm có thể là dùng:
+One approach is to use:
 
-- Set/Hash lưu transaction ID đã xử lý, kết hợp kiểm tra và ghi nguyên tử.
-- Lua script đọc idempotency key rồi kiểm tra/ghi trong cùng thao tác.
-- Unique constraint hoặc conditional update ở cơ sở dữ liệu nguồn.
-- Outbox/consumer có idempotency nếu công việc trải qua nhiều hệ thống.
+- A Set/Hash storing processed transaction IDs, combining check and write atomically.
+- A Lua script that reads the idempotency key and checks/writes within the same operation.
+- A unique constraint or conditional update in the source-of-truth database.
+- Outbox/idempotent consumer patterns if the work spans multiple systems.
 
-Chọn cách cụ thể theo yêu cầu retention, TTL và tính nhất quán; một key dedup hết hạn quá sớm vẫn có thể cho retry cũ gây trùng sau thời hạn.
+Choose the specific approach based on retention, TTL, and consistency requirements; a dedup key that expires too early can still allow an old retry to cause duplicates after expiration.
 
-### 16.2. Lỗi client và lỗi trong EXEC là hai lớp khác nhau
+### 16.2. Client Errors and In-EXEC Errors Are Two Different Classes
 
-| Lỗi | Client biết chắc điều gì? | Hướng xử lý |
+| Error | What Does the Client Know for Certain? | Handling Approach |
 | --- | --- | --- |
-| `EXECABORT` do lỗi queue-time | Nhóm command chưa thực thi | Sửa cú pháp/schema rồi thử lại nếu hợp lệ |
-| Mảng EXEC có một phần tử `WRONGTYPE` | Một số command đã được chạy; cần kiểm tra từng phần tử | Đối soát trạng thái và sửa dữ liệu/logic |
-| WATCH abort (null/nil) | Transaction đã queue không chạy | Đọc lại và retry có giới hạn |
-| Timeout **trước khi gửi EXEC**, đã xác nhận chưa gửi | Các command mới queue, chưa có tác động | Bỏ/đóng connection đúng cách |
-| Timeout/mất phản hồi **sau khi gửi EXEC** | Kết quả có thể không rõ đối với client | Đối soát bằng ID nghiệp vụ, idempotent retry |
-| Redis restart/failover | Cần xem persistence/replication và kết quả còn giữ | Khôi phục/đối soát từ nguồn đáng tin cậy |
+| `EXECABORT` from queue-time error | The command group did not execute | Fix syntax/schema and retry if valid |
+| EXEC array has a `WRONGTYPE` element | Some commands already ran; must inspect each element | Reconcile state and fix data/logic |
+| WATCH abort (null/nil) | The queued transaction did not run | Re-read and perform bounded retry |
+| Timeout **before sending EXEC**, confirmed not sent | Commands were only queued, no effect occurred | Discard/close connection properly |
+| Timeout / lost reply **after sending EXEC** | Outcome may be unknown to client | Reconcile by business ID, idempotent retry |
+| Redis restart/failover | Must check persistence/replication and retained state | Recover/reconcile from a reliable source |
 
-Đừng chỉ bắt một Exception và coi tất cả trường hợp đều có thể retry theo cùng một nhánh xử lý.
+Do not catch a single `Exception` and assume every case can retry through the same branch.
 
-## 17. Persistence, replication và mức độ bền vững
+## 17. Persistence, Replication, and Durability Levels
 
-`MULTI/EXEC` đảm bảo các lệnh được tổ chức và thực thi theo ranh giới transaction của Redis. Tuy nhiên **độ bền sau sự cố** là vấn đề khác:
+`MULTI/EXEC` ensures commands are organized and executed within Redis's transaction boundary. However, **durability after a crash** is a separate issue:
 
-- Với **RDB**, dữ liệu khôi phục phụ thuộc snapshot đã tạo tới thời điểm nào.
-- Với **AOF**, độ bền phụ thuộc cơ chế ghi log, `appendfsync`, trạng thái file và quá trình recovery.
-- **Replication** thường bất đồng bộ; một replica có thể chưa nhận thay đổi mới nhất khi primary gặp sự cố.
-- **Failover** có thể làm client phải kết nối lại, suy xét tình trạng kết quả EXEC và xử lý retry.
+- With **RDB**, recovered data depends on when the snapshot was taken.
+- With **AOF**, durability depends on the logging mechanism, `appendfsync`, file state, and recovery process.
+- **Replication** is usually asynchronous; a replica may not have received the latest changes when the primary fails.
+- **Failover** may require the client to reconnect, evaluate the EXEC outcome state, and handle retries.
 
-Không kết luận rằng “MULTI đảm bảo giao dịch không bao giờ mất” nếu chưa kiểm chứng cấu hình persistence và RPO/RTO của hệ thống.
+Do not conclude that "MULTI guarantees transactions are never lost" without verifying persistence settings and system RPO/RTO.
 
-### 17.1. Chọn đơn vị nghiệp vụ có thể tái dựng
+### 17.1. Choose Rebuildable Business Units
 
-Nếu một transaction cập nhật Redis cache nhưng nguồn dữ liệu chính nằm ở database, nên có khả năng **rebuild cache** sau mất dữ liệu. Nếu Redis là nguồn dữ liệu quan trọng, cần đánh giá backup/restore và các bảo đảm durability phù hợp.
+If a transaction updates a Redis cache while the primary source of truth lives in a database, ensure you can **rebuild the cache** after data loss. If Redis is a critical data store, evaluate backup/restore and appropriate durability guarantees.
 
-Trong hệ thống sự kiện/đơn hàng, thường cần một **transaction/event ID** độc lập Redis để đối soát và xử lý lại có kiểm soát, đặc biệt khi transaction gồm cả side effect ngoài Redis.
+In event/order systems, a **transaction/event ID** independent of Redis is often needed for reconciliation and controlled reprocessing, especially when the transaction involves side effects outside Redis.
 
-## 18. Java Lettuce: transaction trên cùng connection
+## 18. Java Lettuce: Transactions on the Same Connection
 
-Ví dụ Java 17 sử dụng `lettuce-core` và Redis standalone. Bài này minh họa đúng nguyên tắc **một `StatefulRedisConnection`** cho `MULTI`, các lệnh queue và `EXEC`.
+This Java 17 example uses `lettuce-core` with standalone Redis. It demonstrates the principle of **one `StatefulRedisConnection`** for `MULTI`, queued commands, and `EXEC`.
 
 ```java
 import io.lettuce.core.RedisClient;
@@ -853,10 +853,10 @@ public final class MultiExecExample {
             String key = "demo:tx:java:recent:42";
             String newEvent = "order-created:1001";
 
-            // Các lệnh này phải dùng chung một connection.
+            // These commands must share the same connection.
             redis.multi();
-            redis.lpush(key, newEvent);  // được queue
-            redis.ltrim(key, 0, 99);     // được queue
+            redis.lpush(key, newEvent);  // queued
+            redis.ltrim(key, 0, 99);     // queued
 
             TransactionResult result = redis.exec();
 
@@ -864,7 +864,7 @@ public final class MultiExecExample {
                 throw new IllegalStateException("Transaction was discarded");
             }
 
-            // Từng lệnh có kết quả riêng; đừng bỏ qua lỗi khi EXEC chạy.
+            // Each command has its own result; do not ignore errors during EXEC.
             System.out.println("EXEC results = " + result);
             System.out.println("List length = " + redis.llen(key));
         } finally {
@@ -874,23 +874,23 @@ public final class MultiExecExample {
 }
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- `redis.multi()` bắt đầu transaction trên connection đang mở.
-- `lpush` và `ltrim` được queue, không nên dựa vào giá trị trả về **ngay lúc gọi** để xác định kết quả update.
-- `redis.exec()` trả `TransactionResult` theo API Lettuce tương thích, đại diện kết quả thực thi.
-- `result.wasDiscarded()` giúp nhận diện trường hợp transaction bị hủy, ví dụ do WATCH conflict theo hành vi client/library.
-- **Một kết quả EXEC không bị discard chưa đủ chứng minh từng command thành công**: trong code production phải xử lý lỗi ở từng kết quả và ngoại lệ do client cung cấp.
-- `llen` chạy **sau EXEC**, bên ngoài transaction, để quan sát kết quả ở thời điểm khác.
+- `redis.multi()` starts a transaction on the open connection.
+- `lpush` and `ltrim` are queued; do not rely on their return values **at call time** to determine the update result.
+- `redis.exec()` returns a `TransactionResult` per the compatible Lettuce API, representing execution results.
+- `result.wasDiscarded()` helps identify cases where the transaction was canceled, such as a WATCH conflict per client/library behavior.
+- **A non-discarded EXEC result does not prove every command succeeded**: production code must handle per-result errors and client-provided exceptions.
+- `llen` runs **after EXEC**, outside the transaction, to observe the state at a separate time.
 
-Tên API/kiểu phản hồi phụ thuộc phiên bản Lettuce. Hãy chạy thử với dependency thật của dự án; ví dụ tập trung vào ngữ nghĩa Redis và phạm vi connection, không thay thế kiểm thử tích hợp.
+API names/reply types depend on the Lettuce version. Test against the project's actual dependency; the example focuses on Redis semantics and connection scope, and does not replace integration testing.
 
-### 18.1. Lỗi khi tạo transaction trong Java
+### 18.1. Errors While Building a Transaction in Java
 
-Trong ứng dụng service thực tế, có thể có exception trước khi gửi `EXEC`. Khi transaction đã mở, cần giải phóng đúng trạng thái:
+In real service applications, an exception may occur before sending `EXEC`. Once a transaction is open, properly release the state:
 
 ```java
-// Pseudocode bổ sung cho API transaction của client:
+// Supplementary pseudocode for client transaction API:
 beginMultiOnConnection();
 
 try {
@@ -901,18 +901,18 @@ try {
     if (execWasDefinitelyNotSent()) {
         discardOrCloseConnection();
     } else {
-        // Không tự kết luận transaction chưa chạy.
+        // Do not assume the transaction has not run.
         reconcileTransactionByBusinessId();
     }
     throw ex;
 }
 ```
 
-Đây là **pseudocode**, không phải API Lettuce có các tên hàm trên. Khi dùng pool, phải bảo đảm connection không bị trả lại trong chế độ MULTI chưa kết thúc. Với async commands, các future `QUEUED` không thay thế cho việc kiểm tra kết quả `EXEC` cuối cùng.
+This is **pseudocode**, not a Lettuce API with those exact method names. When using a pool, ensure a connection is never returned while still in an unfinished MULTI mode. With async commands, `QUEUED` futures do not substitute for checking the final `EXEC` result.
 
-### 18.2. WATCH với Java
+### 18.2. WATCH with Java
 
-Một luồng optimistic locking trong Java cần:
+An optimistic locking flow in Java requires:
 
 ```text
 same connection:
@@ -933,13 +933,13 @@ same connection:
       return
 ```
 
-Không dùng nhiều connection khác nhau giữa WATCH, GET, MULTI, EXEC. Không lặp vô hạn khi một key có hàng nghìn writer tranh chấp; đo xung đột và cân nhắc script hoặc thiết kế key ít nóng hơn.
+Do not use different connections across WATCH, GET, MULTI, and EXEC. Do not loop infinitely when thousands of writers contend on a key; measure conflicts and consider scripts or less contended key designs.
 
-## 19. Hiệu năng và quan sát transaction
+## 19. Performance and Transaction Observability
 
-Một transaction giúp loại bỏ interleaving giữa các lệnh trong `EXEC`, nhưng **nó không làm công việc bên trong miễn phí**.
+A transaction eliminates interleaving among commands inside `EXEC`, but **it does not make the work inside free**.
 
-Ví dụ:
+Example:
 
 ```text
 MULTI
@@ -949,9 +949,9 @@ HGETALL huge:hash
 EXEC
 ```
 
-Nếu những lệnh này trả lượng dữ liệu rất lớn, Redis vẫn phải xử lý chúng khi EXEC chạy, tạo mảng kết quả và truyền về client. Việc đóng gói trong transaction không làm giảm kích thước phản hồi; nó có thể còn kéo dài thời gian những client khác phải chờ.
+If these commands return very large datasets, Redis still has to process them when EXEC runs, allocate the result array, and transmit it back to the client. Wrapping them in a transaction does not shrink the response size; it can even extend how long other clients must wait.
 
-### 19.1. Những dấu hiệu cần theo dõi
+### 19.1. Signals to Monitor
 
 ```bash
 redis-cli INFO commandstats
@@ -962,29 +962,29 @@ redis-cli SLOWLOG GET 10
 redis-cli LATENCY LATEST
 ```
 
-- `INFO commandstats` và `SLOWLOG` giúp phát hiện lệnh nặng; cần xem cả các command nằm trong EXEC và các số liệu theo bản Redis sử dụng.
-- `INFO cpu` và `INFO memory` cho biết tình trạng server khi số request tăng.
-- `INFO clients` hỗ trợ quan sát kết nối và tình trạng client.
-- `LATENCY` có ích khi hệ thống đã bật theo dõi sự kiện độ trễ tương ứng.
-- Đo p95/p99 ở Java: từ lúc bắt đầu transaction đến khi nhận kết quả EXEC, và riêng **tỷ lệ WATCH abort/retry** khi dùng optimistic locking.
+- `INFO commandstats` and `SLOWLOG` help detect heavy commands; inspect commands inside EXEC as well as metrics for your Redis version.
+- `INFO cpu` and `INFO memory` show server health as request volume rises.
+- `INFO clients` helps observe connections and client states.
+- `LATENCY` is useful when corresponding latency event monitoring is enabled.
+- Measure p95/p99 in Java: from transaction start to receiving the EXEC result, and separately track **WATCH abort/retry rate** when using optimistic locking.
 
-### 19.2. Giới hạn kích thước transaction
+### 19.2. Limiting Transaction Size
 
-Tránh queue **hàng trăm nghìn lệnh** trong một transaction chỉ vì muốn giảm round trips. Chúng có thể chiếm bộ nhớ hàng đợi, giữ đường thực thi Redis bận lâu trong `EXEC`, làm output buffer lớn và tăng latency những client khác.
+Avoid queuing **hundreds of thousands of commands** in one transaction just to save round trips. They can consume queue memory, keep the Redis execution thread busy for a long time during `EXEC`, grow output buffers, and increase latency for other clients.
 
-Một quy tắc vận hành hợp lý:
+A sensible operational rule:
 
-- Chỉ gom những lệnh **thật sự cần cùng ranh giới thực thi**.
-- Chia tác vụ batch lớn thành nhóm nhỏ nếu nghiệp vụ cho phép.
-- Tránh các lệnh trả toàn bộ key khổng lồ.
-- Theo dõi thời gian chạy và response bytes, không chỉ số lượng lệnh.
-- Dùng script ngắn khi cần logic điều kiện, không chuyển toàn bộ batch logic nặng vào script.
+- Only group commands that **truly require the same execution boundary**.
+- Split large batch tasks into smaller groups when business rules permit.
+- Avoid commands that return entire giant keys.
+- Monitor execution time and response bytes, not just command count.
+- Use short scripts when conditional logic is needed; do not move heavy batch logic entirely into scripts.
 
-## 20. Tình huống thực hành tổng hợp
+## 20. Comprehensive Practice Scenarios
 
-### Bài A — List giữ ba hoạt động gần nhất
+### Exercise A — List Keeping the Three Most Recent Activities
 
-Chuẩn bị key:
+Prepare the key:
 
 ```bash
 redis-cli UNLINK demo:tx:recent:exercise
@@ -992,13 +992,13 @@ redis-cli LPUSH demo:tx:recent:exercise event-1 event-2 event-3
 redis-cli LRANGE demo:tx:recent:exercise 0 -1
 ```
 
-Vì `LPUSH` thêm vào bên trái, thứ tự ban đầu là:
+Since `LPUSH` prepends on the left, the initial order is:
 
 ```text
 [event-3, event-2, event-1]
 ```
 
-Trong **một phiên redis-cli tương tác**, chạy:
+In **one interactive redis-cli session**, run:
 
 ```redis
 MULTI
@@ -1008,16 +1008,16 @@ LRANGE demo:tx:recent:exercise 0 -1
 EXEC
 ```
 
-**Đáp án:**
+**Answer:**
 
-- `LPUSH` trả độ dài `4` trong mảng EXEC.
-- `LTRIM` trả `OK`.
-- `LRANGE` trong cùng transaction trả `[event-4, event-3, event-2]`.
-- Không có client khác đọc chen giữa LPUSH và LTRIM **trong lúc EXEC thực thi**.
+- `LPUSH` returns length `4` in the EXEC array.
+- `LTRIM` returns `OK`.
+- `LRANGE` in the same transaction returns `[event-4, event-3, event-2]`.
+- No other client can read between LPUSH and LTRIM **while EXEC is executing**.
 
-### Bài B — lỗi queue-time hay runtime?
+### Exercise B — Queue-Time or Runtime Error?
 
-**Tình huống 1:**
+**Scenario 1:**
 
 ```redis
 MULTI
@@ -1026,9 +1026,9 @@ SET demo:tx:x
 EXEC
 ```
 
-**Đáp án:** Lệnh `SET` thứ hai sai số lượng argument, tạo lỗi **queue-time**; `EXEC` báo `EXECABORT` và lệnh `SET` thứ nhất không chạy.
+**Answer:** The second `SET` has the wrong number of arguments, producing a **queue-time** error; `EXEC` reports `EXECABORT`, and the first `SET` does not run.
 
-**Tình huống 2:** `demo:tx:y` đang là String.
+**Scenario 2:** `demo:tx:y` is currently a String.
 
 ```redis
 MULTI
@@ -1037,102 +1037,101 @@ SET demo:tx:flag yes
 EXEC
 ```
 
-**Đáp án:** `LPUSH` có cú pháp hợp lệ nên được queue nhưng khi chạy sẽ `WRONGTYPE`. `SET demo:tx:flag yes` vẫn thành công. Không có rollback.
+**Answer:** `LPUSH` is syntactically valid so it is queued, but at runtime it raises `WRONGTYPE`. `SET demo:tx:flag yes` still succeeds. There is no rollback.
 
-### Bài C — Xác định phản hồi trước và sau EXEC
+### Exercise C — Identifying Replies Before and After EXEC
 
-**Câu hỏi:** Vì sao lệnh `GET` giữa `MULTI` và `EXEC` không trả ngay `"100"` dù key đã tồn tại?
+**Question:** Why does a `GET` between `MULTI` and `EXEC` not immediately return `"100"` even if the key already exists?
 
-**Đáp án:** Redis đưa `GET` vào hàng đợi và trả `QUEUED`. Kết quả đọc chỉ được trả trong mảng kết quả `EXEC`, theo trạng thái tại thời điểm lệnh GET thực sự chạy trong nhóm.
+**Answer:** Redis places `GET` in the queue and returns `QUEUED`. The read result is only returned inside the `EXEC` result array, reflecting the state at the moment the GET command actually runs inside the batch.
 
-### Bài D — Hai client cùng đặt hàng
+### Exercise D — Two Clients Placing Orders Simultaneously
 
-**Câu hỏi:** Stock = 1. Hai client cùng đọc stock ở ngoài transaction rồi mỗi client `MULTI; DECR; EXEC`. Vì sao vẫn bán vượt tồn?
+**Question:** Stock = 1. Both clients read stock outside their transactions, then each runs `MULTI; DECR; EXEC`. Why does overselling still happen?
 
-**Đáp án:** Điều kiện được kiểm tra trước các transaction nhưng không được bảo vệ. `MULTI/EXEC` chỉ cô lập các lệnh bên trong mỗi EXEC, không tự bảo đảm giá trị `GET` cũ còn đúng. Dùng `WATCH`/CAS hoặc script đọc–kiểm tra–trừ nguyên tử.
+**Answer:** The condition was checked before the transactions and was not protected. `MULTI/EXEC` only isolates commands inside each EXEC; it does not verify that the stale `GET` value is still valid. Use `WATCH`/CAS or an atomic check-and-deduct script.
 
-### Bài E — DISCARD
+### Exercise E — DISCARD
 
-**Câu hỏi:** Sau `MULTI`, hai lệnh `INCR` trả `QUEUED`, rồi client gọi `DISCARD`. Counter có thay đổi không?
+**Question:** After `MULTI`, two `INCR` commands return `QUEUED`, and then the client calls `DISCARD`. Does the counter change?
 
-**Đáp án:** Không do hai lệnh queue đó. `DISCARD` hủy hàng đợi, các lệnh chưa được chạy. `DISCARD` không hoàn tác các giao dịch đã EXEC trước đó.
+**Answer:** Not from those two queued commands. `DISCARD` cancels the queue before the commands run. `DISCARD` does not undo previously executed `EXEC` transactions.
 
-### Bài F — Redis Cluster
+### Exercise F — Redis Cluster
 
-**Câu hỏi:** Một transaction update `account:{u1}:balance` và `account:{u2}:balance` có chắc hợp lệ trong Redis Cluster không?
+**Question:** Is a transaction updating `account:{u1}:balance` and `account:{u2}:balance` guaranteed valid in Redis Cluster?
 
-**Đáp án:** Không. Hai hash tag khác nhau không bảo đảm cùng slot. Giao dịch nhiều key cần đáp ứng yêu cầu cùng hash slot; chuyển tiền xuyên shard cần thiết kế nhất quán ở tầng ứng dụng.
+**Answer:** No. Two different hash tags do not guarantee the same slot. Multi-key transactions must satisfy the same-hash-slot requirement; cross-shard transfers require application-layer consistency design.
 
-### Bài G — Mất phản hồi
+### Exercise G — Lost Response
 
-**Câu hỏi:** Java gửi `EXEC` rồi timeout. Có nên tự gọi lại `INCR` như chưa có gì xảy ra?
+**Question:** Java sends `EXEC` and times out. Should it automatically call `INCR` again as if nothing happened?
 
-**Đáp án:** Không. Transaction có thể đã chạy nhưng response bị mất. Cần ID nghiệp vụ, đối soát trạng thái và retry idempotent, không tăng lại mù.
+**Answer:** No. The transaction may have run while the response was lost. A business ID, state reconciliation, and idempotent retry are required—not blind re-incrementing.
 
-### Bài H — Chọn công cụ
+### Exercise H — Choosing the Right Tool
 
-**Câu hỏi:** Với ba nhu cầu sau, nên dùng gì?
+**Question:** For the following three needs, what should be used?
 
-1. Chỉ tăng lượt xem.
-2. Ghi event rồi giữ 100 event gần nhất.
-3. Trừ tồn kho nếu còn hàng.
+1. Simply increment page views.
+2. Record an event and keep the 100 most recent events.
+3. Deduct inventory if stock is available.
 
-**Đáp án:** (1) `INCR` đơn; (2) `MULTI/EXEC` chứa `LPUSH + LTRIM`, hoặc script ngắn; (3) `WATCH + MULTI/EXEC` hoặc Lua/Redis Function kiểm tra–trừ nguyên tử, có idempotency nếu nghiệp vụ yêu cầu.
+**Answer:** (1) Single `INCR`; (2) `MULTI/EXEC` containing `LPUSH + LTRIM`, or a short script; (3) `WATCH + MULTI/EXEC` or an atomic check-and-deduct Lua/Redis Function, with idempotency if business requirements demand it.
 
-## 21. Những lỗi thường gặp và cách khắc phục
+## 21. Common Mistakes and Fixes
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| `EXEC without MULTI` | Không có transaction trên connection hiện tại | Đảm bảo MULTI/EXEC cùng phiên; tránh gọi EXEC sau DISCARD |
-| Mọi lệnh trả `QUEUED` nhưng chưa thấy dữ liệu đổi | Chưa gọi EXEC | EXEC hoặc DISCARD rõ ràng; không đọc response QUEUED như kết quả |
-| `EXECABORT` | Có lệnh lỗi lúc queue | Sửa cú pháp/số argument, kiểm tra error trước EXEC |
-| Mảng EXEC có một `WRONGTYPE` nhưng dữ liệu khác vẫn đổi | Lỗi runtime, Redis không rollback | Kiểm tra từng phần tử; validate kiểu dữ liệu/schema |
-| WATCH liên tục abort | Có writer khác đổi key hoặc key expire/evict | Retry có giới hạn, backoff, tối ưu hot key/script |
-| WATCH trong MULTI không hoạt động | WATCH phải trước MULTI | Sửa trình tự WATCH → GET → MULTI → EXEC |
-| Hai client vẫn làm stock âm | Chỉ dùng DECR trong MULTI mà không bảo vệ điều kiện | WATCH hoặc Lua kiểm tra–ghi nguyên tử |
-| Queue dính sang request khác | Dùng lại connection còn ở MULTI | DISCARD/close connection và quản lý pool đúng |
-| Một lần retry làm counter tăng hai lần | EXEC đã chạy nhưng client mất response | Idempotency key, đối soát state |
-| Pipelining được hiểu là giao dịch | Pipeline không bảo đảm không interleaving | Dùng MULTI/EXEC nếu cần ranh giới thực thi |
-| Transaction quá lớn làm Redis chậm | Nhiều lệnh nặng hoặc response lớn | Giới hạn batch, đo latency, chia workload |
-| MULTI cross-slot lỗi | Các key không cùng hash slot trong Cluster | Thiết kế hash tag đúng phạm vi, kiểm tra KEYSLOT |
-| Dùng `{global}` để tránh mọi CROSSSLOT | Hot slot, giảm scale ngang | Hash tag theo thực thể cần thao tác chung |
-| SET trong transaction làm mất TTL cũ | SET có thể xóa TTL | Dùng SET EX/KEEPTTL hoặc EXPIRE theo chính sách |
-| Chỉ kiểm tra kết quả “EXEC không null” | Bỏ qua lỗi runtime trong mảng | Đọc từng phần tử kết quả và xử lý chính xác |
-| Sau EXEC Redis restart mất cập nhật | Persistence/replication không đạt yêu cầu | Kiểm tra AOF/RDB/replica, backup và RPO |
-| Script dài giữ Redis bận | Lua nguyên tử nhưng chạy lâu | Giữ script ngắn, tránh vòng lặp lớn |
-| Dùng DISCARD để “rollback” sau EXEC | DISCARD chỉ hủy transaction chưa chạy | Xây quy trình bù trừ/reconciliation riêng |
+| `EXEC without MULTI` | No active transaction on the current connection | Keep MULTI/EXEC in the same session; avoid calling EXEC after DISCARD |
+| All commands return `QUEUED` but data has not changed | `EXEC` has not been called | Explicitly EXEC or DISCARD; do not treat QUEUED as a final result |
+| `EXECABORT` | A command failed at queue time | Fix syntax/argument count; check errors before EXEC |
+| EXEC array has one `WRONGTYPE` while other data changed | Runtime error; Redis does not roll back | Check each element; validate data types/schema |
+| WATCH repeatedly aborts | Another writer modifies key or key expires/evicts | Bounded retry with backoff; optimize hot key or use script |
+| WATCH inside MULTI does not work | WATCH must come before MULTI | Fix order to WATCH → GET → MULTI → EXEC |
+| Two clients still drive stock negative | Using DECR in MULTI without protecting the condition | WATCH or atomic check-and-write Lua script |
+| Queue leaks into another request | Reusing a connection still in MULTI | DISCARD/close connection and manage pool properly |
+| One retry increments counter twice | EXEC ran but client lost the response | Idempotency key and state reconciliation |
+| Pipelining mistaken for a transaction | Pipelining does not prevent interleaving | Use MULTI/EXEC if an execution boundary is needed |
+| Huge transaction slows Redis down | Too many heavy commands or large responses | Limit batch size, measure latency, split workload |
+| Cross-slot MULTI error | Keys do not share a hash slot in Cluster | Design scoped hash tags, verify with KEYSLOT |
+| Using `{global}` to avoid all CROSSSLOT errors | Hot slot, prevents horizontal scaling | Scope hash tags to entities needing joint operations |
+| SET inside transaction drops old TTL | SET can overwrite TTL | Use SET EX/KEEPTTL or EXPIRE per policy |
+| Checking only "EXEC is not null" | Ignores runtime errors inside the array | Inspect every result element and handle errors |
+| Redis restart after EXEC loses updates | Insufficient persistence/replication | Review AOF/RDB/replica, backups, and RPO |
+| Long script stalls Redis | Lua is atomic but blocks while running | Keep scripts short; avoid large loops |
+| Calling DISCARD to "roll back" after EXEC | DISCARD only cancels unexecuted transactions | Build separate compensation/reconciliation logic |
 
-## 22. Checklist triển khai an toàn
+## 22. Safe Implementation Checklist
 
-Trước khi dùng `MULTI/EXEC` trong một service Java, hãy xác nhận:
+Before using `MULTI/EXEC` in a Java service, verify:
 
-1. **Mục đích:** có thật sự cần gom nhiều lệnh, hay một lệnh nguyên tử đã đủ?
-2. **Connection:** mọi bước MULTI → lệnh queue → EXEC/DISCARD nằm trên đúng connection.
-3. **Kết quả:** ứng dụng phân biệt `QUEUED`, mảng `EXEC`, `EXECABORT`, WATCH abort và runtime error.
-4. **Atomicity:** đã hiểu không có rollback runtime và không có interleaving khi EXEC chạy?
-5. **Điều kiện:** nếu phải đọc–kiểm tra–ghi, đã dùng WATCH hoặc script thay vì stale GET chưa?
-6. **Kiểu key:** prefix/type thống nhất, tránh WRONGTYPE hoặc dữ liệu sai schema lúc EXEC.
-7. **TTL:** lệnh SET, EXPIRE và vòng đời key có chính sách rõ ràng.
-8. **Concurrent writers:** có kiểm thử với hai connection và trường hợp xung đột thực tế?
-9. **Retry:** transaction có `INCR`/`LPUSH` không được chạy lại mù sau timeout.
-10. **Redis Cluster:** các key nhiều khóa dùng cùng slot hợp lệ; không tạo hot tag toàn cục.
-11. **Performance:** batch ngắn, phản hồi có giới hạn, p95/p99 và WATCH retry rate được giám sát.
-12. **Durability:** persistence, replication, failover và nguồn dữ liệu khôi phục đáp ứng nhu cầu nghiệp vụ.
-13. **Resource cleanup:** code xử lý exception/cancellation không trả connection còn trong trạng thái MULTI cho pool.
-14. **Integration test:** có bài kiểm tra thực thi transaction bằng client version thật, gồm lỗi queue-time, runtime và WATCH conflict.
+1. **Purpose:** Do you really need to group multiple commands, or is a single atomic command sufficient?
+2. **Connection:** All steps—MULTI → queued commands → EXEC/DISCARD—execute on the exact same connection.
+3. **Results:** The application distinguishes `QUEUED`, the `EXEC` array, `EXECABORT`, WATCH abort, and runtime errors.
+4. **Atomicity:** You understand there is no runtime rollback and no interleaving during EXEC execution.
+5. **Conditions:** If performing read-check-write, you use WATCH or a script instead of a stale GET.
+6. **Key types:** Prefixes/types are consistent to avoid WRONGTYPE or invalid schema data at EXEC.
+7. **TTL:** `SET`, `EXPIRE`, and key lifecycles follow a clear policy.
+8. **Concurrent writers:** Tested with two connections and realistic conflict scenarios.
+9. **Retries:** Transactions with `INCR`/`LPUSH` are never blindly retried after a timeout.
+10. **Redis Cluster:** Multi-key operations share a valid hash slot without creating a global hot tag.
+11. **Performance:** Batches are short, responses bounded, and p95/p99 plus WATCH retry rates are monitored.
+12. **Durability:** Persistence, replication, failover, and recovery sources meet business requirements.
+13. **Resource cleanup:** Exception/cancellation handling never returns a connection still in MULTI state to the pool.
+14. **Integration tests:** Tests verify transaction execution against the real client version, including queue-time errors, runtime errors, and WATCH conflicts.
 
-## 23. Ghi nhớ
+## 23. Key Takeaways
 
-- **`MULTI` bắt đầu queue, không bắt đầu chạy các lệnh.** Mỗi lệnh hợp lệ trong transaction nhận `QUEUED`; `EXEC` mới thực thi chúng.
-- **`EXEC` trả mảng kết quả theo thứ tự lệnh đã xếp**, có thể chứa cả kết quả lỗi runtime.
-- **Trong giai đoạn EXEC, không có lệnh client khác xen vào giữa các command của transaction** trên node thực thi.
-- **Lỗi queue-time** làm transaction bị `EXECABORT` và không chạy lệnh nào; **lỗi runtime** không rollback những lệnh đã thành công.
-- **`DISCARD` chỉ hủy hàng đợi chưa chạy**, không rollback một EXEC đã hoàn tất.
-- **WATCH là optimistic locking trước MULTI**; khi key được WATCH thay đổi trước EXEC, transaction abort bằng null/nil và ứng dụng phải quyết định retry.
-- **Pipeline giảm round trips, không tự tạo atomicity**; Lua/Redis Function phù hợp với kiểm tra–cập nhật nguyên tử có điều kiện nhưng phải giữ ngắn và kiểm soát lỗi.
-- **Transaction thuộc một connection**. Trong Cluster, nhiều key cần cùng hash slot, không có transaction phân tán xuyên shard.
-- **Timeout sau khi gửi EXEC tạo kết quả có thể không xác định đối với client**. Cần idempotency và đối soát nghiệp vụ trước khi retry.
-- **MULTI/EXEC không thay cấu hình persistence hoặc bảo đảm không mất dữ liệu**; backup, replication, RPO/RTO vẫn cần được thiết kế và kiểm chứng.
+- **`MULTI` starts queuing, not executing.** Every valid command in the transaction receives `QUEUED`; `EXEC` is what executes them.
+- **`EXEC` returns an array of results in queued order**, which may include runtime error elements.
+- **During EXEC, no commands from other clients interleave between the transaction's commands** on the executing node.
+- **Queue-time errors** cause `EXECABORT` and run no commands; **runtime errors** do not roll back previously succeeded commands.
+- **`DISCARD` only cancels an unexecuted queue**, and does not roll back a completed EXEC.
+- **WATCH is optimistic locking before MULTI**; when a watched key changes before EXEC, the transaction aborts with null/nil and the application decides whether to retry.
+- **Pipelining reduces round trips without providing atomicity**; Lua/Redis Functions suit conditional atomic check-and-updates, but must stay short and handle errors.
+- **Transactions belong to one connection.** In Cluster, multiple keys must share a hash slot; there is no cross-shard distributed transaction.
+- **Timeouts after sending EXEC produce an outcome that may be unknown to the client.** Idempotency and business reconciliation are needed before retrying.
+- **MULTI/EXEC does not replace persistence configuration or guarantee zero data loss**; backups, replication, and RPO/RTO still require design and verification.
 
-Nắm chắc `MULTI`, `EXEC` và ngữ nghĩa `QUEUED` là nền tảng để thiết kế cập nhật đồng thời an toàn với Redis. Điều quyết định không chỉ là “có transaction hay không”, mà là **đặt ranh giới thực thi đúng chỗ, kiểm tra kết quả đúng cách, bảo vệ điều kiện nghiệp vụ và phục hồi được khi lỗi xảy ra**.
-
+Mastering `MULTI`, `EXEC`, and `QUEUED` semantics is foundational to designing safe concurrent updates with Redis. What matters most is not merely "having a transaction," but **placing the execution boundary in the right spot, inspecting results properly, protecting business invariants, and recovering cleanly when failures happen**.

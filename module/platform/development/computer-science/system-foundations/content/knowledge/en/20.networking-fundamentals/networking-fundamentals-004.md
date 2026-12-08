@@ -1,35 +1,35 @@
-# Đóng gói, tháo gói và đơn vị dữ liệu ở từng lớp
+# Encapsulation, Decapsulation, and Protocol Data Units at Each Layer
 
-Khi một ứng dụng gửi dữ liệu qua mạng, dữ liệu không đi nguyên vẹn từ chương trình này sang chương trình kia dưới một định dạng duy nhất. Mỗi lớp mạng bổ sung thông tin điều khiển của mình để lớp tương ứng ở đầu nhận có thể xử lý dữ liệu. Quá trình thêm thông tin theo từng lớp được gọi là **đóng gói** (*encapsulation*); quá trình đọc và loại bỏ phần thông tin tương ứng ở đầu nhận được gọi là **tháo gói** (*decapsulation*).
+When an application sends data over a network, the data does not travel unchanged from one program to another in a single format. Each network layer adds its own control information so the peer layer at the receiving end can process the data. Adding control information layer by layer is called **encapsulation**; reading and stripping the corresponding control information at the receiver is called **decapsulation**.
 
-Bài học thuộc chương **Nền tảng mạng** của module **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS**. Chủ đề kết nối cách ứng dụng, hệ điều hành, giao thức IP, Ethernet, card mạng và thiết bị định tuyến phối hợp khi truyền dữ liệu. Hiểu đơn vị dữ liệu ở từng lớp giúp đọc packet capture, phân tích MTU, xác định lỗi giao thức và giải thích vì sao cùng một nội dung ứng dụng lại được biểu diễn thành nhiều cấu trúc khác nhau trên đường truyền.
+This lesson belongs to the **Networking Fundamentals** chapter of the **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS** module. It connects how applications, the operating system, IP, Ethernet, network cards, and routing devices coordinate during data transmission. Understanding the data unit at each layer helps with reading packet captures, analyzing MTU, diagnosing protocol errors, and explaining why the same application content appears in different structures on the wire.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích encapsulation và decapsulation trong mô hình TCP/IP và OSI.
-- Phân biệt dữ liệu ứng dụng, segment, datagram, packet, frame và bit.
-- Nhận diện header, payload và trailer trong các giao thức phổ biến.
-- Lần theo quá trình đóng gói HTTP qua TCP, IP và Ethernet.
-- Giải thích vai trò của địa chỉ MAC, địa chỉ IP, port và thông tin kiểm tra lỗi.
-- Phân biệt switch, router và host xử lý đơn vị dữ liệu nào.
-- Mô tả MTU, fragmentation, segmentation và tác động của tunnel.
-- Đọc packet capture theo lớp mà không nhầm ranh giới của các PDU.
+- Explain encapsulation and decapsulation in the TCP/IP and OSI models.
+- Distinguish application data, segments, datagrams, packets, frames, and bits.
+- Identify headers, payloads, and trailers in common protocols.
+- Trace the encapsulation of HTTP over TCP, IP, and Ethernet.
+- Explain the roles of MAC addresses, IP addresses, ports, and error-checking fields.
+- Distinguish which data units switches, routers, and hosts process.
+- Describe MTU, fragmentation, segmentation, and the impact of tunnels.
+- Read packet captures layer by layer without confusing PDU boundaries.
 
-## 1. Vì sao cần đóng gói dữ liệu?
+## 1. Why Is Data Encapsulation Needed?
 
-Một ứng dụng gửi yêu cầu tới máy chủ cần nhiều loại thông tin để dữ liệu tới đúng nơi và được xử lý đúng cách:
+An application sending a request to a server requires multiple kinds of information so the data arrives at the right place and is handled properly:
 
-- Ứng dụng cần biết nội dung yêu cầu và cách phân biệt các trường.
-- TCP hoặc UDP cần biết port để chuyển dữ liệu tới đúng socket.
-- IP cần địa chỉ nguồn/đích để chuyển packet qua các mạng.
-- Ethernet hoặc Wi-Fi cần thông tin liên kết để chuyển frame trên chặng mạng cục bộ.
-- Lớp vật lý cần biểu diễn frame thành tín hiệu hoặc bit để truyền trên môi trường.
+- The application needs to know the request contents and how to distinguish fields.
+- TCP or UDP needs to know ports to deliver data to the right socket.
+- IP needs source/destination addresses to move packets across networks.
+- Ethernet or Wi-Fi needs link information to move frames across the local network hop.
+- The physical layer needs to represent frames as signals or bits for transmission over the medium.
 
-Mỗi lớp giải quyết một phần vấn đề và dùng header (hoặc trailer) của giao thức mình để mang thông tin điều khiển. Payload của một lớp thường là PDU của lớp phía trên.
+Each layer solves part of the problem and uses its protocol header (or trailer) to carry control information. The payload of one layer is typically the PDU of the layer above it.
 
-### 1.1. Ý tưởng đóng gói
+### 1.1. The Idea of Encapsulation
 
-Giả sử ứng dụng tạo một thông điệp HTTP. Khi dữ liệu đi xuống stack:
+Suppose an application creates an HTTP message. As data travels down the stack:
 
 ```text
 HTTP message
@@ -44,122 +44,122 @@ IP packet = IP header + TCP segment
 Ethernet frame = Ethernet header + IP packet + FCS
     |
     v
-Bits / tín hiệu trên môi trường truyền
+Bits / signals on the transmission medium
 ```
 
-Đây là mô hình khái quát cho Ethernet II không gắn VLAN và không tính các trường tiền tố vật lý. Giao thức khác có cấu trúc header/trailer khác; Wi-Fi, PPP, tunnel và các công nghệ liên kết khác không dùng nguyên cấu trúc Ethernet này.
+This is a high-level model for Ethernet II without VLAN tags and excluding physical preamble fields. Other protocols have different header/trailer structures; Wi-Fi, PPP, tunnels, and other link technologies do not use this exact Ethernet layout.
 
-### 1.2. Ý tưởng tháo gói
+### 1.2. The Idea of Decapsulation
 
-Ở đầu nhận, các lớp xử lý theo chiều ngược lại:
+At the receiver, layers process data in the reverse direction:
 
-1. Lớp vật lý nhận tín hiệu và khôi phục bit.
-2. Lớp liên kết kiểm tra frame, địa chỉ MAC và thông tin kiểm tra lỗi; payload được chuyển lên.
-3. IP kiểm tra header và địa chỉ IP; payload được chuyển tới TCP hoặc UDP phù hợp.
-4. TCP/UDP dùng port để phân phối dữ liệu tới socket.
-5. Ứng dụng đọc payload và phân tích message theo giao thức ứng dụng.
+1. The physical layer receives signals and recovers bits.
+2. The link layer inspects the frame, MAC addresses, and error-checking info; the payload is passed upward.
+3. IP inspects its header and IP addresses; the payload is passed to TCP or UDP accordingly.
+4. TCP/UDP uses ports to deliver data to the socket.
+5. The application reads the payload and parses the message according to the application protocol.
 
-Mỗi lớp chỉ xử lý phần thông tin thuộc giao thức của mình và chuyển phần dữ liệu còn lại lên lớp trên. Trên thực tế, một số bước có thể được thực hiện bằng phần cứng NIC, kernel, offload hoặc thư viện; mô hình lớp mô tả trách nhiệm logic chứ không bắt buộc mỗi lớp phải là một chương trình riêng.
+Each layer handles only the control information belonging to its protocol and passes the remaining data upward. In practice, some steps may be handled by NIC hardware, the kernel, offload engines, or libraries; the layered model describes logical responsibilities rather than requiring each layer to be a separate program.
 
-## 2. PDU là gì?
+## 2. What Is a PDU?
 
-**PDU (Protocol Data Unit)** là đơn vị dữ liệu mà một giao thức ở một lớp xử lý. Tên gọi PDU thay đổi theo lớp và theo tài liệu:
+A **PDU (Protocol Data Unit)** is the unit of data processed by a protocol at a given layer. PDU names vary by layer and by source material:
 
-| Lớp trong mô hình TCP/IP | Ví dụ giao thức | Tên PDU thường dùng |
+| Layer in the TCP/IP model | Protocol examples | Common PDU name |
 | --- | --- | --- |
-| Application | HTTP, DNS, SSH | Message, data hoặc application data |
+| Application | HTTP, DNS, SSH | Message, data, or application data |
 | Transport | TCP | TCP segment |
 | Transport | UDP | UDP datagram |
-| Internet / Network | IPv4, IPv6 | IP packet hoặc IP datagram |
+| Internet / Network | IPv4, IPv6 | IP packet or IP datagram |
 | Link / Network access | Ethernet, Wi-Fi | Frame |
-| Physical | Ethernet PHY, Wi-Fi PHY | Bits hoặc symbols/signals |
+| Physical | Ethernet PHY, Wi-Fi PHY | Bits or symbols/signals |
 
-Một số giáo trình dùng từ segment rộng hơn cho PDU tầng vận chuyển, hoặc gọi dữ liệu IP là datagram. Vì vậy, hãy đọc cách đặt tên trong ngữ cảnh giao thức cụ thể. Điểm quan trọng là phân biệt đơn vị dữ liệu của từng lớp.
+Some textbooks use the term segment more broadly for transport PDUs, or refer to IP data as datagrams. Always read naming in the context of the specific protocol. The key is distinguishing the data unit of each layer.
 
-### 2.1. Payload của lớp dưới là PDU của lớp trên
+### 2.1. A Lower Layer's Payload Is an Upper Layer's PDU
 
-Ví dụ với TCP/IP trên Ethernet:
+For TCP/IP over Ethernet:
 
-- HTTP message là dữ liệu được TCP vận chuyển.
-- TCP segment là payload của IP packet.
-- IP packet là payload của Ethernet frame.
-- Ethernet frame được biểu diễn thành chuỗi bit/tín hiệu trên môi trường vật lý.
+- An HTTP message is the data transported by TCP.
+- A TCP segment is the payload of an IP packet.
+- An IP packet is the payload of an Ethernet frame.
+- An Ethernet frame is represented as a sequence of bits/signals on the physical medium.
 
-Khi lớp dưới thêm header, nó không cần hiểu đầy đủ ý nghĩa nghiệp vụ của payload. Ethernet không cần biết payload là HTTP hay DNS; IP không cần hiểu nội dung câu lệnh HTTP; TCP không cần biết trường JSON trong message.
+When a lower layer adds a header, it does not need to understand the business meaning of the payload. Ethernet does not need to know whether the payload is HTTP or DNS; IP does not need to understand HTTP commands; TCP does not need to know JSON fields inside a message.
 
-### 2.2. Không phải mọi lớp đều có một PDU riêng nhìn thấy được
+### 2.2. Not Every Layer Has a Separately Visible PDU
 
-PDU là khái niệm logic. Trong hệ thống thật, ranh giới có thể bị thay đổi bởi segmentation, aggregation, offload, tunnel hoặc cách packet capture được thực hiện. Một lần gọi API không nhất thiết tương ứng một PDU; một PDU cũng không nhất thiết tương ứng một lần đọc ở lớp trên.
+A PDU is a logical concept. In real systems, boundaries can be altered by segmentation, aggregation, offload, tunneling, or how packet capture is performed. A single API call does not necessarily correspond to a single PDU; likewise, one PDU does not necessarily correspond to a single read call at the upper layer.
 
-## 3. Header, payload và trailer
+## 3. Header, Payload, and Trailer
 
-Một PDU thường có thể gồm:
+A PDU typically consists of:
 
-- **Header:** thông tin điều khiển ở đầu PDU, ví dụ địa chỉ, port, độ dài, sequence number hoặc loại giao thức.
-- **Payload:** dữ liệu mà giao thức đang vận chuyển.
-- **Trailer:** thông tin điều khiển ở cuối PDU, thường dùng để kiểm tra lỗi hoặc đánh dấu kết thúc.
+- **Header:** control information at the beginning of the PDU, such as addresses, ports, length, sequence number, or protocol type.
+- **Payload:** the data the protocol is transporting.
+- **Trailer:** control information at the end of the PDU, typically used for error checking or marking the end.
 
-Ví dụ cấu trúc Ethernet II:
+Example Ethernet II structure:
 
 ```text
 +----------------------+--------------------+------------------+
 | Ethernet header      | Payload            | FCS (trailer)    |
 +----------------------+--------------------+------------------+
-| MAC đích, MAC nguồn, | Thường là IP packet| CRC-32           |
-| EtherType, VLAN nếu  |                    |                  |
-| có                   |                    |                  |
+| Dest MAC, Src MAC,   | Usually IP packet  | CRC-32           |
+| EtherType, VLAN if   |                    |                  |
+| present              |                    |                  |
 +----------------------+--------------------+------------------+
 ```
 
-Header và trailer không phải lúc nào cũng có đủ trong mọi giao thức. IP có header nhưng không có trailer kiểm tra toàn bộ payload theo kiểu Ethernet FCS. TCP có header nhưng không có trailer riêng; checksum của TCP bao phủ header và payload TCP cùng pseudo-header IP.
+Headers and trailers are not always present in every protocol. IP has a header but no trailer checking the entire payload in the way Ethernet FCS does. TCP has a header without a separate trailer; TCP's checksum covers the TCP header, payload, and IP pseudo-header.
 
-### 3.1. Vì sao mỗi lớp cần header riêng?
+### 3.1. Why Does Each Layer Need Its Own Header?
 
-Thông tin của một lớp phục vụ một phạm vi khác:
+Each layer's information serves a distinct scope:
 
-| Thông tin | Lớp | Câu hỏi được giải quyết |
+| Information | Layer | Question solved |
 | --- | --- | --- |
-| HTTP method, path, content type | Application | Ứng dụng muốn thực hiện thao tác gì và nội dung có định dạng nào? |
-| TCP source/destination port | Transport | Dữ liệu thuộc kết nối/socket nào? |
-| TCP sequence/ACK number | Transport | Byte nào đã gửi, đã nhận và còn thiếu? |
-| IP source/destination address | Internet | Packet cần đi từ host nào tới host nào? |
-| IP TTL / Hop Limit | Internet | Packet còn được phép đi qua bao nhiêu hop? |
-| MAC source/destination | Link | Frame cần được chuyển tới thiết bị nào trên liên kết hiện tại? |
-| Ethernet FCS | Link | Frame có lỗi bit trong quá trình truyền trên liên kết không? |
+| HTTP method, path, content type | Application | What operation does the application want to perform and in what format? |
+| TCP source/destination port | Transport | Which connection/socket does the data belong to? |
+| TCP sequence/ACK number | Transport | Which bytes have been sent, received, or are missing? |
+| IP source/destination address | Internet | From which host to which host should the packet travel? |
+| IP TTL / Hop Limit | Internet | How many more hops is the packet allowed to traverse? |
+| MAC source/destination | Link | Which device on the current link should receive the frame? |
+| Ethernet FCS | Link | Did the frame suffer bit errors during transmission on this link? |
 
-Không nên dùng một loại địa chỉ thay thế cho loại khác. MAC address phục vụ chuyển frame trên một liên kết; IP address phục vụ định tuyến giữa các mạng; port xác định endpoint dịch vụ ở tầng vận chuyển.
+Do not substitute one type of address for another. MAC addresses handle frame delivery on a single link; IP addresses handle routing between networks; ports identify service endpoints at the transport layer.
 
-## 4. Đóng gói theo mô hình OSI và TCP/IP
+## 4. Encapsulation in the OSI and TCP/IP Models
 
-Hai mô hình thường dùng để học mạng:
+Two models commonly used to study networking:
 
-| OSI | Vai trò khái quát | TCP/IP thường quy chiếu |
+| OSI | General role | Typical TCP/IP mapping |
 | --- | --- | --- |
-| 7. Application | Giao tiếp và định dạng dữ liệu ứng dụng | Application |
-| 6. Presentation | Biểu diễn, mã hóa, nén dữ liệu | Thường gộp vào Application |
-| 5. Session | Quản lý phiên giao tiếp | Thường gộp vào Application hoặc thư viện |
-| 4. Transport | Giao tiếp đầu cuối, port, độ tin cậy, flow control | Transport |
-| 3. Network | Địa chỉ logic và định tuyến | Internet |
-| 2. Data Link | Frame và truyền trên liên kết | Link / Network access |
-| 1. Physical | Bit, tín hiệu và môi trường truyền | Link / Network access (thường mô tả chung) |
+| 7. Application | Application communication and data formatting | Application |
+| 6. Presentation | Data representation, encryption, compression | Often combined into Application |
+| 5. Session | Communication session management | Often combined into Application or libraries |
+| 4. Transport | End-to-end communication, ports, reliability, flow control | Transport |
+| 3. Network | Logical addressing and routing | Internet |
+| 2. Data Link | Frames and transmission over a link | Link / Network access |
+| 1. Physical | Bits, signals, and transmission medium | Link / Network access (often described together) |
 
-Mô hình OSI chia chức năng thành bảy lớp để phân tích. Mô hình TCP/IP thường được trình bày thành bốn hoặc năm lớp tùy tài liệu. Không nên ép mọi giao thức thực tế vào một lớp OSI duy nhất: TLS, DNS, ARP, VLAN và tunnel có thể nằm ở ranh giới hoặc phục vụ nhiều vai trò khác nhau tùy cách mô hình hóa.
+The OSI model divides functions into seven layers for analysis. The TCP/IP model is commonly presented as four or five layers depending on the source. Avoid forcing every real-world protocol into a single OSI layer: TLS, DNS, ARP, VLANs, and tunnels can sit at boundaries or serve multiple roles depending on how they are modeled.
 
-### 4.1. Encapsulation trong mô hình năm lớp
+### 4.1. Encapsulation in the Five-Layer Model
 
 ```mermaid
 flowchart TB
-    A["Application data / message"] --> B["Transport PDU<br/>TCP segment hoặc UDP datagram"]
+    A["Application data / message"] --> B["Transport PDU<br/>TCP segment or UDP datagram"]
     B --> C["Internet PDU<br/>IP packet"]
     C --> D["Link PDU<br/>Frame"]
     D --> E["Physical<br/>Bits / symbols / signals"]
 ```
 
-Mỗi bước đi xuống bổ sung thông tin điều khiển phù hợp. Ở chiều nhận, dữ liệu đi lên và phần header/trailer của từng giao thức được xử lý tại lớp tương ứng.
+Each downward step adds appropriate control information. On the receiving side, data moves upward and each protocol's header/trailer is processed at its respective layer.
 
-## 5. Ví dụ đóng gói một yêu cầu HTTP
+## 5. Example: Encapsulating an HTTP Request
 
-Giả sử trình duyệt gửi một yêu cầu HTTP tới máy chủ web. Để minh họa, giả sử kết nối dùng TCP và packet được truyền trên Ethernet trong mạng LAN:
+Suppose a browser sends an HTTP request to a web server. For illustration, assume the connection uses TCP and packets travel over Ethernet in a LAN:
 
 ```http
 GET /products HTTP/1.1
@@ -168,44 +168,44 @@ Accept: application/json
 
 ```
 
-Ứng dụng tạo các byte của HTTP request. Nếu dùng HTTPS, dữ liệu ứng dụng HTTP trước khi đi vào TCP thường được TLS mã hóa thành TLS records; khi đó TCP mang byte của TLS chứ không nhìn thấy HTTP plaintext. Trong ví dụ dưới đây, bỏ qua TLS để tập trung vào encapsulation cơ bản.
+The application creates the HTTP request bytes. If HTTPS is used, HTTP application data is usually encrypted by TLS into TLS records before entering TCP; TCP then carries TLS bytes rather than plaintext HTTP. In the example below, TLS is omitted to focus on basic encapsulation.
 
-### 5.1. Tầng ứng dụng
+### 5.1. Application Layer
 
-Ứng dụng tạo message gồm request line, header và phần body (nếu có). Nội dung và ranh giới message do HTTP quy định. HTTP/1.1 có quy tắc framing riêng cho body như Content-Length hoặc Transfer-Encoding; HTTP/2 dùng frame ở tầng HTTP/2. TCP không tự hiểu các quy tắc này.
+The application constructs a message consisting of a request line, headers, and a body (if present). Message content and boundaries are defined by HTTP. HTTP/1.1 has its own framing rules for bodies such as Content-Length or Transfer-Encoding; HTTP/2 uses frames at the HTTP/2 layer. TCP does not understand these rules on its own.
 
-### 5.2. Tầng vận chuyển: TCP
+### 5.2. Transport Layer: TCP
 
-TCP nhận byte từ ứng dụng và tạo segment. Header TCP có các trường như:
+TCP receives bytes from the application and builds segments. A TCP header contains fields such as:
 
-- Source port và destination port.
-- Sequence number và acknowledgment number.
-- Data offset, flags và receive window.
-- Checksum và các TCP options nếu có.
+- Source port and destination port.
+- Sequence number and acknowledgment number.
+- Data offset, flags, and receive window.
+- Checksum and TCP options if present.
 
-Port đích thường là port dịch vụ của máy chủ; port nguồn thường là port tạm thời do client sử dụng. TCP segment có thể mang một phần hoặc nhiều phần byte của message ứng dụng.
+The destination port is typically the server's service port; the source port is usually an ephemeral port chosen by the client. A TCP segment may carry a portion or multiple portions of an application message's bytes.
 
-### 5.3. Tầng Internet: IP
+### 5.3. Internet Layer: IP
 
-IP đặt TCP segment vào payload của IP packet. Header IPv4/IPv6 chứa địa chỉ IP nguồn và đích, trường xác định payload tiếp theo, cùng các trường điều khiển khác.
+IP places the TCP segment into the payload of an IP packet. The IPv4/IPv6 header contains source and destination IP addresses, a field identifying the next payload protocol, and other control fields.
 
-Ở đây, địa chỉ IP đích là địa chỉ của host đích (hoặc địa chỉ đích sau khi áp dụng các cơ chế mạng như NAT). Nếu host đích nằm ngoài mạng cục bộ, frame Ethernet đầu tiên thường được gửi tới MAC address của default gateway, không phải MAC address của server từ xa.
+Here, the destination IP address is the address of the destination host (or the destination address after network mechanisms like NAT). If the destination host lies outside the local network, the first Ethernet frame is usually sent to the MAC address of the default gateway, not the MAC address of the remote server.
 
-### 5.4. Tầng liên kết: Ethernet
+### 5.4. Link Layer: Ethernet
 
-Host đặt IP packet vào payload của Ethernet frame. Header Ethernet II thông thường chứa:
+The host places the IP packet into the payload of an Ethernet frame. A standard Ethernet II header contains:
 
-- MAC đích: MAC của next hop trên liên kết hiện tại.
-- MAC nguồn: MAC của giao diện gửi trên liên kết.
-- EtherType: chỉ loại payload, ví dụ IPv4 hoặc IPv6.
+- Destination MAC: the MAC of the next hop on the current link.
+- Source MAC: the MAC of the sending interface on the link.
+- EtherType: indicates payload type, such as IPv4 or IPv6.
 
-Frame Ethernet thường có FCS ở cuối để phát hiện lỗi truyền trên liên kết. VLAN tag 802.1Q có thể được chèn vào frame khi dùng VLAN trunk hoặc cấu hình phù hợp.
+An Ethernet frame typically ends with an FCS to detect transmission errors on the link. An 802.1Q VLAN tag may be inserted into the frame when using VLAN trunks or corresponding configurations.
 
-### 5.5. Tầng vật lý
+### 5.5. Physical Layer
 
-NIC và PHY biến frame thành chuỗi bit/symbol/tín hiệu phù hợp với Ethernet PHY và môi trường truyền (cáp đồng, quang hoặc phương tiện tương ứng). Bên nhận khôi phục bit và chuyển frame lên logic liên kết.
+The NIC and PHY convert the frame into bits/symbols/signals suitable for the Ethernet PHY and transmission medium (copper cable, fiber, or corresponding medium). The receiver recovers the bits and passes the frame up to link logic.
 
-### 5.6. Sơ đồ tổng hợp
+### 5.6. Summary Diagram
 
 ```text
 HTTP request bytes
@@ -222,165 +222,165 @@ IP packet
   = Ethernet frame
 
 Ethernet frame
-  -> bits / symbols / signals trên môi trường
+  -> bits / symbols / signals on the medium
 ```
 
-Sơ đồ không thể hiện tất cả trường của các header. Mục đích là cho thấy PDU của lớp trên trở thành payload của lớp dưới.
+The diagram does not show every field of each header. Its purpose is to illustrate that the PDU of an upper layer becomes the payload of a lower layer.
 
-## 6. Tháo gói ở máy nhận
+## 6. Decapsulation at the Receiver
 
-Khi frame tới card mạng của server, dữ liệu được xử lý theo chiều ngược lại. NIC có thể kiểm tra FCS ở phần cứng và chuyển frame hợp lệ tới driver/kernel. Sau đó:
+When a frame reaches the server's NIC, data is processed in the reverse direction. The NIC may verify the FCS in hardware and pass valid frames to the driver/kernel. Next:
 
-1. **Ethernet:** kiểm tra frame và EtherType, xác định payload là IPv4, IPv6 hoặc giao thức khác.
-2. **IP:** kiểm tra header, địa chỉ đích, TTL/Hop Limit và trường giao thức kế tiếp; chuyển payload tới TCP hoặc UDP.
-3. **TCP/UDP:** xác định socket phù hợp bằng port và thông tin endpoint; TCP sắp xếp byte, kiểm tra checksum và xử lý ACK/retransmission.
-4. **Socket/application:** dữ liệu được cung cấp cho tiến trình đang nhận; ứng dụng phân tích message theo giao thức của mình.
+1. **Ethernet:** checks the frame and EtherType, identifying the payload as IPv4, IPv6, or another protocol.
+2. **IP:** checks the header, destination address, TTL/Hop Limit, and next-protocol field; delivers the payload to TCP or UDP.
+3. **TCP/UDP:** identifies the matching socket using ports and endpoint info; TCP orders bytes, checks the checksum, and handles ACKs/retransmissions.
+4. **Socket/application:** data is delivered to the receiving process; the application parses the message according to its protocol.
 
-Mỗi lớp chỉ loại bỏ hoặc xử lý header/trailer mà nó chịu trách nhiệm. HTTP parser không cần tháo Ethernet header; Ethernet không cần hiểu nội dung HTTP.
+Each layer only removes or processes the header/trailer it is responsible for. An HTTP parser does not strip Ethernet headers; Ethernet does not interpret HTTP content.
 
-### 6.1. Tháo gói không nhất thiết là thao tác xóa byte vật lý
+### 6.1. Decapsulation Is Not Necessarily Deleting Bytes Physically
 
-Trong phần mềm, decapsulation thường là cách mô tả việc lớp dưới chuyển một vùng dữ liệu hoặc buffer cùng metadata lên lớp trên. Kernel có thể điều chỉnh con trỏ tới payload, dùng nhiều buffer hoặc giữ metadata riêng thay vì sao chép và xóa header khỏi bộ nhớ.
+In software, decapsulation typically describes a lower layer passing a memory region or buffer along with metadata to an upper layer. The kernel may adjust a pointer to the payload, use scatter-gather buffers, or track separate metadata rather than copying and deleting header bytes from memory.
 
-Vì vậy, encapsulation/decapsulation là mô hình logic của giao thức. Cách triển khai bộ nhớ phụ thuộc hệ điều hành, driver và phần cứng.
+Thus, encapsulation/decapsulation is a logical protocol model. Actual memory implementation depends on the operating system, drivers, and hardware.
 
-## 7. Điều gì thay đổi khi packet đi qua switch và router?
+## 7. What Changes When a Packet Crosses Switches and Routers?
 
-Một điểm quan trọng: **frame liên kết thường kết thúc tại mỗi hop**, trong khi IP packet có thể tiếp tục qua nhiều router.
+A key point: **link-layer frames usually terminate at each hop**, whereas IP packets can continue across many routers.
 
-### 7.1. Switch lớp 2
+### 7.1. Layer 2 Switches
 
-Switch Ethernet học địa chỉ MAC nguồn trên các port và dùng bảng MAC để chuyển frame tới port phù hợp trong cùng VLAN. Trong hoạt động chuyển tiếp thông thường, switch xử lý header Ethernet và không cần tháo TCP/UDP để quyết định port đầu ra.
+An Ethernet switch learns source MAC addresses on ports and uses its MAC table to forward frames to the appropriate port within the same VLAN. During normal forwarding, the switch inspects the Ethernet header and does not need to unwrap TCP/UDP to choose an output port.
 
-Nếu MAC đích chưa có trong bảng, switch có thể flood frame tới các port phù hợp trong VLAN (ngoại trừ port nhận), tùy loại frame và trạng thái bảng. Switch cũng có thể áp dụng VLAN, spanning tree, ACL hoặc các tính năng khác.
+If the destination MAC is not yet in the table, the switch may flood the frame to appropriate ports in the VLAN (excluding the ingress port), depending on frame type and table state. Switches may also apply VLANs, spanning tree, ACLs, or other features.
 
-### 7.2. Router lớp 3
+### 7.2. Layer 3 Routers
 
-Router nhận frame trên một interface, xử lý header liên kết để lấy IP packet, kiểm tra header IP và tra bảng định tuyến. Nếu cần chuyển tiếp, router đóng gói IP packet vào frame mới phù hợp với liên kết đầu ra.
+A router receives a frame on an interface, processes the link header to extract the IP packet, inspects the IP header, and looks up the routing table. If forwarding is needed, the router encapsulates the IP packet into a new frame suited to the outgoing link.
 
 ```text
 Host A             Router                    Host B
   |                   |                         |
   | Ethernet frame 1  |                         |
   |------------------>|                         |
-  |                   | bỏ header Ethernet cũ   |
-  |                   | xử lý IP packet         |
-  |                   | tạo Ethernet frame mới  |
+  |                   | strip old Ethernet hdr  |
+  |                   | process IP packet       |
+  |                   | build new Ethernet frame|
   |                   |------------------------>|
   |                   |     Ethernet frame 2    |
 ```
 
-Ở mỗi hop Ethernet:
+At each Ethernet hop:
 
-- MAC nguồn/đích thay đổi theo hai interface của liên kết đó.
-- IP nguồn/đích thường giữ nguyên trong định tuyến thông thường end-to-end, trừ khi có NAT, proxy hoặc cơ chế biến đổi địa chỉ.
-- TTL của IPv4 giảm một tại mỗi router; Hop Limit của IPv6 cũng giảm một. Router cập nhật checksum header IPv4 khi TTL thay đổi; IPv6 không có header checksum.
-- TCP segment thường được giữ nguyên khi router chỉ chuyển tiếp IP packet, nhưng các cơ chế như NAT có thể sửa port/địa chỉ và cập nhật checksum liên quan.
+- Source/destination MAC addresses change according to the two interfaces on that link.
+- Source/destination IP addresses generally remain unchanged in normal end-to-end routing, unless NAT, proxies, or address translation mechanisms are present.
+- IPv4 TTL is decremented by one at each router; IPv6 Hop Limit is also decremented by one. The router updates the IPv4 header checksum when TTL changes; IPv6 has no header checksum.
+- The TCP segment generally remains unchanged when a router simply forwards the IP packet, though mechanisms like NAT can rewrite ports/addresses and update related checksums.
 
-### 7.3. Default gateway và MAC next hop
+### 7.3. Default Gateway and Next-Hop MAC
 
-Nếu host A muốn gửi packet tới IP ở mạng khác, host A so sánh địa chỉ đích với subnet của mình. Khi đích không nằm trong subnet cục bộ, host gửi frame tới MAC của default gateway. Host cần biết MAC gateway (thường qua ARP với IPv4 hoặc Neighbor Discovery với IPv6).
+If host A wants to send a packet to an IP on another network, host A compares the destination address against its subnet. When the destination is outside the local subnet, the host sends the frame to the MAC of its default gateway. The host must know the gateway's MAC (typically via ARP for IPv4 or Neighbor Discovery for IPv6).
 
-Router sau đó chọn next hop tiếp theo và dùng địa chỉ liên kết của interface đầu ra để tạo frame mới. Host A không cần biết MAC của server ở mạng xa; địa chỉ MAC chỉ có ý nghĩa trên liên kết cục bộ tương ứng.
+The router then selects the next hop and uses its outgoing interface's link address to build a new frame. Host A does not need to know the MAC of a server on a remote network; MAC addresses have meaning only on their respective local links.
 
-## 8. Địa chỉ và trường điều khiển ở từng lớp
+## 8. Addresses and Control Fields at Each Layer
 
-| Thành phần | Ví dụ | Phạm vi sử dụng |
+| Component | Example | Usage scope |
 | --- | --- | --- |
-| Application identifier | HTTP path /products, DNS query name | Xác định tài nguyên hoặc thao tác ứng dụng |
-| Port TCP/UDP | TCP 443, UDP 53 | Phân phối tới dịch vụ/socket trên host |
-| IP address | IPv4/IPv6 source và destination | Định danh interface/điểm cuối trong hệ thống định tuyến |
-| MAC address | Ethernet source/destination | Chuyển frame trên liên kết lớp 2 |
-| Physical signal | Điện áp, ánh sáng hoặc sóng vô tuyến được mã hóa | Truyền bit trên môi trường |
+| Application identifier | HTTP path `/products`, DNS query name | Identifies an application resource or operation |
+| TCP/UDP port | TCP 443, UDP 53 | Delivers to a service/socket on a host |
+| IP address | IPv4/IPv6 source and destination | Identifies an interface/endpoint within a routed system |
+| MAC address | Ethernet source/destination | Transfers frames over a Layer 2 link |
+| Physical signal | Modulated voltage, light, or radio waves | Transmits bits over a medium |
 
-Địa chỉ ở các lớp phối hợp với nhau:
+Addresses across layers work together:
 
-- IP xác định host/interface đích ở phạm vi liên mạng.
-- Port xác định ứng dụng hoặc socket nhận trên host.
-- MAC xác định next hop trên liên kết hiện tại.
-- Giao thức ứng dụng xác định message và tài nguyên logic.
+- IP identifies the destination host/interface across the internetwork.
+- Port identifies the receiving application or socket on the host.
+- MAC identifies the next hop on the current link.
+- The application protocol identifies messages and logical resources.
 
-Một máy có thể có nhiều interface, nhiều IP, nhiều địa chỉ MAC ảo hoặc nhiều socket. Vì vậy, không nên coi một địa chỉ MAC hay IP là danh tính người dùng hoặc danh tính dịch vụ có thể xác thực.
+A machine may have multiple interfaces, multiple IPs, multiple virtual MAC addresses, or multiple sockets. Therefore, a MAC or IP address should not be treated as an authenticated user identity or service identity.
 
-## 9. MTU, segmentation và fragmentation
+## 9. MTU, Segmentation, and Fragmentation
 
-Các lớp có giới hạn kích thước PDU. **MTU (Maximum Transmission Unit)** của một liên kết thường là kích thước payload lớp 3 tối đa mà liên kết có thể mang trong một frame, không tính header/trailer lớp 2. Với Ethernet phổ biến, MTU IP thường là 1500 byte, nhưng cấu hình và công nghệ có thể khác.
+Layers have PDU size limits. The **MTU (Maximum Transmission Unit)** of a link is typically the maximum Layer 3 payload size that the link can carry in one frame, excluding Layer 2 headers/trailers. On standard Ethernet, the common IP MTU is 1500 bytes, though configurations and technologies vary.
 
-### 9.1. Segmentation ở TCP
+### 9.1. Segmentation in TCP
 
-TCP chia byte stream thành các segment phù hợp với MSS (Maximum Segment Size) và điều kiện truyền. MSS là giới hạn TCP payload mà endpoint quảng bá trong SYN. Với Ethernet MTU 1500 byte, MSS TCP IPv4 thường là 1460 byte nếu không có IP/TCP options làm thay đổi phần header được tính.
+TCP splits the byte stream into segments suited to the **MSS (Maximum Segment Size)** and transmission conditions. MSS is the TCP payload limit advertised by an endpoint in SYN. With a 1500-byte Ethernet MTU, the IPv4 TCP MSS is commonly 1460 bytes when no IP/TCP options alter the accounted header sizes.
 
-Đây là ví dụ điển hình:
+Typical example:
 
 ```text
 Ethernet MTU (IP packet):       1500 bytes
-IPv4 header không options:        20 bytes
-TCP header không options:         20 bytes
+IPv4 header without options:      20 bytes
+TCP header without options:       20 bytes
 -------------------------------------------
-TCP payload tối đa thường gặp:  1460 bytes
+Common max TCP payload:         1460 bytes
 ```
 
-Nếu có TCP options, phần header tăng và kích thước payload trong một segment có thể nhỏ hơn. Các cơ chế offload cũng có thể làm packet capture trên host hiển thị buffer lớn hơn một segment thực sự đi trên dây.
+If TCP options are present, header size increases and payload per segment may be smaller. Offload mechanisms can also cause packet captures on a host to show buffers larger than a single segment actually sent on the wire.
 
-### 9.2. IPv4 fragmentation
+### 9.2. IPv4 Fragmentation
 
-Nếu một IPv4 packet lớn hơn MTU của liên kết kế tiếp và không thể được gửi nguyên vẹn, router có thể phân mảnh packet khi cờ DF (Don't Fragment) không được đặt và các điều kiện IPv4 cho phép. Các mảnh có header IP riêng và được lắp lại ở host đích; việc lắp lại không diễn ra ở từng router trung gian.
+If an IPv4 packet is larger than the next link's MTU and cannot be sent intact, a router may fragment the packet if the DF (Don't Fragment) flag is not set and IPv4 rules permit. Fragments carry their own IP headers and are reassembled at the destination host; reassembly does not occur at every intermediary router.
 
-Fragmentation làm tăng độ phức tạp và rủi ro mất toàn bộ datagram nếu thiếu một fragment. Trong thực tế, Path MTU Discovery thường được dùng để sender điều chỉnh kích thước packet thay vì dựa vào router fragmentation.
+Fragmentation increases complexity and the risk of losing the entire datagram if a single fragment is dropped. In practice, Path MTU Discovery is commonly used so senders adjust packet size rather than relying on router fragmentation.
 
-### 9.3. IPv6 và fragmentation
+### 9.3. IPv6 and Fragmentation
 
-Router IPv6 không phân mảnh packet trên đường chuyển tiếp. Nếu packet quá lớn so với MTU của next hop, router loại bỏ packet và có thể gửi ICMPv6 Packet Too Big để nguồn điều chỉnh. Chỉ host nguồn mới có thể tạo fragment bằng Fragment extension header khi cần.
+IPv6 routers do not fragment packets during forwarding. If a packet exceeds the next hop's MTU, the router drops the packet and may send an ICMPv6 Packet Too Big message so the sender adjusts. Only the source host can create fragments using a Fragment extension header when needed.
 
-Do đó, không nên mô tả fragmentation IPv4 và IPv6 là cùng một cơ chế. Khác biệt này có ảnh hưởng đến cách cấu hình firewall và chẩn đoán lỗi Path MTU.
+Therefore, IPv4 and IPv6 fragmentation should not be described as the exact same mechanism. This difference affects firewall configuration and Path MTU troubleshooting.
 
-### 9.4. Tunnel và overhead
+### 9.4. Tunnels and Overhead
 
-Tunnel thêm một header bên ngoài để mang packet gốc qua một mạng khác. Ví dụ, một IP packet có thể được bọc trong UDP/IP hoặc IP-in-IP; frame lớp 2 ở mạng vận chuyển lại bọc packet ngoài đó.
+A tunnel adds an outer header to carry an original packet across another network. For example, an IP packet may be wrapped inside UDP/IP or IP-in-IP; the transport network's Layer 2 frame then wraps that outer packet.
 
-Mỗi header bổ sung làm tăng overhead và giảm phần dữ liệu còn lại trong MTU của đường truyền. Nếu không tính overhead tunnel, packet có thể vượt MTU và gây fragmentation, ICMP Packet Too Big hoặc black-hole MTU khi thông báo bị chặn.
+Each additional header increases overhead and reduces the remaining data capacity within the path MTU. Failing to account for tunnel overhead can cause packets to exceed MTU and trigger fragmentation, ICMP Packet Too Big messages, or MTU black-holes if those messages are blocked.
 
-### 9.5. Phân biệt segmentation, fragmentation và framing
+### 9.5. Distinguishing Segmentation, Fragmentation, and Framing
 
-| Thuật ngữ | Lớp thường liên quan | Ý nghĩa |
+| Term | Typically involved layer | Meaning |
 | --- | --- | --- |
-| Application framing | Application | Chia byte stream thành message theo giao thức ứng dụng |
-| TCP segmentation | Transport | Chia byte stream thành TCP segment |
-| IP fragmentation | Internet / Network | Chia một IPv4 datagram thành fragment khi cần |
-| Ethernet framing | Link | Đóng gói IP packet vào Ethernet frame |
+| Application framing | Application | Splitting a byte stream into messages per application protocol |
+| TCP segmentation | Transport | Splitting a byte stream into TCP segments |
+| IP fragmentation | Internet / Network | Splitting an IPv4 datagram into fragments when needed |
+| Ethernet framing | Link | Encapsulating an IP packet into an Ethernet frame |
 
-Các thao tác này không thể thay thế cho nhau. Ví dụ, một HTTP message có thể được chia thành nhiều TCP segment; mỗi segment được đặt trong IP packet; mỗi IP packet được đặt trong một frame cho từng liên kết.
+These operations are not interchangeable. For example, an HTTP message can be split across multiple TCP segments; each segment is placed in an IP packet; and each IP packet is placed in a frame for each link.
 
-## 10. Kiểm tra lỗi ở từng lớp
+## 10. Error Checking at Each Layer
 
-Nhiều lớp có cơ chế kiểm tra lỗi nhưng phạm vi bảo vệ khác nhau:
+Several layers have error-checking mechanisms, each with a different protection scope:
 
-| Cơ chế | Phạm vi kiểm tra | Giới hạn |
+| Mechanism | Checking scope | Limitations |
 | --- | --- | --- |
-| Ethernet FCS (CRC-32) | Frame trên liên kết Ethernet | Không bảo vệ end-to-end qua nhiều router; frame thường bị loại tại liên kết có lỗi |
-| IPv4 header checksum | Chỉ header IPv4 | Không kiểm tra payload IP; IPv6 không có header checksum |
-| TCP checksum | TCP header, payload và pseudo-header IP | Phát hiện lỗi truyền; không xác thực mật mã |
-| UDP checksum | UDP header, payload và pseudo-header IP (theo quy tắc IPv4/IPv6) | IPv4 cho phép checksum bằng 0 trong một số trường hợp; IPv6 yêu cầu trong hầu hết trường hợp |
-| TLS authentication/integrity | Record TLS giữa hai endpoint TLS | Phụ thuộc cấu hình, phiên bản và xác thực peer |
-| Application checksum/hash | Dữ liệu theo quy tắc ứng dụng | Chỉ có ý nghĩa theo cách ứng dụng tính và xác minh |
+| Ethernet FCS (CRC-32) | Frame on an Ethernet link | Does not protect end-to-end across multiple routers; frames are usually dropped on the faulty link |
+| IPv4 header checksum | IPv4 header only | Does not check IP payload; IPv6 has no header checksum |
+| TCP checksum | TCP header, payload, and IP pseudo-header | Detects transmission errors; not cryptographic authentication |
+| UDP checksum | UDP header, payload, and IP pseudo-header (per IPv4/IPv6 rules) | IPv4 allows checksum 0 in certain cases; IPv6 requires it in most cases |
+| TLS authentication/integrity | TLS records between two TLS endpoints | Depends on configuration, version, and peer authentication |
+| Application checksum/hash | Data per application rules | Meaningful only as computed and verified by the application |
 
-CRC/FCS chủ yếu phát hiện lỗi ngẫu nhiên trên một liên kết. Checksum TCP/UDP mở rộng phạm vi tới hai endpoint vận chuyển nhưng không chống giả mạo có chủ ý như MAC mật mã hoặc chữ ký số. TLS bổ sung xác thực và bảo vệ toàn vẹn ở tầng cao hơn khi được cấu hình đúng.
+CRC/FCS primarily detects random errors on a single link. TCP/UDP checksums extend coverage between transport endpoints, yet do not prevent intentional tampering like cryptographic MACs or digital signatures. TLS adds authentication and integrity protection at a higher layer when configured properly.
 
-## 11. Đọc packet capture theo từng lớp
+## 11. Reading Packet Captures Layer by Layer
 
-Khi dùng Wireshark hoặc tcpdump, một packet capture thường hiển thị nhiều giao thức lồng nhau. Hãy đọc từ ngoài vào trong:
+When using Wireshark or tcpdump, a packet capture typically displays nested protocols. Read from the outside in:
 
-1. **Frame:** interface/link type, MAC nguồn/đích, VLAN tag, EtherType.
-2. **IP:** phiên bản, source/destination IP, TTL/Hop Limit, protocol/next header, độ dài và fragment fields.
-3. **TCP/UDP:** port nguồn/đích, flags, sequence/ACK hoặc length/checksum.
-4. **Application:** HTTP, DNS hoặc giao thức khác nếu parser nhận diện được và dữ liệu không bị mã hóa.
+1. **Frame:** interface/link type, source/destination MAC, VLAN tag, EtherType.
+2. **IP:** version, source/destination IP, TTL/Hop Limit, protocol/next header, length, and fragment fields.
+3. **TCP/UDP:** source/destination ports, flags, sequence/ACK, or length/checksum.
+4. **Application:** HTTP, DNS, or other protocols if the parser recognizes them and the data is unencrypted.
 
-Ví dụ một packet:
+Example packet:
 
 ```text
 Ethernet II
-  Destination: MAC của gateway
-  Source:      MAC của host client
+  Destination: gateway MAC
+  Source:      client host MAC
   Type:        IPv4
 
 Internet Protocol Version 4
@@ -394,116 +394,116 @@ Transmission Control Protocol
   Flags:            SYN
 ```
 
-Đây là packet minh họa cho bước bắt đầu kết nối TCP; không có HTTP payload vì SYN dùng để thiết lập kết nối. Các địa chỉ thuộc dải tài liệu dùng minh họa, không đại diện một dịch vụ thực.
+This illustrates the start of a TCP connection; there is no HTTP payload because SYN is used to establish the connection. The addresses belong to documentation ranges used for illustration and do not represent a live service.
 
-### 11.1. Capture ở host có thể khác frame trên dây
+### 11.1. Host Captures Can Differ From Frames on the Wire
 
-Packet capture trên máy gửi có thể được thực hiện trước khi NIC hoàn tất checksum hoặc segmentation offload. Vì vậy, công cụ có thể báo checksum chưa hợp lệ hoặc hiển thị một buffer lớn hơn segment thực sự truyền. Trên máy nhận, GRO/LRO có thể gộp nhiều segment trước khi packet capture nhìn thấy.
+A packet capture on a sending host may occur before the NIC completes checksum or segmentation offload. As a result, tools may report invalid checksums or display a buffer larger than a single segment actually transmitted. On a receiving host, GRO/LRO can coalesce multiple segments before the packet capture sees them.
 
-Khi cần xác nhận chính xác frame trên dây, hãy hiểu điểm capture, driver, NIC offload và có thể dùng capture tại switch mirror port hoặc thiết bị độc lập phù hợp. Không kết luận lỗi mạng chỉ từ một cảnh báo checksum trong capture ở host.
+When exact on-the-wire frames must be verified, understand the capture point, driver, and NIC offload behavior, and consider capturing at a switch mirror port or an independent tap device. Do not conclude there is a network fault solely from a checksum warning in a host-side capture.
 
-### 11.2. Checklist phân tích
+### 11.2. Analysis Checklist
 
-- Xác định capture đang ở host gửi, host nhận hay thiết bị trung gian.
-- Xác định giao thức liên kết thực tế: Ethernet, Wi-Fi, loopback, tunnel...
-- Đọc EtherType hoặc trường tương đương để biết payload lớp trên.
-- Đọc địa chỉ IP và trường protocol/next header.
-- Xác định port và trạng thái TCP/UDP.
-- Kiểm tra có fragmentation, retransmission, out-of-order hay MTU issue không.
-- Xác định payload có bị TLS mã hóa hay không trước khi tìm HTTP/DNS plaintext.
+- Determine whether the capture is on the sending host, receiving host, or an intermediary device.
+- Identify the actual link protocol: Ethernet, Wi-Fi, loopback, tunnel, etc.
+- Read the EtherType or equivalent field to identify the upper-layer payload.
+- Read the IP addresses and protocol/next-header field.
+- Identify ports and TCP/UDP state.
+- Check for fragmentation, retransmissions, out-of-order packets, or MTU issues.
+- Determine whether the payload is TLS-encrypted before looking for plaintext HTTP/DNS.
 
-## 12. Ví dụ tổng hợp: một packet đi qua hai mạng
+## 12. Comprehensive Example: A Packet Crossing Two Networks
 
-Giả sử client A ở mạng 192.0.2.0/24 gửi packet tới server B ở mạng 198.51.100.0/24, đi qua router R. Các địa chỉ chỉ dùng minh họa:
+Suppose client A on `192.0.2.0/24` sends a packet to server B on `198.51.100.0/24`, passing through router R. Addresses are illustrative only:
 
-| Thiết bị/interface | IP | MAC |
+| Device / interface | IP | MAC |
 | --- | --- | --- |
 | Client A | 192.0.2.10 | AA-AA-AA-AA-AA-AA |
-| Router R phía A | 192.0.2.1 | R1-R1-R1-R1-R1-R1 |
-| Router R phía B | 198.51.100.1 | R2-R2-R2-R2-R2-R2 |
+| Router R (A side) | 192.0.2.1 | R1-R1-R1-R1-R1-R1 |
+| Router R (B side) | 198.51.100.1 | R2-R2-R2-R2-R2-R2 |
 | Server B | 198.51.100.20 | BB-BB-BB-BB-BB-BB |
 
-Client A xác định server B nằm ngoài subnet cục bộ nên gửi Ethernet frame đầu tiên tới router R:
+Client A determines that server B is outside its local subnet and sends the first Ethernet frame to router R:
 
 ```text
-Frame trên mạng A:
+Frame on network A:
   Ethernet source MAC      = AA-AA-AA-AA-AA-AA
   Ethernet destination MAC = R1-R1-R1-R1-R1-R1
   IP source                = 192.0.2.10
   IP destination           = 198.51.100.20
 ```
 
-Router R nhận frame, xử lý header Ethernet, tra route cho IP đích và tạo frame mới trên mạng B:
+Router R receives the frame, processes the Ethernet header, looks up the route for the destination IP, and builds a new frame on network B:
 
 ```text
-Frame trên mạng B:
+Frame on network B:
   Ethernet source MAC      = R2-R2-R2-R2-R2-R2
   Ethernet destination MAC = BB-BB-BB-BB-BB-BB
   IP source                = 192.0.2.10
   IP destination           = 198.51.100.20
 ```
 
-Trong ví dụ không có NAT:
+In this example without NAT:
 
-- MAC nguồn/đích đổi theo từng liên kết.
-- IP nguồn/đích giữ nguyên.
-- TTL giảm một khi router chuyển tiếp packet.
-- Header checksum IPv4 được cập nhật sau khi TTL thay đổi.
-- TCP port và sequence number không đổi chỉ vì router chuyển tiếp bình thường.
+- Source/destination MAC addresses change on each link.
+- Source/destination IP addresses remain unchanged.
+- TTL decrements by one when the router forwards the packet.
+- The IPv4 header checksum is updated after TTL changes.
+- TCP ports and sequence numbers do not change merely from normal router forwarding.
 
-Nếu có NAT, firewall stateful, tunnel hoặc proxy, một số trường khác có thể được thay đổi hoặc đóng gói thêm. Vì vậy, khi phân tích thực tế phải biết đường đi và các thiết bị trung gian.
+If NAT, stateful firewalls, tunnels, or proxies are present, other fields may be modified or additionally encapsulated. Thus, real-world analysis requires knowing the path and intermediary devices.
 
-## 13. Những nhầm lẫn thường gặp
+## 13. Common Misconceptions
 
-| Nhận định dễ nhầm | Cách hiểu chính xác |
+| Common misconception | Accurate understanding |
 | --- | --- |
-| “Một lần gửi tạo ra một TCP segment và một lần nhận nhận đúng segment đó.” | TCP là byte stream; ranh giới lời gọi gửi/đọc không được bảo toàn. |
-| “IP packet và Ethernet frame là một.” | IP packet là payload của frame lớp liên kết trên một chặng; router có thể đóng gói lại thành frame mới. |
-| “MAC đích luôn là MAC của server.” | Khi server ở mạng khác, MAC đích trên frame đầu tiên thường là MAC của default gateway. |
-| “Router chuyển tiếp nguyên Ethernet frame qua mọi mạng.” | Router xử lý frame vào, lấy IP packet và tạo frame mới trên interface ra. |
-| “Port là địa chỉ của máy.” | Port xác định endpoint dịch vụ/socket ở tầng vận chuyển trên host; IP định địa chỉ mạng. |
-| “Ethernet FCS bảo vệ dữ liệu end-to-end.” | FCS kiểm tra frame trên liên kết Ethernet; frame được tạo lại ở mỗi hop. |
-| “MSS là kích thước message ứng dụng.” | MSS giới hạn TCP payload trong một segment; message ứng dụng có thể lớn hơn và trải qua nhiều segment. |
-| “IPv4 và IPv6 fragmentation hoạt động giống nhau.” | Router IPv4 có thể fragment nếu điều kiện cho phép; router IPv6 không fragment packet khi chuyển tiếp. |
-| “Packet capture báo checksum sai thì chắc chắn mạng làm hỏng packet.” | Capture trên host có thể xảy ra trước checksum/segmentation offload hoàn tất. |
-| “Decapsulation luôn xóa header khỏi bộ nhớ.” | Đó là mô hình logic; triển khai có thể dùng buffer và metadata mà không sao chép/xóa byte. |
+| "One send creates one TCP segment and one receive reads that exact segment." | TCP is a byte stream; send/read call boundaries are not preserved. |
+| "An IP packet and an Ethernet frame are the same thing." | An IP packet is the payload of a link-layer frame on one hop; routers re-encapsulate it into new frames. |
+| "Destination MAC is always the server's MAC." | When the server is on another network, the destination MAC on the first frame is typically the default gateway's MAC. |
+| "Routers forward the same Ethernet frame across all networks." | Routers process incoming frames, extract the IP packet, and build a new frame on the outgoing interface. |
+| "A port is a machine address." | A port identifies a transport service/socket endpoint on a host; IP handles network addressing. |
+| "Ethernet FCS protects data end-to-end." | FCS checks frames on the current Ethernet link; frames are rebuilt at every hop. |
+| "MSS is the application message size." | MSS limits the TCP payload in a single segment; an application message may be larger and span multiple segments. |
+| "IPv4 and IPv6 fragmentation work identically." | IPv4 routers can fragment when conditions allow; IPv6 routers do not fragment packets during forwarding. |
+| "If packet capture reports a bad checksum, the network corrupted the packet." | Host-side capture may happen before checksum/segmentation offload completes. |
+| "Decapsulation always deletes headers from memory." | It is a logical model; implementations can use buffers and metadata without copying or deleting bytes. |
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-**Câu 1.** Khi một HTTP message được truyền qua TCP/IP/Ethernet, PDU nào trở thành payload của Ethernet frame?
+**Question 1.** When an HTTP message is sent over TCP/IP/Ethernet, which PDU becomes the payload of the Ethernet frame?
 
-**Trả lời:** IP packet. IP packet chứa TCP segment; TCP segment mang byte của HTTP message (hoặc TLS record nếu dùng HTTPS).
+**Answer:** The IP packet. The IP packet contains the TCP segment; the TCP segment carries the HTTP message bytes (or TLS records if HTTPS is used).
 
-**Câu 2.** Phân biệt TCP segment, IP packet và Ethernet frame.
+**Question 2.** Distinguish a TCP segment, an IP packet, and an Ethernet frame.
 
-**Trả lời:** TCP segment là PDU tầng vận chuyển; IP packet là PDU tầng Internet mang segment; Ethernet frame là PDU liên kết mang IP packet trên một chặng Ethernet.
+**Answer:** A TCP segment is the transport-layer PDU; an IP packet is the Internet-layer PDU carrying the segment; an Ethernet frame is the link-layer PDU carrying the IP packet over an Ethernet hop.
 
-**Câu 3.** Client gửi packet tới server ở mạng khác. MAC đích của frame đầu tiên thường là ai?
+**Question 3.** A client sends a packet to a server on another network. Whose MAC address is typically the destination MAC of the first frame?
 
-**Trả lời:** MAC của default gateway/next hop trên liên kết cục bộ, không phải MAC của server từ xa.
+**Answer:** The MAC address of the default gateway / next hop on the local link, not the MAC address of the remote server.
 
-**Câu 4.** Router chuyển tiếp packet từ Ethernet interface này sang Ethernet interface khác. Trường nào thường đổi và trường nào thường giữ nguyên nếu không có NAT?
+**Question 4.** A router forwards a packet from one Ethernet interface to another. Which fields typically change and which typically stay the same if no NAT is present?
 
-**Trả lời:** Header Ethernet được tạo lại nên MAC nguồn/đích đổi; IP nguồn/đích thường giữ nguyên. TTL/Hop Limit giảm một và checksum IPv4 header được cập nhật.
+**Answer:** The Ethernet header is rebuilt so source/destination MAC addresses change; source/destination IP addresses typically remain unchanged. TTL/Hop Limit decrements by one and the IPv4 header checksum is updated.
 
-**Câu 5.** MTU Ethernet 1500 byte, IPv4 header 20 byte và TCP header 20 byte, không có options. TCP payload tối đa thường gặp là bao nhiêu?
+**Question 5.** Ethernet MTU is 1500 bytes, IPv4 header is 20 bytes, and TCP header is 20 bytes, with no options. What is the common maximum TCP payload?
 
-**Trả lời:** 1500 - 20 - 20 = 1460 byte.
+**Answer:** 1500 - 20 - 20 = 1460 bytes.
 
-**Câu 6.** Một message ứng dụng dài 5.000 byte có thể được gửi qua bao nhiêu TCP segment?
+**Question 6.** How many TCP segments might a 5,000-byte application message be sent across?
 
-**Trả lời:** Có thể nhiều segment; số lượng phụ thuộc MSS, options, điều kiện truyền và cách stack chia dữ liệu. TCP không giữ message boundary.
+**Answer:** Potentially multiple segments; the exact count depends on MSS, options, transmission conditions, and how the stack segments data. TCP does not preserve message boundaries.
 
-**Câu 7.** Ethernet FCS có thể phát hiện lỗi trên toàn bộ đường đi qua nhiều router không?
+**Question 7.** Can Ethernet FCS detect errors across an entire path spanning multiple routers?
 
-**Trả lời:** Không. FCS kiểm tra frame của liên kết Ethernet hiện tại; mỗi hop tạo frame mới và có FCS tương ứng.
+**Answer:** No. FCS checks the frame of the current Ethernet link; each hop builds a new frame with its own FCS.
 
-**Câu 8.** Vì sao IPv6 router không fragment packet khi chuyển tiếp?
+**Question 8.** Why do IPv6 routers not fragment packets during forwarding?
 
-**Trả lời:** Theo thiết kế IPv6, nguồn điều chỉnh kích thước packet dựa trên Path MTU Discovery; router gửi ICMPv6 Packet Too Big khi packet vượt MTU của next hop. Chỉ host nguồn mới có thể tạo fragment khi cần.
+**Answer:** By IPv6 design, the source adjusts packet size based on Path MTU Discovery; routers send ICMPv6 Packet Too Big when a packet exceeds the next hop's MTU. Only the source host may create fragments when needed.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Encapsulation** là quá trình mỗi lớp thêm header hoặc trailer để mang thông tin điều khiển; **decapsulation** là quá trình lớp tương ứng xử lý phần thông tin đó ở đầu nhận. PDU thường được gọi là application message/data, TCP segment hoặc UDP datagram, IP packet và link-layer frame; ở lớp vật lý, dữ liệu được biểu diễn thành bit/symbol/tín hiệu.
+**Encapsulation** is the process by which each layer adds headers or trailers to carry control information; **decapsulation** is the process by which the corresponding layer handles that control information at the receiver. PDUs are commonly called application messages/data, TCP segments or UDP datagrams, IP packets, and link-layer frames; at the physical layer, data is represented as bits/symbols/signals.
 
-Hãy nhớ payload của lớp dưới thường là PDU của lớp trên. MAC phục vụ chuyển frame trên liên kết hiện tại, IP phục vụ định tuyến giữa các mạng, port phân phối tới socket và giao thức ứng dụng định nghĩa message. Router thường đóng gói IP packet vào frame mới ở mỗi hop; MTU, segmentation và fragmentation quyết định dữ liệu được chia như thế nào. Khi đọc packet capture, hãy đi từ frame vào IP, TCP/UDP rồi tới ứng dụng, đồng thời luôn xác định vị trí capture và các cơ chế offload.
+Remember that a lower layer's payload is typically an upper layer's PDU. MAC addresses move frames over the current link, IP addresses route packets across networks, ports deliver data to sockets, and application protocols define messages. Routers re-encapsulate IP packets into new frames at each hop; MTU, segmentation, and fragmentation determine how data is split. When reading packet captures, work inward from frame to IP, TCP/UDP, and then application, while always accounting for capture point and offload mechanisms.

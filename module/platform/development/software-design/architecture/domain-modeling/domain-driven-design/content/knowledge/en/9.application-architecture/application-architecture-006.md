@@ -1,12 +1,12 @@
-# Ngăn mô hình miền phụ thuộc trực tiếp vào HTTP, cơ sở dữ liệu và framework
+# Preventing the Domain Model from Directly Depending on HTTP, Databases, and Frameworks
 
-Trong Domain-Driven Design (DDD), mô hình miền biểu đạt kiến thức, quy tắc và hành vi cốt lõi của nghiệp vụ. Mô hình này cần được bảo vệ khỏi những chi tiết kỹ thuật thường xuyên thay đổi như HTTP, cấu trúc bảng dữ liệu, ORM và framework. Khi domain phụ thuộc trực tiếp vào các chi tiết đó, thay đổi ở giao diện, cơ sở dữ liệu hoặc công nghệ có thể lan vào quy tắc nghiệp vụ, khiến việc kiểm thử và phát triển mô hình trở nên khó khăn.
+In Domain-Driven Design (DDD), the domain model expresses the knowledge, rules, and core behavior of the business. This model needs to be protected from frequently changing technical details such as HTTP, database table structures, ORMs, and frameworks. When the domain depends directly on those details, changes in the UI, database, or technology can bleed into business rules, making testing and evolving the model difficult.
 
-Một cách tổ chức phổ biến là đặt mô hình miền ở phía trong, để các lớp giao tiếp và hạ tầng phụ thuộc vào nó. HTTP controller chuyển yêu cầu thành lời gọi use case; application service điều phối công việc; domain model thực thi quy tắc; adapter lưu trữ chuyển đổi giữa mô hình miền và cấu trúc persistence. Các lớp bên ngoài có thể thay đổi mà không buộc domain phải biết chúng tồn tại.
+A common way to organize this is to place the domain model on the inside and have interface and infrastructure layers depend on it. HTTP controllers translate requests into use-case calls; application services orchestrate the work; the domain model executes rules; persistence adapters convert between the domain model and persistence structures. Outer layers can change without forcing the domain to know they exist.
 
-## 1. Vấn đề khi mô hình miền phụ thuộc vào công nghệ
+## 1. The Problem When the Domain Model Depends on Technology
 
-Hãy xét một ứng dụng đặt hàng sử dụng Java, Spring và JPA. Ban đầu, nhóm tạo một entity có cả quy tắc nghiệp vụ lẫn annotation của framework:
+Consider an ordering application using Java, Spring, and JPA. Initially, the team creates an entity that holds both business rules and framework annotations:
 
 ```java
 @Entity
@@ -28,32 +28,32 @@ public class Order {
 }
 ```
 
-Đoạn mã này vẫn chứa một quy tắc nghiệp vụ hữu ích: đơn đã giao không thể bị hủy. Tuy nhiên, lớp `Order` đồng thời mang trách nhiệm làm entity của JPA. Nó phải tuân theo một số yêu cầu của persistence framework, chẳng hạn cách khai báo định danh, constructor, quan hệ và cách ORM nạp dữ liệu. Khi domain model phụ thuộc vào các annotation và kiểu dữ liệu của framework, nhóm sẽ khó sử dụng mô hình đó độc lập trong một bài kiểm thử đơn giản, một ứng dụng khác hoặc một cách lưu trữ khác.
+This snippet still contains a useful business rule: a shipped order cannot be cancelled. However, the `Order` class simultaneously carries the responsibility of being a JPA entity. It must obey certain persistence framework requirements, such as how identifiers, constructors, relationships, and ORM loading are declared. When the domain model depends on framework annotations and types, the team will find it hard to use that model independently in a simple test, another application, or a different storage mechanism.
 
-Vấn đề thường xuất hiện rõ hơn khi các mối quan tâm bị trộn lẫn:
+Problems become clearer when concerns are mixed:
 
-- Controller đọc `HttpServletRequest`, lấy header, kiểm tra session rồi truyền trực tiếp các đối tượng HTTP vào domain.
-- Domain entity chứa `@Entity`, `@Column`, `@ManyToOne`, tên bảng và các quy tắc ánh xạ database.
-- Quy tắc nghiệp vụ nằm trong controller, callback của ORM hoặc một lớp service quá phụ thuộc Spring.
-- Domain trả về `ResponseEntity`, mã HTTP hoặc DTO được thiết kế riêng cho API.
-- Entity được tuần tự hóa trực tiếp thành JSON, khiến cấu trúc API phụ thuộc vào cấu trúc persistence.
-- Domain gọi thẳng repository cụ thể, `EntityManager`, JDBC, Redis client hoặc HTTP client.
+- Controllers read `HttpServletRequest`, extract headers, check sessions, and pass HTTP objects directly into the domain.
+- Domain entities contain `@Entity`, `@Column`, `@ManyToOne`, table names, and database mapping rules.
+- Business rules live in controllers, ORM callbacks, or a service class heavily coupled to Spring.
+- The domain returns `ResponseEntity`, HTTP status codes, or DTOs designed specifically for an API.
+- Entities are serialized directly to JSON, making the API contract depend on the persistence structure.
+- The domain calls concrete repositories, `EntityManager`, JDBC, Redis clients, or HTTP clients directly.
 
-Những cách làm này tạo ra các phụ thuộc không cần thiết. Thay đổi giao thức API có thể ảnh hưởng quy tắc miền; thay đổi schema có thể buộc sửa domain; thay framework có thể kéo theo việc viết lại phần nghiệp vụ.
+These practices create unnecessary dependencies. API protocol changes can affect domain rules; schema changes can force domain edits; changing frameworks can require rewriting business logic.
 
-### 1.1. Chi tiết kỹ thuật thay đổi nhanh hơn quy tắc nghiệp vụ
+### 1.1. Technical Details Change Faster Than Business Rules
 
-HTTP, JSON, SQL, ORM và framework là những cách tổ chức giao tiếp hoặc triển khai. Chúng có thể thay đổi theo yêu cầu vận hành, hiệu năng, bảo mật hoặc chiến lược công nghệ. Quy tắc như “đơn đã giao không thể bị hủy” hoặc “tổng tiền đơn hàng không được âm” thường ổn định hơn và có ý nghĩa độc lập với công nghệ.
+HTTP, JSON, SQL, ORMs, and frameworks are ways to organize communication or deployment. They can change due to operational, performance, security, or technology-strategy needs. Rules such as "a shipped order cannot be cancelled" or "an order total cannot be negative" are usually more stable and have meaning independent of technology.
 
-Nếu một quy tắc chỉ có thể thực thi khi Spring đã khởi động, database đang chạy hoặc HTTP request đã tồn tại, domain đang bị buộc vào môi trường triển khai. Điều này làm giảm khả năng hiểu và kiểm chứng nghiệp vụ.
+If a rule can only execute when Spring has started, a database is running, or an HTTP request exists, the domain is tied to the deployment environment. This reduces the understandability and testability of business logic.
 
-## 2. Nguyên tắc phụ thuộc hướng vào mô hình miền
+## 2. The Principle of Dependencies Pointing Toward the Domain Model
 
-Kiến trúc phân lớp, Hexagonal Architecture (Ports and Adapters) và Clean Architecture có cách diễn đạt khác nhau, nhưng cùng nhấn mạnh một ý tưởng: **các chính sách nghiệp vụ quan trọng không nên phụ thuộc trực tiếp vào chi tiết hạ tầng**.
+Layered architecture, Hexagonal Architecture (Ports and Adapters), and Clean Architecture express things differently, yet emphasize the same idea: **important business policies should not depend directly on infrastructure details**.
 
-Domain chứa mô hình và quy tắc nghiệp vụ. Application layer điều phối các ca sử dụng và xác định những cộng tác mà ca sử dụng cần. Các adapter bên ngoài triển khai việc giao tiếp với HTTP, database, message broker, file system hoặc dịch vụ của bên thứ ba.
+Domain contains the business model and rules. The application layer orchestrates use cases and defines the collaborations a use case needs. Outer adapters implement communication with HTTP, databases, message brokers, file systems, or third-party services.
 
-Sơ đồ phụ thuộc khái quát:
+Overview dependency diagram:
 
 ```mermaid
 flowchart TB
@@ -69,13 +69,13 @@ flowchart TB
     CONFIG --> EXT
 ```
 
-Mũi tên liền thể hiện quan hệ sử dụng hoặc phụ thuộc mã nguồn. Đường nét đứt thể hiện adapter triển khai một port được định nghĩa ở phía trong. Composition root là nơi lắp ráp các thành phần cụ thể; nó biết cả implementation lẫn abstraction để cấu hình ứng dụng.
+Solid arrows indicate usage or source-code dependency. Dashed lines indicate adapters implementing a port defined inside. The composition root is where concrete components are assembled; it knows both implementations and abstractions to configure the application.
 
 ### 2.1. Dependency Rule
 
-Dependency Rule yêu cầu hướng phụ thuộc mã nguồn đi từ lớp ngoài vào lớp trong. Domain không import HTTP framework, ORM, driver database hay client của dịch vụ ngoài. Application có thể phụ thuộc domain và các abstraction cần thiết. Adapter phụ thuộc vào application hoặc domain để chuyển đổi dữ liệu và thực hiện giao tiếp.
+The Dependency Rule requires source-code dependencies to go from outer layers to inner layers. Domain does not import HTTP frameworks, ORMs, database drivers, or external service clients. Application can depend on domain and required abstractions. Adapters depend on application or domain to translate data and perform communication.
 
-Ví dụ về hướng phụ thuộc mong muốn:
+Example of desired dependency direction:
 
 ```text
 HTTP adapter ───────> Application ───────> Domain
@@ -85,32 +85,32 @@ HTTP adapter ───────> Application ───────> Domain
 Database adapter ─────────────────────────────┘
 ```
 
-Điều quan trọng là hướng phụ thuộc của mã nguồn, không phải chiều dữ liệu chạy lúc chương trình thực thi. Khi một use case gọi `OrderRepository`, đối tượng repository thực tế có thể là adapter JPA được Spring inject. Luồng gọi đi ra adapter, nhưng interface mà application gọi vẫn thuộc phía trong.
+What matters is source-code dependency direction, not the runtime data flow. When a use case invokes `OrderRepository`, the actual repository object may be a JPA adapter injected by Spring. Calls flow outward to the adapter, but the interface called by application still belongs inside.
 
-### 2.2. Tách chính sách khỏi cơ chế
+### 2.2. Separating Policy from Mechanism
 
-- **Policy (chính sách):** quyết định nghiệp vụ như điều kiện hủy đơn, giới hạn chiết khấu, trạng thái hợp lệ hoặc cách tính giá.
-- **Mechanism (cơ chế):** cách nhận yêu cầu HTTP, đọc dữ liệu SQL, gửi message, gọi REST API hoặc khởi tạo transaction.
+- **Policy:** business decisions such as cancellation conditions, discount limits, valid statuses, or pricing calculations.
+- **Mechanism:** how HTTP requests are received, SQL data is read, messages are sent, REST APIs are called, or transactions are started.
 
-Chính sách nên được mô tả bằng domain model hoặc application use case tùy phạm vi của quy tắc. Cơ chế được đặt ở adapter và hạ tầng. Không phải mọi dòng mã đều phải nằm trong domain; mục tiêu là giữ các quy tắc có ý nghĩa nghiệp vụ ở nơi có thể hiểu và kiểm tra chúng mà không cần biết framework.
+Policies should be expressed by the domain model or application use cases depending on the rule's scope. Mechanisms belong in adapters and infrastructure. Not every line of code has to live in domain; the goal is to keep rules with business meaning where they can be understood and verified without knowing frameworks.
 
-## 3. Các lớp và trách nhiệm trong kiến trúc
+## 3. Layers and Responsibilities in the Architecture
 
-### 3.1. Domain layer – mô hình và quy tắc nghiệp vụ
+### 3.1. Domain Layer – Business Model and Rules
 
-Domain layer chứa các khái niệm biểu đạt nghiệp vụ. Tùy mô hình, nó có thể gồm:
+The domain layer holds concepts expressing the business. Depending on the model, it may include:
 
-- **Entity:** đối tượng có định danh và vòng đời riêng.
-- **Value Object:** đối tượng được xác định bằng giá trị, thường bất biến.
-- **Aggregate và Aggregate Root:** ranh giới nhất quán cho một nhóm đối tượng miền.
-- **Domain Service:** hành vi nghiệp vụ không thuộc tự nhiên về một entity hoặc value object cụ thể.
-- **Domain Event:** sự kiện biểu đạt điều có ý nghĩa đã xảy ra trong domain.
-- **Domain Policy/Specification:** quy tắc hoặc điều kiện nghiệp vụ có thể được mô hình hóa độc lập.
-- **Repository abstraction:** hợp đồng nghiệp vụ để truy xuất và lưu aggregate khi domain cần sở hữu khái niệm này.
+- **Entity:** an object with its own identity and lifecycle.
+- **Value Object:** an object defined by its value, typically immutable.
+- **Aggregate and Aggregate Root:** a consistency boundary for a group of domain objects.
+- **Domain Service:** business behavior that does not naturally belong to a specific entity or value object.
+- **Domain Event:** an event expressing something meaningful that happened in the domain.
+- **Domain Policy/Specification:** a business rule or condition that can be modeled independently.
+- **Repository abstraction:** a business contract for retrieving and persisting aggregates when the domain owns this concept.
 
-Domain không nên chứa `HttpServletRequest`, `ResponseEntity`, `JpaRepository`, `EntityManager`, `JdbcTemplate`, `RestTemplate`, `WebClient` hoặc kiểu dữ liệu độc quyền của framework. Domain cũng không nên trả về mã trạng thái HTTP hay định dạng JSON.
+Domain should not contain `HttpServletRequest`, `ResponseEntity`, `JpaRepository`, `EntityManager`, `JdbcTemplate`, `RestTemplate`, `WebClient`, or proprietary framework types. Domain should also not return HTTP status codes or JSON formats.
 
-Một entity thuần Java có thể thể hiện quy tắc mà không cần Spring hoặc database:
+A plain Java entity can express rules without needing Spring or a database:
 
 ```java
 public final class Order {
@@ -142,22 +142,22 @@ public final class Order {
 }
 ```
 
-Lớp trên không biết nó được tạo từ HTTP, đọc từ SQL hay khởi tạo trong unit test. Quy tắc hủy đơn có thể được kiểm thử trực tiếp bằng Java.
+The class above does not know whether it was created from HTTP, read from SQL, or instantiated in a unit test. The order cancellation rule can be tested directly in Java.
 
-### 3.2. Application layer – điều phối ca sử dụng
+### 3.2. Application Layer – Orchestrating Use Cases
 
-Application layer mô tả ứng dụng cung cấp những hành động nào cho actor hoặc hệ thống khác. Một use case thường thực hiện các bước:
+The application layer describes which actions the application provides to actors or other systems. A use case typically performs these steps:
 
-1. Nhận dữ liệu đầu vào đã được adapter chuyển đổi.
-2. Kiểm tra điều kiện ở cấp ca sử dụng như quyền thực hiện hoặc trạng thái quy trình tổng thể.
-3. Tải aggregate hoặc dữ liệu cần thiết qua port.
-4. Gọi hành vi trên domain model.
-5. Lưu thay đổi qua port và điều phối các cộng tác cần thiết.
-6. Trả kết quả ứng dụng để adapter chuyển thành phản hồi phù hợp.
+1. Receives input data already converted by an adapter.
+2. Checks use-case-level conditions such as authorization or overall workflow state.
+3. Loads the aggregate or needed data via a port.
+4. Invokes behavior on the domain model.
+5. Saves changes via a port and coordinates required collaborations.
+6. Returns an application result for the adapter to convert into an appropriate response.
 
-Application service không nên trở thành nơi chứa toàn bộ quy tắc miền. Nó điều phối domain object và các cổng bên ngoài; các invariant và hành vi thuộc aggregate nên nằm trong domain model.
+Application services should not become the place holding all domain rules. They orchestrate domain objects and external ports; invariants and behaviors belonging to an aggregate should reside in the domain model.
 
-Ví dụ một use case hủy đơn:
+Example of a cancel-order use case:
 
 ```java
 public interface CancelOrderUseCase {
@@ -185,11 +185,11 @@ public final class CancelOrderService implements CancelOrderUseCase {
 }
 ```
 
-`CancelOrderCommand` là dữ liệu đầu vào của ca sử dụng, không phải HTTP request. Nó không chứa `HttpServletRequest`, cookie hoặc đối tượng Spring MVC. Nếu use case cần người thực hiện, application nhận một định danh hoặc actor context độc lập với giao thức, sau đó áp dụng chính sách quyền phù hợp.
+`CancelOrderCommand` is use-case input data, not an HTTP request. It does not contain `HttpServletRequest`, cookies, or Spring MVC objects. If the use case needs the actor, application receives a protocol-independent identifier or actor context, then applies appropriate authorization policies.
 
-### 3.3. Ports – hợp đồng cho cộng tác bên ngoài
+### 3.3. Ports – Contracts for External Collaboration
 
-Port mô tả điều mà lớp phía trong cần từ thế giới bên ngoài. Ví dụ, application cần lưu đơn hàng thì khai báo một interface repository:
+Ports describe what inner layers need from the outside world. For example, if application needs to save orders, it declares a repository interface:
 
 ```java
 public interface OrderRepository {
@@ -198,28 +198,28 @@ public interface OrderRepository {
 }
 ```
 
-Port sử dụng kiểu dữ liệu miền hoặc kiểu dữ liệu thuộc application. Nó không nên trả về `JpaRepository`, `Page<Entity>`, `ResultSet` hay một lớp ORM cụ thể. Nhờ vậy, use case chỉ biết khả năng cần thiết, không biết cách lưu trữ.
+Ports use domain data types or application data types. They should not return `JpaRepository`, `Page<Entity>`, `ResultSet`, or a specific ORM class. Thus, the use case knows only the needed capability, not how storage works.
 
-Vị trí interface phụ thuộc ý nghĩa của nó. Nếu repository là một khái niệm của domain và làm việc trực tiếp với aggregate, có thể đặt interface ở domain layer. Nếu port chỉ phục vụ một ca sử dụng hoặc là hợp đồng giao tiếp của application, có thể đặt ở application layer. Điều quan trọng là adapter bên ngoài phụ thuộc vào hợp đồng phía trong, không để domain/application phụ thuộc implementation.
+Interface placement depends on its meaning. If a repository is a domain concept working directly with aggregates, the interface can be placed in the domain layer. If a port serves only one use case or is an application communication contract, it can be placed in the application layer. What matters is that outer adapters depend on inner contracts, rather than letting domain/application depend on implementations.
 
-### 3.4. Adapters và infrastructure – chi tiết giao tiếp
+### 3.4. Adapters and Infrastructure – Communication Details
 
-Adapter chuyển đổi giữa hợp đồng phía trong với công nghệ cụ thể. Các adapter thường gặp:
+Adapters convert between inner contracts and concrete technologies. Common adapters:
 
-- **Inbound adapter:** HTTP controller, GraphQL resolver, command-line interface, message consumer hoặc scheduled job. Chúng nhận đầu vào và gọi use case.
-- **Persistence adapter:** JPA, JDBC, MongoDB, Redis hoặc file storage. Chúng triển khai repository/port và chuyển đổi dữ liệu.
-- **External service adapter:** REST client, SOAP client, SDK của nhà cung cấp hoặc message producer.
-- **Presentation adapter:** chuyển kết quả use case thành JSON, HTML hoặc định dạng giao tiếp khác.
+- **Inbound adapter:** HTTP controller, GraphQL resolver, command-line interface, message consumer, or scheduled job. They receive input and invoke use cases.
+- **Persistence adapter:** JPA, JDBC, MongoDB, Redis, or file storage. They implement repositories/ports and transform data.
+- **External service adapter:** REST client, SOAP client, vendor SDK, or message producer.
+- **Presentation adapter:** converts use-case results into JSON, HTML, or another communication format.
 
-Infrastructure chứa implementation và cấu hình kỹ thuật như connection pool, serializer, ORM mapping, HTTP client, message broker và logging. Các thành phần này có thể sử dụng framework vì chúng chính là phần gắn với framework.
+Infrastructure contains implementations and technical configuration such as connection pools, serializers, ORM mappings, HTTP clients, message brokers, and logging. These components can use frameworks because they are specifically the framework-bound parts.
 
-## 4. Ngăn HTTP xâm nhập domain
+## 4. Preventing HTTP from Penetrating the Domain
 
-HTTP là giao thức ở rìa hệ thống. Domain không cần biết request được gửi bằng `POST`, `PATCH`, header nào hay mã phản hồi nào. Controller có trách nhiệm chuyển đổi giao thức thành lời gọi application.
+HTTP is a protocol at the edge of the system. The domain does not need to know whether a request arrived via `POST`, `PATCH`, which headers were present, or which response status code is returned. Controllers are responsible for translating the protocol into application calls.
 
-### 4.1. Controller chỉ làm nhiệm vụ chuyển đổi và điều phối
+### 4.1. Controllers Only Handle Translation and Dispatching
 
-Ví dụ controller Spring MVC:
+Example Spring MVC controller:
 
 ```java
 @RestController
@@ -239,31 +239,31 @@ public class OrderController {
 }
 ```
 
-Ví dụ rút gọn này minh họa vị trí chuyển đổi; ứng dụng thực tế cần lấy actor từ cơ chế xác thực đã được cấu hình, không hard-code người dùng như ví dụ. Controller có thể thực hiện các việc sau:
+This condensed example illustrates where translation happens; a real application must obtain the actor from configured authentication rather than hardcoding a user as shown. A controller can perform the following:
 
-- Đọc path, query, header và body.
-- Kiểm tra định dạng đầu vào ở mức giao thức.
-- Chuyển request DTO thành command/query của application.
-- Gọi use case.
-- Chuyển kết quả hoặc lỗi thành HTTP response.
+- Read path, query, header, and body values.
+- Validate input format at the protocol level.
+- Convert request DTOs into application commands/queries.
+- Invoke the use case.
+- Convert results or errors into HTTP responses.
 
-Controller không nên tự thực hiện quy tắc như “đơn đã giao không thể hủy” hoặc “chỉ chủ đơn mới được hủy”. Quy tắc nghiệp vụ thuộc domain; kiểm tra quyền truy cập có thể thuộc application/security policy tùy cách tổ chức, nhưng không nên bị gắn cứng với đối tượng request HTTP.
+Controllers should not enforce rules such as "a shipped order cannot be cancelled" or "only the order owner may cancel". Business rules belong to the domain; access checks may belong to application/security policies depending on organization, but should not be hardcoded to HTTP request objects.
 
-### 4.2. Phân biệt request DTO, command và domain object
+### 4.2. Distinguishing Request DTOs, Commands, and Domain Objects
 
-Ba loại dữ liệu này có mục đích khác nhau:
+These three data types serve different purposes:
 
-| Loại | Mục đích | Ví dụ |
+| Type | Purpose | Examples |
 |---|---|---|
-| HTTP request DTO | Biểu diễn payload của API | `CancelOrderRequest` với JSON field |
-| Application command | Diễn đạt ý định thực hiện một ca sử dụng | `CancelOrderCommand` |
-| Domain object | Biểu diễn khái niệm và trạng thái nghiệp vụ | `Order`, `OrderId`, `OrderStatus` |
+| HTTP request DTO | Represents the API payload | `CancelOrderRequest` with JSON fields |
+| Application command | Expresses intent to execute a use case | `CancelOrderCommand` |
+| Domain object | Represents business concepts and state | `Order`, `OrderId`, `OrderStatus` |
 
-Không nhất thiết phải tạo ba lớp riêng cho mọi endpoint. Với ứng dụng nhỏ, request DTO có thể chuyển thẳng thành command nếu cấu trúc và vòng đời phù hợp. Tuy nhiên, không nên để domain phụ thuộc vào kiểu request của Spring hoặc để thay đổi JSON làm thay đổi quy tắc miền.
+It is not necessary to create three separate classes for every endpoint. For small applications, a request DTO can be converted straight into a command if structures and lifecycles align. However, avoid letting domain depend on Spring request types or letting JSON changes alter domain rules.
 
-### 4.3. Chuyển lỗi miền thành phản hồi HTTP
+### 4.3. Translating Domain Errors into HTTP Responses
 
-Domain có thể ném một ngoại lệ nghiệp vụ như `OrderCannotBeCancelledException`. Controller advice hoặc inbound adapter chuyển ngoại lệ đó thành mã HTTP và cấu trúc lỗi của API.
+The domain can throw a business exception such as `OrderCannotBeCancelledException`. Controller advice or an inbound adapter translates that exception into an HTTP status code and API error structure.
 
 ```java
 @RestControllerAdvice
@@ -279,15 +279,15 @@ public class ApiExceptionHandler {
 public record ApiError(String code, String message) {}
 ```
 
-Domain không cần biết ngoại lệ được ánh xạ thành HTTP 409, HTTP 422 hay một mã lỗi của giao thức khác. Một CLI có thể hiển thị thông báo; message consumer có thể ghi nhận lỗi hoặc đưa message vào dead-letter queue theo chính sách riêng.
+The domain does not need to know whether the exception is mapped to HTTP 409, HTTP 422, or an error code of another protocol. A CLI can display a message; a message consumer can log the error or send the message to a dead-letter queue according to its own policy.
 
-## 5. Ngăn database và ORM xâm nhập domain
+## 5. Preventing Databases and ORMs from Penetrating the Domain
 
-Database biểu diễn dữ liệu theo cách phù hợp cho lưu trữ, truy vấn và vận hành. Domain model biểu diễn quy tắc và ngôn ngữ nghiệp vụ. Hai mô hình có thể liên quan nhưng không nhất thiết phải giống nhau.
+Databases represent data in ways suited for storage, querying, and operations. The domain model represents business rules and language. The two models may relate but do not have to be identical.
 
-### 5.1. Repository abstraction ở phía trong, implementation ở phía ngoài
+### 5.1. Repository Abstractions Inside, Implementations Outside
 
-Application hoặc domain khai báo hợp đồng cần thiết:
+Application or domain declares the contract it needs:
 
 ```java
 public interface OrderRepository {
@@ -296,7 +296,7 @@ public interface OrderRepository {
 }
 ```
 
-Infrastructure triển khai hợp đồng bằng JPA:
+Infrastructure implements the contract using JPA:
 
 ```java
 @Repository
@@ -324,11 +324,11 @@ public class JpaOrderRepositoryAdapter implements OrderRepository {
 }
 ```
 
-`SpringDataOrderRepository` là interface kỹ thuật của Spring Data và chỉ xuất hiện ở adapter. Domain/application không biết nó tồn tại.
+`SpringDataOrderRepository` is a technical Spring Data interface and appears only in the adapter. Domain/application do not know it exists.
 
-### 5.2. Persistence model và domain model
+### 5.2. Persistence Model and Domain Model
 
-Khi dùng ORM, có thể tạo một persistence model riêng để phản ánh schema và yêu cầu mapping:
+When using an ORM, a separate persistence model can be created to reflect the schema and mapping requirements:
 
 ```java
 @Entity
@@ -347,11 +347,11 @@ public class OrderJpaEntity {
         this.status = status;
     }
 
-    // getters cần thiết cho mapper
+    // getters needed for mapper
 }
 ```
 
-Mapper chuyển đổi hai mô hình:
+A mapper converts between the two models:
 
 ```java
 public final class OrderMapper {
@@ -371,37 +371,37 @@ public final class OrderMapper {
 }
 ```
 
-Ví dụ chỉ gồm hai field để làm rõ hướng chuyển đổi. Trong hệ thống thực tế, mapper phải xử lý đầy đủ value object, quan hệ aggregate, collection, version và các quy tắc tương thích dữ liệu.
+The example has only two fields to clarify conversion direction. In a real system, the mapper must handle value objects, aggregate relationships, collections, versions, and data compatibility rules completely.
 
-Tách persistence model khỏi domain model có lợi khi domain phức tạp, schema khác biệt đáng kể, ORM áp đặt nhiều ràng buộc hoặc cần nhiều cách lưu trữ. Đổi lại, nhóm phải duy trì mapping và kiểm soát sự nhất quán giữa hai mô hình.
+Separating the persistence model from the domain model helps when the domain is complex, the schema differs significantly, the ORM imposes many constraints, or multiple data stores are needed. In return, the team must maintain mapping and ensure consistency between the two models.
 
-Không phải ứng dụng nào cũng cần nhân đôi mọi entity. Với một ứng dụng đơn giản, domain model có thể đồng thời là persistence model nếu việc dùng ORM không làm domain phụ thuộc vào framework và không gây méo mó mô hình. Tuy nhiên, nếu phải thêm annotation hoặc cấu trúc chỉ để ORM hoạt động, hãy đánh giá mức độ đánh đổi. Quyết định nên dựa trên độ phức tạp và chi phí thay đổi, không phải một quy tắc hình thức.
+Not every application needs to duplicate every entity. For a simple application, the domain model can simultaneously serve as the persistence model if ORM usage does not couple the domain to frameworks or distort the model. However, if annotations or structures must be added purely to make the ORM work, evaluate the trade-offs. Decisions should be based on complexity and change cost, not a formalistic rule.
 
-### 5.3. Không để domain trả về cấu trúc database
+### 5.3. Do Not Let the Domain Return Database Structures
 
-Domain không nên trả về `ResultSet`, `Page<OrderJpaEntity>`, `Tuple`, `Document` hoặc một cấu trúc query riêng của database. Nếu cần phân trang hoặc truy vấn đọc phức tạp, application có thể định nghĩa query result phù hợp hoặc dùng một read adapter trả về projection dành cho use case.
+Domain should not return `ResultSet`, `Page<OrderJpaEntity>`, `Tuple`, `Document`, or a database-specific query structure. If pagination or complex read queries are needed, application can define suitable query results or use a read adapter returning a projection tailored for the use case.
 
-Trong CQRS, mô hình đọc có thể được tối ưu cho truy vấn và khác mô hình ghi. Điều đó không làm domain phụ thuộc database: read model và query adapter vẫn là phần của solution/infrastructure, còn các quy tắc ghi quan trọng được bảo vệ trong domain model.
+In CQRS, the read model can be optimized for queries and differ from the write model. That does not make the domain depend on the database: the read model and query adapter remain part of the solution/infrastructure, while critical write rules remain protected in the domain model.
 
-## 6. Ngăn framework xâm nhập domain
+## 6. Preventing Frameworks from Penetrating the Domain
 
-Framework cung cấp dependency injection, transaction, validation, ORM, web routing và nhiều tiện ích. Chúng giúp triển khai nhanh nhưng không nên trở thành ngôn ngữ của domain.
+Frameworks provide dependency injection, transactions, validation, ORM, web routing, and many utilities. They speed up implementation but should not become the language of the domain.
 
-### 6.1. Domain thuần Java
+### 6.1. Plain Java Domain
 
-Một domain model có thể được viết bằng Java thông thường:
+A domain model can be written in plain Java:
 
-- Không cần `@Component`, `@Service`, `@Entity` hoặc annotation của framework.
-- Không kế thừa base class chỉ để đáp ứng container hoặc ORM nếu không có ý nghĩa miền.
-- Không dùng framework exception, request context hoặc lifecycle callback làm cơ chế nghiệp vụ.
-- Không gọi static service locator để lấy dependency.
-- Không phụ thuộc vào reflection hoặc proxy của framework để thực hiện quy tắc cốt lõi.
+- No need for `@Component`, `@Service`, `@Entity`, or framework annotations.
+- Do not extend base classes merely to satisfy a container or ORM if they carry no domain meaning.
+- Do not use framework exceptions, request contexts, or lifecycle callbacks as business mechanisms.
+- Do not call static service locators to retrieve dependencies.
+- Do not rely on framework reflection or proxies to execute core rules.
 
-Điều này giúp domain có thể được khởi tạo bằng `new`, kiểm thử nhanh và tái sử dụng trong nhiều adapter.
+This allows the domain to be instantiated with `new`, tested rapidly, and reused across multiple adapters.
 
-### 6.2. Dependency injection và composition root
+### 6.2. Dependency Injection and Composition Root
 
-Domain không cần tự tìm implementation của repository. Application nhận abstraction qua constructor; framework wiring ở phía ngoài cung cấp implementation cụ thể.
+The domain does not need to look up repository implementations itself. Application receives abstractions via constructors; framework wiring outside supplies concrete implementations.
 
 ```java
 @Configuration
@@ -413,25 +413,25 @@ public class OrderConfiguration {
 }
 ```
 
-Trong ứng dụng Spring, có thể dùng component scanning và constructor injection thay cho cấu hình thủ công. Dù chọn cách nào, nơi khởi tạo phải biết implementation; domain không nên tự gọi `ApplicationContext.getBean()` hoặc tra cứu dependency từ container.
+In a Spring application, component scanning and constructor injection can be used instead of manual configuration. Either way, the initialization site knows the implementations; domain should not call `ApplicationContext.getBean()` or look up dependencies from a container.
 
-### 6.3. Transaction và các mối quan tâm xuyên suốt
+### 6.3. Transactions and Cross-Cutting Concerns
 
-Transaction là cơ chế hạ tầng nhưng thường cần bao quanh một ca sử dụng. Có vài cách tổ chức:
+Transactions are an infrastructure mechanism yet often need to wrap a use case. There are a few ways to organize this:
 
-- Dùng `@Transactional` ở application service nếu chấp nhận application layer phụ thuộc Spring ở mức có kiểm soát.
-- Dùng transaction decorator hoặc interceptor ở lớp ngoài để giữ application service độc lập framework.
-- Dùng cấu hình transaction ở composition/infrastructure layer, bao quanh lời gọi use case.
+- Use `@Transactional` on the application service if controlled coupling of the application layer to Spring is acceptable.
+- Use a transaction decorator or interceptor in an outer layer to keep application services framework-independent.
+- Configure transactions in the composition/infrastructure layer around use-case invocations.
 
-Điều cần bảo vệ là domain entity không tự mở transaction, không gọi `EntityManager` và không phụ thuộc annotation ORM để thực thi invariant. Ranh giới transaction cần phản ánh yêu cầu nhất quán của ca sử dụng và aggregate, không chỉ phản ánh một request HTTP.
+What must be protected is that domain entities do not open transactions themselves, do not call `EntityManager`, and do not depend on ORM annotations to enforce invariants. Transaction boundaries should reflect consistency requirements of the use case and aggregates, not merely an HTTP request.
 
-Các mối quan tâm như logging, tracing, metrics và security có thể được xử lý bằng middleware, filter, interceptor hoặc decorator. Nếu chúng chứa chính sách nghiệp vụ thực sự, hãy tách phần chính sách đó thành abstraction hoặc service phù hợp để có thể kiểm tra độc lập.
+Concerns such as logging, tracing, metrics, and security can be handled with middleware, filters, interceptors, or decorators. If they contain real business policies, extract those policies into appropriate abstractions or services so they can be verified independently.
 
-## 7. Domain model phải sở hữu invariant
+## 7. The Domain Model Must Own Invariants
 
-Tách framework không có nghĩa là chuyển tất cả logic vào application service. Mục tiêu của DDD là mô hình miền thể hiện hành vi và bảo vệ các quy tắc quan trọng.
+Separating frameworks does not mean moving all logic into application services. The goal of DDD is for the domain model to express behavior and protect critical rules.
 
-Ví dụ, nếu đơn hàng không thể có tổng tiền âm, quy tắc đó nên được bảo vệ bởi value object hoặc aggregate khi tạo và thay đổi dữ liệu. Nếu chỉ controller kiểm tra, một message consumer hoặc batch job có thể bỏ qua quy tắc.
+For example, if an order cannot have a negative total, that rule should be protected by a value object or aggregate when creating and mutating data. If only the controller checks it, a message consumer or batch job can bypass the rule.
 
 ```java
 public record Money(BigDecimal amount, Currency currency) {
@@ -445,25 +445,25 @@ public record Money(BigDecimal amount, Currency currency) {
 }
 ```
 
-Trong ví dụ này, `Money` bảo vệ một invariant của value object. Lỗi đầu vào ở cấp API như thiếu field hoặc chuỗi không đúng định dạng có thể được xử lý ở adapter; quy tắc giá trị tiền hợp lệ vẫn được bảo vệ trong domain để mọi cách gọi đều tuân theo.
+In this example, `Money` protects an invariant of a value object. API-level input errors such as missing fields or malformed strings can be handled in adapters; valid monetary amount rules remain protected in the domain so every invocation path obeys them.
 
-Một cách kiểm tra vị trí logic:
+A way to verify logic placement:
 
-| Câu hỏi | Vị trí phù hợp thường gặp |
+| Question | Typical Appropriate Location |
 |---|---|
-| Giá trị này có hợp lệ theo quy tắc nghiệp vụ không? | Value Object hoặc Entity/Aggregate |
-| Đơn hàng có được phép hủy ở trạng thái hiện tại không? | Aggregate `Order` |
-| Use case cần tải đơn, gọi hành vi và lưu kết quả ra sao? | Application service |
-| JSON có field bắt buộc và đúng định dạng không? | HTTP adapter / request validation |
-| Mã lỗi miền ánh xạ thành HTTP status nào? | Inbound adapter / exception handler |
-| Dữ liệu miền được lưu thành bảng và cột nào? | Persistence adapter / mapper |
-| Kết nối database và transaction được cấu hình thế nào? | Infrastructure / transaction boundary |
+| Is this value valid according to business rules? | Value Object or Entity/Aggregate |
+| Can the order be cancelled in its current state? | `Order` Aggregate |
+| How should the use case load the order, invoke behavior, and save the result? | Application service |
+| Does the JSON have required fields in the proper format? | HTTP adapter / request validation |
+| Which HTTP status maps to a domain error code? | Inbound adapter / exception handler |
+| Which tables and columns store domain data? | Persistence adapter / mapper |
+| How are database connections and transactions configured? | Infrastructure / transaction boundary |
 
-Ranh giới có thể thay đổi theo mô hình cụ thể, nhưng hãy giữ nguyên tắc: quy tắc nghiệp vụ không nên chỉ tồn tại ở một giao diện hoặc một công nghệ lưu trữ.
+Boundaries may vary by specific model, yet preserve the principle: business rules should not exist only in one interface or one storage technology.
 
-## 8. Tổ chức package và module
+## 8. Package and Module Organization
 
-Một cách tổ chức theo layer có thể như sau:
+A layered organization can look like this:
 
 ```text
 com.example.order
@@ -499,9 +499,9 @@ com.example.order
         └── OrderConfiguration.java
 ```
 
-Đây là ví dụ tổ chức package theo một bounded context hoặc module nghiệp vụ. Một số đội đặt port ở `application.port.out`, một số đặt repository abstraction trong `domain.repository`; hãy chọn vị trí theo ý nghĩa hợp đồng và giữ hướng phụ thuộc nhất quán.
+This is an example of organizing packages around a bounded context or business module. Some teams place ports in `application.port.out`, while others place repository abstractions in `domain.repository`; choose placement according to contract semantics and keep dependency direction consistent.
 
-Với codebase lớn, có thể dùng module build riêng để giới hạn dependency ở mức biên dịch:
+For large codebases, separate build modules can enforce dependencies at compile time:
 
 ```text
 order-domain
@@ -513,13 +513,13 @@ order-application
 order-infrastructure
 ```
 
-Nếu tất cả package cùng nằm trong một module, quy ước package vẫn hữu ích nhưng chưa ngăn được import sai. Có thể bổ sung kiểm tra kiến trúc tự động để phát hiện domain import package Spring, JPA hoặc HTTP.
+If all packages sit in the same module, package conventions remain helpful though they do not prevent wrong imports. Automated architecture checks can be added to detect domain importing Spring, JPA, or HTTP packages.
 
-## 9. Kiểm thử khi domain độc lập hạ tầng
+## 9. Testing When the Domain Is Independent of Infrastructure
 
-Một lợi ích lớn của việc tách domain là có thể kiểm thử hành vi nghiệp vụ mà không cần khởi động framework hoặc database.
+A major benefit of isolating the domain is being able to test business behavior without starting a framework or database.
 
-### 9.1. Unit test cho domain
+### 9.1. Unit Tests for the Domain
 
 ```java
 class OrderTest {
@@ -536,11 +536,11 @@ class OrderTest {
 }
 ```
 
-Test này kiểm tra invariant và hành vi của domain. Nó không cần Spring context, mock HTTP request hoặc database.
+This test checks domain invariants and behavior. It needs no Spring context, mocked HTTP request, or database.
 
-### 9.2. Unit test cho application bằng fake adapter
+### 9.2. Unit Tests for Application Using Fake Adapters
 
-Application service có thể được kiểm thử với repository giả trong bộ nhớ:
+Application services can be tested with an in-memory fake repository:
 
 ```java
 final class InMemoryOrderRepository implements OrderRepository {
@@ -558,98 +558,98 @@ final class InMemoryOrderRepository implements OrderRepository {
 }
 ```
 
-Nhờ phụ thuộc vào interface, use case không cần biết repository là JPA hay fake. Test có thể xác minh ca sử dụng điều phối đúng và gọi domain behavior.
+Because it depends on an interface, the use case does not need to know whether the repository is JPA or a fake. Tests can verify that the use case orchestrates properly and invokes domain behavior.
 
-### 9.3. Integration test cho adapter
+### 9.3. Integration Tests for Adapters
 
-Persistence adapter cần được kiểm tra với database phù hợp để xác minh mapping, truy vấn, transaction và ràng buộc schema. HTTP adapter cần test routing, serialization, authentication và error mapping. Các test này kiểm tra phần tích hợp công nghệ; chúng bổ sung cho unit test domain thay vì thay thế nó.
+Persistence adapters must be tested with an appropriate database to verify mapping, queries, transactions, and schema constraints. HTTP adapters need tests for routing, serialization, authentication, and error mapping. These tests check technological integration; they complement domain unit tests rather than replacing them.
 
-## 10. Những trade-off cần hiểu
+## 10. Trade-offs to Understand
 
-Tách domain khỏi hạ tầng đem lại tính độc lập, nhưng cũng tạo thêm ranh giới và chi phí chuyển đổi. Không nên biến nguyên tắc thành việc tạo interface và mapper cho mọi lớp mà không có lý do.
+Isolating the domain from infrastructure brings independence, yet also adds boundaries and translation overhead. Do not turn the principle into creating interfaces and mappers for every class without reason.
 
-### 10.1. Khi nào nên tách persistence model?
+### 10.1. When Should the Persistence Model Be Separated?
 
-Nên cân nhắc tách khi:
+Consider separating when:
 
-- Domain model giàu hành vi, có aggregate và invariant phức tạp.
-- Schema database được tối ưu cho truy vấn hoặc lưu trữ theo cấu trúc khác domain.
-- ORM buộc domain phải có constructor, setter hoặc quan hệ không phù hợp.
-- Cần lưu một domain model vào nhiều nguồn dữ liệu hoặc thay đổi persistence thường xuyên.
-- Muốn domain module không phụ thuộc thư viện persistence.
+- The domain model is rich in behavior, with complex aggregates and invariants.
+- Database schemas are optimized for queries or storage in structures different from the domain.
+- The ORM forces constructors, setters, or relationships unsuitable for the domain.
+- A domain model must be stored across multiple data sources or persistence changes frequently.
+- You want the domain module to have zero persistence library dependencies.
 
-Có thể dùng chung model khi domain đơn giản, ORM không làm méo mô hình, chi phí mapping lớn hơn lợi ích và nhóm chấp nhận rõ ràng mức độ phụ thuộc. Dù dùng chung, tránh để logic nghiệp vụ phụ thuộc vào lifecycle callback hoặc lazy loading một cách khó kiểm soát.
+Models can be shared when the domain is simple, the ORM does not distort the model, mapping costs outweigh benefits, and the team explicitly accepts the coupling level. Even when shared, avoid letting business logic depend on lifecycle callbacks or lazy loading in hard-to-control ways.
 
-### 10.2. Tránh abstraction không cần thiết
+### 10.2. Avoid Unnecessary Abstractions
 
-Không cần tạo `GenericRepository<T>`, `BaseService<T>` hoặc interface cho mọi class chỉ vì muốn “clean architecture”. Port nên xuất hiện khi có một ranh giới cần bảo vệ hoặc một cộng tác bên ngoài cần thay thế/kiểm soát. Một abstraction không có ý nghĩa nghiệp vụ và không giảm coupling chỉ làm hệ thống khó đọc hơn.
+Do not create `GenericRepository<T>`, `BaseService<T>`, or an interface for every class just for the sake of "clean architecture". Ports should appear when there is a boundary to protect or an external collaboration to swap or control. An abstraction with no business meaning that does not reduce coupling only makes the system harder to read.
 
-### 10.3. Không biến domain thành mô hình dữ liệu nghèo hành vi
+### 10.3. Do Not Turn the Domain into an Anemic Data Model
 
-Một domain không phụ thuộc framework nhưng mọi field đều public, mọi quy tắc nằm trong service và entity chỉ có getter/setter vẫn có thể là mô hình nghèo hành vi (anemic domain model). Hãy đặt hành vi và invariant gần dữ liệu mà chúng bảo vệ, đặc biệt ở aggregate root và value object.
+A domain free of framework dependencies where every field is public, every rule sits in services, and entities have only getters/setters can still be an anemic domain model. Keep behavior and invariants close to the data they protect, especially in aggregate roots and value objects.
 
-Mặt khác, không phải mọi ứng dụng đều cần domain model phức tạp. Một ứng dụng CRUD đơn giản với quy tắc ít và ổn định có thể dùng mô hình đơn giản hơn. DDD khuyến khích mô hình phản ánh độ phức tạp nghiệp vụ thực tế, không yêu cầu tạo thêm tầng cho mọi trường hợp.
+On the other hand, not every application needs a complex domain model. A simple CRUD application with few, stable rules can use a simpler model. DDD encourages models reflecting actual business complexity rather than demanding extra layers in every case.
 
-## 11. Lộ trình refactor khi domain đã bị framework chi phối
+## 11. Refactoring Roadmap When the Domain Is Already Framework-Driven
 
-Không cần viết lại toàn bộ ứng dụng trong một lần. Có thể giảm phụ thuộc theo từng use case:
+You do not need to rewrite the entire application at once. Dependencies can be reduced one use case at a time:
 
-1. **Chọn một quy tắc nghiệp vụ quan trọng.** Ví dụ điều kiện hủy đơn hoặc tính tổng tiền.
-2. **Viết test mô tả hành vi hiện tại.** Ghi nhận các trường hợp hợp lệ và ngoại lệ trước khi di chuyển logic.
-3. **Tách hành vi khỏi controller và ORM callback.** Đưa quy tắc vào entity, value object hoặc domain service phù hợp.
-4. **Loại kiểu framework khỏi chữ ký domain.** Thay `HttpServletRequest`, `Page<Entity>` hoặc `EntityManager` bằng kiểu miền hoặc hợp đồng phù hợp.
-5. **Tạo port cho cộng tác cần thiết.** Chỉ khai báo phương thức mà use case thực sự cần.
-6. **Đưa implementation ra adapter.** Chuyển truy vấn, mapping và lời gọi dịch vụ ngoài sang infrastructure.
-7. **Lắp ráp dependency ở composition root.** Dùng constructor injection hoặc cấu hình rõ ràng.
-8. **Kiểm tra lại hướng phụ thuộc.** Domain không import framework; application không phụ thuộc adapter cụ thể; adapter triển khai port phía trong.
-9. **Bổ sung test theo từng ranh giới.** Unit test cho domain/application và integration test cho adapter.
+1. **Pick a critical business rule.** For example, order cancellation conditions or total calculation.
+2. **Write tests describing current behavior.** Capture valid cases and exceptions before moving logic.
+3. **Extract behavior from controllers and ORM callbacks.** Move rules into the appropriate entity, value object, or domain service.
+4. **Remove framework types from domain signatures.** Replace `HttpServletRequest`, `Page<Entity>`, or `EntityManager` with domain types or appropriate contracts.
+5. **Create ports for needed collaborations.** Declare only the methods the use case genuinely needs.
+6. **Move implementations into adapters.** Relocate queries, mappings, and external service calls into infrastructure.
+7. **Wire dependencies at the composition root.** Use constructor injection or explicit configuration.
+8. **Recheck dependency direction.** Domain imports no frameworks; application depends on no concrete adapters; adapters implement inner ports.
+9. **Add tests at each boundary.** Unit tests for domain/application and integration tests for adapters.
 
-Tiến hành từng bước giúp giữ hành vi hiện có trong khi cải thiện ranh giới. Mỗi lần di chuyển nên có test bảo vệ để tránh vô tình thay đổi quy tắc nghiệp vụ.
+Proceeding incrementally preserves existing behavior while improving boundaries. Each migration step should have protective tests to avoid inadvertently altering business rules.
 
-## 12. Các dấu hiệu kiến trúc cần xem xét
+## 12. Architectural Signs Worth Reviewing
 
-Hãy rà soát khi gặp một trong các dấu hiệu sau:
+Review the design when encountering any of the following signs:
 
-- Domain package import `org.springframework`, `jakarta.persistence`, `javax.servlet` hoặc thư viện client bên ngoài.
-- Domain method nhận `HttpServletRequest`, `MultipartFile`, `ResponseEntity` hoặc DTO API.
-- Entity nghiệp vụ gọi trực tiếp `EntityManager`, `JdbcTemplate`, Redis hoặc REST client.
-- Controller chứa nhiều nhánh điều kiện quyết định trạng thái nghiệp vụ.
-- Thay schema database khiến phải sửa hàng loạt quy tắc miền dù nghiệp vụ không đổi.
-- Không thể tạo một domain object trong unit test nếu chưa khởi tạo application context.
-- Cùng một quy tắc được sao chép trong HTTP controller, message consumer và batch job.
-- API response được serialize trực tiếp từ JPA entity, khiến thay đổi persistence làm vỡ hợp đồng API.
+- Domain packages import `org.springframework`, `jakarta.persistence`, `javax.servlet`, or external client libraries.
+- Domain methods accept `HttpServletRequest`, `MultipartFile`, `ResponseEntity`, or API DTOs.
+- Business entities directly invoke `EntityManager`, `JdbcTemplate`, Redis, or REST clients.
+- Controllers contain many conditional branches deciding business state.
+- Changing database schemas forces edits across numerous domain rules even when business requirements have not changed.
+- A domain object cannot be instantiated in a unit test without starting the application context.
+- The same rule is duplicated across HTTP controllers, message consumers, and batch jobs.
+- API responses serialize JPA entities directly, causing persistence changes to break the API contract.
 
-Một import framework đơn lẻ trong application layer không nhất thiết làm kiến trúc sai hoàn toàn. Hãy đánh giá vị trí và tác động của phụ thuộc. Tuy nhiên, domain layer nên giữ ranh giới rõ nhất vì đây là nơi chứa mô hình và quy tắc cốt lõi.
+A single framework import in the application layer does not necessarily make the entire architecture wrong. Evaluate the location and impact of the dependency. However, the domain layer should maintain the clearest boundary because it holds the core model and rules.
 
-## 13. Checklist thiết kế
+## 13. Design Checklist
 
-Trước khi hoàn tất một use case, hãy kiểm tra:
+Before completing a use case, check:
 
-- Domain model biểu đạt thuật ngữ, hành vi và invariant của nghiệp vụ chưa?
-- Domain có thể được biên dịch và kiểm thử mà không cần HTTP framework, ORM hoặc database không?
-- Controller chỉ chuyển đổi giao thức và gọi use case hay đang chứa quy tắc miền?
-- Application service điều phối use case và gọi domain behavior hay đang trở thành nơi chứa toàn bộ logic?
-- Các port có mô tả đúng nhu cầu của lớp phía trong không?
-- Adapter database và dịch vụ ngoài có nằm ở phía ngoài và triển khai port không?
-- Domain/application có tránh trả về kiểu dữ liệu của HTTP, ORM hoặc database không?
-- Ranh giới transaction có bao quanh ca sử dụng phù hợp không?
-- Lỗi nghiệp vụ có được adapter chuyển thành phản hồi giao thức tương ứng không?
-- Các test domain/application có thể chạy độc lập với hạ tầng không?
-- Có abstraction hoặc mapper nào được tạo mà chưa có lợi ích rõ ràng không?
+- Does the domain model express business terminology, behaviors, and invariants?
+- Can the domain compile and be tested without an HTTP framework, ORM, or database?
+- Do controllers only translate protocols and invoke use cases, or are they holding domain rules?
+- Do application services orchestrate use cases and call domain behavior, or have they become the place holding all logic?
+- Do ports accurately describe the needs of inner layers?
+- Are database and external service adapters placed outside and implementing ports?
+- Do domain/application avoid returning HTTP, ORM, or database data types?
+- Do transaction boundaries wrap use cases appropriately?
+- Are business errors translated by adapters into corresponding protocol responses?
+- Can domain/application tests run independently of infrastructure?
+- Have any abstractions or mappers been created without clear benefit?
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. Vì sao domain model không nên phụ thuộc vào `HttpServletRequest` hoặc `ResponseEntity`?
-2. Dependency Rule yêu cầu hướng phụ thuộc mã nguồn đi theo chiều nào?
-3. Phân biệt trách nhiệm của domain layer, application layer và infrastructure layer.
-4. Port và adapter giải quyết vấn đề phụ thuộc giữa application với database như thế nào?
-5. Khi nào nên tách persistence model khỏi domain model? Khi nào có thể dùng chung?
-6. Vì sao controller không nên quyết định quy tắc “đơn đã giao không thể hủy”?
-7. Transaction boundary nên được đặt ở đâu và vì sao không nên để domain tự mở transaction?
-8. Làm thế nào kiểm thử domain behavior mà không khởi động Spring hoặc database?
-9. Vì sao không nên tạo generic repository hoặc interface cho mọi class một cách máy móc?
-10. Một domain model không có annotation framework nhưng chỉ chứa getter/setter có đảm bảo là rich domain model không? Giải thích.
+1. Why should the domain model not depend on `HttpServletRequest` or `ResponseEntity`?
+2. Which direction does the Dependency Rule require source-code dependencies to go?
+3. Distinguish the responsibilities of the domain layer, application layer, and infrastructure layer.
+4. How do ports and adapters solve dependency issues between application and databases?
+5. When should the persistence model be separated from the domain model? When can they be shared?
+6. Why should a controller not decide the rule "a shipped order cannot be cancelled"?
+7. Where should transaction boundaries be placed, and why should the domain not open transactions itself?
+8. How can domain behavior be tested without starting Spring or a database?
+9. Why should generic repositories or interfaces for every class not be created mechanically?
+10. Does a domain model without framework annotations that contains only getters/setters guarantee a rich domain model? Explain.
 
-## Kết luận
+## Conclusion
 
-Mô hình miền cần tập trung vào ngôn ngữ, hành vi và quy tắc nghiệp vụ. HTTP adapter chuyển đổi giao thức thành lời gọi use case; application layer điều phối; domain thực thi invariant; persistence và external adapter xử lý các chi tiết kỹ thuật thông qua những port được định nghĩa ở phía trong. Hướng phụ thuộc này giúp domain có thể được hiểu, kiểm thử và thay đổi độc lập hơn khi giao diện, cơ sở dữ liệu hoặc framework thay đổi. Mức độ tách model và abstraction nên tương xứng với độ phức tạp thực tế, để kiến trúc vừa bảo vệ được nghiệp vụ vừa giữ mã nguồn dễ đọc và dễ phát triển.
+The domain model should focus on business language, behavior, and rules. HTTP adapters translate protocols into use-case calls; the application layer orchestrates; the domain enforces invariants; persistence and external adapters handle technical details via ports defined on the inside. This dependency direction allows the domain to be understood, tested, and changed more independently when UIs, databases, or frameworks evolve. The degree of model separation and abstraction should match real-world complexity so the architecture both protects the business and keeps the codebase readable and evolvable.

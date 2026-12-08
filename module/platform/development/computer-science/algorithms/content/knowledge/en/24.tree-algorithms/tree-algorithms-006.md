@@ -1,29 +1,29 @@
-# LCA qua duyệt Euler và truy vấn cực tiểu
+# LCA via Euler Tour and Range Minimum Query
 
-**LCA** (*Lowest Common Ancestor – tổ tiên chung gần nhất*) của hai đỉnh u,v trong một **cây có gốc** là **đỉnh sâu nhất** đồng thời là tổ tiên của u và v. Bài toán LCA xuất hiện khi tính khoảng cách giữa hai đỉnh, tìm nơi hai nhánh gặp nhau, xử lý truy vấn trên cây, quan hệ tổ tiên, đường đi và nhiều thuật toán cấu trúc dữ liệu.
+**LCA** (*Lowest Common Ancestor*) of two vertices u,v in a **rooted tree** is the **deepest vertex** that is an ancestor of both u and v. The LCA problem arises when computing distances between two vertices, finding where two branches meet, answering tree queries, checking ancestry, querying paths, and designing data-structure algorithms.
 
-Một kỹ thuật đặc biệt hữu ích là chuyển LCA thành **RMQ** (*Range Minimum Query – truy vấn cực tiểu trên một đoạn mảng*) bằng **duyệt Euler**:
+A particularly useful technique reduces LCA to **RMQ** (*Range Minimum Query* — finding the minimum over an array segment) using an **Euler tour**:
 
-1. Duyệt DFS từ gốc, ghi một đỉnh vào dãy Euler **khi đi vào** và **sau mỗi lần quay về từ con**.
-2. Ghi đồng thời **độ sâu** tương ứng với từng vị trí Euler.
-3. Với mỗi đỉnh v, lưu `first[v]` là **vị trí xuất hiện đầu tiên** của v trong dãy.
-4. Trả lời `LCA(u,v)` bằng **đỉnh có độ sâu nhỏ nhất** trong dãy Euler trên đoạn nối `first[u]` và `first[v]`.
+1. Run DFS from the root, recording a vertex in the Euler sequence **upon entering** and **after returning from each child**.
+2. Simultaneously record the **depth** corresponding to each Euler position.
+3. For each vertex v, store `first[v]` as the **first occurrence index** of v in the sequence.
+4. Answer `LCA(u,v)` by finding the **vertex with minimum depth** in the Euler sequence over the interval between `first[u]` and `first[v]`.
 
-Câu hỏi “tổ tiên chung gần nhất nằm ở đâu?” được chuyển thành “độ sâu nhỏ nhất trên một khoảng chỉ số là bao nhiêu, và thuộc đỉnh nào?”. Để trả lời RMQ nhanh, có thể dùng **Sparse Table** (tiền xử lý O(N log N), mỗi truy vấn O(1)) hoặc **Segment Tree** (xây O(N), mỗi truy vấn O(log N)). Ở đây N là số đỉnh; dãy Euler có chiều dài \(M=2N-1\).
+The question “where is the lowest common ancestor?” is transformed into “what is the minimum depth over an index range, and which vertex does it belong to?”. To answer RMQ quickly, we can use a **Sparse Table** (O(N log N) preprocessing, O(1) per query) or a **Segment Tree** (O(N) build, O(log N) per query). Here N is the number of vertices; the Euler sequence has length \(M=2N-1\).
 
-Bài học trình bày cơ sở toán học, cách ghi Euler đúng, chứng minh quy về RMQ, hai cấu trúc truy vấn, chương trình **Java 17+ chạy độc lập**, kiểm thử và các giới hạn khi dùng cho cây lớn hoặc thay đổi gốc.
+This lesson covers the mathematical foundations, how to record the Euler tour properly, the proof of reduction to RMQ, both query structures, a **standalone Java 17+ program**, testing, and limitations for large trees or rerooting.
 
-## 1. Định nghĩa tổ tiên và LCA trên cây có gốc
+## 1. Definitions of Ancestor and LCA on a Rooted Tree
 
-Cho một cây vô hướng, liên thông, không chu trình, gồm N đỉnh, chọn một **gốc** r. Mỗi đỉnh v khác gốc có **cha** `parent[v]`, là đỉnh ngay trước v trên đường từ r đến v.
+Given a connected, acyclic undirected tree of N vertices, choose a **root** r. Every non-root vertex v has a **parent** `parent[v]`, the vertex immediately before v on the path from r to v.
 
-- **Tổ tiên** của v gồm v, cha của v, cha của cha, ... cho tới r.
-- Theo quy ước thường dùng, **mỗi đỉnh là tổ tiên của chính nó**.
-- **Độ sâu** `depth[v]` là số cạnh từ r tới v: `depth[r]=0`; với v khác r, `depth[v]=depth[parent[v]]+1`.
-- Một **tổ tiên chung** của u và v là đỉnh vừa nằm trên đường r→u vừa nằm trên đường r→v.
-- **LCA(u,v)** là tổ tiên chung có độ sâu **lớn nhất**. Trên một cây có gốc, LCA của mọi cặp đỉnh tồn tại và duy nhất.
+- **Ancestors** of v consist of v, v's parent, grandparent, ... up to r.
+- By the standard convention, **every vertex is an ancestor of itself**.
+- **Depth** `depth[v]` is the number of edges from r to v: `depth[r]=0`; for v≠r, `depth[v]=depth[parent[v]]+1`.
+- A **common ancestor** of u and v is a vertex lying on both path r→u and path r→v.
+- **LCA(u,v)** is the common ancestor with the **maximum** depth. In a rooted tree, the LCA of any pair of vertices exists and is unique.
 
-Ví dụ:
+Example:
 
 ~~~text
           0
@@ -35,35 +35,35 @@ Ví dụ:
    7   8 9 10
 ~~~
 
-Các đỉnh được đánh số 0..10, gốc là 0.
+Vertices are numbered 0..10, and the root is 0.
 
-- `LCA(7,8)=3`: cả 7 và 8 là con của 3.
-- `LCA(7,9)=1`: hai nhánh qua 3 và 4 gặp nhau ở 1.
-- `LCA(7,10)=0`: hai nhánh nằm ở hai phía gốc.
-- `LCA(5,6)=2`: hai nhánh trong cây con của 2.
-- `LCA(9,9)=9`: một đỉnh là tổ tiên của chính nó.
-- `LCA(1,8)=1`: một đỉnh là tổ tiên của đỉnh còn lại.
+- `LCA(7,8)=3`: both 7 and 8 are children of 3.
+- `LCA(7,9)=1`: the two branches through 3 and 4 meet at 1.
+- `LCA(7,10)=0`: the two branches lie on opposite sides of the root.
+- `LCA(5,6)=2`: both branches lie inside subtree 2.
+- `LCA(9,9)=9`: a vertex is an ancestor of itself.
+- `LCA(1,8)=1`: one vertex is an ancestor of the other.
 
-**LCA phụ thuộc vào gốc.** Nếu đổi gốc, quan hệ cha–con và “tổ tiên” có thể thay đổi, dù đồ thị vô hướng giữ nguyên các cạnh. Mọi mảng `depth`, `first` và dãy Euler phải được hiểu **theo đúng gốc đã chọn**.
+**LCA depends on the root.** If you change the root, parent–child and “ancestor” relations can change, even though the undirected graph keeps the same edges. All `depth`, `first`, and Euler arrays must be interpreted **with respect to the chosen root**.
 
-### Nếu đầu vào là rừng thay vì cây?
+### What If the Input Is a Forest Instead of a Tree?
 
-Trong một **rừng** có nhiều thành phần liên thông, hai đỉnh ở hai thành phần khác nhau **không có tổ tiên chung** nếu chưa định nghĩa một siêu gốc. Có thể xử lý mỗi cây độc lập và trả “không tồn tại” khi `componentId[u]!=componentId[v]`.
+In a **forest** with multiple connected components, two vertices in different components **have no common ancestor** unless a super-root is defined. You can process each tree independently and return “nonexistent” when `componentId[u]!=componentId[v]`.
 
-Ví dụ Java trong bài nhận **một cây liên thông** (N≥1, đúng N−1 cạnh vô hướng, không chu trình) và **từ chối** đầu vào không phải cây; nó không lén thêm siêu gốc. Vì vậy mọi cặp đỉnh hợp lệ đều có LCA.
+The Java example in this lesson accepts **a single connected tree** (N≥1, exactly N−1 undirected edges, acyclic) and **rejects** non-tree inputs; it does not silently add a super-root. Thus every valid pair of vertices has an LCA.
 
-## 2. Duyệt Euler nào được dùng cho LCA?
+## 2. Which Euler Tour Is Used for LCA?
 
-Có nhiều khái niệm “Euler tour” trong thuật toán. **Euler tour trên cây để tìm LCA** ở đây không phải bài **đường đi Euler** đi qua mỗi cạnh đúng một lần, và cũng không phải chỉ là dãy thời điểm vào `tin[v]` trong DFS.
+There are several “Euler tour” concepts in algorithms. The **Euler tour on a tree for finding LCA** here is neither the **Eulerian trail** visiting every edge once, nor the sequence of entry times `tin[v]` alone in DFS.
 
-Ta cần một **dãy đỉnh theo sự kiện DFS**:
+We need an **event-based vertex sequence from DFS**:
 
-1. **Ghi u khi lần đầu đi vào u**.
-2. Với mỗi con v của u, duyệt toàn bộ cây con v.
-3. **Ngay sau khi quay lại u từ v, ghi lại u một lần**.
-4. Lặp lại cho mọi con.
+1. **Record u when first entering u**.
+2. For each child v of u, traverse the entire subtree of v.
+3. **Immediately after returning to u from v, record u again once**.
+4. Repeat for all children.
 
-Mã giả:
+Pseudocode:
 
 ~~~text
 eulerDfs(u, parent, depth):
@@ -75,23 +75,23 @@ eulerDfs(u, parent, depth):
         if v == parent:
             continue
         eulerDfs(v, u, depth + 1)
-        euler.add(u)          // Ghi khi quay về u.
+        euler.add(u)          // Record when returning to u.
         eulerDepth.add(depth)
 ~~~
 
-**Mỗi cạnh cây được đi qua hai chiều** trong quá trình DFS (đi xuống và quay lên). Với N≥1 đỉnh, dãy chứa một lần ghi đầu tiên cho gốc và **hai sự kiện cho mỗi cạnh**:
+**Each tree edge is traversed in both directions** during DFS (descending and returning). For N≥1 vertices, the sequence contains one initial entry for the root plus **two events per edge**:
 
 \[
 \boxed{M=2(N-1)+1=2N-1.}
 \]
 
-Một đỉnh lá chỉ xuất hiện một lần. Một đỉnh có k người con xuất hiện k+1 lần: một lần lúc đi vào và một lần sau mỗi con.
+A leaf vertex appears only once. A vertex with k children appears k+1 times: once upon entry and once after each child.
 
-### Euler tour khác thứ tự khám phá DFS
+### Euler Tour Differs from DFS Discovery Order
 
-Thứ tự **khám phá** chỉ ghi mỗi đỉnh đúng một lần, dài N. Nhưng dãy **Euler cho LCA** phải ghi cả lần quay về, dài \(2N-1\).
+**Discovery** order records each vertex once, having length N. However, the **Euler sequence for LCA** must also record returns, having length \(2N-1\).
 
-Ví dụ cây gốc 0 có hai con 1 và 2:
+Example: a tree rooted at 0 with two children 1 and 2:
 
 ~~~text
     0
@@ -99,7 +99,7 @@ Ví dụ cây gốc 0 có hai con 1 và 2:
   1   2
 ~~~
 
-Dãy chỉ ghi lúc vào: `[0,1,2]`, độ sâu `[0,1,1]`. Lấy min đoạn từ 1 đến 2 sẽ có độ sâu 1, **không cho LCA(1,2)=0**. Dãy Euler đúng phải là:
+Recording only on entry gives `[0,1,2]` with depths `[0,1,1]`. Taking the minimum on the range from 1 to 2 gives depth 1, **failing to produce LCA(1,2)=0**. The correct Euler sequence must be:
 
 ~~~text
 Euler:   [0,1,0,2,0]
@@ -107,24 +107,24 @@ Depth:   [0,1,0,1,0]
 first:    0 1   3
 ~~~
 
-Từ vị trí `first[1]=1` tới `first[2]=3`, độ sâu nhỏ nhất là 0 ở vị trí 2, tương ứng đỉnh **0**. Ghi lại đỉnh cha khi quay về là điều **không thể bỏ** trong phép quy LCA→RMQ này.
+From `first[1]=1` to `first[2]=3`, the minimum depth is 0 at index 2, corresponding to vertex **0**. Recording the parent upon returning is **indispensable** in this LCA→RMQ reduction.
 
-### Dãy Euler có lặp đỉnh là bình thường
+### Repeated Vertices in the Euler Sequence Are Normal
 
-Dãy Euler chứa nhiều lần cùng một đỉnh, nhưng `first[u]` chỉ lưu **lần xuất hiện đầu tiên**. Không được thay `first[u]` bằng vị trí xuất hiện cuối cùng hoặc lưu mọi vị trí mà không có quy tắc rõ ràng. Phép quy chuẩn được chứng minh trên **first occurrence**.
+The Euler sequence contains multiple occurrences of the same vertex, while `first[u]` stores only its **first occurrence**. Do not replace `first[u]` with the last occurrence or store arbitrary occurrences without a clear rule. The standard reduction is proved for **first occurrence**.
 
-**Độ sâu ở vị trí i** là `depth[euler[i]]`; hai vị trí khác nhau chứa cùng đỉnh phải có cùng độ sâu gốc. Mỗi bước liên tiếp của Euler thay đổi độ sâu đúng **+1** (đi xuống một cạnh) hoặc **−1** (quay lên một cạnh), trừ trường hợp dãy chỉ có một phần tử.
+**Depth at position i** is `depth[euler[i]]`; two distinct positions holding the same vertex must have the same root depth. Every consecutive step in the Euler sequence changes depth by exactly **+1** (descending one edge) or **−1** (returning up one edge), except when the sequence has only one element.
 
-## 3. Ví dụ Euler tour hoàn chỉnh trên cây 11 đỉnh
+## 3. Complete Euler Tour Example on an 11-Vertex Tree
 
-Dùng cây trong phần 1, với danh sách cạnh được thêm theo thứ tự:
+Use the tree from Section 1 with edges added in this order:
 
 ~~~text
 0-1, 0-2, 1-3, 1-4, 2-5, 2-6,
 3-7, 3-8, 4-9, 5-10
 ~~~
 
-DFS duyệt hàng xóm **theo thứ tự thêm vào** và bỏ qua cha khi duyệt graph vô hướng. Dãy Euler thu được:
+DFS visits neighbors **in insertion order** and skips the parent in the undirected graph. The resulting Euler sequence is:
 
 ~~~text
 Index:   0  1  2  3  4  5  6  7  8  9 10 11 12 13 14 15 16 17 18 19 20
@@ -132,7 +132,7 @@ Vertex:  0  1  3  7  3  8  3  1  4  9  4  1  0  2  5 10  5  2  6  2  0
 Depth:   0  1  2  3  2  3  2  1  2  3  2  1  0  1  2  3  2  1  2  1  0
 ~~~
 
-Dạng mảng:
+As arrays:
 
 ~~~text
 euler     = [0,1,3,7,3,8,3,1,4,9,4,1,0,2,5,10,5,2,6,2,0]
@@ -140,186 +140,186 @@ tourDepth = [0,1,2,3,2,3,2,1,2,3,2,1,0,1,2,3,2,1,2,1,0]
 first     = [0,1,13,2,8,14,18,3,5,9,15]
 ~~~
 
-Ở đây `first` được xếp theo **ID đỉnh**: `first[0]=0`, `first[1]=1`, `first[2]=13`, `first[3]=2`, v.v.
+Here `first` is indexed by **vertex ID**: `first[0]=0`, `first[1]=1`, `first[2]=13`, `first[3]=2`, etc.
 
-### Truy vấn LCA(7,9)
+### Query `LCA(7,9)`
 
 - `first[7]=3`, `first[9]=9`.
-- Đoạn Euler từ chỉ số 3 tới 9: `[7,3,8,3,1,4,9]`.
-- Dãy độ sâu tương ứng: `[3,2,3,2,1,2,3]`.
-- Giá trị nhỏ nhất **1** ở đỉnh **1** ⇒ `LCA(7,9)=1`.
+- Euler slice from index 3 to 9: `[7,3,8,3,1,4,9]`.
+- Corresponding depths: `[3,2,3,2,1,2,3]`.
+- Minimum value **1** at vertex **1** ⇒ `LCA(7,9)=1`.
 
-### Truy vấn LCA(7,10)
+### Query `LCA(7,10)`
 
 - `first[7]=3`, `first[10]=15`.
-- Trên đoạn Euler `[3,15]`, DFS phải quay về **gốc 0** trước khi chuyển sang cây con chứa 10.
-- Vị trí 12 có `euler[12]=0`, `tourDepth[12]=0`.
-- Vì không độ sâu nào âm, min trên đoạn là 0 ⇒ `LCA(7,10)=0`.
+- On Euler slice `[3,15]`, DFS must return to **root 0** before moving to the subtree containing 10.
+- Index 12 has `euler[12]=0`, `tourDepth[12]=0`.
+- Since no depth is negative, the minimum on the range is 0 ⇒ `LCA(7,10)=0`.
 
-### Truy vấn LCA(9,9)
+### Query `LCA(9,9)`
 
-Cả hai mốc `first[9]` đều là **9**, nên đoạn RMQ chỉ gồm **một vị trí**, trả đỉnh 9. Không cần xử lý trường hợp u=v bằng một thuật toán khác.
+Both endpoints `first[9]` equal **9**, so the RMQ range contains **one position**, returning vertex 9. There is no need to handle `u=v` with a separate algorithm.
 
-### Truy vấn LCA(1,8)
+### Query `LCA(1,8)`
 
-Đỉnh 1 là tổ tiên của 8. Đoạn từ `first[1]=1` tới `first[8]=5` chứa đỉnh 1 ở đầu đoạn với độ sâu 1; DFS chưa thể đi ra khỏi cây con của 1 rồi khám phá 8 trước khi quay lại vùng chứa 8. Vì vậy min đoạn là 1 và LCA bằng 1.
+Vertex 1 is an ancestor of 8. The range from `first[1]=1` to `first[8]=5` contains vertex 1 at the left endpoint with depth 1; DFS cannot exit subtree 1 and then discover 8 before returning to 8's region. Thus the range minimum is 1 and LCA is 1.
 
-## 4. Vì sao LCA là cực tiểu độ sâu trên một đoạn Euler?
+## 4. Why Is LCA the Minimum Depth Over an Euler Range?
 
-Đặt:
+Set:
 
 \[
 l=\min(first[u],first[v]),\quad r=\max(first[u],first[v]).
 \]
 
-Giả sử không mất tính tổng quát `first[u] <= first[v]`, và w là **LCA thật** của u,v.
+Assume without loss of generality that `first[u] <= first[v]`, and let w be the **true LCA** of u,v.
 
-**Nhận xét 1.** Trong lúc DFS đi từ lần đầu tới u cho tới lần đầu tới v, đường đi đang hoạt động phải đi từ u **lên tới w** (có thể u=w), rồi mới đi xuống các nhánh cần thiết tới v. Vì u,v nằm trong hai nhánh khác nhau dưới w, hoặc một đỉnh là tổ tiên của đỉnh kia, dãy Euler trên đoạn này có **ít nhất một lần xuất hiện của w**.
+**Observation 1.** As DFS moves from the first visit to u to the first visit to v, the active path must climb from u **up to w** (possibly u=w), and then descend along the necessary branches to v. Because u,v either lie in distinct branches below w or one is an ancestor of the other, the Euler sequence on this interval contains **at least one occurrence of w**.
 
-**Nhận xét 2.** Trước khi khám phá v lần đầu, DFS chưa thể rời khỏi toàn bộ cây con của w để đi lên một tổ tiên thật sự của w rồi quay lại cây con ấy: một khi DFS đã hoàn tất cây con w và quay lên trên, nó **không khám phá lại** một đỉnh chưa thăm trong chính cây con w. Vì vậy trên đoạn `[l,r]`, DFS không lên tới một đỉnh có độ sâu **nhỏ hơn depth[w]**.
+**Observation 2.** Before discovering v for the first time, DFS cannot leave the entire subtree of w to climb to a strict ancestor of w and then return to that subtree: once DFS finishes subtree w and returns upward, it **never discovers** an unvisited vertex inside subtree w. Therefore, on `[l,r]`, DFS never visits a vertex with depth **less than `depth[w]`**.
 
-Hai nhận xét cho:
+Together, the two observations give:
 
 \[
 \boxed{\min_{i=l}^{r} tourDepth[i]=depth[w].}
 \]
 
-Ở độ sâu bằng `depth[w]` trong khoảng đó, đỉnh xuất hiện là **w**, bởi trong cây con w chỉ có một đỉnh có độ sâu này là chính w. Do đó:
+At depth `depth[w]` within that interval, the vertex appearing is **w**, because within subtree w there is only one vertex of that depth, namely w itself. Hence:
 
 \[
 \boxed{LCA(u,v)=euler[\operatorname{argmin}_{i\in[l,r]}tourDepth[i]].}
 \]
 
-**Quan trọng:** RMQ không chỉ trả **giá trị độ sâu nhỏ nhất**, mà cần trả **vị trí (index) đạt cực tiểu**, để ánh xạ ngược ra đỉnh trong Euler. Nếu chỉ lưu giá trị min 1, ta không biết đỉnh cần trả là 1 hay một đỉnh khác có cùng độ sâu ngoài đoạn.
+**Crucial:** RMQ must not return merely the **minimum depth value**, it must return the **index achieving that minimum**, so we can map back to the vertex in `euler`. Storing only the minimum value 1 would not tell us whether the answer is vertex 1 or some other vertex of the same depth outside the range.
 
-### Nếu nhiều vị trí có cùng độ sâu nhỏ nhất?
+### What If Multiple Positions Share the Minimum Depth?
 
-Có thể có nhiều vị trí Euler cùng biểu diễn **đỉnh LCA w**, như đoạn quay về w sau hai nhánh. Chọn **vị trí cực tiểu bên trái nhất** hoặc vị trí bên phải nhất đều trả **cùng một đỉnh w** trong phép quy LCA chuẩn. Chương trình dùng tie-break **vị trí bên trái nhất** để kết quả RMQ xác định.
+Multiple Euler positions can represent the **same LCA vertex w**, such as returning to w after two branches. Choosing the **leftmost minimum position** or the rightmost one both return the **same vertex w** in the standard LCA reduction. The program breaks ties by **leftmost position** so RMQ results are deterministic.
 
-Không được chọn đỉnh có ID nhỏ nhất trên đoạn thay cho đỉnh có **depth nhỏ nhất**; thứ tự ID và mức tổ tiên không có quan hệ toán học bắt buộc.
+Never pick the vertex with the smallest ID in the range instead of the vertex with **minimum depth**; vertex IDs and ancestor levels have no mandatory mathematical relationship.
 
-## 5. RMQ là bài toán gì?
+## 5. What Is the RMQ Problem?
 
-**Range Minimum Query (RMQ)** trên một mảng A trả phần tử nhỏ nhất của **đoạn chỉ số** \([l,r]\). Với LCA, mảng A là `tourDepth`, nhưng cần trả **index của phần tử min**.
+**Range Minimum Query (RMQ)** on an array A returns the minimum element over an **index range** \([l,r]\). For LCA, array A is `tourDepth`, and we need the **index of the minimum element**.
 
-Có nhiều cấu trúc phù hợp:
+Several structures fit:
 
-| Giải pháp RMQ | Tiền xử lý / xây dựng | Thời gian mỗi truy vấn | Bộ nhớ |
+| RMQ Approach | Preprocessing / Build | Query Time | Memory |
 |---|---:|---:|---:|
-| Quét tuyến tính đoạn `[l,r]` | O(1) ngoài Euler | O(M) xấu nhất | O(1) ngoài Euler |
-| Sparse Table cho min | **O(M log M)** | **O(1)** | **O(M log M)** |
+| Linear scan over `[l,r]` | O(1) beyond Euler | O(M) worst case | O(1) beyond Euler |
+| Sparse Table for min | **O(M log M)** | **O(1)** | **O(M log M)** |
 | Segment Tree | **O(M)** | **O(log M)** | **O(M)** |
 | Sqrt decomposition | O(M) | O(√M) | O(√M) |
-| RMQ tuyến tính chuyên dụng | Có thể O(M) | Có thể O(1) | O(M) |
+| Specialized linear RMQ | Can be O(M) | Can be O(1) | O(M) |
 
-M=2N−1, nên các cận được viết theo N tương đương ở bậc lớn.
+Since M=2N−1, big-O bounds in terms of M and N are asymptotically equivalent.
 
-**Với cây tĩnh và rất nhiều truy vấn**, Sparse Table thường là lựa chọn thực dụng: O(N log N) tiền xử lý và O(1) cho mỗi LCA. **Với hạn chế bộ nhớ** hoặc muốn công cụ RMQ có cấu trúc tổng quát hơn, Segment Tree O(N) bộ nhớ và O(log N) truy vấn có thể phù hợp.
+**For a static tree with very many queries**, Sparse Table is often the practical choice: O(N log N) preprocessing and O(1) per LCA. **When memory is constrained** or you want a more general RMQ tool, Segment Tree with O(N) memory and O(log N) queries may fit better.
 
-Đối với RMQ **min**, kết quả được phép ghép từ **hai đoạn có chồng lên nhau** khi dùng Sparse Table: min là phép kết hợp **idempotent** (\(\min(x,x)=x\)). Không thể tùy tiện dùng cách hai đoạn chồng nhau cho bài tính **tổng**, vì phần giao sẽ bị đếm hai lần.
+For **min** RMQ, results may be combined from **two overlapping intervals** in a Sparse Table because `min` is **idempotent** (\(\min(x,x)=x\)). You cannot carelessly reuse two overlapping intervals for **sum** queries, because the overlap would be counted twice.
 
-## 6. Sparse Table: tiền xử lý một lần, LCA O(1)
+## 6. Sparse Table: Preprocess Once, O(1) LCA
 
-Mảng `euler` dài M. Định nghĩa:
+Array `euler` has length M. Define:
 
 \[
-st[k][i]=\text{chỉ số Euler có tourDepth nhỏ nhất trên đoạn }[i,i+2^k-1].
+st[k][i]=\text{Euler index with minimum tourDepth in }[i,i+2^k-1].
 \]
 
-**Khởi tạo** cho mọi `0<=i<M`:
+**Initialization** for all `0<=i<M`:
 
 \[
 st[0][i]=i.
 \]
 
-**Quy hoạch động:** đoạn dài \(2^k\) được chia thành hai nửa liên tiếp dài \(2^{k-1}\):
+**Dynamic programming:** a segment of length \(2^k\) splits into two consecutive halves of length \(2^{k-1}\):
 
 \[
 st[k][i]=
 \operatorname{better}(st[k-1][i],st[k-1][i+2^{k-1}]).
 \]
 
-Hàm `better(a,b)` trả vị trí có `tourDepth` nhỏ hơn; nếu độ sâu bằng nhau, trả vị trí có **index nhỏ hơn**. Điều này bảo đảm kết quả xác định ở mọi cấp.
+The helper `better(a,b)` returns the position with smaller `tourDepth`; on ties in depth, it returns the **smaller index**. This ensures deterministic output at every level.
 
-Bảng chỉ xây ở những i thỏa \(i+2^k\le M\), tránh truy cập mảng ngoài giới hạn.
+The table is built only for i satisfying \(i+2^k\le M\), avoiding out-of-bounds array accesses.
 
-### Truy vấn `RMQ(l,r)`
+### Query `RMQ(l,r)`
 
-Đặt \(L=r-l+1\), \(k=\lfloor\log_2 L\rfloor\). Chọn hai đoạn độ dài \(2^k\):
+Let \(L=r-l+1\) and \(k=\lfloor\log_2 L\rfloor\). Pick two intervals of length \(2^k\):
 
 - \([l,l+2^k-1]\)
 - \([r-2^k+1,r]\)
 
-Hai đoạn **phủ toàn bộ \([l,r]\)** và có thể chồng lên nhau. Trả:
+These two intervals **cover all of \([l,r]\)** and may overlap. Return:
 
 \[
 \boxed{better(st[k][l], st[k][r-2^k+1]).}
 \]
 
-Cần bảng `log2[len]` hoặc phép tính integer log cho mỗi truy vấn. Trong Java, tiền tính `log2[i]=log2[i/2]+1` cho i≥2 cho O(1) truy cập.
+You need a `log2[len]` table or an integer-log computation per query. In Java, precomputing `log2[i]=log2[i/2]+1` for i≥2 gives O(1) lookup.
 
-Ví dụ độ dài đoạn `[3,9]` là 7, nên \(k=2\), \(2^k=4\). Hai đoạn dùng để truy vấn là `[3,6]` và `[6,9]` (chồng tại index 6), cùng phủ đoạn từ 3 tới 9. Min của hai RMQ là min của toàn đoạn, không đếm sai vì đây là toán tử **min**.
+For example, the length of `[3,9]` is 7, so \(k=2\) and \(2^k=4\). The two intervals queried are `[3,6]` and `[6,9]` (overlapping at index 6), together covering 3 through 9. The minimum of the two RMQs equals the minimum of the entire range, without double-counting errors because the operator is **min**.
 
-### Độ phức tạp
+### Complexity
 
-Mỗi cấp k có O(M) vị trí, số cấp O(log M). Tiền xử lý cần **O(M log M)** thời gian và **O(M log M)** bộ nhớ. Mỗi truy vấn dùng một log2 lookup và hai ô bảng, nên **O(1)**.
+Each level k has O(M) positions, and there are O(log M) levels. Preprocessing takes **O(M log M)** time and **O(M log M)** memory. Each query uses one `log2` lookup and two table reads, taking **O(1)**.
 
-Sau Euler tour O(N), tổng để xử lý Q truy vấn LCA bằng Sparse Table:
-
-\[
-\boxed{O(N\log N+Q)\text{ thời gian},\qquad O(N\log N)\text{ bộ nhớ}.}
-\]
-
-Sparse Table chuẩn này dành cho **mảng tĩnh**. Nếu cây đổi cạnh hoặc thay đổi gốc mà không tính lại Euler, `first` và dãy độ sâu có thể không còn hợp lệ; các truy vấn trên dữ liệu mới sẽ sai.
-
-## 7. Segment Tree: xây O(N), mỗi LCA O(log N)
-
-**Segment Tree** lưu cực tiểu độ sâu của mỗi đoạn Euler trong một cây nhị phân. Lá ứng với một **vị trí Euler**. Mỗi nút trong chứa index tốt hơn của hai con.
-
-Có thể cài cây đoạn kiểu đệ quy hoặc dùng **cây lặp với kích thước lá lũy thừa 2**. Với base là lũy thừa 2 nhỏ nhất ≥M:
-
-- `seg[base+i]=i` cho vị trí Euler thật i.
-- Các lá dư được đặt `-1` (không chứa dữ liệu).
-- Với các nút i từ `base-1` về 1: `seg[i]=better(seg[2*i],seg[2*i+1])`.
-- Hàm `better` biết bỏ qua index `-1`.
-
-Để RMQ đoạn [l,r], chuyển sang chỉ số lá `l+=base`, `r+=base`. Mỗi vòng lặp:
-
-1. Nếu l là con **bên phải**, đưa `seg[l]` vào kết quả và tăng l.
-2. Nếu r là con **bên trái**, đưa `seg[r]` vào kết quả và giảm r.
-3. Chuyển cả hai biên lên cha bằng phép chia 2.
-
-Số vòng lặp tối đa O(log M), mỗi vòng so sánh O(1). Do đó:
+After the O(N) Euler tour, total complexity for Q LCA queries via Sparse Table is:
 
 \[
-\boxed{O(M)\text{ xây dựng},\quad O(\log M)\text{ mỗi RMQ},\quad O(M)\text{ bộ nhớ}.}
+\boxed{O(N\log N+Q)\text{ time},\qquad O(N\log N)\text{ memory}.}
 \]
 
-Để LCA, ta chỉ lấy `l=min(first[u],first[v])`, `r=max(...)`, truy vấn segment tree rồi ánh xạ index Euler trả lại đỉnh.
+This standard Sparse Table targets **static arrays**. If the tree changes edges or changes root without recomputing the Euler tour, `first` and the depth sequence are no longer valid; queries on the updated tree will be wrong.
 
-**Segment Tree không tự làm thay đổi đúng–sai của phép quy LCA→RMQ.** Sai sót thường nằm ở cách ghi Euler, mảng first hoặc phép so sánh theo độ sâu, chứ không phải do chọn sparse hay segment.
+## 7. Segment Tree: O(N) Build, O(log N) per LCA
 
-### Có nên cập nhật giá trị RMQ nếu cây thay đổi?
+A **Segment Tree** stores the minimum-depth Euler index for each Euler interval in a binary tree. Leaves correspond to **Euler positions**. Each internal node holds the better index of its two children.
 
-Segment Tree thường hỗ trợ cập nhật giá trị tại một ô. Nhưng trong bài LCA, **Euler tour là cấu trúc phụ thuộc hình dạng cây**. Nếu **thêm/xóa cạnh hoặc đổi gốc**, không thể chỉ cập nhật một hoặc hai ô độ sâu rồi mặc nhiên giữ mảng Euler cũ; nhiều vị trí và quan hệ tổ tiên có thể thay đổi.
+You can implement a recursive segment tree or use an **iterative tree padded to a power-of-2 leaf size**. Let `base` be the smallest power of 2 ≥M:
 
-Vì vậy mã ví dụ xử lý **cây tĩnh**. Bài **LCA động** (thêm/xóa cạnh, đổi gốc liên tục) cần kỹ thuật khác hoặc tiền xử lý lại theo tình huống; không được gọi Segment Tree là giải pháp LCA động chỉ vì nó hỗ trợ point update.
+- `seg[base+i]=i` for valid Euler positions i.
+- Unused trailing leaves are set to `-1` (empty).
+- For internal nodes i from `base-1` down to 1: `seg[i]=better(seg[2*i],seg[2*i+1])`.
+- `better` ignores `-1`.
 
-## 8. Java 17+: tạo Euler tour, Sparse Table và Segment Tree
+To query RMQ on `[l,r]`, shift to leaf indices `l+=base`, `r+=base`. In each iteration:
 
-Chương trình **EulerLcaRmqDemo.java** có thể biên dịch/chạy trực tiếp. Nó dùng DFS **lặp với stack frame** để tạo Euler tour, tránh `StackOverflowError` do đệ quy quá sâu, rồi xây hai cấu trúc RMQ.
+1. If l is a **right** child, fold `seg[l]` into the result and increment l.
+2. If r is a **left** child, fold `seg[r]` into the result and decrement r.
+3. Move both bounds up to their parents by dividing by 2.
 
-**Hợp đồng đầu vào:**
+There are at most O(log M) iterations, each doing O(1) comparisons. Hence:
 
-- N≥1, ID đỉnh `0..N-1`.
-- Danh sách chứa đúng **N−1 cạnh vô hướng**; chương trình từ chối cạnh tự nối, cạnh trùng tạo chu trình và các trường hợp không phải cây.
-- Gốc phải là một ID hợp lệ.
-- Mảng danh sách kề giữ nguyên **thứ tự cạnh được truyền vào**, vì thứ tự DFS quyết định dãy Euler cụ thể.
-- Truy vấn `lcaSparse(u,v)` và `lcaSegment(u,v)` trả cùng LCA.
-- `distance(u,v)` trả số cạnh trên đường duy nhất giữa hai đỉnh bằng công thức độ sâu.
-- Để minh họa rõ logic, `int[] euler` và `int[] tourDepth` có độ dài đúng \(2N-1\).
+\[
+\boxed{O(M)\text{ build},\quad O(\log M)\text{ per RMQ},\quad O(M)\text{ memory}.}
+\]
 
-**Mã Java 17 đầy đủ:**
+For LCA, simply take `l=min(first[u],first[v])`, `r=max(...)`, query the segment tree, and map the returned Euler index back to the vertex.
+
+**Segment Tree does not alter the correctness of the LCA→RMQ reduction.** Bugs typically stem from how the Euler tour, `first` array, or depth comparison is built, rather than choosing Sparse Table versus Segment Tree.
+
+### Should You Update RMQ Values If the Tree Changes?
+
+Segment Trees normally support updating a single cell. In LCA, however, the **Euler tour depends on the tree's shape**. If you **add/remove an edge or change the root**, you cannot merely update one or two depth cells while keeping the old Euler array; many positions and ancestor relationships change.
+
+Hence the sample code handles **static trees**. **Dynamic LCA** (continuous edge insertions/deletions and rerooting) requires different techniques or rebuilding as needed; never call Segment Tree a dynamic LCA solution just because it supports point updates.
+
+## 8. Java 17+: Building Euler Tour, Sparse Table, and Segment Tree
+
+The program **`EulerLcaRmqDemo.java`** compiles and runs directly. It uses **iterative DFS with stack frames** to build the Euler tour, avoiding `StackOverflowError` from deep recursion, and then constructs both RMQ structures.
+
+**Input contract:**
+
+- N≥1, vertex IDs `0..N-1`.
+- Edge list contains exactly **N−1 undirected edges**; the program rejects self-loops, duplicate edges forming cycles, and non-tree inputs.
+- Root must be a valid ID.
+- Adjacency lists preserve the **order of edges passed in**, since DFS order determines the concrete Euler sequence.
+- Queries `lcaSparse(u,v)` and `lcaSegment(u,v)` return the same LCA.
+- `distance(u,v)` returns the edge count on the unique path between two vertices using depths.
+- To make the logic clear, `int[] euler` and `int[] tourDepth` have length exactly \(2N-1\).
+
+**Complete Java 17 code:**
 
 ~~~java
 import java.util.ArrayDeque;
@@ -659,14 +659,14 @@ public class EulerLcaRmqDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac EulerLcaRmqDemo.java
 java EulerLcaRmqDemo
 ~~~
 
-**Stdout chính xác cho ví dụ trên:**
+**Exact stdout for the example above:**
 
 ~~~text
 Euler: [0, 1, 3, 7, 3, 8, 3, 1, 4, 9, 4, 1, 0, 2, 5, 10, 5, 2, 6, 2, 0]
@@ -686,241 +686,241 @@ Cycle rejected: input contains a cycle
 Invalid vertex rejected: invalid vertex
 ~~~
 
-### Vì sao dùng DFS lặp với frame?
+### Why Use Iterative DFS with Frames?
 
-Mã giả Euler đệ quy ở phần 2 rất dễ hiểu, nhưng một cây dạng đường dài N đỉnh có **độ sâu DFS N**, dễ gây `StackOverflowError` trên JVM. Bản Java dùng `Frame(vertex,parent,nextNeighbor)` để mô phỏng đúng:
+The recursive Euler pseudocode in Section 2 is easy to read, but a path tree of length N vertices has **DFS depth N**, risking `StackOverflowError` on the JVM. The Java implementation uses `Frame(vertex,parent,nextNeighbor)` to simulate it accurately:
 
-- Khi lần đầu đi vào v: lưu `first[v]`, `depth[v]`, ghi v, đẩy frame(v).
-- Khi còn hàng xóm: xét lần lượt theo thứ tự danh sách kề.
-- Khi hết hàng xóm: pop frame(v), nếu còn frame cha thì **ghi lại đỉnh cha** như một lần quay về.
-- Khi stack rỗng: đã hoàn tất DFS.
+- When first entering v: record `first[v]`, `depth[v]`, append v, and push `frame(v)`.
+- While neighbors remain: inspect them sequentially in adjacency-list order.
+- When no neighbors remain: pop `frame(v)`, and if a parent frame remains on the stack, **append the parent vertex** as a return event.
+- When the stack is empty: DFS is complete.
 
-Nhờ vậy dãy đúng độ dài \(2N-1\) mà không dựa vào độ sâu call stack của Java.
+This guarantees the exact length \(2N-1\) without relying on Java call-stack depth.
 
-### Vì sao phải kiểm tra đầu vào là một cây?
+### Why Validate That the Input Is a Tree?
 
-Nếu đồ thị có chu trình, dãy Euler kiểu “đi xuống rồi quay về trên cạnh cha” còn có thể chạy DFS tạo ra một **cây DFS**, nhưng LCA của các đỉnh trong đồ thị gốc có chu trình **không được định nghĩa theo cách tổ tiên duy nhất của cây gốc ban đầu**. Ta không thể lấy LCA trên cây DFS rồi coi nó là khái niệm tổ tiên duy nhất của graph tổng quát.
+If a graph has cycles, a “descend and return along parent edges” DFS could still build a **DFS tree**, but the LCA of vertices in a cyclic graph **is not defined via unique rooted-tree ancestry**. You cannot take LCA on an arbitrary DFS tree and treat it as a unique ancestry relation of the general graph.
 
-`buildTree` dùng DSU (*Disjoint Set Union*) để từ chối chu trình khi nạp cạnh, kể cả hai cạnh trùng hoặc self-loop; đồng thời yêu cầu đúng N−1 cạnh. Với N−1 cạnh và **không có chu trình**, graph vô hướng chắc chắn liên thông, vì vậy là một cây. Mã không chấp nhận rừng hoặc graph có hướng như một cây hợp lệ.
+`buildTree` uses DSU (*Disjoint Set Union*) to reject cycles as edges are added, including duplicate edges and self-loops, while also requiring exactly N−1 edges. With N−1 edges and **no cycles**, an undirected graph is guaranteed connected and thus a tree. The code does not accept forests or directed graphs as valid trees.
 
-### Vì sao cả sparse và segment trả cùng kết quả?
+### Why Do Both Sparse Table and Segment Tree Return the Same Result?
 
-Cả hai bảng đều chứa **chỉ số vị trí Euler đạt độ sâu nhỏ nhất**, chứ không chứa ID của đỉnh hoặc giá trị sâu nhất. Mọi phép so sánh dùng chung hàm `better`; khi hòa độ sâu, chọn **vị trí Euler nhỏ hơn**.
+Both structures store the **Euler position index achieving minimum depth**, rather than vertex IDs or depth values. Every comparison uses the shared `better` function; when depths tie, it picks the **smaller Euler index**.
 
-Mỗi truy vấn chuẩn hóa đoạn:
+Each query normalizes the interval:
 
 ~~~text
 left  = min(first[u], first[v])
 right = max(first[u], first[v])
 ~~~
 
-Với một đoạn cố định, cả hai RMQ đều lấy vị trí min của cùng mảng `tourDepth`, nên cho cùng `euler[index]`. Kết quả này được chứng minh bằng LCA ở phần 4.
+For a fixed interval, both RMQs pick the minimum-depth position in the same `tourDepth` array, yielding the same `euler[index]`. This correctness was proved for LCA in Section 4.
 
-### Lưu ý về kích thước lớn
+### Note on Large Input Sizes
 
-Chương trình xây **cả Sparse Table lẫn Segment Tree** để minh họa và đối chiếu, nên tiêu tốn tổng bộ nhớ O(N log N). Nếu sản phẩm chỉ cần LCA O(1), có thể bỏ hẳn segment tree. Nếu chỉ muốn LCA O(log N) với ít bộ nhớ hơn, có thể bỏ sparse table.
+The program builds **both a Sparse Table and a Segment Tree** for demonstration and cross-checking, consuming O(N log N) total memory. If production code needs only O(1) LCA, drop the segment tree. If it wants O(log N) LCA with less memory, drop the sparse table.
 
-Bộ giải có giới hạn kiểm tra `n<=100_000_000` nhằm tránh overflow trực tiếp ở phép tính `2*n-1`; đây **không phải lời hứa** rằng máy có thể cấp phát tất cả mảng cho N gần giới hạn đó. Trong ứng dụng thực tế, cần chọn N tối đa dựa trên RAM, giới hạn mảng Java và thời gian tiền xử lý. Đặc biệt với segment tree kiểu lũy thừa 2, cần xét thêm kích thước `2*base` trước khi cấp phát, hoặc dùng cấu trúc kích thước khác cho dữ liệu khổng lồ.
+The solver enforces `n<=100_000_000` to avoid immediate integer overflow in `2*n-1` and segment sizing; this is **not a guarantee** that a machine can allocate all arrays near that bound. In practice, choose maximum N based on available RAM, Java array limits, and preprocessing budget. In particular, for the power-of-2 segment tree, account for `2*base` before allocating, or choose another layout for huge inputs.
 
-## 9. Công thức khoảng cách trên cây
+## 9. Distance Formula on a Tree
 
-Với cây **không trọng số** (mỗi cạnh có độ dài 1), đường từ u tới v đi **lên từ u tới LCA**, rồi **xuống từ LCA tới v**. Đặt w=LCA(u,v):
+For an **unweighted** tree (each edge has length 1), the path from u to v goes **up from u to LCA** and then **down from LCA to v**. Letting `w=LCA(u,v)`:
 
 \[
 \boxed{dist(u,v)=depth[u]+depth[v]-2\,depth[w].}
 \]
 
-Ví dụ:
+Examples:
 
 - `dist(7,9)=3+3-2*1=4`.
 - `dist(7,10)=3+3-2*0=6`.
 - `dist(7,8)=3+3-2*2=2`.
 - `dist(9,9)=0`.
 
-Chỉ cần LCA O(1), ta có khoảng cách theo số cạnh cũng O(1) mỗi truy vấn sau tiền xử lý.
+With O(1) LCA, edge-count distance queries also run in O(1) after preprocessing.
 
-### Cây có trọng số
+### Weighted Trees
 
-LCA **không phụ thuộc trọng số cạnh**: nó chỉ phụ thuộc hình dạng cây và gốc. Nếu mỗi cạnh có độ dài (có thể là số âm nếu bài chỉ hỏi tổng trên đường **duy nhất** của cây), tiền xử lý:
+LCA **does not depend on edge weights**: it depends only on tree shape and root. If each edge has a length (which can be negative if the problem only asks for the sum on the **unique** path in the tree), precompute:
 
 \[
-rootSum[v]=\sum_{\text{cạnh trên đường }r\leadsto v}w(e).
+rootSum[v]=\sum_{\text{edges on path }r\leadsto v}w(e).
 \]
 
-Sau đó:
+Then:
 
 \[
 \boxed{pathSum(u,v)=rootSum[u]+rootSum[v]-2\,rootSum[LCA(u,v)].}
 \]
 
-Nếu trọng số biểu thị độ dài hình học cần không âm, đó là **ý nghĩa dữ liệu**, không phải điều kiện để công thức tổng đường duy nhất hoạt động trên cây. Dùng kiểu số đủ rộng, ví dụ long có kiểm tra overflow nếu trọng số lớn.
+If weights represent geometric lengths that must be nonnegative, that is a **data-model constraint**, not a requirement for the unique-path sum formula to hold on a tree. Use a sufficiently wide numeric type, such as `long` with overflow checks, when weights are large.
 
-### Một ứng dụng khác: so sánh quan hệ tổ tiên
+### Another Application: Ancestor Relationship Checks
 
-`u` là tổ tiên của `v` theo gốc đã chọn khi và chỉ khi `LCA(u,v)==u`. Sau tiền xử lý sparse table, truy vấn này O(1).
+`u` is an ancestor of `v` under the chosen root if and only if `LCA(u,v)==u`. After Sparse Table preprocessing, this check runs in O(1).
 
-Nếu có rất nhiều truy vấn quan hệ tổ tiên nhưng không cần LCA tổng quát, có thể dùng `tin/tout` của DFS để kiểm tra tổ tiên cũng O(1) với tiền xử lý O(N). Không nên dùng toàn bộ Sparse Table khi một công cụ đơn giản đã đủ đáp ứng hợp đồng.
+If you have many ancestor checks without needing general LCA, DFS `tin/tout` can also test ancestry in O(1) with only O(N) preprocessing. Do not deploy an entire Sparse Table when a simpler tool already satisfies the contract.
 
-## 10. Sparse Table và Segment Tree chọn thế nào?
+## 10. How to Choose Between Sparse Table and Segment Tree
 
-| Yêu cầu | Sparse Table Euler-RMQ | Segment Tree Euler-RMQ |
+| Requirement | Euler-RMQ Sparse Table | Euler-RMQ Segment Tree |
 |---|---|---|
-| Cây cố định, rất nhiều truy vấn LCA | **Rất phù hợp**: O(1) mỗi truy vấn | O(log N) mỗi truy vấn |
-| RAM bị hạn chế | O(N log N) khá lớn | **O(N)** cho RMQ |
-| Cần sửa một phần tử mảng RMQ độc lập | Phải xây lại các bảng liên quan | Hỗ trợ point update O(log N) |
-| Muốn dễ giải thích bằng công thức đoạn \(2^k\) | Phù hợp | Phù hợp với chia đoạn nhị phân |
-| Cây đổi cạnh hoặc đổi gốc | Phải tính lại Euler | **Cũng phải xử lý lại Euler**, không chỉ update một lá |
-| Muốn kiểm thử chéo trong ví dụ học tập | Có thể so với quét đoạn | Có thể so với Sparse Table |
+| Static tree, very many LCA queries | **Ideal**: O(1) per query | O(log N) per query |
+| Limited RAM | O(N log N) is larger | **O(N)** for RMQ |
+| Need independent single-cell RMQ update | Must rebuild affected tables | Supports O(log N) point update |
+| Easy explanation via \(2^k\) intervals | Suitable | Suitable via binary interval splitting |
+| Tree changes edges or root | Must recompute Euler | **Must also recompute Euler**, not just update a leaf |
+| Cross-checking in educational demos | Can compare against range scan | Can compare against Sparse Table |
 
-Ngoài ra có một cách tiếp cận **Binary Lifting** không cần dãy Euler RMQ: tiền xử lý \(up[k][v]\) là tổ tiên thứ \(2^k\) của v, rồi đưa hai đỉnh về cùng độ sâu và nâng đồng thời. Cách này thường O(N log N) tiền xử lý và O(log N) truy vấn; hữu ích nếu cũng cần **k-th ancestor**, đi lên k cấp, hoặc quan hệ tổ tiên.
+There is also **Binary Lifting**, which does not need an Euler-RMQ sequence: it precomputes \(up[k][v]\) as the \(2^k\)-th ancestor of v, equalizes depths, and lifts simultaneously. It typically takes O(N log N) preprocessing and O(log N) per query, and is especially useful when you also need **k-th ancestor**, climbing k steps, or ancestry checks.
 
-Không nên khẳng định Binary Lifting và Euler-RMQ là **cùng một cấu trúc**: chúng giải LCA bằng cơ chế khác nhau và có những ưu điểm truy vấn khác nhau. Một phương pháp phù hợp sẽ phụ thuộc số đỉnh, số truy vấn và các thao tác khác cần hỗ trợ.
+Do not claim Binary Lifting and Euler-RMQ are **the same structure**: they solve LCA via different mechanisms and offer different query trade-offs. Which one fits best depends on vertex count, query count, and other required operations.
 
-### Có cách LCA O(1) với tiền xử lý O(N) không?
+### Is There O(1) LCA with O(N) Preprocessing?
 
-Có những cấu trúc RMQ chuyên biệt và thuật toán LCA tối ưu hơn về lý thuyết (ví dụ các kỹ thuật dựa trên **±1 RMQ** của dãy độ sâu Euler và block decomposition). Chúng có thể đạt O(N) tiền xử lý, O(1) truy vấn, nhưng cài đặt phức tạp hơn Sparse Table.
+There exist specialized RMQ structures and theoretically optimal LCA algorithms (such as techniques based on **±1 RMQ** over the Euler depth array and block decomposition). They achieve O(N) preprocessing and O(1) queries, at the cost of more complex implementation than a Sparse Table.
 
-Điểm đặc biệt của dãy Euler ở đây là **độ sâu hai vị trí liên tiếp chênh nhau đúng 1** trên cây. Một RMQ tổng quát không tự khai thác cấu trúc đó. Với đa số bài thực hành Java có kích thước vừa phải, Sparse Table O(N log N) đã dễ chứng minh và đáng tin cậy.
+A special property of this Euler sequence is that **depths of adjacent positions differ by exactly 1** in a tree. General RMQ does not exploit that structure automatically. For most practical Java problems of moderate size, an O(N log N) Sparse Table is easy to prove and reliable.
 
-## 11. Các lỗi dễ làm LCA qua Euler sai hoàn toàn
+## 11. Mistakes That Completely Break Euler-Based LCA
 
-### 11.1. Chỉ ghi mỗi đỉnh một lần
+### 11.1. Recording Each Vertex Only Once
 
-Nếu dùng DFS preorder dài N thay cho Euler dài 2N−1, khoảng giữa hai đỉnh ở hai nhánh không chắc chứa tổ tiên chung. Ví dụ `[0,1,2]` ở cây hai lá sẽ trả sai LCA(1,2).
+If you use DFS preorder of length N instead of the Euler sequence of length `2N−1`, the range between two vertices in separate branches might not contain their common ancestor. For instance, `[0,1,2]` on a two-leaf tree returns the wrong `LCA(1,2)`.
 
-**Cách sửa:** sau mỗi DFS con, phải ghi lại đỉnh cha **một lần**.
+**Fix:** after each child DFS finishes, record the parent vertex again **once**.
 
-### 11.2. Ghi sai vị trí first occurrence
+### 11.2. Recording the Wrong `first` Occurrence
 
-`first[v]` phải được gán ngay tại lần đầu ghi v vào Euler. Nếu cứ mỗi lần gặp v lại gán `first[v]=euler.size()`, nó thành vị trí **cuối cùng**, phép quy chuẩn không còn như chứng minh. Mã đặt first khi lần đầu push frame(v).
+`first[v]` must be set the very first time v is appended to `euler`. If you overwrite `first[v]=euler.size()` on every visit, it becomes the **last** occurrence, and the standard reduction proof breaks. The code sets `first` when first pushing `frame(v)`.
 
-### 11.3. Dùng min theo ID đỉnh thay cho min theo độ sâu
+### 11.3. Taking Min by Vertex ID Instead of Depth
 
-Một mảng Euler chứa các ID như 7,3,8,1,4,9. Min theo ID trong đoạn có thể tình cờ trùng LCA ở ví dụ nhưng không có bảo đảm tổng quát. **LCA là tổ tiên theo độ sâu**, không phải ID thấp nhất.
+An Euler array holds vertex IDs like `7,3,8,1,4,9`. The minimum ID in a slice might happen to match the LCA in a toy example, but has no general guarantee. **LCA is the ancestor with minimum depth**, not the lowest vertex ID.
 
-Lưu index Euler và so sánh `tourDepth[index]`; sau RMQ mới trả `euler[index]`.
+Store Euler indices and compare `tourDepth[index]`; only after RMQ finishes do you return `euler[index]`.
 
-### 11.4. Quên chuẩn hóa trái–phải của khoảng
+### 11.4. Forgetting to Normalize Left–Right Bounds
 
-Với `first[u] > first[v]`, phải đổi thành `left=min(...)`, `right=max(...)`. Không thể truy vấn đoạn có trái lớn hơn phải rồi mong RMQ tự hiểu theo chiều ngược.
+When `first[u] > first[v]`, swap into `left=min(...)`, `right=max(...)`. Never pass a range with `left > right` expecting RMQ to handle it backward.
 
-### 11.5. Sai quy tắc tie-break
+### 11.5. Wrong Tie-Breaking Rule
 
-Nếu hai vị trí có cùng độ sâu, trả một trong hai vị trí cực tiểu là hợp lệ cho giá trị min. Trong code cần so sánh **độ sâu trước, index sau** để Sparse Table và Segment Tree cho kết quả ổn định. Không nên xử lý tie bằng phép trừ có thể overflow hoặc bằng cách tùy tiện chọn ID đỉnh.
+If two positions share the minimum depth, returning either minimum position gives the same minimum depth. In code, compare **depth first, index second** so Sparse Table and Segment Tree stay consistent. Avoid breaking ties via subtraction that can overflow, or by arbitrarily preferring vertex IDs.
 
-### 11.6. Dùng Sparse Table hai đoạn chồng cho phép cộng
+### 11.6. Using Sparse Table's Two-Overlapping-Range Trick for Sum
 
-RMQ min là idempotent nên lấy min từ hai đoạn chồng nhau hợp lệ. Nếu thay toán tử bằng sum, phần giao bị tính hai lần. Công thức truy vấn O(1) hai đoạn chồng **không** áp dụng nguyên dạng cho phép tổng.
+Min RMQ is idempotent, so taking `min` over two overlapping ranges is valid. Replacing `min` with `sum` double-counts the intersection. The O(1) overlapping-interval query does **not** carry over directly to sums.
 
-### 11.7. Nhầm dãy Euler của LCA với tin/tout
+### 11.7. Confusing the LCA Euler Sequence with `tin/tout`
 
-Các thời điểm `tin[u]` và `tout[u]` hữu ích cho kiểm tra tổ tiên. Nhưng một mảng chỉ chứa `tin` của từng đỉnh **không tương đương** với dãy Euler ghi cả lúc quay về được dùng trong RMQ này.
+Entry/exit times `tin[u]` and `tout[u]` are great for ancestor checks. However, an array storing only `tin` for each vertex is **not equivalent** to the Euler sequence recording upward returns used by this RMQ.
 
-Cũng không được nhầm Euler tour của LCA với bài tìm đường đi qua mỗi cạnh của đồ thị tổng quát đúng một lần. Tên “Euler” được dùng trong nhiều ngữ cảnh.
+Likewise, do not confuse LCA Euler tour with finding an Eulerian circuit/trail that traverses every edge of a general graph once. The name “Euler” appears in multiple contexts.
 
-### 11.8. Áp dụng trực tiếp cho đồ thị có chu trình
+### 11.8. Applying Directly to Graphs with Cycles
 
-LCA không có ý nghĩa tổ tiên duy nhất theo tree-root nếu đầu vào có chu trình và chưa chỉ rõ chọn cây nào. DFS tạo một cây DFS nhưng đó không phải cây gốc vốn có trong đề. Cần kiểm tra đầu vào đúng là cây.
+LCA has no unique tree-root ancestor meaning if the input has cycles and no spanning tree is specified. DFS produces one DFS tree, which is not a canonical rooted tree of the input. Always validate that the input is a tree.
 
-### 11.9. Không xử lý gốc và u=v
+### 11.9. Neglecting the Root and `u=v` Cases
 
-Với `u=v`, LCA là u. Với `u=root`, LCA(root,v)=root. Với cây chỉ một đỉnh, dãy Euler dài 1, Sparse Table và Segment Tree phải vẫn hoạt động.
+For `u=v`, LCA is u. For `u=root`, `LCA(root,v)=root`. For a single-vertex tree, the Euler sequence has length 1, and both Sparse Table and Segment Tree must still work.
 
-### 11.10. Coi độ sâu là số cạnh có trọng số
+### 11.10. Treating Weighted Distance as Depth
 
-`depth[u]` trong LCA Euler là **số cạnh từ gốc**, không phải tổng trọng số. Nếu cây có trọng số âm/dương, vẫn phải dùng độ sâu **theo số cạnh** để so sánh tổ tiên. Tổng trọng số đường đi được tính bằng mảng `rootSum` riêng.
+`depth[u]` in Euler LCA is the **edge count from the root**, not total edge weight. Even with positive/negative edge weights, compare **edge-count depth** for ancestry. Store path weight sums separately in `rootSum`.
 
-### 11.11. Dùng parent đệ quy sai trên graph vô hướng
+### 11.11. Mishandling Parent Back-Edges in Undirected Graphs
 
-Khi xét danh sách kề của u, cạnh u→parent[u] là cạnh quay về cha, **không phải người con mới**. Nếu quên bỏ qua, DFS lặp vô hạn hoặc tính dãy Euler sai. Bản Java đã xác minh đầu vào là cây rồi bỏ qua `v==f.parent`.
+When scanning u's adjacency list, `u→parent[u]` returns to the parent and is **not a new child**. Forgetting to skip it causes infinite DFS loops or invalid Euler sequences. The Java implementation validates the tree and skips `v==f.parent`.
 
-### 11.12. Tính sai số vị trí Euler
+### 11.12. Miscounting Euler Sequence Length
 
-Với N đỉnh, dãy phải có **2N−1** vị trí nếu ghi vào và sau mỗi con. Nếu dài N, thiếu các lần quay về; nếu dài 2N, có thể đã ghi thêm gốc một lần không đúng quy ước và làm lệch first. Cách thử tự động tốt là kiểm tra độ dài Euler và dãy depth chênh nhau ±1 giữa mọi vị trí liên tiếp.
+For N vertices, the sequence must have **2N−1** entries when recording on entry and after every child. Length N means returns were omitted; length 2N means an extra root entry was likely appended by mistake, shifting `first`. A good automated check is verifying Euler length and checking `|tourDepth[i+1]-tourDepth[i]|==1` for all consecutive pairs.
 
-## 12. Tính đúng và bất biến của chương trình
+## 12. Program Correctness and Invariants
 
-Có thể phân tách chứng minh thành ba tầng.
+The proof splits into three layers.
 
-**Tầng 1 – Duyệt Euler đúng.** DSU xác minh các cạnh tạo thành một cây; DFS từ gốc đi vào mỗi đỉnh đúng một lần qua một cạnh cha–con. Sau mỗi khi con hoàn tất, frame của cha được ghi lại. Do cây có N−1 cạnh, dãy có đúng 2N−1 vị trí, first[v] là vị trí xuất hiện đầu tiên và depth[v] đúng số cạnh từ gốc tới v.
+**Layer 1 – Correct Euler traversal.** DSU verifies the edges form a tree; DFS from `root` enters each vertex once across a parent–child edge. After each child finishes, the parent frame appends the parent again. Since the tree has N−1 edges, the sequence has `2N−1` entries, `first[v]` is the first occurrence index, and `depth[v]` equals the edge count from `root` to v.
 
-**Tầng 2 – Quy đổi LCA thành RMQ đúng.** Theo chứng minh phần 4, trên khoảng `[min(first[u],first[v]),max(...)]`, độ sâu nhỏ nhất đúng bằng độ sâu LCA, và vị trí cực tiểu chứa đỉnh LCA.
+**Layer 2 – Correct LCA-to-RMQ reduction.** By the proof in Section 4, on `[min(first[u],first[v]),max(...)]`, the minimum depth equals `depth[LCA]`, and any minimum-depth position holds the LCA vertex.
 
-**Tầng 3 – Cấu trúc RMQ đúng.** Sparse Table lưu index min cho mọi đoạn độ dài \(2^k\) bằng quy nạp từ hai nửa. Truy vấn lấy min hai đoạn phủ [l,r], nên trả index min của toàn đoạn. Segment Tree lưu min của hai con ở mỗi nút; quy trình truy vấn ghép chính xác các đoạn rời phủ [l,r], nên cũng trả index min toàn đoạn. Cả hai ánh xạ qua `euler[index]` thành LCA thật.
+**Layer 3 – Correct RMQ structures.** Sparse Table stores the min-depth index for all intervals of length \(2^k\) by induction from two halves. A query takes the min of two intervals covering `[l,r]`, returning the overall min-depth index. Segment Tree stores the better of two children at each node; the query loop combines disjoint segments covering `[l,r]`, also returning the overall min-depth index. Both map via `euler[index]` to the true LCA.
 
-Do đó `lcaSparse(u,v)` và `lcaSegment(u,v)` đều trả **đỉnh tổ tiên chung gần nhất** của u,v trên cây đầu vào.
+Hence `lcaSparse(u,v)` and `lcaSegment(u,v)` both return the **lowest common ancestor** of u,v in the input tree.
 
-### Bất biến kiểm thử cụ thể
+### Concrete Verification Invariants
 
-Với ví dụ N=11:
+For the N=11 example:
 
 - M=21.
-- `first[v]` nằm trong `[0,20]`, và `euler[first[v]]==v`.
-- `tourDepth[i]==depth[euler[i]]` cho mọi i.
-- `abs(tourDepth[i+1]-tourDepth[i])==1` cho mọi i liền kề.
-- `LCA(u,u)==u` cho mọi u.
-- `LCA(root,u)==root` cho mọi u.
-- Kết quả đối xứng: `LCA(u,v)==LCA(v,u)`.
-- Sparse Table và Segment Tree cho cùng kết quả với **mọi cặp** u,v.
-- Kết quả khớp phép tìm LCA chậm bằng cách lần cha của mỗi đỉnh trên cây nhỏ.
+- `first[v]` lies in `[0,20]`, and `euler[first[v]]==v`.
+- `tourDepth[i]==depth[euler[i]]` for all i.
+- `abs(tourDepth[i+1]-tourDepth[i])==1` for every adjacent pair.
+- `LCA(u,u)==u` for all u.
+- `LCA(root,u)==root` for all u.
+- Symmetry: `LCA(u,v)==LCA(v,u)`.
+- Sparse Table and Segment Tree agree for **every pair** u,v.
+- Results match a slow parent-climbing LCA oracle on small trees.
 
-Một oracle chậm có thể tìm LCA bằng cách nâng đỉnh sâu hơn lên tới khi hai đỉnh cùng độ sâu, rồi nâng đồng thời cho tới khi trùng. Mỗi truy vấn O(chiều cao cây), nhưng đủ để kiểm chứng một bộ dữ liệu nhỏ độc lập với Euler-RMQ.
+A slow oracle can find LCA by lifting the deeper vertex to equal depth and then stepping both parents simultaneously until they meet. Each query takes O(tree height), which suffices to verify small datasets independently of Euler-RMQ.
 
-## 13. Phân tích độ phức tạp tổng thể
+## 13. Overall Complexity Analysis
 
-Với N đỉnh, Q truy vấn:
+With N vertices and Q queries:
 
-**Duyệt và xây Euler:** cây có N−1 cạnh, danh sách kề lưu O(N) mục, DFS đi qua mỗi cạnh cây hai lượt. Euler dài M=2N−1=O(N). Thời gian O(N), không gian O(N).
+**Traversal and Euler construction:** a tree has N−1 edges, adjacency lists store O(N) entries, and DFS traverses each edge twice. Euler length is `M=2N−1=O(N)`. Time O(N), space O(N).
 
-**Tiền xử lý Sparse Table:** O(M log M)=**O(N log N)** thời gian và bộ nhớ.
+**Sparse Table preprocessing:** `O(M log M) = O(N log N)` time and memory.
 
-**LCA bằng Sparse Table:** mỗi truy vấn dùng hai mốc first, một `log2` và hai ô bảng, rồi so sánh depth: **O(1)**.
+**LCA via Sparse Table:** each query uses two `first` lookups, one `log2` lookup, two table reads, and one depth comparison: **O(1)**.
 
-**Tiền xử lý Segment Tree:** O(M)=**O(N)** thời gian và bộ nhớ.
+**Segment Tree preprocessing:** `O(M) = O(N)` time and memory.
 
-**LCA bằng Segment Tree:** O(log M)=**O(log N)**.
+**LCA via Segment Tree:** `O(log M) = O(log N)`.
 
-Bảng tổng:
+Summary table:
 
-| Phương án | Thời gian xử lý Q truy vấn | Bộ nhớ phụ chính |
+| Approach | Time for Q Queries | Main Auxiliary Memory |
 |---|---:|---:|
-| Euler + quét min trực tiếp | O(N+QN) | O(N) |
+| Euler + direct min scan | O(N+QN) | O(N) |
 | Euler + Sparse Table | **O(N log N+Q)** | **O(N log N)** |
 | Euler + Segment Tree | **O(N+Q log N)** | **O(N)** |
-| Euler + cả hai như demo | O(N log N+Q) nếu truy vấn sparse; O(log N) mỗi lần đối chiếu segment | O(N log N) |
-| Binary lifting (đối chiếu) | O(N log N+Q log N) | O(N log N) |
+| Euler + both as in demo | O(N log N+Q) using sparse; O(log N) per segment cross-check | O(N log N) |
+| Binary lifting (for comparison) | O(N log N+Q log N) | O(N log N) |
 
-Nếu có **rất ít truy vấn**, chi phí xây bảng lớn có thể không đáng. Nếu **rất nhiều truy vấn** trên một cây tĩnh, Sparse Table thường tiết kiệm thời gian truy vấn đáng kể.
+If there are **very few queries**, building large tables may not pay off. If there are **very many queries** on a static tree, Sparse Table saves significant query time.
 
-Giới hạn RAM cũng quan trọng: Sparse Table chứa các chỉ số nguyên của khoảng \(M\log_2 M\), trong khi Segment Tree tuyến tính theo M. Với N rất lớn, một phương án O(N log N) có thể tốn bộ nhớ đáng kể ngay cả khi thời gian tính chấp nhận được.
+RAM limits also matter: Sparse Table stores roughly \(M\log_2 M\) integers, whereas Segment Tree is linear in M. For very large N, an O(N log N) approach can consume substantial memory even when runtime is acceptable.
 
-## 14. Trường hợp biên và cách xử lý
+## 14. Edge Cases and How to Handle Them
 
-| Đầu vào / câu hỏi | Kết quả đúng |
+| Input / Question | Correct Result |
 |---|---|
-| Cây một đỉnh (N=1) | Euler=[root], first[root]=0, LCA(root,root)=root |
-| Hai đỉnh nối một cạnh | Euler=[root,child,root], LCA(root,child)=root |
-| Cây dạng đường dài | Euler dài 2N−1; LCA là đỉnh gần gốc hơn trên đường |
-| Cây dạng sao | LCA hai lá khác nhau là tâm gốc |
-| u=v | LCA=u |
-| u=root hoặc v=root | LCA=root |
-| u/v ngoài miền ID | Báo lỗi, không truy vấn RMQ ngoài mảng |
-| Hai nhánh có độ sâu bằng nhau | Vẫn chọn min độ sâu trên khoảng Euler |
-| Cạnh nhập trùng | Nếu gây chu trình, từ chối không coi là hai cạnh cây hợp lệ |
-| Cạnh tự nối | Không phải cạnh cây hợp lệ, từ chối |
-| Graph N đỉnh có N−1 cạnh nhưng chứa chu trình | Có đỉnh khác bị tách; từ chối qua DSU |
-| Graph không liên thông | Không có một cây gốc chứa toàn bộ đỉnh; từ chối hoặc xử lý rừng riêng |
-| Gốc đổi sau tiền xử lý | Cần tiền xử lý lại hoặc dùng công thức đổi gốc chuyên biệt |
-| Cây có trọng số | LCA theo hình dạng không đổi; dùng rootSum để tính tổng trọng số |
-| N=0 | Không có gốc; API minh họa từ chối |
-| Số truy vấn lớn | Ưu tiên tiền xử lý Sparse Table một lần |
-| Cây rất lớn, RAM hạn chế | Cân nhắc Segment Tree hoặc cấu trúc RMQ chuyên dụng |
+| Single-vertex tree (N=1) | `Euler=[root]`, `first[root]=0`, `LCA(root,root)=root` |
+| Two vertices, one edge | `Euler=[root,child,root]`, `LCA(root,child)=root` |
+| Long path tree | Euler has length `2N−1`; LCA is the vertex closer to root along the path |
+| Star tree | LCA of any two distinct leaves is the center root |
+| `u=v` | `LCA=u` |
+| `u=root` or `v=root` | `LCA=root` |
+| `u/v` outside ID range | Throw error; never index RMQ out of bounds |
+| Two branches of equal depth | Still pick minimum depth over the Euler range |
+| Duplicate edge in input | If it creates a cycle, reject instead of treating as two valid tree edges |
+| Self-loop | Not a valid tree edge; reject |
+| N-vertex graph with N−1 edges and a cycle | Another vertex is disconnected; rejected via DSU |
+| Disconnected graph | No single rooted tree contains all vertices; reject or process forest separately |
+| Root changes after preprocessing | Must re-preprocess or use a dedicated rerooting formula |
+| Weighted tree | Structural LCA is unchanged; use `rootSum` for path weight sums |
+| N=0 | No root exists; the demo API rejects it |
+| Large query count | Prefer one-time Sparse Table preprocessing |
+| Very large tree, tight RAM | Consider Segment Tree or specialized linear RMQ |
 
-### Nếu phải đổi gốc cho từng truy vấn
+### What If Queries Change the Root?
 
-Giả sử đã tiền xử lý với gốc cố định r0, nhưng truy vấn muốn LCA theo gốc r khác. Không nên chỉ thay trường `root` trong cấu trúc đang giữ rồi dùng `first` cũ.
+Suppose you preprocessed for a fixed root `r0`, and a query asks for LCA under another root r. Do not just mutate a `root` field and reuse the old `first` array.
 
-Trên một cây cố định có một công thức hữu ích:
+On a fixed tree, there is a handy formula:
 
 \[
 a=LCA_{r0}(u,v),\quad
@@ -928,72 +928,72 @@ b=LCA_{r0}(u,r),\quad
 c=LCA_{r0}(v,r).
 \]
 
-**LCA theo gốc mới r là đỉnh sâu nhất trong ba đỉnh a,b,c theo độ sâu của gốc cố định r0.** Công thức cho phép trả lời LCA với gốc truy vấn thay đổi bằng ba truy vấn LCA gốc cố định; nếu dùng Sparse Table thì vẫn O(1) mỗi truy vấn (hằng số ba). Tuy nhiên phải **chứng minh và cài riêng** công thức đổi gốc; không phải việc sửa Euler tại chỗ.
+**The LCA under the new root r is the deepest vertex among a,b,c according to fixed-root `r0` depths.** This answers rerooted LCA using three fixed-root LCA queries; with a Sparse Table, it remains O(1) per query (constant factor 3). However, you must **prove and implement** this rerooting formula separately—not mutate the Euler tour in place.
 
-## 15. Câu hỏi luyện tập
+## 15. Practice Questions
 
-**Bài 1 — Dãy Euler.** Với cây 0 có hai con 1,2, dãy đúng cho phép quy LCA→RMQ là `[0,1,2]` hay `[0,1,0,2,0]`?
+**Exercise 1 — Euler sequence.** For a tree where 0 has children 1,2, is the proper sequence for LCA→RMQ `[0,1,2]` or `[0,1,0,2,0]`?
 
-*Đáp án:* **`[0,1,0,2,0]`**. Phải ghi đỉnh cha sau khi quay về từ từng con.
+*Answer:* **`[0,1,0,2,0]`**. You must record the parent after returning from each child.
 
-**Bài 2 — Độ dài.** Một cây có N=11 đỉnh sẽ tạo bao nhiêu phần tử Euler theo quy ước bài?
+**Exercise 2 — Length.** How many Euler elements does an N=11 vertex tree produce under this lesson's convention?
 
-*Đáp án:* **2·11−1=21**.
+*Answer:* **2·11−1=21**.
 
-**Bài 3 — LCA từ đoạn Euler.** Với `first[7]=3`, `first[9]=9`, dãy độ sâu `[3,2,3,2,1,2,3]` trên đoạn tương ứng, LCA(7,9) là gì?
+**Exercise 3 — LCA from Euler slice.** Given `first[7]=3`, `first[9]=9`, and depths `[3,2,3,2,1,2,3]` on the slice, what is `LCA(7,9)`?
 
-*Đáp án:* Độ sâu min bằng 1, vị trí min tương ứng **đỉnh 1**, nên **LCA=1**.
+*Answer:* Minimum depth is 1, located at **vertex 1**, so **LCA=1**.
 
-**Bài 4 — Hai nhánh khác phía gốc.** Trong cây ví dụ, LCA(7,10) là gì?
+**Exercise 4 — Branches on opposite sides of root.** In the example tree, what is `LCA(7,10)`?
 
-*Đáp án:* **0**, vì 7 thuộc cây con 1 còn 10 thuộc cây con 2.
+*Answer:* **0**, since 7 is in subtree 1 and 10 is in subtree 2.
 
-**Bài 5 — Cùng đỉnh.** LCA(9,9) theo công thức RMQ là gì?
+**Exercise 5 — Same vertex.** What is `LCA(9,9)` by the RMQ formula?
 
-*Đáp án:* **9**, vì đoạn first[9] tới chính nó chỉ chứa một vị trí Euler.
+*Answer:* **9**, because the slice from `first[9]` to itself contains a single Euler position.
 
-**Bài 6 — Sparse Table.** Với đoạn dài 7, `k=floor(log2(7))` bằng bao nhiêu? Dùng mấy đoạn?
+**Exercise 6 — Sparse Table.** For a range of length 7, what is `k=floor(log2(7))`? How many intervals are used?
 
-*Đáp án:* **k=2**, dùng **hai đoạn dài 4** phủ toàn khoảng và có thể chồng nhau.
+*Answer:* **k=2**, using **two intervals of length 4** covering the entire range, possibly overlapping.
 
-**Bài 7 — Vì sao min chồng hợp lệ?** Nếu hai đoạn Sparse Table giao nhau tại một vài chỉ số, có làm sai RMQ min không?
+**Exercise 7 — Why is overlapping min valid?** If two Sparse Table intervals overlap at some indices, does that corrupt min RMQ?
 
-*Đáp án:* **Không**. Min có tính idempotent nên một phần tử được xét hai lần cũng không làm thay đổi min. Điều này không đúng cho sum.
+*Answer:* **No**. `min` is idempotent, so inspecting an element twice does not change the minimum. This does not hold for `sum`.
 
-**Bài 8 — Trả vị trí hay giá trị?** Nếu RMQ chỉ trả `depth=1`, đã đủ để biết LCA là đỉnh nào chưa?
+**Exercise 8 — Return index or value?** If RMQ returns only `depth=1`, is that enough to know which vertex is the LCA?
 
-*Đáp án:* **Chưa**. Phải có **vị trí Euler đạt cực tiểu**, từ đó lấy `euler[index]` thành ID tổ tiên.
+*Answer:* **No**. You need the **Euler position achieving the minimum**, from which `euler[index]` yields the ancestor ID.
 
-**Bài 9 — Khoảng cách.** Với depth[7]=3, depth[9]=3 và LCA(7,9)=1 có depth=1, khoảng cách bao nhiêu?
+**Exercise 9 — Distance.** Given `depth[7]=3`, `depth[9]=3`, and `LCA(7,9)=1` with `depth=1`, what is the distance?
 
-*Đáp án:* **3+3−2·1=4 cạnh**.
+*Answer:* **3+3−2·1=4 edges**.
 
-**Bài 10 — Độ sâu và trọng số.** Nếu cạnh trong cây có trọng số 100 hoặc −5, nên dùng tổng trọng số làm `tourDepth` để RMQ không?
+**Exercise 10 — Depth vs. weight.** If edges have weights like 100 or −5, should `tourDepth` store total weights for RMQ?
 
-*Đáp án:* **Không**. LCA so sánh **độ sâu theo số cạnh**, không phải tổng trọng số. Tổng trọng số đường đi lưu riêng trong rootSum.
+*Answer:* **No**. LCA compares **edge-count depth**, not weight sums. Path weight sums belong separately in `rootSum`.
 
-**Bài 11 — Cây không liên thông.** Có thể gọi LCA(7,10) nếu 7 và 10 nằm ở hai cây khác nhau của rừng không?
+**Exercise 11 — Disconnected trees.** Can you call `LCA(7,10)` if 7 and 10 lie in different trees of a forest?
 
-*Đáp án:* Không có **LCA thật** trong một cây gốc chung, trừ khi đã định nghĩa siêu gốc hoặc quy ước khác. Phải kiểm tra componentId hoặc xử lý đầu vào theo đúng đặc tả.
+*Answer:* There is no **true LCA** in a shared rooted tree unless a super-root or separate convention is defined. Check `componentId` or follow the problem specification.
 
-**Bài 12 — So với Binary Lifting.** Nếu truy vấn đòi tổ tiên bậc k của một đỉnh, Euler-RMQ có trả trực tiếp bằng một RMQ min không?
+**Exercise 12 — Comparing with Binary Lifting.** If queries ask for the k-th ancestor of a vertex, does Euler-RMQ answer that directly via one min RMQ?
 
-*Đáp án:* **Không trực tiếp**. Binary Lifting thường thuận tiện hơn cho k-th ancestor; Euler-RMQ nhắm vào LCA của một cặp đỉnh.
+*Answer:* **Not directly**. Binary Lifting is generally more convenient for k-th ancestor queries; Euler-RMQ targets pairwise LCA.
 
-**Bài 13 — Tính đúng.** Vì sao trên đoạn giữa hai first-occurrence không có đỉnh có depth nhỏ hơn depth của LCA?
+**Exercise 13 — Correctness.** Why does the interval between two first occurrences contain no vertex with depth strictly less than the LCA's depth?
 
-*Đáp án:* Vì trước khi đi tới đỉnh thứ hai, DFS chưa thể rời khỏi toàn bộ cây con của LCA rồi quay lại khám phá đỉnh đó trong cây con. Đoạn buộc có LCA nhưng không buộc đi lên trên LCA.
+*Answer:* Because before reaching the second vertex, DFS cannot exit the entire subtree of the LCA and later re-enter to discover that vertex. The interval must include the LCA but cannot rise above it.
 
-**Bài 14 — Bộ nhớ.** Với cùng cây tĩnh, Sparse Table và Segment Tree khác nhau ra sao về chi phí bộ nhớ RMQ?
+**Exercise 14 — Memory.** On the same static tree, how do Sparse Table and Segment Tree compare in RMQ memory cost?
 
-*Đáp án:* Sparse Table **O(N log N)**, Segment Tree **O(N)**.
+*Answer:* Sparse Table is **O(N log N)**; Segment Tree is **O(N)**.
 
-**Bài 15 — Đổi gốc.** Nếu thay gốc sau tiền xử lý, có thể giữ nguyên Euler và chỉ đổi `root` không?
+**Exercise 15 — Rerooting.** If the root changes after preprocessing, can you keep the same Euler sequence and just change `root`?
 
-*Đáp án:* **Không.** Quan hệ tổ tiên thay đổi; phải tính lại hoặc áp dụng công thức ba LCA theo gốc cố định được chứng minh.
+*Answer:* **No.** Ancestor relationships change; you must recompute or apply the proved three-LCA fixed-root rerooting formula.
 
-**Bài 16 — Kiểm thử chéo.** Đâu là ba cách độc lập để kiểm tra tính đúng của LCA-RMQ trên cây nhỏ?
+**Exercise 16 — Cross-checking.** What are three independent ways to test LCA-RMQ correctness on small trees?
 
-*Đáp án:* Kiểm tra dãy Euler và first, đối chiếu **Sparse Table với Segment Tree**, rồi so với **oracle nâng cha chậm** cho mọi cặp đỉnh.
+*Answer:* Verify the Euler sequence and `first`, cross-check **Sparse Table against Segment Tree**, and compare against a **slow parent-climbing oracle** for all vertex pairs.
 
-**Tổng kết:** LCA trên cây có gốc được đưa về RMQ bằng cách duyệt DFS tạo **dãy Euler dài 2N−1**, ghi đỉnh khi đi vào và **khi quay về từ mỗi con**. Lưu `first[u]` và `tourDepth`; `LCA(u,v)` là đỉnh tại vị trí có **độ sâu nhỏ nhất** trên khoảng giữa hai first-occurrence. **Sparse Table** cho O(N log N) tiền xử lý và **O(1) LCA**, còn **Segment Tree** cho O(N) xây dựng và **O(log N) LCA**. Đừng nhầm dãy Euler đầy đủ với DFS preorder, đừng dùng min theo ID, và đừng áp dụng trực tiếp lên đồ thị có chu trình hoặc rừng chưa xử lý thành phần.
+**Summary:** LCA on a rooted tree reduces to RMQ by running DFS to construct an **Euler sequence of length `2N−1`**, recording vertices upon entry and **upon returning from each child**. Store `first[u]` and `tourDepth`; `LCA(u,v)` is the vertex at the **minimum-depth** position in the interval between their two first occurrences. **Sparse Table** provides O(N log N) preprocessing and **O(1) LCA**, while **Segment Tree** provides O(N) build and **O(log N) LCA**. Do not confuse the full Euler sequence with DFS preorder, never take min by vertex ID, and never apply directly to cyclic graphs or forests with unhandled components.

@@ -1,77 +1,77 @@
-# Spring WebFlux với Reactor Netty và ranh giới tùy biến
+# Spring WebFlux with Reactor Netty and Customization Boundaries
 
-Spring WebFlux cung cấp mô hình lập trình HTTP bất đồng bộ cho ứng dụng Spring. Reactor Netty đảm nhiệm phần máy chủ và máy khách mạng bên dưới, còn Netty cung cấp các thành phần I/O như `EventLoop`, `Channel`, `ChannelPipeline` và bộ đệm. Khi kết hợp ba lớp này, ứng dụng có thể xử lý nhiều kết nối đồng thời, truyền dữ liệu theo luồng và tận dụng hệ sinh thái Spring mà không phải tự xây dựng toàn bộ giao thức HTTP.
+Spring WebFlux provides an asynchronous HTTP programming model for Spring applications. Reactor Netty handles the underlying network server and client, while Netty provides the I/O components such as `EventLoop`, `Channel`, `ChannelPipeline`, and buffers. When combining these three layers, applications can handle high concurrency, stream data, and leverage the Spring ecosystem without implementing the HTTP protocol from scratch.
 
-Điều quan trọng là chọn đúng ranh giới để tùy biến. Hầu hết hành vi HTTP nên được triển khai ở tầng WebFlux. Các thiết lập kết nối, timeout, TLS và connection pool thường thuộc Reactor Netty. Chỉ nên đi xuống `ChannelPipeline` hoặc API Netty trực tiếp khi yêu cầu thực sự liên quan đến byte, giao thức hoặc một handler ở mức transport.
+The key is choosing the right boundary for customization. Most HTTP behavior should be implemented at the WebFlux layer. Connection settings, timeouts, TLS, and connection pools typically belong to Reactor Netty. Drop down to `ChannelPipeline` or direct Netty APIs only when requirements genuinely involve bytes, protocols, or transport-level handlers.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích đường đi của một request từ Netty qua Reactor Netty đến Spring WebFlux và ngược lại.
-- Phân biệt trách nhiệm của Spring WebFlux, Reactor Netty và Netty.
-- Chọn vị trí phù hợp để cấu hình server, WebClient, TLS, timeout, codec và handler.
-- Nhận diện các lỗi thường gặp khi đưa mã blocking, thao tác `ByteBuf` hoặc logic backpressure vào ứng dụng reactive.
-- Kiểm thử hành vi ở cả tầng HTTP của WebFlux và tầng `ChannelHandler` của Netty.
+- Explain the path of a request from Netty through Reactor Netty to Spring WebFlux and back.
+- Distinguish the responsibilities of Spring WebFlux, Reactor Netty, and Netty.
+- Choose the appropriate place to configure server settings, WebClient, TLS, timeouts, codecs, and handlers.
+- Identify common pitfalls when introducing blocking code, `ByteBuf` operations, or backpressure logic into reactive applications.
+- Test behavior at both WebFlux's HTTP layer and Netty's `ChannelHandler` layer.
 
-## 1. Ba lớp trong một ứng dụng WebFlux
+## 1. Three Layers in a WebFlux Application
 
-### Spring WebFlux: mô hình xử lý HTTP của ứng dụng
+### Spring WebFlux: The Application's HTTP Processing Model
 
-WebFlux là web framework reactive của Spring. Nó cung cấp các thành phần quen thuộc như controller với annotation, functional endpoint, `WebFilter`, xử lý lỗi, content negotiation và bộ đọc/ghi message. Lập trình viên mô tả ứng dụng nhận request nào, kiểm tra điều kiện gì và trả response ra sao.
+WebFlux is Spring's reactive web framework. It provides familiar components such as annotated controllers, functional endpoints, `WebFilter`, error handling, content negotiation, and message readers/writers. Developers describe which requests the application accepts, what conditions it checks, and what responses it returns.
 
-Các kiểu dữ liệu thường gặp là `Mono<T>` cho kết quả không hoặc một phần tử và `Flux<T>` cho một chuỗi phần tử. Chúng triển khai Reactive Streams thông qua Reactor Core. Luồng dữ liệu được thực thi khi có subscriber và có thể truyền tín hiệu demand ngược về upstream để điều tiết việc phát dữ liệu.
+Common data types are `Mono<T>` for zero or one element and `Flux<T>` for a sequence of elements. They implement Reactive Streams via Reactor Core. Data streams execute upon subscription and can propagate demand signals upstream to throttle data emission.
 
-WebFlux không tự biến một lời gọi blocking thành non-blocking. Nếu controller gọi JDBC đồng bộ, đọc file đồng bộ hoặc gọi một thư viện chặn thread, thread thực thi vẫn bị giữ lại cho đến khi thao tác đó kết thúc. Mô hình reactive chỉ phát huy tác dụng khi các thao tác I/O trong đường đi chính cũng có API bất đồng bộ hoặc được cô lập trên scheduler phù hợp.
+WebFlux does not automatically turn a blocking call into a non-blocking one. If a controller invokes synchronous JDBC, synchronous file reads, or a thread-blocking library, the executing thread remains held until that operation finishes. The reactive model only pays off when I/O operations on the hot path also have asynchronous APIs or are isolated on an appropriate scheduler.
 
-### Reactor Netty: cầu nối HTTP reactive với Netty
+### Reactor Netty: The Reactive HTTP Bridge to Netty
 
-Reactor Netty cung cấp API HTTP client và server dựa trên Netty, đồng thời tích hợp với Reactor. Trong một ứng dụng Spring Boot dùng WebFlux, Reactor Netty thường là máy chủ mặc định khi dependency tương ứng có mặt trên classpath. Spring Boot quản lý vòng đời server và kết nối nó với HTTP handler của WebFlux.
+Reactor Netty provides HTTP client and server APIs built on Netty, integrated with Reactor. In a Spring Boot application using WebFlux, Reactor Netty is usually the default server when the corresponding dependency is on the classpath. Spring Boot manages the server lifecycle and connects it to WebFlux's HTTP handler.
 
-Reactor Netty cũng cung cấp `HttpClient` để WebClient gửi request ra ngoài. Vì vậy, một ứng dụng có thể dùng Reactor Netty cho cả chiều vào và chiều ra, nhưng hai chiều này có cấu hình và tài nguyên riêng: server nhận request của người dùng; client quản lý kết nối tới dịch vụ phụ thuộc.
+Reactor Netty also provides `HttpClient` for WebClient to send outbound requests. Thus, an application can use Reactor Netty for both inbound and outbound traffic, though the two directions have separate configurations and resources: the server accepts user requests; the client manages connections to downstream dependencies.
 
-### Netty: nền tảng I/O và pipeline
+### Netty: The I/O and Pipeline Foundation
 
-Netty cung cấp các primitive ở mức mạng: `EventLoopGroup`, `EventLoop`, `Channel`, `ChannelPipeline`, codec và buffer. Một `Channel` đại diện cho một kết nối hoặc một kênh I/O; các handler trong pipeline xử lý sự kiện theo thứ tự. `EventLoop` thực hiện I/O và chạy các callback liên quan đến những channel được gán cho nó.
+Netty provides network-level primitives: `EventLoopGroup`, `EventLoop`, `Channel`, `ChannelPipeline`, codecs, and buffers. A `Channel` represents a connection or I/O channel; handlers in the pipeline process events in order. An `EventLoop` performs I/O and runs callbacks associated with the channels assigned to it.
 
-Reactor Netty dùng các primitive đó để xây dựng API reactive. Ứng dụng WebFlux thường không cần biết handler nội bộ nào đang nằm trong pipeline. Khi truy cập trực tiếp vào Netty, ứng dụng nhận thêm quyền kiểm soát nhưng cũng phải tự chịu trách nhiệm về thứ tự handler, thread affinity, quyền sở hữu buffer và vòng đời kết nối.
+Reactor Netty uses those primitives to build its reactive API. WebFlux applications typically do not need to know which internal handlers live inside the pipeline. When accessing Netty directly, the application gains more control but also assumes responsibility for handler ordering, thread affinity, buffer ownership, and connection lifecycles.
 
-| Lớp | Câu hỏi mà lớp đó giải quyết | Ví dụ thành phần |
+| Layer | Question That Layer Solves | Example Components |
 |---|---|---|
-| Spring WebFlux | Request HTTP này có ý nghĩa gì và response được tạo ra như thế nào? | `@RestController`, router function, `WebFilter`, codec |
-| Reactor Netty | Server/client HTTP reactive cần kết nối và truyền dữ liệu ra sao? | `HttpServer`, `HttpClient`, connection provider, TLS, timeout |
-| Netty | Byte và sự kiện I/O được xử lý trong một channel như thế nào? | `EventLoop`, `Channel`, `ChannelPipeline`, `ByteBuf` |
+| Spring WebFlux | What does this HTTP request mean and how is the response produced? | `@RestController`, router functions, `WebFilter`, codecs |
+| Reactor Netty | How should the reactive HTTP server/client connect and transfer data? | `HttpServer`, `HttpClient`, connection provider, TLS, timeouts |
+| Netty | How are bytes and I/O events processed inside a channel? | `EventLoop`, `Channel`, `ChannelPipeline`, `ByteBuf` |
 
-## 2. Đường đi của request và response
+## 2. Request and Response Path
 
-Ở chiều vào, socket được Netty quản lý. Reactor Netty chuyển các sự kiện và dữ liệu mạng thành hoạt động HTTP reactive. Adapter của Spring nối HTTP handler đó với chuỗi xử lý WebFlux. Request đi qua các filter, được định tuyến đến controller hoặc handler function, sau đó kết quả `Mono`/`Flux` được encode thành response và gửi trở lại qua Reactor Netty.
+On the inbound path, sockets are managed by Netty. Reactor Netty translates network events and data into reactive HTTP activity. Spring's adapter connects that HTTP handler to WebFlux's processing chain. The request passes through filters, gets routed to a controller or handler function, and then the `Mono`/`Flux` result is encoded into a response and sent back via Reactor Netty.
 
 ```mermaid
 flowchart TD
-    A[Client và TCP socket] --> B[Netty Channel và EventLoop]
+    A[Client and TCP socket] --> B[Netty Channel and EventLoop]
     B --> C[Reactor Netty HTTP server]
     C --> D[Spring WebFlux HttpHandler]
     D --> E[WebFilter chain]
-    E --> F[DispatcherHandler hoặc RouterFunction]
+    E --> F[DispatcherHandler or RouterFunction]
     F --> G[Controller / Handler]
-    G --> H[Mono hoặc Flux]
-    H --> I[HttpMessageWriter và codec]
+    G --> H[Mono or Flux]
+    H --> I[HttpMessageWriter and codecs]
     I --> C
     C --> B
-    B --> J[Response về client]
+    B --> J[Response to client]
 ```
 
-Sơ đồ mô tả ranh giới trách nhiệm. Chi tiết handler nội bộ và thứ tự các thành phần trong pipeline có thể thay đổi theo phiên bản Spring Boot và Reactor Netty; không nên dựa vào tên hoặc vị trí của handler nội bộ nếu không có hợp đồng API công khai.
+The diagram depicts responsibility boundaries. Internal handler details and component ordering inside the pipeline can change across Spring Boot and Reactor Netty versions; do not rely on internal handler names or positions without a public API contract.
 
-Một request có thể được xử lý mà không cần tạo một thread riêng. Event loop đọc dữ liệu, kích hoạt callback và chuyển các tín hiệu reactive. Khi một thao tác I/O bất đồng bộ chưa hoàn tất, event loop có thể tiếp tục phục vụ channel khác. Khi kết quả sẵn sàng, chuỗi xử lý tiếp tục theo cơ chế callback và scheduler của Reactor.
+A request can be processed without dedicating a separate thread to it. The event loop reads data, triggers callbacks, and propagates reactive signals. While an async I/O operation is pending, the event loop can continue serving other channels. When the result is ready, the processing chain resumes via Reactor's callback and scheduler mechanisms.
 
-Đặc điểm này tạo ra một quy tắc vận hành quan trọng: không được giữ event loop trong một thao tác kéo dài hoặc blocking. Một đoạn mã blocking trong handler có thể làm chậm mọi channel đang dùng chung event loop đó, kể cả những request không liên quan.
+This characteristic imposes an important operational rule: never hold the event loop in a long-running or blocking operation. Blocking code inside a handler can stall every channel sharing that event loop, including unrelated requests.
 
-## 3. Tích hợp WebFlux với Reactor Netty
+## 3. Integrating WebFlux with Reactor Netty
 
-### Dependency và lựa chọn server
+### Dependencies and Server Choice
 
-Với Spring Boot, dependency thông dụng là starter WebFlux. Starter đưa vào các thành phần cần thiết cho WebFlux và Reactor Netty theo cấu hình mặc định của hệ sinh thái Spring Boot.
+With Spring Boot, the standard dependency is the WebFlux starter. The starter brings in the required components for WebFlux and Reactor Netty using the Spring Boot ecosystem defaults.
 
 ```xml
 <dependency>
@@ -80,13 +80,13 @@ Với Spring Boot, dependency thông dụng là starter WebFlux. Starter đưa v
 </dependency>
 ```
 
-Nên để Spring Boot dependency management chọn các phiên bản tương thích của Spring Framework, Reactor và Netty. Tự nâng riêng một vài artifact `io.netty` có thể tạo ra tập phiên bản không đồng bộ, dẫn đến lỗi linkage hoặc hành vi khó chẩn đoán.
+Let Spring Boot dependency management select compatible versions of Spring Framework, Reactor, and Netty. Upgrading individual `io.netty` artifacts independently can create mismatched versions, leading to linkage errors or hard-to-diagnose behavior.
 
-Reactor Netty là lựa chọn mặc định phổ biến, nhưng WebFlux không đồng nghĩa bắt buộc phải dùng duy nhất Reactor Netty. Spring có các adapter cho những runtime reactive khác. Nếu ứng dụng cần một runtime khác, hãy kiểm tra adapter và dependency tương thích của đúng phiên bản Spring Boot đang dùng.
+Reactor Netty is the common default, but WebFlux does not strictly require using Reactor Netty exclusively. Spring provides adapters for other reactive runtimes. If the application needs another runtime, check the compatible adapters and dependencies for your exact Spring Boot version.
 
-### Controller trả về kiểu reactive
+### Controllers Returning Reactive Types
 
-Controller nên trả về `Mono` hoặc `Flux` khi kết quả có thể được tạo bất đồng bộ hoặc cần truyền theo luồng. Ví dụ dưới đây giữ nguyên kiểu reactive từ service đến tầng HTTP:
+Controllers should return `Mono` or `Flux` when results can be produced asynchronously or need to be streamed. The example below preserves reactive types from the service to the HTTP layer:
 
 ```java
 @RestController
@@ -111,13 +111,13 @@ public class OrderController {
 }
 ```
 
-`OrderService` ở ví dụ này cần trả về publisher reactive thực sự. Nếu nó chỉ bọc một lời gọi blocking bằng `Mono.just(orderRepository.findById(id))`, lời gọi repository đã chạy trước khi `Mono` được tạo. Cách viết đó không làm thao tác blocking trở thành bất đồng bộ.
+`OrderService` in this example must return a genuine reactive publisher. If it merely wraps a blocking call via `Mono.just(orderRepository.findById(id))`, the repository call has already executed before the `Mono` is created. Writing it that way does not make a blocking operation asynchronous.
 
-Với dữ liệu phát liên tục, hãy chọn định dạng response và chính sách flush phù hợp. `text/event-stream` thường được dùng cho Server-Sent Events; NDJSON phù hợp khi client xử lý từng JSON object theo dòng. Một `Flux` không mặc nhiên có nghĩa response sẽ được gửi từng phần trong mọi định dạng và mọi cấu hình; codec, content type và cách client đọc response đều ảnh hưởng đến hành vi streaming.
+For streaming data, choose an appropriate response format and flush policy. `text/event-stream` is commonly used for Server-Sent Events; NDJSON fits when clients process JSON objects line by line. Returning a `Flux` does not automatically mean responses are flushed incrementally across every format and configuration; codecs, content types, and how the client reads the response all influence streaming behavior.
 
-### WebClient dùng Reactor Netty ở chiều gọi ra
+### WebClient Using Reactor Netty for Outbound Calls
 
-WebClient là API HTTP client reactive của Spring. Khi Reactor Netty có mặt, WebClient thường sử dụng Reactor Netty làm connector mặc định. Có thể cấu hình rõ client connector khi cần kiểm soát pool, timeout hoặc TLS.
+WebClient is Spring's reactive HTTP client API. When Reactor Netty is present, WebClient normally uses Reactor Netty as its default connector. You can explicitly configure the client connector when you need control over pools, timeouts, or TLS.
 
 ```java
 ConnectionProvider provider = ConnectionProvider.builder("inventory-api")
@@ -135,9 +135,9 @@ WebClient inventoryClient = WebClient.builder()
         .build();
 ```
 
-Các giá trị trong ví dụ chỉ là điểm khởi đầu minh họa. Giới hạn kết nối cần được chọn theo lưu lượng, độ trễ của dịch vụ đích, số instance ứng dụng và ngân sách tài nguyên. `pendingAcquireTimeout` giới hạn thời gian chờ lấy một connection từ pool; `responseTimeout` giới hạn khoảng thời gian chờ response theo cấu hình của Reactor Netty. Timeout ở client không thay thế timeout nghiệp vụ hoặc deadline xuyên suốt nhiều lời gọi.
+The values in this example are illustrative starting points. Connection limits must be chosen based on traffic, downstream latency, application instance count, and resource budgets. `pendingAcquireTimeout` limits how long a caller waits to acquire a connection from the pool; `responseTimeout` limits the response wait duration as configured in Reactor Netty. Client-level timeouts do not replace business timeouts or end-to-end deadlines spanning multiple calls.
 
-Khi gọi dịch vụ phụ thuộc, giữ kết quả ở dạng reactive:
+When calling downstream services, keep results reactive:
 
 ```java
 public Mono<InventoryDto> getInventory(String sku) {
@@ -148,24 +148,24 @@ public Mono<InventoryDto> getInventory(String sku) {
 }
 ```
 
-Trong ứng dụng thực tế, cần xử lý status lỗi, timeout, retry có giới hạn và correlation ID theo chính sách nghiệp vụ. Không retry mọi lỗi một cách mù quáng: retry request không idempotent có thể tạo tác dụng phụ lặp lại, còn retry quá nhanh có thể làm dịch vụ đang quá tải nặng hơn.
+In production applications, handle error status codes, timeouts, bounded retries, and correlation IDs according to business policy. Do not blindly retry all errors: retrying non-idempotent requests can cause duplicate side effects, and retrying too aggressively can worsen load on an already overloaded service.
 
-## 4. Chọn đúng ranh giới tùy biến
+## 4. Choosing the Right Customization Boundary
 
-Khi một yêu cầu mới xuất hiện, hãy xác định nó mô tả nghiệp vụ HTTP, hành vi client/server, hay thao tác transport. Đặt logic ở lớp cao nhất có thể đáp ứng yêu cầu để giữ cho ứng dụng dễ kiểm thử và ít phụ thuộc vào chi tiết nội bộ.
+When a new requirement arises, determine whether it describes HTTP semantics, client/server behavior, or transport operations. Place logic at the highest layer that can satisfy the requirement to keep the application testable and minimally coupled to internal details.
 
-| Nhu cầu | Ranh giới nên dùng trước | Khi nào cần đi sâu hơn |
+| Need | Boundary to Use First | When to Go Deeper |
 |---|---|---|
-| Xác thực, phân quyền, header chung, request correlation | `WebFilter` hoặc Spring Security reactive | Chỉ khi cần xử lý dữ liệu trước/sau tầng HTTP của WebFlux |
-| Định tuyến và xử lý nghiệp vụ | Controller hoặc functional endpoint | Khi cần một giao thức riêng hoặc semantics không phải HTTP |
-| JSON, NDJSON, streaming body | WebFlux codecs và `HttpMessageReader`/`HttpMessageWriter` | Khi định dạng byte hoặc framing đặc thù không biểu diễn được bằng codec hiện có |
-| Timeout, compression, giới hạn kết nối, TLS của server | Thuộc tính Spring Boot và customizer của server factory | Khi cần API riêng của Reactor Netty chưa được cấu hình ở tầng Boot |
-| Pool, timeout, proxy, TLS của HTTP client | `WebClient` và `ReactorClientHttpConnector` | Khi cần kiểm soát sâu `HttpClient` |
-| Thao tác với `Channel`, giao thức nhị phân hoặc handler transport | Reactor Netty hook hoặc Netty trực tiếp | Khi thật sự cần đọc/ghi byte hoặc tích hợp handler mức thấp |
+| Authentication, authorization, common headers, request correlation | `WebFilter` or reactive Spring Security | Only when data needs processing before/after WebFlux's HTTP layer |
+| Routing and business logic | Controllers or functional endpoints | When a custom protocol or non-HTTP semantics are required |
+| JSON, NDJSON, streaming bodies | WebFlux codecs and `HttpMessageReader`/`HttpMessageWriter` | When custom byte formats or framing cannot be expressed with existing codecs |
+| Server timeouts, compression, connection limits, TLS | Spring Boot properties and server factory customizers | When Reactor Netty-specific APIs are not yet exposed at the Boot level |
+| HTTP client pools, timeouts, proxies, TLS | `WebClient` and `ReactorClientHttpConnector` | When fine-grained control over `HttpClient` is needed |
+| `Channel` manipulation, binary protocols, or transport handlers | Reactor Netty hooks or direct Netty | When actually needing to read/write bytes or integrate low-level handlers |
 
-### Tùy biến server qua Spring Boot
+### Customizing the Server via Spring Boot
 
-Nếu chỉ cần điều chỉnh timeout nhàn rỗi hoặc bật compression, hãy dùng cấu hình được Spring Boot hỗ trợ trước. Khi cần một tùy chọn Reactor Netty chưa có thuộc tính tương ứng, có thể đăng ký customizer cho `NettyReactiveWebServerFactory`.
+If you only need to adjust idle timeouts or enable compression, use Spring Boot's supported configuration properties first. When a Reactor Netty option lacks a corresponding property, register a customizer for `NettyReactiveWebServerFactory`.
 
 ```java
 @Configuration
@@ -182,27 +182,27 @@ public class NettyServerConfiguration {
 }
 ```
 
-Customizer tác động đến `HttpServer` mà Spring Boot dùng để tạo server. Cách này giữ quyền quản lý vòng đời server ở Spring Boot và tránh việc ứng dụng vô tình mở thêm một server thứ hai. API cụ thể có thể thay đổi giữa các dòng Spring Boot/Reactor Netty; hãy biên dịch theo dependency management của dự án và kiểm tra tài liệu đúng phiên bản trước khi dùng một tùy chọn mới.
+The customizer configures the `HttpServer` that Spring Boot uses to create the server. This keeps server lifecycle management under Spring Boot and avoids accidentally starting a second independent server. Specific APIs may vary across Spring Boot/Reactor Netty versions; compile against your project's dependency management and check the exact version's documentation before using a new option.
 
-Không tạo `HttpServer.create().bindNow()` trong một bean chỉ để thêm một route bên cạnh WebFlux. Việc đó tạo một server độc lập, có cổng, lifecycle, metrics và chính sách TLS riêng. Nếu mục tiêu là thêm endpoint vào ứng dụng Spring, hãy thêm controller hoặc route function. Nếu mục tiêu là một server Netty độc lập, hãy quản lý rõ startup, shutdown, health check và tài nguyên của server đó.
+Do not call `HttpServer.create().bindNow()` inside a bean just to add another route alongside WebFlux. Doing so launches a standalone server with its own port, lifecycle, metrics, and TLS policies. If the goal is adding an endpoint to the Spring app, add a controller or router function. If the goal is a standalone Netty server, explicitly manage its startup, shutdown, health checks, and resources.
 
-### Tùy biến HTTP client
+### Customizing the HTTP Client
 
-Đối với outbound request, giữ cấu hình Reactor Netty ở một bean hoặc factory dùng chung. Không tạo một `ConnectionProvider` mới cho từng request, vì pool mới sẽ làm mất khả năng tái sử dụng connection và có thể khiến số socket tăng nhanh.
+For outbound requests, keep Reactor Netty client configuration in a shared bean or factory. Do not create a new `ConnectionProvider` per request, because a fresh pool forfeits connection reuse and can rapidly exhaust sockets.
 
-Một cấu hình client nên xác định rõ:
+A client configuration should clearly define:
 
-- Giới hạn connection đồng thời và thời gian chờ lấy connection.
-- Thời gian sống/nhàn rỗi của connection theo đặc tính dịch vụ đích.
-- Timeout kết nối, timeout phản hồi và deadline nghiệp vụ.
-- TLS trust material, proxy và xác thực khi cần.
-- Metrics theo tên client hoặc dịch vụ đích, đồng thời tránh tag có cardinality cao như URL chứa ID người dùng.
+- Maximum concurrent connections and connection acquire wait time.
+- Connection max-lifetime/idle time tailored to target service behavior.
+- Connect timeout, response timeout, and business deadline.
+- TLS trust material, proxy, and authentication when needed.
+- Metrics keyed by client name or target service, while avoiding high-cardinality tags such as URLs containing user IDs.
 
-Pool cần được sizing cùng với giới hạn concurrency của luồng reactive. Nếu `flatMap` cho phép hàng nghìn lời gọi đồng thời nhưng pool chỉ có vài connection, nhiều publisher sẽ xếp hàng chờ. Nếu pool quá lớn, ứng dụng có thể gây áp lực lên dịch vụ đích và hệ điều hành. Hãy đo thời gian chờ pool, số connection đang dùng và latency thực tế để điều chỉnh.
+Pool sizing must align with the reactive flow's concurrency limit. If `flatMap` permits thousands of concurrent calls while the pool holds only a few connections, many publishers will queue up waiting. If the pool is too large, the application can overwhelm target services and the OS. Measure pool wait times, active connections, and actual latency to tune appropriately.
 
-### Khi nào cần truy cập ChannelPipeline?
+### When Is Accessing `ChannelPipeline` Necessary?
 
-Một số tích hợp đặc thù cần quan sát hoặc xử lý dữ liệu ở tầng Netty. Reactor Netty cung cấp hook để cấu hình channel khi nó được khởi tạo. Ví dụ khái niệm dưới đây minh họa một handler quan sát sự kiện rồi chuyển tiếp message cho handler kế tiếp:
+Some specialized integrations need to observe or process data at the Netty layer. Reactor Netty provides hooks to configure a channel when it is initialized. The conceptual example below illustrates a handler observing events and forwarding messages onward:
 
 ```java
 HttpServer server = HttpServer.create()
@@ -212,21 +212,21 @@ HttpServer server = HttpServer.create()
                             @Override
                             public void channelRead(ChannelHandlerContext ctx, Object msg)
                                     throws Exception {
-                                // Chỉ quan sát metadata; không giữ hoặc tiêu thụ msg.
+                                // Observe metadata only; do not retain or consume msg.
                                 ctx.fireChannelRead(msg);
                             }
                         }));
 ```
 
-Đây là ví dụ về vị trí tích hợp, không phải một vị trí pipeline phổ quát cho mọi xử lý HTTP. Handler được thêm vào thời điểm khởi tạo channel; loại message nó nhìn thấy phụ thuộc thứ tự các handler và giai đoạn codec. Trước khi triển khai, cần xác định handler nằm trước hay sau decoder/encoder, message là `ByteBuf`, `HttpObject` hay đối tượng khác, và ai chịu trách nhiệm giải phóng message.
+This illustrates an integration hook, not a universal pipeline position for all HTTP processing. The handler is added at channel initialization; the message types it sees depend on handler ordering and codec stages. Before implementing, verify whether the handler sits before or after decoders/encoders, whether messages are `ByteBuf`, `HttpObject`, or other types, and who is responsible for releasing messages.
 
-Nếu handler chỉ quan sát, nó phải chuyển tiếp sự kiện đúng một lần và không được âm thầm giữ tham chiếu đến message. Nếu handler tiêu thụ message, nó phải tuân thủ quy tắc ownership và reference counting. Tránh sửa pipeline nội bộ của Reactor Netty dựa trên tên handler không được cam kết công khai; nâng phiên bản có thể thay đổi cấu trúc đó.
+If a handler only observes, it must forward the event exactly once and must not silently hold a reference to the message. If a handler consumes a message, it must follow ownership and reference-counting rules. Avoid modifying Reactor Netty's internal pipeline based on undocumented internal handler names; version upgrades can change that structure.
 
-## 5. EventLoop, blocking và scheduler
+## 5. EventLoop, Blocking, and Schedulers
 
-Reactor Netty dùng event loop để xử lý I/O. Các callback chạy trên event loop cần ngắn và không chặn. Không gọi `.block()`, `Thread.sleep()`, truy vấn JDBC đồng bộ hoặc thao tác file blocking trực tiếp trong controller, filter hay callback chạy trên event loop.
+Reactor Netty uses event loops for I/O. Callbacks executing on the event loop must be short and non-blocking. Never call `.block()`, `Thread.sleep()`, synchronous JDBC queries, or blocking file operations directly inside controllers, filters, or callbacks running on an event loop.
 
-Nếu phải tích hợp một API blocking chưa thể thay thế, cô lập phần blocking trên `Schedulers.boundedElastic()`:
+If an irreplaceable blocking API must be integrated, isolate the blocking portion on `Schedulers.boundedElastic()`:
 
 ```java
 public Mono<Customer> findCustomer(String id) {
@@ -235,25 +235,25 @@ public Mono<Customer> findCustomer(String id) {
 }
 ```
 
-`fromCallable` trì hoãn việc gọi DAO đến lúc subscribe; `subscribeOn` chuyển việc thực thi nguồn sang scheduler phù hợp cho tác vụ blocking. Không nên dùng `publishOn` một cách máy móc để chữa mọi vấn đề: nó chuyển các tín hiệu downstream sau vị trí đặt toán tử, trong khi `subscribeOn` điều khiển nơi subscription và nguồn bắt đầu thực thi.
+`fromCallable` defers invoking the DAO until subscription; `subscribeOn` shifts source execution onto a scheduler suited for blocking tasks. Do not mechanically apply `publishOn` to fix everything: it switches downstream signals after the operator's placement, whereas `subscribeOn` controls where subscription and source execution begin.
 
-`boundedElastic` có giới hạn tài nguyên và phù hợp để cô lập một lượng tác vụ blocking có kiểm soát. Nếu lượng blocking tăng cao, hàng đợi và thread vẫn có thể cạn. Giải pháp lâu dài là dùng driver hoặc client bất đồng bộ, giới hạn concurrency và đặt timeout cho thao tác phụ thuộc.
+`boundedElastic` has bounded resources and fits isolating a controlled amount of blocking work. If blocking load grows large, queues and threads can still saturate. The long-term solution is using asynchronous drivers or clients, bounding concurrency, and setting timeouts on downstream dependencies.
 
-Một số lưu ý khi điều tra event loop:
+Notes when investigating event loops:
 
-- Thread dump có nhiều thread mang tên event loop đang ở trạng thái chờ I/O thường là bình thường; cần tìm thread bị giữ lâu trong stack trace.
-- Một request chậm có thể làm chậm các request khác nếu callback blocking chạy trên cùng event loop.
-- Không tự tạo `EventLoopGroup` hoặc `LoopResources` cho từng request hay từng bean mà không có lý do rõ ràng.
-- Nếu tạo tài nguyên Reactor Netty riêng, phải quản lý lifecycle và đóng tài nguyên khi ứng dụng dừng.
-- Đặt timeout ở các điểm chờ mạng và ở nghiệp vụ để publisher không treo vô hạn.
+- Thread dumps showing many event-loop threads parked waiting for I/O are normal; look for threads stuck for long periods inside stack traces.
+- A single slow request can delay other requests if a blocking callback runs on the same event loop.
+- Do not instantiate `EventLoopGroup` or `LoopResources` per request or per bean without clear justification.
+- If creating custom Reactor Netty resources, manage their lifecycle and shut them down when the application stops.
+- Place timeouts at network wait points and business operations so publishers do not hang indefinitely.
 
-## 6. Backpressure và streaming
+## 6. Backpressure and Streaming
 
-Reactive Streams có cơ chế demand: subscriber yêu cầu số phần tử mà nó sẵn sàng nhận, và publisher có thể điều chỉnh tốc độ phát theo demand đó. Trong một chuỗi WebFlux, backpressure giúp phối hợp tốc độ giữa nguồn dữ liệu, xử lý ứng dụng và response writer.
+Reactive Streams provides demand signaling: subscribers request the number of elements they are ready to receive, and publishers can throttle emission to match that demand. Within a WebFlux chain, backpressure coordinates rates between the data source, application processing, and the response writer.
 
-Tuy nhiên, backpressure không tự động bảo vệ mọi tầng. Nó không thay thế giới hạn kích thước request, giới hạn connection, timeout, rate limit hay kiểm soát bộ đệm. Một toán tử gom toàn bộ dữ liệu vào bộ nhớ hoặc một queue không giới hạn vẫn có thể gây cạn heap.
+However, backpressure does not automatically protect every layer. It does not replace request size limits, connection limits, timeouts, rate limits, or buffer controls. An operator that buffers all data in memory or an unbounded queue can still exhaust heap.
 
-Ví dụ giới hạn số lời gọi dịch vụ phụ thuộc chạy đồng thời:
+Example bounding concurrent downstream service calls:
 
 ```java
 public Flux<EnrichedOrder> enrich(Flux<Order> orders) {
@@ -268,26 +268,26 @@ public Flux<EnrichedOrder> enrich(Flux<Order> orders) {
 }
 ```
 
-Tham số `32` giới hạn số inner publisher được subscribe đồng thời trong phép `flatMap` này. Con số phù hợp cần được xác định từ năng lực của dịch vụ phụ thuộc và connection pool. Nếu cần giữ thứ tự đầu ra, cân nhắc `concatMap` hoặc một chiến lược khác, vì `flatMap` có thể phát kết quả theo thứ tự hoàn tất thay vì thứ tự đầu vào.
+The argument `32` limits how many inner publishers are subscribed to concurrently in this `flatMap`. The right number must be determined from the downstream service's capacity and the connection pool size. If output order must be preserved, consider `concatMap` or another strategy, because `flatMap` may emit results in completion order rather than input order.
 
-Không thêm `onBackpressureBuffer()` mà không đặt giới hạn và chính sách xử lý khi đầy. Nếu buộc phải buffer, hãy xác định dung lượng tối đa, thời gian tồn tại, hành vi khi tràn và metrics theo dõi. Với HTTP streaming, hãy kiểm thử client đọc chậm hoặc ngắt kết nối để chắc chắn nguồn dữ liệu được hủy và tài nguyên được giải phóng.
+Do not add `onBackpressureBuffer()` without specifying bounds and an overflow policy. If buffering is unavoidable, define maximum capacity, lifetime, overflow behavior, and monitoring metrics. For HTTP streaming, test slow-reading or disconnecting clients to verify that upstream sources are canceled and resources are released.
 
-## 7. ByteBuf, DataBuffer và quyền sở hữu bộ nhớ
+## 7. `ByteBuf`, `DataBuffer`, and Memory Ownership
 
-Netty dùng `ByteBuf` có reference counting để tái sử dụng bộ nhớ hiệu quả. Một buffer có thể được giải phóng về pool khi reference count về 0. Vì vậy, handler giữ hoặc chuyển giao `ByteBuf` phải tuân thủ quy tắc retain/release và ownership của Netty.
+Netty uses reference-counted `ByteBuf` instances to reuse memory efficiently. A buffer can be returned to its pool when its reference count drops to 0. Therefore, handlers holding or transferring `ByteBuf` must follow Netty's retain/release and ownership rules.
 
-Ở tầng WebFlux, ứng dụng thường làm việc với `DataBuffer`. Với Reactor Netty, `DataBuffer` có thể được hỗ trợ bởi buffer có reference counting. Khi chỉ dùng controller, WebClient và codec chuẩn, hãy để framework quản lý vòng đời buffer. Không tự gọi `release()` trên buffer mà ứng dụng không sở hữu.
+At the WebFlux layer, applications typically work with `DataBuffer`. With Reactor Netty, `DataBuffer` may be backed by a reference-counted buffer. When using only controllers, WebClient, and standard codecs, let the framework manage buffer lifecycles. Do not manually call `release()` on buffers your application does not own.
 
-Khi viết code xử lý `DataBuffer` ở mức thấp, cần xác định rõ code đang đọc, chuyển tiếp, giữ lại hay loại bỏ buffer. `DataBufferUtils` cung cấp các hàm hỗ trợ như `release` và `retain`; dùng chúng theo đúng ownership của luồng. Với operator có thể loại bỏ phần tử khi cancel hoặc filter, cân nhắc `doOnDiscard` để giải phóng tài nguyên bị loại bỏ.
+When writing low-level `DataBuffer` processing code, determine whether your code is reading, forwarding, retaining, or discarding the buffer. `DataBufferUtils` provides helpers such as `release` and `retain`; use them consistently with stream ownership. For operators that may drop elements upon cancellation or filtering, consider `doOnDiscard` to release discarded resources.
 
-Ví dụ sau minh họa việc giải phóng buffer sau khi tự xử lý nội dung đã được gom:
+The following example illustrates releasing a buffer after manually processing joined content:
 
 ```java
 Mono<DataBuffer> aggregated = DataBufferUtils.join(request.getBody());
 
 return aggregated.map(buffer -> {
     try {
-        // Đọc nội dung từ buffer trong phạm vi sở hữu hiện tại.
+        // Read content from the buffer within current ownership scope.
         return decodePayload(buffer);
     } finally {
         DataBufferUtils.release(buffer);
@@ -295,30 +295,30 @@ return aggregated.map(buffer -> {
 });
 ```
 
-`DataBufferUtils.join` gom các buffer thành một buffer tổng hợp, vì vậy không nên dùng cách này cho body lớn hoặc không có giới hạn. Cần đặt giới hạn dung lượng phù hợp ở cấu hình codec và xử lý payload theo luồng khi kích thước có thể lớn. Đoạn mã cũng giả định code này chịu trách nhiệm giải phóng buffer được trả về; nếu buffer được chuyển tiếp cho thành phần khác, quyền sở hữu phải được chuyển giao thay vì giải phóng ngay.
+`DataBufferUtils.join` aggregates buffers into a single combined buffer, so avoid this pattern for large or unbounded bodies. Set appropriate size limits in codec configuration and stream payloads when sizes can be large. The snippet also assumes this code is responsible for releasing the returned buffer; if the buffer is forwarded to another component, ownership must be transferred rather than released immediately.
 
-Khi viết `ChannelHandler`, hãy tuân thủ hợp đồng của handler: nếu chuyển tiếp message bằng `ctx.fireChannelRead(msg)`, không được giải phóng message như thể đã tiêu thụ nó. Nếu giữ message sau khi callback kết thúc, phải retain và release đúng lúc. Lỗi thiếu release thường gây rò rỉ bộ nhớ direct; release hai lần có thể gây lỗi reference count hoặc làm hỏng luồng xử lý.
+When writing a `ChannelHandler`, follow the handler contract: if forwarding a message via `ctx.fireChannelRead(msg)`, do not release it as if it were consumed. If keeping a message after the callback returns, retain and release it properly. Missing releases cause direct memory leaks; double releases can cause reference count errors or corrupt processing flows.
 
-## 8. TLS và bảo mật kết nối
+## 8. TLS and Connection Security
 
-Trong ứng dụng WebFlux chạy bằng Spring Boot, ưu tiên cấu hình TLS qua thuộc tính server SSL mà Spring Boot hỗ trợ. Cách này giữ cấu hình chứng thư, khóa và lifecycle server trong cùng cơ chế cấu hình ứng dụng. Với yêu cầu nâng cao chưa được thuộc tính hỗ trợ, có thể dùng customizer của Reactor Netty để cấu hình SSL context.
+In WebFlux applications running on Spring Boot, prefer configuring TLS via Spring Boot's supported server SSL properties. This keeps certificate, key, and server lifecycle configuration inside the application's standard configuration mechanism. For advanced requirements not covered by properties, use a Reactor Netty customizer to configure the SSL context.
 
-Ở chiều gọi ra, cấu hình trust store hoặc SSL context trên HTTP client dùng chung. Không tắt xác minh chứng thư trong môi trường production để khắc phục nhanh lỗi handshake. Cần kiểm tra chuỗi chứng thư, hostname verification, thời hạn chứng thư, trust anchor và sự tương thích TLS giữa hai đầu.
+On the outbound side, configure trust stores or SSL contexts on the shared HTTP client. Never disable certificate verification in production as a quick fix for handshake errors. Verify the certificate chain, hostname verification, certificate expiration, trust anchors, and TLS protocol compatibility between both endpoints.
 
-TLS termination tại load balancer hoặc ingress cũng là một lựa chọn kiến trúc. Khi đó, cần xác định rõ hop nào mã hóa dữ liệu, cách truyền thông tin scheme/client address đáng tin cậy và chính sách mã hóa giữa proxy với ứng dụng. Không tin các header như `X-Forwarded-Proto` từ nguồn tùy ý; chỉ chấp nhận chúng từ proxy được tin cậy.
+TLS termination at a load balancer or ingress is also an architectural option. In that setup, define which hop encrypts data, how trusted scheme/client address info is passed, and encryption policies between proxies and the application. Never trust headers like `X-Forwarded-Proto` from arbitrary sources; only accept them from trusted proxies.
 
-## 9. Kiểm thử theo đúng tầng
+## 9. Testing at the Right Layer
 
-Không phải mọi kiểm thử đều cần mở socket thật. Chọn công cụ theo ranh giới đang xác minh:
+Not every test needs to open real sockets. Choose tools matching the boundary being verified:
 
-| Phạm vi | Công cụ phù hợp | Điều cần xác minh |
+| Scope | Appropriate Tool | What to Verify |
 |---|---|---|
-| Logic reactive của service | `StepVerifier` | Giá trị phát ra, thứ tự, completion, error, cancel và timeout |
-| Controller/filter/codec của WebFlux | `WebTestClient` bind với application context | Status, header, body, validation, filter và encoding |
-| Tích hợp server thật | `WebTestClient` hoặc HTTP client với server chạy trên cổng ngẫu nhiên | TLS, connection, timeout, streaming và cấu hình runtime |
-| Một `ChannelHandler` Netty riêng | `EmbeddedChannel` | Sự kiện vào/ra, thứ tự handler, exception và giải phóng buffer |
+| Service reactive logic | `StepVerifier` | Emitted values, ordering, completion, error, cancellation, and timeouts |
+| WebFlux controllers/filters/codecs | `WebTestClient` bound to application context | Status, headers, body, validation, filters, and encoding |
+| Real server integration | `WebTestClient` or HTTP client against server on random port | TLS, connections, timeouts, streaming, and runtime configuration |
+| Custom Netty `ChannelHandler` | `EmbeddedChannel` | Inbound/outbound events, handler ordering, exceptions, and buffer release |
 
-Ví dụ kiểm thử endpoint bằng `WebTestClient`:
+Example testing an endpoint with `WebTestClient`:
 
 ```java
 webTestClient.get()
@@ -330,7 +330,7 @@ webTestClient.get()
         .hasSize(2);
 ```
 
-Ví dụ kiểm thử publisher độc lập:
+Example testing a publisher standalone:
 
 ```java
 StepVerifier.create(orderService.findById("order-42"))
@@ -338,48 +338,48 @@ StepVerifier.create(orderService.findById("order-42"))
         .verifyComplete();
 ```
 
-Với `EmbeddedChannel`, hãy kiểm tra cả đường đi message và ownership. Sau khi kiểm thử, gọi `finishAndReleaseAll()` để dọn các message còn trong channel. Một bài test chỉ xác minh output đúng nhưng bỏ qua buffer còn tồn đọng có thể che giấu lỗi rò rỉ tài nguyên.
+With `EmbeddedChannel`, check both the message flow and ownership. After testing, call `finishAndReleaseAll()` to clean up any messages left in the channel. A test that verifies output correctness while ignoring leftover buffers can hide resource leaks.
 
-Các tình huống đáng kiểm thử thêm gồm client ngắt kết nối giữa stream, downstream đọc chậm, upstream phát lỗi, pool cạn, timeout khi lấy connection, TLS handshake thất bại và server shutdown khi còn request đang chạy.
+Additional scenarios worth testing include client disconnection mid-stream, slow downstream readers, upstream errors, pool exhaustion, connection acquire timeouts, TLS handshake failures, and server shutdown with in-flight requests.
 
-## 10. Chẩn đoán lỗi thường gặp
+## 10. Diagnosing Common Failures
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | Where to Check |
 |---|---|---|
-| Nhiều request chậm cùng lúc dù CPU không cao | Có blocking call trên event loop hoặc pool thread bị giữ | Lấy thread dump, tìm JDBC, `block()`, sleep hoặc I/O đồng bộ trong stack trace |
-| Request outbound chờ lâu trước khi gửi | Connection pool hết slot hoặc pending acquire timeout quá lớn | Đo active/idle/pending connection và giới hạn concurrency của `flatMap` |
-| Heap/direct memory tăng khi stream tải lớn | Buffer không được release, gom body không giới hạn hoặc queue quá lớn | Theo dõi direct memory, kiểm tra ownership và giới hạn body/buffer |
-| Client nhận response theo đợt lớn thay vì từng phần | Codec, buffering, proxy hoặc cách client đọc response | Kiểm tra content type, flush, proxy buffering và thử client đọc stream trực tiếp |
-| Lỗi khi nâng phiên bản Netty | Các artifact Netty không đồng bộ hoặc code phụ thuộc pipeline nội bộ | Dùng dependency management thống nhất và rà soát custom handler |
-| TLS handshake thất bại | Trust chain, hostname, chứng thư hết hạn hoặc cấu hình protocol/cipher | Kiểm tra chứng thư hai đầu và log handshake có kiểm soát |
-| Server mở nhiều cổng ngoài dự kiến | Ứng dụng tự bind một `HttpServer` bên cạnh server do Spring Boot quản lý | Rà soát nơi gọi `bind`/`bindNow` và cấu hình lifecycle |
+| Many requests slow down simultaneously despite low CPU | Blocking call on event loop or held thread pool | Capture thread dump; look for JDBC, `block()`, sleep, or synchronous I/O in stack traces |
+| Outbound requests wait long before sending | Connection pool exhausted or pending acquire timeout too high | Measure active/idle/pending connections and `flatMap` concurrency limit |
+| Heap/direct memory grows during high-load streaming | Unreleased buffers, unbounded body aggregation, or oversized queues | Monitor direct memory, verify ownership, and bound bodies/buffers |
+| Client receives responses in large batches instead of chunks | Codec, buffering, proxy, or how client reads the response | Check content type, flush behavior, proxy buffering, and test direct stream reading |
+| Failures after upgrading Netty version | Mismatched Netty artifacts or code relying on internal pipeline | Use unified dependency management and audit custom handlers |
+| TLS handshake failures | Trust chain, hostname, expired certificate, or protocol/cipher settings | Check certificates on both sides and enable controlled handshake logging |
+| Server opens unexpected multiple ports | Application manually binds an `HttpServer` alongside Boot's managed server | Audit calls to `bind`/`bindNow` and lifecycle setup |
 
-Khi bật wiretap hoặc log byte mạng, chỉ bật có thời hạn trong môi trường kiểm soát. Log payload có thể chứa token, thông tin cá nhân hoặc dữ liệu nghiệp vụ. Ưu tiên metrics và log metadata đã loại bỏ dữ liệu nhạy cảm.
+When enabling wiretap or network byte logging, enable it only temporarily in controlled environments. Payload logs may expose tokens, personal information, or business data. Prefer metrics and sanitized metadata logs.
 
-## 11. Quy trình chọn giải pháp
+## 11. Solution Selection Process
 
-Khi tích hợp một tính năng mới, có thể đi theo trình tự sau:
+When integrating a new feature, follow this sequence:
 
-1. Xác định tính năng thuộc HTTP semantics, client/server transport hay giao thức mức byte.
-2. Kiểm tra thuộc tính Spring Boot và API WebFlux hiện có trước khi thêm custom code.
-3. Nếu cần cấu hình Reactor Netty, tạo customizer hoặc client bean dùng chung và quản lý lifecycle rõ ràng.
-4. Chỉ thêm `ChannelHandler` khi cần hook mức thấp; ghi rõ vị trí pipeline, loại message và quy tắc ownership.
-5. Kiểm thử tại tầng tương ứng, sau đó thêm một kiểm thử tích hợp cho đường đi thực tế.
-6. Đo latency, throughput, pool, event loop và memory dưới tải đại diện trước khi chốt giá trị cấu hình.
+1. Determine whether the feature belongs to HTTP semantics, client/server transport, or byte-level protocol.
+2. Check existing Spring Boot properties and WebFlux APIs before writing custom code.
+3. If Reactor Netty configuration is needed, create a shared customizer or client bean and manage its lifecycle explicitly.
+4. Only add a `ChannelHandler` when a low-level hook is needed; document pipeline position, message types, and ownership rules.
+5. Test at the corresponding layer, then add an integration test covering the real path.
+6. Measure latency, throughput, pool, event loop, and memory under representative load before locking configuration values.
 
-### Bảng quyết định nhanh
+### Quick Decision Table
 
-| Tình huống | Lựa chọn phù hợp |
+| Scenario | Appropriate Choice |
 |---|---|
-| API Spring thông thường, có streaming hoặc I/O reactive | WebFlux với Reactor Netty mặc định |
-| Cần auth, filter, route hoặc codec tùy chỉnh | Giữ ở tầng WebFlux |
-| Cần timeout, compression, pool hoặc TLS đặc thù | Tùy biến Reactor Netty qua cấu hình/customizer |
-| Cần quan sát hoặc xử lý frame/byte ở channel | Hook Reactor Netty hoặc Netty `ChannelHandler` |
-| Giao thức TCP/UDP riêng, không cần mô hình HTTP của Spring | Xây dựng server/client Netty trực tiếp có lifecycle riêng |
-| Phần lớn thư viện nghiệp vụ đều blocking và không cần streaming reactive | Đánh giá Spring MVC hoặc thay thế dần các phụ thuộc blocking trước khi chọn WebFlux |
+| Standard Spring API, with streaming or reactive I/O | WebFlux with default Reactor Netty |
+| Need custom auth, filters, routes, or codecs | Keep at the WebFlux layer |
+| Need specific timeouts, compression, pooling, or TLS | Customize Reactor Netty via properties/customizer |
+| Need to observe or handle channel frames/bytes | Reactor Netty hooks or Netty `ChannelHandler` |
+| Custom TCP/UDP protocol, no need for Spring's HTTP model | Build a direct Netty server/client with its own lifecycle |
+| Most business libraries are blocking and reactive streaming is unneeded | Evaluate Spring MVC or gradually replace blocking dependencies before choosing WebFlux |
 
-## Kết luận
+## Conclusion
 
-Spring WebFlux giúp tổ chức logic HTTP theo mô hình reactive; Reactor Netty kết nối mô hình đó với server/client HTTP; Netty cung cấp nền tảng I/O và pipeline. Khi giữ đúng ranh giới, ứng dụng có thể tận dụng Spring ở tầng nghiệp vụ, Reactor Netty ở tầng kết nối và chỉ dùng Netty trực tiếp cho những yêu cầu thực sự cần kiểm soát channel hoặc byte.
+Spring WebFlux organizes HTTP logic around the reactive model; Reactor Netty bridges that model to HTTP servers and clients; Netty provides the I/O and pipeline foundation. Keeping boundaries intact lets applications leverage Spring at the business layer, Reactor Netty at the connection layer, and drop down to direct Netty only for requirements genuinely needing channel or byte control.
 
-Chất lượng của tích hợp phụ thuộc vào việc giữ event loop không bị blocking, giới hạn concurrency và buffer, quản lý đúng ownership của `ByteBuf`/`DataBuffer`, cấu hình timeout/TLS rõ ràng và kiểm thử đúng tầng. Những nguyên tắc này giúp ứng dụng vừa giữ được tính tiện dụng của WebFlux vừa duy trì khả năng kiểm soát cần thiết của một hệ thống chạy trên Netty.
+The quality of the integration depends on keeping the event loop unblocked, bounding concurrency and buffers, properly managing `ByteBuf`/`DataBuffer` ownership, configuring explicit timeouts/TLS, and testing at the right layer. These principles preserve both WebFlux's developer ergonomics and the operational control needed for a Netty-backed system.

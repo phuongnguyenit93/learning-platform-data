@@ -1,86 +1,86 @@
-# Tạo bản dựng lặp lại và phát hiện thay đổi kết quả weaving trong AOP
+# Reproducible Builds and Detecting Weaving Drift in AOP
 
-## 1. Bài toán: cùng mã nguồn, weaving có còn giống nhau?
+## 1. The Problem: Given the Same Source, Is Weaving Still Identical?
 
-Trong lập trình hướng khía cạnh (**Aspect-Oriented Programming – AOP**), *weaving* là quá trình tích hợp các **aspect** vào chương trình tại những **join point** được pointcut lựa chọn. Kết quả có thể là bytecode đã biến đổi, cấu trúc điều phối advice hoặc hành vi can thiệp tại thời điểm nạp lớp/chạy, tùy công cụ. Khi dự án phát triển, chỉ một thay đổi nhỏ ở pointcut, classpath hay phiên bản trình dệt có thể khiến advice áp dụng vào nhiều hoặc ít join point hơn trước.
+In **Aspect-Oriented Programming (AOP)**, *weaving* is the process of integrating **aspects** into a program at **join points** selected by pointcuts. Depending on the tool, the output may be transformed bytecode, dispatch structures for advice, or interception behavior at class loading or runtime. As a project evolves, even a small change to pointcuts, classpaths, or weaver versions can cause advice to apply to more or fewer join points than before.
 
-Một **bản dựng lặp lại (reproducible build)** là bản dựng được tạo từ **cùng bộ đầu vào đã xác định** theo cùng quy trình và tạo ra **kết quả xác định** theo tiêu chí kiểm tra đã chọn. Với AOP cần xem ít nhất hai phương diện:
+A **reproducible build** is a build produced from **the exact same pinned inputs** following the same process and yielding a **deterministic result** under chosen verification criteria. For AOP, evaluate at least two dimensions:
 
-- **Kết quả nhị phân:** tập file `.class` và nội dung bytecode sau dệt có giống nhau từng byte không? Nếu đóng JAR, bản JAR có giống hệt từng byte không?
-- **Kết quả weaving theo ngữ nghĩa:** cùng join point nào được áp dụng advice, thứ tự/precedence có đúng, các nhánh `before`, `around`, `after` và điều kiện động có giữ hành vi mong muốn không?
+- **Binary output:** are the post-weaving `.class` file set and bytecode byte-for-byte identical? If packaged into a JAR, is the JAR byte-for-byte identical?
+- **Semantic weaving output:** do the exact same join points receive advice, with the same ordering/precedence, `before`, `around`, `after` branches, and dynamic predicate behavior?
 
-Hai tiêu chí khác nhau: **hash khác không nhất thiết nghĩa là chức năng đổi** (ví dụ thông tin debug hoặc metadata khác); ngược lại, **hash giống nhau không chứng minh mọi hành vi runtime giống nhau** nếu phiên bản runtime, agent, class loader hoặc cấu hình môi trường khác. Để phát hiện weaving drift đáng tin cậy, cần kết hợp kiểm tra artifact, danh sách join point được dệt và kiểm thử hành vi.
+These two criteria differ: **a differing hash does not necessarily mean functionality changed** (e.g., debug info or differing metadata); conversely, **identical hashes do not prove identical runtime behavior** if runtime versions, agents, class loaders, or environment configs differ. To detect weaving drift reliably, combine artifact checks, woven join point inventories, and behavioral tests.
 
-Bài tập trung vào AOP tổng quát, sử dụng **AspectJ** làm ví dụ một bộ công cụ dệt mã cụ thể. Các nguyên tắc khóa đầu vào, xây dựng sạch, fingerprint, baseline và CI có thể áp dụng cho những weaver khác sau khi điều chỉnh cách lấy thông tin.
+This lesson focuses on general AOP, using **AspectJ** as a concrete example of a weaving toolchain. The principles of pinning inputs, clean builds, fingerprinting, baselines, and CI gates apply to other weavers once data-collection commands are adapted.
 
-## 2. Những thay đổi cần phát hiện
+## 2. Changes That Must Be Detected
 
-Một bộ phát hiện thay đổi weaving nên trả lời được các câu hỏi:
+A weaving drift detection setup should answer:
 
-1. **Aspect nào đã tham gia?** Có aspect mới, bị loại khỏi build, bị thay đổi thứ tự áp dụng hoặc precedence không?
-2. **Pointcut chọn những join point nào?** Một phương thức mới có vô tình khớp biểu thức wildcard rộng? Có lời gọi nằm ngoài phạm vi weaving?
-3. **Bytecode có bị dệt khác?** Các class, method, synthetic helper, control flow và thông tin annotation/debug có thay đổi không?
-4. **Hành vi có thay đổi?** Advice chạy ít/nhiều lần, trước/sau, `proceed` bị bỏ qua/lặp lại, exception hoặc dữ liệu đầu ra khác?
-5. **Thay đổi có chủ ý không?** Mỗi khác biệt phải truy được về source commit, cấu hình, dependency, toolchain, phạm vi áp dụng hoặc một drift chưa được giải thích.
+1. **Which aspects participated?** Was an aspect added, dropped from the build, reordered, or given changed precedence?
+2. **Which join points did pointcuts select?** Did a new method accidentally match a broad wildcard? Did calls fall outside weaving scope?
+3. **Was bytecode woven differently?** Did classes, methods, synthetic helpers, control flow, or annotation/debug metadata change?
+4. **Did behavior change?** Did advice run fewer/more times, earlier/later, skip/repeat `proceed`, or alter exceptions and outputs?
+5. **Was the change intentional?** Every delta should trace back to a source commit, config, dependency, toolchain, scope rule, or an unexplained drift.
 
-Ví dụ, một pointcut `execution(* demo..*(..))` có thể chọn thêm phương thức chỉ vì có class mới trong package `demo`. Nếu không kiểm tra các join point, lần build sau có thể thêm logging hoặc transaction boundary ngoài dự kiến dù file `.aj` không đổi. Trường hợp này là **weaving drift do thay đổi mã đầu vào**, không nhất thiết lỗi ở weaver.
+For example, a pointcut `execution(* demo..*(..))` can match extra methods simply because a new class was added to package `demo`. Without inspecting matched join points, the next build may unexpectedly add logging or transaction boundaries even though `.aj` files never changed. This is **weaving drift caused by input code changes**, not necessarily a weaver bug.
 
-## 3. Phân tầng tính lặp lại: từ byte đến ngữ nghĩa
+## 3. Layering Reproducibility: From Bytes to Semantics
 
-| Tầng kiểm tra | Đầu ra dùng so sánh | Phát hiện tốt | Giới hạn |
+| Verification layer | Output compared | Good at detecting | Limitation |
 | --- | --- | --- | --- |
-| Nguồn và cấu hình | Commit, version lock, hash dependencies, flags, config | Đầu vào thay đổi ngoài ý muốn | Đầu vào giống chưa bảo đảm artifact giống |
-| Tập file sau dệt | Danh sách đường dẫn tương đối các `.class` | Class mới, mất class, class phát sinh | Chưa cho biết nội dung bytecode |
-| Hash của từng `.class` | SHA-256 theo đường dẫn ổn định | Thay đổi byte-for-byte sau dệt | Nhạy với debug info, compiler metadata |
-| Artifact đóng gói | Hash JAR/WAR cùng metadata đóng gói | Thay đổi bytes của bản phát hành | Timestamp/thứ tự entry có thể tạo nhiễu |
-| Weaving inventory | Tập sự kiện “aspect/advice → join point shadow” | Join point được chọn thêm, mất, thay đổi target | Cần chuẩn hóa log và xác minh log đầy đủ |
-| Cấu trúc bytecode | `javap -c -p -l`, classfile parser/diff | Biến đổi control flow và call vào advice | Disassembly cũng có metadata/nhiễu biểu diễn |
-| Kiểm thử hành vi | Output, thứ tự advice, count, exception, `proceed` | Sai khác quan sát được trong ca kiểm thử | Không chứng minh đầy đủ mọi đường chạy |
+| Sources and config | Commit, lockfiles, dependency hashes, flags, configs | Unintended input changes | Identical inputs do not guarantee identical artifacts |
+| Post-weave file set | List of relative `.class` paths | Added, missing, or generated classes | Reveals nothing about bytecode contents |
+| Per-`.class` hash | SHA-256 keyed by stable relative path | Byte-for-byte post-weave changes | Sensitive to debug info and compiler metadata |
+| Packaged artifact | JAR/WAR hash plus packaging metadata | Byte changes in released bundle | Timestamps/entry ordering can add noise |
+| Weaving inventory | Set of "aspect/advice → join point shadow" events | Added, dropped, or shifted target join points | Requires log normalization and completeness checks |
+| Bytecode structure | `javap -c -p -l`, classfile parser/diff | Control-flow edits and advice calls | Disassembly also carries metadata/formatting noise |
+| Behavioral tests | Outputs, advice order, counts, exceptions, `proceed` | Observable deltas in test scenarios | Does not exhaustively cover all runtime paths |
 
-**Tiêu chuẩn nghiêm ngặt nhất** là cùng đầu vào và môi trường được khóa, build hai lần trong môi trường sạch cho **tập class và bytes giống nhau**, rồi xác nhận hành vi dự kiến. Trong thực tế, cũng cần khả năng *phân loại* thay đổi nếu việc đóng gói, vị trí source hoặc debug metadata không hoàn toàn quyết định.
+**The strictest standard** is that with identical pinned inputs and environment, two clean builds yield **the exact same class set and bytes**, followed by verifying expected behavior. In practice, you also need to *classify* differences when packaging, source paths, or debug metadata are non-deterministic.
 
-### 3.1. “Giống từng byte” khác “giống chức năng”
+### 3.1. "Byte-Identical" Differs from "Functionally Equivalent"
 
-Hai class có thể cho kết quả runtime giống nhau nhưng hash khác vì line number/local-variable tables, compiler-version metadata, constant pool, thứ tự thành viên hoặc mô tả source. Đừng loại bỏ mọi khác biệt của file `.class` thành “vô hại” khi chưa xác minh tác động.
+Two classes can behave identically at runtime while having different hashes due to line-number/local-variable tables, compiler-version metadata, constant pools, member ordering, or source file descriptors. Never dismiss all `.class` diffs as "harmless" without verifying their impact.
 
-Hai bản JAR cũng có thể hash khác dù mọi `.class` giống hệt, chỉ vì timestamp/entry order/MANIFEST thay đổi. Vì vậy, khi **JAR hash khác** nên tiếp tục so sánh tập entry và hash từng class; rồi mới xác định sự khác biệt là đóng gói hay weaving.
+Two JARs can also have different hashes even with identical `.class` files purely due to timestamps, entry ordering, or MANIFEST differences. Therefore, when **JAR hashes differ**, compare the entry lists and individual class hashes next to separate packaging noise from weaving changes.
 
-Ngược lại, **bytecode giống** chỉ xác nhận output compile/weave của lần đo là giống; load-time weaving hoặc cấu hình agent ở runtime vẫn có thể thay đổi kết quả thực thi.
+Conversely, **identical bytecode** confirms only that compile/weave outputs match; load-time weaving or runtime agent configs can still alter execution behavior.
 
-## 4. Khóa toàn bộ đầu vào của quá trình dệt
+## 4. Locking All Inputs to the Weaving Process
 
-Tập đầu vào của weaving rộng hơn mã `.aj`:
+Weaving inputs extend well beyond `.aj` files:
 
-| Đầu vào | Ví dụ cần khóa/ghi nhận | Nguy cơ khi bỏ sót |
+| Input | Examples to lock/record | Risk if omitted |
 | --- | --- | --- |
-| Source Java/aspect | Commit hash, trạng thái working tree, encoding UTF-8 | Mã gốc hoặc pointcut đổi |
-| Binary input | Hash thư mục/JAR `-inpath` | Bytecode đầu vào đã thay đổi |
-| Aspect binary | Phiên bản/hash `-aspectpath` nếu dùng binary aspects | Cùng Java source nhưng advice khác |
-| Toolchain | JDK vendor/version, `ajc` và runtime tương thích, hệ build | Thay đổi compiler, bytecode, JIT/runtime |
-| Build options | `-source`/`-target` hoặc `-17`, debug info, lint, weave options | Khác mức bytecode, metadata, thứ tự xử lý |
-| Classpath | Chính xác bộ thư viện, phiên bản, thứ tự và dependency resolution | Type/method resolution khác, class trùng |
-| Phạm vi weaving | Packages/classes include/exclude, cấu hình aspect, loader | Thêm/mất join point |
-| Đóng gói | Resource, MANIFEST, timestamp, entry order, compression | JAR hash không ổn định |
-| Runtime weaving | Agent args, `aop.xml` nếu dùng, class loader, thứ tự load | Kết quả dệt phát sinh khi nạp lớp thay đổi |
-| Môi trường | OS, locale, timezone, đường dẫn, biến môi trường, filesystem | Non-determinism hoặc path/encoding drift |
+| Java/aspect sources | Commit hash, clean working tree state, UTF-8 encoding | Source code or pointcuts changed |
+| Binary input | Hash of `-inpath` directories/JARs | Input bytecode changed |
+| Aspect binaries | Version/hash of `-aspectpath` if using binary aspects | Identical Java source yet different advice |
+| Toolchain | JDK vendor/version, compatible `ajc` and runtime, build system | Compiler, bytecode, or JIT/runtime shifts |
+| Build options | `-source`/`-target` or `-17`, debug info, lint, weave flags | Differing bytecode levels, metadata, or processing order |
+| Classpath | Exact library set, versions, order, and dependency resolution | Altered type/method resolution or duplicate classes |
+| Weaving scope | Package/class includes/excludes, aspect configs, loaders | Added/dropped join points |
+| Packaging | Resources, MANIFEST, timestamps, entry order, compression | Non-deterministic JAR hashes |
+| Runtime weaving | Agent args, `aop.xml` if used, class loaders, load order | Load-time weaving results vary |
+| Environment | OS, locale, timezone, paths, env vars, filesystem | Non-determinism or path/encoding drift |
 
-**Lock dependency bằng hash/nội dung thực**, không chỉ tên phiên bản. Một repo artifact hoặc image tag có thể bị thay thế nếu không bảo đảm bất biến. Ghi nhận provenance để khi hash khác còn biết đã đổi input nào. Build sạch phải lấy từ cùng commit và cùng dependency cache/nội dung đã kiểm chứng.
+**Lock dependencies by hash/actual content**, not version string alone. An artifact repository entry or image tag can be overwritten if immutability is not enforced. Record provenance so when hashes diverge you can identify which input changed. Clean builds must pull from the exact same commit and verified dependency cache/content.
 
-Đặc biệt trong AspectJ, trình biên dịch `ajc` yêu cầu đưa vào đầy đủ nguồn hoặc bytecode cần dệt. Không nên mặc định nó tự tìm mọi source bị ảnh hưởng. Tránh đưa **output directory vào `-inpath`** trong lần build sau, vì có thể biến class đã dệt thành input ngoài ý muốn hoặc làm xuất hiện type trùng.
+Specifically in AspectJ, `ajc` requires passing all sources or bytecode needing weaving. Never assume it discovers every affected source automatically. Avoid passing the **output directory back into `-inpath`** on subsequent builds, as that turns already-woven classes into unintended inputs or introduces duplicate types.
 
-### 4.1. Weaving mode ảnh hưởng nơi đo
+### 4.1. Weaving Mode Determines Where to Measure
 
-- **Compile-time weaving (CTW):** compiler nhận source Java/aspect rồi sinh class đã dệt. So sánh thư mục class output ngay sau build.
-- **Post-compile/binary weaving:** weaver nhận class/JAR chưa dệt qua input như `-inpath` và aspect binary/source phù hợp. Cần lưu fingerprint **trước** và **sau** dệt, đồng thời xác minh không vô tình dệt lại class đã được dệt.
-- **Load-time weaving (LTW):** class được biến đổi lúc class loader tải vào JVM. Artifact trên đĩa có thể vẫn là bản chưa dệt, vì vậy hash file đầu vào không phản ánh đầy đủ kết quả weaving thực tế. Cần ghi cấu hình agent/loader, sự kiện weaving runtime và các kiểm thử hành vi; nếu cần so bytes, phải có cơ chế thu bytecode sau biến đổi đáng tin theo bộ công cụ đang dùng.
+- **Compile-time weaving (CTW):** compiler takes Java/aspect sources and emits woven classes. Compare the class output directory right after building.
+- **Post-compile/binary weaving:** weaver takes unwoven classes/JARs via inputs such as `-inpath` plus binary/source aspects. Fingerprint **before** and **after** weaving, verifying already-woven classes are not accidentally woven again.
+- **Load-time weaving (LTW):** classes transform when class loaders load them into the JVM. Disk artifacts may stay unwoven, so on-disk file hashes do not reflect real weaving outcomes. Record agent/loader configs, runtime weaving events, and behavioral tests; if byte comparisons are needed, use a reliable mechanism provided by your tool to dump post-transform bytecode.
 
-Không gộp CTW và LTW hoặc dệt đi dệt lại cùng lớp nếu thiết kế không yêu cầu. Khả năng *reweavable* của một engine không thay thế việc kiểm soát đầu vào và tránh double-weaving ngoài ý muốn.
+Do not mix CTW and LTW or repeatedly weave the same classes unless explicitly designed. An engine's *reweavable* feature does not replace input control and preventing unintended double-weaving.
 
-## 5. Một ví dụ AspectJ tối thiểu và quan sát được
+## 5. A Minimal, Observable AspectJ Example
 
-Sử dụng JDK 17 trở lên, `ajc` hỗ trợ Java 17, thư viện `aspectjrt.jar` phù hợp. Ví dụ cố ý có đúng một method cần advice để dễ kiểm tra danh sách join point.
+Use JDK 17 or newer, an `ajc` supporting Java 17, and matching `aspectjrt.jar`. The example intentionally includes a single method requiring advice so the join point list is easy to inspect.
 
-**Tệp `src/demo/Main.java`:**
+**File `src/demo/Main.java`:**
 
 ```java
 package demo;
@@ -100,7 +100,7 @@ class Calculator {
 }
 ```
 
-**Tệp `src/demo/AuditAspect.aj`:**
+**File `src/demo/AuditAspect.aj`:**
 
 ```aspectj
 package demo;
@@ -114,9 +114,9 @@ public aspect AuditAspect {
 }
 ```
 
-Pointcut `execution` chọn thời điểm thực thi phương thức `Calculator.add`. `args(a,b)` bind hai đối số, giúp kiểm thử rằng advice chạy một lần khi gọi `add(2,3)`. Không có điều kiện động phụ thuộc thời gian hay nguồn dữ liệu ngoài.
+The `execution` pointcut selects execution of `Calculator.add`. `args(a,b)` binds both arguments, allowing tests to confirm advice runs once when calling `add(2,3)`. No dynamic conditions depend on wall-clock time or external data sources.
 
-**Cấu trúc nguồn:**
+**Source layout:**
 
 ```text
 project/
@@ -125,9 +125,9 @@ project/
 └── lib/aspectjrt.jar
 ```
 
-### 5.1. Hai lần build sạch, cấu hình như nhau
+### 5.1. Two Clean Builds with Identical Configuration
 
-Chạy trong thư mục `project` trên Windows PowerShell (dùng hai thư mục output ban đầu trống, ví dụ từ một checkout mới). Cờ `-17` đặt source/target compliance Java 17; `-encoding UTF-8` cố định cách giải mã source; `-showWeaveInfo` hiển thị những vị trí advice được dệt.
+Run inside `project` on Windows PowerShell (using two initially empty output directories, e.g., from a fresh checkout). `-17` sets Java 17 source/target compliance; `-encoding UTF-8` pins source decoding; `-showWeaveInfo` prints locations where advice is woven.
 
 ```powershell
 ajc -version
@@ -140,32 +140,32 @@ java -cp "build-A;lib/aspectjrt.jar" demo.Main
 java -cp "build-B;lib/aspectjrt.jar" demo.Main
 ```
 
-Với shell Unix, hai lệnh chạy cần đổi classpath delimiter từ `;` sang `:`. Kiểm soát trước rằng `build-A` và `build-B` **chưa chứa class/resource cũ**; nếu cần tái chạy, dùng hai thư mục output mới hoàn toàn hoặc một workspace tạm đã được xác minh. Không đưa `build-A` hay `build-B` vào `-inpath`.
+On Unix shells, change classpath delimiters from `;` to `:`. Ensure beforehand that `build-A` and `build-B` **contain no leftover classes/resources**; if re-running, use two brand-new output directories or a verified clean workspace. Never pass `build-A` or `build-B` to `-inpath`.
 
-**Stdout kỳ vọng của mỗi lần chạy `demo.Main`:**
+**Expected stdout from each run of `demo.Main`:**
 
 ```text
 audit add(2,3)
 result=5
 ```
 
-Thông báo của `ajc -showWeaveInfo` có dạng phụ thuộc phiên bản, đường dẫn và cách xuất diagnostic; nó phục vụ kiểm tra vị trí weaving, không nên mặc định là output byte-for-byte ổn định. Cần giữ cả stdout/stderr và exit status của compiler trong hệ CI. Một thông báo warning không nhất thiết làm build thất bại; chính sách CI nên định nghĩa rõ loại warning phải xử lý.
+`ajc -showWeaveInfo` output varies by version, paths, and diagnostic formatting; it serves to verify weave locations and should not be assumed byte-for-byte stable. Preserve both stdout/stderr and compiler exit status in CI. A warning does not necessarily fail a build; CI policy should specify which warning categories are fatal.
 
-### 5.2. Kiểm chứng nguồn và artifact
+### 5.2. Verifying Sources and Artifacts
 
-Ngay sau mỗi build:
+Immediately after each build:
 
-1. Kiểm tra compiler exit status = 0; nếu build lỗi, **không** so sánh output dở dang.
-2. Đếm và liệt kê toàn bộ file `.class` bằng đường dẫn **tương đối** so với `build-A`/`build-B`, sắp thứ tự ổn định.
-3. Hash SHA-256 từng file `.class`; tên file có ở một phía mà không ở phía kia là khác biệt.
-4. So sánh log weaving đã chuẩn hóa về đường dẫn/nội dung; xem advice nào được dệt tại method nào.
-5. Chạy test hành vi trên cả hai output và so output/count/exception với oracle đã chấp thuận.
+1. Verify compiler exit status = 0; if a build fails, **do not** compare partial outputs.
+2. Count and list all `.class` files using paths **relative** to `build-A`/`build-B`, sorted deterministically.
+3. Compute SHA-256 for every `.class` file; a file present on one side and absent on the other is a diff.
+4. Compare normalized weaving logs (paths normalized); inspect which advice was woven onto which methods.
+5. Run behavioral tests on both outputs and compare outputs/counts/exceptions against the approved oracle.
 
-Nếu mọi class có hash giống nhau nhưng JAR khác, phân tích resource, manifest và metadata của archive riêng.
+If all classes share identical hashes yet JARs differ, inspect resources, manifests, and archive metadata separately.
 
-## 6. Công cụ Java 17 so sánh chính xác cây class sau weaving
+## 6. Java 17 Tool for Exact Post-Weaving Class-Tree Comparison
 
-Đoạn sau là **chương trình Java 17 độc lập**, không phụ thuộc AspectJ, dùng để so sánh toàn bộ tập `.class` theo **đường dẫn tương đối và SHA-256**. Khác với so kích thước file hoặc timestamp, nó phát hiện cả class thêm/mất và khác một byte trong file. Đặt ở **`ClassTreeDiff.java`** trong thư mục `project`.
+The following is a **standalone Java 17 program**, independent of AspectJ, that compares entire `.class` trees by **relative path and SHA-256**. Unlike comparing file sizes or timestamps, it detects both added/removed classes and single-byte changes. Save as **`ClassTreeDiff.java`** inside `project`.
 
 ```java
 import java.nio.file.Files;
@@ -233,168 +233,168 @@ public class ClassTreeDiff {
 }
 ```
 
-Lệnh chạy:
+Run:
 
 ```powershell
 javac ClassTreeDiff.java
 java ClassTreeDiff build-A build-B
 ```
 
-Nếu hai bản chứa tập class giống nhau và bytes từng class giống nhau, stdout chính xác:
+If both trees contain identical class sets and byte-identical contents, exact stdout is:
 
 ```text
 PASS: .class trees byte-identical
 ```
 
-Nếu có khác biệt, chương trình in `ADDED`, `REMOVED` hoặc `CHANGED` kèm đường dẫn class, rồi thông báo tổng số và thoát với **exit code 1**. Nếu gọi thiếu tham số, thoát **2**. Hệ CI cần xử lý exit code khác 0 thành kết quả thất bại.
+If differences exist, the program prints `ADDED`, `REMOVED`, or `CHANGED` with each class path, reports the total count, and exits with **exit code 1**. Missing arguments exit with **2**. CI should treat non-zero exit codes as failures.
 
-**Giới hạn kỹ thuật:** chương trình này chỉ kiểm tra file `.class`, chưa so sánh resource, native libraries hoặc JAR packaging; nó không tự nói phần bytecode khác thuộc logic advice, debug attributes hay compiler. Chỉ dùng đường dẫn output **tin cậy**, tương đương nhau và đã được tạo sạch; với artifact quá lớn, có thể chuyển sang đọc file theo luồng để giảm bộ nhớ, nhưng cùng nguyên tắc hash.
+**Technical limitations:** this program checks only `.class` files, not resources, native libraries, or JAR packaging; it cannot tell whether differing bytes belong to advice logic, debug attributes, or compiler metadata. Pass only **trusted**, equivalent, cleanly generated output paths; for huge artifacts, switch to streaming reads to reduce memory usage while keeping the same hashing logic.
 
-## 7. So sánh weaving theo ngữ nghĩa, không dừng ở hash
+## 7. Semantic Weaving Comparison, Not Just Hashes
 
-Để phát hiện một pointcut tự mở rộng phạm vi, cần một **weaving inventory** được sinh từ cùng lần build. Với AspectJ, `-showWeaveInfo` đưa ra thông tin về weaving, nhưng chuỗi log thô có thể khác bởi đường dẫn tuyệt đối, vị trí source, phiên bản compiler hoặc thứ tự thông báo. Quy trình tốt:
+To catch a pointcut silently widening its scope, generate a **weaving inventory** from the same build. In AspectJ, `-showWeaveInfo` emits weaving information, though raw log lines can vary with absolute paths, source positions, compiler versions, or message ordering. Good workflow:
 
-1. Thu đủ diagnostics của từng lần `ajc`, bao gồm warnings/errors và weave info.
-2. Chuẩn hóa **chỉ những phần không mang ngữ nghĩa** như tiền tố đường dẫn workspace và định dạng đường dẫn. Giữ nguyên tên aspect, advice kind, pointcut/method signature, tên class, vị trí join point và thông báo cảnh báo.
-3. Chuyển thành một tập record có cấu trúc nếu parser của phiên bản compiler cho phép. Ví dụ record khái niệm: `aspect=demo.AuditAspect | advice=before | kind=execution | target=demo.Calculator.add(int,int)`.
-4. Sort ổn định, giữ số lần xuất hiện nếu nhiều shadow thực sự khác nhau; tránh biến dữ liệu thành set rồi vô tình xóa các bản ghi trùng có ý nghĩa.
-5. Lưu manifest đã được review làm **baseline**. Diff các record giữa nhánh hiện tại và baseline: **added**, **removed**, **changed**. Mỗi thay đổi cần lý do rõ ràng.
-6. Nếu format log thay đổi khi nâng compiler, nâng phiên bản parser cùng bộ kiểm thử; đừng dùng regex quá rộng làm mất thông tin quan trọng.
+1. Capture full diagnostics from each `ajc` run, including warnings/errors and weave info.
+2. Normalize **only non-semantic parts** such as workspace path prefixes and path separators. Preserve aspect names, advice kinds, pointcut/method signatures, class names, join point locations, and warning messages.
+3. Parse into structured records if your compiler version's log format allows. Conceptual record example: `aspect=demo.AuditAspect | advice=before | kind=execution | target=demo.Calculator.add(int,int)`.
+4. Sort deterministically while preserving multiplicities if multiple distinct shadows exist; avoid collapsing into a set that accidentally drops meaningful duplicate records.
+5. Store the reviewed manifest as a **baseline**. Diff current branch records against baseline: **added**, **removed**, **changed**. Every change needs an explicit reason.
+6. If log formatting changes on a compiler upgrade, update the parser alongside tests; never use overly permissive regexes that drop key fields.
 
-**Lưu ý:** record trên là *định dạng inventory đề xuất*, không phải output nguyên văn cố định của `ajc`. Một số weaver không cung cấp danh sách đầy đủ các join point/guard như mong muốn; khi đó phải kết hợp bytecode inspection và test hành vi. `-showWeaveInfo` không phải bằng chứng đủ về điều kiện runtime như `if(...)` hoặc `cflow(...)`.
+**Note:** the record above is a *suggested inventory format*, not verbatim fixed output from `ajc`. Some weavers do not expose a complete list of join points/guards; combine bytecode inspection and behavioral tests there. `-showWeaveInfo` is insufficient proof for dynamic runtime predicates such as `if(...)` or `cflow(...)`.
 
-### 7.1. Baseline cho thay đổi có chủ đích
+### 7.1. Baselines for Intentional Changes
 
-Ví dụ pull request chỉnh pointcut từ:
+Suppose a pull request widens a pointcut from:
 
 ```aspectj
 execution(int demo.Calculator.add(int, int))
 ```
 
-sang biểu thức rộng hơn:
+to a broader expression:
 
 ```aspectj
 execution(int demo.Calculator.*(int, int))
 ```
 
-Nếu có thêm `subtract(int,int)`, manifest sẽ có thêm target. Đó có thể là chủ ý hoặc bug. CI nên hiển thị diff cùng nội dung PR để người review quyết định. **Không tự động “chấp nhận baseline mới” chỉ để pipeline xanh**; baseline phải được cập nhật cùng thay đổi ngữ nghĩa đã được kiểm tra.
+If `subtract(int,int)` also exists, the manifest gains a new target. That may be intentional or a bug. CI should surface the diff alongside PR changes so reviewers decide. **Never auto-accept a new baseline just to turn the pipeline green**; update the baseline only alongside reviewed semantic changes.
 
-Với các around advice, kiểm thử cần ghi cả số lần `proceed`, việc bỏ qua gốc, kết quả trả về và exception path. Một manifest nói rằng advice *có thể* dệt tại join point không đảm bảo advice luôn chạy nếu pointcut còn điều kiện động.
+For around advice, tests must verify `proceed` call counts, skipped targets, return values, and exception paths. A manifest stating advice *may* weave at a join point does not guarantee it executes if dynamic conditions remain.
 
-## 8. Kiểm tra bytecode sau dệt khi phát hiện hash khác
+## 8. Inspecting Post-Weaving Bytecode When Hashes Differ
 
-Khi `ClassTreeDiff` báo `CHANGED demo/Calculator.class`:
+When `ClassTreeDiff` reports `CHANGED demo/Calculator.class`:
 
-1. Xác nhận input class/source có giống nhau trước weaving.
-2. So sánh phiên bản `ajc`, JDK, compiler options và aspect bytecode.
-3. Disassemble hai class để xem thân method và helper khác nhau:
+1. Confirm input classes/sources matched before weaving.
+2. Compare `ajc` versions, JDKs, compiler flags, and aspect bytecode.
+3. Disassemble both classes to inspect method bodies and helpers:
 
 ```powershell
 javap -classpath build-A -c -p -l demo.Calculator > calculator-A.txt
 javap -classpath build-B -c -p -l demo.Calculator > calculator-B.txt
 ```
 
-4. Xem thay đổi nằm ở lời gọi vào advice, nhánh điều khiển, kiểu/metadata hay chỉ line table và local variables.
-5. So inventory weaving và chạy test hành vi tương ứng; nếu quanh `proceed` hoặc precedence thay đổi, thêm ca test không chỉ hash.
+4. Check whether differences sit in advice calls, control-flow branches, types/metadata, or only line tables and local variables.
+5. Compare weaving inventories and run behavioral tests; if `proceed` wrapping or precedence shifted, add behavioral tests beyond hashing.
 
-`javap -c -p -l` là công cụ chẩn đoán, **không** phải canonicalizer bytecode được bảo đảm. Chuỗi disassembly, constant-pool indices hoặc debug mapping có thể khác. Việc tự loại bỏ tất cả dòng metadata khi diff có thể che khuất một lỗi cần phát hiện. Nếu cần so ở mức classfile chuyên nghiệp, dùng một parser AST bytecode có kiểm soát phiên bản và phân loại vùng khác nhau rõ ràng.
+`javap -c -p -l` is a diagnostic tool, **not** a guaranteed bytecode canonicalizer. Disassembly formatting, constant-pool indices, or debug mappings can vary. Blindly stripping all metadata lines before diffing can hide real bugs. For production-grade classfile diffing, use a version-controlled bytecode AST parser that classifies differing sections cleanly.
 
-### 8.1. Nên theo dõi gì ngoài class hash?
+### 8.1. What Else to Track Beyond Class Hashes?
 
-- Số lượng class đã dệt và số join point shadow được advice.
-- Những aspect/advice mới, mất, hoặc thay đổi áp dụng.
-- Kích thước class/method tăng mạnh, helper hoặc synthetic members mới.
-- Warnings về join point không match, advice không được áp dụng, classpath và type resolution.
-- Đường đi của exception, `around`/`proceed` và số lần advice gọi thực tế.
-- Class loader, thứ tự nạp và agent setup nếu weaving xảy ra lúc load.
+- Count of woven classes and advised join point shadows.
+- Added, removed, or differently applied aspects/advice.
+- Sharp increases in class/method size, new helpers, or synthetic members.
+- Warnings about unmatched join points, unapplied advice, classpath issues, and type resolution.
+- Exception paths, `around`/`proceed`, and actual advice invocation counts.
+- Class loaders, load order, and agent setup when weaving occurs at load time.
 
-Không quy mọi thay đổi kích thước class thành regression; phải phân tích phần mới sinh có đúng yêu cầu hay không.
+Never automatically label every class-size increase as a regression; inspect whether newly emitted code matches requirements.
 
-## 9. Thiết kế pipeline CI phát hiện weaving drift
+## 9. Designing a CI Pipeline to Detect Weaving Drift
 
-Một pipeline có thể gồm sáu chặng:
+A pipeline can consist of six stages:
 
 ```text
-Checkout commit cố định
+Checkout pinned commit
           |
-Kiểm tra toolchain/dependency lock + hash
+Verify toolchain/dependency locks + hashes
           |
-Clean build + weave (lưu log)
+Clean build + weave (archive logs)
           |
-Tạo class manifest + hash / đóng artifact
+Generate class manifest + hashes / package artifact
           |
-So woven targets + chạy test AOP
+Diff woven targets + run AOP tests
           |
-Diff với baseline đã duyệt và quyết định pass/fail
+Diff against approved baseline and decide pass/fail
 ```
 
-Thực hành đề xuất:
+Recommended practices:
 
-1. **Preflight:** xác nhận commit, JDK, `ajc`, runtime, classpath và cấu hình; fail nếu thiếu dependency hoặc có file trùng type. Đảm bảo output trống.
-2. **Rebuild lặp lại:** chạy **hai clean build độc lập** với cùng lock và cùng môi trường; so `.class` hash để phát hiện tính không quyết định. Với yêu cầu rất cao, lặp lại trên runner khác nhưng giữ môi trường được mô tả và phân tích khác biệt OS.
-3. **Artifact diff với bản chuẩn:** so tập class, hash, weaving inventory với commit/baseline được review; không nhầm “hai build hiện tại giống nhau” với “không thay đổi so baseline”.
-4. **Weaving contract tests:** dùng testcase kiểm tra advice có/không khớp, đúng số lần, thứ tự và dữ liệu; cả `return`, `throw`, điều kiện động true/false, overloaded methods và kế thừa.
-5. **Đóng gói:** kiểm tra thành phần phát hành; thiết lập timestamps/thứ tự entry/MANIFEST xác định nếu muốn **reproducible JAR bytes**; so từng class khi JAR hash khác.
-6. **Phê duyệt thay đổi:** đính kèm báo cáo added/removed/changed joins, hash khác và lý do; cập nhật baseline chỉ sau khi xem xét đúng ngữ nghĩa.
+1. **Preflight:** verify commit, JDK, `ajc`, runtime, classpath, and config; fail if dependencies are missing or duplicate types exist. Ensure outputs start empty.
+2. **Repeated clean rebuilds:** run **two independent clean builds** with identical locks and environment; compare `.class` hashes to catch non-determinism. For high assurance, repeat on a separate runner with documented environment specs and analyze OS diffs.
+3. **Artifact diff against baseline:** compare class sets, hashes, and weaving inventories against the reviewed baseline commit; never confuse "two current builds match each other" with "unchanged from baseline."
+4. **Weaving contract tests:** test advice matching/non-matching, exact counts, ordering, data flow, `return`, `throw`, dynamic true/false conditions, overloaded methods, and inheritance.
+5. **Packaging:** inspect release contents; normalize timestamps/entry order/MANIFEST if **reproducible JAR bytes** are needed; compare individual classes if JAR hashes differ.
+6. **Change approval:** attach reports of added/removed/changed joins, differing hashes, and rationale; update baselines only after semantic review.
 
-Một policy minh họa:
+Illustrative policy:
 
-| Kiểm tra | Kết quả | Quyết định |
+| Check | Result | Decision |
 | --- | --- | --- |
-| Hai clean builds cùng đầu vào nhưng class hash khác | Build chưa reproducible ở mức bytes | Fail bước lặp lại, tìm nguồn bất định |
-| Build mới khác baseline và có join point không mong muốn | Weaving drift nguy hiểm | Fail, sửa pointcut/phạm vi |
-| Hash khác nhưng cùng weaving inventory | Cần phân tích bytecode/metadata | Review thay đổi toolchain/debug/logic |
-| Manifest thay đổi có chủ ý, test đúng, baseline được duyệt | Thay đổi được kiểm soát | Có thể cập nhật baseline |
-| Weaving inventory giống nhưng test thứ tự advice lỗi | Hành vi sai | Fail; inventory chưa bao phủ semantic |
-| Tất cả class hashes giống, nhưng LTW agent config khác | Runtime có thể khác | Bắt buộc kiểm tra cấu hình và test LTW |
+| Two clean builds, identical inputs, differing class hashes | Build not byte-reproducible | Fail reproducibility step, locate non-determinism source |
+| New build differs from baseline with unintended join points | Dangerous weaving drift | Fail, fix pointcut/scope |
+| Hashes differ yet weaving inventory identical | Inspect bytecode/metadata | Review toolchain/debug/logic changes |
+| Manifest changed intentionally, tests pass, baseline reviewed | Controlled change | Allowed to update baseline |
+| Weaving inventory identical yet advice-order tests fail | Broken behavior | Fail; inventory alone omits semantic ordering |
+| All class hashes match, yet LTW agent config changed | Runtime may differ | Must verify config and run LTW tests |
 
-**Phân biệt hai phép thử quan trọng:** kiểm tra reproducibility so **A với B từ cùng commit**, còn regression detection so **commit mới với baseline đã duyệt**. Một thay đổi pointcut có chủ ý sẽ khiến artifact khác baseline nhưng vẫn có thể build lặp lại ổn định.
+**Distinguish two essential checks:** reproducibility compares **A vs. B from the same commit**, whereas regression detection compares **the new commit against an approved baseline**. An intentional pointcut edit makes artifacts differ from the baseline while remaining cleanly reproducible across A and B.
 
-## 10. Thử nghiệm biến đổi để chứng minh hệ thống phát hiện tốt
+## 10. Mutation Experiments to Prove Your Detection Works
 
-Để xác minh pipeline không chỉ báo PASS do chạy sai lớp hoặc thiếu parser, hãy chủ động tạo các tình huống kiểm thử trên branch độc lập:
+To verify the pipeline does not falsely PASS due to testing stale classes or broken log parsers, deliberately test fault scenarios on an isolated branch:
 
-**Ca 1 — không đổi input:** hai thư mục output sạch có cùng source/aspect/toolchain. Kỳ vọng cùng stdout và cùng class hash nếu build quyết định.
+**Case 1 — unchanged inputs:** two clean output directories with identical sources/aspects/toolchain. Expect identical stdout and identical class hashes for deterministic builds.
 
-**Ca 2 — đổi advice body:** thay `System.out.println("audit add(" + a + "," + b + ")");` bằng thông báo khác. Kỳ vọng class hash đổi; test stdout thay; nếu không thay, kiểm tra build đang chạy artifact cũ.
+**Case 2 — edit advice body:** change `System.out.println("audit add(" + a + "," + b + ")");` to a different message. Expect class hashes to change and stdout tests to fail; if not, check whether builds are running stale artifacts.
 
-**Ca 3 — thay pointcut không còn match:** đổi `add` thành một chữ ký khác không tồn tại. Kỳ vọng không còn dòng `audit add(2,3)` ở runtime; weaving inventory mất record cũ. Compiler có thể phát ra warning phù hợp tùy điều kiện/phiên bản.
+**Case 3 — break pointcut so it no longer matches:** rename `add` in the pointcut to a nonexistent signature. Expect zero `audit add(2,3)` lines at runtime and the old record gone from the weaving inventory. The compiler may emit an appropriate warning depending on flags/version.
 
-**Ca 4 — mở rộng pointcut:** thêm một method vào loại target hoặc nới wildcard. Kỳ vọng manifest cho thấy join point mới nếu method thật sự nằm trong phạm vi weaving.
+**Case 4 — widen pointcut:** add a method to the target type or broaden a wildcard. Expect the manifest to report the new join point if the method lies in weaving scope.
 
-**Ca 5 — build input chưa sạch:** lẫn class đã dệt trước vào `-inpath` hoặc output. Kỳ vọng preflight phát hiện input không đúng provenance; không sử dụng drift report từ một build bị nhiễm để cập nhật baseline.
+**Case 5 — dirty build inputs:** mix previously woven classes into `-inpath` or output. Expect preflight to catch invalid input provenance; never update baselines from a contaminated drift report.
 
-**Ca 6 — thay đổi chỉ đóng gói:** thay timestamp hoặc thứ tự entry JAR nhưng giữ class bytes. Kỳ vọng JAR hash khác, class hashes giống; cần sửa bước archive normalization thay vì sửa aspect.
+**Case 6 — packaging-only change:** change JAR timestamps or entry order while keeping class bytes identical. Expect JAR hash to differ while class hashes remain identical; fix archive normalization rather than aspects.
 
-**Ca 7 — load-time weaving:** giữ source/JAR nguyên nhưng thay tập include/exclude hoặc agent/class loader. Kỳ vọng runtime weaving event/test có thể thay đổi; chỉ so disk class là không đủ.
+**Case 7 — load-time weaving:** keep sources/JAR identical while altering includes/excludes or agent/class loader config. Expect runtime weaving events/tests to reflect the change; comparing on-disk classes alone is insufficient.
 
-Các ca test này là cách đánh giá *khả năng phát hiện* của kiểm soát chất lượng, không phải khuyến nghị đưa biến đổi thử nghiệm vào nhánh phát hành.
+These fault cases evaluate the *detection power* of quality gates—never merge test mutations into release branches.
 
-## 11. Các yếu tố gây nondeterminism thường bị bỏ sót
+## 11. Frequently Overlooked Sources of Non-Determinism
 
-### 11.1. Thời gian, đường dẫn và môi trường
+### 11.1. Timestamps, Paths, and Environment
 
-Timestamp và thứ tự ZIP entry làm JAR hash khác; absolute source path và debug metadata đôi khi gây khác file `.class` khi build ở hai đường dẫn khác nhau. Locale/charset hoặc timezone cũng có thể ảnh hưởng nếu build scripts sinh mã/metadata dựa trên chúng. Cố định locale/encoding cần thiết, đồng thời kiểm tra **thực nghiệm** chứ không mặc định mọi compiler đều nhúng các trường này.
+Timestamps and ZIP entry ordering alter JAR hashes; absolute source paths and debug metadata sometimes alter `.class` files when built in different directories. Locales/charsets or timezones can also affect build scripts that generate code or metadata. Pin required locales/encodings, and verify **empirically** rather than assuming which fields a compiler embeds.
 
-### 11.2. Input order và duplicate classes
+### 11.2. Input Ordering and Duplicate Classes
 
-Classpath có class trùng tên hoặc dependency giải quyết phiên bản không xác định dễ tạo kết quả khác. Cố định thứ tự classpath và source list, kiểm soát dependency hashes, không dùng wildcard lấy “phiên bản mới nhất” trong build yêu cầu tái lập. Khi có `-aspectpath`, dùng aspect binary đúng phiên bản compiler hỗ trợ và runtime classpath tương ứng.
+Classpaths containing duplicate class names or non-deterministic dependency resolution easily produce varying outputs. Fix classpath order and source lists, verify dependency hashes, and forbid wildcards fetching "latest versions" in reproducible builds. With `-aspectpath`, use binary aspects compatible with your compiler version and matching runtime classpaths.
 
-### 11.3. Incremental build so với clean build
+### 11.3. Incremental Builds vs. Clean Builds
 
-Incremental build có thể tái sử dụng class cũ, bỏ sót thay đổi phụ thuộc hoặc giữ artifact không còn thuộc source. Dùng **clean build** để làm oracle tái lập; sau đó kiểm tra riêng incremental build có tạo artifact tương đương clean build khi cùng commit. Nếu không tương đương, điều tra build cache, dependency graph hoặc tính đúng của invalidation trước khi chấp nhận incremental output.
+Incremental builds may reuse stale classes, miss dependency changes, or retain deleted-source artifacts. Use **clean builds** as the reproducibility oracle; then separately verify incremental builds produce equivalent artifacts for the same commit. If they diverge, investigate build caches, dependency graphs, and invalidation correctness before trusting incremental outputs.
 
-### 11.4. Advice ordering và điều kiện runtime
+### 11.4. Advice Ordering and Runtime Conditions
 
-Hai bản cùng tập pointcut target vẫn có thể khác precedence hoặc cách bind đối số. Tập target không bao quát hoàn toàn **semantics**. Pointcut `if(...)`, `cflow(...)` và kiểm tra kiểu runtime cần testcase true/false, nested calls, đa luồng nếu cần. Với `around`, xác minh `proceed` có được gọi một hoặc nhiều lần, thay đổi tham số, exception và kết quả.
+Two builds with identical pointcut targets can still differ in precedence or argument binding. Target lists do not capture full **semantics**. `if(...)`, `cflow(...)`, and runtime type checks require true/false, nested-call, and multithreaded test cases as needed. For `around`, verify single vs. multiple `proceed` calls, modified arguments, exceptions, and return values.
 
-### 11.5. Output đồng nhất không đủ để khẳng định hệ thống đúng
+### 11.5. Identical Outputs Do Not Prove Correctness
 
-Nếu cả hai clean builds cùng sai nhưng giống nhau từng byte, reproducibility vẫn PASS. Cần test chức năng, cấu hình, chính sách precedence và baseline join point để bảo đảm **đúng**. Không nhập nhằng “reproducible” với “verified correct”.
+If two clean builds share the exact same bug byte-for-byte, reproducibility still PASSES. Combine functional tests, configuration checks, precedence policies, and join point baselines to ensure **correctness**. Never conflate "reproducible" with "verified correct."
 
-## 12. Thu thập provenance và bằng chứng phát hành
+## 12. Collecting Provenance and Release Evidence
 
-Một record build nên có:
+A build record should include:
 
 ```text
 build_id: release-2026-example
@@ -414,41 +414,41 @@ behavior_test_result: <suite, results, environment>
 archive_metadata_policy: <timestamp/order/manifest rules>
 ```
 
-Đây là **mẫu cấu trúc minh họa**, không phải một file tiêu chuẩn được AspectJ sinh tự động. Các giá trị thực phải đến từ build pipeline; dấu ngoặc nhọn chỉ trường cần điền khi triển khai. Không đặt đường dẫn nội bộ bí mật, token registry hoặc thông tin nhạy cảm vào log công khai.
+This is an **illustrative template**, not a standard file auto-generated by AspectJ. Actual values must come from the build pipeline; angle brackets mark fields to populate during implementation. Never put secret internal paths, registry tokens, or sensitive credentials into public logs.
 
-Nếu build artifact được ký hoặc phát hành qua registry, liên kết manifest và kết quả kiểm tra với digest của artifact. Signature/provenance bảo đảm truy vết và toàn vẹn phân phối; nó **không thay thế** việc xác nhận pointcut và advice đúng ý định.
+If artifacts are signed or published to a registry, link the manifest and verification results to the artifact digest. Signatures/provenance ensure traceability and distribution integrity; they **do not replace** confirming pointcuts and advice match intent.
 
-## 13. Những lỗi phổ biến
+## 13. Common Mistakes
 
-- **“Cùng commit là đủ để reproducible.”** Chưa đủ: toolchain, dependencies, flags, weaving mode, classpath và môi trường có thể khác.
-- **“Hai JAR hash khác nghĩa là aspect đã dệt khác.”** Chưa chắc: có thể chỉ timestamp, entry order hoặc resources.
-- **“Class hash giống nghĩa là LTW không thay đổi.”** Sai: dệt lúc nạp lớp và cấu hình runtime có thể khác mà disk bytes vẫn giống.
-- **“Log weaving giống nghĩa là runtime luôn giống.”** Không: dynamic pointcut, order/precedence và dữ liệu runtime vẫn cần kiểm thử.
-- **“Chỉ so kích thước class là đủ.”** Không: khác bytes cùng kích thước vẫn xảy ra; dùng SHA-256 theo đường dẫn.
-- **“Chỉ so output của hai build hiện tại là phát hiện regression.”** Không: cần so với baseline đã được duyệt.
-- **“Mỗi thay đổi log có thể chuẩn hóa bỏ đi cho đỡ nhiễu.”** Nguy hiểm: có thể che mất advice target mới/mất hoặc cảnh báo mới.
-- **“Incremental build luôn tương đương clean build.”** Cần thử và xác minh cache invalidation.
-- **“`-inpath` có thể chứa output đã dệt từ vòng trước cho tiện.”** Dễ gây input trùng/không rõ provenance; tránh nếu không có thiết kế reweaving rõ ràng.
-- **“Cứ cập nhật golden file khi CI đỏ.”** Thay đổi ngữ nghĩa phải có review và test trước khi cập nhật baseline.
+- **"Same commit guarantees reproducibility."** Not enough: toolchains, dependencies, flags, weaving modes, classpaths, and environments can vary.
+- **"Different JAR hashes mean aspects wove differently."** Not necessarily: could be timestamps, entry order, or resources.
+- **"Identical class hashes mean LTW did not change."** False: load-time weaving and runtime configs can change while on-disk bytes remain unchanged.
+- **"Identical weaving logs mean runtime always matches."** No: dynamic pointcuts, precedence, and runtime data still require testing.
+- **"Comparing class file sizes suffices."** No: differing bytes with identical sizes occur; use per-path SHA-256.
+- **"Comparing two current builds catches regressions."** No: you must compare against an approved baseline.
+- **"We can strip all log diffs to reduce noise."** Dangerous: can hide added/dropped advice targets or new warnings.
+- **"Incremental builds always match clean builds."** Must be tested and cache invalidation verified.
+- **"`-inpath` can include previous woven outputs for convenience."** Risks duplicate inputs and unclear provenance; avoid without explicit reweaving design.
+- **"Just update the golden file whenever CI turns red."** Semantic changes require review and tests before updating baselines.
 
-## 14. Checklist áp dụng cho dự án thực
+## 14. Practical Project Checklist
 
-1. **Khóa đầu vào:** source revision, aspect, JDK, compiler/weaver version, dependencies hashes, options, classpath order, include/exclude.
-2. **Chọn weaving mode:** CTW, binary hay LTW; xác định nơi có bytecode sau dệt để so sánh.
-3. **Build sạch ít nhất hai lần:** output độc lập, exit code thành công; so class inventory và SHA-256.
-4. **Nếu đóng gói:** so archive metadata và thiết lập timestamp/order ổn định; phân biệt JAR drift với class drift.
-5. **Thu join point evidence:** `-showWeaveInfo` hoặc công cụ tương đương, chuẩn hóa đúng các trường vô hại rồi diff với golden baseline.
-6. **Chạy behavior tests:** advice count, precedence, dynamic true/false, `around`/`proceed`, return/exception, đúng target.
-7. **Điều tra khác biệt:** hash → cấu trúc bytecode → woven targets → runtime behavior; xác minh source và tooling trước.
-8. **Cổng CI:** fail khi build không lặp lại, target drift ngoài ý muốn hoặc behavior sai; chỉ duyệt baseline mới sau review.
-9. **Gắn provenance:** bảo quản manifest, logs, toolchain identity và digest artifact để truy vết.
-10. **Định kỳ thử ca biến đổi có chủ đích:** bảo đảm hệ thống có thể thật sự bắt thêm/mất join point.
+1. **Lock inputs:** source revision, aspects, JDK, compiler/weaver versions, dependency hashes, flags, classpath order, includes/excludes.
+2. **Select weaving mode:** CTW, binary, or LTW; identify where post-weave bytecode resides for comparison.
+3. **Run at least two clean builds:** isolated outputs, exit code 0; compare class inventories and SHA-256 hashes.
+4. **If packaging:** verify archive metadata and stabilize timestamps/order; separate JAR drift from class drift.
+5. **Collect join point evidence:** `-showWeaveInfo` or equivalent, normalize only harmless fields, and diff against golden baseline.
+6. **Run behavioral tests:** advice counts, precedence, dynamic true/false, `around`/`proceed`, returns/exceptions, exact targets.
+7. **Investigate diffs systematically:** hashes → bytecode structure → woven targets → runtime behavior; verify sources and tooling first.
+8. **CI gates:** fail on non-reproducibility, unintended target drift, or behavioral failures; approve baseline updates only after review.
+9. **Attach provenance:** archive manifests, logs, toolchain identity, and artifact digests for traceability.
+10. **Periodically test intentional mutations:** verify detection actually catches added and dropped join points.
 
-**Kết luận:** một bản dựng AOP đáng tin cần **đầu vào đã khóa**, **môi trường build sạch**, **bytecode fingerprint**, **bằng chứng join point được dệt**, và **test hành vi**. So sánh byte-for-byte giúp phát hiện tính không quyết định; weaving inventory và test giúp xác định thay đổi về ngữ nghĩa. Chỉ khi tách hai khía cạnh này, ta mới biết một khác biệt là drift đáng lo, thay đổi có chủ ý hay đơn thuần khác biệt đóng gói.
+**Conclusion:** a trustworthy AOP build requires **locked inputs**, **clean build environments**, **bytecode fingerprints**, **woven join point evidence**, and **behavioral tests**. Byte-for-byte comparison catches non-determinism; weaving inventories and tests catch semantic changes. Only by separating these two dimensions can you tell whether a difference is dangerous drift, an intentional change, or pure packaging noise.
 
-## Tài liệu tham khảo
+## References
 
-- Eclipse AspectJ Development Guide — `ajc`, `-inpath`, `-aspectpath`, `-showWeaveInfo`, `-argfile`, `-17`, `-encoding` và `-d`: https://eclipse.dev/aspectj/doc/latest/devguide/ajc.html
-- Eclipse AspectJ Programming Guide — pointcut, advice, weaving và join point semantics: https://eclipse.dev/aspectj/doc/latest/progguide/progguide.html
+- Eclipse AspectJ Development Guide — `ajc`, `-inpath`, `-aspectpath`, `-showWeaveInfo`, `-argfile`, `-17`, `-encoding`, and `-d`: https://eclipse.dev/aspectj/doc/latest/devguide/ajc.html
+- Eclipse AspectJ Programming Guide — pointcuts, advice, weaving, and join point semantics: https://eclipse.dev/aspectj/doc/latest/progguide/progguide.html
 - AspectJ Load-Time Weaving documentation: https://eclipse.dev/aspectj/doc/latest/devguide/ltw.html
-- Reproducible Builds — tổng quan nguồn nondeterminism, build path, timestamps và archive normalization: https://reproducible-builds.org/docs/
+- Reproducible Builds — overview of non-determinism sources, build paths, timestamps, and archive normalization: https://reproducible-builds.org/docs/

@@ -1,57 +1,57 @@
-# Geo Distance, Geo Bounds và Geo Centroid aggregation trong Elasticsearch
+# Geo Distance, Geo Bounds, and Geo Centroid Aggregations in Elasticsearch
 
-Một hệ thống giao hàng thường cần trả lời ba câu hỏi địa lý: có bao nhiêu cửa hàng nằm trong từng vành đai khoảng cách từ một kho trung tâm, vùng phân bố cửa hàng bao phủ tới đâu, và tâm phân bố của các điểm cửa hàng nằm ở đâu. Elasticsearch cung cấp ba aggregation tương ứng:
+A delivery system often needs to answer three geographic questions: how many stores fall within each distance band from a central warehouse, how far the store distribution spans, and where the center of mass of the store locations sits. Elasticsearch provides three corresponding aggregations:
 
-- **Geo Distance aggregation:** chia document thành các bucket theo khoảng cách từ một điểm gốc.
-- **Geo Bounds aggregation:** tính hộp giới hạn bao quanh các điểm địa lý được tổng hợp.
-- **Geo Centroid aggregation:** tính điểm tâm đại diện cho tập các điểm địa lý.
+- **Geo Distance aggregation:** groups documents into buckets based on distance from an origin point.
+- **Geo Bounds aggregation:** computes the bounding box enclosing the aggregated geographic points.
+- **Geo Centroid aggregation:** computes the representative center point for a set of geographic points.
 
-Ba phép tổng hợp này làm việc trên field địa lý trong document. Chúng thường được dùng cùng query/filter địa lý, Terms aggregation và các metric aggregation khác để xây dựng báo cáo vùng, phân tích mạng lưới chi nhánh hoặc hỗ trợ vận hành logistics.
+These three aggregations operate on geospatial fields in documents. They are commonly used alongside geospatial queries/filters, Terms aggregations, and other metric aggregations to build regional reports, analyze branch networks, or support logistics operations.
 
-Bài học thuộc chương **Dữ liệu địa lý** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module hướng tới lập chỉ mục, tìm kiếm toàn văn và phân tích document, từ mapping, analyzer, Query DSL, relevance scoring đến aggregation và vector search; đồng thời thực hành quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và kết nối Java/Spring Data Elasticsearch. Nội dung tập trung vào cách cấu hình và diễn giải Geo Distance, Geo Bounds và Geo Centroid aggregation trên field geo_point.
+This lesson belongs to the **Geospatial Data** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module covers indexing, full-text search, and document analytics, from mapping, analyzers, Query DSL, and relevance scoring to aggregations and vector search, alongside hands-on shard administration, query optimization, security, backup, and Java/Spring Data Elasticsearch integration. The content focuses on configuring and interpreting Geo Distance, Geo Bounds, and Geo Centroid aggregations on `geo_point` fields.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt Geo Distance, Geo Bounds và Geo Centroid aggregation.
-2. Khai báo mapping geo_point và index tọa độ đúng thứ tự.
-3. Dùng Geo Distance aggregation để phân nhóm document theo các khoảng cách.
-4. Chọn đơn vị đo và distance_type phù hợp.
-5. Đọc kết quả bounds gồm top_left và bottom_right.
-6. Đọc centroid location và count, hiểu giới hạn của điểm tâm đại diện.
-7. Lồng các geo aggregation bên trong Terms hoặc Filter aggregation.
-8. Phân biệt geo aggregation với geo query có tên gần giống.
-9. Xử lý field thiếu, nhiều điểm và dữ liệu tọa độ không hợp lệ.
-10. Kiểm tra kết quả, hiệu năng và độ phù hợp nghiệp vụ trước khi đưa vào production.
+1. Distinguish Geo Distance, Geo Bounds, and Geo Centroid aggregations.
+2. Declare a `geo_point` mapping and index coordinates in the right order.
+3. Use Geo Distance aggregation to group documents into distance intervals.
+4. Choose appropriate measurement units and `distance_type`.
+5. Read bounds results consisting of `top_left` and `bottom_right`.
+6. Read centroid `location` and `count`, and understand the limitations of a representative center point.
+7. Nest geo aggregations inside Terms or Filter aggregations.
+8. Distinguish geo aggregations from similarly named geo queries.
+9. Handle missing fields, multi-point fields, and invalid coordinate data.
+10. Verify results, performance, and business suitability before moving to production.
 
-## 2. Ba câu hỏi, ba aggregation
+## 2. Three questions, three aggregations
 
-| Aggregation | Câu hỏi trả lời | Kiểu kết quả |
+| Aggregation | Question answered | Result type |
 |---|---|---|
-| geo_distance | Có bao nhiêu document nằm trong từng khoảng cách từ điểm gốc? | Nhiều bucket theo range |
-| geo_bounds | Hộp địa lý nào bao quanh tất cả các điểm? | Hai góc của bounding box |
-| geo_centroid | Tâm đại diện của tập điểm nằm ở đâu? | Một geo point và số điểm được tính |
+| `geo_distance` | How many documents fall within each distance interval from an origin? | Multiple buckets by range |
+| `geo_bounds` | What geographic box encloses all the points? | Two corners of a bounding box |
+| `geo_centroid` | Where is the representative center of the point set? | One geo point and the count of points computed |
 
-Ví dụ với mạng lưới cửa hàng:
+Example with a store network:
 
-- Geo Distance: đếm cửa hàng trong bán kính 2 km, từ 2 đến 5 km và ngoài 5 km tính từ kho.
-- Geo Bounds: xác định phạm vi địa lý bao quanh các cửa hàng đang hoạt động.
-- Geo Centroid: tìm điểm tâm của mạng lưới cửa hàng để hỗ trợ phân tích hoặc hiển thị.
+- Geo Distance: count stores within 2 km, from 2 to 5 km, and beyond 5 km from a warehouse.
+- Geo Bounds: determine the geographic extent covering active stores.
+- Geo Centroid: find the center point of the store network to support analytics or visualization.
 
-Các aggregation có thể chạy trong cùng request. Tuy nhiên, mỗi kết quả có ý nghĩa khác nhau: bounding box không phải bán kính, centroid không phải địa chỉ cửa hàng gần nhất, và số document trong distance bucket không phải khoảng cách của từng document.
+These aggregations can run in the same request. However, each result has a distinct meaning: a bounding box is not a radius, a centroid is not the address of the nearest store, and the document count in a distance bucket is not each document's individual distance.
 
-## 3. Dữ liệu địa lý trong Elasticsearch
+## 3. Geospatial data in Elasticsearch
 
 ### 3.1. geo_point
 
-geo_point biểu diễn một vị trí trên bề mặt Trái Đất bằng vĩ độ (latitude) và kinh độ (longitude). Field này phù hợp với:
+`geo_point` represents a position on the Earth's surface using latitude and longitude. This field suits:
 
-- Cửa hàng, kho hàng, trạm giao nhận.
-- Thiết bị GPS, phương tiện và vị trí sự kiện.
-- Điểm check-in hoặc vị trí người dùng được phép lưu trữ.
+- Stores, warehouses, and pickup/drop-off stations.
+- GPS devices, vehicles, and event locations.
+- Check-in points or user locations permitted to be stored.
 
-Ví dụ mapping:
+Example mapping:
 
 ```http
 PUT /geo_store_demo
@@ -69,37 +69,37 @@ PUT /geo_store_demo
 }
 ```
 
-Các Geo Distance, Geo Bounds và Geo Centroid aggregation trong bài sử dụng field location có kiểu geo_point.
+The Geo Distance, Geo Bounds, and Geo Centroid aggregations in this lesson use the `location` field of type `geo_point`.
 
-### 3.2. Các cách biểu diễn geo_point
+### 3.2. Ways to represent geo_point
 
-Elasticsearch chấp nhận nhiều dạng biểu diễn tọa độ. Phải chú ý thứ tự latitude/longitude:
+Elasticsearch accepts multiple coordinate formats. You must pay attention to latitude/longitude order:
 
-| Dạng | Ví dụ | Thứ tự |
+| Format | Example | Order |
 |---|---|---|
-| Object | {"lat": 21.0285, "lon": 105.8542} | Tên thuộc tính rõ ràng |
-| String | "21.0285,105.8542" | latitude, longitude |
-| Array | [105.8542, 21.0285] | longitude, latitude |
-| GeoJSON point | {"type":"Point","coordinates":[105.8542,21.0285]} | longitude, latitude |
+| Object | `{"lat": 21.0285, "lon": 105.8542}` | Explicit property names |
+| String | `"21.0285,105.8542"` | latitude, longitude |
+| Array | `[105.8542, 21.0285]` | longitude, latitude |
+| GeoJSON point | `{"type":"Point","coordinates":[105.8542,21.0285]}` | longitude, latitude |
 
-Để giảm nhầm lẫn, ví dụ trong bài ưu tiên object có lat và lon.
+To minimize confusion, examples in this lesson prefer objects with `lat` and `lon`.
 
-Hai lỗi phổ biến:
+Two common mistakes:
 
-- Đảo latitude và longitude khi gửi mảng hoặc GeoJSON.
-- Gửi longitude ngoài khoảng -180 đến 180 hoặc latitude ngoài khoảng -90 đến 90.
+- Swapping latitude and longitude when sending arrays or GeoJSON.
+- Sending longitude outside -180 to 180 or latitude outside -90 to 90.
 
-Khi tọa độ bị đảo, document vẫn có thể được index nếu các số nằm trong phạm vi hợp lệ, nhưng vị trí sẽ sai. Hãy kiểm tra cả miền giá trị lẫn vị trí hiển thị trên bản đồ.
+When coordinates are swapped, a document may still be indexed if the numbers fall within valid bounds, yet the position will be wrong. Check both value ranges and plotted positions on a map.
 
-### 3.3. geo_point và geo_shape
+### 3.3. geo_point and geo_shape
 
-geo_point lưu các điểm. geo_shape phù hợp với hình học như polygon, multipolygon, line string hoặc vùng biên phức tạp. Nếu nghiệp vụ cần tính vùng hành chính, tuyến đường hoặc vùng phủ dịch vụ, hãy chọn geo_shape cho dữ liệu hình học tương ứng. Ba aggregation của bài này được thiết kế để tổng hợp các geo_point.
+`geo_point` stores points. `geo_shape` is suited for geometries such as polygons, multipolygons, line strings, or complex boundaries. If business logic needs administrative areas, routes, or service coverage zones, choose `geo_shape` for those geometries. The three aggregations in this lesson are designed to aggregate `geo_point` values.
 
-## 4. Index dữ liệu mẫu
+## 4. Indexing sample data
 
-Ta tạo index geo_store_demo để phân tích các cửa hàng quanh một điểm gốc giả định tại Hà Nội. Các tọa độ bên dưới là dữ liệu thực hành minh họa, không phải danh sách cửa hàng có thật.
+We create the `geo_store_demo` index to analyze stores around a hypothetical origin in Hanoi. The coordinates below are illustrative practice data, not a list of real stores.
 
-Điểm gốc:
+Origin point:
 
 ```json
 {
@@ -108,7 +108,7 @@ Ta tạo index geo_store_demo để phân tích các cửa hàng quanh một đi
 }
 ```
 
-### 4.1. Index các cửa hàng
+### 4.1. Index the stores
 
 ```http
 PUT /geo_store_demo/_doc/s-001
@@ -193,9 +193,9 @@ PUT /geo_store_demo/_doc/s-008
 POST /geo_store_demo/_refresh
 ```
 
-Document s-008 không có location để minh họa cách aggregation xử lý document thiếu geo_point. s-007 có vị trí hợp lệ nhưng status inactive; một số ví dụ sẽ loại document này bằng query filter.
+Document `s-008` has no `location` to illustrate how aggregations handle documents missing a `geo_point`. `s-007` has a valid location but `status: inactive`; some examples will exclude it via a query filter.
 
-### 4.2. Kiểm tra mapping và dữ liệu
+### 4.2. Verify mapping and data
 
 ```http
 GET /geo_store_demo/_mapping
@@ -210,18 +210,18 @@ GET /geo_store_demo/_search
 }
 ```
 
-Trước khi chạy aggregation, xác nhận:
+Before running aggregations, verify:
 
-- location thực sự có mapping geo_point.
-- Tọa độ đã index đúng thứ tự.
-- Các document thiếu location được hiểu đúng theo nghiệp vụ.
-- Filter status được áp dụng nếu báo cáo chỉ tính cửa hàng active.
+- `location` actually has a `geo_point` mapping.
+- Coordinates are indexed in the correct order.
+- Documents missing `location` are handled according to business expectations.
+- A `status` filter is applied if the report should only count active stores.
 
 ## 5. Geo Distance aggregation
 
-Geo Distance aggregation là một bucket aggregation. Nó chia document thành các bucket dựa trên khoảng cách giữa điểm gốc origin và giá trị geo_point của document.
+Geo Distance aggregation is a bucket aggregation. It groups documents into buckets based on the distance between an `origin` point and the document's `geo_point` value.
 
-### 5.1. Cú pháp cơ bản
+### 5.1. Basic syntax
 
 ```http
 GET /geo_store_demo/_search
@@ -253,18 +253,18 @@ GET /geo_store_demo/_search
 }
 ```
 
-Các thành phần:
+Components:
 
-- field: field geo_point cần đo khoảng cách.
-- origin: tọa độ điểm gốc.
-- unit: đơn vị của các mốc range.
-- distance_type: cách tính khoảng cách.
-- ranges: danh sách các khoảng cách tạo thành bucket.
-- key: tên bucket tùy chọn để response dễ đọc.
+- `field`: the `geo_point` field to measure distance from.
+- `origin`: coordinates of the origin point.
+- `unit`: unit of the range thresholds.
+- `distance_type`: distance calculation method.
+- `ranges`: list of distance intervals defining the buckets.
+- `key`: optional bucket name for a more readable response.
 
-### 5.2. Đọc response
+### 5.2. Reading the response
 
-Response có dạng:
+The response looks like:
 
 ```json
 {
@@ -294,53 +294,53 @@ Response có dạng:
 }
 ```
 
-Đây là cấu trúc response minh họa; số document thực tế cần được xác nhận trên cluster với dữ liệu đã index. Mỗi bucket có doc_count là số document thuộc khoảng cách tương ứng.
+This is an illustrative response structure; actual document counts should be verified on a cluster with the indexed data. Each bucket has `doc_count` representing the number of documents falling within that distance interval.
 
-### 5.3. Biên của range
+### 5.3. Range bounds
 
-Các range dùng quy ước:
+Ranges follow the convention:
 
-- from là cận dưới bao gồm.
-- to là cận trên không bao gồm.
-- Nếu không có from, khoảng bắt đầu từ 0.
-- Nếu không có to, khoảng không có cận trên.
+- `from` is an inclusive lower bound.
+- `to` is an exclusive upper bound.
+- If `from` is omitted, the interval starts at 0.
+- If `to` is omitted, the interval has no upper bound.
 
-Vì vậy hai range liên tiếp to: 2 và from: 2 không chồng lấp tại mốc 2. Document đúng tại khoảng cách 2 km thuộc range thứ hai.
+Thus, two consecutive ranges `to: 2` and `from: 2` do not overlap at 2. A document at exactly 2 km belongs to the second range.
 
-Khi thiết kế nhiều range, hãy tránh khoảng trống hoặc khoảng chồng lấp ngoài ý muốn. Nếu range chồng lấp, một document có thể thuộc nhiều bucket; điều này có thể làm tổng doc_count của các bucket lớn hơn số document duy nhất.
+When designing multiple ranges, avoid unintended gaps or overlaps. If ranges overlap, a single document may fall into multiple buckets; this can make the sum of `doc_count` across buckets exceed the number of unique documents.
 
-### 5.4. Các đơn vị khoảng cách
+### 5.4. Distance units
 
-Geo Distance aggregation hỗ trợ các đơn vị khoảng cách thông dụng:
+Geo Distance aggregation supports common distance units:
 
-| Đơn vị | Ký hiệu |
+| Unit | Symbol |
 |---|---|
-| Millimeter | mm |
-| Centimeter | cm |
-| Meter | m |
-| Kilometer | km |
-| Inch | in |
-| Feet | ft |
-| Yard | yd |
-| Mile | mi |
-| Nautical mile | nmi |
+| Millimeter | `mm` |
+| Centimeter | `cm` |
+| Meter | `m` |
+| Kilometer | `km` |
+| Inch | `in` |
+| Feet | `ft` |
+| Yard | `yd` |
+| Mile | `mi` |
+| Nautical mile | `nmi` |
 
-Chọn một đơn vị thống nhất cho mọi range trong aggregation. Nếu ứng dụng cần lưu khoảng cách hoặc hiển thị nhiều đơn vị, hãy chuyển đổi ở tầng API và ghi rõ đơn vị trong tên trường/response.
+Choose one consistent unit for all ranges in the aggregation. If the application needs to store distances or display multiple units, convert in the API layer and clearly indicate the unit in field names or responses.
 
-### 5.5. distance_type: arc và plane
+### 5.5. distance_type: arc and plane
 
-distance_type xác định cách tính khoảng cách:
+`distance_type` determines how distance is computed:
 
-| Giá trị | Đặc điểm | Khi cân nhắc |
+| Value | Characteristics | When to consider |
 |---|---|---|
-| arc | Tính khoảng cách theo cung trên bề mặt Trái Đất; phù hợp hơn cho khoảng cách địa lý nói chung | Lựa chọn mặc định cho phần lớn bài toán |
-| plane | Dùng phép tính phẳng nhanh hơn trong một số trường hợp nhưng kém chính xác hơn khi phạm vi lớn | Chỉ dùng khi phạm vi nhỏ và đã đo sai số chấp nhận được |
+| `arc` | Computes arc distance on the Earth's surface; generally more accurate for geographic distances | Default choice for most use cases |
+| `plane` | Uses planar math that is faster in some cases, but less accurate over large areas | Use only when scope is small and error has been measured as acceptable |
 
-Không chọn plane chỉ vì tên gọi có vẻ đơn giản hoặc nhanh hơn. Hãy kiểm tra sai số tại vĩ độ, khoảng cách và quy mô địa lý thực tế của hệ thống.
+Do not choose `plane` just because the name sounds simpler or faster. Check the error margin at your system's actual latitude, distances, and geographic scale.
 
-## 6. Geo Distance aggregation lồng theo nhóm
+## 6. Nesting Geo Distance aggregation by groups
 
-Có thể đặt Geo Distance aggregation bên trong Terms aggregation để phân tích từng region:
+You can nest a Geo Distance aggregation inside a Terms aggregation to analyze each region:
 
 ```http
 GET /geo_store_demo/_search
@@ -379,11 +379,11 @@ GET /geo_store_demo/_search
 }
 ```
 
-Kết quả tạo các region bucket; trong mỗi region, aggregation con tiếp tục chia document theo khoảng cách từ hub. Cách lồng này hữu ích khi dashboard cần xem vùng nào có nhiều cửa hàng gần hoặc xa trung tâm.
+The result produces region buckets; inside each region, the child aggregation further splits documents by distance from the hub. This nesting is useful when a dashboard needs to see which regions have many stores close to or far from the center.
 
-### 6.1. Thêm metric vào từng distance bucket
+### 6.1. Adding metrics inside each distance bucket
 
-Có thể tính số cửa hàng và một metric khác trong từng range:
+You can calculate store counts and another metric within each range:
 
 ```http
 GET /geo_store_demo/_search
@@ -422,16 +422,16 @@ GET /geo_store_demo/_search
 }
 ```
 
-Trong mỗi distance bucket, stores_by_region chia tiếp số cửa hàng theo region. Có thể thay bằng các metric phù hợp nếu document có dữ liệu số như doanh thu, số đơn hoặc thời gian giao hàng.
+Within each distance bucket, `stores_by_region` further splits store counts by region. You can substitute appropriate metrics if documents contain numeric fields such as revenue, order count, or delivery duration.
 
 ## 7. Geo Bounds aggregation
 
-Geo Bounds aggregation tính bounding box bao quanh các geo point trong tập document được chọn. Kết quả gồm hai góc:
+Geo Bounds aggregation computes the bounding box enclosing the geo points in the selected document set. The result contains two corners:
 
-- top_left: góc phía trên bên trái của hộp.
-- bottom_right: góc phía dưới bên phải của hộp.
+- `top_left`: top-left corner of the box.
+- `bottom_right`: bottom-right corner of the box.
 
-### 7.1. Cú pháp
+### 7.1. Syntax
 
 ```http
 GET /geo_store_demo/_search
@@ -452,7 +452,7 @@ GET /geo_store_demo/_search
 }
 ```
 
-Response có dạng:
+Response format:
 
 ```json
 {
@@ -473,28 +473,28 @@ Response có dạng:
 }
 ```
 
-Các tọa độ response trên chỉ minh họa cấu trúc. Giá trị thực tế được tính từ toàn bộ điểm hợp lệ trong tập document khớp query.
+The response coordinates above only illustrate the structure. Actual values are computed from all valid points in the documents matching the query.
 
-### 7.2. Ý nghĩa bounding box
+### 7.2. Meaning of the bounding box
 
-Bounding box là hình chữ nhật theo tọa độ địa lý bao quanh các điểm:
+A bounding box is a rectangle in geographic coordinates enclosing the points:
 
-- Latitude lớn hơn nằm về phía bắc.
-- Latitude nhỏ hơn nằm về phía nam.
-- Longitude nhỏ hơn nằm về phía tây.
-- Longitude lớn hơn nằm về phía đông, ngoại trừ trường hợp hộp đi qua kinh tuyến 180 độ.
+- Larger latitude lies further north.
+- Smaller latitude lies further south.
+- Smaller longitude lies further west.
+- Larger longitude lies further east, except when the box crosses the 180-degree meridian.
 
-Bounding box phù hợp để:
+A bounding box is suited for:
 
-- Xác định phạm vi bản đồ cần hiển thị.
-- Ước lượng vùng bao phủ của mạng lưới chi nhánh.
-- Tạo giới hạn không gian sơ bộ cho một bước xử lý tiếp theo.
+- Determining the map viewport range to display.
+- Estimating the geographic coverage of a branch network.
+- Creating a preliminary spatial bound for a subsequent processing step.
 
-Bounding box không phải polygon biên thực tế. Nó có thể bao gồm nhiều khu vực không có điểm nào, đặc biệt khi các điểm phân bố thành hình chữ L, dọc bờ biển hoặc rải rác trên diện rộng.
+A bounding box is not an actual boundary polygon. It can include large areas with no points at all, especially when points are distributed in an L-shape, along a coastline, or scattered over a wide area.
 
 ### 7.3. wrap_longitude
 
-Geo Bounds hỗ trợ wrap_longitude để điều khiển cách xử lý hộp bao khi các điểm nằm hai phía kinh tuyến 180 độ (antimeridian). Ví dụ:
+Geo Bounds supports `wrap_longitude` to control how the bounding box behaves when points lie on both sides of the 180-degree meridian (antimeridian). Example:
 
 ```http
 GET /geo_store_demo/_search
@@ -511,9 +511,9 @@ GET /geo_store_demo/_search
 }
 ```
 
-Giá trị mặc định cho phép xử lý wrap longitude. Với dữ liệu toàn cầu gần đường đổi ngày, hãy kiểm tra top_left và bottom_right trên bản đồ của ứng dụng; không giả định longitude nhỏ nhất và lớn nhất luôn tạo ra hộp ngắn nhất theo hướng địa lý.
+The default allows wrapping longitude. For global data near the date line, verify `top_left` and `bottom_right` on your application's map; do not assume the minimum and maximum longitudes always produce the geographically shortest box.
 
-### 7.4. Geo Bounds theo từng nhóm
+### 7.4. Geo Bounds per group
 
 ```http
 GET /geo_store_demo/_search
@@ -542,13 +542,13 @@ GET /geo_store_demo/_search
 }
 ```
 
-Mỗi bucket region có bounding box riêng. Nếu một region không có document với location hợp lệ, cần xử lý kết quả thiếu bounds ở tầng ứng dụng.
+Each region bucket gets its own bounding box. If a region has no documents with valid `location` values, handle missing `bounds` in the application layer.
 
 ## 8. Geo Centroid aggregation
 
-Geo Centroid aggregation tính điểm tâm đại diện của tập geo point. Kết quả gồm tọa độ centroid và số điểm được dùng trong phép tính.
+Geo Centroid aggregation computes the representative center point of a set of geo points. The result includes the centroid coordinates and the count of points used in the calculation.
 
-### 8.1. Cú pháp
+### 8.1. Syntax
 
 ```http
 GET /geo_store_demo/_search
@@ -569,7 +569,7 @@ GET /geo_store_demo/_search
 }
 ```
 
-Response có dạng:
+Response format:
 
 ```json
 {
@@ -585,24 +585,24 @@ Response có dạng:
 }
 ```
 
-Tọa độ và count trong ví dụ chỉ minh họa cấu trúc response. count phản ánh số geo point được tính; document thiếu location không đóng góp điểm.
+The coordinates and `count` in the example only illustrate the response structure. `count` reflects the number of geo points computed; documents missing `location` do not contribute a point.
 
-### 8.2. Centroid không phải cửa hàng gần nhất
+### 8.2. Centroid is not the nearest store
 
-Centroid là điểm đại diện tính từ tập tọa độ. Điểm này:
+A centroid is a representative point calculated from a set of coordinates. This point:
 
-- Có thể nằm giữa các cửa hàng dù không có cửa hàng nào tại đó.
-- Không nhất thiết nằm trên đường giao thông hoặc trong vùng có thể xây kho.
-- Không nhất thiết là vị trí có dân số, doanh thu hoặc nhu cầu lớn nhất.
-- Không nhất thiết là điểm tối ưu cho bài toán giao hàng.
+- Can fall between stores even if no store exists at that exact coordinate.
+- Does not necessarily lie on a road or in a zone where a warehouse can be built.
+- Is not necessarily the location with the highest population, revenue, or demand.
+- Is not necessarily the optimal location for a delivery problem.
 
-Nếu cần chọn một cửa hàng thực tế gần tâm, có thể lấy centroid trước, sau đó chạy một search query hoặc tính khoảng cách tới các cửa hàng để tìm điểm gần nhất. Đó là một bước riêng sau aggregation.
+If you need to select an actual store near the center, obtain the centroid first, then run a search query or compute distances to stores to find the nearest one. That is a separate step after the aggregation.
 
-### 8.3. Count là số điểm, không luôn là số document
+### 8.3. Count is the number of points, not always the number of documents
 
-Với mapping geo_point một giá trị cho mỗi document, count thường tương ứng số document có vị trí. Nếu field là mảng nhiều geo_point, một document có thể đóng góp nhiều điểm. Vì vậy không nên luôn diễn giải count là số document duy nhất khi dữ liệu cho phép nhiều vị trí trong một document.
+With a single-valued `geo_point` per document, `count` typically corresponds to the number of documents with a location. If the field is an array of multiple `geo_point` values, a single document can contribute multiple points. Therefore, do not always interpret `count` as the number of unique documents when data allows multiple locations per document.
 
-### 8.4. Centroid theo từng nhóm
+### 8.4. Centroid per group
 
 ```http
 GET /geo_store_demo/_search
@@ -631,15 +631,15 @@ GET /geo_store_demo/_search
 }
 ```
 
-Kết quả cung cấp tâm phân bố điểm theo từng region. Có thể dùng centroid này làm marker tổng quan trên bản đồ, nhưng cần ghi rõ đó là tâm tính toán, không phải địa chỉ đại diện chính thức của vùng.
+The result provides the distribution center of points per region. You can use this centroid as an overview marker on a map, while clearly noting it is a calculated center rather than an official representative address of the region.
 
-## 9. Kết hợp Geo Distance, Geo Bounds và Geo Centroid
+## 9. Combining Geo Distance, Geo Bounds, and Geo Centroid
 
-Một dashboard mạng lưới cửa hàng có thể cần cả ba thông tin trong cùng request:
+A store network dashboard may need all three pieces of information in the same request:
 
-1. Số cửa hàng theo khoảng cách từ hub.
-2. Phạm vi địa lý bao quanh các cửa hàng.
-3. Tâm phân bố của các cửa hàng.
+1. Store count by distance from the hub.
+2. Geographic extent covering the stores.
+3. Distribution center of the stores.
 
 ```http
 GET /geo_store_demo/_search
@@ -681,29 +681,29 @@ GET /geo_store_demo/_search
 }
 ```
 
-Các aggregation cùng dùng một tập document do query status=active chọn. Chúng trả ba góc nhìn khác nhau:
+All aggregations operate on the same document set selected by `status=active`. They return three different perspectives:
 
-- distance_bands.buckets: phân bố số document theo khoảng cách.
-- coverage_bounds.bounds: hai góc của hộp bao.
-- network_centroid.location: điểm tâm đại diện; count cho biết số điểm tham gia.
+- `distance_bands.buckets`: distribution of document counts by distance.
+- `coverage_bounds.bounds`: two corners of the enclosing box.
+- `network_centroid.location`: representative center point; `count` indicates how many points participated.
 
-Đây là một request tổng hợp phù hợp cho dashboard khi các phép tính cần cùng query context. Nếu từng metric cần tập document khác nhau, dùng Filter aggregation hoặc request riêng với điều kiện rõ ràng.
+This is a suitable combined request for a dashboard when calculations share the same query context. If each metric requires a different document set, use Filter aggregations or separate requests with clear conditions.
 
-## 10. Phân biệt aggregation với geo query
+## 10. Distinguishing aggregations from geo queries
 
-Elasticsearch có các query và aggregation dùng tên gần giống nhau. Chúng giải quyết mục tiêu khác nhau:
+Elasticsearch has queries and aggregations with very similar names. They solve different problems:
 
-| Thành phần | Loại | Mục đích |
+| Component | Type | Purpose |
 |---|---|---|
-| geo_distance query | Query | Chọn document nằm trong khoảng cách từ origin |
-| geo_distance aggregation | Bucket aggregation | Chia document thành các bucket khoảng cách |
-| geo_bounding_box query | Query | Chọn document có điểm nằm trong hộp tọa độ |
-| geo_bounds aggregation | Metric aggregation | Tính hộp bao quanh các điểm trong tập document |
-| geo_centroid aggregation | Metric aggregation | Tính điểm tâm của các geo point |
+| `geo_distance` query | Query | Selects documents within a distance from an origin |
+| `geo_distance` aggregation | Bucket aggregation | Divides documents into distance buckets |
+| `geo_bounding_box` query | Query | Selects documents whose points fall inside a coordinate box |
+| `geo_bounds` aggregation | Metric aggregation | Computes the box enclosing points in the document set |
+| `geo_centroid` aggregation | Metric aggregation | Computes the center point of geo points |
 
-### 10.1. Dùng geo_distance query để lọc trước
+### 10.1. Filtering first with a geo_distance query
 
-Ví dụ chỉ lấy cửa hàng trong bán kính 5 km rồi tính centroid và bounds trên tập đó:
+Example retrieving only stores within a 5 km radius, then computing centroid and bounds on that subset:
 
 ```http
 GET /geo_store_demo/_search
@@ -740,230 +740,230 @@ GET /geo_store_demo/_search
 }
 ```
 
-Ở đây query loại document ngoài bán kính 5 km trước khi aggregation chạy. Bounds và centroid chỉ tính trên các cửa hàng active nằm trong vùng đó.
+Here, the query excludes documents outside the 5 km radius before aggregations run. Bounds and centroid are computed only over active stores within that region.
 
-### 10.2. Vừa lọc vừa phân nhóm
+### 10.2. Both filtering and bucketing
 
-Có thể dùng geo_distance query để giới hạn phạm vi lớn, rồi dùng Geo Distance aggregation để chia các bucket chi tiết hơn trong phạm vi đã lọc. Hãy chắc chắn các range aggregation nằm trong phạm vi query; nếu query đã loại các điểm ngoài 5 km thì bucket from: 5 trở lên sẽ không có document.
+You can use a `geo_distance` query to bound a broad area, then use Geo Distance aggregation to split finer buckets inside that filtered scope. Make sure aggregation ranges fit inside the query scope; if the query already excluded points beyond 5 km, a `from: 5` bucket will have zero documents.
 
-## 11. Field thiếu, nhiều điểm và dữ liệu không hợp lệ
+## 11. Missing fields, multiple points, and invalid data
 
-### 11.1. Document không có geo_point
+### 11.1. Documents without a geo_point
 
-Document không có giá trị hợp lệ cho field geo_point không đóng góp vị trí vào các geo aggregation. Trong lab, s-008 thiếu location:
+Documents without a valid value for the `geo_point` field do not contribute locations to geo aggregations. In the lab, `s-008` is missing `location`:
 
-- Không có khoảng cách để xếp vào Geo Distance bucket.
-- Không thể mở rộng Geo Bounds bằng document đó.
-- Không đóng góp vào Geo Centroid count hoặc tọa độ.
+- It has no distance to place it in a Geo Distance bucket.
+- It cannot expand Geo Bounds.
+- It does not contribute to Geo Centroid `count` or coordinates.
 
-Nếu cần thống kê số document thiếu vị trí, hãy tạo một query/filter riêng dựa trên exists hoặc dùng các bucket phù hợp để đếm dữ liệu thiếu.
+If you need to track the number of documents missing a location, create a separate query/filter based on `exists` or use appropriate buckets to count missing data.
 
-### 11.2. Một document có nhiều geo_point
+### 11.2. One document with multiple geo_points
 
-Field geo_point có thể chứa nhiều vị trí. Khi đó cần phân biệt:
+A `geo_point` field can hold multiple locations. In that case, distinguish:
 
-- Số document.
-- Số điểm địa lý.
-- Khoảng cách gần nhất hay khoảng cách của từng điểm.
+- Document count.
+- Geographic point count.
+- Closest distance vs. distance of each individual point.
 
-Các geo aggregation có thể xử lý giá trị nhiều điểm theo semantics của từng aggregation. Nếu một document đại diện cho nhiều cửa hàng hoặc nhiều điểm giao nhận, hãy kiểm tra kết quả với dữ liệu kiểm thử của phiên bản Elasticsearch đang dùng và thiết kế schema sao cho đơn vị đếm không mơ hồ. Nếu mỗi vị trí là một thực thể độc lập cần phân nhóm, thường nên index mỗi thực thể thành document riêng.
+Geo aggregations handle multi-valued points according to each aggregation's semantics. If a document represents multiple stores or pickup/drop-off points, verify behavior with test data on your Elasticsearch version and design the schema so counting units are unambiguous. If each location is an independent entity needing grouping, it is usually better to index each entity as its own document.
 
-### 11.3. Tọa độ sai
+### 11.3. Invalid coordinates
 
-Tọa độ không hợp lệ có thể bị từ chối khi index hoặc xử lý theo cấu hình mapping. Không nên âm thầm chấp nhận dữ liệu sai rồi kỳ vọng aggregation sửa được.
+Invalid coordinates can be rejected at index time or handled according to mapping settings. Never silently accept invalid data and expect aggregations to repair it.
 
-Quy trình ingest nên:
+The ingestion pipeline should:
 
-- Kiểm tra latitude trong khoảng -90 đến 90.
-- Kiểm tra longitude trong khoảng -180 đến 180.
-- Chuẩn hóa thứ tự tọa độ từ nguồn GPS/GeoJSON.
-- Xác thực null, chuỗi rỗng và kiểu dữ liệu.
-- Ghi nhận lỗi hoặc đưa document sai vào luồng xử lý riêng.
+- Verify latitude is within -90 to 90.
+- Verify longitude is within -180 to 180.
+- Normalize coordinate order from GPS/GeoJSON sources.
+- Validate against nulls, empty strings, and incorrect data types.
+- Log errors or route invalid documents into a separate handling flow.
 
-## 12. Hiệu năng và cách thiết kế aggregation
+## 12. Performance and aggregation design
 
-Các geo aggregation phải đọc giá trị địa lý của tập document được chọn. Chi phí phụ thuộc số document, số shard, số bucket, độ phức tạp query và số lượng aggregation con.
+Geo aggregations must read the geospatial values of the selected document set. Cost depends on document count, shard count, bucket count, query complexity, and the number of sub-aggregations.
 
-### 12.1. Giảm tập document trước aggregation
+### 12.1. Narrow the document set before aggregating
 
-Nếu chỉ cần cửa hàng active trong một quốc gia hoặc một tenant, hãy đưa điều kiện đó vào query/filter trước khi tính geo aggregation. Điều này giảm số document cần tham gia các bước tổng hợp.
+If you only need active stores in one country or one tenant, put those conditions into the query/filter before computing geo aggregations. This reduces the number of documents entering the aggregation phase.
 
-### 12.2. Không tạo range quá nhỏ một cách tùy tiện
+### 12.2. Do not create arbitrarily tiny ranges
 
-Geo Distance aggregation có thể tạo nhiều bucket nếu ứng dụng sinh hàng loạt range. Hãy chọn số khoảng cách phù hợp với câu hỏi nghiệp vụ, tránh hàng trăm bucket gần nhau mà dashboard không sử dụng.
+Geo Distance aggregation can produce many buckets if the application generates dozens or hundreds of ranges. Choose a number of distance intervals tailored to the business question, avoiding hundreds of adjacent buckets that the dashboard never uses.
 
-### 12.3. Chọn distance_type phù hợp
+### 12.3. Choose the appropriate distance_type
 
-Dùng arc khi độ chính xác địa lý là ưu tiên. Chỉ cân nhắc plane cho phạm vi nhỏ, khi sai số đã được kiểm thử và có lý do hiệu năng rõ ràng.
+Use `arc` when geographic accuracy is the priority. Only consider `plane` for small scopes where error has been tested and there is a clear performance justification.
 
-### 12.4. Lồng aggregation có kiểm soát
+### 12.4. Nest aggregations with restraint
 
-Geo aggregation có thể nằm trong Terms/Filter aggregation và ngược lại. Tuy nhiên, nhiều chiều bucket nhân với nhau có thể tạo cây aggregation lớn. Hãy:
+Geo aggregations can be placed inside Terms/Filter aggregations and vice versa. However, multiplying many bucket dimensions can produce a huge aggregation tree. You should:
 
-- Giới hạn terms.size.
-- Giới hạn số range distance.
-- Chỉ thêm bounds/centroid khi client thực sự cần.
-- Dùng query filter để giới hạn document.
-- Theo dõi latency, heap, circuit breaker và kích thước response.
+- Limit `terms.size`.
+- Limit the number of distance ranges.
+- Add bounds/centroid only when the client actually needs them.
+- Use query filters to restrict documents.
+- Monitor latency, heap, circuit breakers, and response size.
 
-### 12.5. Đừng dùng centroid như thuật toán tối ưu vị trí
+### 12.5. Do not use centroid as a location optimization algorithm
 
-Centroid là thống kê mô tả. Nó không tối ưu theo thời gian di chuyển, mạng lưới đường, chi phí, dân số hoặc nhu cầu. Nếu cần chọn vị trí kho mới, phải kết hợp dữ liệu nhu cầu, ràng buộc địa lý và thuật toán tối ưu phù hợp.
+A centroid is a descriptive statistic. It does not optimize for travel time, road networks, cost, population, or demand. If you need to choose a new warehouse site, combine demand data, geographic constraints, and an appropriate optimization algorithm.
 
-## 13. Những lỗi thường gặp
+## 13. Common mistakes
 
-**Lỗi 1 — Đảo latitude và longitude.** Object dùng tên lat/lon; array và GeoJSON dùng longitude trước latitude.
+**Mistake 1 — Swapping latitude and longitude.** Objects use named keys `lat`/`lon`; arrays and GeoJSON use longitude before latitude.
 
-**Lỗi 2 — Dùng field không phải geo_point.** Các geo aggregation trong bài cần field địa lý tương thích, thông thường là geo_point.
+**Mistake 2 — Using a non-`geo_point` field.** The geo aggregations in this lesson require a compatible geospatial field, typically `geo_point`.
 
-**Lỗi 3 — Nhầm Geo Distance aggregation với geo_distance query.** Query lọc document theo bán kính; aggregation chia document thành các range bucket.
+**Mistake 3 — Confusing Geo Distance aggregation with `geo_distance` query.** The query filters documents within a radius; the aggregation groups documents into range buckets.
 
-**Lỗi 4 — Nghĩ Geo Bounds trả polygon biên thực tế.** Nó chỉ trả bounding box, có thể chứa vùng không có điểm.
+**Mistake 4 — Thinking Geo Bounds returns an actual boundary polygon.** It only returns a bounding box, which can contain empty areas without any points.
 
-**Lỗi 5 — Nghĩ centroid là vị trí cửa hàng gần nhất.** Centroid có thể không trùng với bất kỳ document nào.
+**Mistake 5 — Thinking centroid is the location of the nearest store.** A centroid may not coincide with any document at all.
 
-**Lỗi 6 — Nghĩ count của centroid luôn là số document.** Với field nhiều geo point, count có thể phản ánh số điểm được tính.
+**Mistake 6 — Thinking centroid `count` is always the document count.** For multi-valued `geo_point` fields, `count` can reflect the number of points evaluated.
 
-**Lỗi 7 — Cộng doc_count của các distance bucket dù range chồng lấp.** Range chồng lấp có thể khiến document được tính trong nhiều bucket.
+**Mistake 7 — Summing `doc_count` across distance buckets when ranges overlap.** Overlapping ranges can cause a document to be counted in multiple buckets.
 
-**Lỗi 8 — Quên đơn vị.** Mốc 5 có thể là 5 mét hoặc 5 km tùy unit; luôn khai báo rõ.
+**Mistake 8 — Forgetting units.** A threshold of 5 could mean 5 meters or 5 km depending on `unit`; always declare it explicitly.
 
-**Lỗi 9 — Chọn plane cho khoảng cách toàn cầu.** Sai số có thể tăng đáng kể khi phạm vi địa lý lớn.
+**Mistake 9 — Choosing `plane` for global distances.** Error can increase significantly over large geographic scopes.
 
-**Lỗi 10 — Bỏ qua document thiếu location.** Các geo aggregation không thể tự suy ra vị trí còn thiếu.
+**Mistake 10 — Ignoring documents missing `location`.** Geo aggregations cannot infer missing locations on their own.
 
-**Lỗi 11 — Dùng bounding box thay cho vùng phủ chính xác.** Nếu cần polygon hoặc vùng hành chính, hãy dùng geo_shape và mô hình dữ liệu phù hợp.
+**Mistake 11 — Using a bounding box instead of an exact coverage area.** If you need polygons or administrative borders, use `geo_shape` and an appropriate data model.
 
-**Lỗi 12 — Lồng quá nhiều bucket.** Nhiều region × distance range × category có thể làm aggregation response lớn và tốn tài nguyên.
+**Mistake 12 — Over-nesting buckets.** Many regions × distance ranges × categories can make aggregation responses huge and resource-intensive.
 
-## 14. Tích hợp Java API Client và Spring Data Elasticsearch
+## 14. Java API Client and Spring Data Elasticsearch integration
 
-Elasticsearch Java API Client hỗ trợ các geo aggregation thông qua builder tương ứng. Tên kiểu và builder có thể khác nhẹ theo phiên bản client; REST request trong bài là chuẩn để kiểm chứng semantics trên cluster.
+The Elasticsearch Java API Client supports geo aggregations through their corresponding builders. Type and builder names may vary slightly by client version; the REST requests in this lesson serve as the baseline to verify semantics on the cluster.
 
-Khi xây search service, có thể tổ chức logic như sau:
+When building a search service, you can structure the logic as follows:
 
-1. Dựng query filter theo tenant, status và vùng dữ liệu được phép.
-2. Thêm Geo Distance aggregation với origin, unit và ranges.
-3. Thêm Geo Bounds và Geo Centroid nếu màn hình cần phạm vi và tâm.
-4. Đọc kết quả aggregation theo tên đã đặt trong request.
-5. Ánh xạ sang DTO riêng thay vì gắn trực tiếp vào entity document.
+1. Construct the query filter by tenant, status, and permitted data scope.
+2. Add the Geo Distance aggregation with origin, unit, and ranges.
+3. Add Geo Bounds and Geo Centroid if the screen requires coverage bounds and center.
+4. Read aggregation results by the names defined in the request.
+5. Map results into a dedicated DTO rather than attaching them directly to document entities.
 
-DTO báo cáo có thể gồm:
+A report DTO might include:
 
-| Thuộc tính | Kiểu/ý nghĩa |
+| Property | Type/meaning |
 |---|---|
-| distanceBuckets | Danh sách range, key và document count |
-| boundsTopLeft | Tọa độ góc trên trái |
-| boundsBottomRight | Tọa độ góc dưới phải |
-| centroid | Điểm tâm lat/lon |
-| centroidCount | Số điểm tham gia tính centroid |
+| `distanceBuckets` | List of ranges, keys, and document counts |
+| `boundsTopLeft` | Top-left corner coordinate |
+| `boundsBottomRight` | Bottom-right corner coordinate |
+| `centroid` | Center point `lat`/`lon` |
+| `centroidCount` | Number of points participating in the centroid calculation |
 
-Với Spring Data Elasticsearch, có thể dùng NativeQuery hoặc API search tương ứng phiên bản để truyền aggregation. Nên viết integration test trên Elasticsearch thật hoặc môi trường test tương thích, vì mock đơn giản không xác nhận được semantics địa lý, thứ tự tọa độ hay cách tính khoảng cách.
+With Spring Data Elasticsearch, you can use `NativeQuery` or your version's search API to pass aggregations. Write integration tests against a real Elasticsearch instance or compatible test environment, because simple mocks cannot verify spatial semantics, coordinate order, or distance calculations.
 
-## 15. Quy trình kiểm thử kết quả
+## 15. Result verification workflow
 
-Khi kết quả geo aggregation không như mong đợi, kiểm tra theo thứ tự:
+When geo aggregation results do not match expectations, check in order:
 
-1. Xem mapping của field location.
-2. Lấy một vài document và xác nhận tọa độ gốc.
-3. Xác minh thứ tự lat/lon và miền giá trị.
-4. Chạy Geo Distance aggregation với một range đơn giản.
-5. So sánh khoảng cách với một công cụ địa lý độc lập trên một vài điểm.
-6. Thêm các range và kiểm tra cận dưới/cận trên.
-7. Chạy Geo Bounds và đối chiếu bốn cực trị tọa độ.
-8. Chạy Geo Centroid và kiểm tra count.
-9. Thêm query filter và xác nhận document nào bị loại trước aggregation.
-10. Kiểm thử dữ liệu ở gần kinh tuyến 180 độ nếu hệ thống hoạt động toàn cầu.
+1. Inspect the mapping of the `location` field.
+2. Fetch a few documents and verify raw coordinates.
+3. Verify `lat`/`lon` order and value ranges.
+4. Run Geo Distance aggregation with a single simple range.
+5. Cross-check distances against an independent geospatial tool for a few points.
+6. Add ranges and verify lower/upper bounds.
+7. Run Geo Bounds and verify the four coordinate extremes.
+8. Run Geo Centroid and inspect `count`.
+9. Add query filters and confirm which documents are excluded before aggregation.
+10. Test data near the 180-degree meridian if the system operates globally.
 
-Không dùng duy nhất một ví dụ tọa độ để kết luận aggregation đúng. Hãy kiểm thử điểm trùng origin, điểm gần biên range, điểm xa, field thiếu và dữ liệu nhiều vị trí.
+Do not rely on a single coordinate example to conclude an aggregation is correct. Test points at the origin, points near range boundaries, distant points, missing fields, and multi-location data.
 
-## 16. Bài tập thực hành
+## 16. Practice exercises
 
-### Bài 1 — Tạo geo_point mapping
+### Exercise 1 — Create geo_point mapping
 
-Tạo index có field location kiểu geo_point. Index một điểm bằng object, một điểm bằng string và một điểm bằng array. Đọc lại document để xác nhận cách biểu diễn.
+Create an index with a `location` field of type `geo_point`. Index one point as an object, one as a string, and one as an array. Read back the documents to verify their representations.
 
-**Kết quả mong đợi:** hiểu các định dạng tọa độ và thứ tự lat/lon.
+**Expected result:** understand coordinate formats and `lat`/`lon` order.
 
-### Bài 2 — Phân nhóm theo khoảng cách
+### Exercise 2 — Group by distance
 
-Chạy Geo Distance aggregation với origin đã cho và ba range: dưới 2 km, 2–5 km, từ 5 km trở lên.
+Run Geo Distance aggregation with the given origin and three ranges: under 2 km, 2–5 km, and 5 km or more.
 
-**Kết quả mong đợi:** đọc bucket key, from, to và doc_count.
+**Expected result:** read bucket `key`, `from`, `to`, and `doc_count`.
 
-### Bài 3 — Thử đơn vị đo
+### Exercise 3 — Test measurement units
 
-Chạy cùng aggregation bằng km và m, chuyển đổi range tương ứng. So sánh kết quả bucket.
+Run the same aggregation using `km` and `m`, converting ranges accordingly. Compare bucket results.
 
-**Kết quả mong đợi:** hiểu unit thay đổi cách diễn giải các mốc khoảng cách.
+**Expected result:** understand how `unit` changes how distance thresholds are interpreted.
 
-### Bài 4 — So sánh arc và plane
+### Exercise 4 — Compare arc and plane
 
-Chạy cùng một tập tọa độ bằng distance_type arc và plane. Thử cả điểm gần lẫn điểm xa.
+Run the same coordinate set with `distance_type` `arc` and `plane`. Test both nearby and distant points.
 
-**Kết quả mong đợi:** hiểu vì sao arc phù hợp hơn cho khoảng cách địa lý tổng quát.
+**Expected result:** understand why `arc` is better suited for general geographic distances.
 
-### Bài 5 — Tính Geo Bounds
+### Exercise 5 — Compute Geo Bounds
 
-Chạy Geo Bounds trên toàn bộ cửa hàng active và đọc top_left/bottom_right. Vẽ bounding box trên bản đồ.
+Run Geo Bounds across all active stores and read `top_left`/`bottom_right`. Plot the bounding box on a map.
 
-**Kết quả mong đợi:** phân biệt hộp bao với polygon vùng phủ thực tế.
+**Expected result:** distinguish a bounding box from an actual coverage polygon.
 
-### Bài 6 — Tính Geo Centroid
+### Exercise 6 — Compute Geo Centroid
 
-Chạy Geo Centroid trên toàn bộ điểm active, sau đó theo từng region.
+Run Geo Centroid across all active points, then per region.
 
-**Kết quả mong đợi:** đọc location/count và hiểu centroid không nhất thiết là một cửa hàng.
+**Expected result:** read `location`/`count` and understand that a centroid is not necessarily an actual store.
 
-### Bài 7 — Kết hợp ba aggregation
+### Exercise 7 — Combine all three aggregations
 
-Tạo một search request có distance bands, bounds và centroid trong cùng query context.
+Build a single search request containing distance bands, bounds, and centroid within the same query context.
 
-**Kết quả mong đợi:** xây response tổng hợp cho dashboard bản đồ.
+**Expected result:** construct an aggregated response for a map dashboard.
 
-### Bài 8 — Query và aggregation
+### Exercise 8 — Query and aggregation
 
-Dùng geo_distance query lọc trong bán kính 5 km, rồi chạy Geo Bounds và Geo Centroid. So sánh với aggregation trên toàn bộ cửa hàng active.
+Use a `geo_distance` query to filter within a 5 km radius, then run Geo Bounds and Geo Centroid. Compare with aggregating across all active stores.
 
-**Kết quả mong đợi:** phân biệt lọc document trước aggregation với phân bucket theo khoảng cách.
+**Expected result:** distinguish filtering documents before aggregation from bucketing by distance.
 
-### Bài 9 — Kiểm thử field thiếu và nhiều điểm
+### Exercise 9 — Test missing fields and multiple points
 
-Index document thiếu location và document có nhiều geo_point. Quan sát count và bucket; xác định đơn vị đếm phù hợp với nghiệp vụ.
+Index a document missing `location` and a document with multiple `geo_point` values. Observe `count` and buckets; define the counting unit appropriate for your business logic.
 
-**Kết quả mong đợi:** tránh giả định số điểm luôn bằng số document.
+**Expected result:** avoid assuming point count always equals document count.
 
-### Bài 10 — Tích hợp Java
+### Exercise 10 — Java integration
 
-Viết service trả danh sách distance bucket, bounding box và centroid cho một tập cửa hàng. Ánh xạ sang DTO và kiểm tra bằng integration test.
+Write a service returning distance buckets, bounding box, and centroid for a set of stores. Map to a DTO and verify with an integration test.
 
-**Kết quả mong đợi:** đưa geo aggregation vào API ứng dụng với kiểu dữ liệu rõ ràng.
+**Expected result:** integrate geo aggregations into an application API with strongly typed data.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-check questions
 
-1. Geo Distance aggregation trả về loại kết quả nào?
-2. Geo Bounds aggregation trả về những tọa độ nào?
-3. Geo Centroid aggregation trả về những trường nào?
-4. Ba aggregation này cần field có kiểu dữ liệu gì?
-5. Array và GeoJSON point dùng thứ tự tọa độ nào?
-6. Vì sao object lat/lon giúp giảm nhầm lẫn?
-7. from và to trong Geo Distance range có semantics gì?
-8. Khi nào range chồng lấp làm một document xuất hiện ở nhiều bucket?
-9. unit có vai trò gì?
-10. arc và plane khác nhau thế nào?
-11. Geo Bounds có phải polygon bao phủ chính xác không?
-12. wrap_longitude giải quyết trường hợp nào?
-13. Centroid có nhất thiết trùng với một geo point đã index không?
-14. count của Geo Centroid có luôn là số document không?
-15. Document thiếu location ảnh hưởng ba aggregation ra sao?
-16. Geo Distance query khác Geo Distance aggregation thế nào?
-17. Khi nào nên dùng geo_shape thay vì geo_point?
-18. Vì sao nên filter document trước khi chạy geo aggregation?
-19. Những trường hợp dữ liệu nào cần có trong bộ integration test?
-20. Vì sao không nên dùng centroid như thuật toán chọn vị trí kho tối ưu?
+1. What type of result does Geo Distance aggregation return?
+2. Which coordinates does Geo Bounds aggregation return?
+3. Which fields does Geo Centroid aggregation return?
+4. What field data type do these three aggregations require?
+5. What coordinate order do arrays and GeoJSON points use?
+6. Why do `lat`/`lon` objects help reduce confusion?
+7. What are the semantics of `from` and `to` in a Geo Distance range?
+8. When do overlapping ranges cause a document to appear in multiple buckets?
+9. What role does `unit` play?
+10. How do `arc` and `plane` differ?
+11. Is Geo Bounds an exact coverage polygon?
+12. Which scenario does `wrap_longitude` address?
+13. Must a centroid coincide with an indexed geo point?
+14. Is Geo Centroid's `count` always the number of documents?
+15. How do documents missing `location` affect the three aggregations?
+16. How does a Geo Distance query differ from a Geo Distance aggregation?
+17. When should `geo_shape` be used instead of `geo_point`?
+18. Why should documents be filtered before running geo aggregations?
+19. Which data cases should be included in an integration test suite?
+20. Why shouldn't centroid be used as an optimal warehouse placement algorithm?
 
-## 18. Ghi nhớ
+## 18. Key takeaways
 
-**Geo Distance** chia document thành các bucket theo khoảng cách từ một origin; cần khai báo field geo_point, unit, distance_type và ranges rõ ràng. **Geo Bounds** trả hộp tọa độ bao quanh các điểm bằng top_left và bottom_right; nó không mô tả polygon biên chính xác. **Geo Centroid** trả điểm tâm đại diện và count; tâm có thể không trùng với bất kỳ vị trí thực tế nào.
+**Geo Distance** groups documents into buckets by distance from an origin; explicitly declare the `geo_point` field, `unit`, `distance_type`, and `ranges`. **Geo Bounds** returns the coordinate box enclosing points using `top_left` and `bottom_right`; it does not describe an exact boundary polygon. **Geo Centroid** returns a representative center point and `count`; the center may not match any real location.
 
-Hãy xác thực mapping và thứ tự tọa độ trước khi phân tích. Dùng query filter để giới hạn document đầu vào, dùng các geo aggregation để tổng hợp kết quả, và kiểm thử range boundary, field thiếu, dữ liệu nhiều điểm cùng trường hợp antimeridian nếu có. Khi tích hợp vào Java/Spring Data Elasticsearch, ánh xạ response sang DTO rõ ràng và diễn giải đúng ý nghĩa của từng metric địa lý.
+Validate mapping and coordinate order before analyzing data. Use query filters to limit input documents, use geo aggregations to summarize results, and test range boundaries, missing fields, multi-point data, and antimeridian cases where applicable. When integrating into Java/Spring Data Elasticsearch, map responses to explicit DTOs and interpret each geographic metric accurately.

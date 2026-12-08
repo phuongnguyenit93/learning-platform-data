@@ -1,111 +1,111 @@
-# Quan hệ giữa vòng đời aspect và đối tượng được can thiệp
+# Relationship Between Aspect Lifecycle and Intercepted Target Objects
 
-## 1. Tư duy cốt lõi
+## 1. Core Mindset
 
-Trong **Aspect-Oriented Programming (AOP)**, aspect mô tả hoặc hiện thực một mối quan tâm xuyên suốt (cross-cutting concern): logging, metrics, tracing, chính sách thực thi, đo thời gian, kiểm soát tài nguyên hay xử lý lỗi ở những **join point** được pointcut chọn. **Đối tượng được can thiệp** (target object) là đối tượng mà hoạt động của nó được quan sát hoặc bao quanh theo cơ chế AOP đang dùng.
+In **Aspect-Oriented Programming (AOP)**, an aspect describes or implements a cross-cutting concern: logging, metrics, tracing, execution policies, timing, resource control, or error handling at **join points** selected by pointcuts. The **target object** is the object whose operations are observed or wrapped by the AOP mechanism in use.
 
-Một câu hỏi dễ bị bỏ qua là:
+An easily overlooked question is:
 
-> **Một aspect instance tồn tại bao lâu, nó được dùng chung cho những target nào, trạng thái của nó có tách biệt với từng lần gọi không, và ai chịu trách nhiệm giải phóng khi target hết vòng đời?**
+> **How long does an aspect instance live, across which targets is it shared, is its state isolated per call, and who is responsible for freeing it when the target's lifecycle ends?**
 
-Không có câu trả lời chung cho mọi công cụ AOP. Có hệ thống dùng một aspect instance cho nhiều target; có hệ thống hỗ trợ liên kết một aspect instance theo target/receiver; có hệ thống chỉ quản lý trạng thái trong một invocation; cũng có mô hình gắn trạng thái theo luồng điều khiển hoặc ngữ cảnh thực thi. Thậm chí một aspect khai báo một lần có thể được **dệt vào nhiều join point** mà không đòi hỏi tạo một object aspect Java độc lập cho mỗi lần kích hoạt.
+There is no single answer across all AOP tools. Some systems use one aspect instance across many targets; some support binding an aspect instance per target/receiver; some manage state only within an invocation; and some models attach state to a control flow or execution context. An aspect declared once can even be **woven into multiple join points** without requiring a separate Java aspect object per activation.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài học, bạn sẽ:
+After this lesson, you will:
 
-1. Phân biệt **aspect definition**, **aspect instance**, **target**, **proxy**, **advice invocation** và **state của mỗi lượt gọi**.
-2. Hiểu sự khác nhau giữa vòng đời **application/module**, **classloader**, **proxy**, **target**, **thread**, **control-flow scope** và **một invocation**.
-3. Phân tích những mô hình scope thường gặp: **shared/per-system**, **per-target**, **per-receiver**, **per-control-flow**, **per-call/per-invocation** mà không mặc định mọi engine hỗ trợ chúng.
-4. Biết vì sao **số aspect instances**, **số target objects**, **số proxy objects** và **số advice executions** không nhất thiết bằng nhau.
-5. Hiểu ảnh hưởng đến **state, thread safety, reentrancy, memory retention, cleanup, async context, exceptions và kiểm thử**.
-6. So sánh vòng đời khi dùng **proxy/decorator** với **source/bytecode weaving**.
-7. Chạy một ví dụ **Java 17 tự chứa** mô phỏng shared aspect state, per-target aspect state và per-invocation state bằng JDK dynamic proxy.
-8. Thiết kế một chính sách ownership rõ ràng: instance nào được tạo lúc nào, ai giữ reference, state được dọn lúc nào và điều gì được bảo đảm khi target dừng hoạt động.
+1. Distinguish **aspect definition**, **aspect instance**, **target**, **proxy**, **advice invocation**, and **per-call state**.
+2. Understand differences among **application/module**, **classloader**, **proxy**, **target**, **thread**, **control-flow scope**, and **single invocation** lifecycles.
+3. Analyze common scope models: **shared/per-system**, **per-target**, **per-receiver**, **per-control-flow**, and **per-call/per-invocation** without assuming every engine supports all of them.
+4. Know why **aspect instance count**, **target object count**, **proxy object count**, and **advice execution count** do not have to be equal.
+5. Understand implications for **state, thread safety, reentrancy, memory retention, cleanup, async context, exceptions, and testing**.
+6. Compare lifecycles when using **proxies/decorators** versus **source/bytecode weaving**.
+7. Run a **self-contained Java 17** example simulating shared aspect state, per-target aspect state, and per-invocation state via JDK dynamic proxies.
+8. Design an explicit ownership policy: which instance is created when, who holds references, when state is cleaned up, and what is guaranteed when targets stop running.
 
-**Phạm vi:** Đây là kiến thức AOP cơ bản và nâng cao **nói chung**, không suy diễn một cơ chế instantiation/lifecycle cụ thể thành chuẩn bắt buộc mọi công cụ tuân thủ.
+**Scope:** This is foundational and advanced AOP knowledge **in general**, without extrapolating a specific instantiation/lifecycle mechanism into a mandatory rule across all tools.
 
-## 2. Sáu thực thể cần phân biệt
+## 2. Six Entities to Distinguish
 
-| Thực thể | Bản chất | Có nhất thiết sống cùng target? |
+| Entity | Nature | Must it live alongside the target? |
 | --- | --- | --- |
-| **Aspect definition** | Khai báo loại hành vi và pointcut/advice, có thể là class, cấu hình hoặc mô tả dùng lúc build. | Không. |
-| **Aspect instance** | Một hiện thân runtime giữ logic/state của aspect nếu mô hình cần instance. | Không. Có thể sống lâu hơn/ngắn hơn/nhiều target dùng chung. |
-| **Target object** | Đối tượng thực hiện công việc chính. | Là đối tượng có vòng đời riêng của ứng dụng. |
-| **Proxy/wrapper** | Đối tượng trung gian nhận lời gọi, có thể giữ target và interceptors. | Có thể có cùng hoặc khác vòng đời với target. |
-| **Advice execution** | Một lần chạy hành vi advice khi có join-point occurrence phù hợp. | Có thể xảy ra nhiều lần trong đời một target. |
-| **Per-invocation context** | State tạm như start time, trace ID, argument snapshot dùng cho một lượt xử lý. | Thường chỉ sống đến khi lần xử lý kết thúc; async có thể kéo dài đến task completion. |
+| **Aspect definition** | Declaration of behavior type and pointcuts/advice; may be a class, config, or build-time spec. | No. |
+| **Aspect instance** | A runtime embodiment holding aspect logic/state if the model needs an instance. | No. May outlive, be shorter-lived than, or be shared by many targets. |
+| **Target object** | The object performing the primary business work. | An object with its own application lifecycle. |
+| **Proxy/wrapper** | Intermediary receiving calls; may hold target and interceptors. | May have the same or a different lifecycle from the target. |
+| **Advice execution** | One execution of advice behavior on a matching join-point occurrence. | Can happen many times during a target's life. |
+| **Per-invocation context** | Temporary state such as start time, trace ID, argument snapshot for one run. | Usually lives only until the run ends; async can extend to task completion. |
 
-Ví dụ: ứng dụng có **2 target**, **2 proxy**, **1 aspect instance dùng chung** và **1.000 advice executions** trong một phút. Đây không hề mâu thuẫn. Con số 1.000 là **số lần advice được thực thi**, không phải số lần tạo aspect.
+Example: an application has **2 targets**, **2 proxies**, **1 shared aspect instance**, and **1,000 advice executions** in one minute. There is no contradiction here. The number 1,000 is **advice execution count**, not aspect creation count.
 
-### 2.1. Khai báo aspect không đồng nghĩa đã có runtime instance
+### 2.1. Declaring an aspect does not mean a runtime instance already exists
 
-Một hệ thống có thể phân tích pointcut ở compile time và chèn logic vào bytecode; một hệ thống khác tạo interceptors ở runtime; một hệ thống khác lại sinh wrapper classes. Do vậy các mốc “aspect được khai báo”, “aspect được đăng ký”, “instance được tạo”, “target được weave” và “advice được chạy” có thể khác nhau.
+One system may analyze pointcuts at compile time and inject logic into bytecode; another creates interceptors at runtime; another generates wrapper classes. Consequently, the moments “aspect declared,” “aspect registered,” “instance created,” “target woven,” and “advice executed” can all differ.
 
-Không mặc định **đăng ký aspect một lần** nghĩa là đã tạo **một instance cho từng target**. Cũng không mặc định mọi lúc chạy advice cần cấp phát một instance aspect mới.
+Do not assume **registering an aspect once** means **creating one instance per target**. Nor assume every advice run allocates a fresh aspect instance.
 
-### 2.2. Aspect không phải target
+### 2.2. An aspect is not the target
 
-Aspect thường cung cấp **chính sách xuyên suốt**, không phải bản sao của đối tượng nghiệp vụ. Nếu target bị hủy/không còn reachable, một aspect dùng chung vẫn có thể tiếp tục phục vụ những target khác. Ngược lại, một aspect được gắn riêng với target có thể không còn lý do tồn tại khi target và mapping liên kết của nó được giải phóng.
+An aspect usually provides **cross-cutting policy**, not a copy of a business object. If a target is destroyed or becomes unreachable, a shared aspect can keep serving other targets. Conversely, an aspect bound specifically to a target may lose its reason to exist once the target and its binding are released.
 
-### 2.3. Interception scope không phải instance scope
+### 2.3. Interception scope is not instance scope
 
-Một pointcut rất rộng có thể chọn hàng trăm method, nhưng engine vẫn dùng **một aspect instance** để phục vụ tất cả. Một pointcut hẹp có thể chọn chỉ một method, nhưng method đó được gọi đồng thời bởi nhiều target và có thể cần nhiều state instances. Phân biệt:
-- **Điểm nào được chọn?** Pointcut/join-point scope.
-- **Aspect state thuộc về ai?** Instantiation/association scope.
-- **Sự kiện nào thật sự xảy ra?** Runtime occurrence.
-- **State được lưu trong bao lâu?** Lifetime/ownership.
+A very broad pointcut may select hundreds of methods, yet the engine uses **one aspect instance** to serve them all. A narrow pointcut may select only one method, yet that method is invoked concurrently by many targets and may need multiple state instances. Distinguish:
+- **Which points are selected?** Pointcut/join-point scope.
+- **Who owns aspect state?** Instantiation/association scope.
+- **Which events actually happen?** Runtime occurrence.
+- **How long is state kept?** Lifetime/ownership.
 
-## 3. Những vòng đời liên quan
+## 3. Related Lifecycles
 
-### 3.1. Vòng đời của application hoặc module
+### 3.1. Application or module lifecycle
 
-Một aspect instance được tạo lúc application/module khởi tạo có thể phục vụ đến khi module shutdown. Nó thường phù hợp cho hành vi **stateless** hoặc state được đồng bộ hóa/giới hạn hợp lý như counters, configuration snapshot hay thread-safe metrics aggregator.
+An aspect instance created at application/module startup can serve until module shutdown. It usually fits **stateless** behavior or properly synchronized/bounded state like counters, config snapshots, or thread-safe metrics aggregators.
 
-Nếu aspect giữ reference đến object request/target ngắn hạn trong một field sống suốt ứng dụng, nó có thể vô tình **kéo dài vòng đời** object ấy. Vòng đời dài có lợi cho việc tái sử dụng logic, nhưng yêu cầu kỷ luật state.
+If an aspect retains references to short-lived request/target objects in an application-long field, it can accidentally **extend their lifetime**. Long lifetimes help reuse logic, yet demand strict state discipline.
 
-### 3.2. Vòng đời của classloader
+### 3.2. Classloader lifecycle
 
-Một engine có thể dùng cache metadata, aspect instances hoặc registry theo classloader. Với plugin/hot reload, classloader cũ có thể cần được thu hồi; một registry toàn cục giữ `Class`, `Method`, aspect instance hoặc proxy của module cũ có thể góp phần ngăn điều đó xảy ra.
+An engine may cache metadata, aspect instances, or registries per classloader. With plugins/hot reloading, old classloaders may need to be reclaimed; a global registry holding `Class`, `Method`, aspect instances, or proxies from an old module can contribute to preventing that.
 
-Vì thế “singleton” cần làm rõ singleton **trong phạm vi nào**: một process, một module, một classloader, một registry hay một cấu hình runtime. Không được suy rằng singleton có nghĩa duy nhất trên mọi classloader/process.
+Thus “singleton” must clarify singleton **within what scope**: a process, module, classloader, registry, or runtime configuration. Do not infer singleton means unique across all classloaders/processes.
 
-### 3.3. Vòng đời của target
+### 3.3. Target lifecycle
 
-Một target có thể được tạo theo request, theo một session, theo một worker hoặc sống lâu như một service. Nếu mô hình AOP gắn aspect **theo target**, số aspect instances có thể tăng khi số target tăng. Tuy nhiên, việc khởi tạo lúc nào và hủy lúc nào còn phụ thuộc cách association và ownership được hiện thực.
+A target can be created per request, per session, per worker, or live long as a service. If the AOP model binds aspects **per target**, aspect instance counts can grow as target counts grow. Still, when they are initialized and destroyed depends on how association and ownership are implemented.
 
-### 3.4. Vòng đời của proxy
+### 3.4. Proxy lifecycle
 
-Một proxy có thể chứa tham chiếu mạnh tới target và một danh sách interceptors. Nếu proxy sống lâu nhưng target về mặt nghiệp vụ đã hết hạn, target vẫn có thể **reachable** qua proxy. Đổi lại, khi proxy chỉ là wrapper dùng trong cùng service lifetime, đó có thể là ownership hoàn toàn hợp lệ.
+A proxy can hold strong references to a target and an interceptor list. If the proxy lives long while the target is logically expired, the target may remain **reachable** via the proxy. Conversely, when a proxy is merely a wrapper sharing the same service lifetime, that can be completely valid ownership.
 
-“Proxy đã được tạo” không đồng nghĩa target body bị biến đổi, và “proxy không còn được dùng” không đảm bảo target được GC ngay nếu còn nơi khác giữ reference.
+“Proxy was created” does not mean the target body was modified, and “proxy is no longer used” does not guarantee the target is GC'd immediately if references exist elsewhere.
 
-### 3.5. Vòng đời của thread/control flow
+### 3.5. Thread/control-flow lifecycle
 
-Một aspect hoặc context có thể được tổ chức theo thread hay luồng điều khiển. Đây là hai khái niệm **khác nhau**: một thread pool thread có thể xử lý nhiều requests, và một logical async task có thể chuyển qua nhiều thread. State theo thread không tự trở thành state theo logical request.
+An aspect or context may be organized per thread or per control flow. These are two **different** concepts: a thread-pool thread can handle many requests, and a logical async task can migrate across many threads. Thread-local state does not automatically become per-logical-request state.
 
-### 3.6. Vòng đời của một lần gọi
+### 3.6. Single invocation lifecycle
 
-Một `around advice` có thể tạo biến local `startNanos` cho từng invocation; khi `proceed()` trả hoặc ném lỗi, state tạm thường không còn cần. Dùng local state tránh trộn thời gian bắt đầu giữa các lời gọi đồng thời và không cần thêm aspect instance cho mỗi lượt.
+An `around advice` can create a local `startNanos` variable per invocation; when `proceed()` returns or throws, the temporary state is usually no longer needed. Using local state prevents mixing start times between concurrent calls without needing extra aspect instances per call.
 
-Nếu method trả một future còn pending, **invocation lifetime** có thể kết thúc trước **task lifetime**. State quan sát completion có thể phải sống lâu hơn lời gọi, nhưng chỉ nên giữ một snapshot tối thiểu và có chính sách cleanup rõ.
+If a method returns a pending future, **invocation lifetime** can end before **task lifetime**. State observing completion may need to outlive the call, yet should retain only a minimal snapshot with a clear cleanup policy.
 
-## 4. Các mô hình liên kết aspect với target
+## 4. Models for Associating Aspects with Targets
 
-Đây là những **mô hình khái niệm** thường gặp trong nghiên cứu/triển khai AOP; tên cú pháp và điều kiện tạo instance khác nhau giữa các engine.
+These are common **conceptual models** in AOP research/implementations; syntax names and instantiation conditions vary across engines.
 
-| Mô hình | Quan hệ với target | Đặc điểm state | Câu hỏi quan trọng |
+| Model | Relationship to target | State characteristics | Key questions |
 | --- | --- | --- | --- |
-| **Shared / per-system** | Một aspect instance dùng chung cho nhiều target/điểm. | Field instance chia sẻ. | Thread safety, phân nhóm target, rò reference? |
-| **Per-target** | Mỗi target đủ điều kiện có state/aspect riêng. | Field theo target. | Association nào xác định target; cleanup khi target hết hạn? |
-| **Per-receiver / per-this** | Liên kết với receiver ở một loại join point. | Có thể khác per-target nếu `this` và `target` khác nhau. | Join-point kind nào cung cấp receiver? |
-| **Per-control-flow** | Một instance/context theo một luồng điều khiển nhất định. | State theo phiên thực thi được chọn. | Recursion, nested flow và async propagation ra sao? |
-| **Per-invocation** | State hoặc instance cho mỗi lần advice chạy. | Không chia sẻ giữa lượt gọi nếu thiết kế đúng. | Cấp phát/cost và lifetime của task? |
-| **Per-thread** | Một giá trị/aspect gắn với thread. | Tái sử dụng trong cùng thread. | Thread pool, `ThreadLocal` cleanup, thread migration? |
+| **Shared / per-system** | One aspect instance shared across many targets/points. | Shared instance fields. | Thread safety, target grouping, reference leaks? |
+| **Per-target** | Each qualifying target has its own state/aspect. | Fields per target. | What association defines the target; cleanup on target expiry? |
+| **Per-receiver / per-this** | Bound to the receiver at a join point kind. | May differ from per-target if `this` and `target` differ. | Which join-point kind supplies the receiver? |
+| **Per-control-flow** | One instance/context per specified control flow. | State per selected execution run. | How do recursion, nested flow, and async propagation work? |
+| **Per-invocation** | State or instance per advice execution. | Not shared across calls if designed right. | Allocation/cost and task lifetime? |
+| **Per-thread** | A value/aspect attached to a thread. | Reused on the same thread. | Thread pools, `ThreadLocal` cleanup, thread migration? |
 
-Một số động cơ AOP có primitive instantiation như per-object hoặc per-control-flow; nhiều động cơ khác **không có loại scope ấy** và người dùng phải tự hiện thực bằng wrapper, mapping hoặc context. Không viết một biểu thức scope như thể nó chắc chắn có ở mọi công cụ.
+Some AOP engines provide instantiation primitives like per-object or per-control-flow; many others **lack such scopes**, requiring developers to implement them manually using wrappers, mappings, or contexts. Never write a scope expression as if it were guaranteed in every tool.
 
-### 4.1. Shared aspect state: một instance, nhiều target
+### 4.1. Shared aspect state: one instance, many targets
 
 ~~~text
             +-----------------+
@@ -115,13 +115,13 @@ Target B -->|                 |
             +-----------------+
 ~~~
 
-Một aspect state có thể giữ cấu hình bất biến và bộ đếm tổng cho mọi target. Nếu aspect chứa field `lastRequest` mutable, request A có thể ghi đè state của B, đồng thời giữ reference đến request cũ lâu hơn mức cần thiết.
+A shared aspect can hold immutable config and a total counter across all targets. If the aspect contains a mutable `lastRequest` field, request A can overwrite B's state while keeping references to old requests alive longer than needed.
 
-**Hợp lý khi:** concern giống nhau cho mọi target, state không cần tách theo target, hoặc state chia sẻ được thiết kế an toàn/giới hạn.
+**Appropriate when:** the concern is uniform across targets, state does not need per-target separation, or shared state is designed safely/bounded.
 
-**Cẩn thận:** instance state chia sẻ giữa threads; nhiều advice executions có thể chạy đồng thời. Một counter thường `int count++` không bảo đảm atomic trong concurrent execution.
+**Caution:** instance state is shared across threads; multiple advice executions can run concurrently. A plain `int count++` counter is not guaranteed atomic under concurrent execution.
 
-### 4.2. Per-target state: liên kết một instance theo một target
+### 4.2. Per-target state: binding one instance to one target
 
 ~~~text
 Target A --> Aspect state A
@@ -129,30 +129,30 @@ Target B --> Aspect state B
 Target C --> Aspect state C
 ~~~
 
-Ví dụ: muốn đếm số invocation của **từng target**, hoặc cần gắn một context có lifetime cùng target. Cách tạo state có thể lazy khi lần đầu có join point, eager khi wrapper được tạo, hoặc do engine điều phối.
+Example: counting invocations of **each target**, or attaching a context sharing the target's lifetime. State creation may be lazy on the first join point, eager upon wrapper creation, or orchestrated by the engine.
 
-**Không được suy:** “target được tạo là aspect instance chắc chắn được tạo ngay”. Một số hệ thống chỉ cấp phát khi pointcut lần đầu cần hoặc khi một association được thiết lập.
+**Never assume:** “creating the target definitely creates the aspect instance immediately.” Some systems allocate only when the pointcut first needs it or when an association is established.
 
-Một mapping per-target không tự bảo đảm state được giải phóng. Nếu global `Map<Target,Aspect>` dùng strong keys và không remove, map có thể giữ target vô hạn. Nếu dùng weak keys, value cũng có thể giữ key gián tiếp; cần xem retained paths.
+A per-target mapping does not automatically guarantee state release. If a global `Map<Target,Aspect>` uses strong keys without removal, the map can retain targets indefinitely. If using weak keys, values might still retain keys indirectly; inspect retained paths.
 
-### 4.3. Per-this khác per-target trong những ngữ cảnh có nhiều receiver
+### 4.3. Per-this differs from per-target in multi-receiver contexts
 
-Ở một số join-point models, `this` là đối tượng hiện hành tại vị trí gọi, còn `target` là đối tượng nhận hành vi được gọi. Với **method call join point**, hai vai trò có thể khác nhau; với **method execution**, ngữ nghĩa lại tùy runtime và công cụ.
+In some join-point models, `this` is the current object at the call site, while `target` is the object receiving the invoked behavior. For **method call join points**, the two roles can differ; for **method execution**, semantics depend on the runtime and tool.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ~~~text
 Caller C ----calls----> Target T.method()
    |
-   +-- this = C ở call-site model được hỗ trợ
+   +-- this = C in supported call-site models
                      target = T
 ~~~
 
-Một state gắn theo caller (per-this) **không đồng nghĩa** state gắn theo callee (per-target). Khi thiết kế per-object aspect, hãy nêu loại join point, nghĩa receiver và quy tắc identity.
+State bound to the caller (per-this) **is not the same as** state bound to the callee (per-target). When designing per-object aspects, state the join point kind, receiver meaning, and identity rules.
 
-### 4.4. Per-control-flow: lifetime theo phiên thực thi, không theo object cố định
+### 4.4. Per-control-flow: lifetime by execution run, not fixed object
 
-Một aspect state có thể bắt đầu khi một control flow cụ thể được chọn rồi dùng cho các join point bên trong luồng ấy. Nếu cùng một target được gọi bởi hai control flows khác nhau, hai state khác nhau có thể cùng tồn tại.
+Aspect state can start when a particular control flow is selected and serve join points inside that flow. If the same target is invoked by two different control flows, two different states can coexist.
 
 ~~~text
 Flow 1: operation A -> helper -> target X
@@ -162,11 +162,11 @@ Flow 2: operation B -> helper -> target X
          [context flow-2]
 ~~~
 
-Cần làm rõ khi control flow **bắt đầu và kết thúc**, cơ chế nested/recursive flows và cách engine quản lý context. Đặc biệt trong ứng dụng async, một logical operation chuyển thread có thể không còn phù hợp với quan niệm call stack đơn giản; không tự cho rằng control-flow aspect đi xuyên `CompletableFuture`/executor.
+Clarify when control flow **begins and ends**, nested/recursive flow handling, and how the engine manages context. Especially in async apps, a logical operation hopping threads may no longer fit simple call-stack notions; do not assume control-flow aspects cross `CompletableFuture`/executors.
 
-### 4.5. Per-invocation: tách state mỗi lần mà không nhất thiết tạo aspect mới
+### 4.5. Per-invocation: isolating per-call state without always creating new aspects
 
-Nếu chỉ cần đo thời gian:
+If you only need timing:
 
 ~~~text
 around:
@@ -177,19 +177,19 @@ around:
         observeDuration(monotonicClock() - started)
 ~~~
 
-Chỉ cần biến `started` local là đã có **state riêng cho mỗi invocation**. Không cần tạo một class `TimingAspect` mới cho mỗi lần gọi chỉ để tránh concurrent data races.
+Just a local `started` variable provides **dedicated state per invocation**. You do not need to instantiate a new `TimingAspect` per call just to avoid concurrent data races.
 
-Ngược lại, nếu một engine hỗ trợ instance-per-invocation thực, việc tạo instance có thể có chi phí và lifecycle khác. **Per-invocation data** và **per-invocation aspect instance** là hai thiết kế có thể trùng nhau hoặc không.
+Conversely, if an engine supports true instance-per-invocation, instantiation has different costs and lifecycles. **Per-invocation data** and **per-invocation aspect instances** are two designs that may or may not overlap.
 
-### 4.6. Per-thread có phải per-request không?
+### 4.6. Is per-thread the same as per-request?
 
-Không. Với thread pool, thread T1 có thể xử lý request A rồi request B. Nếu một `ThreadLocal<Context>` của advice không được `remove()` hoặc restore đúng scope, request B có thể nhìn thấy context A. Một async request cũng có thể sử dụng T1 và T2; một giá trị gắn riêng T1 không tự chuyển đến T2.
+No. With thread pools, thread T1 can process request A and then request B. If an advice's `ThreadLocal<Context>` is not properly `remove()`d or restored per scope, request B can see A's context. An async request can also use T1 and T2; a value attached only to T1 does not automatically move to T2.
 
-Do vậy per-thread phù hợp khi **thật sự cần thread-affine state**, không phải cách mặc định để mô hình hóa mọi logical request.
+Thus per-thread fits when **thread-affine state is truly needed**, not as the default way to model every logical request.
 
-## 5. Một target có thể có nhiều aspect, một aspect có thể có nhiều target
+## 5. One Target Can Have Many Aspects; One Aspect Can Serve Many Targets
 
-Cấu hình AOP hiếm khi là quan hệ 1:1 đơn giản.
+AOP configurations are rarely simple 1:1 relationships.
 
 ~~~text
                          +-- Tracing aspect (shared)
@@ -203,35 +203,35 @@ Target B --> Proxy B ----|
                          +-- State B (per-target)
 ~~~
 
-Một lần gọi trên Proxy A có thể kích hoạt cả tracing và metrics; một lần gọi trên Proxy B cũng vậy. Nếu một aspect được chia sẻ, hai target có thể cùng cập nhật số liệu tổng. Nếu một aspect có state per-target, giá trị của A và B tách biệt.
+A call on Proxy A can trigger both tracing and metrics; a call on Proxy B does too. If an aspect is shared, both targets update aggregate totals. If an aspect has per-target state, A's and B's values stay isolated.
 
-Nhưng **aspect count không quyết định advice count**: nếu A gọi cùng method 50 lần, advice có thể chạy 50 lần; nếu B chưa được gọi thì state B có thể chưa thay đổi. Nếu target A bị gọi trực tiếp bỏ qua proxy, handler có thể không ghi nhận lượt đó, dù body target vẫn chạy.
+Yet **aspect count does not determine advice count**: if A calls the same method 50 times, advice may run 50 times; if B is never called, state B may never change. If target A is called directly bypassing the proxy, the handler may miss that call even though the target body runs.
 
-### 5.1. Thời điểm tạo proxy có thể khác thời điểm tạo target
+### 5.1. Proxy creation timing can differ from target creation timing
 
-Một wrapper có thể được tạo khi ứng dụng cấu hình dependencies, còn target đã tồn tại từ trước. Một target khác có thể được tạo theo request rồi được bọc ngay. Một proxy có thể được dùng để đại diện cho nhiều target theo routing logic, tùy cơ chế. Không nhất thiết số lượng proxy = số lượng target.
+A wrapper may be built when the app wires dependencies while the target already existed. Another target may be created per request and wrapped immediately. A proxy might represent multiple targets via routing logic, depending on the mechanism. Proxy count does not have to equal target count.
 
-### 5.2. Aspect được dệt trước runtime có cần instance giống proxy không?
+### 5.2. Does a pre-runtime woven aspect need proxy-like instances?
 
-Không nhất thiết. Source/bytecode weaving có thể chèn lời gọi tới logic dùng chung, state static, hoặc một mô hình instantiation do engine quy định. Điểm được biến đổi không bắt buộc lưu reference riêng tới một object aspect cụ thể. Vì vậy khi hỏi “vòng đời aspect”, phải biết engine quản lý **cấu hình/logic** hay **aspect object chứa field**.
+Not necessarily. Source/bytecode weaving can insert calls to shared logic, static state, or an engine-defined instantiation model. Transformed points do not have to store separate references to a specific aspect object. So when asking about “aspect lifecycle,” know whether the engine manages **configuration/logic** or **state-bearing aspect objects**.
 
-## 6. Ownership: ai giữ tham chiếu tới ai?
+## 6. Ownership: Who Holds References to Whom?
 
-Vòng đời trong runtime có GC không chỉ phụ thuộc thời điểm constructor chạy. Nó phụ thuộc **reachability** và ownership graph.
+Runtime lifecycle with GC does not depend solely on when constructors run. It depends on **reachability** and the ownership graph.
 
-Một proxy có thể giữ:
+A proxy may hold:
 - Target.
 - Handler.
-- Các aspect/interceptor instances.
-- Method metadata, annotation cache hoặc configuration.
+- Aspect/interceptor instances.
+- Method metadata, annotation caches, or configuration.
 
-Một aspect có thể giữ:
-- Registry target → state.
-- Listener/subscription.
-- Context trong `ThreadLocal`.
-- Callback cho future chưa hoàn tất.
-- Metrics buffer/cache.
-- Last arguments/result/Throwable vô tình sống lâu.
+An aspect may hold:
+- Target → state registry.
+- Listeners/subscriptions.
+- Context in `ThreadLocal`.
+- Callbacks for incomplete futures.
+- Metrics buffers/caches.
+- Unintentionally long-lived last arguments/results/Throwables.
 
 ~~~text
 Long-lived registry
@@ -241,25 +241,25 @@ Long-lived registry
               -> Large object graph
 ~~~
 
-Ngay cả khi business logic đã kết thúc sử dụng Target A, một strong reference trong registry vẫn có thể làm A reachable. **GC không xóa một object còn được giữ mạnh chỉ vì domain coi nó đã hết hiệu lực.**
+Even after business logic finishes using Target A, a strong reference in the registry can keep A reachable. **GC does not delete a strongly referenced object merely because the domain considers it expired.**
 
-### 6.1. “Đồng vòng đời” không tự xảy ra
+### 6.1. “Matching lifecycles” does not happen automatically
 
-Gắn state với target về mặt logic không bảo đảm state sẽ được GC đồng thời với target. Nếu global map giữ strong key là target, target có thể tiếp tục sống nhờ map. Nếu aspect state giữ reference ngược về target, việc chỉ chuyển map thành weak-key map vẫn cần kiểm tra đường giữ reference qua value.
+Logically binding state to a target does not ensure the state is GC'd together with the target. If a global map holds strong target keys, targets can stay alive via the map. If aspect state holds a back-reference to the target, simply switching to a weak-key map still requires checking retention paths through values.
 
-Vòng đời đồng bộ cần được đảm bảo bởi **cách sở hữu reference**, chính sách remove/close hoặc một cấu trúc association có semantics phù hợp — không phải bởi tên “per-target”.
+Synchronized lifecycles must be enforced by **reference ownership**, remove/close policies, or association structures with proper semantics — not merely by the label “per-target.”
 
-### 6.2. Hủy logic khác thu gom vật lý
+### 6.2. Logical destruction differs from physical collection
 
-Một object có thể được **close/dispose/unregister** tại thời điểm xác định rồi chỉ được GC ở thời điểm bất định. Với tài nguyên như file descriptor, socket hoặc listener, nên có cleanup tường minh theo hợp đồng, không đợi GC. Nếu aspect quản lý một resource dùng chung, **không được đóng nó khi một target ngắn hạn kết thúc** nếu các target khác còn cần.
+An object can be **closed/disposed/unregistered** at a deterministic time and GC'd only at an indeterminate time later. For resources like file descriptors, sockets, or listeners, use explicit contract-based cleanup instead of waiting for GC. If an aspect manages a shared resource, **do not close it when one short-lived target ends** while other targets still need it.
 
-### 6.3. Không giữ whole target nếu chỉ cần một định danh
+### 6.3. Do not retain the whole target if you only need an identifier
 
-Một aspect per-target có thể chỉ cần ghi metric theo **tên loại operation hoặc ID đã giới hạn**, thay vì cất target object vào long-lived map. Nếu cần phân biệt identity mỗi target, cân nhắc id được cấp rõ, weak association hoặc cleanup lifecycle hợp lệ; tránh dùng `System.identityHashCode` làm ID tuyệt đối duy nhất hay ổn định xuyên tiến trình.
+A per-target aspect might only need to record metrics by **operation type name or bounded ID**, instead of storing target objects in a long-lived map. If per-target identity distinction is needed, consider explicitly assigned IDs, weak associations, or valid lifecycle cleanup; avoid using `System.identityHashCode` as an absolute unique or cross-process stable ID.
 
-## 7. Concurrency khi aspect instance được chia sẻ
+## 7. Concurrency When an Aspect Instance Is Shared
 
-Một aspect singleton/shared có thể nhận nhiều invocations đồng thời. Ví dụ sai:
+A singleton/shared aspect can receive many concurrent invocations. Buggy example:
 
 ~~~java
 class UnsafeTimingAspect {
@@ -275,24 +275,24 @@ class UnsafeTimingAspect {
 }
 ~~~
 
-Đây là **mã minh họa không độc lập**. Nếu thread A ghi `startedNanos`, rồi thread B ghi đè, A đo thời gian sai. Không nhất thiết cần per-target aspect để sửa: **local variable** trong around invocation sẽ tách riêng lần gọi; nếu cần bộ đếm chung thì dùng primitive concurrency thích hợp.
+This is a **non-standalone snippet**. If thread A writes `startedNanos`, then thread B overwrites it, A measures duration wrongly. You do not necessarily need a per-target aspect to fix this: a **local variable** in around advice isolates each call; if shared counters are needed, use appropriate concurrency primitives.
 
-### 7.1. Khi nào cần synchronization?
+### 7.1. When is synchronization needed?
 
-- **Config bất biến:** có thể chia sẻ an toàn sau khi publish đúng.
-- **Counters chung:** dùng `LongAdder`, atomic variables hoặc đồng bộ hóa phù hợp.
-- **State có nhiều field liên quan:** cần bảo đảm invariant, không chỉ mỗi field atomic.
-- **Cache:** cân nhắc thread-safe data structure, eviction và cardinality.
-- **Per-target state:** vẫn có thể bị nhiều threads truy cập cùng một target; per-target không mặc nhiên thread-safe.
-- **Per-invocation local state:** thường cách đơn giản nhất để tránh trộn dữ liệu giữa những lượt gọi.
+- **Immutable config:** safe to share once properly published.
+- **Shared counters:** use `LongAdder`, atomic variables, or proper synchronization.
+- **Multi-field correlated state:** must preserve invariants, not just make each field atomic.
+- **Caches:** consider thread-safe data structures, eviction, and cardinality.
+- **Per-target state:** can still be accessed by multiple threads calling the same target; per-target is not automatically thread-safe.
+- **Per-invocation local state:** usually the simplest way to avoid data mixing across calls.
 
-### 7.2. Có per-target vẫn có race
+### 7.2. Per-target can still have races
 
-Nếu 100 threads cùng gọi một target singleton, state riêng của target ấy vẫn dùng chung cho 100 calls. Một counter `int count++` trong per-target aspect có thể mất update. Phạm vi per-target giải quyết **phân nhóm state theo object**, không tự giải quyết **đồng bộ các operations đồng thời**.
+If 100 threads invoke one singleton target concurrently, that target's dedicated state is still shared across 100 calls. An `int count++` counter in a per-target aspect can lose updates. Per-target scoping solves **grouping state by object**, not **synchronizing concurrent operations**.
 
-### 7.3. Reentrancy và recursion
+### 7.3. Reentrancy and recursion
 
-Aspect của một target có thể tự kích hoạt một method cùng pointcut khi advice gọi logger, metrics hoặc helper:
+A target's aspect may itself trigger a method matching the same pointcut when advice calls a logger, metrics sink, or helper:
 
 ~~~text
 target invocation
@@ -303,21 +303,21 @@ target invocation
                   -> ...
 ~~~
 
-Nếu state được dùng chung hoặc per-target, recursion vẫn có thể xảy ra. Cần tách instrumentation khỏi pointcut liên quan, định nghĩa nested scope và tránh giữ lock khi gọi `proceed()` nếu có nguy cơ deadlock.
+Whether state is shared or per-target, recursion can still occur. Separate instrumentation from affected pointcuts, define nested scopes, and avoid holding locks across `proceed()` if deadlock is possible.
 
-## 8. Java 17 runnable: shared, per-target và per-invocation state
+## 8. Runnable Java 17: Shared, Per-Target, and Per-Invocation State
 
-Chương trình **`AspectTargetLifetimeDemo.java`** dùng JDK dynamic proxy để mô phỏng ba scope **được thiết kế tường minh**. Đây **không phải** AOP engine hỗ trợ mọi loại per-object/per-control-flow; nó chỉ giúp nhìn thấy **ai sở hữu state** và **state nào dùng lại qua những target/lần gọi khác nhau**.
+The program **`AspectTargetLifetimeDemo.java`** uses JDK dynamic proxies to simulate three **explicitly designed** scopes. This is **not** an AOP engine supporting every per-object/per-control-flow policy; it simply makes visible **who owns state** and **which state is reused across different targets/calls**.
 
-Thiết kế:
+Design:
 
-- Có hai target `RealJob("A")` và `RealJob("B")`.
-- Cả hai proxy cùng nhận một `AspectState("shared")`.
-- Mỗi target proxy có một state riêng: `AspectState("target-A")` hoặc `AspectState("target-B")`.
-- Mỗi lần handler được gọi tạo một `AspectState("call")`.
-- Các lớp advice bao nhau theo thứ tự **shared → per-target → per-call → target**.
-- Một lời gọi trực tiếp vào target A minh họa bypass proxy.
-- Một lời gọi ném exception minh họa cleanup/propagation của ba tầng.
+- Two targets `RealJob("A")` and `RealJob("B")`.
+- Both proxies receive the same `AspectState("shared")`.
+- Each target proxy gets its own state: `AspectState("target-A")` or `AspectState("target-B")`.
+- Each handler invocation creates one `AspectState("call")`.
+- Advice layers wrap in order **shared → per-target → per-call → target**.
+- A direct call to target A illustrates proxy bypass.
+- A throwing call illustrates cleanup/propagation across all three layers.
 
 ~~~java
 import java.lang.reflect.InvocationTargetException;
@@ -426,14 +426,14 @@ public class AspectTargetLifetimeDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ~~~bash
 javac AspectTargetLifetimeDemo.java
 java AspectTargetLifetimeDemo
 ~~~
 
-Stdout kỳ vọng:
+Expected stdout:
 
 ~~~text
 ADVICE shared #1 run
@@ -465,25 +465,25 @@ CALLER A:DIRECT
 COUNTS shared=3 A=2 B=1
 ~~~
 
-### 8.1. Vì sao `shared.seen` tăng từ 1 tới 3?
+### 8.1. Why does `shared.seen` increase from 1 to 3?
 
-Hai proxy dùng chung **cùng một tham chiếu `shared`**. Ba invocation qua proxy (`A:first`, `B:second`, `A:FAIL`) đều vào `shared.around`, nên counter lần lượt là 1, 2, 3. Không phải chương trình tạo ba aspect shared instances; đây là **ba lần gọi trên một instance**.
+Both proxies share **the exact same `shared` reference**. Three invocations through proxies (`A:first`, `B:second`, `A:FAIL`) all enter `shared.around`, so the counter reaches 1, 2, 3. The program did not create three shared aspect instances; these are **three calls on one instance**.
 
-### 8.2. Vì sao per-target A và B đếm tách biệt?
+### 8.2. Why do per-target A and B count separately?
 
-`stateA` được đưa vào `proxyA`, `stateB` được đưa vào `proxyB`. Chỉ hai lời gọi qua proxy A nên `stateA.seen=2`; chỉ một lời gọi qua proxy B nên `stateB.seen=1`. Hai target có identity khác nhau, và bài mô phỏng một state owner riêng cho mỗi proxy-target association.
+`stateA` is passed into `proxyA`, and `stateB` into `proxyB`. Only two calls go through proxy A so `stateA.seen=2`; only one call goes through proxy B so `stateB.seen=1`. The two targets have distinct identities, and the demo simulates a dedicated state owner per proxy-target association.
 
-**Lưu ý:** Code này không có registry tự động tìm aspect theo target. Việc gắn per-target được lập trình tường minh ngay lúc gọi `proxied`; một AOP engine thật có thể dùng chiến lược association khác.
+**Note:** This code has no automatic registry looking up aspects by target. Per-target binding is programmed explicitly when calling `proxied`; a real AOP engine may use a different association strategy.
 
-### 8.3. Vì sao per-call luôn in `#1`?
+### 8.3. Why does per-call always print `#1`?
 
-Mỗi lần handler nhận một invocation, nó tạo **một `new AspectState("call")` mới**. Mỗi instance chỉ được dùng cho lượt gọi đó nên `seen` bắt đầu 0 và trở thành 1. Đây là **mô phỏng instance-per-invocation**, không phải đề xuất cần tạo aspect mới cho mọi call trong production.
+Each time the handler receives an invocation, it creates **a new `new AspectState("call")`**. Each instance serves only that single call, so `seen` starts at 0 and becomes 1. This **simulates instance-per-invocation**, not a recommendation to create new aspects for every call in production.
 
-Nếu chỉ đo duration, một biến local `startedNanos` thường đủ và tiết kiệm cấp phát hơn.
+If only measuring duration, a local `startedNanos` variable is usually sufficient and avoids allocations.
 
-### 8.4. Vì sao một lỗi tạo ba dòng THROW?
+### 8.4. Why does one error produce three THROW lines?
 
-Các advice được lồng như:
+The advice layers are nested as:
 
 ~~~text
 shared.around(
@@ -495,119 +495,119 @@ shared.around(
 )
 ~~~
 
-Target ném `IllegalStateException`. Tầng `call` bắt để quan sát rồi ném lại; tầng `target-A` bắt cùng lỗi rồi ném lại; tầng `shared` cũng làm thế. Do đó có **ba log THROW cho một exception crossing ba boundaries**.
+Target throws `IllegalStateException`. The `call` layer catches to observe then rethrows; `target-A` catches the same error then rethrows; `shared` does the same. Thus there are **three THROW logs for one exception crossing three boundaries**.
 
-Đây không tự tương đương ba failure nghiệp vụ độc lập. Khi đo metric, phải xác định muốn đếm **attempt**, **advice boundary** hay **logical operation**, tránh trùng chỉ vì nhiều aspect cùng quan sát một lỗi.
+This is not equivalent to three independent business failures. When measuring metrics, decide whether to count **attempts**, **advice boundaries**, or **logical operations**, avoiding double-counting simply because multiple aspects observe one failure.
 
-### 8.5. `targetA.run("DIRECT")` có làm shared count tăng không?
+### 8.5. Does `targetA.run("DIRECT")` increment the shared count?
 
-Không. Đây là lời gọi **bỏ qua proxy**, nên cả ba tầng handler/advice không chạy; target vẫn trả `A:DIRECT`. Vì thế cuối chương trình counters là `shared=3, A=2, B=1`, không tính direct call.
+No. This call **bypasses the proxy**, so none of the three handler/advice layers run; the target still returns `A:DIRECT`. Hence at the end counters are `shared=3, A=2, B=1`, excluding the direct call.
 
-Giới hạn này thuộc **JDK delegating proxy demo**. Không suy rằng bytecode weaving trực tiếp vào method execution cũng bỏ qua direct-target call.
+This limitation belongs to the **JDK delegating proxy demo**. Do not assume direct bytecode weaving at method execution also skips direct-target calls.
 
-### 8.6. Vì sao demo không dùng nhiều threads?
+### 8.6. Why doesn't the demo use multiple threads?
 
-`AspectState.seen` là `int` mutable không có synchronization. Trong **chương trình tuần tự** này, output là xác định và dùng để dạy về scope. Nếu dùng nhiều threads trên cùng `shared` hoặc một `perTarget`, `seen++` có thể race. Trong ứng dụng thực, cần bộ đếm phù hợp concurrency như `LongAdder` hoặc `AtomicInteger` và kiểm soát các bất biến phức tạp hơn.
+`AspectState.seen` is an unsynchronized mutable `int`. In this **sequential program**, output is deterministic and teaches scoping. With multiple threads hitting `shared` or one `perTarget`, `seen++` can race. In real applications, use concurrency-safe counters like `LongAdder` or `AtomicInteger` and protect complex invariants.
 
-### 8.7. Demo không thể chứng minh GC hoặc automatic disposal
+### 8.7. The demo cannot prove GC or automatic disposal
 
-Việc tạo `AspectState("call")` mỗi lần chỉ minh họa **association/usage scope**. Không có `finalize`, `System.gc()` hay kiểm tra “object đã được thu hồi”: GC không có thời gian chạy xác định. Ngoài ra, `shared`, `stateA`, `stateB`, proxy và target còn các reference trong `main`. Không thể dùng dòng COUNTS làm bằng chứng đối tượng đã bị dọn khỏi heap.
+Creating `AspectState("call")` each time only illustrates **association/usage scope**. There is no `finalize`, `System.gc()`, or check that “the object was reclaimed”: GC has non-deterministic timing. Moreover, `shared`, `stateA`, `stateB`, proxies, and targets still have references in `main`. You cannot use the `COUNTS` line as proof objects were cleared from the heap.
 
-## 9. Vòng đời khi dùng proxy so với weaving
+## 9. Lifecycle with Proxies vs. Weaving
 
 ### 9.1. Delegating proxy
 
-Một proxy handler thường giữ reference tới target và các interceptors. Cấu trúc có thể là:
+A proxy handler usually holds references to the target and interceptors. Structure may look like:
 
 ~~~text
 Application object graph
   -> Proxy
       -> Handler
           -> Target
-          -> Aspect A (shared hoặc per-proxy)
+          -> Aspect A (shared or per-proxy)
           -> Aspect B
 ~~~
 
-Nếu proxy vẫn reachable, target thường vẫn reachable qua handler. Nếu một shared aspect nằm trong global registry, nó có thể tồn tại kể cả khi một proxy cụ thể không còn sử dụng.
+While the proxy remains reachable, the target usually remains reachable via the handler. If a shared aspect resides in a global registry, it can persist even when a particular proxy stops being used.
 
-Lúc target được tạo, chưa chắc proxy đã có. Lúc proxy được dựng, chưa chắc aspect object được tạo tại cùng thời điểm (có thể đã có/shared). Khi proxy được GC, aspect shared không nhất thiết cũng được GC.
+When the target is created, the proxy might not exist yet. When the proxy is built, the aspect object might not be created at that same instant (it may already exist/be shared). When the proxy is GC'd, a shared aspect is not necessarily GC'd.
 
 ### 9.2. Class-based proxy
 
-Một số cơ chế tạo subclass/code-generated proxy. Association giữa interceptor, proxy instance và target body có thể khác delegating interface proxy. Đặc biệt self-invocation, `final` methods, `private` methods và receiver semantics phải được kiểm tra theo engine cụ thể.
+Some mechanisms generate subclass/code-generated proxies. Associations between interceptors, proxy instances, and target bodies can differ from delegating interface proxies. In particular, self-invocation, `final` methods, `private` methods, and receiver semantics must be checked per specific engine.
 
-Không viết định luật “mọi class proxy đều có một aspect instance trên mỗi object”. Thông tin đó thuộc mô hình tạo instance và cách engine lắp interceptor.
+Do not state a rule that “every class proxy has one aspect instance per object.” That belongs to the instantiation model and how the engine wires interceptors.
 
-### 9.3. Weaving ở source/bytecode/load time
+### 9.3. Source/bytecode/load-time weaving
 
-Một weaver có thể chèn logic advice vào target method hoặc call site. Khi đó target class có thể mang hook dù không có object proxy độc lập. Aspect instance có thể được tạo và quản lý ở một registry khác, có thể dùng chung hoặc theo scope.
+A weaver can inject advice logic into target methods or call sites. The target class then carries hooks without needing a separate proxy object. Aspect instances may be created and managed in another registry, either shared or scoped.
 
-Vì vậy **vòng đời của target class đã được weave** và **vòng đời của aspect instance** không bắt buộc liên kết qua quan hệ proxy → handler → target.
+Therefore, **the lifecycle of a woven target class** and **the lifecycle of an aspect instance** do not have to be coupled through a proxy → handler → target chain.
 
-### 9.4. Load-time instrumentation và classloader lifecycle
+### 9.4. Load-time instrumentation and classloader lifecycle
 
-Một class được transformer biến đổi lúc load không có nghĩa transformer instance sống cùng mọi target instance. Transformer có thể chỉ thực hiện một bước biến đổi và các target được tạo nhiều lần về sau. Ngoài ra, registry aspect/method metadata giữ reference tới classloader cũ có thể ảnh hưởng unload plugin.
+A class transformed at load time does not mean the transformer instance lives alongside every target instance. The transformer may perform a one-time transformation while targets are instantiated repeatedly later. Furthermore, an aspect/method metadata registry holding references to old classloaders can affect plugin unloading.
 
-## 10. Thời điểm bắt đầu và kết thúc association
+## 10. When Associations Begin and End
 
-Thay vì đoán, hãy đưa việc quản lý scope thành bốn câu hỏi độc lập:
+Instead of guessing, turn scope management into four independent questions:
 
-1. **Creation trigger:** tạo aspect state khi đăng ký aspect, tạo target, tạo proxy, lần đầu pointcut khớp, hay mỗi invocation?
-2. **Association key:** cùng state được dùng cho cái gì — process/module, target identity, receiver identity, thread, control flow, invocation ID?
-3. **Lifetime boundary:** khi nào association không còn có nghĩa — hết request, đóng target, unload module, task completed/cancelled, application shutdown?
-4. **Cleanup owner:** ai thực hiện remove/unregister/close và xử lý lỗi cleanup?
+1. **Creation trigger:** is aspect state created on aspect registration, target creation, proxy creation, first pointcut match, or every invocation?
+2. **Association key:** what shares the same state — process/module, target identity, receiver identity, thread, control flow, or invocation ID?
+3. **Lifetime boundary:** when does the association lose meaning — end of request, target close, module unload, task completed/cancelled, or application shutdown?
+4. **Cleanup owner:** who performs remove/unregister/close and handles cleanup errors?
 
-### 10.1. Eager và lazy creation
+### 10.1. Eager and lazy creation
 
-**Eager:** tạo state ngay khi target/proxy/registry được dựng. Dễ nhận thấy số object và có thể phát hiện lỗi sớm, nhưng tạo state cho những target không bao giờ có join point được chọn.
+**Eager:** create state as soon as the target/proxy/registry is built. Object counts are predictable and errors surface early, yet state is created for targets that never hit a selected join point.
 
-**Lazy:** tạo khi lần đầu một occurrence thỏa điều kiện. Tiết kiệm khởi tạo nhưng cần xử lý race ở first-use, đặc biệt khi nhiều thread cùng gọi target lần đầu. Hai thread có thể đều thử tạo state; engine hoặc registry phải xác định semantics atomic/publish.
+**Lazy:** create on the first matching occurrence. Saves upfront initialization, yet requires handling first-use races, especially when multiple threads hit a target simultaneously for the first time. Two threads might both try to create state; the engine or registry must define atomic/publication semantics.
 
-### 10.2. Cleanup không chỉ là xóa một map entry
+### 10.2. Cleanup is more than deleting a map entry
 
-Nếu aspect per-target đăng ký listener hoặc mở resource, khi association kết thúc cần tháo listener, cancel task, đóng resource hoặc flush trạng thái phù hợp. Không được chỉ xóa mapping mà bỏ quên những external registrations vẫn giữ reference tới aspect và target.
+If a per-target aspect registers listeners or opens resources, when the association ends it must detach listeners, cancel tasks, close resources, or flush state appropriately. Never merely delete a mapping while leaving external registrations holding references to the aspect and target.
 
-### 10.3. Target shutdown không luôn gọi aspect shutdown
+### 10.3. Target shutdown does not always call aspect shutdown
 
-Một target có thể bị thu hồi bởi GC mà không có callback user-level xác định. Không dựa vào `finalize` làm lifecycle hook đáng tin; Java finalization đã bị deprecated và không bảo đảm chạy đúng thời điểm. Với tài nguyên cần cleanup, hãy đặt **close/dispose** rõ ràng hoặc dùng owner cấp cao hơn.
+A target can be reclaimed by GC with no deterministic user-level callback. Do not rely on `finalize` as a trustworthy lifecycle hook; Java finalization is deprecated and has no timing guarantees. For resources requiring cleanup, use explicit **close/dispose** or a higher-level owner.
 
-### 10.4. Aspect shared shutdown không thể phụ thuộc target cuối một cách mơ hồ
+### 10.4. Shared aspect shutdown cannot vaguely depend on the last target
 
-Nếu aspect shared phục vụ nhiều targets, nó không nên đóng metrics exporter khi target A kết thúc trong lúc B còn dùng. Cần xác định shutdown ở cấp module/application, reference counting nếu thực sự cần, hoặc một owner độc lập quản lý resource shared.
+If a shared aspect serves many targets, it should not close a metrics exporter when target A ends while B still uses it. Define shutdown at the module/application level, use reference counting if truly needed, or have an independent owner manage shared resources.
 
-## 11. Một số chiến lược giữ per-target state
+## 11. Strategies for Holding Per-Target State
 
-### 11.1. Trạng thái nằm trong wrapper
+### 11.1. State stored inside the wrapper
 
-Một decorator/proxy object giữ state cho target mà nó bọc. Nếu chỉ một proxy cho mỗi target và object graph được quản lý, đây là cách đơn giản. Nhưng nếu tạo hai proxy riêng cho **cùng target**, bạn có thể có hai state độc lập dù cùng target. Khi cần state “per-target identity”, mapping ở wrapper có thể không đáp ứng đúng mong muốn.
+A decorator/proxy object holds state for the target it wraps. With strictly one proxy per target and a controlled object graph, this is simple. Yet if two separate proxies are created for **the same target**, you can end up with two independent states despite sharing a target. When “per-target identity” state is needed, wrapper-resident state may fail expectations.
 
-### 11.2. Registry map theo target identity
+### 11.2. Registry map keyed by target identity
 
-Một map có thể tra state theo object target:
+A map can look up state by target object:
 
 ~~~text
 TargetIdentity -> AspectState
 ~~~
 
-Cần xem:
-- Identity hay equality? Hai target khác nhau nhưng `equals()` bằng nhau có nên chia state?
-- Keys mạnh hay yếu?
-- Values có giữ lại target?
-- Khi nào xóa entry?
-- Registry có thread-safe và bounded không?
-- Có nhiều classloader/module cùng đăng ký không?
+Consider:
+- Identity or equality? Should two distinct targets where `equals()` is true share state?
+- Strong or weak keys?
+- Do values retain the target?
+- When are entries removed?
+- Is the registry thread-safe and bounded?
+- Do multiple classloaders/modules register into it?
 
-Dùng `WeakHashMap` theo equality không tự tương đương identity-based weak association; còn value mạnh tham chiếu về key có thể làm key không được thu hồi. Nếu cần identity semantics, phải chọn cấu trúc phù hợp và test.
+Using `WeakHashMap` with equality semantics is not automatically equivalent to identity-based weak association; strong value back-references to keys can also prevent keys from being collected. If identity semantics are required, choose a fitting structure and test it.
 
-### 11.3. State được tạo khi target constructor chạy
+### 11.3. State created when the target constructor runs
 
-Một số hệ thống có thể gắn state cùng lúc object được tạo hoặc lúc hook constructor được gọi. Nhưng không phải mọi proxy AOP chặn constructor; với JDK interface proxy, target constructor đã chạy trước khi proxy bọc target.
+Some systems can attach state as the object is constructed or when a constructor hook fires. Yet not all proxy AOP intercepts constructors; with JDK interface proxies, the target constructor has already finished before a proxy wraps the target.
 
-Do vậy không thể nói “per-target aspect được khởi tạo trong constructor target” như một quy tắc chung. Đây là quyết định engine/application.
+Hence you cannot state “a per-target aspect is initialized in the target constructor” as a general rule. That is an engine/application decision.
 
-### 11.4. Cần identity ổn định cho task lẫn target
+### 11.4. Stable identity needed for both task and target
 
-Nếu target là đối tượng sống dài phục vụ nhiều tasks, một aspect per-target không đủ để phân biệt task A/B đang chạy đồng thời. Có thể cần kết hợp **per-target shared config** với **per-invocation context**:
+If a target is a long-lived object serving many tasks, a per-target aspect alone cannot distinguish concurrent tasks A and B. Combine **per-target shared config** with **per-invocation context**:
 
 ~~~text
 Target-associated aspect:
@@ -620,11 +620,11 @@ Each invocation:
     error/outcome
 ~~~
 
-Đây thường là lựa chọn tốt hơn việc đưa `currentRequest` hoặc `lastStart` vào field dùng chung của per-target aspect.
+This is usually much better than putting `currentRequest` or `lastStart` into a shared field of a per-target aspect.
 
-## 12. Async: target lifetime, invocation lifetime và task lifetime
+## 12. Async: Target Lifetime, Invocation Lifetime, and Task Lifetime
 
-Một method có thể trả `CompletionStage<Result>` ngay rồi tác vụ hoàn tất sau:
+A method may return a `CompletionStage<Result>` immediately while work finishes later:
 
 ~~~text
 T0 target method invoked
@@ -635,60 +635,60 @@ T4 stage completes               <-- task boundary ends
 T5 callback records final outcome
 ~~~
 
-Mốc T0–T5 minh họa, không phải thứ tự bắt buộc: stage có thể hoàn tất trước T2 hoặc callback có thể chạy trên thread khác.
+T0–T5 are illustrative milestones, not a mandatory sequence: the stage might already be complete before T2 or the callback might run on another thread.
 
-### 12.1. Aspect per-target vẫn có thể phục vụ nhiều tasks đồng thời
+### 12.1. A per-target aspect can still serve many concurrent tasks
 
-Một service singleton có thể trả nhiều futures. Aspect instance per-target cũng là **một** instance, nhưng mỗi task cần trace ID/timer/outcome riêng. Nếu dùng field `currentFuture` hoặc `startTime`, tasks sẽ ghi đè state của nhau.
+A singleton service can return many futures. A per-target aspect instance is still **one** instance, yet each task needs its own trace ID/timer/outcome. Using a `currentFuture` or `startTime` field causes tasks to overwrite each other's state.
 
-### 12.2. Per-call state có thể cần sống sau method return
+### 12.2. Per-call state may need to outlive method return
 
-Nếu chỉ đo invocation latency, cleanup khi `proceed()` return stage có thể đúng. Nếu cần end-to-end latency, một snapshot tối thiểu (`startNanos`, `operationId`) phải được giữ tới completion.
+If measuring only invocation latency, cleaning up when `proceed()` returns the stage may be right. If measuring end-to-end latency, a minimal snapshot (`startNanos`, `operationId`) must survive until completion.
 
-Không capture toàn bộ join-point object, arguments, target hay request nếu callback chỉ cần một ID và timestamp. Nếu future không bao giờ complete, callback có thể giữ dữ liệu lâu; cần timeout/deadline, quota và monitoring.
+Do not capture entire join-point objects, arguments, targets, or requests if the callback only needs an ID and timestamp. If a future never completes, callbacks can retain data long-term; implement timeouts/deadlines, quotas, and monitoring.
 
-### 12.3. Thread-local không tự kéo dài theo task
+### 12.3. Thread-local does not automatically span the task
 
-Một `ThreadLocal` của around advice trên caller thread nên được dọn/restore trong scope tương ứng. Worker thread không tự nhận giá trị đó. Gọi `ThreadLocal.remove()` ở completion callback trên worker **không dọn giá trị của caller thread**.
+A `ThreadLocal` used by around advice on the caller thread must be cleared/restored within its corresponding scope. Worker threads do not automatically receive that value. Calling `ThreadLocal.remove()` in a completion callback on a worker **does not clear the caller thread's value**.
 
-Với task context, dùng propagation được abstraction hỗ trợ hoặc snapshot/restore trên mỗi thread đúng vòng đời; không để request context tồn tại trong thread pool chỉ vì chờ future.
+For task context, use supported propagation or snapshot/restore per thread matching each lifecycle; never leave request context lingering in a thread pool while awaiting futures.
 
-### 12.4. Cancellation khác object disposal
+### 12.4. Cancellation differs from object disposal
 
-Một future bị cancel có thể hoàn tất trạng thái cancelled nhưng underlying I/O hoặc task đã gửi đi chưa chắc dừng. Việc bỏ callback, đóng resource và release aspect state phải căn theo **hợp đồng cancellation và ownership thực tế**, không chỉ trạng thái một handle.
+A cancelled future may complete in a cancelled state while underlying I/O or submitted work has not necessarily stopped. Detaching callbacks, closing resources, and releasing aspect state must align with **actual cancellation and ownership contracts**, not just the status of a handle.
 
-## 13. Error path và trạng thái của aspect
+## 13. Error Paths and Aspect State
 
-### 13.1. Exception không tự hủy aspect shared
+### 13.1. Exceptions do not automatically destroy a shared aspect
 
-Nếu một invocation trên target A ném `IllegalStateException`, shared aspect vẫn có thể dùng tiếp cho target B. Advice có thể ghi failure rồi rethrow; điều này không có nghĩa aspect instance đã kết thúc vòng đời.
+If an invocation on target A throws `IllegalStateException`, the shared aspect can continue serving target B. Advice can record the failure and rethrow; this does not mean the aspect instance's lifecycle has ended.
 
-Trong ví dụ Java 17, sau `proxyA.run("FAIL")`, `shared.seen=3`; B vẫn là state riêng của một target khác. Mục đích của `catch` trong aspect là quan sát/làm chính sách, không nhất thiết là disposal.
+In the Java 17 example, after `proxyA.run("FAIL")`, `shared.seen=3`; B remains its own separate target state. `catch` in an aspect is for observation/policy enforcement, not necessarily disposal.
 
-### 13.2. Lỗi có thể để lại state sai nếu không cleanup
+### 13.2. Errors can leave stale state if cleanup is missing
 
-Nếu aspect ghi `ThreadLocal`, mở span hoặc lock trước `proceed()`, target ném lỗi rồi code chỉ cleanup ở nhánh return thì resource/context có thể rò. Dùng `finally` hoặc scope abstraction phù hợp để dọn trên cả return và throw.
+If advice sets a `ThreadLocal`, opens a span, or acquires a lock before `proceed()`, and the target throws while cleanup lives only on the return branch, resources/context can leak. Use `finally` or a proper scope abstraction to clean up on both returns and throws.
 
-### 13.3. Lỗi của chính advice có thể che lỗi target
+### 13.3. Advice's own errors can mask target errors
 
-Nếu target ném lỗi và logger/cleanup trong advice cũng ném lỗi, caller có thể thấy lỗi instrumentation thay vì lỗi gốc. Chính sách best-effort observability thường ưu tiên giữ exception target; audit bắt buộc có thể đòi hợp đồng khác. Dù chọn chính sách nào, phải nói rõ ai chịu trách nhiệm và test error path.
+If the target throws and the advice's logger/cleanup also throws, the caller may see the instrumentation error instead of the original error. Best-effort observability policies usually prioritize preserving target exceptions; mandatory auditing may demand a different contract. Whichever policy you choose, specify responsibility clearly and test error paths.
 
-### 13.4. Mutable state sau một failure
+### 13.4. Mutable state after a failure
 
-State của per-target aspect có thể sống qua hàng nghìn invocations, gồm cả failure. Nếu một lần gọi làm state rơi vào trạng thái “đang xử lý” mà không reset, các lần sau có thể bị ảnh hưởng.
+A per-target aspect's state can survive thousands of invocations, including failures. If one call leaves state stuck in an “in-progress” condition without resetting, subsequent calls can suffer.
 
-Thiết kế phải phân biệt:
-- **State lịch sử có chủ đích:** count, rolling metrics, bounded errors.
-- **State tạm của invocation:** start time, currently active request.
-- **State tài nguyên:** open/closed, reference count, listener registrations.
+Design must separate:
+- **Intentional historical state:** counts, rolling metrics, bounded error records.
+- **Temporary invocation state:** start time, currently active request.
+- **Resource state:** open/closed, reference count, listener registrations.
 
-Không gom tất cả vào một mutable field có tuổi thọ dài chỉ vì “aspect quản lý nó”.
+Do not lump everything into long-lived mutable fields merely because “the aspect manages it.”
 
-## 14. Những vấn đề memory retention và classloader
+## 14. Memory Retention and Classloader Issues
 
-### 14.1. Shared aspect giữ target ngoài ý định
+### 14.1. Shared aspect unintentionally retaining targets
 
-Một aspect lâu sống có field:
+A long-lived aspect with fields:
 
 ~~~java
 Object lastTarget;
@@ -696,11 +696,11 @@ Object lastArguments;
 Throwable lastError;
 ~~~
 
-Đây là minh họa về nguy cơ, không phải chương trình độc lập. Dù chỉ một reference, nó có thể giữ cả object graph lớn. Nếu có `List<Object[]>` lưu mọi args, retention có thể tăng theo số invocation.
+This illustrates a hazard, not a standalone program. Even a single reference can keep an entire large object graph alive. With a `List<Object[]>` storing all args, retention grows with invocation count.
 
-Nên snapshot dữ liệu tối thiểu như operation name, error type, bounded ID hoặc aggregate metric thay vì lưu target/request/Throwable khi không cần.
+Snapshot minimal data such as operation name, error type, bounded ID, or aggregate metrics rather than retaining targets/requests/Throwables unnecessarily.
 
-### 14.2. Per-target association dùng strong keys
+### 14.2. Per-target associations using strong keys
 
 ~~~text
 GlobalRegistry
@@ -709,244 +709,244 @@ GlobalRegistry
          -> State
 ~~~
 
-Nếu không có chính sách remove, mỗi target mới có thể ở lại. Dù code về mặt khái niệm “per-target”, vòng đời thực có thể trở thành **per-application-retained-forever**.
+Without a removal policy, every new target can remain forever. Although conceptually “per-target,” the actual lifetime becomes **per-application-retained-forever**.
 
-### 14.3. Proxy và aspect có thể tạo reference cycle
+### 14.3. Proxies and aspects can form reference cycles
 
-Ví dụ proxy giữ handler, handler giữ target, target giữ proxy tham chiếu ngược. Một cycle trong GC tracing **không tự là leak** nếu toàn bộ cycle không còn reachable từ GC roots. Vấn đề là một registry hoặc thread sống dài vẫn nắm một node của cycle khiến cả graph còn reachable.
+For example, proxy holds handler, handler holds target, target holds a back-reference to proxy. A cycle under tracing GC **is not a leak by itself** if the entire cycle is unreachable from GC roots. The problem is a long-lived registry or thread holding one node of the cycle, keeping the entire graph reachable.
 
-Không sửa vấn đề bằng cách cực đoan “không bao giờ có cycle”, mà bằng ownership/cleanup đúng.
+Do not fix this with an extreme “never have cycles” rule, but with proper ownership and cleanup.
 
-### 14.4. Plugin unload
+### 14.4. Plugin unloading
 
-Một aspect registry static ở host giữ metadata `Class` hoặc proxy từ plugin classloader cũ có thể làm classloader cũ không được thu hồi. Nếu hệ thống cho phép unload/reload, cần lifecycle hook để remove registration/cache và kiểm tra retained paths.
+A static host aspect registry holding `Class` metadata or proxies from an old plugin classloader can prevent the old classloader from being reclaimed. If the system allows unloading/reloading, provide lifecycle hooks to remove registrations/caches and inspect retained paths.
 
-### 14.5. Đừng đánh đồng `close` với GC
+### 14.5. Do not equate `close` with GC
 
-Một aspect/target được close theo hợp đồng có thể vẫn reachable và chưa GC. Điều cần test deterministic là **resource đã đóng**, listener đã unregister, registry entry đã remove và count pending tasks đã giảm. Đừng viết assertion bắt `System.gc()` phải dọn đúng trong một khoảng ngắn.
+An aspect/target closed per contract may still be reachable and not yet GC'd. Deterministic tests should check **resources are closed**, listeners unregistered, registry entries removed, and pending task counts dropped. Never write assertions forcing `System.gc()` to clean up within a short deadline.
 
-## 15. Chọn scope theo yêu cầu thay vì theo thói quen
+## 15. Choosing Scope by Requirements Instead of Habit
 
-| Nhu cầu | Scope nên cân nhắc | Vì sao | Điều phải kiểm tra |
+| Need | Scope to consider | Why | What to verify |
 | --- | --- | --- | --- |
-| Cấu hình bất biến dùng chung mọi service. | Shared/module scope. | Ít duplication, rõ ownership. | Safe publication, module lifetime. |
-| Đếm tổng số lần gọi của nhiều target. | Shared counter. | Định nghĩa metric tổng. | Concurrency, cardinality. |
-| Đếm riêng mỗi target identity. | Per-target association hoặc key ổn định. | Tách metric theo object. | Identity vs equality, cleanup. |
-| Đo duration của mỗi lời gọi. | Local per-invocation state. | Không trộn các invocations. | Error/finally và async boundary. |
-| Trace theo logical request qua nhiều methods. | Control-flow/task context. | Tương quan nhiều join points. | Recursion, executor, context propagation. |
-| Một resource sống suốt module. | Owner cấp module/shared. | Không đóng khi một target dừng. | Shutdown và reference ownership. |
-| Resource riêng target. | Per-target owner với close rõ. | Đồng nhất resource với target. | Dispose khi target không còn dùng. |
-| Dữ liệu dùng tới completion của future. | Task-scoped minimal snapshot. | Duration/outcome end-to-end. | Timeout, cancellation, pending retention. |
-| Policy tạm dùng trên thread. | Scoped ThreadLocal nếu thực sự cần. | Context nội bộ thread. | Remove/restore và thread pool. |
+| Immutable config shared across all services | Shared/module scope | Less duplication, clear ownership | Safe publication, module lifetime |
+| Count total calls across many targets | Shared counter | Defines aggregate metric | Concurrency, cardinality |
+| Count separately per target identity | Per-target association or stable key | Separates metrics by object | Identity vs. equality, cleanup |
+| Measure duration of each call | Local per-invocation state | Avoids mixing invocations | Errors/`finally` and async boundary |
+| Trace a logical request across methods | Control-flow/task context | Correlates multiple join points | Recursion, executors, context propagation |
+| A module-wide resource | Module/shared owner | Not closed when one target stops | Shutdown and reference ownership |
+| Target-specific resource | Per-target owner with explicit close | Aligns resource with target | Dispose when target is unused |
+| Data needed until future completion | Task-scoped minimal snapshot | End-to-end duration/outcome | Timeouts, cancellation, pending retention |
+| Temporary per-thread policy | Scoped `ThreadLocal` if truly needed | Thread-internal context | Remove/restore and thread pools |
 
-Không nên tạo per-target aspect chỉ vì method thuộc một class, cũng không nên dùng singleton chỉ vì dễ cấu hình. Chọn dựa trên **đơn vị ý nghĩa của state** và **các ràng buộc thực thi**.
+Do not create a per-target aspect simply because a method belongs to a class, nor use a singleton merely because it is easy to configure. Choose based on the **semantic unit of state** and **execution constraints**.
 
-### 15.1. Những câu hỏi chọn nhanh
+### 15.1. Quick selection questions
 
-- State của advice có phụ thuộc **target identity** không?
-- Hai target có cần nhìn cùng counter/cache không?
-- Hai concurrent invocations của cùng target có cần state độc lập không?
-- Có async task sống lâu hơn method call không?
-- Có plugin/module unload hoặc short-lived targets không?
-- Có những đường caller bypass proxy không?
-- Cleanup có liên quan tài nguyên external hay chỉ là giá trị GC-managed?
+- Does advice state depend on **target identity**?
+- Should two targets see the same counter/cache?
+- Do two concurrent invocations on the same target need independent state?
+- Are there async tasks outliving the method call?
+- Are there plugin/module unloads or short-lived targets?
+- Are there caller paths bypassing proxies?
+- Does cleanup involve external resources or only GC-managed values?
 
-Nếu câu trả lời là “state chỉ đo một lượt gọi”, ưu tiên state local. Nếu “mỗi target có một bộ dữ liệu riêng”, cân nhắc per-target nhưng vẫn cần cleanup. Nếu “cả ứng dụng cùng dùng một policy”, shared instance có thể đủ khi thread-safe.
+If the answer is “state only measures one call,” prefer local state. If “each target has its own dataset,” consider per-target while ensuring cleanup. If “the whole app shares one policy,” a shared instance may suffice when thread-safe.
 
-## 16. Bộ kiểm thử vòng đời cần có
+## 16. Essential Lifecycle Test Suite
 
-### 16.1. Positive tests về scope
+### 16.1. Positive scope tests
 
-1. Tạo target A và target B, cùng shared aspect; gọi A, B, A và assert shared counter tăng 3.
-2. Tạo per-target state riêng; assert A đếm 2, B đếm 1.
-3. Với per-call state, assert mỗi lượt có context mới và không mang dữ liệu lượt trước.
-4. Gọi target trực tiếp không qua proxy; assert handler state không đổi trong mô hình JDK proxy.
-5. Tạo hai proxy cho **cùng target** nếu có thể; xác nhận semantics per-proxy có khác per-target identity dự kiến hay không.
+1. Create target A and target B with a shared aspect; call A, B, A and assert the shared counter reaches 3.
+2. Create separate per-target states; assert A counts 2 and B counts 1.
+3. For per-call state, assert each run gets a fresh context carrying no data from prior runs.
+4. Call the target directly without the proxy; assert handler state is unchanged in the JDK proxy model.
+5. Create two proxies for **the same target** if applicable; verify whether per-proxy semantics differ from expected per-target identity.
 
 ### 16.2. Error/cleanup tests
 
-- Target throw: advice có ghi failure đúng và truyền exception phù hợp không?
-- Cleanup trong `finally` có chạy cả success/failure?
-- Advice logging tự lỗi có che lỗi target ngoài chủ đích không?
-- Sau failure, shared/per-target state có tiếp tục hợp lệ cho lần gọi sau?
-- Nếu nested/reentrant advice, context trước được restore đúng không?
+- Target throws: does advice record failure accurately and propagate the right exception?
+- Does cleanup in `finally` run on both success and failure?
+- If advice logging itself fails, does it accidentally mask the target error?
+- After failure, does shared/per-target state remain valid for subsequent calls?
+- With nested/reentrant advice, is the prior context restored accurately?
 
 ### 16.3. Concurrency tests
 
-- Nhiều threads gọi chung một shared aspect.
-- Nhiều threads gọi **cùng** target có per-target aspect.
-- Một target xử lý nhiều async tasks đồng thời.
-- Lazy per-target state được tạo khi nhiều threads cùng gọi lần đầu.
-- Registry không giữ entries tăng vô hạn và không race.
+- Multiple threads calling one shared aspect.
+- Multiple threads calling **the same** target with a per-target aspect.
+- One target processing multiple concurrent async tasks.
+- Lazy per-target state creation when multiple threads make the first call simultaneously.
+- Registry does not grow unboundedly or race.
 
-Dùng synchronization/latches để kiểm soát test, không dựa vào `Thread.sleep` như bằng chứng đủ về interleaving. Một test tuần tự pass không chứng minh `int++` an toàn concurrent.
+Use synchronization/latches to coordinate tests rather than relying on `Thread.sleep` as sufficient proof of interleaving. A passing sequential test does not prove `int++` is concurrency-safe.
 
 ### 16.4. Lifecycle/ownership tests
 
-- Đóng một target không đóng resource shared cần dùng cho target khác.
-- Registry xóa state khi target/module được dispose theo hợp đồng.
-- Unregister listener/subscription trên complete/error/cancel/shutdown.
-- Pending future có deadline/quota, không giữ toàn bộ request object graph.
-- Classloader của plugin không bị registry host giữ sau unload.
-- Không giả định có deterministic GC; kiểm tra owner/registration/counters và dùng profiler khi cần.
+- Closing one target does not close shared resources still needed by other targets.
+- Registry removes state when targets/modules are disposed per contract.
+- Unregister listeners/subscriptions on completion/error/cancellation/shutdown.
+- Pending futures have deadlines/quotas and do not retain entire request object graphs.
+- Plugin classloaders are not retained by host registries after unload.
+- Do not assume deterministic GC; verify owners/registrations/counters and use profilers when needed.
 
-### 16.5. Advice execution không phải aspect construction count
+### 16.5. Advice execution is not aspect construction count
 
-Instrument hai bộ đếm:
+Instrument two counters:
 - **Aspect instances created**.
 - **Advice invocations executed**.
 
-Với 1 shared instance và 100 calls, kết quả có thể là 1 instance, 100 invocations. Nếu muốn per-target, nên đo số association theo target và số lần advice trên mỗi association. Đếm log constructor thay cho log advice sẽ gây suy luận sai.
+With 1 shared instance and 100 calls, the result may be 1 instance and 100 invocations. For per-target, measure associations per target and advice counts per association. Counting constructor logs instead of advice logs leads to wrong conclusions.
 
-## 17. Quy trình chẩn đoán khi vòng đời sai mong đợi
+## 17. Troubleshooting Guide When Lifecycle Behaves Unexpectedly
 
-### Tình huống A — “State của A bị lẫn sang B”
+### Scenario A — “A's state leaks into B”
 
-Kiểm tra có dùng shared aspect instance nhưng lại lưu `currentTarget`, `lastResult` hoặc `startedNanos` trong field không. Nếu thật sự cần per-target association, xác định key đúng. Nếu chỉ cần per-call state, chuyển field thành local.
+Check whether a shared aspect instance stores `currentTarget`, `lastResult`, or `startedNanos` in fields. If per-target association is genuinely needed, fix the key. If only per-call state is needed, convert fields into locals.
 
-### Tình huống B — “State của target tăng mãi và không giải phóng”
+### Scenario B — “Target state grows forever and is never freed”
 
-Kiểm tra registry static, strong-key map, listeners, callbacks, proxy references và pending tasks. Tìm retained path từ GC roots. Không chỉ nhìn số object aspect để kết luận GC lỗi.
+Inspect static registries, strong-key maps, listeners, callbacks, proxy references, and pending tasks. Trace retained paths from GC roots. Do not just look at aspect object counts and blame GC.
 
-### Tình huống C — “Aspect được tạo hai lần cho một target”
+### Scenario C — “Aspect is created twice for one target”
 
-Có thể có hai proxy riêng cho cùng target, hai registries, hai classloaders, duplicated configuration hoặc một association rule không theo target identity. Cần vẽ object graph và đo identity, không giả định chỉ dựa tên class.
+There may be two separate proxies for the same target, two registries, two classloaders, duplicated configuration, or an association rule not keyed by target identity. Map out the object graph and verify identities instead of guessing from class names.
 
-### Tình huống D — “Target bị đóng nhưng aspect vẫn còn”
+### Scenario D — “Target closed yet aspect still exists”
 
-Nếu aspect shared phục vụ B/C, nó **nên còn**. Nếu state per-target A vẫn được giữ do mapping/listener, đó có thể là retention cần sửa. Trước khi báo leak, xác định scope được thiết kế và nghĩa của “còn”.
+If a shared aspect serves B/C, it **should remain**. If per-target state for A stays alive via mappings/listeners, that may be retention to fix. Before reporting a leak, confirm the designed scope and what “still exists” means.
 
-### Tình huống E — “Thread khác đọc nhầm context”
+### Scenario E — “Another thread reads the wrong context”
 
-Có thể đang dùng `ThreadLocal` với pool thread và không remove/restore, hoặc callback async không được context propagation. Per-target aspect không tự sửa context của từng task.
+You may be using `ThreadLocal` with a thread pool without removing/restoring, or async callbacks lack context propagation. A per-target aspect does not fix per-task context automatically.
 
-### Tình huống F — “Một target gọi trực tiếp nhưng metric không tăng”
+### Scenario F — “Direct target calls don't increment metrics”
 
-Nếu metric nằm trong proxy handler mà code bypass proxy, target body chạy nhưng advice không. Đây là **interception path mismatch**, không phải nhất thiết aspect instance đã hết vòng đời. Kiểm tra wiring và self-invocation.
+If metrics live in a proxy handler while code bypasses the proxy, the target body runs without advice. This is an **interception path mismatch**, not necessarily an expired aspect instance. Check wiring and self-invocation.
 
-### Tình huống G — “Nhiều log lỗi cho một exception”
+### Scenario G — “Multiple error logs for one exception”
 
-Nhiều advice nested có thể cùng catch/rethrow một error. Đây có thể là nhiều event quan sát cho một failure, không phải nhiều aspect objects mới được tạo. Thiết kế metric phân biệt failure theo boundary/attempt/logical operation.
+Multiple nested advice layers can each catch and rethrow one error. These may be multiple observation events for a single failure, not multiple newly created aspect objects. Design metrics distinguishing failures by boundary, attempt, or logical operation.
 
-## 18. Sai lầm thường gặp
+## 18. Common Mistakes
 
-**“Một aspect class luôn có đúng một object cho cả JVM.”** Không. Phụ thuộc mô hình instantiation và phạm vi classloader/module.
+**“An aspect class always has exactly one object per JVM.”** False. Depends on instantiation models and classloader/module scope.
 
-**“Aspect instance được tạo khi target constructor chạy.”** Không mặc định. Có thể eager, lazy, lúc tạo proxy hoặc do registry/weaver quản lý.
+**“Aspect instances are created when the target constructor runs.”** Not by default. Creation can be eager, lazy, at proxy creation, or managed by a registry/weaver.
 
-**“Một target luôn có một proxy.”** Không. Có thể không có, có nhiều wrappers hoặc chung một routing proxy tùy cấu trúc.
+**“One target always has one proxy.”** False. There may be zero proxies, multiple wrappers, or one shared routing proxy depending on structure.
 
-**“Per-target aspect là thread-safe.”** Không. Một target có thể bị nhiều threads gọi đồng thời.
+**“A per-target aspect is thread-safe.”** False. One target can be called concurrently by multiple threads.
 
-**“Per-thread state đồng nghĩa per-request state.”** Không với thread pool và async tasks.
+**“Per-thread state equals per-request state.”** False with thread pools and async tasks.
 
-**“Có 1.000 advice calls nghĩa là có 1.000 aspect instances.”** Không. Một instance có thể phục vụ nhiều calls.
+**“1,000 advice calls means 1,000 aspect instances.”** False. One instance can serve many calls.
 
-**“Nếu target bị GC thì aspect shared cũng bị GC.”** Không nếu aspect được owner cấp cao hơn giữ để phục vụ target khác.
+**“If a target is GC'd, a shared aspect is GC'd too.”** False if a higher-level owner keeps the aspect alive to serve other targets.
 
-**“Per-target association chắc chắn biến mất cùng target.”** Không nếu registry giữ mạnh cả hai.
+**“A per-target association definitely disappears with the target.”** False if a registry strongly retains both.
 
-**“Object cycle luôn là leak.”** Không nếu cycle không còn reachable từ GC roots; vấn đề là đường reference còn sống.
+**“Object cycles are always leaks.”** False if the cycle is unreachable from GC roots; live reference paths are the problem.
 
-**“Dùng WeakHashMap bảo đảm không giữ target.”** Không nếu value còn strong reference ngược key hoặc nơi khác giữ key.
+**“Using WeakHashMap guarantees targets aren't retained.”** False if values hold strong back-references to keys or other holders retain keys.
 
-**“Method trả future nghĩa là invocation state đã bao cả task.”** Không; cần tách method return và completion.
+**“Method returning a future means invocation state covers the entire task.”** False; separate method return from completion.
 
-**“Tạo per-call aspect mới là cách duy nhất để state không bị trộn.”** Không. Local variables hoặc scoped context thường là lựa chọn đơn giản hơn.
+**“Creating a new per-call aspect is the only way to keep state from mixing.”** False. Local variables or scoped contexts are usually simpler.
 
-**“Aspect dùng chung giữ `lastRequest` là vô hại.”** Không nếu request lớn, có dữ liệu riêng tư hoặc concurrency.
+**“A shared aspect holding `lastRequest` is harmless.”** False if requests are large, carry private data, or run concurrently.
 
-**“`finalize` là sự kiện shutdown đáng tin.”** Không. Cleanup quan trọng cần cơ chế tường minh.
+**“`finalize` is a reliable shutdown event.”** False. Critical cleanup requires explicit mechanisms.
 
-**“Dùng proxy có thể bảo đảm mọi call đều có advice.”** Không nếu caller giữ target gốc hoặc self-call không đi qua proxy.
+**“Using proxies guarantees every call gets advice.”** False if callers hold raw targets or self-calls skip the proxy.
 
-## 19. Bài tập vận dụng có đáp án
+## 19. Applied Exercises with Answers
 
-### Bài 1 — Hai target, một aspect
+### Exercise 1 — Two targets, one aspect
 
-Có A, B và một aspect shared có biến đếm. A được gọi 3 lần, B 2 lần, tất cả đi qua handler. Counter của shared có thể là bao nhiêu?
+Targets A and B share one aspect with a counter. A is called 3 times, B twice, all through handlers. What can the shared counter be?
 
-**Đáp án:** 5 nếu mỗi invocation khớp và advice đếm đúng một lần. Không cần 5 aspect instances.
+**Answer:** 5 if every invocation matches and advice counts once per match. You do not need 5 aspect instances.
 
-### Bài 2 — Hai proxy bọc cùng target
+### Exercise 2 — Two proxies wrapping the same target
 
-Tạo proxy P1, P2 cùng bọc target T nhưng mỗi proxy được cấp một `AspectState` mới. Đây có chắc là “per-target identity” không?
+Proxies P1 and P2 both wrap target T, yet each proxy receives a new `AspectState`. Is this definitely “per-target identity”?
 
-**Đáp án:** Không. Hai proxy sở hữu hai state dù cùng target. Đây là association theo proxy/wrapper trong thiết kế đó. Muốn per-target identity cần mapping/ownership bảo đảm cùng T dùng cùng state.
+**Answer:** No. Two proxies own two separate states despite sharing the same target. This is per-proxy/per-wrapper association in that design. Per-target identity requires mapping/ownership ensuring the same T uses the same state.
 
-### Bài 3 — Per-target nhưng concurrency
+### Exercise 3 — Per-target under concurrency
 
-Một target T được 50 threads gọi, aspect per-target có field `int seen` và `seen++`. Có bảo đảm seen tăng đúng 50 không?
+Target T is invoked by 50 threads; its per-target aspect has `int seen` and `seen++`. Is `seen` guaranteed to reach 50?
 
-**Đáp án:** Không; `seen++` không atomic. Scope per-target không tự cung cấp thread safety.
+**Answer:** No; `seen++` is not atomic. Per-target scope does not automatically provide thread safety.
 
-### Bài 4 — Shared duration
+### Exercise 4 — Shared duration
 
-Một shared aspect đặt `startTime` trong field rồi tính duration khi method return. Vì sao sai?
+A shared aspect stores `startTime` in a field and computes duration at method return. Why is this wrong?
 
-**Đáp án:** Hai concurrent invocations có thể ghi đè start time. Đặt timestamp trong local state của mỗi invocation hoặc scope tương ứng.
+**Answer:** Two concurrent invocations can overwrite the start time. Put timestamps in per-invocation local state or the appropriate scope.
 
-### Bài 5 — Target hết hạn nhưng map còn
+### Exercise 5 — Target expired while map remains
 
-Một global map chứa `target → aspectState`. Không xóa entry. Target có tự được GC vì request đã hết không?
+A global map stores `target → aspectState` and never deletes entries. Is the target guaranteed to be GC'd once the request finishes?
 
-**Đáp án:** Không thể giả định; strong-key map có thể giữ target reachable. Cần lifecycle/eviction phù hợp.
+**Answer:** Cannot be assumed; a strong-key map can keep the target reachable. Proper lifecycle/eviction is needed.
 
-### Bài 6 — ThreadLocal trong pool
+### Exercise 6 — ThreadLocal in a pool
 
-Một thread xử lý request A rồi request B; advice quên `remove()`. Rủi ro nào?
+One thread handles request A then request B; advice forgets `remove()`. What are the risks?
 
-**Đáp án:** B có thể nhìn thấy context A, rò dữ liệu/metric và giữ object của A lâu hơn cần thiết. Với nested scopes phải restore previous value đúng cách.
+**Answer:** B can see A's context, leaking data/metrics and retaining A's objects longer than needed. With nested scopes, restore previous values properly.
 
-### Bài 7 — Async completion
+### Exercise 7 — Async completion
 
-Method trả `CompletionStage` ngay, nhưng task hoàn tất sau 2 giây. State nào nên tồn tại tới completion?
+A method returns `CompletionStage` immediately, while work finishes 2 seconds later. What state should persist until completion?
 
-**Đáp án:** Nếu đo end-to-end, giữ snapshot nhỏ như ID/timestamp/outcome context đến terminal event; không mặc định giữ toàn bộ args, target hoặc ThreadLocal của caller.
+**Answer:** If measuring end-to-end, keep a small snapshot such as ID/timestamp/outcome context until the terminal event; do not retain full args, targets, or caller `ThreadLocal` by default.
 
-### Bài 8 — Một exception, ba log THROW
+### Exercise 8 — One exception, three THROW logs
 
-Tại sao ví dụ có `THROW call`, `THROW target-A` và `THROW shared` dù target chỉ ném một lỗi?
+Why did the example print `THROW call`, `THROW target-A`, and `THROW shared` even though the target threw only one error?
 
-**Đáp án:** Lỗi thoát qua ba advice nested. Các tầng quan sát cùng Throwable; không phải ba failure độc lập.
+**Answer:** The error exited through three nested advice layers. Each layer observed the same Throwable; these are not three independent failures.
 
-### Bài 9 — Direct target call
+### Exercise 9 — Direct target call
 
-Gọi target A trực tiếp sau khi tạo proxy A; vì sao `shared.seen` không tăng?
+Calling target A directly after creating proxy A; why didn't `shared.seen` increase?
 
-**Đáp án:** Đường gọi không qua JDK dynamic proxy handler, nên advice ở handler không nhận invocation.
+**Answer:** The call path bypassed the JDK dynamic proxy handler, so advice inside the handler never received the invocation.
 
-### Bài 10 — Plugin unload
+### Exercise 10 — Plugin unload
 
-Một registry ở host giữ `Method` thuộc plugin classloader đã unload về mặt logic. Hậu quả có thể là gì?
+A host registry retains `Method` objects from a logically unloaded plugin classloader. What can happen?
 
-**Đáp án:** Registry có thể giữ metadata/classloader cũ reachable, ảnh hưởng khả năng thu hồi bộ nhớ. Cần scope cache và cleanup khi plugin dừng.
+**Answer:** The registry can keep old metadata/classloaders reachable, hindering memory reclamation. Cache scoping and cleanup on plugin stop are required.
 
-## 20. Checklist thiết kế vòng đời aspect
+## 20. Aspect Lifecycle Design Checklist
 
-1. **Định nghĩa:** Aspect là cấu hình/logic được dệt hay runtime object có state?
-2. **Creation:** Instance được tạo lúc nào và trigger nào quyết định?
-3. **Association:** State gắn với application, module, target, receiver, thread, control flow hay invocation?
-4. **Identity:** Per-target xác định theo object identity hay equality?
-5. **Ownership:** Ai giữ reference đến aspect, target, proxy và registries?
-6. **Cleanup:** Ai thực hiện `close/remove/unregister` và ở mốc nào?
-7. **GC:** Có strong references làm target sống ngoài nhu cầu không?
-8. **Concurrency:** Aspect shared/per-target có nhận nhiều calls đồng thời không?
-9. **Per-call data:** Time/trace/error nằm ở local context hay bị đưa vào shared fields?
-10. **Reentrancy:** Có nested advice, recursion và restore context đúng không?
-11. **Async:** Invocation return và task completion có khác nhau không?
-12. **Thread:** Có dùng `ThreadLocal` với thread pool và executor không?
-13. **Exceptions:** Advice failure/target failure có cleanup và bảo toàn contract?
-14. **Proxy path:** Mọi caller cần advice có thật đi qua proxy không?
-15. **Weaving:** Nếu không dùng proxy, class/join point có thực sự được weave?
-16. **Observability:** Có tách instances count, associations count và advice executions count?
-17. **Perf:** Số instances/cache entries và allocations có phù hợp tải thực?
-18. **Lifecycle tests:** Có kiểm tra success, error, shutdown, unload, concurrent và async?
-19. **Security:** Có vô tình giữ request/target/Throwable chứa dữ liệu nhạy cảm?
-20. **Compatibility:** Scope và association có thay đổi khi thêm proxy, module, classloader hoặc engine version?
+1. **Definition:** Is the aspect woven configuration/logic or a stateful runtime object?
+2. **Creation:** When is an instance created and what trigger decides it?
+3. **Association:** Is state bound to application, module, target, receiver, thread, control flow, or invocation?
+4. **Identity:** Is per-target determined by object identity or equality?
+5. **Ownership:** Who holds references to aspects, targets, proxies, and registries?
+6. **Cleanup:** Who performs `close/remove/unregister` and at what milestone?
+7. **GC:** Are strong references keeping targets alive beyond their need?
+8. **Concurrency:** Do shared/per-target aspects receive concurrent calls?
+9. **Per-call data:** Are timing/trace/error values in local contexts or wrongly placed in shared fields?
+10. **Reentrancy:** Are nested advice, recursion, and context restoration handled accurately?
+11. **Async:** Do invocation return and task completion differ?
+12. **Threads:** Is `ThreadLocal` used with thread pools and executors?
+13. **Exceptions:** Do advice failures and target failures clean up and preserve contracts?
+14. **Proxy paths:** Do all callers needing advice actually go through proxies?
+15. **Weaving:** If not using proxies, are classes/join points actually woven?
+16. **Observability:** Are instance counts, association counts, and advice execution counts tracked separately?
+17. **Performance:** Are instance/cache entry counts and allocations appropriate for real load?
+18. **Lifecycle tests:** Are success, error, shutdown, unload, concurrency, and async cases tested?
+19. **Security:** Are requests/targets/Throwables containing sensitive data accidentally retained?
+20. **Compatibility:** Do scopes and associations change when adding proxies, modules, classloaders, or upgrading engine versions?
 
-## Kết luận
+## Conclusion
 
-**Vòng đời của aspect và vòng đời của đối tượng được can thiệp không mặc định trùng nhau.** Một aspect instance có thể dùng chung cho nhiều target; một target có thể được liên kết với state riêng; nhiều advice invocations có thể chạy trên cùng một instance; và per-invocation state có thể được quản lý bằng local variables mà không cần tạo instance mới.
+**The lifecycle of an aspect and the lifecycle of its intercepted object do not coincide by default.** One aspect instance can serve multiple targets; one target can be bound to dedicated state; multiple advice invocations can execute on the same instance; and per-invocation state can be managed with local variables without allocating new aspect instances.
 
-Thiết kế đúng bắt đầu từ câu hỏi **state thuộc về đơn vị nào** — ứng dụng, target, receiver, logical flow, thread hay invocation — rồi xác định **creation trigger, association key, owner, cleanup và concurrency contract**. Với proxy, còn phải chứng minh invocation đi qua handler; với weaving, phải xác nhận engine thực sự cài hook trên join point phù hợp. Với async, phải tách kết thúc method call khỏi kết thúc tác vụ. Một mô hình lifecycle rõ giúp tránh state bị trộn, memory retention, rò context và các giả định sai về việc “aspect được tạo/hủy cùng target”.
+Sound design starts by asking **which unit owns the state** — application, target, receiver, logical flow, thread, or invocation — then specifying **creation trigger, association key, owner, cleanup, and concurrency contract**. With proxies, you must also prove invocations pass through the handler; with weaving, verify the engine truly installs hooks at the right join points. With asynchrony, separate method call completion from task completion. A clear lifecycle model prevents mixed state, memory retention, context leaks, and false assumptions that “aspects are automatically created and destroyed with targets.”

@@ -1,32 +1,32 @@
-# Rolling deployment và tương thích dữ liệu session
+# Rolling Deployments and Session Data Compatibility
 
-Rolling deployment (triển khai cuốn chiếu) thay từng Apache Tomcat instance trong khi các instance còn lại vẫn phục vụ người dùng. Mục tiêu là phát hành WAR mới, cập nhật Java/Tomcat hoặc thay cấu hình mà không phải dừng toàn bộ dịch vụ. Nhưng với ứng dụng dùng `HttpSession`, việc thay node không chỉ là chuyển luồng HTTP: **session có thể chứa object do phiên bản WAR cũ tạo ra, trong khi phiên bản mới phải đọc hoặc ghi những object đó, rồi bản cũ có thể đọc lại khi xảy ra failover hoặc rollback**.
+A rolling deployment replaces one Apache Tomcat instance at a time while remaining instances continue serving users. The goal is shipping new WARs, upgrading Java/Tomcat, or updating configurations without taking down the entire service. Yet for apps using `HttpSession`, swapping nodes involves more than shifting HTTP traffic: **sessions may contain objects created by the old WAR version that the new version must read or update, and the old version may later need to read them back during failover or rollback**.
 
-Ví dụ, release R1 lưu giỏ hàng dưới dạng `com.example.session.Cart` với trường `List<String> skuIds`; R2 đổi trường này thành `List<CartLine> lines` và lưu lại cùng tên session attribute. Nếu hai phiên bản cùng truy cập một session store hoặc cùng cụm replication, request thứ nhất có thể được R1 xử lý, request thứ hai đến R2 và request thứ ba quay về R1. Tùy cơ chế lưu session, kết quả có thể là `InvalidClassException`, `ClassNotFoundException`, lỗi ép kiểu, giá trị mặc định ngoài ý muốn, dữ liệu bị ghi đè, logout hoặc giỏ hàng sai. Chỉ cấu hình sticky session chưa chắc loại bỏ được tình huống failover, canary, restart hoặc rollback.
+For instance, release R1 stores a cart as `com.example.session.Cart` with field `List<String> skuIds`; R2 replaces that field with `List<CartLine> lines` under the same session attribute key. If both releases share a session store or replication cluster, request 1 may hit R1, request 2 hit R2, and request 3 return to R1. Depending on session storage, outcomes include `InvalidClassException`, `ClassNotFoundException`, cast errors, unintended default values, overwritten data, forced logouts, or corrupted carts. Sticky sessions alone cannot prevent failover, canary, restart, or rollback collisions.
 
-Bài học thuộc chương **Cụm và tính sẵn sàng** của module học kiến trúc và vận hành **Apache Tomcat** như servlet container cho ứng dụng Java, bao gồm triển khai WAR, session, connector, giám sát và xử lý sự cố production. Trọng tâm là **tương thích dữ liệu session giữa hai bản ứng dụng trong giai đoạn mixed-version**, kết hợp chiến lược triển khai, lưu/replicate session, database schema, authentication, readiness/draining và các bài kiểm thử hồi quy. Ví dụ mặc định hướng tới Tomcat 11, Java 17+ và Jakarta Servlet 6.1; điểm khác biệt giữa các thế hệ Tomcat được ghi rõ ở phần riêng.
+This lesson belongs to the **Clustering and Availability** chapter of the **Apache Tomcat** architecture and operations module covering WAR deployment, sessions, connectors, monitoring, and production incident response. The focus is **session data compatibility across two application versions during the mixed-version window**, combining deployment strategies, session storage/replication, database schemas, authentication, readiness/draining, and regression testing. Examples target Tomcat 11, Java 17+, and Jakarta Servlet 6.1; differences across Tomcat generations are noted explicitly.
 
-**Nguyên tắc:** một deployment không thể được gọi là “zero-downtime” chỉ vì LB luôn trả HTTP 200. Phải kiểm tra người dùng có giữ được phiên, giỏ hàng, quyền truy cập và giao dịch hay không; hệ thống có chịu được failover, deploy ngược và tải N-1 mà không mất dữ liệu ngoài mức RPO chấp nhận được hay không.
+**Principle:** a deployment cannot be called "zero-downtime" merely because the LB always returns HTTP 200. Verify that users keep their sessions, carts, permissions, and transactions, and that the system survives failover, backward routing, and N-1 load without data loss beyond acceptable RPO.
 
-## 1. Rolling deployment khác khởi động lại toàn bộ cụm
+## 1. Rolling Deployment vs. Full-Cluster Restart
 
-Giả sử pool có ba Tomcat nodes chạy chung ứng dụng `/shop`:
+Suppose a three-node Tomcat pool serves `/shop`:
 
 ~~~text
-Trước deploy:       A[R1]   B[R1]   C[R1]
-Thay A:             A[R2]   B[R1]   C[R1]   <-- mixed-version
-Thay B:             A[R2]   B[R2]   C[R1]   <-- mixed-version
-Thay C:             A[R2]   B[R2]   C[R2]
+Before deploy:      A[R1]   B[R1]   C[R1]
+Replace A:          A[R2]   B[R1]   C[R1]   <-- mixed-version
+Replace B:          A[R2]   B[R2]   C[R1]   <-- mixed-version
+Replace C:          A[R2]   B[R2]   C[R2]
 ~~~
 
-Trong cửa sổ mixed-version, R1 và R2 có thể:
+During the mixed-version window, R1 and R2 can simultaneously:
 
-- Nhận request từ cùng người dùng khi affinity thay đổi hoặc backend gặp lỗi.
-- Đọc/ghi cùng khóa trong Redis/JDBC session store hoặc cùng session replicas.
-- Chạy song song các listeners, scheduled jobs và consumer event của hai phiên bản.
-- Cùng truy cập một database vừa được thay schema.
-- Tạo hoặc đọc cookie, authentication ticket, CSRF token và URL theo hai contract khác nhau.
-- Đồng thời nhận dữ liệu do các phiên bản client khác nhau gửi tới.
+- Receive requests from the same user whenever affinity shifts or a backend fails.
+- Read/write matching keys in a Redis/JDBC session store or session replicas.
+- Run listeners, scheduled jobs, and event consumers across both versions concurrently.
+- Query a database whose schema just evolved.
+- Issue or validate cookies, auth tickets, CSRF tokens, and URLs under two contracts.
+- Receive payloads sent by differing client versions.
 
 ~~~mermaid
 sequenceDiagram
@@ -38,105 +38,105 @@ sequenceDiagram
 
     U->>LB: GET /shop/cart (JSESSIONID=S)
     LB->>A: Route R1
-    A->>S: Ghi cart ở schema v1
+    A->>S: Write cart in v1 schema
     A-->>U: Response
     Note over A,B: Rolling deploy / backend drain
-    U->>LB: POST /shop/cart/item (cùng session)
+    U->>LB: POST /shop/cart/item (same session)
     LB->>B: Route R2
-    B->>S: Đọc schema v1, ghi schema v2 nếu được phép
+    B->>S: Read v1 schema, write v2 schema if permitted
     B-->>U: Response
-    Note over A,B: Có thể rollback / failover về R1
+    Note over A,B: Possible rollback / failover to R1
     U->>LB: GET /shop/cart
     LB->>A: Route R1
-    A->>S: R1 phải đọc được state do R2 đã ghi
+    A->>S: R1 must read state written by R2
 ~~~
 
-Sơ đồ là kịch bản kiểm thử, không phải luồng tự động trong mọi triển khai. Khi session chỉ nằm trong heap một node, R2 có thể **không đọc được session nào** thay vì đọc schema v1. Khi sử dụng sticky LB cookie, request có thể tiếp tục đến A cho tới lúc A bị drain; nhưng điều này không chứng minh bản mới tương thích nếu cần failover.
+This diagram illustrates a test scenario, not automatic behavior in every setup. When sessions live solely in one node's heap, R2 may **read no session at all** rather than v1 schema. With sticky LB cookies, requests stay on A until A drains—yet that never proves compatibility if failover occurs.
 
-### Những bảo đảm cần phân biệt
+### Guarantees to Distinguish
 
-| Yêu cầu | Điều phải xảy ra | Không được ngộ nhận |
+| Requirement | What Must Happen | Common Misconception |
 |---|---|---|
-| **Traffic availability** | Có backend healthy trả response | HTTP 200 không chứng minh state đúng |
-| **Session continuity** | User còn được nhận diện/session state giữ đúng theo SLA | Affinity không phải replication |
-| **Data compatibility** | R1/R2 hiểu dữ liệu qua lại trong mixed window | Cùng `serialVersionUID` không đủ |
-| **Business correctness** | Không tạo đơn trùng, bỏ giỏ hàng hay sai quyền | Có session không nghĩa là transaction an toàn |
-| **Rollback ability** | R1 đọc được dữ liệu do R2 đã tạo hoặc có kế hoạch chuyển đổi | Rollback binary không tự rollback data |
-| **Capacity during rollout** | N-1 nodes chịu tải peak với SLO | N node healthy trước rollout không bảo đảm N-1 |
+| **Traffic availability** | Healthy backends serve responses | HTTP 200 proves correct state |
+| **Session continuity** | Users remain recognized and state holds per SLA | Affinity equals replication |
+| **Data compatibility** | R1 and R2 understand each other's data during mixed window | Matching `serialVersionUID` is enough |
+| **Business correctness** | No duplicate orders, dropped carts, or broken authz | Having a session means transactions are safe |
+| **Rollback ability** | R1 reads data written by R2, or an explicit transition exists | Rolling back binaries automatically rolls back data |
+| **Capacity during rollout** | N-1 nodes handle peak load within SLO | N healthy pre-rollout nodes guarantee N-1 |
 
-## 2. Xác định hợp đồng và giới hạn mất dữ liệu của phiên
+## 2. Define Session Contracts and Data-Loss Limits
 
-Trước khi triển khai, nhóm phát triển và vận hành cần trả lời:
+Before deploying, dev and ops teams must answer:
 
-1. Ứng dụng có dùng server-side `HttpSession` hay phần lớn stateless?
-2. Session chứa những keys gì, kiểu Java nào, classloader nào sở hữu?
-3. Session đang lưu ở **heap local**, Tomcat cluster, session store bên ngoài, cookie/token hay kết hợp?
-4. Session có thể mất khi node restart không? Nếu có, UX chấp nhận re-login hay không?
-5. Session state có gắn với **giao dịch quan trọng** như đơn hàng hoặc payment không?
-6. Mixed-version dự kiến kéo dài vài phút, vài giờ hay lâu hơn TTL của session?
-7. Sau rollback, phiên bản cũ có đọc được dữ liệu R2 đã ghi không?
-8. Người dùng có WebSocket/SSE và in-flight POST kéo dài cần hoàn tất không?
-9. Auth/CSRF/cookie signing keys có được chia sẻ, thay đổi hay luân chuyển khi deploy?
-10. SLO/RTO/RPO nào áp dụng cho session, giỏ hàng và nghiệp vụ?
+1. Does the app use server-side `HttpSession`, or is it largely stateless?
+2. Which keys, Java types, and owning classloaders live inside sessions?
+3. Are sessions kept in **local heap**, Tomcat clusters, external stores, cookies/tokens, or a hybrid?
+4. Can sessions be lost on node restarts? If so, does UX accept re-login?
+5. Is session state tied to **critical transactions** like orders or payments?
+6. Will the mixed-version window last minutes, hours, or longer than the session TTL?
+7. After a rollback, can the old release read data written by R2?
+8. Do users hold long-lived WebSockets/SSE or in-flight POSTs needing completion?
+9. Do auth/CSRF/cookie signing keys share, change, or rotate during deploys?
+10. Which SLO/RTO/RPO apply to sessions, carts, and business workflows?
 
-### Phân loại state theo mức quan trọng
+### Classifying State by Criticality
 
-| State | Mức chịu mất mát gợi ý | Thiết kế thích hợp |
+| State | Suggested Loss Tolerance | Appropriate Design |
 |---|---|---|
-| Filter/sort UI, theme preference | Có thể tạo lại | Cookie hợp lệ, snapshot hoặc session TTL ngắn |
-| Trạng thái đăng nhập | Mất phiên có thể gây khó chịu hoặc rủi ro | Session store/auth contract có khả năng migrate và kiểm tra quyền |
-| Giỏ hàng tạm | Tùy sản phẩm; thường cần khôi phục | Durable cart store, session chỉ giữ cart ID |
-| Progress của form nhiều bước | Có thể rất khó tái nhập | Draft store/versioned DTO, checkpoint |
-| Lệnh thanh toán/đặt hàng | Không chấp nhận mất/nhân đôi | Database transaction + idempotency key; không chỉ HttpSession |
-| Session CSRF/security data | Không được tự bỏ qua validation | Giữ hợp đồng bảo mật khi thay phiên bản |
-| WebSocket connection | Bị ngắt khi node chết | Reconnect + re-auth + resume/replay khi cần |
+| UI filters/sorts, theme preferences | Reconstructible | Valid cookies, snapshots, or short session TTL |
+| Login state | Loss causes friction or security risk | Migrated session store/auth contract with permission checks |
+| Temporary shopping cart | Product-dependent; often needs recovery | Durable cart store; session holds only `cartId` |
+| Multi-step form progress | Painful to re-enter | Draft store / versioned DTOs, checkpoints |
+| Payment/order submission | Zero tolerance for loss or duplication | DB transaction + idempotency key; never `HttpSession` alone |
+| Session CSRF/security data | Validation must never be bypassed | Preserve security contracts across versions |
+| WebSocket connections | Break when node dies | Reconnect + re-auth + resume/replay as needed |
 
-Với state **không thể mất**, đưa nó vào authoritative database/broker có transaction/idempotency phù hợp; session nên giữ **khóa định danh nhỏ** thay vì toàn bộ source of truth. Session replication chỉ là một cơ chế availability cho state của phiên, **không biến session thành transactional durable store**.
+For state that **cannot be lost**, place it in an authoritative database/broker with proper transactions/idempotency; keep **tiny identifier keys** in sessions rather than the entire source of truth. Session replication aids session-state availability—it **never turns sessions into a durable transactional store**.
 
-## 3. Ba thời gian cần đo riêng
+## 3. Three Distinct Timelines to Measure
 
-Rolling deployment tác động các mốc thời gian khác nhau:
+Rolling deployments affect three different durations:
 
-- **Startup/readiness:** JVM, Context, WAR, JNDI và dependencies đã sẵn sàng nhận traffic chưa?
-- **Drain/in-flight completion:** bao lâu để node ngừng nhận request mới, xử lý request còn mở và đóng connection theo policy?
-- **Session lifetime/compatibility:** trong bao lâu một session do R1 tạo còn có thể đến R2, hoặc R2 ghi state rồi R1 đọc lại?
+- **Startup/readiness:** are JVM, Context, WAR, JNDI, and dependencies ready for traffic?
+- **Drain/in-flight completion:** how long until the node stops new requests, finishes open requests, and closes connections per policy?
+- **Session lifetime/compatibility:** for how long can an R1-created session hit R2, or R2-written state be read by R1?
 
 ~~~text
-09:00  Bắt đầu rollout R2
-09:01  A[R1] bắt đầu drain
+09:00  Begin R2 rollout
+09:01  A[R1] starts draining
 09:02  A[R2] ready
-09:05  B[R2] ready, C[R1] vẫn active
-09:08  C[R2] ready, mixed window kết thúc tại LB
-09:35  Các session R1 còn tồn tại trong shared store
-10:00  Có thể rollback ứng dụng sang R1 theo incident policy
+09:05  B[R2] ready, C[R1] still active
+09:08  C[R2] ready, mixed window ends at LB
+09:35  R1 sessions still live in shared store
+10:00  App may roll back to R1 per incident policy
 ~~~
 
-Các mốc trên là giả định. **Thời gian mixed-version nhận request** có thể chỉ vài phút, nhưng **thời gian dữ liệu session cũ còn tồn tại** dài bằng TTL/persistence policy, thậm chí lâu hơn khi có session renewal. Vì vậy, việc tất cả nodes đã chạy R2 không có nghĩa có thể xóa ngay bộ đọc schema v1.
+Timestamps are hypothetical. The **mixed-version request window** may last minutes, whereas **legacy session data lifetime** spans the entire TTL/persistence window—or longer under sliding renewal. Therefore, all nodes running R2 does not mean you can immediately delete v1 schema readers.
 
-### Hai chiều tương thích
+### Bidirectional Compatibility
 
-- **New reads old (backward data compatibility):** R2 hiểu state do R1 tạo trước khi deploy.
-- **Old reads new (forward data compatibility):** R1 hiểu state do R2 ghi trong lúc mixed hoặc sau rollback.
+- **New reads old (backward data compatibility):** R2 understands state created by R1 before deployment.
+- **Old reads new (forward data compatibility):** R1 understands state written by R2 during the mixed window or after a rollback.
 
-Mọi rolling/rollback không mất phiên cần kiểm tra **cả hai chiều**. Khi không thể hỗ trợ chiều thứ hai, phải chọn chiến lược triển khai có kiểm soát khác (đóng session cũ, phân vùng traffic, blue-green tách state, hoặc chấp nhận re-login được truyền thông rõ) thay vì cam kết rollback không ảnh hưởng.
+Any zero-session-loss rolling/rollback deploy must test **both directions**. When the second direction is infeasible, pick another controlled rollout model (retire old sessions, partition traffic, blue-green with isolated state, or communicate re-logins clearly) instead of claiming risk-free rollbacks.
 
-## 4. Năm cách lưu session và hệ quả khi thay phiên bản
+## 4. Five Session Storage Models and Version-Switch Consequences
 
-| Mô hình | Node mới có thể đọc session cũ? | Rủi ro khi triển khai R1 + R2 |
+| Model | Can New Node Read Old Session? | Risks During R1 + R2 Rollout |
 |---|---|---|
-| **Local StandardManager** | Thường **không**, trừ một cơ chế persistence/migration đã cấu hình | Session mất khi chuyển backend; sticky chỉ giảm xác suất |
-| **Tomcat DeltaManager** | Có nếu cluster và serialization tương thích | All-to-all, giả định homogeneous app/nodes, schema classloader khác |
-| **Tomcat BackupManager** | Có nếu node có replica và deserialization tương thích | Chọn backup phụ thuộc membership/deploy, vẫn có rủi ro mixed schema |
-| **PersistentManager + Store** | Tùy shared Store, lifecycle và policy | Format Java serialization, store read/write và DB/file contention |
-| **Session store bên ngoài** (Redis/JDBC qua framework) | Có khi cùng namespace và serializer được hỗ trợ | Hai phiên bản đọc/ghi chung keys/JSON/Java blobs; stale overwrite |
+| **Local `StandardManager`** | Usually **no**, unless persistence/migration configured | Sessions lost on backend switches; stickiness only lowers probability |
+| **Tomcat `DeltaManager`** | Yes if cluster and serialization stay compatible | All-to-all assumes homogeneous app/nodes; classloader schema mismatch |
+| **Tomcat `BackupManager`** | Yes if node holds replica and deserializes cleanly | Backup choice depends on membership/deploys; mixed-schema risks remain |
+| **`PersistentManager` + Store** | Depends on shared Store, lifecycle, and policy | Java serialization format, store read/write and DB/file contention |
+| **External session store** (Redis/JDBC via framework) | Yes when sharing namespace and supported serializer | Two versions reading/writing shared keys/JSON/Java blobs; stale overwrites |
 
-### Không nên chọn từ bảng bằng cảm giác
+### Don't Pick from the Table by Gut Feel
 
-Nếu một ứng dụng chỉ cần tải trang công khai, session local có thể đủ. Nếu portal có hàng chục nghìn phiên đăng nhập và yêu cầu không mất phiên qua rolling, cần session store/cluster với hợp đồng tương thích rõ ràng. Nếu state nghiệp vụ phải durable, cần authoritative store riêng bất kể chọn kiểu Manager nào.
+If an app merely serves public pages, local sessions suffice. If a portal handles tens of thousands of logins requiring zero session drops across rollouts, build a session store/cluster with strict compatibility contracts. If business state must be durable, maintain a dedicated authoritative store regardless of Manager choice.
 
-### Local StandardManager và restart persistence
+### Local `StandardManager` and Restart Persistence
 
-Tomcat 11 sử dụng `org.apache.catalina.session.StandardManager` cho Context thông thường. Theo tài liệu Tomcat 11, attribute `pathname` mặc định là **null**; nghĩa là không tự cấu hình file persistence nếu chưa bật. Có thể bật lưu session qua restart bằng cấu hình Context minh họa:
+Tomcat 11 uses `org.apache.catalina.session.StandardManager` for standard Contexts. Per Tomcat 11 docs, `pathname` defaults to **null**—meaning file persistence is disabled unless configured. Restart persistence can be enabled with an illustrative Context snippet:
 
 ~~~xml
 <Context>
@@ -145,15 +145,15 @@ Tomcat 11 sử dụng `org.apache.catalina.session.StandardManager` cho Context 
 </Context>
 ~~~
 
-Với file persistence được bật, Manager có thể serialize những session còn active khi **shutdown/reload bình thường**, rồi deserialize sau startup nếu chúng chưa hết hạn. Đây **không** phải HA replication: JVM crash, disk pod bị xóa, quyền file, dữ liệu đã hết TTL hoặc class schema mới không tương thích vẫn có thể làm mất session. Không dùng `SESSIONS.ser` như cơ chế đảm bảo bảo toàn dữ liệu giao dịch.
+With file persistence enabled, the Manager serializes active sessions during **normal shutdown/reload** and deserializes them on startup if unexpired. This is **not** HA replication: JVM crashes, ephemeral pod disks, file permissions, expired TTLs, or incompatible new class schemas still drop sessions. Never rely on `SESSIONS.ser` to safeguard transactional data.
 
-Các session attributes cần thực hiện `Serializable` khi persistence cần serialize; `persistAuthentication`, Principal và filters của Manager có thể ảnh hưởng việc khôi phục authenticated session. Vì đây là dữ liệu nhạy cảm, file persist phải được bảo vệ quyền đọc/ghi, encryption-at-rest theo chính sách, retention và quy trình cleanup.
+Session attributes must implement `Serializable` for persistence; `persistAuthentication`, `Principal`, and Manager filters affect restoring authenticated sessions. Because this data is sensitive, secure file permissions, apply encryption at rest per policy, cap retention, and enforce cleanup.
 
-## 5. Java serialization và `serialVersionUID`: điều nó giải quyết và không giải quyết
+## 5. Java Serialization and `serialVersionUID`: What It Solves and What It Does Not
 
-Tomcat cluster replication và StandardManager/PersistentManager persistence có thể phải serialize Java objects trong `HttpSession`. Java serialization gắn dữ liệu với **tên class, cấu trúc trường và `serialVersionUID`**. Nếu class ghi và class đọc có serialVersionUID không khớp, Java có thể ném `java.io.InvalidClassException`. Nhưng việc giữ nguyên UID **không làm các thay đổi incompatible trở thành compatible**.
+Tomcat cluster replication and `StandardManager`/`PersistentManager` persistence serialize Java objects inside `HttpSession`. Java serialization binds data to **class name, field layout, and `serialVersionUID`**. Mismatched `serialVersionUID` values throw `java.io.InvalidClassException`. Yet keeping the same UID **never turns incompatible edits into compatible ones**.
 
-### Hai bản class cùng tên, khác release
+### Two Versions of the Same Class Across Releases
 
 ~~~java
 // R1: com.example.session.CartState
@@ -177,10 +177,10 @@ public final class CartState implements Serializable {
 }
 ~~~
 
-R2 dự định thay đổi cấu trúc:
+R2 plans to refactor the layout:
 
 ~~~java
-// R2: cùng FQN com.example.session.CartState, nhưng thay đổi lớn.
+// R2: same FQN com.example.session.CartState, breaking change.
 package com.example.session;
 
 import java.io.Serializable;
@@ -189,7 +189,7 @@ import java.util.List;
 public final class CartState implements Serializable {
     private static final long serialVersionUID = 1L;
 
-    private List<CartLine> lines; // Thay cho skuIds của R1.
+    private List<CartLine> lines; // Replaces R1's skuIds.
 
     public List<CartLine> getLines() {
         return lines;
@@ -197,26 +197,26 @@ public final class CartState implements Serializable {
 }
 ~~~
 
-Hai block là **hai source files ở hai phiên bản khác nhau**, không biên dịch chung vào một artifact. `CartLine` chỉ là kiểu nghiệp vụ minh họa. Giữ `serialVersionUID=1L` có thể giúp stream kiểm tra UID không thất bại; nhưng R2 đọc stream của R1 sẽ có `lines=null` khi field chưa tồn tại. Nếu code R2 gọi `lines.size()` ngay, nó có thể ném `NullPointerException`. R1 đọc stream có `lines` mới thì không thể tự suy ra `skuIds` đã bị bỏ.
+These two blocks are **separate source files from different releases**, not compiled together. `CartLine` is an illustrative domain type. Keeping `serialVersionUID=1L` passes UID validation, yet R2 reading R1's stream gets `lines=null` because the field didn't exist. Calling `lines.size()` throws `NullPointerException`. Meanwhile, R1 reading R2's stream cannot magically reconstruct the removed `skuIds`.
 
-### Những kiểu thay đổi phải đánh giá
+### Changes That Must Be Evaluated
 
-| Thay đổi | Điều gì có thể xảy ra khi deserialize? | Cách quản lý |
+| Change | What Happens on Deserialization? | How to Manage |
 |---|---|---|
-| Thêm optional field cùng tên class và UID ổn định | Reader cũ có thể bỏ qua field mới; reader mới có giá trị mặc định khi đọc stream cũ | Null/default handling và cả hai chiều test |
-| Đổi tên field | Reader đối diện không thấy field mong đợi, lấy null/0 | Giữ alias hoặc chuyển đổi có version |
-| Đổi kiểu field, hierarchy hoặc serialization protocol | Có thể incompatible/InvalidClassException/lỗi khác | Schema mới kèm migration, không overwrite trực tiếp |
-| Đổi tên package/class | Class không tìm thấy ở node kia | Giữ serialized contract hoặc migrate riêng |
-| Dùng dynamic proxy/classes từ framework | Class names/serialized graph phụ thuộc phiên bản | Không lưu proxy/entity manager vào session |
-| Xóa field quan trọng | Reader cũ có thể nhận default hoặc mất ngữ nghĩa | Dual-write/expand-contract |
-| Đổi semantics nhưng binary format không đổi | Deserialize thành công nhưng **state sai nghiệp vụ** | Contract tests và schema version |
-| Chứa object không Serializable | Session persist/replicate thất bại hoặc attribute bị lọc | Lưu ID/DTO thuần, kiểm tra filters/logs |
+| Add optional field keeping class name and UID | Old reader ignores new field; new reader gets default when reading old stream | Null/default handling and bidirectional tests |
+| Rename field | Peer reader misses expected field, gets `null`/`0` | Keep aliases or versioned conversion |
+| Change field type, hierarchy, or serialization protocol | `InvalidClassException` / incompatibility / other faults | New schema with migration; never overwrite directly |
+| Rename package/class | `ClassNotFoundException` on peer node | Keep serialized contract or migrate separately |
+| Store framework dynamic proxies/classes | Class names/graphs depend on release internals | Never store proxies/entity managers in sessions |
+| Delete important field | Old reader gets defaults or loses semantics | Dual-write / expand–contract |
+| Change semantics without changing binary layout | Deserialization succeeds yet **business state is wrong** | Contract tests and schema versions |
+| Put non-`Serializable` object in session | Persist/replicate fails or attribute dropped | Store pure IDs/DTOs; check filters/logs |
 
-Với Java Serialization, **compatibility của object graph** gồm mọi class mà field tham chiếu tới, không chỉ class top-level. Một `Map<String, Object>` cũng có thể giấu object không serializable hoặc phụ thuộc class chỉ có ở R2.
+With Java Serialization, **object-graph compatibility** covers every class referenced by any field, not just the top-level class. Even a `Map<String, Object>` can conceal non-serializable values or classes unique to R2.
 
-## 6. Thiết kế session DTO ổn định, nhỏ và có kiểm tra dữ liệu
+## 6. Designing Stable, Compact, Validated Session DTOs
 
-Một cách giảm rủi ro là chỉ lưu **khóa định danh ổn định, các primitive wrapper/String/DTO nhỏ** trong session. Ví dụ thay vì lưu toàn bộ `Cart` với product entities, images và Hibernate proxies, có thể lưu một `String cartId` rồi lấy dữ liệu từ database có schema migration:
+One reliable way to cut risk is storing only **stable identifiers, primitive wrappers/`String`, or tiny DTOs** in sessions. Instead of storing an entire `Cart` packed with product entities, images, and Hibernate proxies, store `String cartId` and query the database using schema migrations:
 
 ~~~java
 import jakarta.servlet.http.HttpServletRequest;
@@ -243,11 +243,11 @@ public final class CartSessionKeys {
 }
 ~~~
 
-R1 và R2 đều có thể giữ hợp đồng `cart.id` là `String`. Nhưng **ID không phải chứng cứ người dùng sở hữu giỏ hàng**: mỗi lần truy vấn cart ở database phải kiểm tra quyền theo authenticated principal/tenant, không chỉ tin session attribute hoặc tham số client.
+Both R1 and R2 easily honor a `String` `cart.id` contract. Still, **an ID is not proof the user owns the cart**: every DB lookup must verify ownership against the authenticated principal/tenant rather than trusting session attributes or client parameters alone.
 
-### Khi cần DTO Java Serializable
+### When a `Serializable` Java DTO Is Required
 
-Nếu phải lưu một snapshot Java object, thiết kế các field theo contract lâu dài, có UID rõ ràng và xử lý dữ liệu vắng mặt:
+If you must store a Java snapshot object, design fields around long-term contracts, explicit UIDs, and missing-field fallbacks:
 
 ~~~java
 package com.example.session;
@@ -261,7 +261,7 @@ public final class CartSnapshot implements Serializable {
     @Serial
     private static final long serialVersionUID = 3L;
 
-    // Không tùy tiện đổi FQN, tên, kiểu của field trong mixed window.
+    // Never rename FQN, fields, or types during mixed-version windows.
     private String cartId;
     private List<String> skuIds;
     private int schemaVersion;
@@ -286,91 +286,91 @@ public final class CartSnapshot implements Serializable {
 }
 ~~~
 
-Ví dụ giả định một reader mới có thể nhìn thấy `skuIds=null` hoặc `schemaVersion=0` từ stream cũ; fallback ở getter **chỉ** xử lý điều kiện giản đơn này. Code production cần validate cartId, SKU lengths, object graph, session ownership và mọi invariant khác; không coi object deserialize thành công là dữ liệu đáng tin.
+This assumes a new reader may encounter `skuIds=null` or `schemaVersion=0` from legacy streams; getter fallbacks handle **only** those simple cases. Production code must validate `cartId`, SKU lengths, object graphs, session ownership, and other invariants—never treat successful deserialization as trustworthy data.
 
-**Không đưa `HttpServletRequest`, `HttpSession`, database connection, network client, thread, Spring Bean hoặc Hibernate `EntityManager` trực tiếp vào serialized state.** Những đối tượng đó gắn với runtime node/classloader và có thể không serializable hoặc sai khi khôi phục sang node khác.
+**Never place `HttpServletRequest`, `HttpSession`, database connections, network clients, threads, Spring Beans, or Hibernate `EntityManager` directly in serialized state.** They tie to local node runtimes/classloaders and fail or misbehave when restored elsewhere.
 
-### Khi có transient cache
+### Handling `transient` Caches
 
-Một field `transient` không được serialize theo Java serialization thông thường; sau restore có thể là `null`. Nếu session attribute có internal cache/scheduler handle, hãy khởi tạo lại an toàn trong getter hoặc qua lifecycle contract, **không** giữ stale pointer sang instance JVM cũ. Đừng dùng custom `readObject` để tự mở kết nối mạng hoặc truy cập DB vô điều kiện khi deserialize; nó làm đường đọc session có side effects và tăng rủi ro bảo mật.
+A `transient` field is skipped by standard Java serialization and restores as `null`. If a session attribute holds an internal cache/helper handle, lazily re-initialize it safely rather than retaining stale pointers to old JVMs. Never implement custom `readObject` hooks that open network sockets or hit databases unconditionally during deserialization; that introduces side effects on read paths and widens security risk.
 
-## 7. Tomcat clustering: replication không bảo đảm mixed-version compatibility
+## 7. Tomcat Clustering: Replication Does Not Guarantee Mixed-Version Compatibility
 
-Tomcat 11 cung cấp `SimpleTcpCluster` và hai cluster Manager chính:
+Tomcat 11 includes `SimpleTcpCluster` and two main cluster Managers:
 
-- `org.apache.catalina.ha.session.DeltaManager` nhân bản session state tới **mọi node** và được tài liệu mô tả phù hợp cụm nhỏ, các nodes **homogeneous, chạy cùng ứng dụng và là exact replicas**.
-- `org.apache.catalina.ha.session.BackupManager` giữ bản sao ở **một backup node**, có thể dùng topology heterogeneous theo **vị trí deployed context**; nhưng điều này **không** có nghĩa R1/R2 tự đọc được mọi serialized object schema khác nhau.
+- `org.apache.catalina.ha.session.DeltaManager` replicates session state to **every node** and is documented for small, **homogeneous clusters running identical exact-replica applications**.
+- `org.apache.catalina.ha.session.BackupManager` stores copies on **one backup node**, supporting heterogeneous topologies by **deployed context location**; however, this **never** means R1 and R2 automatically decode differing serialized schemas.
 
-Ví dụ cấu hình mô phỏng Tomcat cluster:
+Illustrative Tomcat cluster config:
 
 ~~~xml
-<!-- Fragment dưới Engine hoặc Host: DEMO trong mạng staging tin cậy. -->
+<!-- Fragment under Engine or Host: DEMO on trusted staging network. -->
 <Cluster className="org.apache.catalina.ha.tcp.SimpleTcpCluster">
     <Manager className="org.apache.catalina.ha.session.BackupManager"
              expireSessionsOnShutdown="false" />
 </Cluster>
 ~~~
 
-Ví dụ trên **chưa đủ để triển khai production**: cần cấu hình membership, sender/receiver, security/network encryption, ReplicationValve, node ID, session attributes, health và phiên bản WAR. Không bật default multicast trên mạng không tin cậy. Cần kiểm tra cấu hình Cluster hiện hữu vì chỉ thêm vài XML nodes có thể làm thay các mặc định phụ thuộc version.
+This snippet is **not production-ready**: configure membership, sender/receiver, security/network encryption, `ReplicationValve`, node IDs, session attributes, health checks, and WAR versioning. Never enable default multicast on untrusted networks. Inspect existing Cluster settings carefully, since adding partial XML nodes can alter version-dependent defaults.
 
-Ứng dụng phân phối session thường cần `<distributable/>` trong `WEB-INF/web.xml`:
+Distributed-session apps typically declare `<distributable/>` in `WEB-INF/web.xml`:
 
 ~~~xml
 <web-app xmlns="https://jakarta.ee/xml/ns/jakartaee"
          version="6.1">
     <distributable/>
-    <!-- Những phần cấu hình thực tế khác của WAR vẫn phải giữ nguyên. -->
+    <!-- All other real WAR config elements must remain intact. -->
 </web-app>
 ~~~
 
-Đây là skeleton, không phải replacement cho toàn bộ file hiện hữu. Các attributes phải đạt điều kiện Serializable/phù hợp với container serialization và các nodes phải kết nối đúng cluster.
+This is a skeleton, not a full-file replacement. Attributes must meet container serialization rules and nodes must properly join the cluster.
 
-### Khi nào replication xảy ra?
+### When Does Replication Occur?
 
-Tomcat `ReplicationValve` tìm thời điểm request hoàn tất để gửi thay đổi session theo Manager/configuration. Với DeltaManager, tài liệu thảo luận việc session thay đổi qua `setAttribute`/`removeAttribute` và lựa chọn `useDirtyFlag`; **không tự mặc định mọi mutation của object lồng trong session luôn được nhận ra** với mọi Manager và flags.
+Tomcat's `ReplicationValve` detects request completion to trigger replication per Manager/config. For `DeltaManager`, docs highlight mutations via `setAttribute`/`removeAttribute` and `useDirtyFlag`; **never assume arbitrary mutations inside nested session objects are always detected** across all Managers and flags.
 
-Ví dụ:
+Example:
 
 ~~~java
-// Không đủ để bảo đảm ứng dụng nhận biết dirty state ở mọi cấu hình.
+// Insufficient to guarantee dirty detection across all configs.
 CartSnapshot cart =
         (CartSnapshot) session.getAttribute("cart");
-// Nếu mã ứng dụng mutate một collection nằm trong cart,
-// Manager có thể không đánh dấu changed theo cách bạn kỳ vọng.
+// If code mutates a nested collection inside cart,
+// the Manager may not flag the session as dirty as expected.
 ~~~
 
-Để an toàn, thích hợp hơn là lưu immutable DTO/ID và cập nhật qua `session.setAttribute(...)` theo contract của Manager đã chọn; kiểm thử trên bản Tomcat thực tế, không dựa vào phỏng đoán từ container khác.
+To stay safe, store immutable DTOs/IDs and update explicitly via `session.setAttribute(...)` per your Manager's contract; test on your exact Tomcat version rather than guessing from other containers.
 
-### Cấu hình đồng bộ/bất đồng bộ ảnh hưởng RPO
+### Sync vs. Async Settings Affect RPO
 
-| Chế độ | Hành vi khái quát | Ảnh hưởng rolling/failover |
+| Mode | General Behavior | Rolling / Failover Impact |
 |---|---|---|
-| **Async replication** | Gửi mà không chờ replication hoàn tất trước khi trả response theo mode | Có thể giảm latency, nhưng session update mới nhất có thể chưa ở backup khi node chết |
-| **Sync/ack replication** | Có thể chờ node nhận/ack tùy flags và contract | Tail latency cao hơn; vẫn phải kiểm thử consistency và partial failures |
+| **Async replication** | Sends without waiting for completion before returning response per mode | Lowers latency, yet final session edit may miss backup on crash |
+| **Sync/ack replication** | Waits for peer receipt/ACK per flags and contract | Higher tail latency; still requires testing consistency and partial faults |
 
-Đừng tuyên bố `synchronized_ack` biến session thành durable transaction; nó chỉ điều khiển replication channel theo cấu hình, không bảo đảm business transaction exactly-once.
+Never claim `synchronized_ack` turns sessions into durable transactions; it governs channel delivery per config rather than guaranteeing exactly-once business transactions.
 
-### Rủi ro riêng của mixed-version cluster
+### Specific Risks of a Mixed-Version Cluster
 
-1. Node R2 ghi object class mới mà R1 không có → `ClassNotFoundException` hoặc attribute không restore.
-2. Cùng tên class, khác UID → `InvalidClassException`.
-3. Cùng UID nhưng đổi fields/semantics → lỗi logic không nhất thiết có exception.
-4. Node R1 ghi đè replica đã cập nhật bởi R2 do concurrent requests.
-5. Một WAR chưa deploy trên node tham gia cluster (DeltaManager) vẫn có thể nhận replication traffic, ảnh hưởng state transfer và log.
-6. Authentication Principal class hoặc session listeners thay đổi qua release.
-7. Cập nhật mixed Tomcat major versions có thể thay internal Manager/protocol/serialization assumptions, dù WAR có schema ổn định.
+1. Node R2 writes a new class missing on R1 → `ClassNotFoundException` or lost attribute.
+2. Same class name, mismatched UID → `InvalidClassException`.
+3. Same UID, altered fields/semantics → silent logic bugs without exceptions.
+4. Node R1 overwrites replicas updated by R2 due to concurrent requests.
+5. Under `DeltaManager`, a cluster node missing the deployed WAR still receives replication chatter, affecting state transfers and logs.
+6. Auth `Principal` classes or session listeners change across releases.
+7. Mixing Tomcat major versions can alter internal Manager/protocol/serialization assumptions even if WAR schemas stay stable.
 
-Vì tài liệu `DeltaManager` yêu cầu các node homogeneous/exact replicas, **không xem rolling giữa WAR R1/R2 với DeltaManager như một mô hình luôn được hỗ trợ chỉ nhờ Java Serializable**. Cần compatibility testing thực tế và phương án session lưu bên ngoài/tách cohort hoặc maintenance window tùy SLA.
+Because `DeltaManager` documentation assumes homogeneous/exact replicas, **never treat rolling WAR R1/R2 upgrades under `DeltaManager` as automatically safe just because classes implement `Serializable`**. Run real compatibility tests or use external stores, cohort isolation, or maintenance windows per SLA.
 
-## 8. Session store ngoài JVM: schema và concurrency là trách nhiệm của ứng dụng
+## 8. External Session Stores: Schema and Concurrency Belong to the App
 
-Một session store như Redis hoặc JDBC được framework tích hợp có thể giúp Tomcat A/B truy cập cùng dữ liệu, không phải giữ bản sao của toàn bộ JVM heap. Nhưng lưu state ngoài node chỉ chuyển vấn đề tương thích sang **định dạng serialization và hành vi read/write của hai phiên bản**.
+An external store like Redis or JDBC integrated via a framework lets Tomcat A and B read shared records without holding full heap replicas. Yet moving state off-node shifts compatibility directly onto **serialization formats and read/write behavior of both versions**.
 
-Đừng mặc định rằng “dùng Redis” đồng nghĩa mọi session là JSON. Một framework có thể dùng Java serialization, JSON, binary codec hoặc hybrid. Cần xác nhận serializer thật, namespace/key prefix, TTL, authentication metadata và quyền đọc/ghi của cả R1/R2.
+Never assume "using Redis" means sessions are stored as JSON. Frameworks may use Java serialization, JSON, binary codecs, or hybrids. Verify your exact serializer, namespace/key prefix, TTL, auth metadata, and read/write compatibility across R1 and R2.
 
-### Schema có version rõ ràng
+### Explicitly Versioned Schemas
 
-Ví dụ một representation JSON do ứng dụng **chủ động thiết kế** (không phải cấu trúc mặc định Tomcat):
+Example of an app-designed JSON representation (not a Tomcat built-in format):
 
 ~~~json
 {
@@ -383,86 +383,86 @@ Ví dụ một representation JSON do ứng dụng **chủ động thiết kế*
 }
 ~~~
 
-`session_id_hash` chỉ minh họa metadata pseudonymous, **không phải session ID thật**. Với dữ liệu session production, không cần lưu hash ID bên trong payload nếu key đã quản lý định danh; càng không log raw bearer/session ID. Không để payload chứa mật khẩu hoặc private key.
+`session_id_hash` illustrates pseudonymous metadata only, **not a real session ID**. In production, avoid storing ID hashes inside payloads when keys already identify records—and never log raw bearer/session IDs. Never store passwords or private keys in payloads.
 
-### Hợp đồng versioned reader/writer
+### Versioned Reader/Writer Contracts
 
-R2 cần có:
+R2 needs:
 
-- Reader cho schema v1 và v2.
-- Writer v1 hoặc dual-write trong thời gian R1 còn có thể đọc cùng store.
-- Migration function **deterministic**, idempotent, có test dữ liệu null/legacy.
-- Quy tắc xử lý unknown fields và missing/default values.
-- Giới hạn size, TTL, validation, tenant ownership và tránh object instantiation tùy ý.
-- Chính sách khi gặp schema > version hỗ trợ: không ghi đè bằng default rỗng; trả lỗi có kiểm soát hoặc bỏ qua state nếu contract cho phép.
+- Readers supporting both schema v1 and v2.
+- v1-compatible writer or dual-writes while R1 can still read the shared store.
+- **Deterministic**, idempotent migration functions tested on nulls/legacy payloads.
+- Rules for unknown fields and missing/default values.
+- Size caps, TTLs, validation, tenant ownership checks, and no arbitrary class instantiation.
+- Clear behavior for schemas newer than supported: never overwrite with blank defaults; error cleanly or skip per contract.
 
-R1 cũng cần tồn tại capability để **đọc state mà R2 ghi trong mixed window/rollback**. Nếu R1 không biết schema v2, không được để R2 overwrite một key shared duy nhất bằng schema v2 khi R1 vẫn còn là reader.
+R1 must also be able to **read state written by R2 during mixed windows/rollbacks**. If R1 cannot read schema v2, never let R2 overwrite a single shared key with schema v2 while R1 remains live.
 
-### Concurrency và lost updates
+### Concurrency and Lost Updates
 
-Kịch bản:
+Scenario:
 
 ~~~text
-R1 đọc revision 42     -> chuẩn bị thêm món A
-R2 đọc revision 42     -> chuẩn bị thêm món B
-R2 ghi revision 43     -> cart gồm B
-R1 ghi revision 43     -> cart gồm A, mất B
+R1 reads revision 42     -> prepares to add item A
+R2 reads revision 42     -> prepares to add item B
+R2 writes revision 43    -> cart contains B
+R1 writes revision 43    -> cart contains A, losing B
 ~~~
 
-Đó là **lost update**, dù cả hai versions đều deserialize được. Cần dùng optimistic locking với compare-and-set/ETag/version check, atomic transaction/script của store, business idempotency hoặc thiết kế event log tùy workload.
+That is a **lost update**, even when both versions deserialize cleanly. Enforce optimistic locking with compare-and-set/ETags/version checks, store atomic transactions/scripts, business idempotency, or event logs depending on workload.
 
-Không tự viết `GET → deserialize → SET` như transaction phân tán. Khi write bị conflict, merge/retry phải dựa trên **ngữ nghĩa nghiệp vụ**, không chỉ “last writer wins”.
+Never code naive `GET → deserialize → SET` expecting distributed atomicity. When writes conflict, retry/merge using **business semantics**, not blind "last writer wins."
 
-## 9. Expand → migrate → contract cho session schema
+## 9. Expand → Migrate → Contract for Session Schemas
 
-Khi thay đổi không thể triển khai trong một version mà vẫn hỗ trợ R1 và R2, dùng **một chuỗi release**:
+When a change cannot roll out in one step supporting both R1 and R2, execute a **release sequence**:
 
 ~~~mermaid
 flowchart LR
-    R1["R1: chỉ schema v1"] --> R1a["R1.1: đọc v1/v2, vẫn ghi v1"]
-    R1a --> R2["R2: đọc v1/v2, ghi tương thích / dual-write"]
-    R2 --> R3["R3: migrate và chặn tạo state v1 mới"]
-    R3 --> R4["R4: bỏ reader/field v1 sau TTL + rollback window"]
+    R1["R1: schema v1 only"] --> R1a["R1.1: read v1/v2, still write v1"]
+    R1a --> R2["R2: read v1/v2, compatible writes / dual-write"]
+    R2 --> R3["R3: migrate and stop creating new v1 state"]
+    R3 --> R4["R4: drop v1 readers/fields after TTL + rollback window"]
 ~~~
 
-### Giai đoạn A — Expand
+### Phase A — Expand
 
-- Thêm reader có thể đọc format cũ và format mới.
-- Thêm field/schema optional; không phá naming/class/UID của contract cũ khi session serialization trực tiếp.
-- Thêm database columns/indexes mới theo hướng backward compatible nếu state tham chiếu DB.
-- Deploy thay đổi **reader trước** lên mọi node; chỉ khi các node hiểu version mới mới bắt đầu ghi.
+- Add readers supporting both old and new formats.
+- Add optional fields/schemas without breaking existing class names/UIDs where direct serialization applies.
+- Add backward-compatible DB columns/indexes if sessions reference the DB.
+- Deploy **readers first** to every node; start writing the new format only once every node understands it.
 
-### Giai đoạn B — Compatible writes và migrate
+### Phase B — Compatible Writes and Migration
 
-- R2 có thể lưu cả `cart.v1` và `cart.v2` nếu hai representations thực sự được đồng bộ và có revision/authority rõ ràng.
-- Nếu R1 chỉ đọc `cart.v1`, R2 **phải tiếp tục cập nhật v1** trong mixed window, nếu không R1 thấy dữ liệu cũ.
-- Nếu R1 cũng **ghi** `cart.v1` sau khi R2 đã tạo `cart.v2`, R2 phải phát hiện v1 vừa cập nhật (revision/timestamp/atomic state) để không tiếp tục tin snapshot v2 cũ.
-- Có thể tách cohort R1/R2 không cùng ghi một session thay vì dual-write, nhưng phải có giải pháp khi node hỏng hoặc rollback.
-- Ghi metric số session đã chuyển sang format mới, số legacy readers và migration failures.
+- R2 may write both `cart.v1` and `cart.v2` if kept strictly synced with clear revisions/authority.
+- If R1 reads only `cart.v1`, R2 **must keep updating v1** throughout the mixed window so R1 never sees stale data.
+- If R1 also **writes** `cart.v1` after R2 wrote `cart.v2`, R2 must detect the newer v1 edit (via revision/timestamp/atomic state) rather than trusting an older v2 snapshot.
+- Alternatively, route R1/R2 cohorts separately to avoid dual-writes, ensuring crash/scale-in/rollback paths are covered.
+- Emit metrics tracking migrated sessions, active legacy readers, and migration errors.
 
-### Giai đoạn C — Contract
+### Phase C — Contract
 
-Chỉ xóa legacy key/serializer/fields khi **đã hết mọi điều kiện**:
+Drop legacy keys/serializers/fields only once **every condition holds**:
 
-1. Không còn R1 nodes hay rollback path sử dụng schema v1.
-2. Đã qua thời gian sống tối đa của session cũ, kể cả sliding expiration và persistence/backup retention; hoặc đã migrate hết theo bằng chứng.
-3. Không còn lazy readers ở batch/consumer/secondary region.
-4. Có thể chứng minh dữ liệu v2 được authoritative store/replica giữ đúng.
-5. Canary và rollback đã được kiểm tra trên dữ liệu thật đã được ẩn danh.
+1. Zero R1 nodes or rollback paths still use schema v1.
+2. Maximum old-session lifetime has elapsed—including sliding renewals and backups—or verified migration reached 100%.
+3. Zero lazy readers remain in batches, consumers, or secondary regions.
+4. Authoritative stores/replicas hold verified v2 data.
+5. Canaries and rollbacks passed on anonymized production-like data.
 
-Nếu một session được refresh mãi khi người dùng liên tục truy cập, **TTL có thể liên tục được gia hạn**, không có mốc “chờ 30 phút là hết tất cả session cũ”. Có thể cần migration-on-read, hard expiration theo policy hoặc một đợt chuyển format có kiểm soát.
+If active users continuously refresh sessions, **sliding TTLs keep renewing**, meaning "waiting 30 minutes clears all old sessions" fails. You may need migration-on-read, hard policy expirations, or controlled format sweeps.
 
-## 10. Ví dụ dual-read với session keys ổn định
+## 10. Dual-Read Example with Stable Session Keys
 
-Giả sử R1 lưu `cart.id` là `String`. R2 muốn thêm chế độ giỏ hàng “shared cart”, nhưng vẫn chỉ cần lưu ID trong HttpSession:
+Suppose R1 stores `cart.id` as a `String`. R2 introduces a "shared cart" mode while keeping only IDs/flags in `HttpSession`:
 
 ~~~java
 import jakarta.servlet.http.HttpSession;
 
 public final class CartSessionAdapter {
-    // Tương thích với R1.
+    // Compatible with R1.
     private static final String LEGACY_ID = "cart.id";
-    // Field optional mới của R2; R1 không đòi hỏi biết nó.
+    // Optional new R2 field; R1 does not need to know about it.
     private static final String SHARING_ENABLED = "cart.sharingEnabled";
 
     public static String cartId(HttpSession session) {
@@ -481,56 +481,56 @@ public final class CartSessionAdapter {
             throw new IllegalArgumentException("cartId required");
         }
 
-        // Phần contract cũ vẫn được R1 hiểu.
+        // Old contract remains readable by R1.
         session.setAttribute(LEGACY_ID, cartId);
-        // R1 thường bỏ qua field mới khi chỉ đọc ID.
+        // R1 normally ignores unknown keys when reading only ID.
         session.setAttribute(SHARING_ENABLED, sharingEnabled);
     }
 }
 ~~~
 
-Ví dụ này **chỉ an toàn khi contract R1 đã kiểm chứng bỏ qua key mới**, shared session Manager chấp nhận `Boolean` và logic R1 không xóa/overwrite attribute lạ. Việc R1 không biết một field không đồng nghĩa nó không thể xóa session hoặc sửa cart ID. Nếu R2 muốn chia sẻ giỏ hàng giữa người dùng, **authorization và data ownership phải kiểm soát trong database**, không dựa trên một Boolean trong session. Đây là ví dụ về *thêm metadata optional* chứ không giải quyết toàn bộ migration state có giá trị giao dịch.
+This pattern is **safe only once verified that R1 ignores unknown keys**, the shared session Manager accepts `Boolean`, and R1 never wipes/replaces the whole attribute map. R1 ignoring a field also doesn't prevent R1 from invalidating the session or editing `cartId`. If R2 enables multi-user shared carts, enforce **authorization and ownership in the database**—never trust a session Boolean alone. This demonstrates *adding optional metadata*, not migrating complex transactional state.
 
-## 11. Authentication, Principal, cookie và CSRF trong rolling deployment
+## 11. Authentication, `Principal`, Cookies, and CSRF in Rolling Deployments
 
-Khả năng **deserialize một session** không đồng nghĩa trạng thái đăng nhập vẫn hợp lệ. Một authentication flow có thể phụ thuộc:
+Being able to **deserialize a session** does not mean login state stays valid. Auth flows depend on:
 
-- `JSESSIONID` hoặc cookie của security framework (định danh phiên).
-- `Principal`/authentication object được lưu trong session hoặc manager/Realm.
-- CSRF token gắn với session hoặc token repository.
-- SSO/OIDC state, PKCE code verifier, callback URL và nonce.
-- Quy tắc phân quyền/role names và security attributes của release.
-- Encryption/signing keys, cookie domain/path/SameSite, rotation policy.
-- Session fixation protection hoặc `request.changeSessionId()` sau login.
+- `JSESSIONID` or security framework session cookies.
+- `Principal`/auth objects stored in the session or Manager/Realm.
+- CSRF tokens tied to the session or token repository.
+- SSO/OIDC state, PKCE verifiers, callback URLs, and nonces.
+- Role names, authorization rules, and release security attributes.
+- Encryption/signing keys, cookie domain/path/`SameSite`, and rotation policies.
+- Session fixation defenses or `request.changeSessionId()` post-login.
 
-### Hai sự cố khác nhau nhưng giống biểu hiện
+### Two Different Incidents That Look Alike
 
-| Biểu hiện | Nguyên nhân có thể | Dấu hiệu cần kiểm tra |
+| Symptom | Possible Cause | Signals to Check |
 |---|---|---|
-| Sau chuyển node, người dùng bị logout | Session local không tồn tại trên node khác | Mỗi node có Manager gì? LB affinity? |
-| Session ID vẫn có nhưng user bị coi là anonymous | Principal không được persist hoặc auth format khác | Realm, `persistAuthentication`, security context |
-| POST trả 403 sau deploy | CSRF token/session state khác, cookie/path/SameSite | CSRF repository, invalidation và server version |
-| Login redirect loop | Proxy scheme/Host, cookie Secure/path hoặc callback version | `X-Forwarded-*` trust, Location headers |
-| User A đọc dữ liệu user B | Bug authorization sau migration/tenant mapping | Không chỉ xử lý bằng việc tạo lại session |
-| Session key bị đổi dù không login | Framework gọi rotate/changeSessionId hoặc session fixation logic | Cookie sequence, session ID changes, audit |
+| Users logged out after node switch | Local session missing on peer node | Which Manager per node? LB affinity? |
+| Session ID exists yet user treated as anonymous | `Principal` not persisted or auth format changed | Realm, `persistAuthentication`, security context |
+| POST returns 403 after deploy | Changed CSRF token/session repo, cookie/path/`SameSite` | CSRF repo, invalidations, server versions |
+| Login redirect loop | Proxy scheme/Host, `Secure`/path cookie, or callback mismatch | `X-Forwarded-*` trust, `Location` headers |
+| User A reads User B's data | Authorization bug post-migration/tenant mapping | Never treat session re-creation alone as the fix |
+| Session key changes without login | Framework rotating IDs / fixation defense | Cookie sequence, ID changes, audits |
 
-Tomcat `StandardManager` có thuộc tính `persistAuthentication` điều khiển việc đưa thông tin xác thực vào session persistence qua restart; tài liệu Tomcat 11 nêu mặc định `false`. Kể cả khi bật, `Principal` và object graph phải hỗ trợ serialization và phù hợp bộ lọc class names, và điều này vẫn không thay thế kiểm tra security framework/Realm sau restore.
+Tomcat `StandardManager` exposes `persistAuthentication` to include auth info in restart persistence; Tomcat 11 docs state it defaults to `false`. Even when enabled, `Principal` and its object graph must serialize and pass class-name filters—and still never replaces validating security framework/Realm compatibility post-restore.
 
-**Không khuyên “để giữ session thì tắt CSRF hoặc không rotate session ID”**. Nếu rollback làm auth data không tương thích, giải pháp an toàn hơn là yêu cầu đăng nhập lại có thông báo, hoặc thiết kế hợp đồng auth/session versioned trước rollout.
+**Never recommend "disable CSRF or skip session ID rotation to keep sessions alive."** If rollbacks break auth compatibility, prompting users to re-login safely beats weakening security—or design versioned auth/session contracts ahead of rollout.
 
-### Cookie và route suffix
+### Cookies and Route Suffixes
 
-LB có thể dùng một affinity cookie riêng như `ROUTE=nodeA`, hoặc parse route suffix của `JSESSIONID` khi Tomcat `Engine.jvmRoute` đã được cấu hình. Khi A drain/failover, định tuyến đến B cần giữ **session data thực sự** và có thể cần cập nhật route theo cơ chế của LB/JvmRouteBinderValve trong mô hình tương ứng.
+LBs may issue separate affinity cookies like `ROUTE=nodeA`, or parse `JSESSIONID` suffixes when Tomcat `Engine.jvmRoute` is configured. When A drains or fails over, routing to B must preserve **actual session data** and update routes per your LB/`JvmRouteBinderValve` setup.
 
-Không ghi raw `JSESSIONID` vào access logs, metrics labels hoặc deployment events. Với request tracing, dùng correlation ID tách biệt, sinh/kiểm soát ở tầng tin cậy. Cookie session chỉ là bearer identifier; log, replica/store và debug endpoint đều phải bảo vệ như dữ liệu nhạy cảm.
+Never log raw `JSESSIONID` in access logs, metric labels, or deploy events. Use separate correlation IDs generated/validated at trust boundaries for tracing. Session cookies are bearer credentials—protect logs, replicas/stores, and debug endpoints like secrets.
 
-### Key rotation không nhất thiết trùng code deployment
+### Key Rotation Need Not Coincide with Code Deployment
 
-Nếu cookie hoặc token do framework ký/mã hóa, R1 và R2 cần có giai đoạn **verify-old/sign-new** được thiết kế, với key IDs và thời gian giữ keys đủ bao phủ token/session lifetime. Không xóa key cũ cùng lúc rollout R2 nếu R1 vẫn phải giải mã/verify token phát hành trước đó. Với mọi giải pháp, thực hiện theo thư viện bảo mật tương ứng; không tự viết mã hóa hay lưu private key vào session.
+When cookies or tokens are signed/encrypted by a framework, R1 and R2 need a **verify-old/sign-new** overlap phase using key IDs and retention windows spanning token/session lifetimes. Never delete old keys at the moment R2 rolls out if R1 still verifies/decrypts prior tokens. Rely on vetted security libraries; never roll custom crypto or store private keys in sessions.
 
-## 12. HttpSessionActivationListener và vòng đời phục hồi state
+## 12. `HttpSessionActivationListener` and State Recovery Lifecycles
 
-Jakarta Servlet có `jakarta.servlet.http.HttpSessionActivationListener`. Một session attribute object implement listener này có thể được container thông báo trước khi **passivation** và sau **activation**, chẳng hạn khi session được persist/restore hoặc migrate giữa JVMs theo cơ chế container.
+Jakarta Servlet defines `jakarta.servlet.http.HttpSessionActivationListener`. Session attributes implementing it receive container notifications prior to **passivation** and after **activation**, such as during persistence/restore or JVM migration per container mechanics.
 
 ~~~java
 import jakarta.servlet.http.HttpSessionActivationListener;
@@ -544,13 +544,13 @@ public final class SessionDiagnostic implements
     @Serial
     private static final long serialVersionUID = 1L;
 
-    // Không serialized, chỉ để đo hoạt động trong JVM hiện tại.
+    // Not serialized; tracks activity inside the current JVM only.
     private transient long lastActivatedEpochMillis;
 
     @Override
     public void sessionWillPassivate(HttpSessionEvent event) {
-        // Có thể ghi counter/log nội bộ, tuyệt đối không log session ID.
-        // Tránh network call blocking hoặc sửa object graph lớn ở đây.
+        // May increment internal counters/logs; never log session IDs.
+        // Avoid blocking network calls or mutating large graphs here.
     }
 
     @Override
@@ -564,121 +564,121 @@ public final class SessionDiagnostic implements
 }
 ~~~
 
-### Hiểu đúng giới hạn
+### Understanding Its Boundaries
 
-- Listener không phải phiên bản schema migration tự động và không hứa xử lý mọi mixed-version incompatibility.
-- Không giả định mọi store/framework đều đi qua đúng listener này nếu không dùng container session persistence/migration.
-- Nếu Java deserialization đã thất bại trước khi object được tạo, activation callback không thể tự sửa class không đọc được.
-- Không làm kết nối database trực tiếp, thay Principal hoặc chạy business transaction trong listener callback.
-- Listener cũng không giải quyết việc hai requests cùng session sửa các fields concurrent trên hai nodes.
+- Listeners are not automatic schema migrations and cannot fix mixed-version incompatibilities.
+- Never assume external stores/frameworks invoke this listener if they bypass container persistence/migration.
+- If Java deserialization fails before constructing the object, activation callbacks never run.
+- Never open DB connections, swap `Principal`s, or execute business transactions inside listener callbacks.
+- Listeners never resolve concurrent field updates across parallel requests on two nodes.
 
-Ứng dụng có thể dùng `HttpSessionBindingListener`/`HttpSessionAttributeListener` để nhận thông báo gắn/thay attribute, nhưng các callback này có semantics khác. Hãy chọn event đúng lifecycle và dùng metrics để đo, không lợi dụng listener làm một distributed lock.
+Apps can also use `HttpSessionBindingListener`/`HttpSessionAttributeListener` for bind/attribute events with distinct semantics. Pick the right lifecycle hook and emit metrics rather than abusing listeners as distributed locks.
 
-## 13. Khi rolling cả phiên bản Tomcat/JDK, rủi ro lớn hơn thay WAR
+## 13. Rolling Tomcat/JDK Upgrades Carry Higher Risk Than WAR Deploys
 
-Thay một WAR cùng Tomcat major version đã có nhiều rủi ro. Rolling giữa **Tomcat 9, 10.1 và 11** còn thay Servlet/Jakarta API và đôi khi internal serialization/classloading/runtime behavior:
+Swapping WARs within one Tomcat major version already carries risk. Rolling across **Tomcat 9, 10.1, and 11** also changes Servlet/Jakarta APIs and sometimes internal serialization/classloading/runtime behavior:
 
-| Tomcat | Servlet API | Namespace web APIs | Java tối thiểu |
+| Tomcat | Servlet API | Web API Namespace | Minimum Java |
 |---|---|---|---|
 | 9.x | Servlet 4.0 | `javax.servlet.*` | Java 8 |
 | 10.1.x | Jakarta Servlet 6.0 | `jakarta.servlet.*` | Java 11 |
 | 11.0.x | Jakarta Servlet 6.1 | `jakarta.servlet.*` | Java 17 |
 
-Tomcat 11 còn hỗ trợ Jakarta Pages 4.0/WebSocket 2.2 và có thay đổi internal APIs so với 10.1. Bảng thể hiện thông tin về các nhánh chính, không thay thế Migration Guide của đúng release.
+Tomcat 11 also introduces Jakarta Pages 4.0 / WebSocket 2.2 and internal API shifts relative to 10.1. This table summarizes major branches—never skip reading the official Migration Guide for your exact release.
 
-### Không xem serialized sessions là “portable binary” giữa mọi major
+### Never Treat Serialized Sessions as "Portable Binaries" Across Majors
 
-Một session có thể chứa:
+Sessions can contain:
 
-- Class từ chính WAR được build với namespace/phiên bản khác.
-- Authentication Principal/Realm class phụ thuộc container/framework.
-- Serialized proxies hoặc caches từ thư viện thay đổi binary layout.
-- Internal session/cluster Manager protocol của Tomcat.
+- App classes compiled against different namespaces/versions.
+- Container/framework-bound auth `Principal`/Realm classes.
+- Serialized proxies or library caches whose binary layout changed.
+- Tomcat-internal session/cluster Manager protocol structures.
 
-Vì vậy, **không mặc định dùng cùng một Tomcat Tribes replication cluster giữa hai major khác nhau** hoặc copy file serialized session qua hai đời Tomcat rồi coi như tương thích. Đối với migration Tomcat major, ưu tiên tách pool/cluster, thử shared state có schema độc lập/JVM-compatible codec, hoặc chấp nhận session reset được quản lý; xác minh mỗi cơ chế trên staging trước khi cam kết no-logout.
+Therefore, **never share one Tomcat Tribes replication cluster across two major versions** or copy persisted session files across major upgrades expecting compatibility. For major Tomcat upgrades, prefer separate pools/clusters, container-independent schemas/JVM-compatible codecs in shared stores, or managed session resets—testing every path in staging before promising zero logouts.
 
-### Quy trình nâng Tomcat major
+### Major Tomcat Upgrade Procedure
 
-1. Đọc Migration Guide từ version cũ sang version mới.
-2. Build/test WAR đúng `jakarta.*`/Servlet API tương ứng.
-3. Dùng cấu hình default của Tomcat mới làm baseline rồi áp thay đổi có kiểm chứng, không copy `server.xml` cũ nguyên xi.
-4. Kiểm tra Realm/JNDI/Connector, JSP/taglibs, WebSocket endpoint, listeners và security.
-5. Xác nhận session serializer/state store **độc lập với thay đổi container internals** nếu muốn giữ phiên.
-6. Kiểm tra backward/forward compatibility trong mixed window, rollback và database schema.
-7. Triển khai canary, quan sát authentication/session errors và xử lý fallback.
+1. Read the official Migration Guide from old to new version.
+2. Build and test the WAR against the matching `jakarta.*`/Servlet API.
+3. Start from the new Tomcat's default configuration baseline and port verified changes—never copy old `server.xml` verbatim.
+4. Validate Realms, JNDI, Connectors, JSP/taglibs, WebSocket endpoints, listeners, and security.
+5. Verify session serializers/stores are **independent of container internals** if preserving sessions.
+6. Test backward/forward compatibility across mixed windows, rollbacks, and DB schemas.
+7. Run canary deployments, watch auth/session errors, and verify fallback paths.
 
-### Classloader trong cùng một version cũng gây lỗi
+### Classloaders Cause Failures Within the Same Version Too
 
-Một class `com.example.session.CartSnapshot` được nạp bởi WebappClassLoader của R2 khác với object class cùng tên được nạp bởi WebappClassLoader R1 ở JVM khác. Khi deserialize, **class name/serialization contract** cần tồn tại và tương thích trên JVM đích. Đừng lưu live Spring Bean, Hibernate proxy, lambda capture hay object do runtime generate vào session và giả rằng Tomcat sẽ tự điều chỉnh giữa hai application classloaders.
+`com.example.session.CartSnapshot` loaded by R2's `WebappClassLoader` is a distinct runtime class from R1's on another JVM. On deserialization, the **exact compatible class name/serialization contract** must exist on the target JVM. Never store live Spring Beans, Hibernate proxies, captured lambdas, or runtime-generated classes expecting Tomcat to bridge them across classloaders.
 
-## 14. Database expand-contract đi cùng session expand-contract
+## 14. Database Expand-Contract Paired with Session Expand-Contract
 
-Trong rolling deployment, R1/R2 thường dùng chung **một database schema**. Session chỉ lưu `cartId` thì nhìn có vẻ nhẹ, nhưng nếu R2 đổi schema bảng `cart` hoặc status enum theo kiểu R1 không hiểu, request đến R1 vẫn lỗi.
+During rolling deployments, R1 and R2 usually share **one database schema**. Keeping only `cartId` in sessions looks lightweight, yet if R2 alters the `cart` table or status enums in ways R1 misunderstands, requests hitting R1 still break.
 
-### Ví dụ thay tên cột
+### Column Rename Example
 
-R1 đọc `customer_name`, R2 muốn dùng `display_name`. **Không** trực tiếp:
+R1 reads `customer_name`; R2 wants `display_name`. **Never** run directly:
 
 ~~~sql
--- KHÔNG nên chạy như thay đổi đầu tiên trong mixed-version window:
+-- DO NOT run as the first step inside a mixed-version window:
 ALTER TABLE customer RENAME COLUMN customer_name TO display_name;
 ~~~
 
-Thay bằng một chuỗi có thể rollback:
+Instead, run a rollback-safe sequence:
 
-1. **Expand DB:** thêm `display_name` nullable, giữ `customer_name`; chạy migration được phê duyệt với lock/IO budget.
-2. **Expand app readers:** phát hành phiên bản hiểu cả hai cột, ưu tiên fallback rõ ràng; giữ writer tương thích với R1.
-3. **Backfill:** chuyển dữ liệu theo batches có checkpoint và consistency check.
-4. **Dual-write hoặc một cơ chế đồng bộ có ownership:** tránh hai giá trị chệch nhau; có cơ chế phát hiện conflict.
-5. **Deploy R2:** đọc field mới nhưng vẫn bảo vệ R1 trong mixed window và rollback window.
-6. **Contract:** chỉ xóa `customer_name` khi không còn consumer cũ, migration đã PASS và rollback không cần nó.
+1. **Expand DB:** add nullable `display_name`, keep `customer_name`; run approved migration within lock/I/O budgets.
+2. **Expand app readers:** deploy a version reading both columns with clear fallback priority while keeping writes R1-compatible.
+3. **Backfill:** migrate rows in checkpointed batches with consistency checks.
+4. **Dual-write or clear-ownership sync:** keep both columns aligned without silent drift; detect conflicts.
+5. **Deploy R2:** read the new field while keeping R1 safe throughout mixed and rollback windows.
+6. **Contract:** drop `customer_name` only once zero legacy consumers exist, migration passed, and rollback no longer needs it.
 
-Không có dual-write đơn giản luôn đúng: DB trigger/transactional application update/outbox và optimistic locking phải được lựa chọn theo workload. Nếu có hai writers đồng thời và một field chưa được cập nhật ở một path, dữ liệu có thể mất lặng lẽ.
+No single dual-write trick fits all workloads—choose DB triggers, transactional app writes/outboxes, and optimistic locking appropriately. Two concurrent writers skipping one field silently drop data.
 
-### Bảng tương thích schema/app
+### Schema/App Compatibility Matrix
 
-| Trạng thái DB | R1 | R2 |
+| DB State | R1 | R2 |
 |---|---|---|
-| Chỉ cột v1 | Chạy | Chỉ chạy nếu R2 vẫn hỗ trợ v1 |
-| Đã expand v1+v2 | Chạy | Chạy nếu reader/writer được thiết kế đúng |
-| Đã backfill v1+v2 | Chạy | Chạy |
-| Đã drop v1 | **Có thể hỏng** | Chạy |
+| v1 column only | Runs | Runs only if R2 still supports v1 |
+| Expanded v1+v2 | Runs | Runs if readers/writers designed cleanly |
+| Backfilled v1+v2 | Runs | Runs |
+| Dropped v1 | **Breaks** | Runs |
 
-Rollback chỉ bằng cách redeploy R1 sau khi drop cột v1 sẽ không khôi phục schema/data cũ. Đây là lý do **database contract phase phải diễn ra sau** thời hạn rollback ứng dụng; không dùng deploy script tự động drop schema ngay khi tất cả Tomcat nodes healthy.
+Rolling back solely by redeploying R1 after dropping v1 cannot restore old schemas/data. That is why **database contract phases must wait until after** the app rollback window closes—never automate schema drops immediately upon all Tomcat pods turning healthy.
 
-## 15. Chọn rolling, blue-green hay canary theo khả năng tương thích
+## 15. Choosing Rolling, Blue-Green, or Canary by Compatibility
 
-| Phương pháp | Cách thực hiện | Ưu điểm | Cạm bẫy session |
+| Method | Execution | Pros | Session Pitfalls |
 |---|---|---|---|
-| **Rolling** | Thay lần lượt các nodes trong cùng pool | Ít thêm hạ tầng | R1/R2 cùng thấy traffic và đôi khi cùng session state |
-| **Blue-green** | Dựng pool R2 riêng, chuyển traffic từ pool R1 | Rollback routing nhanh, giảm mixed node config | Nếu dùng chung session store, data compatibility vẫn bắt buộc |
-| **Canary** | Đưa một tỷ lệ nhỏ traffic/cohort sang R2 | Phát hiện lỗi sớm, giảm blast radius | Session của một user có thể bị chuyển version nếu phân phối không sticky theo cohort |
-| **All-at-once/maintenance** | Ngừng traffic rồi thay toàn bộ nodes | Tránh mixed-version requests | Có downtime/re-login hoặc cần session migrate riêng |
-| **Parallel-version with cohort affinity** | Giữ user/cohort ổn định ở R1 hoặc R2 | Giảm read/write chéo giữa releases | Cần xử lý crash/scale-in/expiry/failover và session store ownership |
+| **Rolling** | Replaces nodes one by one in the same pool | Minimal extra infra | R1/R2 share live traffic and often shared session state |
+| **Blue-green** | Stands up separate R2 pool, shifts traffic from R1 | Fast routing rollback; clean node configs | Shared session stores still mandate data compatibility |
+| **Canary** | Shifts a small traffic slice/cohort to R2 | Early bug detection, bounded blast radius | Users hop versions if routing isn't cohort-sticky |
+| **All-at-once / maintenance** | Stops traffic, replaces all nodes | Avoids mixed-version requests | Downtime / forced re-logins or dedicated session migration |
+| **Parallel versions with cohort affinity** | Pins users/cohorts steadily to R1 or R2 | Cuts cross-release reads/writes | Must handle crashes, scale-in, expiry, failover, and store ownership |
 
-### Khi không thể bảo đảm forward compatibility
+### When Forward Compatibility Cannot Be Guaranteed
 
-Nếu R1 không thể deserialize state R2, rolling bình thường có rủi ro. Có thể chọn **blue-green với store namespace tách biệt**, định tuyến một cohort sang R2 và migration theo user flow, hoặc chấp nhận yêu cầu re-login khi chuyển cohort. Nhưng tách store làm nảy sinh vấn đề đồng bộ shopping cart/draft, revoke/logout, CSRF và auth giữa hai pools. Chỉ dùng nếu bài toán dữ liệu có lộ trình xử lý đầy đủ.
+If R1 cannot deserialize R2 state, standard rolling deploys are hazardous. Consider **blue-green with isolated store namespaces**, cohort-pinned R2 routing with user-flow migrations, or announced re-logins on cohort shifts. Note that splitting stores raises sync challenges for carts/drafts, logout revocation, CSRF, and auth across pools—adopt only with a full data plan.
 
-### Canary phải sticky theo cả phiên bản, không chỉ theo node
+### Canaries Must Be Sticky by Version, Not Just by Node
 
-Nếu LB chọn canary ngẫu nhiên 1% **mỗi request**, một user có thể liên tục nhảy giữa R1/R2, làm bài kiểm thử session compatibility bị nhiễu và có thể gây mất state. Với ứng dụng stateful, canary nên dùng cohort assignment ổn định (cookie/identity rule được bảo vệ), có thời gian sống và failover policy rõ ràng.
+If the LB sends 1% random requests **per request** to canary R2, a single user ping-pongs between R1 and R2, scrambling compatibility tests and corrupting state. For stateful apps, pin canary cohorts stably (protected cookies/identity rules) with explicit lifetimes and failover policies.
 
-Đồng thời, đừng dùng client-supplied header `X-Canary: true` làm bằng chứng được phép truy cập dữ liệu hoặc feature nhạy cảm. Canary/feature flag không thay authentication/authorization.
+Never trust client-sent `X-Canary: true` headers to grant access to sensitive features or data. Canary/feature flags never substitute for authentication/authorization.
 
-## 16. Readiness, liveness và drain: ba tín hiệu khác nhau
+## 16. Readiness, Liveness, and Draining: Three Distinct Signals
 
-Khi thay node A, LB cần biết thời điểm **ngừng gửi traffic mới** và lúc nào nó có thể nhận traffic trở lại. Một probe chỉ kiểm tra port 8080 đang mở sẽ bỏ qua thời gian WAR bootstrap, session store chưa kết nối được, schema migration chưa xong hoặc ứng dụng đang draining.
+When replacing node A, the LB must know when to **stop sending new traffic** and when A can safely take traffic again. Probing open port 8080 ignores WAR bootstrapping, unready session stores, pending schema checks, and active draining.
 
-| Tín hiệu | Mục đích | Hành vi kỳ vọng |
+| Signal | Purpose | Expected Behavior |
 |---|---|---|
-| **Liveness** | JVM/process còn hoạt động đủ để không bị restart liên tục? | Không đánh fail chỉ vì DB chậm trong vài giây nếu làm restart storm |
-| **Startup** | WAR/context đã hoàn tất quá trình initialization chưa? | Cho cold start/JSP/framework có thời gian hợp lý |
-| **Readiness** | Có nên định tuyến **request mới** vào node? | Trả 503 khi draining, chưa khởi tạo xong hoặc không đáp ứng contract |
-| **In-flight count** | Bao nhiêu requests đang xử lý? | Giảm dần trong grace period, không chỉ dựa vào readiness |
-| **Session compatibility gate** | Node/version có đọc được data hiện còn trong store? | Không đánh ready nếu contract session không được đáp ứng |
+| **Liveness** | Is JVM/process alive enough not to restart repeatedly? | Never fail on brief DB slowness if it causes a restart storm |
+| **Startup** | Have WAR/context initialization completed? | Gives cold starts/JSPs/frameworks reasonable time |
+| **Readiness** | Should **new requests** route to this node? | Return 503 while draining, initializing, or failing contracts |
+| **In-flight count** | How many requests are currently running? | Drops toward zero during grace period; don't check readiness alone |
+| **Session compatibility gate** | Can node/version read live store schemas? | Stay unready until session contracts pass |
 
-### Servlet readiness sử dụng cờ có owner rõ ràng
+### Readiness Servlet with an Explicitly Owned Flag
 
 ~~~java
 import jakarta.servlet.annotation.WebServlet;
@@ -703,25 +703,25 @@ public final class ReadinessServlet extends HttpServlet {
 }
 ~~~
 
-Đây là **một phần** của readiness implementation. Một startup/lifecycle coordinator của ứng dụng cần tạo `AtomicBoolean(false)` dưới khóa `trafficReady`, đặt thành `true` **sau khi** dependencies và session reader đã sẵn sàng, và chuyển về `false` **trước** drain. Không expose endpoint công khai cho bất kỳ ai đổi cờ này. Trong hệ thống dùng Spring Boot Actuator/Kubernetes, có thể ưu tiên readiness mechanism đã được framework quản lý.
+This is **one piece** of a readiness design. An app startup/lifecycle coordinator must bind `AtomicBoolean(false)` under `trafficReady`, flip it to `true` **after** dependencies and session readers initialize, and flip it back to `false` **before** draining. Never expose public endpoints allowing arbitrary callers to toggle this flag. On Spring Boot Actuator/Kubernetes stacks, prefer framework-managed readiness probes.
 
-Không đồng bộ readiness trực tiếp theo một phép check DB quá nặng mỗi request/health poll; dùng kết quả health cache có deadline, phân biệt dependency critical/degraded và thiết kế alert riêng.
+Never run heavy synchronous DB checks on every readiness poll; cache health state with bounded deadlines, distinguish critical vs. degraded dependencies, and alert separately.
 
-### Readiness không tự đợi session cũ hết hạn
+### Readiness Does Not Wait for Old Sessions to Expire
 
-Readiness false làm LB dừng chọn node cho request mới **theo policy sau khi trạng thái lan truyền**, nhưng:
+Flipping readiness false tells the LB to stop routing new requests **once propagated per policy**, yet:
 
-- Các connections/request đang chạy có thể còn được xử lý.
-- Sticky LB có thể vẫn route một số existing sessions/requests tùy drain semantics.
-- Các sessions ở shared store không bị xóa và vẫn có thể do phiên bản khác đọc.
-- WebSocket/streaming có thể sống lâu hơn grace period.
-- Sau khi R2 sẵn sàng, client dùng session cũ vẫn có thể được route sang R2.
+- In-flight connections/requests may keep running.
+- Sticky LBs may continue sending existing sessions depending on drain semantics.
+- Sessions in shared stores remain intact for other versions to read.
+- WebSockets/streams may outlive the grace period.
+- Once R2 becomes ready, clients carrying old sessions can route to R2.
 
-Vì vậy, rollout plan phải có **cả drain contract và session schema contract**.
+Therefore, rollout plans require **both a drain contract and a session schema contract**.
 
-## 17. Trình tự rolling deployment an toàn có kiểm chứng
+## 17. Verified Safe Rolling Deployment Sequence
 
-Một quy trình có thể kiểm tra:
+A verifiable sequence:
 
 ~~~mermaid
 sequenceDiagram
@@ -732,84 +732,84 @@ sequenceDiagram
     participant S as Session store / DB
     participant U as Clients
 
-    Ops->>S: Xác minh expanded schema, session version support
-    Ops->>B: Deploy R2, không vào traffic ngay
-    B->>S: Check store, reader v1/v2, auth keys
+    Ops->>S: Verify expanded schema, session version support
+    Ops->>B: Deploy R2 without live traffic
+    B->>S: Check store, v1/v2 readers, auth keys
     B-->>Ops: Readiness PASS
-    Ops->>LB: Cho R2 nhận canary traffic
-    U->>LB: Request với session từ R1
+    Ops->>LB: Send canary traffic to R2
+    U->>LB: Request with session from R1
     LB->>B: Canary/cohort route
     B->>S: Read v1, write compatible state
     B-->>U: Response
-    Ops->>LB: Drain A/R1 có kiểm soát
-    LB->>A: Hoàn tất in-flight theo policy
-    Ops->>A: Stop sau grace period
-    Ops->>LB: Tăng traffic R2
-    Ops->>Ops: Theo dõi errors, session loss, rollback gate
+    Ops->>LB: Drain A/R1 cleanly
+    LB->>A: Finish in-flight per policy
+    Ops->>A: Stop after grace period
+    Ops->>LB: Ramp up R2 traffic
+    Ops->>Ops: Watch errors, session loss, rollback gates
 ~~~
 
-Sơ đồ minh họa cơ chế tổng thể, không yêu cầu **R2 chỉ có một node** hoặc thực hiện canary và rolling cùng cách trong mọi tổ chức.
+This diagram shows the overall flow; organizations may deploy multiple R2 nodes or split canary/rolling phases differently.
 
-### Bước A — Preflight
+### Step A — Preflight
 
-1. Ghi lại Tomcat/JDK/WAR versions, artifact hash, config, database schema và session serializer.
-2. Xác định R1 có thể đọc R2 state không, R2 có thể đọc R1 không; test automated trên artifact thực.
-3. Xác định active sessions, TTL tối đa, session size, serialization failures và replication lag.
-4. Xác định số nodes sẽ còn sau khi rút một node; chứng minh **N-1 capacity** cho peak RPS, DB pool và memory.
-5. Xác định authentication keys, CSRF, cookie domain/path và SSO callback compatibility.
-6. Đảm bảo migrations mở rộng schema đã được áp dụng, chưa drop fields mà R1 cần.
-7. Chọn rõ phiên bản dùng để rollback và thời điểm bắt đầu **irreversible write** nếu có.
+1. Record Tomcat/JDK/WAR versions, artifact hashes, configs, DB schemas, and session serializers.
+2. Verify whether R1 reads R2 state and R2 reads R1 state via automated tests on real artifacts.
+3. Capture active sessions, max TTLs, session sizes, serialization errors, and replication lag.
+4. Calculate surviving node counts during drain; verify **N-1 capacity** for peak RPS, DB pools, and memory.
+5. Verify auth keys, CSRF, cookie domain/path, and SSO callback compatibility.
+6. Confirm expand migrations ran without dropping fields R1 still needs.
+7. Identify the exact rollback target and when **irreversible writes** begin (if any).
 
-### Bước B — Deploy R2 ở trạng thái chưa nhận traffic
+### Step B — Deploy R2 Out of Rotation
 
-1. Dựng một backend mới hoặc rút một node R1 ra khỏi pool theo thiết kế.
-2. Deploy R2 từ immutable artifact; không chép WAR từng phần trong khi Tomcat nhận requests.
-3. Kiểm tra Context ready, JNDI/DB dependencies, session store connectivity, classpath và logs.
-4. Chạy synthetic checks có **session v1 thật đã ẩn danh/giả lập** từ R1.
-5. Xác minh auth/CSRF và server-generated redirect/cookie dưới đúng public hostname/TLS.
-6. Đánh dấu readiness true chỉ sau khi các checks bắt buộc thành công.
+1. Provision a new backend or drain one R1 node out of the pool.
+2. Deploy R2 from an immutable artifact—never copy partial WAR files while Tomcat serves traffic.
+3. Check Context readiness, JNDI/DB dependencies, session store connectivity, classpaths, and logs.
+4. Run synthetic probes carrying **anonymized/synthetic v1 sessions** created on R1.
+5. Verify auth/CSRF and server-generated redirects/cookies under the real public hostname/TLS.
+6. Flip readiness true only after all mandatory checks pass.
 
-### Bước C — Canary và mixed-version
+### Step C — Canary and Mixed-Version Window
 
-1. Đưa một tỷ lệ/cohort nhỏ traffic vào R2, theo dõi session loss, login redirects, 4xx/5xx và rollback safety.
-2. Kiểm tra traffic tới R1 vẫn đọc được state mà R2 đã ghi nếu rollback/failover đòi hỏi.
-3. Theo dõi session deserialization exception và unknown schema/version counters.
-4. Kiểm tra R2 không tạo side effects/DB schema mà R1 không thể xử lý.
-5. Giảm/stop rollout ngay nếu xuất hiện mất phiên bất thường, CSRF failures, corrupt state hoặc unexpected migration rate.
+1. Route a small slice/cohort to R2; monitor session drops, login redirects, 4xx/5xx, and rollback readiness.
+2. Confirm traffic hitting R1 still reads state updated by R2 if rollback/failover requires it.
+3. Watch session deserialization exceptions and unknown schema/version counters.
+4. Verify R2 emits no side effects/DB writes that break R1.
+5. Halt/freeze rollout immediately on unexpected session loss, CSRF failures, corrupted state, or abnormal migration spikes.
 
-### Bước D — Drain node R1 tiếp theo
+### Step D — Drain the Next R1 Node
 
-1. Chuyển backend sang drain/weight=0 hoặc đặt readiness false theo cơ chế LB.
-2. Chờ LB routing state/EndpointSlice cập nhật; không chỉ sleep một số giây cố định mà bỏ metrics.
-3. Để in-flight requests có thời gian hoàn thành, xử lý streaming/WebSocket theo deadline.
-4. Chuyển/hủy background consumers, scheduled jobs, leader lease an toàn.
-5. Nếu dùng sticky + local-only session, thực hiện migration đã kiểm thử hoặc chấp nhận session loss/re-login theo SLA.
-6. Dừng Tomcat đúng signal/lifecycle, không kill -9 trừ khi đã vượt deadline hoặc incident bắt buộc.
+1. Put the backend into drain / `weight=0` or set readiness false per LB mechanics.
+2. Wait for LB routing/`EndpointSlice` updates to propagate—watch metrics rather than relying solely on blind sleeps.
+3. Let in-flight requests finish and close streams/WebSockets within deadlines.
+4. Hand over or stop background consumers, scheduled jobs, and leader leases safely.
+5. With sticky + local-only sessions, run tested migration or accept SLA-documented session loss/re-login.
+6. Stop Tomcat cleanly via signals/lifecycle—avoid `kill -9` unless deadlines breach or incidents require it.
 
-### Bước E — Kết thúc rollout
+### Step E — Complete Rollout
 
-1. Lặp node-by-node, không cho quá nhiều backend mất readiness cùng lúc.
-2. Sau khi mọi node chạy R2, vẫn giữ old session readers/writers cần thiết **qua session lifetime và rollback window**.
-3. Không drop database columns hoặc xóa signing keys cũ ngay.
-4. Xác minh RTO/RPO, performance và các trạng thái session thực tế; chỉ sau đó mới đóng change.
-5. Lên kế hoạch **release contract** riêng để loại legacy readers/fields sau khi có bằng chứng không còn consumer cũ.
+1. Proceed node by node without dropping too many backends simultaneously.
+2. Once all nodes run R2, keep legacy session readers/writers **across the full session lifetime and rollback window**.
+3. Do not drop old DB columns or signing keys immediately.
+4. Verify RTO/RPO, performance, and live session health before closing the change.
+5. Schedule a separate **contract release** to retire legacy readers/fields once evidence proves zero old consumers remain.
 
-### Khi cần dừng hoặc rollback
+### When to Halt or Roll Back
 
-Một rollback trigger nên cụ thể hơn “có lỗi”:
+Define concrete rollback triggers beyond "errors happened":
 
-- Tỷ lệ session deserialization failure > ngưỡng đã đặt.
-- Login success rate/403 CSRF thay đổi vượt SLO ở canary.
-- Cart/draft state validation mismatch, revision conflict hoặc data loss.
-- HTTP p99, 5xx, queue depth, GC/Metaspace xấu hơn baseline trong khoảng xác định.
-- DB migration không còn backward compatible.
-- Một node lỗi khiến remaining nodes không đủ capacity N-1.
+- Session deserialization failure rate exceeds threshold.
+- Canary login success or 403 CSRF rates breach SLOs.
+- Cart/draft validation mismatches, revision conflicts, or data loss.
+- HTTP p99, 5xx, queue depths, or GC/Metaspace regress past baseline over a window.
+- DB migration breaks backward compatibility.
+- A node outage leaves survivors below N-1 capacity.
 
-**Không tự động rollback về R1** nếu R2 đã ghi dữ liệu mà R1 không đọc được: rollback binary có thể làm lỗi lan rộng. Khi ấy cần chuyển traffic tới R2 healthy/roll-forward, dừng writes không tương thích, hoặc thực hiện data migration/backfill được phê duyệt.
+**Never automatically roll back to R1** if R2 already persisted state R1 cannot read: a binary rollback spreads failures wider. Instead, route traffic to healthy R2/roll forward, stop incompatible writes, or execute an approved data migration/backfill.
 
-## 18. Rolling trong Kubernetes: probes, EndpointSlices và termination
+## 18. Rolling in Kubernetes: Probes, `EndpointSlices`, and Termination
 
-Với Kubernetes, `Deployment` có `maxSurge` và `maxUnavailable` để kiểm soát số Pods mới/cũ cùng tồn tại. Ví dụ đoạn cấu hình minh họa:
+In Kubernetes, `Deployment` uses `maxSurge` and `maxUnavailable` to bound concurrent new and old Pods. Illustrative snippet:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -856,108 +856,108 @@ spec:
             timeoutSeconds: 2
 ~~~
 
-**Chưa phải Deployment đầy đủ:** ví dụ không khai báo container resources, service account, securityContext, env/Secrets, volume, imagePullPolicy, Service/Ingress, PodDisruptionBudget hoặc cấu hình graceful stop. `registry.example.test` là hostname mẫu; `/shop/internal/live` phải được ứng dụng cung cấp. Cần bổ sung `resources.requests/limits` và security chính thức trước khi dùng thật.
+**Incomplete Deployment:** omits `resources`, `serviceAccount`, `securityContext`, env/Secrets, volumes, `imagePullPolicy`, Service/Ingress, `PodDisruptionBudget`, and graceful shutdown config. `registry.example.test` is a sample registry; the app must provide `/shop/internal/live`. Always define `resources.requests/limits` and security hardening before real use.
 
-Kubernetes đánh dấu các terminating Pod endpoints là `ready=false` trong EndpointSlice theo semantics hiện hành. Nhưng thay đổi routing không luôn xảy ra ngay ở mọi Ingress, gateway, connection pool hoặc client; một số kết nối cũ vẫn còn sống. `terminationGracePeriodSeconds` là giới hạn tổng cho shutdown hooks, không phải bảo đảm mọi request/WebSocket đã hoàn thành.
+Kubernetes marks terminating Pod endpoints `ready=false` in `EndpointSlice` per current semantics. However, route updates are not instantaneous across all Ingresses, gateways, connection pools, or clients; existing sockets stay open. `terminationGracePeriodSeconds` caps total shutdown hook time—it does not guarantee every request or WebSocket finishes.
 
-### Cần gì ngoài probe?
+### What Is Needed Beyond Probes?
 
-- Ứng dụng/Tomcat nhận SIGTERM, hoàn tất in-flight và cleanup resources với deadline.
-- Nếu cần **drain trước khi kill**, orchestration nên có preStop hook hoặc coordinated rollout step phù hợp; chỉ `sleep 10` không tự đảm bảo session migration.
-- `PodDisruptionBudget` giúp hạn chế voluntary disruptions nhưng **không** tạo extra capacity nếu cluster đã quá tải.
-- `maxUnavailable=0` điều khiển rolling update availability của Deployment, không tự tính DB/session store headroom hay bảo đảm không có bất kỳ request 5xx nào.
-- Autoscaler có thể scale-in pod đang giữ nhiều sessions/WebSockets; cần cùng lifecycle drain/reconnect như rolling deploy.
-- Nếu session nằm ở pod-local heap/filesystem, việc thay Pod có thể làm session mất dù Kubernetes Service còn chạy bình thường.
+- App/Tomcat handles `SIGTERM`, finishes in-flight work, and cleans up resources within the deadline.
+- For **draining before kill**, combine `preStop` hooks or coordinated rollout steps; `sleep 10` alone never guarantees session migration.
+- `PodDisruptionBudget` limits voluntary evictions, yet **never** creates capacity on an overloaded cluster.
+- `maxUnavailable=0` governs Deployment rolling availability—it never checks DB/session store headroom or guarantees zero 5xxs.
+- Autoscalers can scale in pods holding live sessions/WebSockets; apply identical drain/reconnect lifecycles as rolling deploys.
+- If sessions reside in pod-local heap/filesystems, Pod replacement drops sessions even while the Kubernetes Service stays green.
 
-### Không dùng readiness để kiểm tra mọi thay đổi cơ sở dữ liệu theo request
+### Never Use Readiness to Check Every DB Migration Per Request
 
-Readiness probe chạy đều đặn; nếu mỗi lần probe cố migrate schema hoặc thực hiện SQL scan nặng, nó làm tăng tải DB và có thể khiến nhiều Pods rơi vào trạng thái not-ready cùng lúc. Migration là bước riêng của release pipeline, readiness chỉ kiểm tra điều kiện tối thiểu và tín hiệu đã khởi tạo xong.
+Readiness probes fire continuously; running schema migrations or heavy SQL scans per probe overloads the DB and can mark all Pods not-ready simultaneously. Run migrations as dedicated release-pipeline steps; keep readiness focused on minimal startup/dependency gates.
 
-## 19. HAProxy: chuyển một server sang drain và quay lại
+## 19. HAProxy: Shifting a Server to Drain and Back
 
-HAProxy Runtime API có state `ready`, `drain` và `maint`. Theo tài liệu:
+HAProxy's Runtime API supports `ready`, `drain`, and `maint` states. Per docs:
 
-| State | Nhận traffic thông thường? | Health checks? | Mục đích |
+| State | Receives Normal Traffic? | Health Checks? | Purpose |
 |---|---|---|---|
-| `ready` | Có | Có | Phục vụ bình thường |
-| `drain` | Loại khỏi phân phối traffic mới thông thường | Có | Cho phép drain/persistent traffic theo policy |
-| `maint` | Không | Không | Bảo trì node |
+| `ready` | Yes | Yes | Normal serving |
+| `drain` | Removed from normal new traffic distribution | Yes | Allows draining/persistent traffic per policy |
+| `maint` | No | No | Node maintenance |
 
-Ví dụ **chỉ để học trong lab có HAProxy Runtime API socket được bảo vệ**:
+**Lab-only example using a secured HAProxy Runtime API socket:**
 
 ~~~bash
-# Giả định HAProxy được cấu hình một admin UNIX socket private.
-# Không chạy trên production khi chưa có change/runbook phê duyệt.
+# Assumes HAProxy is configured with a private admin UNIX socket.
+# Never run in production without an approved change/runbook.
 echo "set server shop_backend/tomcat_a state drain" |
   sudo socat stdio /run/haproxy/admin.sock
 
-# Khi node đã được redeploy và kiểm thử readiness thành công:
+# Once node is redeployed and passes readiness checks:
 echo "set server shop_backend/tomcat_a state ready" |
   sudo socat stdio /run/haproxy/admin.sock
 ~~~
 
-`shop_backend/tomcat_a` và socket path là **ví dụ**, phải khớp backend/server names thật. `drain` không có nghĩa mọi persistent sessions hoặc WebSockets sẽ bị cắt ngay; sticky/connection behavior tùy version/cookie policy. Trước khi stop cần quan sát connections và in-flight requests.
+`shop_backend/tomcat_a` and socket path are **examples**—match real backend/server names. `drain` does not immediately sever persistent sessions or WebSockets; sticky/connection behavior depends on version/cookie rules. Watch connections and in-flight requests before stopping Tomcat.
 
-Quan trọng: Runtime API thay đổi **trong bộ nhớ của HAProxy**, không tự ghi vào file config. Sau HAProxy reload/restart, state có thể trở về theo config/operational policy. Vì vậy, release controller phải phối hợp trạng thái runtime với source-of-truth/config management và trạng thái readiness thực tế; không coi một câu lệnh drain là trạng thái bền vững qua mọi restart.
+Important: Runtime API updates live **in HAProxy's memory**, not persisted to config files. Reloading/restarting HAProxy resets states per config/ops policy. Release controllers must keep runtime states aligned with config management and true readiness—never treat one drain command as durable across restarts.
 
-### Tránh duplicate request khi proxy retry
+### Avoiding Duplicate Requests on Proxy Retries
 
-Một POST vào R1 có thể đã commit DB rồi connection tới LB bị đứt khi R1 bị drain/kill. Nếu LB retry POST sang R2 mà không có idempotency, người dùng có thể bị tạo hai đơn hàng.
+A POST to R1 can commit to the DB right before the LB connection breaks during R1's drain/kill. If the LB retries that POST to R2 without idempotency, users get duplicate orders.
 
-Hãy thiết kế:
+Design safeguards:
 
-- Graceful drain không cắt vội request đang chạy.
-- Timeout và deadline truyền qua LB/Servlet/DB phù hợp.
-- `Idempotency-Key` cho các nghiệp vụ tạo side effects; deduplication **trong authoritative store** với unique constraint/transaction.
-- Không tự động retry request non-idempotent mà không có business contract rõ ràng.
-- Tracing request ID/correlation ID để truy vết cả R1 và R2, không log session token.
+- Graceful drains that do not abruptly sever running requests.
+- Aligned timeout/deadline propagation across LB/Servlet/DB.
+- `Idempotency-Key` on side-effecting operations with deduplication **in the authoritative store** via unique constraints/transactions.
+- Never auto-retry non-idempotent requests without explicit business contracts.
+- Request/correlation IDs tracing both R1 and R2 without logging session tokens.
 
-## 20. WebSocket/SSE và công việc chạy nền khi chuyển phiên bản
+## 20. WebSockets/SSE and Background Jobs Across Version Transitions
 
-WebSocket connection gắn với **một socket tới một node**. LB không thể chuyển một WebSocket đang mở từ R1 sang R2 mà giữ nguyên trạng thái TCP/WebSocket. Khi drain, client cần:
+WebSocket connections bind to **one socket on one node**. The LB cannot transfer an open WebSocket from R1 to R2 preserving TCP/WebSocket state. During draining, clients should:
 
-1. Nhận close có ý nghĩa nếu vẫn còn đường truyền; trong crash thì phát hiện disconnect/timeout.
-2. Reconnect với exponential backoff và jitter.
-3. Re-authenticate, subscribe lại và kiểm tra quyền.
-4. Resume events qua sequence/ACK/replay hoặc nhận snapshot mới.
-5. Hỗ trợ thay đổi schema message từ R1 sang R2 trong cùng mixed window.
+1. Receive a meaningful close frame while the link remains open; on crashes, detect disconnect/timeout.
+2. Reconnect using exponential backoff and jitter.
+3. Re-authenticate, resubscribe, and re-verify permissions.
+4. Resume missed events via sequence/ACK/replay or fetch a fresh snapshot.
+5. Handle message schema changes between R1 and R2 during the mixed window.
 
-SSE cũng là một response streaming kéo dài, cần deadline/drain/resume theo event ID nếu dữ liệu quan trọng. Rolling session state không tự bảo toàn socket, in-flight stream hoặc server-side subscription registry.
+SSE is similarly a long-lived HTTP stream requiring deadlines, draining, and `Last-Event-ID` resumption when events matter. Rolling session state never preserves open sockets, in-flight streams, or local subscription registries.
 
-### Scheduled jobs và consumers
+### Scheduled Jobs and Consumers
 
-Khi R1/R2 cùng chạy, một scheduled job có thể được thực thi **hai lần** nếu cả hai WAR cùng có scheduler. Những job đọc/ghi database schema mới và cũ có thể xung đột. Nên chọn ownership rõ ràng:
+While R1 and R2 coexist, scheduled jobs can run **twice** if both WARs start schedulers. Jobs reading/writing old and new DB schemas can collide. Enforce clear ownership:
 
-- Leader election/lease có fencing token hoặc job scheduler có cluster coordination.
-- Consumer group/partition ownership đối với message broker.
-- Transactional outbox và idempotent handlers cho sự kiện quan trọng.
-- Drain/handover của job trước khi node stop; không để R1 tiếp tục job cũ sau khi R2 đã bắt đầu.
-- Kiểm thử retry/failover khi job commit xong nhưng ack chưa gửi.
+- Leader election/leases with fencing tokens or cluster-coordinated job schedulers.
+- Message broker consumer groups / partition ownership.
+- Transactional outboxes and idempotent handlers for critical events.
+- Safe job draining/handover before stopping a node—never let R1 keep running an old job after R2 took over.
+- Test retry/failover when a job commits before sending its ACK.
 
-Không dùng `static boolean isLeader` trong một WAR để điều phối leader giữa nhiều JVM. Một biến static chỉ sống trong process/classloader của nó.
+Never coordinate leadership across JVMs with `static boolean isLeader` in a WAR—static fields exist strictly per process/classloader.
 
-## 21. Observability riêng cho mixed-version session rollout
+## 21. Observability Dedicated to Mixed-Version Session Rollouts
 
-Để phát hiện lỗi session compatibility, chỉ số CPU/GC và HTTP 5xx là **chưa đủ**. Một R2 có thể mất giỏ hàng nhưng vẫn trả HTTP 200 hoặc tạo session mới lặng lẽ. Cần có metrics ở tầng **session reader/writer và nghiệp vụ**.
+CPU/GC and HTTP 5xx alone **miss** session compatibility bugs. R2 might drop carts while returning HTTP 200 or spawning blank sessions silently. Instrument the **session reader/writer and business layers**.
 
-| Nhóm | Metric hoặc event cần đo | Ý nghĩa |
+| Group | Metric or Event to Track | Meaning |
 |---|---|---|
-| Node/release | Live backends theo `release`, readiness transitions, drain state | Cửa sổ R1/R2 cùng phục vụ thực tế |
-| Session lifecycle | Active/created/expired/rejected sessions, invalidations | Có session churn/loss khi chuyển node? |
-| Serialization | Deserialization/serialization failures theo exception class | Class/UID/format mismatch |
-| Session schema | Reads/writes theo `schema_version`, unknown version count | R1/R2 đang đọc/ghi những format nào? |
-| Migration | Legacy-to-current migrations thành công/thất bại, migration lag | Khi nào có thể contract? |
-| Concurrency | Revision conflicts, CAS retries, stale-write rejections | Có lost-update risk khi hai phiên bản ghi? |
-| Authentication | Login success, forced re-login, CSRF 403, token verification failures | Có gây mất phiên hoặc hở bảo mật? |
-| Business continuity | Cart validation mismatch, draft recovery, duplicate order count | Người dùng mất/sai dữ liệu không? |
-| Replication/store | Replication errors, pending bytes, store latency, expirations | Backup có nhận state trước failover? |
-| LB/Kubernetes | Healthy backend count, traffic per version, terminating endpoints | Routing/drain có đúng kế hoạch? |
-| JVM/Tomcat | Heap, GC pauses, threadsBusy, request latency p95/p99 | Version mới có ảnh hưởng capacity? |
+| Node/release | Live backends by `release`, readiness transitions, drain state | Real R1/R2 coexistence window |
+| Session lifecycle | Active/created/expired/rejected sessions, invalidations | Session churn/loss on node switches? |
+| Serialization | Serialization/deserialization errors by exception class | Class/UID/format mismatches |
+| Session schema | Reads/writes by `schema_version`, unknown version counts | Which formats R1/R2 actually use |
+| Migration | Legacy-to-current migration successes/failures, migration lag | When is it safe to contract? |
+| Concurrency | Revision conflicts, CAS retries, stale-write rejections | Lost-update risks across versions? |
+| Authentication | Login successes, forced re-logins, CSRF 403s, token failures | Session drops or security regressions? |
+| Business continuity | Cart mismatches, draft recoveries, duplicate order counts | Real user data loss/corruption? |
+| Replication/store | Replication errors, pending bytes, store latency, expirations | Are backups updated before failover? |
+| LB/Kubernetes | Healthy backend counts, traffic per release, terminating endpoints | Routing/draining following plan? |
+| JVM/Tomcat | Heap, GC pauses, `threadsBusy`, request p95/p99 | Did the new release shrink capacity? |
 
-### Đặt tên metric minh họa
+### Illustrative Metric Naming
 
 ~~~text
-# Tên/tags minh họa cần instrumentation riêng, không phải metric mặc định Tomcat.
+# Illustrative names/tags requiring custom instrumentation, not Tomcat built-ins.
 session_schema_reads_total{release="R2",schema="v1"} 1500
 session_schema_reads_total{release="R2",schema="v2"}  400
 session_deserialization_failures_total{release="R2",reason="InvalidClassException"} 3
@@ -967,9 +967,9 @@ rolling_backend_ready{release="R1",node="tomcat-a"} 1
 rolling_backend_ready{release="R2",node="tomcat-b"} 1
 ~~~
 
-Không tạo metric label theo `JSESSIONID`, username, email, cart ID hoặc request ID. Đó là dữ liệu cá nhân/nhạy cảm và sẽ làm series cardinality lớn. Dùng labels ổn định như release, node, schema version, exception class chuẩn hóa, feature class hoặc outcome.
+Never put `JSESSIONID`, usernames, emails, cart IDs, or request IDs in metric labels—that leaks PII and explodes series cardinality. Use bounded labels like release, node, schema version, normalized exception class, feature category, or outcome.
 
-### Log diagnostic không chứa secrets
+### Secret-Free Diagnostic Logs
 
 ~~~json
 {
@@ -984,271 +984,271 @@ Không tạo metric label theo `JSESSIONID`, username, email, cart ID hoặc req
 }
 ~~~
 
-Trong production, event phải được redact; không log raw serialized bytes, JSESSIONID, auth token, Principal object hoặc toàn bộ user attributes. Correlation ID chỉ có thể dùng để ghép log khi được sinh/validated ở trust boundary; không chấp nhận chuỗi tùy ý quá dài từ HTTP client.
+Always redact production events: never log raw serialized bytes, `JSESSIONID`, auth tokens, `Principal` objects, or full user attributes. Correlation IDs are trustworthy for log stitching only when generated/validated at a trust boundary—never accept arbitrary oversized client strings.
 
-### Có thêm guardrail về correctness
+### Add Correctness Guardrails
 
-Một rollout có thể được coi là lỗi dù tất cả JVM healthy nếu:
+A rollout can fail even while all JVMs look green if:
 
-- R2 session schema v1 reads thành công nhưng dữ liệu cart không đúng.
-- R2 bắt đầu ghi schema v3 khi R1 chỉ hiểu tới v2.
-- Session invalidations hoặc forced logins tăng đột biến.
-- CSRF failures tại một phiên bản tăng trong khi phiên bản kia không tăng.
-- Cùng business idempotency key xuất hiện hai transaction đã commit.
+- R2 succeeds reading session schema v1 yet produces wrong cart data.
+- R2 begins writing schema v3 while R1 only understands up to v2.
+- Session invalidations or forced re-logins spike.
+- CSRF failures jump on one release while staying flat on the other.
+- Two committed transactions share one business idempotency key.
 
-Hãy bổ sung **business invariants**, không chỉ HTTP status.
+Monitor **business invariants**, not merely HTTP status codes.
 
-## 22. Ma trận kiểm thử tương thích qua hai phiên bản
+## 22. Two-Version Compatibility Test Matrix
 
-Trước khi chạm production, phải chạy integration tests trên **artifact R1 thật và artifact R2 thật**, không chỉ unit test một class trong R2.
+Before touching production, run integration tests on **real R1 and R2 artifacts**, not just isolated unit tests inside R2.
 
-### Ma trận đọc/ghi cơ bản
+### Basic Read/Write Matrix
 
-| Writer | Reader | Dữ liệu thử | Kỳ vọng |
+| Writer | Reader | Test Data | Expectation |
 |---|---|---|---|
-| R1 | R1 | Session schema v1 | Giữ nguyên baseline |
-| R1 | R2 | Legacy session đã đăng nhập/giỏ hàng | Đọc, xử lý, không mất dữ liệu |
-| R2 | R2 | New session/schema | Đọc/ghi đúng nghiệp vụ |
-| R2 | R1 | State do R2 ghi trong mixed window | Đọc được nếu đã cam kết forward compatibility |
-| R1 và R2 đồng thời | R1/R2 | Hai request cập nhật cùng cart | Không lost update, revision conflict có xử lý |
-| R1 → R2 → R1 | R1 | Canary rồi rollback | Auth/cart/CSRF còn đúng |
-| R2 → R1 → R2 | R2 | Failover qua lại | Không state corruption |
-| R1 serialize | R2 deserialize | Invalid/missing/extra fields | Fallback an toàn hoặc reject có kiểm soát |
+| R1 | R1 | Session schema v1 | Baseline intact |
+| R1 | R2 | Legacy logged-in / cart session | Reads, processes, zero data loss |
+| R2 | R2 | New session/schema | Reads/writes accurately |
+| R2 | R1 | State written by R2 in mixed window | Readable if forward compatibility promised |
+| Concurrent R1 and R2 | R1/R2 | Two requests edit same cart | Zero lost updates; revision conflicts handled |
+| R1 → R2 → R1 | R1 | Canary then rollback | Auth/cart/CSRF remain valid |
+| R2 → R1 → R2 | R2 | Back-and-forth failover | Zero state corruption |
+| R1 serializes | R2 deserializes | Invalid/missing/extra fields | Safe fallback or controlled rejection |
 
-### Kịch bản lifecycle
+### Lifecycle Scenarios
 
-1. Session tạo ở R1 trước deploy, còn hạn khi R2 ready.
-2. Session được refresh liên tục khiến TTL trượt tới cuối rollout.
-3. Session chỉ lưu ở heap A; A bị drain, B không có replica.
-4. DeltaManager async replication đang pending khi A crash.
-5. BackupManager backup node chưa nhận Context cùng version.
-6. Session được persist tại shutdown/reload, sau đó chạy R2.
-7. Session chứa một object không Serializable.
-8. Session có Java class name giống nhưng UID/field khác.
-9. R2 ghi unknown future schema, R1 đọc lại; kiểm tra không overwrite bằng default.
-10. Session principal/authentication data không restore được dù cart còn.
-11. Login session ID bị rotate đúng policy, cookie cũ bị vô hiệu hóa.
-12. CSRF token/session repo từ R1 được R2 chấp nhận hợp lệ hoặc chuyển đổi có kiểm soát.
-13. Rollback sau khi DB đã được expand nhưng chưa contract.
-14. Rollback sau khi R2 đã ghi những giá trị enum/status mới.
-15. Một replica bị network partition, split-brain/lost update test theo store contract.
-16. Hơn một browser tab gửi requests cùng session.
-17. Hai phiên bản đồng thời chạy scheduler/consumer.
-18. Long-lived WebSocket/SSE được disconnect rồi reconnect tới release khác.
-19. Pod bị SIGTERM trong khi POST đã commit nhưng response chưa gửi.
-20. LB và session store gặp lỗi cùng thời điểm; đo RTO/RPO thực tế.
+1. Session created on R1 pre-deploy remains valid when R2 turns ready.
+2. Sliding session renewals extend TTL until late in rollout.
+3. Session lives only on A's heap; A drains and B lacks replicas.
+4. `DeltaManager` async replication still pending when A crashes.
+5. `BackupManager` backup node lacks the matching Context version.
+6. Session persisted on shutdown/reload, then restored under R2.
+7. Session carries a non-`Serializable` object.
+8. Same Java class name with changed UID/fields.
+9. R2 writes unknown future schema, R1 reads back—verify R1 does not overwrite with empty defaults.
+10. Auth `Principal` fails restore even while cart survives.
+11. Login rotates session ID per policy and invalidates old cookie.
+12. CSRF token/repo from R1 accepted or safely transitioned by R2.
+13. Rollback after DB expanded but before contract.
+14. Rollback after R2 wrote new enum/status values.
+15. Replica partitioned; test split-brain/lost updates per store contract.
+16. Multiple browser tabs sending requests in the same session.
+17. Both versions running schedulers/consumers simultaneously.
+18. Long-lived WebSocket/SSE disconnected and reconnected to the other release.
+19. Pod receives `SIGTERM` after POST commits yet before response sends.
+20. LB and session store degrade simultaneously; measure real RTO/RPO.
 
-### Kết quả test phải ghi cả trạng thái nghiệp vụ
+### Tests Must Assert Business State
 
-Một script chỉ assert `HTTP 200` là không đủ. Cần xác minh:
+Scripts asserting only `HTTP 200` miss silent bugs. Assert:
 
-- User ID và tenant trong session trùng với thông tin auth đã kiểm tra.
-- Cart ID còn hợp lệ, cart lines và quantities không bị mất/trùng.
-- CSRF/roles không bị reset theo đường tắt làm bỏ qua bảo vệ.
-- Session expiration/invalidation được phản ánh nhất quán.
-- Revision tăng đúng và optimistic conflicts không overwrite âm thầm.
-- Requests với idempotency key không tạo thêm transaction.
-- Payload output và logs không chứa session secret.
+- Session user ID and tenant match verified auth context.
+- Cart ID stays valid with zero lost or duplicated lines/quantities.
+- CSRF/roles are never silently reset to bypass protections.
+- Session expiration/invalidation propagates consistently.
+- Revisions increment properly; optimistic conflicts never overwrite silently.
+- Retried requests with an idempotency key create zero duplicate transactions.
+- Responses and logs leak zero session secrets.
 
-## 23. Ví dụ thử phiên bằng HTTP qua hai backend trong lab
+## 23. Testing Sessions over HTTP Across Two Lab Backends
 
-Ứng dụng thử nghiệm nên cung cấp các endpoint **chỉ cho staging/private network**, ví dụ:
+Test apps should expose **staging/private-network-only** endpoints such as:
 
-| Endpoint lab | Hành vi |
+| Lab Endpoint | Behavior |
 |---|---|
-| `POST /shop/test-session/cart` | Tạo/cập nhật giỏ hàng giả trong session |
-| `GET /shop/test-session/cart` | Trả cart ID, revision, dữ liệu test đã lọc |
-| `GET /shop/internal/release` | Trả release ID và node ID, không có secret |
-| `GET /shop/internal/ready` | Trả 200/503 theo readiness |
+| `POST /shop/test-session/cart` | Creates/updates synthetic cart in session |
+| `GET /shop/test-session/cart` | Returns cart ID, revision, filtered test data |
+| `GET /shop/internal/release` | Returns release ID and node ID, zero secrets |
+| `GET /shop/internal/ready` | Returns 200/503 per readiness |
 
-Không tạo các endpoint test này trên production công khai. Tối ưu là để test chạy trên bản clone staging của WAR, với authentication và dữ liệu giả lập.
+Never deploy test endpoints to public production. Run tests against a staging clone of the WAR with auth and synthetic data.
 
-### Kiểm thử bằng cookie jar
+### Testing with a Cookie Jar
 
 ~~~bash
-# Chỉ dùng trên môi trường staging có DNS/TLS hợp lệ.
+# Use only in staging with valid DNS/TLS.
 BASE="https://app-staging.example.test/shop"
 COOKIE_FILE="/tmp/tomcat-rolling-cookies.txt"
 
-# Gọi node R1 qua rule/canary cohort của LB đã được chuẩn bị.
+# Hit R1 node via prepared LB rule/canary cohort.
 curl --fail-with-body --show-error --silent \
   --cookie-jar "$COOKIE_FILE" \
   "$BASE/test-session/cart"
 
-# Giữ cùng cookie sau khi đổi traffic rule để tới R2.
+# Reuse the same cookie after switching traffic rules to hit R2.
 curl --fail-with-body --show-error --silent \
   --cookie "$COOKIE_FILE" \
   "$BASE/test-session/cart"
 ~~~
 
-Ở trên giả định `GET` cho route đọc state; ví dụ không bao gồm `POST` update vì cần biết chính xác body, CSRF và authentication của ứng dụng staging. Khi muốn ép request tới R1/R2, phải dùng cohort routing/LB policy có kiểm soát; chỉ đổi Host header tùy tiện không bảo đảm chọn đúng backend.
+This assumes `GET` reads state; `POST` examples are omitted because staging bodies, CSRF, and auth differ per app. Use controlled cohort routing/LB rules to target R1 vs. R2—arbitrary `Host` overrides don't guarantee backend selection.
 
-Cookie jar có thể chứa token phiên thật, dù chỉ là staging. Không lưu cookie vào repo/CI artifact công khai; set quyền file phù hợp, xóa theo test cleanup và không in nguyên nội dung ra console logs.
+Cookie jars hold real session tokens even in staging. Never commit cookies into repos or public CI artifacts; restrict file permissions, delete on cleanup, and never print contents to console logs.
 
-### Thử ép lỗi ClassNotFoundException
+### Forcing a `ClassNotFoundException` in Lab
 
-Trong lab, tạo R2 lưu một optional session attribute thuộc class **chỉ tồn tại ở R2** và định tuyến session đến R1. Quan sát cách Manager/store xử lý khi deserialize. Kỳ vọng là test phát hiện lỗi, không phải làm production an toàn. Sau đó thay bằng representation phiên bản hóa/stable DTO và xác minh lỗi biến mất cùng với việc business state được bảo toàn.
+In the lab, have R2 write an optional session attribute of a class **existing only in R2**, then route the session to R1. Observe how your Manager/store handles deserialization—expect the test to catch the fault rather than assuming production is safe. Replace it with a versioned/stable DTO representation and verify the error disappears while business state survives.
 
-**Không đưa payload Java serialized từ nguồn không đáng tin vào session store để “test” bằng cách trực tiếp deserialize bất kỳ byte stream nào.** Dùng test objects được tạo bởi WAR fixture trong mạng lab và bảo vệ store.
+**Never feed untrusted Java serialized bytes into a session store to "test" arbitrary deserialization.** Use objects produced by your lab WAR fixture inside a secured store.
 
-### Thử rollback
+### Testing Rollback
 
-1. Chạy R1, tạo session v1 và ghi cart revision 10.
-2. Deploy R2 canary, đọc cart revision 10.
-3. R2 cập nhật cart revision 11 bằng format tương thích.
-4. Rollback routing sang R1, đọc cart revision 11.
-5. Nếu R1 không đọc được hoặc revision rơi về 10, contract **FAIL**.
-6. Khi contract FAIL, sửa schema/dual-write/cohort design thay vì bỏ qua assert.
+1. Run R1, create a v1 session, and write cart revision 10.
+2. Deploy R2 canary and read cart revision 10.
+3. Have R2 write cart revision 11 in the compatible format.
+4. Roll routing back to R1 and read cart revision 11.
+5. If R1 errors or drops back to revision 10, the contract **FAILS**.
+6. On failure, fix schemas, dual-writes, or cohort isolation rather than relaxing assertions.
 
-Phép thử này nên chạy tự động trong CI/staging khi code thay đổi serialized DTO, security context, session store serializer hoặc DB mapping; không đợi tới lúc failover production mới biết.
+Automate this check in CI/staging whenever DTOs, security contexts, serializers, or DB mappings change—never wait for a production failover to discover incompatibility.
 
-## 24. Troubleshooting theo lỗi và triệu chứng
+## 24. Troubleshooting by Error and Symptom
 
-| Triệu chứng/log | Nguyên nhân có thể | Điều cần kiểm tra |
+| Symptom / Log | Possible Cause | What to Check |
 |---|---|---|
-| `InvalidClassException` | `serialVersionUID`/class serialization không tương thích | R1/R2 JAR hash, UID/field differences, classloader |
-| `ClassNotFoundException` khi restore | Session chứa class chỉ có ở release khác | Session attributes, WAR/dependency runtime, package names |
-| `StreamCorruptedException` hoặc deserialize fail | Bytes/format/store codec khác hoặc data bị hỏng | Serializer version, storage integrity, tracing an toàn |
-| `ClassCastException` sau restore | Attribute đổi kiểu, app cast trực tiếp | Contract key → type và reader fallback |
-| Null/0 sau deserialize, HTTP 200 | Field mới đọc từ session cũ có default | Validation/defaults, business invariants |
-| Cart mất món khi request qua hai nodes | Lost update của shared store/replication | Revision/CAS, requests concurrent, dirty tracking |
-| Login loop sau rollout | Principal/auth serialization, token keys, cookie path/scheme | Realm, persistAuth, security framework, proxy headers |
-| POST 403 sau rollover | CSRF token/state repo khác version | CSRF session data, filter changes, SameSite |
-| User bị logout khi A down | Sticky local session, không có replica | Manager, affinity, failover and RPO policy |
-| Session tồn tại nhưng role sai | Auth schema semantic mismatch | Authorization ở service, migration/security audit |
-| R2 healthy nhưng /cart 500 | R2 reader không hiểu stored session schema | Schema version metrics, stack trace |
-| Rollback R1 gây lỗi nhiều hơn | R2 đã ghi format/DB schema mới | Stop writes, compatibility gate, choose roll-forward |
-| Tomcat cluster membership khỏe, data không replicate | Session not distributable/non-Serializable hoặc dirty tracking | `<distributable/>`, Manager logs, ReplicationValve |
-| Mixed nodes cùng tên app nhưng state transfer sai | DeltaManager homogeneous assumption bị vi phạm | Version/deploy topology và store choice |
-| 502/503/504 đúng lúc drain | LB routing propagation, timeout, early process stop | In-flight, runtime drain state, readiness/EndpointSlice |
-| p99 tăng mạnh ở node còn lại | N-1 capacity thiếu, DB pool bottleneck | Connector busy, CPU/GC, DB connections |
-| WebSocket reconnect storm | Drain/kill quá nhanh, không jitter | Client retry policy, LB tunnel timeout |
-| Deployment đã xong nhưng legacy schema còn nhiều | Sliding TTL, inactive sessions trong store | Session age, migration-on-read và retention |
-| Auth/cookie vẫn hợp lệ sau logout | Token/session revocation không đồng bộ giữa nodes | Shared revocation state và expiry policy |
-| Không còn log lỗi nhưng dữ liệu sai | Reader fallback trả default mà không audit | Contract tests, metric mismatch, state validation |
+| `InvalidClassException` | Mismatched `serialVersionUID`/class serialization | R1/R2 JAR hashes, UID/field diffs, classloaders |
+| `ClassNotFoundException` on restore | Session contains class unique to other release | Session attributes, WAR/dependency runtime, package names |
+| `StreamCorruptedException` or deserialization failure | Differing codecs/bytes or corrupted store data | Serializer versions, storage integrity, safe tracing |
+| `ClassCastException` after restore | Attribute type changed; app casts directly | Key → type contract and reader fallbacks |
+| `Null`/0 after deserialization with HTTP 200 | New field reading defaults from legacy session | Validation/defaults, business invariants |
+| Cart loses items across two nodes | Lost update in shared store/replication | Revisions/CAS, parallel requests, dirty tracking |
+| Login loop post-rollout | Auth/principal serialization, token keys, cookie path/scheme | Realm, `persistAuth`, security framework, proxy headers |
+| POST 403 post-rollout | Version mismatch in CSRF repo/tokens | CSRF session data, filter edits, `SameSite` |
+| Users logged out when A dies | Sticky local sessions without replicas | Manager, affinity, failover, and RPO policies |
+| Session survives yet roles are wrong | Auth schema semantic mismatch | Service authorization, migration/security audits |
+| R2 healthy yet `/cart` returns 500 | R2 reader fails on stored session schema | Schema version metrics, stack traces |
+| Rollback to R1 triggers more errors | R2 already wrote new format/DB schema | Halt writes, check compatibility gate, consider roll-forward |
+| Tomcat membership healthy, data not replicating | Missing `distributable`/non-`Serializable`/dirty tracking | `<distributable/>`, Manager logs, `ReplicationValve` |
+| Mixed nodes with same app fail state transfers | `DeltaManager` homogeneous requirement violated | Versions/deploy topology and store choice |
+| 502/503/504 during drains | LB route propagation, timeouts, premature stop | In-flight work, drain state, readiness/`EndpointSlice` |
+| p99 spikes on remaining nodes | Missing N-1 capacity, DB pool bottleneck | Busy connectors, CPU/GC, DB connections |
+| WebSocket reconnect storm | Too-fast drain/kill, missing jitter | Client retry backoff, LB tunnel timeouts |
+| Deploy finished yet legacy schemas linger | Sliding TTLs, inactive stored sessions | Session ages, migration-on-read, retention |
+| Auth/cookies stay valid post-logout | Unsynchronized token/session revocation | Shared revocation state and expiry policies |
+| Zero error logs yet data is wrong | Reader fallback returns silent defaults | Contract tests, mismatch metrics, state validation |
 
-### Nguyên tắc xử lý lỗi serialized state
+### Rules for Handling Serialized State Errors
 
-Nếu app gặp format/schema chưa hỗ trợ:
+If the app encounters an unsupported format/schema:
 
-1. **Không ghi đè** key cũ bằng object rỗng chỉ để request tiếp tục trả 200.
-2. Log event đã redact, tăng metric và gắn release/schema ID.
-3. Tách trường hợp có thể tự migrate khỏi trường hợp phải yêu cầu re-login/restore.
-4. Không chạy code deserialize không an toàn trên payload ngoài trust boundary.
-5. Nếu state nghiệp vụ quan trọng, giữ bản gốc được bảo vệ và phục hồi từ authoritative store.
-6. Dừng rollout khi lỗi vượt compatibility/SLO threshold.
+1. **Never overwrite** the legacy key with an empty object just to return HTTP 200.
+2. Log a redacted event, increment metrics, and tag release/schema IDs.
+3. Separate auto-migratable cases from those requiring re-login/recovery.
+4. Never run unsafe deserialization on payloads outside trust boundaries.
+5. For critical business state, preserve protected originals and restore from authoritative stores.
+6. Halt the rollout if errors breach compatibility/SLO thresholds.
 
-Mất giỏ hàng hay thay đổi quyền truy cập âm thầm nguy hiểm hơn một lỗi có kiểm soát được cảnh báo. Với authentication/security mismatch, fail-closed và re-authentication an toàn thường đúng hơn tạo một authenticated state giả từ dữ liệu thiếu.
+Silently dropping carts or altering permissions is far more dangerous than a controlled, alerted error. On auth/security mismatches, failing closed with safe re-authentication beats fabricating an authenticated session from incomplete data.
 
-## 25. Bảo mật dữ liệu session và deserialization
+## 25. Securing Session Data and Deserialization
 
-Serialized session state có thể chứa user/tenant IDs, auth context, CSRF material, draft form data hoặc cart metadata. Dù lưu trong Tomcat cluster, Redis/JDBC hay file persistence, nó là **dữ liệu nhạy cảm**.
+Serialized sessions can hold user/tenant IDs, auth context, CSRF material, draft forms, and cart metadata. Whether stored in a Tomcat cluster, Redis/JDBC, or files, treat them as **sensitive data**.
 
-### Nguyên tắc vận hành
+### Operational Principles
 
-- Chỉ cluster members và session-store clients được ủy quyền mới có quyền đọc/ghi dữ liệu session.
-- Bảo vệ replication channel/private network, TLS/VPN/IPsec khi threat model yêu cầu; không expose Tomcat Tribes listener, JMX, Manager hoặc session store công khai.
-- Dùng authentication/authorization riêng cho exporter và automation, không cấp quyền deploy/admin chỉ để đọc metrics.
-- Không lưu raw access tokens, password, private keys hoặc object session nguyên vẹn trong structured logs.
-- Không phản chiếu session schema/deserialization exception đầy đủ về HTTP response cho client bên ngoài.
-- Không cho client chỉ định tên Java class hay gửi Java serialized bytes để server deserialize tùy ý.
-- Áp max payload size, validation, TTL, memory budget và per-tenant quota cho session state.
-- Thực hiện session fixation protection, CSRF, authorization và cookie attributes đúng framework.
-- Có TTL/rotation/revocation của signing keys và session cookies tương thích hai chiều trong rollout.
-- Bảo vệ file `SESSIONS.ser`/`.hprof`/JFR/debug dump có thể chứa dữ liệu cá nhân hoặc secret.
+- Grant session read/write access strictly to authorized cluster members and store clients.
+- Protect replication channels/private networks with TLS/VPN/IPsec per threat model; never expose Tribes listeners, JMX, Managers, or session stores publicly.
+- Use dedicated least-privilege credentials for exporters and automation—never grant deploy/admin rights just to read metrics.
+- Never log raw access tokens, passwords, private keys, or full session objects in structured logs.
+- Never return full schema/deserialization stack traces in HTTP responses to external clients.
+- Never let clients specify Java class names or submit Java serialized bytes for arbitrary server deserialization.
+- Enforce payload size caps, validation, TTLs, memory budgets, and per-tenant quotas on session state.
+- Apply framework-standard session fixation defense, CSRF, authorization, and cookie flags.
+- Maintain bidirectional compatibility during signing-key and cookie TTL/rotation windows in rollouts.
+- Protect `SESSIONS.ser`, `.hprof`, JFR, and debug dumps that may hold PII or secrets.
 
-Tomcat Manager có các filter như `sessionAttributeNameFilter` và `sessionAttributeValueClassNameFilter` để giới hạn những attributes/class names được phép serialize/restore trong các cơ chế liên quan. Chúng cần được cấu hình/test cẩn thận, nhưng **không thay thế việc chỉ deserialize dữ liệu từ nguồn đáng tin, kiểm soát object graph và cập nhật framework/JDK**. Một regex cho attribute class names không phải sandbox chống mọi lỗ hổng Java deserialization.
+Tomcat Managers offer filters like `sessionAttributeNameFilter` and `sessionAttributeValueClassNameFilter` to constrain serialized/restored attributes and class names. Configure and test them carefully, yet **never treat them as a substitute for deserializing strictly from trusted sources, restricting object graphs, and patching frameworks/JDKs**. A class-name regex is not a sandbox against all Java deserialization vulnerabilities.
 
-### Không để schema migration trở thành bypass authorization
+### Never Let Schema Migration Become an Authorization Bypass
 
-Giả sử R1 lưu `role="VIEWER"`, còn R2 thêm `isAdmin=true`. Nếu R2 coi field vắng mặt là `true` để “tương thích”, một session legacy có thể có quyền cao hơn ý định ban đầu. Mọi default của security fields phải theo nguyên tắc **fail closed/least privilege**; quyền cuối cùng lấy từ hệ thống identity/authorization đáng tin khi cần, không suy diễn từ một Boolean mới trong session.
+Suppose R1 stores `role="VIEWER"` while R2 adds `isAdmin=true`. If R2 treats missing fields as `true` for "compatibility," legacy sessions gain unintended admin rights. Always default security fields to **fail closed / least privilege**, pulling authoritative permissions from the identity/authz store rather than inferring privilege from a new session Boolean.
 
-Không chuyển user identity giữa tenants hoặc cấp quyền dựa vào việc serialized object có thể deserialize. Validation sau migration quan trọng như việc đọc bytes thành công.
+Never switch tenants or grant permissions merely because a serialized object parsed cleanly. Post-migration validation matters as much as clean byte decoding.
 
-## 26. Quyết định rollback hay roll-forward khi đã có dữ liệu phiên bản mới
+## 26. Deciding Between Rollback and Roll-Forward When New-Version Data Exists
 
-Một release plan cần xác định **data rollback boundary**: thời điểm R2 được phép bắt đầu ghi state mà R1 không còn hiểu. Nếu chưa kiểm tra chính xác ranh giới này, automation không thể an toàn chỉ dựa trên số lượng 5xx.
+Every release plan needs a **data rollback boundary**: the point where R2 begins writing state R1 can no longer read. Without checking that boundary, automation cannot act safely based on 5xx counts alone.
 
-| Tình trạng | Lựa chọn ưu tiên để đánh giá | Lưu ý |
+| Situation | Preferred Option to Evaluate | Notes |
 |---|---|---|
-| R2 mới deploy, chưa ghi format mới | Rollback routing/binary về R1 | Vẫn kiểm tra auth/cookie và DB changes |
-| R2 ghi state mới nhưng R1 đã hỗ trợ đọc | Rollback có thể khả thi | Test cả session và schema DB dưới tải |
-| R2 ghi state mới, R1 không đọc được | Stop incompatible writes, roll-forward hotfix hoặc migration có kiểm soát | Blind rollback có thể khiến nhiều user lỗi |
-| Dữ liệu session chỉ local và node cũ mất | Re-login/restore từ authoritative store | Không hứa phục hồi state không có bản sao |
-| Session store corrupt hoặc compromise | Cô lập store/credentials, forensic, restore sạch | Không tự deserialize/rehydrate dữ liệu đáng ngờ |
-| DB schema đã drop fields R1 cần | Forward-fix/migration hoặc restore theo quy trình DB | Đổi image R1 không tự tái tạo dữ liệu cũ |
-| Chỉ canary R2 lỗi, cohort R1 không ảnh hưởng | Freeze canary, giữ R1 pool healthy | Kiểm tra shared state đã bị R2 ghi chưa |
+| R2 newly deployed, hasn't written new format | Roll back routing/binary to R1 | Still check auth/cookies and DB edits |
+| R2 wrote new state, yet R1 reads it cleanly | Rollback likely feasible | Test both sessions and DB schemas under load |
+| R2 wrote new state R1 cannot read | Stop incompatible writes, roll forward hotfix or controlled migration | Blind rollback expands failures |
+| Sessions local-only and old node gone | Re-login / restore from authoritative store | Never promise recovery of unbacked state |
+| Session store corrupted or compromised | Isolate store/credentials, run forensics, restore clean | Never rehydrate suspicious blobs |
+| DB schema already dropped R1 fields | Forward-fix/migrate or restore per DB runbook | Reverting R1 binary won't recreate dropped columns |
+| Only R2 canary errors; R1 cohort healthy | Freeze canary, keep R1 pool healthy | Audit whether R2 touched shared state |
 
-### Runbook xử lý incident
+### Incident Runbook
 
-1. **Ngừng tăng tỷ lệ rollout.** Giữ số node healthy đủ capacity N-1; không restart toàn cluster.
-2. Xác định lỗi ở node nào, bản WAR nào, session schema nào, serializer/store nào.
-3. Dùng metrics và logs đã redact để ước lượng số sessions bị tác động và window từ khi R2 bắt đầu ghi.
-4. Xác minh R1 có còn đọc R2 state được không bằng canary test **trên dữ liệu đã ẩn danh hoặc fixture**, không giả định.
-5. Nếu state không tương thích, tạm ngăn writes không hợp lệ hoặc isolate canary cohort theo runbook; bảo toàn bản sao session store có quyền hạn phù hợp.
-6. Giữ critical business state trong authoritative database, tránh dùng session object lỗi để tự suy ra đơn hàng đã thành công.
-7. Quyết định rollback/roll-forward/migration dựa trên matrix và data-loss policy, có người phê duyệt.
-8. Giữ/thu hồi signing keys đúng kế hoạch; không vô hiệu hóa mọi phiên trừ khi bảo mật yêu cầu.
-9. Phát hành fix trên một node canary, test login/CSRF/cart/concurrent updates/failover rồi mới mở traffic.
-10. Theo dõi forced re-logins, session schema failures, cart revision, business errors và p99 tới khi ổn định.
-11. Sau incident, làm postmortem về data compatibility gate, migration tests, metrics và rollback safety.
+1. **Halt rollout expansion.** Keep enough healthy nodes for N-1 capacity; never restart the whole cluster.
+2. Pinpoint affected nodes, WAR releases, session schemas, and serializers/stores.
+3. Use redacted metrics/logs to estimate impacted sessions and when R2 began writing.
+4. Verify whether R1 can still read R2 state via a canary probe **on anonymized/fixture data**—never guess.
+5. If incompatible, stop bad writes or isolate the canary cohort per runbook while preserving store snapshots with proper access controls.
+6. Rely on authoritative databases for critical business state rather than reconstructing orders from broken session objects.
+7. Decide rollback vs. roll-forward vs. migration using your compatibility matrix and data-loss policy with sign-off.
+8. Retain/revoke signing keys per plan; never invalidate all live sessions unless security requires it.
+9. Deploy the fix to one canary node, test login/CSRF/cart/concurrency/failover, then widen traffic.
+10. Monitor forced re-logins, schema errors, cart revisions, business errors, and p99 until stable.
+11. Hold a postmortem covering data compatibility gates, migration tests, metrics, and rollback safety.
 
-**Không chạy code migrate/deserialize trực tiếp trên session store production để “thử sửa một bản ghi”** nếu chưa có backup, validation và change control. Migration có thể tạo hàng triệu session writes, gây cache eviction, network spike hoặc mất expiration metadata.
+**Never run ad-hoc migration/deserialization scripts straight on the production session store to "patch a record"** without backups, validation, and change control. Bulk scripts can emit millions of writes, trigger cache evictions, spike networking, or wipe expiration TTLs.
 
-## 27. Checklist trước khi phát hành rolling deployment
+## 27. Pre-Release Checklist for Rolling Deployments
 
-- [ ] Đã xác định ứng dụng dùng server-side `HttpSession`, stateless cookies hay framework session store.
-- [ ] Có inventory session attributes và các Java classes/serializers liên quan.
-- [ ] Biết session Manager thực tế: StandardManager, DeltaManager, BackupManager, PersistentManager hay external store.
-- [ ] Hiểu `StandardManager.pathname` mặc định trong Tomcat đang dùng; không mặc định session persist khi restart.
-- [ ] Có hợp đồng R2 đọc R1 state và, nếu cần rollback, R1 đọc được state R2 ghi.
-- [ ] `serialVersionUID`/class name/field types được kiểm thử nhưng không thay thế semantic compatibility test.
-- [ ] Không lưu Connection, EntityManager, proxy hoặc graph phức tạp không cần thiết trong session.
-- [ ] Session state quan trọng có authoritative store, chỉ giữ ID/DTO nhỏ trong HttpSession.
-- [ ] Có schema version, validation, fallback, unknown schema policy và revision/CAS cho external session store.
-- [ ] Đã xử lý lost updates khi hai tabs hoặc hai versions cùng ghi session.
-- [ ] Thay đổi schema dùng expand → migrate → contract, có metric migration progress.
-- [ ] Database schema cho phép R1/R2 cùng chạy, chưa xóa cột/enum trước rollback window.
-- [ ] TTL/sliding expiration và backup retention được tính trước khi xóa legacy reader.
-- [ ] Authentication Principal, SSO, CSRF và cookie attributes được thử qua mixed nodes.
-- [ ] Signing/encryption keys và token validation hỗ trợ rollover có kiểm soát.
-- [ ] Không đổi session/security semantics bằng default mở quyền hoặc bỏ kiểm tra CSRF.
-- [ ] Tomcat 9→10.1→11 migration đã đọc tài liệu version-specific và có test javax/jakarta.
-- [ ] Nếu dùng Tomcat cluster, đã đánh giá DeltaManager homogeneous requirements và chọn topology phù hợp.
-- [ ] Nếu dùng BackupManager, test node backup có đúng WAR và deserialize được data.
-- [ ] Cluster channels/membership và session store có network security, không mở Internet.
-- [ ] Có session serialization/replication failure metrics và logs đã redact.
-- [ ] LB sticky/cohort routing có test failover và không trộn version ngoài ý định.
-- [ ] Có capacity N-1 cho Servlet threads, JVM heap, DB pool và session store throughput.
-- [ ] Readiness chỉ bật khi R2 hiểu session schema đã tồn tại và dependencies thiết yếu sẵn sàng.
-- [ ] Drain được điều phối, không giết process trước khi in-flight requests hoàn tất theo deadline.
-- [ ] WebSocket/SSE clients có reconnect/resume; background consumers và jobs có handover.
-- [ ] POST quan trọng có idempotency và không bị proxy retry mù khi request đã commit.
-- [ ] Kubernetes maxSurge/maxUnavailable, probes, Pod termination và PDB phù hợp topology.
-- [ ] HAProxy Runtime API hoặc LB management changes có audit, quyền hạn và persistence policy.
-- [ ] Canary dashboards tách theo R1/R2, metrics có session schema và business correctness.
-- [ ] Test R1→R2, R2→R1, concurrent edits, crash, restart, redeploy và rollback đã PASS.
-- [ ] Có nguyên tắc rollback vs roll-forward khi R2 đã ghi state mà R1 không đọc được.
-- [ ] Deployment plan có rollback artifact, migration rollback gate, owners và on-call runbook.
-- [ ] Sau rollout, vẫn giữ legacy support tới khi session/rollback lifetime thực sự kết thúc.
+- [ ] Confirmed whether the app uses server-side `HttpSession`, stateless cookies, or a framework store.
+- [ ] Inventoried all session attributes and associated Java classes/serializers.
+- [ ] Verified actual active Manager: `StandardManager`, `DeltaManager`, `BackupManager`, `PersistentManager`, or external store.
+- [ ] Verified default `StandardManager.pathname` in your Tomcat version; never assumed restart persistence.
+- [ ] Established contracts for R2 reading R1 state and (if rolling back) R1 reading R2 state.
+- [ ] Tested `serialVersionUID`/class names/field types without skipping semantic compatibility tests.
+- [ ] Kept `Connection`, `EntityManager`, proxies, and bloated graphs out of sessions.
+- [ ] Backed critical session state with an authoritative store, keeping only small IDs/DTOs in `HttpSession`.
+- [ ] Implemented schema versions, validation, fallbacks, unknown-schema rules, and revision/CAS on external stores.
+- [ ] Handled lost updates when multiple tabs or versions write concurrently.
+- [ ] Applied expand → migrate → contract to schema changes with migration-progress metrics.
+- [ ] Kept DB schemas compatible across R1/R2, deferring column/enum drops past the rollback window.
+- [ ] Accounted for TTLs/sliding renewals and backup retention before retiring legacy readers.
+- [ ] Tested auth `Principal`s, SSO, CSRF, and cookie attributes across mixed-version nodes.
+- [ ] Supported controlled rollover of signing/encryption keys and token validation.
+- [ ] Preserved fail-closed security semantics without weakening defaults or disabling CSRF checks.
+- [ ] Reviewed version-specific migration guides for Tomcat 9→10.1→11 and tested `javax`/`jakarta` compatibility.
+- [ ] For Tomcat clusters, verified `DeltaManager` homogeneous assumptions and topology fit.
+- [ ] For `BackupManager`, verified backup nodes deploy compatible WARs and deserialize state cleanly.
+- [ ] Secured cluster channels/membership and session stores off the public Internet.
+- [ ] Instrumented session serialization/replication failure metrics and redacted logs.
+- [ ] Tested LB sticky/cohort routing failover without unintended version mixing.
+- [ ] Verified N-1 capacity across Servlet threads, JVM heap, DB pools, and session store throughput.
+- [ ] Gated readiness on R2 understanding live session schemas and critical dependencies being healthy.
+- [ ] Coordinated draining so processes never terminate before in-flight requests finish within deadlines.
+- [ ] Added WebSocket/SSE client reconnect/resume and safe background consumer/job handover.
+- [ ] Protected critical POSTs with idempotency so proxies never blindly retry committed writes.
+- [ ] Aligned Kubernetes `maxSurge`/`maxUnavailable`, probes, termination hooks, and PDBs with topology.
+- [ ] Audited HAProxy Runtime API / LB edits with proper access controls and config persistence.
+- [ ] Split canary dashboards by R1/R2 tracking session schemas and business correctness.
+- [ ] Passed R1→R2, R2→R1, concurrent-edit, crash, restart, redeploy, and rollback tests.
+- [ ] Documented rollback vs. roll-forward rules if R2 writes state unreadable by R1.
+- [ ] Prepared rollback artifacts, migration rollback gates, owners, and on-call runbooks.
+- [ ] Scheduled legacy support removal only after real session/rollback lifetimes expire.
 
-## Kết luận
+## Conclusion
 
-Rolling deployment Tomcat không chỉ là thay từng WAR hay Pod và đợi LB health check trả `200`. Khi ứng dụng giữ `HttpSession`, sự thay đổi phiên bản diễn ra trên **dữ liệu sống**: phiên bản mới cần đọc được session cũ, phiên bản cũ có thể phải đọc dữ liệu mới sau failover/rollback, đồng thời cả hai có thể ghi vào một store và tranh chấp cập nhật. Java Serialization, `serialVersionUID`, Tomcat clustering và sticky sessions đều **không tự bảo đảm tương thích ngữ nghĩa hoặc consistency**.
+A rolling deployment on Tomcat is far more than swapping WARs or Pods one by one and waiting for LB health checks to return `200`. When an app relies on `HttpSession`, version transitions happen on **live data**: the new release must read old sessions, the old release may have to read new state during failover or rollback, and both may write concurrently to shared stores. Java Serialization, `serialVersionUID`, Tomcat clustering, and sticky sessions **do not automatically guarantee semantic compatibility or consistency**.
 
-Thiết kế tin cậy bắt đầu từ session contract nhỏ và ổn định, state quan trọng nằm trong authoritative store, schema evolution có phiên bản, tests hai chiều và nguyên tắc expand → migrate → contract. Về vận hành, cần readiness/drain, capacity N-1, canary/cohort affinity, graceful shutdown, metrics cho session schema/errors và ranh giới rollback dựa trên **data** chứ không chỉ binary. Khi có bằng chứng qua mixed-version/failover/rollback tests, tổ chức mới có cơ sở thực tế để tuyên bố giảm downtime mà vẫn giữ đúng phiên, quyền truy cập và giao dịch người dùng.
+Reliable rollouts start with compact, stable session contracts, critical state in authoritative stores, versioned schema evolution, bidirectional testing, and expand → migrate → contract discipline. Operationally, they require readiness/draining, N-1 capacity, canary/cohort affinity, graceful shutdowns, session-schema/error metrics, and rollback boundaries rooted in **data compatibility** rather than binaries alone. Only with verified mixed-version, failover, and rollback test evidence can an organization safely cut downtime while preserving user sessions, access controls, and transactions.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Tomcat 11 — Clustering/Session Replication How-To](https://tomcat.apache.org/tomcat-11.0-doc/cluster-howto.html)
 - [Apache Tomcat 11 — ClusterManager Component](https://tomcat.apache.org/tomcat-11.0-doc/config/cluster-manager.html)
-- [Apache Tomcat 11 — Manager Component, persistence và session filters](https://tomcat.apache.org/tomcat-11.0-doc/config/manager.html)
+- [Apache Tomcat 11 — Manager Component, persistence and session filters](https://tomcat.apache.org/tomcat-11.0-doc/config/manager.html)
 - [Apache Tomcat 11 — Cluster Component](https://tomcat.apache.org/tomcat-11.0-doc/config/cluster.html)
 - [Apache Tomcat 11 — Engine jvmRoute](https://tomcat.apache.org/tomcat-11.0-doc/config/engine.html)
 - [Apache Tomcat 11 — Security Considerations](https://tomcat.apache.org/tomcat-11.0-doc/security-howto.html)
 - [Apache Tomcat — Migration Guide to Tomcat 11.0](https://tomcat.apache.org/migration-11.0.html)
 - [Apache Tomcat — Migration Guide to Tomcat 10.1](https://tomcat.apache.org/migration-10.1.html)
-- [Jakarta Servlet 6.1 Specification — Distributed Environments và Sessions](https://jakarta.ee/specifications/servlet/6.1/jakarta-servlet-spec-6.1.html)
+- [Jakarta Servlet 6.1 Specification — Distributed Environments and Sessions](https://jakarta.ee/specifications/servlet/6.1/jakarta-servlet-spec-6.1.html)
 - [Jakarta Servlet 6.1 — HttpSessionActivationListener](https://jakarta.ee/specifications/servlet/6.1/apidocs/jakarta.servlet/jakarta/servlet/http/HttpSessionActivationListener.html)
 - [Java SE 17 — Object Serialization Specification, Versioning of Serializable Objects](https://docs.oracle.com/en/java/javase/17/docs/specs/serialization/version.html)
 - [HAProxy Runtime API — set server state ready/drain/maint](https://www.haproxy.com/documentation/haproxy-runtime-api/reference/set-server/)

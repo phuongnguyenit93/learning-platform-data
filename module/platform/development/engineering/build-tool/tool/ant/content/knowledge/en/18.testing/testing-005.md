@@ -1,23 +1,23 @@
-# Chọn lớp kiểm thử, nhóm kiểm thử và tag phù hợp với từng task
+# Selecting Test Classes, Test Groups, and Tags Appropriate for Each Task
 
-## Mục tiêu
+## Objectives
 
-Một dự án Java có thể có nhiều lớp kiểm thử với thời gian chạy và mục đích khác nhau. Task kiểm thử nhanh có thể chỉ chạy test đơn vị; task tích hợp cần thêm test cơ sở dữ liệu hoặc dịch vụ; task phát hành có thể chạy toàn bộ bộ test.
+A Java project can have many test classes with different execution times and purposes. A fast testing task might run only unit tests; an integration task needs additional database or service tests; a release task might run the entire test suite.
 
-Apache Ant cho phép chọn phạm vi kiểm thử ở nhiều mức:
+Apache Ant allows selecting the testing scope at multiple levels:
 
-1. **Lớp kiểm thử**: chọn chính xác lớp nào được đưa vào lần chạy.
-2. **Phương thức kiểm thử**: giới hạn một hoặc vài method trong một lớp.
-3. **Nhóm hoặc tag**: chọn test theo ý nghĩa như `smoke`, `fast`, `integration`, `database` hoặc `slow`.
-4. **Điều kiện của task**: chỉ chạy phần test khi property phù hợp được bật.
+1. **Test class**: choose exactly which classes are included in a run.
+2. **Test method**: restrict to one or a few methods within a class.
+3. **Group or tag**: select tests by meaning such as `smoke`, `fast`, `integration`, `database`, or `slow`.
+4. **Task condition**: run the test section only when the appropriate property is enabled.
 
-Cú pháp phụ thuộc framework đang dùng. Ant có task `junit` cho JUnit 3/4, task `junitlauncher` cho JUnit Platform/JUnit 5, còn TestNG cung cấp Ant task riêng. Cần chọn đúng cơ chế của framework thay vì dùng lẫn các thuộc tính.
+The syntax depends on the framework in use. Ant has the `junit` task for JUnit 3/4, the `junitlauncher` task for JUnit Platform/JUnit 5, and TestNG provides its own Ant task. You need to pick the right mechanism for the framework rather than mixing up attributes.
 
-## 1. Chọn kiểm thử theo lớp
+## 1. Selecting tests by class
 
-### 1.1. Chạy một lớp bằng junit
+### 1.1. Running a single class with junit
 
-Task `junit` có phần tử con `test` để chạy một lớp theo tên đầy đủ:
+The `junit` task has a `test` sub-element to run a single class by its fully qualified name:
 
 ~~~xml
 <junit printsummary="yes" haltonfailure="yes">
@@ -33,11 +33,11 @@ Task `junit` có phần tử con `test` để chạy một lớp theo tên đầ
 </junit>
 ~~~
 
-Thuộc tính `name` là tên lớp đầy đủ, bao gồm package. Cách này phù hợp khi cần chạy lại một lớp vừa thất bại, điều tra lỗi trong một module hoặc tạo target riêng cho một lớp quan trọng.
+The `name` attribute is the fully qualified class name, including package. This approach fits when needing to rerun a recently failed class, investigate an error in one module, or create a dedicated target for a critical class.
 
-### 1.2. Chạy nhiều lớp bằng batchtest
+### 1.2. Running multiple classes with batchtest
 
-Khi cần chọn nhiều lớp theo quy tắc tên, dùng `batchtest` cùng FileSet:
+When needing to select multiple classes by naming rules, use `batchtest` together with a FileSet:
 
 ~~~xml
 <junit printsummary="yes" haltonfailure="yes">
@@ -53,34 +53,34 @@ Khi cần chọn nhiều lớp theo quy tắc tên, dùng `batchtest` cùng File
 </junit>
 ~~~
 
-BatchTest thu thập các resource khớp pattern rồi tạo tên lớp kiểm thử từ các tệp `.java` hoặc `.class`. Trong ví dụ:
+BatchTest collects resources matching the patterns and derives test class names from `.java` or `.class` files. In the example:
 
-- `**/*Test.class` chọn các lớp có tên kết thúc bằng Test ở mọi package.
-- `**/manual/**` loại test cần chạy thủ công.
-- `**/*AbstractTest.class` loại lớp cơ sở không phải test độc lập.
+- `**/*Test.class` selects classes ending in Test across all packages.
+- `**/manual/**` excludes tests that require manual execution.
+- `**/*AbstractTest.class` excludes base classes that are not standalone tests.
 
-Nên trỏ FileSet đến thư mục chứa test đã biên dịch nếu target chạy sau bước compile test. Nếu quét thư mục nguồn, pattern phải khớp tệp `.java` và cấu trúc package.
+Point the FileSet to the directory containing compiled tests if the target runs after the test compilation step. If scanning the source directory, patterns must match `.java` files and package structure.
 
-### 1.3. Pattern include và exclude
+### 1.3. Include and exclude patterns
 
-FileSet dùng pattern theo đường dẫn tương đối với thư mục gốc:
+FileSet uses patterns relative to its root directory:
 
-| Pattern | Ý nghĩa |
+| Pattern | Meaning |
 |---|---|
-| `**/*Test.class` | Lớp có tên kết thúc bằng Test ở mọi package |
-| `**/*Tests.class` | Lớp có tên kết thúc bằng Tests |
-| `**/service/**` | Mọi resource dưới package/thư mục service |
-| `com/example/**` | Mọi resource dưới package com.example |
-| `**/Slow*Test.class` | Lớp test bắt đầu bằng Slow |
-| `**/*IntegrationTest.class` | Lớp test tích hợp theo quy ước tên |
+| `**/*Test.class` | Classes ending with Test in all packages |
+| `**/*Tests.class` | Classes ending with Tests |
+| `**/service/**` | All resources under a service package/directory |
+| `com/example/**` | All resources under package com.example |
+| `**/Slow*Test.class` | Test classes starting with Slow |
+| `**/*IntegrationTest.class` | Integration test classes by naming convention |
 
-Include xác định tập ứng viên; exclude loại các resource không muốn chạy. Nếu không có include, FileSet mặc định có thể chọn tất cả resource phù hợp trong thư mục. Vì vậy, hãy đặt include rõ ràng cho test suite.
+Include determines the candidate set; exclude removes resources you do not want to run. Without an include, FileSet may default to selecting all matching resources in the directory. Therefore, set explicit includes for test suites.
 
-Tên lớp nhất quán như `UserServiceTest`, `PaymentIntegrationTest` hoặc `DatabaseSlowTest` giúp chọn lớp đơn giản. Tuy nhiên, tên lớp chỉ mô tả quy ước; tag hoặc group phù hợp hơn khi cần phân loại theo hành vi.
+Consistent class names such as `UserServiceTest`, `PaymentIntegrationTest`, or `DatabaseSlowTest` make class selection straightforward. However, class names only describe conventions; tags or groups are better suited when classifying by behavior.
 
-### 1.4. Bỏ qua các lớp không phải test
+### 1.4. Skipping non-test classes
 
-Task `junit` hỗ trợ thuộc tính `skipNonTests` trên `test` và `batchtest`. Khi bật, Ant cố gắng loại các lớp không chứa test JUnit hợp lệ trước khi gửi chúng cho runner:
+The `junit` task supports the `skipNonTests` attribute on `test` and `batchtest`. When enabled, Ant tries to exclude classes that do not contain valid JUnit tests before passing them to the runner:
 
 ~~~xml
 <junit printsummary="yes" haltonfailure="yes">
@@ -93,13 +93,13 @@ Task `junit` hỗ trợ thuộc tính `skipNonTests` trên `test` và `batchtest
 </junit>
 ~~~
 
-Điều này hữu ích nếu thư mục có nhiều lớp tiện ích hoặc lớp hỗ trợ. Dù vậy, pattern cụ thể như `**/*Test.class` thường dễ hiểu và ít quét quá rộng hơn.
+This is useful if the directory contains many utility or helper classes. Even so, specific patterns such as `**/*Test.class` are usually easier to understand and scan less broadly.
 
-## 2. Chọn phương thức kiểm thử
+## 2. Selecting test methods
 
 ### 2.1. JUnit task
 
-Phần tử `test` của task `junit` có thuộc tính `methods` để chỉ chạy các phương thức được liệt kê:
+The `test` element of the `junit` task has a `methods` attribute to run only the listed methods:
 
 ~~~xml
 <junit printsummary="yes" haltonfailure="yes">
@@ -110,11 +110,11 @@ Phần tử `test` của task `junit` có thuộc tính `methods` để chỉ ch
 </junit>
 ~~~
 
-Tên method được phân cách bằng dấu phẩy. Cách này hữu ích khi một lớp có nhiều test nhưng chỉ cần chạy lại một vài method đang được điều tra.
+Method names are comma-separated. This is useful when a class has many tests but only a few methods under investigation need to be rerun.
 
 ### 2.2. JUnitLauncher
 
-Task `junitlauncher` cũng hỗ trợ phần tử `test` với thuộc tính `methods`:
+The `junitlauncher` task also supports the `test` element with the `methods` attribute:
 
 ~~~xml
 <junitlauncher haltOnFailure="true" printSummary="true">
@@ -124,39 +124,39 @@ Task `junitlauncher` cũng hỗ trợ phần tử `test` với thuộc tính `me
 </junitlauncher>
 ~~~
 
-Nếu muốn quét nhiều lớp theo pattern, dùng `testclasses` thay vì khai báo từng `test`.
+If you want to scan multiple classes by pattern, use `testclasses` instead of declaring individual `test` elements.
 
-Chọn method phù hợp khi cần tái hiện nhanh một lỗi cụ thể hoặc chạy một method dưới debugger/profiler. Chọn cả lớp khi các method thường được xem như một đơn vị và muốn giữ lifecycle chung. Tránh duy trì danh sách method dài trong buildfile nếu tag hoặc group có thể biểu đạt cùng mục đích ổn định hơn.
+Selecting methods is suitable when you need to quickly reproduce a specific failure or run a method under a debugger/profiler. Select the whole class when methods are normally treated as a unit and you want to preserve shared lifecycle. Avoid maintaining long method lists in a buildfile if tags or groups can express the same intent more stably.
 
-## 3. Nhóm kiểm thử và tag là gì?
+## 3. What are test groups and tags?
 
-Nhóm và tag gắn nhãn cho test theo mục đích hoặc đặc tính. Chúng cho phép chọn test theo ý nghĩa thay vì phụ thuộc hoàn toàn vào tên lớp.
+Groups and tags label tests by purpose or characteristic. They allow selecting tests by meaning instead of relying entirely on class names.
 
-| Nhãn | Ý nghĩa | Khi thường chạy |
+| Label | Meaning | When typically run |
 |---|---|---|
-| `smoke` | Kiểm tra nhanh chức năng cốt lõi | Sau build hoặc deploy |
-| `fast` | Test đơn vị chạy nhanh | Trong quá trình phát triển và CI |
-| `integration` | Kiểm tra tương tác giữa thành phần | Trên CI hoặc trước merge |
-| `database` | Cần cơ sở dữ liệu | Khi môi trường DB sẵn sàng |
-| `network` | Cần kết nối mạng hoặc dịch vụ ngoài | Trong môi trường tích hợp |
-| `slow` | Test chạy lâu | Theo lịch hoặc trước phát hành |
-| `unstable` | Test đang được theo dõi vì chưa ổn định | Theo chính sách riêng |
+| `smoke` | Quick check of core functionality | After build or deploy |
+| `fast` | Fast-running unit tests | During development and CI |
+| `integration` | Tests interactions between components | On CI or before merge |
+| `database` | Requires a database | When DB environment is ready |
+| `network` | Requires network connectivity or external services | In integration environments |
+| `slow` | Long-running tests | On a schedule or before release |
+| `unstable` | Tests being monitored for flakiness | Under a separate policy |
 
-Một test có thể mang nhiều nhãn, chẳng hạn vừa `integration` vừa `database`.
+A test can carry multiple labels, such as both `integration` and `database`.
 
-Cần phân biệt ba tầng:
+Distinguish three layers:
 
-- **Pattern FileSet** chọn lớp theo tên hoặc vị trí tệp.
-- **Tag/group của framework** chọn test theo metadata khai báo trong mã nguồn hoặc suite.
-- **Target Ant** gom các bước build và quyết định task nào được chạy.
+- **FileSet patterns** select classes by file name or location.
+- **Framework tags/groups** select tests by metadata declared in source code or suites.
+- **Ant targets** group build steps and decide which tasks run.
 
-Ba tầng có thể phối hợp trong cùng một lần chạy.
+The three layers can work together within the same run.
 
-## 4. JUnit 3/4 với task junit
+## 4. JUnit 3/4 with the junit task
 
-### 4.1. Chọn lớp và method
+### 4.1. Selecting classes and methods
 
-Task `junit` của Ant hỗ trợ JUnit 3 và JUnit 4. Nó có thể chọn một lớp qua `<test>`, nhiều lớp qua `<batchtest>` và FileSet, hoặc một số method qua thuộc tính `methods`.
+Ant's `junit` task supports JUnit 3 and JUnit 4. It can select one class via `<test>`, multiple classes via `<batchtest>` and a FileSet, or specific methods via the `methods` attribute.
 
 ~~~xml
 <target name="test-unit" depends="compile-test">
@@ -173,18 +173,18 @@ Task `junit` của Ant hỗ trợ JUnit 3 và JUnit 4. Nó có thể chọn mộ
 </target>
 ~~~
 
-Task `junit` không có thuộc tính chung `includeTags` hoặc `excludeTags` như JUnit Platform. Nếu dùng JUnit 4 Categories, hãy tổ chức suite bằng runner của JUnit 4 rồi gọi suite class như một test class thông thường.
+The `junit` task does not have generic `includeTags` or `excludeTags` attributes like JUnit Platform. If using JUnit 4 Categories, organize a suite using JUnit 4's runner and then invoke the suite class like a normal test class.
 
 ### 4.2. JUnit 4 Categories
 
-JUnit 4 có cơ chế Categories để gắn category vào test method hoặc lớp. Đầu tiên, định nghĩa marker interface:
+JUnit 4 has a Categories mechanism to attach categories to test methods or classes. First, define marker interfaces:
 
 ~~~java
 public interface FastTests {}
 public interface IntegrationTests {}
 ~~~
 
-Gắn category cho các method:
+Attach categories to methods:
 
 ~~~java
 import org.junit.Test;
@@ -205,7 +205,7 @@ public class UserServiceTest {
 }
 ~~~
 
-Tạo suite dùng runner `Categories` để chỉ chọn một category:
+Create a suite using the `Categories` runner to select only one category:
 
 ~~~java
 import org.junit.experimental.categories.Categories;
@@ -221,7 +221,7 @@ import org.junit.runners.Suite;
 public class FastTestSuite {}
 ~~~
 
-Ant chạy suite class như một lớp JUnit bình thường:
+Ant runs the suite class like an ordinary JUnit class:
 
 ~~~xml
 <junit printsummary="yes" haltonfailure="yes">
@@ -231,13 +231,13 @@ Ant chạy suite class như một lớp JUnit bình thường:
 </junit>
 ~~~
 
-Để tạo suite tích hợp, dùng `@Categories.IncludeCategory(IntegrationTests.class)` và một suite class riêng. JUnit 4 Categories được thực thi bởi runner trong JUnit; Ant chỉ chọn suite class. Không nhầm category của JUnit 4 với tag của JUnit 5.
+To create an integration suite, use `@Categories.IncludeCategory(IntegrationTests.class)` and a separate suite class. JUnit 4 Categories are executed by the runner inside JUnit; Ant only selects the suite class. Do not confuse JUnit 4 categories with JUnit 5 tags.
 
-## 5. JUnit 5 tags với junitlauncher
+## 5. JUnit 5 tags with junitlauncher
 
-### 5.1. Gắn tag trong mã nguồn
+### 5.1. Attaching tags in source code
 
-JUnit 5 dùng annotation `@Tag` để gắn nhãn cho lớp hoặc method:
+JUnit 5 uses the `@Tag` annotation to label classes or methods:
 
 ~~~java
 import org.junit.jupiter.api.Tag;
@@ -259,11 +259,11 @@ class PaymentServiceTest {
 }
 ~~~
 
-Tag ở cấp lớp áp dụng cho các test trong lớp; tag ở cấp method mô tả riêng test đó. Có thể gắn nhiều tag lên cùng một lớp hoặc method.
+Class-level tags apply to tests in the class; method-level tags describe that individual test. Multiple tags can be attached to the same class or method.
 
-### 5.2. includeTags và excludeTags
+### 5.2. includeTags and excludeTags
 
-Task `junitlauncher` hỗ trợ `includeTags` và `excludeTags` từ Apache Ant 1.10.7:
+The `junitlauncher` task supports `includeTags` and `excludeTags` starting from Apache Ant 1.10.7:
 
 ~~~xml
 <junitlauncher includeTags="fast,smoke"
@@ -279,20 +279,20 @@ Task `junitlauncher` hỗ trợ `includeTags` và `excludeTags` từ Apache Ant 
 </junitlauncher>
 ~~~
 
-- `includeTags` nhận danh sách tag phân cách bằng dấu phẩy.
-- `excludeTags` loại các test mang tag tương ứng.
-- Nếu test mang tag bị loại, nó không chạy ngay cả khi cũng mang tag được include.
+- `includeTags` accepts a comma-separated list of tags.
+- `excludeTags` excludes tests carrying the corresponding tags.
+- If a test carries an excluded tag, it does not run even if it also carries an included tag.
 
-Ví dụ, test mang cả `fast` và `unstable` sẽ bị loại khi cấu hình `includeTags="fast"` và `excludeTags="unstable"`.
+For example, a test carrying both `fast` and `unstable` will be excluded when configured with `includeTags="fast"` and `excludeTags="unstable"`.
 
-### 5.3. Chọn lớp trước, lọc tag sau
+### 5.3. Select classes first, filter tags second
 
-Hai bộ lọc hoạt động ở hai tầng:
+The two filters operate at two layers:
 
-1. FileSet trong `testclasses` chọn các tệp lớp theo tên.
-2. JUnit Platform nhận những lớp đó rồi áp dụng includeTags/excludeTags để chọn test thực sự chạy.
+1. The FileSet in `testclasses` selects class files by name.
+2. JUnit Platform receives those classes and applies includeTags/excludeTags to select the tests that actually run.
 
-Ví dụ, chỉ quét package service và repository, sau đó chạy test có tag integration:
+For example, scan only the service and repository packages, then run tests with the integration tag:
 
 ~~~xml
 <junitlauncher includeTags="integration"
@@ -309,9 +309,9 @@ Ví dụ, chỉ quét package service và repository, sau đó chạy test có t
 </junitlauncher>
 ~~~
 
-Đường dẫn trong FileSet tương đối với thư mục `build/test-classes`. Pattern phải khớp cấu trúc package thực tế.
+Paths in the FileSet are relative to `build/test-classes`. Patterns must match the actual package structure.
 
-### 5.4. Chạy một lớp hoặc một số method
+### 5.4. Running a single class or specific methods
 
 ~~~xml
 <junitlauncher includeTags="integration" haltOnFailure="true">
@@ -321,16 +321,16 @@ Ví dụ, chỉ quét package service và repository, sau đó chạy test có t
 </junitlauncher>
 ~~~
 
-Tag và method selection cùng giới hạn phạm vi. Một method không có tag phù hợp vẫn không được chạy dù tên method đã được liệt kê.
+Tag and method selection both narrow the scope. A method without a matching tag will still not run even if the method name is listed.
 
-### 5.5. Chọn test engine
+### 5.5. Selecting test engines
 
-JUnit Platform có thể chạy test thông qua nhiều engine, chẳng hạn:
+JUnit Platform can run tests through multiple engines, such as:
 
-- `junit-jupiter` chạy test JUnit Jupiter.
-- `junit-vintage` hỗ trợ test JUnit 3/4 thông qua Platform.
+- `junit-jupiter` runs JUnit Jupiter tests.
+- `junit-vintage` supports JUnit 3/4 tests via the Platform.
 
-Có thể giới hạn engine bằng `includeEngines` hoặc loại engine bằng `excludeEngines`:
+Engines can be restricted using `includeEngines` or excluded using `excludeEngines`:
 
 ~~~xml
 <junitlauncher>
@@ -344,11 +344,11 @@ Có thể giới hạn engine bằng `includeEngines` hoặc loại engine bằn
 </junitlauncher>
 ~~~
 
-Engine filter chọn bộ thực thi framework; tag filter chọn nhóm test trong các engine đang dùng. Để chạy JUnit 4 qua Platform, cần Vintage engine và các thư viện tương ứng trên classpath.
+Engine filters select the framework execution engine; tag filters select test groups within the active engines. To run JUnit 4 via the Platform, Vintage engine and its corresponding libraries are needed on the classpath.
 
-### 5.6. Thư viện cần thiết cho junitlauncher
+### 5.6. Libraries required for junitlauncher
 
-Task `junitlauncher` cần thư viện JUnit Platform và engine tương ứng; chúng không được đóng gói đầy đủ trong bản phân phối Ant. Cần cung cấp `ant-junitlauncher.jar` theo cách Ant yêu cầu và khai báo JUnit Platform/Jupiter/Vintage JAR trong classpath.
+The `junitlauncher` task requires JUnit Platform libraries and the corresponding engines; they are not fully bundled in the Ant distribution. You need to provide `ant-junitlauncher.jar` as required by Ant and declare the JUnit Platform/Jupiter/Vintage JARs on the classpath.
 
 ~~~xml
 <path id="junit5.test.classpath">
@@ -363,13 +363,13 @@ Task `junitlauncher` cần thư viện JUnit Platform và engine tương ứng; 
 </path>
 ~~~
 
-Nếu thiếu engine hoặc platform launcher, task có thể không tìm thấy engine hoặc không phát hiện test. Hãy quản lý các JAR với phiên bản tương thích.
+If the engine or platform launcher is missing, the task may fail to find an engine or discover tests. Manage the JARs with compatible versions.
 
-## 6. TestNG groups với Ant task
+## 6. TestNG groups with the Ant task
 
-### 6.1. Gắn group trong mã nguồn
+### 6.1. Attaching groups in source code
 
-TestNG dùng annotation `@Test(groups=...)` để gán method vào một hoặc nhiều nhóm:
+TestNG uses the `@Test(groups=...)` annotation to assign a method to one or more groups:
 
 ~~~java
 import org.testng.annotations.Test;
@@ -392,11 +392,11 @@ public class CheckoutTest {
 }
 ~~~
 
-TestNG có thể include hoặc exclude group khi chạy. Một method có thể thuộc nhiều group.
+TestNG can include or exclude groups at runtime. One method can belong to multiple groups.
 
-### 6.2. Đăng ký TestNG Ant task
+### 6.2. Registering the TestNG Ant task
 
-Task TestNG do TestNG cung cấp, không phải task JUnit lõi của Ant. Cần khai báo taskdef và cung cấp JAR TestNG:
+The TestNG task is provided by TestNG, not Ant's core JUnit tasks. You need to declare a taskdef and provide the TestNG JAR:
 
 ~~~xml
 <path id="testng.classpath">
@@ -410,11 +410,11 @@ Task TestNG do TestNG cung cấp, không phải task JUnit lõi của Ant. Cần
          classpathref="testng.classpath"/>
 ~~~
 
-Phiên bản TestNG cần tương thích với JDK và Ant của môi trường build. Hãy dùng tài liệu Ant task tương ứng với phiên bản TestNG trong dự án.
+The TestNG version must be compatible with the build environment's JDK and Ant. Refer to the Ant task documentation corresponding to the TestNG version in your project.
 
-### 6.3. Chọn lớp và group
+### 6.3. Selecting classes and groups
 
-Có thể chọn lớp bằng `classfileset`, nhóm bằng `groups` và `excludedgroups`:
+Classes can be selected using `classfileset`, and groups using `groups` and `excludedgroups`:
 
 ~~~xml
 <target name="test-smoke">
@@ -431,14 +431,14 @@ Có thể chọn lớp bằng `classfileset`, nhóm bằng `groups` và `exclude
 </target>
 ~~~
 
-- `classfileset` chọn các lớp ứng viên.
-- `groups="smoke"` yêu cầu TestNG chạy method thuộc group smoke.
-- `excludedgroups="unstable"` loại method thuộc group unstable.
-- `haltonfailure="true"` làm build dừng nếu test thất bại.
+- `classfileset` selects candidate classes.
+- `groups="smoke"` tells TestNG to run methods belonging to the smoke group.
+- `excludedgroups="unstable"` excludes methods belonging to the unstable group.
+- `haltonfailure="true"` fails the build if tests fail.
 
-Các group được phân cách bằng dấu phẩy hoặc khoảng trắng trong Ant task. Nếu cần quy tắc phức tạp hơn, định nghĩa group và suite trong `testng.xml`.
+Groups are separated by commas or spaces in the Ant task. If more complex rules are needed, define groups and suites in `testng.xml`.
 
-### 6.4. Tổ chức suite bằng testng.xml
+### 6.4. Organizing suites with testng.xml
 
 ~~~xml
 <!DOCTYPE suite SYSTEM "https://testng.org/testng-1.0.dtd">
@@ -458,7 +458,7 @@ Các group được phân cách bằng dấu phẩy hoặc khoảng trắng tron
 </suite>
 ~~~
 
-Ant có thể chạy suite file qua `xmlfileset`:
+Ant can run suite files via `xmlfileset`:
 
 ~~~xml
 <target name="test-suite">
@@ -472,13 +472,13 @@ Ant có thể chạy suite file qua `xmlfileset`:
 </target>
 ~~~
 
-Suite XML tách lựa chọn lớp, method và group khỏi buildfile. Nếu đồng thời khai báo groups/excludedgroups trên task, các lựa chọn ở task có thể ảnh hưởng hoặc ghi đè cấu hình group trong suite theo quy tắc TestNG. Hãy chọn một nơi làm nguồn cấu hình chính.
+The suite XML separates class, method, and group selection from the buildfile. If groups/excludedgroups are also declared on the task, task-level selections may affect or override group configurations in the suite according to TestNG rules. Pick one place as the primary configuration source.
 
-### 6.5. Group lồng nhau và chọn method
+### 6.5. Nested groups and method selection
 
-TestNG cho phép định nghĩa group bao gồm các group khác. Ví dụ `all-fast` có thể gồm `smoke` và `unit`.
+TestNG allows defining groups that include other groups. For example, `all-fast` can include `smoke` and `unit`.
 
-TestNG cũng hỗ trợ include/exclude method trong suite XML. Pattern method là regular expression, không phải wildcard FileSet:
+TestNG also supports including/excluding methods in the suite XML. Method patterns are regular expressions, not FileSet wildcards:
 
 ~~~xml
 <classes>
@@ -491,21 +491,21 @@ TestNG cũng hỗ trợ include/exclude method trong suite XML. Pattern method l
 </classes>
 ~~~
 
-Không dùng cú pháp `**/*Test.class` của FileSet trong trường `<methods>`; hai cơ chế có quy tắc pattern khác nhau.
+Do not use FileSet's `**/*Test.class` syntax inside `<methods>`; the two mechanisms have different pattern rules.
 
-## 7. Tổ chức target cho từng loại kiểm thử
+## 7. Organizing targets for each test type
 
-Một buildfile thường có target riêng để chạy đúng phạm vi:
+A buildfile typically has separate targets to run the right scope:
 
-| Target | Phạm vi | Mục đích |
+| Target | Scope | Purpose |
 |---|---|---|
-| `test-smoke` | Test cốt lõi, rất nhanh | Kiểm tra sau build/deploy |
-| `test-unit` | Test đơn vị | Chạy thường xuyên khi phát triển |
-| `test-integration` | Test giữa các thành phần | Xác nhận dependency hoạt động cùng nhau |
-| `test-slow` | Test lâu hoặc tốn tài nguyên | Chạy theo lịch hoặc trước release |
-| `test-all` | Toàn bộ test | Kiểm tra trước phát hành |
+| `test-smoke` | Core, very fast tests | Verification after build/deploy |
+| `test-unit` | Unit tests | Run frequently during development |
+| `test-integration` | Tests between components | Verify dependencies work together |
+| `test-slow` | Slow or resource-heavy tests | Run on a schedule or before release |
+| `test-all` | All tests | Pre-release verification |
 
-Ví dụ với JUnit 5:
+Example with JUnit 5:
 
 ~~~xml
 <target name="test-smoke" depends="compile-test">
@@ -561,11 +561,11 @@ Ví dụ với JUnit 5:
 </target>
 ~~~
 
-Ví dụ giả định test class đã được compile và JUnit Platform có engine cùng thư viện cần thiết. Tag `fast`, `smoke`, `integration` phải được gắn trong mã nguồn. Nếu một test có nhiều tag, hãy thiết kế include/exclude sao cho target không bỏ qua test quan trọng.
+The example assumes test classes are already compiled and JUnit Platform has the required engine and libraries. The `fast`, `smoke`, and `integration` tags must be attached in source code. If a test has multiple tags, design includes/excludes so targets do not skip important tests.
 
-### 7.1. Bật hoặc tắt phần test theo property
+### 7.1. Enabling or disabling test sections by property
 
-Ant hỗ trợ `if` và `unless` trên các phần tử test tương ứng. Có thể dùng property để điều khiển việc chạy testclasses:
+Ant supports `if` and `unless` on the corresponding test elements. Properties can be used to control running testclasses:
 
 ~~~xml
 <target name="test-integration" depends="compile-test">
@@ -581,25 +581,25 @@ Ant hỗ trợ `if` và `unless` trên các phần tử test tương ứng. Có 
 </target>
 ~~~
 
-Gọi Ant với:
+Invoke Ant with:
 
 ~~~text
 ant -Drun.integration=true test-integration
 ~~~
 
-Property điều khiển việc thực hiện phần testclasses; nó không thay thế tag filtering. Có thể dùng cả hai để chỉ chạy integration tests khi được bật.
+The property controls whether the testclasses section runs; it does not replace tag filtering. Both can be used to run integration tests only when enabled.
 
-## 8. Kết hợp các tầng lựa chọn
+## 8. Combining selection layers
 
-Khi xây dựng một task, hãy xác định theo thứ tự:
+When building a task, specify in order:
 
-1. **Framework/engine**: JUnit 4, JUnit Platform/Jupiter hay TestNG.
-2. **Lớp**: FileSet hoặc tên lớp đầy đủ.
-3. **Method**: nếu cần chạy một số method cụ thể.
-4. **Tag/group**: theo ý nghĩa của test.
-5. **Hành vi khi thất bại**: dừng build, ghi property hoặc tiếp tục thu thập kết quả.
+1. **Framework/engine**: JUnit 4, JUnit Platform/Jupiter, or TestNG.
+2. **Classes**: FileSet or fully qualified class name.
+3. **Methods**: if specific methods need to run.
+4. **Tag/group**: according to the test's meaning.
+5. **Failure behavior**: stop the build, set a property, or continue collecting results.
 
-Ví dụ với JUnit 5:
+Example with JUnit 5:
 
 ~~~xml
 <junitlauncher includeTags="integration"
@@ -615,35 +615,35 @@ Ví dụ với JUnit 5:
 </junitlauncher>
 ~~~
 
-Task chỉ gửi lớp thuộc package payment cho JUnit Platform. Platform sau đó lọc test theo tag integration và loại tag unstable.
+The task sends only classes in the payment package to JUnit Platform. The Platform then filters tests by the integration tag and excludes the unstable tag.
 
-Nếu không có lớp nào khớp FileSet hoặc không có test mang tag được include, có thể không có test nào được thực thi. Hãy xem summary và report để phát hiện trường hợp target chạy nhưng phạm vi lựa chọn quá hẹp.
+If no classes match the FileSet or no tests carry the included tag, zero tests may be executed. Check the summary and reports to catch cases where the target passes but the selection scope is too narrow.
 
-## 9. Quy tắc đặt tên lớp, group và tag
+## 9. Naming rules for classes, groups, and tags
 
-### 9.1. Tên lớp
+### 9.1. Class names
 
-Một số quy ước phổ biến:
+Some common conventions:
 
-- `UserServiceTest`: test đơn vị cho service.
-- `PaymentIntegrationTest`: test tích hợp thanh toán.
-- `DatabaseRepositoryTest`: test repository liên quan DB.
-- `AbstractRepositoryTest`: lớp cơ sở, không chạy trực tiếp.
+- `UserServiceTest`: unit test for a service.
+- `PaymentIntegrationTest`: payment integration test.
+- `DatabaseRepositoryTest`: repository test involving the DB.
+- `AbstractRepositoryTest`: base class, not run directly.
 
-Tên lớp nhất quán giúp FileSet chọn đúng nhóm bằng pattern ngắn. Không nên tạo quá nhiều hậu tố khó phân biệt.
+Consistent class names allow FileSet to select the right group with short patterns. Avoid creating too many hard-to-distinguish suffixes.
 
-### 9.2. Tag và group
+### 9.2. Tags and groups
 
-Chọn tag/group dựa trên một chiều phân loại có ý nghĩa:
+Choose tags/groups based on meaningful classification dimensions:
 
-- Tốc độ: `fast`, `slow`.
-- Phạm vi: `unit`, `integration`, `end-to-end`.
-- Dependency: `database`, `network`, `filesystem`.
-- Vai trò: `smoke`, `regression`, `acceptance`.
+- Speed: `fast`, `slow`.
+- Scope: `unit`, `integration`, `end-to-end`.
+- Dependencies: `database`, `network`, `filesystem`.
+- Role: `smoke`, `regression`, `acceptance`.
 
-Không nên tạo tag cho từng test riêng lẻ nếu không có target hoặc quy trình nào cần dùng tag đó. Tag quá chi tiết làm cấu hình build khó duy trì.
+Avoid creating a tag for each individual test if no target or workflow needs that tag. Overly granular tags make build configuration hard to maintain.
 
-Một test có thể có nhiều nhãn:
+A test can have multiple labels:
 
 ~~~java
 @Test
@@ -655,17 +655,17 @@ void persistsOrderAndReloadsIt() {
 }
 ~~~
 
-Target `test-integration` có thể chọn tag integration, còn target chạy kiểm thử nhanh có thể loại tag slow.
+The `test-integration` target can select the integration tag, while fast test targets can exclude the slow tag.
 
-### 9.3. Không nhầm tag với pattern
+### 9.3. Do not confuse tags with patterns
 
-JUnit 5 tags là nhãn được framework so sánh theo tên. FileSet dùng wildcard theo đường dẫn. TestNG groups hỗ trợ regular expression trong cấu hình nhóm. Không thể lấy pattern FileSet rồi đặt nguyên vào includeTags hoặc TestNG groups mà kỳ vọng cùng hành vi.
+JUnit 5 tags are labels compared by name by the framework. FileSet uses path-based wildcards. TestNG groups support regular expressions in group configuration. You cannot take a FileSet pattern, drop it into includeTags or TestNG groups, and expect the same behavior.
 
-## 10. Xử lý lỗi và báo cáo
+## 10. Error handling and reporting
 
-### 10.1. Dừng build khi test thất bại
+### 10.1. Stopping the build when tests fail
 
-Với JUnit task, đặt `haltonfailure="yes"` để build thất bại khi có test fail. Với JUnitLauncher, dùng `haltOnFailure="true"`. Với TestNG Ant task, dùng `haltonfailure="true"`.
+With the JUnit task, set `haltonfailure="yes"` to fail the build when a test fails. With JUnitLauncher, use `haltOnFailure="true"`. With the TestNG Ant task, use `haltonfailure="true"`.
 
 ~~~xml
 <junit haltonfailure="yes" printsummary="yes">
@@ -678,11 +678,11 @@ Với JUnit task, đặt `haltonfailure="yes"` để build thất bại khi có 
 </junit>
 ~~~
 
-Nếu muốn chạy hết các test để thu thập mọi kết quả trước khi quyết định, có thể không dừng ngay rồi kiểm tra failure property ở bước sau. Target cuối cùng vẫn cần trả build status phù hợp với CI.
+If you want to run all tests to collect all results before deciding, you can avoid stopping immediately and check a failure property in a later step. The final target still needs to return a build status appropriate for CI.
 
-### 10.2. Báo cáo riêng cho từng task
+### 10.2. Separate reports for each task
 
-Dùng thư mục report riêng cho smoke, unit, integration và slow:
+Use separate report directories for smoke, unit, integration, and slow:
 
 ~~~text
 build/test-reports/
@@ -692,85 +692,84 @@ build/test-reports/
 └── slow/
 ~~~
 
-Với JUnit cũ, formatter như `plain`, `brief` hoặc `xml` ghi kết quả theo định dạng đã chọn. Với JUnitLauncher, dùng listener như `legacy-plain` hoặc `legacy-xml`. TestNG có `outputdir` và hỗ trợ reporter/listener.
+With legacy JUnit, formatters like `plain`, `brief`, or `xml` write results in the chosen format. With JUnitLauncher, use listeners such as `legacy-plain` or `legacy-xml`. TestNG has `outputdir` and supports reporters/listeners.
 
-### 10.3. Phát hiện không có test nào được chạy
+### 10.3. Detecting when no tests ran
 
-Một task thành công không nhất thiết chứng minh rằng có test đã chạy. Pattern có thể không khớp, tag có thể không tồn tại hoặc engine có thể không được nạp.
+A successful task does not necessarily prove that tests ran. Patterns might not match, tags might not exist, or the engine might not be loaded.
 
-Khi cấu hình lựa chọn mới:
+When configuring a new selection:
 
-- Xem summary số lượng test được tìm thấy, chạy, bỏ qua và thất bại.
-- Kiểm tra report có được tạo trong đúng thư mục không.
-- Kiểm tra FileSet có khớp class file đã compile không.
-- Kiểm tra tag/group có thực sự được khai báo trong test không.
-- Kiểm tra classpath có engine và framework phù hợp không.
+- Check the summary counts of tests found, run, skipped, and failed.
+- Verify reports are created in the expected directory.
+- Verify the FileSet matches compiled class files.
+- Verify tags/groups are actually declared in tests.
+- Verify the classpath includes the appropriate engine and framework.
 
-Trong CI, trường hợp không có test chạy cần được chú ý, đặc biệt với target bắt buộc như smoke hoặc regression.
+In CI, zero-test execution requires attention, especially for mandatory targets like smoke or regression.
 
-## 11. Bảng chọn task theo framework
+## 11. Task selection table by framework
 
-| Framework | Task Ant | Chọn lớp | Chọn method | Nhóm/tag |
+| Framework | Ant task | Selecting classes | Selecting methods | Groups/tags |
 |---|---|---|---|---|
-| JUnit 3/4 | `junit` | `test`, `batchtest` + FileSet | `methods` trên test | JUnit 4 Categories qua suite/runner; không có includeTags trực tiếp |
-| JUnit 5 | `junitlauncher` | `test`, `testclasses` + Resource Collection | `methods` trên test | `includeTags`, `excludeTags`; từ Ant 1.10.7 |
-| TestNG | Task `testng` do TestNG cung cấp | `classfileset`, `xmlfileset`, suite XML | `methods` hoặc suite XML | `groups`, `excludedgroups` |
+| JUnit 3/4 | `junit` | `test`, `batchtest` + FileSet | `methods` on test | JUnit 4 Categories via suite/runner; no direct includeTags |
+| JUnit 5 | `junitlauncher` | `test`, `testclasses` + Resource Collection | `methods` on test | `includeTags`, `excludeTags`; since Ant 1.10.7 |
+| TestNG | `testng` task provided by TestNG | `classfileset`, `xmlfileset`, suite XML | `methods` or suite XML | `groups`, `excludedgroups` |
 
-`junitlauncher` được giới thiệu trong Ant 1.10.6; includeTags/excludeTags được hỗ trợ từ Ant 1.10.7. TestNG Ant task cần thư viện và taskdef của TestNG. Kiểm tra phiên bản Ant, JUnit, TestNG và JDK trước khi dùng các thuộc tính mới.
+`junitlauncher` was introduced in Ant 1.10.6; includeTags/excludeTags have been supported since Ant 1.10.7. The TestNG Ant task requires the TestNG library and taskdef. Check Ant, JUnit, TestNG, and JDK versions before using newer attributes.
 
-## 12. Các lỗi thường gặp
+## 12. Common errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Không tìm thấy test class | FileSet trỏ sai thư mục hoặc pattern sai | Trỏ đến thư mục test đã compile và kiểm tra package |
-| Batchtest chạy cả lớp tiện ích | Pattern quá rộng hoặc thiếu exclude | Dùng hậu tố Test rõ ràng, cân nhắc skipNonTests |
-| Chạy nhầm class từ package khác | Tên lớp hoặc pattern không giới hạn package | Dùng tên đầy đủ hoặc prefix package |
-| Test method không chạy | Sai tên trong methods hoặc method không phải test hợp lệ | Kiểm tra annotation và chính tả |
-| JUnit 5 không nhận tag | Đang dùng task junit cũ hoặc thiếu engine | Dùng junitlauncher và khai báo engine |
-| includeTags không được nhận diện | Ant cũ hơn 1.10.7 | Nâng cấp Ant hoặc dùng lựa chọn phù hợp phiên bản |
-| JUnit 4 category không lọc | Mong task junit hiểu Categories trực tiếp | Tạo suite dùng Categories runner |
-| TestNG không nhận groups | Taskdef/classpath chưa đúng hoặc sai thuộc tính | Kiểm tra TestNG Ant task |
-| Không có test chạy nhưng target thành công | Pattern hoặc tag không khớp | Xem summary và report |
-| Report bị ghi đè | Nhiều task dùng chung thư mục/tên report | Tạo thư mục riêng cho từng nhóm |
+| Test classes not found | FileSet points to wrong directory or wrong pattern | Point to compiled test directory and check packages |
+| Batchtest runs utility classes | Pattern too broad or missing exclude | Use clear Test suffix, consider skipNonTests |
+| Wrong class run from another package | Class name or pattern not restricted to package | Use fully qualified name or package prefix |
+| Test method does not run | Wrong name in methods or method is not a valid test | Check annotations and spelling |
+| JUnit 5 ignores tags | Using legacy junit task or missing engine | Use junitlauncher and declare engine |
+| includeTags not recognized | Ant older than 1.10.7 | Upgrade Ant or use version-appropriate selection |
+| JUnit 4 category does not filter | Expecting junit task to understand Categories directly | Create a suite using Categories runner |
+| TestNG ignores groups | Incorrect taskdef/classpath or wrong attributes | Check TestNG Ant task |
+| No tests run yet target succeeds | Pattern or tag did not match | Check summary and reports |
+| Reports get overwritten | Multiple tasks share report directory/names | Create a separate directory for each group |
 
-## 13. Thực hành tốt
+## 13. Best practices
 
-- Chọn lớp bằng FileSet khi muốn giới hạn theo package hoặc quy ước tên.
-- Dùng tên lớp đầy đủ khi cần chạy một lớp cụ thể.
-- Chọn method riêng lẻ chủ yếu để debug hoặc chạy lại lỗi.
-- Dùng JUnit 4 Categories qua suite runner nếu dự án còn dùng JUnit 4.
-- Dùng JUnit 5 `@Tag`, `includeTags` và `excludeTags` qua `junitlauncher`.
-- Dùng TestNG groups và suite XML nếu dự án dùng TestNG.
-- Tách target smoke, unit, integration, slow và all để mỗi task có mục đích rõ ràng.
-- Đặt tag/group theo ý nghĩa ổn định.
-- Kết hợp chọn lớp và tag để giới hạn cả package lẫn loại test.
-- Đặt `haltonfailure` hoặc `haltOnFailure` phù hợp với CI.
-- Dùng report directory riêng cho mỗi nhóm chạy.
-- Xác nhận có test thực sự được thực thi thay vì chỉ dựa vào exit code thành công.
-- Quản lý tương thích phiên bản giữa Ant, JUnit engine, TestNG và JDK.
+- Select classes with FileSet when restricting by package or naming convention.
+- Use fully qualified class names when needing to run a specific class.
+- Select individual methods primarily for debugging or rerunning failures.
+- Use JUnit 4 Categories via a suite runner if the project still uses JUnit 4.
+- Use JUnit 5 `@Tag`, `includeTags`, and `excludeTags` via `junitlauncher`.
+- Use TestNG groups and suite XML if the project uses TestNG.
+- Split targets into smoke, unit, integration, slow, and all so each task has a clear purpose.
+- Name tags/groups based on stable meanings.
+- Combine class selection and tags to restrict both packages and test types.
+- Set `haltonfailure` or `haltOnFailure` appropriately for CI.
+- Use a separate report directory for each execution group.
+- Confirm tests actually ran rather than relying solely on a successful exit code.
+- Manage version compatibility among Ant, JUnit engines, TestNG, and JDK.
 
-## 14. Tự kiểm tra cấu hình lựa chọn test
+## 14. Self-check on test selection configuration
 
-Trước khi đưa target test vào CI, hãy tự trả lời:
+Before putting a test target into CI, answer for yourself:
 
-1. Dự án dùng JUnit 3/4, JUnit 5 hay TestNG?
-2. Task Ant có hỗ trợ đúng cơ chế group/tag của framework không?
-3. FileSet đang quét thư mục nguồn hay thư mục class đã biên dịch?
-4. Pattern có chọn đúng lớp và loại trừ lớp cơ sở hoặc lớp hỗ trợ không?
-5. Có cần chạy toàn lớp hay chỉ một số method?
-6. Tag/group đã được gắn trong test method hoặc class chưa?
-7. Include và exclude có mâu thuẫn hoặc loại nhầm test quan trọng không?
-8. JUnit engine hoặc TestNG library đã có trên classpath chưa?
-9. Target có tạo report riêng và hiển thị số test thực sự chạy không?
-10. Khi test fail, task có trả build status phù hợp với quy trình CI không?
+1. Does the project use JUnit 3/4, JUnit 5, or TestNG?
+2. Does the Ant task support the framework's group/tag mechanism?
+3. Is the FileSet scanning the source directory or the compiled classes directory?
+4. Do patterns select the right classes and exclude base or helper classes?
+5. Do you need to run the whole class or only specific methods?
+6. Are tags/groups attached to test methods or classes?
+7. Do includes and excludes conflict or accidentally exclude important tests?
+8. Is the JUnit engine or TestNG library on the classpath?
+9. Does the target generate separate reports and show the number of tests actually executed?
+10. When tests fail, does the task return a build status aligned with the CI workflow?
 
-Khi chọn đúng task theo framework, giới hạn lớp bằng FileSet hoặc tên đầy đủ, rồi áp dụng method, group hoặc tag ở đúng tầng, buildfile sẽ chạy đúng tập test cần thiết cho từng giai đoạn phát triển và phát hành.
+By choosing the right task for the framework, scoping classes via FileSet or fully qualified names, and applying methods, groups, or tags at the right layer, the buildfile will run the exact set of tests needed for each development and release stage.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Ant — JUnit Task](https://ant.apache.org/manual/Tasks/junit.html)
 - [Apache Ant — JUnitLauncher Task](https://ant.apache.org/manual/Tasks/junitlauncher.html)
 - [Apache Ant — FileSet](https://ant.apache.org/manual/Types/fileset.html)
 - [TestNG — Ant Task](https://testng.org/testng-ant/)
 - [TestNG — Test methods, classes and groups](https://testng.org/documentation.html)
-

@@ -1,351 +1,351 @@
-# Rà soát và điều chỉnh ranh giới dựa trên bằng chứng thay đổi
+# Reviewing and Adjusting Boundaries Based on Change Evidence
 
-Trong Domain-Driven Design (DDD), **bounded context** xác định ranh giới mà bên trong đó một mô hình miền và ngôn ngữ chung có ý nghĩa nhất quán. Ranh giới này giúp đội ngũ biết khái niệm nào thuộc về mô hình nào, quy tắc nào được bảo vệ ở đâu và các phần của hệ thống trao đổi với nhau bằng hợp đồng nào.
+In Domain-Driven Design (DDD), a **bounded context** defines the boundary within which a domain model and ubiquitous language have consistent meaning. This boundary helps teams know which concept belongs to which model, where rules are protected, and which contracts parts of the system use to communicate.
 
-Ranh giới bounded context không phải quyết định bất biến. Khi chiến lược, sản phẩm, quy trình, dữ liệu, tổ chức hoặc thị trường thay đổi, mô hình cũ có thể không còn phản ánh đúng cách nghiệp vụ vận hành. Dấu hiệu như thuật ngữ bị dùng với nhiều nghĩa, thay đổi nhỏ phải sửa nhiều context, quy tắc bị sao chép hoặc các nhóm liên tục tranh chấp quyền sở hữu là lý do để điều tra lại. Tuy nhiên, không nên tách hay gộp context chỉ vì một chỉ số kỹ thuật hoặc một thay đổi trong sơ đồ tổ chức. Cần thu thập bằng chứng, xác định nguyên nhân gốc và đánh giá tác động trước khi điều chỉnh.
+Bounded context boundaries are not immutable decisions. As strategy, products, workflows, data, organization, or markets evolve, old models may stop reflecting how the business actually operates. Signs such as terms being used with multiple meanings, small changes touching many contexts, duplicated rules, or teams constantly disputing ownership are reasons to re-investigate. However, do not split or merge contexts solely because of a technical metric or an org-chart change. Gather evidence, identify root causes, and evaluate impact before making adjustments.
 
-Bài học này trình bày cách rà soát ranh giới theo bằng chứng, phân biệt triệu chứng với nguyên nhân, chọn phương án thay đổi và chuyển đổi an toàn từ mô hình hiện tại sang mô hình mục tiêu.
+This lesson presents how to review boundaries using evidence, separate symptoms from causes, select adjustment options, and migrate safely from current models to target models.
 
-## 1. Vì sao cần rà soát bounded context?
+## 1. Why Review Bounded Contexts?
 
-Bounded context được hình thành từ hiểu biết về ngôn ngữ, quy tắc và trách nhiệm nghiệp vụ ở một thời điểm. Theo thời gian, doanh nghiệp có thể mở rộng thị trường, thêm sản phẩm, thay đổi cách phục vụ khách hàng, mua lại một công ty, thuê ngoài một năng lực hoặc tái tổ chức đội ngũ. Những thay đổi này có thể làm xuất hiện kiến thức mới và khiến ranh giới cũ trở nên không phù hợp.
+Bounded contexts are formed from an understanding of language, rules, and business responsibilities at a point in time. Over time, a business may expand into new markets, add products, alter how it serves customers, acquire a company, outsource a capability, or reorganize teams. Such shifts can bring new insights and render old boundaries unsuitable.
 
-Rà soát nhằm trả lời những câu hỏi thực tế:
+Reviews aim to answer practical questions:
 
-- Mô hình hiện tại còn phản ánh đúng cách chuyên gia nghiệp vụ suy nghĩ và ra quyết định không?
-- Một context có đang chứa nhiều mô hình với quy tắc hoặc ngôn ngữ mâu thuẫn không?
-- Hai context có đang lặp lại cùng một trách nhiệm và phải đồng bộ thủ công không?
-- Các nhóm có thể thay đổi phần mình sở hữu mà không gây ảnh hưởng ngoài dự kiến không?
-- Hợp đồng tích hợp có phản ánh đúng nhu cầu và quyền sở hữu dữ liệu của các bên không?
-- Có bằng chứng mới cho thấy một năng lực cần quyền tự chủ hoặc ranh giới khác không?
+- Does the current model still reflect how domain experts think and make decisions?
+- Does a context contain multiple models with conflicting rules or language?
+- Are two contexts duplicating the same responsibility and requiring manual synchronization?
+- Can teams change what they own without causing unexpected side effects?
+- Do integration contracts accurately reflect the needs and data ownership of participating parties?
+- Does new evidence suggest a capability needs greater autonomy or a different boundary?
 
-Mục tiêu không phải tạo ra nhiều context hơn. Mục tiêu là giữ cho mỗi mô hình có phạm vi rõ, quy tắc được sở hữu đúng nơi và quan hệ giữa các mô hình đủ rõ để hệ thống có thể tiến hóa.
+The goal is not creating more contexts. The goal is keeping each model well-scoped, ensuring rules are owned in the right place, and keeping inter-model relationships clear enough for the system to evolve.
 
-## 2. Ranh giới tốt được nhận biết qua điều gì?
+## 2. What Characterizes Good Boundaries?
 
-Một bounded context hợp lý thường có một số đặc điểm sau:
+A sound bounded context typically exhibits the following traits:
 
-1. **Ngôn ngữ nhất quán:** thuật ngữ quan trọng có ý nghĩa rõ trong phạm vi context. Nếu một từ có nghĩa khác ở nơi khác, sự khác biệt được thể hiện qua mô hình hoặc hợp đồng.
-2. **Quy tắc có chủ sở hữu:** có thể xác định context và vai trò chịu trách nhiệm cho từng quy tắc nghiệp vụ.
-3. **Mô hình có tính nhất quán:** dữ liệu và hành vi cần thay đổi cùng nhau được bảo vệ trong một ranh giới phù hợp.
-4. **Phụ thuộc có chủ đích:** context trao đổi qua hợp đồng rõ ràng, thay vì truy cập tùy tiện vào cấu trúc nội bộ của nhau.
-5. **Thay đổi có phạm vi:** một thay đổi nghiệp vụ thường có thể được thực hiện trong context sở hữu nó mà không phải sửa hàng loạt nơi không liên quan.
-6. **Phù hợp với trách nhiệm nghiệp vụ:** ranh giới phản ánh năng lực và tri thức miền, không chỉ phản ánh tầng kỹ thuật hoặc tên phòng ban.
+1. **Consistent language:** key terms have clear meaning within the context. If a word means something different elsewhere, that difference is captured in models or contracts.
+2. **Owned rules:** the context and role accountable for each business rule can be identified.
+3. **Cohesive model:** data and behavior that must change together are protected within an appropriate boundary.
+4. **Intentional dependencies:** contexts exchange data via explicit contracts rather than accessing each other's internal structures arbitrarily.
+5. **Scoped changes:** a business change can usually be implemented inside the owning context without editing lots of unrelated places.
+6. **Alignment with business responsibilities:** boundaries reflect capabilities and domain knowledge, not merely technical layers or department names.
 
-Không có context nào hoàn toàn độc lập. Một hệ thống luôn có các quan hệ phụ thuộc. Điều cần đánh giá là những phụ thuộc đó có được hiểu, kiểm soát và quản lý theo hợp đồng hay không.
+No context is completely independent. Every system has dependencies. What must be evaluated is whether those dependencies are understood, controlled, and governed by contracts.
 
-## 3. Khi nào nên mở một đợt rà soát?
+## 3. When Should a Review Be Triggered?
 
-Không cần tổ chức workshop lớn sau mỗi thay đổi nhỏ. Rà soát nên được kích hoạt khi xuất hiện bằng chứng cho thấy mô hình hoặc quan hệ giữa các context đang gây trở ngại lặp lại.
+There is no need to hold large workshops after every minor change. Reviews should be triggered when recurring evidence shows that models or inter-context relationships are causing friction.
 
-### 3.1. Thay đổi chiến lược hoặc sản phẩm
+### 3.1. Strategy or Product Changes
 
-Những thay đổi sau có thể làm biến đổi phạm vi nghiệp vụ:
+The following changes can alter business scope:
 
-- Doanh nghiệp mở rộng sang phân khúc khách hàng hoặc thị trường mới.
-- Một năng lực từng là phần hỗ trợ trở thành lợi thế cạnh tranh cần đầu tư riêng.
-- Sản phẩm mới cần các quy tắc khác đáng kể so với sản phẩm hiện tại.
-- Doanh nghiệp thay đổi mô hình doanh thu, kênh phân phối hoặc lời hứa dịch vụ.
-- Một năng lực được mua từ nhà cung cấp bên ngoài được đưa trở lại nội bộ, hoặc ngược lại.
+- The business expands into a new customer segment or market.
+- A capability that used to be supporting becomes a competitive advantage requiring dedicated investment.
+- New products require rules significantly different from existing products.
+- The business changes revenue model, distribution channels, or service promises.
+- A capability previously bought from an external vendor is brought in-house, or vice versa.
 
-Ví dụ, hệ thống bán lẻ ban đầu chỉ phục vụ người mua cá nhân. Khi doanh nghiệp bổ sung bán hàng cho khách hàng doanh nghiệp, khái niệm “khách hàng”, báo giá, hạn mức tín dụng, hợp đồng và quy trình đặt hàng có thể cần một mô hình khác. Đây là tín hiệu cần khám phá lại ngôn ngữ và quy tắc, chưa phải bằng chứng rằng phải tách một context ngay lập tức.
+For example, a retail system initially serves individual shoppers. When the business adds B2B sales, concepts like "customer", quotes, credit limits, contracts, and order approval workflows may require a different model. This is a signal to re-explore language and rules, not yet proof that a context must be split immediately.
 
-### 3.2. Ngôn ngữ và quy tắc bắt đầu lệch nhau
+### 3.2. Language and Rules Begin to Diverge
 
-Các dấu hiệu thường gặp:
+Common signs include:
 
-- Cùng một thuật ngữ được các nhóm định nghĩa khác nhau nhưng vẫn dùng chung một schema hoặc API.
-- Một nhóm thêm trường hoặc trạng thái để phục vụ ý nghĩa mà nhóm khác không hiểu.
-- Tài liệu nghiệp vụ và mã nguồn mô tả cùng khái niệm theo cách khác nhau.
-- Một quy tắc được sao chép vào nhiều nơi vì không rõ nơi nào là nguồn có thẩm quyền.
-- Các nhóm tranh luận kéo dài về việc một khái niệm thuộc quy trình nào hoặc ai được phép thay đổi nó.
+- The same term is defined differently by teams yet shares a single schema or API.
+- One team adds fields or statuses to serve meanings another team does not understand.
+- Business documentation and source code describe the same concept differently.
+- A rule is duplicated across multiple places because the authoritative source is unclear.
+- Teams argue repeatedly over which workflow owns a concept or who is allowed to modify it.
 
-Khác biệt ngôn ngữ có thể phản ánh hai mô hình hợp lệ. Đừng ép các nhóm dùng cùng một định nghĩa chỉ để schema trông thống nhất. Hãy tìm hiểu liệu họ đang nói về cùng một khái niệm trong hai góc nhìn hay thực sự là hai khái niệm khác nhau.
+Language differences can reflect two valid models. Do not force teams to use one definition just to keep a schema uniform. Investigate whether they are talking about the same concept from two angles or genuinely two different concepts.
 
-### 3.3. Thay đổi nghiệp vụ lan rộng ngoài dự kiến
+### 3.3. Business Changes Ripple Beyond Expectations
 
-Một thay đổi trong một năng lực thường buộc nhiều context sửa mã, cập nhật dữ liệu hoặc triển khai đồng thời. Đây có thể là dấu hiệu phụ thuộc chặt, mô hình dùng chung quá rộng hoặc quyền sở hữu chưa rõ.
+A change in one capability frequently forces multiple contexts to edit code, update data, or deploy simultaneously. This can indicate tight coupling, overly broad shared models, or unclear ownership.
 
-Ví dụ, thay đổi cách tính giá bán khiến hệ thống quản lý đơn hàng, kho, báo cáo, chăm sóc khách hàng và thanh toán đều phải đọc trực tiếp cùng một bảng giá nội bộ. Cần điều tra xem các context có đang phụ thuộc vào chi tiết triển khai của nhau hay không, và liệu mỗi context có cần một biểu diễn giá riêng phù hợp với mục đích của nó.
+For example, changing how selling price is calculated forces ordering, inventory, reporting, customer support, and payment systems to read the same internal pricing table directly. Investigate whether contexts depend on each other's implementation details and whether each context needs its own price representation suited to its purpose.
 
-### 3.4. Quyền sở hữu dữ liệu và quy tắc không rõ
+### 3.4. Unclear Ownership of Data and Rules
 
-Rà soát khi xảy ra các tình huống:
+Review when situations like these occur:
 
-- Nhiều context cùng cập nhật một bản ghi hoặc cùng được xem là nguồn sự thật.
-- Không xác định được ai chịu trách nhiệm sửa dữ liệu sai.
-- Một quy tắc bị kiểm tra ở nhiều nơi nhưng kết quả không nhất quán.
-- Các nhóm phải gọi trực tiếp cơ sở dữ liệu của nhau để hoàn thành quy trình.
-- Việc thay đổi schema buộc các nhóm phối hợp thủ công và thường xuyên làm gián đoạn nhau.
+- Multiple contexts update the same record or are treated equally as sources of truth.
+- Nobody can tell who is responsible for fixing incorrect data.
+- A rule is validated in multiple places with inconsistent outcomes.
+- Teams must query each other's databases directly to finish workflows.
+- Schema changes force teams into manual coordination and frequent disruptions.
 
-Đây thường là vấn đề quyền sở hữu mô hình và dữ liệu. Tách dịch vụ mà vẫn để nhiều bên ghi vào cùng một kho dữ liệu không tự động giải quyết được vấn đề.
+These are typically model and data ownership problems. Splitting services while leaving multiple parties writing to the same data store will not automatically fix the issue.
 
-### 3.5. Bối cảnh tổ chức hoặc vận hành thay đổi
+### 3.5. Organizational or Operational Context Shifts
 
-Sáp nhập, tách nhóm, thay đổi trách nhiệm, thuê ngoài, thay đổi yêu cầu pháp lý hoặc chuyển sang mô hình vận hành mới có thể tạo bằng chứng mới về ranh giới. Tuy vậy, cơ cấu tổ chức không nên là tiêu chí duy nhất. Một nhóm có thể sở hữu nhiều context; một context cũng có thể cần phối hợp nhiều nhóm.
+Mergers, team splits, shifting responsibilities, outsourcing, regulatory changes, or new operating models can bring fresh boundary evidence. Still, org structure should not be the sole criterion. One team can own multiple contexts; one context can require multi-team collaboration.
 
-## 4. Thu thập bằng chứng trước khi kết luận
+## 4. Gather Evidence Before Drawing Conclusions
 
-Một triệu chứng đơn lẻ thường có nhiều nguyên nhân. Ví dụ, triển khai đồng thời có thể do ranh giới context không phù hợp, nhưng cũng có thể do pipeline phát hành, quản lý phiên bản API hoặc cách tổ chức kiểm thử chưa tốt. Vì vậy, cần kết hợp nhiều nguồn bằng chứng.
+A single symptom often has multiple causes. For example, lockstep deployments can stem from improper context boundaries, yet they can also result from release pipelines, API versioning, or testing structure. Therefore, combine multiple sources of evidence.
 
-### 4.1. Bằng chứng từ nghiệp vụ
+### 4.1. Business Evidence
 
-Trao đổi với chuyên gia và người trực tiếp thực hiện để hiểu:
+Talk with domain experts and practitioners to understand:
 
-- Thuật ngữ nào đã thay đổi nghĩa hoặc phát sinh nghĩa mới?
-- Quyết định nào hiện do nhiều vai trò cùng tham gia?
-- Quy tắc nào khác nhau theo phân khúc, sản phẩm, khu vực hoặc hợp đồng?
-- Quy trình nào thường xuyên cần ngoại lệ hoặc thao tác thủ công?
-- Năng lực nào có mục tiêu, thước đo và lộ trình thay đổi riêng?
-- Ai chịu trách nhiệm cuối cùng khi kết quả sai?
+- Which terms have shifted meaning or gained new meanings?
+- Which decisions currently involve multiple roles?
+- Which rules vary by segment, product, region, or contract?
+- Which workflows routinely require exceptions or manual workarounds?
+- Which capabilities have distinct goals, metrics, and change roadmaps?
+- Who bears final accountability when outcomes are wrong?
 
-Yêu cầu người tham gia kể tình huống cụ thể thay vì chỉ đưa nhận xét như “hệ thống đang rối” hoặc “context này quá lớn”. Ghi nhận ví dụ, thời điểm, vai trò và hậu quả.
+Ask participants to share specific incidents rather than general remarks like "the system is messy" or "this context is too big". Record examples, timing, roles, and consequences.
 
-### 4.2. Bằng chứng từ thay đổi phần mềm
+### 4.2. Software Change Evidence
 
-Có thể xem xét lịch sử thay đổi và quy trình phát hành:
+Examine change history and release workflows:
 
-- Những thay đổi nghiệp vụ nào thường chạm đến nhiều context?
-- Các pull request có thường phải sửa các module không cùng trách nhiệm không?
-- Có cần phát hành nhiều thành phần cùng lúc để một thay đổi có hiệu lực không?
-- Những lỗi hồi quy thường xuất hiện ở ranh giới nào?
-- Có nhiều bản chuyển đổi dữ liệu hoặc mapping thủ công lặp lại không?
-- Nhóm có thường phải sửa mô hình của bên khác để hoàn thành yêu cầu không?
+- Which business changes routinely touch multiple contexts?
+- Do pull requests frequently modify modules with unrelated responsibilities?
+- Must multiple components be released simultaneously for a single change to take effect?
+- At which boundaries do regressions commonly appear?
+- Are there repeated data conversions or manual mapping layers?
+- Must teams regularly edit someone else's model to fulfill requirements?
 
-Số lượng file thay đổi hoặc số lần triển khai chỉ là tín hiệu. Hãy đọc nội dung thay đổi để phân biệt phụ thuộc nghiệp vụ thật với phụ thuộc do cấu trúc mã nguồn, công cụ hoặc quy trình phát hành.
+File counts or deployment frequency are only signals. Read the actual changes to distinguish genuine business coupling from coupling caused by code structure, tooling, or release processes.
 
-### 4.3. Bằng chứng từ dữ liệu và tích hợp
+### 4.3. Data and Integration Evidence
 
-Kiểm tra:
+Inspect:
 
-- Hệ thống nào tạo và sở hữu từng dữ liệu quan trọng?
-- Có nhiều bản sao với ý nghĩa hoặc thời điểm cập nhật khác nhau không?
-- Các bên có hiểu cùng một schema theo cùng một nghĩa không?
-- API hoặc event có công bố chi tiết nội bộ không cần thiết không?
-- Tích hợp có thường xuyên thất bại do khác biệt về trạng thái, đơn vị, thời gian hoặc định danh không?
-- Có quy trình đối soát để phát hiện dữ liệu lệch giữa các context không?
+- Which system creates and owns each piece of key data?
+- Are there multiple copies with differing meanings or update schedules?
+- Do parties interpret the same schema identically?
+- Do APIs or events expose unnecessary internal details?
+- Do integrations fail often due to differences in status, units, timestamps, or identifiers?
+- Is there a reconciliation process to detect data drift across contexts?
 
-Đừng coi mọi bản sao dữ liệu là sai. Một context có thể lưu bản chiếu (projection) hoặc dữ liệu tham chiếu để phục vụ truy vấn của mình. Điều cần rõ là nguồn có thẩm quyền, mục đích của bản sao, độ trễ chấp nhận được và cách xử lý khi dữ liệu không đồng bộ.
+Do not assume every data copy is wrong. A context can store projections or reference data to serve its own queries. What must be clear is the authoritative source, the copy's purpose, acceptable latency, and handling when data falls out of sync.
 
-### 4.4. Bằng chứng từ quan hệ giữa các nhóm
+### 4.4. Cross-Team Relationship Evidence
 
-Phỏng vấn các nhóm liên quan để hiểu:
+Interview involved teams to learn:
 
-- Nhóm nào quyết định hợp đồng tích hợp?
-- Khi một quy tắc thay đổi, ai phải thông báo cho ai?
-- Có nhóm nào thường xuyên phải chờ nhóm khác mới phát hành được không?
-- Có tranh chấp lặp lại về trách nhiệm dữ liệu hoặc lỗi vận hành không?
-- Một nhóm có đủ quyền và hiểu biết để thay đổi mô hình mà không cần phê duyệt từ quá nhiều bên không?
+- Which team governs integration contracts?
+- When a rule changes, who must notify whom?
+- Does any team routinely wait on another team before releasing?
+- Are there recurring disputes over data accountability or operational bugs?
+- Does a team possess sufficient authority and understanding to change its model without excessive multi-party sign-offs?
 
-Khó khăn phối hợp có thể đến từ ranh giới sai, nhưng cũng có thể do thiếu chủ sở hữu sản phẩm, thiếu quy trình quản lý thay đổi hoặc năng lực đội ngũ chưa phù hợp. Phải xác định nguyên nhân trước khi dùng thay đổi kiến trúc để giải quyết.
+Coordination friction can arise from wrong boundaries, yet it can also come from missing product owners, weak change management, or capability gaps. Determine the cause before reaching for architectural reorganization.
 
-## 5. Phân biệt triệu chứng, nguyên nhân và bằng chứng
+## 5. Separating Symptoms, Causes, and Evidence
 
-Bảng dưới đây gợi ý cách điều tra một số triệu chứng phổ biến:
+The table below suggests how to investigate common symptoms:
 
-| Triệu chứng quan sát được | Nguyên nhân có thể | Bằng chứng cần tìm |
+| Observed Symptom | Possible Causes | Evidence to Look For |
 |---|---|---|
-| Một thuật ngữ có nhiều nghĩa | Hai mô hình nghiệp vụ bị gộp hoặc glossary chưa rõ | Định nghĩa của chuyên gia, ví dụ và quy tắc theo từng vai trò |
-| Thay đổi nhỏ chạm nhiều context | Phụ thuộc chặt, hợp đồng rò rỉ chi tiết nội bộ hoặc phân loại trách nhiệm sai | Lịch sử thay đổi, sơ đồ phụ thuộc và nội dung API/event |
-| Quy tắc bị lặp ở nhiều nơi | Chưa xác định nguồn có thẩm quyền hoặc mỗi context cần chính sách riêng | Chủ sở hữu quy tắc, các biến thể và sai lệch thực tế |
-| Một context có nhiều trạng thái khó hiểu | Context chứa nhiều vòng đời hoặc khái niệm khác nhau | State transition, use case và người ra quyết định |
-| Nhóm thường xuyên xung đột | Ranh giới quyền sở hữu không rõ hoặc quy trình phối hợp yếu | Quyết định bị tranh chấp, trách nhiệm và thời gian chờ |
-| Triển khai phải đồng bộ | Ràng buộc giao dịch xuyên context hoặc phụ thuộc phiên bản | Trình tự phát hành, hợp đồng, invariant và cách xử lý lỗi |
-| Dữ liệu không đồng nhất | Nhiều nơi ghi dữ liệu hoặc định nghĩa khác nhau | Data lineage, nguồn ghi, thời điểm đồng bộ và quy trình đối soát |
+| One term has multiple meanings | Two business models merged or glossary unclear | Expert definitions, examples, and rules per role |
+| Small changes touch many contexts | Tight coupling, contracts leaking internals, or misplaced responsibilities | Change history, dependency graphs, and API/event payloads |
+| Rules duplicated in multiple places | Authoritative source undefined or each context needs distinct policies | Rule owners, variants, and observed discrepancies |
+| One context has confusing states | Context houses multiple lifecycles or distinct concepts | State transitions, use cases, and decision-makers |
+| Teams clash frequently | Unclear ownership boundaries or weak coordination processes | Disputed decisions, accountabilities, and wait times |
+| Deployments must be synchronized | Cross-context transactional constraints or version coupling | Release order, contracts, invariants, and error handling |
+| Inconsistent data | Multiple writers or differing definitions | Data lineage, write sources, sync timing, and reconciliation process |
 
-Một kết luận đáng tin cần có chuỗi lập luận: quan sát cụ thể, bằng chứng độc lập, nguyên nhân được kiểm chứng, tác động và giả thuyết thay đổi. Nếu chưa có đủ bằng chứng, hãy ghi rõ điều chưa biết và đề xuất cách xác minh.
+A trustworthy conclusion needs a chain of reasoning: specific observations, independent evidence, verified causes, impact assessment, and change hypothesis. Where evidence is missing, document unknowns and propose ways to verify them.
 
-## 6. Các tiêu chí đánh giá ranh giới hiện tại
+## 6. Criteria for Evaluating Current Boundaries
 
-Để so sánh có cấu trúc, nhóm có thể đánh giá từng context theo các chiều sau. Không cần chấm điểm máy móc; mục đích là làm rõ điểm mạnh, điểm yếu và bằng chứng.
+For structured comparison, teams can evaluate each context across these dimensions. Avoid mechanical scoring; the purpose is surfacing strengths, weaknesses, and evidence.
 
-### 6.1. Tính nhất quán của ngôn ngữ và mô hình
+### 6.1. Language and Model Consistency
 
-Hãy xem thuật ngữ cốt lõi có định nghĩa rõ không, có nhiều khái niệm khác nhau đang dùng chung một kiểu dữ liệu không, và các quy tắc có mâu thuẫn trong cùng context không. Nếu một context có hai nhóm chuyên gia cùng dùng một từ nhưng không thể thống nhất ví dụ và hành vi, có thể mô hình đang bao phủ nhiều ngữ cảnh.
+Check whether core terms have clear definitions, whether distinct concepts share one data type, and whether rules contradict inside the same context. If two domain expert groups within a context use the same word yet cannot agree on examples and behavior, the model may span multiple contexts.
 
-### 6.2. Mức độ gắn kết của quy tắc và vòng đời
+### 6.2. Cohesion of Rules and Lifecycles
 
-Các khái niệm phải thay đổi cùng nhau có nằm trong cùng ranh giới không? Một giao dịch có cần bảo vệ invariant của nhiều nhóm dữ liệu không? Có quy tắc nào bị chia đôi khiến mỗi bên chỉ nhìn thấy một phần trạng thái không?
+Do concepts that must change together reside inside the same boundary? Must one transaction protect invariants across multiple data groups? Are rules split down the middle so each side only sees half the state?
 
-Nếu hai phần có vòng đời, quyền quyết định và tốc độ thay đổi khác nhau, đó có thể là lý do tách. Nếu chúng luôn phải được cập nhật nhất quán và cùng phục vụ một mục tiêu nghiệp vụ, việc tách có thể làm tăng độ phức tạp.
+If two parts have different lifecycles, decision authority, and rates of change, that can justify splitting. If they must always update consistently and serve a single business goal, splitting may just raise complexity.
 
-### 6.3. Quyền tự chủ và mức độ phụ thuộc
+### 6.3. Autonomy and Dependency Level
 
-Đánh giá khả năng của một context trong việc:
+Assess a context's ability to:
 
-- Thay đổi mô hình nội bộ mà không yêu cầu bên khác sửa theo.
-- Phát hành phiên bản mới theo nhịp riêng khi hợp đồng vẫn tương thích.
-- Sở hữu và sửa dữ liệu của mình.
-- Xử lý lỗi tích hợp và phục hồi mà không làm mất trạng thái nghiệp vụ.
-- Giải thích rõ trách nhiệm khi một quy trình xuyên context thất bại.
+- Modify its internal model without requiring other parties to change.
+- Release new versions at its own pace while keeping contracts compatible.
+- Own and repair its own data.
+- Handle integration failures and recover without losing business state.
+- Clearly account for responsibility when a cross-context workflow fails.
 
-Quyền tự chủ không đồng nghĩa không có phụ thuộc. Một context có thể phụ thuộc vào thông tin do context khác cung cấp, nhưng cần hợp đồng và cách xử lý độ trễ rõ ràng.
+Autonomy does not mean zero dependencies. A context can depend on information supplied by another context, provided contracts and latency handling are clear.
 
-### 6.4. Mức độ thay đổi và mục tiêu chiến lược
+### 6.4. Rate of Change and Strategic Purpose
 
-Các phần có tần suất thay đổi rất khác nhau có thể cần ranh giới khác nhau, đặc biệt khi một phần là core subdomain và phần kia là tiện ích phổ biến. Nhưng tần suất thay đổi cao một mình không đủ để tách context. Cần kiểm tra xem ngôn ngữ, quy tắc và quyền sở hữu có thực sự khác nhau hay không.
+Parts with vastly different change frequencies may need different boundaries, particularly when one is a core subdomain and the other is a common utility. Yet high change frequency alone is insufficient to split a context. Verify whether language, rules, and ownership actually differ.
 
-### 6.5. Chi phí vận hành và độ phức tạp phân tán
+### 6.5. Operational Cost and Distributed Complexity
 
-Tách context thường làm tăng số hợp đồng, giao tiếp mạng, giám sát, xử lý lỗi, triển khai và đối soát. Gộp context có thể giảm chi phí tích hợp nhưng làm tăng độ phức tạp nội bộ hoặc xung đột quyền sở hữu. Hãy so sánh tổng chi phí và rủi ro của cả hai hướng, không chỉ đếm số service.
+Splitting contexts typically increases contracts, network communication, monitoring, error handling, deployments, and reconciliation. Merging contexts reduces integration cost at the expense of internal complexity or ownership contention. Compare total cost and risk of both options rather than simply counting services.
 
-## 7. Những phương án điều chỉnh có thể cân nhắc
+## 7. Adjustment Options to Consider
 
-Rà soát không nhất thiết kết thúc bằng việc tạo context mới. Có nhiều phương án với mức độ thay đổi khác nhau.
+A review does not always end by creating a new context. Several options exist with varying degrees of change.
 
-### 7.1. Giữ nguyên ranh giới và làm rõ hợp đồng
+### 7.1. Keep Boundaries and Clarify Contracts
 
-Chọn phương án này khi mô hình và quyền sở hữu vẫn hợp lý, còn vấn đề nằm ở API, tài liệu, phiên bản hoặc quy trình phối hợp. Có thể:
+Choose this when models and ownership still make sense and issues lie in APIs, documentation, versioning, or coordination processes. Actions include:
 
-- Làm rõ định nghĩa thuật ngữ và schema.
-- Tách hợp đồng công khai khỏi cấu trúc nội bộ.
-- Bổ sung versioning, quy tắc tương thích và quy trình thông báo thay đổi.
-- Bổ sung kiểm thử hợp đồng và ví dụ tích hợp.
-- Làm rõ chủ sở hữu dữ liệu và người chịu trách nhiệm vận hành.
+- Clarifying term definitions and schemas.
+- Separating public contracts from internal structures.
+- Adding versioning, compatibility rules, and change notification workflows.
+- Adding contract tests and integration examples.
+- Clarifying data owners and operational accountability.
 
-Đây thường là lựa chọn ít rủi ro khi chưa có bằng chứng cho thấy ranh giới mô hình sai.
+This is usually the lowest-risk option when evidence does not show wrong model boundaries.
 
-### 7.2. Tách một bounded context
+### 7.2. Split a Bounded Context
 
-Tách khi một phần đang chứa mô hình, ngôn ngữ, quy tắc hoặc quyền sở hữu đủ khác biệt để cần ranh giới riêng. Ví dụ, một context “Customer Management” ban đầu phục vụ cả bán hàng và chăm sóc khách hàng. Khi quy trình khách hàng doanh nghiệp phát triển với hợp đồng, hạn mức và phê duyệt riêng, có thể cần tách mô hình quản lý tài khoản doanh nghiệp khỏi mô hình hồ sơ người mua.
+Split when part of a context holds sufficiently distinct models, language, rules, or ownership to warrant its own boundary. For example, a "Customer Management" context initially served both sales and customer support. As enterprise customer workflows grow with contracts, credit limits, and dedicated approvals, it may become necessary to separate the corporate account management model from the individual buyer profile model.
 
-Trước khi tách, hãy xác định:
+Before splitting, define:
 
-- Mục tiêu và phạm vi nghiệp vụ của context mới.
-- Thuật ngữ, quy tắc và dữ liệu mà context mới sở hữu.
-- Những dữ liệu nào chỉ là tham chiếu từ context cũ.
-- Hợp đồng mà các context sử dụng để trao đổi.
-- Quy trình chuyển đổi dữ liệu và trách nhiệm vận hành.
-- Những use case cần tính nhất quán ngay và những use case chấp nhận nhất quán cuối cùng.
+- The business goal and scope of the new context.
+- Terms, rules, and data owned by the new context.
+- Which data is only referenced from the old context.
+- Contracts used by contexts to exchange data.
+- Data migration process and operational responsibilities.
+- Which use cases need immediate consistency and which accept eventual consistency.
 
-Không nên tách chỉ để giảm kích thước codebase hoặc vì một nhóm muốn tự triển khai độc lập. Ranh giới cần có lý do nghiệp vụ và mô hình rõ ràng.
+Do not split just to shrink codebase size or because a team wants independent deployment. Boundaries need clear business and modeling justification.
 
-### 7.3. Gộp các context
+### 7.3. Merge Contexts
 
-Gộp có thể phù hợp khi hai context trên thực tế cùng sử dụng một ngôn ngữ, cùng sở hữu một vòng đời và thường xuyên phải thực hiện thay đổi hoặc giao dịch đồng bộ. Việc tách chúng có thể tạo ra hợp đồng và quy trình điều phối không đem lại giá trị.
+Merging can fit when two contexts in practice share one language, own one lifecycle, and routinely require synchronized changes or transactions. Keeping them separate may create contracts and orchestration delivering no value.
 
-Trước khi gộp, hãy kiểm tra các nhóm có thực sự dùng cùng ý nghĩa cho các thuật ngữ không, quy tắc có cùng thẩm quyền không và liệu việc gộp có tạo ra một context quá lớn hay không. Gộp không đồng nghĩa phải hợp nhất mọi bảng dữ liệu hoặc xóa bỏ các mô-đun nội bộ.
+Before merging, verify that teams truly share meanings for terms, rules share the same authority, and merging will not produce an overly large context. Merging does not require combining all database tables or deleting internal modules.
 
-### 7.4. Chuyển quyền sở hữu một khái niệm hoặc quy tắc
+### 7.4. Transfer Ownership of a Concept or Rule
 
-Đôi khi ranh giới tổng thể vẫn đúng nhưng một khái niệm bị đặt sai chỗ. Có thể chuyển quyền sở hữu quy tắc hoặc dữ liệu sang context có thẩm quyền hơn, rồi cung cấp thông tin qua hợp đồng. Cần phân biệt quyền sở hữu với quyền sử dụng: nhiều context có thể dùng dữ liệu khách hàng, nhưng chỉ một context có thể chịu trách nhiệm cho một loại thông tin cụ thể.
+Sometimes overall boundaries are sound, yet a single concept sits in the wrong place. You can transfer ownership of a rule or data to a more authoritative context and expose info via contracts. Distinguish ownership from usage: multiple contexts can use customer data, yet only one context can hold accountability for a specific piece of data.
 
-### 7.5. Giữ hai mô hình riêng và dùng lớp chuyển đổi
+### 7.5. Keep Two Separate Models with a Translation Layer
 
-Nếu hai context cần biểu diễn cùng một đối tượng theo cách khác nhau, không nhất thiết phải thống nhất schema. Có thể dùng **Anti-Corruption Layer (ACL)** để chuyển đổi mô hình, thuật ngữ và giao thức giữa hai bên. ACL bảo vệ mô hình nội bộ khỏi những khái niệm hoặc cấu trúc không phù hợp từ hệ thống bên ngoài.
+If two contexts need to represent the same object differently, unifying schemas is unnecessary. An **Anti-Corruption Layer (ACL)** can translate models, terms, and protocols between both sides. An ACL protects the internal model from unsuitable concepts or structures from external systems.
 
-Ví dụ, context bán hàng dùng `CustomerAccount` với thông tin hợp đồng và hạn mức; context giao hàng chỉ cần người nhận, địa chỉ và chỉ dẫn giao hàng. ACL hoặc một hợp đồng tích hợp có thể chuyển dữ liệu cần thiết mà không buộc context giao hàng phụ thuộc vào toàn bộ mô hình tài khoản.
+For example, Sales uses `CustomerAccount` with contract and limit details; Shipping only needs recipient, address, and delivery instructions. An ACL or integration contract can transfer needed data without forcing Shipping to depend on the full account model.
 
-## 8. Đánh giá tác động lên Context Map
+## 8. Assessing Impact on the Context Map
 
-Điều chỉnh một bounded context thường làm thay đổi quan hệ với các context khác. Vì vậy, sau khi đề xuất ranh giới mới, cần cập nhật context map và kiểm tra từng quan hệ.
+Adjusting a bounded context usually alters relationships with other contexts. Therefore, after proposing new boundaries, update the context map and examine every relationship.
 
-### 8.1. Xác định upstream và downstream
+### 8.1. Identify Upstream and Downstream
 
-Trong một quan hệ tích hợp, hãy xác định bên cung cấp năng lực hoặc mô hình (upstream) và bên tiêu thụ (downstream). Hỏi:
+In an integration relationship, identify the provider of capabilities or models (upstream) and the consumer (downstream). Ask:
 
-- Ai quyết định nội dung và nhịp thay đổi của hợp đồng?
-- Bên tiêu thụ có thể yêu cầu upstream thay đổi theo nhu cầu của mình không?
-- Bên nào chịu trách nhiệm chuyển đổi khi hai mô hình khác nhau?
-- Nếu upstream ngừng hoạt động hoặc thay đổi schema, downstream xử lý ra sao?
+- Who governs the content and change cadence of the contract?
+- Can the consumer request upstream changes to fit its needs?
+- Who is responsible for translation when models differ?
+- If upstream goes down or changes schema, how does downstream handle it?
 
-Việc gọi một bên là upstream không có nghĩa bên đó quan trọng hơn về kinh doanh. Nó mô tả hướng phụ thuộc trong quan hệ tích hợp.
+Calling one side upstream does not mean it is more important to the business. It describes the direction of dependency in the integration relationship.
 
-### 8.2. Chọn quan hệ phù hợp
+### 8.2. Choose Suitable Relationship Patterns
 
-Một số mẫu quan hệ thường gặp:
+Common patterns include:
 
-| Mẫu quan hệ | Khi phù hợp | Điều cần quản lý |
+| Pattern | When Appropriate | What to Manage |
 |---|---|---|
-| Customer-Supplier | Downstream có thể đưa yêu cầu và hai bên phối hợp theo hợp đồng | Ưu tiên, lịch thay đổi và trách nhiệm tương thích |
-| Conformist | Downstream chấp nhận mô hình của upstream vì không thể ảnh hưởng hoặc không đáng chuyển đổi | Phạm vi phụ thuộc và rủi ro khi upstream thay đổi |
-| Anti-Corruption Layer | Downstream cần bảo vệ mô hình riêng trước mô hình bên ngoài | Mapping, lỗi chuyển đổi và khả năng tiến hóa |
-| Open Host Service / Published Language | Nhiều bên cần dùng một giao diện hoặc ngôn ngữ tích hợp công khai | Phiên bản, tài liệu, tương thích và quản trị schema |
-| Shared Kernel | Hai nhóm thực sự chia sẻ một phần mô hình và chấp nhận cùng quản lý | Quyền thay đổi, kiểm thử và đồng bộ phát hành |
-| Separate Ways | Chi phí tích hợp lớn hơn giá trị phối hợp | Trùng lặp có chủ đích và rủi ro dữ liệu không liên kết |
+| Customer-Supplier | Downstream can state needs and both sides coordinate via contract | Priorities, change schedules, and compatibility obligations |
+| Conformist | Downstream adopts upstream's model because it cannot influence or translation isn't worth it | Coupling scope and risk when upstream changes |
+| Anti-Corruption Layer | Downstream needs to protect its own model from external models | Mappings, translation errors, and evolvability |
+| Open Host Service / Published Language | Multiple parties need a public integration interface or language | Versioning, documentation, compatibility, and schema governance |
+| Shared Kernel | Two teams genuinely share part of a model and accept joint management | Change rights, testing, and coordinated releases |
+| Separate Ways | Integration cost outweighs collaboration value | Intentional duplication and risk of unlinked data |
 
-Không có mẫu nào tốt nhất trong mọi trường hợp. Ví dụ, Shared Kernel có thể giảm trùng lặp nhưng làm tăng phối hợp và ràng buộc phát hành. ACL thêm chi phí mapping nhưng giúp hai mô hình tiến hóa độc lập. Cần chọn theo mức độ phụ thuộc và giá trị nghiệp vụ.
+No pattern is universally best. For example, Shared Kernel reduces duplication while increasing coordination and release coupling. ACL adds mapping overhead while allowing two models to evolve independently. Choose based on dependency strength and business value.
 
-### 8.3. Kiểm tra lại các luồng nghiệp vụ xuyên context
+### 8.3. Re-Validate Cross-Context Business Flows
 
-Với mỗi luồng quan trọng, hãy vẽ các lệnh, sự kiện, dữ liệu và phản hồi đi qua ranh giới. Xác định:
+For each key flow, trace commands, events, data, and responses crossing boundaries. Determine:
 
-- Bên nào khởi tạo hành động?
-- Bên nào đưa ra quyết định có thẩm quyền?
-- Khi nào một thay đổi được xem là đã hoàn tất?
-- Nếu một bước thất bại, trạng thái nghiệp vụ nào được giữ lại?
-- Có cần thử lại, đối soát, bù trừ hoặc yêu cầu con người xử lý không?
-- Thông tin nào có thể đến trễ hoặc trùng lặp?
+- Who initiates the action?
+- Who makes the authoritative decision?
+- When is a change considered complete?
+- If a step fails, which business state is preserved?
+- Are retries, reconciliation, compensation, or human intervention needed?
+- Which information can arrive late or duplicated?
 
-Ranh giới tốt cần làm rõ các câu hỏi này. Một sơ đồ context map chỉ có tên các context và mũi tên mà không thể hiện trách nhiệm hoặc hợp đồng sẽ khó hỗ trợ quyết định kiến trúc.
+Good boundaries clarify these questions. A context map showing only context names and arrows without responsibilities or contracts provides weak support for architectural decisions.
 
-## 9. Quy trình rà soát và quyết định điều chỉnh
+## 9. Process for Reviewing and Deciding Adjustments
 
-Một quy trình có thể áp dụng trong thực tế gồm các bước sau.
+A practical process consists of the following steps.
 
-### Bước 1: Ghi lại trạng thái hiện tại
+### Step 1: Document the Current State
 
-Lập danh sách context, mục tiêu, chủ sở hữu, mô hình chính, dữ liệu được sở hữu, các hợp đồng và quan hệ tích hợp. Dùng context map hiện có làm điểm bắt đầu, sau đó xác minh với nhóm đang vận hành. Đừng giả định sơ đồ cũ vẫn đúng.
+List contexts, goals, owners, core models, owned data, contracts, and integration relationships. Use the existing context map as a starting point, then verify with operating teams. Do not assume old diagrams are still accurate.
 
-### Bước 2: Mô tả tín hiệu và vấn đề cụ thể
+### Step 2: Describe Specific Signals and Pain Points
 
-Ghi nhận ví dụ thay đổi lan rộng, xung đột thuật ngữ, dữ liệu sai lệch, lỗi tích hợp, chờ đợi giữa nhóm hoặc quy tắc trùng lặp. Mỗi vấn đề cần có thời điểm, phạm vi, tác động và nguồn bằng chứng.
+Record instances of cascading changes, term conflicts, data drift, integration bugs, cross-team waits, or duplicated rules. Each issue needs timing, scope, impact, and evidence source.
 
-### Bước 3: Tìm nguyên nhân gốc
+### Step 3: Find Root Causes
 
-Đối chiếu bằng chứng nghiệp vụ, dữ liệu, mã nguồn, lịch sử phát hành và quan hệ tổ chức. Xác định vấn đề đến từ mô hình, hợp đồng, quyền sở hữu, công cụ hay quy trình. Tránh nhảy thẳng từ một triệu chứng sang đề xuất tách service.
+Cross-reference business, data, source code, release history, and organizational evidence. Determine whether the problem stems from models, contracts, ownership, tooling, or processes. Avoid jumping straight from a symptom to proposing a service split.
 
-### Bước 4: Đưa ra các giả thuyết ranh giới
+### Step 4: Formulate Boundary Hypotheses
 
-Ví dụ: “Mô hình khách hàng doanh nghiệp có vòng đời và quy tắc khác với hồ sơ người mua; do đó nên có bounded context riêng”. Viết rõ bằng chứng hỗ trợ, bằng chứng phản bác, điều chưa biết và tác động kỳ vọng.
+For example: "The corporate customer model has a different lifecycle and rules from individual buyer profiles; therefore it should have its own bounded context." State supporting evidence, counter-evidence, unknowns, and expected impact explicitly.
 
-### Bước 5: So sánh các phương án
+### Step 5: Compare Options
 
-Ít nhất hãy cân nhắc giữ nguyên và cải thiện hợp đồng, tách, gộp, chuyển quyền sở hữu hoặc giữ hai mô hình với ACL. So sánh theo giá trị nghiệp vụ, độ nhất quán, quyền tự chủ, chi phí tích hợp, rủi ro chuyển đổi và chi phí vận hành.
+At a minimum, weigh keeping boundaries and improving contracts, splitting, merging, shifting ownership, or keeping two models with an ACL. Compare by business value, consistency, autonomy, integration cost, migration risk, and operational cost.
 
-### Bước 6: Xác nhận với các bên liên quan
+### Step 6: Validate with Stakeholders
 
-Mời chuyên gia nghiệp vụ, chủ sở hữu sản phẩm, kiến trúc sư và các nhóm vận hành liên quan xem xét. Người có thẩm quyền nghiệp vụ cần xác nhận ý nghĩa và trách nhiệm; đội kỹ thuật đánh giá tính khả thi và rủi ro. Ghi lại quyết định, lý do và những bất đồng còn tồn tại.
+Invite domain experts, product owners, architects, and relevant operational teams to review. Business authorities must confirm meaning and responsibilities; technical teams assess feasibility and risk. Record decisions, rationale, and remaining disagreements.
 
-### Bước 7: Thử nghiệm trước khi chuyển đổi rộng
+### Step 7: Pilot Before Broad Migration
 
-Nếu rủi ro cao, hãy thử ranh giới mới trên một luồng hoặc một nhóm chức năng có thể quan sát. Đo thời gian thay đổi, số phụ thuộc, độ trễ, lỗi tích hợp, chất lượng dữ liệu và phản hồi của người dùng. Xem kết quả thử nghiệm như bằng chứng mới để xác nhận hoặc điều chỉnh giả thuyết.
+If risk is high, pilot new boundaries on an observable flow or feature group. Measure change lead time, dependencies, latency, integration failures, data quality, and user feedback. Treat pilot outcomes as new evidence to confirm or refine the hypothesis.
 
-### Bước 8: Lập lộ trình chuyển đổi và rà soát lại
+### Step 8: Build a Migration Roadmap and Re-Evaluate
 
-Xác định các bước, người phụ trách, điều kiện hoàn tất, phương án quay lui và thời điểm đánh giá. Sau khi thay đổi, kiểm tra xem vấn đề ban đầu đã giảm chưa và có vấn đề mới nào xuất hiện không.
+Define steps, owners, completion criteria, rollback options, and review dates. After the change, check whether original problems decreased and whether new issues emerged.
 
-## 10. Ví dụ xuyên suốt: tách mô hình khách hàng doanh nghiệp
+## 10. End-to-End Example: Splitting the Enterprise Customer Model
 
-Giả sử một nền tảng bán lẻ ban đầu chỉ phục vụ người mua cá nhân. Một context `Sales` quản lý hồ sơ khách hàng, giỏ hàng và đơn hàng. Khi doanh nghiệp mở rộng sang bán sỉ, khách hàng doanh nghiệp cần hợp đồng, nhiều người dùng thuộc một tài khoản, hạn mức tín dụng, bảng giá theo thỏa thuận và quy trình phê duyệt đơn.
+Suppose a retail platform originally served only individual buyers. A `Sales` context managed customer profiles, carts, and orders. When the business expands into wholesale, corporate customers require contracts, multiple users under one account, credit limits, negotiated price lists, and order approval workflows.
 
-### 10.1. Bằng chứng xuất hiện
+### 10.1. Emerging Evidence
 
-Trong vài tháng, nhóm ghi nhận:
+Over several months, the team notes:
 
-- Nhân viên bán hàng dùng từ “khách hàng” để chỉ tài khoản doanh nghiệp; chăm sóc khách hàng vẫn dùng từ này để chỉ cá nhân liên hệ.
-- Một tài khoản doanh nghiệp có nhiều người đặt hàng và nhiều địa chỉ giao nhận.
-- Hạn mức tín dụng được quản lý theo tài khoản và hợp đồng, trong khi hồ sơ người mua cá nhân không có khái niệm này.
-- Các thay đổi về hợp đồng thường xuyên khiến nhóm bán hàng phải sửa mô hình hồ sơ người mua.
-- Bộ phận tài chính chịu trách nhiệm phê duyệt hạn mức và điều khoản thanh toán.
+- Sales staff use "customer" to mean the corporate account; customer support still uses it for the individual contact person.
+- One corporate account has multiple orderers and multiple delivery addresses.
+- Credit limits are managed by account and contract, whereas individual buyer profiles have no such concept.
+- Contract changes routinely force the sales team to edit the individual buyer profile model.
+- Finance is responsible for approving credit limits and payment terms.
 
-Các bằng chứng này cho thấy mô hình hiện tại đang gộp nhiều khái niệm. Tuy nhiên, nhóm vẫn cần xác minh xem đây là khác biệt trong cùng một context hay là một năng lực bán hàng doanh nghiệp với vòng đời và quyền sở hữu riêng.
+This evidence indicates the current model merges multiple concepts. Still, the team must verify whether these are variants within one context or a corporate sales capability with a separate lifecycle and ownership.
 
-### 10.2. Đặt giả thuyết và đánh giá phương án
+### 10.2. Hypothesis and Option Evaluation
 
-Giả thuyết: quản lý tài khoản doanh nghiệp và hợp đồng có thể trở thành bounded context riêng. Context này sở hữu tài khoản tổ chức, thành viên, hợp đồng, hạn mức và trạng thái phê duyệt. Context bán hàng cá nhân tiếp tục sở hữu hồ sơ người mua cá nhân và trải nghiệm đặt hàng cá nhân.
+Hypothesis: corporate account and contract management can become a separate bounded context. This context owns organization accounts, members, contracts, credit limits, and approval states. The individual sales context continues owning individual buyer profiles and consumer checkout experiences.
 
-Nhóm so sánh:
+The team compares:
 
-| Phương án | Lợi ích | Chi phí hoặc rủi ro |
+| Option | Benefits | Costs or Risks |
 |---|---|---|
-| Giữ chung context, làm rõ mô hình nội bộ | Ít thay đổi tích hợp, chuyển đổi dữ liệu đơn giản hơn | Có thể tiếp tục xung đột nếu quy tắc và quyền sở hữu thực sự khác nhau |
-| Tách context tài khoản doanh nghiệp | Mô hình và quyền sở hữu rõ hơn; quy tắc hợp đồng tiến hóa độc lập | Cần hợp đồng tích hợp, chuyển dữ liệu và xử lý quan hệ giữa tài khoản với người mua |
-| Dùng dịch vụ bên ngoài cho quản lý hợp đồng | Có thể tận dụng năng lực sẵn có | Rủi ro mô hình nhà cung cấp không phù hợp, phụ thuộc và giới hạn tùy chỉnh |
+| Keep one context, clarify internal models | Fewer integration changes, simpler data migration | Conflicts may persist if rules and ownership truly differ |
+| Split corporate account context | Clearer models and ownership; contract rules evolve independently | Requires integration contracts, data migration, and account-to-buyer linking |
+| Use an external service for contract management | Leverages existing capabilities | Risk of unsuitable vendor model, dependency, and customization limits |
 
-Quyết định chỉ được đưa ra sau khi kiểm tra quy trình, dữ liệu, quyền phê duyệt và lộ trình chiến lược. Nếu tách, context bán hàng có thể nhận một định danh tài khoản doanh nghiệp cùng thông tin cần thiết qua hợp đồng, thay vì đọc trực tiếp toàn bộ dữ liệu hợp đồng.
+A decision is made only after checking workflows, data, approval authorities, and strategic roadmap. If split, the sales context can receive a corporate account identifier plus required details over a contract instead of reading all contract data directly.
 
-### 10.3. Minh họa context map sau điều chỉnh
+### 10.3. Illustrative Context Map After Adjustment
 
 ```mermaid
 flowchart LR
@@ -355,135 +355,135 @@ flowchart LR
     SALES -->|Order accepted event| FIN
 ```
 
-Sơ đồ là một giả thuyết quan hệ để thảo luận. Cần xác định rõ ai là upstream trong từng hợp đồng, dữ liệu nào được công bố, sự kiện nào là nguồn sự thật và cách xử lý khi quyết định tín dụng đến muộn.
+The diagram is a relationship hypothesis for discussion. Clarify who is upstream in each contract, which data is published, which events are sources of truth, and how late credit decisions are handled.
 
-### 10.4. Chuyển đổi theo từng bước
+### 10.4. Step-by-Step Migration
 
-1. Thống nhất định nghĩa `BusinessAccount`, `Buyer`, `Contract` và `CreditLimit` với chuyên gia nghiệp vụ.
-2. Xác định context mới sở hữu dữ liệu nào và context bán hàng cần tham chiếu dữ liệu nào.
-3. Công bố hợp đồng tích hợp có phiên bản và ví dụ rõ ràng.
-4. Chuyển một nhóm khách hàng doanh nghiệp thử nghiệm sang luồng mới.
-5. Đối soát dữ liệu, kiểm tra quyền hạn, hạn mức và trạng thái đơn.
-6. Mở rộng chuyển đổi khi kết quả đạt tiêu chí đã thống nhất.
-7. Ngừng đường xử lý cũ sau khi xác nhận không còn người dùng hoặc quy trình phụ thuộc.
+1. Align definitions of `BusinessAccount`, `Buyer`, `Contract`, and `CreditLimit` with domain experts.
+2. Identify which data the new context owns and which data the sales context needs to reference.
+3. Publish versioned integration contracts with clear examples.
+4. Move a pilot group of corporate customers onto the new flow.
+5. Reconcile data, verify permissions, credit limits, and order statuses.
+6. Expand migration once results meet agreed criteria.
+7. Decommission the legacy path after confirming no users or workflows still depend on it.
 
-Ví dụ này cho thấy quyết định ranh giới cần xuất phát từ khác biệt về ngôn ngữ, vòng đời, quy tắc và quyền sở hữu. Việc tạo một service riêng chỉ là một lựa chọn triển khai sau khi mô hình đã được làm rõ.
+This example shows boundary decisions should stem from differences in language, lifecycle, rules, and ownership. Creating a separate service is only a deployment choice made after models are clarified.
 
-## 11. Chuyển đổi ranh giới mà không làm gián đoạn nghiệp vụ
+## 11. Transitioning Boundaries Without Disrupting Business
 
-Thay đổi context có thể ảnh hưởng đến dữ liệu, hợp đồng và luồng đang chạy. Cần lập kế hoạch chuyển đổi phù hợp với mức độ rủi ro.
+Changing contexts can affect live data, contracts, and running flows. Plan transitions according to risk level.
 
-### 11.1. Dùng Strangler pattern khi thay thế dần
+### 11.1. Use the Strangler Pattern for Incremental Replacement
 
-Nếu một phần của context cũ cần được tách hoặc thay thế, có thể chuyển từng use case sang mô hình mới. Một lớp định tuyến hoặc facade quyết định yêu cầu đi vào đường xử lý cũ hay mới. Khi phạm vi mới đã bao phủ đầy đủ và dữ liệu được xác minh, đường cũ có thể được loại bỏ.
+If part of an old context needs splitting or replacement, migrate one use case at a time to the new model. A routing layer or facade decides whether requests enter the legacy or new path. Once the new scope covers full requirements and data is verified, the legacy path can be retired.
 
-Không nên duy trì hai đường xử lý song song lâu hơn cần thiết. Cần có tiêu chí kết thúc, chủ sở hữu và kế hoạch ngừng hệ thống cũ.
+Do not maintain two parallel paths longer than necessary. Define clear exit criteria, owners, and a retirement plan for the old system.
 
-### 11.2. Thiết lập nguồn dữ liệu có thẩm quyền
+### 11.2. Establish the Authoritative Data Source
 
-Trong quá trình chuyển đổi, hãy chỉ rõ hệ thống nào được phép ghi dữ liệu nào tại từng giai đoạn. Tránh để hai context cùng ghi một loại dữ liệu mà không có cơ chế phân xử. Nếu cần sao chép dữ liệu, xác định hướng đồng bộ, độ trễ chấp nhận được và cách phát hiện sai lệch.
+During transition, specify which system is allowed to write which data at each stage. Avoid letting two contexts write the same data type without an arbitration mechanism. If data replication is needed, define sync direction, acceptable latency, and drift detection.
 
-Đặc biệt thận trọng với dual write: một quy trình ghi vào hai hệ thống độc lập có thể thành công ở một bên và thất bại ở bên kia. Hãy cân nhắc phát sự kiện từ nơi sở hữu dữ liệu, transactional outbox, quy trình đối soát hoặc cơ chế bù trừ phù hợp thay vì giả định hai lần ghi luôn cùng thành công.
+Be especially cautious with dual writes: a workflow writing to two independent systems can succeed on one side and fail on the other. Consider emitting events from the data owner, using a transactional outbox, reconciliation jobs, or appropriate compensation rather than assuming two writes always succeed together.
 
-### 11.3. Giữ tương thích trong thời gian chuyển tiếp
+### 11.3. Preserve Compatibility During Transition
 
-Hợp đồng có thể cần hỗ trợ cả consumer cũ và mới trong một giai đoạn. Nên dùng thay đổi tương thích ngược, versioning hoặc adapter khi phù hợp. Theo dõi consumer thực tế trước khi loại bỏ field, event hoặc endpoint cũ.
+Contracts may need to support both old and new consumers for a period. Use backward-compatible changes, versioning, or adapters where appropriate. Monitor actual consumers before removing old fields, events, or endpoints.
 
-### 11.4. Xác định phương án phục hồi
+### 11.4. Define Recovery Plans
 
-Trước khi chuyển đổi, hãy xác định:
+Before migrating, determine:
 
-- Điều kiện dừng hoặc quay lui.
-- Cách khôi phục dữ liệu và trạng thái nghiệp vụ.
-- Cách xử lý sự kiện đến trễ hoặc trùng lặp.
-- Người có quyền quyết định khi xảy ra sai lệch.
-- Cách đối soát các giao dịch phát sinh trong giai đoạn chuyển tiếp.
-- Thông tin cần lưu để truy vết và giải thích quyết định.
+- Stop or rollback criteria.
+- How to restore data and business state.
+- How to handle late or duplicate events.
+- Who holds authority to decide when discrepancies happen.
+- How to reconcile transactions occurring during the transition window.
+- Information to log for traceability and explaining decisions.
 
-Không phải lúc nào cũng có thể quay lui đơn giản sau khi dữ liệu đã được ghi theo mô hình mới. Vì vậy, cần thiết kế chuyển đổi theo từng giai đoạn và kiểm tra dữ liệu trước khi mở rộng.
+Rolling back simply is not always possible once data has been written under the new model. Design phased transitions and validate data before widening scope.
 
-## 12. Những sai lầm thường gặp khi điều chỉnh ranh giới
+## 12. Common Mistakes When Adjusting Boundaries
 
-| Sai lầm | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | How to Improve |
 |---|---|---|
-| Tách context chỉ vì codebase lớn | Tạo thêm hợp đồng và chi phí vận hành nhưng không cải thiện mô hình | Xác minh khác biệt về ngôn ngữ, quy tắc và quyền sở hữu |
-| Gộp context chỉ để giảm số service | Trộn các mô hình có ý nghĩa khác nhau và tăng xung đột | Đánh giá vòng đời, invariant và tốc độ thay đổi |
-| Dùng cơ cấu tổ chức làm ranh giới duy nhất | Context thay đổi mỗi lần tái tổ chức | Bắt đầu từ tri thức và trách nhiệm nghiệp vụ |
-| Dùng một schema chung cho mọi context | Ép các mô hình khác nhau dùng cùng một ý nghĩa | Cho phép mô hình riêng và chuyển đổi qua hợp đồng |
-| Dựa vào một triệu chứng | Chẩn đoán sai nguyên nhân và tạo thay đổi không cần thiết | Thu thập bằng chứng từ nhiều nguồn và kiểm tra giả thuyết |
-| Bỏ qua chi phí phân tán | Tăng độ trễ, lỗi mạng, giám sát và khó phục hồi | So sánh tổng chi phí vận hành trước và sau |
-| Tách service nhưng dùng chung cơ sở dữ liệu tùy tiện | Quyền sở hữu dữ liệu vẫn mơ hồ | Xác định nguồn ghi và hợp đồng dữ liệu rõ ràng |
-| Không có kế hoạch chuyển đổi | Gián đoạn nghiệp vụ hoặc dữ liệu sai lệch | Chuyển dần, đối soát, đặt điều kiện dừng và phương án phục hồi |
-| Không cập nhật context map | Tài liệu và cách hiểu của nhóm nhanh chóng lỗi thời | Cập nhật sơ đồ, hợp đồng, chủ sở hữu và quyết định kiến trúc |
+| Splitting contexts just because the codebase is large | Adds contracts and operational cost without improving models | Verify differences in language, rules, and ownership |
+| Merging contexts just to cut service count | Mixes differently meaningful models and increases conflicts | Evaluate lifecycles, invariants, and change rates |
+| Using org structure as the sole boundary | Contexts shift with every reorganization | Start from domain knowledge and business responsibilities |
+| Using one shared schema for every context | Forces distinct models into the same meaning | Allow separate models and translate via contracts |
+| Relying on a single symptom | Misdiagnoses root cause and makes needless changes | Gather multi-source evidence and test hypotheses |
+| Ignoring distributed overhead | Increases latency, network failures, monitoring, and recovery difficulty | Compare total operational cost before and after |
+| Splitting services while arbitrarily sharing a database | Data ownership stays ambiguous | Establish clear write sources and data contracts |
+| Having no migration plan | Business disruption or data corruption | Migrate incrementally, reconcile, set stop criteria and recovery plans |
+| Failing to update the context map | Team docs and shared understanding quickly go stale | Update diagrams, contracts, owners, and architectural decisions |
 
-## 13. Mẫu hồ sơ rà soát bounded context
+## 13. Bounded Context Review Record Template
 
-Nhóm có thể dùng mẫu sau để lưu lại kết quả một đợt rà soát.
+Teams can use the following template to document the outcome of a review.
 
 ```text
-Mã đợt rà soát:
-Ngày và người tham gia:
-Context được xem xét:
-Mục tiêu nghiệp vụ hiện tại:
-Mô hình và thuật ngữ chính:
-Chủ sở hữu nghiệp vụ/kỹ thuật:
+Review ID:
+Date and participants:
+Context under review:
+Current business goal:
+Core models and terms:
+Business/technical owners:
 
-Tín hiệu kích hoạt:
-Ví dụ và thời điểm:
-Tác động quan sát được:
-Nguồn bằng chứng:
+Trigger signals:
+Examples and timestamps:
+Observed impact:
+Evidence sources:
 
-Nguyên nhân được xác nhận:
-Giả thuyết ranh giới:
-Bằng chứng ủng hộ:
-Bằng chứng phản bác:
-Điều chưa biết:
+Confirmed root cause:
+Boundary hypothesis:
+Supporting evidence:
+Counter-evidence:
+Unknowns:
 
-Các phương án đã cân nhắc:
-Phương án được chọn:
-Lý do và đánh đổi:
-Quan hệ Context Map bị ảnh hưởng:
-Dữ liệu và hợp đồng bị ảnh hưởng:
+Options considered:
+Selected option:
+Rationale and trade-offs:
+Affected Context Map relationships:
+Affected data and contracts:
 
-Kế hoạch chuyển đổi:
-Tiêu chí thành công:
-Điều kiện dừng/quay lui:
-Người chịu trách nhiệm:
-Ngày rà soát tiếp theo:
-Trạng thái quyết định:
+Migration plan:
+Success criteria:
+Stop/rollback conditions:
+Accountable owner:
+Next review date:
+Decision status:
 ```
 
-Hồ sơ cần phân biệt quan sát, giả thuyết và quyết định. Nếu một quyết định mới chỉ được chấp thuận tạm thời, hãy ghi phạm vi áp dụng và thời điểm đánh giá lại.
+The record should separate observations, hypotheses, and decisions. If a new decision is approved only temporarily, record its scope and re-evaluation date.
 
-## 14. Đo lường kết quả sau khi thay đổi
+## 14. Measuring Outcomes After Changes
 
-Sau khi điều chỉnh, không nên chỉ đánh giá thành công bằng việc đã tạo hoặc xóa được service. Hãy quay lại vấn đề ban đầu và đo xem nó có cải thiện không.
+After adjusting boundaries, do not measure success merely by whether a service was created or deleted. Return to the original problem and measure whether it improved.
 
-Một số chỉ số và bằng chứng có thể theo dõi:
+Metrics and evidence to track:
 
-- **Phạm vi thay đổi:** số context phải sửa cho một thay đổi nghiệp vụ điển hình.
-- **Thời gian hoàn thành thay đổi:** từ khi thống nhất yêu cầu đến khi đưa vào sử dụng.
-- **Phụ thuộc phát hành:** số lần cần triển khai đồng bộ hoặc chờ nhóm khác.
-- **Chất lượng hợp đồng:** số lỗi tích hợp, lỗi tương thích và sự cố do hiểu sai schema.
-- **Tính nhất quán dữ liệu:** số sai lệch, thời gian phát hiện và thời gian đối soát.
-- **Quyền sở hữu:** tỷ lệ quy tắc và dữ liệu quan trọng có chủ sở hữu rõ ràng.
-- **Tác động nghiệp vụ:** mức cải thiện về thời gian xử lý, chất lượng dịch vụ, chi phí hoặc trải nghiệm khách hàng.
-- **Chi phí vận hành:** công sức giám sát, xử lý sự cố, hỗ trợ tích hợp và duy trì hạ tầng.
+- **Change scope:** number of contexts modified for a typical business change.
+- **Change lead time:** from requirement agreement to production use.
+- **Release coupling:** frequency of lockstep deployments or waiting on other teams.
+- **Contract quality:** integration errors, compatibility bugs, and incidents from schema misinterpretation.
+- **Data consistency:** discrepancies, detection time, and reconciliation time.
+- **Ownership:** share of critical rules and data with clear owners.
+- **Business impact:** improvements in processing time, service quality, cost, or customer experience.
+- **Operational cost:** effort spent on monitoring, incident response, integration support, and infrastructure upkeep.
 
-Không nên tối ưu một chỉ số riêng lẻ. Ví dụ, giảm số context bị chạm có thể đi kèm với tăng mạnh số lời gọi mạng hoặc độ trễ. Hãy đánh giá đồng thời chất lượng mô hình, tốc độ thay đổi, độ tin cậy và chi phí.
+Do not optimize a single metric in isolation. For instance, reducing contexts touched may come with a sharp rise in network calls or latency. Evaluate model quality, change speed, reliability, and cost together.
 
-## 15. Duy trì ranh giới như một quyết định có thể tiến hóa
+## 15. Maintaining Boundaries as Evolvable Decisions
 
-Ranh giới context nên được rà soát khi có thay đổi chiến lược đáng kể, khi xuất hiện bằng chứng lặp lại về mô hình không còn phù hợp hoặc theo chu kỳ kiến trúc đã thống nhất. Không cần tái thiết kế toàn hệ thống theo lịch cố định nếu không có tín hiệu mới.
+Context boundaries should be reviewed when strategy shifts significantly, when recurring evidence shows models no longer fit, or on an agreed architectural cadence. Avoid redesigning the entire system on a fixed schedule if no new signals exist.
 
-Một cách quản lý thực tế là duy trì hồ sơ ngắn cho từng context: mục tiêu, ngôn ngữ, quy tắc quan trọng, dữ liệu được sở hữu, chủ sở hữu, hợp đồng tích hợp và các giả định còn mở. Khi một thay đổi lớn xảy ra, nhóm cập nhật hồ sơ và xem xét các quan hệ liên quan trên context map.
+A practical management habit is keeping a brief profile for each context: goals, language, key rules, owned data, owners, integration contracts, and open assumptions. When a major change occurs, the team updates the profile and reviews related Context Map relationships.
 
-Quyết định ranh giới cũng nên được lưu cùng lý do và bằng chứng. Điều này giúp nhóm sau hiểu vì sao mô hình được tách hoặc gộp, biết điều kiện nào có thể khiến quyết định cần xem xét lại và tránh lặp lại những tranh luận đã có câu trả lời.
+Boundary decisions should also be stored with their rationale and evidence. This helps future teams understand why models were split or merged, recognize conditions that warrant revisiting the decision, and avoid repeating settled debates.
 
-## 16. Kết nối với các phần khác của DDD
+## 16. Connecting to Other Parts of DDD
 
-Rà soát bounded context là một hoạt động của **strategic design**. Nó dựa trên hiểu biết về domain, subdomain, ngôn ngữ chung và cách các mô hình liên hệ với nhau. Khi một ranh giới thay đổi, context map cần được cập nhật để thể hiện quan hệ upstream/downstream, hợp đồng và cách chuyển đổi giữa các mô hình.
+Reviewing bounded contexts is a **strategic design** activity. It draws on understanding of domain, subdomain, ubiquitous language, and how models relate to one another. When a boundary changes, the context map must be updated to show upstream/downstream relationships, contracts, and translation approaches between models.
 
-Ở bên trong mỗi context, **tactical design** giúp diễn đạt quy tắc bằng entity, value object, aggregate, repository và domain event. Khi ranh giới thay đổi, cần xem lại aggregate nào thực sự sở hữu invariant, sự kiện nào được công bố và dữ liệu nào chỉ là tham chiếu. Không nên chuyển nguyên mô hình cũ sang context mới mà chưa kiểm tra ý nghĩa và trách nhiệm.
+Inside each context, **tactical design** expresses rules via entities, value objects, aggregates, repositories, and domain events. When boundaries shift, review which aggregate genuinely owns invariants, which events are published, and which data is merely referenced. Do not copy an old model verbatim into a new context without inspecting meaning and responsibilities.
 
-Một bounded context tốt không được xác định bởi kích thước hay công nghệ triển khai. Nó được xác định bởi mô hình và ngôn ngữ có ý nghĩa nhất quán, quy tắc có chủ sở hữu, cùng một ranh giới tích hợp mà các bên có thể hiểu và quản lý. Rà soát dựa trên bằng chứng giúp ranh giới tiếp tục phục vụ nghiệp vụ khi tổ chức thay đổi.
+A good bounded context is not defined by size or deployment technology. It is defined by a model and language with consistent meaning, owned rules, and an integration boundary that parties can understand and manage. Evidence-based reviews keep boundaries serving the business as the organization evolves.

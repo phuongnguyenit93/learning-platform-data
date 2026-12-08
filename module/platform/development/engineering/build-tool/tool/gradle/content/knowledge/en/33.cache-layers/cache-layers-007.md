@@ -1,20 +1,20 @@
-# Quản lý credential, dữ liệu nhạy cảm và quyền ghi remote cache trong Gradle
+# Managing Credentials, Sensitive Data, and Remote Cache Write Permissions in Gradle
 
-## 1. Vì sao remote build cache là một ranh giới bảo mật?
+## 1. Why is the remote build cache a security boundary?
 
-Gradle Build Cache giúp tránh chạy lại các task có cùng **đầu vào đã được khai báo** bằng cách tái sử dụng output từ lần build trước. Khi chỉ lưu cache trên máy lập trình viên, rủi ro chủ yếu nằm ở tài khoản và máy đó. Nhưng **remote build cache** được nhiều máy developer, CI runners hoặc pipelines sử dụng; output của một máy có thể trở thành **đầu vào tin cậy của máy khác**.
+Gradle Build Cache avoids re-running tasks with identical **declared inputs** by reusing outputs from a previous build. When caching only on a developer's machine, risk stays largely within that account and host. However, a **remote build cache** is shared by many developer machines, CI runners, or pipelines; outputs from one machine become **trusted inputs to another machine**.
 
-Ví dụ: CI đã biên dịch một JAR và đẩy task output lên remote cache. Một developer hoặc CI job khác có cache key phù hợp thì Gradle có thể tải JAR đó về và **không chạy lại task compilation**. Nếu kẻ tấn công có thể ghi nội dung giả vào cache, các build tiêu thụ có nguy cơ sử dụng bytes không được tạo ra bởi source tương ứng. Đó là **cache poisoning**, có thể trở thành một đường chèn mã vào artifacts và chuỗi cung ứng phần mềm.
+For example: CI compiled a JAR and pushed the task output to the remote cache. Another developer or CI job with a matching cache key downloads that JAR and **skips the compilation task**. If an attacker can write forged content into the cache, consuming builds risk using bytes not produced by the corresponding source code. That is **cache poisoning**, which can become an injection vector into artifacts and the software supply chain.
 
-Một rủi ro khác: task output có thể chứa file cấu hình sinh ra với API key, password, private key, access token, tệp chứng thực hoặc thông tin khách hàng. Nếu output đó được cache và chia sẻ, dữ liệu nhạy cảm có thể rời khỏi runner và xuất hiện trên máy của những consumer khác.
+Another risk: a task output might contain generated config files with API keys, passwords, private keys, access tokens, certificates, or customer data. If that output is cached and shared, sensitive data can leave the runner and land on other consumers' machines.
 
-**Ba nguyên tắc trung tâm:**
+**Three core principles:**
 
-1. **Credential** để kết nối cache phải đến từ nơi lưu secrets an toàn, không nằm trong Git, build script hoặc command line dễ bị ghi log.
-2. **Chỉ build thực sự được tin cậy mới có quyền PUSH** lên remote cache; điều kiện `isPush` trong Gradle chỉ là một lớp kiểm soát phía client, **ACL của server mới là rào chắn bắt buộc**.
-3. **Không cache task outputs chứa secrets**, kể cả khi connection dùng HTTPS và cache key được tính từ inputs.
+1. **Credentials** to connect to the cache must come from a secure secrets store, never from Git, build scripts, or easily logged command lines.
+2. **Only genuinely trusted builds may PUSH** to the remote cache; `isPush` in Gradle is merely a client-side control, **server-side ACLs are the mandatory enforcement boundary**.
+3. **Never cache task outputs containing secrets**, even when connections use HTTPS and cache keys are computed from inputs.
 
-### 1.1. Mô hình luồng cache
+### 1.1. Cache flow model
 
 ```text
                      TRUSTED CI (main/release)
@@ -34,149 +34,149 @@ Một rủi ro khác: task output có thể chứa file cấu hình sinh ra vớ
                 |                        |
                 v                        v
            Developer                 CI verify
-         đọc cache được            job read-only
-         KHÔNG có quyền PUT       KHÔNG có quyền PUT
+         can read cache            read-only job
+         NO PUT permission        NO PUT permission
 
 
        UNTRUSTED PR / FORK / EXTERNAL RUNNER
                              |
                isolated cache / no cache
-        (không chung namespace với trusted cache)
+        (not sharing namespace with trusted cache)
 ```
 
-Sơ đồ là **một policy đề xuất** chứ không phải khả năng mà Gradle tự áp đặt. Server phải cấu hình phân quyền read/write và namespace; Gradle settings cũng phải giới hạn upload. Với môi trường untrusted, kể cả quyền **READ** vào trusted cache cũng có thể không phù hợp nếu cached outputs tiết lộ mã hoặc artifacts nhạy cảm.
+This diagram is a **recommended policy**, not a capability automatically enforced by Gradle. The server must enforce read/write permissions and namespaces; Gradle settings must also restrict uploads. For untrusted environments, even **READ** access to a trusted cache may be inappropriate if cached outputs expose proprietary code or sensitive artifacts.
 
-## 2. Phân biệt các lớp cache của Gradle trước khi bàn về secrets
+## 2. Distinguishing Gradle's cache layers before discussing secrets
 
-Gradle có nhiều loại cache, giải quyết những vấn đề khác nhau:
+Gradle has multiple cache types serving different purposes:
 
-| Lớp | Lưu gì? | Phạm vi thường gặp | Vấn đề bảo mật cần nhớ |
+| Layer | What does it store? | Typical scope | Security concern to remember |
 | --- | --- | --- | --- |
-| **Local Build Cache** | Task outputs/artifact transforms đủ điều kiện | Gradle User Home hoặc directory tùy chỉnh | Có thể giữ file output nhạy cảm trên máy |
-| **Remote Build Cache** | Task outputs để chia sẻ giữa builds/máy | Cache server qua HTTP(S) | Poisoning, quyền ghi, quyền đọc, nội dung nhạy cảm |
-| **Configuration Cache** | State/task graph từ configuration phase | `.gradle/configuration-cache` | Có thể serialize secrets trong task state; được Gradle mã hóa trên đĩa nhưng vẫn cần ACL |
-| **Dependency Cache** | JAR, POM và metadata đã tải | Gradle User Home | Nguồn packages, dependency verification và repository trust |
-| **Incremental task state / up-to-date** | Snapshots inputs/outputs để biết task đã chạy đúng | Build-local state | Không phải remote shared artifact cache |
-| **Daemon/process memory** | State của Gradle JVM và plugins đang chạy | Runtime Gradle | Secrets trong memory/logs; không đồng nghĩa cache file |
+| **Local Build Cache** | Eligible task outputs/artifact transforms | Gradle User Home or custom directory | Can retain sensitive output files on disk |
+| **Remote Build Cache** | Task outputs shared across builds/machines | Cache server over HTTP(S) | Poisoning, write permissions, read permissions, sensitive contents |
+| **Configuration Cache** | State/task graph from configuration phase | `.gradle/configuration-cache` | Can serialize secrets inside task state; encrypted on disk by Gradle yet still needs ACLs |
+| **Dependency Cache** | Downloaded JARs, POMs, and metadata | Gradle User Home | Package provenance, dependency verification, and repository trust |
+| **Incremental task state / up-to-date** | Snapshots of inputs/outputs verifying prior runs | Build-local state | Not a remote shared artifact cache |
+| **Daemon/process memory** | State of running Gradle JVM and plugins | Gradle runtime | Secrets in memory/logs; distinct from cache files |
 
-**Remote Build Cache không phải Configuration Cache**: Build Cache giữ outputs của các tasks, còn Configuration Cache giữ kết quả cấu hình để tránh phải cấu hình lại build. Việc bảo vệ một lớp không tự động bảo vệ lớp còn lại.
+**Remote Build Cache is not Configuration Cache**: Build Cache holds task outputs, whereas Configuration Cache holds configuration results to avoid reconfiguring the build. Protecting one layer does not automatically protect the other.
 
-### 2.1. `UP-TO-DATE` khác `FROM-CACHE`
+### 2.1. `UP-TO-DATE` vs. `FROM-CACHE`
 
-Khi chạy:
+When running:
 
 ```bash
 ./gradlew generateGreeting --build-cache --console=plain
 ```
 
-Gradle có thể báo:
+Gradle may report:
 
-- `SUCCESS` hoặc chỉ tên task: task thực thi action.
-- `UP-TO-DATE`: outputs và inputs của workspace hiện tại vẫn khớp theo kiểm tra của Gradle.
-- `FROM-CACHE`: task không chạy action, outputs được phục hồi từ Build Cache.
-- `NO-SOURCE`, `SKIPPED` hoặc task không cacheable: những trạng thái khác cần đọc theo từng task.
+- `SUCCESS` or just the task name: the task executed its action.
+- `UP-TO-DATE`: current workspace outputs and inputs still match per Gradle's checks.
+- `FROM-CACHE`: task skipped its action and outputs were restored from Build Cache.
+- `NO-SOURCE`, `SKIPPED`, or non-cacheable task: other statuses to interpret per task.
 
-Một task có `UP-TO-DATE` **không chứng minh** remote cache hoạt động. Muốn quan sát `FROM-CACHE`, phải có entry hợp lệ và local output không còn, thường làm bằng test có kiểm soát thay vì xóa toàn bộ Gradle User Home.
+A task reporting `UP-TO-DATE` **does not prove** the remote cache is working. To observe `FROM-CACHE`, a valid entry must exist and local outputs must be absent, usually verified via controlled tests rather than deleting the entire Gradle User Home.
 
-### 2.2. Gradle Build Cache cần bật
+### 2.2. Gradle Build Cache must be enabled
 
-Tùy cấu hình, cache feature có thể chưa được bật. Dùng một trong hai cách:
+Depending on configuration, caching may not be enabled yet. Use either approach:
 
 ```bash
 ./gradlew build --build-cache
 ```
 
-hoặc trong `gradle.properties` không chứa secrets:
+or in a secret-free `gradle.properties`:
 
 ```properties
 org.gradle.caching=true
 ```
 
-`--no-build-cache` vô hiệu hóa Build Cache cho invocation tương ứng. Có cấu hình `buildCache { remote<...> { ... } }` trong settings **không có nghĩa mọi task đều cacheable** hoặc Gradle luôn được bật Build Cache.
+`--no-build-cache` disables Build Cache for that invocation. Having `buildCache { remote<...> { ... } }` configured in settings **does not mean every task is cacheable** or that Build Cache is always enabled.
 
-## 3. Cơ chế đọc và ghi remote HTTP build cache
+## 3. How reading and writing the remote HTTP build cache work
 
-Với HTTP remote Build Cache, Gradle sử dụng endpoint phục vụ những cache entries được định danh bằng **cache key**. Ở mô hình mặc định:
+With an HTTP remote Build Cache, Gradle uses an endpoint serving cache entries identified by **cache key**. In the default model:
 
-- Khi tìm entry, client gửi **GET** tới một đường dẫn kết thúc bằng cache key.
-- Khi muốn lưu entry, client gửi **PUT** cùng cache payload.
-- Server chấp nhận/không chấp nhận GET/PUT theo auth, ACL, quota, storage policy và namespace.
-- Nếu local cache có entry phù hợp, Gradle thường sử dụng local trước khi thử remote.
-- Nếu lấy được remote entry hợp lệ, Gradle có thể lưu nó vào local cache để lần sau truy cập nhanh hơn.
+- To look up an entry, the client sends **GET** to a path ending with the cache key.
+- To store an entry, the client sends **PUT** with the cache payload.
+- The server allows/denies GET/PUT per auth, ACLs, quotas, storage policy, and namespace.
+- If the local cache has a matching entry, Gradle normally uses local before trying remote.
+- If a valid remote entry is fetched, Gradle can save it into the local cache for faster subsequent access.
 
-### 3.1. Hai trục điều khiển
+### 3.1. Two control axes
 
-| Thuộc tính | Ý nghĩa | Lưu ý |
+| Property | Meaning | Notes |
 | --- | --- | --- |
-| `enabled` / `isEnabled` | Cho phép một cache backend được dùng | Bật cache backend không bảo đảm tất cả task cacheable |
-| `push` / `isPush` | Client có thể upload outputs tới backend | **Không thay thế server-side ACL** |
-| `url` | Endpoint HTTP(S) của remote cache | Không đặt credential trong URL |
-| `credentials` | Xác thực client tới server | HTTP Basic Authentication trong `HttpBuildCache` |
-| `isAllowUntrustedServer` | Có thể bỏ kiểm tra certificate trust | **Không bật trong production** |
-| `isAllowInsecureProtocol` | Cho phép HTTP không mã hóa ở các version hỗ trợ | **Không bật cho cache chứa artifact thật/secrets** |
+| `enabled` / `isEnabled` | Allows a cache backend to be used | Enabling a backend does not guarantee all tasks are cacheable |
+| `push` / `isPush` | Client may upload outputs to the backend | **Does not replace server-side ACLs** |
+| `url` | Remote cache HTTP(S) endpoint | Never place credentials in the URL |
+| `credentials` | Client authentication to the server | HTTP Basic Authentication in `HttpBuildCache` |
+| `isAllowUntrustedServer` | Disables certificate trust verification | **Never enable in production** |
+| `isAllowInsecureProtocol` | Allows unencrypted HTTP on supported versions | **Never enable for caches holding real artifacts/secrets** |
 
-Mặc định remote cache thường **không push**. Trong kiến trúc bảo mật tốt, developer và PR CI vẫn pull-only ngay cả khi họ có thể đọc cache an toàn, còn trusted CI có write identity khác.
+By default, remote caches usually have **push disabled**. In a sound security architecture, developers and PR CI remain pull-only even when allowed to read the cache safely, while trusted CI holds a separate write identity.
 
-### 3.2. HTTP status và lỗi server
+### 3.2. HTTP statuses and server errors
 
-Một số status liên quan:
+Relevant statuses:
 
-- `200` / `2xx` cho GET thành công: server trả cache bytes.
-- `404` cho GET: chưa có entry, task có thể thực thi và cân nhắc store theo policy.
-- `200` / `201` / `204` cho PUT thành công: backend chấp nhận entry.
-- `401`: client chưa xác thực hợp lệ.
-- `403`: identity không có quyền phù hợp, ví dụ developer không thể PUSH.
-- `413`: entry vượt giới hạn upload của server; Gradle có xử lý riêng cho trường hợp quá lớn.
-- `5xx` hoặc timeout: server/network lỗi, có thể khiến remote cache bị bỏ qua/disable trong phần còn lại của build.
+- `200` / `2xx` on GET: server returned cache bytes.
+- `404` on GET: no entry yet; task can execute and optionally store per policy.
+- `200` / `201` / `204` on PUT: backend accepted the entry.
+- `401`: client failed valid authentication.
+- `403`: identity lacks permission, e.g., developer cannot PUSH.
+- `413`: entry exceeds server upload limit; Gradle handles oversized entries specially.
+- `5xx` or timeout: server/network error; can cause the remote cache to be skipped/disabled for the rest of the build.
 
-Không coi HTTP `404` là một build failure nghiêm trọng: cache miss thông thường xảy ra khi chưa từng có output cho key tương ứng. Ngược lại `403 PUT` ở trusted CI là dấu hiệu ACL hoặc credentials có vấn đề cần điều tra; không nên cấp write permission rộng chỉ để tránh lỗi.
+Do not treat HTTP `404` as a critical build failure: a normal cache miss occurs whenever no output has been stored for that key yet. Conversely, `403 PUT` on trusted CI signals an ACL or credential issue requiring investigation; never grant broad write permissions just to silence the error.
 
-## 4. Thiết kế quyền READ và WRITE theo trust level
+## 4. Designing READ and WRITE permissions by trust level
 
-Một hệ thống cơ bản nên có **hai credential identities**:
+A baseline system should have **two credential identities**:
 
-1. **Reader**: có quyền tải cache entries bằng GET; không có quyền PUT, DELETE hoặc admin.
-2. **Writer**: chỉ được cấp cho CI jobs đã qua review/approval và đáng tin, có quyền PUT trong namespace được kiểm soát.
+1. **Reader**: allowed to download cache entries via GET; no PUT, DELETE, or admin rights.
+2. **Writer**: issued only to reviewed/approved trusted CI jobs, with PUT rights inside a controlled namespace.
 
-Tùy server, có thể cần identity thứ ba là **admin/operator** để quản lý users, namespaces, retention, audit logs; không dùng credential này trong mọi Gradle build.
+Depending on the server, a third **admin/operator** identity may manage users, namespaces, retention, and audit logs; never supply this credential to ordinary Gradle builds.
 
-### 4.1. Ma trận phân quyền tham khảo
+### 4.1. Reference permission matrix
 
-| Loại build | Đọc trusted cache | Ghi trusted cache | Lý do |
+| Build type | Read trusted cache | Write trusted cache | Reason |
 | --- | --- | --- | --- |
-| Developer nội bộ trên máy được kiểm soát | Có thể, nếu outputs không nhạy cảm | **Không** | Tránh cache pollution từ workstation |
-| CI kiểm tra pull request nội bộ | Chỉ nếu trust policy cho phép | **Không** | Mã PR có thể thay đổi task implementation/inputs |
-| CI cho fork/PR không tin cậy | **Không**, hoặc cache tách biệt | **Không** | Tránh cả poisoning và data exposure |
-| Trusted main-branch CI sau review | Có | Có với write token riêng | Nguồn tạo outputs tin cậy |
-| Trusted release CI đã phê duyệt | Có | Có theo policy | Có thể tạo canonical cache entries |
-| Service account giám sát | Chỉ metadata/metrics nếu cần | Không | Principle of least privilege |
-| Cache server administrator | Theo nghiệp vụ vận hành | Theo nghiệp vụ vận hành | Không truyền admin token vào builds |
+| Internal developer on managed workstation | Optional, if outputs are non-sensitive | **No** | Prevents cache pollution from workstations |
+| Internal pull-request CI | Only if trust policy permits | **No** | PR code may alter task implementations/inputs |
+| Untrusted fork/PR CI | **No**, or isolated cache | **No** | Prevents both poisoning and data exposure |
+| Trusted main-branch CI after review | Yes | Yes, with dedicated write token | Trusted source of outputs |
+| Approved trusted release CI | Yes | Yes, per policy | Can produce canonical cache entries |
+| Monitoring service account | Metadata/metrics only if needed | No | Principle of least privilege |
+| Cache server administrator | Per operational duties | Per operational duties | Never pass admin tokens into builds |
 
-**Một build không trở nên đáng tin chỉ vì tên environment variable là `CI=true`.** PR CI cũng có thể có `CI=true`; attacker có thể sửa script để set biến môi trường hoặc gửi lệnh HTTP PUT nếu server cấp quyền. Do đó:
+**A build does not become trustworthy merely because an environment variable is named `CI=true`.** PR CI also has `CI=true`; an attacker can modify scripts to set env vars or issue HTTP PUTs directly if the server grants access. Therefore:
 
-- Mặt Gradle: `isPush` mặc định `false`, chỉ bật bởi pipeline đáng tin.
-- Mặt CI: chỉ inject **write credential** vào job protected/ref đã được xác thực.
-- Mặt server: phân quyền **đúng identity**, policy theo namespace và không tin mù quáng vào client.
-- Mặt repository: protected branches, required reviews, trusted runner images và hạn chế quyền của third-party workflows.
+- Gradle side: `isPush` defaults to `false`, enabled only by trusted pipelines.
+- CI side: inject **write credentials** only into protected/verified jobs and refs.
+- Server side: enforce permissions **per authenticated identity** and namespace without blindly trusting clients.
+- Repository side: protected branches, required reviews, trusted runner images, and restricted third-party workflow permissions.
 
-### 4.2. Tránh namespace chung giữa builds khác mức độ tin cậy
+### 4.2. Avoiding shared namespaces across differing trust levels
 
-Nếu PR không tin cậy có thể ghi vào cùng namespace với main/release build, cache poisoning có thể làm trusted build tải output độc hại. Ngay cả khi PR chỉ đọc, cache chứa compiled proprietary code hoặc generated configuration có thể bị exfiltrate.
+If an untrusted PR can write to the same namespace as main/release builds, cache poisoning can trick trusted builds into downloading malicious outputs. Even if PRs only read, a cache holding compiled proprietary code or generated configurations can suffer exfiltration.
 
-Các phương án:
+Options:
 
-- Không cấp remote cache cho untrusted builds.
-- Dùng một namespace/server khác cho PR không tin cậy, không cho nó push vào trusted namespace.
-- Tách cache cho project confidential và project public.
-- Chỉ bật shared remote cache khi đã review những task outputs được phép chia sẻ.
+- Do not grant remote cache access to untrusted builds.
+- Use a separate namespace/server for untrusted PRs and block pushing into trusted namespaces.
+- Separate caches for confidential projects and public projects.
+- Enable shared remote caching only after reviewing which task outputs may be shared.
 
-Không sử dụng **cache key prefix hoặc biến branch do client tự đặt** làm cơ chế bảo mật duy nhất; server phải xác thực identity và enforce namespace access.
+Never use **client-supplied cache key prefixes or branch variables** as the sole security control; the server must authenticate identities and enforce namespace access.
 
-## 5. Cấu hình Kotlin DSL an toàn cho remote HTTP cache
+## 5. Secure Kotlin DSL configuration for remote HTTP cache
 
-Remote Build Cache được cấu hình ở **`settings.gradle.kts`** của build. Ví dụ dưới đây đọc endpoint và credentials từ environment được cấp bên ngoài source, yêu cầu HTTPS, và chỉ bật `isPush` khi môi trường được đánh dấu là trusted writer.
+The remote Build Cache is configured in **`settings.gradle.kts`**. The example below reads the endpoint and credentials from externally supplied environment variables, enforces HTTPS, and enables `isPush` only when the environment is marked as a trusted writer.
 
-**File `settings.gradle.kts`, phương án production-oriented:**
+**File `settings.gradle.kts`, production-oriented approach:**
 
 ```kotlin
 import org.gradle.caching.http.HttpBuildCache
@@ -187,8 +187,8 @@ val cacheUrl = providers.environmentVariable("GRADLE_CACHE_URL")
 val cacheUser = providers.environmentVariable("GRADLE_CACHE_USER")
 val cachePassword = providers.environmentVariable("GRADLE_CACHE_PASSWORD")
 
-// Chỉ release/main protected CI mới được cấp biến này.
-// Không dùng biến này làm thay thế cho ACL ở cache server.
+// Only release/main protected CI may be granted this variable.
+// Never use this variable as a substitute for cache-server ACLs.
 val allowCachePush = providers.environmentVariable("GRADLE_TRUSTED_CACHE_PUSH")
     .map { it == "true" }
     .getOrElse(false)
@@ -226,30 +226,30 @@ buildCache {
 }
 ```
 
-Điểm chính:
+Key points:
 
-- Nếu `GRADLE_CACHE_URL` không có, build **không cấu hình remote**, nhưng local cache vẫn có thể dùng khi Build Cache được bật.
-- `require(HTTPS)` tránh vô tình dùng endpoint HTTP truyền credential dạng có thể bị nghe lén.
-- `require(no userInfo)` cấm kiểu URL chứa `user:password@host`.
-- Cặp credential phải đầy đủ nếu remote được bật; tránh gửi request không có auth rồi vô tình rơi về public cache.
-- `isPush` mặc định `false`, vì `GRADLE_TRUSTED_CACHE_PUSH` vắng mặt.
-- Reader account phải **không có quyền PUT** trên server, ngay cả nếu ai đó cố bật `GRADLE_TRUSTED_CACHE_PUSH=true`.
-- Writer account chỉ inject vào protected CI job, không truyền cho developer hoặc PR fork.
+- If `GRADLE_CACHE_URL` is absent, the build **does not configure remote**, yet the local cache still works when Build Cache is enabled.
+- `require(HTTPS)` prevents accidentally using an HTTP endpoint that sends credentials where they can be sniffed.
+- `require(no userInfo)` forbids URLs embedding `user:password@host`.
+- Both credentials must be supplied together when remote is active, preventing unauthenticated requests from silently falling back to a public cache.
+- `isPush` defaults to `false` when `GRADLE_TRUSTED_CACHE_PUSH` is absent.
+- The reader account must have **no PUT permission** on the server, even if someone sets `GRADLE_TRUSTED_CACHE_PUSH=true`.
+- The writer account is injected only into protected CI jobs, never handed to developers or PR forks.
 
-**Phạm vi bảo mật quan trọng:** Values phải được cung cấp qua CI secret manager hoặc environment bảo mật. Provider API giúp tránh hardcode nhưng vì `HttpBuildCache.credentials` được cấu hình trong settings, values có thể được materialize trong configuration; **không tuyên bố rằng dùng Provider tự động bảo đảm secret không bao giờ vào memory/cache/log**. Phải tiếp tục bảo vệ quyền file và configuration cache theo mục 12.
+**Important security scope:** Values must come from a CI secret manager or secure environment. The Provider API avoids hardcoding, yet because `HttpBuildCache.credentials` are configured in settings, values can still materialize during configuration; **do not claim that using `Provider` automatically guarantees secrets never enter memory/caches/logs**. You must still protect file permissions and configuration caches per section 12.
 
-### 5.1. Cấp biến môi trường ở từng loại build
+### 5.1. Supplying environment variables per build type
 
-**Máy developer, read-only (mô tả tên biến; không in giá trị):**
+**Developer machine, read-only (describing variable names; do not print values):**
 
 ```text
 GRADLE_CACHE_URL=https://cache.example.org/gradle/trusted/
 GRADLE_CACHE_USER=<reader-account-from-secret-store>
 GRADLE_CACHE_PASSWORD=<reader-secret-from-secret-store>
-GRADLE_TRUSTED_CACHE_PUSH  [không đặt]
+GRADLE_TRUSTED_CACHE_PUSH  [unset]
 ```
 
-**Trusted CI protected build:**
+**Trusted protected CI build:**
 
 ```text
 GRADLE_CACHE_URL=https://cache.example.org/gradle/trusted/
@@ -258,17 +258,17 @@ GRADLE_CACHE_PASSWORD=<writer-secret-from-ci-secret-store>
 GRADLE_TRUSTED_CACHE_PUSH=true
 ```
 
-Các dấu ngoặc mô tả **kiểu dữ liệu cần cấp bởi secret store**, không phải credential mẫu dùng được. Domain `example.org` là domain ví dụ, không phải endpoint thật. Không commit hoặc paste password thật vào tài liệu/task output.
+Angle brackets describe **the kind of data supplied by a secret store**, not usable sample credentials. `example.org` is an example domain, not a real endpoint. Never commit or paste real passwords into docs or task outputs.
 
-**Không ghi cả cặp reader/writer secrets trong cùng file cho tất cả developer** rồi chỉ tin cậy `isPush=false`; nếu đã có write credential, người dùng hoặc attacker có thể gửi HTTP PUT trực tiếp ngoài Gradle.
+**Never ship both reader and writer secret pairs in the same file to all developers** relying solely on `isPush=false`; once a user or attacker holds the write credential, they can send HTTP PUT requests directly outside Gradle.
 
-### 5.2. Lưu ý về `CI` và branch name
+### 5.2. Note on `CI` and branch names
 
-Một ví dụ đơn giản trong tài liệu Gradle có thể dùng `System.getenv().containsKey("CI")` để quyết định `isPush`. Đây là **minh họa cấu hình**, không phải cơ chế phân quyền bảo mật đầy đủ: nhiều PR jobs cũng có `CI`. Hãy dùng pipeline protected contexts, có approval, trusted runner, secrets injection và server ACL. Nếu dùng biến branch, cần nguồn branch/ref được CI xác thực và policy không cho untrusted code tự cấp quyền.
+A minimal example in Gradle docs may use `System.getenv().containsKey("CI")` to decide `isPush`. That is a **configuration illustration**, not a complete security authorization mechanism: many PR jobs also set `CI`. Use protected pipeline contexts with approvals, trusted runners, secret injection, and server ACLs. If checking branch variables, rely on CI-verified branch/ref sources and policies preventing untrusted code from elevating itself.
 
-## 6. Groovy DSL tương đương
+## 6. Equivalent Groovy DSL
 
-Nếu dự án dùng `settings.gradle`:
+If the project uses `settings.gradle`:
 
 ```groovy
 import org.gradle.caching.http.HttpBuildCache
@@ -313,73 +313,73 @@ buildCache {
 }
 ```
 
-Đây là **phương án thay thế** cho settings Kotlin DSL, không phải đoạn để chạy song song. Với production, nên dùng kiểm tra `if (...) throw new GradleException(...)` thay vì chỉ dựa trên Groovy `assert` nếu môi trường có thể làm assertions khác đi. Nội dung policy vẫn phải được enforce tại cache server.
+This is an **alternative** to the Kotlin DSL settings, not meant to run side by side. In production, prefer `if (...) throw new GradleException(...)` rather than relying solely on Groovy `assert` if environments might alter assertion behavior. Policies must still be enforced at the cache server.
 
-### 6.1. Lưu credential trong Gradle User Home
+### 6.1. Storing credentials in Gradle User Home
 
-Gradle cho phép cấu hình properties ngoài source, ví dụ ở **`GRADLE_USER_HOME/gradle.properties`** được bảo vệ quyền truy cập:
+Gradle allows external properties, such as in **`GRADLE_USER_HOME/gradle.properties`** with restricted access permissions:
 
 ```properties
 cacheUser=the-reader-identity-from-secret-manager
 cachePassword=the-reader-secret-from-secret-manager
 ```
 
-Dấu giá trị trên chỉ mô tả kiểu nội dung, không phải credential sử dụng được. Cần thay bằng secret thật qua **secret manager của người dùng**, bảo vệ file permissions và không đưa file đó vào Git.
+These placeholder values only describe the content type, not working credentials. Replace them with real secrets from **your user secret manager**, lock down file permissions, and keep the file out of Git.
 
-Để đọc property thay vì env:
+To read properties instead of env vars:
 
 ```kotlin
 val cacheUser = providers.gradleProperty("cacheUser")
 val cachePassword = providers.gradleProperty("cachePassword")
 ```
 
-Nếu đang dùng settings snippet mục 5, **thay riêng hai dòng khai báo provider**, không tạo trùng hai biến có cùng tên. Cách lưu trong Gradle User Home được Gradle khuyến nghị cho nhiều trường hợp credentials; với CI ephemeral runners, secret environment injection hoặc credential manager thường phù hợp hơn.
+If using the settings snippet in section 5, **replace just those two provider declarations** rather than defining duplicate variables with the same name. Storing credentials in Gradle User Home is recommended by Gradle for many developer scenarios; on ephemeral CI runners, secret environment injection or credential managers are usually more suitable.
 
-### 6.2. Named credentials API cho repository khác cache
+### 6.2. Named repository credentials API differs from cache
 
-Một số Gradle repository declarations hỗ trợ `credentials(PasswordCredentials::class)` và tự tìm properties có prefix theo repository name. Đây là **cơ chế tiện lợi cho dependency/publishing repositories**, nhưng **không nên mặc định** nó áp dụng y hệt cho mọi `HttpBuildCache` declaration.
+Some Gradle repository declarations support `credentials(PasswordCredentials::class)` and automatically look up properties prefixed with the repository name. That is a **convenience mechanism for dependency/publishing repositories**, and should **not be assumed** to work identically for every `HttpBuildCache` declaration.
 
-Với remote HTTP build cache, hãy dùng API `HttpBuildCache.credentials { ... }` theo tài liệu, trừ khi backend/plugin cache cụ thể đưa ra credential abstraction khác.
+For remote HTTP build caches, use the `HttpBuildCache.credentials { ... }` API per documentation unless a specific cache backend/plugin documents a different credential abstraction.
 
-## 7. HTTPS, certificate trust và bảo vệ đường truyền
+## 7. HTTPS, certificate trust, and transport protection
 
-`HttpBuildCache` có thể kết nối qua HTTPS. Một triển khai an toàn nên:
+`HttpBuildCache` can connect over HTTPS. A secure deployment should:
 
-- Dùng TLS hợp lệ cho endpoint.
-- Giữ trust chain tới certificate authority đáng tin.
-- Quản lý certificate rotation và expiry.
-- Không ghi password trong URL/query parameters.
-- Không đưa cache credentials qua HTTP không mã hóa.
-- Hạn chế proxy logging của Authorization headers.
-- Bảo vệ endpoint khỏi truy cập ngoài mạng cho phép, nếu phù hợp.
-- Bảo đảm server xác minh identity và quyền PUT/GET.
+- Use valid TLS on the endpoint.
+- Maintain a valid trust chain to a trusted certificate authority.
+- Manage certificate rotation and expiry.
+- Never put passwords in URLs or query parameters.
+- Never send cache credentials over unencrypted HTTP.
+- Restrict proxy logging of `Authorization` headers.
+- Restrict endpoint access outside authorized networks where appropriate.
+- Ensure the server verifies identities and PUT/GET permissions.
 
-### 7.1. Không bật `isAllowUntrustedServer` để chữa lỗi certificate
+### 7.1. Never enable `isAllowUntrustedServer` to silence certificate errors
 
-Gradle có tùy chọn cho phép bỏ requirement về trusted server certificate. **Không sử dụng tùy chọn này trong production**: kẻ tấn công trên đường truyền có thể giả mạo server và trả cache bytes độc hại hoặc nhận credentials.
+Gradle offers an option to waive trusted server certificate requirements. **Never use this option in production**: an attacker on the network path can impersonate the server, return malicious cache bytes, or harvest credentials.
 
-Khi gặp lỗi certificate:
+When facing certificate errors:
 
-1. Kiểm tra hostname trong cache URL và certificate subject/SAN.
-2. Kiểm tra certificate chain, intermediate CA, expiry.
-3. Cấu hình Java runtime truststore hoặc CA nội bộ đúng cách.
-4. Nếu có corporate proxy TLS inspection, kiểm tra policy và certificate đáng tin.
-5. Thử GET bằng công cụ phù hợp nhưng không in credential.
-6. Chỉ kết nối lại sau khi trust được khôi phục.
+1. Check the hostname in the cache URL against the certificate's subject/SAN.
+2. Check the certificate chain, intermediate CAs, and expiry.
+3. Configure the Java runtime truststore or internal CA properly.
+4. If behind a corporate TLS-inspection proxy, verify policies and trusted certificates.
+5. Test GET using appropriate tools without printing credentials.
+6. Reconnect only after trust is properly restored.
 
-Đừng tắt certificate verification như bước đầu tiên.
+Never disable certificate verification as a first step.
 
-### 7.2. HTTPS không bảo vệ nội dung khỏi server operator
+### 7.2. HTTPS does not protect contents from server operators
 
-HTTPS bảo vệ dữ liệu **trên đường truyền**, không làm nội dung cache trở nên bí mật đối với server administrator hoặc người có quyền đọc cache. Nếu output file chứa secret, ngay cả kết nối HTTPS hoàn toàn hợp lệ vẫn có thể làm secret bị phân phối đến nhiều máy.
+HTTPS protects data **in transit**, not making cached contents confidential from server administrators or authorized cache readers. If an output file holds a secret, even a completely valid HTTPS connection can distribute that secret across many machines.
 
-Do đó phải kết hợp **TLS + access controls + giới hạn dữ liệu cacheable**.
+Therefore, combine **TLS + access controls + restricting cacheable data**.
 
-## 8. Tác hại của cache poisoning và vì sao phải cấm untrusted PUSH
+## 8. Harm of cache poisoning and why untrusted PUSH must be blocked
 
-Remote cache được thiết kế để tái sử dụng bytes đã tạo từ task inputs. Nếu một người có quyền ghi lên cache server có thể đưa payload không đúng vào entry cho key, các build khác có thể dùng bytes đó mà bỏ qua task execution.
+The remote cache is designed to reuse bytes produced from task inputs. If someone with write permission to the cache server injects a wrong payload under an entry's key, other builds can consume those bytes while skipping task execution.
 
-Ví dụ rủi ro:
+Risk example:
 
 ```text
 Untrusted PR modifies task/build logic
@@ -397,72 +397,72 @@ Downloads output without executing compiler task
 Package/release may include malicious bytes
 ```
 
-Đây là mô hình **đe dọa**, không phải một hướng dẫn tấn công. Chính sách phòng ngừa:
+This is a **threat model**, not an attack guide. Defensive policies:
 
-1. Writer token chỉ ở trusted main/release CI.
-2. Server chặn PUT từ reader credentials.
-3. Không chia trusted cache namespace cho untrusted jobs.
-4. Không cho fork PR nhận quyền đọc kho bí mật hoặc quyền ghi kho trusted.
-5. Ngay cả trusted CI cũng cần verify dependencies, Wrapper, plugins và runner image.
-6. Quan sát audit logs, metrics, tỷ lệ PUT, unexpected identities và cache key distribution.
-7. Có khả năng disable/quarantine namespace nếu nghi ngờ poisoning.
+1. Keep writer tokens exclusively on trusted main/release CI.
+2. Have the server reject PUTs from reader credentials.
+3. Never share a trusted cache namespace with untrusted jobs.
+4. Never give fork PRs read access to secret caches or write access to trusted caches.
+5. Even trusted CI must verify dependencies, Wrapper, plugins, and runner images.
+6. Monitor audit logs, metrics, PUT rates, unexpected identities, and cache key distributions.
+7. Maintain the ability to disable/quarantine namespaces if poisoning is suspected.
 
-**Điểm quan trọng từ Gradle security guide:** Build Cache hiện không ký/xác minh mật mã riêng cho từng cache entry theo mô hình end-to-end. Việc tin tưởng cached outputs dựa nhiều vào **server-side write access controls**. Không đánh đồng checksum dùng cho truyền tải/tính toàn vẹn kỹ thuật với xác minh tính hợp lệ của người đã tạo bytes.
+**Critical note from the Gradle security guide:** Build Cache does not currently sign/verify each cache entry cryptographically end-to-end. Trust in cached outputs relies heavily on **server-side write access controls**. Never equate transport/technical integrity checksums with cryptographic verification of who generated the bytes.
 
-### 8.1. Vì sao `isPush=false` chưa đủ?
+### 8.1. Why is `isPush=false` insufficient?
 
-Một developer có `isPush=false` sẽ không nhờ Gradle client upload entry bình thường, nhưng:
+A developer with `isPush=false` will not trigger Gradle client uploads normally, yet:
 
-- Nếu họ đã có **write credential** trong máy, họ có thể dùng một HTTP client khác.
-- Nếu untrusted PR có write secret, mã PR có thể thực thi arbitrary code và dùng token.
-- Nếu server chấp nhận unauthenticated PUT, cờ phía Gradle không ngăn người ngoài upload.
-- Nếu một cache namespace cho phép nhiều nhóm không tin cậy ghi, outputs từ nhóm này có thể bị nhóm khác sử dụng.
+- If they already possess a **write credential** on their machine, they can use another HTTP client.
+- If an untrusted PR has a write secret, PR code can execute arbitrary commands and use the token.
+- If the server accepts unauthenticated PUTs, the client-side Gradle flag cannot stop outsiders from uploading.
+- If a cache namespace allows multiple untrusted groups to write, one group's outputs can be consumed by another.
 
-Vì vậy cần cả **client setting và server enforcement**; bảo vệ write credentials là yêu cầu căn bản.
+Thus both **client settings and server enforcement** are needed; protecting write credentials is foundational.
 
-## 9. Task outputs nào không được đưa vào shared cache?
+## 9. Which task outputs must never enter a shared cache?
 
-Không cache các output chứa hoặc có thể làm lộ dữ liệu nhạy cảm, trừ khi có một thiết kế bảo vệ dữ liệu được phê duyệt riêng.
+Do not cache outputs containing or risking exposure of sensitive data, unless covered by an explicitly approved data-protection design.
 
-Những output cần đặc biệt chú ý:
+Outputs requiring special caution:
 
-- `.env` có access token, passwords hoặc service endpoints có secret.
-- Files cấu hình generated chứa private credentials.
-- JWT, OAuth refresh/access tokens.
+- `.env` files with access tokens, passwords, or authenticated service endpoints.
+- Generated configuration files containing private credentials.
+- JWTs, OAuth refresh/access tokens.
 - Private signing keys, keystores, passphrases.
-- Files kết nối production database, API access tokens.
-- Customer data, PII hoặc business data không được phép chia sẻ.
-- Reports có nội dung logs/headers chứa Authorization.
-- Binary được đóng gói có secret embedded hoặc proprietary content không được phép phát tán.
-- Test snapshots được tạo từ dữ liệu bí mật.
-- Output khác có thể được suy luận từ dữ liệu nhạy cảm.
+- Production database connection files or API access tokens.
+- Customer data, PII, or confidential business data.
+- Reports containing log lines/headers with `Authorization` values.
+- Packaged binaries with embedded secrets or restricted proprietary content.
+- Test snapshots generated from confidential data.
+- Other outputs from which sensitive data can be inferred.
 
-### 9.1. Quy tắc xác định một task có thể cache không
+### 9.1. Rules for deciding if a task can be cached
 
-Một task chỉ là ứng viên tốt nếu:
+A task is a good candidate only if:
 
-1. Outputs chỉ phụ thuộc vào **đầy đủ declared inputs**.
-2. Outputs là deterministic/reproducible cho cùng inputs.
-3. Outputs có thể tái sử dụng an toàn ở môi trường khác khi cache key khớp.
-4. Inputs/outputs không bị lẫn thời gian, machine-specific state hoặc hidden environment dependencies chưa khai báo.
-5. Output không chứa secret hoặc dữ liệu không được chia sẻ.
-6. Task type được Gradle/plugin đánh dấu cacheable theo đúng API; custom tasks không tự cacheable.
-7. Version/implementation của task được Gradle đưa vào cache key phù hợp.
-8. Có tests quan sát `FROM-CACHE` và kiểm tra nội dung được phục hồi.
+1. Outputs depend solely on **complete declared inputs**.
+2. Outputs are deterministic/reproducible for the same inputs.
+3. Outputs can be safely reused in another environment when cache keys match.
+4. Inputs/outputs are free of time, machine-specific state, or undeclared hidden environment dependencies.
+5. Outputs contain no secrets or non-shareable data.
+6. The task type is properly marked cacheable by Gradle/plugin APIs; custom tasks are not cacheable automatically.
+7. Task version/implementation is properly included in the cache key by Gradle.
+8. Tests observe `FROM-CACHE` and verify the restored contents.
 
-**Có `@CacheableTask` không bảo đảm task an toàn.** Annotation chỉ opt-in; tác giả vẫn chịu trách nhiệm về inputs, outputs và bảo mật nội dung.
+**Having `@CacheableTask` does not guarantee safety.** The annotation is merely opt-in; the author remains responsible for inputs, outputs, and content security.
 
-### 9.2. Không coi hash của secret là bảo vệ toàn diện
+### 9.2. Do not treat hashing a secret as comprehensive protection
 
-Nếu đưa giá trị secret trực tiếp vào `@Input` hoặc custom task input để cache key thay đổi, Gradle có thể hash/fingerprint thông tin ấy. Điều này **không giải quyết vấn đề** nếu output vẫn chứa secret và bị upload lên remote cache.
+Passing a secret directly into `@Input` or a custom task input so the cache key varies causes Gradle to hash/fingerprint it. That **does not solve the problem** if the output itself still contains the secret and gets uploaded to a remote cache.
 
-Thêm vào đó, debug logging như `org.gradle.caching.debug=true` có thể làm lộ metadata về inputs/hashes/cache keys, cần hạn chế trong môi trường xử lý bí mật. Không in raw secret trong `println`, stacktrace hoặc build scan.
+Additionally, debug logging such as `org.gradle.caching.debug=true` can expose metadata about input names/hashes/cache keys and should be restricted in environments handling secrets. Never print raw secrets in `println`, stacktraces, or build scans.
 
-Khi secret ảnh hưởng output bytes, giải pháp mặc định là **không cache task đó** hoặc thiết kế lại để tách phần dùng secret khỏi phần output cacheable; không chỉ hash secret rồi cho phép shared cache.
+When a secret influences output bytes, the default solution is **not caching that task** or redesigning it to split secret-using steps from cacheable outputs—never merely hashing the secret and enabling shared caching.
 
-### 9.3. Tách task công khai với task cần secret
+### 9.3. Separating public tasks from secret-requiring tasks
 
-Mô hình tốt:
+Good pattern:
 
 ```text
 Compile/generate deterministic public artifact
@@ -477,23 +477,23 @@ Sign/publish/upload/deploy using secret
 Non-cacheable sensitive task, protected CI only
 ```
 
-Đừng để signing key hoặc deployment token chảy vào JAR/resources hoặc file được cache. Nếu task ký artifacts output chứa signature và có yêu cầu release provenance đặc biệt, nên quản lý riêng pipeline/quy định của công ty, không mặc định shared-cache nó như compile output.
+Never let signing keys or deployment tokens flow into JARs/resources or cached files. If a signing task produces signed outputs with special release provenance requirements, govern it under dedicated pipeline/company rules rather than shared-caching it like compile outputs.
 
-## 10. Bài thực hành an toàn: thử local Build Cache trước khi cấu hình remote
+## 10. Safe hands-on lab: testing local Build Cache before configuring remote
 
-Đây là lab **không có server, không cần credential và không gửi file ra mạng**. Nó minh họa cacheable task chuẩn rồi mới chuyển sang remote policy.
+This lab requires **no server, no credentials, and sends no files over the network**. It demonstrates a clean cacheable task before moving on to remote policies.
 
-Yêu cầu: JDK 17+, Gradle Wrapper tương thích; nếu chưa có Wrapper, cài Gradle tương thích để sinh `gradle wrapper` một lần.
+Prerequisites: JDK 17+, compatible Gradle Wrapper; if no Wrapper exists yet, install a compatible Gradle to generate `gradle wrapper` once.
 
-### 10.1. Cấu trúc thư mục
+### 10.1. Directory structure
 
 ```text
 cache-security-lab/
 ├── settings.gradle.kts
 ├── build.gradle.kts
 ├── src/main/java/demo/ReadGreeting.java
-├── local-task-cache/      (Gradle tạo khi chạy; không commit)
-└── build/                 (Gradle tạo khi chạy)
+├── local-task-cache/      (created by Gradle when running; do not commit)
+└── build/                 (created by Gradle when running)
 ```
 
 ### 10.2. Local-only settings
@@ -505,7 +505,7 @@ rootProject.name = "cache-security-lab"
 
 buildCache {
     local {
-        // Tách cache khỏi build/ để clean không xóa cache.
+        // Keep cache separate from build/ so clean does not delete it.
         directory = File(rootDir, "local-task-cache")
         isEnabled = true
         isPush = true
@@ -513,11 +513,11 @@ buildCache {
 }
 ```
 
-Không có `remote` nên chỉ có local cache. `directory` được đặt ngoài `build/` để có thể dùng `clean` xóa output nhưng vẫn giữ entry trong cache.
+With no `remote` block, only the local cache exists. `directory` sits outside `build/` so `clean` deletes outputs while preserving cache entries.
 
-Dùng `--build-cache` để bật cache cho từng lần chạy. Với dự án khác, có thể bật bằng `org.gradle.caching=true` nhưng lab dùng CLI cho dễ quan sát.
+Use `--build-cache` to enable caching per run. In other projects you can enable `org.gradle.caching=true`, though the lab uses the CLI flag for clearer observation.
 
-### 10.3. Một custom task đúng input/output và cacheable
+### 10.3. A custom task with proper inputs/outputs and cacheability
 
 **File `build.gradle.kts`:**
 
@@ -557,19 +557,19 @@ tasks.register<GenerateGreeting>("generateGreeting") {
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `@CacheableTask` đánh dấu task type là ứng viên cho output caching.
-- `@get:Input` khai báo giá trị ảnh hưởng đến nội dung file.
-- `@get:OutputFile` khai báo output file.
-- `@TaskAction` tạo file với bytes ổn định cho cùng input.
-- `message` không chứa secret, output chỉ chứa một câu công khai.
-- `plugins { base }` tạo task `clean` để xóa `build/`.
-- Code không tạo credential, không truy cập server và không ghi dữ liệu cá nhân.
+- `@CacheableTask` marks the task type as a candidate for output caching.
+- `@get:Input` declares the value affecting the file contents.
+- `@get:OutputFile` declares the output file.
+- `@TaskAction` writes the file with deterministic bytes for the same inputs.
+- `message` contains no secrets; the output is just a public phrase.
+- `plugins { base }` provides the `clean` task to delete `build/`.
+- The code creates no credentials, contacts no servers, and writes no personal data.
 
-`file.writeText(..., Charsets.UTF_8)` tạo dòng kết thúc bằng newline; cùng inputs cho output deterministic. Với task phức tạp có file inputs, cần `@PathSensitive(PathSensitivity.RELATIVE)` hoặc cách normalization phù hợp để cache có thể tái sử dụng giữa workspaces.
+`file.writeText(..., Charsets.UTF_8)` produces a line ending with a newline; identical inputs yield deterministic outputs. For complex tasks with file inputs, apply `@PathSensitive(PathSensitivity.RELATIVE)` or proper normalization so the cache can be reused across workspaces.
 
-### 10.4. Java 17 kiểm tra nội dung output
+### 10.4. Java 17 checking output content
 
 **File `src/main/java/demo/ReadGreeting.java`:**
 
@@ -593,11 +593,11 @@ public final class ReadGreeting {
 }
 ```
 
-Đây là một Java 17 program độc lập dùng `javac`/`java` để đọc output của Gradle task. Nó **không phải Java code của custom Gradle task**: Kotlin DSL đã định nghĩa task riêng phía build.
+This is a standalone Java 17 program run via `javac`/`java` to read the Gradle task's output. It is **not the Java code for the custom Gradle task**: Kotlin DSL already defined the task in the build script.
 
-### 10.5. Chạy thử local cache
+### 10.5. Running the local cache test
 
-Linux/macOS từ thư mục `cache-security-lab`:
+Linux/macOS from the `cache-security-lab` directory:
 
 ```bash
 ./gradlew generateGreeting --build-cache --console=plain
@@ -613,158 +613,158 @@ Windows PowerShell:
 .\gradlew.bat generateGreeting --build-cache --console=plain
 .\gradlew.bat clean generateGreeting --build-cache --console=plain
 New-Item -ItemType Directory -Force build\demo-classes | Out-Null
-javac -d build\demo-classes src\main\java\demo\ReadGreeting.java
+javac -d build/demo-classes src\main\java\demo\ReadGreeting.java
 java -cp build\demo-classes demo.ReadGreeting
 ```
 
-Ở lần chạy đầu tiên, task action in:
+On the first run, the task action prints:
 
 ```text
 Generated greeting file
 ```
 
-Khi entry được lưu vào `local-task-cache` và lần thứ hai chạy với cùng task inputs sau `clean`, `generateGreeting` có thể hiện:
+Once the entry is saved in `local-task-cache` and the second run executes with identical task inputs after `clean`, `generateGreeting` can display:
 
 ```text
 > Task :generateGreeting FROM-CACHE
 ```
 
-Đây là **dòng trạng thái dự kiến trong điều kiện cache hit**; log Gradle có thể khác chi tiết theo Gradle version hoặc cách task implementation được xác định. Nếu chưa thấy `FROM-CACHE`, dùng `--info` để xem lý do task không cache hit, không kết luận tự động rằng Gradle đã lỗi.
+This is the **expected status line under a cache hit**; Gradle logs may vary slightly in detail depending on Gradle version or how the task implementation is resolved. If `FROM-CACHE` does not appear, run with `--info` to inspect why the task missed rather than assuming Gradle failed.
 
-**Stdout chính xác của Java program:**
+**Exact stdout of the Java program:**
 
 ```text
 Hello, Gradle cache!
 ```
 
-Không thêm bí mật vào `message` để thử cache. Đây là lab local-only; khi chuyển sang remote cần bảo vệ backend và lựa chọn task outputs an toàn trước.
+Do not put secrets into `message` to test caching. This is a local-only lab; when moving to remote, secure the backend and audit cacheable task outputs first.
 
-### 10.6. Vì sao lần chạy thứ hai cần `clean`?
+### 10.6. Why does the second run need `clean`?
 
-Nếu chạy `generateGreeting` hai lần liền mà file output vẫn còn và inputs không đổi, Gradle có thể báo `UP-TO-DATE`. `clean` xóa `build/`, làm output không còn trong workspace; nếu cache entry tồn tại, Gradle có thể phục hồi output và báo `FROM-CACHE`.
+If you run `generateGreeting` twice in a row while the output file still exists and inputs are unchanged, Gradle reports `UP-TO-DATE`. `clean` removes `build/` so the output is absent from the workspace; if the cache entry exists, Gradle can restore the output and report `FROM-CACHE`.
 
-Lab đặt local cache **ngoài `build/`** để `clean` không xóa cache entry. Không dùng `rm -rf ~/.gradle` hoặc xóa toàn bộ caches để kiểm tra caching; điều đó làm mất những entries cần thử.
+The lab places the local cache **outside `build/`** so `clean` does not wipe the cache entry. Never run `rm -rf ~/.gradle` or delete all caches to test caching; that destroys the very entries you need to test.
 
-## 11. Chuyển từ local lab sang remote: checklist bắt buộc
+## 11. Moving from local lab to remote: mandatory checklist
 
-**Đây là một pha hạ tầng khác**. Không thể chỉ thêm URL remote vào lab rồi coi tất cả đã an toàn.
+**This is a separate infrastructure phase**. You cannot simply add a remote URL to the lab and call everything secure.
 
-Trước khi bật remote:
+Before enabling remote:
 
-1. Có cache server qua HTTPS và certificate được trust.
-2. Có read-only account và write-only/allowed-write identity được quản lý riêng.
-3. Server enforce GET/PUT permissions, không tin `isPush` của client.
-4. Trusted main/release CI được xác thực theo policy.
-5. PR fork/untrusted builds không có quyền truy cập namespace trusted.
-6. Không có tasks cacheable sinh ra secrets/private outputs.
-7. Repository/CI quản lý output retention, audit logging và incident response.
-8. Performance/failure mode đã thử trên staging.
-9. Có đường tắt disable remote/cache khi nghi ngờ poisoning.
-10. Không upload credential hay secret dưới dạng debug artifact.
+1. Have a cache server over HTTPS with a trusted certificate.
+2. Manage separate read-only accounts and write-only/allowed-write identities.
+3. Have the server enforce GET/PUT permissions rather than trusting client-side `isPush`.
+4. Authenticate trusted main/release CI per policy.
+5. Block fork PRs/untrusted builds from accessing trusted namespaces.
+6. Ensure no cacheable tasks generate secrets/private outputs.
+7. Manage output retention, audit logging, and incident response across repo/CI.
+8. Test performance and failure modes on staging.
+9. Have a kill switch to disable remote/caching if poisoning is suspected.
+10. Never upload credentials or secrets as debug artifacts.
 
-Khi backend chưa sẵn sàng, giữ local lab như mục 10 là lựa chọn đúng; đừng tạo một HTTP server public không authentication chỉ để nhìn thấy `FROM-CACHE`.
+When the backend is not ready, keeping the local lab from section 10 is the right choice; never spin up an unauthenticated public HTTP server just to see `FROM-CACHE`.
 
-### 11.1. Dùng local cache để xác thực cacheability trước
+### 11.1. Use local cache to validate cacheability first
 
-Nếu local Build Cache không `FROM-CACHE` được với task đã khai báo đúng, remote cache chưa giải quyết được gốc rễ. Hãy kiểm tra:
+If the local Build Cache cannot produce `FROM-CACHE` for a properly declared task, a remote cache will not fix the root cause. Check:
 
-- Task thực sự cacheable chưa?
-- Input được khai báo đủ chưa?
-- Task output đã được Gradle theo dõi chưa?
-- Có inputs biến động như timestamp, absolute path, environment không?
-- Task implementation/plugin classpath có thay đổi không?
-- Có task bị disable caching hoặc kết quả không deterministic không?
+- Is the task actually cacheable?
+- Are all inputs declared?
+- Are task outputs tracked by Gradle?
+- Are there volatile inputs such as timestamps, absolute paths, or environment variables?
+- Did task implementation/plugin classpath change?
+- Is caching disabled for the task or are results non-deterministic?
 
-Sau khi local cache test pass, mới thử remote **trong namespace staging**, với read/write permissions và data classification rõ.
+Only after local cache tests pass should you test remote **in a staging namespace**, with explicit read/write permissions and data classification.
 
-## 12. Configuration Cache có liên quan secrets nhưng không phải remote Build Cache
+## 12. Configuration Cache also involves secrets, yet is not a remote Build Cache
 
-Configuration Cache lưu **task graph và state liên quan** sau configuration phase trong thư mục:
+Configuration Cache stores the **task graph and related state** after the configuration phase in:
 
 ```text
 .gradle/configuration-cache/
 ```
 
-Gradle có cơ chế **mã hóa entries trên đĩa**, với key lưu trong Gradle User Home (hoặc cấu hình `GRADLE_ENCRYPTION_KEY` phù hợp). Tuy vậy:
+Gradle **encrypts entries on disk**, using a key stored under Gradle User Home (or configured via `GRADLE_ENCRYPTION_KEY`). Even so:
 
-- Task state có thể chứa credentials/tokens nếu plugin hoặc task giữ chúng trong fields.
-- Có quyền đọc cả cache entries và encryption key thì không thể xem đó là vùng bí mật an toàn tuyệt đối.
-- Hạn chế quyền truy cập vào `.gradle/configuration-cache` và `GRADLE_USER_HOME`.
-- Không đưa configuration-cache directory lên CI artifacts hoặc chia sẻ tùy tiện.
-- Tránh giữ secrets trực tiếp trong task instance state.
-- Ưu tiên Gradle credential APIs và lazy Providers khi phù hợp.
+- Task state can hold credentials/tokens if plugins or tasks retain them in fields.
+- Anyone able to read both cache entries and the encryption key cannot be stopped by disk encryption alone.
+- Restrict permissions on `.gradle/configuration-cache` and `GRADLE_USER_HOME`.
+- Never upload `.gradle/configuration-cache` as CI artifacts or share it casually.
+- Avoid storing secrets directly inside task instance state.
+- Prefer Gradle credential APIs and lazy Providers where appropriate.
 
-**Build Cache và Configuration Cache độc lập**: cấm upload remote Build Cache không có nghĩa configuration-cache files trên disk không chứa thông tin cần bảo vệ.
+**Build Cache and Configuration Cache are independent**: blocking remote Build Cache uploads does not mean on-disk `configuration-cache` files contain no sensitive data requiring protection.
 
-### 12.1. Vì sao Provider chưa phải “phép làm secret biến mất”?
+### 12.1. Why is `Provider` not a "magic secret eraser"?
 
-`providers.environmentVariable(...)` và `providers.gradleProperty(...)` hỗ trợ truyền cấu hình/lazy evaluation. Nhưng nếu plugin giải quyết Provider thành một String trong configuration phase hoặc lưu nó vào task state, thông tin nhạy cảm vẫn có thể nằm trong state/caches hoặc memory.
+`providers.environmentVariable(...)` and `providers.gradleProperty(...)` help pass configuration lazily. Yet if a plugin resolves a `Provider` into a `String` during configuration or stores it in task state, sensitive data can still end up in state/caches or memory.
 
-Điều nên làm:
+What to do:
 
-- Không lưu secret raw trong task fields khi có thể.
-- Dùng Gradle credentials handling/Providers phù hợp.
-- Chỉ resolve secret tại thời điểm cần thiết, không in ra log.
-- Bảo vệ Gradle User Home và CI runners.
-- Thận trọng với plugin bên thứ ba tự giữ token trong configuration state.
+- Avoid keeping raw secrets in task fields whenever possible.
+- Use Gradle credentials handling/Providers appropriately.
+- Resolve secrets only when strictly needed, never printing them to logs.
+- Protect Gradle User Home and CI runners.
+- Be cautious with third-party plugins that retain tokens in configuration state.
 
-### 12.2. Không dùng Configuration Cache để chia sẻ secrets giữa máy
+### 12.2. Do not use Configuration Cache to share secrets across machines
 
-Encryption key thường gắn với machine/Gradle User Home. `GRADLE_ENCRYPTION_KEY` là cơ chế cho những môi trường chia sẻ hoặc tự quản lý key đặc biệt, **không phải lời khuyên bật đồng loạt** hoặc đưa key vào source.
+Encryption keys are normally tied to a machine/Gradle User Home. `GRADLE_ENCRYPTION_KEY` exists for shared or self-managed key environments, **not as advice to enable sharing everywhere** or put keys in source control.
 
-Không commit key, không đặt key trong untrusted CI logs và không lấy encryption key của developer để chia sẻ công khai. Encryption không thay thế access controls và secret rotation.
+Never commit the key, print it in untrusted CI logs, or share a developer's encryption key publicly. Encryption does not replace access controls and secret rotation.
 
-## 13. Diagnostic không làm lộ dữ liệu nhạy cảm
+## 13. Diagnostics without leaking sensitive data
 
-Dùng lệnh:
+Use:
 
 ```bash
 ./gradlew generateGreeting --build-cache --info
 ```
 
-để xem lý do task được chạy, UP-TO-DATE hoặc FROM-CACHE. Khi debug remote:
+to see why a task executed, was `UP-TO-DATE`, or came `FROM-CACHE`. When debugging remote caching:
 
-- Dùng logs ở mức vừa đủ, không log Authorization headers.
-- Giữ HTTP URL không chứa password.
-- Không in `System.getenv("GRADLE_CACHE_PASSWORD")`.
-- Không paste nguyên `gradle.properties` vào ticket công khai.
-- Không gửi cache payload làm attachment nếu chưa xác định nó không chứa secrets.
-- Không chia sẻ stacktraces có token/URL query chứa secret mà chưa redact.
-- Không bật caching debug trên production build chứa sensitive inputs chỉ để tìm một cache key.
+- Keep logs minimal; never log `Authorization` headers.
+- Keep HTTP URLs free of passwords.
+- Never print `System.getenv("GRADLE_CACHE_PASSWORD")`.
+- Never paste raw `gradle.properties` into public tickets.
+- Never attach cache payloads unless verified free of secrets.
+- Never share stacktraces containing tokens or secret query parameters without redaction.
+- Never enable caching debug on production builds with sensitive inputs just to inspect a cache key.
 
-### 13.1. `org.gradle.caching.debug=true` là công cụ cần kiểm soát
+### 13.1. `org.gradle.caching.debug=true` requires strict control
 
-Gradle có tùy chọn debug caching để xem input hashes/cache keys:
+Gradle offers a caching debug option to inspect input hashes/cache keys:
 
 ```properties
 org.gradle.caching.debug=true
 ```
 
-Nó có thể hữu ích khi so hai environments để tìm cache misses, nhưng không nên bật mặc định trong CI public logs. Nó có thể in thông tin mô tả input property names/hashes và cấu trúc build. Khi có secret inputs, tốt nhất **thiết kế lại task để không cache secret-based outputs** thay vì dựa vào việc hash giúp che kín hoàn toàn.
+It helps compare two environments to find cache misses, yet should not be enabled by default in public CI logs. It can print input property names/hashes and build structure details. When sensitive inputs exist, it is best to **redesign the task not to cache secret-based outputs** rather than relying on hashing to keep secrets hidden.
 
-### 13.2. Kiểm tra trạng thái mà không nhìn giá trị secret
+### 13.2. Verifying status without viewing secret values
 
-Nếu cần kiểm tra cache credential được cấp cho Gradle:
+To verify cache credentials supplied to Gradle:
 
-- Kiểm tra server auth/ACL bằng một test access có kiểm soát.
-- Xác nhận task hoặc build resolve được khi quyền đọc hợp lệ.
-- Với trusted writer, kiểm tra PUT thực trong staging namespace có logging đã redact.
-- Không in token trực tiếp.
-- Ghi rõ identity **theo role**, không ghi secret.
+- Test server auth/ACL with a controlled access check.
+- Confirm tasks/builds resolve when read permission is valid.
+- For trusted writers, verify real PUTs in a staging namespace with redacted logging.
+- Never print tokens directly.
+- Log identities **by role**, never by secret.
 
-Nên có dashboard phía server: GET hit/miss, PUT attempt/success/403, auth principal, namespace, payload sizes và retention metrics, với logs chỉ chứa thông tin được phép lưu.
+Maintain a server-side dashboard: GET hits/misses, PUT attempts/successes/403s, auth principals, namespaces, payload sizes, and retention metrics, logging only approved fields.
 
-## 14. Mô hình CI: trusted writer, read-only consumers
+## 14. CI model: trusted writer, read-only consumers
 
-Một pipeline đề xuất:
+Recommended pipeline:
 
 ```text
 Pull Request check
   |
-  +-- không nhận remote write token
-  +-- đọc cache chỉ khi dữ liệu được phép chia sẻ
+  +-- receives no remote write token
+  +-- reads cache only when data may be shared
   +-- isPush=false
-  +-- build/test, không publish remote cache entries
+  +-- builds/tests, publishes no remote cache entries
   |
   v
 Required tests + code review
@@ -772,242 +772,242 @@ Required tests + code review
   v
 Protected main branch CI
   |
-  +-- runner được tin cậy
-  +-- read/write credential riêng
+  +-- trusted runner
+  +-- dedicated read/write credential
   +-- GRADLE_TRUSTED_CACHE_PUSH=true
-  +-- server ACL cho phép PUT namespace trusted
-  +-- build/test và đẩy cacheable safe outputs
+  +-- server ACL permits PUT to trusted namespace
+  +-- builds/tests and pushes safe cacheable outputs
   |
   v
 Other developers / read-only CI
   |
-  +-- GET từ namespace trusted
-  +-- không có quyền PUT
+  +-- GET from trusted namespace
+  +-- no PUT permission
 ```
 
-Nếu nhiều protected pipelines có quyền ghi, cần policy quản lý tất cả writers như một trust group. Một runner bị chiếm quyền có thể poison cache; remote cache phải được xem như một thành phần supply chain cần audit.
+If multiple protected pipelines have write access, a policy must govern all writers as one trust group. A compromised runner can poison the cache; the remote cache must be treated as an auditable supply-chain component.
 
-### 14.1. “Main branch” không phải check security duy nhất
+### 14.1. "Main branch" is not the sole security check
 
-Một code snippet kiểm tra `GIT_BRANCH=main` trong build script không đáng tin nếu attacker có thể kiểm soát biến đó hoặc sửa build script để bỏ điều kiện. Để cho phép write:
+A snippet checking `GIT_BRANCH=main` in a build script is untrustworthy if an attacker can override that variable or edit the build script to remove the check. To authorize writes:
 
-- CI hệ thống phải xác thực ref/approval context.
-- Secrets chỉ được inject vào protected jobs.
-- Server xác thực write service account.
-- Runner image/workflows nên được review/pin.
-- Nếu build được kích hoạt từ fork, không dùng credential có write access.
+- The CI system must verify the ref/approval context.
+- Secrets must be injected only into protected jobs.
+- The server must authenticate the write service account.
+- Runner images/workflows should be reviewed/pinned.
+- If a build is triggered from a fork, never supply write credentials.
 
-Đừng xem `isPush=true` là giấy chứng nhận source đã được review.
+Never treat `isPush=true` as proof that source code was reviewed.
 
-### 14.2. Nếu untrusted CI chỉ đọc trusted cache thì sao?
+### 14.2. What if untrusted CI only reads the trusted cache?
 
-Cần phân loại nội dung:
+Classify contents carefully:
 
-- Với public/open-source project và cache entries không nhạy cảm, read-only có thể được cân nhắc.
-- Với proprietary code hoặc dữ liệu có thể bị trích xuất từ cache entries, **không cấp GET vào trusted cache** cho fork PR, runner bên ngoài hoặc workloads không đáng tin.
-- Có thể dùng cache hoàn toàn riêng cho untrusted runs, hoặc tắt cache ở trust boundary.
+- For public/open-source projects with non-sensitive cache entries, read-only access can be considered.
+- For proprietary code or data extractable from cache entries, **do not grant GET access to the trusted cache** for fork PRs, external runners, or untrusted workloads.
+- Use a completely separate cache for untrusted runs, or disable caching at the trust boundary.
 
-Mục tiêu không chỉ ngăn injection mà còn ngăn **data exfiltration**.
+The goal is preventing not only injection but also **data exfiltration**.
 
-## 15. Remote cache server policy và vận hành
+## 15. Remote cache server policies and operations
 
-Một remote cache backend nên có:
+A remote cache backend should provide:
 
-1. **HTTPS** với certificate/hostname hợp lệ.
-2. **Authentication** cho GET/PUT theo nhu cầu.
-3. **Authorization** phân tách read/write và namespaces.
+1. **HTTPS** with valid certificates/hostnames.
+2. **Authentication** for GET/PUT as required.
+3. **Authorization** separating read/write permissions and namespaces.
 4. **No anonymous PUT**.
-5. **Audit logs** không chứa raw secrets.
-6. **Storage encryption at rest** nếu dữ liệu/pháp chế yêu cầu, do backend quản lý.
-7. **Retention/eviction** để tránh lưu artifacts vô hạn.
-8. **Quota và payload limits** để tránh abuse và chi phí quá lớn.
-9. **Backup/incident response** phù hợp với cache có thể tái tạo.
-10. **Metrics/alerting** cho PUT từ identity lạ, spikes, error rates.
-11. **Network segmentation** cho projects confidential.
-12. **Credential rotation** và khả năng revoke writers ngay.
+5. **Audit logs** containing no raw secrets.
+6. **Storage encryption at rest** if required by data/compliance rules, managed by the backend.
+7. **Retention/eviction** to avoid unbounded artifact growth.
+8. **Quotas and payload limits** to prevent abuse and runaway costs.
+9. **Backup/incident response** tailored for regenerable caches.
+10. **Metrics/alerting** for PUTs from unexpected identities, spikes, and error rates.
+11. **Network segmentation** for confidential projects.
+12. **Credential rotation** and immediate writer revocation capability.
 
-Gradle cung cấp HTTP cache client, nhưng không mặc định tạo mọi ACL hoặc chính sách của backend. Một server không auth mà cho ghi có thể làm vô hiệu phần lớn các guardrails phía Gradle client.
+Gradle provides the HTTP cache client, yet does not automatically create server-side ACLs or backend policies. An unauthenticated server accepting writes can nullify most Gradle client-side guardrails.
 
-### 15.1. Cách đối xử khi nghi ngờ cache bị poison
+### 15.1. How to respond to suspected cache poisoning
 
-Khi nghi ngờ:
+When suspected:
 
-- Ngừng writer access ngay tại server.
-- Tạm tắt shared cache ở những build quan trọng (ví dụ `--no-build-cache`).
-- Cô lập namespace nghi vấn; không cho production builds đọc trong quá trình điều tra.
-- Thu thập logs/metrics access theo quy trình incident response, redact secrets.
-- Xác minh source commits, CI runner images, dependencies, build inputs.
-- Rebuild artifacts quan trọng từ môi trường đáng tin với cache disabled.
-- Xem xét rotate writer credentials và purge cache entries bị ảnh hưởng.
-- Chỉ bật lại khi đã xác nhận nguyên nhân, policy và tests.
+- Revoke writer access immediately at the server.
+- Temporarily disable shared caching on critical builds (e.g., `--no-build-cache`).
+- Quarantine the suspected namespace; stop production builds from reading it during investigation.
+- Collect access logs/metrics per incident response procedures, scrubbing secrets.
+- Audit source commits, CI runner images, dependencies, and build inputs.
+- Rebuild critical artifacts from trusted environments with caching disabled.
+- Rotate writer credentials and purge affected cache entries.
+- Re-enable only after confirming root cause, policies, and tests.
 
-Không chỉ đổi một Gradle property từ `isPush=true` về `false` rồi coi rủi ro đã được loại bỏ, vì entries bị poison có thể vẫn tồn tại và server ACL có thể còn bị lộ.
+Never just flip a Gradle property from `isPush=true` to `false` and assume the risk is gone, since poisoned entries may still exist and server ACLs may still be exposed.
 
-## 16. Lỗi thường gặp và hướng xử lý
+## 16. Common errors and troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| `FROM-CACHE` không xuất hiện | Cache chưa bật, task không cacheable hoặc key thay đổi | Dùng `--build-cache --info`, kiểm tra inputs/outputs |
-| Task luôn `UP-TO-DATE` | Outputs hiện tại đã tồn tại | Thử `clean` với local cache nằm ngoài `build/` |
-| Local cache hit nhưng remote miss | Cache key khác, remote chưa có entry hoặc auth/network | Kiểm tra key và server GET logs |
-| `401 Unauthorized` | Sai/thiếu credentials | Kiểm tra secret injection và role, không in token |
-| `403 Forbidden` khi PUT từ developer | Server chặn writer không được phép | Đây là policy đúng; sửa client `isPush=false` |
-| `403 Forbidden` khi PUT từ trusted CI | Writer role thiếu hoặc token hết hiệu lực | Kiểm tra ACL, identity và protected job |
-| `404 Not Found` khi GET | Chưa có entry hoặc namespace sai | Cache miss bình thường; xem task execution |
-| TLS certificate error | CA/hostname/truststore sai | Sửa truststore/certificate, không bật untrusted server |
-| HTTP URL bị từ chối | Gradle yêu cầu secure transport hoặc policy code | Chuyển sang HTTPS |
-| Cache có bản JAR không mong muốn | Untrusted writer/namespace trộn hoặc input tracking sai | Cô lập, rebuild cache-disabled và điều tra |
-| Task bị `NO-SOURCE` | Không có input source phù hợp | Kiểm tra source paths/task inputs |
-| Task không cacheable | Chưa opt-in, output tracking sai, plugin disable cache | Xem task type/annotations và `--info` |
-| Cache bị invalid do timestamp | Task output/input thay đổi không deterministic | Bỏ timestamp, chuẩn hóa generator hoặc không cache |
-| Cache hit trên một máy nhưng không trên máy khác | Absolute paths, toolchain/plugin versions hoặc OS khác | Xem path sensitivity và environment-dependent inputs |
-| Server trả `413` | Payload quá lớn | Chỉnh task outputs hoặc server quotas theo policy |
-| Remote backend timeout | Network/backend lỗi | Điều tra server; build nên có fallback phù hợp |
-| Secrets xuất hiện trong remote cache | Sensitive outputs bị đánh dấu cacheable | Cô lập/purge, rotate secrets, sửa task policy |
-| Secrets xuất hiện trong configuration cache | Task state giữ token | Xem plugin/task state, quyền thư mục và key |
-| PR CI có thể PUSH | Writer token bị cấp sai hoặc server ACL quá rộng | Thu hồi token, chỉnh protected jobs và ACL |
-| Cache URL chứa user:password | Cấu hình rò rỉ qua logs/process | Chuyển sang credentials API/secret store |
-| `isPush=false` nhưng server còn chấp nhận PUT | Server ACL không enforce | Sửa server policy; cờ client chưa đủ |
-| Maven dependency cache bị nhầm với Build Cache | Hai cơ chế cache khác nhau | Xem đúng task/cache loại nào |
-| Configuration Cache mã hóa mà vẫn rò token | ACL key/cache directory yếu | Bảo vệ User Home và serializable task fields |
-| Cache enabled nhưng output file không có | Task/action lỗi hoặc output chưa được khai báo | Xem task action/`@OutputFile`/build log |
-| Cache đẩy file config production | Task output chứa sensitive fields | Không cache task đó và xử lý incident |
-| Performance không cải thiện | Ít tasks cacheable, chi phí GET/PUT lớn | Đo cache hit rate, task costs và server latency |
+| `FROM-CACHE` does not appear | Cache disabled, task not cacheable, or key changed | Run `--build-cache --info`, inspect inputs/outputs |
+| Task is always `UP-TO-DATE` | Current outputs already exist | Try `clean` with local cache outside `build/` |
+| Local cache hits yet remote misses | Cache key differs, entry missing remotely, or auth/network issue | Check key and server GET logs |
+| `401 Unauthorized` | Wrong/missing credentials | Check secret injection and roles without printing tokens |
+| `403 Forbidden` on PUT from developer | Server blocked unauthorized writer | Intended policy; fix client `isPush=false` |
+| `403 Forbidden` on PUT from trusted CI | Missing writer role or expired token | Check ACL, identity, and protected job setup |
+| `404 Not Found` on GET | No entry yet or wrong namespace | Normal cache miss; check task execution |
+| TLS certificate error | Wrong CA/hostname/truststore | Fix truststore/certificate; never enable untrusted server |
+| HTTP URL rejected | Gradle requires secure transport or code policy | Switch to HTTPS |
+| Cache holds unexpected JAR version | Untrusted writer/mixed namespace or bad input tracking | Quarantine, rebuild cache-disabled, and investigate |
+| Task is `NO-SOURCE` | No matching input sources | Check source paths/task inputs |
+| Task not cacheable | No opt-in, broken output tracking, or plugin disables cache | Check task type/annotations and `--info` |
+| Cache invalidated by timestamps | Task outputs/inputs vary non-deterministically | Remove timestamps, stabilize generator, or do not cache |
+| Hits on one machine yet misses on another | Different absolute paths, toolchain/plugin versions, or OS | Check path sensitivity and environment-dependent inputs |
+| Server returns `413` | Payload too large | Adjust task outputs or server quotas per policy |
+| Remote backend timeout | Network/backend failure | Investigate server; builds should fall back gracefully |
+| Secrets appear in remote cache | Sensitive outputs marked cacheable | Quarantine/purge, rotate secrets, fix task policy |
+| Secrets appear in configuration cache | Task state holds tokens | Audit plugin/task state, directory permissions, and keys |
+| PR CI can PUSH | Writer token mis-provisioned or overly broad server ACL | Revoke token, fix protected jobs and ACLs |
+| Cache URL contains `user:password` | Configuration leaks via logs/processes | Move to credentials API/secret store |
+| `isPush=false` yet server still accepts PUT | Server ACL not enforced | Fix server policy; client flags are insufficient |
+| Maven dependency cache confused with Build Cache | Two distinct cache mechanisms | Identify which task/cache layer applies |
+| Encrypted Configuration Cache still leaks tokens | Weak ACLs on key/cache directory | Protect User Home and serializable task fields |
+| Cache enabled yet output file missing | Task/action failed or output undeclared | Check task action/`@OutputFile`/build log |
+| Cache pushes production config file | Task output holds sensitive fields | Stop caching that task and run incident response |
+| No performance improvement | Few cacheable tasks or high GET/PUT overhead | Measure hit rates, task costs, and server latency |
 
-### 16.1. Chẩn đoán theo thứ tự
+### 16.1. Ordered diagnosis sequence
 
-1. Xác định đang nói về **Build Cache, Configuration Cache hay Dependency Cache**.
-2. Xác nhận `--build-cache` hoặc `org.gradle.caching=true`.
-3. Kiểm tra task đã opt-in và khai báo inputs/outputs đúng.
-4. Xem `UP-TO-DATE`, `FROM-CACHE` và `--info`.
-5. Chạy lab local-only để phân biệt task cacheability với lỗi server.
-6. Kiểm tra remote endpoint HTTPS, certificate, URL path/namespace.
-7. Kiểm tra reader/writer identity và GET/PUT ACL trên server.
-8. Kiểm tra CI trust level, secret injection và policy `isPush`.
-9. Xem server logs đã redact, không in credentials.
-10. Nếu nghi ngờ poisoning/leak, disable/quarantine cache và xử lý theo quy trình security.
+1. Identify whether you are dealing with **Build Cache, Configuration Cache, or Dependency Cache**.
+2. Confirm `--build-cache` or `org.gradle.caching=true`.
+3. Verify the task opted in and declared inputs/outputs properly.
+4. Inspect `UP-TO-DATE`, `FROM-CACHE`, and `--info`.
+5. Run a local-only lab to separate task cacheability from server errors.
+6. Verify remote endpoint HTTPS, certificate, and URL path/namespace.
+7. Verify reader/writer identities and server GET/PUT ACLs.
+8. Verify CI trust levels, secret injection, and `isPush` policy.
+9. Inspect redacted server logs without printing credentials.
+10. If poisoning/leaks are suspected, disable/quarantine the cache and follow security procedures.
 
-## 17. Những sai lầm cần tránh
+## 17. Mistakes to avoid
 
-**Sai lầm 1 — “Gradle đã dùng HTTPS nên mọi output có thể được cache.”** HTTPS không thay đổi loại dữ liệu lưu trong payload. Secret output vẫn nguy hiểm.
+**Mistake 1 — "Gradle uses HTTPS, so any output can be cached."** HTTPS does not change what data sits inside the payload. Secret outputs remain dangerous.
 
-**Sai lầm 2 — “Có `isPush=false` là server an toàn.”** Không; server phải xác thực và chặn PUT đối với reader identities.
+**Mistake 2 — "Setting `isPush=false` makes the server safe."** No; the server must authenticate and block PUTs from reader identities.
 
-**Sai lầm 3 — “Mọi CI job đều đáng tin.”** Không; PR fork và untrusted code cũng có thể chạy trong CI.
+**Mistake 3 — "All CI jobs are trustworthy."** No; fork PRs and untrusted code also run in CI.
 
-**Sai lầm 4 — “Cache key có hash nên không thể poison cache.”** Không; quyền ghi backend và payload integrity mới là rủi ro trọng tâm.
+**Mistake 4 — "Cache keys are hashed, so the cache cannot be poisoned."** No; backend write permissions and payload integrity are the core risks.
 
-**Sai lầm 5 — “Task chứa token thì khai báo token làm `@Input` là đủ.”** Không; output chứa token vẫn có thể bị cache và chia sẻ.
+**Mistake 5 — "For tasks using tokens, declaring the token as `@Input` is enough."** No; outputs containing tokens can still be cached and shared.
 
-**Sai lầm 6 — “Configuration Cache và Build Cache là một.”** Không; chúng lưu các loại state khác nhau.
+**Mistake 6 — "Configuration Cache and Build Cache are the same."** No; they store different kinds of state.
 
-**Sai lầm 7 — “Xóa caches của developer là bước đầu tiên để debug.”** Không; sẽ làm mất dữ liệu cần kiểm tra và không sửa ACL/credentials.
+**Mistake 7 — "Deleting developer caches is step one for debugging."** No; it destroys evidence needed for diagnosis and does not fix ACLs/credentials.
 
-**Sai lầm 8 — “Dùng `isAllowUntrustedServer=true` là sửa TLS lỗi.”** Nó làm giảm security; nên sửa CA/truststore.
+**Mistake 8 — "Using `isAllowUntrustedServer=true` fixes TLS errors."** It weakens security; fix the CA/truststore instead.
 
-**Sai lầm 9 — “Có quyền đọc cache không có rủi ro.”** Nếu outputs chứa private code hoặc dữ liệu, read access có thể gây rò rỉ.
+**Mistake 9 — "Read-only cache access carries zero risk."** If outputs contain private code or data, read access can cause leaks.
 
-**Sai lầm 10 — “Chỉ cần server read/write role trong tên tài khoản.”** ACL phải được enforce thật theo HTTP methods/namespaces.
+**Mistake 10 — "Naming an account read/write is enough on the server."** ACLs must be actively enforced across HTTP methods and namespaces.
 
-**Sai lầm 11 — “Gradle cache entry được ký và verify end-to-end.”** Không nên giả định như vậy; Gradle hiện dựa vào trust của remote cache writer.
+**Mistake 11 — "Gradle cache entries are signed and verified end-to-end."** Do not assume that; Gradle currently relies on trusting remote cache writers.
 
-**Sai lầm 12 — “Toolchain/Gradle version nào cũng cho cùng cache key.”** Task implementation, plugin classpath và những inputs khác có thể làm key khác.
+**Mistake 12 — "Any toolchain/Gradle version produces the same cache key."** Task implementations, plugin classpaths, and other inputs can change keys.
 
-## 18. Checklist review pull request thay đổi remote cache
+## 18. Pull request review checklist for remote cache changes
 
-Trước khi merge cấu hình remote Build Cache, hãy trả lời:
+Before merging a remote Build Cache configuration, answer:
 
-1. Endpoint có dùng HTTPS và certificate trust hợp lệ không?
-2. URL có chứa credentials trong user info/query không?
-3. Credentials đến từ secret store hoặc file user-level được bảo vệ không?
-4. App/repo source có chứa token hoặc password hardcode không?
-5. Remote cache `isPush` mặc định là `false` không?
-6. Writer token chỉ cấp cho protected CI jobs không?
-7. Server có từ chối PUT từ developer/PR identities không?
-8. Trusted/untrusted builds có cùng namespace không?
-9. Untrusted builds có thể GET confidential output không?
-10. Có cacheable task nào sinh file có secret không?
-11. Task inputs có đầy đủ và output deterministic không?
-12. Có task custom thiếu `@CacheableTask` hoặc cố cache task không phù hợp không?
-13. Có test local `FROM-CACHE` đã qua không?
-14. Có test staging remote GET và trusted PUT riêng không?
-15. Server access logs có redact auth headers/token không?
-16. Có retention, quota, incident handling và revoke plan không?
-17. Configuration Cache có thể serialize sensitive task state không?
-18. Gradle User Home/cache directory có quyền truy cập hợp lý không?
-19. Có tài liệu phân biệt developer reader account với CI writer account không?
-20. Có cách tắt cache nhanh trong sự cố không?
-21. Có thử clean trusted rebuild khi remote cache bị disable không?
-22. Security team có phê duyệt chia sẻ loại artifacts này không?
+1. Does the endpoint use HTTPS with valid certificate trust?
+2. Is the URL free of credentials in userinfo/query parameters?
+3. Do credentials come from a secret store or protected user-level file?
+4. Are application/repository sources free of hardcoded tokens or passwords?
+5. Does remote cache `isPush` default to `false`?
+6. Are writer tokens granted exclusively to protected CI jobs?
+7. Does the server reject PUTs from developer/PR identities?
+8. Are trusted and untrusted builds separated into distinct namespaces?
+9. Are untrusted builds prevented from GETting confidential outputs?
+10. Do zero cacheable tasks produce files containing secrets?
+11. Are task inputs complete and outputs deterministic?
+12. Are custom tasks free of missing `@CacheableTask` or inappropriate caching opt-ins?
+13. Have local `FROM-CACHE` tests passed?
+14. Were staging remote GET and trusted PUT tested separately?
+15. Do server access logs redact auth headers/tokens?
+16. Are retention, quotas, incident handling, and revocation plans in place?
+17. Could Configuration Cache serialize sensitive task state?
+18. Are Gradle User Home/cache directory permissions properly restricted?
+19. Is the distinction between developer reader accounts and CI writer accounts documented?
+20. Is there a fast kill switch to disable caching during an incident?
+21. Have clean trusted rebuilds been tested with remote caching disabled?
+22. Has the security team approved sharing these artifact types?
 
-## 19. Bài tập thực hành
+## 19. Practice exercises
 
-**Bài tập A — phân biệt cache.** Mô tả Build Cache, Configuration Cache và Dependency Cache. Vì sao configuration cache encryption không chứng minh remote Build Cache an toàn?
+**Exercise A — Distinguishing caches.** Describe Build Cache, Configuration Cache, and Dependency Cache. Why does Configuration Cache encryption not prove a remote Build Cache is safe?
 
-**Bài tập B — chạy local cache.** Tạo `cache-security-lab` ở mục 10 và chạy hai lệnh Gradle theo thứ tự. Quan sát lần đầu task thực thi, lần sau có thể `FROM-CACHE`.
+**Exercise B — Running local cache.** Create `cache-security-lab` from section 10 and run the two Gradle commands in sequence. Observe task execution on the first run and `FROM-CACHE` on the second.
 
-**Bài tập C — kiểm tra output bằng Java.** Biên dịch và chạy `demo.ReadGreeting` bằng Java 17, xác nhận stdout `Hello, Gradle cache!` sau khi task output được tạo/phục hồi.
+**Exercise C — Verifying output with Java.** Compile and run `demo.ReadGreeting` with Java 17, confirming stdout `Hello, Gradle cache!` after the task output is created/restored.
 
-**Bài tập D — input thay đổi.** Đổi `message` từ `Hello, Gradle cache!` thành `Hello, local cache!` rồi chạy. Vì sao cache key phải khác và output không được dùng sai?
+**Exercise D — Changing inputs.** Change `message` from `Hello, Gradle cache!` to `Hello, local cache!` and run. Why must the cache key change so the wrong output is never reused?
 
-**Bài tập E — phân biệt `UP-TO-DATE`.** Chạy `generateGreeting` liên tiếp mà không clean, so sánh status với lần chạy có clean. Giải thích điều kiện để thấy `FROM-CACHE`.
+**Exercise E — Distinguishing `UP-TO-DATE`.** Run `generateGreeting` consecutively without `clean`, comparing status with a run using `clean`. Explain the conditions required to see `FROM-CACHE`.
 
-**Bài tập F — ranh giới secrets.** Một task tạo `build/generated/production.env` chứa token. Hãy phân tích vì sao nó không nên là cacheable task; thiết kế lại để tạo output không nhạy cảm hoặc tách task dùng secret khỏi phần cacheable.
+**Exercise F — Secrets boundary.** A task produces `build/generated/production.env` containing a token. Analyze why it should not be a cacheable task; redesign it to produce non-sensitive output or split secret-using tasks from cacheable ones.
 
-**Bài tập G — credential sources.** Phân biệt `GRADLE_CACHE_USER`/`GRADLE_CACHE_PASSWORD` qua CI secrets với values hardcode trong settings. Nêu rủi ro của CLI arguments.
+**Exercise G — Credential sources.** Compare `GRADLE_CACHE_USER`/`GRADLE_CACHE_PASSWORD` via CI secrets against hardcoded values in settings. State the risks of CLI arguments.
 
-**Bài tập H — đọc/ghi.** Thiết kế hai server accounts, reader chỉ GET và trusted writer có PUT. Tại sao `isPush=false` không đủ nếu server vẫn chấp nhận PUT bằng reader token?
+**Exercise H — Read/write separation.** Design two server accounts: a GET-only reader and a PUT-capable trusted writer. Why is `isPush=false` insufficient if the server still accepts PUTs using the reader token?
 
-**Bài tập I — PR fork.** Một PR từ fork không được tin cậy cần chạy tests. Nên cấp quyền remote cache nào nếu cache chứa private outputs? Giải thích.
+**Exercise I — Fork PRs.** A PR from an untrusted fork needs to run tests. What remote cache permissions should it get if the cache holds private outputs? Explain.
 
-**Bài tập J — TLS.** Giả sử endpoint có certificate không được trust. Sửa truststore/certificate thế nào theo nguyên tắc bảo mật, thay vì bật `isAllowUntrustedServer`?
+**Exercise J — TLS.** Suppose an endpoint has an untrusted certificate. How do you fix the truststore/certificate securely instead of enabling `isAllowUntrustedServer`?
 
-**Bài tập K — debugging.** Dùng `--build-cache --info` để tìm cache miss trong lab không có secrets. Nêu vì sao không bật `org.gradle.caching.debug=true` bừa bãi trong job xử lý credentials.
+**Exercise K — Debugging.** Use `--build-cache --info` to investigate a cache miss in a secret-free lab. Explain why `org.gradle.caching.debug=true` must not be enabled casually in jobs handling credentials.
 
-**Bài tập L — cache poisoning.** Mô tả ở mức phòng thủ chuỗi rủi ro nếu untrusted writer có thể ghi fake task output. Đề xuất ba lớp giảm thiểu độc lập.
+**Exercise L — Cache poisoning.** Defensively describe the risk chain if an untrusted writer can push forged task outputs. Propose three independent mitigation layers.
 
-**Bài tập M — CI policy.** Thiết kế pipeline tách fork PR, internal PR, protected main và release. Xác định quyền GET/PUT, secret injection và namespace cho từng loại.
+**Exercise M — CI policy.** Design a pipeline separating fork PRs, internal PRs, protected main, and releases. Define GET/PUT rights, secret injection, and namespaces for each.
 
-**Bài tập N — incident response.** Khi phát hiện cache có file chứa token, lập kế hoạch cô lập, xóa cache entry, rotate token, review logs và sửa task.
+**Exercise N — Incident response.** Upon discovering a token-bearing file in the cache, plan quarantine, cache entry deletion, token rotation, log review, and task remediation.
 
-**Bài tập O — trade-off hiệu năng.** Nếu server xa làm upload mất nhiều thời gian hơn task compilation, nên xem cache hit rate, payload size và server latency trước khi bật push rộng.
+**Exercise O — Performance trade-off.** If a distant server makes uploads slower than compiling the task, review cache hit rates, payload sizes, and server latency before enabling broad pushing.
 
-**Bài tập P — configuration cache.** Phân tích tác động của plugin giữ token trong task state. Vì sao phải bảo vệ cả `.gradle/configuration-cache` và encryption key?
+**Exercise P — Configuration Cache.** Analyze the impact of a plugin retaining a token in task state. Why must both `.gradle/configuration-cache` and the encryption key be protected?
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Remote Build Cache lưu thứ gì?
-2. Cache key được xây từ những yếu tố nào?
-3. `FROM-CACHE` khác `UP-TO-DATE` ở điểm nào?
-4. Vì sao Build Cache cần được bật để task thực sự dùng cache?
-5. HTTP remote cache dùng GET để làm gì?
-6. HTTP remote cache dùng PUT để làm gì?
-7. `isPush` kiểm soát hành vi phía nào?
-8. Vì sao server ACL phải chặn PUT với reader account?
-9. Có nên chia trusted cache namespace cho fork PR không?
-10. Vì sao GET trusted cache có thể gây rủi ro lộ thông tin?
-11. Chỉ HTTPS có ngăn dữ liệu nhạy cảm bị cache không?
-12. Vì sao `isAllowUntrustedServer` là lựa chọn nguy hiểm?
-13. Có nên đặt credential trong URL hoặc build script không?
-14. Gradle Provider giúp gì, và không bảo đảm gì về secrets?
-15. Task output chứa private key có cacheable không?
-16. Hash của secret trong task input có làm output chứa secret an toàn không?
-17. `@CacheableTask` có bảo đảm output không có secret không?
-18. Vì sao cacheable task phải deterministic và khai báo đầy đủ inputs?
-19. Configuration Cache lưu dữ liệu nào khác Build Cache?
-20. Vì sao cần bảo vệ `GRADLE_USER_HOME`?
-21. `GRADLE_ENCRYPTION_KEY` có nên commit vào repo không?
-22. Một 401/403 từ cache server nên chẩn đoán thế nào?
-23. Tại sao `CI=true` không chứng minh job được tin cậy?
-24. Vì sao write credentials không nên được cấp cho mọi PR?
-25. Nếu nghi poisoning, bước containment quan trọng đầu tiên là gì?
-26. Vì sao cache hit không thay thế tests/security review cho release?
-27. Có thể dùng `--no-build-cache` để rebuild một artifact tin cậy khi điều tra không?
-28. Vì sao cần test local cache trước khi bật remote?
-29. Những logs nào có thể làm lộ secrets khi debug cache?
-30. Một policy read-only client và server write ACL khác nhau thế nào?
+1. What does a remote Build Cache store?
+2. Which factors build a cache key?
+3. How does `FROM-CACHE` differ from `UP-TO-DATE`?
+4. Why must Build Cache be enabled for tasks to actually use caching?
+5. What does an HTTP remote cache use GET for?
+6. What does an HTTP remote cache use PUT for?
+7. Which side's behavior does `isPush` control?
+8. Why must server ACLs block PUTs from reader accounts?
+9. Should trusted cache namespaces be shared with fork PRs?
+10. Why can GET access to a trusted cache pose an information-disclosure risk?
+11. Does HTTPS alone stop sensitive data from being cached?
+12. Why is `isAllowUntrustedServer` a dangerous choice?
+13. Should credentials be placed in URLs or build scripts?
+14. What do Gradle Providers help with, and what do they not guarantee regarding secrets?
+15. Is a task output containing a private key cacheable?
+16. Does hashing a secret inside a task input make an output containing the secret safe?
+17. Does `@CacheableTask` guarantee outputs contain no secrets?
+18. Why must cacheable tasks be deterministic and declare complete inputs?
+19. What data does Configuration Cache store differently from Build Cache?
+20. Why must `GRADLE_USER_HOME` be protected?
+21. Should `GRADLE_ENCRYPTION_KEY` be committed to a repository?
+22. How should a `401`/`403` from a cache server be diagnosed?
+23. Why does `CI=true` not prove a job is trustworthy?
+24. Why should write credentials not be given to every PR?
+25. If poisoning is suspected, what is the first critical containment step?
+26. Why does a cache hit not replace tests/security review for releases?
+27. Can `--no-build-cache` be used to rebuild a trusted artifact during investigation?
+28. Why test local caching before enabling remote?
+29. Which logs can leak secrets when debugging caches?
+30. How do a client read-only policy and a server write ACL differ?
 
-## 20. Tài liệu chính thức
+## 20. Official documentation
 
 - [Gradle — Build Cache](https://docs.gradle.org/current/userguide/build_cache.html)
 - [Gradle — Securing the Build Tool](https://docs.gradle.org/current/userguide/securing_build_tool.html)
@@ -1018,4 +1018,4 @@ Trước khi merge cấu hình remote Build Cache, hãy trả lời:
 - [Gradle — Build Cache Debugging](https://docs.gradle.org/current/userguide/build_cache_debugging.html)
 - [Gradle — Build Environment Configuration](https://docs.gradle.org/current/userguide/build_environment.html)
 
-**Ghi nhớ:** Remote Build Cache là một **shared task-output store** cần được bảo vệ như thành phần của software supply chain. Dùng HTTPS và credentials ngoài source, nhưng quan trọng hơn là **server-side write ACL, phân tách trusted CI writer khỏi read-only consumers, cô lập untrusted builds** và **không cache outputs chứa secrets**. `isPush=false`, Provider APIs hoặc Configuration Cache encryption đều chỉ giải quyết một phần vấn đề; cần chính sách end-to-end từ task design đến CI, cache server, logs và incident response.
+**Key takeaways:** A remote Build Cache is a **shared task-output store** that must be protected as part of your software supply chain. Use HTTPS and external credentials, yet even more importantly enforce **server-side write ACLs, separate trusted CI writers from read-only consumers, isolate untrusted builds**, and **never cache outputs containing secrets**. `isPush=false`, Provider APIs, and Configuration Cache encryption each address only part of the problem; an end-to-end policy is required from task design through CI, cache servers, logs, and incident response.

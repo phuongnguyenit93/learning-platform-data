@@ -1,103 +1,103 @@
-# Phát hiện chu trình trong đồ thị vô hướng
+# Cycle Detection in Undirected Graphs
 
-Khi **duyệt đồ thị**, nhận biết một **chu trình (cycle)** là thao tác nền tảng: kiểm tra đồ thị có phải cây/rừng, xác minh việc thêm một cạnh có tạo vòng, hoặc xử lý các cấu trúc liên thông trong mạng. Một bẫy quan trọng của **đồ thị vô hướng** là khi từ u đi tới v theo một cạnh, danh sách kề của v luôn chứa cung quay lại u của chính cạnh ấy. Nhìn thấy đỉnh đã thăm **chưa phải** là bằng chứng có chu trình nếu cung đó chỉ đi ngược trên cạnh vừa dùng.
+When **traversing a graph**, detecting a **cycle** is a fundamental operation: checking whether a graph is a tree/forest, verifying whether adding an edge creates a loop, or analyzing connected structures in a network. A major pitfall in **undirected graphs** is that when moving from u to v along an edge, v's adjacency list always contains the return arc back to u for that exact same edge. Seeing an already-visited vertex is **not yet** proof of a cycle if that arc simply steps back along the edge just traversed.
 
-Bài học thuộc nhóm **Duyệt đồ thị** của Computer Science Algorithms, tập trung vào **Phát hiện chu trình trong đồ thị vô hướng**. Nội dung giải thích DFS, BFS và Disjoint Set Union (DSU/Union-Find), chứng minh tính đúng đắn, phân biệt đồ thị đơn với đa đồ thị có cạnh song song và khuyên (self-loop), phân tích O(V+E) và cách trả về một **chu trình cụ thể**. Chương trình Java 17+ phía dưới kiểm chứng cả ba thuật toán với oracle độc lập trên **3.060 đồ thị**.
+This lesson belongs to the **Graph Traversal** topic of Computer Science Algorithms, focusing on **Cycle Detection in Undirected Graphs**. It explains DFS, BFS, and Disjoint Set Union (DSU/Union-Find), proves correctness, distinguishes simple graphs from multigraphs with parallel edges and self-loops, analyzes O(V+E), and shows how to return a **concrete cycle witness**. The Java 17+ program below verifies all three algorithms against an independent oracle across **3,060 graphs**.
 
-## 1. Định nghĩa chính xác chu trình
+## 1. Exact Definition of a Cycle
 
-Cho G=(V,E), đồ thị vô hướng có n=|V| đỉnh đánh số từ 0 đến n−1 và m=|E| **cạnh vật lý**. Một cạnh vô hướng (u,v) không phân biệt chiều nối từ u sang v hay từ v sang u. Một đường đi là chuỗi các đỉnh liên tiếp có cạnh nối. Trong bài này, một chu trình là một **đường đi đóng** quay về đỉnh ban đầu, không lặp **cạnh vật lý**, và không lặp đỉnh nội bộ.
+Let G=(V,E) be an undirected graph with n=|V| vertices numbered 0 through n−1 and m=|E| **physical edges**. An undirected edge (u,v) does not distinguish connecting u to v from v to u. A path is a sequence of consecutive vertices joined by edges. In this lesson, a cycle is a **closed walk** returning to its starting vertex without repeating any **physical edge** and without repeating internal vertices.
 
-Đối với **đồ thị đơn** (không có khuyên, không có cạnh song song), chu trình có ít nhất 3 cạnh. Đối với **đa đồ thị**, cần tính cả:
+For **simple graphs** (no self-loops, no parallel edges), a cycle has at least 3 edges. For **multigraphs**, we also account for:
 
-- Khuyên (u,u): một cạnh tạo chu trình dài **1 cạnh**, thể hiện bằng dãy đỉnh [u,u].
-- Hai cạnh **khác nhau** cùng nối u,v: tạo chu trình dài **2 cạnh**, đi từ u sang v bằng cạnh thứ nhất rồi quay lại bằng cạnh thứ hai.
-- Một cạnh (u,v) được đi qua rồi quay về trên **chính cạnh ấy** không phải chu trình theo định nghĩa này.
+- Self-loop (u,u): one edge forming a **1-edge** cycle, represented as vertex sequence `[u,u]`.
+- Two **distinct** edges connecting u,v: forming a **2-edge** cycle, going from u to v via the first edge and returning via the second.
+- Traversing a single edge (u,v) and immediately returning along **that same edge** is not a cycle under this definition.
 
-Mỗi cạnh đầu vào có một **ID riêng**, bằng thứ tự của nó trong danh sách. Nếu hai phần tử đầu vào có cùng hai đầu mút, chúng vẫn là **hai cạnh vật lý** khác nhau.
+Each input edge has a **unique ID**, equal to its index in the edge list. If two input entries share the same endpoints, they are still **two distinct physical edges**.
 
-Ví dụ:
+Examples:
 
 ~~~text
 A: edges = [(0,1),(1,2),(2,0)]
-   Có chu trình 0 -> 1 -> 2 -> 0.
+   Has cycle 0 -> 1 -> 2 -> 0.
 
 B: edges = [(0,1),(1,2),(1,3)]
-   Không có chu trình: đây là cây.
+   No cycle: this is a tree.
 
 C: edges = [(0,1),(0,1)]
-   Có chu trình 0 -> 1 -> 0, dùng ID 0 và ID 1.
+   Has cycle 0 -> 1 -> 0, using ID 0 and ID 1.
 
 D: edges = [(0,0)]
-   Có một khuyên, chính là chu trình độ dài 1.
+   Has a self-loop, which is a length-1 cycle.
 ~~~
 
-**Đồ thị rỗng:** n=0, m=0 là trường hợp hợp lệ theo API minh họa và trả false. Với n>0 mà không có cạnh, đồ thị gồm các đỉnh cô lập và cũng không có chu trình.
+**Empty graph:** `n=0, m=0` is valid per the demo API and returns `false`. With `n>0` and no edges, the graph consists of isolated vertices and also has no cycles.
 
-## 2. Cây, rừng và vai trò của chu trình
+## 2. Trees, Forests, and the Role of Cycles
 
-Một đồ thị vô hướng **không chứa chu trình** được gọi là **rừng (forest)**. Mỗi thành phần liên thông của rừng là một cây; nếu toàn bộ đồ thị liên thông và có ít nhất một đỉnh, rừng ấy là một **cây (tree)**.
+An undirected graph **containing no cycles** is called a **forest**. Each connected component of a forest is a tree; if the entire graph is connected and has at least one vertex, that forest is a **tree**.
 
-Các ứng dụng thường thấy gồm xác định một mạng đã có vòng chưa, kiểm tra dữ liệu cạnh trùng, duy trì rừng khi thêm cạnh trong thuật toán Kruskal, hoặc xuất một đường đi đóng chứng minh cấu trúc không phải rừng. Việc chỉ xác nhận có chu trình khác với yêu cầu **tìm chu trình ngắn nhất**: DFS đầu tiên tìm thấy một chu trình không được bảo đảm là ngắn nhất.
+Common applications include checking whether a network already contains loops, detecting duplicate edge data, maintaining a forest while adding edges in Kruskal's algorithm, or outputting a closed path certifying that a structure is not a forest. Merely confirming a cycle exists differs from **finding a shortest cycle**: the first cycle discovered by DFS is not guaranteed to be shortest.
 
-Nếu đồ thị có nhiều thành phần liên thông, chỉ cần **một thành phần chứa chu trình** là đủ để trả true. Đây là lý do DFS/BFS phải chạy từ **mọi đỉnh chưa thăm**, không chỉ từ đỉnh 0.
+If a graph has multiple connected components, **one component containing a cycle** suffices to return `true`. This is why DFS/BFS must run from **every unvisited vertex**, not only from vertex 0.
 
-## 3. Danh sách kề và ID cạnh
+## 3. Adjacency Lists and Edge IDs
 
-Với một cạnh vật lý có ID e, nối u với v, danh sách kề của đồ thị vô hướng thêm hai cung:
+For a physical edge with ID e connecting u and v, the undirected graph's adjacency list adds two arcs:
 
 ~~~text
 adj[u].add((to=v, edgeId=e))
 adj[v].add((to=u, edgeId=e))
 ~~~
 
-Hai cung đại diện cho **một cạnh vật lý** và phải có **cùng ID**. Nếu có hai cạnh song song nối u-v, chúng có hai ID khác nhau và mỗi cạnh tạo hai cung.
+Both arcs represent **one physical edge** and must share the **same ID**. If two parallel edges connect u-v, they have distinct IDs and each produces two arcs.
 
-Với khuyên (u,u), đoạn mã trên thêm hai entry vào **cùng adj[u]**, vẫn dùng chung một ID. Ta không vì hai entry đó mà đếm nhầm thành hai cạnh vật lý. Cấu trúc dùng O(n+m) bộ nhớ: n danh sách và 2m entry kề.
+For a self-loop `(u,u)`, the snippet adds two entries to **the same `adj[u]`**, sharing one ID. We do not miscount those two entries as two physical edges. The structure uses O(n+m) memory: n lists and 2m adjacency entries.
 
-**Phân biệt rõ:**
+**Clear distinction:**
 
-- Edge(u,v) là một cạnh vật lý xuất hiện đúng một lần trong danh sách input.
-- Arc(to,id) là một hướng duyệt của cạnh đó, xuất hiện hai lần cho mỗi cạnh.
-- parentEdge[v] là ID của **cạnh đã khám phá v**, không chỉ là nhãn đỉnh đã khám phá v.
+- `Edge(u,v)` is one physical edge appearing once in the input list.
+- `Arc(to,id)` is one traversal direction of that edge, appearing twice per edge.
+- `parentEdge[v]` is the ID of the **edge that discovered v**, not merely the vertex label that discovered v.
 
-Chính trường parentEdge làm phiên bản DFS/BFS của bài hoạt động đúng cả trên đa đồ thị.
+Keeping `parentEdge` makes this lesson's DFS/BFS work accurately even on multigraphs.
 
-## 4. DFS với cạnh cha: ba trường hợp khi xét một cung
+## 4. DFS with Parent Edge: Three Cases When Inspecting an Arc
 
-Duyệt sâu (Depth-First Search — DFS) đánh dấu visited khi khám phá đỉnh đầu tiên. Mỗi đỉnh khác gốc được đưa vào cây DFS qua một cạnh có ID parentEdge[v]. Tại v, xét cung kề (v,w,e):
+Depth-First Search (DFS) marks `visited` on first vertex discovery. Each non-root vertex enters the DFS tree across an edge with ID `parentEdge[v]`. At v, inspect adjacent arc `(v,w,e)`:
 
-1. Nếu e == parentEdge[v], đây là **cung quay ngược trên chính cạnh cây** vừa dùng để đi tới v. Bỏ qua, không báo chu trình.
-2. Nếu e khác parentEdge[v] và w chưa visited, dùng e để khám phá w, ghi parent[w]=v, parentEdge[w]=e và tiếp tục DFS.
-3. Nếu e khác parentEdge[v] và w đã visited, một **cạnh ngoài cây DFS** nối v với đỉnh đã được khám phá tạo chu trình. Dừng và trả true hoặc dựng một chu trình chứng minh.
+1. If `e == parentEdge[v]`, this is the **return arc along the exact tree edge** used to reach v. Skip it; do not report a cycle.
+2. If `e != parentEdge[v]` and w is unvisited, use e to discover w, set `parent[w]=v`, `parentEdge[w]=e`, and continue DFS.
+3. If `e != parentEdge[v]` and w is already visited, a **non-tree DFS edge** connects v to an already-discovered vertex, forming a cycle. Stop and return `true` or reconstruct a witness cycle.
 
-Khi thực hiện DFS chuẩn trên đồ thị vô hướng, cạnh ngoài cây đang xét ở bước 3 nối v với **tổ tiên còn nằm trên đường DFS**, hoặc với chính v khi là khuyên. Do đó đường đi trong cây DFS từ tổ tiên tới v, cộng cạnh ngoài cây, tạo thành đường đi đóng hợp lệ.
+In standard DFS on an undirected graph, the non-tree edge examined in case 3 connects v to an **ancestor still on the DFS path**, or to v itself for a self-loop. Thus the DFS-tree path from that ancestor to v, plus the non-tree edge, forms a valid closed walk.
 
-**Tại sao không chỉ dùng visited[w]?** Với cây chỉ có cạnh 0–1, khi từ 0 tới 1, cung ngược 1→0 chắc chắn gặp 0 đã visited. Nếu báo chu trình, mọi cây có cạnh cũng bị nhận nhầm là có vòng.
+**Why not check `visited[w]` alone?** In a tree with just edge `0–1`, moving from 0 to 1 means return arc `1→0` definitely sees 0 already visited. Reporting a cycle there would falsely mark every tree with edges as cyclic.
 
-## 5. Phản ví dụ: kiểm tra đỉnh cha sai với cạnh song song
+## 5. Counterexample: Checking Parent Vertex Fails on Parallel Edges
 
-Với đồ thị **đơn**, người ta thường viết điều kiện bỏ qua khi w == parentVertex[v]. Do chỉ có tối đa một cạnh giữa hai đỉnh, đây là cách viết đúng dưới giả thiết đó.
+For **simple** graphs, people often write the skip condition as `w == parentVertex[v]`. With at most one edge between any pair of vertices, that works under that assumption.
 
-Nhưng trong đa đồ thị:
+However, in a multigraph:
 
 ~~~text
-Cạnh ID0: 0 ----- 1
-Cạnh ID1: 0 ----- 1
+Edge ID0: 0 ----- 1
+Edge ID1: 0 ----- 1
 
-DFS đi 0 -> 1 bằng ID0.
-Ở 1:
-  - cung 1 -> 0 thuộc ID0: phải bỏ qua, vì là cạnh cây;
-  - cung 1 -> 0 thuộc ID1: là cạnh KHÁC và tạo chu trình.
+DFS goes 0 -> 1 via ID0.
+At 1:
+  - arc 1 -> 0 with ID0: must skip, it is the tree edge;
+  - arc 1 -> 0 with ID1: is a DIFFERENT edge and forms a cycle.
 ~~~
 
-Nếu bỏ mọi cung đi về **đỉnh cha 0**, thuật toán bỏ cả ID0 và ID1 rồi trả false: sai. Bỏ duy nhất cung có **ID bằng parentEdge[1]** mới đúng.
+Skipping every arc pointing back to **parent vertex 0** skips both ID0 and ID1 and returns `false`: wrong. Skipping only the arc whose **ID equals `parentEdge[1]`** is right.
 
-Tương tự, tự ý dùng Set để loại bỏ những cạnh có cùng đầu mút sẽ xóa mất một chu trình hai cạnh trong một đa đồ thị. Chỉ chuẩn hóa cạnh trùng nếu **đề bài định nghĩa dữ liệu là đồ thị đơn** và quy định rõ cách xử lý input.
+Similarly, arbitrarily using a `Set` to drop edges with identical endpoints erases two-edge cycles in a multigraph. Only deduplicate duplicate edges if the **problem defines the graph as simple** and specifies input sanitization.
 
-## 6. Giả mã DFS phát hiện chu trình
+## 6. Cycle-Detection DFS Pseudocode
 
-Bản đệ quy có thể trình bày ngắn gọn:
+The recursive version can be written concisely:
 
 ~~~text
 dfs(v, incomingEdge):
@@ -122,95 +122,95 @@ hasCycle:
     return false
 ~~~
 
-Gốc dùng incomingEdge=−1, không trùng ID cạnh thật 0..m−1. Vòng ngoài xử lý **mọi thành phần liên thông**, nên chu trình ở một thành phần không bị bỏ sót chỉ vì điểm bắt đầu nằm ở nơi khác.
+Roots use `incomingEdge=−1`, never colliding with real edge IDs `0..m−1`. The outer loop covers **all connected components**, so cycles in other components are never missed just because traversal started elsewhere.
 
-Với DFS đệ quy trên đường rất dài, stack Java có thể sâu O(n) và gây StackOverflowError. Mã đầy đủ dùng **DFS lặp với ArrayDeque**, có cùng tư duy nhưng quản lý stack và vị trí duyệt adjacency tường minh.
+With recursive DFS on a very long path, Java's call stack can reach O(n) depth and throw `StackOverflowError`. The complete code uses **iterative DFS with `ArrayDeque`**, keeping the same logic while explicitly managing the stack and adjacency scan indices.
 
-## 7. DFS lặp và bất biến của ngăn xếp
+## 7. Iterative DFS and Stack Invariants
 
-Một DFS lặp đúng nghĩa cần lưu:
+A proper iterative DFS maintains:
 
 ~~~text
-stack        các đỉnh trên đường DFS đang hoạt động;
-nextArc[v]   index của entry kề tiếp theo chưa xử lý tại v;
-visited[v]   v đã được khám phá hay chưa;
-parent[v]    đỉnh đã khám phá v, hoặc -1 nếu v là gốc;
-parentEdge[v] ID của cạnh đã khám phá v, hoặc -1 nếu gốc.
+stack         vertices on the active DFS path;
+nextArc[v]    index of the next unprocessed adjacency entry at v;
+visited[v]    whether v has been discovered;
+parent[v]     vertex that discovered v, or -1 if root;
+parentEdge[v] ID of the edge that discovered v, or -1 if root.
 ~~~
 
-Tại mỗi bước, nhìn stack.peek():
+At each step, inspect `stack.peek()`:
 
-- Nếu không còn entry kề tại v, pop v ra khỏi đường hoạt động.
-- Nếu còn, đọc entry theo nextArc[v] rồi tăng con trỏ.
-- Bỏ đúng entry có ID là parentEdge[v].
-- Nếu gặp w chưa khám phá, đánh dấu ngay, ghi parent và push w; không pop v lúc ấy.
-- Nếu gặp w đã khám phá qua một cạnh khác, đã có nhân chứng chu trình.
+- If no adjacency entries remain at v, pop v from the active path.
+- Otherwise, read the entry at `nextArc[v]` and increment the pointer.
+- Skip specifically the entry whose ID equals `parentEdge[v]`.
+- If w is undiscovered, mark immediately, record parent metadata, and push w; do not pop v yet.
+- If w is already discovered across another edge, a cycle witness is found.
 
-**Bất biến:** mỗi đỉnh được đánh dấu một lần, được push lên stack một lần và mỗi entry kề được đọc tối đa một lần. Giữ đỉnh cha trên stack tới lúc duyệt xong mọi entry làm các cạnh ngoài cây trong đồ thị vô hướng nối tới tổ tiên đang hoạt động.
+**Invariants:** each vertex is marked once, pushed once, and each adjacency entry is read at most once. Keeping the parent vertex on the stack until all its entries finish ensures non-tree edges in an undirected graph connect to active ancestors.
 
-Nếu chỉ dùng stack để push **tất cả láng giềng** cùng lúc, quan hệ parent có thể không còn giống DFS đệ quy. Một thuật toán chỉ kiểm tra boolean vẫn có thể được thiết kế đúng theo cách khác, nhưng **hàm dựng chu trình theo chuỗi tổ tiên** cần bất biến DFS phù hợp.
+If a stack simply pushes **all neighbors** at once, parent relations may no longer match recursive DFS. A boolean-only algorithm could still be crafted correctly another way, yet **reconstructing a cycle along ancestor chains** relies on the proper DFS invariant.
 
-## 8. Truy vết chu trình: đỉnh và ID cạnh
+## 8. Cycle Reconstruction: Vertices and Edge IDs
 
-Khi phát hiện cạnh ngoài cây nối từ v tới tổ tiên w, giữ lại closingEdge là ID của cạnh đó. Đi ngược qua parent[v], parent[parent[v]] ... cho đến w, thu các ID parentEdge của đường cây; sau đó đảo thứ tự và thêm cạnh closingEdge.
+When a non-tree edge connects v to ancestor w, save `closingEdge` as that edge's ID. Walk backward through `parent[v]`, `parent[parent[v]]`, ... up to w, collecting `parentEdge` IDs along the tree path; then reverse and append `closingEdge`.
 
 ~~~text
-Đường cây: w -> ... -> v
-Cạnh ngoài cây: v -> w
+Tree path: w -> ... -> v
+Non-tree edge: v -> w
 
-Chu trình:
+Cycle:
 vertices = [w, ..., v, w]
-edgeIds  = [ID các cạnh cây, closingEdge]
+edgeIds  = [tree edge IDs, closingEdge]
 ~~~
 
-Ví dụ tam giác với ID0=(0,1), ID1=(1,2), ID2=(2,0):
+Triangle example with `ID0=(0,1), ID1=(1,2), ID2=(2,0)`:
 
 ~~~text
 vertices = [0, 1, 2, 0]
 edgeIds  = [0, 1, 2]
 ~~~
 
-Với self-loop: vertices=[u,u], edgeIds=[idOfLoop].
+For a self-loop: `vertices=[u,u]`, `edgeIds=[idOfLoop]`.
 
-Với hai cạnh song song: vertices=[u,v,u], edgeIds=[id0,id1], hai ID **phân biệt**.
+For two parallel edges: `vertices=[u,v,u]`, `edgeIds=[id0,id1]`, two **distinct** IDs.
 
-Chỉ lưu đỉnh là chưa đủ với đa đồ thị: dãy [u,v,u] có thể là cách đi tới rồi quay lại trên **cùng cạnh duy nhất** nếu không kiểm tra ID; trường hợp đó **không phải chu trình hợp lệ**.
+Recording vertices alone is insufficient for multigraphs: `[u,v,u]` could represent going out and back along **the exact same single edge** unless IDs are checked; that case is **not a valid cycle**.
 
-## 9. Cách xác minh một nhân chứng chu trình
+## 9. How to Verify a Cycle Witness
 
-Nếu thuật toán trả một nhân chứng có L cạnh, cần kiểm tra:
+If an algorithm returns a witness with L edges, check:
 
-1. L≥1; số phần tử vertices bằng L+1 và số edgeIds bằng L.
-2. Đỉnh đầu bằng đỉnh cuối.
-3. Mỗi ID cạnh thuộc [0,m−1] và mỗi đỉnh thuộc [0,n−1].
-4. Cạnh thật tại edgeIds[i] nối đúng vertices[i] và vertices[i+1], không phân biệt chiều.
-5. Không dùng lại cùng ID cạnh trong chu trình.
-6. Không lặp đỉnh nội bộ, ngoại trừ lần xuất hiện bắt buộc của đỉnh đầu tại cuối.
+1. `L≥1`; `vertices` has length `L+1` and `edgeIds` has length `L`.
+2. Start vertex equals end vertex.
+3. Every edge ID is in `[0,m−1]` and every vertex is in `[0,n−1]`.
+4. The actual edge at `edgeIds[i]` connects `vertices[i]` and `vertices[i+1]`, regardless of direction.
+5. No edge ID is reused inside the cycle.
+6. No internal vertex repeats, except for the required repetition of the start vertex at the end.
 
-Những điều kiện trên công nhận vòng một cạnh (khuyên) và vòng hai cạnh song song, nhưng từ chối việc dùng lại **cùng một cạnh** hai lần. Hàm checkWitness trong Java thực hiện các kiểm tra đó cho mọi ca có kết quả DFS là true.
+These rules accept 1-edge loops (self-loops) and 2-edge parallel cycles, while rejecting reusing **the same edge** twice. `checkWitness` in the Java program runs these checks whenever DFS returns `true`.
 
-Nếu DFS trả false, hai mảng nhân chứng phải rỗng. Điều này giúp API nói rõ rằng không có đường đi đóng nào được phát hiện.
+If DFS returns `false`, both witness arrays must be empty. This clarifies via the API that no closed walk was detected.
 
-## 10. Chứng minh DFS phát hiện chu trình đúng
+## 10. Proof That DFS Cycle Detection Is Correct
 
-**Chiều không báo nhầm (soundness):** thuật toán bỏ qua đúng cạnh cây đã dùng để tới v. Khi gặp một cung khác nối v tới w đã visited, tính chất DFS vô hướng bảo đảm w là tổ tiên của v hoặc chính v. Đường cây từ w tới v không lặp đỉnh; cung ngoài cây là một cạnh vật lý khác ID cạnh cây bị bỏ. Ghép lại tạo một chu trình. Với khuyên, đường cây có độ dài 0 và cạnh khuyên tự tạo vòng.
+**Soundness (no false positives):** the algorithm skips the exact tree edge used to enter v. When meeting another arc from v to an already-visited w, undirected DFS properties guarantee w is an ancestor of v or v itself. The tree path from w to v repeats no vertices; the non-tree arc is a physical edge distinct in ID from the skipped tree edge. Together they form a cycle. For a self-loop, the tree path has length 0 and the loop edge itself forms the cycle.
 
-**Chiều không bỏ sót (completeness):** giả sử đồ thị có chu trình nhưng DFS duyệt hết mọi thành phần mà không nhận thấy cạnh ngoài cây. Khi ấy mọi cạnh của đồ thị chỉ là cạnh cây DFS; tập cạnh cây DFS là một **rừng** nên không thể chứa chu trình. Mâu thuẫn. Vì vòng ngoài duyệt mọi gốc chưa visited, chu trình ở thành phần khác cũng được xét.
+**Completeness (no missed cycles):** suppose the graph has a cycle yet DFS traverses all components without seeing a non-tree edge. Then every graph edge is a DFS tree edge; the DFS tree-edge set is a **forest** and thus acyclic. Contradiction. Because the outer loop visits every unvisited root, cycles in other components are also checked.
 
-Bản lặp dùng nextArc mô phỏng đúng thứ tự phụ thuộc của DFS đệ quy, nên bất biến tổ tiên và chứng minh trên tiếp tục đúng.
+The iterative version using `nextArc` replicates the exact dependency order of recursive DFS, so the ancestor invariant and proof carry over unchanged.
 
-## 11. BFS phát hiện chu trình tương tự, nhưng truy vết khác
+## 11. BFS Detects Cycles Similarly, Yet Reconstructs Differently
 
-Duyệt rộng (Breadth-First Search — BFS) dùng queue. Cấu trúc cần thiết là visited[v] và parentEdge[v]:
+Breadth-First Search (BFS) uses a queue. Required arrays are `visited[v]` and `parentEdge[v]`:
 
 ~~~text
-Với mỗi gốc chưa visited:
+For each unvisited root:
     visited[root] = true
     queue.add(root)
 
-    while queue không rỗng:
+    while queue not empty:
         v = queue.remove()
-        for mỗi cung (v,w,e):
+        for each arc (v,w,e):
             if e == parentEdge[v]:
                 continue
             if not visited[w]:
@@ -221,21 +221,21 @@ Với mỗi gốc chưa visited:
                 return true
 ~~~
 
-Tương tự DFS, kiểm tra theo cạnh ID xử lý đúng khuyên và cạnh song song. Trong BFS, một cung ngoài cây nối hai đỉnh trong cùng thành phần cây BFS tạo một vòng; thuật toán không nhầm cung quay lại **chính cạnh cha**.
+Just like DFS, checking by edge ID handles self-loops and parallel edges properly. In BFS, a non-tree arc connecting two vertices in the same BFS tree component forms a loop; the algorithm never mistakes the return arc of the **parent edge itself**.
 
-**Khác DFS:** khi BFS gặp một láng giềng đã visited, láng giềng đó không nhất thiết là tổ tiên trên một đường stack hiện hành. Vì vậy hàm dựng đường đi qua parent của DFS không thể áp dụng nguyên xi cho BFS. Nếu cần in chu trình từ BFS, hãy xây đường từ hai đầu cạnh ngoài cây lên **tổ tiên chung**, rồi ghép hai đường đó với cạnh ngoài cây.
+**Difference from DFS:** when BFS sees an already-visited neighbor, that neighbor is not necessarily an ancestor on a single active stack path. Thus DFS's parent-walk reconstruction cannot be copied verbatim to BFS. To print a cycle from BFS, trace paths from both endpoints of the non-tree edge up to their **lowest common ancestor**, then join those two paths with the non-tree edge.
 
-BFS lặp lại từ mọi gốc để xử lý đồ thị không liên thông; với danh sách kề nó chạy **O(n+m) thời gian** và tổng bộ nhớ O(n+m), gồm cả lưu đồ thị.
+BFS repeats from every unvisited root for disconnected graphs; with adjacency lists it runs in **O(n+m) time** and O(n+m) total space including graph storage.
 
-## 12. DSU/Union-Find: một góc nhìn theo quá trình thêm cạnh
+## 12. DSU/Union-Find: An Edge-Addition Perspective
 
-Với input dạng danh sách cạnh, DSU rất phù hợp. Ban đầu mỗi đỉnh là một tập riêng. Khi đọc cạnh (u,v):
+When input is an edge list, DSU fits very well. Initially every vertex is its own set. When reading edge `(u,v)`:
 
-- Nếu find(u) khác find(v), u và v nằm ở hai thành phần khác nhau. Union hai tập; cạnh này không tạo chu trình.
-- Nếu find(u) bằng find(v), đã có đường đi từ u tới v qua những cạnh được xét trước đó; thêm cạnh mới tạo một chu trình. Trả true.
+- If `find(u)` differs from `find(v)`, u and v lie in different components. Union the two sets; this edge creates no cycle.
+- If `find(u)` equals `find(v)`, a path between u and v already exists through earlier edges; adding this new edge creates a cycle. Return `true`.
 
 ~~~text
-DSU bắt đầu với n tập một đỉnh
+DSU starts with n singleton sets
 
 for each physical edge (u,v):
     if find(u) == find(v):
@@ -245,69 +245,69 @@ for each physical edge (u,v):
 return false
 ~~~
 
-**Khuyên:** u=v, nên find bằng nhau ngay ở cạnh đầu. **Cạnh song song:** cạnh thứ nhất hợp nhất hai đầu; cạnh thứ hai thấy hai đầu đã thuộc cùng thành phần, báo chu trình. **Nhiều thành phần:** DSU xử lý tự nhiên và không cần tìm gốc từng thành phần bằng DFS/BFS.
+**Self-loop:** `u=v`, so `find` matches immediately on that edge. **Parallel edges:** the first edge merges the endpoints; the second edge sees both already in the same set and reports a cycle. **Multiple components:** DSU handles them naturally without needing DFS/BFS root loops.
 
-Mã sử dụng **nén đường đi (path compression)** và **gộp theo kích thước (union by size)**, cho tổng O(n+mα(n)) thời gian và O(n) bộ nhớ phụ, với α là hàm nghịch đảo Ackermann tăng cực chậm. Không cần xây adjacency list nếu danh sách cạnh đã sẵn có.
+The code uses **path compression** and **union by size**, giving O(n+mα(n)) total time and O(n) auxiliary space, where α is the extremely slow-growing inverse Ackermann function. No adjacency list needs to be built if an edge list is already given.
 
-**Giới hạn:** DSU chuẩn giải tốt việc **thêm cạnh**; không hỗ trợ xóa cạnh tùy ý để cập nhật phân hoạch. Nó cũng không trực tiếp giữ đường đi để in chu trình cụ thể.
+**Limitation:** standard DSU excels at **edge insertions**; it does not support arbitrary edge deletions to maintain partitions. Nor does it directly store paths to print a concrete cycle.
 
-## 13. Chứng minh điều kiện DSU báo chu trình
+## 13. Proof of DSU's Cycle Condition
 
-Bất biến trước mỗi cạnh: các tập DSU là đúng **thành phần liên thông của đồ thị gồm các cạnh đã thêm**, và nếu chưa báo chu trình, những cạnh đó tạo thành một rừng.
+Invariant before each edge: DSU sets match the exact **connected components of the graph formed by edges added so far**, and if no cycle has been reported yet, those edges form a forest.
 
-Nếu hai đầu u,v ở hai thành phần khác nhau, trước đó không có đường đi giữa chúng; ghép bằng một cạnh tạo cây lớn hơn, không thể tạo vòng.
+If endpoints u,v lie in different components, no path existed between them previously; joining them with one edge creates a larger tree without cycles.
 
-Nếu chúng đã cùng một thành phần, trong rừng đã có một đường đi đơn từ u tới v; thêm cạnh vật lý mới sẽ đóng một chu trình. Khi u=v, chính cạnh khuyên là chu trình.
+If they already share a component, a simple path from u to v already exists in the forest; adding the new physical edge closes a cycle. When `u=v`, the loop edge itself is the cycle.
 
-Vì thế, DSU trả true **đúng khi** một cạnh được thêm nối hai đỉnh đã liên thông; nếu duyệt hết mà không gặp trường hợp này, mọi cạnh đều chỉ nối các thành phần khác nhau, tạo rừng và không có chu trình.
+Therefore, DSU returns `true` **exactly when** an added edge connects two already-connected vertices; if all edges are processed without triggering this, every edge connected distinct components, forming a forest with no cycles.
 
-Chứng minh này đồng thời làm rõ lý do **ID vật lý của cạnh** quan trọng. Hai cung của cùng một cạnh vô hướng không được đem union hai lần như thể có hai cạnh: input của DSU phải là **mỗi cạnh vật lý đúng một lần**.
+This proof also highlights why **physical edge IDs** matter. Both arcs of one undirected edge must never be unioned twice as if they were two edges: DSU's input must process **each physical edge exactly once**.
 
-## 14. So sánh ba thuật toán
+## 14. Comparing the Three Algorithms
 
-| Tiêu chí | DFS cạnh cha | BFS cạnh cha | DSU |
+| Criterion | Parent-Edge DFS | Parent-Edge BFS | DSU |
 | --- | --- | --- | --- |
-| Input thuận tiện | Danh sách kề | Danh sách kề | Danh sách cạnh |
-| Có chu trình? | Có | Có | Có |
-| Tạo nhân chứng chu trình | Thuận tiện với parent/stack | Cần ghép các đường cha | Cần cấu trúc bổ sung |
-| Đồ thị không liên thông | Duyệt mọi gốc | Duyệt mọi gốc | Tự nhiên |
-| Khuyên / cạnh song song | Xử lý bằng ID cạnh | Xử lý bằng ID cạnh | Xử lý theo từng cạnh vật lý |
-| Thêm cạnh tuần tự | Thường cần duyệt lại | Tương tự | Rất phù hợp |
-| Xóa cạnh trực tuyến | Không có hỗ trợ trực tiếp | Không có hỗ trợ trực tiếp | Không có hỗ trợ trong DSU chuẩn |
-| Thời gian | O(n+m) | O(n+m) | O(n+mα(n)) |
-| Bộ nhớ ngoài danh sách input | O(n+m) nếu xây adjacency | O(n+m) nếu xây adjacency | O(n) |
+| Convenient input | Adjacency list | Adjacency list | Edge list |
+| Detects cycles? | Yes | Yes | Yes |
+| Produces cycle witness | Easy via `parent`/stack | Must join two parent paths | Needs extra structure |
+| Disconnected graphs | Loop all roots | Loop all roots | Natural |
+| Self-loops / parallel edges | Handled via edge ID | Handled via edge ID | Handled per physical edge |
+| Incremental edge additions | Usually needs re-traversal | Similar | Very well suited |
+| Online edge deletions | No direct support | No direct support | Not supported in standard DSU |
+| Time | O(n+m) | O(n+m) | O(n+mα(n)) |
+| Space beyond input list | O(n+m) if building adjacency | O(n+m) if building adjacency | O(n) |
 
-Trong bài chỉ cần **boolean** và nhận danh sách cạnh, DSU có thể gọn nhất. Nếu đề cần trả **một chu trình thực sự**, DFS với parentEdge dễ khôi phục. BFS hữu ích khi bài còn yêu cầu khoảng cách từ nguồn trong đồ thị không trọng số, nhưng mã ví dụ dùng BFS chỉ để trả boolean.
+When only a **boolean** is needed from an edge list, DSU can be the cleanest. If asked to return **an actual cycle**, DFS with `parentEdge` reconstructs it easily. BFS is helpful if shortest edge distances from a source are also needed, though the demo uses BFS solely for boolean cycle detection.
 
-**Không áp dụng trực tiếp cho đồ thị có hướng:** gặp visited không phải cha và điều kiện DSU nối hai đỉnh đã liên thông vô hướng không phải tiêu chuẩn phát hiện vòng có hướng. Đồ thị có hướng cần xét cạnh quay về trạng thái đang trên stack DFS (gray), hoặc dùng sắp xếp topo.
+**Do not apply directly to directed graphs:** seeing a visited non-parent or DSU connecting two undirectedly-connected vertices is not the criterion for directed cycles. Directed graphs require checking edges back to an active DFS stack state (gray), or topological sorting.
 
-## 15. Định lý rừng và số cạnh
+## 15. Forest Theorem and Edge Count
 
-Với một đồ thị vô hướng có n đỉnh, m cạnh vật lý, c thành phần liên thông, điều kiện không chu trình tương đương:
+For an undirected graph with n vertices, m physical edges, and c connected components, acyclicity is equivalent to:
 
 ~~~text
-G không có chu trình  <=>  m = n - c.
+G has no cycles  <=>  m = n - c.
 ~~~
 
-Trong rừng, mỗi thành phần có k đỉnh là một cây gồm k−1 cạnh; cộng cho mọi thành phần cho m=Σ(k−1)=n−c. Ngược lại, để nối k đỉnh trong một thành phần phải có ít nhất k−1 cạnh. Nếu cả đồ thị đạt đúng tổng n−c, không thành phần nào có cạnh dư, nên mỗi thành phần là cây.
+In a forest, each component with k vertices is a tree with `k−1` edges; summing across all components gives `m=Σ(k−1)=n−c`. Conversely, connecting k vertices in a component requires at least `k−1` edges. If the whole graph has total `n−c`, no component can have extra edges, so every component is a tree.
 
-**Cẩn thận:** biết m=n−1 **chưa đủ** để kết luận đồ thị là cây nếu chưa biết nó liên thông. Một tam giác trên {0,1,2} cộng một đỉnh cô lập 3 có n=4, m=3=n−1 nhưng có chu trình.
+**Careful:** knowing `m=n−1` is **not sufficient** to conclude a graph is a tree unless connectivity is also known. A triangle on `{0,1,2}` plus an isolated vertex 3 has `n=4, m=3=n−1`, yet contains a cycle.
 
-Định lý trên vẫn đúng cho đa đồ thị nếu m tính **các cạnh vật lý**: khuyên làm tăng m mà không tăng liên thông, hai cạnh song song cũng có thể tạo cạnh dư, nên báo có chu trình.
+The theorem still holds for multigraphs if m counts **physical edges**: self-loops raise m without increasing connectivity, and parallel edges also add surplus edges, indicating a cycle.
 
-Nếu n≥1, một đồ thị **liên thông** và m=n−1 là cây. Còn nếu n=0, nên giữ quy ước đồ thị rỗng và c=0 để hệ thức m=n−c không gây bất ngờ.
+For `n≥1`, a **connected** graph with `m=n−1` is a tree. For `n=0`, keep the empty-graph convention `c=0` so `m=n−c` remains consistent.
 
-## 16. Chương trình Java 17+ hoàn chỉnh
+## 16. Complete Java 17+ Program
 
-Lưu tệp **UndirectedCycleDetection.java**. Chương trình chứa ba phương pháp công khai:
+Save as **UndirectedCycleDetection.java**. The program provides three public methods:
 
-- dfsCycle(n,edges): DFS lặp dùng nextArc và parentEdge, trả CycleResult với trạng thái có chu trình và hai mảng **đỉnh/ID cạnh** của một chu trình nếu có.
-- bfsHasCycle(n,edges): BFS dùng parentEdge, trả boolean.
-- dsuHasCycle(n,edges): DSU có nén đường và union by size, trả boolean.
+- `dfsCycle(n,edges)`: iterative DFS using `nextArc` and `parentEdge`, returning `CycleResult` with cycle boolean and **vertex/edge-ID** arrays for a cycle if one exists.
+- `bfsHasCycle(n,edges)`: BFS using `parentEdge`, returning a boolean.
+- `dsuHasCycle(n,edges)`: DSU with path compression and union by size, returning a boolean.
 
-Ngoài ra có hàm **oracleByRemovingEdge** dành riêng cho kiểm thử, và hàm **checkWitness** xác nhận một chu trình trả về thực sự đi qua những ID cạnh khác nhau, khép kín và không lặp đỉnh nội bộ.
+It also includes **`oracleByRemovingEdge`** dedicated to verification, and **`checkWitness`** verifying that any returned cycle uses distinct edge IDs, is closed, and repeats no internal vertices.
 
-Hợp đồng đầu vào: n≥0, danh sách cạnh khác null, cạnh không null, hai đầu thuộc 0..n−1; **cho phép self-loop và cạnh song song**. Không thay đổi danh sách input. Khi n=0 với danh sách rỗng, trả false. Record chứa mảng sao chép phòng vệ ở cả constructor và accessor, tránh trả tham chiếu nội bộ có thể bị sửa từ bên ngoài.
+Input contract: `n≥0`, non-null edge list, non-null edges, endpoints in `0..n−1`; **self-loops and parallel edges allowed**. Does not mutate input lists. When `n=0` with an empty list, returns `false`. The record defensively clones arrays in both constructor and accessors so external callers cannot mutate internal state.
 
 ~~~java
 import java.util.ArrayDeque;
@@ -726,14 +726,14 @@ public final class UndirectedCycleDetection {
 }
 ~~~
 
-Biên dịch và chạy với JDK 17 hoặc mới hơn:
+Compile and run with JDK 17 or newer:
 
 ~~~bash
 javac UndirectedCycleDetection.java
 java UndirectedCycleDetection
 ~~~
 
-Stdout chính xác từ phương thức main đã được chạy và đối chiếu:
+Exact stdout from running `main`, verified:
 
 ~~~text
 Triangle DFS cycle: true
@@ -751,21 +751,21 @@ Verified 1200 seeded multigraphs: PASS
 Boundary and cycle-witness checks: PASS
 ~~~
 
-Trong ví dụ, tam giác được đánh ID0=(0,1), ID1=(1,2), ID2=(2,0), nên DFS báo đường [0,1,2,0] và ID [0,1,2]. Nếu thay thứ tự cạnh trong danh sách, thuật toán vẫn đúng nhưng **nhân chứng đầu tiên** có thể khác. DSU và BFS chỉ báo true/false, không tự in một chu trình.
+In the example, the triangle edges are ID0=(0,1), ID1=(1,2), ID2=(2,0), so DFS reports `[0,1,2,0]` and IDs `[0,1,2]`. Changing edge order in the list still gives a correct answer, though the **first witness** may differ. DSU and BFS only report `true/false`, not printing a cycle directly.
 
-## 17. Oracle độc lập: bỏ một cạnh rồi kiểm tra kết nối
+## 17. Independent Oracle: Removing One Edge and Checking Connectivity
 
-Một cạnh vật lý e=(u,v) thuộc chu trình **khi và chỉ khi** xóa đúng cạnh e mà hai đầu u,v **vẫn liên thông** qua các cạnh còn lại.
+A physical edge `e=(u,v)` belongs to a cycle **if and only if** deleting edge e leaves endpoints u,v **still connected** via the remaining edges.
 
-**Chứng minh:** nếu e nằm trên chu trình, phần còn lại của chu trình là một đường nối u-v không dùng e. Ngược lại, có một đường nối u-v không dùng e thì thêm e sẽ tạo đường đi đóng không lặp cạnh; lấy một đường đi đơn nếu cần. Với khuyên u=v, cạnh đó tự là chu trình; với hai cạnh song song, xóa một cạnh vẫn còn cạnh khác trực tiếp nối u-v.
+**Proof:** if e lies on a cycle, the rest of the cycle is a path connecting u-v without e. Conversely, if a path connects u-v without e, adding e creates a closed walk without repeating edges; take a simple path if needed. For a self-loop `u=v`, that edge itself is a cycle; for two parallel edges, removing one still leaves the other directly connecting u-v.
 
-Mã oracle thử từng cạnh trong danh sách, bỏ **chính ID của cạnh ấy**, rồi dùng queue kiểm tra còn đường từ đầu thứ nhất tới đầu thứ hai hay không. Đây là một cách kiểm thử **không dựa vào quy tắc cạnh cha của DFS/BFS cũng không dựa vào DSU**.
+The oracle tries each edge in the list, skips **that exact edge ID**, and uses a queue to check whether a path remains from the first endpoint to the second. This test **does not depend on DFS/BFS parent-edge rules or on DSU**.
 
-Oracle cố ý chậm: mỗi lần BFS lấy một đỉnh lại quét toàn bộ danh sách m cạnh, lặp cho tới m cạnh bị thử xóa. Cận thô **O(nm²)** cho việc tìm trong ví dụ là đủ để thấy không thích hợp trên đồ thị lớn. Nó chỉ phục vụ kiểm chứng trên n,m nhỏ; thuật toán thực tế nên dùng DFS/BFS O(n+m) hoặc DSU gần tuyến tính.
+The oracle is intentionally slow: each queue pop scans the entire list of m edges, repeated across m candidate deletions. Its coarse **O(nm²)** bound in the demo suffices to show why it is unsuitable for large graphs. It serves strictly to verify small n,m; real algorithms should use O(n+m) DFS/BFS or near-linear DSU.
 
-## 18. Kiểm thử vét cạn 1.100 đồ thị đơn
+## 18. Exhaustive Testing on 1,100 Simple Graphs
 
-Với đồ thị đơn vô hướng n đỉnh, có n(n−1)/2 cặp cạnh khả dĩ, mỗi cạnh có hai lựa chọn: có hoặc không. Vì thế tổng số đồ thị gắn nhãn với n từ 0 tới 5:
+For an n-vertex simple undirected graph, there are `n(n−1)/2` possible edges, each either present or absent. Thus total labeled graphs for n from 0 to 5:
 
 ~~~text
 n = 0: 2^0  =    1
@@ -775,16 +775,16 @@ n = 3: 2^3  =    8
 n = 4: 2^6  =   64
 n = 5: 2^10 = 1024
 
-Tổng: 1+1+2+8+64+1024 = 1100 đồ thị.
+Total: 1+1+2+8+64+1024 = 1100 graphs.
 ~~~
 
-Với từng đồ thị, verify so kết quả của DFS, BFS, DSU với oracle xóa cạnh. Nếu DFS báo true, checkWitness còn kiểm tra các cạnh của chu trình cụ thể. Nếu DFS báo false, kiểm tra hai mảng kết quả rỗng.
+For each graph, `verify` compares DFS, BFS, and DSU against the edge-removal oracle. When DFS reports `true`, `checkWitness` validates the cycle's edges and vertices. When DFS reports `false`, both witness arrays are verified empty.
 
-Tập này bao gồm đồ thị rỗng, đỉnh cô lập, rừng, cây, tam giác, nhiều vòng và thành phần không liên thông. **Nhưng chưa bao gồm** khuyên hoặc cạnh song song, vì đó là đồ thị đơn; vì thế bài còn có một bộ kiểm thử đa đồ thị.
+This suite includes the empty graph, isolated vertices, forests, trees, triangles, multiple cycles, and disconnected components. **It does not yet cover** self-loops or parallel edges, because those are simple graphs; hence the lesson also includes a multigraph test suite.
 
-## 19. Kiểm thử vét cạn 760 đa đồ thị nhỏ
+## 19. Exhaustive Testing on 760 Small Multigraphs
 
-Với n=0..3, xét mọi cặp đầu mút không thứ tự a≤b, bao gồm a=b là khuyên. Mỗi loại cạnh có **0, 1 hoặc 2 bản sao vật lý**. Số loại cạnh là n(n+1)/2, nên số đa đồ thị:
+For `n=0..3`, consider all unordered endpoint pairs `a≤b`, including `a=b` for self-loops. Each edge type has **0, 1, or 2 physical copies**. There are `n(n+1)/2` edge types, yielding:
 
 ~~~text
 n = 0: 3^0 =   1
@@ -792,80 +792,80 @@ n = 1: 3^1 =   3
 n = 2: 3^3 =  27
 n = 3: 3^6 = 729
 
-Tổng: 1+3+27+729 = 760 đa đồ thị.
+Total: 1+3+27+729 = 760 multigraphs.
 ~~~
 
-Bộ thử này trực tiếp bắt lỗi khi so **parentVertex thay vì parentEdge**, hoặc khi nhập hai cạnh song song mà không giữ ID riêng. Nó còn kiểm tra khuyên ở đỉnh đơn, hai khuyên cùng đỉnh, cạnh song song kèm nhiều thành phần và các cấu hình hỗn hợp.
+This suite directly catches bugs from comparing **`parentVertex` instead of `parentEdge`**, or dropping IDs when reading two parallel edges. It also tests single-vertex self-loops, double self-loops on one vertex, parallel edges across multiple components, and mixed configurations.
 
-Đối với mọi ca, chương trình so ba thuật toán với oracle xóa một cạnh và kiểm tra nhân chứng DFS. Số lần so là **760 cấu hình**, không phải 760 lần gọi hàm đơn lẻ.
+In every case, the program compares all three algorithms with the edge-removal oracle and validates DFS witnesses. The comparison covers **760 configurations**, not 760 isolated function calls.
 
-## 20. Kiểm thử seeded thêm 1.200 đa đồ thị
+## 20. Seeded Testing on 1,200 Additional Multigraphs
 
-Bộ kiểm thử tiếp tục tạo **200 đồ thị cho mỗi n=4..9**, tổng 6×200=1.200 cấu hình, bằng Random với seed cố định 2682026.
+The test suite further generates **200 graphs for each `n=4..9`**, totaling `6×200=1,200` configurations, using `Random` with fixed seed `2682026`.
 
-Mỗi đồ thị có số cạnh được chọn trong khoảng [0,2n+3]; hai đầu mỗi cạnh được lấy độc lập trong [0,n−1]. Điều này cho phép sinh cả cạnh lặp, khuyên, đỉnh cô lập và cấu trúc liên thông ngẫu nhiên.
+Each graph picks edge count in `[0,2n+3]` with endpoints sampled independently from `[0,n−1]`. This naturally generates duplicate edges, self-loops, isolated vertices, and random connected structures.
 
-Tổng cộng có:
+In total:
 
 ~~~text
-1.100 đồ thị đơn
-  760 đa đồ thị nhỏ vét cạn
-1.200 đa đồ thị seeded
-----------------------------
-3.060 đồ thị được đối chiếu.
+1,100 simple graphs
+  760 exhaustive small multigraphs
+1,200 seeded multigraphs
+----------------------------------
+3,060 graphs cross-checked.
 ~~~
 
-Chương trình còn kiểm tra đầu vào n âm, đầu cạnh ra ngoài phạm vi, danh sách null, cây, khuyên và cạnh song song. Các dòng PASS xác nhận đúng các ca đã thực thi, **không thay thế chứng minh tổng quát** của DFS/BFS/DSU.
+The program also tests negative n, out-of-range edge endpoints, null lists, trees, self-loops, and parallel edges. PASS lines confirm the executed test cases and **do not replace a general proof** of DFS/BFS/DSU.
 
-## 21. Phân tích thời gian và bộ nhớ
+## 21. Time and Space Analysis
 
-| Phương án | Dữ liệu cần dùng | Thời gian | Bộ nhớ phụ |
+| Approach | Data Required | Time | Auxiliary Space |
 | --- | --- | --- | --- |
-| DFS lặp với danh sách kề | n đỉnh, m cạnh vật lý | O(n+m) | O(n+m) nếu tính cả adjacency |
-| BFS với danh sách kề | n đỉnh, m cạnh vật lý | O(n+m) | O(n+m) nếu tính cả adjacency |
-| DSU trên danh sách cạnh | n đỉnh, m cạnh vật lý | O(n+mα(n)) | O(n) |
-| Oracle xóa mỗi cạnh, quét danh sách mỗi bước | n,m nhỏ | Cận thô O(nm²) | O(n) mỗi lượt reachability |
+| Iterative DFS with adjacency list | n vertices, m physical edges | O(n+m) | O(n+m) including adjacency list |
+| BFS with adjacency list | n vertices, m physical edges | O(n+m) | O(n+m) including adjacency list |
+| DSU on edge list | n vertices, m physical edges | O(n+mα(n)) | O(n) |
+| Edge-removal oracle scanning list per step | small n,m | Coarse O(nm²) | O(n) per reachability run |
 
-DFS/BFS đi qua mỗi đỉnh tối đa một lần và quét mỗi cung kề một lần; với m cạnh có 2m cung, nên O(n+m). DFS lặp giữ stack, parent và nextArc O(n), còn adjacency O(n+m).
+DFS/BFS visits each vertex at most once and scans each adjacent arc once; m physical edges give 2m arcs, hence O(n+m). Iterative DFS keeps stack, `parent`, and `nextArc` in O(n), plus O(n+m) for adjacency lists.
 
-DSU dùng các mảng parent,size O(n). Với path compression và union by size, chi phí amortized của find/union là O(α(n)) trong dãy thao tác, α cực chậm tăng. DFS/BFS thường là lựa chọn tự nhiên nếu đồ thị đã có adjacency và cần dựng chu trình; DSU phù hợp nhất khi chỉ cần phát hiện vòng trong quá trình **thêm cạnh**.
+DSU uses `parent` and `size` arrays in O(n). With path compression and union by size, amortized cost per `find/union` is O(α(n)) over a sequence of operations, where α grows extraordinarily slowly. DFS/BFS is natural when an adjacency list already exists and a cycle witness is needed; DSU fits best when only cycle detection is needed while **adding edges**.
 
-Nếu cần **trả mọi chu trình** hoặc **chu trình ngắn nhất**, độ phức tạp khác; đừng suy rộng O(n+m) của bài toán chỉ phát hiện một chu trình sang các yêu cầu đầu ra khó hơn.
+If asked to **return all cycles** or the **shortest cycle**, complexity differs; never generalize the O(n+m) bound of detecting one cycle to harder output requirements.
 
-## 22. Lỗi phổ biến và bài tập tự luyện
+## 22. Common Mistakes and Practice Exercises
 
-**Những lỗi thường gặp:**
+**Common mistakes:**
 
-1. Gặp visited neighbor rồi báo chu trình ngay, quên bỏ cung đi ngược trên đúng cạnh cây.
-2. Bỏ qua mọi cung tới **đỉnh cha**, khiến cạnh song song bị bỏ sót.
-3. Nhầm hai cung vô hướng của cùng một cạnh thành hai cạnh vật lý độc lập.
-4. Xóa cạnh trùng mà đề cho phép đa đồ thị.
-5. Quên xét khuyên hoặc đọc đầu mút không hợp lệ.
-6. Chỉ duyệt thành phần chứa đỉnh 0, bỏ sót chu trình ở thành phần khác.
-7. Dùng BFS parent như DFS ancestor khi dựng witness mà không xử lý tổ tiên chung.
-8. In một dãy đỉnh đóng nhưng không xác minh ID cạnh thực tế.
-9. Quên ngăn xếp DFS khi mô phỏng bản đệ quy, làm sai bất biến tổ tiên.
-10. Coi m=n−1 là đủ kết luận cây dù đồ thị không liên thông.
-11. Dùng DSU cho việc **xóa cạnh** như thể union có thao tác đảo ngược trực tiếp.
-12. Áp dụng logic vô hướng cho đồ thị có hướng.
-13. Giả định DFS tìm vòng ngắn nhất thay vì một vòng bất kỳ.
-14. Bỏ qua độ sâu call stack nếu dùng DFS đệ quy cho n lớn.
-15. Chỉ thử đồ thị có vòng, không thử cây/rừng hoặc các trường hợp biên.
+1. Reporting a cycle immediately upon seeing a visited neighbor without skipping the return arc along the tree edge.
+2. Skipping all arcs pointing to the **parent vertex**, missing parallel-edge cycles.
+3. Treating both undirected arcs of one edge as two independent physical edges.
+4. Deduplicating edges when the problem permits multigraphs.
+5. Forgetting self-loops or failing to reject out-of-range endpoints.
+6. Traversing only the component of vertex 0, missing cycles in other components.
+7. Using BFS `parent` like a DFS ancestor when building a witness without computing LCA.
+8. Printing a closed vertex sequence without checking distinct physical edge IDs.
+9. Dropping the DFS stack when mimicking recursion, breaking the ancestor invariant.
+10. Treating `m=n−1` as enough to conclude a graph is a tree even when disconnected.
+11. Using DSU for **edge deletions** as if `union` had a direct inverse.
+12. Applying undirected cycle logic to directed graphs.
+13. Assuming DFS finds the shortest cycle instead of an arbitrary cycle.
+14. Ignoring call stack depth if using recursive DFS for large n.
+15. Testing only cyclic graphs, neglecting trees/forests and boundary cases.
 
-**Bài 1 — Cạnh cha:** dựng danh sách kề của cây 0–1–2. Chạy DFS từ 0, ghi visited và parentEdge tại mỗi đỉnh; chỉ ra tại sao cung quay về cha không tạo chu trình.
+**Exercise 1 — Parent Edge:** build the adjacency list for tree `0–1–2`. Trace DFS from 0, recording `visited` and `parentEdge` at each vertex; explain why the arc returning to the parent does not create a cycle.
 
-**Bài 2 — Cạnh song song:** cho n=2 và hai cạnh ID0=(0,1), ID1=(0,1). Chạy DFS theo ID, chứng minh nhận vòng [0,1,0]; rồi thử thay parentEdge bằng parentVertex và chỉ ra chỗ trả sai.
+**Exercise 2 — Parallel Edges:** given `n=2` and edges `ID0=(0,1), ID1=(0,1)`. Trace ID-based DFS and verify it finds cycle `[0,1,0]`; then try replacing `parentEdge` with `parentVertex` and pinpoint where it fails.
 
-**Bài 3 — Nhiều thành phần:** một thành phần 0–1–2 là cây, thành phần còn lại là 3–4–5–3. Chạy BFS/DFS theo từng root, xác nhận chu trình ở thành phần thứ hai.
+**Exercise 3 — Multiple Components:** one component `0–1–2` is a tree, the other `3–4–5–3`. Trace BFS/DFS over roots and confirm the cycle in the second component.
 
-**Bài 4 — Union-Find:** với các cạnh (0,1),(1,2),(3,4),(2,0), viết thành phần DSU sau mỗi cạnh và xác định đúng cạnh nào gây vòng.
+**Exercise 4 — Union-Find:** with edges `(0,1),(1,2),(3,4),(2,0)`, trace DSU components after each edge and identify the exact edge that causes a cycle.
 
-**Bài 5 — Tự khôi phục:** bổ sung khả năng trả cycle witness bằng BFS, tìm tổ tiên chung của hai đầu một cạnh ngoài cây, kiểm tra danh sách ID không trùng.
+**Exercise 5 — Self-Reconstruction:** extend BFS to return a cycle witness by finding the LCA of the two endpoints of a non-tree edge and verifying edge IDs are distinct.
 
-**Bài 6 — Định lý rừng:** dựng một đồ thị n=4,m=3 có chu trình nhưng không liên thông. Tính c và giải thích vì sao điều kiện m=n−c phân biệt rừng với đồ thị đó.
+**Exercise 6 — Forest Theorem:** construct a disconnected graph with `n=4, m=3` containing a cycle. Compute c and explain how `m=n−c` distinguishes forests from that graph.
 
-**Bài 7 — Oracle:** với đồ thị n≤4, duyệt mọi tổ hợp cạnh, kiểm tra ba thuật toán với tiêu chuẩn xóa một cạnh rồi xem hai đầu có còn đường đi hay không.
+**Exercise 7 — Oracle:** for `n≤4`, iterate over all edge combinations and compare the three algorithms against removing one edge and checking whether its endpoints remain connected.
 
-**Bài 8 — Giới hạn đề:** với n rất lớn và m≈n, so DFS lặp với DFS đệ quy về nguy cơ StackOverflowError. Với dữ liệu chỉ có danh sách cạnh và kết quả boolean, đánh giá DSU.
+**Exercise 8 — Constraints:** for very large n and `m≈n`, compare iterative vs. recursive DFS for `StackOverflowError` risk. When input is only an edge list and a boolean is needed, evaluate DSU.
 
-**Tổng kết:** để phát hiện chu trình trong **đồ thị vô hướng**, phải phân biệt cung quay lại trên **chính cạnh cây** với một cạnh vật lý khác nối tới đỉnh đã khám phá. **DFS và BFS** xử lý điều này bằng parentEdge; **DSU** phát hiện khi thêm cạnh nối hai đỉnh đã liên thông. Giữ ID cạnh riêng giúp thuật toán đúng cho cả khuyên và cạnh song song. Phân tích cây duyệt, bất biến thành phần, kiểm tra nhân chứng và oracle xóa cạnh tạo một giải pháp vững chắc, không chỉ là vài dòng kiểm tra visited.
+**Summary:** to detect cycles in **undirected graphs**, you must distinguish returning along the **tree edge itself** from another physical edge connecting to an already-discovered vertex. **DFS and BFS** solve this using `parentEdge`; **DSU** detects when an added edge joins two already-connected vertices. Tracking distinct edge IDs makes the algorithms accurate for both self-loops and parallel edges. Analyzing traversal trees, component invariants, witness validation, and an edge-removal oracle yields a rock-solid solution—far beyond a few lines checking `visited`.

@@ -1,105 +1,105 @@
-# Chính sách nguyên tử cho thao tác hàng loạt (Batch atomicity policy)
+# Batch atomicity policy
 
-Một API nhận nhiều phần tử cần nói rõ điều gì xảy ra khi một phần tử thất bại. Tất cả bị hủy, chỉ phần tử đó bị chặn, hay những nhóm trước đã được commit? Nếu hợp đồng không rõ, client có thể hiểu sai kết quả, retry các phần đã thành công hoặc chọn một chế độ yếu hơn để vượt quy tắc nghiệp vụ.
+An API accepting multiple elements needs to state clearly what happens when one element fails. Are all of them canceled, is only that element blocked, or have earlier groups already committed? If the contract is unclear, clients can misinterpret results, retry already-succeeded parts, or pick a weaker mode to bypass business rules.
 
-Trong bảo mật logic nghiệp vụ, batch còn có thể được dùng để trộn đối tượng ngoài quyền, chia nhỏ hạn mức, gửi trùng ID hoặc tận dụng lỗi giữa các lần ghi. Một vòng lặp gọi hàm đơn lẻ không tự tạo ra chính sách nguyên tử đúng.
+In business logic security, batches can also be used to mix in unauthorized objects, split quotas, submit duplicate IDs, or exploit failures between writes. A loop calling a single-item function does not automatically produce a correct atomicity policy.
 
-Bài học thuộc chương **Batch Operations**. Trọng tâm là xác định đơn vị commit, xử lý lỗi và retry theo chính sách có thẩm quyền, đồng thời giữ tenant, quyền đối tượng, state machine, phê duyệt và các bất biến tổng hợp.
+This lesson belongs to the **Batch Operations** chapter. The focus is defining the commit unit, handling errors and retries under an authoritative policy, while upholding tenant isolation, object permissions, state machines, approvals, and aggregate invariants.
 
-Ví dụ chính là duyệt hàng loạt đề nghị mua hàng cùng tenant. Mô hình minh họa dùng một cấp phê duyệt; mỗi đề nghị hợp lệ chuyển từ SUBMITTED sang APPROVED.
+The primary example is batch-approving purchase requests within the same tenant. The illustrative model uses single-level approval; each valid request transitions from `SUBMITTED` to `APPROVED`.
 
-## 1. Nguyên tử cần được định nghĩa theo phạm vi
+## 1. Atomicity must be defined by scope
 
-Một đơn vị nguyên tử tại nguồn transaction có nghĩa các thay đổi thuộc đơn vị đó được commit cùng nhau hoặc rollback cùng nhau theo hợp đồng của nguồn.
+An atomic unit at a transactional source means the changes belonging to that unit commit together or roll back together according to the source's contract.
 
-Cần chỉ rõ những thay đổi nào nằm trong đơn vị:
+Specify exactly which changes belong to the unit:
 
 ```text
-các đề nghị được duyệt
-quyết định của người duyệt
-mức sử dụng hạn mức
-lịch sử thay đổi
+approved requests
+approver decisions
+quota consumption
+change history
 outbox
-kết quả idempotency
+idempotency outcome
 ```
 
-Nếu chỉ trạng thái đơn được rollback nhưng hạn mức hoặc quyết định vẫn được lưu, hợp đồng nguyên tử của nghiệp vụ chưa được giữ.
+If only the request state rolls back while quota usage or the decision remains stored, the business atomicity contract has not been upheld.
 
-### 1.1. Phân biệt với các thuộc tính khác
+### 1.1. Distinguish from other properties
 
-| Thuộc tính | Câu hỏi |
+| Property | Question |
 |---|---|
-| Atomicity | Những thay đổi nào cùng commit hoặc cùng rollback? |
-| Isolation và kiểm soát cạnh tranh | Điều gì xảy ra khi các transaction cùng đọc, ghi dữ kiện liên quan? |
-| Authorization | Ai được tác động tới từng đối tượng và loại hành động? |
-| Idempotency | Retry có tạo thêm kết quả nghiệp vụ không? |
-| Durability và khả năng đối soát | Sau lỗi hoặc restart, kết quả đã commit được xác định thế nào? |
+| Atomicity | Which changes commit together or roll back together? |
+| Isolation and concurrency control | What happens when transactions concurrently read and write related facts? |
+| Authorization | Who may act on each object and action type? |
+| Idempotency | Do retries create additional business outcomes? |
+| Durability and reconcilability | After a failure or restart, how are committed outcomes determined? |
 
-Một transaction nguyên tử vẫn có thể lưu một lệnh trái quyền hoặc vi phạm hạn mức nếu kiểm tra sai. Một batch có idempotency vẫn có thể để lại nửa kết quả nếu các phần được commit riêng.
+An atomic transaction can still persist an unauthorized command or violate a quota if checks are wrong. An idempotent batch can still leave half a result if parts commit separately.
 
-Một người đọc nhiều bản ghi qua các thời điểm khác nhau cũng có thể thấy dữ liệu trước và sau một commit. Nếu cần một ảnh đọc nhất quán, phải có cơ chế đọc phù hợp; không suy mọi bảo đảm quan sát từ tên “atomic”.
+Someone reading multiple records across different points in time can also observe data before and after a commit. If a consistent read snapshot is needed, an appropriate read mechanism is required; do not infer all visibility guarantees from the word "atomic."
 
-### 1.2. Ví dụ ba đề nghị
+### 1.2. Three-request example
 
 ```text
 Batch:
-    PR-A: người gọi được duyệt, dữ liệu hợp lệ
-    PR-B: người gọi được duyệt, dữ liệu hợp lệ
-    PR-C: không đủ quyền hoặc state không cho phép
+    PR-A: caller permitted to approve, data valid
+    PR-B: caller permitted to approve, data valid
+    PR-C: insufficient permission or state not allowed
 ```
 
-Với chính sách cả batch nguyên tử, A và B không được giữ trạng thái APPROVED do lệnh này.
+Under an all-batch-atomic policy, A and B must not retain the `APPROVED` state from this command.
 
-Với chính sách từng phần tử, A và B có thể commit nếu hợp đồng cho phép; C thất bại riêng. Response phải phản ánh đúng điều đó.
+Under a per-element policy, A and B may commit if the contract permits; C fails individually. The response must reflect this accurately.
 
-Không thể dùng cùng một chữ “thất bại” rồi để client tự đoán A và B đã đổi hay chưa.
+You cannot return the same word "failed" and leave the client guessing whether A and B changed.
 
-## 2. Các chính sách phổ biến và giới hạn
+## 2. Common policies and their limits
 
-| Chính sách | Đơn vị commit | Khi một phần lỗi |
+| Policy | Commit unit | When one part fails |
 |---|---|---|
-| ALL_OR_NOTHING | Toàn bộ batch trong phạm vi transaction đã công bố | Rollback mọi thay đổi nghiệp vụ của batch |
-| PER_ITEM | Mỗi phần tử | Các phần khác có thể commit theo hợp đồng |
-| PER_CHUNK | Mỗi nhóm đã xác định | Chunk lỗi rollback, chunk trước có thể đã commit |
-| SAGA hoặc luồng có bù trừ | Nhiều bước hoặc hệ thống commit riêng | Điều phối tiếp, bù trừ hoặc đối soát; có thể có trạng thái một phần |
+| ALL_OR_NOTHING | Entire batch within the published transaction scope | Roll back all business changes of the batch |
+| PER_ITEM | Each element | Other elements may commit per contract |
+| PER_CHUNK | Each defined group | Failing chunk rolls back; prior chunks may have committed |
+| SAGA or compensating flow | Multiple steps or systems committing separately | Continue orchestration, compensate, or reconcile; partial states possible |
 
-Tên chính sách là ví dụ hợp đồng, không phải chức năng mà một field JSON tự kích hoạt.
+Policy names are contract examples, not features automatically enabled by a JSON field.
 
-### 2.1. Cả batch nguyên tử
+### 2.1. All-batch atomic
 
-Phù hợp khi ý nghĩa nghiệp vụ yêu cầu mọi phần cùng được chấp nhận hoặc không phần nào.
+Appropriate when business semantics require all parts to be accepted together or none at all.
 
-Nếu cùng cơ sở dữ liệu và phạm vi phù hợp, một transaction local có thể bao phủ các thay đổi cần thiết. Các tác dụng ngoài transaction vẫn cần được điều phối riêng.
+If in the same database and appropriate scope, a local transaction can cover the required changes. Out-of-transaction effects still require separate orchestration.
 
-Không gửi email, cấp quyền ngoài hoặc giải ngân trên từng vòng lặp rồi hy vọng rollback database sẽ thu hồi được chúng.
+Never send emails, grant external permissions, or disburse funds inside a loop and hope a database rollback will revoke them.
 
-### 2.2. Từng phần tử
+### 2.2. Per-item
 
-Phù hợp khi các phần thật sự có thể độc lập về kết quả. Mỗi phần tử vẫn phải được kiểm tra và lưu nguyên vẹn.
+Appropriate when parts are genuinely independent in outcome. Each element must still be validated and saved intact.
 
-Partial success không có nghĩa được bỏ field lỗi, bỏ quyền trên một phần tử hoặc chỉ lưu vài thuộc tính của phần tử đó.
+Partial success does not mean dropping invalid fields, skipping authorization on one element, or saving only a few attributes of that element.
 
-Bất biến dùng chung như tổng hạn mức vẫn phải được bảo vệ. Việc chia transaction nhỏ không làm giới hạn tổng tự biến mất.
+Shared invariants such as total quota must still be protected. Splitting into smaller transactions does not make the aggregate limit disappear.
 
-### 2.3. Từng chunk
+### 2.3. Per-chunk
 
-Chunk có thể là lựa chọn cần thiết cho khối lượng lớn, nhưng làm thay đổi phạm vi nguyên tử.
+Chunking may be necessary for large volumes, but it alters the atomicity scope.
 
-Nếu chunk 1 đã commit và chunk 2 lỗi, không được mô tả toàn batch như chưa tạo tác dụng. Cần giữ tiến độ và kết quả đủ để retry phần còn lại mà không lặp phần trước.
+If chunk 1 committed and chunk 2 failed, never describe the whole batch as having produced no effect. Retain enough progress and outcome data to retry the remainder without repeating earlier chunks.
 
-Không tự đổi sang chunk trong một tối ưu hiệu năng nếu API vẫn hứa ALL_OR_NOTHING.
+Do not silently switch to chunking in a performance optimization if the API still promises `ALL_OR_NOTHING`.
 
-### 2.4. Bù trừ không phải rollback
+### 2.4. Compensation is not rollback
 
-Khi nhiều hệ thống có kết quả riêng, một bước đã thực hiện có thể cần một hành động bù trừ mới.
+When multiple systems have separate outcomes, an already-executed step may require a new compensating action.
 
-Bù trừ có quyền, trạng thái, lỗi và lịch sử riêng. Nó có thể thất bại hoặc chưa rõ kết quả, và không bảo đảm xóa mọi dấu vết hay khôi phục được tất cả tác dụng.
+Compensation has its own permissions, states, errors, and history. It can fail or have an indeterminate outcome, and does not guarantee erasing all traces or restoring every effect.
 
-Không gắn nhãn “atomic” chỉ vì có code gọi hàm hoàn tác sau lỗi.
+Never label a flow "atomic" merely because code invokes an undo function on error.
 
-## 3. Chính sách do máy chủ kiểm soát
+## 3. Server-controlled policy
 
-Một request có thể đề nghị:
+A request might propose:
 
 ```http
 POST /purchase-request-approval-batches
@@ -123,97 +123,97 @@ Content-Type: application/json
 }
 ```
 
-Máy chủ phải quyết định policy được chấp nhận cho action, actor và ngữ cảnh. Một tham số allowPartial không được dùng để bỏ yêu cầu nguyên tử mà nghiệp vụ bắt buộc.
+The server must decide which policy is accepted for the action, actor, and context. An `allowPartial` parameter must not be used to waive atomicity requirements mandated by the business.
 
-Nếu client chọn một policy không hỗ trợ, cần phản hồi rõ. Không âm thầm hạ từ ALL_OR_NOTHING xuống PER_ITEM sau khi thấy lỗi.
+If the client selects an unsupported policy, respond clearly. Never silently downgrade from `ALL_OR_NOTHING` to `PER_ITEM` after encountering an error.
 
-### 3.1. Manifest của batch cần ổn định
+### 3.1. Batch manifest must be stable
 
-Manifest có thể giữ:
+A manifest can hold:
 
 ```text
-tenant và actor có thẩm quyền
+authoritative tenant and actor
 batchId
 action
 acceptedPolicy
-các itemKey và target
-precondition của từng item
-thứ tự nếu có ý nghĩa
-phiên bản hợp đồng hoặc workflow liên quan
+itemKeys and targets
+per-item preconditions
+order if meaningful
+related contract or workflow version
 fingerprint
 ```
 
-Body không tự quyết định tenant, quyền duyệt, số tiền cần tính hạn mức hoặc người phê duyệt.
+The body never self-determines tenant, approval permission, amount for quota calculation, or approver.
 
-Nếu tạo job nền, phạm vi và các item phải được chốt theo hợp đồng. Không để worker đọc một danh sách có thể sửa thành target mới sau khi đã được cấp phép.
+If creating a background job, the scope and items must be locked per contract. Do not let a worker read a list that can be mutated into new targets after authorization was granted.
 
-### 3.2. ItemKey và target trùng là hai vấn đề
+### 3.2. ItemKey and duplicate targets are two distinct problems
 
-ItemKey giúp liên kết kết quả với đầu vào. RequestId xác định đối tượng nghiệp vụ.
+`ItemKey` links results back to inputs. `RequestId` identifies the business object.
 
-Hai itemKey khác nhau vẫn có thể trỏ cùng một request. Nếu action chỉ được áp một lần trên một đối tượng, nên từ chối target trùng hoặc có quy tắc hợp nhất rõ ràng.
+Two different itemKeys can still point to the same request. If the action may only be applied once to an object, reject duplicate targets or define explicit merging rules.
 
-Không âm thầm loại bản sao rồi vẫn dùng số phần tử đầu vào để tính hạn mức hoặc kết luận đã xử lý đủ.
+Never silently discard duplicates and still use the raw input count for quota calculation or to conclude everything was processed.
 
-Việc phát hiện cần theo định danh chuẩn của hệ thống. Hai cách biểu diễn trỏ cùng một target không được trở thành cách duyệt hoặc tính lợi ích hai lần.
+Detection must use the system's canonical identifier. Two representations pointing to the same target must not become a way to approve or claim benefits twice.
 
-### 3.3. Thứ tự xử lý khác với thứ tự lấy khóa
+### 3.3. Processing order differs from lock acquisition order
 
-Một batch độc lập có thể không cần thứ tự nghiệp vụ. Một batch gồm các hành động phụ thuộc có thể cần thứ tự hoặc đồ thị phụ thuộc rõ ràng.
+An independent batch may not require a business ordering. A batch of dependent actions may need an explicit order or dependency graph.
 
-Thứ tự lấy khóa nhằm phối hợp cạnh tranh có thể được chọn riêng, miễn không làm đổi ý nghĩa command. Sắp ID để khóa không có nghĩa được phép đảo thứ tự các lệnh có phụ thuộc.
+Lock acquisition order for concurrency coordination can be chosen separately, provided it does not alter command semantics. Sorting IDs for locking does not mean dependent commands may be reordered.
 
-Trong ví dụ chính, batch chỉ có một action và mỗi target xuất hiện một lần để tránh nhập nhằng này.
+In the main example, a batch has only one action and each target appears at most once to avoid this ambiguity.
 
-## 4. Bất biến từng đối tượng và bất biến toàn phạm vi
+## 4. Per-object invariants and scope-wide invariants
 
-Mỗi đề nghị vẫn cần:
+Each request still requires:
 
-- Đúng tenant và scope người duyệt.
-- State SUBMITTED và version khớp.
-- Nội dung được chốt hợp lệ.
-- Người duyệt đủ hạn mức, độc lập theo policy.
-- Chưa có quyết định hoặc kết quả xung đột.
+- Correct tenant and approver scope.
+- `SUBMITTED` state and matching version.
+- Valid finalized content.
+- Approver with sufficient limit, independent per policy.
+- No conflicting existing decision or outcome.
 
-Ngoài ra có thể có giới hạn tổng, ví dụ tổng giá trị mà một người được chấp thuận trong ngày hoặc tổng ngân sách dự án.
+In addition, there may be aggregate limits, such as the total value one person may approve in a day or total project budget.
 
-Các con số và giới hạn trong bài là quy tắc minh họa, không phải yêu cầu chung cho mọi nghiệp vụ.
+Numbers and limits in this lesson are illustrative rules, not universal requirements for every business domain.
 
-### 4.1. Không chia nhỏ để né mức kiểm soát
+### 4.1. Do not split to evade control thresholds
 
-Nếu một tổng giá trị cần phê duyệt bổ sung, việc gửi từng dòng, đổi chunk hoặc chọn PER_ITEM không được tự làm mất quy tắc đó.
+If an aggregate amount requires higher-level approval, submitting single rows, changing chunk size, or choosing `PER_ITEM` must not bypass that rule.
 
-Cần xác định phạm vi tổng hợp đúng: batch, kỳ, dự án hoặc một quan hệ nghiệp vụ khác. Chỉ cộng số tiền trong request hiện tại có thể không đủ nếu người dùng chia thành nhiều batch.
+Determine the true aggregation scope: batch, period, project, or another business relationship. Summing only the amounts in the current request may be insufficient if a user splits across multiple batches.
 
-Số tiền và tiền tệ phải lấy từ nguồn máy chủ; tổng cần cách tính, đơn vị và kiểm soát tràn phù hợp.
+Amounts and currencies must come from server sources; totals require consistent calculation, units, and overflow protection.
 
-### 4.2. Khóa từng request không bảo vệ tổng dùng chung
+### 4.2. Locking individual requests does not protect shared totals
 
-Hai transaction duyệt hai tập request khác nhau có thể cùng đọc một hạn mức còn lại rồi cùng vượt giới hạn.
+Two transactions approving two disjoint sets of requests can both read the same remaining quota and together exceed the limit.
 
-Nếu bất biến dựa trên tài nguyên dùng chung, cần khóa, cập nhật có điều kiện hoặc cơ chế cô lập phù hợp cho chính tài nguyên đó.
+If an invariant relies on a shared resource, apply appropriate locking, conditional updates, or isolation mechanisms to that resource itself.
 
-Atomicity của từng transaction không tự giải quyết cuộc đua này.
+Atomicity of each transaction does not automatically solve this race.
 
-## 5. ALL_OR_NOTHING trong một transaction local
+## 5. ALL_OR_NOTHING in a local transaction
 
-Một luồng có thể gồm:
+A flow can consist of:
 
-1. Kiểm tra cấu trúc toàn envelope và các item, giới hạn kích thước, key và target trùng.
-2. Xác định manifest cùng policy được máy chủ chấp nhận.
-3. Mở transaction và kiểm tra quyền batch có thẩm quyền.
-4. Nhận diện replay hoặc nhận quyền xử lý command.
-5. Khóa các tài nguyên dùng chung và target theo giao thức nhất quán.
-6. Kiểm tra đủ target, quyền, state, version và bất biến tổng.
-7. Lập các thay đổi mà chưa thực hiện tác dụng ngoài.
-8. Ghi tất cả thay đổi, quyết định, hạn mức, lịch sử, outbox và kết quả lệnh.
-9. Commit rồi mới trả kết quả áp dụng thành công.
+1. Validate structure of the entire envelope and items, size limits, duplicate keys and duplicate targets.
+2. Determine the manifest along with the server-accepted policy.
+3. Open a transaction and verify authoritative batch capability.
+4. Detect replay or claim command execution authority.
+5. Lock shared resources and targets using a consistent protocol.
+6. Verify complete targets, permissions, state, version, and aggregate invariants.
+7. Plan changes without executing external effects yet.
+8. Write all changes, decisions, quota usage, history, outbox, and command result.
+9. Commit before returning the applied-success result.
 
-Preflight ngoài transaction có thể giúp phát hiện lỗi sớm, nhưng không chứng minh dữ liệu vẫn đúng khi ghi. Những điều kiện có thể đổi cần được kiểm tra hoặc bảo vệ tại ranh giới thích hợp.
+Out-of-transaction preflight can catch errors early, but does not prove data remains valid at write time. Mutable conditions must be checked or guarded at the proper boundary.
 
-### 5.1. Ví dụ Java
+### 5.1. Java example
 
-Đây là mã giả theo cú pháp Java. Ví dụ dùng một hạn mức ngày chung của người duyệt, trong một tiền tệ được chính sách chọn. Các cổng dữ liệu và transaction chưa phải triển khai chạy độc lập.
+This is pseudocode using Java syntax. The example uses a shared daily approver budget in a policy-selected currency. Data ports and transactions are not a standalone runnable implementation.
 
 ```java
 BatchApprovalResult approveAtomicBatch(
@@ -239,7 +239,7 @@ BatchApprovalResult approveAtomicBatch(
             return claim.savedResult();
         }
 
-        // Mọi đường dùng cùng budget và request cần cùng giao thức khóa.
+        // Every path touching the same budget and requests needs the same lock protocol.
         DailyApprovalBudget budget = dailyBudgets.lockFor(actor);
 
         List<PurchaseRequestSnapshot> requests =
@@ -249,7 +249,7 @@ BatchApprovalResult approveAtomicBatch(
         accessPolicy.requireExactAccessibleTargets(
                 actor, manifest, requests);
 
-        // Kiểm tra mọi item và trả kế hoạch, chưa mutate domain.
+        // Validate every item and produce a plan without mutating the domain yet.
         List<ApprovalChange> changes = approvalPlanner.planAll(
                 actor, manifest, requests, budget);
 
@@ -285,23 +285,23 @@ BatchApprovalResult approveAtomicBatch(
 }
 ```
 
-Hợp đồng cần giữ:
+Contracts to maintain:
 
-- Actor và tenant đến từ nguồn xác thực, không từ mỗi item tự khai.
-- InputPlanner kiểm tra schema, trường được nhận, itemKey, target trùng và những yếu tố tĩnh; không sửa domain.
-- AtomicityPolicy không tin requestedPolicy như một quyền nới lỏng quy tắc.
-- LockInCanonicalOrder phải có cơ chế lấy khóa thực sự phù hợp; chỉ sắp danh sách sau khi đã khóa không tạo bảo đảm thứ tự khóa.
-- RequireExactAccessibleTargets đối chiếu tập target đúng phạm vi, không chỉ kiểm tra phần tử đầu hoặc một count thiếu ngữ nghĩa.
-- PlanAll kiểm tra từng item, version, state, bằng chứng, hạn mức riêng và khả năng dùng cùng budget. Nó không chấp nhận một danh sách đã âm thầm bỏ các item lỗi.
-- Nếu có nhiều budget hoặc tiền tệ, phải lập và bảo vệ đúng phạm vi tương ứng. Không cộng những đại lượng không cùng nghĩa.
-- Mọi phép ghi local trong ví dụ cùng transaction. Transactions.required chỉ trả kết quả ra ngoài sau commit.
-- Exception được dùng cho đường từ chối phải thực sự dẫn đến rollback theo cấu hình và hợp đồng transaction.
-- Không gọi hệ thống ngoài trong vòng ghi. Outbox chỉ lưu ý định đã được chấp nhận.
-- Dữ liệu quyền hoặc chính sách ngoài transaction cần quy tắc hiệu lực phù hợp; khóa budget không tự khóa hệ thống danh tính.
+- Actor and tenant come from authenticated sources, never self-declared per item.
+- `InputPlanner` checks schema, accepted fields, `itemKey`, duplicate targets, and static factors; it does not mutate the domain.
+- `AtomicityPolicy` does not trust `requestedPolicy` as authority to relax rules.
+- `LockInCanonicalOrder` must actually acquire locks appropriately; sorting a list after locking provides no lock-ordering guarantee.
+- `RequireExactAccessibleTargets` checks the exact target set within scope, not just the first element or a meaningless count.
+- `PlanAll` checks each item, version, state, evidence, individual limit, and compatibility with the shared budget. It never accepts a list that silently dropped failing items.
+- If multiple budgets or currencies exist, group and guard each corresponding scope separately. Never add incompatible quantities.
+- All local writes in the example share one transaction. `Transactions.required` returns the result externally only after commit.
+- Exceptions used for rejection paths must actually trigger rollback under the transaction configuration and contract.
+- Never call external systems inside the write loop. Outbox only stores accepted intent.
+- Permission or policy data external to the transaction needs appropriate validity rules; locking a budget does not lock the identity system.
 
-### 5.2. Phép ghi từng item cần giữ điều kiện
+### 5.2. Per-item writes must preserve conditions
 
-Một câu lệnh minh họa:
+An illustrative statement:
 
 ```sql
 UPDATE purchase_request
@@ -315,92 +315,92 @@ WHERE tenant_id = :authorized_tenant_id
   AND content_revision = :submitted_content_revision;
 ```
 
-Các placeholder là tham số bind. Câu lệnh chỉ củng cố một số điều kiện; nó không thay thế quyền theo đối tượng hoặc kiểm tra người duyệt độc lập.
+Placeholders are bound parameters. The statement reinforces certain preconditions; it does not replace per-object authorization or independent-approver checks.
 
-Nếu một item không cập nhật đúng một hàng, lệnh nguyên tử phải làm rollback những thay đổi trước đó của batch.
+If any item fails to update exactly one row, the atomic command must roll back all earlier changes in the batch.
 
-Không trả một danh sách ghi A thành công, B thành công, C lỗi từ bên trong transaction rồi để adapter coi đó là return bình thường và commit A, B. Đó là thay đổi policy nếu API đang hứa ALL_OR_NOTHING.
+Never return a list reporting A succeeded, B succeeded, C failed from inside a transaction and let an adapter treat it as a normal return and commit A and B. That changes the policy if the API promises `ALL_OR_NOTHING`.
 
-### 5.3. Count đúng chưa chứng minh nghiệp vụ đúng
+### 5.3. A matching count does not prove business correctness
 
-Một phép UPDATE theo danh sách ID có thể không biểu đạt version riêng, scope riêng hoặc guard riêng của từng item.
+An `UPDATE` over a list of IDs may fail to express per-item versions, scopes, or individual guards.
 
-Ngay cả affectedRows bằng số target duy nhất cũng chưa chứng minh:
+Even `affectedRows` equaling the number of unique targets does not prove:
 
-- Tất cả target đúng những đối tượng caller được phép duyệt.
-- Mỗi version và revision đều khớp.
-- Người duyệt độc lập với từng người lập.
-- Hạn mức tổng đã được bảo vệ.
-- Những quyết định và sự kiện đi kèm được lưu đủ.
+- Every target is an object the caller is permitted to approve.
+- Every version and revision matched.
+- The approver is independent of each submitter.
+- Total quota was protected.
+- Companion decisions and events were fully stored.
 
-Nếu dùng thao tác bulk tối ưu, cần bảo toàn ngữ nghĩa tương đương đã được thiết kế, không chỉ so một con số.
+If using optimized bulk operations, preserve equivalent designed semantics rather than just comparing a single number.
 
-### 5.4. Lỗi known rollback và kết quả chưa rõ
+### 5.4. Known rollback failures and indeterminate outcomes
 
-Khi chắc chắn transaction rollback, không item nào của transaction đó được báo là đã commit.
+When a transaction is known to have rolled back, no item from that transaction may be reported as committed.
 
-Khi lỗi ở mốc commit làm kết quả chưa rõ, không tự báo toàn batch chưa áp dụng rồi khuyên client tạo lệnh mới. Cần đối soát qua commandId hoặc key có scope trước khi quyết định.
+When a failure at commit makes the outcome indeterminate, do not claim the whole batch was not applied and advise the client to create a new command. Reconcile via `commandId` or scoped key before deciding.
 
-Một báo cáo lỗi có thể phân biệt item gây lỗi, item chưa áp dụng và phần ghi tạm đã rollback nếu caller được biết. Không dùng trạng thái SUCCESS cho một item chỉ vì câu UPDATE của nó từng chạy trước rollback.
+An error report may distinguish the offending item, unapplied items, and rolled-back tentative writes if the caller is permitted to know. Never use `SUCCESS` for an item merely because its `UPDATE` ran before the rollback.
 
-## 6. PER_ITEM và PER_CHUNK cần hợp đồng khác
+## 6. PER_ITEM and PER_CHUNK require different contracts
 
-### 6.1. Từng item là một transaction độc lập
+### 6.1. Each item is an independent transaction
 
-Một luồng PER_ITEM có thể là:
-
-```text
-envelope hợp lệ
-    → item 1: kiểm tra và commit riêng
-    → item 2: kiểm tra và rollback riêng
-    → item 3: kiểm tra và commit riêng
-    → lưu kết quả phản ánh từng đơn vị
-```
-
-Cần xác minh transaction thật sự độc lập. Nếu các lời gọi chỉ tham gia một transaction bao ngoài, chúng chưa tạo ra đơn vị commit riêng như hợp đồng mong muốn.
-
-Ngược lại, dùng transaction riêng cho từng item trong một API ALL_OR_NOTHING cũng không đúng dù từng item tự an toàn.
-
-### 6.2. Bất biến tổng vẫn phải được kiểm tra
-
-Mỗi item có thể cần khóa hoặc cập nhật một budget dùng chung. Hai item ở hai transaction khác nhau không được cùng tiêu một phần hạn mức còn lại mà không phối hợp.
-
-Nếu quy tắc yêu cầu cả tập phải được duyệt ở cấp cao hơn, PER_ITEM không thể tự bỏ nó. Policy cần kiểm tra phạm vi nghiệp vụ phù hợp, không chỉ mỗi giá trị riêng.
-
-Có những thao tác nhìn như nhiều item nhưng thực chất là một hành động có các chân phụ thuộc. Khi đó nên chọn đơn vị nguyên tử hoặc một workflow điều phối đúng ý nghĩa, không tách vì tiện vòng lặp.
-
-### 6.3. Chunk phải được nhận diện ổn định
-
-Với PER_CHUNK, cần xác định chunk và item nào đã được chấp nhận. Retry không nên tạo cách chia mới làm một item bị xử lý lại hoặc mất precondition.
-
-Manifest, itemKey, chunkId và kết quả bền vững cần đủ để tiếp tục phần còn lại theo contract.
-
-Chunk đã commit không được bị báo là rollback toàn batch khi chunk sau lỗi. Nếu cần đảo tác dụng trước, đó là hành động bù trừ mới và phải được mô hình hóa riêng.
-
-### 6.4. Không chỉ có hai trạng thái thành công và thất bại
-
-Từng item hoặc chunk có thể ở:
+A `PER_ITEM` flow might look like:
 
 ```text
-chưa bắt đầu
-đang xử lý
-đã commit hoặc đã chấp nhận
-bị từ chối
-đã rollback
-chưa rõ kết quả
+valid envelope
+    → item 1: check and commit independently
+    → item 2: check and roll back independently
+    → item 3: check and commit independently
+    → store results reflecting each unit
 ```
 
-Nếu có tác dụng ngoài, cần thêm trạng thái execution phù hợp. Một item đã commit ý định local chưa chắc đã hoàn tất tác dụng bên ngoài.
+Verify that transactions are genuinely independent. If calls merely join an outer transaction, they do not form separate commit units as the contract intends.
 
-Kết quả phải giữ itemKey đầu vào và căn cứ xử lý. Không bỏ các dòng lỗi rồi đánh lại vị trí khiến client ghép nhầm kết quả với target.
+Conversely, using separate per-item transactions in an `ALL_OR_NOTHING` API is also wrong even if each item is individually safe.
 
-## 7. Tác dụng ngoài và workflow có bù trừ
+### 6.2. Aggregate invariants must still be checked
 
-Một batch có thể commit nguyên tử các quyết định local rồi phát nhiều công việc bên ngoài. Điều đó không có nghĩa các hệ thống ngoài cùng thực hiện một cách nguyên tử.
+Each item may need to lock or update a shared budget. Two items in separate transactions must not consume the same remaining quota without coordination.
 
-Ví dụ, ba ý định tạo đơn bên ngoài đã được ghi cùng transaction. Worker có thể thực hiện được hai ý định, còn ý định thứ ba chưa rõ kết quả. Hệ thống cần thể hiện đúng tình huống này.
+If rules require the entire set to be approved at a higher level, `PER_ITEM` cannot waive that requirement. Policy must inspect the appropriate business scope, not just individual values.
 
-### 7.1. Outbox bảo vệ ý định local, không tạo rollback toàn cục
+Some operations look like multiple items but are actually one action with dependent legs. In that case, choose an atomic unit or an orchestration workflow matching the semantics instead of splitting out of loop convenience.
+
+### 6.3. Chunks must be stably identified
+
+With `PER_CHUNK`, track which chunks and items were accepted. Retries should not produce a new partitioning that re-processes an item or loses its preconditions.
+
+Manifest, `itemKey`, `chunkId`, and durable outcomes must suffice to resume the remainder per contract.
+
+An already-committed chunk must never be reported as a whole-batch rollback when a later chunk fails. If earlier effects must be reversed, that is a new compensating action and must be modeled separately.
+
+### 6.4. There are more than just two states: success and failure
+
+Each item or chunk can be in:
+
+```text
+not started
+in progress
+committed or accepted
+rejected
+rolled back
+indeterminate outcome
+```
+
+If external effects exist, add appropriate execution states. An item that committed local intent has not necessarily completed external effects.
+
+Results must retain input `itemKey` and processing basis. Never drop error rows and renumber positions such that the client mispairs outcomes with targets.
+
+## 7. External effects and compensating workflows
+
+A batch can atomically commit local decisions and emit multiple external tasks. That does not mean external systems execute atomically together.
+
+For example, three external order-creation intents were written in the same transaction. A worker might complete two intents while the third has an indeterminate outcome. The system must accurately represent this state.
+
+### 7.1. Outbox protects local intent, not global rollback
 
 ```mermaid
 sequenceDiagram
@@ -411,143 +411,143 @@ sequenceDiagram
     participant X as External system
 
     C->>A: Batch + policy + key
-    A->>D: Transaction: tất cả thay đổi local và outbox
+    A->>D: Transaction: all local changes and outbox
     A->>D: Commit
-    A-->>C: Biên nhận theo phạm vi local
-    W->>D: Đọc các execution đã chấp nhận
-    W->>X: Thực hiện từng thao tác ổn định
-    X-->>W: Kết quả, lỗi hoặc chưa rõ
-    W->>D: Ghi kết quả và điều phối tiếp
+    A-->>C: Receipt within local scope
+    W->>D: Read accepted executions
+    W->>X: Execute each stable operation
+    X-->>W: Result, error, or indeterminate
+    W->>D: Record result and continue orchestration
 ```
 
-Nếu contract chỉ hứa nguyên tử việc chấp nhận local, cần nói rõ. Không dùng một nhãn thành công để gộp việc mọi bên ngoài đã hoàn tất.
+If the contract only promises atomicity of local acceptance, say so clearly. Never use a single success label to imply every external party has finished.
 
-Event có thể được giao lại, nên worker và bên nhận cần cơ chế nhận diện execution cùng contract xử lý lặp. Method hoặc header tự có mặt không tạo bảo đảm này.
+Events can be redelivered, so workers and receivers need execution identifiers along with duplicate-handling contracts. A method or header alone does not provide this guarantee.
 
-### 7.2. Bù trừ là một workflow mới
+### 7.2. Compensation is a new workflow
 
-Với saga hoặc cơ chế tương tự, cần giữ:
+With a saga or similar mechanism, retain:
 
-- Những bước đã được xác nhận thực hiện.
-- Những bước đang chờ hoặc chưa rõ.
-- Các hành động bù trừ được phép.
-- Quyền và điều kiện của từng hành động bù.
-- Idempotency của cả thực hiện lẫn bù trừ.
-- Trạng thái cần đối soát khi không thể kết luận.
+- Steps confirmed executed.
+- Steps pending or indeterminate.
+- Permitted compensating actions.
+- Permissions and preconditions of each compensating action.
+- Idempotency for both execution and compensation.
+- Needs-reconciliation state when no conclusion can be reached.
 
-Nếu bước ngoài timeout, chưa chắc nó chưa chạy. Tự bù hoặc thực hiện lại mà không đối soát có thể tạo thêm sai lệch.
+If an external step times out, it is not guaranteed not to have run. Auto-compensating or retrying without reconciling can create further discrepancies.
 
-Không xóa audit gốc hoặc đổi mọi item thành ROLLED_BACK khi thực tế có phần đã xảy ra bên ngoài. Những trạng thái như COMPENSATING hoặc NEEDS_RECONCILIATION có thể cần thiết theo mô hình.
+Never erase original audit trails or flip all items to `ROLLED_BACK` when some actually happened externally. States like `COMPENSATING` or `NEEDS_RECONCILIATION` may be necessary per the model.
 
-### 7.3. Chuẩn bị và công bố có thể tách, nhưng cần bảo vệ
+### 7.3. Prepare and publish can be separated, with safeguards
 
-Một số nghiệp vụ có thể chuẩn bị dữ liệu ở vùng staging rồi công bố qua một điểm commit có kiểm soát.
+Some workflows prepare data in a staging area and publish through a controlled commit point.
 
-Cách đó chỉ giữ đúng hợp đồng nếu dữ liệu chưa công bố không được đường khác dùng như dữ liệu đã có hiệu lực, và điều kiện cần thiết được kiểm tra tại mốc thích hợp.
+This preserves the contract only if unpublished data cannot be used by another path as already effective, and required conditions are verified at the appropriate milestone.
 
-Một cờ công bố không thu hồi được tiền hoặc quyền đã cấp bên ngoài trong giai đoạn chuẩn bị. Không dùng kỹ thuật staging để gọi mọi tác dụng là chưa xảy ra.
+A publish flag cannot recall money or permissions already granted externally during preparation. Do not use staging techniques to claim all effects never happened.
 
-## 8. Idempotency ở cấp batch và phần tử
+## 8. Batch-level and element-level idempotency
 
-### 8.1. Nhận diện đúng manifest
+### 8.1. Identify the manifest accurately
 
-Key cấp batch cần scope có thẩm quyền, chẳng hạn tenant, actor hoặc chủ thể phù hợp và loại action.
+Batch-level keys require an authoritative scope, such as tenant, actor or appropriate principal, and action type.
 
-Fingerprint cần giữ acceptedPolicy, target, itemKey, precondition và mọi nội dung có ý nghĩa. Thứ tự chỉ được chuẩn hóa nếu contract thật sự coi nó không có ý nghĩa.
+The fingerprint must capture `acceptedPolicy`, targets, `itemKey`, preconditions, and all meaningful content. Order may be normalized only if the contract genuinely treats order as meaningless.
 
-Cùng key nhưng thay policy, bỏ item lỗi, thêm target hoặc đổi version không được âm thầm coi là một bản replay giống trước.
+Reusing the same key while changing policy, removing failed items, adding targets, or altering versions must never be silently treated as an identical replay.
 
-Nếu muốn sửa manifest, cần lệnh mới hoặc cơ chế được định nghĩa rõ, không chỉnh batch đã chấp nhận trong lúc worker đang chạy.
+To modify a manifest, require a new command or defined mechanism; never mutate an accepted batch while workers are running.
 
-### 8.2. Partial result cần nhận diện từng item
+### 8.2. Partial results require per-item identification
 
-Với PER_ITEM hoặc PER_CHUNK, một lần gửi lại toàn batch phải biết phần nào đã commit.
+With `PER_ITEM` or `PER_CHUNK`, resending the entire batch must recognize which parts already committed.
 
-Có thể dùng định danh theo tenant, batchId, itemKey cùng fingerprint phù hợp. Dữ liệu lưu phải đủ để không thực hiện lại item đã áp dụng chỉ vì response tổng trước đó bị mất.
+Identifiers scoped by tenant, `batchId`, and `itemKey` with an appropriate fingerprint can be used. Stored data must suffice to avoid re-executing already-applied items just because an earlier aggregate response was lost.
 
-Một cơ chế resume có thể lấy phần chưa xong từ manifest đã lưu. Nếu tạo batch mới để retry một phần, cần giữ đúng ý nghĩa nguồn và ràng buộc nghiệp vụ; không tự tạo quyết định hoặc lợi ích mới cho item cũ.
+A resume mechanism can pull unfinished items from the saved manifest. If creating a new batch to retry a subset, preserve the original source semantics and business constraints; never mint fresh decisions or benefits for old items.
 
-ItemKey do client đặt chỉ là định danh liên kết đầu vào. Nó không chứng minh quyền hoặc đối tượng thuộc người gọi.
+A client-assigned `itemKey` is only an input-correlation identifier. It proves neither permissions nor object ownership.
 
-### 8.3. Key không thay ràng buộc nghiệp vụ
+### 8.3. Keys do not replace business constraints
 
-Một người có thể gửi cùng target bằng batch khác hoặc key khác. State machine, version và ràng buộc quyết định vẫn phải ngăn tác dụng trái quy tắc.
+Someone can send the same target in a different batch or with a different key. State machine, version, and decision constraints must still block rule-violating effects.
 
-Với phê duyệt nhiều người, retry của cùng một người không được tăng quorum như một người độc lập mới.
+For multi-person approvals, a retry by the same person must not increase quorum as if they were a new independent approver.
 
-Phạm vi ràng buộc phải đúng vòng quy trình, revision và loại action. Không dùng một constraint quá rộng chặn các vòng gửi lại hợp lệ rồi mở đường bỏ qua kiểm tra để khắc phục.
+Constraint scopes must match workflow rounds, revisions, and action types. Never use an overly broad constraint that blocks legitimate resubmissions and then open bypasses to work around it.
 
-### 8.4. Kết quả lỗi và kết quả chưa rõ
+### 8.4. Failure outcomes and indeterminate outcomes
 
-Có thể phân biệt:
+Distinguish:
 
 ```text
-đã từ chối trước tác dụng
-đã rollback đơn vị transaction
-đã commit một phần theo policy
-đang xử lý
-chưa rõ kết quả commit hoặc tác dụng ngoài
+rejected before effect
+transaction unit rolled back
+partially committed per policy
+in progress
+indeterminate commit or external effect outcome
 ```
 
-Không biến tất cả thành cùng một trạng thái FAILED rồi để client retry bằng một key mới.
+Never collapse all of these into one `FAILED` status that prompts the client to retry with a new key.
 
-Nếu lần đầu đã commit và chỉ mất response, replay phải liên kết kết quả đã có. Nếu transaction chắc chắn rollback, việc thử lại cần dữ liệu hiện tại và precondition đúng.
+If the first attempt committed and only the response was lost, replay must link to the existing outcome. If the transaction definitely rolled back, retrying requires current data and accurate preconditions.
 
-Sau khi kho key hết thời gian giữ, bất biến domain vẫn cần bảo vệ các kết quả đã xảy ra. Cache MISS không chứng minh chưa từng duyệt hoặc thực hiện.
+Once a key store's retention expires, domain invariants must still protect outcomes that already occurred. A cache MISS does not prove something was never approved or executed.
 
-### 8.5. Quyền đọc biên nhận vẫn cần kiểm tra
+### 8.5. Receipt read permissions still need verification
 
-Batch result có thể chứa thông tin về nhiều đối tượng. Người tạo batch không mặc nhiên được đọc mãi nếu policy yêu cầu quyền hiện tại hoặc scope đã đổi.
+Batch results can contain information about multiple objects. The batch creator is not automatically permitted to read them forever if policy requires current permissions or scope has changed.
 
-Cần action đọc receipt phù hợp, có thể giới hạn nội dung theo contract. Không dùng key như một credential cho bất kỳ ai biết nó.
+An appropriate receipt-read action is needed, potentially limiting content per contract. Never treat knowing a key as a credential for anyone who possesses it.
 
-Nếu một item không được truy cập, lỗi trả về không nên làm lộ owner, số tiền hoặc tenant thật của đối tượng.
+If an item is inaccessible, the returned error must not leak the object's owner, amount, or real tenant.
 
-## 9. Cạnh tranh, timeout và hủy batch
+## 9. Concurrency, timeouts, and batch cancellation
 
-### 9.1. Giao thức khóa phải dùng chung giữa đường đơn và batch
+### 9.1. Lock protocols must be shared between single and batch paths
 
-Một đường đơn khóa request rồi budget, trong khi batch khóa budget rồi request, có thể tạo chu trình chờ.
+A single-item path locking request then budget, while the batch path locks budget then request, can create a wait cycle.
 
-Cần chọn thứ tự hoặc cơ chế phối hợp phù hợp trên mọi đường liên quan. Việc có thứ tự không có nghĩa không bao giờ còn deadlock; cần phân loại lỗi và retry có giới hạn theo contract.
+Choose a compatible ordering or coordination mechanism across all involved paths. Having an ordering does not mean deadlocks never occur; classify errors and apply bounded retries per contract.
 
-Sau rollback vì xung đột, phải đọc và kiểm tra lại quyền, state, version và budget liên quan. Không dùng kết quả guard của lần đã thất bại hoặc tự thay expectedVersion bằng bản mới nhất.
+After a conflict rollback, re-read and re-check relevant permissions, state, version, and budget. Never reuse guard results from the failed attempt or silently overwrite `expectedVersion` with the latest version.
 
-### 9.2. Dừng chờ không chứng minh đã rollback
+### 9.2. Stopping waiting does not prove rollback
 
-Client ngừng chờ hoặc kết nối bị đứt không đủ để kết luận transaction hoặc worker đã dừng.
+A client stopping waiting or dropping the connection is insufficient to conclude the transaction or worker stopped.
 
-Cần định danh lệnh và đường đối soát. Nếu trạng thái chưa rõ, không khuyến khích gửi lại một batch mới mà bỏ căn cứ của lần trước.
+Provide command identifiers and reconciliation paths. When state is indeterminate, discourage resending a new batch that discards reference to the prior attempt.
 
-Các timeout ở API, hàng đợi và hệ thống ngoài có ý nghĩa khác nhau. Tác vụ cần giữ trạng thái đủ chi tiết để xử lý đúng.
+Timeouts at the API, queue, and external system carry different meanings. Tasks must retain granular enough state to handle them properly.
 
-### 9.3. Hủy phải có mốc hiệu lực rõ
+### 9.3. Cancellation must have a clear effective boundary
 
-| Thời điểm | Điều cần xác định |
+| Moment | What must be defined |
 |---|---|
-| Chưa bắt đầu | Có thể chặn nhận việc theo giao thức |
-| Transaction đang chạy | Có cơ chế yêu cầu dừng và xác nhận rollback hay không |
-| Đơn vị đã commit | Không tự coi như chưa có tác dụng |
-| PER_ITEM hoặc PER_CHUNK đã commit một phần | Dừng phần còn lại không xóa phần trước |
-| Tác dụng ngoài đang thực hiện | Cần trạng thái, khả năng dừng hoặc bù trừ riêng |
+| Not started | Whether work acceptance can be blocked per protocol |
+| Transaction running | Whether a stop-request and rollback-confirmation mechanism exists |
+| Unit already committed | Cannot assume no effect occurred |
+| `PER_ITEM` or `PER_CHUNK` partially committed | Stopping remaining work does not erase earlier units |
+| External effects running | Requires separate state, stop capability, or compensation |
 
-Chỉ bật một cờ trong bộ nhớ không bảo đảm worker hoặc transaction cuối sẽ thấy nó.
+Simply flipping an in-memory flag does not guarantee workers or the final transaction will observe it.
 
-Nếu contract cấm item mới commit sau khi hủy có hiệu lực, bước nhận việc hoặc commit cần phối hợp với version, lease hay trạng thái batch theo đúng phạm vi. Không chỉ kiểm tra cờ một lần ở đầu vòng lặp.
+If the contract forbids new items from committing after cancellation takes effect, work-acceptance or commit steps must coordinate on version, lease, or batch state in the proper scope. Do not check a flag just once at the start of the loop.
 
-### 9.4. Giới hạn khối lượng không được âm thầm đổi policy
+### 9.4. Volume limits must not silently alter policy
 
-Có thể cần giới hạn số item, kích thước, thời gian giữ khóa và số batch đồng thời.
+Caps on item count, size, lock hold time, and concurrent batches may be required.
 
-Nếu batch quá lớn cho chính sách nguyên tử được hỗ trợ, API có thể từ chối hoặc dùng một luồng nền có cùng contract phù hợp. Chạy nền không tự làm transaction nhỏ hơn và không tự cho phép đổi sang chunk.
+If a batch is too large for the supported atomic policy, the API can reject it or use a background flow with the same appropriate contract. Running in the background does not automatically make transactions smaller or permit switching to chunking.
 
-Quota cũng cần đúng tenant và actor. Nếu quota phải chặt trước cạnh tranh, bộ đếm hoặc cơ chế chiếm suất cần nhất quán, không chỉ kiểm tra trước rồi tăng riêng.
+Quotas must also bind to the right tenant and actor. If a quota must hold strictly under contention, counters or slot allocation must be consistent rather than check-then-increment separately.
 
-Một tập item rỗng hoặc bị lọc hết không được tự coi là đã thực hiện đủ yêu cầu ban đầu. No-op chỉ hợp lệ nếu contract định nghĩa rõ.
+An empty item list or one where everything was filtered out must not be treated as having fulfilled the original request. No-op is only valid if explicitly defined by the contract.
 
-## 10. Response và audit phải phản ánh đơn vị commit thật
+## 10. Responses and audits must reflect the real commit unit
 
-Một phản hồi PER_ITEM có thể là:
+A `PER_ITEM` response might look like:
 
 ```json
 {
@@ -569,174 +569,174 @@ Một phản hồi PER_ITEM có thể là:
 }
 ```
 
-Mã lỗi cụ thể chỉ được trả ở mức caller có quyền biết. Định danh và trạng thái trong ví dụ là kết quả phía máy chủ, không phải dữ kiện để client tự khai thành công.
+Specific error codes are returned only to the extent the caller is permitted to know. Identifiers and statuses in the example are server-side outcomes, not fields for the client to self-assert success.
 
-### 10.1. Không báo rollback khi chỉ ngừng xử lý
+### 10.1. Do not report rollback when merely stopping processing
 
-ALL_OR_NOTHING đã rollback chắc chắn có ý nghĩa khác với PER_CHUNK đã commit hai chunk rồi dừng.
+`ALL_OR_NOTHING` definitely rolled back has a different meaning from `PER_CHUNK` having committed two chunks and then stopped.
 
-Một trường appliedCount cần đếm kết quả đã được xác nhận theo contract, không phải số item đã đi qua vòng lặp hoặc đã preflight.
+An `appliedCount` field must count outcomes confirmed per contract, not items iterated in a loop or preflighted.
 
-Nếu còn item UNKNOWN, tổng kết không được trình bày như mọi item đều có kết quả cuối. Tiến độ xử lý và trạng thái nghiệp vụ là các đại lượng khác nhau.
+If `UNKNOWN` items remain, the summary must not read as if every item has a final outcome. Processing progress and business state are distinct quantities.
 
-### 10.2. Audit cấp batch và cấp item
+### 10.2. Batch-level and item-level audit
 
-Có thể liên kết:
+You can link:
 
 ```text
-batchId, acceptedPolicy và manifest
-actor, tenant và quyền có thẩm quyền
-itemKey, target, version và revision
-đơn vị transaction hoặc chunk
-decisionId, executionId và eventId
-kết quả commit, rollback hoặc chưa rõ
+batchId, acceptedPolicy, and manifest
+actor, tenant, and authoritative permissions
+itemKey, target, version, and revision
+transaction unit or chunk
+decisionId, executionId, and eventId
+commit, rollback, or indeterminate outcome
 ```
 
-Audit nghiệp vụ thành công cần nhất quán với đơn vị commit. Log lần thử bị chặn có thể được giữ qua đường quan sát riêng, không bị nhầm là item đã áp dụng.
+Successful business audits must align with the commit unit. Logs of blocked attempts can be kept via a separate observability path, never confused with applied items.
 
-Replay có thể tạo dấu vết truy cập hoặc retry, nhưng không nên thêm quyết định nghiệp vụ giả cho một item đã được xử lý.
+Replays may generate access or retry trails, but should not add synthetic business decisions for an already-processed item.
 
-Không ghi toàn bộ dữ liệu nhạy cảm của các item ngoài scope vào lỗi hoặc log chỉ để giải thích batch bị từ chối.
+Never log full sensitive data of out-of-scope items in errors or logs just to explain why a batch was rejected.
 
-## 11. Giữ policy qua các tầng triển khai
+## 11. Preserve policy across implementation layers
 
-Một coordinator nguyên tử cần các hàm domain và persistence có thể tham gia đúng đơn vị làm việc. Nếu hàm approveOne luôn tự mở và commit transaction độc lập, gọi nó trong vòng lặp của batch không tự tạo ALL_OR_NOTHING.
+An atomic coordinator needs domain and persistence functions capable of joining the right unit of work. If `approveOne` always opens and commits an independent transaction, calling it inside a batch loop does not produce `ALL_OR_NOTHING`.
 
-Có thể tách phần lập thay đổi và áp dụng trong unit of work, rồi để coordinator chọn ranh giới theo policy được phép. Điều đó không làm mất kiểm tra quyền hoặc guard của hàm đơn.
+Planning changes and applying them within a unit of work can be separated, letting the coordinator choose boundaries per allowed policy. That does not remove authorization checks or single-item guards.
 
-Các route cũ, công cụ quản trị, import và consumer cũng phải giữ cùng bất biến. Không để một tham số mode hoặc một adapter khác tạo đường bớt kiểm tra.
+Legacy routes, admin tools, imports, and consumers must uphold the same invariants. Never let a mode parameter or alternative adapter open a path that skips checks.
 
-Khi đổi policy giữa các phiên bản, cần coi đó là thay đổi ý nghĩa API. Client phải biết phần nào có thể đã commit, cách đối soát và cách retry.
+When changing policies across versions, treat it as an API semantic change. Clients must know what parts may have committed, how to reconcile, and how to retry.
 
-Không tối ưu bằng cách tắt lịch sử, bỏ version hoặc gửi tác dụng ngoài sớm mà vẫn giữ nguyên lời hứa nguyên tử. Tối ưu cần bảo toàn contract hoặc thay contract một cách rõ ràng.
+Do not optimize by disabling history, skipping versions, or emitting external effects early while keeping the same atomicity promise. Optimizations must preserve the contract or change the contract explicitly.
 
-## 12. Kiểm thử chính sách nguyên tử theo dữ liệu thực
+## 12. Testing atomicity policies against real data
 
-### 12.1. Ma trận tình huống
+### 12.1. Scenario matrix
 
-| Tình huống | Kết quả cần kiểm chứng |
+| Scenario | What to verify |
 |---|---|
-| ALL_OR_NOTHING có item cuối sai state | Không item nào của batch giữ thay đổi nghiệp vụ |
-| ALL_OR_NOTHING có target ngoài quyền | Không duyệt phần hợp lệ rồi báo thất bại toàn bộ |
-| Caller chọn PER_ITEM khi action bắt buộc nguyên tử | Không hạ policy theo tham số |
-| PER_ITEM có hai item hợp lệ và một item lỗi | Đúng kết quả từng transaction theo contract |
-| PER_CHUNK lỗi ở chunk sau | Giữ sự thật chunk trước đã commit, retry không lặp chúng |
-| Saga đã có tác dụng ngoài nhưng bù trừ lỗi | Không báo mọi tác dụng đã rollback |
-| Hai itemKey khác nhau trỏ cùng target | Phát hiện hoặc xử lý theo quy tắc trùng được định nghĩa |
-| Hai item dùng cùng itemKey | Không tạo kết quả nhập nhằng |
-| Count khớp nhưng target hoặc version sai | Kiểm tra danh tính và precondition vẫn chặn |
-| Từng giá trị dưới hạn nhưng tổng vượt | Không bỏ bất biến tổng |
-| Chia cùng nghiệp vụ thành nhiều batch hoặc chunk | Giới hạn theo phạm vi thật vẫn được bảo vệ |
-| Hai batch tiêu cùng budget còn lại | Không cùng vượt tổng giới hạn |
-| Hai request cùng key | Nhận diện cùng command, không thêm quyết định |
-| Cùng key nhưng đổi policy hoặc manifest | Không nhận nhầm replay |
-| Retry batch đã commit một phần | Không lặp item thành công |
-| Lỗi binding ở dòng cuối | Không lưu phần đã đọc theo lệnh nguyên tử |
-| Hàm đơn tự commit độc lập trong batch nguyên tử | Kiểm thử phải phát hiện mất ALL_OR_NOTHING |
-| PER_ITEM vô tình tham gia outer transaction | Không báo các item đã commit riêng khi thực tế chưa có |
-| Hủy cạnh tranh với commit đơn vị tiếp theo | Đúng mốc hiệu lực đã công bố |
-| Response mất sau commit | Đối soát hoặc replay, không báo chắc chắn chưa áp dụng |
-| Worker nhận lại execution | Không tạo tác dụng mới ngoài contract |
-| Batch quá lớn | Không âm thầm đổi thành PER_CHUNK |
-| Manifest rỗng hoặc bị lọc mất item | Không báo đã áp dụng đủ yêu cầu ban đầu |
+| `ALL_OR_NOTHING` with last item in wrong state | No item of the batch retains business changes |
+| `ALL_OR_NOTHING` with out-of-scope target | Does not approve valid portion while reporting total failure |
+| Caller selects `PER_ITEM` when action requires atomicity | Policy is not downgraded based on parameter |
+| `PER_ITEM` with two valid items and one failing item | Exact per-transaction outcomes per contract |
+| `PER_CHUNK` fails on later chunk | Preserves truth that earlier chunks committed; retry does not repeat them |
+| Saga has external effects then compensation fails | Does not report all effects rolled back |
+| Two different `itemKey`s pointing to same target | Detected or handled per defined duplicate rule |
+| Two items using same `itemKey` | Produces no ambiguous result |
+| Count matches but target or version is wrong | Identity and precondition checks still block |
+| Individual values under limit but sum exceeds | Does not bypass aggregate invariant |
+| Splitting same business action across multiple batches or chunks | True scope limit still protected |
+| Two batches consuming the same remaining budget | Together do not exceed total limit |
+| Two requests with same key | Recognized as same command, adds no extra decision |
+| Same key but changed policy or manifest | Not misidentified as replay |
+| Retrying partially committed batch | Does not repeat succeeded items |
+| Binding error on last row | Does not save earlier read portion under atomic command |
+| Single function self-commits independently inside atomic batch | Test must detect loss of `ALL_OR_NOTHING` |
+| `PER_ITEM` accidentally joins outer transaction | Does not report items committed separately when they actually were not |
+| Cancel racing with next unit's commit | Matches published effective boundary |
+| Response lost after commit | Reconcile or replay, never assert definitely not applied |
+| Worker re-picks up execution | Creates no new effects outside contract |
+| Oversized batch | Does not silently switch to `PER_CHUNK` |
+| Empty manifest or items filtered away | Does not report full original request applied |
 
-### 12.2. Fixture phát hiện ghi dở dang
+### 12.2. Fixture for detecting partial writes
 
-Chuẩn bị ba đề nghị cùng tenant với state SUBMITTED, nội dung và version đã biết; budget đủ dùng.
+Prepare three same-tenant requests in `SUBMITTED` state, known content and versions; sufficient budget.
 
-Cho phép người duyệt xử lý A và B, nhưng khiến C không đáp ứng một guard. Gọi endpoint với ALL_OR_NOTHING.
+Authorize the approver for A and B, while causing C to fail a guard. Call the endpoint with `ALL_OR_NOTHING`.
 
-Sau khi request kết thúc, đọc lại:
+After the request completes, re-read:
 
 ```text
-state và version của A, B, C
-các quyết định mới
-mức sử dụng budget
-lịch sử chuyển
+state and version of A, B, C
+new decisions
+budget consumption
+transition history
 outbox
-kết quả command đã lưu
+saved command outcomes
 ```
 
-Kỳ vọng không có thay đổi nghiệp vụ đã commit của batch thất bại. Không chỉ kiểm tra status code hoặc một danh sách lỗi.
+Expect zero committed business changes from the failed batch. Do not check only status codes or an error list.
 
-Với PER_ITEM, dùng fixture tương tự nhưng kỳ vọng theo đơn vị đã công bố: phần hợp lệ có thể commit, phần lỗi không có thay đổi dở dang.
+For `PER_ITEM`, use a similar fixture but assert per published unit: valid units may commit, failing units leave no partial changes.
 
-### 12.3. Kiểm thử cạnh tranh có đồng bộ
+### 12.3. Synchronized concurrency testing
 
-Các ca tích hợp quan trọng:
+Key integration cases:
 
-1. Hai batch khác target nhưng cùng budget.
-2. Batch và API duyệt đơn chạm cùng request.
-3. Hai batch trùng một phần target và cùng version.
-4. Hủy job trong lúc một đơn vị đang chuẩn bị commit.
-5. Role hoặc scope thay đổi giữa preflight và bước có hiệu lực.
-6. Retry hoặc resume trong khi worker trước chưa kết thúc.
-7. Hai attempt cùng ghi kết quả cho cùng item hoặc chunk.
+1. Two batches with different targets sharing the same budget.
+2. Batch and single-request approval API touching the same request.
+3. Two batches with partially overlapping targets and same version.
+4. Job cancellation while a unit is about to commit.
+5. Role or scope changing between preflight and effective step.
+6. Retry or resume while previous worker has not finished.
+7. Two attempts concurrently recording outcome for the same item or chunk.
 
-Cần tạo tranh chấp thật và dùng cơ sở dữ liệu với đặc tính phù hợp triển khai. Chạy hai lời gọi tuần tự không chứng minh khả năng chống race.
+Generate real contention and use a database with deployment-appropriate characteristics. Running two sequential calls does not prove race resistance.
 
-Nếu dùng khóa theo thứ tự, kiểm tra cả đường đơn và đường batch. Không chỉ kiểm tra một method có tên sorted trong mock.
+If using ordered locking, test both single and batch paths. Do not merely assert that a method named `sorted` was called in a mock.
 
-### 12.4. Chèn lỗi tại ranh giới commit
+### 12.4. Fault injection at commit boundaries
 
-Những điểm nên thử:
+Points to test:
 
-- Sau khi ghi item đầu, trước item tiếp theo.
-- Sau ghi quyết định nhưng trước cập nhật budget.
-- Sau cập nhật budget nhưng trước outbox hoặc command log.
-- Sau tất cả phép ghi nhưng trước commit.
-- Commit thành công rồi mất response.
-- Bên ngoài đã thực hiện nhưng worker chưa ghi nhận.
-- Bù trừ được gửi nhưng chưa rõ kết quả.
+- After writing first item, before next item.
+- After writing decision, before updating budget.
+- After updating budget, before outbox or command log.
+- After all writes, before commit.
+- Commit succeeds, then response is lost.
+- External side executed, before worker records it.
+- Compensation sent, outcome indeterminate.
 
-Mỗi ca phải kiểm tra đúng đơn vị nguyên tử. Với ALL_OR_NOTHING local, phần local tương ứng rollback cùng nhau trước commit. Với PER_ITEM hoặc PER_CHUNK, các đơn vị đã commit trước đó vẫn là kết quả thật.
+Each case must verify the right atomic unit. For local `ALL_OR_NOTHING`, the local portion rolls back together before commit. For `PER_ITEM` or `PER_CHUNK`, previously committed units remain real outcomes.
 
-Không để transaction tự rollback của bộ test che lỗi mà handler thực tế đã commit. Cần đọc lại nguồn sau ranh giới xử lý phù hợp, không chỉ nhìn object đang giữ trong bộ nhớ.
+Do not let a test suite's auto-rollback transaction mask mutations the real handler actually committed. Re-read from storage across an appropriate processing boundary, not just inspecting objects held in memory.
 
-### 12.5. Dữ liệu không được thay đổi khi rollback nguyên tử đã xác nhận
+### 12.5. Data that must remain unchanged on confirmed atomic rollback
 
 ```text
-không có request được duyệt bởi batch thất bại
-không tăng version hoặc revision dở dang
-không có quyết định mới của batch
-không tiêu hạn mức nghiệp vụ của batch
-không có lịch sử thành công giả
-không có outbox thành công từ đơn vị rollback
-không có execution hoặc tác dụng ngoài được khởi chạy sớm
-không xóa kết quả hợp lệ có từ lệnh trước
+no request approved by the failed batch
+no partial version or revision increments
+no new decisions from the batch
+no business quota consumed by the batch
+no fake success history
+no success outbox from the rolled-back unit
+no execution or external effect launched prematurely
+no erasure of valid outcomes from earlier commands
 ```
 
-Log từ chối, số lần thử hoặc bộ đếm bảo vệ có thể thay đổi theo chính sách vận hành. Chúng phải được phân biệt với mức sử dụng nghiệp vụ.
+Rejection logs, attempt counts, or protective counters may change per operational policy. They must be distinguished from business consumption.
 
-Với kết quả chưa rõ, không khẳng định các dòng trên chỉ vì client nhận lỗi. Cần đối soát trước khi kết luận.
+With indeterminate outcomes, never assert the lines above solely because the client received an error. Reconcile before concluding.
 
-### 12.6. Kiểm thử hợp đồng kết quả
+### 12.6. Testing the outcome contract
 
-Xác nhận response và dữ liệu lưu thống nhất về:
+Confirm response and stored data agree on:
 
-- Policy thật sự được chấp nhận.
-- Đơn vị đã commit.
-- Item gây từ chối và mức chi tiết được phép.
-- Item chưa bắt đầu, rollback hoặc chưa rõ.
-- Số item đã chấp nhận khác với số tác dụng ngoài đã hoàn tất.
-- Biên nhận dùng để replay hoặc resume.
-- Kết quả khi cùng key được dùng với manifest khác.
+- Actually accepted policy.
+- Committed units.
+- Rejecting item and permitted detail level.
+- Unstarted, rolled-back, or indeterminate items.
+- Accepted item count distinct from completed external effect count.
+- Receipt used for replay or resume.
+- Outcome when the same key is reused with a different manifest.
 
-Một response PARTIAL không tự là lỗi thiết kế nếu contract cho phép partial. Ngược lại, một response báo lỗi chung không làm việc đã commit một phần trở thành nguyên tử.
+A `PARTIAL` response is not itself a design bug if the contract allows partial. Conversely, a generic error response does not turn a partial commit into an atomic one.
 
-## 13. Bài tập áp dụng
+## 13. Applied exercise
 
-Thiết kế batch duyệt đề nghị mua hàng có quyền theo đối tượng và hạn mức ngày của người duyệt.
+Design a batch purchase-request approval flow with per-object authorization and a daily approver limit.
 
-1. Chọn policy cho từng loại batch và giải thích vì sao client không được tự nới lỏng.
-2. Xác định manifest, itemKey, target trùng và precondition.
-3. Phân biệt bất biến từng item với giới hạn dùng chung qua nhiều batch.
-4. Vẽ transaction ALL_OR_NOTHING bao phủ quyết định, budget, lịch sử, outbox và kết quả lệnh.
-5. Chỉ ra cách tái dùng logic đơn mà không tự commit các item bên trong.
-6. Thiết kế kết quả PER_ITEM và PER_CHUNK, gồm lỗi và trạng thái chưa rõ.
-7. Mô tả replay, resume và hành vi sau khi mất response.
-8. Xác định mốc hủy và cách đối soát phần đã commit hoặc đã xảy ra bên ngoài.
-9. Viết test item cuối lỗi, hai batch tranh budget và hàm đơn tự commit trái contract.
-10. Chọn audit và dữ liệu cần đọc lại để chứng minh policy thực sự được giữ.
+1. Choose the policy for each batch type and explain why the client cannot relax it.
+2. Define manifest, `itemKey`, duplicate targets, and preconditions.
+3. Distinguish per-item invariants from shared limits across multiple batches.
+4. Diagram an `ALL_OR_NOTHING` transaction covering decisions, budget, history, outbox, and command outcomes.
+5. Show how to reuse single-item logic without letting inner items self-commit.
+6. Design `PER_ITEM` and `PER_CHUNK` results, including errors and indeterminate states.
+7. Describe replay, resume, and behavior after a lost response.
+8. Define cancellation boundaries and how to reconcile committed or externally executed parts.
+9. Write tests for last-item failure, two batches contending for budget, and a single function self-committing against the contract.
+10. Choose audits and re-read assertions to prove the policy truly holds.
 
-Một chính sách nguyên tử có giá trị khi client và server cùng hiểu phần nào được chấp nhận, phần nào có thể đã xảy ra và cách tiếp tục an toàn sau lỗi. Ranh giới commit cần đi cùng quyền, state machine, bất biến tổng và nhận diện lệnh để batch không trở thành đường bỏ qua những kiểm soát đã có ở thao tác đơn.
+An atomicity policy is valuable when client and server share the same understanding of what was accepted, what may have occurred, and how to continue safely after failure. Commit boundaries must work alongside permissions, state machines, aggregate invariants, and command identification so batches never become a bypass around controls already enforced on single operations.

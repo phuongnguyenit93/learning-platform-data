@@ -1,33 +1,33 @@
-# API Composition và tổng hợp kết quả khi đang xử lý yêu cầu
+# API Composition and Request-Time Result Aggregation
 
-> **Chủ đề:** Software Design Architecture → System Architecture → Microservices  
-> **Nhóm kiến thức:** Truy vấn liên dịch vụ  
-> **Trọng tâm:** Thiết kế một API trả dữ liệu tổng hợp từ nhiều service tại thời điểm nhận request, bảo toàn quyền sở hữu dữ liệu, quản lý độ trễ, lỗi từng phần và ngữ nghĩa nhất quán.
+> **Topic:** Software Design Architecture → System Architecture → Microservices  
+> **Knowledge Area:** Cross-Service Queries  
+> **Focus:** Designing an API that returns aggregated data from multiple services at request time while preserving data ownership, managing latency, partial failures, and consistency semantics.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Giải thích **API Composition** là mẫu truy vấn liên dịch vụ dạng fan-out/fan-in: nhận một request, lấy dữ liệu từ nhiều service có quyền sở hữu riêng, ghép thành một response dành cho consumer.
-- Phân biệt composition theo yêu cầu với truy vấn cơ sở dữ liệu chung, **CQRS/materialized read model**, Backend for Frontend (BFF), GraphQL federation và quy trình điều phối lệnh nghiệp vụ.
-- Xác định dữ liệu nào thuộc domain nào; không để tầng tổng hợp trở thành một service tự ý ghi hoặc đọc trực tiếp database của các service khác.
-- Thiết kế chuỗi gọi song song hay tuần tự dựa trên **phụ thuộc dữ liệu**, **latency budget**, **fan-out**, **timeout**, giới hạn đồng thời và tài nguyên.
-- Định nghĩa khi nào lỗi của một service làm cả request thất bại; khi nào có thể dùng partial response, cache hoặc stale data mà không làm sai nghiệp vụ.
-- Xử lý khác biệt giữa **ảnh chụp trạng thái của nhiều service tại nhiều thời điểm**, phiên bản dữ liệu, loại tiền, danh tính, tenant và trường hợp không có kết quả.
-- Triển khai ví dụ Java/Spring Boot với WebClient theo hướng không chặn event loop, có timeout theo dependency, fallback có ngữ nghĩa và bảo vệ dữ liệu.
-- Lập kế hoạch kiểm thử contract, fault injection, performance, authorization và khả năng quan sát để chọn giữa API Composition và read model được cập nhật bất đồng bộ.
+- Explain **API Composition** as a fan-out/fan-in cross-service query pattern: receiving one request, fetching data from multiple services with separate ownership, and combining it into a consumer-facing response.
+- Distinguish request-time composition from shared-database queries, **CQRS/materialized read models**, Backend for Frontend (BFF), GraphQL federation, and business command orchestration workflows.
+- Identify which data belongs to which domain; prevent the aggregation layer from becoming a service that arbitrarily writes to or directly reads other services' databases.
+- Design parallel or sequential call chains based on **data dependencies**, **latency budgets**, **fan-out**, **timeouts**, concurrency limits, and resources.
+- Define when one service's failure fails the entire request, and when partial responses, caches, or stale data can be used without violating business correctness.
+- Handle differences among **state snapshots from multiple services at different timestamps**, data versions, currencies, identities, tenants, and missing-result cases.
+- Implement a Java/Spring Boot example using WebClient without blocking the event loop, with per-dependency timeouts, semantic fallbacks, and data protection.
+- Plan contract tests, fault injection, performance tests, authorization checks, and observability to choose between API Composition and asynchronously updated read models.
 
-## 2. Tình huống mở đầu: màn hình chi tiết sản phẩm
+## 2. Opening Scenario: Product Detail Screen
 
-Một ứng dụng thương mại điện tử hiển thị màn hình chi tiết sản phẩm. Client cần nhiều thông tin:
+An e-commerce application renders a product detail screen. The client needs several pieces of information:
 
-- Tên, mô tả, hình ảnh: do **Catalog Service** sở hữu.
-- Giá áp dụng theo khách, vùng và chương trình: do **Pricing Service** sở hữu.
-- Có thể bán/giao ngay hay không: do **Inventory Service** sở hữu.
-- Điểm đánh giá và số lượng đánh giá: do **Review Service** sở hữu.
-- Ưu đãi cho khách: do **Promotion/Eligibility Service** sở hữu.
+- Name, description, images: owned by **Catalog Service**.
+- Applicable price by customer, region, and campaign: owned by **Pricing Service**.
+- Whether it is sellable/shippable immediately: owned by **Inventory Service**.
+- Rating score and review count: owned by **Review Service**.
+- Customer-eligible offers: owned by **Promotion/Eligibility Service**.
 
-Cách đầu tiên là client gọi năm API:
+The first approach is for the client to call five APIs:
 
 ~~~text
 Mobile / Browser
@@ -38,9 +38,9 @@ Mobile / Browser
      +---- GET /promotions/eligible --------> Promotion
 ~~~
 
-Nhược điểm: client phải hiểu topology logic, phối hợp nhiều contract, quản lý năm timeout, xử lý các trạng thái lỗi khác nhau và có thể thực hiện quá nhiều lần round-trip ở môi trường mạng di động.
+Drawbacks: the client must understand logical topology, coordinate multiple contracts, manage five timeouts, handle diverse error states, and potentially perform too many round-trips over mobile networks.
 
-Một hướng là cho client gọi **một API composition**:
+Another approach is to have the client call **one API composition endpoint**:
 
 ~~~text
 Client
@@ -68,14 +68,14 @@ Client
                 Client
 ~~~
 
-Composer gọi các API do service khác **công bố**, chứ không chạy JOIN trực tiếp qua database của chúng. Nó tạo biểu diễn dành cho giao diện, không trở thành nguồn sự thật của giá, tồn kho hoặc đánh giá.
+The Composer calls APIs **published** by other services rather than running JOINs directly across their databases. It creates a UI-oriented representation and does not become the source of truth for pricing, inventory, or reviews.
 
-Ví dụ response:
+Example response:
 
 ~~~json
 {
   "productId": "p-101",
-  "name": "Bàn phím cơ",
+  "name": "Mechanical Keyboard",
   "price": {
     "amountMinorUnits": "1290000",
     "currency": "VND"
@@ -97,70 +97,70 @@ Ví dụ response:
 }
 ~~~
 
-Đây là ví dụ minh họa contract. Giá có thể phụ thuộc identity, tenant và thời điểm; inventory “đang có hàng” chỉ là một snapshot, **không tự bảo đảm giữ hàng khi checkout**.
+This is an illustrative contract example. Prices may depend on identity, tenant, and timestamp; inventory "in stock" is only a snapshot and **does not automatically guarantee stock reservation at checkout**.
 
-## 3. Định nghĩa và phạm vi API Composition
+## 3. Definition and Scope of API Composition
 
-**API Composition** là mẫu triển khai truy vấn mà một thành phần phía trước gọi một hay nhiều service sở hữu dữ liệu, kết hợp response và trả về một view phù hợp với caller **ngay khi request đang được xử lý**.
+**API Composition** is a query implementation pattern in which a front-facing component calls one or more data-owning services, combines their responses, and returns a caller-appropriate view **while the request is being processed**.
 
-Những bước logic:
+Logical steps:
 
-1. Nhận request và xác định caller, tenant, quyền và tham số.
-2. Quyết định dữ liệu cần lấy, chia thành các upstream calls.
-3. Gọi các service phụ thuộc, song song khi độc lập, tuần tự khi có đầu ra làm đầu vào.
-4. Diễn giải kết quả theo contract, xác thực quyền và ràng buộc.
-5. Ghép/biến đổi dữ liệu phục vụ **read view**, kèm metadata khi cần.
-6. Trả response trong ngân sách thời gian; xử lý timeout, dữ liệu thiếu và các lỗi phụ thuộc theo chính sách.
+1. Receive the request and identify caller, tenant, permissions, and parameters.
+2. Determine required data and decompose it into upstream calls.
+3. Call dependent services—in parallel when independent, sequentially when one output feeds another input.
+4. Interpret results per contract and enforce permissions and constraints.
+5. Combine/transform data for the **read view**, including metadata where needed.
+6. Return the response within the time budget; handle timeouts, missing data, and dependency errors according to policy.
 
-### 3.1. Không phải distributed SQL JOIN
+### 3.1. Not a Distributed SQL JOIN
 
-Một cross-service JOIN trực tiếp thường khiến Composer biết bảng nội bộ của nhiều service, làm yếu database ownership và làm cho một migration schema có thể phá vỡ API bên ngoài.
+A direct cross-service JOIN usually exposes internal tables of multiple services to the Composer, weakening database ownership and allowing a schema migration to break external APIs.
 
 ~~~text
-Không nên:
+Avoid:
 Composer -> Catalog DB
          -> Pricing DB
          -> Inventory DB
          -> Review DB
 
-Nên:
+Prefer:
 Composer -> Catalog API
          -> Pricing API
          -> Inventory API
          -> Review API
 ~~~
 
-Có ngoại lệ như dữ liệu analytics hoặc một shared database được tổ chức có chủ đích, nhưng đó **không còn là ví dụ cơ bản của API Composition qua ranh giới dịch vụ**. Muốn dùng shared read model, hãy xác định ownership và hợp đồng cập nhật rõ, thay vì để nhiều service tùy ý truy cập bảng của nhau.
+Exceptions exist, such as analytics data or an intentionally governed shared database, but that is **no longer a basic example of API Composition across service boundaries**. To use a shared read model, define clear ownership and update contracts instead of letting services arbitrarily access each other's tables.
 
-### 3.2. Composition là truy vấn, không phải orchestration giao dịch
+### 3.2. Composition Is Querying, Not Transaction Orchestration
 
-Một request **GET /product-details** có thể đọc Catalog/Pricing/Inventory. Nhưng một request **POST /checkout** cần quyết định giữ hàng, thanh toán, tạo đơn và xử lý rollback/compensation; nó là workflow nghiệp vụ có invariant và side effect.
+A **GET /product-details** request can read Catalog/Pricing/Inventory. By contrast, a **POST /checkout** request must reserve inventory, process payment, create an order, and handle rollbacks/compensation; it is a business workflow with invariants and side effects.
 
-Không nên biến Composer phục vụ giao diện thành coordinator của toàn bộ checkout chỉ vì nó đã biết gọi nhiều service. Các thao tác ghi cần owner và mô hình transaction/saga phù hợp.
+Do not turn a UI-serving Composer into the coordinator for the entire checkout simply because it already knows how to call multiple services. Write operations require proper owners and transaction/saga models.
 
-### 3.3. Không phải mọi dữ liệu đều cần lấy đồng bộ
+### 3.3. Not All Data Needs to Be Fetched Synchronously
 
-Dữ liệu ít thay đổi như rating summary, category metadata có thể lấy từ cache/read model. Giá cá nhân hóa có thể cần phản hồi mới nhất từ Pricing hoặc một giá trị đã được chốt trong nghiệp vụ. Tồn kho cũng cần phân biệt thông tin hiển thị và cam kết reservation.
+Slow-changing data such as rating summaries or category metadata can come from a cache/read model. Personalized pricing may require the latest response from Pricing or a business-locked quote. Inventory must also distinguish display information from reservation commitments.
 
-API Composition hợp lý khi **lợi ích của dữ liệu theo yêu cầu lớn hơn chi phí fan-out và ràng buộc liên kết**.
+API Composition makes sense when **the value of on-demand data outweighs the cost of fan-out and runtime coupling**.
 
-## 4. So sánh với những cách tiếp cận gần nhau
+## 4. Comparison with Related Approaches
 
-| Cách tiếp cận | Tư tưởng | Phù hợp | Đánh đổi |
+| Approach | Core Idea | Best Fit | Trade-offs |
 | --- | --- | --- | --- |
-| **Client-side composition** | Client gọi nhiều service rồi ghép | UI cần linh hoạt và số call ít, mạng tốt | Nhiều round-trip; client quản lý timeout/security |
-| **Server-side API Composition** | Một composer gọi upstream khi nhận request | Màn hình cần dữ liệu từ vài boundary, yêu cầu freshness cao | Tail latency, fan-out, partial failure |
-| **BFF** | API adapter theo web/mobile/partner, thường có composition | Khác biệt rõ giữa các loại client | Thêm runtime và contract cần vận hành |
-| **GraphQL gateway/federation** | Client chọn fields, nhiều resolver/subgraph | Nhiều màn hình cần dữ liệu linh hoạt | N+1, query complexity, security, field ownership |
-| **CQRS materialized read model** | Tạo projection từ event/change trước khi query | Query phức tạp/lưu lượng cao, cần sort/filter liên domain | Eventual consistency, data pipeline, backfill |
-| **API Gateway routing thuần** | Chuyển request đến một upstream theo route | Auth/traffic/routing chung | Không tự ghép nhiều dữ liệu |
-| **Business orchestrator/saga** | Điều phối các lệnh có side effect và state | Đặt hàng/thanh toán/quy trình dài | Recovery, idempotency, compensation |
+| **Client-side composition** | Client calls multiple services and merges | UI needs flexibility, few calls, reliable network | Multiple round-trips; client manages timeouts/security |
+| **Server-side API Composition** | A composer calls upstreams at request time | Screen needs data from a few boundaries with high freshness | Tail latency, fan-out, partial failures |
+| **BFF** | API adapter tailored to web/mobile/partner, often with composition | Clear differences between client types | Additional runtime and contracts to operate |
+| **GraphQL gateway/federation** | Client selects fields across resolvers/subgraphs | Many screens need flexible data shapes | N+1, query complexity, security, field ownership |
+| **CQRS materialized read model** | Builds projections from events/changes ahead of queries | Complex/high-traffic queries, cross-domain sort/filter | Eventual consistency, data pipeline, backfill |
+| **Pure API Gateway routing** | Forwards request to one upstream by route | Shared auth/traffic/routing | Does not aggregate multi-source data itself |
+| **Business orchestrator/saga** | Coordinates commands with side effects and state | Ordering/payment/long-running workflows | Recovery, idempotency, compensation |
 
-Composer có thể nằm trong BFF; gateway chung có thể route vào BFF. **Không nhất thiết nhồi composition vào API Gateway** nếu nó tạo các phụ thuộc nghiệp vụ/triển khai khó quản lý.
+A Composer can live inside a BFF; a shared gateway can route to the BFF. **You do not have to cram composition into the API Gateway** if doing so creates hard-to-manage business or deployment dependencies.
 
-### 4.1. Vị trí triển khai
+### 4.1. Deployment Placement
 
-Một kiến trúc thường gặp:
+A common architecture:
 
 ~~~text
 Web / Mobile
@@ -177,15 +177,15 @@ Product Detail BFF / Composer
      +--------> Review (optional)
 ~~~
 
-Gateway quản lý edge policy (routing, coarse authentication, rate limiting); BFF/Composer thực hiện view mapping; domain services sở hữu dữ liệu và quyền truy cập chi tiết.
+The Gateway manages edge policies (routing, coarse authentication, rate limiting); the BFF/Composer handles view mapping; domain services own data and fine-grained access control.
 
-Một hệ thống nhỏ có thể gộp BFF và gateway nếu trách nhiệm được kiểm soát. Khi số composite endpoints tăng và các domain liên quan thay đổi độc lập, tách runtime hoặc module có thể giúp giữ rõ ownership.
+A small system can combine the BFF and gateway if responsibilities are kept disciplined. As composite endpoints grow and participating domains evolve independently, separating runtimes or modules helps preserve clear ownership.
 
-## 5. Bắt đầu từ contract của response tổng hợp
+## 5. Start from the Composite Response Contract
 
-Trước khi viết các cuộc gọi, cần xác định **response thực sự cam kết điều gì**.
+Before writing downstream calls, define **what the response actually promises**.
 
-Ví dụ hợp đồng đề xuất:
+Example proposed contract:
 
 ~~~http
 GET /v1/product-details/p-101?include=reviews,availability
@@ -197,7 +197,7 @@ Accept: application/json
 {
   "product": {
     "id": "p-101",
-    "name": "Bàn phím cơ",
+    "name": "Mechanical Keyboard",
     "brand": "Example"
   },
   "price": {
@@ -223,42 +223,42 @@ Accept: application/json
 }
 ~~~
 
-Điểm cần quy định:
+Points to specify:
 
-- Trường nào **bắt buộc** để response vẫn có ý nghĩa?
-- Khi một section không thể lấy, trả **null**, bỏ hẳn section hay kèm trạng thái?
-- **UNKNOWN** có nghĩa là không biết, chứ không phải không có hàng.
-- Giá nào được áp dụng: giá niêm yết, giá cá nhân hóa hay giá đã chốt?
-- ObservedAt của từng service nói lên thời điểm dữ liệu được đo, không phải một global transaction timestamp.
-- Có cho phép stale data hay không? Nếu có, trong bao lâu và cách hiển thị?
-- Response có cache được không, theo user/tenant/locale/currency nào?
-- Khi client cần thanh toán, đâu là API có quyền xác nhận giá/tồn kho tại thời điểm commit?
+- Which fields are **mandatory** for the response to remain meaningful?
+- When a section cannot be fetched, return **null**, omit the section, or include a status?
+- **UNKNOWN** means unknown, not out of stock.
+- Which price applies: list price, personalized price, or locked quote?
+- Each service's `observedAt` indicates when the data was measured, not a global transaction timestamp.
+- Is stale data permitted? If so, for how long and how is it displayed?
+- Can the response be cached, and keyed by which user/tenant/locale/currency?
+- When the client proceeds to payment, which API has authority to confirm price/stock at commit time?
 
-Tầng composition nên có **một API contract độc lập** được công bố rõ, không chỉ nối nguyên các JSON fragment của downstream và mong client tự xử lý.
+The composition layer should have **an independent, explicitly published API contract**, rather than stitching raw downstream JSON fragments together and expecting clients to cope.
 
-### 5.1. Một view không nên làm lộ schema nội bộ
+### 5.1. A View Should Not Leak Internal Schemas
 
-Nếu Catalog đổi field title thành displayName, Composer có thể giữ contract public name trong giai đoạn migration. Tuy nhiên mapper phải có owner và test, không âm thầm đổi ngữ nghĩa.
+If Catalog renames `title` to `displayName`, the Composer can preserve the public contract name during migration. However, the mapper must have an owner and tests—never silently alter semantics.
 
-Tránh trả một object chứa quá nhiều trường nội bộ như vendorId, internalCost, secretFlag chỉ vì upstream DTO có chúng. Dùng DTO/mapper riêng và **data minimization**.
+Avoid returning an object bloated with internal fields such as `vendorId`, `internalCost`, or `secretFlag` merely because an upstream DTO contains them. Use dedicated DTOs/mappers and apply **data minimization**.
 
-## 6. Xác định quyền sở hữu dữ liệu và phép JOIN
+## 6. Defining Data Ownership and JOIN Keys
 
-Bảng đầu vào cần được xác lập:
+An input table should be established:
 
-| Dữ liệu | Source of truth | Truy vấn/khóa liên kết | Ai quyết định nghiệp vụ |
+| Data | Source of Truth | Query / Join Key | Business Authority |
 | --- | --- | --- | --- |
 | Product metadata | Catalog | productId/SKU | Catalog |
-| Giá theo thị trường/khách | Pricing | productId + currency + customer context | Pricing |
-| Tồn kho có thể bán | Inventory | SKU + fulfillment location | Inventory |
-| Tổng hợp đánh giá | Review | productId | Review |
-| Ưu đãi cá nhân | Promotion/Eligibility | principal + cart/product context | Promotion |
-| Đơn đã đặt | Order | orderId/customerId | Order |
-| Quyền xem dữ liệu | Service sở hữu, theo identity context | tenantId + resourceId | Domain owner |
+| Market/customer price | Pricing | productId + currency + customer context | Pricing |
+| Sellable inventory | Inventory | SKU + fulfillment location | Inventory |
+| Review summary | Review | productId | Review |
+| Personal offers | Promotion/Eligibility | principal + cart/product context | Promotion |
+| Placed orders | Order | orderId/customerId | Order |
+| Data visibility rights | Owning service, by identity context | tenantId + resourceId | Domain owner |
 
-### 6.1. Khóa liên kết cần có contract
+### 6.1. Join Keys Require Contracts
 
-ProductId của Catalog không nhất thiết đồng nhất với SKU của Inventory. Nếu là hai ID khác nhau, cần mapping được sở hữu chính thức:
+Catalog's `productId` is not necessarily identical to Inventory's `SKU`. If they are distinct IDs, an officially owned mapping is required:
 
 ~~~text
 Catalog product p-101
@@ -266,23 +266,23 @@ Catalog product p-101
    +-- variant v-12 → inventory sku-88
 ~~~
 
-Nếu Composer tự giả định p-101 = sku-101, kết quả sai có thể không gây lỗi HTTP. Có thể dùng một API mapping do Catalog sở hữu, hoặc một view được cung cấp sẵn với variant/SKU, thay vì đoán từ chuỗi ID.
+If the Composer assumes `p-101 = sku-101`, wrong results may occur without raising an HTTP error. Use a Catalog-owned mapping API or a pre-supplied view containing variant/SKU rather than guessing from ID strings.
 
-### 6.2. Giá và tiền tệ không được ghép tùy tiện
+### 6.2. Prices and Currencies Cannot Be Combined Arbitrarily
 
-Một response Catalog ở VND, Pricing ở USD và Promotion áp dụng chiết khấu theo VND không thể chỉ cộng/trừ raw number. Phải có quy tắc về loại tiền, đơn vị nhỏ nhất, rounding và thời điểm áp giá do Pricing/Order công bố.
+A Catalog response in VND, Pricing in USD, and Promotion discount in VND cannot simply have raw numbers added or subtracted. Rules for currency, minor units, rounding, and pricing effective time published by Pricing/Order are required.
 
-Composer chỉ nên map **giá đã được domain service tính hợp lệ**, không tự tính lại toàn bộ quy tắc thuế/giảm giá.
+The Composer should only map **prices validly calculated by domain services**, not reimplement all tax/discount rules itself.
 
-### 6.3. Authorization là điều kiện của phép JOIN
+### 6.3. Authorization Is a Precondition of the JOIN
 
-Nếu một Order thuộc tenant A, Composer không được lấy thêm Customer Profile của tenant B rồi ghép vào cùng response. Đầu vào lấy từ request (orderId, customerId) **không phải bằng chứng quyền truy cập**. Mỗi service phải kiểm principal/tenant/resource ownership phù hợp; Composer không được trở thành đường bypass.
+If an Order belongs to tenant A, the Composer must not fetch a Customer Profile from tenant B and join them into the same response. Request inputs (`orderId`, `customerId`) are **not proof of access rights**. Each service must verify principal/tenant/resource ownership appropriately; the Composer must not become a bypass path.
 
-## 7. Fan-out/fan-in: song song hay tuần tự?
+## 7. Fan-Out/Fan-In: Parallel or Sequential?
 
-### 7.1. Các lời gọi độc lập nên cân nhắc song song
+### 7.1. Independent Calls Should Consider Parallel Execution
 
-Với Product Detail, Catalog, Pricing và Review có thể độc lập nếu caller đã có productId hợp lệ và mỗi service hiểu cùng identifier.
+For Product Detail, Catalog, Pricing, and Review may be independent if the caller already has a valid `productId` and every service understands the same identifier.
 
 ~~~text
 t=0ms  Composer receives request
@@ -294,13 +294,13 @@ t=0ms  Composer receives request
                              Compose + respond
 ~~~
 
-Nếu gọi **tuần tự** 120 + 180 + 90 + 140 = 530 ms chỉ cho thời gian upstream. Nếu gọi song song và không có phụ thuộc, phần chờ upstream lý tưởng gần **max(120, 180, 90, 140) = 180 ms** cộng overhead, queueing, network và mapping. Đây là số minh họa, không phải metric thực tế.
+Called **sequentially**, upstream time alone is `120 + 180 + 90 + 140 = 530 ms`. Called in parallel with no dependencies, the ideal upstream wait approaches **`max(120, 180, 90, 140) = 180 ms`** plus overhead, queuing, network, and mapping. These are illustrative numbers, not real-world metrics.
 
-Nhưng gọi song song nhiều phụ thuộc sẽ tạo **nhiều request downstream đồng thời** và tăng xác suất ít nhất một thành phần chậm.
+However, calling many dependencies in parallel creates **higher concurrent downstream load** and increases the probability that at least one component is slow.
 
-### 7.2. Phụ thuộc dữ liệu buộc một phần tuần tự
+### 7.2. Data Dependencies Force Partial Sequentiality
 
-Ví dụ Inventory cần variantSku được lấy từ Catalog:
+For example, Inventory needs `variantSku` retrieved from Catalog:
 
 ~~~text
 Request
@@ -316,58 +316,58 @@ Catalog.lookupProduct(productId)
                                                     Compose response
 ~~~
 
-Không thể gọi Inventory đúng khi chưa biết variantSku, trừ khi có key được contract đảm bảo từ client hoặc store dùng chung. Cố gọi song song bằng ID đoán được là lỗi business mapping.
+Inventory cannot be called accurately before knowing `variantSku`, unless a contract-guaranteed key comes from the client or a shared lookup. Attempting parallel calls with guessed IDs is a business mapping bug.
 
-### 7.3. Critical path
+### 7.3. Critical Path
 
-Với các dependency:
+Given dependencies:
 
-- Catalog cần 100 ms.
-- Sau Catalog, Pricing cần 150 ms và Inventory cần 220 ms.
-- Review chạy song song từ đầu mất 180 ms.
+- Catalog takes 100 ms.
+- After Catalog, Pricing takes 150 ms and Inventory takes 220 ms.
+- Review runs in parallel from the start and takes 180 ms.
 
-Critical path theo cấu trúc giả định xấp xỉ **100 + max(150, 220) = 320 ms**, chưa tính overhead. Độ trễ không đơn giản là tổng tất cả calls, cũng không đơn giản là max khi có nhánh tuần tự.
+The assumed structural critical path is roughly **`100 + max(150, 220) = 320 ms`**, excluding overhead. Latency is neither simply the sum of all calls nor simply the max when sequential branches exist.
 
-**Thiết kế tốt:** vẽ DAG phụ thuộc của request, đánh dấu các calls bắt buộc, chi phí, timeout và điểm có thể chuyển sang cache/read model.
+**Good design:** draw the request's dependency DAG, mark required calls, costs, timeouts, and candidates to offload to caches/read models.
 
-## 8. Tail latency và xác suất lỗi của fan-out
+## 8. Tail Latency and Failure Probability of Fan-Out
 
-Giả sử mỗi upstream riêng lẻ có độ tin cậy 99,9% trong một cửa sổ đo và giả sử **độc lập** chỉ để minh họa. Nếu composer cần cả 5 upstream thành công, xác suất thành công đồng thời lý tưởng là:
+Suppose each individual upstream has 99.9% reliability over a measurement window, assuming **independence** strictly for illustration. If the composer needs all 5 upstreams to succeed, the ideal simultaneous success probability is:
 
 ~~~text
 0.999 ^ 5 ≈ 0.9950 = 99.50%
 ~~~
 
-Con số này thấp hơn 99,9% của từng upstream. Trong thực tế, lỗi thường **tương quan** (chung DB, network, identity provider, overload), nên không được suy SLO bằng một phép nhân đơn giản cho production.
+This is lower than any single upstream's 99.9%. In practice, failures are often **correlated** (shared DB, network, identity provider, overload), so production SLOs must never be derived via simple multiplication.
 
-### 8.1. Một lời gọi chậm có thể kéo dài toàn response
+### 8.1. One Slow Call Can Stall the Whole Response
 
-Với fan-out bắt buộc, thời gian phản hồi thường phụ thuộc vào **nhánh chậm nhất** trong critical path. Ngay cả nếu median mỗi service tốt, P99 của request tổng hợp có thể xấu hơn nhiều.
+With mandatory fan-out, response time usually depends on the **slowest branch** on the critical path. Even if each service's median is good, the composite request's P99 can be much worse.
 
-Các yếu tố tạo tail latency:
+Factors creating tail latency:
 
-- Queueing ở HTTP connection pool.
-- Thread pool/event loop bị nghẽn.
-- Database lock hoặc query tốn chi phí.
-- Garbage collection và CPU saturation.
-- Retry thêm các lượt gọi.
-- Dependency không có timeout hoặc timeout quá lớn.
-- N+1 query do gọi từng item riêng.
-- Shared resource contention khi nhiều composite requests chạy cùng lúc.
+- Queuing in HTTP connection pools.
+- Blocked thread pools/event loops.
+- Database locks or expensive queries.
+- Garbage collection and CPU saturation.
+- Retries adding extra attempts.
+- Dependencies with no timeout or overly large timeouts.
+- N+1 queries from calling per item individually.
+- Shared resource contention when many composite requests run concurrently.
 
-### 8.2. Fan-out amplification
+### 8.2. Fan-Out Amplification
 
-Một request client có thể tạo 5 calls. Với 1.000 request/giây, service tổng hợp có thể sinh khoảng 5.000 calls/giây ở backend trong mô hình đơn giản, chưa tính retry và cache.
+One client request can generate 5 calls. At 1,000 requests/second, the composition service generates roughly 5,000 backend calls/second in a simple model, before accounting for retries and caching.
 
-Nếu mỗi dependency được gọi cho từng item trong danh sách, tải có thể tăng mạnh hơn. Ví dụ trả 20 products, mỗi product gọi Price và Inventory riêng, sẽ có khoảng **40 upstream calls** cộng catalog call. Khi client gửi nhiều request song song, saturation xảy ra nhanh.
+If each dependency is called per item in a list, load escalates much faster. For example, returning 20 products where each product triggers separate Price and Inventory calls produces roughly **40 upstream calls** plus the catalog call. When clients send concurrent requests, saturation hits quickly.
 
-Cần thiết kế batching, aggregation endpoint, giới hạn pageSize/fan-out, concurrency budget và cache thích hợp.
+Design batching, aggregation endpoints, `pageSize`/fan-out limits, concurrency budgets, and appropriate caching.
 
-## 9. Ngân sách thời gian end-to-end
+## 9. End-to-End Time Budgets
 
-Không nên cài mỗi downstream timeout 5 giây rồi để client deadline 2 giây. Những call còn chờ sau khi client đã từ bỏ chỉ tiêu tốn tài nguyên.
+Never configure every downstream timeout to 5 seconds while the client deadline is 2 seconds. Calls still waiting after the client has given up merely waste resources.
 
-Một ví dụ ngân sách minh họa:
+An illustrative budget:
 
 ~~~text
 Client deadline: 800ms
@@ -378,52 +378,52 @@ Client deadline: 800ms
   |
   | Upstream critical-path budget: ~600ms
   |
-  | Safety margin, network, queueing: phần còn lại
+  | Safety margin, network, queueing: remainder
 ~~~
 
-Các giá trị chỉ để minh họa; deadline thật phải dựa trên SLO và phép đo. Cần phân biệt **connect timeout**, **response/read timeout**, **overall request timeout** và **idle timeout** cho stream.
+Values are illustrative; actual deadlines must rely on SLOs and measurements. Distinguish **connect timeout**, **response/read timeout**, **overall request timeout**, and **idle timeout** for streams.
 
-### 9.1. Thời hạn còn lại cần được truyền hoặc tính
+### 9.1. Remaining Budget Must Be Propagated or Computed
 
-Nếu request đến Composer khi chỉ còn 250 ms theo deadline của client, không nên gọi Pricing với timeout mới 2 giây. Có thể dùng deadline context tương thích trên các hop hoặc tính thời gian còn lại theo chính sách.
+If a request reaches the Composer with only 250 ms left on the client deadline, do not call Pricing with a fresh 2-second timeout. Propagate a compatible deadline context across hops or compute remaining time per policy.
 
-Duy trì cùng một ngân sách giúp tránh request orphan sau khi caller đã timeout, nhất là khi một service khác lại gọi tiếp dependency tầng sau.
+Maintaining a shared budget prevents orphan requests after the caller has timed out, especially when another service calls further downstream dependencies.
 
-### 9.2. Timeout không đồng nghĩa nguồn dữ liệu không tồn tại
+### 9.2. A Timeout Does Not Mean the Data Does Not Exist
 
-Nếu Inventory timeout, trạng thái đúng có thể là UNKNOWN hoặc TEMPORARILY_UNAVAILABLE. Không tự đổi thành OUT_OF_STOCK; việc này có thể làm giảm doanh số và sai báo cáo.
+If Inventory times out, the accurate state may be `UNKNOWN` or `TEMPORARILY_UNAVAILABLE`. Do not turn it into `OUT_OF_STOCK`; doing so can cost sales and corrupt reports.
 
-Nếu Pricing timeout, không tự trả giá 0 hoặc giá cũ chưa được phép chỉ để giữ HTTP 200. Mỗi loại dữ liệu phải có fallback được **business owner** cho phép.
+If Pricing times out, do not return a price of 0 or an unapproved stale price just to preserve HTTP 200. Every data type must have a fallback approved by its **business owner**.
 
-## 10. Required và optional dependencies: quyết định chính sách lỗi từng phần
+## 10. Required and Optional Dependencies: Defining Partial Failure Policies
 
-Một composer cần phân biệt:
+A composer must distinguish:
 
-- **Required:** nếu không có dữ liệu này thì response không an toàn/không còn ý nghĩa theo contract.
-- **Optional:** nếu thiếu, vẫn có thể trả một view hợp lệ với biểu diễn thiếu rõ.
-- **Conditional:** bắt buộc trong một ngữ cảnh nhưng không bắt buộc ở ngữ cảnh khác, ví dụ địa chỉ giao hàng khi client chỉ xem sản phẩm.
+- **Required:** without this data, the response is unsafe or meaningless per contract.
+- **Optional:** if missing, a valid view can still be returned with explicit missing indicators.
+- **Conditional:** mandatory in one context but optional in another, e.g., shipping address when the client is only browsing products.
 
-Ví dụ Product Detail:
+Product Detail example:
 
-| Dependency | Chính sách giả định | Khi lỗi | Vì sao |
+| Dependency | Illustrative Policy | On Failure | Why |
 | --- | --- | --- | --- |
-| Catalog | Required | Trả lỗi upstream hoặc not found theo nguyên nhân | Không có danh tính sản phẩm để trình bày |
-| Pricing | Required nếu đang đưa nút mua với giá | Không trả giá không xác minh; có thể báo 503 | Không được hiển thị/chốt giá sai |
-| Inventory | Optional để xem, required để cam kết mua nếu policy yêu cầu | UNKNOWN/disable buy hoặc trả lỗi khi checkout | Snapshot tồn kho không phải reservation |
-| Review | Optional | Ẩn rating hoặc đánh dấu unavailable | Không thay invariant giao dịch |
-| Recommendation | Optional | Không hiện đề xuất | UX suy giảm nhưng phần chính vẫn có nghĩa |
+| Catalog | Required | Return upstream error or not found per cause | No product identity to present |
+| Pricing | Required if showing a buy button with price | Do not return unverified price; e.g., return 503 | Must not display/lock wrong prices |
+| Inventory | Optional for viewing, required to commit purchase if policy dictates | UNKNOWN/disable buy or error at checkout | Inventory snapshot is not a reservation |
+| Review | Optional | Hide rating or mark unavailable | Does not alter transaction invariants |
+| Recommendation | Optional | Omit recommendations | Degraded UX but core remains meaningful |
 
-Chính sách này là **ví dụ để suy luận**, không áp đặt cho mọi doanh nghiệp. Có sản phẩm cho phép đặt trước hàng hết; có sản phẩm bắt buộc kiểm tồn trước khi hiển thị giá. Chọn required/optional dựa trên consumer contract và invariants.
+This policy is **an example for reasoning**, not a rule for every business. Some products allow backordering out-of-stock items; others require stock checks before showing prices. Choose required/optional based on consumer contracts and invariants.
 
-### 10.1. Partial response phải tường minh
+### 10.1. Partial Responses Must Be Explicit
 
-Một response HTTP 200 có thể chứa các section unavailable nếu contract công bố việc thiếu dữ liệu như một kết quả hợp lệ:
+An HTTP 200 response can contain unavailable sections if the contract defines missing data as a valid outcome:
 
 ~~~json
 {
   "product": {
     "id": "p-101",
-    "name": "Bàn phím cơ"
+    "name": "Mechanical Keyboard"
   },
   "price": {
     "amountMinorUnits": "1290000",
@@ -442,15 +442,15 @@ Một response HTTP 200 có thể chứa các section unavailable nếu contract
 }
 ~~~
 
-Không dùng 206 Partial Content như một mã mặc định cho mọi partial business response: trong HTTP, 206 gắn với range request semantics. Một số ứng dụng cân nhắc 207 Multi-Status theo ngữ cảnh riêng, nhưng không phải tiêu chuẩn thay thế cho contract tổng hợp thông thường. **Điều quan trọng là body/status của public API được định nghĩa rõ**.
+Do not use 206 Partial Content as a default code for every partial business response: in HTTP, 206 is tied to range request semantics. Some applications consider 207 Multi-Status in specific contexts, but it is not a standard replacement for normal composite contracts. **What matters is a clearly defined public API body and status.**
 
-### 10.2. Không biến lỗi phân quyền thành “mất dữ liệu tùy chọn”
+### 10.2. Do Not Turn Authorization Errors into "Missing Optional Data"
 
-Nếu Review trả 403 vì caller không có quyền xem một loại dữ liệu, Composer không nên tự lấy lại bằng service credential rộng và ghép vào response. Nếu một service trả 401/403, cần phân biệt credential propagation/configuration failure với quyền không được cấp. Không nên nuốt lỗi bảo mật như một timeout bình thường.
+If Review returns 403 because the caller lacks permission to view a type of data, the Composer must not re-fetch it using broad service credentials and merge it into the response. If a service returns 401/403, distinguish credential propagation/configuration failure from denied permissions. Never swallow security errors as ordinary timeouts.
 
-### 10.3. Fallback và stale data phải có thông tin nguồn
+### 10.3. Fallbacks and Stale Data Must Include Provenance
 
-Nếu dùng cache:
+When using a cache:
 
 ~~~json
 {
@@ -468,48 +468,48 @@ Nếu dùng cache:
 }
 ~~~
 
-Không phải mọi API cần trả chi tiết freshness cho client, nhưng hệ thống cần có chính sách/telemetry biết dữ liệu nào stale. Với dữ liệu tiền và authorization, stale fallback phải được hạn chế hoặc cấm theo invariant.
+Not every API needs to expose freshness details to clients, but the system must have policies/telemetry tracking which data is stale. For money and authorization data, stale fallbacks must be restricted or prohibited per invariants.
 
-## 11. Nhất quán dữ liệu: không có “ảnh chụp chung” tự động
+## 11. Data Consistency: No Automatic "Shared Snapshot"
 
-Composer gọi nhiều service ở các thời điểm khác nhau:
+The Composer calls multiple services at different instants:
 
 ~~~text
-09:00:00.100 Catalog trả product ACTIVE
-09:00:00.130 Pricing trả giá 1.290.000 VND
-09:00:00.210 Inventory trả available=true
-09:00:00.240 Catalog thay trạng thái DISCONTINUED
-09:00:00.260 Composer trả response
+09:00:00.100 Catalog returns product ACTIVE
+09:00:00.130 Pricing returns price 1,290,000 VND
+09:00:00.210 Inventory returns available=true
+09:00:00.240 Catalog changes state to DISCONTINUED
+09:00:00.260 Composer returns response
 ~~~
 
-Response có thể ghép các giá trị **mỗi giá trị đúng ở thời điểm nó được đọc**, nhưng chưa chắc từng tồn tại đồng thời như một snapshot toàn cục. Đó là giới hạn tự nhiên của query-time composition khi các service có transaction độc lập.
+The response may combine values **each valid at the moment it was read**, yet never simultaneously existing as a global snapshot. That is a natural limit of query-time composition when services have independent transactions.
 
-### 11.1. Các mức yêu cầu cần phân biệt
+### 11.1. Consistency Levels to Distinguish
 
-- **Best-effort current view:** dữ liệu gần thời điểm request, chấp nhận lệch nhỏ.
-- **Bounded staleness:** dữ liệu không được cũ quá ngưỡng công bố.
-- **Read-your-writes:** sau khi client sửa một resource, lần đọc tiếp theo phải thấy thay đổi trong phạm vi contract.
-- **Monotonic reads:** caller không quan sát dữ liệu “quay ngược” theo một cách bị cấm.
-- **Snapshot consistency:** tất cả dữ liệu phải tương ứng cùng logical version/time theo một mô hình phối hợp.
-- **Transactional correctness:** tại thời điểm commit lệnh nghiệp vụ, invariant phải được bảo vệ bởi service owner.
+- **Best-effort current view:** data near request time, tolerating slight skew.
+- **Bounded staleness:** data no older than a published threshold.
+- **Read-your-writes:** after a client modifies a resource, subsequent reads must see the change within contract scope.
+- **Monotonic reads:** the caller does not observe data "moving backward" in a prohibited manner.
+- **Snapshot consistency:** all data corresponds to the same logical version/time via a coordination mechanism.
+- **Transactional correctness:** at business command commit time, invariants are protected by the service owner.
 
-Không nên gán “strongly consistent” cho một composite response chỉ vì các HTTP calls chạy song song.
+Do not label a composite response "strongly consistent" just because the HTTP calls ran in parallel.
 
-### 11.2. Version và correlation dữ liệu
+### 11.2. Data Versions and Correlation
 
-Khi cần liên hệ, có thể các services trả metadata như productVersion, priceListVersion, inventorySnapshotTime hoặc event sequence. Composer dùng nó để phát hiện một số cặp giá trị không tương thích hoặc hiển thị độ mới.
+When correlation is needed, services can return metadata such as `productVersion`, `priceListVersion`, `inventorySnapshotTime`, or event sequence. The Composer uses them to detect certain incompatible value pairs or indicate freshness.
 
-Nhưng chỉ có observedAt từ các đồng hồ khác nhau không tạo transaction snapshot. Muốn snapshot thực sự, cần cơ chế thiết kế đặc biệt như version barrier, shared logical timestamp, query coordinator có hỗ trợ hoặc read model phù hợp; chi phí có thể cao.
+However, `observedAt` timestamps from unsynchronized clocks do not create a transactional snapshot. True snapshots require specialized mechanisms such as version barriers, shared logical timestamps, coordinator support, or suitable read models—often at higher cost.
 
-### 11.3. Checkout phải xác nhận lại invariant
+### 11.3. Checkout Must Re-Verify Invariants
 
-Product Detail có thể hiển thị “còn hàng” lúc 09:00. Người dùng bấm mua lúc 09:02. Inventory có thể đã hết. **Order/Inventory phải kiểm tra và reserve tại thời điểm nghiệp vụ yêu cầu**, không tin nguyên kết quả composition cũ để commit.
+Product Detail may show "in stock" at 09:00. The user clicks buy at 09:02. Inventory may now be exhausted. **Order/Inventory must verify and reserve at the time the business operation requires**, rather than trusting an old composition result to commit.
 
-Tương tự, Pricing/Order phải quyết định giá cuối được chốt theo contract, thay vì tin price field do client gửi lại.
+Similarly, Pricing/Order must determine the final locked price per contract rather than trusting a price field echoed back by the client.
 
-## 12. N+1 calls và batching
+## 12. N+1 Calls and Batching
 
-Một trang danh sách có 30 sản phẩm. Cách naïve:
+A listing page has 30 products. The naive approach:
 
 ~~~text
 GET /catalog/products?pageSize=30
@@ -520,11 +520,11 @@ GET /catalog/products?pageSize=30
        GET /review/{id}
 ~~~
 
-Tổng có thể là **1 + 30 × 3 = 91 upstream requests** cho một trang. Dù gọi song song, hệ thống tiêu tốn kết nối, CPU, headers, auth validation và dễ đánh vào rate limit.
+This totals **1 + 30 × 3 = 91 upstream requests** for a single page. Even in parallel, the system burns connections, CPU, headers, auth validation, and easily hits rate limits.
 
-### 12.1. Batch endpoints
+### 12.1. Batch Endpoints
 
-Một thiết kế thích hợp hơn:
+A more suitable design:
 
 ~~~http
 POST /internal/prices:batch
@@ -559,54 +559,54 @@ Content-Type: application/json
 }
 ~~~
 
-Cú pháp POST được dùng để truyền tập khóa lớn, nhưng contract vẫn có thể là query/read-only. Phải xác định limit batch size, thứ tự trả, missing item, lỗi từng item, authorization và caching.
+POST syntax is used to pass a large key set while the contract remains query/read-only. Define batch size limits, response ordering, missing items, per-item errors, authorization, and caching.
 
-### 12.2. Chiến lược khác
+### 12.2. Other Strategies
 
-- Chỉ lấy dữ liệu thật sự cần trên trang hiện tại.
-- Cung cấp endpoint search/list đã có summary do service owner quản lý.
-- Dùng DataLoader/batching nếu là GraphQL để tránh N+1 resolver.
-- Caching phần ít thay đổi với key và TTL đúng.
-- Materialized read model cho các màn hình có fan-out lớn, filter/sort phức tạp hoặc traffic cao.
-- Truy vấn từng section khi người dùng mở một tab thay vì tải mọi thứ ngay.
-- Giới hạn số productIds/client pageSize và quy tắc fan-out amplification.
+- Fetch only data actually needed on the current page.
+- Provide summary-enriched search/list endpoints managed by the service owner.
+- Use DataLoader/batching in GraphQL to avoid resolver N+1s.
+- Cache slow-changing sections with proper keys and TTLs.
+- Use materialized read models for screens with heavy fan-out, complex filters/sorts, or high traffic.
+- Lazy-load sections when the user opens a tab instead of fetching everything upfront.
+- Cap `productIds`/client `pageSize` and enforce fan-out amplification rules.
 
-Không nên tăng thread pool vô hạn để che một query plan không hiệu quả.
+Never scale thread pools indefinitely to mask an inefficient query plan.
 
-## 13. Giới hạn số upstream calls và tài nguyên
+## 13. Bounding Upstream Calls and Resources
 
-Một query có thể được mở rộng theo request:
+A query can expand per request:
 
 ~~~text
 GET /v1/product-details?ids=1000-items
 ~~~
 
-Nếu composer gọi một service cho mỗi item, một request user có thể tạo hàng nghìn kết nối. Do đó cần giới hạn đầu vào:
+If the composer calls a service per item, one user request can open thousands of connections. Enforce input bounds:
 
-- Max item count/page size.
-- Max fan-out calls trên mỗi request.
-- Max nested depth hoặc query cost với GraphQL.
-- Giới hạn concurrency đang gọi một downstream.
-- Queue length và thời gian chờ connection pool.
-- Payload size và giới hạn body của response tổng hợp.
-- Per-tenant/user quota và abuse controls.
-- Cancellation khi client disconnect để không tiêu tốn tài nguyên vô ích.
+- Max item count / page size.
+- Max fan-out calls per request.
+- Max nested depth or query cost in GraphQL.
+- Concurrency limits per downstream.
+- Queue length and connection pool wait time.
+- Payload size and composite response body limits.
+- Per-tenant/user quotas and abuse controls.
+- Cancellation on client disconnect to avoid wasting resources.
 
 ### 13.1. Bulkhead
 
-Bulkhead chia tài nguyên theo dependency hoặc route để Inventory chậm không làm nghẽn mọi request Catalog. Có thể giới hạn số call đồng thời đến Review riêng, sử dụng semaphore/connection pool có mức trần và trả fallback khi bão hòa.
+Bulkheads partition resources by dependency or route so slow Inventory calls do not starve all Catalog requests. Limit concurrent calls to Review separately using capped semaphores/connection pools and return fallbacks when saturated.
 
-Nếu giới hạn quá thấp sẽ làm tăng lỗi giả; nếu quá cao sẽ làm downstream overload. Chọn mức dựa trên capacity measurement, SLO và load test.
+Limits set too low cause false errors; limits set too high overload downstreams. Choose thresholds based on capacity measurements, SLOs, and load testing.
 
-### 13.2. Chống queue vô hạn
+### 13.2. Preventing Unbounded Queues
 
-Nếu mỗi request xếp thêm vào một hàng chờ không giới hạn, độ trễ tăng và request sẽ hết hạn trước khi được xử lý. Thường nên có admission control/load shedding và response lỗi rõ khi vượt budget, thay vì tiếp tục nhận công việc không thể hoàn tất.
+If every request piles into an unbounded queue, latency rises and requests expire before processing. Prefer admission control/load shedding and clear error responses when budgets are exceeded rather than accepting work that cannot finish.
 
-## 14. Ví dụ Spring Boot WebClient: composition song song
+## 14. Spring Boot WebClient Example: Parallel Composition
 
-Ví dụ giả định ứng dụng sử dụng Spring Boot WebFlux hoặc Reactor, các service clients trả Mono và DTO có contract rõ.
+This example assumes Spring Boot WebFlux or Reactor, with service clients returning `Mono` and DTOs having clear contracts.
 
-### 14.1. DTO và trạng thái tổng hợp
+### 14.1. DTOs and Composite State
 
 ~~~java
 public record ProductDto(
@@ -639,9 +639,9 @@ public record ProductDetailView(
 ) {}
 ~~~
 
-Đây là representation minh họa; code production còn cần validation, domain mapping, handling null, error model và authorization.
+These are illustrative representations; production code also requires validation, domain mapping, null handling, an error model, and authorization.
 
-### 14.2. Các client chuyên trách
+### 14.2. Dedicated Clients
 
 ~~~java
 public interface CatalogClient {
@@ -661,11 +661,11 @@ public interface ReviewClient {
 }
 ~~~
 
-Mỗi client nên chịu trách nhiệm URI, auth context, mapping, error classification, connection pool và telemetry cho downstream của mình. Composer không nên chứa chuỗi URL rải rác khắp nghiệp vụ.
+Each client should own the URI, auth context, mapping, error classification, connection pool, and telemetry for its downstream. The Composer should not scatter URL strings across business logic.
 
-### 14.3. Phần bắt buộc và tùy chọn
+### 14.3. Required and Optional Parts
 
-Một ví dụ:
+An example:
 
 ~~~java
 @Service
@@ -690,7 +690,7 @@ public class ProductDetailComposer {
     public Mono<ProductDetailView> getDetail(
             String productId, String customerId) {
 
-        // Catalog bắt buộc và trả SKU để gọi downstream.
+        // Catalog is required and supplies the SKU for downstream calls.
         return catalog.getProduct(productId)
             .flatMap(product -> {
 
@@ -734,7 +734,7 @@ public class ProductDetailComposer {
 }
 ~~~
 
-**Chú ý kỹ thuật:** hàm PricingClient ở interface có hai tham số trong ví dụ; ở implementation thật, khi gọi phải truyền đủ customerId để lấy giá theo người dùng. Trong đoạn code trên cần sử dụng chính xác chữ ký phương thức đã định nghĩa; một phiên bản nhất quán là:
+**Technical note:** `PricingClient` in the interface has two parameters in the example; in real implementation, pass `customerId` as well to obtain customer-specific pricing. The code snippet above must match the defined method signature; a consistent version is:
 
 ~~~java
 Mono<PriceDto> price = pricing
@@ -742,11 +742,11 @@ Mono<PriceDto> price = pricing
     .timeout(Duration.ofMillis(250));
 ~~~
 
-Mẫu ở đây tập trung làm rõ luồng dữ liệu. Không nên lấy đoạn code mà không thống nhất DTO/call signature và security context. Đặc biệt, việc onErrorResume với mọi lỗi là quá rộng nếu bao gồm 401/403, lỗi parsing hoặc cấu hình; phần dưới đưa ra policy cụ thể hơn.
+The pattern here focuses on clarifying data flow. Do not copy snippets without aligning DTO/call signatures and security context. In particular, using `onErrorResume` on all errors is overly broad if it catches 401/403, parsing, or configuration errors; the next section shows a stricter policy.
 
-### 14.4. Phân loại lỗi trước khi fallback
+### 14.4. Classify Errors Before Falling Back
 
-Thay vì nuốt mọi exception, thiết kế một bộ phân loại:
+Instead of swallowing all exceptions, design a classifier:
 
 ~~~java
 private Mono<AvailabilityDto> safeAvailability(String sku) {
@@ -759,26 +759,26 @@ private Mono<AvailabilityDto> safeAvailability(String sku) {
 }
 ~~~
 
-Không fallback tương tự cho ForbiddenException hoặc UnauthenticatedException. Chúng cần được xử lý thành lỗi quyền/credential theo contract; nếu không, hệ thống có thể vô tình che security misconfiguration thành “không có tồn kho”.
+Do not apply similar fallbacks to `ForbiddenException` or `UnauthenticatedException`. They must be surfaced as permission/credential errors per contract; otherwise, the system can silently mask a security misconfiguration as "inventory unavailable."
 
-### 14.5. Mono.zip và xử lý kết quả rỗng
+### 14.5. Mono.zip and Handling Empty Results
 
-Mono.zip cần các nguồn phát ra item. Nếu một Mono hoàn thành rỗng, zip có thể không phát giá trị kết hợp. Vì vậy phải phân biệt **not found** với **empty success**, và quyết định:
+`Mono.zip` requires each source to emit an item. If a `Mono` completes empty, `zip` may emit no combined value. Distinguish **not found** from **empty success**, and decide:
 
-- Catalog not found: public 404 nếu tài nguyên không tồn tại và caller có quyền biết.
-- Pricing not found: không tự giá bằng 0; trả lỗi domain thích hợp.
-- Review không có đánh giá: trả count=0 theo contract.
-- Review service lỗi: trả trạng thái UNAVAILABLE, khác với “chưa có review”.
+- Catalog not found: return 404 if the resource does not exist and the caller is permitted to know.
+- Pricing not found: do not default price to 0; return an appropriate domain error.
+- Review has no ratings: return `count=0` per contract.
+- Review service error: return `UNAVAILABLE` status, distinct from "no reviews yet."
 
-Cách dùng placeholder/null/Optional cần nhất quán với DTO và serializer. Dữ liệu “không tồn tại” và “tạm không truy xuất được” không nên trộn lẫn.
+Handling placeholders/null/Optional must align with DTOs and serializers. "Does not exist" and "temporarily unreachable" must never be conflated.
 
-### 14.6. Không gọi block() trong reactive request pipeline
+### 14.6. Do Not Call block() in a Reactive Request Pipeline
 
-Đối với Spring WebFlux, việc gọi block() trong event-loop request handler có thể gây nghẽn, giảm throughput và làm tăng tail latency. Mono/Flux cho phép ghép và xử lý tín hiệu bất đồng bộ theo cơ chế reactive.
+In Spring WebFlux, calling `block()` inside an event-loop request handler can cause stalls, reduce throughput, and inflate tail latency. `Mono`/`Flux` let you compose and handle async signals reactively.
 
-Điều đó không có nghĩa WebFlux luôn tốt hơn Spring MVC. Một ứng dụng MVC với client có timeout/concurrency control phù hợp cũng triển khai composition được. Quan trọng là **không làm nghẽn tài nguyên** và **định nghĩa số cuộc gọi đồng thời tối đa** theo runtime đã chọn.
+That does not mean WebFlux is always superior to Spring MVC. An MVC application using HTTP clients with proper timeouts and concurrency controls can also implement composition effectively. What matters is **not exhausting resources** and **bounding maximum concurrent calls** for the chosen runtime.
 
-### 14.7. Controller đơn giản
+### 14.7. Simple Controller
 
 ~~~java
 @RestController
@@ -801,11 +801,11 @@ public class ProductDetailController {
 }
 ~~~
 
-Đây là ví dụ định hướng. Hệ thống thật phải kiểm tra null auth cho public endpoints, mapping identity sang customerId theo identity provider, yêu cầu tenant, principal rights và chỉ trả đúng data mà caller được phép xem.
+This is an illustrative sketch. Production systems must check for null `Authentication` on public endpoints, map identity to `customerId` via the identity provider, enforce tenant and principal rights, and return only data the caller is authorized to view.
 
-## 15. Cách triển khai cùng WebClient và deadline
+## 15. Implementing with WebClient and Deadlines
 
-Một downstream client minh họa:
+An illustrative downstream client:
 
 ~~~java
 @Component
@@ -829,20 +829,20 @@ public class InventoryWebClient {
 }
 ~~~
 
-Các điểm chưa được minh họa trong đoạn code này nhưng cần có khi triển khai:
+Production elements not shown in this snippet:
 
-- Authentication của service-to-service call.
-- Config connect/response timeout và pool ở HTTP client.
-- Error mapping theo HTTP status và domain error code.
-- Truyền traceparent/request ID và các thông tin context phù hợp.
-- Retry có điều kiện và giới hạn.
-- Micrometer/OpenTelemetry metrics/traces.
-- DNS/service discovery và readiness ở môi trường thật.
-- Bảo vệ header và tránh chuyển raw user token qua nơi không tin cậy.
+- Service-to-service call authentication.
+- Connect/response timeouts and HTTP client connection pool tuning.
+- Error mapping by HTTP status and domain error code.
+- Propagating `traceparent`/request IDs and relevant context metadata.
+- Conditional, bounded retries.
+- Micrometer/OpenTelemetry metrics and traces.
+- Real-environment DNS/service discovery and readiness checks.
+- Header sanitization and avoiding forwarding raw user tokens across untrusted hops.
 
-### 15.1. Deadline tổng còn lại
+### 15.1. Remaining Overall Deadline
 
-Một cách tổ chức là CompositionContext mang deadline tổng được xác lập ở đầu request, và từng client tính remainingTime. Đoạn pseudo-code:
+One organization is a `CompositionContext` carrying an overall deadline established at request entry, with each client calculating `remainingTime`. Pseudocode:
 
 ~~~text
 remaining = requestDeadline - now
@@ -854,17 +854,17 @@ subcallTimeout = min(configuredDependencyBudget, remaining)
 call dependency with subcallTimeout
 ~~~
 
-Không nên mỗi upstream tự dùng timeout lớn hơn thời gian caller còn chờ. Cancellation nên được truyền để giải phóng kết nối và tài nguyên khi downstream request không còn giá trị.
+No upstream call should use a timeout longer than the caller is still willing to wait. Cancellation should propagate to free connections and resources once downstream requests lose value.
 
-### 15.2. Không retry mutation qua Composer
+### 15.2. Do Not Retry Mutations Through a Composer
 
-Query-time composition thường thực hiện read-only operations. Không nên vô tình gắn side effect như “ghi nhận coupon”, “reserve inventory” hoặc “tạo payment” vào GET /product-details. Một GET có thể bị cache, prefetch, retry hoặc bot crawler gọi, dẫn đến tác dụng phụ ngoài ý định.
+Query-time composition generally executes read-only operations. Never accidentally attach side effects such as "record coupon usage," "reserve inventory," or "create payment" to `GET /product-details`. A GET can be cached, prefetched, retried, or hit by crawlers, triggering unintended side effects.
 
-Với GET an toàn và client idempotent, retry một lỗi mạng ngắn có thể hợp lý; nhưng phải tránh retry storm và luôn tôn trọng deadline/concurrency budget.
+For safe GETs and idempotent clients, retrying transient network errors can make sense; however, avoid retry storms and always honor deadlines and concurrency budgets.
 
-## 16. Bảo mật: identity propagation và trust boundary
+## 16. Security: Identity Propagation and Trust Boundaries
 
-Composer là một service trung gian, nhưng nó không nên có toàn quyền đọc mọi tenant theo mặc định.
+The Composer is an intermediary service, yet it should not hold default permissions to read every tenant.
 
 ~~~text
 User U
@@ -881,53 +881,53 @@ Composer
   +--> Order API (object ownership)
 ~~~
 
-Các câu hỏi cần trả lời:
+Questions to answer:
 
-1. Composer xác thực caller bằng cách nào?
-2. Nó chuyển identity vào upstream qua token relay, token exchange hay workload identity?
-3. Upstream phân biệt **người dùng cuối** và **service caller** như thế nào?
-4. Quyền xem giá/coupon/đơn có được kiểm ở service sở hữu không?
-5. Nếu dữ liệu bị thiếu do 403, có được trả section UNAVAILABLE hay phải trả lỗi quyền?
-6. Có ngăn client tự gửi X-User-Id/X-Tenant-Id giả mạo không?
-7. Cache key có tách đúng tenant/user/scope/currency không?
-8. Logs/traces có tránh lộ token và PII không?
+1. How does the Composer authenticate the caller?
+2. Does it propagate identity upstream via token relay, token exchange, or workload identity?
+3. How do upstreams distinguish **end users** from **service callers**?
+4. Are permissions to view prices/coupons/orders enforced at the owning service?
+5. If data is missing due to 403, should the section return `UNAVAILABLE` or a permission error?
+6. Are clients prevented from forging `X-User-Id`/`X-Tenant-Id` headers?
+7. Do cache keys properly isolate tenant/user/scope/currency?
+8. Do logs/traces avoid leaking tokens and PII?
 
-### 16.1. Identity header giả mạo
+### 16.1. Forged Identity Headers
 
-Nếu Composer tin một header như X-Customer-Id do client tự gửi, caller có thể ghép dữ liệu của khách khác. Không nên coi một header tùy ý là bằng chứng identity. Gateway có thể strip và thay bằng signed/verified context qua kết nối đáng tin, hoặc upstream xác minh token theo trust policy.
+If the Composer trusts a header like `X-Customer-Id` supplied by the client, callers can splice another customer's data. Never treat an arbitrary header as identity proof. The Gateway can strip and replace it with signed/verified context over a trusted link, or upstreams can verify tokens per trust policy.
 
-### 16.2. Service credential quá rộng
+### 16.2. Over-Privileged Service Credentials
 
-Composer dùng client credentials có quyền “read all orders” có thể tạo đường vòng lộ dữ liệu nếu bất kỳ client nào được yêu cầu orderId tùy ý. Cần hoặc truyền quyền user, hoặc service domain kiểm ownership theo user/tenant được chứng minh, hoặc dùng endpoint chuyên biệt đủ hẹp.
+A Composer using client credentials with "read all orders" authority creates a data-leak bypass if any client can request arbitrary `orderId`s. Either propagate user permissions, have the domain service verify ownership against a proven user/tenant, or expose sufficiently narrow dedicated endpoints.
 
-### 16.3. Tấn công suy diễn dữ liệu qua lỗi từng phần
+### 16.3. Inference Attacks via Partial Errors
 
-Một endpoint có thể rò sự tồn tại của resource nếu trả khác nhau giữa 403, 404 và section missing. Chính sách che thông tin cũng là một phần public contract. Không cho client đoán order của người khác qua một composite endpoint.
+An endpoint can leak resource existence if it responds differently across 403, 404, and missing sections. Information-hiding policies are also part of the public contract. Do not let clients probe other users' orders through a composite endpoint.
 
-## 17. Cache và dữ liệu stale
+## 17. Caching and Stale Data
 
-API Composition có thể tạo gánh nặng tải cao. Caching có thể giúp, nhưng phải phân loại.
+API Composition can generate heavy load. Caching helps, provided data is classified carefully.
 
-| Loại dữ liệu | Khả năng cache | Lưu ý |
+| Data Type | Cacheability | Notes |
 | --- | --- | --- |
-| Catalog public | Thường có thể dùng TTL/ETag | Thay tên/hình ảnh cần invalidation |
-| Rating summary | Có thể chấp nhận chậm vài phút nếu product cho phép | Phải biết asOf/stale semantics |
-| Giá niêm yết | Tùy theo version/price list | Không dùng sai currency/region |
-| Giá cá nhân hóa | Rất thận trọng | Cache key phải có principal/tenant/campaign |
-| Inventory availability | Có thể cache cực ngắn nếu chỉ hiển thị | Không dùng snapshot để cam kết reservation |
-| Profile/Order cá nhân | Thường không dùng shared cache thiếu security key | Quyền riêng tư, compliance, access control |
-| Access decision | Chỉ cache theo policy chặt | Revocation và quyền thay đổi |
+| Public catalog | Usually TTL/ETag cacheable | Name/image updates need invalidation |
+| Rating summary | Can tolerate minutes of lag if product permits | Must understand asOf/stale semantics |
+| List price | Depends on version/price list | Do not mix currencies/regions |
+| Personalized price | Very cautious | Cache key must include principal/tenant/campaign |
+| Inventory availability | Very short TTL at most if display-only | Never use snapshot to guarantee reservation |
+| Personal profile/orders | Usually avoid shared cache without security keys | Privacy, compliance, access control |
+| Access decisions | Cache only under strict policy | Revocations and permission changes |
 
-### 17.1. Cache ở đâu?
+### 17.1. Where to Cache?
 
-- **Upstream service cache:** giữ ownership gần nguồn dữ liệu.
-- **Composer cache theo section:** tái sử dụng dữ liệu ít thay đổi giữa các request.
-- **Whole response cache:** chỉ an toàn nếu key bao quát mọi chiều phân biệt, consistency và authorization.
-- **CDN/browser cache:** phù hợp nội dung public; dữ liệu cá nhân cần kiểm chính sách cẩn thận.
+- **Upstream service cache:** keeps ownership close to the data source.
+- **Per-section Composer cache:** reuses slow-changing data across requests.
+- **Whole-response cache:** safe only when keys cover every differentiating, consistency, and authorization dimension.
+- **CDN/browser cache:** suitable for public content; personal data requires strict policy checks.
 
-### 17.2. Cache key gồm những gì?
+### 17.2. What Belongs in the Cache Key?
 
-Một product detail view có thể phụ thuộc:
+A product detail view can depend on:
 
 ~~~text
 productId
@@ -941,19 +941,19 @@ productId
 + contract version
 ~~~
 
-Không phải mọi chiều đều cần trong tất cả endpoint, nhưng bỏ sót chiều ảnh hưởng giá/quyền là lỗi nghiêm trọng. Nếu không thể xác định cache key an toàn, có thể **không cache whole response** và chỉ cache public sections.
+Not every dimension applies to every endpoint, but omitting a dimension that affects price or access is a critical bug. If a safe whole-response key cannot be defined, **do not cache the whole response**—cache only public sections.
 
-### 17.3. Negative caching
+### 17.3. Negative Caching
 
-Nếu Catalog trả 404, cache “not found” có thể giảm tải. Nhưng nếu resource vừa được tạo, một 404 quá lâu có thể làm client không thấy sản phẩm mới. Đặc biệt không cache nhầm 403 do thiếu quyền thành global 404 cho mọi user.
+If Catalog returns 404, caching "not found" can reduce load. However, if a resource was just created, an overly long 404 cache hides new products from clients. Crucially, never cache a permission-denied 403 as a global 404 across all users.
 
-### 17.4. Cache stampede
+### 17.4. Cache Stampede
 
-Nhiều request cùng hết hạn cache key khiến Composer gọi downstream đồng loạt. Có thể dùng single-flight, jittered TTL, stale-while-revalidate theo loại dữ liệu, prewarming hoặc rate limit. Đảm bảo stale fallback không phá business invariant.
+Concurrent expirations of a hot key cause the Composer to flood downstreams simultaneously. Use single-flight coalescing, jittered TTLs, data-appropriate stale-while-revalidate, prewarming, or rate limiting. Ensure stale fallbacks do not break business invariants.
 
-## 18. GraphQL aggregation: khi nào nên cân nhắc?
+## 18. GraphQL Aggregation: When to Consider It?
 
-GraphQL có thể giúp client lấy đúng những field cần dùng:
+GraphQL lets clients fetch the exact fields they need:
 
 ~~~graphql
 query ProductScreen($id: ID!) {
@@ -975,73 +975,73 @@ query ProductScreen($id: ID!) {
 }
 ~~~
 
-Các field có thể được phục vụ bởi những subgraph/service khác nhau, tùy thiết kế federation/resolver. Tư tưởng composition vẫn tồn tại nhưng fan-out nằm sau query executor.
+Fields can be served by different subgraphs/services depending on federation/resolver design. The composition concept still exists, with fan-out sitting behind the query executor.
 
-Ưu điểm có thể là client linh hoạt và tránh nhiều endpoint tùy biến. Đánh đổi:
+Benefits include client flexibility and avoiding bespoke endpoints. Trade-offs:
 
-- N+1 resolver khi danh sách lớn.
-- Query depth/complexity khiến một request tạo tải quá lớn.
-- Authorization ở field/object; nguy cơ dữ liệu nhạy cảm rò qua resolver.
-- Partial response/error propagation phức tạp.
-- Caching khó với dữ liệu cá nhân hóa.
-- Ownership schema và thay đổi field liên domain.
-- Batch/loaders, concurrency và timeout cần đo.
+- Resolver N+1 on large lists.
+- Query depth/complexity letting one request generate excessive load.
+- Field/object-level authorization; risk of leaking sensitive data via resolvers.
+- Complex partial-response and error-propagation behavior.
+- Difficult caching for personalized data.
+- Schema ownership and cross-domain field changes.
+- Batching/loaders, concurrency, and timeouts require measurement.
 
-GraphQL không tự giải quyết tail latency hoặc consistency. Nó là một hình thức **triển khai contract và query composition**, không thay thế thiết kế resilience.
+GraphQL does not solve tail latency or consistency by itself. It is a **contract and query-composition implementation style**, not a substitute for resilience design.
 
-## 19. Phân trang và sắp xếp khi dữ liệu đến từ nhiều service
+## 19. Pagination and Sorting Across Multiple Services
 
-Giả sử cần màn hình “Đơn hàng của tôi” kèm trạng thái thanh toán và vận chuyển. Lấy 20 Order và gọi Payment/Fulfillment theo batch là một composition phổ biến.
+Suppose a "My Orders" screen needs payment and shipping statuses. Fetching 20 Orders and batch-calling Payment/Fulfillment is a common composition pattern.
 
-Nhưng nếu muốn lọc/sắp xếp theo trường của nhiều service, ví dụ:
+However, if you need to filter/sort by fields owned by multiple services, for example:
 
-> Cho 20 đơn gần nhất đã thanh toán và giao chậm, sắp theo mức độ ưu tiên hậu mãi.
+> Return the 20 most recent paid orders with delayed delivery, sorted by support priority.
 
-Chỉ lấy 20 Order đầu rồi ghép Payment/Fulfillment và lọc có thể **không trả 20 kết quả đúng toàn cục**. Lý do là các order không nằm trong trang đầu có thể thỏa bộ lọc liên domain.
+Fetching the first 20 Orders, joining Payment/Fulfillment, and filtering afterward may **fail to return 20 globally valid results**. Orders beyond the first page might satisfy the cross-domain filter.
 
-### 19.1. Các lựa chọn
+### 19.1. Options
 
-1. **Một service sở hữu query** và có projection của các trường cần filter/sort.
-2. **Materialized read model/CQRS** cập nhật từ event cho truy vấn liên domain phức tạp.
-3. **Query federation có khả năng push down** điều kiện với contract rõ, nếu hệ thống hỗ trợ.
-4. **Over-fetch có giới hạn** cho trường hợp nhỏ, chấp nhận approximate result theo contract; không dùng khi cần trang chính xác.
-5. **Tách UX**: phân trang theo Order, hiển thị status của từng order mà không khẳng định kết quả đã được lọc toàn cục.
+1. **A query-owning service** maintaining a projection of the fields needed for filtering/sorting.
+2. **Materialized read model/CQRS** updated from events for complex cross-domain queries.
+3. **Pushdown-capable query federation** with clear contracts, if supported.
+4. **Bounded over-fetch** for small cases, accepting approximate results per contract; do not use when exact pages are required.
+5. **Split UX:** paginate by Order and display each order's status without claiming global cross-domain filtering.
 
-### 19.2. Cursor và snapshot
+### 19.2. Cursors and Snapshots
 
-Cursor lấy từ Order không đồng nghĩa là cursor hợp lệ cho Payment/Fulfillment. Nếu tổng hợp nhiều nguồn có thay đổi liên tục, cần thiết kế semantics pagination, duplicate/skip handling và thời điểm quan sát. Đừng tự kết luận kết quả đầy đủ nếu thực tế chỉ ghép subset.
+A cursor from Order is not automatically a valid cursor for Payment/Fulfillment. When aggregating continuously changing sources, design pagination semantics, duplicate/skip handling, and observation timestamps. Never claim results are complete if you only joined a subset.
 
-## 20. Khi nào API Composition là lựa chọn phù hợp?
+## 20. When Is API Composition the Right Choice?
 
-Một tập điều kiện thuận lợi:
+Favorable conditions:
 
-- Số dependency nhỏ, có thể kiểm soát.
-- Queries chủ yếu cần ghép theo khóa rõ (productId/orderId).
-- Dữ liệu cần tương đối mới và có thể chấp nhận không phải global snapshot.
-- Client cần một view riêng, giảm round trips rõ ràng.
-- Upstream có batch APIs/latency phù hợp.
-- Có thể định nghĩa optional/required và fallback an toàn.
-- Load/traffic và chi phí fan-out vẫn nằm trong ngân sách.
-- Mỗi service giữ data ownership và authorization.
-- Tính đúng nghiệp vụ không phụ thuộc vào việc Composer quyết định side effect.
+- Small, manageable number of dependencies.
+- Queries primarily join on clear keys (`productId`/`orderId`).
+- Data needs to be relatively fresh and can tolerate lacking a global snapshot.
+- Clients benefit from a tailored view with fewer round-trips.
+- Upstreams offer suitable batch APIs and latency.
+- Optional/required semantics and safe fallbacks can be defined.
+- Traffic load and fan-out cost remain within budget.
+- Each service preserves data ownership and authorization.
+- Business correctness does not rely on the Composer executing side effects.
 
-### 20.1. Khi nào nên chuyển sang read model?
+### 20.1. When to Move to a Read Model?
 
-Tín hiệu:
+Signals:
 
-- Một request thường phải gọi quá nhiều service hoặc từng item.
-- High traffic làm backend chịu request amplification lớn.
-- Query yêu cầu filter, sort, search, paginate dựa trên trường của nhiều domain.
-- Dữ liệu dùng cho báo cáo có yêu cầu truy vấn phức tạp và aggregate lớn.
-- Latency mục tiêu quá thấp so với critical path các service.
-- Shared partial failures khiến SLA sản phẩm thấp.
-- Dữ liệu có thể chấp nhận eventual consistency với asOf/lag minh bạch.
+- A single request routinely calls too many services or per-item endpoints.
+- High traffic causes heavy backend request amplification.
+- Queries require filtering, sorting, searching, or paginating on fields from multiple domains.
+- Reporting requires complex queries and large aggregations.
+- Target latency is tighter than the services' combined critical path.
+- Compound partial failures degrade product SLAs.
+- Data can tolerate eventual consistency with transparent `asOf`/lag indicators.
 
-Read model cũng có chi phí: event reliability, deduplication, ordering, backfill, replay, consistency lag và ownership. Chuyển sang CQRS không phải “miễn phí latency”.
+Read models carry costs too: event reliability, deduplication, ordering, backfills, replay, consistency lag, and ownership. Moving to CQRS does not give "free latency."
 
 ### 20.2. Hybrid
 
-Một thiết kế có thể dùng:
+A design can combine both:
 
 ~~~text
 Client
@@ -1054,29 +1054,29 @@ Composer/BFF
   +---- Cached Review summary
 ~~~
 
-Tầng composition vẫn tồn tại, nhưng chỉ gọi đồng bộ những dependency cần dữ liệu mới nhất; phần còn lại được phục vụ bởi projection/cache theo chính sách.
+The composition layer still exists, synchronously calling only dependencies requiring the freshest data while serving the rest from projections/caches per policy.
 
-## 21. Quan sát, đo lường và SLO
+## 21. Observability, Measurement, and SLOs
 
-Cần đo cả public API và từng downstream call:
+Measure both the public API and every downstream call:
 
-| Nhóm | Chỉ số nên có | Công dụng |
+| Group | Essential Metrics | Purpose |
 | --- | --- | --- |
-| Public response | RPS, error rate, P50/P95/P99 | Xem trải nghiệm người dùng cuối |
-| Dependency latency | P50/P95/P99 từng service/route | Tìm critical path và tail latency |
-| Fan-out | Calls per incoming request, max fan-out | Phát hiện request amplification |
-| Timeout | Timeout count theo dependency | Tìm budget không phù hợp |
-| Partial response | Tỷ lệ thiếu section, fallback use | Phân biệt HTTP 200 với dữ liệu chưa hoàn chỉnh |
-| Retry | Retry attempts, amplification, budget exhaustion | Phát hiện retry storm |
-| Capacity | In-flight requests, pool saturation, queue length | Ngăn overload |
-| Cache | Hit/miss/stale, TTL, key cardinality | Đánh giá hiệu quả và rủi ro |
-| Data freshness | As-of lag, version mismatch | Biết độ trễ dữ liệu |
-| Business correctness | Giá sai, lộ dữ liệu, checkout invalid | Không để API nhanh nhưng sai |
-| Deploy | Version, canary, contract incompatibility | Gắn lỗi với rollout |
+| Public response | RPS, error rate, P50/P95/P99 | Reflect end-user experience |
+| Dependency latency | P50/P95/P99 per service/route | Identify critical paths and tail latency |
+| Fan-out | Calls per incoming request, max fan-out | Detect request amplification |
+| Timeout | Timeout count per dependency | Identify mismatched budgets |
+| Partial response | Missing-section rate, fallback usage | Distinguish HTTP 200 from incomplete data |
+| Retry | Retry attempts, amplification, budget exhaustion | Detect retry storms |
+| Capacity | In-flight requests, pool saturation, queue length | Prevent overload |
+| Cache | Hit/miss/stale, TTL, key cardinality | Evaluate effectiveness and risk |
+| Data freshness | As-of lag, version mismatch | Track data delay |
+| Business correctness | Wrong prices, data leaks, invalid checkouts | Prevent fast-but-wrong APIs |
+| Deploy | Version, canary, contract incompatibility | Correlate errors with rollouts |
 
-### 21.1. Distributed tracing
+### 21.1. Distributed Tracing
 
-Mỗi request có một trace, ví dụ:
+Each request produces a trace, for example:
 
 ~~~text
 Trace: GET /product-details/p-101
@@ -1089,303 +1089,303 @@ Trace: GET /product-details/p-101
   +-- Span: compose/serialize
 ~~~
 
-Trace giúp phân biệt thời gian chờ upstream, mapping và queueing. Nếu các spans chạy song song, không cộng thời lượng tất cả span để kết luận wall-clock latency.
+Traces separate upstream wait, mapping, and queuing time. When spans run in parallel, do not sum all span durations to infer wall-clock latency.
 
-### 21.2. Log an toàn
+### 21.2. Safe Logging
 
-Log có thể chứa requestId, traceId, route, dependency, outcome, budget và elapsedTime. Không log raw Authorization, session cookie, địa chỉ giao hàng hay thông tin thanh toán nhạy cảm. Tùy hệ thống có thể dùng operationId được mã hóa/ẩn danh thay vì PII.
+Logs can include `requestId`, `traceId`, route, dependency, outcome, budget, and `elapsedTime`. Never log raw `Authorization` headers, session cookies, delivery addresses, or sensitive payment info. Use encrypted/anonymized `operationId`s instead of PII where appropriate.
 
-### 21.3. Tỷ lệ HTTP 200 không đủ
+### 21.3. HTTP 200 Rate Is Not Enough
 
-Một Composer có thể trả 200 dù Review liên tục unavailable. Nếu dashboard chỉ đếm 5xx, người vận hành tưởng hệ thống khỏe trong khi UX xuống cấp. Vì vậy cần metrics riêng cho **completeness**, partial rate và business-impact.
+A Composer can return 200 even if Review is continuously unavailable. If dashboards only count 5xx responses, operators think the system is healthy while UX degrades. Track explicit metrics for **completeness**, partial rates, and business impact.
 
-## 22. Kiểm thử API Composition
+## 22. Testing API Composition
 
-### 22.1. Contract tests
+### 22.1. Contract Tests
 
-- Catalog v1/v2 còn trả đủ productId/sku cần thiết.
-- Pricing trả đúng amount unit/currency, kể cả khi phiên bản thay đổi field.
-- Inventory có thể trả UNKNOWN và Composer không tự coi là IN_STOCK.
-- Review phân biệt 0 đánh giá với service unavailable.
-- Public API giữ shape, nullable semantics và error codes đã cam kết.
-- Mỗi service áp dụng quyền đúng cho caller/tenant.
+- Catalog v1/v2 still returns required `productId`/`sku`.
+- Pricing returns accurate amount units/currency even across field version changes.
+- Inventory can return `UNKNOWN` and the Composer does not treat it as `IN_STOCK`.
+- Review distinguishes zero ratings from service unavailable.
+- Public API preserves promised shapes, nullable semantics, and error codes.
+- Each service enforces appropriate permissions for caller/tenant.
 
-### 22.2. Đường thành công
+### 22.2. Happy Path
 
 ~~~text
 Given:
-  Catalog, Pricing, Inventory, Review đều khỏe.
-  Product p-101 tồn tại; caller có quyền xem.
+  Catalog, Pricing, Inventory, Review are all healthy.
+  Product p-101 exists; caller is authorized to view.
 
 When:
   GET /v1/product-details/p-101
 
 Then:
-  Public response có product/price/availability/review đúng contract.
-  Không có cross-service DB query trái ownership.
-  Trace cho thấy fan-out và kết quả từng upstream.
+  Public response contains product/price/availability/review per contract.
+  No cross-service DB queries violate ownership.
+  Trace shows fan-out and each upstream's result.
 ~~~
 
-### 22.3. Optional dependency lỗi
+### 22.3. Optional Dependency Failure
 
 ~~~text
 Given:
-  Review Service timeout.
-  Catalog và Pricing khỏe.
+  Review Service times out.
+  Catalog and Pricing are healthy.
 
 When:
-  Client gọi Product Detail.
+  Client calls Product Detail.
 
 Then:
-  Nếu contract cho phép, response vẫn thành công.
-  Rating được đánh dấu UNAVAILABLE, không gán 0 sao.
-  Có metric partial_result và trace/span timeout.
-  Tổng response không vượt deadline cam kết.
+  If contract permits, response still succeeds.
+  Rating is marked UNAVAILABLE, not assigned 0 stars.
+  partial_result metric and timeout trace/span are recorded.
+  Total response does not exceed committed deadline.
 ~~~
 
-### 22.4. Required dependency lỗi
+### 22.4. Required Dependency Failure
 
 ~~~text
 Given:
-  Pricing unavailable.
-  Nghiệp vụ không cho hiển thị giá không xác minh.
+  Pricing is unavailable.
+  Business rules forbid showing unverified prices.
 
 When:
-  Client gọi Product Detail.
+  Client calls Product Detail.
 
 Then:
-  Composer trả lỗi thích hợp (ví dụ 503 theo API contract).
-  Không dùng giá 0 và không trả mức giá stale chưa được phép.
-  Trace cho biết Pricing là dependency gây thất bại.
+  Composer returns an appropriate error (e.g., 503 per API contract).
+  Does not use price 0 or unapproved stale price.
+  Trace identifies Pricing as the failing dependency.
 ~~~
 
-### 22.5. Security/tenant isolation
+### 22.5. Security/Tenant Isolation
 
-- User tenant A gọi product/order của tenant B.
-- Client tự gửi X-User-Id/X-Tenant-Id.
-- Service credential của Composer có quyền rộng hơn end user.
-- Cache được warm bởi user A, request tiếp theo của user B cùng productId.
-- Dữ liệu có scope thay đổi trong khi request tổng hợp đang chạy.
+- Tenant A user requests tenant B's product/order.
+- Client sends forged `X-User-Id`/`X-Tenant-Id`.
+- Composer's service credential has broader rights than the end user.
+- Cache warmed by user A, followed by user B requesting the same `productId`.
+- Data scope changes while a composite request is in flight.
 
-Kỳ vọng: không rò thông tin; các domain services kiểm quyền phù hợp; cache phân biệt tenant và quyền theo contract.
+Expected: no data leakage; domain services enforce permissions; caches isolate tenant and permissions per contract.
 
-### 22.6. Performance và fault injection
+### 22.6. Performance and Fault Injection
 
-- 1, 10, 100, 1.000 concurrent client requests (mức theo capacity thực tế).
-- Một upstream tăng P99 latency gấp nhiều lần.
-- Review trả 429; Inventory trả 503; Pricing chậm.
-- Connection pool bão hòa.
-- Client hủy request khi upstream vẫn đang xử lý.
-- Một HTTP call có DNS/connect timeout.
-- Một endpoint pagination yêu cầu 1.000 items bất thường.
-- Burst retry từ client SDK và từ upstream.
+- 1, 10, 100, 1,000 concurrent client requests (scaled to actual capacity).
+- One upstream's P99 latency spikes multiple times over.
+- Review returns 429; Inventory returns 503; Pricing is slow.
+- Connection pool saturation.
+- Client cancels request while upstreams are still processing.
+- An HTTP call hits DNS/connect timeout.
+- A paginated endpoint requests an anomalous 1,000 items.
+- Retry bursts from client SDKs and upstreams.
 
-Cần kiểm tra kết quả cả **độ trễ**, **tải xuống downstream**, **tỷ lệ partial** và **mức độ đúng nghiệp vụ**, không chỉ số request hoàn thành.
+Verify **latency**, **downstream load**, **partial rates**, and **business correctness**, not just completed request counts.
 
-### 22.7. Mixed-version
+### 22.7. Mixed-Version
 
-Composer mới gọi Catalog cũ và Pricing mới, hoặc ngược lại trong rolling deploy. Contract phải tương thích schema, enum, currency, optional field, error code và identity propagation. Nếu không, canary có thể tạo lỗi chỉ cho một phần request.
+A new Composer calls an old Catalog and new Pricing, or vice versa during a rolling deploy. Contracts must remain compatible across schemas, enums, currencies, optional fields, error codes, and identity propagation; otherwise canaries fail a subset of requests.
 
-## 23. Các phản mẫu thường gặp
+## 23. Common Anti-Patterns
 
-**“Cứ lấy tất cả service rồi merge JSON là được.”**  
-Sai. Cần xác định owner, join keys, quyền, kiểu dữ liệu, ngữ nghĩa, freshness và required/optional policy.
+**"Just fetch from all services and merge the JSON."**  
+Wrong. You must define owners, join keys, permissions, data types, semantics, freshness, and required/optional policies.
 
-**“Gọi song song thì API luôn nhanh hơn.”**  
-Không luôn. Song song giúp giảm thời gian chờ trong một request khi các call độc lập, nhưng tạo tải đồng thời và có thể làm P99 xấu khi dependency bão hòa.
+**"Parallel calls always make the API faster."**  
+Not always. Parallelism reduces wait time for a single request when calls are independent, but adds concurrent load and can worsen P99 when dependencies saturate.
 
-**“Nếu có 10 service thì 10 call là bình thường.”**  
-Có thể là dấu hiệu quá fan-out. Một số UI thực sự cần nhiều dữ liệu, nhưng phải phân tích batch, cache, aggregation owner hoặc read model.
+**"If there are 10 services, 10 calls is normal."**  
+May indicate excessive fan-out. Some UIs genuinely need rich data, yet batching, caching, aggregation owners, or read models should be analyzed.
 
-**“Partial response chỉ cần trả HTTP 200.”**  
-Không đủ. Consumer phải biết phần nào thiếu, có được dùng cho quyết định nghiệp vụ không và lỗi được quan sát ở đâu.
+**"Partial responses just need to return HTTP 200."**  
+Insufficient. Consumers must know what is missing, whether it can drive business decisions, and where errors are observed.
 
-**“Inventory timeout nghĩa là hết hàng.”**  
-Sai. Không truy xuất được số liệu khác với thực sự không còn hàng. Unknown phải được bảo toàn.
+**"Inventory timeout means out of stock."**  
+Wrong. Being unable to retrieve stock differs from confirmed zero stock. `Unknown` must be preserved.
 
-**“Giá cũ luôn tốt hơn không có giá.”**  
-Không an toàn. Giá stale có thể vi phạm pricing/consumer protection rules hoặc gây giao dịch sai; fallback cần owner cho phép.
+**"An old price is always better than no price."**  
+Unsafe. Stale prices can violate pricing/consumer protection rules or cause erroneous transactions; fallbacks require owner approval.
 
-**“Composer có thể truy vấn trực tiếp tất cả database để giảm latency.”**  
-Làm yếu autonomy và data ownership; thay đổi DB schema nội bộ sẽ làm Composer vỡ. Nếu cần read model, thiết kế và quản lý nó như một boundary rõ ràng.
+**"The Composer can query all databases directly to cut latency."**  
+Weakens autonomy and data ownership; internal DB schema changes will break the Composer. If a read model is needed, design and govern it as an explicit boundary.
 
-**“GET luôn nhất quán vì chỉ đọc.”**  
-Không. Read từ nhiều service không có global snapshot tự động.
+**"GET is always consistent because it's read-only."**  
+False. Reading across multiple services does not automatically yield a global snapshot.
 
-**“Một 404 từ mọi upstream đều có cùng nghĩa.”**  
-Không. Catalog không có product khác Review chưa có rating hoặc Pricing chưa có giá. Phải phân biệt absence vs error.
+**"A 404 from any upstream means the same thing."**  
+False. Catalog lacking a product differs from Review having no ratings yet or Pricing lacking a price. Distinguish absence from error.
 
-**“Có timeout ở từng client là đủ.”**  
-Chưa đủ. Cần end-to-end deadline, hủy công việc và kiểm retry budgets.
+**"Per-client timeouts are enough."**  
+Insufficient. End-to-end deadlines, work cancellation, and retry budgets are also required.
 
-**“BFF có thể tin mọi client ID truyền đến.”**  
-Sai. Identity/tenant phải xác minh và authorization theo tài nguyên phải được thực hiện tại nơi sở hữu dữ liệu.
+**"The BFF can trust any client ID passed in."**  
+Wrong. Identity/tenancy must be verified and resource-level authorization enforced at the data owner.
 
-**“GraphQL tự động giải quyết N+1 và rate limiting.”**  
-Không. Resolvers có thể tạo fan-out rất lớn; phải có batching, query complexity, concurrency và security.
+**"GraphQL automatically solves N+1 and rate limiting."**  
+No. Resolvers can generate massive fan-out; batching, query complexity, concurrency limits, and security remain essential.
 
-**“CQRS read model luôn tốt hơn composition.”**  
-Không. Nó thêm pipeline event, lag, backfill, consistency và chi phí vận hành. Chọn theo nhu cầu truy vấn và SLO.
+**"A CQRS read model is always better than composition."**  
+No. It adds event pipelines, lag, backfills, consistency trade-offs, and operational overhead. Choose based on query needs and SLOs.
 
-## 24. Bài tập thực hành
+## 24. Practical Exercises
 
-### Bài 1 — Thiết kế response Product Detail
+### Exercise 1 — Designing the Product Detail Response
 
-Cho Catalog, Pricing, Inventory, Review. Catalog và Pricing bắt buộc; Review tùy chọn; Inventory chỉ được phép trả UNKNOWN khi không truy xuất.
+Given Catalog, Pricing, Inventory, and Review. Catalog and Pricing are required; Review is optional; Inventory must return `UNKNOWN` when unreachable.
 
-**Yêu cầu:** vẽ sơ đồ các calls, thiết kế JSON response cho đủ dữ liệu và khi Review timeout. Chỉ ra ai được quyền quyết định giá cuối của Order.
+**Task:** draw the call diagram, design JSON responses for complete data and for a Review timeout, and identify who has authority over final Order pricing.
 
-**Gợi ý:** Composer trả một view; Pricing/Order sở hữu quy tắc giá chốt, Inventory sở hữu reservation. Không dùng giá zero hoặc đánh giá zero khi dependency unavailable.
+**Hint:** Composer returns a view; Pricing/Order own locked price rules, Inventory owns reservations. Never substitute zero price or zero rating when a dependency is unavailable.
 
-### Bài 2 — Tính critical path
+### Exercise 2 — Computing the Critical Path
 
-Catalog mất 120 ms. Pricing và Inventory chỉ được gọi sau Catalog; chúng lần lượt mất 200 ms và 150 ms. Review độc lập mất 180 ms. Giả định mọi call chạy ngay khi đủ dữ liệu, không có queue/overhead.
+Catalog takes 120 ms. Pricing and Inventory depend on Catalog and take 200 ms and 150 ms respectively. Independent Review takes 180 ms. Assume calls start immediately once inputs are ready with zero queuing/overhead.
 
-**Yêu cầu:** so sánh thời gian gọi tuần tự với DAG có song song. Phân biệt wall-clock và tổng duration của spans.
+**Task:** compare sequential duration with the parallel DAG. Distinguish wall-clock latency from total span duration.
 
-**Gợi ý:** tuần tự là tổng bốn thời lượng; song song có critical path qua Catalog + Pricing, so với Review độc lập.
+**Hint:** sequential is the sum of all four durations; parallel has a critical path through Catalog + Pricing versus independent Review.
 
-### Bài 3 — N+1 trong danh sách sản phẩm
+### Exercise 3 — N+1 in Product Listings
 
-Trang kết quả trả 40 sản phẩm. Sau danh sách, Composer gọi Price và Inventory một lần cho mỗi product.
+A result page returns 40 products. Afterward, the Composer calls Price and Inventory once per product.
 
-**Yêu cầu:** tính số upstream calls, thiết kế batch API, giới hạn page size và xử lý lỗi trên từng item.
+**Task:** calculate upstream calls, design a batch API, page size limits, and per-item error handling.
 
-**Gợi ý:** có 1 catalog call và tối đa 80 item calls, chưa tính retry; batch theo tập keys sẽ giảm round trips.
+**Hint:** 1 catalog call plus up to 80 item calls before retries; batching by key sets reduces round-trips.
 
-### Bài 4 — Định nghĩa partial failure
+### Exercise 4 — Defining Partial Failure
 
-Giả sử Pricing timeout; Review vẫn trả 4,7 sao; Inventory trả có hàng.
+Suppose Pricing times out; Review returns 4.7 stars; Inventory returns in stock.
 
-**Yêu cầu:** có được trả HTTP 200 kèm giá null không? Trong trường hợp nào có thể? Ai quyết định? Dữ liệu nào không nên cache?
+**Task:** may HTTP 200 be returned with a null price? Under what circumstances? Who decides? Which data must not be cached?
 
-**Gợi ý:** phải dựa contract và UI use case. Nếu nút mua yêu cầu giá đáng tin, Pricing là required và lỗi phải được hiển thị thay vì kết luận giá bằng 0.
+**Hint:** depends on the contract and UI use case. If the buy button requires a verified price, Pricing is required and the error must be surfaced instead of defaulting price to 0.
 
-### Bài 5 — Tính đúng của cross-service filter/sort
+### Exercise 5 — Correctness of Cross-Service Filtering/Sorting
 
-Màn hình muốn 20 đơn mới nhất được thanh toán nhưng giao chậm. Composer lấy 20 đơn mới nhất từ Order, rồi lọc theo Payment và Fulfillment.
+A screen wants the 20 newest paid orders with delayed delivery. The Composer fetches the 20 newest orders from Order, then filters via Payment and Fulfillment.
 
-**Yêu cầu:** chứng minh cách này có thể thiếu bản ghi hợp lệ; đề xuất read model hoặc query owner phù hợp.
+**Task:** prove this can miss valid records; propose a suitable read model or query owner.
 
-### Bài 6 — Security review
+### Exercise 6 — Security Review
 
-Composer nhận orderId và customerId từ query string, rồi gọi Order với service credential read-all. Cache whole response chỉ theo orderId.
+The Composer reads `orderId` and `customerId` from the query string, calls Order with read-all service credentials, and caches the whole response keyed solely by `orderId`.
 
-**Yêu cầu:** liệt kê ít nhất bốn rủi ro, đề xuất cách truyền identity, kiểm ownership và cache key an toàn.
+**Task:** list at least four risks, and propose identity propagation, ownership checks, and safe cache keys.
 
-### Bài 7 — Mô phỏng lỗi và độ trễ
+### Exercise 7 — Simulating Latency and Failures
 
-Inventory Service có P99 tăng từ 100 ms lên 2 giây. Composer có 500 ms deadline; 30% requests thiếu section Review và Inventory.
+Inventory Service P99 spikes from 100 ms to 2 seconds. Composer has a 500 ms deadline; 30% of requests miss Review and Inventory sections.
 
-**Yêu cầu:** quyết định optional/required, timeout cho từng service, ngưỡng bulkhead, hình thức phản hồi và metrics cần theo dõi.
+**Task:** determine optional/required status, per-service timeouts, bulkhead thresholds, response shape, and metrics to track.
 
-**Gợi ý:** không chỉ đo HTTP 5xx; đo partial/completeness ratio và business impact.
+**Hint:** do not measure only HTTP 5xx; measure partial/completeness ratios and business impact.
 
-### Bài 8 — Chọn composition hay read model
+### Exercise 8 — Choosing Composition vs. Read Model
 
-Ba lựa chọn:
+Three scenarios:
 
-1. Product Detail lấy bốn sections theo productId, 50 RPS.
-2. Dashboard hàng triệu đơn filter/sort theo field của bốn domain, 3.000 RPS.
-3. Màn hình tracking đơn kết hợp Order với Shipping Status, chấp nhận trễ 30 giây.
+1. Product Detail fetching four sections by `productId`, 50 RPS.
+2. Dashboard over millions of orders filtered/sorted by fields from four domains, 3,000 RPS.
+3. Order tracking screen combining Order with Shipping Status, tolerating 30-second lag.
 
-**Yêu cầu:** chọn composition/read model/hybrid cho từng trường hợp, nêu yêu cầu freshness và chi phí vận hành.
+**Task:** pick composition, read model, or hybrid for each, stating freshness needs and operational costs.
 
-### Bài 9 — Viết contract tests
+### Exercise 9 — Writing Contract Tests
 
-Viết test cho Catalog 404, Pricing 401, Inventory UNKNOWN, Review không có đánh giá, Review timeout và một client khác tenant.
+Write tests for Catalog 404, Pricing 401, Inventory `UNKNOWN`, Review with no ratings, Review timeout, and a cross-tenant client request.
 
-**Gợi ý:** phân biệt từng trạng thái và định nghĩa public status/error body tương ứng.
+**Hint:** distinguish each state and define the corresponding public status/error body.
 
-## 25. Checklist thiết kế trước khi triển khai
+## 25. Pre-Implementation Design Checklist
 
-- [ ] Mỗi field của composite response có owner và API contract nguồn rõ.
-- [ ] Không JOIN trực tiếp database nội bộ của các service khác nếu chưa có thiết kế quyền sở hữu riêng.
-- [ ] Join keys/ID mapping được định nghĩa; không tự đoán productId = SKU.
-- [ ] Quy tắc currency, rounding, timezone, units và nullable semantics được công bố.
-- [ ] Required/optional/conditional dependencies được xác nhận theo nghiệp vụ.
-- [ ] Thời hạn end-to-end và từng dependency có ngân sách hợp lý.
-- [ ] Các call độc lập chạy song song khi có lợi; call phụ thuộc được sắp thành DAG.
-- [ ] Giới hạn fan-out, concurrency, page size, connection pool và queue.
-- [ ] Có batch calls hoặc phương án khác cho danh sách để tránh N+1.
-- [ ] Timeout/503 khác với not-found; unknown khác với zero hoặc out-of-stock.
-- [ ] Partial response có contract cho completeness/freshness/fallback.
-- [ ] Data stale/cache được phép theo từng field và không phá invariant.
-- [ ] Giao dịch thực tế xác minh lại giá/tồn kho khi commit nếu cần.
-- [ ] Composer không tự giữ business workflow side effects của các service khác.
-- [ ] Identity/tenant/rights không lấy từ header/ID tự khai thiếu xác thực.
-- [ ] Upstream owner thực hiện object-level authorization theo mô hình tin cậy.
-- [ ] Cache key không làm rò thông tin giữa người dùng/tenant.
-- [ ] Contract test có mixed-version và unknown/partial/error cases.
-- [ ] SLO/metrics có latency, fan-out, dependency errors và partial-result ratio.
-- [ ] Tracing theo spans cho từng upstream, tránh log token/PII.
-- [ ] Có phương án giảm tải, degradation và rollback rõ.
-- [ ] Nếu filter/sort liên domain phức tạp, đã đánh giá materialized read model/CQRS.
+- [ ] Every field in the composite response has a clear owner and source API contract.
+- [ ] No direct JOINs across other services' internal databases without explicit ownership design.
+- [ ] Join keys/ID mappings are defined; never assume `productId = SKU`.
+- [ ] Rules for currency, rounding, timezones, units, and nullable semantics are published.
+- [ ] Required/optional/conditional dependencies are confirmed with the business.
+- [ ] End-to-end deadlines and per-dependency timeouts are reasonably budgeted.
+- [ ] Independent calls run in parallel where beneficial; dependent calls form a DAG.
+- [ ] Fan-out, concurrency, page size, connection pools, and queues are bounded.
+- [ ] Batch calls or alternatives exist for lists to avoid N+1.
+- [ ] Timeout/503 is distinct from not-found; unknown is distinct from zero or out-of-stock.
+- [ ] Partial responses have contracts for completeness/freshness/fallbacks.
+- [ ] Stale/cached data is permitted per field and never breaks invariants.
+- [ ] Actual transactions re-verify price/inventory at commit time when required.
+- [ ] The Composer does not own business workflow side effects of other services.
+- [ ] Identity/tenant/rights are not trusted from unverified headers/IDs.
+- [ ] Upstream owners enforce object-level authorization under the trust model.
+- [ ] Cache keys prevent leaks across users/tenants.
+- [ ] Contract tests cover mixed-version and unknown/partial/error cases.
+- [ ] SLOs/metrics track latency, fan-out, dependency errors, and partial-result ratios.
+- [ ] Tracing records spans per upstream while keeping tokens/PII out of logs.
+- [ ] Load shedding, degradation, and rollback plans are clear.
+- [ ] For complex cross-domain filtering/sorting, materialized read models/CQRS were evaluated.
 
-## 26. Mẫu ghi lại quyết định kiến trúc
+## 26. Architecture Decision Record Template
 
 ~~~markdown
 # ADR: Product Detail Composition
 
-## Bối cảnh
+## Context
 - Client/use case:
-- Fields/sections cần hiển thị:
+- Fields/sections to display:
 - Upstream service owners:
-- SLO latency/availability:
+- Latency/availability SLO:
 - Freshness requirement:
 - Expected RPS and fan-out:
 
-## Lựa chọn
-- Đặt Composer ở BFF/module/service nào?
-- Các dependency required và optional:
-- DAG các cuộc gọi:
-- Tổng deadline và ngân sách từng call:
-- Batch, caching, pagination:
-- AuthN/AuthZ và identity propagation:
+## Decision
+- Where does the Composer live (BFF/module/service)?
+- Required and optional dependencies:
+- Call DAG:
+- Overall deadline and per-call budgets:
+- Batching, caching, pagination:
+- AuthN/AuthZ and identity propagation:
 - Partial response contract:
-- Version/compatibility:
+- Versioning/compatibility:
 - Operational ownership:
 
-## Các lựa chọn khác
+## Alternatives Considered
 - Client-side fan-out:
 - GraphQL/federation:
 - Read model/CQRS:
 - Hybrid:
-- Không tổng hợp ở giai đoạn này:
+- Defer aggregation at this stage:
 
-## Rủi ro và xử lý
+## Risks and Mitigations
 - Tail latency:
-- Availability compound:
-- Shared dependency:
+- Compound availability:
+- Shared dependencies:
 - N+1:
 - Consistency/freshness:
 - Data leakage:
 - Retry amplification:
 - Rollback:
 
-## Bằng chứng xác nhận
+## Validation Evidence
 - Contract tests:
 - Fault injection:
 - Load tests:
 - Authorization tests:
-- Dashboard/SLO:
-- Tín hiệu chuyển sang read model:
+- Dashboards/SLOs:
+- Signals to migrate to a read model:
 ~~~
 
-Mẫu giúp thảo luận composition như một quyết định kỹ thuật có đo lường và giới hạn, thay vì chỉ lựa chọn “một endpoint trả nhiều JSON”.
+This template frames composition as a measurable, bounded engineering decision rather than simply "an endpoint that returns lots of JSON."
 
-## 27. Tổng kết
+## 27. Summary
 
-**API Composition** là cách xây một read view theo yêu cầu bằng cách gọi nhiều service và tổng hợp kết quả tại thời điểm request. Nó giảm sự phức tạp của client và tận dụng dữ liệu trực tiếp từ các domain owner, nhưng đánh đổi bằng fan-out, tail latency, coupling ở thời điểm chạy và khả năng thất bại từng phần.
+**API Composition** builds an on-demand read view by calling multiple services and aggregating results at request time. It reduces client complexity and leverages live data from domain owners, at the trade-off of fan-out, tail latency, runtime coupling, and partial failures.
 
-Những nguyên tắc quan trọng nhất:
+Key principles:
 
-1. **Giữ rõ dữ liệu thuộc ai.** Composer chỉ tổng hợp/mapping qua API; nó không tự sở hữu giá, tồn kho, đơn hàng hay dữ liệu của dịch vụ khác.
-2. **Thiết kế DAG và ngân sách độ trễ.** Gọi song song khi độc lập; bảo vệ backend bằng batching, giới hạn fan-out, concurrency và deadline.
-3. **Phân biệt không có dữ liệu và không lấy được dữ liệu.** UNKNOWN/UNAVAILABLE không đồng nghĩa EMPTY, ZERO, FAILED hoặc OUT_OF_STOCK.
-4. **Không giả định có snapshot chung.** Giá, tồn kho, review có thể được quan sát ở những thời điểm khác nhau. Invariant khi commit phải được service nghiệp vụ xác nhận.
-5. **Không hy sinh bảo mật cho tiện tổng hợp.** Identity, tenant và quyền tài nguyên cần được kiểm ở trust boundary phù hợp; cache phải an toàn.
-6. **Đo được trải nghiệm thật.** HTTP 200 có thể chứa dữ liệu thiếu; cần metrics về completeness, staleness, critical path và business correctness.
-7. **Biết khi nào không nên dùng composition.** Khi query phức tạp, fan-out quá lớn hoặc SLO không thể đạt, cân nhắc read model/CQRS hoặc giải pháp hybrid.
+1. **Keep data ownership clear.** The Composer only aggregates/maps via APIs; it does not own prices, inventory, orders, or other services' data.
+2. **Design the DAG and latency budget.** Run independent calls in parallel; protect backends with batching, fan-out limits, concurrency bounds, and deadlines.
+3. **Distinguish missing data from unreachable data.** `UNKNOWN`/`UNAVAILABLE` does not mean `EMPTY`, `ZERO`, `FAILED`, or `OUT_OF_STOCK`.
+4. **Do not assume a shared snapshot.** Prices, stock, and reviews may be observed at different instants. Commit-time invariants must be verified by owning business services.
+5. **Do not sacrifice security for composition convenience.** Identity, tenancy, and resource permissions must be checked at appropriate trust boundaries; caches must be safe.
+6. **Measure real user experience.** HTTP 200 can still carry incomplete data; track completeness, staleness, critical paths, and business correctness.
+7. **Know when not to use composition.** When queries are complex, fan-out is excessive, or SLOs cannot be met, consider read models/CQRS or a hybrid design.
 
-Câu hỏi thiết kế cần tự trả lời là: **“Nếu một downstream chậm, trả dữ liệu lệch thời điểm, không có item, hoặc từ chối quyền, composite response còn đúng về ý nghĩa và an toàn cho quyết định tiếp theo của client hay không?”** Khả năng trả lời bằng contract, phép thử và metric là dấu hiệu của một API Composition được thiết kế có chủ đích.
+The design question to answer is: **"If a downstream slows down, returns skewed timestamps, lacks an item, or denies permission, is the composite response still semantically accurate and safe for the client's next decision?"** Being able to answer through contracts, tests, and metrics is the hallmark of intentional API Composition.

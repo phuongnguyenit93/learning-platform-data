@@ -1,10 +1,10 @@
-# Cây quyết định trong DSL luật và quyết định
+# Decision Trees in Rules and Decision DSLs
 
-**Cây quyết định** (*decision tree*) là một mô hình biểu diễn quá trình ra quyết định bằng các nút và nhánh. Mỗi nút kiểm tra một điều kiện hoặc thuộc tính; mỗi nhánh thể hiện kết quả có thể có của phép kiểm tra; mỗi đường đi dẫn tới một kết quả hoặc hành động ở nút lá.
+A **decision tree** is a model that represents a decision-making process using nodes and branches. Each node tests a condition or attribute; each branch represents a possible result of that test; each path leads to an outcome or action at a leaf node.
 
-Trong một DSL (*Domain-Specific Language*) dành cho luật và quyết định, cây quyết định giúp mô tả các chính sách nghiệp vụ theo cấu trúc trực quan, có thể phân tích, kiểm tra, giải thích và thực thi. Thay vì viết nhiều câu lệnh if lồng nhau trong một ngôn ngữ lập trình tổng quát, người dùng biểu diễn các điều kiện và kết quả theo mô hình mà query engine hoặc rule engine hiểu được.
+In a Domain-Specific Language (DSL) for rules and decisions, decision trees help describe business policies in an intuitive structure that can be analyzed, checked, explained, and executed. Instead of writing many nested `if` statements in a general-purpose programming language, users express conditions and outcomes in a model understood by a query engine or rule engine.
 
-Ví dụ, hệ thống xét duyệt đơn hàng có thể quyết định có cần kiểm tra thủ công hay không dựa trên giá trị đơn hàng, khu vực và trạng thái khách hàng:
+For example, an order review system can decide whether manual inspection is needed based on order value, region, and customer status:
 
 ```text
 decision "order-review" {
@@ -18,61 +18,61 @@ decision "order-review" {
 }
 ```
 
-Cây này kiểm tra tổng giá trị đơn hàng trước. Nếu giá trị đạt ngưỡng, nó tiếp tục kiểm tra mức rủi ro của khách hàng. Kết quả cuối cùng là approve hoặc manualReview.
+This tree checks the order total first. If the value meets the threshold, it proceeds to check the customer's risk level. The final outcome is `approve` or `manualReview`.
 
-Cây quyết định có thể được dùng trong chấm điểm, định tuyến, phân loại, phê duyệt, tính giá, kiểm tra điều kiện, phân quyền và nhiều quy trình nghiệp vụ khác.
+Decision trees can be used in scoring, routing, classification, approval, pricing, eligibility checking, authorization, and many other business processes.
 
-## 1. Thành phần cơ bản của cây quyết định
+## 1. Basic Components of a Decision Tree
 
-Một cây quyết định thường gồm bốn thành phần chính:
+A decision tree typically consists of four main components:
 
-- **Root node:** nút gốc, nơi bắt đầu đánh giá.
-- **Decision node:** nút điều kiện, thực hiện phép kiểm tra và chọn nhánh.
-- **Branch/edge:** nhánh nối một nút với nút tiếp theo, biểu diễn kết quả hoặc điều kiện.
-- **Leaf node:** nút lá, chứa kết quả cuối cùng, giá trị trả về hoặc hành động được chọn.
+- **Root node:** the starting point for evaluation.
+- **Decision node:** a condition node that performs a test and selects a branch.
+- **Branch/edge:** a link connecting one node to the next, representing an outcome or condition.
+- **Leaf node:** a terminal node containing the final outcome, return value, or selected action.
 
-Ví dụ:
+Example:
 
 ```mermaid
 flowchart TD
-    A["Đơn hàng >= 10 triệu?"] -->|Có| B["Khách hàng rủi ro cao?"]
-    A -->|Không| C["Phê duyệt"]
-    B -->|Có| D["Kiểm tra thủ công"]
-    B -->|Không| C
+    A["Order >= 10 million?"] -->|Yes| B["High-risk customer?"]
+    A -->|No| C["Approve"]
+    B -->|Yes| D["Manual review"]
+    B -->|No| C
 ```
 
-Nút gốc là điều kiện về giá trị đơn hàng. Nút tiếp theo chỉ được đánh giá nếu nhánh Có được chọn. Các nút Phê duyệt và Kiểm tra thủ công là nút lá.
+The root node is the condition on order value. The next node is evaluated only if the `Yes` branch is taken. The `Approve` and `Manual review` nodes are leaf nodes.
 
-### Decision node
+### Decision Node
 
-Một decision node có thể kiểm tra:
+A decision node can test:
 
-- Biểu thức Boolean.
-- So sánh một giá trị với ngưỡng.
-- Giá trị enum hoặc trạng thái.
-- Sự tồn tại của một thuộc tính.
-- Quan hệ giữa nhiều thuộc tính.
-- Kết quả của một biểu thức nghiệp vụ.
-- Điều kiện được cung cấp bởi một hàm thuần hoặc một predicate đã đăng ký.
+- A Boolean expression.
+- Comparison of a value against a threshold.
+- An enum or status value.
+- Existence of a property.
+- Relationships across multiple properties.
+- The result of a business expression.
+- A condition provided by a pure function or registered predicate.
 
-### Leaf node
+### Leaf Node
 
-Leaf có thể trả về:
+A leaf can return:
 
-- Một giá trị hoặc mã quyết định.
-- Một kết quả phân loại.
-- Một action đã khai báo.
-- Một tập thông tin giải thích.
-- Một cấu hình hoặc chính sách tiếp theo.
-- Một trạng thái cần chuyển cho hệ thống khác xử lý.
+- A value or decision code.
+- A classification result.
+- A declared action.
+- A set of explanatory information.
+- A configuration or downstream policy.
+- A state to hand off to another system for processing.
 
-Nên phân biệt việc cây chọn ra kết quả với việc hệ thống thực hiện tác dụng phụ. Một cây có thể trả về yêu cầu gửi thông báo, còn hành động gửi thực tế được thực hiện bởi runtime có quyền phù hợp.
+Distinguish between the tree selecting an outcome and the system executing side effects. A tree may return a request to send a notification, while the actual sending action is carried out by a runtime with appropriate permissions.
 
-## 2. Cây quyết định trong DSL khác gì chuỗi if/else?
+## 2. How Do Decision Trees in a DSL Differ from if/else Chains?
 
-Một chương trình có thể biểu diễn cùng logic bằng if/else, nhưng DSL chuyên biệt thường bổ sung mô hình khai báo cho cấu trúc quyết định.
+A program can express the same logic with `if`/`else`, but a specialized DSL typically adds a declarative model for the decision structure.
 
-Ví dụ dạng lệnh:
+Imperative example:
 
 ```text
 if order.total >= 10000000 {
@@ -86,22 +86,22 @@ if order.total >= 10000000 {
 }
 ```
 
-Một DSL quyết định có thể diễn đạt cùng logic bằng các node và outcome có tên. Điều này giúp engine biết rõ đâu là điều kiện, đâu là kết quả, đâu là nhánh mặc định và đâu là metadata giải thích.
+A decision DSL can express the same logic with named nodes and outcomes. This lets the engine clearly identify conditions, outcomes, default branches, and explanatory metadata.
 
-| If/else trong code | Cây quyết định trong DSL |
+| if/else in code | Decision tree in DSL |
 |---|---|
-| Điều kiện nằm trong câu lệnh | Điều kiện là decision node |
-| Nhánh được biểu diễn bằng block | Nhánh là edge có nhãn hoặc predicate |
-| Return nằm trong block | Kết quả được biểu diễn bằng leaf |
-| Thường gắn với một ngôn ngữ lập trình | Có thể được biên dịch sang nhiều backend |
-| Khó phân tích nếu dùng logic tùy ý | Có thể kiểm tra cấu trúc và metadata |
-| Giải thích phụ thuộc cách viết code | Có thể lưu path và lý do chọn nhánh |
+| Conditions sit inside statements | Conditions are decision nodes |
+| Branches are represented by blocks | Branches are labeled edges or predicates |
+| Return sits inside blocks | Outcomes are represented by leaves |
+| Usually tied to one programming language | Can compile to multiple backends |
+| Hard to analyze when using arbitrary logic | Structure and metadata can be validated |
+| Explanation depends on how code is written | Can record path and branch-selection reasons |
 
-Cây quyết định không tự động tốt hơn if/else trong mọi trường hợp. Nó hữu ích khi logic có cấu trúc rõ, cần quản trị như một tài sản nghiệp vụ hoặc cần công cụ để xem, kiểm tra và giải thích đường đi.
+A decision tree is not automatically better than `if`/`else` in every case. It is useful when logic is clearly structured, needs governance as a business asset, or needs tooling to view, validate, and explain paths.
 
-## 3. Khai báo cây quyết định trong DSL
+## 3. Declaring Decision Trees in a DSL
 
-Một DSL có thể dùng cú pháp dạng block:
+A DSL can use block-style syntax:
 
 ```text
 decision "shipping-method" {
@@ -116,9 +116,9 @@ decision "shipping-method" {
 }
 ```
 
-Tên decision định danh cây trong workspace. Các từ khóa when và otherwise xác định nhánh. Outcome là kết quả ở nút lá.
+The decision name identifies the tree in the workspace. Keywords `when` and `otherwise` define branches. `outcome` is the result at the leaf node.
 
-Một DSL khác có thể khai báo node tường minh bằng ID:
+Another DSL may declare nodes explicitly with IDs:
 
 ```text
 decision "shipping-method" {
@@ -142,11 +142,11 @@ decision "shipping-method" {
 }
 ```
 
-Cú pháp block thường ngắn gọn và phù hợp cho người dùng nghiệp vụ. Cú pháp node có ID phù hợp khi cần tham chiếu, tái sử dụng, chỉnh sửa trực quan hoặc quản lý graph lớn.
+Block syntax is concise and friendly for business users. Node-with-ID syntax fits cases requiring references, reuse, visual editing, or managing large graphs.
 
-## 4. Điều kiện và predicate
+## 4. Conditions and Predicates
 
-Điều kiện tại một decision node thường là biểu thức Boolean. Ví dụ:
+The condition at a decision node is typically a Boolean expression. Example:
 
 ```text
 order.total >= 5000000
@@ -155,11 +155,11 @@ account.ageInDays > 90
 risk.score between 0.0 and 0.4
 ```
 
-DSL cần xác định kiểu của từng biểu thức. Điều kiện phải trả về Boolean hoặc một kiểu logic được quy định rõ. Nếu biểu thức trả về String hoặc Decimal, compiler nên báo lỗi kiểu thay vì tự diễn giải truthiness theo quy tắc không rõ ràng.
+The DSL must determine the type of each expression. Conditions must return `Boolean` or a clearly specified logical type. If an expression returns `String` or `Decimal`, the compiler should report a type error instead of inferring truthiness under ambiguous rules.
 
 ### Predicate
 
-Predicate là biểu thức hoặc hàm trả về kết quả logic. DSL có thể cung cấp predicate dùng chung:
+A predicate is an expression or function returning a logical value. A DSL can provide shared predicates:
 
 ```text
 predicate isPreferredCustomer(customer) {
@@ -168,18 +168,18 @@ predicate isPreferredCustomer(customer) {
 }
 ```
 
-Decision node có thể gọi predicate này:
+A decision node can invoke this predicate:
 
 ```text
 when isPreferredCustomer(customer):
     outcome "priority"
 ```
 
-Predicate tái sử dụng giúp giảm lặp lại và đặt tên cho khái niệm nghiệp vụ. Predicate nên có semantics xác định, dễ kiểm thử và không thực hiện tác dụng phụ bất ngờ.
+Reusable predicates reduce duplication and name business concepts. Predicates should have deterministic semantics, be easy to test, and not perform unexpected side effects.
 
-## 5. Nhánh true/false và nhánh nhiều lựa chọn
+## 5. True/False Branches and Multi-Way Branches
 
-Một decision node Boolean thường có hai nhánh: true và false.
+A Boolean decision node typically has two branches: `true` and `false`.
 
 ```text
 test account.isActive
@@ -187,7 +187,7 @@ if true goto eligible
 if false goto inactive
 ```
 
-Một số điều kiện có nhiều kết quả, chẳng hạn phân loại theo enum hoặc khoảng giá trị. Khi đó DSL có thể dùng switch, match hoặc các branch có predicate:
+Some conditions have multiple outcomes, such as classifying by an enum or value ranges. In that case, the DSL can use `switch`, `match`, or predicate-labeled branches:
 
 ```text
 match customer.segment {
@@ -198,21 +198,21 @@ match customer.segment {
 }
 ```
 
-Các nhánh cần có quy tắc rõ về tính loại trừ và tính đầy đủ:
+Branches must have clear rules regarding exclusivity and exhaustiveness:
 
-- **Mutually exclusive:** không có hai nhánh cùng đúng.
-- **Exhaustive:** mọi giá trị hợp lệ đều được bao phủ.
-- **Fallback:** nhánh cuối xử lý trường hợp còn lại.
+- **Mutually exclusive:** no two branches can be true simultaneously.
+- **Exhaustive:** every valid value is covered.
+- **Fallback:** a final branch handles remaining cases.
 
-Nếu hai nhánh cùng đúng, engine cần biết chọn một nhánh theo thứ tự hay báo xung đột. Không nên để kết quả phụ thuộc vào thứ tự lưu trong một collection không xác định.
+If two branches can both be true, the engine must know whether to pick one in order or report a conflict. Outcomes should not depend on storage order in an unspecified collection.
 
-## 6. Thứ tự đánh giá và short-circuit
+## 6. Evaluation Order and Short-Circuiting
 
-Trong cây quyết định, thứ tự đánh giá có thể ảnh hưởng cả hiệu năng lẫn kết quả nếu điều kiện không thuần hoặc dữ liệu có thể thay đổi.
+In a decision tree, evaluation order can affect both performance and outcomes if conditions are impure or data can change.
 
-Thông thường, engine bắt đầu từ root và chỉ đánh giá node thuộc nhánh đã chọn. Đây là cách đánh giá theo đường đi (*path evaluation*).
+Typically, the engine starts at the root and only evaluates nodes along the chosen branch. This is **path evaluation**.
 
-Ví dụ:
+Example:
 
 ```text
 when account.isActive:
@@ -224,23 +224,23 @@ otherwise:
     outcome "inactive"
 ```
 
-Nếu account.isActive là false, node kiểm tra balance không được đánh giá. Đây là dạng short-circuit theo cấu trúc cây.
+If `account.isActive` is `false`, the balance-checking node is not evaluated. This is structural short-circuiting along the tree.
 
-### Điều kiện thuần
+### Pure Conditions
 
-Để cây dễ dự đoán, predicate thường nên thuần: cùng đầu vào thì cùng kết quả và không gây tác dụng phụ. Nếu điều kiện gọi API hoặc đọc trạng thái thay đổi, thứ tự đánh giá có thể làm kết quả thay đổi và gây khó khăn khi retry hoặc replay.
+To keep trees predictable, predicates should generally be pure: identical inputs produce identical outputs with no side effects. If a condition calls an API or reads mutable state, evaluation order can alter outcomes and complicate retries or replays.
 
-Nếu cần dữ liệu bên ngoài, nên nạp chúng vào decision context trước khi đánh giá hoặc biểu diễn thao tác truy cập dữ liệu qua một bước rõ ràng.
+If external data is needed, load it into the decision context before evaluation or represent data-access operations through an explicit step.
 
-### Tối ưu thứ tự
+### Optimizing Order
 
-Nếu DSL cho phép engine tối ưu lại thứ tự điều kiện, chỉ nên làm khi các phép biến đổi giữ nguyên semantics. Không thể tùy ý hoán đổi điều kiện có side effect, phụ thuộc thời gian hoặc có thể ném lỗi khác nhau.
+If the DSL lets the engine reorder conditions, it should do so only when transformations preserve semantics. Conditions with side effects, time dependence, or differing error behavior cannot be arbitrarily swapped.
 
-## 7. Nhánh mặc định và tính đầy đủ
+## 7. Default Branches and Completeness
 
-Một cây cần xác định điều gì xảy ra khi không nhánh nào khớp.
+A tree must specify what happens when no branch matches.
 
-Nhánh mặc định có thể được khai báo bằng otherwise, else hoặc default:
+A default branch can be declared with `otherwise`, `else`, or `default`:
 
 ```text
 when payment.method == "card":
@@ -251,13 +251,13 @@ otherwise:
     outcome "unsupported"
 ```
 
-Nếu không có default, DSL cần quy định kết quả: báo lỗi không có nhánh phù hợp, trả một kiểu None/Optional, hoặc yêu cầu compiler chứng minh các nhánh đã exhaustive.
+If no default exists, the DSL must specify the outcome: report an error that no branch matched, return a `None`/`Optional` type, or require the compiler to prove branches are exhaustive.
 
-Với các quyết định quan trọng như quyền truy cập hoặc phê duyệt giao dịch, nhánh mặc định nên có hành vi an toàn. Ví dụ, không xác định được quyền thì từ chối thay vì cho phép.
+For critical decisions such as access permissions or transaction approvals, the default branch should behave safely. For instance, if permission cannot be determined, deny rather than allow.
 
-### Exhaustiveness checking
+### Exhaustiveness Checking
 
-Với enum có tập giá trị hữu hạn, compiler có thể kiểm tra tất cả giá trị đã được bao phủ.
+For an enum with a finite set of values, the compiler can check that every value is covered.
 
 ```text
 enum PaymentStatus {
@@ -275,19 +275,19 @@ match payment.status {
 }
 ```
 
-Nếu thiếu một trạng thái và không có otherwise, compiler có thể cảnh báo hoặc báo lỗi tùy chính sách.
+If a status is omitted and there is no `otherwise`, the compiler can warn or error according to policy.
 
-## 8. Null, missing value và unknown trong điều kiện
+## 8. Null, Missing Values, and Unknown in Conditions
 
-Dữ liệu thực tế có thể thiếu hoặc null. Điều kiện như customer.age >= 18 không thể luôn trả về true hoặc false nếu age không có.
+Real-world data may be missing or `null`. A condition like `customer.age >= 18` cannot always return `true` or `false` if `age` is absent.
 
-Một số hệ thống dùng logic ba giá trị:
+Some systems use three-valued logic:
 
-- **True:** điều kiện đúng.
-- **False:** điều kiện sai.
-- **Unknown:** không đủ dữ liệu để xác định.
+- **True:** condition holds.
+- **False:** condition fails.
+- **Unknown:** insufficient data to determine.
 
-Ví dụ:
+Example:
 
 ```text
 when customer.age >= 18:
@@ -296,7 +296,7 @@ otherwise:
     outcome "notAdult"
 ```
 
-Nếu age là null, cách xử lý phụ thuộc semantics của DSL. Nếu unknown được xem như false, cây có thể đi vào otherwise. Nếu unknown được giữ riêng, DSL có thể yêu cầu nhánh onUnknown.
+If `age` is `null`, handling depends on the DSL's semantics. If `unknown` is treated as `false`, the tree may enter `otherwise`. If `unknown` is kept separate, the DSL may require an `onUnknown` branch.
 
 ```text
 when customer.age >= 18:
@@ -307,13 +307,13 @@ otherwise:
     outcome "minor"
 ```
 
-Cần phân biệt missing field, explicit null và giá trị không hợp lệ. Chúng có thể biểu thị ba tình huống khác nhau: nguồn chưa cung cấp dữ liệu, người dùng chủ động đặt null hoặc dữ liệu không chuyển đổi được.
+Distinguish between a missing field, an explicit `null`, and an invalid value. They can represent three distinct situations: the source has not supplied the data, the user explicitly set `null`, or the data cannot be converted.
 
-## 9. Kết quả ở nút lá
+## 9. Outcomes at Leaf Nodes
 
-Leaf node xác định cây trả về điều gì khi một đường đi kết thúc.
+A leaf node specifies what the tree returns when a path ends.
 
-Ví dụ kết quả có thể là:
+An outcome can look like:
 
 ```text
 outcome {
@@ -323,26 +323,26 @@ outcome {
 }
 ```
 
-Kết quả có thể gồm nhiều field, nhưng schema của outcome nên được định nghĩa rõ để hệ thống gọi có thể xử lý.
+Outcomes can have multiple fields, but the outcome schema should be clearly defined so calling systems can process it.
 
-### Decision result và action
+### Decision Result vs. Action
 
-Một decision result thường mô tả kết luận. Action là thao tác được thực hiện sau đó.
+A decision result typically describes a conclusion. An action is the operation performed afterward.
 
-Ví dụ:
+Example:
 
-- Result: giao dịch cần kiểm tra thủ công.
-- Action: tạo case trong hệ thống vận hành.
+- Result: transaction requires manual review.
+- Action: create a case in the operations system.
 
-Tách hai phần giúp cây có thể được đánh giá mà không tự tạo tác dụng phụ. Nó cũng hỗ trợ dry run, test và audit.
+Separating the two lets the tree be evaluated without creating side effects on its own. It also supports dry runs, testing, and auditing.
 
-### Kiểu kết quả thống nhất
+### Unified Result Type
 
-Các leaf nên trả về cùng một kiểu hoặc một union type được khai báo. Nếu một nhánh trả String, nhánh khác trả Object không có schema chung, compiler cần yêu cầu chuyển đổi hoặc khai báo result type rõ ràng.
+Leaves should return the same type or a declared union type. If one branch returns `String` and another returns an `Object` with no shared schema, the compiler should require conversion or an explicit result type declaration.
 
-## 10. Cây lồng nhau và tái sử dụng quyết định
+## 10. Nested Trees and Reusing Decisions
 
-Một decision tree có thể gọi decision khác để chia logic thành phần nhỏ.
+One decision tree can invoke another decision to break logic into smaller parts.
 
 ```text
 decision "loan-eligibility" {
@@ -353,70 +353,70 @@ decision "loan-eligibility" {
 }
 ```
 
-decision credit-risk có thể xử lý lịch sử tín dụng và nghĩa vụ nợ. Việc tách cây giúp mỗi decision có trách nhiệm rõ ràng và có thể được kiểm thử riêng.
+The `credit-risk` decision can process credit history and debt obligations. Splitting trees gives each decision a clear responsibility and allows independent testing.
 
-### Tái sử dụng
+### Reuse
 
-Một decision có thể được dùng bởi nhiều workflow hoặc rule khác. Khi tái sử dụng, cần biết version nào được gọi và cách thay đổi decision ảnh hưởng caller.
+One decision can be used by multiple workflows or other rules. When reusing, it is necessary to know which version is called and how modifying a decision affects callers.
 
-### Tránh đệ quy vô hạn
+### Avoiding Infinite Recursion
 
-Nếu decision A gọi B và B gọi A, quá trình đánh giá có thể không kết thúc. Compiler hoặc validator cần phát hiện cycle trong call graph nếu ngôn ngữ không hỗ trợ recursion có kiểm soát.
+If decision A calls B and B calls A, evaluation may fail to terminate. The compiler or validator must detect cycles in the call graph if the language does not support controlled recursion.
 
-Nếu recursion được cho phép, cần giới hạn độ sâu hoặc tài nguyên để tránh runaway evaluation.
+If recursion is allowed, bound depth or resources to avoid runaway evaluation.
 
-## 11. Decision tree và rule table
+## 11. Decision Trees and Rule Tables
 
-Cây quyết định và bảng luật đều biểu diễn logic nghiệp vụ nhưng phù hợp với cách tổ chức khác nhau.
+Both decision trees and rule tables express business logic, yet suit different organizational styles.
 
-| Đặc điểm | Decision tree | Rule table |
+| Characteristic | Decision tree | Rule table |
 |---|---|---|
-| Cấu trúc | Phân nhánh theo đường đi | Các hàng luật |
-| Đánh giá | Thường đi theo một path | Có thể kiểm tra nhiều hàng |
-| Ưu điểm | Nhìn rõ trình tự quyết định | Dễ so sánh nhiều tổ hợp điều kiện |
-| Phù hợp | Logic phân cấp, tuần tự | Ma trận điều kiện và kết quả |
-| Rủi ro | Cây sâu, nhánh khó nhìn | Nhiều rule trùng hoặc xung đột |
+| Structure | Branching along paths | Rows of rules |
+| Evaluation | Usually follows one path | Can inspect multiple rows |
+| Advantage | Clearly shows decision sequence | Easy to compare many condition combinations |
+| Best suited for | Hierarchical, sequential logic | Condition-outcome matrices |
+| Risk | Deep trees, hard-to-read branches | Many duplicate or conflicting rules |
 
-Ví dụ, cây phù hợp khi bước sau phụ thuộc vào kết quả bước trước. Rule table phù hợp khi có nhiều tổ hợp điều kiện độc lập cần được liệt kê và so sánh.
+For example, trees fit when later steps depend on earlier results. Rule tables fit when many independent condition combinations need to be listed and compared.
 
-Một DSL có thể hỗ trợ cả hai và cho phép gọi rule table từ leaf hoặc decision node.
+A DSL can support both and allow calling a rule table from a leaf or decision node.
 
-## 12. Decision tree và decision table
+## 12. Decision Trees and Decision Tables
 
-Decision table thường mô tả tổ hợp các điều kiện theo hàng hoặc cột. Mỗi hàng biểu diễn một rule có thể áp dụng.
+Decision tables typically describe condition combinations by rows or columns. Each row represents an applicable rule.
 
-Ví dụ:
+Example:
 
 | Customer tier | Order total | Result |
 |---|---:|---|
-| Gold | >= 1.000.000 | Priority |
-| Silver | >= 2.000.000 | Priority |
-| Standard | >= 5.000.000 | Review |
-| Any | < 500.000 | Standard |
+| Gold | >= 1,000,000 | Priority |
+| Silver | >= 2,000,000 | Priority |
+| Standard | >= 5,000,000 | Review |
+| Any | < 500,000 | Standard |
 
-Nếu các hàng chồng lấn, decision table cần hit policy như first, unique, any hoặc collect tùy DSL.
+If rows overlap, the decision table needs a hit policy such as `first`, `unique`, `any`, or `collect` depending on the DSL.
 
-Cây quyết định thường làm rõ thứ tự phân nhánh, nhưng nếu có nhiều điều kiện độc lập, cây có thể lặp lại logic. Khi chuyển đổi giữa table và tree, cần giữ semantics về priority, overlap và kết quả.
+Decision trees clarify branching order, but with many independent conditions, a tree may duplicate logic. When converting between tables and trees, preserve semantics for priority, overlap, and outcomes.
 
-## 13. Decision tree và cây phân loại học máy
+## 13. Decision Trees and Machine Learning Classification Trees
 
-Thuật ngữ decision tree cũng được dùng trong machine learning. Cây phân loại học từ dữ liệu huấn luyện để chọn điều kiện chia tập dữ liệu, chẳng hạn Gini impurity hoặc information gain.
+The term "decision tree" is also used in machine learning. Classification trees learn from training data to choose split conditions, using measures such as Gini impurity or information gain.
 
-Cây quyết định trong DSL luật thường do con người hoặc hệ thống quản trị nghiệp vụ khai báo. Điều kiện và outcome được viết theo policy cụ thể, có thể cần audit và approval.
+Decision trees in rule DSLs are typically authored by humans or business governance systems. Conditions and outcomes are written according to explicit policies, often requiring audit and approval.
 
-Hai loại có thể dùng cấu trúc node/branch/leaf giống nhau nhưng khác nguồn gốc:
+The two kinds share similar node/branch/leaf structures but differ in origin:
 
-- Cây luật: điều kiện đến từ chính sách và yêu cầu nghiệp vụ.
-- Cây học máy: điều kiện được suy ra từ dữ liệu huấn luyện.
-- Cây lai: mô hình dự đoán có thể là một input cho decision tree nghiệp vụ.
+- Rule trees: conditions originate from policies and business requirements.
+- ML trees: conditions are induced from training data.
+- Hybrid trees: predictive model scores can serve as inputs to a business decision tree.
 
-Nếu dùng score từ mô hình học máy trong DSL, cần phân biệt score dự đoán với quyết định cuối cùng. Decision tree có thể áp dụng policy, ngưỡng và bước xem xét của con người sau khi nhận score.
+When using scores from an ML model in a DSL, distinguish the predictive score from the final decision. The decision tree can apply policies, thresholds, and human-review steps after receiving the score.
 
-## 14. Biểu diễn cây trong AST và IR
+## 14. Representing Trees in AST and IR
 
-Parser có thể chuyển cú pháp DSL thành AST gồm decision, condition, branch và leaf node.
+The parser can transform DSL syntax into an AST composed of decision, condition, branch, and leaf nodes.
 
-Ví dụ mô hình khái niệm:
+Conceptual model example:
 
 ```text
 DecisionNode {
@@ -430,44 +430,44 @@ DecisionNode {
 }
 ```
 
-Sau semantic analysis, node có thể được gắn thêm:
+After semantic analysis, nodes can be annotated with:
 
-- Kiểu của biểu thức.
-- Symbol được tham chiếu.
-- Kiểm tra field tồn tại.
-- Kiểu kết quả của leaf.
-- Metadata nguồn gốc.
-- Quyền cần thiết để đọc dữ liệu.
-- Thông tin version của decision.
+- Expression types.
+- Referenced symbols.
+- Field existence checks.
+- Leaf result types.
+- Source provenance metadata.
+- Permissions required to read data.
+- Decision version info.
 
-IR có thể biểu diễn cây dưới dạng graph có node ID và edge rõ ràng. Cấu trúc này hỗ trợ validation, visualization, optimization và code generation.
+IR can represent the tree as a graph with explicit node IDs and edges. This structure supports validation, visualization, optimization, and code generation.
 
-### Tree hay graph?
+### Tree or Graph?
 
-Nếu mỗi node chỉ có một parent, cấu trúc là tree. Nếu nhiều nhánh cùng trỏ tới một node dùng chung, cấu trúc có thể là directed acyclic graph (DAG).
+If each node has only one parent, the structure is a tree. If multiple branches point to a shared node, the structure can be a directed acyclic graph (DAG).
 
-DAG giúp tái sử dụng node nhưng làm việc hiển thị và giải thích path phức tạp hơn. Nếu DSL cho phép node dùng chung, cần quy định cycle có được phép không và cách tính provenance.
+DAGs facilitate node reuse, though they complicate display and path explanation. If the DSL permits shared nodes, specify whether cycles are allowed and how provenance is computed.
 
-## 15. Kiểm tra tính hợp lệ của cây
+## 15. Validating Tree Validity
 
-Trước khi chạy, validator nên kiểm tra cấu trúc và semantics.
+Before running, the validator should verify structure and semantics.
 
-Các kiểm tra thường gặp:
+Common checks:
 
-- Có đúng một root node.
-- Mọi nhánh đều trỏ tới node tồn tại.
-- Mọi node có thể được tiếp cận từ root, trừ khi có lý do giữ node chưa dùng.
-- Mọi đường đi hợp lệ kết thúc ở leaf hoặc node terminal được định nghĩa.
-- Không có cycle nếu ngôn ngữ chỉ cho phép tree/DAG.
-- Mọi condition trả về kiểu logic hợp lệ.
-- Các leaf trả về result type tương thích.
-- Nhánh bắt buộc được bao phủ.
-- Không có nhánh trùng hoặc unreachable do điều kiện trước đó.
-- Mọi decision call đều resolve được và không tạo recursion ngoài chính sách.
+- Exactly one root node exists.
+- Every branch points to an existing node.
+- Every node is reachable from the root, unless there is a reason to keep unused nodes.
+- Every valid path terminates at a leaf or defined terminal node.
+- No cycles exist if the language only allows trees/DAGs.
+- Every condition returns a valid logical type.
+- Leaves return compatible result types.
+- Required branches are covered.
+- No duplicate or unreachable branches due to prior conditions.
+- All decision calls resolve and do not create out-of-policy recursion.
 
-### Unreachable branch
+### Unreachable Branches
 
-Ví dụ:
+Example:
 
 ```text
 when order.total > 100:
@@ -478,13 +478,13 @@ otherwise:
     outcome "normal"
 ```
 
-Nếu các nhánh được đánh giá theo thứ tự, điều kiện thứ hai không bao giờ được chọn vì mọi giá trị lớn hơn 200 cũng đã thỏa điều kiện thứ nhất. Validator có thể cảnh báo nhánh unreachable.
+If branches are evaluated in order, the second condition is never selected because every value greater than 200 already satisfies the first condition. The validator can warn about unreachable branches.
 
-## 16. Phát hiện điều kiện chồng lấn và mâu thuẫn
+## 16. Detecting Overlapping and Conflicting Conditions
 
-Hai nhánh có thể cùng đúng. Nếu DSL dùng first-match semantics, nhánh sau có thể bị che khuất. Nếu DSL yêu cầu unique match, đó là lỗi.
+Two branches may both evaluate to true. If the DSL uses first-match semantics, the later branch can be shadowed. If the DSL requires unique matches, that is an error.
 
-Ví dụ:
+Example:
 
 ```text
 when customer.age >= 18:
@@ -495,15 +495,15 @@ otherwise:
     outcome "minor"
 ```
 
-Điều kiện thứ hai là tập con của điều kiện thứ nhất. Nếu đánh giá từ trên xuống, nhánh legal-drinking-age sẽ không được tới.
+The second condition is a subset of the first. When evaluated top-down, the `legal-drinking-age` branch will not be reached.
 
-Validator có thể phát hiện một số trường hợp đơn giản bằng phân tích khoảng giá trị, enum hoặc biểu thức logic. Với biểu thức phức tạp, có thể không chứng minh được overlap; khi đó công cụ nên thông báo giới hạn thay vì khẳng định cây không có xung đột.
+Validators can detect simple cases via interval, enum, or logical expression analysis. For complex expressions, overlap may not be provable; in that case, tooling should report the limitation rather than asserting the tree is conflict-free.
 
-## 17. Thứ tự nhánh và priority
+## 17. Branch Ordering and Priority
 
-Một số DSL quy định nhánh được kiểm tra từ trên xuống. Nhánh đầu tiên đúng sẽ được chọn.
+Some DSLs specify that branches are checked top-down. The first true branch is selected.
 
-Đây là **first-match semantics**.
+This is **first-match semantics**.
 
 ```text
 when amount >= 100000:
@@ -514,17 +514,17 @@ otherwise:
     outcome "small"
 ```
 
-Thứ tự này quan trọng: nếu đổi hai nhánh đầu, kết quả của amount = 150000 có thể thay đổi.
+This order matters: swapping the first two branches changes the result for `amount = 150000`.
 
-Một DSL khác có thể yêu cầu các nhánh mutually exclusive, không phụ thuộc thứ tự. Cách này phù hợp khi người viết muốn đảm bảo không có nhiều kết quả cùng đúng.
+Another DSL may require mutually exclusive branches, independent of order. This fits when authors want to guarantee no multiple conditions hold simultaneously.
 
-Priority nên được thể hiện rõ trong cú pháp hoặc metadata. Không nên dựa vào thứ tự file hoặc cách serialize node.
+Priority should be expressed explicitly in syntax or metadata. Do not rely on file ordering or node serialization order.
 
-## 18. Explainability – giải thích vì sao có kết quả
+## 18. Explainability — Explaining Why an Outcome Occurred
 
-Một ưu điểm của decision tree là có thể ghi lại đường đi từ root tới leaf.
+An advantage of decision trees is the ability to record the path from root to leaf.
 
-Ví dụ kết quả:
+Example output:
 
 ```text
 Decision: order-review
@@ -536,58 +536,58 @@ Path:
 3. leaf manualReview
 ```
 
-Thông tin này giúp người dùng hiểu quyết định được đưa ra từ điều kiện nào.
+This information helps users understand which conditions produced the decision.
 
-### Decision trace
+### Decision Trace
 
-Một decision trace có thể lưu:
+A decision trace can store:
 
-- Decision ID và version.
-- Input snapshot hoặc reference an toàn tới dữ liệu.
-- Node đã được đánh giá.
-- Kết quả từng predicate.
-- Nhánh được chọn.
-- Leaf cuối cùng.
-- Thời gian đánh giá.
-- Runtime version và correlation ID.
+- Decision ID and version.
+- Input snapshot or secure reference to data.
+- Nodes evaluated.
+- Result of each predicate.
+- Selected branch.
+- Final leaf.
+- Evaluation timestamp.
+- Runtime version and correlation ID.
 
-Không nên ghi toàn bộ dữ liệu nhạy cảm vào trace nếu chỉ cần lưu tên field, kết quả Boolean hoặc masked value.
+Do not record full sensitive data in traces when only field names, Boolean results, or masked values are needed.
 
-### Reason code
+### Reason Codes
 
-Leaf có thể trả reason code để downstream system hoặc người vận hành giải thích kết quả theo ngôn ngữ nghiệp vụ.
+Leaves can return reason codes so downstream systems or operators can explain results in business terms.
 
-Reason code nên ổn định qua các phiên bản hoặc có migration rõ. Không nên chỉ dựa vào message tự do vì nó khó lọc, thống kê và tích hợp.
+Reason codes should remain stable across versions or have clear migrations. Do not rely solely on free-form messages because they are hard to filter, aggregate, and integrate.
 
-## 19. Kiểm thử cây quyết định
+## 19. Testing Decision Trees
 
-Một decision tree cần được kiểm thử theo đường đi, điều kiện và outcome.
+A decision tree must be tested across paths, conditions, and outcomes.
 
-### Path coverage
+### Path Coverage
 
-Path coverage kiểm tra các đường đi từ root đến leaf. Với cây nhỏ, có thể liệt kê mọi path. Với cây lớn, số đường đi tăng nhanh và có thể cần chọn các path quan trọng.
+Path coverage tests paths from root to leaf. For small trees, every path can be listed. For large trees, path counts grow rapidly and critical paths may need to be selected.
 
-### Branch coverage
+### Branch Coverage
 
-Branch coverage xác nhận mỗi nhánh true/false hoặc mỗi case đã được đi qua ít nhất một lần.
+Branch coverage confirms each `true`/`false` branch or each case has been traversed at least once.
 
-### Boundary tests
+### Boundary Tests
 
-Nếu điều kiện có ngưỡng, cần kiểm tra ngay trước, đúng tại và ngay sau ngưỡng.
+If a condition has a threshold, test right before, exactly at, and right after the threshold.
 
-Ví dụ với amount >= 100:
+For example, with `amount >= 100`:
 
-- 99 phải đi nhánh false.
-- 100 phải đi nhánh true.
-- 101 phải đi nhánh true.
+- 99 must take the `false` branch.
+- 100 must take the `true` branch.
+- 101 must take the `true` branch.
 
-### Missing-data tests
+### Missing-Data Tests
 
-Cần kiểm tra null, missing field, kiểu sai và dữ liệu không thể chuyển đổi. Những trường hợp này thường quyết định cây đi vào nhánh default, unknown hoặc error.
+Test `null`, missing fields, wrong types, and unconvertible data. These cases typically determine whether the tree enters `default`, `unknown`, or `error`.
 
-### Golden decision tests
+### Golden Decision Tests
 
-Có thể lưu input và outcome mong đợi:
+Inputs and expected outcomes can be saved:
 
 ```text
 input:
@@ -599,77 +599,77 @@ expected:
   reasonCode: HIGH_RISK
 ```
 
-Test có thể kiểm tra cả outcome và path trace để phát hiện thay đổi logic không mong muốn.
+Tests can verify both the outcome and the path trace to catch unintended logic changes.
 
-## 20. Kiểm thử property-based và tổ hợp điều kiện
+## 20. Property-Based and Combinatorial Condition Testing
 
-Với cây lớn, liệt kê toàn bộ input có thể không khả thi. Property-based testing tạo nhiều input theo miền giá trị và kiểm tra invariant.
+For large trees, enumerating all inputs may be infeasible. Property-based testing generates many inputs within value domains and verifies invariants.
 
-Ví dụ invariant:
+Example invariants:
 
-- Người dưới độ tuổi tối thiểu không bao giờ nhận outcome eligible.
-- Giao dịch bị block không được trả outcome approve.
-- Một input hợp lệ phải kết thúc ở đúng một leaf.
-- Cùng input và cùng decision version phải cho cùng kết quả nếu predicates thuần.
+- Users below minimum age never receive outcome `eligible`.
+- Blocked transactions never return outcome `approve`.
+- Every valid input ends at exactly one leaf.
+- The same input and same decision version yield the same result if predicates are pure.
 
-Có thể dùng generator để tạo số trong khoảng, enum, null và object lồng nhau. Khi test thất bại, framework nên thu nhỏ input để tạo ví dụ phản chứng đơn giản hơn.
+Generators can create numbers in ranges, enums, `null`, and nested objects. When a test fails, the framework should shrink the input to produce a simpler counterexample.
 
-## 21. Hiệu năng và tối ưu cây
+## 21. Performance and Tree Optimization
 
-Một cây có thể có nhiều node, nhiều predicate hoặc được đánh giá hàng triệu lần. Query/rule engine có thể tối ưu nhưng phải giữ nguyên semantics.
+A tree may have many nodes, many predicates, or be evaluated millions of times. Query/rule engines can optimize while preserving semantics.
 
-Các hướng tối ưu:
+Optimization directions:
 
-- Cache kết quả của predicate thuần với cùng input.
-- Tiền tính biểu thức lặp lại.
-- Đưa điều kiện rẻ và có tính phân loại cao lên trước khi semantics cho phép.
-- Compile AST thành bytecode hoặc function chuyên biệt.
-- Tối ưu chuỗi so sánh enum thành switch/table lookup.
-- Loại node unreachable.
-- Chia sẻ biểu thức chung.
-- Giảm việc truy cập lặp lại vào object hoặc remote source.
+- Cache results of pure predicates for the same input.
+- Precompute repeated expressions.
+- Hoist cheap, highly selective conditions earlier when semantics allow.
+- Compile AST to bytecode or specialized functions.
+- Optimize chains of enum comparisons into switch/table lookups.
+- Eliminate unreachable nodes.
+- Share common subexpressions.
+- Reduce repeated accesses to objects or remote sources.
 
-Không nên đổi thứ tự điều kiện nếu first-match semantics làm thứ tự có ý nghĩa. Không cache predicate phụ thuộc thời gian, trạng thái bên ngoài hoặc dữ liệu mutable nếu không có cache key và invalidation phù hợp.
+Do not reorder conditions if first-match semantics make order meaningful. Do not cache predicates depending on time, external state, or mutable data without proper cache keys and invalidation.
 
-### Độ sâu và độ rộng
+### Depth and Width
 
-Cây quá sâu làm tăng số bước đánh giá và khó hiểu. Cây quá rộng làm danh sách nhánh khó quản lý. Có thể chia decision lớn thành các decision con có tên theo khái niệm nghiệp vụ.
+Overly deep trees increase evaluation steps and reduce readability. Overly wide trees make branch lists hard to manage. Large decisions can be split into sub-decisions named after business concepts.
 
-## 22. Cây quyết định và dữ liệu thay đổi
+## 22. Decision Trees and Changing Data
 
-Một cây có thể được đánh giá nhiều lần trong khi dữ liệu nguồn thay đổi. Nếu mỗi predicate đọc dữ liệu trực tiếp từ hệ thống bên ngoài, cùng một execution có thể nhìn thấy các trạng thái khác nhau.
+A tree may be evaluated multiple times while source data changes. If each predicate reads directly from external systems, a single execution might observe inconsistent states.
 
-Nên tạo decision context hoặc input snapshot ở đầu lần đánh giá. Các predicate trong cây dùng cùng snapshot, trừ khi DSL định nghĩa rõ một bước đọc mới.
+Create a decision context or input snapshot at the start of evaluation. Predicates in the tree use the same snapshot, unless the DSL explicitly defines a fresh-read step.
 
-Điều này hỗ trợ:
+This supports:
 
-- Kết quả nhất quán trong cùng lần chạy.
-- Replay và điều tra.
-- Test xác định.
-- Giảm số lần gọi nguồn dữ liệu.
-- Tránh điều kiện đầu và cuối dùng các phiên bản dữ liệu khác nhau.
+- Consistent outcomes within the same run.
+- Replay and investigation.
+- Deterministic tests.
+- Fewer calls to data sources.
+- Avoiding early and late conditions reading different data versions.
 
-Nếu quyết định cần dữ liệu realtime, context nên ghi nhận timestamp hoặc version của dữ liệu đã đọc.
+If a decision requires real-time data, the context should record timestamps or versions of read data.
 
-## 23. Phiên bản và quản trị decision tree
+## 23. Versioning and Decision Tree Governance
 
-Cây quyết định thường thể hiện policy nghiệp vụ. Thay đổi một ngưỡng hoặc nhánh có thể ảnh hưởng tới khách hàng và vận hành.
+Decision trees often embody business policies. Changing a threshold or branch can affect customers and operations.
 
-Một hệ thống quản trị nên lưu:
+A governance system should store:
 
 - Decision ID.
 - Version.
-- Người tạo và người sửa.
-- Thời điểm hiệu lực.
-- Trạng thái draft, approved hoặc active.
-- Mô tả thay đổi.
-- Bộ test liên quan.
-- Lịch sử phiên bản trước.
-- Quy tắc rollback.
+- Creator and modifier.
+- Effective time.
+- Draft, approved, or active status.
+- Change description.
+- Associated test suite.
+- Previous version history.
+- Rollback rules.
 
-### Effective date
+### Effective Date
 
-Có thể định nghĩa cây có hiệu lực từ một thời điểm:
+A tree can be defined to take effect from a specific timestamp:
 
 ```text
 decision "pricing-policy" version "4" {
@@ -678,69 +678,69 @@ decision "pricing-policy" version "4" {
 }
 ```
 
-Khi chạy quyết định cho một giao dịch lịch sử, hệ thống cần xác định dùng version nào: version tại thời điểm giao dịch hay version hiện hành. Đây là một phần của business semantics, không chỉ là chi tiết lưu trữ.
+When running a decision for a historical transaction, the system must decide which version to use: the version active at transaction time or the current version. This is part of business semantics, not just a storage detail.
 
-### Approval workflow
+### Approval Workflow
 
-Một decision thay đổi production có thể cần review và approval. Người chỉnh sửa không nhất thiết có quyền kích hoạt phiên bản mới. Tách quyền edit, approve và activate giúp giảm rủi ro.
+Production decision changes may require review and approval. Editors should not necessarily have permission to activate new versions. Separating edit, approve, and activate permissions reduces risk.
 
-## 24. Bảo mật và quyền trong decision tree
+## 24. Security and Permissions in Decision Trees
 
-Điều kiện của cây có thể đọc dữ liệu nhạy cảm hoặc tạo kết quả ảnh hưởng tới quyền lợi người dùng. Runtime cần kiểm soát:
+Tree conditions can read sensitive data or produce outcomes affecting user rights. The runtime must control:
 
-- Field nào decision được phép đọc.
-- Predicate nào được phép gọi.
-- Nguồn dữ liệu nào được phép truy cập.
-- Outcome nào được phép phát ra.
-- Ai có thể sửa hoặc kích hoạt decision.
-- Ai được xem decision trace.
-- Dữ liệu nào cần masking hoặc retention giới hạn.
+- Which fields a decision is allowed to read.
+- Which predicates may be called.
+- Which data sources may be accessed.
+- Which outcomes may be emitted.
+- Who can edit or activate decisions.
+- Who can view decision traces.
+- Which data needs masking or bounded retention.
 
-Không nên để một cây do người dùng tự khai báo có thể gọi hàm tùy ý hoặc truy cập mọi nguồn dữ liệu.
+Do not allow user-declared trees to invoke arbitrary functions or access arbitrary data sources.
 
-Với quyết định có ảnh hưởng lớn, cần có quy trình kiểm tra fairness, policy compliance và human review phù hợp với domain. Explainability giúp kiểm tra đường đi nhưng không tự chứng minh rằng policy là công bằng hoặc hợp pháp.
+For high-impact decisions, establish fairness checks, policy compliance, and domain-appropriate human review processes. Explainability helps inspect paths, though it does not by itself prove a policy is fair or lawful.
 
-## 25. Tích hợp cây quyết định vào rule engine
+## 25. Integrating Decision Trees into Rule Engines
 
-Một rule engine có thể gọi decision tree như một thành phần đánh giá.
+A rule engine can invoke a decision tree as an evaluation component.
 
-Luồng điển hình:
+Typical flow:
 
 ```mermaid
 flowchart TD
-    A["Nhận event hoặc request"] --> B["Tạo decision context"]
+    A["Receive event or request"] --> B["Create decision context"]
     B --> C["Resolve decision version"]
     C --> D["Evaluate root node"]
-    D --> E["Theo nhánh đã chọn"]
+    D --> E["Follow selected branch"]
     E --> F["Reach leaf"]
     F --> G["Decision result + trace"]
     G --> H["Policy/action handler"]
-    H --> I["Audit và response"]
+    H --> I["Audit and response"]
 ```
 
-Decision result có thể được dùng bởi workflow, service hoặc API. Việc thực hiện action nên qua handler có authorization, retry và idempotency rõ ràng.
+Decision results can be consumed by workflows, services, or APIs. Action execution should go through handlers with explicit authorization, retry, and idempotency.
 
-## 26. Chuyển đổi cây sang graph và visualization
+## 26. Converting Trees to Graphs and Visualization
 
-Một editor trực quan có thể biểu diễn decision tree thành node và edge để người dùng xem hoặc chỉnh sửa.
+A visual editor can render decision trees as nodes and edges for users to inspect or edit.
 
-Mỗi node có thể hiển thị:
+Each node can display:
 
-- Tên và ID.
-- Biểu thức điều kiện.
-- Kiểu dữ liệu.
-- Các nhánh.
-- Outcome nếu là leaf.
-- Trạng thái validation.
-- Thông tin version.
+- Name and ID.
+- Condition expression.
+- Data types.
+- Branches.
+- Outcome if it is a leaf.
+- Validation status.
+- Version info.
 
-Graph visualization hữu ích với cây lớn, nhưng cần tránh để layout làm thay đổi semantics. Thứ tự nhánh và default branch phải được thể hiện rõ.
+Graph visualization helps with large trees, but layout must not alter semantics. Branch order and the default branch must be clearly shown.
 
-Nếu nhiều nhánh cùng trỏ tới một node, giao diện cần cho biết node đó được dùng chung. Nếu graph có cycle, UI cần biểu diễn rõ và validator phải tuân theo chính sách recursion của DSL.
+If multiple branches point to a single node, the UI must indicate the node is shared. If the graph has cycles, the UI must represent them clearly and the validator must enforce the DSL's recursion policy.
 
-## 27. Ví dụ hoàn chỉnh: quyết định duyệt khoản vay
+## 27. Complete Example: Loan Approval Decision
 
-Giả sử hệ thống cần phân loại hồ sơ vay theo thu nhập, lịch sử tín dụng và số tiền yêu cầu.
+Suppose a system needs to classify loan applications by income, credit history, and requested amount.
 
 ```text
 decision "loan-review" {
@@ -782,83 +782,82 @@ decision "loan-review" {
 }
 ```
 
-Cây này thể hiện thứ tự ưu tiên:
+This tree expresses priority order:
 
-1. Chưa xác minh danh tính thì từ chối.
-2. Thu nhập thấp thì chuyển kiểm tra thủ công.
-3. Điểm tín dụng cao thì kiểm tra thêm tỷ lệ khoản vay.
-4. Điểm tín dụng trung bình thì kiểm tra thủ công.
-5. Các trường hợp còn lại bị từ chối.
+1. If identity is unverified, reject.
+2. If income is low, route to manual review.
+3. If credit score is high, check the loan-to-income ratio.
+4. If credit score is medium, route to manual review.
+5. Remaining cases are rejected.
 
-Thứ tự này là một phần của semantics nếu DSL dùng first-match. Nếu creditScore bị thiếu, hệ thống cần quy định đi nhánh unknown, trả diagnostic hoặc dùng một policy riêng. Không nên tự coi giá trị thiếu là 0 nếu điều đó không được domain quy định.
+This order is part of the semantics if the DSL uses first-match. If `creditScore` is missing, the system must specify whether to take the `unknown` branch, return a diagnostic, or apply a dedicated policy. Missing values should not be silently treated as 0 unless domain rules dictate it.
 
-Ví dụ này chỉ minh họa cấu trúc DSL. Một hệ thống thực tế cần kiểm tra policy pháp lý, giới hạn nghiệp vụ, quyền truy cập và quy trình human review trước khi dùng kết quả để quyết định khoản vay.
+This example illustrates DSL structure only. A real system must verify regulatory policies, business limits, access permissions, and human review workflows before using outcomes to decide loans.
 
-## 28. Những lỗi thường gặp
+## 28. Common Mistakes
 
-**Không có nhánh mặc định.** Một số input không đi tới leaf. Cần exhaustive checking hoặc default/error semantics rõ ràng.
+**Missing default branch.** Some inputs do not reach a leaf. Exhaustiveness checking or explicit default/error semantics are needed.
 
-**Điều kiện chồng lấn.** Nhiều nhánh có thể cùng đúng. Cần first-match semantics hoặc kiểm tra unique match.
+**Overlapping conditions.** Multiple branches can simultaneously be true. First-match semantics or unique-match checking is needed.
 
-**Nhánh bị che khuất.** Điều kiện rộng đứng trước điều kiện hẹp khiến nhánh sau unreachable. Validator nên phát hiện các trường hợp có thể chứng minh.
+**Shadowed branches.** A broad condition placed before a narrow condition makes the later branch unreachable. Validators should detect provable cases.
 
-**Không xử lý null và missing.** Dữ liệu thiếu có thể làm điều kiện thành unknown. Cần nhánh unknown hoặc quy tắc mặc định an toàn.
+**Not handling null and missing.** Missing data can make conditions evaluate to `unknown`. An `unknown` branch or safe default rule is required.
 
-**Predicate có side effect.** Thứ tự đánh giá hoặc retry có thể làm kết quả thay đổi. Ưu tiên predicate thuần và đưa I/O ra ngoài bước quyết định.
+**Predicates with side effects.** Evaluation order or retries can alter outcomes. Prefer pure predicates and move I/O outside the decision step.
 
-**Leaf thực hiện tác dụng phụ trực tiếp.** Khó test, replay và retry. Tách decision result khỏi action handler.
+**Leaves directly performing side effects.** Hard to test, replay, and retry. Separate decision results from action handlers.
 
-**Cây quá sâu hoặc quá lớn.** Logic khó đọc và khó quản trị. Chia thành decision con có tên và kiểm thử riêng.
+**Trees too deep or too large.** Logic becomes hard to read and govern. Split into named sub-decisions and test independently.
 
-**Tối ưu lại thứ tự điều kiện không an toàn.** Có thể thay đổi first-match semantics. Chỉ tối ưu khi chứng minh được tính tương đương.
+**Unsafe reordering optimization.** Can break first-match semantics. Optimize only when equivalence is proven.
 
-**Không lưu decision version.** Không thể giải thích vì sao một request trước đây có kết quả khác. Ghi nhận version và input context cần thiết.
+**Not storing decision version.** Cannot explain why a previous request produced a different result. Record version and necessary input context.
 
-**Không kiểm tra cycle khi gọi decision khác.** Có thể đánh giá vô hạn. Phân tích call graph và giới hạn recursion.
+**Not checking cycles when calling other decisions.** Can cause infinite evaluation. Analyze the call graph and bound recursion.
 
-**Trace chứa dữ liệu nhạy cảm.** Explainability có thể làm lộ thông tin. Mask và giới hạn quyền truy cập trace.
+**Traces containing sensitive data.** Explainability can leak information. Mask and restrict access to traces.
 
-## 29. Quy trình thiết kế decision tree trong DSL
+## 29. Workflow for Designing Decision Trees in a DSL
 
-Khi xây dựng hoặc viết một decision tree, có thể thực hiện theo trình tự:
+When building or authoring a decision tree, follow this sequence:
 
-1. Xác định mục tiêu quyết định và kiểu kết quả cần trả về.
-2. Xác định input schema, kiểu dữ liệu và nguồn của từng thuộc tính.
-3. Chia logic thành các decision node có tên và phạm vi rõ.
-4. Xác định thứ tự nhánh và semantics first-match hoặc unique-match.
-5. Xác định cách xử lý false, null, missing và unknown.
-6. Bảo đảm mọi đường đi kết thúc ở leaf hoặc terminal state hợp lệ.
-7. Kiểm tra overlap, unreachable branch và cycle.
-8. Định nghĩa result type và reason code cho các leaf.
-9. Giữ predicate thuần khi có thể và tách action ra khỏi decision.
-10. Tạo test cho từng nhánh, ngưỡng và trường hợp dữ liệu thiếu.
-11. Kiểm tra path coverage và invariant nghiệp vụ.
-12. Lưu decision version, effective date và lịch sử thay đổi.
-13. Ghi decision trace có kiểm soát quyền và dữ liệu nhạy cảm.
-14. Đánh giá hiệu năng, cache và tối ưu mà không đổi semantics.
-15. Thiết lập review/approval trước khi kích hoạt policy production.
+1. Identify the decision objective and return result type.
+2. Define the input schema, data types, and source of each property.
+3. Break logic into named decision nodes with clear scope.
+4. Determine branch order and first-match or unique-match semantics.
+5. Define handling for `false`, `null`, `missing`, and `unknown`.
+6. Ensure every path ends at a valid leaf or terminal state.
+7. Check for overlaps, unreachable branches, and cycles.
+8. Define result types and reason codes for leaves.
+9. Keep predicates pure whenever possible and separate actions from decisions.
+10. Create tests for each branch, threshold, and missing-data case.
+11. Verify path coverage and business invariants.
+12. Record decision versions, effective dates, and change history.
+13. Capture decision traces with access controls and sensitive-data protection.
+14. Evaluate performance, caching, and optimizations without changing semantics.
+15. Establish review/approval before activating production policies.
 
-## 30. Câu hỏi tự kiểm tra
+## 30. Self-Check Questions
 
-1. Cây quyết định là gì và gồm những thành phần cơ bản nào?
-2. Root node, decision node, branch và leaf node có vai trò gì?
-3. Cây quyết định trong DSL khác chuỗi if/else thông thường như thế nào?
-4. Predicate là gì và vì sao predicate thuần hữu ích?
-5. Phân biệt nhánh Boolean với nhánh nhiều lựa chọn.
-6. First-match semantics và unique-match semantics khác nhau ra sao?
-7. Exhaustiveness checking giúp phát hiện loại lỗi nào?
-8. Null, missing và unknown có thể ảnh hưởng việc chọn nhánh như thế nào?
-9. Vì sao leaf nên trả decision result thay vì trực tiếp thực hiện side effect?
-10. Khi nào nên tách một cây thành nhiều decision có thể tái sử dụng?
-11. Decision tree khác rule table và decision table ở cách tổ chức logic nào?
-12. Cây luật khác cây phân loại học máy như thế nào?
-13. AST và IR có thể biểu diễn decision tree ra sao?
-14. Validator có thể phát hiện cycle, unreachable branch và overlap như thế nào?
-15. Decision trace cần ghi những thông tin gì để giải thích kết quả?
-16. Path coverage và branch coverage kiểm tra những khía cạnh nào?
-17. Vì sao không thể tùy ý thay đổi thứ tự điều kiện khi tối ưu?
-18. Version và effective date giúp quản trị policy như thế nào?
-19. Hãy mô tả cách thiết kế cây quyết định xét duyệt đơn hàng, gồm input, nhánh, default, outcome và reason code.
+1. What is a decision tree and what are its basic components?
+2. What roles do the root node, decision node, branch, and leaf node play?
+3. How do decision trees in a DSL differ from ordinary `if`/`else` chains?
+4. What is a predicate and why are pure predicates useful?
+5. Distinguish Boolean branches from multi-way branches.
+6. How do first-match semantics and unique-match semantics differ?
+7. What kinds of errors does exhaustiveness checking help detect?
+8. How can `null`, `missing`, and `unknown` affect branch selection?
+9. Why should leaves return a decision result instead of directly executing side effects?
+10. When should a tree be split into multiple reusable decisions?
+11. How do decision trees differ from rule tables and decision tables in logic organization?
+12. How do rule trees differ from machine learning classification trees?
+13. How can ASTs and IR represent decision trees?
+14. How can a validator detect cycles, unreachable branches, and overlaps?
+15. What information should a decision trace record to explain an outcome?
+16. What aspects do path coverage and branch coverage test?
+17. Why can condition order not be changed arbitrarily during optimization?
+18. How do versions and effective dates support policy governance?
+19. Describe how to design a decision tree for order review, including inputs, branches, default, outcomes, and reason codes.
 
-Cây quyết định giúp biểu diễn logic nghiệp vụ thành những đường đi có thể đọc, kiểm tra và giải thích. Khi DSL xác định rõ cấu trúc node, semantics của nhánh, cách xử lý dữ liệu thiếu, kiểu kết quả, version và decision trace, rule engine có thể thực thi policy nhất quán và hỗ trợ quản trị thay đổi an toàn.
-
+Decision trees help represent business logic as paths that can be read, checked, and explained. When a DSL clearly defines node structure, branch semantics, missing-data handling, result types, versioning, and decision traces, a rule engine can execute policies consistently and support safe change management.

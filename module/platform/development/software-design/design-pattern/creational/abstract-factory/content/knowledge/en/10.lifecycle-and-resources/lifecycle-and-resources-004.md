@@ -1,107 +1,107 @@
-# Xử lý thất bại khi chỉ một phần các sản phẩm trong họ được tạo thành công
+# Handling Failures When Only Part of a Product Family Is Created Successfully
 
-## 1. Vấn đề: một họ sản phẩm có thể được tạo dang dở
+## 1. The Problem: A Product Family Can Be Created Halfway
 
-**Abstract Factory** cung cấp cho client một tập sản phẩm có liên quan, cùng thuộc một họ (product family). Trong những ví dụ đơn giản, factory thường chỉ gọi constructor và trả về các đối tượng nhẹ. Nhưng ở hệ thống thực, một sản phẩm có thể chiếm giữ **socket, kết nối cơ sở dữ liệu, luồng dữ liệu, file handle, session hoặc tài nguyên hệ điều hành**.
+**Abstract Factory** provides a client with a set of related products belonging to the same product family. In simple examples, factories often just call constructors and return lightweight objects. In real systems, however, a product may hold **sockets, database connections, data streams, file handles, sessions, or OS resources**.
 
-Giả sử ứng dụng cần hai sản phẩm cùng họ:
+Suppose an application needs two same-family products:
 
-- `DataConnection`: kết nối tới một dịch vụ dữ liệu.
-- `EventSubscriber`: đăng ký nhận sự kiện tương ứng với dịch vụ đó.
+- `DataConnection`: connects to a data service.
+- `EventSubscriber`: subscribes to events corresponding to that service.
 
-Client chỉ có thể vận hành khi **cả hai** sản phẩm đã sẵn sàng và tương thích. Quy trình có thể gặp lỗi:
+The client can operate only when **both** products are ready and compatible. The workflow can fail:
 
 ```text
-1. factory.createConnection()  -> thành công, đã mở socket
-2. factory.createSubscriber()  -> thất bại, không đăng ký được sự kiện
-3. Client chưa có bộ sản phẩm hoàn chỉnh
+1. factory.createConnection()  -> succeeds, socket is now open
+2. factory.createSubscriber()  -> fails, cannot subscribe to events
+3. Client does not have a complete product set
 ```
 
-Nếu bỏ qua kết nối từ bước 1, socket có thể vẫn mở, dẫn đến **rò rỉ tài nguyên**. Nếu đưa kết nối đã tạo cho client rồi để client hoạt động như thể cả họ đã sẵn sàng, hệ thống có thể rơi vào **trạng thái khởi tạo một phần** khó kiểm soát.
+If the connection from step 1 is ignored, the socket may stay open, leading to a **resource leak**. If the already-created connection is handed to the client and the client proceeds as if the entire family were ready, the system can enter a hard-to-control **partially initialized state**.
 
-Đây là bài toán vòng đời và tài nguyên: **ai sở hữu những đối tượng tạo thành công, ai giải phóng chúng khi bước sau lỗi, và lúc nào quyền sở hữu được chuyển sang client?**
+This is a lifecycle and resource problem: **who owns the successfully created objects, who releases them when a later step fails, and when does ownership transfer to the client?**
 
-> **Nguyên tắc:** Một nhóm sản phẩm cần hoạt động cùng nhau chỉ được công bố là *sẵn sàng* sau khi mọi thành phần bắt buộc được tạo và kiểm tra thành công. Nếu quy trình dừng giữa chừng, phải xử lý các tài nguyên đã cấp phát trước đó theo hợp đồng sở hữu rõ ràng.
+> **Principle:** A group of products that must work together should be published as *ready* only after every mandatory component has been created and validated successfully. If the process aborts mid-way, previously allocated resources must be handled according to a clear ownership contract.
 
-Trong bài này, “tạo cả họ thành công” nghĩa là hoàn tất **bộ sản phẩm mà một client cần cho một lần sử dụng**, không nhất thiết là tạo toàn bộ mọi vai trò được định nghĩa trong AbstractFactory cho cả ứng dụng.
+In this lesson, “creating the entire family successfully” means completing **the set of products a client needs for a single usage**, not necessarily instantiating every single role defined in `AbstractFactory` across the whole application.
 
-## 2. Có hai cấp thất bại khác nhau
+## 2. Two Distinct Failure Levels
 
-| Cấp thất bại | Ví dụ | Thành phần chịu trách nhiệm dọn dẹp |
+| Failure level | Example | Component responsible for cleanup |
 | --- | --- | --- |
-| **Bên trong một phương thức factory** | `createSubscriber()` đã mở socket phụ rồi lỗi khi đăng ký | Chính `ConcreteFactory` hoặc thành phần xây dựng subscriber phải dọn phần tài nguyên mà nó chưa bàn giao |
-| **Giữa các phương thức factory** | `createConnection()` đã trả về một kết nối, sau đó `createSubscriber()` ném lỗi | Bộ điều phối khởi tạo nhóm sản phẩm phải đóng connection đã nhận nếu nó đang sở hữu connection đó |
+| **Inside a factory method** | `createSubscriber()` opened an auxiliary socket and then failed during registration | `ConcreteFactory` itself or the subscriber builder must clean up the resources it has not yet handed off |
+| **Between factory methods** | `createConnection()` already returned a connection, and then `createSubscriber()` throws an error | The coordinator initializing the product group must close the received connection if it owns that connection |
 
-Phân biệt hai cấp này rất quan trọng. Người gọi `createSubscriber()` **không thể dọn một tài nguyên nội bộ mà phương thức chưa từng trả về**. Ngược lại, `createSubscriber()` thông thường **không biết** bên gọi đã tạo một `DataConnection` trước đó. Muốn tránh rò rỉ phải xử lý đúng ở **cả hai ranh giới**.
+Distinguishing these two levels is critical. The caller of `createSubscriber()` **cannot clean up an internal resource that the method never returned**. Conversely, `createSubscriber()` normally **does not know** that the caller created a `DataConnection` beforehand. Preventing leaks requires handling **both boundaries** properly.
 
-### 2.1. Lỗi bên trong một sản phẩm
+### 2.1. Failure Inside a Single Product
 
-Một phương thức tạo có thể thực hiện nhiều thao tác:
+A creation method may perform multiple operations:
 
 ```text
 acquire socket -> authenticate -> subscribe -> return subscriber
                                     |
-                              lỗi tại đây
+                              fails here
 ```
 
-Nếu `subscribe` lỗi, phương thức phải giải phóng socket đã lấy. Quy tắc hợp lý là: **hoặc trả về một sản phẩm ở trạng thái hợp lệ và chuyển quyền sở hữu cho bên gọi, hoặc thất bại và dọn các tài nguyên tạm mà nó sở hữu**. Đây là hợp đồng riêng của thao tác tạo sản phẩm.
+If `subscribe` fails, the method must release the acquired socket. A sound rule is: **either return a product in a valid state and transfer ownership to the caller, or fail and clean up the temporary resources it owns**. This is the creation operation's own contract.
 
-### 2.2. Lỗi khi lắp ghép nhiều sản phẩm
+### 2.2. Failure While Assembling Multiple Products
 
-Ngay cả khi từng phương thức tạo tuân thủ quy tắc trên, toàn bộ quy trình vẫn có thể lỗi sau sản phẩm thứ nhất:
+Even when every individual creation method obeys the rule above, the overall process can still fail after the first product:
 
 ```mermaid
 flowchart TD
-    A["Bắt đầu dựng bộ sản phẩm"] --> B["Tạo Product A"]
-    B --> C{"A thành công?"}
-    C -->|Không| X["Factory A dọn tài nguyên nội bộ và báo lỗi"]
-    C -->|Có| D["Bên điều phối tạm sở hữu A"]
-    D --> E["Tạo Product B"]
-    E --> F{"B thành công?"}
-    F -->|Không| G["Factory B dọn tài nguyên nội bộ"]
-    G --> H["Bên điều phối đóng A"]
-    H --> I["Báo lỗi, không công bố bộ sản phẩm"]
-    F -->|Có| J["Kiểm tra điều kiện hoàn tất"]
-    J --> K{"Đạt?"}
-    K -->|Không| L["Đóng B rồi A"]
+    A["Start building product set"] --> B["Create Product A"]
+    B --> C{"A succeeded?"}
+    C -->|No| X["Factory A cleans up internal resources and reports error"]
+    C -->|Yes| D["Coordinator temporarily owns A"]
+    D --> E["Create Product B"]
+    E --> F{"B succeeded?"}
+    F -->|No| G["Factory B cleans up internal resources"]
+    G --> H["Coordinator closes A"]
+    H --> I["Report error, do not publish product set"]
+    F -->|Yes| J["Check completion condition"]
+    J --> K{"Passed?"}
+    K -->|No| L["Close B then A"]
     L --> I
-    K -->|Có| M["Chuyển quyền sở hữu A và B cho bộ sản phẩm"]
-    M --> N["Client nhận bộ đã sẵn sàng"]
+    K -->|Yes| M["Transfer ownership of A and B to product set"]
+    M --> N["Client receives ready set"]
 ```
 
-Trình tự **đóng theo thứ tự ngược với thứ tự cấp phát** thường phù hợp khi thành phần được tạo sau phụ thuộc vào thành phần trước. Tuy nhiên, nếu có quan hệ phụ thuộc khác, thứ tự dọn dẹp phải dựa trên **đồ thị phụ thuộc tài nguyên** thực tế.
+**Closing in the reverse order of allocation** usually works well when a later-created component depends on an earlier one. However, if other dependency relationships exist, cleanup order must follow the actual **resource dependency graph**.
 
-## 3. Quyền sở hữu tài nguyên là một phần của hợp đồng
+## 3. Resource Ownership Is Part of the Contract
 
-Trước khi viết xử lý ngoại lệ, cần xác định **đối tượng nào có quyền và nghĩa vụ gọi `close()`**.
+Before writing exception handling, determine **which object has the right and duty to call `close()`**.
 
-| Tình huống | Ai sở hữu? | Hành vi khi lỗi |
+| Scenario | Who owns it? | Behavior on failure |
 | --- | --- | --- |
-| ConcreteFactory vừa mở một socket tạm để xây dựng sản phẩm | ConcreteFactory | Đóng socket nếu chưa trả sản phẩm thành công |
-| Factory đã trả về một sản phẩm `AutoCloseable` mới và chuyển quyền sở hữu | Bên gọi factory | Bên gọi đóng nếu bước lắp ghép tiếp theo thất bại |
-| Bộ điều phối đã hoàn tất mọi sản phẩm và bàn giao một `ProductBundle` | `ProductBundle` hoặc owner được chỉ định rõ | `ProductBundle.close()` đóng các sản phẩm theo hợp đồng |
-| Factory chỉ trả về tham chiếu đến một kết nối dùng chung từ pool | Pool hoặc thành phần quản lý chia sẻ, tùy hợp đồng | Bên nhận chỉ *release* lease nếu được giao; không tự đóng tài nguyên dùng chung tùy ý |
-| Một sản phẩm không sở hữu tài nguyên, chỉ là mô hình dữ liệu bất biến | Có thể không cần quản lý vòng đời | Không thêm `close()` chỉ để phục vụ mẫu thiết kế |
+| `ConcreteFactory` just opened a temporary socket to build a product | `ConcreteFactory` | Closes the socket if the product has not been returned successfully |
+| Factory already returned a new `AutoCloseable` product and transferred ownership | Caller of the factory | Caller closes it if the next assembly step fails |
+| Coordinator completed all products and handed over a `ProductBundle` | `ProductBundle` or a clearly designated owner | `ProductBundle.close()` closes the products per contract |
+| Factory only returns a reference to a shared connection from a pool | Pool or sharing manager, depending on contract | Recipient only *releases* the lease if assigned one; does not arbitrarily close the shared resource |
+| A product owns no resources, being just an immutable data model | May not require lifecycle management | Do not add `close()` solely for the sake of a design pattern |
 
-**Abstract Factory không tự xác định quyền sở hữu hay vòng đời.** Một interface như `createConnection(): Connection` chưa cho biết phương thức trả về connection mới, lease mượn từ pool hay singleton. Vì vậy, khi sản phẩm có tài nguyên, hợp đồng phải nêu rõ: **new/borrowed/shared**, thời hạn sử dụng, khả năng chia sẻ, cách hoàn trả và quy tắc đóng.
+**Abstract Factory does not by itself define ownership or lifecycle.** An interface like `createConnection(): Connection` does not say whether the method returns a brand-new connection, a lease borrowed from a pool, or a singleton. Therefore, when products hold resources, the contract must specify: **new/borrowed/shared**, usage lifetime, shareability, return mechanism, and closing rules.
 
-Đặc biệt, đừng cho mỗi client tự `close()` một tài nguyên singleton dùng chung. Nếu cần chia sẻ, hãy dùng cơ chế quản lý riêng như reference counting, pool lease hoặc một owner có vòng đời dài hơn.
+In particular, never let each client individually `close()` a shared singleton resource. When sharing is needed, use a dedicated management mechanism such as reference counting, pool leases, or a longer-lived owner.
 
-## 4. Chiến lược an toàn: tạo nhóm theo nguyên tắc “tất cả hoặc không công bố”
+## 4. Safe Strategy: Create Groups Under the “All or Nothing Published” Principle
 
-Một cách tổ chức là dùng **bộ điều phối khởi tạo** nhận một `AbstractFactory` và dựng `ProductBundle`:
+One way to organize this is using an **initialization coordinator** that accepts an `AbstractFactory` and builds a `ProductBundle`:
 
-1. Chọn **một concrete factory** cho bộ sản phẩm cần tạo, bảo đảm các vai trò thuộc cùng họ.
-2. Tạo sản phẩm đầu tiên, giữ quyền sở hữu tạm.
-3. Tạo lần lượt các sản phẩm tiếp theo và kiểm tra điều kiện bắt buộc.
-4. Nếu bất kỳ bước nào thất bại, đóng những tài nguyên đã nhận theo thứ tự phù hợp; giữ ngoại lệ gốc.
-5. Chỉ sau khi thành công toàn bộ mới bàn giao quyền sở hữu cho `ProductBundle`, rồi cho phép client sử dụng.
+1. Pick **one concrete factory** for the product set to create, ensuring all roles belong to the same family.
+2. Create the first product and retain temporary ownership.
+3. Create subsequent products in turn and verify mandatory conditions.
+4. If any step fails, close already-received resources in the proper order; preserve the original exception.
+5. Only after complete success transfer ownership to `ProductBundle`, then allow the client to use it.
 
-Điều này mang lại tính **nguyên tử ở ranh giới công bố đối tượng**: client hoặc nhận bộ hoàn chỉnh, hoặc nhận lỗi. Nó **không mặc nhiên là giao dịch nguyên tử đối với các hệ thống bên ngoài**; một yêu cầu mạng đã gửi hoặc tài nguyên từ xa đã đăng ký có thể cần thao tác bù riêng.
+This provides **atomicity at the object-publication boundary**: the client either receives a complete set or receives an error. It **does not automatically act as an atomic transaction for external systems**; a network request already sent or a remote resource already registered may require separate compensation.
 
-### Vì sao phải phân biệt giữ tạm và bàn giao?
+### Why Distinguish Temporary Retention from Handoff?
 
-Một lỗi hay gặp là:
+A common mistake is:
 
 ```java
 try (Button button = factory.createButton();
@@ -110,14 +110,14 @@ try (Button button = factory.createButton();
 }
 ```
 
-Đoạn mã này **đóng cả `checkbox` và `button` ngay trước khi trả về**, bởi `try-with-resources` luôn đóng tài nguyên khi rời khối `try`, kể cả khi `return`. Client có thể nhận được một `WidgetSet` chứa tài nguyên đã đóng. Cần có cơ chế **chuyển quyền sở hữu** (ownership transfer) hoặc thiết kế API trả về một bundle do chính factory xây dựng, với bảo đảm cleanup nội bộ.
+This snippet **closes both `checkbox` and `button` right before returning**, because `try-with-resources` always closes resources upon leaving the `try` block, even on `return`. The client would receive a `WidgetSet` containing closed resources. There must be an **ownership transfer** mechanism or an API design that returns a bundle constructed by the factory itself with internal cleanup guarantees.
 
-## 5. Ví dụ Java đầy đủ: cleanup khi sản phẩm thứ hai thất bại
+## 5. Complete Java Example: Cleanup When the Second Product Fails
 
-Ví dụ mô phỏng một họ widget có `Button` và `Checkbox`. Mỗi widget sở hữu một `Lease` cần được đóng. `UIFactory` là hợp đồng Abstract Factory; `ThemeFactory` là một concrete factory được cấu hình cho một họ. Để dễ quan sát, `Lease` in thông báo mở/đóng thay vì cấp phát socket thực.
+The example models a widget family containing `Button` and `Checkbox`. Each widget owns a `Lease` that must be closed. `UIFactory` is the Abstract Factory contract; `ThemeFactory` is a concrete factory configured for a family. For easy observation, `Lease` prints open/close messages instead of allocating real sockets.
 
 ```java
-// Lưu thành PartialFamilyFailureDemo.java
+// Save as PartialFamilyFailureDemo.java
 import java.io.IOException;
 import java.util.Objects;
 
@@ -140,7 +140,7 @@ public class PartialFamilyFailureDemo {
         Checkbox createCheckbox() throws IOException;
     }
 
-    // Tài nguyên minh họa: chỉ được đóng một lần.
+    // Illustrative resource: may be closed only once.
     static final class Lease implements AutoCloseable {
         private final String name;
         private boolean closed;
@@ -185,7 +185,7 @@ public class PartialFamilyFailureDemo {
         public void close() { lease.close(); }
     }
 
-    // ConcreteFactory: tạo các sản phẩm thuộc cùng một họ.
+    // ConcreteFactory: creates products belonging to the same family.
     static final class ThemeFactory implements UIFactory {
         private final String family;
         private final boolean failCheckbox;
@@ -205,20 +205,20 @@ public class PartialFamilyFailureDemo {
             Lease lease = new Lease(family + " checkbox");
 
             try {
-                // Mô phỏng lỗi SAU khi đã cấp phát tài nguyên nội bộ.
+                // Simulate failure AFTER internal resource allocation.
                 if (failCheckbox) {
                     throw new IOException("checkbox initialization failed");
                 }
                 return new DemoCheckbox(family, lease);
             } catch (IOException | RuntimeException failure) {
-                // Chưa trả về sản phẩm: factory vẫn sở hữu lease này.
+                // Product not returned yet: factory still owns this lease.
                 lease.close();
                 throw failure;
             }
         }
     }
 
-    // Guard giữ tài nguyên tạm cho đến khi chuyển quyền sở hữu.
+    // Guard holds a temporary resource until ownership transfers.
     static final class Guard<T extends AutoCloseable>
             implements AutoCloseable {
         private final T value;
@@ -242,7 +242,7 @@ public class PartialFamilyFailureDemo {
         }
     }
 
-    // Kết quả chỉ xuất hiện khi cả hai sản phẩm đã tạo thành công.
+    // Result appears only when both products have been created successfully.
     static final class WidgetSet implements AutoCloseable {
         private final Button button;
         private final Checkbox checkbox;
@@ -261,7 +261,7 @@ public class PartialFamilyFailureDemo {
                     WidgetSet set =
                             new WidgetSet(button.get(), checkbox.get());
 
-                    // Chuyển quyền sở hữu sau khi bộ sản phẩm hoàn tất.
+                    // Transfer ownership after the product set is complete.
                     button.transferOwnership();
                     checkbox.transferOwnership();
                     return set;
@@ -283,10 +283,10 @@ public class PartialFamilyFailureDemo {
             }
             closed = true;
 
-            // Try-with-resources đóng checkbox trước, rồi button.
-            // Nếu cả hai close lỗi, lỗi sau sẽ được gắn suppressed.
+            // Try-with-resources closes checkbox first, then button.
+            // If both closes fail, the second error is attached as suppressed.
             try (Button b = button; Checkbox c = checkbox) {
-                // Không cần thao tác trong thân try.
+                // No action needed in the try body.
             }
         }
     }
@@ -309,14 +309,14 @@ public class PartialFamilyFailureDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK:
+Compile and run with the JDK:
 
 ```bash
 javac PartialFamilyFailureDemo.java
 java PartialFamilyFailureDemo
 ```
 
-Đầu ra dự kiến:
+Expected output:
 
 ```text
 === SUCCESS ===
@@ -333,26 +333,26 @@ close Modern button
 failed: checkbox initialization failed
 ```
 
-### Đọc kỹ hai đường thực thi
+### Reading Both Execution Paths Carefully
 
-**Đường thành công:** factory tạo cả hai widget. Sau khi tạo `WidgetSet`, hai `Guard` ngừng sở hữu tài nguyên; `WidgetSet` trở thành owner và được client dùng trong `try-with-resources`. Khi client hoàn thành, `WidgetSet.close()` đóng checkbox rồi button.
+**Success path:** the factory creates both widgets. Once `WidgetSet` is constructed, the two `Guard`s stop owning the resources; `WidgetSet` becomes the owner and is used by the client inside `try-with-resources`. When the client finishes, `WidgetSet.close()` closes `checkbox` and then `button`.
 
-**Đường thất bại:** `ThemeFactory.createCheckbox()` đã mở lease cho checkbox nhưng không tạo được sản phẩm hợp lệ, nên **factory đóng lease này**. Ngoại lệ thoát ra khỏi `WidgetSet.open()`; `Guard<Button>` tự đóng sản phẩm thứ nhất. Không có `WidgetSet` nào được trả về cho client.
+**Failure path:** `ThemeFactory.createCheckbox()` opened the checkbox lease but could not produce a valid product, so **the factory closes this lease**. The exception unwinds out of `WidgetSet.open()`; `Guard<Button>` automatically closes the first product. No `WidgetSet` is returned to the client.
 
-**Tại sao cần `Guard`?** Nó biểu diễn rõ hai trạng thái sở hữu: *tạm giữ để rollback* và *đã bàn giao*. Trong triển khai khác, có thể dùng cơ chế cleanup stack, scope manager, resource registry hoặc một phương thức `createBundle()` chịu trách nhiệm tương đương.
+**Why is `Guard` needed?** It explicitly models the two ownership states: *temporarily held for rollback* and *handed over*. In other implementations, one can use a cleanup stack, scope manager, resource registry, or a `createBundle()` method carrying equivalent responsibility.
 
-**Giới hạn của ví dụ:** `Lease.close()` được thiết kế không ném lỗi và `WidgetSet` không hỗ trợ thao tác đồng thời. Trong hệ thống thực, cần xử lý thêm lỗi khi cleanup, luồng đồng thời và những sản phẩm được mượn hoặc chia sẻ. `transferOwnership()` chỉ phù hợp khi sản phẩm thực sự được bàn giao cho bundle, không dùng bừa cho kết nối của pool.
+**Limitations of the example:** `Lease.close()` is designed not to throw and `WidgetSet` does not support concurrent operations. In real systems, cleanup errors, concurrency, and borrowed or shared products must also be handled. `transferOwnership()` is suitable only when a product is genuinely handed over to the bundle—never misuse it for pool connections.
 
-## 6. Giữ ngoại lệ gốc khi cleanup cũng thất bại
+## 6. Preserving the Original Exception When Cleanup Also Fails
 
-Giả sử `createSubscriber()` thất bại, sau đó `connection.close()` cũng ném ngoại lệ. Nếu code cleanup ném lỗi mới và che mất lỗi ban đầu, việc chẩn đoán sẽ khó hơn.
+Suppose `createSubscriber()` fails, and then `connection.close()` also throws an exception. If cleanup code throws a new error that masks the original error, diagnosis becomes harder.
 
-Trong Java, `try-with-resources` giữ **ngoại lệ ở thân `try`** làm ngoại lệ chính, đồng thời gắn các lỗi xảy ra khi đóng tài nguyên vào danh sách **suppressed exceptions**.
+In Java, `try-with-resources` preserves **the exception in the `try` body** as the primary exception while attaching errors from closing resources to the **suppressed exceptions** list.
 
 ```java
 try (DataConnection connection = factory.createConnection()) {
     EventSubscriber subscriber = factory.createSubscriber();
-    // Tiếp tục cấu hình; nếu thất bại, connection vẫn được đóng.
+    // Continue configuring; if it fails, connection is still closed.
 } catch (Exception failure) {
     System.err.println("Primary error: " + failure.getMessage());
     for (Throwable cleanupError : failure.getSuppressed()) {
@@ -362,9 +362,9 @@ try (DataConnection connection = factory.createConnection()) {
 }
 ```
 
-Đây là **đoạn minh họa xử lý ngoại lệ**; `DataConnection`/`EventSubscriber` chỉ là tên vai trò giả định, không phải các lớp thuộc ví dụ Java hoàn chỉnh ở trên. Trong mã thật, nếu `subscriber` đã được tạo và sở hữu tài nguyên, nó cũng phải được đăng ký để đóng khi bước cấu hình phía sau thất bại. Không thể chỉ quản lý `connection` rồi bỏ qua những tài nguyên khác.
+This is an **illustrative exception-handling snippet**; `DataConnection`/`EventSubscriber` are hypothetical role names, not classes from the complete Java example above. In real code, if `subscriber` was already created and owns resources, it must also be registered for closing when a later configuration step fails. One cannot manage only `connection` and ignore the other resources.
 
-Khi cleanup thủ công, có thể giữ nguyên ngoại lệ gốc:
+When cleaning up manually, the original exception can be preserved as follows:
 
 ```java
 try {
@@ -379,120 +379,120 @@ try {
 }
 ```
 
-**Không nuốt lỗi cleanup một cách âm thầm.** Nó có thể là dấu hiệu kết nối chưa được giải phóng, giao dịch chưa rollback hoặc tài nguyên bên ngoài chưa được thu hồi. Cần ghi nhận và xử lý theo mức độ quan trọng, nhưng đừng để lỗi dọn dẹp vô tình che mất nguyên nhân chính.
+**Never swallow cleanup errors silently.** They can be signs that a connection was not released, a transaction was not rolled back, or an external resource was not reclaimed. Log and handle them according to severity, without letting a cleanup error accidentally obscure the root cause.
 
-## 7. Chọn chiến lược khi chỉ tạo được một phần
+## 7. Choosing a Strategy When Creation Only Partially Succeeds
 
-| Chiến lược | Khi phù hợp | Điều kiện cần lưu ý |
+| Strategy | When appropriate | Conditions to watch |
 | --- | --- | --- |
-| **Fail fast và cleanup** | Các sản phẩm bắt buộc phải đi cùng nhau | Không bàn giao bộ chưa hoàn tất; giải phóng phần đã tạo |
-| **Rollback/compensation** | Tạo sản phẩm có tác động lên hệ thống ngoài: tạo session, đăng ký topic, giữ tài nguyên từ xa | Xác định thao tác bù; ghi nhận nếu bù không thành công |
-| **Retry có kiểm soát** | Lỗi tạm thời, có thể thử lại an toàn | Kiểm soát idempotency, thời hạn chờ, số lần thử và tài nguyên còn sót từ lần trước |
-| **Fallback sang họ khác** | Có họ thay thế đáp ứng hợp đồng nghiệp vụ | Dọn bộ cũ, chọn lại **cả factory** rồi tạo lại nhóm; không trộn tùy tiện sản phẩm từ hai họ |
-| **Degraded mode** | Một số sản phẩm thực sự tùy chọn | Hợp đồng client phải mô tả rõ năng lực có/không; không giả vờ một sản phẩm bắt buộc đã tồn tại |
+| **Fail fast and clean up** | Mandatory products must go together | Never hand over an incomplete set; release parts already created |
+| **Rollback/compensation** | Product creation affects external systems: creating sessions, registering topics, reserving remote resources | Define compensating actions; record failures if compensation does not succeed |
+| **Controlled retry** | Transient failures safe to retry | Control idempotency, timeouts, attempt limits, and leftover resources from prior attempts |
+| **Fallback to another family** | An alternative family satisfies the business contract | Clean up the old set, re-select the **entire factory**, and rebuild the group; never mix products arbitrarily across two families |
+| **Degraded mode** | Some products are genuinely optional | Client contract must express capability presence/absence clearly; never pretend a mandatory product exists |
 
-### Retry đúng cách
+### Retrying Properly
 
-Ví dụ, `createConnection()` thành công nhưng `createSubscriber()` thất bại do timeout. Nếu thử lại cả bộ, hãy bảo đảm **kết nối cũ đã được đóng hoặc hoàn trả**. Nếu đã gửi một yêu cầu đăng ký lên server mà timeout trước lúc nhận phản hồi, server **có thể đã hoàn tất đăng ký**. Khi đó, retry thiếu idempotency key có thể tạo đăng ký trùng.
+For example, `createConnection()` succeeds but `createSubscriber()` fails due to a timeout. When retrying the whole set, ensure **the old connection has been closed or returned**. If a registration request was already sent to the server before timing out prior to receiving the response, the server **might have completed the registration**. In that case, retrying without an idempotency key can create duplicate registrations.
 
-Không nên tự động retry mọi lỗi. Lỗi cấu hình, quyền truy cập hoặc schema không phù hợp thường không biến mất chỉ vì lặp lại. Với lỗi mạng tạm thời, nên đặt **giới hạn số lần, backoff, timeout tổng và cơ chế hủy** phù hợp với hệ thống.
+Do not automatically retry every error. Configuration errors, permission errors, or schema mismatches rarely disappear on repetition. For transient network errors, configure **attempt limits, backoff, overall timeout, and cancellation** suited to the system.
 
-### Fallback phải theo nguyên bộ
+### Fallback Must Swap the Whole Family
 
-Giả sử `PrimaryFactory` tạo connection thành công nhưng không tạo được subscriber. Nếu dùng `BackupFactory.createSubscriber()` trong khi giữ connection từ Primary, hai sản phẩm có thể dùng giao thức, tài khoản hoặc môi trường khác nhau. Một lựa chọn an toàn hơn là **đóng connection Primary, chọn BackupFactory rồi thử tạo lại cả bộ**. Chỉ dùng kết hợp nếu có hợp đồng tương thích rõ ràng, không suy luận từ kiểu interface giống nhau.
+Suppose `PrimaryFactory` creates a connection successfully but fails to create a subscriber. Using `BackupFactory.createSubscriber()` while keeping the connection from Primary can leave two products using different protocols, accounts, or environments. A safer choice is to **close the Primary connection, select BackupFactory, and retry creating the whole set**. Combine across factories only under an explicit compatibility contract—never infer compatibility from matching interface types.
 
-### Khi nào chấp nhận bộ chưa hoàn chỉnh?
+### When Is an Incomplete Set Acceptable?
 
-Nếu một thành phần chỉ hỗ trợ tính năng phụ, ví dụ `MetricsReporter` tùy chọn, hệ thống có thể vẫn hoạt động khi tạo reporter thất bại. Nhưng API cần thể hiện sự khác biệt này, chẳng hạn năng lực có thể vắng mặt, và có chính sách logging/monitoring. Đừng để một client yêu cầu subscriber bắt buộc nhưng nhận về `null` rồi âm thầm tiếp tục.
+If a component supports only a secondary feature, such as an optional `MetricsReporter`, the system may keep running when creating that reporter fails. Yet the API must reflect that distinction—such as allowing the capability to be absent—and enforce a logging/monitoring policy. Never let a client requesting a mandatory subscriber receive `null` and silently continue.
 
-## 8. “Rollback” tài nguyên không luôn giống giao dịch cơ sở dữ liệu
+## 8. Resource “Rollback” Is Not Always Like a Database Transaction
 
-Việc đóng một socket thường có thể giải phóng tài nguyên cục bộ. Nhưng có các tác động **không thể đảo ngược hoàn toàn** chỉ bằng `close()`:
+Closing a socket can usually release local resources. Yet there are effects that **cannot be fully reversed** by `close()` alone:
 
-- Một thông điệp đã được gửi đến hệ thống ngoài.
-- Một subscription đã được tạo trên server, dù client chưa nhận xác nhận.
-- Một khoản tiền đã được ghi nhận hoặc một công việc bất đồng bộ đã được kích hoạt.
-- Một file đã được công bố hoặc dữ liệu đã được cập nhật.
+- A message has already been sent to an external system.
+- A subscription was created on the server, even though the client never received the acknowledgment.
+- A charge was recorded or an asynchronous job was triggered.
+- A file was published or data was updated.
 
-Với những tác động như vậy, cần phân biệt:
+For such effects, distinguish:
 
-1. **Cleanup cục bộ:** đóng file, socket, connection hoặc giải phóng bộ nhớ/tài nguyên của tiến trình.
-2. **Rollback có giao dịch thực:** dùng khả năng transaction của hệ thống nếu được cung cấp và phù hợp.
-3. **Compensation:** gọi API hủy, thu hồi đăng ký, gửi lệnh đảo hoặc đối soát để khắc phục thao tác đã thực hiện.
-4. **Khôi phục có trạng thái:** với workflow dài hoặc chạy phân tán, ghi nhận những bước đã xong để có thể retry hoặc bù sau khi tiến trình bị dừng.
+1. **Local cleanup:** closing files, sockets, connections, or freeing process memory/resources.
+2. **True transactional rollback:** using the system's transaction capabilities where available and appropriate.
+3. **Compensation:** calling cancellation APIs, revoking registrations, issuing reversal commands, or reconciling to undo operations already executed.
+4. **Stateful recovery:** for long-running or distributed workflows, recording completed steps so they can be retried or compensated after a process stops.
 
-Vì vậy, **“tất cả hoặc không công bố” chỉ bảo đảm client không nhận bộ đối tượng chưa hoàn tất**. Nó không hứa rằng mọi hiệu ứng ở hệ thống ngoài đều được đảo ngược. Thiết kế cần nêu rõ mức bảo đảm mình thực sự cung cấp.
+Therefore, **“all or nothing published” only guarantees the client does not receive an incomplete object set**. It does not promise that all external side effects are undone. The design must explicitly state what guarantees it actually provides.
 
-## 9. Vòng đời, đồng thời và hủy giữa chừng
+## 9. Lifecycle, Concurrency, and Mid-Flight Cancellation
 
-### 9.1. Chốt một họ cho toàn bộ lần khởi tạo
+### 9.1. Pin One Family for the Entire Initialization
 
-Khi cấu hình có thể thay đổi trong lúc chạy, cần tránh gọi `factoryProvider.current()` riêng cho từng sản phẩm. Lựa chọn họ có thể thay đổi giữa hai lần gọi và tạo ra hai đối tượng không tương thích.
+When configuration can change at runtime, avoid calling `factoryProvider.current()` separately for each product. The family choice could change between two calls and produce two incompatible objects.
 
 ```java
 UIFactory selected = factoryProvider.current();
 WidgetSet widgets = WidgetSet.open(selected);
 ```
 
-Việc chốt tham chiếu factory chỉ có tác dụng nếu **factory giữ lựa chọn họ ổn định trong lần khởi tạo**. Nếu bản thân factory thay đổi trạng thái hoặc dùng các cấu hình biến thiên, nên tạo một phiên cấu hình bất biến cho lần dựng bộ sản phẩm.
+Pinning the factory reference works only if **the factory keeps its family selection stable during initialization**. If the factory itself mutates state or reads variable configurations, create an immutable configuration snapshot for the duration of assembling the product set.
 
-### 9.2. Tránh công bố đối tượng quá sớm
+### 9.2. Avoid Publishing Objects Prematurely
 
-Không lưu `Button` vào singleton, đăng ký event listener hoặc gửi nó đến callback bên ngoài **trước khi tất cả sản phẩm bắt buộc sẵn sàng**. Nếu bước sau thất bại, những nơi đã giữ tham chiếu có thể tiếp tục truy cập một đối tượng bị đóng trong quá trình rollback.
+Do not store `Button` in a singleton, register event listeners, or pass it to an external callback **before all mandatory products are ready**. If a later step fails, holders of those references might continue accessing an object closed during rollback.
 
-Nếu cần đăng ký đối tượng với hệ thống ngoài trong lúc tạo, hãy xác định rõ thao tác **hủy đăng ký** khi thất bại. Ưu tiên dựng xong rồi mới công bố khi kiến trúc cho phép.
+If an object must be registered with an external system during creation, clearly define the **deregistration** operation upon failure. Prefer finishing construction before publishing whenever architecture permits.
 
-### 9.3. Khởi tạo bất đồng bộ
+### 9.3. Asynchronous Creation
 
-Khi hai sản phẩm được tạo song song (ví dụ hai `CompletableFuture`), lỗi của một nhánh **không có nghĩa nhánh còn lại đã dừng**. Một nhánh có thể vẫn đang tạo tài nguyên, hoàn thành muộn hoặc cần hủy/cleanup.
+When two products are created in parallel (for instance, two `CompletableFuture`s), failure of one branch **does not mean the other branch has stopped**. The other branch may still be allocating resources, finish late, or require cancellation/cleanup.
 
-Do đó phải phối hợp ba việc: biết nhánh nào đã tạo tài nguyên, chờ hoặc hủy an toàn những nhánh chưa kết thúc, và đóng các kết quả thành công nếu cuối cùng cả nhóm thất bại. Chỉ `cancel()` một future **không tự bảo đảm** tác vụ và tài nguyên bên dưới đã được giải phóng.
+Therefore, coordinate three things: know which branch already created resources, safely wait for or cancel unfinished branches, and close successful results if the overall group fails. Calling `cancel()` on a future **does not automatically guarantee** the underlying task and resources have been released.
 
-### 9.4. Tránh đóng trùng và tranh chấp
+### 9.4. Avoiding Double-Close and Races
 
-Trong ví dụ, `WidgetSet.close()` có cờ `closed` để tránh đóng lặp trong luồng đơn. Cờ boolean đó **không làm API an toàn khi có nhiều luồng gọi `close()` đồng thời**. Với môi trường đa luồng, cần cơ chế đồng bộ hoặc trạng thái nguyên tử thích hợp, đồng thời đảm bảo tác vụ đang dùng tài nguyên không chạy sau khi chúng đã đóng.
+In the example, `WidgetSet.close()` has a `closed` flag to avoid repeated closing on a single thread. That boolean flag **does not make the API safe when multiple threads call `close()` concurrently**. In multithreaded environments, use proper synchronization or atomic state, while ensuring tasks using the resources do not run after they have closed.
 
-## 10. Kiểm thử các đường thất bại
+## 10. Testing Failure Paths
 
-Kiểm thử thành công đơn thuần không phát hiện được rò rỉ khi tạo dang dở. Có thể dùng fake factory và fake resource đếm số lần acquire/release, rồi chủ động gây lỗi ở từng bước.
+Testing the happy path alone misses leaks during partial creation. Use fake factories and fake resources that count acquire/release calls, and deliberately inject failures at each step.
 
-| Tình huống kiểm thử | Kỳ vọng |
+| Test scenario | Expectation |
 | --- | --- |
-| Sản phẩm thứ nhất thất bại trước khi được trả về | Factory tự dọn tài nguyên nội bộ; không có bundle được công bố |
-| Thứ nhất thành công, thứ hai thất bại sau khi mở tài nguyên tạm | Factory đóng tài nguyên của thứ hai; bộ điều phối đóng thứ nhất |
-| Cả hai thành công | Bundle sở hữu cả hai; client đóng một lần khi kết thúc |
-| Có bước kiểm tra bổ sung thất bại sau khi tạo cả hai | Đóng sản phẩm thứ hai rồi thứ nhất; không trả bundle |
-| Cleanup thứ hai hoặc thứ nhất ném lỗi | Giữ lỗi khởi tạo chính; thu thập thông tin về lỗi cleanup |
-| Retry sau một lần thất bại | Không tái sử dụng tài nguyên đã đóng; không làm trùng tác động không idempotent |
-| Fallback sang factory khác | Không giữ sót sản phẩm của họ cũ khi tạo họ mới |
-| Hủy hoặc timeout khi tạo bất đồng bộ | Các nhánh còn chạy được phối hợp; kết quả tạo muộn vẫn được cleanup |
-| Gọi `close()` lặp lại | Không đóng nguồn tài nguyên hai lần, theo hợp đồng vòng đời đã công bố |
+| First product fails before being returned | Factory cleans up internal resources; no bundle is published |
+| First succeeds, second fails after opening temporary resource | Factory closes the second's resource; coordinator closes the first |
+| Both succeed | Bundle owns both; client closes once upon completion |
+| Extra validation step fails after creating both | Close second product then first; do not return bundle |
+| Cleanup of second or first throws an error | Preserve primary initialization error; collect cleanup error details |
+| Retry after a failure | Do not reuse already-closed resources; do not duplicate non-idempotent side effects |
+| Fallback to another factory | Leave no leftover products from the old family when creating the new family |
+| Cancellation or timeout during async creation | Still-running branches are coordinated; late-created results are still cleaned up |
+| Repeated `close()` calls | Do not close underlying resources twice, per the published lifecycle contract |
 
-Trong test, có thể dùng bộ đếm:
+In tests, counters can be used:
 
 ```java
-// Ý tưởng kiểm thử, không phải chương trình độc lập:
-assert createdCount == closedCount;     // Sau trường hợp khởi tạo thất bại
-assert exposedBundleCount == 0;         // Client không nhận bộ chưa hoàn tất
-assert primaryFailure != null;          // Lý do lỗi được giữ lại
+// Test idea, not a standalone program:
+assert createdCount == closedCount;     // After initialization failure case
+assert exposedBundleCount == 0;         // Client did not receive an incomplete set
+assert primaryFailure != null;          // Failure reason was preserved
 ```
 
-Với kết nối pool hoặc tài nguyên dùng chung, **đếm số lần cấp phát bằng số lần close không phải tiêu chí đúng**; thay vào đó, hãy kiểm tra số lease được mượn và được trả, số tham chiếu còn giữ hoặc metric do owner cung cấp.
+For pooled connections or shared resources, **requiring allocation count to equal close count is not the right criterion**; instead, check borrowed vs. returned leases, remaining retained references, or metrics exposed by the owner.
 
-## 11. Checklist thiết kế và vận hành
+## 11. Design and Operations Checklist
 
-Trước khi đưa một họ sản phẩm có tài nguyên vào sử dụng, hãy trả lời:
+Before putting a resource-holding product family into service, answer:
 
-1. **Đâu là tập sản phẩm bắt buộc để client hoạt động?** Có sản phẩm nào được phép vắng mặt không?
-2. **Mỗi phương thức tạo cam kết gì khi thất bại?** Nó có dọn phần tài nguyên nội bộ chưa bàn giao không?
-3. **Ai sở hữu sản phẩm đã trả về?** Là client, bundle, pool hay một manager dùng chung?
-4. **Khi tạo sản phẩm thứ hai/thứ ba thất bại, ai đóng các sản phẩm đã tạo trước?**
-5. **Thứ tự cleanup** có phù hợp với quan hệ phụ thuộc giữa các sản phẩm không?
-6. **Khi cleanup cũng lỗi, ngoại lệ ban đầu và lỗi cleanup được lưu lại ra sao?**
-7. **Khi nào công bố bundle cho client?** Có khả năng một tham chiếu bị lộ trước khi bộ sản phẩm sẵn sàng không?
-8. **Retry, fallback hoặc cancellation** có tạo lại cả bộ nhất quán và xử lý các hiệu ứng bên ngoài không?
-9. **Có kiểm thử lỗi ở từng điểm tạo**, kể cả tài nguyên tạm bị cấp phát trước khi ném ngoại lệ không?
+1. **What is the mandatory product set for the client to function?** Are any products allowed to be absent?
+2. **What does each creation method guarantee on failure?** Does it clean up internal resources not yet handed off?
+3. **Who owns the returned products?** The client, the bundle, a pool, or a shared manager?
+4. **When creating the second/third product fails, who closes the earlier products?**
+5. **Does cleanup order** match the dependency relationships among products?
+6. **When cleanup also fails, how are the original exception and cleanup errors preserved?**
+7. **When is the bundle published to the client?** Can a reference leak out before the product set is ready?
+8. **Do retry, fallback, or cancellation** recreate the entire family consistently and handle external side effects?
+9. **Are failures tested at every creation point**, including temporary resources allocated prior to throwing an exception?
 
-## Ghi nhớ
+## Key Takeaways
 
-Khi Abstract Factory tạo một họ sản phẩm có tài nguyên, thất bại ở sản phẩm thứ hai không thể khiến sản phẩm thứ nhất bị bỏ quên. **ConcreteFactory phải dọn tài nguyên mà một phương thức tạo chưa bàn giao; bộ điều phối phải dọn những sản phẩm đã nhận nếu cả bộ không hoàn tất; bundle nhận quyền sở hữu chỉ sau khi khởi tạo thành công.** Dùng `try-with-resources`, cơ chế bàn giao quyền sở hữu và kiểm thử đường lỗi để bảo đảm cleanup. Với tác động từ xa, cần thêm rollback/compensation và chính sách retry phù hợp; việc không công bố một bộ dang dở không đồng nghĩa mọi thay đổi bên ngoài đã được đảo ngược.
+When Abstract Factory creates a resource-holding product family, a failure on the second product cannot leave the first product abandoned. **ConcreteFactory must clean up resources a creation method has not yet handed off; the coordinator must clean up products already received if the whole set fails to complete; the bundle takes ownership only after successful initialization.** Use `try-with-resources`, ownership handoff mechanisms, and failure-path testing to guarantee cleanup. For remote side effects, add rollback/compensation and proper retry policies; refraining from publishing an incomplete set does not automatically mean external changes have been reversed.

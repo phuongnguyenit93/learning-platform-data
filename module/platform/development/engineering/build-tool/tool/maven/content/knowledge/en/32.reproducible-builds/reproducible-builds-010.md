@@ -1,151 +1,151 @@
-# Giới hạn của việc chỉ so sánh hai lần build trên cùng một máy
+# Limitations of Comparing Only Two Builds on the Same Machine
 
-## 1. Một kết quả SHA-256 trùng nhau chứng minh được điều gì?
+## 1. What Does an Identical SHA-256 Result Prove?
 
-Giả sử bạn chạy hai lần `mvn clean package` trong cùng directory trên laptop, copy mỗi JAR sang tên khác, rồi so SHA-256 và nhận cùng digest. Điều đó là một tín hiệu **tốt**: hai lần build cụ thể tạo ra bytes trùng nhau. Nhưng kết luận đúng chỉ là **local repeatability PASS** (có khả năng lặp lại trong điều kiện hiện tại), **không phải** một tuyên bố rằng người khác có thể tái lập artifact độc lập từ source.
+Suppose you run `mvn clean package` twice in the same directory on your laptop, copy each JAR to a different name, compare SHA-256 hashes, and get the exact same digest. That is a **good** signal: those two specific builds produced identical bytes. However, the accurate conclusion is only **local repeatability PASS** (repeatable under current conditions), **not** a claim that someone else can independently reproduce the artifact from source.
 
-Theo hướng dẫn chính thức của Apache Maven, reproducible build nghĩa là với **cùng source, build environment và build instructions**, một bên độc lập có thể dựng được **bit-for-bit identical** binary. Tài liệu Maven cảnh báo rằng bài thử `mvn clean install` rồi `mvn clean verify artifact:compare` trên cùng máy **không chứng minh** third-party reproducibility: username, working directory và các environment leaks vẫn có thể được nhúng vào binary mà hai phép build không phát hiện.
+According to official Apache Maven guidance, a reproducible build means that given **the same source, build environment, and build instructions**, an independent party can produce a **bit-for-bit identical** binary. Maven documentation warns that testing `mvn clean install` followed by `mvn clean verify artifact:compare` on the same machine **does not prove** third-party reproducibility: username, working directory, and environment leaks can still be embedded into the binary undetected across both builds.
 
-### Điều cần phân biệt
+### What Must Be Distinguished
 
 ~~~text
-Chạy 1: /home/dev/project, user dev, Maven cache A -> app.jar A
-Chạy 2: /home/dev/project, user dev, Maven cache A -> app.jar B
+Run 1: /home/dev/project, user dev, Maven cache A -> app.jar A
+Run 2: /home/dev/project, user dev, Maven cache A -> app.jar B
 SHA256(A) == SHA256(B)
               |
               v
 LOCAL REPEATABILITY: PASS
-INDEPENDENT REPRODUCIBILITY: CHƯA KIỂM
+INDEPENDENT REPRODUCIBILITY: UNCHECKED
 
-Chạy 3: /work/clean/project, user ci, Maven cache B -> app.jar C
-SHA256(C) ? SHA256(artifact đã publish)
+Run 3: /work/clean/project, user ci, Maven cache B -> app.jar C
+SHA256(C) ? SHA256(published artifact)
               |
               v
-Evidence mạnh hơn về khả năng tái lập độc lập
+Stronger evidence of independent reproducibility
 ~~~
 
-Hai lần build local có thể phát hiện timestamps thay đổi giữa lần này/lần sau, random identifiers hoặc thứ tự output biến động. Chúng **không** có khả năng phát hiện thứ được giữ cố định qua cả hai lần: absolute checkout path, home directory, user, Maven settings, local cache, compiler version, installed fonts, OS locale hoặc một toolchain bị can thiệp.
+Two local builds can catch timestamps changing from one run to the next, random identifiers, or unstable output ordering. They **cannot** catch factors held constant across both runs: absolute checkout path, home directory, username, Maven settings, local cache, compiler version, installed fonts, OS locale, or a compromised toolchain.
 
-### Mục tiêu sau bài
+### Lesson Objectives
 
-1. Phân biệt repeatable, deterministic, reproducible, hermetic, verifiable và secure build.
-2. Biết kết quả nào là bằng chứng thực sự và kết quả nào chỉ là local smoke test.
-3. Hiểu môi trường build, đường dẫn, username, timezone, locale, cache, JDK, Maven plugins và metadata có thể tác động đến JAR.
-4. Dùng `project.build.outputTimestamp` đúng phạm vi nhưng không coi đó là toàn bộ giải pháp.
-5. Chạy project Java 17 + Maven hoàn chỉnh cố tình nhúng `project.basedir` vào resource.
-6. Quan sát same-directory PASS, different-directory FAIL rồi sửa nguyên nhân.
-7. Dùng Java 17 SHA-256 comparator có exit code rõ ràng.
-8. Áp dụng `artifact:check-buildplan`, `artifact:compare`, `jar tf`, diffoscope và independent build.
-9. Thiết kế CI matrix, cache isolation, artifact-reference comparison và release evidence.
-10. Không nhầm tính tái lập của artifact với nguồn gốc/độ an toàn của phần mềm.
+1. Distinguish repeatable, deterministic, reproducible, hermetic, verifiable, and secure builds.
+2. Recognize which results are real evidence and which are merely local smoke tests.
+3. Understand how build environment, paths, username, timezone, locale, cache, JDK, Maven plugins, and metadata affect JARs.
+4. Use `project.build.outputTimestamp` within its true scope without treating it as the entire solution.
+5. Run a complete Java 17 + Maven project that intentionally embeds `project.basedir` into a resource.
+6. Observe same-directory PASS, different-directory FAIL, and then fix the root cause.
+7. Use a Java 17 SHA-256 comparator with clear exit codes.
+8. Apply `artifact:check-buildplan`, `artifact:compare`, `jar tf`, `diffoscope`, and independent builds.
+9. Design a CI matrix, cache isolation, artifact-reference comparison, and release evidence.
+10. Avoid confusing artifact reproducibility with software provenance or security.
 
-## 2. Thuật ngữ: vì sao “giống nhau” có nhiều mức
+## 2. Terminology: Why "Identical" Has Multiple Levels
 
-### 2.1. Repeatability (lặp lại)
+### 2.1. Repeatability
 
-Cùng operator thực thi cùng recipe trong môi trường gần như không đổi, kết quả có thể byte-identical. Hai lần chạy local trong cùng directory thường kiểm mức này. Mức này hữu ích, dễ thực hiện và nên là bước đầu.
+The same operator executes the same recipe in a nearly unchanged environment, and results can be byte-identical. Two local runs in the same directory typically test this level. This level is useful, easy to run, and should be the first step.
 
-### 2.2. Determinism (tính xác định)
+### 2.2. Determinism
 
-Nếu toàn bộ input có ý nghĩa được giữ nguyên, thuật toán/build steps tạo cùng output. Một build có thể deterministic **trên một máy** nhưng vẫn nhúng absolute path; vì path là một input ẩn, build từ một directory khác có output khác. Đừng đánh đồng deterministic dưới một bộ input hẹp với khả năng người ngoài xây lại artifact.
+If all meaningful inputs are held identical, the algorithm/build steps produce identical output. A build can be deterministic **on one machine** while still embedding an absolute path; because the path is a hidden input, building from another directory yields different output. Do not equate determinism under a narrow input set with an outsider's ability to rebuild the artifact.
 
-### 2.3. Reproducibility (tái lập)
+### 2.3. Reproducibility
 
-Bên độc lập có thể sử dụng source, build instructions và môi trường **đã được định nghĩa** để dựng lại cùng artifact bytes. Mức độ độc lập quan trọng: khác checkout, khác user, local Maven cache riêng, runner/host độc lập, có thể khác tổ chức kiểm chứng.
+An independent party can use the source, build instructions, and **defined** environment to recreate identical artifact bytes. The degree of independence matters: different checkout, different user, separate local Maven cache, independent runner/host, potentially a different verifying organization.
 
-Không bắt buộc mọi JDK/OS bất kỳ đều tạo cùng bytes. Nếu contract yêu cầu JDK 17 trên Linux và native classifier riêng cho Windows, phép so phải theo đúng output target. Tuy nhiên các yếu tố môi trường **không được quy định là input cần thiết** — ví dụ username/checkout directory — nên được cố gắng loại ra hoặc ít nhất được document minh bạch.
+Not every arbitrary JDK/OS must produce identical bytes. If the contract requires JDK 17 on Linux and a separate native classifier for Windows, comparison follows the target output. However, environmental factors **not specified as required inputs**—such as username or checkout directory—should be eliminated or transparently documented.
 
-### 2.4. Hermeticity (cô lập đầu vào)
+### 2.4. Hermeticity
 
-Build hạn chế truy cập vào các input ngoài khai báo: không đọc bí mật từ `user.home`, không tải dependencies mutable tùy ý hoặc dùng môi trường bất định. Hermetic build giúp reproducibility nhưng không tự đảm bảo timestamp/race/order được ổn định.
+The build restricts access to undeclared inputs: no reading secrets from `user.home`, no fetching arbitrary mutable dependencies, and no reliance on undefined environments. Hermetic builds aid reproducibility, though they do not automatically fix unstable timestamps/races/ordering.
 
-### 2.5. Verifiable release
+### 2.5. Verifiable Release
 
-Một bên khác lấy **binary đã công bố thực tế** cùng source và build recipe rồi rebuild, so được đúng files. Đây là mục tiêu mạnh hơn hai lần build trước khi upload. Nếu staging JAR được QA nhưng release repository chứa JAR khác, bài so local/local không phát hiện.
+Another party takes the **actual published binary** along with source and build recipe, rebuilds, and verifies exact file matches. This is a stronger goal than running two builds before upload. If a staging JAR passed QA yet the release repository holds a different JAR, local-to-local comparison misses it.
 
-### 2.6. Secure/authentic release
+### 2.6. Secure/Authentic Release
 
-SHA-256 giống nhau không chứng minh người ký là chủ sở hữu, toolchain không bị can thiệp, code không có lỗ hổng hoặc dependency không chứa malware. Một compiler bị tấn công có thể tạo cùng output xấu trong cả hai run trên một host. Reproducibility chỉ là **một phần** của supply-chain assurance, không thay signatures, SBOM, trusted provenance và security review.
+Identical SHA-256s do not prove the signer is the legitimate owner, the toolchain is uncompromised, the code is vulnerability-free, or dependencies contain no malware. A compromised compiler can emit the exact same malicious output on both runs on a single host. Reproducibility is only **one component** of supply-chain assurance, not a replacement for signatures, SBOMs, trusted provenance, and security reviews.
 
-## 3. Vì sao hai lần cùng máy có thể tạo false confidence?
+## 3. Why Can Two Same-Machine Runs Create False Confidence?
 
-| Input hoặc điều kiện | Đường đi vào artifact | Cùng máy, cùng directory | Thử mạnh hơn |
+| Input or Condition | Path into Artifact | Same Machine, Same Directory | Stronger Check |
 | --- | --- | --- | --- |
-| `project.basedir` | Filtered resource, manifest, source generator | Path giữ nguyên, hash có thể trùng | Checkout ở directory B |
-| `user.name`, `user.home` | Generated metadata/config, debug symbols | User/home không đổi | Build bằng OS user khác |
-| Maven local repo `~/.m2` | Cached dependencies, plugins, metadata | Cùng file binaries | Cache mới, verified downloads |
-| JDK vendor/build | `javac` bytecode/Javadoc/tooling | Cùng compiler | Cố định recipe rồi thử vendor/patch theo contract |
-| Maven version | Plugin resolution/defaults, lifecycle | Cùng distribution | Pin Wrapper và xác nhận version |
-| Timezone | Generated time strings, formatted dates | Cùng `TZ` | So UTC và non-UTC có kiểm soát |
-| Locale / encoding | Sorting, character bytes, generated docs | Cùng settings | Thay locale; pin UTF-8 |
-| OS/filesystem | CRLF vs LF, path separators, permissions | Cùng host | Clean clone Windows/Linux nếu support |
-| File iteration order | ZIP order, generated indices | Thứ tự có thể ổn định | Clean checkout và filesystem khác |
-| Current clock | ZIP entries, build timestamps | Có thể được cố định bởi plugin | Kiểm timestamp/resolution |
-| Environment variables | `BUILD_NUMBER`, branch, hostname | Giữ nguyên giữa runs | Inject values khác có chủ đích |
-| SNAPSHOT/version range | Dynamic artifacts | Cache che sự thay đổi | Repository sạch, pin versions |
-| Dirty workspace | `target` files, untracked generated content | Cả hai dùng state tương tự | Fresh Git clone, `git status` |
-| Parallelism/races | Nondeterministic file order | Có thể không thay trong hai runs | Nhiều clean runners |
-| Compromised toolchain | Compiler/plugin bị sửa | Cả hai dùng tool xấu | Trusted independent builder |
+| `project.basedir` | Filtered resource, manifest, source generator | Path unchanged, hash may match | Check out in directory B |
+| `user.name`, `user.home` | Generated metadata/config, debug symbols | User/home unchanged | Build as another OS user |
+| Maven local repo `~/.m2` | Cached dependencies, plugins, metadata | Identical binary files | Fresh cache, verified downloads |
+| JDK vendor/build | `javac` bytecode/Javadoc/tooling | Same compiler | Pin recipe and test vendor/patch per contract |
+| Maven version | Plugin resolution/defaults, lifecycle | Same distribution | Pin Wrapper and verify version |
+| Timezone | Generated time strings, formatted dates | Same `TZ` | Compare UTC and non-UTC cleanly |
+| Locale / encoding | Sorting, character bytes, generated docs | Same settings | Vary locale; pin UTF-8 |
+| OS/filesystem | CRLF vs. LF, path separators, permissions | Same host | Clean clone on Windows/Linux if supported |
+| File iteration order | ZIP order, generated indices | Order may appear stable | Clean checkout and different filesystem |
+| Current clock | ZIP entries, build timestamps | May be pinned by plugin | Check timestamp/resolution |
+| Environment variables | `BUILD_NUMBER`, branch, hostname | Unchanged across runs | Intentionally inject differing values |
+| SNAPSHOT/version range | Dynamic artifacts | Cache hides changes | Clean repository, pin versions |
+| Dirty workspace | `target` files, untracked generated content | Both share similar state | Fresh Git clone, `git status` |
+| Parallelism/races | Non-deterministic file ordering | May not vary across two runs | Multiple clean runners |
+| Compromised toolchain | Modified compiler/plugin | Both use compromised tool | Trusted independent builder |
 
-Đây là **nguồn rủi ro có điều kiện**, không có nghĩa mọi Java project tự động bị tất cả lỗi. Ví dụ Java class thường không lưu absolute path chỉ vì chạy `javac`, nhưng một custom annotation processor, JAR manifest generator hoặc Maven resource filtering có thể chèn đường dẫn vào byte output.
+These are **conditional risk sources**, meaning not every Java project automatically suffers from all of them. For instance, Java classes normally do not embed absolute paths from `javac` alone, whereas a custom annotation processor, JAR manifest generator, or Maven resource filtering can insert paths into byte output.
 
-### 3.1. Hai lần cùng máy không thay đổi hidden inputs
+### 3.1. Two Same-Machine Runs Do Not Vary Hidden Inputs
 
-Nếu generator nhúng đường dẫn `C:\Users\dev\repo` vào resource, hai lần build trong directory ấy sinh cùng chuỗi. Nếu repository được clone vào `D:\agents\run42\repo`, chuỗi đổi. Hai hashes local bằng nhau là kết quả hoàn toàn nhất quán với **một build chưa portable/reproducible**.
+If a generator embeds `C:\Users\dev\repo` into a resource, two builds in that directory produce the same string. When the repository is cloned to `D:\agents\run42\repo`, the string changes. Two equal local hashes are completely consistent with **a build that is not yet portable/reproducible**.
 
-### 3.2. `mvn clean` không reset môi trường
+### 3.2. `mvn clean` Does Not Reset the Environment
 
-`clean` thường xóa `target` và files được Maven Clean Plugin cấu hình, **không** xóa local Maven repo, user settings, env vars, system clock, compiler installation, caches của tool ngoài `target` hoặc files custom plugin ghi ngoài build directory. Hai `clean package` không phải hai máy độc lập.
+`clean` typically deletes `target` and files configured in Maven Clean Plugin; it does **not** clear the local Maven repo, user settings, env vars, system clock, compiler installation, tool caches outside `target`, or files written outside the build directory by custom plugins. Two `clean package` runs are not two independent machines.
 
-### 3.3. Same output không đồng nghĩa same source provenance
+### 3.3. Identical Output Does Not Mean Identical Source Provenance
 
-Nếu cả hai run dựa vào cùng local checkout đã bị sửa hoặc cùng plugin bị cài đè, chúng vẫn có thể khớp. Release verification cần source commit/tag cụ thể, dependency/plugin binary integrity, trusted repository và đối chiếu bytes của **published artifact**.
+If both runs rely on the same modified local checkout or an overwritten local plugin, they can still match. Release verification requires a specific source commit/tag, dependency/plugin binary integrity, trusted repositories, and comparing bytes of the **published artifact**.
 
-## 4. Hash toàn JAR và cách đọc kết quả
+## 4. Whole-JAR Hashing and How to Interpret Results
 
-JAR là ZIP-based archive. SHA-256 là checksum của **toàn byte stream**, bao gồm entries, entry timestamps, headers, central directory, manifest, resources, compiled classes và metadata.
+A JAR is a ZIP-based archive. SHA-256 checksums the **entire byte stream**, including entries, entry timestamps, headers, central directory, manifest, resources, compiled classes, and metadata.
 
-Có thể tính trên Linux:
+Compute on Linux:
 
 ~~~bash
 sha256sum target/my-lib-1.0.0.jar
 ~~~
 
-Trên PowerShell:
+On PowerShell:
 
 ~~~powershell
 Get-FileHash -Algorithm SHA256 target/my-lib-1.0.0.jar
 ~~~
 
-Nếu SHA-256 bằng nhau, với giả thiết thuật toán an toàn, hai files có xác suất rất cao byte-identical. Điều này **không** đảm bảo:
+If SHA-256s match, assuming a secure hash algorithm, the two files are with very high probability byte-identical. This does **not** guarantee:
 
-- Published POM cũng giống.
-- Main JAR bạn vừa so là file publisher đã upload.
-- Source/Javadoc/classifier artifacts giống.
-- Chữ ký GPG/PGP và trust chain hợp lệ.
-- Source/inputs đúng như công bố.
-- Một codebase không có bug/vulnerability.
-- Có người độc lập tái tạo được file.
+- The published POM also matches.
+- The main JAR you just compared is the file the publisher uploaded.
+- Source/Javadoc/classifier artifacts match.
+- GPG/PGP signatures and trust chains are valid.
+- Sources/inputs match what was declared.
+- The codebase is bug-free or vulnerability-free.
+- An independent party can recreate the file.
 
-Ngược lại, SHA-256 khác có thể do **chỉ timestamp của ZIP entry**, nhưng điều đó vẫn là **bit-for-bit mismatch**. Bạn có thể kiểm semantic equivalence riêng, song không được đổi một tiêu chuẩn reproducible bytes thành “vẫn chạy được” mà gọi PASS.
+Conversely, a differing SHA-256 might stem **solely from a ZIP entry timestamp**, yet that is still a **bit-for-bit mismatch**. You can check semantic equivalence separately, but never relax a byte-reproducible criterion to "still runs fine" and call it PASS.
 
-### 4.1. Những nơi trong JAR dễ phát sinh khác biệt
+### 4.1. Common Places Inside a JAR Where Differences Arise
 
-- `META-INF/MANIFEST.MF` với Build-Jdk, custom build time hoặc implementation version.
-- `META-INF/maven/.../pom.properties` và `pom.xml`.
-- `git.properties`, `build-info.properties` hoặc filtered templates.
-- Java classes được sinh bởi annotation processor.
-- Resources từ `src/main/resources` / source generators.
+- `META-INF/MANIFEST.MF` with Build-Jdk, custom build time, or implementation version.
+- `META-INF/maven/.../pom.properties` and `pom.xml`.
+- `git.properties`, `build-info.properties`, or filtered templates.
+- Java classes generated by annotation processors.
+- Resources from `src/main/resources` / source generators.
 - ZIP entry timestamps, order, permissions, compression settings.
-- Shaded/uber JAR hoặc Spring Boot repackaged archive.
+- Shaded/uber JARs or Spring Boot repackaged archives.
 
-`jar tf file.jar` chỉ liệt kê paths; khi mismatch, cần trích xuất/so bytes nội dung và archive metadata để tìm nguyên nhân thực.
+`jar tf file.jar` only lists paths; on mismatch, extract/compare content bytes and archive metadata to find the real cause.
 
-## 5. Maven hỗ trợ reproducible builds như thế nào?
+## 5. How Does Maven Support Reproducible Builds?
 
 ### 5.1. `project.build.outputTimestamp`
 
-Trong POM:
+In the POM:
 
 ~~~xml
 <properties>
@@ -153,61 +153,61 @@ Trong POM:
 </properties>
 ~~~
 
-Các Maven archiving plugins hiện đại như Maven JAR Plugin sử dụng property này để cố định timestamps trên ZIP entries. Property có thể nhận ISO 8601 timestamp hoặc epoch-seconds theo goal/plugin. Đây là bước quan trọng để một JAR không khác nhau chỉ vì chạy vào phút khác.
+Modern Maven archiving plugins such as Maven JAR Plugin use this property to fix timestamps on ZIP entries. The property accepts ISO 8601 timestamps or epoch seconds per goal/plugin. This is an important step so a JAR does not differ merely by running a minute later.
 
-Tài liệu Maven hiện hành cho biết với Maven 3.10+ và Maven 4, reproducible mode được hỗ trợ/mặc định theo những thay đổi mới; **dù dùng version nào, vẫn phải xét plugin thực tế và output**, không giả định Maven tự sửa mọi generator.
+Current Maven docs note that in Maven 3.10+ and Maven 4, reproducible mode is supported/defaulted under recent changes; **regardless of version, still inspect actual plugins and outputs** rather than assuming Maven automatically fixes every generator.
 
-Cố định ZIP timestamps **không** tự:
-- xóa `project.basedir` trong filtered resource;
-- thay `System.currentTimeMillis()` hoặc `Instant.now()` trong code generator;
+Fixing ZIP timestamps does **not** automatically:
+- strip `project.basedir` from a filtered resource;
+- replace `System.currentTimeMillis()` or `Instant.now()` in code generators;
 - pin SNAPSHOT dependencies/version ranges;
-- kiểm soát random UUIDs;
-- ổn định file order từ custom plugins;
-- bảo đảm Java 17 và Java 21 compiler cho bytecode giống;
-- kiểm tra published artifact có khớp local không.
+- control random UUIDs;
+- stabilize file ordering from custom plugins;
+- guarantee Java 17 and Java 21 compilers emit identical bytecode;
+- verify that the published artifact matches the local one.
 
-### 5.2. `SOURCE_DATE_EPOCH` có ích nhưng không phải phép màu
+### 5.2. `SOURCE_DATE_EPOCH` Helps Yet Is No Silver Bullet
 
-`SOURCE_DATE_EPOCH` là quy ước hệ sinh thái reproducible builds để xác định timestamp từ source/release thay vì wall clock. Trong Maven, cần đọc tài liệu **plugin đang dùng** xem nó nhận qua `project.build.outputTimestamp` hay một property khác. Đừng tự giả định core Maven hoặc mọi Maven plugin đều tự đọc và chuẩn hóa toàn bộ timestamps/resource content từ env var.
+`SOURCE_DATE_EPOCH` is a reproducible-builds ecosystem convention defining a timestamp from source/release rather than wall clock. In Maven, check the documentation of **the plugin you use** to see whether it reads via `project.build.outputTimestamp` or another property. Do not assume core Maven or every Maven plugin automatically reads and normalizes all timestamps/resource contents from the env var.
 
-### 5.3. Maven Artifact Plugin: kiểm build plan
+### 5.3. Maven Artifact Plugin: Checking the Build Plan
 
-Lệnh được tài liệu Maven đề xuất:
+Command recommended by Maven docs:
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-artifact-plugin:3.7.0:check-buildplan
 ~~~
 
-Goal `artifact:check-buildplan` kiểm tra plugins trong execution plan có **known reproducibility issues** dựa trên cơ sở dữ liệu/plugin rules. Nó có thể cảnh báo một plugin version không phù hợp. Nhưng nó **không biết** business logic của resource template có cố tình chứa absolute path hay không. Không báo reproducibility PASS chỉ vì check-buildplan PASS.
+Goal `artifact:check-buildplan` checks plugins in the execution plan for **known reproducibility issues** using a database/plugin rules. It can warn about an unsuitable plugin version. However, it **does not know** whether your resource template intentionally embeds an absolute path. Never report reproducibility PASS just because `check-buildplan` passed.
 
-### 5.4. Maven Artifact Plugin: compare
+### 5.4. Maven Artifact Plugin: `compare`
 
-Workflow local từ tài liệu Maven:
+Local workflow from Maven docs:
 
 ~~~bash
 mvn -B -ntp clean install
 mvn -B -ntp clean verify org.apache.maven.plugins:maven-artifact-plugin:3.7.0:compare
 ~~~
 
-`artifact:compare` so current build output với reference đã `install` hoặc remote repository, báo diff và tạo `.buildcompare`. Đây là local baseline test tốt, nhưng Apache Maven cảnh báo rõ: cùng username/current directory vẫn có thể che giấu environment leaks.
+`artifact:compare` compares current build outputs against an `install`ed or remote-repository reference, reporting diffs and generating `.buildcompare`. This is a good local baseline test, yet Apache Maven explicitly warns: identical username/current directory can still mask environment leaks.
 
-Tùy use case, goal có `-Dreference.repo=...` với repo ID/URL/`id::url` để tham chiếu repository staging/remote. Khi kiểm remote, phải chắc file tham chiếu đúng **release candidate/published artifact** chứ không phải một bản local đã bị cài đè.
+Depending on use case, the goal offers `-Dreference.repo=...` with repo ID/URL/`id::url` to reference a staging/remote repository. When checking remote, ensure the reference file is the actual **release candidate/published artifact** rather than an overwritten local copy.
 
-### 5.5. buildinfo, describe-build-output và diffoscope
+### 5.5. `buildinfo`, `describe-build-output`, and `diffoscope`
 
-`maven-artifact-plugin` cung cấp `artifact:describe-build-output` và `artifact:buildinfo`; trang plugin hiện hành đánh dấu `buildinfo` deprecated/internal format, ưu tiên `describe-build-output` hoặc `compare` theo nhu cầu. Nếu có mismatch, dùng `diffoscope` (công cụ riêng, không đi kèm JDK/Maven) để phân tích ZIP, manifests, class bytes và resource differences.
+`maven-artifact-plugin` provides `artifact:describe-build-output` and `artifact:buildinfo`; the current plugin site marks `buildinfo` deprecated/internal format, preferring `describe-build-output` or `compare` as needed. On mismatch, use `diffoscope` (a separate tool not bundled with JDK/Maven) to analyze ZIP, manifests, class bytes, and resource differences.
 
 ~~~bash
 diffoscope --html difference-report.html jar-a.jar jar-b.jar
 ~~~
 
-Công cụ không thay thế bước hiểu **input nào** dẫn tới khác biệt và sửa ngay tại plugin/source sinh output.
+The tool does not replace understanding **which input** caused the divergence and fixing it in the plugin/source producing the output.
 
-## 6. Lab runnable Java 17: same path PASS, different path FAIL
+## 6. Runnable Java 17 Lab: Same Path PASS, Different Path FAIL
 
-Thí nghiệm này **cố ý** chèn absolute checkout path vào một text resource bằng Maven Resources Plugin `filtering=true`. Hai lần cùng path sẽ có thể tạo JAR giống nhau; clone project tới path khác sẽ chèn một chuỗi khác, dù code Java và `outputTimestamp` không đổi.
+This experiment **intentionally** injects the absolute checkout path into a text resource via Maven Resources Plugin `filtering=true`. Two runs in the same path can produce identical JARs; cloning the project to another path inserts a different string, even though Java code and `outputTimestamp` are unchanged.
 
-### 6.1. Cấu trúc
+### 6.1. Structure
 
 ~~~text
 repro-local/
@@ -222,11 +222,11 @@ repro-local/
     └── CompareArchives.java
 ~~~
 
-Cần JDK 17+, Maven 3.9.x, Maven Central hoặc mirror có thể tải plugins và JUnit. Không cần repository manager, database, Docker hoặc tài khoản phát hành. Các output ghi là **kỳ vọng khi chạy đúng lab**, không phải kết quả đã thực thi trên máy người đọc.
+Requires JDK 17+, Maven 3.9.x, and Maven Central or a mirror able to download plugins and JUnit. No repository manager, database, Docker, or publishing account needed. Documented outputs are **expectations when running the lab cleanly**, not claims of execution on the reader's machine.
 
-### 6.2. POM đầy đủ
+### 6.2. Complete POM
 
-Tạo `repro-local/pom.xml`:
+Create `repro-local/pom.xml`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -298,11 +298,11 @@ Tạo `repro-local/pom.xml`:
 </project>
 ~~~
 
-Các versions pin để giảm biến động toolchain. `project.build.outputTimestamp` được cố định. `resources` chỉ filter một **text file**; không filter binary/JAR/PNG vì filtering có thể làm hỏng bytes. **Điểm gây non-reproducibility được cố tình đặt ở file `build-origin.txt`**, không phải trong Java code.
+Versions are pinned to reduce toolchain variance. `project.build.outputTimestamp` is fixed. `resources` filters only a **text file**; never filter binaries/JARs/PNGs, as filtering can corrupt bytes. **The cause of non-reproducibility is intentionally placed in `build-origin.txt`**, not in the Java code.
 
-### 6.3. Java application
+### 6.3. Java Application
 
-Tạo `src/main/java/dev/repro/ReproApp.java`:
+Create `src/main/java/dev/repro/ReproApp.java`:
 
 ~~~java
 package dev.repro;
@@ -321,9 +321,9 @@ public final class ReproApp {
 }
 ~~~
 
-### 6.4. JUnit 5 tests
+### 6.4. JUnit 5 Tests
 
-Tạo `src/test/java/dev/repro/ReproAppTest.java`:
+Create `src/test/java/dev/repro/ReproAppTest.java`:
 
 ~~~java
 package dev.repro;
@@ -357,33 +357,33 @@ class ReproAppTest {
 }
 ~~~
 
-Tests chỉ chứng minh code và resource tồn tại. Chúng không so **nội dung bytes của hai JAR khác checkout**. Vì vậy JUnit có thể PASS cả khi build chưa reproducible.
+The tests only prove code and resource exist. They do not compare **byte contents of two JARs from different checkouts**. Hence JUnit can PASS even when the build is not reproducible.
 
-### 6.5. Resource có input ẩn
+### 6.5. Resource with a Hidden Input
 
-Tạo `src/main/resources-filtered/build-origin.txt`:
+Create `src/main/resources-filtered/build-origin.txt`:
 
 ~~~properties
 checkout=${project.basedir}
 ~~~
 
-Maven Resources Plugin thay placeholder `${project.basedir}` thành absolute basedir khi filtering. Ví dụ nếu source ở `/home/alice/projects/repro-local`, bên trong JAR có:
+Maven Resources Plugin replaces the `${project.basedir}` placeholder with the absolute basedir during filtering. For instance, if source sits at `/home/alice/projects/repro-local`, inside the JAR it holds:
 
 ~~~text
 checkout=/home/alice/projects/repro-local
 ~~~
 
-Nếu copy sang `/workspace/ci/repro-local-alt`:
+If copied to `/workspace/ci/repro-local-alt`:
 
 ~~~text
 checkout=/workspace/ci/repro-local-alt
 ~~~
 
-**Đây là đường dẫn minh họa**; output thật dùng path môi trường của người chạy. Trên Windows có thể là đường kiểu `C:\Users\alice\project`. Hai JAR khác vì text resource, **dù classes, POM và ZIP timestamps đã cố định**.
+**These are illustrative paths**; real output uses the runner's environment path. On Windows it might look like `C:\Users\alice\project`. The two JARs differ because of the text resource, **even though classes, POM, and ZIP timestamps are fixed**.
 
-### 6.6. Build ứng dụng và kiểm tra JAR
+### 6.6. Building the App and Inspecting the JAR
 
-Từ `repro-local`:
+From `repro-local`:
 
 ~~~bash
 java -version
@@ -393,20 +393,20 @@ java -cp target/classes dev.repro.ReproApp
 jar tf target/repro-local-1.0.0.jar
 ~~~
 
-Maven test log dự kiến:
+Expected Maven test log:
 
 ~~~text
 Tests run: 2, Failures: 0, Errors: 0, Skipped: 0
 BUILD SUCCESS
 ~~~
 
-Stdout riêng của `ReproApp`:
+Sole stdout from `ReproApp`:
 
 ~~~text
 REPRO LAB OK
 ~~~
 
-Các entries cần tìm trong JAR:
+Entries to find in the JAR:
 
 ~~~text
 dev/repro/ReproApp.class
@@ -415,11 +415,11 @@ META-INF/MANIFEST.MF
 META-INF/maven/dev.example/repro-local/pom.xml
 ~~~
 
-Danh sách trên không nhất thiết là toàn bộ archive; plugin có thể thêm directory entries và Maven metadata.
+This list is not necessarily the entire archive; plugins may add directory entries and Maven metadata.
 
-## 7. Tool Java 17: SHA-256 toàn file, báo chính xác kết quả
+## 7. Java 17 Tool: Whole-File SHA-256 Reporting Exact Results
 
-Tạo `tools/CompareArchives.java`:
+Create `tools/CompareArchives.java`:
 
 ~~~java
 import java.io.InputStream;
@@ -469,11 +469,11 @@ public final class CompareArchives {
 }
 ~~~
 
-Tool chỉ dùng JDK 17. Dùng streaming hash, không nạp toàn JAR vào RAM. Hai dòng SHA-256 có 64 hex chars thay đổi theo **bytes thực tế**; không được bịa literal digest. Kết luận cuối luôn là `IDENTICAL=true` hoặc `IDENTICAL=false`; exit code `3` khi mismatch để CI nhận biết failure có chủ đích.
+The tool uses only JDK 17. It uses streaming hashing rather than loading the entire JAR into RAM. The two 64-hex-character SHA-256 lines vary with **actual bytes**; never fabricate literal digests. The final line is always `IDENTICAL=true` or `IDENTICAL=false`; exit code `3` on mismatch lets CI detect intentional failure.
 
-### 7.1. Thử cùng directory hai lần
+### 7.1. Testing Twice in the Same Directory
 
-Trong `repro-local` trên Linux/macOS:
+Inside `repro-local` on Linux/macOS:
 
 ~~~bash
 mvn -B -ntp clean package
@@ -486,19 +486,19 @@ javac -d tools/classes tools/CompareArchives.java
 java -cp tools/classes CompareArchives ../run-a.jar ../run-b.jar
 ~~~
 
-Khi toolchain/plugins tạo output ổn định, dòng cuối **dự kiến**:
+When toolchain/plugins produce stable output, the **expected** final line is:
 
 ~~~text
 IDENTICAL=true
 ~~~
 
-Giá trị `checkout=...` trong JAR A và B **giống nhau** vì bạn chưa đổi directory. Đây là **false confidence nếu kết luận third-party reproducibility**; thực tế vẫn tồn tại absolute path leak.
+The `checkout=...` value in JAR A and B **matches** because you did not change directories. This is **false confidence if concluding third-party reproducibility**; an absolute path leak still exists.
 
-Windows PowerShell có thể dùng `Copy-Item` thay `cp`; so tool với `java -cp "tools\classes" CompareArchives "..\run-a.jar" "..\run-b.jar"`. Không để hai snapshots trong `target` vì lần `mvn clean` tiếp theo có thể xóa chúng.
+Windows PowerShell can use `Copy-Item` instead of `cp`; run the tool with `java -cp "tools\classes" CompareArchives "..\run-a.jar" "..\run-b.jar"`. Do not store the two snapshots inside `target` because the next `mvn clean` will delete them.
 
-### 7.2. Thử directory khác nhưng source giống
+### 7.2. Testing a Different Directory with Identical Source
 
-Từ **thư mục cha** chứa `repro-local`, tạo directory `repro-local-alt`:
+From the **parent directory** containing `repro-local`, create `repro-local-alt`:
 
 ~~~bash
 cp -R repro-local repro-local-alt
@@ -509,17 +509,17 @@ java -cp repro-local/tools/classes CompareArchives \
   repro-local-alt/target/repro-local-1.0.0.jar
 ~~~
 
-Lưu ý `repro-local-alt` phải là directory **chưa tồn tại** để không copy lồng hay overwrite project có sẵn. `clean` trong bản copy loại build outputs cũ. Nếu project nằm trong Git, phương án tốt hơn là dùng **hai clean clones cùng commit** tại hai paths.
+Note that `repro-local-alt` must be a **non-existent** directory to avoid nested copying or overwriting an existing project. `clean` in the copy wipes old build outputs. If the project is in Git, using **two clean clones of the same commit** at two paths is better.
 
-Dòng cuối **dự kiến**:
+**Expected** final line:
 
 ~~~text
 IDENTICAL=false
 ~~~
 
-Java comparator sẽ exit `3`. Đây là failure theo thiết kế: Maven resource filtering nhúng hai absolute paths khác nhau.
+The Java comparator exits `3`. This is a failure by design: Maven resource filtering embedded two different absolute paths.
 
-Windows PowerShell, từ thư mục cha:
+Windows PowerShell, from the parent directory:
 
 ~~~powershell
 Copy-Item -LiteralPath repro-local -Destination repro-local-alt -Recurse
@@ -529,11 +529,11 @@ Pop-Location
 java -cp "repro-local\tools\classes" CompareArchives "repro-local\target\repro-local-1.0.0.jar" "repro-local-alt\target\repro-local-1.0.0.jar"
 ~~~
 
-Không xóa dữ liệu đang làm việc chỉ để làm thí nghiệm; dùng project copy/clean checkout chuyên dụng.
+Do not delete active work data just to run an experiment; use a dedicated project copy or clean checkout.
 
-### 7.3. Kiểm tra root cause chứ không đoán
+### 7.3. Checking Root Cause Rather Than Guessing
 
-Trên POSIX, từ directory cha:
+On POSIX, from the parent directory:
 
 ~~~bash
 mkdir -p inspect-a inspect-b
@@ -542,126 +542,126 @@ mkdir -p inspect-a inspect-b
 diff -u inspect-a/build-origin.txt inspect-b/build-origin.txt
 ~~~
 
-Bạn sẽ thấy `checkout=/.../repro-local` khác `checkout=/.../repro-local-alt`. Còn `ReproApp.class` thường giống. Không cần sửa Java logic; phải xử lý resource filtering.
+You will see `checkout=/.../repro-local` differs from `checkout=/.../repro-local-alt`. Meanwhile `ReproApp.class` normally matches. No Java logic changes are needed; resource filtering must be fixed.
 
-### 7.4. Sửa để không nhúng absolute path
+### 7.4. Fixing So No Absolute Path Is Embedded
 
-Trong **cả hai** checkout, thay nội dung `build-origin.txt` bằng **cùng** một text ổn định:
+In **both** checkouts, replace `build-origin.txt` contents with the **same** stable text:
 
 ~~~properties
 checkout=normalized
 ~~~
 
-Sau đó chạy `mvn -B -ntp clean package` ở cả hai directories và dùng comparator. Khi các inputs khác giữ nguyên (cùng JDK/Maven/plugins/OS và source), dòng cuối **dự kiến**:
+Then run `mvn -B -ntp clean package` in both directories and run the comparator. When other inputs stay fixed (same JDK/Maven/plugins/OS and source), the **expected** final line is:
 
 ~~~text
 IDENTICAL=true
 ~~~
 
-Điều này cho thấy bạn đã loại một input ẩn và thử được **path independence**. Tuy nhiên đừng nâng kết luận thành “reproducible everywhere”: vẫn cần thử user, cache, host và published binary.
+This shows you removed one hidden input and tested **path independence**. Still, do not elevate the conclusion to "reproducible everywhere": user, cache, host, and published binary checks are still needed.
 
-### 7.5. Khi application cần đường dẫn thực
+### 7.5. When an Application Needs Real Paths
 
-Thay vì nhúng absolute build path vào release JAR, thường nên:
-- Đọc runtime path từ environment/config ở lúc chạy.
-- Dùng relative path hoặc logical resource name.
-- Nếu debug symbol/code generator bắt buộc path, dùng option **của chính tool đó** để chuẩn hóa hoặc document path canonical trong build contract.
-- Ghi build provenance vào attestation riêng thay vì binary runtime.
-- Cẩn thận: cờ compiler C/C++ như `-fdebug-prefix-map` không phải cờ tự động hợp lệ cho `javac`.
+Instead of embedding absolute build paths into release JARs, usually:
+- Read runtime paths from environment/config at runtime.
+- Use relative paths or logical resource names.
+- If debug symbols/code generators mandate paths, use **that specific tool's** options to normalize or document canonical paths in the build contract.
+- Record build provenance in a separate attestation rather than the runtime binary.
+- Careful: C/C++ compiler flags like `-fdebug-prefix-map` are not valid flags for `javac`.
 
-## 8. Tại sao cần cache độc lập và môi trường được định nghĩa?
+## 8. Why Are Independent Caches and Defined Environments Needed?
 
-### 8.1. Maven local repository có thể che dữ liệu mutable
+### 8.1. Maven Local Repository Can Hide Mutable Data
 
-Cùng `~/.m2/repository` có thể giữ một version SNAPSHOT hoặc artifact được tải trong quá khứ. Hai runs dùng cùng cached bytes nên khớp. Runner khác có thể resolve một snapshot mới, dependency range mới hoặc metadata repository khác.
+The same `~/.m2/repository` can hold a SNAPSHOT version or an artifact downloaded in the past. Two runs use the same cached bytes and therefore match. Another runner might resolve a newer snapshot, a new dependency range, or different repository metadata.
 
-Thử clean cache tại một checkout độc lập:
+Test a clean cache on an independent checkout:
 
 ~~~bash
 mvn -B -ntp -Dmaven.repo.local=./.m2-isolated clean verify
 ~~~
 
-Maven repo này nằm trong workspace và ban đầu cần có quyền tải dependencies/plugins. Nhưng một lần clean repo **không giải quyết** dependency version drift nếu POM dùng SNAPSHOT/version ranges. Cần quản lý artifact versions và hashes, parent/BOM, `settings.xml`/mirrors và plugin resolution.
+This Maven repo lives inside the workspace and initially needs permission to download dependencies/plugins. However, a clean repo **does not prevent** dependency version drift if the POM uses SNAPSHOTs/version ranges. You still need to manage artifact versions and hashes, parent/BOM, `settings.xml`/mirrors, and plugin resolution.
 
-### 8.2. Những inputs cần cố định hoặc ghi nhận
+### 8.2. Inputs to Lock or Record
 
-Một release rebuild recipe tốt nêu:
+A good release rebuild recipe documents:
 
-| Thông tin | Cần ghi nhận |
+| Info | What to Record |
 | --- | --- |
-| Source | Commit SHA/tag và dirty/clean state |
+| Source | Commit SHA/tag and dirty/clean state |
 | Maven | Maven Wrapper/distribution version |
 | Java | JDK distribution, version, `java -version` |
 | Plugins | Effective plugin versions, lifecycle goals |
 | Dependencies | Resolved coordinates, repositories, integrity |
 | Build command | Profiles, properties, flags, test configuration |
-| Platform | OS, architecture nếu artifact phụ thuộc |
-| Locale/TZ | `LANG`, timezone hoặc giá trị được định nghĩa |
-| Workspace | Checkout path variation test và path sanitization |
-| Maven cache | Reuse/isolated cache, downloaded artifacts |
+| Platform | OS, architecture if artifact depends on them |
+| Locale/TZ | `LANG`, timezone, or explicitly defined values |
+| Workspace | Checkout path variation tests and path sanitization |
+| Maven cache | Reused/isolated cache, downloaded artifacts |
 | Artifact | GAV, JAR/POM/source/Javadoc hashes |
 | Provenance | Build job, builder identity, environment document |
 
-**Không ghi password/token/private key** vào tài liệu công khai. Nếu metadata có username/checkout path, redact khi gửi issue công khai nhưng vẫn giữ bằng chứng nội bộ theo access policy.
+**Do not publish passwords/tokens/private keys** in public documentation. If metadata includes usernames/checkout paths, redact before posting public issues while keeping internal evidence under access control.
 
-### 8.3. Docker image cùng digest có đủ chưa?
+### 8.3. Is a Digest-Pinned Docker Image Enough?
 
-Container có ích vì định nghĩa base image, JDK, Maven và packages. Nhưng hai runs dùng **cùng image và shared cache/volume mount/checkout path** vẫn có thể bỏ sót input ẩn. Image pinned by digest tốt hơn tag `latest`, nhưng vẫn cần kiểm registry integrity, dependency sources và independent runner. Nếu cùng một image bị compromise, cả hai kết quả có thể cùng bị compromise.
+Containers help by defining base image, JDK, Maven, and packages. Yet two runs sharing **the same image, shared cache/volume mount, or checkout path** can still miss hidden inputs. An image pinned by digest is better than tag `latest`, yet still requires verifying registry integrity, dependency sources, and an independent runner. If the shared image is compromised, both outputs can be compromised alike.
 
-### 8.4. OS/JDK differences: kỳ vọng phải phù hợp contract
+### 8.4. OS/JDK Differences: Expectations Must Match Contract
 
-Maven docs lưu ý Windows và Unix có thể sinh newline khác, major JDK version có thể ảnh hưởng bytecode. Một Java-only library có thể đặt mục tiêu cross-OS byte equality; một artifact có native files cần separate classifiers. Hãy nói rõ chính xác điều gì phải giống (main JAR, POM, ZIP metadata, native classifier) và môi trường nào thuộc phạm vi.
+Maven docs note Windows and Unix can produce different newlines, and major JDK versions can affect bytecode. A Java-only library may target cross-OS byte equality; an artifact with native files needs separate classifiers. State clearly exactly what must match (main JAR, POM, ZIP metadata, native classifiers) and which environments are in scope.
 
-Đừng coi một mismatch có chủ đích giữa native Linux và Windows classifiers là failure không giải thích được; cũng đừng loại toàn bộ cross-OS tests khi bạn quảng cáo portability.
+Do not treat an intentional mismatch between native Linux and Windows classifiers as an unexplained failure; conversely, do not drop all cross-OS testing when advertising portability.
 
-## 9. Ma trận kiểm chứng nhiều lớp
+## 9. Multi-Layer Verification Matrix
 
-| Lượt | Source | Directory | User/Host | Local Maven repo | Toolchain | Mục tiêu |
+| Run | Source | Directory | User/Host | Local Maven Repo | Toolchain | Goal |
 | --- | --- | --- | --- | --- | --- | --- |
 | A | Commit X | `/work/a` | Host A, user A | cache A | JDK/Maven baseline | Reference |
-| B | Commit X | `/work/a` | Host A, user A | cache A | Giống A | Local repeatability |
-| C | Commit X | `/tmp/checkout-b` | Host A, user A | cache A | Giống A | Build path leak |
-| D | Commit X | `/opt/ci/c` | Host B, user B | isolated cache | Pin theo recipe | Independent rebuild |
-| E | Commit X | `/workspace/d` | Host C/runner C | clean cache | Pin theo recipe | Hạ tầng độc lập |
-| F | Commit X | Khác | Host D | isolated cache | OS/JDK variant nếu contract yêu cầu | Portability |
-| G | Commit X | Khác | Independent verifier | verified fetched deps | Recipe công bố | So với release artifact thật |
+| B | Commit X | `/work/a` | Host A, user A | cache A | Same as A | Local repeatability |
+| C | Commit X | `/tmp/checkout-b` | Host A, user A | cache A | Same as A | Build path leak |
+| D | Commit X | `/opt/ci/c` | Host B, user B | isolated cache | Pinned per recipe | Independent rebuild |
+| E | Commit X | `/workspace/d` | Host C/runner C | clean cache | Pinned per recipe | Independent infrastructure |
+| F | Commit X | Different | Host D | isolated cache | OS/JDK variant if contract requires | Portability |
+| G | Commit X | Different | Independent verifier | verified fetched deps | Published recipe | Compare against real release artifact |
 
-A/B chỉ là first-pass. C phát hiện lab path leak. D/E là evidence mạnh hơn. F mở rộng variability boundary khi có mục tiêu phù hợp. G là mức cần cho tuyên bố “bên ngoài có thể rebuild binary đã phát hành”.
+A/B is only a first pass. C catches lab path leaks. D/E gives stronger evidence. F expands variability boundaries where appropriate. G is the level required to claim "outsiders can rebuild the published binary".
 
-### 9.1. Thay đổi từng factor khi chẩn đoán
+### 9.1. Vary One Factor at a Time When Diagnosing
 
-Nếu bạn đồng thời đổi JDK 17 → 21, Linux → Windows, locale, timezone và checkout path, mismatch rất khó xác định nguyên nhân. Hãy tạo baseline, biến một yếu tố tại một thời điểm, rồi làm full matrix khi đã có các constraints.
+If you simultaneously change JDK 17 -> 21, Linux -> Windows, locale, timezone, and checkout path, mismatches are very hard to attribute. Establish a baseline, vary one factor at a time, and run the full matrix once constraints are understood.
 
-### 9.2. Không đánh đồng CI runners với independence
+### 9.2. Do Not Equate CI Runners with Independence
 
-Hai jobs có tên khác nhưng dùng cùng host, cùng shared `~/.m2`, cùng workspace mount và cùng container image chưa chắc là hai môi trường độc lập. Đảm bảo path, user/cache/host phù hợp với mục tiêu thử nghiệm, không chỉ đổi job label.
+Two differently named jobs sharing the same host, shared `~/.m2`, same workspace mount, and same container image are not necessarily two independent environments. Ensure path, user/cache/host match the test objective rather than just renaming job labels.
 
-### 9.3. Cân đối chi phí
+### 9.3. Balancing Cost
 
-Không cần mỗi PR chạy trên mười OS. Thực tế có thể dùng:
-- PR: local repeatability và `check-buildplan`.
+Not every PR needs to run on ten OSes. In practice:
+- PR: local repeatability and `check-buildplan`.
 - Merge: clean path/cached dependency checks.
-- Release candidate: independent host/user/cache rebuild và compare với candidate.
+- Release candidate: independent host/user/cache rebuild and comparison against candidate.
 - Public release: consumer-side/download verification, independent reproducibility report.
 
-## 10. Debug khi hai JAR khác bytes
+## 10. Debugging When Two JARs Differ in Bytes
 
-Quy trình có thứ tự giúp tránh sửa nhầm:
+An ordered workflow prevents wrong fixes:
 
-1. Xác nhận hai builds dùng **cùng source commit** và không có dirty/untracked inputs.
-2. In toolchain versions (`mvn -version` và `java -version`) rồi đối chiếu profiles.
-3. So GAV và effective dependency/plugin versions.
-4. Kiểm `project.build.outputTimestamp` và plugin packaging behaviors.
-5. So whole JAR SHA-256, sizes, ZIP entry lists.
-6. Giải nén vào **hai inspection directories riêng** rồi so từng file.
-7. Khi `.class` khác, xem `javap -v` và compiler/annotation processors.
-8. Khi text resource khác, xem filtering, encoding, line endings, `project.basedir`, user/home, generated times.
-9. Khi ZIP contents bằng nhưng hashes khác, xem entry timestamp, order, permissions, compression.
-10. Dùng diffoscope nếu cần; tìm đúng plugin/generator tạo mismatch.
-11. Sửa nguồn gây khác biệt, clean rebuild, thử path/user/host/cache độc lập.
-12. Kiểm binary/POM/attachments từ **release repository**, không chỉ local outputs.
+1. Confirm both builds use the **exact same source commit** with no dirty/untracked inputs.
+2. Print toolchain versions (`mvn -version` and `java -version`) and compare profiles.
+3. Compare GAVs and effective dependency/plugin versions.
+4. Check `project.build.outputTimestamp` and plugin packaging behaviors.
+5. Compare whole-JAR SHA-256s, sizes, and ZIP entry lists.
+6. Extract into **two separate inspection directories** and compare file by file.
+7. When `.class` differs, inspect `javap -v` and compiler/annotation processors.
+8. When text resources differ, inspect filtering, encoding, line endings, `project.basedir`, user/home, and generated times.
+9. When ZIP contents match yet hashes differ, inspect entry timestamps, ordering, permissions, and compression.
+10. Run `diffoscope` if needed; locate the exact plugin/generator causing mismatch.
+11. Fix the divergence source, clean rebuild, and test independent path/user/host/cache.
+12. Verify binaries/POMs/attachments from the **release repository**, not only local outputs.
 
-### 10.1. Lệnh hữu ích
+### 10.1. Useful Commands
 
 ~~~bash
 jar tf jar-a.jar
@@ -670,150 +670,150 @@ javap -v -classpath jar-a.jar dev.repro.ReproApp
 javap -v -classpath jar-b.jar dev.repro.ReproApp
 ~~~
 
-`jar tf` liệt kê paths, không in toàn bộ ZIP metadata; dùng tools phù hợp để xem entry timestamps/permissions. `javap -v` xem classfile attributes/bytecode, không so toàn JAR. `diffoscope` hỗ trợ phân tích sâu hơn nhưng không có sẵn trong JDK/Maven.
+`jar tf` lists paths without printing full ZIP metadata; use appropriate tools to inspect entry timestamps/permissions. `javap -v` inspects classfile attributes/bytecode, not the whole JAR. `diffoscope` supports deeper analysis yet is not bundled with JDK/Maven.
 
-### 10.2. Các lỗi phổ biến
+### 10.2. Common Fallacies
 
-**“Hai SHA-256 giống nên source đã được ký.”** Sai: digest khác digital signature. Xác minh key/signature và trust riêng.
+**"Two SHA-256s match, so the source is signed."** False: digests differ from digital signatures. Verify keys/signatures and trust separately.
 
-**“Đã `mvn clean` nên các inputs sạch.”** Sai: local repo, environment và custom external outputs còn.
+**"Ran `mvn clean`, so inputs are clean."** False: local repo, environment, and custom external outputs remain.
 
-**“`outputTimestamp` đủ để mọi binary reproducible.”** Sai: chỉ một nhóm timestamps, không xóa hidden inputs.
+**"`outputTimestamp` is enough for all binaries to be reproducible."** False: it covers one set of timestamps without removing hidden inputs.
 
-**“Maven `artifact:compare` PASS là bên thứ ba cũng rebuild được.”** Sai: official docs nói test local có thể bỏ sót username/path leaks.
+**"Maven `artifact:compare` PASS means third parties can rebuild it too."** False: official docs warn local tests can miss username/path leaks.
 
-**“Test xanh ở hai checkouts nghĩa JAR giống.”** Sai: tests chỉ xác minh logic đã được test, không so bytes.
+**"Tests green on two checkouts mean the JARs match."** False: tests only verify tested logic, not byte comparison.
 
-**“Java main in cùng output thì JAR bit-for-bit giống.”** Sai: resources/manifest/ZIP metadata có thể khác.
+**"Java main prints the same output, so JARs are bit-for-bit identical."** False: resources/manifest/ZIP metadata can differ.
 
-**“Hai Docker jobs là independent.”** Chưa chắc nếu dùng shared cache, same mount và compromised toolchain.
+**"Two Docker jobs are independent."** Not necessarily if sharing caches, mounts, and compromised toolchains.
 
-**“File JAR tên và GAV giống nghĩa bytes giống.”** Sai: cần checksum of published file và release repository policy.
+**"JAR files with matching names and GAVs have matching bytes."** False: checksums of published files and release repository policies are required.
 
-**“Compiled target Java 17 đảm bảo vendor JDK khác cho bytecode giống.”** Sai: `--release 17` không pin compiler implementation.
+**"Compiled Java 17 target guarantees different JDK vendors emit identical bytecode."** False: `--release 17` does not pin the compiler implementation.
 
-**“SNAPSHOT version pin tên là pin bytes.”** Sai: SNAPSHOT có thể thay đổi; cần resolve artifact timestamp/digest theo policy.
+**"Pinning a SNAPSHOT version name pins bytes."** False: SNAPSHOTs can change; resolve timestamped artifacts/digests per policy.
 
-**“Dùng `compare.ignore` với file khác là giải quyết non-reproducibility.”** Sai nếu file vẫn là một phần của release. Chỉ ignore theo hợp đồng đã ghi rõ và đừng báo toàn artifact byte-equal.
+**"Using `compare.ignore` on differing files solves non-reproducibility."** False if those files remain part of the release. Only ignore per documented contract, and never claim full-artifact byte equality.
 
-**“Reproducible = an toàn.”** Sai: lỗ hổng/supply-chain trust cần kiểm riêng.
+**"Reproducible = secure."** False: vulnerabilities/supply-chain trust must be verified separately.
 
-### 10.3. Reproducible Central và published artifact
+### 10.3. Reproducible Central and Published Artifacts
 
-Maven hướng dẫn Reproducible Central là nơi phát triển việc độc lập rebuild artifacts từ Maven Central. Kiểm tra **released artifact** và build recipe tạo thành bằng chứng mạnh hơn local/local, vì tránh trường hợp binary do publisher upload không trùng file mà developer đã test.
+Maven's Reproducible Central initiative develops independent rebuilding of artifacts from Maven Central. Verifying the **released artifact** and build recipe gives stronger evidence than local-to-local checks, catching cases where the publisher uploaded a binary differing from what developers tested.
 
-Nếu cần so remote reference bằng `maven-artifact-plugin`, tài liệu `compare` cho phép `-Dreference.repo=URL`; đích phải là kho thật được phép, không nhét credentials vào URL hoặc logs.
+When comparing against a remote reference with `maven-artifact-plugin`, `compare` supports `-Dreference.repo=URL`; the target must be a real authorized repository, and never embed credentials in URLs or logs.
 
-## 11. Timestamps, source archives và metadata
+## 11. Timestamps, Source Archives, and Metadata
 
-### 11.1. Ngày build và ngày source
+### 11.1. Build Date vs. Source Date
 
-Một file generated lúc `Instant.now()` hoặc chứa `BUILD_TIMESTAMP` runtime có thể làm output đổi giữa runs. Nếu phải ghi thời gian từ source revision, chọn timestamp cố định từ commit/release recipe; nếu provenance cần thời gian thực sự, hãy cân nhắc tách thành signed attestation, không bắt runtime JAR chứa build wall-clock time.
+A file generated with `Instant.now()` or containing runtime `BUILD_TIMESTAMP` causes outputs to vary across runs. If a timestamp from the source revision must be recorded, pick a fixed timestamp from the commit/release recipe; if provenance needs real execution time, split it into a signed attestation rather than forcing runtime JARs to hold build wall-clock times.
 
-### 11.2. Metadata có tính riêng tư
+### 11.2. Privacy-Sensitive Metadata
 
-Absolute paths như `/home/alice/secret-project`, Windows usernames hoặc CI mount paths lọt vào JAR có thể làm lộ cấu trúc máy build. Local repeatability PASS không bắt lỗi vì string vẫn như cũ. Trước public release, inspect binary/resources và lọc secrets/path nội bộ theo policy.
+Absolute paths like `/home/alice/secret-project`, Windows usernames, or CI mount paths leaking into JARs can expose build machine layout. Local repeatability PASS misses this because the strings remain identical. Before public release, inspect binaries/resources and strip internal secrets/paths per policy.
 
-### 11.3. Sources, Javadoc, POM và classifiers
+### 11.3. Sources, Javadoc, POM, and Classifiers
 
-Ngay cả khi main JAR reproducible, `-sources.jar` có thể chứa generated files với timestamp; `-javadoc.jar` có thể phụ thuộc JDK/Javadoc version/locale; POM có CI-friendly placeholder chưa được giải; native classifiers khác nhau theo target. Đặt phạm vi reproducibility trên **tập artifacts thực sự được consumer nhận**, không chỉ chọn file thuận tiện nhất.
+Even when the main JAR is reproducible, `-sources.jar` may contain generated files with timestamps; `-javadoc.jar` may depend on JDK/Javadoc version/locale; POMs may have unresolved CI-friendly placeholders; and native classifiers differ by target. Scope reproducibility to the **set of artifacts consumers actually receive**, not just the easiest file.
 
-### 11.4. Multi-module reactor
+### 11.4. Multi-Module Reactors
 
-Nếu module `api` và `impl` build cùng reactor, `impl` có thể resolve `api` từ reactor thay vì public artifact. Test consumer ngoài reactor với isolated repository để đánh giá POM/GAV đúng. Khi so full release, kiểm cả child modules và phiên bản transitive internal dependencies.
+If modules `api` and `impl` build in the same reactor, `impl` may resolve `api` from the reactor rather than the published artifact. Test consumers outside the reactor with an isolated repository to validate POMs/GAVs properly. When checking a full release, inspect all child modules and internal transitive dependency versions.
 
-## 12. Checklist kiểm chứng trước khi công bố
+## 12. Pre-Publication Verification Checklist
 
-- [ ] Có exact source commit/tag, clean tree và documented build command.
-- [ ] Maven distribution/Wrapper, JDK distribution, plugin versions được pin.
-- [ ] Parent/BOM/dependency coordinates và repository identities được ghi nhận.
-- [ ] `project.build.outputTimestamp` đã cấu hình hoặc plugin reproducible mode đã xác nhận.
-- [ ] Local repeatability test chạy clean hai lần và so JAR toàn bytes.
-- [ ] Checkout ở path khác đã build và so bytes.
-- [ ] User/home/hostname/path-specific content đã được rà.
-- [ ] Isolated Maven repo/cache test đã chạy.
-- [ ] Host/runner độc lập và không chia sẻ workspace.
-- [ ] OS/JDK/locale/timezone variation theo support contract đã được xem xét.
-- [ ] Không có generated current-time/random output không kiểm soát.
-- [ ] JAR ZIP entries, manifest, resources, source archives và POM đã kiểm.
-- [ ] `check-buildplan` được sử dụng như nguồn cảnh báo, không là toàn bộ chứng minh.
-- [ ] `artifact:compare` hoặc tương đương so với reference chính xác.
-- [ ] Published/release artifact được tải lại và so với independent rebuild.
-- [ ] Hashes, signatures, provenance và security gates được xử lý riêng.
-- [ ] Báo cáo có PASS/FAIL/NOT_RUN theo từng gate, không suy diễn vượt evidence.
+- [ ] Exact source commit/tag, clean tree, and documented build command present.
+- [ ] Maven distribution/Wrapper, JDK distribution, and plugin versions pinned.
+- [ ] Parent/BOM/dependency coordinates and repository identities recorded.
+- [ ] `project.build.outputTimestamp` configured or plugin reproducible mode confirmed.
+- [ ] Local repeatability test built clean twice and compared whole JAR bytes.
+- [ ] Checkout in a different path built and compared bytes.
+- [ ] User/home/hostname/path-specific contents audited.
+- [ ] Isolated Maven repo/cache test executed.
+- [ ] Independent host/runner used without shared workspace.
+- [ ] OS/JDK/locale/timezone variations evaluated per support contract.
+- [ ] No uncontrolled generated current-time/random output present.
+- [ ] JAR ZIP entries, manifest, resources, source archives, and POMs inspected.
+- [ ] `check-buildplan` used as a warning signal, not complete proof.
+- [ ] `artifact:compare` or equivalent ran against the exact reference.
+- [ ] Published/release artifact re-downloaded and compared against an independent rebuild.
+- [ ] Hashes, signatures, provenance, and security gates handled separately.
+- [ ] Report states PASS/FAIL/NOT_RUN per gate without overclaiming beyond evidence.
 
-## 13. Bài tập và đáp án
+## 13. Exercises and Answers
 
-**1.** Hai lần `mvn clean package` tại một directory cho SHA-256 giống nhau. Đã có third-party reproducibility chưa?
+**1.** Two `mvn clean package` runs in one directory yield identical SHA-256s. Is third-party reproducibility achieved?
 
-**Đáp án:** Chưa. Đã có local repeatability; cần external/independent rebuild và published binary comparison.
+**Answer:** No. Only local repeatability is shown; external/independent rebuilds and published binary comparisons are needed.
 
-**2.** Tại sao resource `checkout=${project.basedir}` khiến same-directory PASS nhưng khác path FAIL?
+**2.** Why does resource `checkout=${project.basedir}` make same-directory PASS while different-path FAILs?
 
-**Đáp án:** Cùng directory thay placeholder bằng cùng chuỗi; khác directory nhúng absolute path khác vào JAR.
+**Answer:** The same directory substitutes the same string; a different directory embeds a different absolute path into the JAR.
 
-**3.** `outputTimestamp` có sửa giá trị `project.basedir` trong filtered resource không?
+**3.** Does `outputTimestamp` fix `project.basedir` inside a filtered resource?
 
-**Đáp án:** Không, archive entry timestamp không điều khiển resource text.
+**Answer:** No; archive entry timestamps do not govern resource text.
 
-**4.** JUnit tests của lab PASS ở hai directories có chứng minh JAR byte-equal không?
+**4.** Do the lab's JUnit tests passing in two directories prove the JARs are byte-equal?
 
-**Đáp án:** Không. Test chỉ kiểm message và resource tồn tại.
+**Answer:** No. The tests only verify the message and resource existence.
 
-**5.** `mvn clean` có dọn `~/.m2/repository` không?
+**5.** Does `mvn clean` clear `~/.m2/repository`?
 
-**Đáp án:** Không, Maven local repository/cache vẫn được giữ trừ khi bạn dùng repo riêng hoặc thao tác khác.
+**Answer:** No; the Maven local repository/cache is preserved unless you specify a separate repo or act otherwise.
 
-**6.** Maven `artifact:compare` local PASS có giới hạn gì?
+**6.** What is the limitation of a local Maven `artifact:compare` PASS?
 
-**Đáp án:** Username/current path/cache có thể không đổi; Apache Maven nói phải rebuild ở môi trường khác để chứng minh mạnh hơn.
+**Answer:** Username/current path/cache may remain unchanged; Apache Maven states you must rebuild in another environment for stronger proof.
 
-**7.** Nên thay JDK, OS, timezone và path cùng lúc khi debug không?
+**7.** Should you vary JDK, OS, timezone, and path simultaneously when debugging?
 
-**Đáp án:** Không. Biến từng factor để xác định nguyên nhân, sau đó thử matrix đầy đủ.
+**Answer:** No. Vary one factor at a time to isolate causes, then run the full matrix.
 
-**8.** Nếu published JAR khác candidate, hai local builds PASS có cứu được kết luận release không?
+**8.** If the published JAR differs from the candidate, do two passing local builds rescue the release conclusion?
 
-**Đáp án:** Không. Phải so đúng file người dùng tải, xem publisher/staging và provenance.
+**Answer:** No. You must compare the exact file users download, checking publisher/staging and provenance.
 
-**9.** SHA-256 của hai files bằng nhau có chứng minh code không malware không?
+**9.** Do equal SHA-256s of two files prove the code contains no malware?
 
-**Đáp án:** Không. Digest là evidence về bytes, không phải bảo đảm security.
+**Answer:** No. A digest is byte evidence, not a security guarantee.
 
-**10.** `-Dmaven.compiler.release=17` có bảo đảm JDK 21 và JDK 17 tạo cùng bytes không?
+**10.** Does `-Dmaven.compiler.release=17` guarantee JDK 21 and JDK 17 emit identical bytes?
 
-**Đáp án:** Không, `--release` giới hạn API/classfile target chứ không pin javac implementation.
+**Answer:** No; `--release` constrains API/classfile targets rather than pinning `javac` implementation.
 
-**11.** Vì sao chỉ so main JAR có thể bỏ sót consumer failure?
+**11.** Why can comparing only the main JAR miss consumer failures?
 
-**Đáp án:** POM/parent/BOM, sources/Javadoc và các classifiers có thể khác hoặc không hợp lệ.
+**Answer:** POM/parent/BOM, sources/Javadoc, and classifiers can differ or be invalid.
 
-**12.** Bài lab sau khi đổi `checkout=normalized` ở cả hai directory cho hash giống. Đã chứng minh mọi OS/JDK chưa?
+**12.** After changing to `checkout=normalized` in both directories, the lab produces matching hashes. Have all OSes/JDKs been proven?
 
-**Đáp án:** Chưa, mới kiểm path independence với toolchain đang dùng.
+**Answer:** Not yet; only path independence on the active toolchain has been tested.
 
-**13.** Docker image pinned digest có đủ độc lập chưa?
+**13.** Is a digest-pinned Docker image independent enough?
 
-**Đáp án:** Không nếu shared caches, volumes, paths hoặc supply-chain compromised; cần verify môi trường và published reference.
+**Answer:** Not if sharing caches, volumes, paths, or compromised supply chains; verify the environment and published reference.
 
-**14.** Khi không có independent verifier, báo cáo đúng là gì?
+**14.** When no independent verifier exists, what is the accurate report?
 
-**Đáp án:** Liệt kê local PASS, checkout variation PASS/FAIL, remote comparison NOT_RUN; không khẳng định independent reproducibility.
+**Answer:** List local PASS, checkout variation PASS/FAIL, and remote comparison NOT_RUN; do not claim independent reproducibility.
 
-**15.** Nếu mismatch chỉ vì timestamp ZIP, có thể gọi bitwise reproducible không?
+**15.** If a mismatch comes only from ZIP timestamps, can it be called bitwise reproducible?
 
-**Đáp án:** Không; toàn archive bytes khác. Cần sửa timestamp hoặc xác định tiêu chí khác và đặt tên kết quả đúng.
+**Answer:** No; whole archive bytes differ. Fix the timestamp or define a different criterion and label results accurately.
 
-## 14. Tài liệu tham khảo chính thức
+## 14. Official References
 
-1. [Apache Maven — Configuring for Reproducible Builds](https://maven.apache.org/guides/mini/guide-reproducible-builds.html): định nghĩa và giới hạn của local comparison; `outputTimestamp`.
-2. [Apache Maven Artifact Plugin — check-buildplan](https://maven.apache.org/plugins/maven-artifact-plugin/check-buildplan-mojo.html): kiểm tra plugins có known issues.
-3. [Apache Maven Artifact Plugin — compare](https://maven.apache.org/plugins/maven-artifact-plugin/compare-mojo.html): so current output với local/remote reference.
-4. [Apache Maven Artifact Plugin — Plugin Details](https://maven.apache.org/plugins/maven-artifact-plugin/plugin-info.html): `describe-build-output` và `buildinfo`.
+1. [Apache Maven — Configuring for Reproducible Builds](https://maven.apache.org/guides/mini/guide-reproducible-builds.html): definition and limits of local comparison; `outputTimestamp`.
+2. [Apache Maven Artifact Plugin — check-buildplan](https://maven.apache.org/plugins/maven-artifact-plugin/check-buildplan-mojo.html): checking plugins for known issues.
+3. [Apache Maven Artifact Plugin — compare](https://maven.apache.org/plugins/maven-artifact-plugin/compare-mojo.html): comparing current outputs against local/remote references.
+4. [Apache Maven Artifact Plugin — Plugin Details](https://maven.apache.org/plugins/maven-artifact-plugin/plugin-info.html): `describe-build-output` and `buildinfo`.
 5. [Apache Maven Resources Plugin — Filtering](https://maven.apache.org/plugins/maven-resources-plugin/examples/filter.html): `${...}` placeholder interpolation.
 6. [Apache Maven JAR Plugin — jar:jar](https://maven.apache.org/plugins/maven-jar-plugin/jar-mojo.html): archive timestamps.
-7. [Reproducible Builds — Build Path](https://reproducible-builds.org/docs/build-path/): absolute paths trong artifacts.
+7. [Reproducible Builds — Build Path](https://reproducible-builds.org/docs/build-path/): absolute paths inside artifacts.
 8. [Reproducible Builds — Environment Variations](https://reproducible-builds.org/docs/env-variations/): timezone, locale, OS, timestamps.
-9. [Reproducible Builds — Troubleshooting](https://reproducible-builds.org/docs/reproducibility-troubleshooting/): diffoscope và variance diagnosis.
-10. [Reproducible Builds — Documentation](https://reproducible-builds.org/docs/): source-date-epoch, reproducible build process, verification.
-11. [Apache Maven — Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): clean, package, verify, install và deploy.
+9. [Reproducible Builds — Troubleshooting](https://reproducible-builds.org/docs/reproducibility-troubleshooting/): `diffoscope` and variance diagnosis.
+10. [Reproducible Builds — Documentation](https://reproducible-builds.org/docs/): `source-date-epoch`, reproducible build processes, verification.
+11. [Apache Maven — Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): `clean`, `package`, `verify`, `install`, and `deploy`.

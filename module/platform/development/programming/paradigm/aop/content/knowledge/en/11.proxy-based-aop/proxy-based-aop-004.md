@@ -1,36 +1,36 @@
-# Giới hạn của lời gọi nội bộ không đi qua proxy
+# Limits of Internal Calls Not Passing Through the Proxy
 
-## 1. Bản chất của vấn đề
+## 1. Nature of the Problem
 
-Trong **Aspect-Oriented Programming (AOP)**, proxy là một cách triển khai hành vi xuyên suốt: caller gọi phương thức trên **proxy**, proxy lựa chọn advice phù hợp rồi chuyển tiếp lời gọi tới **target**. Khi target đang chạy, nó có thể gọi một phương thức khác của chính mình bằng `this.inner()` hoặc bằng lời gọi `inner()` không ghi rõ receiver. Với mô hình **delegating proxy tách biệt khỏi target**, lời gọi nội bộ ấy **không tự đi qua proxy**.
+In **Aspect-Oriented Programming (AOP)**, a proxy is one way to implement cross-cutting behavior: the caller invokes a method on the **proxy**, the proxy selects matching advice, and then forwards the call to the **target**. While the target is running, it may call another method of its own using `this.inner()` or an unqualified `inner()` call without an explicit receiver. Under the **delegating proxy separated from the target** model, that internal call **does not automatically go through the proxy**.
 
-Kết quả cần phân biệt:
+Consequences to distinguish:
 
-- **Method nội bộ vẫn thực sự chạy.**
-- **Proxy handler không nhận một invocation riêng cho method nội bộ.**
-- **Advice được gắn với invocation qua proxy của method nội bộ có thể không chạy.**
-- Advice của **method outer** vẫn có thể chạy nếu caller đã gọi outer qua proxy.
+- **The internal method still actually executes.**
+- **The proxy handler does not receive a separate invocation for the internal method.**
+- **Advice attached to proxy invocations of the internal method may not run.**
+- Advice on the **outer method** can still run if the caller invoked `outer` through the proxy.
 
-Đây là giới hạn thường được gọi là **self-invocation bypass**. Không nên diễn giải thành quy tắc tuyệt đối của mọi công cụ AOP: một cơ chế weaving trực tiếp vào bytecode của method execution có thể quan sát self-call; một số dạng class proxy cũng có dispatch khác nhau. Cần xác định rõ **loại proxy**, **receiver thực tế** và **join-point model**.
+This limitation is commonly called **self-invocation bypass**. It should not be interpreted as an absolute rule for all AOP tools: a mechanism weaving directly into method-execution bytecode can observe self-calls; some forms of class proxies also dispatch differently. You must clearly determine the **proxy type**, **actual receiver**, and **join-point model**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này bạn sẽ:
+After this lesson you will be able to:
 
-1. Phân biệt target, proxy, caller, join point, pointcut, advice và handler.
-2. Vẽ đường gọi qua proxy và đường gọi qua `this`.
-3. Giải thích tại sao metadata/annotation hay pointcut rộng hơn không tự sửa proxy bypass.
-4. Phân tích hậu quả đối với tracing, metrics, retry, cache, ranh giới giao dịch, bảo mật và exception.
-5. So sánh JDK interface proxy, class-based proxy, decorator và weaving trực tiếp.
-6. Chọn các phương án tổ chức lại: coordinator, collaborator được bọc, explicit boundary hoặc weaving phù hợp.
-7. Chạy một chương trình Java 17 có output chính xác để chứng minh self-call, direct target call và external call khác nhau.
-8. Xây dựng positive/negative tests chứng minh **target thực thi** nhưng **advice inner không thực thi** trong đường bypass.
+1. Distinguish target, proxy, caller, join point, pointcut, advice, and handler.
+2. Trace a call path through the proxy and a call path through `this`.
+3. Explain why metadata/annotations or broader pointcuts do not automatically fix proxy bypass.
+4. Analyze consequences for tracing, metrics, retries, caching, transaction boundaries, security, and exceptions.
+5. Compare JDK interface proxies, class-based proxies, decorators, and direct weaving.
+6. Choose restructuring options: coordinator, wrapped collaborator, explicit boundary, or appropriate weaving.
+7. Run a Java 17 program with deterministic output proving how self-calls, direct target calls, and external calls differ.
+8. Design positive/negative tests proving **the target executes** while **inner advice does not execute** on the bypass path.
 
-Bài chỉ xét AOP cơ bản và nâng cao **nói chung**, không dùng cú pháp hoặc hành vi mặc định của một framework cụ thể.
+This lesson considers basic and advanced AOP **in general**, without using the syntax or default behavior of any specific framework.
 
-## 2. Cơ chế proxy theo từng tầng
+## 2. Proxy Mechanics Layer by Layer
 
-Xét mô hình đơn giản:
+Consider a simple model:
 
 ~~~text
 Caller
@@ -41,35 +41,35 @@ Proxy.outer(arguments)
   v
 Handler / interceptor chain
   |
-  +-- kiểm tra pointcut
+  +-- check pointcut
   +-- before advice
-  +-- chuyển tiếp vào target
+  +-- forward to target
   |
   v
 Target.outer(arguments)
   |
   v
-Handler nhận return / throwable
+Handler receives return / throwable
   |
   +-- after-returning / after-throwing
   |
   v
-Caller nhận result / throwable
+Caller receives result / throwable
 ~~~
 
-Ba quyết định độc lập cùng ảnh hưởng đến kết quả:
+Three independent decisions jointly determine the outcome:
 
-| Tầng | Câu hỏi | Hậu quả nếu không thỏa |
+| Layer | Question | Consequence if unsatisfied |
 | --- | --- | --- |
-| **Interception path** | Invocation có đi qua object proxy không? | Handler không nhận lời gọi. |
-| **Pointcut matching** | Invocation mà handler nhận có khớp điều kiện không? | Advice cụ thể có thể không chạy, dù target vẫn chạy. |
-| **Runtime occurrence** | Đường code đã đi tới lời gọi ấy chưa? | Không có sự kiện nào để quan sát. |
+| **Interception path** | Does the invocation pass through the proxy object? | The handler never receives the call. |
+| **Pointcut matching** | Does the invocation received by the handler match the conditions? | Specific advice may not run, even though the target runs. |
+| **Runtime occurrence** | Did the code path reach that call? | There is no event to observe. |
 
-Một annotation `@Observed` trên method chỉ là **metadata**. Nếu handler không nhìn thấy invocation của method ấy, annotation không có cơ hội được kiểm tra bởi handler tại đường gọi đó.
+An `@Observed` annotation on a method is merely **metadata**. If the handler never sees an invocation of that method, the annotation has no opportunity to be inspected by the handler on that call path.
 
-### 2.1. Một target và một proxy có thể cùng tồn tại
+### 2.1. A Target and a Proxy Can Coexist
 
-Trong JDK dynamic proxy, caller có thể giữ object proxy triển khai interface, còn handler giữ reference tới target:
+In a JDK dynamic proxy, the caller may hold a proxy object implementing an interface, while the handler holds a reference to the target:
 
 ~~~text
 proxyRef  -> handler -> targetRef
@@ -77,44 +77,44 @@ proxyRef  -> handler -> targetRef
                          +-- target method body
 ~~~
 
-Target là một object có identity riêng. Khi body của target chạy, `this` là receiver của body đó: thông thường chính target được handler ủy quyền. Do đó `this.inner()` không tự biến thành `proxyRef.inner()`.
+The target is an object with its own identity. When the target's body runs, `this` is the receiver of that body: usually the very target delegated to by the handler. Therefore `this.inner()` does not automatically turn into `proxyRef.inner()`.
 
-Điều này cũng giải thích một bypass khác: nếu một thành phần giữ **targetRef** và gọi thẳng vào nó, lời gọi đó không đi qua handler. Đó là direct-target bypass, không phải self-invocation, nhưng có cùng hậu quả với advice qua proxy.
+This also explains another bypass: if a component holds **targetRef** and calls it directly, that call does not pass through the handler. That is a direct-target bypass, not self-invocation, yet it has the same effect on proxy advice.
 
-### 2.2. Method outer có advice không đồng nghĩa method inner có advice
+### 2.2. Advice on `outer` Does Not Imply Advice on `inner`
 
-Giả sử pointcut của proxy khớp cả `outer` và `inner`.
+Suppose the proxy's pointcut matches both `outer` and `inner`.
 
 ~~~text
 Caller -> Proxy.outer()
               |
-          ADVICE outer trước
+          ADVICE before outer
               |
           Target.outer()
               |
           this.inner()  --> Target.inner()
-              |             (không có Proxy.inner invocation)
+              |             (no Proxy.inner invocation)
               |
-          ADVICE outer sau
+          ADVICE after outer
               |
           Caller
 ~~~
 
-Method inner vẫn có thể thực hiện I/O, thay đổi trạng thái hoặc ném exception. Nhưng **không có before/after riêng cho inner từ handler của proxy** trong đường gọi ấy. Đếm số dòng log của handler không phải là phép đếm trung thực mọi method execution.
+The `inner` method can still perform I/O, mutate state, or throw exceptions. Yet **there is no separate before/after for `inner` from the proxy handler** on that call path. Counting handler log lines is not a faithful count of every method execution.
 
-## 3. Khi nào self-invocation bypass xảy ra?
+## 3. When Does Self-Invocation Bypass Occur?
 
-Điều kiện cần ở mô hình delegating proxy:
+Necessary conditions in the delegating proxy model:
 
-1. Caller đi vào proxy cho method outer (hoặc target body được gọi bằng cách khác).
-2. Execution thực sự chuyển tới **body của target**, nơi `this` trỏ về target.
-3. Body gọi một method khác trên chính receiver đó.
-4. Lời gọi ấy không được định tuyến qua proxy/interceptor chain.
-5. Advice dành cho invocation inner nằm **trên proxy boundary**, không nằm trực tiếp trong body inner đã weave.
+1. Caller enters the proxy for `outer` (or the target body is invoked another way).
+2. Execution actually reaches the **target's body**, where `this` points to the target.
+3. The body calls another method on that same receiver.
+4. That call is not routed through the proxy/interceptor chain.
+5. Advice meant for `inner` invocations sits **at the proxy boundary**, rather than directly inside a woven `inner` body.
 
-Nếu một trong các điều kiện đổi, cần xem lại kết quả. Ví dụ engine có thể dệt hook tại entry của `inner` thay vì chỉ tại proxy invocation.
+If one of these conditions changes, re-evaluate the outcome. For example, an engine may weave hooks at the entry of `inner` rather than only at proxy invocations.
 
-### 3.1. Lời gọi không ghi `this` cũng có thể là self-call
+### 3.1. Calls Without Writing `this` Can Still Be Self-Calls
 
 ~~~java
 class JobService {
@@ -123,51 +123,51 @@ class JobService {
     }
 
     void inner() {
-        // xử lý
+        // processing
     }
 }
 ~~~
 
-Đây là **đoạn mã minh họa**, không phải chương trình độc lập. Trong tình huống method instance thông thường, `inner()` là lời gọi trên receiver hiện tại. Không phải vì thiếu chữ `this` mà lời gọi phải qua proxy.
+This is an **illustrative snippet**, not a standalone program. In a normal instance method context, `inner()` is a call on the current receiver. Omitting the word `this` does not route the call through a proxy.
 
-### 3.2. Virtual dispatch không đồng nghĩa proxy dispatch
+### 3.2. Virtual Dispatch Is Not Proxy Dispatch
 
-Java có thể dispatch một lời gọi tới method được override trong subclass. Điều đó là **đa hình tại runtime**. Nếu receiver vẫn là target thật, việc chọn override không có nghĩa handler của một object proxy riêng biệt đã chạy.
+Java can dispatch a call to an overridden method in a subclass. That is **runtime polymorphism**. If the receiver is still the real target, selecting an override does not mean the handler of a separate proxy object ran.
 
-### 3.3. Method reference và lambda cũng có receiver
+### 3.3. Method References and Lambdas Also Have a Receiver
 
-Một callback được đăng ký bằng `this::inner` trong target thường giữ reference tới **target**. Sau đó, khi callback chạy, lời gọi vẫn đi theo receiver đã capture. Một caller khác đăng ký `proxy::inner` sẽ có call path khác. Đường gọi phải được kiểm tra tại thời điểm callback được thực thi, không chỉ tại chỗ định nghĩa method.
+A callback registered with `this::inner` inside the target usually captures a reference to **the target**. Later, when the callback runs, the call still follows the captured receiver. Another caller registering `proxy::inner` will have a different call path. Call paths must be checked at the time the callback executes, not only where the method is defined.
 
-### 3.4. Self-call có thể xảy ra nhiều lần
+### 3.4. Self-Calls Can Happen Many Times
 
-Một `outer` gọi `this.inner` trong vòng lặp 100 lần có thể tạo **100 execution của inner** nhưng chỉ **1 invocation qua proxy của outer**. Nếu instrumentation chỉ trên proxy inner, số liệu proxy inner có thể bằng 0 trong kịch bản đó. Vấn đề không liên quan đến số lượng method được viết trong source.
+An `outer` method calling `this.inner` in a loop 100 times can produce **100 executions of `inner`** yet only **1 proxy invocation of `outer`**. If instrumentation sits only on the `inner` proxy, `inner` proxy metrics can be 0 in that scenario. The issue has nothing to do with how many methods are written in source code.
 
-## 4. Pointcut đúng vẫn có thể không có advice
+## 4. A Correct Pointcut Can Still Yield No Advice
 
-Pointcut mô tả **điều kiện lựa chọn**. Proxy mô tả **nơi interception xảy ra**. Chúng là hai tầng khác nhau.
+A pointcut describes **selection criteria**. A proxy describes **where interception occurs**. They are two distinct layers.
 
-Giả sử predicate:
+Suppose the predicate is:
 
 ~~~text
 methodName == "inner"
 AND methodHasAnnotation("Tracked")
 ~~~
 
-Điều kiện đó có thể đúng cho method inner được khai báo trên interface, nhưng khi target tự gọi `this.inner()`, handler không nhận event để đánh giá predicate.
+That condition may hold for `inner` declared on the interface, yet when the target calls `this.inner()`, the handler receives no event on which to evaluate the predicate.
 
-Các thay đổi sau **không tự khắc phục**:
+The following changes **do not fix it by themselves**:
 
-- Mở rộng predicate thành mọi method.
-- Thêm annotation vào implementation.
-- Đổi `private` thành `public`.
-- Đổi tên method để khớp wildcard.
-- Đổi thứ tự các advice vốn chỉ chạy **sau khi** proxy nhận event.
+- Widening the predicate to all methods.
+- Adding the annotation onto the implementation.
+- Changing `private` to `public`.
+- Renaming the method to match a wildcard.
+- Changing the order of advice that only runs **after** the proxy receives an event.
 
-Đặc biệt, annotation trên interface method và implementation method có thể được reflection tra ở hai declaration khác nhau. Đây là một vấn đề **metadata lookup** riêng biệt; dù khắc phục đúng metadata mà call path vẫn bypass thì handler inner vẫn không chạy.
+In particular, annotations on an interface method versus an implementation method can be looked up by reflection on two different declarations. That is a separate **metadata lookup** issue; even if metadata lookup is fixed, if the call path still bypasses, the `inner` handler still will not run.
 
-### 4.1. Dấu hiệu chẩn đoán
+### 4.1. Diagnostic Signs
 
-Nếu log xuất hiện:
+If logs show:
 
 ~~~text
 ADVICE before outer
@@ -176,19 +176,19 @@ TARGET inner
 ADVICE returning outer
 ~~~
 
-thì kết luận đúng **chỉ khi có bằng chứng từ code/test** là inner được target gọi trực tiếp: inner đã chạy nhưng advice inner không được handler nhìn thấy. Đừng suy “không có log = method chưa chạy”, vì có thể logger bị tắt hoặc pointcut không khớp.
+then the conclusion holds **only with evidence from code/tests** that `inner` was called directly by the target: `inner` ran, yet `inner` advice was unseen by the handler. Do not infer “no log = method did not run,” because the logger could be disabled or the pointcut might not match.
 
-## 5. Ví dụ Java 17 runnable: self-call, proxy-call, external-call
+## 5. Runnable Java 17 Example: Self-Call, Proxy-Call, External-Call
 
-Chương trình sau dùng **JDK dynamic proxy** triển khai interface `Operations`, và một target `Service` chứa hai method `outer` và `inner`.
+The following program uses a **JDK dynamic proxy** implementing interface `Operations`, and a target `Service` containing two methods `outer` and `inner`.
 
-- `outer` gọi `this.inner` bên trong target.
-- Handler ghi advice cho mọi method nó nhận.
-- `Coordinator` là thành phần ngoài target, giữ proxy để gọi `inner`.
-- `inner("BAD")` ném exception; handler ghi lỗi theo **method đã đi qua proxy**.
-- Caller gọi `target.inner("DIRECT")` để chứng minh direct-target bypass.
+- `outer` calls `this.inner` inside the target.
+- The handler logs advice for every method it receives.
+- `Coordinator` is a component external to the target, holding the proxy to call `inner`.
+- `inner("BAD")` throws an exception; the handler logs the error under **the method that went through the proxy**.
+- The caller invokes `target.inner("DIRECT")` to demonstrate direct-target bypass.
 
-Tạo file **`ProxySelfCallDemo.java`**:
+Create **`ProxySelfCallDemo.java`**:
 
 ~~~java
 import java.lang.reflect.InvocationTargetException;
@@ -281,14 +281,14 @@ public class ProxySelfCallDemo {
 }
 ~~~
 
-Biên dịch/chạy bằng JDK 17 trở lên:
+Compile/run with JDK 17 or newer:
 
 ~~~bash
 javac ProxySelfCallDemo.java
 java ProxySelfCallDemo
 ~~~
 
-**Stdout đúng thứ tự:**
+**Ordered stdout:**
 
 ~~~text
 ADVICE before outer
@@ -319,42 +319,42 @@ TARGET inner DIRECT
 CALLER OK:DIRECT
 ~~~
 
-### 5.1. Tại sao outer có advice nhưng self-call inner không có?
+### 5.1. Why Does `outer` Have Advice While Self-Called `inner` Does Not?
 
-Lời gọi `proxy.outer("A")` vào handler nên in `ADVICE before outer`. Handler thực hiện `method.invoke(target, args)`, làm body `Service.outer` chạy trên receiver target. Trong body, `this.inner("A")` là một lời gọi khác nhưng **không tới handler**. Target in `TARGET inner A`, hoàn tất outer, sau đó handler in `ADVICE returning outer`.
+The call `proxy.outer("A")` enters the handler, printing `ADVICE before outer`. The handler calls `method.invoke(target, args)`, running `Service.outer`'s body on the target receiver. Inside the body, `this.inner("A")` is another call that **never reaches the handler**. The target prints `TARGET inner A`, finishes `outer`, and then the handler prints `ADVICE returning outer`.
 
-Nếu method inner không chạy, sẽ không có dòng `TARGET inner A` và kết quả outer không thể được tạo theo code đã viết. Bài học là phân biệt **execution** với **interception**.
+If `inner` had not run, `TARGET inner A` would not appear and `outer`'s result could not be produced as coded. The lesson is to distinguish **execution** from **interception**.
 
-### 5.2. Tại sao proxy.inner khác target.inner?
+### 5.2. Why Does `proxy.inner` Differ From `target.inner`?
 
-`proxy.inner("B")` gọi handler → target.inner, có `ADVICE before inner` và `ADVICE returning inner`. `target.inner("DIRECT")` gọi body trực tiếp, không qua handler. **Một implementation method**, nhưng hai đường gọi với interception khác nhau.
+`proxy.inner("B")` calls handler → target.inner, producing `ADVICE before inner` and `ADVICE returning inner`. `target.inner("DIRECT")` calls the body directly without passing through the handler. **One implementation method**, yet two call paths with different interception.
 
-### 5.3. Coordinator minh họa biên ngoài rõ ràng
+### 5.3. `Coordinator` Illustrates a Clear External Boundary
 
-`Coordinator` nhận một `Operations` có object thực là proxy. Khi nó gọi `operations.inner("C")`, invocation thực đi qua handler. Không cần target biết mình được proxy hóa.
+`Coordinator` receives an `Operations` whose actual object is the proxy. When it invokes `operations.inner("C")`, the invocation goes through the handler. The target does not need to know it is proxied.
 
-Nếu coordinator được cấp nhầm object `target` thay vì `proxy`, advice vẫn bị bypass. Do đó giải pháp cấu trúc phải đi kèm **wiring/ownership** chính xác.
+If the coordinator were mistakenly given `target` instead of `proxy`, advice would still be bypassed. Therefore structural solutions must be accompanied by accurate **wiring/ownership**.
 
-### 5.4. Exception từ inner qua outer được gắn nhãn outer
+### 5.4. Exceptions From `inner` Through `outer` Are Labeled `outer`
 
-`proxy.outer("BAD")` gọi target.outer; inner ném `IllegalStateException` và exception thoát qua outer. `Method.invoke` trên outer bọc exception trong `InvocationTargetException`. Handler gỡ `getCause()`, ghi **`ADVICE throwing outer IllegalStateException`** rồi ném lại cause. Handler không có event inner riêng nên không có `ADVICE throwing inner` ở đường này.
+`proxy.outer("BAD")` calls `target.outer`; `inner` throws `IllegalStateException`, and the exception escapes through `outer`. `Method.invoke` on `outer` wraps the exception in `InvocationTargetException`. The handler unwraps `getCause()`, logs **`ADVICE throwing outer IllegalStateException`**, and rethrows the cause. The handler has no separate `inner` event, so no `ADVICE throwing inner` appears on this path.
 
-`proxy.inner("BAD")` tạo invocation proxy cho inner nên handler ghi **`ADVICE throwing inner IllegalStateException`**.
+`proxy.inner("BAD")` makes a proxy invocation for `inner`, so the handler logs **`ADVICE throwing inner IllegalStateException`**.
 
-### 5.5. Ví dụ này KHÔNG chứng minh điều gì?
+### 5.5. What Does This Example NOT Prove?
 
-- Không phải mọi class-based proxy đều có cùng cách dispatch.
-- Không chứng minh bytecode method inner đã được weave.
-- Không chặn private method, constructor, static method hoặc field access.
-- Không chứng minh mọi caller bắt buộc giữ proxy.
-- Không định nghĩa các pointcut DSL cho nhiều engine.
-- Không triển khai transaction/caching/retry thực; chỉ mô phỏng một interceptor quan sát.
+- Not all class-based proxies dispatch the same way.
+- It does not prove bytecode of `inner` was woven.
+- It does not intercept private methods, constructors, static methods, or field accesses.
+- It does not prove every caller is forced to hold the proxy.
+- It does not define pointcut DSLs across engines.
+- It does not implement real transactions/caching/retries; it only simulates an observing interceptor.
 
-## 6. Ảnh hưởng đối với logging và tracing
+## 6. Impact on Logging and Tracing
 
-Với tracing theo biên proxy, một lời gọi outer qua proxy tạo span/metric cho outer. Internal calls tới inner không nhất thiết tạo span riêng.
+With proxy-boundary tracing, an `outer` call through the proxy creates a span/metric for `outer`. Internal calls to `inner` do not automatically create separate spans.
 
-Ví dụ một workflow gửi 20 phần tử:
+For example, a workflow sending 20 items:
 
 ~~~text
 proxy.processBatch()
@@ -365,80 +365,80 @@ proxy.processBatch()
        -> this.processOne(item20)
 ~~~
 
-Advice trên `processBatch` có thể ghi **một operation**, còn advice riêng của `processOne` qua proxy không được gọi cho 20 internal calls. Nếu mục tiêu là đo tổng thời gian của batch, đây có thể là **độ hạt phù hợp**. Nếu cần thời gian từng item, phải có hook tại mỗi item boundary được bảo đảm, ví dụ collaborator riêng hoặc instrumentation tường minh.
+Advice on `processBatch` can record **one operation**, while proxy advice for `processOne` is not invoked for the 20 internal calls. If the goal is measuring total batch duration, this may be the **right granularity**. If per-item timing is needed, a hook at each guaranteed item boundary is required—such as a separate collaborator or explicit instrumentation.
 
-**Không nên tăng số span chỉ để “có log”.** Một hệ thống thu thập trace có thể phải giới hạn sampling/cardinality và tránh ghi nguyên arguments, kết quả hoặc dữ liệu nhạy cảm.
+**Do not inflate span counts just to “have logs.”** A trace collector may need sampling/cardinality limits and must avoid logging raw arguments, results, or sensitive data.
 
-## 7. Ảnh hưởng đối với caching
+## 7. Impact on Caching
 
-Nếu proxy advice tại method inner tạo cache:
+If proxy advice on `inner` implements caching:
 
 ~~~text
 Proxy.inner(key)
-  -> nếu cache hit: trả cached value, không gọi target
-  -> nếu miss: gọi target.inner(key), có thể lưu kết quả
+  -> if cache hit: return cached value, skip target
+  -> if miss: call target.inner(key), possibly store result
 ~~~
 
-thì self-call `this.inner(key)` trong target sẽ **bỏ qua lookup và store** của proxy ấy. Target có thể thực hiện I/O lại, tạo khác biệt hiệu năng và kết quả tùy consistency.
+then a self-call `this.inner(key)` inside the target will **skip that proxy's lookup and store**. The target may repeat I/O, causing performance differences and consistency discrepancies depending on state.
 
-Trước khi chuyển method thành collaborator có proxy, xác định:
+Before extracting a method into a proxied collaborator, determine:
 
-- Inner có phải thao tác đọc thuần hay có side effect?
-- Cache key có chứa mọi yếu tố ảnh hưởng kết quả không?
-- Có nhiều tenant/user, phiên bản, locale hoặc quyền dữ liệu?
-- Internal call có **cần** áp dụng cache hay cố ý muốn đường uncached?
-- Thay đổi kiến trúc có dẫn tới recursion do cache loader gọi lại proxy không?
+- Is `inner` a pure read operation or does it have side effects?
+- Does the cache key include every factor affecting the result?
+- Are there multiple tenants/users, versions, locales, or data permissions?
+- Should internal calls **actually** use the cache or intentionally take an uncached path?
+- Could an architectural change introduce recursion because a cache loader calls back into the proxy?
 
-Nếu caching quan trọng cho tính đúng đắn hoặc hiệu năng bắt buộc, nên làm biên cache tường minh/được bảo đảm, không chỉ giả định annotation có hiệu lực mọi đường.
+If caching is critical for correctness or mandatory performance, make the cache boundary explicit/guaranteed rather than assuming an annotation applies on all paths.
 
-## 8. Ảnh hưởng đối với retry
+## 8. Impact on Retries
 
-Advice retry quanh `inner` được gọi qua proxy có thể thử lại khi method ném một lỗi phù hợp. Nhưng khi outer tự gọi `this.inner()`, advice retry riêng đó có thể không chạy.
+Retry advice around `inner` invoked through the proxy can retry when the method throws an eligible error. Yet when `outer` calls `this.inner()`, that standalone retry advice may not run.
 
-Một “cách sửa” thiếu suy nghĩ là đặt retry lên outer. Điều này có thể thay đổi đơn vị retry từ **một thao tác inner** thành **toàn bộ outer workflow**.
+An unthinking “fix” is placing retry on `outer`. That can change the retry unit from **one inner operation** to **the entire outer workflow**.
 
-Ví dụ:
-- Outer đã ghi một phần dữ liệu rồi inner thứ ba lỗi.
-- Retry outer chạy lại hai bước đã thành công.
-- Nếu tác vụ không idempotent, dữ liệu hoặc side effect có thể bị lặp.
+For example:
+- `outer` has already persisted partial data when the third `inner` fails.
+- Retrying `outer` re-runs the two steps that already succeeded.
+- If the task is not idempotent, data or side effects can be duplicated.
 
-Giải pháp phải xác định **attempt boundary, idempotency, timeout tổng, backoff và phân loại lỗi**. Self-invocation bypass là tín hiệu cần xem lại thiết kế retry, không phải lý do tự động chuyển annotation lên outer.
+A proper solution must define **attempt boundaries, idempotency, total timeout, backoff, and error classification**. Self-invocation bypass is a signal to revisit retry design, not a reason to automatically move an annotation onto `outer`.
 
-## 9. Ảnh hưởng đối với transaction
+## 9. Impact on Transactions
 
-Đây là trường hợp cần diễn đạt cẩn thận. Nếu outer đã chạy trong một transaction context, self-call inner **có thể vẫn tham gia transaction đang tồn tại** dù advice mở boundary riêng cho inner không được thực hiện.
+This case must be stated carefully. If `outer` is already running inside a transaction context, a self-called `inner` **may still participate in the existing transaction** even though advice opening a separate boundary for `inner` does not run.
 
-Không kết luận:
+Do not conclude:
 
-> “Self-invocation luôn khiến inner chạy ngoài transaction”.
+> “Self-invocation always causes inner to run outside a transaction.”
 
-Kết luận chính xác hơn:
+A more accurate statement:
 
-> “Nếu chính sách transaction riêng của inner được lắp qua proxy invocation và inner bị gọi trực tiếp trên target, **interceptor dành riêng cho inner không được kích hoạt ở đường đó**.”
+> “If `inner`'s own transaction policy is installed via proxy invocation and `inner` is called directly on the target, **the interceptor specific to `inner` is not triggered on that path**.”
 
-Điều này ảnh hưởng khi inner được kỳ vọng:
-- Mở một unit-of-work mới.
-- Có timeout/isolation hoặc propagation riêng.
-- Commit/rollback ở một boundary khác outer.
-- Ghi metric transaction riêng.
-- Dọn resource theo scope inner.
+This matters when `inner` is expected to:
+- Open a new unit of work.
+- Have its own timeout/isolation or propagation.
+- Commit/roll back at a boundary distinct from `outer`.
+- Record separate transaction metrics.
+- Clean up resources scoped to `inner`.
 
-Dù vậy, transaction thật còn phụ thuộc cơ chế lưu trữ, ngữ cảnh hiện hành và quy tắc propagation. Khi refactor, kiểm thử **commit/rollback semantics**, không chỉ đếm các advice được gọi.
+Even so, real transactions also depend on the storage mechanism, active context, and propagation rules. When refactoring, test **commit/rollback semantics**, not merely counts of invoked advice.
 
-## 10. Ảnh hưởng đối với lỗi và cleanup
+## 10. Impact on Errors and Cleanup
 
-Giả sử inner ném lỗi:
+Suppose `inner` throws an error:
 
 ~~~text
 target.outer()
     -> this.inner()
         -> throw X
-    -> X thoát ra khỏi outer
+    -> X escapes outer
 ~~~
 
-Nếu outer đang chạy trong proxy invocation, after-throwing/around advice của outer có thể nhận X như **exception của lời gọi outer**. Điều đó không có nghĩa advice dành cho inner đã chạy.
+If `outer` is running inside a proxy invocation, `outer`'s after-throwing/around advice can receive X as **the exception of the `outer` call**. That does not mean advice for `inner` ran.
 
-Nếu outer tự bắt X và trả fallback:
+If `outer` catches X itself and returns a fallback:
 
 ~~~text
 target.outer():
@@ -448,34 +448,34 @@ target.outer():
         return fallback
 ~~~
 
-outer trả bình thường. Advice after-returning của outer có thể chạy; after-throwing của outer không tự thấy X đã bị bắt. Nếu cleanup/metrics phải ghi từng failure inner, nên đặt ở scope đáng tin, không phụ thuộc một proxy inner bị bypass.
+`outer` returns normally. `outer`'s after-returning advice can run; `outer`'s after-throwing will not see X since it was caught. If cleanup/metrics must record every `inner` failure, place them in a reliable scope rather than depending on a bypassed `inner` proxy.
 
-Với các resource như lock, stream hoặc transaction handle, đừng dùng proxy advice làm **cơ chế giải phóng duy nhất** khi có đường gọi trực tiếp. Owner của resource cần lifecycle và `try/finally` đúng hợp đồng.
+For resources such as locks, streams, or transaction handles, do not rely on proxy advice as the **sole release mechanism** when direct call paths exist. The resource owner needs proper lifecycle management and `try/finally` per contract.
 
-## 11. Bảo mật và các bất biến bắt buộc
+## 11. Security and Mandatory Invariants
 
-Một interceptor kiểm tra quyền truy cập trước khi gọi method có thể có ích tại API boundary. Nhưng nếu target được gọi qua đường bypass, việc kiểm tra có thể không xảy ra.
+An interceptor checking access permissions before calling a method can be useful at an API boundary. However, if the target is called via a bypass path, the check may not occur.
 
-Vì vậy không xem **proxy advice là bằng chứng duy nhất** rằng mọi đường truy cập dữ liệu đều đã được bảo vệ. Hãy:
+Therefore do not treat **proxy advice as the sole proof** that all data-access paths are protected. Instead:
 
-1. Chọn **trusted boundary** nơi mọi request phải đi qua.
-2. Bảo vệ invariant ở domain/service/data boundary cần thiết.
-3. Xác định những object target có thể bị truy cập trực tiếp hay không.
-4. Kiểm thử cả đường gọi ngoài và internal call.
-5. Đặt chính sách logging/audit tránh lộ secrets từ arguments.
-6. Nếu policy cần enforcement tuyệt đối, thiết kế sao cho không có đường bypass có khả năng làm sai trạng thái.
+1. Choose a **trusted boundary** through which every request must pass.
+2. Enforce invariants at the necessary domain/service/data boundaries.
+3. Determine whether target objects can be accessed directly.
+4. Test both external calls and internal calls.
+5. Enforce logging/audit policies that avoid leaking secrets from arguments.
+6. If a policy requires strict enforcement, design so no bypass path can corrupt state.
 
-Giải quyết self-invocation bằng cách cố lấy proxy tham chiếu từ bên trong target có thể giúp chạy một advice cụ thể, nhưng **không thay thế threat model** và không chứng minh mọi entry point được bảo vệ.
+Solving self-invocation by trying to obtain a proxy reference from inside the target may let a specific advice run, yet **does not replace a threat model** and does not prove all entry points are protected.
 
-## 12. Các lựa chọn cấu trúc để tránh bypass
+## 12. Structural Options to Avoid Bypass
 
-### 12.1. Giữ policy ở outer nếu chỉ cần ranh giới tổng
+### 12.1. Keep Policy on `outer` When Only an Overall Boundary Is Needed
 
-Nếu mục tiêu chỉ là ghi một trace của toàn workflow, advice trên `outer` có thể đủ. Không cần ép helper inner thành một service độc lập chỉ vì mong có nhiều log hơn.
+If the goal is solely recording a single trace of the whole workflow, advice on `outer` may suffice. There is no need to force an internal helper into an independent service merely to get more log lines.
 
-Ưu điểm: ít layer, ít dispatch, hợp đồng nghiệp vụ dễ đọc. Đánh đổi: không có metric/advice riêng của inner trong các self-calls.
+Pros: fewer layers, less dispatch, readable business contracts. Trade-off: no separate per-`inner` metrics/advice during self-calls.
 
-### 12.2. Tách inner sang một collaborator được bọc
+### 12.2. Extract `inner` Into a Wrapped Collaborator
 
 ~~~text
 Caller -> WorkflowService
@@ -483,120 +483,120 @@ Caller -> WorkflowService
              +--> ProxiedItemWriter -> ItemWriterTarget.writeOne()
 ~~~
 
-Bây giờ workflow gọi method qua một **dependency độc lập** đã được inject dưới dạng proxy. Ưu điểm:
+Now the workflow invokes the method through an **independent dependency** injected as a proxy. Pros:
 
-- Trách nhiệm orchestration và thao tác được phân tách.
-- Caller có một boundary rõ cho policy.
-- Mock/spy và integration tests dễ xác nhận.
-- Không buộc target biết đến proxy của chính mình.
+- Orchestration and operation responsibilities are separated.
+- Callers get a clear policy boundary.
+- Mocks/spies and integration tests are easy to assert.
+- The target is not forced to know about its own proxy.
 
-Rủi ro: nếu nơi khác vẫn giữ `ItemWriterTarget` gốc, bypass vẫn xảy ra. Tách class phải đi cùng quy tắc construction/wiring.
+Risk: if elsewhere code still holds the original `ItemWriterTarget`, bypass still occurs. Splitting classes must be paired with construction/wiring rules.
 
-### 12.3. Dùng coordinator bên ngoài
+### 12.3. Use an External Coordinator
 
-Như ví dụ Java: coordinator nhận `Operations proxy` và gọi `inner`, do đó advice inner được kích hoạt. Cách này phù hợp khi workflow là orchestration độc lập với thao tác.
+As in the Java example: the coordinator receives `Operations proxy` and calls `inner`, so `inner` advice is triggered. This fits when workflow orchestration is independent of the operation itself.
 
-Không cần áp dụng coordinator cho mọi helper private; chỉ tách khi biên logic và policy có ý nghĩa.
+Do not apply a coordinator to every private helper; split only when logic boundaries and policies warrant it.
 
-### 12.4. Dùng explicit decorator hoặc interceptor tại biên
+### 12.4. Use an Explicit Decorator or Boundary Interceptor
 
-Một decorator triển khai cùng interface và chuyển tiếp sang target. Nó giúp nhìn rõ rằng caller phải dùng wrapper. Tuy nhiên decorator **cũng có thể bị bypass** nếu caller giữ target gốc, và self-call trong target không tự quay lại decorator.
+A decorator implements the same interface and forwards to the target. It makes explicit that callers must use the wrapper. However, a decorator **can also be bypassed** if callers hold the original target, and self-calls inside the target do not automatically loop back to the decorator.
 
-Cách tổ chức object graph và quyền sở hữu tham chiếu quan trọng hơn tên gọi “proxy” hay “decorator”.
+How the object graph and reference ownership are organized matters more than the label “proxy” or “decorator.”
 
-### 12.5. Dùng weaving trực tiếp method execution khi thật sự cần
+### 12.5. Use Direct Method-Execution Weaving When Truly Needed
 
-Nếu yêu cầu là “quan sát mọi execution của inner bất kể caller”, một cơ chế biến đổi source/bytecode/load time có khả năng dệt hook vào method body có thể phù hợp hơn.
+If the requirement is “observe every execution of `inner` regardless of caller,” a source/bytecode/load-time transformation mechanism capable of weaving hooks into method bodies may fit better.
 
-Nhưng phải xác minh:
-- Engine hỗ trợ method execution join point nào?
-- Class thực sự nằm trong scope được weave?
-- Classloader/artifact có chứa mã đã biến đổi?
-- Điểm có bị loại bởi pointcut hoặc visibility/bytecode constraints?
-- Có xung đột nhiều transformer hoặc recursion trong logger không?
-- Có test xác nhận direct call và self-call đúng như mong muốn không?
+Yet verify:
+- Which method-execution join points does the engine support?
+- Is the class actually within the woven scope?
+- Do classloaders/artifacts contain the transformed code?
+- Is the point excluded by pointcuts or visibility/bytecode constraints?
+- Are there conflicts between multiple transformers or recursion inside loggers?
+- Do tests verify direct calls and self-calls behave as intended?
 
-Không khẳng định weaving tự động bắt mọi điểm chỉ vì nó mạnh hơn JDK interface proxy.
+Do not claim weaving automatically captures every point merely because it is more powerful than JDK interface proxies.
 
-### 12.6. Proxy tham chiếu ngược trong chính target: giải pháp có giá
+### 12.6. Self-Referencing Proxy Inside the Target: A Costly Option
 
-Target có thể được thiết kế để nhận một proxy reference của chính nó, rồi gọi `proxy.inner()` thay `this.inner()`. Nhưng cách này có thể dẫn đến:
-- Vòng phụ thuộc khi khởi tạo.
-- Proxy chưa sẵn sàng hoặc bị gắn sai target.
-- Coupling nghiệp vụ với infrastructure AOP.
-- Vấn đề nhiều instance/proxy scopes khác nhau.
-- Reentrancy, recursion và lifecycle khó theo dõi.
-- Test phải dựng đúng object graph phức tạp hơn.
+A target can be designed to receive a proxy reference to itself, then call `proxy.inner()` instead of `this.inner()`. However, this can introduce:
+- Circular initialization dependencies.
+- Unready proxies or proxies bound to the wrong target.
+- Coupling business code to AOP infrastructure.
+- Issues with multiple instances or differing proxy scopes.
+- Hard-to-trace reentrancy, recursion, and lifecycle behavior.
+- Tests needing to construct more complex object graphs.
 
-Vì thế nên xem đây là **phương án cần cân nhắc kỹ**, không phải mẹo mặc định. Orchestrator/collaborator rõ ràng thường dễ giải thích và bảo trì hơn.
+Thus treat this as an **option requiring careful evaluation**, not a default trick. An explicit orchestrator/collaborator is usually easier to explain and maintain.
 
-## 13. So sánh các kiểu proxy và weaving
+## 13. Comparing Proxy Styles and Weaving
 
-| Cơ chế | Receiver/đường interception | Internal call có tự có advice riêng? |
+| Mechanism | Receiver / Interception Path | Do internal calls automatically get separate advice? |
 | --- | --- | --- |
-| **Delegating JDK interface proxy** | Proxy nhận interface invocation, handler gọi target riêng. | **Không** khi target gọi trực tiếp `this.inner()`. |
-| **Explicit decorator** | Wrapper chuyển tiếp tới target. | **Không** nếu target tự gọi chính nó ngoài wrapper. |
-| **Class proxy/subclass proxy** | Có thể override/dispatch theo implementation. | **Phụ thuộc engine, loại method và cách receiver được sử dụng**; phải test. |
-| **Source/bytecode weaving execution hook** | Hook có thể được dệt tại method execution. | **Có thể**, nếu method đã được weave và pointcut khớp. |
-| **Call-site weaving** | Hook tại vị trí gọi method đã được dệt. | **Có thể**, nếu call site nội bộ thuộc phạm vi được xử lý. |
-| **Runtime instrumentation** | Phụ thuộc transformer và những điểm nó tạo ra. | Không thể kết luận chung; xem hook thực tế. |
+| **Delegating JDK interface proxy** | Proxy receives interface invocation; handler calls separate target. | **No** when target directly calls `this.inner()`. |
+| **Explicit decorator** | Wrapper forwards to target. | **No** if target calls itself outside the wrapper. |
+| **Class proxy / subclass proxy** | May override/dispatch by implementation. | **Depends on engine, method kind, and how receiver is used**; must be tested. |
+| **Source/bytecode execution-hook weaving** | Hook can be woven at method execution. | **Possibly**, if the method is woven and pointcut matches. |
+| **Call-site weaving** | Hook woven at method call sites. | **Possibly**, if internal call sites fall within processed scope. |
+| **Runtime instrumentation** | Depends on transformer and hooks it emits. | Cannot generalize; inspect actual hooks. |
 
-Bảng không xếp hạng công cụ. Nếu nhu cầu chỉ là một boundary dịch vụ public, proxy có thể đủ và đơn giản. Nếu yêu cầu áp vào **mọi method execution**, cần một mô hình phù hợp hơn và chấp nhận chi phí cấu hình/QA.
+The table does not rank tools. If only a public service boundary is needed, a proxy can be sufficient and simple. If applying to **all method executions** is required, choose a fitting model and accept configuration/QA costs.
 
-### 13.1. Private, final, static và constructor là những trường hợp khác nhau
+### 13.1. Private, Final, Static, and Constructors Are Distinct Cases
 
-**Private:** JDK interface proxy không chặn trực tiếp private method của target vì method đó không thuộc public interface invocation qua proxy. Weaving bytecode có thể có khả năng khác.
+**Private:** JDK interface proxies do not directly intercept private target methods because they are not public interface invocations through the proxy. Bytecode weaving can have different capabilities.
 
-**Final:** Proxy dựa trên subclass/override có thể bị giới hạn bởi final class/final method; delegating interface proxy có thể vẫn chặn lời gọi interface rồi ủy quyền vào một implementation final. Không đưa ra quy tắc “final luôn cấm AOP”.
+**Final:** Subclass/override-based proxies can be blocked by final classes/final methods; a delegating interface proxy can still intercept the interface call and delegate to a final implementation. Do not state a rule that “final always forbids AOP.”
 
-**Static:** Static method không được dispatch qua instance của interface proxy như method instance. Muốn quan sát nó phải có hook khác.
+**Static:** Static methods are not dispatched through an interface proxy instance like instance methods. Observing them requires a different hook.
 
-**Constructor:** Target constructor thường chạy trước khi proxy tách biệt được tạo để bọc target. JDK interface proxy không tự chặn constructor execution của target.
+**Constructor:** Target constructors usually run before a separate proxy is created to wrap the target. JDK interface proxies do not automatically intercept target constructor execution.
 
-**Default interface method:** Khi gọi qua proxy, handler có thể nhận invocation của default method; việc nó gọi tiếp default body thế nào và những lời gọi từ đó được dispatch ra sao cần test theo Java API/công cụ cụ thể, không áp nguyên sơ đồ target tách biệt của mọi trường hợp.
+**Default interface methods:** When called through a proxy, the handler may receive the default method invocation; how it proceeds to the default body and how calls from within it are dispatched must be tested per specific Java API/tool rather than applying the separate-target diagram blindly.
 
-## 14. Self-invocation trong async và callback
+## 14. Self-Invocation in Async and Callbacks
 
-Một method ngoài có thể lên lịch:
+An outer method may schedule work:
 
 ~~~java
 Runnable task = this::innerTask;
 executor.execute(task);
 ~~~
 
-Đây là **mã minh họa không độc lập**: giả định `innerTask` và `executor` đã tồn tại. Method reference capture **target `this`**, do đó khi task được gọi ở worker, nó vẫn không tự chuyển thành proxy invocation.
+This is **non-standalone illustrative code**: it assumes `innerTask` and `executor` exist. The method reference captures **target `this`**, so when the task executes on a worker thread, it still does not turn into a proxy invocation.
 
-Nếu callback ở nơi khác capture `proxy::innerTask`, đường gọi có thể qua proxy. Nhưng phải lưu ý:
+If a callback elsewhere captures `proxy::innerTask`, the call path can go through the proxy. Yet keep in mind:
 
-- Tác vụ có thể chạy **sau khi outer đã trả về**.
-- Around advice của outer đo tới method return chưa chắc bao toàn bộ task.
-- `ThreadLocal` của caller không tự truyền qua worker.
-- Callback có thể giữ request/target quá lâu nếu capture object lớn.
-- Exception của task có thể được thể hiện trong `CompletionStage` thay vì ném đồng bộ.
-- Cancellation/timeout của future không tự chứng minh remote operation đã dừng.
+- The task may run **after `outer` has returned**.
+- Around advice on `outer` measuring until method return may not cover the whole task.
+- Caller `ThreadLocal` values do not automatically propagate across worker threads.
+- Callbacks can retain large request/target objects too long if captured.
+- Task exceptions may surface in a `CompletionStage` instead of being thrown synchronously.
+- Future cancellation/timeout does not prove a remote operation stopped.
 
-Đây là **hai chiều độc lập**: biên interception (proxy hay target) và biên thời gian (method return hay task completion). Cần giải quyết cả hai nếu muốn monitoring end-to-end.
+These are **two independent dimensions**: interception boundary (proxy vs. target) and time boundary (method return vs. task completion). Both must be addressed for end-to-end monitoring.
 
-## 15. Thiết kế kiểm thử chứng minh chính xác bypass
+## 15. Designing Tests That Accurately Prove Bypass
 
-### 15.1. Ma trận đường gọi
+### 15.1. Call-Path Matrix
 
-| Ca | Đường gọi | Target.inner chạy? | Proxy advice inner chạy? |
+| Case | Call Path | Does `Target.inner` run? | Does `inner` proxy advice run? |
 | --- | --- | --- | --- |
-| A | Caller → proxy.inner | Có nếu handler tiếp tục. | Có nếu pointcut khớp. |
-| B | Caller → proxy.outer → target.this.inner | Có nếu outer gọi đến. | Không trong delegating proxy demo. |
-| C | Caller → target.inner | Có. | Không. |
-| D | Coordinator(proxy) → proxy.inner | Có. | Có nếu pointcut khớp. |
-| E | proxy.outer nhưng outer không gọi inner | Không. | Không. |
-| F | proxy.outer nhưng before advice ném lỗi | Có thể chưa chạy. | Không nếu inner không được gọi. |
-| G | proxy.inner nhưng pointcut không khớp | Có thể chạy. | Không có advice cụ thể. |
-| H | proxy.inner được cache advice trả hit | Target có thể không chạy. | Advice cache có thể đã chạy. |
+| A | Caller → proxy.inner | Yes if handler proceeds. | Yes if pointcut matches. |
+| B | Caller → proxy.outer → target.this.inner | Yes if outer calls it. | No in the delegating proxy demo. |
+| C | Caller → target.inner | Yes. | No. |
+| D | Coordinator(proxy) → proxy.inner | Yes. | Yes if pointcut matches. |
+| E | proxy.outer without outer calling inner | No. | No. |
+| F | proxy.outer where before advice throws | May not have run. | No if inner was never called. |
+| G | proxy.inner where pointcut does not match | May run. | No specific advice. |
+| H | proxy.inner served as hit by cache advice | Target may not run. | Cache advice may have run. |
 
-Bảng nói về cơ chế proxy tách target như demo. Với engine khác phải viết ma trận lại dựa trên receiver/call path thật.
+The table describes a separate-target proxy mechanism like the demo. For another engine, rewrite the matrix based on actual receivers/call paths.
 
-### 15.2. Bộ đếm trong target và handler
+### 15.2. Counters in Both Target and Handler
 
-Đừng chỉ assert số dòng log. Trong test, dùng ba counters:
+Do not assert only log line counts. In tests, use three counters:
 
 ~~~text
 outerAdviceInvocations
@@ -604,137 +604,137 @@ innerAdviceInvocations
 innerTargetExecutions
 ~~~
 
-Sau một lượt `proxy.outer()` gọi inner đúng một lần, kỳ vọng của demo:
+After one `proxy.outer()` that calls `inner` once, demo expectations are:
 - `outerAdviceInvocations = 1`
 - `innerAdviceInvocations = 0`
 - `innerTargetExecutions = 1`
 
-Sau đó gọi `proxy.inner()` một lần và pointcut khớp, kỳ vọng:
+Then calling `proxy.inner()` once with a matching pointcut yields:
 - `innerAdviceInvocations = 1`
 - `innerTargetExecutions = 2`
 
-Counter target giúp phân biệt **“không chạy advice”** với **“không chạy body”**. Nếu retry, recursion hoặc vòng lặp tồn tại, cần điều chỉnh expected counts.
+Target counters distinguish **“advice did not run”** from **“body did not run.”** If retries, recursion, or loops exist, adjust expected counts accordingly.
 
-### 15.3. Ca lỗi và fallback
+### 15.3. Error and Fallback Cases
 
-Cần test hai nhánh:
-1. Inner ném lỗi thoát qua outer: advice throwing của **outer** có thể chạy, inner advice vẫn không.
-2. Outer tự catch rồi trả fallback: advice returning của **outer** có thể chạy, inner advice vẫn không.
+Test both branches:
+1. `inner` throws an error escaping through `outer`: `outer`'s throwing advice may run, `inner` advice still does not.
+2. `outer` catches it and returns a fallback: `outer`'s returning advice may run, `inner` advice still does not.
 
-Nếu test chỉ có đường thành công, có thể không phát hiện sai lệch metric lỗi hoặc transaction.
+Testing only the success path can miss discrepancies in error metrics or transactions.
 
-### 15.4. Ca annotation
+### 15.4. Annotation Cases
 
-Khi pointcut chọn theo annotation, kiểm tra annotation ở **interface method** hay **implementation method**, retention là gì, matcher tra metadata ở đâu. Đây là kiểm thử riêng với đường gọi proxy/self-call.
+When pointcuts select by annotation, verify whether the annotation is on the **interface method** or **implementation method**, what retention is set, and where the matcher reads metadata. This is tested separately from proxy/self-call paths.
 
-### 15.5. Ca weaving khác proxy
+### 15.5. Non-Proxy Weaving Cases
 
-Nếu production dùng class-based proxy hoặc bytecode weaving, phải tạo integration test với **đúng engine, loader, artifact và configuration**; không dùng kết quả demo JDK proxy để khẳng định sản phẩm khác giống nó.
+If production uses class-based proxies or bytecode weaving, write integration tests with the **exact engine, loader, artifact, and configuration**; do not use JDK proxy demo results to claim another product behaves the same.
 
-### 15.6. Ca concurrency
+### 15.6. Concurrency Cases
 
-Nếu advice giữ `lastMethod`, `lastArgs` hoặc `startTime` ở một field dùng chung, nhiều caller có thể ghi đè và tạo lỗi quan sát độc lập với self-invocation. Dùng scope cục bộ theo invocation, không giữ toàn bộ args/target lâu hơn nhu cầu và dọn context đúng trên error path.
+If advice stores `lastMethod`, `lastArgs`, or `startTime` in a shared field, concurrent callers can overwrite each other and create observation bugs unrelated to self-invocation. Scope state locally per invocation, avoid retaining full args/targets longer than needed, and clean up context properly on error paths.
 
-## 16. Quy trình chẩn đoán khi production thiếu advice
+## 16. Diagnostic Procedure When Advice Is Missing in Production
 
-1. **Xác nhận symptom:** thiếu log/metric nào? Target action có xảy ra không?
-2. **Xác nhận object:** caller đang giữ proxy hay target? Đừng chỉ nhìn tên interface.
-3. **Vẽ receiver:** body đang chạy với `this` nào? Có `this.inner`, callback `this::inner` hoặc target reference trực tiếp không?
-4. **Xác nhận pointcut:** method thực tế có khớp matcher không, kể cả annotation/overload/override?
-5. **Phân biệt class scope:** proxy được tạo cho object đó chưa; trong weaving, class đã được biến đổi chưa?
-6. **Kiểm tra caller path:** direct target, self-call, collaborator được inject và async callback có đi qua wrapper không?
-7. **Kiểm tra exception:** inner ném ra ngoài hay outer đã catch thành fallback? Advice nào đáng lẽ nhìn thấy lỗi?
-8. **Chọn thay đổi nhỏ nhất:** chỉnh wiring, tách collaborator, thay policy boundary hoặc chọn weaving thực sự cần thiết.
-9. **Xác nhận backward compatibility:** retry count, transaction context, log volume, dữ liệu riêng tư và thời gian xử lý có thay đổi ngoài ý định không?
-10. **Ghi nhận evidence:** positive/negative tests, bộ đếm target/advice và sơ đồ call path trước/sau.
+1. **Confirm the symptom:** which log/metric is missing? Did the target action happen?
+2. **Confirm the object:** is the caller holding a proxy or the target? Do not rely only on interface names.
+3. **Trace the receiver:** with what `this` is the body running? Are there `this.inner`, `this::inner` callbacks, or direct target references?
+4. **Confirm the pointcut:** does the actual method match the matcher, including annotations/overloads/overrides?
+5. **Check class scope:** was a proxy created for that object; in weaving, was the class transformed?
+6. **Check caller paths:** do direct targets, self-calls, injected collaborators, and async callbacks go through the wrapper?
+7. **Check exceptions:** did `inner` throw outward or did `outer` catch into a fallback? Which advice should see the error?
+8. **Choose the minimal fix:** adjust wiring, extract collaborator, change policy boundary, or adopt needed weaving.
+9. **Verify backward compatibility:** did retry counts, transaction context, log volume, privacy, or latency change unintentionally?
+10. **Record evidence:** positive/negative tests, target/advice counters, and before/after call-path diagrams.
 
-### 16.1. Không có advice không đồng nghĩa chỉ có một nguyên nhân
+### 16.1. Missing Advice Does Not Imply a Single Root Cause
 
-Thiếu advice còn có thể do:
-- Method chưa được gọi.
-- Pointcut không khớp.
-- Handler bị disable.
-- Caller nhận nhầm target.
-- Interface/implementation metadata khác chỗ.
-- Method không nằm trong interface của JDK proxy.
-- Class/loader ngoài scope của weaving.
-- Logging sink bị lỗi hoặc sampling loại sự kiện.
-- Exception từ advice chặn target trước khi chạy.
+Missing advice can also stem from:
+- The method was never called.
+- The pointcut did not match.
+- The handler was disabled.
+- The caller mistakenly received the target.
+- Interface vs. implementation metadata differed in location.
+- The method is not on the JDK proxy's interface.
+- The class/loader fell outside weaving scope.
+- The logging sink failed or sampling dropped events.
+- An exception from earlier advice blocked the target before running.
 
-Cần phân biệt bằng bằng chứng, không chỉ thay mọi cấu hình rồi hy vọng log xuất hiện.
+Distinguish causes with evidence rather than flipping every configuration flag hoping logs appear.
 
-## 17. Ngộ nhận thường gặp
+## 17. Common Misconceptions
 
-**“Có `@Observed` nghĩa là mọi execution đều chạy advice.”** Không: metadata không tự tạo interception.
+**“Having `@Observed` means every execution runs advice.”** No: metadata does not create interception by itself.
 
-**“Public method chắc chắn được proxy khi gọi từ chính class.”** Không với delegating proxy tách target.
+**“Public methods are definitely proxied when called from the same class.”** Not with a delegating proxy separate from the target.
 
-**“Mở rộng pointcut thành mọi method sẽ xử lý self-call bypass.”** Không nếu event không đi qua handler.
+**“Widening the pointcut to all methods fixes self-call bypass.”** Not if the event never enters the handler.
 
-**“Không có `ADVICE inner` tức `inner` chưa chạy.”** Sai; body có thể đã chạy trên target.
+**“No `ADVICE inner` means `inner` did not run.”** False; the body may have run on the target.
 
-**“Nếu outer có advice thì inner có advice do cùng class.”** Không; mỗi invocation phải qua biên tương ứng.
+**“If `outer` has advice, `inner` has advice because they are in the same class.”** No; each invocation must cross the corresponding boundary.
 
-**“Inner không có interceptor giao dịch tức luôn không có transaction.”** Không; nó có thể chạy trong transaction đã được outer mở.
+**“No transaction interceptor on `inner` means it always runs outside a transaction.”** No; it may run inside the transaction already opened by `outer`.
 
-**“Class proxy và JDK dynamic proxy luôn giống hệt ở self-invocation.”** Không; dispatch và object model có thể khác.
+**“Class proxies and JDK dynamic proxies always behave identically on self-invocation.”** No; dispatch and object models can differ.
 
-**“Weaving luôn chặn được mọi method.”** Không; còn join-point model, pointcut, scope, classloader và binary.
+**“Weaving always intercepts every method.”** No; join-point model, pointcuts, scope, classloaders, and binaries all matter.
 
-**“Chỉ cần gắn proxy vào field của chính target.”** Có thể tạo circular dependency và coupling lớn; chưa chắc là thiết kế tốt.
+**“Just injecting the proxy into a field of the target itself solves it.”** Can introduce circular dependencies and tight coupling; not necessarily good design.
 
-**“Decorator không bị bypass vì được viết tường minh.”** Target vẫn có thể tự gọi nội bộ; caller có thể giữ target gốc.
+**“Decorators cannot be bypassed because they are explicit.”** The target can still call itself internally; callers may still hold the original target.
 
-**“Đảo order của advice sẽ sửa việc handler không được gọi.”** Không; order chỉ có hiệu lực với advice trong chain đã nhận invocation.
+**“Reordering advice fixes a handler not being called.”** No; ordering only affects advice inside a chain that actually received the invocation.
 
-**“Đặt retry ở outer thay inner là tương đương.”** Không; phạm vi retry thay đổi, có nguy cơ lặp side effect.
+**“Moving retry from `inner` to `outer` is equivalent.”** No; retry scope changes, risking repeated side effects.
 
-**“Proxy advice đảm bảo tất cả security checks.”** Chỉ với những entry paths được bảo đảm; domain invariant cần trusted enforcement.
+**“Proxy advice guarantees all security checks.”** Only on guaranteed entry paths; domain invariants need trusted enforcement.
 
-## 18. Câu hỏi vận dụng
+## 18. Applied Questions
 
-**Câu 1.** Caller gọi `proxy.outer()`, target.outer gọi `this.inner()`; pointcut khớp cả hai. Handler nhận những method nào trong đường đó?
+**Question 1.** Caller calls `proxy.outer()`, `target.outer` calls `this.inner()`; the pointcut matches both. Which methods does the handler receive on that path?
 
-**Đáp án:** Handler của delegating proxy nhận invocation outer; không nhận inner riêng.
+**Answer:** The delegating proxy's handler receives the `outer` invocation; it does not receive a separate `inner` invocation.
 
-**Câu 2.** Vì sao in `TARGET inner` mà không in `ADVICE before inner` không mâu thuẫn?
+**Question 2.** Why is printing `TARGET inner` without printing `ADVICE before inner` not a contradiction?
 
-**Đáp án:** Target body chạy; handler proxy không nhận internal call.
+**Answer:** The target body ran; the proxy handler did not receive the internal call.
 
-**Câu 3.** Chuyển `inner` thành public và thêm annotation có sửa được bypass không?
+**Question 3.** Does making `inner` public and adding an annotation fix the bypass?
 
-**Đáp án:** Không tự sửa receiver/call path. Cần bảo đảm lời gọi tới proxy hoặc dùng cơ chế hook khác.
+**Answer:** It does not by itself change the receiver or call path. Calls must be routed to the proxy or a different hook mechanism used.
 
-**Câu 4.** Outer bắt `IOException` của inner và trả `"fallback"`. After-throwing của outer có chạy cho IOException đó không?
+**Question 4.** `outer` catches `IOException` from `inner` and returns `"fallback"`. Does `outer`'s after-throwing advice run for that `IOException`?
 
-**Đáp án:** Không nếu outer kết thúc bình thường bằng fallback; exception không thoát khỏi outer invocation.
+**Answer:** Not if `outer` completes normally with the fallback; the exception does not escape the `outer` invocation.
 
-**Câu 5.** Inner cần chính sách retry độc lập. Vì sao chuyển retry lên outer có thể nguy hiểm?
+**Question 5.** `inner` needs an independent retry policy. Why can moving retry up to `outer` be dangerous?
 
-**Đáp án:** Retry cả outer có thể lặp những side effect đã thành công trước inner. Cần xác định attempt/idempotency boundary.
+**Answer:** Retrying all of `outer` can repeat side effects that already succeeded before `inner`. Attempt and idempotency boundaries must be established.
 
-**Câu 6.** Một `Coordinator` ngoài target nhận `Operations proxy` và gọi `inner()`. Handler có nhận không?
+**Question 6.** A `Coordinator` outside the target receives `Operations proxy` and calls `inner()`. Does the handler receive it?
 
-**Đáp án:** Có nếu caller dùng đúng proxy và method thuộc đường interceptor; sau đó pointcut quyết định advice cụ thể.
+**Answer:** Yes if the caller uses the real proxy and the method passes through the interceptor path; the pointcut then decides specific advice.
 
-**Câu 7.** Nếu target đã nằm trong transaction context của outer, self-call inner bypass một interceptor riêng, kết luận nào đúng?
+**Question 7.** If the target is already inside `outer`'s transaction context and a self-called `inner` bypasses a separate interceptor, which conclusion is right?
 
-**Đáp án:** Không thể khẳng định inner nằm ngoài transaction; chỉ có thể nói interceptor riêng của inner không chạy qua đường đó.
+**Answer:** You cannot claim `inner` ran outside a transaction; you can only say `inner`'s own interceptor did not run on that path.
 
-**Câu 8.** Vì sao một engine weave trực tiếp execution inner có thể vẫn quan sát self-call?
+**Question 8.** Why can an engine weaving directly into `inner` execution still observe self-calls?
 
-**Đáp án:** Vì execution của inner vẫn xảy ra, và hook có thể được gắn tại entry/body inner thay vì yêu cầu caller qua proxy.
+**Answer:** Because `inner` execution still occurs, and hooks can be placed at `inner`'s entry/body rather than requiring callers to go through a proxy.
 
-**Câu 9.** Target đăng ký callback bằng `this::inner`, gọi sau khi outer return. Có hai ranh giới nào cần xét?
+**Question 9.** Target registers a callback via `this::inner`, invoked after `outer` returns. Which two boundaries must be examined?
 
-**Đáp án:** Receiver/call path có bypass proxy không; và task completion xảy ra sau method return hay không.
+**Answer:** Whether the receiver/call path bypasses the proxy; and whether task completion occurs after method return.
 
-**Câu 10.** Muốn khẳng định lỗi self-invocation bypass trong test, cần chứng minh hai điều gì?
+**Question 10.** To prove a self-invocation bypass bug in a test, what two things must be demonstrated?
 
-**Đáp án:** Target.inner đã thực sự chạy và handler/advice inner không nhận invocation tương ứng, đồng thời đã loại trừ lỗi pointcut/logging.
+**Answer:** `Target.inner` actually ran and `inner`'s handler/advice did not receive the corresponding invocation, while ruling out pointcut/logging misconfiguration.
 
-## Kết luận
+## Conclusion
 
-**Lời gọi nội bộ không đi qua proxy** là vấn đề về **receiver và đường interception**, không phải đơn thuần là điều kiện pointcut. Trong mô hình delegating proxy, caller gọi `proxy.outer()` thì advice outer có thể chạy; nhưng target.outer gọi `this.inner()` trên target nên inner thực thi mà không tạo invocation qua proxy cho inner.
+**Internal calls not passing through the proxy** are an issue of **receiver and interception path**, not merely pointcut conditions. In the delegating proxy model, when a caller invokes `proxy.outer()`, `outer` advice can run; yet `target.outer` calling `this.inner()` on the target executes `inner` without creating a proxy invocation for `inner`.
 
-Hướng xử lý phụ thuộc yêu cầu: đôi khi advice tổng ở outer đã đủ; đôi khi nên đưa bước inner thành collaborator có proxy hoặc một coordinator bên ngoài gọi qua proxy; đôi khi cần weaving trực tiếp method execution. Với transaction, retry, caching và bảo mật, cần phân biệt chính sách ở **outer boundary** với chính sách riêng của **inner boundary** để tránh thay đổi semantics ngoài ý định. Hãy chứng minh bằng **call path, counters và negative tests**, không chỉ dựa vào annotation hoặc sự vắng mặt của log.
+The right fix depends on requirements: sometimes overall advice on `outer` is enough; sometimes `inner` should be extracted into a proxied collaborator or called via an external coordinator through the proxy; sometimes direct method-execution weaving is needed. For transactions, retries, caching, and security, distinguish policies at the **outer boundary** from policies specific to the **inner boundary** to avoid unintended semantic changes. Prove behavior using **call paths, counters, and negative tests**, not just annotations or the absence of logs.

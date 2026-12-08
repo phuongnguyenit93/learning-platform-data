@@ -1,85 +1,85 @@
-# Tham chiếu vòng
+# Circular References
 
-## 1. Tham chiếu vòng là gì?
+## 1. What Is a Circular Reference?
 
-Trong quá trình phân giải tên (name resolution) của một ngôn ngữ chuyên biệt miền (Domain-Specific Language — DSL), **tham chiếu vòng (circular reference)** xuất hiện khi một khai báo phụ thuộc vào chính nó, trực tiếp hoặc thông qua một chuỗi khai báo khác.
+During name resolution in a Domain-Specific Language (DSL), a **circular reference** occurs when a declaration depends on itself, directly or through a chain of other declarations.
 
-Ví dụ, DSL cấu hình có hai hằng:
+For example, a configuration DSL has two constants:
 
 ~~~text
 constant A = B + 1
 constant B = A + 1
 ~~~
 
-Muốn tính A, hệ thống cần biết B. Muốn tính B, hệ thống lại cần biết A. Không có giá trị khởi đầu để hoàn tất việc tính toán. Đây là một chu trình phụ thuộc.
+To compute `A`, the system needs `B`. To compute `B`, the system needs `A`. There is no starting value to complete the calculation. This is a dependency cycle.
 
-Tham chiếu vòng không phải lúc nào cũng sai. Một số ngôn ngữ cho phép hai hàm gọi lẫn nhau, kiểu dữ liệu đệ quy hoặc các module tham chiếu qua lại. Những trường hợp đó có thể hợp lệ nếu ngôn ngữ định nghĩa cách xử lý rõ ràng. Ngược lại, vòng phụ thuộc trong hằng số cần tính ngay, alias kiểu không có điểm dừng hoặc cấu hình khởi tạo có thể khiến quá trình phân giải không thể hoàn tất.
+Circular references are not always wrong. Some languages allow two functions to call each other, recursive data types, or modules referencing one another. Those cases can be valid if the language defines clear handling rules. Conversely, a dependency cycle in eagerly evaluated constants, non-terminating type aliases, or initialization configurations can prevent resolution from completing.
 
-Nhiệm vụ của name resolver không đơn giản là từ chối mọi chu trình. Nó phải:
+The name resolver's task is not simply to reject every cycle. It must:
 
-- Xác định tên nào tham chiếu đến khai báo nào.
-- Xây dựng quan hệ phụ thuộc giữa các khai báo.
-- Phát hiện các chu trình.
-- Phân loại chu trình theo loại khai báo và quy tắc của DSL.
-- Chấp nhận các dạng đệ quy được hỗ trợ.
-- Từ chối chu trình không hợp lệ với thông báo có thể truy nguyên.
+- Determine which name refers to which declaration.
+- Build dependency relationships between declarations.
+- Detect cycles.
+- Classify cycles according to declaration kind and DSL rules.
+- Accept supported forms of recursion.
+- Reject invalid cycles with traceable diagnostics.
 
-## 2. Phân biệt tham chiếu vòng với tham chiếu tiến và tên chưa được định nghĩa
+## 2. Distinguishing Circular References from Forward References and Undefined Names
 
-Một tên được dùng trước khi khai báo chưa chắc là tham chiếu vòng. Cần phân biệt:
+A name used before its declaration is not necessarily a circular reference. Distinguish:
 
-| Trường hợp | Ví dụ | Ý nghĩa |
+| Case | Example | Meaning |
 |---|---|---|
-| Tham chiếu tiến (forward reference) | A = B + 1, sau đó mới khai báo B | Tên được dùng trước vị trí khai báo |
-| Tên chưa được định nghĩa | A = UNKNOWN + 1 | Không có khai báo phù hợp trong phạm vi |
-| Tham chiếu vòng trực tiếp | A = A + 1 | Khai báo phụ thuộc vào chính nó |
-| Tham chiếu vòng gián tiếp | A = B, B = C, C = A | Một chuỗi phụ thuộc quay lại điểm đầu |
-| Đệ quy hợp lệ | Hai hàm gọi lẫn nhau với chữ ký đã biết | Có chu trình nhưng ngôn ngữ cho phép |
+| Forward reference | `A = B + 1`, followed by declaring `B` | Name is used before its declaration location |
+| Undefined name | `A = UNKNOWN + 1` | No matching declaration in scope |
+| Direct circular reference | `A = A + 1` | Declaration depends on itself |
+| Indirect circular reference | `A = B`, `B = C`, `C = A` | A dependency chain loops back to the start |
+| Valid recursion | Two functions calling each other with known signatures | A cycle exists, yet the language permits it |
 
-Forward reference chỉ mô tả vị trí xuất hiện của tên trong nguồn. DSL có thể cho phép hoặc cấm forward reference độc lập với việc có chu trình hay không.
+A forward reference describes only where a name appears in source. A DSL can allow or forbid forward references independently of whether cycles exist.
 
-Ví dụ không có chu trình:
+Example without a cycle:
 
 ~~~text
 constant A = B + 1
 constant B = 10
 ~~~
 
-Nếu DSL cho phép tham chiếu trước, A có thể được tính thành 11. Nếu DSL chỉ cho phép tham chiếu đến khai báo đã xuất hiện, A bị lỗi forward reference dù đồ thị phụ thuộc không có chu trình.
+If the DSL allows forward references, `A` can evaluate to `11`. If the DSL only allows referencing declarations that have already appeared, `A` fails with a forward-reference error even though the dependency graph is acyclic.
 
-Ví dụ có chu trình:
+Example with a cycle:
 
 ~~~text
 constant A = B + 1
 constant B = A + 1
 ~~~
 
-Đổi thứ tự hai khai báo không giải quyết được phụ thuộc vòng. Đây là vấn đề cấu trúc, không phải vị trí văn bản.
+Reordering the two declarations does not resolve a circular dependency. This is a structural issue, not a textual position issue.
 
-## 3. Tham chiếu vòng xuất hiện ở đâu trong DSL?
+## 3. Where Do Circular References Appear in a DSL?
 
-Tham chiếu vòng có thể xuất hiện ở nhiều loại khai báo:
+Circular references can appear in many kinds of declarations:
 
-- **Hằng số và giá trị cấu hình:** A được tính từ B, còn B được tính từ A.
-- **Alias kiểu:** type A = B và type B = A.
-- **Kiểu dữ liệu đệ quy:** một record chứa trường có kiểu tham chiếu lại chính record đó.
-- **Hàm và rule:** hai hàm hoặc rule gọi lẫn nhau.
-- **Module và package:** module A import B, còn B import A.
-- **Kế thừa và trait:** một kiểu kế thừa gián tiếp từ chính nó.
-- **Biến và biểu thức khởi tạo:** giá trị khởi tạo cần một giá trị chưa được tạo.
-- **Workflow và tài nguyên:** hai thành phần cần nhau để khởi tạo hoặc kích hoạt.
+- **Constants and configuration values:** `A` is computed from `B`, while `B` is computed from `A`.
+- **Type aliases:** `type A = B` and `type B = A`.
+- **Recursive data types:** a record containing a field whose type references the same record.
+- **Functions and rules:** two functions or rules calling each other.
+- **Modules and packages:** module A imports B, and B imports A.
+- **Inheritance and traits:** a type indirectly inherits from itself.
+- **Variables and initialization expressions:** an initial value needs a value not yet created.
+- **Workflows and resources:** two components need each other to initialize or trigger.
 
-Không nên áp dụng một quy tắc chung cho tất cả. Một chu trình trong call graph có thể là đệ quy hợp lệ; một chu trình trong đồ thị khởi tạo hằng số thường không có cách đánh giá hữu hạn nếu không có cơ chế đặc biệt.
+Do not apply one blanket rule to all of them. A cycle in a call graph may be valid recursion; a cycle in a constant initialization graph usually has no finite evaluation without a special mechanism.
 
-## 4. Mô hình hóa phụ thuộc bằng đồ thị
+## 4. Modeling Dependencies with Graphs
 
-Đồ thị phụ thuộc (dependency graph) là công cụ cơ bản để phân tích tham chiếu vòng:
+A **dependency graph** is the fundamental tool for analyzing circular references:
 
-- Mỗi node đại diện cho một khai báo hoặc một đơn vị cần phân giải.
-- Một cạnh có hướng từ A đến B nghĩa là A cần B để hoàn tất một bước cụ thể.
-- Một chu trình là đường đi có hướng bắt đầu và kết thúc tại cùng một node.
+- Each node represents a declaration or a unit to resolve.
+- A directed edge from A to B means A needs B to complete a specific step.
+- A cycle is a directed path starting and ending at the same node.
 
-Ví dụ:
+For example:
 
 ~~~text
 constant A = B + 1
@@ -87,15 +87,15 @@ constant B = C * 2
 constant C = 5
 ~~~
 
-Đồ thị:
+Graph:
 
 ~~~text
 A ---> B ---> C
 ~~~
 
-Không có chu trình. Có thể tính C trước, rồi B, sau đó A.
+There is no cycle. `C` can be computed first, then `B`, and then `A`.
 
-Với:
+With:
 
 ~~~text
 A = B + 1
@@ -103,7 +103,7 @@ B = C * 2
 C = A - 3
 ~~~
 
-Đồ thị:
+Graph:
 
 ~~~text
    +--------+
@@ -114,37 +114,37 @@ C = A - 3
    +------- C
 ~~~
 
-Có chu trình A → B → C → A. Không thể tìm một thứ tự tuyến tính mà mỗi khai báo luôn được xử lý sau tất cả phụ thuộc của nó.
+There is a cycle `A → B → C → A`. No linear ordering exists where every declaration is always processed after all of its dependencies.
 
-### 4.1 Hướng của cạnh
+### 4.1 Edge Direction
 
-Trong bài này, cạnh A → B nghĩa là A phụ thuộc vào B. Với quy ước đó, thứ tự xử lý topological sẽ đặt B trước A.
+In this article, an edge `A → B` means A depends on B. Under that convention, topological processing order places B before A.
 
-Một số công cụ xây đồ thị theo chiều ngược lại, từ dependency đến dependent. Điều đó không sai, nhưng cần ghi rõ vì nó ảnh hưởng thứ tự duyệt và cách hiển thị chu trình.
+Some tools construct graphs in the reverse direction, from dependency to dependent. That is not wrong, but it must be stated explicitly because it affects traversal order and how cycles are displayed.
 
-### 4.2 Đồ thị có thể có nhiều loại cạnh
+### 4.2 Graphs Can Have Multiple Edge Kinds
 
-Một khai báo có thể phụ thuộc vào khai báo khác vì nhiều lý do:
+One declaration may depend on another for several reasons:
 
-- Cần kiểu để kiểm tra chữ ký.
-- Cần giá trị để tính hằng số.
-- Cần module để tra cứu tên.
-- Cần đối tượng để khởi tạo.
-- Cần kết quả rule để đánh giá rule khác.
+- Needing a type to check a signature.
+- Needing a value to compute a constant.
+- Needing a module to look up names.
+- Needing an object for initialization.
+- Needing a rule result to evaluate another rule.
 
-Nếu các loại phụ thuộc có quy tắc khác nhau, hãy gắn nhãn cạnh. Ví dụ, tham chiếu đến chữ ký hàm có thể được xử lý trước thân hàm, trong khi phụ thuộc giá trị hằng số cần tính toán thực tế.
+If different dependency kinds follow different rules, label the edges. For instance, references to function signatures can be processed before function bodies, whereas constant value dependencies require actual evaluation.
 
-## 5. Tham chiếu vòng trực tiếp và gián tiếp
+## 5. Direct and Indirect Circular References
 
-### 5.1 Vòng trực tiếp
+### 5.1 Direct Cycle
 
 ~~~text
 constant TAX = TAX * 0.1
 ~~~
 
-Khai báo TAX tham chiếu chính nó. Nếu đây là hằng số cần tính ngay, không có giá trị ban đầu để thực hiện phép nhân.
+The declaration `TAX` references itself. If this is a constant requiring immediate evaluation, there is no initial value to perform the multiplication.
 
-### 5.2 Vòng gián tiếp
+### 5.2 Indirect Cycle
 
 ~~~text
 constant PRICE = BASE + FEE
@@ -152,15 +152,15 @@ constant BASE = PRICE - FEE
 constant FEE = 100
 ~~~
 
-Ta có:
+We have:
 
 ~~~text
 PRICE -> BASE -> PRICE
 ~~~
 
-FEE không nằm trong chu trình. Việc FEE có thể tính được không làm cho PRICE và BASE trở nên hợp lệ.
+`FEE` is not in the cycle. The fact that `FEE` is computable does not make `PRICE` and `BASE` valid.
 
-### 5.3 Nhiều chu trình trong cùng chương trình
+### 5.3 Multiple Cycles in the Same Program
 
 ~~~text
 A = B + 1
@@ -172,19 +172,19 @@ D = C - 1
 E = 10
 ~~~
 
-Đồ thị có hai thành phần chu trình riêng: {A, B} và {C, D}. E độc lập và vẫn có thể được phân giải. Một resolver tốt nên báo từng chu trình hoặc từng nhóm phụ thuộc vòng thay vì dừng sau lỗi đầu tiên nếu mục tiêu là thu thập diagnostics.
+The graph has two separate cyclic components: `{A, B}` and `{C, D}`. `E` is independent and can still be resolved. A good resolver should report each cycle or circular-dependency group rather than stopping after the first error when the goal is collecting diagnostics.
 
-## 6. Phát hiện chu trình bằng DFS
+## 6. Detecting Cycles with DFS
 
-Depth-First Search (DFS) có thể phát hiện chu trình trong đồ thị có hướng bằng cách theo dõi trạng thái của từng node:
+Depth-First Search (DFS) can detect cycles in a directed graph by tracking the state of each node:
 
-- **WHITE / chưa thăm:** node chưa được duyệt.
-- **GRAY / đang duyệt:** node đang nằm trên đường đi DFS hiện tại.
-- **BLACK / hoàn tất:** node và các phụ thuộc đã được xử lý xong.
+- **WHITE / unvisited:** node has not been traversed yet.
+- **GRAY / visiting:** node is currently on the active DFS path.
+- **BLACK / completed:** node and its dependencies have finished processing.
 
-Nếu DFS từ A đi đến B, rồi B đi ngược về một node GRAY đang nằm trên stack, cạnh đó tạo chu trình.
+If DFS from A goes to B, and B points back to a GRAY node currently on the stack, that edge creates a cycle.
 
-### 6.1 Thuật toán khái quát
+### 6.1 General Algorithm
 
 ~~~text
 visit(node):
@@ -201,39 +201,39 @@ visit(node):
     state[node] = BLACK
 ~~~
 
-Khi gặp node GRAY, resolver có thể dùng stack để dựng đường đi gây chu trình. Ví dụ:
+When encountering a GRAY node, the resolver can use the stack to reconstruct the path causing the cycle. For example:
 
 ~~~text
 path = [A, B, C]
 next dependency = A
 ~~~
 
-Diagnostics có thể chỉ ra:
+Diagnostics can show:
 
 ~~~text
 Circular dependency detected:
 A -> B -> C -> A
 ~~~
 
-### 6.2 Vì sao node BLACK không phải chu trình?
+### 6.2 Why Is a BLACK Node Not a Cycle?
 
-Một cạnh đến node BLACK có nghĩa node đó đã được xử lý xong trong một nhánh trước. Nó không nằm trên đường đi hiện tại, nên cạnh này không tạo chu trình mới.
+An edge to a BLACK node means that node has already been completely processed in an earlier branch. It is not on the current path, so this edge does not form a new cycle.
 
-Phân biệt GRAY và BLACK là điều quan trọng. Nếu chỉ dùng một cờ visited, thuật toán có thể nhầm một dependency được chia sẻ bởi nhiều khai báo thành chu trình.
+Distinguishing GRAY and BLACK is important. Using only a single `visited` flag could cause the algorithm to mistake a dependency shared by multiple declarations for a cycle.
 
-### 6.3 Độ phức tạp
+### 6.3 Complexity
 
-Với danh sách kề, DFS duyệt mỗi node và cạnh một số lần hằng định:
+With an adjacency list, DFS visits each node and edge a constant number of times:
 
 \[
 O(V + E)
 \]
 
-Trong đó V là số khai báo và E là số quan hệ phụ thuộc. Đây là độ phức tạp phù hợp cho phần lớn đồ thị khai báo trong DSL.
+Where `V` is the number of declarations and `E` is the number of dependency relationships. This complexity is well suited for most declaration graphs in DSLs.
 
-## 7. Ví dụ phát hiện vòng bằng Java
+## 7. Java Example for Cycle Detection
 
-Một mô hình đơn giản có thể lưu tên khai báo và danh sách phụ thuộc:
+A simple model can store declaration names and dependency lists:
 
 ~~~java
 enum VisitState {
@@ -261,7 +261,7 @@ final class DependencyGraph {
 }
 ~~~
 
-DFS có thể trả về đường đi chu trình đầu tiên:
+DFS can return the first cycle path:
 
 ~~~java
 final class CycleDetector {
@@ -323,24 +323,24 @@ final class CycleDetector {
 }
 ~~~
 
-Đây là mã minh họa cho việc tìm một chu trình đầu tiên trong đồ thị đã được xây dựng. Trong triển khai thực tế, cần xử lý thêm:
+This is illustrative code for finding the first cycle in a constructed graph. In a real implementation, additional cases must be handled:
 
-- Node chưa có danh sách cạnh.
-- Cạnh trùng lặp.
-- Nhiều chu trình.
-- Vòng tự tham chiếu A → A.
-- Vị trí nguồn của từng cạnh.
-- Giới hạn độ sâu hoặc stack khi đầu vào rất lớn.
+- Nodes without edge lists.
+- Duplicate edges.
+- Multiple cycles.
+- Self-referential cycles `A → A`.
+- Source locations of each edge.
+- Depth or stack limits when inputs are very large.
 
-Không nên dùng trực tiếp tên chuỗi làm định danh nếu DSL hỗ trợ scope lồng nhau hoặc cùng tên ở nhiều module. Khi đó, node nên dùng SymbolId duy nhất và giữ tên hiển thị riêng.
+Do not use string names directly as identifiers if the DSL supports nested scopes or identical names across multiple modules. In that case, nodes should use a unique `SymbolId` while keeping display names separate.
 
-## 8. Phát hiện nhóm phụ thuộc mạnh liên thông (SCC)
+## 8. Detecting Strongly Connected Components (SCC)
 
-DFS ba màu thường tìm một chu trình hoặc phát hiện có chu trình. Nếu cần phân loại tất cả nhóm khai báo có thể đi đến nhau, có thể dùng **Strongly Connected Components (SCC)**.
+Three-color DFS typically finds a single cycle or detects whether a cycle exists. To classify all groups of declarations reachable from one another, **Strongly Connected Components (SCCs)** can be used.
 
-Một thành phần liên thông mạnh là tập node mà từ mỗi node có đường đi đến mọi node khác trong cùng tập.
+A strongly connected component is a set of nodes where every node has a directed path to every other node in the same set.
 
-Ví dụ:
+For example:
 
 ~~~text
 A -> B
@@ -351,34 +351,34 @@ D -> E
 E -> D
 ~~~
 
-Các SCC:
+The SCCs:
 
-- {A, B, C}
-- {D, E}
+- `{A, B, C}`
+- `{D, E}`
 
-Hai nhóm này là hai vùng chu trình riêng. Cạnh C → D nối hai nhóm nhưng không gộp chúng thành một SCC vì không có đường đi ngược từ D về C.
+These two groups are two separate cyclic regions. The edge `C → D` connects the two groups without merging them into one SCC because there is no backward path from `D` to `C`.
 
-### 8.1 Tarjan và Kosaraju
+### 8.1 Tarjan and Kosaraju
 
-Hai thuật toán phổ biến:
+Two common algorithms:
 
-- **Tarjan:** dùng DFS, discovery index và low-link value để tìm SCC trong O(V + E).
-- **Kosaraju:** DFS trên đồ thị gốc và đồ thị đảo cạnh, cũng có độ phức tạp O(V + E).
+- **Tarjan:** uses DFS, discovery index, and low-link values to find SCCs in O(V + E).
+- **Kosaraju:** runs DFS on the original graph and the transposed graph, also with O(V + E) complexity.
 
-Sau khi có SCC:
+Once SCCs are computed:
 
-- Thành phần có nhiều hơn một node chắc chắn chứa chu trình.
-- Thành phần chỉ có một node vẫn chứa chu trình nếu node có self-edge.
+- A component with more than one node definitely contains a cycle.
+- A component with a single node still contains a cycle if the node has a self-edge.
 
-SCC hữu ích khi compiler muốn báo mọi nhóm phụ thuộc vòng trong một lần phân tích, thay vì chỉ dừng ở chu trình đầu tiên.
+SCCs are useful when a compiler wants to report all circular-dependency groups in a single analysis pass rather than stopping at the first cycle.
 
-## 9. Sắp xếp phụ thuộc bằng topological sort
+## 9. Ordering Dependencies with Topological Sort
 
-Nếu đồ thị không có chu trình, có thể tìm thứ tự xử lý sao cho mọi dependency được xử lý trước khai báo phụ thuộc vào nó.
+If the graph is acyclic, a processing order can be found so that every dependency is processed before declarations that depend on it.
 
-Với quy ước cạnh A → B nghĩa là A phụ thuộc vào B, thứ tự cần có B trước A.
+With the convention that edge `A → B` means A depends on B, the ordering must place B before A.
 
-Ví dụ:
+For example:
 
 ~~~text
 A -> B
@@ -387,48 +387,48 @@ B -> D
 C -> D
 ~~~
 
-Một thứ tự hợp lệ:
+One valid order:
 
 ~~~text
 D, B, C, A
 ~~~
 
-Hoặc:
+Or:
 
 ~~~text
 D, C, B, A
 ~~~
 
-Có thể có nhiều thứ tự hợp lệ. Điều quan trọng là mọi dependency phải đứng trước dependent.
+Multiple valid orderings may exist. What matters is that every dependency precedes its dependents.
 
-### 9.1 Kahn's algorithm
+### 9.1 Kahn's Algorithm
 
-Một cách sắp xếp là dùng indegree trên đồ thị đã đảo theo hướng dependency → dependent:
+One sorting method uses indegrees on the reversed graph (dependency → dependent):
 
-1. Tính số dependency còn chưa xử lý của mỗi node.
-2. Đưa các node có số dependency bằng 0 vào hàng đợi.
-3. Lấy một node ra, đánh dấu hoàn tất.
-4. Giảm số dependency còn lại của các node phụ thuộc vào nó.
-5. Đưa node vừa đạt 0 vào hàng đợi.
-6. Nếu số node đã xử lý nhỏ hơn tổng số node, phần còn lại chứa chu trình.
+1. Compute the number of unprocessed dependencies for each node.
+2. Enqueue nodes with `0` remaining dependencies.
+3. Dequeue a node and mark it completed.
+4. Decrement the remaining dependency count of nodes that depend on it.
+5. Enqueue any node whose count reaches `0`.
+6. If the number of processed nodes is smaller than total nodes, the remainder contains a cycle.
 
-Độ phức tạp là O(V + E) với hàng đợi phù hợp.
+Complexity is O(V + E) with an appropriate queue.
 
-### 9.2 Khi nào topological sort hữu ích?
+### 9.2 When Is Topological Sort Useful?
 
-- Tính hằng số và giá trị cấu hình.
-- Nạp module theo thứ tự phụ thuộc.
-- Khởi tạo tài nguyên.
-- Sinh mã theo thứ tự khai báo.
-- Chạy các bước build hoặc workflow có dependency.
+- Computing constants and configuration values.
+- Loading modules in dependency order.
+- Initializing resources.
+- Generating code in declaration order.
+- Executing build or workflow steps with dependencies.
 
-Topological sort chỉ áp dụng cho phần quan hệ cần thứ tự tuyến tính. Một nhóm đệ quy hợp lệ có thể cần được gom thành một đơn vị xử lý hoặc phân tích bằng cơ chế riêng.
+Topological sort applies only to relationships requiring linear ordering. A valid recursive group may need to be bundled into a single processing unit or analyzed with a separate mechanism.
 
-## 10. Không phải mọi chu trình đều không hợp lệ
+## 10. Not Every Cycle Is Invalid
 
-Resolver phải hiểu loại khai báo để quyết định chu trình nào được chấp nhận.
+The resolver must understand declaration kinds to decide which cycles are accepted.
 
-### 10.1 Hàm gọi đệ quy và gọi lẫn nhau
+### 10.1 Recursive and Mutually Recursive Functions
 
 ~~~text
 function is_even(n: Integer): Boolean
@@ -440,18 +440,18 @@ function is_odd(n: Integer): Boolean
   else is_even(n - 1)
 ~~~
 
-Hai hàm phụ thuộc lẫn nhau qua lời gọi. Nếu DSL cho phép forward declaration hoặc thu thập chữ ký trước khi phân tích thân hàm, chu trình này có thể hợp lệ.
+The two functions depend on each other via calls. If the DSL allows forward declarations or collects signatures before analyzing function bodies, this cycle can be valid.
 
-Resolver cần phân biệt:
+The resolver needs to distinguish:
 
-- Phân giải tên hàm.
-- Kiểm tra chữ ký và kiểu tham số.
-- Kiểm tra thân hàm.
-- Đánh giá hoặc thực thi lời gọi.
+- Resolving function names.
+- Checking signatures and parameter types.
+- Checking function bodies.
+- Evaluating or executing calls.
 
-Có thể resolve tên và chữ ký của cả hai hàm trước, sau đó mới kiểm tra thân. Việc có thể gọi lẫn nhau không có nghĩa chương trình chắc chắn kết thúc; termination là một vấn đề riêng.
+Names and signatures of both functions can be resolved first, and bodies checked afterward. Being able to call each other does not mean the program is guaranteed to terminate; termination is a separate concern.
 
-### 10.2 Kiểu dữ liệu đệ quy
+### 10.2 Recursive Data Types
 
 ~~~text
 type Node {
@@ -460,93 +460,93 @@ type Node {
 }
 ~~~
 
-Đây là kiểu đệ quy hợp lệ trong nhiều hệ kiểu vì trường next là một tham chiếu có thể vắng mặt. Cấu trúc dữ liệu hữu hạn có thể kết thúc ở null.
+This is a valid recursive type in many type systems because the `next` field is a nullable reference. A finite data structure can terminate at `null`.
 
-Một kiểu alias thuần:
+A pure type alias:
 
 ~~~text
 type A = B
 type B = A
 ~~~
 
-thường không hợp lệ vì A và B chỉ định nghĩa vòng quanh nhau mà không tạo ra cấu trúc cụ thể.
+is usually invalid because `A` and `B` merely define each other circularly without producing a concrete structure.
 
-Ngôn ngữ cần quy định loại tham chiếu nào cho phép recursion: record, class, pointer, reference, collection hoặc function type. Không nên suy ra rằng mọi chu trình type đều hợp lệ.
+The language must specify which reference kinds permit recursion: records, classes, pointers, references, collections, or function types. One should not assume every type cycle is valid.
 
-### 10.3 Module import vòng
+### 10.3 Circular Module Imports
 
 ~~~text
 module A imports B
 module B imports A
 ~~~
 
-Một số ngôn ngữ cho phép module import vòng nếu việc nạp được chia giai đoạn và các khai báo cần thiết có thể được đăng ký trước. Một số ngôn ngữ cấm vì khởi tạo module sẽ phụ thuộc vòng.
+Some languages allow circular module imports if loading is phased and needed declarations can be registered first. Some languages forbid them because module initialization would be circularly dependent.
 
-Ngay cả khi import vòng được phép, thứ tự khởi tạo biến toàn cục vẫn có thể tạo lỗi. Cần tách dependency về tên/chữ ký khỏi dependency về giá trị khởi tạo.
+Even when circular imports are allowed, global variable initialization order can still cause errors. Name/signature dependencies must be separated from initial-value dependencies.
 
-### 10.4 Rule tham chiếu lẫn nhau
+### 10.4 Mutually Referencing Rules
 
-Trong rule engine, hai rule có thể kích hoạt hoặc tham chiếu kết quả của nhau. Điều này có thể tạo vòng đánh giá lặp lại. Hệ thống cần có semantics rõ như:
+In a rule engine, two rules may trigger or reference each other's outputs. This can create repeated evaluation loops. The system needs clear semantics such as:
 
-- Chỉ đánh giá một lượt theo thứ tự cố định.
-- Lặp đến khi đạt trạng thái ổn định (fixed point).
-- Giới hạn số vòng.
-- Phát hiện trạng thái lặp.
-- Từ chối dependency cycle.
+- Evaluating only a single pass in a fixed order.
+- Iterating until reaching a steady state (fixed point).
+- Limiting the number of iterations.
+- Detecting repeating states.
+- Rejecting dependency cycles.
 
-Nếu không có quy tắc dừng, runtime có thể chạy vô hạn.
+Without a stopping rule, the runtime may run indefinitely.
 
-## 11. Phân biệt chu trình phân giải tên với chu trình thực thi
+## 11. Distinguishing Name Resolution Cycles from Execution Cycles
 
-Hai loại chu trình có liên hệ nhưng không đồng nhất.
+The two cycle kinds are related yet not identical.
 
-**Chu trình phân giải tên** xuất hiện khi resolver không thể xác định hoặc hoàn tất một khai báo do các dependency quay lại nhau. Ví dụ, alias A = B và B = A.
+A **name resolution cycle** occurs when the resolver cannot determine or complete a declaration because dependencies loop back on each other. For example, aliases `A = B` and `B = A`.
 
-**Chu trình thực thi** xuất hiện khi chương trình chạy lặp lại một chuỗi lời gọi hoặc workflow. Ví dụ, hàm A gọi B và B gọi A.
+An **execution cycle** occurs when a program repeatedly runs a sequence of calls or a workflow. For example, function `A` calls `B` and `B` calls `A`.
 
-Một chu trình trong call graph có thể hợp lệ nếu có điều kiện dừng. Một chu trình trong đồ thị tính giá trị hằng số có thể không hợp lệ vì không có giá trị khởi đầu.
+A cycle in a call graph can be valid if there is a termination condition. A cycle in a constant-value computation graph can be invalid because there is no starting value.
 
-Vì vậy, không nên dùng một bộ phát hiện chu trình duy nhất rồi từ chối mọi loại vòng. Cần xây đồ thị đúng với giai đoạn và loại phụ thuộc đang xét.
+Therefore, do not use a single cycle detector and reject every kind of cycle. Build graphs matched to the phase and dependency kind under consideration.
 
-## 12. Quy trình phân giải tên có kiểm soát chu trình
+## 12. Cycle-Controlled Name Resolution Process
 
-Một resolver cho DSL có thể chia thành nhiều giai đoạn:
+A DSL resolver can be divided into multiple phases:
 
-### Giai đoạn 1: Thu thập khai báo
+### Phase 1: Collect Declarations
 
-Đọc các khai báo và tạo symbol table cho từng scope hoặc module. Ở bước này, resolver ghi nhận tên, loại symbol, vị trí nguồn và phạm vi.
+Read declarations and create symbol tables for each scope or module. At this step, the resolver records name, symbol kind, source location, and scope.
 
-### Giai đoạn 2: Đăng ký chữ ký
+### Phase 2: Register Signatures
 
-Đăng ký chữ ký hàm, kiểu, rule hoặc khai báo có thể tham chiếu trước. Việc này cho phép phân giải forward reference hợp lệ mà không cần tính ngay mọi giá trị.
+Register signatures of functions, types, rules, or declarations that can be forward-referenced. This allows resolving valid forward references without computing all values immediately.
 
-### Giai đoạn 3: Phân giải tên
+### Phase 3: Resolve Names
 
-Mỗi identifier được ánh xạ đến một SymbolId. Nếu không tìm thấy tên phù hợp, tạo diagnostic undefined name. Nếu có nhiều ứng viên, xử lý ambiguity theo quy tắc scope và import.
+Each identifier is mapped to a `SymbolId`. If no matching name is found, generate an undefined-name diagnostic. If multiple candidates exist, handle ambiguity according to scope and import rules.
 
-### Giai đoạn 4: Xây dependency graph
+### Phase 4: Build Dependency Graph
 
-Từ các tham chiếu đã phân giải, tạo cạnh có nhãn biểu diễn loại phụ thuộc. Không nên xây đồ thị chỉ từ chuỗi tên trước khi biết scope, vì cùng một tên có thể chỉ đến các symbol khác nhau.
+From resolved references, create labeled edges representing dependency kinds. Do not build the graph solely from name strings before knowing scopes, because the same name can refer to different symbols.
 
-### Giai đoạn 5: Phân loại chu trình
+### Phase 5: Classify Cycles
 
-Tìm self-reference, cycle và SCC. Với mỗi nhóm, xác định loại khai báo và quy tắc cho phép recursion.
+Find self-references, cycles, and SCCs. For each group, determine the declaration kinds and rules permitting recursion.
 
-### Giai đoạn 6: Xử lý theo loại
+### Phase 6: Process by Kind
 
-- Hằng số: thường yêu cầu đồ thị không chu trình trước khi tính.
-- Hàm: có thể cho phép mutual recursion nếu chữ ký đã được đăng ký.
-- Kiểu: cho phép recursive type theo quy tắc biểu diễn.
-- Module: áp dụng chính sách import và initialization.
-- Rule/workflow: dùng chính sách cycle hoặc fixed-point riêng nếu được hỗ trợ.
+- Constants: usually require an acyclic graph prior to computation.
+- Functions: may allow mutual recursion if signatures are already registered.
+- Types: allow recursive types according to representation rules.
+- Modules: apply import and initialization policies.
+- Rules/workflows: use cycle or fixed-point policies if supported.
 
-### Giai đoạn 7: Kiểm tra kiểu và giá trị
+### Phase 7: Type and Value Checking
 
-Sau khi tên được liên kết, kiểm tra kiểu, phạm vi, giá trị hằng và các ràng buộc ngữ nghĩa.
+After names are bound, check types, scopes, constant values, and semantic constraints.
 
-### Giai đoạn 8: Lập thứ tự thực thi hoặc đánh giá
+### Phase 8: Determine Execution or Evaluation Order
 
-Với đồ thị không chu trình, topological sort tạo thứ tự xử lý. Với nhóm đệ quy hợp lệ, chuyển cho cơ chế chuyên biệt.
+For acyclic graphs, topological sort produces processing order. For valid recursive groups, hand off to a specialized mechanism.
 
 ~~~text
 Source declarations
@@ -577,11 +577,11 @@ Topological order for acyclic dependencies
 Type checking / evaluation / initialization
 ~~~
 
-## 13. Cách xử lý chu trình không hợp lệ
+## 13. Handling Invalid Cycles
 
-Khi phát hiện chu trình không được phép, resolver nên báo lỗi sớm và đủ thông tin để người viết sửa.
+When a disallowed cycle is detected, the resolver should report the error early with enough information for the author to fix it.
 
-Ví dụ:
+For example:
 
 ~~~text
 constant A = B + 1
@@ -589,7 +589,7 @@ constant B = C + 1
 constant C = A + 1
 ~~~
 
-Thông báo tốt:
+Good message:
 
 ~~~text
 Circular constant dependency:
@@ -600,45 +600,45 @@ B depends on C at config.dsl:2:13
 C depends on A at config.dsl:3:13
 ~~~
 
-Thông báo chỉ nói "circular reference" sẽ khó xử lý nếu chương trình có hàng trăm khai báo.
+A message saying only "circular reference" is hard to act on if the program has hundreds of declarations.
 
-### 13.1 Thông tin nên có trong diagnostic
+### 13.1 Information to Include in Diagnostics
 
-- Mã lỗi ổn định, ví dụ DSL_CIRCULAR_DEPENDENCY.
-- Loại khai báo tạo chu trình.
-- Đường đi chu trình.
-- Vị trí nguồn của từng cạnh phụ thuộc.
-- Vị trí khai báo đầu tiên trong chu trình.
-- Gợi ý cách tách hoặc thay đổi dependency nếu xác định được.
+- A stable error code, such as `DSL_CIRCULAR_DEPENDENCY`.
+- The declaration kind forming the cycle.
+- The cycle path.
+- Source locations of each dependency edge.
+- Location of the first declaration in the cycle.
+- Suggestions on how to break or change dependencies if identifiable.
 
-### 13.2 Chọn vị trí lỗi chính
+### 13.2 Choosing the Primary Error Location
 
-Có thể đánh dấu cạnh đóng chu trình hoặc khai báo mà resolver đang xử lý khi phát hiện vòng. Nhưng nên cung cấp cả đường đi để người dùng hiểu toàn bộ nhóm liên quan.
+You can mark the edge that closes the cycle or the declaration the resolver was processing when detecting the loop. However, the full path should also be provided so users understand the entire related group.
 
-### 13.3 Tránh báo lỗi dây chuyền
+### 13.3 Avoiding Cascading Errors
 
-Nếu A, B và C cùng nằm trong một SCC không hợp lệ, việc đánh dấu từng symbol là unresolved có thể tạo hàng loạt lỗi phụ. Có thể tạo một diagnostic chính cho SCC và đánh dấu các khai báo thành viên là invalid because of cycle để ngăn lỗi thứ cấp không hữu ích.
+If `A`, `B`, and `C` all belong to an invalid SCC, marking every symbol as unresolved can create a flood of secondary errors. Emit one primary diagnostic for the SCC and mark member declarations as invalid due to the cycle to suppress unhelpful secondary errors.
 
-## 14. Một số chiến lược xử lý phụ thuộc vòng
+## 14. Strategies for Handling Circular Dependencies
 
-### 14.1 Cấm chu trình và yêu cầu đồ thị DAG
+### 14.1 Forbidding Cycles and Requiring a DAG
 
-Đây là chiến lược đơn giản cho hằng số, biến cấu hình và các bước khởi tạo cần thứ tự.
+This is a simple strategy for constants, configuration variables, and initialization steps requiring ordering.
 
-Ưu điểm:
+Advantages:
 
-- Dễ hiểu và dễ kiểm tra.
-- Có thể dùng topological sort.
-- Kết quả dễ tái lập.
+- Easy to understand and verify.
+- Can use topological sort.
+- Results are easily reproducible.
 
-Hạn chế:
+Limitations:
 
-- Không hỗ trợ mutual recursion hoặc recursive definitions.
-- Người dùng có thể phải tách khai báo hoặc viết lại mô hình.
+- Does not support mutual recursion or recursive definitions.
+- Users may have to split declarations or rewrite models.
 
-### 14.2 Khai báo trước, định nghĩa sau
+### 14.2 Declare First, Define Later
 
-Với hàm hoặc kiểu, có thể đăng ký tên và chữ ký trước khi phân tích thân:
+For functions or types, names and signatures can be registered before analyzing bodies:
 
 ~~~text
 declare function is_even(Integer): Boolean
@@ -651,25 +651,25 @@ define function is_odd(n)
   if n == 0 then false else is_even(n - 1)
 ~~~
 
-Khi thân is_even tham chiếu is_odd, symbol và chữ ký của is_odd đã tồn tại. Đây là cách phổ biến để hỗ trợ mutual recursion.
+When the body of `is_even` references `is_odd`, the symbol and signature of `is_odd` already exist. This is a common way to support mutual recursion.
 
-### 14.3 Lazy evaluation
+### 14.3 Lazy Evaluation
 
-Thay vì tính một giá trị ngay khi gặp khai báo, runtime có thể trì hoãn cho đến khi giá trị được sử dụng.
+Instead of computing a value immediately when encountering a declaration, the runtime can defer evaluation until the value is used.
 
 ~~~text
 lazy constant A = expensive_expression
 ~~~
 
-Lazy evaluation có thể tránh tính những giá trị không cần thiết, nhưng không tự giải quyết mọi chu trình. Nếu A cần B và B cần A, lần truy cập đầu tiên vẫn có thể quay vòng.
+Lazy evaluation can avoid computing unneeded values, yet it does not automatically solve all cycles. If `A` needs `B` and `B` needs `A`, the first access can still loop.
 
-Runtime cần phát hiện trạng thái đang tính (evaluating) để báo circular evaluation hoặc áp dụng semantics đệ quy được định nghĩa.
+The runtime needs to detect an in-progress evaluation state to report circular evaluation or apply defined recursive semantics.
 
-### 14.4 Fixed-point semantics
+### 14.4 Fixed-Point Semantics
 
-Một số hệ thống rule hoặc phân tích dữ liệu có thể định nghĩa chu trình bằng cách lặp đến khi đạt điểm bất động (fixed point).
+Some rule or data-analysis systems can define cycles by iterating until reaching a fixed point.
 
-Ví dụ, một tập quan hệ được mở rộng dần cho đến khi không thêm được phần tử mới:
+For example, a set of relations expands gradually until no new elements are added:
 
 ~~~text
 repeat
@@ -679,26 +679,26 @@ repeat
 until not changed
 ~~~
 
-Cách này chỉ có thể kết thúc nếu có điều kiện phù hợp, chẳng hạn miền giá trị hữu hạn và phép mở rộng đơn điệu. Nếu không, cần giới hạn vòng lặp hoặc cơ chế phát hiện không hội tụ.
+This approach terminates only under suitable conditions, such as a finite value domain and monotonic expansion. Otherwise, an iteration limit or non-convergence detection mechanism is needed.
 
-Không nên tự áp dụng fixed point cho hằng số thông thường. Đây là một semantics riêng cần được DSL công bố.
+Do not automatically apply fixed-point semantics to ordinary constants. This is a distinct semantics that must be explicitly declared by the DSL.
 
-### 14.5 Dependency injection hoặc tách trách nhiệm
+### 14.5 Dependency Injection or Separation of Responsibilities
 
-Đôi khi vòng phụ thuộc cho thấy mô hình khai báo bị kết hợp quá chặt:
+Sometimes a dependency cycle indicates that the declaration model is too tightly coupled:
 
 ~~~text
 Pricing depends on Tax
 Tax depends on Pricing
 ~~~
 
-Có thể tách phần dữ liệu chung hoặc tạo một abstraction thứ ba mà cả hai cùng phụ thuộc. Tuy nhiên, chỉ nên làm khi quan hệ miền thực sự có thể phân rã; không nên thay đổi mô hình nghiệp vụ chỉ để làm đồ thị hết chu trình.
+Shared data can be extracted or a third abstraction created that both depend on. However, do this only when domain relationships genuinely decompose; do not distort the business model solely to make the graph acyclic.
 
-## 15. Chu trình trong hệ kiểu
+## 15. Cycles in the Type System
 
-Type resolver cần phân biệt alias trong suốt và kiểu có cấu trúc tham chiếu lại chính nó.
+The type resolver must distinguish transparent aliases from structural types referencing themselves.
 
-### 15.1 Alias vòng không có cấu trúc cơ sở
+### 15.1 Circular Aliases Without Base Structure
 
 ~~~text
 type A = B
@@ -706,9 +706,9 @@ type B = C
 type C = A
 ~~~
 
-Nếu alias chỉ thay thế tên bằng kiểu khác, chu trình này không tạo ra kiểu cụ thể. Resolver nên báo lỗi alias cycle.
+If an alias merely substitutes a name with another type, this cycle produces no concrete type. The resolver should report an alias cycle error.
 
-### 15.2 Recursive record
+### 15.2 Recursive Records
 
 ~~~text
 type Tree {
@@ -717,13 +717,13 @@ type Tree {
 }
 ~~~
 
-Kiểu Tree tham chiếu lại Tree thông qua một cấu trúc List. Nếu hệ kiểu hỗ trợ recursive record, đây là một định nghĩa hợp lệ.
+The `Tree` type references `Tree` through a `List` structure. If the type system supports recursive records, this is a valid definition.
 
-### 15.3 Indirection và kích thước kiểu
+### 15.3 Indirection and Type Size
 
-Một số ngôn ngữ yêu cầu recursive type đi qua một lớp indirection như reference, pointer hoặc collection. Lý do có thể liên quan đến việc tính kích thước kiểu.
+Some languages require recursive types to pass through a layer of indirection such as a reference, pointer, or collection. The reason may relate to computing type size.
 
-Ví dụ, một record chứa trực tiếp chính nó theo giá trị:
+For example, a record directly containing itself by value:
 
 ~~~text
 type Node {
@@ -731,7 +731,7 @@ type Node {
 }
 ~~~
 
-có thể tạo kích thước vô hạn nếu không có indirection. Nhưng:
+can have infinite size without indirection. However:
 
 ~~~text
 type Node {
@@ -739,30 +739,30 @@ type Node {
 }
 ~~~
 
-có thể hợp lệ nếu nullable reference có kích thước cố định. Quy tắc cụ thể tùy mô hình kiểu của DSL.
+can be valid if a nullable reference has a fixed size. Specific rules depend on the DSL's type model.
 
-### 15.4 Recursive type và type checking
+### 15.4 Recursive Types and Type Checking
 
-Type checker có thể cần:
+The type checker may need to:
 
-- Đăng ký type symbol trước khi resolve field.
-- Theo dõi type đang được resolve.
-- Phân biệt chu trình được phép qua indirection với alias cycle.
-- Xây type graph hoặc type constructor.
-- Tránh đệ quy vô hạn khi so sánh hai kiểu đệ quy.
+- Register type symbols before resolving fields.
+- Track types currently being resolved.
+- Distinguish permitted cycles through indirection from alias cycles.
+- Build a type graph or type constructors.
+- Avoid infinite recursion when comparing two recursive types.
 
-Khi so sánh recursive types, một thuật toán có thể ghi nhận cặp kiểu đã kiểm tra để không lặp lại cùng một cặp vô hạn.
+When comparing recursive types, an algorithm can record already checked type pairs so it does not repeat the same pair infinitely.
 
-## 16. Chu trình trong module và khởi tạo
+## 16. Cycles in Modules and Initialization
 
-Module có thể phụ thuộc lẫn nhau ở hai cấp độ khác nhau:
+Modules can depend on each other at two different levels:
 
-1. **Compile-time dependency:** cần module khác để tìm kiểu, hàm hoặc khai báo.
-2. **Initialization dependency:** cần giá trị hoặc trạng thái runtime của module khác khi khởi tạo.
+1. **Compile-time dependency:** needing another module to find types, functions, or declarations.
+2. **Initialization dependency:** needing runtime values or states of another module during initialization.
 
-Một ngôn ngữ có thể cho phép vòng import ở cấp compile-time nhưng cấm vòng khởi tạo.
+A language may allow compile-time import cycles while forbidding initialization cycles.
 
-Ví dụ:
+For example:
 
 ~~~text
 module A
@@ -774,23 +774,23 @@ module B
   let value = A.a + 1
 ~~~
 
-Nếu A.a cần B.value và B.value lại cần A.a, initialization cycle xuất hiện. Resolver có thể phân giải được cả hai tên nhưng runtime không thể khởi tạo giá trị theo thứ tự thông thường.
+If `A.a` needs `B.value` and `B.value` needs `A.a`, an initialization cycle occurs. The resolver can resolve both names, yet the runtime cannot initialize values in a normal order.
 
-Cần xác định:
+It is necessary to specify:
 
-- Module được nạp theo thứ tự nào?
-- Các symbol có được đăng ký trước khi khởi tạo không?
-- Global initializer có được phép tham chiếu module khác không?
-- Có lazy initialization không?
-- Nếu truy cập một giá trị đang khởi tạo thì lỗi gì xảy ra?
+- In what order are modules loaded?
+- Are symbols registered before initialization?
+- Are global initializers allowed to reference other modules?
+- Is there lazy initialization?
+- What error occurs if a value currently being initialized is accessed?
 
-Không nên coi việc import thành công là bằng chứng rằng khởi tạo module chắc chắn hợp lệ.
+A successful import should not be taken as proof that module initialization is guaranteed to be valid.
 
-## 17. Scope, shadowing và tham chiếu vòng
+## 17. Scope, Shadowing, and Circular References
 
-Name resolver phải xây dependency graph sau khi xác định đúng symbol. Cùng một tên ở các scope khác nhau có thể tham chiếu đến các khai báo khác nhau.
+The name resolver must build the dependency graph after determining the exact symbols. The same name in different scopes can reference different declarations.
 
-Ví dụ:
+For example:
 
 ~~~text
 let rate = 5
@@ -801,173 +801,173 @@ scope {
 }
 ~~~
 
-Trong scope bên trong, total phụ thuộc vào rate nội bộ có giá trị 10, không phải rate bên ngoài. Nếu đồ thị chỉ dùng chuỗi rate, resolver có thể tạo dependency sai.
+Inside the inner scope, `total` depends on the local `rate` with value `10`, not the outer `rate`. If the graph used only the string `rate`, the resolver might create wrong dependencies.
 
-### 17.1 Dùng SymbolId thay cho tên hiển thị
+### 17.1 Using SymbolId Instead of Display Names
 
-Mỗi khai báo sau khi thu thập nên có định danh duy nhất:
+Each collected declaration should have a unique identifier:
 
 ~~~text
 SymbolId: moduleA.scope1.rate
 SymbolId: moduleA.scope2.rate
 ~~~
 
-Các cạnh dependency trỏ đến SymbolId. Tên hiển thị vẫn được giữ để tạo diagnostics.
+Dependency edges point to `SymbolId`. Display names are still kept for generating diagnostics.
 
-### 17.2 Import và alias
+### 17.2 Imports and Aliases
 
-Nếu module import một tên dưới alias, resolver phải liên kết alias với symbol gốc:
+If a module imports a name under an alias, the resolver must bind the alias to the original symbol:
 
 ~~~text
 import pricing.discount as discount_rule
 ~~~
 
-Tham chiếu discount_rule và pricing.discount có thể cùng trỏ đến một symbol. Không nên tạo hai node dependency cho cùng một khai báo chỉ vì có hai tên truy cập.
+References to `discount_rule` and `pricing.discount` can both point to the same symbol. Do not create two dependency nodes for the same declaration merely because two access names exist.
 
-### 17.3 Shadowing không tự tạo chu trình
+### 17.3 Shadowing Does Not Automatically Create a Cycle
 
-Một khai báo nội bộ cùng tên với khai báo bên ngoài không nhất thiết tham chiếu chính nó. Quy tắc scope xác định tên nào được chọn. Chu trình chỉ được xác định sau khi name binding hoàn tất.
+An inner declaration with the same name as an outer declaration does not necessarily reference itself. Scoping rules determine which name is selected. Cycles are determined only after name binding completes.
 
-## 18. Tái phân giải khi có thay đổi
+## 18. Re-Resolving When Edits Occur
 
-Trong IDE hoặc hệ thống cấu hình động, người dùng có thể sửa một khai báo sau khi resolver đã xây dependency graph.
+In an IDE or dynamic configuration system, a user may edit a declaration after the resolver has built the dependency graph.
 
-Ví dụ ban đầu:
+Original example:
 
 ~~~text
 A = B + 1
 B = 10
 ~~~
 
-Sau khi sửa B:
+After editing `B`:
 
 ~~~text
 B = A + 1
 ~~~
 
-Đồ thị trước đó không có chu trình; đồ thị mới có A ↔ B.
+The previous graph had no cycle; the new graph has `A ↔ B`.
 
-Nếu hệ thống hỗ trợ incremental resolution, cần xác định:
+If the system supports incremental resolution, it must determine:
 
-- Những node nào bị ảnh hưởng khi một khai báo đổi.
-- Cạnh dependency cũ nào cần xóa.
-- Các dependency mới nào cần thêm.
-- SCC nào cần tính lại.
-- Kết quả đã cache nào phải vô hiệu hóa.
-- Diagnostics cũ nào cần xóa hoặc cập nhật.
+- Which nodes are affected when a declaration changes.
+- Which old dependency edges need removal.
+- Which new dependencies need addition.
+- Which SCCs need recomputation.
+- Which cached results must be invalidated.
+- Which old diagnostics need removal or updating.
 
-Một cách đơn giản là xây lại toàn bộ đồ thị khi file thay đổi. Với dự án lớn, có thể cập nhật theo vùng phụ thuộc, nhưng cần bảo đảm không giữ cạnh cũ gây báo lỗi sai.
+A simple approach rebuilds the entire graph when a file changes. For large projects, updates can be scoped to dependent regions, provided stale edges are not left behind to trigger false errors.
 
-## 19. Kiểm thử tham chiếu vòng
+## 19. Testing Circular References
 
-Nên kiểm thử riêng thuật toán đồ thị và ngữ nghĩa của từng loại khai báo.
+Graph algorithms and the semantics of each declaration kind should be tested separately.
 
-### 19.1 Các trường hợp đồ thị cơ bản
+### 19.1 Basic Graph Cases
 
-| Đồ thị | Kết quả mong đợi |
+| Graph | Expected Result |
 |---|---|
-| A → B, B không có dependency | Không có chu trình |
-| A → A | Vòng trực tiếp |
-| A → B, B → A | Vòng hai node |
-| A → B → C → A | Vòng nhiều node |
-| A → B, C → B | Không có chu trình chỉ vì chia sẻ dependency |
-| A → B → C, D → E | Hai nhánh độc lập, không chu trình |
-| Hai SCC riêng | Phát hiện đúng từng nhóm |
+| `A → B`, `B` has no dependencies | No cycle |
+| `A → A` | Direct cycle |
+| `A → B`, `B → A` | Two-node cycle |
+| `A → B → C → A` | Multi-node cycle |
+| `A → B`, `C → B` | No cycle merely from sharing a dependency |
+| `A → B → C`, `D → E` | Two independent branches, no cycle |
+| Two separate SCCs | Each group detected accurately |
 
-### 19.2 Kiểm thử phân loại theo loại khai báo
+### 19.2 Testing Classification by Declaration Kind
 
-- Hằng số tự tham chiếu phải bị từ chối nếu không có semantics đệ quy.
-- Hai hằng số phụ thuộc lẫn nhau phải bị phát hiện.
-- Hàm gọi lẫn nhau được chấp nhận nếu DSL hỗ trợ mutual recursion.
-- Alias kiểu vòng phải bị từ chối nếu alias trong suốt.
-- Recursive record hợp lệ phải được chấp nhận theo quy tắc type system.
-- Module import vòng và module initialization vòng phải được phân biệt.
+- Self-referential constants must be rejected if there is no recursive semantics.
+- Two mutually dependent constants must be detected.
+- Mutually calling functions are accepted if the DSL supports mutual recursion.
+- Circular type aliases must be rejected if aliases are transparent.
+- Valid recursive records must be accepted per type system rules.
+- Circular module imports and circular module initializations must be distinguished.
 
-### 19.3 Kiểm thử diagnostics
+### 19.3 Testing Diagnostics
 
-Xác nhận:
+Verify:
 
-- Đường đi chu trình đúng.
-- Mọi cạnh có vị trí nguồn.
-- Tên hiển thị đúng scope.
-- Một SCC không tạo hàng loạt lỗi thứ cấp khó hiểu.
-- Diagnostic ổn định khi thứ tự duyệt thay đổi.
+- Cycle path is accurate.
+- All edges have source locations.
+- Displayed names match their scopes.
+- One SCC does not generate a flood of confusing secondary errors.
+- Diagnostics remain stable when traversal order changes.
 
-### 19.4 Kiểm thử quy mô
+### 19.4 Scale Testing
 
-Với đồ thị lớn, kiểm tra:
+For large graphs, check:
 
-- Thời gian phát hiện chu trình.
-- Bộ nhớ của adjacency list và stack.
-- Đồ thị sâu có gây tràn stack DFS đệ quy không.
-- Nhiều dependency trùng có làm tăng công việc không cần thiết không.
+- Cycle detection time.
+- Memory of adjacency lists and stacks.
+- Whether deep graphs overflow a recursive DFS stack.
+- Whether duplicate dependencies create unnecessary work.
 
-Nếu đồ thị có thể sâu hàng chục nghìn node, cân nhắc DFS iterative hoặc giới hạn kích thước đầu vào.
+If graphs can reach tens of thousands of nodes in depth, consider iterative DFS or input size limits.
 
-## 20. Những sai lầm thường gặp
+## 20. Common Mistakes
 
-### Từ chối mọi chu trình
+### Rejecting All Cycles
 
-Điều này có thể loại bỏ cả mutual recursion hoặc recursive type hợp lệ.
+This can rule out valid mutual recursion or recursive types.
 
-**Cách khắc phục:** phân loại cạnh và loại khai báo; định nghĩa rõ loại recursion được phép.
+**Remedy:** classify edges and declaration kinds; clearly define permitted recursion kinds.
 
-### Chỉ kiểm tra tên xuất hiện trước hay sau
+### Checking Only Whether Names Appear Before or After
 
-Forward reference không đồng nghĩa với circular reference. Đổi thứ tự khai báo không sửa được một chu trình thực sự.
+Forward references are not synonymous with circular references. Reordering declarations cannot fix a true cycle.
 
-**Cách khắc phục:** xây dependency graph từ symbol đã phân giải.
+**Remedy:** build the dependency graph from resolved symbols.
 
-### Dùng tên văn bản làm node
+### Using Text Names as Nodes
 
-Hai scope có thể có cùng tên nhưng là hai symbol khác nhau.
+Two scopes can have the same name yet be two distinct symbols.
 
-**Cách khắc phục:** dùng SymbolId duy nhất và giữ source location.
+**Remedy:** use unique `SymbolId`s and preserve source locations.
 
-### Chỉ dùng một cờ visited
+### Using Only a Single `visited` Flag
 
-Một node được thăm từ nhánh khác có thể bị nhầm là chu trình.
+A node visited from another branch might be mistaken for a cycle.
 
-**Cách khắc phục:** dùng trạng thái WHITE/GRAY/BLACK hoặc thuật toán SCC.
+**Remedy:** use `WHITE`/`GRAY`/`BLACK` states or an SCC algorithm.
 
-### Phát hiện chu trình quá muộn
+### Detecting Cycles Too Late
 
-Nếu đợi đến lúc đánh giá từng giá trị mới phát hiện vòng, lỗi khó truy nguyên và có thể gây đệ quy vô hạn.
+If waiting until evaluating each value to detect a cycle, errors are hard to trace and can cause infinite recursion.
 
-**Cách khắc phục:** phân tích dependency graph trước khi tính các khai báo cần thứ tự.
+**Remedy:** analyze the dependency graph before computing declarations that require ordering.
 
-### Nhầm call cycle với constant cycle
+### Confusing Call Cycles with Constant Cycles
 
-Hàm gọi lẫn nhau có thể hợp lệ; hằng số tính lẫn nhau thường không có điểm khởi đầu.
+Mutually calling functions can be valid; mutually computed constants usually lack a starting point.
 
-**Cách khắc phục:** tạo dependency graph riêng cho từng loại ngữ nghĩa hoặc gắn nhãn cạnh.
+**Remedy:** build separate dependency graphs per semantic kind or label edges.
 
-### Báo lỗi không có đường đi
+### Reporting Errors Without Paths
 
-Thông báo chung chung không giúp người dùng biết phải sửa khai báo nào.
+Generic messages do not help users know which declarations to fix.
 
-**Cách khắc phục:** báo chu trình, vị trí của các tham chiếu và loại dependency.
+**Remedy:** report the cycle, locations of references, and dependency kind.
 
-## 21. Quy trình thiết kế hỗ trợ tham chiếu vòng
+## 21. Design Process for Supporting Circular References
 
-Khi xây dựng name resolver cho DSL, có thể thực hiện:
+When building a name resolver for a DSL, you can perform:
 
-1. **Xác định loại khai báo:** hằng số, hàm, kiểu, module, rule hay cấu hình.
-2. **Định nghĩa chính sách recursion:** loại nào cấm, loại nào cho phép và điều kiện đi kèm.
-3. **Thu thập symbol:** tạo SymbolId và scope trước khi phân tích dependency.
-4. **Resolve tên:** liên kết từng identifier với symbol chính xác.
-5. **Ghi nhận dependency:** tạo cạnh có loại và source span.
-6. **Phân tích đồ thị:** dùng DFS, SCC hoặc topological sort phù hợp.
-7. **Phân loại chu trình:** tách chu trình không hợp lệ khỏi recursion được hỗ trợ.
-8. **Xử lý theo giai đoạn:** đăng ký chữ ký, resolve thân, tính giá trị hoặc khởi tạo.
-9. **Tạo diagnostics:** nêu đường đi, vị trí và cách khắc phục.
-10. **Kiểm thử:** bao phủ vòng trực tiếp, gián tiếp, nhiều SCC, scope và loại khai báo.
+1. **Identify declaration kinds:** constants, functions, types, modules, rules, or configurations.
+2. **Define recursion policies:** which kinds are forbidden, which are allowed, and under what conditions.
+3. **Collect symbols:** create `SymbolId`s and scopes before analyzing dependencies.
+4. **Resolve names:** bind each identifier to the exact symbol.
+5. **Record dependencies:** create edges with kinds and source spans.
+6. **Analyze the graph:** use DFS, SCCs, or topological sort as appropriate.
+7. **Classify cycles:** separate invalid cycles from supported recursion.
+8. **Process in phases:** register signatures, resolve bodies, compute values, or initialize.
+9. **Generate diagnostics:** state path, locations, and remedies.
+10. **Test:** cover direct cycles, indirect cycles, multiple SCCs, scopes, and declaration kinds.
 
-Với DSL nhỏ, DFS có thể đủ. Với compiler hoặc cấu hình lớn cần báo nhiều nhóm lỗi, SCC và đồ thị có nhãn sẽ hữu ích hơn.
+For small DSLs, DFS may suffice. For large compilers or configurations needing to report multiple error groups, SCCs and labeled graphs are more useful.
 
-## 22. Ví dụ tổng hợp
+## 22. Comprehensive Example
 
-Giả sử DSL có ba loại khai báo: hằng số, hàm và kiểu:
+Suppose a DSL has three declaration kinds: constants, functions, and types:
 
 ~~~text
 constant BASE_PRICE = TAXED_PRICE - TAX
@@ -986,30 +986,30 @@ type Tree {
 }
 ~~~
 
-Resolver cần xử lý khác nhau:
+The resolver needs to handle them differently:
 
-- BASE_PRICE và TAXED_PRICE tạo chu trình hằng số, cần báo lỗi nếu hằng số phải tính ngay.
-- TAX không nằm trong chu trình và có thể phân giải độc lập.
-- is_even và is_odd gọi lẫn nhau; có thể hợp lệ nếu chữ ký được đăng ký trước và mutual recursion được hỗ trợ.
-- Tree là recursive type; có thể hợp lệ vì cấu trúc List tạo indirection theo quy tắc type system.
+- `BASE_PRICE` and `TAXED_PRICE` form a constant cycle, which must be reported as an error if constants must be computed immediately.
+- `TAX` is not in the cycle and can be resolved independently.
+- `is_even` and `is_odd` call each other; this can be valid if signatures are pre-registered and mutual recursion is supported.
+- `Tree` is a recursive type; this can be valid because the `List` structure introduces indirection per type-system rules.
 
-Ví dụ này cho thấy một chương trình có thể đồng thời chứa chu trình hợp lệ và không hợp lệ. Phân tích theo loại khai báo giúp resolver đưa ra quyết định chính xác hơn.
+This example shows that a single program can simultaneously contain valid and invalid cycles. Analyzing by declaration kind helps the resolver make more accurate decisions.
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-Check Questions
 
-1. Phân biệt forward reference, undefined name và circular reference.
-2. Đồ thị dependency biểu diễn điều gì và cạnh A → B có thể được hiểu như thế nào?
-3. Phân biệt vòng trực tiếp và vòng gián tiếp.
-4. DFS dùng trạng thái WHITE, GRAY và BLACK để phát hiện chu trình ra sao?
-5. Vì sao SCC hữu ích khi cần báo nhiều nhóm phụ thuộc vòng?
-6. Topological sort có thể dùng trong giai đoạn nào của resolver?
-7. Vì sao mutual recursion giữa các hàm có thể hợp lệ?
-8. Phân biệt alias type cycle với recursive record.
-9. Vì sao import cycle khác initialization cycle?
-10. Vì sao dependency graph nên dùng SymbolId thay vì tên văn bản?
-11. Lazy evaluation có tự động giải quyết circular dependency không?
-12. Khi nào fixed-point evaluation có thể là một semantics phù hợp?
-13. Một diagnostic tốt cho circular reference cần chứa thông tin nào?
-14. Làm thế nào để tái phân giải dependency khi một khai báo thay đổi?
+1. Distinguish forward references, undefined names, and circular references.
+2. What does a dependency graph represent, and how can an edge `A → B` be interpreted?
+3. Distinguish direct cycles and indirect cycles.
+4. How does DFS use `WHITE`, `GRAY`, and `BLACK` states to detect cycles?
+5. Why are SCCs useful when multiple circular-dependency groups need to be reported?
+6. At which phase of a resolver can topological sort be used?
+7. Why can mutual recursion between functions be valid?
+8. Distinguish an alias type cycle from a recursive record.
+9. Why does an import cycle differ from an initialization cycle?
+10. Why should a dependency graph use `SymbolId` instead of text names?
+11. Does lazy evaluation automatically solve all circular dependencies?
+12. When can fixed-point evaluation be an appropriate semantics?
+13. What information should a good diagnostic for a circular reference contain?
+14. How do you re-resolve dependencies when a declaration changes?
 
-Tham chiếu vòng cần được phân tích theo loại dependency và giai đoạn xử lý. Khi resolver liên kết đúng symbol, xây đồ thị có hướng, phát hiện chu trình và áp dụng chính sách recursion rõ ràng, DSL có thể hỗ trợ những dạng đệ quy hợp lệ đồng thời từ chối các vòng phụ thuộc không thể giải quyết.
+Circular references must be analyzed by dependency kind and processing phase. When the resolver binds the right symbols, builds directed graphs, detects cycles, and applies clear recursion policies, a DSL can support valid forms of recursion while rejecting unresolvable dependency cycles.

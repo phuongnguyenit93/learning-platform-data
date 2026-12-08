@@ -1,25 +1,25 @@
-# Tránh service khổng lồ và tầng trung gian chỉ chuyển tiếp lời gọi
+# Avoiding God Services and Pass-Through Middle Layers
 
-Trong ứng dụng phân tầng, các lớp `Service` thường là nơi dễ tích tụ trách nhiệm nhất. Một service ban đầu chỉ xử lý một ca sử dụng có thể dần nhận thêm chức năng tạo, sửa, hủy, tìm kiếm, báo cáo, gửi email và tích hợp thanh toán. Kết quả là một lớp biết quá nhiều về nhiều phần của hệ thống, khó kiểm thử và thay đổi ở một chức năng có thể làm hỏng chức năng khác.
+In a layered application, `Service` classes are often the easiest place for responsibilities to accumulate. A service that initially handles one use case can gradually take on creating, editing, cancelling, searching, reporting, sending emails, and integrating payments. The result is a class that knows too much about too many parts of the system, is hard to test, and where a change in one feature can break another.
 
-Ở chiều ngược lại, một số ứng dụng tạo quá nhiều lớp trung gian nhưng mỗi lớp chỉ gọi tiếp phương thức của lớp kế tiếp mà không tạo ra ranh giới, chính sách hay chuyển đổi có ý nghĩa. Luồng xử lý dài hơn, việc điều hướng khó hơn, trong khi sự phụ thuộc thực tế vẫn giữ nguyên.
+At the opposite extreme, some applications create too many intermediate layers where each class merely forwards calls to the next without introducing a meaningful boundary, policy, or transformation. Processing paths become longer and navigation becomes harder, while actual dependencies remain unchanged.
 
-Hai vấn đề này thường xuất hiện cùng nhau khi nhóm hiểu kiến trúc phân tầng như yêu cầu phải có một lớp cho mọi thao tác hoặc một số tầng cố định. Kiến trúc phân tầng nhằm tách trách nhiệm trình bày, điều phối use case, quy tắc nghiệp vụ và truy cập dữ liệu. Số lớp và độ dày của từng tầng cần phản ánh nhu cầu thực tế của hệ thống.
+These two problems often appear together when a team interprets layered architecture as requiring a class for every operation or a fixed number of layers. Layered architecture aims to separate presentation responsibilities, use case orchestration, business rules, and data access. The number of classes and the thickness of each layer should reflect the actual needs of the system.
 
-## 1. Nhận diện service khổng lồ
+## 1. Identifying a God Service
 
-Service khổng lồ (God Service hoặc God Class) không được xác định chỉ bằng số dòng code. Một lớp có nhiều dòng vẫn có thể có trách nhiệm rõ ràng; ngược lại, một lớp ngắn có thể nắm quyền điều phối nhiều phần không liên quan. Hãy xem xét mức độ tập trung trách nhiệm và các lý do khiến lớp phải thay đổi.
+A God Service (or God Class) is not defined solely by line count. A class with many lines can still have a clear responsibility; conversely, a short class can hold orchestration control over many unrelated parts. Look at the cohesion of responsibilities and the reasons that force the class to change.
 
-Các dấu hiệu thường gặp:
+Common symptoms:
 
-- Một lớp có các phương thức cho nhiều use case khác nhau, chẳng hạn tạo đơn, hủy đơn, hoàn tiền, tìm kiếm, xuất báo cáo và gửi thông báo.
-- Constructor nhận quá nhiều dependency thuộc nhiều lĩnh vực: repository đơn hàng, khách hàng, kho, thanh toán, email, lưu tệp, báo cáo và cấu hình.
-- Nhiều phương thức có các nhánh điều kiện lớn theo trạng thái, loại khách hàng hoặc loại giao dịch; các quy tắc tương tự bị lặp ở nhiều nhánh.
-- Một thay đổi nhỏ về chính sách kho hoặc thanh toán buộc phải sửa lớp đang chứa cả chức năng đọc và báo cáo.
-- Unit test phải mock rất nhiều dependency, thiết lập dữ liệu phức tạp và thường chỉ kiểm tra một nhánh nhỏ của lớp.
-- Các nhóm khác nhau cùng sửa một lớp, dễ xung đột khi merge và khó xác định ai sở hữu quy tắc nào.
+- One class contains methods for many different use cases, such as placing orders, cancelling orders, refunds, searching, exporting reports, and sending notifications.
+- The constructor accepts too many dependencies across unrelated areas: order, customer, inventory, payment, email, file storage, reporting, and configuration repositories.
+- Many methods contain large conditional branches based on status, customer type, or transaction type; similar rules are duplicated across branches.
+- A minor change in inventory or payment policy forces modifying a class that also contains read and reporting logic.
+- Unit tests have to mock a large number of dependencies, set up complex data, and often only verify a small branch of the class.
+- Different teams edit the same class simultaneously, causing merge conflicts and making it unclear who owns which rules.
 
-Ví dụ một service có xu hướng trở thành điểm tập trung:
+Example of a service tending to become a central dumping ground:
 
 ```java
 @Service
@@ -53,22 +53,22 @@ class OrderService {
 }
 ```
 
-Việc một service có nhiều dependency không tự động chứng minh thiết kế sai. Nhưng nếu các dependency phục vụ những use case độc lập, lớp đang có nhiều lý do để thay đổi và ranh giới trách nhiệm không còn rõ. Đây là tín hiệu cần xem lại cách nhóm hành vi.
+A service having many dependencies does not automatically prove a bad design. However, if those dependencies serve independent use cases, the class has multiple reasons to change and its responsibility boundaries are no longer clear. That is a signal to reconsider how behavior is grouped.
 
-## 2. Tách trách nhiệm theo use case và khái niệm nghiệp vụ
+## 2. Separating Responsibilities by Use Case and Business Concept
 
-Trong kiến trúc phân tầng, mỗi phần nên giữ loại quyết định phù hợp:
+In a layered architecture, each part should hold the appropriate kind of decision:
 
-| Phần | Nên chịu trách nhiệm | Không nên trở thành nơi chứa |
+| Part | Should Be Responsible For | Should Not Become a Place For |
 |---|---|---|
-| Presentation/controller | HTTP, xác thực đầu vào ở biên, chuyển request/response và mã trạng thái | Quy tắc nghiệp vụ hoặc truy vấn SQL |
-| Application service | Điều phối một use case, gọi các port và domain behavior, xác định ranh giới giao dịch | Toàn bộ phép tính và bất biến nghiệp vụ của mọi chức năng |
-| Domain model/domain service | Bất biến, hành vi và chính sách có ý nghĩa nghiệp vụ | HTTP, JPA, gửi email hoặc chi tiết giao thức |
-| Infrastructure adapter | Thực hiện I/O bằng JPA, JDBC, HTTP, SMTP, file/object storage | Quyết định nghiệp vụ về việc có được đặt/hủy/hoàn tiền hay không |
+| Presentation/controller | HTTP, boundary input validation, request/response conversion and status codes | Business rules or SQL queries |
+| Application service | Orchestrating a use case, calling ports and domain behavior, defining transaction boundaries | All calculations and business invariants for every feature |
+| Domain model/domain service | Invariants, behavior, and policies with business meaning | HTTP, JPA, sending emails, or protocol details |
+| Infrastructure adapter | Performing I/O via JPA, JDBC, HTTP, SMTP, file/object storage | Business decisions on whether placing/cancelling/refunding is allowed |
 
-Một cách tổ chức thường hữu ích là nhóm application service theo hành động hoặc use case: `PlaceOrderService`, `CancelOrderService`, `GetOrderDetailsService`. Tên lớp cho biết nó điều phối việc gì. Tuy nhiên, không cần tạo lớp riêng cho mọi dòng lệnh. Nếu một số thao tác nhỏ thuộc cùng một use case, có cùng lý do thay đổi và dễ hiểu khi đặt cạnh nhau, chúng có thể ở cùng một lớp.
+A commonly useful organization is grouping application services by action or use case: `PlaceOrderService`, `CancelOrderService`, `GetOrderDetailsService`. The class name tells you what it orchestrates. However, there is no need to create a separate class for every single line of code. If several small operations belong to the same use case, share the same reason to change, and are easy to understand side by side, they can live in the same class.
 
-Ví dụ, các hành động tạo và hủy đơn có thể tách riêng vì chúng có quy trình, dependency và chính sách khác nhau:
+For example, placing and cancelling an order can be separated because they have different workflows, dependencies, and policies:
 
 ```java
 @Service
@@ -132,13 +132,13 @@ class CancelOrderService {
 }
 ```
 
-Đây là mã minh họa về ranh giới use case, đã lược bỏ xử lý lỗi và một số chi tiết tích hợp. Hai service có thể dùng chung repository và port, nhưng không cần gom vào một `OrderService` chỉ vì cùng thao tác với đơn hàng. Trong hệ thống thực tế, gọi cổng hoàn tiền hoặc kho bên ngoài không trở thành một phần nguyên tử của transaction database chỉ nhờ `@Transactional`; cần thiết kế retry, idempotency, outbox hoặc quy trình bù trừ theo yêu cầu nhất quán.
+This is illustrative code demonstrating use case boundaries, omitting error handling and certain integration details. Both services can share repositories and ports, without having to be lumped into a single `OrderService` just because they both operate on orders. In a real system, calling an external refund or inventory gateway does not become an atomic part of the database transaction merely because of `@Transactional`; retry, idempotency, outbox, or compensation workflows must be designed according to consistency requirements.
 
-## 3. Đưa quy tắc về đúng nơi sở hữu
+## 3. Moving Rules Back to Their Rightful Owner
 
-Tách một service lớn thành nhiều application service sẽ không giải quyết triệt để nếu mọi quy tắc vẫn nằm trong các service mới. Hãy xem quy tắc nào thuộc về trạng thái của entity hoặc value object và chuyển hành vi tới nơi sở hữu dữ liệu đó.
+Splitting a large service into multiple application services will not fully solve the problem if all rules still reside inside the new services. Examine which rules belong to the state of an entity or value object and move behavior to the place that owns that data.
 
-Ví dụ, kiểm tra đơn hàng có thể hủy hay không là quy tắc của đơn hàng:
+For example, checking whether an order can be cancelled is a rule of the order:
 
 ```java
 public class Order {
@@ -156,17 +156,17 @@ public class Order {
 }
 ```
 
-Application service tải `Order`, gọi `order.cancel(...)`, rồi điều phối lưu trữ và các bước liên quan. Như vậy, controller hoặc tác vụ nền không thể bỏ qua bất biến chỉ vì chúng gọi một đường xử lý khác.
+The application service loads `Order`, calls `order.cancel(...)`, and then coordinates persistence and related steps. That way, controllers or background jobs cannot bypass invariants just because they invoke a different entry path.
 
-Một quy tắc liên quan nhiều đối tượng và không thuộc tự nhiên về một entity có thể đặt trong domain service hoặc policy. Ví dụ, chính sách tính phí giao hàng có thể cần hạng thành viên, địa chỉ và tổng giá trị đơn. Domain service biểu đạt quy tắc đó; application service vẫn chịu trách nhiệm lấy dữ liệu và quyết định thời điểm gọi.
+A rule involving multiple objects that does not naturally belong to one entity can live in a domain service or policy. For instance, a shipping fee calculation policy may require membership tier, address, and order total. The domain service expresses that rule; the application service remains responsible for fetching data and deciding when to invoke it.
 
-Không nên tạo `OrderDomainService` chỉ để chuyển tiếp `order.cancel()` hoặc tạo `OrderApplicationService` chỉ để gọi `OrderRepository.save()`. Khi hành vi thuộc tự nhiên về entity, hãy để entity thực hiện. Khi thao tác chỉ là I/O, repository adapter thực hiện. Service cần tồn tại khi nó điều phối một use case hoặc biểu đạt một quy tắc miền có ý nghĩa.
+Do not create an `OrderDomainService` just to forward `order.cancel()` or an `OrderApplicationService` just to call `OrderRepository.save()`. When behavior naturally belongs to an entity, let the entity perform it. When an operation is purely I/O, the repository adapter performs it. A service should exist when it orchestrates a use case or expresses a meaningful domain rule.
 
-## 4. Nhận diện tầng trung gian chỉ chuyển tiếp lời gọi
+## 4. Identifying Pass-Through Middle Layers
 
-Một tầng trung gian (pass-through layer) thường chỉ nhận tham số rồi gọi lớp khác với cùng tham số, nhận kết quả rồi trả nguyên vẹn. Nếu nhiều lớp liên tiếp đều làm như vậy, đường đi của một request dài nhưng không có thêm trách nhiệm.
+A pass-through layer typically receives parameters, calls another class with the same parameters, receives the result, and returns it unchanged. If multiple consecutive layers do this, the call path of a request becomes long without adding any responsibility.
 
-Ví dụ:
+Example:
 
 ```java
 @RestController
@@ -208,105 +208,105 @@ class OrderService {
 }
 ```
 
-Nếu `OrderFacade` không áp dụng chính sách, không chuyển đổi hợp đồng, không điều phối thêm use case và không tạo ranh giới độc lập, nó chỉ tăng một bước điều hướng. Có thể bỏ lớp này để controller gọi trực tiếp application service.
+If `OrderFacade` applies no policy, performs no contract translation, orchestrates no additional use case, and creates no independent boundary, it only adds an extra navigation step. This class can be removed so the controller calls the application service directly.
 
-Tuy nhiên, đừng đánh đồng một lớp mỏng với một lớp vô ích. Controller thường mỏng vì trách nhiệm của nó là chuyển giao thức HTTP sang use case; repository adapter có thể mỏng vì trách nhiệm của nó là triển khai port bằng JPA; application service có thể chỉ có vài dòng nhưng vẫn có ý nghĩa vì nó xác định transaction hoặc thứ tự các bước. Độ dài code không phải tiêu chí duy nhất.
+However, do not equate a thin class with a useless class. A controller is typically thin because its responsibility is translating the HTTP protocol to a use case; a repository adapter can be thin because its responsibility is implementing a port using JPA; an application service may be only a few lines long yet still be meaningful because it defines transaction scope or step ordering. Code length is not the sole criterion.
 
-## 5. Khi nào tầng trung gian có giá trị?
+## 5. When Does a Middle Layer Have Value?
 
-Một lớp chuyển tiếp có thể đáng giữ nếu nó tạo ra một trong các giá trị sau:
+A forwarding layer may be worth keeping if it provides one of the following values:
 
-| Giá trị | Ví dụ | Vì sao giữ lớp đó có ích |
+| Value | Example | Why Keeping the Layer Helps |
 |---|---|---|
-| Ranh giới giao tiếp ổn định | Controller gọi `GetOrderUseCase`, adapter triển khai `OrderRepository` | Phần gọi không phụ thuộc vào công nghệ hoặc chi tiết triển khai |
-| Chuyển đổi mô hình | HTTP request DTO thành command; JPA entity thành domain object | Mỗi tầng giữ kiểu dữ liệu phù hợp với trách nhiệm của mình |
-| Điều phối use case | Tải đơn, kiểm tra chính sách, yêu cầu hoàn tiền và lưu kết quả | Có một nơi thể hiện trình tự và lỗi của ca sử dụng |
-| Chính sách dùng chung | Kiểm tra quyền truy cập, chuẩn hóa đầu vào hoặc áp dụng tenant scope | Nhiều điểm vào tuân theo cùng một quy tắc |
-| Ranh giới transaction | `@Transactional` bao quanh thao tác đọc/thay đổi/lưu | Phạm vi nhất quán của use case được thể hiện rõ |
-| Điểm thay thế và kiểm thử | Port cho cổng thanh toán hoặc hệ thống vận chuyển | Có thể thay adapter và kiểm thử use case mà không gọi hệ thống thật |
-| Quan sát hoặc bảo vệ tài nguyên | Timeout, retry, metric, tracing hoặc circuit breaker tại adapter | Chi tiết kỹ thuật được tập trung đúng nơi |
+| Stable communication boundary | Controller calls `GetOrderUseCase`, adapter implements `OrderRepository` | The caller does not depend on technology or implementation details |
+| Model translation | HTTP request DTO to command; JPA entity to domain object | Each layer keeps data types suited to its responsibility |
+| Use case orchestration | Load order, check policy, request refund, and save result | There is a single place expressing the sequence and errors of the use case |
+| Shared policy | Check access permissions, normalize input, or apply tenant scope | Multiple entry points follow the same rule |
+| Transaction boundary | `@Transactional` wrapping read/mutate/save operations | The consistency scope of the use case is clearly expressed |
+| Substitutability and testability | Port for payment gateway or shipping system | Adapters can be swapped and use cases tested without calling real systems |
+| Observability or resource protection | Timeout, retry, metrics, tracing, or circuit breaker at the adapter | Technical concerns are centralized in the right place |
 
-Ví dụ, `OrderRepository` có thể chỉ có `findById` và `save`, nhưng interface vẫn có giá trị nếu nó là hợp đồng mà application sở hữu, còn `JpaOrderRepositoryAdapter` chuyển đổi entity và thực hiện persistence. Ngược lại, nếu `OrderService` chỉ gọi `repository.findById(id)` và trả nguyên entity mà không có chính sách hay hợp đồng use case nào, cần xem liệu controller có đang phụ thuộc trực tiếp vào persistence model hay service có đang tồn tại chỉ để đổi tên một phương thức.
+For example, `OrderRepository` might only have `findById` and `save`, yet the interface still has value if it is a contract owned by the application while `JpaOrderRepositoryAdapter` translates entities and performs persistence. Conversely, if `OrderService` merely calls `repository.findById(id)` and returns the raw entity without any policy or use case contract, check whether the controller is directly depending on the persistence model or whether the service exists solely to rename a method.
 
-## 6. Đừng xóa nhầm ranh giới của tầng trình bày và truy cập dữ liệu
+## 6. Do Not Accidentally Remove Presentation and Data Access Boundaries
 
-Một controller mỏng không phải là pass-through layer cần loại bỏ. Controller nhận request, kiểm tra cấu trúc đầu vào, lấy thông tin xác thực, gọi use case và ánh xạ kết quả sang HTTP. Nó là ranh giới giữa giao thức bên ngoài và ứng dụng. Việc không chứa quy tắc nghiệp vụ là dấu hiệu tốt.
+A thin controller is not a pass-through layer to eliminate. The controller receives requests, validates input structure, extracts authentication info, invokes the use case, and maps the result to HTTP. It is the boundary between external protocols and the application. Containing no business rules is a good sign.
 
-Tương tự, repository adapter có thể chuyển tiếp một lời gọi từ port sang Spring Data repository. Sự chuyển tiếp đó có thể cần thiết để chuyển đổi domain model và entity, thêm điều kiện tenant, xử lý truy vấn hoặc che giấu công nghệ lưu trữ. Nếu không có khác biệt nào và việc dùng chung một interface không tạo lợi ích, có thể cân nhắc đơn giản hóa, nhưng phải đánh giá sự phụ thuộc của các tầng trước khi bỏ adapter.
+Similarly, a repository adapter may forward a call from a port to a Spring Data repository. That forwarding can be necessary to map between domain models and entities, add tenant filters, handle queries, or hide storage technology. If there is no difference and sharing one interface causes no harm, simplification can be considered, but layer dependencies must be evaluated before removing an adapter.
 
-Không nên tạo các lớp `Manager`, `Helper`, `Facade`, `Delegate` hoặc `Processor` chỉ vì tên gọi nghe có vẻ có cấu trúc. Hãy mô tả trách nhiệm cụ thể trong tên lớp và phương thức. `PlaceOrderService` cho biết use case; `OrderJpaAdapter` cho biết công nghệ và vai trò; `OrderManager` không cho người đọc biết nó quản lý điều gì.
+Do not create `Manager`, `Helper`, `Facade`, `Delegate`, or `Processor` classes merely because the names sound structured. Describe the specific responsibility in class and method names. `PlaceOrderService` indicates the use case; `OrderJpaAdapter` indicates the technology and role; `OrderManager` does not tell the reader what it manages.
 
-## 7. Refactor service khổng lồ theo từng bước
+## 7. Refactoring a God Service Step by Step
 
-Tách service lớn an toàn hơn khi bắt đầu từ hành vi hiện có và giữ nguyên hợp đồng bên ngoài trong giai đoạn đầu:
+Splitting a large service is safer when starting from existing behavior and preserving external contracts initially:
 
-1. **Liệt kê use case và dependency.** Nhóm các phương thức theo hành động thực tế, ghi lại dữ liệu và hệ thống mà từng nhóm sử dụng.
-2. **Tìm quy tắc nghiệp vụ.** Xác định bất biến thuộc entity/value object và chính sách liên quan nhiều khái niệm; không sao chép chúng sang service mới.
-3. **Chọn một use case để tách trước.** Ưu tiên phần có ranh giới rõ, ít phụ thuộc chéo và có test bảo vệ.
-4. **Tạo application service mới.** Chuyển phần điều phối của use case, giữ nguyên thứ tự nghiệp vụ và xử lý lỗi.
-5. **Đưa hành vi về domain khi phù hợp.** Thay các đoạn code sửa trực tiếp field bằng phương thức bảo vệ bất biến.
-6. **Cập nhật composition root hoặc dependency injection.** Để controller, job hoặc message handler gọi use case mới.
-7. **Xóa phương thức cũ khi mọi caller đã chuyển.** Không giữ hai đường xử lý cùng tồn tại lâu dài nếu chúng có thể lệch hành vi.
-8. **Lặp lại theo từng nhóm trách nhiệm.** Tránh một lần refactor lớn làm thay đổi đồng thời nhiều use case khó kiểm soát.
+1. **List use cases and dependencies.** Group methods by actual actions, recording the data and systems each group uses.
+2. **Locate business rules.** Identify invariants belonging to entities/value objects and policies spanning multiple concepts; do not copy them into the new services.
+3. **Choose one use case to extract first.** Prioritize parts with clear boundaries, low cross-dependencies, and existing test coverage.
+4. **Create the new application service.** Move the orchestration of the use case, preserving business ordering and error handling.
+5. **Move behavior to the domain where appropriate.** Replace code that mutates fields directly with methods that enforce invariants.
+6. **Update the composition root or dependency injection.** Have controllers, jobs, or message handlers call the new use case.
+7. **Delete old methods once all callers have migrated.** Do not keep two parallel execution paths around long-term if their behavior can diverge.
+8. **Repeat per responsibility group.** Avoid one massive refactor that changes many use cases simultaneously and is hard to control.
 
-Nếu cần giữ API tạm thời cho caller cũ, có thể dùng một facade tương thích chuyển tiếp tới use case mới. Hãy xem đó là bước chuyển đổi có thời hạn, có người chịu trách nhiệm và có kế hoạch xóa. Nếu facade tồn tại vĩnh viễn mà không còn vai trò riêng, nó sẽ trở thành một tầng pass-through.
+If a temporary API must be maintained for legacy callers, a compatibility facade forwarding to the new use case can be used. Treat it as a time-boxed transition step with an owner and a removal plan. If the facade stays permanently with no remaining distinct role, it becomes a pass-through layer.
 
-## 8. Ví dụ trước và sau khi refactor
+## 8. Before and After Refactoring Example
 
-Giả sử `OrderService` ban đầu chứa `place`, `cancel`, `search` và `export`. Sau khi xem xét, ta nhận thấy:
+Suppose `OrderService` initially contains `place`, `cancel`, `search`, and `export`. Upon review, we observe:
 
-| Hành vi cũ | Trách nhiệm mới | Lý do |
+| Old Behavior | New Responsibility | Reason |
 |---|---|---|
-| `place()` | `PlaceOrderService` + `Order.place()` | Điều phối tạo đơn và bảo vệ bất biến đơn hàng |
-| `cancel()` | `CancelOrderService` + `Order.cancel()` | Quy trình hủy khác tạo đơn, có thể gọi hoàn tiền và giải phóng kho |
-| `search()` | `SearchOrdersService` và query port | Truy vấn đọc có bộ lọc/phân trang riêng, không cần tải aggregate nếu chỉ hiển thị projection |
-| `export()` | `ExportOrdersService` và file/report adapter | Xuất báo cáo là use case riêng, phụ thuộc định dạng và nơi lưu tệp |
+| `place()` | `PlaceOrderService` + `Order.place()` | Orchestrates order placement and protects order invariants |
+| `cancel()` | `CancelOrderService` + `Order.cancel()` | Cancellation workflow differs from placement; may trigger refunds and release inventory |
+| `search()` | `SearchOrdersService` and query port | Read queries have dedicated filtering/pagination; no need to load aggregates if only displaying projections |
+| `export()` | `ExportOrdersService` and file/report adapter | Report export is a separate use case depending on format and file destination |
 
-Sau khi tách, các use case vẫn có thể dùng chung `OrderRepository`, `OrderPolicy` hoặc một thành phần tính toán có ý nghĩa. Mục tiêu không phải loại bỏ mọi chia sẻ, mà đặt phần dùng chung ở nơi sở hữu khái niệm và giữ từng use case tập trung vào một mục tiêu.
+After splitting, use cases can still share `OrderRepository`, `OrderPolicy`, or a meaningful calculation component. The goal is not to eliminate all sharing, but to place shared parts where the concept is owned and keep each use case focused on a single objective.
 
-Nếu hai use case luôn thay đổi cùng nhau, có cùng chính sách và chỉ khác tên phương thức, việc tách riêng có thể làm code phân mảnh không cần thiết. Khi đó một application service có một nhóm hành vi liên quan vẫn hợp lý. Quyết định nên dựa vào cohesion, lý do thay đổi và mức độ độc lập của use case.
+If two use cases always change together, share the same policies, and differ only in method name, splitting them may fragment the code unnecessarily. In that case, a single application service with a cohesive group of related behaviors remains reasonable. Decisions should be based on cohesion, reasons to change, and use case independence.
 
-## 9. Kiểm thử để xác nhận ranh giới sau refactor
+## 9. Testing to Confirm Boundaries After Refactoring
 
-Sau khi tách lớp, cần xác nhận cả hành vi và cấu trúc mới:
+After splitting classes, verify both behavior and the new structure:
 
-| Mức kiểm thử | Điều cần kiểm tra | Ví dụ |
+| Test Level | What to Verify | Example |
 |---|---|---|
-| Unit test domain | Bất biến và hành vi không phụ thuộc I/O | Đơn đã giao không thể bị hủy; số lượng dòng hàng phải hợp lệ |
-| Unit test application | Thứ tự điều phối và nhánh use case | Hủy đơn yêu cầu hoàn tiền đúng một lần khi trạng thái cho phép |
-| Controller test | Hợp đồng HTTP, validation và ánh xạ lỗi | Request không hợp lệ trả `400`, đơn không tồn tại trả `404` |
-| Adapter integration test | Chuyển đổi và tích hợp với công nghệ thật | JPA adapter lưu/tải đúng aggregate |
-| Architecture test | Dependency đi đúng chiều, không có package cấm | Application không import infrastructure; controller không gọi repository adapter |
+| Domain unit tests | Invariants and behavior independent of I/O | Shipped orders cannot be cancelled; line item quantity must be valid |
+| Application unit tests | Orchestration order and use case branches | Order cancellation requests a refund exactly once when status permits |
+| Controller tests | HTTP contract, validation, and error mapping | Invalid request returns `400`, missing order returns `404` |
+| Adapter integration tests | Translation and integration with real technology | JPA adapter saves/loads the aggregate properly |
+| Architecture tests | Dependencies flow in the right direction, no forbidden packages | Application does not import infrastructure; controllers do not call repository adapters |
 
-Test application service không nên phải mock hàng chục dependency chỉ để kiểm tra một use case đơn giản. Nếu test cần nhiều mock, hãy xem use case có đang điều phối quá nhiều việc hay các port có bị thiết kế quá rộng. Tuy nhiên, số mock không phải chỉ số tuyệt đối: một use case thực sự cần phối hợp nhiều hệ thống có thể có nhiều collaborator hợp lý.
+Application service tests should not have to mock dozens of dependencies just to verify a simple use case. If a test requires many mocks, examine whether the use case is orchestrating too much or whether ports are designed too broadly. However, mock count is not an absolute metric: a use case that genuinely coordinates multiple systems can reasonably have multiple collaborators.
 
-Các kiểm thử kiến trúc như ArchUnit có thể giúp giữ quy tắc: controller phụ thuộc use case, domain không phụ thuộc Spring hoặc persistence, và application không phụ thuộc adapter cụ thể. Kiểm tra này bổ sung cho unit/integration test; nó không thay thế kiểm tra kết quả nghiệp vụ.
+Architecture tests like ArchUnit can help enforce rules: controllers depend on use cases, domain does not depend on Spring or persistence, and application does not depend on concrete adapters. These checks complement unit/integration tests; they do not replace verifying business outcomes.
 
-## 10. Câu hỏi dùng trong review thiết kế
+## 10. Questions for Design Review
 
-Khi review một service mới hoặc một lớp trung gian, hãy hỏi:
+When reviewing a new service or middle layer, ask:
 
-1. Lớp này phục vụ use case hoặc khái niệm nghiệp vụ nào? Tên lớp có nói rõ trách nhiệm đó không?
-2. Những lý do độc lập nào có thể khiến lớp phải thay đổi? Các phương thức có cùng một mục tiêu và cùng nhóm dependency không?
-3. Quy tắc nào thuộc entity/value object nhưng hiện đang nằm trong service hoặc controller?
-4. Lớp trung gian có chuyển đổi hợp đồng, điều phối, bảo vệ chính sách, xác định transaction hoặc tạo điểm thay thế không?
-5. Nếu xóa lớp này, tầng gọi có phải biết chi tiết công nghệ hoặc thực hiện thêm trách nhiệm không?
-6. Nếu giữ lớp này, nó có tạo một bước điều hướng mà không tạo giá trị nào không?
-7. Có thể kiểm thử use case và domain ở đúng ranh giới mà không khởi động toàn bộ ứng dụng không?
+1. Which use case or business concept does this class serve? Does the class name clearly state that responsibility?
+2. What independent reasons could force this class to change? Do its methods share one goal and the same group of dependencies?
+3. Which rules belonging to entities/value objects currently sit in the service or controller?
+4. Does the middle layer translate contracts, orchestrate, enforce policy, define transactions, or provide a substitution point?
+5. If this class were removed, would callers have to know technology details or take on additional responsibilities?
+6. If this class is kept, does it introduce an extra navigation step without adding any value?
+7. Can the use case and domain be tested at the right boundary without booting the entire application?
 
-| Dấu hiệu | Hướng xem xét |
+| Symptom | Direction to Examine |
 |---|---|
-| Một service có nhiều nhóm use case không liên quan và dependency dày đặc | Tách theo use case hoặc capability có cohesion rõ |
-| Application service chứa nhiều quy tắc thao tác trạng thái entity | Chuyển hành vi về domain model hoặc domain policy phù hợp |
-| Controller gọi repository trực tiếp và tự phối hợp nhiều bước | Bổ sung application service có trách nhiệm điều phối |
-| Nhiều lớp chỉ nhận rồi chuyển tiếp cùng tham số/kết quả | Xem có thể gộp hoặc bỏ lớp không có ranh giới hữu ích |
-| Adapter mỏng nhưng triển khai port và chuyển đổi mô hình | Thường nên giữ vì nó bảo vệ ranh giới hạ tầng |
-| Service mỏng nhưng xác định transaction và điều phối use case | Có thể giữ; độ mỏng không làm mất giá trị của trách nhiệm |
+| One service has multiple unrelated use case groups and dense dependencies | Split by use case or capability with clear cohesion |
+| Application service contains many rules manipulating entity state | Move behavior to the appropriate domain model or domain policy |
+| Controller calls repositories directly and coordinates multiple steps itself | Introduce an application service responsible for orchestration |
+| Multiple layers merely receive and forward the same parameters/results | Consider merging or removing layers that provide no useful boundary |
+| Thin adapter implementing a port and translating models | Usually worth keeping because it protects the infrastructure boundary |
+| Thin service defining a transaction and orchestrating a use case | Can be kept; thinness does not negate the value of the responsibility |
 
-## 11. Cân bằng giữa tập trung và phân mảnh
+## 11. Balancing Concentration and Fragmentation
 
-Một thiết kế tốt không phải là thiết kế có ít lớp nhất hoặc nhiều lớp nhất. Service khổng lồ làm nhiều trách nhiệm phụ thuộc vào cùng một điểm; quá nhiều tầng chuyển tiếp làm người đọc phải đi qua nhiều lớp mà không hiểu thêm điều gì. Cả hai đều khiến thay đổi khó dự đoán.
+A good design is not the one with the fewest or the most classes. A God Service makes multiple responsibilities depend on a single point; too many forwarding layers force readers to traverse many classes without learning anything new. Both make changes unpredictable.
 
-Hãy nhóm code theo lý do thay đổi và khái niệm mà nó phục vụ. Giữ controller tập trung vào giao thức, application service tập trung vào use case, domain model bảo vệ quy tắc và adapter thực hiện I/O. Tạo lớp trung gian khi nó thể hiện hợp đồng, chuyển đổi, điều phối hoặc chính sách có ích. Khi một lớp chỉ chuyển tiếp lời gọi, hãy cân nhắc loại bỏ; khi một lớp đang gánh nhiều mục tiêu độc lập, hãy tách nó theo trách nhiệm.
+Group code by reason to change and the concept it serves. Keep controllers focused on protocol, application services on use cases, domain models protecting rules, and adapters performing I/O. Introduce a middle layer when it expresses a useful contract, translation, orchestration, or policy. When a class only forwards calls, consider removing it; when a class shoulders multiple independent goals, split it by responsibility.
 
-Trong kiến trúc phân tầng, điều quan trọng là mỗi ranh giới phải giúp người đọc biết quyết định nào thuộc về đâu và thay đổi nào có thể ảnh hưởng đến phần nào. Khi review và refactor theo tiêu chí đó, codebase có thể giữ được cấu trúc rõ ràng mà không biến mọi thao tác thành một chuỗi service dài hoặc tập trung toàn bộ ứng dụng vào một lớp duy nhất.
+In a layered architecture, what matters is that every boundary helps readers know where each decision belongs and which parts a change may affect. When reviewing and refactoring by these criteria, the codebase can maintain a clear structure without turning every operation into a long chain of services or cramming the entire application into a single class.

@@ -1,50 +1,50 @@
-# Cấu hình chung của plugin so với cấu hình riêng một execution trong Maven
+# Shared Plugin Configuration vs. Execution-Specific Configuration in Maven
 
-## 1. Cùng một plugin, nhiều cách thực thi
+## 1. One Plugin, Multiple Ways to Execute
 
-Một Maven plugin là công cụ đảm nhiệm các công việc trong quá trình build: biên dịch, xử lý tài nguyên, chạy kiểm thử, đóng gói JAR, tạo tài liệu hoặc xuất bản artifact. Mỗi plugin có thể cung cấp nhiều **goal**; mỗi lần Maven đưa một hoặc nhiều goal vào một vị trí thực thi trong build được mô tả bằng **execution**.
+A Maven plugin is a tool responsible for tasks during the build process: compiling code, processing resources, running tests, packaging JARs, generating documentation, or publishing artifacts. Each plugin can provide multiple **goals**; each time Maven places one or more goals into an execution point in the build, it is described by an **execution**.
 
-Có hai nơi phổ biến để đặt tham số của một build plugin trong `pom.xml`:
+There are two common places to put parameters for a build plugin in `pom.xml`:
 
-1. **Cấu hình chung ở cấp plugin**: phần `<configuration>` trực tiếp dưới `<plugin>`. Những tham số này thường là giá trị mặc định dùng chung cho các lần gọi goal của plugin đó.
-2. **Cấu hình riêng ở cấp execution**: phần `<configuration>` bên trong `<executions><execution>`. Những tham số này áp dụng cho execution tương ứng, có thể bổ sung hoặc ghi đè các tham số chung.
+1. **Shared plugin-level configuration**: the `<configuration>` section directly under `<plugin>`. These parameters usually serve as shared defaults across invocations of that plugin's goals.
+2. **Execution-specific configuration**: the `<configuration>` section inside `<executions><execution>`. These parameters apply to the corresponding execution and can supplement or override the shared parameters.
 
-Với một plugin có nhiều executions, cách cấu hình có thể diễn đạt ngắn:
+For a plugin with multiple executions, configuration can be summarized briefly:
 
-> **Cái gì giống nhau cho mọi lần chạy thì để ở cấp plugin; cái gì chỉ khác ở một lần chạy thì đặt trong execution đó.**
+> **Put what is the same for every run at the plugin level; put what differs for a single run inside that execution.**
 
-Ví dụ một dự án tạo hai JAR ở phase `package`: JAR thông thường và JAR có classifier `audit`. Cả hai cần chung metadata của bản build, nhưng entry point (`Main-Class`) của JAR audit sẽ khác. Không cần lặp toàn bộ cấu hình ở cả hai executions.
+For example, a project produces two JARs at the `package` phase: the regular JAR and a JAR with classifier `audit`. Both need shared build metadata, but the audit JAR's entry point (`Main-Class`) will differ. There is no need to repeat the entire configuration in both executions.
 
 ```text
 pom.xml
   |
   +-- build/plugins/plugin: maven-jar-plugin
         |
-        +-- configuration (CHUNG)
+        +-- configuration (SHARED)
         |     archive/manifest/Main-Class = dev.learn.App
         |     archive/manifestEntries/Built-For = Learning
         |
-        +-- default-jar (execution có sẵn của packaging=jar)
-        |     dùng cấu hình chung
+        +-- default-jar (built-in execution of packaging=jar)
+        |     uses shared configuration
         |     => plugin-execution-demo-1.0.0-SNAPSHOT.jar
         |
-        +-- audit-jar (execution do POM khai báo)
+        +-- audit-jar (execution declared by the POM)
               phase = package
               goal = jar
-              configuration (RIÊNG)
+              configuration (SPECIFIC)
                 classifier = audit
                 archive/manifest/Main-Class = dev.learn.AuditApp
                 archive/manifestEntries/Build-Variant = audit
               => plugin-execution-demo-1.0.0-SNAPSHOT-audit.jar
 ```
 
-Sơ đồ nêu **cách cấu hình được áp dụng và bổ sung**, không phải mặc định mọi plugin đều tạo hai artifact. Để có JAR thứ hai, bài thực hành sẽ khai báo execution mới cho JAR Plugin và một classifier rõ ràng.
+The diagram shows **how configuration is applied and supplemented**, not that every plugin creates two artifacts by default. To get a second JAR, the hands-on exercise declares a new execution for the JAR Plugin and an explicit classifier.
 
-Kết thúc bài này, bạn phải phân biệt được **plugin**, **goal**, **execution**, **phase**, **configuration**, **pluginManagement** và **cách chạy goal từ CLI**, đồng thời biết tìm lý do vì sao một tham số có hiệu lực ở execution này nhưng không ở execution khác.
+By the end of this lesson, you must be able to distinguish **plugin**, **goal**, **execution**, **phase**, **configuration**, **`pluginManagement`**, and **running goals from the CLI**, as well as find why a parameter takes effect in one execution but not another.
 
-## 2. Đọc đúng cấu trúc XML trong pom.xml
+## 2. Reading the XML Structure in `pom.xml` Correctly
 
-Mẫu cấu hình tối giản:
+Minimal configuration template:
 
 ```xml
 <build>
@@ -54,7 +54,7 @@ Mẫu cấu hình tối giản:
             <artifactId>maven-jar-plugin</artifactId>
             <version>3.4.2</version>
 
-            <!-- Cấu hình chung cho các lần chạy phù hợp -->
+            <!-- Shared configuration for applicable runs -->
             <configuration>
                 <archive>
                     <manifest>
@@ -80,29 +80,29 @@ Mẫu cấu hình tối giản:
 </build>
 ```
 
-**Đây chỉ là đoạn `<build>`**, không phải tệp POM hoàn chỉnh. Đặt nó cùng cấp với các thành phần dự án như `<dependencies>` dưới `<project>`.
+**This is only a `<build>` snippet**, not a complete POM file. Place it at the same level as project elements like `<dependencies>` under `<project>`.
 
-Ý nghĩa các thẻ:
+Meaning of the tags:
 
-| Thẻ | Nơi đặt | Vai trò |
+| Tag | Location | Role |
 | --- | --- | --- |
-| `<plugin>` | `build/plugins` | Chọn plugin bằng groupId, artifactId và version |
-| `<configuration>` trực tiếp của plugin | `plugin/configuration` | Tham số dùng chung cho các lời gọi/goal tương ứng |
-| `<executions>` | `plugin/executions` | Danh sách những executions được định nghĩa |
-| `<execution>` | `executions/execution` | Một lịch/kiểu chạy goal, có ID và cấu hình riêng |
-| `<id>` | `execution/id` | Nhận diện execution, quan trọng khi merge và debug |
-| `<phase>` | `execution/phase` | Phase lifecycle gắn với execution |
-| `<goals>` | `execution/goals` | Goal/nhóm goal chạy trong execution |
-| `<configuration>` trong execution | `execution/configuration` | Cấu hình áp dụng riêng cho execution đó |
-| `<version>` của plugin | `plugin/version` | Chọn phiên bản code của plugin, **khác** version của dependency ứng dụng |
+| `<plugin>` | `build/plugins` | Selects a plugin by `groupId`, `artifactId`, and `version` |
+| Direct plugin `<configuration>` | `plugin/configuration` | Shared parameters for corresponding invocations/goals |
+| `<executions>` | `plugin/executions` | List of defined executions |
+| `<execution>` | `executions/execution` | One goal-run schedule/mode with its own ID and configuration |
+| `<id>` | `execution/id` | Identifies the execution; important for merging and debugging |
+| `<phase>` | `execution/phase` | Lifecycle phase bound to the execution |
+| `<goals>` | `execution/goals` | Goal or group of goals run in the execution |
+| `<configuration>` inside execution | `execution/configuration` | Configuration applied specifically to that execution |
+| Plugin `<version>` | `plugin/version` | Selects the version of the plugin's code, **distinct** from application dependency versions |
 
-Lưu ý tên thẻ `configuration` giống nhau nhưng **vị trí khác nhau làm thay đổi phạm vi**. Nếu một thẻ bị đặt nhầm ở `<execution>` hoặc ngoài `<plugin>`, Maven không có cùng cách diễn giải như cấu trúc đúng.
+Note that the tag name `configuration` is the same, yet **its placement changes its scope**. If a tag is misplaced under `<execution>` or outside `<plugin>`, Maven will not interpret it the same way as in the proper structure.
 
-## 3. Plugin-level configuration: giá trị chung
+## 3. Plugin-Level Configuration: Shared Values
 
-Với một plugin, đặt `<configuration>` trực tiếp dưới `<plugin>` giúp tất cả lời gọi tương ứng của plugin có thể nhận các tham số mặc định giống nhau.
+For a plugin, placing `<configuration>` directly under `<plugin>` allows all applicable invocations of that plugin to receive the same default parameters.
 
-Ví dụ:
+Example:
 
 ```xml
 <plugin>
@@ -122,26 +122,26 @@ Ví dụ:
 </plugin>
 ```
 
-Các thuộc tính dưới `archive` là tham số hợp lệ của goal `jar:jar` thông qua Maven Archiver. Cụ thể:
+The attributes under `archive` are valid parameters of the `jar:jar` goal via Maven Archiver. Specifically:
 
-- `mainClass` là giá trị dùng để tạo manifest entry `Main-Class`; nó cho phép `java -jar` xác định lớp có phương thức `main`.
-- `Built-For` là một manifest entry tùy biến do dự án đặt để minh họa cách chia sẻ metadata.
-- Cả hai được dùng cho goal `jar:jar` nếu không bị cấu hình riêng ghi đè.
+- `mainClass` is the value used to create the `Main-Class` manifest entry; it lets `java -jar` determine the class with the `main` method.
+- `Built-For` is a custom manifest entry set by the project to demonstrate sharing metadata.
+- Both are used by the `jar:jar` goal unless overridden by execution-specific configuration.
 
-**Không phải mọi goal đều có cùng bộ tham số.** Một Maven plugin có thể chứa nhiều goals, nhưng một phần tử trong `<configuration>` chỉ có tác dụng nếu goal đang chạy có tham số tương ứng. Đừng cho rằng cấu hình chung được áp dụng máy móc cho mọi goal bất kể loại và tính hợp lệ của tham số.
+**Not every goal shares the same parameter set.** A Maven plugin can contain multiple goals, and an element in `<configuration>` only takes effect if the running goal has a corresponding parameter. Do not assume shared configuration applies mechanically to every goal regardless of goal type and parameter validity.
 
-Những giá trị thông dụng nên cân nhắc đưa vào plugin-level:
+Common values to consider putting at plugin-level:
 
-- Encoding hoặc đường dẫn dùng như nhau cho các executions liên quan.
-- Quy tắc xử lý output giống nhau, miễn plugin hỗ trợ.
-- Thông số bảo đảm tính ổn định của build mà toàn bộ các executions phải dùng.
-- Một phần cấu hình cấu trúc chung và chỉ ghi đè đúng phần khác biệt ở execution cụ thể.
+- Encoding or paths shared across related executions.
+- Identical output-handling rules, provided the plugin supports them.
+- Build stability parameters that every execution must use.
+- A shared structural configuration section, overriding only the differing parts in specific executions.
 
-Nhưng nếu hai executions thực sự cần cấu hình khác hẳn nhau, có thể tách rõ cấu hình vào từng execution để tránh hiểu nhầm do cơ chế merge của XML.
+However, if two executions truly require completely different configurations, separating each configuration into its respective execution avoids misunderstandings from XML merging behavior.
 
-## 4. Execution-level configuration: áp dụng cho một execution
+## 4. Execution-Level Configuration: Applying to a Single Execution
 
-Một execution có thể gắn một goal vào phase cụ thể, dùng ID để định danh và đưa cấu hình riêng cho lần chạy đó.
+An execution can bind a goal to a specific phase, use an ID for identification, and supply configuration specific to that run.
 
 ```xml
 <executions>
@@ -166,61 +166,61 @@ Một execution có thể gắn một goal vào phase cụ thể, dùng ID để
 </executions>
 ```
 
-**Đây là đoạn `<executions>` bên trong một plugin JAR đã khai báo**, không phải một POM hoàn chỉnh. Phần này sẽ được tích hợp vào ví dụ đầy đủ ở mục 8.
+**This is an `<executions>` snippet inside an already declared JAR plugin**, not a complete POM. This section will be integrated into the full example in Section 8.
 
-Đọc từng phần:
+Reading each part:
 
-1. `id=audit-jar`: đặt tên dễ nhận diện; không phải tên file JAR và cũng không phải classifier.
-2. `phase=package`: khi lifecycle chạy đến `package`, execution này được xét để chạy.
-3. `goals/goal=jar`: chọn goal `jar:jar`.
-4. `classifier=audit`: tạo artifact bổ sung có classifier thay vì cố thay JAR chính.
-5. `mainClass=dev.learn.AuditApp`: thay **chỉ giá trị entry point** cho execution audit.
-6. `Build-Variant=audit`: thêm metadata riêng của JAR audit.
+1. `id=audit-jar`: assigns a recognizable name; this is neither the JAR filename nor the classifier.
+2. `phase=package`: when the lifecycle reaches `package`, this execution is scheduled to run.
+3. `goals/goal=jar`: selects the `jar:jar` goal.
+4. `classifier=audit`: produces an additional classified artifact instead of trying to replace the main JAR.
+5. `mainClass=dev.learn.AuditApp`: changes **only the entry point value** for the audit execution.
+6. `Build-Variant=audit`: adds metadata specific to the audit JAR.
 
-Cấu hình plugin-level vẫn có giá trị ở những tham số không bị phần execution ghi đè theo cấu trúc merge. Ví dụ JAR audit có thể giữ `Built-For: Learning` đồng thời thêm `Build-Variant: audit`.
+Plugin-level configuration still applies for parameters not overridden by the execution according to merge structure. For example, the audit JAR can retain `Built-For: Learning` while adding `Build-Variant: audit`.
 
-**Cảnh báo:** nếu bạn chỉ đặt `<configuration>` dưới `<execution>` nhưng không có cách để execution được gọi, cấu hình đó có thể **không bao giờ được sử dụng**. Cần hiểu phase/goal hoặc cơ chế gọi trực tiếp theo execution ID.
+**Warning:** if you only put `<configuration>` under `<execution>` with no way for the execution to be invoked, that configuration may **never be used**. You need to understand phases/goals or direct invocation by execution ID.
 
-## 5. Mối quan hệ giữa phase, goal và execution
+## 5. Relationship Between Phase, Goal, and Execution
 
-Maven xây dựng dự án theo các lifecycle phase (ví dụ):
+Maven builds a project through lifecycle phases (for example):
 
 ```text
 validate -> compile -> test -> package -> verify -> install -> deploy
 ```
 
-Chuỗi trên chỉ liệt kê các phase chính; default lifecycle còn nhiều phase trung gian. Khi chạy `mvn package`, Maven xét những goals được gắn vào các phase từ đầu lifecycle đến `package`, bao gồm những execution mặc định của packaging và các execution bổ sung được cấu hình.
+The sequence above lists only the major phases; the default lifecycle has many intermediate phases. When running `mvn package`, Maven evaluates goals bound to phases from the start of the lifecycle through `package`, including default packaging executions and configured additional executions.
 
-- **Goal:** tác vụ cụ thể của plugin, ví dụ `jar:jar`, `compiler:compile`.
-- **Execution:** một lượt gọi goal hoặc nhóm goals trong ngữ cảnh cấu hình cụ thể; có thể gắn với phase.
-- **Phase:** điểm trong lifecycle nơi Maven thực thi các goals đã gắn.
-- **Plugin:** tập hợp một hoặc nhiều goals.
+- **Goal:** a specific plugin task, e.g., `jar:jar`, `compiler:compile`.
+- **Execution:** an invocation of a goal or group of goals within a specific configuration context; can be bound to a phase.
+- **Phase:** a point in the lifecycle where Maven executes bound goals.
+- **Plugin:** a collection of one or more goals.
 
-Một plugin có thể chạy nhiều lần:
+One plugin can run multiple times:
 
 ```text
 maven-jar-plugin
-  ├── default-jar : jar:jar @ package  -> JAR chính
-  └── audit-jar   : jar:jar @ package  -> JAR classifier audit
+  ├── default-jar : jar:jar @ package  -> main JAR
+  └── audit-jar   : jar:jar @ package  -> audit classifier JAR
 ```
 
-Cùng một goal nhưng **hai executions và hai kết quả cấu hình khác nhau**. Khi output có classifier khác, Maven có thể gắn artifact bổ sung với dự án.
+The same goal, yet **two executions and two different configuration outcomes**. When outputs have different classifiers, Maven can attach the additional artifact to the project.
 
-Không phải mọi execution đều bắt buộc khai báo `<phase>`: một số goal có default phase đã được định nghĩa trong plugin descriptor. Nếu không có phase tường minh và goal không có default phase, execution có thể không được chạy trong lifecycle. Với bài học cần rõ ràng, execution audit ghi `<phase>package</phase>`.
+Not every execution is forced to declare `<phase>`: some goals have a default phase defined in the plugin descriptor. If there is no explicit phase and the goal has no default phase, the execution may not run in the lifecycle. For clarity in this lesson, the audit execution explicitly specifies `<phase>package</phase>`.
 
-### 5.1. Thứ tự nhiều executions
+### 5.1. Ordering of multiple executions
 
-Khi nhiều executions được gắn vào cùng phase, chúng sẽ được thực thi theo thứ tự mà Maven xây dựng execution plan; thứ tự thường phụ thuộc default mapping, thứ tự khai báo plugin/execution và kế thừa POM. Tránh dựa vào thứ tự tình cờ nếu hai goal cùng ghi vào một tệp hoặc phụ thuộc đầu ra của nhau.
+When multiple executions are bound to the same phase, they execute in the order Maven constructs its execution plan; the order usually depends on default mappings, plugin/execution declaration order, and POM inheritance. Avoid relying on accidental ordering if two goals write to the same file or depend on each other's output.
 
-Trong ví dụ này JAR chính được tạo bởi default lifecycle mapping cho packaging `jar`, còn execution `audit-jar` được bổ sung vào phase `package`. Mỗi lượt tạo tên artifact khác nhau, nên không ghi đè cùng file.
+In this example, the main JAR is created by the default lifecycle mapping for `jar` packaging, while the `audit-jar` execution is added to the `package` phase. Each run generates a different artifact filename, so they do not overwrite the same file.
 
-## 6. Cấu hình được ghép như thế nào?
+## 6. How Are Configurations Merged?
 
-Không nên hiểu execution-level `<configuration>` là “thay thế hoàn toàn mọi thẻ” từ plugin-level. Maven thường **ghép các phần tử XML theo tên và vị trí**. Giá trị cụ thể ở phạm vi riêng có thể thắng ở nút trùng, trong khi các nút không trùng vẫn được giữ lại.
+Do not think of execution-level `<configuration>` as "completely replacing every tag" from plugin-level. Maven generally **merges XML elements by tag name and position**. Specific values in the narrower scope can win on matching nodes, while non-conflicting nodes are preserved.
 
-Ví dụ khái niệm của JAR Plugin:
+Conceptual example with JAR Plugin:
 
-**Cấp plugin**:
+**Plugin level**:
 
 ```xml
 <configuration>
@@ -235,7 +235,7 @@ Ví dụ khái niệm của JAR Plugin:
 </configuration>
 ```
 
-**Cấp execution audit**:
+**Audit execution level**:
 
 ```xml
 <configuration>
@@ -251,7 +251,7 @@ Ví dụ khái niệm của JAR Plugin:
 </configuration>
 ```
 
-Hiệu lực mong đợi cho execution audit, viết ở dạng **mô hình minh họa**:
+Expected effective configuration for the audit execution, written as an **illustrative model**:
 
 ```xml
 <configuration>
@@ -268,53 +268,53 @@ Hiệu lực mong đợi cho execution audit, viết ở dạng **mô hình minh
 </configuration>
 ```
 
-Đây không phải XML được copy riêng vào POM; nó mô tả hiệu lực của phần cấu hình ghép. Nút `mainClass` bị ghi đè cho execution audit, còn `Built-For` vẫn được kế thừa và `Build-Variant` được thêm.
+This is not XML to copy separately into the POM; it illustrates the effect of configuration merging. The `mainClass` node is overridden for the audit execution, while `Built-For` is still retained and `Build-Variant` is added.
 
-**Chú ý với danh sách và cấu trúc phức tạp:** cách Maven ghép collections, các phần tử lặp và cấu hình kế thừa có thể khác với trực giác “tất cả được cộng vào nhau”. Trong những tình huống nâng cao, Maven model có các thuộc tính hỗ trợ merge như `combine.self="override"` hoặc `combine.children="append"` ở các ngữ cảnh thích hợp. Không dùng chúng như cách chữa lỗi mặc định: trước hết cần hiểu chính xác XML nào Maven tạo cho execution và plugin goal sẽ diễn giải nó ra sao.
+**Watch out with lists and complex structures:** how Maven merges collections, repeated elements, and inherited configurations can differ from the intuition that "everything gets added together." In advanced cases, the Maven model provides merge attributes such as `combine.self="override"` or `combine.children="append"` in appropriate contexts. Do not use them as a default fix-all: first understand the exact XML Maven produces for the execution and how the plugin goal interprets it.
 
-**Cách kiểm chứng chuẩn** là xem `mvn help:effective-pom` và, quan trọng hơn, **quan sát đầu ra của goal** (trong bài là hai tệp JAR và manifest của chúng). Effective POM mô tả mô hình tổng hợp, nhưng một số tham số hoặc property chỉ được plugin đánh giá lúc goal chạy.
+**The standard way to verify** is to inspect `mvn help:effective-pom` and, more importantly, **inspect the goal's output** (here, the two JAR files and their manifests). The effective POM describes the combined model, though some parameters or properties are only evaluated by the plugin when the goal runs.
 
-## 7. Quy tắc ưu tiên và những giới hạn cần nhớ
+## 7. Precedence Rules and Limitations to Remember
 
-Thường có nhiều tầng:
+There are often multiple layers:
 
 ```text
-POM cha / pluginManagement / profiles (nếu có)
+Parent POM / pluginManagement / profiles (if any)
                  |
-          POM hiệu lực
+           Effective POM
                  |
         build/plugins/plugin
                  |
-        configuration chung
+        shared configuration
                  |
-        execution cụ thể
+         specific execution
                  |
-      tham số plugin goal thực thi
+      executed plugin goal parameters
 ```
 
-Có thể hiểu khi xây dựng cấu hình cho một goal:
+When constructing configuration for a goal, understand:
 
-- Cấu hình cấp plugin là giá trị chung cho những lần gọi tương ứng.
-- Cấu hình của một execution có thể thêm hoặc ghi đè các nút tương ứng của cấu hình chung.
-- Cấu hình được kế thừa từ parent hoặc profile có thể tham gia merge, với luật ưu tiên phụ thuộc mô hình Maven.
-- Tham số mặc định của chính plugin goal được dùng nếu không có cấu hình phù hợp.
-- Giá trị `-Dkey=value` chỉ ảnh hưởng khi Maven/plugin hỗ trợ property đó; không có quy tắc tổng quát rằng mọi `-D` đều ghi đè cấu hình XML viết cứng.
+- Plugin-level configuration provides shared values for applicable invocations.
+- An execution's configuration can add to or override corresponding nodes of the shared configuration.
+- Configuration inherited from a parent or profile can participate in merging, with precedence rules governed by the Maven model.
+- Default parameters of the plugin goal itself are used if no matching configuration applies.
+- `-Dkey=value` only takes effect when Maven/the plugin supports that property; there is no universal rule that every `-D` overrides hardcoded XML configuration.
 
-**Không có một phép gán duy nhất “execution luôn thắng tất cả”** trong mọi trường hợp. Một execution không thể tùy ý đổi identity của project, không thể thêm dependency project chỉ bằng một property vô danh, và không thể dùng tham số không tồn tại trong goal đang chạy.
+**There is no single rule that "execution always wins everything"** in all situations. An execution cannot arbitrarily change project identity, cannot add project dependencies via an unnamed property, and cannot use parameters that do not exist in the running goal.
 
-Để tra cứu tên tham số thật, xem tài liệu goal hoặc dùng Maven Help Plugin:
+To look up actual parameter names, check goal documentation or use the Maven Help Plugin:
 
 ```bash
 mvn help:describe -Dplugin=org.apache.maven.plugins:maven-jar-plugin -Dgoal=jar -Ddetail
 ```
 
-Tài liệu goal cho biết mô tả, kiểu dữ liệu, giá trị mặc định và **User Property** nếu có. Tên XML parameter không luôn giống tên CLI property.
+Goal documentation shows description, data type, default value, and **User Property** if any. XML parameter names do not always match CLI property names.
 
-## 8. Ví dụ hoàn chỉnh có thể chạy: tạo hai JAR bằng một plugin
+## 8. Complete Runnable Example: Creating Two JARs with One Plugin
 
-Để thấy trực tiếp cấu hình chung và cấu hình riêng khác nhau, ta tạo dự án **Java 17**, Maven 3.9.x tương thích và JUnit Jupiter 5.
+To see directly how shared and specific configurations differ, we create a project using **Java 17**, a compatible Maven 3.9.x, and JUnit Jupiter 5.
 
-### 8.1. Cấu trúc thư mục
+### 8.1. Directory structure
 
 ```text
 plugin-execution-demo/
@@ -330,11 +330,11 @@ plugin-execution-demo/
             └── EntryPointTest.java
 ```
 
-Trong bài này, hai JAR đều chứa các lớp chính từ cùng một nguồn. **Khác biệt nằm ở manifest (Main-Class và metadata) và classifier**, không phải mỗi JAR tự có một bộ source code riêng.
+In this lesson, both JARs contain the main classes from the same source tree. **The difference lies in the manifest (`Main-Class` and metadata) and classifier**, not each JAR having its own separate source code.
 
-### 8.2. POM hoàn chỉnh
+### 8.2. Complete POM
 
-Tạo `plugin-execution-demo/pom.xml` với nội dung:
+Create `plugin-execution-demo/pom.xml` with the following content:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -374,13 +374,13 @@ Tạo `plugin-execution-demo/pom.xml` với nội dung:
                 <version>3.5.2</version>
             </plugin>
 
-            <!-- Cung mot plugin, hai cach dong goi -->
+            <!-- Same plugin, two ways of packaging -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-jar-plugin</artifactId>
                 <version>3.4.2</version>
 
-                <!-- Ap dung chung cho ca JAR chinh va audit -->
+                <!-- Shared for both main JAR and audit JAR -->
                 <configuration>
                     <archive>
                         <manifest>
@@ -400,7 +400,7 @@ Tạo `plugin-execution-demo/pom.xml` với nội dung:
                             <goal>jar</goal>
                         </goals>
 
-                        <!-- Chi ap dung cho audit-jar -->
+                        <!-- Applied only to audit-jar -->
                         <configuration>
                             <classifier>audit</classifier>
                             <archive>
@@ -420,20 +420,20 @@ Tạo `plugin-execution-demo/pom.xml` với nội dung:
 </project>
 ```
 
-Đây là POM **độc lập**, không cần POM cha riêng và không có plugin được giả định từ một bài khác. Maven cần truy cập repository phù hợp để tải plugin và JUnit trong lần build đầu nếu local repository chưa có sẵn.
+This is a **standalone** POM; no separate parent POM is needed and no plugins are assumed from another lesson. Maven needs access to an appropriate repository to download plugins and JUnit on the first build if not already cached in the local repository.
 
-Phân tích những vị trí quan trọng:
+Analyzing key locations:
 
-- `maven-compiler-plugin` phiên bản được ghim; `maven.compiler.release=17` chọn Java release cho compile.
-- `maven-surefire-plugin` chạy các test JUnit Jupiter theo cấu hình POM và lifecycle.
-- `maven-jar-plugin` đã được khai báo với version cụ thể.
-- **Cấu hình chung của JAR Plugin** đặt `Main-Class=dev.learn.App` và `Built-For=Learning`.
-- **Execution audit** đặt `classifier=audit` và đổi `Main-Class=dev.learn.AuditApp`; manifest entry `Built-For` chung vẫn được dùng.
-- Với `<packaging>jar</packaging>`, Maven đã có execution mặc định để tạo JAR chính. Execution `audit-jar` **bổ sung** một lượt chạy goal `jar:jar`, không phải thay execution mặc định.
+- `maven-compiler-plugin` has a pinned version; `maven.compiler.release=17` selects the Java release for compilation.
+- `maven-surefire-plugin` runs JUnit Jupiter tests per POM and lifecycle configuration.
+- `maven-jar-plugin` is declared with a specific version.
+- **Shared JAR Plugin configuration** sets `Main-Class=dev.learn.App` and `Built-For=Learning`.
+- **Audit execution** sets `classifier=audit` and changes `Main-Class=dev.learn.AuditApp`; the shared `Built-For` manifest entry is still used.
+- With `<packaging>jar</packaging>`, Maven already has a default execution to create the main JAR. The `audit-jar` execution **adds** an extra run of the `jar:jar` goal, rather than replacing the default execution.
 
-### 8.3. Mã Java cho JAR thông thường
+### 8.3. Java code for the main JAR
 
-Tạo `src/main/java/dev/learn/App.java`:
+Create `src/main/java/dev/learn/App.java`:
 
 ```java
 package dev.learn;
@@ -452,7 +452,7 @@ public final class App {
 }
 ```
 
-Tạo `src/main/java/dev/learn/AuditApp.java`:
+Create `src/main/java/dev/learn/AuditApp.java`:
 
 ```java
 package dev.learn;
@@ -471,11 +471,11 @@ public final class AuditApp {
 }
 ```
 
-Hai lớp đều có phương thức `public static void main(String[] args)` hợp lệ. Maven Jar Plugin chọn một trong hai làm điểm vào dựa trên manifest của từng JAR, **không dựa trên việc lớp nào được khai báo trước trong thư mục source**.
+Both classes have valid `public static void main(String[] args)` methods. Maven JAR Plugin picks one of them as the entry point based on each JAR's manifest, **not based on which class appears first in the source directory**.
 
-### 8.4. Java đọc manifest để kiểm chứng tham số plugin
+### 8.4. Java code reading the manifest to verify plugin parameters
 
-Tạo `src/main/java/dev/learn/ManifestInspector.java`:
+Create `src/main/java/dev/learn/ManifestInspector.java`:
 
 ```java
 package dev.learn;
@@ -491,13 +491,13 @@ public final class ManifestInspector {
 
     public static void main(String[] args) throws IOException {
         if (args.length != 1) {
-            throw new IllegalArgumentException("Cần đúng một đường dẫn JAR");
+            throw new IllegalArgumentException("Exactly one JAR path is required");
         }
 
         try (JarFile jar = new JarFile(args[0])) {
             Manifest manifest = jar.getManifest();
             if (manifest == null) {
-                throw new IllegalStateException("JAR không có manifest");
+                throw new IllegalStateException("JAR has no manifest");
             }
 
             Attributes main = manifest.getMainAttributes();
@@ -514,11 +514,11 @@ public final class ManifestInspector {
 }
 ```
 
-Đây là mã Java 17 chạy độc lập bằng JDK, không dùng thư viện ngoài. `JarFile` đọc trực tiếp metadata trong tệp JAR, vì vậy nó cho biết **đầu ra thực tế** của execution chứ không chỉ suy đoán từ POM.
+This is standalone Java 17 code using only the JDK, with no external libraries. `JarFile` directly reads metadata inside the JAR file, showing the **actual output** of the execution rather than merely guessing from the POM.
 
-### 8.5. Unit test dùng JUnit 5
+### 8.5. Unit test using JUnit 5
 
-Tạo `src/test/java/dev/learn/EntryPointTest.java`:
+Create `src/test/java/dev/learn/EntryPointTest.java`:
 
 ```java
 package dev.learn;
@@ -540,65 +540,65 @@ class EntryPointTest {
 }
 ```
 
-Hai test kiểm tra phương thức thực tế của hai entry points. Chúng không phụ thuộc vào mạng, thời gian hoặc file JAR, giúp tách riêng việc **mã Java đúng** với việc **cấu hình plugin đóng gói đúng**.
+The two tests check the actual methods of the two entry points. They do not depend on network, time, or JAR files, helping separate **correct Java code** from **correct plugin packaging configuration**.
 
-### 8.6. Build một lần và quan sát hai artifact
+### 8.6. Building once and observing two artifacts
 
-Từ thư mục `plugin-execution-demo`, dùng Maven 3.9.x (hoặc bản tương thích) và JDK 17+:
+From the `plugin-execution-demo` directory, using Maven 3.9.x (or a compatible version) and JDK 17+:
 
 ```bash
 mvn -version
 mvn clean package
 ```
 
-Nếu plugins/dependencies có thể phân giải và mã nguồn đúng, Maven biên dịch, chạy **2 tests** thành công, rồi tạo hai JAR:
+If plugins/dependencies resolve and the source code is valid, Maven compiles, passes **2 tests**, and produces two JARs:
 
 ```text
 target/plugin-execution-demo-1.0.0-SNAPSHOT.jar
 target/plugin-execution-demo-1.0.0-SNAPSHOT-audit.jar
 ```
 
-**Vì sao có hai tệp?** Default lifecycle mapping của packaging `jar` tạo JAR chính, và execution `audit-jar` có goal `jar:jar` ở phase `package` với classifier `audit` nên tạo thêm artifact được đính kèm.
+**Why are there two files?** The default lifecycle mapping of `jar` packaging creates the main JAR, and the `audit-jar` execution has goal `jar:jar` at phase `package` with classifier `audit`, producing an additional attached artifact.
 
-Maven sẽ báo `BUILD SUCCESS` khi quá trình package hoàn tất. Tên file theo `artifactId`, `version` và `classifier` do Jar Plugin áp dụng trong cấu hình mặc định của bài. Nếu thay `finalName`, `outputDirectory` hoặc plugin settings, tên/đường dẫn có thể khác.
+Maven will report `BUILD SUCCESS` once packaging finishes. Filenames follow `artifactId`, `version`, and `classifier` applied by the JAR Plugin in the lesson's default configuration. Changing `finalName`, `outputDirectory`, or plugin settings can alter filenames/paths.
 
-### 8.7. Kiểm chứng hành vi lúc chạy
+### 8.7. Verifying runtime behavior
 
-Chạy JAR chính:
+Run the main JAR:
 
 ```bash
 java -jar target/plugin-execution-demo-1.0.0-SNAPSHOT.jar
 ```
 
-**Stdout chính xác**:
+**Exact stdout**:
 
 ```text
 APP: main
 ```
 
-Chạy JAR audit:
+Run the audit JAR:
 
 ```bash
 java -jar target/plugin-execution-demo-1.0.0-SNAPSHOT-audit.jar
 ```
 
-**Stdout chính xác**:
+**Exact stdout**:
 
 ```text
 APP: audit
 ```
 
-Ở đây không cần thêm dependency ngoài JDK khi chạy, vì hai entry points chỉ dùng API Java chuẩn. Nếu ứng dụng thật có thêm thư viện, cấu hình Main-Class không tự tạo fat JAR hoặc cung cấp runtime classpath cho các thư viện đó.
+No dependencies outside the JDK are needed at runtime here, because both entry points use only standard Java APIs. If a real application has extra libraries, configuring `Main-Class` alone does not create a fat JAR or supply a runtime classpath for those libraries.
 
-### 8.8. Kiểm chứng giá trị chung và giá trị riêng trong manifest
+### 8.8. Verifying shared and specific values in the manifest
 
-Không cần giải nén bằng tay: từ thư mục dự án đã build, chạy lớp kiểm tra manifest:
+No need to extract manually: from the built project directory, run the manifest inspector class:
 
 ```bash
 java -cp target/classes dev.learn.ManifestInspector target/plugin-execution-demo-1.0.0-SNAPSHOT.jar
 ```
 
-**Đầu ra mong đợi**:
+**Expected output**:
 
 ```text
 Main-Class=dev.learn.App
@@ -606,13 +606,13 @@ Built-For=Learning
 Build-Variant=(none)
 ```
 
-Đối với artifact audit:
+For the audit artifact:
 
 ```bash
 java -cp target/classes dev.learn.ManifestInspector target/plugin-execution-demo-1.0.0-SNAPSHOT-audit.jar
 ```
 
-**Đầu ra mong đợi**:
+**Expected output**:
 
 ```text
 Main-Class=dev.learn.AuditApp
@@ -620,24 +620,24 @@ Built-For=Learning
 Build-Variant=audit
 ```
 
-Điều này kiểm chứng **ba quan sát khác nhau**:
+This verifies **three distinct observations**:
 
-1. Tham số plugin-level `Built-For=Learning` có trong **cả hai JAR**.
-2. Tham số `mainClass` bị **ghi đè chỉ ở execution audit**.
-3. Tham số riêng `Build-Variant=audit` chỉ xuất hiện ở JAR audit, trong khi JAR chính không có entry đó.
+1. The plugin-level parameter `Built-For=Learning` is present in **both JARs**.
+2. The `mainClass` parameter is **overridden only in the audit execution**.
+3. The execution-specific parameter `Build-Variant=audit` appears only in the audit JAR, while the main JAR lacks that entry.
 
-Bạn cũng có thể dùng:
+You can also run:
 
 ```bash
 jar tf target/plugin-execution-demo-1.0.0-SNAPSHOT.jar
 jar tf target/plugin-execution-demo-1.0.0-SNAPSHOT-audit.jar
 ```
 
-Cả hai JAR trong ví dụ thường chứa `dev/learn/App.class`, `dev/learn/AuditApp.class` và `dev/learn/ManifestInspector.class`, vì ta **không cấu hình lọc classes** cho execution audit. Classifier/manifest không tự tách mã nguồn thành hai nhóm khác nhau.
+Both JARs in the example typically contain `dev/learn/App.class`, `dev/learn/AuditApp.class`, and `dev/learn/ManifestInspector.class`, because we **did not configure class filtering** for the audit execution. Classifiers/manifests do not automatically split source classes into two separate sets.
 
-### 8.9. Trên Windows PowerShell
+### 8.9. On Windows PowerShell
 
-Không có yêu cầu shell Unix đặc biệt:
+No special Unix shell features are required:
 
 ```powershell
 mvn -version
@@ -647,22 +647,22 @@ java -jar target/plugin-execution-demo-1.0.0-SNAPSHOT-audit.jar
 java -cp target/classes dev.learn.ManifestInspector target/plugin-execution-demo-1.0.0-SNAPSHOT-audit.jar
 ```
 
-Nếu Maven Wrapper đã được dự án cung cấp, thay `mvn` bằng `./mvnw` trên Linux/macOS hoặc `mvnw.cmd` trên Windows. Bài ví dụ không cung cấp sẵn wrapper nên không yêu cầu người học phải chạy lệnh wrapper.
+If the project provides a Maven Wrapper, replace `mvn` with `./mvnw` on Linux/macOS or `mvnw.cmd` on Windows. The sample project does not bundle a wrapper, so learners are not required to run wrapper commands.
 
-## 9. Execution mặc định: default-jar, default-compile và default-cli
+## 9. Default Executions: `default-jar`, `default-compile`, and `default-cli`
 
-Một số executions không được viết tường minh trong POM nhưng tồn tại do **default lifecycle mapping** của packaging.
+Some executions are not explicitly written in the POM but exist due to packaging's **default lifecycle mapping**.
 
-Ví dụ với `<packaging>jar</packaging>`:
+For example, with `<packaging>jar</packaging>`:
 
-- Compiler Plugin có các executions mặc định gắn vào compile/test-compile theo lifecycle.
-- Surefire Plugin thường được gọi ở phase `test`.
-- Jar Plugin được gắn ở `package` với execution ID dạng **`default-jar`**.
-- Khi người dùng gọi goal trực tiếp bằng CLI, Maven thường dùng execution ID **`default-cli`** cho lần gọi đó.
+- Compiler Plugin has default executions bound to `compile`/`test-compile` by the lifecycle.
+- Surefire Plugin is typically invoked in the `test` phase.
+- Jar Plugin is bound at `package` with an execution ID of the form **`default-jar`**.
+- When a user invokes a goal directly from the CLI, Maven typically uses execution ID **`default-cli`** for that invocation.
 
-Nếu muốn cấu hình **riêng chính default JAR** mà không thay tất cả lời gọi `jar:jar`, bạn có thể nhắm ID `default-jar`.
+If you want to configure **only the default JAR** without altering every `jar:jar` invocation, you can target the `default-jar` ID.
 
-Ví dụ **đoạn minh họa không dùng đồng thời với phần POM thực hành nếu chưa hiểu ý đồ**:
+Example **illustrative snippet—do not combine with the practice POM unless you understand the intent**:
 
 ```xml
 <executions>
@@ -679,33 +679,33 @@ Ví dụ **đoạn minh họa không dùng đồng thời với phần POM thự
 </executions>
 ```
 
-Execution có ID `default-jar` giúp bạn tác động lên execution mặc định tương ứng; không tạo thêm một execution `jar:jar` hoàn toàn độc lập như `audit-jar` trong ví dụ. **Không tự thêm `<goals><goal>jar</goal></goals>` lặp lại vào ID mặc định chỉ để có JAR chính**, nếu không biết cách nó ghép với lifecycle hiện tại.
+An execution with ID `default-jar` lets you customize the corresponding default execution; it does not create a completely separate `jar:jar` execution like `audit-jar` in the example. **Do not add `<goals><goal>jar</goal></goals>` redundantly to the default ID just to produce the main JAR**, unless you understand how it merges with the existing lifecycle.
 
-### Gọi goal trực tiếp khác với chạy lifecycle
+### Direct goal invocation vs. running a lifecycle
 
-So sánh:
+Compare:
 
 ```bash
 mvn clean package
 mvn jar:jar
 ```
 
-- `mvn clean package` chạy lifecycle cho đến `package`, bao gồm compile/test và execution mặc định, cùng executions bổ sung.
-- `mvn jar:jar` gọi trực tiếp một plugin goal; **không đảm bảo trong chính lệnh ấy đã biên dịch/test mã nguồn**. Nếu không có `target/classes`, output có thể rỗng hoặc không đúng mong đợi.
+- `mvn clean package` runs the lifecycle through `package`, including compile/test and default plus additional executions.
+- `mvn jar:jar` invokes a plugin goal directly; **it does not guarantee compiling/testing source code within that same command**. If `target/classes` does not exist, the output can be empty or unexpected.
 
-Một lệnh gọi trực tiếp không tự chọn `audit-jar` chỉ vì ID đó tồn tại. Maven 3.3.1+ có cú pháp chọn execution đã khai báo theo ID:
+A direct invocation does not automatically select `audit-jar` simply because that ID exists. Maven 3.3.1+ has syntax to select a declared execution by ID:
 
 ```bash
 mvn jar:jar@audit-jar
 ```
 
-Lệnh này chỉ mang ý nghĩa khi execution `audit-jar` đã được khai báo trong POM và đầu vào plugin phù hợp tồn tại. Không dùng nó thay cho `mvn clean package` trong luồng build thông thường.
+This command only makes sense when the `audit-jar` execution is already declared in the POM and the appropriate plugin inputs exist. Do not use it as a replacement for `mvn clean package` in normal build workflows.
 
-Để cho lời gọi CLI có cấu hình riêng, có thể khai báo một execution với ID `default-cli`; đó là trường hợp nâng cao khi cùng một goal cần cấu hình khác giữa build lifecycle và lệnh chạy thủ công. Nhưng với nhu cầu thông dụng, đặt giá trị chung ở plugin-level và giá trị khác biệt ở execution-level thường dễ bảo trì hơn.
+To give CLI invocations a dedicated configuration, you can declare an execution with ID `default-cli`; that is an advanced case when the same goal needs different configurations between lifecycle builds and manual CLI runs. For common needs, placing shared values at plugin-level and differing values at execution-level is easier to maintain.
 
-## 10. Plugin-level khác với pluginManagement như thế nào?
+## 10. How Does Plugin-Level Differ from `pluginManagement`?
 
-Hai nơi này cũng dễ nhầm:
+These two locations are also easy to confuse:
 
 ```xml
 <build>
@@ -728,34 +728,34 @@ Hai nơi này cũng dễ nhầm:
 </build>
 ```
 
-Đây là **đoạn POM dành cho việc quản lý plugin**, không phải POM hoàn chỉnh. Nó có thể định nghĩa version/configuration/executions được quản lý để những plugins liên quan dùng khi được kích hoạt hoặc đưa vào lifecycle.
+This is a **POM snippet for plugin management**, not a complete POM. It can define managed versions/configurations/executions for related plugins to use when activated or bound in the lifecycle.
 
-Cần phân biệt:
+Distinguish them clearly:
 
-| Nơi khai báo | Tác dụng điển hình |
+| Declaration Location | Typical Effect |
 | --- | --- |
-| `build/plugins/plugin` | Khai báo plugin được dùng trong build; có thể khai báo executions/goal bindings |
-| `build/plugins/plugin/configuration` | Cấu hình chung của plugin đang được dùng |
-| `build/plugins/plugin/executions/execution/configuration` | Cấu hình cho đúng execution |
-| `build/pluginManagement/plugins/plugin` | Cung cấp version/configuration/executions được quản lý; tự nó **không phải lệnh bắt Maven chạy một goal mới** |
-| `reporting/plugins/plugin` | Cấu hình reporting plugin, phục vụ site/reporting thay vì execution build thông thường |
+| `build/plugins/plugin` | Declares a plugin used in the build; can declare executions/goal bindings |
+| `build/plugins/plugin/configuration` | Shared configuration for the plugin being used |
+| `build/plugins/plugin/executions/execution/configuration` | Configuration for that exact execution |
+| `build/pluginManagement/plugins/plugin` | Supplies managed version/configuration/executions; by itself **not a command forcing Maven to run a new goal** |
+| `reporting/plugins/plugin` | Configures reporting plugins for site/reporting rather than normal build executions |
 
-Chỉ thêm plugin vào `pluginManagement` **không tự tạo một execution bổ sung**. Nhưng một plugin đã được default lifecycle mapping sử dụng, hoặc được `build/plugins` khai báo phù hợp, có thể nhận cấu hình/version được quản lý từ pluginManagement.
+Merely adding a plugin to `pluginManagement` **does not create an extra execution on its own**. However, a plugin already used by default lifecycle mapping, or appropriately declared in `build/plugins`, can receive the managed configuration/version from `pluginManagement`.
 
-Trong POM con kế thừa parent, `pluginManagement` thường là nơi hợp lý để ghim plugin versions và giá trị chuẩn chung, còn module con bật plugin hoặc thêm execution cần thiết theo nhu cầu.
+In child POMs inheriting from a parent, `pluginManagement` is usually the right place to pin plugin versions and shared standard settings, while child modules enable plugins or add needed executions.
 
-## 11. Kế thừa từ parent và profile: execution ID quan trọng
+## 11. Inheritance from Parent and Profiles: Execution ID Matters
 
-Maven có cơ chế **inheritance và merge** cho plugin configuration:
+Maven has an **inheritance and merge** mechanism for plugin configuration:
 
-- Plugin cấu hình ở parent có thể được kế thừa vào POM con theo luật Maven.
-- Các executions cùng plugin nhưng **ID khác nhau** thường cùng tồn tại sau khi merge và có thể đều được chạy.
-- Executions có **cùng ID** ở parent và child được ghép/override theo mô hình kế thừa; child có thể tùy chỉnh phần được kế thừa.
-- `<inherited>false</inherited>` ở những nơi được Maven hỗ trợ có thể kiểm soát việc một plugin/execution được truyền xuống các POM con.
+- Plugins configured in a parent can be inherited by child POMs per Maven rules.
+- Executions of the same plugin with **different IDs** normally coexist after merging and may all run.
+- Executions with the **same ID** in parent and child are merged/overridden per the inheritance model; the child can customize inherited parts.
+- `<inherited>false</inherited>` where supported by Maven can control whether a plugin/execution is passed down to child POMs.
 
-Ví dụ **hai đoạn riêng biệt**, không phải hai phần của cùng một POM:
+Example of **two separate snippets**, not two parts of the same POM:
 
-Parent POM định nghĩa:
+Parent POM defines:
 
 ```xml
 <execution>
@@ -767,19 +767,19 @@ Parent POM định nghĩa:
 </execution>
 ```
 
-Child POM định nghĩa cùng plugin với execution có ID `generate-report` nhưng thay `<configuration>`. Khi model được hợp nhất, chúng không nhất thiết trở thành hai lượt chạy độc lập; Maven căn cứ ID để nhận diện execution tương ứng.
+The child POM defines the same plugin with an execution having ID `generate-report` but changes `<configuration>`. When the model is merged, they do not necessarily become two independent runs; Maven relies on the ID to identify the matching execution.
 
-**`some-goal` ở trên là tên goal giả định để giải thích cấu trúc**, không phải một goal thật của JAR Plugin hay một ví dụ chạy được. Đừng copy đoạn này nguyên vào POM thực hành.
+**`some-goal` above is a hypothetical goal name to explain the structure**, not a real goal of the JAR Plugin or a runnable example. Do not copy this snippet directly into the practice POM.
 
-Không nên đặt ID giống nhau cho hai executions **trong cùng một plugin và cùng POM**. Đặt ID có nghĩa: `generate-api`, `run-unit-tests`, `create-audit-jar` thay vì `first`, `second`; điều này giúp đọc build log và tìm execution hiệu lực.
+Do not give the same ID to two executions **within the same plugin and same POM**. Use meaningful IDs: `generate-api`, `run-unit-tests`, `create-audit-jar` instead of `first`, `second`; this makes build logs easier to read and helps locate the effective execution.
 
-Profiles trong POM có thể thêm hoặc điều chỉnh plugin configuration/executions khi active. Vì thế nếu build local và CI khác nhau, hãy kiểm tra **profile thực sự đang active**, không chỉ đọc phần `build/plugins` ở POM gốc.
+Profiles in a POM can add or adjust plugin configurations/executions when active. Therefore, if local and CI builds differ, check **which profiles are actually active**, rather than only reading `build/plugins` in the base POM.
 
-## 12. Có thể đặt configuration ở mọi plugin goal không?
+## 12. Can Configuration Be Placed on Any Plugin Goal?
 
-**Không hoàn toàn.** Maven map các phần tử trong `configuration` tới tham số mà plugin goal hỗ trợ. Nếu một goal không có parameter `outputDirectory` hoặc `archive` như bạn dự đoán, việc đặt thẻ XML cùng tên không bảo đảm goal sẽ làm theo.
+**Not arbitrarily.** Maven maps elements inside `<configuration>` to parameters supported by the plugin goal. If a goal does not have an `outputDirectory` or `archive` parameter as you assumed, placing an XML tag with that name does not guarantee the goal will follow it.
 
-Để tìm thông tin đáng tin:
+To find reliable information:
 
 ```bash
 mvn help:describe -Dplugin=org.apache.maven.plugins:maven-jar-plugin -Dgoal=jar -Ddetail
@@ -787,112 +787,112 @@ mvn help:effective-pom
 mvn help:active-profiles
 ```
 
-Giải thích:
+Explanation:
 
-- `help:describe`: tìm goal, các tham số, default value và tên user property hỗ trợ.
-- `help:effective-pom`: xem cấu hình sau khi Maven ghép parent và profiles.
-- `help:active-profiles`: xác nhận profile nào đang tham gia model.
+- `help:describe`: looks up the goal, its parameters, default values, and supported user property names.
+- `help:effective-pom`: inspects configuration after Maven merges parents and profiles.
+- `help:active-profiles`: confirms which profiles participate in the model.
 
-Khi cần xem execution nào được gọi và tham số cuối cùng:
+When you need to see which execution was invoked and final parameters:
 
 ```bash
 mvn -X clean package
 ```
 
-Log debug có thể hiển thị plugin execution ID, parameters và dấu vết tạo artifact. Nhưng log `-X` rất dài; có thể chứa đường dẫn nội bộ hoặc thông tin môi trường nhạy cảm. Không chia sẻ nguyên log công khai nếu chưa kiểm tra.
+The debug log can display plugin execution IDs, parameters, and artifact creation traces. However, `-X` logs are very verbose and may contain internal paths or sensitive environment details. Do not share raw logs publicly without reviewing them.
 
-**Không sửa trực tiếp tệp POM chỉ dựa vào một đoạn trong log** khi kết quả được giải thích bởi default lifecycle execution hoặc một profile/parent đang active.
+**Do not edit the POM file blindly based on a snippet in the log** when the outcome is explained by a default lifecycle execution or an active profile/parent.
 
-## 13. Vì sao cấu hình cấp execution không tác động tới lời gọi CLI?
+## 13. Why Doesn't Execution-Level Configuration Affect CLI Invocations?
 
-Lỗi hay gặp:
+Common mistake:
 
-1. Người học đặt tham số quan trọng **chỉ** trong `execution id=report`.
-2. Sau đó chạy `mvn plugin:goal` từ terminal.
-3. Kết quả không dùng các giá trị trong `report`, vì lời gọi trực tiếp thường không chọn execution ấy.
+1. A learner puts an important parameter **only** inside `execution id=report`.
+2. Then runs `mvn plugin:goal` from the terminal.
+3. The result does not use the values from `report`, because direct invocation usually does not pick that execution.
 
-Trong Maven, **một lệnh gọi trực tiếp goal** không mặc định đồng nghĩa với **một execution đã gắn lifecycle**. Nếu cần chạy theo cấu hình của execution được đặt tên, dùng cú pháp `plugin:goal@execution-id` ở phiên bản Maven hỗ trợ; nếu cần giá trị chung cả CLI và lifecycle, cân nhắc đưa lên plugin-level.
+In Maven, **a direct goal invocation** is not by default equivalent to **a lifecycle-bound execution**. If you need to run using the configuration of a named execution, use the `plugin:goal@execution-id` syntax in supporting Maven versions; if values are needed for both CLI and lifecycle, consider moving them to plugin-level.
 
-Ví dụ:
+Example:
 
 ```bash
 mvn jar:jar@audit-jar
 ```
 
-Chỉ gọi thử sau khi có đầu ra classes, và lưu ý việc chạy riêng goal `jar:jar` không tự kiểm thử. Bài học khuyến nghị `mvn clean package` để tạo cả hai JAR một cách nhất quán.
+Only test this after compiled classes exist, and note that running `jar:jar` alone does not run tests. The lesson recommends `mvn clean package` to produce both JARs consistently.
 
-Một số plugins còn cung cấp user properties qua `-D`, nhưng **tên property không nhất thiết bằng tên tham số XML**. Nếu POM viết cứng một giá trị XML, việc đặt `-DsomeName=...` không bảo đảm override nó. Tra tài liệu plugin goal và xác nhận kết quả thực tế.
+Some plugins also provide user properties via `-D`, though **property names do not necessarily equal XML parameter names**. If a POM hardcodes an XML value, passing `-DsomeName=...` is not guaranteed to override it. Check the plugin goal documentation and verify the actual output.
 
-## 14. Lỗi thường gặp và cách chẩn đoán
+## 14. Common Errors and How to Diagnose Them
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | How to Fix |
 | --- | --- | --- |
-| Tham số chung chỉ xuất hiện ở JAR chính | Execution ghi đè cả một phần XML hoặc merge không như dự đoán | Xem hiệu lực XML và manifest từng JAR; tránh copy cấu hình một cách thiếu kiểm soát |
-| Tham số riêng bị áp dụng cho mọi execution | Đặt nhầm `<configuration>` ở plugin-level | Chuyển tham số riêng vào `execution/configuration` |
-| Goal không chạy khi `mvn verify` | Execution thiếu phase/goal phù hợp hoặc plugin không được bật | Xem `<phase>`, `<goals>`, goal default phase và build log |
-| `mvn package` chỉ tạo một JAR | Chưa có execution `audit-jar` hoặc classifier/execution bị khai báo sai | Kiểm tra execution ID, phase package, goal jar, classifier |
-| `You have to use a classifier ...` khi tạo JAR thứ hai | Gọi goal `jar:jar` lần nữa mà không có classifier | Đặt `<classifier>audit</classifier>` cho execution bổ sung |
-| JAR không có `Main-Class` | Cấu hình manifest thiếu hoặc không có hiệu lực với execution | Kiểm tra POM, manifest thật và Jar Plugin goal |
-| Chạy JAR audit nhưng in `APP: main` | Execution audit chưa ghi đè `mainClass` hoặc đang chạy nhầm JAR | Kiểm tra tên file, `Main-Class` và ID execution |
-| JAR chính có `Build-Variant=audit` | Đặt metadata audit nhầm ở plugin-level | Đưa metadata chỉ dành audit xuống execution |
-| Gọi `mvn jar:jar` không dùng cấu hình audit | Lời gọi CLI dùng execution mặc định `default-cli` | Chạy lifecycle, hoặc chọn `@audit-jar` khi phù hợp |
-| Cấu hình ở `pluginManagement` không tự tạo artifact bổ sung | Quản lý plugin không tự thêm execution mới vào build | Khai báo plugin/execution trong `build/plugins` phù hợp |
-| Cấu hình giữa local và CI khác | Profile, parent POM hoặc user property khác | Xem `help:effective-pom`, `help:active-profiles` |
-| Dự án compile được nhưng `java -jar` báo thiếu thư viện | JAR chính không tự gộp dependencies | Xây runtime classpath hoặc packaging riêng; không nhầm với lỗi execution |
-| Hai executions ghi cùng tệp output | Thiếu classifier hoặc outputDirectory khác nhau không rõ chủ đích | Thiết kế tên artifact/output an toàn, tránh ghi đè |
-| Parent thay đổi và build con chạy thêm goal | Execution ID khác nhau được merge/kế thừa | Kiểm tra ID, `inherited` và execution plan |
-| Tùy chọn `-D` không có tác dụng | Plugin goal không hỗ trợ property hoặc XML đã đặt giá trị cố định | Tra User Property của goal, kiểm chứng output |
+| Shared parameter appears only in the main JAR | Execution overrode an entire XML block or merge did not match expectations | Inspect effective XML and each JAR's manifest; avoid uncontrolled config copying |
+| Execution-specific parameter applies to all executions | Misplaced `<configuration>` at plugin-level | Move specific parameters into `execution/configuration` |
+| Goal does not run on `mvn verify` | Execution lacks valid phase/goal or plugin is not enabled | Check `<phase>`, `<goals>`, goal default phase, and build log |
+| `mvn package` builds only one JAR | Missing `audit-jar` execution or misconfigured classifier/execution | Check execution ID, `package` phase, `jar` goal, and classifier |
+| `You have to use a classifier ...` when building second JAR | Invoked `jar:jar` a second time without a classifier | Set `<classifier>audit</classifier>` on the additional execution |
+| JAR has no `Main-Class` | Missing manifest configuration or inactive for that execution | Check POM, actual manifest, and JAR Plugin goal |
+| Audit JAR runs yet prints `APP: main` | Audit execution did not override `mainClass` or ran wrong JAR | Check filename, `Main-Class`, and execution ID |
+| Main JAR has `Build-Variant=audit` | Audit metadata placed mistakenly at plugin-level | Move audit-only metadata down to the execution |
+| Running `mvn jar:jar` ignores audit config | CLI invocation uses default `default-cli` execution | Run the lifecycle, or select `@audit-jar` when appropriate |
+| Config in `pluginManagement` does not create extra artifact | Plugin management does not add new executions to the build | Declare plugin/execution in `build/plugins` properly |
+| Configuration differs between local and CI | Different profiles, parent POM, or user properties | Inspect `help:effective-pom` and `help:active-profiles` |
+| Project compiles yet `java -jar` reports missing library | Main JAR does not automatically bundle dependencies | Build runtime classpath or dedicated packaging; do not confuse with execution error |
+| Two executions write the same output file | Missing classifier or unintentionally shared `outputDirectory` | Design safe artifact/output names to avoid overwrites |
+| Parent changed and child runs an extra goal | Inherited/merged executions with different IDs | Check IDs, `inherited`, and execution plan |
+| `-D` option has no effect | Plugin goal lacks property support or XML hardcodes value | Check goal User Property and verify output |
 
-**Chẩn đoán có chứng cứ:** xác nhận Maven/JDK, effective POM, execution ID trong log và artifact thật. Chỉ việc Maven in `BUILD SUCCESS` không chứng minh hai artifact có manifest đúng nếu bạn chưa đọc đầu ra.
+**Evidence-based diagnosis:** confirm Maven/JDK versions, effective POM, execution IDs in the log, and actual artifacts. Maven printing `BUILD SUCCESS` alone does not prove both artifacts have the right manifests unless you inspect the output.
 
-## 15. Quy tắc thiết kế dễ bảo trì
+## 15. Design Rules for Maintainability
 
-Một nhóm phát triển có thể dùng những quy tắc sau:
+A development team can follow these rules:
 
-1. **Ghim version plugin** trong POM hoặc parent/pluginManagement để giảm thay đổi ngoài ý muốn.
-2. Đặt các giá trị dùng chung thật sự ở **plugin-level**.
-3. Đặt thông số chỉ dành cho một lần chạy ở **execution-level**, với `id` rõ ràng.
-4. Đặt `phase` và `goals` tường minh khi việc binding chưa hiển nhiên.
-5. Không tạo lại một execution mà default lifecycle đã cung cấp nếu chỉ cần cấu hình nó; dùng ID mặc định thích hợp nếu cần điều chỉnh riêng.
-6. Nếu một execution tạo **artifact bổ sung**, dùng classifier hoặc cách xuất bản hợp lệ để không ghi đè artifact chính.
-7. Nếu cấu hình có nhiều lớp XML phức tạp, hãy xác nhận cách merge bằng output hoặc plugin log; đừng đoán mọi danh sách đều append.
-8. Tách **dependencies của ứng dụng** khỏi **dependencies/configuration của build plugin**.
-9. Khi cấu hình thay đổi theo môi trường, ưu tiên một POM dễ tái lập và dùng profiles/properties có chủ đích.
-10. Viết kiểm thử hoặc bước kiểm chứng artifact cuối cùng nếu manifest, classifier hay nội dung gói có ý nghĩa đối với downstream consumers.
+1. **Pin plugin versions** in the POM or parent/`pluginManagement` to reduce unexpected changes.
+2. Put truly shared values at **plugin-level**.
+3. Put parameters meant for a single run at **execution-level**, with a clear `id`.
+4. Specify `phase` and `goals` explicitly when binding is not obvious.
+5. Do not recreate an execution already provided by the default lifecycle if you only need to configure it; use the appropriate default ID when per-execution customization is needed.
+6. If an execution creates an **additional artifact**, use a classifier or valid publishing method so it does not overwrite the main artifact.
+7. If configuration spans multiple complex XML layers, confirm merge behavior via output or plugin logs; do not assume every list appends.
+8. Separate **application dependencies** from **build plugin dependencies/configuration**.
+9. When configuration varies by environment, prefer a reproducible POM and intentional profiles/properties.
+10. Write tests or verification steps for the final artifact if manifest, classifier, or archive contents matter to downstream consumers.
 
-Với pipeline phát hành, không nên bỏ test và ép build chỉ để thấy hai file JAR. Kết quả đóng gói phải được kiểm tra trên đúng source, đúng plugin versions và đúng điều kiện runtime.
+For release pipelines, do not skip tests and force builds just to see two JAR files. Packaging results must be verified against the right sources, plugin versions, and runtime conditions.
 
-## 16. Bài tập thực hành và tự kiểm tra
+## 16. Practical and Self-Check Exercises
 
-1. Trong ví dụ `maven-jar-plugin`, hãy chỉ ra chính xác đâu là **plugin-level configuration** và đâu là **execution-level configuration**. Phần nào chứa `Built-For`? Phần nào chứa `classifier`?
-2. Chạy `mvn clean package`. Giải thích vì sao Maven tạo JAR chính và JAR audit; tên classifier lấy từ đâu?
-3. Dùng `ManifestInspector` kiểm tra hai JAR. Vì sao cả hai có `Built-For=Learning` nhưng chỉ JAR audit có `Build-Variant=audit`?
-4. Chạy hai lệnh `java -jar ...`. Vì sao stdout lần một là `APP: main`, lần hai là `APP: audit` dù cùng source tree?
-5. Thử đổi `Main-Class` chung thành `dev.learn.AuditApp` và quan sát JAR chính. JAR audit có tiếp tục dùng entry point riêng không?
-6. Xóa riêng thẻ `<classifier>audit</classifier>` khỏi execution audit **trên một nhánh thử nghiệm**, chạy `mvn clean package` và giải thích lỗi nếu plugin cố tạo hai artifact chính. Khôi phục POM sau thí nghiệm.
-7. So sánh `mvn clean package` với `mvn jar:jar`. Tại sao lệnh sau không đảm bảo compile/test?
-8. Tìm execution ID mặc định khi Maven dùng Jar Plugin với packaging `jar`. Nếu muốn thay cấu hình chỉ của execution mặc định, bạn sẽ dùng ID nào?
-9. Một parent POM có execution ID `generate-report` và child cũng khai báo execution cùng ID. Bạn kiểm tra merge/override bằng công cụ nào?
-10. Nếu plugin có hai executions khác ID nhưng đều gắn vào `verify`, Maven có thể thực thi cả hai không? Tại sao?
-11. Phân biệt `build/plugins` với `build/pluginManagement`. Vì sao khai báo plugin chỉ trong pluginManagement thường không tự tạo một execution mới?
-12. Nếu một tham số đặt trong XML plugin không có tác dụng, bạn tra cứu **goal parameter** và **User Property** bằng lệnh nào?
-13. Tự chọn một plugin khác (Resources/Compiler/Surefire) và mô tả một tình huống có hai executions cần khác cấu hình. Chỉ rõ giá trị chung và giá trị riêng, tránh bịa tên tham số không có trong tài liệu goal.
-14. Cấu hình nào giúp cho lệnh CLI trực tiếp dùng riêng execution có ID `audit-jar` thay vì chỉ dùng `default-cli`?
-15. Giải thích vì sao tạo một classifier JAR không tự đồng nghĩa tạo fat JAR, và khi nào cần quản lý runtime dependencies riêng.
+1. In the `maven-jar-plugin` example, pinpoint exactly what is **plugin-level configuration** and what is **execution-level configuration**. Which part contains `Built-For`? Which part contains `classifier`?
+2. Run `mvn clean package`. Explain why Maven creates both the main JAR and the audit JAR; where does the classifier name come from?
+3. Use `ManifestInspector` to inspect both JARs. Why do both have `Built-For=Learning`, whereas only the audit JAR has `Build-Variant=audit`?
+4. Run the two `java -jar ...` commands. Why is stdout `APP: main` on the first run and `APP: audit` on the second despite sharing the same source tree?
+5. Try changing the shared `Main-Class` to `dev.learn.AuditApp` and observe the main JAR. Does the audit JAR still keep its own entry point?
+6. Temporarily remove `<classifier>audit</classifier>` from the audit execution **on a test branch**, run `mvn clean package`, and explain the error if the plugin tries to create two main artifacts. Restore the POM after the experiment.
+7. Compare `mvn clean package` with `mvn jar:jar`. Why does the latter not guarantee compilation or tests?
+8. Find the default execution ID when Maven runs the JAR Plugin with `jar` packaging. If you want to change configuration only for the default execution, which ID would you use?
+9. A parent POM has execution ID `generate-report` and a child also declares an execution with the same ID. Which tool do you use to inspect merge/override?
+10. If a plugin has two executions with different IDs both bound to `verify`, can Maven execute both? Why?
+11. Distinguish `build/plugins` from `build/pluginManagement`. Why does declaring a plugin only in `pluginManagement` usually not create a new execution by itself?
+12. If a parameter placed in plugin XML has no effect, what command do you run to look up **goal parameters** and **User Property**?
+13. Pick another plugin (Resources/Compiler/Surefire) and describe a scenario with two executions needing different configurations. Specify shared values and specific values, without inventing parameter names absent from the goal docs.
+14. What syntax lets a direct CLI command use specifically the execution with ID `audit-jar` instead of `default-cli`?
+15. Explain why creating a classifier JAR does not automatically create a fat JAR, and when runtime dependencies need separate management.
 
-## 17. Tổng kết
+## 17. Summary
 
-**Plugin-level `<configuration>`** giữ những giá trị dùng chung, còn **execution-level `<configuration>`** điều chỉnh riêng một lượt chạy goal. Maven tổng hợp các cấu hình theo model và tham số goal, nên các giá trị trùng nhau có thể bị ghi đè, còn những cấu hình không xung đột có thể tiếp tục được dùng.
+**Plugin-level `<configuration>`** holds shared values, while **execution-level `<configuration>`** tailors a single goal invocation. Maven combines configurations according to the model and goal parameters, so overlapping values can be overridden while non-conflicting settings continue to apply.
 
-Ba điều phải phân biệt khi đọc `pom.xml`:
+Three things to distinguish when reading `pom.xml`:
 
-- **Goal nào chạy?** Xác định trong `<goals>` hoặc default lifecycle mapping.
-- **Chạy lúc nào và theo ID nào?** Xác định qua `<phase>` và `<id>`, bao gồm các ID mặc định như `default-jar`.
-- **Dùng cấu hình nào?** Kết hợp plugin-level, execution-level, parent/profile/pluginManagement và tham số plugin goal có hiệu lực.
+- **Which goal runs?** Determined in `<goals>` or the default lifecycle mapping.
+- **When and under what ID does it run?** Determined by `<phase>` and `<id>`, including default IDs like `default-jar`.
+- **Which configuration is used?** Combined from plugin-level, execution-level, parent/profile/`pluginManagement`, and effective plugin goal parameters.
 
-Đối với ví dụ Java 17, hai JAR có chung giá trị `Built-For` nhưng khác `Main-Class` và metadata audit. Kết quả build, stdout và manifest là bằng chứng trực tiếp để hiểu cơ chế này.
+In the Java 17 example, the two JARs share `Built-For` while differing in `Main-Class` and audit metadata. The build output, stdout, and manifests provide direct evidence for understanding this mechanism.
 
-## 18. Tài liệu chính thức
+## 18. Official Documentation
 
 - [Apache Maven — Guide to Configuring Plug-ins](https://maven.apache.org/guides/mini/guide-configuring-plugins.html)
 - [Apache Maven — Guide to Configuring Default Mojo Executions](https://maven.apache.org/guides/mini/guide-default-execution-ids.html)

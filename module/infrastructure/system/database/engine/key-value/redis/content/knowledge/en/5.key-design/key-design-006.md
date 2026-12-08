@@ -1,29 +1,29 @@
-# Quét không gian khóa bằng SCAN và giới hạn của KEYS trong Redis
+# Scanning the Keyspace with SCAN and the Limits of KEYS in Redis
 
-Trong Redis, ứng dụng thường truy cập trực tiếp một khóa đã biết như `user:42` hoặc `cache:product:9`. Nhưng công việc quản trị, kiểm kê, di chuyển dữ liệu và dọn cache đôi khi cần tìm **nhiều khóa theo mẫu tên**. Redis có lệnh `KEYS` để trả ngay các khóa khớp mẫu và nhóm lệnh `SCAN` để duyệt từng đợt bằng cursor.
+In Redis, applications typically access a known key directly, such as `user:42` or `cache:product:9`. However, administration, inventorying, data migration, and cache cleanup tasks sometimes need to locate **multiple keys by name pattern**. Redis provides the `KEYS` command to return matching keys immediately and the `SCAN` command family to iterate incrementally via a cursor.
 
-Điểm quan trọng trong **thiết kế khóa** là: `KEYS` dễ dùng nhưng có thể chiếm luồng thực thi lệnh chính lâu trên keyspace lớn; `SCAN` phân nhỏ công việc để Redis còn phục vụ các client khác. Đổi lại, `SCAN` **không tạo ảnh chụp nhất quán** của keyspace, có thể trả trùng khóa, trả trang rỗng và không bảo đảm một lần quét đang diễn ra sẽ phản ánh đầy đủ các thay đổi đồng thời.
+The key point in **key design** is that `KEYS` is easy to use but can occupy the main command-execution thread for a long time on a large keyspace; `SCAN` breaks the work into small chunks so Redis can continue serving other clients. In return, `SCAN` **does not produce a consistent snapshot** of the keyspace, may return duplicate keys, may return empty pages, and does not guarantee that an in-progress scan will reflect all concurrent modifications.
 
-Bài này đặt trong mô-đun Redis về cấu trúc String, Hash, Set, Sorted Set, Streams, TTL và lưu bền, làm nền cho việc thiết kế cache, xử lý dữ liệu nhiều khóa, replication, clustering, Java client và chẩn đoán hiệu năng.
+This lesson sits within the Redis module covering String, Hash, Set, Sorted Set, Streams, TTL, and persistence, laying the groundwork for cache design, multi-key operations, replication, clustering, Java clients, and performance diagnostics.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả keyspace và phân biệt truy cập khóa trực tiếp với tìm kiếm khóa theo mẫu.
-2. Giải thích vì sao `KEYS` có độ phức tạp O(N) và rủi ro độ trễ trên instance đang phục vụ tải.
-3. Thực hiện vòng lặp `SCAN` đúng cách: bắt đầu bằng cursor `0`, dùng cursor trả về cho lần tiếp theo và dừng khi cursor trở về `0`.
-4. Sử dụng các tùy chọn `MATCH`, `COUNT` và `TYPE`, đồng thời hiểu giới hạn của từng tùy chọn.
-5. Thiết kế tác vụ quét chịu được khóa bị xóa/thêm/sửa, trang rỗng và kết quả trùng lặp.
-6. Phân biệt `SCAN` với `HSCAN`, `SSCAN`, `ZSCAN`.
-7. Hiểu phạm vi quét trên Redis standalone, Redis Cluster và khi dùng Java client.
-8. Chọn cách xử lý phù hợp nếu nghiệp vụ yêu cầu danh sách khóa chính xác, có thứ tự hoặc snapshot nhất quán.
+1. Describe the keyspace and distinguish direct key access from pattern-based key discovery.
+2. Explain why `KEYS` has O(N) complexity and poses latency risks on live instances under load.
+3. Implement a `SCAN` loop properly: start with cursor `0`, pass the returned cursor to the next call, and stop when the cursor returns to `0`.
+4. Use `MATCH`, `COUNT`, and `TYPE` options while understanding each option's limitations.
+5. Design scanning jobs that tolerate deleted/added/modified keys, empty pages, and duplicate results.
+6. Distinguish `SCAN` from `HSCAN`, `SSCAN`, and `ZSCAN`.
+7. Understand scan scope on standalone Redis, Redis Cluster, and when using a Java client.
+8. Choose suitable alternatives when business needs require an exact, ordered, or snapshot-consistent key list.
 
-## 2. Keyspace và cách đặt tên khóa
+## 2. The Keyspace and Key Naming
 
-**Keyspace** là tập khóa thuộc một Redis database logic trên instance được xét. Mỗi khóa trỏ tới một giá trị có kiểu như String, Hash, List, Set, Sorted Set hoặc Stream. Trong Redis standalone, có thể có nhiều database logic; ở Redis OSS Cluster thông thường chỉ dùng database `0` và mỗi primary sở hữu một phần các hash slot.
+The **keyspace** is the set of keys belonging to a logical Redis database on a given instance. Each key points to a value of a type such as String, Hash, List, Set, Sorted Set, or Stream. In standalone Redis, multiple logical databases can exist; in Redis OSS Cluster, normally only database `0` is used and each primary owns a subset of hash slots.
 
-Ví dụ một hệ thống bán hàng:
+Example e-commerce system:
 
 ```text
 user:42                     -> Hash
@@ -36,103 +36,103 @@ leaderboard:weekly          -> Sorted Set
 stream:orders               -> Stream
 ```
 
-Các dấu `:` trong tên là **quy ước đặt tên ở lớp ứng dụng**, không tự tạo thư mục hoặc chỉ mục thứ cấp. Lệnh `GET user:42` cũng không thể thay cho `HGETALL user:42` nếu `user:42` là Hash.
+Colons `:` in names are **an application-layer naming convention**; they do not automatically create directories or secondary indexes. Likewise, `GET user:42` cannot replace `HGETALL user:42` if `user:42` is a Hash.
 
-Thường không cần duyệt keyspace để phục vụ truy vấn trực tuyến. Ví dụ, nếu muốn lấy giỏ hàng của người dùng `42`, ứng dụng nên tạo được tên khóa `cart:{42}:items` từ ID rồi gọi lệnh trực tiếp. Việc phải “tìm tất cả khóa có tên gần giống” trong đường request thường là dấu hiệu cần xem lại thiết kế dữ liệu.
+Online queries normally do not need to scan the keyspace. For example, to retrieve user `42`'s cart, the application should derive `cart:{42}:items` directly from the ID and issue the command directly. Having to "find all keys with similar names" on the request path is usually a sign to revisit the data design.
 
-## 3. `KEYS`: đơn giản nhưng có giới hạn lớn
+## 3. `KEYS`: Simple but Severely Limited
 
-Cú pháp:
+Syntax:
 
 ```text
 KEYS pattern
 ```
 
-Ví dụ trong môi trường thực hành:
+Example in a practice environment:
 
 ```bash
 redis-cli KEYS 'cache:product:*'
 ```
 
-Redis trả danh sách khóa trên **instance/database được hỏi** mà tên khớp mẫu dạng glob. Một số ký hiệu phổ biến:
+Redis returns a list of keys on **the queried instance/database** whose names match the glob pattern. Common symbols:
 
-| Ký hiệu | Ý nghĩa | Ví dụ |
+| Symbol | Meaning | Example |
 | --- | --- | --- |
-| `*` | Khớp chuỗi bất kỳ, kể cả rỗng | `user:*` |
-| `?` | Khớp một ký tự | `cart:?` |
-| `[abc]` | Khớp một ký tự thuộc tập | `item:[ab]` |
-| `[0-9]` | Khớp một ký tự trong khoảng | `product:[0-9]` |
+| `*` | Matches any string, including empty | `user:*` |
+| `?` | Matches a single character | `cart:?` |
+| `[abc]` | Matches one character from the set | `item:[ab]` |
+| `[0-9]` | Matches one character in the range | `product:[0-9]` |
 
-Đây là **glob pattern**, không phải biểu thức chính quy (regex), và không tự hiểu rằng dấu `:` phân cách các cấp thư mục. `KEYS 'user:*'` có thể khớp `user:42` và `user:42:settings`.
+This is a **glob pattern**, not a regular expression (regex), and it has no awareness that `:` separates hierarchy levels. `KEYS 'user:*'` matches both `user:42` and `user:42:settings`.
 
-### 3.1. Vì sao `KEYS` nguy hiểm trên keyspace lớn?
+### 3.1. Why Is `KEYS` Dangerous on a Large Keyspace?
 
-`KEYS` thường phải duyệt **toàn bộ keyspace** để kiểm tra mẫu, nên độ phức tạp là **O(N)** với N là số khóa trong database được xét. Redis thực thi phần lớn lệnh dữ liệu trong luồng chính; khi `KEYS` quét một tập khóa rất lớn, các lệnh khác có thể phải chờ lượt.
+`KEYS` typically traverses **the entire keyspace** to test the pattern, giving it **O(N)** complexity where N is the number of keys in the database. Redis executes most data commands on its main thread; when `KEYS` scans a massive keyset, other commands may have to wait in line.
 
-Chi phí không chỉ nằm ở việc dò tên. Nếu mẫu khớp hàng trăm nghìn khóa, Redis còn phải xây dựng và trả một phản hồi rất lớn, làm tăng bộ nhớ tạm và băng thông mạng.
+The cost is not just pattern matching. If the pattern matches hundreds of thousands of keys, Redis must also build and return a massive response, spiking temporary memory and network bandwidth.
 
 ```mermaid
 sequenceDiagram
     participant A as Client A
-    participant R as Redis (đường thực thi lệnh)
+    participant R as Redis (command execution path)
     participant B as Client B
     A->>R: KEYS *
-    Note over R: Quét keyspace và xây dựng kết quả<br/>có thể kéo dài khi N lớn
+    Note over R: Scanning keyspace and building response<br/>can take long when N is large
     B->>R: GET session:abc
-    Note over B,R: Yêu cầu B có thể bị tăng độ trễ
-    R-->>A: Toàn bộ danh sách khóa
-    R-->>B: Giá trị session
+    Note over B,R: Client B's request may suffer latency spikes
+    R-->>A: Full list of keys
+    R-->>B: Session value
 ```
 
-**Không dùng `KEYS *` để kiểm kê theo lịch hoặc tìm cache trong đường request trên instance production có nhiều khóa.** Lệnh có thể hữu ích khi đang debug một database thực hành rất nhỏ, môi trường tách biệt hoặc dưới điều kiện đã kiểm soát; dù mẫu chỉ khớp vài khóa, Redis vẫn có thể phải duyệt rất nhiều khóa.
+**Never run `KEYS *` for scheduled inventorying or cache lookup on the request path in production instances with many keys.** It can be useful when debugging a tiny practice database, an isolated environment, or under tightly controlled conditions; even if a pattern matches only a few keys, Redis may still have to inspect a huge number of keys.
 
-### 3.2. `KEYS` có giải quyết được vấn đề nhất quán không?
+### 3.2. Does `KEYS` Solve Consistency?
 
-`KEYS` trả danh sách theo một lần thực thi lệnh, nên những lệnh khác không chen vào giữa quá trình xử lý lệnh đó trong kiến trúc thực thi Redis OSS thông dụng. Nhưng kết quả `KEYS` không biến thành snapshot bất biến: ngay sau khi trả về, khóa có thể đã bị xóa, hết TTL hoặc đổi kiểu.
+`KEYS` returns its list in a single command execution, so other commands do not interleave during that command's execution in the standard Redis OSS architecture. However, the output of `KEYS` does not become an immutable snapshot: immediately after it returns, keys may be deleted, expire, or change type.
 
-Kể cả khi bạn chấp nhận chi phí `KEYS`, các bước “lấy danh sách rồi xử lý từng khóa” vẫn cần ứng phó với thay đổi xảy ra **sau** lệnh liệt kê.
+Even if you accept the cost of `KEYS`, a "list keys then process each key" workflow must still handle changes occurring **after** the listing command.
 
-## 4. `SCAN`: duyệt tăng dần bằng cursor
+## 4. `SCAN`: Incremental Cursor-Based Traversal
 
-Cú pháp tổng quát:
+General syntax:
 
 ```text
 SCAN cursor [MATCH pattern] [COUNT count] [TYPE type]
 ```
 
-`SCAN` trả **hai phần**:
+`SCAN` returns **two elements**:
 
-1. **Cursor mới** để tiếp tục duyệt trong lần gọi tiếp theo.
-2. **Danh sách khóa** được tìm thấy trong lượt hiện tại, có thể rỗng.
+1. **The new cursor** to continue iterating on the next call.
+2. **A list of keys** discovered in this step, which may be empty.
 
-Quy tắc vòng lặp:
+Loop rule:
 
 ```text
 cursor = "0"
 do:
     (cursor, keys) = SCAN cursor ...
-    xử_lý_từng_khóa(keys)
+    process_each_key(keys)
 while cursor != "0"
 ```
 
-Giá trị cursor cần được coi là **opaque token**: sử dụng đúng giá trị Redis trả về, không tự cộng 1, không suy ra vị trí hay phần trăm tiến độ từ số cursor.
+Treat the cursor as an **opaque token**: pass back the exact value returned by Redis, never add 1 to it, and never infer position or completion percentage from the cursor number.
 
 ```mermaid
 flowchart TD
     Start["cursor = 0"] --> Call["SCAN cursor MATCH ... COUNT ..."]
-    Call --> Page["Nhận nextCursor và danh sách keys"]
-    Page --> Work["Xử lý từng khóa, cho phép danh sách rỗng"]
+    Call --> Page["Receive nextCursor and keys list"]
+    Page --> Work["Process each key, allowing empty list"]
     Work --> Decision{"nextCursor = 0?"}
-    Decision -->|"Không"| Next["cursor = nextCursor"]
+    Decision -->|"No"| Next["cursor = nextCursor"]
     Next --> Call
-    Decision -->|"Có"| End["Kết thúc lượt quét"]
+    Decision -->|"Yes"| End["End scan pass"]
 ```
 
-**Một cursor trả về bằng `0` báo rằng vòng quét đã hoàn tất**, kể cả khi lượt cuối trả thêm khóa. Phải xử lý trang cuối trước khi dừng.
+**A returned cursor of `0` signals that the scan pass is complete**, even if that final step also returned keys. Always process the final page before stopping.
 
-### 4.1. Ví dụ thao tác bằng `redis-cli`
+### 4.1. Example Using `redis-cli`
 
-Tạo bộ dữ liệu nhỏ trong Redis thực hành:
+Create a small dataset in practice Redis:
 
 ```bash
 redis-cli SET demo:scan:cache:1 "A"
@@ -143,13 +143,13 @@ redis-cli HSET demo:scan:user:81 name "An"
 redis-cli SET other:note "outside"
 ```
 
-Bắt đầu quét:
+Start scanning:
 
 ```bash
 redis-cli SCAN 0 MATCH 'demo:scan:*' COUNT 2
 ```
 
-Kết quả thực tế có thể tương tự (chỉ để minh họa):
+Actual output may resemble (for illustration only):
 
 ```text
 1) "5"
@@ -157,83 +157,83 @@ Kết quả thực tế có thể tương tự (chỉ để minh họa):
    2) "demo:scan:user:42"
 ```
 
-Sau đó dùng **cursor được Redis trả về**, ví dụ `5`:
+Then pass **the cursor returned by Redis**, e.g., `5`:
 
 ```bash
 redis-cli SCAN 5 MATCH 'demo:scan:*' COUNT 2
 ```
 
-Cần lặp cho tới khi phần cursor của kết quả là `"0"`. Danh sách, cursor và thứ tự trả về trong ví dụ **không cố định**; chúng phụ thuộc số khóa khác, cấu trúc bảng băm, thời điểm quét và phiên bản Redis. Không ghi cứng `5` trong chương trình thực tế.
+Continue looping until the cursor part of the output is `"0"`. The returned list, cursor values, and ordering in examples are **not fixed**; they depend on other keys present, hash table layout, scan timing, and Redis version. Never hardcode `5` in real programs.
 
-### 4.2. Một trang rỗng không có nghĩa đã hết khóa
+### 4.2. An Empty Page Does Not Mean No Keys Remain
 
-Giả sử kết quả:
+Suppose the output is:
 
 ```text
 1) "14"
 2) (empty array)
 ```
 
-Cursor `14` **chưa phải 0**, vì thế vẫn phải gọi `SCAN 14 ...`. Điều này thường gặp khi Redis xem một nhóm khóa nhưng không khóa nào khớp `MATCH`, hoặc khi lọc `TYPE`.
+Cursor `14` **is not 0 yet**, so you must still call `SCAN 14 ...`. This happens frequently when Redis inspects a batch of slots/buckets where none match `MATCH`, or when filtering by `TYPE`.
 
-Sai lầm điển hình:
+Typical mistake:
 
 ```text
-Nếu keys.length == 0:
-    break  # SAI: có thể bỏ sót các trang tiếp theo!
+If keys.length == 0:
+    break  # WRONG: may skip remaining pages!
 ```
 
-Cách đúng: điều kiện kết thúc là **cursor trả về bằng `0`**, không phải số khóa của một trang.
+Correct rule: the termination condition is **the returned cursor equals `0`**, not the key count of an individual page.
 
-## 5. Những bảo đảm và giới hạn của một vòng quét
+## 5. Guarantees and Limitations of a Scan Pass
 
-### 5.1. `SCAN` không phải snapshot
+### 5.1. `SCAN` Is Not a Snapshot
 
-Trong khi một tác vụ quét chạy, các client khác có thể thêm, xóa, đổi tên khóa hoặc đặt TTL. Redis không “đóng băng” keyspace cho toàn bộ lượt `SCAN`.
+While a scan job runs, other clients may add, delete, rename keys, or set TTLs. Redis does not "freeze" the keyspace across an entire `SCAN` traversal.
 
-Với **một lượt quét hoàn chỉnh**, những bảo đảm quan trọng là:
+For **a complete scan pass**, the key guarantees are:
 
-- Khóa tồn tại **liên tục trong toàn bộ khoảng từ đầu đến cuối lượt quét** được kỳ vọng sẽ xuất hiện ít nhất một lần.
-- Khóa **không tồn tại ở bất kỳ thời điểm nào trong cả lượt quét** sẽ không được trả về.
-- Khóa **được tạo hoặc bị xóa trong lúc quét** có thể xuất hiện hoặc không.
-- Một khóa **có thể được trả lại nhiều lần**; ứng dụng phải chấp nhận kết quả trùng.
+- Keys that exist **continuously from the start through the end of the pass** are expected to be returned at least once.
+- Keys that **did not exist at any point during the pass** will not be returned.
+- Keys **created or deleted mid-scan** may or may not appear.
+- A key **may be returned multiple times**; the application must tolerate duplicates.
 
-Các bảo đảm về tồn tại liên tục áp dụng cho việc duyệt tập không bị thay đổi trong suốt lượt; khi kết hợp `MATCH` hay `TYPE`, cũng cần xem các điều kiện lọc có được giữ ổn định không.
+Continuous-existence guarantees apply to iterating over an unchanged set during the pass; when combining `MATCH` or `TYPE`, also consider whether filter attributes remain stable.
 
-Ví dụ cache `cache:product:9` có thể được quét ở lượt thứ nhất, hết TTL sau đó, và không còn tồn tại khi worker cố `GET` ở lượt xử lý. Điều đó là bình thường; kiểm tra khóa/kiểu trước khi thao tác và xử lý trường hợp khóa đã biến mất.
+For example, `cache:product:9` may be scanned in the first step, expire afterward, and no longer exist when a worker tries `GET` during processing. That is normal; check key existence/type before operating and handle missing keys gracefully.
 
-### 5.2. `SCAN` không tự loại trùng, sắp xếp hoặc phân trang ổn định
+### 5.2. `SCAN` Does Not Deduplicate, Sort, or Provide Stable Pagination
 
-`SCAN` không hứa:
+`SCAN` does not promise:
 
-- Danh sách kết quả được sắp xếp theo tên khóa.
-- Mỗi khóa chỉ xuất hiện đúng một lần.
-- Mỗi lần gọi trả đúng `COUNT` khóa.
-- Khi nhận một cursor và gọi lại sau một thời gian dài, kết quả tương đương trang tiếp theo của một snapshot đã chụp trước đó.
-- Có khả năng đọc một snapshot chính xác trong lúc các client khác cập nhật dữ liệu.
+- Output sorted by key name.
+- Each key appearing strictly once.
+- Each call returning exactly `COUNT` keys.
+- Receiving a cursor and calling back much later yielding the exact next page of an earlier snapshot.
+- Reading an exact snapshot while other clients update data.
 
-Nếu cần duyệt **đúng một lần theo tập khóa cố định** cho một tác vụ có ý nghĩa nghiệp vụ, nên thiết kế một tập đối tượng có quản lý riêng hoặc sử dụng cơ chế snapshot/phối hợp phù hợp thay vì dựa duy nhất vào `SCAN`.
+If a business task requires iterating **exactly once over a fixed key set**, maintain a separately managed collection or use an appropriate snapshot/coordination mechanism instead of relying solely on `SCAN`.
 
-### 5.3. Có thể xuất hiện trang rất lớn
+### 5.3. Very Large Pages Can Still Occur
 
-`SCAN` được thiết kế để quét tăng dần, nhưng hành vi cụ thể còn phụ thuộc cấu trúc dữ liệu bên trong. `COUNT` chỉ là gợi ý; trong một số trường hợp có thể trả về nhiều phần tử hơn số `COUNT` được yêu cầu, đặc biệt với cấu trúc lưu trữ gọn hoặc tập nhỏ.
+`SCAN` is designed for incremental scanning, yet exact behavior depends on internal data structures. `COUNT` is only a hint; in some situations Redis may return far more elements than requested by `COUNT`, especially with compact internal encodings or small collections.
 
-**Tư duy đúng:** Đặt `COUNT` để điều chỉnh chi phí mỗi lượt; không dùng `COUNT` như một giới hạn cứng của số khóa hoặc kích thước phản hồi.
+**Right mindset:** tune `COUNT` to adjust per-step cost; do not treat `COUNT` as a hard cap on returned keys or response size.
 
-## 6. Các tùy chọn `MATCH`, `COUNT` và `TYPE`
+## 6. The `MATCH`, `COUNT`, and `TYPE` Options
 
-### 6.1. `MATCH`: lọc theo tên khóa
+### 6.1. `MATCH`: Filtering by Key Name
 
 ```bash
 redis-cli SCAN 0 MATCH 'user:*' COUNT 100
 redis-cli SCAN 0 MATCH 'cache:product:*' COUNT 100
 ```
 
-`MATCH` dùng cú pháp glob như `KEYS`. Redis quét các vị trí dữ liệu rồi chọn những khóa khớp mẫu theo khả năng triển khai; **không nên mặc định `MATCH` làm lượt quét chỉ phải xem những khóa có tiền tố đó**. Trong Redis Cluster có các tối ưu đặc biệt theo hash tag ở những phiên bản phù hợp, nhưng quy tắc an toàn chung vẫn là xem `SCAN` như một lần duyệt phạm vi keyspace của node được hỏi.
+`MATCH` uses glob syntax just like `KEYS`. Redis scans internal positions and picks keys matching the pattern per implementation; **do not assume `MATCH` restricts the scan to inspect only keys with that prefix**. Redis Cluster has specific optimizations for hash tags in supported versions, but the safe general rule is to treat `SCAN` as traversing the queried node's keyspace.
 
-Do quá trình lọc, một trang có thể chỉ có 0–3 khóa phù hợp dù `COUNT 100`; điều này không có nghĩa Redis đã kiểm tra đúng 100 khóa khớp mẫu.
+Because filtering occurs during traversal, a page might return only 0–3 matching keys even with `COUNT 100`; this does not mean Redis inspected 100 matching keys.
 
-### 6.2. `COUNT`: gợi ý lượng công việc mỗi lời gọi
+### 6.2. `COUNT`: Hinting Work Per Call
 
 ```bash
 redis-cli SCAN 0 COUNT 10
@@ -241,22 +241,22 @@ redis-cli SCAN 0 COUNT 200
 redis-cli SCAN 0 MATCH 'cache:*' COUNT 1000
 ```
 
-Giá trị `COUNT` lớn có thể giảm số round-trip nhưng cũng có thể tăng khối lượng xử lý và kích thước phản hồi của từng lần gọi. Giá trị nhỏ tăng số lần gọi, độ trễ mạng và tổng thời gian tác vụ nhưng thường giúp phân bổ tải đều hơn.
+A larger `COUNT` can reduce network round-trips but increases per-call work and response size. A smaller `COUNT` increases call count, network latency overhead, and total job duration, while generally smoothing load distribution.
 
-Nên thử từ mức vừa phải, ví dụ `COUNT 100` hoặc `COUNT 500`, sau đó đo theo workload thật. Đây là **điểm bắt đầu để thử nghiệm**, không phải thông số tối ưu cho mọi dataset. Một vòng quét hoàn chỉnh vẫn có tổng chi phí phụ thuộc số khóa.
+Start from a moderate value, such as `COUNT 100` or `COUNT 500`, then measure against real workload. These are **starting points for testing**, not optimal parameters for every dataset. A full scan pass still has total cost proportional to the key count.
 
-### 6.3. `TYPE`: lọc kiểu của giá trị Redis
+### 6.3. `TYPE`: Filtering by Redis Value Type
 
-Ở các phiên bản Redis hỗ trợ tùy chọn `TYPE` của `SCAN` (ví dụ Redis 6 trở lên), có thể chỉ nhận khóa có kiểu cụ thể:
+In Redis versions supporting the `TYPE` option on `SCAN` (such as Redis 6 and later), you can request only keys of a specific type:
 
 ```bash
 redis-cli SCAN 0 MATCH 'demo:scan:*' COUNT 100 TYPE hash
 redis-cli SCAN 0 MATCH 'cache:*' COUNT 100 TYPE string
 ```
 
-Một số tên kiểu thường dùng:
+Common type names:
 
-| Giá trị `TYPE` | Kiểu giá trị Redis |
+| `TYPE` Value | Redis Value Type |
 | --- | --- |
 | `string` | String |
 | `hash` | Hash |
@@ -265,13 +265,13 @@ Một số tên kiểu thường dùng:
 | `zset` | Sorted Set |
 | `stream` | Stream |
 
-`TYPE hash` lọc **khóa chứa Hash**, không lọc field bên trong Hash. Để quét các field của một Hash đã biết, dùng `HSCAN`, được trình bày ở phần sau.
+`TYPE hash` filters **keys holding a Hash**, not fields inside a Hash. To scan fields within a known Hash, use `HSCAN`, covered later.
 
-`MATCH` và `TYPE` giúp giảm dữ liệu **trả về**, nhưng không nên hiểu rằng Redis đã tạo chỉ mục tìm kiếm thứ cấp theo kiểu hoặc tiền tố. Nếu cần tìm kiếm theo thuộc tính nghiệp vụ, ví dụ mọi sản phẩm có `category=keyboard`, hãy thiết kế chỉ mục ứng dụng thích hợp thay vì quét hết keyspace rồi đọc từng Hash.
+`MATCH` and `TYPE` reduce **returned data**, but do not imply Redis maintains secondary search indexes by type or prefix. If you need to search by business attribute—such as all products where `category=keyboard`—design an appropriate application index instead of scanning the entire keyspace and reading every Hash.
 
-## 7. Dùng `redis-cli --scan` cho công việc thủ công
+## 7. Using `redis-cli --scan` for Manual Work
 
-Khi chỉ cần xem các khóa trên một instance, công cụ dòng lệnh có thể điều khiển cursor thay bạn:
+When you just need to inspect keys on a single instance, the CLI tool can drive the cursor loop for you:
 
 ```bash
 redis-cli --scan
@@ -279,49 +279,49 @@ redis-cli --scan --pattern 'demo:scan:*'
 redis-cli -h 127.0.0.1 -p 6379 --scan --pattern 'cache:product:*'
 ```
 
-`redis-cli --scan` có thể được dùng trong hoạt động kiểm kê/thăm dò tăng dần. Tuy nhiên:
+`redis-cli --scan` can be used for incremental inventorying or exploration. However:
 
-- Nó không biến kết quả quét thành snapshot nhất quán.
-- Nếu keyspace rất lớn, việc in toàn bộ khóa ra terminal hoặc ghi file khổng lồ vẫn tốn I/O và thời gian.
-- Trường hợp quét qua một Redis Cluster cần xác định node, slot và phạm vi được quét; `--scan` từ một kết nối không đương nhiên tổng hợp cả Cluster.
-- Khi mở terminal có quyền truy cập các khóa nhạy cảm, tránh lưu danh sách key chứa định danh hoặc thông tin bí mật vào log không kiểm soát.
+- It does not turn scan output into a consistent snapshot.
+- If the keyspace is huge, printing all keys to a terminal or writing a massive file still consumes heavy I/O and time.
+- Scanning across a Redis Cluster requires knowing which nodes, slots, and ranges are covered; `--scan` from a single connection does not automatically aggregate the whole Cluster.
+- When using a terminal with access to sensitive keys, avoid dumping key lists containing identifiers or secrets into uncontrolled logs.
 
-Trong Docker Compose với service `redis`:
+In Docker Compose with a `redis` service:
 
 ```bash
 docker compose exec -T redis redis-cli --scan --pattern 'demo:scan:*'
 ```
 
-`-T` tắt cấp phát pseudo-TTY của `docker compose exec`, thuận tiện khi lấy output bằng lệnh ngoài container. Nếu Redis bật ACL hoặc TLS, cần cấu hình xác thực/kết nối phù hợp.
+`-T` disables pseudo-TTY allocation in `docker compose exec`, which is convenient when capturing output from outside the container. If Redis enables ACLs or TLS, add the appropriate authentication/connection flags.
 
-## 8. Chi phí hiệu năng: `SCAN` giải quyết gì và chưa giải quyết gì?
+## 8. Performance Cost: What `SCAN` Solves and What It Does Not
 
-### 8.1. So sánh định tính
+### 8.1. Qualitative Comparison
 
-| Khía cạnh | `KEYS pattern` | `SCAN cursor ...` |
+| Aspect | `KEYS pattern` | `SCAN cursor ...` |
 | --- | --- | --- |
-| Cách trả kết quả | Trả danh sách phù hợp sau một lệnh | Trả từng đợt, cần lặp cursor |
-| Độ phức tạp | O(N) cho một lệnh, N là số khóa được duyệt | O(1) cho mỗi lời gọi theo trung bình, O(N) cho lượt quét hoàn chỉnh; có ngoại lệ cho lượt đơn |
-| Tác động đến luồng lệnh chính | Có thể chặn lâu trong một lệnh lớn | Phân nhỏ công việc để xen kẽ xử lý lệnh khác |
-| Kích thước phản hồi | Có thể rất lớn | Thường phân nhỏ hơn, nhưng `COUNT` không là giới hạn cứng |
-| Khóa thay đổi trong lúc làm | Thay đổi sau lệnh có thể ảnh hưởng bước xử lý tiếp theo | Các thay đổi trong vòng lặp có thể gây thêm/bớt/trùng kết quả |
-| Mức phù hợp | Debug keyspace nhỏ, thao tác có kiểm soát | Duyệt, kiểm kê, dọn dẹp tăng dần |
-| Kết quả có thứ tự ổn định | Không bảo đảm thứ tự | Không bảo đảm thứ tự |
+| How results return | Returns all matching keys in one command | Returns in batches; requires cursor loop |
+| Complexity | O(N) for a single command, where N is keys traversed | O(1) on average per call, O(N) for a full scan pass; with single-step exceptions |
+| Impact on main command thread | Can block for long durations on large datasets | Breaks work into chunks so other commands interleave |
+| Response size | Can be huge | Usually smaller chunks, though `COUNT` is not a hard cap |
+| Keys changing mid-operation | Changes afterward can affect subsequent processing steps | Changes during the loop can cause additions, omissions, or duplicates |
+| Suitability | Small-keyspace debugging, controlled operations | Incremental traversal, inventorying, cleanup |
+| Stable ordering | No ordering guarantee | No ordering guarantee |
 
-`SCAN` **giảm thời gian chiếm luồng chính trong mỗi lượt**, nhưng không miễn phí. Nếu mỗi giây có hàng chục job `SCAN` đồng thời trên hàng triệu khóa, tổng CPU, network và băng thông bộ nhớ vẫn đáng kể.
+`SCAN` **reduces how long the main thread is occupied per step**, but it is not free. If dozens of concurrent `SCAN` jobs hit millions of keys every second, total CPU, network, and memory bandwidth still add up significantly.
 
-### 8.2. Điều chỉnh tốc độ quét
+### 8.2. Throttling Scan Rate
 
-Một tác vụ kiểm kê chạy dài nên có **ngân sách tài nguyên**:
+A long-running inventory job should operate within a **resource budget**:
 
-1. Chọn `COUNT` khởi đầu vừa phải.
-2. Giới hạn số vòng `SCAN` hoặc số khóa xử lý mỗi khoảng thời gian.
-3. Để các request nghiệp vụ vẫn có cơ hội được phục vụ; nếu cần, thêm khoảng nghỉ có kiểm soát giữa các batch ở phía client.
-4. Xử lý khóa theo từng lô nhỏ, tránh giữ toàn bộ danh sách trong RAM ứng dụng.
-5. Theo dõi thời gian lệnh, round-trip, CPU, network, memory và p95/p99 latency trong lúc quét.
-6. Khi có nhiều node, điều tiết tải **theo từng node**, tránh dồn các job vào một primary.
+1. Pick a moderate initial `COUNT`.
+2. Cap `SCAN` iterations or keys processed per time window.
+3. Leave room for business traffic; if needed, add controlled pauses between batches on the client side.
+4. Process keys in small batches rather than holding the entire list in application RAM.
+5. Monitor command duration, round-trip time, CPU, network, memory, and p95/p99 latency while scanning.
+6. With multiple nodes, throttle **per node** to avoid piling jobs onto a single primary.
 
-Có thể quan sát:
+Useful observation commands:
 
 ```bash
 redis-cli INFO commandstats
@@ -331,13 +331,13 @@ redis-cli SLOWLOG GET 10
 redis-cli LATENCY LATEST
 ```
 
-`SLOWLOG` tập trung vào thời gian thực thi lệnh ở server, không bao gồm toàn bộ thời gian mạng; nếu `SLOWLOG` ít mục nhưng client bị chậm, vẫn cần đo round-trip và tải hệ thống. Công cụ latency monitor cần được bật để có dữ liệu hữu ích.
+`SLOWLOG` measures server-side command execution time and excludes full network round-trips; if `SLOWLOG` has few entries while clients see slowness, still inspect round-trip time and overall system load. Latency monitoring must be enabled to yield useful data.
 
-## 9. Thiết kế một tác vụ quét an toàn khi dữ liệu thay đổi
+## 9. Designing a Safe Scan Job Under Changing Data
 
-Giả sử muốn dọn các khóa cache cũ theo quy ước `cache:temporary:*`. Không nên viết vòng lặp với giả định mỗi khóa chỉ xuất hiện một lần và luôn tồn tại khi worker xử lý.
+Suppose you want to clean up legacy cache keys matching `cache:temporary:*`. Never write a loop assuming each key appears once and still exists when the worker reaches it.
 
-Mẫu xử lý khái niệm:
+Conceptual pattern:
 
 ```text
 cursor = "0"
@@ -345,100 +345,100 @@ do:
     (nextCursor, keys) = SCAN cursor MATCH "cache:temporary:*" COUNT 200
 
     for key in keys:
-        # Bước xử lý phải có thể chạy lặp
-        # và chịu được khóa đã hết TTL/đổi trạng thái.
-        if phù_hợp_quy_tắc_kinh_doanh(key):
-            xử_lý_idempotent(key)
+        # Processing must tolerate repetition
+        # and keys that expired or changed state.
+        if matches_business_rule(key):
+            handle_idempotently(key)
 
     cursor = nextCursor
 while cursor != "0"
 ```
 
-Các nguyên tắc quan trọng:
+Key principles:
 
-- **Idempotent:** xử lý hai lần một khóa không gây sai kết quả. Ví dụ ghi lại metadata với khóa định danh ổn định hoặc thao tác `UNLINK` khóa đã xác nhận cần xóa; nếu khóa đã không còn, thao tác xóa lần sau vẫn có thể được coi là hoàn tất.
-- **Kiểm tra lại điều kiện:** tên khóa khớp mẫu chưa chắc nội dung hiện tại còn đúng mục tiêu dọn dẹp, vì khóa có thể đã được thay mới, hết TTL hoặc đổi kiểu.
-- **Đừng dựa vào thứ tự quét:** một khóa có thể xuất hiện sớm hoặc muộn; không phân trang cho UI bằng cursor `SCAN` nếu cần thứ tự ổn định.
-- **Giới hạn số khóa xử lý trong batch:** nếu mỗi khóa lại gọi nhiều lệnh tốn kém, tổng thời gian có thể vượt yêu cầu vận hành.
-- **Ghi lại tiến độ nghiệp vụ riêng:** cursor không đại diện cho “đã xử lý chính xác N khóa”; việc khởi động lại job sau lỗi có thể cần quét lại và khử trùng lặp bằng trạng thái riêng.
+- **Idempotency:** processing the same key twice must not corrupt outcomes. For instance, record metadata under a stable identifier or call `UNLINK` on confirmed targets; if the key is already gone, a second delete can still be treated as complete.
+- **Re-verify conditions:** a matching key name does not guarantee its current value still qualifies for cleanup, as the key may have been overwritten, expired, or changed type.
+- **Do not rely on scan order:** keys can appear early or late; never back UI pagination with `SCAN` cursors when stable ordering is required.
+- **Limit keys processed per batch:** if each key triggers multiple expensive commands, total duration can exceed operational budgets.
+- **Track business progress separately:** a cursor does not mean "exactly N keys processed"; restarting a failed job may require rescanning and deduplicating via separate state.
 
-### 9.1. Không mặc định quét và xóa là một thao tác nguyên tử
+### 9.1. Do Not Assume Scan-Then-Delete Is Atomic
 
-Ví dụ nếu worker thực hiện:
+For example, if a worker runs:
 
 ```text
-SCAN ... -> nhận cache:temporary:42
-GET cache:temporary:42 -> giá trị cũ
-# client khác ghi giá trị mới vào cache:temporary:42
+SCAN ... -> receives cache:temporary:42
+GET cache:temporary:42 -> old value
+# another client writes a new value to cache:temporary:42
 UNLINK cache:temporary:42
 ```
 
-Lệnh `UNLINK` sẽ xóa **giá trị mới**, dù worker đã kiểm tra giá trị cũ trước đó. Đây là race condition dạng *time-of-check to time-of-use*. Muốn xóa có điều kiện dựa trên nội dung, phiên bản hoặc timestamp, cần thiết kế thao tác kiểm tra–xóa nguyên tử phù hợp, ví dụ script/Redis Functions hoặc cơ chế giao dịch/`WATCH`.
+`UNLINK` will delete **the new value**, even though the worker verified the old value moments earlier. This is a *time-of-check to time-of-use* race condition. When deletion depends conditionally on content, version, or timestamp, use an atomic check-and-delete operation such as a script/Redis Function or `WATCH`/transaction mechanism.
 
-Bài tập thực tế nên dùng tiền tố `demo:*` trên Redis dành riêng cho lab. Các lệnh xóa hàng loạt như `FLUSHDB`, `FLUSHALL` hoặc vòng lặp `UNLINK` theo mẫu chỉ được dùng khi **đã xác định đúng instance và dữ liệu mục tiêu**.
+Hands-on exercises should use the `demo:*` prefix on a dedicated lab Redis instance. Broad deletion commands like `FLUSHDB`, `FLUSHALL`, or pattern-based `UNLINK` loops must only run once **the exact target instance and data are verified**.
 
-### 9.2. `UNLINK` và `DEL` trong job dọn dẹp
+### 9.2. `UNLINK` and `DEL` in Cleanup Jobs
 
-- `DEL key` xóa khóa và giải phóng bộ nhớ trên đường thực thi lệnh; chi phí có thể tăng nếu giá trị chứa rất nhiều phần tử.
-- `UNLINK key` tách khóa ra khỏi keyspace và có thể chuyển phần giải phóng bộ nhớ của đối tượng phức tạp sang background lazy-free, giúp giảm thời gian chặn trong nhiều trường hợp.
+- `DEL key` deletes the key and reclaims memory on the command execution path; cost grows if the value holds many elements.
+- `UNLINK key` detaches the key from the keyspace and can offload memory reclamation of complex objects to background lazy-free threads, reducing blocking in many cases.
 
-Không nên gọi hàng nghìn `UNLINK` trong một request trực tuyến; hãy dùng lô nhỏ, điều tiết và kiểm tra latency. Nếu mục tiêu chỉ là **cache tự hết hạn**, đặt TTL phù hợp thường đơn giản và ít rủi ro hơn một job quét-xóa định kỳ.
+Avoid issuing thousands of `UNLINK` calls inside an online request; use small batches, throttle, and monitor latency. If the only goal is **auto-expiring cache entries**, setting proper TTLs is usually simpler and less risky than a periodic scan-and-delete job.
 
-## 10. Redis Cluster: `SCAN` chạy ở phạm vi node
+## 10. Redis Cluster: `SCAN` Runs at Node Scope
 
-Trong Redis OSS Cluster, các khóa được phân phối giữa các **primary** theo 16.384 hash slot. `SCAN` là lệnh duyệt keyspace trên **node đang nhận lệnh**, không tự gom dữ liệu từ tất cả primary.
+In Redis OSS Cluster, keys are distributed across **primaries** by 16,384 hash slots. `SCAN` traverses the keyspace on **the node receiving the command** and does not automatically aggregate keys across all primaries.
 
 ```mermaid
 flowchart TB
-    App["Công cụ kiểm kê / ứng dụng Java"] --> A["Primary A<br/>phần slot A"]
-    App --> B["Primary B<br/>phần slot B"]
-    App --> C["Primary C<br/>phần slot C"]
+    App["Inventory tool / Java app"] --> A["Primary A<br/>slot range A"]
+    App --> B["Primary B<br/>slot range B"]
+    App --> C["Primary C<br/>slot range C"]
     A --> RA["Replica A"]
     B --> RB["Replica B"]
     C --> RC["Replica C"]
-    A --- Label["Muốn kiểm kê toàn Cluster:<br/>duyệt keyspace trên từng primary"]
+    A --- Label["To inventory the whole Cluster:<br/>scan keyspace on each primary"]
 ```
 
-Các hệ quả:
+Consequences:
 
-1. Muốn quét toàn bộ **tập khóa logic** của Cluster, cần khám phá topology và **duyệt từng primary đang giữ slot**.
-2. Mỗi node có **cursor SCAN riêng**; cursor lấy từ node A không nên dùng để tiếp tục quét node B.
-3. Đừng mặc định `redis-cli -c --scan` từ một endpoint sẽ tự duyệt toàn bộ Cluster. Chế độ `-c` chủ yếu hỗ trợ chuyển hướng lệnh có key, trong khi `SCAN` không mang một key cụ thể để định tuyến giữa mọi shard.
-4. Tránh quét cả primary lẫn replica để thống kê khóa logic: như vậy có thể **đếm lặp bản sao**. Replica cũng có thể trễ so với primary.
-5. Khi có **resharding, failover** hoặc thay đổi topology trong lúc quét, các khóa có thể di chuyển giữa primary. Chỉ quét từng node một lần không tạo snapshot nguyên tử toàn Cluster; cần chấp nhận bất định hoặc phối hợp job theo yêu cầu chính xác.
-6. Các khóa chia sẻ hash tag có thể thuộc cùng hash slot. Điều này giúp thiết kế những thao tác nhiều khóa, nhưng không mặc định làm truy vấn liệt kê trên toàn Cluster trở thành một truy vấn toàn cục duy nhất.
+1. To scan the entire **logical keyset** of a Cluster, discover the topology and **iterate each primary holding slots**.
+2. Each node maintains **its own SCAN cursor**; a cursor obtained from node A must not be used to continue scanning node B.
+3. Do not assume `redis-cli -c --scan` from one endpoint automatically scans the whole Cluster. The `-c` flag mainly follows key-based redirections, whereas `SCAN` does not carry a single specific key to route across shards.
+4. Avoid scanning both primaries and replicas when counting logical keys: doing so can **double-count copies**, and replicas may lag behind primaries.
+5. During **resharding, failover**, or topology changes mid-scan, keys can migrate between primaries. Scanning each node once does not form an atomic cluster-wide snapshot; handle uncertainty or coordinate jobs according to accuracy requirements.
+6. Keys sharing a hash tag reside in the same hash slot. This helps design multi-key operations, but does not automatically turn cluster-wide listing into a single global query.
 
-Để xem topology tại một node Cluster:
+To inspect topology from a Cluster node:
 
 ```bash
 redis-cli -c -p 7000 CLUSTER NODES
 redis-cli -c -p 7000 CLUSTER SLOTS
 ```
 
-Các lệnh trên chỉ áp dụng khi Redis đang chạy **ở chế độ Cluster**. Cổng `7000` chỉ là ví dụ của một node lab.
+These commands apply only when Redis is running **in Cluster mode**. Port `7000` is merely an example lab node.
 
-### 10.1. Có thể dùng `SCAN` để kiểm kê chính xác toàn Cluster không?
+### 10.1. Can `SCAN` Produce an Exact Cluster-Wide Inventory?
 
-Nếu dữ liệu tiếp tục đổi, không có bảo đảm snapshot chính xác chỉ bằng cách duyệt các primary lần lượt. Với yêu cầu báo cáo đối soát bắt buộc đầy đủ ở một thời điểm, nên xem xét thiết kế riêng, chẳng hạn:
+If data keeps changing, scanning primaries sequentially provides no exact snapshot guarantee. For strict point-in-time reconciliation reports, consider dedicated designs such as:
 
-- Duy trì **chỉ mục đối tượng** được cập nhật đồng bộ với thao tác nghiệp vụ, kèm cơ chế kiểm chứng.
-- Tạo **snapshot** hoặc cơ chế phối hợp giảm thay đổi ở nguồn dữ liệu, theo yêu cầu vận hành.
-- Ghi nhận chuỗi sự kiện vào hệ thống phù hợp để xây báo cáo có phiên bản/trạng thái rõ ràng.
+- Maintaining an **entity index** updated synchronously with business operations, paired with verification checks.
+- Taking **snapshots** or coordinating reduced write activity at the data source per operational rules.
+- Recording event streams in an appropriate system to build clearly versioned/stateful reports.
 
-Lựa chọn phụ thuộc chi phí và yêu cầu nhất quán của ứng dụng, không có một câu lệnh `SCAN` đơn lẻ thay thế được toàn bộ thiết kế này.
+The choice depends on application cost and consistency needs; no single `SCAN` command replaces that architecture.
 
-## 11. `HSCAN`, `SSCAN`, `ZSCAN`: quét phần tử trong một cấu trúc dữ liệu
+## 11. `HSCAN`, `SSCAN`, and `ZSCAN`: Scanning Elements Within a Data Structure
 
-`SCAN` làm việc với **tên khóa của database**. Nếu đã biết một khóa phức hợp và muốn duyệt các phần tử bên trong, dùng nhóm lệnh có phạm vi riêng:
+`SCAN` operates on **database key names**. Once you know a compound key and want to iterate elements inside it, use the type-specific scan commands:
 
-| Lệnh | Phạm vi | Nội dung trả về |
+| Command | Scope | Returned Content |
 | --- | --- | --- |
-| `SCAN` | Keyspace của Redis database/node | Tên khóa |
-| `HSCAN key cursor` | Một Hash | Cặp field và value |
-| `SSCAN key cursor` | Một Set | Các member |
-| `ZSCAN key cursor` | Một Sorted Set | Cặp member và score |
+| `SCAN` | Keyspace of a Redis database/node | Key names |
+| `HSCAN key cursor` | A single Hash | Field and value pairs |
+| `SSCAN key cursor` | A single Set | Members |
+| `ZSCAN key cursor` | A single Sorted Set | Member and score pairs |
 
-Ví dụ trong Redis lab:
+Lab example:
 
 ```bash
 redis-cli HSET demo:hash f1 a f2 b f3 c
@@ -450,19 +450,19 @@ redis-cli SSCAN demo:set 0 MATCH '*e*' COUNT 2
 redis-cli ZSCAN demo:zset 0 MATCH 'a*' COUNT 2
 ```
 
-Mỗi lệnh trả cursor và phần tử để tiếp tục quét. Với Hash, đối tượng được quét là **field** trong Hash; với Set là **member**; với Sorted Set là **member/score**. Không nên nhầm `HSCAN user:42 0` với việc tìm mọi **key** bắt đầu bằng `user:42`.
+Each command returns a cursor and elements to continue scanning. For a Hash, scanned items are **fields** inside the Hash; for a Set, **members**; for a Sorted Set, **members/scores**. Do not confuse `HSCAN user:42 0` with finding all **keys** starting with `user:42`.
 
-Nhóm lệnh này có quy tắc cursor tương tự `SCAN`: có thể trả trùng hoặc trả hết phần tử trong một lần ở các encoding nhỏ; `COUNT` không phải giới hạn cứng. Với cấu trúc đang thay đổi liên tục, cần xử lý kết quả theo ngữ nghĩa nghiệp vụ thay vì giả định snapshot.
+These commands follow cursor rules similar to `SCAN`: they may return duplicates or return all elements at once under compact encodings; `COUNT` is not a hard limit. For rapidly changing structures, handle results according to business semantics rather than assuming a snapshot.
 
-### 11.1. Khi nào không cần dùng nhóm `*SCAN`?
+### 11.1. When Are `*SCAN` Commands Unnecessary?
 
-Nếu dữ liệu nhỏ và việc lấy trọn giá trị là hợp lý, các lệnh như `HGETALL`, `SMEMBERS` hay `ZRANGE` có thể đơn giản hơn. Nhưng với cấu trúc lớn, chúng có thể trả phản hồi khổng lồ hoặc giữ luồng xử lý lệnh lâu. Khi cần duyệt tăng dần, `HSCAN`/`SSCAN`/`ZSCAN` thường phù hợp hơn.
+If a structure is small and fetching the whole value is reasonable, commands like `HGETALL`, `SMEMBERS`, or `ZRANGE` may be simpler. For large structures, however, they can return huge responses or stall the command thread. Incremental traversal with `HSCAN`/`SSCAN`/`ZSCAN` is generally more appropriate there.
 
-Ngoài ra, nếu bạn biết field cụ thể của Hash, vẫn nên dùng `HGET key field` thay vì `HSCAN` toàn bộ. Cũng như ở keyspace, **truy cập trực tiếp luôn nên được ưu tiên khi đã biết định danh**.
+Also, if you know the specific Hash field you need, still prefer `HGET key field` over `HSCAN`ing the whole Hash. Just like at the keyspace level, **direct access should always be preferred when the identifier is known**.
 
-## 12. Ví dụ Java với Lettuce: duyệt keyspace theo từng trang
+## 12. Java Example with Lettuce: Paging Through the Keyspace
 
-Dưới đây là ví dụ dành cho Redis standalone dùng Lettuce. Ứng dụng đã có dependency `lettuce-core` tương thích và có thể kết nối tới Redis local trên `127.0.0.1:6379`.
+Below is an example for standalone Redis using Lettuce. It assumes a compatible `lettuce-core` dependency and a local Redis instance reachable on `127.0.0.1:6379`.
 
 ```java
 import io.lettuce.core.KeyScanCursor;
@@ -491,8 +491,8 @@ public class RedisScanExample {
                         commands.scan(cursor, scanArgs);
 
                 for (String key : page.getKeys()) {
-                    // Nhiệm vụ thực tế phải xử lý được duplicate
-                    // và khóa vừa hết TTL hoặc đổi trạng thái.
+                    // Production tasks must tolerate duplicates
+                    // and keys that just expired or changed state.
                     System.out.println(key);
                 }
 
@@ -505,102 +505,101 @@ public class RedisScanExample {
 }
 ```
 
-Ý chính của ví dụ:
+Key takeaways from the example:
 
-- `ScanCursor.INITIAL` là điểm bắt đầu; client truyền lại cursor do lời gọi trước trả về.
-- `limit(100)` chỉ là `COUNT` hint, không bảo đảm 100 khóa/trang.
-- `page.getKeys()` có thể rỗng ngay cả khi `page.isFinished()` chưa đúng.
-- In từng khóa là thao tác minh họa; trong nghiệp vụ thực, cần xử lý idempotent, giới hạn tải và kiểm tra khóa có còn tồn tại hay không.
-- Đoạn mã **không tự quét toàn Redis Cluster**. Với Cluster, cần dùng Redis Cluster-aware client và chiến lược quét từng node phù hợp với API/version của thư viện.
+- `ScanCursor.INITIAL` marks the starting point; the client passes back the cursor returned by the previous call.
+- `limit(100)` is merely the `COUNT` hint, not a guarantee of 100 keys per page.
+- `page.getKeys()` can be empty even when `page.isFinished()` is not yet true.
+- Printing each key is illustrative; real tasks need idempotent processing, load throttling, and checks for whether the key still exists.
+- This snippet **does not automatically scan across a Redis Cluster**. For Cluster, use a Cluster-aware client and a per-node scanning strategy matching your library API and version.
 
-Nếu dùng Jedis hoặc Spring Data Redis, API cursor có thể khác nhưng các bảo đảm của `SCAN` ở phía Redis vẫn giữ nguyên.
+With Jedis or Spring Data Redis, cursor APIs differ slightly, while Redis's underlying `SCAN` guarantees remain identical.
 
-## 13. Một ví dụ thiết kế: kiểm kê cache theo prefix
+## 13. Design Example: Inventorying Caches by Prefix
 
-**Yêu cầu:** hệ thống có hàng triệu khóa cache sản phẩm, mỗi khóa có dạng `cache:product:<id>` và TTL riêng. Nhóm vận hành muốn ước lượng số khóa cache hiện còn để quan sát xu hướng, nhưng không muốn ảnh hưởng p99 latency của request.
+**Requirement:** a system holds millions of product cache keys formatted as `cache:product:<id>` with individual TTLs. The operations team wants to estimate how many cache keys currently remain to observe trends, without hurting request p99 latency.
 
-### 13.1. Phương án dễ sai
+### 13.1. Error-Prone Approach
 
 ```bash
 redis-cli KEYS 'cache:product:*'
 ```
 
-Lệnh chỉ trả kết quả khi đã quét keyspace và tập hợp phản hồi. Trên instance nhiều khóa, nó có thể gây độ trễ và truyền lượng dữ liệu rất lớn. Đếm dòng kết quả cũng không giải quyết được vấn đề chi phí liệt kê.
+This returns only after scanning the entire keyspace and assembling the response. On a high-key-count instance, it can introduce latency spikes and transfer massive payloads. Piping the output to line counting does not eliminate the server-side enumeration cost.
 
-### 13.2. Phương án duyệt tăng dần
+### 13.2. Incremental Traversal Approach
 
-- Dùng `SCAN cursor MATCH 'cache:product:*' COUNT 200`.
-- Đọc từng trang, xử lý tên khóa và lặp đến cursor `0`.
-- Không đưa toàn bộ danh sách vào RAM của ứng dụng.
-- Throttle batch để giới hạn lượng tải lên Redis.
-- Với Cluster, quét từng primary, tổng hợp theo thời điểm và ghi rõ sai số do các khóa thay đổi.
-- Nếu cần **số khóa của toàn database** và không cần lọc prefix, xem `DBSIZE` (theo phạm vi database/node) hoặc `INFO keyspace` thay vì liệt kê tên.
+- Use `SCAN cursor MATCH 'cache:product:*' COUNT 200`.
+- Read page by page, process key names, and iterate until cursor `0`.
+- Avoid loading the entire key list into application RAM.
+- Throttle batches to bound load on Redis.
+- On Cluster, scan each primary, aggregate over the observation window, and note variance from changing keys.
+- If you only need the **total key count of the database** without prefix filtering, check `DBSIZE` (per database/node) or `INFO keyspace` instead of listing names.
 
-**Lưu ý về độ chính xác:** số khóa đếm được từ `SCAN` là **kết quả quan sát trong một khoảng thời gian**; nếu khóa đang hết hạn/tạo mới, có thể bị đếm trùng hoặc bỏ qua. Nếu chỉ cần metric gần đúng, gọi nó là “ước lượng kiểm kê” và theo dõi xu hướng. Nếu cần số chính xác tại thời điểm xác định, phải thiết kế cách đo/đồng bộ khác.
+**Accuracy note:** counts gathered via `SCAN` represent **observations over a time window**; if keys are expiring or being created, they may be double-counted or skipped. If an approximate trend metric suffices, label it an "inventory estimate" and track trends. If an exact point-in-time count is required, design a separate tracking or synchronization mechanism.
 
-### 13.3. Nếu mục đích là tìm kiếm cache theo thuộc tính
+### 13.3. When the Goal Is Searching Cache by Attribute
 
-Giả sử nghiệp vụ muốn tìm “mọi sản phẩm thuộc danh mục bàn phím đang được cache”. Tên khóa `cache:product:<id>` không có thông tin danh mục. Quét toàn keyspace, đọc từng giá trị JSON rồi lọc là thiết kế thiếu hiệu quả.
+Suppose the business wants to find "all cached products in the keyboard category." The key name `cache:product:<id>` carries no category information. Scanning the whole keyspace, reading every JSON value, and filtering is an inefficient design.
 
-Một hướng là duy trì Set `cache:category:keyboard:productIds` hoặc chỉ mục nghiệp vụ khác, với thao tác cập nhật/TTL phù hợp. Khi muốn lấy ID của danh mục, truy cập trực tiếp chỉ mục thay vì dò tên từng khóa. Cần xử lý tình huống chỉ mục và dữ liệu cache hết hạn khác nhau, vì Redis không tự giữ các chỉ mục ứng dụng đồng bộ.
+One option is to maintain a Set `cache:category:keyboard:productIds` or another business index with matching update/TTL handling. When retrieving IDs for a category, read the index directly instead of inspecting key names. Handle cases where the index and cached items expire at different times, because Redis does not automatically synchronize application-managed indexes.
 
-## 14. Các lỗi phổ biến và cách sửa
+## 14. Common Errors and Fixes
 
-| Triệu chứng hoặc lỗi | Nguyên nhân | Cách xử lý |
+| Symptom or Error | Cause | How to Fix |
 | --- | --- | --- |
-| Lặp `SCAN 0` mãi nhưng kết quả giống nhau | Mỗi lần đều bắt đầu vòng quét mới | Truyền **cursor được trả về**, không lặp cursor `0` |
-| Gặp trang rỗng thì kết thúc | Nhầm “hết kết quả trang” với “kết thúc vòng quét” | Chỉ dừng khi cursor trả về bằng `0` |
-| Dùng `COUNT 100` mà một trang có 0 hoặc 100+ khóa | `COUNT` là hint, không phải kích thước trang cố định | Thiết kế xử lý batch theo kích thước thực tế |
-| Đếm trùng khóa | `SCAN` có thể trả lại một khóa | Dùng xử lý idempotent hoặc cấu trúc khử trùng lặp có giới hạn |
-| `GET` trả nil dù vừa thấy tên khóa | Khóa hết TTL hoặc bị xóa sau lượt quét | Xử lý khóa đã biến mất là trường hợp bình thường |
-| `WRONGTYPE` khi đọc một khóa tìm được | Kiểu giá trị khác kỳ vọng hoặc khóa bị ghi lại | Dùng `TYPE`/`SCAN ... TYPE` và kiểm tra lại trước thao tác |
-| `MATCH 'user:*'` trả ít dù database rất lớn | Lọc sau duyệt, pattern chỉ khớp một phần | Không xem số kết quả mỗi trang là số khóa đã quét |
-| `KEYS '*'` làm chậm Redis | Duyệt toàn keyspace trong một lệnh | Tránh `KEYS` trên workload lớn, dùng `SCAN` điều tiết |
-| `redis-cli --scan` không thấy khóa ở shard khác | Đang quét một node Cluster | Duyệt từng primary theo topology |
-| Job khởi chạy lại làm xử lý một số khóa hai lần | Cursor không phải checkpoint nghiệp vụ chính xác | Thiết kế idempotency/progress riêng |
-| Quét lâu làm CPU tăng mạnh | Quá nhiều vòng quét hoặc COUNT quá lớn, nhiều job cạnh tranh | Throttle, giới hạn batch và theo dõi p95/p99 |
-| Không thể chạy `SCAN` vì `NOPERM` | Client thiếu quyền ACL | Cấp quyền tối thiểu cần thiết theo chính sách quản trị |
+| Looping `SCAN 0` keeps returning the same keys | Restarting a fresh scan pass every call | Pass back the **returned cursor**, never keep sending `0` |
+| Stopping when seeing an empty page | Confusing "empty page" with "end of scan" | Stop only when the returned cursor equals `0` |
+| Using `COUNT 100` yields 0 or 100+ keys | `COUNT` is a hint, not a fixed page size | Process batches using actual returned list sizes |
+| Counting duplicate keys | `SCAN` can return the same key more than once | Use idempotent processing or bounded deduplication |
+| `GET` returns nil right after seeing the key | Key expired or was deleted after the scan page | Treat disappeared keys as a normal case |
+| `WRONGTYPE` when reading a discovered key | Unexpected value type or key overwritten | Use `TYPE`/`SCAN ... TYPE` and re-check before acting |
+| `MATCH 'user:*'` returns few items on a huge DB | Filtering occurs after bucket traversal; pattern matches a subset | Do not equate returned count per page with keys scanned |
+| `KEYS '*'` slows down Redis | Traverses the whole keyspace in one command | Avoid `KEYS` on large workloads; use throttled `SCAN` |
+| `redis-cli --scan` misses keys on other shards | Scanning only one Cluster node | Iterate every primary per Cluster topology |
+| Restarted job processes some keys twice | Cursor is not a strict business checkpoint | Build separate idempotency/progress tracking |
+| Long scan drives up CPU | Too many scan loops, overly high `COUNT`, or competing jobs | Throttle, cap batch sizes, and monitor p95/p99 |
+| `SCAN` fails with `NOPERM` | Client lacks ACL permission | Grant least-privilege permissions per admin policy |
 
-Khi kiểm tra thủ công, đặt mẫu glob trong dấu nháy phù hợp với shell để ký tự `*`, `?` hoặc dấu ngoặc không bị diễn giải trước khi Redis nhận lệnh.
+When testing manually, wrap glob patterns in shell-appropriate quotes so `*`, `?`, or brackets are not expanded by the shell before reaching Redis.
 
-## 15. Câu hỏi vận dụng có đáp án
+## 15. Applied Questions with Answers
 
-**Câu 1.** `SCAN 0 MATCH 'session:*' COUNT 100` trả cursor `37` và danh sách rỗng. Bạn có nên dừng quét không?
+**Question 1.** `SCAN 0 MATCH 'session:*' COUNT 100` returns cursor `37` and an empty list. Should you stop scanning?
 
-**Đáp án:** Không. Phải dùng `SCAN 37 ...` ở lượt tiếp theo. Chỉ khi cursor Redis trả về bằng `0` mới hoàn tất vòng quét.
+**Answer:** No. You must call `SCAN 37 ...` on the next step. Only when Redis returns cursor `0` is the scan pass complete.
 
-**Câu 2.** `SCAN` trả một khóa hai lần trong một vòng. Đây có phải lỗi Redis?
+**Question 2.** `SCAN` returns the same key twice in one pass. Is this a Redis bug?
 
-**Đáp án:** Không. Redis cho phép kết quả trùng. Worker cần có logic idempotent hoặc khử trùng lặp khi bài toán thật sự cần.
+**Answer:** No. Redis permits duplicate results. Workers need idempotent logic or deduplication when the task strictly requires it.
 
-**Câu 3.** Một phiên chạy `KEYS 'cache:product:*'` chỉ trả 12 khóa dù database chứa 3 triệu khóa. Vì sao vẫn nguy hiểm?
+**Question 3.** Running `KEYS 'cache:product:*'` returns only 12 keys even though the database has 3 million keys. Why is it still dangerous?
 
-**Đáp án:** Số khóa trả về có thể rất ít, nhưng Redis vẫn phải kiểm tra keyspace lớn để tìm mẫu; chi phí chính ở quá trình duyệt và có thể gây độ trễ trên luồng xử lý lệnh.
+**Answer:** Even if very few keys match, Redis still must check the large keyspace for the pattern; the primary cost lies in traversal and can stall the command execution thread.
 
-**Câu 4.** `SCAN 0 TYPE hash MATCH 'user:*'` sẽ trả các field `name` và `email` của Hash `user:42`?
+**Question 4.** Will `SCAN 0 TYPE hash MATCH 'user:*'` return the `name` and `email` fields of Hash `user:42`?
 
-**Đáp án:** Không. Nó trả **tên khóa** chứa giá trị kiểu Hash. Muốn duyệt field bên trong `user:42`, dùng `HSCAN user:42 0`.
+**Answer:** No. It returns **key names** holding Hash values. To iterate fields inside `user:42`, use `HSCAN user:42 0`.
 
-**Câu 5.** Bạn cần kiểm kê khóa trên Redis Cluster có ba primary. Gọi `redis-cli -c --scan` một lần có đủ?
+**Question 5.** You need to inventory keys on a Redis Cluster with three primaries. Is calling `redis-cli -c --scan` once sufficient?
 
-**Đáp án:** Không thể mặc định đủ. `SCAN` duyệt keyspace của node được hỏi. Cần duyệt từng primary phù hợp và hiểu giới hạn khi topology hoặc dữ liệu đang thay đổi.
+**Answer:** You cannot assume it is sufficient. `SCAN` traverses the keyspace of the queried node. You must scan each primary appropriately and account for limitations if topology or data is changing.
 
-**Câu 6.** Một job `SCAN` rồi `GET` để kiểm tra cache trước khi `UNLINK`. Tại sao vẫn có nguy cơ xóa giá trị mới?
+**Question 6.** A job runs `SCAN` and then `GET` to inspect a cache entry before `UNLINK`. Why is there still a risk of deleting a newly written value?
 
-**Đáp án:** Client khác có thể ghi đè giá trị giữa `GET` và `UNLINK`. Kiểm tra và xóa là hai lệnh riêng, nên cần thao tác nguyên tử phù hợp nếu việc xóa phụ thuộc nội dung hoặc phiên bản giá trị.
+**Answer:** Another client can overwrite the value between `GET` and `UNLINK`. Checking and deleting are two separate commands, so an atomic operation is needed if deletion depends on value content or version.
 
-**Câu 7.** `SCAN` có thay cho chỉ mục tìm kiếm danh mục sản phẩm không?
+**Question 7.** Can `SCAN` replace a product-category search index?
 
-**Đáp án:** Không. `SCAN` duyệt tên khóa và có thể lọc theo glob, không tìm kiếm thuộc tính nghiệp vụ trong giá trị. Nếu cần truy vấn thường xuyên theo danh mục, phải thiết kế chỉ mục/tập dữ liệu thích hợp.
+**Answer:** No. `SCAN` iterates key names with optional glob matching; it does not search business attributes inside values. Frequent queries by category require designing an appropriate index or data structure.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-- **`KEYS` chạy trong một lệnh O(N)** và có thể khiến Redis chậm trên keyspace lớn; chỉ dùng khi phạm vi dữ liệu và tác động được kiểm soát.
-- **`SCAN` là vòng lặp theo cursor:** bắt đầu bằng `0`, tiếp tục với cursor Redis trả về, xử lý cả trang rỗng, dừng khi cursor trở về `0`.
-- **`COUNT` là gợi ý**, `MATCH` là lọc tên theo glob, `TYPE` lọc kiểu giá trị; không tùy chọn nào biến `SCAN` thành truy vấn có chỉ mục đa mục đích.
-- **Quét không phải snapshot:** dữ liệu thay đổi có thể xuất hiện hoặc không, kết quả có thể trùng, thứ tự không ổn định. Tác vụ phải chịu được sự thay đổi và có thể cần idempotency.
-- **Redis Cluster yêu cầu hiểu phạm vi node/shard.** `SCAN` trên một primary không mặc định liệt kê mọi khóa của Cluster.
-- Khi biết khóa hoặc cấu trúc dữ liệu mục tiêu, ưu tiên lệnh truy cập trực tiếp như `GET`, `HGET`, `SISMEMBER`, `ZRANGE`. Dùng `HSCAN`/`SSCAN`/`ZSCAN` nếu cần duyệt phần tử bên trong cấu trúc lớn.
+- **`KEYS` runs as a single O(N) command** and can slow Redis down on large keyspaces; use it only when data scope and impact are tightly controlled.
+- **`SCAN` is a cursor-based loop:** start at `0`, continue with the cursor returned by Redis, handle empty pages, and stop when the cursor returns to `0`.
+- **`COUNT` is a hint**, `MATCH` filters key names by glob, and `TYPE` filters by value type; none of them turn `SCAN` into a general-purpose indexed query engine.
+- **Scanning is not a snapshot:** changing data may or may not appear, results may duplicate, and order is unstable. Tasks must tolerate mutations and often need idempotency.
+- **Redis Cluster requires node/shard awareness.** `SCAN` on one primary does not automatically list all Cluster keys.
+- When you already know the target key or structure, prefer direct-access commands like `GET`, `HGET`, `SISMEMBER`, and `ZRANGE`. Use `HSCAN`/`SSCAN`/`ZSCAN` when iterating elements inside a large structure.
 
-Thiết kế khóa tốt giúp phần lớn truy vấn **tính được tên khóa ngay từ định danh nghiệp vụ**. `SCAN` nên là công cụ cho các tác vụ duyệt tăng dần có kiểm soát; còn nhu cầu tra cứu thường xuyên, báo cáo nhất quán hoặc phân loại dữ liệu theo thuộc tính cần được giải quyết trong mô hình dữ liệu của ứng dụng.
-
+Good key design enables most queries to **compute the exact key name directly from business identifiers**. `SCAN` should be reserved for controlled incremental traversal; frequent lookups, consistent reporting, or attribute-based grouping belong in your application's data model.

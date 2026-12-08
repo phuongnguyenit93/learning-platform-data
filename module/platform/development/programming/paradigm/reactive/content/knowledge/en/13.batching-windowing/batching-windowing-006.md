@@ -1,20 +1,20 @@
-# window: chia nguồn thành các luồng con
+# window: Splitting a Source into Inner Streams
 
-Trong xử lý reactive, nhiều bài toán cần chia một luồng dữ liệu lớn thành các phần nhỏ để xử lý theo lô, theo khoảng thời gian hoặc theo một tín hiệu ranh giới. Ví dụ, một hệ thống nhận sự kiện đơn hàng liên tục nhưng muốn tổng hợp mỗi 100 sự kiện; một dịch vụ giám sát muốn tính số liệu theo từng phút; hoặc một pipeline log muốn gom các bản ghi cho đến khi gặp dấu phân cách. Reactor cung cấp nhóm toán tử **window** để chia một publisher thành nhiều publisher con.
+In reactive processing, many problems require splitting a large data stream into smaller parts to process in batches, over time intervals, or by a boundary signal. For example, a system receives continuous order events and wants to aggregate every 100 events; a monitoring service wants to compute metrics per minute; or a log pipeline wants to group records until encountering a delimiter. Reactor provides the **window** operator family to split one publisher into multiple inner publishers.
 
-Điểm quan trọng là window trả về một luồng bên ngoài chứa các luồng bên trong. Với Flux<T>, kết quả có kiểu khái niệm Flux<Flux<T>>: mỗi phần tử của luồng ngoài là một Flux<T> đại diện cho một cửa sổ. Khác với buffer, vốn thường phát một collection sau khi thu thập xong, window cho phép tiêu thụ các phần tử trong cửa sổ như một luồng riêng. Cách tổ chức lồng nhau này hữu ích nhưng đòi hỏi phải quản lý việc subscribe, thứ tự xử lý, demand và vòng đời của từng cửa sổ.
+The key point is that `window` returns an outer stream containing inner streams. For `Flux<T>`, the result has the conceptual type `Flux<Flux<T>>`: each element of the outer stream is a `Flux<T>` representing one window. Unlike `buffer`, which typically emits a collection after finishing collecting, `window` allows consuming elements in a window as a separate stream. This nested organization is useful, but it requires managing subscriptions, processing order, demand, and the lifecycle of each window.
 
-## 1. Window là gì?
+## 1. What is a Window?
 
-Một cửa sổ (window) là một nhóm phần tử được chọn từ nguồn theo một quy tắc mở và đóng. Quy tắc có thể dựa trên số lượng phần tử, thời gian hoặc một publisher phát tín hiệu ranh giới.
+A window is a group of elements selected from a source according to an opening and closing rule. The rule can be based on element count, time, or a publisher emitting boundary signals.
 
-Ví dụ, nguồn phát:
+For example, a source emits:
 
 ~~~text
 1 -> 2 -> 3 -> 4 -> 5 -> 6 -> 7 -> 8
 ~~~
 
-Chia thành các cửa sổ có tối đa ba phần tử sẽ tạo:
+Splitting into windows of at most three elements produces:
 
 ~~~text
 Window 1: 1 -> 2 -> 3
@@ -22,39 +22,39 @@ Window 2: 4 -> 5 -> 6
 Window 3: 7 -> 8
 ~~~
 
-Cửa sổ cuối có thể ít phần tử hơn kích thước tối đa vì nguồn đã hoàn tất. window không đòi hỏi mọi cửa sổ đều đầy đủ.
+The final window may have fewer elements than the maximum size because the source has completed. `window` does not require every window to be full.
 
-Trong Reactor:
+In Reactor:
 
 ~~~java
 Flux<Flux<Integer>> windows = Flux.range(1, 8)
     .window(3);
 ~~~
 
-windows là publisher bên ngoài. Mỗi phần tử của nó là một publisher con chứa tối đa ba số nguyên. Việc tạo biến windows chỉ lắp ráp pipeline; các cửa sổ được phát khi có subscription và dữ liệu đi qua nguồn.
+`windows` is the outer publisher. Each of its elements is an inner publisher containing at most three integers. Creating the `windows` variable only assembles the pipeline; windows are emitted when there is a subscription and data flows through the source.
 
-## 2. Phân biệt window với buffer
+## 2. Distinguishing window from buffer
 
-window và buffer đều chia một luồng thành nhóm, nhưng kiểu kết quả và cách tiêu thụ khác nhau.
+`window` and `buffer` both split a stream into groups, but their result types and consumption models differ.
 
-| Đặc điểm | window | buffer |
+| Aspect | window | buffer |
 | --- | --- | --- |
-| Kiểu kết quả | Flux<Flux<T>> | Flux<List<T>> hoặc collection tương ứng |
-| Dữ liệu bên trong | Một publisher con | Một collection đã được thu thập |
-| Thời điểm có thể xử lý | Có thể subscribe và xử lý phần tử khi cửa sổ đang mở | Thường nhận collection khi buffer đóng |
-| Bộ nhớ | Có thể xử lý từng phần tử theo luồng nếu inner publisher được tiêu thụ kịp | Phải giữ các phần tử của buffer đến khi phát collection |
-| Cách xử lý | Compose inner publisher bằng flatMap, concatMap hoặc toán tử khác | Xử lý collection được phát ra |
+| Result type | Flux<Flux<T>> | Flux<List<T>> or corresponding collection |
+| Inner data | An inner publisher | A collected collection |
+| When processing can happen | Can subscribe and process elements while the window is open | Typically receives the collection when the buffer closes |
+| Memory | Can process element by element in streaming fashion if inner publisher is consumed promptly | Must retain buffer elements until emitting the collection |
+| How to process | Compose inner publisher with flatMap, concatMap, or another operator | Process the emitted collection |
 
-Ví dụ buffer:
+Buffer example:
 
 ~~~java
 Flux<List<Integer>> batches = Flux.range(1, 8)
     .buffer(3);
 ~~~
 
-Kết quả là các collection [1, 2, 3], [4, 5, 6], [7, 8].
+The result consists of collections `[1, 2, 3]`, `[4, 5, 6]`, `[7, 8]`.
 
-Ví dụ window:
+Window example:
 
 ~~~java
 Flux<List<Integer>> batches = Flux.range(1, 8)
@@ -62,33 +62,33 @@ Flux<List<Integer>> batches = Flux.range(1, 8)
     .concatMap(window -> window.collectList());
 ~~~
 
-Đoạn mã cũng tạo các list có cùng nội dung như ví dụ buffer, nhưng mỗi cửa sổ được biểu diễn trước tiên bằng một publisher con. collectList thu thập phần tử của cửa sổ đó thành một list khi cửa sổ hoàn tất.
+This snippet also produces lists with the same contents as the buffer example, but each window is first represented by an inner publisher. `collectList` collects that window's elements into a list when the window completes.
 
-Nếu mục tiêu chỉ là tạo một list nhỏ để ghi database theo lô, buffer có thể đơn giản hơn. Nếu cần xử lý từng phần tử trong cửa sổ, compose một luồng con, hoặc kiểm soát cách mỗi cửa sổ được tiêu thụ, window mang lại tính linh hoạt cao hơn. Dùng window(...).collectList() cũng sẽ giữ dữ liệu trong bộ nhớ như buffer; chỉ dùng window không tự bảo đảm bộ nhớ thấp.
+If the goal is simply creating a small list for batch database writes, `buffer` can be simpler. If you need to process elements individually inside the window, compose an inner stream, or control how each window is consumed, `window` offers greater flexibility. Using `window(...).collectList()` will still hold data in memory just like `buffer`; using `window` alone does not automatically guarantee low memory.
 
-## 3. Window theo số lượng phần tử
+## 3. Count-based windows
 
-### Cửa sổ không chồng lấn
+### Non-overlapping windows
 
-window(maxSize) mở cửa sổ theo từng nhóm có tối đa maxSize phần tử. Khi cửa sổ đủ số lượng, nó đóng và cửa sổ tiếp theo được tạo cho các phần tử kế tiếp.
+`window(maxSize)` opens windows for groups of at most `maxSize` elements. When a window reaches the count, it closes and the next window is created for subsequent elements.
 
 ~~~java
 Flux<Flux<OrderEvent>> windows = orderEvents
     .window(100);
 ~~~
 
-Mỗi cửa sổ nhận tối đa 100 OrderEvent. Đây là cách phù hợp khi muốn xử lý một số lượng sự kiện cố định trong mỗi nhóm, ví dụ kiểm tra một lô, ghi theo batch hoặc tính tổng theo nhóm.
+Each window receives at most 100 `OrderEvent`s. This is suitable when you want to process a fixed number of events per group, such as validating a batch, writing in batches, or computing per-group totals.
 
-### Chia cửa sổ có khoảng mở mới riêng
+### Splitting windows with a custom opening interval
 
-Overload window(maxSize, skip) cho phép xác định kích thước cửa sổ và khoảng cách giữa thời điểm mở các cửa sổ liên tiếp. maxSize là số phần tử tối đa trong một cửa sổ; skip là số phần tử nguồn giữa hai lần mở cửa sổ.
+The `window(maxSize, skip)` overload specifies both the window size and the interval between opening consecutive windows. `maxSize` is the maximum number of elements in a window; `skip` is the number of source elements between two window openings.
 
 ~~~java
 Flux<Flux<Integer>> windows = Flux.range(1, 10)
     .window(5, 3);
 ~~~
 
-Vì cửa sổ mới được mở sau mỗi ba phần tử trong khi mỗi cửa sổ giữ tối đa năm phần tử, các cửa sổ chồng lấn:
+Because a new window opens every three elements while each window keeps up to five elements, the windows overlap:
 
 ~~~text
 Window 1: 1, 2, 3, 4, 5
@@ -97,16 +97,16 @@ Window 3:             7, 8, 9, 10
 Window 4:                   10
 ~~~
 
-Các phần tử ở vùng chồng lấn xuất hiện trong nhiều cửa sổ. Đây là hành vi có chủ đích của cấu hình overlap, không phải phần tử bị phát trùng do lỗi. Cần tính đến chi phí xử lý lặp nếu mỗi cửa sổ thực hiện side effect.
+Elements in the overlapping region appear in multiple windows. This is intentional behavior of the overlap configuration, not a duplicate-emission bug. Account for repeated processing costs if each window performs side effects.
 
-Nếu skip lớn hơn maxSize, sẽ có khoảng trống giữa các cửa sổ:
+If `skip` is greater than `maxSize`, there will be gaps between windows:
 
 ~~~java
 Flux<Flux<Integer>> windows = Flux.range(1, 12)
     .window(2, 4);
 ~~~
 
-Các cửa sổ nhận:
+The windows receive:
 
 ~~~text
 Window 1: 1, 2
@@ -117,32 +117,32 @@ Window 3:                         9, 10
 Gap:                                      11, 12
 ~~~
 
-Những phần tử nằm trong gap không thuộc cửa sổ nào và không xuất hiện trong output của toán tử. Vì vậy, chỉ dùng cấu hình gap khi nghiệp vụ cho phép bỏ qua các phần tử đó hoặc khi một pipeline khác xử lý chúng.
+Elements in a gap do not belong to any window and do not appear in the operator's output. Therefore, only use a gap configuration when business logic allows ignoring those elements or when another pipeline processes them.
 
-| Quan hệ giữa skip và maxSize | Kết quả |
+| Relationship between skip and maxSize | Result |
 | --- | --- |
-| skip == maxSize | Các cửa sổ liên tiếp, không chồng lấn và không có gap |
-| skip < maxSize | Các cửa sổ chồng lấn; một phần tử có thể thuộc nhiều cửa sổ |
-| skip > maxSize | Có gap; một số phần tử không thuộc cửa sổ nào |
+| skip == maxSize | Contiguous windows, no overlap and no gap |
+| skip < maxSize | Overlapping windows; an element can belong to multiple windows |
+| skip > maxSize | Gaps present; some elements do not belong to any window |
 
-## 4. Window theo thời gian
+## 4. Time-based windows
 
-Với nguồn phát liên tục, số phần tử trong một cửa sổ có thể thay đổi rất nhiều. Thay vì đóng cửa sổ sau một số lượng cố định, có thể đóng theo thời gian.
+With a continuously emitting source, the number of elements in a window can vary widely. Instead of closing windows after a fixed count, they can be closed by time.
 
-window(Duration timespan) tạo các cửa sổ theo khoảng thời gian liên tiếp:
+`window(Duration timespan)` creates windows over consecutive time intervals:
 
 ~~~java
 Flux<Flux<Metric>> windows = metrics
     .window(Duration.ofSeconds(10));
 ~~~
 
-Mỗi cửa sổ đại diện cho một khoảng 10 giây theo scheduler timer của Reactor. Cửa sổ đóng khi hết khoảng thời gian; cửa sổ tiếp theo được mở theo chu kỳ. Một cửa sổ có thể chứa nhiều, ít hoặc không có phần tử nếu nguồn không phát trong khoảng đó.
+Each window represents a 10-second interval according to Reactor's timer scheduler. A window closes when the interval expires; the next window opens periodically. A window may contain many, few, or zero elements if the source does not emit during that interval.
 
-Thời gian của toán tử là thời gian xử lý (processing time) theo scheduler, không tự động là timestamp nghiệp vụ gắn trong từng event. Nếu sự kiện đến trễ nhưng mang timestamp thuộc một khoảng thời gian trước đó, window(Duration) vẫn phân loại theo thời điểm nó được đưa vào pipeline. Bài toán event-time với watermark và xử lý late event cần một mô hình khác hoặc một stream-processing engine hỗ trợ semantics đó.
+The operator's clock is processing time on the scheduler, not automatically a business timestamp attached to each event. If an event arrives late while carrying a timestamp belonging to a previous interval, `window(Duration)` still classifies it by the moment it enters the pipeline. Event-time problems with watermarks and late-event handling require a different model or a stream-processing engine supporting those semantics.
 
-### Cửa sổ thời gian chồng lấn hoặc có khoảng trống
+### Overlapping or gapped time windows
 
-Overload window(timespan, openWindowEvery) tách thời lượng mỗi cửa sổ khỏi chu kỳ mở cửa sổ mới:
+The `window(timespan, openWindowEvery)` overload decouples each window's duration from the period for opening new windows:
 
 ~~~java
 Flux<Flux<Metric>> windows = metrics
@@ -152,51 +152,51 @@ Flux<Flux<Metric>> windows = metrics
     );
 ~~~
 
-Mỗi cửa sổ mở cách nhau 5 giây và tồn tại trong 10 giây. Vì cửa sổ mới mở trước khi cửa sổ cũ đóng, hai cửa sổ chồng lấn trong 5 giây. Một metric đến trong vùng chồng lấn có thể được đưa vào cả hai cửa sổ đang mở.
+A new window opens every 5 seconds and lasts for 10 seconds. Because a new window opens before the old one closes, two windows overlap for 5 seconds. A metric arriving in the overlapping region can be routed into both open windows.
 
-Nếu khoảng mở mới lớn hơn thời lượng cửa sổ, sẽ có khoảng thời gian không cửa sổ nào mở; các phần tử đến trong khoảng đó không thuộc cửa sổ nào. Vì vậy:
+If the opening interval is larger than the window duration, there are periods where no window is open; elements arriving during those periods belong to no window. Therefore:
 
-| Cấu hình thời gian | Hành vi |
+| Time configuration | Behavior |
 | --- | --- |
-| openWindowEvery == timespan | Các cửa sổ liên tiếp, không chồng lấn |
-| openWindowEvery < timespan | Cửa sổ chồng lấn; một phần tử có thể xuất hiện trong nhiều cửa sổ |
-| openWindowEvery > timespan | Có gap; phần tử đến trong khoảng trống không thuộc cửa sổ |
+| openWindowEvery == timespan | Contiguous, non-overlapping windows |
+| openWindowEvery < timespan | Overlapping windows; an element can appear in multiple windows |
+| openWindowEvery > timespan | Gaps present; elements arriving in gaps belong to no window |
 
-Khi dùng cửa sổ thời gian, cần xác định múi thời gian, độ chính xác timer, scheduler và cách xử lý phần tử sát ranh giới. Với dữ liệu nghiệp vụ cần phân loại theo timestamp nguồn, không nên dùng thời điểm callback được xử lý làm timestamp thay thế.
+When using time windows, specify time zones, timer precision, scheduler, and handling of boundary-adjacent elements. For business data that must be grouped by source timestamp, do not use callback processing time as a substitute timestamp.
 
-## 5. Kết hợp giới hạn số lượng và thời gian
+## 5. Combining count and time limits
 
-windowTimeout(maxSize, maxTimeSpan) đóng cửa sổ khi đạt một trong hai điều kiện: đủ số lượng phần tử hoặc hết thời gian tối đa. Cách này hữu ích khi muốn batch có kích thước không quá lớn nhưng cũng không muốn dữ liệu ít phải chờ quá lâu.
+`windowTimeout(maxSize, maxTimeSpan)` closes a window when either condition is reached: enough elements or maximum time elapsed. This is useful when you want batches not to grow too large while also not making sparse data wait too long.
 
 ~~~java
 Flux<Flux<AuditEvent>> windows = auditEvents
     .windowTimeout(200, Duration.ofSeconds(2));
 ~~~
 
-Một cửa sổ đóng khi nhận đủ 200 sự kiện hoặc sau tối đa hai giây. Nếu sự kiện đến chậm, timer vẫn giúp phát cửa sổ nhỏ hơn để downstream xử lý. Nếu sự kiện đến nhanh, giới hạn số lượng đóng cửa sổ trước khi hết hai giây.
+A window closes after receiving 200 events or after at most two seconds. If events arrive slowly, the timer still emits smaller windows for downstream to process. If events arrive quickly, the count limit closes the window before two seconds elapse.
 
-Đây là lựa chọn phổ biến cho batch I/O: giới hạn số bản ghi mỗi lần ghi và giới hạn độ trễ chờ gom đủ batch. Cần cân nhắc kích thước payload, thời gian ghi, giới hạn connection pool và concurrency của downstream. maxSize giới hạn số phần tử, không giới hạn trực tiếp số byte của batch.
+This is a common choice for batch I/O: bounding the number of records per write and bounding the latency of waiting to fill a batch. Consider payload sizes, write duration, connection pool limits, and downstream concurrency. `maxSize` bounds element count, not directly the byte size of the batch.
 
-## 6. Chia cửa sổ theo tín hiệu ranh giới
+## 6. Splitting windows by a boundary signal
 
-Không phải mọi cửa sổ đều được xác định bằng số lượng hoặc timer. Một nguồn khác có thể phát tín hiệu đánh dấu ranh giới, ví dụ sự kiện đổi phiên, dấu phân cách trong file hoặc tín hiệu bắt đầu/kết thúc một chu kỳ nghiệp vụ.
+Not every window is defined by count or a timer. Another source can emit signals marking boundaries, such as session-change events, file delimiters, or signals marking the start/end of a business cycle.
 
-Reactor có các overload window nhận publisher ranh giới, cũng như windowWhen cho trường hợp có publisher mở cửa sổ và một publisher đóng tương ứng. Ví dụ, một publisher ranh giới phát tín hiệu mỗi khi cần kết thúc cửa sổ hiện tại và bắt đầu cửa sổ tiếp theo:
+Reactor provides `window` overloads accepting a boundary publisher, as well as `windowWhen` for cases with a window-opening publisher and a corresponding closing publisher. For instance, a boundary publisher emits a signal whenever the current window should end and the next window should begin:
 
 ~~~java
 Flux<Flux<LogEntry>> windows = logEntries
     .window(rolloverSignals);
 ~~~
 
-Ví dụ giả định rolloverSignals là publisher phát tín hiệu ranh giới theo hợp đồng của nguồn. Cần kiểm tra semantics của overload cụ thể về thời điểm mở cửa sổ đầu tiên và cách xử lý khi publisher ranh giới hoàn tất hoặc lỗi. Không nên coi tín hiệu ranh giới như một phần tử dữ liệu của nguồn chính; nó điều khiển cách chia nhóm.
+This example assumes `rolloverSignals` is a publisher emitting boundary signals according to the source contract. Check the semantics of the specific overload regarding when the first window opens and how completion or error of the boundary publisher is handled. Do not treat boundary signals as data elements of the main source; they control how groups are split.
 
-Với cửa sổ động, cần bảo đảm publisher mở/đóng có lifecycle phù hợp. Nếu publisher đóng không bao giờ phát, cửa sổ có thể tồn tại lâu hơn dự kiến. Nếu tín hiệu mở đến quá nhanh, số cửa sổ đang hoạt động có thể tăng và tạo áp lực tài nguyên.
+With dynamic windows, ensure opening/closing publishers have well-defined lifecycles. If a closing publisher never emits, a window can stay open longer than expected. If opening signals arrive too fast, the number of active windows can grow and create resource pressure.
 
-## 7. Tiêu thụ các publisher con
+## 7. Consuming inner publishers
 
-Vì window phát một publisher con cho mỗi cửa sổ, pipeline cần tiêu thụ các publisher con đó. Có ba cách thường gặp:
+Because `window` emits an inner publisher for each window, the pipeline must consume those inner publishers. There are three common ways:
 
-### Xử lý tuần tự bằng concatMap
+### Sequential processing with concatMap
 
 ~~~java
 Flux<BatchResult> results = events
@@ -207,9 +207,9 @@ Flux<BatchResult> results = events
     );
 ~~~
 
-concatMap subscribe và xử lý từng cửa sổ theo thứ tự. Cửa sổ tiếp theo được xử lý sau khi publisher xử lý cửa sổ hiện tại hoàn tất. Cách này hữu ích khi thứ tự batch phải được giữ hoặc database chỉ nên nhận một batch tại một thời điểm.
+`concatMap` subscribes to and processes each window in order. The next window is processed after the publisher handling the current window completes. This is useful when batch order must be preserved or when the database should receive only one batch at a time.
 
-### Xử lý nhiều cửa sổ đồng thời bằng flatMap
+### Processing multiple windows concurrently with flatMap
 
 ~~~java
 Flux<BatchResult> results = events
@@ -221,9 +221,9 @@ Flux<BatchResult> results = events
     );
 ~~~
 
-Tham số concurrency giới hạn số publisher xử lý cửa sổ được subscribe đồng thời theo semantics của flatMap. Cách này có thể tăng throughput khi các batch độc lập, nhưng kết quả có thể phát theo thứ tự hoàn tất thay vì thứ tự cửa sổ. Cần bảo đảm thao tác persist an toàn khi chạy song song và connection pool có đủ tài nguyên.
+The `concurrency` parameter limits how many window-processing publishers are subscribed concurrently under `flatMap` semantics. This can increase throughput when batches are independent, though results may be emitted in completion order rather than window order. Ensure the `persist` operation is safe to run in parallel and the connection pool has sufficient capacity.
 
-### Xử lý đồng thời nhưng giữ thứ tự phát kết quả
+### Processing concurrently while preserving result emission order
 
 ~~~java
 Flux<BatchResult> results = events
@@ -235,54 +235,54 @@ Flux<BatchResult> results = events
     );
 ~~~
 
-flatMapSequential có thể subscribe các publisher con đồng thời nhưng giữ thứ tự phát kết quả theo thứ tự nguồn. Nếu một batch phía trước chậm, kết quả của batch sau có thể phải chờ trong hàng đợi để bảo toàn thứ tự.
+`flatMapSequential` can subscribe to inner publishers concurrently while emitting results in the original source order. If an earlier batch is slow, results from later batches may have to wait in a queue to preserve order.
 
-Chọn toán tử theo yêu cầu nghiệp vụ: concatMap cho xử lý tuần tự, flatMap cho concurrency khi thứ tự không quan trọng, và flatMapSequential khi cần concurrency nhưng vẫn giữ thứ tự downstream. Giới hạn concurrency không thay thế giới hạn buffer hoặc chính sách quá tải.
+Choose the operator based on business requirements: `concatMap` for sequential processing, `flatMap` for concurrency when order does not matter, and `flatMapSequential` when concurrency is needed while preserving downstream order. Concurrency limits do not replace buffer limits or overload policies.
 
-## 8. Không bỏ quên inner window
+## 8. Do not neglect inner windows
 
-Một lỗi thiết kế thường gặp là subscribe luồng ngoài nhưng không tiêu thụ các publisher con:
+A common design mistake is subscribing to the outer stream without consuming the inner publishers:
 
 ~~~java
 events.window(100)
-    .subscribe(window -> log("Có một window mới"));
+    .subscribe(window -> log("New window opened"));
 ~~~
 
-Đoạn mã chỉ quan sát việc cửa sổ được phát ra, nhưng không đăng ký để xử lý các phần tử bên trong từng cửa sổ. Với pipeline thật, hãy compose inner publisher bằng flatMap, concatMap, flatMapSequential hoặc một toán tử thích hợp khác.
+This snippet only observes that windows are emitted, without subscribing to process elements inside each window. In a real pipeline, compose inner publishers with `flatMap`, `concatMap`, `flatMapSequential`, or another suitable operator.
 
-Tránh gọi subscribe thủ công bên trong callback của subscribe ngoài:
+Avoid calling `subscribe` manually inside the outer `subscribe` callback:
 
 ~~~java
-// Không nên: tự tạo subscription tách rời cho từng inner window.
+// Avoid: manually creating detached subscriptions for each inner window.
 events.window(100)
     .subscribe(window -> window.subscribe(this::process));
 ~~~
 
-Cách viết này tạo các subscription lồng nhau mà caller khó quản lý lỗi, cancellation và thứ tự. Nếu outer subscription bị hủy, các inner subscription được tạo thủ công không nhất thiết được quản lý theo lifecycle mà bạn mong muốn. Hãy dùng toán tử flatten để Reactor điều phối quan hệ giữa outer và inner publisher.
+Writing it this way creates nested subscriptions whose errors, cancellation, and ordering are hard for the caller to manage. If the outer subscription is cancelled, manually created inner subscriptions are not necessarily managed according to the lifecycle you expect. Use flattening operators so Reactor coordinates the relationship between outer and inner publishers.
 
-## 9. Window và backpressure
+## 9. Window and backpressure
 
-Window tạo hai tầng publisher:
+`window` introduces two levels of publishers:
 
-- Tầng ngoài phát các cửa sổ.
-- Tầng trong phát các phần tử thuộc từng cửa sổ.
+- The outer level emits windows.
+- The inner level emits elements belonging to each window.
 
-Subscriber cần demand để nhận cửa sổ từ tầng ngoài và demand cho từng inner publisher để nhận phần tử. Vì vậy, tiêu thụ window cần xem xét cả số cửa sổ đang hoạt động và số phần tử đang chờ trong mỗi cửa sổ.
+Subscribers need demand to receive windows from the outer level and demand on each inner publisher to receive elements. Therefore, consuming windows requires considering both the number of active windows and the number of pending elements within each window.
 
-Một số rủi ro cần kiểm soát:
+Several risks need to be controlled:
 
-- Inner window không được subscribe: phần tử không được tiêu thụ như mong đợi và có thể làm tăng áp lực buffer.
-- Quá nhiều cửa sổ đồng thời: đặc biệt với overlap hoặc nguồn mở cửa sổ nhanh, nhiều inner publisher có thể cùng tồn tại.
-- Inner consumer chậm: dữ liệu của cửa sổ có thể phải chờ trong hàng đợi; cần giới hạn concurrency và buffer.
-- Gom toàn bộ cửa sổ vào collection: collectList giữ mọi phần tử của cửa sổ trong bộ nhớ đến khi inner publisher hoàn tất.
-- Side effect lặp do overlap: một phần tử thuộc nhiều cửa sổ có thể được xử lý nhiều lần.
-- Nguồn push không hỗ trợ demand: adapter vẫn cần buffer, drop, latest hoặc chính sách quá tải phù hợp.
+- Unsubscribed inner windows: elements are not consumed as expected and can increase buffer pressure.
+- Too many concurrent windows: especially with overlap or fast window-opening sources, many inner publishers may coexist.
+- Slow inner consumers: window data may have to wait in queues; limit concurrency and buffers.
+- Collecting an entire window into a collection: `collectList` holds all elements of the window in memory until the inner publisher completes.
+- Repeated side effects from overlap: an element belonging to multiple windows may be processed multiple times.
+- Push sources that do not support demand: adapters still need buffer, drop, latest, or an appropriate overload policy.
 
-Backpressure không làm cho một cửa sổ lớn trở nên miễn phí. Nếu mỗi cửa sổ có hàng triệu phần tử hoặc nhiều cửa sổ chồng lấn, số dữ liệu đang được giữ vẫn có thể rất lớn. Hãy chọn kích thước, thời gian, concurrency và cách tiêu thụ dựa trên ngân sách bộ nhớ và độ trễ.
+Backpressure does not make a huge window free. If each window has millions of elements or many windows overlap, retained data can still be very large. Choose size, duration, concurrency, and consumption strategy based on memory and latency budgets.
 
-## 10. Ví dụ: gom sự kiện đơn hàng theo batch để ghi
+## 10. Example: batching order events for persistence
 
-Giả sử một dịch vụ nhận OrderEvent liên tục. Database có thể ghi hiệu quả hơn khi nhận batch, nhưng hệ thống không muốn chờ vô hạn để gom đủ số lượng.
+Suppose a service receives `OrderEvent` continuously. The database writes more efficiently in batches, yet the system does not want to wait indefinitely to fill a batch.
 
 ~~~java
 Flux<WriteResult> writes = orderEvents
@@ -294,22 +294,22 @@ Flux<WriteResult> writes = orderEvents
     );
 ~~~
 
-Pipeline chia sự kiện thành các cửa sổ tối đa 100 phần tử hoặc tối đa một giây. Khi cửa sổ đóng, collectList tạo một list; filter bỏ batch rỗng nếu có; insertBatch thực hiện thao tác ghi. concatMap giữ thứ tự batch và chỉ xử lý một batch tại một thời điểm.
+The pipeline splits events into windows of at most 100 elements or at most one second. When a window closes, `collectList` creates a list; `filter` drops empty batches if any; `insertBatch` performs the write operation. `concatMap` preserves batch order and processes one batch at a time.
 
-Trong ứng dụng thực tế, cần quyết định:
+In a real application, decide:
 
-- insertBatch có trả Mono<WriteResult> hay một publisher khác.
-- Điều gì xảy ra nếu một batch ghi thất bại: retry, lưu vào dead-letter, phát lỗi hay tiếp tục với batch sau.
-- Có cần idempotency key để tránh ghi trùng khi retry.
-- Database giới hạn batch size, transaction duration và số kết nối ra sao.
-- Có cần concurrency lớn hơn một để tăng throughput hay phải giữ thứ tự sự kiện.
-- Sự kiện có cần được lưu bền trước khi đưa vào pipeline hay không.
+- Whether `insertBatch` returns `Mono<WriteResult>` or another publisher.
+- What happens if a batch write fails: retry, send to dead-letter, emit error, or continue with the next batch.
+- Whether idempotency keys are needed to prevent duplicate writes on retry.
+- What the database limits are for batch size, transaction duration, and connection count.
+- Whether concurrency greater than one is needed for throughput or event order must be preserved.
+- Whether events must be durably persisted before entering the pipeline.
 
-windowTimeout giúp cân bằng kích thước batch và độ trễ chờ, nhưng không tự cung cấp durability hoặc retry semantics. Nếu nguồn là message broker, acknowledgement nên gắn với kết quả xử lý batch theo semantics của broker để tránh xác nhận dữ liệu trước khi ghi thành công.
+`windowTimeout` balances batch size and waiting latency, but does not by itself provide durability or retry semantics. If the source is a message broker, acknowledgements should be tied to batch-processing results according to broker semantics so data is not acknowledged before a successful write.
 
-## 11. Ví dụ: tính số liệu theo cửa sổ thời gian
+## 11. Example: computing metrics over time windows
 
-Một hệ thống giám sát có thể tính số lượng request trong mỗi khoảng 30 giây:
+A monitoring system might count the number of requests in each 30-second interval:
 
 ~~~java
 Flux<Long> requestCounts = requestEvents
@@ -317,9 +317,9 @@ Flux<Long> requestCounts = requestEvents
     .concatMap(window -> window.count());
 ~~~
 
-Mỗi inner window được đếm khi đóng và phát ra một Long. Nếu khoảng thời gian không có request, tùy semantics nguồn và window timer, có thể có cửa sổ rỗng với count bằng 0. Điều này có thể hữu ích cho biểu đồ theo thời gian, nhưng cần kiểm tra cách toán tử và nguồn tạo cửa sổ rỗng trong cấu hình thực tế.
+Each inner window is counted upon closing and emits a `Long`. If an interval has no requests, depending on source semantics and the window timer, there may be empty windows with a count of 0. This can be helpful for time-series charts, though you should verify how the operator and source emit empty windows in your actual configuration.
 
-Nếu cần cả số lượng, tổng latency và latency tối đa, có thể reduce từng cửa sổ thành một đối tượng thống kê:
+If you need count, total latency, and max latency together, you can reduce each window into a stats object:
 
 ~~~java
 Flux<RequestStats> stats = requestEvents
@@ -332,11 +332,11 @@ Flux<RequestStats> stats = requestEvents
     );
 ~~~
 
-reduce giữ một accumulator thay vì gom toàn bộ event thành list. Với cửa sổ lớn, cách này thường tiết kiệm bộ nhớ hơn nếu phép tổng hợp có thể thực hiện tăng dần. Cần đảm bảo hàm add không làm thay đổi một accumulator dùng chung giữa các subscription.
+`reduce` keeps a single accumulator instead of collecting all events into a list. For large windows, this is usually more memory-efficient if the aggregation can be computed incrementally. Ensure `add` does not mutate an accumulator shared across subscriptions.
 
-## 12. Kiểm thử window theo số lượng
+## 12. Testing count-based windows
 
-StepVerifier có thể xác minh các nhóm được tạo bởi window:
+`StepVerifier` can verify groups created by `window`:
 
 ~~~java
 Flux<List<Integer>> batches = Flux.range(1, 7)
@@ -350,7 +350,7 @@ StepVerifier.create(batches)
     .verifyComplete();
 ~~~
 
-Test xác minh hai cửa sổ đầy và một cửa sổ cuối không đủ kích thước. Có thể kiểm tra overlap:
+The test verifies two full windows and one partial final window. You can also test overlap:
 
 ~~~java
 Flux<List<Integer>> overlapping = Flux.range(1, 7)
@@ -365,18 +365,18 @@ StepVerifier.create(overlapping)
     .verifyComplete();
 ~~~
 
-Test cho thấy các phần tử ở vùng overlap xuất hiện trong nhiều cửa sổ. Với gap, hãy xác minh các phần tử nằm giữa các cửa sổ không được phát ra trong bất kỳ list nào.
+The test shows that elements in the overlap region appear in multiple windows. For gaps, verify that elements falling between windows are not emitted in any list.
 
-## 13. Kiểm thử window theo thời gian
+## 13. Testing time-based windows
 
-Không nên dùng Thread.sleep để đợi cửa sổ thời gian đóng. Reactor Test có StepVerifier.withVirtualTime để điều khiển đồng hồ ảo và timer. Một bài test thời gian nên:
+Do not use `Thread.sleep` to wait for time windows to close. Reactor Test provides `StepVerifier.withVirtualTime` to control virtual time and timers. A time-based test should:
 
-1. Tạo publisher bên trong supplier của withVirtualTime để scheduler ảo được cài trước khi pipeline được lắp ráp.
-2. Dùng thenAwait hoặc then để tiến thời gian và phát tín hiệu theo kịch bản.
-3. Thu thập hoặc đếm inner window để kiểm tra kết quả.
-4. Xác minh complete, error hoặc cancellation đúng với lifecycle nguồn.
+1. Create the publisher inside the `withVirtualTime` supplier so the virtual scheduler is installed before the pipeline is assembled.
+2. Use `thenAwait` or `then` to advance time and emit signals according to the scenario.
+3. Collect or count inner windows to verify results.
+4. Verify complete, error, or cancellation consistent with the source lifecycle.
 
-Ví dụ khung kiểm thử:
+Example test skeleton:
 
 ~~~java
 StepVerifier.withVirtualTime(() ->
@@ -390,48 +390,48 @@ StepVerifier.withVirtualTime(() ->
     .verifyComplete();
 ~~~
 
-Ví dụ minh họa cách đưa nguồn timer và window vào virtual time; số cửa sổ phát ra cần được xác minh theo semantics của phiên bản Reactor, thời điểm bắt đầu timer và việc cửa sổ rỗng có được phát hay không. Trong test cụ thể của dự án, nên dùng expectNext(...) với kết quả đã xác định từ cấu hình và bổ sung trường hợp event nằm sát ranh giới. Không dùng kết quả timing của một máy chạy thật làm oracle cho test thời gian.
+This example illustrates placing a timer source and `window` under virtual time; the exact number of emitted windows should be verified against the semantics of the Reactor version, timer start timing, and whether empty windows are emitted. In actual project tests, prefer `expectNext(...)` with results determined from the configuration and add cases for events near boundaries. Do not use timing outputs from a real machine run as the oracle for time-based tests.
 
-## 14. Những lưu ý về thời gian và ranh giới
+## 14. Notes on time and boundaries
 
-Cửa sổ theo thời gian phụ thuộc scheduler timer. Các yếu tố như tải scheduler, độ trễ callback và thời điểm subscribe có thể ảnh hưởng lúc ranh giới được xử lý. Với event có timestamp riêng, cần phân biệt:
+Time-based windows depend on the timer scheduler. Factors such as scheduler load, callback latency, and subscription timing can affect when boundaries are processed. For events carrying their own timestamps, distinguish:
 
-- Processing time: thời điểm event được pipeline nhận và xử lý.
-- Event time: thời điểm sự kiện thực sự xảy ra theo timestamp của nguồn.
-- Arrival time: thời điểm event đến adapter hoặc ứng dụng.
+- Processing time: the moment an event is received and processed by the pipeline.
+- Event time: the moment the event actually occurred according to the source's timestamp.
+- Arrival time: the moment the event arrives at the adapter or application.
 
-window(Duration) trong Reactor chia theo timer của pipeline, thường dựa trên processing time. Nếu sự kiện đến muộn nhưng timestamp thuộc cửa sổ trước, toán tử không tự chuyển event về cửa sổ cũ. Xử lý event-time cần logic lưu giữ trạng thái, watermark, allowed lateness hoặc công cụ stream processing được thiết kế cho dữ liệu đến trễ.
+`window(Duration)` in Reactor splits according to the pipeline's timer, typically based on processing time. If an event arrives late with a timestamp belonging to a previous window, the operator does not automatically route the event back into the old window. Event-time processing requires state retention, watermarks, allowed lateness, or stream-processing tools designed for late-arriving data.
 
-Ở ranh giới chính xác giữa hai cửa sổ, event và timer có thể được xử lý cạnh nhau. Nếu nghiệp vụ yêu cầu quy tắc bao gồm/exclude timestamp cụ thể, hãy định nghĩa ranh giới rõ và kiểm thử các trường hợp sát biên bằng virtual time hoặc publisher điều khiển.
+At the exact boundary between two windows, an event and a timer may be processed adjacent to each other. If business logic requires specific timestamp inclusion/exclusion rules, define boundaries clearly and test near-boundary cases using virtual time or a controlled publisher.
 
-## 15. Những lỗi thường gặp
+## 15. Common mistakes
 
-- **Nhầm window trả collection:** window trả publisher con; dùng collectList nếu thật sự cần list.
-- **Không tiêu thụ inner publisher:** subscribe outer nhưng bỏ qua inner window khiến dữ liệu không được xử lý đúng.
-- **Subscribe thủ công bên trong callback:** tạo subscription tách rời, khó quản lý lỗi và cancellation; dùng flatten operator.
-- **Dùng overlap mà không tính xử lý trùng:** một phần tử có thể thuộc nhiều cửa sổ và gây side effect lặp.
-- **Dùng gap nhưng mong mọi phần tử được giữ:** phần tử trong khoảng trống không thuộc cửa sổ nào.
-- **Gom cửa sổ rất lớn thành list:** collectList giữ toàn bộ phần tử trong heap; cân nhắc reduce hoặc giới hạn kích thước.
-- **Dùng window thời gian cho event-time:** timer chia theo thời điểm pipeline xử lý, không theo timestamp nghiệp vụ của event.
-- **Không giới hạn concurrency:** nhiều cửa sổ được xử lý đồng thời có thể làm cạn connection pool hoặc tăng hàng đợi.
-- **Giả định batch cuối luôn đầy:** khi nguồn complete hoặc error, cửa sổ cuối có thể ít phần tử hơn giới hạn.
-- **Bỏ qua lỗi của inner publisher:** lỗi khi xử lý một cửa sổ có thể kết thúc pipeline ngoài; cần xác định retry/fallback theo batch.
-- **Dùng buffer để thay thế window mà không xét kiểu tiêu thụ:** collection và inner publisher có semantics bộ nhớ, thời điểm phát khác nhau.
-- **Dùng timer test với sleep:** test dễ flaky; dùng virtual time và kiểm soát nguồn.
+- **Mistaking window for returning a collection:** `window` returns inner publishers; use `collectList` if a list is truly needed.
+- **Not consuming inner publishers:** subscribing to the outer stream while ignoring inner windows causes data not to be processed properly.
+- **Manually subscribing inside callbacks:** creates detached subscriptions, making error and cancellation management difficult; use flattening operators.
+- **Using overlap without accounting for duplicate processing:** an element can belong to multiple windows and cause repeated side effects.
+- **Using gaps while expecting every element to be kept:** elements in gaps belong to no window.
+- **Collecting very large windows into lists:** `collectList` retains all elements on the heap; consider `reduce` or bounding size.
+- **Using time windows for event-time:** timers split by pipeline processing time, not business event timestamps.
+- **Not bounding concurrency:** many windows processed concurrently can exhaust connection pools or grow queues.
+- **Assuming the final batch is always full:** when the source completes or errors, the final window may have fewer elements than the limit.
+- **Ignoring inner publisher errors:** an error while processing one window can terminate the outer pipeline; define per-batch retry/fallback.
+- **Replacing window with buffer without checking consumption semantics:** collections and inner publishers have different memory and emission-timing semantics.
+- **Testing timers with sleep:** tests easily become flaky; use virtual time and controlled sources.
 
-## 16. Quy trình chọn cách chia cửa sổ
+## 16. Workflow for choosing how to window
 
-Trước khi dùng window, hãy trả lời các câu hỏi:
+Before using `window`, answer these questions:
 
-1. Cửa sổ được xác định theo số lượng, thời gian hay tín hiệu nghiệp vụ?
-2. Có cần overlap để một phần tử tham gia nhiều nhóm không?
-3. Có gap mà phần tử không thuộc nhóm nào không, và nghiệp vụ có chấp nhận bỏ qua chúng không?
-4. Cửa sổ cuối khi nguồn complete có thể chưa đủ kích thước không?
-5. Cần xử lý inner window tuần tự, song song hay song song nhưng giữ thứ tự kết quả?
-6. Inner window sẽ được xử lý streaming, reduce hay collect thành collection?
-7. Kích thước cửa sổ, thời gian sống, concurrency và buffer có nằm trong ngân sách tài nguyên không?
-8. Nguồn có hỗ trợ backpressure hay cần overflow policy ở adapter?
-9. Thời gian là processing time hay event time? Cần xử lý late event không?
-10. Khi một cửa sổ lỗi hoặc bị hủy, tài nguyên và các cửa sổ còn lại được quản lý ra sao?
+1. Are windows defined by count, time, or business signals?
+2. Is overlap needed so an element participates in multiple groups?
+3. Are there gaps where elements belong to no group, and can business logic accept skipping them?
+4. Can the final window when the source completes be smaller than the full size?
+5. Should inner windows be processed sequentially, concurrently, or concurrently while preserving result order?
+6. Will inner windows be processed in streaming fashion, reduced, or collected into a collection?
+7. Are window size, lifetime, concurrency, and buffers within resource budgets?
+8. Does the source support backpressure or is an overflow policy needed at the adapter?
+9. Is time processing time or event time? Do late events need to be handled?
+10. When one window errors or is cancelled, how are resources and remaining windows managed?
 
-window chia một nguồn thành các publisher con để pipeline xử lý theo nhóm mà vẫn giữ mô hình reactive. Dùng window(maxSize) cho nhóm theo số lượng, window(maxSize, skip) khi cần overlap hoặc gap, window(Duration) cho chu kỳ thời gian, và windowTimeout khi cần giới hạn cả kích thước lẫn thời gian chờ. Hãy tiêu thụ inner publisher bằng các toán tử compose, chọn concurrency theo yêu cầu thứ tự, giới hạn bộ nhớ và kiểm thử ranh giới bằng StepVerifier. Khi phân biệt rõ window với buffer và processing time với event time, việc chia luồng trong Reactor sẽ dễ dự đoán và phù hợp hơn với yêu cầu xử lý dữ liệu thực tế.
+`window` splits a source into inner publishers so a pipeline can process in groups while preserving the reactive model. Use `window(maxSize)` for count-based groups, `window(maxSize, skip)` when overlap or gaps are needed, `window(Duration)` for timed intervals, and `windowTimeout` when both size and wait time need to be bounded. Consume inner publishers with composition operators, choose concurrency according to ordering requirements, bound memory, and test boundaries with `StepVerifier`. By distinguishing `window` from `buffer` and processing time from event time, stream splitting in Reactor becomes predictable and well aligned with real data-processing requirements.

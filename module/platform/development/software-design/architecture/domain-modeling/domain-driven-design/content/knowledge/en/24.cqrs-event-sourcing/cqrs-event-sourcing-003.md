@@ -1,71 +1,71 @@
-# Thiết kế projection phục vụ truy vấn và chấp nhận độ trễ
+# Designing Projections for Queries and Accepting Lag
 
-Trong Domain-Driven Design (DDD), mô hình ghi cần bảo vệ quy tắc nghiệp vụ và tính nhất quán của Aggregate. Nhưng nhu cầu đọc của ứng dụng thường đa dạng hơn: màn hình danh sách cần lọc và phân trang, dashboard cần số liệu tổng hợp, trang theo dõi cần ghép trạng thái đơn hàng với thanh toán và giao vận. Một mô hình được thiết kế tốt cho việc ghi không nhất thiết là mô hình thuận tiện cho mọi truy vấn.
+In Domain-Driven Design (DDD), the write model must protect business rules and Aggregate consistency. However, an application's read needs are often more diverse: list screens need filtering and pagination, dashboards need aggregated figures, and tracking pages need to combine order status with payment and shipping. A model well-designed for writing is not necessarily convenient for every query.
 
-CQRS (Command Query Responsibility Segregation) tách trách nhiệm xử lý lệnh thay đổi trạng thái khỏi trách nhiệm phục vụ truy vấn. Trong kiến trúc này, **projection** là quá trình chuyển các sự kiện hoặc thay đổi đã được ghi nhận thành một mô hình đọc được tổ chức theo nhu cầu truy vấn. Projection có thể tạo bảng tóm tắt đơn hàng, chỉ mục tìm kiếm hoặc read model tổng hợp từ nhiều nguồn.
+CQRS (Command Query Responsibility Segregation) separates the responsibility of handling state-changing commands from serving queries. In this architecture, a **projection** is the process of transforming recorded events or changes into a read model organized for query needs. A projection can create an order summary table, a search index, or a read model aggregated from multiple sources.
 
-Khi projection được cập nhật bất đồng bộ, dữ liệu đọc có thể chậm hơn write model trong một khoảng thời gian. Đây là sự đánh đổi về độ nhất quán: hệ thống có thể phục vụ truy vấn nhanh và độc lập hơn, nhưng người dùng đôi khi nhìn thấy trạng thái cũ ngay sau thao tác. Đội phát triển cần thiết kế rõ độ trễ chấp nhận được, cách quan sát backlog, cách xử lý lỗi và trải nghiệm khi dữ liệu chưa kịp cập nhật.
+When a projection is updated asynchronously, read data can lag behind the write model for a period of time. This is a consistency trade-off: the system can serve queries faster and more independently, yet users sometimes see stale state right after an action. The development team must explicitly design acceptable lag, backlog observability, error handling, and the user experience when data has not caught up.
 
-Bài viết trình bày cách chọn và thiết kế projection, xây dựng projector có thể replay và xử lý event trùng/thứ tự, đo độ trễ, hỗ trợ read-your-writes và kiểm thử read model. Mục tiêu là chọn mức nhất quán phù hợp với từng use case thay vì mặc định mọi truy vấn phải thấy dữ liệu mới ngay lập tức.
+This article presents how to choose and design projections, build projectors capable of replay and handling duplicate/out-of-order events, measure lag, support read-your-writes, and test read models. The goal is to select the right consistency level per use case rather than assuming every query must immediately see new data.
 
-## 1. Vì sao cần projection trong CQRS?
+## 1. Why Are Projections Needed in CQRS?
 
-Một Aggregate được tổ chức để bảo vệ invariant tại ranh giới nhất quán. Ví dụ, Order quản lý trạng thái đặt hàng, các dòng hàng, địa chỉ và quy tắc chuyển trạng thái. Cách tổ chức này phù hợp cho các lệnh như đặt đơn, hủy đơn hoặc thay đổi số lượng.
+An Aggregate is organized to protect invariants at a consistency boundary. For example, Order manages ordering status, order lines, addresses, and state-transition rules. This organization suits commands such as placing an order, canceling an order, or changing quantities.
 
-Nhưng màn hình danh sách đơn hàng thường cần một hình dạng dữ liệu khác:
+However, an order list screen typically needs a different data shape:
 
-- Lọc theo khách hàng, trạng thái và khoảng thời gian.
-- Sắp xếp theo thời điểm tạo hoặc tổng tiền.
-- Hiển thị tên khách hàng, số dòng và tổng tiền.
-- Phân trang hàng nghìn hoặc hàng triệu đơn.
-- Kết hợp thông tin giao vận hoặc thanh toán.
+- Filter by customer, status, and date range.
+- Sort by creation time or total amount.
+- Display customer name, line count, and total amount.
+- Paginate through thousands or millions of orders.
+- Combine shipping or payment information.
 
-Nếu mọi truy vấn đều tải đầy đủ Aggregate rồi ghép dữ liệu trong bộ nhớ, ứng dụng có thể đọc quá nhiều dữ liệu, tạo nhiều truy vấn và phụ thuộc vào cấu trúc write model. Projection cho phép chuẩn bị trước dữ liệu theo cách truy vấn thường dùng.
+If every query loads full Aggregates and joins data in memory, the application can over-fetch data, issue many queries, and become coupled to the write model structure. Projections allow pre-preparing data in the shape queries commonly use.
 
-### 1.1. Phân biệt Command Model và Query Model
+### 1.1. Distinguishing Command Model and Query Model
 
-| Thành phần | Mục tiêu | Ví dụ |
+| Component | Goal | Example |
 |---|---|---|
-| Command Model / Write Model | Thực hiện thay đổi và bảo vệ invariant | Order Aggregate |
-| Query Model / Read Model | Trả dữ liệu theo nhu cầu đọc | OrderSummaryProjection |
-| Projector | Chuyển sự kiện hoặc thay đổi thành read model | OrderProjectionHandler |
-| Query Service | Truy vấn read model và trả kết quả | SearchOrdersQueryService |
+| Command Model / Write Model | Execute changes and protect invariants | Order Aggregate |
+| Query Model / Read Model | Return data according to read needs | OrderSummaryProjection |
+| Projector | Transform events or changes into read models | OrderProjectionHandler |
+| Query Service | Query the read model and return results | SearchOrdersQueryService |
 
-Write model tập trung vào tính đúng đắn của nghiệp vụ. Read model tập trung vào cách truy xuất và trình bày dữ liệu. Hai mô hình có thể dùng chung database hoặc tách database; CQRS không bắt buộc phải có hai hệ quản trị dữ liệu riêng.
+The write model focuses on business correctness. The read model focuses on data retrieval and presentation. The two models can share a database or use separate databases; CQRS does not mandate two separate database management systems.
 
-### 1.2. Projection không phải bản sao nguyên trạng của Aggregate
+### 1.2. A Projection Is Not a Verbatim Copy of an Aggregate
 
-Projection nên chứa dữ liệu cần cho một hoặc một nhóm truy vấn. Ví dụ, read model cho danh sách đơn có thể lưu:
+A projection should contain the data needed for one or a group of queries. For instance, an order list read model might store:
 
 - Order ID.
-- Customer ID và tên khách tại thời điểm cần hiển thị.
-- Trạng thái đơn.
-- Tổng tiền và tiền tệ.
-- Số dòng hàng.
-- Thời điểm tạo và đặt đơn.
-- Trạng thái giao vận đã được tổng hợp nếu màn hình cần.
+- Customer ID and customer name at the time needed for display.
+- Order status.
+- Total amount and currency.
+- Order line count.
+- Created and placed timestamps.
+- Aggregated shipping status if the screen requires it.
 
-Projection có thể làm phẳng dữ liệu từ nhiều Aggregate, đổi tên field theo ngôn ngữ truy vấn hoặc lưu các giá trị tổng hợp. Nó không cần giữ đầy đủ hành vi, phương thức hay object graph của Aggregate.
+A projection can flatten data from multiple Aggregates, rename fields to match query language, or store aggregated values. It does not need to retain the Aggregate's full behaviors, methods, or object graph.
 
-### 1.3. CQRS không đồng nghĩa với Event Sourcing
+### 1.3. CQRS Does Not Mean Event Sourcing
 
-CQRS và Event Sourcing thường được dùng cùng nhau nhưng là hai quyết định kiến trúc khác nhau:
+CQRS and Event Sourcing are often used together, but they are two distinct architectural decisions:
 
-- CQRS tách trách nhiệm ghi và đọc.
-- Event Sourcing lưu trạng thái nghiệp vụ bằng chuỗi sự kiện làm nguồn sự thật.
-- Projection có thể được xây từ event log của Event Sourcing, nhưng cũng có thể được xây từ Domain Event, Integration Event, transactional outbox hoặc CDC trong hệ thống dùng lưu trữ trạng thái thông thường.
+- CQRS separates write and read responsibilities.
+- Event Sourcing stores business state as a sequence of events as the source of truth.
+- Projections can be built from an Event Sourcing event log, but they can also be built from Domain Events, Integration Events, a transactional outbox, or CDC in a system using regular state storage.
 
-Một hệ thống có thể dùng CQRS với bảng quan hệ làm write store và event/outbox để cập nhật read model. Một hệ thống khác có thể dùng Event Sourcing nhưng vẫn có nhiều projection cho các truy vấn khác nhau. Không cần triển khai Event Sourcing chỉ để có projection.
+A system can use CQRS with relational tables as the write store and events/outbox to update read models. Another system can use Event Sourcing while still having multiple projections for different queries. You do not need to implement Event Sourcing just to have projections.
 
-## 2. Projection hình thành như thế nào?
+## 2. How Is a Projection Formed?
 
-Projection thường gồm ba phần:
+A projection typically has three parts:
 
-1. Nguồn thay đổi: sự kiện hoặc bản ghi thay đổi đã được commit.
-2. Projector: thành phần đọc thay đổi, áp dụng quy tắc chuyển đổi và cập nhật read model.
-3. Read store: nơi lưu dữ liệu đã được tối ưu cho truy vấn.
+1. Change source: committed events or change records.
+2. Projector: component that reads changes, applies transformation rules, and updates the read model.
+3. Read store: storage where data optimized for querying is kept.
 
-Luồng bất đồng bộ điển hình:
+Typical asynchronous flow:
 
 ```mermaid
 flowchart LR
@@ -81,96 +81,96 @@ flowchart LR
     R --> V["API / View"]
 ```
 
-Trong mô hình này, write store và outbox được ghi trong cùng transaction. Publisher chuyển event trong outbox đến broker; projector nhận event và cập nhật read store. Query Service đọc projection để phục vụ client.
+In this model, the write store and outbox are written in the same transaction. The publisher forwards events from the outbox to the broker; the projector receives events and updates the read store. The Query Service reads the projection to serve clients.
 
-Không phải kiến trúc nào cũng cần broker. Một ứng dụng nhỏ có thể dùng bảng outbox và worker nền. Một hệ thống có thể dùng CDC để phát hiện thay đổi từ database. Dù chọn cơ chế nào, cần bảo đảm projector chỉ xử lý dữ liệu đã được ghi nhận bền vững.
+Not every architecture needs a broker. A small application can use an outbox table and a background worker. A system can use CDC to detect database changes. Whichever mechanism is chosen, ensure the projector only processes durably committed data.
 
-### 2.1. Event được tạo ở thời điểm nào?
+### 2.1. When Is an Event Created?
 
-Một sự kiện như OrderPlaced nên mô tả sự việc đã xảy ra, không phải ý định chưa được xác nhận. Sự kiện cần được ghi nhận cùng transaction thay đổi Order hoặc bằng cơ chế bảo đảm tương đương.
+An event such as OrderPlaced should describe a fact that has occurred, not an unconfirmed intent. The event must be recorded within the same transaction that modifies Order or through an equivalent guarantee.
 
-Nếu ứng dụng publish message trước khi transaction database commit, projector có thể cập nhật read model trong khi write transaction sau đó rollback. Khi đó read model phản ánh một sự việc chưa thực sự xảy ra.
+If the application publishes a message before the database transaction commits, the projector may update the read model while the write transaction later rolls back. The read model would then reflect something that never actually happened.
 
-Transactional Outbox là một cách phổ biến để tránh vấn đề này:
+Transactional Outbox is a common way to avoid this problem:
 
-- Cập nhật Aggregate.
-- Ghi bản ghi outbox trong cùng transaction.
-- Commit transaction.
-- Publisher đọc outbox và phát message.
-- Projector nhận message và cập nhật projection.
+- Update the Aggregate.
+- Write the outbox record in the same transaction.
+- Commit the transaction.
+- The publisher reads the outbox and emits the message.
+- The projector receives the message and updates the projection.
 
-Outbox không tự bảo đảm message chỉ được gửi đúng một lần. Publisher có thể gửi lại nếu gặp lỗi sau khi broker nhận message nhưng trước khi outbox được đánh dấu đã gửi. Vì vậy, projector vẫn cần xử lý idempotency.
+Outbox does not by itself guarantee exactly-once message delivery. The publisher may resend if a failure occurs after the broker receives the message but before the outbox record is marked sent. Therefore, projectors still need to handle idempotency.
 
-### 2.2. Domain Event, Integration Event và projection event
+### 2.2. Domain Events, Integration Events, and Projection Events
 
-Không phải mọi event đều phù hợp để đưa trực tiếp vào read model công khai.
+Not every event is suitable for feeding directly into a public read model.
 
-- Domain Event diễn đạt sự việc trong mô hình nội bộ của một Bounded Context.
-- Integration Event là hợp đồng ổn định được công bố cho context hoặc hệ thống khác.
-- Projection event là event hoặc record mà projector tiêu thụ để cập nhật một read model cụ thể.
+- A Domain Event expresses a fact within the internal model of a Bounded Context.
+- An Integration Event is a stable contract published to other contexts or systems.
+- A projection event is an event or record that a projector consumes to update a specific read model.
 
-Một projector trong cùng context có thể đọc Domain Event nội bộ. Projector ở context khác nên phụ thuộc vào Integration Event hoặc contract được công bố, không nên phụ thuộc class nội bộ của context nguồn.
+A projector in the same context can read internal Domain Events. A projector in another context should depend on Integration Events or published contracts, not on the internal classes of the source context.
 
-### 2.3. Event nên mang dữ liệu nào?
+### 2.3. What Data Should an Event Carry?
 
-Projector cần đủ dữ liệu để cập nhật projection. Có hai cách phổ biến:
+A projector needs enough data to update the projection. There are two common approaches:
 
-- Event mang snapshot các giá trị cần thiết tại thời điểm sự kiện xảy ra.
-- Event chỉ mang ID và projector truy vấn thêm dữ liệu từ nguồn khác.
+- The event carries a snapshot of the values needed at the time the event occurred.
+- The event carries only an ID and the projector queries additional data from another source.
 
-Event giàu dữ liệu giúp projector ít phải gọi ngược write model và tránh việc dữ liệu hiện tại đã khác thời điểm event xảy ra. Tuy nhiên, payload lớn làm tăng chi phí lưu trữ, truyền tải và versioning.
+Data-rich events reduce the need for projectors to call back to the write model and avoid cases where current data already differs from when the event occurred. However, large payloads increase storage, transmission, and versioning costs.
 
-Event chỉ mang ID có payload nhỏ hơn nhưng projector phải truy vấn nguồn dữ liệu. Nếu Aggregate đã thay đổi nhiều lần trước khi projector đọc, truy vấn hiện tại có thể không tái tạo được trạng thái tại thời điểm event.
+ID-only events have smaller payloads, yet projectors must query a data source. If the Aggregate has changed multiple times before the projector reads it, querying current state may fail to reconstruct the state at the time of the event.
 
-Hãy chọn theo semantics. Nếu projection cần lịch sử chính xác theo từng thay đổi, event cần mang đủ dữ liệu lịch sử. Nếu projection chỉ cần trạng thái mới nhất, projector có thể nạp snapshot hiện tại và cần cơ chế chống ghi đè bởi event cũ.
+Choose based on semantics. If a projection needs exact historical state per change, events must carry enough historical data. If a projection only needs the latest state, the projector can fetch the current snapshot and must have a mechanism to prevent older events from overwriting newer state.
 
-## 3. Chọn projection theo truy vấn thực tế
+## 3. Choosing Projections Based on Actual Queries
 
-Không nên tạo projection chỉ vì một Aggregate có nhiều field. Hãy bắt đầu từ truy vấn người dùng hoặc hệ thống cần thực hiện.
+Do not create projections just because an Aggregate has many fields. Start from the queries users or the system need to run.
 
-Ví dụ, một hệ thống quản lý đơn có các truy vấn:
+For example, an order management system has the following queries:
 
-| Nhu cầu | Dữ liệu cần | Projection có thể phù hợp |
+| Need | Required Data | Potentially Suitable Projection |
 |---|---|---|
-| Danh sách đơn của khách | Trạng thái, ngày tạo, tổng tiền | CustomerOrderList |
-| Theo dõi giao hàng | Trạng thái đơn, thanh toán, vận đơn | OrderTrackingView |
-| Dashboard vận hành | Đếm đơn theo trạng thái và ngày | DailyOrderMetrics |
-| Tìm kiếm đơn | Mã đơn, khách hàng, từ khóa, thời gian | OrderSearchIndex |
-| Báo cáo doanh thu | Tổng tiền theo ngày, kênh và tiền tệ | RevenueByDay |
+| Customer's order list | Status, created date, total amount | CustomerOrderList |
+| Delivery tracking | Order status, payment, shipment | OrderTrackingView |
+| Operations dashboard | Order counts by status and day | DailyOrderMetrics |
+| Order search | Order code, customer, keywords, timestamp | OrderSearchIndex |
+| Revenue report | Total amount by day, channel, and currency | RevenueByDay |
 
-Một projection có thể phục vụ nhiều truy vấn nếu chúng có cấu trúc và vòng đời tương tự. Nhưng nếu hai màn hình có yêu cầu dữ liệu, tần suất cập nhật hoặc chính sách truy cập khác nhau đáng kể, tách projection có thể giúp đơn giản hóa.
+One projection can serve multiple queries if they share a similar structure and lifecycle. However, if two screens have significantly different data requirements, update frequencies, or access policies, separating projections can simplify things.
 
-### 3.1. Thiết kế theo access pattern
+### 3.1. Designing Around Access Patterns
 
-Cần biết trước:
+Determine upfront:
 
-- Người dùng lọc theo field nào?
-- Trường nào cần sắp xếp?
-- Có cần phân trang hay cursor?
-- Có cần tìm kiếm toàn văn?
-- Dữ liệu có cần tổng hợp theo ngày hoặc nhóm không?
-- Mức trễ nào chấp nhận được?
-- Dữ liệu có cần lọc theo tenant hoặc quyền truy cập không?
+- Which fields do users filter by?
+- Which fields need sorting?
+- Is offset pagination or cursor pagination needed?
+- Is full-text search needed?
+- Does data need aggregation by day or group?
+- What lag level is acceptable?
+- Does data need filtering by tenant or access permissions?
 
-Ví dụ, nếu danh sách đơn luôn lọc theo customer ID và sắp xếp theo createdAt giảm dần, read store có thể có index tương ứng. Nếu dashboard cần đếm đơn theo ngày, projector có thể duy trì counter thay vì quét toàn bộ đơn mỗi lần truy vấn.
+For example, if the order list always filters by customer ID and sorts by createdAt descending, the read store can have a matching index. If a dashboard needs daily order counts, the projector can maintain a counter instead of scanning all orders on every query.
 
-### 3.2. Không tạo một projection khổng lồ cho mọi màn hình
+### 3.2. Do Not Create One Giant Projection for Every Screen
 
-Một read model duy nhất chứa mọi field từ Order, Customer, Payment, Shipment và Inventory có thể trở thành một mô hình khó bảo trì. Mỗi context có thể thay đổi theo nhịp riêng, trong khi projection khổng lồ buộc projector hiểu quá nhiều khái niệm.
+A single read model containing every field from Order, Customer, Payment, Shipment, and Inventory can become a hard-to-maintain model. Each context can evolve at its own pace, whereas a giant projection forces the projector to understand too many concepts.
 
-Tách theo nhu cầu truy vấn và quyền sở hữu dữ liệu. Một màn hình tổng hợp có thể có read model riêng, nhưng cần xác định nguồn dữ liệu nào là có thẩm quyền cho từng field.
+Split according to query needs and data ownership. An aggregated screen can have its own read model, but you must identify which data source is authoritative for each field.
 
-### 3.3. Projection là dữ liệu dẫn xuất
+### 3.3. Projections Are Derived Data
 
-Read model có thể được tạo lại từ nguồn sự thật nếu lịch sử event hoặc nguồn thay đổi vẫn còn. Vì vậy, không nên coi projection là nơi duy nhất lưu dữ liệu nghiệp vụ quan trọng nếu kiến trúc chưa xác định rõ nó là nguồn sự thật.
+Read models can be recreated from the source of truth if the event history or change source remains available. Therefore, do not treat a projection as the sole storage of critical business data if the architecture has not explicitly designated it as a source of truth.
 
-Nếu projection bị xóa, hệ thống cần có kế hoạch rebuild. Nếu không thể tái tạo projection từ nguồn còn lại, dữ liệu đó có thể thực chất là dữ liệu gốc và cần được quản lý như write model hoặc nguồn dữ liệu riêng.
+If a projection is deleted, the system needs a rebuild plan. If a projection cannot be recreated from remaining sources, that data may actually be primary data and should be managed as a write model or dedicated data source.
 
-## 4. Thiết kế cấu trúc read model
+## 4. Designing Read Model Structure
 
-Read model cần phản ánh truy vấn, nhưng vẫn phải có semantics rõ để tránh dữ liệu sai hoặc khó nâng cấp.
+A read model must reflect queries while retaining clear semantics to avoid wrong data or hard upgrades.
 
-Ví dụ, projection cho danh sách đơn:
+For example, a projection for the order list:
 
 ```java
 public record OrderSummaryProjection(
@@ -187,11 +187,11 @@ public record OrderSummaryProjection(
 ) {}
 ```
 
-Đây là cấu trúc đọc. Nó có thể được lưu thành một document, một hàng trong bảng hoặc một bản ghi trong search index.
+This is a read structure. It can be stored as a document, a table row, or a record in a search index.
 
-### 4.1. Chọn khóa của projection
+### 4.1. Choosing the Projection Key
 
-Thông thường, projection theo một Aggregate có thể dùng Aggregate ID làm khóa:
+Typically, a projection per Aggregate can use the Aggregate ID as its key:
 
 ```sql
 CREATE TABLE order_summary (
@@ -208,56 +208,56 @@ CREATE TABLE order_summary (
 );
 ```
 
-Khóa ổn định giúp projector cập nhật một dòng bằng upsert. Nếu projection là số liệu tổng hợp, khóa có thể là tổ hợp như ngày, cửa hàng và tiền tệ.
+A stable key lets the projector update a row via upsert. If the projection holds aggregated metrics, the key can be a composite such as date, store, and currency.
 
-### 4.2. Denormalization có chủ đích
+### 4.2. Intentional Denormalization
 
-Projection có thể lưu customerName thay vì chỉ customerId để tránh join mỗi lần hiển thị danh sách. Đây là denormalization: dữ liệu được sao chép có chọn lọc để truy vấn nhanh hơn.
+A projection can store customerName instead of only customerId to avoid joins every time the list is displayed. This is denormalization: selectively duplicating data for faster queries.
 
-Đổi lại, khi tên khách hàng thay đổi, projection cần được cập nhật theo chính sách đã định. Cần xác định tên được hiển thị là:
+In return, when a customer's name changes, the projection must be updated according to a defined policy. You must determine whether the displayed name is:
 
-- Tên hiện tại từ Customer Context.
-- Tên snapshot tại thời điểm đặt đơn.
-- Tên đã được đồng bộ gần nhất.
+- The current name from the Customer Context.
+- A snapshot of the name at the time the order was placed.
+- The most recently synchronized name.
 
-Ba ý nghĩa này khác nhau. Ví dụ, hóa đơn hoặc lịch sử giao dịch thường cần snapshot tại thời điểm giao dịch; danh sách hồ sơ khách hàng có thể cần tên hiện tại.
+These three meanings differ. For instance, invoices or transaction histories usually need a snapshot at transaction time; a customer profile list may need the current name.
 
-### 4.3. Định nghĩa rõ null, xóa và dữ liệu không còn hiệu lực
+### 4.3. Clearly Define Nulls, Deletions, and Invalidated Data
 
-Projection cần quy định:
+A projection must specify:
 
-- Field nào có thể null.
-- Event xóa Aggregate sẽ xóa projection hay đánh dấu tombstone.
-- Dữ liệu đã bị ẩn hoặc xóa theo yêu cầu riêng tư được xử lý ra sao.
-- Projection có giữ bản ghi lịch sử hay chỉ trạng thái hiện tại.
-- Một event đến muộn có thể khôi phục dữ liệu đã bị xóa hay không.
+- Which fields may be null.
+- Whether an Aggregate deletion event deletes the projection or marks a tombstone.
+- How data hidden or erased due to privacy requests is handled.
+- Whether the projection keeps historical records or only current state.
+- Whether a late-arriving event could resurrect already-deleted data.
 
-Nếu xóa vật lý projection, event cũ đến trễ có thể tạo lại bản ghi. Tombstone hoặc version kiểm soát có thể giúp projector nhận biết rằng Aggregate đã bị xóa ở version mới hơn.
+If a projection is physically deleted, a late older event could recreate the record. A tombstone or version control helps the projector recognize that the Aggregate was deleted at a newer version.
 
-### 4.4. Lưu metadata phục vụ đồng bộ
+### 4.4. Storing Metadata for Synchronization
 
-Projection thường cần một số metadata kỹ thuật:
+Projections typically need some technical metadata:
 
 - Aggregate ID.
-- Aggregate version hoặc sequence number.
-- Event ID đã xử lý.
-- Thời điểm event xảy ra.
-- Thời điểm projection được cập nhật.
-- Schema version nếu cần chuyển đổi payload.
+- Aggregate version or sequence number.
+- Processed Event ID.
+- Timestamp when the event occurred.
+- Timestamp when the projection was updated.
+- Schema version if payload conversion is needed.
 
-Metadata này giúp projector phát hiện event trùng, event cũ và đo độ trễ. Không nên đưa mọi metadata nội bộ vào API response nếu client không cần.
+This metadata helps the projector detect duplicate events, stale events, and measure lag. Do not expose all internal metadata in API responses if clients do not need it.
 
-## 5. Xây dựng projector có tính idempotent
+## 5. Building Idempotent Projectors
 
-Trong hệ thống message bất đồng bộ, một event có thể được giao nhiều lần. Broker hoặc publisher có thể retry khi không nhận được acknowledgement. Projector vì vậy phải chịu được việc nhận lại cùng một event.
+In asynchronous messaging systems, an event may be delivered multiple times. Brokers or publishers may retry when they do not receive an acknowledgement. Projectors must therefore tolerate receiving the same event again.
 
-**Idempotent** nghĩa là xử lý cùng một event nhiều lần không làm read model thay đổi sai hoặc nhân đôi kết quả.
+**Idempotent** means that processing the same event multiple times does not corrupt the read model or double-count results.
 
-Ví dụ, nếu OrderPlaced được gửi hai lần, projection không được cộng tổng tiền hai lần hoặc tăng số đơn lên hai lần.
+For example, if OrderPlaced is delivered twice, the projection must not add the total amount twice or increment the order count twice.
 
-### 5.1. Dùng event ID để nhận diện bản tin đã xử lý
+### 5.1. Using Event ID to Identify Processed Messages
 
-Một bảng inbox có thể lưu event ID:
+An inbox table can store event IDs:
 
 ```sql
 CREATE TABLE processed_event (
@@ -266,32 +266,32 @@ CREATE TABLE processed_event (
 );
 ```
 
-Trong cùng transaction cập nhật projection, projector ghi event ID vào bảng này. Nếu event ID đã tồn tại, nó bỏ qua xử lý.
+Within the same transaction that updates the projection, the projector records the event ID in this table. If the event ID already exists, it skips processing.
 
-Luồng khái niệm:
+Conceptual flow:
 
-1. Bắt đầu transaction của read store.
-2. Kiểm tra hoặc ghi event ID vào inbox.
-3. Nếu event đã được xử lý, kết thúc mà không cập nhật projection.
-4. Nếu là event mới, cập nhật read model.
-5. Commit cả projection và inbox.
-6. Chỉ acknowledgement message sau khi transaction thành công.
+1. Start a read store transaction.
+2. Check or insert the event ID into the inbox.
+3. If the event has already been processed, exit without updating the projection.
+4. If it is a new event, update the read model.
+5. Commit both the projection and the inbox.
+6. Acknowledge the message only after the transaction succeeds.
 
-Nếu inbox và projection nằm ở hai database không cùng transaction, cần chiến lược khác để tránh ghi một bên thành công, bên còn lại thất bại. Có thể dùng upsert idempotent, checkpoint theo partition hoặc lưu trạng thái xử lý trong cùng read store.
+If the inbox and projection live in two databases that cannot share a transaction, another strategy is required to prevent one side succeeding while the other fails. You can use idempotent upserts, per-partition checkpoints, or store processing state inside the same read store.
 
-### 5.2. Cập nhật projection theo Aggregate version
+### 5.2. Updating Projections by Aggregate Version
 
-Event ID giúp nhận diện trùng chính xác, nhưng không tự giải quyết event đến sai thứ tự.
+Event ID identifies exact duplicates, but it does not by itself resolve out-of-order events.
 
-Giả sử Order phát ra:
+Suppose Order emits:
 
 - Version 5: OrderPlaced.
 - Version 6: AddressChanged.
 - Version 7: OrderCancelled.
 
-Nếu projector nhận version 7 trước rồi mới nhận version 6, nó không nên để event cũ ghi đè trạng thái mới hơn.
+If the projector receives version 7 before version 6, it must not let the older event overwrite the newer state.
 
-Một quy tắc cơ bản là chỉ áp dụng event có version lớn hơn version hiện tại của projection:
+A basic rule is to apply an event only if its version is greater than the projection's current version:
 
 ```java
 if (event.aggregateVersion() <= projection.aggregateVersion()) {
@@ -302,11 +302,11 @@ apply(event, projection);
 projection.setAggregateVersion(event.aggregateVersion());
 ```
 
-Quy tắc này phù hợp khi mỗi event chứa đủ dữ liệu để đưa projection đến trạng thái tương ứng hoặc khi chỉ cần trạng thái mới nhất. Nếu event là delta cần áp dụng tuần tự, bỏ qua version bị thiếu có thể làm sai dữ liệu. Khi đó projector cần phát hiện gap và chờ, retry hoặc nạp snapshot mới.
+This rule works when each event carries enough data to bring the projection to the corresponding state or when only the latest state is needed. If events are deltas that must be applied sequentially, skipping a missing version can corrupt data. In that case, the projector must detect the gap and wait, retry, or load a fresh snapshot.
 
-### 5.3. Phân biệt event snapshot và event delta
+### 5.3. Distinguishing Snapshot Events and Delta Events
 
-Event snapshot mang trạng thái hoặc các field đủ để cập nhật trực tiếp:
+A snapshot event carries state or fields sufficient for a direct update:
 
 ```java
 public record OrderPlaced(
@@ -320,7 +320,7 @@ public record OrderPlaced(
 ) {}
 ```
 
-Event delta chỉ mô tả thay đổi:
+A delta event only describes a change:
 
 ```java
 public record OrderLineQuantityChanged(
@@ -333,127 +333,127 @@ public record OrderLineQuantityChanged(
 ) {}
 ```
 
-Với event delta, projector cần có trạng thái trước đó và phải xử lý đúng thứ tự. Với event snapshot, projector có thể thay thế một phần hoặc toàn bộ trạng thái đọc bằng snapshot mới hơn.
+With delta events, the projector needs the prior state and must process them in the right order. With snapshot events, the projector can replace part or all of the read state with a newer snapshot.
 
-Không nên dùng một điều kiện version đơn giản để bỏ qua event delta nếu projection cần áp dụng tất cả thay đổi trung gian, chẳng hạn cộng/trừ số dư hoặc duy trì lịch sử. Hãy xác định semantics của event trước khi chọn thuật toán.
+Do not use a simple version check to skip delta events if the projection must apply every intermediate change, such as adding/subtracting balances or maintaining history. Determine event semantics before choosing the algorithm.
 
-## 6. Xử lý thứ tự event và cập nhật đồng thời
+## 6. Handling Event Ordering and Concurrent Updates
 
-Event broker thường chỉ bảo đảm thứ tự trong một phạm vi nhất định, chẳng hạn một partition. Nếu event của cùng Aggregate có thể đi qua các partition khác nhau, projector có thể nhận chúng sai thứ tự.
+Event brokers usually guarantee ordering only within a limited scope, such as a partition. If events from the same Aggregate can traverse different partitions, the projector can receive them out of order.
 
-### 6.1. Dùng Aggregate ID làm partition key khi cần thứ tự
+### 6.1. Use Aggregate ID as Partition Key When Ordering Is Needed
 
-Nếu mọi event của cùng Order cần được xử lý tuần tự, có thể dùng Order ID làm partition key. Điều này giúp broker giữ thứ tự trong partition tương ứng, miễn là publisher phát event theo đúng thứ tự.
+If all events of the same Order must be processed sequentially, Order ID can be used as the partition key. This helps the broker preserve ordering within the corresponding partition, provided the publisher emits events in order.
 
-Tuy nhiên, thứ tự trong broker không thay thế version check. Retry, nhiều publisher hoặc replay vẫn có thể tạo tình huống cần phát hiện event cũ.
+However, broker ordering does not replace version checks. Retries, multiple publishers, or replays can still create situations where stale events must be detected.
 
-### 6.2. Không dùng timestamp làm thứ tự tuyệt đối
+### 6.2. Do Not Use Timestamps for Absolute Ordering
 
-Timestamp có thể trùng nhau, lệch đồng hồ hoặc phản ánh thời điểm phát thay vì thứ tự commit. Aggregate version hoặc sequence number thường đáng tin cậy hơn để xác định thứ tự thay đổi trong một Aggregate.
+Timestamps can collide, suffer clock skew, or reflect emission time rather than commit order. Aggregate version or sequence number is generally more reliable for determining change order within an Aggregate.
 
-Nếu projection tổng hợp nhiều Aggregate, không có một version toàn cục tự nhiên. Có thể cần checkpoint riêng theo partition hoặc nguồn, tùy cách đọc dữ liệu.
+If a projection aggregates across multiple Aggregates, there is no single natural global version. Per-partition or per-source checkpoints may be needed depending on how data is read.
 
-### 6.3. Tránh lost update khi nhiều projector cùng cập nhật một projection
+### 6.3. Avoiding Lost Updates When Multiple Projectors Update One Projection
 
-Nếu nhiều event từ các Aggregate khác nhau cập nhật cùng một dòng tổng hợp, hai projector có thể đọc cùng giá trị rồi ghi đè kết quả của nhau.
+If multiple events from different Aggregates update the same summary row, two projectors could read the same value and overwrite each other's result.
 
-Ví dụ, hai đơn được đặt đồng thời cùng cập nhật số lượng đơn trong một ngày. Nếu cả hai đọc counter là 10 rồi cùng ghi 11, kết quả cuối có thể sai.
+For example, two concurrently placed orders both increment the daily order count. If both read the counter as 10 and both write 11, the final result will be wrong.
 
-Các cách xử lý có thể gồm:
+Possible solutions include:
 
-- Dùng phép tăng nguyên tử trong database.
-- Dùng transaction và khóa phù hợp.
-- Chia counter theo bucket rồi tổng hợp khi đọc.
-- Tuần tự hóa xử lý theo khóa tổng hợp.
-- Tính lại metric từ tập dữ liệu nguồn thay vì cập nhật counter trực tiếp.
+- Using atomic increments in the database.
+- Using transactions and appropriate locks.
+- Sharding counters into buckets and aggregating on read.
+- Serializing processing by aggregation key.
+- Recomputing metrics from the source dataset instead of mutating counters directly.
 
-Lựa chọn phụ thuộc throughput, độ chính xác và độ trễ cho phép.
+The choice depends on throughput, accuracy, and allowable lag.
 
-## 7. Chấp nhận và quản lý độ trễ nhất quán
+## 7. Accepting and Managing Consistency Lag
 
-Khi projector chạy bất đồng bộ, write model có thể đã commit nhưng read model chưa cập nhật. Đây là eventual consistency: nếu không còn thay đổi mới và hệ thống xử lý thành công các event đang chờ, read model cuối cùng sẽ hội tụ với dữ liệu nguồn theo quy tắc projection.
+When a projector runs asynchronously, the write model may have committed while the read model has not yet updated. This is eventual consistency: if no new changes occur and the system successfully processes pending events, the read model will eventually converge with the source data according to projection rules.
 
-Eventual consistency không có nghĩa dữ liệu luôn tự động chính xác sau một khoảng thời gian cố định. Lỗi projector, event bị kẹt, schema không tương thích hoặc event bị bỏ qua có thể khiến projection không bao giờ bắt kịp nếu không có cơ chế phát hiện và phục hồi.
+Eventual consistency does not mean data will automatically be accurate after a fixed interval. Projector bugs, stuck events, incompatible schemas, or skipped events can prevent a projection from ever catching up without detection and recovery mechanisms.
 
-### 7.1. Độ trễ projection đến từ đâu?
+### 7.1. Where Does Projection Lag Come From?
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-- Publisher đọc outbox chậm.
-- Broker backlog tăng cao.
-- Consumer thiếu tài nguyên hoặc số lượng worker không đủ.
-- Projector xử lý một event quá lâu.
-- Read store bị chậm hoặc khóa tranh chấp.
-- Retry liên tục do payload lỗi hoặc schema mismatch.
-- Một partition có lượng event lớn hơn các partition khác.
-- Rebuild projection cạnh tranh tài nguyên với xử lý event mới.
+- Slow outbox polling by the publisher.
+- Growing broker backlog.
+- Insufficient consumer resources or worker count.
+- Projector taking too long to process an event.
+- Slow read store or lock contention.
+- Continuous retries due to malformed payloads or schema mismatches.
+- One partition receiving more events than others.
+- Projection rebuilds competing for resources with live event processing.
 
-Cần phân biệt độ trễ của publisher, broker và projector để tìm đúng nút thắt.
+Distinguish publisher, broker, and projector lag to pinpoint the true bottleneck.
 
-### 7.2. Đo projection lag
+### 7.2. Measuring Projection Lag
 
-Một số chỉ số hữu ích:
+Useful metrics:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Event age | Tuổi của event cũ nhất chưa được xử lý |
-| End-to-end projection lag | Thời gian từ lúc event được ghi nhận đến lúc projection cập nhật |
-| Consumer lag | Khoảng cách giữa vị trí consumer và vị trí mới nhất của broker |
-| Processing duration | Thời gian xử lý một event |
-| Retry count | Số lần event phải xử lý lại |
-| Dead-letter count | Số event không thể xử lý bình thường |
-| Projection checkpoint | Vị trí hoặc version đã xử lý gần nhất |
+| Event age | Age of the oldest unprocessed event |
+| End-to-end projection lag | Time from when an event is recorded to when the projection updates |
+| Consumer lag | Distance between consumer position and the latest broker position |
+| Processing duration | Time taken to process an event |
+| Retry count | Number of times events had to be retried |
+| Dead-letter count | Number of events that could not be processed normally |
+| Projection checkpoint | Most recently processed position or version |
 
-Nếu event có thời điểm occurredAt, projector có thể ghi projectedAt và tính chênh lệch. Cần lưu ý đồng hồ giữa các máy có thể lệch; đo bằng timestamp từ nhiều hệ thống cần đồng bộ clock hoặc dùng thêm thời gian nhận event tại cùng một thành phần.
+If an event carries occurredAt, the projector can record projectedAt and compute the difference. Keep in mind clocks across machines can drift; measuring with timestamps from multiple systems requires clock synchronization or also recording event-receipt time on the same component.
 
-### 7.3. Đặt SLO cho độ trễ theo use case
+### 7.3. Setting Lag SLOs per Use Case
 
-Không phải mọi projection đều cần cùng một mức tươi mới.
+Not every projection needs the same freshness.
 
-Ví dụ minh họa:
+Illustrative examples:
 
-- Trang theo dõi đơn có thể chấp nhận cập nhật trong vài giây.
-- Dashboard vận hành có thể chấp nhận trễ một phút.
-- Báo cáo tổng hợp cuối ngày có thể cập nhật theo batch.
-- Kiểm tra hạn mức hoặc tồn kho trước khi chấp nhận lệnh có thể cần đọc nguồn có thẩm quyền thay vì dựa vào projection chậm.
+- An order tracking page might tolerate updates within a few seconds.
+- An operations dashboard might tolerate one minute of lag.
+- End-of-day summary reports can update in batches.
+- Checking credit limits or inventory before accepting a command may need to read an authoritative source rather than relying on a lagging projection.
 
-Các con số cụ thể phải dựa trên nhu cầu nghiệp vụ và khả năng vận hành. Hãy định nghĩa SLO như percentile hoặc ngưỡng lag, ví dụ 95% event được phản ánh trong 3 giây và cảnh báo khi event cũ nhất vượt 30 giây. Đó là ví dụ cấu hình, không phải giá trị mặc định cho mọi hệ thống.
+Specific numbers must be based on business needs and operational capability. Define SLOs as percentiles or lag thresholds, such as 95% of events reflected within 3 seconds and alerting when the oldest event exceeds 30 seconds. That is an example configuration, not a default value for every system.
 
-### 7.4. Độ trễ không chỉ là vấn đề kỹ thuật
+### 7.4. Lag Is Not Only a Technical Issue
 
-Người dùng có thể vừa đặt đơn xong nhưng quay lại trang danh sách và chưa thấy đơn mới. Nếu giao diện không giải thích, họ có thể nhấn nút nhiều lần hoặc nghĩ thao tác thất bại.
+A user may place an order, navigate back to the list page, and not see the new order yet. If the UI does not explain this, they might click multiple times or assume the operation failed.
 
-Thiết kế sản phẩm cần xác định cách biểu đạt trạng thái:
+Product design needs to define how state is communicated:
 
-- Hiển thị kết quả command ngay sau khi write model commit.
-- Hiển thị nhãn “Đang cập nhật” khi read model chưa bắt kịp.
-- Tạm giữ kết quả vừa tạo ở client cho đến khi projection xuất hiện.
-- Tự làm mới trong một khoảng thời gian có giới hạn.
-- Cho phép người dùng tiếp tục công việc dù danh sách chưa đồng bộ.
+- Display command results immediately after the write model commits.
+- Show an "Updating" badge when the read model has not caught up.
+- Temporarily hold the newly created item on the client until it appears in the projection.
+- Auto-refresh for a bounded duration.
+- Allow users to continue working even when the list is not yet synchronized.
 
-Không nên che giấu sự trễ bằng cách giả vờ dữ liệu đọc đã mới.
+Do not hide lag by pretending read data is already up to date.
 
-## 8. Các chiến lược read-your-writes
+## 8. Read-Your-Writes Strategies
 
-Read-your-writes là kỳ vọng rằng sau khi người dùng ghi thành công, họ có thể nhìn thấy kết quả của chính thao tác đó. Projection bất đồng bộ khiến kỳ vọng này cần được xử lý có chủ đích.
+Read-your-writes is the expectation that after a user performs a successful write, they can see the result of that very operation. Asynchronous projections require handling this expectation deliberately.
 
-### 8.1. Trả kết quả từ write use case
+### 8.1. Return Results from the Write Use Case
 
-Sau khi command thành công, use case có thể trả Order ID, trạng thái và dữ liệu xác nhận từ write model. Client hiển thị kết quả ngay mà không phải đọc lại projection tức thì.
+After a command succeeds, the use case can return the Order ID, status, and confirmation data from the write model. The client displays the result immediately without having to query the projection right away.
 
-Cách này đơn giản khi màn hình chỉ cần xác nhận hành động vừa thực hiện. Với response đầy đủ, application có thể tạo DTO từ kết quả use case hoặc từ Aggregate đã thay đổi.
+This is simple when the screen only needs confirmation of the action just taken. For a fuller response, the application can construct a DTO from the use case result or the modified Aggregate.
 
-### 8.2. Giữ dữ liệu vừa ghi ở client
+### 8.2. Hold Newly Written Data on the Client
 
-Client có thể thêm kết quả command vào giao diện hiện tại như một item tạm thời. Khi projection cập nhật, dữ liệu từ read API thay thế item tạm.
+The client can add the command result to the current UI as a temporary item. Once the projection updates, data from the read API replaces the temporary item.
 
-Cách này hữu ích với danh sách đơn, bình luận hoặc thao tác tạo tài nguyên. Cần xử lý khi command thất bại hoặc khi dữ liệu server sau cùng khác với dữ liệu tạm.
+This is useful for order lists, comments, or resource-creation flows. You must handle cases where the command fails or the eventual server data differs from the temporary data.
 
-### 8.3. Dùng causal token hoặc version để chờ projection
+### 8.3. Use a Causal Token or Version to Wait for the Projection
 
-Command response có thể trả Aggregate version hoặc một token thể hiện vị trí event đã commit. Client gửi token đó trong truy vấn tiếp theo; Query Service chỉ trả khi projection đã xử lý đến vị trí tương ứng, hoặc báo rằng dữ liệu vẫn đang đồng bộ.
+The command response can return the Aggregate version or a token representing the committed event position. The client sends that token in the subsequent query; the Query Service only responds once the projection has processed up to that position, or indicates that data is still synchronizing.
 
-Ví dụ về hợp đồng:
+Contract example:
 
 ```json
 {
@@ -463,132 +463,132 @@ Ví dụ về hợp đồng:
 }
 ```
 
-Client có thể gọi endpoint trạng thái đồng bộ hoặc query với tham số minVersion bằng 12. Read side kiểm tra projection đã đạt version yêu cầu chưa.
+The client can call a sync-status endpoint or query with a minVersion parameter equal to 12. The read side checks whether the projection has reached the requested version.
 
-Cách này cần có quan hệ đáng tin cậy giữa command commit và event/checkpoint. Version của Aggregate chỉ có ý nghĩa trong phạm vi Aggregate đó; với projection tổng hợp nhiều nguồn, có thể cần token theo partition hoặc một cơ chế watermark riêng.
+This approach requires a reliable relationship between command commit and event/checkpoint. An Aggregate's version is meaningful only within that Aggregate; for projections aggregating multiple sources, per-partition tokens or a dedicated watermark mechanism may be needed.
 
-### 8.4. Chờ đồng bộ trong giới hạn thời gian
+### 8.4. Wait Synchronously Within a Time Limit
 
-Một API có thể chờ projection cập nhật trong một khoảng ngắn rồi mới trả response. Nếu vượt timeout, API trả kết quả command thành công kèm trạng thái projection đang chờ.
+An API can wait for the projection to update for a short window before returning the response. If the timeout is exceeded, the API returns command success along with a pending projection status.
 
-Không nên chờ vô hạn. Việc chờ đồng bộ làm tăng latency và giữ tài nguyên request. Nếu projection đang backlog, nhiều request cùng chờ có thể làm hệ thống quá tải thêm.
+Never wait indefinitely. Synchronous waiting increases latency and holds request resources. If the projection has a backlog, many waiting requests can further overload the system.
 
-### 8.5. Đọc trực tiếp write model cho một số truy vấn
+### 8.5. Read the Write Model Directly for Certain Queries
 
-Với truy vấn cần tính nhất quán ngay sau một command, có thể đọc trực tiếp write store hoặc Aggregate trong một thời gian ngắn. Đây là một lựa chọn có chủ đích.
+For queries requiring immediate consistency right after a command, you can read directly from the write store or Aggregate for a short window. This is an intentional trade-off.
 
-Ví dụ, sau khi cập nhật địa chỉ giao hàng, màn hình xác nhận có thể lấy địa chỉ từ kết quả use case. Trang lịch sử hoặc dashboard vẫn đọc projection.
+For example, after updating a delivery address, the confirmation screen can take the address from the use case result. History pages or dashboards still read projections.
 
-Không nên chuyển mọi truy vấn sang write model chỉ để tránh vài giây trễ, vì như vậy sẽ mất lợi ích tách biệt và có thể làm write database chịu tải đọc lớn.
+Do not route all queries to the write model just to avoid a few seconds of lag, as doing so loses the benefits of separation and can put heavy read load on the write database.
 
-## 9. Xử lý lỗi và phục hồi projector
+## 9. Projector Error Handling and Recovery
 
-Projection là dữ liệu dẫn xuất, nhưng vẫn cần độ tin cậy vận hành. Một projector dừng hoặc xử lý sai có thể làm query trả kết quả cũ trong thời gian dài.
+Projections are derived data, yet they still require operational reliability. A halted or buggy projector can cause queries to return stale results for a long time.
 
-### 9.1. Retry lỗi tạm thời
+### 9.1. Retrying Transient Errors
 
-Lỗi kết nối read store, timeout hoặc broker tạm thời có thể được retry với backoff và jitter. Giới hạn số lần retry trong một khoảng thời gian để tránh tạo vòng lặp nóng.
+Temporary read-store connection errors, timeouts, or broker glitches can be retried with backoff and jitter. Cap the number of retries within a time window to avoid hot retry loops.
 
-Nếu projector đã commit read model nhưng chưa acknowledge event, broker có thể gửi lại. Idempotency sẽ bảo vệ khỏi việc áp dụng lần hai.
+If a projector committed the read model but failed to acknowledge the event, the broker may redeliver it. Idempotency protects against applying it a second time.
 
-### 9.2. Dead-letter queue cho event không thể xử lý
+### 9.2. Dead-Letter Queue for Unprocessable Events
 
-Một event sai schema hoặc vi phạm giả định của projector có thể thất bại liên tục. Sau số lần retry được cấu hình, event có thể được chuyển sang dead-letter queue (DLQ) cùng thông tin lỗi và metadata cần thiết.
+An event with a bad schema or one that violates projector assumptions can fail repeatedly. After a configured number of retries, the event can be moved to a dead-letter queue (DLQ) along with error details and necessary metadata.
 
-DLQ cần có quy trình vận hành:
+A DLQ needs an operational process:
 
-- Cảnh báo khi có event mới.
-- Ghi nhận event ID, aggregate ID, version và exception.
-- Phân loại lỗi dữ liệu, lỗi code hay lỗi hạ tầng.
-- Sửa projector hoặc dữ liệu chuyển đổi.
-- Replay event sau khi đã khắc phục.
-- Theo dõi projection có bắt kịp sau replay không.
+- Alert when new events arrive.
+- Record event ID, aggregate ID, version, and exception.
+- Triage whether it is a data bug, code bug, or infrastructure issue.
+- Fix the projector or transform the data.
+- Replay events after remediation.
+- Monitor whether the projection catches up after replay.
 
-Không nên âm thầm bỏ event lỗi. Nếu một event bị bỏ qua, read model có thể sai vĩnh viễn mà dashboard lag vẫn trông bình thường.
+Never silently drop failing events. If an event is skipped, the read model may remain permanently wrong while lag dashboards still look normal.
 
-### 9.3. Checkpoint phải được cập nhật cùng dữ liệu projection
+### 9.3. Checkpoints Must Be Updated Together with Projection Data
 
-Nếu projector lưu checkpoint trước rồi mới ghi read model, crash giữa hai bước có thể khiến event bị coi là đã xử lý dù projection chưa cập nhật.
+If a projector saves the checkpoint first and then writes the read model, a crash between the two steps can mark the event as processed even though the projection was never updated.
 
-Nếu ghi projection trước rồi checkpoint thất bại, event sẽ được xử lý lại. Điều đó an toàn khi projector idempotent.
+If the projection is written first and saving the checkpoint fails, the event will be reprocessed. That is safe when the projector is idempotent.
 
-Tốt nhất, nếu cùng một database có thể chứa projection và checkpoint, hãy cập nhật chúng trong cùng transaction. Nếu checkpoint nằm ở broker hoặc hệ thống khác, cần thiết kế theo hướng at-least-once và dùng idempotency.
+Ideally, if the same database can hold both the projection and the checkpoint, update them in the same transaction. If the checkpoint lives in a broker or another system, design for at-least-once delivery and rely on idempotency.
 
-### 9.4. Reconciliation để phát hiện sai lệch
+### 9.4. Reconciliation to Detect Drift
 
-Ngoài lag, cần có cách đối chiếu read model với nguồn dữ liệu:
+Beyond lag, there should be ways to reconcile the read model against the source data:
 
-- Đếm số Aggregate nguồn và số bản ghi projection theo phạm vi.
-- So sánh tổng tiền hoặc số lượng theo nhóm.
-- Kiểm tra các Aggregate mới nhất có projection tương ứng.
-- Chọn mẫu bản ghi và so sánh field quan trọng.
-- Phát hiện version projection thấp hơn version nguồn quá lâu.
+- Count source Aggregates and projection records within a scope.
+- Compare total amounts or quantities by group.
+- Verify that the latest Aggregates have corresponding projections.
+- Sample records and compare key fields.
+- Detect projection versions staying lower than source versions for too long.
 
-Đối chiếu không nhất thiết chạy liên tục trên toàn bộ dữ liệu. Có thể chạy định kỳ hoặc theo phạm vi quan trọng. Khi phát hiện sai lệch, cần biết có thể rebuild toàn projection hay chỉ một phần.
+Reconciliation does not need to run continuously over all data. It can run periodically or over critical scopes. When drift is detected, you must know whether you can rebuild the full projection or only a subset.
 
-## 10. Rebuild và version hóa projection
+## 10. Rebuilding and Versioning Projections
 
-Khi thay đổi cấu trúc read model hoặc sửa lỗi projector, có thể cần dựng lại projection từ event history hoặc nguồn dữ liệu có thể replay.
+When changing a read model's structure or fixing a projector bug, you may need to rebuild the projection from event history or a replayable data source.
 
-### 10.1. Khi nào cần rebuild?
+### 10.1. When Is a Rebuild Needed?
 
-Các tình huống thường gặp:
+Common situations:
 
-- Thêm field mới vào read model.
-- Thay đổi cách tính tổng hoặc phân nhóm.
-- Sửa lỗi projector đã ghi dữ liệu sai.
-- Thay đổi schema hoặc index.
-- Tạo projection mới cho một truy vấn mới.
-- Phục hồi sau khi read store bị mất dữ liệu.
+- Adding new fields to a read model.
+- Changing aggregation or grouping logic.
+- Fixing a projector bug that wrote wrong data.
+- Changing schemas or indexes.
+- Creating a new projection for a new query.
+- Recovering after read-store data loss.
 
-Khả năng rebuild phụ thuộc vào nguồn dữ liệu. Nếu chỉ có event hiện tại mà không có lịch sử đầy đủ, có thể cần snapshot hoặc đọc lại write store để tạo trạng thái hiện tại.
+Rebuild capability depends on the data source. If only current events exist without full history, snapshots or re-reading the write store may be needed to build current state.
 
-### 10.2. Rebuild trực tiếp có thể làm gián đoạn truy vấn
+### 10.2. Rebuilding In-Place Can Disrupt Queries
 
-Nếu xóa projection đang dùng rồi replay hàng triệu event, client có thể thấy dữ liệu trống hoặc rất cũ trong thời gian rebuild.
+If you delete an active projection and replay millions of events, clients may see empty or very stale data during the rebuild.
 
-Một cách an toàn hơn là tạo projection version mới:
+A safer approach is creating a new projection version:
 
-1. Tạo read store hoặc bảng mới, ví dụ order_summary_v2.
-2. Replay event hoặc snapshot vào v2.
-3. Tiếp tục áp dụng event mới cho v2.
-4. Kiểm tra số liệu, version và lag của v2.
-5. Chuyển query sang v2.
-6. Giữ v1 trong khoảng thời gian rollback phù hợp rồi mới xóa.
+1. Create a new read store or table, e.g., order_summary_v2.
+2. Replay events or snapshots into v2.
+3. Continue applying new events to v2.
+4. Verify metrics, versions, and lag on v2.
+5. Switch queries to v2.
+6. Keep v1 for an appropriate rollback window before deleting it.
 
-Cách triển khai có thể dùng bảng song song, collection mới, index mới hoặc blue-green read model.
+Implementation can use parallel tables, new collections, new indexes, or blue-green read models.
 
-### 10.3. Replay phải an toàn với event hiện tại
+### 10.3. Replays Must Be Safe with Live Events
 
-Trong lúc rebuild, event mới vẫn tiếp tục phát sinh. Cần xác định điểm bắt đầu replay và cách bắt kịp event đến sau điểm đó.
+During a rebuild, new events continue to be produced. You must identify the replay start point and how to catch up on events arriving after that point.
 
-Một chiến lược:
+One strategy:
 
-- Chụp lại offset hoặc watermark tại thời điểm bắt đầu.
-- Replay lịch sử đến watermark.
-- Tiếp tục tiêu thụ event sau watermark.
-- Khi lag về mức thấp và dữ liệu đã đối chiếu, chuyển traffic sang projection mới.
+- Capture the offset or watermark at the start time.
+- Replay history up to the watermark.
+- Continue consuming events after the watermark.
+- Once lag is low and data is reconciled, switch traffic to the new projection.
 
-Nếu replay và consumer mới cùng ghi một projection, cần kiểm soát version và idempotency để tránh event cũ ghi đè event mới.
+If replay and live consumers write to the same projection, version checks and idempotency are needed so older events do not overwrite newer ones.
 
-### 10.4. Version schema của event và projection
+### 10.4. Event and Projection Schema Versioning
 
-Event có thể tồn tại lâu hơn một phiên bản ứng dụng. Projector cần biết cách đọc schema cũ.
+Events can outlive a single application version. Projectors need to know how to read older schemas.
 
-Có thể dùng:
+You can use:
 
-- Schema version trong event envelope.
-- Upcaster hoặc adapter chuyển payload cũ sang cấu trúc nội bộ mới.
-- Version riêng cho projection.
-- Chính sách tương thích khi thêm field, đổi enum hoặc thay semantics.
+- Schema version in the event envelope.
+- Upcasters or adapters converting old payloads to the new internal structure.
+- Dedicated versions for projections.
+- Compatibility policies when adding fields, changing enums, or shifting semantics.
 
-Không nên đổi ý nghĩa field cũ mà không version hóa hoặc có bước chuyển đổi. Event đã lưu là dữ liệu lịch sử; code mới cần có khả năng hiểu chúng.
+Do not change the meaning of an old field without versioning or a conversion step. Stored events are historical data; new code must remain able to understand them.
 
-## 11. Ví dụ Java: projector cập nhật Order Summary
+## 11. Java Example: Projector Updating Order Summary
 
-Giả sử hệ thống phát event OrderPlaced và OrderCancelled. Read model chỉ cần trạng thái hiện tại, tổng tiền và thời điểm đặt.
+Suppose the system emits OrderPlaced and OrderCancelled events. The read model only needs current status, total amount, and placed timestamp.
 
-### 11.1. Event contract
+### 11.1. Event Contract
 
 ```java
 public record OrderPlaced(
@@ -611,9 +611,9 @@ public record OrderCancelled(
 ) {}
 ```
 
-Event chứa đủ dữ liệu để cập nhật summary mà không phải tải lại Order. Nếu customerName là snapshot tại thời điểm đặt, nó sẽ giữ nguyên trong lịch sử đơn ngay cả khi hồ sơ khách hàng đổi tên.
+The event carries enough data to update the summary without reloading Order. If customerName is a snapshot at order placement, it remains unchanged in order history even if the customer profile changes its name.
 
-### 11.2. Projection record
+### 11.2. Projection Record
 
 ```java
 public record OrderSummary(
@@ -629,7 +629,7 @@ public record OrderSummary(
 ) {}
 ```
 
-Read store có thể lưu record này trong bảng hoặc document. Trong ví dụ, repository projection cung cấp thao tác đọc và ghi:
+The read store can persist this record in a table or document. In this example, the projection repository exposes read and write operations:
 
 ```java
 public interface OrderSummaryStore {
@@ -639,9 +639,9 @@ public interface OrderSummaryStore {
 }
 ```
 
-Trong implementation thực tế, đánh dấu event đã xử lý và upsert phải nằm trong cùng transaction nếu cả hai dùng chung database.
+In a real implementation, marking the event processed and performing the upsert must be in the same transaction if both share a database.
 
-### 11.3. Projector cho OrderPlaced
+### 11.3. Projector for OrderPlaced
 
 ```java
 public final class OrderPlacedProjector {
@@ -681,9 +681,9 @@ public final class OrderPlacedProjector {
 }
 ```
 
-Đây là mã minh họa luồng. Trong production, kiểm tra event đã xử lý và upsert phải nguyên tử. Cũng cần xem xét việc ghi event ID trước khi phát hiện version cũ: nếu event cũ bị bỏ qua có chủ đích thì đánh dấu processed là hợp lý; nếu event còn thiếu version trước đó, không được đánh dấu hoàn tất khi cần chờ event bị thiếu.
+This code illustrates the flow. In production, checking processed events and upserting must be atomic. Also consider recording the event ID before detecting a stale version: if a stale event is intentionally skipped, marking it processed makes sense; if a prior version is missing, do not mark it complete when waiting for the missing event.
 
-### 11.4. Projector cho trạng thái hủy
+### 11.4. Projector for Cancelled Status
 
 ```java
 public final class OrderCancelledProjector {
@@ -720,9 +720,9 @@ public final class OrderCancelledProjector {
 }
 ```
 
-Ví dụ cho thấy event delta cần đọc projection hiện tại và giữ các field không thay đổi. Nếu OrderCancelled đến trước OrderPlaced, projector không nên tự tạo một bản ghi thiếu dữ liệu hoặc đánh dấu hoàn tất một cách mù quáng. Nó cần retry, lưu event chờ hoặc nạp snapshot có version đủ mới.
+This example shows that delta events need to read the current projection and preserve unchanged fields. If OrderCancelled arrives before OrderPlaced, the projector should not fabricate a record with missing data or blindly mark it complete. It needs to retry, park the pending event, or load a snapshot at a sufficiently new version.
 
-### 11.5. Query Service đọc projection
+### 11.5. Query Service Reading the Projection
 
 ```java
 public final class SearchOrdersQueryService {
@@ -756,168 +756,167 @@ public final class SearchOrdersQueryService {
 }
 ```
 
-Query Service không tải Aggregate Order để chạy hành vi. Nó đọc mô hình đã được tối ưu cho tìm kiếm và chuyển thành response DTO.
+The Query Service does not load the Order Aggregate to run behaviors. It reads a model optimized for search and maps it to a response DTO.
 
-## 12. Kiểm thử projection
+## 12. Testing Projections
 
-Projection cần được kiểm thử ở nhiều mức vì lỗi có thể xuất hiện trong logic chuyển đổi, thứ tự event, transaction hoặc cơ chế replay.
+Projections must be tested at multiple levels because bugs can appear in transformation logic, event ordering, transactions, or replay mechanisms.
 
-### 12.1. Unit test cho projector
+### 12.1. Unit Tests for Projectors
 
-Kiểm tra một event tạo hoặc cập nhật projection đúng:
+Verify that an event creates or updates the projection properly:
 
-- Event OrderPlaced tạo summary có trạng thái Placed.
-- Tổng tiền, tiền tệ và số dòng được ánh xạ đúng.
-- Event trùng không làm tăng số liệu lần thứ hai.
-- Event có version cũ không ghi đè trạng thái mới.
-- Event không hợp lệ được xử lý theo chính sách lỗi.
+- OrderPlaced event creates a summary with status Placed.
+- Total amount, currency, and line count are mapped correctly.
+- Duplicate events do not increment metrics a second time.
+- Events with an older version do not overwrite newer state.
+- Invalid events are handled according to error policy.
 
-Nếu projector dùng repository abstraction, có thể dùng fake để kiểm tra quy tắc chuyển đổi.
+If the projector uses a repository abstraction, a fake can be used to test transformation rules.
 
-### 12.2. Integration test cho tính nguyên tử
+### 12.2. Integration Tests for Atomicity
 
-Cần xác minh event ID và projection được ghi cùng transaction. Tạo tình huống lỗi sau khi một thao tác ghi thành công nhưng trước khi transaction kết thúc; sau rollback, cả hai phải ở trạng thái nhất quán.
+Verify that the event ID and projection are written in the same transaction. Simulate a failure after one write succeeds but before the transaction ends; after rollback, both must remain in a consistent state.
 
-Nếu dùng broker, kiểm tra acknowledgement chỉ diễn ra sau khi read store commit. Điều này giúp tránh mất event khi consumer dừng đột ngột.
+If using a broker, verify acknowledgement occurs only after the read store commits. This prevents losing events if a consumer stops unexpectedly.
 
-### 12.3. Test event trùng và sai thứ tự
+### 12.3. Testing Duplicate and Out-of-Order Events
 
-Tạo chuỗi event:
+Create an event sequence:
 
 - Version 4: OrderPlaced.
 - Version 5: AddressChanged.
 - Version 6: OrderCancelled.
 
-Sau đó gửi theo thứ tự 4, 6, 5 và kiểm tra projection không quay lại trạng thái cũ. Kết quả mong đợi phụ thuộc event là snapshot hay delta. Với delta cần tuần tự hóa hoặc phát hiện gap; không thể đơn giản bỏ qua mọi event có version thấp hơn nếu event đó chứa thay đổi cần cộng dồn.
+Then deliver them in order 4, 6, 5 and verify the projection does not revert to an older state. Expected behavior depends on whether the events are snapshots or deltas. With deltas, serialization or gap detection is needed; you cannot simply ignore any event with a lower version if that event contains cumulative changes.
 
-### 12.4. Replay test
+### 12.4. Replay Tests
 
-Chạy cùng một tập event hai lần và xác minh projection cuối không bị nhân đôi hoặc sai lệch. Nếu projector được thiết kế để rebuild từ đầu, test có thể tạo read store rỗng rồi replay toàn bộ event và so sánh với trạng thái kỳ vọng.
+Run the same set of events twice and verify the final projection is not duplicated or skewed. If the projector is designed to rebuild from scratch, tests can create an empty read store, replay all events, and compare against expected state.
 
-### 12.5. Kiểm thử độ trễ và khả năng phục hồi
+### 12.5. Testing Lag and Recovery
 
-Không chỉ kiểm tra kết quả cuối. Cần thử:
+Do not only test the final outcome. Also test:
 
-- Projector bị dừng trong khi event tiếp tục đến.
-- Read store tạm thời không kết nối được.
-- Event bị đưa vào DLQ.
-- Consumer khởi động lại từ checkpoint.
-- Lag tăng rồi giảm sau khi scale worker.
-- Projection mới được rebuild trong khi event mới vẫn phát sinh.
+- Projector stopped while events continue arriving.
+- Read store temporarily unreachable.
+- Events routed to DLQ.
+- Consumer restarting from checkpoint.
+- Lag rising and then draining after scaling workers.
+- A new projection rebuilding while new events are still produced.
 
-Những test này giúp xác nhận hệ thống có thể hội tụ trở lại sau gián đoạn.
+These tests confirm the system can converge again after disruptions.
 
-## 13. Chọn mức nhất quán theo từng use case
+## 13. Choosing Consistency Levels per Use Case
 
-Không phải mọi truy vấn đều cần dữ liệu mới nhất ở cùng thời điểm. Hãy phân loại theo hậu quả nghiệp vụ nếu người dùng nhìn thấy dữ liệu cũ.
+Not every query needs the newest data at the exact same moment. Classify based on business consequences if users see stale data.
 
-| Use case | Mức nhất quán thường phù hợp | Lý do |
+| Use Case | Usually Suitable Consistency Level | Reason |
 |---|---|---|
-| Xác nhận command vừa thực hiện | Kết quả trực tiếp từ write use case | Người dùng cần biết thao tác đã commit |
-| Danh sách đơn hàng | Eventual consistency với lag có SLO | Trễ ngắn thường chấp nhận được |
-| Dashboard tổng hợp | Eventual consistency hoặc batch | Ưu tiên tổng hợp và truy vấn nhanh |
-| Kiểm tra hạn mức trước khi chấp nhận lệnh | Nguồn có thẩm quyền hoặc cơ chế nhất quán mạnh | Dữ liệu cũ có thể gây quyết định sai |
-| Theo dõi vận chuyển | Eventual consistency theo cập nhật từ đối tác | Nguồn ngoài vốn cập nhật theo chu kỳ |
-| Báo cáo lịch sử | Read model hoặc kho phân tích | Có thể ưu tiên khả năng tổng hợp |
+| Confirming a command just executed | Direct result from write use case | User needs to know the action committed |
+| Order list | Eventual consistency with lag SLO | Short lag is usually acceptable |
+| Summary dashboard | Eventual consistency or batch | Prioritizes aggregation and fast queries |
+| Checking limits before accepting a command | Authoritative source or strong consistency | Stale data can cause wrong decisions |
+| Shipment tracking | Eventual consistency from partner updates | External source already updates periodically |
+| Historical reports | Read model or analytics store | Can prioritize aggregation capabilities |
 
-Một projection có thể phù hợp cho màn hình đọc nhưng không phù hợp làm căn cứ cho quyết định ghi quan trọng. Ví dụ, số lượng tồn kho trong read model có thể chậm hơn Inventory Aggregate. Không nên dựa vào nó để xác nhận giữ hàng nếu quy tắc yêu cầu bảo vệ số lượng tức thời.
+A projection may be suitable for a read screen yet unsuitable as the basis for critical write decisions. For example, inventory counts in a read model may lag behind the Inventory Aggregate. Do not rely on it to confirm reservations if rules require immediate quantity protection.
 
-### 13.1. Đặt giới hạn độ trễ theo tác động
+### 13.1. Setting Lag Bounds Based on Impact
 
-Hãy hỏi chuyên gia nghiệp vụ:
+Ask domain experts:
 
-- Người dùng có thể chờ bao lâu trước khi thấy thay đổi?
-- Nếu dữ liệu cũ, quyết định tiếp theo có thể sai ở mức nào?
-- Có thể hiển thị trạng thái đang đồng bộ không?
-- Có thể dùng kết quả command trực tiếp trong một khoảng thời gian không?
-- Có cần khóa hoặc từ chối thao tác tiếp theo đến khi projection cập nhật không?
+- How long can users wait before seeing a change?
+- If data is stale, how wrong can the next decision be?
+- Can a synchronizing indicator be shown?
+- Can the command result be used directly for a period of time?
+- Must subsequent actions be locked or rejected until the projection updates?
 
-Câu trả lời giúp quyết định dùng eventual consistency, read-your-writes, đọc write store hoặc một transaction mạnh hơn.
+The answers help decide between eventual consistency, read-your-writes, reading the write store, or a stronger transaction.
 
-### 13.2. Không hứa một độ trễ cố định nếu hệ thống không bảo đảm
+### 13.2. Do Not Promise Fixed Latency If the System Cannot Guarantee It
 
-Nếu kiến trúc chỉ cung cấp xử lý bất đồng bộ best-effort, không nên ghi trong tài liệu sản phẩm rằng projection luôn cập nhật trong hai giây. Hãy định nghĩa SLO, cảnh báo và cách xử lý khi vượt ngưỡng. Một SLO là mục tiêu vận hành có thể đo, không phải cam kết tuyệt đối rằng mọi event đều hoàn tất đúng thời hạn.
+If the architecture only provides best-effort asynchronous processing, do not state in product documentation that projections always update within two seconds. Define SLOs, alerts, and breach-handling procedures. An SLO is a measurable operational target, not an absolute guarantee that every event finishes on time.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-**Coi projection là nguồn dữ liệu gốc.** Projection là dữ liệu dẫn xuất trong mô hình phổ biến. Cần biết nguồn sự thật và cách rebuild.
+**Treating projections as the primary data source.** Projections are derived data in common models. Know the source of truth and how to rebuild.
 
-**Cho rằng CQRS bắt buộc phải có Event Sourcing.** Hai mẫu giải quyết hai vấn đề khác nhau. Projection có thể được cập nhật từ outbox hoặc CDC.
+**Assuming CQRS requires Event Sourcing.** The two patterns solve different problems. Projections can be updated from outbox or CDC.
 
-**Dùng một projection khổng lồ cho mọi màn hình.** Mô hình đọc sẽ tích lũy nhiều trách nhiệm và phụ thuộc. Thiết kế theo access pattern có liên quan.
+**Using one giant projection for every screen.** The read model accumulates too many responsibilities and dependencies. Design around related access patterns.
 
-**Publish event trước khi write transaction commit.** Read model có thể phản ánh thay đổi chưa tồn tại. Dùng Outbox hoặc cơ chế bảo đảm tương đương.
+**Publishing events before the write transaction commits.** The read model can reflect changes that do not exist. Use Outbox or an equivalent guarantee.
 
-**Giả định broker chỉ gửi một lần.** Retry và redelivery là bình thường. Projector cần idempotency.
+**Assuming brokers deliver only once.** Retries and redeliveries are normal. Projectors need idempotency.
 
-**Chỉ dùng timestamp để sắp thứ tự.** Timestamp có thể trùng hoặc lệch. Dùng Aggregate version hoặc sequence trong phạm vi phù hợp.
+**Using only timestamps for ordering.** Timestamps can collide or drift. Use Aggregate version or sequence within an appropriate scope.
 
-**Bỏ qua event cũ mà không hiểu semantics.** Với event snapshot có thể chọn trạng thái mới hơn; với event delta, bỏ qua event bị thiếu có thể làm sai kết quả.
+**Ignoring older events without understanding semantics.** With snapshot events you can pick the newer state; with delta events skipping a missing event can corrupt results.
 
-**Đánh dấu checkpoint trước khi ghi projection.** Crash có thể làm mất thay đổi. Cập nhật checkpoint cùng transaction hoặc thiết kế xử lý at-least-once an toàn.
+**Marking checkpoints before writing projections.** A crash can lose changes. Update checkpoints in the same transaction or design safe at-least-once processing.
 
-**Không theo dõi projection lag.** Người dùng có thể thấy dữ liệu cũ mà hệ thống không phát cảnh báo. Đo event age, consumer lag, processing duration và DLQ.
+**Not monitoring projection lag.** Users may see stale data without the system alerting. Measure event age, consumer lag, processing duration, and DLQ.
 
-**Chờ projection vô hạn trong HTTP request.** Điều này giữ tài nguyên và có thể khuếch đại backlog. Chờ có giới hạn hoặc trả trạng thái pending.
+**Waiting indefinitely for projections in HTTP requests.** This ties up resources and can amplify backlogs. Bound the wait or return a pending status.
 
-**Dùng projection chậm cho quyết định nghiệp vụ nhạy cảm.** Tồn kho, hạn mức hoặc trạng thái cần bảo vệ tức thời phải đọc nguồn có thẩm quyền hoặc dùng cơ chế nhất quán phù hợp.
+**Using lagging projections for sensitive business decisions.** Inventory, credit limits, or state needing immediate protection must read the authoritative source or use an appropriate consistency mechanism.
 
-**Rebuild bằng cách xóa read store đang phục vụ.** Client có thể thấy dữ liệu trống. Cân nhắc projection version mới và chuyển đổi sau khi đối chiếu.
+**Rebuilding by deleting the active read store.** Clients may see empty data. Consider a new projection version and switch over after reconciliation.
 
-**Không kiểm tra replay và duplicate.** Projector có thể chạy đúng với một event đơn nhưng sai khi nhận lại hoặc phục hồi. Cần test các chuỗi event thực tế.
+**Not testing replays and duplicates.** A projector may work on a single event yet fail on redelivery or recovery. Test realistic event sequences.
 
-## 15. Checklist thiết kế projection và độ trễ
+## 15. Projection and Lag Design Checklist
 
-**Nhu cầu truy vấn**
+**Query Needs**
 
-- Projection phục vụ truy vấn hoặc màn hình nào?
-- Các field, filter, sort và pagination đã được xác định chưa?
-- Có cần tổng hợp hoặc denormalization không?
-- Projection có đang chứa quá nhiều trách nhiệm không?
-- Nguồn có thẩm quyền cho từng field là gì?
+- Which query or screen does the projection serve?
+- Are fields, filters, sorts, and pagination defined?
+- Is aggregation or denormalization needed?
+- Is the projection accumulating too many responsibilities?
+- What is the authoritative source for each field?
 
-**Nguồn event và projector**
+**Event Source and Projector**
 
-- Event chỉ được phát sau khi write transaction commit chưa?
-- Có dùng Outbox hoặc cơ chế bảo đảm tương đương không?
-- Event có ID, Aggregate ID và version/sequence không?
-- Payload là snapshot hay delta?
-- Projector có idempotent khi nhận event trùng không?
-- Event sai thứ tự hoặc thiếu version được xử lý thế nào?
-- Projection và checkpoint có được cập nhật nguyên tử không?
+- Are events emitted only after the write transaction commits?
+- Is Outbox or an equivalent guarantee used?
+- Do events have IDs, Aggregate IDs, and versions/sequences?
+- Are payloads snapshots or deltas?
+- Is the projector idempotent when receiving duplicate events?
+- How are out-of-order events or missing versions handled?
+- Are projections and checkpoints updated atomically?
 
-**Độ trễ và trải nghiệm**
+**Lag and User Experience**
 
-- Use case chấp nhận trễ bao lâu?
-- Có SLO cho projection lag không?
-- Có đo event age, consumer lag, processing duration và DLQ không?
-- Client có hiển thị trạng thái đang đồng bộ không?
-- Có chiến lược read-your-writes không?
-- Có giới hạn thời gian chờ projection không?
-- Truy vấn nào phải đọc nguồn có thẩm quyền?
+- How much lag can the use case tolerate?
+- Is there an SLO for projection lag?
+- Are event age, consumer lag, processing duration, and DLQ measured?
+- Does the client display synchronizing status?
+- Is there a read-your-writes strategy?
+- Is waiting for projections bounded by a timeout?
+- Which queries must read the authoritative source?
 
-**Phục hồi và tiến hóa**
+**Recovery and Evolution**
 
-- Có thể rebuild projection từ nguồn còn lại không?
-- Replay có idempotent không?
-- Event schema cũ được hỗ trợ thế nào?
-- Có thể rebuild projection version mới song song không?
-- Có reconciliation để phát hiện sai lệch không?
-- Có quy trình xử lý và replay DLQ không?
+- Can the projection be rebuilt from remaining sources?
+- Is replay idempotent?
+- How are older event schemas supported?
+- Can a new projection version be rebuilt in parallel?
+- Is there reconciliation to detect drift?
+- Is there a process for handling and replaying DLQ items?
 
-**Kiểm thử**
+**Testing**
 
-- Unit test kiểm tra ánh xạ event và quy tắc projection chưa?
-- Test duplicate, out-of-order và version gap chưa?
-- Integration test kiểm tra transaction/checkpoint chưa?
-- Replay test xác minh trạng thái cuối chưa?
-- Đã thử projector dừng, retry và phục hồi lag chưa?
+- Do unit tests verify event mapping and projection rules?
+- Are duplicate, out-of-order, and version-gap cases tested?
+- Do integration tests verify transactions/checkpoints?
+- Do replay tests verify the final state?
+- Have projector stops, retries, and lag recovery been tested?
 
-## 16. Kết luận
+## 16. Conclusion
 
-Projection cho phép tổ chức dữ liệu đọc theo nhu cầu truy vấn mà không làm write model phải gánh mọi kiểu truy xuất. Trong CQRS, write model bảo vệ invariant và xử lý command; projector chuyển các thay đổi đã được ghi nhận thành read model; Query Service đọc projection để phục vụ API hoặc giao diện.
+Projections let you organize read data around query needs without forcing the write model to carry every access pattern. In CQRS, the write model protects invariants and processes commands; projectors transform recorded changes into read models; the Query Service reads projections to serve APIs or UIs.
 
-Khi projection cập nhật bất đồng bộ, độ trễ là một phần của hợp đồng vận hành và trải nghiệm người dùng. Cần xác định mức trễ chấp nhận được theo từng use case, đo lag, xử lý duplicate và event sai thứ tự, bảo đảm checkpoint nhất quán, có cơ chế retry/DLQ và khả năng rebuild. Với thao tác cần read-your-writes, có thể trả kết quả từ write use case, giữ kết quả tạm ở client, dùng causal token hoặc đọc nguồn có thẩm quyền trong phạm vi phù hợp.
+When projections update asynchronously, lag is part of the operational contract and user experience. Define acceptable lag per use case, measure lag, handle duplicates and out-of-order events, keep checkpoints consistent, and maintain retry/DLQ and rebuild mechanisms. For operations needing read-your-writes, return results from the write use case, hold temporary results on the client, use causal tokens, or read the authoritative source within an appropriate scope.
 
-Không phải truy vấn nào cũng cần projection, và không phải projection nào cũng đủ mới để quyết định nghiệp vụ. Thiết kế tốt bắt đầu từ access pattern và hậu quả của dữ liệu cũ, sau đó chọn mô hình đọc, chiến lược đồng bộ và mức nhất quán đáp ứng đúng nhu cầu đó.
-
+Not every query needs a projection, and not every projection is fresh enough for business decisions. Good design starts from access patterns and the consequences of stale data, then selects the read model, synchronization strategy, and consistency level that fit those exact needs.

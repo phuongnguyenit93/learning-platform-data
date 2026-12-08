@@ -1,257 +1,256 @@
-# Xác định người dùng, mục tiêu kinh doanh và hành trình quan trọng
+# Identifying Users, Business Goals, and Critical Journeys
 
-Một chiến lược kiểm thử xác thực chỉ có ý nghĩa khi nó kiểm tra được sản phẩm có giải quyết đúng vấn đề của đúng người dùng và tạo ra kết quả mà doanh nghiệp cần hay không. Vì vậy, trước khi chọn phương pháp kiểm thử, viết kịch bản hay xác định phạm vi, nhóm cần hiểu bối cảnh sản phẩm: ai sử dụng sản phẩm, họ muốn hoàn thành việc gì, doanh nghiệp kỳ vọng kết quả nào và hành trình nào có ảnh hưởng lớn nhất đến kết quả đó.
+A validation testing strategy is only meaningful if it verifies whether the product solves the right problem for the right users and produces the outcomes the business needs. Therefore, before choosing testing methods, writing scenarios, or defining scope, the team needs to understand the product context: who uses the product, what they want to accomplish, what results the business expects, and which journeys have the greatest impact on those outcomes.
 
-Trong phạm vi **VALIDATION_TESTING_STRATEGY**, việc xác định bối cảnh sản phẩm tạo nền tảng để lựa chọn giả thuyết cần kiểm chứng, người tham gia phù hợp, tình huống đại diện và bằng chứng đủ tin cậy. Nếu bỏ qua bước này, nhóm dễ kiểm thử những chức năng dễ nhìn thấy nhưng ít giá trị, hoặc tối ưu một chỉ số mà không cải thiện trải nghiệm và kết quả kinh doanh.
+Within the scope of **VALIDATION_TESTING_STRATEGY**, defining the product context provides the foundation for selecting hypotheses to validate, suitable participants, representative situations, and sufficiently reliable evidence. Skipping this step makes it easy for the team to test features that are easy to see but have little value, or optimize a single metric without improving user experience and business outcomes.
 
-## 1. Xác định ai là người dùng và họ cần đạt điều gì
+## 1. Identify Who the Users Are and What They Need to Achieve
 
-### Phân biệt người dùng, khách hàng và bên liên quan
+### Distinguish Between Users, Customers, and Stakeholders
 
-Trong một sản phẩm, người trả tiền, người quyết định mua và người trực tiếp sử dụng có thể là những người khác nhau. Nhóm cần gọi đúng vai trò của từng bên để không thiết kế nghiên cứu hoặc kịch bản kiểm thử dựa trên một hình dung quá đơn giản.
+In a product, the person who pays, the person who makes the purchasing decision, and the person who directly uses the product may be different people. The team needs to accurately name each party's role so it does not design research or test scenarios based on an overly simplified picture.
 
-| Vai trò | Ý nghĩa | Câu hỏi cần trả lời |
+| Role | Meaning | Questions to Answer |
 |---|---|---|
-| Người dùng trực tiếp | Người thao tác với sản phẩm để hoàn thành công việc | Họ đang cố làm việc gì? Điều gì khiến thao tác khó hoặc dễ? |
-| Người mua hoặc người phê duyệt | Người quyết định mua, gia hạn hoặc cấp ngân sách | Kết quả nào khiến họ thấy khoản đầu tư có giá trị? |
-| Người quản trị | Người cấu hình, phân quyền, quản lý tài khoản hoặc dữ liệu | Họ cần kiểm soát và quan sát điều gì? |
-| Người chịu ảnh hưởng | Người không trực tiếp thao tác nhưng chịu tác động từ kết quả | Sản phẩm ảnh hưởng thế nào đến công việc hoặc quyền lợi của họ? |
-| Bên vận hành và hỗ trợ | Nhân sự triển khai, chăm sóc khách hàng hoặc xử lý sự cố | Họ cần thông tin và công cụ nào để hỗ trợ người dùng? |
+| Direct user | The person who interacts with the product to complete a task | What are they trying to do? What makes the interaction hard or easy? |
+| Buyer or approver | The person who decides to purchase, renew, or allocate budget | What outcome makes them see the investment as worthwhile? |
+| Administrator | The person who configures, assigns permissions, and manages accounts or data | What do they need to control and observe? |
+| Affected party | Someone who does not interact directly with the product but is impacted by the outcome | How does the product affect their work or rights? |
+| Operations and support | Personnel who handle deployment, customer care, or incident resolution | What information and tools do they need to support users? |
 
-Một người có thể đảm nhiệm nhiều vai trò. Ngược lại, một vai trò có thể gồm nhiều nhóm người với nhu cầu khác nhau. Hãy ghi nhận sự khác biệt có ảnh hưởng đến hành vi, quyền hạn, kỳ vọng hoặc rủi ro; không cần tạo một chân dung riêng cho mọi biến thể nhỏ.
+One person may hold multiple roles. Conversely, a single role may consist of multiple groups of people with different needs. Record differences that affect behavior, permissions, expectations, or risks; there is no need to create a separate persona for every minor variation.
 
-### Phân khúc người dùng theo nhu cầu và bối cảnh
+### Segment Users by Needs and Context
 
-Phân khúc hữu ích giúp nhóm nhận ra những người có mục tiêu hoặc điều kiện sử dụng khác nhau. Có thể xem xét các chiều sau:
+Useful segmentation helps the team recognize people with different goals or usage conditions. The following dimensions can be considered:
 
-- **Mục tiêu và công việc:** người dùng muốn hoàn thành nhiệm vụ nào, kết quả cuối cùng là gì.
-- **Tần suất và mức độ thành thạo:** họ dùng sản phẩm hằng ngày hay chỉ thỉnh thoảng; họ là người mới hay người có kinh nghiệm.
-- **Bối cảnh sử dụng:** dùng tại văn phòng, ngoài hiện trường, trên thiết bị di động, trong môi trường mạng không ổn định hay trong điều kiện hạn chế thời gian.
-- **Quyền hạn và trách nhiệm:** họ được xem, tạo, sửa, phê duyệt hoặc xóa dữ liệu nào; sai sót có thể ảnh hưởng đến ai.
-- **Ràng buộc tiếp cận:** ngôn ngữ, khả năng tiếp cận, thiết bị, đường truyền và các yêu cầu hỗ trợ khác.
+- **Goals and jobs to be done:** which tasks users want to complete and what the end result is.
+- **Frequency and proficiency:** whether they use the product daily or only occasionally; whether they are beginners or experienced users.
+- **Usage context:** used in an office, in the field, on mobile devices, under unstable network conditions, or under time constraints.
+- **Permissions and responsibilities:** which data they are allowed to view, create, edit, approve, or delete; who could be affected by mistakes.
+- **Accessibility constraints:** language, accessibility needs, devices, network bandwidth, and other support requirements.
 
-Không nên phân khúc chỉ theo tuổi, chức danh hoặc đặc điểm nhân khẩu học nếu những yếu tố đó không giải thích được hành vi hay nhu cầu liên quan đến sản phẩm.
+Avoid segmenting solely by age, job title, or demographics if those factors do not explain product-related behavior or needs.
 
-### Mô tả nhu cầu bằng công việc người dùng muốn hoàn thành
+### Describe Needs Using the Job the User Wants to Complete
 
-Một cách diễn đạt hữu ích là cấu trúc:
+A useful phrasing structure is:
 
-> Khi [bối cảnh hoặc tác nhân kích hoạt], tôi muốn [việc cần hoàn thành], để [kết quả hoặc giá trị mong muốn].
+> When [context or trigger], I want to [task to complete], so that [desired outcome or value].
 
-Ví dụ: “Khi bắt đầu một dự án mới, trưởng nhóm muốn phân công công việc và theo dõi tiến độ ở cùng một nơi để cả nhóm biết việc tiếp theo cần làm.” Câu này mô tả bối cảnh, nhu cầu và kết quả. Nó không áp đặt trước giải pháp như “cần một màn hình có năm nút”.
+For example: “When starting a new project, a team lead wants to assign tasks and track progress in one place so that the whole team knows what to do next.” This sentence describes the context, need, and outcome. It does not prescribe a solution upfront, such as “needs a screen with five buttons.”
 
-Với mỗi nhóm người dùng chính, hãy ghi lại:
+For each primary user group, document:
 
-1. Mục tiêu quan trọng nhất và lý do mục tiêu đó quan trọng.
-2. Tác nhân kích hoạt nhu cầu.
-3. Cách họ đang giải quyết vấn đề, kể cả giải pháp thủ công hoặc công cụ thay thế.
-4. Trở ngại, rủi ro và điều kiện khiến họ không thể hoàn thành công việc.
-5. Dấu hiệu cho thấy họ đã đạt được kết quả mong muốn.
+1. The most important goal and why that goal matters.
+2. What triggers the need.
+3. How they are currently solving the problem, including manual workarounds or alternative tools.
+4. Obstacles, risks, and conditions that prevent them from completing the job.
+5. Signs indicating they have achieved the desired outcome.
 
-Đây là cơ sở để viết giả thuyết có thể kiểm chứng. Ví dụ: “Người quản trị có thể mời đồng nghiệp và thiết lập quyền truy cập mà không cần nhờ bộ phận hỗ trợ” là một giả thuyết về khả năng tự phục vụ; nhóm có thể kiểm tra bằng quan sát tác vụ, tỷ lệ hoàn thành và số lần cần trợ giúp.
+This provides the basis for writing testable hypotheses. For example: “Administrators can invite colleagues and set up access permissions without asking support” is a hypothesis about self-service capability; the team can test it using task observation, completion rate, and the number of times assistance is needed.
 
-### Dựa vào bằng chứng thay vì giả định
+### Rely on Evidence Instead of Assumptions
 
-Chân dung người dùng và nhu cầu phải được xây dựng từ dữ liệu có nguồn gốc rõ ràng. Các nguồn thường hữu ích gồm:
+User profiles and needs must be built from data with clear sources. Commonly useful sources include:
 
-- Phỏng vấn người dùng và người mua để hiểu mục tiêu, quyết định và cách họ diễn giải vấn đề.
-- Quan sát người dùng thực hiện công việc trong bối cảnh thực tế để phát hiện thao tác vòng, công cụ phụ và cách xử lý ngoại lệ.
-- Phân tích dữ liệu sử dụng để tìm bước rời bỏ, thời gian hoàn thành, tần suất lỗi và khác biệt giữa các nhóm.
-- Đọc phản hồi hỗ trợ, khiếu nại, yêu cầu tính năng và ghi chú từ đội bán hàng hoặc triển khai.
-- Kiểm thử khả năng sử dụng nguyên mẫu để xem người dùng có hiểu đề xuất và hoàn thành tác vụ hay không.
+- User and buyer interviews to understand goals, decisions, and how they frame the problem.
+- Observing users perform work in real contexts to uncover workarounds, secondary tools, and exception handling.
+- Analyzing usage data to find drop-off steps, completion times, error frequencies, and differences across segments.
+- Reading support tickets, complaints, feature requests, and notes from sales or implementation teams.
+- Usability testing prototypes to see whether users understand the proposal and can complete tasks.
 
-Mỗi nguồn có giới hạn riêng. Phỏng vấn cho biết người dùng nghĩ và nhớ điều gì, nhưng không luôn phản ánh chính xác hành vi. Dữ liệu phân tích cho biết điều gì xảy ra, nhưng thường không giải thích đầy đủ nguyên nhân. Hãy kết hợp nhiều nguồn và ghi rõ đâu là quan sát, đâu là diễn giải, đâu là giả định cần kiểm tra.
+Each source has its own limitations. Interviews reveal what users think and remember, but do not always accurately reflect behavior. Analytics data shows what happens, but often does not fully explain why. Combine multiple sources and clearly note what is observation, what is interpretation, and what is an assumption that needs testing.
 
-## 2. Xác định mục tiêu kinh doanh và giá trị cần tạo ra
+## 2. Define Business Goals and the Value to Be Created
 
-### Kết nối mục tiêu kinh doanh với giá trị người dùng
+### Connect Business Goals to User Value
 
-Mục tiêu kinh doanh mô tả kết quả tổ chức muốn đạt được, chẳng hạn tăng doanh thu định kỳ, giảm chi phí hỗ trợ, mở rộng nhóm khách hàng hoặc giảm rủi ro vận hành. Mục tiêu sản phẩm giải thích sản phẩm sẽ đóng góp vào kết quả đó bằng cách nào. Giá trị người dùng cho biết vì sao người dùng sẽ lựa chọn và tiếp tục sử dụng sản phẩm.
+Business goals describe the outcomes the organization wants to achieve, such as increasing recurring revenue, reducing support costs, expanding the customer base, or lowering operational risk. Product goals explain how the product will contribute to those outcomes. User value explains why users will choose and continue using the product.
 
-Ba lớp này cần liên kết với nhau. Ví dụ:
+These three layers need to align with one another. For example:
 
-- Doanh nghiệp muốn tăng tỷ lệ khách hàng dùng thử chuyển sang trả phí.
-- Sản phẩm cần giúp nhóm khách hàng mới nhận được giá trị trong thời gian ngắn hơn.
-- Người dùng cần thiết lập không gian làm việc, mời đồng nghiệp và hoàn thành công việc đầu tiên dễ dàng.
+- The business wants to increase the conversion rate from trial customers to paid plans.
+- The product needs to help new customer cohorts realize value in a shorter time.
+- Users need to set up a workspace, invite colleagues, and complete their first task easily.
 
-Nếu chỉ đặt mục tiêu “tăng số lượt nhấp vào nút đăng ký”, nhóm có thể cải thiện lượt nhấp nhưng không cải thiện việc người dùng có nhận được giá trị hay không. Mục tiêu tốt cần diễn tả kết quả, đối tượng và khoảng thời gian hoặc phạm vi đo lường.
+If the team only sets a goal like “increase clicks on the sign-up button,” it might improve clicks without improving whether users actually receive value. A good goal expresses the outcome, target audience, and measurement timeframe or scope.
 
-### Chuyển mục tiêu thành chỉ số có thể quan sát
+### Translate Goals into Observable Metrics
 
-Nên phân biệt chỉ số kết quả với chỉ số dẫn dắt:
+It is helpful to distinguish outcome metrics from leading indicators:
 
-- **Chỉ số kết quả** phản ánh mục tiêu cuối cùng, ví dụ tỷ lệ gia hạn, doanh thu định kỳ, tỷ lệ hoàn thành công việc hoặc chi phí hỗ trợ trên mỗi khách hàng.
-- **Chỉ số dẫn dắt** phản ánh hành vi có thể góp phần tạo ra kết quả, ví dụ tỷ lệ thiết lập thành công, tỷ lệ mời được thành viên đầu tiên hoặc thời gian đến lần đầu tiên hoàn thành tác vụ.
-- **Chỉ số bảo vệ** giúp phát hiện việc cải thiện một chỉ số đang gây tổn hại ở nơi khác, ví dụ tỷ lệ lỗi, yêu cầu hỗ trợ, hủy dịch vụ, vi phạm quyền truy cập hoặc thời gian phản hồi.
+- **Outcome metrics** reflect the ultimate goal, such as renewal rate, recurring revenue, task completion rate, or support cost per customer.
+- **Leading indicators** reflect behaviors likely to contribute to the outcome, such as successful setup rate, rate of inviting a first team member, or time to first task completion.
+- **Guardrail metrics** help detect when improving one metric causes harm elsewhere, such as error rate, support tickets, service cancellations, access violations, or response time.
 
-Khi chọn một chỉ số, cần định nghĩa rõ:
+When selecting a metric, clearly define:
 
-- Tử số và mẫu số được tính như thế nào.
-- Nhóm người dùng, khách hàng hoặc giao dịch nào được đưa vào.
-- Khoảng thời gian đo và thời điểm bắt đầu tính.
-- Nguồn dữ liệu và cách xử lý sự kiện thiếu hoặc trùng.
-- Mức cơ sở hiện tại và ngưỡng thay đổi được xem là có ý nghĩa.
+- How the numerator and denominator are calculated.
+- Which user groups, customers, or transactions are included.
+- The measurement window and when tracking begins.
+- The data source and how missing or duplicate events are handled.
+- The current baseline and the change threshold considered meaningful.
 
-Ví dụ, “tăng tỷ lệ kích hoạt” chưa đủ rõ. Nhóm cần thống nhất kích hoạt là hành vi nào, tính trên tất cả tài khoản đăng ký hay chỉ tài khoản đủ điều kiện, và đo trong bao lâu kể từ lúc đăng ký.
+For example, “increase activation rate” is not specific enough. The team must agree on which action constitutes activation, whether it is calculated across all registered accounts or only eligible accounts, and over what duration from sign-up it is measured.
 
-| Mục tiêu kinh doanh | Giá trị người dùng cần nhận | Chỉ số có thể theo dõi | Chỉ số bảo vệ |
+| Business Goal | User Value to Deliver | Trackable Metrics | Guardrail Metrics |
 |---|---|---|---|
-| Tăng tỷ lệ dùng thử chuyển sang trả phí | Người dùng nhận ra giá trị của sản phẩm trước khi kết thúc dùng thử | Tỷ lệ hoàn thành tác vụ cốt lõi; tỷ lệ chuyển đổi theo nhóm khách hàng | Tỷ lệ hủy sớm; số yêu cầu hỗ trợ |
-| Giảm chi phí hỗ trợ | Người dùng tự giải quyết được các tác vụ phổ biến | Tỷ lệ tự hoàn thành; số liên hệ hỗ trợ trên mỗi tài khoản | Tỷ lệ tác vụ thất bại; mức hài lòng |
-| Tăng mức độ sử dụng thường xuyên | Người dùng có lý do rõ ràng để quay lại hoàn thành công việc | Tỷ lệ quay lại theo tuần; tỷ lệ hoàn thành tác vụ lặp lại | Thông báo bị tắt; tỷ lệ rời bỏ |
+| Increase trial-to-paid conversion rate | Users recognize the product's value before the trial ends | Core task completion rate; conversion rate by customer segment | Early churn rate; number of support requests |
+| Reduce support costs | Users resolve common tasks on their own | Self-service completion rate; support contacts per account | Task failure rate; satisfaction level |
+| Increase regular usage | Users have a clear reason to return and complete work | Weekly retention rate; repeat task completion rate | Disabled notifications; churn rate |
 
-Các chỉ số trên là ví dụ. Mỗi sản phẩm cần chọn chỉ số phù hợp với mô hình kinh doanh, giai đoạn phát triển và hành vi thực tế. Không nên chọn quá nhiều chỉ số chính vì điều đó làm loãng quyết định. Hãy xác định một kết quả chính, một số chỉ số dẫn dắt và các chỉ số bảo vệ cần thiết.
+The metrics above are examples. Each product must select metrics suited to its business model, stage of maturity, and actual user behavior. Avoid choosing too many primary metrics, as that dilutes decision-making. Identify one primary outcome, a few leading indicators, and the necessary guardrail metrics.
 
-### Viết mục tiêu thành giả thuyết có thể kiểm chứng
+### Frame Goals as Testable Hypotheses
 
-Một giả thuyết tốt nêu rõ nhóm người dùng, thay đổi hoặc giải pháp, kết quả kỳ vọng và bằng chứng dùng để đánh giá. Có thể dùng cấu trúc:
+A good hypothesis clearly states the user group, the change or solution, the expected outcome, and the evidence used to evaluate it. You can use the following structure:
 
-> Chúng tôi tin rằng [thay đổi hoặc giải pháp] sẽ giúp [nhóm người dùng] [hoàn thành nhu cầu], từ đó cải thiện [kết quả hoặc chỉ số]. Chúng tôi sẽ kiểm tra giả thuyết bằng [phương pháp và bằng chứng]; giả thuyết được ủng hộ khi [tiêu chí đánh giá].
+> We believe that [change or solution] will help [user group] [fulfill need], thereby improving [outcome or metric]. We will test this hypothesis using [method and evidence]; the hypothesis is supported when [evaluation criteria].
 
-Ví dụ: “Chúng tôi tin rằng hướng dẫn thiết lập theo từng bước sẽ giúp quản trị viên mới mời thành viên và tạo công việc đầu tiên mà không cần hỗ trợ, qua đó rút ngắn thời gian đến giá trị đầu tiên. Chúng tôi sẽ quan sát người dùng mới thực hiện tác vụ và theo dõi tỷ lệ hoàn thành, thời gian hoàn thành cùng số lần cần trợ giúp.”
+For example: “We believe that a step-by-step setup guide will help new administrators invite team members and create their first task without assistance, thereby reducing time to first value. We will observe new users performing the task and track completion rate, completion time, and the number of help requests.”
 
-Trước khi kiểm thử, hãy xác định điều gì sẽ khiến nhóm giữ nguyên, điều chỉnh hoặc bác bỏ giả thuyết. Nếu không có tiêu chí quyết định, kết quả dễ bị diễn giải theo mong muốn ban đầu.
+Before testing, define what will cause the team to keep, adjust, or reject the hypothesis. Without decision criteria, results are easily interpreted in favor of initial expectations.
 
-## 3. Lập bản đồ hành trình và xác định hành trình quan trọng
+## 3. Map Journeys and Identify Critical Journeys
 
-### Hành trình là gì?
+### What Is a Journey?
 
-Hành trình người dùng mô tả chuỗi bước từ khi nhu cầu xuất hiện đến khi người dùng đạt kết quả, bao gồm các điểm chạm với sản phẩm, con người và hệ thống liên quan. Hành trình có thể bắt đầu trước khi người dùng mở ứng dụng và kết thúc sau khi họ hoàn thành thao tác trong ứng dụng.
+A user journey describes the sequence of steps from the moment a need arises until the user achieves the outcome, including touchpoints with the product, people, and related systems. A journey may begin before the user opens the application and end after they finish interacting with the application.
 
-Một luồng giao diện thường mô tả các bước bên trong một chức năng. Hành trình rộng hơn: nó bao gồm mục tiêu, bối cảnh, kỳ vọng, cảm xúc, điểm chạm, chuyển giao giữa các bên và cách xử lý khi có vấn đề. Vì thế, kiểm thử một luồng giao diện thành công chưa đủ để kết luận hành trình đã đáp ứng nhu cầu.
+A UI flow usually describes steps inside a single feature. A journey is broader: it encompasses goals, context, expectations, emotions, touchpoints, handoffs between parties, and how problems are handled. Therefore, testing a UI flow successfully is not enough to conclude that the journey meets the user's need.
 
-### Xác định điểm bắt đầu và kết thúc
+### Define Starting and Ending Points
 
-Trước khi vẽ hành trình, hãy trả lời:
+Before mapping a journey, answer:
 
-- Nhu cầu hoặc sự kiện nào khởi đầu hành trình?
-- Ai khởi đầu và ai tham gia ở các bước tiếp theo?
-- Người dùng xem kết quả nào là hoàn thành?
-- Hành trình có điểm chạm ngoài sản phẩm hay phụ thuộc hệ thống bên thứ ba nào?
-- Điều gì xảy ra sau khi hoàn thành: xác nhận, thông báo, thanh toán, hỗ trợ hay hành động tiếp theo?
+- What need or event initiates the journey?
+- Who initiates it and who participates in subsequent steps?
+- What outcome does the user consider complete?
+- Does the journey have off-product touchpoints or dependencies on third-party systems?
+- What happens after completion: confirmation, notification, payment, support, or a follow-up action?
 
-Phạm vi quá hẹp có thể bỏ sót nguyên nhân thực sự của vấn đề. Phạm vi quá rộng khiến bản đồ khó dùng để ra quyết định. Chọn một mục tiêu cụ thể và theo dõi đủ xa để xác nhận người dùng thực sự đạt được mục tiêu đó.
+Too narrow a scope may miss the real root cause of a problem. Too broad a scope makes the map difficult to use for decision-making. Choose a specific goal and trace far enough to confirm the user truly achieves that goal.
 
-### Ghi lại các bước, điểm chạm và trở ngại
+### Document Steps, Touchpoints, and Obstacles
 
-Với từng bước, nên ghi tối thiểu:
+For each step, document at a minimum:
 
-| Thành phần | Nội dung cần mô tả |
+| Element | What to Describe |
 |---|---|
-| Giai đoạn | Bước lớn trong hành trình |
-| Người thực hiện | Người dùng, quản trị viên, nhân viên hỗ trợ hoặc hệ thống |
-| Mục tiêu tại bước đó | Người thực hiện muốn đạt điều gì |
-| Hành động và điểm chạm | Thao tác trên ứng dụng, email, trang web, cuộc gọi hoặc quy trình nội bộ |
-| Dữ liệu và trạng thái | Dữ liệu đầu vào, quyền truy cập, trạng thái trước và sau thao tác |
-| Kết quả mong đợi | Điều kiện để chuyển sang bước tiếp theo |
-| Trở ngại và rủi ro | Nhầm lẫn, lỗi, chờ đợi, mất dữ liệu, sai quyền hoặc phụ thuộc bên ngoài |
-| Cơ hội cải thiện | Cách giảm công sức, tăng độ rõ ràng hoặc hỗ trợ phục hồi |
+| Stage | Major phase in the journey |
+| Actor | User, administrator, support staff, or system |
+| Step goal | What the actor wants to achieve |
+| Actions and touchpoints | Actions in the app, email, website, phone call, or internal process |
+| Data and state | Input data, access permissions, state before and after the action |
+| Expected outcome | Condition to move to the next step |
+| Obstacles and risks | Confusion, errors, waiting, data loss, wrong permissions, or external dependencies |
+| Improvement opportunities | Ways to reduce effort, increase clarity, or support recovery |
 
-Hãy lập bản đồ cho cả đường đi thuận lợi và các nhánh có khả năng xảy ra. Những nhánh thường bị bỏ qua gồm dữ liệu không hợp lệ, người dùng thiếu quyền, email không đến, mạng bị gián đoạn, dịch vụ bên ngoài không phản hồi, thao tác bị gửi lặp và người dùng cần quay lại sau khi rời giữa chừng.
+Map both the happy path and likely branches. Commonly overlooked branches include invalid data, insufficient permissions, undelivered emails, network interruptions, unresponsive external services, duplicate submissions, and users needing to resume after dropping off mid-way.
 
-Đặc biệt, cần mô tả cách người dùng nhận biết sự cố và tiếp tục công việc. Một thông báo lỗi có thể đúng về mặt kỹ thuật nhưng vẫn khiến hành trình thất bại nếu không chỉ ra nguyên nhân hoặc bước khắc phục.
+In particular, describe how users recognize failures and continue their work. An error message may be technically accurate yet still cause the journey to fail if it does not indicate the cause or recovery step.
 
-### Chọn hành trình quan trọng
+### Select Critical Journeys
 
-Không phải mọi hành trình đều cần cùng mức đầu tư kiểm chứng. Hãy ưu tiên dựa trên các yếu tố:
+Not every journey requires the same level of validation investment. Prioritize based on these factors:
 
-1. **Giá trị kinh doanh:** hành trình có ảnh hưởng trực tiếp đến doanh thu, giữ chân khách hàng, chi phí hoặc mục tiêu chiến lược không?
-2. **Tầm quan trọng với người dùng:** nếu thất bại, người dùng có mất khả năng hoàn thành công việc cốt lõi không?
-3. **Tần suất và phạm vi:** hành trình xảy ra thường xuyên hay ảnh hưởng đến nhiều người dùng hoặc khách hàng?
-4. **Mức độ hậu quả:** lỗi có gây mất dữ liệu, sai giao dịch, lộ thông tin, vi phạm quyền hoặc gián đoạn nghiêm trọng không?
-5. **Độ bất định:** nhóm còn thiếu bằng chứng về nhu cầu, cách hiểu, khả năng sử dụng hoặc tính khả thi không?
-6. **Phụ thuộc:** hành trình có liên quan đến nhiều hệ thống, nhóm vận hành hoặc bên thứ ba không?
+1. **Business value:** does the journey directly impact revenue, customer retention, costs, or strategic objectives?
+2. **Importance to users:** if it fails, do users lose the ability to complete core work?
+3. **Frequency and reach:** does the journey occur frequently or affect many users or customers?
+4. **Severity of consequences:** could failures cause data loss, incorrect transactions, information exposure, permission violations, or severe disruption?
+5. **Uncertainty:** does the team still lack evidence about needs, comprehension, usability, or feasibility?
+6. **Dependencies:** does the journey involve multiple systems, operations teams, or third parties?
 
-Có thể chấm từng yếu tố theo thang điểm thống nhất để hỗ trợ thảo luận, nhưng điểm số chỉ là công cụ so sánh. Hành trình có rủi ro nghiêm trọng về bảo mật, quyền riêng tư, an toàn hoặc tuân thủ cần được xem xét ưu tiên ngay cả khi tần suất thấp.
+Each factor can be scored on a consistent scale to support discussion, though scores are only a comparison tool. Journeys with serious security, privacy, safety, or compliance risks require priority review even if their frequency is low.
 
-Một danh sách ưu tiên tốt giải thích được vì sao hành trình được chọn, ai chịu ảnh hưởng và bằng chứng nào còn thiếu. Tránh xếp hạng chỉ theo số lượt truy cập: một hành trình ít xảy ra nhưng có hậu quả lớn vẫn có thể là trọng yếu.
+A good priority list explains why a journey was selected, who is affected, and what evidence is missing. Avoid ranking solely by traffic volume: an infrequent journey with severe consequences can still be critical.
 
-## 4. Ví dụ: hành trình thiết lập một không gian làm việc SaaS
+## 4. Example: Setting Up a SaaS Workspace
 
-Giả sử nhóm đang xác thực một sản phẩm SaaS giúp các nhóm phối hợp công việc. Đây là ví dụ minh họa cách kết nối người dùng, mục tiêu kinh doanh và hành trình; các chỉ số và giả thuyết cần được điều chỉnh theo dữ liệu thực tế của sản phẩm.
+Suppose a team is validating a SaaS product that helps teams collaborate on work. This is an illustrative example showing how to connect users, business goals, and journeys; actual metrics and hypotheses should be tailored to the product's real data.
 
-### Người dùng và mục tiêu
+### Users and Goals
 
-| Nhóm | Nhu cầu chính | Kết quả kinh doanh liên quan |
+| Group | Primary Need | Related Business Outcome |
 |---|---|---|
-| Quản trị viên nhóm | Thiết lập không gian làm việc, mời thành viên và phân quyền đúng | Tài khoản dùng thử được kích hoạt; giảm công sức triển khai |
-| Thành viên nhóm | Hiểu việc cần làm và hoàn thành công việc đầu tiên | Nhóm sớm nhận được giá trị và có khả năng quay lại |
-| Người mua hoặc quản lý | Biết nhóm có sử dụng hiệu quả và đáp ứng yêu cầu hay không | Tăng khả năng chuyển đổi và gia hạn |
-| Bộ phận IT hoặc bảo mật | Kiểm soát truy cập và xử lý dữ liệu theo chính sách | Giảm rủi ro và hỗ trợ triển khai ở tổ chức |
+| Team administrator | Set up the workspace, invite members, and assign permissions correctly | Trial account is activated; onboarding effort is reduced |
+| Team member | Understand what needs to be done and complete the first task | Team realizes value early and is likely to return |
+| Buyer or manager | Know whether the team is using the product effectively and meeting requirements | Increases conversion and renewal likelihood |
+| IT or security department | Control access and handle data according to policy | Reduces risk and supports organizational rollout |
 
-### Hành trình trọng yếu
+### Critical Journey
 
-| Giai đoạn | Mục tiêu người dùng | Điểm cần xác thực |
+| Stage | User Goal | What Needs Validation |
 |---|---|---|
-| Tạo tài khoản và không gian làm việc | Bắt đầu sử dụng mà không bị mắc ở bước đăng ký | Người dùng hiểu thông tin cần cung cấp; lỗi nhập liệu có hướng dẫn sửa |
-| Cấu hình ban đầu | Thiết lập nhóm và quyền phù hợp | Quyền mặc định dễ hiểu; người quản trị biết ai có thể xem hoặc sửa dữ liệu |
-| Mời thành viên | Đưa đúng người vào không gian làm việc | Lời mời được gửi và nhận; trạng thái lời mời rõ ràng; có cách gửi lại |
-| Tạo công việc đầu tiên | Chuyển từ thiết lập sang công việc thực tế | Thành viên hiểu cách tạo, giao và cập nhật công việc |
-| Quay lại và phối hợp | Tiếp tục công việc cùng nhóm | Thông báo hữu ích; trạng thái được cập nhật nhất quán; người dùng tìm lại được việc cần làm |
+| Create account and workspace | Start using the product without getting stuck at registration | Users understand required information; input errors provide guidance to fix |
+| Initial configuration | Set up appropriate teams and permissions | Default permissions are understandable; admins know who can view or edit data |
+| Invite members | Bring the right people into the workspace | Invitations are sent and received; invitation status is clear; a resend option exists |
+| Create first task | Transition from setup to real work | Members understand how to create, assign, and update tasks |
+| Return and collaborate | Continue working with the team | Notifications are helpful; state updates consistently; users can find pending work |
 
-Từ bản đồ này, nhóm có thể chọn một số giả thuyết:
+From this map, the team can select several hypotheses:
 
-- Quản trị viên mới có thể thiết lập quyền và mời thành viên mà không cần trợ giúp.
-- Thành viên mới có thể hiểu và hoàn thành công việc đầu tiên sau khi nhận lời mời.
-- Nhóm có thể quay lại sản phẩm để tiếp tục công việc mà không phải tạo lại dữ liệu hoặc tìm kiếm quá lâu.
+- New administrators can configure permissions and invite members without assistance.
+- New members can understand and complete their first task after accepting an invitation.
+- Teams can return to the product to continue work without recreating data or spending too long searching.
 
-Các bằng chứng có thể gồm quan sát tác vụ với người dùng đại diện, tỷ lệ lời mời được chấp nhận, tỷ lệ nhóm tạo công việc đầu tiên, thời gian đến giá trị đầu tiên, số lần cần hỗ trợ và tỷ lệ quay lại. Cần kiểm tra cả trường hợp lời mời hết hạn, người nhận đã có tài khoản, người dùng không đủ quyền và thành viên rời nhóm.
+Evidence can include task observation with representative users, invitation acceptance rate, rate of teams creating their first task, time to first value, number of support requests, and retention rate. Edge cases must also be tested, such as expired invitations, recipients who already have an account, users lacking sufficient permissions, and members leaving the team.
 
-Ví dụ này cho thấy một hành trình có thể liên quan đến nhiều vai trò và nhiều chỉ số. Nếu chỉ kiểm thử nút “Gửi lời mời” phản hồi thành công, nhóm vẫn chưa biết người nhận có nhận được lời mời, có tham gia được hay có hoàn thành công việc hay không.
+This example shows that a single journey can involve multiple roles and multiple metrics. Testing only that the “Send Invitation” button returns success still leaves the team unaware of whether the recipient receives the invitation, can join, or can complete a task.
 
-## 5. Chuyển bối cảnh sản phẩm thành chiến lược kiểm thử xác thực
+## 5. Turn Product Context into a Validation Testing Strategy
 
-Sau khi xác định người dùng, mục tiêu và hành trình, hãy nối chúng thành một chuỗi có thể truy vết:
+After identifying users, goals, and journeys, connect them into a traceable chain:
 
-**Nhóm người dùng → Nhu cầu → Mục tiêu kinh doanh → Hành trình → Giả thuyết → Bằng chứng → Quyết định.**
+**User Group → Need → Business Goal → Journey → Hypothesis → Evidence → Decision.**
 
-Mỗi giả thuyết nên gắn với một hành trình và một kết quả cụ thể. Từ đó, nhóm lựa chọn phương pháp phù hợp:
+Each hypothesis should link to a specific journey and a specific outcome. From there, the team selects appropriate methods:
 
-| Câu hỏi cần xác thực | Phương pháp phù hợp | Bằng chứng cần thu thập |
+| Question to Validate | Suitable Method | Evidence to Collect |
 |---|---|---|
-| Người dùng có vấn đề này không và vấn đề có đủ quan trọng không? | Phỏng vấn, quan sát công việc, phân tích yêu cầu hỗ trợ | Tình huống thực tế, tần suất, giải pháp hiện tại và hậu quả |
-| Người dùng có hiểu đề xuất hoặc nguyên mẫu không? | Kiểm thử khái niệm, kiểm thử khả năng sử dụng | Cách diễn giải, điểm nhầm lẫn, mức độ hoàn thành tác vụ |
-| Người dùng có hoàn thành hành trình bằng sản phẩm không? | Kiểm thử tác vụ đầu cuối, thử nghiệm thực địa | Tỷ lệ hoàn thành, thời gian, lỗi, bước cần trợ giúp |
-| Thay đổi có cải thiện hành vi hoặc kết quả không? | Thử nghiệm có đối chứng khi phù hợp, phân tích nhóm người dùng | Chênh lệch chỉ số, độ bất định và chỉ số bảo vệ |
-| Hành trình có đáng tin cậy trong điều kiện thực tế không? | Kiểm thử tích hợp, kiểm thử lỗi và phục hồi, kiểm thử quyền | Trạng thái hệ thống, tính nhất quán dữ liệu, khả năng tiếp tục sau lỗi |
+| Do users have this problem and is it important enough? | Interviews, job observation, support ticket analysis | Real-world scenarios, frequency, current workarounds, and consequences |
+| Do users understand the proposal or prototype? | Concept testing, usability testing | Interpretation, confusion points, task completion level |
+| Can users complete the journey using the product? | End-to-end task testing, field trials | Completion rate, time, errors, steps requiring help |
+| Does the change improve behavior or outcomes? | Controlled experiments where appropriate, cohort analysis | Metric differences, uncertainty, and guardrail metrics |
+| Is the journey reliable under real-world conditions? | Integration testing, failure and recovery testing, permission testing | System state, data consistency, ability to resume after failure |
 
-Kiểm thử xác thực sản phẩm và kiểm thử kỹ thuật bổ trợ cho nhau. Nghiên cứu người dùng có thể cho thấy một giải pháp dễ hiểu nhưng hệ thống vẫn có thể lưu sai dữ liệu. Kiểm thử chức năng có thể chứng minh một nút hoạt động theo yêu cầu nhưng chưa chứng minh người dùng có thể hoàn thành công việc có ý nghĩa. Chiến lược cần kết hợp bằng chứng về giá trị, khả năng sử dụng và hành vi hệ thống tùy theo rủi ro của hành trình.
+Product validation testing and technical testing complement each other. User research may show that a solution is easy to understand, yet the system may still save incorrect data. Functional testing may prove that a button behaves as specified, yet fail to prove users can complete meaningful work. The strategy must combine evidence of value, usability, and system behavior according to the risk of the journey.
 
-Khi thiết kế nghiên cứu hoặc kiểm thử, hãy chọn người tham gia phù hợp với nhóm người dùng đã xác định. Nêu rõ tiêu chí tuyển chọn, bối cảnh sử dụng, thiết bị, quyền hạn và mức độ kinh nghiệm. Nếu chỉ mời những người dùng thành thạo hoặc nội bộ, kết quả có thể không đại diện cho người dùng mới hay nhóm có điều kiện sử dụng khác.
+When designing research or testing, select participants who match the identified user groups. Clearly specify recruitment criteria, usage context, devices, permissions, and experience level. Inviting only power users or internal staff may yield results that do not represent new users or groups with different usage conditions.
 
-Trước khi bắt đầu, thống nhất cách ghi nhận kết quả. Ví dụ: thế nào là hoàn thành thành công, khi nào được tính là cần trợ giúp, lỗi nghiêm trọng được phân loại ra sao và ai có quyền quyết định tiếp tục, điều chỉnh hay dừng giả thuyết. Điều này giúp nhóm diễn giải bằng chứng nhất quán.
+Before starting, agree on how results will be recorded. For instance: what counts as successful completion, when assistance is counted, how severe errors are classified, and who has authority to decide whether to continue, adjust, or stop a hypothesis. This helps the team interpret evidence consistently.
 
-## 6. Các sai lầm thường gặp
+## 6. Common Mistakes
 
-- **Đồng nhất người mua với người dùng:** nhu cầu và tiêu chí thành công của hai nhóm có thể khác nhau; hãy xác định riêng vai trò và ảnh hưởng của họ.
-- **Dùng chân dung giả định làm sự thật:** mọi nhận định chưa có bằng chứng cần được đánh dấu là giả định và đưa vào kế hoạch kiểm chứng.
-- **Chọn chỉ số dễ đo thay cho chỉ số có ý nghĩa:** lượt nhấp hoặc lượt đăng nhập không tự chứng minh người dùng đã nhận được giá trị.
-- **Chỉ vẽ đường đi thuận lợi:** bỏ qua lỗi, quyền truy cập, chờ đợi và phục hồi sẽ làm đánh giá thấp rủi ro thực tế.
-- **Chỉ kiểm thử từng màn hình:** một bước thành công không đảm bảo toàn bộ hành trình hoàn tất.
-- **Bỏ qua chỉ số bảo vệ:** cải thiện chuyển đổi nhưng làm tăng lỗi, khiếu nại hoặc rủi ro dữ liệu có thể khiến kết quả kinh doanh xấu đi.
-- **Không xác định tiêu chí quyết định trước:** nhóm dễ diễn giải kết quả mơ hồ theo kỳ vọng thay vì bằng chứng.
+- **Equating buyers with users:** the needs and success criteria of the two groups may differ; identify their roles and influence separately.
+- **Treating assumed personas as facts:** any claim lacking evidence must be marked as an assumption and included in the validation plan.
+- **Choosing easy-to-measure metrics over meaningful ones:** clicks or logins do not by themselves prove users received value.
+- **Mapping only the happy path:** ignoring errors, access permissions, waiting times, and recovery leads to underestimating real-world risk.
+- **Testing only screen by screen:** one successful step does not guarantee the entire journey completes.
+- **Ignoring guardrail metrics:** improving conversion while increasing errors, complaints, or data risk can worsen business outcomes.
+- **Not defining decision criteria upfront:** teams easily interpret ambiguous results according to expectations rather than evidence.
 
-## 7. Đầu ra cần có trước khi lập kế hoạch kiểm thử
+## 7. Required Outputs Before Test Planning
 
-Một bản tóm tắt bối cảnh sản phẩm đủ dùng nên có các nội dung sau:
+A sufficient product context summary should contain the following:
 
-1. **Phạm vi sản phẩm:** vấn đề sản phẩm giải quyết, ranh giới phạm vi và các hệ thống hoặc bên liên quan quan trọng.
-2. **Nhóm người dùng:** vai trò, nhu cầu, bối cảnh, mức độ ưu tiên và nguồn bằng chứng.
-3. **Mục tiêu kinh doanh:** kết quả mong muốn, chỉ số chính, chỉ số dẫn dắt và chỉ số bảo vệ.
-4. **Hành trình trọng yếu:** điểm bắt đầu, điểm kết thúc, các bước, điểm chạm, phụ thuộc, nhánh lỗi và cách phục hồi.
-5. **Giả thuyết cần xác thực:** nhóm người dùng, nhu cầu, thay đổi, kết quả kỳ vọng và tiêu chí đánh giá.
-6. **Khoảng trống bằng chứng:** điều đã biết, điều đang giả định và câu hỏi cần nghiên cứu thêm.
-7. **Ưu tiên và lý do:** hành trình hoặc giả thuyết nào cần kiểm tra trước, dựa trên giá trị, tần suất, hậu quả và độ bất định.
+1. **Product scope:** the problem the product solves, scope boundaries, and key systems or stakeholders.
+2. **User groups:** roles, needs, context, priority levels, and evidence sources.
+3. **Business goals:** desired outcomes, primary metric, leading indicators, and guardrail metrics.
+4. **Critical journeys:** start point, end point, steps, touchpoints, dependencies, failure branches, and recovery paths.
+5. **Hypotheses to validate:** user group, need, change, expected outcome, and evaluation criteria.
+6. **Evidence gaps:** what is known, what is assumed, and questions needing further research.
+7. **Priorities and rationale:** which journeys or hypotheses need testing first, based on value, frequency, consequences, and uncertainty.
 
-Có thể rà soát bản tóm tắt bằng các câu hỏi sau:
+The summary can be reviewed using the following questions:
 
-- Nhóm có thể giải thích rõ ai là người dùng chính và họ muốn hoàn thành công việc gì không?
-- Mục tiêu kinh doanh có liên hệ trực tiếp với giá trị người dùng không?
-- Các chỉ số có định nghĩa và nguồn dữ liệu đủ rõ để đo không?
-- Hành trình có bao gồm các điểm chạm ngoài giao diện và các nhánh lỗi quan trọng không?
-- Nhóm đã chọn hành trình ưu tiên dựa trên tác động và rủi ro chưa?
-- Mỗi giả thuyết có phương pháp thu thập bằng chứng và tiêu chí ra quyết định không?
-- Những giả định chưa được kiểm chứng đã được ghi rõ chưa?
+- Can the team clearly explain who the primary users are and what job they want to accomplish?
+- Are business goals directly linked to user value?
+- Do the metrics have sufficiently clear definitions and data sources to be measured?
+- Do journeys include off-UI touchpoints and critical failure branches?
+- Has the team selected priority journeys based on impact and risk?
+- Does each hypothesis have an evidence-collection method and decision criteria?
+- Have unvalidated assumptions been clearly documented?
 
-Khi các câu trả lời này đủ rõ, nhóm có thể chuyển sang thiết kế kế hoạch kiểm thử: xác định câu hỏi nghiên cứu, người tham gia, phương pháp, kịch bản, dữ liệu cần ghi nhận và tiêu chí quyết định. Bối cảnh sản phẩm cần được cập nhật khi có bằng chứng mới, khi nhóm người dùng thay đổi hoặc khi mục tiêu kinh doanh chuyển hướng. Đây là đầu vào sống của chiến lược xác thực, không phải tài liệu chỉ lập một lần rồi bỏ quên.
-
+Once these answers are sufficiently clear, the team can move on to designing the test plan: defining research questions, participants, methods, scenarios, data to record, and decision criteria. Product context needs to be updated when new evidence emerges, when user groups change, or when business goals shift. It is a living input to the validation strategy, not a one-off document to be created and forgotten.

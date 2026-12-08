@@ -1,272 +1,272 @@
-# Đánh giá object, tenant và workflow bị ảnh hưởng
+# Assessing Affected Objects, Tenants, and Workflows
 
-Trong chương **Incident response API** của module `SECURITY_API_SECURITY`, khi phát hiện một API bị truy cập trái phép, phạm vi ảnh hưởng phải được đánh giá theo ba lớp: **object** (đối tượng dữ liệu cụ thể), **tenant** (ranh giới khách hàng/tổ chức) và **workflow** (chuỗi bước nghiệp vụ cùng side effect phát sinh). Chỉ đếm số request lỗi hoặc số endpoint bị khai thác không đủ để biết dữ liệu nào đã bị đọc, tài nguyên nào đã bị thay đổi và giao dịch nào cần được đối soát.
+In the **Incident Response API** chapter of the `SECURITY_API_SECURITY` module, when unauthorized API access is detected, impact must be evaluated across three layers: **objects** (specific data entities), **tenants** (customer/organization boundaries), and **workflows** (business step sequences and resulting side effects). Simply counting failed requests or exploited endpoints is insufficient to determine which data was read, which resources were modified, and which transactions require reconciliation.
 
-Một incident có thể bắt đầu từ lỗi object-level authorization ở `GET /invoices/{invoiceId}` nhưng lan sang nhiều tenant nếu ID có thể đoán được. Một lỗi ở `POST /transfers` có thể tạo giao dịch, phát message, gọi payment provider và cập nhật ledger; rollback một bản ghi API không nhất thiết đảo ngược toàn bộ workflow. Vì vậy, điều tra phải dựng lại đường đi từ principal và request tới object, tenant, trạng thái trước/sau và các hệ thống downstream.
+An incident may begin with an object-level authorization flaw on `GET /invoices/{invoiceId}` yet spread across multiple tenants if IDs are guessable. A flaw on `POST /transfers` can create a transaction, emit messages, invoke a payment provider, and update a ledger; rolling back a single API record does not necessarily reverse the entire workflow. Therefore, the investigation must reconstruct the path from principal and request to object, tenant, before/after state, and downstream systems.
 
-Mục tiêu của bước assessment là tạo ra một danh sách ảnh hưởng có căn cứ: object nào có bằng chứng bị truy cập hoặc thay đổi, tenant nào liên quan, workflow nào đã đi qua những bước nào, dữ liệu nào có thể bị lộ và hành động khắc phục nào an toàn. Phải phân biệt rõ **confirmed impact**, **probable impact** và **unknown**; không biến thiếu log thành kết luận rằng không có ảnh hưởng.
+The goal of the assessment step is to produce an evidence-backed impact list: which objects have proof of access or modification, which tenants are involved, which steps each workflow executed, what data may have been exposed, and what remediation actions are safe. Clearly distinguish **confirmed impact**, **probable impact**, and **unknown**; never turn missing logs into a conclusion of no impact.
 
-## Ba lớp phạm vi ảnh hưởng
+## Three Impact Scope Layers
 
-### 1. Object: dữ liệu cụ thể bị truy cập hoặc thay đổi
+### 1. Object: Specific Data Accessed or Modified
 
-Object là tài nguyên mà API thao tác, ví dụ invoice, account, document, profile, transfer, order, API key hoặc permission assignment. Với mỗi object cần xác định:
+An object is a resource operated on by the API, such as an invoice, account, document, profile, transfer, order, API key, or permission assignment. For each object, determine:
 
-- Object ID nội bộ và loại tài nguyên.
-- Tenant/owner hợp lệ tại thời điểm incident.
-- Hành động được thực hiện: read, list, create, update, delete, export, approve, refund hoặc share.
-- Trạng thái trước và sau thao tác.
-- Trường dữ liệu có thể đã được đọc hoặc sửa; phân loại độ nhạy cảm.
-- Principal/client thực hiện và quyết định authorization liên quan.
-- Request/event/transaction ID để nối với audit trail và downstream.
+- Internal object ID and resource type.
+- Legitimate tenant/owner at the time of the incident.
+- Action performed: read, list, create, update, delete, export, approve, refund, or share.
+- State before and after the operation.
+- Data fields that may have been read or modified, and their sensitivity classification.
+- Executing principal/client and related authorization decisions.
+- Request/event/transaction IDs to link with audit trails and downstream systems.
 
-Một lần `GET` thành công có thể là bằng chứng dữ liệu đã được trả về, nhưng access log chỉ có status `200` chưa chứng minh response body chứa trường nào. Ngược lại, log ghi `403` thường chứng minh request bị từ chối ở một lớp, nhưng cần xác nhận không có side effect xảy ra trước khi từ chối. Ghi nhận mức độ chắc chắn cho từng kết luận.
+A successful `GET` may be evidence that data was returned, yet an access log recording only status `200` does not prove which fields the response body contained. Conversely, a `403` log usually proves the request was rejected at one layer, yet you must confirm no side effects occurred prior to rejection. Document the certainty level for each conclusion.
 
-### 2. Tenant: ranh giới dữ liệu và quyền sở hữu
+### 2. Tenant: Data Boundaries and Ownership
 
-Tenant thường đại diện khách hàng, tổ chức, workspace hoặc môi trường dữ liệu tách biệt. Assessment cần xác định cả tenant của principal và tenant sở hữu object tại thời điểm request. Không chỉ nhìn tenant hiện tại vì object có thể đã được chuyển quyền sở hữu, hợp nhất hoặc xóa sau incident.
+Tenants typically represent customers, organizations, workspaces, or isolated data environments. The assessment must identify both the principal's tenant and the tenant owning the object at request time. Do not look only at the current tenant, because an object may have changed ownership, been merged, or been deleted after the incident.
 
-Các câu hỏi quan trọng:
+Key questions:
 
-- Principal thuộc tenant nào theo identity provider và dữ liệu nội bộ?
-- Request có tenant claim/header nào, và giá trị đó có được server xác minh hay chỉ do client gửi?
-- Object thuộc tenant nào tại thời điểm xảy ra thao tác?
-- Có truy cập chéo tenant hay chỉ truy cập trong cùng tenant nhưng vượt quyền owner/role?
-- Có service account hoặc support/admin principal với quyền rộng tham gia không?
-- Một tenant bị ảnh hưởng trực tiếp hay có dữ liệu của tenant khác xuất hiện trong response/export/cache?
+- Which tenant does the principal belong to according to the identity provider and internal records?
+- Which tenant claims/headers did the request carry, and were those values verified by the server or merely client-supplied?
+- Which tenant owned the object at the time of the operation?
+- Was there cross-tenant access, or same-tenant access exceeding owner/role permissions?
+- Was a service account or broad-privilege support/admin principal involved?
+- Was one tenant affected directly, or did another tenant's data appear in responses, exports, or caches?
 
-Tenant ID trong JWT hoặc request header không tự chứng minh quyền trên object. Cần đối chiếu quan hệ principal–tenant–object ở thời điểm incident, cùng policy version được áp dụng.
+A tenant ID inside a JWT or request header does not by itself prove rights over an object. Correlate the principal–tenant–object relationship at the incident timestamp, along with the applied policy version.
 
-### 3. Workflow: chuỗi nghiệp vụ và side effect
+### 3. Workflow: Business Sequence and Side Effects
 
-Workflow là các bước liên kết qua nhiều endpoint, event, queue, worker hoặc dịch vụ bên ngoài. Ví dụ luồng hoàn tiền có thể gồm kiểm tra quyền, tạo refund request, ghi ledger, gửi lệnh tới payment provider, nhận webhook và cập nhật trạng thái đơn hàng.
+A workflow consists of linked steps across multiple endpoints, events, queues, workers, or external services. For instance, a refund flow might involve checking permissions, creating a refund request, recording a ledger entry, calling a payment provider, receiving a webhook, and updating order status.
 
-Với mỗi workflow, cần dựng lại:
+For each workflow, reconstruct:
 
-- Điểm bắt đầu và principal khởi tạo.
-- Các endpoint và action đã được gọi.
-- State transition hợp lệ và state transition thực tế.
-- Event/message đã phát ra, consumer nào đã xử lý và retry/DLQ liên quan.
-- Side effect bên ngoài như thanh toán, gửi thông báo, cấp quyền hoặc export file.
-- Idempotency key, transaction ID và correlation ID.
-- Những bước có thể đảo ngược, cần bù trừ hoặc không thể đảo ngược.
+- Entry point and initiating principal.
+- Endpoints and actions invoked.
+- Valid state transitions vs. actual state transitions.
+- Emitted events/messages, which consumers processed them, and related retries/DLQs.
+- External side effects such as payments, notifications, permission grants, or file exports.
+- Idempotency keys, transaction IDs, and correlation IDs.
+- Which steps are reversible, require compensation, or are irreversible.
 
-Một object có thể chưa đổi trạng thái trong database nhưng workflow đã gửi email, tạo webhook hoặc gọi provider. Assessment chỉ hoàn tất khi đã kiểm tra cả side effect ngoài hệ thống chính.
+An object's database state may not yet have changed even though the workflow already sent an email, triggered a webhook, or called a provider. Assessment is complete only after checking external side effects beyond the core system.
 
-## Phân biệt mức độ bằng chứng
+## Distinguishing Levels of Evidence
 
-Đừng gộp mọi đối tượng nằm trong truy vấn tìm kiếm thành “bị xâm phạm”. Dùng mức độ kết luận thống nhất:
+Do not lump every entity matched by a search query into "compromised." Use consistent conclusion levels:
 
-| Mức | Ý nghĩa | Ví dụ bằng chứng |
+| Level | Meaning | Example Evidence |
 |---|---|---|
-| Confirmed affected | Có bằng chứng trực tiếp request trái phép đã thành công hoặc dữ liệu/side effect đã xảy ra | Audit event allow + response/DB change; provider xác nhận refund; export object được tạo |
-| Probable affected | Dữ liệu cho thấy khả năng cao bị tác động nhưng thiếu một mắt xích xác nhận | Request thành công tới route nhạy cảm, log body bị thiếu, có liên quan principal/object |
-| Exposed but not confirmed accessed | Object nằm trong phạm vi có thể truy cập nhưng chưa có bằng chứng caller đã lấy dữ liệu | BOLA cho phép đọc ID trong tenant khác, nhưng không có access record đủ tin cậy |
-| Attempted/blocked | Có hành vi thử nhưng lớp kiểm soát đã chặn trước khi dữ liệu hoặc side effect bị tác động | Authorization deny được ghi đầy đủ và không có side effect |
-| Unknown | Telemetry, retention hoặc quan hệ dữ liệu không đủ để kết luận | Log gap, trace sampling, ID không ánh xạ được hoặc hệ thống downstream không có audit |
+| Confirmed affected | Direct evidence shows the unauthorized request succeeded or data/side effects occurred | Audit allow event + response/DB change; provider confirms refund; export object created |
+| Probable affected | Data indicates high likelihood of impact, though one confirmation link is missing | Successful request to sensitive route, response body unlogged, principal/object correlation exists |
+| Exposed but not confirmed accessed | Object lay within reachable scope, yet no evidence shows the caller retrieved the data | BOLA allowed reading cross-tenant IDs, but no reliable access record exists |
+| Attempted/blocked | An attempt occurred, but controls blocked it before data or side effects were impacted | Authorization deny fully logged and no side effects occurred |
+| Unknown | Telemetry, retention, or data relationships are insufficient to conclude | Log gaps, trace sampling, unmappable IDs, or downstream system lacks audits |
 
-Phân biệt `exposed` với `accessed` rất quan trọng khi thông báo khách hàng và đánh giá nghĩa vụ xử lý dữ liệu. Nếu không thể xác minh do log thiếu, ghi rõ giới hạn và giữ trạng thái unknown; không diễn giải thành “không có truy cập”.
+Distinguishing `exposed` from `accessed` is critical for customer notifications and evaluating data-handling obligations. If verification is impossible due to missing logs, state the limitation clearly and keep the status as unknown; never interpret it as "no access."
 
-## Quy trình assessment theo từng bước
+## Step-by-Step Assessment Process
 
 ```mermaid
 flowchart TD
-    A[Phát hiện API incident] --> B[Chốt thời gian và nguồn bằng chứng]
-    B --> C[Xác định principal, client và endpoint]
-    C --> D[Liên kết request với object và tenant]
-    D --> E[Dựng state transition và workflow]
-    E --> F[Kiểm tra downstream, event và side effect]
-    F --> G[Phân loại confirmed / probable / unknown]
-    G --> H[Ước lượng data exposure và integrity impact]
-    H --> I[Containment và remediation theo phạm vi]
-    I --> J[Đối soát, xác minh và đóng incident]
+    A[Detect API incident] --> B[Lock time window and evidence sources]
+    B --> C[Identify principal, client, and endpoint]
+    C --> D[Link requests to objects and tenants]
+    D --> E[Reconstruct state transitions and workflows]
+    E --> F[Inspect downstreams, events, and side effects]
+    F --> G[Classify confirmed / probable / unknown]
+    G --> H[Estimate data exposure and integrity impact]
+    H --> I[Contain and remediate by scope]
+    I --> J[Reconcile, verify, and close incident]
 ```
 
-### Bước 1: Chốt cửa sổ thời gian và giữ bằng chứng
+### Step 1: Lock the Time Window and Preserve Evidence
 
-Xác định thời điểm phát hiện, thời điểm khai thác sớm nhất có thể và thời điểm containment. Không chỉ lấy thời gian từ alert: cần xem lần đầu code/config/policy lỗi được triển khai, lần đầu request bất thường xuất hiện và thời điểm credential có thể bị lộ.
+Determine detection time, earliest plausible exploitation time, and containment time. Do not use only alert timestamps: check when flawed code/config/policy was first deployed, when abnormal requests first appeared, and when credentials could have been exposed.
 
-Ghi rõ timezone và chuẩn hóa timestamp về UTC. Kiểm tra clock skew giữa gateway, application, database, message broker và provider. Nếu đồng hồ lệch, tạo khoảng sai số thay vì giả định thứ tự sự kiện chính xác tuyệt đối.
+Specify timezones and normalize timestamps to UTC. Check clock skew among gateways, applications, databases, message brokers, and providers. If clocks diverge, establish error margins instead of assuming absolute event ordering.
 
-Trước khi thay đổi hệ thống, bảo toàn log, audit event, trace, database audit, deployment manifest, policy version, gateway config, identity event và provider report liên quan. Xuất bằng chứng theo quy trình được phê duyệt, giữ metadata về nguồn, thời điểm thu thập, người thực hiện và checksum nếu cần chứng minh tính toàn vẹn.
+Before modifying systems, preserve relevant logs, audit events, traces, database audits, deployment manifests, policy versions, gateway configs, identity events, and provider reports. Export evidence via approved procedures, retaining source metadata, collection timestamps, collectors, and checksums if integrity proof is required.
 
-Không sao chép raw token, password hoặc payload nhạy cảm vào ticket/chat. Nếu bằng chứng có PII hoặc secret, lưu trong kho incident hạn chế quyền; trong tài liệu điều phối chỉ dùng reference và mã đã che. Việc bảo toàn bằng chứng không được làm chậm containment khi hành vi khai thác vẫn đang tiếp diễn.
+Never copy raw tokens, passwords, or sensitive payloads into tickets/chats. If evidence contains PII or secrets, store it in a restricted incident repository; use redacted references and masked identifiers in coordination documents. Evidence preservation must never delay containment when active exploitation continues.
 
-### Bước 2: Xác định principal, client và điểm vào
+### Step 2: Identify Principal, Client, and Entry Point
 
-Thu thập các định danh có thể liên kết request:
+Collect identifiers capable of linking requests:
 
-- User/service principal ID, issuer, client ID, workload identity hoặc API key ID.
-- Authentication method, thời điểm xác thực, token/key version và trạng thái revoke.
-- Source IP được xác định từ trusted proxy chain, không tin header forwarding do client tự gửi.
-- Request ID, trace ID, session reference và correlation ID.
-- Gateway route, HTTP method, route template, API version và service nhận request.
-- Policy/authentication configuration version tại thời điểm xảy ra sự kiện.
+- User/service principal ID, issuer, client ID, workload identity, or API key ID.
+- Authentication method, authentication timestamp, token/key version, and revocation status.
+- Source IP determined from a trusted proxy chain; never trust client-supplied forwarding headers.
+- Request ID, trace ID, session reference, and correlation ID.
+- Gateway route, HTTP method, route template, API version, and receiving service.
+- Policy/authentication configuration version at event time.
 
-Không dùng IP làm danh tính duy nhất. Một IP có thể đại diện nhiều user sau NAT; attacker có thể thay IP qua proxy; service account có thể gọi từ nhiều node. Cần kết hợp principal, credential ID, network context và hành vi.
+Never rely on IP as sole identity. One IP can represent many users behind NAT; attackers rotate IPs via proxies; service accounts call from multiple nodes. Combine principal, credential ID, network context, and behavior.
 
-Nếu credential có khả năng bị lộ, xác định mọi service/tenant sử dụng credential đó, quyền được cấp, thời gian hiệu lực và các lần refresh/rotation. Một API key dùng chung cho nhiều integration khiến blast radius lớn hơn một credential riêng theo client.
+If a credential is likely exposed, identify every service/tenant using that credential, granted permissions, validity window, and refreshes/rotations. An API key shared across integrations creates a larger blast radius than a per-client credential.
 
-### Bước 3: Liên kết request với object và tenant
+### Step 3: Link Requests to Objects and Tenants
 
-Tạo tập dữ liệu điều tra theo các chiều:
+Build an investigative dataset across these dimensions:
 
-1. Principal/client bị nghi ngờ.
-2. Route và action có lỗi hoặc policy bị bypass.
-3. Cửa sổ thời gian liên quan.
-4. Object ID, resource type và tenant context.
-5. Decision event, response status và kết quả truy vấn/database.
+1. Suspected principal/client.
+2. Flawed route and action or bypassed policy.
+3. Relevant time window.
+4. Object ID, resource type, and tenant context.
+5. Decision events, response statuses, and query/database outcomes.
 
-Ưu tiên route template thay vì URL đầy đủ để nhóm request, nhưng giữ resource reference đã được bảo vệ trong kho bằng chứng nếu cần xác định object cụ thể. Đối chiếu ID từ request với object owner/tenant tại thời điểm incident, không dựa vào tenant header chưa xác minh.
+Prefer route templates over full URLs when grouping requests, while keeping protected resource references in the evidence store if individual objects must be identified. Cross-check request IDs against object owners/tenants at the incident timestamp rather than relying on unverified tenant headers.
 
-Một bảng impact ledger có thể dùng cấu trúc:
+An impact ledger table can use the following structure:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| `incidentId` | Mã incident |
-| `principalRef` | User/client/service đã được xác minh hoặc đang điều tra |
-| `tenantRef` | Tenant sở hữu hoặc tenant context liên quan |
-| `resourceType` / `resourceRef` | Object bị đọc/thay đổi hoặc có thể bị truy cập |
+| `incidentId` | Incident ID |
+| `principalRef` | Verified or investigated user/client/service |
+| `tenantRef` | Owning tenant or related tenant context |
+| `resourceType` / `resourceRef` | Object read/modified or reachable |
 | `action` | Read/update/delete/export/approve/refund... |
-| `firstSeen` / `lastSeen` | Khoảng thời gian quan sát được |
-| `evidenceRefs` | Request, decision, DB audit, event hoặc provider reference |
+| `firstSeen` / `lastSeen` | Observed timeframe |
+| `evidenceRefs` | Request, decision, DB audit, event, or provider references |
 | `impactLevel` | Confirmed/probable/exposed/blocked/unknown |
-| `dataClass` | Phân loại dữ liệu liên quan |
-| `workflowRef` | Giao dịch hoặc workflow bị ảnh hưởng |
-| `remediationState` | Chưa xử lý/đã cô lập/đã đối soát/đã khôi phục |
+| `dataClass` | Relevant data classification |
+| `workflowRef` | Affected transaction or workflow |
+| `remediationState` | Unhandled/isolated/reconciled/restored |
 
-Impact ledger phải lưu ở nơi có access control và audit. Không dùng spreadsheet chia sẻ rộng chứa raw customer ID, PII hoặc payload.
+Impact ledgers must reside in access-controlled, audited storage. Never use widely shared spreadsheets containing raw customer IDs, PII, or payloads.
 
-### Bước 4: Xác định object có thể bị truy cập và object đã bị truy cập
+### Step 4: Distinguish Potentially Accessible vs. Actually Accessed Objects
 
-Với lỗi BOLA/IDOR, phạm vi có thể rộng hơn các ID xuất hiện trong log. Cần xác định cách attacker có thể tạo hoặc khám phá ID:
+For BOLA/IDOR flaws, scope can extend beyond IDs appearing in logs. Determine how an attacker could generate or discover IDs:
 
-- ID tuần tự, UUID, slug, search filter, export endpoint hay bulk operation.
-- Endpoint list/search có trả object reference của nhiều tenant không?
-- Nested resource có kiểm tra quyền độc lập không, ví dụ `/accounts/{id}/documents/{docId}`?
-- Batch API có kiểm tra authorization cho từng phần tử hay chỉ kiểm tra request-level?
-- GraphQL resolver, download URL, attachment hoặc cache có bypass policy ở route chính không?
-- Có endpoint phụ như preview, count, autocomplete, webhook status hoặc report export tiết lộ cùng object không?
+- Sequential IDs, UUIDs, slugs, search filters, export endpoints, or bulk operations.
+- Do list/search endpoints return object references across multiple tenants?
+- Do nested resources enforce independent permission checks, e.g., `/accounts/{id}/documents/{docId}`?
+- Do batch APIs check authorization per element or only at the request level?
+- Do GraphQL resolvers, download URLs, attachments, or caches bypass the main route's policy?
+- Do secondary endpoints like previews, counts, autocomplete, webhook status, or report exports expose the same objects?
 
-Phân biệt các tập:
+Separate these sets:
 
-- **Observed objects:** object có request/event cụ thể trong bằng chứng.
-- **Potentially accessible objects:** object nằm trong miền mà lỗi policy có thể cho phép truy cập.
-- **Confirmed read objects:** object có bằng chứng response/data đã được trả về hoặc truy xuất trái phép.
-- **Modified objects:** object có bằng chứng state/field đã thay đổi.
+- **Observed objects:** objects with specific requests/events in evidence.
+- **Potentially accessible objects:** objects within the domain a policy flaw could permit accessing.
+- **Confirmed read objects:** objects with evidence that responses/data were returned or retrieved without authorization.
+- **Modified objects:** objects with evidence that states/fields were altered.
 
-Không mặc định toàn bộ object có ID trong khoảng số là bị đọc. Ngược lại, nếu endpoint bulk/list trả nhiều bản ghi trong một response, một request có thể làm lộ hàng nghìn object dù log chỉ có một dòng. Cần xác định semantics của endpoint và số bản ghi trả về.
+Do not assume every object with a numeric ID in a range was read. Conversely, if a bulk/list endpoint returns many records in a single response, one request can expose thousands of objects even though logs show only one line. Determine endpoint semantics and returned record counts.
 
-### Bước 5: Dựng lại state transition và workflow
+### Step 5: Reconstruct State Transitions and Workflows
 
-Với mỗi thao tác ghi, so sánh state trước/sau từ nguồn dữ liệu có thẩm quyền: database audit, event sourcing log, ledger, outbox, message broker, provider API hoặc business audit event.
+For each write operation, compare before/after states from authoritative data sources: database audits, event sourcing logs, ledgers, outboxes, message brokers, provider APIs, or business audit events.
 
-Kiểm tra:
+Check:
 
-- Object được tạo, cập nhật, xóa, chuyển owner hoặc đổi tenant không?
-- Có thay đổi role, permission, API key, membership hoặc account setting không?
-- Có chuyển trạng thái vượt qua state machine hợp lệ không, ví dụ `PENDING` sang `SETTLED` mà thiếu bước xác nhận?
-- Có side effect như thanh toán, refund, phát hành hóa đơn, gửi email, tạo file hoặc gọi webhook không?
-- Retry có tạo bản ghi hoặc side effect trùng không?
-- Event đã vào queue, retry queue hoặc DLQ chưa; consumer nào đã xử lý?
-- Có tác vụ async chạy sau thời điểm containment nhưng dùng command đã được enqueue trước đó không?
+- Was an object created, updated, deleted, ownership-transferred, or moved across tenants?
+- Were roles, permissions, API keys, memberships, or account settings altered?
+- Did state transitions bypass valid state-machine sequences, e.g., `PENDING` directly to `SETTLED` without confirmation?
+- Were side effects triggered, such as payments, refunds, invoice issuance, emails, file generation, or webhook calls?
+- Did retries create duplicate records or side effects?
+- Did events enter queues, retry queues, or DLQs; which consumers processed them?
+- Did async tasks execute after containment using commands enqueued earlier?
 
-Không chỉ nhìn trạng thái cuối. Một workflow có thể đã đi qua bước nhạy cảm rồi mới rollback. Cần lịch sử chuyển trạng thái, thời điểm commit, event sequence và xác nhận từ hệ thống downstream.
+Do not inspect only the final state. A workflow may have passed through a sensitive step before rolling back. State transition history, commit timestamps, event sequences, and downstream confirmations are required.
 
-### Bước 6: Đánh giá data exposure và integrity impact
+### Step 6: Evaluate Data Exposure and Integrity Impact
 
-Đánh giá riêng tính bí mật, toàn vẹn và khả dụng:
+Assess confidentiality, integrity, and availability separately:
 
-| Nhóm tác động | Câu hỏi điều tra |
+| Impact Group | Investigative Questions |
 |---|---|
-| Confidentiality | Dữ liệu nào đã được trả về, export, tải xuống hoặc gửi tới client không được phép? |
-| Integrity | Object, owner, permission, balance, status hoặc workflow nào bị thay đổi? |
-| Availability | Object bị xóa/khóa, quota bị tiêu thụ, queue bị làm đầy hoặc API bị gián đoạn không? |
-| Credential | Token/key/session nào bị sử dụng trái phép hoặc có thể đã bị lộ? |
-| Downstream | Search index, cache, data lake, email, webhook hoặc provider có bản sao/side effect nào? |
+| Confidentiality | What data was returned, exported, downloaded, or sent to unauthorized clients? |
+| Integrity | Which objects, owners, permissions, balances, statuses, or workflows were altered? |
+| Availability | Were objects deleted/locked, quotas exhausted, queues saturated, or APIs disrupted? |
+| Credential | Which tokens, keys, or sessions were used without authorization or may have leaked? |
+| Downstream | Do search indexes, caches, data lakes, emails, webhooks, or providers hold copies or side effects? |
 
-Phân loại dữ liệu theo nội dung thực tế: public, internal, confidential, personal data, financial/regulated hoặc secret. Đánh giá số chủ thể, số tenant, loại trường và khoảng thời gian bị ảnh hưởng. Không chỉ dùng số object để xác định mức độ nghiêm trọng; một object chứa khóa ký hoặc thông tin thanh toán có thể có tác động lớn hơn nhiều bản ghi ít nhạy cảm.
+Classify data by actual content: public, internal, confidential, personal data, financial/regulated, or secret. Assess affected subjects, tenant counts, field types, and timeframes. Never rely solely on object counts to gauge severity; a single object holding signing keys or payment details can carry greater impact than many low-sensitivity records.
 
-### Bước 7: Xác định ranh giới tenant và blast radius
+### Step 7: Determine Tenant Boundaries and Blast Radius
 
-Lập ma trận tenant × principal × action × resource type. Mục đích là xác định tenant nào là nguồn, tenant nào là đích và có truy cập ngang (cross-tenant) hay không.
+Build a tenant × principal × action × resource type matrix. The goal is to identify source tenants, target tenants, and whether horizontal (cross-tenant) access occurred.
 
-Ví dụ ma trận:
+Example matrix:
 
-| Principal | Tenant của principal | Tenant của object | Action | Kết luận sơ bộ |
+| Principal | Principal's Tenant | Object's Tenant | Action | Preliminary Conclusion |
 |---|---|---|---|---|
-| User A | Tenant A | Tenant A | `invoice:read` | Cùng tenant; vẫn kiểm tra owner/role |
-| User A | Tenant A | Tenant B | `invoice:read` | Cross-tenant; xác minh response và policy |
-| Service X | System scope | Tenant B | `invoice:export` | Kiểm tra workload permission và mục đích job |
-| Admin/support | Support scope | Tenant C | `account:update` | Kiểm tra approval, break-glass và audit trail |
+| User A | Tenant A | Tenant A | `invoice:read` | Same tenant; still verify owner/role |
+| User A | Tenant A | Tenant B | `invoice:read` | Cross-tenant; verify response and policy |
+| Service X | System scope | Tenant B | `invoice:export` | Check workload permissions and job purpose |
+| Admin/support | Support scope | Tenant C | `account:update` | Check approvals, break-glass, and audit trail |
 
-Không kết luận một service account truy cập nhiều tenant là bất thường nếu nó được thiết kế làm worker đa tenant. Cần so sánh với workload identity, scope, job assignment và policy đã được phê duyệt. Ngược lại, một service account có quyền rộng không chứng minh mọi truy cập của nó đều hợp lệ.
+Do not automatically treat a service account accessing multiple tenants as abnormal if it is designed as a multi-tenant worker. Compare against its workload identity, scope, job assignment, and approved policies. Conversely, a broad-privilege service account does not prove all of its accesses were legitimate.
 
-Tìm các đường lan truyền:
+Look for propagation paths:
 
-- Tenant ID bị lấy từ request body/header thay vì principal context.
-- Cache key thiếu tenant hoặc principal scope.
-- Search index dùng chung nhưng filter tenant bị bỏ sót.
-- Export/report chạy bằng service identity có quyền rộng.
-- Object được chia sẻ qua link/public URL hoặc signed URL có thời hạn quá dài.
-- Event/queue không mang tenant context đáng tin cậy hoặc consumer không xác minh nó.
+- Tenant IDs taken from request bodies/headers instead of principal context.
+- Cache keys missing tenant or principal scope.
+- Shared search indexes missing tenant filters.
+- Exports/reports running under broad-privilege service identities.
+- Objects shared via public links/URLs or overly long-lived signed URLs.
+- Events/queues lacking trusted tenant context or consumers failing to verify it.
 
-### Bước 8: Xác định giới hạn của telemetry
+### Step 8: Identify Telemetry Limitations
 
-Trước khi kết luận không có truy cập, xác minh log có đủ độ bao phủ:
+Before concluding no access occurred, confirm logs have sufficient coverage:
 
-- Access log có bật trên mọi gateway/region/replica không?
-- Authorization decision event có ghi cả ALLOW và DENY cho action nhạy cảm không?
-- Log có sampling, drop, buffer overflow hoặc retention hết hạn không?
-- Có request đi thẳng vào backend bỏ qua gateway không?
-- Database audit, object storage access log và provider audit có được bật không?
-- Trace ID có được truyền xuyên service và có bị thay đổi không?
-- Đồng hồ giữa các hệ thống có lệch không?
-- Có khoảng thời gian deployment/incident mà collector bị gián đoạn không?
+- Are access logs enabled across all gateways, regions, and replicas?
+- Do authorization decision events log both ALLOW and DENY for sensitive actions?
+- Were logs sampled, dropped, buffer-overflowed, or expired from retention?
+- Can requests bypass the gateway directly to the backend?
+- Are database audits, object storage access logs, and provider audits enabled?
+- Are trace IDs propagated across services without alteration?
+- Are clocks skewed across systems?
+- Were collectors disrupted during deployments or the incident?
 
-Ghi rõ khoảng trống telemetry trong báo cáo. Nếu một endpoint không ghi response size hoặc object reference, có thể không xác định được số bản ghi đã trả về. Nếu không có audit ở downstream, không thể chỉ dựa vào log API để khẳng định provider chưa thực hiện giao dịch.
+Document telemetry gaps clearly in the report. If an endpoint omits response sizes or object references, returned record counts may be indeterminable. Without downstream audits, API logs alone cannot confirm a provider did not execute a transaction.
 
-## Containment dựa trên phạm vi ảnh hưởng
+## Containment Based on Impact Scope
 
-Assessment và containment thường diễn ra song song. Nếu khai thác vẫn đang tiếp diễn, áp dụng biện pháp ngăn chặn ngay theo runbook; đồng thời tiếp tục mở rộng impact ledger. Chọn biện pháp hẹp nhất đủ dừng hành vi, tránh vô tình làm gián đoạn toàn bộ tenant hoặc xóa bằng chứng.
+Assessment and containment typically run in parallel. If exploitation is ongoing, apply blocking controls immediately per runbook while continuing to expand the impact ledger. Choose the narrowest measure sufficient to stop the behavior, avoiding unnecessary outages across all tenants or destruction of evidence.
 
-Các lựa chọn có thể gồm:
+Options may include:
 
-- Thu hồi/rotate credential, API key, session hoặc signing key bị nghi ngờ.
-- Tắt route, method hoặc feature cụ thể bằng gateway policy/feature flag.
-- Siết object-level/tenant authorization tại service sở hữu dữ liệu.
-- Tạm dừng export, bulk operation, refund hoặc workflow có side effect.
-- Chặn principal/client cụ thể hoặc thu hẹp scope; chỉ chặn IP/subnet khi bằng chứng cho thấy phù hợp.
-- Tạm dừng consumer/worker liên quan nếu command độc hại vẫn đang nằm trong queue; bảo toàn message và metadata trước khi xử lý.
-- Vô hiệu hóa signed URL hoặc link chia sẻ còn hiệu lực.
-- Tăng giám sát cho object/tenant/route có rủi ro cao.
+- Revoking/rotating suspected credentials, API keys, sessions, or signing keys.
+- Disabling specific routes, methods, or features via gateway policies or feature flags.
+- Tightening object-level/tenant authorization at the data-owning service.
+- Pausing exports, bulk operations, refunds, or workflows with side effects.
+- Blocking specific principals/clients or narrowing scopes; block IPs/subnets only when supported by evidence.
+- Pausing related consumers/workers if malicious commands remain in queues; preserve messages and metadata before processing.
+- Invalidating active signed URLs or share links.
+- Increasing monitoring on high-risk objects, tenants, and routes.
 
-Không xóa object, queue hoặc log để “dọn sạch” incident trước khi bảo toàn bằng chứng và đánh giá side effect. Không tự động reset trạng thái hàng loạt nếu chưa biết state machine và tác động tài chính/pháp lý.
+Never delete objects, queues, or logs to "clean up" an incident before preserving evidence and assessing side effects. Never perform bulk state resets without understanding the state machine and financial/legal implications.
 
-## Ví dụ: BOLA làm lộ invoice giữa hai tenant
+## Example: BOLA Exposing Invoices Between Two Tenants
 
-Giả sử endpoint:
+Suppose an endpoint is:
 
 ```http
 GET /api/invoices/{invoiceId}
 Authorization: Bearer <token>
 ```
 
-Ứng dụng xác thực JWT đúng nhưng truy vấn invoice chỉ theo `invoiceId`, không ràng buộc tenant/owner. Attacker thuộc Tenant A có thể đoán hoặc thu thập ID của invoice thuộc Tenant B.
+The application validates the JWT properly, yet queries invoices solely by `invoiceId` without binding tenant/owner. An attacker in Tenant A can guess or harvest Tenant B invoice IDs.
 
-### Cách điều tra
+### Investigation Approach
 
-1. Xác định thời điểm phiên bản code thiếu điều kiện tenant được triển khai và thời điểm bản sửa có hiệu lực.
-2. Tìm các request tới route template theo principal/client, IP đã xác minh từ proxy chain, thời gian và request ID.
-3. Đối chiếu invoice ID trong log hoặc query audit với owner/tenant tại thời điểm truy cập.
-4. So sánh principal tenant với object tenant; đánh dấu cross-tenant request.
-5. Xác minh response thực tế: status, response size, field set, download/export event hoặc evidence ở gateway/trace.
-6. Phân loại từng invoice: confirmed read, probable read, attempted/blocked hoặc unknown.
-7. Tìm các endpoint liên quan như invoice list, PDF download, attachment, export và search.
-8. Kiểm tra cache key, CDN, signed URL và bản sao trong search index.
-9. Xác định tenant bị ảnh hưởng và dữ liệu nhạy cảm trong invoice.
+1. Identify when the code version lacking the tenant predicate was deployed and when the fix took effect.
+2. Search requests to the route template by principal/client, verified IP from the proxy chain, time, and request ID.
+3. Cross-reference invoice IDs in logs or query audits with the owner/tenant at access time.
+4. Compare principal tenant against object tenant; flag cross-tenant requests.
+5. Verify actual responses: status, response size, field set, download/export events, or gateway/trace evidence.
+6. Classify each invoice: confirmed read, probable read, attempted/blocked, or unknown.
+7. Check related endpoints such as invoice lists, PDF downloads, attachments, exports, and search.
+8. Inspect cache keys, CDNs, signed URLs, and copies in search indexes.
+9. Identify affected tenants and sensitive data inside those invoices.
 
-Ví dụ query điều tra dưới đây là pseudocode, không phải SQL dùng trực tiếp:
+The investigative query below is pseudocode, not production-ready SQL:
 
 ```sql
 SELECT
@@ -283,101 +283,101 @@ WHERE route_template = 'GET /api/invoices/{invoiceId}'
   AND principal_tenant_ref <> resource_tenant_at_event;
 ```
 
-Query cần chạy trên kho bằng chứng đã được phân quyền, với timestamp, schema và tenant mapping đúng thời điểm. Nếu event log không có `resource_tenant_at_event`, phải join với audit/history table hoặc nguồn dữ liệu lịch sử đáng tin cậy; không dùng tenant hiện tại một cách mù quáng.
+Queries must run against an access-controlled evidence store using accurate timestamps, schemas, and historical tenant mappings. If event logs lack `resource_tenant_at_event`, join against audit/history tables or reliable historical sources; never blindly rely on current tenant ownership.
 
-### Containment và phục hồi
+### Containment and Recovery
 
-- Sửa authorization tại service sở hữu invoice: kiểm tra principal, action và tenant/owner ở mỗi request.
-- Tạm tắt route download/export nếu không thể xác minh quyền an toàn ngay.
-- Thu hồi credential của principal bị chiếm quyền nếu có bằng chứng compromise; không khóa toàn Tenant A chỉ vì một user của tenant đó gây ra incident.
-- Kiểm tra dữ liệu invoice có bị tải xuống hoặc gửi ra ngoài; xác minh CDN/cache/signed URL.
-- Nếu chỉ có read exposure, không sửa nội dung invoice để “khắc phục”; xử lý thông báo và biện pháp dữ liệu theo đánh giá privacy/legal.
-- Nếu có object bị sửa, khôi phục từ audit history hoặc quy trình nghiệp vụ có phê duyệt; đối soát các side effect downstream.
-- Chạy regression test với principal Tenant A truy cập invoice Tenant B và các trường hợp owner/admin/support hợp lệ.
+- Fix authorization in the invoice-owning service: check principal, action, and tenant/owner on every request.
+- Temporarily disable download/export routes if permissions cannot be verified safely right away.
+- Revoke credentials of compromised principals if compromise is proven; never lock out all of Tenant A simply because one user in that tenant caused the incident.
+- Check whether invoice data was downloaded or exfiltrated; verify CDNs, caches, and signed URLs.
+- For read-only exposure, do not alter invoice contents as a "fix"; handle notifications and data measures per privacy/legal assessment.
+- If objects were modified, restore from audit history or approved business workflows; reconcile downstream side effects.
+- Run regression tests with a Tenant A principal accessing Tenant B invoices, alongside valid owner/admin/support cases.
 
-## Đánh giá workflow có side effect tài chính hoặc quyền hạn
+## Assessing Workflows with Financial or Privilege Side Effects
 
-Với workflow như chuyển tiền, refund, cấp role, reset credential hoặc thay đổi tenant membership, cần kiểm tra toàn bộ chuỗi sự kiện.
+For workflows like fund transfers, refunds, role grants, credential resets, or tenant membership changes, inspect the entire event chain.
 
-| Thành phần | Bằng chứng cần đối chiếu |
+| Component | Evidence to Reconcile |
 |---|---|
 | API request | Principal, action, object, idempotency key, request/trace ID |
 | Authorization | Decision, policy version, scope, tenant/owner context |
 | Database | Transaction commit, before/after state, actor, audit sequence |
-| Outbox/message broker | Event ID, topic, partition/offset, publish/consume time, retry/DLQ |
+| Outbox/message broker | Event ID, topic, partition/offset, publish/consume times, retry/DLQ |
 | Worker | Workload identity, command validation, processing state, retry count |
 | External provider | Provider transaction/reference, status, amount, destination, webhook callback |
-| Notification/export | Email/SMS recipient, generated file, download/share event |
+| Notification/export | Email/SMS recipients, generated files, download/share events |
 
-Nếu cần đảo ngược giao dịch, dùng quy trình bù trừ nghiệp vụ (compensating action) đã được phê duyệt. Không xóa event hoặc sửa ledger trực tiếp để làm cho trạng thái hiển thị “đúng”. Với thanh toán, đối chiếu provider settlement và ledger; với quyền hạn, xác định mọi token/session đã được cấp trước khi role bị thu hồi.
+When reversing transactions, use approved business compensating actions. Never delete events or manually patch ledgers just to make displayed state look "correct." For payments, reconcile provider settlements with ledgers; for privileges, identify all tokens/sessions issued before roles were revoked.
 
-## Báo cáo kết quả assessment
+## Reporting Assessment Results
 
-Một báo cáo incident nên có các phần:
+An incident report should contain these sections:
 
-1. **Summary:** loại lỗi API, thời điểm, trạng thái containment và mức độ chắc chắn.
-2. **Root cause:** endpoint, policy/code/config bị lỗi và điều kiện khai thác.
-3. **Principal/client:** user, API client, service account hoặc credential liên quan.
-4. **Object impact:** loại object, số lượng, hành động và trạng thái confirmed/probable/unknown.
-5. **Tenant impact:** tenant nguồn/đích, cross-tenant exposure và số tenant liên quan.
-6. **Workflow impact:** state transition, event, worker, provider và side effect.
-7. **Data impact:** loại trường dữ liệu, mức độ nhạy cảm, confidentiality/integrity/availability.
-8. **Evidence and gaps:** nguồn log, retention, sampling, timestamp skew và giới hạn kết luận.
-9. **Containment/recovery:** hành động đã thực hiện, object đã đối soát, credential đã rotate và bước còn lại.
-10. **Follow-up:** code/policy fix, regression test, monitoring, owner và deadline.
+1. **Summary:** API flaw type, timing, containment status, and certainty level.
+2. **Root cause:** faulty endpoint, policy/code/config, and exploitation conditions.
+3. **Principal/client:** involved users, API clients, service accounts, or credentials.
+4. **Object impact:** object types, counts, actions, and confirmed/probable/unknown status.
+5. **Tenant impact:** source/target tenants, cross-tenant exposure, and affected tenant counts.
+6. **Workflow impact:** state transitions, events, workers, providers, and side effects.
+7. **Data impact:** field types, sensitivity, confidentiality/integrity/availability.
+8. **Evidence and gaps:** log sources, retention, sampling, timestamp skew, and conclusion limits.
+9. **Containment/recovery:** actions taken, reconciled objects, rotated credentials, and remaining steps.
+10. **Follow-up:** code/policy fixes, regression tests, monitoring, owners, and deadlines.
 
-Chỉ đưa dữ liệu tối thiểu vào báo cáo phân phối rộng. Danh sách object/tenant cụ thể hoặc bằng chứng có PII nên nằm trong phụ lục hạn chế quyền.
+Include only minimal details in broadly distributed reports. Specific object/tenant lists or evidence containing PII belong in restricted appendices.
 
-## Kiểm thử khả năng đánh giá impact
+## Testing Impact Assessment Capabilities
 
-Không chỉ kiểm thử code fix; cần kiểm tra liệu hệ thống có tạo đủ bằng chứng để incident responder xác định object, tenant và workflow hay không.
+Do not test only the code fix; verify whether the system produces enough evidence for responders to pinpoint affected objects, tenants, and workflows.
 
-| Tình huống diễn tập | Bằng chứng mong đợi |
+| Drill Scenario | Expected Evidence |
 |---|---|
-| User Tenant A đọc object Tenant B | Authorization deny/allow decision, principal tenant, object tenant và request ID |
-| User cùng tenant nhưng không phải owner | Owner/relationship context và reason code |
-| Bulk export trả nhiều object | Export job ID, danh sách/count object, tenant scope và download audit |
-| Update object thành công | Before/after state hoặc audit diff có giới hạn dữ liệu |
-| Workflow phát event async | Event ID, producer/consumer identity, offset/status và retry history |
-| Refund qua provider | Internal transaction ID và provider reference/status |
-| Credential service account bị revoke | Thời điểm revoke, request cuối cùng và mọi workload sử dụng credential |
-| Gateway bị bypass | Backend access log và network evidence nhận diện đường vào trực tiếp |
-| Log sampling/collector outage | Báo cáo thể hiện telemetry gap, không kết luận no impact |
-| Cache trả object sai tenant | Cache key, tenant context, hit/miss và object reference |
-| Restore dữ liệu sau incident | Audit history, deletion/permission state và side effect đã đối soát |
+| Tenant A user reads Tenant B object | Authorization allow/deny decision, principal tenant, object tenant, and request ID |
+| Same-tenant non-owner user | Owner/relationship context and reason code |
+| Bulk export returning many objects | Export job ID, object list/count, tenant scope, and download audit |
+| Successful object update | Before/after state or bounded audit diff |
+| Workflow emitting async events | Event ID, producer/consumer identity, offset/status, and retry history |
+| Refund via provider | Internal transaction ID and provider reference/status |
+| Service account credential revoked | Revocation time, last request, and all workloads using the credential |
+| Gateway bypassed | Backend access logs and network evidence identifying direct entry |
+| Log sampling / collector outage | Report reflects telemetry gap rather than concluding no impact |
+| Cache returns wrong tenant's object | Cache key, tenant context, hit/miss, and object reference |
+| Post-incident data restore | Audit history, deletion/permission state, and reconciled side effects |
 
-Thực hiện diễn tập bằng tenant, principal và object giả trong môi trường kiểm thử. Không thử truy cập chéo tenant trên dữ liệu production nếu chưa có phạm vi và phê duyệt phù hợp.
+Run drills using synthetic tenants, principals, and objects in test environments. Never test cross-tenant access against production data without proper scope and approval.
 
-## Những sai lầm thường gặp
+## Common Mistakes
 
-- Chỉ đếm request `401/403` mà không xác định request `200` nào đã đọc hoặc thay đổi object.
-- Xem tenant ID trong request header/body là nguồn sự thật.
-- Dùng tenant ownership hiện tại để kết luận quyền tại thời điểm incident.
-- Cho rằng một request tương ứng một object; bỏ sót bulk/list/export response.
-- Chỉ kiểm tra database mà quên queue, worker, provider, email, cache và signed URL.
-- Coi event `ALLOW` là bằng chứng side effect đã commit thành công.
-- Coi không có log là không có truy cập dù collector sampling hoặc retention đã hết.
-- Gộp mọi object có thể truy cập vào danh sách object đã bị đọc.
-- Chặn cả tenant hoặc subnet rộng mà không có bằng chứng về phạm vi.
-- Rollback dữ liệu trực tiếp mà không kiểm tra state machine, ledger và downstream effects.
-- Xóa log/message trước khi bảo toàn bằng chứng.
-- Gửi impact ledger chứa PII/object ID ra kênh chia sẻ rộng.
+- Counting only `401/403` requests without checking which `200` requests read or modified objects.
+- Treating tenant IDs in request headers/bodies as sources of truth.
+- Using current tenant ownership to conclude permissions at the time of the incident.
+- Assuming one request corresponds to one object; overlooking bulk/list/export responses.
+- Checking only the database while forgetting queues, workers, providers, emails, caches, and signed URLs.
+- Treating an `ALLOW` event as proof that side effects committed successfully.
+- Treating absent logs as no access despite collector sampling or expired retention.
+- Merging all potentially accessible objects into the list of confirmed read objects.
+- Blocking entire tenants or broad subnets without evidence supporting that scope.
+- Rolling back data directly without checking state machines, ledgers, and downstream effects.
+- Deleting logs/messages before preserving evidence.
+- Sending impact ledgers containing PII or object IDs to broad communication channels.
 
-## Checklist đánh giá
+## Assessment Checklist
 
-- [ ] Đã chốt incident window, timezone UTC, clock skew và thời điểm containment.
-- [ ] Đã bảo toàn access log, authn/authz decision, database audit, trace, broker và provider evidence.
-- [ ] Đã xác định principal, client, credential, issuer, source IP theo trusted proxy và endpoint/version.
-- [ ] Đã liên kết request với object và tenant tại đúng thời điểm sự kiện.
-- [ ] Đã phân biệt observed, potentially accessible, confirmed read và modified objects.
-- [ ] Đã kiểm tra object-level authorization, owner relationship, nested resource, list/bulk/export và cache.
-- [ ] Đã dựng state transition, event, retry, worker và downstream side effect của workflow.
-- [ ] Đã đánh giá confidentiality, integrity, availability, credential và data classification.
-- [ ] Đã lập tenant impact matrix và xác định cross-tenant exposure.
-- [ ] Đã đánh dấu confirmed/probable/exposed/blocked/unknown cùng bằng chứng cho từng kết luận.
-- [ ] Đã ghi nhận telemetry gap và giới hạn của kết luận.
-- [ ] Containment theo phạm vi hẹp, không phá hủy bằng chứng hoặc gây side effect mới.
-- [ ] Đã đối soát giao dịch, quyền, export, provider và notification trước khi đóng incident.
-- [ ] Có regression test và báo cáo follow-up với owner/deadline.
+- [ ] Locked incident window, UTC timezone, clock skew, and containment timestamp.
+- [ ] Preserved access logs, authn/authz decisions, database audits, traces, broker, and provider evidence.
+- [ ] Identified principals, clients, credentials, issuers, source IPs via trusted proxies, and endpoints/versions.
+- [ ] Linked requests to objects and tenants as of the exact event timestamp.
+- [ ] Distinguished observed, potentially accessible, confirmed read, and modified objects.
+- [ ] Checked object-level authorization, owner relationships, nested resources, list/bulk/exports, and caches.
+- [ ] Reconstructed workflow state transitions, events, retries, workers, and downstream side effects.
+- [ ] Evaluated confidentiality, integrity, availability, credentials, and data classifications.
+- [ ] Built a tenant impact matrix and identified cross-tenant exposure.
+- [ ] Marked confirmed/probable/exposed/blocked/unknown with supporting evidence for each conclusion.
+- [ ] Documented telemetry gaps and conclusion limitations.
+- [ ] Contained with narrow scope without destroying evidence or causing new side effects.
+- [ ] Reconciled transactions, privileges, exports, providers, and notifications before closing the incident.
+- [ ] Created regression tests and follow-up reports with owners and deadlines.
 
-Đánh giá incident API chỉ đáng tin khi nối được danh tính người gọi với object, tenant và toàn bộ workflow có liên quan. Hãy lập impact ledger có bằng chứng, phân biệt dữ liệu có thể bị truy cập với dữ liệu đã được xác nhận truy cập, kiểm tra side effect ở downstream và ghi rõ khoảng trống telemetry. Cách tiếp cận này giúp containment đúng phạm vi, phục hồi an toàn và đưa ra kết luận có thể kiểm chứng.
+API incident assessment is trustworthy only when caller identities are linked to objects, tenants, and all related workflows. Build an evidence-backed impact ledger, distinguish potentially accessible data from confirmed accessed data, inspect downstream side effects, and explicitly note telemetry gaps. This approach enables accurately scoped containment, safe recovery, and verifiable conclusions.

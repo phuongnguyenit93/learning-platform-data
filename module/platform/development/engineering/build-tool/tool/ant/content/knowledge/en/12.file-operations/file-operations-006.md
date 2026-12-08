@@ -1,16 +1,16 @@
-# Ánh xạ tên bằng globmapper, regexpmapper, flattenmapper và các mapper kết hợp
+# Mapping Names with `globmapper`, `regexpmapper`, `flattenmapper`, and Composite Mappers
 
-Trong Apache Ant, nhiều thao tác tệp cần chọn nguồn rồi xác định tên hoặc đường dẫn đích. Ví dụ, khi sao chép mã nguồn, bạn có thể muốn đổi phần mở rộng `.java` thành `.java.bak`; khi gom báo cáo từ nhiều thư mục, bạn có thể muốn bỏ phần đường dẫn thư mục; hoặc khi tạo nhiều bản sao theo các quy tắc tên khác nhau, bạn cần áp dụng nhiều phép ánh xạ cho cùng một tệp.
+In Apache Ant, many file operations require selecting sources and then determining destination names or paths. For example, when copying source code, you may want to change the `.java` extension to `.java.bak`; when gathering reports from multiple directories, you may want to strip directory paths; or when creating multiple copies under different naming rules, you need to apply multiple mappings to the same file.
 
-Ant giải quyết việc này bằng **mapper**. Mapper nhận tên đường dẫn nguồn và trả về một hoặc nhiều tên đường dẫn đích. Các mapper thường được lồng trong task như `copy` hoặc `move`, nơi Ant thực hiện thao tác tệp sau khi tính tên đích.
+Ant handles this with a **mapper**. A mapper takes a source path name and returns one or more destination path names. Mappers are typically nested inside tasks such as `copy` or `move`, where Ant performs the file operation after computing the destination names.
 
-Bài học này trình bày các mapper thường dùng: `globmapper`, `regexpmapper`, `flattenmapper`, cùng hai cách kết hợp mapper là `chainedmapper` và `compositemapper`. Bạn cũng sẽ thấy cách chọn mapper phù hợp, cách tránh xung đột tên và cách kiểm tra kết quả ánh xạ.
+This lesson covers the commonly used mappers: `globmapper`, `regexpmapper`, `flattenmapper`, along with two ways to combine mappers: `chainedmapper` and `compositemapper`. You will also see how to choose an appropriate mapper, avoid name collisions, and verify mapping results.
 
-## 1. Mapper là gì?
+## 1. What Is a Mapper?
 
-Một mapper mô tả quy tắc chuyển đổi từ tên tệp nguồn sang tên tệp đích. Bản thân mapper chỉ quyết định tên đích; task chứa mapper mới thực hiện việc sao chép, di chuyển hoặc xử lý tệp.
+A mapper describes a rule for transforming a source filename into a destination filename. The mapper itself only determines destination names; the enclosing task performs the copying, moving, or file processing.
 
-Ví dụ, dự án có:
+For example, a project has:
 
 ```text
 project/
@@ -20,20 +20,20 @@ project/
 └── dist/
 ```
 
-Nếu muốn sao chép các tệp Java sang thư mục `dist` và đổi đuôi thành `.java.bak`, mapper có thể tạo các tên đích:
+If you want to copy the Java files to the `dist` directory and change the extension to `.java.bak`, a mapper can generate the destination names:
 
-| Tên nguồn tương đối | Tên đích được ánh xạ |
+| Relative source name | Mapped destination name |
 |---|---|
 | `Main.java` | `Main.java.bak` |
 | `com/example/Service.java` | `com/example/Service.java.bak` |
 
-Trong task `copy`, `fileset` quyết định những tệp nguồn nào được chọn, còn mapper quyết định tên đích tương ứng. Hai việc này độc lập:
+In the `copy` task, `fileset` decides which source files are selected, while the mapper decides the corresponding destination names. These two concerns are independent:
 
-- `include` và `exclude` lọc tập tệp nguồn.
-- Mapper biến đổi tên đường dẫn của các tệp đã chọn.
-- `copy` hoặc `move` thực hiện thao tác trên hệ thống tệp.
+- `include` and `exclude` filter the source file set.
+- The mapper transforms the path names of the selected files.
+- `copy` or `move` executes the filesystem operation.
 
-Một mapper thường được khai báo bên trong task:
+A mapper is typically declared inside the task:
 
 ```xml
 <copy todir="dist">
@@ -46,13 +46,13 @@ Một mapper thường được khai báo bên trong task:
 </copy>
 ```
 
-`todir` là thư mục gốc đích. Tên mà mapper trả về được đặt bên dưới thư mục này, giữ lại các thành phần đường dẫn mà quy tắc ánh xạ không loại bỏ.
+`todir` is the destination root directory. Names returned by the mapper are placed beneath this directory, preserving path components that the mapping rule does not remove.
 
-## 2. globmapper: ánh xạ bằng mẫu glob
+## 2. `globmapper`: Mapping with Glob Patterns
 
-`globmapper` dùng mẫu `from` và `to` để thay đổi tên tệp. Đây là lựa chọn đơn giản khi quy tắc đổi tên có cấu trúc rõ ràng, chẳng hạn đổi phần mở rộng hoặc thêm hậu tố.
+`globmapper` uses `from` and `to` patterns to alter filenames. It is a simple choice when the renaming rule has a clear structure, such as changing an extension or adding a suffix.
 
-Cú pháp cơ bản:
+Basic syntax:
 
 ```xml
 <mapper>
@@ -60,14 +60,14 @@ Cú pháp cơ bản:
 </mapper>
 ```
 
-Phần `*` trong mẫu nguồn đại diện cho phần tên được giữ lại và đưa vào vị trí `*` trong mẫu đích. Với ví dụ trên:
+The `*` in the source pattern represents the preserved portion of the name, which is substituted into the `*` position in the destination pattern. With the example above:
 
-| Nguồn | Đích |
+| Source | Destination |
 |---|---|
 | `Main.java` | `Main.class` |
 | `Service.java` | `Service.class` |
 
-Có thể thêm hậu tố:
+You can append a suffix:
 
 ```xml
 <mapper>
@@ -75,7 +75,7 @@ Có thể thêm hậu tố:
 </mapper>
 ```
 
-Ví dụ sử dụng trong task `copy`:
+Example usage inside the `copy` task:
 
 ```xml
 <project name="glob-mapper-demo" default="backup">
@@ -96,23 +96,23 @@ Ví dụ sử dụng trong task `copy`:
 </project>
 ```
 
-Nếu `src/docs/readme.txt` là nguồn, tên đích tương ứng sẽ là `dist/docs/readme.txt.bak`. Mapper xử lý tên tương đối trong tập nguồn; `todir` cung cấp thư mục gốc đích.
+If `src/docs/readme.txt` is a source, the corresponding destination name will be `dist/docs/readme.txt.bak`. The mapper processes the relative name within the source set; `todir` provides the destination root directory.
 
-### Khi nào dùng globmapper?
+### When to Use `globmapper`
 
-Hãy dùng `globmapper` khi quy tắc đổi tên đơn giản và có thể diễn đạt bằng phần tên khớp với `*`, ví dụ:
+Use `globmapper` when the renaming rule is simple and can be expressed via a portion matched by `*`, such as:
 
-- Thêm hoặc đổi phần mở rộng.
-- Thêm tiền tố hoặc hậu tố.
-- Chuyển một nhóm tệp theo cùng một quy tắc đặt tên.
+- Adding or changing a file extension.
+- Adding a prefix or suffix.
+- Transforming a group of files according to a uniform naming rule.
 
-Nếu quy tắc cần nhiều nhóm bắt giữ, kiểm tra cấu trúc tên phức tạp hoặc chuyển đổi dựa trên biểu thức chính quy, hãy cân nhắc `regexpmapper`.
+If the rule requires multiple capture groups, complex name validation, or regular-expression-based transformations, consider `regexpmapper`.
 
-## 3. regexpmapper: ánh xạ bằng biểu thức chính quy
+## 3. `regexpmapper`: Mapping with Regular Expressions
 
-`regexpmapper` dùng regular expression để mô tả mẫu tên nguồn và các nhóm bắt giữ để xây dựng tên đích. Nó phù hợp khi quy tắc đổi tên phức tạp hơn một phép thay thế bằng `*`.
+`regexpmapper` uses regular expressions to describe source name patterns and capture groups to construct destination names. It is suitable when renaming rules are more complex than a single `*` substitution.
 
-Ví dụ, đổi phần mở rộng `.java` thành `.class`:
+For example, changing the `.java` extension to `.class`:
 
 ```xml
 <mapper>
@@ -122,22 +122,22 @@ Ví dụ, đổi phần mở rộng `.java` thành `.class`:
 </mapper>
 ```
 
-Giải thích:
+Explanation:
 
-- `^` đánh dấu đầu chuỗi.
-- `(.*)` bắt giữ phần tên đường dẫn.
-- `\.` khớp dấu chấm thật trước phần mở rộng.
-- `java$` yêu cầu chuỗi kết thúc bằng `.java`.
-- `\1` trong mẫu đích tham chiếu nhóm bắt giữ thứ nhất.
+- `^` marks the start of the string.
+- `(.*)` captures the path name portion.
+- `\.` matches a literal dot before the extension.
+- `java$` requires the string to end with `.java`.
+- `\1` in the destination pattern references the first capture group.
 
-Kết quả:
+Result:
 
-| Nguồn | Đích |
+| Source | Destination |
 |---|---|
 | `Main.java` | `Main.class` |
 | `com/example/Service.java` | `com/example/Service.class` |
 
-Có thể đổi quy ước tên phức tạp hơn. Ví dụ, thêm tiền tố `compiled-` cho các tệp `.xml`:
+More complex naming conventions can be transformed. For example, adding a `compiled-` prefix to `.xml` files:
 
 ```xml
 <mapper>
@@ -147,11 +147,11 @@ Có thể đổi quy ước tên phức tạp hơn. Ví dụ, thêm tiền tố 
 </mapper>
 ```
 
-Với nguồn `config/app.xml`, tên được ánh xạ là `compiled-config/app.xml`.
+For source `config/app.xml`, the mapped name is `compiled-config/app.xml`.
 
-### Nhóm bắt giữ và mẫu thay thế
+### Capture Groups and Replacement Patterns
 
-Nếu biểu thức có nhiều nhóm, có thể tham chiếu từng nhóm trong mẫu đích:
+If an expression has multiple groups, you can reference each group in the destination pattern:
 
 ```xml
 <mapper>
@@ -161,36 +161,36 @@ Nếu biểu thức có nhiều nhóm, có thể tham chiếu từng nhóm trong
 </mapper>
 ```
 
-Ví dụ:
+Example:
 
-| Nguồn | Nhóm 1 | Nhóm 2 | Đích |
+| Source | Group 1 | Group 2 | Destination |
 |---|---|---|---|
 | `service-2026.log` | `service` | `2026` | `archive/2026/service.log` |
 | `worker-17.log` | `worker` | `17` | `archive/17/worker.log` |
 
-Khi viết regular expression trong XML, dấu gạch chéo ngược `\` không cần escape theo quy tắc chuỗi Java vì đây là giá trị thuộc tính XML. Tuy vậy, biểu thức vẫn phải tuân theo cú pháp regex mà mapper của phiên bản Ant sử dụng. Hãy kiểm tra kỹ các ký tự đặc biệt và dấu phân cách khi đổi tên đường dẫn.
+When writing regular expressions in XML, backslashes `\` do not need to be escaped according to Java string rules because they are XML attribute values. Still, the expression must conform to the regex syntax used by the mapper in your version of Ant. Carefully check special characters and path separators when renaming paths.
 
-### Chú ý khi dùng regexpmapper
+### Notes When Using `regexpmapper`
 
-- Neo biểu thức bằng `^` và `$` khi muốn khớp toàn bộ tên nguồn, tránh ánh xạ ngoài dự kiến.
-- Dùng `\.` khi muốn khớp dấu chấm thật trong phần mở rộng.
-- Đặt nhóm bắt giữ rõ ràng để mẫu đích dễ đọc.
-- Kiểm tra trường hợp tên nguồn không khớp regex; mapper có thể không tạo tên đích cho trường hợp đó.
-- Không dùng biểu thức quá rộng nếu nhiều tên nguồn có thể bị ánh xạ về cùng một đích.
+- Anchor expressions with `^` and `$` when matching the whole source name to avoid unintended partial matches.
+- Use `\.` to match a literal dot in an extension.
+- Define capture groups clearly so the destination pattern remains readable.
+- Test cases where a source name does not match the regex; the mapper may produce no destination name for such cases.
+- Avoid overly broad expressions if multiple source names could map to the same destination.
 
-## 4. flattenmapper: bỏ phần đường dẫn thư mục
+## 4. `flattenmapper`: Removing Directory Paths
 
-`flattenmapper` loại bỏ các thành phần thư mục khỏi tên đường dẫn nguồn và chỉ giữ lại tên tệp cuối cùng.
+`flattenmapper` removes directory components from the source path name and keeps only the final filename.
 
-Ví dụ:
+Example:
 
-| Nguồn | Kết quả |
+| Source | Result |
 |---|---|
 | `src/com/example/Main.java` | `Main.java` |
 | `reports/2026/test.xml` | `test.xml` |
 | `docs/setup/readme.txt` | `readme.txt` |
 
-Khai báo:
+Declaration:
 
 ```xml
 <mapper>
@@ -198,7 +198,7 @@ Khai báo:
 </mapper>
 ```
 
-Ví dụ gom tất cả báo cáo XML từ các thư mục con vào một thư mục:
+Example gathering all XML reports from subdirectories into one directory:
 
 ```xml
 <copy todir="dist/reports">
@@ -211,11 +211,11 @@ Ví dụ gom tất cả báo cáo XML từ các thư mục con vào một thư m
 </copy>
 ```
 
-Với mapper này, `reports/unit/test.xml` và `reports/integration/test.xml` đều được ánh xạ thành `test.xml` trong `dist/reports`.
+With this mapper, `reports/unit/test.xml` and `reports/integration/test.xml` are both mapped to `test.xml` in `dist/reports`.
 
-### Rủi ro trùng tên khi flatten
+### Name Collision Risk When Flattening
 
-Việc loại bỏ thư mục có thể làm nhiều tệp nguồn có cùng basename ánh xạ đến cùng một tên đích. Ví dụ:
+Removing directories can cause multiple source files with the same basename to map to the same destination name. For example:
 
 ```text
 reports/
@@ -223,24 +223,24 @@ reports/
 └── integration/test.xml
 ```
 
-Cả hai đều trở thành `test.xml`. Khi đó, task có thể ghi đè hoặc gặp xung đột tùy cách thực hiện và cấu hình. Không nên dựa vào thứ tự quét để quyết định nội dung nào được giữ lại.
+Both become `test.xml`. In that case, the task may overwrite or encounter conflicts depending on implementation and configuration. Do not rely on scan order to decide which content is kept.
 
-Trước khi dùng `flattenmapper`, hãy bảo đảm tên tệp là duy nhất hoặc chọn một quy tắc khác giữ lại thông tin phân biệt, chẳng hạn giữ một phần cấu trúc thư mục bằng mapper phù hợp.
+Before using `flattenmapper`, ensure filenames are unique or choose another rule that preserves distinguishing information, such as retaining part of the directory structure with an appropriate mapper.
 
-## 5. Các mapper thường gặp khác
+## 5. Other Common Mappers
 
-Ngoài ba mapper chính, Ant còn cung cấp một số mapper hữu ích:
+In addition to the three primary mappers, Ant provides several other useful mappers:
 
-| Mapper | Công dụng |
+| Mapper | Purpose |
 |---|---|
-| `identitymapper` | Giữ nguyên tên đường dẫn nguồn |
-| `mergemapper` | Ánh xạ nhiều tên nguồn về một tên đích cố định |
-| `packagemapper` | Chuyển đổi tên package Java dạng đường dẫn thành dạng package phù hợp theo quy tắc mapper |
-| `unpackagemapper` | Chuyển đổi tên package dạng dấu chấm thành cấu trúc đường dẫn |
-| `chainedmapper` | Đưa kết quả của mapper trước vào mapper tiếp theo |
-| `compositemapper` | Kết hợp kết quả của nhiều mapper áp dụng độc lập lên cùng tên nguồn |
+| `identitymapper` | Leaves the source path name unchanged |
+| `mergemapper` | Maps multiple source names to a single fixed destination name |
+| `packagemapper` | Converts path-style Java package names to package format according to mapper rules |
+| `unpackagemapper` | Converts dotted package names into directory path structures |
+| `chainedmapper` | Passes the output of the previous mapper to the next mapper |
+| `compositemapper` | Combines the results of multiple mappers applied independently to the same source name |
 
-Ví dụ `identitymapper`:
+Example of `identitymapper`:
 
 ```xml
 <mapper>
@@ -248,9 +248,9 @@ Ví dụ `identitymapper`:
 </mapper>
 ```
 
-Mapper này trả lại tên nguồn như cũ. Nó hữu ích khi cần khai báo mapper trong cấu hình dùng chung nhưng một nhánh xử lý không cần đổi tên.
+This mapper returns the source name as is. It is useful when a shared configuration requires a mapper element, while one processing branch does not need to rename files.
 
-Ví dụ `mergemapper`:
+Example of `mergemapper`:
 
 ```xml
 <mapper>
@@ -258,18 +258,18 @@ Ví dụ `mergemapper`:
 </mapper>
 ```
 
-Các nguồn được ánh xạ về cùng tên `all-reports.xml`. Mapper chỉ xác định tên đích; việc nội dung được nối, ghi đè hay xử lý theo cách nào phụ thuộc vào task đang sử dụng mapper. Không nên giả định `mergemapper` tự hợp nhất nội dung tệp.
+Sources are mapped to the same name `all-reports.xml`. The mapper only determines the destination name; whether contents are concatenated, overwritten, or otherwise handled depends on the task using the mapper. Do not assume `mergemapper` automatically merges file contents.
 
-## 6. chainedmapper: kết hợp tuần tự
+## 6. `chainedmapper`: Sequential Composition
 
-`chainedmapper` thực hiện một chuỗi phép ánh xạ. Kết quả của mapper thứ nhất trở thành đầu vào của mapper thứ hai, rồi tiếp tục theo thứ tự khai báo.
+`chainedmapper` executes a sequence of mappings. The output of the first mapper becomes the input of the second mapper, continuing in declared order.
 
-Ví dụ, muốn:
+For example, suppose you want to:
 
-1. Bỏ các thư mục để chỉ còn basename.
-2. Đổi phần mở rộng `.java` thành `.class`.
+1. Strip directories to leave only the basename.
+2. Change the `.java` extension to `.class`.
 
-Có thể viết:
+You can write:
 
 ```xml
 <mapper>
@@ -280,7 +280,7 @@ Có thể viết:
 </mapper>
 ```
 
-Với nguồn `src/com/example/Main.java`, quá trình diễn ra:
+With source `src/com/example/Main.java`, the process proceeds as follows:
 
 ```text
 src/com/example/Main.java
@@ -298,7 +298,7 @@ globmapper (*.java -> *.class)
 Main.class
 ```
 
-Ví dụ sử dụng:
+Usage example:
 
 ```xml
 <copy todir="dist/classes">
@@ -314,11 +314,11 @@ Ví dụ sử dụng:
 </copy>
 ```
 
-Kết quả của các tệp nguồn được đưa trực tiếp vào `dist/classes` dưới dạng basename đã đổi đuôi. Nếu hai package có cùng tên lớp, kết quả sẽ trùng tên; chỉ dùng cách này khi việc làm phẳng cấu trúc là chủ đích.
+Results of the source files are placed directly into `dist/classes` as basenames with the updated extension. If two packages share the same class name, the results will collide; only use this approach when flattening the structure is intentional.
 
-### Thứ tự trong chainedmapper rất quan trọng
+### Order in `chainedmapper` Matters
 
-Hai chuỗi dưới đây không tương đương:
+These two chains are not equivalent:
 
 ```xml
 <chainedmapper>
@@ -327,7 +327,7 @@ Hai chuỗi dưới đây không tương đương:
 </chainedmapper>
 ```
 
-và:
+and:
 
 ```xml
 <chainedmapper>
@@ -336,20 +336,20 @@ và:
 </chainedmapper>
 ```
 
-Chuỗi đầu tiên bỏ thư mục trước, sau đó đổi đuôi. Chuỗi thứ hai đổi đuôi khi tên còn chứa đường dẫn, rồi mới bỏ thư mục. Với ví dụ đơn giản, cả hai có thể cho kết quả cuối giống nhau, nhưng với pattern phụ thuộc thư mục hoặc quy tắc phức tạp hơn, thứ tự sẽ quyết định mapper sau nhận được tên gì.
+The first chain drops directories first, then changes the extension. The second chain changes the extension while the name still contains the path, and only then drops directories. In simple cases both may yield the same final result, but with directory-dependent patterns or more complex rules, order determines what input subsequent mappers receive.
 
-Hãy mô tả từng bước đầu vào và đầu ra khi xây dựng chuỗi để tránh sai lệch.
+Trace the input and output of each step when building a chain to avoid discrepancies.
 
-## 7. compositemapper: kết hợp nhiều kết quả song song
+## 7. `compositemapper`: Combining Multiple Results in Parallel
 
-`compositemapper` cũng chứa nhiều mapper, nhưng cách kết hợp khác `chainedmapper`. Mỗi mapper con được áp dụng độc lập lên tên nguồn ban đầu; các kết quả được ghép thành danh sách kết quả ánh xạ.
+`compositemapper` also contains multiple mappers, but combines them differently from `chainedmapper`. Each child mapper is applied independently to the original source name; results are combined into a list of mapped results.
 
-Ví dụ, muốn tạo hai bản sao từ mỗi tệp Java:
+For example, suppose you want to create two copies from each Java file:
 
-- Một bản giữ cấu trúc thư mục và thêm hậu tố `.bak`.
-- Một bản chỉ giữ basename.
+- One copy preserving directory structure and appending a `.bak` suffix.
+- One copy keeping only the basename.
 
-Khai báo:
+Declaration:
 
 ```xml
 <mapper>
@@ -360,14 +360,14 @@ Khai báo:
 </mapper>
 ```
 
-Với nguồn `src/com/example/Main.java`, hai kết quả là:
+For source `src/com/example/Main.java`, the two results are:
 
-| Mapper con | Tên đích |
+| Child mapper | Destination name |
 |---|---|
 | `globmapper` | `src/com/example/Main.java.bak` |
 | `flattenmapper` | `Main.java` |
 
-Trong task `copy`, cần bật `enablemultiplemappings="true"` nếu muốn sử dụng tất cả kết quả do composite mapper trả về:
+In the `copy` task, you must enable `enablemultiplemappings="true"` to use all results returned by the composite mapper:
 
 ```xml
 <copy todir="dist" enablemultiplemappings="true">
@@ -383,23 +383,23 @@ Trong task `copy`, cần bật `enablemultiplemappings="true"` nếu muốn sử
 </copy>
 ```
 
-Thuộc tính `enablemultiplemappings` của task `copy` mặc định là `false`. Khi để mặc định, task chỉ sử dụng một ánh xạ cho mỗi tệp nguồn. Đặt `true` khi bạn thực sự muốn copy một nguồn đến nhiều tên đích. Hãy kiểm tra tài liệu của task khác nếu dùng composite mapper ngoài `copy`, vì cơ chế xử lý nhiều kết quả phụ thuộc vào task đó.
+The `enablemultiplemappings` attribute on `copy` defaults to `false`. At its default, the task uses only one mapping per source file. Set `true` when you genuinely want to copy a source to multiple destination names. Check the documentation of other tasks if using a composite mapper outside `copy`, as handling multiple results depends on the task.
 
-### Phân biệt chainedmapper và compositemapper
+### Distinguishing `chainedmapper` and `compositemapper`
 
-| Tiêu chí | `chainedmapper` | `compositemapper` |
+| Criterion | `chainedmapper` | `compositemapper` |
 |---|---|---|
-| Cách xử lý | Tuần tự | Song song trên tên nguồn ban đầu |
-| Đầu vào của mapper sau | Kết quả mapper trước | Tên nguồn ban đầu |
-| Kết quả | Chuỗi biến đổi tiếp nối nhau | Danh sách kết quả từ các mapper con |
-| Mục đích | Nhiều bước đổi tên liên tiếp | Tạo nhiều tên đích từ cùng một nguồn |
-| Ví dụ | Flatten rồi đổi phần mở rộng | Tạo bản backup và bản flatten |
+| Processing model | Sequential | Parallel on the original source name |
+| Input to next mapper | Output of previous mapper | Original source name |
+| Result | Series of chained transformations | List of results from child mappers |
+| Purpose | Multiple consecutive renaming steps | Producing multiple destination names from one source |
+| Example | Flatten then change extension | Create both a backup copy and a flattened copy |
 
-Đây là khác biệt quan trọng nhất khi lựa chọn mapper kết hợp. Nếu cần chuyển đổi qua nhiều bước, dùng chained; nếu cần nhiều kết quả độc lập, dùng composite.
+This is the most important distinction when choosing a combined mapper. If you need multi-step transformations, use chained; if you need multiple independent outputs, use composite.
 
-## 8. Mapper generic và mapper lồng trong task
+## 8. Generic Mapper and Nested Mapper in Tasks
 
-Ant cho phép khai báo mapper theo tên loại hoặc dùng mapper chuyên biệt. Ví dụ dùng generic mapper với thuộc tính `type`:
+Ant allows declaring a mapper by type name or using a specialized mapper element. Example using the generic mapper with the `type` attribute:
 
 ```xml
 <copy todir="dist">
@@ -410,7 +410,7 @@ Ant cho phép khai báo mapper theo tên loại hoặc dùng mapper chuyên bi�
 </copy>
 ```
 
-Cách này ngắn gọn khi chỉ dùng một mapper đơn giản. Khi cần kết hợp mapper hoặc muốn build file diễn đạt rõ loại mapper, có thể dùng phần tử chuyên biệt:
+This syntax is concise for a single simple mapper. When combining mappers or when you want the buildfile to express the mapper type explicitly, you can use specialized elements:
 
 ```xml
 <copy todir="dist">
@@ -423,7 +423,7 @@ Cách này ngắn gọn khi chỉ dùng một mapper đơn giản. Khi cần k�
 </copy>
 ```
 
-Các mapper kết hợp thường được lồng bên trong `<mapper>` để task nhận một cấu hình mapper duy nhất:
+Combined mappers are typically nested inside `<mapper>` so the task receives a single mapper configuration:
 
 ```xml
 <mapper>
@@ -434,13 +434,13 @@ Các mapper kết hợp thường được lồng bên trong `<mapper>` để ta
 </mapper>
 ```
 
-Tên phần tử và thuộc tính phải đúng với loại mapper và task đang dùng. Không phải task nào cũng hỗ trợ mọi mapper hoặc mọi thuộc tính; hãy đối chiếu tài liệu của task trước khi dùng cấu hình nâng cao.
+Element names and attributes must match the mapper type and task being used. Not every task supports every mapper or every attribute; consult the task documentation before using advanced configurations.
 
-## 9. Kết hợp mapper với fileset và task copy/move
+## 9. Combining Mappers with `fileset` and `copy`/`move` Tasks
 
-Mapper không tự tìm tệp. Tập nguồn thường được xác định bằng `fileset`, sau đó mapper biến đổi tên của từng tệp đã chọn.
+A mapper does not locate files on its own. The source set is usually defined via `fileset`, and the mapper then transforms the name of each selected file.
 
-Ví dụ sao chép file cấu hình sang một cấu trúc phát hành:
+Example copying configuration files into a release structure:
 
 ```xml
 <target name="copy-config">
@@ -458,9 +458,9 @@ Ví dụ sao chép file cấu hình sang một cấu trúc phát hành:
 </target>
 ```
 
-Fileset chỉ chọn các tệp YAML và loại cấu hình local. Mapper giữ toàn bộ đường dẫn tương đối trước phần mở rộng, rồi thêm hậu tố `.production`; cách này cũng xử lý được tệp YAML nằm ngay tại thư mục gốc của fileset.
+The FileSet selects only YAML files and excludes local configurations. The mapper preserves the entire relative path before the extension and adds the `.production` suffix; this also handles YAML files located directly in the FileSet root directory.
 
-Với task `move`, cách khai báo mapper tương tự:
+With the `move` task, mapper declaration is similar:
 
 ```xml
 <move todir="archive">
@@ -473,53 +473,53 @@ Với task `move`, cách khai báo mapper tương tự:
 </move>
 ```
 
-Task `move` di chuyển nguồn sang tên đích đã ánh xạ. Hãy cẩn thận với `flattenmapper` vì nhiều nguồn có thể cùng tên đích; thao tác di chuyển có thể làm mất hoặc ghi đè dữ liệu nếu không xử lý xung đột trước.
+The `move` task transfers sources to the mapped destination names. Be careful with `flattenmapper` because multiple sources may share the same destination name; moving can lose or overwrite data if collisions are not resolved beforehand.
 
-## 10. Xử lý nhiều ánh xạ và xung đột tên
+## 10. Handling Multiple Mappings and Name Collisions
 
-Một mapper có thể không trả về tên đích nào nếu tên nguồn không khớp quy tắc. Một mapper khác có thể trả về nhiều tên đích. Ngoài ra, nhiều tệp nguồn khác nhau có thể cùng được ánh xạ về một tên đích.
+A mapper may return no destination name if the source name does not match the rule. Another mapper may return multiple destination names. Furthermore, multiple distinct source files may map to the same destination name.
 
-Trước khi chạy task trên toàn bộ dự án, hãy kiểm tra các tình huống:
+Before running a task across the entire project, check for these scenarios:
 
-- **Không khớp:** nguồn không phù hợp với `from` hoặc regex, do đó không có tên đích theo quy tắc đó.
-- **Nhiều kết quả:** composite mapper trả về nhiều đường dẫn cho một nguồn; task phải cho phép multiple mappings.
-- **Đích trùng nhau:** hai nguồn khác nhau cùng ánh xạ về một tên đích, thường gặp với `flattenmapper` hoặc `mergemapper`.
-- **Đích ngoài ý muốn:** biểu thức regex hoặc glob quá rộng khiến đường dẫn bị đổi khác dự kiến.
-- **Đường dẫn đích không hợp lệ:** mẫu thay thế tạo tên có ký tự hoặc cấu trúc không phù hợp với hệ điều hành.
+- **No match:** source does not match `from` or the regex, so there is no destination name under that rule.
+- **Multiple results:** a composite mapper returns multiple paths for one source; the task must permit multiple mappings.
+- **Duplicate destinations:** two different sources map to the same destination name, commonly seen with `flattenmapper` or `mergemapper`.
+- **Unintended destinations:** overly broad regex or glob expressions alter paths differently from what was expected.
+- **Invalid destination paths:** replacement patterns produce names with characters or structures incompatible with the operating system.
 
-Để giảm rủi ro:
+To reduce risk:
 
-1. Bắt đầu với một fileset nhỏ có vài tệp đại diện.
-2. Viết ra tên nguồn tương đối và tên đích dự kiến cho từng mapper.
-3. Kiểm tra riêng mapper trước khi kết hợp chúng.
-4. Bảo đảm kết quả đích duy nhất nếu task không có chủ đích ghi nhiều nguồn vào một nơi.
-5. Chỉ bật `enablemultiplemappings` khi muốn một nguồn tạo nhiều bản sao.
-6. Không dùng `flattenmapper` nếu basename không duy nhất.
+1. Start with a small FileSet containing a few representative files.
+2. Write down the relative source names and expected destination names for each mapper.
+3. Test individual mappers before combining them.
+4. Ensure unique destination outputs unless the task intentionally writes multiple sources to one location.
+5. Only enable `enablemultiplemappings` when you want one source to produce multiple copies.
+6. Do not use `flattenmapper` if basenames are not unique.
 
-## 11. Chẩn đoán khi mapper không cho kết quả mong đợi
+## 11. Diagnosing When a Mapper Does Not Yield Expected Results
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Tệp được copy nhưng tên không đổi | Mapper không khớp tên nguồn hoặc task không dùng mapper như dự kiến | Kiểm tra `from`, `to` và vị trí khai báo mapper |
-| Không có tệp đích | Pattern hoặc regex không khớp; fileset không chọn được nguồn | Kiểm tra `include`, `exclude` và đường dẫn tương đối |
-| Chỉ có một trong nhiều tên đích | `enablemultiplemappings` đang ở giá trị mặc định `false` hoặc task chỉ dùng một mapping | Kiểm tra hỗ trợ multiple mappings của task và bật khi cần |
-| Tệp bị ghi đè sau flatten | Nhiều nguồn có cùng basename | Giữ lại thư mục trong tên đích hoặc tạo quy tắc tên duy nhất |
-| Regex không đổi phần tên như mong muốn | Nhóm bắt giữ hoặc tham chiếu `\1`, `\2` sai | Kiểm tra biểu thức, dấu neo và thứ tự nhóm |
-| Kết quả chainedmapper sai | Thứ tự mapper không đúng hoặc mapper sau không khớp đầu ra mapper trước | Theo dõi đầu ra trung gian sau từng mapper |
-| Đường dẫn đích bị lặp hoặc thiếu thư mục | Nhầm đường dẫn tương đối với `todir` hoặc flatten | Tính tên mapper trả về trước khi ghép với thư mục đích |
+| Files copied without name changes | Mapper does not match source names or task does not use mapper as expected | Check `from`, `to`, and where the mapper is declared |
+| No destination files created | Pattern or regex does not match; FileSet selected no sources | Check `include`, `exclude`, and relative paths |
+| Only one of several destination names created | `enablemultiplemappings` is at default `false` or task uses a single mapping | Check task support for multiple mappings and enable as needed |
+| Files overwritten after flattening | Multiple sources share the same basename | Retain directories in destination names or create a unique naming rule |
+| Regex does not transform name part as expected | Wrong capture group or `\1`, `\2` reference | Check regex, anchors, and capture group ordering |
+| Incorrect `chainedmapper` output | Wrong mapper order or later mapper does not match earlier output | Trace intermediate output after each mapper |
+| Destination path repeats or misses directories | Confused relative paths with `todir` or flattening | Compute the name returned by the mapper before joining with the destination directory |
 
-Một cách thực hành tốt là thử từng mapper riêng trong một target thử nghiệm, sau đó mới chuyển sang chained hoặc composite mapper. Khi kết quả không đúng, việc tách từng bước giúp xác định chính xác mapper nào tạo ra tên ngoài dự kiến.
+A good practice is to test each mapper individually in a test target before moving to chained or composite mappers. When results are wrong, isolating each step reveals exactly which mapper produces the unexpected name.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-- Mapper biến đổi tên đường dẫn nguồn thành tên đường dẫn đích; task như `copy` hoặc `move` mới thực hiện thao tác tệp.
-- `globmapper` phù hợp với quy tắc đổi tên đơn giản bằng pattern `from` và `to`.
-- `regexpmapper` dùng biểu thức chính quy và nhóm bắt giữ để xây dựng tên đích linh hoạt.
-- `flattenmapper` bỏ phần thư mục và chỉ giữ basename; cần đề phòng các nguồn trùng tên.
-- `chainedmapper` áp dụng mapper tuần tự, đầu ra của bước trước là đầu vào của bước sau.
-- `compositemapper` áp dụng các mapper con độc lập lên cùng nguồn và kết hợp các kết quả.
-- Với task `copy`, `enablemultiplemappings="true"` cho phép sử dụng nhiều tên đích do mapper trả về.
-- Fileset lọc nguồn; mapper đổi tên; task thực hiện copy hoặc move.
-- Luôn kiểm tra tên đích và xung đột trước khi áp dụng mapper lên toàn bộ cây thư mục.
+- A mapper transforms source path names into destination path names; tasks like `copy` or `move` carry out the file operation.
+- `globmapper` suits simple renaming rules using `from` and `to` patterns.
+- `regexpmapper` uses regular expressions and capture groups for flexible destination naming.
+- `flattenmapper` drops directory parts and keeps only the basename; watch out for duplicate source filenames.
+- `chainedmapper` applies mappers sequentially, feeding the previous step's output into the next step.
+- `compositemapper` applies child mappers independently to the same source and combines the results.
+- For the `copy` task, `enablemultiplemappings="true"` enables using multiple destination names returned by a mapper.
+- FileSet filters sources; mapper renames; task performs copy or move.
+- Always check destination names and collisions before applying a mapper across the entire directory tree.
 
-Khi cần đổi tên tệp trong build, hãy chọn mapper theo cấu trúc của phép biến đổi: glob cho mẫu đơn giản, regex cho quy tắc phức tạp, flatten để bỏ thư mục, chained cho nhiều bước nối tiếp và composite khi một nguồn cần tạo nhiều kết quả độc lập.
+When you need to rename files during a build, choose a mapper matching the transformation's structure: glob for simple patterns, regex for complex rules, flatten to drop directories, chained for sequential steps, and composite when one source must generate multiple independent results.

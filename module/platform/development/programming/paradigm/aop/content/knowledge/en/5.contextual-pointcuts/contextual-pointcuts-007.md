@@ -1,110 +1,110 @@
-# Kết hợp điều kiện ngữ cảnh với phạm vi cấu trúc trong AOP
+# Combining Contextual Conditions with Structural Scope in AOP
 
-Một **pointcut theo ngữ cảnh** có thể trả lời câu hỏi “lời gọi này xảy ra với đối tượng, tham số hoặc hoàn cảnh thực thi nào?”. Trong khi đó, điều kiện **phạm vi cấu trúc** thường trả lời “đây là loại join point nào, nằm ở lớp/gói/thành phần nào và mang chữ ký phương thức gì?”. Kết hợp hai nhóm điều kiện giúp AOP chọn **đúng nơi, đúng lần thực thi**, thay vì áp dụng hành vi cắt ngang cho mọi phương thức cùng tên hoặc mọi lời gọi thỏa một giá trị dữ liệu.
+A **contextual pointcut** can answer the question “with what object, parameters, or execution circumstances does this call occur?”. Meanwhile, a **structural scope** condition typically answers “what kind of join point is this, in which class/package/component does it reside, and what method signature does it carry?”. Combining both groups lets AOP select **the right place, at the right execution**, rather than applying cross-cutting behavior to every method sharing a name or every call matching a data value.
 
-Ví dụ, giả sử muốn đo riêng những lần xử lý đơn hàng **ưu tiên cao**, có số lượng lớn, tại một phương thức nghiệp vụ cụ thể:
+For example, suppose you want to measure only **high-priority** order-processing runs with large quantities at a specific business method:
 
-- Điều kiện cấu trúc: đây là lần thực thi thao tác xử lý đơn hàng, thuộc phạm vi thành phần đã chọn.
-- Điều kiện ngữ cảnh: đối tượng thực tế thuộc loại nghiệp vụ cần đo, tham số mức ưu tiên là “critical” và số lượng lớn hơn hoặc bằng một ngưỡng.
-- Advice: chỉ ghi số liệu cho những lần **đồng thời thỏa hai nhóm điều kiện**.
+- Structural condition: this is an execution of the order-processing operation within the selected component scope.
+- Contextual condition: the actual object belongs to the business type being measured, the priority parameter is “critical”, and the quantity is greater than or equal to a threshold.
+- Advice: record metrics only for executions **simultaneously satisfying both groups of conditions**.
 
-Mục tiêu của bài là hiểu cách thiết kế, kết hợp, đánh giá và kiểm thử các điều kiện này trong **lập trình hướng khía cạnh (Aspect-Oriented Programming – AOP) nói chung**. Cú pháp biểu thức và tập join point được hỗ trợ có thể khác nhau giữa các cơ chế; những đoạn giả mã dưới đây minh họa **ngữ nghĩa**, không khẳng định là cú pháp dùng chung cho mọi công cụ.
+The goal of this lesson is to understand how to design, combine, evaluate, and test these conditions in **Aspect-Oriented Programming (AOP) in general**. Expression syntax and supported join point sets may vary across mechanisms; the pseudocode snippets below illustrate **semantics**, not universal syntax across all tools.
 
-## 1. Nhắc lại các thành phần tham gia
+## 1. Reviewing the participating components
 
-- **Join point (điểm nối):** điểm trong quá trình chạy chương trình mà cơ chế AOP có thể gắn hành vi, chẳng hạn lời gọi hoặc lần thực thi phương thức nếu được hỗ trợ.
-- **Pointcut (bộ chọn điểm):** một quy tắc xác định tập join point cần áp dụng hành vi.
-- **Advice:** hành vi bổ sung chạy tại điểm được chọn, như ghi log, đo thời gian hoặc kiểm tra chính sách.
-- **Context binding / exposure:** cách cung cấp cho pointcut/advice thông tin của lần thực thi, ví dụ đối tượng đích, tham số, đối tượng bên gọi hoặc ngữ cảnh luồng gọi.
-- **Weaving:** cách kết hợp advice với điểm được chọn, có thể bằng biến đổi mã/bytecode, proxy hoặc kỹ thuật khác.
+- **Join point:** a point during program execution where the AOP mechanism can attach behavior, such as a method call or method execution if supported.
+- **Pointcut:** a rule defining the set of join points to which behavior applies.
+- **Advice:** additional behavior running at selected points, such as logging, timing, or policy checking.
+- **Context binding / exposure:** how execution information—such as target object, parameters, caller object, or call-flow context—is exposed to pointcuts/advice.
+- **Weaving:** how advice is combined with selected points, whether via code/bytecode transformation, proxies, or other techniques.
 
-Một pointcut có thể chứa điều kiện dựa trên **cấu trúc tĩnh**, **ngữ cảnh runtime**, hoặc **kết hợp cả hai**. “Tĩnh” ở đây nói về dữ liệu có thể suy ra từ cấu trúc/chữ ký, không có nghĩa mọi hệ thống AOP buộc phải tính chúng tại compile time. Tương tự, một điều kiện “ngữ cảnh” không nhất thiết chỉ xét tham số: nó có thể xét kiểu của target, caller, control flow hoặc dữ liệu khác mà mô hình join point công bố.
+A pointcut can contain conditions based on **static structure**, **runtime context**, or **a combination of both**. “Static” here refers to data derivable from structure/signatures, not that every AOP system must compute them at compile time. Likewise, a “contextual” condition need not inspect only parameters: it may inspect target type, caller, control flow, or other data exposed by the join point model.
 
-## 2. Hai nhóm điều kiện khác nhau ở đâu?
+## 2. Where do the two groups of conditions differ?
 
-| Tiêu chí | Điều kiện phạm vi cấu trúc | Điều kiện ngữ cảnh |
+| Criterion | Structural scope condition | Contextual condition |
 | --- | --- | --- |
-| Câu hỏi chính | Join point *nằm ở đâu, thuộc loại nào?* | Lần thực thi *diễn ra với dữ liệu và hoàn cảnh nào?* |
-| Dữ liệu thường dùng | Loại call/execution, gói, lớp, chữ ký, tên/kiểu tham số khai báo, phạm vi mã | Target/caller runtime, đối số thực tế, quan hệ kiểu động, ngữ cảnh lời gọi, điều kiện đánh giá lúc chạy |
-| Tần suất thay đổi | Thường ổn định theo vị trí mã/chữ ký | Có thể khác ở từng lần gọi |
-| Ví dụ | “Các lần thực thi phương thức execute trong nhóm xử lý giao dịch” | “Target là OrderTask và đối số level là critical” |
-| Lỗi điển hình | Chọn phạm vi quá rộng, sai call/execution, bỏ sót overload | Sai đối tượng, null, dữ liệu thiếu/tin nhầm đầu vào, điều kiện thay đổi theo thời gian |
-| Tác dụng khi phối hợp | Giới hạn tập điểm ứng viên | Chọn những sự kiện cần xử lý *trong* tập ứng viên |
+| Primary question | *Where does the join point live, and what kind is it?* | *With what data and under what circumstances does this execution run?* |
+| Commonly used data | Call/execution kind, package, class, signature, declared parameter names/types, lexical scope | Runtime target/caller, actual arguments, dynamic type relationships, calling context, runtime-evaluated conditions |
+| Frequency of change | Typically stable per code location/signature | Can differ on every invocation |
+| Example | “Executions of the execute method in the transaction-processing group” | “Target is OrderTask and argument level is critical” |
+| Typical mistakes | Overly broad scope, wrong call/execution choice, missed overloads | Wrong object, null, missing/untrusted input data, conditions mutating over time |
+| Role when combined | Bounds the set of candidate points | Selects which events *within* the candidate set to handle |
 
-Ví dụ một phương thức `process(String category, int count)` có thể chạy hàng nghìn lần. Về cấu trúc, những lần thực thi này đều thuộc cùng một vị trí. Nhưng ngữ cảnh mỗi lần khác nhau: có lần `category="critical"`, có lần `category="normal"`, có lần đối tượng đích là triển khai khác. Một pointcut kết hợp có thể khớp chỉ vài lần thực thi trong số đó.
+For example, a method `process(String category, int count)` may run thousands of times. Structurally, all those executions share the same location. Contextually, each run differs: one has `category="critical"`, another `category="normal"`, another has a different target implementation. A combined pointcut can match just a few executions among them.
 
-### 2.1 “Kiểu” có thể là cấu trúc hoặc ngữ cảnh
+### 2.1 “Type” can be structural or contextual
 
-Đừng suy rằng mọi kiểm tra kiểu là tĩnh. **Kiểu khai báo ở chữ ký** là thông tin cấu trúc; **kiểu runtime của target hoặc đối số** là thông tin động.
+Do not assume every type check is static. **Declared type in a signature** is structural info; **runtime type of a target or argument** is dynamic info.
 
-Giả sử lời gọi được biên dịch qua một biến kiểu giao diện nhưng đối tượng thật thuộc lớp `OrderTask`. Điều kiện chữ ký theo giao diện có thể khớp nhiều triển khai; điều kiện `target instanceof OrderTask` chỉ khớp một nhóm đối tượng runtime. Chúng bổ sung cho nhau, không có ý nghĩa tương đương.
+Suppose a call is compiled against an interface-typed variable while the actual object is of class `OrderTask`. An interface-based signature condition matches multiple implementations; `target instanceof OrderTask` matches only one runtime group of objects. They complement each other and are not equivalent.
 
-## 3. Mô hình toán học: giao của hai tập điểm
+## 3. Mathematical model: intersection of two point sets
 
-Gọi:
+Let:
 
-- `J`: tập join point mà cơ chế AOP hỗ trợ xem xét.
-- `S(j)`: điều kiện cấu trúc đúng cho điểm `j`.
-- `C(j, ctx)`: điều kiện ngữ cảnh đúng cho điểm `j` ở ngữ cảnh `ctx` của **lần chạy hiện tại**.
+- `J`: the set of join points the AOP mechanism supports examining.
+- `S(j)`: the structural condition holds for point `j`.
+- `C(j, ctx)`: the contextual condition holds for point `j` under context `ctx` of the **current run**.
 
-Điểm được chọn khi:
+A point is selected when:
 
 ~~~text
 selected(j, ctx) = S(j) AND C(j, ctx)
 ~~~
 
-Tập điểm **có khả năng** được chọn trước hết bị giới hạn bởi `S`; trong số đó, `C` xác định từng lần thực thi có thực sự khớp hay không.
+The set of **potentially** selectable points is first bounded by `S`; within that set, `C` decides whether each individual execution actually matches.
 
 ~~~text
-Tất cả join point được hỗ trợ (J)
+All supported join points (J)
                   |
                   v
-     [Kiểm tra phạm vi cấu trúc S]
+     [Check structural scope S]
           |                  |
         false               true
           |                  |
-     Không áp dụng           v
-                  [Lấy/ràng buộc context]
+     Do not apply            v
+                  [Capture/bind context]
                             |
                             v
-                  [Kiểm tra điều kiện C]
+                  [Check condition C]
                      |              |
                    false           true
                      |              |
-                 Không chạy         v
-                    advice      Chạy advice
+                 Skip advice        v
+                                Run advice
 ~~~
 
-Sơ đồ diễn giải logic; nó không áp đặt thứ tự máy thực hiện mọi phép kiểm tra. Một trình biên dịch/weaver có thể tối ưu biểu thức mà vẫn giữ ngữ nghĩa quan sát được. Cần phân biệt **mô tả tập điểm** với **thứ tự hoạt động vật lý** của mã instrument.
+The diagram illustrates logic; it does not prescribe the physical order in which a machine executes every check. A compiler/weaver can optimize expressions while preserving observable semantics. Distinguish **the point-set specification** from **the physical execution order** of instrumented code.
 
-### 3.1 Vì sao nên lấy giao S AND C?
+### 3.1 Why take the intersection S AND C?
 
-Nếu chỉ dùng `S`, chính sách có thể tác động cả các yêu cầu bình thường không cần đo. Nếu chỉ dùng `C`, điều kiện “level=critical” có thể khớp cả phương thức thuộc thành phần khác, nơi cùng tham số mang ý nghĩa khác. **Giao của hai điều kiện** vừa giới hạn vị trí vừa giới hạn tình huống.
+Using only `S` can make the policy affect normal requests that do not need measurement. Using only `C` can let “level=critical” match methods in unrelated components where the same parameter means something else. **Intersecting both conditions** constrains both location and situation.
 
-Ví dụ:
+Example:
 
 ~~~text
-S = execution(các phương thức xử lý đơn hàng)
-C = target thuộc OrderTask AND level == "critical"
+S = execution(order-processing methods)
+C = target belongs to OrderTask AND level == "critical"
 
 P = S AND C
 ~~~
 
-Các tên biểu thức trên là **giả mã**, không phải cú pháp AOP phổ quát.
+The expression names above are **pseudocode**, not universal AOP syntax.
 
-## 4. Khi nào dùng AND, OR và NOT?
+## 4. When to use AND, OR, and NOT?
 
-Các biểu thức pointcut phong phú có thể cho phép **hội (AND)**, **tuyển (OR)** và **phủ định (NOT)**, cũng như nhóm điều kiện bằng dấu ngoặc.
+Rich pointcut expressions may allow **conjunction (AND)**, **disjunction (OR)**, and **negation (NOT)**, as well as grouping with parentheses.
 
-### 4.1 AND: cả hai cùng đúng
+### 4.1 AND: both hold true
 
 ~~~text
 P = StructureScope AND RuntimeCondition
 ~~~
 
-Dùng khi cần chính sách ở một phạm vi cụ thể *và* một hoàn cảnh cụ thể. Ví dụ đo thời gian các thao tác thanh toán khi chúng thuộc nhóm xử lý giao dịch và đang dùng phương thức thanh toán chậm cần theo dõi.
+Use when a policy is needed in a specific scope *and* a specific circumstance. For instance, measuring duration of payment operations belonging to transaction processing when using a slow payment method requiring monitoring.
 
-### 4.2 OR: chọn hợp của các nhánh
+### 4.2 OR: union of branches
 
 ~~~text
 P = (OrderStructure AND OrderContext)
@@ -112,9 +112,9 @@ P = (OrderStructure AND OrderContext)
     (ReportStructure AND ReportContext)
 ~~~
 
-Hai nhóm nghiệp vụ có thể cần chung một advice nhưng tiêu chí riêng. **Nhóm ngoặc là bắt buộc về mặt diễn giải**, nhất là khi phối hợp nhiều toán tử.
+Two business groups may share one advice yet have distinct criteria. **Parentheses are mandatory for clarity**, especially when combining multiple operators.
 
-### 4.3 NOT: loại trừ có chủ đích
+### 4.3 NOT: intentional exclusion
 
 ~~~text
 P = BusinessStructure
@@ -122,9 +122,9 @@ P = BusinessStructure
     AND NOT InfrastructureHelperStructure
 ~~~
 
-Dùng để tránh pointcut rộng vô tình chạm vào logging helper, adapter hoặc mã phụ trợ. Tuy nhiên, phủ định cần được thử kỹ: loại trừ một nhóm phương thức chỉ vì tên lớp có thể bỏ sót trường hợp nghiệp vụ hợp lệ.
+Used to prevent broad pointcuts from accidentally touching logging helpers, adapters, or utility code. However, negations must be tested carefully: excluding a group of methods purely by class name might omit legitimate business cases.
 
-### 4.4 Hai biểu thức gần giống nhưng chọn khác
+### 4.4 Two similar expressions that select differently
 
 ~~~text
 P1 = (S1 OR S2) AND C
@@ -132,11 +132,11 @@ P1 = (S1 OR S2) AND C
 P2 = S1 OR (S2 AND C)
 ~~~
 
-Với `P1`, **mọi điểm** thuộc `S1` hoặc `S2` đều phải thỏa `C`. Với `P2`, toàn bộ `S1` được chọn **ngay cả khi `C` sai**.
+With `P1`, **every point** in `S1` or `S2` must satisfy `C`. With `P2`, all of `S1` is selected **even when `C` is false**.
 
-Giả sử `S1` là giao dịch thanh toán, `S2` là hoàn tiền và `C` là mức ưu tiên “critical”. Nếu yêu cầu chỉ tác động các giao dịch critical thì `P2` quá rộng: nó chọn cả thanh toán bình thường. Đây là lý do phải viết **ngoặc theo ý định**, dù một ngôn ngữ pointcut có quy tắc ưu tiên toán tử được công bố.
+Suppose `S1` is payment transactions, `S2` is refunds, and `C` is “critical” priority. If the requirement is to affect only critical transactions, `P2` is too broad: it selects normal payments too. That is why you should write **explicit parentheses matching intent**, even if a pointcut language documents operator precedence rules.
 
-Bảng chân trị rút gọn:
+Condensed truth table:
 
 | S1 | S2 | C | (S1 OR S2) AND C | S1 OR (S2 AND C) |
 | --- | --- | --- | --- | --- |
@@ -146,61 +146,61 @@ Bảng chân trị rút gọn:
 | false | true | true | true | true |
 | false | false | true | false | false |
 
-Khi xây pointcut cho nhiều chức năng, một bảng chân trị nhỏ thường phát hiện lỗi phạm vi tốt hơn việc đọc lướt biểu thức dài.
+When building pointcuts for multiple features, a small truth table often catches scope bugs better than skimming long expressions.
 
-## 5. Chọn ngữ cảnh nào? Không phải mọi dữ liệu đều giống nhau
+## 5. Which context to choose? Not all data is alike
 
-Điều kiện ngữ cảnh có thể dựa vào những thành phần khác nhau:
+Contextual conditions can rely on different components:
 
-| Thành phần | Ý nghĩa thường gặp | Lưu ý |
+| Component | Common meaning | Note |
 | --- | --- | --- |
-| **Target** | Đối tượng nhận hoặc thực hiện thao tác đang quan sát | Khác proxy/caller; runtime class phụ thuộc đối tượng được xét |
-| **This / caller context** | Đối tượng đang thực thi mã tại một điểm thích hợp | Ở call join point có thể khác target; static context có thể không có instance |
-| **Arguments** | Đối số thực tế của lần gọi | Xử lý null, boxing, kiểu khai báo so với runtime và chính sách bảo mật |
-| **Control-flow context** | Điểm này có nằm trong luồng điều khiển của thao tác được chọn không? | Phụ thuộc mô hình hỗ trợ; có thể phát sinh overhead |
-| **Annotation/metadata** | Dấu hiệu khai báo trên phương thức/lớp hoặc metadata của đối tượng | Annotation tĩnh không tự đồng nghĩa điều kiện runtime |
-| **Custom state/context** | Correlation ID, danh tính, cờ vận hành đã được cung cấp đúng cách | Phải xét tính tin cậy, vòng đời và truyền qua luồng bất đồng bộ |
+| **Target** | Object receiving or performing the observed operation | Differs from proxy/caller; runtime class depends on inspected object |
+| **This / caller context** | Object executing code at an applicable point | At call join points can differ from target; static contexts may lack an instance |
+| **Arguments** | Actual arguments of the invocation | Handle null, boxing, declared vs. runtime types, and security policies |
+| **Control-flow context** | Does this point occur within the control flow of a selected operation? | Depends on model support; can incur overhead |
+| **Annotation/metadata** | Declarative markers on methods/classes or object metadata | Static annotations do not equate to runtime conditions |
+| **Custom state/context** | Correlation ID, identity, operational flags supplied properly | Must account for trustworthiness, lifecycle, and async propagation |
 
-Một **kiểu tham số trong chữ ký** là thông tin cấu trúc; giá trị của tham số ở một lời gọi là ngữ cảnh. Một **annotation khai báo** có thể là bộ chọn cấu trúc; đọc đối tượng annotation của một lần thực thi, nếu cơ chế có hỗ trợ, lại có cách biểu diễn/đánh giá khác. Vì vậy cần gọi tên đúng **dữ liệu** và **thời điểm** được dùng trong từng điều kiện.
+A **parameter type in a signature** is structural information; an argument's value on a call is context. A **declarative annotation** can be a structural selector; reading an annotation instance at runtime, if supported, has different representation/evaluation rules. Therefore name the **data** and **timing** used in each condition accurately.
 
-### 5.1 Control flow là ngữ cảnh thực thi
+### 5.1 Control flow is execution context
 
-Một số mô hình AOP cho phép điều kiện “chỉ khớp khi điểm này xảy ra trong luồng điều khiển của thao tác X”. Chẳng hạn cùng `repository.save()` nhưng chỉ muốn ghi một loại trace khi được gọi trong quá trình nhập dữ liệu.
+Some AOP models allow a condition “match only when this point occurs inside the control flow of operation X”. For example, for the same `repository.save()`, log a certain trace only when called during data import.
 
-Khác với giới hạn lớp/gói, điều kiện này phụ thuộc **chuỗi lời gọi đang hoạt động**. Tuy nhiên, không mặc định rằng control flow được truyền qua tác vụ bất đồng bộ, thread mới hoặc luồng xử lý rời rạc: khái niệm “đang nằm trong cflow” phải được xác định theo mô hình và ranh giới thực thi thật sự.
+Unlike class/package bounds, this condition depends on the **active call chain**. However, do not assume control flow propagates across async tasks, new threads, or disconnected pipelines: “being inside cflow” must be defined according to the actual model and execution boundaries.
 
-### 5.2 Context được dùng để *lọc* hay *truyền cho advice*?
+### 5.2 Is context used to *filter* or to *pass to advice*?
 
-Hai việc khác nhau:
+Two distinct tasks:
 
-- **Context condition** quyết định `true/false` để chọn điểm.
-- **Context binding** đặt dữ liệu như `target`, `args` hoặc id vào phạm vi mà advice có thể sử dụng.
+- **Context condition** decides `true/false` to select the point.
+- **Context binding** places data like `target`, `args`, or an ID into scope for advice to use.
 
-Một pointcut có thể chọn tất cả thao tác đặt hàng theo cấu trúc rồi binding tham số `amount` để advice đo hoặc ghi log; không nhất thiết phải lọc theo `amount`. Ngược lại, nếu chỉ muốn chọn các thao tác vượt ngưỡng, một điều kiện ngữ cảnh có thể kiểm tra `amount >= threshold`.
+A pointcut can structurally select all order operations and bind `amount` for advice to measure or log, without necessarily filtering by `amount`. Conversely, if you want only operations exceeding a threshold, a contextual condition can check `amount >= threshold`.
 
-Hãy tránh nhầm **“advice nhận được tham số”** với **“tham số đó đã được kiểm tra trong pointcut”**.
+Avoid confusing **“advice receives the parameter”** with **“that parameter was checked in the pointcut”**.
 
-## 6. Tính tĩnh, tính động và ngữ nghĩa đánh giá
+## 6. Staticness, dynamism, and evaluation semantics
 
-Giả sử có 100 lớp nhưng chỉ 4 lớp nằm trong cấu trúc được chọn. Cơ chế AOP có thể loại trừ nhiều vị trí không phù hợp ngay khi phân tích mã, rồi chỉ cần đánh giá điều kiện ngữ cảnh cho những điểm còn lại. Đây là một hướng tối ưu hợp lý, nhưng khả năng thực thi cụ thể phụ thuộc công cụ.
+Suppose there are 100 classes, yet only 4 classes lie in the selected structure. The AOP mechanism can exclude many irrelevant locations during code analysis, evaluating contextual conditions only for the remaining points. This is a sound optimization direction, though specific execution capability depends on the tool.
 
-Ba mức quyết định có thể gặp:
+Three decision levels may appear:
 
-1. **Xác định từ cấu trúc:** thông tin loại join point, chữ ký, phạm vi kiểu và một số metadata.
-2. **Xác định từ đối tượng lúc chạy:** instance nào đang nhận lời gọi, kiểu runtime nào, tham số thực tế là gì.
-3. **Xác định từ trạng thái động khác:** quan hệ luồng điều khiển, ngữ cảnh giao dịch hoặc trạng thái được cung cấp riêng.
+1. **Determined from structure:** join point kind, signature, type scope, and certain metadata.
+2. **Determined from runtime objects:** which instance receives the call, which runtime type, what actual arguments.
+3. **Determined from other dynamic state:** control-flow relationships, transaction context, or explicitly supplied state.
 
-Không nên tự cho phép những biểu thức điều kiện tùy ý tạo **tác dụng phụ**. Nếu một pointcut phải gọi hàm có khả năng ghi dữ liệu, lấy khóa hoặc thay trạng thái, việc tối ưu hóa/thay đổi thứ tự đánh giá có thể làm hệ thống khó dự đoán. Nên ưu tiên các điều kiện thuần túy, ngắn, có nghĩa rõ ràng.
+Arbitrary condition expressions should not be allowed to cause **side effects**. If a pointcut calls a function that writes data, acquires locks, or mutates state, optimizations or evaluation reordering can make the system unpredictable. Prefer pure, short conditions with clear meaning.
 
-Khi kết hợp AND, ngôn ngữ có thể công bố **short-circuit** hoặc cho phép trình triển khai bố trí lại những phép thử phù hợp để tối ưu. Không dựa vào thứ tự của các phép thử pointcut để thực hiện hành vi nghiệp vụ. Nếu một hành vi phải xảy ra theo thứ tự, hãy tổ chức nó trong advice hoặc trong cơ chế có hợp đồng thứ tự rõ ràng.
+When combining with AND, a language may guarantee **short-circuiting** or allow implementations to reorder pure checks for optimization. Never rely on pointcut check ordering to drive business behavior. If behavior must happen in a specific order, structure it inside advice or a mechanism with an explicit ordering contract.
 
-## 7. Ví dụ Java 17 chạy độc lập: ghép S AND C tại một điểm bọc
+## 7. Standalone Java 17 example: combining S AND C in a wrapper
 
-Ví dụ dưới đây dùng **dynamic proxy của Java** để minh họa nguyên tắc chọn bằng hai lớp điều kiện. Đây là chương trình chạy độc lập, **không phải cú pháp pointcut chuẩn của một bộ AOP** và chỉ can thiệp lời gọi đi qua proxy.
+The example below uses a **Java dynamic proxy** to illustrate selecting with two condition layers. This is a standalone runnable program, **not standard pointcut syntax of an AOP suite**, and intercepts only calls passing through the proxy.
 
-Ta có giao diện `Task`, hai triển khai `OrderTask` và `ReportTask`. Điều kiện cấu trúc `S` chọn phương thức `execute(String,int)` của giao diện. Điều kiện ngữ cảnh `C` yêu cầu **đích là OrderTask**, `level="critical"` và `items >= 3`. Chỉ khi **S AND C** đúng, advice mới in sự kiện trước/sau/lỗi.
+We have a `Task` interface and two implementations, `OrderTask` and `ReportTask`. Structural condition `S` selects the interface's `execute(String,int)` method. Contextual condition `C` requires **target is OrderTask**, `level="critical"`, and `items >= 3`. Only when **S AND C** holds does advice print before/after/error events.
 
-Lưu thành file `ContextAndStructureDemo.java`:
+Save as `ContextAndStructureDemo.java`:
 
 ~~~java
 import java.lang.reflect.InvocationTargetException;
@@ -246,7 +246,7 @@ public class ContextAndStructureDemo {
         }
     }
 
-    // S: chọn phạm vi/chữ ký cấu trúc.
+    // S: select structural scope/signature.
     static boolean matchesStructure(Method method) {
         return method.getDeclaringClass() == Task.class
                 && method.getName().equals("execute")
@@ -254,7 +254,7 @@ public class ContextAndStructureDemo {
                         new Class<?>[] { String.class, int.class });
     }
 
-    // C: kiểm tra ngữ cảnh của lời gọi hiện tại.
+    // C: check context of the current call.
     static boolean matchesContext(Task target, Object[] args) {
         return target instanceof OrderTask
                 && args.length == 2
@@ -280,7 +280,7 @@ public class ContextAndStructureDemo {
                     Object[] actualArgs =
                             args == null ? new Object[0] : args.clone();
 
-                    // Chỉ kích hoạt advice khi S AND C đúng.
+                    // Trigger advice only when S AND C holds.
                     if (!matchesStructure(method)
                             || !matchesContext(target, actualArgs)) {
                         return invokeOriginal(method, target, actualArgs);
@@ -319,7 +319,7 @@ public class ContextAndStructureDemo {
 }
 ~~~
 
-Biên dịch và chạy trên Java 17+:
+Compile and run on Java 17+:
 
 ~~~bash
 javac ContextAndStructureDemo.java
@@ -347,70 +347,70 @@ ADVICE error IllegalArgumentException
 CALLER demo rejection
 ~~~
 
-### 7.1 Vì sao từng lần gọi có kết quả khác nhau?
+### 7.1 Why does each call yield a different result?
 
-| Lời gọi | S: `execute(String,int)` | C: OrderTask, critical, items ≥ 3 | Advice chạy? |
+| Call | S: `execute(String,int)` | C: OrderTask, critical, items ≥ 3 | Advice runs? |
 | --- | --- | --- | --- |
-| `order.execute("critical", 3)` | true | true | Có, trước và sau thành công |
-| `order.execute("normal", 5)` | true | false (level) | Không |
-| `order.execute("critical", 2)` | true | false (items) | Không |
-| `report.execute("critical", 4)` | true | false (target) | Không |
-| `order.status()` | false | Không cần xét | Không |
-| `order.execute("critical", 9)` | true | true | Có, trước và khi lỗi |
+| `order.execute("critical", 3)` | true | true | Yes, before and after success |
+| `order.execute("normal", 5)` | true | false (level) | No |
+| `order.execute("critical", 2)` | true | false (items) | No |
+| `report.execute("critical", 4)` | true | false (target) | No |
+| `order.status()` | false | Not evaluated | No |
+| `order.execute("critical", 9)` | true | true | Yes, before and on error |
 
-Trong ví dụ, `matchesStructure` nhìn vào `Method` được proxy cung cấp: một chữ ký của giao diện `Task`. `matchesContext` nhận **target thực**, `args` của từng lần gọi. Điều kiện và advice nằm ở các hàm Java minh họa để nhìn thấy ranh giới trách nhiệm.
+In the example, `matchesStructure` inspects the `Method` supplied by the proxy: a signature on the `Task` interface. `matchesContext` receives the **actual target** and `args` of each call. Conditions and advice live in illustrative Java methods to show responsibility boundaries clearly.
 
-Khi không khớp, chương trình **vẫn gọi nghiệp vụ** qua `invokeOriginal`, chỉ bỏ qua advice quan sát. Khi nghiệp vụ ném `IllegalArgumentException`, reflection bọc trong `InvocationTargetException`; hàm chuyển tiếp tháo lớp bọc bằng `getCause()` và advice ghi nhánh `error` rồi ném tiếp lỗi gốc.
+When unmatched, the program **still invokes business logic** via `invokeOriginal`, skipping only observational advice. When business logic throws `IllegalArgumentException`, reflection wraps it in `InvocationTargetException`; the forwarding helper unwraps it with `getCause()`, and advice logs the `error` branch before rethrowing the original error.
 
-### 7.2 Giới hạn của ví dụ
+### 7.2 Limitations of the example
 
-- Dynamic proxy chỉ chặn các lời gọi **đi qua proxy** và giao diện được cung cấp. Gọi trực tiếp `new OrderTask().execute(...)` không kích hoạt advice tại proxy này.
-- Bộ chọn trong ví dụ là các hàm Java thông thường, **không phải** một ngôn ngữ pointcut phổ quát.
-- Hàm `matchesStructure` quan sát chữ ký `Method` tại proxy, **không chứng minh** mọi mô hình method-call hay method-execution AOP đều có cùng declaring class.
-- `args.clone()` tạo một bản sao nông của mảng đối số; bản sao không biến đối số thành dữ liệu bất biến hoặc đáng tin.
-- Ví dụ quan sát đơn giản theo `level` và `items`, không dùng chúng để đưa ra quyết định an ninh. Nếu thay bằng phân quyền thật, phải lấy chủ thể từ nguồn xác thực đáng tin, kiểm tra quyền trên tài nguyên cụ thể và bao phủ mọi đường vào cần bảo vệ.
+- Dynamic proxies intercept only calls **passing through the proxy** and the provided interface. Calling `new OrderTask().execute(...)` directly does not trigger this proxy's advice.
+- Selectors in the example are plain Java functions, **not** a universal pointcut language.
+- `matchesStructure` inspects the `Method` signature at the proxy, which **does not prove** all AOP method-call or method-execution models share the same declaring class.
+- `args.clone()` creates a shallow copy of the argument array; cloning does not make arguments immutable or trustworthy.
+- The example observes simply by `level` and `items`; do not use them for security decisions. For real authorization, derive principals from trusted authentication, check permissions on specific resources, and cover every entry path requiring protection.
 
-## 8. Thiết kế biểu thức kết hợp ở mức nâng cao
+## 8. Designing composite expressions at an advanced level
 
-### 8.1 Phân nhóm theo mục đích, đặt tên rõ
+### 8.1 Grouping by intent with clear names
 
-Giả sử có ba phạm vi:
+Suppose there are three scopes:
 
 ~~~text
-paymentOperations = cấu trúc các thao tác thanh toán
-refundOperations  = cấu trúc các thao tác hoàn tiền
-sensitiveContext  = ngữ cảnh có mức rủi ro cao
+paymentOperations = structure of payment operations
+refundOperations  = structure of refund operations
+sensitiveContext  = high-risk context
 
 highRiskOperations =
     (paymentOperations OR refundOperations)
     AND sensitiveContext
 ~~~
 
-Đặt tên cho các thành phần tạo ra quy tắc dễ kiểm tra hơn một biểu thức dài chứa nhiều điều kiện lặp. Nếu các điều kiện cấu trúc có phần chung, tái sử dụng phần ấy để tránh thay đổi không nhất quán.
+Naming components produces rules easier to audit than one long expression full of repeated conditions. When structural conditions share common parts, reuse those parts to avoid inconsistent edits.
 
-Tuy nhiên, **tên một pointcut không thay thế hợp đồng của nó**. Khi thay phạm vi từ “thanh toán” thành “giao dịch” rộng hơn, phải kiểm tra những điểm mới được đưa vào có thực sự cần chịu advice đó hay không.
+However, **a pointcut's name does not replace its contract**. Expanding a scope from “payment” to a broader “transaction” requires checking whether newly included points truly belong under that advice.
 
-### 8.2 Cùng cấu trúc, nhiều hoàn cảnh
+### 8.2 Same structure, multiple contexts
 
 ~~~text
 P1 = ServiceExecution AND CriticalRequest
 P2 = ServiceExecution AND SlowTenantContext
 ~~~
 
-Một join point cấu trúc có thể được dùng cho nhiều chính sách ngữ cảnh. Nhưng `CriticalRequest` và `SlowTenantContext` có ý nghĩa khác nhau: một điều kiện liên quan yêu cầu nghiệp vụ, một điều kiện liên quan cấu hình/đặc tính vận hành. Tránh gom cả hai thành một “context quan trọng” mơ hồ nếu hành vi thay đổi độc lập.
+One structural join point can serve multiple contextual policies. Yet `CriticalRequest` and `SlowTenantContext` mean different things: one relates to business requests, the other to operational configuration/traits. Avoid merging both into an ambiguous “important context” when behaviors vary independently.
 
-### 8.3 Nhiều cấu trúc, chung một hoàn cảnh
+### 8.3 Multiple structures, one shared context
 
 ~~~text
 P = (CreateOrderExecution OR CancelOrderExecution)
     AND ObservedEnvironment
 ~~~
 
-Khi điều kiện `ObservedEnvironment` chỉ được phép áp dụng cho **cả hai nhóm**, hãy đặt nó ngoài ngoặc bao hai điều kiện cấu trúc. Nếu đặt thành `CreateOrderExecution OR (CancelOrderExecution AND ObservedEnvironment)`, mọi lần tạo đơn đều bị áp dụng advice bất kể môi trường. Đây là lỗi rất thường gặp khi thêm `OR` vào một pointcut đang có `AND`.
+When `ObservedEnvironment` must apply to **both groups**, place it outside the parentheses wrapping both structural conditions. Writing `CreateOrderExecution OR (CancelOrderExecution AND ObservedEnvironment)` applies advice to every order creation regardless of environment. This is a very common bug when adding `OR` to an existing `AND` pointcut.
 
-### 8.4 Loại trừ lời gọi hạ tầng hoặc mã sinh
+### 8.4 Excluding infrastructure calls or generated code
 
-Đôi khi điểm chọn theo tên/kiểu bắt cả wrapper, helper, adapter hoặc phương thức do compiler/runtime tạo. Cần hiểu mô hình join point và đặt điều kiện loại trừ phù hợp:
+Sometimes name/type selectors catch wrappers, helpers, adapters, or compiler/runtime-generated methods. Understand the join point model and apply suitable exclusions:
 
 ~~~text
 P = BusinessScope
@@ -418,97 +418,97 @@ P = BusinessScope
     AND NOT InternalInstrumentationScope
 ~~~
 
-Mục đích là tránh việc advice gọi helper, helper lại khớp pointcut và kích hoạt advice lần nữa. Nhưng loại trừ theo tên lớp chung chung có thể bỏ sót nghiệp vụ thật. Hãy kiểm tra *điểm cụ thể* thay vì chỉ xét tên trông giống hạ tầng.
+The goal is preventing advice from calling a helper that matches the pointcut and re-triggers advice. However, excluding by overly broad class names can miss real business logic. Inspect *specific points* rather than relying merely on names that look like infrastructure.
 
-## 9. Bẫy lớn: nhầm pointcut quan sát với rào chắn bảo mật
+## 9. Major pitfall: confusing observational pointcuts with security barriers
 
-Kết hợp `S AND C` phù hợp khi một advice **chỉ cần chạy trong một số hoàn cảnh**, như log bổ sung cho yêu cầu ưu tiên cao hoặc phép đo được lấy mẫu. Nhưng phải cẩn thận nếu advice giữ vai trò **kiểm tra bắt buộc**.
+Combining `S AND C` works well when advice **only needs to run in certain situations**, such as extra logging for high-priority requests or sampled metrics. Be careful, however, when advice acts as a **mandatory check**.
 
-**Thiết kế nguy hiểm:** đặt `C = user has permission` trong pointcut rồi chỉ chạy advice kiểm tra quyền khi `C` đúng. Các lời gọi không đủ quyền có thể không khớp pointcut và **bỏ qua advice**, khiến nghiệp vụ chạy nếu không có rào chắn khác.
+**Dangerous design:** put `C = user has permission` inside the pointcut and run permission-checking advice only when `C` is true. Calls lacking permission will fail to match the pointcut and **skip the advice**, letting business logic execute if no other barrier exists.
 
-**Ý định cần thể hiện:** chọn **toàn bộ điểm cần bảo vệ** bằng phạm vi tin cậy; trong advice (hoặc ranh giới bảo vệ thích hợp) kiểm tra quyền của chủ thể đã được xác thực rồi **cho phép hoặc chặn** trước tác dụng phụ. Chỉ dùng điều kiện ngữ cảnh để thu hẹp phạm vi kiểm soát khi đã chứng minh các trường hợp bị loại trừ không cần bảo vệ.
+**Intent to express:** select **all points needing protection** with a trusted scope; inside the advice (or appropriate guard boundary), check the authenticated principal's permissions and **allow or block** before side effects occur. Narrow enforcement scope with contextual conditions only after proving excluded cases genuinely need no protection.
 
-Cũng không nên nhầm một tham số tên `role` hay `userId` với danh tính đã được xác thực. **Binding cung cấp dữ liệu; nguồn và ý nghĩa tin cậy của dữ liệu phải được bảo đảm riêng.**
+Also avoid mistaking a parameter named `role` or `userId` for an authenticated identity. **Binding supplies data; the trustworthiness and meaning of that data must be ensured separately.**
 
-## 10. Null, kiểu runtime, overload và các trường hợp biên
+## 10. Null, runtime types, overloads, and edge cases
 
-### 10.1 Null và kiểm tra tham số
+### 10.1 Null and parameter checks
 
-Một giá trị `null` không có runtime class: gọi `getClass()` trên nó ném `NullPointerException`. Nếu điều kiện chỉ cần so sánh chuỗi, đặt hằng bên trái như `"critical".equals(level)` giúp xử lý null an toàn.
+A `null` value has no runtime class: calling `getClass()` on it throws `NullPointerException`. When comparing strings, placing the constant on the left like `"critical".equals(level)` handles null safely.
 
-Nếu một pointcut muốn chọn theo **kiểu tham số được khai báo**, thông tin chữ ký có thể vẫn đầy đủ khi đối số thực tế là null. Nhưng nếu muốn chọn theo **kiểu runtime của đối số**, phải xác định quy tắc đối với null và xem mô hình AOP hỗ trợ loại kiểm tra nào.
+If a pointcut selects by **declared parameter type**, signature information remains complete even when the actual argument is null. Yet if selecting by **runtime argument type**, define rules for null and verify which checks the AOP model supports.
 
-### 10.2 Overload và kiểu khai báo
+### 10.2 Overloads and declared types
 
-Các phương thức `process(String)` và `process(Object)` là hai overload khác nhau. Chọn theo tên đơn thuần có thể áp dụng cả hai; chọn đúng chữ ký cần xét danh sách kiểu tham số. Trình biên dịch chọn overload theo kiểu tĩnh của biểu thức đối số và quy tắc ngôn ngữ, không đơn giản dựa trên runtime class của giá trị.
+`process(String)` and `process(Object)` are two distinct overloads. Selecting solely by name may hit both; selecting exact signatures requires checking the parameter type list. The compiler picks overloads by the static types of argument expressions and language rules, not simply by the value's runtime class.
 
-### 10.3 Call, execution và đường gọi thực tế
+### 10.3 Call, execution, and actual call paths
 
-Phạm vi cấu trúc có thể chọn **điểm gọi phương thức (call)** hoặc **lần thực thi phần thân (execution)** nếu nền tảng hỗ trợ. Hai loại điểm có thể có chữ ký/đối tượng ngữ cảnh và phạm vi quan sát khác nhau.
+Structural scope can select **method call sites** or **method body executions** where supported by the platform. The two point kinds can have different signatures, context objects, and observation scopes.
 
-Khi gọi qua interface, một pointcut theo chữ ký tại call site có thể mang kiểu tĩnh khác với phần thân thực thi trong lớp con. Với cơ chế proxy, gọi nội bộ qua `this` hoặc gọi trực tiếp đối tượng gốc có thể bỏ qua lớp bọc. Do đó “điều kiện S và C đều đúng” **chưa đủ** nếu điểm đó không nằm trong tập join point có thể can thiệp.
+When calling via an interface, a call-site signature pointcut can carry a different static type than the executing body in a subclass. With proxies, internal `this` calls or direct calls to the target object can bypass the wrapper. Thus “S and C both evaluate to true” **is not enough** if the point does not belong to the interceptable join point set.
 
-### 10.4 Generic, bridge và synthetic
+### 10.4 Generics, bridge, and synthetic methods
 
-Type erasure của Java có thể tạo chữ ký bytecode khác với khai báo generic trong nguồn. Compiler đôi khi sinh bridge/synthetic method để giữ đa hình. Một bộ quét Reflection thấy hai phương thức không đồng nghĩa hệ thống AOP có hai execution join point hoặc advice chắc chắn chạy hai lần.
+Java's type erasure can produce bytecode signatures differing from generic source declarations. The compiler sometimes emits bridge/synthetic methods to preserve polymorphism. A reflection scanner seeing two methods does not imply the AOP system has two execution join points or definitely runs advice twice.
 
-Khi xây điều kiện cấu trúc theo chữ ký, cần biết công cụ match mã nguồn, descriptor sau erasure, hay một tập join point đã chuẩn hóa. Đừng tạo một điều kiện AND sai chỉ vì hiểu nhầm chữ ký của bridge là chữ ký nghiệp vụ.
+When writing signature-based structural conditions, know whether the tool matches source signatures, erased descriptors, or a normalized join point set. Never write an erroneous AND condition by mistaking a bridge signature for a business signature.
 
-### 10.5 Ngữ cảnh bất đồng bộ
+### 10.5 Async contexts
 
-Ngữ cảnh nằm trong lời gọi đồng bộ có thể không tồn tại nguyên trạng khi công việc chuyển sang thread, executor, queue hoặc một bước callback khác. Nếu điều kiện yêu cầu correlation ID hay danh tính, phải có cách truyền và khôi phục phù hợp, đồng thời tránh rò dữ liệu giữa các tác vụ tái sử dụng luồng.
+Context present in a synchronous call may not persist intact when work moves to another thread, executor, queue, or callback step. If conditions require a correlation ID or identity, ensure proper propagation and restoration while preventing data leaks across reused pool threads.
 
-Nếu đo thời gian một hàm chỉ **khởi phát** tác vụ bất đồng bộ rồi trả về, advice quanh hàm đó đo thời gian khởi phát; nó không mặc nhiên đo thời gian đến khi tác vụ thực sự hoàn thành.
+When timing a function that merely **initiates** an async task and returns, around advice on that function measures initiation time; it does not automatically measure time until task completion.
 
-## 11. Hiệu năng và sự ổn định của điều kiện
+## 11. Performance and condition stability
 
-Điểm chạy thường xuyên có thể làm overhead của pointcut/advice tăng đáng kể. Những nguyên tắc thực tế:
+Frequently executed points can make pointcut/advice overhead substantial. Practical guidelines:
 
-- Giữ phạm vi cấu trúc rõ ràng để giảm số điểm phải xem xét.
-- Ưu tiên điều kiện ngữ cảnh thuần túy, nhanh, không có tác dụng phụ và tránh thao tác I/O hay lấy thêm khóa.
-- Cẩn thận với các phép kiểm tra đòi tra cứu mạng/cơ sở dữ liệu mỗi lần gọi: chúng có thể thay đổi cả hiệu năng lẫn hành vi nghiệp vụ.
-- Tránh đọc dữ liệu nhạy cảm trong điều kiện hoặc log nếu không cần.
-- Không dùng trạng thái global dễ thay đổi mà không có chính sách đồng bộ; kết quả match giữa các lần gọi có thể thay đổi khó dự đoán.
-- Nếu áp dụng sampling, thiết kế rõ điều kiện chọn mẫu và kiểm chứng số liệu không bị thiên lệch ngoài mong muốn.
+- Keep structural scope crisp to reduce how many points must be evaluated.
+- Prefer pure, fast contextual conditions without side effects, avoiding I/O or extra locking.
+- Be cautious with checks doing network/database lookups per call: they can alter both performance and business behavior.
+- Avoid reading sensitive data in conditions or logs unnecessarily.
+- Do not rely on mutable global state without synchronization policies; match outcomes across calls can become erratic.
+- When sampling, design clear sampling conditions and verify metrics are not skewed unintentionally.
 
-Không nên mô tả một pointcut động là “luôn được tối ưu sau khi lọc cấu trúc”. Điều này phụ thuộc implementation. Có những phép kiểm tra tĩnh có thể được tối ưu, nhưng thứ tự và mức độ tiết kiệm thực tế cần được xác minh ở công cụ đang dùng.
+Do not describe a dynamic pointcut as “always optimized after structural filtering”. That depends on implementation. Certain static checks can be optimized, yet actual order and savings must be verified in the tool in use.
 
-## 12. Kiểm thử theo ma trận cấu trúc và ngữ cảnh
+## 12. Testing with a structure-and-context matrix
 
-Một bộ kiểm thử tốt nên tách ít nhất bốn nhóm kết quả:
+A solid test suite should separate at least four outcome groups:
 
-| Nhóm | S | C | Kết quả cần có |
+| Group | S | C | Required outcome |
 | --- | --- | --- | --- |
-| Khớp cả hai | true | true | Advice chạy đúng một lần theo chính sách |
-| Chỉ khớp cấu trúc | true | false | Nghiệp vụ chạy, advice có điều kiện không chạy |
-| Không khớp cấu trúc | false | Không cần xét | Advice không chạy |
-| Điểm không được nền tảng quan sát | Có thể đúng về ý tưởng | Có thể đúng về dữ liệu | Không được suy rằng advice chắc chắn chạy |
+| Both match | true | true | Advice runs once per policy |
+| Structure matches only | true | false | Business logic runs; conditional advice does not run |
+| Structure does not match | false | Not evaluated | Advice does not run |
+| Point unobserved by platform | Conceptually true | Data matches | Must not assume advice definitely runs |
 
-Với ví dụ Java ở trên, các lời gọi `order.execute("normal",5)` và `report.execute("critical",4)` giúp tách hai nguyên nhân khiến `C` sai. `order.status()` kiểm chứng `S` sai. `order.execute("critical",9)` kiểm chứng lời gọi vừa khớp vừa ném ngoại lệ; advice phải ghi lỗi, không được ghi thành công và không được nuốt lỗi.
+In the Java example above, `order.execute("normal",5)` and `report.execute("critical",4)` isolate two distinct reasons `C` is false. `order.status()` verifies `S` is false. `order.execute("critical",9)` tests a matching call that throws an exception; advice must log the error, must not log success, and must not swallow the exception.
 
-Những kiểm tra bổ sung cần làm với chương trình thực:
+Additional checks for real programs:
 
-1. **Mỗi nhánh AND/OR/NOT:** lập bảng chân trị, thử cả điều kiện giao nhau và loại trừ.
-2. **Kiểu và chữ ký:** interface, lớp con, override, overload, generic, giá trị null, dữ liệu không đúng kiểu.
-3. **Ngữ cảnh:** target, caller, args, control flow, metadata, và thời điểm dữ liệu được binding.
-4. **Phạm vi weaving:** lời gọi qua proxy, lời gọi trực tiếp, lời gọi nội bộ, tác vụ nền và các lối vào khác.
-5. **Ngoại lệ:** after-success không chạy trên lỗi; after-error và finally theo đúng hợp đồng, kết quả/lỗi nghiệp vụ được giữ.
-6. **Nhiều advice cùng khớp:** thứ tự can thiệp, khả năng tái nhập và tác dụng phụ phải được xác minh.
-7. **An ninh:** những thao tác cần bảo vệ vẫn phải được kiểm tra trên mọi đường vào, kể cả khi điều kiện ngữ cảnh của một advice quan sát là false.
+1. **Every AND/OR/NOT branch:** build truth tables, testing both intersections and exclusions.
+2. **Types and signatures:** interfaces, subclasses, overrides, overloads, generics, null values, mistyped data.
+3. **Context:** target, caller, args, control flow, metadata, and when data is bound.
+4. **Weaving scope:** calls via proxy, direct calls, internal calls, background tasks, and alternate entry points.
+5. **Exceptions:** after-success does not run on errors; after-error and finally follow contract, preserving business results/errors.
+6. **Multiple matching advices:** interception ordering, reentrancy, and side effects must be verified.
+7. **Security:** protected operations must still be checked on all entry paths, even when an observational advice's contextual condition is false.
 
-## 13. Bài tập phân tích
+## 13. Analysis exercise
 
-Một dự án muốn ghi trace cho **mọi thao tác tạo hoặc hủy đơn hàng có mức ưu tiên cao**, nhưng bỏ qua getter và phương thức hạ tầng.
+A project wants to trace **every high-priority order creation or cancellation**, while skipping getters and infrastructure methods.
 
-Có người đề xuất:
+Someone proposes:
 
 ~~~text
 P = CreateOrder OR (CancelOrder AND HighPriority)
 ~~~
 
-**Vấn đề:** biểu thức chọn toàn bộ `CreateOrder`, kể cả các lần không có ưu tiên cao. Nó chỉ yêu cầu `HighPriority` đối với `CancelOrder`.
+**Problem:** the expression selects all `CreateOrder` operations, including non-high-priority ones. It requires `HighPriority` only for `CancelOrder`.
 
-Biểu thức đúng với yêu cầu là:
+The expression matching the requirement is:
 
 ~~~text
 P = (CreateOrder OR CancelOrder)
@@ -516,23 +516,23 @@ P = (CreateOrder OR CancelOrder)
     AND NOT InfrastructureHelper
 ~~~
 
-Ở đây, `CreateOrder`, `CancelOrder`, `InfrastructureHelper` là các điều kiện cấu trúc; `HighPriority` là điều kiện dựa trên ngữ cảnh của lần chạy. Nếu điều kiện “ưu tiên cao” phụ thuộc vào tham số, cần ràng buộc đúng tham số và kiểm tra null/giá trị không hợp lệ. Nếu nó đến từ một trạng thái nghiệp vụ được tính trong lời gọi, cần bảo đảm điểm can thiệp có thể quan sát dữ liệu tại thời điểm điều kiện được đánh giá.
+Here `CreateOrder`, `CancelOrder`, and `InfrastructureHelper` are structural conditions; `HighPriority` depends on per-run context. If “high priority” depends on a parameter, bind the right parameter and handle null/invalid values. If it comes from business state computed inside the call, ensure the interception point can observe the data when the condition is evaluated.
 
-**Câu hỏi:** Nếu thao tác tạo đơn được gọi trực tiếp qua đối tượng gốc nhưng hệ thống chỉ đặt advice tại proxy, biểu thức pointcut đúng có bảo đảm ghi trace không?
+**Question:** If order creation is called directly on the underlying object while the system attaches advice only at a proxy, does a correct pointcut expression guarantee trace logging?
 
-**Đáp:** không. Điều kiện khớp về mặt logic không thay thế khả năng can thiệp thực tế. Cần kiểm chứng mọi đường gọi mà chính sách phải bao phủ.
+**Answer:** No. Logical match conditions do not substitute for actual interception capability. Every call path the policy must cover needs verification.
 
-**Câu hỏi:** Nếu trace chỉ được yêu cầu cho ưu tiên cao, có được dùng cùng điều kiện để bỏ qua kiểm tra quyền của ưu tiên bình thường không?
+**Question:** If tracing is required only for high priority, may the same condition skip permission checks for normal priority?
 
-**Đáp:** không thể tự suy như vậy. Trace có thể là quan sát có điều kiện; kiểm soát quyền là chính sách bắt buộc theo phạm vi hành động và phải được thiết kế độc lập.
+**Answer:** You must not conclude that. Tracing may be conditional observation; access control is a mandatory policy over action scope and must be designed independently.
 
-## 14. Ghi nhớ
+## 14. Key takeaways
 
-Có thể tự rà soát một pointcut kết hợp bằng bốn câu hỏi:
+You can review a composite pointcut with four questions:
 
-1. **Cấu trúc:** join point nào được chọn theo loại điểm, chữ ký, lớp/gói hoặc phạm vi mã?
-2. **Ngữ cảnh:** dữ liệu runtime nào phải đúng trong chính lần chạy đó? Có cần phân biệt target/caller/arguments/control flow không?
-3. **Logic:** điều kiện phải là `S AND C`, `(S1 OR S2) AND C`, hay có loại trừ `NOT`? Dấu ngoặc có bảo toàn yêu cầu?
-4. **Thực thi:** cơ chế AOP có quan sát được điểm này không, binding có đúng và advice có giữ nguyên kết quả/ngoại lệ không?
+1. **Structure:** which join points are selected by point kind, signature, class/package, or lexical scope?
+2. **Context:** what runtime data must hold in that specific run? Do we need to distinguish target/caller/arguments/control flow?
+3. **Logic:** should the condition be `S AND C`, `(S1 OR S2) AND C`, or include `NOT` exclusions? Do parentheses preserve requirements?
+4. **Execution:** does the AOP mechanism observe this point, is binding accurate, and does advice preserve results/exceptions?
 
-**Kết luận:** phạm vi cấu trúc giúp trả lời **“ở đâu có thể áp dụng?”**, điều kiện ngữ cảnh giúp trả lời **“trong lần thực thi nào thật sự áp dụng?”**. Một pointcut tốt phải diễn tả chính xác **giao hoặc hợp các tập điểm**, được kiểm thử với các trường hợp không khớp và vẫn tôn trọng phạm vi join point của nền tảng. Advice mới quyết định hành vi sau khi điểm được chọn.
+**Conclusion:** structural scope answers **“where can it apply?”**, while contextual conditions answer **“on which execution does it actually apply?”**. A well-crafted pointcut accurately expresses **intersections or unions of point sets**, is tested against non-matching cases, and respects platform join point boundaries. Advice then determines behavior once a point is selected.

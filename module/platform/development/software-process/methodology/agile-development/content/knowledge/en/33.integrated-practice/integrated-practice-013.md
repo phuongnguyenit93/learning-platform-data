@@ -1,1582 +1,1582 @@
-# Đề xuất cách áp dụng Agile cho nhóm phân tán hoặc nhiều nhóm cùng sản phẩm
+# Proposing an Agile Approach for Distributed or Multi-Team Single-Product Setups
 
-Một nền tảng học trực tuyến muốn phát triển tính năng **“Học tiếp”**: khi quay lại ứng dụng, học viên được mở đúng bài đang học dở, trên cả web và thiết bị di động, không làm mất tiến độ và không thấy dữ liệu của người khác. Nhóm thiết kế sản phẩm làm việc tại Thành phố Hồ Chí Minh, một số Developers ở nhiều địa điểm khác, còn API tiến độ, nội dung khóa học và platform được các nhóm khác nhau phụ trách. Mọi người dùng chung một công cụ quản lý công việc nhưng phần lớn quyết định vẫn diễn ra qua tin nhắn riêng, hợp đồng API được kiểm tra muộn và mỗi nhóm báo “Done” theo một nghĩa khác nhau.
+An online learning platform wants to build a **"Continue Learning"** feature: returning learners open their exact in-progress lesson across both web and mobile without losing progress or seeing another learner's data. The product design group sits in Ho Chi Minh City, several Developers work remotely from other locations, while separate groups own the progress API, course content, and platform infrastructure. Everyone shares one issue tracker, yet key decisions vanish into private DMs, API contracts are checked late, and each group defines "Done" differently.
 
-Lãnh đạo đề nghị “áp dụng Agile cho toàn bộ các nhóm”. Nhưng **chuyển mọi người sang cùng lịch họp, thêm một cấp điều phối hoặc mua công cụ mới không tự tạo ra phần mềm tích hợp, có giá trị**. Câu hỏi thực hành cần giải là: **Cấu trúc phối hợp tối thiểu nào giúp các thành viên phân tán và nhiều nhóm cùng một sản phẩm lựa chọn đúng việc, giao Increment an toàn, học từ phản hồi sớm và cải tiến liên tục?**
+Leadership proposes "rolling out Agile across all teams." Yet **putting everyone on identical meeting calendars, inserting a new coordination layer, or buying new tools will not produce integrated, valuable software by itself**. The practical question to solve is: **What minimal coordination structure enables distributed teammates and multiple teams on one product to choose the right work, deliver safe Increments, learn from early feedback, and continuously improve?**
 
-Bài này xây dựng một **đề xuất áp dụng Agile có thể thực thi và điều chỉnh theo bối cảnh**, thay vì một “công thức tổ chức” áp dụng mọi nơi. Chúng ta sẽ chọn mô hình phù hợp, phân quyền sản phẩm và kỹ thuật, thiết kế quy tắc trao đổi từ xa, đưa các thực hành Scrum, Kanban, XP vào một dòng giá trị chung, xây kế hoạch thử 90 ngày và dùng dữ liệu để quyết định mở rộng.
+This lesson constructs a **practical, adaptable Agile proposal grounded in context**, rather than a rigid "organization template" stamped everywhere. We will pick an appropriate setup, clarify product and engineering decision rights, craft remote working agreements, connect Scrum, Kanban, and XP practices along one shared value stream, build a 90-day pilot plan, and decide scaling based on evidence.
 
-Nội dung thuộc chương **Thực hành tổng hợp** của module **AGILE_DEVELOPMENT**, kết nối các giá trị và nguyên tắc Agile với **user story, Product Backlog, Scrum, Kanban, Extreme Programming, đo flow và cải tiến dựa trên phản hồi**. Các con số, thời lượng và tên đội trong bài là **giả định phục vụ thực hành**, không phải chuẩn Scrum bắt buộc hoặc dữ liệu có thật của doanh nghiệp.
+This material belongs to the **Integrated Practice** chapter of **AGILE_DEVELOPMENT**, linking Agile values and principles with **user stories, the Product Backlog, Scrum, Kanban, Extreme Programming, flow measurement, and feedback-driven improvement**. All figures, durations, and team labels here are **fictional teaching assumptions** — not mandatory Scrum rules or real enterprise data.
 
-> **Định hướng:** Không tối ưu “số cuộc họp Agile”, “số story points” hay “mức bận của từng người”. Hãy tối ưu **khả năng một nhóm người phân tán cùng tạo ra giá trị được tích hợp, đáng tin và có thể kiểm chứng**, trong giới hạn an toàn và nhịp làm việc bền vững.
+> **Core direction:** Do not optimize "number of Agile meetings," "story points," or "individual busyness." Optimize **the ability of distributed people and teams to co-create integrated, reliable, verifiable user value** within safety guardrails and a sustainable pace.
 
-## 1. Kết quả học tập và sản phẩm thực hành
+## 1. Learning Outcomes and Practice Deliverable
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Chẩn đoán **phụ thuộc, điều kiện thời gian, ranh giới sản phẩm và chất lượng kỹ thuật** trước khi chọn cách phối hợp.
-2. Phân biệt **một Scrum Team phân tán**, **nhiều Scrum Teams cùng một sản phẩm** và **nhiều sản phẩm liên kết bằng service contracts**.
-3. Đề xuất **Product Goal, Product Backlog, trách nhiệm Product Owner, Sprint Goals, Increment và Definition of Done** đúng bối cảnh.
-4. Soạn **working agreements từ xa**, kết hợp asynchronous communication, khoảng thời gian trao đổi trực tiếp, decision log và quy tắc escalation.
-5. Thiết kế **user story mapping, vertical slicing, acceptance examples, refinement và prioritization** xuyên địa điểm.
-6. Tổ chức **nhịp Scrum hoặc Kanban** giúp nhìn tiến triển, giới hạn WIP và phát hiện work items đang già đi.
-7. Áp dụng **CI, test automation, API contracts, feature flags, observability, pairing và tích hợp sớm** để giảm sự phụ thuộc vào cuộc họp.
-8. Thiết kế **kế hoạch phối hợp nhiều nhóm cho một Increment chung**, không nhân bản backlog và status reporting không cần thiết.
-9. Lập **forecast và phương án ứng phó thay đổi, sự cố, nghỉ phép, phụ thuộc và chênh lệch múi giờ**.
-10. Đề xuất **thước đo flow, chất lượng, kết quả người dùng và sức khỏe nhóm** cùng các giới hạn suy luận.
-11. Xây **lộ trình thử nghiệm 30–60–90 ngày** với giả thuyết, owner, quality guardrails và điều kiện quyết định.
-12. Trình bày, bảo vệ và điều chỉnh **một đề án áp dụng Agile** khi được giao tình huống phân tán hoặc nhiều nhóm cùng sản phẩm.
+1. Diagnose **dependencies, timezone overlaps, product boundaries, and engineering quality** before selecting coordination models.
+2. Distinguish a **single distributed Scrum Team**, **multiple Scrum Teams on one product**, and **multiple independent products linked via service contracts**.
+3. Propose coherent **Product Goals, Product Backlogs, Product Owner accountability, Sprint Goals, Increments, and Definitions of Done** tailored to context.
+4. Draft **remote working agreements** combining asynchronous communication, focused synchronous windows, decision logs, and escalation rules.
+5. Design cross-location **user story mapping, vertical slicing, acceptance examples, refinement, and prioritization**.
+6. Establish a **Scrum or Kanban cadence** surfacing progress, limiting WIP, and flagging aging work items early.
+7. Apply **CI, automated testing, API contracts, feature flags, observability, pairing, and early integration** to cut meeting dependency.
+8. Design a **multi-team coordination plan for one shared Increment** without duplicating backlogs or creating theater status reporting.
+9. Build **forecasts and response plans** for scope changes, outages, leave, dependencies, and timezone spreads.
+10. Specify **flow, quality, learner outcome, and team sustainability metrics** alongside inference limits.
+11. Structure a **30–60–90-day trial roadmap** complete with hypotheses, owners, quality guardrails, and review thresholds.
+12. Present, defend, and adapt **an Agile adoption proposal** for any distributed or multi-team product case.
 
-**Đầu ra kỳ vọng của bài thực hành:** một bản đề xuất có thể đem vào cuộc họp quyết định, gồm **bản đồ dòng giá trị, lựa chọn cấu trúc, Product Goal, cách vận hành backlog, working agreements, DoD, kế hoạch tích hợp, nhịp feedback, dashboard tối thiểu, rủi ro và lộ trình thử**.
+**Expected deliverable:** A decision-ready brief covering **value stream map, structural choice, Product Goal, backlog workflow, working agreements, DoD, integration plan, feedback cadence, minimal dashboard, risk register, and trial roadmap**.
 
-## 2. Hai dạng phân tán cần xử lý khác nhau
+## 2. Two Distinct Challenges Requiring Different Handling
 
-**Nhóm phân tán (distributed team)** là một team có thành viên ở nhiều nơi hoặc nhiều múi giờ. **Nhiều nhóm cùng sản phẩm (multi-team single product)** là nhiều đội cùng đóng góp vào một sản phẩm hoặc Increment chung. Một tổ chức có thể gặp **cả hai** cùng lúc, nhưng vấn đề điều phối không hoàn toàn giống nhau.
+A **distributed team** has members spread across locations or timezones. A **multi-team single-product setup** has multiple teams contributing to one shared product or Increment. Organizations frequently face **both** at once, yet the coordination mechanics differ meaningfully.
 
-| Khía cạnh | Một nhóm phân tán | Nhiều nhóm cùng sản phẩm | Khi đồng thời xảy ra |
+| Dimension | Single Distributed Team | Multi-Team Single Product | Both Simultaneously |
 | --- | --- | --- | --- |
-| **Thách thức chính** | Thiếu ngữ cảnh chung, trao đổi bất đồng bộ, chênh thời gian | Phụ thuộc, tích hợp, ownership và ưu tiên chung | Chờ quyết định và hiểu sai interface dễ cộng dồn |
-| **Định hướng** | Một mục tiêu và kế hoạch dễ truy cập cho mọi thành viên | Product Goal, Product Backlog, Product Owner và DoD chung khi là nhiều Scrum Teams trên một sản phẩm | Cần nguồn sự thật chung, không chỉ người ở văn phòng chính |
-| **Nhịp feedback** | Kết hợp async với các phiên trao đổi đúng lúc | Feedback kỹ thuật và sản phẩm qua Increment tích hợp | Rút ngắn chờ giữa người và giữa service |
-| **Rủi ro** | Quyết định qua DM, người vắng họp thiếu thông tin, quá tải ngoài giờ | Mỗi nhóm Done riêng, contract không tương thích, backlog chia cắt | Thông tin bị mất ở cả địa điểm và ranh giới nhóm |
-| **Điểm bắt đầu** | Working agreements, tài liệu quyết định, công cụ hỗ trợ phối hợp | Xác định product boundary, ownership, integration, DoD | Chẩn đoán một dòng giá trị end-to-end |
+| **Primary challenge** | Shared context gaps, async lag, timezone skew | Dependencies, integration, shared ownership & priority | Decision delays & interface drift compound fast |
+| **Alignment anchor** | One transparent goal and plan accessible to all | Shared Product Goal, Product Backlog, Product Owner, & DoD across Scrum Teams | Shared single source of truth beyond HQ insiders |
+| **Feedback cadence** | Async prep paired with timely sync touchpoints | Technical & product feedback via Integrated Increment | Cut wait times across people *and* across services |
+| **Key risks** | DM decisions, excluded absences, late-night overload | Siloed "team Done," broken contracts, fragmented backlogs | Context drops across *both* geography and team walls |
+| **Starting point** | Working agreements, decision logs, collaboration hygiene | Product boundaries, clear ownership, CI, unified DoD | Map one end-to-end value stream first |
 
-### Ví dụ ba cấu hình
+### Three Illustrative Configurations
 
-**Cấu hình A — Một Scrum Team phân tán:** Một Product Owner, một Scrum Master và Developers ở nhiều địa điểm cùng tạo một Increment. Không cần lập thêm “Scrum Team Việt Nam” và “Scrum Team từ xa” chỉ vì nơi làm việc khác nhau.
+**Setup A — Single Distributed Scrum Team:** One Product Owner, one Scrum Master, and Developers across multiple locations co-creating one Increment. Never split them into "Vietnam Scrum Team" and "Remote Scrum Team" purely over geography.
 
-**Cấu hình B — Nhiều Scrum Teams cùng một sản phẩm:** Hai hoặc ba Scrum Teams cùng xây sản phẩm học tập với **một Product Goal, Product Backlog, Product Owner và Definition of Done chung**. Mỗi Scrum Team có thể có **Sprint Goal, Sprint Backlog và các sự kiện Scrum riêng**, nhưng tất cả Increment phải tích hợp được. Họ cần phối hợp các phụ thuộc phù hợp, không nhất thiết có một tầng “quản lý Scrum” mới.
+**Setup B — Multiple Scrum Teams on One Product:** Two or three Scrum Teams jointly build the learning platform under **one shared Product Goal, one Product Backlog, one Product Owner, and one unified Definition of Done**. Each Scrum Team keeps its own **Sprint Goal, Sprint Backlog, and Scrum events**, yet every piece integrates cleanly. Manage cross-team dependencies directly without inventing a heavy extra "Scrum management tier."
 
-**Cấu hình C — Nhiều sản phẩm có phụ thuộc:** Ứng dụng học tập, thanh toán và identity thực sự là các sản phẩm có vòng đời và ownership khác nhau. **Không áp một Product Backlog giả** cho tất cả chỉ vì API liên hệ; thay vào đó làm rõ product ownership, service contracts, ưu tiên liên sản phẩm và trách nhiệm vận hành.
+**Setup C — Multiple Dependent Products:** Learning app, payments, and shared identity may genuinely be distinct products with separate lifecycles and owners. **Never force one fake Product Backlog** over independent products just because their APIs interact; align product ownership, service contracts, cross-product priorities, and operational duties instead.
 
-**Bài này tập trung vào A và B**, đồng thời chỉ ra cách xử lý C khi xuất hiện. Chọn sai cấu hình sẽ kéo theo sai lệch trong trách nhiệm, backlog, DoD và quyền ra quyết định.
+**This lesson focuses primarily on A and B** while clarifying how to recognize C. Picking the wrong configuration corrupts accountabilities, backlogs, DoD, and decision authority downstream.
 
-## 3. Chẩn đoán bối cảnh trước khi chọn framework
+## 3. Diagnose Context Before Picking a Framework
 
-Một đề xuất tốt bắt đầu từ **vấn đề cần giải**, không từ “phải dùng Scrum, Kanban hay một mô hình mở rộng nào”. Dùng bốn góc nhìn:
+A sound proposal starts from **verified problems to solve**, never from "we must adopt Scrum, Kanban, or Framework X." Examine four lenses:
 
-1. **Người dùng và giá trị:** Ai cần sản phẩm làm được điều gì? Hành trình nào đang lỗi hoặc chậm?
-2. **Dòng công việc:** Công việc đi qua những bước nào từ ý tưởng đến phản hồi? Thời gian chờ xuất hiện ở đâu?
-3. **Con người và quyền quyết định:** Ai sở hữu mục tiêu, backlog, code, môi trường, dữ liệu và incident? Ai có thể đổi thứ tự hoặc dừng release?
-4. **Kỹ thuật và phụ thuộc:** CI, contract tests, môi trường tích hợp, phiên bản API và monitoring đáng tin tới đâu?
+1. **Users & value:** Who needs the product to accomplish what? Which journeys fail or stall?
+2. **Flow of work:** Which steps carry an idea to live user feedback? Where do queues pile up?
+3. **People & decision rights:** Who owns goals, backlogs, codebases, staging envs, data, and incidents? Who can reprioritize or halt releases?
+4. **Architecture & dependencies:** How trustworthy are CI, contract checks, staging, API versioning, and telemetry?
 
-### Bảng câu hỏi khảo sát ban đầu
+### Initial Discovery Question Matrix
 
-| Nhóm câu hỏi | Câu hỏi cụ thể | Loại bằng chứng |
+| Focus Area | Diagnostic Questions | Evidence to Collect |
 | --- | --- | --- |
-| **Product** | Có Product Goal rõ không? Product Backlog chung hay mỗi đội giữ một bản? | Mô tả sản phẩm, lịch sử quyết định, PBIs thực tế |
-| **Workflow** | Start/finish một story là gì? Các story chờ Review/Verify bao lâu? | Work item history, value-stream walkthrough |
-| **Remote** | Quyết định ngoài cuộc họp được ghi ở đâu? Người vắng có thể phản biện khi nào? | Quan sát giao tiếp, phỏng vấn nhiều địa điểm |
-| **Capacity** | Ai chịu incident, review, hỗ trợ, nghỉ phép và các request bất ngờ? | Lịch sử interruptions, on-call, WIP |
-| **Integration** | Code tích hợp thường xuyên không? Consumer nào có thể bị phá contract? | CI events, contract tests, staging logs |
-| **Security/data** | Ai xác nhận authorization và checkpoint correctness? | Tests, incident records, quy tắc domain |
-| **Outcome** | Người học mở đúng bài, tiếp tục học và phản hồi ra sao? | Task analytics, usability observation, support |
+| **Product** | Is the Product Goal clear? One Product Backlog or separate copies per team? | Product brief, decision logs, actual PBIs |
+| **Workflow** | What defines Start/Finish? How long do cards sit in Review/Verify? | Ticket state history, value-stream walkthrough |
+| **Remote** | Where do non-meeting decisions live? How can absent teammates challenge them? | Comms audit, cross-site interviews |
+| **Capacity** | Who absorbs incidents, reviews, support, leave, and surprise requests? | Interruption history, on-call logs, WIP trends |
+| **Integration** | How often does code integrate? Which consumers risk contract breaks? | CI logs, contract suites, staging uptime |
+| **Security / Data** | Who verifies authorization and checkpoint correctness? | Security tests, incidents, domain invariants |
+| **Outcomes** | Do learners open the exact lesson, resume cleanly, and report friction? | Task telemetry, usability sessions, support logs |
 
-### Đi theo một user story thật
+### Trace a Real User Story End-to-End
 
-Không chỉ hỏi “các team có họp không”; hãy chọn một story gần đây và ghi lại:
+Never stop at asking "do teams hold standups?" Follow one recent PBI step by step:
 
 ~~~text
-Nhu cầu người học
-  -> Làm rõ giả định và giá trị
-  -> Product Backlog / chọn việc
+Learner need
+  -> Clarify assumptions & business value
+  -> Product Backlog / prioritization
   -> Developing
   -> API contract / Review
-  -> Integration / Tests
-  -> Increment đáp ứng DoD
+  -> Integration / Verification
+  -> Increment meeting DoD
   -> Rollout / Exposure
-  -> Quan sát hành vi, lỗi và feedback
+  -> Observe user behavior, bugs, & feedback
 ~~~
 
-Với mỗi bước, ghi **owner, đầu ra, điều kiện hoàn tất, thời gian chủ động và thời gian chờ**. Phân biệt việc chờ do **không cùng giờ làm**, do **không rõ người quyết định**, do **hàng đợi chuyên môn**, và do **hệ thống kỹ thuật**. Những nguyên nhân khác nhau đòi biện pháp khác nhau.
+For every stage, log **owner, artifact output, exit criteria, active effort, and wait duration**. Separate waits caused by **non-overlapping hours**, **unclear approvers**, **specialist queues**, and **flaky tooling**. Distinct causes require completely distinct fixes.
 
-### Đừng quy mọi vấn đề cho làm việc từ xa
+### Never Blame Geography for Everything
 
-Một môi trường staging liên tục hỏng vẫn hỏng khi mọi người ngồi cùng phòng. Ngược lại, thiếu ghi chép quyết định có thể ít lộ khi mọi người cùng địa điểm nhưng trở thành blocker lớn khi phân tán. Cần phân biệt **đặc tính hệ thống** với **tác động gia tăng của việc phân tán**.
+A broken staging environment stays broken even when everyone sits at one table. Conversely, undocumented verbal decisions may limp along in person yet collapse instantly across locations. Separate **intrinsic system flaws** from **distribution multipliers**.
 
-## 4. Xác định tiêu chí thành công của đề án
+## 4. Define Success Criteria for the Adoption Proposal
 
-Một chương trình có thể được gọi là “đã triển khai Agile” vì mọi người có bảng Sprint, 100% thành viên học Scrum hoặc số buổi họp tăng. Những số đó là **activity/output**, không phải **giá trị và năng lực thực**.
+An initiative often gets declared "Agile rolled out" once every squad opens a Sprint board, 100% pass Scrum training, and meeting invites double. Those measure **activities and outputs**, never **real user value or delivery capability**.
 
-### Các lớp kết quả cần quan sát
+### Outcome Hierarchy to Inspect
 
-| Lớp | Ví dụ | Có đủ chứng minh thành công không? |
+| Tier | Example | Enough to Prove Success? |
 | --- | --- | --- |
-| **Activity** | Đào tạo thành viên, mở Daily Scrum online | Chưa |
-| **Output** | Working agreement, backlog, contract document, CI template | Chưa |
-| **Capability** | Người ở mọi địa điểm có thể làm rõ, tích hợp, kiểm thử và triển khai lát cắt an toàn | Đã là dấu hiệu năng lực, cần quan sát lặp lại |
-| **Flow outcome** | Ít waiting/blocked age, cycle time ổn định hơn | Cần đối chiếu DoD, công việc và rủi ro |
-| **Product outcome** | Học viên mở đúng bài nhanh và tin cậy hơn | Gần giá trị thực, vẫn cần phân khúc và bằng chứng |
-| **Impact** | Học viên đạt mục tiêu học tập bền vững | Cần nghiên cứu dài hạn và kiểm soát yếu tố khác |
+| **Activity** | Workshops delivered, virtual Daily Scrums held | No |
+| **Output** | Drafted working agreements, backlogs, contract docs, CI YAML | No |
+| **Capability** | Teammates everywhere clarify, integrate, verify, and safely ship thin slices | Encouraging capability signal; verify repeatability |
+| **Flow outcome** | Lower wait/blocked ages, steadier cycle times | Verify alongside DoD, mix, and risk |
+| **Product outcome** | Learners resume the exact lesson faster and more reliably | Close to real value; verify cohort & caveats |
+| **Business / learning impact** | Learners complete courses sustainably over time | Needs longer horizon & confounder control |
 
-### Đề xuất một mục tiêu áp dụng Agile
+### Sample Proposal Objective
 
-> **Trong dòng giá trị phát triển tính năng Học tiếp**, chúng tôi muốn các Developers phân tán và những Scrum Teams cùng sản phẩm có thể **hoàn tất những lát cắt nhỏ đạt DoD và nhận phản hồi người học sớm hơn**, thông qua **Product Backlog chung, trao đổi bất đồng bộ có quyết định rõ, kiểm soát WIP và CI/contract tests**. Trong các vòng thử, chúng tôi sẽ xem **cycle time distribution, time-to-unblock, integration quality, task success và nhịp làm việc**; không được đánh đổi **phân quyền, tính đúng dữ liệu hay giấc ngủ và giờ nghỉ của người làm**.
+> **Across the Continue Learning value stream**, we aim to enable distributed Developers and Scrum Teams on the shared product to **finish DoD-compliant thin slices and collect learner feedback earlier**, backed by a **unified Product Backlog, clear async decision records, WIP discipline, and CI/contract testing**. Throughout trials, we will monitor **cycle time distributions, time-to-unblock, integration quality, task success, and sustainable pace** — never compromising **authorization, progress integrity, or teammates' off-hours rest**.
 
-Nếu **chưa có baseline**, bước đầu phải là xác minh định nghĩa và thu dữ liệu đủ đại diện. Không tự đặt “giảm 50% trong một Sprint” chỉ để đề án có KPI.
+Whenever **clean baselines don't exist yet**, Phase 1 must verify metric definitions and collect reliable starting traces rather than inventing targets like "cut lead time 50% in one Sprint."
 
-## 5. Chọn mô hình Agile bằng nhu cầu thực, không bằng khẩu hiệu
+## 5. Pick Agile Models by Real Need, Not Slogans
 
-| Bối cảnh | Lựa chọn có thể phù hợp | Lý do | Cần cảnh giác |
+| Context | Fitting Model Choice | Rationale | Watch-Out |
 | --- | --- | --- | --- |
-| Một sản phẩm phức tạp, một Scrum Team phân tán có thể tạo Increment | **Scrum + XP + chính sách flow bổ sung** | Product Goal, Sprint Goal, kiểm tra/thích ứng; kỹ thuật tạo feedback | Biến Daily Scrum thành báo cáo cho manager |
-| Nhiều Scrum Teams cùng một sản phẩm, integration thường xuyên | **Scrum với ownership sản phẩm và DoD chung + CI/contracts** | Chia PBIs và phối hợp để tạo Increment tích hợp | Mỗi team có backlog cạnh tranh hoặc gọi Done trước tích hợp |
-| Nhóm platform/support nhận nhu cầu liên tục | **Kanban với explicit workflow, WIP và SLE** | Phù hợp pull, phân loại yêu cầu và flow feedback | Đánh đồng bảng Kanban với việc không cần ưu tiên |
-| Có nhiều sản phẩm độc lập nhưng dùng chung một subsystem | **Product/service boundaries + contract/portfolio coordination** | Giữ ownership đúng sản phẩm, giảm handoff | Ép vào một Product Backlog chỉ vì có API |
-| Codebase thay đổi khó, regression thường xuyên | **XP/CI/TDD/refactoring và quality automation** | Giảm chi phí thay đổi, hỗ trợ giao nhỏ | Chỉ thay quy trình họp mà bỏ nợ kỹ thuật |
-| Nhu cầu phối hợp cấp portfolio có bằng chứng phức tạp | **Xem xét cơ chế mở rộng chính thức hoặc thiết kế nhẹ** | Có thể cần decision rights, lịch điều phối và quy tắc đầu tư | Chọn framework theo danh tiếng thay vì nút thắt |
+| Complex product, single distributed Scrum Team ships Increment | **Scrum + XP + flow policies** | Product Goal, Sprint Goal, empiricism; fast engineering feedback | Daily Scrum turning into manager status calls |
+| Multiple Scrum Teams on one product integrating frequently | **Unified Product Ownership & DoD + Scrum + CI/contracts** | Coordinated PBI execution forming one Integrated Increment | Rival backlogs or declaring Done pre-integration |
+| Platform / support team fielding continuous demand | **Kanban with explicit workflow, WIP caps, & SLE** | Matches pull flow, service classes, and predictability | Treating Kanban boards as skipping clear prioritization |
+| Independent products sharing one core subsystem | **Clear product/service boundaries + contract/portfolio sync** | Protects domain ownership while cutting blind handoffs | Jamming separate products into one forced backlog |
+| Brittle codebase suffering frequent regressions | **XP/CI/TDD/refactoring & automated checks** | Lowers change cost, unlocks thin slicing | Reorganizing meetings while ignoring tech debt |
+| Verified multi-product portfolio coordination complexity | **Lightweight governance or formal scaling where warranted** | Clarifies investment trade-offs, sync gates, decision rights | Picking a famous scaling trademark over real bottlenecks |
 
-### Quy trình lựa chọn trong sáu câu hỏi
+### Six-Question Selection Screen
 
-1. Đang làm **một sản phẩm hay nhiều sản phẩm**?
-2. Nhu cầu là **khám phá/phát triển phức tạp**, **dịch vụ liên tục** hay cả hai?
-3. Team đã có năng lực **tạo Increment đạt chất lượng** đến đâu?
-4. Những trở ngại nào **có thể sửa cục bộ**, trở ngại nào cần policy/owner cấp rộng?
-5. Các thành viên có **khoảng làm việc trùng nhau** để trao đổi quyết định khó, và cách ghi quyết định cho người không tham dự là gì?
-6. Chúng ta sẽ **đo cải thiện và dừng một cơ chế vô ích** bằng cách nào?
+1. Are we looking at **one product or multiple distinct products**?
+2. Is demand mainly **complex product discovery/build**, **continuous service**, or both?
+3. How capable are teams today at producing **integrated DoD-ready Increments**?
+4. Which bottlenecks fix **locally**, and which require **cross-team policy/platform investment**?
+5. Do teammates share sufficient **working-hour overlap** for tough alignment, plus async logs for absent peers?
+6. How will we **verify real gains and sunset unhelpful rules**?
 
-### Cấu trúc đề xuất mặc định để bắt đầu nhỏ
+### Minimal Default Starting Structure
 
-Với tình huống điển hình **hai Scrum Teams phân tán cùng sản phẩm học tập**, có thể bắt đầu với:
+For a classic case of **two distributed Scrum Teams sharing one learning product**, start lean:
 
-- **Một Product Goal, một Product Backlog, một Product Owner và một Definition of Done** cho sản phẩm.
-- **Mỗi Scrum Team quản lý Sprint Goal, Sprint Backlog và cách tự tổ chức để tạo Increment**; không dùng “master Sprint Backlog” để chỉ huy từng task.
-- **Một môi trường tích hợp và CI/contract tests**, để việc Done của mỗi nhóm có nghĩa trong Increment chung.
-- **Working agreement từ xa**, gồm kênh cập nhật bất đồng bộ, thời điểm thảo luận trực tiếp và quyết định lưu ở nguồn chung.
-- **Một bảng phụ thuộc tối thiểu** cho những việc thật sự chặn Increment.
-- **Một vòng feedback sản phẩm** quan sát người học sau khi có lát cắt đủ chuẩn.
-- **Một bộ số đo cân bằng và retrospective cải tiến** ở đúng phạm vi.
+- **One Product Goal, one Product Backlog, one Product Owner, and one unified Definition of Done** across the product.
+- **Each Scrum Team sets its own Sprint Goal, manages its own Sprint Backlog, and self-organizes delivery** — zero "master Sprint Backlog" assigning tasks from above.
+- **Shared integration staging and CI/contract tests** so each team's Done holds meaning inside the joint Increment.
+- **Remote working agreements** covering async briefs, sync decision windows, and canonical decision logs.
+- **Minimal dependency tracker** strictly for items actively blocking Increments.
+- **Product feedback loop** observing live learners once compliant slices roll out.
+- **Balanced metrics + focused retrospectives** at team and product boundaries.
 
-Đây là **đề xuất khởi điểm để kiểm chứng**, không phải mô hình bắt buộc. Nếu thực tế là một Scrum Team phân tán, giữ cấu trúc một team; nếu nhiều sản phẩm độc lập, không ép chung Product Backlog.
+Treat this as an **initial hypothesis to test**, never dogma. If reality reflects one distributed Scrum Team, stay one team; if multiple standalone products exist, keep backlogs separate.
 
-## 6. Thiết kế trách nhiệm sản phẩm khi có nhiều nhóm
+## 6. Structuring Product Ownership Across Multiple Teams
 
-Điều quan trọng nhất không phải ai chủ trì cuộc họp liên nhóm, mà là **ai có quyền chọn giá trị, ai bảo vệ Increment và ai xử lý phụ thuộc**.
+What matters most is never who facilitates cross-team calls, but **who holds value-ordering authority, who protects Increment integration, and who resolves blockers**.
 
-### Một sản phẩm, nhiều Scrum Teams
+### One Product, Multiple Scrum Teams
 
-Theo **Scrum Guide**, nhiều Scrum Teams làm cùng một sản phẩm phải chia sẻ **Product Goal, Product Backlog, Product Owner và Definition of Done**. Các team có thể có Sprint Goals và Sprint Backlogs khác nhau nhưng cần **tạo Increment tích hợp**. Không tự dựng một cấu trúc Product Owners độc lập tranh thứ tự cùng một sản phẩm chỉ vì số người tăng.
+Under the **Scrum Guide**, multiple Scrum Teams sharing one product share **one Product Goal, one Product Backlog, one Product Owner, and one Definition of Done**. Teams manage distinct Sprint Goals and Sprint Backlogs yet collaborate to ship **one cohesive Integrated Increment**. Never spawn rival Product Owners pulling opposite priorities over one shared codebase just because headcount grew.
 
-| Trách nhiệm | Nội dung | Rủi ro khi không rõ |
+| Responsibility | Core Mandate | Risk if Ambiguous |
 | --- | --- | --- |
-| **Product Owner** | Tối đa hóa giá trị sản phẩm, chịu trách nhiệm hiệu quả Product Backlog, thứ tự và Product Goal | Hai team nhận ưu tiên mâu thuẫn, người dùng bị bỏ quên |
-| **Developers của từng Scrum Team** | Tạo Increment đủ chất lượng, lập/điều chỉnh Sprint Backlog và phối hợp để đạt Sprint Goal | Story chỉ “xong phần tôi”, integration bị dồn |
-| **Scrum Master** | Thiết lập Scrum theo Scrum Guide, hỗ trợ hiệu quả Scrum Team và tổ chức | Sự kiện trở thành báo cáo quản lý hoặc hình thức |
-| **Owners kỹ thuật/service** | Ownership code, API contract, data, pipeline và incident theo ranh giới thực | Không ai có quyền sửa hoặc phục hồi service |
-| **Platform/shared specialists** | Capability tự phục vụ, enablement hoặc review theo rủi ro | Mọi thay đổi chờ một người, khó dự báo |
-| **Bên liên quan/người dùng** | Đưa bằng chứng nhu cầu, phản hồi Increment, thông tin ràng buộc | Product Backlog bị thay bằng danh sách mệnh lệnh |
+| **Product Owner** | Maximize product value; accountable for effective Product Backlog order & Product Goal | Rival team priorities; user pain ignored |
+| **Developers in each Scrum Team** | Craft DoD Increments, self-manage Sprint Backlogs, hit Sprint Goals | Siloed "my part works"; late integration chaos |
+| **Scrum Master** | Establish Scrum cleanly; boost Scrum Team & org effectiveness | Events degrade into empty rituals or status checks |
+| **Technical / service owners** | Own code, API contracts, data schemas, CI, and incidents inside bounds | Nobody holds authority to patch or recover outages |
+| **Platform / shared specialists** | Build self-service golden paths, coach teams, run risk reviews | Every edit queues behind one sole expert |
+| **Stakeholders / learners** | Supply evidence of need, inspect Increments, flag constraints | Product Backlog gets hijacked into a boss wish list |
 
-**Scrum không quy định tất cả chức danh kỹ thuật ở bảng trên.** Các tên owner kỹ thuật/platform phản ánh nhu cầu vận hành thực tế; không được tạo các cấp quyền trái với accountability Scrum chỉ để có sơ đồ đẹp.
+**Scrum never prescribes the extra engineering/platform titles above.** They reflect operational realities — just keep organizational roles from undercutting core Scrum accountabilities.
 
-### Nhận diện ranh giới sản phẩm trước khi “dùng chung PO”
+### Confirm Product Boundaries Before "Sharing a PO"
 
-Hai service có API liên hệ **không mặc định là một sản phẩm**. Cần xem khách hàng, Product Goal, quyết định đầu tư, vòng đời và khả năng giao giá trị. Nếu là nhiều sản phẩm, mỗi sản phẩm có quyền ưu tiên phù hợp; quan hệ giữa chúng được điều phối bằng **service interface, contract và quyết định liên sản phẩm**.
+Two services exchanging API calls are **not automatically one product**. Inspect customers, Product Goals, funding, lifecycles, and independent value delivery. Whenever products remain truly distinct, maintain separate ownership and coordinate via **service interfaces, versioned contracts, and cross-product planning**.
 
-### Khi một Product Owner bị quá tải
+### When One Product Owner Hits Overload
 
-Product Owner có thể **ủy quyền công việc làm rõ, nghiên cứu, refinement hoặc phối hợp**, nhưng **vẫn chịu trách nhiệm về Product Backlog và tối đa hóa giá trị** trong bối cảnh Scrum. Nên tăng năng lực hỗ trợ sản phẩm, minh bạch quyền quyết định và giảm công việc hành chính; không tự nhân Product Owners theo số team rồi khiến Product Backlog phân mảnh.
+The PO may **delegate refinement research, story drafting, or alignment work**, yet retains full **accountability for Product Backlog effectiveness and value maximization** in Scrum. Relieve admin churn and build product analysis support cleanly — never multiply competing POs across sub-components and fragment one Product Backlog.
 
-## 7. Working agreement cho nhóm phân tán
+## 7. Working Agreements for Distributed Teams
 
-Một nhóm phân tán cần thỏa thuận về **cách làm việc**, không chỉ “hãy online trên chat”. Working agreement là tập quy tắc **có thể thử và sửa**, giúp thông tin quan trọng không phụ thuộc người nào đang thức hoặc đang có mặt tại văn phòng.
+Distributed teams need explicit **operating norms**, beyond "stay active on chat." A working agreement sets **testable, revisable ground rules** so critical progress never depends on who happens to be awake at headquarters.
 
-### Mẫu thỏa thuận thực hành
+### Practical Remote Agreement Blueprint
 
-| Chủ đề | Thỏa thuận đề xuất | Lý do và cách kiểm chứng |
+| Topic | Proposed Agreement | Rationale & Audit Check |
 | --- | --- | --- |
-| **Nguồn sự thật** | Product Goal/Backlog, DoD, API contracts và quyết định quan trọng có nơi chung, quyền truy cập rõ | Người vắng họp vẫn thấy ngữ cảnh |
-| **Trao đổi async** | Cập nhật có mục tiêu, ngữ cảnh, ảnh hưởng, câu hỏi/đề xuất, người cần quyết định và hạn hợp lý | Ít vòng hỏi lại và ít DM riêng |
-| **Trao đổi đồng bộ** | Dùng cho bất định cao, tranh luận thiết kế, giải blocker hoặc incident; có agenda và kết luận | Không họp để đọc lại status |
-| **Overlap window** | Chọn khoảng giờ làm việc trùng có tính đến múi giờ, xoay phiên nếu cần | Không mặc định một địa điểm phải họp ngoài giờ |
-| **Thời gian phản hồi** | Kỳ vọng cho yêu cầu thường lệ theo class, không bắt trả lời tức thì 24/7 | Bảo vệ deep work, nghỉ phép và giấc ngủ |
-| **Blocked items** | Ghi owner, nguyên nhân, bước tiếp; escalation khi age/rủi ro chạm ngưỡng đã thống nhất | Không để việc trôi trong chat |
-| **Review và pairing** | PR nhỏ, reviewer rõ, phiên pairing có mục tiêu và timebox, chia sẻ kết luận | Feedback kỹ thuật sớm |
-| **Quyết định** | Decision log ngắn: bối cảnh, lựa chọn, lý do, owner, ngày xem lại | Không lặp tranh luận sau mỗi lần bàn giao |
-| **Incident** | Kênh riêng theo severity, on-call, handoff và quyền dừng rollout | Vấn đề an toàn không nằm trong queue thường lệ |
-| **Nghỉ phép/bàn giao** | Có backup, tài liệu truy cập, owner service, không phụ thuộc một người | Khả năng tiếp diễn bền vững |
+| **Canonical truth** | Product Goal/Backlog, DoD, contracts, and key calls reside in shared accessible spaces | Absent teammates recover full context solo |
+| **Async updates** | State objective, context, impact, options/questions, approver, reasonable cutoff | Cuts follow-up ping-pong and hidden DMs |
+| **Sync collaboration** | Reserve for high ambiguity, design debates, blocker clearing, incidents; require agenda & notes | Zero read-aloud status calls |
+| **Overlap windows** | Designate humane shared hours respecting timezones; rotate slots if cross-hemisphere | Stops forcing one site into chronic late nights |
+| **Response norms** | Set normal-hours targets by demand class rather than demanding 24/7 instant replies | Protects deep work, leave, and sleep |
+| **Blocked items** | Tag owner, exact reason, next step; escalate when age/risk passes threshold | Stops silent stalling inside chat feeds |
+| **Reviews & pairing** | Keep PRs small, name reviewers, timebox focused pairing, post written takeaways | Accelerates technical feedback |
+| **Decisions** | Log concise context, options, rationale, owner, review trigger | Halts re-litigating settled architecture |
+| **Incidents** | Separate severity channels, on-call rotations, shift handovers, halt authority | Safety threats bypass standard queues |
+| **Leave / continuity** | Maintain backups, documented permissions, service owners; remove single points of failure | Sustains steady continuity |
 
-### Mẫu tin nhắn async đủ ngữ cảnh
+### High-Context Async Decision Brief Example
 
 ~~~text
-[DECISION NEEDED] Checkpoint khi học viên mở cùng khóa trên hai thiết bị
+[DECISION NEEDED] Checkpoint conflict rule across two learner devices
 
-Mục tiêu: Lát cắt "Học tiếp" mở đúng bài, không mất tiến độ.
-Hiện trạng: API dùng last-write-wins; mobile có thể gửi dữ liệu cũ.
-Các lựa chọn:
-  A. Giữ phiên bản cập nhật mới nhất theo quy tắc version/timestamp được xác nhận.
-  B. Dùng so sánh version và xử lý conflict rõ ràng.
-Tác động: Contract API, data migration, UI failure state.
-Cần ý kiến: Product/domain owner + API/data owners.
-Mốc xem lại: Trước khi consumer contract được chốt cho vòng tích hợp.
-Nếu chưa đủ thông tin: đề xuất workshop ngắn có kết luận lưu lại.
-Tài liệu: [liên kết đến nguồn quyết định chung trong hệ thống dự án].
+Goal: Continue Learning opens exact right lesson without losing saved progress.
+Current state: API uses last-write-wins; mobile offline client may upload stale writes.
+Options:
+  A. Retain newest progress per confirmed version/timestamp rule.
+  B. Enforce optimistic version comparison with explicit conflict handling.
+Impact: API contract, data migration, UI error states.
+Needed from: Product/domain owner + API/data service owners.
+Decision deadline: Prior to locking consumer contracts for integration cycle.
+Fallback: Hold a 20-min alignment call if unresolved asynchronously.
+Link: [canonical decision record URL in project workspace].
 ~~~
 
-Mẫu trên **không chứa token, dữ liệu người dùng thật hoặc bí mật**. Một tin nhắn “API lỗi, ai xem?” dễ kéo dài nhiều vòng; thông tin đầy đủ giúp người ở múi giờ khác có thể phản hồi khi bắt đầu ngày làm việc.
+Notice this contains **zero tokens, live user PII, or secrets**. Messages like "API broken, anyone looking?" spawn multi-day stalls; crisp async briefs empower peers in another timezone to answer cleanly as their morning starts.
 
-### Tách khẩn cấp và không khẩn cấp
+### Separate Urgent Incidents from Normal Questions
 
-**Standard request** có thể phản hồi trong khung giờ làm việc theo chính sách. **Incident mất dữ liệu hoặc lộ quyền** phải qua on-call/severity policy; không đợi người nhận chat thức dậy. Quy ước phải nói rõ **ai được phép kích hoạt sự cố, kênh nào và khi nào dừng rollout**.
+**Standard requests** resolve inside agreed working-hour response windows. **Live data loss or authorization leaks** trigger severity/on-call paths right away — never waiting until remote teammates wake up casually. Specify **who holds authority to declare incidents, which channels activate, and who pulls rollout kill switches**.
 
-## 8. Bất đồng bộ trước, đồng bộ khi quyết định thực sự cần
+## 8. Async-First, Sync When Needed for Real Decisions
 
-Làm việc phân tán không có nghĩa **mọi tương tác đều async**, cũng không phải “chỉ có video call mới là cộng tác”. Cần chọn phương thức theo **độ bất định, mức khẩn, độ khó của quyết định và mức độ phụ thuộc**.
+Distributed work means neither **"everything async forever"** nor **"live on video calls all day."** Match channels to **ambiguity, urgency, decision complexity, and coupling**.
 
-| Tình huống | Ưu tiên đề xuất | Vì sao? |
+| Situation | Recommended Mode | Rationale |
 | --- | --- | --- |
-| Cập nhật kết quả test, PR, dependency status | **Async, liên kết nguồn** | Có thể tra cứu và phản hồi theo giờ làm |
-| Góp ý một đề xuất kỹ thuật đủ rõ | **Async review có owner và mốc phản hồi** | Tạo dấu vết và cho phép đọc kỹ |
-| Các bên chưa thống nhất ý nghĩa nghiệp vụ | **Workshop trực tiếp ngắn**, sau đó ghi quyết định | Tránh hàng chục lượt nhắn không giải quyết vấn đề |
-| Product Owner và Developers thương lượng scope trong Sprint | **Trao đổi đồng bộ khi cần** và cập nhật backlog | Mục tiêu, rủi ro, trade-off cần rõ |
-| Incident production có ảnh hưởng đáng kể | **Kênh incident đồng bộ theo policy** | Cần phối hợp nhanh và trách nhiệm rõ |
-| Chia sẻ kiến thức lặp lại | **Docs, examples, pairing có timebox** | Vừa giúp tự chủ vừa tránh họp vô hạn |
+| Test outcomes, PR updates, dependency status | **Async linked to canonical source** | Searchable and readable across schedules |
+| Feedback on clear technical RFC | **Async review with owner & cutoff** | Creates durable trace and thoughtful scrutiny |
+| Ambiguous domain semantics disagreements | **Brief live alignment session + written log** | Beats 40 messy chat messages going nowhere |
+| PO + Developers negotiating mid-Sprint scope | **Timely sync call + updated backlog** | Protects Goal, risks, and trade-offs rapidly |
+| Active production incident affecting learners | **Live incident channel per severity policy** | Demands fast coordination & crisp command |
+| Repeating knowledge onboarding | **Docs, executable examples, timeboxed pairing** | Scales autonomy without perpetual Q&A calls |
 
-### Khung giao tiếp để tránh “24 giờ chờ mỗi câu hỏi”
+### Communication Decision Flow Avoiding "24-Hour Question Loops"
 
 ~~~mermaid
 flowchart TD
-    A["Có một câu hỏi / phụ thuộc"] --> B{"Khẩn hoặc rủi ro<br/>người dùng?"}
-    B -->|Có| C["Incident/escalation<br/>theo severity policy"]
-    B -->|Không| D{"Ngữ cảnh và<br/>lựa chọn đã rõ?"}
-    D -->|Có| E["Async proposal/review<br/>có owner và mốc xem lại"]
-    D -->|Không| F["Phiên collaboration ngắn<br/>trong giờ phù hợp"]
-    E --> G{"Quyết định xong?"}
+    A["Open question or dependency"] --> B{"Urgent or active<br/>user safety risk?"}
+    B -->|Yes| C["Incident / escalation<br/>per severity policy"]
+    B -->|No| D{"Context and<br/>options already clear?"}
+    D -->|Yes| E["Async proposal / review<br/>with owner & deadline"]
+    D -->|No| F["Short sync workshop<br/>in overlap window"]
+    E --> G{"Decision reached?"}
     F --> G
-    G -->|Chưa| H["Làm rõ blocker,<br/>owner hoặc escalation"]
-    G -->|Rồi| I["Decision log + contract<br/>+ cập nhật backlog/tests"]
+    G -->|No| H["Clarify blocker,<br/>owner, or escalate"]
+    G -->|Yes| I["Update decision log, contract,<br/>backlog & tests"]
     H --> E
 ~~~
 
-Không dùng “async-first” để ép những vấn đề phức tạp vào văn bản dài vô tận. Cũng không dùng “cần trao đổi nhanh” để bắt mọi người luôn sẵn sàng ngoài giờ.
+Never misuse "async-first" to force messy multi-team conflicts into 10-page essays. Nor abuse "quick huddle" to drag remote staff onto midnight calls.
 
-## 9. Đề xuất nhịp Scrum cho một nhóm phân tán
+## 9. Designing a Distributed Scrum Cadence
 
-Trong Scrum, Sprint có độ dài **một tháng hoặc ngắn hơn**, cung cấp nhịp kiểm tra/thích ứng. Nhóm phân tán có thể giữ mục đích của các sự kiện Scrum nhưng **chuẩn bị thông tin bất đồng bộ để thời gian trực tiếp tập trung vào quyết định**.
+In Scrum, Sprints last **one month or less**, driving inspect–adapt cycles. Distributed Scrum Teams uphold every Scrum event's purpose while **preparing async context beforehand so live minutes target high-value decisions**.
 
-| Sự kiện/hoạt động | Mục đích theo Scrum | Cách vận hành từ xa đề xuất | Dấu hiệu hình thức |
+| Event / Activity | Scrum Purpose | Distributed Execution Practice | Theater Anti-Pattern |
 | --- | --- | --- | --- |
-| **Sprint Planning** | Tại sao Sprint có giá trị; chọn PBIs phù hợp và kế hoạch thực hiện | Product Goal, thứ tự backlog, rủi ro và capacity được chia sẻ trước; phiên chính dành cho Why/What/How | Giao task theo người rồi bắt hứa story points |
-| **Daily Scrum** | Developers kiểm tra tiến triển tới Sprint Goal và điều chỉnh Sprint Backlog | Kết hợp bảng tiến độ async với cuộc trao đổi Developers đúng thời điểm; vẫn là sự kiện 15 phút trong Scrum | Báo cáo “hôm qua/hôm nay” cho manager mà không đổi kế hoạch |
-| **Sprint Review** | Kiểm tra Increment và môi trường, hợp tác với stakeholders để quyết định hướng tiếp | Gửi bản demo/video/tài liệu trước, trao đổi trực tiếp về outcome và Product Backlog | Chỉ đọc slide hoặc tổng điểm Done |
-| **Sprint Retrospective** | Kiểm tra cách làm việc và lên kế hoạch nâng chất lượng/hiệu quả | Thu phản hồi trước theo cách an toàn; phiên chính chọn một cải tiến cụ thể có owner/metric | Hứa “cố giao nhanh hơn” lặp lại |
-| **Product Backlog refinement** | Làm rõ/chia nhỏ/sắp các PBIs để đủ hiểu khi chọn | Async comments + phiên trao đổi ngắn các trường hợp phức tạp | Lập kế hoạch chi tiết mọi feature nhiều tháng hoặc không refinement |
+| **Sprint Planning** | Establish Why Sprint matters, What finishes, How to build | Share Product Goal, priority, risks, capacity pre-call; focus live time on Why/What/How | Pre-assigning individual tasks & forcing point quotas |
+| **Daily Scrum** | Developers inspect progress to Sprint Goal & adapt plan | Pair live async board signals with sharp 15-min Developer plan alignment | Reciting "yesterday/today" updates to a manager |
+| **Sprint Review** | Inspect working Increment & market shifts; adapt Product Backlog | Share pre-read demos/videos async; focus live call on outcomes & backlog shifts | Reading slides or bragging about velocity points |
+| **Sprint Retrospective** | Inspect ways of working & design quality/effectiveness gains | Gather anonymous/safe inputs async; focus live time picking one owned experiment | Repeating generic wishes like "go faster next Sprint" |
+| **Product Backlog refinement** | Clarify, split, and align PBIs ahead of selection | Async Q&A comments + short sync clinics for tricky edge cases | Locking detailed multi-month specs or skipping refinement |
 
-**Lưu ý:** Scrum Guide quy định các Scrum events và timeboxes tương ứng; chuẩn bị async **không có nghĩa có thể tuyên bố “chúng tôi làm Scrum” nhưng bỏ sự kiện bắt buộc**. Nếu tổ chức chọn mô hình không Scrum, có thể sử dụng nhịp và chính sách phù hợp theo Kanban hoặc cách làm khác; cần gọi đúng bản chất thay vì duy trì tên hình thức.
+**Crucial note:** The Scrum Guide defines required events and timeboxes; async prep **never permits skipping mandatory events while still claiming "we do Scrum."** Teams choosing continuous flow over Sprints can adopt Kanban explicitly — name what you practice honestly instead of wearing hollow labels.
 
-### Một Sprint hai tuần minh họa
+### Illustrative Two-Week Distributed Sprint
 
-| Thời điểm | Việc quan trọng | Kết quả cần có |
+| Timing | Key Activity | Target Output |
 | --- | --- | --- |
-| **Trước Sprint** | Refinement thích hợp, ghi dependency, hiểu guardrails và năng lực | PBIs có thể thảo luận dựa trên ví dụ |
-| **Đầu Sprint** | Sprint Planning cùng những người cần thiết | Sprint Goal, PBIs được chọn, Sprint Backlog khởi đầu |
-| **Hằng ngày** | Developers điều chỉnh kế hoạch tới Sprint Goal, ghi blockers | Quyết định giúp việc tới Done, không chỉ status |
-| **Trong Sprint** | CI, review, pairing, integration, tests và product discovery | Increment ngày càng tích hợp, ít surprise |
-| **Cuối hoặc sớm hơn nếu phù hợp** | Hoàn thành Increment đạt DoD, cho người dùng thử theo policy | Bằng chứng kỹ thuật/sản phẩm, rollout an toàn |
-| **Sprint Review + Retro** | Kiểm tra Increment, backlog và hiệu quả cách làm | Hướng sản phẩm cập nhật; thí nghiệm cải tiến tiếp theo |
+| **Pre-Sprint** | Focused refinement, dependency checks, guardrails & capacity prep | PBIs clarified with concrete examples |
+| **Sprint Start** | Collaborative Sprint Planning | Unified Sprint Goal, chosen PBIs, starter Sprint Backlog |
+| **Daily** | Developers adapt plan toward Sprint Goal & flag blockers | Unblocking calls advancing cards to Done |
+| **Mid-Sprint** | CI, small PR reviews, pairing, integration, verification, discovery | Continuously integrated Increments, fewer late surprises |
+| **End or Earlier** | Satisfy full DoD, expose compliant slices per release policy | Verified tech/user evidence & safe rollout |
+| **Review + Retro** | Inspect working Increment, product feedback, and process | Reordered Product Backlog & next trial experiment |
 
-**Không buộc một Increment đã đạt DoD phải đợi Sprint Review mới được phát hành.** Ngược lại, cũng không gọi một bản demo chưa kiểm tra quyền hoặc chưa tích hợp là Done chỉ vì đã đến lịch Review.
+**Never force DoD-ready Increments to wait idle for Sprint Review before releasing** when policy allows shipping. Conversely, never call an unintegrated, unverified demo "Done" merely because Sprint Review arrived on the calendar.
 
-### Chênh lệch múi giờ và sự kiện
+### Timezones and Event Scheduling
 
-Nếu thành viên ở các múi giờ không có overlap bền vững, cần xem **sự phù hợp của cấu trúc team và nhịp phối hợp**, có thể xoay phiên giờ họp hoặc chia trách nhiệm theo khả năng cộng tác thực. Không yêu cầu một người họp đêm thường xuyên chỉ để giữ lịch thuận tiện cho số đông. Một cuộc họp “ngắn” cũng gây hại nếu bắt đầu vào giờ nghỉ cố định của người khác.
+If teammates span zero sustainable daily overlap, **re-examine team topology and boundaries**, rotate session times fairly, or carve autonomous interfaces cleanly. Never force one remote group into chronic midnight calls just to preserve convenience for the majority. Even a "quick 15-minute call" causes harm when scheduled over someone else's regular sleep hours.
 
-## 10. Nhiều Scrum Teams cùng sản phẩm: một mục tiêu và Increment tích hợp
+## 10. Multiple Scrum Teams on One Product: Unified Direction and Integrated Increments
 
-**Cùng sản phẩm** đòi kết nối giá trị, không chỉ cùng lịch. Khi nhiều Scrum Teams tham gia, có thể thiết kế **một dòng Product Backlog được làm rõ và sắp thứ tự**, còn các team tự chọn cách góp phần vào Product Goal.
+**Sharing one product** demands unified value outcomes, not merely matching Sprint calendars. Multi-team Scrum connects teams around **one well-ordered Product Backlog**, letting each team pull complementary work toward the shared Product Goal.
 
-### Phân biệt cái gì chung và cái gì riêng
+### What Stays Shared vs. Team-Scoped
 
-| Thành phần | Nhiều Scrum Teams trên một sản phẩm |
+| Element | Multi-Team Single Product Rule |
 | --- | --- |
-| **Product Goal** | **Chung**: cùng trạng thái tương lai mong muốn |
-| **Product Backlog** | **Chung**: một danh sách công việc được sắp thứ tự cho sản phẩm |
-| **Product Owner** | **Chung**: một accountability tối đa hóa giá trị |
-| **Definition of Done** | **Chung**: mọi Increment phải đáp ứng cùng tiêu chuẩn chất lượng |
-| **Sprint Goal** | Mỗi Scrum Team hình thành Sprint Goal thích hợp trong Sprint Planning của team; cần tránh mục tiêu mâu thuẫn |
-| **Sprint Backlog** | Mỗi Scrum Team có Sprint Backlog do Developers quản lý, điều chỉnh khi học thêm |
-| **Scrum events** | Mỗi Scrum Team thực hiện events; trao đổi liên nhóm bổ sung khi phụ thuộc thật đòi hỏi |
-| **Increment** | Công việc từ nhiều team phải tích hợp thành Increment hữu ích, không ghép “Done riêng lẻ” trên giấy |
+| **Product Goal** | **Shared:** one cohesive future target state |
+| **Product Backlog** | **Shared:** one ordered product-wide backlog |
+| **Product Owner** | **Shared:** one accountable person maximizing value |
+| **Definition of Done** | **Shared:** every Increment meets unified quality standards |
+| **Sprint Goal** | Each Scrum Team crafts its own aligned Sprint Goal avoiding conflict |
+| **Sprint Backlog** | Each Scrum Team owns and adapts its own Sprint Backlog |
+| **Scrum events** | Each Scrum Team runs its own events; cross-team syncs happen strictly where dependencies demand |
+| **Increment** | Combined output integrates into one usable product Increment — never disconnected "paper Done" pieces |
 
-### Hai cách chia công việc để so sánh
+### Comparing Two Work-Split Strategies
 
-**Phương án chia theo lớp kỹ thuật:** Team A làm toàn bộ UI, Team B toàn bộ API; cả hai báo Sprint Done khi code merge. Sản phẩm chỉ chạy được sau khi tích hợp ở vòng sau.
+**Horizontal layer split:** Team A owns all UI; Team B owns all APIs; both report Done upon separate branch merges. Learners wait weeks until downstream integration works.
 
-**Phương án hướng lát cắt giá trị:** Team A hoặc B (với hỗ trợ ranh giới chuyên môn phù hợp) nhận một tập PBIs cho phép người học đủ quyền mở lại bài trên web; tập khác giải quyết trường hợp mobile/checkpoint lỗi; các shared services cung cấp **hợp đồng và năng lực cần thiết**. Mọi phần tích hợp sớm và đạt DoD chung trước khi gọi là Done.
+**Vertical value-slice split:** Team A or B (pulling needed cross-skill guidance cleanly) owns end-to-end slices enabling authorized web lesson resume; another slice covers mobile conflicts/errors; platform/shared teams provide **stable contracts and self-service tooling**. Every slice integrates continuously against shared DoD before calling Done.
 
-Không phải lúc nào mỗi Scrum Team cũng có thể làm full-stack mọi subsystem. **Cross-functional** cần được hiểu là **khả năng tạo giá trị tổng thể của Scrum Team và tổ chức nhiều nhóm theo boundaries phù hợp**, không phải bắt mọi thành viên trở thành chuyên gia mọi thứ. Các phụ thuộc thật cần được làm rõ để không có hàng đợi ẩn.
+Not every team needs total mastery of every subsystem. **Cross-functional** means **collective capability across a team and smart organizational boundaries to ship end-to-end value**, never forcing every engineer to master UI, kernels, and DB tuning simultaneously. Keep unavoidable cross-team dependencies completely visible.
 
-### Cách đồng bộ liên nhóm vừa đủ
+### Minimal Cross-Team Synchronization
 
-Một trao đổi liên nhóm ngắn có thể cần trong những thời điểm:
+Hold brief cross-team alignment strictly around real friction:
 
-- Chốt **API contract** hoặc thay quy tắc nghiệp vụ ảnh hưởng consumer.
-- Có **dependency blocked** không thể giải trong một Scrum Team.
-- Thay **schema/migration/rollout** cần owner ở nhiều dịch vụ.
-- Có quyết định chung về **Definition of Done, integration environment hoặc incident**.
+- Freezing **API contracts** or domain rule shifts affecting live consumers.
+- Resolving **blocked dependencies** stuck outside one team's reach.
+- Coordinating **multi-service schemas, migrations, or cutovers**.
+- Aligning shared **Definition of Done, integration environments, or incidents**.
 
-Đầu ra là **quyết định, owner, điều kiện kiểm chứng và mốc tiếp theo**, không phải bản tổng hợp “team A 80% – team B 70%”. Nếu hợp đồng và automated tests làm thay được một phần đồng bộ, hãy giảm cuộc họp tương ứng.
+Every sync yields **decisions, owners, verification checks, and review dates** — never "Team A 80% / Team B 70%" status roll-ups. Wherever contract tests and CI eliminate manual coordination, cancel the recurring meeting.
 
-## 11. Kanban cho công việc liên tục và nút thắt nhiều nhóm
+## 11. Kanban for Continuous Support Streams and Cross-Team Bottlenecks
 
-Ngay cả khi Scrum Teams dùng Sprint, một số dòng việc như **platform support, triage, security consultations và production incidents** thường có nhu cầu liên tục. **Kanban** có thể giúp định nghĩa và cải tiến workflow, không buộc mọi yêu cầu phải nằm trong Sprint của nhóm sản phẩm.
+Even inside Scrum organizations, **platform enablement, security triage, support requests, and live production incidents** arrive continuously outside clean Sprint cadences. **Kanban** organizes those workflows cleanly with pull policies and predictability without forcing ops queues into feature Sprints.
 
-### Một workflow dịch vụ chung
+### Shared Support / Enablement Workflow
 
 ~~~text
-Incoming → Triage / Accepted → Working → Verify → Resolved
-                             │
-                             └── Blocked: owner + lý do + next action
+Incoming -> Triage / Accepted -> Working -> Verify -> Resolved
+                               │
+                               └── Blocked: owner + reason + next step
 
-Policies đề xuất:
-  Standard: có điều kiện tiếp nhận và SLE dựa trên lịch sử.
-  Fixed-date: chỉ dành cho mốc có căn cứ, lập kế hoạch sớm.
-  Expedite: incident/rủi ro nghiêm trọng theo severity policy.
-  Enablement: pairing/coaching có mục tiêu chuyển giao năng lực.
-  Capability: đầu tư self-service, không lẫn support ticket đơn lẻ.
+Proposed policies:
+  Standard: explicit intake rules & empirically derived SLE.
+  Fixed-date: strictly justified hard dates scheduled early.
+  Expedite: severe incidents/risks governed by severity policy.
+  Enablement: timeboxed pairing/coaching building team capability.
+  Capability: self-service platform tooling separated from one-off tickets.
 ~~~
 
-Đặt tên class of service là **lựa chọn chính sách**, không bắt buộc dùng đúng năm lớp trên. Mục tiêu là để những người yêu cầu hiểu **đường vào, mức ưu tiên, người chịu trách nhiệm và thời điểm cần escalation**.
+Service class names remain **flexible policy choices**, never mandated five-category dogma. They exist so consumers clearly understand **intake channels, priorities, owners, and escalation thresholds**.
 
-### Flow metrics quan trọng
+### Essential Flow Metrics
 
-| Metric | Định nghĩa đúng | Câu hỏi hành động |
+| Metric | Clean Definition | Actionable Question |
 | --- | --- | --- |
-| **WIP** | Số work items đang làm, chưa hoàn tất | Có quá nhiều việc cùng tranh reviewer/specialist? |
-| **Throughput** | Số work items hoàn tất theo một cửa sổ | Có thể dự báo nhu cầu và năng lực bằng dữ liệu thực? |
-| **Work item age** | Tuổi của item đang dở theo start đã định | Item nào sắp bị tắc cần xử lý hôm nay? |
-| **Cycle time** | Thời gian từ start tới finish của item đã Done | Phân bố thời gian phục vụ có phù hợp kỳ vọng? |
-| **Blocked/wait time** | Khoảng chờ theo policy bổ sung | Nút thắt nằm ở phụ thuộc nào? |
+| **WIP** | Active started items not yet finished | Are too many items competing for one specialist? |
+| **Throughput** | Finished items per time interval | Can we forecast capacity realistically from history? |
+| **Work item age** | Elapsed active age of open unfinished items | Which card risks stalling and needs attention today? |
+| **Cycle time** | Elapsed Start-to-Finish duration for Done work | Does service delivery match expectations? |
+| **Blocked / wait time** | Wait duration logged under explicit rules | Which external dependency causes drag? |
 
-### SLE không phải lời hứa deadline cho mọi request
+### An SLE Is Never a Hard Deadline Promise
 
-Giả sử một luồng tư vấn thường lệ có **Service Level Expectation: 85% request đủ điều kiện hoàn tất trong tối đa bốn ngày làm việc** (chỉ là ví dụ). Điều này không bảo đảm 100% request xong ngày thứ tư; tuổi item tăng gần kỳ vọng giúp người phụ trách **kiểm tra blocker, năng lực và bước tiếp**. Incident có chính sách riêng; không để lộ dữ liệu đợi hàng standard.
+Suppose routine platform advice holds an **illustrative SLE: 85% of eligible requests finish within four working days**. That never guarantees 100% finish by Day 4; rising Work Item Age signals owners to **inspect blockers, bandwidth, and next actions early**. Critical incidents obey distinct emergency policies — never leave live leaks sitting in FIFO standard queues.
 
-### Kanban xuyên nhóm không đồng nghĩa một siêu bảng
+### Cross-Team Kanban Never Requires One Giant Master Board
 
-Không nhân bản mọi task của các team vào một board khổng lồ. Có thể quản lý **dependency tickets** liên kết tới PBIs gốc, ghi **requester, provider, việc cần xác nhận, rủi ro, owner, mốc xem lại**. Nếu một API contract không còn là phụ thuộc sau khi đã ổn định và có tests, đóng dependency; không tiếp tục duy trì cuộc họp vĩnh viễn.
+Stop duplicating every team's engineering subtasks onto one unreadable mega-board. Maintain lean **dependency links** anchored to real PBIs, capturing **requester, provider, required contract/outcome, risk, owner, and review date**. Once an API contract stabilizes behind automated suites, close the dependency item instead of holding eternal alignment calls.
 
-## 12. User story mapping và Product Backlog chung
+## 12. User Story Mapping and a Shared Product Backlog
 
-Khi phân tán, việc chỉ chia nhiệm vụ qua chat dễ tạo **các mảnh chức năng riêng lẻ**, không có hành trình người dùng xuyên suốt. **User story mapping** giúp mọi người cùng nhìn dòng tác vụ và chọn các lát cắt nhỏ có giá trị.
+Across remote locations, splitting tickets in chat fragments software into **isolated fragments** lacking end-to-end coherence. **User story mapping** aligns distributed teammates along one visual user journey so everyone slices thin, testable value increments.
 
-### Hành trình Học tiếp
+### Mapping the Continue Learning Journey
 
 ~~~text
-Người học
-  → Truy cập khóa học
-  → Nhìn thấy điểm tiếp tục
-  → Chọn Học tiếp
-  → Mở bài đúng quyền
-  → Khôi phục tiến độ
-  → Xác nhận đã tiếp tục học
+Learner
+  -> Open course page
+  -> Spot Continue Learning cue
+  -> Select Continue Learning
+  -> Authenticate & verify enrollment access
+  -> Restore saved progress checkpoint
+  -> Confirm seamless lesson playback
 
-Release thử 1:
-  Một người có quyền, một checkpoint hợp lệ, mở đúng bài.
+Candidate Release 1:
+  Authorized learner with valid checkpoint opens exact lesson cleanly.
 
-Release thử 2:
-  Không có checkpoint, bài bị xóa, quyền hết hạn, lỗi lưu.
+Candidate Release 2:
+  Missing checkpoint, deleted lesson, expired access, save error recovery.
 
-Release thử 3:
-  Nhiều thiết bị, checkpoint xung đột, cải tiến trải nghiệm.
+Candidate Release 3:
+  Multi-device usage, checkpoint conflict resolution, UX polish.
 ~~~
 
-**Quan trọng:** Các lát cắt đầu có thể nhỏ về **phạm vi nghiệp vụ**, nhưng **không được hoãn các kiểm tra an toàn dữ liệu và phân quyền bắt buộc** đến Release 2/3. Với mỗi lát cắt, DoD phải bảo vệ trường hợp sai quyền và trạng thái lỗi phù hợp. Các số thứ tự release chỉ là phương án minh họa, cần khám phá người dùng và rủi ro thật.
+**Vital rule:** Early releases stay thin in **feature breadth**, yet **never defer mandatory data safety or authorization checks** to Release 2/3. Every live slice enforces full DoD on access and error handling. Candidate phases remain hypotheses validated against user risk and discovery.
 
-### Một số Product Backlog Items mẫu
+### Illustrative Ordered Product Backlog Items
 
-| Thứ tự giả định | User story / công việc | Giá trị/rủi ro | Acceptance evidence |
+| Provisional Order | User Story / Backlog Item | Value / Risk | Acceptance Evidence |
 | --- | --- | --- | --- |
-| 1 | Là học viên đủ quyền, tôi muốn mở bài đang dở từ trang khóa học | Giảm thao tác tìm bài | Luồng E2E đúng bài, đúng quyền, test được |
-| 2 | Là học viên không có checkpoint, tôi cần hành vi bắt đầu hợp lệ | Tránh trạng thái trống/nhầm lẫn | UI/API xử lý trường hợp chưa có |
-| 3 | Là học viên, tôi cần biết lưu tiến độ thành công hay thất bại | Tránh tin nhầm dữ liệu đã lưu | Chỉ hiển thị thành công sau xác nhận |
-| 4 | Là học viên, tôi không muốn checkpoint trên thiết bị cũ ghi đè sai tiến độ | Tính đúng dữ liệu nhiều thiết bị | Quy tắc conflict/version và tests |
-| 5 | Nhóm cần observability phù hợp cho luồng checkpoint | Khả năng phát hiện/khôi phục lỗi | Logs/metrics an toàn, alert và owner |
-| 6 | Nghiên cứu khả năng thấy nút Học tiếp trên mobile | Kiểm chứng giả thuyết UX | Kịch bản quan sát, quyết định từ feedback |
+| 1 | As an authorized learner, resume my unfinished lesson directly from the course page | Cuts manual searching | End-to-end verified lesson open & access checks |
+| 2 | As a learner lacking prior checkpoints, enter cleanly at start | Eliminates broken blank states | Verified initial-entry UI/API behavior |
+| 3 | As a learner, see accurate save success vs. failure status | Prevents false progress trust | UI confirms saved strictly post-server ack |
+| 4 | As a multi-device learner, prevent stale device checkpoints overwriting newer progress | Preserves cross-device integrity | Concurrency/version conflict suites passing |
+| 5 | Team needs safe telemetry/alerts for checkpoint anomalies | Speeds failure detection & recovery | Redacted logs, safe alerts, named responder |
+| 6 | Research Continue button discoverability on mobile viewports | Tests UX assumption cleanly | Usability observations guiding priority shifts |
 
-Backlog có thể chứa **công việc kỹ thuật, nghiên cứu và giảm rủi ro**, không chỉ user stories theo khuôn “Là..., tôi muốn...”. Product Owner chịu trách nhiệm thứ tự dựa trên **giá trị, rủi ro, phụ thuộc và học hỏi**, còn Developers tham gia làm rõ khả thi và chất lượng.
+A Product Backlog includes **technical enablers, discovery spikes, and risk reduction** alongside user stories — not rigid "As a... I want..." boilerplate everywhere. The PO drives ordering around **value, risk, dependencies, and learning**, with Developers clarifying feasibility and engineering quality.
 
-### Refinement khi mọi người không cùng chỗ
+### Asynchronous + Synchronous Refinement Across Locations
 
-1. Product Owner chia sẻ **problem statement, outcome và một số ví dụ** trước.
-2. Developers và stakeholders để lại **câu hỏi, giả định và phụ thuộc** theo async.
-3. Các trường hợp không thống nhất được đưa vào **phiên refinement ngắn**.
-4. Lát cắt được **chia tới mức có thể kiểm tra end-to-end** với DoD.
-5. Những điểm chưa rõ/ngoại lệ được ghi vào backlog hoặc risk log, không bị chôn trong chat.
+1. Product Owner posts **problem context, target outcome, and starter examples** ahead of time.
+2. Distributed Developers and stakeholders post **questions, edge cases, and dependencies** asynchronously.
+3. Unresolved disagreements or tricky edges go into **short timeboxed refinement syncs**.
+4. Slices split small enough to **verify end-to-end against shared DoD**.
+5. Open unknowns land cleanly inside backlog/risk logs rather than disappearing in chat threads.
 
-Refinement là hoạt động **liên tục**, không cần mỗi team họp dài theo lịch cứng cho tất cả PBIs. Nhưng “async” không có nghĩa **bỏ cơ hội cùng hiểu nghiệp vụ**.
+Refinement stays **continuous** — no giant weekly multi-hour marathon covering every card required. Yet "async" never means skipping shared domain alignment.
 
-## 13. Acceptance examples và hợp đồng API giảm hiểu nhầm từ xa
+## 13. Acceptance Examples and API Contracts Cut Remote Misunderstandings
 
-Ví dụ cụ thể thường dễ được các địa điểm cùng hiểu hơn một mô tả mơ hồ kiểu “Học tiếp hoạt động tốt”.
+Concrete examples align distributed teams infinitely faster than vague prose like "Continue Learning should work smoothly."
 
-### Kịch bản hành vi minh họa
+### Illustrative Behavior Scenarios
 
 ~~~gherkin
-Feature: Tiếp tục một khóa học đúng tiến độ và quyền
+Feature: Resume a course accurately within access permissions
 
-  Scenario: Người học còn quyền mở checkpoint hợp lệ
-    Given học viên A còn quyền vào khóa K
-      And checkpoint của A là bài B ở vị trí 120 giây
-    When A chọn Học tiếp ở khóa K
-    Then ứng dụng mở đúng bài B
-      And phục hồi vị trí đã xác nhận theo quy tắc
+  Scenario: Authorized learner opens valid checkpoint
+    Given learner A holds valid access to course K
+      And A's saved checkpoint is lesson B at 120 seconds
+    When A selects Continue Learning in course K
+    Then the app opens lesson B
+      And restores the confirmed timestamp per domain policy
 
-  Scenario: Không tiết lộ checkpoint thuộc tài khoản khác
-    Given checkpoint C thuộc học viên A
-      And học viên B không được quyền truy cập C
-    When B yêu cầu checkpoint C qua API
-    Then API từ chối theo quy tắc phân quyền
-      And không trả thông tin tiến độ của A
+  Scenario: Never disclose another account's checkpoint
+    Given checkpoint C belongs to learner A
+      And learner B is unauthorized for C
+    When B requests checkpoint C via API
+    Then the API denies access per authorization rules
+      And discloses none of A's progress data
 
-  Scenario: Lưu tiến độ thất bại
-    Given học viên A đang ở bài B
-    When request lưu checkpoint không được server xác nhận
-    Then giao diện không nói "Đã lưu thành công"
-      And có phản hồi lỗi phù hợp để người học quyết định tiếp
+  Scenario: Progress save fails cleanly without misleading users
+    Given learner A is studying lesson B
+    When the checkpoint save request fails server confirmation
+    Then the UI never displays "Saved successfully"
+      And presents clear error feedback so the learner can act
 ~~~
 
-Kịch bản là **đề xuất để các bên xác nhận**, không thay chính sách domain/security thực. Một quy tắc như “checkpoint nào thắng khi hai thiết bị cập nhật” cần Product Owner và các chuyên gia liên quan quyết định rõ trước khi viết tests.
+These scenarios propose **shared examples for alignment** — never replacing verified domain or security rules. Specific policies like "which checkpoint wins on dual-device edits" demand explicit PO and engineering confirmation ahead of automated testing.
 
-### Bảng trách nhiệm hợp đồng producer–consumer
+### Producer–Consumer Contract Accountability Matrix
 
-| Khía cạnh | API producer cần xác nhận | Consumer cần xác nhận |
+| Dimension | API Producer Must Confirm | Consumer Must Confirm |
 | --- | --- | --- |
-| **Schema và version** | Các trường, optional/required, deprecation | Trường thực dùng, fallback khi thiếu |
-| **Semantics** | Vị trí bài, timestamp, trạng thái hoàn thành | UI diễn giải “Học tiếp” thế nào |
-| **Authorization** | Kiểm tra quyền tại server và resource | Gửi identity đúng, không suy quyền từ UI |
-| **Error** | Lỗi bị từ chối, conflict, unavailable | Không hiển thị thành công giả, retry phù hợp |
-| **Consistency** | Khi nào một checkpoint được xác nhận lưu | Điều kiện hiển thị trạng thái “Đã lưu” |
-| **Compatibility** | Old/new consumers, migration plan | Kế hoạch cập nhật web/mobile và job nền |
-| **Observability** | Request ID, trace và log an toàn | Cách chẩn đoán lỗi E2E không lộ dữ liệu |
+| **Schema & versioning** | Fields, optionality, deprecation lifecycle | Consumed fields, resilient missing-field fallbacks |
+| **Semantics** | Lesson IDs, timestamps, completion states | Exact UI interpretation of "Continue" states |
+| **Authorization** | Server-side identity & resource checks | Pass valid auth tokens; never trust UI hiding |
+| **Error handling** | Standardized denial, conflict, outage payloads | Avoid fake success banners; apply safe retries |
+| **Consistency** | Exact persistence confirmation contract | When to render "Saved" state reliably |
+| **Compatibility** | Supporting old/new clients & migrations | Rollout pacing across web, mobile, background jobs |
+| **Observability** | Request IDs, safe tracing & clean logs | End-to-end diagnostics zero PII leakage |
 
-### Contract tests không thay trao đổi nghiệp vụ
+### Contract Tests Complement — Never Replace — Domain Conversation
 
-Khi đã thống nhất kỳ vọng, **automated contract/API tests** giúp phát hiện sớm thay đổi phá consumer. Nhưng nếu kỳ vọng ban đầu sai, tests vẫn có thể xanh. Vì vậy, người phân tán cần **kết nối ví dụ nghiệp vụ, hợp đồng và điều kiện quality**, chứ không chỉ một file JSON/OpenAPI.
+Once agreed, **automated contract/API tests** catch breaking provider drift fast. Yet tests verifying a misunderstood rule still stay green while failing users. Distributed teams must connect **domain examples, technical contracts, and quality gates** together.
 
-## 14. Definition of Done và khả năng tích hợp liên tục
+## 14. Shared Definition of Done and Continuous Integration
 
-Một sai lầm nghiêm trọng khi nhiều nhóm cùng sản phẩm là **mỗi nhóm có định nghĩa Done khác nhau**: UI Done khi merge, API Done khi unit test xanh, QA Done sau tuần sau. Khi đó sản phẩm chung **chưa có Increment đáng tin**, dù mọi dashboard đều báo hoàn tất.
+A fatal multi-team mistake occurs when **each team keeps its own DoD**: UI Done at PR merge, API Done at unit tests, QA Done two weeks later. That leaves the overall product with **zero trustworthy Increments**, regardless of green local dashboards.
 
-### Đề xuất các điều kiện chất lượng chung
+### Recommended Product-Wide Quality Criteria
 
-Một **Definition of Done phù hợp bối cảnh sản phẩm** có thể yêu cầu:
+A contextual **Definition of Done** typically requires:
 
-- Thay đổi đã được **tích hợp và hoạt động cùng phần liên quan** của sản phẩm.
-- **Acceptance examples** quan trọng được xác nhận, có bằng chứng kiểm thử thích hợp.
-- **Unit, API, contract, integration checks** liên quan chạy đạt và không bị bỏ qua trái policy.
-- Không lộ dữ liệu người khác; authorization, secrets và logging **đáp ứng tiêu chuẩn an toàn**.
-- Thay đổi dữ liệu có **migration/compatibility** và kế hoạch giám sát/khôi phục phù hợp.
-- Có thể **deploy artifact đã kiểm chứng** theo chính sách, và biết tác động khi bật exposure.
-- Monitoring, alerts, ownership, documentation/runbook **đủ cho mức rủi ro**.
-- Không còn lỗi nghiêm trọng chặn mục tiêu hoặc nghĩa vụ bắt buộc.
+- Changes **integrated and operating cleanly alongside sibling product components**.
+- Key **acceptance examples** verified with matched test evidence.
+- Relevant **unit, API, contract, and integration checks** green with zero skipped policy gates.
+- Strict privacy/security compliance across authorization, secrets, and logging.
+- Database/schema edits backed by **migration compatibility**, monitoring, and recovery plans.
+- Verified **deployable artifacts** ready per release policy with clear blast-radius controls.
+- Alerts, logs, ownership, docs, and runbooks **matched to operational risk**.
+- Zero unresolved blocking defects jeopardizing core goals or compliance.
 
-Đây là **gợi ý để nhóm cùng xác lập DoD**, không phải danh sách Scrum Guide bắt buộc từng bullet. DoD theo tiêu chuẩn tổ chức nếu có; khi nhiều Scrum Teams cùng sản phẩm, **phải dùng một DoD chung**. Những yêu cầu bổ sung theo PBI hoặc release cũng cần được thể hiện minh bạch.
+This lists **guiding DoD elements** rather than rigid Scrum Guide boilerplate. Follow applicable org standards, and whenever multiple Scrum Teams build one product, enforce **one shared DoD**. Surface item-specific release gates transparently too.
 
-### Phân biệt build, deploy, release và outcome
+### Distinguishing Build, Deploy, Release, and Outcome
 
 ~~~mermaid
 flowchart LR
     A["Small change + tests"] --> B["CI feedback"]
-    B --> C["Artifact có định danh"]
-    C --> D["Increment đạt DoD"]
-    D --> E["Deploy theo policy"]
-    E --> F["Release / exposure<br/>theo quyết định sản phẩm"]
-    F --> G["Quan sát hành vi<br/>và business guardrails"]
-    G --> H["Backlog và lựa chọn<br/>được điều chỉnh"]
+    B --> C["Versioned artifact"]
+    C --> D["Increment meets DoD"]
+    D --> E["Deploy per policy"]
+    E --> F["Release / exposure<br/>per product decision"]
+    F --> G["Monitor behavior &<br/>business guardrails"]
+    G --> H["Adapt Product Backlog<br/>& priorities"]
 ~~~
 
-**Deploy không tự bằng release** nếu dùng feature flag. **Release không tự bằng outcome** khi người học chưa thấy hoặc chưa sử dụng được giải pháp. Một nhóm từ xa nên công bố rõ **từng mốc** để stakeholders không hiểu nhầm “code merged” là “khách hàng đã được hưởng lợi”.
+**Deploy does not equal release** behind feature flags. **Release does not equal outcome** when learners ignore or trip over broken UX. Distributed teams must communicate **every distinct state clearly** so nobody reports "code merged" as "value realized."
 
-### Rủi ro kiểm thử “chạy xanh” nhưng sai
+### The Danger of "Green Yet Blind" Test Suites
 
-Không tối ưu số tests hoặc coverage thuần túy. Một pipeline có tests **flaky, giả định nghiệp vụ sai, hoặc bỏ qua trường hợp phân quyền** vẫn có thể phát hành lỗi. Chọn test strategy theo rủi ro và kiểm tra độ tin cậy của pipeline, đặc biệt khi các team ở nhiều nơi không thể cùng debug ngay.
+Never worship test counts or coverage percentages. Suites crippled by **flaky runs, wrong domain guesses, or skipped permission checks** still ship severe bugs green. Match testing strategy to failure risk and stabilize pipelines rigorously so distant teams trust alerts instantly.
 
-## 15. XP và thực hành kỹ thuật giảm chi phí phối hợp
+## 15. XP and Technical Practices Cutting Coordination Overhead
 
-**Extreme Programming** giúp các thành viên và team phân tán **nhận phản hồi kỹ thuật sớm, chia sẻ kiến thức và thay đổi nhỏ**. Điều này không xóa nhu cầu trao đổi nghiệp vụ, nhưng giảm số lần phải họp chỉ để tìm hiểu “vì sao tích hợp hỏng”.
+**Extreme Programming** equips distributed teams with **rapid technical feedback, shared knowledge, and safe small-batch edits**. Engineering discipline never replaces product alignment, yet slashes crisis calls asking "why did integration break?"
 
-| Thực hành XP/kỹ thuật | Áp dụng cho team phân tán | Bằng chứng cần xem |
+| XP / Engineering Practice | Distributed Team Application | Evidence to Track |
 | --- | --- | --- |
-| **Continuous Integration** | Thay đổi nhỏ tích hợp thường xuyên, CI trả feedback rõ | Time-to-green, build reliability, contract failures |
-| **TDD/test-first** | Cùng xác nhận ví dụ rồi viết checks để bảo vệ hành vi | Lỗi hồi quy, rework và chất lượng thay đổi |
-| **Pair programming** | Pairing remote có mục tiêu, luân phiên người dẫn và thời hạn | Chuyển giao kiến thức, ít single point of failure |
-| **Refactoring** | Cải thiện thiết kế có tests bảo vệ, cập nhật contract khi cần | Code dễ sửa và ít phá consumer |
-| **Simple design** | Ranh giới service/interface rõ, tránh cấu trúc quá phức tạp | Ít handoff, cognitive load hợp lý |
-| **Small releases** | Lát cắt nhỏ và progressive rollout theo policy | Time-to-feedback, sự cố và khả năng khôi phục |
-| **Collective ownership phù hợp** | Cùng trách nhiệm code theo quyền và chuyên môn rõ | Ít chờ reviewer duy nhất, chất lượng ổn |
+| **Continuous Integration** | Integrate small diffs continuously with crisp CI alerts | Time-to-green, CI stability, contract catches |
+| **TDD / test-first** | Co-design business examples, lock behavior in tests early | Rework cycles, escaped regressions |
+| **Pair programming** | Focused remote pairing rotating driver/navigator cleanly | Knowledge spread, fewer single-expert bottlenecks |
+| **Refactoring** | Test-backed structural cleanup with contract awareness | Change safety, fewer consumer breakages |
+| **Simple design** | Crisp service boundaries avoiding over-engineered coupling | Fewer handoffs, lower cognitive load |
+| **Small releases** | Thin slices and progressive cohort exposure per policy | Feedback speed, incident impact, rollback safety |
+| **Bounded collective ownership** | Shared repo contribution within clear perms & reviews | Lower single-reviewer queues, consistent quality |
 
-### Remote pairing không phải call mở cả ngày
+### Remote Pairing Does Not Mean All-Day Open Video Calls
 
-Một phiên pairing tốt có **vấn đề cụ thể, thời lượng vừa đủ, quyền truy cập, test kỳ vọng và quyết định sau phiên**. Ví dụ security specialist cùng một Developer xây test sai quyền trên API checkpoint; sau đó nhóm có thể tự xử lý ca thường lệ. Không đòi mọi thành viên bật camera/micro liên tục hoặc chia sẻ desktop ngoài giờ.
+Effective remote pairing sets **a specific problem, brief timebox, shared repo permissions, target checks, and documented outputs** — e.g., a security specialist pairing briefly with a Developer on checkpoint access tests so the team handles routine cases afterward. Never demand permanent always-on cameras or off-hours screen sharing.
 
-### Chia sẻ tri thức qua artifact
+### Capture Technical Knowledge in Durable Artifacts
 
-Cuối phiên kỹ thuật quan trọng, để lại **test, contract, ADR/decision note hoặc runbook**. Video ghi hình có thể hỗ trợ khi được phép, nhưng **không thay tài liệu tra cứu ngắn và có phiên bản**. Với dữ liệu cá nhân hoặc bí mật kỹ thuật, phải tuân thủ quy định truy cập/ghi hình.
+End technical sessions by leaving behind **automated tests, contracts, concise ADRs/decision notes, or runbooks**. Optional recordings help temporarily yet **never replace searchable, versioned docs**. Enforce strict privacy and access rules around sensitive recordings.
 
-## 16. Thiết kế pipeline chung cho Increment từ nhiều nhóm
+## 16. Designing Shared Integration Pipelines Across Teams
 
-Một CI pipeline tốt giúp team phát hiện **integration breaks** theo nhịp nhanh hơn lịch họp. Mỗi service có thể có pipeline riêng, nhưng cần các điểm kiểm chứng **producer–consumer và end-to-end** khi thay đổi giao nhau.
+Healthy CI surfaces **integration breakages** far faster than weekly coordination calls. Individual services may keep focused pipelines feeding **cross-service contract and end-to-end checks** wherever interfaces meet.
 
 ~~~mermaid
 flowchart TD
-    A["Team A: UI/consumer"] --> C["Checks mỗi thay đổi<br/>unit + API consumer"]
-    B["Team B: checkpoint/API"] --> D["Checks mỗi thay đổi<br/>unit + provider contract + auth"]
+    A["Team A: UI / consumer"] --> C["Per-change checks<br/>unit + consumer contract"]
+    B["Team B: checkpoint / API"] --> D["Per-change checks<br/>unit + provider contract + auth"]
     C --> E["Versioned artifacts"]
     D --> E
-    E --> F["Integration environment<br/>và cross-service checks"]
-    F --> G{"DoD, security,<br/>compatibility đạt?"}
-    G -->|Chưa| H["Owner xử lý, feedback<br/>qua CI/board ngay"]
+    E --> F["Shared integration env<br/>& cross-service suites"]
+    F --> G{"DoD, security,<br/>compatibility pass?"}
+    G -->|No| H["Owner fixes; instant<br/>CI & board feedback"]
     H --> C
-    G -->|Đạt| I["Deploy/rollout có kiểm soát"]
-    I --> J["Health + task outcome<br/>+ feedback"]
+    G -->|Yes| I["Controlled deploy / rollout"]
+    I --> J["Health, task outcomes,<br/>& feedback"]
 ~~~
 
-### Các nguyên tắc thiết kế
+### Pipeline Design Principles
 
-1. **Không chờ cuối Sprint mới tích hợp.** Phát hiện contract/data mismatch ngay khi có thay đổi liên quan.
-2. **Một nguồn artifact đáng tin:** biết phiên bản nào đã kiểm chứng, cấu hình/secrets theo môi trường.
-3. **Có ownership khi pipeline đỏ:** pipeline không được ở trạng thái “không ai chịu” giữa hai múi giờ.
-4. **Tách quality gates kỹ thuật khỏi exposure:** có thể deploy bản đã kiểm chứng nhưng chưa bật cho người dùng.
-5. **Progressive delivery theo rủi ro:** canary/flag/rollback nếu phù hợp, không dùng flag để che vi phạm DoD.
-6. **Bảo vệ dữ liệu khi migration:** rollback code không tự hoàn tác dữ liệu bị sửa hoặc xóa; cần kế hoạch bảo vệ/khôi phục riêng.
-7. **Không phụ thuộc một cá nhân:** pipeline và hướng xử lý lỗi có tài liệu, quyền dự phòng và support.
+1. **Never hoard merges until Sprint end.** Flag contract or data drift on every change.
+2. **Traceable versioned artifacts:** know exactly which commits verified together across environments.
+3. **Clear ownership for red builds:** never leave broken pipelines abandoned across timezone gaps.
+4. **Decouple tech gates from live exposure:** deploy DoD-verified binaries dark behind feature flags cleanly.
+5. **Risk-tiered progressive delivery:** use canaries/flags carefully without hiding unmet DoD.
+6. **Guard data across migrations:** rolling back binaries never undoes dropped columns or mutated rows; maintain explicit recovery plans.
+7. **Zero single-person ops keys:** share pipeline docs, backup permissions, and support access cleanly.
 
-### Kế hoạch compatibility khi đổi schema
+### Safe Schema Evolution Strategy (Expand–Migrate–Contract)
 
 ~~~text
 Expand:
-  Thêm schema/contract mới, giữ consumers cũ còn hoạt động.
+  Add new schema/contract fields while preserving full backward support.
 
 Migrate:
-  Backfill hoặc chuyển dữ liệu an toàn có kiểm tra,
-  hỗ trợ old/new consumer theo kế hoạch.
+  Backfill or transition records safely with checks,
+  supporting both legacy and new consumers smoothly.
 
 Contract:
-  Chỉ bỏ interface/schema cũ khi đã xác nhận
-  consumers không còn phụ thuộc và có bằng chứng tương thích.
+  Retire legacy interfaces/columns strictly after confirming
+  zero active consumer reliance via compatibility telemetry.
 
 Guardrails:
-  Quyền truy cập, tính đúng tiến độ, telemetry,
-  khôi phục dữ liệu, người có quyền dừng rollout.
+  Access permissions, progress integrity, telemetry health,
+  data recovery paths, explicit rollout halt authority.
 ~~~
 
-Đặc biệt với ứng dụng mobile có người dùng offline hoặc phiên bản cũ, **đừng xóa hợp đồng cũ chỉ vì các team phát triển đã merge code mới**.
+Especially with offline mobile apps running older versions, **never delete old API contracts right after backend devs merge new branches**.
 
-## 17. Dự báo, capacity và mục tiêu của các team phân tán
+## 17. Forecasting, Real Capacity, and Goals Across Distributed Teams
 
-Phân tán làm tăng nhu cầu **minh bạch về năng lực thực và phụ thuộc**, không có nghĩa tổ chức phải hứa ngày hoàn tất chính xác khi còn bất định.
+Distribution raises demand for **honest capacity and dependency visibility** — never justifying fake precision under uncertainty.
 
-### Tránh nhầm bốn khái niệm
+### Keep Four Core Concepts Separate
 
-| Khái niệm | Định nghĩa làm việc | Ví dụ |
+| Concept | Operational Definition | Example |
 | --- | --- | --- |
-| **Product Goal** | Trạng thái tương lai muốn đạt cho sản phẩm | Học viên tiếp tục học đúng vị trí và tin cậy |
-| **Sprint Goal** | Mục tiêu duy nhất cho Sprint của Scrum Team | Có lát cắt Học tiếp an toàn cho người đủ quyền |
-| **Forecast** | Dự báo dựa trên bằng chứng, biến thiên và giả định | Tập PBIs đã hiểu có xác suất hoàn tất trong khoảng tuần nhất định |
-| **Hard constraint** | Điều kiện không được vi phạm | Quy định phân quyền, migration an toàn, mốc bắt buộc theo hợp đồng |
+| **Product Goal** | Long-horizon desired product state | Learners reliably resume exact study positions across devices |
+| **Sprint Goal** | Single cohesive Sprint target per Scrum Team | Ship safe Continue Learning slice for eligible web users |
+| **Forecast** | Evidence-anchored expectation noting spread & assumptions | Target PBIs likely span an estimated week range |
+| **Hard constraint** | Non-negotiable policy or commitment boundary | Access isolation, safe migrations, verified contractual dates |
 
-**Target và forecast không tương đương commitment bất chấp điều kiện.** Một team chịu trách nhiệm minh bạch tiến triển và điều chỉnh kế hoạch; người quản lý cần hỗ trợ trade-off khi phụ thuộc hoặc capacity thay đổi.
+**Targets and forecasts never turn into blind "deliver no matter what" promises.** Teams own transparent progress tracking and plan adaptation; leadership supports honest trade-offs whenever dependencies or bandwidth shift.
 
-### Capacity thực khác số người trên sơ đồ
+### True Effective Capacity ≠ Headcount on Org Charts
 
-Một team có 6 Developers nhưng:
+A six-Developer team may look huge on paper while:
 
-- Một người trực incident theo lịch.
-- Một người nghỉ phép trong Sprint.
-- Hai người hỗ trợ review của service dùng chung.
-- Một số thành viên không có khung giờ overlap đủ lâu cho thảo luận phức tạp.
+- One person covers scheduled incident rotations.
+- One teammate takes planned leave mid-Sprint.
+- Two support cross-team reviews on shared services.
+- Timezone skew shrinks joint real-time discussion windows.
 
-Không thể lấy **6 × số ngày làm việc** làm thời gian viết feature không gián đoạn. Capacity cần bao gồm review, kiểm thử, khắc phục sự cố, học kỹ năng và thời gian trao đổi thiết yếu. Không đặt một tỷ lệ “luôn phải lên lịch 100%” rồi dùng tăng ca bù.
+Never budget **6 × working days** as pure coding hours. Honest capacity includes code review, testing, incident support, cross-skilling, and essential coordination — never defaulting to permanent 100% scheduling patched by overtime.
 
-### Dự báo dựa trên throughput minh họa
+### Throughput-Based Forecasting Illustration
 
-Giả sử một workflow có số feature PBIs cùng loại đã Done trong sáu tuần:
+Suppose comparable feature PBIs finished across six weeks:
 
 ~~~text
-Tuần:       1  2  3  4  5  6
+Week:       1  2  3  4  5  6
 Completed:  3  5  4  2  5  5
 ~~~
 
-Throughput trung bình là:
+Mean weekly throughput:
 
 \[
-\frac{3+5+4+2+5+5}{6}=4\text{ PBIs/tuần}.
+\frac{3+5+4+2+5+5}{6}=4\text{ PBIs/week}.
 \]
 
-Nếu còn 12 PBIs **thực sự tương đồng về ranh giới và mức độ rủi ro**, phép chia thô là **3 tuần**. **Không phải lời hứa hoàn tất chắc chắn sau ba tuần**: năng lực có thể thay đổi do nghỉ phép, incident, phụ thuộc hoặc loại việc. Với quyết định quan trọng, có thể dùng **phân bố throughput lịch sử và mô phỏng Monte Carlo** để đưa ra khoảng có xác suất, ghi rõ mẫu, loại việc và assumptions.
+Given 12 **truly comparable remaining PBIs** under stable risk boundaries, rough division gives **3 weeks** — **never a firm three-week delivery guarantee**, since leave, outages, dependencies, and size spreads shift outcomes. High-stakes commitments benefit from **historical throughput resampling (Monte Carlo)** stating sample windows, item types, and assumptions cleanly.
 
-### Khi các team cùng sản phẩm có lịch Sprint khác nhau
+### When Teams on One Product Run Different Sprint Schedules
 
-Không bắt buộc tất cả Scrum Teams phải có Sprint start/end trùng nhau để được xem là cùng sản phẩm. Nhưng họ phải **phối hợp integration, Product Goal và DoD**. Một đề xuất vận hành có thể thống nhất **nhịp xem Increment hoặc cửa sổ phụ thuộc chung** nếu điều đó giảm chờ thật; chỉ đồng bộ lịch khi lợi ích cao hơn chi phí thay đổi cách làm.
+Scrum Teams sharing one product don't *have* to synchronize Sprint start/end dates mechanically, yet must **coordinate continuous integration, shared Product Goal, and unified DoD**. Aligning **joint Increment review cadences or dependency windows** helps if coordination drag drops — sync schedules only when real flow gains exceed transition costs.
 
-### Khi nhiều request chen ngang
+### Handling Mid-Sprint Disruptions
 
-Nếu một incident nghiêm trọng chiếm một số Developers trong Sprint, cần **cập nhật Sprint Backlog, xem ảnh hưởng Sprint Goal, thông báo phụ thuộc và điều chỉnh forecast**. Không hứa cùng khối lượng như khi không có sự cố, cũng không cắt quality gates để làm đẹp biểu đồ.
+When a live security incident pulls engineers off Sprint work, **adapt Sprint Backlogs transparently, check Sprint Goal impact, alert dependent teams, and refresh forecasts**. Never pretend bandwidth stayed untouched or gut DoD checks to keep velocity bars flat.
 
-## 18. Đo flow, chất lượng, giá trị và sức khỏe thay vì giám sát con người
+## 18. Measuring Flow, Quality, Outcomes, and Team Health — Not Surveillance
 
-Với team phân tán, đo mức “online”, thời gian mở camera hoặc số message dễ dẫn tới giám sát xâm lấn nhưng **không nói lên hiệu quả phần mềm**. Cần bộ chỉ số phản ánh **dòng công việc và kết quả**, với định nghĩa phù hợp.
+On remote teams, tracking "green Slack dots," webcam hours, or message counts breeds toxic theater while **revealing zero product value**. Track **system flow and delivered outcomes** using clean shared definitions.
 
-### Dashboard tối thiểu đề xuất
+### Lean Balanced Dashboard
 
-| Câu hỏi | Metric/quan sát | Cần đối chiếu |
+| Core Question | Metric / Signal | Context to Cross-Check |
 | --- | --- | --- |
-| **Giá trị người dùng có đến sớm hơn?** | Time-to-testable-slice, task success Học tiếp, phản hồi | Exposure, cohort, trường hợp sai quyền |
-| **Work items có tới Done ổn định?** | Cycle time distribution, throughput theo loại việc | Work item size/mix, DoD, số lượng mẫu |
-| **Có blocker tồn đọng không?** | Work item age, blocked time và dependency age | Owner và nguyên nhân thật |
-| **Tích hợp giữa nhóm có đáng tin?** | CI reliability, contract checks, thời điểm phát hiện lỗi | Test coverage theo rủi ro, flaky tests |
-| **Release có an toàn?** | Incidents, failure impact, recovery và monitoring | Độ đầy đủ của việc phát hiện và báo lỗi |
-| **Nhóm có bền vững?** | Interruption, làm thêm giờ không mong muốn, phản hồi tổng hợp | Không theo dõi chi tiết cá nhân |
-| **Remote collaboration có hiệu quả?** | Time-to-decision, số vòng làm rõ, độ trễ gỡ blocker | Kết quả quyết định, không chỉ thời gian họp |
+| **Does user value arrive sooner?** | Time-to-testable-slice, Continue Lesson task success, feedback | Exposure share, cohort mix, unauthorized edge catches |
+| **Do work items finish steadily?** | Cycle time distributions, segmented throughput | Sizing stability, DoD compliance, sample size |
+| **Where do items get stuck?** | Work item age, blocked duration, dependency age | Assigned owner & true systemic blocker |
+| **Is multi-team integration solid?** | CI stability, contract test pass rate, bug-detection stage | Risk test coverage, pipeline flakiness |
+| **Are releases trustworthy?** | Incidents, blast radius, recovery speed, telemetry health | Monitoring blind spots vs. true detection |
+| **Is team pace sustainable?** | Interruption rate, involuntary overtime, aggregated sentiment | Strictly aggregated; zero individual surveillance |
+| **Is async collaboration working?** | Time-to-decision, clarification bounce rounds, time-to-unblock | Real decision closure, never hours spent in calls |
 
-### Một metric contract mẫu
+### Sample Metric Contract
 
 ~~~text
 METRIC: end_to_end_cycle_time_feature
-PURPOSE: Thời gian một feature PBI đi tới Increment đạt DoD.
-POPULATION: Feature PBIs của dòng Học tiếp; incidents theo flow riêng.
-START: PBI được bắt đầu làm theo Definition of Workflow.
-FINISH: PBI đáp ứng DoD của sản phẩm.
-TIME: Ngày làm việc hoặc ngày lịch, phải công bố nhất quán.
-WINDOW: Các items hoàn tất trong cửa sổ quan sát xác định.
-AGGREGATION: Median, phân bố/percentiles, count và ngoại lệ.
-SEGMENTS: Nhóm có phụ thuộc contract, thiết bị web/mobile khi phù hợp.
-SOURCE: Workflow history đối chiếu CI/DoD evidence.
-GUARDRAILS: Escaped defects, authorization, data loss, overtime.
-OWNER: Người chịu trách nhiệm định nghĩa và kiểm tra dữ liệu.
+PURPOSE: Elapsed time from feature PBI start to DoD-verified Increment.
+POPULATION: Continue Learning feature PBIs; exclude live incidents into own stream.
+START: Pulled into active work per Definition of Workflow.
+FINISH: Integrated & verified against product Definition of Done.
+TIME UNIT: Working days or calendar days — applied uniformly everywhere.
+WINDOW: Items reaching Finish inside defined evaluation period.
+AGGREGATION: Median, spread/percentiles, total count, & open age outliers.
+SEGMENTS: Cross-team contract PBIs, web vs. mobile splits where insightful.
+SOURCE: Workflow state logs reconciled against CI/DoD evidence.
+GUARDRAILS: Escaped bugs, auth leaks, progress corruption, team overtime.
+OWNER: Accountable steward auditing definitions & data integrity.
 ~~~
 
-### Ví dụ so sánh phân bố
+### Interpreting Small-Sample Shifts Carefully
 
-Giả sử năm PBIs trước thí nghiệm có cycle time **5, 8, 10, 14, 22 ngày**; sau là **4, 6, 8, 11, 18 ngày**. Median giảm từ **10 xuống 8 ngày**, nhưng item **18 ngày** vẫn cho thấy một đuôi dài cần điều tra. Với **mẫu chỉ năm mỗi kỳ**, không có cơ sở nói một thay đổi tổ chức **chắc chắn gây ra** mức giảm 20%; cũng cần xem loại công việc, nghỉ phép, kiến trúc và định nghĩa Done.
+Suppose five pre-trial PBIs logged cycle times **5, 8, 10, 14, 22 days** and five post-trial PBIs logged **4, 6, 8, 11, 18 days**. Median fell from **10 to 8 days**, while that **18-day** item still flags a long tail needing inspection. Across **five cards per side**, you hold zero statistical warrant claiming the reorganization *caused* a 20% gain; inspect item sizing, leave, architecture shifts, and DoD fidelity first.
 
-### Goodhart trong môi trường phân tán
+### Goodhart's Law in Remote Settings
 
-Nếu manager yêu cầu “mọi người phản hồi chat dưới năm phút”, người làm có thể **trả lời cho có, mất deep work và phải làm ngoài giờ**. Nếu đánh giá theo số task hoàn tất, họ có thể **chia vụn tasks hoặc giấu blocked items**. Chọn metric như **time-to-decision và time-to-unblock** trong bối cảnh, đồng thời bảo vệ thời gian tập trung và nghỉ ngơi.
+Demanding "reply to every Slack message under five minutes" forces shallow pings, shatters deep focus, and pushes work into late nights. Judging teams by closed subtask volume encourages micro-splitting cards and hiding blockers. Choose balanced signals like **time-to-decision and time-to-unblock** while guarding deep-focus hours and rest.
 
-### Cách dùng số đo
+### Healthy Use of Metrics
 
-Số liệu là **đầu vào để thảo luận giả thuyết và điều chỉnh workflow**. Không nên dùng cycle time, commit count, story points hoặc giờ online để xếp hạng cá nhân, đặc biệt khi trách nhiệm và loại việc khác nhau.
+Metrics inform **hypotheses and workflow tuning**. Never turn cycle time, commit volume, story points, or online minutes into individual employee scorecards.
 
-## 19. Product discovery và feedback người dùng từ nhiều địa điểm
+## 19. Product Discovery and Learner Feedback Across Locations
 
-Một sản phẩm có nhiều team thường rất giỏi tối ưu build/deploy nhưng vẫn có thể giải **sai vấn đề**. Product Owner, Developers và người hiểu người dùng cần nhìn **bằng chứng hành vi thực**, không chỉ cập nhật tiến độ kỹ thuật.
+Multi-team orgs routinely build sleek CI pipelines while still shipping features **learners don't need**. Product Owner, Developers, and researchers must track **real user behavior**, never stopping at technical delivery charts.
 
-### Hai vòng phản hồi cần nối với nhau
+### Connecting Engineering and Discovery Loops
 
 ~~~mermaid
 flowchart LR
-    A["Giả thuyết nhu cầu<br/>người học"] --> B["Thử một lát cắt<br/>giá trị có bảo vệ"]
-    B --> C["Increment đạt DoD"]
-    C --> D["Rollout phù hợp<br/>và thu feedback"]
-    D --> E{"Giá trị có<br/>được xác nhận?"}
-    E -->|Có| F["Tiếp tục/mở rộng<br/>có kiểm soát"]
-    E -->|Chưa| G["Điều chỉnh giải pháp<br/>hoặc Product Backlog"]
+    A["Learner value<br/>hypothesis"] --> B["Safely guarded<br/>thin slice"]
+    B --> C["DoD-verified Increment"]
+    C --> D["Controlled rollout<br/>& feedback"]
+    D --> E{"Value hypothesis<br/>validated?"}
+    E -->|Yes| F["Continue / expand<br/>under guardrails"]
+    E -->|No| G["Pivot design or<br/>Product Backlog"]
     G --> A
     F --> A
-    H["CI / contract / quality feedback"] -.-> C
+    H["CI / contract / quality signals"] -.-> C
     H -.-> B
 ~~~
 
-### Định nghĩa task success thay vì chỉ click
+### Measure Real Task Success Over Raw Clicks
 
-Giả sử có **150 lượt Học tiếp hợp lệ**, trong đó **105 lượt mở đúng bài trong 60 giây**, thì tỷ lệ task success của **lượt được quan sát** là:
+Suppose **150 eligible Continue Learning attempts** occur, with **105 successfully opening the exact lesson within 60 seconds**. Attempt-level task success equals:
 
 \[
 \frac{105}{150}\times 100\%=70\%.
 \]
 
-Con số không có nghĩa **70% học viên duy nhất** đạt được kết quả, vì một người có thể thử nhiều lượt. Cần xác định eligibility, người/phiên/lượt, cách ghi event, thiết bị, quyền và nhóm người dùng đã được exposure. Không tự gán mọi thay đổi sau release cho Agile nếu có chiến dịch nhắc học hoặc thay nội dung khóa cùng lúc.
+Note this does not automatically equal **70% of unique learners** (one learner may retry repeatedly). Specify eligibility, user/session/attempt denominators, event triggers, device mix, permissions, and exposure scope cleanly — never crediting Agile solely if concurrent marketing emails or curriculum updates launched simultaneously.
 
-### Nghiên cứu người dùng từ xa
+### Remote User Research Discipline
 
-- Thực hiện **phỏng vấn/quan sát tác vụ có sự đồng ý**, với nhóm người học đại diện phù hợp.
-- Dùng **prototype có mục tiêu học rõ**, không bắt xây toàn bộ tính năng trước nghiên cứu.
-- Tạo **bản tóm tắt phát hiện và bằng chứng** để người ở mọi múi giờ có thể xem.
-- Trao đổi **trade-off sản phẩm** khi feedback trái giả thuyết.
-- Bảo vệ **dữ liệu cá nhân, quyền truy cập và consent**, không tự ý chia sẻ bản ghi nhạy cảm qua chat.
-- Xem cả những người có trải nghiệm khác nhau: **mobile, kết nối yếu, accessibility, người mới/quay lại**.
+- Run **consented interviews and usability tests** matching target learner profiles.
+- Test **lean learning prototypes** before engineering full production systems.
+- Publish **concise evidence briefs** asynchronously so teammates across timezones share insight.
+- Weigh **honest product trade-offs** whenever live data contradicts pet features.
+- Protect **learner PII, access bounds, and consent**, keeping sensitive clips off public chat.
+- Test diverse realities: **low-end mobile, shaky networks, accessibility, first-time vs. returning learners**.
 
-### Đưa feedback trở lại backlog
+### Closing the Loop Back Into the Product Backlog
 
-Trong Sprint Review hoặc phiên khám phá phù hợp, Product Owner cùng Developers và stakeholders kiểm tra **Increment, thị trường/điều kiện sử dụng và giả thuyết sản phẩm**. Kết quả có thể là **tăng ưu tiên lỗi mobile, đổi thiết kế nút, làm rõ trường hợp offline hoặc dừng một feature ít giá trị**. Nếu Review chỉ là demo cho đủ quy trình mà backlog bất biến, vòng feedback còn thiếu.
+At Sprint Reviews or discovery readouts, the PO, Developers, and stakeholders examine **Increments, real-world usage context, and value outcomes**. Valid discoveries regularly **bump mobile bug fixes up, tweak button placement, clarify offline sync, or kill low-value features**. Any Review leaving Product Backlogs untouched signals broken product feedback.
 
-## 20. Phân quyền, dữ liệu và an toàn trong nhóm xuyên địa điểm
+## 20. Permissions, Data Privacy, and Safety Across Distributed Teams
 
-Phân tán làm tăng nhu cầu **quyền truy cập rõ, quản lý secrets, audit và tiêu chuẩn xử lý sự cố**, nhất là khi nhiều team phụ trách cùng luồng dữ liệu người học.
+Distribution heightens the urgency for **crisp access control, secrets hygiene, auditability, and incident clarity** — especially when multiple teams modify shared learner progress paths.
 
-### Guardrails không thương lượng
+### Non-Negotiable Safety Guardrails
 
-| Rủi ro | Thực hành áp dụng | Không được đánh đổi |
+| Hazard | Required Practice | Zero-Trade-Off Rule |
 | --- | --- | --- |
-| **Sai quyền truy cập** | Server-side authorization, policy rõ, API tests và review theo rủi ro | Không tin rằng UI đã ẩn nút là đủ bảo mật |
-| **Lộ dữ liệu học viên** | Least privilege, redaction, phân quyền dashboard/log | Không gửi token/checkpoint nhạy cảm trong chat/ticket |
-| **Mất/corrupt checkpoint** | Dữ liệu có validation, migration/backfill checks, khả năng phục hồi | Không coi rollback code là rollback data |
-| **Secrets và cấu hình** | Secret manager, môi trường tách biệt, rotation, audit | Không dùng secrets production để debug local |
-| **Thay contract ảnh hưởng consumer cũ** | Versioning, expand–migrate–contract, compat tests | Không xóa field cũ khi mobile offline chưa nâng cấp |
-| **Release gây hại** | Progressive rollout/health monitoring, người có quyền dừng | Không bỏ quality gates để kịp demo |
-| **Lỗi production ngoài giờ** | Severity/on-call/handoff và phương án liên lạc | Không phụ thuộc một cá nhân thức 24/7 |
+| **Broken authorization** | Server-side checks, explicit policies, API isolation tests, risk reviews | Never rely on hiding UI buttons for security |
+| **Learner data leakage** | Least privilege, log redaction, tight dashboard/channel access | Never paste tokens or learner records in chat/tickets |
+| **Lost / corrupted checkpoints** | Input validation, migration rehearsal, backups & reconciliation | Code rollback ≠ data rollback |
+| **Secrets & env sprawl** | Secrets managers, strict env isolation, key rotation, audit trails | Never copy production secrets into local debugging |
+| **Breaking live consumers** | Versioning, expand–migrate–contract, backward compatibility suites | Never drop legacy fields while offline mobile lags |
+| **Unsafe rollouts** | Progressive rollout, live alerts, clear halt owners | Never waive quality gates to hit demo dates |
+| **Off-hours outages** | Clear severity tiers, on-call backups, clean shift handovers | Never hinge safety on one engineer staying awake 24/7 |
 
-### Remote access không đồng nghĩa quyền vô hạn
+### Remote Autonomy Means Bounded Self-Service, Not Zero Governance
 
-Self-service tốt giúp làm đúng **dễ nhất**: Developers tự tạo môi trường, build và deploy artifact đã kiểm chứng trong **các quyền/giới hạn rõ**. Ngoại lệ có rủi ro cao cần kênh quyết định và bằng chứng phù hợp. Không coi việc “bỏ hết phê duyệt” là thước đo Agile.
+Thoughtful self-service makes doing the right thing **frictionless**: engineers spin up sandbox environments, trigger CI, and deploy verified artifacts within **explicit safety guardrails**. High-blast-radius changes still route through clear risk approvals — never confuse removing every safeguard with "being Agile."
 
-### Kiểm soát thay đổi của service chung
+### Governing Shared Service Modifications
 
-Một thay đổi trong identity hoặc quyền khóa học có thể ảnh hưởng nhiều team. Cần rõ **producer/service owner, consumer contracts, test evidence, điều kiện rollout và incident roles**; không đẩy trách nhiệm từ nhóm này sang nhóm khác chỉ vì lỗi xuất hiện ở ranh giới.
+Changing shared identity or course enrollment rules ripples across multiple teams. Clarify **service owners, consumer contract obligations, verification proof, rollout gating, and incident contacts** so boundary bugs never trigger finger-pointing.
 
-## 21. Xử lý sự cố và bàn giao giữa múi giờ
+## 21. Handling Live Incidents and Handovers Across Timezones
 
-Một điểm mạnh tiềm năng của nhóm phân tán là có thể **quan sát và xử lý sự cố xuyên khung giờ**, nhưng chỉ khi trách nhiệm, quyền và thông tin bàn giao rõ. Đây **không phải lý do ép mỗi người trực 24/7**.
+Distributed teams gain a huge advantage — **24-hour observational continuity** — solely when accountability, tooling access, and handoffs stay crystal clear. Never weaponize geography to demand 24/7 individual heroism.
 
-### Một incident minh họa
+### Illustrative Security Incident Sequence
 
-Sau rollout Học tiếp, monitoring cho thấy một số request bị trả checkpoint của tài khoản khác. Đây là **rủi ro riêng tư/bảo mật nghiêm trọng**, không phải support ticket ưu tiên thường lệ.
+Post-rollout alerts detect requests returning another learner's checkpoint state. This represents a **critical security/privacy incident**, never a routine support backlog ticket.
 
 ~~~text
-1. Detect/Report:
-   Alert hoặc báo cáo đáng tin, ghi tác động và thời điểm.
+1. Detect / Report:
+   Credible alert or user report logged with impact scope & timestamp.
 
 2. Declare:
-   Kích hoạt incident policy và chỉ định incident owner/commander.
+   Invoke incident policy immediately and name incident owner / commander.
 
 3. Contain:
-   Dừng hoặc giảm exposure theo thẩm quyền;
-   bảo vệ dữ liệu trước khi tối ưu tốc độ delivery.
+   Restrict or disable exposed path within authority;
+   shield learner data ahead of delivery velocity.
 
-4. Diagnose/Recover:
-   Owners API, identity, platform, data phối hợp;
-   ghi bằng chứng tối thiểu, không đưa secrets vào chat.
+4. Diagnose / Recover:
+   API, identity, platform, and data owners swarm together;
+   capture minimal forensic evidence keeping secrets out of chat.
 
 5. Communicate:
-   Cập nhật đúng stakeholders, mức ảnh hưởng và điều đã biết.
+   Brief rightful stakeholders cleanly on confirmed blast radius & facts.
 
 6. Handover:
-   Chuyển trạng thái, rủi ro còn lại, quyết định và next action
-   giữa các ca trực/múi giờ, có người nhận rõ.
+   Transfer live state, open risks, settled calls, and next steps
+   across shifts/timezones with named receiving owners.
 
 7. Learn:
-   Hậu kiểm có trách nhiệm, sửa tests, monitoring, policy,
-   backlog và vận hành để giảm lặp.
+   Run blameless postmortem; harden automated tests, alerts, policy,
+   backlog prevention items, and runbooks.
 ~~~
 
-### Mẫu handoff trong sự cố
+### Structured Cross-Timezone Incident Handover
 
-| Trường | Nội dung cần có |
+| Field | Required Content |
 | --- | --- |
-| **Incident ID, severity, owner** | Thông tin điều phối chính xác và người chịu trách nhiệm ca hiện tại |
-| **Tác động đã biết** | Nhóm người dùng/dịch vụ bị ảnh hưởng; điểm chưa xác minh |
-| **Đã thực hiện** | Containment, rollback/flag, kiểm tra dữ liệu và quyết định |
-| **Hệ thống đang ở trạng thái nào** | Phiên bản service, feature exposure, trạng thái alert |
-| **Rủi ro còn lại** | Dữ liệu cần khôi phục, API chưa chắc chắn, unknowns |
-| **Next actions, người nhận** | Ai làm gì, phụ thuộc ai và mốc review |
-| **Kênh cập nhật** | Liên hệ theo incident policy, không dùng chat cá nhân làm nguồn duy nhất |
+| **Incident ID, severity, owner** | Exact tracking ID & active incoming/outgoing shift commanders |
+| **Confirmed blast radius** | Affected cohorts/endpoints plus explicitly unverified surfaces |
+| **Actions executed** | Containment switches, flags toggled, data checks, settled calls |
+| **Current system state** | Deployed versions, live exposure limits, alert status |
+| **Residual risks** | Unreconciled rows, brittle endpoints, open unknowns |
+| **Next actions & assignees** | Specific owners, external dependencies, next check-in time |
+| **Official channels** | Designated incident channel/log — never scattered private DMs |
 
-**Không áp cùng SLE support thường lệ cho incident bảo mật**. Nếu incident chiếm capacity của Sprint, cập nhật forecast và công khai trade-off; không ép team vẫn giao tất cả PBIs như chưa hề có sự cố.
+**Never dump security incidents into standard support SLEs.** Whenever emergencies eat Sprint capacity, update Sprint Backlogs and forecasts openly rather than browbeating teams to preserve untouched feature plans.
 
-## 22. Điều phối chuyên gia dùng chung, platform và product teams
+## 22. Coordinating Shared Specialists, Platform Groups, and Product Teams
 
-Một team phân tán có thể bị chặn bởi **chuyên gia security/data hoặc platform engineer**. Giải pháp không chỉ là lập thêm nhóm chat có người ấy; cần chọn **kiểu tương tác phù hợp nhu cầu**.
+Distributed product teams routinely stall behind **shared security/data experts or overloaded platform engineers**. Creating another Slack channel rarely fixes queues — pick the right **team interaction mode** per need:
 
-| Nhu cầu | Kiểu tương tác nên cân nhắc | Đầu ra mong muốn |
+| Underlying Need | Interaction Mode to Consider | Target Outcome |
 | --- | --- | --- |
-| Developers cần tự tạo staging theo mẫu | **X-as-a-Service/self-service** | Golden path, docs, task success, support route |
-| Team chưa hiểu authorization | **Facilitating/coaching** | Cặp làm mẫu, tests/policy, team tự xử lý trường hợp thường |
-| Thay schema checkpoint phức tạp | **Collaboration có timebox** | Contract, migration/compat plan, owners |
-| Subsystem thuật toán khó cần chuyên sâu | **Complicated-subsystem ownership với interface** | Service/contract rõ, tránh buộc mọi team học sâu |
-| Nhiều Product Owners cùng tranh capacity platform | **Product/platform prioritization có người đủ quyền** | Backlog, trade-off, mốc hỗ trợ và đầu tư |
+| Devs need repeatable self-serve staging | **X-as-a-Service / Self-Service** | Golden paths, crisp docs, high task completion, clear support |
+| Team lacks authorization testing skill | **Facilitating / Coaching** | Guided pairing, reusable test templates, growing team autonomy |
+| Tricky shared checkpoint schema overhaul | **Timeboxed Collaboration** | Joint contract design, migration compatibility, aligned owners |
+| Niche algorithmic subsystem bottleneck | **Complicated-Subsystem Ownership + Clean API** | Stable contract insulating product teams from deep internals |
+| Multiple POs fighting over platform time | **Authorized Product/Platform Prioritization** | Transparent roadmap, capacity trade-offs, realistic delivery SLAs |
 
-Các mẫu tương tác này thường gắn với **Team Topologies**, là **lựa chọn tham khảo**, không bắt buộc tổ chức có đủ bốn loại team để “đạt Agile”.
+These modes mirror **Team Topologies** concepts as **practical design guides** — never forcing four textbook team shapes just to pass an Agile audit.
 
-### Platform như một sản phẩm nội bộ
+### Running Platform Teams Like Internal Products
 
-Platform cần **người dùng nội bộ, mục tiêu, backlog, interface, quality, hỗ trợ và feedback**. Nên xem **tỷ lệ tác vụ tự thực hiện thành công, time-to-unblock, reliability và trải nghiệm Developers**, không chỉ số ticket đóng.
+Internal platforms serve **real internal users** backed by product goals, roadmaps, clean interfaces, reliability, support, and user feedback. Measure **self-service task success, time-to-unblock, platform stability, and Developer experience** — never ticket-closing volume.
 
-Ví dụ, nếu có **80 tác vụ tạo staging hợp lệ**, **60** tác vụ tự hoàn tất và môi trường sử dụng được mà không cần nhân viên platform thao tác:
+Example: out of **80 valid staging-creation attempts**, **60** complete self-serve cleanly without platform intervention:
 
 \[
 \text{Self-service task success}=\frac{60}{80}\times100\%=75\%.
 \]
 
-Đây là **75% tác vụ**, không tự đồng nghĩa 75% Developers tự chủ. Nếu template báo success nhưng môi trường không chạy, phải sửa điều kiện “thành công”.
+Remember that reflects **75% of attempts**, not automatically 75% autonomous engineers. Whenever scripts report "success" yet provision broken environments, fix your success definition promptly.
 
-### Giảm demand lặp thay vì chỉ tăng đội hỗ trợ
+### Automate Repeating Toil Instead of Scaling Ticket Queues
 
-Nếu 30 request/tháng đều cần platform engineer thao tác một cấu hình giống nhau, cân nhắc **automation/self-service** thay vì tuyển thêm người chỉ làm thao tác đó. Nhưng một request migration rủi ro cao vẫn có thể cần chuyên môn sâu hoặc nhiều team collaboration. Mục tiêu là **cân bằng tự chủ, chuyên sâu và an toàn**.
+If 30 monthly tickets ask platform engineers to repeat identical config edits, invest in **self-service automation** rather than hiring extra manual ticket handlers. Conversely, rare risky migrations legitimately merit temporary deep pairing. Balance **autonomy, specialized expertise, and operational safety**.
 
-## 23. Ra quyết định khi có thay đổi ưu tiên xuyên nhóm
+## 23. Making Cross-Team Prioritization Calls
 
-Với nhiều nhóm cùng sản phẩm, Product Owner chịu trách nhiệm Product Backlog nhưng không có nghĩa họ phải trực tiếp quyết định từng dòng code, môi trường hoặc tình huống incident. Quyền ra quyết định phải **rõ đến nơi có dữ liệu và trách nhiệm**, trong giới hạn chất lượng.
+Across multi-team products, the PO anchors Product Backlog ordering without micromanaging every line of code, server config, or live incident. Anchor decisions directly where **context and rightful accountability intersect** under quality guardrails.
 
-### Decision rights đề xuất
+### Proposed Cross-Team Decision Rights
 
-| Loại quyết định | Trách nhiệm chính | Khi nào cần tham gia thêm? |
+| Decision Area | Primary Accountability | When Others Engage |
 | --- | --- | --- |
-| **Vấn đề và thứ tự Product Backlog** | Product Owner | Developers, stakeholders, security/domain khi có rủi ro |
-| **Sprint Goal và kế hoạch Sprint của team** | Scrum Team lập Sprint Goal; Developers quản lý Sprint Backlog | PO tham gia điều chỉnh scope, phụ thuộc liên team |
-| **Thiết kế/triển khai service** | Developers và owners kỹ thuật | Khi đổi public API, dữ liệu hoặc tiêu chuẩn tổ chức |
-| **Dừng một rollout gây hại** | Người có thẩm quyền theo incident/release policy | Incident owners, service owners, Product Owner theo tác động |
-| **Shared platform capacity** | Platform product owner/người có thẩm quyền đầu tư | Những Product Owners sử dụng và người quản trị rủi ro |
-| **Nghĩa vụ pháp lý/bảo mật** | Policy/security owner có quyền hợp lệ | Product/engineering owners để thiết kế phương án an toàn |
+| **Product problems & Product Backlog order** | Product Owner | Developers, stakeholders, security/domain on risk |
+| **Team Sprint Goals & Sprint plans** | Scrum Team crafts Goal; Developers manage Sprint Backlog | PO joins on scope shifts & cross-team dependencies |
+| **Service internals & engineering design** | Developers & technical owners | Whenever public APIs, shared schemas, or org standards change |
+| **Halting harmful live rollouts** | Authorized incident / release roles | Service owners, security, PO by impact |
+| **Shared platform capacity** | Platform product owner / investment lead | Consuming POs and risk leads |
+| **Legal, privacy, & security compliance** | Authorized policy / security owners | Product & engineering leads designing compliant paths |
 
-### Ví dụ thay đổi giữa Sprint
+### Mid-Sprint Change Scenarios
 
-Sprint Goal của một Scrum Team là **“Người học đủ quyền có thể mở lại đúng bài đang dở từ trang khóa học”**. Giữa Sprint:
+Suppose a team's Sprint Goal is **"Authorized learners can resume exact unfinished lessons cleanly from course pages."** Mid-Sprint:
 
-1. **Sự cố checkpoint lộ dữ liệu**: kích hoạt incident ngay, cập nhật capacity và tác động tới Sprint Goal.
-2. **Marketing muốn thêm huy hiệu**: PO xem Product Backlog, không tự động ép vào Sprint.
-3. **API phát hiện rule xung đột thiết bị**: Developers trao đổi với PO và service owner để làm rõ/cập nhật Sprint Backlog, bảo vệ DoD.
+1. **Data-exposure checkpoint outage:** Trigger incident mitigation at once; update capacity and assess Sprint Goal survival.
+2. **Marketing asks for study streak badges:** PO triages inside Product Backlog — never jams straight into active Sprint.
+3. **API uncovers cross-device conflict edge case:** Developers align with PO and service owner to refine Sprint Backlog while preserving DoD.
 
-Nếu **Sprint Goal trở nên lỗi thời**, theo Scrum Guide **chỉ Product Owner có quyền hủy Sprint**. Đó là trường hợp đặc biệt, không phải thủ thuật để cấp trên thay kế hoạch mỗi ngày.
+If the **Sprint Goal genuinely turns obsolete**, the Scrum Guide reserves **Sprint cancellation solely to the Product Owner** — an exceptional safeguard, never a daily whim for shifting plans.
 
-### Decision log cho người không cùng giờ
+### Asynchronous Decision Log Template
 
 ~~~text
 DECISION-ID: CHECKPOINT-CONFLICT-01
-QUESTION: Hai thiết bị cập nhật checkpoint khác phiên bản thì sao?
-CONTEXT: Mobile có thể offline, cần tránh ghi đè tiến độ mới.
-OPTIONS: Compare version; retry với conflict; fallback có thông báo.
-DECISION: [Quyết định được xác nhận với owners có thẩm quyền]
-RATIONALE: Bảo vệ tính đúng và trải nghiệm học.
-IMPACT: API semantics, UI error state, compatibility tests.
-OWNER: Product/domain + service owners theo phạm vi.
-FOLLOW-UP: Test/monitoring và mốc đánh giá sau rollout.
+QUESTION: How do we resolve concurrent checkpoint updates across two devices?
+CONTEXT: Mobile operates offline intermittently, risking older writes overwriting newer progress.
+OPTIONS: Compare optimistic versions; return conflict for safe retry; notify cleanly.
+DECISION: [Confirmed choice ratified by rightful owners]
+RATIONALE: Safeguards learner progress accuracy and UX trust.
+IMPACT: API semantics, UI error banners, backward compatibility tests.
+OWNERS: Product/domain owner + checkpoint service owners.
+FOLLOW-UP: Verify compatibility tests, alerts, & post-rollout review checkpoint.
 ~~~
 
-Quyết định nên được lưu **ở nguồn chung có phân quyền**, không chỉ trong DM hoặc bản ghi cuộc gọi mà nhiều người không được xem.
+House decisions inside **searchable shared repositories with clean permissions**, never buried in DMs or unshared video clips.
 
-## 24. Lộ trình áp dụng 30–60–90 ngày
+## 24. Practical 30–60–90-Day Adoption Roadmap
 
-Đề xuất nên bắt đầu bằng **thử nghiệm có phạm vi và tiêu chí đánh giá**, tránh đồng loạt tái tổ chức hoặc áp mọi thực hành cho mọi team. Dưới đây là kế hoạch tham khảo cho **hai Scrum Teams phân tán cùng một sản phẩm học tập**; lịch không phải nghĩa vụ của Scrum Guide và cần chỉnh theo rủi ro thực.
+Launch via **scoped trials with crisp evaluation gates**, avoiding simultaneous company-wide reorgs or rolling out twenty habits at once. Below fits a **two-team distributed product group** — adapt timelines flexibly to real risk rather than treating them as Scrum dogma.
 
-### Ngày 1–30: hiểu dòng giá trị, thống nhất trách nhiệm và tạo nền phản hồi
+### Days 1–30: Clarify Value Flow, Accountabilities, and Communication Foundations
 
-**Mục tiêu:** Biết rõ sản phẩm, sự chờ đợi và những điều kiện an toàn; thử một số thỏa thuận giúp mọi thành viên hiểu cùng vấn đề.
+**Focus:** Map real product behavior, queue waits, and safety bars while testing core remote agreements.
 
-| Workstream | Việc đề xuất | Bằng chứng/đầu ra |
+| Workstream | Practical Actions | Observable Output |
 | --- | --- | --- |
-| **Product** | Xác định Product Goal, một Product Backlog, PO, stakeholders và problem statement Học tiếp | Mục tiêu, thứ tự backlog, cách nhận feedback |
-| **Teams** | Làm rõ mỗi Scrum Team, Sprint Goal, Scrum Master, Developers và DoD chung | Không còn ba định nghĩa “Done” xung đột |
-| **Remote** | Thử working agreement, overlap window, async update và decision log | Người vắng buổi họp hiểu quyết định/next action |
-| **Workflow** | Theo dấu 5–10 PBIs gần đây, ghi start–finish, blocked, handoffs, incidents | Baseline ban đầu có giới hạn mẫu công khai |
-| **Engineering** | Kiểm tra CI/contract/authorization, xác định rủi ro kỹ thuật cao | Danh sách checks và owners cần ưu tiên |
-| **User discovery** | Quan sát tác vụ Học tiếp hiện tại trong mẫu phù hợp | Tình huống thất bại và giả thuyết giá trị |
+| **Product** | Align Product Goal, single Product Backlog, PO, stakeholders, Continue Learning brief | Unified priorities & feedback routes |
+| **Teams** | Confirm team structures, Sprint Goals, Scrum Masters, Developers, unified DoD | Zero conflicting "Done" definitions |
+| **Remote** | Launch working agreements, fair overlap hours, async templates, decision logs | Absent teammates follow decisions cleanly |
+| **Workflow** | Trace 5–10 recent PBIs logging Start–Finish, blocks, handoffs, incidents | Honest starter baseline noting caveats |
+| **Engineering** | Audit CI, contracts, authorization checks; spotlight top technical hazards | Ranked test & ownership gaps |
+| **User discovery** | Observe live Continue Learning attempts in scoped cohort | Documented failure modes & UX hypotheses |
 
-**Quyết định cuối tháng:** Những trở ngại lớn nhất là **giao tiếp từ xa**, **ưu tiên sản phẩm**, **API**, **môi trường** hay **chất lượng tích hợp**? Chọn tối đa vài đòn bẩy có tác động đáng kể và đủ quyền thử, thay vì lập đồng thời 20 chính sách mới.
+**End-of-Month Call:** Where sits the biggest real drag — **remote friction, fragmented product priority, API contracts, environments, or integration debt**? Pick one or two high-leverage shifts with clear authority rather than spawning 20 rules.
 
-### Ngày 31–60: tạo Increment nhỏ tích hợp và giảm chờ
+### Days 31–60: Ship Thin Integrated Increments and Shrink Queues
 
-**Mục tiêu:** Có một hoặc vài lát cắt Học tiếp đạt DoD, được kiểm chứng trong môi trường phù hợp; phụ thuộc liên team có cách xử lý rõ.
+**Focus:** Drive verified Continue Learning slices to unified DoD inside stable integration flows; unblock dependencies cleanly.
 
-| Workstream | Việc đề xuất | Bằng chứng/đầu ra |
+| Workstream | Practical Actions | Observable Output |
 | --- | --- | --- |
-| **Product Backlog** | Chia vertical slices, làm rõ acceptance examples và thứ tự | PBIs có giá trị và rủi ro rõ |
-| **Teams/flow** | Thử ưu tiên hoàn tất khi Review/Verify đầy, theo dõi work item age | Ít items già đi, biết blocker thật |
-| **API** | Chốt contract cho Học tiếp, test đúng quyền/conflict | Producer/consumer có bằng chứng tương thích |
-| **CI/DoD** | Tích hợp thường xuyên, cải thiện reliability và kiểm tra E2E | Increment thực sự đạt DoD, không ghép muộn |
-| **Remote collaboration** | Phiên workshop ngắn theo dependency; async decisions có owner | Time-to-decision/time-to-unblock giảm nếu giả thuyết đúng |
-| **Release/feedback** | Rollout có kiểm soát khi đạt guardrails, theo dõi task success | Bằng chứng người học và lỗi thực |
+| **Product Backlog** | Practice vertical slicing, crisp acceptance examples, tight priority | Clear value & risk per PBI |
+| **Teams / Flow** | Pull finish-first whenever Review/Verify fills; watch Work Item Age | Shrinking aging inventory, clearer blockers |
+| **APIs** | Lock Continue Learning contracts; test permissions & conflicts early | Mutual provider/consumer compatibility proof |
+| **CI / DoD** | Integrate continuously, raise pipeline signal reliability, run key E2E | Real DoD Increments instead of late merges |
+| **Remote collab** | Target sync calls strictly at messy blockers; close async calls with owners | Shorter time-to-decision & time-to-unblock |
+| **Release / Feedback** | Expose validated slices carefully under guardrails; measure task outcomes | Live learner metrics & defect signals |
 
-**Quyết định cuối tháng:** Giữ hoặc sửa những thỏa thuận nào? Nếu CI tốt lên nhưng staging vẫn luôn phải xin người platform, cần **đầu tư platform** chứ không tăng số cuộc họp Scrum.
+**End-of-Month Call:** Keep or tune agreements? If CI shines yet staging still waits days on platform handoffs, **invest in self-service platform tooling** instead of adding Scrum sync meetings.
 
-### Ngày 61–90: kiểm tra khả năng lặp lại và mở rộng có chọn lọc
+### Days 61–90: Verify Repeatability and Selective Expansion
 
-**Mục tiêu:** Không chỉ có một bản demo thành công; các team có thể lặp lại việc tạo Increment, điều chỉnh Product Backlog từ feedback và vận hành có trách nhiệm.
+**Focus:** Prove teams repeatedly build Integrated Increments, adapt backlogs from learner truth, and sustain healthy pace.
 
-| Workstream | Việc đề xuất | Bằng chứng/đầu ra |
+| Workstream | Practical Actions | Observable Output |
 | --- | --- | --- |
-| **Flow** | So phân bố cycle time, blocked age, throughput cùng loại việc | Mức cải thiện có bối cảnh, đuôi dài đã điều tra |
-| **Quality** | Xem escaped defects, CI reliability, incidents và release recovery | Không chuyển lỗi tới người dùng để giảm lead time |
-| **User outcome** | Xem task success theo cohort/thiết bị và phản hồi | Hướng sản phẩm được sửa khi giả thuyết sai |
-| **Sustainability** | Phỏng vấn nhóm, overtime/interruption, rotation/on-call | Nhịp phối hợp không phụ thuộc họp khuya/1 cá nhân |
-| **Governance** | Xem decision rights, chính sách cấp capacity và phụ thuộc liên sản phẩm | Những blocker ngoài quyền team có owner/đường xử lý |
-| **Scaling** | Thử cơ chế hiệu quả ở lát cắt hoặc team tương đồng khác khi phù hợp | Điều kiện áp dụng được hiểu, không nhân bản hình thức |
+| **Flow** | Compare segmented cycle time spreads, blocked ages, throughput pre/post | Grounded shifts with outliers explained |
+| **Quality** | Audit escaped bugs, CI health, incidents, rollback drills | Zero speed-bought customer bugs |
+| **User outcomes** | Analyze Continue Learning task success across web/mobile cohorts | Pivots triggered wherever features underperform |
+| **Sustainability** | Survey fatigue, overtime spikes, on-call health anonymously/safely | Healthy rhythm independent of off-hours heroics |
+| **Governance** | Audit decision rights, platform prioritization, cross-product links | Organizational blockers carry active owners |
+| **Scaling** | Extend validated practices selectively to comparable product streams | Explicit transfer conditions over blind cloning |
 
-**Quyết định cuối quý:** **Giữ, sửa, dừng hoặc mở rộng** từng thực hành. Không gọi 90 ngày là “Agile transformation hoàn tất”; đây là **một vòng học có bằng chứng**, có thể lặp lại với vấn đề mới.
+**End-of-Quarter Call:** Decide per practice: **keep, adjust, stop, or expand**. Never declare "Agile transformation complete" at Day 90 — treat it as **one empirical learning cycle** ready for the next bottleneck.
 
-### Cách gắn owner mà không dựng thêm tầng chỉ huy
+### Clarifying Ownership Without Adding Extra Management Layers
 
 ~~~text
-Product Goal / ưu tiên: Product Owner
-Sprint Goals / Sprint Backlogs: từng Scrum Team, Developers lập kế hoạch
-Definition of Done chung: các Scrum Teams và tiêu chuẩn áp dụng
-API/data contracts: service owners + consumers
-CI/integration: Developers + platform owners theo ownership thực
-Remote working agreement: thành viên nhóm cùng thiết kế và xem lại
-Quality/incident policies: owners theo thẩm quyền rủi ro
-Outcome/measurement: Product + engineering + người có nguồn dữ liệu
-Escalation hệ thống: lãnh đạo/portfolio/platform khi vượt quyền team
+Product Goal & ordering: Product Owner
+Sprint Goals & Sprint Backlogs: each Scrum Team; Developers own Sprint plans
+Shared Definition of Done: all product Scrum Teams + org standards
+API / data contracts: service owners + consumers
+CI / integration environments: Developers + platform owners by boundary
+Remote working agreements: co-created and tuned by team members
+Quality & incident rules: authorized risk/ops owners
+Outcomes & telemetry: Product + Engineering + data stewards
+Systemic escalations: leadership / portfolio / platform where scope exceeds team bounds
 ~~~
 
-**Không có một chức danh “người chịu trách nhiệm mọi thứ” thay cho các accountabilities này.** Mỗi quyết định phải ở nơi có đủ bối cảnh và quyền hành động.
+**No single "boss of everything" substitutes for distributed accountability.** Anchor decisions right where context and ownership meet.
 
-## 25. Case study tổng hợp: hai Scrum Teams phân tán xây “Học tiếp”
+## 25. Integrated Case Study: Two Distributed Teams Building "Continue Learning"
 
-Đây là **tình huống mô phỏng** dùng để kết hợp tất cả quyết định ở trên; các số liệu chỉ phục vụ học tập.
+This **fictional walkthrough** ties all decisions together; numbers serve strictly for learning.
 
-### 25.1. Tổ chức và ràng buộc
+### 25.1. Organizational Setup and Constraints
 
-Một công ty có một sản phẩm học trực tuyến. Hai Scrum Teams làm trên cùng sản phẩm:
+One online learning platform built by two product Scrum Teams:
 
-| Scrum Team | Thành viên phân tán | Năng lực chính | Phụ thuộc đáng chú ý |
+| Scrum Team | Distributed Makeup | Core Capabilities | Key Dependencies |
 | --- | --- | --- | --- |
-| **Team Trải nghiệm** | Product design, frontend/mobile, một số full-stack Developers | Hành trình người học, UI, trải nghiệm | Checkpoint API, course metadata, release flag |
-| **Team Tiến độ** | Backend, data, API/QA engineering | Checkpoint, quyền, consistency | Identity policy, migration, consumers web/mobile |
+| **Experience Team** | Product design, web/mobile frontend, full-stack Developers | Learner journeys, UI, responsiveness | Checkpoint API, course metadata, release flags |
+| **Progress Team** | Backend, data engineering, API/QA specialists | Checkpoints, authorization, data consistency | Identity rules, migrations, web/mobile consumers |
 
-Một **Product Owner** chịu trách nhiệm Product Goal và một Product Backlog chung; mỗi Scrum Team có accountability Scrum Master trong cấu hình tổ chức phù hợp, Sprint Goal/Sprint Backlog của mình và **cùng Definition of Done**. Một platform capability phục vụ build/deploy/staging, nhưng không tự quyết định giá trị thay Product Owner.
+One **Product Owner** owns the Product Goal and single Product Backlog; each Scrum Team maintains appropriate Scrum Master accountability, independent Sprint Goals/Sprint Backlogs, and **one unified Definition of Done**. A platform team powers build/deploy/staging tooling without deciding product priorities for the PO.
 
-Đội làm việc ở nhiều địa điểm; không giả định ai cũng có giờ làm trùng toàn bộ. Họ giữ một **khoảng giao tiếp trực tiếp có sự đồng thuận**, các quyết định còn lại có thể đọc/bổ sung async.
+Members span multiple cities without full-day timezone overlap. They protect a **mutually fair live overlap window** while driving routine decisions cleanly asynchronously.
 
-### 25.2. Product Goal và mô tả vấn đề
+### 25.2. Product Goal and Problem Framing
 
-**Product Goal:** “Người học quay lại đúng vị trí và tiếp tục lộ trình học một cách thuận tiện, tin cậy trên các thiết bị được hỗ trợ.”
+**Product Goal:** "Returning learners reliably resume their exact study position smoothly across all supported devices."
 
-**Problem statement:** Nhiều học viên đủ quyền phải tự tìm lại bài, một số gặp checkpoint không nhất quán giữa các thiết bị; nhóm chưa có baseline đủ đáng tin về task success.
+**Problem statement:** Authorized learners still hunt manually for lessons while some encounter cross-device progress mismatches; baseline task success metrics remain incomplete.
 
-**Giả thuyết sản phẩm:** Đường Học tiếp với hành vi rõ khi chưa có checkpoint, hết quyền, mất kết nối hoặc có conflict sẽ tăng khả năng người học mở đúng bài và tiếp tục học, trong khi không vi phạm quyền dữ liệu.
+**Product hypothesis:** Delivering Continue Learning with clear behavior for empty checkpoints, revoked access, network outages, and dual-device conflicts will lift accurate lesson-open rates while keeping learner records strictly private.
 
-### 25.3. Phân chia Product Backlog theo lát cắt
+### 25.3. Vertically Slicing the Shared Product Backlog
 
-| PBI mẫu | Team dẫn dắt giả định | Điều cần phối hợp | Bằng chứng Done |
+| Sample PBI | Lead Team (Assumed) | Cross-Team Sync Needed | Done Evidence |
 | --- | --- | --- | --- |
-| **PBI-1: Học tiếp một checkpoint hợp lệ** | Team Trải nghiệm | API contract với Team Tiến độ | E2E, quyền, UI đúng trạng thái |
-| **PBI-2: API checkpoint đọc đúng quyền** | Team Tiến độ | Consumers web/mobile | Contract/authorization tests |
-| **PBI-3: Chưa có checkpoint** | Team Trải nghiệm | Domain semantics | Hành vi bắt đầu hợp lệ đã xác nhận |
-| **PBI-4: Conflict hai thiết bị** | Team Tiến độ phối hợp Team Trải nghiệm | Data/version, UI failure/retry | Tests đồng thời, thông báo và tính đúng |
-| **PBI-5: Observability lỗi Học tiếp** | Các Developers/service owners | Platform monitoring | Không lộ dữ liệu, có alert/runbook phù hợp |
+| **PBI-1: Resume valid checkpoint** | Experience Team | Checkpoint API contract with Progress Team | E2E flow, access isolation, accurate UI states |
+| **PBI-2: Authorized checkpoint API** | Progress Team | Web/mobile consumer alignment | Contract & server-side auth suites green |
+| **PBI-3: Missing checkpoint start** | Experience Team | Domain onboarding rule | Verified initial course entry behavior |
+| **PBI-4: Dual-device conflict rule** | Progress + Experience Teams | Versioning semantics & retry UI | Concurrency suites, conflict UX, data safety |
+| **PBI-5: Safe flow telemetry** | Service owners / Developers | Platform monitoring integration | Redacted logs, active alerts, runbooks |
 
-Danh sách minh họa **không phải cách duy nhất chia PBIs**. Một PBI có thể cần Developers ở cả hai team cùng tạo lát cắt. Tránh biến PBI-1/2 thành hai việc “Done” riêng mà **không có Increment tích hợp**; nếu cần, có thể viết lại lát cắt và phụ thuộc để giá trị hoàn tất end-to-end.
+These five PBIs show **one viable split**, not the sole way. Single PBIs routinely involve Developers from both teams pairing together. Guard strictly against turning PBI-1 and PBI-2 into "separate local Dones" **lacking one Integrated Increment** — re-slice whenever needed so end-to-end verification happens cleanly.
 
-### 25.4. Sprint Goals minh họa
+### 25.4. Complementary Sprint Goals
 
-Hai Scrum Teams có thể xây các Sprint Goals **bổ trợ** mà không cần cùng wording:
+Both Scrum Teams frame **mutually reinforcing Sprint Goals** without copy-pasting identical text:
 
-- **Team Trải nghiệm:** “Một học viên đủ quyền có thể mở bài đang dở từ trang khóa học với UI phản hồi đúng.”
-- **Team Tiến độ:** “Checkpoint API phục vụ lát cắt Học tiếp đúng quyền và contract tương thích cho consumer.”
+- **Experience Team:** "Authorized web learners open their active lesson cleanly from course pages with accurate state feedback."
+- **Progress Team:** "Checkpoint API serves verified progress under compatible consumer contracts and server-side access rules."
 
-Điều kiện phối hợp: **hai mục tiêu phải tạo ra giá trị có thể tích hợp**, không được tách để một team gọi Done khi consumer chưa kiểm chứng. Scrum Teams cùng chia Product Goal/Backlog/PO/DoD nhưng **mỗi team có Sprint Goal của mình**.
+Coordination invariant: **both Sprint Goals integrate into live end-to-end value**, forbidding one team from claiming Done before consumer integration passes. Teams share Product Goal/Backlog/PO/DoD while managing **their own Sprint Goals**.
 
-### 25.5. Một chuỗi tương tác từ xa có thể thực hiện
+### 25.5. End-to-End Distributed Interaction Sequence
 
 ~~~mermaid
 sequenceDiagram
     participant PO as Product Owner
-    participant UX as Team Trải nghiệm
-    participant API as Team Tiến độ
+    participant UX as Experience Team
+    participant API as Progress Team
     participant PL as Platform
-    participant U as Học viên
-    PO->>UX: Product Goal và acceptance examples
-    PO->>API: Ưu tiên và rủi ro checkpoint
-    UX->>API: Consumer contract và trường hợp sai quyền
-    API-->>UX: Semantics, version và test cases
-    API->>PL: Yêu cầu CI/staging chuẩn
-    PL-->>API: Self-service capability và support
-    UX->>API: Tích hợp và chạy contract/E2E checks
-    API-->>UX: Bằng chứng tương thích và DoD
-    UX->>U: Rollout có kiểm soát
-    U-->>PO: Feedback và task success
-    PO->>UX: Cập nhật Product Backlog
-    PO->>API: Quyết định ưu tiên tiếp
+    participant U as Learner
+    PO->>UX: Product Goal & acceptance examples
+    PO->>API: Value priorities & checkpoint risks
+    UX->>API: Consumer contract & denied access cases
+    API-->>UX: Semantics, versioning, & test fixtures
+    API->>PL: Standardized CI & staging tooling
+    PL-->>API: Self-service golden path & support
+    UX->>API: Integrate & execute contract/E2E checks
+    API-->>UX: Compatibility & shared DoD proof
+    UX->>U: Controlled cohort rollout
+    U-->>PO: Live feedback & task success signals
+    PO->>UX: Adapt Product Backlog order
+    PO->>API: Confirm next priority focus
 ~~~
 
-Sơ đồ nhấn **đầu ra và feedback**, không có nghĩa mọi message phải diễn ra tuần tự theo thời gian; nhiều việc có thể chạy song song. Chủ sở hữu service và security policy vẫn phải chịu trách nhiệm phần liên quan.
+Notice arrows highlight **artifacts and feedback loops**, not rigid sequential lockstep — many threads execute concurrently while service and security owners uphold ongoing duties.
 
-### 25.6. Xử lý một blocker bất đồng bộ
+### 25.6. Clearing an Asynchronous Blocker
 
-Team Trải nghiệm mở PR dùng trường \`lastConfirmedPosition\`. API owner ở địa điểm khác phát hiện field này sẽ không đủ khi mobile offline. Thay vì gửi DM “fix giùm” rồi chờ một ngày, người mở PBI:
+Experience Team opens a PR relying on `lastConfirmedPosition`. A remote API owner spots that field breaks offline mobile retries. Instead of pinging "pls fix" and burning 24 hours, the PR author:
 
-1. Ghi **vấn đề, consumer behavior, ví dụ conflict và tác động đến Sprint Goal** vào nguồn chung.
-2. Chỉ định **owner cần quyết định và mốc xem lại**.
-3. Đề xuất hai phương án có trade-off, đánh dấu blocker và tác động WIP.
-4. Dùng một **phiên trao đổi ngắn** nếu async không giải được bất định.
-5. Ghi quyết định thành **API contract, automated tests và cập nhật backlog**.
+1. Logs **exact failure mode, consumer scenario, conflict example, and Sprint Goal risk** into the canonical record.
+2. Tags **specific decision owners and target cutoff**.
+3. Proposes two explicit options with clear trade-offs and WIP/blocker flags.
+4. Schedules a **focused 15-minute overlap sync** if async feedback stalls.
+5. Encodes the ratified decision directly into **API contracts, automated tests, and updated PBIs**.
 
-Khi người ở địa điểm khác làm việc, họ có thể hiểu bối cảnh và phản hồi **mà không phải hỏi lại mọi thứ**.
+When remote colleagues start work, full context greets them immediately without endless back-and-forth clarifications.
 
-### 25.7. Một biến cố thay đổi kế hoạch
+### 25.7. Adapting to Mid-Sprint Surprises
 
-Giữa Sprint, mobile phát hiện lỗi replay một checkpoint cũ có thể ghi đè tiến độ mới. Product Owner và Developers cần hiểu **rủi ro người học, khả năng tái hiện và hướng xử lý**, điều chỉnh Sprint Backlogs để giữ DoD và Sprint Goals trong chừng mực phù hợp.
+Mid-Sprint, mobile QA flags an offline replay bug overwriting newer checkpoints backward. The PO and Developers examine **learner harm, repro steps, and fixes**, adapting Sprint Backlogs to defend DoD and Sprint Goals responsibly.
 
-Nếu lỗi đã ảnh hưởng production nghiêm trọng, kích hoạt **incident response** theo policy và điều chỉnh forecast. Không tự động ép “giữ đủ tất cả PBIs đã chọn” bằng cách bỏ test. Nếu Sprint Goal lỗi thời, quyền hủy Sprint thuộc Product Owner theo Scrum Guide.
+If live production learners already hit data corruption, invoke **incident response** per policy right away and refresh forecasts honestly — never skip verification checks just to claim all planned PBIs finished. If the Sprint Goal turns obsolete, the PO holds Sprint cancellation authority per Scrum Guide.
 
-### 25.8. Đưa Increment tới người dùng và học
+### 25.8. Shipping Increments and Measuring Real Learner Impact
 
-Khi checks và DoD đạt, team có thể deploy bản phù hợp, dùng flag/rollout để exposure cho một nhóm người học đủ điều kiện. Theo dõi:
+Once full CI and unified DoD clear, deploy under feature flags and expose gradually to eligible cohorts, monitoring:
 
-- **Task success:** mở đúng bài, thời gian và các trường hợp thất bại.
-- **Safety:** sai quyền, mất tiến độ, conflict, rollback/recovery.
-- **Reliability:** API errors/latency theo giới hạn được xác nhận.
-- **Feedback:** quan sát người dùng trên web/mobile, ngữ cảnh thực.
-- **Flow:** thời gian từ bắt đầu tới DoD, blocked age và review waiting.
+- **Task success:** exact-lesson open rate, elapsed latency, error journeys.
+- **Safety:** cross-account isolation, zero lost progress, conflict resolution, recovery drills.
+- **Reliability:** API error rates and p95 latency inside targets.
+- **Qualitative UX:** real mobile/web usability across network conditions.
+- **Flow:** Start-to-Done durations, blocked ages, review queues.
 
-Nếu UI trên mobile vẫn không rõ dù pipeline tốt hơn, Product Owner **sửa giả thuyết sản phẩm**; không “scale thêm framework” để thay feedback người dùng.
+If mobile learners still misclick the resume button despite sparkling CI pipelines, the PO **adapts product design hypotheses** rather than installing heavier Agile ceremonies.
 
-### 25.9. Kết quả giả định sau thử
+### 25.9. Hypothetical Post-Trial Results
 
-| Tín hiệu | Baseline giả định | Sau hai vòng thử | Diễn giải thận trọng |
+| Signal | Assumed Baseline | After Two Cycles | Cautious Interpretation |
 | --- | ---: | ---: | --- |
-| Median cycle time feature PBIs | 14 ngày | 9 ngày | Có tín hiệu flow tốt, cần kiểm tra mix/DoD |
-| Median review waiting | 4 ngày | 1,5 ngày | Có thể do review policy + PR nhỏ |
-| WIP trung bình | 11 | 7 | Ít việc dở, xác minh không giấu blockers |
-| Time-to-staging | 3 ngày | 3 giờ | Self-service có thể loại thao tác/chờ |
-| API contract mismatch sát release | 5 lần | 2 lần | Mẫu nhỏ, định nghĩa sự kiện phải nhất quán |
-| Task success Học tiếp | 50% lượt đủ điều kiện | 68% | Cần cohort, tracking, exposure và kiểm tra nguyên nhân |
-| Incidents sai quyền/mất dữ liệu | Chưa có baseline đủ tin cậy | Có monitoring/tests tốt hơn | Không tuyên bố đã giảm tỷ lệ từ dữ liệu thiếu |
-| Overtime ngoài kế hoạch | Chưa đo hệ thống | Theo dõi phản hồi/cửa sổ mới | Không gọi cải tiến bền vững khi chưa có bằng chứng |
+| Median feature PBI cycle time | 14 days | 9 days | Positive flow signal; verify work mix & DoD |
+| Median PR review wait | 4 days | 1.5 days | Likely smaller PRs + explicit review norms |
+| Average active WIP | 11 | 7 | Lower multitasking; verify zero hidden blocks |
+| Time-to-staging setup | 3 days | 3 hours | Self-service tooling likely cut wait |
+| Late-stage API contract mismatches | 5 incidents | 2 incidents | Small sample; verify uniform event logging |
+| Continue Learning task success | 50% eligible attempts | 68% | Check cohorts, tracking, & causal limits |
+| Access / checkpoint loss incidents | Unmeasured baseline | Telemetry & tests active | Avoid claiming % cuts lacking clean baseline |
+| Unplanned overtime hours | Unmeasured | Monitored in safe windows | Avoid claiming sustainability absent clear trend |
 
-Các số **không chứng minh nhân quả**: công việc có thể dễ hơn, team có thêm hỗ trợ hoặc exposure khác. Dùng chúng để **đặt câu hỏi và quyết định tiếp**, không làm case study “thành công tuyệt đối”.
+**These numbers never isolate exact causation**: work difficulty, seasonal spikes, staffing, or extra coaching all co-varied. Use findings to **sharpen next questions and policy adjustments**, never as "proven silver-bullet transformation PR."
 
-### 25.10. Điều gì được giữ và điều gì cần đổi?
+### 25.10. Keep, Adjust, Hold Off?
 
-**Giữ khi có bằng chứng phù hợp:** một Product Goal/Backlog/DoD chung, contract tests, CI, working agreement async có owner, review/flow policies tạo ích lợi.
+**Keep where evidenced:** shared Product Goal/Backlog/DoD, contract suites, reliable CI, high-context async norms, finish-first flow policies.
 
-**Điều chỉnh:** lịch họp gây mệt mỏi, SLE không phù hợp loại việc, thiếu hỗ trợ mobile/offline, môi trường test chưa đáng tin.
+**Adjust:** exhausting late meetings, mismatched SLE thresholds, mobile offline test coverage, flaky staging reliability.
 
-**Không triển khai vội:** một tầng quản lý Agile mới chỉ để cập nhật tiến độ, một master board sao chép mọi task hoặc KPI velocity xuyên nhóm.
+**Hold off:** adding management coordination layers strictly for status reporting, giant duplicated master boards, or cross-team velocity leaderboards.
 
-## 26. Risk register cho đề án áp dụng Agile phân tán
+## 26. Actionable Risk Register for Distributed / Multi-Team Adoption
 
-Rủi ro phải có **biện pháp phòng ngừa, owner và tín hiệu kích hoạt**, không chỉ một danh sách “nguy cơ cao/trung bình/thấp”.
+Risks require **preventive controls, triggers, and named owners** — never useless "High/Medium/Low" filler tables.
 
-| Rủi ro | Tín hiệu sớm | Biện pháp và owner gợi ý |
+| Risk | Early Warning Trigger | Mitigation & Suggested Owner |
 | --- | --- | --- |
-| **Thiếu ngữ cảnh do async** | Nhiều vòng hỏi lại, decisions trái nhau | Mẫu quyết định, owner, nguồn chung; working agreement |
-| **Họp ngoài giờ gây kiệt sức** | Thành viên liên tục phải thức khuya, vắng họp | Overlap hợp lý, xoay phiên, chuẩn bị async; nhóm/manager |
-| **Product Backlog phân mảnh** | Các team chọn PBIs cạnh tranh, không rõ PO | Củng cố Product Goal/Backlog/PO; Product Owner và Scrum Teams |
-| **Done không tích hợp** | Cuối Sprint phát hiện API không khớp | DoD chung, contract tests, CI; Developers/service owners |
-| **Chuyên gia chung quá tải** | Request age tăng, người duy nhất không có backup | Risk-based review, coaching, platform backlog; policy owner |
-| **API phá phiên bản cũ** | Consumer fails, mobile offline dùng schema cũ | Versioning/expand–migrate–contract; producer/consumers |
-| **Lộ dữ liệu học viên** | Authorization failures, log chứa dữ liệu nhạy cảm | Server-side access checks, least privilege, incident policy |
-| **SLE bị hiểu là deadline tuyệt đối** | Review yêu cầu phạt cá nhân khi “trễ SLE” | Giải thích xác suất, xem age và phân bố; flow owner |
-| **Dữ liệu metrics bị thao túng** | Points tăng, Done đổi nghĩa, blockers biến mất | Metric contract, evidence/DoD, không xếp hạng cá nhân |
-| **Cơ chế liên nhóm quá nặng** | Nhiều họp, waiting time không giảm | Thử tối thiểu, đo time-to-decision, dừng hoạt động vô ích |
-| **Mất tri thức khi nghỉ phép** | Không ai deploy/sửa được một service | Backup/rotation, docs/runbook và pairing |
-| **Feedback sản phẩm đến muộn** | Chỉ demo mock, exposure và outcome chưa đo | Release thử an toàn, UX research, decision review |
-| **Overload do incident** | Forecast không đổi dù nhiều người trực sự cố | Capacity rõ, cập nhật Sprint Backlog và stakeholder expectation |
+| **Async context loss** | Endless question ping-pong, conflicting local decisions | Structured decision templates, owners, canonical links; Team agreements |
+| **Timezone meeting burnout** | Chronic late-night sessions, rising call absences | Fair overlap slots, rotating schedules, async briefs; Team / managers |
+| **Fragmented Product Backlog** | Teams pull clashing features, unclear PO authority | Re-anchor unified Product Goal/Backlog/PO; PO + Scrum Teams |
+| **Unintegrated "local Dones"** | Integration explosions every Sprint end | Shared DoD, consumer-provider contracts, shared CI; Developers / owners |
+| **Overloaded shared specialists** | Rising request age, single reviewer lacking backup | Risk-tiered reviews, coaching, platform backlog; Policy owner |
+| **Breaking older clients** | Mobile offline failures post-API rollout | Versioning + expand–migrate–contract suites; API producers/consumers |
+| **Learner data leakage** | Auth test misses, PII exposed inside shared logs | Server-side checks, least privilege, strict incident triage; Security / Dev |
+| **Weaponizing SLEs as SLAs** | Reviews shaming teammates for "missing SLE" | Coach probabilistic distributions, track Work Item Age; Flow steward |
+| **Metric gaming** | Inflated story points, relaxed DoD, hidden blockers | Enforce metric contracts, audit DoD, ban personal rankings |
+| **Heavy coordination bloat** | More status meetings without shrinking wait queues | Keep overhead lean, track time-to-decision, kill empty syncs |
+| **Vacation knowledge loss** | Nobody able to patch or deploy a service during leave | Mandatory backups, rotations, shared runbooks, targeted pairing |
+| **Delayed product feedback** | Pretty mock demos lacking real user exposure | Safe progressive rollouts, UX checks, backlog reviews |
+| **Incident overload** | Untouched feature forecasts despite half team on outages | Visible capacity deductions, updated Sprint Backlogs & notices |
 
-### Quy tắc phản ứng theo mức rủi ro
+### Escalation Rules by Risk Tier
 
-- **Rủi ro an toàn/dữ liệu nghiêm trọng:** dừng/giới hạn exposure theo policy, xử lý ngay; không chờ retro.
-- **Blocker đe dọa Increment:** owner và next action rõ, quyết định trong khung giờ phù hợp hoặc escalation đúng cấp.
-- **Trở ngại lặp nhưng chưa khẩn:** đưa vào improvement/engineering/platform backlog, thử giải gốc.
-- **Bất định sản phẩm:** nghiên cứu/kiểm chứng sớm, không cố khóa scope dài hạn.
+- **Severe safety / privacy exposure:** Halt or throttle rollout per policy at once — zero waiting for Retrospectives.
+- **Increment-blocking dependencies:** Assign owner and clear next step inside regular hours, escalating swiftly once thresholds pass.
+- **Chronic non-urgent friction:** Log inside improvement/engineering/platform backlogs to fix root causes.
+- **Product uncertainty:** Test cheap prototypes and user checks before locking big multi-Sprint builds.
 
-## 27. Bộ công cụ tối thiểu, không biến công cụ thành quy trình
+## 27. Lean Tooling Without Turning Tools Into Process
 
-Không có yêu cầu “bắt buộc dùng Jira, Slack, Miro, Zoom hoặc một bộ phần mềm cụ thể” để được coi là Agile. Chọn **khả năng cần thiết**, không chọn tên ứng dụng.
+No rule requires "Jira, Slack, Miro, or Zoom" to qualify as Agile. Focus on **required capabilities**, never brand logos.
 
-| Năng lực cần | Đặc điểm tối thiểu | Dấu hiệu nên cải tiến |
+| Required Capability | Essential Characteristics | Red Flags Signaling Fixes Needed |
 | --- | --- | --- |
-| **Product Backlog và Sprint/flow view** | Sắp thứ tự, liên kết PBIs với mục tiêu và phụ thuộc, lịch sử trạng thái | Có ba nguồn khác nhau, copy tay mỗi ngày |
-| **Tài liệu/decision log** | Tìm kiếm được, versioned, quyền rõ, owner | Quyết định chỉ nằm trong tin nhắn riêng |
-| **Async collaboration** | Thread theo chủ đề, liên kết issue, chính sách phản hồi | Ai cũng bị ping mọi lúc, khó tìm ngữ cảnh |
-| **Video/real-time collaboration** | Hỗ trợ quyết định khó, pairing và workshop | Họp để đọc status, người ở xa không thể tham gia công bằng |
-| **Source control/PR review** | Thay đổi nhỏ, reviewer phù hợp, checks rõ | PR đợi nhiều ngày hoặc một người độc quyền review |
-| **CI/CD** | Feedback đáng tin, artifact định danh, deploy có policy | Test flaky, staging khác production quá mức, bỏ guardrails |
-| **Monitoring/incident** | Health, trace và điều phối sự cố có owner | Người dùng báo lỗi trước monitoring, không ai nhận incident |
-| **User research/analytics** | Task success có định nghĩa, cohort/consent phù hợp | Chỉ đếm lượt click, tracking thiếu |
+| **Product Backlog & flow boards** | Ordered priorities, links to goals/deps, clean state history | Three conflicting copies maintained manually daily |
+| **Docs & decision log** | Searchable, versioned, clear permissions, named owners | Critical architectural calls trapped in personal DMs |
+| **Async collaboration** | Threaded topics, ticket cross-links, clear SLA expectations | Non-stop notifications destroying deep work everywhere |
+| **Real-time video / pairing** | Supports tough trade-offs, live pairing, design workshops | Live calls wasted reading ticket lists; distant sites shut out |
+| **Source control & PR checks** | Small diffs, clear reviewers, automated mandatory checks | PRs languish days behind one bottleneck gatekeeper |
+| **CI / CD** | Trustworthy alerts, traceable artifacts, policy-gated deploys | Chronically flaky builds, mismatched staging, skipped checks |
+| **Monitoring & incident ops** | System health traces, clear escalation & shift handovers | Users catch outages before monitoring; nobody owns alerts |
+| **Research & product analytics** | Cleanly defined task outcomes, consented cohorts | Counting raw clicks without denominators or safety bounds |
 
-### Quy tắc “mỗi thông tin một nguồn chính”
+### Single Canonical Source Rule
 
-Một Product Backlog có thể được liên kết từ nhiều dashboard, nhưng **không nên có năm bản sao được cập nhật thủ công**. Decision log liên kết tới PBI/API contract, automated tests liên kết tới code và pipeline. Người ở địa điểm khác cần biết **tìm thông tin chính ở đâu**, không hỏi ai là “người giữ file”.
+One Product Backlog may embed across views cleanly, yet **never maintain five manually synced spreadsheets**. Decision logs link straight into PBIs/contracts; tests live inside codebases and pipelines. Distributed teammates should always find truth directly rather than hunting whoever "holds the master file."
 
-### Tránh biến hoạt động cá nhân thành dashboard giám sát
+### Reject Surveillance Metrics
 
-Không dùng thời gian bật camera, trạng thái online, số phím gõ hoặc số tin nhắn để kết luận năng suất. Đo **mức hoàn tất giá trị, chất lượng, tính minh bạch và khả năng hợp tác** ở cấp workflow/team, bảo vệ quyền riêng tư và sự tin cậy.
+Never equate webcam time, active green chat indicators, keystrokes, or message volume with productivity. Evaluate **value shipped, verified quality, transparency, and collaboration health** at system/team levels while protecting dignity and privacy.
 
-## 28. Mẫu đề án một trang trình người có quyền quyết định
+## 28. One-Page Adoption Proposal Template for Decision-Makers
 
-Để tránh một kế hoạch chỉ gồm danh sách buổi họp hoặc slide giải thích framework, có thể dùng mẫu sau làm **đầu ra chính của bài thực hành**.
+Avoid sprawling slide decks packed with Scrum textbook definitions. Use this template as your **core practice deliverable**:
 
 ~~~text
-TÊN ĐỀ ÁN:
-  Áp dụng Agile cho [team phân tán/nhiều Scrum Teams một sản phẩm]
+PROPOSAL TITLE:
+  Agile Operating Proposal for [Distributed Team / Multi-Team Product]
 
-SẢN PHẨM / NGƯỜI NHẬN GIÁ TRỊ:
-  [Product Goal, hành trình, nhóm người dùng đủ điều kiện]
+PRODUCT & TARGET BENEFICIARIES:
+  [Product Goal, learner journey, eligible user cohort]
 
-VẤN ĐỀ VÀ BẰNG CHỨNG:
-  [Một số work items thật, waiting, lỗi, feedback người dùng]
+EVIDENCED PROBLEMS:
+  [Specific flow items, wait times, integration breaks, user pain]
 
-CẤU HÌNH ĐƯỢC CHỌN:
-  [Một Scrum Team phân tán / nhiều Scrum Teams cùng sản phẩm
-   / nhiều sản phẩm dùng chung services; lý do]
+CHOSEN CONFIGURATION:
+  [Single distributed Scrum Team / Multi-team single product
+   / Distinct products via service contracts; clear rationale]
 
 PRODUCT OWNERSHIP:
-  [PO, Product Backlog, Product Goal, boundaries và stakeholders]
+  [PO, single Product Backlog, Product Goal, boundary & stakeholders]
 
-TEAM RESPONSIBILITIES:
+TEAM & SERVICE RESPONSIBILITIES:
   [Scrum accountabilities, Sprint Goals, service/incident owners]
 
-WORKING AGREEMENT:
-  [Nguồn sự thật, async, overlap, review, quyết định, escalation]
+REMOTE WORKING AGREEMENT:
+  [Canonical truth, async briefs, overlap window, review norms, escalation]
 
-FLOW:
-  [Start/finish, WIP control, blocked policy, SLE nếu phù hợp]
+FLOW SYSTEM:
+  [Start/Finish bounds, WIP limits, blocked policy, SLE where warranted]
 
 ENGINEERING & QUALITY:
-  [DoD chung, CI, contract/E2E tests, data/security guardrails]
+  [Unified DoD, CI, contract/E2E tests, data & security guardrails]
 
-FEEDBACK:
-  [Increment, rollout, user research/task outcome, review cadence]
+USER FEEDBACK LOOP:
+  [Integrated Increments, progressive rollout, task outcome checks, Reviews]
 
-DEPENDENCIES:
-  [Requesters, providers, interface, owners và next actions]
+DEPENDENCY GOVERNANCE:
+  [Requesters, providers, contracts, named owners, next actions]
 
-30-60-90 PLAN:
-  [Giai đoạn, thay đổi, ai làm, mốc đánh giá]
+30–60–90-DAY ROADMAP:
+  [Phase, concrete changes, owners, checkpoint criteria]
 
-METRICS:
-  [Baseline/cách lấy, flow, quality, product outcome, sustainability]
+MEASUREMENT PLAN:
+  [Baseline method, flow, quality, learner outcomes, sustainability]
 
-RISKS:
-  [Phạm vi impact, rủi ro an toàn, capacity và mitigation]
+KEY RISKS & MITIGATIONS:
+  [Blast radius, safety guardrails, capacity reserves, fallbacks]
 
-DECISION:
-  [Giữ / sửa / dừng / mở rộng; người có quyền và mốc xem lại]
+GOVERNANCE DECISION CALL:
+  [Keep / adjust / stop / expand triggers; rightful approvers & dates]
 ~~~
 
-### Một ví dụ điền rút gọn
+### Compact Filled Sample Brief
 
-| Trường | Đề xuất minh họa cho sản phẩm học trực tuyến |
+| Section | Illustrative Online-Learning Product Proposal |
 | --- | --- |
-| **Vấn đề** | Học viên khó tìm bài dở; feature PBIs chờ API review và staging lâu |
-| **Cấu hình** | Hai Scrum Teams phân tán cùng một sản phẩm, không lập thêm cấp PO |
-| **Product ownership** | Một Product Goal, Product Backlog, Product Owner, DoD chung |
-| **Working agreement** | Async decision notes, overlap hợp lý, timeboxed collaboration |
-| **Quality** | API/authorization tests, CI, migration compatibility, incident ownership |
-| **Flow** | WIP/age được xem hằng ngày, blocked items có owner |
-| **Feedback** | Release thử Học tiếp theo policy, quan sát task success web/mobile |
-| **Metrics** | Cycle time, blocked time, CI health, task success, overtime |
-| **90 ngày** | Baseline → lát cắt tích hợp → đánh giá và mở rộng có chọn lọc |
-| **Guardrails** | Không mất dữ liệu, sai quyền hoặc buộc người làm việc ngoài giờ thường xuyên |
+| **Problem** | Learners struggle resuming lessons; PBIs stall days on API review & broken staging |
+| **Configuration** | Two distributed Scrum Teams sharing one product; zero extra PO layers |
+| **Product ownership** | One Product Goal, unified Product Backlog, single PO, shared DoD |
+| **Working agreement** | High-context async briefs, humane overlap hours, timeboxed syncs |
+| **Quality & engineering** | Automated API/auth suites, reliable CI, backward-safe migrations, clear incident roles |
+| **Flow mechanics** | Daily WIP/age focus, blocked items stay visible with unblocking owners |
+| **Feedback loops** | Controlled rollout of Continue Learning measuring web/mobile task completion |
+| **Metrics** | Cycle time spreads, blocked time, CI health, task success, team overtime |
+| **90-day arc** | Clean baseline → integrated slices → evaluate & expand selectively |
+| **Guardrails** | Zero data loss, zero auth leaks, zero normalized chronic overtime |
 
-### Cách bảo vệ đề án trước lãnh đạo
+### Defending the Proposal to Executives
 
-Người phê duyệt có thể hỏi: “Tại sao không tổ chức một cuộc họp liên nhóm mỗi ngày?” Trả lời bằng **phụ thuộc thực và chi phí điều phối**: nếu hai team chỉ cần cập nhật contract, **test tự động + trao đổi theo quyết định** có thể hiệu quả hơn báo cáo hằng ngày. Nếu nhiều blocker lặp và không ai có quyền quyết, cần **một cơ chế escalation có người chịu trách nhiệm**, không thể thay bằng async documents. Một đề xuất tốt thể hiện **điều kiện nào khiến chúng ta thay lựa chọn**, không bảo vệ một framework như giáo điều.
+Sponsors frequently ask: "Why not hold a daily cross-team alignment call for everyone?" Answer with **coordination economics and dependency facts**: when two teams simply align API semantics, **automated contract checks plus targeted async decision notes** prevent drift far better than mandatory 30-person standups. Conversely, when chronic cross-product blockers stall without clear owners, establish **explicit escalation paths with decision authority** rather than blaming async docs. Strong proposals specify **which facts trigger adapting your model**, never preaching frameworks dogmatically.
 
-## 29. Các phản mẫu khi áp dụng Agile cho nhóm phân tán hoặc nhiều nhóm
+## 29. Common Anti-Patterns in Distributed and Multi-Team Agile
 
-### 29.1. “Chuyển tất cả họp sang video là đã Agile từ xa”
+### 29.1. "Put Every Meeting on Video and We're Remote-Agile"
 
-Lịch họp dài, thiếu quyết định và người ở múi giờ khác phải thức khuya. **Cải tiến:** async context trước, đồng bộ khi cần quyết định, log kết quả và xem lại thời gian chờ.
+Bloated calendars lacking clear decisions while far-away peers stay up past midnight. **Remedy:** Async context prep first, reserve live calls for decisions, write outcomes down, monitor wait delays.
 
-### 29.2. “Online liên tục mới được coi là đóng góp”
+### 29.2. "Constant Instant Chat Replies Prove Engagement"
 
-Khuyến khích phản hồi nhanh cho có, phá deep work và giờ nghỉ. **Cải tiến:** service expectations theo mức khẩn, đo kết quả team và thời gian gỡ blocker.
+Breeds shallow noise, ruins deep engineering focus, and eats evenings. **Remedy:** Tier response expectations by urgency while tracking flow outcomes and unblock times.
 
-### 29.3. “Thông tin quan trọng nằm ở DM của hai người”
+### 29.3. "Key Decisions Live Inside Private Two-Person DMs"
 
-Các thành viên khác thiếu ngữ cảnh khi người quyết định nghỉ hoặc đổi giờ. **Cải tiến:** ghi quyết định/contract ở nguồn chung được phân quyền.
+Teammates lose vital context whenever anyone goes on leave or switches shifts. **Remedy:** Log ratified decisions and contract shifts in shared canonical records.
 
-### 29.4. “Async nghĩa là không bao giờ họp”
+### 29.4. "Async Means Never Talking Live"
 
-Tranh luận nghiệp vụ phức tạp bị kéo dài hàng chục lượt nhắn. **Cải tiến:** collaboration có mục tiêu, timebox, người có quyền và decision log.
+Complex business rules drag across dozens of misunderstood chat replies. **Remedy:** Convene crisp timeboxed calls with decision owners and record conclusions afterward.
 
-### 29.5. “Cứ có nhiều team thì cần framework quy mô lớn”
+### 29.5. "Multiple Teams Automatically Demand Heavy Scaling Frameworks"
 
-Nhiều vấn đề đến từ API contracts, CI và decision rights chưa rõ. **Cải tiến:** chẩn đoán value stream; thử cơ chế nhỏ và bổ sung cấu trúc khi có bằng chứng.
+Most pain hides in fuzzy API contracts, missing CI, and unclear decision authority. **Remedy:** Diagnose the value stream first; test lean mechanics and add overhead strictly where data demands it.
 
-### 29.6. “Một sản phẩm chia cho ba team thì cần ba Product Owners độc lập”
+### 29.6. "Three Teams on One Product Means Three Separate Product Owners"
 
-Ưu tiên bị chia nhỏ; không ai chịu trách nhiệm Product Backlog sản phẩm. **Cải tiến:** với nhiều Scrum Teams cùng một sản phẩm, cùng Product Goal/Backlog/PO/DoD.
+Fragments priorities and pits teams against each other. **Remedy:** Enforce Scrum's rule for one product: shared Product Goal, Product Backlog, PO, and DoD.
 
-### 29.7. “Mọi sản phẩm dùng chung API phải có một Product Backlog”
+### 29.7. "Any Shared API Means Force One Joint Product Backlog"
 
-Nhầm phụ thuộc service với ranh giới sản phẩm. **Cải tiến:** xác định ownership sản phẩm thật và điều phối bằng hợp đồng/ưu tiên liên sản phẩm.
+Confuses runtime API coupling with product ownership. **Remedy:** Respect distinct product bounds and coordinate via clean service contracts.
 
-### 29.8. “Team UI Done, team API Done là Increment Done”
+### 29.8. "UI Team Done + API Team Done Equals Integrated Done"
 
-Chưa tích hợp, tiêu chuẩn khác nhau. **Cải tiến:** DoD chung, contract/E2E checks và tích hợp liên tục.
+Unverified seams explode at release. **Remedy:** Shared DoD, consumer-provider contract tests, and continuous cross-team integration.
 
-### 29.9. “Sprint Goal của hai team phải giống hệt câu chữ”
+### 29.9. "Every Team's Sprint Goal Must Copy Identical Wording"
 
-Nhầm Product Goal chung với Sprint Goal của từng Scrum Team. **Cải tiến:** mỗi team xây Sprint Goal bổ trợ, không mâu thuẫn với Product Goal và Increment chung.
+Confuses product-wide direction with team-level focus. **Remedy:** Teams craft distinct yet complementary Sprint Goals rolling up to one Product Goal.
 
-### 29.10. “Mọi team phải có cùng WIP limit và story points”
+### 29.10. "Standardize Identical WIP Limits and Story Points Everywhere"
 
-Khác workflow, capacity, rủi ro khiến so sánh sai. **Cải tiến:** explicit policy và định nghĩa dữ liệu từng flow; không xếp hạng velocity.
+Distinct workflows, complexity, and team bandwidth make uniformity nonsensical. **Remedy:** Calibrate explicit policies and metrics per flow; ban velocity rankings.
 
-### 29.11. “Để phối hợp tốt phải gom mọi task vào một master board”
+### 29.11. "Copy All Team Tasks Onto One Mega Master Board"
 
-Sao chép báo cáo tạo thêm overhead mà không giải quyết dependency. **Cải tiến:** chỉ link những phụ thuộc chặn Increment và có owner/next action.
+Duplicates clerk work without fixing real dependencies. **Remedy:** Track solely Increment-blocking dependencies linked cleanly to source PBIs.
 
-### 29.12. “Cứ họp Daily Scrum liên nhóm là không cần CI”
+### 29.12. "Daily Cross-Team Syncs Replace Automated CI"
 
-Cuộc họp không phát hiện được mọi API regression. **Cải tiến:** contract tests, CI, integration environments và trao đổi khi cần.
+Humans cannot catch every subtle payload breakage verbally. **Remedy:** Automate contracts, CI, and staging verification alongside focused talks.
 
-### 29.13. “Cắt tests để giữ lịch phát hành chung”
+### 29.13. "Cut Testing to Protect Shared Launch Dates"
 
-Tăng nguy cơ mất checkpoint hoặc sai quyền. **Cải tiến:** giữ DoD/guardrails, điều chỉnh phạm vi và rollout theo rủi ro.
+Ships silent checkpoint loss and privacy breaches. **Remedy:** Keep DoD intact; trim scope or gate rollouts safely instead.
 
-### 29.14. “Đã deploy thì người dùng đã nhận giá trị”
+### 29.14. "Deployed Code Equals Realized Customer Value"
 
-Feature có thể chưa bật hoặc không giúp tác vụ. **Cải tiến:** phân biệt deploy/release/exposure/outcome và kiểm chứng người dùng.
+Dark flags or confusing UX deliver zero value. **Remedy:** Track deploy, release, exposure, and live learner outcomes distinctly.
 
-### 29.15. “Các team không cần biết contract nếu đã có meeting”
+### 29.15. "Verbal Agreements Eliminate Written API Contracts"
 
-Ngữ cảnh miệng không được kiểm chứng và versioning thiếu rõ. **Cải tiến:** versioned contracts, acceptance examples, automated compatibility checks.
+Spoken assumptions decay across timezones and handoffs. **Remedy:** Maintain versioned contracts, behavioral examples, and automated compatibility tests.
 
-### 29.16. “Chỉ chuyên gia security mới được review mọi PR”
+### 29.16. "Only One Security Specialist May Approve Every PR"
 
-Một người trở thành nút thắt cho rủi ro thấp. **Cải tiến:** policy theo rủi ro, automation, coaching và backup, vẫn giữ review bắt buộc khi cần.
+Turns one person into a permanent bottleneck on routine edits. **Remedy:** Tier reviews by risk, automate baseline checks, coach backups, reserve specialist review for real hazards.
 
-### 29.17. “Platform team chỉ tồn tại để nhận ticket”
+### 29.17. "Platform Teams Exist Solely to Process Tickets"
 
-Request lặp không được loại bỏ; chờ ngày càng tăng. **Cải tiến:** platform as a product, self-service, service catalog và feedback Developers.
+Repetitive requests compound indefinitely. **Remedy:** Run platform as an internal product prioritizing self-service, golden paths, and Dev feedback.
 
-### 29.18. “Incident production đợi tới ngày làm việc chung tiếp theo”
+### 29.18. "Wait Until Tomorrow's Shared Workday for Production Incidents"
 
-Rủi ro người dùng bị kéo dài. **Cải tiến:** severity/on-call, handoff xuyên ca, quyền dừng rollout rõ.
+Leaves users harmed overnight. **Remedy:** Enforce severity-tiered on-call rotations, shift handovers, and immediate halt rights.
 
-### 29.19. “Vì Agile nên mọi yêu cầu mới phải vào Sprint ngay”
+### 29.19. "Being Agile Means Pulling Every New Demand Into Active Sprints"
 
-Sprint Goal phân tán, forecast không còn ý nghĩa. **Cải tiến:** triage, PO sắp backlog, điều chỉnh scope và xử lý incident riêng.
+Destroys Sprint focus and forecast integrity. **Remedy:** Triage cleanly, let PO order backlog, negotiate Sprint scope safely, isolate incidents.
 
-### 29.20. “Thưởng đội có velocity cao nhất để tạo cạnh tranh”
+### 29.20. "Reward Highest-Velocity Teams to Spark Competition"
 
-Story points không cùng thang, khuyến khích làm đẹp số. **Cải tiến:** xem flow/product/quality trong bối cảnh, không xếp hạng con người.
+Invites point inflation and broken comparisons. **Remedy:** Track contextual flow, quality, and product outcomes without ranking teams or people.
 
-### 29.21. “Retro càng nhiều action items càng hiệu quả”
+### 29.21. "More Retrospective Action Items Equal Better Improvement"
 
-Không theo dõi được tác động, chỉ tăng danh sách việc. **Cải tiến:** một vài experiments có owner, baseline, guardrails và mốc quyết định.
+Unfinished lists overwhelm teams and hide real impact. **Remedy:** Run 1–2 hypotheses with clear owners, baselines, guardrails, and review dates.
 
-### 29.22. “Bản họp được ghi hình là đủ tài liệu”
+### 29.22. "Zoom Recordings Equal Documentation"
 
-Không ai có thời gian xem lại hai giờ video để tìm API decision. **Cải tiến:** tóm tắt quyết định, contract, tests và next actions ở nguồn chung.
+Nobody scrubs two-hour video files hunting one API field choice. **Remedy:** Capture crisp written summaries, contracts, tests, and owners.
 
-### 29.23. “Đồng bộ lịch Sprint là mục tiêu của phối hợp”
+### 29.23. "Synchronizing Sprint Dates Is the Goal of Multi-Team Agile"
 
-Đổi lịch gây overhead nhưng không giảm integration breaks. **Cải tiến:** đo dependency và chất lượng tích hợp, chỉ đồng bộ cadence nếu thật sự giúp.
+Matching calendars creates noise without fixing late integrations. **Remedy:** Prioritize shared DoD, contracts, and CI; sync dates only when proven helpful.
 
-### 29.24. “Phải mở rộng cùng cách làm từ pilot sang mọi team”
+### 29.24. "Force Every Team to Copy the Pilot Exactly"
 
-Pilot có thể khác sản phẩm, người, mức phụ thuộc và hỗ trợ. **Cải tiến:** mô tả điều kiện thử, đo baseline riêng và thích ứng theo dòng giá trị.
+Different domains, risks, and maturity break cookie-cutter templates. **Remedy:** State boundary conditions, baseline locally, adapt empirically.
 
-### 29.25. “Ít ticket hỗ trợ nghĩa là platform tự phục vụ tốt”
+### 29.25. "Fewer Support Tickets Prove Platform Self-Service Works"
 
-Developers có thể ngại báo lỗi hoặc dùng workaround rủi ro. **Cải tiến:** đo task success, time-to-unblock, reliability và trải nghiệm thực.
+Silence often reflects frustrated devs bypassing broken tools via risky hacks. **Remedy:** Track task completion, time-to-unblock, reliability, and qualitative feedback.
 
-### 29.26. “Tự chủ là được bỏ tất cả kiểm soát”
+### 29.26. "Autonomy Means Eliminating All Safety Controls"
 
-Tạo nguy cơ rò rỉ dữ liệu/vi phạm nghĩa vụ. **Cải tiến:** tự chủ trong guardrails rõ, điều kiện kiểm tra và escalation theo rủi ro.
+Unbounded freedom triggers compliance breaches and outages. **Remedy:** Enable fast safe autonomy inside explicit guardrails and risk escalations.
 
-### 29.27. “Đã có dashboard là đủ minh bạch”
+### 29.27. "Putting Up Dashboards Ensures Transparency"
 
-Chỉ số không có owner và không dẫn tới quyết định. **Cải tiến:** metric contract, review giả thuyết, decision log và sự thay đổi backlog/policy.
+Data lacking stewards and action triggers changes zero behavior. **Remedy:** Pair metric contracts with hypothesis reviews and visible backlog/policy shifts.
 
-### 29.28. “Phân tán là vấn đề của con người, không phải kiến trúc”
+### 29.28. "Distribution Problems Are Purely Interpersonal"
 
-API coupling, flaky CI và shared database có thể làm team cùng phòng vẫn chậm. **Cải tiến:** kiểm tra kỹ thuật, interface và flow, không chỉ “team bonding”.
+Tangled architecture, shared DB locks, and flaky CI cripple co-located teams too. **Remedy:** Diagnose system architecture, interfaces, and flow instead of relying on "team bonding."
 
-## 30. Workshop thực hành 90 phút: bảo vệ một đề án Agile phân tán
+## 30. 90-Minute Practical Workshop: Defending a Distributed Agile Proposal
 
-Workshop này là **bài tập tổng hợp**, không phải sự kiện bắt buộc của Scrum/Kanban. Người học có thể thực hiện theo nhóm 4–8 người đóng vai **Product Owner, Developers, Scrum Master, platform/service owner và người quan tâm đến an toàn sản phẩm**.
+Run this **capstone simulation** in groups of 4–8 role-playing **PO, Developers, Scrum Master, platform/service owner, and product safety steward**.
 
-### Tình huống đầu vào
+### Starting Scenario Brief
 
-Một sản phẩm học trực tuyến có **hai Scrum Teams phân tán**. Người học gặp lỗi Học tiếp, UI và API được nghiệm thu riêng, staging lỗi và Product Backlog hiện có hai bản sao với thứ tự mâu thuẫn. Những người ở hai địa điểm thường chờ một ngày để làm rõ contract. Lãnh đạo muốn “tăng 30% velocity” và thêm cuộc họp điều phối hằng ngày.
+An e-learning product runs **two distributed Scrum Teams**. Learners report Continue Learning failures; UI and API sign off independently; staging breaks continuously; two conflicting copies of the Product Backlog circulate. Distributed peers wait 24 hours per contract clarification. Leadership demands "+30% velocity" plus a new daily coordination call.
 
-| Bước | Thời lượng | Hoạt động | Đầu ra |
+| Step | Time | Activity | Deliverable |
 | --- | ---: | --- | --- |
-| **1. Nhận diện bối cảnh** | 10 phút | Phân biệt một sản phẩm/nhiều sản phẩm, thành viên phân tán và dependency | Sơ đồ ownership và giả định |
-| **2. Chọn mục tiêu giá trị** | 10 phút | Viết Product Goal và problem statement Học tiếp | Outcome người học cần kiểm chứng |
-| **3. Chẩn đoán flow** | 10 phút | Theo dấu một PBI, ghi Review/staging/API wait | Bản đồ dòng giá trị |
-| **4. Thiết kế ownership** | 10 phút | Thống nhất PO/Backlog/DoD, Sprint Goals và service owners | Cấu trúc trách nhiệm |
-| **5. Làm working agreement** | 10 phút | Async/sync, overlap, decision log và escalation | Thỏa thuận có thể thử |
-| **6. Thiết kế lát cắt và tests** | 15 phút | Viết một PBI, Gherkin và integration/contract checks | Evidence cho một Increment |
-| **7. Lập kế hoạch thử** | 10 phút | Chọn 30–60–90 milestones và owner | Bản triển khai có giới hạn |
-| **8. Chọn metric/guardrails** | 10 phút | Flow, quality, user outcome và sustainability | Metric contract ngắn |
-| **9. Giả lập blocker** | 5 phút | Một API conflict hoặc incident xuất hiện | Trade-off và decision log |
+| **1. Map context** | 10 min | Separate single vs. multi-product bounds, distribution, deps | Ownership & assumption sketch |
+| **2. Anchor product value** | 10 min | Draft Product Goal & Continue Learning problem brief | Verifiable learner outcomes |
+| **3. Diagnose flow** | 10 min | Trace one PBI; log Review/staging/API wait times | Value-stream bottleneck map |
+| **4. Design governance** | 10 min | Align unified PO/Backlog/DoD, Sprint Goals, service owners | Accountability matrix |
+| **5. Craft working agreements** | 10 min | Define async/sync rules, overlaps, decision log, escalation | Testable team agreement |
+| **6. Slice & verify** | 15 min | Write one PBI, Gherkin scenarios, contract/integration checks | Increment evidence plan |
+| **7. Build roadmap** | 10 min | Map 30–60–90 checkpoints and owners | Scoped trial schedule |
+| **8. Define metrics / guardrails** | 10 min | Set flow, quality, outcome, sustainability bounds | Lean metric contract |
+| **9. Inject shock** | 5 min | Live API conflict or security outage strikes | Trade-offs & decision log |
 
-### Dữ liệu giả định cho nhóm phân tích
+### Fictional Input Metrics for Analysis
 
-| Chỉ số | Hiện trạng | Câu hỏi cần hỏi thêm |
+| Signal | Baseline State | Critical Follow-Up Questions |
 | --- | ---: | --- |
-| Median cycle time feature | 13 ngày làm việc | Start/finish và DoD được định nghĩa thế nào? |
-| Median Review/Verify wait | 4 ngày | Chờ người, CI hay contract? |
-| WIP trung bình | 12 items | Có items bị giấu ở board khác không? |
-| Median time-to-staging | 3 ngày | Tác vụ nào lặp và có thể self-service? |
-| Số lỗi checkpoint nghiêm trọng | Chưa có baseline tin cậy | Có monitoring và incident records phù hợp? |
-| Task success Học tiếp mobile | Chưa xác định eligibility | Cần đo bằng lượt/phiên/người? |
-| Giờ họp ngoài giờ | Có khi xảy ra | Độ trễ, người bị ảnh hưởng và cách thay thế? |
+| Median feature cycle time | 13 working days | How are Start/Finish and DoD defined? |
+| Median Review/Verify wait | 4 days | Waiting on reviewers, flaky CI, or API specs? |
+| Average WIP | 12 items | Are cards hidden across rival boards? |
+| Median time-to-staging | 3 days | Which manual steps qualify for self-service? |
+| Severe checkpoint bugs | No reliable baseline | Are telemetry and incident logs trustworthy? |
+| Mobile Continue Learning success | Eligibility undefined | Measure per attempt, session, or unique user? |
+| Off-hours calls | Frequent | Delay cost, affected staff, fair alternatives? |
 
-### Ba quyết định bắt buộc trong phần trình bày
+### Three Mandatory Defense Points
 
-1. **Tại sao cần một Product Backlog/PO/DoD chung trong bối cảnh đã xác định?** Nếu nhóm cho rằng đây thực chất là nhiều sản phẩm, phải chứng minh product boundaries.
-2. **Khi nào dùng async và khi nào yêu cầu đồng bộ?** Phải có ví dụ incident, hợp đồng API và câu hỏi thường lệ.
-3. **Tại sao không dùng mục tiêu “velocity +30%”?** Phải đề xuất một outcome/flow metric có định nghĩa, chất lượng và guardrails.
+1. **Why unify around one Product Backlog, PO, and DoD here?** (Or prove distinct product boundaries if arguing Setup C.)
+2. **When mandate async vs. live sync?** Provide concrete examples across incidents, API contracts, and routine questions.
+3. **Why reject the "+30% velocity" quota?** Propose an evidence-backed flow/outcome alternative with quality guardrails.
 
-### Rubric đánh giá đề án
+### Proposal Assessment Rubric
 
-| Tiêu chí | Cần có để đạt yêu cầu |
+| Criterion | Passing Standard |
 | --- | --- |
-| **Đúng bối cảnh** | Không nhầm distributed team và nhiều sản phẩm; product boundary giải thích được |
-| **Giá trị** | Product Goal và một user outcome quan sát được |
-| **Scrum/Kanban/XP** | Chọn đúng vai trò/thực hành, không dùng tên hình thức |
-| **Remote collaboration** | Có working agreement, decision log và chính sách incident |
-| **Integration/quality** | DoD, contract/API checks, CI và dữ liệu an toàn |
-| **Thực thi** | Lộ trình, owner, capacity/phụ thuộc và trường hợp thay đổi |
-| **Bằng chứng** | Baseline hoặc kế hoạch thu, metric contract, guardrails, review |
-| **Tính thích ứng** | Biết khi nào giữ, sửa, dừng hoặc mở rộng cơ chế |
+| **Context fit** | Distinguishes distributed single team vs. multi-product; defends boundaries cleanly |
+| **User value** | Links crisp Product Goal to observable learner outcome |
+| **Scrum / Kanban / XP** | Applies practices purposefully rather than superficial naming |
+| **Remote fluency** | Practical working agreements, decision logs, clear incident paths |
+| **Integration & quality** | Unified DoD, automated contracts/CI, strict data/auth safeguards |
+| **Execution realism** | Realistic roadmap, owners, capacity allowances, risk contingencies |
+| **Evidence rigor** | Baseline plan, metric contract, guardrails, honest inference limits |
+| **Adaptability** | Explicit criteria to keep, adjust, stop, or scale practices |
 
-### Câu hỏi phản biện mở rộng
+### Extension Challenge Question
 
-Nếu hai nhóm áp dụng kế hoạch trên nhưng **CI tốt lên mà task success không đổi**, có phải thất bại toàn bộ không? **Không nhất thiết:** technical capability có thể tiến bộ, nhưng giả thuyết thiết kế sản phẩm chưa đúng hoặc chưa đủ exposure. Cần **không nhầm hai vòng feedback**, giữ điều kỹ thuật có ích và đổi hướng sản phẩm dựa trên người dùng.
+Suppose two teams adopt this proposal and **CI stability climbs nicely while learner task success stays flat** — did the initiative fail wholly? **Not necessarily:** technical delivery improved, yet product design hypotheses missed user needs or lacked real rollout exposure. **Keep delivery and discovery loops distinct**: retain helpful engineering wins while pivoting product UX from learner evidence.
 
-## 31. Bài tập tự kiểm tra có gợi ý đáp án
+## 31. Self-Check Exercises with Guided Answers
 
-### Bài tập A — Chọn đúng cấu hình đội
+### Exercise A — Picking the Right Topology
 
-Ba tình huống:
+Three setups:
 
-1. Một Product Owner, một Scrum Team gồm Developers ở ba địa điểm cùng quản lý một Product Backlog.
-2. Ba Scrum Teams cùng tạo một ứng dụng học tập, nhưng mỗi team tự giữ Product Goal, Product Owner và DoD khác nhau.
-3. Một sản phẩm học tập và một sản phẩm thanh toán độc lập cùng phụ thuộc identity API.
+1. One PO and one Scrum Team of Developers across three cities managing one Product Backlog.
+2. Three Scrum Teams building one learning app, yet each maintains its own Product Goal, PO, and DoD.
+3. Independent Learning and Payments products both relying on one Identity API.
 
-Hãy đề xuất mô hình ownership, cách phối hợp và lý do **không nên áp cùng cấu trúc** cho cả ba.
+Recommend ownership, coordination, and explain **why one template fails all three**.
 
-**Gợi ý:** (1) một Scrum Team phân tán với working agreements tốt; (2) nếu thật sự cùng một sản phẩm, Product Goal, Product Backlog, Product Owner và DoD chung theo Scrum Guide, có Increment tích hợp; (3) product ownership riêng và service contracts/cross-product decisions khi cần.
+**Hint:** (1) Single distributed Scrum Team with crisp working agreements; (2) Under Scrum Guide rules for one product, unify around one Product Goal, Backlog, PO, and DoD shipping Integrated Increments; (3) Maintain distinct product ownership linked via versioned service contracts and cross-product planning.
 
-### Bài tập B — Viết working agreement bất đồng bộ
+### Exercise B — Crafting Async Working Agreements
 
-Team gồm thành viên ở nhiều địa điểm, có khoảng thời gian trực tiếp trùng nhau rất ngắn. Một API decision thường bị để trong DM và khi một người nghỉ phép, công việc tắc ba ngày.
+A distributed team shares narrow live overlap. API decisions keep getting buried in private DMs, stalling peers three days whenever one engineer takes leave.
 
-Viết **sáu điều** của working agreement, ít nhất bao gồm nguồn sự thật, async update, phản hồi thường lệ, workshop khi bất định cao, handoff và escalation.
+Draft **six agreement rules** spanning canonical truth, async updates, normal SLAs, live workshops for ambiguity, handover continuity, and escalation.
 
-**Gợi ý:** Nêu **ai cập nhật ở đâu, thông tin tối thiểu, thời gian đáp ứng có căn cứ, quyền quyết định và cách người không dự họp đọc lại kết luận**. Tránh cam kết mọi người online 24/7.
+**Hint:** Specify **who writes where, minimum context required, humane response windows, decision rights, and absent-reader clarity** — never require 24/7 availability.
 
-### Bài tập C — Chia một user story end-to-end
+### Exercise C — Slicing End-to-End Across Teams
 
-Story ban đầu: “Xây toàn bộ dashboard tiến độ học tập”. Team A định làm UI trong Sprint 1, Team B làm database trong Sprint 2, Team C tích hợp Sprint 3.
+Original epic: "Build full learning progress dashboard." Team A plans UI Sprint 1, Team B builds DB Sprint 2, Team C integrates Sprint 3.
 
-Hãy chia thành **ít nhất ba lát cắt giá trị có thể kiểm chứng**, xác định acceptance examples và điều kiện an toàn không được hoãn.
+Split into **at least three independently verifiable value slices**, specifying acceptance examples and non-deferrable safety checks.
 
-**Gợi ý:** Học viên có checkpoint hợp lệ mở đúng bài; người không có checkpoint bắt đầu đúng; trường hợp lỗi/xung đột có hành vi phù hợp. **Authorization và dữ liệu đúng** là điều kiện cho mọi lát cắt có liên quan, không đợi phần cuối.
+**Hint:** Valid checkpoint resume opens right lesson; missing checkpoint enters cleanly; error/conflict paths behave safely. Enforce **authorization and data integrity inside every relevant slice**, never pushing safety to Sprint 3.
 
-### Bài tập D — Scrum nhiều nhóm trên một sản phẩm
+### Exercise D — Multi-Team Scrum Alignment
 
-Hai Scrum Teams làm một sản phẩm: Team A có Sprint Goal “UI Học tiếp đúng trải nghiệm”; Team B có Sprint Goal “Checkpoint API đúng quyền”. Cả hai báo Done theo DoD riêng, nhưng E2E chưa chạy.
+Two Scrum Teams on one product run Sprint Goals: Team A "Smooth Continue Learning UI" and Team B "Authorized Checkpoint API." Both mark local DoD Done while E2E integration hasn't run.
 
-1. Thành phần chung nào Scrum Guide yêu cầu?
-2. Hai Sprint Goals riêng có phải vấn đề không?
-3. Khi nào Increment thực sự đủ điều kiện?
-4. Cần bổ sung CI/contract checks và phối hợp gì?
+1. Which elements must remain shared under the Scrum Guide?
+2. Are separate Sprint Goals problematic?
+3. When does a valid Increment actually exist?
+4. Which CI/contract checks and syncs close the gap?
 
-**Gợi ý:** Product Goal/Backlog/PO/DoD chung; Sprint Goals riêng có thể bổ trợ. Không gọi phần chưa tích hợp là Increment Done nếu chưa đạt DoD chung.
+**Hint:** Share Product Goal/Backlog/PO/DoD; Sprint Goals stay distinct and complementary. Never declare unintegrated work a Done Increment short of unified DoD.
 
-### Bài tập E — Kanban support và SLE
+### Exercise E — Support Kanban and SLE Discipline
 
-Platform team có workflow support thường lệ và SLE giả định **85% requests hoàn tất trong tối đa bốn ngày làm việc**. Một request đã chờ 3,5 ngày; request khác liên quan lộ dữ liệu người dùng.
+Platform support follows an assumed **85% ≤ 4 working days SLE**. One routine request sits at 3.5 days; another involves leaked learner PII.
 
-1. Request đầu đã chắc chắn trễ chưa?
-2. Cần xem age/blocked reason và owner thế nào?
-3. Vì sao incident không nằm trong cùng policy FIFO?
-4. Nếu first response nhanh nhưng consumer vẫn bị chặn, nên đo thêm gì?
+1. Has the 3.5-day request already breached SLA?
+2. How should Work Item Age, blocker reason, and ownership guide action?
+3. Why exclude the privacy incident from standard FIFO order?
+4. If initial replies happen fast yet teams remain blocked for days, what extra metric belongs on the board?
 
-**Gợi ý:** SLE là kỳ vọng xác suất, dùng để quản lý age; incident theo severity. Đo **time-to-unblock và tác động end-to-end**, không chỉ số ticket đóng.
+**Hint:** SLE signals probabilistic expectation prompting active age management; route incidents by severity. Measure **time-to-unblock and end-to-end resolution**, not merely first-response timestamps.
 
-### Bài tập F — Dự báo throughput
+### Exercise F — Throughput Forecasting Sanity Check
 
-Throughput của bốn tuần có PBIs tương đồng: **3, 5, 4, 4 items/tuần**. Còn 16 items tương đồng.
+Four comparable weeks delivered **[3, 5, 4, 4] items/week**, with 16 similar items remaining.
 
-1. Throughput trung bình là bao nhiêu?
-2. Nếu chia thô, ước lượng bao nhiêu tuần?
-3. Vì sao không nên báo một ngày chắc chắn?
-4. Nếu một API dependency ngoài team bị trễ, thay đổi forecast và thông báo ra sao?
+1. Compute mean throughput.
+2. Compute rough week ratio.
+3. Why never promise an exact fixed completion date?
+4. If an external API dependency slips, how adjust forecasts and communications?
 
-**Gợi ý:** \(16/4=4\) items/tuần và \(16/4=4\) tuần theo phép chia thô; phải xét biến thiên, loại việc, capacity và chất lượng; cập nhật forecast thay vì giấu blocker.
+**Hint:** Mean `4 items/week`; rough ratio `16/4 = 4 weeks`; watch variance, item mix, capacity shocks, and DoD — update forecasts openly instead of concealing delays.
 
-### Bài tập G — Dữ liệu flow và ranh giới đo
+### Exercise G — Guarding Measurement Integrity
 
-Một team trước kia tính Done khi đạt API/E2E checks, sau khi “áp dụng Agile” đổi Done thành PR merged. Median cycle time báo cáo từ 12 ngày còn 6 ngày.
+A team shifts its definition of Done from "API + E2E passing" to "PR merged" after claiming "we went Agile." Reported median cycle time plunges from 12 days to 6 days.
 
-1. So sánh ấy có đáng tin không?
-2. Làm sao giữ cả mốc PR merged và Increment đạt DoD để phân tích?
-3. Quality guardrails nào cần xem?
-4. Nếu team khác vẫn dùng DoD cũ, có thể xếp hạng hai team không?
+1. Is this comparison valid?
+2. How track both PR merge speed and true DoD Increment lead time cleanly?
+3. Which quality guardrails must verify alongside?
+4. Can leadership rank this team ahead of another keeping the stricter DoD?
 
-**Gợi ý:** Không trộn khác định nghĩa; ghi metric contract riêng, giữ DoD chung khi cùng sản phẩm, xem chất lượng, integration và product outcome.
+**Hint:** Never compare numbers across broken boundaries; keep DoD shared per product and inspect integration, defects, and outcomes together.
 
-### Bài tập H — API conflict giữa các múi giờ
+### Exercise H — Handling Cross-Timezone API Conflicts
 
-Team mobile ở địa điểm A phát hiện checkpoint cũ có thể ghi đè bản mới; API owner ở địa điểm B đang ngoài giờ. Có người đề nghị tự chỉnh schema production ngay để kịp demo.
+Mobile engineers in Location A uncover stale checkpoints overwriting newer progress while API owners in Location B sit asleep. Someone offers to hot-patch production schemas solo ahead of tomorrow's demo.
 
-Hãy viết **một tin nhắn async quyết định** có: mục tiêu, bằng chứng, lựa chọn, owner, deadline hợp lý và guardrails. Nêu **khi nào phải mở incident ngay**.
+Draft an **async decision brief** covering goal, proof, options, owner, reasonable cutoff, and guardrails — plus clarify **when to wake on-call via incident policy**.
 
-**Gợi ý:** Nếu đã có mất dữ liệu/sai quyền production thì severity policy ngay; nếu chưa khẩn, ghi quyết định vào nguồn chung và collaboration đúng lúc. Không tự ý phá contract hoặc bỏ bảo vệ.
+**Hint:** Active live data loss triggers immediate security/incident escalation; otherwise document options cleanly for overlap collaboration without breaking live contracts or safety controls.
 
-### Bài tập I — Phân biệt code, deploy, release và outcome
+### Exercise I — Separating Merge, Deploy, Release, and Outcome
 
-Một feature Học tiếp được merge hôm thứ Hai, deployed staging thứ Ba, deployed production dưới flag thứ Tư, bật thử cho nhóm đủ điều kiện thứ Sáu và tới tuần sau mới có mẫu task success.
+A Continue Learning slice merges Monday, deploys to staging Tuesday, deploys dark under a flag to prod Wednesday, exposes to pilot users Friday, and yields task success metrics the next week.
 
-1. Mốc nào là code merge, deploy, release/exposure?
-2. Khi nào có thể nói Increment đạt DoD?
-3. Vì sao thứ Tư chưa đủ chứng minh user value?
-4. Quyết định nào có thể được đưa ra khi task success thấp trên mobile?
+1. Map merge, deploy, and exposure milestones.
+2. When was Increment DoD reached?
+3. Why couldn't Wednesday prove learner value?
+4. If mobile task success disappoints next week, what calls follow?
 
-**Gợi ý:** Các mốc không thay nhau; DoD theo tiêu chuẩn đã xác nhận; product feedback cần người dùng được exposure và đủ dữ liệu.
+**Hint:** Keep milestones distinct; anchor DoD to quality readiness; gather product proof solely after user exposure and adequate samples.
 
-### Bài tập J — Review bottleneck không hết khi thêm họp
+### Exercise J — Why Extra Meetings Fail to Fix Review Queues
 
-Hai Scrum Teams cùng sản phẩm phải chờ một reviewer chung ba ngày cho mỗi thay đổi. Tổ chức thêm một cuộc họp điều phối hằng ngày, nhưng waiting time không đổi.
+Two product teams wait three days per PR for one shared specialist reviewer. Leadership launches a daily cross-team alignment call, yet wait times stay frozen at three days.
 
-1. Giả thuyết nguyên nhân cần xem là gì?
-2. Có thể giảm demand hoặc tăng capacity phù hợp bằng cách nào?
-3. Review nào phải giữ vì rủi ro?
-4. Đo cải tiến bằng gì ngoài số buổi họp?
+1. List candidate root causes.
+2. How cut demand or grow authorized review capacity?
+3. Which high-risk reviews stay mandatory?
+4. What proves real improvement beyond holding meetings?
 
-**Gợi ý:** PR nhỏ, policy risk-based, API tests, coaching, backup, service ownership; time-to-unblock, quality và developer feedback.
+**Hint:** Shrink PR sizes, add risk-tiered checks, contract suites, coaching, backup reviewers, and clear service ownership; watch time-to-unblock, quality, and Dev feedback.
 
-### Bài tập K — Nhịp bền vững
+### Exercise K — Protecting Sustainable Pace
 
-Một Scrum Team phân tán có Daily Scrum vào giờ rất muộn của một nhóm thành viên. Họ còn phải trả lời chat thường lệ trong vài phút mọi ngày, kể cả ngày nghỉ.
+A distributed Scrum Team holds Daily Scrum at 11 PM for one timezone and pressures engineers to answer routine Slack pings within minutes every day including weekends.
 
-1. Quy định nào gây rủi ro tới sustainable pace?
-2. Có thể thay đổi giờ họp, async prep và class of service ra sao?
-3. Incident on-call khác yêu cầu thường lệ ở điểm nào?
-4. Cần theo dõi kết quả gì mà không giám sát chi tiết con người?
+1. Which practices violate sustainable pace?
+2. How redesign schedules, async prep, and response tiers?
+3. How do scheduled incident rotations differ from constant availability expectations?
+4. Track sustainability without spying on individuals?
 
-**Gợi ý:** Xoay phiên/thiết kế overlap công bằng, response expectations hợp lý, on-call có bù đắp và backup, theo dõi gián đoạn/overtime tổng hợp.
+**Hint:** Use fair overlaps/rotations, working-hour response norms, compensated on-call backups, and aggregated overtime/interruption trends.
 
-### Bài tập L — Tính tỷ lệ self-service thực
+### Exercise L — Measuring Honest Self-Service Rates
 
-Trong tháng có 100 tác vụ tạo staging đủ điều kiện, 80 tác vụ hoàn tất, trong đó 65 tác vụ tự hoàn tất không cần người platform can thiệp.
+Across a month, 100 valid staging requests occur: 80 complete, with 65 finishing fully self-serve without platform engineer involvement.
 
-1. Tỷ lệ tác vụ hoàn tất?
-2. Self-service success tính trên tổng tác vụ?
-3. 65/80 diễn giải khác 65/100 ra sao?
-4. Có thể kết luận 65% Developers tự chủ không?
+1. Completion rate?
+2. True self-service success across total valid requests?
+3. Why does `65/80` mislead compared to `65/100`?
+4. Does 65% prove 65% of individual Developers work autonomously?
 
-**Gợi ý:** 80%, 65%; 65/80 = 81,25% **trong số tác vụ đã hoàn tất**, bỏ qua tác vụ thất bại. Chưa biết số người duy nhất.
+**Hint:** `80%` completed, `65%` true self-serve across valid requests; `65/80 = 81.25%` drops failed attempts cleanly out of view! Task ratios never equal unique engineer counts.
 
-### Bài tập M — Lựa chọn cách áp dụng Agile
+### Exercise M — Designing Enterprise Multi-Product Structure
 
-Một doanh nghiệp có 4 Scrum Teams trên **hai sản phẩm**, 1 platform support team và 1 nhóm chuyên gia data. Lãnh đạo muốn áp một lịch Sprint, một Product Backlog và một velocity target toàn công ty.
+An enterprise runs 4 Scrum Teams across **two distinct products**, plus 1 platform team and 1 data-specialist group. Leadership wants one global Sprint calendar, one enterprise Product Backlog, and a single velocity benchmark.
 
-Hãy đề xuất cấu hình **ownership, Scrum/Kanban, platform/self-service và cơ chế cross-product** phù hợp, đồng thời giải thích **điều gì thực sự cần chung và điều gì không**.
+Propose proper **ownership, Scrum/Kanban structure, platform self-service, and cross-product alignment**, clarifying **what truly shares vs. stays independent**.
 
-**Gợi ý:** Product Goal/Backlog/PO/DoD theo từng sản phẩm; các team thuộc cùng một sản phẩm dùng chung những thành phần Scrum cần thiết, platform có thể Kanban theo demand, cross-product coordination cho hợp đồng/capacity, không so velocity.
+**Hint:** Anchor Product Goal/Backlog/PO/DoD cleanly **per product**; share Scrum structures within each product; run platform support via Kanban pull/self-service; handle cross-product links via contracts and capacity planning while ditching velocity comparisons.
 
-### Bài tập N — Ra quyết định giữ, sửa hoặc dừng
+### Exercise N — Making 60-Day Pivot Decisions
 
-Sau 60 ngày, CI reliability tốt hơn và thời gian chờ review giảm, nhưng số giờ họp ngoài giờ tăng và người học trên mobile vẫn mở nhầm bài.
+After 60 days, CI reliability climbs and PR review waits shrink, yet off-hours meetings spike and mobile learners keep landing on wrong lessons.
 
-1. Cải tiến nào nên cân nhắc giữ?
-2. Quy tắc remote nào nên sửa?
-3. Giả thuyết product nào cần kiểm tra lại?
-4. Có đủ bằng chứng để “scale toàn tổ chức” chưa?
+1. Which wins merit keeping?
+2. Which remote norms must change?
+3. Which product assumption demands re-discovery?
+4. Is this proposal ready to "scale company-wide"?
 
-**Gợi ý:** Giữ kỹ thuật/flow có bằng chứng, sửa overlap/sync không bền vững, nghiên cứu mobile UX/checkpoint, chưa nhân rộng mô hình nếu guardrails và outcome chưa đạt.
+**Hint:** Keep CI and flow improvements, fix destructive meeting overlaps, investigate mobile checkpoint UX immediately, and halt company-wide scaling until sustainability and learner outcomes succeed.
 
-### Bài tập O — Chuyển yêu cầu mơ hồ thành đề án
+### Exercise O — Rewriting Vague Executive Mandates
 
-Phát biểu của lãnh đạo:
+Executive email:
 
-> “Đưa mọi team vào Agile càng sớm càng tốt, họp sync mỗi ngày, tăng 30% tốc độ và chuyển sang remote-first.”
+> "Move every team to Agile ASAP, run daily syncs, boost speed 30%, and go remote-first."
 
-Hãy viết lại thành đề xuất gồm **sản phẩm và vấn đề, nhóm liên quan, quyền quyết định, mục tiêu, thử nghiệm, đo flow/quality/user value, guardrails và review 30–60–90 ngày**.
+Rewrite into a grounded proposal spanning **product & pain points, stakeholders, decision rights, goals, experiments, balanced metrics, guardrails, and 30–60–90 reviews**.
 
-**Gợi ý:** Không tự hứa tăng 30% nếu thiếu baseline; chọn một dòng giá trị, working agreement có bảo vệ giờ nghỉ và CI/DoD, xây giả thuyết có thể bị bác bỏ.
+**Hint:** Refuse fabricating +30% speed promises lacking baselines; anchor around one value stream, humane working agreements, shared CI/DoD, and falsifiable trial hypotheses.
 
-## 32. Checklist đánh giá một đề án Agile phân tán hoặc nhiều nhóm
+## 32. Evaluation Checklist for Distributed / Multi-Team Agile Proposals
 
-### A. Bối cảnh và định hướng
+### A. Context and Direction
 
-- [ ] Đã phân biệt **một Scrum Team phân tán, nhiều Scrum Teams cùng một sản phẩm và nhiều sản phẩm liên kết**.
-- [ ] Người dùng và **Product Goal** được mô tả rõ, không chỉ “đổi sang Agile”.
-- [ ] Có một hành trình hoặc **value stream** để theo dõi giá trị end-to-end.
-- [ ] Đã kiểm tra **nguồn chờ và rủi ro thực**, không mặc định làm việc từ xa là nguyên nhân mọi vấn đề.
-- [ ] Có **baseline hoặc kế hoạch đo**, nêu giới hạn dữ liệu.
-- [ ] Không chọn framework chỉ vì số người, chứng nhận hay tên gọi phổ biến.
+- [ ] Clearly separates **single distributed Scrum Team, multi-team single product, and distinct linked products**.
+- [ ] Defines real users and **Product Goal**, not merely "go Agile."
+- [ ] Anchors coordination along an end-to-end **value stream** or learner journey.
+- [ ] Diagnoses **true queues and system hazards** instead of blaming remote work blindly.
+- [ ] Uses a grounded **baseline or data collection plan** with honest caveats.
+- [ ] Picks models by problem fit rather than headcount rules, certifications, or buzzwords.
 
-### B. Sản phẩm, Scrum và backlog
+### B. Product, Scrum, and Backlog
 
-- [ ] Khi nhiều Scrum Teams cùng một sản phẩm, **Product Goal, Product Backlog, Product Owner và Definition of Done** chung.
-- [ ] Mỗi Scrum Team có **Sprint Goal/Sprint Backlog và khả năng tự điều chỉnh kế hoạch** của mình.
-- [ ] Không dùng master backlog giả cho nhiều sản phẩm độc lập chỉ vì có API liên quan.
-- [ ] Product Owner có quyền sắp thứ tự Product Backlog dựa trên giá trị và feedback.
-- [ ] User stories được **chia theo lát cắt có thể kiểm chứng** chứ không chỉ các lớp kỹ thuật.
-- [ ] Acceptance examples được hiểu chung bởi Developers và người có kiến thức nghiệp vụ.
-- [ ] Refinement được thực hiện **đúng lúc và đủ sâu** để làm rõ rủi ro, phụ thuộc và mục tiêu.
-- [ ] Sprint Review dẫn tới **quyết định về sản phẩm**, không chỉ báo cáo output.
+- [ ] Multi-team single products unify around **one Product Goal, Product Backlog, Product Owner, and Definition of Done**.
+- [ ] Each Scrum Team maintains independent **Sprint Goals, Sprint Backlogs, and self-management**.
+- [ ] Avoids forcing rival standalone products into fake joint backlogs just over shared APIs.
+- [ ] Empowers the Product Owner to order value cleanly using real user evidence.
+- [ ] Slices user stories vertically for **end-to-end verification** over horizontal tech tiers.
+- [ ] Grounds acceptance examples collaboratively across engineering and domain expertise.
+- [ ] Keeps refinement **timely and deep enough** to expose dependencies and risks upfront.
+- [ ] Drives real **product/backlog adaptations** out of Sprint Reviews rather than empty demos.
 
-### C. Làm việc phân tán
+### C. Distributed Working Practices
 
-- [ ] Có **nguồn sự thật chung** cho backlog, DoD, contracts, quyết định và blockers.
-- [ ] Working agreement có quy tắc **async, sync, owner, thời hạn phản hồi và escalation**.
-- [ ] Chọn **overlap window bền vững/công bằng**, không ép một nhóm liên tục làm ngoài giờ.
-- [ ] Quyết định quan trọng được tóm tắt **bằng văn bản với lý do và bước tiếp**.
-- [ ] Người không tham dự cuộc họp vẫn có thể hiểu và phản hồi trong phạm vi phù hợp.
-- [ ] Review/pairing từ xa có mục tiêu và timebox, không bắt online/camera liên tục.
-- [ ] Có chính sách **nghỉ phép, người dự phòng và handoff**, không phụ thuộc một cá nhân.
-- [ ] Incident có **kênh/severity/on-call** riêng, không chờ phản hồi chat thường lệ.
+- [ ] Establishes **one canonical source of truth** across backlogs, DoD, contracts, decisions, blockers.
+- [ ] Codifies **async briefs, sync rules, owners, response norms, and escalation paths** in working agreements.
+- [ ] Protects **fair, sustainable overlap windows** without condemning distant teams to late nights.
+- [ ] Records key decisions concisely in writing with rationale and follow-ups.
+- [ ] Enables absent teammates to understand and challenge calls asynchronously.
+- [ ] Keeps remote pairing/reviews focused and timeboxed without webcam surveillance.
+- [ ] Enforces clean **leave backups, cross-training, and handovers** eliminating single experts.
+- [ ] Routes production outages through **severity-tiered incident channels** outside casual chat.
 
-### D. Kỹ thuật và chất lượng
+### D. Engineering and Quality
 
-- [ ] Mọi thay đổi liên quan được **tích hợp và kiểm tra sớm**, không dồn tới cuối Sprint.
-- [ ] **Definition of Done** phản ánh chất lượng của Increment chung, không hạ để kịp deadline.
-- [ ] API producers/consumers có **contract, versioning, semantics và compatibility tests** khi cần.
-- [ ] CI đáng tin và có owner khi đỏ, không chỉ chạy build qua loa.
-- [ ] Authorization được kiểm tra **ở server**, secrets và dữ liệu nhạy cảm được bảo vệ.
-- [ ] Migration dữ liệu có kế hoạch compatibility/kiểm tra/khôi phục phù hợp.
-- [ ] Đã phân biệt **code complete, Done, deploy, release và outcome**.
-- [ ] Release có giám sát, người có quyền dừng và incident path phù hợp rủi ro.
-- [ ] Không giả định rollback code có thể khôi phục dữ liệu đã bị sửa/xóa.
+- [ ] Integrates and verifies connected edits **continuously** rather than batching late.
+- [ ] Anchors **Definition of Done** around integrated product safety — never waived for dates.
+- [ ] Maintains explicit **API contracts, versions, semantics, and compatibility checks**.
+- [ ] Keeps CI fast, trustworthy, and owned whenever builds turn red.
+- [ ] Enforces **server-side authorization**, secrets management, and PII privacy rigor.
+- [ ] Guards schema/data changes with compatibility testing and explicit recovery plans.
+- [ ] Distinguishes **code complete, Done Increment, deploy, release, and live outcome**.
+- [ ] Backs rollouts with alerts, kill-switch owners, and risk-tiered recovery paths.
+- [ ] Recognizes binary rollbacks never undo mutated production records automatically.
 
-### E. Flow, phụ thuộc và năng lực
+### E. Flow, Dependencies, and Capacity
 
-- [ ] Workflow có start/finish rõ, work items bị chặn **được hiển thị trung thực**.
-- [ ] Có chính sách **kiểm soát WIP và ưu tiên hoàn tất**, không chỉ khuyến khích bắt đầu thêm.
-- [ ] Theo dõi **work item age, throughput và cycle time distribution** đúng đơn vị.
-- [ ] SLE nếu dùng được hiểu là **kỳ vọng xác suất**, không bảo đảm 100% mọi request.
-- [ ] Mỗi dependency quan trọng có **requester, provider, output, owner và mốc xem lại**.
-- [ ] Không sao chép toàn bộ tasks sang board điều phối mà thiếu quyết định.
-- [ ] Platform/self-service và specialists có **chính sách hỗ trợ, quyền, capacity và guardrails**.
-- [ ] Capacity/forecast tính đến **nghỉ phép, incident, review, học hỏi và biến thiên**.
-- [ ] Không dùng story points, số commit, số chat hoặc trạng thái online để xếp hạng người.
+- [ ] Keeps workflow bounds sharp and **blocked work transparently visible**.
+- [ ] Encourages **finishing open WIP** over blindly starting extra tasks.
+- [ ] Tracks **work item age, throughput, and cycle time distributions** under consistent units.
+- [ ] Frames SLEs honestly as **probabilistic expectations**, never absolute deadlines.
+- [ ] Logs active blockers with **requester, provider, needed outcome, owner, and review date**.
+- [ ] Resists duplicating team subtasks onto bloated coordination boards lacking action.
+- [ ] Treats internal platforms and specialists as **capability products** backed by clear guardrails.
+- [ ] Budgets real capacity factoring in **leave, incidents, reviews, learning, and variance**.
+- [ ] Bans scoring people by story points, commit volume, chat pings, or green status dots.
 
-### F. Kết quả và cải tiến liên tục
+### F. Outcomes and Continuous Improvement
 
-- [ ] Có **metric contract** cho những số đo được dùng ra quyết định.
-- [ ] Có **quality/security guardrails và điều kiện dừng** khi rủi ro nghiêm trọng xuất hiện.
-- [ ] Có **product outcome** được kiểm chứng với người dùng phù hợp, không chỉ deploy nhiều.
-- [ ] Có quan sát **làm thêm giờ, interruptions, cognitive load và trải nghiệm nhóm** ở mức bảo vệ riêng tư.
-- [ ] Đã xem **mẫu số, cohort, loại công việc và lời giải thích thay thế** trước khi suy nhân quả.
-- [ ] Các cải tiến có **giả thuyết, owner, timebox và mốc đánh giá**.
-- [ ] Lộ trình 30–60–90 ngày tạo **kiến thức và quyết định**, không chỉ số buổi training.
-- [ ] Có quyền **giữ, sửa, bỏ hoặc mở rộng** cơ chế, không ép tất cả nhóm giống nhau.
-- [ ] Các quyết định về Product Backlog, CI/DoD, policy và platform có người **đủ thẩm quyền**.
+- [ ] Documents **metric contracts** governing every decision indicator.
+- [ ] Enforces clear **quality/security guardrails and halt triggers**.
+- [ ] Validates **real product outcomes** with live learners over deployment counts.
+- [ ] Monitors **team overtime, interruptions, and workload sustainability** while guarding privacy.
+- [ ] Audits **denominators, cohorts, item mix, and rival causes** before claiming wins.
+- [ ] Grounds improvements in **falsifiable hypotheses, owners, timeboxes, and checkpoints**.
+- [ ] Drives **verified capability gains and decisions** across 30–60–90 roadmaps rather than training headcounts.
+- [ ] Preserves freedom to **keep, adjust, stop, or expand** practices locally by fit.
+- [ ] Aligns **decision authority** cleanly across PO, Developers, CI/DoD, and platform stewards.
 
-**Cách dùng checklist:** Không coi đây là bộ chứng nhận “đạt Agile” hoặc bắt mọi ô phải áp cho mọi bối cảnh. Chọn **những mục liên quan trực tiếp tới rủi ro, sản phẩm và team đang xét**, xác minh bằng công việc thực, rồi cải tiến những điểm có lợi ích rõ.
+**How to apply this checklist:** Never convert it into a bureaucratic certification form forcing every box everywhere. Pick **checks directly addressing your product's hazards**, validate in working software, and keep what proves helpful.
 
-## 33. Tài liệu tham khảo và tổng kết
+## 33. References and Synthesis
 
-- [Agile Manifesto](https://agilemanifesto.org/) và [12 nguyên tắc Agile](https://agilemanifesto.org/principles.html): hợp tác, phần mềm hoạt động, phản hồi sớm, thay đổi và nhịp phát triển bền vững.
-- [The Scrum Guide](https://scrumguides.org/): Product Goal, Sprint Goal, Product Backlog, Product Owner, Definition of Done, Increment, các sự kiện Scrum và nhiều Scrum Teams trên một sản phẩm.
-- [The Kanban Guide](https://kanbanguides.org/): Definition of Workflow, WIP, throughput, cycle time, work item age và Service Level Expectation.
-- Kent Beck và Cynthia Andres, *Extreme Programming Explained: Embrace Change*, ấn bản 2 (2004): TDD, CI, refactoring, pairing, small releases và feedback kỹ thuật.
-- Jeff Patton, *User Story Mapping* (2014): khám phá hành trình, xây backlog và chọn các lát cắt giá trị tăng dần.
-- Matthew Skelton và Manuel Pais, *Team Topologies: Organizing Business and Technology Teams for Fast Flow* (2019): thiết kế team boundaries, cognitive load và interaction modes.
-- Nicole Forsgren, Jez Humble và Gene Kim, *Accelerate: The Science of Lean Software and DevOps* (2018): năng lực giao phần mềm, độ tin cậy và kết quả tổ chức.
-- Jez Humble và David Farley, *Continuous Delivery* (2010): xây pipeline, kiểm thử, triển khai thay đổi an toàn và thường xuyên.
-- Donald G. Reinertsen, *The Principles of Product Development Flow* (2009): hàng đợi, WIP, biến thiên và kinh tế của dòng phát triển sản phẩm.
-- [DORA](https://dora.dev/): nguồn nghiên cứu/thực hành về năng lực giao phần mềm, reliability và cải tiến liên tục.
-- [Google SRE Books](https://sre.google/books/): dịch vụ đáng tin, on-call, monitoring và incident management.
-- [Nexus Guide](https://www.scrum.org/resources/nexus-guide), [LeSS](https://less.works/), [Scrum@Scale](https://www.scrumatscale.com/), [SAFe](https://scaledagileframework.com/): tư liệu để nghiên cứu những phương án phối hợp nhiều nhóm khi cần; không phải danh sách bắt buộc.
+- [Agile Manifesto](https://agilemanifesto.org/) & [12 Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html) — collaboration, working software, early feedback, welcoming change, and sustainable pace.
+- [The Scrum Guide](https://scrumguides.org/) — Product Goal, Sprint Goal, Product Backlog, Product Owner, Definition of Done, Increments, Scrum events, and multi-team single-product rules.
+- [The Kanban Guide](https://kanbanguides.org/) — Definition of Workflow, WIP, throughput, cycle time, work item age, and Service Level Expectations.
+- Kent Beck & Cynthia Andres, *Extreme Programming Explained: Embrace Change*, 2nd ed. (2004) — TDD, CI, refactoring, pairing, small releases, and rapid technical feedback.
+- Jeff Patton, *User Story Mapping* (2014) — discovering end-to-end journeys, shaping backlogs, and slicing thin incremental releases.
+- Matthew Skelton & Manuel Pais, *Team Topologies: Organizing Business and Technology Teams for Fast Flow* (2019) — team boundaries, cognitive load, and interaction modes.
+- Nicole Forsgren, Jez Humble & Gene Kim, *Accelerate: The Science of Lean Software and DevOps* (2018) — software delivery performance, operational reliability, and organizational outcomes.
+- Jez Humble & David Farley, *Continuous Delivery* (2010) — reliable pipelines, automated verification, and safe frequent deployment.
+- Donald G. Reinertsen, *The Principles of Product Development Flow* (2009) — queues, WIP, variability, and product-development flow economics.
+- [DORA](https://dora.dev/) — research and practical diagnostics on delivery speed, reliability, and team improvement.
+- [Google SRE Books](https://sre.google/books/) — service reliability, on-call health, observability, and incident response.
+- [Nexus Guide](https://www.scrum.org/resources/nexus-guide), [LeSS](https://less.works/), [Scrum@Scale](https://www.scrumatscale.com/), [SAFe](https://scaledagileframework.com/) — comparative multi-team coordination patterns for study when context warrants; never mandatory defaults.
 
-### Năm nguyên tắc để đưa đề án vào thực tế
+### Five Principles to Put Your Proposal Into Practice
 
-**1. Giữ một hướng giá trị rõ ràng.** Với nhiều Scrum Teams trên cùng một sản phẩm, cùng Product Goal, Product Backlog, Product Owner và DoD. Với nhiều sản phẩm độc lập, giữ boundaries đúng và điều phối bằng interfaces/decisions.
+**1. Protect one crystal-clear value direction.** Across multiple Scrum Teams on one product, share Product Goal, Product Backlog, Product Owner, and DoD. Across independent products, keep boundaries distinct and align through clean interfaces and cross-product calls.
 
-**2. Xây sự minh bạch phù hợp với phân tán.** Quyết định, hợp đồng, backlog và cách xử lý blocker phải có nguồn chung; dùng async để tiết kiệm chờ, dùng đồng bộ khi cần hiểu và quyết định, bảo vệ giờ nghỉ.
+**2. Build remote transparency into daily systems.** Anchor decisions, contracts, backlogs, and blockers inside shared sources of truth; leverage async communication to eliminate idle waiting, gather live strictly to align tough calls, and guard rest hours fiercely.
 
-**3. Tích hợp và kiểm chứng sớm.** Vertical slices, CI, contract/API tests, feedback kỹ thuật và Definition of Done giúp nhiều nhóm tạo **Increment thực**, không chỉ báo Done riêng.
+**3. Integrate and verify early.** Vertical slices, CI, contract/API tests, fast technical feedback, and shared Definition of Done enable multi-team setups to ship **real Integrated Increments** rather than rival paperwork Dones.
 
-**4. Quản lý dòng và chất lượng toàn hệ thống.** Nhìn WIP, work item age, cycle time, time-to-unblock, reliability, dữ liệu người dùng và nhịp làm việc; không tối ưu story points, số cuộc họp hoặc mức bận cá nhân.
+**4. Manage flow and quality across the whole system.** Monitor WIP, work item age, cycle time, time-to-unblock, reliability, learner outcomes, and team sustainability — never optimizing story points, meeting counts, or individual busyness.
 
-**5. Mở rộng theo bằng chứng.** Bắt đầu với một value stream có ranh giới rõ, thử working agreement và năng lực kỹ thuật phù hợp, đánh giá 30–60–90 ngày, rồi giữ/sửa/dừng/mở rộng theo kết quả. Không biến một mô hình tổ chức thành khuôn bất biến.
+**5. Scale strictly on evidence.** Start inside one clearly bounded value stream, test humane working agreements and foundational CI/DoD, evaluate honestly at 30–60–90 days, then keep, tune, stop, or expand by verified findings — never calcifying one temporary setup into eternal dogma.
 
-**Kết luận:** Áp dụng Agile cho nhóm phân tán hoặc nhiều nhóm cùng sản phẩm là bài toán **thiết kế sự cộng tác và dòng giá trị có trách nhiệm**, không chỉ là chọn một framework. Một đề xuất tốt làm rõ **người dùng cần gì, ai quyết định điều gì, Increment được tích hợp và bảo vệ thế nào, mọi người trao đổi khi không cùng nơi/giờ ra sao, và bằng chứng nào cho biết cách làm đang tốt hơn**.
+**Conclusion:** Adapting Agile for distributed or multi-team products is fundamentally an exercise in **thoughtful collaboration design and responsible value-stream engineering**, never merely picking a framework logo. A strong proposal clarifies **what learners need, who decides what, how Increments integrate and stay safe, how teammates align across time and distance, and what evidence proves work is truly improving**.
 
-**Điểm cần nhớ:** **Cùng định hướng sản phẩm, minh bạch qua khoảng cách, chất lượng được tích hợp, phản hồi đến sớm và chính sách được sửa theo bằng chứng** — đó là cách các nhóm phân tán hoặc nhiều nhóm có thể thực hành Agile để **giao sản phẩm tăng dần, thích ứng và cải tiến liên tục**.
+**Remember:** **Shared product direction, transparency across distance, integrated quality, early feedback, and evidence-tuned policies** — that is how distributed and multi-team groups practice Agile to **deliver incrementally, adapt wisely, and improve continuously**.

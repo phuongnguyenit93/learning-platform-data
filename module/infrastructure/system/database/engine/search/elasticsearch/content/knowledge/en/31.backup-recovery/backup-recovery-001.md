@@ -1,187 +1,187 @@
-# Snapshot khác với sao chép thư mục dữ liệu như thế nào?
+# How Is a Snapshot Different from Copying the Data Directory?
 
-## 1. Vì sao cần hiểu đúng cách sao lưu Elasticsearch?
+## 1. Why understand how to back up Elasticsearch properly?
 
-Elasticsearch lưu dữ liệu trên đĩa thông qua Lucene segments, transaction log, shard metadata và metadata ở cấp node/cluster. Các file này được cập nhật liên tục khi document được index, update, delete, refresh, flush, merge hoặc shard được di chuyển.
+Elasticsearch stores data on disk via Lucene segments, transaction logs, shard metadata, and node/cluster-level metadata. These files are updated continuously as documents are indexed, updated, deleted, refreshed, flushed, merged, or as shards are relocated.
 
-Vì vậy, sao chép thư mục dữ liệu bằng lệnh copy thông thường không tương đương với việc tạo một bản backup hợp lệ. Nếu sao chép khi node đang chạy, file có thể thay đổi trong lúc copy; các shard và metadata có thể không thuộc cùng một trạng thái nhất quán. Một bản sao có vẻ đầy đủ về mặt file vẫn có thể không khởi động hoặc không phục hồi được.
+Therefore, copying the data directory using ordinary copy commands is not equivalent to creating a valid backup. If copied while a node is running, files can change mid-copy; shards and metadata may not belong to the same consistent state. A copy that appears file-complete can still fail to start or recover.
 
-Elasticsearch cung cấp **Snapshot and Restore API** để tạo bản sao lưu nhất quán theo cơ chế mà engine hiểu. Snapshot có thể được tạo khi cluster vẫn phục vụ indexing và search, lưu vào repository độc lập, dùng cơ chế incremental để tái sử dụng dữ liệu đã snapshot và phục hồi index hoặc cluster theo nhu cầu.
+Elasticsearch provides the **Snapshot and Restore API** to create consistent backups using a mechanism the engine understands. Snapshots can be taken while the cluster continues serving indexing and search traffic, stored in an independent repository, leverage an incremental mechanism to reuse already-snapshotted data, and restore indices or clusters as needed.
 
-Bài này giải thích sự khác biệt giữa snapshot và sao chép thư mục dữ liệu, cách snapshot hoạt động, cách chuẩn bị repository, tạo và kiểm tra snapshot, restore an toàn và xây dựng quy trình backup/disaster recovery.
+This article explains the difference between snapshots and copying the data directory, how snapshots work, how to prepare a repository, create and verify snapshots, restore safely, and build a backup/disaster recovery workflow.
 
-Bài thuộc chương **Sao lưu và khôi phục** của module `DATABASE_ENGINE_SEARCH_ELASTICSEARCH`. Module học cách lập chỉ mục, tìm kiếm toàn văn và phân tích document, từ mapping, analyzer, Query DSL và relevance scoring đến aggregation, vector search, quản trị shard, tối ưu truy vấn, bảo mật và tích hợp Java/Spring Data Elasticsearch.
+This article belongs to the **Backup and Recovery** chapter of the `DATABASE_ENGINE_SEARCH_ELASTICSEARCH` module. The module teaches document indexing, full-text search, and analysis—from mappings, analyzers, Query DSL, and relevance scoring to aggregations, vector search, shard administration, query optimization, security, and Java/Spring Data Elasticsearch integration.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, bạn có thể:
+After this article, you can:
 
-1. Giải thích vì sao không nên copy trực tiếp `path.data` khi Elasticsearch đang chạy.
-2. Phân biệt snapshot repository với thư mục dữ liệu của node.
-3. Hiểu snapshot incremental, shard-level và Lucene segments.
-4. Chọn filesystem hoặc repository lưu trữ từ xa phù hợp.
-5. Đăng ký, xác minh và kiểm tra snapshot repository.
-6. Tạo snapshot bằng Snapshot API và kiểm tra trạng thái từng shard.
-7. Hiểu phạm vi dữ liệu, cluster state và feature states được backup.
-8. Restore index hoặc cluster có kiểm soát.
-9. Tránh xung đột tên index, ghi đè global state và restore sai version.
-10. Lập lịch, retention, kiểm thử restore và diễn tập disaster recovery.
+1. Explain why you should not directly copy `path.data` while Elasticsearch is running.
+2. Distinguish a snapshot repository from a node's data directory.
+3. Understand incremental, shard-level snapshots and Lucene segments.
+4. Choose a suitable filesystem or remote storage repository.
+5. Register, verify, and inspect a snapshot repository.
+6. Create snapshots using the Snapshot API and check per-shard status.
+7. Understand the scope of backed-up data, cluster state, and feature states.
+8. Restore indices or clusters in a controlled manner.
+9. Avoid index name conflicts, overwriting global state, and version-mismatched restores.
+10. Set up schedules, retention, restore testing, and disaster recovery drills.
 
-## 2. Snapshot và copy thư mục dữ liệu là hai cơ chế khác nhau
+## 2. Snapshots and copying the data directory are two different mechanisms
 
-Snapshot là bản backup được Elasticsearch tạo thông qua Snapshot API và ghi vào một **snapshot repository**. Repository là nơi lưu trữ chuyên dụng, có thể là shared filesystem hoặc dịch vụ object storage được Elasticsearch hỗ trợ.
+A snapshot is a backup created by Elasticsearch through the Snapshot API and written to a **snapshot repository**. A repository is a dedicated storage location, which can be a shared filesystem or an object storage service supported by Elasticsearch.
 
-Thư mục dữ liệu (`path.data`) là nơi node Elasticsearch vận hành. Nó chứa shard data, Lucene index files, translog, node metadata và những file nội bộ khác. Đây là vùng dữ liệu sống của node, không phải thư mục backup để ứng dụng tự copy.
+The data directory (`path.data`) is where an Elasticsearch node operates. It contains shard data, Lucene index files, translogs, node metadata, and other internal files. This is the node's live data area, not a backup folder for applications to copy manually.
 
-| Tiêu chí | Snapshot and Restore | Copy thư mục `path.data` |
+| Criterion | Snapshot and Restore | Copying the `path.data` directory |
 |---|---|---|
-| Cách tạo | Snapshot API quản lý | Sao chép file bằng OS/tool lưu trữ |
-| Nhất quán | Elasticsearch phối hợp snapshot ở cấp shard | Copy khi node chạy có thể lấy file ở các thời điểm khác nhau |
-| Khi cluster đang chạy | Được hỗ trợ | Copy trực tiếp data path không phải quy trình backup được hỗ trợ |
-| Incremental | Tái sử dụng segment/blob đã có trong repository | Phụ thuộc công cụ copy; không hiểu metadata snapshot của Elasticsearch |
-| Lưu trữ | Repository độc lập với `path.data` | Thường sao chép đúng thư mục node |
-| Restore | Restore API vào cluster tương thích | Không có API để import một thư mục copy tùy ý |
-| Di chuyển giữa cluster | Có thể restore index/metadata theo điều kiện version và feature | Phụ thuộc node metadata, cấu hình và tính tương thích của toàn bộ data path |
-| Retention | Xóa snapshot bằng API, Elasticsearch quản lý file dùng chung | Tự quản lý vòng đời file và nguy cơ xóa nhầm |
-| Kiểm tra | Snapshot status, repository verify và restore drill | Khó chứng minh bản copy có thể phục hồi |
+| Creation method | Managed by the Snapshot API | File copying via OS or storage tools |
+| Consistency | Elasticsearch coordinates snapshots at the shard level | Copying while a node runs may capture files from different points in time |
+| While cluster is running | Supported | Directly copying the data path is not a supported backup procedure |
+| Incremental | Reuses segments/blobs already in the repository | Depends on copy tool; does not understand Elasticsearch snapshot metadata |
+| Storage | Repository independent of `path.data` | Usually copies the exact node directory |
+| Restore | Restore API into a compatible cluster | No API to import an arbitrary copied directory |
+| Cross-cluster migration | Can restore indices/metadata subject to version and feature conditions | Depends on node metadata, configuration, and compatibility of the entire data path |
+| Retention | Delete snapshots via API; Elasticsearch manages shared files | Manual file lifecycle management and risk of accidental deletion |
+| Verification | Snapshot status, repository verify, and restore drills | Difficult to prove a copy is restorable |
 
-**Kết luận vận hành:** Dùng Snapshot and Restore API làm cơ chế backup Elasticsearch. Không xem lệnh copy thư mục `path.data` đang hoạt động là một bản snapshot hợp lệ.
+**Operational takeaway:** Use the Snapshot and Restore API as your Elasticsearch backup mechanism. Never treat a copy of an active `path.data` directory as a valid snapshot.
 
-## 3. Vì sao copy path.data khi node đang chạy không an toàn?
+## 3. Why is copying path.data while a node runs unsafe?
 
-Một shard không phải một file đơn lẻ. Nó gồm nhiều Lucene segment, commit metadata, translog và cấu trúc nội bộ được engine quản lý.
+A shard is not a single file. It consists of multiple Lucene segments, commit metadata, translogs, and internal structures managed by the engine.
 
-Trong lúc copy:
+During a copy:
 
-- Một segment có thể được tạo hoặc thay thế do indexing/flush.
-- Merge có thể tạo segment mới và xóa segment cũ.
-- Translog có thể được rotate hoặc truncate.
-- Shard có thể relocate sang node khác.
-- Node metadata hoặc cluster state có thể thay đổi.
-- File được copy ở đầu quá trình và cuối quá trình có thể phản ánh hai trạng thái khác nhau.
+- A segment may be created or replaced due to indexing/flush.
+- Merges may create new segments and delete old ones.
+- Translogs may be rotated or truncated.
+- Shards may relocate to other nodes.
+- Node metadata or cluster state may change.
+- Files copied at the beginning and end of the process may reflect two different states.
 
-Ví dụ, công cụ copy bắt đầu lấy file segment A, sau đó Elasticsearch merge và xóa segment A, rồi công cụ mới lấy commit metadata tham chiếu segment B. Bản copy có thể chứa tập file không tương ứng với một Lucene commit hợp lệ.
+For example, the copy tool starts reading segment file A, then Elasticsearch merges and deletes segment A, and later the tool copies commit metadata referencing segment B. The resulting copy can contain a file set that does not match any valid Lucene commit.
 
-### 3.1. Dừng một node rồi copy có giải quyết được không?
+### 3.1. Does stopping a node before copying solve this?
 
-Dừng sạch một node có thể loại bỏ rủi ro file đang thay đổi trên node đó, nhưng việc copy một data path rồi đem sang cluster khác vẫn không phải cơ chế backup/restore Elasticsearch được khuyến nghị:
+Cleanly stopping a node eliminates the risk of files changing on that node, yet copying a data path to another cluster is still not the recommended Elasticsearch backup/restore mechanism:
 
-- Data path gắn với node metadata và phiên bản Elasticsearch.
-- Cluster nhiều node có nhiều shard copy và metadata liên quan.
-- Copy một node không đồng nghĩa backup toàn bộ cluster.
-- Restore phụ thuộc cấu hình, node identity, plugin và tương thích phiên bản.
-- Quy trình thủ công khó quản lý retention, incremental và kiểm tra tính phục hồi.
+- The data path is tied to node metadata and the Elasticsearch version.
+- A multi-node cluster has multiple shard copies and related metadata.
+- Copying one node is not equivalent to backing up the entire cluster.
+- Restoring depends on configurations, node identity, plugins, and version compatibility.
+- Manual procedures make managing retention, incrementals, and restorability verification difficult.
 
-Nếu cần bảo vệ volume hoặc toàn máy ảo, phải dùng giải pháp storage-level phù hợp và tuân theo quy trình application-consistent riêng của nền tảng. Không đánh đồng volume snapshot với việc copy file trong `path.data`.
+If volume- or VM-level protection is required, use an appropriate storage-level solution and follow the platform's application-consistent procedure. Do not equate a volume snapshot with manually copying files inside `path.data`.
 
-### 3.2. Không thao tác trực tiếp bên trong snapshot repository
+### 3.2. Do not manipulate files directly inside a snapshot repository
 
-Repository có manifest và blob được Elasticsearch quản lý. Nhiều snapshot có thể cùng tham chiếu segment/blob dùng chung. Xóa file bằng OS, đổi tên hoặc chỉnh sửa nội dung repository có thể làm hỏng nhiều snapshot cùng lúc.
+A repository contains manifests and blobs managed by Elasticsearch. Multiple snapshots can reference shared segments/blobs. Deleting files via the OS, renaming, or editing repository contents can corrupt multiple snapshots at once.
 
-Chỉ tạo, đọc, xóa snapshot và quản lý repository qua Elasticsearch API hoặc công cụ được tài liệu hóa. Không dùng `rm`, `del`, `robocopy` hay đồng bộ file thủ công bên trong repository đang được cluster sử dụng.
+Only create, read, delete snapshots, and manage repositories through Elasticsearch APIs or documented tools. Do not use `rm`, `del`, `robocopy`, or manual file syncing inside a repository in use by a cluster.
 
-## 4. Snapshot hoạt động ở cấp shard và Lucene segment
+## 4. Snapshots operate at the shard and Lucene segment level
 
-Elasticsearch phân chia index thành primary shard và replica shard. Snapshot lưu dữ liệu shard vào repository cùng metadata cần thiết để phục hồi.
+Elasticsearch splits indices into primary shards and replica shards. Snapshots store shard data in the repository along with the metadata needed for recovery.
 
-Một snapshot không phải bản sao đầy đủ độc lập của toàn bộ file mỗi lần chạy. Snapshot đầu tiên phải lưu các segment cần thiết. Snapshot sau có thể tái sử dụng segment đã tồn tại trong repository và chỉ upload dữ liệu mới hoặc thay đổi.
+A snapshot is not an independent full copy of all files on every run. The first snapshot must store the required segments. Subsequent snapshots can reuse segments already present in the repository and only upload new or changed data.
 
 ```text
-Index đang hoạt động
+Active Index
        |
        v
-Elasticsearch chọn shard state/commit
+Elasticsearch selects shard state/commit
        |
        v
-Đối chiếu segment với repository
+Compare segments against repository
        |
-       +---- Segment đã có ------> Tái sử dụng reference
+       +---- Segment already exists ------> Reuse reference
        |
-       +---- Segment mới --------> Upload blob
-       |
-       v
-Ghi snapshot metadata/manifest
+       +---- New segment -----------------> Upload blob
        |
        v
-Snapshot hoàn tất
+Write snapshot metadata/manifest
+       |
+       v
+Snapshot complete
 ```
 
-### 4.1. Vì sao snapshot incremental tiết kiệm dung lượng?
+### 4.1. Why do incremental snapshots save space?
 
-Lucene segments có tính bất biến sau khi được tạo. Khi document mới được index, Elasticsearch thường tạo segment mới; merge có thể tạo segment thay thế. Repository có thể dùng lại segment không đổi từ snapshot trước.
+Lucene segments are immutable once created. When new documents are indexed, Elasticsearch generally creates new segments; merges may produce replacement segments. The repository can reuse unchanged segments from prior snapshots.
 
-Ví dụ:
+Example:
 
-| Lần snapshot | Segment cần lưu | Kết quả |
+| Snapshot run | Segments to store | Result |
 |---|---|---|
 | `daily-001` | A, B, C | Upload A, B, C |
-| `daily-002` | A, B, D | Tái sử dụng A, B; upload D |
-| `daily-003` | B, D, E | Tái sử dụng B, D; upload E |
+| `daily-002` | A, B, D | Reuse A, B; upload D |
+| `daily-003` | B, D, E | Reuse B, D; upload E |
 
-Đây là mô hình minh họa. Snapshot không có nghĩa là chỉ upload các document mới. Segment merge hoặc thay đổi mapping/data có thể làm nhiều segment mới được tạo và cần upload lại.
+This is an illustrative model. Snapshots do not mean only newly indexed documents are uploaded. Segment merges or mapping/data changes can cause many new segments to be generated and uploaded again.
 
-### 4.2. Xóa snapshot không đồng nghĩa xóa toàn bộ segment của snapshot đó
+### 4.2. Deleting a snapshot does not delete all of its segments
 
-Một segment có thể được nhiều snapshot tham chiếu. Khi xóa một snapshot bằng API, Elasticsearch chỉ dọn các blob không còn được snapshot khác tham chiếu. Do đó:
+A segment can be referenced by multiple snapshots. When deleting a snapshot via the API, Elasticsearch only cleans up blobs no longer referenced by any remaining snapshot. Consequently:
 
-- Dung lượng được giải phóng có thể ít hơn kích thước snapshot hiển thị.
-- Không được tự xóa blob để tiết kiệm dung lượng.
-- Không suy luận rằng snapshot cũ là bản full riêng biệt có thể copy độc lập.
+- Reclaimed space may be smaller than the displayed snapshot size.
+- Never manually delete blobs to save space.
+- Do not assume an older snapshot is an isolated full copy that can be copied independently.
 
-### 4.3. Snapshot có làm dừng indexing không?
+### 4.3. Do snapshots stop indexing?
 
-Snapshot API được thiết kế để backup cluster đang hoạt động. Indexing và search có thể tiếp tục trong quá trình snapshot. Elasticsearch quản lý shard snapshot và Lucene commit để lưu dữ liệu hợp lệ.
+The Snapshot API is designed to back up live clusters. Indexing and search can continue during a snapshot. Elasticsearch manages shard snapshots and Lucene commits to capture valid data.
 
-Tuy nhiên, snapshot vẫn tiêu thụ IO, network, CPU và băng thông repository. Snapshot quá nhiều hoặc chạy đồng thời trên cluster bận có thể ảnh hưởng workload. Hãy lên lịch, giới hạn concurrency và theo dõi snapshot duration/resource usage.
+However, snapshots still consume I/O, network, CPU, and repository bandwidth. Taking too many snapshots or running them concurrently on a busy cluster can affect workloads. Schedule them, limit concurrency, and monitor snapshot duration and resource usage.
 
-### 4.4. Tính nhất quán ở cấp shard và ứng dụng
+### 4.4. Consistency at the shard and application levels
 
-Snapshot được phối hợp ở cấp shard. Không nên xem snapshot nhiều index là transaction phân tán đồng thời tại một thời điểm duy nhất cho mọi nghiệp vụ liên quan.
+Snapshots are coordinated at the shard level. Do not treat a multi-index snapshot as a simultaneous distributed transaction at a single instant across all related business entities.
 
-Nếu ứng dụng có invariant cần đồng bộ giữa nhiều index, ví dụ đơn hàng và ledger phải phản ánh cùng một business checkpoint, hãy phối hợp backup với application-level quiesce/checkpoint hoặc quy trình replay event. Đảm bảo có thể phục hồi về một trạng thái nghiệp vụ nhất quán.
+If the application has invariants that must stay synchronized across multiple indices—for example, orders and a ledger reflecting the same business checkpoint—coordinate backups with an application-level quiesce/checkpoint or event replay procedure. Ensure recovery can return to a consistent business state.
 
-## 5. Snapshot repository là gì?
+## 5. What is a snapshot repository?
 
-Snapshot repository là đích lưu trữ do Elasticsearch quản lý. Repository tách biệt với `path.data`, giúp snapshot tồn tại ngay cả khi node hoặc volume dữ liệu gốc bị hỏng.
+A snapshot repository is a storage target managed by Elasticsearch. Separating the repository from `path.data` allows snapshots to survive even if the original node or data volume fails.
 
-Các loại repository phổ biến:
+Common repository types:
 
-| Repository | Nơi lưu | Khi dùng |
+| Repository | Storage location | When to use |
 |---|---|---|
-| `fs` | Shared filesystem | Lab, on-premises hoặc môi trường có shared storage phù hợp |
-| `s3` | Amazon S3 | Object storage trên AWS |
-| `azure` | Azure Blob Storage | Hạ tầng Azure |
-| `gcs` | Google Cloud Storage | Hạ tầng Google Cloud |
-| `hdfs` | Hadoop Distributed File System | Môi trường Hadoop được hỗ trợ |
-| `source` | Elasticsearch Serverless source repository | Các use case được nền tảng hỗ trợ |
+| `fs` | Shared filesystem | Labs, on-premises, or environments with suitable shared storage |
+| `s3` | Amazon S3 | Object storage on AWS |
+| `azure` | Azure Blob Storage | Azure infrastructure |
+| `gcs` | Google Cloud Storage | Google Cloud infrastructure |
+| `hdfs` | Hadoop Distributed File System | Supported Hadoop environments |
+| `source` | Elasticsearch Serverless source repository | Platform-supported use cases |
 
-Một số repository type yêu cầu plugin hoặc cấu hình cloud credentials riêng. Kiểm tra tài liệu và version của cluster trước khi chọn loại repository.
+Some repository types require plugins or separate cloud credential configuration. Check cluster documentation and version before choosing a repository type.
 
-### 5.1. Nguyên tắc chọn repository
+### 5.1. Principles for choosing a repository
 
-- Repository phải nằm ngoài vùng lỗi mà nó cần bảo vệ.
-- Dùng storage bền vững và có quyền truy cập được kiểm soát.
-- Tách backup khỏi node/volume chứa `path.data`.
-- Đánh giá network bandwidth, latency, throughput và chi phí storage.
-- Có retention phù hợp với RPO/RTO và yêu cầu pháp lý.
-- Có kế hoạch truy cập repository khi cluster chính bị mất hoàn toàn.
+- The repository must reside outside the failure domain it protects against.
+- Use durable storage with controlled access permissions.
+- Separate backups from nodes/volumes containing `path.data`.
+- Evaluate network bandwidth, latency, throughput, and storage cost.
+- Set retention matching RPO/RTO and legal/compliance requirements.
+- Maintain a plan to access the repository if the primary cluster is completely lost.
 
-Lưu snapshot trên cùng ổ đĩa duy nhất với `path.data` không bảo vệ được trước lỗi ổ đĩa hoặc mất máy chủ. Shared filesystem có thể dùng cho lab hoặc on-premises nếu được mount và cấu hình đúng, nhưng vẫn cần cân nhắc failure domain.
+Storing snapshots on the exact same single disk as `path.data` does not protect against disk failure or host loss. Shared filesystems can be used for labs or on-premises if properly mounted and configured, but failure domains must still be considered.
 
-## 6. Đăng ký filesystem repository
+## 6. Registering a filesystem repository
 
-Filesystem repository (`fs`) cần một đường dẫn được phép dùng làm repository. Với Elasticsearch self-managed, đường dẫn này phải được khai báo trong `path.repo` trên các node phù hợp và thường cần restart node để nhận cấu hình.
+A filesystem repository (`fs`) requires an allowed path to serve as the repository. For self-managed Elasticsearch, this path must be declared in `path.repo` on eligible nodes and typically requires a node restart to take effect.
 
-Ví dụ `elasticsearch.yml` trên mọi node:
+Example `elasticsearch.yml` across all nodes:
 
 ```yaml
 path.repo:
   - /mnt/elasticsearch-backups
 ```
 
-Thư mục phải được mount tới cùng vị trí trên tất cả node có thể tham gia snapshot/restore và user chạy Elasticsearch phải có quyền đọc/ghi phù hợp.
+The directory must be mounted at the identical location on all nodes that can participate in snapshots/restores, and the user running Elasticsearch must have appropriate read/write permissions.
 
-Sau khi cập nhật cấu hình và restart theo rolling procedure phù hợp, đăng ký repository:
+After updating the configuration and restarting via an appropriate rolling procedure, register the repository:
 
 ```http
 PUT _snapshot/es_fs_backup
@@ -194,33 +194,33 @@ PUT _snapshot/es_fs_backup
 }
 ```
 
-### 6.1. Xác minh repository
+### 6.1. Verifying the repository
 
-Gọi Verify Repository API:
+Call the Verify Repository API:
 
 ```http
 POST _snapshot/es_fs_backup/_verify
 ```
 
-Elasticsearch kiểm tra các node có thể truy cập repository. Nếu verify thất bại, kiểm tra:
+Elasticsearch verifies that nodes can access the repository. If verification fails, check:
 
-- `path.repo` đã khai báo trên các node liên quan chưa.
-- Mount path có giống nhau trên mọi node không.
-- Filesystem có thật sự là shared filesystem không.
-- User Elasticsearch có quyền đọc/ghi không.
-- SELinux, container volume mount hoặc network filesystem có chặn truy cập không.
+- Whether `path.repo` is declared on all relevant nodes.
+- Whether the mount path is identical across all nodes.
+- Whether the filesystem is genuinely a shared filesystem.
+- Whether the Elasticsearch user has read/write permissions.
+- Whether SELinux, container volume mounts, or network filesystem rules block access.
 
-### 6.2. Repository không phải thư mục để tự quản lý file
+### 6.2. A repository is not a directory for manual file management
 
-Không tạo repository bằng cách chỉ `mkdir` một folder rồi copy data vào đó. Elasticsearch cần khởi tạo metadata và cấu trúc repository qua API.
+Do not create a repository merely by running `mkdir` and copying data into it. Elasticsearch must initialize repository metadata and structure through the API.
 
-Sau khi repository đã được đăng ký và chứa snapshot, không đổi tên, sửa, di chuyển hoặc xóa file bên trong bằng OS. Nếu cần di chuyển repository, làm theo quy trình migration repository được hỗ trợ và bảo đảm cluster không ghi đồng thời vào hai vị trí không đồng bộ.
+Once a repository is registered and holds snapshots, do not rename, modify, move, or delete files inside it via the OS. If you need to move a repository, follow a supported repository migration workflow and ensure the cluster is not writing concurrently to two unsynchronized locations.
 
-### 6.3. Nhiều cluster cùng truy cập repository
+### 6.3. Multiple clusters accessing a repository
 
-Một repository không nên được nhiều cluster cùng lúc ghi snapshot. Hai cluster cùng ghi có thể làm hỏng repository metadata.
+A repository must not be written to simultaneously by multiple clusters. Two concurrent writers can corrupt repository metadata.
 
-Nếu cần một cluster khác đọc snapshot, đăng ký repository ở cluster đó với chế độ read-only:
+If another cluster needs to read snapshots, register the repository on that cluster in read-only mode:
 
 ```http
 PUT _snapshot/es_fs_backup_readonly
@@ -233,13 +233,13 @@ PUT _snapshot/es_fs_backup_readonly
 }
 ```
 
-Chỉ một cluster sở hữu quyền ghi repository tại một thời điểm. Thiết kế quyền và quy trình failover rõ ràng trước khi chuyển quyền ghi.
+Only one cluster owns repository write access at a time. Design clear permissions and failover workflows before transferring write ownership.
 
-## 7. Tạo snapshot bằng Snapshot API
+## 7. Creating snapshots with the Snapshot API
 
-Sau khi repository được đăng ký và verify thành công, có thể tạo snapshot.
+Once the repository is registered and verified successfully, you can create snapshots.
 
-Ví dụ backup các index nghiệp vụ:
+Example backing up business indices:
 
 ```http
 PUT _snapshot/es_fs_backup/orders-daily-2026.11.29?wait_for_completion=true
@@ -255,19 +255,19 @@ PUT _snapshot/es_fs_backup/orders-daily-2026.11.29?wait_for_completion=true
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `indices`: danh sách index hoặc data stream cần backup; có thể dùng wildcard.
-- `ignore_unavailable`: quyết định cách xử lý index được chỉ định nhưng không tồn tại/không khả dụng theo API.
-- `include_global_state`: có đưa global cluster state vào snapshot hay không.
-- `metadata`: thông tin do người vận hành gắn để tìm kiếm và audit.
-- `wait_for_completion=true`: chờ snapshot kết thúc rồi mới trả response; nếu bỏ tham số này, request có thể trả sớm khi snapshot bắt đầu.
+- `indices`: list of indices or data streams to back up; wildcards are allowed.
+- `ignore_unavailable`: determines how to handle specified indices that do not exist or are unavailable per API rules.
+- `include_global_state`: whether to include global cluster state in the snapshot.
+- `metadata`: operator-attached details for search and auditing.
+- `wait_for_completion=true`: waits for the snapshot to finish before returning a response; omitting this returns early once the snapshot starts.
 
-Với snapshot production lớn, thường để request chạy bất đồng bộ và theo dõi status thay vì giữ một HTTP request mở trong thời gian dài.
+For large production snapshots, requests are usually run asynchronously and monitored via status rather than keeping an HTTP request open for a long duration.
 
-### 7.1. Snapshot toàn bộ index và data stream
+### 7.1. Snapshotting all indices and data streams
 
-Để snapshot tất cả index/data stream mà user có quyền và API cho phép:
+To snapshot all indices/data streams that the user has permissions for and the API allows:
 
 ```http
 PUT _snapshot/es_fs_backup/cluster-daily-2026.11.29
@@ -277,11 +277,11 @@ PUT _snapshot/es_fs_backup/cluster-daily-2026.11.29
 }
 ```
 
-Wildcard có thể bao gồm các index ẩn tùy cách chỉ định và quyền. Với system data, feature states và data stream, hãy kiểm tra rõ phạm vi snapshot và hướng dẫn của phiên bản Elasticsearch. Không cho rằng `indices: "*"` tự động thay thế toàn bộ quy trình backup feature states.
+Wildcards may include hidden indices depending on how they are specified and permissions. For system data, feature states, and data streams, verify exact snapshot scope and guidance for your Elasticsearch version. Do not assume `indices: "*"` automatically replaces all feature-state backup workflows.
 
-### 7.2. Snapshot chỉ một phần dữ liệu
+### 7.2. Snapshotting only a subset of data
 
-Có thể chỉ backup index quan trọng hoặc một nhóm dữ liệu:
+You can back up only critical indices or a specific dataset:
 
 ```http
 PUT _snapshot/es_fs_backup/orders-only-2026.11.29
@@ -291,87 +291,87 @@ PUT _snapshot/es_fs_backup/orders-only-2026.11.29
 }
 ```
 
-Snapshot này hữu ích khi cần restore một nhóm index độc lập. Khi restore sang cluster mới, các dependency như index template, ingest pipeline, analyzer synonym, ILM policy và component template có thể cần được triển khai riêng.
+This snapshot is useful when restoring an independent group of indices. When restoring to a new cluster, dependencies such as index templates, ingest pipelines, synonym analyzers, ILM policies, and component templates may need to be deployed separately.
 
-### 7.3. Không dùng ignore_unavailable để che lỗi
+### 7.3. Do not use ignore_unavailable to mask errors
 
-Nếu index bắt buộc phải có nhưng bị thiếu, đặt `ignore_unavailable: false` để request thể hiện lỗi. Chỉ dùng `true` khi wildcard hoặc danh sách index có thể chứa tên không tồn tại theo thiết kế.
+If a mandatory index is missing, set `ignore_unavailable: false` so the request surfaces an error. Only use `true` when wildcards or index lists may intentionally reference nonexistent names.
 
-Sau snapshot, kiểm tra danh sách index thực sự được lưu thay vì giả định pattern đã chọn đúng.
+After taking a snapshot, inspect the list of indices actually saved rather than assuming the pattern matched as intended.
 
-## 8. Theo dõi snapshot và xác nhận thành công
+## 8. Monitoring snapshots and confirming success
 
-Kiểm tra snapshot đã tạo:
+Inspect a created snapshot:
 
 ```http
 GET _snapshot/es_fs_backup/orders-daily-2026.11.29
 ```
 
-Kiểm tra trạng thái shard:
+Inspect shard status:
 
 ```http
 GET _snapshot/es_fs_backup/orders-daily-2026.11.29/_status
 ```
 
-Response có thể cung cấp:
+The response can provide:
 
-- `state`: trạng thái snapshot, ví dụ `SUCCESS`, `PARTIAL` hoặc `FAILED`.
-- `shards.total`: tổng shard được snapshot.
-- `shards.successful`: shard đã snapshot thành công.
-- `shards.failed`: shard thất bại.
-- `failures`: chi tiết lỗi nếu có.
-- Danh sách index và shard status.
+- `state`: snapshot status, e.g., `SUCCESS`, `PARTIAL`, or `FAILED`.
+- `shards.total`: total shards snapshotted.
+- `shards.successful`: shards snapshotted successfully.
+- `shards.failed`: failed shards.
+- `failures`: error details if any occurred.
+- List of indices and shard statuses.
 
-### 8.1. SUCCESS, PARTIAL và FAILED
+### 8.1. SUCCESS, PARTIAL, and FAILED
 
-| Trạng thái | Ý nghĩa | Hành động |
+| Status | Meaning | Action |
 |---|---|---|
-| `SUCCESS` | Snapshot hoàn thành theo phạm vi yêu cầu | Lưu metadata, kiểm tra index/feature states |
-| `PARTIAL` | Có shard hoặc phần dữ liệu không được snapshot đầy đủ | Điều tra failures; không coi là backup hoàn chỉnh |
-| `FAILED` | Snapshot thất bại | Sửa repository/cluster/index issue và tạo snapshot mới |
+| `SUCCESS` | Snapshot completed within requested scope | Record metadata, verify indices/feature states |
+| `PARTIAL` | Some shards or portions of data were not snapshotted completely | Investigate failures; do not treat as a complete backup |
+| `FAILED` | Snapshot failed | Fix repository/cluster/index issue and take a new snapshot |
 
-Không chỉ kiểm tra HTTP response của lệnh tạo snapshot. Một snapshot `PARTIAL` vẫn có thể tồn tại trong repository nhưng thiếu shard data. Với backup phục vụ DR, chỉ đánh dấu thành công khi trạng thái và phạm vi dữ liệu đáp ứng tiêu chí của runbook.
+Do not check only the HTTP response of the create snapshot call. A `PARTIAL` snapshot can still exist in the repository yet be missing shard data. For DR backups, mark a run successful only when status and data scope meet runbook criteria.
 
-### 8.2. Theo dõi snapshot đang chạy
+### 8.2. Monitoring running snapshots
 
-Có thể xem trạng thái snapshot đang thực thi:
+You can view status of snapshots currently executing:
 
 ```http
 GET _snapshot/_status
 ```
 
-Theo dõi thời gian, shard đang hoàn tất, shard thất bại và tải IO/network. Nếu snapshot kéo dài bất thường, kiểm tra dung lượng repository, network throughput, shard size, node pressure và snapshot concurrency.
+Monitor duration, completing shards, failed shards, and I/O/network load. If a snapshot takes unusually long, check repository space, network throughput, shard size, node pressure, and snapshot concurrency.
 
-### 8.3. Snapshot không thay thế kiểm tra restore
+### 8.3. Snapshots do not replace restore testing
 
-`SUCCESS` xác nhận thao tác snapshot hoàn tất theo engine, nhưng chưa chứng minh quy trình khôi phục của tổ chức hoạt động. Chỉ restore thử mới kiểm tra được quyền truy cập repository, version compatibility, mapping/plugin dependency và khả năng ứng dụng đọc dữ liệu sau phục hồi.
+`SUCCESS` confirms the snapshot operation finished from the engine's perspective, but it does not prove the organization's recovery process works. Only a test restore verifies repository access permissions, version compatibility, mapping/plugin dependencies, and the application's ability to read restored data.
 
-## 9. Snapshot chứa những gì?
+## 9. What does a snapshot contain?
 
-Snapshot có thể chứa index data, index metadata và cluster/feature metadata tùy tùy chọn. Cần phân biệt dữ liệu index với global state và cấu hình bên ngoài cluster.
+A snapshot can contain index data, index metadata, and cluster/feature metadata depending on options. Distinguish index data from global state and external cluster configurations.
 
-### 9.1. Index data và metadata
+### 9.1. Index data and metadata
 
-Thông thường snapshot của index chứa:
+Typically an index snapshot includes:
 
-- Lucene data của các shard.
-- Mapping và index settings liên quan.
-- Alias và metadata index cần thiết để restore.
-- Metadata về index/data stream theo snapshot format.
+- Lucene data of the shards.
+- Relevant mappings and index settings.
+- Aliases and index metadata required for restoration.
+- Index/data stream metadata per the snapshot format.
 
-Replica không phải một bản backup riêng. Snapshot lưu dữ liệu shard cần thiết để phục hồi index; khi restore, Elasticsearch có thể tạo replica theo setting và khả năng cluster đích.
+Replicas are not separate backups. A snapshot stores the shard data necessary to recover the index; during restore, Elasticsearch can recreate replicas according to settings and target cluster capacity.
 
 ### 9.2. Global cluster state
 
-Khi `include_global_state: true`, snapshot có thể chứa global state, bao gồm các cấu hình/metadata cấp cluster được hỗ trợ như persistent cluster settings, index templates, component templates, ingest pipelines, ILM policies và stored scripts.
+When `include_global_state: true`, the snapshot can include global state, covering supported cluster-level configurations/metadata such as persistent cluster settings, index templates, component templates, ingest pipelines, ILM policies, and stored scripts.
 
-Không phải mọi cấu hình của một deployment đều nằm trong global state. Đặc biệt, các thiết lập node-local và hạ tầng ngoài Elasticsearch cần được backup riêng.
+Not every deployment setting resides in global state. In particular, node-local settings and infrastructure outside Elasticsearch must be backed up separately.
 
-### 9.3. Feature states và system data
+### 9.3. Feature states and system data
 
-Elasticsearch có các feature state để backup dữ liệu hệ thống của một số tính năng, ví dụ security hoặc Kibana tùy phiên bản và feature được cài đặt. Dùng `feature_states` để chọn phạm vi cần thiết và đọc tài liệu version tương ứng.
+Elasticsearch provides feature states to back up system data of certain features, such as security or Kibana depending on the version and installed features. Use `feature_states` to choose the required scope and consult the corresponding version's documentation.
 
-Ví dụ chỉ định feature state:
+Example specifying feature states:
 
 ```http
 PUT _snapshot/es_fs_backup/platform-features-2026.11.29
@@ -382,36 +382,36 @@ PUT _snapshot/es_fs_backup/platform-features-2026.11.29
 }
 ```
 
-Tên feature state, điều kiện license và hành vi restore có thể thay đổi theo phiên bản. Không đoán tên feature state; kiểm tra API/docs của cluster. Nếu không muốn backup feature state nào, cấu hình danh sách rỗng theo semantics của API version đang dùng.
+Feature state names, licensing requirements, and restore behaviors can vary across versions. Do not guess feature state names; check cluster APIs/docs. If you do not want to back up any feature states, specify an empty or none list per the semantics of the API version in use.
 
-### 9.4. Những thứ cần backup riêng
+### 9.4. Items that require separate backup
 
-Snapshot không phải bản sao toàn bộ máy chủ hoặc deployment. Lập danh mục backup riêng cho:
+A snapshot is not a copy of the entire host or deployment. Maintain a separate backup inventory for:
 
-- `elasticsearch.yml`, `jvm.options` và cấu hình node-local.
-- Keystore, TLS certificates, private keys và credential bên ngoài.
-- Plugin binaries và custom plugin.
-- Cấu hình load balancer, DNS, firewall, network và storage.
-- Source code, deployment manifest, container image và automation scripts.
-- Secret/credential của repository và hệ thống xác thực bên ngoài.
-- Cấu hình ứng dụng, schema migration và dependency ngoài Elasticsearch.
+- `elasticsearch.yml`, `jvm.options`, and node-local configurations.
+- Keystore, TLS certificates, private keys, and external credentials.
+- Plugin binaries and custom plugins.
+- Load balancer, DNS, firewall, network, and storage configurations.
+- Source code, deployment manifests, container images, and automation scripts.
+- Repository secrets/credentials and external authentication systems.
+- Application configurations, schema migrations, and dependencies outside Elasticsearch.
 
-Không đưa secret thô vào file backup hoặc metadata snapshot. Dùng secret manager và quy trình bảo vệ phù hợp.
+Never put raw secrets into backup files or snapshot metadata. Use a secret manager and appropriate protection procedures.
 
-## 10. Restore snapshot: quy trình tổng quát
+## 10. Restoring a snapshot: general workflow
 
-Restore là thao tác ghi dữ liệu vào cluster đích. Trước khi chạy, xác định rõ:
+Restoring is an operation that writes data into a target cluster. Before running it, clarify:
 
-1. Restore vào cluster mới hay cluster đang phục vụ?
-2. Cần index nào, data stream nào và feature state nào?
-3. Có restore global state không?
-4. Tên index có bị trùng không?
-5. Cluster đích có version, plugin, analyzer và node capacity phù hợp không?
-6. Ứng dụng có thể chấp nhận dữ liệu tại thời điểm snapshot không?
+1. Are you restoring into a new cluster or a live cluster?
+2. Which indices, data streams, and feature states are needed?
+3. Should global state be restored?
+4. Will index names collide?
+5. Does the target cluster have compatible versions, plugins, analyzers, and node capacity?
+6. Can the application tolerate data as of the snapshot timestamp?
 
-### 10.1. Đăng ký repository ở cluster đích
+### 10.1. Registering the repository on the target cluster
 
-Cluster đích phải truy cập được cùng repository và đăng ký repository tương ứng. Với cluster DR chỉ đọc snapshot:
+The target cluster must be able to access the same repository and register it accordingly. For a DR cluster that only reads snapshots:
 
 ```http
 PUT _snapshot/es_fs_backup_dr
@@ -424,19 +424,19 @@ PUT _snapshot/es_fs_backup_dr
 }
 ```
 
-Đảm bảo mọi node liên quan có thể truy cập shared filesystem và repository không bị cluster khác ghi đồng thời.
+Ensure all relevant nodes can access the shared filesystem and the repository is not concurrently written to by another cluster.
 
-### 10.2. Liệt kê snapshot và kiểm tra nội dung
+### 10.2. Listing snapshots and inspecting contents
 
 ```http
 GET _snapshot/es_fs_backup_dr/_all
 ```
 
-Kiểm tra snapshot name, trạng thái, thời điểm, index list và version. Chọn đúng snapshot đáp ứng RPO và phạm vi phục hồi.
+Check snapshot name, state, timestamp, index list, and version. Choose the snapshot that meets RPO and recovery scope.
 
-### 10.3. Restore một index
+### 10.3. Restoring an index
 
-Ví dụ restore index orders vào tên khác để kiểm tra:
+Example restoring an orders index under a different name for inspection:
 
 ```http
 POST _snapshot/es_fs_backup_dr/orders-daily-2026.11.29/_restore
@@ -451,25 +451,25 @@ POST _snapshot/es_fs_backup_dr/orders-daily-2026.11.29/_restore
 }
 ```
 
-`rename_pattern` và `rename_replacement` giúp restore sang tên khác để kiểm tra hoặc tránh ghi đè index đang tồn tại. Setting override chỉ nên dùng khi hiểu tác động; ví dụ giảm replica cho cluster test nhỏ không có nghĩa phù hợp production.
+`rename_pattern` and `rename_replacement` let you restore to a different name for inspection or to avoid overwriting existing indices. Setting overrides should only be used when you understand their impact; for instance, reducing replicas for a small test cluster does not mean it is suitable for production.
 
-### 10.4. Index trùng tên
+### 10.4. Index name conflicts
 
-Elasticsearch không restore một index vào tên đang tồn tại. Các lựa chọn:
+Elasticsearch does not restore an index onto an existing name. Options:
 
-- Restore với tên mới bằng rename.
-- Đóng hoặc xóa index đích sau khi đã xác nhận backup và có kế hoạch rollback.
-- Restore vào cluster mới rồi chuyển traffic sau khi kiểm tra.
+- Restore under a new name using rename.
+- Close or delete the target index after confirming the backup and having a rollback plan.
+- Restore into a new cluster and switch traffic after verification.
 
-Không xóa index production chỉ để làm cho restore request chạy được. Trước khi thay thế index, xác định alias, data stream, write traffic, retention và khả năng rollback.
+Never delete a production index solely to make the restore request run. Before replacing an index, verify aliases, data streams, write traffic, retention, and rollback capability.
 
-## 11. Restore global state và feature states
+## 11. Restoring global state and feature states
 
-Restore index data và restore global state là hai quyết định khác nhau.
+Restoring index data and restoring global state are two distinct decisions.
 
-### 11.1. Restore index mà không ghi đè global state
+### 11.1. Restoring indices without overwriting global state
 
-Với restore một vài index vào cluster đang có dữ liệu:
+When restoring a few indices into a cluster that already holds data:
 
 ```http
 POST _snapshot/es_fs_backup_dr/orders-daily-2026.11.29/_restore
@@ -479,11 +479,11 @@ POST _snapshot/es_fs_backup_dr/orders-daily-2026.11.29/_restore
 }
 ```
 
-Đây thường là lựa chọn an toàn hơn khi mục tiêu là phục hồi index cụ thể. Global templates, ILM policies, ingest pipelines và cluster settings hiện tại vẫn được giữ theo trạng thái cluster đích; nếu index phụ thuộc chúng, cần xác minh tương thích.
+This is generally the safer choice when the goal is recovering specific indices. Current global templates, ILM policies, ingest pipelines, and cluster settings remain at the target cluster's state; if the index depends on them, verify compatibility.
 
-### 11.2. Restore global state
+### 11.2. Restoring global state
 
-Khi cần phục hồi cluster metadata cùng snapshot, có thể bật `include_global_state`:
+When you need to recover cluster metadata along with the snapshot, enable `include_global_state`:
 
 ```http
 POST _snapshot/es_fs_backup_dr/cluster-daily-2026.11.29/_restore
@@ -493,48 +493,48 @@ POST _snapshot/es_fs_backup_dr/cluster-daily-2026.11.29/_restore
 }
 ```
 
-Thao tác này có thể khôi phục metadata cấp cluster từ snapshot và ảnh hưởng cấu hình hiện tại. Không dùng trên cluster production đang hoạt động nếu chưa đánh giá xung đột template, persistent settings, ingest pipeline, ILM policy và các đối tượng cùng tên.
+This operation can restore cluster-level metadata from the snapshot and alter current configurations. Do not run it on a live production cluster without assessing conflicts with templates, persistent settings, ingest pipelines, ILM policies, and identically named objects.
 
-Với disaster recovery toàn cluster, thường restore vào cluster đích được chuẩn bị riêng, kiểm tra trước khi chuyển traffic.
+For full-cluster disaster recovery, restores are typically performed into a separately prepared target cluster and verified before switching traffic.
 
-### 11.3. Restore feature states
+### 11.3. Restoring feature states
 
-Feature states chứa dữ liệu hệ thống của các tính năng Elasticsearch/Kibana được hỗ trợ. Khi cần khôi phục chúng, chọn đúng feature state theo version và tài liệu chính thức. Không restore feature state một cách mù quáng vào cluster đang có dữ liệu hệ thống mới hơn hoặc khác môi trường.
+Feature states contain system data of supported Elasticsearch/Kibana features. When recovering them, choose the proper feature states according to the version and official documentation. Never blindly restore feature states into a cluster containing newer or different-environment system data.
 
-Đặc biệt, security feature state có thể chứa users, roles, API keys hoặc security metadata tùy version. Restore nhầm có thể làm thay đổi quyền truy cập và gây mất khả năng đăng nhập bằng credential hiện tại. Hãy có tài khoản break-glass và kế hoạch rollback trước khi thao tác.
+In particular, the security feature state may contain users, roles, API keys, or security metadata depending on version. Mistakenly restoring it can alter access permissions and lock out logins using current credentials. Have a break-glass account and rollback plan ready before proceeding.
 
-## 12. Tương thích phiên bản và dependency khi restore
+## 12. Version compatibility and dependencies during restore
 
-Snapshot gắn với version Elasticsearch tạo ra nó. Quy tắc quan trọng:
+A snapshot is tied to the Elasticsearch version that created it. Key rules:
 
-- Không restore snapshot từ phiên bản mới hơn vào cluster phiên bản cũ hơn.
-- Restore giữa các version phải tuân theo ma trận tương thích của Elastic.
-- Với nâng cấp major version, kiểm tra đường nâng cấp và snapshot compatibility trước khi thực hiện.
-- Cluster đích cần plugin/custom analyzer tương thích nếu index hoặc pipeline phụ thuộc chúng.
-- Cần đủ disk, shard capacity và tier phù hợp để phục hồi.
+- Do not restore a snapshot from a newer version into an older cluster.
+- Cross-version restores must follow Elastic's compatibility matrix.
+- For major version upgrades, verify upgrade paths and snapshot compatibility before proceeding.
+- The target cluster needs compatible plugins/custom analyzers if indices or pipelines depend on them.
+- Sufficient disk, shard capacity, and appropriate tiers are required for recovery.
 
-### 12.1. Vì sao không nên coi snapshot là file portable tùy ý?
+### 12.1. Why shouldn't snapshots be treated as arbitrary portable files?
 
-Snapshot repository có format và metadata được Elasticsearch quản lý. Không giải nén blob rồi tự ghép thành Lucene index. Dùng Restore API để engine kiểm tra và phục hồi dữ liệu.
+A snapshot repository uses a format and metadata managed by Elasticsearch. Do not unpack blobs to manually assemble a Lucene index. Use the Restore API so the engine validates and recovers the data.
 
-### 12.2. Dependency của index
+### 12.2. Index dependencies
 
-Một index có thể restore thành công nhưng ứng dụng vẫn lỗi nếu thiếu:
+An index may restore successfully while the application still fails if any of the following are missing:
 
-- Analyzer hoặc plugin tùy chỉnh.
-- Synonym set hoặc file cấu hình ngoài.
-- Ingest pipeline được gọi khi tiếp tục ghi.
-- Index template, component template và ILM policy.
-- Alias, data stream và write target được ứng dụng sử dụng.
-- Runtime field, stored script hoặc cấu hình search liên quan.
+- Custom analyzers or plugins.
+- Synonym sets or external configuration files.
+- Ingest pipelines invoked when writes resume.
+- Index templates, component templates, and ILM policies.
+- Aliases, data streams, and write targets used by the application.
+- Runtime fields, stored scripts, or related search configurations.
 
-Lập manifest dependency cùng backup runbook và kiểm tra chúng trong restore drill.
+Maintain a dependency manifest alongside the backup runbook and test them during restore drills.
 
-## 13. Kiểm tra sau restore
+## 13. Post-restore verification
 
-Restore API có thể trả `accepted` khi thao tác bắt đầu bất đồng bộ. Không coi response đó là bằng chứng dữ liệu đã sẵn sàng.
+The Restore API may return `accepted` when the operation starts asynchronously. Do not treat that response as proof that data is ready.
 
-### 13.1. Theo dõi recovery
+### 13.1. Monitoring recovery
 
 ```http
 GET _cat/recovery/orders-restore-*?v
@@ -542,16 +542,16 @@ GET _cluster/health/orders-restore-*?level=shards
 GET _cat/shards/orders-restore-*?v
 ```
 
-Kiểm tra:
+Verify:
 
-- Restore task đã hoàn tất.
-- Primary shard đã active.
-- Replica có thể còn unassigned nếu cluster test không có đủ node hoặc đã override replica count.
-- Không có shard failure hoặc allocation issue chưa xử lý.
+- Restore tasks have finished.
+- Primary shards are active.
+- Replicas may remain unassigned if the test cluster lacks enough nodes or replica count was overridden.
+- No unresolved shard failures or allocation issues remain.
 
-### 13.2. Xác minh dữ liệu
+### 13.2. Verifying data
 
-So sánh dữ liệu sau restore với tiêu chí của hệ thống:
+Compare restored data against system criteria:
 
 ```http
 GET orders-restore-*/_count
@@ -559,43 +559,43 @@ GET orders-restore-*/_mapping
 GET orders-restore-*/_settings
 ```
 
-Có thể kiểm tra:
+Checks can include:
 
-- Số document theo index hoặc tenant.
-- Mapping và analyzer.
-- Alias và index settings.
-- Một số document đại diện theo ID.
-- Aggregation hoặc query nghiệp vụ quan trọng.
-- Timestamp mới nhất và checkpoint nguồn.
+- Document count per index or tenant.
+- Mappings and analyzers.
+- Aliases and index settings.
+- Representative documents fetched by ID.
+- Critical business aggregations or queries.
+- Latest timestamps and source checkpoints.
 
-Count có thể khác với số document logic của ứng dụng nếu có soft delete, routing hoặc thay đổi dữ liệu sau thời điểm snapshot. So sánh bằng tiêu chí được định nghĩa trước.
+Counts may differ from logical application counts if soft deletes, routing, or data changes occurred after the snapshot timestamp. Compare using predefined criteria.
 
-### 13.3. Kiểm tra ứng dụng
+### 13.3. Verifying the application
 
-Trước khi chuyển traffic:
+Before switching traffic:
 
-1. Chạy smoke test search và indexing trên index restore.
-2. Kiểm tra alias/write alias trỏ đúng đích.
-3. Xác minh ingest pipeline và template.
-4. Kiểm tra authentication, authorization và TLS.
-5. Đo latency và error rate.
-6. Xác nhận consumer/producer có thể tiếp tục từ checkpoint phù hợp.
+1. Run search and indexing smoke tests against the restored index.
+2. Verify aliases/write aliases point to the right target.
+3. Verify ingest pipelines and templates.
+4. Verify authentication, authorization, and TLS.
+5. Measure latency and error rates.
+6. Confirm consumers/producers can resume from appropriate checkpoints.
 
-Chỉ chuyển traffic sau khi dữ liệu và dependency được xác minh.
+Switch traffic only after data and dependencies are verified.
 
-## 14. Xóa snapshot và retention
+## 14. Deleting snapshots and retention
 
-Xóa snapshot bằng Snapshot Delete API:
+Delete a snapshot using the Snapshot Delete API:
 
 ```http
 DELETE _snapshot/es_fs_backup/orders-daily-2026.11.01
 ```
 
-Elasticsearch quản lý blob được chia sẻ giữa các snapshot. Không tự xóa file repository để thực hiện retention.
+Elasticsearch manages blobs shared across snapshots. Never manually delete repository files to enforce retention.
 
 ### 14.1. Snapshot Lifecycle Management (SLM)
 
-SLM giúp lập lịch snapshot và retention policy. Ví dụ policy snapshot mỗi ngày:
+SLM helps schedule snapshots and retention policies. Example daily snapshot policy:
 
 ```http
 PUT _slm/policy/daily-orders-backup
@@ -615,19 +615,19 @@ PUT _slm/policy/daily-orders-backup
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `schedule`: lịch chạy theo cron.
-- `name`: tên snapshot được tạo theo ngày.
-- `repository`: repository đích.
-- `config`: phạm vi index và global state.
-- `expire_after`: thời gian tối đa giữ snapshot.
-- `min_count`: số snapshot tối thiểu giữ lại nếu policy retention áp dụng.
-- `max_count`: giới hạn số snapshot cần giữ.
+- `schedule`: cron schedule.
+- `name`: snapshot name generated by date.
+- `repository`: target repository.
+- `config`: index scope and global state setting.
+- `expire_after`: maximum duration to keep snapshots.
+- `min_count`: minimum number of snapshots retained if the retention policy applies.
+- `max_count`: upper limit on snapshots retained.
 
-Kiểm tra cú pháp cron, date math và giới hạn retention theo phiên bản cluster. SLM không thay thế kiểm tra snapshot result; cần alert khi snapshot thất bại hoặc retention không chạy.
+Verify cron syntax, date math, and retention limits for your cluster version. SLM does not replace snapshot result checks; configure alerts when snapshots fail or retention does not run.
 
-### 14.2. Kiểm tra SLM
+### 14.2. Checking SLM
 
 ```http
 GET _slm/status
@@ -635,347 +635,347 @@ GET _slm/policy
 GET _slm/stats
 ```
 
-Để chủ động chạy policy một lần:
+To manually run a policy once:
 
 ```http
 POST _slm/policy/daily-orders-backup/_execute
 ```
 
-Đây là thao tác thực thi snapshot ngay; chỉ gọi khi muốn kiểm thử hoặc chạy thủ công, không dùng trong monitoring định kỳ.
+This triggers a snapshot immediately; call it only when testing or running manually, not in periodic monitoring.
 
-### 14.3. Retention phải phù hợp RPO/RTO
+### 14.3. Retention must align with RPO/RTO
 
-Không đặt retention chỉ theo dung lượng. Xác định:
+Do not set retention solely by disk space. Determine:
 
-- Thời gian cần giữ để đáp ứng compliance/audit.
-- Số điểm phục hồi cần thiết trước khi lỗi được phát hiện.
-- Tốc độ thay đổi dữ liệu và dung lượng snapshot incremental.
-- Thời gian cần để điều tra và quyết định rollback.
-- Khả năng restore snapshot cũ theo version.
+- How long backups must be kept for compliance/auditing.
+- How many recovery points are needed before an error is detected.
+- Rate of data change and incremental snapshot storage size.
+- Time needed for investigation and rollback decisions.
+- Ability to restore older snapshots per version compatibility.
 
-Nếu dữ liệu bị xóa nhầm và lỗi chỉ được phát hiện sau 45 ngày, retention 30 ngày sẽ không đủ để phục hồi.
+If data is accidentally deleted and the error is only discovered after 45 days, a 30-day retention will be insufficient to recover.
 
-## 15. Thiết kế backup theo RPO và RTO
+## 15. Designing backups around RPO and RTO
 
-Backup cần gắn với mục tiêu phục hồi:
+Backups should tie directly to recovery objectives:
 
-- **RPO (Recovery Point Objective):** mức mất dữ liệu tối đa chấp nhận được, đo bằng thời gian từ điểm dữ liệu cuối cùng có thể phục hồi đến thời điểm sự cố.
-- **RTO (Recovery Time Objective):** thời gian tối đa chấp nhận để đưa dịch vụ trở lại hoạt động.
+- **RPO (Recovery Point Objective):** maximum acceptable data loss, measured as the time from the last recoverable data point to the incident.
+- **RTO (Recovery Time Objective):** maximum acceptable time to bring the service back online.
 
-Ví dụ:
+Examples:
 
-| Workload | RPO mục tiêu | RTO mục tiêu | Chiến lược gợi ý |
+| Workload | Target RPO | Target RTO | Suggested strategy |
 |---|---:|---:|---|
-| Catalog sản phẩm | 24 giờ | 4 giờ | Snapshot hằng ngày, test restore định kỳ |
-| Đơn hàng | 15 phút | 1 giờ | Snapshot thường xuyên hơn kết hợp event log/CDC |
-| Log phân tích | 24 giờ | 8 giờ | Snapshot theo ngày, retention theo yêu cầu phân tích |
+| Product catalog | 24 hours | 4 hours | Daily snapshots, periodic restore tests |
+| Orders | 15 minutes | 1 hour | More frequent snapshots combined with event log/CDC |
+| Analytics logs | 24 hours | 8 hours | Daily snapshots, retention per analytics needs |
 
-Đây là ví dụ mục tiêu, không phải cam kết hiệu năng. RPO/RTO thực tế phụ thuộc kích thước dữ liệu, repository throughput, shard count, node capacity và quy trình chuyển traffic.
+These are target examples, not performance guarantees. Actual RPO/RTO depends on data volume, repository throughput, shard count, node capacity, and traffic cutover procedures.
 
-### 15.1. Snapshot không tự tạo zero data loss
+### 15.1. Snapshots alone do not guarantee zero data loss
 
-Snapshot là điểm phục hồi tại một thời điểm. Các thay đổi sau thời điểm snapshot có thể không nằm trong bản backup đó.
+A snapshot is a point-in-time recovery point. Changes after the snapshot timestamp may not be in that backup.
 
-Nếu yêu cầu RPO thấp hơn chu kỳ snapshot, kết hợp:
+If required RPO is shorter than the snapshot interval, combine:
 
-- Event log hoặc message broker có retention.
-- Change Data Capture (CDC) từ hệ thống nguồn.
-- Replication hoặc cơ chế DR phù hợp.
-- Quy trình replay event sau khi restore.
+- An event log or message broker with retention.
+- Change Data Capture (CDC) from the source system.
+- Appropriate replication or DR mechanisms.
+- An event replay procedure after restore.
 
-Replica shard chỉ giúp availability khi node/shard copy gặp lỗi. Replica không phải backup độc lập vì thao tác delete hoặc update sai có thể được phản ánh trên cả primary và replica.
+Replica shards only help availability when a node/shard copy fails. Replicas are not independent backups because accidental deletes or bad updates propagate to both primary and replicas.
 
-### 15.2. Quy tắc 3-2-1 và failure domain
+### 15.2. The 3-2-1 rule and failure domains
 
-Một thiết kế backup có thể áp dụng nguyên tắc:
+A backup design can apply these principles:
 
-- Có nhiều bản dữ liệu ở các vị trí lưu trữ độc lập.
-- Dùng ít nhất hai loại failure domain/storage khác nhau khi phù hợp.
-- Có một bản ở vị trí khác vùng hoặc khác tài khoản bảo vệ trước sự cố diện rộng.
+- Maintain multiple data copies in independent storage locations.
+- Use at least two distinct failure domains/storage types when appropriate.
+- Keep one copy in a different region or account to protect against wide-area outages.
 
-Snapshot repository nằm cùng máy hoặc cùng ổ đĩa duy nhất với cluster không bảo vệ được trước mất máy/ổ đĩa đó. Cân nhắc object storage, cross-region copy hoặc backup account riêng theo khả năng nền tảng.
+A snapshot repository on the same host or single disk as the cluster does not protect against losing that host/disk. Consider object storage, cross-region copies, or a separate backup account depending on platform capabilities.
 
-### 15.3. Bảo vệ repository
+### 15.3. Protecting the repository
 
-- Giới hạn quyền ghi repository cho cluster backup được chỉ định.
-- Dùng IAM/role tối thiểu cho object storage.
-- Tách credential khỏi file cấu hình hoặc source code.
-- Bật encryption at rest và TLS theo yêu cầu.
-- Dùng bucket policy, versioning hoặc object lock khi nền tảng và quy trình hỗ trợ.
-- Giám sát dung lượng, request failure, latency và quyền truy cập.
-- Kiểm tra khả năng truy cập repository từ môi trường DR.
+- Restrict repository write permissions to the designated backup cluster.
+- Use least-privilege IAM/roles for object storage.
+- Separate credentials from configuration files or source code.
+- Enable encryption at rest and TLS as required.
+- Use bucket policies, versioning, or object lock when supported by the platform and workflow.
+- Monitor capacity, request failures, latency, and access permissions.
+- Verify repository accessibility from the DR environment.
 
-Không bật immutability/object lock mà chưa hiểu tương tác với snapshot deletion và retention. Cấu hình retention phải tương thích với chính sách bảo vệ object của storage.
+Do not enable immutability/object lock without understanding interactions with snapshot deletion and retention. Retention configuration must be compatible with the storage's object protection policy.
 
-## 16. Snapshot Lifecycle Management và lịch backup
+## 16. Snapshot Lifecycle Management and backup schedules
 
-Một policy SLM cần được kiểm tra như một thành phần production:
+An SLM policy must be verified like a production component:
 
-1. Repository tồn tại và verify thành công.
-2. Snapshot scope đúng index/data stream và feature state.
-3. Schedule chạy đúng timezone và lịch mong muốn.
-4. Snapshot name không bị trùng.
-5. Retention giữ đủ số recovery point.
-6. Policy có quyền thực hiện snapshot và retention.
-7. Alert phát hiện lần snapshot gần nhất quá cũ hoặc thất bại.
+1. Repository exists and verifies successfully.
+2. Snapshot scope covers the right indices/data streams and feature states.
+3. Schedule runs in the intended timezone and timing.
+4. Snapshot names do not collide.
+5. Retention preserves enough recovery points.
+6. Policy has permissions to execute snapshots and retention.
+7. Alerts detect when the latest snapshot is too old or fails.
 
-### 16.1. Xem snapshot gần nhất
+### 16.1. Viewing recent snapshots
 
 ```http
 GET _snapshot/es_fs_backup/_all
 ```
 
-Từ response, kiểm tra:
+From the response, check:
 
-- Thời điểm snapshot gần nhất.
-- Snapshot có `SUCCESS` không.
-- Index list có đủ phạm vi không.
-- Shard failure có bằng 0 không.
-- Version snapshot có phù hợp kế hoạch restore không.
+- Timestamp of the latest snapshot.
+- Whether the snapshot state is `SUCCESS`.
+- Whether the index list covers the full scope.
+- Whether shard failures equal 0.
+- Whether the snapshot version fits the restore plan.
 
-### 16.2. SLM stats và history
+### 16.2. SLM stats and history
 
-SLM stats cung cấp thông tin lần chạy, lần thành công/thất bại và retention. Dùng chúng để tạo alert:
+SLM stats provide run counts, successes/failures, and retention metrics. Use them to build alerts for:
 
-- Không có snapshot thành công trong cửa sổ kỳ vọng.
-- Snapshot gần nhất quá cũ so với RPO.
-- Tỷ lệ snapshot failure tăng.
-- Retention execution thất bại.
-- Repository tăng dung lượng bất thường.
+- No successful snapshot within the expected window.
+- Latest snapshot too old relative to RPO.
+- Rising snapshot failure rate.
+- Retention execution failures.
+- Unusual repository capacity growth.
 
-Đừng chỉ alert khi request snapshot trả lỗi. Một lịch SLM có thể không chạy vì policy bị dừng, cluster đang ở trạng thái không phù hợp hoặc scheduler không thực hiện như dự kiến.
+Do not alert only when a snapshot request returns an error. An SLM schedule may fail to run because the policy was stopped, the cluster is in an unsuitable state, or the scheduler did not execute as expected.
 
-## 17. Runbook disaster recovery
+## 17. Disaster recovery runbook
 
-Khi cluster chính mất khả năng phục vụ, mục tiêu là xác định điểm phục hồi phù hợp, đưa cluster đích lên, restore dữ liệu và chuyển traffic sau khi xác minh.
+When the primary cluster becomes unavailable, the goal is to identify an appropriate recovery point, bring up the target cluster, restore data, and switch traffic after verification.
 
 ```text
-Sự cố cluster chính
+Primary cluster incident
         |
         v
-Đánh giá phạm vi và RPO/RTO
+Assess scope and RPO/RTO
         |
         v
-Chọn repository và snapshot hợp lệ
+Select valid repository and snapshot
         |
         v
-Chuẩn bị cluster đích tương thích
+Prepare compatible target cluster
         |
         v
-Đăng ký repository read-only
+Register repository read-only
         |
         v
-Restore index/feature state cần thiết
+Restore required indices/feature states
         |
         v
-Theo dõi shard recovery
+Monitor shard recovery
         |
         v
-Kiểm tra dữ liệu và dependency
+Verify data and dependencies
         |
         v
-Replay event nếu cần
+Replay events if needed
         |
         v
-Chuyển traffic có kiểm soát
+Switch traffic in a controlled manner
         |
         v
-Theo dõi và ghi nhận incident
+Monitor and document incident
 ```
 
-### 17.1. Các bước thực hiện
+### 17.1. Execution steps
 
-1. **Tuyên bố incident:** xác định cluster, region, index và ứng dụng bị ảnh hưởng.
-2. **Chọn recovery point:** tìm snapshot mới nhất có trạng thái `SUCCESS`, đúng phạm vi và đáp ứng RPO.
-3. **Chuẩn bị cluster DR:** dùng version tương thích, cài plugin cần thiết, cấu hình node roles, disk, network và security.
-4. **Kết nối repository:** đăng ký read-only và verify quyền truy cập.
-5. **Restore:** restore index/data stream/feature state theo kế hoạch; tránh ghi đè global state ngoài dự kiến.
-6. **Xác minh:** kiểm tra shard, document, mapping, alias, template và application smoke test.
-7. **Bù dữ liệu:** replay event/CDC từ checkpoint nếu RPO yêu cầu.
-8. **Chuyển traffic:** cập nhật endpoint, DNS hoặc load balancer theo change plan.
-9. **Theo dõi:** kiểm tra latency, error rate, indexing backlog và cluster health.
-10. **Đóng incident:** ghi recovery point, thời gian restore, dữ liệu thiếu và bài học.
+1. **Declare incident:** identify affected cluster, region, indices, and applications.
+2. **Choose recovery point:** locate the latest `SUCCESS` snapshot matching scope and meeting RPO.
+3. **Prepare DR cluster:** use a compatible version, install required plugins, configure node roles, disks, networking, and security.
+4. **Connect repository:** register as read-only and verify access permissions.
+5. **Restore:** restore indices/data streams/feature states per plan; avoid unintended global state overwrites.
+6. **Verify:** check shards, documents, mappings, aliases, templates, and application smoke tests.
+7. **Catch up data:** replay events/CDC from checkpoint if required by RPO.
+8. **Switch traffic:** update endpoints, DNS, or load balancers per change plan.
+9. **Monitor:** inspect latency, error rate, indexing backlog, and cluster health.
+10. **Close incident:** record recovery point, restore duration, missing data, and lessons learned.
 
-### 17.2. Không để hai cluster cùng ghi vào một repository
+### 17.2. Never let two clusters write to the same repository
 
-Khi chuyển từ cluster chính sang DR, quản lý quyền ghi repository như một bước failover có kiểm soát. Nếu cluster cũ vẫn còn hoạt động, bảo đảm nó không tiếp tục ghi snapshot khi cluster DR được chuyển sang writer. Một repository không được đồng thời có nhiều cluster ghi.
+When failing over from primary to DR, manage repository write access as a controlled failover step. If the old cluster is still running, ensure it stops writing snapshots when the DR cluster becomes the writer. One repository must never have multiple concurrent writers.
 
-### 17.3. Failback về cluster chính
+### 17.3. Failback to the primary cluster
 
-Failback cũng là một migration, không chỉ đổi DNS về cluster cũ:
+Failback is also a migration, not just switching DNS back to the old cluster:
 
-- Xác định dữ liệu mới phát sinh trên DR.
-- Đồng bộ hoặc replay dữ liệu về cluster chính theo chiến lược đã chọn.
-- Xác nhận version, mapping, alias và policy tương thích.
-- Chọn cửa sổ cutover và kiểm soát write traffic.
-- Giữ lại snapshot/backup của DR trước khi thay đổi.
-- Chuyển traffic và quan sát sau cutover.
+- Identify new data generated on DR.
+- Sync or replay data back to the primary cluster per the chosen strategy.
+- Confirm versions, mappings, aliases, and policies are compatible.
+- Pick a cutover window and control write traffic.
+- Keep a DR snapshot/backup before making changes.
+- Switch traffic and observe after cutover.
 
-Không khởi động lại cluster cũ rồi cho hai cluster cùng nhận write nếu chưa có cơ chế đồng bộ và conflict resolution.
+Never restart the old cluster and let both clusters accept writes simultaneously without synchronization and conflict resolution mechanisms.
 
-## 18. Restore drill: chứng minh backup có thể dùng được
+## 18. Restore drill: proving backups are usable
 
-Một backup chỉ có giá trị khi tổ chức đã thử restore thành công. Restore drill cần chạy định kỳ trong môi trường cách ly.
+A backup is only valuable once the organization has tested restoring it successfully. Restore drills must run periodically in an isolated environment.
 
-### 18.1. Kịch bản kiểm thử
+### 18.1. Test scenario
 
-1. Chọn snapshot từ lịch backup production.
-2. Tạo cluster test hoặc namespace cô lập có version tương thích.
-3. Đăng ký repository read-only.
-4. Restore một index quan trọng với tên mới.
-5. Kiểm tra shard recovery và cluster health.
-6. So sánh count, mapping, settings, alias và một tập document đại diện.
-7. Chạy query nghiệp vụ, aggregation và smoke test ứng dụng.
-8. Đo thời gian từ lúc bắt đầu restore đến khi sẵn sàng phục vụ.
-9. Ghi lại lỗi, thời gian và dung lượng thực tế.
-10. Xóa tài nguyên test theo quy trình và giữ báo cáo drill.
+1. Pick a snapshot from the production backup schedule.
+2. Create a test cluster or isolated namespace with a compatible version.
+3. Register the repository read-only.
+4. Restore a critical index under a new name.
+5. Verify shard recovery and cluster health.
+6. Compare counts, mappings, settings, aliases, and a representative set of documents.
+7. Run business queries, aggregations, and application smoke tests.
+8. Measure elapsed time from restore start until ready to serve.
+9. Record errors, durations, and actual storage used.
+10. Delete test resources per procedure and retain the drill report.
 
-### 18.2. Đo RPO và RTO thực tế
+### 18.2. Measuring actual RPO and RTO
 
-- RPO thực tế: khoảng thời gian giữa thời điểm sự cố giả lập và recovery point được chọn, cộng với dữ liệu có thể replay.
-- RTO thực tế: thời gian chuẩn bị cluster, restore, recovery shard, validation và cutover.
+- Actual RPO: the time interval between the simulated incident timestamp and the chosen recovery point, along with replayable data.
+- Actual RTO: time to provision the cluster, restore, recover shards, validate, and cut over.
 
-So sánh số đo với mục tiêu. Nếu restore 2 TB mất 6 giờ nhưng RTO cam kết là 1 giờ, cần thay đổi kiến trúc, capacity, repository throughput hoặc quy trình vận hành.
+Compare measurements against targets. If restoring 2 TB takes 6 hours while committed RTO is 1 hour, adjust architecture, capacity, repository throughput, or operational procedures.
 
-### 18.3. Kiểm tra các failure mode khác nhau
+### 18.3. Testing different failure modes
 
-Không chỉ test restore một index. Hãy kiểm tra:
+Do not test restoring only a single index. Test:
 
-- Mất một index hoặc xóa nhầm document hàng loạt.
-- Mất một node hoặc một availability zone.
-- Mất toàn bộ cluster/region.
-- Repository credential hết hạn hoặc storage tạm thời không truy cập được.
-- Snapshot partial hoặc thiếu feature state.
-- Restore sang cluster version mới hơn.
-- Security feature state cần phục hồi.
+- Loss of an index or mass accidental document deletion.
+- Loss of a node or an availability zone.
+- Loss of an entire cluster/region.
+- Expired repository credentials or temporarily unreachable storage.
+- Partial snapshots or missing feature states.
+- Restoring into a newer cluster version.
+- Recovering the Security feature state.
 
-Không diễn tập phá hủy trên production. Dùng cluster test và snapshot đại diện; bảo vệ repository backup gốc khỏi các thao tác cleanup của môi trường test.
+Never run destructive drills on production. Use a test cluster and representative snapshots; protect the original backup repository from test cleanup operations.
 
-## 19. Bảo mật và quản lý quyền backup
+## 19. Security and backup permission management
 
-Snapshot repository có thể chứa dữ liệu nghiệp vụ, thông tin cá nhân, security metadata và nội dung index. Bảo vệ repository như dữ liệu production.
+A snapshot repository can contain business data, personal data, security metadata, and index contents. Protect the repository like production data.
 
-- Dùng quyền tối thiểu cho tài khoản Elasticsearch và cloud storage.
-- Tách role tạo snapshot, đọc snapshot và xóa snapshot nếu mô hình vận hành cho phép.
-- Hạn chế ai có thể restore global state hoặc security feature state.
-- Bảo vệ repository credential trong secure keystore/secret manager.
-- Bật TLS khi truyền dữ liệu và encryption at rest.
-- Audit thao tác tạo, restore, xóa và thay đổi repository.
-- Dùng storage policy chống xóa nhầm hoặc ransomware khi phù hợp.
-- Kiểm tra quyền của cluster DR trước ngày xảy ra sự cố.
+- Use least-privilege permissions for Elasticsearch accounts and cloud storage.
+- Separate roles for creating snapshots, reading snapshots, and deleting snapshots where the operating model allows.
+- Restrict who can restore global state or the security feature state.
+- Protect repository credentials in a secure keystore/secret manager.
+- Enable TLS in transit and encryption at rest.
+- Audit create, restore, delete, and repository modification actions.
+- Use storage policies protecting against accidental deletion or ransomware where appropriate.
+- Verify DR cluster permissions before an incident occurs.
 
-Không đưa access key, password, token hoặc private key vào snapshot metadata, shell history, script chia sẻ hay ticket incident.
+Never put access keys, passwords, tokens, or private keys into snapshot metadata, shell history, shared scripts, or incident tickets.
 
-## 20. Lỗi thường gặp và cách xử lý
+## 20. Common errors and troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Repository registration thất bại | Sai type, path hoặc plugin | Kiểm tra repository type và cấu hình plugin |
-| Filesystem repository verify thất bại | `path.repo` chưa có trên node hoặc mount/permission sai | Kiểm tra config, mount path và quyền user Elasticsearch |
-| Snapshot báo `PARTIAL` | Có shard không snapshot được | Đọc `failures`, kiểm tra primary shard và tạo snapshot mới sau khi sửa |
-| Snapshot chạy rất lâu | Repository/network chậm, shard lớn hoặc cluster bận | Kiểm tra IO, throughput, concurrency và resource pressure |
-| Không tìm thấy snapshot ở cluster DR | Repository path/credential khác hoặc cluster không truy cập cùng storage | Đăng ký đúng repository, kiểm tra quyền và location |
-| Restore báo index đã tồn tại | Tên index đích bị trùng | Restore với rename hoặc xử lý index đích theo change plan |
-| Restore global state gây xung đột | Snapshot có metadata khác cluster hiện tại | Restore vào cluster cô lập hoặc tắt global state khi chỉ cần index |
-| Restore thất bại vì version | Cluster đích cũ hơn hoặc đường version không hỗ trợ | Chọn cluster version tương thích, không downgrade snapshot |
-| Index restore nhưng ứng dụng lỗi | Thiếu plugin, analyzer, pipeline, alias hoặc template | Triển khai dependency và chạy smoke test |
-| Replica unassigned sau restore | Cluster đích thiếu node hoặc replica setting quá cao | Kiểm tra allocation và capacity; điều chỉnh theo mục tiêu |
-| Repository đầy | Retention không chạy hoặc snapshot tăng nhanh | Kiểm tra SLM, dung lượng và chính sách retention; không xóa blob thủ công |
-| Snapshot deletion không giải phóng nhiều dung lượng | Blob còn được snapshot khác tham chiếu | Đây là hành vi incremental/shared blob; kiểm tra retention tổng thể |
-| Restore security state làm đổi credential | Feature state security được restore | Dùng break-glass account và quy trình security recovery |
-| Copy path.data không khởi động được | File/metadata không nhất quán hoặc node/version mismatch | Dùng Snapshot and Restore API và DR procedure |
+| Repository registration fails | Wrong type, path, or plugin | Verify repository type and plugin configuration |
+| Filesystem repository verify fails | Missing `path.repo` on nodes or wrong mount/permissions | Verify config, mount path, and Elasticsearch user permissions |
+| Snapshot reports `PARTIAL` | Some shards could not be snapshotted | Inspect `failures`, check primary shards, and create a new snapshot after fixing |
+| Snapshot runs very slowly | Slow repository/network, large shards, or busy cluster | Check I/O, throughput, concurrency, and resource pressure |
+| Snapshots not found on DR cluster | Different repository path/credentials or cluster cannot access the same storage | Register the exact repository, verify permissions and location |
+| Restore reports index already exists | Target index name collision | Restore with rename or handle the target index per change plan |
+| Global state restore causes conflicts | Snapshot has metadata differing from current cluster | Restore into an isolated cluster or disable global state when only indices are needed |
+| Restore fails due to version | Target cluster is older or version path is unsupported | Choose a compatible cluster version; do not downgrade snapshots |
+| Index restores but application fails | Missing plugins, analyzers, pipelines, aliases, or templates | Deploy dependencies and run smoke tests |
+| Replicas unassigned after restore | Target cluster lacks nodes or replica setting is too high | Check allocation and capacity; adjust to match target |
+| Repository full | Retention not running or rapid snapshot growth | Check SLM, disk space, and retention policies; do not delete blobs manually |
+| Snapshot deletion frees little space | Blobs are still referenced by other snapshots | Expected incremental/shared blob behavior; review overall retention |
+| Restoring security state changes credentials | Security feature state was restored | Use break-glass account and security recovery procedure |
+| Copied `path.data` fails to start | Inconsistent files/metadata or node/version mismatch | Use Snapshot and Restore API and DR procedures |
 
-## 21. Checklist backup và restore
+## 21. Backup and restore checklist
 
 **Repository**
 
-- Repository nằm ngoài failure domain của cluster?
-- Tất cả node cần thiết truy cập được repository?
-- Repository verify thành công?
-- Chỉ một cluster có quyền ghi repository tại một thời điểm?
-- Credential được lưu an toàn và có thể truy cập trong DR?
+- Is the repository outside the cluster's failure domain?
+- Can all required nodes access the repository?
+- Does repository verify succeed?
+- Does only one cluster have write access to the repository at a time?
+- Are credentials stored securely and accessible during DR?
 
 **Snapshot**
 
-- Snapshot scope đúng index/data stream/feature state?
-- Global state có được bật/tắt theo mục tiêu?
-- Snapshot có trạng thái `SUCCESS` và không có shard failure?
-- Snapshot metadata có environment, purpose và backup run ID?
-- Có alert khi snapshot quá cũ hoặc thất bại?
+- Does the snapshot scope match required indices/data streams/feature states?
+- Is global state enabled/disabled per the goal?
+- Does the snapshot have state `SUCCESS` with zero shard failures?
+- Does snapshot metadata include environment, purpose, and backup run ID?
+- Are alerts configured if the snapshot is too old or fails?
 
 **Restore**
 
-- Cluster đích có version tương thích?
-- Plugin, analyzer, template, pipeline và alias đã sẵn sàng?
-- Có kiểm soát index name conflict?
-- Global state và feature states có được restore có chủ đích?
-- Shard recovery và application smoke test đã PASS?
+- Is the target cluster on a compatible version?
+- Are plugins, analyzers, templates, pipelines, and aliases ready?
+- Are index name conflicts controlled?
+- Are global state and feature states restored intentionally?
+- Have shard recovery and application smoke tests PASSED?
 
 **Disaster recovery**
 
-- RPO/RTO đã được xác định và đo thực tế?
-- Có repository ở failure domain khác?
-- Có event replay/CDC nếu snapshot interval không đáp ứng RPO?
-- Restore drill được thực hiện định kỳ?
-- Runbook, người chịu trách nhiệm và quyền truy cập đã được kiểm tra?
+- Are RPO/RTO defined and measured in practice?
+- Is there a repository in another failure domain?
+- Is event replay/CDC in place if the snapshot interval exceeds RPO?
+- Are restore drills conducted periodically?
+- Have runbooks, owners, and access permissions been verified?
 
-## 22. Bài tập thực hành và câu hỏi tự kiểm tra
+## 22. Hands-on exercises and self-check questions
 
-### Bài tập 1 — So sánh snapshot với copy data path
+### Exercise 1 — Comparing snapshots with copying the data path
 
-Vẽ sơ đồ `path.data` của một node và snapshot repository. Giải thích những file nào thay đổi trong lúc indexing/merge và vì sao copy trực tiếp có thể tạo một bản không nhất quán. Trình bày khác biệt giữa shared filesystem repository và data path.
+Diagram a node's `path.data` alongside a snapshot repository. Explain which files change during indexing/merging and why direct copying can produce an inconsistent backup. Explain the difference between a shared filesystem repository and the data path.
 
-### Bài tập 2 — Tạo filesystem repository
+### Exercise 2 — Creating a filesystem repository
 
-1. Cấu hình `path.repo` trên cluster lab.
-2. Restart node theo quy trình phù hợp.
-3. Đăng ký `fs` repository.
-4. Gọi Verify Repository API.
-5. Ghi lại lỗi nếu một node không truy cập được mount path.
+1. Configure `path.repo` on a lab cluster.
+2. Restart nodes following the appropriate procedure.
+3. Register an `fs` repository.
+4. Call the Verify Repository API.
+5. Record the error if one node cannot access the mount path.
 
-### Bài tập 3 — Snapshot và đọc status
+### Exercise 3 — Snapshotting and inspecting status
 
-Tạo index có dữ liệu mẫu, tạo snapshot với `wait_for_completion=true`, sau đó đọc snapshot metadata và shard status. Thử một trường hợp index không tồn tại để so sánh `ignore_unavailable`.
+Create an index with sample data, take a snapshot with `wait_for_completion=true`, then inspect snapshot metadata and shard status. Test a nonexistent index case to compare `ignore_unavailable`.
 
-### Bài tập 4 — Restore với rename
+### Exercise 4 — Restoring with rename
 
-Restore một index sang tên mới. Kiểm tra count, mapping, settings và query. Thử restore vào tên đang tồn tại để quan sát conflict, sau đó dùng rename.
+Restore an index under a new name. Verify count, mapping, settings, and queries. Attempt restoring to an existing name to observe the conflict, then use rename.
 
-### Bài tập 5 — SLM retention
+### Exercise 5 — SLM retention
 
-Tạo policy snapshot hằng ngày với retention. Kiểm tra policy, stats và lần thực thi. Thiết lập cảnh báo khi không có snapshot thành công trong cửa sổ RPO.
+Create a daily snapshot policy with retention. Check the policy, stats, and execution run. Set up an alert when no successful snapshot occurs within the RPO window.
 
-### Bài tập 6 — Restore drill
+### Exercise 6 — Restore drill
 
-Dùng repository read-only trên cluster test, restore index quan trọng, chạy smoke test và đo thời gian. Tính RPO/RTO thực tế rồi so sánh với mục tiêu.
+Use a read-only repository on a test cluster, restore a critical index, run smoke tests, and measure elapsed time. Calculate actual RPO/RTO and compare against targets.
 
-### Câu hỏi
+### Questions
 
-1. Vì sao copy `path.data` khi Elasticsearch đang chạy không an toàn?
-2. Snapshot repository khác `path.data` ở đâu?
-3. Snapshot incremental tái sử dụng segment như thế nào?
-4. Vì sao không được xóa blob trong repository bằng OS?
-5. Snapshot có dừng indexing/search không?
-6. Snapshot shard-level có đồng nghĩa transaction nhất quán trên mọi index không?
-7. Khi nào cần `include_global_state`?
-8. Feature states khác global state như thế nào?
-9. Vì sao snapshot `PARTIAL` không nên được coi là backup hoàn chỉnh?
-10. Vì sao restore cần version tương thích?
-11. Vì sao không restore global state tùy tiện vào cluster production đang hoạt động?
-12. Replica shard có thay thế snapshot không?
-13. RPO và RTO được đo như thế nào?
-14. Vì sao restore drill cần chạy định kỳ?
+1. Why is copying `path.data` while Elasticsearch is running unsafe?
+2. How does a snapshot repository differ from `path.data`?
+3. How do incremental snapshots reuse segments?
+4. Why must blobs inside a repository never be deleted via the OS?
+5. Do snapshots stop indexing and search?
+6. Does a shard-level snapshot equal a consistent cross-index transaction?
+7. When is `include_global_state` needed?
+8. How do feature states differ from global state?
+9. Why should a `PARTIAL` snapshot not be treated as a complete backup?
+10. Why does restore require compatible versions?
+11. Why shouldn't global state be arbitrarily restored into a live production cluster?
+12. Do replica shards replace snapshots?
+13. How are RPO and RTO measured?
+14. Why must restore drills be run periodically?
 
-## 23. Tài liệu tham khảo chính thức
+## 23. Official references
 
-- [Snapshot and restore](https://www.elastic.co/docs/deploy-manage/tools/snapshot-and-restore): tổng quan snapshot repository và restore.
-- [Register a snapshot repository](https://www.elastic.co/docs/deploy-manage/tools/snapshot-and-restore/register-snapshot-repository): đăng ký repository.
-- [Create a snapshot](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-snapshot-create): tạo snapshot bằng API.
-- [Get snapshot information](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-snapshot-get): đọc metadata snapshot.
-- [Snapshot status API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-snapshot-status): kiểm tra shard status.
-- [Restore a snapshot](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-snapshot-restore): restore index và cluster state.
-- [Snapshot Lifecycle Management](https://www.elastic.co/docs/manage-data/lifecycle/snapshot-restore): lập lịch snapshot và retention.
-- [Snapshot repository cleanup](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-snapshot-cleanup-repository): kiểm tra/dọn repository bằng API được hỗ trợ.
-- [Snapshot and restore troubleshooting](https://www.elastic.co/docs/troubleshoot/elasticsearch/snapshot-restore): xử lý repository, snapshot và restore failures.
+- [Snapshot and restore](https://www.elastic.co/docs/deploy-manage/tools/snapshot-and-restore): overview of snapshot repositories and restore.
+- [Register a snapshot repository](https://www.elastic.co/docs/deploy-manage/tools/snapshot-and-restore/register-snapshot-repository): registering repositories.
+- [Create a snapshot](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-snapshot-create): creating snapshots via API.
+- [Get snapshot information](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-snapshot-get): reading snapshot metadata.
+- [Snapshot status API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-snapshot-status): checking shard status.
+- [Restore a snapshot](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-snapshot-restore): restoring indices and cluster state.
+- [Snapshot Lifecycle Management](https://www.elastic.co/docs/manage-data/lifecycle/snapshot-restore): scheduling snapshots and retention.
+- [Snapshot repository cleanup](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-snapshot-cleanup-repository): checking/cleaning repositories with supported APIs.
+- [Snapshot and restore troubleshooting](https://www.elastic.co/docs/troubleshoot/elasticsearch/snapshot-restore): resolving repository, snapshot, and restore failures.
 
-**Ghi nhớ:** Snapshot là cơ chế backup được Elasticsearch quản lý, lưu vào repository độc lập và hỗ trợ incremental theo shard/segment. Copy trực tiếp `path.data` khi node đang chạy không bảo đảm nhất quán và không thay thế Snapshot API. Hãy xác minh repository, kiểm tra trạng thái từng shard, quản lý global state/feature states có chủ đích, restore trên cluster tương thích và diễn tập phục hồi định kỳ để chứng minh RPO/RTO.
+**Remember:** Snapshots are an Elasticsearch-managed backup mechanism stored in an independent repository and supporting shard/segment-level incrementals. Directly copying `path.data` while a node runs does not guarantee consistency and does not replace the Snapshot API. Always verify repositories, inspect per-shard status, manage global state/feature states intentionally, restore onto compatible clusters, and drill recovery regularly to prove RPO/RTO.

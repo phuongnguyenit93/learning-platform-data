@@ -1,10 +1,10 @@
-# Lỗi cú pháp
+# Syntax Errors
 
-## 1. Lỗi cú pháp trong DSL là gì?
+## 1. What is a syntax error in a DSL?
 
-Lỗi cú pháp (syntax error) xảy ra khi chuỗi token của chương trình không tuân theo cấu trúc mà ngữ pháp (grammar) của ngôn ngữ cho phép. Lexer có thể đã nhận diện được các token, nhưng parser không thể ghép chúng thành một cấu trúc hợp lệ theo grammar.
+A syntax error occurs when a program's token sequence does not follow the structure permitted by the language's grammar. The lexer may have recognized the tokens, yet the parser cannot assemble them into a valid construct according to the grammar.
 
-Ví dụ, một DSL khai báo rule bằng cặp ngoặc nhọn:
+For example, suppose a DSL declares a rule using curly braces:
 
 ~~~text
 rule discount {
@@ -13,7 +13,7 @@ rule discount {
 }
 ~~~
 
-Nếu thiếu dấu ngoặc mở:
+If the opening brace is missing:
 
 ~~~text
 rule discount
@@ -22,30 +22,30 @@ rule discount
 }
 ~~~
 
-Parser có thể báo lỗi vì gặp từ khóa when ở vị trí mà grammar yêu cầu dấu mở block. Vấn đề nằm ở cấu trúc câu lệnh, không phải ở ý nghĩa nghiệp vụ của điều kiện.
+The parser may report an error because it encountered the keyword `when` where the grammar requires a block-opening brace. The problem lies in statement structure, not in the business meaning of the condition.
 
-Một ví dụ khác:
+Another example:
 
 ~~~text
 let total = price + ;
 ~~~
 
-Sau toán tử cộng, parser cần một biểu thức nhưng gặp dấu chấm phẩy. Chuỗi token không thể tạo thành một biểu thức gán hợp lệ.
+After the addition operator, the parser expects an expression but encounters a semicolon. The token sequence cannot form a valid assignment expression.
 
-Lỗi cú pháp cần được phân biệt với:
+Syntax errors must be distinguished from:
 
-- **Lỗi từ vựng (lexical error):** một ký tự hoặc lexeme không khớp với token hợp lệ, ví dụ ký tự @ không được DSL hỗ trợ.
-- **Lỗi cú pháp (syntax error):** các token hợp lệ xuất hiện sai thứ tự hoặc thiếu thành phần theo grammar.
-- **Lỗi ngữ nghĩa tĩnh (static semantic error):** cấu trúc đúng nhưng tên, kiểu hoặc ràng buộc không hợp lệ, ví dụ dùng biến chưa khai báo.
-- **Lỗi runtime:** chương trình đã được phân tích và kiểm tra nhưng thất bại khi chạy, ví dụ dịch vụ ngoài không phản hồi.
+- **Lexical error:** a character or lexeme does not match any valid token, e.g., the `@` character is unsupported by the DSL.
+- **Syntax error:** valid tokens appear in the wrong order or are missing components according to the grammar.
+- **Static semantic error:** the structure is valid, but a name, type, or constraint is invalid, e.g., using an undeclared variable.
+- **Runtime error:** the program passed parsing and checking, yet fails during execution, e.g., an external service does not respond.
 
-Phân loại đúng giúp compiler đưa ra thông báo phù hợp và người viết biết nên sửa token, cấu trúc hay quy tắc nghiệp vụ.
+Proper classification helps the compiler emit appropriate messages and lets the author know whether to fix tokens, structure, or business rules.
 
-## 2. Vai trò của grammar và parser
+## 2. Role of grammar and parser
 
-Grammar mô tả những chuỗi token nào được xem là chương trình hợp lệ. Parser đọc token do lexer phát ra và kiểm tra chúng theo các quy tắc đó.
+The grammar describes which token sequences are considered valid programs. The parser reads tokens emitted by the lexer and checks them against those rules.
 
-Một grammar giản lược cho DSL rule có thể viết:
+A simplified grammar for a rule DSL might be written as:
 
 ~~~ebnf
 program     = { ruleDeclaration } ;
@@ -59,43 +59,43 @@ argumentList
             = expression, { ",", expression } ;
 ~~~
 
-Grammar quy định một rule có từ khóa rule, tên, block, điều kiện when, hành động then và dấu đóng. Nếu người dùng viết then trước when, parser có thể phát hiện thứ tự sai.
+The grammar specifies that a rule consists of the keyword `rule`, a name, a block, a `when` condition, a `then` action, and a closing brace. If a user writes `then` before `when`, the parser can detect the incorrect order.
 
-Quy trình phát hiện lỗi cú pháp thường diễn ra như sau:
+The syntax error detection process typically proceeds as follows:
 
 ~~~mermaid
 flowchart TD
-    A["Mã nguồn DSL"] --> B["Lexer"]
-    B --> C["Chuỗi token"]
+    A["DSL Source Code"] --> B["Lexer"]
+    B --> C["Token Stream"]
     C --> D["Parser"]
-    D --> E{"Có khớp grammar?"}
-    E -->|Có| F["AST"]
-    E -->|Không| G["Syntax diagnostic"]
-    G --> H["Recovery nếu được hỗ trợ"]
+    D --> E{"Matches grammar?"}
+    E -->|Yes| F["AST"]
+    E -->|No| G["Syntax diagnostic"]
+    G --> H["Recovery if supported"]
     H --> D
 ~~~
 
-Parser có thể dùng các chiến lược như recursive descent, LL, LR, LALR, PEG hoặc parser generator. Cách triển khai khác nhau nhưng mục tiêu chung là xác định cấu trúc hợp lệ và chỉ ra nơi đầu vào không phù hợp.
+Parsers may use strategies such as recursive descent, LL, LR, LALR, PEG, or a parser generator. Implementations vary, but the common goal is to validate structure and point out where input fails to conform.
 
-Parser thường phát hiện lỗi ở vị trí token đầu tiên không thể tiếp tục theo trạng thái hiện tại. Vị trí này không phải lúc nào cũng chính là nơi người dùng bắt đầu sai. Ví dụ, dấu chấm phẩy có thể là token khiến parser nhận ra lỗi, trong khi nguyên nhân thực sự là người viết quên một biểu thức trước đó.
+A parser usually detects an error at the first token that cannot continue from its current state. That position is not always where the user originally made the mistake. For example, a semicolon might be the token where the parser realizes an error occurred, while the actual root cause is that the author omitted an expression earlier.
 
-## 3. Những nguyên nhân phổ biến gây lỗi cú pháp
+## 3. Common causes of syntax errors
 
-Lỗi cú pháp thường đến từ một số nhóm:
+Syntax errors typically fall into several categories:
 
-| Nhóm lỗi | Ví dụ | Vấn đề |
+| Error category | Example | Issue |
 |---|---|---|
-| Thiếu token bắt buộc | Thiếu dấu đóng ngoặc hoặc block | Cấu trúc chưa được đóng |
-| Thừa token | Có thêm dấu phẩy hoặc chấm phẩy | Token không được phép ở vị trí đó |
-| Sai thứ tự | Viết then trước when | Các thành phần không theo grammar |
-| Sai dấu phân cách | Dùng dấu hai chấm thay vì dấu bằng | Token không đúng loại mà grammar yêu cầu |
-| Biểu thức chưa hoàn chỉnh | price + ; | Thiếu toán hạng |
-| Khối lồng nhau sai | Đóng block ngoài trước block trong | Cấu trúc lồng không cân bằng |
-| Danh sách sai | Hai dấu phẩy liên tiếp | Thiếu phần tử giữa các dấu phân cách |
-| Khai báo thiếu thành phần | function total( | Thiếu tham số đóng hoặc thân hàm |
-| Cú pháp literal sai | Chuỗi không có dấu nháy đóng | Token hoặc cấu trúc literal không hoàn chỉnh |
+| Missing required token | Missing closing parenthesis or brace | Unclosed construct |
+| Extra token | Extra comma or semicolon | Token not allowed at that position |
+| Wrong order | Writing `then` before `when` | Components violate grammar order |
+| Wrong delimiter | Using a colon instead of an equals sign | Token kind does not match grammar requirement |
+| Incomplete expression | `price + ;` | Missing operand |
+| Mismatched block nesting | Closing outer block before inner block | Unbalanced nested structure |
+| Malformed list | Two consecutive commas | Missing element between delimiters |
+| Incomplete declaration | `function total(` | Missing closing parameter list or body |
+| Malformed literal syntax | Unclosed string quote | Incomplete literal token or structure |
 
-Ví dụ thiếu dấu đóng:
+Example of a missing closing brace:
 
 ~~~text
 rule approval {
@@ -103,83 +103,83 @@ rule approval {
     then approve();
 ~~~
 
-Khi tới cuối tệp, parser vẫn đang chờ dấu đóng block. Diagnostic nên nói rõ đang thiếu dấu đóng và vị trí block được mở.
+Upon reaching end of file, the parser is still waiting for the block-closing brace. The diagnostic should state clearly that a closing brace is missing and where the block was opened.
 
-Ví dụ sai danh sách:
+Example of a malformed list:
 
 ~~~text
 callService(order,, customer);
 ~~~
 
-Sau dấu phẩy đầu tiên, grammar yêu cầu một biểu thức đối số. Dấu phẩy thứ hai xuất hiện ngay lập tức nên parser báo thiếu đối số hoặc token không mong đợi.
+After the first comma, the grammar expects an argument expression. The second comma appears immediately, so the parser reports a missing argument or an unexpected token.
 
-## 4. Phân biệt lỗi cú pháp với lỗi từ vựng và lỗi ngữ nghĩa
+## 4. Distinguishing syntax errors from lexical and semantic errors
 
-Ba giai đoạn đầu của xử lý ngôn ngữ có trách nhiệm khác nhau:
+The first three phases of language processing have distinct responsibilities:
 
-| Giai đoạn | Ví dụ đầu vào | Loại lỗi |
+| Phase | Input example | Error kind |
 |---|---|---|
-| Lexer | let value = 12@; khi @ không hợp lệ | Lỗi từ vựng |
-| Parser | let value = price + ; | Lỗi cú pháp |
-| Static checker | let value: Integer = "hello"; | Lỗi kiểu |
+| Lexer | `let value = 12@;` when `@` is invalid | Lexical error |
+| Parser | `let value = price + ;` | Syntax error |
+| Static checker | `let value: Integer = "hello";` | Type error |
 
-Một literal chuỗi chưa đóng có thể được lexer báo là lỗi từ vựng, vì lexer không thể tạo STRING_LITERAL hoàn chỉnh. Trong một thiết kế khác, lexer có thể phát token lỗi và parser tiếp tục báo cấu trúc không hoàn chỉnh. Công cụ nên tránh tạo nhiều diagnostic trùng nhau cho cùng một nguyên nhân.
+An unterminated string literal may be reported by the lexer as a lexical error because the lexer cannot produce a complete `STRING_LITERAL`. In another design, the lexer may emit an error token and the parser reports an incomplete construct. Tooling should avoid emitting duplicate diagnostics for the same cause.
 
-Ví dụ cú pháp đúng nhưng ngữ nghĩa sai:
+Example of valid syntax but invalid semantics:
 
 ~~~text
 let total = unknownPrice + tax;
 ~~~
 
-Nếu grammar cho phép biểu thức cộng, parser tạo AST thành công. Static checker mới phát hiện unknownPrice không được khai báo.
+If the grammar permits addition expressions, the parser builds an AST successfully. Only the static checker detects that `unknownPrice` is undeclared.
 
-Ví dụ cú pháp và ngữ nghĩa tĩnh đều đúng nhưng runtime có thể lỗi:
+Example of valid syntax and static semantics that can still fail at runtime:
 
 ~~~text
 let average = total / itemCount;
 ~~~
 
-Nếu itemCount có kiểu số hợp lệ, phép chia vượt qua kiểm tra kiểu. Khi itemCount bằng 0 lúc chạy, hệ thống vẫn cần xử lý lỗi chia cho 0 theo ngữ nghĩa động.
+If `itemCount` has a valid numeric type, division passes type checking. When `itemCount` is zero at runtime, the system still needs to handle division by zero according to dynamic semantics.
 
-## 5. Parser báo lỗi ở đâu?
+## 5. Where does the parser report errors?
 
-Parser thường phát hiện lỗi khi token hiện tại không nằm trong tập token có thể xuất hiện tiếp theo tại trạng thái đang phân tích. Tập token đó thường được gọi là expected set hoặc tập token kỳ vọng.
+A parser typically detects an error when the current token is not in the set of tokens allowed next in the active parse state. That set is commonly called the expected set.
 
-Ví dụ:
+Example:
 
 ~~~text
 let amount = calculateTax(order;
 ~~~
 
-Sau khi đọc order, parser đang ở trong danh sách đối số và kỳ vọng dấu đóng ngoặc hoặc dấu phẩy. Nhưng nó gặp dấu chấm phẩy. Diagnostic có thể là:
+After reading `order`, the parser is inside an argument list and expects a closing parenthesis or a comma. Instead it encounters a semicolon. The diagnostic might be:
 
 ~~~text
 Syntax error: unexpected ';'.
 Expected ')' or ',' after argument expression.
 ~~~
 
-Thông báo tốt nên cung cấp:
+A good message should provide:
 
-- Token hoặc đoạn nguồn gây lỗi.
-- Vị trí lỗi trong tệp.
-- Một số token hoặc cấu trúc đang được kỳ vọng.
-- Ngữ cảnh cú pháp, chẳng hạn danh sách tham số hoặc biểu thức.
-- Gợi ý sửa nếu có thể xác định với độ tin cậy cao.
+- The offending token or source snippet.
+- The error location in the file.
+- A few expected tokens or constructs.
+- Syntactic context, such as a parameter list or expression.
+- A fix suggestion if determinable with high confidence.
 
-Không nên liệt kê toàn bộ token có thể xuất hiện trong grammar nếu danh sách quá dài. Hãy chọn những lựa chọn hữu ích nhất đối với người viết.
+Do not list every valid grammar token if the list is overly long. Select the options most helpful to the author.
 
-## 6. Vị trí nguồn và source span
+## 6. Source location and source span
 
-Diagnostic cần trỏ tới vị trí có ý nghĩa trong mã nguồn. Một vị trí đơn lẻ thường gồm:
+A diagnostic must point to a meaningful position in source code. A single position typically includes:
 
-- Tên tệp hoặc định danh tài liệu.
-- Số dòng.
-- Số cột.
-- Offset bắt đầu và kết thúc trong văn bản.
+- File name or document identifier.
+- Line number.
+- Column number.
+- Start and end offsets in the text.
 
-Một source span biểu diễn đoạn nguồn từ vị trí bắt đầu đến vị trí kết thúc. Với lỗi thiếu token, không có lexeme sai để gạch chân; compiler có thể trỏ vào vị trí chèn token dự kiến hoặc token kế tiếp.
+A source span represents a source slice from start position to end position. For a missing-token error, there is no erroneous lexeme to underline; the compiler can point to the expected insertion point or the following token.
 
-Ví dụ:
+Example:
 
 ~~~text
 ERROR SYN-004: Expected ')' after function arguments.
@@ -189,36 +189,36 @@ ERROR SYN-004: Expected ')' after function arguments.
   Hint: Add ')' before ';'.
 ~~~
 
-Ở đây dấu chấm phẩy là vị trí parser nhận ra danh sách đối số chưa được đóng. Gợi ý thêm dấu đóng ngoặc trước dấu chấm phẩy có thể hữu ích nếu cấu trúc còn lại rõ ràng.
+Here the semicolon is where the parser recognizes that the argument list was not closed. Suggesting adding a closing parenthesis before the semicolon can be helpful if the remaining structure is clear.
 
-### 6.1. Đơn vị cột và Unicode
+### 6.1. Column units and Unicode
 
-Compiler và editor cần thống nhất cách tính cột: byte, Unicode code point, UTF-16 code unit hay cột hiển thị. Một ký tự Unicode có thể chiếm nhiều code unit hoặc được tạo bởi nhiều code point. Nếu lexer và editor dùng đơn vị khác nhau mà không chuyển đổi, dấu chỉ vị trí có thể lệch.
+The compiler and editor must agree on column calculation: bytes, Unicode code points, UTF-16 code units, or display columns. A Unicode character may occupy multiple code units or consist of multiple code points. If the lexer and editor use different units without converting, location markers can drift.
 
-Với DSL hỗ trợ tab, cần quyết định tab được tính là một cột hay mở rộng tới tab stop. Với newline, cần hỗ trợ định dạng LF và CRLF nhất quán.
+For DSLs supporting tabs, it must be decided whether a tab counts as one column or expands to a tab stop. For newlines, LF and CRLF must be handled consistently.
 
-### 6.2. Lỗi ở cuối tệp
+### 6.2. Errors at end of file
 
-Khi parser cần một token nhưng đã hết đầu vào, diagnostic nên nói rõ token nào còn thiếu:
+When the parser expects a token but input has ended, the diagnostic should clearly state which token is missing:
 
 ~~~text
 ERROR SYN-002: Unexpected end of file.
 Expected '}' to close rule 'discount' opened at line 3.
 ~~~
 
-Thông báo này có ích hơn Unexpected EOF vì nó liên kết lỗi với block chưa đóng.
+This message is more useful than "Unexpected EOF" because it links the error to the unclosed block.
 
-## 7. Thiết kế thông báo lỗi dễ hiểu
+## 7. Designing understandable error messages
 
-Một thông báo lỗi nên ngắn gọn, cụ thể và hướng tới hành động. Có thể dùng cấu trúc:
+An error message should be concise, specific, and actionable. A useful structure:
 
-1. Mã lỗi ổn định.
-2. Mô tả điều parser gặp phải.
-3. Vị trí trong nguồn.
-4. Token hoặc cấu trúc kỳ vọng.
-5. Gợi ý sửa, nếu có căn cứ.
+1. Stable error code.
+2. Description of what the parser encountered.
+3. Location in source.
+4. Expected token or construct.
+5. Fix hint, if justified.
 
-Ví dụ:
+Example:
 
 ~~~text
 SYN-011: Missing expression after '+'.
@@ -229,21 +229,21 @@ SYN-011: Missing expression after '+'.
   Hint: Add the discount amount or remove the '+' operator.
 ~~~
 
-Thông báo không nên:
+Messages should NOT:
 
-- Chỉ ghi Syntax error mà không có vị trí.
-- Dùng thuật ngữ parser nội bộ mà người viết DSL không hiểu.
-- Đưa ra gợi ý chắc chắn khi có nhiều cách sửa hợp lệ.
-- Báo hàng chục lỗi dây chuyền bắt nguồn từ một dấu ngoặc thiếu.
-- Hiển thị toàn bộ tệp trong mỗi diagnostic.
+- Simply state "Syntax error" without a location.
+- Expose internal parser jargon that DSL authors do not understand.
+- State a single fix confidently when multiple valid fixes exist.
+- Emit dozens of cascading errors caused by a single missing brace.
+- Print the entire file in every diagnostic.
 
-Nếu DSL được dùng bởi người làm nghiệp vụ, thông báo có thể dùng tên khái niệm của miền. Ví dụ, “Thiếu biểu thức điều kiện sau when” dễ hiểu hơn “No viable alternative at input”.
+If the DSL is used by business analysts, messages can use domain concepts. For example, "Missing condition expression after `when`" is clearer than "No viable alternative at input".
 
-## 8. Mã lỗi và cấu trúc diagnostic
+## 8. Error codes and diagnostic structure
 
-Một compiler nên có mã lỗi ổn định để IDE, CI và công cụ khác có thể phân loại. Nội dung message có thể được cải thiện hoặc dịch mà không làm thay đổi mã lỗi.
+A compiler should use stable error codes so IDEs, CI, and other tools can classify issues. Message wording can be improved or translated without changing the error code.
 
-Ví dụ mô hình:
+Example model:
 
 ~~~java
 public enum DiagnosticSeverity {
@@ -273,24 +273,24 @@ public record Diagnostic(
 }
 ~~~
 
-Đây là mô hình minh họa. Compiler thực tế có thể thêm related locations, expected tokens, dữ liệu cấu trúc cho quick fix và liên kết tài liệu.
+This is an illustrative model. A real compiler may add related locations, expected tokens, structured data for quick fixes, and documentation links.
 
-Nên phân biệt:
+These concepts should be distinguished:
 
-- **Diagnostic code:** định danh ổn định như SYN-011.
-- **Severity:** error, warning hoặc info.
-- **Message:** nội dung giải thích cho con người.
-- **Primary span:** vị trí chính của vấn đề.
-- **Related span:** vị trí liên quan, ví dụ dấu mở block chưa được đóng.
-- **Hint hoặc fix:** gợi ý hoặc chỉnh sửa tự động có thể áp dụng.
+- **Diagnostic code:** stable identifier like `SYN-011`.
+- **Severity:** error, warning, or info.
+- **Message:** human-readable explanation.
+- **Primary span:** primary location of the issue.
+- **Related span:** related position, such as an unclosed opening brace.
+- **Hint or fix:** suggestion or automatic edit that can be applied.
 
-Mã lỗi không nên phụ thuộc vào số dòng hoặc vị trí cụ thể trong một phiên bản grammar. Nó là một phần của giao diện công cụ.
+An error code should not depend on line numbers or specific positions in a grammar version. It is part of the tool's interface.
 
-## 9. Expected token và thông tin ngữ cảnh
+## 9. Expected tokens and contextual information
 
-Khi parser báo đang chờ token, thông tin đó chỉ hữu ích nếu được trình bày trong ngữ cảnh. Ví dụ, sau function calculate(, người viết có thể cần tên tham số hoặc dấu đóng ngoặc, tùy grammar cho phép danh sách rỗng hay không.
+When a parser reports what token it expects, that information is only useful when presented in context. For example, after `function calculate(`, the author may need a parameter name or a closing parenthesis, depending on whether the grammar allows empty parameter lists.
 
-Một diagnostic có thể mô tả:
+A diagnostic may describe:
 
 ~~~text
 SYN-021: Expected a parameter declaration or ')'.
@@ -300,28 +300,28 @@ SYN-021: Expected a parameter declaration or ')'.
   A parameter has the form: name: Type
 ~~~
 
-Parser có thể tạo thông tin expected token từ trạng thái hiện tại. Với parser LL, thông tin này thường liên quan đến FIRST set của các lựa chọn tiếp theo. Với parser LR, parser có thể biết các terminal hợp lệ từ action table của trạng thái hiện tại.
+The parser can derive expected-token information from its current state. In LL parsers, this relates to the FIRST set of the remaining alternatives. In LR parsers, the parser knows valid terminals from the current state's action table.
 
-Không nên phơi bày trực tiếp cấu trúc nội bộ của parser trong thông báo người dùng. Hãy chuyển expected token thành nhóm khái niệm như tên tham số, biểu thức, dấu đóng block hoặc tên kiểu.
+Do not expose raw parser internals directly in user messages. Translate expected tokens into conceptual groups such as parameter name, expression, closing brace, or type name.
 
-## 10. Phục hồi sau lỗi cú pháp
+## 10. Syntax error recovery
 
-Trong một compiler đơn giản, parser có thể dừng ngay tại lỗi đầu tiên. Nhưng IDE, editor và công cụ kiểm tra thường cần tiếp tục phân tích để hiển thị nhiều lỗi trong một lần. Kỹ thuật này gọi là error recovery.
+In a simple compiler, the parser can stop immediately at the first error. However, IDEs, editors, and validation tools typically need to continue parsing to display multiple errors in one pass. This technique is called error recovery.
 
-Mục tiêu của recovery:
+Goals of recovery:
 
-- Tránh dừng toàn bộ phân tích vì một lỗi nhỏ.
-- Giữ được cấu trúc của các phần chương trình còn hợp lệ.
-- Hạn chế diagnostic dây chuyền.
-- Đưa parser về trạng thái có thể tiếp tục xử lý.
+- Avoid halting the entire parse because of a small error.
+- Preserve the structure of valid parts of the program.
+- Limit cascading diagnostics.
+- Return the parser to a state where processing can resume.
 
-Recovery không có nghĩa chương trình lỗi vẫn được xem là hợp lệ. AST được tạo sau khi phục hồi có thể chứa error node hoặc phần chưa xác định và không nên được thực thi như chương trình hoàn chỉnh.
+Recovery does not mean an erroneous program is treated as valid. The AST produced after recovery may contain error nodes or unresolved parts and must not be executed as a complete program.
 
 ## 11. Panic-mode recovery
 
-Panic-mode recovery là kỹ thuật phổ biến: khi gặp lỗi, parser bỏ qua token cho đến một token đồng bộ (synchronization token) mà nó có thể tiếp tục phân tích an toàn.
+Panic-mode recovery is a common technique: upon hitting an error, the parser skips tokens until reaching a synchronization token from which parsing can safely resume.
 
-Ví dụ, nếu mỗi khai báo cấp cao kết thúc bằng dấu chấm phẩy, parser có thể bỏ qua token đến dấu chấm phẩy tiếp theo:
+For instance, if each top-level declaration ends with a semicolon, the parser can discard tokens until the next semicolon:
 
 ~~~text
 let first = 10;
@@ -329,18 +329,18 @@ let broken = + * / ;
 let second = 20;
 ~~~
 
-Sau khi phát hiện biểu thức của broken không hợp lệ, parser bỏ qua phần còn lại đến dấu chấm phẩy, rồi tiếp tục tại khai báo second.
+After detecting that `broken`'s expression is invalid, the parser skips the remainder up to the semicolon, then resumes at the `second` declaration.
 
-Các token đồng bộ thường dùng:
+Common synchronization tokens:
 
-- Dấu chấm phẩy kết thúc câu lệnh.
-- Dấu đóng block.
-- Từ khóa bắt đầu khai báo mới như rule, function hoặc import.
-- Dấu phân cách cấp cao của danh sách.
+- Statement-terminating semicolon.
+- Block closing brace.
+- Keywords starting a new declaration such as `rule`, `function`, or `import`.
+- Top-level list separators.
 
-Chọn token đồng bộ cần dựa trên cấu trúc DSL. Nếu parser đồng bộ ở dấu đóng block nhưng đang ở trong một block lồng nhau, nó có thể bỏ qua quá nhiều hoặc đóng nhầm block. Parser cần theo dõi mức lồng hoặc chọn điểm phục hồi phù hợp.
+Choosing synchronization tokens depends on the DSL structure. If a parser synchronizes on a closing brace while inside a nested block, it may skip too much or close the wrong block. The parser needs to track nesting depth or select appropriate recovery points.
 
-### 11.1. Ví dụ phục hồi trong DSL khai báo
+### 11.1. Recovery example in a declarative DSL
 
 ~~~text
 rule first {
@@ -359,62 +359,62 @@ rule third {
 }
 ~~~
 
-Parser có thể báo thiếu biểu thức sau toán tử lớn hơn trong rule broken, sau đó đồng bộ tại dấu đóng block của rule đó và tiếp tục parse rule third. Nhờ vậy, người viết thấy được lỗi trong rule broken mà vẫn nhận được cấu trúc của phần sau.
+The parser can report a missing expression after the greater-than operator in `rule broken`, synchronize at the closing brace of that rule, and continue parsing `rule third`. Thus the author sees the error in `rule broken` while still receiving the structure of what follows.
 
-## 12. Phrase-level recovery và error production
+## 12. Phrase-level recovery and error productions
 
 ### 12.1. Phrase-level recovery
 
-Phrase-level recovery cố gắng sửa cục bộ luồng token để parser có thể tiếp tục. Các thao tác thường gặp:
+Phrase-level recovery attempts a local repair of the token stream so the parser can continue. Common operations:
 
-- Chèn một token bị thiếu.
-- Xóa một token thừa.
-- Thay token hiện tại bằng token khác.
-- Bỏ qua một token rồi thử phân tích tiếp.
+- Inserting a missing token.
+- Deleting an extra token.
+- Replacing the current token with another token.
+- Skipping one token and retrying.
 
-Ví dụ:
+Example:
 
 ~~~text
 let total = calculateTax(order;
 ~~~
 
-Parser có thể giả định người viết quên dấu đóng ngoặc và chèn token này trước dấu chấm phẩy trong luồng phân tích. Nó vẫn phải phát diagnostic để người dùng biết nguồn có lỗi.
+The parser can assume the author forgot the closing parenthesis and insert it before the semicolon in the parse stream. It must still emit a diagnostic so the user knows the source has an error.
 
-Chèn hoặc xóa token tự động chỉ nên thực hiện khi sửa đổi có độ tin cậy cao. Nếu có nhiều khả năng sửa, parser nên báo lỗi và để người dùng quyết định.
+Automatic token insertion or deletion should only be performed when the repair has high confidence. If multiple repairs are plausible, the parser should report the error and let the user decide.
 
-### 12.2. Error production
+### 12.2. Error productions
 
-Grammar có thể định nghĩa một số cấu trúc sai thường gặp để parser nhận diện và đưa ra thông báo chuyên biệt. Ví dụ, nếu DSL yêu cầu when expression then action, grammar có thể có nhánh nhận diện trường hợp thiếu expression sau when.
+The grammar can define certain common malformed patterns so the parser recognizes them and delivers tailored messages. For example, if a DSL requires `when expression then action`, the grammar could include an alternative matching a missing expression after `when`.
 
 ~~~ebnf
 ruleBody = "when", expression, "then", action
          | "when", "then", action ;
 ~~~
 
-Nhánh thứ hai không biểu diễn chương trình hợp lệ; nó giúp parser nhận ra lỗi cụ thể “thiếu điều kiện sau when”. Sau khi tạo diagnostic, AST có thể chứa node lỗi để công cụ tiếp tục phân tích.
+The second branch does not represent a valid program; it lets the parser recognize the specific error "missing condition after `when`". After emitting the diagnostic, the AST can store an error node so tooling can continue analysis.
 
-Error production hữu ích với lỗi phổ biến và có cách giải thích rõ. Không nên bổ sung quá nhiều nhánh lỗi vào grammar vì có thể làm grammar phức tạp hoặc tạo xung đột với cú pháp hợp lệ.
+Error productions are helpful for common errors with clear explanations. Do not add too many error branches to the grammar, as they can complicate the grammar or introduce conflicts with valid syntax.
 
-## 13. Tránh lỗi dây chuyền
+## 13. Avoiding cascading errors
 
-Một lỗi cú pháp có thể làm parser hiểu sai phần còn lại của tệp. Ví dụ, thiếu dấu đóng block ở đầu có thể khiến mọi khai báo phía sau bị xem là nằm trong block chưa đóng.
+One syntax error can cause the parser to misinterpret the rest of the file. For example, a missing closing brace near the top can cause all subsequent declarations to be treated as belonging inside the unclosed block.
 
-Để giảm lỗi dây chuyền:
+To reduce cascading errors:
 
-1. Chọn điểm phục hồi gần nhất nhưng vẫn có cấu trúc đáng tin cậy.
-2. Ưu tiên đồng bộ tại ranh giới câu lệnh hoặc khai báo.
-3. Dùng error node để đánh dấu vùng không phân tích được.
-4. Không chạy các bước ngữ nghĩa sâu trên phần AST đã hỏng nếu điều đó tạo thêm lỗi giả.
-5. Gộp hoặc loại bỏ diagnostic trùng nguyên nhân.
-6. Giữ vị trí lỗi gốc để các bước sau không báo lỗi ở vị trí sai lệch.
+1. Choose the nearest recovery point that still provides reliable structure.
+2. Prefer synchronizing at statement or declaration boundaries.
+3. Use error nodes to mark unparseable regions.
+4. Do not run deep semantic passes on broken AST subtrees if doing so creates spurious errors.
+5. Deduplicate or suppress diagnostics stemming from the same root cause.
+6. Preserve the original error location so later passes do not report errors at shifted positions.
 
-Ví dụ, nếu parser không hiểu một khai báo, type checker không nên tiếp tục báo rằng mọi tên được khai báo trong đó đều chưa tồn tại. Nó nên biết vùng đó đã chứa lỗi cú pháp và giới hạn các diagnostic phát sinh từ vùng đó.
+For example, if the parser could not understand a declaration, the type checker should not proceed to report that every name declared inside it does not exist. It should recognize that the region already has a syntax error and limit diagnostics arising from that region.
 
-## 14. Lỗi cú pháp trong các cấu trúc thường gặp
+## 14. Syntax errors in common constructs
 
-### 14.1. Biểu thức
+### 14.1. Expressions
 
-Biểu thức thường có lỗi do thiếu toán hạng, thiếu dấu ngoặc hoặc sai độ ưu tiên:
+Expressions often fail due to missing operands, missing parentheses, or precedence mistakes:
 
 ~~~text
 price + * tax
@@ -422,18 +422,18 @@ price + * tax
 price > 10 and
 ~~~
 
-Parser nên chỉ ra toán tử hoặc dấu phân cách liên quan. Với biểu thức dài, có thể trỏ vào token bất ngờ và nêu loại biểu thức đang được kỳ vọng.
+The parser should point to the relevant operator or delimiter. In long expressions, it can point to the unexpected token and state what kind of expression was expected.
 
-### 14.2. Danh sách tham số và đối số
+### 14.2. Parameter and argument lists
 
 ~~~text
 calculateTax(order, );
 function calculate(, rate: Decimal) { ... }
 ~~~
 
-Grammar cần xác định danh sách rỗng có hợp lệ không, dấu phẩy cuối có được phép không và mỗi phần tử phải có cấu trúc nào.
+The grammar must define whether empty lists are valid, whether trailing commas are permitted, and what structure each element must have.
 
-### 14.3. Block lồng nhau
+### 14.3. Nested blocks
 
 ~~~text
 rule outer {
@@ -443,9 +443,9 @@ rule outer {
 }
 ~~~
 
-Thiếu hoặc đảo thứ tự dấu đóng có thể làm parser mất đồng bộ. Diagnostic nên liên kết dấu mở với dấu đóng tương ứng nếu parser có thể xác định.
+Missing or misordered closing braces can desynchronize the parser. Diagnostics should link the opening brace to the corresponding closing site if the parser can identify it.
 
-### 14.4. Khai báo và import
+### 14.4. Declarations and imports
 
 ~~~text
 import from sales.orders;
@@ -454,26 +454,26 @@ type Order {
 }
 ~~~
 
-Parser có thể báo thiếu tên sau import hoặc thiếu kiểu sau dấu hai chấm. Với cú pháp khai báo, thông báo nên nêu thành phần bắt buộc thay vì chỉ báo token không hợp lệ.
+The parser can report a missing name after `import` or a missing type after the colon. For declaration syntax, messages should name the required component instead of merely reporting an invalid token.
 
-### 14.5. Template và interpolation
+### 14.5. Templates and interpolation
 
 ~~~text
 message = "Hello, ${customer.name}!";
 ~~~
 
-Nếu DSL hỗ trợ interpolation, parser phải nhận biết biểu thức bên trong và dấu đóng tương ứng. Khi thiếu dấu đóng, diagnostic nên trỏ tới vị trí gần dấu nháy kết thúc hoặc EOF, đồng thời nêu interpolation đã mở ở đâu.
+If the DSL supports interpolation, the parser must recognize the inner expression and its closing delimiter. When the closing delimiter is missing, the diagnostic should point near the closing quote or EOF while stating where the interpolation opened.
 
-## 15. Lỗi cú pháp trong DSL cấu hình và DSL nhúng
+## 15. Syntax errors in configuration and embedded DSLs
 
-DSL cấu hình có thể dùng YAML, JSON, HCL hoặc cú pháp riêng. Các lỗi cú pháp phụ thuộc định dạng:
+Configuration DSLs may use YAML, JSON, HCL, or custom syntax. Syntax errors depend on the format:
 
-- YAML: thụt lề không nhất quán, dấu hai chấm hoặc dấu gạch ngang sai vị trí.
-- JSON: thiếu dấu phẩy, dấu ngoặc kép hoặc dấu ngoặc đóng; JSON chuẩn không cho phép comment.
-- HCL: block hoặc biểu thức không đóng.
-- DSL nhúng trong Java/Kotlin: lỗi có thể được compiler của ngôn ngữ chủ phát hiện trước khi thư viện DSL chạy.
+- YAML: inconsistent indentation, misplaced colons or hyphens.
+- JSON: missing commas, quotes, or closing brackets; standard JSON forbids comments.
+- HCL: unclosed blocks or expressions.
+- Embedded DSLs in Java/Kotlin: errors may be caught by the host language compiler before the DSL library runs.
 
-Với DSL nhúng dùng fluent API:
+For an embedded DSL using a fluent API:
 
 ~~~java
 RuleDsl.ruleSet()
@@ -483,29 +483,29 @@ RuleDsl.ruleSet()
     .build();
 ~~~
 
-Một dấu ngoặc đóng thiếu có thể được compiler Java báo lỗi. Trong trường hợp này, lỗi cú pháp thuộc ngôn ngữ chủ. Nếu DSL được biểu diễn dưới dạng chuỗi:
+A missing closing parenthesis will be reported by the Java compiler. In that case, the syntax error belongs to the host language. If the DSL is represented as a string:
 
 ~~~java
 engine.compile("rule discount { when order.total > then applyDiscount(10); }");
 ~~~
 
-thì parser của DSL mới chịu trách nhiệm báo lỗi. API nên trả về diagnostic có vị trí bên trong chuỗi DSL và nếu có thể ánh xạ tới vị trí trong tệp chứa chuỗi.
+then the DSL's own parser is responsible for reporting the error. The API should return a diagnostic with the position inside the DSL string and, if possible, map it back to the file containing the string.
 
-## 16. Gợi ý sửa lỗi (quick fix)
+## 16. Fix suggestions (quick fixes)
 
-IDE hoặc compiler có thể đề xuất quick fix khi cách sửa có độ tin cậy cao:
+An IDE or compiler can propose a quick fix when the correction has high confidence:
 
-| Lỗi | Quick fix có thể đề xuất |
+| Error | Suggested quick fix |
 |---|---|
-| Thiếu dấu đóng ngoặc trước dấu chấm phẩy | Chèn dấu đóng ngoặc |
-| Thiếu dấu đóng block ở cuối | Chèn dấu đóng block tại vị trí phù hợp |
-| Dấu hai chấm dùng nhầm thay cho dấu bằng | Đề xuất thay token nếu grammar và ngữ cảnh rõ |
-| Thiếu dấu phẩy giữa hai đối số | Chèn dấu phẩy |
-| Thiếu biểu thức sau toán tử | Gợi ý hoàn thiện biểu thức, không tự đoán giá trị |
+| Missing `)` before `;` | Insert `)` |
+| Missing closing block brace at end | Insert `}` at the appropriate position |
+| Colon mistakenly used instead of equals | Propose replacing the token if grammar and context are clear |
+| Missing comma between two arguments | Insert comma |
+| Missing expression after operator | Suggest completing the expression; do not guess a value |
 
-Quick fix nên đi kèm mô tả thay đổi và chỉ áp dụng lên source span xác định. Không nên tự động thay đổi logic nghiệp vụ hoặc tự điền giá trị mà compiler không thể biết.
+A quick fix should include a description of the edit and apply only to a defined source span. It should not automatically alter business logic or fill in values the compiler cannot know.
 
-Một diagnostic có thể cung cấp nhiều lựa chọn sửa:
+A diagnostic can offer multiple fix options:
 
 ~~~text
 SYN-018: Expected an expression after 'when'.
@@ -515,25 +515,25 @@ SYN-018: Expected an expression after 'when'.
     - Remove the incomplete 'when' clause.
 ~~~
 
-Người dùng chọn cách phù hợp với ý định của họ.
+The user selects the option matching their intent.
 
-## 17. Thiết kế parser để chẩn đoán tốt
+## 17. Designing parsers for good diagnostics
 
-Chất lượng diagnostic phụ thuộc vào thiết kế grammar và parser, không chỉ vào câu chữ của thông báo lỗi.
+Diagnostic quality depends on grammar and parser design, not merely error message wording.
 
-Một parser thân thiện với người dùng nên:
+A user-friendly parser should:
 
-- Giữ source span cho token và node.
-- Biết tập token hợp lệ tiếp theo tại mỗi trạng thái.
-- Phân biệt EOF với token bất ngờ.
-- Có điểm đồng bộ hợp lý cho từng loại cấu trúc.
-- Ghi nhận dấu mở block hoặc danh sách để báo vị trí thiếu dấu đóng.
-- Hạn chế thông báo trùng lặp.
-- Cho phép công cụ nhận diagnostic ở định dạng máy đọc được.
+- Retain source spans for tokens and nodes.
+- Know the set of valid next tokens at each state.
+- Distinguish EOF from unexpected tokens.
+- Have sensible synchronization points for each construct kind.
+- Record opening delimiters for blocks or lists to report where unclosed constructs began.
+- Limit duplicate messages.
+- Expose diagnostics in a machine-readable format for tools.
 
-Với grammar mơ hồ hoặc có nhiều cách phân tích, parser có thể chọn một nhánh rồi báo lỗi muộn. Vì vậy, thiết kế grammar rõ ràng, xử lý precedence và associativity nhất quán cũng giúp diagnostic dễ hiểu hơn.
+With an ambiguous grammar or multiple parse paths, a parser may choose one branch and report an error late. Therefore, clear grammar design and consistent handling of precedence and associativity also make diagnostics easier to understand.
 
-Ví dụ, grammar biểu thức nên quy định độ ưu tiên:
+For example, an expression grammar should specify precedence:
 
 ~~~ebnf
 expression = comparison ;
@@ -545,97 +545,97 @@ unary      = [ "-" | "!" ], primary ;
 primary    = literal | identifier | "(", expression, ")" ;
 ~~~
 
-Nếu precedence không được xác định, parser có thể tạo cấu trúc khác nhau cho cùng biểu thức hoặc không biết cách phục hồi khi gặp chuỗi toán tử.
+If precedence is unspecified, the parser may build different trees for the same expression or not know how to recover on chains of operators.
 
-## 18. Kiểm thử xử lý lỗi cú pháp
+## 18. Testing syntax error handling
 
-Parser cần được kiểm thử với cả chương trình hợp lệ và chương trình cố ý sai. Các nhóm test hữu ích:
+The parser must be tested on both valid programs and intentionally invalid programs. Useful test groups:
 
-### 18.1. Test một lỗi đơn
+### 18.1. Single-error tests
 
-Mỗi test chỉ chứa một lỗi cú pháp chính, ví dụ thiếu dấu ngoặc, thiếu biểu thức hoặc sai thứ tự từ khóa. Test xác nhận mã lỗi, vị trí và thông điệp phù hợp.
+Each test contains a single primary syntax error, such as a missing parenthesis, missing expression, or wrong keyword order. Tests verify error code, location, and message appropriateness.
 
-### 18.2. Test nhiều lỗi
+### 18.2. Multi-error tests
 
-Tạo tệp có nhiều lỗi ở các khai báo khác nhau để kiểm tra parser có phục hồi và tiếp tục phân tích phần sau hay không.
+Create files with multiple errors across different declarations to verify whether the parser recovers and continues analyzing subsequent sections.
 
-### 18.3. Test EOF và cấu trúc lồng
+### 18.3. EOF and nested construct tests
 
-Kiểm tra block, danh sách, chuỗi và interpolation chưa đóng tại cuối tệp. Xác nhận diagnostic trỏ tới vị trí hợp lý và nêu thành phần còn thiếu.
+Test unclosed blocks, lists, strings, and interpolations at end of file. Verify the diagnostic points to a reasonable location and names the missing element.
 
-### 18.4. Test lỗi từ vựng đi kèm
+### 18.4. Combined lexical error tests
 
-Kết hợp ký tự không hợp lệ với lỗi cú pháp để bảo đảm lexer và parser không tạo diagnostic trùng hoặc dây chuyền quá mức.
+Combine invalid characters with syntax errors to ensure lexer and parser do not produce duplicate or excessive cascading diagnostics.
 
-### 18.5. Golden test cho diagnostic
+### 18.5. Diagnostic golden tests
 
-Lưu kết quả diagnostic mong đợi gồm mã lỗi, severity, source span và message. Khi grammar hoặc parser thay đổi, diff cho thấy thông báo đã thay đổi ra sao.
+Store expected diagnostic outputs including error code, severity, source span, and message. When grammar or parser changes, diffs show how diagnostics changed.
 
-### 18.6. Test recovery
+### 18.6. Recovery tests
 
-Sau một lỗi, xác nhận parser vẫn nhận diện được khai báo hợp lệ tiếp theo. Điều này quan trọng với IDE và công cụ kiểm tra cả tệp.
+After an error, verify that the parser still recognizes the next valid declaration. This is vital for IDEs and whole-file validation tools.
 
-## 19. Những lỗi thiết kế thường gặp
+## 19. Common design mistakes
 
-### Chỉ báo “Syntax error”
+### Reporting only "Syntax error"
 
-Thông báo chung chung không cho biết vị trí, token gặp phải hoặc cấu trúc kỳ vọng. Hãy cung cấp source span và ngữ cảnh.
+Generic messages fail to show the location, token encountered, or expected structure. Provide source spans and context.
 
-### Đổ toàn bộ expected token ra màn hình
+### Dumping all expected tokens to the screen
 
-Một danh sách dài các token nội bộ gây khó hiểu. Hãy nhóm chúng thành khái niệm có ý nghĩa đối với người dùng.
+A long list of internal tokens is confusing. Group them into concepts meaningful to users.
 
-### Dừng ngay ở mọi lỗi
+### Stopping immediately on every error
 
-Fail-fast phù hợp với một số compiler batch, nhưng IDE cần recovery để tìm lỗi tiếp theo. Hãy chọn chính sách theo mục tiêu công cụ.
+Fail-fast suits some batch compilers, but IDEs need recovery to find further errors. Choose the policy according to tool goals.
 
-### Phục hồi quá tham lam
+### Overly greedy recovery
 
-Tự chèn hoặc xóa nhiều token có thể khiến parser hiểu sai ý định. Chỉ áp dụng quick fix khi có độ tin cậy cao và luôn hiển thị thay đổi.
+Automatically inserting or deleting many tokens can misinterpret user intent. Apply quick fixes only with high confidence and always show the edits.
 
-### Không phân biệt lỗi gốc với lỗi dây chuyền
+### Failing to distinguish root errors from cascading errors
 
-Một dấu ngoặc thiếu có thể gây hàng loạt lỗi giả. Dùng error node và điểm đồng bộ để giới hạn ảnh hưởng.
+One missing parenthesis can trigger a flood of false errors. Use error nodes and synchronization points to contain impact.
 
-### Không lưu source location
+### Not preserving source locations
 
-Diagnostic không thể chỉ đúng chỗ nếu lexer/parser không giữ offset, dòng và cột. Hãy thiết kế source span từ đầu pipeline.
+Diagnostics cannot pinpoint issues if the lexer/parser drops offsets, lines, and columns. Design source spans from the start of the pipeline.
 
-### Để grammar quá mơ hồ
+### Leaving the grammar overly ambiguous
 
-Grammar không rõ precedence hoặc thứ tự cấu trúc làm parser khó đưa ra thông báo cụ thể. Hãy viết grammar rõ và định nghĩa các điểm phục hồi.
+Unclear precedence or construct ordering makes it hard for the parser to emit specific messages. Write clear grammars and define recovery points.
 
-### Đưa lỗi ngữ nghĩa vào nhóm lỗi cú pháp
+### Putting semantic errors in the syntax error category
 
-Tên chưa khai báo hoặc sai kiểu không phải lỗi grammar. Phân loại đúng giúp người dùng và công cụ chọn cách xử lý phù hợp.
+Undeclared names or type mismatches are not grammar errors. Proper classification helps users and tools pick the right remedy.
 
-## 20. Quy trình xử lý và sửa lỗi cú pháp
+## 20. Workflow for handling and fixing syntax errors
 
-Khi gặp lỗi cú pháp trong DSL, người viết có thể làm theo các bước:
+When encountering a syntax error in a DSL, an author can follow these steps:
 
-1. **Đọc vị trí lỗi.** Mở đúng tệp, dòng và cột mà diagnostic cung cấp.
-2. **Xem token gây lỗi.** Xác định parser gặp token nào và token nào được kỳ vọng.
-3. **Kiểm tra cấu trúc gần đó.** Xem dấu ngoặc, dấu phân cách, thứ tự keyword và biểu thức trước vị trí lỗi.
-4. **Kiểm tra cấu trúc lồng.** Đối chiếu các cặp ngoặc và block được mở trước đó.
-5. **Sửa lỗi gốc.** Ưu tiên lỗi đầu tiên nếu các lỗi sau có thể là hệ quả.
-6. **Chạy parser lại.** Xác nhận lỗi đã hết và xem còn diagnostic độc lập nào khác.
-7. **Kiểm tra ngữ nghĩa sau khi parse thành công.** Một chương trình đúng cú pháp vẫn có thể sai tên, kiểu hoặc quy tắc miền.
+1. **Read the error location.** Open the exact file, line, and column given by the diagnostic.
+2. **Check the offending token.** Note what token the parser saw and what token was expected.
+3. **Inspect nearby structure.** Check parentheses, delimiters, keyword order, and expressions before the error site.
+4. **Check nested structures.** Match previously opened pairs of braces and blocks.
+5. **Fix the root error.** Prioritize the first error if later ones may be consequences.
+6. **Re-run the parser.** Verify the error is gone and check if any independent diagnostics remain.
+7. **Check semantics after parsing succeeds.** A syntactically valid program can still have name, type, or domain rule errors.
 
-Với người phát triển DSL, quy trình thiết kế nên gồm:
+For DSL developers, the design workflow should include:
 
-1. Định nghĩa grammar và precedence rõ ràng.
-2. Giữ source span xuyên suốt lexer và parser.
-3. Xây dựng mã lỗi cùng cấu trúc diagnostic ổn định.
-4. Chọn chiến lược recovery theo mục tiêu compiler hoặc IDE.
-5. Định nghĩa token đồng bộ cho từng cấu trúc.
-6. Thêm error production cho những lỗi thường gặp và có cách giải thích rõ.
-7. Kiểm thử cả lỗi đơn, nhiều lỗi, EOF và phục hồi.
-8. Cung cấp quick fix chỉ khi có thể xác định thay đổi an toàn.
+1. Define grammar and precedence clearly.
+2. Preserve source spans across lexer and parser.
+3. Establish error codes and a stable diagnostic structure.
+4. Select a recovery strategy suited to compiler or IDE goals.
+5. Define synchronization tokens for each construct.
+6. Add error productions for frequent errors with clear explanations.
+7. Test single errors, multiple errors, EOF, and recovery.
+8. Offer quick fixes only when safe edits can be determined.
 
-## 21. Kết luận
+## 21. Conclusion
 
-Lỗi cú pháp xuất hiện khi chuỗi token không phù hợp với grammar của DSL. Parser cần chỉ ra token hoặc vị trí khiến cấu trúc không thể tiếp tục, giải thích thành phần đang được kỳ vọng và nếu có thể đưa ra gợi ý sửa. Diagnostic tốt dựa trên source span chính xác, mã lỗi ổn định và cách diễn đạt theo khái niệm của ngôn ngữ.
+Syntax errors arise when a token stream does not conform to the DSL's grammar. The parser must point out the token or position where parsing cannot proceed, explain what was expected, and offer fix hints when possible. Good diagnostics rely on accurate source spans, stable error codes, and phrasing expressed in language concepts.
 
-Với công cụ cần phân tích cả tệp, error recovery giúp tiếp tục sau lỗi bằng cách đồng bộ tại ranh giới phù hợp, chèn hoặc bỏ token trong trường hợp rõ ràng, hoặc dùng error production để nhận diện lỗi thường gặp. Recovery cần tránh tạo AST có vẻ hợp lệ từ nội dung sai và hạn chế lỗi dây chuyền.
+For tools that must analyze an entire file, error recovery enables continuing past an error by synchronizing at suitable boundaries, inserting or skipping tokens in clear-cut cases, or using error productions to recognize common mistakes. Recovery must avoid producing seemingly valid ASTs from invalid content and must curb cascading errors.
 
-Khi thiết kế DSL, hãy xem grammar, vị trí nguồn, thông báo lỗi và phục hồi là các phần liên kết với nhau. Một parser không chỉ xác định chương trình đúng hay sai; nó còn cần giúp người viết hiểu cấu trúc nào sai và cách quay lại trạng thái có thể phân tích tiếp.
+When designing a DSL, treat grammar, source locations, error messages, and recovery as interconnected parts. A parser does more than decide whether a program is valid or invalid; it helps the author understand which structure failed and how to return to a parseable state.

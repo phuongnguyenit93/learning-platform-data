@@ -1,12 +1,12 @@
-﻿# Kiểm tra đầu ra biên dịch và phát hiện tệp cũ còn sót
+﻿# Inspecting Compilation Outputs and Detecting Stale Files
 
-Một dự án Java có thể biên dịch thành công nhưng artifact cuối cùng vẫn chứa class hoặc resource không còn thuộc mã nguồn hiện tại. Ví dụ, một class đã bị xóa khỏi `src/main/java` vẫn xuất hiện trong JAR; một tệp cấu hình cũ còn nằm trong thư mục resources; hoặc pipeline đóng gói nhầm output từ lần build trước. Những tệp này thường được gọi là **stale outputs** (đầu ra cũ còn sót).
+A Java project may compile successfully yet the final artifact still contains classes or resources that no longer belong to the current source code. For example, a class deleted from `src/main/java` still appears in the JAR; an old configuration file lingers in the resources directory; or the pipeline accidentally packages outputs from a previous build. These files are commonly called **stale outputs**.
 
-Để phát hiện và xử lý đúng, cần hiểu Gradle ghi kết quả biên dịch ở đâu, task nào sở hữu từng thư mục output, Gradle quyết định chạy lại task như thế nào và cách kiểm tra nội dung artifact. Không nên chỉ nhìn dòng `BUILD SUCCESSFUL`: dòng này cho biết các task được yêu cầu đã hoàn tất theo trạng thái của chúng, nhưng không tự chứng minh mọi tệp trong gói đều đúng với source hiện tại.
+To detect and handle them properly, you need to understand where Gradle writes compilation results, which task owns each output directory, how Gradle decides whether to re-run tasks, and how to inspect artifact contents. Do not rely solely on seeing `BUILD SUCCESSFUL`: that line indicates the requested tasks completed according to their state, but it does not by itself prove every file in the package matches the current sources.
 
-## 1. Đầu ra biên dịch nằm ở đâu?
+## 1. Where Do Compilation Outputs Live?
 
-Khi dùng Java Plugin, Gradle đặt phần lớn output sinh ra trong thư mục `build/` của từng project. Một cấu trúc thường gặp:
+When using the Java Plugin, Gradle places most generated outputs inside each project's `build/` directory. A common structure:
 
 ```text
 project/
@@ -36,23 +36,23 @@ project/
     └── reports/
 ```
 
-Các vị trí phổ biến:
+Common locations:
 
-| Output | Task thường tạo | Vị trí mặc định thường gặp |
+| Output | Task typically creating it | Common default location |
 |---|---|---|
-| Class của source set `main` | `compileJava` | `build/classes/java/main` |
-| Class của source set `test` | `compileTestJava` | `build/classes/java/test` |
-| Resource chính đã xử lý | `processResources` | `build/resources/main` |
-| Resource kiểm thử đã xử lý | `processTestResources` | `build/resources/test` |
-| Generated source từ annotation processor | `compileJava` hoặc task compile tương ứng | Dưới `build/generated/sources/annotationProcessor/` |
-| JAR chính | `jar` | `build/libs/` |
-| Báo cáo kiểm thử | `test` | `build/reports/tests/test/` |
+| Classes for `main` source set | `compileJava` | `build/classes/java/main` |
+| Classes for `test` source set | `compileTestJava` | `build/classes/java/test` |
+| Processed main resources | `processResources` | `build/resources/main` |
+| Processed test resources | `processTestResources` | `build/resources/test` |
+| Generated sources from annotation processors | `compileJava` or corresponding compile task | Under `build/generated/sources/annotationProcessor/` |
+| Main JAR | `jar` | `build/libs/` |
+| Test reports | `test` | `build/reports/tests/test/` |
 
-Đường dẫn có thể thay đổi theo Gradle version, plugin, source set và cấu hình của project. Không nên coi các đường dẫn này là cố định nếu build script đã tùy chỉnh output. Khi điều tra, hãy xem cấu hình task và output thực tế của project.
+Paths may vary depending on Gradle version, plugins, source sets, and project configuration. Do not treat these paths as fixed if the build script customizes outputs. When investigating, inspect task configuration and the project's actual outputs.
 
-### Output trong multi-project build
+### Outputs in Multi-Project Builds
 
-Mỗi subproject thường có thư mục `build/` riêng:
+Each subproject typically has its own `build/` directory:
 
 ```text
 workspace/
@@ -67,23 +67,23 @@ workspace/
         └── libs/
 ```
 
-Lệnh `./gradlew clean` thường yêu cầu task `clean` ở các project tham gia build. Khi chỉ muốn kiểm tra một module, có thể chạy task theo đường dẫn đầy đủ, ví dụ:
+The `./gradlew clean` command normally runs the `clean` task across participating projects in the build. When inspecting only one module, run tasks by full path, for example:
 
 ```bash
 ./gradlew :app:clean :app:build
 ```
 
-Cần nhớ output của `:core` có thể được `:app` sử dụng thông qua project dependency. Khi điều tra artifact của ứng dụng, hãy xem cả output của module phụ thuộc nếu có dấu hiệu version hoặc class cũ được đưa vào.
+Remember that `:core`'s outputs may be consumed by `:app` through a project dependency. When inspecting an application's artifact, also check dependent modules' outputs if there are signs of stale versions or old classes being pulled in.
 
-## 2. Phân biệt source, generated source và build output
+## 2. Distinguishing Sources, Generated Sources, and Build Outputs
 
-Ba loại tệp này có vòng đời khác nhau:
+These three file categories have different lifecycles:
 
-- **Source do developer quản lý:** nằm trong `src/main/java`, `src/test/java` hoặc source directory được khai báo. Đây là đầu vào của build và thường được quản lý trong version control.
-- **Generated source:** được task hoặc annotation processor sinh ra trong quá trình build, thường nằm dưới `build/generated/`. Đây là output trung gian có thể được tạo lại.
-- **Compiled output:** class file, resource đã xử lý, JAR hoặc báo cáo nằm trong `build/`. Đây cũng là output được tạo lại từ source và cấu hình.
+- **Developer-maintained sources:** reside in `src/main/java`, `src/test/java`, or declared source directories. These are build inputs and are usually tracked in version control.
+- **Generated sources:** produced by tasks or annotation processors during the build, usually residing under `build/generated/`. These are intermediate outputs that can be regenerated.
+- **Compiled outputs:** class files, processed resources, JARs, or reports inside `build/`. These are also reproducible outputs generated from sources and configuration.
 
-Ví dụ:
+For example:
 
 ```text
 src/main/java/com/example/OldReport.java
@@ -92,117 +92,117 @@ src/main/java/com/example/OldReport.java
           └── build/classes/java/main/com/example/OldReport.class
 ```
 
-Nếu developer xóa `OldReport.java`, class file cũ không còn được mong đợi trong output mới. Nếu class vẫn còn và được đưa vào JAR, ứng dụng có thể vô tình chứa code đã bị xóa khỏi source.
+If a developer deletes `OldReport.java`, the old class file is no longer expected in the new output. If the class remains and enters the JAR, the application may inadvertently contain code removed from sources.
 
-Không nên sửa trực tiếp file `.class` trong `build/classes` hoặc generated source để xử lý lỗi. Chúng sẽ bị tạo lại ở lần build sau và có thể che giấu nguyên nhân thực sự.
+Do not edit `.class` files in `build/classes` or generated sources directly to work around bugs. They will be regenerated on the next build and can mask the real root cause.
 
-## 3. Stale output hình thành như thế nào?
+## 3. How Do Stale Outputs Form?
 
-Một tệp cũ có thể còn sót lại vì nhiều nguyên nhân:
+A stale file can remain for several reasons:
 
-1. Task sao chép file vào output directory nhưng không xóa những file không còn trong source.
-2. Custom task tạo output nhưng khai báo thiếu input/output hoặc không dọn output cũ khi input bị xóa.
-3. Hai task ghi vào cùng một thư mục, khiến output của task trước còn tồn tại sau khi task sau chạy.
-4. Build script đổi output directory, nhưng thư mục cũ vẫn nằm lại và một task đóng gói khác vẫn đọc nó.
-5. Pipeline tái sử dụng workspace hoặc artifact staging directory mà không làm sạch đúng phạm vi.
-6. Fat JAR, shaded JAR hoặc container image được tạo từ một thư mục chứa output cũ.
-7. Artifact từ lần build trước được tải hoặc triển khai nhầm.
-8. Một task bị skip theo điều kiện trong khi pipeline vẫn sử dụng output cũ từ lần chạy trước.
+1. A task copies files into an output directory without removing files no longer present in sources.
+2. A custom task produces outputs without complete input/output declarations or without cleaning old outputs when inputs are removed.
+3. Two tasks write into the same directory, leaving the earlier task's outputs behind after the later task runs.
+4. The build script changes an output directory, yet the old directory remains and a packaging task still reads from it.
+5. A pipeline reuses a workspace or artifact staging directory without cleaning the proper scope.
+6. A fat JAR, shaded JAR, or container image is built from a directory containing old outputs.
+7. An artifact from a previous build run is uploaded or deployed by mistake.
+8. A task is skipped conditionally while the pipeline still consumes old outputs from a previous run.
 
-Không phải mọi output cũ đều là lỗi. Một task có thể hợp lệ ở trạng thái `UP-TO-DATE` hoặc `FROM-CACHE` vì Gradle xác định output vẫn đúng với input hiện tại. Vấn đề xuất hiện khi output không còn phản ánh input hiện tại nhưng vẫn được dùng ở bước sau.
+Not every old output is a bug. A task may legitimately be `UP-TO-DATE` or `FROM-CACHE` because Gradle determined its outputs are still valid for the current inputs. Problems arise when outputs no longer reflect current inputs yet continue to be used in later steps.
 
-## 4. Gradle quản lý output và incremental compilation ra sao?
+## 4. How Gradle Manages Outputs and Incremental Compilation
 
-Gradle theo dõi input và output đã khai báo của task. Nếu input không thay đổi và output vẫn hợp lệ, task có thể được đánh dấu `UP-TO-DATE`. Nếu output được lấy từ build cache, task có thể hiển thị `FROM-CACHE`. Nếu input thay đổi, task thường cần chạy lại.
+Gradle tracks declared task inputs and outputs. If inputs have not changed and outputs remain valid, the task can be marked `UP-TO-DATE`. If outputs are fetched from the build cache, the task can display `FROM-CACHE`. If inputs change, the task normally needs to re-run.
 
-Với Java Plugin, `JavaCompile` hỗ trợ incremental compilation. Gradle và compiler có thể chỉ biên dịch phần source cần thiết thay vì biên dịch lại toàn bộ project. Việc theo dõi source đã xóa cũng là một phần của quản lý incremental compile output: output class tương ứng với source không còn tồn tại cần được loại khỏi kết quả được quản lý.
+With the Java Plugin, `JavaCompile` supports incremental compilation. Gradle and the compiler can recompile only the needed subset of sources rather than recompiling the whole project. Tracking deleted sources is also part of managing incremental compile outputs: class outputs corresponding to no-longer-existing sources must be removed from managed results.
 
-Tuy vậy, không nên suy rộng cơ chế đó sang mọi task. Các task copy file, task tự viết, generator và script tùy chỉnh có hành vi riêng. Một task copy không nhất thiết xóa các file đã có trong destination chỉ vì source file tương ứng không còn.
+However, do not extrapolate that behavior to every task. Copy tasks, custom tasks, generators, and custom scripts have their own behavior. A copy task does not necessarily delete files already in the destination simply because the corresponding source file disappeared.
 
-### Trạng thái task không đồng nghĩa với nội dung đã được kiểm chứng
+### Task Status Does Not Mean Contents Were Verified
 
-| Trạng thái | Ý nghĩa | Cần làm gì khi điều tra stale output? |
+| Status | Meaning | What to do when investigating stale outputs? |
 |---|---|---|
-| Task thực thi thành công | Action của task đã hoàn tất | Kiểm tra output có đúng nội dung mong đợi không |
-| `UP-TO-DATE` | Gradle xác định input/output được theo dõi không cần chạy lại | Xác nhận input/output khai báo đầy đủ và không có đầu vào ẩn |
-| `FROM-CACHE` | Output được khôi phục từ build cache | Kiểm tra task cacheable và input key có mô tả đầy đủ dữ liệu không |
-| `NO-SOURCE` | Không có source phù hợp để task xử lý | Kiểm tra output cũ có được task khác sử dụng không |
-| `SKIPPED` | Task bị bỏ qua theo điều kiện hoặc cấu hình | Kiểm tra bước sau có đang lấy output cũ không |
-| `FAILED` | Task thất bại | Không coi output dở dang là artifact hợp lệ |
+| Task executed successfully | Task action completed | Check whether outputs have the expected contents |
+| `UP-TO-DATE` | Gradle determined tracked inputs/outputs do not need re-running | Confirm inputs/outputs are fully declared with no hidden inputs |
+| `FROM-CACHE` | Outputs restored from build cache | Verify the task is cacheable and input keys capture all relevant data |
+| `NO-SOURCE` | No matching sources for the task to process | Check whether another task is using old outputs |
+| `SKIPPED` | Task skipped due to condition or configuration | Check whether downstream steps consume old outputs |
+| `FAILED` | Task failed | Do not treat partial outputs as valid artifacts |
 
-`BUILD SUCCESSFUL` có thể xuất hiện khi một số task là `UP-TO-DATE` hoặc `FROM-CACHE`; đây là hành vi bình thường. Cần tìm hiểu vì sao output được coi là hợp lệ, thay vì buộc mọi task chạy lại trong mọi build.
+`BUILD SUCCESSFUL` can appear while some tasks are `UP-TO-DATE` or `FROM-CACHE`; this is normal behavior. Understand why outputs were considered valid instead of forcing every task to re-run in every build.
 
-## 5. Xóa source rồi class file vẫn còn: cách điều tra
+## 5. Source Deleted Yet Class File Remains: How to Investigate
 
-Giả sử trước đây project có:
+Suppose a project previously had:
 
 ```text
 src/main/java/com/example/LegacyExporter.java
 ```
 
-Sau một lần refactor, file source đã bị xóa. Nhưng trong JAR mới vẫn thấy:
+After refactoring, the source file was deleted. Yet inside the new JAR there is still:
 
 ```text
 com/example/LegacyExporter.class
 ```
 
-Hãy lần theo đường đi của class:
+Trace the path of the class:
 
-1. Kiểm tra source directory và source set có còn một bản `LegacyExporter.java` khác không.
-2. Kiểm tra `compileJava` đang ghi vào output directory nào.
-3. Kiểm tra có custom task nào sao chép class file hoặc tạo lại class đó không.
-4. Kiểm tra `jar` đang lấy nội dung từ output của source set nào.
-5. Kiểm tra có output directory cũ được đưa thêm vào `jar.from(...)` hay không.
-6. Kiểm tra JAR cuối cùng thực sự được tạo trong lần build này, không phải file từ lần chạy trước.
+1. Check source directories and source sets to verify whether another copy of `LegacyExporter.java` remains.
+2. Check which output directory `compileJava` writes to.
+3. Check whether any custom task copies class files or regenerates that class.
+4. Check which source set outputs `jar` pulls its contents from.
+5. Check whether an old output directory is additionally passed to `jar.from(...)`.
+6. Check whether the final JAR was actually created in this build run rather than left over from an earlier run.
 
-Có thể kiểm tra output compile:
+You can inspect compile outputs:
 
 ```bash
 find build/classes/java/main -type f
 ```
 
-Trên PowerShell:
+On PowerShell:
 
 ```powershell
 Get-ChildItem -LiteralPath 'build/classes/java/main' -Recurse -File |
     Select-Object -ExpandProperty FullName
 ```
 
-Tìm tên class trong JAR:
+Search for the class name in the JAR:
 
 ```bash
 jar tf build/libs/application.jar | grep 'LegacyExporter'
 ```
 
-PowerShell có thể dùng:
+PowerShell can use:
 
 ```powershell
 jar tf build/libs/application.jar | Select-String 'LegacyExporter'
 ```
 
-Nếu class đã biến mất khỏi `build/classes/java/main` nhưng vẫn nằm trong JAR, vấn đề có thể nằm ở cấu hình đóng gói hoặc artifact JAR khác. Nếu class còn trong compile output, hãy xem task biên dịch, source set và các task ghi vào output directory đó.
+If the class disappeared from `build/classes/java/main` yet remains inside the JAR, the issue may lie in packaging configuration or a different JAR artifact. If the class remains in compile outputs, inspect the compile task, source sets, and tasks writing to that output directory.
 
-### Khi nào nên chạy clean?
+### When Should You Run clean?
 
-Nếu đã xác định output cũ còn sót và cần tái tạo toàn bộ output được quản lý trong build directory, chạy:
+Once stale leftover outputs are identified and you need to regenerate all managed outputs in the build directory, run:
 
 ```bash
 ./gradlew clean build
 ```
 
-Hoặc chỉ làm sạch module cụ thể:
+Or clean only a specific module:
 
 ```bash
 ./gradlew :app:clean :app:build
 ```
 
-`clean` xóa thư mục build của project tương ứng rồi build tạo lại output. Nếu stale class biến mất sau clean, đó là bằng chứng output trước đó có vấn đề, nhưng chưa chỉ ra nguyên nhân gốc. Cần tiếp tục kiểm tra task nào đã để lại file, output có bị dùng chung hay task có khai báo đúng hay không.
+`clean` deletes the corresponding project's build directory and the build recreates outputs. If the stale class disappears after clean, that proves earlier outputs had an issue, though it does not yet identify the root cause. Continue checking which task left the file behind, whether outputs are shared, or whether tasks are properly declared.
 
-Nếu clean xong mà class vẫn xuất hiện, nhiều khả năng nó được tạo lại từ source khác, generated source, dependency hoặc task đóng gói tùy chỉnh. Khi đó, chạy clean lặp lại không giải quyết được vấn đề.
+If the class still appears after clean, it is likely being recreated from another source, generated source, dependency, or custom packaging task. In that case, running clean repeatedly will not solve the problem.
 
-## 6. Stale resource và sự khác nhau giữa `Copy` với `Sync`
+## 6. Stale Resources and the Difference Between `Copy` and `Sync`
 
-Resource có thể bị sót theo cách khác class file. Ví dụ, source có:
+Resources can linger differently from class files. For example, sources have:
 
 ```text
 src/main/resources/
@@ -210,14 +210,14 @@ src/main/resources/
 └── templates/report.html
 ```
 
-Sau đó `templates/report.html` bị xóa. Nếu task copy chỉ chép những file hiện đang có vào destination mà không đồng bộ destination, file đã xóa có thể vẫn nằm trong thư mục output.
+Later `templates/report.html` is deleted. If a copy task simply copies currently existing files into the destination without syncing the destination, the deleted file can remain in the output directory.
 
-Gradle có hai task type quan trọng:
+Gradle has two key task types:
 
-- `Copy`: sao chép các file khớp source specification vào destination; không có mục đích tổng quát là làm destination giống hệt source bằng cách xóa mọi file thừa.
-- `Sync`: đồng bộ destination với tập file được khai báo; các file thừa trong destination có thể bị xóa.
+- `Copy`: copies files matching a source specification into a destination; its general purpose is not to mirror the source by deleting all extraneous files.
+- `Sync`: synchronizes the destination with the declared file set; extraneous files in the destination can be removed.
 
-Ví dụ task copy:
+Copy task example:
 
 ```groovy
 tasks.register('copyConfig', Copy) {
@@ -226,9 +226,9 @@ tasks.register('copyConfig', Copy) {
 }
 ```
 
-Nếu source file bị xóa, không nên mặc định rằng `Copy` sẽ xóa bản cũ đã có trong `build/staging/config`.
+If a source file is deleted, do not assume `Copy` will delete the older copy already sitting in `build/staging/config`.
 
-Nếu mục tiêu là một staging directory chỉ chứa đúng tập file nguồn hiện tại, có thể dùng `Sync`:
+If the goal is a staging directory containing strictly the current source file set, `Sync` can be used:
 
 ```groovy
 tasks.register('syncConfig', Sync) {
@@ -237,13 +237,13 @@ tasks.register('syncConfig', Sync) {
 }
 ```
 
-`Sync` phù hợp với thư mục staging dành riêng cho task đó. Không dùng nó trên thư mục chứa file người dùng hoặc output của task khác, vì file không thuộc tập nguồn được khai báo có thể bị xóa.
+`Sync` fits a staging directory owned exclusively by that task. Do not use it on directories containing user files or outputs from other tasks, because files outside the declared source set may be deleted.
 
-Task `processResources` của Java Plugin dựa trên cơ chế copy. Khi cần xác nhận resource đã xóa có còn trong output hay không, hãy kiểm tra `build/resources/main` sau khi task chạy. Nếu custom pipeline cần destination được đồng bộ hoàn toàn, hãy cân nhắc `Sync` với output directory riêng và khai báo output rõ ràng.
+The Java Plugin's `processResources` task is copy-based. When confirming whether a deleted resource remains in outputs, inspect `build/resources/main` after the task runs. If a custom pipeline needs a destination fully synchronized, consider `Sync` with its own output directory and explicit output declarations.
 
-## 7. Kiểm tra output của task `processResources`
+## 7. Inspecting `processResources` Task Outputs
 
-Ví dụ source resource:
+Example source resources:
 
 ```text
 src/main/resources/
@@ -252,7 +252,7 @@ src/main/resources/
 └── messages.properties
 ```
 
-Output thường thấy:
+Typical outputs:
 
 ```text
 build/resources/main/
@@ -261,15 +261,15 @@ build/resources/main/
 └── messages.properties
 ```
 
-Nếu resource cũ vẫn còn, kiểm tra:
+If an old resource remains, check:
 
-- Có file trùng tên ở một resource directory khác của source set không?
-- Source set có khai báo thêm `resources.srcDir(...)` không?
-- Có task copy tùy chỉnh ghi vào `build/resources/main` không?
-- Có filtering hoặc rename rule làm file được tạo dưới tên khác không?
-- Có task đóng gói đọc cả thư mục cũ ngoài output của `processResources` không?
+- Is there a file with the same name in another resource directory of the source set?
+- Does the source set declare an extra `resources.srcDir(...)`?
+- Is there a custom copy task writing into `build/resources/main`?
+- Is there a filtering or rename rule producing the file under another name?
+- Does a packaging task also read an old directory outside `processResources` outputs?
 
-Xem cấu hình source set:
+Inspect source set configuration:
 
 ```groovy
 sourceSets {
@@ -281,60 +281,60 @@ sourceSets {
 }
 ```
 
-Khi có nhiều resource roots, một file có thể được lấy từ một thư mục mà người điều tra chưa để ý. Không nên kết luận file là stale chỉ vì nó không nằm trong thư mục đầu tiên.
+When multiple resource roots exist, a file may come from a directory the investigator overlooked. Do not conclude a file is stale merely because it is absent from the first directory.
 
-## 8. Kiểm tra JAR và nội dung artifact cuối cùng
+## 8. Inspecting the JAR and Final Artifact Contents
 
-Output compile đúng chưa đủ; cần xác nhận archive được tạo từ đúng output.
+Correct compile outputs are not enough; verify the archive was built from the right outputs.
 
-Liệt kê nội dung JAR:
+List JAR contents:
 
 ```bash
 jar tf build/libs/application-1.0.0.jar
 ```
 
-Lọc class/resource cụ thể:
+Filter specific classes/resources:
 
 ```bash
 jar tf build/libs/application-1.0.0.jar | grep -E 'LegacyExporter|application.yml|report.html'
 ```
 
-Trên PowerShell:
+On PowerShell:
 
 ```powershell
 jar tf build/libs/application-1.0.0.jar |
     Select-String 'LegacyExporter|application.yml|report.html'
 ```
 
-Xem thông tin class trong JAR:
+Inspect class info inside the JAR:
 
 ```bash
 javap -classpath build/libs/application-1.0.0.jar -public com.example.LegacyExporter
 ```
 
-Nếu class nằm trong nested JAR của executable archive, `javap` cần classpath trỏ tới JAR chứa class hoặc cần giải nén nested artifact ra vị trí tạm để kiểm tra.
+If the class sits inside a nested JAR of an executable archive, `javap` needs a classpath pointing to the JAR containing the class or the nested artifact extracted to a temporary location for inspection.
 
-### Kiểm tra manifest và version
+### Inspecting Manifest and Version
 
-JAR có thể chứa manifest:
+A JAR can contain a manifest:
 
 ```bash
 unzip -p build/libs/application-1.0.0.jar META-INF/MANIFEST.MF
 ```
 
-Hoặc dùng công cụ `jar` để trích xuất manifest. Kiểm tra `Implementation-Version`, `Main-Class` và các metadata nếu build có cấu hình. Manifest chỉ là metadata; không chứng minh toàn bộ nội dung archive đúng. Cần kiểm tra cả danh sách entry và class/resource quan trọng.
+Or use the `jar` tool to extract the manifest. Check `Implementation-Version`, `Main-Class`, and metadata if configured by the build. The manifest is only metadata; it does not prove all archive contents are valid. Inspect the entry list and critical classes/resources as well.
 
-### So sánh artifact giữa các lần build
+### Comparing Artifacts Across Builds
 
-Nếu cần xác định pipeline có dùng nhầm artifact cũ, hãy ghi lại:
+To determine whether a pipeline accidentally used an old artifact, record:
 
-- Đường dẫn artifact.
-- Kích thước và thời gian tạo.
-- Version/commit metadata được gắn vào artifact.
-- Checksum của file.
-- Build invocation tạo artifact đó.
+- Artifact path.
+- Size and creation timestamp.
+- Version/commit metadata embedded in the artifact.
+- File checksum.
+- The build invocation that produced the artifact.
 
-Ví dụ tạo SHA-256:
+Example generating SHA-256:
 
 ```bash
 sha256sum build/libs/application-1.0.0.jar
@@ -346,33 +346,33 @@ PowerShell:
 Get-FileHash -Algorithm SHA256 -LiteralPath 'build/libs/application-1.0.0.jar'
 ```
 
-Checksum giúp xác nhận hai file có cùng nội dung byte hay không. Nó không tự xác nhận file đúng; cần đối chiếu với artifact đã được build và xác minh từ nguồn tin cậy.
+Checksums confirm whether two files have identical byte contents. They do not by themselves prove a file is correct; compare against an artifact built and verified from a trusted source.
 
-## 9. Output cũ trong generated source và annotation processing
+## 9. Stale Outputs in Generated Sources and Annotation Processing
 
-Annotation processor và code generator cũng có thể để lại output. Ví dụ một processor sinh:
+Annotation processors and code generators can also leave outputs behind. For example, a processor generates:
 
 ```text
 build/generated/sources/annotationProcessor/java/main/
 └── com/example/CustomerMapperImpl.java
 ```
 
-Nếu annotation hoặc source đầu vào bị xóa, output generated tương ứng cần được quản lý đúng bởi task/compiler. Processor không hỗ trợ incremental processing, hoặc custom generator không theo dõi input/output chính xác, có thể khiến build chạy lại rộng hơn hoặc để lại file không mong muốn.
+If the annotation or input source is removed, the corresponding generated output must be properly managed by the task/compiler. A processor lacking incremental processing support, or a custom generator without accurate input/output tracking, can cause wider rebuilds or leave unwanted files behind.
 
-Khi nghi ngờ generated source cũ:
+When suspecting stale generated sources:
 
-1. Kiểm tra generated source directory thực tế của task.
-2. Xác định task/processor nào sở hữu directory đó.
-3. Kiểm tra annotation processor path và source set.
-4. Kiểm tra incremental processing metadata nếu processor hỗ trợ Gradle incremental annotation processing.
-5. Chạy clean để tái tạo output trong trường hợp cần xác định file có phải tàn dư của lần build cũ không.
-6. Nếu file được sinh lại sau clean, tìm source hoặc processor rule vẫn tạo nó.
+1. Check the task's actual generated source directory.
+2. Identify which task/processor owns that directory.
+3. Check the annotation processor path and source sets.
+4. Check incremental processing metadata if the processor supports Gradle incremental annotation processing.
+5. Run `clean` to regenerate outputs if needed to determine whether the file is a leftover from an earlier build.
+6. If the file is regenerated after clean, find the source or processor rule still creating it.
 
-Không chỉnh sửa generated source bằng tay và không đặt generated source vào `src/main/java`. Một generator tùy chỉnh nên ghi vào output directory riêng, khai báo input/output và có hành vi xử lý source bị xóa rõ ràng.
+Do not hand-edit generated sources and do not put generated sources in `src/main/java`. A custom generator should write into its own output directory, declare inputs/outputs, and have clear behavior for deleted sources.
 
-## 10. Khai báo output đúng cho custom task
+## 10. Declaring Outputs Properly for Custom Tasks
 
-Gradle chỉ có thể quản lý output một cách đáng tin cậy khi task mô tả nơi ghi kết quả. Ví dụ một task tạo file report:
+Gradle can only manage outputs reliably when a task describes where it writes results. Example of a task generating a report file:
 
 ```groovy
 abstract class GenerateReport extends DefaultTask {
@@ -402,38 +402,38 @@ tasks.register('generateReport', GenerateReport) {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `@InputFiles` mô tả tập tệp ảnh hưởng kết quả.
-- `@OutputFile` mô tả file task tạo ra.
-- `@TaskAction` thực hiện công việc.
-- Output nằm trong `build/`, nơi có thể được tái tạo.
+- `@InputFiles` describes the file set affecting the result.
+- `@OutputFile` describes the file created by the task.
+- `@TaskAction` performs the work.
+- Output lives inside `build/`, where it can be regenerated.
 
-Nếu task đọc thêm một file cấu hình hoặc một project property nhưng không khai báo, Gradle có thể không nhận ra output cần cập nhật. Nếu task tạo nhiều file trong một thư mục, nên dùng `@OutputDirectory` và bảo đảm task quản lý chính xác tập output của nó.
+If the task additionally reads a config file or project property without declaring it, Gradle may not recognize that the output needs updating. If a task produces multiple files in a directory, use `@OutputDirectory` and ensure the task accurately manages its output set.
 
-### Không cho nhiều task ghi chung một output directory
+### Do Not Let Multiple Tasks Write to a Shared Output Directory
 
-Ví dụ thiết kế dễ gây vấn đề:
+Problem-prone design example:
 
 ```groovy
 tasks.register('generateApi') {
     outputs.dir(layout.buildDirectory.dir('generated/shared'))
     doLast {
-        // Ghi API source vào generated/shared
+        // Write API sources to generated/shared
     }
 }
 
 tasks.register('generateModel') {
     outputs.dir(layout.buildDirectory.dir('generated/shared'))
     doLast {
-        // Ghi model source vào cùng generated/shared
+        // Write model sources to the same generated/shared
     }
 }
 ```
 
-Hai task cùng sở hữu một output directory. Điều này khiến Gradle khó xác định task nào tạo file nào, có thể gây xung đột khi chạy song song, làm cache không đáng tin và khiến file cũ khó được dọn đúng cách.
+Two tasks share ownership of one output directory. This makes it hard for Gradle to determine which task created which file, can cause conflicts during parallel execution, makes caching unreliable, and prevents stale files from being cleaned properly.
 
-Nên tách output:
+Separate outputs instead:
 
 ```groovy
 tasks.register('generateApi') {
@@ -445,19 +445,19 @@ tasks.register('generateModel') {
 }
 ```
 
-Nếu một task tổng hợp cần cả hai, hãy khai báo input của nó từ output của hai task tương ứng. Mỗi task nên sở hữu output riêng và không xóa dữ liệu của task khác.
+If an aggregating task needs both, declare its inputs from the outputs of both respective tasks. Each task should own its own output and never delete another task's data.
 
-## 11. `clean`, `--rerun-tasks` và `--refresh-dependencies` khác nhau
+## 11. `clean`, `--rerun-tasks`, and `--refresh-dependencies` Differ
 
-Ba lệnh/tùy chọn này thường bị dùng lẫn nhau, nhưng tác động khác nhau:
+These three commands/options are often confused, yet their effects differ:
 
-| Lệnh/tùy chọn | Tác động chính | Có xóa build output cũ không? |
+| Command/option | Primary effect | Does it delete old build outputs? |
 |---|---|---|
-| `clean` | Xóa thư mục build được task clean quản lý | Có, với build directory của project được clean |
-| `--rerun-tasks` | Yêu cầu thực thi lại task thay vì bỏ qua theo up-to-date/cache trong invocation đó | Không tự xóa output directory trước khi task chạy |
-| `--refresh-dependencies` | Kiểm tra lại trạng thái dependency đã resolve | Không, không phải công cụ dọn compile output |
+| `clean` | Deletes build directories managed by the clean task | Yes, for the cleaned project's build directory |
+| `--rerun-tasks` | Forces tasks to re-execute instead of skipping via up-to-date/cache in that invocation | Does not automatically delete output directories before tasks run |
+| `--refresh-dependencies` | Re-validates resolved dependency states | No, not a compile output cleanup tool |
 
-Ví dụ:
+For example:
 
 ```bash
 ./gradlew clean build
@@ -465,33 +465,33 @@ Ví dụ:
 ./gradlew build --refresh-dependencies
 ```
 
-`--rerun-tasks` có thể hữu ích khi muốn kiểm tra task action có thực sự tạo lại output không. Tuy nhiên, nếu task copy không xóa file cũ, chạy lại task vẫn có thể để lại file đó. `clean` xóa build directory trước, nên phù hợp để xác định output cũ có phải tàn dư của lần chạy trước hay không.
+`--rerun-tasks` can be useful when testing whether a task action actually regenerates outputs. However, if a copy task does not remove old files, re-running the task can still leave those files behind. `clean` deletes the build directory beforehand, making it suited for determining whether stale outputs are leftovers from an earlier run.
 
-`--refresh-dependencies` dành cho dependency resolution. Nó không làm sạch `build/classes` hoặc `build/resources`.
+`--refresh-dependencies` is for dependency resolution. It does not clean `build/classes` or `build/resources`.
 
-### Không chạy clean một cách máy móc
+### Do Not Run clean Mechanically
 
-Build tăng dần và build cache giúp tiết kiệm thời gian. Chạy `clean` trước mọi build có thể loại bỏ lợi ích đó. Hãy dùng clean khi cần tái tạo output từ đầu, xác nhận stale output, hoặc khi quy trình phát hành yêu cầu workspace sạch theo chính sách đã định.
+Incremental builds and build caching save time. Running `clean` before every build removes those benefits. Use `clean` when you need to rebuild outputs from scratch, confirm stale outputs, or when a release workflow requires a clean workspace per defined policy.
 
-Đồng thời, không đặt dữ liệu cần giữ lâu dài vào `build/`. `clean` được thiết kế để xóa build output; file người dùng hoặc dữ liệu bền vững phải nằm ở vị trí khác.
+At the same time, never store long-lived data inside `build/`. `clean` is designed to wipe build outputs; user files or persistent data must live elsewhere.
 
-## 12. Kiểm tra task graph và output directory
+## 12. Inspecting the Task Graph and Output Directories
 
-Để biết task nào tạo output, hãy quan sát task graph và cấu hình task.
+To see which task creates an output, inspect the task graph and task configuration.
 
-Liệt kê task:
+List tasks:
 
 ```bash
 ./gradlew tasks --all
 ```
 
-Xem các task sẽ chạy mà không thực thi:
+Preview tasks that will run without executing them:
 
 ```bash
 ./gradlew jar --dry-run
 ```
 
-Bật log chi tiết:
+Enable verbose logging:
 
 ```bash
 ./gradlew compileJava --info
@@ -499,11 +499,11 @@ Bật log chi tiết:
 ./gradlew jar --info
 ```
 
-`--dry-run` giúp thấy task graph nhưng không xác nhận nội dung output. `--info` có thể cung cấp thông tin vì sao task chạy hoặc bị bỏ qua. Khi cần thêm chi tiết về lỗi, dùng `--stacktrace`.
+`--dry-run` reveals the task graph but does not verify output contents. `--info` can explain why a task ran or was skipped. When further error detail is needed, use `--stacktrace`.
 
-Với Kotlin DSL, có thể xem output directory từ task type trong build logic hoặc log cấu hình. Không nên dựa vào tên thư mục mặc định nếu project đã đặt `destinationDirectory` khác.
+With Kotlin DSL, you can inspect output directories from task types in build logic or configuration logs. Do not assume default directory names if the project overrides `destinationDirectory`.
 
-Ví dụ cấu hình output compile tùy chỉnh:
+Example custom compile output configuration:
 
 ```kotlin
 tasks.named<JavaCompile>("compileJava") {
@@ -511,13 +511,13 @@ tasks.named<JavaCompile>("compileJava") {
 }
 ```
 
-Khi đổi output path, kiểm tra các task downstream như `classes`, `jar`, test và custom packaging có dùng output provider đúng hay không. Không để task đóng gói vẫn đọc cả thư mục output cũ.
+When changing an output path, verify that downstream tasks such as `classes`, `jar`, tests, and custom packaging use the right output provider. Never let packaging tasks continue reading old output directories too.
 
-## 13. Kiểm tra source set và resource roots
+## 13. Checking Source Sets and Resource Roots
 
-Nếu một class hoặc resource tưởng đã xóa nhưng vẫn xuất hiện, có thể file còn nằm trong source directory khác.
+If a supposedly deleted class or resource still appears, the file might reside in another source directory.
 
-Ví dụ:
+For example:
 
 ```groovy
 sourceSets {
@@ -528,42 +528,42 @@ sourceSets {
 }
 ```
 
-Project này có nhiều source roots. Xóa file trong `src/main/java` không loại bỏ bản sao cùng tên trong `src/generated/java`.
+This project has multiple source roots. Deleting a file in `src/main/java` does not remove a same-named copy in `src/generated/java`.
 
-Hãy tìm tất cả source roots được khai báo, bao gồm source set do plugin tạo. Kiểm tra task compile đang dùng source collection nào. Với generated sources, tìm task generator và dependency giữa generator với compile.
+Find all declared source roots, including source sets created by plugins. Check which source collection compile tasks consume. For generated sources, locate generator tasks and dependencies between generators and compilation.
 
-Trên Linux/macOS có thể tìm file theo tên:
+On Linux/macOS, search for files by name:
 
 ```bash
 find src -name 'LegacyExporter.java'
 find build -name 'LegacyExporter.class'
 ```
 
-Trên PowerShell:
+On PowerShell:
 
 ```powershell
 Get-ChildItem -LiteralPath 'src' -Recurse -File -Filter 'LegacyExporter.java'
 Get-ChildItem -LiteralPath 'build' -Recurse -File -Filter 'LegacyExporter.class'
 ```
 
-Nếu có nhiều kết quả, kiểm tra đường dẫn và source set của từng file trước khi xóa. Không xóa file chỉ dựa trên tên mà chưa xác định ai sở hữu nó.
+If multiple matches exist, inspect the path and source set of each file before deleting. Never delete files solely by name without identifying who owns them.
 
-## 14. Stale output trong CI và pipeline đóng gói
+## 14. Stale Outputs in CI and Packaging Pipelines
 
-CI runner có thể dùng workspace mới cho mỗi job, nhưng nhiều hệ thống tối ưu bằng cách tái sử dụng workspace, cache thư mục hoặc tải artifact từ job trước. Khi đó, output cũ có thể lọt vào bước đóng gói.
+CI runners may use a fresh workspace per job, yet many setups optimize by reusing workspaces, caching directories, or downloading artifacts from earlier jobs. In those cases, old outputs can slip into packaging steps.
 
-Một số tình huống:
+Common scenarios:
 
-- Job build không gọi `clean`, nhưng staging directory nằm ngoài Gradle build directory.
-- Pipeline restore cache toàn bộ `build/` thay vì chỉ cache dependency hoặc output được kiểm soát.
-- Task copy artifact vào `dist/` nhưng không xóa file version cũ.
-- Job publish lấy `*.jar` từ thư mục chứa nhiều version thay vì file vừa build.
-- Docker build context chứa JAR cũ và Dockerfile sao chép nhầm file.
-- Pipeline deploy dùng tag container mutable hoặc artifact từ run khác.
+- A build job skips `clean`, while a staging directory sits outside the Gradle build directory.
+- A pipeline restores a cache of the entire `build/` directory instead of caching only dependencies or controlled outputs.
+- A task copies artifacts into `dist/` without deleting old version files.
+- A publish job picks up `*.jar` from a directory containing multiple versions instead of the newly built file.
+- A Docker build context contains an old JAR and the Dockerfile copies the wrong file.
+- A deploy pipeline uses a mutable container tag or an artifact from another run.
 
-### Giữ staging directory có nội dung xác định
+### Keeping Staging Directories Deterministic
 
-Nếu thư mục phân phối cần chứa đúng một tập artifact, hãy tạo staging directory riêng và đồng bộ nó:
+If a distribution directory must contain strictly one artifact set, create a dedicated staging directory and synchronize it:
 
 ```groovy
 tasks.register('stageDistribution', Sync) {
@@ -572,42 +572,42 @@ tasks.register('stageDistribution', Sync) {
 }
 ```
 
-Trong build thực tế, cần cấu hình `from` theo output provider hoặc file collection cụ thể của task `jar`; ví dụ trên minh họa ý tưởng dùng `Sync` để destination không giữ file thừa. Không dùng `Sync` trên một thư mục dùng chung với dữ liệu ngoài phạm vi task.
+In a real build, configure `from` using the `jar` task's specific output provider or file collection; the example above illustrates using `Sync` so the destination does not retain extraneous files. Never use `Sync` on a directory shared with data outside the task's scope.
 
-Khi publish, tham chiếu artifact đầu ra cụ thể của task thay vì wildcard rộng như `build/libs/*.jar` nếu thư mục có thể chứa nhiều phiên bản hoặc classifier. Điều đó giúp pipeline chọn đúng file vừa được tạo.
+When publishing, reference the specific output artifact of the task rather than a broad wildcard such as `build/libs/*.jar` if the directory can hold multiple versions or classifiers. This ensures the pipeline picks the exact file just built.
 
-### Không cache mọi thứ một cách tùy tiện
+### Do Not Cache Everything Indiscriminately
 
-Cache nên chứa dữ liệu có thể tái sử dụng và có khóa hợp lệ. Tránh cache staging directory có file cũ, secret hoặc output không được task khai báo. Nếu task có input ẩn, build cache có thể trả lại output không phù hợp vì Gradle không biết một giá trị quan trọng đã thay đổi.
+Caches should hold reusable data with valid cache keys. Avoid caching staging directories containing old files, secrets, or outputs undeclared by tasks. If a task has hidden inputs, the build cache can return outdated outputs because Gradle does not know an important value changed.
 
-## 15. Quy trình chẩn đoán stale file theo từng lớp
+## 15. Layered Stale File Diagnosis Workflow
 
-Khi phát hiện class/resource cũ, đừng xóa cả workspace ngay lập tức. Hãy xác định file xuất hiện lần đầu ở tầng nào:
+When discovering a stale class/resource, do not wipe the entire workspace immediately. Identify at which layer the file first appears:
 
-1. **Source roots:** file có còn ở một source/resource directory nào khác không?
-2. **Generated output:** processor hoặc generator có tạo lại file không?
-3. **Compile/resource output:** file đã có trong `build/classes` hoặc `build/resources` chưa?
-4. **Packaging input:** task JAR/distribution có lấy thêm thư mục cũ không?
-5. **Artifact:** file có thực sự nằm trong JAR/WAR/ZIP/image vừa tạo không?
-6. **Deployment:** môi trường đang chạy đúng artifact của build hiện tại hay artifact từ lần trước?
+1. **Source roots:** does the file still exist in another source/resource directory?
+2. **Generated outputs:** did a processor or generator recreate the file?
+3. **Compile/resource outputs:** is the file already present in `build/classes` or `build/resources`?
+4. **Packaging inputs:** does the JAR/distribution task pull in an extra old directory?
+5. **Artifact:** is the file actually inside the newly built JAR/WAR/ZIP/image?
+6. **Deployment:** is the environment running the current build's artifact or an artifact from a previous run?
 
-Bảng gợi ý:
+Diagnostic guide:
 
-| Quan sát | Nơi cần kiểm tra tiếp |
+| Observation | Where to check next |
 |---|---|
-| File còn trong `src/` | Source roots, generated source được commit hoặc bản sao trong module khác |
-| File không còn trong source nhưng còn trong generated directory | Processor/generator và output ownership |
-| File còn trong `build/classes` | `JavaCompile`, output path, incremental compilation và task ghi class tùy chỉnh |
-| File còn trong `build/resources` | `processResources`, nhiều resource roots, `Copy`/`Sync` và task copy riêng |
-| File không còn trong output folder nhưng còn trong JAR | `jar.from`, custom packaging, archive cũ hoặc artifact khác |
-| JAR đúng nhưng runtime vẫn dùng class cũ | Classloader, server-provided libraries, container image hoặc deploy target |
-| Chỉ CI có file cũ | Workspace reuse, restored cache, staging directory và artifact selection |
+| File still in `src/` | Source roots, committed generated sources, or copies in another module |
+| File gone from sources yet present in generated directory | Processor/generator and output ownership |
+| File still in `build/classes` | `JavaCompile`, output paths, incremental compilation, and custom class-writing tasks |
+| File still in `build/resources` | `processResources`, multiple resource roots, `Copy`/`Sync`, and custom copy tasks |
+| File gone from output folders yet present in JAR | `jar.from`, custom packaging, old archive, or another artifact |
+| JAR is accurate yet runtime still uses old class | Classloader, server-provided libraries, container image, or deploy target |
+| Only CI has stale files | Workspace reuse, restored cache, staging directory, and artifact selection |
 
-Sau khi khoanh vùng, chạy clean/build có mục tiêu để xác nhận. Nếu clean giải quyết tạm thời nhưng lỗi tái xuất hiện, cần sửa task hoặc pipeline tạo ra stale output.
+After narrowing it down, run a targeted clean/build to confirm. If `clean` fixes it temporarily yet the issue recurs, fix the task or pipeline producing the stale output.
 
-## 16. Ví dụ hoàn chỉnh: file resource đã xóa vẫn nằm trong gói
+## 16. Complete Example: Deleted Resource File Remains in Package
 
-Giả sử project có custom task:
+Suppose a project has a custom task:
 
 ```groovy
 tasks.register('copyTemplates', Copy) {
@@ -616,7 +616,7 @@ tasks.register('copyTemplates', Copy) {
 }
 ```
 
-Lần build đầu có hai file:
+The first build has two files:
 
 ```text
 src/main/templates/
@@ -624,11 +624,11 @@ src/main/templates/
 └── legacy-invoice.html
 ```
 
-Task copy cả hai vào staging. Sau đó developer xóa `legacy-invoice.html` khỏi source. Lần chạy tiếp theo, `Copy` chép `invoice.html`, nhưng destination có thể vẫn còn `legacy-invoice.html` từ lần trước.
+The task copies both into staging. Later a developer deletes `legacy-invoice.html` from sources. On the next run, `Copy` copies `invoice.html`, yet the destination may still retain `legacy-invoice.html` from the prior run.
 
-Nếu task đóng gói đọc toàn bộ `build/staging/templates`, artifact vẫn chứa template cũ.
+If the packaging task reads the entire `build/staging/templates`, the artifact still contains the old template.
 
-Sửa bằng cách dùng `Sync` nếu destination phải phản ánh chính xác source hiện tại:
+Fix by using `Sync` if the destination must mirror current sources exactly:
 
 ```groovy
 tasks.register('syncTemplates', Sync) {
@@ -637,83 +637,83 @@ tasks.register('syncTemplates', Sync) {
 }
 ```
 
-Sau khi đổi task, có thể chạy:
+After changing the task, you can run:
 
 ```bash
 ./gradlew clean syncTemplates
 ```
 
-Kiểm tra `build/staging/templates` và nội dung archive sau đó. Cần đảm bảo staging directory chỉ do `syncTemplates` sở hữu để `Sync` không xóa output không liên quan.
+Inspect `build/staging/templates` and archive contents afterward. Ensure the staging directory is owned solely by `syncTemplates` so `Sync` does not delete unrelated outputs.
 
-## 17. Ví dụ hoàn chỉnh: class cũ xuất hiện trong JAR
+## 17. Complete Example: Old Class Appears in JAR
 
-Giả sử project từng có class `com.example.LegacyJob`. Sau refactor, class đã được đổi tên thành `ScheduledJob`, nhưng JAR vẫn chứa cả hai class.
+Suppose a project once had class `com.example.LegacyJob`. After refactoring, the class was renamed to `ScheduledJob`, yet the JAR still contains both classes.
 
-Quy trình:
+Workflow:
 
-**Bước 1: tìm source còn lại**
+**Step 1: Search for remaining sources**
 
 ```bash
 find src -name '*LegacyJob*'
 ```
 
-**Bước 2: tìm compiled output**
+**Step 2: Search compiled outputs**
 
 ```bash
 find build/classes -name '*LegacyJob*'
 ```
 
-**Bước 3: kiểm tra archive**
+**Step 3: Inspect the archive**
 
 ```bash
 jar tf build/libs/app.jar | grep 'LegacyJob'
 ```
 
-**Bước 4: làm sạch và build lại**
+**Step 4: Clean and rebuild**
 
 ```bash
 ./gradlew clean :app:jar
 ```
 
-**Bước 5: kiểm tra lại**
+**Step 5: Re-verify**
 
 ```bash
 find build/classes -name '*LegacyJob*'
 jar tf build/libs/app.jar | grep 'LegacyJob'
 ```
 
-Nếu class biến mất sau clean, hãy kiểm tra tại sao output trước đó còn lại: task compile có output directory tùy chỉnh không, có task khác ghi vào đó không, task JAR có include thêm thư mục cũ không, hay pipeline dùng archive không được tạo từ lần build mới?
+If the class disappears after clean, investigate why the prior output remained: did the compile task have a custom output directory, did another task write there, did the JAR task include an old directory, or did the pipeline pick an archive not produced by the new build?
 
-Nếu class vẫn xuất hiện sau clean, tìm nguồn khác tạo nó: source root bổ sung, generated source, dependency được unpack vào JAR hoặc task packaging riêng.
+If the class still appears after clean, find what else creates it: extra source roots, generated sources, dependencies unpacked into the JAR, or a custom packaging task.
 
-## 18. Nguyên tắc tổ chức output dễ bảo trì
+## 18. Principles for Maintainable Output Organization
 
-- Đặt generated output dưới `build/` hoặc một thư mục build chuyên dụng có thể tái tạo.
-- Mỗi task sở hữu output directory riêng; tránh nhiều task ghi chung một nơi.
-- Khai báo đầy đủ task inputs và outputs.
-- Nối output task trước với input task sau qua provider/file collection phù hợp.
-- Dùng `Sync` khi cần destination phản ánh chính xác tập source; dùng `Copy` khi chỉ cần chép file và không yêu cầu xóa file thừa.
-- Không để task đóng gói quét wildcard quá rộng nếu output directory có thể chứa file cũ.
-- Không chỉnh sửa class/generated source trực tiếp.
-- Không lưu dữ liệu người dùng cần giữ lâu dài trong build directory.
-- Kiểm tra archive cuối cùng và artifact được deploy, không chỉ compile output.
-- Chỉ dùng clean khi cần tái tạo output từ đầu hoặc xác nhận giả thuyết stale output.
+- Place generated outputs under `build/` or a dedicated reproducible build directory.
+- Give each task its own output directory; avoid multiple tasks writing to one shared location.
+- Declare task inputs and outputs completely.
+- Connect upstream task outputs to downstream task inputs via appropriate providers/file collections.
+- Use `Sync` when the destination must mirror the exact source set; use `Copy` when merely copying files without requiring deletion of extraneous files.
+- Do not let packaging tasks scan overly broad wildcards if output directories can retain stale files.
+- Never edit classes/generated sources directly.
+- Never store long-lived user data inside the build directory.
+- Inspect the final archive and deployed artifact, not just compile outputs.
+- Use `clean` only when rebuilding outputs from scratch or testing a stale-output hypothesis.
 
-## 19. Những nhầm lẫn thường gặp
+## 19. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu chính xác |
+| Misconception | Accurate understanding |
 |---|---|
-| `BUILD SUCCESSFUL` nghĩa là không có file cũ | Build thành công chỉ xác nhận các task được yêu cầu hoàn tất; nội dung artifact vẫn cần được kiểm tra. |
-| `UP-TO-DATE` nghĩa là Gradle bỏ quên thay đổi | Nó có nghĩa input/output được theo dõi được coi là hợp lệ; nếu có đầu vào ẩn, cần sửa khai báo task. |
-| `--rerun-tasks` tương đương `clean` | Rerun thực thi task lại nhưng không tự xóa mọi file cũ trong output directory. |
-| `--refresh-dependencies` xóa class cũ | Tùy chọn này làm mới kiểm tra dependency, không dọn compile output. |
-| Mọi task copy tự xóa file không còn trong source | `Copy` không đồng bộ destination; dùng `Sync` nếu cần xóa file thừa. |
-| Xóa file trong `src` là class file tự biến mất ở mọi trường hợp | JavaCompile quản lý incremental output, nhưng task tùy chỉnh, output dùng chung hoặc packaging riêng vẫn có thể để lại file. |
-| Xóa toàn bộ `build/` là cách sửa tận gốc | Clean có thể xác nhận output cũ, nhưng phải tìm task hoặc pipeline tạo ra nó. |
-| JAR đúng nghĩa là ứng dụng runtime đang dùng đúng JAR đó | Classloader, server, container và deploy process có thể nạp artifact khác. |
+| `BUILD SUCCESSFUL` means no stale files exist | A successful build only confirms requested tasks completed; artifact contents still need verification. |
+| `UP-TO-DATE` means Gradle forgot changes | It means tracked inputs/outputs were deemed valid; if hidden inputs exist, fix task declarations. |
+| `--rerun-tasks` is equivalent to `clean` | Rerun executes tasks again without automatically deleting all stale files in output directories. |
+| `--refresh-dependencies` cleans old classes | This option refreshes dependency checks; it does not clean compile outputs. |
+| Every copy task automatically deletes files removed from sources | `Copy` does not sync the destination; use `Sync` if extraneous files must be deleted. |
+| Deleting a file in `src` makes its class file disappear in every situation | `JavaCompile` manages incremental outputs, yet custom tasks, shared outputs, or custom packaging can still leave files behind. |
+| Deleting all of `build/` is the root fix | Clean confirms stale outputs, but you must find the task or pipeline leaving them behind. |
+| A correct JAR means runtime uses that exact JAR | Classloaders, servers, containers, and deploy processes may load a different artifact. |
 
-## 20. Nguyên tắc cần ghi nhớ
+## 20. Principles to Remember
 
-Đầu ra biên dịch và đóng gói là sản phẩm được tạo từ source, cấu hình và dependency. Gradle theo dõi input/output của task để hỗ trợ incremental build và build cache, nhưng hành vi dọn file cũ phụ thuộc loại task và cách output được khai báo. JavaCompile quản lý class output của nó; task copy thông thường không tự làm destination giống hệt source, trong khi Sync được thiết kế để đồng bộ và loại file thừa.
+Compilation and packaging outputs are products derived from sources, configuration, and dependencies. Gradle tracks task inputs/outputs to support incremental builds and the build cache, though stale-file cleanup behavior depends on task types and how outputs are declared. `JavaCompile` manages its own class outputs; ordinary copy tasks do not mirror sources into destinations automatically, whereas `Sync` is designed to synchronize and remove extraneous files.
 
-Khi nghi ngờ stale output, hãy tìm file từ source roots tới generated directory, compile/resource output, archive và môi trường runtime. Dùng `dependencies`/task graph để hiểu task, `jar tf` để kiểm tra archive, `javap` để xem class và checksum để đối chiếu artifact. `clean` hữu ích để tái tạo output từ đầu, nhưng nếu file xuất hiện lại thì cần sửa task, output ownership hoặc pipeline. Kiểm tra đúng từng lớp giúp build ổn định và bảo đảm artifact được phát hành thực sự phản ánh mã nguồn hiện tại.
+When suspecting stale outputs, trace files from source roots to generated directories, compile/resource outputs, archives, and the runtime environment. Use `dependencies`/task graphs to understand tasks, `jar tf` to inspect archives, `javap` to examine classes, and checksums to compare artifacts. `clean` is useful for regenerating outputs from scratch, yet if files reappear, fix the task, output ownership, or pipeline. Inspecting layer by layer keeps builds stable and ensures released artifacts truly reflect current source code.

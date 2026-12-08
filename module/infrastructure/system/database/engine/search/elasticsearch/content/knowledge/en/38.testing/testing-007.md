@@ -1,26 +1,26 @@
-# Kiểm thử tích hợp bằng Testcontainers và chờ dữ liệu có thể tìm kiếm
+# Integration Testing with Testcontainers and Waiting for Searchable Data
 
-Kiểm thử một repository Elasticsearch bằng mock có thể xác nhận service gọi đúng phương thức, nhưng không chứng minh mapping được tạo đúng, analyzer hoạt động đúng, Query DSL trả đúng document hay dữ liệu đã được refresh để tìm kiếm. Những hành vi đó chỉ được xác nhận khi test gửi request đến một Elasticsearch server thật.
+Testing an Elasticsearch repository with mocks can verify that a service invokes the right method, but it does not prove that mappings are created properly, analyzers work as intended, Query DSL returns the right documents, or data has been refreshed for search. Those behaviors can only be verified when tests send requests to a real Elasticsearch server.
 
-Testcontainers giúp mỗi bộ integration test khởi chạy Elasticsearch trong Docker, kết nối Spring Data Elasticsearch vào endpoint động của container, chuẩn bị index và dữ liệu mẫu, sau đó dọn môi trường khi test kết thúc. Test chạy trên cùng engine và REST API mà ứng dụng dùng, trong khi mỗi lần chạy có thể bắt đầu từ một môi trường sạch.
+Testcontainers lets each integration test suite start Elasticsearch inside Docker, connect Spring Data Elasticsearch to the container's dynamic endpoint, prepare indices and sample data, and clean up the environment when tests finish. Tests run against the same engine and REST API used by the application, while each run starts from a clean state.
 
-Một điểm dễ gây lỗi trong integration test là nhầm lẫn giữa **ghi document thành công** và **document đã xuất hiện trong kết quả search**. Elasticsearch là hệ thống near-real-time: thao tác index có thể được xác nhận trước khi refresh làm dữ liệu hiển thị cho search. Bài này tập trung vào cách tạo môi trường kiểm thử đáng tin cậy và cách chờ đúng điều kiện searchable mà không phụ thuộc vào thời gian ngủ cố định.
+A common source of bugs in integration tests is confusing **a successful document write** with **the document appearing in search results**. Elasticsearch is a near-real-time system: an index operation can be acknowledged before a refresh makes the data visible to search. This lesson focuses on creating reliable test environments and waiting properly for searchable visibility without relying on fixed sleep durations.
 
-## 1. Unit test và integration test kiểm tra những gì?
+## 1. What do unit tests and integration tests verify?
 
-Hai loại test giải quyết các câu hỏi khác nhau:
+The two test types answer different questions:
 
-| Loại test | Phạm vi | Điều có thể xác nhận | Điều không thể xác nhận |
+| Test type | Scope | What it can verify | What it cannot verify |
 |---|---|---|---|
-| Unit test với mock | Một service hoặc query factory | Nhánh điều kiện, xử lý lỗi, tham số gọi repository, quy tắc nghiệp vụ | Elasticsearch mapping, analyzer, refresh, shard và kết quả truy vấn thực |
-| Integration test với Testcontainers | Ứng dụng kết nối Elasticsearch thật | Serialization, mapping, index creation, query, sort, aggregation, refresh và bulk behavior | Failover nhiều node, phân vùng mạng production hoặc tải của cluster lớn |
-| System test với môi trường nhiều node | Nhiều thành phần và cluster gần production | Replication, shard allocation, security integration, rolling upgrade và hành vi phân tán | Mọi điều kiện tải hoặc lỗi production thực tế |
+| Unit test with mocks | A service or query factory | Conditional branches, error handling, repository call arguments, business rules | Elasticsearch mappings, analyzers, refresh, shards, and real query results |
+| Integration test with Testcontainers | Application connected to real Elasticsearch | Serialization, mappings, index creation, queries, sorting, aggregations, refresh, and bulk behavior | Multi-node failover, production network partitions, or large-cluster load |
+| System test with a multi-node environment | Multiple components and a production-like cluster | Replication, shard allocation, security integration, rolling upgrades, and distributed behavior | Every real-world production load or failure condition |
 
-Không cần khởi động container cho từng unit test. Hãy dùng mock cho logic thuần Java và dành Testcontainers cho các hành vi phụ thuộc Elasticsearch. Cách phân chia này giữ test nhanh mà vẫn có bằng chứng về mapping và query.
+You do not need to start a container for every unit test. Use mocks for pure Java logic and reserve Testcontainers for behaviors that depend on Elasticsearch. This split keeps tests fast while still providing evidence for mappings and queries.
 
-## 2. Chọn phiên bản Elasticsearch tương thích
+## 2. Choosing a compatible Elasticsearch version
 
-Image dùng trong test nên bám theo phiên bản Elasticsearch mà Spring Data Elasticsearch hỗ trợ trong dự án. Theo ma trận Spring Data hiện hành tại thời điểm biên soạn:
+The image used in tests should follow the Elasticsearch version supported by Spring Data Elasticsearch in your project. According to the Spring Data compatibility matrix at the time of writing:
 
 | Spring Data Release Train | Spring Data Elasticsearch | Elasticsearch | Spring Framework |
 |---|---|---|---|
@@ -29,13 +29,13 @@ Image dùng trong test nên bám theo phiên bản Elasticsearch mà Spring Data
 | `2025.1` | `6.0.x` | `9.2.2` | `7.0.x` |
 | `2025.0` | `5.5.x` | `8.18.1` | `6.2.x` |
 
-Ví dụ bên dưới dùng Elasticsearch `9.5.6` để khớp với Spring Data Elasticsearch `6.2.x`. Hãy thay tag image theo ma trận của ứng dụng. Không dùng tag `latest` trong test suite vì image có thể thay đổi giữa hai lần chạy và làm kết quả CI không ổn định.
+The examples below use Elasticsearch `9.5.6` to align with Spring Data Elasticsearch `6.2.x`. Substitute the image tag matching your application's matrix. Never use the `latest` tag in a test suite because the image can change between runs and destabilize CI results.
 
-Testcontainers Java có module Elasticsearch riêng, dựa trên Docker image chính thức của Elastic. Phiên bản module hiện hành được tài liệu Testcontainers minh họa là `2.0.5`; kiểm tra release tương ứng nếu dự án đang dùng Testcontainers BOM hoặc dependency management riêng.
+Testcontainers Java provides a dedicated Elasticsearch module based on Elastic's official Docker image. The module version illustrated in current Testcontainers documentation is `2.0.5`; check the corresponding release if your project uses a Testcontainers BOM or separate dependency management.
 
-## 3. Thêm dependency kiểm thử
+## 3. Adding test dependencies
 
-Với Spring Boot, ví dụ Maven:
+For Spring Boot with Maven, for example:
 
 ```xml
 <dependencies>
@@ -66,17 +66,17 @@ Với Spring Boot, ví dụ Maven:
 </dependencies>
 ```
 
-Đặt `testcontainers.version` theo phiên bản Testcontainers đã chọn, ví dụ `2.0.5`. Spring Boot quản lý version cho các dependency thuộc BOM của Boot; kiểm tra dependency tree để tránh kéo hai phiên bản Testcontainers khác nhau.
+Set `testcontainers.version` to your selected Testcontainers version, such as `2.0.5`. Spring Boot manages versions for dependencies included in Boot's BOM; inspect the dependency tree to avoid pulling two different versions of Testcontainers.
 
-Nếu dùng JUnit extension với `@Testcontainers` và `@Container`, thêm module `testcontainers-junit-jupiter` cùng version. Ví dụ chính trong bài dùng container như một Spring bean, nên Spring quản lý vòng đời container cùng ApplicationContext.
+If using the JUnit extension with `@Testcontainers` and `@Container`, add the `testcontainers-junit-jupiter` module at the same version. The main examples in this lesson define the container as a Spring bean so Spring manages the container lifecycle alongside the `ApplicationContext`.
 
-## 4. Khởi chạy Elasticsearch bằng Testcontainers
+## 4. Starting Elasticsearch with Testcontainers
 
-Elasticsearch 8 trở lên bật security và HTTPS theo mặc định trong image chính thức. Vì vậy, test cần cấu hình client tin cậy CA của container và gửi credential. Không nên tắt TLS trong toàn bộ test suite chỉ để rút ngắn cấu hình; kiểm thử kết nối bảo mật giúp phát hiện lỗi cấu hình gần với production hơn.
+Elasticsearch 8 and later enable security and HTTPS by default in the official image. Therefore, tests must configure the client to trust the container's CA and supply credentials. Avoid disabling TLS across the entire test suite just to shorten setup; testing secured connections catches configuration issues closer to production.
 
-### 4.1. Dùng Spring Boot Service Connection
+### 4.1. Using Spring Boot Service Connection
 
-Spring Boot có thể tự tạo `ElasticsearchConnectionDetails` từ `ElasticsearchContainer` thông qua `@ServiceConnection`. Với Elasticsearch bật HTTPS, `@Ssl` yêu cầu Boot nhận diện SSL material của container và cấu hình client tương ứng.
+Spring Boot can automatically build `ElasticsearchConnectionDetails` from `ElasticsearchContainer` via `@ServiceConnection`. With HTTPS enabled on Elasticsearch, `@Ssl` tells Boot to detect the container's SSL material and configure the client accordingly.
 
 ```java
 import org.springframework.boot.test.context.TestConfiguration;
@@ -102,11 +102,11 @@ class ElasticsearchTestConfiguration {
 }
 ```
 
-`@ServiceConnection` tạo connection details mà auto-configuration của Spring Boot sử dụng thay cho endpoint cấu hình sẵn. `@Ssl` giúp client kiểm tra certificate của Elasticsearch container. Không cần hard-code host port vì Testcontainers cấp cổng động.
+`@ServiceConnection` generates connection details that Spring Boot auto-configuration uses instead of preconfigured endpoints. `@Ssl` enables the client to verify the Elasticsearch container's certificate. There is no need to hardcode host ports because Testcontainers assigns dynamic ports.
 
-Đặt container thành bean trong test configuration giúp vòng đời của container gắn với Spring ApplicationContext. Điều này hữu ích khi Spring TestContext cache context giữa nhiều test class; một static `@Container` bị dừng sau class đầu tiên có thể khiến context được tái sử dụng trỏ tới container đã dừng.
+Declaring the container as a bean in test configuration ties its lifecycle to the Spring `ApplicationContext`. This is helpful when the Spring TestContext caches contexts across multiple test classes; a static `@Container` stopped after the first class can leave a cached context pointing at a stopped container.
 
-### 4.2. Kết hợp với SpringBootTest
+### 4.2. Combining with `SpringBootTest`
 
 ```java
 import org.springframework.boot.test.context.SpringBootTest;
@@ -119,11 +119,11 @@ class ApplicationIntegrationTest {
 }
 ```
 
-`@SpringBootTest` khởi tạo application context đầy đủ. Đây là lựa chọn phù hợp khi muốn kiểm tra cả cấu hình client, converter, repository và service. Với test chỉ cần slice dữ liệu Elasticsearch, có thể dùng test slice tương ứng của phiên bản Spring Boot đang dùng để giảm thời gian khởi tạo.
+`@SpringBootTest` initializes the full application context. It is a good choice when you want to verify client configuration, converters, repositories, and services together. For tests needing only the Elasticsearch data slice, you can use the test slice corresponding to your Spring Boot version to reduce startup time.
 
-### 4.3. Dùng JUnit container field khi không quản lý container bằng Spring
+### 4.3. Using a JUnit container field when not managed by Spring
 
-Testcontainers cũng hỗ trợ JUnit Jupiter extension:
+Testcontainers also supports the JUnit Jupiter extension:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -152,39 +152,39 @@ class ElasticsearchContainerTest {
 }
 ```
 
-Container static được chia sẻ bởi các test method trong class; container không static được tạo và dừng theo từng method. Cách static thường nhanh hơn. Khi kết hợp với Spring ApplicationContext cache, hãy cân nhắc container bean như ví dụ trước để tránh context giữ connection đến container đã bị JUnit dừng.
+A `static` container is shared across test methods in the class; a non-static container is created and stopped per method. The static approach is usually faster. When combining with Spring `ApplicationContext` caching, consider a container bean as shown earlier so cached contexts do not hold connections to a container stopped by JUnit.
 
-## 5. Container đã chạy chưa và cluster đã sẵn sàng chưa?
+## 5. Is the container running and is the cluster ready?
 
-Có ba trạng thái cần phân biệt:
+Distinguish three states:
 
-1. Docker container đã được tạo và process Elasticsearch đã khởi động.
-2. HTTP endpoint của Elasticsearch trả lời request.
-3. Cluster đã đạt trạng thái health và các shard cần cho test đã được cấp phát.
+1. The Docker container is created and the Elasticsearch process has started.
+2. Elasticsearch's HTTP endpoint responds to requests.
+3. The cluster has reached health status and shards needed by tests are allocated.
 
-Testcontainers Elasticsearch có wait strategy để đợi service khởi động. Việc `container.start()` hoàn tất cho biết điều kiện chờ của container đã thỏa mãn; nó không có nghĩa mọi shard đều `green` hoặc mọi index đã được tạo.
+Testcontainers Elasticsearch uses a wait strategy to wait for service startup. `container.start()` completing means the container's wait condition is satisfied; it does not guarantee every shard is `green` or every index exists yet.
 
-Có thể dùng Cluster Health API để đợi trạng thái tối thiểu:
+You can use the Cluster Health API to wait for a minimum status:
 
 ```http
 GET /_cluster/health?wait_for_status=yellow&timeout=30s
 ```
 
-Với một node, cluster thường ở trạng thái `yellow` vì replica shard không thể được cấp phát trên chính node giữ primary. `yellow` vẫn cho phép đọc và ghi qua primary shard. Không bắt buộc đợi `green` trừ khi test chủ đích kiểm tra replica và có cấu hình nhiều node hoặc số replica bằng 0.
+On a single node, the cluster is usually `yellow` because replica shards cannot be allocated on the same node holding the primary. `yellow` still allows reads and writes via primary shards. Do not require waiting for `green` unless the test specifically verifies replicas and uses multiple nodes or sets replicas to 0.
 
-Nếu test cần xác nhận một index cụ thể đã có primary shard active, có thể đợi điều kiện health của index đó thay vì chỉ kiểm tra process:
+If a test needs to verify that a specific index has active primary shards, wait on that index's health rather than only checking the process:
 
 ```http
 GET /_cluster/health/products-it?wait_for_status=yellow&wait_for_no_initializing_shards=true&timeout=30s
 ```
 
-Timeout health phải hữu hạn. Nếu cluster không đạt điều kiện, để test fail với thông tin rõ ràng thay vì chờ vô hạn hoặc tiếp tục chạy với môi trường chưa sẵn sàng.
+Health timeouts must be bounded. If the cluster fails to satisfy the condition, let the test fail clearly instead of waiting indefinitely or proceeding against an unready environment.
 
-## 6. Chuẩn bị index và mapping cho test
+## 6. Preparing indices and mappings for tests
 
-Một integration test nên chủ động tạo index với mapping mà test muốn xác minh. Không để dynamic mapping tự tạo field ngoài ý muốn rồi vô tình khiến test vẫn pass.
+An integration test should explicitly create the index with the mapping it intends to verify. Do not let dynamic mapping silently create unintended fields and cause tests to pass accidentally.
 
-Ví dụ entity:
+Example entity:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -201,7 +201,7 @@ public record Product(
 ) {}
 ```
 
-`createIndex = false` để test tự quyết định thời điểm tạo index. Trước mỗi test, tạo index cùng mapping:
+`createIndex = false` lets the test control when the index is created. Before each test, create the index with its mapping:
 
 ```java
 import org.springframework.data.elasticsearch.core.IndexOperations;
@@ -213,29 +213,29 @@ if (indexOperations.exists()) {
 indexOperations.createWithMapping();
 ```
 
-`createWithMapping()` tạo index với settings và mapping được khai báo trên entity. Nếu test cần analyzer, normalizer, alias hoặc số replica riêng, khai báo settings trong entity hoặc tạo index bằng `IndexOperations` với settings/mapping tương ứng.
+`createWithMapping()` creates the index using the settings and mappings declared on the entity. If a test needs custom analyzers, normalizers, aliases, or replica counts, declare settings on the entity or create the index via `IndexOperations` with the corresponding settings/mappings.
 
-Với test cần xác minh mapping, hãy đọc mapping sau khi tạo và kiểm tra field type. Test search chỉ trả đúng kết quả chưa đủ để chứng minh mapping đúng nếu query vô tình không dùng field đang cần kiểm tra.
+For tests verifying mappings, read back the mapping after creation and assert field types. A search test that happens to return the right results is not enough to prove the mapping is right if the query does not actually exercise the field under inspection.
 
-## 7. Ghi document thành công chưa có nghĩa search thấy document
+## 7. A successful write does not mean search sees the document
 
-Elasticsearch là hệ thống tìm kiếm near-real-time. Một write request có thể trả thành công khi document đã được index vào shard, nhưng search chưa nhìn thấy document cho đến khi shard được refresh.
+Elasticsearch is a near-real-time search engine. A write request can return successfully once the document is indexed into a shard, yet search will not see the document until that shard refreshes.
 
-Trên Elastic Stack, `index.refresh_interval` mặc định là `1s`. Trên Elastic Cloud Serverless, giá trị mặc định là `5s`. Elasticsearch tối ưu refresh cho shard không có hoạt động search; chỉ các shard có search trong khoảng thời gian gần đây mới nhận periodic refresh thông thường. Vì vậy, không nên viết test giả định rằng một lần save luôn làm document xuất hiện trong search ngay lập tức.
+On Elastic Stack, `index.refresh_interval` defaults to `1s`. On Elastic Cloud Serverless, the default is `5s`. Elasticsearch optimizes refreshes for shards without active search traffic; only shards that have seen recent searches receive normal periodic refreshes. Consequently, tests must never assume a `save` call makes a document searchable immediately.
 
-### 7.1. Ba giá trị của refresh
+### 7.1. Three values of `refresh`
 
-| Giá trị | Hành vi | Khi phù hợp |
+| Value | Behavior | When appropriate |
 |---|---|---|
-| `false` hoặc bỏ qua tham số | Không thực hiện hành động refresh; thay đổi sẽ searchable sau một refresh sau đó | Mặc định cho workload thông thường |
-| `wait_for` | Chờ một refresh làm thay đổi của request searchable rồi mới trả response | Khi một luồng nghiệp vụ cần read-after-write mà không muốn chủ động force refresh |
-| `true` | Force refresh các shard liên quan ngay sau request | Chỉ dùng khi thật sự cần và đã cân nhắc chi phí |
+| `false` or omitted | Performs no refresh action; changes become searchable after a later refresh | Default for ordinary workloads |
+| `wait_for` | Waits for a refresh to make the request's changes searchable before returning | When a flow needs read-after-write without forcing refreshes |
+| `true` | Forces an immediate refresh of affected shards after the request | Use only when strictly necessary and cost is understood |
 
-`refresh=wait_for` chờ periodic refresh; nó không đồng nghĩa với việc force refresh ngay lập tức. Nếu `index.refresh_interval` được đặt `-1`, periodic refresh bị tắt thì request `wait_for` có thể chờ cho đến khi một thao tác khác refresh shard. `refresh=true` tạo segment nhỏ thường xuyên hơn và có thể làm tăng chi phí indexing, search và merge.
+`refresh=wait_for` waits for a periodic refresh; it does not mean forcing an immediate refresh. If `index.refresh_interval` is set to `-1` (periodic refresh disabled), a `wait_for` request can block until another operation refreshes the shard. `refresh=true` creates small segments more frequently and can raise indexing, search, and merge overhead.
 
-### 7.2. Refresh một lần sau khi chuẩn bị dữ liệu test
+### 7.2. Refreshing once after preparing test fixtures
 
-Đối với test cần ghi nhiều document rồi truy vấn, cách đơn giản và ổn định là ghi toàn bộ fixture, sau đó refresh index một lần:
+For tests writing multiple documents and then querying, the cleanest and most stable approach is to write all fixtures first, then refresh the index once:
 
 ```java
 operations.save(productA);
@@ -249,11 +249,11 @@ SearchHits<Product> hits = operations.search(
 );
 ```
 
-`IndexOperations.refresh()` là một barrier rõ ràng giữa bước chuẩn bị dữ liệu và bước assert kết quả. Không gọi refresh sau từng document nếu test đang chuẩn bị một batch lớn; refresh một lần sau batch giảm số lần force refresh.
+`IndexOperations.refresh()` acts as a clear barrier between data setup and result assertions. Avoid refreshing after every single document when loading a large batch; refreshing once after the batch reduces unnecessary force refreshes.
 
-### 7.3. Dùng RefreshPolicy.WAIT_UNTIL cho luồng read-after-write
+### 7.3. Using `RefreshPolicy.WAIT_UNTIL` for read-after-write flows
 
-Spring Data Elasticsearch có `RefreshPolicy` với các giá trị `NONE`, `IMMEDIATE` và `WAIT_UNTIL`. Có thể áp dụng policy cho một thao tác:
+Spring Data Elasticsearch provides `RefreshPolicy` with values `NONE`, `IMMEDIATE`, and `WAIT_UNTIL`. You can apply a policy to an operation:
 
 ```java
 import org.springframework.data.elasticsearch.core.RefreshPolicy;
@@ -268,13 +268,13 @@ SearchHits<Product> hits = operations.search(
 );
 ```
 
-`withRefreshPolicy()` trả về một operations instance dùng policy đó. `WAIT_UNTIL` hữu ích khi hợp đồng ứng dụng yêu cầu document searchable trước khi write call hoàn tất. Trong test, hãy chắc rằng index dùng periodic refresh; nếu test đã tắt refresh interval, hãy refresh thủ công hoặc khôi phục interval trước khi chờ.
+`withRefreshPolicy()` returns an operations instance using that policy. `WAIT_UNTIL` is useful when the application contract requires a document to be searchable before the write call returns. In tests, ensure the index uses periodic refresh; if a test disables refresh intervals, refresh manually or restore the interval before waiting.
 
-Tránh dùng `IMMEDIATE` làm mặc định toàn cục chỉ để test pass. Nó có thể che giấu lỗi đồng bộ trong thiết kế ứng dụng và tạo hành vi refresh nặng hơn production.
+Avoid setting `IMMEDIATE` as a global default just to make tests pass. It can mask synchronization bugs in the application design and trigger heavier refresh behavior than production.
 
-## 8. Chờ eventual consistency bằng Awaitility
+## 8. Waiting for eventual consistency with Awaitility
 
-Khi muốn kiểm tra hành vi eventual consistency đúng như production, không force refresh trong test. Thay vào đó, polling điều kiện search cho đến khi thỏa mãn hoặc timeout.
+When you want to test production-like eventual consistency, do not force a refresh in the test. Instead, poll the search condition until it is satisfied or times out.
 
 ```java
 import static org.awaitility.Awaitility.await;
@@ -310,13 +310,13 @@ void documentEventuallyBecomesSearchable() {
 }
 ```
 
-Polling search cũng tạo hoạt động search trên shard, nhờ đó periodic refresh của index được kích hoạt theo cơ chế search-active. Timeout 10 giây là giới hạn của ví dụ; chọn giá trị theo refresh interval, môi trường CI và SLA của test. Khi timeout, Awaitility báo điều kiện cuối cùng không đạt thay vì để test treo.
+Polling search also generates search activity on the shard, activating the index's periodic search-active refresh mechanism. The 10-second timeout is an example limit; choose a value matching your refresh interval, CI environment, and test SLA. On timeout, Awaitility reports the last failing assertion instead of letting the test hang.
 
-Không dùng `Thread.sleep(1000)` để giả định refresh đã hoàn tất. Máy CI tải cao, Docker khởi động chậm hoặc refresh interval khác có thể làm test lúc pass lúc fail. Awaitility kiểm tra điều kiện thực tế nên ổn định hơn.
+Never use `Thread.sleep(1000)` to assume a refresh has finished. Busy CI machines, slow Docker startup, or different refresh intervals can make the test flaky. Awaitility verifies the actual condition and is far more reliable.
 
-## 9. Viết integration test hoàn chỉnh
+## 9. Writing a complete integration test
 
-Ví dụ dưới đây dùng Spring Boot, container bean, `ElasticsearchOperations` và index riêng cho test class:
+The example below uses Spring Boot, a container bean, `ElasticsearchOperations`, and a dedicated index for the test class:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -384,15 +384,15 @@ class ProductSearchIntegrationTest {
 }
 ```
 
-Test này xác nhận nhiều lớp cùng lúc: Spring context kết nối được container, mapping của entity tạo được index, document được ghi, refresh làm document searchable và Spring Data deserialize kết quả thành entity. Nếu lỗi, log container và exception thường chỉ ra lớp đang gặp vấn đề.
+This test validates multiple layers at once: the Spring context connects to the container, entity mapping creates the index, the document is written, refresh makes it searchable, and Spring Data deserializes the result back into an entity. On failure, container logs and exceptions typically identify the failing layer.
 
-Test dùng index `products-it` riêng và xóa index sau mỗi test. Nếu bật JUnit parallel execution, không dùng chung index này giữa các test chạy đồng thời; tạo index riêng theo test hoặc namespace duy nhất cho mỗi class.
+The test uses a dedicated `products-it` index and deletes it after each test. If JUnit parallel execution is enabled, do not share this index among concurrent tests; create a per-test index or unique namespace per class.
 
-## 10. Kiểm thử mapping và analyzer
+## 10. Testing mappings and analyzers
 
-Một integration test nên xác nhận mapping thực tế thay vì chỉ xác nhận index tồn tại.
+An integration test should verify the actual mapping rather than merely checking that the index exists.
 
-Ví dụ test field `category` là `keyword` và `name` là `text`:
+Example verifying that `category` is `keyword` and `name` is `text`:
 
 ```java
 import java.util.Map;
@@ -409,9 +409,9 @@ void createsExpectedMapping() {
 }
 ```
 
-Đây là kiểm tra cấu trúc đơn giản. Với mapping phức tạp, deserialize JSON mapping hoặc dùng client API để xác nhận từng property và analyzer. Không chỉ kiểm tra chuỗi JSON nếu thứ tự field hoặc formatting có thể thay đổi giữa phiên bản.
+This is a simple structural check. For complex mappings, deserialize the mapping JSON or use client APIs to inspect each property and analyzer. Avoid relying solely on string matching against JSON if field ordering or formatting can vary across versions.
 
-Để kiểm tra analyzer, dùng Analyze API hoặc truy vấn kết quả có chủ đích. Ví dụ REST:
+To verify analyzers, use the Analyze API or run targeted query tests. REST example:
 
 ```http
 POST /products-it/_analyze
@@ -421,13 +421,13 @@ POST /products-it/_analyze
 }
 ```
 
-Kiểm tra token đầu ra để xác nhận lowercase, stemming, synonym hoặc analyzer tùy chỉnh. Test này phát hiện trường hợp mapping không áp dụng analyzer như dự kiến dù index và document vẫn tạo thành công.
+Inspect output tokens to confirm lowercasing, stemming, synonyms, or custom analyzers. This test catches cases where a mapping fails to apply the expected analyzer even though the index and documents are created without errors.
 
-## 11. Kiểm thử query và kết quả nghiệp vụ
+## 11. Testing queries and business results
 
-Nên chuẩn bị fixture có giá trị phân biệt để test query không chỉ kiểm tra số lượng chung chung.
+Prepare fixtures with distinguishing values so query tests check more than generic hit counts.
 
-Ví dụ fixture:
+Example fixture:
 
 | ID | Name | Category | Active |
 |---|---|---|---|
@@ -435,7 +435,7 @@ Ví dụ fixture:
 | `P-1002` | Studio Microphone | audio | true |
 | `P-1003` | Gaming Keyboard | computer | false |
 
-Sau khi lưu fixture và refresh một lần, test có thể kiểm tra:
+After saving the fixture and refreshing once, the test can verify:
 
 ```java
 import java.util.List;
@@ -465,22 +465,22 @@ void filtersActiveProductsByCategory() {
 }
 ```
 
-Khi kiểm thử relevance score, không nên assert score tuyệt đối nếu không cần thiết vì score có thể thay đổi theo analyzer, corpus và phiên bản. Hãy kiểm tra thứ tự tương đối hoặc các ràng buộc nghiệp vụ ổn định.
+When testing relevance scores, avoid asserting absolute scores unnecessarily since scores vary with analyzers, corpora, and versions. Verify relative ordering or stable business constraints instead.
 
-## 12. Kiểm thử bulk indexing và partial failure
+## 12. Testing bulk indexing and partial failures
 
-Bulk API có thể ghi thành công một số item trong request trong khi item khác thất bại. Một integration test có giá trị nên kiểm tra dữ liệu thực tế sau bulk, thay vì chỉ kiểm tra exception.
+The Bulk API can successfully index some items in a request while other items fail. A valuable integration test should inspect the resulting data after bulk execution rather than checking only exceptions.
 
-Một kịch bản mẫu:
+Sample scenario:
 
-1. Tạo index có `active` kiểu `boolean`.
-2. Gửi một bulk gồm document hợp lệ, document có giá trị không chuyển đổi được và document hợp lệ khác.
-3. Kiểm tra kết quả bulk hoặc exception item-level.
-4. Refresh index một lần.
-5. Search theo ID để xác nhận item nào đã được ghi.
-6. Retry riêng item có lỗi tạm thời; không retry mù toàn bộ batch.
+1. Create an index with `active` mapped as `boolean`.
+2. Send a bulk request containing a valid document, a document with an unconvertible value, and another valid document.
+3. Inspect the bulk response or item-level exceptions.
+4. Refresh the index once.
+5. Search by ID to verify which items were persisted.
+6. Retry only items with transient errors; never blindly retry the entire batch.
 
-Ví dụ REST Bulk API:
+REST Bulk API example:
 
 ```http
 POST /products-it/_bulk
@@ -494,13 +494,13 @@ Content-Type: application/x-ndjson
 { "name": "Studio Microphone", "category": "audio", "active": true }
 ```
 
-Bulk request phải kết thúc bằng newline. Response có trường `errors` và mảng `items`; kiểm tra lỗi trên từng item để xác định kết quả. Trong test, chỉ assert document thành công đã xuất hiện sau refresh và document lỗi không được ghi theo mapping mong đợi.
+A bulk request must end with a newline. The response contains an `errors` flag and an `items` array; inspect per-item errors to determine outcomes. In the test, verify that only valid documents appear after refresh and the invalid document was not written under the expected mapping.
 
-Khi test import lớn, kiểm tra cả batch size, thứ tự batch, số item lỗi và khả năng resume. Không biến test tích hợp chức năng thành benchmark hiệu năng; hiệu năng cần một workload và môi trường riêng.
+When testing large imports, verify batch sizes, batch ordering, failed item counts, and resume behavior. Do not turn functional integration tests into performance benchmarks; performance requires a dedicated workload and environment.
 
-## 13. Kiểm thử tính nhất quán và chống trùng
+## 13. Testing consistency and deduplication
 
-Nếu ứng dụng retry write sau timeout, server có thể đã ghi document dù client chưa nhận response. Test nên sử dụng ID xác định để xác minh thao tác lặp không tạo duplicate:
+If the application retries writes after timeouts, the server might have already indexed the document even though the client missed the response. Tests should use deterministic IDs to verify repeated writes do not create duplicates:
 
 ```java
 @Test
@@ -522,23 +522,23 @@ void retryingSameDocumentIdDoesNotCreateAnotherDocument() {
 }
 ```
 
-ID xác định giúp ghi đè cùng document thay vì tạo document mới. Tuy nhiên, nó không làm mọi loại update trở thành idempotent: update tăng counter, append array hoặc script có side effect vẫn có thể chạy nhiều lần. Viết test riêng cho semantics của update và versioning nếu ứng dụng phụ thuộc vào chúng.
+Deterministic IDs overwrite the same document rather than creating a new one. However, this does not make every update type idempotent: counter increments, array appends, or scripted updates with side effects can still apply multiple times. Write dedicated tests for update semantics and versioning if the application depends on them.
 
-## 14. Kiểm thử với Awaitility và giới hạn thời gian
+## 14. Testing with Awaitility and bounded timeouts
 
-Awaitility phù hợp với điều kiện eventually consistent như document trở nên searchable, alias được chuyển, background worker hoàn tất hoặc projection được cập nhật.
+Awaitility fits eventually consistent conditions such as documents becoming searchable, aliases switching, background workers finishing, or projections updating.
 
-Một điều kiện chờ tốt cần có:
+A good wait condition includes:
 
-- Điều kiện kiểm tra có ý nghĩa nghiệp vụ, ví dụ ID đã xuất hiện trong search.
-- Thời gian tối đa hữu hạn.
-- Poll interval vừa phải, tránh tạo tải quá lớn lên Elasticsearch.
-- Thông báo hoặc alias giúp xác định test đang chờ điều gì.
-- Không che giấu lỗi kết nối bằng cách bắt mọi exception rồi tiếp tục polling vô hạn.
+- A business-meaningful condition, such as an ID appearing in search results.
+- A bounded maximum timeout.
+- A moderate poll interval to avoid overloading Elasticsearch.
+- An alias or description identifying what the test is waiting for.
+- No swallowing of all exceptions and polling forever to mask connectivity failures.
 
-Nếu query có thể ném lỗi do mapping hoặc authentication, chỉ retry lỗi eventual consistency mà test dự kiến. Những lỗi cấu hình nên làm test fail sớm.
+If a query can fail due to mapping or authentication bugs, retry only the eventual-consistency condition expected by the test. Configuration errors should fail the test promptly.
 
-Ví dụ chỉ chờ đúng ID:
+Example waiting specifically for an ID:
 
 ```java
 await()
@@ -551,11 +551,11 @@ await()
         .anyMatch(hit -> "P-1001".equals(hit.getId())));
 ```
 
-Không dùng polling để chờ một điều kiện không thể xảy ra, chẳng hạn index chưa được tạo hoặc query sai field. Hãy chuẩn bị mapping trước, sau đó mới chờ tính nhất quán eventual.
+Do not poll for an impossible condition, such as an uncreated index or a query referencing a wrong field. Set up the mapping first, then wait for eventual consistency.
 
-## 15. Reactive integration test
+## 15. Reactive integration tests
 
-Với `ReactiveElasticsearchOperations`, các thao tác index và refresh trả publisher. Test phải subscribe bằng `StepVerifier` hoặc ghép chúng vào một pipeline; tạo publisher mà không subscribe sẽ không thực hiện thao tác.
+With `ReactiveElasticsearchOperations`, index and refresh operations return publishers. Tests must subscribe using `StepVerifier` or compose them into a pipeline; creating a publisher without subscribing executes nothing.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -593,40 +593,40 @@ class ReactiveProductSearchIntegrationTest {
 }
 ```
 
-Đoạn test giả định index đã được tạo trước đó trong fixture. `refresh()` trả `Mono<Void>`, do đó `.thenMany(...)` chỉ bắt đầu search sau khi refresh hoàn tất. Không gọi `block()` hoặc `subscribe()` trong test logic khi đã có thể dùng StepVerifier.
+This snippet assumes the index was already created in a fixture. `refresh()` returns `Mono<Void>`, so `.thenMany(...)` begins searching only after refresh completes. Do not call `block()` or `subscribe()` inside test logic when `StepVerifier` can be used.
 
-## 16. Dọn dữ liệu và cô lập test
+## 16. Data cleanup and test isolation
 
-Testcontainers cô lập process Elasticsearch, nhưng các test method trong cùng container vẫn dùng chung index nếu không chủ động tách dữ liệu.
+Testcontainers isolates the Elasticsearch process, yet test methods within the same container still share indices unless data is actively separated.
 
-Các chiến lược thường dùng:
+Common strategies:
 
-| Chiến lược | Ưu điểm | Hạn chế |
+| Strategy | Advantages | Limitations |
 |---|---|---|
-| Xóa và tạo lại index trước mỗi test | Mapping và dữ liệu sạch, dễ hiểu | Tốn thời gian tạo index |
-| Dùng index riêng theo test class | Giảm xung đột giữa class | Cần cleanup sau class |
-| Dùng index namespace duy nhất theo test | Hỗ trợ chạy song song | Cần truyền `IndexCoordinates` động và xóa mọi index đã tạo |
-| Xóa document theo query | Giữ mapping và giảm chi phí setup | Phải bảo đảm cleanup đã refresh trước test tiếp theo |
+| Delete and recreate index before each test | Clean mappings and data, easy to reason about | Index creation overhead |
+| Dedicated index per test class | Reduces cross-class conflicts | Requires cleanup after the class |
+| Unique index namespace per test | Supports parallel execution | Requires passing dynamic `IndexCoordinates` and deleting all created indices |
+| Delete by query | Preserves mappings and lowers setup cost | Must ensure cleanup refreshes before the next test |
 
-Không dùng một index chung cho các test chạy song song nếu test có thao tác delete, refresh hoặc kiểm tra tổng số document. Một test có thể xóa dữ liệu mà test khác đang đọc.
+Never share one index across parallel tests if tests perform deletes, refreshes, or total document count assertions. One test may delete data that another test is reading.
 
-Với index dùng chung trong class, dọn index ở `@AfterEach` hoặc xóa fixture theo ID. Nếu test bị fail trước cleanup, lần chạy sau vẫn phải có bước chuẩn bị có thể phục hồi trạng thái ban đầu. Không phụ thuộc cleanup cuối cùng là con đường duy nhất để tạo trạng thái sạch.
+When sharing an index within a class, clean up the index in `@AfterEach` or delete fixtures by ID. Even if a test fails before cleanup, the next run's setup must still be able to restore a clean state. Do not rely on final teardown as the sole path to a clean state.
 
-## 17. CI và yêu cầu môi trường
+## 17. CI and environment requirements
 
-Testcontainers cần một container runtime tương thích, thường là Docker Engine hoặc Docker Desktop. CI runner phải cho phép truy cập Docker daemon và tải image Elasticsearch.
+Testcontainers requires a compatible container runtime, typically Docker Engine or Docker Desktop. CI runners must grant access to the Docker daemon and allow pulling Elasticsearch images.
 
-Các điểm cần chuẩn bị:
+Items to prepare:
 
-- Cache Docker image theo tag cố định để giảm thời gian tải.
-- Cấp đủ RAM cho JVM Elasticsearch và tránh chạy quá nhiều container nặng đồng thời.
-- Đặt `ES_JAVA_OPTS` ở mức phù hợp với giới hạn bộ nhớ runner.
-- Lưu log container khi test fail để phân biệt lỗi startup, TLS, authentication và query.
-- Đặt timeout hợp lý cho container startup, cluster health và Awaitility.
-- Không chạy Testcontainers trên profile unit test nếu môi trường developer không có Docker; tách task unit và integration.
-- Chạy integration test trên CI có Docker để bảo đảm thay đổi mapping/query được xác minh trước khi merge.
+- Cache Docker images under pinned tags to reduce pull times.
+- Allocate sufficient RAM for the Elasticsearch JVM and avoid running too many heavy containers concurrently.
+- Configure `ES_JAVA_OPTS` appropriately for runner memory limits.
+- Archive container logs on test failure to separate startup, TLS, authentication, and query errors.
+- Set sensible timeouts for container startup, cluster health, and Awaitility.
+- Do not run Testcontainers under the unit-test profile if developer machines lack Docker; separate unit and integration tasks.
+- Run integration tests in Docker-enabled CI so mapping/query changes are verified before merge.
 
-Ví dụ Gradle tách task:
+Example Gradle task separation:
 
 ```kotlin
 tasks.test {
@@ -643,7 +643,7 @@ tasks.register<Test>("integrationTest") {
 }
 ```
 
-Đánh dấu integration test:
+Tagging an integration test:
 
 ```java
 import org.junit.jupiter.api.Tag;
@@ -653,80 +653,80 @@ class CatalogIntegrationTest {
 }
 ```
 
-Ví dụ Gradle chỉ minh họa cách tách tag; cấu hình source set, dependency và task graph theo convention của dự án. Với Maven, có thể dùng Failsafe để chạy nhóm integration test ở phase `integration-test` và `verify`.
+The Gradle snippet only illustrates tag separation; configure source sets, dependencies, and task graphs according to your project conventions. With Maven, you can use Failsafe to run integration tests during the `integration-test` and `verify` phases.
 
-## 18. Lỗi thường gặp
+## 18. Common issues
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| Docker không khởi động | CI không có Docker socket hoặc daemon chưa sẵn sàng | Kiểm tra runtime và quyền truy cập Docker |
-| Container chạy nhưng Spring không kết nối | Service connection không được tạo hoặc thiếu `spring-boot-testcontainers` | Kiểm tra dependency, loại container và `@ServiceConnection` |
-| SSL handshake failure | Client không tin CA của Elasticsearch container | Dùng `@Ssl` với Service Connection hoặc cấu hình trust CA đúng |
-| 401 Unauthorized | Credential không được truyền hoặc sai | Dùng connection details của container; kiểm tra username/password |
-| Cluster health yellow | Replica chưa thể cấp phát trên single node | Chờ yellow hoặc đặt replicas bằng 0 nếu test cần green |
-| Save thành công nhưng search rỗng | Document chưa được refresh | Refresh sau fixture, dùng WAIT_UNTIL hoặc Awaitility |
-| Test thỉnh thoảng fail ở CI | Dùng sleep cố định hoặc timeout quá ngắn | Chờ điều kiện thật với timeout có giới hạn |
-| Mapping conflict giữa test | Dùng lại index với mapping cũ | Xóa và tạo lại index hoặc dùng index namespace mới |
-| Test song song trả sai count | Dùng chung index và fixture | Cô lập index theo test hoặc tắt parallel cho class đó |
-| Test class sau không kết nối | Spring context cache trỏ tới container đã bị JUnit dừng | Quản lý container bằng Spring bean hoặc điều chỉnh context lifecycle |
-| Test chạy lâu bất thường | Cluster health chờ green trên single node hoặc refresh wait khi interval tắt | Chờ yellow phù hợp, khôi phục refresh interval hoặc refresh rõ ràng |
-| Bulk test chỉ thấy một phần dữ liệu | Bulk item failure hoặc search chưa refresh | Kiểm tra response từng item rồi refresh trước khi assert |
+| Docker fails to start | CI lacks a Docker socket or daemon is not ready | Check runtime and Docker access permissions |
+| Container runs but Spring fails to connect | Service connection not created or missing `spring-boot-testcontainers` | Check dependencies, container type, and `@ServiceConnection` |
+| SSL handshake failure | Client does not trust the Elasticsearch container's CA | Use `@Ssl` with Service Connection or configure CA trust properly |
+| 401 Unauthorized | Credentials missing or incorrect | Use container connection details; check username/password |
+| Cluster health yellow | Replicas cannot be allocated on a single node | Wait for yellow or set replicas to 0 if tests require green |
+| Save succeeds but search is empty | Document not yet refreshed | Refresh after fixtures, use `WAIT_UNTIL`, or use Awaitility |
+| Test fails intermittently in CI | Fixed sleeps or overly short timeouts | Wait on real conditions with bounded timeouts |
+| Mapping conflict across tests | Reused index with stale mapping | Delete and recreate index or use a new index namespace |
+| Parallel tests return wrong counts | Shared index and fixtures | Isolate indices per test or disable parallelism for that class |
+| Subsequent test class fails to connect | Spring context cache points to a container stopped by JUnit | Manage the container as a Spring bean or adjust context lifecycle |
+| Test runs abnormally slowly | Cluster health waiting for green on single node or `wait_for` when refresh interval is disabled | Wait for yellow appropriately, restore refresh interval, or refresh explicitly |
+| Bulk test sees partial data | Bulk item failure or unrefreshed search | Inspect per-item responses, then refresh before assertions |
 
-## 19. Bài thực hành
+## 19. Hands-on exercise
 
-Xây dựng integration test cho một catalog sản phẩm có mapping gồm `name` kiểu `text`, `category` kiểu `keyword`, `active` kiểu `boolean` và `price` kiểu `double`.
+Build an integration test suite for a product catalog with a mapping containing `name` (`text`), `category` (`keyword`), `active` (`boolean`), and `price` (`double`).
 
-Thực hiện lần lượt:
+Proceed step by step:
 
-1. Chọn Spring Data Elasticsearch và Elasticsearch server theo cùng compatibility matrix.
-2. Thêm Testcontainers Elasticsearch module và Spring Boot Testcontainers.
-3. Tạo container bean bằng `@ServiceConnection` và `@Ssl`.
-4. Xác nhận container khởi động và cluster health đạt tối thiểu yellow.
-5. Tạo index `products-it` với mapping từ entity.
-6. Lưu ba sản phẩm có category và trạng thái khác nhau.
-7. Refresh index một lần sau khi chuẩn bị fixture.
-8. Kiểm tra `Query.findAll()` trả đúng ID.
-9. Kiểm tra CriteriaQuery lọc category và active.
-10. Dùng Awaitility để xác minh document eventually searchable mà không force refresh.
-11. Dùng `RefreshPolicy.WAIT_UNTIL` cho một test read-after-write.
-12. Gửi Bulk request có một item sai mapping và xác minh partial success.
-13. Chạy test song song để phát hiện xung đột index; sửa bằng index namespace riêng.
-14. Thêm một reactive test dùng StepVerifier và `ReactiveIndexOperations.refresh()`.
-15. Chạy integration test trong CI có Docker và lưu log container khi fail.
+1. Select Spring Data Elasticsearch and Elasticsearch server versions from the same compatibility matrix.
+2. Add the Testcontainers Elasticsearch module and Spring Boot Testcontainers.
+3. Define a container bean with `@ServiceConnection` and `@Ssl`.
+4. Verify the container starts and cluster health reaches at least `yellow`.
+5. Create index `products-it` with the mapping from the entity.
+6. Save three products with different categories and active states.
+7. Refresh the index once after preparing fixtures.
+8. Verify `Query.findAll()` returns the expected IDs.
+9. Verify `CriteriaQuery` filters by `category` and `active`.
+10. Use Awaitility to verify a document eventually becomes searchable without forcing a refresh.
+11. Use `RefreshPolicy.WAIT_UNTIL` for a read-after-write test.
+12. Send a Bulk request containing one invalid-mapping item and verify partial success.
+13. Run tests in parallel to surface index conflicts; fix using unique index namespaces.
+14. Add a reactive test using `StepVerifier` and `ReactiveIndexOperations.refresh()`.
+15. Run integration tests in Docker-enabled CI and archive container logs on failure.
 
-**Câu hỏi tự kiểm tra**
+**Self-check questions**
 
-1. Vì sao mock repository không thể xác nhận analyzer hoặc mapping Elasticsearch?
-2. Testcontainers Elasticsearch module dùng Docker image nào?
-3. Vì sao cần cố định tag image thay vì dùng `latest`?
-4. `@ServiceConnection` giúp Spring Boot làm gì?
-5. Khi nào dùng `@Ssl` cho Elasticsearch container?
-6. Vì sao container running chưa chắc cluster đã đạt trạng thái cần thiết?
-7. Tại sao single-node cluster thường ở trạng thái yellow?
-8. Vì sao write acknowledgment không đồng nghĩa document đã searchable?
-9. Khác biệt giữa `refresh=false`, `refresh=wait_for` và `refresh=true` là gì?
-10. Vì sao nên refresh một lần sau khi ghi fixture thay vì sau từng document?
-11. Khi nào nên dùng `RefreshPolicy.WAIT_UNTIL`?
-12. Vì sao `Thread.sleep()` làm integration test dễ flaky?
-13. Awaitility giúp kiểm tra eventual consistency như thế nào?
-14. Vì sao cần tạo index với mapping tường minh trong test?
-15. Cách cô lập index khi test chạy song song là gì?
-16. Vì sao một bulk request có thể thành công một phần?
-17. Làm thế nào kiểm tra trạng thái dữ liệu sau bulk item failure?
-18. Vì sao container bean có thể an toàn hơn static `@Container` khi Spring cache ApplicationContext?
-19. Cần kiểm tra những gì khi test fail với lỗi SSL hoặc 401?
-20. Những hành vi phân tán nào cần môi trường multi-node thay vì một Elasticsearch container?
+1. Why can a mocked repository not verify Elasticsearch analyzers or mappings?
+2. Which Docker image does the Testcontainers Elasticsearch module use?
+3. Why should image tags be pinned instead of using `latest`?
+4. What does `@ServiceConnection` do for Spring Boot?
+5. When is `@Ssl` used on an Elasticsearch container?
+6. Why does a running container not guarantee the cluster is in the required state?
+7. Why is a single-node cluster usually in the `yellow` state?
+8. Why does a write acknowledgment not guarantee a document is searchable?
+9. What are the differences between `refresh=false`, `refresh=wait_for`, and `refresh=true`?
+10. Why should you refresh once after writing fixtures rather than after each document?
+11. When should `RefreshPolicy.WAIT_UNTIL` be used?
+12. Why does `Thread.sleep()` make integration tests flaky?
+13. How does Awaitility help test eventual consistency?
+14. Why should tests create indices with explicit mappings?
+15. How do you isolate indices when tests run in parallel?
+16. Why can a bulk request succeed partially?
+17. How do you verify data state after a bulk item failure?
+18. Why can a container bean be safer than a static `@Container` when Spring caches `ApplicationContext`?
+19. What should you inspect when a test fails with an SSL error or 401?
+20. Which distributed behaviors require a multi-node environment instead of a single Elasticsearch container?
 
-## 20. Tài liệu tham khảo
+## 20. References
 
-- [Testcontainers for Java — Elasticsearch Module](https://java.testcontainers.org/modules/elasticsearch/) — dependency, ElasticsearchContainer, TLS và cách kết nối.
-- [Spring Boot — Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html) — container bean, JUnit extension, `@ServiceConnection`, `@Ssl` và ElasticsearchConnectionDetails.
-- [Spring Framework — `@DynamicPropertySource`](https://docs.spring.io/spring-framework/reference/testing/annotations/integration-spring/annotation-dynamicpropertysource.html) — truyền endpoint động từ container vào Spring Environment.
-- [Spring Data Elasticsearch — Version Compatibility](https://docs.spring.io/spring-data/elasticsearch/reference/elasticsearch/versions.html) — ma trận Spring Data Elasticsearch, Elasticsearch và Spring Framework.
-- [Spring Data Elasticsearch — `IndexOperations`](https://docs.spring.io/spring-data/elasticsearch/reference/api/java/org/springframework/data/elasticsearch/core/IndexOperations.html) — tạo, xóa, kiểm tra mapping và refresh index.
-- [Spring Data Elasticsearch — `Query`](https://docs.spring.io/spring-data/elasticsearch/reference/api/java/org/springframework/data/elasticsearch/core/query/Query.html) — `Query.findAll()` và cấu hình query.
-- [Spring Data Elasticsearch — `RefreshPolicy`](https://docs.spring.io/spring-data/elasticsearch/reference/api/java/org/springframework/data/elasticsearch/core/RefreshPolicy.html) — `NONE`, `IMMEDIATE` và `WAIT_UNTIL`.
-- [Elasticsearch — The refresh parameter](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/refresh-parameter) — khác biệt giữa false, wait_for và true.
-- [Elasticsearch — Near real-time search](https://www.elastic.co/docs/manage-data/data-store/near-real-time-search) — refresh, search visibility và refresh interval.
-- [Elasticsearch — Refresh API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-indices-refresh) — refresh index và lưu ý về chi phí.
-- [Awaitility — Usage](https://github.com/awaitility/awaitility/wiki/Usage) — polling condition, interval và timeout trong test Java.
+- [Testcontainers for Java — Elasticsearch Module](https://java.testcontainers.org/modules/elasticsearch/) — dependencies, `ElasticsearchContainer`, TLS, and connection setup.
+- [Spring Boot — Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html) — container beans, JUnit extension, `@ServiceConnection`, `@Ssl`, and `ElasticsearchConnectionDetails`.
+- [Spring Framework — `@DynamicPropertySource`](https://docs.spring.io/spring-framework/reference/testing/annotations/integration-spring/annotation-dynamicpropertysource.html) — passing dynamic container endpoints into the Spring Environment.
+- [Spring Data Elasticsearch — Version Compatibility](https://docs.spring.io/spring-data/elasticsearch/reference/elasticsearch/versions.html) — Spring Data Elasticsearch, Elasticsearch, and Spring Framework matrix.
+- [Spring Data Elasticsearch — `IndexOperations`](https://docs.spring.io/spring-data/elasticsearch/reference/api/java/org/springframework/data/elasticsearch/core/IndexOperations.html) — creating, deleting, inspecting mappings, and refreshing indices.
+- [Spring Data Elasticsearch — `Query`](https://docs.spring.io/spring-data/elasticsearch/reference/api/java/org/springframework/data/elasticsearch/core/query/Query.html) — `Query.findAll()` and query configuration.
+- [Spring Data Elasticsearch — `RefreshPolicy`](https://docs.spring.io/spring-data/elasticsearch/reference/api/java/org/springframework/data/elasticsearch/core/RefreshPolicy.html) — `NONE`, `IMMEDIATE`, and `WAIT_UNTIL`.
+- [Elasticsearch — The refresh parameter](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/refresh-parameter) — differences between `false`, `wait_for`, and `true`.
+- [Elasticsearch — Near real-time search](https://www.elastic.co/docs/manage-data/data-store/near-real-time-search) — refresh, search visibility, and refresh interval.
+- [Elasticsearch — Refresh API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-indices-refresh) — refreshing indices and cost considerations.
+- [Awaitility — Usage](https://github.com/awaitility/awaitility/wiki/Usage) — polling conditions, intervals, and timeouts in Java tests.

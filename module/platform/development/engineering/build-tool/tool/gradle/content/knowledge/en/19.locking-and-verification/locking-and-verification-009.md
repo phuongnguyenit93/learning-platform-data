@@ -1,108 +1,108 @@
-# Kiểm tra tính tái lập qua môi trường sạch và build độc lập trong Gradle
+# Verifying Reproducibility via Clean Environments and Independent Builds in Gradle
 
-## 1. Tại sao một lần build thành công chưa chứng minh tính tái lập?
+## 1. Why a single successful build does not prove reproducibility
 
-Một lần chạy `./gradlew build` thành công trên máy developer chưa đủ để kết luận dự án có thể build lại một cách đáng tin cậy. Máy đó có thể chứa dependency đã tải từ lâu, file sinh ra chưa được khai báo, secret trong `~/.gradle/gradle.properties`, toolchain khác CI, task output còn sót, môi trường hệ điều hành đặc biệt, hoặc remote Build Cache đang cung cấp artifact cũ.
+A single passing `./gradlew build` on a developer's machine is insufficient to conclude a project builds reliably. That machine might contain previously downloaded dependencies, undeclared generated files, secrets inside `~/.gradle/gradle.properties`, a toolchain differing from CI, leftover task outputs, a special OS environment, or a remote Build Cache serving old artifacts.
 
-**Build tái lập (reproducible build)** có nghĩa là từ **cùng nguồn và cùng bộ đầu vào được xác định**, hai lần build trong những môi trường được kiểm soát có thể tạo ra output **giống hệt ở mức byte**, chẳng hạn file JAR có SHA-256 giống nhau. Khả năng tái lập cần phân biệt với:
+A **reproducible build** means that from **the same source and the same determined set of inputs**, two builds in controlled environments produce **byte-identical** outputs—for instance, JAR files with matching SHA-256 hashes. Reproducibility should be distinguished from:
 
-- **Build thành công:** kết thúc mà không có lỗi. Hai lần thành công vẫn có thể cho JAR khác bytes.
-- **Build có thể lặp lại (repeatable):** chạy lại trong cùng môi trường cho kết quả dự đoán được, nhưng chưa chắc tái lập trên máy khác.
-- **Build sạch (clean build):** xoá output build và chạy lại. `clean` không đồng nghĩa môi trường độc lập.
-- **Build độc lập (independent build):** lấy cùng revision trong workspace khác, hạn chế dùng state của lần build trước.
-- **Hermetic build:** mọi đầu vào cần thiết được khai báo/kiểm soát, hạn chế phụ thuộc trạng thái ngoài sandbox. Gradle không tự làm mọi plugin/task trở nên hermetic.
-- **Dependency verification:** xác minh checksum/chữ ký của dependency tải về; khác kiểm tra byte-for-byte output do chính ta build.
+- **Successful build:** finishes without errors. Two successful builds can still yield JARs with different bytes.
+- **Repeatable build:** re-running in the same environment gives predictable results, yet is not guaranteed to reproduce on another machine.
+- **Clean build:** deletes build outputs and runs again. `clean` does not mean an independent environment.
+- **Independent build:** checks out the same revision in a different workspace, minimizing reuse of state from the prior build.
+- **Hermetic build:** all required inputs are declared/controlled, limiting reliance on state outside the sandbox. Gradle does not automatically make every plugin/task hermetic.
+- **Dependency verification:** verifies checksums/signatures of downloaded dependencies; distinct from checking byte-for-byte outputs we build ourselves.
 
-Ví dụ những tình huống làm sai kết luận:
+Examples of situations causing false conclusions:
 
-1. Hai lần `build` đều báo `UP-TO-DATE` vì không thực thi lại task nào.
-2. Lệnh `clean build` tạo JAR giống nhau nhờ một remote cache, dù local compiler thực tế có bug/nondeterminism.
-3. Lần đầu có `~/.gradle/caches` với JAR không còn được repository cung cấp, lần thứ hai trên runner mới không tải được.
-4. Cùng source, task tự ghi thời gian hiện tại hoặc UUID vào manifest, làm hash mỗi JAR khác nhau.
-5. JDK 17 trên máy A và JDK 21 trên máy B biên dịch cùng source nhưng tạo bytecode khác nhau.
+1. Two `build` runs both report `UP-TO-DATE` because no tasks re-executed.
+2. `clean build` produces identical JARs thanks to a remote cache, even though the local compiler actually has a bug/nondeterminism.
+3. The first run uses `~/.gradle/caches` containing a JAR no longer served by repositories, while a second run on a fresh runner fails to download it.
+4. With identical source, a task writes current time or a UUID into the manifest, giving each JAR a different hash.
+5. JDK 17 on machine A and JDK 21 on machine B compile the same source yet emit different bytecode.
 
-Mục tiêu là tạo **bằng chứng có thể kiểm tra**, không chỉ nhìn status BUILD SUCCESSFUL.
+The goal is generating **verifiable evidence**, not merely seeing `BUILD SUCCESSFUL`.
 
-## 2. Xác định chính xác điều cần tái lập
+## 2. Defining exactly what needs to reproduce
 
-Không nên bắt đầu bằng câu “mọi thứ phải giống nhau” nếu chưa xác định sản phẩm và ranh giới so sánh.
+Never start with "everything must be identical" without defining the target artifact and comparison boundaries.
 
-| Cấp độ | Câu hỏi kiểm tra | Bằng chứng |
+| Level | Verification question | Evidence |
 | --- | --- | --- |
-| **Dependency graph** | Cùng version modules/variants được chọn? | Lockfile, `dependencies`/`dependencyInsight` |
-| **Integrity đầu vào** | JAR/plugin đã tải có đúng bytes được tin cậy? | Dependency Verification, trusted checksums/signatures |
-| **Task execution** | Task có thực sự chạy trong lượt kiểm tra? | Gradle task outcome/log; tắt output cache và rerun khi cần |
-| **Artifact bytes** | Hai JAR/ZIP/WAR có byte-for-byte giống nhau? | So sánh binary trực tiếp hoặc SHA-256 |
-| **Hành vi** | Chương trình/test cho kết quả đúng? | Test, integration test, exact stdout trong demo |
-| **Môi trường khác** | Clone độc lập, User Home riêng có build được không? | CI run logs và output hashes của hai phiên |
-| **Build phát hành** | Artifact được publish tương ứng đúng source/tag? | So sánh hash với release artifact do pipeline tin cậy lưu |
+| **Dependency graph** | Same module versions/variants selected? | Lockfile, `dependencies`/`dependencyInsight` |
+| **Input integrity** | Do downloaded JARs/plugins have trusted bytes? | Dependency Verification, trusted checksums/signatures |
+| **Task execution** | Did tasks actually execute during the test? | Gradle task outcomes/logs; disable output cache and rerun when needed |
+| **Artifact bytes** | Are two JARs/ZIPs/WARs byte-for-byte identical? | Direct binary comparison or SHA-256 |
+| **Behavior** | Do programs/tests give the right results? | Unit tests, integration tests, exact stdout in demos |
+| **Different environment** | Can an independent clone with a separate User Home build? | CI run logs and output hashes from two runs |
+| **Release build** | Does the published artifact match the exact source/tag? | Hash comparison against release artifact stored by trusted pipeline |
 
-Trong bài này, phép kiểm tra chính là **hai checkout khác nhau của cùng một commit, dùng hai Gradle User Home khác nhau, không dùng Build Cache, chạy task tạo JAR và so sánh byte-for-byte**.
+In this lesson, the primary check is **two separate checkouts of the exact same commit, using two separate Gradle User Homes, without Build Cache, running the JAR-producing task and comparing byte-for-byte**.
 
-Nếu cùng SHA-256, đó là bằng chứng mạnh rằng **hai artifact quan sát được có cùng bytes**. Nó không tự chứng minh mọi máy/OS/JDK hoặc mọi thời điểm đều tái lập, và cũng không tự chứng minh source và dependencies không chứa mã độc. Phạm vi kiểm tra phải được ghi cùng báo cáo.
+If SHA-256 hashes match, that is strong evidence that **the two observed artifacts have identical bytes**. It does not by itself prove every machine/OS/JDK or all times are reproducible, nor does it prove source and dependencies are free of malware. The scope of the check must be recorded alongside the report.
 
-## 3. Môi trường sạch có nhiều tầng
+## 3. Clean environments have multiple layers
 
-Một lệnh `./gradlew clean` chỉ làm sạch một phần trạng thái. Các tầng khác nhau:
+A single `./gradlew clean` cleans only one slice of state. The layers are:
 
-| Tầng | Ví dụ trạng thái | Làm sạch/cô lập bằng cách nào? |
+| Layer | Example state | How to clean/isolate? |
 | --- | --- | --- |
-| Output của project | `build/`, compiled classes, generated resources | `clean` (khi plugin cung cấp) và checkout mới |
-| File sinh ngoài output chuẩn | File plugin ghi vào `src/`, project root, temp tùy ý | Sửa task; dùng workspace mới và kiểm tra diff |
-| Gradle User Home | `~/.gradle/caches`, wrapper distributions, daemon metadata, `gradle.properties` | Dùng `GRADLE_USER_HOME` khác nhau |
-| Build Cache | Task outputs cached local/remote | `--no-build-cache` trong phép đo |
-| Configuration Cache | `.gradle/configuration-cache` và cấu hình được reuse | `--no-configuration-cache`; checkout mới |
-| JDK/toolchain | Java compiler, libraries của JDK, JVM | Dùng Java toolchain và kiểm soát vendor/patch khi cần |
-| Dependency repositories | Dynamic versions, snapshots, metadata thay đổi | Dependency locking, verification, trusted mirror |
-| OS/filesystem | File modes, order, case-sensitivity, locale, timezone | Container/runner image được pin, normalized outputs |
-| Git metadata | Commit/tag, dirty tree, submodules, Git LFS | Build từ commit SHA đã xác nhận và fetch đầy đủ |
-| Environment/secrets | `HOME`, `TZ`, `LANG`, tokens, proxy/CI variables | Chỉ cấp inputs thực sự cần, tránh ghi chúng vào output |
+| Project outputs | `build/`, compiled classes, generated resources | `clean` (when provided by plugins) and fresh checkout |
+| Files generated outside standard outputs | Files plugins write into `src/`, project root, arbitrary temp dirs | Fix task; use a fresh workspace and check diffs |
+| Gradle User Home | `~/.gradle/caches`, wrapper distributions, daemon metadata, `gradle.properties` | Use separate `GRADLE_USER_HOME` paths |
+| Build Cache | Cached local/remote task outputs | `--no-build-cache` during measurement |
+| Configuration Cache | `.gradle/configuration-cache` and reused configuration | `--no-configuration-cache`; fresh checkout |
+| JDK/toolchain | Java compiler, JDK libraries, JVM | Use Java toolchain and control vendor/patch when needed |
+| Dependency repositories | Dynamic versions, snapshots, mutable metadata | Dependency locking, verification, trusted mirrors |
+| OS/filesystem | File modes, ordering, case-sensitivity, locale, timezone | Pinned container/runner images, normalized outputs |
+| Git metadata | Commit/tag, dirty tree, submodules, Git LFS | Build from a verified commit SHA with full fetch |
+| Environment/secrets | `HOME`, `TZ`, `LANG`, tokens, proxy/CI variables | Supply only truly needed inputs; avoid writing them into output |
 
-**`GRADLE_USER_HOME` không phải `project/.gradle`.** User Home mặc định thường là `~/.gradle` hoặc user profile trên Windows. Nó chứa caches, init scripts, Gradle properties, wrapper downloads và có thể cả credentials. Nếu dùng hai checkout nhưng chung User Home, bạn chưa cô lập được mọi trạng thái Gradle.
+**`GRADLE_USER_HOME` is not `project/.gradle`.** The default User Home is typically `~/.gradle` or the user profile on Windows. It contains caches, init scripts, Gradle properties, wrapper downloads, and possibly credentials. Using two checkouts sharing one User Home fails to isolate all Gradle state.
 
-### 3.1. clean, --rerun-tasks và --no-build-cache khác nhau
+### 3.1. `clean`, `--rerun-tasks`, and `--no-build-cache` differ
 
-- `clean` là **task** (thường do base/Java plugin cung cấp), dọn output build mà plugin quản lý. Nó không xóa toàn bộ Gradle User Home hay dependency cache.
-- `--rerun-tasks` yêu cầu Gradle chạy lại các task được chọn, bỏ qua kiểm tra up-to-date thông thường; không có nghĩa đã xóa local/remote caches, source không được khai báo hoặc mọi thứ ngoài Gradle.
-- `--no-build-cache` không dùng Build Cache để phục hồi task outputs trong lượt chạy. Nó **không tắt dependency artifact cache**.
-- `--no-configuration-cache` tránh reuse configuration state trong lượt đo; hữu ích để giảm state ẩn, không phải điều kiện chung cho mọi build production.
-- `--offline` cấm Gradle lấy dependency mới qua network và dùng những thứ đã cache; **không phải** phép kiểm tra môi trường trống nếu cache cũng trống.
-- `--refresh-dependencies` kiểm tra lại trạng thái dependency cache/metadata theo cơ chế Gradle; **không** tương đương xóa mọi cache và không tự chữa output không deterministic.
+- `clean` is a **task** (usually provided by base/Java plugins) clearing plugin-managed build outputs. It does not delete all of Gradle User Home or the dependency cache.
+- `--rerun-tasks` tells Gradle to re-run selected tasks, bypassing normal up-to-date checks; it does not mean local/remote caches, undeclared sources, or non-Gradle state were wiped.
+- `--no-build-cache` skips restoring task outputs from the Build Cache during the run. It **does not disable the dependency artifact cache**.
+- `--no-configuration-cache` avoids reusing previously stored configuration state during measurement; useful to reduce hidden state, not a universal production requirement.
+- `--offline` forbids Gradle from fetching new dependencies over the network and uses cached items; **not** an empty-environment check if the cache is empty.
+- `--refresh-dependencies` rechecks dependency cache/metadata state per Gradle mechanics; **not** equivalent to wiping all caches and does not fix nondeterministic output.
 
-Vì thế, một phép thử clean-room phải **kết hợp** checkout độc lập + Gradle User Home riêng + tắt output cache + cùng toolchain + kiểm tra artifact, không trông chờ một cờ đơn lẻ.
+Therefore, a clean-room test must **combine** independent checkouts + separate Gradle User Homes + disabled output caching + matching toolchain + artifact inspection, rather than relying on a single flag.
 
-## 4. Khóa những yếu tố đầu vào quan trọng
+## 4. Locking down important input factors
 
-Để so sánh có ý nghĩa, hai lượt build nên cùng revision và cùng những điều kiện có ảnh hưởng thực:
+For a meaningful comparison, both builds should share the same revision and the conditions that actually influence outputs:
 
-1. **Git commit SHA:** không dùng cùng branch name mà cho phép branch chuyển commit giữa hai lượt. Ghi commit chính xác.
-2. **Wrapper version:** commit đủ các file Wrapper cần thiết, có `distributionUrl` và checksum phù hợp.
-3. **Plugin versions:** khai báo phiên bản rõ; quản lý plugin repositories có kiểm soát.
-4. **Dependency graph:** tránh phiên bản dynamic/changing không kiểm soát; dùng dependency locking cho configurations cần cố định.
-5. **Dependency bytes:** dùng Dependency Verification cho artifacts/plugins đáng tin.
-6. **JDK/toolchain:** chỉ rõ Java major version; nếu cần byte-for-byte trên nhiều máy, cân nhắc vendor, patch-level hoặc pinned container image.
-7. **OS + locale/timezone + line endings:** dùng một baseline trước khi thử cross-platform.
-8. **Gradle settings:** cùng những project properties thực sự ảnh hưởng output; không cho User Home ẩn đổi behavior.
-9. **Inputs của code generation:** không đọc thời gian hệ thống, random, network hoặc đường dẫn tuyệt đối nếu không được mô hình hóa.
-10. **Artifact output path/name:** so sánh đúng JAR được tạo bởi cùng task, không so nhầm bản `sources`/`javadoc`/`plain` hay bản cũ.
+1. **Git commit SHA:** do not rely on a branch name that could advance between runs. Record the exact commit.
+2. **Wrapper version:** commit all required Wrapper files, with `distributionUrl` and a matching checksum.
+3. **Plugin versions:** declare versions explicitly; manage plugin repositories under control.
+4. **Dependency graph:** avoid uncontrolled dynamic/changing versions; use dependency locking for configurations needing stability.
+5. **Dependency bytes:** use Dependency Verification for trusted artifacts/plugins.
+6. **JDK/toolchain:** specify the Java major version; if byte-for-byte parity across machines is needed, consider vendor, patch level, or a pinned container image.
+7. **OS + locale/timezone + line endings:** establish a single baseline before attempting cross-platform parity.
+8. **Gradle settings:** identical project properties actually affecting outputs; prevent hidden User Home overrides from altering behavior.
+9. **Code generation inputs:** never read system time, randomness, network, or absolute paths unless explicitly modeled.
+10. **Artifact output path/name:** compare the exact JAR produced by the same task, not accidentally comparing `sources`/`javadoc`/`plain` or stale jars.
 
-**Cảnh báo:** chỉ “pin Java 17” chưa chắc bảo đảm byte-for-byte trên mọi JDK 17: vendor và patch release có thể khác compiler/zip behavior. Với release builds cần chuẩn tái lập chặt, dùng một **container image digest** hoặc toolchain installation được quản lý và ghi lại version/vendor/build cụ thể.
+**Warning:** merely "pinning Java 17" may not guarantee byte-for-byte identity across every JDK 17: vendors and patch releases can differ in compiler/zip behavior. For release builds needing strict reproducibility, use a **container image digest** or a managed toolchain installation and record the exact version/vendor/build.
 
-## 5. Gradle Wrapper: bảo đảm cùng công cụ build
+## 5. Gradle Wrapper: ensuring the same build tool
 
-Hãy chạy bằng Wrapper của dự án:
+Run using the project's Wrapper:
 
 ~~~bash
 ./gradlew --version
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 .\gradlew.bat --version
 ~~~
 
-Các file nên được commit theo chính sách dự án:
+Files that should be committed per project policy:
 
 ~~~text
 gradlew
@@ -111,17 +111,17 @@ gradle/wrapper/gradle-wrapper.jar
 gradle/wrapper/gradle-wrapper.properties
 ~~~
 
-`gradle-wrapper.properties` chứa `distributionUrl` pin một Gradle distribution nhất định. Thuộc tính `distributionSha256Sum` hỗ trợ xác minh SHA-256 bản phân phối **khi Wrapper tải bản chưa có trong cache**. Không chèn một giá trị hash bịa; lấy checksum chính thức, kiểm tra nguồn tin cậy rồi đưa vào file theo tài liệu Gradle.
+`gradle-wrapper.properties` holds `distributionUrl` pinning a specific Gradle distribution. The `distributionSha256Sum` property supports SHA-256 verification of the distribution **when the Wrapper downloads one not yet in cache**. Never insert a fabricated hash; obtain the official checksum, verify the trusted source, and put it in the file per Gradle docs.
 
-**Wrapper checksum khác dependency verification:** Wrapper bảo vệ Gradle distribution download; `gradle/verification-metadata.xml` kiểm tra artifacts/plugins được Gradle dependency resolution tải theo phạm vi hỗ trợ. Một cơ chế không thay thế cơ chế kia.
+**Wrapper checksum differs from dependency verification:** the Wrapper protects the Gradle distribution download; `gradle/verification-metadata.xml` checks artifacts/plugins fetched by Gradle dependency resolution within supported scope. Neither replaces the other.
 
-Nếu hai lần build dùng hai Wrapper versions hoặc một bên gọi Gradle toàn cục `gradle build` khác version, so sánh đó không còn là phép thử cùng công cụ.
+If two builds use two different Wrapper versions, or one invokes a global `gradle build` of another version, the comparison is no longer a same-tool test.
 
-## 6. Java Toolchain, encoding, locale và bytecode
+## 6. Java Toolchain, encoding, locale, and bytecode
 
-Với JVM project, Gradle cho phép chọn toolchain để compile/test mà không phụ thuộc hoàn toàn vào JDK hiện chạy Gradle.
+For JVM projects, Gradle lets you choose the toolchain for compiling/testing without relying entirely on the JDK running Gradle itself.
 
-Ví dụ **Kotlin DSL**:
+Example **Kotlin DSL**:
 
 ~~~kotlin
 java {
@@ -131,9 +131,9 @@ java {
 }
 ~~~
 
-`languageVersion` yêu cầu một JDK major version. Nếu không có toolchain tương ứng hoặc cơ chế tự cung cấp toolchain chưa cấu hình, Gradle có thể thất bại thay vì tự đoán.
+`languageVersion` requests a JDK major version. If no matching toolchain exists and toolchain auto-provisioning is not configured, Gradle can fail rather than guessing.
 
-Đối với JavaCompile, có thể chuẩn hóa encoding và target API:
+For `JavaCompile`, you can standardize encoding and target API:
 
 ~~~kotlin
 import org.gradle.api.tasks.compile.JavaCompile
@@ -144,32 +144,32 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ~~~
 
-`options.release.set(17)` yêu cầu compiler tuân thủ Java 17 API/bytecode mục tiêu. Nó **không** tự quyết định vendor và patch version của JDK. Hai máy có javac khác vendor/patch vẫn có thể tạo bytes khác nhau trong một số trường hợp.
+`options.release.set(17)` instructs the compiler to target Java 17 APIs/bytecode. It **does not** pin the JDK vendor and patch version. Two machines with `javac` from different vendors/patches can still emit different bytes in some cases.
 
-Một số đầu vào môi trường khác dễ làm lệch:
+Other environmental inputs prone to causing drift:
 
-- `file.encoding` và encoding của source/resource.
-- `LANG`, `LC_ALL`, `TZ` và default locale/timezone khi generator format ngày tháng/số.
-- Line endings CRLF/LF, permissions và case-sensitivity của filesystem.
-- `JAVA_HOME`/Gradle Daemon JVM so với Java toolchain thực sự biên dịch.
-- Đường dẫn workspace tuyệt đối xuất hiện trong generated source, debug info, manifest hoặc report.
-- Environment variables như build number, commit time, CI job ID.
-- Khác biệt giữa plugin/JDK được provision từ mirror hoặc network.
+- `file.encoding` and source/resource encoding.
+- `LANG`, `LC_ALL`, `TZ`, and default locale/timezone when generators format dates/numbers.
+- Line endings CRLF/LF, permissions, and filesystem case-sensitivity.
+- `JAVA_HOME`/Gradle Daemon JVM vs the Java toolchain actually compiling.
+- Absolute workspace paths appearing in generated sources, debug info, manifests, or reports.
+- Environment variables like build numbers, commit times, CI job IDs.
+- Differences between plugins/JDKs provisioned from mirrors or the network.
 
-**Thiết kế đúng:** task nào cần locale/timezone hoặc environment input để tạo output thì phải công bố và normalize chúng, hoặc loại hoàn toàn khỏi output nếu mục tiêu là byte-for-byte giống nhau.
+**Proper design:** any task needing locale/timezone or environment inputs to produce output must declare and normalize them, or omit them from output entirely if byte-for-byte identity is the goal.
 
-## 7. Archive JAR/ZIP có các nguồn nondeterminism riêng
+## 7. JAR/ZIP archives have their own nondeterminism sources
 
-JAR và ZIP chứa không chỉ file content mà cả **metadata**. Hai tập compiled classes giống nhau vẫn có thể tạo hai archives khác nhau nếu:
+JARs and ZIPs contain not only file contents but also **metadata**. Two identical sets of compiled classes can still produce two different archives if:
 
-- Entries được xếp theo thứ tự filesystem không ổn định.
-- Mỗi entry giữ timestamp hiện tại.
-- File/directory permissions khác nhau giữa Linux/Windows.
-- Manifest ghi build time, absolute path, process ID hoặc random number.
-- Custom packaging task thêm file theo thứ tự ngẫu nhiên.
-- Một plugin ghi marker, generated properties hay signature khác nhau mỗi lượt.
+- Entries are ordered using an unstable filesystem order.
+- Each entry preserves the current timestamp.
+- File/directory permissions differ between Linux and Windows.
+- The manifest records build time, absolute path, process ID, or a random number.
+- A custom packaging task adds files in random order.
+- A plugin writes markers, generated properties, or signatures that vary per run.
 
-**Thông tin quan trọng theo phiên bản:** từ **Gradle 9.0**, các `AbstractArchiveTask` (ví dụ `Jar`, `Zip`) tạo archives tái lập theo mặc định: thứ tự entries và timestamps deterministic, permissions chuẩn hóa. Với **Gradle trước 9**, nên khai báo tường minh các tùy chọn chính theo tài liệu phiên bản. Có thể đặt tường minh ngay cả trên bản mới để giữ chính sách rõ:
+**Important version note:** starting in **Gradle 9.0**, `AbstractArchiveTask` tasks (such as `Jar`, `Zip`) create reproducible archives by default: deterministic entry order and timestamps, normalized permissions. On **Gradle before 9**, explicitly declare the key options per your version's documentation. You can also set them explicitly on newer versions to keep policy clear:
 
 ~~~kotlin
 import org.gradle.api.tasks.bundling.AbstractArchiveTask
@@ -180,25 +180,25 @@ tasks.withType<AbstractArchiveTask>().configureEach {
 }
 ~~~
 
-Đừng vô tình **đảo lại** chính sách bằng:
+Do not accidentally **invert** the policy with:
 
 ~~~kotlin
-// Chỉ minh họa cấu hình KHÔNG nên dùng để đạt reproducibility.
+// Strictly illustrating configuration NOT to use for reproducibility.
 tasks.withType<AbstractArchiveTask>().configureEach {
     isPreserveFileTimestamps = true
     isReproducibleFileOrder = false
 }
 ~~~
 
-`isPreserveFileTimestamps = true` giữ metadata thời gian gốc, có thể làm hash khác khi source copy/checkout lại. `isReproducibleFileOrder = false` có thể đưa thứ tự filesystem vào archive. Riêng Gradle 9+ còn có chính sách file/directory permissions và tùy chọn `useFileSystemPermissions()`; nếu bạn bật preserve permissions, bytes archive lại có thể phụ thuộc OS/filesystem. Khi thật sự cần customize timestamp, Gradle hiện đại còn có `reproducibleFileTimestamp` và có thể liên kết với `SOURCE_DATE_EPOCH` theo hợp đồng phù hợp.
+`isPreserveFileTimestamps = true` preserves source timestamps, causing hashes to differ across re-copies/fresh checkouts. `isReproducibleFileOrder = false` can leak filesystem ordering into the archive. In Gradle 9+, there are also file/directory permission policies and `useFileSystemPermissions()`; enabling filesystem permission preservation can again make archive bytes depend on OS/filesystem. When customized timestamps are genuinely needed, modern Gradle also provides `reproducibleFileTimestamp`, which can be linked with `SOURCE_DATE_EPOCH` under an appropriate contract.
 
-Các cờ trên **không sửa** sự thay đổi của bytes file nguồn, generated code, compiler output hoặc plugin ghi dữ liệu khác nhau vào manifest. Do đó phải kiểm tra **cả nội dung và metadata archive** nếu hash vẫn lệch.
+These flags **do not fix** varying source bytes, generated code, compiler output, or plugins writing varying data into the manifest. Check **both contents and archive metadata** whenever hashes still diverge.
 
-## 8. Demo hoàn chỉnh: JAR Java 17 tái lập được trong hai checkout
+## 8. Complete demo: Java 17 JAR reproducible across two checkouts
 
-Ví dụ này không dùng thư viện ngoài JDK và không tải plugin bên thứ ba. Nó giúp tách vấn đề reproducibility của **bản build** khỏi vấn đề version selection của Maven dependencies.
+This example uses no libraries outside the JDK and fetches no third-party plugins. It isolates **build** reproducibility from Maven dependency version selection.
 
-### 8.1. Cấu trúc dự án
+### 8.1. Project structure
 
 ~~~text
 repro-demo/
@@ -212,7 +212,7 @@ repro-demo/
 └── src/main/java/demo/Main.java
 ~~~
 
-Giả sử dự án đã có **Gradle Wrapper hợp lệ**, Git repository và một JDK 17 phù hợp với Gradle version. Không tự tạo một script `gradlew` rỗng; dùng Wrapper được tạo bởi Gradle và commit nó.
+Assume the project already has a **valid Gradle Wrapper**, a Git repository, and a JDK 17 compatible with the Gradle version. Do not create an empty `gradlew` script; use a Gradle-generated Wrapper and commit it.
 
 **`settings.gradle.kts`:**
 
@@ -265,9 +265,9 @@ public final class Main {
 }
 ~~~
 
-Các file này đủ để Java plugin tạo task `jar`; không cần thêm `application` plugin. Vì mã Java dùng toàn bộ API của JDK, bản demo không cần Maven repository cho dependencies của ứng dụng (nhưng **Wrapper distribution** vẫn phải có sẵn hoặc tải được từ nguồn hợp lệ).
+These files suffice for the Java plugin to create the `jar` task; the `application` plugin is unnecessary. Because the Java code uses only JDK APIs, the demo needs no Maven repository for application dependencies (though the **Wrapper distribution** must still be present or fetchable from a valid source).
 
-### 8.2. Chạy một lượt và xem artifact
+### 8.2. Running once and inspecting the artifact
 
 Linux/macOS:
 
@@ -283,31 +283,31 @@ Windows PowerShell:
 java -cp build/libs/repro-demo-1.0.0.jar demo.Main
 ~~~
 
-Dòng **stdout do chương trình Java in**:
+**Stdout line printed by the Java program:**
 
 ~~~text
 Deterministic build
 ~~~
 
-`jar` tạo file thường nằm tại `build/libs/repro-demo-1.0.0.jar` khi giữ build directory/archive naming mặc định. Console Gradle có thể in task names, warning hoặc trạng thái khác nhau; không coi toàn bộ log là output cố định. Lệnh `java -cp ... demo.Main` cho thấy JAR chạy được, nhưng muốn chứng minh tái lập còn phải **so bytes với một bản build độc lập**.
+`jar` outputs the file normally at `build/libs/repro-demo-1.0.0.jar` when keeping default build directory/archive naming. The Gradle console may print varying task names, warnings, or statuses; do not treat the whole log as fixed output. `java -cp ... demo.Main` shows the JAR runs, yet proving reproducibility still requires **comparing bytes against an independent build**.
 
-### 8.3. Tại sao mã này có khả năng tái lập?
+### 8.3. Why is this code likely reproducible?
 
-- Không dùng thời gian hiện tại, UUID hoặc file từ home user.
-- Tên project và version ổn định.
-- Java toolchain yêu cầu JDK 17.
-- Encoding và `--release 17` được cấu hình rõ.
-- JAR entries được sắp xếp deterministic và bỏ timestamps nguồn.
-- Code và resources không phụ thuộc network hay người dùng.
-- Không có dependencies bên ngoài cần chọn dynamic version.
+- Does not use current time, UUIDs, or files from the user's home directory.
+- Project name and version are stable.
+- Java toolchain requires JDK 17.
+- Encoding and `--release 17` are configured explicitly.
+- JAR entries are deterministically ordered and source timestamps stripped.
+- Code and resources do not depend on network or username.
+- No external dependencies requiring dynamic version selection.
 
-Đây là **bước khởi đầu tốt**, không bảo đảm mọi hệ điều hành/JDK vendor/Gradle plugin đều tạo bytes y hệt. Thực nghiệm hai checkout và kiểm soát toolchain vẫn cần thiết.
+This is a **good starting point**, without guaranteeing every OS/JDK vendor/Gradle plugin produces identical bytes. Testing two checkouts and controlling toolchains remain essential.
 
-## 9. Thử nghiệm độc lập trên Linux/macOS: hai clones và hai Gradle User Homes
+## 9. Independent experiment on Linux/macOS: two clones and two Gradle User Homes
 
-Để chạy bài demo, bạn phải **commit các file nguồn/Wrapper trước**. Nếu source còn thay đổi chưa commit, hai clones có thể thiếu các thay đổi đó. Lệnh dưới đây dùng repository hiện tại và commit `HEAD`, tạo hai checkout ở hai directory mới, mỗi checkout dùng **Gradle User Home riêng**.
+To run the demo, you must **commit the source/Wrapper files first**. With uncommitted source changes, the two clones will lack those edits. The commands below use the current repository and `HEAD` commit, creating two checkouts in two fresh directories, each using a **separate Gradle User Home**.
 
-Chạy từ bên trong repository đã commit:
+Run from inside the committed repository:
 
 ~~~bash
 set -euo pipefail
@@ -350,37 +350,37 @@ else
 fi
 ~~~
 
-**Đây là một bash script runnable** trên hệ thống có `git`, `mktemp`, `sha256sum`, `cmp`, JDK và Wrapper hợp lệ. Trên macOS, `sha256sum` có thể không được cài sẵn; có thể dùng `shasum -a 256` hoặc `openssl dgst -sha256` theo công cụ máy có.
+**This is a runnable bash script** on systems with `git`, `mktemp`, `sha256sum`, `cmp`, a JDK, and a valid Wrapper. On macOS, `sha256sum` might not be pre-installed; `shasum -a 256` or `openssl dgst -sha256` can be used depending on available tools.
 
-Nếu artifact byte-for-byte giống nhau, dòng **do nhánh kiểm tra cuối in** là:
+If the artifacts are byte-for-byte identical, the line **printed by the final check branch** is:
 
 ~~~text
 MATCH
 ~~~
 
-Trước đó sẽ có logs Git/Gradle và hai dòng hash không thể đoán trước, không nên coi toàn bộ stdout có một format cố định. Nếu khác bytes, script in `MISMATCH` và trả exit code 1. **Không bao giờ khẳng định sẽ luôn MATCH trên bất kỳ máy nào**: JDK vendor/patch, file modes, plugins, repo policy hoặc các inputs khác có thể ảnh hưởng.
+Before it, there will be Git/Gradle logs and two unpredictable hash lines; do not assume the entire stdout follows a fixed format. If bytes differ, the script prints `MISMATCH` and exits with code 1. **Never claim it will always MATCH on arbitrary machines**: JDK vendor/patch, file modes, plugins, repo policies, or other inputs can intervene.
 
-### 9.1. Vì sao cần hai đường dẫn riêng?
+### 9.1. Why are two separate paths needed?
 
-Đường dẫn `run-a` và `run-b` khác nhau. Nếu build nhúng absolute workspace path vào JAR, phép thử này dễ phát hiện sự khác biệt. Dùng cùng một checkout rồi chỉ chạy `clean jar` hai lần **không bắt được mọi vấn đề path-dependent hoặc state ẩn**.
+The paths `run-a` and `run-b` differ. If the build embeds an absolute workspace path inside the JAR, this check readily surfaces the discrepancy. Using the same checkout and merely running `clean jar` twice **misses path-dependent issues and hidden state**.
 
-### 9.2. Vì sao cần hai GRADLE_USER_HOME?
+### 9.2. Why are two `GRADLE_USER_HOME`s needed?
 
-Mỗi lượt dùng directory `gradle-home-a`/`gradle-home-b` trống ban đầu. Điều đó giảm nguy cơ một lượt vô tình được hỗ trợ bởi dependency cache, init scripts, user-level properties hoặc Wrapper distribution state của lượt kia. Nó cũng khiến hai lượt có thể cần **tải Gradle distribution riêng**; bài thử yêu cầu network/mirror hợp lệ.
+Each run uses an initially empty `gradle-home-a`/`gradle-home-b` directory. That prevents one run from accidentally benefiting from the other's dependency cache, init scripts, user-level properties, or Wrapper distribution state. It also means both runs may need to **download the Gradle distribution separately**; the test requires a valid network/mirror.
 
-**Không copy `~/.gradle/gradle.properties` cá nhân hoặc credentials vào các User Homes mới.** Nếu build thật cần private repositories, CI phải cấp secrets đã phê duyệt qua môi trường riêng, không ghi password vào repo hoặc log.
+**Do not copy personal `~/.gradle/gradle.properties` or credentials into the fresh User Homes.** If a real build needs private repositories, CI must inject approved secrets through an isolated mechanism without logging passwords or writing them into the repo.
 
-### 9.3. “Clone” chưa chắc có mọi đầu vào
+### 9.3. A "clone" might not include every input
 
-Nếu dự án dùng Git submodules, Git LFS, generated code không commit, container images, local Maven repository hoặc external service, hai clones có thể chưa tương đương. Hãy dùng cơ chế checkout đầy đủ của tổ chức (submodules/LFS) và ghi phiên bản những input ngoài Git. Không tự ý đưa binary/secret vào source chỉ để clone thuận tiện.
+If a project uses Git submodules, Git LFS, uncommitted generated code, container images, a local Maven repository, or external services, two clones may not yet be equivalent. Use the organization's full checkout mechanism (submodules/LFS) and pin versions of non-Git inputs. Never dump binaries/secrets into source merely for clone convenience.
 
-### 9.4. Vì sao không thử offline trong lượt đầu?
+### 9.4. Why not test `--offline` on the initial run?
 
-Mỗi User Home mới có dependency/distribution cache trống. `--offline` có thể thất bại ngay khi Gradle distribution hoặc dependencies chưa có; thất bại đó không nói rằng build không tái lập, mà nói cache chưa đủ. Phép thử nguồn sạch cần mạng từ **trusted mirrors** hoặc các artifacts đã được provision một cách kiểm chứng trước, có kiểm soát đầy đủ.
+Each fresh User Home starts with empty dependency/distribution caches. `--offline` will fail immediately when the Gradle distribution or dependencies are missing; that failure does not mean the build is non-reproducible, only that the cache is unpopulated. Clean-source tests need network access to **trusted mirrors** or pre-provisioned verified artifacts under full control.
 
-## 10. Thử nghiệm tương đương trên Windows PowerShell
+## 10. Equivalent experiment on Windows PowerShell
 
-Với dự án demo được commit, đây là một script PowerShell 5+ để clone hai lần vào temp directory, dùng hai Gradle User Homes và so sánh hash.
+With the demo project committed, here is a PowerShell 5+ script to clone twice into a temp directory, use two Gradle User Homes, and compare hashes.
 
 ~~~powershell
 $root = (git rev-parse --show-toplevel).Trim()
@@ -434,25 +434,25 @@ else {
 }
 ~~~
 
-Nếu hai files có hash giống nhau, dòng do kiểm tra cuối in `MATCH`. PowerShell có thể hiển thị thêm logs Git và Gradle. Lệnh `Get-FileHash` là công cụ built-in dùng để so SHA-256 trên Windows; script không giả định giá trị hash cụ thể.
+If both files have matching hashes, the final check prints `MATCH`. PowerShell may also display Git and Gradle logs. `Get-FileHash` is the built-in tool for comparing SHA-256 on Windows; the script assumes no specific hash value.
 
-**Giới hạn của script minh họa:** khi chạy shell đang dùng secrets hoặc nhiều công việc khác, biến `$env:GRADLE_USER_HOME` còn giá trị của lượt B sau khi script hoàn tất. Với pipeline thật, chạy các lượt trong hai process/job riêng hoặc khôi phục giá trị biến môi trường ban đầu trong `finally`. Không chạy script build thử trong repository có local secret mà không kiểm soát cách CI/user home được tạo.
+**Limitation of the illustrative script:** when run in a shell handling secrets or other tasks, `$env:GRADLE_USER_HOME` retains run B's value after the script finishes. In real pipelines, run each build in a separate process/job or restore the original environment variable inside `finally`. Do not run test-build scripts inside repositories containing local secrets without controlling how CI/user homes are provisioned.
 
-## 11. So sánh SHA-256 và kiểm tra byte-by-byte
+## 11. Comparing SHA-256 and byte-by-byte inspection
 
-**Mục tiêu chính:** với cùng input baseline, file JAR của hai lượt build phải có cùng bytes.
+**Primary goal:** given the same input baseline, JAR files from both build runs must have identical bytes.
 
-### 11.1. SHA-256 dùng để làm gì?
+### 11.1. What is SHA-256 used for?
 
-SHA-256 biến bytes đầu vào thành dấu vân tay 256 bit. Nếu hai bản JAR có cùng SHA-256 thì đó là bằng chứng thực tế mạnh rằng bytes giống nhau; khác hash thì chắc chắn bytes khác.
+SHA-256 turns input bytes into a 256-bit fingerprint. If two JARs share the same SHA-256, that is strong practical evidence their bytes match; different hashes guarantee different bytes.
 
-Linux/macOS (khi có tiện ích thích hợp):
+Linux/macOS (with appropriate utilities):
 
 ~~~bash
 sha256sum path/to/run-a.jar path/to/run-b.jar
 ~~~
 
-macOS có thể dùng:
+macOS can use:
 
 ~~~bash
 shasum -a 256 path/to/run-a.jar path/to/run-b.jar
@@ -465,34 +465,34 @@ Get-FileHash -Algorithm SHA256 path\to\run-a.jar
 Get-FileHash -Algorithm SHA256 path\to\run-b.jar
 ~~~
 
-Một phép so **binary trực tiếp** như `cmp -s` trên Unix trả kết quả bằng nhau/khác nhau mà không dựa trên xác suất collision của hash. Với CI, có thể dùng cả hai: hash dễ ghi vào release report, binary comparison có kết quả trực tiếp.
+A **direct binary comparison** like `cmp -s` on Unix returns equal/different without relying on hash collision probabilities. In CI, both can be combined: hashes fit nicely in release reports, while binary comparisons verify directly.
 
-### 11.2. Khi hash khác, xác định khác bên trong hay metadata
+### 11.2. When hashes differ, locate whether inside contents or metadata
 
-Đừng sửa tất cả yếu tố cùng lúc. Hãy điều tra theo thứ tự:
+Do not change everything at once. Investigate in order:
 
-1. Xác nhận hai artifacts được tạo từ cùng commit và cùng version.
-2. Ghi SHA-256/size và exact path từng artifact.
-3. Liệt kê entries JAR/ZIP; so tên, số lượng, thứ tự và kích thước.
-4. So **timestamp/permissions/manifest** của entries.
-5. Giải nén an toàn vào hai thư mục **tách biệt**, so file bytes.
-6. Nếu `.class` khác, kiểm tra javac vendor/version, compiler flags, generated sources và inputs.
-7. Nếu chỉ manifest khác, tìm build time, hostname, Git branch, CI build ID, random UUID.
-8. Nếu generated resource khác, tìm locale/timezone, file path, environment, filesystem order.
-9. Sửa **nguyên nhân** rồi chạy lại **hai builds sạch**, đừng chỉnh binary sau build để ép hash trùng mà che source nondeterminism.
+1. Confirm both artifacts came from the same commit and version.
+2. Record SHA-256/size and exact path of each artifact.
+3. List JAR/ZIP entries; compare names, counts, ordering, and sizes.
+4. Compare entry **timestamps/permissions/manifest**.
+5. Safely extract into two **separate** folders and compare file bytes.
+6. If `.class` files differ, inspect `javac` vendor/version, compiler flags, generated sources, and inputs.
+7. If only the manifest differs, look for build time, hostname, Git branch, CI build ID, random UUIDs.
+8. If generated resources differ, check locale/timezone, file paths, environment, filesystem ordering.
+9. Fix the **root cause** and re-run **two clean builds**; never post-process binaries after the build to force matching hashes while hiding source nondeterminism.
 
-Có thể dùng công cụ archive của JDK:
+You can use the JDK's archive tool:
 
 ~~~bash
 jar tf path/to/run-a.jar
 jar tf path/to/run-b.jar
 ~~~
 
-Lệnh `jar tf` thường liệt kê entry names, không tự hiển thị đầy đủ timestamps/permissions. Dùng công cụ ZIP inspection phù hợp khi cần metadata chi tiết. Không giải nén một archive không tin cậy bằng mã tùy tiện có path traversal.
+`jar tf` lists entry names without displaying full timestamps/permissions. Use an appropriate ZIP inspection tool when detailed metadata is needed. Never extract an untrusted archive using arbitrary code vulnerable to path traversal.
 
-## 12. Dependency locking: cố định phiên bản đã resolve
+## 12. Dependency locking: pinning resolved versions
 
-Một build có dependencies ngoài JDK có thể tạo artifacts khác qua hai lần nếu phiên bản trong graph thay đổi theo repository metadata:
+A build with external dependencies outside the JDK can produce different artifacts across two runs if versions in the graph change per repository metadata:
 
 ~~~kotlin
 dependencies {
@@ -500,11 +500,11 @@ dependencies {
 }
 ~~~
 
-Đoạn này chỉ là **snippet minh họa**, không khẳng định module có thật. Selector `1.+` có thể nhận bản mới được publish sau đó. Tương tự, changing modules/SNAPSHOTs có thể thay đổi bytes dù version string giữ nguyên.
+This is only an **illustrative snippet**, not asserting the module exists. The `1.+` selector can pick up a newly published release later. Similarly, changing modules/SNAPSHOTs can alter bytes while keeping the same version string.
 
-**Dependency locking** ghi **resolved module versions** vào lockfile để những lượt sau chọn cùng versions khi sử dụng cùng lock state.
+**Dependency locking** records **resolved module versions** into a lockfile so future runs pick the same versions when using that lock state.
 
-Ví dụ trong `build.gradle.kts` của một project Java:
+Example in a Java project's `build.gradle.kts`:
 
 ~~~kotlin
 dependencyLocking {
@@ -512,89 +512,89 @@ dependencyLocking {
 }
 ~~~
 
-Sau khi cấu hình locking, có thể tạo/update state cho resolvable `runtimeClasspath`:
+After configuring locking, create/update state for resolvable `runtimeClasspath`:
 
 ~~~bash
 ./gradlew dependencies --configuration runtimeClasspath --write-locks
 ~~~
 
-Gradle hiện đại thường lưu tại `gradle.lockfile`; commit các lockfiles theo chính sách repository, review diff và dùng workflow cập nhật locks khi cần nâng phiên bản.
+Modern Gradle typically saves to `gradle.lockfile`; commit lockfiles per repository policy, review diffs, and follow the lock-update workflow when upgrading versions.
 
-**Hai giới hạn rất quan trọng:**
+**Two crucial limits:**
 
-- Locking giúp cố định **version graph**, nhưng chưa chắc bảo đảm **artifact bytes** nếu repository cho phép thay đổi nội dung của cùng version hoặc source metadata không đáng tin.
-- `--write-locks` là thao tác **cập nhật** lock state. Không dùng nó trong phép thử reproducibility chỉ để build “xanh” nếu mục đích là chứng minh lockfile đã có được tôn trọng. Trong CI verify, giữ lockfile từ commit và để Gradle phát hiện graph không còn tương thích.
+- Locking helps pin the **version graph**, yet does not guarantee **artifact bytes** if a repository allows changing contents at the same version or if source metadata is untrusted.
+- `--write-locks` is a lock-state **update** operation. Never use it in a reproducibility test just to make the build "green" if the goal is proving the existing lockfile is respected. In CI verification, keep the committed lockfile and let Gradle catch incompatible graphs.
 
-Với multi-project build, `dependencies --configuration runtimeClasspath` chỉ kiểm tra configuration của **project mà lệnh đang chạy**. Muốn lock toàn bộ configurations liên quan, cần workflow có chủ đích cho từng module/source set hoặc task/report tương ứng.
+In a multi-project build, `dependencies --configuration runtimeClasspath` only checks the configuration of **the project where the command runs**. Locking all relevant configurations requires an intentional workflow per module/source set or corresponding tasks/reports.
 
-## 13. Dependency Verification: cố định niềm tin vào artifact bytes
+## 13. Dependency Verification: anchoring trust in artifact bytes
 
-Lockfile nói **nên chọn phiên bản nào**; dependency verification nói **bytes/signature tải về có khớp dữ liệu tin cậy không**.
+The lockfile states **which version to select**; dependency verification states **whether downloaded bytes/signatures match trusted records**.
 
-Gradle hỗ trợ `gradle/verification-metadata.xml` với checksums/signatures được quản lý. Khi metadata tin cậy yêu cầu một SHA-256, Gradle có thể từ chối artifact tải về nếu checksum không khớp.
+Gradle supports `gradle/verification-metadata.xml` with managed checksums/signatures. When trusted metadata specifies a SHA-256, Gradle can reject downloaded artifacts whose checksums mismatch.
 
-Đây là lớp bảo vệ chống thay đổi artifact/plugin không mong đợi và rủi ro chuỗi cung ứng. Nó **không** thay cho unit tests hoặc việc so byte-by-byte giữa hai sản phẩm JAR do build sinh ra.
+This protects against unexpected artifact/plugin tampering and supply-chain risks. It **does not** replace unit tests or byte-by-byte comparisons between two build-produced JARs.
 
-Để bootstrap một metadata file, Gradle có command như:
+To bootstrap a metadata file, Gradle provides commands such as:
 
 ~~~bash
 ./gradlew --write-verification-metadata sha256 help
 ~~~
 
-**Không dùng command trên trong lượt kiểm thử read-only tự động.** Nó tạo/cập nhật verification metadata và tin những bytes đang được repository cung cấp ở thời điểm bootstrap. Phải review các hashes, nguồn tải, signatures khi có, và policy của tổ chức **trước khi commit hoặc đưa vào CI**. Đừng tự động chấp nhận mọi dependency mới chỉ để Gradle không còn báo mismatch.
+**Never run that command in an automated read-only verification pass.** It creates/updates verification metadata and trusts whatever bytes repositories serve at bootstrap time. Review hashes, download origins, signatures when present, and organizational policy **before committing or placing in CI**. Never auto-accept every new dependency just to silence Gradle mismatches.
 
-Những gì verification thường bao phủ gồm artifacts/plugins được dependency resolution engine quản lý. Nó không tự kiểm tra code tự download bằng `curl`, file từ secret store, network data đọc trong custom task hoặc artifact do project sinh ra. Những nguồn đó cần ranh giới tin cậy/kiểm tra riêng.
+Verification typically covers artifacts/plugins managed by the dependency resolution engine. It does not automatically check code downloaded via `curl`, files from secret stores, network data read in custom tasks, or artifacts built by the project itself. Those require separate trust/checking boundaries.
 
-### 13.1. Wrapper checksum, verification metadata và output hash là ba lớp khác nhau
+### 13.1. Wrapper checksum, verification metadata, and output hash are three distinct layers
 
-| Lớp | Bảo vệ cái gì? | Artifact liên quan |
+| Layer | What does it protect? | Relevant artifact |
 | --- | --- | --- |
-| Wrapper checksum | Bản Gradle distribution mới tải | `gradle-wrapper.properties` / `distributionSha256Sum` |
-| Dependency verification | External dependencies/plugins metadata/artifacts | `gradle/verification-metadata.xml` |
-| Build reproducibility comparison | Output mà project sinh ra từ source | SHA-256 hoặc binary compare của `build/libs/*.jar` |
+| Wrapper checksum | Newly downloaded Gradle distribution | `gradle-wrapper.properties` / `distributionSha256Sum` |
+| Dependency verification | External dependency/plugin metadata/artifacts | `gradle/verification-metadata.xml` |
+| Build reproducibility comparison | Output generated by the project from source | SHA-256 or binary compare of `build/libs/*.jar` |
 
-Cả ba nên xuất hiện trong release pipeline nghiêm túc, nhưng không cơ chế nào tự thay thế cơ chế còn lại.
+All three belong in a serious release pipeline, yet none replaces the others.
 
-## 14. Build Cache: lợi ích và rủi ro khi đo tính tái lập
+## 14. Build Cache: benefits and risks when measuring reproducibility
 
-Gradle Build Cache giúp tái sử dụng task outputs khi input fingerprints trùng. Đây là công cụ tăng tốc rất hữu ích, nhưng trong phép thử tính tái lập ta cần phân biệt:
+Gradle's Build Cache reuses task outputs when input fingerprints match. It is a great speedup tool, yet when testing reproducibility we must distinguish:
 
-- **Cache output reuse:** nhận lại JAR/output đã tồn tại từ máy hay phiên build trước.
-- **Fresh execution:** compiler/generator thực sự chạy lại và tạo bytes.
+- **Cache output reuse:** receiving a pre-existing JAR/output from an earlier machine or build.
+- **Fresh execution:** compiler/generator actually executing again and producing bytes.
 
-Hai lần nhận cùng output từ cùng một cache chỉ chứng minh cache reuse, chưa chứng minh compiler/generator tạo kết quả giống nhau ở hai môi trường độc lập.
+Receiving identical outputs twice from the same cache only proves cache reuse, not that the compiler/generator produces identical outputs in two independent environments.
 
-**Phép thử cơ bản nên dùng `--no-build-cache`.** Nếu nghi một task bị skip do incremental/up-to-date, dùng checkout sạch và/hoặc `--rerun-tasks`. Khi đã có baseline thành công, có thể chạy **bài kiểm thử thứ hai với Build Cache bật** để xác minh cache correctness, nhưng không trộn kết quả này với kết luận fresh-build reproducibility.
+**Baseline tests should use `--no-build-cache`.** If suspecting a task was skipped due to incremental/up-to-date checks, use a clean checkout and/or `--rerun-tasks`. Once a passing baseline exists, you can run a **second test with Build Cache enabled** to verify cache correctness, without conflating that result with fresh-build reproducibility.
 
-Một task custom có input/output khai báo thiếu có thể cho ra kết quả sai khi cache hit. Cần sửa task contract: `@Input`, `@InputFiles`, `@OutputFile` và các inputs môi trường thực sự ảnh hưởng. Không đánh dấu property quan trọng là `@Internal` để làm cache hit “đẹp”.
+A custom task with missing input/output declarations can emit wrong results on a cache hit. Fix the task contract: `@Input`, `@InputFiles`, `@OutputFile`, and any environmental inputs actually affecting output. Never annotate a significant property with `@Internal` merely to get "clean" cache hits.
 
-### 14.1. Configuration Cache khác Build Cache
+### 14.1. Configuration Cache differs from Build Cache
 
-`--no-configuration-cache` tránh reuse trạng thái cấu hình được ghi trước đó. Tuy nhiên, một fresh checkout với project state mới cũng không thay thế việc kiểm soát Gradle User Home. Configuration Cache ảnh hưởng thời gian cấu hình, không phải nơi chuẩn để “pin” dependency versions hoặc đảm bảo artifact bytes.
+`--no-configuration-cache` avoids reusing previously recorded configuration state. However, a fresh checkout with fresh project state does not replace controlling Gradle User Home either. Configuration Cache affects configuration time, not a standard mechanism to "pin" dependency versions or guarantee artifact bytes.
 
-## 15. Nguồn nondeterminism trong custom tasks và plugins
+## 15. Sources of nondeterminism in custom tasks and plugins
 
-Thường những lỗi khó nằm trong build logic ngoài code Java:
+Hard bugs often hide inside build logic outside Java source:
 
-| Nguồn | Ví dụ làm output khác nhau | Thiết kế phù hợp |
+| Source | Example causing differing outputs | Proper design |
 | --- | --- | --- |
-| Đồng hồ | `Instant.now()` ghi vào manifest | Bỏ timestamp hoặc dùng input reproducible đã pin |
-| Random/UUID | Tạo ID mới mỗi build | Dùng ID từ stable input hoặc seed được kiểm soát |
-| Filesystem order | Iterate files theo thứ tự directory | Sort theo key ổn định |
-| Absolute path | Ghi `projectDir.absolutePath` vào generated file | Dùng relative path chuẩn hóa |
-| Locale | Format tháng/ngày theo default locale | Chọn locale xác định trong generator |
-| Timezone | Sử dụng system default zone | Cấu hình zone rõ hoặc loại thời gian |
-| JDK | javac vendor/patch khác | Pin toolchain/image khi cần byte-level parity |
-| Resource encoding | Đọc file text theo default charset | Chỉ định UTF-8 trong compiler/generator |
-| Network | Truy vấn service cập nhật liên tục | Snapshot input đáng tin, checksum/version nó |
-| Git | Branch name, dirty status, commit timestamp | Dùng immutable commit metadata có chủ đích |
-| Concurrency | Race giữa tasks cùng ghi output | Tách ownership, khai báo dependencies và outputs |
-| ZIP/JAR | Timestamps, order, permissions không được normalize | Dùng reproducible archive settings |
-| OS filesystem | Path case, symlink/mode khác | Normalize inputs, thử cross-platform riêng |
-| Secrets | Đưa username/token vào manifest, report | Không nhúng secret vào public artifacts |
-| Generated docs | Tool sinh “Generated at: now” | Bỏ clock hoặc định nghĩa deterministic source date |
+| Clock | `Instant.now()` written into manifest | Omit timestamp or use a pinned reproducible input |
+| Random/UUID | New ID generated per build | Derive ID from stable input or controlled seed |
+| Filesystem order | Iterating files in directory order | Sort by a stable key |
+| Absolute path | Writing `projectDir.absolutePath` into generated file | Use normalized relative paths |
+| Locale | Formatting dates/months with default locale | Pick a deterministic locale in the generator |
+| Timezone | Using system default zone | Configure an explicit zone or omit time |
+| JDK | Different `javac` vendor/patch | Pin toolchain/image when byte-level parity is needed |
+| Resource encoding | Reading text files with default charset | Specify UTF-8 in compiler/generator |
+| Network | Querying a continuously updated service | Snapshot trusted input, checksum/version it |
+| Git | Branch name, dirty status, commit timestamp | Use immutable commit metadata intentionally |
+| Concurrency | Race between tasks writing shared output | Separate ownership, declare dependencies and outputs |
+| ZIP/JAR | Unnormalized timestamps, order, permissions | Use reproducible archive settings |
+| OS filesystem | Path case, symlinks/modes differ | Normalize inputs; test cross-platform separately |
+| Secrets | Putting username/token into manifest, reports | Never embed secrets into public artifacts |
+| Generated docs | Tool emits "Generated at: now" | Omit clock or define deterministic source date |
 
-Ví dụ **anti-pattern** (không được đưa vào cấu hình cần reproducible output):
+**Anti-pattern** example (never include in configurations needing reproducible output):
 
 ~~~kotlin
 import java.time.Instant
@@ -609,23 +609,23 @@ tasks.named<Jar>("jar") {
 }
 ~~~
 
-Đoạn này gọi `Instant.now()` khi cấu hình task và đưa giá trị khác nhau vào manifest giữa các lần chạy. Không sửa bằng cách tắt cache hoặc xóa build directory; hãy **loại bỏ metadata thời gian** nếu không cần, hoặc dùng giá trị được xác định bởi nguồn/chuỗi cung ứng có kiểm soát như commit timestamp khi policy yêu cầu.
+This calls `Instant.now()` while configuring the task, injecting a different value into the manifest across runs. Never "fix" it by disabling caches or deleting build directories; **remove time metadata** if unneeded, or use a value determined by a controlled source/supply chain such as a commit timestamp when policy requires it.
 
-Kể cả khi hai lần sinh ra cùng file content, **thứ tự entries** hoặc **permission bits** bên trong archive có thể tạo hash khác.
+Even when two runs produce identical file contents, **entry order** or **permission bits** inside the archive can still cause different hashes.
 
-### 15.1. Source date và build metadata
+### 15.1. Source date and build metadata
 
-Một số hệ thống sử dụng `SOURCE_DATE_EPOCH` để cung cấp **timestamp nguồn đã xác định** thay vì wall-clock time. Gradle mới hỗ trợ cấu hình `reproducibleFileTimestamp` cho archive tasks khi cần timestamp có ý nghĩa. Tuy nhiên, không phải mọi plugin hay công cụ Java tự đọc biến môi trường này, và format archive có giới hạn độ phân giải/thời gian hỗ trợ. Chỉ dùng khi hiểu đầy đủ hành vi của task/plugin và bảo đảm cùng giá trị trong cả hai lượt.
+Some systems use `SOURCE_DATE_EPOCH` to provide a **deterministic source timestamp** instead of wall-clock time. Modern Gradle supports `reproducibleFileTimestamp` on archive tasks when meaningful timestamps are needed. However, not every plugin or Java tool reads this environment variable automatically, and archive formats have resolution/date-range limits. Only use it when you fully understand task/plugin behavior and ensure identical values in both runs.
 
-## 16. CI pipeline nên kiểm tra những gì?
+## 16. What should a CI pipeline verify?
 
-Một pipeline kiểm chứng mạnh có thể tách thành hai loại job:
+A strong verification pipeline can separate into two job types:
 
-**Job A — build chất lượng thông thường:** checkout commit, dùng verified Wrapper, toolchain phù hợp, resolve dependencies đã khóa, chạy tests, static checks, rồi tạo artifact. Job này có thể dùng cache tăng tốc theo policy.
+**Job A — standard quality build:** checks out commit, uses verified Wrapper, matching toolchain, resolves locked dependencies, runs tests, static checks, and builds the artifact. This job may use caching for speed per policy.
 
-**Job B — reproducibility verification:** lấy **cùng commit** vào hai workspaces độc lập, hai Gradle User Homes mới (hoặc runner sạch), tắt Build Cache, build cùng task, so hashes/artifacts, công bố báo cáo không nhạy cảm. Nên chạy theo cùng container image digest hoặc một baseline JDK/OS xác định.
+**Job B — reproducibility verification:** checks out **the same commit** into two independent workspaces with two fresh Gradle User Homes (or clean runners), disables Build Cache, builds the same task, compares hashes/artifacts, and publishes a non-sensitive report. Prefer running on the exact same container image digest or a defined JDK/OS baseline.
 
-Sơ đồ:
+Diagram:
 
 ~~~text
 Fixed commit SHA
@@ -647,82 +647,82 @@ Fixed commit SHA
                             MATCH or FAIL
 ~~~
 
-Chỉ khi policy yêu cầu **cross-machine reproducibility** mới mở rộng job B sang runner khác, OS khác hoặc JDK vendor khác. Nếu không giới hạn các yếu tố này, một mismatch không thể phân biệt compiler khác, filesystem khác hay source nondeterminism.
+Only when policy requires **cross-machine reproducibility** should Job B expand across different runners, OSes, or JDK vendors. Without bounding those factors, a mismatch cannot distinguish compiler differences, filesystem differences, or source nondeterminism.
 
-### 16.1. CI không nên vô tình dùng chung state
+### 16.1. CI must not accidentally share state
 
-- Không dùng cùng thư mục build hoặc cache workspace cho hai lượt chạy đang so sánh.
-- Không cho hai tasks cùng ghi một output directory.
-- Không upload nguyên `GRADLE_USER_HOME` làm artifact: có thể chứa user properties, logs, init scripts và credentials.
-- Nếu CI cần private repo, cấp secrets riêng đúng scope; không in password/token, không nhúng vào JAR.
-- Không để build A viết file sang workspace B.
-- Không dùng `--write-locks` hay bootstrap verification metadata tự động trong pha xác minh, vì chúng **thay đổi inputs** mà ta đang kiểm chứng.
-- Ghi lại Gradle version, JDK vendor/version, image digest, commit SHA và artifact hashes trong báo cáo.
+- Never share the same build directory or workspace cache between the two runs being compared.
+- Never let two tasks write to the same output directory.
+- Never upload an entire `GRADLE_USER_HOME` as an artifact: it may hold user properties, logs, init scripts, and credentials.
+- If CI needs private repos, provide scoped secrets properly; never print passwords/tokens or embed them into JARs.
+- Never allow build A to write files into workspace B.
+- Never run `--write-locks` or auto-bootstrap verification metadata during verification phases, as they **modify the inputs** being checked.
+- Record Gradle version, JDK vendor/version, image digest, commit SHA, and artifact hashes in the report.
 
-### 16.2. Mức đạt/chưa đạt nên tách rõ
+### 16.2. Clearly separate what passed from what remains unproven
 
-| Kết quả | Có thể kết luận | Chưa thể kết luận |
+| Result | Can conclude | Cannot yet conclude |
 | --- | --- | --- |
-| Hai fresh builds thành công | Source đủ đầu vào để build trong hai môi trường đã thử | Bytes output bằng nhau |
-| Hai JAR cùng SHA-256 | JAR bytes giống nhau trong hai lượt đó | Artifact không chứa mã độc hoặc tái lập ở mọi OS |
-| Build B fail vì thiếu dependency | Môi trường B chưa có đủ artifact/quyền mạng | Build logic chắc chắn nondeterministic |
-| Hash khác | Output bytes khác nhau, cần điều tra | Không thể đoán nguyên nhân chỉ từ hash |
-| Cache hit cho cùng output | Cache hoạt động theo dữ liệu được ghi nhận | Compiler fresh-run luôn deterministic |
-| Tests pass nhưng JAR khác | Hành vi kiểm thử đã qua trong phạm vi tests | Byte-for-byte reproducibility |
+| Two fresh builds succeeded | Source has sufficient inputs to build in both tested environments | Output bytes are identical |
+| Two JARs have matching SHA-256 | JAR bytes matched in those two runs | Artifact is malware-free or reproduces across all OSes |
+| Build B fails for missing dependency | Environment B lacked artifacts/network permissions | Build logic is definitely nondeterministic |
+| Hashes differ | Output bytes differ; requires investigation | Cause cannot be guessed from hash alone |
+| Cache hit gives same output | Cache works for recorded inputs | Fresh compiler execution is always deterministic |
+| Tests pass yet JARs differ | Tested behavior passed within test scope | Byte-for-byte reproducibility |
 
-## 17. Lộ trình xử lý khi hash không khớp
+## 17. Investigation roadmap when hashes mismatch
 
-Một cuộc điều tra nên tái hiện có kiểm soát thay vì đổi ngẫu nhiên các cờ Gradle.
+An investigation should reproduce systematically rather than toggling Gradle flags at random.
 
-1. **Xác nhận đầu vào Git:** `git rev-parse HEAD` giống nhau? Có file uncommitted/untracked được task đọc không?
-2. **Xác nhận tools:** `./gradlew --version` và Java toolchain compiler/launcher thật; có khác vendor/patch không?
-3. **Xác nhận dependency graph:** lockfiles của cả hai lượt giống và không bị cập nhật? Build có dùng SNAPSHOT/dynamic version?
-4. **Xác nhận artifact:** có thực sự so hai file tương ứng từ cùng task không? Đổi tên archive có dựa vào CI build ID không?
-5. **Xác nhận archive metadata:** entry order, timestamps, file permissions, manifest?
-6. **Xác nhận bytes bên trong:** generated sources/resources, class files, embedded config?
-7. **Xác nhận trạng thái ẩn:** remote cache, directory temp, user home properties, init scripts, local Maven repository, secrets?
-8. **Xác nhận môi trường:** locale/timezone/line endings, filesystem case, network route, JDK install?
-9. **Sửa một nguyên nhân**, chạy lại hai fresh builds, ghi lại hashes/traces.
-10. **Thêm regression test** hoặc CI reproduction step để ngăn tái diễn.
+1. **Verify Git inputs:** same `git rev-parse HEAD`? Any uncommitted/untracked files read by tasks?
+2. **Verify tools:** `./gradlew --version` and actual Java toolchain compiler/launcher; any vendor/patch difference?
+3. **Verify dependency graph:** lockfiles identical across both runs and un-updated? Any SNAPSHOT/dynamic versions?
+4. **Verify artifacts:** comparing two corresponding files from the exact same task? Does archive renaming depend on CI build ID?
+5. **Verify archive metadata:** entry order, timestamps, file permissions, manifest?
+6. **Verify inner bytes:** generated sources/resources, class files, embedded config?
+7. **Verify hidden state:** remote caches, temp directories, user-home properties, init scripts, local Maven repositories, secrets?
+8. **Verify environment:** locale/timezone/line endings, filesystem case, network routes, JDK install?
+9. **Fix one root cause**, re-run two fresh builds, record hashes/traces.
+10. **Add a regression test** or CI reproduction step to prevent recurrence.
 
-### 17.1. Ví dụ phân loại mismatch
+### 17.1. Examples of mismatch classification
 
-| Quan sát | Giả thuyết đầu tiên | Cách kiểm tra |
+| Observation | First hypothesis | How to check |
 | --- | --- | --- |
-| Các file classes giống, JAR hash khác | ZIP timestamps/order/permissions/manifest | Liệt kê archive metadata, inspect manifest |
-| `.class` hash khác | javac/toolchain/generated source | Xem compiler vendor/version và bytecode diff |
-| Chỉ `build-info.properties` khác | Timestamp, hostname, CI ID | Đọc file/producer task |
-| Output chứa `/tmp/run-a` và `/tmp/run-b` | Absolute path leak | Tìm generator/plugin ghi đường dẫn |
-| Dependency graph khác | Lockfile chưa đủ, dynamic/changing modules | `dependencyInsight`/report và locks |
-| Chỉ CI B fail download | Repository auth/network hoặc secret injection khác | Xem lỗi resolution, không đánh đồng với mismatched bytes |
-| Chỉ sau khi bật Build Cache mới “match” | Có thể đang reuse cùng output cache | Chạy lại với `--no-build-cache` |
-| Bản thứ hai có file thừa trong archive | Task copy/generate chưa dọn output riêng | Dùng output ownership và clean checkout |
-| Thay đổi permission giữa Linux/Windows | Archive preserves filesystem permissions | Normalize permissions và thử same-image baseline |
-| Thời gian khác làm metadata khác | `Instant.now()` hoặc source timestamps | Bỏ clock/normalize archive entries |
+| Class files match, JAR hash differs | ZIP timestamps/order/permissions/manifest | List archive metadata; inspect manifest |
+| `.class` hashes differ | `javac`/toolchain/generated source | Check compiler vendor/version and bytecode diff |
+| Only `build-info.properties` differs | Timestamp, hostname, CI ID | Read file/producer task |
+| Output contains `/tmp/run-a` and `/tmp/run-b` | Absolute path leak | Find generator/plugin writing paths |
+| Dependency graph differs | Incomplete lockfile, dynamic/changing modules | `dependencyInsight`/reports and locks |
+| Only CI B fails download | Different repo auth/network or secret injection | Read resolution error; do not conflate with mismatched bytes |
+| "Matches" only after enabling Build Cache | Likely reusing the same output cache | Re-run with `--no-build-cache` |
+| Second build has extra file in archive | Copy/generate task did not clean its own output | Enforce output ownership and clean checkouts |
+| Permission differences between Linux/Windows | Archive preserves filesystem permissions | Normalize permissions and test same-image baseline |
+| Time differences alter metadata | `Instant.now()` or source timestamps | Remove clock/normalize archive entries |
 
-**Đừng sửa bằng cách lấy một JAR của A copy sang B rồi báo MATCH.** Điều đó chỉ kiểm tra copy thành công, không chứng minh build độc lập tạo ra cùng artifact.
+**Never "fix" by copying A's JAR over to B and reporting MATCH.** That only tests copying, not that an independent build produces the same artifact.
 
-## 18. Các giới hạn quan trọng của phép thử
+## 18. Important limitations of the test
 
-### 18.1. Hai checkout trên cùng máy chưa là hai máy độc lập
+### 18.1. Two checkouts on the same machine are not two independent machines
 
-Hai clones và Gradle User Homes riêng đủ để bắt nhiều lỗi state/path, nhưng chúng vẫn dùng chung kernel, network path và JDK cài trên máy. Để đánh giá khả năng tái lập trên các môi trường độc lập thật sự, chạy trên hai runner/VM/container được pin với cùng image và toolchain policy rồi so artifacts.
+Two clones and separate Gradle User Homes catch many state/path bugs, yet they still share a kernel, network path, and installed JDK. To evaluate reproducibility across truly independent environments, run on two pinned runners/VMs/containers with the same image and toolchain policy and compare artifacts.
 
-### 18.2. “Không có network” khác “đủ dependency”
+### 18.2. "No network" differs from "sufficient dependencies"
 
-Một build hermetic thường muốn chỉ dùng inputs đã được provision và xác minh. Chạy `--offline` với User Home mới trống thường fail; điều đó chỉ cho biết artifacts chưa được cung cấp. Muốn kiểm thử không cần network, phải **provision dependencies đã khóa và verified** bằng cơ chế đáng tin trước khi chạy; không che giấu bằng cách copy nguyên thư mục home cá nhân có credentials.
+A hermetic build normally wants to use only provisioned and verified inputs. Running `--offline` with a brand-new empty User Home normally fails; that only indicates artifacts were not provisioned. To test without network, **provision locked and verified dependencies** via a trusted mechanism beforehand; never hide it by copying a personal home folder containing credentials.
 
-### 18.3. Different output paths không phải luôn lỗi
+### 18.3. Different output paths are not always bugs
 
-Một số output sinh để debug/test có thể chứa đường dẫn, thời gian hoặc môi trường và không phải artifact phát hành. Phải xác định **tập sản phẩm cần byte-identical** và tiêu chuẩn chấp nhận. Không đánh đổi tính chính xác của log/test report chỉ để mọi file trong `build/` có cùng hash; nhưng nếu release JAR chứa path/timestamp không ổn định thì đó là vấn đề reproducibility thực sự.
+Some debug/test outputs legitimately contain paths, timestamps, or environment info and are not release artifacts. Define the **exact set of artifacts requiring byte-identity** and acceptance criteria. Do not sacrifice accuracy of logs/test reports just so every file in `build/` has identical hashes; however, if a release JAR embeds unstable paths/timestamps, that is a genuine reproducibility bug.
 
-### 18.4. Kết quả byte-identical không tự xác minh provenance
+### 18.4. Byte-identical output does not verify provenance on its own
 
-Hai builds tạo JAR giống nhau nhưng cả hai dùng dependency độc hại vẫn có thể cùng hash. Cần supply-chain controls riêng: trusted source, reviews, wrapper checksum, dependency verification, CI access control, artifact attestations/signing khi policy yêu cầu.
+Two builds producing identical JARs while both consuming a malicious dependency will still share identical hashes. Separate supply-chain controls are needed: trusted sources, reviews, wrapper checksums, dependency verification, CI access controls, and artifact attestations/signing when policy demands.
 
-## 19. Groovy DSL tương đương cho cấu hình nền
+## 19. Equivalent Groovy DSL for the baseline configuration
 
-Nếu dự án dùng `build.gradle` (Groovy DSL), các settings thiết yếu có thể viết:
+If a project uses `build.gradle` (Groovy DSL), essential settings can be written as:
 
 ~~~groovy
 plugins {
@@ -749,121 +749,121 @@ tasks.withType(AbstractArchiveTask).configureEach {
 }
 ~~~
 
-Đây là **file build.gradle độc lập** tương đương cấu hình Kotlin DSL của demo khi có Java plugin và các Gradle imports mặc định tương ứng. Một số DSL/API property có thể khác ở Gradle Wrapper cũ; kiểm tra tài liệu của version đang chạy. Không trộn cú pháp Groovy vào `build.gradle.kts`.
+This is a **standalone `build.gradle` file** equivalent to the demo's Kotlin DSL configuration given the Java plugin and corresponding default Gradle imports. Some DSL/API properties may differ on older Gradle Wrappers; consult docs for your running version. Do not mix Groovy syntax into `build.gradle.kts`.
 
-## 20. Những hiểu nhầm thường gặp
+## 20. Common misconceptions
 
-**Hiểu nhầm A — `clean build` là clean-room.** Sai: nó không tự tạo Gradle User Home rỗng, không vô hiệu hóa caches, không pin JDK, không cô lập process/OS.
+**Misconception A — `clean build` is a clean-room build.** False: it neither creates an empty Gradle User Home, disables caches, pins the JDK, nor isolates processes/OS.
 
-**Hiểu nhầm B — BUILD SUCCESSFUL nghĩa là tái lập.** Sai: đó chỉ là thành công của lượt chạy; cần so bytes artifact.
+**Misconception B — `BUILD SUCCESSFUL` means reproducible.** False: that only reports the run succeeded; artifact bytes must be compared.
 
-**Hiểu nhầm C — Hai hashes khác nhau nghĩa là source Java khác.** Sai: có thể chỉ timestamps ZIP, manifest, compiler hoặc filesystem metadata.
+**Misconception C — Different hashes mean different Java source.** False: it can merely be ZIP timestamps, manifest entries, compilers, or filesystem metadata.
 
-**Hiểu nhầm D — Hai hashes giống nhau chứng minh artifact an toàn.** Sai: integrity/provenance cần trust và verification riêng.
+**Misconception D — Identical hashes prove the artifact is safe.** False: integrity/provenance require separate trust and verification.
 
-**Hiểu nhầm E — Dependency locking bảo vệ artifact bytes.** Chưa đủ: locking chốt resolved versions, verification kiểm tra artifact bytes.
+**Misconception E — Dependency locking protects artifact bytes.** Insufficient: locking pins resolved versions, whereas verification checks artifact bytes.
 
-**Hiểu nhầm F — Java toolchain 17 pin JDK patch.** Không: chủ yếu chọn major/version và có thể vendor/implementation; patch/vendor cụ thể phải được quản lý thêm nếu thật sự quan trọng.
+**Misconception F — Java toolchain 17 pins the JDK patch.** No: it primarily selects major version and optionally vendor/implementation; specific patch/vendor must be managed further if critical.
 
-**Hiểu nhầm G — Gradle 9 đã reproducible archives nên mọi custom task tự deterministic.** Sai: nó chuẩn hóa archive metadata mặc định, không xóa nondeterminism trong generated code/network inputs/custom plugins.
+**Misconception G — Gradle 9 has reproducible archives so every custom task is automatically deterministic.** False: it normalizes archive metadata by default, without eliminating nondeterminism in generated code/network inputs/custom plugins.
 
-**Hiểu nhầm H — `--offline` kiểm tra network đã sửa.** Sai: nó không dùng network mới, nên không có bằng chứng đó.
+**Misconception H — `--offline` proves network independence is fixed.** False: it makes no fresh network requests, so it proves nothing about fresh resolution.
 
-**Hiểu nhầm I — `--refresh-dependencies` xóa sạch mọi cache.** Sai: cơ chế refresh metadata/artifacts không phải full clean environment.
+**Misconception I — `--refresh-dependencies` wipes all caches.** False: refreshing metadata/artifacts is not a full clean environment.
 
-**Hiểu nhầm J — Có remote Build Cache nên không cần fresh build.** Sai: cache kiểm tra reuse, không chứng minh compiler chạy độc lập có cùng output.
+**Misconception J — Having a remote Build Cache eliminates needing fresh builds.** False: caching tests reuse, not whether independent compiler runs produce identical outputs.
 
-## 21. Bài tập thực hành có đáp án
+## 21. Practice exercises with answers
 
-**Câu 1.** Hai lần `./gradlew build` đều báo `UP-TO-DATE`. Có bằng chứng byte-for-byte reproducibility không?  
-**Đáp án:** chưa. Có thể cả hai không tạo lại output. Cần fresh executions và so artifact bytes.
+**Question 1.** Two runs of `./gradlew build` both report `UP-TO-DATE`. Is there proof of byte-for-byte reproducibility?  
+**Answer:** Not yet. Neither may have regenerated outputs. Fresh executions and artifact byte comparisons are required.
 
-**Câu 2.** `./gradlew clean` có xóa `~/.gradle/caches` và `gradle.properties` của người dùng không?  
-**Đáp án:** không. Dùng Gradle User Home mới/cô lập nếu cần.
+**Question 2.** Does `./gradlew clean` delete `~/.gradle/caches` and the user's `gradle.properties`?  
+**Answer:** No. Use a new/isolated Gradle User Home if needed.
 
-**Câu 3.** Vì sao phải ghi commit SHA thay vì chỉ ghi branch `main`?  
-**Đáp án:** branch có thể thay commit; cùng revision bất biến mới là đầu vào có thể kiểm chứng.
+**Question 3.** Why record the commit SHA instead of only recording branch `main`?  
+**Answer:** A branch can advance commits; only an immutable revision is a verifiable input.
 
-**Câu 4.** Hai JAR có cùng SHA-256 có thể kết luận gì?  
-**Đáp án:** hai files quan sát có bytes trùng nhau với độ tin cậy thực tế rất cao; không tự chứng minh build luôn tái lập hoặc artifact đáng tin.
+**Question 4.** What can be concluded when two JARs share the same SHA-256?  
+**Answer:** The two observed files have matching bytes with very high practical confidence; it does not by itself prove the build always reproduces or the artifact is trustworthy.
 
-**Câu 5.** `isPreserveFileTimestamps=true` có thể gây vấn đề gì?  
-**Đáp án:** giữ timestamp nguồn trong entries JAR/ZIP, làm hash khác theo máy/lượt checkout.
+**Question 5.** What issue can `isPreserveFileTimestamps=true` cause?  
+**Answer:** Preserves source timestamps in JAR/ZIP entries, making hashes differ across machines/checkouts.
 
-**Câu 6.** Từ phiên bản Gradle nào archives của `AbstractArchiveTask` tái lập mặc định theo tài liệu mới?  
-**Đáp án:** từ Gradle 9.0.0; build cũ cần xem policy và cấu hình tương ứng.
+**Question 6.** From which Gradle version are `AbstractArchiveTask` archives reproducible by default per current documentation?  
+**Answer:** From Gradle 9.0.0; older builds need appropriate policy and explicit configuration.
 
-**Câu 7.** Chỉ đặt `java.toolchain.languageVersion=17` đã pin exact compiler chưa?  
-**Đáp án:** chưa; vendor/patch và JDK distribution vẫn có thể khác.
+**Question 7.** Does setting `java.toolchain.languageVersion=17` alone pin the exact compiler?  
+**Answer:** No; vendor/patch and JDK distribution can still differ.
 
-**Câu 8.** Lockfile khác Dependency Verification như thế nào?  
-**Đáp án:** lockfile quản lý versions đã resolve; verification metadata kiểm tra integrity của bytes/signatures từ nguồn tin cậy.
+**Question 8.** How does a lockfile differ from Dependency Verification?  
+**Answer:** Lockfiles manage resolved versions; verification metadata checks integrity of bytes/signatures from trusted sources.
 
-**Câu 9.** Một project có dependency `1.+` nhưng chưa dùng locks. Có rủi ro gì?  
-**Đáp án:** resolved version có thể thay đổi theo repository metadata, khiến hai builds cùng source khác graph/output.
+**Question 9.** A project has a `1.+` dependency without locks. What is the risk?  
+**Answer:** The resolved version can change with repository metadata, causing two builds from identical source to have different graphs/outputs.
 
-**Câu 10.** Phép thử mới có User Home rỗng chạy `--offline` rồi báo thiếu plugin. Có chứng minh build không reproducible không?  
-**Đáp án:** chưa; inputs chưa được provision nên chưa thể làm phép thử output.
+**Question 10.** A fresh test with an empty User Home runs `--offline` and fails for a missing plugin. Does this prove the build is non-reproducible?  
+**Answer:** Not yet; inputs were not provisioned, so an output comparison could not even take place.
 
-**Câu 11.** JAR hash khác nhưng class files giống. Kiểm tra gì trước?  
-**Đáp án:** entry order, timestamps, permissions, manifest và các resource files trong archive.
+**Question 11.** JAR hashes differ yet class files match. What should you inspect first?  
+**Answer:** Entry ordering, timestamps, permissions, manifest, and resource files inside the archive.
 
-**Câu 12.** Vì sao cần hai workspace khác đường dẫn?  
-**Đáp án:** để phát hiện outputs vô tình phụ thuộc absolute paths hoặc local state nằm trong workspace.
+**Question 12.** Why are two workspaces at different paths needed?  
+**Answer:** To catch outputs accidentally depending on absolute paths or local state inside the workspace.
 
-**Câu 13.** `--no-build-cache` có xóa dependency artifacts cache không?  
-**Đáp án:** không; cần User Home mới nếu muốn cô lập dependency cache.
+**Question 13.** Does `--no-build-cache` delete the dependency artifacts cache?  
+**Answer:** No; a fresh User Home is needed to isolate dependency caches.
 
-**Câu 14.** Nên đưa ngày build hiện tại vào JAR manifest nếu muốn bit-identical?  
-**Đáp án:** không, trừ khi dùng thời điểm ổn định được pin và chính sách reproducible metadata phù hợp.
+**Question 14.** Should the current build date be placed in the JAR manifest if aiming for bit-identical outputs?  
+**Answer:** No, unless using a pinned stable timestamp under an appropriate reproducible-metadata policy.
 
-**Câu 15.** Build A và B đều thành công nhưng SHA-256 khác nhau. Bước sửa đầu tiên là gì?  
-**Đáp án:** điều tra có hệ thống theo commit, Gradle/JDK, dependencies, archive metadata, generated files, môi trường; không copy một artifact thay artifact kia.
+**Question 15.** Build A and B both succeed yet have different SHA-256 hashes. What is the first remediation step?  
+**Answer:** Investigate systematically across commit, Gradle/JDK, dependencies, archive metadata, generated files, and environment; never copy one artifact over the other.
 
-**Câu 16.** Tại sao release pipeline vẫn cần tests nếu hai JAR hash giống nhau?  
-**Đáp án:** reproducibility nói về tính đồng nhất của output, không bảo đảm logic chương trình đúng.
+**Question 16.** Why does a release pipeline still need tests when both JAR hashes match?  
+**Answer:** Reproducibility addresses output uniformity, not whether program logic is correct.
 
-**Câu 17.** Lệnh nào so byte trực tiếp hai files trên Unix?  
-**Đáp án:** `cmp -s fileA fileB`; exit code 0 nghĩa là cùng bytes.
+**Question 17.** Which command directly compares bytes of two files on Unix?  
+**Answer:** `cmp -s fileA fileB`; exit code 0 means identical bytes.
 
-**Câu 18.** Một nhiệm vụ cần private Maven repository; có nên copy file `~/.gradle/gradle.properties` có password vào hai workspaces để tái lập?  
-**Đáp án:** không. Dùng CI secret store, quyền tối thiểu và chỉ cấp credentials vào môi trường tin cậy; không đưa chúng vào source, report hoặc artifact.
+**Question 18.** A job needs a private Maven repository; should `~/.gradle/gradle.properties` containing a password be copied into both workspaces for reproducibility?  
+**Answer:** No. Use a CI secret store, least privilege, and supply credentials only to trusted environments; never put them in source, reports, or artifacts.
 
-## 22. Checklist xác nhận trước khi kết luận “reproducible”
+## 22. Checklist before concluding "reproducible"
 
-- [ ] Đã xác định output cần so sánh (JAR/ZIP/WAR hoặc artifact phát hành cụ thể)?
-- [ ] Hai runs dùng **đúng cùng Git commit** và checkout đầy đủ submodules/LFS?
-- [ ] Workspace A/B độc lập và không chứa outputs của lượt trước?
-- [ ] `GRADLE_USER_HOME` riêng, không có init scripts/properties cá nhân ngoài hợp đồng?
-- [ ] Không dùng Build Cache trong lượt kiểm tra fresh execution?
-- [ ] Không dựa vào Configuration Cache/UP-TO-DATE để giả vờ build lại?
-- [ ] Gradle Wrapper version và distribution checksum được xác nhận?
-- [ ] Gradle daemon JDK và compiler/toolchain được xác định rõ?
-- [ ] Dependency versions/graph được khóa đúng phạm vi khi có external dependencies?
-- [ ] Dependency artifacts/plugins được kiểm tra bằng verification metadata/trusted source?
-- [ ] Locale/timezone/encoding/OS/image digest có baseline rõ?
-- [ ] Archive metadata như timestamp/order/permissions/manifest đã được chuẩn hóa?
-- [ ] Generated code/resources không phụ thuộc clock/random/path/user home ngoài hợp đồng?
-- [ ] Task không ghi đè outputs của task khác hoặc lấy file không khai báo?
-- [ ] Có ghi SHA-256, size, exact file path và build/toolchain versions?
-- [ ] So sánh bytes/outputs chứ không chỉ nhìn BUILD SUCCESSFUL?
-- [ ] Khi mismatch, có báo cáo điều kiện khác nhau và nguyên nhân đã xác minh?
-- [ ] Không upload credentials, nguyên User Home hoặc logs nhạy cảm làm bằng chứng?
-- [ ] Có chạy tests/verification riêng, không đồng nhất reproducibility với security?
-- [ ] Nếu kết luận cross-machine, đã thử trên runner/OS/JDK được định nghĩa cụ thể?
+- [ ] Defined the exact output to compare (JAR/ZIP/WAR or specific release artifact)?
+- [ ] Both runs use the **exact same Git commit** with full submodules/LFS checkout?
+- [ ] Workspaces A and B are independent and contain no prior-run outputs?
+- [ ] Separate `GRADLE_USER_HOME`s, free of out-of-contract personal init scripts/properties?
+- [ ] Build Cache disabled during the fresh-execution check?
+- [ ] Not relying on Configuration Cache/`UP-TO-DATE` to fake rebuilding?
+- [ ] Gradle Wrapper version and distribution checksum confirmed?
+- [ ] Gradle daemon JDK and compiler/toolchain clearly identified?
+- [ ] Dependency versions/graphs locked in the right scope when external dependencies exist?
+- [ ] Dependency artifacts/plugins verified via verification metadata/trusted sources?
+- [ ] Locale/timezone/encoding/OS/image digest have a clear baseline?
+- [ ] Archive metadata such as timestamps/order/permissions/manifest normalized?
+- [ ] Generated code/resources do not depend on clock/random/path/user home outside contract?
+- [ ] Tasks do not overwrite other tasks' outputs or read undeclared files?
+- [ ] Recorded SHA-256, size, exact file path, and build/toolchain versions?
+- [ ] Compared actual bytes/outputs rather than merely observing `BUILD SUCCESSFUL`?
+- [ ] On mismatch, documented differing conditions and verified root cause?
+- [ ] Did not upload credentials, full User Homes, or sensitive logs as evidence?
+- [ ] Ran separate tests/verification, without equating reproducibility with security?
+- [ ] If claiming cross-machine parity, tested on explicitly defined runners/OSes/JDKs?
 
-## 23. Tài liệu chính thức
+## 23. Official documentation
 
-- [Gradle — Working with Files: Reproducible archives](https://docs.gradle.org/current/userguide/working_with_files.html): archive order/timestamps/permissions và hành vi Gradle 9+.
-- [Gradle — Best Practices for Security](https://docs.gradle.org/current/userguide/best_practices_security.html): nondeterminism, artifact verification và những lựa chọn ảnh hưởng supply-chain security.
-- [Gradle — Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html): `distributionUrl`, `distributionSha256Sum` và quản lý distribution.
-- [Gradle — Java Toolchains](https://docs.gradle.org/current/userguide/toolchains.html): pin compiler/toolchain, vendor và JVM lựa chọn.
-- [Gradle — Dependency Locking](https://docs.gradle.org/current/userguide/dependency_locking.html): lưu/respect resolved versions để tăng khả năng tái lập.
-- [Gradle — Dependency Verification](https://docs.gradle.org/current/userguide/dependency_verification.html): kiểm tra integrity/checksums/signatures của dependency artifacts.
-- [Gradle — Build Cache](https://docs.gradle.org/current/userguide/build_cache.html): reuse task outputs và các giới hạn của caching.
-- [Gradle — Gradle User Home](https://docs.gradle.org/current/userguide/gradle_directories.html): global configuration/caches/Wrapper distributions và User Home isolation.
-- [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): trạng thái configuration được tái sử dụng.
-- [Reproducible Builds project](https://reproducible-builds.org/docs/): khái niệm byte-for-byte reproducibility, các nguồn nondeterminism.
-- [Gradle — Incremental Builds](https://docs.gradle.org/current/userguide/incremental_build.html): khai báo task inputs/outputs và up-to-date checks.
+- [Gradle — Working with Files: Reproducible archives](https://docs.gradle.org/current/userguide/working_with_files.html): archive order/timestamps/permissions and Gradle 9+ behavior.
+- [Gradle — Best Practices for Security](https://docs.gradle.org/current/userguide/best_practices_security.html): nondeterminism, artifact verification, and choices affecting supply-chain security.
+- [Gradle — Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html): `distributionUrl`, `distributionSha256Sum`, and distribution management.
+- [Gradle — Java Toolchains](https://docs.gradle.org/current/userguide/toolchains.html): pinning compilers/toolchains, vendors, and JVM selection.
+- [Gradle — Dependency Locking](https://docs.gradle.org/current/userguide/dependency_locking.html): saving/respecting resolved versions to improve reproducibility.
+- [Gradle — Dependency Verification](https://docs.gradle.org/current/userguide/dependency_verification.html): checking integrity/checksums/signatures of dependency artifacts.
+- [Gradle — Build Cache](https://docs.gradle.org/current/userguide/build_cache.html): reusing task outputs and caching limits.
+- [Gradle — Gradle User Home](https://docs.gradle.org/current/userguide/gradle_directories.html): global configuration/caches/Wrapper distributions and User Home isolation.
+- [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): reused configuration state.
+- [Reproducible Builds project](https://reproducible-builds.org/docs/): byte-for-byte reproducibility concepts and sources of nondeterminism.
+- [Gradle — Incremental Builds](https://docs.gradle.org/current/userguide/incremental_build.html): declaring task inputs/outputs and up-to-date checks.
 
-**Kết luận:** kiểm tra tính tái lập không phải chỉ chạy `clean` hay thấy `BUILD SUCCESSFUL`. Hãy cố định commit và công cụ, cô lập **hai checkout + hai Gradle User Homes**, không dùng output cache trong lượt đo, chạy lại đúng task, **so byte/hash của artifact**, rồi điều tra những nguồn khác biệt theo lớp. Dependency locking đảm bảo graph ổn định, verification bảo vệ bytes đầu vào, còn archive normalization và deterministic build logic giúp tạo ra output thật sự tái lập.
+**Conclusion:** verifying reproducibility is not just running `clean` or seeing `BUILD SUCCESSFUL`. Fix the commit and tools, isolate **two checkouts + two Gradle User Homes**, disable output caching during measurement, re-run the right tasks, **compare artifact bytes/hashes**, and trace differences layer by layer. Dependency locking keeps the graph stable, verification protects input bytes, while archive normalization and deterministic build logic produce truly reproducible outputs.

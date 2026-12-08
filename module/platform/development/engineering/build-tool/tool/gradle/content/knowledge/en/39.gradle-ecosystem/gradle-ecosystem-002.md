@@ -1,40 +1,40 @@
-# Scala, Groovy và cách plugin ngôn ngữ mở rộng mô hình build
+# Scala, Groovy, and How Language Plugins Extend the Build Model
 
-**Chủ đề:** Build Tool Gradle  
-**Nhóm kiến thức:** Hệ sinh thái Gradle
+**Topic:** Build Tool Gradle  
+**Knowledge Group:** Gradle Ecosystem
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Hoàn thành bài học, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt **Groovy DSL** của Gradle với ngôn ngữ **Groovy** dùng trong source code và **groovy Gradle plugin** chuyên biên dịch source Groovy.
-2. Giải thích cơ chế các language plugins mở rộng **Java plugin model** bằng source sets, configurations, compile tasks, classpaths, lifecycle tasks, documentation tasks và toolchains.
-3. Dùng core plugin **id 'scala'** và **id 'groovy'**; nhận biết chúng không phải external Gradle plugins cần Plugin Portal markers.
-4. Tìm hiểu **compileScala**, **compileTestScala**, **scaladoc**, **compileGroovy**, **compileTestGroovy**, **groovydoc**, **compileJava**, **classes**, **testClasses**, **jar** và **check**.
-5. Hiểu layout src/main/scala, src/main/groovy, src/main/java và quy tắc **joint compilation** Java/Scala, Java/Groovy.
-6. Thiết lập **Scala version**, **Scala SDK/compiler**, **Zinc incremental compiler**, **scalaCompilerPlugins**, Groovy runtime/compiler classpath và Java 17 toolchain.
-7. Phân biệt **java.toolchain** với **Scala compiler toolchain/configurations**; hiểu các Scala binary artifacts có suffix _2.13, _3 và rủi ro binary compatibility.
-8. Dùng **java-library api/implementation separation** để quyết định có expose language-specific runtime types hay che qua Java façade.
-9. Tự dựng và chạy được lab **Gradle Groovy DSL + Java 17** ba modules: scala-lib, groovy-lib, app; Java source và Scala/Groovy source biên dịch joint, Java app gọi cả hai libraries.
-10. Kiểm tra kết quả bằng Java 17 **AppCheck** và chương trình **javac/java VerifyOutput** với stdout chính xác.
-11. Chẩn đoán lỗi thiếu compiler/runtime classpath, sai Scala/Groovy version, source file sai thư mục, compile cycle, runtime NoClassDefFoundError, IDE sync, incremental compilation và caches.
-12. Phân biệt **groovy-gradle-plugin** tạo precompiled Groovy DSL convention plugins với **groovy** compile plugin của ứng dụng.
-13. Biết khi nào chọn compiler flags, AST transformations, Scala compiler plugins và incremental options; không áp thử nghiệm hoặc override bytecode target tùy tiện.
-14. Đọc đúng documentation/reporting commands từ Gradle, đo tính đúng và tốc độ trên multi-language build.
+1. Distinguish Gradle's **Groovy DSL** from the **Groovy language** used in source code and the **groovy Gradle plugin** that compiles Groovy sources.
+2. Explain how language plugins extend the **Java plugin model** with source sets, configurations, compile tasks, classpaths, lifecycle tasks, documentation tasks, and toolchains.
+3. Use core plugins **id 'scala'** and **id 'groovy'**; recognize that they are not external Gradle plugins requiring Plugin Portal markers.
+4. Understand **compileScala**, **compileTestScala**, **scaladoc**, **compileGroovy**, **compileTestGroovy**, **groovydoc**, **compileJava**, **classes**, **testClasses**, **jar**, and **check**.
+5. Understand the `src/main/scala`, `src/main/groovy`, `src/main/java` layout and **joint compilation** rules for Java/Scala and Java/Groovy.
+6. Configure **Scala version**, **Scala SDK/compiler**, **Zinc incremental compiler**, **scalaCompilerPlugins**, Groovy runtime/compiler classpath, and a Java 17 toolchain.
+7. Distinguish **java.toolchain** from **Scala compiler toolchain/configurations**; understand Scala binary artifacts with `_2.13`, `_3` suffixes and binary compatibility risks.
+8. Use **java-library `api`/`implementation` separation** to decide whether to expose language-specific runtime types or hide them behind a Java façade.
+9. Build and run a **Gradle Groovy DSL + Java 17** three-module lab: `scala-lib`, `groovy-lib`, `app`; Java sources and Scala/Groovy sources compile jointly, and the Java app calls both libraries.
+10. Verify results using Java 17 **AppCheck** and the **`javac`/`java VerifyOutput`** program with exact stdout.
+11. Diagnose missing compiler/runtime classpaths, mismatched Scala/Groovy versions, misplaced source files, compile cycles, runtime `NoClassDefFoundError`, IDE sync issues, incremental compilation, and caches.
+12. Distinguish **groovy-gradle-plugin** for creating precompiled Groovy DSL convention plugins from the **groovy** application compilation plugin.
+13. Know when to use compiler flags, AST transformations, Scala compiler plugins, and incremental options without applying experimental flags or overriding bytecode targets arbitrarily.
+14. Read documentation/reporting commands from Gradle accurately and measure correctness and speed in multi-language builds.
 
-**Ý chính:** Ngôn ngữ của **build script** và ngôn ngữ của **source code** là hai trục độc lập. Plugin ngôn ngữ mới thực sự thêm source sets, tasks, compilation graph, classpaths và đầu ra vào Gradle build model. Cấu hình đúng **source ownership, compiler libraries, runtime variants và toolchains** quan trọng hơn việc chọn Groovy hay Kotlin để viết build.gradle.
+**Key takeaway:** The language of the **build script** and the language of the **source code** are two independent axes. A new language plugin actually adds source sets, tasks, compilation graphs, classpaths, and outputs to the Gradle build model. Properly configuring **source ownership, compiler libraries, runtime variants, and toolchains** matters more than choosing Groovy or Kotlin to write `build.gradle`.
 
-## 1. Ba nghĩa của “Groovy” cần tách bạch
+## 1. Three Meanings of "Groovy" to Separate
 
-| Thuật ngữ | Vai trò | Ví dụ |
+| Term | Role | Example |
 |---|---|---|
-| **Groovy DSL** | Cú pháp cấu hình Gradle | build.gradle, settings.gradle |
-| **Groovy language** | Ngôn ngữ source chạy trên JVM | src/main/groovy/.../Greeter.groovy |
-| **Groovy plugin** | Core Gradle plugin compile source Groovy | plugins { id 'groovy' } |
-| **Groovy runtime/compiler** | Maven dependency phục vụ app và compiler | org.apache.groovy:groovy:4.0.24 |
-| **groovy-gradle-plugin** | Core plugin hỗ trợ viết precompiled Gradle script plugins | build-logic/src/main/groovy/*.gradle |
+| **Groovy DSL** | Gradle configuration syntax | `build.gradle`, `settings.gradle` |
+| **Groovy language** | Source language running on the JVM | `src/main/groovy/.../Greeter.groovy` |
+| **Groovy plugin** | Core Gradle plugin compiling Groovy sources | `plugins { id 'groovy' }` |
+| **Groovy runtime/compiler** | Maven dependency serving app and compiler | `org.apache.groovy:groovy:4.0.24` |
+| **groovy-gradle-plugin** | Core plugin supporting precompiled Gradle script plugins | `build-logic/src/main/groovy/*.gradle` |
 
-Ví dụ một build script sau dùng **Groovy DSL** nhưng project không cần Groovy source compiler:
+For example, the following build script uses **Groovy DSL**, yet the project does not need a Groovy source compiler:
 
 ~~~groovy
 plugins {
@@ -48,7 +48,7 @@ java {
 }
 ~~~
 
-Không có compileGroovy chỉ vì file được đặt tên build.gradle. Để Gradle compile .groovy:
+There is no `compileGroovy` just because the file is named `build.gradle`. To make Gradle compile `.groovy` files:
 
 ~~~groovy
 plugins {
@@ -64,7 +64,7 @@ dependencies {
 }
 ~~~
 
-Groovy plugin là core plugin **mở rộng Java plugin**, còn Maven artifact là thư viện ngôn ngữ trên classpath. Trong khi đó một build.gradle.kts viết bằng Kotlin DSL vẫn có thể áp:
+The Groovy plugin is a core plugin that **extends the Java plugin**, whereas the Maven artifact is the language library on the classpath. Meanwhile, a `build.gradle.kts` written in Kotlin DSL can still apply:
 
 ~~~kotlin
 plugins {
@@ -72,11 +72,11 @@ plugins {
 }
 ~~~
 
-Đó vẫn là project Groovy, chỉ khác DSL cấu hình. Tương tự project Scala có thể dùng build.gradle hoặc build.gradle.kts.
+That is still a Groovy project, just with a different configuration DSL. Similarly, a Scala project can use either `build.gradle` or `build.gradle.kts`.
 
-### 1.1. Scala ở đâu?
+### 1.1. Where Does Scala Fit?
 
-**Scala** là ngôn ngữ JVM riêng, có compiler và standard library. Gradle cung cấp **core Scala plugin**:
+**Scala** is a separate JVM language with its own compiler and standard library. Gradle provides the **core Scala plugin**:
 
 ~~~groovy
 plugins {
@@ -84,7 +84,7 @@ plugins {
 }
 ~~~
 
-Plugin tạo tasks ScalaCompile/ScalaDoc và conventions cho Scala sources. **Không có Scala DSL chuẩn thay thế Groovy/Kotlin DSL trong ví dụ này**: Scala là ngôn ngữ của chương trình được biên dịch, không phải một Gradle plugins syntax.
+The plugin creates `ScalaCompile`/`ScalaDoc` tasks and conventions for Scala sources. **There is no standard Scala DSL replacing Groovy/Kotlin DSL in this example**: Scala is the compiled program language, not a Gradle plugin syntax.
 
 ~~~text
           Build configuration syntax
@@ -107,73 +107,73 @@ Plugin tạo tasks ScalaCompile/ScalaDoc và conventions cho Scala sources. **Kh
               JVM runtimes
 ~~~
 
-## 2. Language plugin thay đổi Gradle model như thế nào?
+## 2. How Does a Language Plugin Change the Gradle Model?
 
-Không có plugin Java/JVM, Gradle project vẫn có repositories, tasks, configurations và extensions. Một language plugin giúp biến các thành phần đó thành **mô hình build có ngữ nghĩa cho ngôn ngữ**:
+Without a Java/JVM plugin, a Gradle project still has repositories, tasks, configurations, and extensions. A language plugin turns those primitives into a **language-aware build model**:
 
-1. Tạo **source sets** main/test và language-specific source directory sets.
-2. Định nghĩa **compileClasspath**, **runtimeClasspath**, test classpaths và compiler tool classpaths.
-3. Đăng ký **compile tasks** trên mỗi source set, với source, destination directory, compiler options và input/output tracking.
-4. Nối compiler outputs vào **SourceSetOutput** và component artifacts/variants.
-5. Nối **compile tasks** vào lifecycle tasks như **classes** và **testClasses**.
-6. Gắn các task run/test/jar/doc vào mô hình dependencies/variants.
-7. Cho phép IDE Tooling API đọc source roots, tasks, toolchains và dependencies.
-8. Dùng up-to-date checks, incremental compilation, build cache khi task phù hợp.
+1. Creates `main`/`test` **source sets** and language-specific source directory sets.
+2. Defines **compileClasspath**, **runtimeClasspath**, test classpaths, and compiler tool classpaths.
+3. Registers **compile tasks** per source set, with sources, destination directories, compiler options, and input/output tracking.
+4. Wires compiler outputs into **SourceSetOutput** and component artifacts/variants.
+5. Wires **compile tasks** into lifecycle tasks such as **classes** and **testClasses**.
+6. Connects `run`/`test`/`jar`/`doc` tasks to the dependency/variant model.
+7. Allows the IDE Tooling API to inspect source roots, tasks, toolchains, and dependencies.
+8. Uses up-to-date checks, incremental compilation, and build cache when tasks support them.
 
-**Không có nghĩa áp plugin tự động tạo ra code đúng.** Compiler dependencies, file layout, Java version và source/API vẫn do người phát triển quản lý.
+**Applying a plugin does not automatically make code correct.** Compiler dependencies, file layout, Java version, and source/API design remain the developer's responsibility.
 
-### 2.1. Bảng task bổ sung
+### 2.1. Added Task Table
 
-| Mô hình | Java plugin | Scala plugin | Groovy plugin |
+| Model Aspect | Java plugin | Scala plugin | Groovy plugin |
 |---|---|---|---|
-| Source Java main | src/main/java | Giữ nguyên | Giữ nguyên |
-| Source ngôn ngữ | — | src/main/scala | src/main/groovy |
-| Test source ngôn ngữ | — | src/test/scala | src/test/groovy |
-| Compile production | compileJava | compileScala | compileGroovy |
-| Compile tests | compileTestJava | compileTestScala | compileTestGroovy |
-| API documentation | javadoc | scaladoc | groovydoc |
-| Compiler | javac | Scala compiler / Zinc | Groovy compiler |
-| Classes lifecycle | classes | Thêm compileScala | Thêm compileGroovy |
-| Test classes lifecycle | testClasses | Thêm compileTestScala | Thêm compileTestGroovy |
+| Main Java sources | `src/main/java` | Unchanged | Unchanged |
+| Language sources | — | `src/main/scala` | `src/main/groovy` |
+| Language test sources | — | `src/test/scala` | `src/test/groovy` |
+| Compile production | `compileJava` | `compileScala` | `compileGroovy` |
+| Compile tests | `compileTestJava` | `compileTestScala` | `compileTestGroovy` |
+| API documentation | `javadoc` | `scaladoc` | `groovydoc` |
+| Compiler | `javac` | Scala compiler / Zinc | Groovy compiler |
+| Classes lifecycle | `classes` | Adds `compileScala` | Adds `compileGroovy` |
+| Test classes lifecycle | `testClasses` | Adds `compileTestScala` | Adds `compileTestGroovy` |
 
-ScalaCompile và GroovyCompile **phụ thuộc compileJava theo conventions**. Những Java source files nằm trong **language-specific directories** có thể được compiler tương ứng compile jointly, khác Java files trong src/main/java.
+`ScalaCompile` and `GroovyCompile` **depend on `compileJava` by convention**. Java source files placed inside **language-specific directories** can be jointly compiled by the respective compiler, unlike Java files in `src/main/java`.
 
-### 2.2. Source-set model
+### 2.2. Source-Set Model
 
 ~~~text
 sourceSets.main
   +-- java      -> src/main/java
   +-- resources -> src/main/resources
-  +-- scala     -> src/main/scala (nếu áp scala plugin)
-  +-- groovy    -> src/main/groovy (nếu áp groovy plugin)
+  +-- scala     -> src/main/scala (if scala plugin is applied)
+  +-- groovy    -> src/main/groovy (if groovy plugin is applied)
 
 sourceSets.test
   +-- java      -> src/test/java
   +-- resources -> src/test/resources
-  +-- scala     -> src/test/scala (nếu có)
-  +-- groovy    -> src/test/groovy (nếu có)
+  +-- scala     -> src/test/scala (if present)
+  +-- groovy    -> src/test/groovy (if present)
 ~~~
 
-**Có thể áp cả scala và groovy trong một project**, nhưng khi classes giữa hai compiler phụ thuộc vòng lẫn nhau, cần thiết kế classpath/compiler graph rõ, không mong Gradle tự giải một compiler cycle. Trong thực hành, tách modules Scala và Groovy với public Java APIs thường đơn giản hơn.
+**You can apply both `scala` and `groovy` in one project**, but when classes across the two compilers have mutual circular dependencies, you must design a clear classpath/compiler graph rather than expecting Gradle to resolve a compiler cycle automatically. In practice, separating Scala and Groovy modules behind public Java APIs is usually simpler.
 
-### 2.3. Tasks là đơn vị có đầu vào/đầu ra
+### 2.3. Tasks Are Units with Inputs and Outputs
 
-Gradle không chỉ chạy một câu lệnh scalac hoặc groovyc bằng một Exec task tùy tiện. ScalaCompile/GroovyCompile tasks cung cấp:
+Gradle does not just invoke `scalac` or `groovyc` with an arbitrary `Exec` task. `ScalaCompile`/`GroovyCompile` tasks provide:
 - Input source file collections.
-- Compile classpath và compiler-specific classpath.
+- Compile classpath and compiler-specific classpath.
 - Destination directory.
 - Compiler options, target/version.
 - Java toolchain integration.
-- Incremental state và task outputs.
-- Task dependency wiring từ upstream project libraries.
+- Incremental state and task outputs.
+- Task dependency wiring from upstream project libraries.
 
-**Nếu tự tạo Exec task gọi compiler**, bạn phải tự khai task inputs/outputs, compiler dependencies, source sets và build cache behavior. Dùng core language plugins tránh nhiều lỗi task modeling.
+**If you manually create an `Exec` task to invoke the compiler**, you must declare task inputs/outputs, compiler dependencies, source sets, and build cache behavior yourself. Using core language plugins avoids many task-modeling mistakes.
 
-## 3. Scala plugin: compiler và Zinc
+## 3. Scala Plugin: Compiler and Zinc
 
-### 3.1. Cấu hình Scala 2.13
+### 3.1. Configuring Scala 2.13
 
-Ví dụ Groovy DSL từ Gradle hiện hành:
+Current Gradle Groovy DSL example:
 
 ~~~groovy
 plugins {
@@ -189,13 +189,13 @@ scala {
 }
 ~~~
 
-**scalaVersion** là API được tài liệu Gradle 9.9 đánh dấu **incubating**. Khi được cấu hình, Gradle thêm Scala compiler/SDK dependencies vào **scalaToolchain** và lập **scalaToolchainRuntimeClasspath** cần thiết để chạy compiler. Không nhất thiết tự khai implementation scala-library nếu đã dùng scalaVersion theo API hiện hành.
+**scalaVersion** is an API marked **incubating** in Gradle 9.9 documentation. When configured, Gradle adds Scala compiler/SDK dependencies to **scalaToolchain** and sets up **scalaToolchainRuntimeClasspath** needed to run the compiler. You do not necessarily need to manually declare `implementation` `scala-library` when using `scalaVersion` under this current API.
 
-**Không nhầm Scala toolchain với Java toolchain.** Scala toolchain ở đây là compiler/SDK artifacts; Java toolchain là JDK compiler/launcher/version/vendor.
+**Do not confuse the Scala toolchain with the Java toolchain.** Here, the Scala toolchain refers to compiler/SDK artifacts; the Java toolchain refers to the JDK compiler/launcher/version/vendor.
 
 ### 3.2. Scala 3
 
-Có thể thay cấu hình phiên bản bằng:
+You can change the version configuration to:
 
 ~~~groovy
 scala {
@@ -203,51 +203,51 @@ scala {
 }
 ~~~
 
-Gradle Scala plugin hỗ trợ Scala 3. Nhưng **Scala 2.13 và Scala 3 không tự tương thích với mọi library**, đặc biệt macro/compiler plugins và binary artifact suffix. Cần kiểm thư viện thực sự xuất bản artifact **_3**, **_2.13** hoặc metadata compatibility rõ ràng.
+The Gradle Scala plugin supports Scala 3. However, **Scala 2.13 and Scala 3 are not automatically compatible with every library**, especially macros/compiler plugins and binary artifact suffixes. Always check whether a library publishes `_3` or `_2.13` artifacts or explicit compatibility metadata.
 
-### 3.3. Scala tasks
+### 3.3. Scala Tasks
 
-| Task | Kiểu | Mục đích |
+| Task | Type | Purpose |
 |---|---|---|
-| compileScala | ScalaCompile | Scala production và Java trong Scala source dirs |
-| compileTestScala | ScalaCompile | Scala tests |
-| scaladoc | ScalaDoc | API docs Scala |
-| compileSourceSetScala | ScalaCompile | Scala source set tùy tên |
-| classes | Lifecycle | Phụ thuộc compileScala cùng Java sources |
-| testClasses | Lifecycle | Phụ thuộc compileTestScala cùng test Java sources |
+| `compileScala` | `ScalaCompile` | Production Scala and Java inside Scala source dirs |
+| `compileTestScala` | `ScalaCompile` | Scala tests |
+| `scaladoc` | `ScalaDoc` | Scala API docs |
+| `compileSourceSetScala` | `ScalaCompile` | Custom-named Scala source set |
+| `classes` | Lifecycle | Depends on `compileScala` along with Java sources |
+| `testClasses` | Lifecycle | Depends on `compileTestScala` along with test Java sources |
 
-**Task compileScala phụ thuộc compileJava** theo default Java/Scala wiring. Dùng:
+**Task `compileScala` depends on `compileJava`** by default Java/Scala wiring. Use:
 
 ~~~bash
 ./gradlew :scala-lib:tasks --all
 ./gradlew :scala-lib:compileScala --dry-run
 ~~~
 
-để nhìn tasks của dự án thực.
+to inspect the actual tasks in the project.
 
-### 3.4. Scala source directories
+### 3.4. Scala Source Directories
 
 ~~~text
-src/main/scala/       Scala và có thể Java, joint compile
-src/main/java/        Java do compileJava xử lý
+src/main/scala/       Scala and optionally Java, joint compile
+src/main/java/        Java processed by compileJava
 src/main/resources/   resources
-src/test/scala/       Scala tests và Java joint test sources
-src/test/java/        Java tests do compileTestJava xử lý
+src/test/scala/       Scala tests and joint Java test sources
+src/test/java/        Java tests processed by compileTestJava
 ~~~
 
-Scala code trong src/main/scala có thể gọi class Java đã được compile trong src/main/java. Nhưng Java source trong src/main/java **không mặc nhiên** gọi được Scala class chỉ mới được compile sau đó. Nếu cần Java↔Scala dependencies hai chiều trong cùng compile unit, đặt Java liên quan ở **src/main/scala** cho joint compilation, hoặc tách một Java API project.
+Scala code in `src/main/scala` can call Java classes compiled from `src/main/java`. However, Java sources in `src/main/java` **cannot by default** call Scala classes that are only compiled afterward. If bidirectional Java↔Scala dependencies are needed in the same compile unit, put the relevant Java files in **src/main/scala** for joint compilation, or split out a separate Java API project.
 
-### 3.5. Zinc incremental compiler
+### 3.5. Zinc Incremental Compiler
 
-Gradle Scala plugin dùng **Zinc** làm incremental Scala compiler backend:
-- Gradle có configuration **zinc**.
-- Với Gradle hiện đại, Zinc sử dụng module family **org.scala-sbt:zinc_2.13**.
-- Zinc backend dùng Scala runtime riêng khi cần, có thể không trùng đúng Scala SDK version của application.
-- Incremental ScalaCompile có thể chỉ recompile affected classes, không mặc định compile toàn bộ source mỗi lượt.
-- Compiler chạy external process, có memory/fork JVM options.
-- Một thay đổi public API upstream có thể kéo theo downstream recompilation.
+The Gradle Scala plugin uses **Zinc** as its incremental Scala compiler backend:
+- Gradle defines a **zinc** configuration.
+- In modern Gradle, Zinc uses the **org.scala-sbt:zinc_2.13** module family.
+- The Zinc backend uses its own Scala runtime when needed, which may not match the application's exact Scala SDK version.
+- Incremental `ScalaCompile` can recompile only affected classes instead of compiling all sources every run.
+- The compiler runs in an external process with memory/fork JVM options.
+- An upstream public API change can trigger downstream recompilation.
 
-Điều tra:
+Inspect:
 
 ~~~bash
 ./gradlew :scala-lib:dependencies \
@@ -258,7 +258,7 @@ Gradle Scala plugin dùng **Zinc** làm incremental Scala compiler backend:
   --configuration zinc --console=plain
 ~~~
 
-### 3.6. Scala compiler plugins không phải Gradle plugins
+### 3.6. Scala Compiler Plugins Are Not Gradle Plugins
 
 ~~~groovy
 dependencies {
@@ -268,7 +268,7 @@ dependencies {
 }
 ~~~
 
-Đây là **snippet minh họa dependency configuration** theo Scala plugin docs, không phải yêu cầu của lab. Nó tải compiler plugin cho scalac, khác hẳn:
+This is a **dependency configuration snippet** from the Scala plugin docs, not a lab requirement. It downloads a compiler plugin for `scalac`, completely different from:
 
 ~~~groovy
 plugins {
@@ -276,11 +276,11 @@ plugins {
 }
 ~~~
 
-Gradle plugin ID ở plugins block làm thay đổi Gradle model; Scala compiler plugin thêm biến đổi/hỗ trợ compiler khi compile source Scala.
+A Gradle plugin ID in the `plugins` block modifies the Gradle build model; a Scala compiler plugin adds compiler transformations/support when compiling Scala sources.
 
-### 3.7. Zinc version và target bytecode
+### 3.7. Zinc Version and Bytecode Target
 
-Ví dụ override khi thực sự cần:
+Override example when truly needed:
 
 ~~~groovy
 scala {
@@ -289,17 +289,17 @@ scala {
 }
 ~~~
 
-Không cần override zincVersion mặc định trong lab. Nếu thay version:
-- Kiểm compatibility matrix trong Scala plugin docs.
-- Kiểm Scala 2/3 compiler support.
-- Kiểm JDK/toolchain target.
-- Kiểm compiler plugin versions.
+There is no need to override the default `zincVersion` in the lab. If changing versions:
+- Check the compatibility matrix in the Scala plugin docs.
+- Check Scala 2/3 compiler support.
+- Check JDK/toolchain targets.
+- Check compiler plugin versions.
 
-Với Scala plugin phiên hiện hành, Java toolchain có thể được dùng để suy ra Scala target/release compiler flags. **Tự đặt -target hoặc -release trong scalaCompileOptions.additionalParameters có thể override suy luận mặc định**. Chỉ đặt rõ khi đã kiểm supported Scala version/JDK matrix.
+With current Scala plugin versions, the Java toolchain can be used to infer Scala target/release compiler flags. **Manually setting `-target` or `-release` in `scalaCompileOptions.additionalParameters` can override the default inference**. Set them explicitly only after verifying the supported Scala version/JDK matrix.
 
-## 4. Groovy plugin: compiler classpath và AST
+## 4. Groovy Plugin: Compiler Classpath and AST
 
-### 4.1. Cấu hình Groovy application source
+### 4.1. Configuring Groovy Application Sources
 
 ~~~groovy
 plugins {
@@ -315,11 +315,11 @@ dependencies {
 }
 ~~~
 
-**org.apache.groovy** là group Groovy 4+; ví dụ Gradle docs cũ có thể dùng **org.codehaus.groovy** cho Groovy 2.x. **4.0.24** là version pin để học, không phải tuyên bố bản mới nhất.
+**org.apache.groovy** is the Groovy 4+ group; older Gradle docs may use **org.codehaus.groovy** for Groovy 2.x. **4.0.24** is pinned for learning, not a claim that it is the latest release.
 
-### 4.2. Vì sao không dùng Groovy từ Gradle DSL?
+### 4.2. Why Not Use Groovy from the Gradle DSL?
 
-Gradle distribution chứa Groovy phục vụ Groovy DSL, nhưng **ứng dụng production cần khai runtime/compiler dependency** trên classpath phù hợp. Nếu chỉ code test bằng Groovy, testImplementation có thể đủ; nếu code sản phẩm viết Groovy, khai implementation hoặc api theo public API contract.
+The Gradle distribution includes Groovy to power the Groovy DSL, but **a production application must declare its runtime/compiler dependency** on the appropriate classpath. If only test code is written in Groovy, `testImplementation` can suffice; if production code is written in Groovy, declare `implementation` or `api` according to your public API contract.
 
 ~~~groovy
 dependencies {
@@ -327,43 +327,43 @@ dependencies {
 }
 ~~~
 
-**localGroovy()** phụ thuộc Groovy embedded trong Gradle distribution, có thể hữu ích khi phát triển Gradle plugins nhưng không phải lựa chọn mặc định cho application production vì nâng Wrapper có thể đổi version runtime Groovy.
+**`localGroovy()`** depends on the Groovy embedded in the Gradle distribution, which can be useful when developing Gradle plugins but is not the default choice for production applications because upgrading the Wrapper can change the Groovy runtime version.
 
-### 4.3. Groovy task/model
+### 4.3. Groovy Task/Model
 
-| Task | Kiểu | Trách nhiệm |
+| Task | Type | Responsibility |
 |---|---|---|
-| compileGroovy | GroovyCompile | Compile Groovy/Java production trong Groovy dirs |
-| compileTestGroovy | GroovyCompile | Compile Groovy tests |
-| groovydoc | Groovydoc | Groovy API docs |
-| compileJava | JavaCompile | Java trong src/main/java |
-| classes | Lifecycle | Gồm compileGroovy |
-| testClasses | Lifecycle | Gồm compileTestGroovy |
+| `compileGroovy` | `GroovyCompile` | Compiles production Groovy/Java in Groovy dirs |
+| `compileTestGroovy` | `GroovyCompile` | Compiles Groovy tests |
+| `groovydoc` | `Groovydoc` | Groovy API docs |
+| `compileJava` | `JavaCompile` | Java in `src/main/java` |
+| `classes` | Lifecycle | Includes `compileGroovy` |
+| `testClasses` | Lifecycle | Includes `compileTestGroovy` |
 
 Groovy source dirs:
 
 ~~~text
-src/main/groovy/       .groovy và .java
+src/main/groovy/       .groovy and .java
 src/main/java/         .java
-src/test/groovy/       .groovy và .java
+src/test/groovy/       .groovy and .java
 src/test/java/         .java
 ~~~
 
-### 4.4. GroovyCompile có hai classpaths
+### 4.4. `GroovyCompile` Has Two Classpaths
 
-- **classpath**: libraries/classes dùng khi compile source.
-- **groovyClasspath**: libraries để **chạy Groovy compiler**.
+- **classpath**: libraries/classes used when compiling sources.
+- **groovyClasspath**: libraries used to **run the Groovy compiler**.
 
-Gradle cố suy ra groovyClasspath từ Groovy library có trên classpath nếu không set explicit. Một lỗi “Cannot infer Groovy class path” thường là thiếu hoặc sai Groovy compiler library/version, **không phải vì chưa tạo thêm một compileGroovy task thủ công**.
+Gradle tries to infer `groovyClasspath` from the Groovy library on the classpath if not explicitly set. A "Cannot infer Groovy class path" error usually means a missing or mismatched Groovy compiler library/version, **not that you forgot to manually create an extra `compileGroovy` task**.
 
-### 4.5. Groovy AST transformations
+### 4.5. Groovy AST Transformations
 
-Groovy có các compiler transformations như:
-- **@CompileStatic**: tăng mức static checking/generate calls rõ hơn.
-- **@Immutable**: hỗ trợ tạo immutable class convention.
-- Custom AST transformations: có thể đọc extra classpath/resources.
+Groovy has compiler transformations such as:
+- **@CompileStatic**: increases static checking and generates more direct calls.
+- **@Immutable**: supports generating immutable class conventions.
+- Custom AST transformations: may read extra classpaths/resources.
 
-Ví dụ:
+Example:
 
 ~~~groovy
 package demo.example
@@ -378,13 +378,13 @@ class SimpleGreeter {
 }
 ~~~
 
-**@CompileStatic không biến Groovy thành Java**. Mã vẫn cần Groovy compiler/runtime hoặc generated bytecode dependencies phù hợp. Custom transformations có thể tác động compiler incremental correctness, nên cần model **astTransformationClasspath** và inputs nếu được dùng.
+**`@CompileStatic` does not turn Groovy into Java**. The code still needs the Groovy compiler/runtime or appropriate generated bytecode dependencies. Custom transformations can affect compiler incremental correctness, so **astTransformationClasspath** and inputs must be modeled if used.
 
-### 4.6. Groovy incremental compilation/avoidance
+### 4.6. Groovy Incremental Compilation / Avoidance
 
-Gradle hỗ trợ các tính năng Groovy incremental/compilation avoidance, nhưng một số cơ chế được tài liệu đánh dấu **incubating/experimental** theo phiên. Đừng lấy flags của một Gradle guide cũ áp mặc định cho Gradle phiên khác.
+Gradle supports Groovy incremental/compilation avoidance features, though some mechanisms are marked **incubating/experimental** depending on version. Do not blindly apply flags from an old Gradle guide to a different Gradle version.
 
-Nếu muốn dùng AST transformation classpath:
+If you want to use an AST transformation classpath:
 
 ~~~groovy
 configurations {
@@ -402,41 +402,41 @@ tasks.withType(GroovyCompile).configureEach {
 }
 ~~~
 
-Đây là **snippet minh họa** chỉ dùng nếu có project :ast-transformation thật và version hỗ trợ. Không chèn vào lab baseline.
+This is an **illustrative snippet**, used only if an actual `:ast-transformation` project exists and the version supports it. Do not insert it into the baseline lab.
 
-## 5. Java ↔ Scala/Groovy joint compilation
+## 5. Java ↔ Scala/Groovy Joint Compilation
 
-### 5.1. Quy tắc thứ tự
+### 5.1. Ordering Rules
 
 ~~~text
 src/main/java/*.java --> compileJava
                              |
                              v
 src/main/scala/*.scala --> compileScala
-  (có thể chứa .java joint)
+  (can contain joint .java)
 
 src/main/java/*.java --> compileJava
                              |
                              v
 src/main/groovy/*.groovy --> compileGroovy
-  (có thể chứa .java joint)
+  (can contain joint .java)
 ~~~
 
-Nếu Java source ở src/main/java gọi một Groovy class chỉ được tạo trong compileGroovy, **compileJava có thể fail** vì compiler chưa nhìn thấy class. Không sửa bằng cách thêm dependsOn đảo chiều tạo compiler cycle.
+If Java source in `src/main/java` calls a Groovy class created only during `compileGroovy`, **`compileJava` can fail** because the compiler cannot see the class yet. Do not fix this by adding a reverse `dependsOn` that creates a compiler cycle.
 
-### 5.2. Ba giải pháp
+### 5.2. Three Solutions
 
-1. **Joint compilation**: đặt Java classes cần tham chiếu Scala/Groovy trong src/main/scala hoặc src/main/groovy, dùng language compiler support.
-2. **Tách Java API module**: :api chứa interfaces/DTOs thuần Java, :scala-impl và :groovy-impl phụ thuộc :api, :app tiêu thụ APIs.
-3. **Một chiều rõ ràng**: Java src/main/java không dùng Scala/Groovy classes, Scala/Groovy source có thể dùng Java compiled outputs.
+1. **Joint compilation**: place Java classes that need to reference Scala/Groovy inside `src/main/scala` or `src/main/groovy` to use language compiler support.
+2. **Separate Java API module**: `:api` contains pure Java interfaces/DTOs, `:scala-impl` and `:groovy-impl` depend on `:api`, and `:app` consumes the APIs.
+3. **Clear one-way dependency**: Java in `src/main/java` does not use Scala/Groovy classes; Scala/Groovy sources can use Java compiled outputs.
 
-Với số lượng source lớn và nhiều language variants, giải pháp **API module độc lập** thường dễ test/publish hơn.
+With large sourcebases and multiple language variants, the **independent API module** solution is often easier to test and publish.
 
-### 5.3. Public API và java-library
+### 5.3. Public API and `java-library`
 
-Nếu Groovy library expose Groovy class trực tiếp, Java consumer compiler có thể cần **groovy.lang.GroovyObject** trên compileClasspath. Khi public APIs thực sự expose Groovy/Scala-specific types, dùng **api dependencies** cần thiết.
+If a Groovy library exposes a Groovy class directly, a Java consumer's compiler may need **groovy.lang.GroovyObject** on its `compileClasspath`. When public APIs actually expose Groovy/Scala-specific types, declare the necessary **api dependencies**.
 
-Một lựa chọn khác là public **pure Java façade**:
+Another option is a public **pure Java façade**:
 
 ~~~text
 Java app
@@ -451,24 +451,24 @@ Java app
   Scala compiler/runtime    Groovy compiler/runtime
 ~~~
 
-Trong lab, façade public signatures chỉ dùng **String**, nên **Groovy runtime có thể là implementation dependency** của producer. App nhận runtime transitive dependency theo Gradle variant, không cần tự chỉ định groovy.jar paths.
+In the lab, the façade's public signatures only use **String**, so the **Groovy runtime can be an `implementation` dependency** of the producer. The app receives the runtime transitive dependency via Gradle variants without manually specifying `groovy.jar` paths.
 
-## 6. Bài lab hoàn chỉnh: 3 modules, Scala + Groovy + Java 17
+## 6. Complete Lab: 3 Modules, Scala + Groovy + Java 17
 
-Dự án:
-- **:scala-lib** dùng Scala 2.13.12 + Java 17, compile ScalaGreeter và Java façade joint.
-- **:groovy-lib** dùng Groovy 4.0.24 + Java 17, compile GroovyGreeter và Java façade joint.
-- **:app** dùng Java 17 application, gọi cả hai façades, có JavaExec smokeCheck thực.
-- **VerifyOutput.java** là Java 17 independent checker, compile bằng javac/java.
+Project:
+- **:scala-lib** uses Scala 2.13.12 + Java 17, jointly compiling `ScalaGreeter` and a Java façade.
+- **:groovy-lib** uses Groovy 4.0.24 + Java 17, jointly compiling `GroovyGreeter` and a Java façade.
+- **:app** uses a Java 17 application, calls both façades, and has a real `JavaExec` `smokeCheck`.
+- **VerifyOutput.java** is an independent Java 17 checker, compiled with `javac`/`java`.
 
-**Lưu ý quan trọng:** Scala compiler/Zinc/Groovy dependencies nằm trên Maven Central, vì vậy môi trường sạch cần Internet hoặc corporate Maven mirror đã cấu hình. Core Gradle plugins không cần external plugin marker nhưng **compiler libraries vẫn cần tải**.
+**Important note:** Scala compiler/Zinc/Groovy dependencies reside on Maven Central, so a clean environment needs Internet access or a configured corporate Maven mirror. Core Gradle plugins do not need external plugin markers, but **compiler libraries still need to be downloaded**.
 
-### 6.1. Cấu trúc thư mục
+### 6.1. Directory Structure
 
 ~~~text
 jvm-language-plugins-lab/
 ├── settings.gradle
-├── gradlew                         # sau khi tạo Wrapper
+├── gradlew                         # after generating the Wrapper
 ├── gradlew.bat
 ├── gradle/wrapper/...
 ├── scala-lib/
@@ -491,9 +491,9 @@ jvm-language-plugins-lab/
     └── VerifyOutput.java
 ~~~
 
-**Cấu trúc cố ý không chứa Java files dưới src/main/java của Scala/Groovy modules**, vì Java facades tham chiếu language classes. Joint compilation chỉ được kích hoạt đúng khi các files liên quan nằm trong Scala/Groovy source dirs.
+**The structure intentionally has no Java files under `src/main/java` in the Scala/Groovy modules**, because the Java façades reference language classes. Joint compilation is only triggered properly when those files reside in the Scala/Groovy source directories.
 
-### 6.2. settings.gradle
+### 6.2. `settings.gradle`
 
 ~~~groovy
 import org.gradle.api.initialization.resolve.RepositoriesMode
@@ -511,12 +511,12 @@ dependencyResolutionManagement {
 }
 ~~~
 
-- Scala/Groovy/compiler Maven dependencies được resolve từ settings repositories.
-- **FAIL_ON_PROJECT_REPOS** cấm child projects tự thêm repositories.
-- Scala/Groovy là core Gradle plugins nên settings không bắt buộc pluginManagement Gradle Plugin Portal cho baseline.
-- Nếu CI cần proxy/credentials, dùng approved repository policy ở settings; không thêm public fallback ở child project.
+- Scala/Groovy/compiler Maven dependencies are resolved from `settings` repositories.
+- **FAIL_ON_PROJECT_REPOS** prevents child projects from adding their own repositories.
+- `scala`/`groovy` are core Gradle plugins, so `settings` does not require `pluginManagement` Gradle Plugin Portal for the baseline.
+- If CI requires proxies/credentials, use an approved repository policy in `settings`; do not add public fallbacks in child projects.
 
-### 6.3. scala-lib/build.gradle
+### 6.3. `scala-lib/build.gradle`
 
 ~~~groovy
 plugins {
@@ -539,9 +539,9 @@ tasks.withType(JavaCompile).configureEach {
 }
 ~~~
 
-Trong Gradle 9.9, **scalaVersion** cấu hình Scala SDK/compiler dependencies theo API tương ứng. Không cần khai riêng scala-library vào implementation khi dùng tính năng này theo hướng dẫn chính thức.
+In Gradle 9.9, **scalaVersion** configures Scala SDK/compiler dependencies via the corresponding API. You do not need to separately declare `scala-library` in `implementation` when using this feature per official guidelines.
 
-### 6.4. scala-lib/src/main/scala/demo/scala/ScalaBase.java
+### 6.4. `scala-lib/src/main/scala/demo/scala/ScalaBase.java`
 
 ~~~java
 package demo.scala;
@@ -553,7 +553,7 @@ public class ScalaBase {
 }
 ~~~
 
-### 6.5. scala-lib/src/main/scala/demo/scala/ScalaGreeter.scala
+### 6.5. `scala-lib/src/main/scala/demo/scala/ScalaGreeter.scala`
 
 ~~~scala
 package demo.scala
@@ -564,9 +564,9 @@ final class ScalaGreeter extends ScalaBase {
 }
 ~~~
 
-Scala class kế thừa JavaBase và trả một **String**. name.trim loại khoảng trắng đầu/cuối của tên truyền vào.
+The Scala class extends `ScalaBase` and returns a **String**. `name.trim` removes leading/trailing whitespace from the input name.
 
-### 6.6. scala-lib/src/main/scala/demo/scala/ScalaFacade.java
+### 6.6. `scala-lib/src/main/scala/demo/scala/ScalaFacade.java`
 
 ~~~java
 package demo.scala;
@@ -581,9 +581,9 @@ public final class ScalaFacade {
 }
 ~~~
 
-Java façade gọi Scala class trong **cùng source set Scala joint compilation**. Public Java API method chỉ nhận/trả String, dễ dùng từ application Java.
+The Java façade calls the Scala class in **the same Scala joint compilation source set**. The public Java API method only takes/returns `String`, making it easy to call from the Java application.
 
-### 6.7. groovy-lib/build.gradle
+### 6.7. `groovy-lib/build.gradle`
 
 ~~~groovy
 plugins {
@@ -610,9 +610,9 @@ tasks.withType(GroovyCompile).configureEach {
 }
 ~~~
 
-Để compile Groovy production source, Groovy runtime/compiler dependency cần xuất hiện trên classpath. Version 4.0.24 là sample version, không nhằm chỉ định bản mới nhất của Groovy.
+To compile production Groovy sources, the Groovy runtime/compiler dependency must appear on the classpath. Version `4.0.24` is a sample version, not intended to indicate the latest release of Groovy.
 
-### 6.8. groovy-lib/src/main/groovy/demo/groovy/GroovyBase.java
+### 6.8. `groovy-lib/src/main/groovy/demo/groovy/GroovyBase.java`
 
 ~~~java
 package demo.groovy;
@@ -624,7 +624,7 @@ public class GroovyBase {
 }
 ~~~
 
-### 6.9. groovy-lib/src/main/groovy/demo/groovy/GroovyGreeter.groovy
+### 6.9. `groovy-lib/src/main/groovy/demo/groovy/GroovyGreeter.groovy`
 
 ~~~groovy
 package demo.groovy
@@ -636,9 +636,9 @@ class GroovyGreeter extends GroovyBase {
 }
 ~~~
 
-GroovyGreeter là Groovy class, kế thừa JavaBase. String message method dùng JDK String.trim() và nối chuỗi xác định.
+`GroovyGreeter` is a Groovy class extending `GroovyBase`. The `String message` method uses JDK `String.trim()` and deterministic string concatenation.
 
-### 6.10. groovy-lib/src/main/groovy/demo/groovy/GroovyFacade.java
+### 6.10. `groovy-lib/src/main/groovy/demo/groovy/GroovyFacade.java`
 
 ~~~java
 package demo.groovy;
@@ -653,9 +653,9 @@ public final class GroovyFacade {
 }
 ~~~
 
-GroovyFacade.java gọi Groovy class cùng source set, nên là một ví dụ joint compilation thực chứ không chỉ Java/Groovy cùng project nhưng độc lập.
+`GroovyFacade.java` calls a Groovy class in the same source set, making this a genuine joint compilation example rather than merely Java and Groovy living independently in the same project.
 
-### 6.11. app/build.gradle
+### 6.11. `app/build.gradle`
 
 ~~~groovy
 plugins {
@@ -693,9 +693,9 @@ tasks.named('check') {
 }
 ~~~
 
-App chỉ compile **Java source**, nên không cần id 'scala' hay id 'groovy'. **project dependencies** và runtime variants truyền library outputs/runtime dependencies tới app.
+`:app` only compiles **Java sources**, so it does not need `id 'scala'` or `id 'groovy'`. **Project dependencies** and runtime variants pass library outputs/runtime dependencies to `:app`.
 
-### 6.12. app/src/main/java/demo/app/Main.java
+### 6.12. `app/src/main/java/demo/app/Main.java`
 
 ~~~java
 package demo.app;
@@ -719,7 +719,7 @@ public final class Main {
 }
 ~~~
 
-### 6.13. app/src/test/java/demo/app/AppCheck.java
+### 6.13. `app/src/test/java/demo/app/AppCheck.java`
 
 ~~~java
 package demo.app;
@@ -743,9 +743,9 @@ public final class AppCheck {
 }
 ~~~
 
-AppCheck là **Java main có assertion**, không phải một **JUnit @Test**. Gradle JavaExec smokeCheck task chạy class này; Gradle test task mặc định **không tự nhận mọi main method làm một test**.
+`AppCheck` is a **Java `main` with an assertion**, not a **JUnit `@Test`**. The Gradle `JavaExec` `smokeCheck` task runs this class; Gradle's `test` task **does not automatically treat every `main` method as a test**.
 
-### 6.14. Chạy lab trên Linux/macOS
+### 6.14. Running the Lab on Linux/macOS
 
 ~~~bash
 ./gradlew projects --console=plain
@@ -755,27 +755,27 @@ AppCheck là **Java main có assertion**, không phải một **JUnit @Test**. G
 ./gradlew :app:run --quiet
 ~~~
 
-**Stdout chính xác của Java Main.main:**
+**Exact stdout of Java `Main.main`:**
 
 ~~~text
 Scala: Mai!
 Groovy: Mai!
 ~~~
 
-Chạy smoke:
+Run smoke check:
 
 ~~~bash
 ./gradlew :app:smokeCheck --quiet
 ./gradlew :app:check --console=plain
 ~~~
 
-**Stdout của riêng AppCheck.main khi chạy smokeCheck --quiet:**
+**Stdout of `AppCheck.main` alone when running `smokeCheck --quiet`:**
 
 ~~~text
 check=PASS
 ~~~
 
-Gradle check có thể in task outcomes/BUILD SUCCESSFUL; không xem tất cả các dòng đó là stdout Java.
+Gradle `check` may print task outcomes/`BUILD SUCCESSFUL`; do not treat all those lines as Java stdout.
 
 ### 6.15. Windows PowerShell
 
@@ -788,9 +788,9 @@ Gradle check có thể in task outcomes/BUILD SUCCESSFUL; không xem tất cả 
 .\gradlew.bat :app:check --console=plain
 ~~~
 
-Output Java Main giống Linux/macOS, và smokeCheck in check=PASS. Nếu Wrapper chưa có, cần tạo Wrapper bằng Gradle cài sẵn rồi commit Wrapper files; không tự suy từ build.gradle rằng gradlew đã tồn tại.
+Java `Main` output matches Linux/macOS, and `smokeCheck` prints `check=PASS`. If the Wrapper is not yet present, generate it with an installed Gradle and commit the Wrapper files; do not assume from `build.gradle` that `gradlew` already exists.
 
-### 6.16. Xem task graph và outputs
+### 6.16. Inspecting the Task Graph and Outputs
 
 ~~~bash
 ./gradlew :app:run --dry-run --console=plain
@@ -802,7 +802,7 @@ Output Java Main giống Linux/macOS, và smokeCheck in check=PASS. Nếu Wrappe
   :groovy-lib:classes :app:classes --console=plain
 ~~~
 
-Trong output directories theo convention, bạn có thể thấy:
+In the conventional output directories, you can see:
 
 ~~~text
 scala-lib/build/classes/scala/main/
@@ -810,9 +810,9 @@ groovy-lib/build/classes/groovy/main/
 app/build/classes/java/main/
 ~~~
 
-Gradle có thể thay paths nếu user cấu hình destinationDirectory hoặc plugin version khác. Không hardcode các directory này làm consumer classpath: **project dependency** sẽ mang producer outputs tới compiler/run tasks.
+Gradle may change paths if the user configures `destinationDirectory` or uses a different plugin version. Do not hardcode these directories as consumer classpaths: a **project dependency** brings producer outputs to compiler/run tasks.
 
-### 6.17. Xem compiler/runtime dependency graph
+### 6.17. Inspecting Compiler/Runtime Dependency Graphs
 
 ~~~bash
 ./gradlew :app:dependencies \
@@ -828,14 +828,14 @@ Gradle có thể thay paths nếu user cấu hình destinationDirectory hoặc p
   --configuration runtimeClasspath --console=plain
 ~~~
 
-**Ý nghĩa:**
-- :app:runtimeClasspath cần project :scala-lib/:groovy-lib và relevant runtime dependencies.
-- :scala-lib:scalaToolchainRuntimeClasspath phục vụ compiler, không phải app runtime library set.
-- :scala-lib:zinc cho biết compiler implementation dependencies.
-- :groovy-lib:runtimeClasspath cần Groovy runtime.
-- Gradle dependencyInsight giúp tìm nguyên nhân version selected khi conflict/constraints.
+**Meaning:**
+- `:app:runtimeClasspath` needs projects `:scala-lib`/`:groovy-lib` and relevant runtime dependencies.
+- `:scala-lib:scalaToolchainRuntimeClasspath` serves the compiler, not the app runtime library set.
+- `:scala-lib:zinc` shows compiler implementation dependencies.
+- `:groovy-lib:runtimeClasspath` needs the Groovy runtime.
+- Gradle `dependencyInsight` helps identify why a version was selected during conflicts/constraints.
 
-### 6.18. Toolchain và compiler logs
+### 6.18. Toolchain and Compiler Logs
 
 ~~~bash
 ./gradlew --version
@@ -845,11 +845,11 @@ Gradle có thể thay paths nếu user cấu hình destinationDirectory hoặc p
   :groovy-lib:compileGroovy --info --console=plain
 ~~~
 
-Gradle runtime JVM có thể khác Java 17 compile toolchain một cách hợp lệ. **--info** cung cấp thêm thông tin task execution/compile caching nhưng không cam kết một log line cố định giữa Gradle versions.
+The Gradle runtime JVM can validly differ from the Java 17 compile toolchain. **--info** provides additional task execution/compile caching details, though it does not guarantee fixed log lines across Gradle versions.
 
-## 7. Java 17 verifier độc lập: javac/java và output chính xác
+## 7. Independent Java 17 Verifier: `javac`/`java` and Exact Output
 
-Tạo **tools/VerifyOutput.java** để đọc stdout đã capture từ application, giúp đối chiếu bytes/text mà không cần compile plugin code riêng.
+Create **tools/VerifyOutput.java** to read captured stdout from the application, comparing bytes/text without compiling any plugin code separately.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -900,7 +900,7 @@ java -cp build/verify VerifyOutput \
   build/verify/run.txt
 ~~~
 
-**Stdout chính xác của VerifyOutput.main:**
+**Exact stdout of `VerifyOutput.main`:**
 
 ~~~text
 verification=PASS
@@ -908,7 +908,7 @@ verification=PASS
 
 ### 7.2. Windows PowerShell
 
-Để tránh khác biệt text encoding khi redirect với PowerShell cũ, ghi stdout của Gradle bằng UTF-8 explicit:
+To avoid text-encoding differences when redirecting in older PowerShell, write Gradle stdout explicitly as UTF-8:
 
 ~~~powershell
 New-Item -ItemType Directory -Force build\verify | Out-Null
@@ -925,25 +925,25 @@ javac --release 17 -encoding UTF-8 -d build\verify tools\VerifyOutput.java
 java -cp build\verify VerifyOutput build\verify\run.txt
 ~~~
 
-**Stdout của Java verifier:**
+**Stdout of the Java verifier:**
 
 ~~~text
 verification=PASS
 ~~~
 
-Verifier chỉ xác minh **output text**, không thay việc Gradle kiểm compiler/source-set/variant graph. AppCheck trong :app:smokeCheck vẫn là functional smoke test chạy bằng Gradle.
+The verifier checks only **output text**; it does not replace Gradle checking the compiler/source-set/variant graph. `AppCheck` in `:app:smokeCheck` remains a functional smoke test run by Gradle.
 
-## 8. Testing layers và compilation order
+## 8. Testing Layers and Compilation Order
 
-### 8.1. Test source sets
+### 8.1. Test Source Sets
 
-Scala và Groovy plugins đều mở rộng sourceSets.test với source dirs ngôn ngữ. Có thể bổ sung Scala test source dưới src/test/scala, Groovy test source dưới src/test/groovy, rồi khai **testImplementation** dependency cho framework phù hợp.
+Both Scala and Groovy plugins extend `sourceSets.test` with language source directories. You can add Scala test sources under `src/test/scala`, Groovy test sources under `src/test/groovy`, and declare a **testImplementation** dependency for the appropriate framework.
 
-Gradle **Test** task cần framework/test classes nó hiểu (JUnit/Spock/TestNG), không tự chạy class chỉ có static void main.
+Gradle's **Test** task needs a framework/test classes it understands (JUnit/Spock/TestNG); it does not automatically run classes that only have `static void main`.
 
-### 8.2. Dùng JUnit Jupiter thay JavaExec smoke
+### 8.2. Using JUnit Jupiter Instead of `JavaExec` Smoke
 
-Đây là **lựa chọn nâng cao**, không cần trong baseline:
+This is an **advanced option**, not needed in the baseline:
 
 ~~~groovy
 dependencies {
@@ -957,43 +957,43 @@ tasks.named('test', Test) {
 }
 ~~~
 
-Sau đó phải tạo test methods với JUnit @Test. Với Groovy test, có thể dùng Spock nếu dependency/framework version tương thích Groovy đang khai. Đừng copy test dependencies này vào tất cả modules mà không chọn version đúng và review runtime classpath.
+You must then create test methods with JUnit `@Test`. For Groovy tests, Spock can be used if the dependency/framework version matches the declared Groovy version. Do not copy these test dependencies into all modules without picking the right versions and reviewing the runtime classpath.
 
-### 8.3. Khi thư viện thay đổi
+### 8.3. When a Library Changes
 
-Nếu Scala/Groovy logic thay đổi nhưng public façade method signature không đổi:
-- JavaCompile của consumer có thể tận dụng compile avoidance/up-to-date/cache.
-- **Consumer runtime tests vẫn có thể cần chạy**, vì behavior thay đổi.
-- Dependency graph để Gradle xây upstream outputs không tự đồng nghĩa tất cả downstream tests đã chạy.
+If Scala/Groovy logic changes while the public façade method signature stays the same:
+- Consumer `JavaCompile` may benefit from compile avoidance/up-to-date/cache.
+- **Consumer runtime tests may still need to run**, because behavior changed.
+- A dependency graph where Gradle builds upstream outputs does not automatically mean all downstream tests ran.
 
-CI nên chọn app smoke/integration checks tương ứng với module library thay đổi.
+CI should select app smoke/integration checks corresponding to the changed library module.
 
-## 9. Scala 2 vs Scala 3 và compiler compatibility
+## 9. Scala 2 vs Scala 3 and Compiler Compatibility
 
-Trong Scala ecosystem, các artifacts có thể dùng suffix:
+In the Scala ecosystem, artifacts can use suffixes:
 
 ~~~text
 org.example:parser_2.13:1.0.0
 org.example:parser_3:1.0.0
 ~~~
 
-**Đây là minh họa tọa độ**, không khẳng định một library tên parser đã được publish. Không dùng parser_2.13 cho Scala 3 mà không kiểm docs interoperability. Scala 2/3 còn khác macro/compiler plugin binary APIs.
+**These are illustrative coordinates**, not an assertion that a library named `parser` is published. Do not use `parser_2.13` for Scala 3 without checking interoperability docs. Scala 2 and 3 also differ in macro/compiler plugin binary APIs.
 
-Với Scala version migration:
-1. Pin Gradle Wrapper và Java toolchain.
-2. Kiểm scalaVersion/Scala SDK và Zinc compatibility.
-3. Kiểm Scala 2/3 binary suffix của dependencies.
-4. Kiểm Scala compiler plugins/macros.
-5. Kiểm cross-module public API types.
-6. Re-run Scala tests và downstream Java/Groovy integration tests.
-7. So source syntax/compiler warnings.
-8. Xác minh runtime dependency graph/lockfiles.
-9. Tạo release candidate trước khi đổi production.
-10. Không tự force incompatible Scala runtime versions chỉ để dependency graph hết conflict.
+For a Scala version migration:
+1. Pin Gradle Wrapper and Java toolchain.
+2. Check `scalaVersion`/Scala SDK and Zinc compatibility.
+3. Check Scala 2/3 binary suffixes of dependencies.
+4. Check Scala compiler plugins/macros.
+5. Check cross-module public API types.
+6. Rerun Scala tests and downstream Java/Groovy integration tests.
+7. Compare source syntax/compiler warnings.
+8. Verify runtime dependency graph/lockfiles.
+9. Create a release candidate before switching production.
+10. Do not blindly force incompatible Scala runtime versions just to silence a dependency graph conflict.
 
-### 9.1. Scala compiler JVM memory
+### 9.1. Scala Compiler JVM Memory
 
-Scala compilation có thể cần JVM memory và external compiler process settings. Ví dụ:
+Scala compilation can require JVM memory and external compiler process settings. Example:
 
 ~~~groovy
 tasks.withType(ScalaCompile).configureEach {
@@ -1001,9 +1001,9 @@ tasks.withType(ScalaCompile).configureEach {
 }
 ~~~
 
-Chỉ tăng memory khi logs/metrics cho thấy compiler memory pressure; setting quá cao trên CI với nhiều workers có thể gây OOM vì tổng memory vượt runner limit.
+Increase memory only when logs/metrics indicate compiler memory pressure; setting it too high in CI with many workers can cause OOM when total memory exceeds runner limits.
 
-### 9.2. ScalaCompile additionalParameters
+### 9.2. `ScalaCompile` `additionalParameters`
 
 ~~~groovy
 tasks.withType(ScalaCompile).configureEach {
@@ -1014,13 +1014,13 @@ tasks.withType(ScalaCompile).configureEach {
 }
 ~~~
 
-Flags cần kiểm Scala compiler version. Không thêm target/release override vào đây chỉ để sửa một error chung vì Gradle đã có Java toolchain → Scala target logic riêng.
+Flags must be checked against the Scala compiler version. Do not add target/release overrides here just to fix a generic error because Gradle already has its own Java toolchain → Scala target logic.
 
-## 10. Groovy-gradle-plugin khác Groovy application plugin
+## 10. `groovy-gradle-plugin` vs the Groovy Application Plugin
 
-**groovy** plugin chuyên compile mã ứng dụng. **groovy-gradle-plugin** chuyên biến script Gradle conventions trong build-logic thành precompiled Gradle plugins.
+The **groovy** plugin compiles application code. **groovy-gradle-plugin** turns Gradle convention scripts in `build-logic` into precompiled Gradle plugins.
 
-Ví dụ **build-logic/build.gradle**:
+Example **build-logic/build.gradle**:
 
 ~~~groovy
 plugins {
@@ -1028,13 +1028,13 @@ plugins {
 }
 ~~~
 
-Tệp ví dụ:
+Example file:
 
 ~~~text
 build-logic/src/main/groovy/company.java-conventions.gradle
 ~~~
 
-Có thể chứa:
+May contain:
 
 ~~~groovy
 plugins {
@@ -1048,29 +1048,29 @@ java {
 }
 ~~~
 
-Gradle precompiled plugin được đăng ký với plugin ID theo tên script khi build-logic được cấu hình đúng. **Đây là snippet về kiến trúc convention plugins**, không phải phần bắt buộc của lab ba modules; để chạy cần build-logic settings, pluginManagement.includeBuild và full folder setup.
+The precompiled Gradle plugin is registered with a plugin ID derived from the script filename when `build-logic` is properly configured. **This is a convention-plugin architecture snippet**, not a required part of the three-module lab; running it requires `build-logic` settings, `pluginManagement.includeBuild`, and a full folder setup.
 
-| Plugin | Mục tiêu |
+| Plugin | Purpose |
 |---|---|
-| **scala** | ScalaCompile/Zinc + Scala source sets |
-| **groovy** | GroovyCompile + Groovy source sets |
+| **scala** | `ScalaCompile`/Zinc + Scala source sets |
+| **groovy** | `GroovyCompile` + Groovy source sets |
 | **groovy-gradle-plugin** | Precompiled Groovy DSL Gradle convention plugins |
 | **java-gradle-plugin** | Binary Gradle plugin development |
-| **java-library** | API/implementation separation và publish variants |
-| **application** | Application run task và distributions |
+| **java-library** | API/implementation separation and published variants |
+| **application** | Application `run` task and distributions |
 
-**Nhầm groovy-gradle-plugin với groovy** có thể dẫn tới project không có compileGroovy task cho production source.
+**Confusing `groovy-gradle-plugin` with `groovy`** can leave a project without a `compileGroovy` task for production sources.
 
-## 11. Hiệu năng và Build Cache
+## 11. Performance and Build Cache
 
-### 11.1. UP-TO-DATE vs FROM-CACHE vs incremental
+### 11.1. `UP-TO-DATE` vs `FROM-CACHE` vs Incremental
 
-- **UP-TO-DATE:** Gradle xác nhận task inputs/outputs không đổi, không chạy task action.
-- **FROM-CACHE:** Cached output được phục hồi từ cache key hợp lệ, task action không chạy.
-- **Incremental Scala/Groovy compile:** Compiler task chạy nhưng có thể chỉ compile source bị ảnh hưởng.
-- **Configuration Cache:** Reuse configured task graph, không tự thay output cache.
+- **UP-TO-DATE:** Gradle confirms task inputs/outputs are unchanged and skips the task action.
+- **FROM-CACHE:** Cached outputs are restored from a valid cache key; the task action does not run.
+- **Incremental Scala/Groovy compile:** The compiler task runs, but may compile only affected sources.
+- **Configuration Cache:** Reuses the configured task graph; does not replace output caching.
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew :scala-lib:classes :groovy-lib:classes \
@@ -1080,7 +1080,7 @@ Chạy:
   --build-cache --console=plain
 ~~~
 
-Lượt hai có thể UP-TO-DATE. Khi cần fresh tasks:
+The second run can be `UP-TO-DATE`. When fresh task execution is needed:
 
 ~~~bash
 ./gradlew :scala-lib:compileScala \
@@ -1088,302 +1088,302 @@ Lượt hai có thể UP-TO-DATE. Khi cần fresh tasks:
   --rerun-tasks --no-build-cache --console=plain
 ~~~
 
-**Không khẳng định FROM-CACHE chắc chắn xuất hiện** vì phụ thuộc eligibility, key, cache state và outputs.
+**Do not assert `FROM-CACHE` is guaranteed to appear**, as it depends on eligibility, key, cache state, and outputs.
 
-### 11.2. Java toolchains trong multi-language build
+### 11.2. Java Toolchains in Multi-Language Builds
 
-Một Java 17 toolchain hợp lệ có thể được dùng bởi JavaCompile, ScalaCompile và GroovyCompile theo plugin support. Nhưng:
-- Gradle Daemon JVM có thể là JDK khác.
-- Scala/Groovy compiler versions vẫn cần JVM compatibility.
-- Nếu toolchain JDK 17 không có sẵn và resolver không được cấu hình, build fail.
-- IDE Gradle JVM cũng cần tương thích Wrapper.
-- Compile target flags của Scala/Groovy phải phù hợp; không giữ old target của Java 8 một cách vô ý.
+A valid Java 17 toolchain can be used by `JavaCompile`, `ScalaCompile`, and `GroovyCompile` as supported by plugins. However:
+- The Gradle Daemon JVM may be a different JDK.
+- Scala/Groovy compiler versions still require JVM compatibility.
+- If the JDK 17 toolchain is missing and no resolver is configured, the build fails.
+- The IDE Gradle JVM must also be compatible with the Wrapper.
+- Scala/Groovy compile target flags must align; do not accidentally leave an old Java 8 target.
 
-### 11.3. Tối ưu classpaths
+### 11.3. Optimizing Classpaths
 
-Nếu module không có Groovy source, không cần áp groovy compiler plugin chỉ để dùng Groovy JAR do thư viện khác cung cấp. Tương tự Java app dùng Scala façade không cần ScalaCompile task.
+If a module has no Groovy sources, do not apply the `groovy` compiler plugin just to use a Groovy JAR provided by another library. Similarly, a Java app using a Scala façade does not need a `ScalaCompile` task.
 
-Giữ public API theo Java types khi thích hợp giúp:
-- Giảm compile classpath surface.
-- Hạn chế consumers cần biết Groovy/Scala runtime-specific types.
-- Dễ phát triển/kiểm thử modules độc lập.
-- Có thể cải thiện compile avoidance/variant separation.
+Keeping public APIs in Java types when appropriate helps:
+- Reduce the compile classpath surface.
+- Prevent consumers from needing to know Groovy/Scala runtime-specific types.
+- Make modules easier to develop and test independently.
+- Potentially improve compile avoidance and variant separation.
 
-**Đổi code implementation vẫn có thể làm downstream tests fail**, nên performance optimization không thay QA coverage.
+**Implementation changes can still cause downstream tests to fail**, so performance optimization never replaces QA coverage.
 
-## 12. Troubleshooting theo từng lớp
+## 12. Layered Troubleshooting
 
-### Lỗi 1 — Viết build.gradle bằng Groovy nhưng không thấy compileGroovy
+### Error 1 — `build.gradle` Written in Groovy, but No `compileGroovy`
 
-**Nguyên nhân:** Chỉ có Groovy DSL, chưa apply groovy plugin.
+**Cause:** Only Groovy DSL is used; the `groovy` plugin has not been applied.
 
-**Cách xử lý:** Áp id 'groovy' tại project chứa source .groovy, khai compiler/runtime dependency.
+**Fix:** Apply `id 'groovy'` in the project containing `.groovy` sources and declare the compiler/runtime dependency.
 
-### Lỗi 2 — compileGroovy không suy luận được groovyClasspath
+### Error 2 — `compileGroovy` Cannot Infer `groovyClasspath`
 
-**Nguyên nhân:** Thiếu hoặc không resolve được Groovy library/compiler JAR trên classpath.
+**Cause:** Missing or unresolved Groovy library/compiler JAR on the classpath.
 
-**Cách xử lý:** Kiểm implementation/testImplementation Groovy version, repositories và compiler classpath. Không áp plugin thêm lần nữa.
+**Fix:** Check Groovy version in `implementation`/`testImplementation`, repositories, and compiler classpath. Do not apply the plugin a second time.
 
-### Lỗi 3 — ScalaCompile thiếu Scala compiler classpath
+### Error 3 — `ScalaCompile` Missing Scala Compiler Classpath
 
-**Nguyên nhân:** Không có scalaVersion trên Gradle support API hoặc Scala SDK/compiler dependency không được cấu hình đúng.
+**Cause:** No `scalaVersion` on the supported Gradle API or Scala SDK/compiler dependency is misconfigured.
 
-**Cách xử lý:** Dùng scala { scalaVersion = '2.13.12' } như lab hoặc cấu hình Scala dependencies theo Gradle version cụ thể.
+**Fix:** Use `scala { scalaVersion = '2.13.12' }` as in the lab or configure Scala dependencies per the specific Gradle version.
 
-### Lỗi 4 — Scala plugin được áp nhưng Scala file không compile
+### Error 4 — Scala Plugin Applied, but Scala File Does Not Compile
 
-**Nguyên nhân:** Source đặt sai thư mục hoặc sourceSets.main.scala.srcDirs bị override.
+**Cause:** Source placed in the wrong directory or `sourceSets.main.scala.srcDirs` overridden.
 
-**Cách xử lý:** Kiểm src/main/scala, project path và --info source inputs; không chuyển .scala vào src/main/java.
+**Fix:** Check `src/main/scala`, project path, and `--info` source inputs; do not move `.scala` into `src/main/java`.
 
-### Lỗi 5 — Zinc resolution fail
+### Error 5 — Zinc Resolution Fails
 
-**Nguyên nhân:** zinc configuration/module/version không resolve hoặc incompatible toolchain.
+**Cause:** `zinc` configuration/module/version fails to resolve or incompatible toolchain.
 
-**Cách xử lý:** Xem zinc dependency graph, trusted Maven repo, Gradle/Zinc support matrix; không nhầm zinc là application runtime GAV.
+**Fix:** Inspect the `zinc` dependency graph, trusted Maven repo, and Gradle/Zinc support matrix; do not mistake `zinc` for an application runtime GAV.
 
-### Lỗi 6 — Java trong src/main/java tham chiếu ScalaGreeter không compile
+### Error 6 — Java in `src/main/java` Referencing `ScalaGreeter` Fails to Compile
 
-**Nguyên nhân:** compileJava chạy trước compileScala, tạo cycle.
+**Cause:** `compileJava` runs before `compileScala`, creating a cycle.
 
-**Cách xử lý:** Đặt Java façade trong src/main/scala như lab hoặc tách Java API module.
+**Fix:** Place the Java façade in `src/main/scala` as in the lab or split out a Java API module.
 
-### Lỗi 7 — Java trong src/main/java tham chiếu GroovyGreeter không compile
+### Error 7 — Java in `src/main/java` Referencing `GroovyGreeter` Fails to Compile
 
-**Nguyên nhân:** compileJava chạy trước compileGroovy.
+**Cause:** `compileJava` runs before `compileGroovy`.
 
-**Cách xử lý:** Di chuyển Java façade liên quan vào src/main/groovy cho joint compilation.
+**Fix:** Move the relevant Java façade into `src/main/groovy` for joint compilation.
 
-### Lỗi 8 — Consumer Java compile thiếu GroovyObject
+### Error 8 — Consumer Java Compilation Missing `GroovyObject`
 
-**Nguyên nhân:** Public Groovy class type yêu cầu Groovy runtime trên compileClasspath nhưng producer khai Groovy dependency implementation.
+**Cause:** Public Groovy class type requires Groovy runtime on `compileClasspath`, but the producer declared the Groovy dependency as `implementation`.
 
-**Cách xử lý:** Expose API dependency đúng hoặc dùng pure Java façade để che implementation.
+**Fix:** Expose the proper `api` dependency or use a pure Java façade to hide the implementation.
 
-### Lỗi 9 — Scala module báo NoClassDefFoundError khi app chạy
+### Error 9 — Scala Module Reports `NoClassDefFoundError` When App Runs
 
-**Nguyên nhân:** RuntimeClasspath thiếu Scala SDK hoặc Scala binary version mismatch.
+**Cause:** `runtimeClasspath` missing Scala SDK or Scala binary version mismatch.
 
-**Cách xử lý:** Xem app.runtimeClasspath, scalaVersion, variants/constraints và Scala library artifacts.
+**Fix:** Inspect `app.runtimeClasspath`, `scalaVersion`, variants/constraints, and Scala library artifacts.
 
-### Lỗi 10 — Groovy module báo NoClassDefFoundError
+### Error 10 — Groovy Module Reports `NoClassDefFoundError`
 
-**Nguyên nhân:** RuntimeClasspath thiếu Groovy library hoặc version conflict.
+**Cause:** `runtimeClasspath` missing Groovy library or version conflict.
 
-**Cách xử lý:** Kiểm groovy-lib.runtimeClasspath và app.runtimeClasspath, group org.apache.groovy/version.
+**Fix:** Check `groovy-lib.runtimeClasspath` and `app.runtimeClasspath`, `org.apache.groovy` group/version.
 
-### Lỗi 11 — Đổi Groovy 2 sang 4 mà artifact không tồn tại
+### Error 11 — Switching Groovy 2 to 4 Fails Because Artifact Does Not Exist
 
-**Nguyên nhân:** Maven group thay đổi, version pin hoặc repository filter sai.
+**Cause:** Maven group changed, pinned version, or repository filter issue.
 
-**Cách xử lý:** Khai org.apache.groovy:groovy:4.x đúng và kiểm dependencies/verification.
+**Fix:** Declare `org.apache.groovy:groovy:4.x` properly and check dependencies/verification.
 
-### Lỗi 12 — Scala artifact có hậu tố _2.12 nhưng compiler dùng 2.13
+### Error 12 — Scala Artifact Has `_2.12` Suffix While Compiler Uses 2.13
 
-**Nguyên nhân:** Scala binary compatibility mismatch.
+**Cause:** Scala binary compatibility mismatch.
 
-**Cách xử lý:** Dùng artifact _2.13 phù hợp hoặc migration review; không force suffix.
+**Fix:** Use the matching `_2.13` artifact or perform a migration review; do not force the suffix.
 
-### Lỗi 13 — Scala compiler plugin không hoạt động
+### Error 13 — Scala Compiler Plugin Does Not Work
 
-**Nguyên nhân:** Compiler plugin được khai nhầm vào Gradle plugins DSL hoặc không tương thích Scala version.
+**Cause:** Compiler plugin mistakenly placed in Gradle `plugins` DSL or incompatible with Scala version.
 
-**Cách xử lý:** Dùng scalaCompilerPlugins configuration, xác minh artifact và compiler flags.
+**Fix:** Use the `scalaCompilerPlugins` configuration and verify artifact and compiler flags.
 
-### Lỗi 14 — Java 17 toolchain không tìm thấy
+### Error 14 — Java 17 Toolchain Not Found
 
-**Nguyên nhân:** Không cài JDK 17/Gradle không phát hiện/resolver chưa có.
+**Cause:** JDK 17 not installed / not detected by Gradle / resolver missing.
 
-**Cách xử lý:** java -version, javac -version, gradlew -q javaToolchains, cấu hình trusted toolchain.
+**Fix:** `java -version`, `javac -version`, `gradlew -q javaToolchains`, configure a trusted toolchain.
 
-### Lỗi 15 — AppCheck.main có code đúng nhưng Gradle :app:test không chạy
+### Error 15 — `AppCheck.main` Has Valid Code, but Gradle `:app:test` Does Not Run It
 
-**Nguyên nhân:** Plain main không phải JUnit/Spock test.
+**Cause:** A plain `main` is not a JUnit/Spock test.
 
-**Cách xử lý:** Chạy :app:smokeCheck hoặc thêm test framework với @Test thật.
+**Fix:** Run `:app:smokeCheck` or add a test framework with real `@Test` methods.
 
-### Lỗi 16 — :app:smokeCheck có failure nhưng :app:run vẫn in kết quả
+### Error 16 — `:app:smokeCheck` Fails, Yet `:app:run` Still Prints Output
 
-**Nguyên nhân:** :app:run chỉ chạy Main, không tự include all QA/check tasks.
+**Cause:** `:app:run` only runs `Main`; it does not automatically include all QA/check tasks.
 
-**Cách xử lý:** Chạy :app:check và điều tra assertion; không xem app run là toàn bộ test suite.
+**Fix:** Run `:app:check` and investigate the assertion; do not treat app `run` as the full test suite.
 
-### Lỗi 17 — Incremental Groovy tasks chạy lại quá nhiều
+### Error 17 — Incremental Groovy Tasks Rerun Too Frequently
 
-**Nguyên nhân:** AST transformations, compiler classpath/source inputs đổi hoặc Gradle support limitations.
+**Cause:** AST transformations, compiler classpath/source inputs changing, or Gradle support limitations.
 
-**Cách xử lý:** Đo --info, compiler inputs, Gradle version, AST classpath; không bỏ task inputs để ép cache hit.
+**Fix:** Measure `--info`, compiler inputs, Gradle version, and AST classpath; do not strip task inputs to force cache hits.
 
-### Lỗi 18 — Scala incremental compile tốn RAM hoặc compile chậm
+### Error 18 — Scala Incremental Compile Uses Heavy RAM or Runs Slowly
 
-**Nguyên nhân:** Zinc/compiler process memory, macro/plugin overhead, full API change.
+**Cause:** Zinc/compiler process memory, macro/plugin overhead, full API changes.
 
-**Cách xử lý:** Đo forkOptions/compiler daemon, caches, classpaths, available CI workers.
+**Fix:** Measure `forkOptions`/compiler daemon, caches, classpaths, and available CI workers.
 
-### Lỗi 19 — IDE không đánh dấu Scala/Groovy source directories
+### Error 19 — IDE Does Not Mark Scala/Groovy Source Directories
 
-**Nguyên nhân:** Project chưa reload/sync hoặc IDE Gradle JVM/Wrapper không tương thích.
+**Cause:** Project not reloaded/synced or IDE Gradle JVM/Wrapper mismatch.
 
-**Cách xử lý:** Sync Gradle, kiểm sourceSets, JDK và language IDE support; không đổi source path tùy tiện.
+**Fix:** Sync Gradle, check `sourceSets`, JDK, and IDE language support; do not arbitrarily move source paths.
 
-### Lỗi 20 — groovy-gradle-plugin được áp nhưng không có app compileGroovy
+### Error 20 — `groovy-gradle-plugin` Applied, but No App `compileGroovy`
 
-**Nguyên nhân:** Nhầm precompiled Gradle convention plugin development với application language plugin.
+**Cause:** Confusing precompiled Gradle convention plugin development with the application language plugin.
 
-**Cách xử lý:** Áp core groovy plugin vào application project.
+**Fix:** Apply the core `groovy` plugin to the application project.
 
-### Lỗi 21 — FAIL_ON_PROJECT_REPOS chặn repository trong subproject
+### Error 21 — `FAIL_ON_PROJECT_REPOS` Blocks Repository in Subproject
 
-**Nguyên nhân:** Settings repository policy enforce đúng.
+**Cause:** Settings repository policy properly enforced.
 
-**Cách xử lý:** Đưa approved Maven repository vào settings, không tự disable policy.
+**Fix:** Place the approved Maven repository in `settings`; do not disable the policy.
 
-### Lỗi 22 — compileScala và compileGroovy báo Java version mismatch
+### Error 22 — `compileScala` and `compileGroovy` Report Java Version Mismatch
 
-**Nguyên nhân:** JDK toolchain/Scala target/Groovy runtime version không tương thích.
+**Cause:** JDK toolchain/Scala target/Groovy runtime version incompatibility.
 
-**Cách xử lý:** Pin Wrapper, Scala/Groovy version và Java toolchain; kiểm Scala target matrix, compiler versions trước khi override flags.
+**Fix:** Pin Wrapper, Scala/Groovy versions, and Java toolchain; check Scala target matrix and compiler versions before overriding flags.
 
-### Lỗi 23 — Gradle báo UP-TO-DATE nhưng không có compiler log
+### Error 23 — Gradle Reports `UP-TO-DATE` with No Compiler Log
 
-**Giải thích:** Task action đã được skip do up-to-date checks. Đó không phải compiler không tồn tại.
+**Explanation:** The task action was skipped due to up-to-date checks. That does not mean the compiler does not exist.
 
-**Cách xử lý:** Xem task outcome, có thể dùng --rerun-tasks để kiểm source compiler execution khi cần.
+**Fix:** Check the task outcome; use `--rerun-tasks` to verify source compiler execution when needed.
 
-### Lỗi 24 — Build Cache FROM-CACHE nhưng Java app vẫn chạy được
+### Error 24 — Build Cache `FROM-CACHE`, Yet Java App Still Runs
 
-**Giải thích:** Gradle đã phục hồi compiler outputs; app sử dụng outputs hợp lệ. FROM-CACHE không có nghĩa compiler chạy lại.
+**Explanation:** Gradle restored compiler outputs; the app uses valid outputs. `FROM-CACHE` does not mean the compiler ran again.
 
-**Cách xử lý:** Báo task provenance đúng và giữ full QA/integration tests phù hợp.
+**Fix:** Report task provenance accurately and maintain appropriate full QA/integration tests.
 
-## 13. Checklist trước khi dùng Scala/Groovy plugin trong production
+## 13. Checklist Before Using Scala/Groovy Plugins in Production
 
-1. Phân biệt Gradle DSL với source language đã rõ?
-2. Các projects áp đúng scala/groovy/java-library/application plugins?
-3. Không áp compiler plugin cho project chỉ có Java source vô ích?
-4. Scala version, Zinc version và Scala library binary suffixes được quản lý?
-5. Groovy runtime version pin với đúng Maven group?
-6. Java toolchain version/JDK vendor được kiểm trong CI?
-7. Gradle Wrapper và Daemon JVM tương thích?
-8. Source sets/language dirs đúng convention?
-9. Java cần reference Scala/Groovy sources được đưa vào joint compile unit?
-10. Không có circular compileJava ↔ compileScala/Groovy wiring?
-11. Groovy compiler groovyClasspath resolve đúng?
-12. Scala compiler toolchain/scalaToolchainRuntimeClasspath/zinc resolve đúng?
-13. Compiler plugins/AST transformations có versions và classpaths phù hợp?
-14. Public API có cần expose language-specific types không?
-15. api/implementation được khai đúng với public Java façade?
-16. Runtime variant đưa Groovy/Scala dependencies tới consumer?
-17. Test source sets và frameworks được cấu hình có chủ đích?
-18. :app:smokeCheck hoặc JUnit tests có assertion thực?
-19. IDE/Tooling API nhận đúng sources và outputs?
-20. Caches và incremental compilation được đo, không đoán?
-21. Dependency locking/verification và Maven repositories đáng tin?
-22. Các bước upgrade Scala 2→3 hoặc Groovy 3→4 có migration tests?
-23. CI chạy downstream consumer tests khi library behavior thay đổi?
-24. README có lệnh chạy, stdout, failure modes để người học tự kiểm?
+1. Is the distinction between Gradle DSL and source language clear?
+2. Are projects applying the right `scala`/`groovy`/`java-library`/`application` plugins?
+3. Are compiler plugins avoided on projects that have only Java sources?
+4. Are Scala version, Zinc version, and Scala library binary suffixes managed?
+5. Is the Groovy runtime version pinned with the correct Maven group?
+6. Are Java toolchain version/JDK vendor verified in CI?
+7. Are Gradle Wrapper and Daemon JVM compatible?
+8. Do source sets/language dirs follow conventions?
+9. Are Java files referencing Scala/Groovy sources placed in the joint compile unit?
+10. Is there no circular `compileJava` ↔ `compileScala`/`compileGroovy` wiring?
+11. Does Groovy compiler `groovyClasspath` resolve properly?
+12. Do Scala compiler toolchain/`scalaToolchainRuntimeClasspath`/`zinc` resolve properly?
+13. Do compiler plugins/AST transformations have compatible versions and classpaths?
+14. Does the public API actually need to expose language-specific types?
+15. Are `api`/`implementation` declared properly with a public Java façade?
+16. Does the runtime variant deliver Groovy/Scala dependencies to consumers?
+17. Are test source sets and frameworks intentionally configured?
+18. Do `:app:smokeCheck` or JUnit tests have real assertions?
+19. Do IDE/Tooling APIs recognize sources and outputs accurately?
+20. Are caches and incremental compilation measured rather than guessed?
+21. Are dependency locking/verification and Maven repositories trusted?
+22. Do Scala 2→3 or Groovy 3→4 upgrades have migration tests?
+23. Does CI run downstream consumer tests when library behavior changes?
+24. Does the README document run commands, stdout, and failure modes for learners to self-verify?
 
-## 14. Bài tập có đáp án
+## 14. Exercises with Answers
 
-**Bài 1.** Có build.gradle dùng Groovy DSL thì tự có compileGroovy không?  
-**Đáp:** Không. Cần apply core Groovy language plugin.
+**Exercise 1.** Does having a `build.gradle` in Groovy DSL automatically give you `compileGroovy`?  
+**Answer:** No. You must apply the core Groovy language plugin.
 
-**Bài 2.** Core Scala plugin có cần version trong plugins block không?  
-**Đáp:** Không; nó đi kèm Gradle distribution.
+**Exercise 2.** Does the core Scala plugin need a `version` in the `plugins` block?  
+**Answer:** No; it is bundled with the Gradle distribution.
 
-**Bài 3.** Scala compiler library có giống Gradle plugin id 'scala' không?  
-**Đáp:** Không; một cái là Maven compiler/SDK, một cái mở rộng Gradle model.
+**Exercise 3.** Is the Scala compiler library the same as Gradle plugin `id 'scala'`?  
+**Answer:** No; one is the Maven compiler/SDK, the other extends the Gradle model.
 
-**Bài 4.** Scala plugin bổ sung tasks nào?  
-**Đáp:** compileScala, compileTestScala, scaladoc và source-set-specific ScalaCompile.
+**Exercise 4.** Which tasks does the Scala plugin add?  
+**Answer:** `compileScala`, `compileTestScala`, `scaladoc`, and source-set-specific `ScalaCompile`.
 
-**Bài 5.** Groovy plugin bổ sung tasks nào?  
-**Đáp:** compileGroovy, compileTestGroovy, groovydoc và source-set-specific GroovyCompile.
+**Exercise 5.** Which tasks does the Groovy plugin add?  
+**Answer:** `compileGroovy`, `compileTestGroovy`, `groovydoc`, and source-set-specific `GroovyCompile`.
 
-**Bài 6.** src/main/scala có thể chứa Java source không?  
-**Đáp:** Có, để Scala/Java joint compilation.
+**Exercise 6.** Can `src/main/scala` contain Java sources?  
+**Answer:** Yes, for Scala/Java joint compilation.
 
-**Bài 7.** src/main/groovy có thể chứa Java source không?  
-**Đáp:** Có, để Groovy/Java joint compilation.
+**Exercise 7.** Can `src/main/groovy` contain Java sources?  
+**Answer:** Yes, for Groovy/Java joint compilation.
 
-**Bài 8.** Java src/main/java mặc định gọi class mới chỉ có sau compileScala được không?  
-**Đáp:** Không chắc; compileJava chạy trước. Dùng joint directory hoặc tách Java API module.
+**Exercise 8.** Can Java in `src/main/java` by default call a class that only exists after `compileScala`?  
+**Answer:** No; `compileJava` runs first. Use the joint directory or split a Java API module.
 
-**Bài 9.** Java façade trong Scala source directory làm gì?  
-**Đáp:** Gọi Scala implementation cùng compiler unit và expose Java-friendly API.
+**Exercise 9.** What does a Java façade in the Scala source directory do?  
+**Answer:** Calls the Scala implementation in the same compiler unit and exposes a Java-friendly API.
 
-**Bài 10.** GroovyFacade được compile ở task nào trong lab?  
-**Đáp:** compileGroovy vì Java file nằm trong src/main/groovy.
+**Exercise 10.** Which task compiles `GroovyFacade` in the lab?  
+**Answer:** `compileGroovy`, because the Java file resides in `src/main/groovy`.
 
-**Bài 11.** java.toolchain và scala.scalaVersion có cùng nghĩa không?  
-**Đáp:** Không; cái đầu chọn JDK, cái sau chọn Scala compiler/SDK version.
+**Exercise 11.** Do `java.toolchain` and `scala.scalaVersion` mean the same thing?  
+**Answer:** No; the former selects the JDK, the latter selects the Scala compiler/SDK version.
 
-**Bài 12.** Zinc dùng để làm gì?  
-**Đáp:** Incremental Scala compilation và dependency analysis.
+**Exercise 12.** What is Zinc used for?  
+**Answer:** Incremental Scala compilation and dependency analysis.
 
-**Bài 13.** scalaCompilerPlugins dùng cho Gradle plugins hay compiler plugins?  
-**Đáp:** Scala compiler plugins, khác Gradle plugins DSL.
+**Exercise 13.** Is `scalaCompilerPlugins` for Gradle plugins or compiler plugins?  
+**Answer:** Scala compiler plugins, distinct from Gradle `plugins` DSL.
 
-**Bài 14.** groovyClasspath dùng cho điều gì?  
-**Đáp:** Load/chạy Groovy compiler, khác source compile classpath.
+**Exercise 14.** What is `groovyClasspath` used for?  
+**Answer:** Loading/running the Groovy compiler, separate from the source compile classpath.
 
-**Bài 15.** localGroovy() có tốt để pin ứng dụng production không?  
-**Đáp:** Không mặc định; phụ thuộc embedded Groovy version của Gradle distribution.
+**Exercise 15.** Is `localGroovy()` good for pinning a production application?  
+**Answer:** Not by default; it depends on the embedded Groovy version of the Gradle distribution.
 
-**Bài 16.** Scala 2.13 binary suffix và Scala 3 suffix có giống nhau?  
-**Đáp:** Không; thường _2.13 và _3.
+**Exercise 16.** Are Scala 2.13 binary suffixes and Scala 3 suffixes the same?  
+**Answer:** No; typically `_2.13` and `_3`.
 
-**Bài 17.** App Java trong lab có cần apply Scala/Groovy plugins không?  
-**Đáp:** Không; nó chỉ dùng outputs của two language library projects.
+**Exercise 17.** Does the Java app in the lab need to apply Scala/Groovy plugins?  
+**Answer:** No; it only consumes outputs of the two language library projects.
 
-**Bài 18.** Sao Groovy implementation dependency vẫn có thể xuất hiện ở app runtime?  
-**Đáp:** java-library runtime variant truyền implementation dependencies cho consumers runtime.
+**Exercise 18.** Why can a Groovy `implementation` dependency still appear on the app runtime classpath?  
+**Answer:** The `java-library` runtime variant propagates `implementation` dependencies to runtime consumers.
 
-**Bài 19.** Nếu public Groovy type được expose cho Java consumer, dùng implementation đủ không?  
-**Đáp:** Không chắc; có thể cần Groovy library trên API compile classpath hoặc dùng pure Java façade.
+**Exercise 19.** If a public Groovy type is exposed to a Java consumer, is `implementation` enough?  
+**Answer:** Not necessarily; the Groovy library may be needed on the API compile classpath, or use a pure Java façade.
 
-**Bài 20.** AppCheck.main tự là JUnit test?  
-**Đáp:** Không; cần JavaExec smokeCheck hoặc JUnit @Test framework.
+**Exercise 20.** Is `AppCheck.main` automatically a JUnit test?  
+**Answer:** No; it needs `JavaExec` `smokeCheck` or a JUnit `@Test` framework.
 
-**Bài 21.** Main.main của app in gì?  
-**Đáp:** Hai dòng Scala: Mai! và Groovy: Mai!.
+**Exercise 21.** What does the app's `Main.main` print?  
+**Answer:** Two lines: `Scala: Mai!` and `Groovy: Mai!`.
 
-**Bài 22.** VerifyOutput in gì khi file match?  
-**Đáp:** verification=PASS.
+**Exercise 22.** What does `VerifyOutput` print when the file matches?  
+**Answer:** `verification=PASS`.
 
-**Bài 23.** Groovy-gradle-plugin dùng cho điều gì?  
-**Đáp:** Tạo precompiled Groovy DSL Gradle convention plugins, không thay groovy app source plugin.
+**Exercise 23.** What is `groovy-gradle-plugin` used for?  
+**Answer:** Creating precompiled Groovy DSL Gradle convention plugins, not replacing the `groovy` app source plugin.
 
-**Bài 24.** Vì sao Scala/Groovy lang plugins vẫn cần Maven repositories?  
-**Đáp:** Compiler SDK, Zinc, Groovy runtime/compiler là external dependencies.
+**Exercise 24.** Why do Scala/Groovy language plugins still need Maven repositories?  
+**Answer:** Compiler SDK, Zinc, and Groovy runtime/compiler are external dependencies.
 
-**Bài 25.** Thay Scala 2 bằng 3 chỉ đổi scalaVersion là đủ?  
-**Đáp:** Không; cần binary suffix, compiler plugins, API, runtime và test compatibility.
+**Exercise 25.** When switching Scala 2 to 3, is changing `scalaVersion` alone enough?  
+**Answer:** No; binary suffixes, compiler plugins, APIs, runtime, and test compatibility are required.
 
-**Bài 26.** --build-cache có đảm bảo FROM-CACHE?  
-**Đáp:** Không; cần eligible task, compatible key và cache entry.
+**Exercise 26.** Does `--build-cache` guarantee `FROM-CACHE`?  
+**Answer:** No; an eligible task, compatible key, and cache entry are required.
 
-**Bài 27.** Compile avoidance có nghĩa downstream runtime tests được bỏ?  
-**Đáp:** Không; runtime behavior vẫn có thể thay.
+**Exercise 27.** Does compile avoidance mean downstream runtime tests can be skipped?  
+**Answer:** No; runtime behavior can still change.
 
-**Bài 28.** Gradle Daemon JVM khác Java 17 compiler toolchain có chắc sai?  
-**Đáp:** Không; có thể đúng theo design.
+**Exercise 28.** Is having a Gradle Daemon JVM different from the Java 17 compiler toolchain necessarily wrong?  
+**Answer:** No; it can be valid by design.
 
-## 15. Tài liệu chính thức
+## 15. Official Documentation
 
-- [Gradle — The Scala Plugin](https://docs.gradle.org/current/userguide/scala_plugin.html): ScalaCompile/ScalaDoc, scalaVersion, Zinc, Scala compiler plugins, Scala 3 và joint compilation.
-- [Gradle — The Groovy Plugin](https://docs.gradle.org/current/userguide/groovy_plugin.html): GroovyCompile, groovyClasspath, runtime dependencies, joint compilation và AST/incremental caveats.
-- [Gradle — Building Java & JVM Projects](https://docs.gradle.org/current/userguide/building_java_projects.html): JVM language plugins, source sets và compilation dependencies.
-- [Gradle — Plugin Reference](https://docs.gradle.org/current/userguide/plugin_reference.html): core Scala/Groovy/Java/application/java-library plugins.
-- [Gradle — Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html): api/implementation variants.
-- [Gradle — Application Plugin](https://docs.gradle.org/current/userguide/application_plugin.html): mainClass và run task.
-- [Gradle — Toolchains for JVM Projects](https://docs.gradle.org/current/userguide/toolchains.html): JavaCompiler, JavaLauncher và Scala/Groovy toolchain support.
+- [Gradle — The Scala Plugin](https://docs.gradle.org/current/userguide/scala_plugin.html): `ScalaCompile`/`ScalaDoc`, `scalaVersion`, Zinc, Scala compiler plugins, Scala 3, and joint compilation.
+- [Gradle — The Groovy Plugin](https://docs.gradle.org/current/userguide/groovy_plugin.html): `GroovyCompile`, `groovyClasspath`, runtime dependencies, joint compilation, and AST/incremental caveats.
+- [Gradle — Building Java & JVM Projects](https://docs.gradle.org/current/userguide/building_java_projects.html): JVM language plugins, source sets, and compilation dependencies.
+- [Gradle — Plugin Reference](https://docs.gradle.org/current/userguide/plugin_reference.html): core Scala/Groovy/Java/`application`/`java-library` plugins.
+- [Gradle — Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html): `api`/`implementation` variants.
+- [Gradle — Application Plugin](https://docs.gradle.org/current/userguide/application_plugin.html): `mainClass` and `run` task.
+- [Gradle — Toolchains for JVM Projects](https://docs.gradle.org/current/userguide/toolchains.html): `JavaCompiler`, `JavaLauncher`, and Scala/Groovy toolchain support.
 - [Gradle — The Groovy Gradle Plugin](https://docs.gradle.org/current/userguide/groovy_gradle_plugin.html): precompiled Groovy DSL plugin development.
-- [Gradle — Precompiled Script Plugins](https://docs.gradle.org/current/userguide/implementing_gradle_plugins_precompiled.html): buildSrc/build-logic và convention plugin IDs.
-- [Gradle — Java Testing](https://docs.gradle.org/current/userguide/java_testing.html): Test tasks, Java source sets và frameworks.
-- [Gradle — Dependency Reporting](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html): dependencies/dependencyInsight.
+- [Gradle — Precompiled Script Plugins](https://docs.gradle.org/current/userguide/implementing_gradle_plugins_precompiled.html): `buildSrc`/`build-logic` and convention plugin IDs.
+- [Gradle — Java Testing](https://docs.gradle.org/current/userguide/java_testing.html): `Test` tasks, Java source sets, and frameworks.
+- [Gradle — Dependency Reporting](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html): `dependencies`/`dependencyInsight`.
 - [Gradle — Build Cache](https://docs.gradle.org/current/userguide/build_cache.html): task output reuse.
 - [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): configured task graph reuse.
 
-**Kết luận:** Scala/Groovy language plugins **mở rộng Java source/task/dependency model**, không chỉ là hai cú pháp build scripts. Scala cần đúng Scala compiler/SDK/Zinc và Java toolchain; Groovy cần compiler/runtime classpath và nên pin version tường minh. Joint compilation của Java source nằm trong Scala/Groovy source dirs giải quyết cross-language references có kiểm soát. Dùng Java façades, java-library variants và Java 17 consumer tests để đảm bảo hệ đa ngôn ngữ biên dịch, chạy và nâng cấp an toàn.
+**Conclusion:** The Scala/Groovy language plugins **extend the Java source/task/dependency model**, not just two build-script syntaxes. Scala requires the right Scala compiler/SDK/Zinc and Java toolchain; Groovy needs its compiler/runtime classpath and should have an explicitly pinned version. Joint compilation of Java sources inside Scala/Groovy source directories resolves cross-language references in a controlled way. Use Java façades, `java-library` variants, and Java 17 consumer tests to ensure a multi-language system compiles, runs, and upgrades safely.

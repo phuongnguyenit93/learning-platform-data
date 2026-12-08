@@ -1,230 +1,230 @@
-# Invariant definition — Định nghĩa bất biến bảo mật nghiệp vụ
+# Invariant definition
 
-## 1. Invariant là gì?
+## 1. What is an invariant?
 
-**Invariant — bất biến** là một mệnh đề đúng ở mọi trạng thái có thể đạt được của một mô hình hệ thống đã xác định. Khi thiết kế ứng dụng, ta thường bắt đầu bằng **bất biến mong muốn**: điều bắt buộc phải luôn đúng để bảo vệ dữ liệu, tài sản hoặc quyền hạn. Việc viết ra mệnh đề chưa chứng minh triển khai thực tế đã giữ được nó.
+An **invariant** is a predicate that holds true in every reachable state of a defined system model. When designing an application, we typically start with a **desired invariant**: a condition that must always remain true to protect data, assets, or authority. Writing down the predicate does not yet prove that the actual implementation preserves it.
 
-Ví dụ:
+Examples:
 
-- Số lượng hàng khả dụng không âm.
-- Người tạo đề nghị không phải là người duyệt quyết định đó.
-- Tổng tiền đã hoàn cộng phần đang dành để hoàn không vượt ngân sách được phép.
-- Một quyền thưởng có danh tính nghiệp vụ cụ thể không được cấp hai lần.
+- Available inventory quantity is non-negative.
+- The creator of a request is not the approver of that decision.
+- Total refunded amount plus the amount currently reserved for refunds does not exceed the allowed budget.
+- A reward entitlement with a specific business identity must not be granted twice.
 
-“Bất biến” không có nghĩa các giá trị không thay đổi. Hàng khả dụng có thể giảm từ 10 xuống 6; điều giữ nguyên là quan hệ hoặc giới hạn, chẳng hạn `available >= 0`.
+"Invariant" does not mean values never change. Available inventory can decrease from 10 to 6; what stays constant is the relationship or bound, such as `available >= 0`.
 
-Trong chương **Security Invariants**, mục tiêu là biến yêu cầu bảo vệ nghiệp vụ thành mệnh đề đủ rõ để thực thi và kiểm chứng. Bài học gắn khái niệm đó với quyền theo đối tượng, máy trạng thái, transaction, idempotency và các tình huống tấn công logic.
+In the **Security Invariants** chapter, the goal is to turn business protection requirements into predicates clear enough to enforce and verify. This lesson ties that concept to object-level authorization, state machines, transactions, idempotency, and business logic attack scenarios.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Định nghĩa bất biến với đối tượng, miền giá trị, phạm vi và thời điểm quan sát cụ thể.
-- Phân biệt bất biến với điều kiện đầu vào, tiền điều kiện và hậu điều kiện.
-- Tìm phản ví dụ cho một mệnh đề quá yếu hoặc một triển khai không giữ được mệnh đề.
-- Giải thích vì sao mọi đường thay đổi trạng thái đều phải bảo toàn bất biến.
-- Chọn cách biểu diễn và kiểm thử mà không nhầm một kiểm tra đơn lẻ với bảo đảm toàn hệ thống.
+- Define an invariant with specific objects, value domains, scope, and observation points.
+- Distinguish invariants from input validation, preconditions, and postconditions.
+- Find counterexamples for a predicate that is too weak or an implementation that fails to preserve the predicate.
+- Explain why every state transition path must preserve the invariant.
+- Choose representations and testing approaches without mistaking a single check for system-wide guarantees.
 
-Định nghĩa theo trạng thái có thể đạt được phù hợp với cách trình bày của Leslie Lamport trong tài liệu TLA+/PlusCal. Bài này dùng ý tưởng đó để phân tích ứng dụng nghiệp vụ, không yêu cầu cài công cụ hình thức. [Nguồn: PlusCal Tutorial — Invariants](https://lamport.azurewebsites.net/tla/tutorial/session6.html#invariants).
+The definition in terms of reachable states aligns with Leslie Lamport's presentation in the TLA+/PlusCal documentation. This lesson applies that idea to analyze business applications without requiring formal tool installation. [Source: PlusCal Tutorial — Invariants](https://lamport.azurewebsites.net/tla/tutorial/session6.html#invariants).
 
-## 2. Phải định nghĩa mô hình trước khi nói “luôn đúng”
+## 2. You must define the model before saying "always true"
 
-Một bất biến chỉ có ý nghĩa khi biết hệ thống gồm những gì và những thay đổi nào được phép xảy ra.
+An invariant is meaningful only when you know what the system consists of and which changes are allowed to occur.
 
-### 2.1. Ba thành phần tối thiểu
+### 2.1. Three minimal components
 
 ```text
 State S:
-  Những dữ liệu có ý nghĩa để quyết định đúng/sai.
+  The data meaningful for deciding correctness.
 
 Init(S):
-  Những trạng thái có thể là điểm bắt đầu.
+  The states that can serve as starting points.
 
 Next(S, command, S'):
-  Những bước chuyển từ trạng thái trước sang trạng thái sau.
+  The transitions from a previous state to a next state.
 ```
 
-Ký hiệu `S'` đọc là “trạng thái sau”, không phải đạo hàm. Nếu `I` là mệnh đề cần giữ, mong muốn là:
+The notation `S'` reads as "next state", not a derivative. If `I` is the predicate to preserve, the goal is:
 
 ```text
-Với mọi trạng thái S có thể đạt được:
+For every reachable state S:
   I(S) = true
 ```
 
-“Có thể đạt được” được xác định từ trạng thái ban đầu và các bước của mô hình. Không được định nghĩa nó thành “những trạng thái đã thỏa I” rồi dùng chính định nghĩa đó để kết luận I luôn đúng; cách làm ấy che mất lỗi cần tìm.
+"Reachable" is determined from the initial states and the steps of the model. You must not define it as "states that already satisfy I" and then use that definition to conclude I is always true; doing so hides the bugs you need to find.
 
-### 2.2. Phạm vi quan sát là một phần của đặc tả
+### 2.2. Observation scope is part of the specification
 
-Trong ứng dụng dùng cơ sở dữ liệu, có thể chọn trạng thái nghiệp vụ sau mỗi transaction đã commit làm ranh giới quan sát. Một thao tác nội bộ có nhiều câu lệnh, nhưng các thay đổi liên quan cần xuất hiện như một đơn vị nhất quán đối với bên quan sát được quy định.
+In a database-backed application, you can choose the business state after each committed transaction as the observation boundary. An internal operation may consist of multiple statements, but related changes must appear as a consistent unit to the designated observer.
 
-Điều này không cho phép tạo tác dụng bên ngoài trong lúc dữ liệu còn sai rồi trông chờ rollback sửa lại. Một email, lệnh giao hàng hoặc lần hoàn tiền đã phát ra ngoài có thể là phần trạng thái quan sát được mà transaction cục bộ không thu hồi được.
+This does not permit producing external side effects while data is still invalid and expecting a rollback to fix them. An emitted email, shipping order, or external refund may be part of the observable state that a local transaction cannot revoke.
 
-Cần ghi rõ:
+You must specify:
 
-- Bất biến áp dụng cho một đối tượng, một tenant, một tập đối tượng hay toàn hệ thống?
-- Nó được yêu cầu sau mỗi phương thức, mỗi transaction hay mỗi bước của giao thức phân tán?
-- Dữ liệu cache hoặc bản sao đọc là nguồn sự thật hay chỉ là hình chiếu có thể trễ?
-- Actor, job, nhập dữ liệu, migration và thao tác quản trị nào có thể thay đổi trạng thái?
+- Does the invariant apply to a single object, a tenant, a set of objects, or the entire system?
+- Is it required after every method, every transaction, or every step of a distributed protocol?
+- Is cached data or a read replica a source of truth or only a potentially stale projection?
+- Which actors, jobs, data imports, migrations, and administrative operations can modify state?
 
-### 2.3. Trạng thái có thể bao gồm bằng chứng hoặc lịch sử
+### 2.3. State can include evidence or history
 
-Mệnh đề “mọi quyết định duyệt được chấp nhận đều do người khác người lập thực hiện” cần dữ liệu về người lập và người duyệt của quyết định đó. Chỉ nhìn trường trạng thái hiện tại của đề nghị có thể không đủ.
+The predicate "every accepted approval decision is performed by someone other than the requester" requires data about both the requester and the approver of that decision. Looking only at the current status field of the request may not be sufficient.
 
-Một yêu cầu về lịch sử thao tác có thể được kiểm tra bằng cách lưu bằng chứng cần thiết trong mô hình trạng thái. Không được suy ra lịch sử đúng chỉ vì bản ghi cuối cùng có hình dạng hợp lệ.
+A requirement about operation history can be checked by storing the necessary evidence in the state model. You must not infer valid history merely because the final record has a valid shape.
 
-## 3. Phân biệt invariant với các khái niệm gần nhau
+## 3. Distinguishing invariants from closely related concepts
 
-| Khái niệm | Khi nào cần đúng? | Ví dụ giữ hàng |
+| Concept | When must it hold? | Inventory reservation example |
 | --- | --- | --- |
-| Điều kiện đầu vào | Khi tiếp nhận lệnh theo hợp đồng | `quantity` là số nguyên dương trong giới hạn |
-| Tiền điều kiện | Trước một thao tác cụ thể | Còn ít nhất `quantity` hàng để giữ |
-| Hậu điều kiện | Sau thao tác thành công | Hàng khả dụng giảm và hàng đang giữ tăng cùng lượng |
-| Bất biến | Mọi trạng thái quan sát được thuộc mô hình | Các lượng không âm và tổng được bảo toàn |
-| Yêu cầu tiến triển | Trên quá trình chạy, với điều kiện đã định nghĩa | Công việc đã nhận cuối cùng được xử lý hoặc giải quyết |
+| Input validation | When accepting a command under the contract | `quantity` is a positive integer within bounds |
+| Precondition | Before a specific operation | At least `quantity` units remain available to reserve |
+| Postcondition | After a successful operation | Available decreases and reserved increases by the same amount |
+| Invariant | Every observable state in the model | Quantities are non-negative and the sum is conserved |
+| Progress requirement | Over an execution trace, under defined conditions | Accepted work is eventually processed or resolved |
 
-Các nhóm không hoàn toàn loại trừ nhau. `quantity > 0` là điều kiện của một request; nếu mô hình yêu cầu mọi reservation đã lưu đều có lượng dương thì mệnh đề lượng dương cho toàn bộ reservation cũng là một bất biến trạng thái.
+These categories are not strictly mutually exclusive. `quantity > 0` is a condition on a request; if the model requires every stored reservation to have a positive quantity, then positive quantity across all reservations is also a state invariant.
 
-### 3.1. Một thao tác có thể thành công đúng mà toàn hệ thống vẫn sai
+### 3.1. An operation can succeed correctly while the whole system becomes invalid
 
-Hàm giữ hàng có hậu điều kiện “tạo một reservation với lượng yêu cầu”. Nếu thiếu điều kiện về tổng, hai lần gọi có thể cùng tạo reservation vượt nguồn hàng. Hậu điều kiện của từng lần gọi chưa diễn đạt đủ điều cần bảo vệ.
+A reserve function has the postcondition "create a reservation with the requested quantity." Without a condition on the total, two calls can both create reservations exceeding available stock. The postcondition of a single call does not express enough to protect the system.
 
-Ngược lại, kiểm tra bất biến sau thao tác không cho biết thao tác có thực hiện đúng mục đích hay không. Một hàm không làm gì có thể giữ `available >= 0`, nhưng không đáp ứng yêu cầu giữ hàng hợp lệ.
+Conversely, checking an invariant after an operation does not tell you whether the operation served its intended purpose. A no-op function can preserve `available >= 0`, yet fail to satisfy valid reservation requests.
 
-### 3.2. Safety và liveness bổ sung cho nhau
+### 3.2. Safety and liveness complement each other
 
-Các bất biến bảo mật trong bài chủ yếu diễn đạt **safety**: trạng thái xấu không xuất hiện, như không bán vượt kho hoặc không tự duyệt.
+Security invariants in this lesson primarily express **safety**: bad states never occur, such as not overselling inventory or not self-approving.
 
-**Liveness** quan tâm đến tiến triển, như công việc đang chờ cuối cùng được giải quyết khi các điều kiện vận hành cần thiết được đáp ứng. Giữ tài nguyên mãi mãi có thể không phá một công thức tổng, nhưng làm người khác không sử dụng được hệ thống.
+**Liveness** concerns progress, such as pending work eventually being resolved when required operational conditions are met. Holding resources forever may not break a sum formula, but it prevents others from using the system.
 
-Một quy trình từ chối mọi lệnh có thể giữ nhiều bất biến nhưng không phục vụ được nghiệp vụ. Cần đồng thời kiểm thử những thao tác được phép thực sự thành công; không biến định nghĩa invariant thành lý do chặn toàn bộ hệ thống.
+A workflow that rejects every command can preserve many invariants while failing to serve the business. You must also test that authorized operations actually succeed; do not turn invariant definitions into an excuse to block the entire system.
 
-### 3.3. Bất biến không phải tính bất biến của đối tượng Java
+### 3.3. An invariant is not Java object immutability
 
-Một record hoặc đối tượng không cho sửa thuộc tính có thể giúp tránh thay đổi dở dang trong bộ nhớ. Nó vẫn có thể biểu diễn trạng thái sai nếu constructor nhận dữ liệu không hợp lệ.
+A record or an object that disallows mutating attributes can prevent partial updates in memory. It can still represent an invalid state if its constructor accepts invalid data.
 
-Ngược lại, một aggregate có trạng thái thay đổi vẫn giữ invariant nếu mọi phép chuyển hợp lệ đều bảo toàn điều kiện. “Immutable object” và “invariant của nghiệp vụ” giải quyết những vấn đề liên quan nhưng khác nhau.
+Conversely, an aggregate with mutable state still preserves an invariant if every valid transition preserves the condition. "Immutable object" and "business invariant" solve related but distinct problems.
 
-## 4. Cách viết một bất biến đủ rõ
+## 4. How to write a sufficiently clear invariant
 
-Một phát biểu tốt cần chỉ ra ít nhất đối tượng, điều kiện, đơn vị, phạm vi và ranh giới áp dụng.
+A well-formed statement must specify at least the subject/object, condition, unit, scope, and enforcement boundary.
 
-### 4.1. Chuyển câu mơ hồ thành mệnh đề kiểm tra được
+### 4.1. Turning vague sentences into verifiable predicates
 
-| Câu còn mơ hồ | Cách cụ thể hóa theo một chính sách giả định |
+| Vague statement | Concrete formulation under an assumed policy |
 | --- | --- |
-| Không được hoàn tiền quá mức | Với mỗi thanh toán và loại tiền, tổng đã hoàn cộng đang dành không vượt ngân sách hoàn đã xác định |
-| Không được tự duyệt | Với mỗi quyết định duyệt được chấp nhận, con người duyệt khác con người lập theo định danh đáng tin |
-| Mã ưu đãi dùng một lần | Với mỗi cặp quyền ưu đãi–chủ thể đủ điều kiện, số lần tiêu quyền thành công không vượt 1 |
-| Đơn phải hợp lệ trước khi giao | Mỗi ý định giao được tiếp nhận phải có căn cứ cấp quyền, đúng nội dung và không vượt lượng còn được phép |
+| Must not over-refund | For each payment and currency, total refunded plus currently reserved does not exceed the defined refund budget |
+| Must not self-approve | For each accepted approval decision, the approving human differs from the requesting human under trusted identities |
+| Promo code is single-use | For each eligible promo entitlement–principal pair, successful redemption count does not exceed 1 |
+| Order must be valid before shipping | Each accepted fulfillment intent must have an authorization basis, matching content, and not exceed remaining allowed quantity |
 
-Ví dụ “một lần” cần đơn vị định danh: một tài khoản, một con người, một đơn hay một chiến dịch? Nếu chính sách chỉ giới hạn tài khoản, không được mô tả như thể nó đã chứng minh giới hạn theo con người.
+For example, "once" needs an identity unit: one account, one human, one order, or one campaign? If the policy only limits per account, do not describe it as though it proves a per-human limit.
 
-### 4.2. Viết rõ điều kiện kích hoạt
+### 4.2. State activation conditions explicitly
 
-Đề nghị `DRAFT` chưa cần có người duyệt. Bất biến có điều kiện có thể là:
+A `DRAFT` request does not yet need an approver. A conditional invariant can be written as:
 
 ```text
-Với mọi đề nghị r:
-  nếu r đang ở trạng thái yêu cầu phê duyệt còn hiệu lực
-  thì tồn tại bằng chứng duyệt hợp lệ gắn đúng phiên bản nội dung.
+For every request r:
+  if r is in a state requiring active approval
+  then valid approval evidence exists bound to the exact content version.
 ```
 
-Nếu không có đề nghị nào đạt trạng thái đó, mệnh đề vẫn đúng nhưng chưa chứng minh luồng duyệt có thể chạy. Đây là lý do phải kiểm tra cả điều kiện được phép và yêu cầu tiến triển.
+If no request ever reaches that state, the predicate holds vacuously without proving the approval flow can run. That is why you must test both permitted conditions and progress requirements.
 
-### 4.3. Dùng đúng nguồn và thời điểm của sự thật
+### 4.3. Use the right source and timing of truth
 
-Giá, chủ sở hữu, tenant, danh tính actor và quyền không được lấy từ dữ liệu client tự khai nếu chúng là căn cứ bảo vệ. Một mệnh đề so sánh hai trường đều do cùng người gọi tùy ý sửa có thể luôn đúng mà không bảo vệ gì.
+Price, owner, tenant, actor identity, and permissions must not be taken from client-supplied data if they serve as protection grounds. A predicate comparing two fields both arbitrarily controlled by the caller can always evaluate to true without protecting anything.
 
-Với quyết định lịch sử, cần phân biệt quyền tại thời điểm quyết định với quyền hiện tại. Việc người duyệt đổi vai trò sau đó không tự chứng minh phê duyệt cũ là sai. Nếu chính sách yêu cầu đóng băng những quyết định chưa thực thi khi thu hồi quyền, hãy mô tả thêm điều kiện đó riêng.
+For historical decisions, distinguish permissions at decision time from current permissions. A user's later role change does not retroactively prove an old approval was invalid. If policy requires freezing unexecuted decisions upon permission revocation, model that condition separately.
 
-OWASP Business Logic Security khuyến nghị ghi rõ các bất biến và xác định nơi thực thi chúng. Bất biến cần đi cùng nguồn dữ liệu và cơ chế bảo vệ tại thao tác, không chỉ xuất hiện trong tài liệu. [Nguồn: OWASP Business Logic Security](https://cheatsheetseries.owasp.org/cheatsheets/Business_Logic_Security_Cheat_Sheet.html).
+OWASP Business Logic Security recommends explicitly documenting invariants and identifying where they are enforced. Invariants must be paired with authoritative data sources and protections at the operation boundary, not left only in documentation. [Source: OWASP Business Logic Security](https://cheatsheetseries.owasp.org/cheatsheets/Business_Logic_Security_Cheat_Sheet.html).
 
-## 5. Ví dụ xuyên suốt: ngân sách tồn kho của một SKU
+## 5. Running example: inventory budget of a single SKU
 
-### 5.1. Chọn giả định của mô hình
+### 5.1. Choosing model assumptions
 
-Giả sử một SKU trong một tenant có 10 đơn vị ban đầu. Trong phạm vi ví dụ không có nhập thêm, mất hàng, điều chỉnh hoặc hàng trả lại. Mỗi reservation được xác nhận hoặc hủy toàn bộ; xử lý từng phần cần mở rộng mô hình.
+Suppose a SKU within a tenant starts with 10 units. Within the example scope, there is no restocking, shrinkage, adjustment, or return. Each reservation is either confirmed or canceled in full; partial handling requires extending the model.
 
-Đặt:
+Let:
 
-- `C`: lượng ban đầu, bằng 10 và không đổi trong ví dụ.
-- `A`: lượng khả dụng.
-- `R`: lượng đang dành cho reservation chưa kết thúc rõ ràng.
-- `F`: lượng đã được ghi nhận sử dụng tại điểm cam kết fulfillment đã định nghĩa.
+- `C`: initial quantity, equal to 10 and constant in this example.
+- `A`: available quantity.
+- `R`: quantity currently held by reservations not yet definitively finalized.
+- `F`: quantity recorded as consumed at the defined fulfillment commitment point.
 
-Các lượng cùng đơn vị sản phẩm, cùng SKU và cùng tenant. Không cộng số lượng khác loại hàng hoặc khác phạm vi.
+All quantities share the same product unit, SKU, and tenant. Do not add quantities across different item types or scopes.
 
-### 5.2. Một tập bất biến thay vì một công thức duy nhất
+### 5.2. A set of invariants instead of a single formula
 
 ```text
-I1 — Miền giá trị:
-  C, A, R, F là số nguyên không âm.
+I1 — Value domain:
+  C, A, R, F are non-negative integers.
 
-I2 — Bảo toàn ngân sách:
+I2 — Budget conservation:
   A + R + F = C.
 
-I3 — Khớp chi tiết:
-  R = tổng quantity của những reservation đang giữ ngân sách
-      thuộc đúng tenant và SKU.
+I3 — Detail reconciliation:
+  R = sum of quantity of reservations currently holding budget
+      for the matching tenant and SKU.
 
-I4 — Liên kết:
-  mỗi reservation gắn với đúng ngân sách được phép;
-  quantity của nó dương và không bị gán tùy ý sang tenant khác.
+I4 — Binding:
+  each reservation is linked to the proper authorized budget;
+  its quantity is positive and cannot be arbitrarily reassigned to another tenant.
 ```
 
-Những trạng thái còn có thể thực hiện hoặc chưa rõ kết quả phải nằm trong tập “đang giữ ngân sách” theo mô hình. Chỉ cộng `ACTIVE` mà bỏ trạng thái đang thực thi sẽ làm số còn lại trông lớn hơn thực tế.
+States that can still execute or have unknown outcomes must remain in the "currently holding budget" set under the model. Summing only `ACTIVE` while omitting in-flight execution states makes remaining stock appear larger than reality.
 
-Tập bất biến có thể cần thêm điều kiện về lượng đã xác nhận, định danh ý định và hiệu ứng ngoài. Bốn điều trên đủ để bắt đầu phân tích ví dụ, chưa phải bảo đảm đầy đủ cho một hệ thống kho phân tán.
+This invariant set may also need conditions on confirmed quantity, intent identity, and external effects. The four conditions above suffice to analyze the example, though they are not a complete guarantee for a distributed warehouse system.
 
-### 5.3. Các giá trị thay đổi nhưng quan hệ được giữ
+### 5.3. Values change while relationships are preserved
 
-| Bước | A | R | F | A + R + F |
+| Step | A | R | F | A + R + F |
 | --- | --- | --- | --- | --- |
-| Khởi tạo | 10 | 0 | 0 | 10 |
-| Giữ 4 | 6 | 4 | 0 | 10 |
-| Xác nhận toàn bộ reservation 4 | 6 | 0 | 4 | 10 |
-| Giữ thêm 2 | 4 | 2 | 4 | 10 |
-| Hủy reservation 2 an toàn | 6 | 0 | 4 | 10 |
+| Initialize | 10 | 0 | 0 | 10 |
+| Reserve 4 | 6 | 4 | 0 | 10 |
+| Confirm full reservation of 4 | 6 | 0 | 4 | 10 |
+| Reserve another 2 | 4 | 2 | 4 | 10 |
+| Safely cancel reservation of 2 | 6 | 0 | 4 | 10 |
 
-Mỗi bước còn phải cập nhật chi tiết reservation để `I3` đúng tại ranh giới quan sát. Giữ được tổng trên một bản ghi nhưng quên cập nhật chi tiết vẫn là vi phạm tập bất biến.
+Each step must also update reservation details so `I3` holds at the observation boundary. Maintaining the total on one record while forgetting to update detail rows still violates the invariant set.
 
-Nếu có nhập kho hoặc trả hàng, không tiếp tục dùng giả định “C cố định” một cách ngầm định. Cần bổ sung nguồn vào/ra hoặc ledger điều chỉnh, quyền thực hiện và công thức bảo toàn tương ứng.
+If restocking or returns are introduced, do not keep assuming "constant C" implicitly. You must add inflow/outflow sources or adjustment ledgers, authorization for those operations, and the corresponding conservation formula.
 
-### 5.4. Phản ví dụ cho một tập điều kiện quá yếu
+### 5.4. Counterexample for an overly weak set of conditions
 
-Giả sử hai request cùng đọc `A = 10`, mỗi request muốn giữ 7. Triển khai sai tính toán trên bản sao rồi ghi giá trị tuyệt đối:
+Suppose two requests concurrently read `A = 10`, each wanting to reserve 7. A flawed implementation computes on a stale copy and writes absolute values:
 
 ```text
-Request X đọc A=10, R=0 và tạo reservation 7.
-Request Y cũng đọc A=10, R=0 và tạo reservation 7.
+Request X reads A=10, R=0 and creates reservation 7.
+Request Y also reads A=10, R=0 and creates reservation 7.
 
-X ghi A=3, R=7.
-Y ghi đè A=3, R=7 theo bản sao cũ.
+X writes A=3, R=7.
+Y overwrites A=3, R=7 based on its stale copy.
 ```
 
-Bộ đếm cuối vẫn không âm và `A + R + F = 10`. Nhưng hai reservation đã nhận tổng 14, trong khi `R = 7`; `I3` bị phá.
+The final counters remain non-negative and `A + R + F = 10`. Yet two reservations were accepted totaling 14 while `R = 7`; `I3` is broken.
 
-Kết luận không phải công thức bảo toàn sai. Nó đúng nhưng chưa đủ để diễn đạt toàn bộ mục tiêu. Cần cả liên kết với các cam kết chi tiết và cơ chế cạnh tranh bảo vệ việc ghi.
+The takeaway is not that the conservation formula is wrong. It is right, but insufficient to express the entire goal. You also need linkage to detail commitments and concurrency control protecting writes.
 
-## 6. Vì sao mọi bước chuyển đều phải bảo toàn bất biến?
+## 6. Why must every transition preserve the invariant?
 
-### 6.1. Hai câu hỏi nền tảng
+### 6.1. Two foundational questions
 
-Một cách đủ để chứng minh mệnh đề `I` được bảo toàn là:
+A sufficient way to prove predicate `I` is preserved is:
 
 ```text
-Khởi đầu:
+Base case:
   Init(S) => I(S)
 
-Bảo toàn qua bước chuyển:
+Preservation across transitions:
   I(S) AND Next(S, command, S') => I(S')
 ```
 
-Từ điểm bắt đầu đúng, mỗi bước đều giữ đúng thì mọi trạng thái đạt được qua các bước đó cũng đúng. Tuy nhiên, không phải mọi invariant mong muốn đều tự đủ mạnh cho chứng minh quy nạp; có thể cần một mệnh đề mạnh hơn `J` được bảo toàn và suy ra `I`. [Nguồn: Leslie Lamport — Inductive Invariance](https://lamport.azurewebsites.net/tla/inductive-invariant.pdf).
+Starting from a valid initial state, if every step preserves the predicate, then every state reachable through those steps is valid. However, not every desired invariant is strong enough on its own for an inductive proof; you may need a stronger predicate `J` that is preserved and implies `I`. [Source: Leslie Lamport — Inductive Invariance](https://lamport.azurewebsites.net/tla/inductive-invariant.pdf).
 
-Trong phát triển thông thường, cách suy nghĩ này dẫn đến hai việc cụ thể: kiểm tra dữ liệu ban đầu và liệt kê đầy đủ các đường ghi có thể làm thay đổi điều kiện.
+In everyday engineering, this way of thinking leads to two concrete tasks: verifying initial data and enumerating all write paths capable of altering the condition.
 
-### 6.2. Minh họa phép giữ hàng
+### 6.2. Illustrating the reserve operation
 
-Với lượng `q`, chọn tiền điều kiện `q > 0` và `A >= q`. Hậu trạng thái của giữ hàng thành công:
+For quantity `q`, choose preconditions `q > 0` and `A >= q`. Post-state of a successful reservation:
 
 ```text
 A' = A - q
@@ -233,7 +233,7 @@ F' = F
 C' = C
 ```
 
-Khi đó:
+Then:
 
 ```text
 A' + R' + F'
@@ -242,19 +242,19 @@ A' + R' + F'
   = C
 ```
 
-Tiền điều kiện giữ `A'` không âm. Để khớp chi tiết, cùng bước còn phải tạo đúng một reservation lượng `q` trong phạm vi tương ứng. Phép biến đổi trên giấy chưa chứng minh được concurrency, quyền người gọi hoặc hiệu ứng ngoài.
+The precondition keeps `A'` non-negative. To match details, the same step must create exactly one reservation of quantity `q` in the corresponding scope. Algebraic manipulation on paper does not yet prove concurrency safety, caller authorization, or external effects.
 
-### 6.3. Kể cả lỗi và đường quản trị cũng là một phần của mô hình
+### 6.3. Errors and admin paths are also part of the model
 
-Các bước cần xem xét gồm tạo, sửa, hủy, xác nhận, retry, worker, import, migration và thao tác vận hành. Nếu một đường ghi trực tiếp bỏ qua kiểm soát, nó vẫn có thể đưa hệ thống tới trạng thái sai.
+Transitions to inspect include create, update, cancel, confirm, retry, worker, import, migration, and operational tools. If a direct write path bypasses controls, it can still drive the system into an invalid state.
 
-Với lệnh bị từ chối trước thay đổi, mong muốn thường là trạng thái nghiệp vụ không đổi. Audit từ chối có thể tăng thêm, nên “không đổi” cần nói rõ là phần trạng thái nào; không được viết công thức bao trùm cả log rồi coi việc ghi log là một vi phạm.
+For commands rejected before mutation, the expectation is usually that business state remains unchanged. Rejection audit records may grow, so "unchanged" should specify which slice of state; do not write a formula spanning the audit log and treat writing an audit log as a violation.
 
-Nếu dữ liệu hiện có đã sai, một hàm mới giữ bất biến khi đầu vào đúng không tự chữa được trạng thái ban đầu. Cần kế hoạch kiểm tra, đối soát và sửa dữ liệu có bằng chứng trước khi tuyên bố toàn bộ trạng thái đã đáp ứng điều kiện.
+If existing data is already corrupted, a new function that preserves invariants on valid inputs will not heal the initial state. You need a plan to inspect, reconcile, and repair data with evidence before declaring the entire state compliant.
 
-## 7. Ví dụ Java: bảo vệ bất biến cục bộ bằng kiểu giá trị
+## 7. Java example: protecting local invariants with a value type
 
-Đoạn mã sau biểu diễn phần số học `I1` và `I2`. Nó không quản lý reservation chi tiết, danh tính actor hoặc đồng bộ cơ sở dữ liệu.
+The following snippet represents the arithmetic portion `I1` and `I2`. It does not manage detail reservations, actor identity, or database synchronization.
 
 ```java
 public record InventoryBudget(
@@ -291,19 +291,19 @@ public record InventoryBudget(
 }
 ```
 
-`new InventoryBudget(10, 10, 0, 0).reserve(4)` tạo giá trị có `available = 6`, `reserved = 4`. Dành thêm 7 từ giá trị đó bị từ chối. `new InventoryBudget(10, 3, 6, 0)` cũng bị từ chối vì tổng chỉ là 9.
+`new InventoryBudget(10, 10, 0, 0).reserve(4)` produces a value with `available = 6`, `reserved = 4`. Reserving another 7 from that value is rejected. `new InventoryBudget(10, 3, 6, 0)` is also rejected because the sum is only 9.
 
-Constructor kiểm tra trạng thái và phương thức diễn đạt một phép chuyển có tiền điều kiện rõ. `Math.addExact` phát hiện tràn số thay vì để phép cộng vòng qua miền `long`; lớp ứng dụng cần xử lý lỗi trước khi lưu hoặc phát tác dụng.
+The constructor validates state and the method expresses a transition with explicit preconditions. `Math.addExact` detects overflow instead of letting addition wrap around `long`; the application layer must handle the error before persisting or emitting side effects.
 
-Không bind request trực tiếp vào kiểu miền để cho client tự khai lượng ban đầu hay lượng đã thực hiện. Dữ liệu đó phải đến từ nguồn nội bộ đáng tin.
+Do not bind client requests directly to the domain type so clients can supply initial or fulfilled quantities. That data must come from trusted internal sources.
 
-Hai bản sao Java có thể cùng vượt qua kiểm tra cục bộ trên dữ liệu cũ. Vì thế, đoạn mã không chứng minh `I3` hoặc an toàn trước hai tiến trình. Không nên mô tả nó như toàn bộ kiểm soát giữ hàng.
+Two Java instances can both pass local checks on stale data. Therefore, this snippet does not prove `I3` or safety across two concurrent processes. It should not be described as the complete reservation control.
 
-## 8. Ràng buộc dữ liệu và tính nguyên tử
+## 8. Data constraints and atomicity
 
-### 8.1. Những bất biến có thể diễn đạt trên một dòng
+### 8.1. Invariants expressible on a single row
 
-Ví dụ schema PostgreSQL cho ngân sách đang xét:
+PostgreSQL schema example for the budget under consideration:
 
 ```sql
 CREATE TABLE inventory_budget (
@@ -328,13 +328,13 @@ CREATE TABLE inventory_budget (
 );
 ```
 
-`NOT NULL` là một phần của đặc tả, không phải chi tiết trang trí. Trong PostgreSQL, `CHECK` không tự chặn giá trị null chỉ vì biểu thức có phép so sánh. Đồng thời, `CHECK` thông thường không bảo vệ điều kiện tổng tham chiếu các dòng khác; cần công cụ thích hợp cho từng dạng quan hệ. [Nguồn: PostgreSQL Constraints](https://www.postgresql.org/docs/current/ddl-constraints.html).
+`NOT NULL` is part of the specification, not decorative detail. In PostgreSQL, `CHECK` does not automatically reject null values merely because an expression contains comparisons. Moreover, ordinary `CHECK` constraints do not protect sum conditions referencing other rows; choose appropriate mechanisms for each kind of relation. [Source: PostgreSQL Constraints](https://www.postgresql.org/docs/current/ddl-constraints.html).
 
-Schema trên chưa bảo đảm bộ đếm khớp reservation. Khóa ngoại có thể bảo vệ liên kết tồn tại và đúng tenant khi thiết kế phù hợp; nó không tự chứng minh tổng reservation bằng `reserved_quantity`.
+The schema above does not guarantee counters match reservations. Foreign keys can protect existence and tenant alignment when designed properly; they do not automatically prove the sum of reservations equals `reserved_quantity`.
 
-### 8.2. Kiểm tra và ghi phải cùng bảo vệ một quyết định
+### 8.2. Check and write must jointly guard a decision
 
-Một cập nhật có điều kiện cho phần ngân sách:
+A conditional update for the budget portion:
 
 ```sql
 UPDATE inventory_budget
@@ -346,186 +346,186 @@ WHERE tenant_id = :trusted_tenant_id
   AND available_quantity >= :quantity;
 ```
 
-Chỉ tiếp tục nếu `affectedRows = 1`. Cần chèn reservation và ghi những dữ liệu bắt buộc trong cùng transaction; nếu bước sau thất bại, rollback phần ngân sách đã chuyển.
+Proceed only if `affectedRows = 1`. Insert the reservation and write required data within the same transaction; if a later step fails, roll back the budget shift.
 
-Các phương án khóa, cập nhật có điều kiện, optimistic locking hoặc mức cô lập phù hợp phải được chọn theo bất biến cần giữ. Chỉ thêm một annotation transaction không tự loại bỏ mọi lịch chạy sai.
+Locking, conditional updates, optimistic locking, or appropriate isolation levels must be chosen according to the invariant being preserved. Merely adding a transaction annotation does not eliminate all invalid interleavings.
 
-### 8.3. Phân biệt ranh giới nghiệp vụ với lúc kiểm tra constraint
+### 8.3. Distinguish business boundaries from constraint check timing
 
-Một invariant liên kết nhiều dòng có thể được yêu cầu ở trạng thái commit, trong khi phần cài đặt phải qua nhiều câu lệnh. Cần kiểm soát cách những câu lệnh đó được nhóm và cách các bên khác quan sát.
+An invariant linking multiple rows may be required at commit time, whereas implementation spans multiple statements. You must control how those statements are grouped and how other observers see them.
 
-Không suy ra rằng mọi constraint đều được hoãn đến commit. Loại ràng buộc và cấu hình cơ sở dữ liệu quyết định thời điểm kiểm tra. Trong ví dụ, cập nhật đồng thời hai bộ đếm bằng một câu lệnh giữ công thức trên dòng; việc khớp reservation cần cơ chế nhất quán bổ sung.
+Do not assume every constraint is deferred until commit. Constraint type and database configuration determine when checks run. In the example, updating both counters in one statement preserves the row-level formula; matching reservations requires additional consistency mechanisms.
 
-Đối soát cũng cần một ảnh chụp nhất quán. Đọc bộ đếm ở một thời điểm rồi đọc tổng chi tiết ở thời điểm khác có thể báo chênh lệch dù từng trạng thái commit đều đúng. Ngược lại, đọc từ cache trễ không đủ để kết luận nguồn dữ liệu chính đã vi phạm.
+Reconciliation also needs a consistent snapshot. Reading counters at one time and reading detail sums at another can report discrepancies even when every committed state is valid. Conversely, reading from a stale cache is insufficient to conclude the primary data source violated the invariant.
 
-## 9. Bất biến bảo mật còn liên quan đến actor, trạng thái và danh tính thao tác
+## 9. Security invariants also involve actors, state, and operation identity
 
-### 9.1. Quyền gọi là điều kiện trên một bước; lịch sử đúng cần bằng chứng
+### 9.1. Call authorization is a step condition; valid history requires evidence
 
-Quy tắc “actor phải được phép duyệt đối tượng này” được đánh giá khi tiếp nhận hoặc thực hiện một bước. Để diễn đạt mục tiêu tương ứng thành mệnh đề về trạng thái, có thể đưa các quyết định được chấp nhận và bằng chứng của chúng vào mô hình:
+The rule "the actor must be authorized to approve this object" is evaluated when accepting or executing a step. To express the corresponding goal as a state predicate, accepted decisions and their evidence can be included in the model:
 
 ```text
-Với mọi quyết định duyệt đã được chấp nhận:
-  có căn cứ quyền áp dụng cho đúng actor, hành động,
-  tenant và đối tượng theo chính sách tại thời điểm quyết định;
-  người duyệt không phải người lập nếu chính sách yêu cầu;
-  nội dung được thực hiện khớp nội dung đã được chấp nhận.
+For every accepted approval decision:
+  an authorization basis exists for the exact actor, action,
+  tenant, and object under the policy at decision time;
+  the approver is not the requester if policy requires;
+  the executed content matches the approved content.
 ```
 
-Không chỉ kiểm tra `approvedBy IS NOT NULL`. Một giá trị không rỗng không chứng minh người đó có quyền hoặc quá trình không bỏ bước.
+Do not merely check `approvedBy IS NOT NULL`. A non-null value does not prove that person had permission or that the workflow did not skip steps.
 
-Bằng chứng cũng phải được tạo và bảo vệ bởi cơ chế đáng tin. Nếu client được tự điền toàn bộ dữ liệu “đã duyệt”, việc bản ghi đủ trường không tạo ra bảo đảm bảo mật.
+Evidence must also be generated and protected by trusted mechanisms. If the client can supply all "approved" fields itself, a fully populated record provides no security guarantee.
 
-### 9.2. Trạng thái cuối không chứng minh thứ tự đã đúng
+### 9.2. Final state does not prove the order of steps was valid
 
-Một bản ghi `PAID` hoặc `APPROVED` có thể có đầy đủ trường nhưng được tạo từ một bước chuyển trái phép. Enum giới hạn tên trạng thái, không tự giới hạn đồ thị chuyển trạng thái.
+A `PAID` or `APPROVED` record can have every field populated yet have been created by an unauthorized transition. An enum restricts state names, not the state transition graph.
 
-Cần mô hình thao tác có điều kiện, chẳng hạn chỉ `SUBMITTED` mới được duyệt, và bằng chứng cần thiết để xác minh nguồn của quyết định. Khi cho phép sửa nội dung sau duyệt, phải mô hình việc vô hiệu hóa hoặc thay thế quyết định theo chính sách.
+You need conditional transition models, such as allowing approval only from `SUBMITTED`, and evidence to verify the decision's provenance. When editing content after approval is permitted, model invalidation or replacement of the decision according to policy.
 
-### 9.3. At-most-once không đồng nghĩa mọi request chỉ được gửi một lần
+### 9.3. At-most-once does not mean every request is sent only once
 
-Một bất biến có thể là:
+An invariant can be:
 
 ```text
-Với mỗi ý định nghiệp vụ được định danh:
-  số tác dụng nghiệp vụ được chấp nhận không vượt 1.
+For every identified business intent:
+  the number of accepted business effects does not exceed 1.
 ```
 
-Client có thể retry nhiều lần và nhận lại kết quả mà không vi phạm. Định danh ý định, phạm vi khóa và tác dụng cần được định nghĩa; không coi mọi request có khóa mới là một quyền mới được cấp.
+A client can retry multiple times and receive the result back without violating the invariant. Intent identity, key scope, and effect must be defined; do not treat every request with a new key as a newly granted entitlement.
 
-Điều kiện “không quá một lần” là một giới hạn an toàn. Muốn “cuối cùng thực hiện được một lần” còn cần khả năng tiến triển và phục hồi. Việc nhà cung cấp có thể nhận nhiều lần gửi lệnh nhưng chống hiệu ứng trùng khác với tuyên bố mạng chỉ giao một thông điệp duy nhất.
+"At-most-once" is a safety bound. Achieving "eventually executed once" also requires liveness and recovery. A provider accepting multiple deliveries while deduplicating effects differs from claiming the network delivers each message only once.
 
-### 9.4. Dữ liệu không đổi chưa chứng minh thao tác đọc an toàn
+### 9.4. Unchanged data does not prove read operations are safe
 
-Một endpoint có thể trả dữ liệu của tenant khác mà không ghi database. Nếu mô hình chỉ gồm các bảng dữ liệu và kiểm tra tổng bộ đếm, nó sẽ không thấy vi phạm tiết lộ.
+An endpoint can return another tenant's data without writing to the database. If the model includes only database tables and counter sum checks, it will miss confidentiality violations.
 
-Để phân tích mục tiêu đó, cần đưa kết quả quan sát, người nhận và quan hệ được phép vào mô hình hành vi hoặc trạng thái mở rộng. Kiểm thử cần kiểm tra nội dung phản hồi và quyền đọc, không chỉ xác nhận dữ liệu chưa bị sửa.
+To analyze that goal, include observed outputs, recipients, and permitted relationships in the behavioral or extended state model. Tests must inspect response contents and read permissions, not merely assert data was not modified.
 
-## 10. Thời gian và hệ thống phân tán làm thay đổi điều phải mô hình hóa
+## 10. Time and distributed systems change what must be modeled
 
-### 10.1. Thời gian không tự bảo toàn điều kiện
+### 10.1. Time does not enforce conditions on its own
 
-Một dòng `expiresAt` không tự khiến reservation ngừng tồn tại hoặc trả hàng về kho. Nếu chính sách cho hết hạn, cần bước chuyển và chủ thể thực hiện bước đó.
+An `expiresAt` column does not cause a reservation to cease existing or return stock to inventory by itself. If policy allows expiration, there must be a transition step and an actor executing it.
 
-“Reservation hết hạn cuối cùng được giải quyết” là yêu cầu tiến triển, cần những giả định như worker có cơ hội chạy và các phụ thuộc cần thiết có thể phục hồi. Nếu có yêu cầu thời gian cụ thể, phải mô hình đồng hồ, ngưỡng và ranh giới quan sát tương ứng; không chỉ thêm timestamp rồi coi đã bảo đảm.
+"Expired reservations are eventually resolved" is a liveness requirement, needing assumptions such as workers having an opportunity to run and required dependencies being recoverable. If strict timing bounds exist, model the clock, thresholds, and observation boundaries accordingly; do not just add a timestamp and assume protection.
 
-Đối với quyền truy cập có thời hạn, kiểm tra hiệu lực ở thời điểm quyết định theo hợp đồng. Nếu muốn ngăn thao tác sau một lần thu hồi, cần quy định thời điểm thu hồi có hiệu lực và cách phối hợp với công việc đang chạy.
+For time-bounded permissions, check validity at the contract's decision time. To prevent operations after a revocation, define when revocation takes effect and how it coordinates with in-flight work.
 
-### 10.2. Kết quả bên ngoài chưa rõ phải là một trạng thái có chủ đích
+### 10.2. Unknown external outcomes must be an intentional state
 
-Giả sử hệ thống đã gửi lệnh fulfillment nhưng mất phản hồi. Bên ngoài có thể đã xử lý. Nếu nội bộ tự hủy reservation và trả hàng về khả dụng, người khác có thể dùng lại tài nguyên đã được cam kết.
+Suppose the system sent a fulfillment command and lost the response. The external system may have processed it. If internally you automatically cancel the reservation and return stock to available, someone else may reuse already committed resources.
 
-Vì vậy, mô hình cần giữ phần đang thực thi/chưa rõ trong ngân sách thích hợp, liên kết với ý định bền vững và có đường tra cứu hoặc đối soát. Chỉ giải phóng khi có căn cứ phù hợp rằng tác dụng không còn có thể xảy ra, hoặc đi qua một luồng bù được định nghĩa.
+Therefore, the model must keep in-flight/unknown portions in the appropriate budget bucket, linked to a durable intent and equipped with a query or reconciliation path. Release only with proper evidence that the effect can no longer happen, or proceed through a defined compensation workflow.
 
-Transaction trong một database không tự bao trùm tác dụng bên ngoài. Bảo đảm chống trùng ở bên nhận, định danh ổn định và khả năng phục hồi là những phần phải được đưa vào giả định hoặc thiết kế.
+A single database transaction does not encompass external side effects. Deduplication guarantees at the receiver, stable identifiers, and recoverability must be explicitly placed into assumptions or design.
 
-### 10.3. Phân biệt trạng thái nguồn với hình chiếu có thể trễ
+### 10.3. Distinguish source state from stale projections
 
-Một màn hình báo cáo có thể chậm cập nhật lượng hàng đang giữ. Có thể chấp nhận điều đó nếu nó không phải nguồn cấp quyền giữ hàng và độ trễ phù hợp hợp đồng.
+A reporting screen may lag in updating reserved quantities. That can be acceptable if it is not the authority granting reservations and the lag fits the contract.
 
-Ngược lại, không được dùng cùng lý do “eventual consistency” để cho hai nơi cấp cùng một nguồn hàng vượt giới hạn cứng rồi hứa đối soát sau. Nếu cần phân tán cấp quyền, phải có thiết kế phân bổ ngân sách hoặc giao thức phối hợp giữ được mục tiêu an toàn đã chọn.
+Conversely, do not invoke "eventual consistency" to let two places allocate from the same inventory beyond a hard limit with a promise to reconcile later. If allocation must be distributed, design budget partitioning or a coordination protocol that preserves the chosen safety goal.
 
-Một quan hệ chỉ hội tụ trở lại sau sự cố không phải bất biến đúng trong toàn bộ khoảng sai lệch của mô hình đó. Có thể đặc tả quan hệ hội tụ riêng và giữ một bất biến mạnh hơn trên nguồn quyền có thẩm quyền.
+A relationship that only converges back after an incident is not an invariant throughout the divergence window of that model. You can specify eventual convergence separately while enforcing a stronger invariant on the authoritative source of truth.
 
-## 11. Kiểm chứng bằng phản ví dụ và các tầng kiểm thử
+## 11. Verification via counterexamples and testing layers
 
-### 11.1. Một phản ví dụ đủ bác bỏ mệnh đề được cho là luôn đúng
+### 11.1. One counterexample suffices to refute an "always true" claim
 
-Nếu tồn tại một trạng thái đạt được làm `I` sai, cần tìm chuỗi ngắn dẫn tới nó:
+If a reachable state makes `I` false, find a short trace leading to it:
 
 ```text
-Trạng thái ban đầu
-  → lệnh hoặc bước 1
-  → bước 2
+Initial state
+  → command or step 1
+  → step 2
   → ...
-  → trạng thái I(S) = false
+  → state where I(S) = false
 ```
 
-Chuỗi đó có thể cho thấy code sai, giả định môi trường sai hoặc phát biểu bất biến chưa đúng chính sách. Đừng sửa một test để bỏ trạng thái khó mà không giải thích vì sao trạng thái đó thật sự không thể xảy ra.
+That trace can reveal buggy code, invalid environment assumptions, or an invariant statement misaligned with policy. Never modify a test to discard an inconvenient state without explaining why that state genuinely cannot occur.
 
-### 11.2. Ma trận kiểm thử cho mô hình tồn kho
+### 11.2. Test matrix for the inventory model
 
-| Tình huống | Điều cần kiểm tra |
+| Scenario | What to verify |
 | --- | --- |
-| Khởi tạo 10 khả dụng, các lượng khác bằng 0 | Miền giá trị và tổng đúng |
-| Khởi tạo tổng thành phần khác lượng ban đầu | Bị từ chối hoặc được phát hiện trước khi dùng như trạng thái đúng |
-| Giữ một lượng hợp lệ | Bộ đếm và reservation chi tiết cùng thay đổi đúng |
-| Giữ đúng lượng còn lại | Đạt biên hợp lệ, không bị từ chối do dùng sai phép so sánh |
-| Giữ vượt lượng còn lại | Không thay đổi ngân sách hoặc tạo reservation thành công |
-| Giữ lượng 0, âm hoặc quá giới hạn kiểu | Bị chặn theo hợp đồng; không trông chờ công thức tổng tự bắt mọi lỗi |
-| Hai request cùng tranh lượng cuối | Không có tổng reservation vượt ngân sách |
-| Ghi chi tiết thất bại sau cập nhật bộ đếm | Toàn bộ thay đổi liên quan rollback |
-| Xác nhận hoặc hủy được gửi lại | Không tiêu hoặc trả cùng lượng hai lần |
-| Hủy cạnh tranh với xác nhận | Chỉ một kết quả hợp lệ thắng; các lượng vẫn khớp chi tiết |
-| Thay tenant/SKU bằng đối tượng ngoài quyền | Không tác động nguồn khác; không lộ dữ liệu ngoài phạm vi |
-| Tác dụng ngoài đã xảy ra nhưng phản hồi mất | Không giải phóng tùy tiện phần đang dành |
-| Import, migration hoặc công cụ vận hành ghi dữ liệu | Cùng đặc tả được áp dụng hoặc có quy trình chuyển đổi rõ ràng |
-| Mọi request bị chặn để giữ số liệu | Phát hiện thiếu chức năng qua test thao tác hợp lệ và yêu cầu tiến triển |
+| Initialize 10 available, others 0 | Value domain and sum are valid |
+| Initialize component sum differing from initial quantity | Rejected or detected before being used as valid state |
+| Reserve a valid quantity | Counters and detail reservations update together properly |
+| Reserve exact remaining quantity | Valid boundary succeeds, not rejected by off-by-one comparison |
+| Reserve exceeding remaining quantity | Budget unchanged and no reservation created |
+| Reserve 0, negative, or type-overflow quantity | Blocked per contract; do not rely on sum formula alone to catch all errors |
+| Two requests competing for final stock | Total reservations do not exceed budget |
+| Detail insert fails after counter update | All related changes roll back |
+| Confirm or cancel retried | Does not consume or return the same quantity twice |
+| Cancel racing with confirm | Only one valid outcome wins; quantities match details |
+| Substitute tenant/SKU with unauthorized object | Other sources untouched; no out-of-scope data leaked |
+| External effect occurred but response lost | Reserved amount is not arbitrarily released |
+| Import, migration, or ops tool writing data | Same specification enforced or explicit transition workflow applied |
+| Every request blocked to preserve numbers | Missing functionality caught via valid-operation and liveness tests |
 
-### 11.3. Mỗi phương pháp chứng minh được những điều khác nhau
+### 11.3. Different methods prove different things
 
-**Kiểm thử đơn vị** phù hợp với constructor, phép chuyển số học, điều kiện actor và máy trạng thái trên dữ liệu được kiểm soát.
+**Unit tests** fit constructors, arithmetic transitions, actor conditions, and state machines on controlled data.
 
-**Kiểm thử tích hợp** xác minh ràng buộc, transaction, rollback và cạnh tranh ở cơ sở dữ liệu thật. Cần kết nối/giao dịch độc lập và điểm đồng bộ; một mock luôn thực hiện tuần tự không chứng minh lịch chạy cạnh tranh an toàn.
+**Integration tests** verify constraints, transactions, rollbacks, and contention on a real database. Independent connections/transactions and synchronization points are required; a mock that executes sequentially does not prove concurrent schedules are safe.
 
-**Kiểm thử sinh dữ liệu hoặc chuỗi thao tác** có thể tạo nhiều thứ tự giữ, hủy, xác nhận, retry rồi kiểm tra bất biến sau mỗi bước quan sát. Khi thất bại, giảm chuỗi về phản ví dụ nhỏ để hiểu nguyên nhân.
+**Property-based or operation-sequence tests** can generate varied orders of reserve, cancel, confirm, and retry while checking invariants after each observation step. On failure, shrink the sequence to a minimal counterexample to understand the root cause.
 
-**Model checking hoặc chứng minh hình thức** có thể phân tích mô hình có các giả định xác định. Kết quả trên một mô hình hữu hạn chưa tự chứng minh mọi triển khai Java, cấu hình database hoặc hệ thống ngoài đều tương đương với mô hình.
+**Model checking or formal proofs** can analyze a model under defined assumptions. Results on a finite model do not by themselves prove every Java implementation, database configuration, or external system matches the model.
 
-Một số test vượt qua không chứng minh mệnh đề đúng với mọi trạng thái và mọi lịch chạy. Tuy nhiên, phản ví dụ tìm được là bằng chứng cụ thể cần xử lý. Các ví dụ kiểm thử trong bài là đặc tả học tập, chưa phải báo cáo chạy thử một triển khai.
+Passing some tests does not prove the predicate holds for all states and all schedules. However, any counterexample found is concrete evidence that must be addressed. The test examples in this lesson are learning specifications, not test reports from an actual implementation.
 
-## 12. Mẫu đặc tả invariant và những sai lầm cần tránh
+## 12. Invariant specification template and common pitfalls
 
-### 12.1. Mẫu có thể dùng cho một bất biến mới
+### 12.1. Template for a new invariant
 
 ```text
-Mã và mục tiêu:
-  INV-... bảo vệ tài sản, quyền hoặc quyết định nào?
+ID and goal:
+  INV-... protects which asset, permission, or decision?
 
-Mô hình và phạm vi:
-  Đối tượng, tenant, đơn vị, loại tiền hoặc đơn vị số lượng nào?
-  Những biến, quan hệ và bằng chứng nào thuộc trạng thái?
+Model and scope:
+  Which object, tenant, unit, currency, or quantity unit?
+  Which variables, relationships, and evidence belong to the state?
 
-Mệnh đề:
-  Phát biểu tự nhiên và biểu thức có thể kiểm tra.
-  Nếu có điều kiện kích hoạt, nêu rõ điều kiện đó.
+Predicate:
+  Natural-language statement and verifiable expression.
+  If there is an activation condition, state it explicitly.
 
-Ranh giới quan sát:
-  Sau phương thức, transaction hay bước giao thức nào?
-  Nguồn sự thật và hình chiếu có độ trễ được phân biệt ra sao?
+Observation boundary:
+  After which method, transaction, or protocol step?
+  How are the source of truth and lagged projections distinguished?
 
-Khởi đầu và giả định:
-  Dữ liệu ban đầu được xác minh thế nào?
-  Những khả năng môi trường hoặc hệ thống ngoài nào đang được giả định?
+Initialization and assumptions:
+  How is initial data verified?
+  Which environment or external system capabilities are assumed?
 
-Các bước phải bảo toàn:
-  Tạo, sửa, hủy, xác nhận, retry, worker, import và quản trị.
+Transitions that must preserve it:
+  Create, update, cancel, confirm, retry, worker, import, and admin.
 
-Cơ chế thực thi:
-  Điểm quyết định, quyền theo đối tượng, transaction,
-  ràng buộc, khóa/phiên bản và idempotency liên quan.
+Enforcement mechanisms:
+  Decision points, object-level authorization, transactions,
+  constraints, locks/versions, and relevant idempotency.
 
-Phản ví dụ và kiểm thử:
-  Chuỗi nào có thể làm mệnh đề sai?
-  Trường hợp được phép, biên, cạnh tranh và lỗi được kiểm tra thế nào?
+Counterexamples and testing:
+  Which sequences could falsify the predicate?
+  How are valid, boundary, contention, and failure cases tested?
 
-Quan sát và xử lý vi phạm:
-  Dữ liệu nào phát hiện được lệch?
-  Ai được đối soát/khắc phục và bằng chứng nào phải được giữ?
+Observation and violation handling:
+  Which data detects drift?
+  Who reconciles/remediates and what evidence must be retained?
 ```
 
-### 12.2. Những phát biểu dễ gây hiểu nhầm
+### 12.2. Misleading statements to avoid
 
-| Phát biểu | Vấn đề cần sửa |
+| Statement | Issue to correct |
 | --- | --- |
-| “Đã validate request nên invariant được giữ” | Request đúng chưa chứng minh quan hệ dữ liệu, thứ tự và cạnh tranh đúng |
-| “Có CHECK nên mọi quy tắc đều được bảo vệ” | Cần biết phạm vi, null, quan hệ nhiều dòng và thời điểm kiểm tra |
-| “Dùng transaction là đủ” | Cần chọn cách đồng bộ và ràng buộc phù hợp từng bất biến |
-| “Trạng thái cuối đẹp nên quy trình đúng” | Có thể đã bỏ bước hoặc tạo tác dụng trái phép trước đó |
-| “Sau đó sửa lại là vẫn luôn đúng” | Một vi phạm đã quan sát được không biến mất khỏi lịch sử vì có bù |
-| “Số dư/tồn kho luôn không âm trong mọi sản phẩm” | Sản phẩm có thấu chi hoặc backorder cần mô hình và giới hạn khác |
-| “Test pass nghĩa là đã chứng minh mọi trường hợp” | Phải nêu phạm vi dữ liệu, lịch chạy, mô hình và giả định đã kiểm tra |
+| "Request is validated so invariant is preserved" | Valid request does not prove data relationships, ordering, or concurrency are valid |
+| "CHECK constraint protects all rules" | Must consider scope, nulls, multi-row relations, and check timing |
+| "Using a transaction is enough" | Must choose synchronization and constraints suited to each invariant |
+| "Final state looks clean so workflow was valid" | Steps may have been skipped or unauthorized effects triggered earlier |
+| "Fixing it afterward means it was always true" | An observed violation does not disappear from history because compensation ran |
+| "Balance/inventory is always non-negative in every product" | Products with overdraft or backorder need different models and limits |
+| "Tests pass means every case is proven" | Must state data scope, schedules, model, and assumptions tested |
 
-Nếu nghiệp vụ thay đổi, có thể cần sửa đặc tả và chuyển dữ liệu theo chính sách mới. Điều đó khác với âm thầm bỏ một điều kiện khi gặp lỗi. Một ngoại lệ cũng phải được biểu diễn trong mô hình, không trở thành đường ghi không có quy tắc.
+If business rules change, you may need to update the specification and migrate data under the new policy. That differs from silently dropping a condition when errors occur. Exceptions must also be modeled explicitly rather than becoming unguarded write paths.
 
-Định nghĩa invariant rõ ràng tạo một tiêu chí chung cho thiết kế, triển khai và kiểm thử: **điều gì phải đúng, trên phạm vi nào, ở những trạng thái quan sát nào và nhờ những bước bảo toàn nào**. Khi tiêu chí đó có dữ liệu và bằng chứng tương ứng, nhóm phát triển mới có thể đánh giá một thay đổi đã giữ được an toàn nghiệp vụ đến đâu.
+A clear invariant definition creates a shared criterion for design, implementation, and testing: **what must hold, over which scope, at which observable states, and through which preserving transitions**. Only when that criterion is backed by corresponding data and evidence can a team evaluate how well a change preserves business safety.

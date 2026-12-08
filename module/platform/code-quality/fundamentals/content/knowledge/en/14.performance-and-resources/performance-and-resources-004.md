@@ -1,81 +1,81 @@
-# Chi phí tính toán, cấp phát, I/O và chờ
+# Costs of Computation, Allocation, I/O, and Waiting
 
-Trong module `CODE_QUALITY_FUNDAMENTALS`, chất lượng mã nguồn không chỉ nằm ở việc chương trình trả kết quả đúng, mà còn ở mức độ **đáng tin cậy, dễ hiểu và dễ thay đổi** khi vận hành với khối lượng công việc thực tế. Ở chương **Hiệu năng và tài nguyên**, việc phân biệt **chi phí tính toán**, **cấp phát bộ nhớ**, **I/O** và **chờ đợi** giúp người phát triển xác định nguyên nhân làm một chức năng chậm hoặc tiêu tốn tài nguyên, thay vì tối ưu theo cảm giác.
+In the `CODE_QUALITY_FUNDAMENTALS` module, code quality lies not only in returning the right result, but also in how **reliable, understandable, and easy to change** the code is when operating under real workloads. In the **Performance and Resources** chapter, distinguishing **computation cost**, **memory allocation**, **I/O**, and **waiting** helps developers pinpoint why a feature is slow or resource-heavy, rather than optimizing by intuition.
 
-Một API mất 400 ms không có nghĩa CPU đã tính toán trong 400 ms. Trong khoảng thời gian đó, luồng xử lý có thể chỉ sử dụng CPU 15 ms, còn lại đợi kết nối cơ sở dữ liệu, truy vấn SQL, phản hồi từ dịch vụ khác hoặc một khóa đang bị giữ. Ngược lại, một tác vụ xử lý hàng triệu bản ghi có thể gần như không gọi mạng nhưng sử dụng nhiều CPU, liên tục tạo đối tượng tạm và gây áp lực lên bộ thu gom rác.
+An API taking 400 ms does not mean the CPU spent 400 ms computing. During that span, the handling thread might have used the CPU for only 15 ms, spending the rest waiting for a database connection, an SQL query, another service's response, or a held lock. Conversely, a job processing millions of records might make almost no network calls while heavily consuming CPU, continuously allocating temporary objects, and pressuring the garbage collector.
 
-**Mục tiêu bài học** là xây dựng cách suy luận từ công việc của chương trình đến tài nguyên bị sử dụng, thu thập bằng chứng đo lường, rồi chọn thay đổi có lợi ích rõ ràng mà vẫn giữ tính đúng đắn.
+**Lesson goal:** build a habit of reasoning from program work to consumed resources, gathering measurement evidence, and choosing changes with clear benefits that preserve correctness.
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-- Phân biệt thời gian thực tế của yêu cầu (*wall-clock latency*) với thời gian CPU, chờ và hoạt động I/O.
-- Nhận biết chi phí thuật toán, tạo đối tượng, GC, truy vấn DB, mạng, khóa và hàng đợi trong ứng dụng Java.
-- Phân tích một ví dụ chậm vì lặp gọi dữ liệu ngoài và thiết kế phương án tải theo lô.
-- Hiểu vì sao tối ưu một điểm nhỏ có thể không cải thiện hiệu năng tổng thể.
-- Dùng đo lường, tracing, profiler và kiểm thử tải để kiểm chứng một giả thuyết tối ưu.
-- Đánh đổi hiệu năng với bộ nhớ, tính đúng đắn, độ phức tạp và khả năng phục hồi.
+- Distinguish request elapsed time (*wall-clock latency*) from CPU time, waiting, and I/O activity.
+- Recognize algorithmic costs, object creation, GC, DB queries, network calls, locks, and queues in Java applications.
+- Analyze an example slowed by repeated external lookups and design a batched loading approach.
+- Understand why optimizing a small point may fail to improve overall performance.
+- Use metrics, tracing, profilers, and load tests to verify an optimization hypothesis.
+- Weigh performance trade-offs against memory, correctness, complexity, and resilience.
 
-## 1. Thời gian phản hồi không chỉ là thời gian tính toán
+## 1. Response Time Is Not Just Computation Time
 
-Khi người dùng nhấn “Thanh toán”, thời gian họ cảm nhận là khoảng từ lúc bắt đầu gửi yêu cầu đến lúc nhận được phản hồi có ý nghĩa. Khoảng này thường gồm nhiều phần việc:
+When a user clicks "Checkout", the perceived time is the span from sending the request until receiving a meaningful response. That span usually comprises multiple kinds of work:
 
-| Nhóm chi phí | Hoạt động điển hình | Nguồn lực hoặc rủi ro chính |
+| Cost Category | Typical Activities | Key Resource or Risk |
 | --- | --- | --- |
-| **Tính toán (CPU)** | Lọc, sắp xếp, mã hóa, xác thực, tính giá, phân tích dữ liệu | Thời gian xử lý CPU, thuật toán và khả năng chạy song song |
-| **Cấp phát và quản lý bộ nhớ** | Tạo danh sách/chuỗi/đối tượng tạm, giữ cache, giải phóng rác | Heap, tốc độ cấp phát, GC, thời gian dừng và áp lực bộ nhớ |
-| **I/O (Input/Output)** | Đọc file, truy vấn DB, gọi HTTP, ghi log, gửi dữ liệu | Độ trễ thiết bị/mạng, băng thông, số lượt giao tiếp |
-| **Chờ (waiting)** | Chờ khóa, hàng đợi executor, connection pool, kết quả I/O, điều kiện đồng bộ | Tranh chấp, độ dài hàng đợi, giới hạn song song và timeout |
+| **Computation (CPU)** | Filtering, sorting, encryption, validation, pricing, data parsing | CPU processing time, algorithms, and parallelizability |
+| **Memory allocation & management** | Creating temporary lists/strings/objects, holding caches, reclaiming garbage | Heap, allocation rate, GC, pause times, and memory pressure |
+| **I/O (Input/Output)** | File reads, DB queries, HTTP calls, logging, data transmission | Device/network latency, bandwidth, number of round trips |
+| **Waiting** | Waiting on locks, executor queues, connection pools, I/O results, synchronization | Contention, queue depth, concurrency limits, and timeouts |
 
-**I/O và chờ thường chồng lấp trong cách quan sát.** Một luồng đang chờ kết quả HTTP là thời gian chờ do I/O, không phải hai khoản cộng độc lập “thời gian mạng + thời gian chờ mạng”. GC cũng vừa tiêu thụ CPU của JVM vừa có thể làm tác vụ ứng dụng bị trì hoãn. Vì vậy, tránh cộng mọi chỉ số lấy từ những hệ đo khác nhau thành một tổng thời gian.
+**I/O and waiting often overlap in how they are observed.** A thread waiting for an HTTP response is experiencing I/O wait time, not two separate additive charges of "network time + waiting for network". GC likewise consumes JVM CPU while potentially pausing application work. Therefore, avoid summing metrics collected from disparate systems into one combined duration.
 
-### Minh họa một luồng yêu cầu tuần tự
+### Illustrating a Sequential Request Flow
 
-Giả sử tracing cho thấy một yêu cầu có các đoạn **không chồng lấp** sau đây (số liệu hoàn toàn giả định để giải thích):
+Suppose tracing shows a request with the following **non-overlapping** segments (numbers are purely hypothetical for explanation):
 
-| Đoạn hoạt động trên đường xử lý chính | Khoảng thời gian |
+| Activity Segment on the Main Path | Duration |
 | --- | ---: |
-| Xác thực và tính toán cục bộ | 12 ms |
-| Chờ lấy kết nối từ pool | 18 ms |
-| Gửi truy vấn và chờ DB phản hồi | 85 ms |
-| Chuyển dữ liệu DB thành đối tượng và tạo phản hồi | 10 ms |
-| Chờ khóa cập nhật trạng thái cục bộ | 5 ms |
-| **Tổng thời gian của các đoạn tuần tự minh họa** | **130 ms** |
+| Authentication and local computation | 12 ms |
+| Waiting to acquire a connection from the pool | 18 ms |
+| Sending query and waiting for DB response | 85 ms |
+| Mapping DB rows to objects and building response | 10 ms |
+| Waiting on lock to update local state | 5 ms |
+| **Total illustrative sequential duration** | **130 ms** |
 
-Đoạn dài nhất là tương tác với cơ sở dữ liệu, nhưng chưa thể kết luận **SQL** chạy 85 ms: số đó có thể bao gồm mạng, thời gian DB chờ khóa, thực thi truy vấn và đọc dữ liệu. Phải đo sâu hơn mới biết nên tối ưu câu lệnh SQL, thêm chỉ mục, giảm dữ liệu trả về hay xử lý tranh chấp.
+The longest segment is interacting with the database, yet you cannot immediately conclude that **SQL** ran for 85 ms: that figure may include network time, DB lock waits, query execution, and reading results. You must measure deeper to know whether to optimize the SQL statement, add an index, fetch fewer fields, or resolve contention.
 
-Nếu các tác vụ được thực hiện song song, thời gian yêu cầu có thể gần với **đường xử lý tới hạn** (*critical path*) thay vì tổng tất cả thời gian của từng tác vụ. Ví dụ, hai lời gọi mạng cùng bắt đầu và lần lượt hoàn tất sau 40 ms và 70 ms có thể kéo dài khoảng 70 ms trên đường tới hạn, cộng thêm thời gian điều phối, thay vì mặc nhiên bằng 110 ms. Điều này chỉ đúng nếu các lời gọi thực sự được cho chạy đồng thời và không có phụ thuộc bắt buộc giữa chúng.
+If tasks execute in parallel, request time can track the **critical path** rather than the sum of all individual durations. For example, two network calls started together that finish in 40 ms and 70 ms may span roughly 70 ms on the critical path plus coordination overhead, rather than defaulting to 110 ms. This holds only if the calls truly run concurrently without sequential dependencies between them.
 
 ```mermaid
 flowchart LR
-    A["Nhận request"] --> B["Xác thực"]
-    B --> C["Chờ connection pool"]
-    C --> D["Gọi DB / chờ I/O"]
-    D --> E["Biến đổi kết quả"]
-    E --> F["Trả response"]
-    D -. "có thể bao gồm" .-> G["DB chờ khóa / I/O / CPU"]
+    A["Receive request"] --> B["Authenticate"]
+    B --> C["Wait for connection pool"]
+    C --> D["Call DB / wait for I/O"]
+    D --> E["Transform result"]
+    E --> F["Return response"]
+    D -. "may include" .-> G["DB lock wait / I/O / CPU"]
 ```
 
-### Phân biệt các mục tiêu hiệu năng
+### Distinguishing Performance Targets
 
-- **Latency:** thời gian hoàn thành một thao tác hoặc yêu cầu, thường cần xem phân vị như p50/p95/p99.
-- **Throughput:** số yêu cầu hoặc công việc hoàn thành trong một đơn vị thời gian.
-- **CPU utilization:** tỷ lệ thời gian CPU được sử dụng; phải biết mẫu đo là một lõi, nhiều lõi hay quota container.
-- **Allocation rate:** lượng bộ nhớ cấp phát cho các đối tượng trên một đơn vị thời gian.
-- **Memory footprint:** bộ nhớ đang giữ, bao gồm heap và có thể cả bộ nhớ ngoài heap tùy số đo.
-- **Saturation:** mức tài nguyên đã gần giới hạn đến đâu, ví dụ pool kết nối đầy, hàng đợi dài hoặc CPU chạy sát quota.
-- **Error/timeout rate:** tỷ lệ yêu cầu thất bại hay quá hạn; hiệu năng có ý nghĩa khi hệ thống vẫn đáp ứng hành vi đúng.
+- **Latency:** time to complete an operation or request, usually inspected via percentiles like p50/p95/p99.
+- **Throughput:** requests or work items completed per unit of time.
+- **CPU utilization:** share of CPU time used; know whether the denominator is one core, multiple cores, or container quota.
+- **Allocation rate:** memory allocated for objects per unit of time.
+- **Memory footprint:** memory currently held, covering heap and possibly off-heap memory depending on the metric.
+- **Saturation:** how close a resource is to its limit, such as a full connection pool, growing queue, or CPU running at quota.
+- **Error/timeout rate:** share of failed or timed-out requests; performance only matters while behavior remains correct.
 
-Nên có **một mục tiêu đo được** trước khi sửa mã, chẳng hạn: “Với 100 yêu cầu/giây, p95 latency của endpoint lấy giỏ hàng dưới 250 ms và tỷ lệ lỗi không vượt giới hạn đã cam kết”. Những ngưỡng trong bài chỉ là ví dụ minh họa, không phải chuẩn mặc định cho mọi hệ thống.
+Define **a measurable target** before changing code, such as: "At 100 requests/second, p95 latency of the get-cart endpoint is under 250 ms and error rate stays within committed limits." Thresholds in this lesson are illustrative examples, not defaults for every system.
 
-## 2. Chi phí tính toán: nhìn cả thuật toán và quy mô dữ liệu
+## 2. Computation Cost: Look at Both Algorithm and Data Scale
 
-CPU thực hiện so sánh, tính toán số học, phân tích chuỗi, duyệt cấu trúc dữ liệu và mã hóa. Chi phí tính toán chịu ảnh hưởng bởi cả **số phép toán** lẫn **kiểu phép toán**, khả năng truy cập bộ nhớ đệm CPU, bộ biên dịch JIT, kiến trúc máy và mức cạnh tranh tài nguyên.
+The CPU performs comparisons, arithmetic, string parsing, data structure traversal, and cryptography. Computation cost is affected by both the **number of operations** and **operation type**, CPU cache locality, the JIT compiler, machine architecture, and resource contention.
 
-Ký hiệu Big-O giúp mô tả cách **số bước tăng theo kích thước đầu vào**. Nhưng Big-O không phải thời gian thực đo bằng mili giây và thường bỏ qua hằng số. Hai thuật toán đều là `O(n)` vẫn có thể chênh lệch đáng kể vì lượng cấp phát, số lần truy cập bộ nhớ hoặc chi phí I/O.
+Big-O notation describes how **step count grows with input size**. However, Big-O is not wall-clock milliseconds and omits constant factors. Two `O(n)` algorithms can still differ markedly due to allocation volume, memory access patterns, or I/O costs.
 
-### Ví dụ Java: chọn cấu trúc dữ liệu phù hợp
+### Java Example: Choosing an Appropriate Data Structure
 
-Giả sử cần tìm các SKU đã được yêu cầu nhưng **không** nằm trong danh sách SKU hiện có. Cách đơn giản:
+Suppose we need to find SKUs that were requested but are **not** in the existing SKU list. A simple implementation:
 
 ```java
 import java.util.ArrayList;
@@ -93,9 +93,9 @@ static List<String> findMissing(
 }
 ```
 
-Với `requested` có `n` phần tử và `existing` có `m` phần tử, `List.contains` có thể phải duyệt tối đa `m` phần tử mỗi lần. Trong trường hợp xấu, công việc tìm kiếm tăng theo `O(n × m)`. Khi hai danh sách lớn, phần này có thể chiếm nhiều CPU.
+With `requested` having `n` elements and `existing` having `m` elements, `List.contains` may scan up to `m` items each time. In the worst case, search work scales as `O(n × m)`. When both lists are large, this can consume substantial CPU.
 
-Nếu chỉ cần kiểm tra sự hiện diện theo `equals/hashCode`, có thể tạo một tập tra cứu:
+If you only need existence checks based on `equals/hashCode`, you can build a lookup set:
 
 ```java
 import java.util.ArrayList;
@@ -116,35 +116,35 @@ static List<String> findMissing(
 }
 ```
 
-Việc tạo `HashSet` tốn khoảng `O(m)` công việc trung bình và dùng thêm bộ nhớ. Mỗi lần tra cứu thường có chi phí trung bình gần `O(1)` nếu hàm băm phân bố tốt, nên tổng chi phí trung bình xấp xỉ `O(n + m)`. Đây **không phải** cam kết thời gian hằng số trong mọi điều kiện: va chạm băm, dữ liệu đặc biệt, kích thước và triển khai thực tế vẫn ảnh hưởng hiệu năng.
+Building the `HashSet` takes roughly `O(m)` average work and uses extra memory. Each lookup typically averages near `O(1)` if hashes distribute well, making total average cost approximately `O(n + m)` aside from building the output list. This is **not** a constant-time promise in all conditions: hash collisions, adversarial inputs, sizes, and runtime details still affect performance.
 
-Cả hai phương thức ở trên giữ nguyên **thứ tự và số lần xuất hiện** của SKU không tìm thấy trong `requested`. Tuy nhiên, khi đổi cấu trúc dữ liệu, phải kiểm tra hợp đồng so sánh: `HashSet` dùng `hashCode` kết hợp `equals`; một kiểu đối tượng có `equals/hashCode` không nhất quán có thể cho kết quả khác `List.contains`. Ví dụ dùng `String` nên tránh được rủi ro này.
+Both methods preserve the **order and duplicate occurrences** of missing SKUs in `requested`. Still, when switching data structures, check the equality contract: `HashSet` relies on both `hashCode` and `equals`; an object type with inconsistent `equals/hashCode` could behave differently from `List.contains`. Using `String` avoids that pitfall here.
 
-**Đánh đổi:** với `m` rất nhỏ, việc tạo `HashSet` có thể tốn nhiều hơn lợi ích tìm kiếm nhanh. Phân tích Big-O chỉ gợi ý nơi đáng đo; cần dùng dữ liệu và kích thước đầu vào thực tế để quyết định.
+**Trade-off:** for very small `m`, allocating a `HashSet` can cost more than linear scanning saves. Big-O only suggests where to measure; use realistic data and input sizes to decide.
 
-### Tránh nhầm chi phí của một thao tác với toàn bộ quy trình
+### Avoid Confusing One Operation's Cost with the Whole Workflow
 
-- Một vòng `for` đơn giản không nhất thiết là điểm nghẽn; mỗi vòng có thể gọi DB hoặc thực hiện regex phức tạp.
-- Một lệnh `stream()` không mặc nhiên nhanh/chậm hơn vòng lặp; hiệu năng phụ thuộc pipeline, boxing, cấp phát, khả năng tối ưu và dữ liệu.
-- Dùng `parallelStream()` không bảo đảm nhanh hơn. Với tác vụ nhỏ, chi phí chia việc, tranh chấp và môi trường chạy có thể lớn hơn lợi ích song song.
-- Một hàm ngắn có thể thực hiện `O(n²)`, trong khi một hàm dài chủ yếu kiểm tra một số điều kiện cố định có thể có chi phí thời gian gần như hằng số.
+- A simple `for` loop is not necessarily a bottleneck; each iteration might call the DB or run complex regexes.
+- Calling `stream()` is not inherently faster or slower than a loop; performance depends on the pipeline, boxing, allocation, optimizer behavior, and data.
+- Using `parallelStream()` does not guarantee speedups. For small tasks, splitting overhead, contention, and the runtime environment can outweigh parallel gains.
+- A short method can perform `O(n²)`, whereas a long method checking fixed conditions may take nearly constant time.
 
-Độ phức tạp thuật toán quan trọng, nhưng để tối ưu chương trình phải biết **đường gọi nào nóng** (*hot path*) và quy mô dữ liệu nào thật sự xuất hiện.
+Algorithmic complexity matters, yet optimizing a program requires knowing **which call paths are hot** (*hot path*) and what data scales actually occur.
 
-## 3. Cấp phát bộ nhớ: nhìn vòng đời đối tượng, không chỉ dung lượng heap
+## 3. Memory Allocation: Look at Object Lifetimes, Not Just Heap Size
 
-Trong Java, tạo đối tượng trên heap thường tiện lợi và có thể rất nhanh. Tuy nhiên, một vòng xử lý liên tục sinh nhiều đối tượng ngắn hạn làm **allocation rate** tăng, gây áp lực lên các vùng bộ nhớ và có thể tăng hoạt động thu gom rác (*garbage collection*, GC).
+In Java, allocating objects on the heap is convenient and often very fast. However, a hot loop continuously creating short-lived objects drives up the **allocation rate**, pressuring memory regions and potentially increasing *garbage collection* (GC) activity.
 
-Các chi phí cần phân biệt:
+Costs to distinguish:
 
-- **Cấp phát:** tạo đối tượng, mảng, chuỗi, wrapper hoặc cấu trúc trung gian.
-- **Giữ lại:** dữ liệu vẫn còn được tham chiếu, ví dụ cache không giới hạn hoặc collection giữ mọi kết quả.
-- **Thu gom:** JVM tìm và thu hồi đối tượng không còn sử dụng; tùy thuật toán GC, có giai đoạn dùng CPU đồng thời và/hoặc dừng ứng dụng.
-- **Bộ nhớ ngoài heap:** direct buffer, native memory, thread stack, metaspace... có thể ảnh hưởng RSS/container dù heap có vẻ ổn.
+- **Allocation:** creating objects, arrays, strings, wrappers, or intermediate collections.
+- **Retention:** data remaining referenced, such as unbounded caches or collections holding all results.
+- **Collection:** the JVM identifying and reclaiming unused objects; depending on the GC algorithm, phases consume concurrent CPU and/or pause the application.
+- **Off-heap memory:** direct buffers, native memory, thread stacks, metaspace, etc., which affect process RSS/container limits even when heap looks fine.
 
-**Tốc độ cấp phát cao không tự nó là lỗi**, và không nên kết luận “cứ tạo đối tượng là chậm”. JVM có thể tối ưu một số cấp phát qua JIT/escape analysis và những tối ưu khác. Điều cần đo là ảnh hưởng đến thông lượng, độ trễ, GC và bộ nhớ khi chịu tải thực tế.
+**High allocation rate is not automatically a bug**, and you should not assume "creating objects is slow". The JVM can eliminate some allocations via JIT/escape analysis and other optimizations. What matters is measuring the impact on throughput, latency, GC, and memory under realistic load.
 
-### Ví dụ: nối chuỗi trong vòng lặp
+### Example: String Concatenation in a Loop
 
 ```java
 import java.util.List;
@@ -158,7 +158,7 @@ static String joinSlow(List<String> parts) {
 }
 ```
 
-`String` là bất biến, nên biểu thức cộng chuỗi trong vòng lặp thường tạo ra kết quả mới thay vì sửa nội dung chuỗi cũ. Với nhiều đoạn có độ dài tương tự, tổng lượng ký tự phải sao chép có thể tăng theo bậc hai so với số đoạn. Một cách thể hiện ý định rõ hơn:
+Because `String` is immutable, repeated string concatenation in a loop generally creates a new result rather than mutating the old string. For many similarly sized parts, total characters copied can grow quadratically with the number of parts. A clearer expression of intent:
 
 ```java
 import java.util.List;
@@ -172,32 +172,32 @@ static String joinEfficiently(List<String> parts) {
 }
 ```
 
-`StringBuilder` giữ bộ đệm có thể mở rộng và thường tránh việc tạo một chuỗi hoàn chỉnh mới ở **mỗi vòng**. Với bộ dữ liệu lớn và tổng dung lượng đã biết tương đối chính xác, có thể cấp dung lượng ban đầu hợp lý để giảm số lần mở rộng mảng. Tuy nhiên, việc cấp quá lớn cũng lãng phí bộ nhớ; chỉ tối ưu khi số liệu cho thấy hữu ích.
+`StringBuilder` maintains a resizable buffer and typically avoids allocating a full new string on **every iteration**. For large inputs with a reasonably known total length, supplying an initial capacity can reduce array resizing. However, over-sizing wastes memory; only tune it when data shows it helps.
 
-Trong code review, hãy chú ý những mẫu tương tự: tạo `new ArrayList` trong mỗi bước khi có thể tái sử dụng phạm vi cục bộ an toàn, boxing/unboxing trong đường chạy nóng, parse cùng dữ liệu nhiều lần, thu toàn bộ stream lớn vào danh sách dù chỉ cần xử lý từng phần. Không thay đối tượng bất biến bằng trạng thái mutable dùng chung chỉ để giảm cấp phát nếu điều đó tạo nguy cơ race condition.
+In code reviews, watch for similar patterns: creating `new ArrayList` inside each step when local scoping allows safe reuse, boxing/unboxing on hot paths, parsing the same data repeatedly, and collecting large streams into lists when incremental processing suffices. Never replace immutable objects with shared mutable state just to cut allocations if doing so introduces race conditions.
 
-### Phân biệt GC pressure và memory leak
+### Distinguishing GC Pressure from a Memory Leak
 
-Một ứng dụng có rất nhiều đối tượng **chết nhanh** có thể tăng số lần GC nhưng vẫn giữ bộ nhớ ổn định. Một ứng dụng giữ tham chiếu tới dữ liệu không còn cần (ví dụ cache lớn lên mãi) có thể làm **live set** tăng dần: heap sau các chu kỳ thu gom tiếp tục tăng, dẫn tới pause dài hoặc `OutOfMemoryError`.
+An application creating many **short-lived** objects may trigger frequent GCs while keeping live memory stable. An application retaining references to no-longer-needed data (such as an endlessly growing cache) causes the **live set** to climb: heap usage after GC cycles continues rising, leading to long pauses or `OutOfMemoryError`.
 
-Để phân biệt, cần xem **biểu đồ heap theo thời gian**, lượng cấp phát, số liệu GC và heap dump khi phù hợp. Chỉ nhìn phần trăm heap sử dụng tại một thời điểm không đủ để kết luận có rò rỉ bộ nhớ. Khi thử tối ưu bộ nhớ, không tăng cache vô hạn rồi xem đó là cách “giảm CPU” vì có thể chỉ chuyển chi phí sang bộ nhớ và GC.
+To tell them apart, inspect **heap charts over time**, allocation rates, GC logs/metrics, and heap dumps when appropriate. Looking at heap percentage at a single instant cannot prove a memory leak. When optimizing memory, never grow an unbounded cache and call it "reducing CPU", as you may just be shifting the cost to memory and GC.
 
-## 4. I/O: số lần giao tiếp có thể quan trọng hơn vài phép tính
+## 4. I/O: Round-Trip Count Can Matter More Than a Few Computations
 
-Đọc và ghi dữ liệu thường có độ trễ lớn hơn một phép tính trong bộ nhớ, nhưng chênh lệch thực tế phụ thuộc phần cứng, cache, truy vấn, đường mạng và trạng thái hệ thống. Một lời gọi I/O có thể gồm nhiều bước: lấy kết nối, gửi yêu cầu, máy chủ bên kia xếp hàng, thực thi, truyền dữ liệu, giải mã và giải phóng tài nguyên.
+Reading and writing data typically has much higher latency than an in-memory calculation, though the exact gap depends on hardware, caches, queries, network paths, and system state. A single I/O call can involve acquiring a connection, sending a request, remote queuing, execution, data transfer, decoding, and releasing resources.
 
-Vì vậy, **đếm số lời gọi và khối lượng dữ liệu được truyền** thường là bước đầu tiên đáng làm:
+Therefore, **counting calls and transferred data volume** is often the best first step:
 
-- Có bao nhiêu truy vấn SQL cho một request? Có gọi lặp theo từng phần tử không?
-- Có tải nhiều cột hoặc nhiều bản ghi mà người dùng không cần không?
-- Đã có chỉ mục và kế hoạch thực thi phù hợp với điều kiện lọc chưa?
-- File/HTTP có được đọc thành từng phần khi dữ liệu rất lớn không?
-- Mỗi lời gọi có timeout, kích thước phản hồi và quy tắc retry rõ ràng không?
-- Có giữ kết nối hoặc tài nguyên mở lâu hơn thời gian cần thiết không?
+- How many SQL queries run per request? Are queries issued per element in a loop?
+- Are you fetching extra columns or rows the user does not need?
+- Do indexes and execution plans match the filter conditions?
+- Are large files/HTTP payloads streamed in chunks instead of buffered wholly in RAM?
+- Does every call define timeouts, response size limits, and clear retry rules?
+- Are connections or resources held open longer than necessary?
 
-### 4.1. Ví dụ Java: N+1 truy vấn trong tính tiền giỏ hàng
+### 4.1. Java Example: N+1 Queries in Basket Pricing
 
-Giả sử mỗi dòng giỏ hàng gồm một mã SKU và số lượng. Repository tra cứu đơn giá ở cơ sở dữ liệu. Đoạn mã dưới đây gọi repository **mỗi dòng một lần**:
+Suppose each basket line holds an SKU and quantity. The repository looks up unit prices in the database. The code below queries the repository **once per line**:
 
 ```java
 import java.math.BigDecimal;
@@ -237,9 +237,9 @@ final class BasketPricing {
 }
 ```
 
-Nếu có 100 dòng, phương thức có thể phát sinh **100 lần tra cứu**. Nếu mỗi lần tra cứu là một truy vấn DB qua mạng, tổng thời gian có thể bị chi phối bởi nhiều lượt đi-về, kể cả khi phép nhân `BigDecimal` rất nhanh. Trong mã sử dụng ORM, dạng thường gặp của lỗi này là truy vấn lấy danh sách cha rồi tự kích hoạt truy vấn cho từng con: *N+1 query problem*.
+With 100 lines, the method triggers **100 lookups**. If each lookup is a DB query over the network, total duration can be dominated by round trips, even though `BigDecimal` multiplication is tiny. In ORM-backed code, a common variant is loading parent rows and lazily triggering a query per child: the *N+1 query problem*.
 
-Một hướng cải tiến là tạo **một thao tác tải đơn giá theo tập SKU**. Giao diện repository và mã tính tổng có thể là:
+One improvement is introducing **an operation to load unit prices for a set of SKUs**. The repository interface and pricing code can look like:
 
 ```java
 import java.math.BigDecimal;
@@ -249,7 +249,7 @@ import java.util.Map;
 import java.util.Set;
 
 interface BulkPriceRepository {
-    // Trả giá cho các SKU tìm thấy; không trả giá trị null.
+    // Returns prices for found SKUs; must not return null values.
     Map<String, BigDecimal> findUnitPrices(Set<String> skus);
 }
 
@@ -288,49 +288,49 @@ final class BulkBasketPricing {
 }
 ```
 
-Trong ví dụ này, lời gọi repository ở mức Java giảm từ **mỗi dòng** xuống **một lần cho cả giỏ**; repository có thể triển khai bằng truy vấn phù hợp như `WHERE sku IN (...)` hoặc cơ chế tương đương. Tuy nhiên, đây là mục tiêu của hợp đồng batch, **không bảo đảm** mọi DB/ORM sẽ thực thi thành đúng một truy vấn vật lý: nơi triển khai có thể cần chia lô để tôn trọng giới hạn số tham số hoặc kích thước truy vấn.
+In this example, Java-level repository calls drop from **once per line** to **once for the entire basket**; the repository can implement this via a suitable query like `WHERE sku IN (...)` or an equivalent mechanism. However, that is the goal of the batch contract, **not a guarantee** that every DB/ORM executes exactly one physical query: the implementation may need to chunk batches to respect parameter count or query size limits.
 
-Các điều kiện phải kiểm chứng trước khi thay:
+Conditions to verify before switching:
 
-1. **Giữ đúng nghĩa giá:** đơn giá có cùng tiền tệ, đơn vị và quy tắc làm tròn; không tự ý thay giá lịch sử bằng giá hiện tại khi đơn đã chốt.
-2. **Giữ xử lý thiếu SKU:** repository thiếu mã phải cho phép phát hiện lỗi, không lặng lẽ tính giá 0.
-3. **Giữ số lượng và thứ tự:** lệnh tính tổng vẫn xử lý mọi dòng, kể cả SKU xuất hiện nhiều lần; tập SKU chỉ dùng để tra cứu.
-4. **Kiểm soát quy mô batch:** tập SKU rất lớn có thể cần phân trang/chia lô hoặc cơ chế truyền tham số khác.
-5. **Hiểu tính nhất quán:** nhiều giá có thể thay đổi giữa các lần đọc. Nếu quy tắc cần tất cả đơn giá theo cùng một phiên bản, phải thiết kế snapshot, giao dịch hoặc phiên bản bảng giá; chỉ “gọi một phương thức batch” không tự bảo đảm điều đó.
+1. **Preserve price semantics:** unit prices share the same currency, unit, and rounding rules; do not replace historical prices on finalized orders with current prices.
+2. **Preserve missing-SKU handling:** missing SKUs from the repository must still raise errors rather than silently pricing at zero.
+3. **Preserve quantities and lines:** summing still processes every line, including repeated SKUs; the SKU set is only for lookup.
+4. **Control batch scale:** very large SKU sets may need pagination, chunking, or alternative parameter passing.
+5. **Understand consistency:** multiple prices can change between reads. If rules require all prices from one consistent snapshot, design snapshots, transactions, or price-list versions; "calling one batch method" alone does not guarantee that.
 
-**Đánh đổi:** phiên bản batch tạo thêm `Set`, `Map` và giữ kết quả giá trong bộ nhớ. Nếu trước đây truy cập giá đã nằm hoàn toàn trong cache cục bộ và số phần tử rất ít, lợi ích có thể khác biệt. Tối ưu I/O phải đo cả **số truy vấn thực tế**, **dung lượng phản hồi**, **thời gian DB** và **bộ nhớ ứng dụng**.
+**Trade-off:** the batch version allocates a `Set`, a `Map`, and holds price results in memory. If price lookups were previously served entirely from a local cache with very few items, gains will differ. I/O optimizations must measure **actual query counts**, **response payload sizes**, **DB time**, and **application memory**.
 
-### 4.2. Giảm dữ liệu không cần thiết
+### 4.2. Reducing Unnecessary Data
 
-Không phải truy vấn nào cũng nên “SELECT tất cả”. Với trang danh sách chỉ hiển thị mã hàng, tên và giá, tải thêm các trường mô tả rất dài có thể tăng dung lượng truyền, giải mã và số đối tượng được tạo.
+Not every query should "SELECT all". On a listing page showing only SKU, name, and price, loading huge description fields increases transfer volume, decoding, and object allocation.
 
-Các hướng thường có ích:
+Commonly helpful practices:
 
-- Chỉ lấy trường và bản ghi cần thiết; phân trang theo quy mô thật, không mặc định tải toàn bộ.
-- Cẩn thận với phân trang `OFFSET` sâu khi dữ liệu lớn; có thể cân nhắc keyset pagination nếu hợp đồng sắp xếp cho phép.
-- Dùng chỉ mục tương ứng điều kiện lọc/sắp xếp sau khi xem kế hoạch truy vấn và đặc điểm dữ liệu.
-- Ghi file/đọc phản hồi lớn theo luồng hoặc từng khối thay vì giữ toàn bộ vào RAM nếu bài toán cho phép.
-- Nén dữ liệu khi giảm băng thông đáng kể, nhưng nhớ việc nén/giải nén lại tiêu thụ CPU.
+- Fetch only required fields and rows; paginate according to real scale rather than loading everything by default.
+- Watch out for deep `OFFSET` pagination on large tables; consider keyset pagination when sorting contracts permit.
+- Add indexes matching filter and sort predicates after checking query plans and data distributions.
+- Stream or chunk large files/responses instead of buffering everything in RAM when the problem allows.
+- Compress payloads when bandwidth savings are significant, keeping in mind compression/decompression consumes CPU.
 
-Cần kiểm tra cả **tính đúng đắn và thứ tự kết quả**. Giảm số bản ghi, thêm cache hoặc thay phương thức phân trang có thể làm dữ liệu bị thiếu, lặp hoặc không nhất quán nếu hợp đồng không rõ.
+Verify both **correctness and result ordering**. Limiting rows, adding caches, or changing pagination can drop, duplicate, or desynchronize records if contracts are unclear.
 
-## 5. Chi phí chờ: luồng không chạy CPU vẫn có thể làm người dùng đợi
+## 5. Waiting Cost: Threads Idle on CPU Can Still Keep Users Waiting
 
-Một request có thể mất rất nhiều thời gian trong trạng thái chờ, ví dụ:
+A request can spend substantial time waiting, for example:
 
-- Đợi connection pool khi mọi kết nối đang được sử dụng.
-- Đợi khóa trên trạng thái chung hoặc khóa ở DB.
-- Đợi một `Future`, phản hồi HTTP hoặc tác vụ khác.
-- Đợi slot của executor khi số tác vụ đã đạt giới hạn.
-- Đợi tài nguyên do cùng một hệ thống bị quá tải, ví dụ một ổ lưu trữ có hàng đợi dài.
+- Waiting on a connection pool when all connections are busy.
+- Waiting on locks over shared state or database locks.
+- Waiting on a `Future`, HTTP response, or another task.
+- Waiting for an executor slot when active tasks hit the cap.
+- Waiting on a shared overloaded resource, such as storage with a long queue.
 
-**Chờ không có nghĩa là tài nguyên miễn phí.** Một request chờ vẫn có thể giữ vùng nhớ, connection, transaction, luồng hoặc quota. Khi số yêu cầu chờ tăng, hệ thống có thể bị quá tải dây chuyền: connection pool hết, executor đầy, timeout nhiều hơn và việc retry lại sinh thêm tải.
+**Waiting is not resource-free.** A waiting request can still hold memory, connections, transactions, threads, or quotas. As waiting requests pile up, cascading overload can follow: connection pools exhaust, executors fill, timeouts spike, and retries generate even more load.
 
-### 5.1. Phân biệt thời gian CPU và thời gian thực
+### 5.1. Distinguishing CPU Time from Wall-Clock Time
 
-Trong JVM, ta có thể dùng công cụ profiling để so sánh *wall-clock time* của một thao tác với CPU time của thread phù hợp. `System.nanoTime()` thích hợp cho đo thời gian trôi qua trong một tiến trình; nó **không phải** đo CPU time và không phải dấu thời gian tuyệt đối để ghi log nghiệp vụ.
+In the JVM, profiling tools let you compare an operation's *wall-clock time* against the thread's CPU time. `System.nanoTime()` is suitable for measuring elapsed time within a process; it does **not** measure CPU time and is not an absolute wall-clock timestamp for business logging.
 
-Ví dụ minh họa đo thời gian một thao tác:
+Illustrative timing snippet:
 
 ```java
 long started = System.nanoTime();
@@ -338,135 +338,135 @@ try {
     processRequest();
 } finally {
     long elapsedNanos = System.nanoTime() - started;
-    // Ghi số đo theo cơ chế metrics/tracing được chọn.
-    // Không coi elapsedNanos là thời gian CPU của thread.
+    // Record via the chosen metrics/tracing mechanism.
+    // Do not treat elapsedNanos as thread CPU time.
 }
 ```
 
-Đo lường này quan sát **thời gian trôi qua** của toàn bộ `processRequest()`, có thể bao gồm CPU, GC, I/O, chờ khóa và lịch thực thi của hệ điều hành. Để tìm chi phí CPU cần thêm profiler hoặc công cụ đo CPU time. Việc thêm log đồng bộ chi tiết vào đường chạy nóng cũng tạo thêm I/O, nên phép đo phải hạn chế ảnh hưởng lên hành vi đang được đo.
+This observes the **elapsed time** of `processRequest()`, which may include CPU, GC, I/O, lock waits, and OS scheduling. Identifying CPU cost requires a profiler or CPU-time tooling. Adding synchronous detailed logging on hot paths also creates I/O, so measurement must minimize perturbation to what is being measured.
 
-### 5.2. Hàng đợi làm tăng độ trễ khi tải gần giới hạn
+### 5.2. Queues Amplify Latency Near Capacity Limits
 
-Khi số yêu cầu đến tăng gần năng lực xử lý của một tài nguyên, công việc mới phải xếp hàng lâu hơn. Vì vậy, hiệu năng có thể giảm mạnh dù **thời gian tự thực hiện một phép tính** gần như không đổi.
+When arrival rate approaches a resource's processing capacity, new work queues up longer. Performance can therefore drop sharply even though **the time to execute a single calculation** barely changes.
 
-Theo **Little's Law** trong điều kiện hệ thống ổn định và đo nhất quán:
+Under **Little's Law** for a stable system with consistent measurements:
 
 \[
 L = \lambda W
 \]
 
-Trong đó `L` là số yêu cầu trung bình đang ở trong hệ thống, `\lambda` là tốc độ hoàn thành/đến trung bình trong trạng thái ổn định, và `W` là thời gian trung bình một yêu cầu ở trong hệ thống (tính cả chờ nếu đó là phạm vi đo). Ví dụ, nếu duy trì 100 yêu cầu/giây và thời gian trung bình trong hệ thống là 0,2 giây, số yêu cầu đồng thời trung bình xấp xỉ 20. Đây là quan hệ **trung bình**, không được thay `W` bằng p95 rồi suy một số lượng p95 đồng thời.
+Where `L` is the average number of requests in the system, `\lambda` is the steady-state average arrival/completion rate, and `W` is the average time a request spends in the system (including waiting if within scope). For example, sustaining 100 requests/second with an average in-system time of 0.2 seconds means roughly 20 concurrent requests on average. This relationship applies to **averages**; never plug p95 into `W` to estimate p95 concurrency.
 
-Little's Law **không** nói chính xác cần bao nhiêu thread hay connection, vì điều đó phụ thuộc cơ chế xử lý, thời gian giữ kết nối, fan-out và nhiều giới hạn khác. Nó nhắc rằng tăng thời gian chờ sẽ tăng lượng công việc đang tồn tại trong hệ thống nếu lưu lượng đến không giảm.
+Little's Law **does not** tell you the exact thread or connection count needed, because that depends on execution mechanics, connection hold times, fan-out, and other limits. It reminds us that longer wait times increase the amount of work residing in the system unless arrival rates drop.
 
-### 5.3. Đừng dùng thêm thread như lời giải mặc định
+### 5.3. Do Not Treat Adding Threads as a Default Fix
 
-Tăng số luồng hoặc số kết nối đôi khi giảm chờ nếu còn tài nguyên thật sự dư. Nhưng nếu DB đã quá tải, tăng concurrency có thể khiến nhiều truy vấn tranh chấp hơn, tăng CPU ở DB, tăng khóa và làm p99 xấu hơn. Với CPU-bound work, thêm nhiều luồng vượt năng lực xử lý có thể tăng context switching mà không tăng throughput tương ứng.
+Increasing threads or connections can sometimes reduce waiting if real headroom exists. Yet if the DB is already overloaded, raising concurrency makes more queries contend, drives DB CPU higher, worsens locking, and degrades p99. For CPU-bound work, adding threads past processing capacity adds context switching without proportional throughput gains.
 
-Các biện pháp cần lựa chọn theo bằng chứng:
+Choose mitigations based on evidence:
 
-| Vấn đề chờ | Hướng kiểm tra/cải thiện | Rủi ro nếu làm máy móc |
+| Waiting Issue | What to Inspect / Improve | Risk if Applied Mechanically |
 | --- | --- | --- |
-| Connection pool chờ lâu | Thời gian giữ connection, số truy vấn, kích thước pool, độ trễ DB | Tăng pool khi DB đã bão hòa làm tình hình tệ hơn |
-| Khóa trong JVM bị tranh chấp | Phạm vi bất biến, thời gian giữ khóa, thao tác I/O dưới khóa | Tách khóa sai phạm vi có thể phá tính nhất quán |
-| Executor queue tăng nhanh | Tốc độ đến/hoàn thành, giới hạn worker, backpressure | Hàng đợi vô hạn gây trễ và tăng bộ nhớ |
-| HTTP upstream chậm | Timeout, deadline, kết nối, cơ chế retry, loại kết quả | Retry chồng lớp làm tăng tải và tác dụng phụ trùng |
-| DB lock wait | Transaction dài, truy vấn ghi, mức cô lập, deadlock | Bỏ khóa hoặc hạ cô lập có thể phá bất biến |
-| Dịch vụ khác có fan-out lớn | Số lời gọi mỗi request, cache, batch, song song có giới hạn | Gửi đồng thời quá nhiều tạo bão tải upstream |
+| Long connection pool wait | Connection hold time, query count, pool size, DB latency | Enlarging pool on a saturated DB makes things worse |
+| JVM lock contention | Immutability scope, lock hold time, I/O inside locks | Splitting locks wrongly breaks consistency |
+| Growing executor queue | Arrival/completion rates, worker cap, backpressure | Unbounded queues inflate latency and memory |
+| Slow HTTP upstream | Timeouts, deadlines, connection reuse, retry policy, outcomes | Cascading retries amplify load and duplicate side effects |
+| DB lock wait | Long transactions, write queries, isolation level, deadlocks | Dropping locks or lowering isolation can break invariants |
+| High fan-out to other services | Calls per request, caches, batching, bounded parallelism | Excessive concurrent fan-out triggers upstream storms |
 
-### 5.4. Song song có giới hạn và đường tới hạn
+### 5.4. Bounded Parallelism and the Critical Path
 
-Hai lời gọi I/O **độc lập** có thể chạy đồng thời để giảm latency, nhưng phải xác định chúng có thật sự không phụ thuộc thứ tự và có thể chịu lỗi riêng hay không. Gửi yêu cầu song song mà không giới hạn có thể làm quá tải upstream và tăng tỷ lệ timeout.
+Two **independent** I/O calls can run concurrently to cut latency, provided you verify they truly have no ordering dependency and handle partial failures properly. Firing unbounded parallel requests can overload upstreams and raise timeout rates.
 
-Trong Java, `CompletableFuture`, executor và các API bất đồng bộ có thể giúp tổ chức công việc. Tuy nhiên, `supplyAsync` chạy tác vụ **chặn I/O** trên executor không tự biến I/O thành non-blocking; luồng ở executor vẫn bị giữ trong lúc chờ. Trong hệ thống thật, cần chọn executor phù hợp, giới hạn concurrency, đặt timeout/deadline và có cơ chế hủy/giảm tải.
+In Java, `CompletableFuture`, executors, and async APIs help structure concurrent work. However, running **blocking I/O** via `supplyAsync` on an executor does not make I/O non-blocking; executor threads remain occupied while waiting. Real systems need appropriate executors, concurrency limits, timeouts/deadlines, and cancellation/load-shedding mechanisms.
 
-Tránh dùng `Thread.sleep()` để “đợi chắc kết quả đã sẵn sàng”. Với công việc bất đồng bộ, chờ tín hiệu hoàn thành thực tế hoặc kết quả future theo hợp đồng; sleep chỉ trì hoãn, không tạo ra quan hệ hoàn tất cần thiết.
+Avoid using `Thread.sleep()` to "wait until the result is ready". For asynchronous work, await real completion signals or future outcomes per contract; sleeping merely delays execution without establishing a happens-before completion relationship.
 
-## 6. Đo đúng nguyên nhân thay vì sửa theo trực giác
+## 6. Measure the Cause Instead of Guessing Fixes
 
-Một thay đổi được gọi là “tối ưu hiệu năng” khi có **bằng chứng** nó cải thiện mục tiêu thực tế trong điều kiện có thể so sánh và không làm hỏng các yêu cầu khác. Quy trình tối thiểu thường gồm:
+A change qualifies as a "performance optimization" when **evidence** shows it improves a real target under comparable conditions without breaking other requirements. Typical minimal workflow:
 
-1. Xác định thao tác, tải và mục tiêu cụ thể.
-2. Thu thập baseline trước khi sửa.
-3. Đặt giả thuyết về tài nguyên hoặc đường chờ gây chậm.
-4. Chọn phép đo có thể bác bỏ giả thuyết.
-5. Thực hiện một thay đổi có phạm vi rõ.
-6. Đo lại trong điều kiện tương đương và kiểm chứng tính đúng đắn.
+1. Define the operation, load, and specific target.
+2. Collect a baseline before modifying code.
+3. Formulate a hypothesis about the slow resource or wait path.
+4. Pick a measurement capable of falsifying the hypothesis.
+5. Make one clearly scoped change.
+6. Re-measure under equivalent conditions and verify correctness.
 
-### 6.1. Chọn công cụ theo câu hỏi
+### 6.1. Choosing Tools for Each Question
 
-| Câu hỏi cần trả lời | Dữ liệu hoặc công cụ thích hợp | Lưu ý khi diễn giải |
+| Question to Answer | Suitable Data or Tool | Interpretation Notes |
 | --- | --- | --- |
-| “Người dùng đang đợi ở bước nào?” | Distributed tracing, thời gian từng span, p95/p99 của endpoint | Các span lồng nhau hoặc song song không cộng giản đơn thành thời gian toàn request |
-| “CPU dùng vào phương thức nào?” | CPU profiling, flame graph, Java Flight Recorder (JFR) | CPU nóng không tự chứng minh đoạn đó có thể tối ưu dễ hoặc đáng tối ưu |
-| “Đang tạo nhiều đối tượng ở đâu?” | Allocation profiling, JFR allocation events, allocation rate | Khối lượng cấp phát khác với live heap và số lần GC |
-| “GC có tác động tới độ trễ không?” | GC logs/metrics, pause time, heap occupancy, allocation rate | Cần liên hệ thời điểm pause và latency, không chỉ nhìn số lần GC |
-| “Request bị chờ khóa hay thread pool?” | Thread dump, JFR lock contention, pool queue/wait metrics | Một thread ở trạng thái WAITING không đủ kết luận có deadlock |
-| “Truy vấn DB chậm ở đâu?” | SQL timings, query count, slow query log, `EXPLAIN`/execution plan | Đo thời gian thực thi, lock wait, I/O và khối lượng dữ liệu thực |
-| “Upstream chậm hay ứng dụng chậm?” | Thời gian lấy kết nối, DNS/TLS khi phù hợp, request/response, retries | Tracing phải phân biệt queue wait và network/upstream time |
-| “Có bão hòa khi tăng tải không?” | Load test, throughput, error rate, queue depth, resource saturation | Đo ở nhiều mức tải, kể cả lúc gần giới hạn |
+| "Where is the user waiting?" | Distributed tracing, per-span durations, endpoint p95/p99 | Nested or parallel spans do not simply add up to total request time |
+| "Which methods use CPU?" | CPU profiling, flame graphs, Java Flight Recorder (JFR) | Hot CPU does not automatically prove a section is easy or worth optimizing |
+| "Where are many objects allocated?" | Allocation profiling, JFR allocation events, allocation rate | Allocation volume differs from live heap and GC count |
+| "Is GC affecting latency?" | GC logs/metrics, pause times, heap occupancy, allocation rate | Correlate pause timestamps with latency spikes, not just GC count |
+| "Are requests waiting on locks or thread pools?" | Thread dumps, JFR lock contention, pool queue/wait metrics | A thread in `WAITING` state alone does not prove deadlock |
+| "Where are DB queries slow?" | SQL timings, query count, slow query log, `EXPLAIN`/execution plans | Check execution time, lock waits, I/O, and actual data volume |
+| "Is upstream slow or the app slow?" | Connection acquisition time, DNS/TLS where relevant, request/response, retries | Tracing must separate queue wait from network/upstream time |
+| "Does it saturate under higher load?" | Load tests, throughput, error rate, queue depth, resource saturation | Measure across multiple load levels, including near capacity |
 
-Đừng dùng profiler hoặc logging cường độ cao một cách mù quáng trên hệ thống thật: việc thu thập có thể tạo overhead, sinh dữ liệu nhạy cảm hoặc làm thay đổi thời gian thực thi. Chọn mức lấy mẫu, thời gian thu thập và môi trường phù hợp, và ghi rõ overhead khi đọc kết quả.
+Do not blindly enable heavy profiling or intense logging in production: collection can add overhead, expose sensitive data, or distort execution timing. Select sampling rates, collection windows, and environments carefully, and factor overhead into readings.
 
-### 6.2. Phân vị quan trọng hơn một số trung bình duy nhất
+### 6.2. Percentiles Matter More Than a Single Average
 
-Giả sử đa số request hoàn thành trong 70 ms nhưng một phần nhỏ phải chờ khóa 2 giây. Thời gian trung bình có thể che đi trải nghiệm rất chậm của nhóm người dùng bị ảnh hưởng.
+Suppose most requests finish in 70 ms while a small subset waits 2 seconds on a lock. The average can mask the severely degraded experience of affected users.
 
-Các đại lượng thường gặp:
+Commonly tracked summary metrics:
 
-- **p50:** khoảng 50% quan sát có giá trị nhỏ hơn hoặc bằng mốc này; thường gần trung vị.
-- **p95:** khoảng 95% quan sát có giá trị không vượt mốc này, tùy cách tính phân vị của công cụ.
-- **p99:** quan sát vùng đuôi chậm hơn; dễ biến động khi mẫu ít và cần đọc cùng số lượng mẫu.
-- **Mean (trung bình):** hữu ích cho tổng tài nguyên/thời gian trung bình, nhưng không đại diện đầy đủ cho độ trễ đuôi.
+- **p50:** roughly 50% of observations are at or below this mark; typically close to the median.
+- **p95:** roughly 95% of observations do not exceed this mark, depending on the tool's percentile method.
+- **p99:** tracks the slower tail; fluctuates easily with small sample sizes and must be read alongside sample counts.
+- **Mean (average):** useful for aggregate resources/average duration, but does not represent tail latency well.
 
-Khi so sánh, phải kiểm soát **cùng loại request**, kích thước dữ liệu, tỷ lệ cache hit, mức concurrency, phiên bản JDK, cấu hình heap/GC, CPU quota và môi trường DB. Nếu trước tối ưu dùng giỏ 5 dòng còn sau tối ưu dùng giỏ 500 dòng, hai số đo không thể so sánh trực tiếp.
+When comparing runs, control for **the same request mix**, data sizes, cache hit ratio, concurrency level, JDK version, heap/GC flags, CPU quota, and DB state. If pre-optimization tests used 5-line baskets and post-optimization used 500-line baskets, the numbers are not directly comparable.
 
-### 6.3. Đo microbenchmark khác với đo end-to-end
+### 6.3. Microbenchmarking Differs from End-to-End Measurement
 
-Nếu cần so sánh hai cách triển khai `List.contains` và `HashSet.contains` trong Java, microbenchmark như **JMH (Java Microbenchmark Harness)** thường phù hợp hơn việc chạy một vòng lặp duy nhất với `System.nanoTime()`. Một microbenchmark đáng tin cần xử lý warm-up/JIT, tránh dead-code elimination và constant folding, có nhiều lần đo/fork phù hợp, tạo đầu vào đại diện và xem sai số.
+To compare `List.contains` vs. `HashSet.contains` in Java, a microbenchmark harness like **JMH (Java Microbenchmark Harness)** is generally better than running one loop with `System.nanoTime()`. Reliable microbenchmarks must handle warm-up/JIT, avoid dead-code elimination and constant folding, run multiple iterations/forks, use representative inputs, and report variance.
 
-Nhưng JMH không cho biết endpoint thực đã nhanh hơn bao nhiêu nếu bottleneck nằm ở truy vấn DB. Ngược lại, load test end-to-end không luôn chỉ được chi phí riêng của một cấu trúc dữ liệu. Hai tầng đo **bổ sung**, không thay thế nhau.
+Yet JMH cannot tell you how much faster the real endpoint became if the bottleneck is a DB query. Conversely, an end-to-end load test may not isolate the cost of a single data structure. Both measurement tiers **complement**, rather than replace, each other.
 
-Các phép đo có thể chạy trong:
+Measurements can run at these levels:
 
-- **Unit/microbenchmark:** kiểm tra một thuật toán hoặc thao tác nhỏ, ít I/O.
-- **Integration benchmark:** kiểm tra repository/adapter thật với dữ liệu đại diện.
-- **Load/soak test:** kiểm tra nhiều request, thời gian đủ dài để thấy queue, GC, connection pool, memory retention và lỗi dưới tải.
-- **Production observability:** xác nhận kết quả trong lưu lượng thật, với các biện pháp đo và triển khai an toàn.
+- **Unit/microbenchmark:** tests a small algorithm or operation with minimal I/O.
+- **Integration benchmark:** tests real repositories/adapters with representative data.
+- **Load/soak test:** tests many requests long enough to reveal queuing, GC, connection pools, memory retention, and failures under load.
+- **Production observability:** confirms gains under live traffic using safe instrumentation and rollout practices.
 
-## 7. Ví dụ chẩn đoán một endpoint giỏ hàng bị chậm
+## 7. Case Study: Diagnosing a Slow Basket Endpoint
 
-Giả sử endpoint `GET /basket/summary` chịu tải tăng và người dùng phản ánh phản hồi chậm. Đội phát triển ghi nhận **bộ số liệu minh họa, không phải benchmark thực tế**:
+Suppose `GET /basket/summary` faces rising traffic and users report slow responses. The team records **illustrative numbers, not a real benchmark**:
 
-| Tín hiệu baseline giả định | Quan sát | Cách diễn giải ban đầu |
+| Hypothetical Baseline Signal | Observation | Initial Interpretation |
 | --- | ---: | --- |
-| p95 latency | 420 ms | Trải nghiệm của nhóm request chậm vượt mục tiêu đang xét |
-| CPU của service | 25% quota trung bình | CPU chưa chắc là điểm nghẽn, cần xem peak và quota/throttling |
-| Số lần gọi repository mỗi request 80 dòng | 80 lần | Có dấu hiệu tra đơn giá từng dòng |
-| Thời gian chờ pool DB ở nhóm chậm | 90 ms | Có thể pool hoặc truy vấn giữ kết nối quá lâu |
-| Tổng thời gian các lượt DB | Cao và lặp lại nhiều lần | Cần xem tracing, số truy vấn, kế hoạch thực thi |
-| Allocation rate | Chưa có số đo | Không thể kết luận GC hoặc tạo đối tượng là nguyên nhân |
+| p95 latency | 420 ms | Slow request cohort exceeds the target under review |
+| Service CPU | 25% of average quota | CPU is unlikely the primary bottleneck; check peaks and throttling |
+| Repository calls per 80-line request | 80 calls | Signs of per-line unit price lookup |
+| DB pool wait time on slow requests | 90 ms | Pool or queries may be holding connections too long |
+| Total time across DB round trips | High and repeated | Inspect traces, query count, and execution plans |
+| Allocation rate | Not yet measured | Cannot conclude GC or object allocation is the cause |
 
-**Giả thuyết 1:** phần lớn độ trễ tăng vì mỗi SKU kích hoạt một lượt tra giá; nhiều request đồng thời kéo dài thời gian chiếm connection.
+**Hypothesis 1:** much of the added latency occurs because each SKU triggers a separate price lookup; concurrent requests prolong connection hold times.
 
-**Phép thử phân biệt:** quan sát số câu truy vấn thực trong tracing/DB metrics, so sánh phương án tải theo lô với cùng giỏ hàng và điều kiện DB. Nếu số truy vấn giảm và thời gian chờ pool/latency giảm đồng thời, giả thuyết được củng cố. Nếu repository đã cache hoàn toàn trong bộ nhớ và không phát SQL, cần chuyển hướng điều tra.
+**Discriminating check:** check actual SQL query counts in tracing/DB metrics, and compare a batched loading approach on identical baskets and DB conditions. If query count, pool wait, and latency drop together, the hypothesis is strengthened. If the repository was already fully cached in memory and issued no SQL, redirect the investigation.
 
-**Phương án sửa:** dùng `BulkBasketPricing` ở mục 4 với repository batch; kiểm thử rõ giá, số lượng, SKU lặp, SKU thiếu và trường hợp giỏ trống. Sau đó đo lại:
+**Fix approach:** use `BulkBasketPricing` from section 4 with a batch repository; thoroughly test prices, quantities, repeated SKUs, missing SKUs, and empty baskets. Then re-measure:
 
-| Tiêu chí sau sửa | Điều cần kiểm tra |
+| Post-Fix Criterion | What to Verify |
 | --- | --- |
-| Độ đúng | Tổng tiền không đổi với dữ liệu tương đương, bao gồm giá trị biên và lỗi dữ liệu |
-| Số I/O | Số SQL thực / request giảm như kỳ vọng, không chỉ số phương thức Java |
-| Độ trễ | p50/p95/p99 dưới tải tương đương, không tăng tỷ lệ timeout |
-| Bộ nhớ | `Map` chứa bảng giá không làm heap/GC tăng ngoài mức chấp nhận |
-| Tải DB | Không tạo truy vấn `IN` quá lớn, kế hoạch truy vấn hoặc lock wait xấu hơn |
-| Độ tin cậy | Không đọc sai phiên bản giá hoặc bỏ mất hàng khi một SKU không tồn tại |
+| Correctness | Totals remain unchanged for equivalent data, including boundary and error cases |
+| I/O count | Actual SQL statements per request drop as expected, not just Java method calls |
+| Latency | p50/p95/p99 under equivalent load, with no increase in timeouts |
+| Memory | Price-table `Map` does not push heap/GC beyond acceptable limits |
+| DB load | Does not create overly huge `IN` clauses, worse query plans, or worse lock waits |
+| Reliability | Does not read wrong price versions or silently skip items when an SKU is missing |
 
-Nếu tải đồng thời lớn, giảm số lượt DB có thể giúp giảm thời gian giữ connection và kéo theo giảm **chờ pool**, dù phương án batch sử dụng thêm một ít CPU và bộ nhớ ở ứng dụng.
+Under high concurrency, cutting DB round trips can shorten connection hold times and reduce **pool wait**, even if the batch approach uses slightly more CPU and memory in the application.
 
-### Kiểm thử hành vi của phương án batch
+### Testing the Batch Approach Behavior
 
-Một unit test JUnit 5 có thể xác minh không chỉ tổng tiền mà còn việc repository được gọi đúng một lần, vì **giảm số lượt gọi là mục tiêu cụ thể của bản sửa này**:
+A JUnit 5 unit test can verify not only the total amount, but also that the repository is invoked exactly once, because **reducing call count is a concrete goal of this fix**:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -514,95 +514,95 @@ class BulkBasketPricingTest {
 }
 ```
 
-Đây là kiểm thử hợp đồng của lớp nghiệp vụ với repository giả. Nó **không chứng minh** repository thật thực thi đúng một câu SQL hoặc DB chạy nhanh hơn. Cần kiểm thử tích hợp/đo ở repository thật và theo dõi truy vấn, thời gian, tải và các lỗi có thể xảy ra.
+This tests the business class contract with a fake repository. It **does not prove** the real repository runs exactly one SQL statement or that the DB is faster. Integration tests and measurements against a real repository are needed to monitor queries, timings, load, and potential errors.
 
-## 8. Hiểu đánh đổi và giới hạn của mỗi tối ưu
+## 8. Understanding Trade-Offs and Limits of Every Optimization
 
-### 8.1. Định luật Amdahl: tối ưu phần nhỏ thường cho lợi ích tổng nhỏ
+### 8.1. Amdahl's Law: Optimizing a Small Fraction Yields Small Overall Gains
 
-Giả sử một tác vụ tuần tự dành 10% thời gian cho phép tính cục bộ và 90% cho I/O/chờ. Ngay cả khi cải thiện phần tính toán đến mức gần như không tốn thời gian, tổng latency tối đa chỉ giảm khoảng 10% trong mô hình đơn giản này.
+Suppose a sequential task spends 10% of its time in local computation and 90% in I/O/waiting. Even if computation time drops to nearly zero, total latency drops by at most roughly 10% in this simplified model.
 
-Với tỷ phần thời gian có thể cải thiện là `p` và hệ số tăng tốc của riêng phần đó là `s`, mô hình Amdahl lý tưởng viết:
+With improvable time fraction `p` and speedup `s` of that part alone, the idealized Amdahl model states:
 
 \[
 S_{\text{total}} = \frac{1}{(1-p)+\frac{p}{s}}
 \]
 
-Nếu `p=0,1` và `s` tiến tới vô hạn, tốc độ tổng chỉ tăng tối đa khoảng `1/0,9 ≈ 1,11` lần. Công thức này giả định phần còn lại không thay đổi, công việc không thay đổi và các tỷ phần được đo phù hợp; trong hệ thống có tranh chấp, hàng đợi hoặc thực thi song song, tác động thực tế có thể phi tuyến hơn.
+If `p = 0.1` and `s` approaches infinity, overall speed increases by at most roughly `1 / 0.9 ≈ 1.11` times. This formula assumes the rest stays constant, total work stays unchanged, and fractions are measured consistently; in systems with contention, queues, or parallel execution, real behavior can be far more non-linear.
 
-Vì vậy, nếu request mất nhiều thời gian chờ DB, tối ưu một biểu thức Java vốn chiếm vài micro giây không phải ưu tiên tốt nhất.
+Thus, when requests spend most of their time waiting on the DB, micro-optimizing a Java expression taking a few microseconds is rarely the best priority.
 
-### 8.2. Chi phí thường được chuyển chỗ, không tự biến mất
+### 8.2. Costs Often Shift Rather Than Disappear
 
-| Tối ưu dự kiến | Lợi ích có thể đạt | Chi phí/rủi ro chuyển sang |
+| Proposed Optimization | Potential Benefit | Shifted Cost / Risk |
 | --- | --- | --- |
-| Cache kết quả tính toán/DB | Giảm CPU và I/O lặp lại | Dùng thêm bộ nhớ, dữ liệu cũ, invalidation, tranh chấp cache |
-| Batch truy vấn/HTTP | Giảm số lượt đi-về | Phản hồi batch lớn, bộ nhớ, giới hạn tham số, xử lý lỗi từng phần |
-| Song song lời gọi I/O | Giảm latency đường tới hạn | Tăng concurrency, pool/DB/upstream có thể bão hòa |
-| Stream dữ liệu theo phần | Giảm peak memory | Có thể tăng số lần đọc, logic xử lý và phục hồi phức tạp hơn |
-| Tăng pool kết nối | Giảm chờ pool trong một số trường hợp | DB có thể quá tải hoặc tăng lock contention |
-| Giữ đối tượng/tái sử dụng buffer | Giảm allocation tạm | Trạng thái mutable dùng chung, memory retention và rủi ro đồng thời |
-| Tạo chỉ mục DB | Tăng tốc truy vấn đọc phù hợp | Thêm dung lượng, chi phí cập nhật và bảo trì chỉ mục |
-| Nén payload | Giảm truyền dữ liệu qua mạng | Thêm CPU và độ trễ nén/giải nén |
+| Cache computation/DB results | Reduces repeated CPU and I/O | Extra memory, stale data, invalidation, cache contention |
+| Batch queries/HTTP calls | Fewer round trips | Large responses, memory, parameter limits, partial failure handling |
+| Parallelize I/O calls | Cuts critical-path latency | Higher concurrency; pools/DB/upstreams may saturate |
+| Stream data in chunks | Cuts peak memory | May increase read calls, logic complexity, and recovery effort |
+| Increase connection pool | Cuts pool wait in some cases | DB may overload or suffer increased lock contention |
+| Retain objects / reuse buffers | Cuts temporary allocations | Shared mutable state, memory retention, concurrency hazards |
+| Add DB index | Speeds up matching reads | Extra storage, write and index maintenance overhead |
+| Compress payloads | Reduces network transfer | Adds CPU and compression/decompression latency |
 
-Một tối ưu có thể khiến hệ thống chạy nhanh hơn ở trung bình nhưng chậm hơn ở p99, tăng lỗi dưới tải hoặc làm kết quả không còn đúng. Cần đánh giá các thuộc tính cùng nhau thay vì chỉ chọn một chỉ số đẹp nhất.
+An optimization can improve the average while worsening p99, raising error rates under load, or breaking correctness. Evaluate properties jointly rather than picking the single prettiest number.
 
-### 8.3. Giảm tải là một phần của thiết kế đáng tin cậy
+### 8.3. Load Shedding Is Part of Reliable Design
 
-Khi hệ thống gần bão hòa, giới hạn số công việc đồng thời, backpressure, phân loại ưu tiên và trả lỗi sớm có kiểm soát có thể tốt hơn việc nhận mọi request rồi để chúng đợi đến timeout. Một giới hạn phù hợp giúp **bảo vệ tài nguyên và duy trì khả năng phục hồi**.
+When a system nears saturation, limiting concurrent work, backpressure, traffic prioritization, and controlled early rejection can be far better than accepting every request and letting them all wait until timeout. Appropriate limits **protect resources and preserve resilience**.
 
-Với thao tác có tác dụng phụ như đặt hàng hoặc thu tiền, cần thiết kế retry dựa trên idempotency key và trạng thái đã cam kết. Việc giảm thời gian chờ bằng cách tăng retry vô hạn có thể tạo **thêm công việc và kết quả trùng**, làm xấu cả hiệu năng lẫn tính đúng đắn.
+For operations with side effects such as placing orders or charging payments, design retries around idempotency keys and committed state. Trying to mask slow waits with unbounded retries can generate **extra work and duplicate outcomes**, hurting both performance and correctness.
 
-## 9. Quy trình review mã theo chi phí thực tế
+## 9. Code Review Workflow Based on Real Costs
 
-Khi thấy đoạn mã “có vẻ chậm”, hãy đặt câu hỏi theo thứ tự:
+When you see code that "looks slow", ask questions in order:
 
-1. **Hành vi nào quan trọng?** Endpoint, tác vụ nền hay pipeline nào đang không đạt nhu cầu? Latency, throughput hay bộ nhớ là tiêu chí?
-2. **Đầu vào và tải là gì?** Số dòng giỏ hàng, kích thước tập dữ liệu, mức concurrency, tỷ lệ cache hit và giới hạn tài nguyên?
-3. **Thời gian nằm ở đâu?** CPU, cấp phát/GC, I/O, chờ khóa, pool hay hàng đợi? Bằng chứng đo được là gì?
-4. **Giả thuyết có thể bị bác bỏ không?** Ví dụ “giảm số truy vấn từ theo-dòng sang theo-lô sẽ giảm p95 tại cùng tải”.
-5. **Hợp đồng nào phải giữ?** Kết quả, thứ tự, lỗi, tính nhất quán, độ chính xác tiền, quyền truy cập và tác dụng phụ?
-6. **Đánh đổi là gì?** CPU sang RAM, RAM sang I/O, latency sang concurrency, cache sang tính mới của dữ liệu?
-7. **Sau sửa đã đo lại chưa?** So sánh cùng điều kiện và xác nhận không tăng lỗi, timeout hoặc rò rỉ tài nguyên?
+1. **Which behavior matters?** Which endpoint, background job, or pipeline fails needs? Is latency, throughput, or memory the target?
+2. **What are the inputs and load?** Line counts, dataset sizes, concurrency, cache hit rates, and resource limits?
+3. **Where does the time go?** CPU, allocation/GC, I/O, lock waits, pools, or queues? What measured evidence supports this?
+4. **Is the hypothesis falsifiable?** For example, "switching from per-row to batch queries will lower p95 at the same load."
+5. **Which contracts must hold?** Outputs, ordering, errors, consistency, monetary accuracy, access control, and side effects?
+6. **What are the trade-offs?** CPU for RAM, RAM for I/O, latency for concurrency, caching for data freshness?
+7. **Was it re-measured after the fix?** Compared under identical conditions, confirming no increase in errors, timeouts, or resource leaks?
 
-Không cần refactor toàn bộ mã khi một truy vấn SQL mới là nguyên nhân chính. Ngược lại, cũng không nên trì hoãn cải thiện thuật toán `O(n × m)` trên dữ liệu lớn chỉ vì CPU trung bình toàn máy có vẻ thấp; hãy kiểm tra CPU theo thời điểm cao điểm và theo đoạn mã đang thực thi.
+Do not refactor an entire codebase when a new SQL query is the primary culprit. Conversely, do not postpone fixing an `O(n × m)` algorithm on large data merely because machine-wide average CPU looks low; inspect CPU during peak load and on the executing path.
 
-## 10. Bài thực hành
+## 10. Practice Exercises
 
-### Bài 1 — Phân loại chi phí
+### Exercise 1 — Classify Costs
 
-Một request mất 300 ms, tracing ghi nhận 20 ms xử lý cục bộ, 60 ms đợi connection pool, 200 ms cho hoạt động DB và 20 ms dựng phản hồi; các đoạn không chồng lấp. Hãy phân loại tính toán, I/O và chờ; xác định dữ liệu cần đo tiếp để biết 200 ms ở DB là thời gian thực thi SQL hay thời gian chờ khóa/mạng. Giải thích vì sao chưa thể chỉ nhìn số CPU để kết luận.
+A request takes 300 ms; tracing records 20 ms local processing, 60 ms waiting on the connection pool, 200 ms for DB activity, and 20 ms building the response, with non-overlapping segments. Classify computation, I/O, and waiting; identify what to measure next to tell whether the 200 ms DB time is SQL execution or lock/network wait. Explain why looking only at CPU usage is insufficient.
 
-### Bài 2 — Chọn cấu trúc dữ liệu
+### Exercise 2 — Choose a Data Structure
 
-Với hai danh sách SKU lần lượt có `n` và `m` phần tử, giải thích độ phức tạp trường hợp xấu của cách dùng `List.contains` trong vòng lặp; so sánh với phương án `HashSet` theo thời gian trung bình và bộ nhớ. Đề xuất trường hợp `m` rất nhỏ mà không nên vội thay đổi.
+Given two SKU lists of lengths `n` and `m`, explain the worst-case complexity of `List.contains` inside a loop; compare it against `HashSet` in average time and memory. Identify a very small `m` scenario where rushing to change is unwarranted.
 
-### Bài 3 — N+1 trong giỏ hàng
+### Exercise 3 — N+1 in the Shopping Basket
 
-Một giỏ có 80 dòng và repository hiện thực gọi SQL cho mỗi `findUnitPrice`. Thiết kế hợp đồng tải giá theo lô, nêu hành vi với SKU trùng, SKU thiếu và giá thay đổi đồng thời. Viết ca kiểm thử xác nhận kết quả tính tiền không đổi và kiểm tra số truy vấn **thực tế** ở tầng tích hợp.
+A basket has 80 lines and the current repository runs SQL for each `findUnitPrice`. Design a batch price-loading contract, describing behavior for duplicate SKUs, missing SKUs, and concurrent price changes. Write unit tests verifying totals remain unchanged and check **actual** query counts at the integration layer.
 
-### Bài 4 — Phân biệt memory leak và allocation cao
+### Exercise 4 — Distinguish Memory Leaks from High Allocation
 
-Hệ thống có tỷ lệ cấp phát lớn nhưng heap sau GC ổn định; hệ thống khác có heap sau GC tăng liên tục nhiều giờ. Với mỗi hệ thống, nêu giả thuyết, số liệu cần xem và việc nên tránh trước khi đưa ra kết luận.
+One system has a high allocation rate yet stable heap after GC; another shows post-GC heap climbing steadily over hours. For each system, state a hypothesis, metrics to inspect, and actions to avoid before concluding.
 
-### Bài 5 — Hàng đợi và tăng số worker
+### Exercise 5 — Queues and Increasing Workers
 
-Một pool có số yêu cầu chờ tăng trong khi DB đã dùng CPU và I/O gần giới hạn. Nếu tăng kích thước pool gấp đôi, những kết quả nào có thể xảy ra? Đề xuất cách đo chờ pool, thời gian giữ kết nối, throughput, latency đuôi và tỷ lệ timeout để quyết định có nên tăng pool hay giảm số truy vấn.
+A pool has growing waiting requests while the DB is already near CPU and I/O limits. If you double the pool size, what outcomes might occur? Propose how to measure pool wait, connection hold time, throughput, tail latency, and timeout rates to decide whether to enlarge the pool or reduce query volume.
 
-### Bài 6 — Benchmark có kiểm soát
+### Exercise 6 — Controlled Benchmarks
 
-So sánh hai triển khai nối chuỗi ở mục 3. Hãy xây dựng kế hoạch microbenchmark với các kích thước dữ liệu khác nhau, warm-up, cách tránh đo nhầm tối ưu JIT và tiêu chí so sánh allocation. Nêu vì sao kết quả này không tự suy ra p95 của toàn endpoint.
+Compare the two string-joining implementations in section 3. Build a microbenchmark plan covering varied input sizes, warm-up, avoiding JIT dead-code distortions, and allocation comparisons. Explain why these numbers alone cannot predict full endpoint p95.
 
-### Bài 7 — Tối ưu nhưng giữ đúng dữ liệu
+### Exercise 7 — Optimize While Preserving Correct Data
 
-Đội phát triển thêm cache giá để tránh truy vấn. Giá sản phẩm thay đổi nhưng người dùng đã tạo đơn trước đó phải giữ giá đã xác nhận. Hãy đề xuất chính sách đọc giá, phiên bản giá và điều kiện làm mới cache phù hợp; xác định test chứng minh không làm thay đổi giá lịch sử.
+The team adds a price cache to avoid queries. Product prices change, yet previously placed orders must retain their confirmed prices. Propose a price-reading policy, price versioning, and cache invalidation rules; identify tests proving historical prices do not change.
 
-### Bài 8 — Chọn nơi cải thiện trước
+### Exercise 8 — Pick Where to Improve First
 
-Một dịch vụ có CPU 30%, p99 cao và tần suất timeout upstream tăng, trong khi mã có một phương thức nhiều nhánh. Hãy lập giả thuyết cho cả bốn nhóm chi phí, đề xuất phép đo phân biệt và lý do không thể kết luận chỉ số độ phức tạp mã là nguồn gây latency.
+A service has 30% CPU, high p99, and rising upstream timeouts, while the code contains a heavily branched method. Formulate hypotheses across all four cost categories, propose discriminating measurements, and explain why code complexity metrics alone cannot prove the branchy method causes latency.
 
-**Tiêu chí tự đánh giá:** người học xác định được mục tiêu hiệu năng, phân biệt chi phí CPU/cấp phát/I-O/chờ, chọn số đo tương ứng, nhận ra rủi ro khi tối ưu sai tầng và kiểm chứng hành vi nghiệp vụ vẫn đúng sau thay đổi.
+**Self-evaluation criteria:** learners identify performance targets, distinguish CPU/allocation/I-O/waiting costs, choose matching metrics, spot risks of optimizing the wrong layer, and verify business behavior remains intact after changes.
 
-## Ghi nhớ
+## Takeaways
 
-**Hiệu năng là kết quả của toàn bộ đường xử lý, không chỉ tốc độ CPU.** Chi phí tính toán liên quan thuật toán và dữ liệu; chi phí cấp phát liên quan vòng đời đối tượng, heap và GC; I/O liên quan số lượt giao tiếp, kích thước dữ liệu và hoạt động phía dịch vụ khác; chờ liên quan khóa, pool, hàng đợi và tài nguyên bão hòa. Những nhóm chi phí này có thể chồng lấp và ảnh hưởng lẫn nhau. Hãy **đo trước, hình thành giả thuyết, sửa đúng điểm nghẽn, kiểm chứng sau sửa**, đồng thời bảo vệ tính đúng đắn và độ tin cậy. Một mã nguồn thực sự có chất lượng là mã có hiệu năng phù hợp yêu cầu mà người phát triển vẫn **hiểu được, kiểm thử được và thay đổi an toàn**.
+**Performance is an outcome of the entire execution path, not CPU speed alone.** Computation costs involve algorithms and data; allocation costs involve object lifetimes, heap, and GC; I/O involves round trips, payload sizes, and downstream services; waiting involves locks, pools, queues, and saturated resources. These cost groups overlap and interact. Always **measure first, form hypotheses, fix the real bottleneck, and verify afterward**, while safeguarding correctness and reliability. Truly high-quality code meets performance requirements while remaining **understandable, testable, and safe to change**.

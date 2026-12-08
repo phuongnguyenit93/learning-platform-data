@@ -1,31 +1,31 @@
-# Giới hạn khung, dữ liệu sai và TooLongFrameException
+# Frame Limits, Malformed Data, and TooLongFrameException
 
-TCP cung cấp **dòng byte**, không bảo đảm mỗi lần đọc tương ứng một request. Ứng dụng Netty cần một quy tắc framing để xác định ranh giới message. Frame decoder phải kiểm tra **kích thước tối đa**, xác thực length field, chờ khi dữ liệu chưa đủ và xử lý khi peer gửi frame quá lớn hoặc sai cấu trúc. Nếu tin trực tiếp length do client cung cấp, server có thể bị buộc giữ memory quá lớn hoặc giữ connection lâu để chờ payload không bao giờ đến.
+TCP provides a **byte stream**, offering no guarantee that each read corresponds to one request. A Netty application needs a framing rule to establish message boundaries. A frame decoder must enforce **maximum sizes**, validate length fields, wait when data is incomplete, and handle cases where a peer sends oversized or structurally invalid frames. If a server blindly trusts client-supplied lengths, it can be forced to hold excessive memory or keep connections open indefinitely waiting for payloads that never arrive.
 
-`TooLongFrameException` là exception của Netty dùng khi frame vượt giới hạn mà decoder cho phép. Nó thường gặp với `LengthFieldBasedFrameDecoder`, `LineBasedFrameDecoder` và `DelimiterBasedFrameDecoder`. Cần phân biệt **frame quá lớn**, **frame sai cấu trúc**, **frame bị cắt cụt** và **lỗi nghiệp vụ**; mỗi loại có cách xử lý và ảnh hưởng đến khả năng đồng bộ stream khác nhau.
+`TooLongFrameException` is Netty's exception thrown when a frame exceeds the decoder's configured limit. It commonly arises with `LengthFieldBasedFrameDecoder`, `LineBasedFrameDecoder`, and `DelimiterBasedFrameDecoder`. You must distinguish **oversized frames**, **malformed frames**, **truncated frames**, and **business errors**; each requires different handling and affects stream synchronization differently.
 
-Bài thuộc chương **Codec và định khung** trong module `RUNTIME_NETWORK_ENGINE_NETTY`. Module hướng tới xây dựng client/server mạng bất đồng bộ với Netty, hiểu `EventLoop`, `Channel`, pipeline handler, codec và transport TCP/UDP; quản lý `ByteBuf`, reference counting, backpressure, TLS, kiểm thử `EmbeddedChannel` và tránh chặn event loop. Trọng tâm bài này là **giới hạn khung, dữ liệu sai và TooLongFrameException**.
+This lesson belongs to the **Codecs and Framing** chapter of the `RUNTIME_NETWORK_ENGINE_NETTY` module. The module aims to build asynchronous network clients/servers with Netty, covering `EventLoop`, `Channel`, pipeline handlers, codecs, and TCP/UDP transports; managing `ByteBuf`, reference counting, backpressure, TLS, `EmbeddedChannel` testing, and avoiding blocking the event loop. The focus here is **frame limits, malformed data, and TooLongFrameException**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao TCP cần framing và vì sao một lần `channelRead` không đồng nghĩa một frame.
-2. Phân biệt giới hạn **payload length** với `maxFrameLength` tính trên toàn frame.
-3. Cấu hình `LengthFieldBasedFrameDecoder` đúng với offset, length-field width, adjustment và bytes cần strip.
-4. Hiểu khác biệt giữa `failFast=true` và `failFast=false` khi frame vượt giới hạn.
-5. Phân biệt `TooLongFrameException`, `CorruptedFrameException` và truncated frame.
-6. Thiết kế chính sách khi dữ liệu sai: đóng Channel, ghi metric, giới hạn log và tránh parse tiếp stream đã mất đồng bộ.
-7. Dùng `LineBasedFrameDecoder`/`DelimiterBasedFrameDecoder` an toàn với giới hạn chiều dài.
-8. Viết decoder tùy chỉnh có kiểm tra unsigned length, overflow và EOF.
-9. Kiểm thử boundary, oversized frame, header sai, payload dở và nhiều frame gộp bằng `EmbeddedChannel`.
-10. Kết hợp frame limits với timeout, bounded queue, backpressure và TLS.
+1. Explain why TCP needs framing and why one `channelRead` does not equal one frame.
+2. Distinguish **payload length** limits from whole-frame `maxFrameLength`.
+3. Configure `LengthFieldBasedFrameDecoder` properly with offset, length-field width, adjustment, and bytes to strip.
+4. Understand the difference between `failFast=true` and `failFast=false` when frames exceed limits.
+5. Distinguish `TooLongFrameException`, `CorruptedFrameException`, and truncated frames.
+6. Design policies for invalid data: closing the Channel, recording metrics, bounding logs, and avoiding parsing desynchronized streams.
+7. Use `LineBasedFrameDecoder` / `DelimiterBasedFrameDecoder` safely with length limits.
+8. Write a custom decoder checking unsigned length, overflow, and EOF.
+9. Test boundaries, oversized frames, bad headers, partial payloads, and coalesced frames with `EmbeddedChannel`.
+10. Combine frame limits with timeouts, bounded queues, backpressure, and TLS.
 
-**Tiền đề:** `ByteBuf`, `readerIndex/writerIndex`, `ChannelPipeline`, `ByteToMessageDecoder` và TCP stream. Ví dụ dùng API Netty 4.x và JUnit 5.
+**Prerequisites:** `ByteBuf`, `readerIndex/writerIndex`, `ChannelPipeline`, `ByteToMessageDecoder`, and TCP streams. Examples use Netty 4.x APIs and JUnit 5.
 
-## 2. TCP là byte stream, không phải message transport
+## 2. TCP Is a Byte Stream, Not a Message Transport
 
-Giả sử client gọi `write()` ba lần:
+Suppose a client calls `write()` three times:
 
 ~~~text
 write #1: [HEADER]
@@ -33,7 +33,7 @@ write #2: [PAYLOAD-A]
 write #3: [PAYLOAD-B]
 ~~~
 
-Server có thể nhận dữ liệu theo nhiều cách:
+The server may receive the bytes in various ways:
 
 ~~~text
 channelRead #1: [HE]
@@ -41,33 +41,33 @@ channelRead #2: [ADER][PAY]
 channelRead #3: [LOAD-A][PAYLOAD-B]
 ~~~
 
-Hoặc cả ba lần ghi có thể được đọc cùng lúc:
+Or all three writes may be read together:
 
 ~~~text
 channelRead #1: [HEADER][PAYLOAD-A][PAYLOAD-B]
 ~~~
 
-Không dùng số lần `channelRead` làm số request. Framing decoder phải dựa vào nội dung protocol: length prefix, delimiter, fixed-length record hoặc state machine cụ thể.
+Never treat the number of `channelRead` calls as the request count. Framing decoders must rely on protocol structure: length prefix, delimiter, fixed-length records, or an explicit state machine.
 
 ~~~mermaid
 flowchart LR
-    TCP["TCP byte stream"] --> Read["Các lần channelRead"]
+    TCP["TCP byte stream"] --> Read["channelRead calls"]
     Read --> Acc["ByteToMessageDecoder cumulation"]
     Acc --> Frame["Frame boundary"]
-    Frame --> App["Một hoặc nhiều message hoàn chỉnh"]
+    Frame --> App["One or more complete messages"]
 ~~~
 
-Một frame decoder phải chờ khi header/payload chưa đủ, xác thực length trước khi phát message, không tích lũy vô hạn dữ liệu do peer điều khiển và quyết định có thể bỏ frame hay phải đóng connection khi phát hiện lỗi.
+A frame decoder must wait when header/payload is incomplete, validate length before emitting messages, avoid unbounded peer-controlled data retention, and decide whether to drop a frame or close the connection upon detecting an error.
 
-## 3. Payload limit khác total frame limit
+## 3. Payload Limit vs. Total Frame Limit
 
-Một frame length-prefixed thường có dạng:
+A length-prefixed frame often looks like:
 
 ~~~text
 [4-byte bodyLength][body bytes]
 ~~~
 
-Giả sử payload tối đa là 64 KiB:
+Suppose max payload is 64 KiB:
 
 ~~~text
 MAX_PAYLOAD_BYTES = 65,536
@@ -75,30 +75,30 @@ HEADER_BYTES      = 4
 MAX_FRAME_LENGTH  = 65,540
 ~~~
 
-**`maxFrameLength` của `LengthFieldBasedFrameDecoder` tính toàn bộ frame**, bao gồm length field và những bytes nằm trước length field nếu có. Nó không mặc định chỉ tính payload.
+**`LengthFieldBasedFrameDecoder`'s `maxFrameLength` counts the entire frame**, including the length field and any bytes preceding the length field. It does not default to payload-only.
 
-| Khái niệm | Giá trị ví dụ | Ý nghĩa |
+| Concept | Example Value | Meaning |
 | --- | ---: | --- |
-| `MAX_PAYLOAD_BYTES` | 65.536 | Payload body được phép |
+| `MAX_PAYLOAD_BYTES` | 65,536 | Permitted payload body |
 | `HEADER_BYTES` | 4 | Length field |
-| `MAX_FRAME_LENGTH` | 65.540 | Tổng header + payload |
-| `initialBytesToStrip` | 4 | Bỏ header khỏi output |
-| `readableBytes()` | Thay đổi | Bytes đã nhận và chưa tiêu thụ |
+| `MAX_FRAME_LENGTH` | 65,540 | Combined header + payload |
+| `initialBytesToStrip` | 4 | Bytes stripped from output |
+| `readableBytes()` | Varies | Received and unconsumed bytes |
 
-Nếu đặt `maxFrameLength=65536` trong ví dụ này, payload tối đa thực tế chỉ còn 65.532 byte vì header 4 byte cũng được tính. Điều đó có thể là chủ ý, nhưng phải được ghi rõ trong protocol.
+Setting `maxFrameLength=65536` in this example limits actual payload to 65,532 bytes because the 4-byte header is also counted. That may be intentional, yet must be documented clearly in the protocol.
 
-### 3.1. Công thức LengthFieldBasedFrameDecoder
+### 3.1. LengthFieldBasedFrameDecoder Formula
 
-Các tham số chính:
+Key parameters:
 
-- `lengthFieldOffset`: vị trí bắt đầu length field tính từ đầu frame.
-- `lengthFieldLength`: số byte của length field.
-- `lengthAdjustment`: điều chỉnh giá trị length đọc được để ra tổng chiều dài frame.
-- `initialBytesToStrip`: số byte bỏ khỏi đầu frame khi phát output.
-- `maxFrameLength`: giới hạn tổng frame.
-- `failFast`: thời điểm báo `TooLongFrameException`.
+- `lengthFieldOffset`: starting position of the length field relative to the start of the frame.
+- `lengthFieldLength`: byte width of the length field.
+- `lengthAdjustment`: adjustment added to the read length value to obtain total frame length.
+- `initialBytesToStrip`: leading bytes stripped from the emitted frame.
+- `maxFrameLength`: maximum total frame size.
+- `failFast`: when `TooLongFrameException` is raised.
 
-Công thức tính tổng frame:
+Total frame calculation formula:
 
 ~~~text
 lengthFieldEndOffset = lengthFieldOffset + lengthFieldLength
@@ -109,7 +109,7 @@ frameLength =
     + lengthFieldEndOffset
 ~~~
 
-Với `[4-byte bodyLength][body]`:
+For `[4-byte bodyLength][body]`:
 
 ~~~text
 lengthFieldOffset = 0
@@ -120,7 +120,7 @@ frameLength = bodyLength + 4
 initialBytesToStrip = 4
 ~~~
 
-Với `[2-byte magic][4-byte bodyLength][body]`, nếu length chỉ đếm body:
+For `[2-byte magic][4-byte bodyLength][body]`, if length counts only body:
 
 ~~~text
 lengthFieldOffset = 2
@@ -131,20 +131,20 @@ frameLength = bodyLength + 6
 initialBytesToStrip = 6
 ~~~
 
-Nếu length field đếm cả một phần header hoặc tính bytes theo sau field, phải điều chỉnh `lengthAdjustment` đúng theo wire format. Hãy vẽ byte layout và tính tổng frame trước khi chọn constructor.
+If the length field includes part of the header or counts bytes following the field, tune `lengthAdjustment` to match the wire format. Draw the byte layout and compute total frame length before selecting constructor arguments.
 
-## 4. Cấu hình LengthFieldBasedFrameDecoder
+## 4. Configuring LengthFieldBasedFrameDecoder
 
-Protocol minh họa:
+Example protocol:
 
 ~~~text
 +----------------------+-------------------------+
-| 4-byte body length   | body (0..65536 bytes)    |
-| big-endian unsigned  | raw payload              |
+| 4-byte body length   | body (0..65536 bytes)   |
+| big-endian unsigned  | raw payload             |
 +----------------------+-------------------------+
 ~~~
 
-Cấu hình:
+Configuration:
 
 ~~~java
 import io.netty.handler.codec.LengthFieldBasedFrameDecoder;
@@ -166,9 +166,9 @@ LengthFieldBasedFrameDecoder frameDecoder =
     );
 ~~~
 
-`maxFrameLength` bằng 65.540 byte. `initialBytesToStrip=4` khiến handler tiếp theo nhận **body בלבד**, không có length header. Nếu downstream cần header để audit hoặc xác minh, chọn strip phù hợp hoặc viết decoder riêng.
+`maxFrameLength` equals 65,540 bytes. `initialBytesToStrip=4` makes the next handler receive **only the body**, without the length header. If downstream needs the header for auditing or verification, choose an appropriate strip count or write a custom decoder.
 
-### 4.1. Thứ tự pipeline
+### 4.1. Pipeline Order
 
 ~~~java
 ch.pipeline()
@@ -185,25 +185,25 @@ ch.pipeline()
     .addLast("business", new RequestHandler());
 ~~~
 
-Inbound đi từ HEAD về TAIL: transport nhận bytes, frame decoder xác định message, payload decoder chuyển đổi nội dung, business handler xử lý message hoàn chỉnh.
+Inbound flows from HEAD to TAIL: transport receives bytes, frame decoder identifies messages, payload decoder converts contents, and business handler processes complete messages.
 
-Nếu protocol yêu cầu UTF-8 strict, không mặc định mọi decoder tiện ích đều có đúng malformed-input policy ứng dụng cần; có thể cần decoder riêng dùng `CharsetDecoder` với `CodingErrorAction.REPORT`.
+If the protocol requires strict UTF-8, do not assume every utility decoder applies your exact malformed-input policy; you may need a custom decoder using `CharsetDecoder` with `CodingErrorAction.REPORT`.
 
-### 4.2. Length field có thể mang ý nghĩa khác nhau
+### 4.2. Length Fields Can Have Different Meanings
 
-| Wire layout | Ý nghĩa length | Điều cần tính |
+| Wire Layout | Meaning of Length | What to Compute |
 | --- | --- | --- |
-| `[len][body]` | Chỉ body | Adjustment thường bằng 0 |
-| `[len][body][crc]` | Body, CRC nằm ngoài length | Cộng độ dài CRC vào tổng frame |
-| `[magic][len][body]` | Chỉ body | Offset và header end bao gồm magic |
-| `[len includes header][body]` | Tổng frame | Điều chỉnh để không cộng header hai lần |
-| `[fixed header][extension][body]` | Quy tắc riêng | Có thể cần custom decoder |
+| `[len][body]` | Body only | Adjustment is usually 0 |
+| `[len][body][crc]` | Body; CRC sits outside length | Add CRC length into total frame |
+| `[magic][len][body]` | Body only | Offset and header end include magic |
+| `[len includes header][body]` | Total frame | Adjust so header is not counted twice |
+| `[fixed header][extension][body]` | Custom rules | May require a custom decoder |
 
-`initialBytesToStrip` chỉ thay đổi bytes output, **không sửa phép tính tổng frame**.
+`initialBytesToStrip` changes only emitted bytes, **never the total frame calculation**.
 
-## 5. TooLongFrameException là gì?
+## 5. What Is TooLongFrameException?
 
-`TooLongFrameException` báo rằng frame được khai báo hoặc phát hiện dài hơn giới hạn decoder cho phép. Với length-prefix, Netty có thể biết frame quá lớn ngay khi nhận đủ header, trước khi payload đến hết.
+`TooLongFrameException` signals that a declared or detected frame exceeds the decoder's permitted limit. With length-prefixing, Netty can detect an oversized frame as soon as the full header arrives, before the payload finishes arriving.
 
 ~~~text
 MAX_FRAME_LENGTH = 8 bytes
@@ -216,83 +216,83 @@ Total frame = 9 bytes > 8
 => TooLongFrameException
 ~~~
 
-Exception này khác lỗi cấu trúc và lỗi EOF:
+This differs from structural corruption and EOF errors:
 
-| Loại lỗi | Ví dụ | Cách phân loại |
+| Error Category | Example | Classification |
 | --- | --- | --- |
-| Frame vượt giới hạn | Body khai báo 1 MiB, giới hạn 64 KiB | `TooLongFrameException` |
-| Length không hợp lệ theo cấu trúc | Adjusted frame length nhỏ hơn header tối thiểu | `CorruptedFrameException` |
-| Header/payload bị cắt khi connection đóng | Nhận 2/4 byte header hoặc thiếu body | Truncated-frame policy |
-| UTF-8 malformed | Payload có byte sequence sai | Decoder/codec exception |
-| Business validation thất bại | Frame đúng nhưng sai quyền/trạng thái | Lỗi nghiệp vụ riêng |
+| Frame exceeds limit | Body declares 1 MiB, limit is 64 KiB | `TooLongFrameException` |
+| Structurally invalid length | Adjusted frame length is smaller than minimum header | `CorruptedFrameException` |
+| Header/payload cut off on close | Received 2/4 header bytes or partial body | Truncated-frame policy |
+| Malformed UTF-8 | Payload contains invalid byte sequence | Decoder/codec exception |
+| Business validation failure | Frame valid yet unauthorized/bad state | Dedicated business error |
 
-**Không dùng `TooLongFrameException` cho mọi loại dữ liệu sai.** Phân loại đúng giúp metrics và chính sách đóng connection có ý nghĩa.
+**Do not use `TooLongFrameException` for every kind of invalid input.** Accurate classification makes metrics and connection-closure policies meaningful.
 
-### 5.1. Có thể phát hiện oversized frame chỉ từ header
+### 5.1. Detecting Oversized Frames From the Header Alone
 
 ~~~text
-t = 1: nhận [00 00 10 00]  // khai báo body 4096 byte
-t = 2: decoder tính tổng frame
-t = 3: tổng frame vượt maxFrameLength
-t = 4: báo TooLongFrameException theo failFast policy
+t = 1: receive [00 00 10 00]  // declares 4096-byte body
+t = 2: decoder computes total frame
+t = 3: total frame exceeds maxFrameLength
+t = 4: fires TooLongFrameException per failFast policy
 ~~~
 
-Server không cần đợi đủ payload để kết luận frame quá lớn. Cách decoder xử lý phần bytes còn lại phụ thuộc `failFast` và discard state.
+The server does not have to wait for the full payload to reject an oversized frame. How the decoder handles subsequent bytes depends on `failFast` and discard state.
 
-## 6. failFast=true và failFast=false
+## 6. failFast=true and failFast=false
 
-`LengthFieldBasedFrameDecoder` hỗ trợ hai thời điểm báo lỗi:
+`LengthFieldBasedFrameDecoder` supports two error-reporting timings:
 
-| Cấu hình | Khi nào ném exception? | Xử lý oversized frame |
+| Setting | When Exception Is Thrown | Oversized Frame Handling |
 | --- | --- | --- |
-| `failFast=true` | Ngay khi xác định frame vượt `maxFrameLength` | Báo lỗi sớm; decoder chuyển sang discard phần còn lại của frame |
-| `failFast=false` | Sau khi bỏ qua toàn bộ oversized frame | Báo lỗi muộn hơn, sau khi discard hoàn tất |
+| `failFast=true` | Immediately upon seeing frame exceeds `maxFrameLength` | Reports early; decoder enters discard mode for remainder of frame |
+| `failFast=false` | After skipping the entire oversized frame | Reports later, once discarding completes |
 
 ### 6.1. failFast=true
 
-Ưu điểm là server phát hiện vi phạm sớm và có thể đóng Channel ngay. Phù hợp khi protocol quy định **một frame quá lớn là lỗi nghiêm trọng và connection phải đóng**.
+The advantage is detecting violations early and closing the Channel immediately. It fits when the protocol dictates **an oversized frame is a fatal error requiring connection closure**.
 
-Exception sớm không có nghĩa toàn bộ frame đã bị đọc/loại khỏi stream. Nếu ứng dụng bắt exception nhưng tiếp tục sử dụng connection, cần hiểu decoder vẫn có thể đang discard phần còn lại của frame đó.
+An early exception does not mean all bytes of that frame have already been read/drained from the stream. If the application catches the exception yet keeps the connection open, remember the decoder may still be discarding the remainder of that frame.
 
 ### 6.2. failFast=false
 
-Decoder bỏ qua phần còn lại của oversized frame rồi mới báo lỗi. Điều này có thể giúp căn lại boundary cho frame tiếp theo nếu ứng dụng có chủ đích phục hồi.
+The decoder skips the rest of the oversized frame before raising the error. This helps realign boundaries for the next frame if the application intentionally recovers.
 
-Nhưng peer vẫn có thể khai báo frame rất lớn rồi gửi từng byte chậm. Decoder phải tiếp tục dành connection để discard. Vì vậy cần timeout, giới hạn connection và policy đóng phù hợp. **failFast=false không biến oversized frame thành an toàn**.
+However, a peer could declare a huge frame and drip one byte slowly. The decoder would have to keep the connection occupied discarding. Thus timeouts, connection limits, and appropriate closing policies remain mandatory. **`failFast=false` does not make oversized frames harmless.**
 
-### 6.3. Chọn policy
+### 6.3. Choosing a Policy
 
-- Protocol public và oversized frame là vi phạm: dùng `failFast=true`, ghi metric rồi đóng Channel.
-- Protocol có cơ chế bỏ frame và tiếp tục: cân nhắc `failFast=false`, nhưng phải có timeout và kiểm thử resynchronization.
-- Không bắt `TooLongFrameException` rồi bỏ qua chung chung.
-- Không phản hồi lại toàn bộ payload lỗi; điều đó có thể gây amplification.
-- Giới hạn log để tránh attacker tạo log flood.
+- Public protocols where oversized frames are violations: use `failFast=true`, increment metrics, and close the Channel.
+- Protocols allowing frame-skipping and continuation: consider `failFast=false`, paired with timeouts and thorough resynchronization testing.
+- Never catch `TooLongFrameException` and ignore it generically.
+- Never echo back the full offending payload; that risks amplification.
+- Rate-limit logs to prevent attackers from causing log floods.
 
-## 7. Discard state và khả năng tiếp tục đọc
+## 7. Discard State and Continuing to Read
 
-Giả sử max frame 8 byte, header 4 byte và body tối đa 4 byte. Client gửi frame body 5 byte rồi nối frame kế tiếp:
+Suppose max frame is 8 bytes (4-byte header, max 4-byte body). A client sends a 5-byte body frame followed by another frame:
 
 ~~~text
 [00 00 00 05][A B C D E][NEXT FRAME...]
 ~~~
 
-Với `failFast=true`, exception có thể xuất hiện ngay sau header. Decoder còn phải discard phần body của frame quá lớn nếu connection tiếp tục hoạt động. Với `failFast=false`, exception được phát sau khi body đã bị bỏ qua.
+With `failFast=true`, the exception fires right after the header. The decoder must still discard the oversized body if the connection remains open. With `failFast=false`, the exception fires after that body has been discarded.
 
-Nếu exception handler đóng Channel, frame kế tiếp không được xử lý. Đây thường là policy đơn giản cho server public.
+If the exception handler closes the Channel, the next frame is never processed. That is typically the simplest policy for public servers.
 
-Nếu muốn giữ Channel mở, phải kiểm chứng:
+If keeping the Channel open, verify:
 
-1. Decoder đã discard chính xác bao nhiêu bytes?
-2. Oversized frame đã được bỏ hoàn toàn chưa?
-3. Exception xuất hiện trước hay sau discard?
-4. Frame kế tiếp có nằm trong cùng ByteBuf input không?
-5. Connection đóng giữa discard state thì cumulation được cleanup thế nào?
+1. Exactly how many bytes did the decoder discard?
+2. Was the oversized frame completely skipped?
+3. Did the exception fire before or after discarding?
+4. Was the next frame in the same inbound ByteBuf?
+5. If the connection closes mid-discard, is cumulation cleaned up?
 
-Không tự tìm một byte magic ngẫu nhiên trong payload để resync nếu protocol không định nghĩa cơ chế đó.
+Never scan for an arbitrary magic byte inside payloads to resynchronize unless the protocol explicitly defines such a mechanism.
 
-## 8. Delimiter-based framing cũng cần giới hạn
+## 8. Delimiter-Based Framing Also Needs Limits
 
-Với line protocol, delimiter có thể là `LF` hoặc `CRLF`. Nếu peer gửi dòng rất dài mà không bao giờ gửi delimiter, decoder phải tránh tích lũy vô hạn.
+For line protocols, delimiters can be `LF` or `CRLF`. If a peer sends a huge line with no delimiter, the decoder must avoid unbounded cumulation.
 
 ~~~java
 import io.netty.handler.codec.LineBasedFrameDecoder;
@@ -305,11 +305,11 @@ LineBasedFrameDecoder lineDecoder =
     );
 ~~~
 
-- `maxLength` giới hạn độ dài line frame.
-- `stripDelimiter` quyết định có bỏ delimiter khỏi output không.
-- `failFast` quyết định báo lỗi ngay khi vượt giới hạn hay sau khi discard hết line.
+- `maxLength` caps line frame length.
+- `stripDelimiter` selects whether to strip delimiters from output.
+- `failFast` selects immediate error reporting upon exceeding limit vs. reporting after discarding the line.
 
-Với delimiter tùy chỉnh:
+With custom delimiters:
 
 ~~~java
 import io.netty.buffer.Unpooled;
@@ -325,54 +325,54 @@ DelimiterBasedFrameDecoder decoder =
     );
 ~~~
 
-Ví dụ minh họa nhiều delimiter; production phải chọn đúng delimiter protocol cho phép. Nếu chỉ chấp nhận `CRLF`, không tự thêm `LF` như một delimiter hợp lệ vì có thể làm thay đổi grammar. Quản lý delimiter buffers theo hợp đồng API và không tạo lại chúng ở mỗi request.
+This illustrates multiple delimiters; production must match the exact delimiters allowed by the protocol. If only `CRLF` is valid, do not add bare `LF` as a valid delimiter since that alters the grammar. Manage delimiter buffers per API contract rather than recreating them per request.
 
-### 8.1. Delimiter không bao giờ xuất hiện
+### 8.1. When Delimiters Never Appear
 
 ~~~text
-Client gửi:
-  "GET /path/..." + nhiều MB dữ liệu không có LF
+Client sends:
+  "GET /path/..." + many MB of data with no LF
 
-Nếu không có maxLength:
-  decoder tiếp tục giữ bytes chờ delimiter.
+Without maxLength:
+  decoder keeps buffering bytes waiting for delimiter.
 
-Nếu có maxLength:
-  decoder nhận diện line quá dài
-  -> TooLongFrameException theo failFast policy
+With maxLength:
+  decoder detects overlong line
+  -> TooLongFrameException per failFast policy
 ~~~
 
-Một line chưa kết thúc khi connection đóng là trường hợp truncated input. Ứng dụng cần quyết định có chấp nhận trailing line cuối không hay yêu cầu delimiter kết thúc rõ ràng.
+An unterminated line at connection close is truncated input. The application must decide whether a trailing unterminated line is accepted or an explicit terminator is required.
 
-## 9. Phân biệt dữ liệu sai và frame quá dài
+## 9. Distinguishing Malformed Data From Oversized Frames
 
 ### 9.1. TooLongFrameException
 
-Dùng khi frame length vượt ngưỡng. Đây có thể là client lỗi, client dùng sai protocol version hoặc một hành vi cố tình tiêu thụ tài nguyên.
+Used when frame length exceeds limits. This may indicate a buggy client, a protocol version mismatch, or intentional resource exhaustion.
 
 ### 9.2. CorruptedFrameException
 
-Dùng khi framing không thể được hiểu hợp lệ, ví dụ:
+Used when framing cannot be validly parsed, for instance:
 
-- Length field quá nhỏ so với header tối thiểu.
-- Length adjustment làm tổng frame nhỏ hơn length-field end offset.
-- `initialBytesToStrip` lớn hơn frame length.
-- Magic/version/flags không hợp lệ trong custom decoder.
-- Một trường length dùng encoding không đúng quy định.
+- Length field smaller than minimum header.
+- Length adjustment yields total frame smaller than length-field end offset.
+- `initialBytesToStrip` exceeds frame length.
+- Invalid magic/version/flags in a custom decoder.
+- A length field using invalid encoding per spec.
 
-### 9.3. Truncated frame
+### 9.3. Truncated Frames
 
-Ví dụ server cần `[4-byte length][5-byte body]` nhưng chỉ nhận:
+For example, the server expects `[4-byte length][5-byte body]` yet only receives:
 
 ~~~text
 [00 00 00 05][A B]
 channelInactive
 ~~~
 
-Đây không phải frame vượt max. Nếu ứng dụng cần báo lỗi truncated tường minh, custom decoder có thể kiểm tra bytes còn lại ở `decodeLast`. Không mặc định mọi built-in decoder đều tạo exception riêng cho mọi kiểu EOF; kiểm tra semantics của Netty version và bổ sung policy khi cần.
+This is not an oversized frame. If the application needs explicit truncated-frame reporting, a custom decoder can check remaining bytes in `decodeLast`. Never assume every built-in decoder throws a distinct exception for every EOF scenario; check your Netty version's semantics and add policy logic as needed.
 
-## 10. Custom decoder: giới hạn length và phát hiện EOF
+## 10. Custom Decoder: Bounding Length and Detecting EOF
 
-Ví dụ dùng fixed 4-byte unsigned length, payload tối đa 64 KiB. Decoder không tiến readerIndex khi thiếu dữ liệu, phát `readRetainedSlice` khi đủ và kiểm tra phần còn lại khi Channel kết thúc.
+Example using a fixed 4-byte unsigned length and 64 KiB max payload. The decoder does not advance `readerIndex` when data is missing, emits `readRetainedSlice` when complete, and checks leftover bytes when the Channel closes.
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -421,12 +421,12 @@ public final class StrictLengthFrameDecoder
             ByteBuf in,
             List<Object> out) throws Exception {
 
-        // Xử lý mọi frame hoàn chỉnh còn trong cumulation.
+        // Process any complete frames still in cumulation.
         while (in.isReadable()) {
             int oldReaderIndex = in.readerIndex();
             decode(ctx, in, out);
             if (in.readerIndex() == oldReaderIndex) {
-                break; // Còn partial frame.
+                break; // Partial frame remains.
             }
         }
 
@@ -439,23 +439,23 @@ public final class StrictLengthFrameDecoder
 }
 ~~~
 
-### 10.1. Vì sao đọc unsigned vào long?
+### 10.1. Why Read Unsigned Into long?
 
-`getInt` có thể diễn giải bit cao thành số âm Java. Protocol ở đây định nghĩa UInt32, nên `getUnsignedInt` trả về `long`. Decoder so sánh với max trước khi ép sang int hoặc tính kích thước body.
+`getInt` can interpret the high bit as a negative Java int. The protocol here defines UInt32, so `getUnsignedInt` returns `long`. The decoder checks against max before casting to int or computing body size.
 
-### 10.2. Vì sao decodeLast lặp decode?
+### 10.2. Why Does decodeLast Loop decode?
 
-Một lần nhận cuối có thể chứa frame hoàn chỉnh và một phần frame cuối. `decodeLast` gọi decode trong khi readerIndex còn tiến; khi không tiến thêm, bytes còn lại là partial frame và bị báo truncated.
+The final read may contain a complete frame plus part of a trailing frame. `decodeLast` calls decode while `readerIndex` keeps advancing; once it stops advancing, remaining bytes are a partial frame and are reported as truncated.
 
-Đây là policy minh họa: **đóng connection mà còn bytes chưa thành frame thì xem là truncated**. Nếu protocol cho phép trailer hoặc EOF marker, phải điều chỉnh theo grammar thực tế.
+This is an illustrative policy: **closing a connection with leftover partial bytes is treated as truncated**. If the protocol allows an optional trailer or EOF marker, adapt to the actual grammar.
 
-### 10.3. Không release cumulation
+### 10.3. Do Not Release Cumulation
 
-`in` trong `decode`/`decodeLast` do `ByteToMessageDecoder` quản lý. Không gọi `in.release()`. Frame được phát bằng `readRetainedSlice` có ownership riêng; handler downstream phải release hoặc forward đúng hợp đồng.
+`in` in `decode`/`decodeLast` is managed by `ByteToMessageDecoder`. Never call `in.release()`. Frames emitted via `readRetainedSlice` carry separate ownership; downstream handlers must release or forward them per contract.
 
-## 11. Xử lý exception trong pipeline
+## 11. Handling Exceptions in the Pipeline
 
-Một handler cuối pipeline có thể phân loại lỗi, ghi metric và đóng Channel:
+A trailing pipeline handler can classify errors, increment metrics, and close the Channel:
 
 ~~~java
 import io.netty.channel.ChannelHandlerContext;
@@ -471,14 +471,14 @@ public final class ProtocolErrorHandler
             ChannelHandlerContext ctx, Throwable cause) {
 
         if (cause instanceof TooLongFrameException) {
-            // Tăng metric protocol_frame_too_long.
-            // Không log toàn bộ payload.
+            // Increment metric protocol_frame_too_long.
+            // Do not log full payloads.
             ctx.close();
             return;
         }
 
         if (cause instanceof CorruptedFrameException) {
-            // Tăng metric protocol_frame_corrupted.
+            // Increment metric protocol_frame_corrupted.
             ctx.close();
             return;
         }
@@ -488,47 +488,47 @@ public final class ProtocolErrorHandler
 }
 ~~~
 
-Đây là policy đơn giản cho server public. Với protocol có phục hồi, phải định nghĩa loại lỗi nào có thể bỏ frame và tiếp tục. Không nuốt exception rồi parse tiếp stream khi boundary chưa chắc chắn.
+This is a simple policy for public servers. For recoverable protocols, define which error types allow skipping a frame and continuing. Never swallow exceptions and keep parsing a stream whose boundaries are uncertain.
 
-### 11.1. Đóng Channel có giải phóng mọi ByteBuf không?
+### 11.1. Does Closing the Channel Release Every ByteBuf?
 
-Netty quản lý các buffer nội bộ theo lifecycle của transport/pipeline. Tuy nhiên, buffer do ứng dụng retain hoặc giữ trong queue/task riêng vẫn cần cleanup:
+Netty manages internal buffers per transport/pipeline lifecycle. However, buffers retained by the application or held in custom queues/tasks still require cleanup:
 
-- Retained views phải được release bởi owner.
-- Async tasks phải được cancel/drain hoặc release khi không chạy.
-- Outbound writes cần theo dõi future và ownership.
-- Composite do ứng dụng tạo phải release đúng owner.
-- Không tự release cumulation buffer của decoder.
+- Retained views must be released by their owners.
+- Async tasks must be cancelled/drained or release when skipped.
+- Outbound writes must track futures and ownership.
+- Application-created composites must be released by their owner.
+- Never manually release the decoder's cumulation buffer.
 
-## 12. Max frame length cần đi cùng timeout và backpressure
+## 12. Max Frame Length Needs Timeouts and Backpressure
 
-Max frame length chỉ giới hạn **một frame**, không giới hạn mọi tài nguyên:
+Max frame length caps only **a single frame**, not all resources:
 
-| Cơ chế | Bảo vệ | Ví dụ |
+| Mechanism | Protects Against | Example |
 | --- | --- | --- |
-| Max frame length | Kích thước một frame | 64 KiB |
-| Read/idle timeout | Client gửi frame dở quá lâu | Header có nhưng body không đến |
-| Connection limit | Tổng connection giữ state | Concurrent channels |
-| In-flight limit | Request đang xử lý | 100 request/Channel |
-| Bounded executor queue | Công việc đang chờ | Queue có capacity |
-| Outbound watermarks | Bytes chờ ghi | `WriteBufferWaterMark` |
-| Rate limit | Tần suất request | Requests/second/client |
+| Max frame length | Single-frame size | 64 KiB |
+| Read/idle timeout | Client stalling mid-frame | Header sent, body never arrives |
+| Connection limit | Total stateful connections | Concurrent channels |
+| In-flight limit | Concurrent processing requests | 100 requests/Channel |
+| Bounded executor queue | Pending queued tasks | Bounded-capacity queue |
+| Outbound watermarks | Bytes queued to write | `WriteBufferWaterMark` |
+| Rate limit | Request frequency | Requests/second/client |
 
-### 12.1. Partial-frame client
+### 12.1. Partial-Frame Clients
 
-Một client có thể khai báo frame hợp lệ 64 KiB rồi gửi một byte mỗi vài giây. Nó không vượt max length nhưng giữ connection và cumulation lâu. Cần timeout phù hợp với kích thước/tốc độ hợp lệ, quota theo client và cleanup khi hết hạn.
+A client may declare a valid 64 KiB frame and drip one byte every few seconds. It stays below max length while pinning the connection and cumulation for a long time. Enforce timeouts matching valid sizes/rates, per-client quotas, and expiration cleanup.
 
-### 12.2. Slow consumer outbound
+### 12.2. Slow Outbound Consumers
 
-Server nhận frame nhỏ hợp lệ nhưng tạo response nhanh hơn client tiêu thụ. Theo dõi `Channel.isWritable()`, `channelWritabilityChanged()` và `WriteBufferWaterMark`. Khi Channel không writable, giảm hoặc tạm dừng producer; không spin-wait hoặc chặn EventLoop.
+The server receives valid small frames yet generates responses faster than the client reads them. Watch `Channel.isWritable()`, `channelWritabilityChanged()`, and `WriteBufferWaterMark`. When unwritable, throttle or pause producers; never spin-wait or block the EventLoop.
 
 ### 12.3. AUTO_READ
 
-Có thể dùng `AUTO_READ=false` để điều tiết inbound, nhưng phải có đường resume gọi `read()` khi queue giảm. Nếu chỉ dừng đọc mà không resume, một frame dở có thể khiến ứng dụng đứng. Max frame length và backpressure là hai lớp kiểm soát bổ sung.
+You can use `AUTO_READ=false` to throttle inbound, provided there is a resumption path calling `read()` as queues drain. Stopping reads without resuming can wedge an incomplete frame forever. Max frame length and backpressure are complementary controls.
 
-## 13. TLS và UDP không xóa bỏ frame limits
+## 13. TLS and UDP Do Not Eliminate Frame Limits
 
-Với TCP/TLS, `SslHandler` giải mã ciphertext thành plaintext trước frame decoder:
+With TCP/TLS, `SslHandler` decrypts ciphertext into plaintext before the frame decoder:
 
 ~~~text
 Inbound:
@@ -546,15 +546,15 @@ business
   -> socket ciphertext
 ~~~
 
-TLS bảo vệ tính bí mật/toàn vẹn nhưng không ngăn client được xác thực gửi frame cực lớn hoặc frame dở. Giới hạn frame ứng dụng phải áp dụng **sau TLS decryption**; TLS handshake/record cũng cần timeout và giới hạn phù hợp.
+TLS provides confidentiality/integrity, yet does not stop an authenticated client from sending huge or partial frames. Application frame limits must be enforced **after TLS decryption**; TLS handshakes and records also need timeouts and bounds.
 
-Với UDP, message thường là `DatagramPacket` có ranh giới datagram riêng. Một datagram quá lớn hoặc payload sai vẫn phải được kiểm tra, nhưng không áp dụng máy móc `ByteToMessageDecoder` dành cho TCP stream vào pipeline nhận `DatagramPacket`. Nếu một datagram chứa nhiều record, decoder phải hiểu cấu trúc bên trong và giới hạn tổng bytes/số record.
+With UDP, messages arrive as `DatagramPacket`s with their own datagram boundaries. Oversized datagrams or bad payloads must still be checked, though do not blindly attach a TCP-stream `ByteToMessageDecoder` to a `DatagramPacket` pipeline. If a datagram holds multiple records, the decoder must understand its internal layout and cap total bytes and record count.
 
-## 14. Kiểm thử bằng EmbeddedChannel
+## 14. Testing With EmbeddedChannel
 
-Test nên bao phủ boundary, oversized frame, header phân mảnh, body phân mảnh, nhiều frame gộp và EOF giữa frame.
+Tests should cover exact boundaries, oversized frames, fragmented headers, fragmented bodies, coalesced frames, and mid-frame EOF.
 
-### 14.1. Test LengthFieldBasedFrameDecoder
+### 14.1. Testing LengthFieldBasedFrameDecoder
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -685,23 +685,23 @@ class FrameLimitTest {
 }
 ~~~
 
-Exception handler đặt sau decoder để bắt exception được pipeline truyền tới. Handler test không đóng Channel nhằm quan sát lỗi; production thường đóng Channel khi frame violation.
+An exception handler sits after the decoder to capture exceptions propagated down the pipeline. The test handler leaves the Channel open to observe the error; production typically closes the Channel on frame violations.
 
-### 14.2. Test failFast=false
+### 14.2. Testing failFast=false
 
-Có thể bổ sung test để chứng minh decoder chỉ báo lỗi sau khi discard hết oversized frame:
+You can add a test proving the decoder reports errors only after discarding the entire oversized frame:
 
-1. Dùng cùng max frame và `failFast=false`.
-2. Gửi header khai báo body quá giới hạn.
-3. Gửi một phần body; xác nhận exception chưa xuất hiện.
-4. Gửi phần body còn lại; xác nhận `TooLongFrameException` xuất hiện.
-5. Nếu policy cho phép tiếp tục, gửi frame hợp lệ tiếp theo và xác minh boundary đã được khôi phục.
+1. Use the same max frame with `failFast=false`.
+2. Send a header declaring an oversized body.
+3. Send part of the body; assert no exception has fired yet.
+4. Send the remaining body; assert `TooLongFrameException` fires.
+5. If policy allows continuing, send a subsequent valid frame and verify boundaries recovered.
 
-Hành vi cần được kiểm tra trên đúng Netty version và cấu hình. Nếu production policy đóng Channel ngay khi exception, không cần phục hồi frame tiếp theo.
+Verify exact behavior on your target Netty version and configuration. If production policy closes the Channel immediately on exception, testing continuation on subsequent frames is unnecessary.
 
-### 14.3. Test truncated frame với custom decoder
+### 14.3. Testing Truncated Frames With the Custom Decoder
 
-Với `StrictLengthFrameDecoder` ở mục 10:
+With `StrictLengthFrameDecoder` from section 10:
 
 ~~~java
 import io.netty.buffer.Unpooled;
@@ -740,98 +740,98 @@ class TruncatedFrameTest {
 }
 ~~~
 
-Test này xác minh policy EOF của **custom decoder**. Với decoder built-in, kiểm tra semantics cụ thể và bổ sung logic riêng nếu ứng dụng cần phân biệt truncated frame.
+This test verifies the EOF policy of the **custom decoder**. For built-in decoders, verify their exact semantics and add custom logic if your application needs explicit truncated-frame reporting.
 
-### 14.4. Ownership trong test
+### 14.4. Ownership in Tests
 
-- Input ByteBuf đã chuyển cho `writeInbound` không được test release lần nữa.
-- Output ByteBuf lấy qua `readInbound` thuộc trách nhiệm test; release trong `finally`.
-- `finishAndReleaseAll()` dọn message còn trong queue, không thay thế release output đã lấy ra.
-- Không assert leak detector log bằng `System.gc()`/`Thread.sleep()`; assert refCnt/ownership trực tiếp.
-- Exception handler trong test chỉ thu lỗi để assertion, không nhất thiết phản ánh policy production.
+- Input ByteBufs passed to `writeInbound` must not be released again by the test.
+- Output ByteBufs pulled via `readInbound` are owned by the test; release them in `finally`.
+- `finishAndReleaseAll()` cleans up messages left in queues; it does not replace releasing outputs already pulled out.
+- Never assert on leak detector logs via `System.gc()`/`Thread.sleep()`; assert refCnt/ownership directly.
+- Test exception handlers exist only to capture errors for assertions, not necessarily to mirror production close policies.
 
-## 15. Các lỗi triển khai phổ biến
+## 15. Common Implementation Mistakes
 
-| Triệu chứng | Nguyên nhân | Cách khắc phục |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Payload đúng giới hạn nhưng bị TooLongFrameException | `maxFrameLength` quên cộng header | Tính tổng frame theo công thức |
-| Server chờ body rất lớn | Không giới hạn length hoặc kiểm tra sau cấp phát | Kiểm tra max ngay khi header đủ |
-| Output vẫn chứa header | `initialBytesToStrip` sai | Xác định bytes output cần giữ |
-| Frame bị cắt mất CRC | `lengthAdjustment` không tính trailer | Đặc tả tổng frame và adjustment |
-| Exception đến ngay sau header | `failFast=true` | Hành vi dự kiến |
-| Exception chỉ đến sau discard | `failFast=false` | Hiểu discard state và timeout |
-| Dòng không delimiter làm memory tăng | Thiếu maxLength | Dùng line/delimiter decoder có giới hạn |
-| UInt32 bị thành int âm | Ép kiểu signed quá sớm | Đọc unsigned vào long và giới hạn |
-| EOF giữa frame bị bỏ qua | Thiếu truncated policy | Kiểm tra decodeLast nếu cần |
-| Parse tiếp sau malformed frame và lệch stream | Bỏ qua lỗi không có resync contract | Đóng Channel hoặc định nghĩa resync |
-| Log flood từ client lỗi | Log mọi exception/payload | Metric và rate-limited log |
-| Connection giữ partial body lâu | Chỉ có max size, thiếu timeout | Read/idle timeout và quota |
-| Queue đầy dù frame nhỏ | Chỉ giới hạn từng frame | In-flight limit, bounded queue, backpressure |
-| Double-release trong test | Không rõ owner output ByteBuf | Release output trong finally |
+| Exact-limit payload triggers TooLongFrameException | `maxFrameLength` forgot to add header | Compute total frame via formula |
+| Server waits for huge body | Length unchecked or checked after allocation | Validate max as soon as header arrives |
+| Output still holds header | Wrong `initialBytesToStrip` | Specify exact bytes to strip |
+| Frame strips off CRC | `lengthAdjustment` omitted trailer | Specify total frame and adjustment |
+| Exception fires right after header | `failFast=true` | Expected behavior |
+| Exception fires only after discarding | `failFast=false` | Understand discard state and timeouts |
+| Line without delimiter grows memory | Missing maxLength | Use bounded line/delimiter decoders |
+| UInt32 turns into negative int | Cast to signed too early | Read unsigned into long and validate |
+| Mid-frame EOF silently ignored | Missing truncated-frame policy | Inspect `decodeLast` if required |
+| Parsing continues after malformed frame and desyncs | Swallowed error without resync contract | Close Channel or define resync |
+| Log flood from bad client | Logging every exception/payload | Use metrics and rate-limited logs |
+| Connection holds partial body long | Only max size enforced, no timeout | Add read/idle timeouts and quotas |
+| Queue overflows despite small frames | Only per-frame limit enforced | In-flight limits, bounded queues, backpressure |
+| Double-release in tests | Unclear output ByteBuf owner | Release outputs in finally |
 
-## 16. Chính sách lỗi cho server production
+## 16. Error Policy for Production Servers
 
-Một policy thực dụng:
+A pragmatic policy:
 
-1. **TooLongFrameException:** tăng metric, log metadata tối thiểu và đóng Channel.
-2. **CorruptedFrameException:** tăng metric riêng và đóng Channel vì stream có thể mất đồng bộ.
-3. **Truncated frame:** ghi nhận client disconnect/truncated input và cleanup tài nguyên liên quan.
-4. **Business validation error:** nếu framing còn nguyên, trả response nghiệp vụ và giữ Channel nếu protocol cho phép.
-5. **Transport exception:** xử lý theo nguyên nhân reset, timeout, TLS failure và dọn request/task in-flight.
+1. **TooLongFrameException:** increment metric, log minimal metadata, and close the Channel.
+2. **CorruptedFrameException:** increment dedicated metric and close the Channel because the stream may be desynchronized.
+3. **Truncated frame:** record client disconnect/truncated input and clean up associated resources.
+4. **Business validation error:** if framing remains intact, return business error response and keep Channel open if protocol permits.
+5. **Transport exception:** handle per cause (reset, timeout, TLS failure) and clean up in-flight requests/tasks.
 
-Không gửi stack trace đầy đủ cho mọi client vi phạm. Không ghi payload, credential hoặc PII. Dùng metric phân loại và log có sampling để giảm nguy cơ log flood.
+Never return full stack traces to offending clients. Never log payloads, credentials, or PII. Use categorized metrics and sampled logging to mitigate log floods.
 
-### 16.1. Khi nào có thể tiếp tục connection?
+### 16.1. When Can a Connection Continue?
 
-Chỉ tiếp tục khi decoder có thể chứng minh **frame boundary đã được khôi phục** và protocol định nghĩa cách bỏ frame. Với `failFast=false`, decoder có thể discard oversized frame rồi mới báo lỗi; policy ứng dụng vẫn phải quyết định tiếp tục hay đóng. Với header hỏng khiến không biết frame tiếp theo bắt đầu ở đâu, đóng Channel thường an toàn hơn.
+Continue only when the decoder proves **frame boundaries are restored** and the protocol defines frame skipping. With `failFast=false`, a decoder can discard an oversized frame before reporting; application policy still decides whether to continue or close. With corrupted headers where the next frame's start is unknown, closing the Channel is usually safer.
 
-## 17. Checklist review frame decoder
+## 17. Frame Decoder Review Checklist
 
-- [ ] Protocol định nghĩa frame header, payload, trailer/checksum và length semantics.
-- [ ] `maxFrameLength` tính toàn frame, không nhầm với payload limit.
-- [ ] `lengthFieldOffset`, `lengthFieldLength`, `lengthAdjustment` và `initialBytesToStrip` được tính từ byte layout.
-- [ ] Length unsigned được đọc bằng kiểu đủ rộng và kiểm tra trước khi ép/cấp phát.
-- [ ] Có max length cho line/delimiter-based frames.
-- [ ] `failFast` được chọn theo policy discard/close có chủ ý.
-- [ ] TooLongFrameException và CorruptedFrameException được phân loại.
-- [ ] Có policy truncated frame/EOF nếu protocol yêu cầu.
-- [ ] Dữ liệu chưa đủ không làm readerIndex tiến sai và không block EventLoop.
-- [ ] Exception handler đóng Channel khi stream không thể phục hồi.
-- [ ] Không log payload hoặc tạo log flood từ client lỗi.
-- [ ] Có timeout cho client giữ partial frame quá lâu.
-- [ ] Có giới hạn connection, in-flight request và bounded queue.
-- [ ] Input/output ByteBuf được release đúng ownership.
-- [ ] Test boundary, oversized, split/coalesce, EOF và failFast behavior.
-- [ ] Với TLS/UDP, decoder nằm đúng tầng và nhận đúng message type.
+- [ ] Protocol specifies frame header, payload, trailer/checksum, and length semantics.
+- [ ] `maxFrameLength` covers the whole frame, not confused with payload limit.
+- [ ] `lengthFieldOffset`, `lengthFieldLength`, `lengthAdjustment`, and `initialBytesToStrip` match the byte layout.
+- [ ] Unsigned lengths are read into a wide type and checked before casting/allocating.
+- [ ] Line/delimiter-based frames have max length limits.
+- [ ] `failFast` is chosen intentionally per discard/close policy.
+- [ ] TooLongFrameException and CorruptedFrameException are classified separately.
+- [ ] Truncated frame/EOF policy exists if required by protocol.
+- [ ] Incomplete data never mis-advances `readerIndex` and never blocks the EventLoop.
+- [ ] Exception handler closes the Channel when the stream cannot recover.
+- [ ] No payload dumping or log floods from misbehaving clients.
+- [ ] Timeouts handle clients holding partial frames too long.
+- [ ] Connection limits, in-flight request limits, and bounded queues exist.
+- [ ] Input/output ByteBufs are released per ownership.
+- [ ] Tests cover boundaries, oversized frames, split/coalesce, EOF, and failFast behavior.
+- [ ] For TLS/UDP, decoders sit at the right layer and accept the right message types.
 
-## 18. Bài tập thực hành
+## 18. Practice Exercises
 
-**Bài A — tính maxFrameLength.** Protocol có 2 byte magic, 4 byte length chỉ đếm body, body tối đa 32 KiB và 4 byte CRC. Tính `lengthFieldOffset`, `lengthFieldLength`, `lengthAdjustment`, `initialBytesToStrip` và `maxFrameLength`. Vẽ frame trước khi chọn constructor.
+**Exercise A — Compute maxFrameLength.** A protocol has 2-byte magic, 4-byte length counting only body, max 32 KiB body, and 4-byte CRC. Compute `lengthFieldOffset`, `lengthFieldLength`, `lengthAdjustment`, `initialBytesToStrip`, and `maxFrameLength`. Draw the frame before choosing constructor arguments.
 
-**Bài B — failFast.** Với max frame 8 byte, header 4 byte và body khai báo 5 byte, mô tả chuỗi sự kiện của failFast=true và false. Khi nào server có thể bỏ frame rồi tiếp tục? Cần timeout nào?
+**Exercise B — failFast.** With max frame 8 bytes, 4-byte header, and declared 5-byte body, trace the event sequence for `failFast=true` and `false`. When can a server skip a frame and continue? What timeouts are needed?
 
-**Bài C — EOF.** Client gửi length=10 và 3 byte body rồi đóng socket. Giải thích vì sao đây là truncated frame chứ không phải TooLongFrameException. Viết custom `decodeLast` để báo lỗi.
+**Exercise C — EOF.** Client sends length=10 and 3 body bytes before closing the socket. Explain why this is a truncated frame rather than `TooLongFrameException`. Write a custom `decodeLast` to report the error.
 
-**Bài D — delimiter.** Dùng `LineBasedFrameDecoder` với max 1024 bytes và stripDelimiter=true. Kiểm tra dòng đúng giới hạn, dòng dài hơn và dòng không gửi LF.
+**Exercise D — Delimiters.** Use `LineBasedFrameDecoder` with max 1024 bytes and `stripDelimiter=true`. Test an exact-limit line, an over-limit line, and a line missing LF.
 
-**Bài E — overflow.** Gửi UInt32 header có bit cao khiến Java signed int âm. So sánh `getInt` và `getUnsignedInt`; vì sao phải giới hạn trước khi ép kiểu?
+**Exercise E — Overflow.** Send a UInt32 header whose high bit makes a Java signed int negative. Compare `getInt` and `getUnsignedInt`; why must you validate bounds before casting?
 
-**Bài F — pipeline.** Lắp frame decoder, strict UTF-8 decoder và business handler. Payload UTF-8 malformed nhưng length hợp lệ nên được phân loại thế nào? Channel có tiếp tục được không?
+**Exercise F — Pipeline.** Assemble a frame decoder, strict UTF-8 decoder, and business handler. How should a malformed UTF-8 payload with a valid length be classified? Can the Channel continue?
 
-**Bài G — backpressure.** Server nhận frame tối đa 64 KiB nhưng client gửi hàng nghìn frame nhỏ khi backend chậm. Thiết kế giới hạn in-flight, queue, read pause/resume và outbound watermarks.
+**Exercise G — Backpressure.** Server accepts frames up to 64 KiB while a client sends thousands of small frames when the backend is slow. Design in-flight limits, queues, read pause/resume, and outbound watermarks.
 
-**Bài H — kiểm thử.** Viết EmbeddedChannel tests cho boundary, oversized, header/body phân mảnh, hai frame gộp, truncated EOF và failFast=false. Release mọi ByteBuf output.
+**Exercise H — Testing.** Write EmbeddedChannel tests for exact boundaries, oversized frames, fragmented header/body, two coalesced frames, truncated EOF, and `failFast=false`. Release every output ByteBuf.
 
-## 19. Tài liệu tham khảo
+## 19. References
 
-- [Netty LengthFieldBasedFrameDecoder API](https://netty.io/4.1/api/io/netty/handler/codec/LengthFieldBasedFrameDecoder.html) — offset, length, adjustment, strip, max frame và failFast.
-- [Netty TooLongFrameException API](https://netty.io/4.1/api/io/netty/handler/codec/TooLongFrameException.html) — frame vượt giới hạn.
-- [Netty CorruptedFrameException API](https://netty.io/4.1/api/io/netty/handler/codec/CorruptedFrameException.html) — frame sai cấu trúc.
-- [Netty LineBasedFrameDecoder API](https://netty.io/4.1/api/io/netty/handler/codec/LineBasedFrameDecoder.html) — giới hạn line frame.
-- [Netty DelimiterBasedFrameDecoder API](https://netty.io/4.1/api/io/netty/handler/codec/DelimiterBasedFrameDecoder.html) — delimiter framing và max length.
-- [Netty ByteToMessageDecoder API](https://netty.io/4.1/api/io/netty/handler/codec/ByteToMessageDecoder.html) — cumulation, decode và decodeLast.
-- [Netty EmbeddedChannel API](https://netty.io/4.1/api/io/netty/channel/embedded/EmbeddedChannel.html) — kiểm thử codec/handler.
-- [Netty Reference-counted objects](https://netty.io/wiki/reference-counted-objects.html) — ownership ByteBuf.
-- [Java ByteBuffer API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/ByteBuffer.html) — đọc/ghi bytes và giới hạn buffer.
+- [Netty LengthFieldBasedFrameDecoder API](https://netty.io/4.1/api/io/netty/handler/codec/LengthFieldBasedFrameDecoder.html) — offset, length, adjustment, strip, max frame, and failFast.
+- [Netty TooLongFrameException API](https://netty.io/4.1/api/io/netty/handler/codec/TooLongFrameException.html) — oversized frames.
+- [Netty CorruptedFrameException API](https://netty.io/4.1/api/io/netty/handler/codec/CorruptedFrameException.html) — malformed frame structures.
+- [Netty LineBasedFrameDecoder API](https://netty.io/4.1/api/io/netty/handler/codec/LineBasedFrameDecoder.html) — line framing limits.
+- [Netty DelimiterBasedFrameDecoder API](https://netty.io/4.1/api/io/netty/handler/codec/DelimiterBasedFrameDecoder.html) — delimiter framing and max length.
+- [Netty ByteToMessageDecoder API](https://netty.io/4.1/api/io/netty/handler/codec/ByteToMessageDecoder.html) — cumulation, decode, and decodeLast.
+- [Netty EmbeddedChannel API](https://netty.io/4.1/api/io/netty/channel/embedded/EmbeddedChannel.html) — codec/handler testing.
+- [Netty Reference-counted objects](https://netty.io/wiki/reference-counted-objects.html) — ByteBuf ownership.
+- [Java ByteBuffer API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/ByteBuffer.html) — reading/writing bytes and buffer bounds.
 
-**Kết luận:** Frame decoder phải **giới hạn tổng frame, xác thực length trước khi giữ payload, chờ dữ liệu chưa đủ và phân loại đúng lỗi**. `TooLongFrameException` báo frame vượt ngưỡng; `CorruptedFrameException` báo cấu trúc không hợp lệ; truncated frame cần policy EOF rõ ràng. Kết hợp frame limits với timeout, connection quota, backpressure và test boundary bằng `EmbeddedChannel` để bảo vệ server trước cả client lỗi lẫn client cố tình tiêu thụ tài nguyên. Ví dụ minh họa API Netty 4.x; Content QA chuyên môn và kiểm thử tích hợp thực tế thuộc các bước tiếp theo của quy trình.
+**Conclusion:** Frame decoders must **bound total frame size, validate lengths before retaining payloads, wait on incomplete data, and classify errors accurately**. `TooLongFrameException` signals frames exceeding thresholds; `CorruptedFrameException` signals invalid structures; truncated frames require an explicit EOF policy. Pair frame limits with timeouts, connection quotas, backpressure, and `EmbeddedChannel` boundary tests to protect the server against both buggy clients and intentional resource exhaustion. Examples illustrate Netty 4.x APIs; technical content QA and live integration testing belong to subsequent workflow steps.

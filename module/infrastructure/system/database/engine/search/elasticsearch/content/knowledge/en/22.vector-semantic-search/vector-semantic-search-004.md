@@ -1,49 +1,49 @@
-# Tìm kiếm kNN gần đúng với HNSW và tìm kiếm chính xác
+# Approximate kNN Search with HNSW and Exact Search
 
-## 1. Từ embedding đến tìm kiếm vector
+## 1. From Embeddings to Vector Search
 
-Một hệ thống tìm kiếm ngữ nghĩa thường chuyển nội dung thành một vector số thực gọi là **embedding**. Mô hình embedding biến văn bản, hình ảnh hoặc dữ liệu khác thành một dãy số sao cho các nội dung có ý nghĩa gần nhau thường có vector gần nhau theo một metric đã chọn.
+A semantic search system typically converts content into a floating-point vector called an **embedding**. An embedding model transforms text, images, or other data into a sequence of numbers such that semantically close content tends to have close vectors under a chosen metric.
 
-Ví dụ, hệ thống catalog có thể lưu:
+For example, a catalog system might store:
 
-- Nội dung sản phẩm: “Tai nghe không dây chống ồn”.
-- Embedding: một vector có hàng trăm hoặc hàng nghìn chiều.
+- Product content: “Wireless noise cancelling headphones”.
+- Embedding: a vector with hundreds or thousands of dimensions.
 - Metadata: product_id, category, brand, tenant_id, status.
-- Phiên bản model và thông tin preprocessing.
+- Model version and preprocessing information.
 
-Khi người dùng hỏi “tai nghe dùng trên máy bay”, ứng dụng tạo query embedding từ câu hỏi bằng **cùng model và cùng quy trình preprocessing** với dữ liệu đã index. Elasticsearch so sánh query vector với vector của các document để tìm những document gần nhất.
+When a user asks “headphones for airplane travel”, the application generates a query embedding from the question using **the same model and the same preprocessing pipeline** as the indexed data. Elasticsearch compares the query vector against document vectors to find the nearest documents.
 
-Bài này tập trung vào hai cách thực hiện k-nearest neighbors (kNN):
+This lesson focuses on two ways to perform k-nearest neighbors (kNN):
 
-- **Approximate kNN:** tìm gần đúng bằng cấu trúc chỉ mục HNSW. Hệ thống khám phá một tập candidate nhỏ hơn toàn bộ corpus để giảm latency, đổi lại có thể bỏ lỡ một số neighbor tốt nhất.
-- **Exact kNN:** tính similarity với mọi document trong tập ứng viên sau filter. Kết quả chính xác theo metric đã chọn, nhưng chi phí tăng theo số vector cần quét.
+- **Approximate kNN:** searches approximately using the HNSW index structure. The system explores a candidate subset smaller than the entire corpus to reduce latency, at the trade-off of potentially missing some of the best neighbors.
+- **Exact kNN:** computes similarity against every document in the candidate set after filtering. Results are exact under the chosen metric, yet cost grows with the number of vectors to scan.
 
-Elasticsearch lưu vector bằng field type dense_vector. Khi indexing được bật, Elasticsearch có thể xây HNSW để phục vụ approximate kNN. Khi không cần cấu trúc approximate, có thể lưu vector không index và dùng dense_vector query hoặc script_score để tìm chính xác.
+Elasticsearch stores vectors using the dense_vector field type. When indexing is enabled, Elasticsearch can build HNSW to serve approximate kNN. When an approximate structure is unnecessary, you can store vectors unindexed and use dense_vector query or script_score for exact search.
 
-Bài thuộc chương **Vector và ngữ nghĩa** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Nội dung kết nối embedding, dense_vector mapping, HNSW, similarity metrics, shard/segment, Query DSL, filtering, quantization, recall evaluation và tích hợp Java/Spring Data Elasticsearch.
+This lesson belongs to the **Vector and Semantic Search** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The content connects embeddings, dense_vector mappings, HNSW, similarity metrics, shards/segments, Query DSL, filtering, quantization, recall evaluation, and Java/Spring Data Elasticsearch integration.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích kNN, embedding, similarity và khoảng cách vector.
-2. Phân biệt approximate kNN với exact brute-force search.
-3. Tạo dense_vector field và giữ dimensions/model contract nhất quán.
-4. Mô tả HNSW graph và vai trò của m, ef_construction.
-5. Điều chỉnh k và num_candidates để cân bằng recall với latency.
-6. Chọn cosine, dot_product, l2_norm hoặc max_inner_product đúng với embedding.
-7. Đặt filter bên trong kNN để pre-filter kết quả.
-8. Dùng dense_vector query hoặc script_score cho exact search.
-9. Đánh giá recall@k bằng exact search làm ground truth.
-10. Hiểu quantization, oversampling và rescoring.
-11. Đọc tác động của shard, segment, page cache và indexing workload.
-12. Tích hợp vector search vào Java/Spring Data Elasticsearch.
+1. Explain kNN, embeddings, similarity, and vector distance.
+2. Distinguish approximate kNN from exact brute-force search.
+3. Create dense_vector fields and keep dimensions/model contracts consistent.
+4. Describe the HNSW graph and the roles of m and ef_construction.
+5. Tune k and num_candidates to balance recall against latency.
+6. Choose cosine, dot_product, l2_norm, or max_inner_product matching the embeddings.
+7. Place filters inside kNN to pre-filter results.
+8. Use dense_vector query or script_score for exact search.
+9. Evaluate recall@k using exact search as ground truth.
+10. Understand quantization, oversampling, and rescoring.
+11. Read the impact of shards, segments, page cache, and indexing workloads.
+12. Integrate vector search into Java/Spring Data Elasticsearch.
 
-**Nguyên tắc cốt lõi:** approximate search tối ưu tốc độ trên corpus lớn; exact search quét toàn bộ tập đã lọc và phù hợp làm baseline đánh giá hoặc tìm kiếm trên tập nhỏ. Chọn metric và model nhất quán, đo recall/latency trên dữ liệu thật, rồi mới tinh chỉnh HNSW.
+**Core principle:** approximate search optimizes speed on large corpora; exact search scans the entire filtered set and serves well as an evaluation baseline or for small-set search. Choose a consistent metric and model, measure recall/latency on real data, and only then tune HNSW.
 
-## 2. kNN và các khái niệm cần nắm
+## 2. kNN and Essential Concepts
 
-### 2.1. Vector và embedding
+### 2.1. Vectors and Embeddings
 
-Vector là một dãy số biểu diễn một đối tượng trong không gian nhiều chiều:
+A vector is a sequence of numbers representing an object in a multi-dimensional space:
 
 ~~~json
 {
@@ -51,66 +51,66 @@ Vector là một dãy số biểu diễn một đối tượng trong không gian
 }
 ~~~
 
-Ví dụ trên có 4 chiều để minh họa. Embedding thực tế có thể có hàng trăm hoặc hàng nghìn chiều tùy model.
+The example above has 4 dimensions for illustration. Real embeddings can have hundreds or thousands of dimensions depending on the model.
 
-Embedding model học cách ánh xạ nội dung vào không gian vector. Nếu model được huấn luyện để biểu diễn ngữ nghĩa, các nội dung tương tự có xu hướng nằm gần nhau theo metric tương ứng.
+An embedding model learns how to map content into vector space. If the model is trained to represent semantics, similar contents tend to lie close together under the corresponding metric.
 
-Không nên tự diễn giải từng chiều như một thuộc tính có tên cụ thể. Phần lớn embedding là biểu diễn phân tán; ý nghĩa nằm trong toàn bộ vector và cách model huấn luyện.
+Do not interpret individual dimensions as named attributes. Most embeddings are distributed representations; meaning lies in the overall vector and how the model was trained.
 
-### 2.2. k-nearest neighbors
+### 2.2. k-Nearest Neighbors
 
-Với query vector q, kNN tìm k document có vector gần q nhất:
+Given a query vector q, kNN finds the k documents with vectors closest to q:
 
 ~~~text
 query vector q
       |
       v
-so sánh với vector của các document
+compare against document vectors
       |
       v
-xếp theo similarity / distance
+rank by similarity / distance
       |
       v
-trả về k document gần nhất
+return k nearest documents
 ~~~
 
-k là số neighbor mong muốn. Nếu k = 10, mục tiêu là trả 10 document phù hợp nhất trong tập tìm kiếm theo metric đã chọn.
+k is the desired number of neighbors. If k = 10, the goal is to return the 10 best-matching documents in the search set according to the chosen metric.
 
-kNN chỉ đánh giá độ gần của vector. Nó không tự hiểu quyền truy cập, tenant, trạng thái sản phẩm hoặc điều kiện nghiệp vụ. Những điều kiện đó cần được kết hợp bằng filter.
+kNN only evaluates vector proximity. It does not inherently understand access permissions, tenants, product statuses, or business rules. Those conditions must be combined using filters.
 
-### 2.3. Similarity và distance
+### 2.3. Similarity and Distance
 
-Có hai cách diễn đạt cùng một mục tiêu:
+There are two ways to express the same goal:
 
-- Similarity càng cao thì vector càng giống nhau.
-- Distance càng thấp thì vector càng gần nhau.
+- Higher similarity means vectors are more alike.
+- Lower distance means vectors are closer together.
 
-Elasticsearch chuyển kết quả metric thành _score dương, trong đó score cao hơn có nghĩa document được xếp hạng cao hơn. Không so sánh score số học giữa các metric hoặc giữa các model khác nhau nếu chưa chuẩn hóa semantics.
+Elasticsearch converts metric results into positive _scores, where a higher score means the document ranks higher. Do not compare numerical scores across different metrics or models without normalizing semantics.
 
-### 2.4. Approximate không có nghĩa ngẫu nhiên
+### 2.4. Approximate Does Not Mean Random
 
-Approximate kNN sử dụng cấu trúc dữ liệu để tránh quét toàn bộ vector. Thuật toán tìm một tập candidate có khả năng chứa các neighbor tốt nhất, rồi xếp hạng candidate đó.
+Approximate kNN uses a data structure to avoid scanning all vectors. The algorithm finds a candidate set likely to contain the best neighbors, then ranks those candidates.
 
-Kết quả thường rất gần exact result nếu cấu hình tốt, nhưng không có bảo đảm luôn trả đúng tập k neighbor toàn cục. Mức độ tìm đúng các neighbor thực sự được gọi là **recall**.
+Results are usually very close to exact results when well-configured, though there is no guarantee of always returning the global exact top k neighbors. The degree to which true neighbors are found is called **recall**.
 
-### 2.5. Exact search
+### 2.5. Exact Search
 
-Exact search tính similarity giữa query vector và mọi document có vector trong tập ứng viên. Nếu query có filter category=audio, hệ thống có thể chỉ cần tính trên document audio phù hợp.
+Exact search computes similarity between the query vector and every document containing a vector in the candidate set. If a query filters category=audio, the system may only need to compute over matching audio documents.
 
-Exact search có thể dùng làm:
+Exact search can serve as:
 
-- Baseline để đo chất lượng approximate kNN.
-- Tìm kiếm trên tập nhỏ hoặc tập đã filter mạnh.
-- Use case cần kết quả chính xác theo metric.
-- Kiểm tra hành vi model, metric và dữ liệu vector.
+- A baseline to measure approximate kNN quality.
+- Search on small sets or heavily filtered sets.
+- Use cases requiring exact results per the metric.
+- Verifying model behavior, metrics, and vector data.
 
-Với corpus lớn, quét mọi vector cho mỗi request có thể tốn CPU và latency đáng kể.
+On large corpora, scanning every vector for every request can consume substantial CPU and latency.
 
-## 3. dense_vector mapping và hợp đồng embedding
+## 3. dense_vector Mapping and the Embedding Contract
 
-### 3.1. Tạo field dense_vector
+### 3.1. Creating a dense_vector Field
 
-Ví dụ mapping:
+Example mapping:
 
 ~~~http
 PUT products-vector
@@ -141,22 +141,22 @@ Content-Type: application/json
 }
 ~~~
 
-Các thuộc tính quan trọng:
+Key properties:
 
-- type: dense_vector xác định field lưu vector.
-- dims: số chiều của vector. Query vector phải có đúng số chiều.
-- similarity: metric được dùng khi tìm kiếm vector có indexing.
-- index: bật/tắt indexing cho approximate kNN; mặc định hiện hành là true.
-- index_options: cấu hình kiểu chỉ mục vector và tham số HNSW/quantization trong các trường hợp được hỗ trợ.
-- element_type: kiểu biểu diễn phần tử như float, byte, bit hoặc bfloat16 tùy phiên bản và tính năng.
+- type: dense_vector defines a vector-storing field.
+- dims: number of vector dimensions. The query vector must have the exact dimension count.
+- similarity: metric used when searching indexed vectors.
+- index: enables/disables indexing for approximate kNN; current default is true.
+- index_options: configures vector index type and HNSW/quantization parameters where supported.
+- element_type: element representation type such as float, byte, bit, or bfloat16 depending on version and feature.
 
-Đối với bài lab, dùng dimensions nhỏ để dễ đọc. Trong production, dimensions phải khớp với output của model embedding.
+For labs, use small dimensions for readability. In production, dimensions must match the output of the embedding model.
 
-### 3.2. Không trộn embedding khác model
+### 3.2. Do Not Mix Embeddings From Different Models
 
-Một vector từ model A không thể được coi là tương đương vector cùng số chiều từ model B. Hai model có thể dùng cùng dimensions nhưng học hai không gian biểu diễn khác nhau.
+A vector from model A cannot be treated as equivalent to a vector of the same dimensionality from model B. Two models can use the same dimensions while learning two distinct representation spaces.
 
-Lưu metadata như:
+Store metadata such as:
 
 ~~~json
 {
@@ -167,65 +167,65 @@ Lưu metadata như:
 }
 ~~~
 
-Khi thay model, tokenizer, normalization hoặc prompt tạo embedding, hãy đánh giá lại chất lượng và lên kế hoạch re-embed/reindex. Không trộn vector của hai phiên bản model trong cùng field chỉ vì dimensions giống nhau.
+When changing models, tokenizers, normalization, or embedding prompts, re-evaluate quality and plan re-embedding/reindexing. Do not mix vectors from two model versions in the same field just because dimensions match.
 
-### 3.3. Dùng cùng pipeline cho document và query
+### 3.3. Use the Same Pipeline for Documents and Queries
 
-Quy trình phải nhất quán:
+The workflow must be consistent:
 
-1. Chọn model embedding.
-2. Chuẩn hóa nội dung theo cùng quy tắc.
-3. Tạo document embedding khi ingest.
-4. Lưu vector cùng metadata.
-5. Khi search, tạo query embedding bằng cùng model và preprocessing.
-6. Gửi vector đúng dimensions tới Elasticsearch.
+1. Select an embedding model.
+2. Normalize content using the same rules.
+3. Generate document embeddings at ingest time.
+4. Store vectors along with metadata.
+5. At search time, generate query embeddings using the same model and preprocessing.
+6. Send vectors with matching dimensions to Elasticsearch.
 
-Nếu document embedding được tạo từ title + description nhưng query embedding chỉ từ title, chất lượng vẫn có thể tốt nếu model được thiết kế phù hợp, nhưng đó là lựa chọn sản phẩm cần đánh giá. Điều quan trọng là query/document representation phải thuộc không gian vector tương thích.
+If document embeddings are generated from title + description while query embeddings come only from title, quality may still be good if the model is designed for it, yet that is a product choice requiring evaluation. What matters is that query and document representations belong to compatible vector spaces.
 
-### 3.4. Dense vector là single-valued
+### 3.4. Dense Vector Is Single-Valued
 
-Một dense_vector field lưu một vector cho mỗi document. Không dùng một field dense_vector như mảng các vector độc lập. Nếu một document cần nhiều embedding, thiết kế nhiều field hoặc mô hình nested phù hợp với phiên bản và API đang dùng.
+One dense_vector field stores one vector per document. Do not use a dense_vector field as an array of independent vectors. If one document requires multiple embeddings, design multiple fields or a nested model compatible with your version and API.
 
-Dense vector không hỗ trợ aggregation hoặc sort thông thường như keyword/numeric fields. Hãy lưu thêm metadata scalar để filter, group hoặc sort nghiệp vụ.
+Dense vectors do not support standard aggregations or sorting like keyword/numeric fields. Store additional scalar metadata for filtering, grouping, or business sorting.
 
-### 3.5. index true và index false
+### 3.5. index true and index false
 
-| Mapping | Mục đích | Tìm kiếm |
+| Mapping | Purpose | Search |
 |---|---|---|
-| index: true | Tạo cấu trúc phục vụ approximate kNN | knn option/query |
-| index: false | Lưu vector để exact scoring | dense_vector query hoặc script_score |
-| index_options.type: flat | Brute-force vector index trong các cấu hình hỗ trợ | Exact/flat retrieval theo tính năng phiên bản |
+| index: true | Builds structures for approximate kNN | knn option/query |
+| index: false | Stores vectors for exact scoring | dense_vector query or script_score |
+| index_options.type: flat | Brute-force vector index in supported configurations | Exact/flat retrieval per version capability |
 
-Nếu chỉ cần exact scoring, tắt indexing có thể giảm chi phí xây HNSW và tăng tốc ingest. Nếu cần approximate kNN ở quy mô lớn, bật indexing để tạo cấu trúc tìm kiếm.
+If you only need exact scoring, disabling indexing can reduce HNSW build cost and speed up ingest. If approximate kNN at scale is needed, enable indexing to build the search structure.
 
-### 3.6. Vector zero và dimensions
+### 3.6. Zero Vectors and Dimensions
 
-Với cosine similarity, vector có độ lớn bằng 0 không hợp lệ vì cosine không xác định. Query vector cũng cần có đúng dimensions và phải tuân thủ điều kiện của metric.
+With cosine similarity, a zero-magnitude vector is invalid because cosine is undefined. The query vector must also have exact dimensions and obey metric constraints.
 
-Validate ở tầng ứng dụng:
+Validate at the application layer:
 
-- Không có NaN hoặc Infinity.
-- Số phần tử đúng dimensions.
-- Không phải zero vector khi dùng cosine.
-- Vector query được tạo bằng đúng model.
-- Nếu dùng dot_product với float, document và query vectors phải được chuẩn hóa về unit length.
+- No NaN or Infinity.
+- Element count equals dimensions.
+- Not a zero vector when using cosine.
+- Query vector generated by the right model.
+- If using dot_product with float, document and query vectors must be normalized to unit length.
 
-## 4. Chọn similarity metric
+## 4. Choosing a Similarity Metric
 
-Elasticsearch hỗ trợ các metric chính cho dense_vector: cosine, dot_product, l2_norm và max_inner_product. Metric phải phù hợp với cách embedding model được huấn luyện và chuẩn hóa.
+Elasticsearch supports primary metrics for dense_vector: cosine, dot_product, l2_norm, and max_inner_product. The metric must match how the embedding model was trained and normalized.
 
-### 4.1. Cosine similarity
+### 4.1. Cosine Similarity
 
-Cosine đo góc giữa hai vector, ít phụ thuộc độ lớn vector hơn:
+Cosine measures the angle between two vectors, depending less on vector magnitude:
 
 \[
 \operatorname{cosine}(q,v)=
 \frac{q \cdot v}{\|q\|\|v\|}
 \]
 
-Giá trị cosine nằm trong [-1, 1] với vector khác zero. Cosine thường phù hợp với embedding ngữ nghĩa khi hướng vector quan trọng hơn magnitude.
+Cosine values lie in [-1, 1] for non-zero vectors. Cosine generally suits semantic embeddings where vector direction matters more than magnitude.
 
-Ví dụ mapping:
+Example mapping:
 
 ~~~json
 {
@@ -237,25 +237,25 @@ Ví dụ mapping:
 }
 ~~~
 
-Với cosine, Elasticsearch tự chuẩn hóa vector khi index để có thể tính nội bộ hiệu quả hơn. Document _score được chuyển đổi theo công thức:
+With cosine, Elasticsearch normalizes vectors upon indexing so it can compute internally more efficiently. Document _score is transformed using the formula:
 
 \[
 \_score = \frac{1+\operatorname{cosine}(q,v)}{2}
 \]
 
-Score vì thế không phải cosine thô. Thứ tự xếp hạng vẫn tăng theo cosine similarity.
+The score is therefore not raw cosine. Ranking order still increases monotonically with cosine similarity.
 
-Cosine không chấp nhận vector zero.
+Cosine does not accept zero vectors.
 
-### 4.2. Dot product
+### 4.2. Dot Product
 
-Dot product là tổng tích các chiều tương ứng:
+Dot product is the sum of products of corresponding dimensions:
 
 \[
 q \cdot v = \sum_i q_i v_i
 \]
 
-Với element_type float, Elasticsearch yêu cầu cả document vectors và query vector có độ dài unit length khi dùng dot_product. Trong trường hợp này, dot product tương đương cosine và được tính hiệu quả.
+With element_type float, Elasticsearch requires both document vectors and query vectors to be unit length when using dot_product. In this case, dot product is equivalent to cosine and is computed efficiently.
 
 Mapping:
 
@@ -269,17 +269,17 @@ Mapping:
 }
 ~~~
 
-Không dùng dot_product cho float vectors chưa được normalize nếu model không đảm bảo unit length. Nếu magnitude mang ý nghĩa và không muốn chuẩn hóa, cân nhắc max_inner_product.
+Do not use dot_product for unnormalized float vectors if the model does not guarantee unit length. If magnitude carries meaning and you do not want to normalize, consider max_inner_product.
 
-### 4.3. L2 norm
+### 4.3. L2 Norm
 
-L2 norm là khoảng cách Euclidean:
+L2 norm is Euclidean distance:
 
 \[
 d(q,v)=\sqrt{\sum_i(q_i-v_i)^2}
 \]
 
-Vector càng gần thì distance càng nhỏ. Elasticsearch chuyển distance thành score:
+The closer the vectors, the smaller the distance. Elasticsearch converts distance into score:
 
 \[
 \_score = \frac{1}{1+d(q,v)^2}
@@ -297,136 +297,136 @@ Mapping:
 }
 ~~~
 
-L2 thường phù hợp khi model và cách huấn luyện embedding được đánh giá bằng Euclidean distance. Không tự đổi cosine sang L2 chỉ vì hai vector đều là mảng float.
+L2 typically fits when the model and embedding training were evaluated using Euclidean distance. Do not switch cosine to L2 simply because both vectors are float arrays.
 
-### 4.4. Max inner product
+### 4.4. Max Inner Product
 
-Max inner product dùng inner product nhưng không yêu cầu vector float đã normalize. Magnitude của vector có thể ảnh hưởng đáng kể đến ranking.
+Max inner product uses inner product without requiring float vectors to be normalized. Vector magnitude can significantly influence ranking.
 
-Elasticsearch chuyển kết quả thành score dương:
+Elasticsearch converts results into positive scores:
 
-- Nếu inner product không âm, score bằng inner product + 1.
-- Nếu inner product âm, score được biến đổi để tránh score âm.
+- If inner product is non-negative, score equals inner product + 1.
+- If inner product is negative, score is transformed to avoid negative scores.
 
-Metric này phù hợp khi magnitude là một phần có ý nghĩa của biểu diễn model. Cần theo đúng hướng dẫn của embedding model.
+This metric fits when magnitude is a meaningful part of the model representation. Follow the embedding model's exact guidelines.
 
-### 4.5. Bảng chọn metric
+### 4.5. Metric Selection Table
 
-| Metric | Điều kiện chính | Khi phù hợp |
+| Metric | Primary condition | When appropriate |
 |---|---|---|
-| cosine | Vector không zero; Elasticsearch normalize cho indexed cosine | Semantic embeddings phổ biến |
-| dot_product | Float vectors phải unit length | Model tạo normalized embeddings |
-| l2_norm | So sánh Euclidean distance | Model được huấn luyện/đánh giá theo L2 |
-| max_inner_product | Magnitude ảnh hưởng ranking | Model dùng maximum inner product |
+| cosine | Non-zero vectors; Elasticsearch normalizes for indexed cosine | Common semantic embeddings |
+| dot_product | Float vectors must be unit length | Models producing normalized embeddings |
+| l2_norm | Compares Euclidean distance | Models trained/evaluated with L2 |
+| max_inner_product | Magnitude affects ranking | Models using maximum inner product |
 
-Không có metric tốt nhất cho mọi embedding. Dùng metric theo model card hoặc cách huấn luyện, rồi kiểm chứng trên tập query có nhãn.
+There is no single best metric for all embeddings. Use the metric specified by the model card or training method, then verify on a labeled query set.
 
-## 5. HNSW: cấu trúc tìm kiếm gần đúng
+## 5. HNSW: Structure for Approximate Search
 
-### 5.1. HNSW là gì?
+### 5.1. What Is HNSW?
 
-HNSW viết tắt của Hierarchical Navigable Small World. Đây là cấu trúc đồ thị nhiều tầng được dùng để tìm nearest neighbors hiệu quả trong không gian vector.
+HNSW stands for Hierarchical Navigable Small World. It is a multi-layered graph structure used to find nearest neighbors efficiently in vector space.
 
-Ở mức khái niệm:
+Conceptually:
 
-- Mỗi vector là một node.
-- Node được nối với một số neighbor.
-- Các tầng trên có ít node hơn và giúp di chuyển nhanh qua không gian.
-- Search bắt đầu từ entry point ở tầng cao, đi tới node có vẻ gần query hơn.
-- Sau đó tiếp tục ở tầng thấp với phạm vi tìm kiếm chi tiết hơn.
-- Thuật toán giữ một tập candidate thay vì so sánh với mọi vector.
+- Each vector is a node.
+- Nodes are connected to a number of neighbors.
+- Upper layers have fewer nodes and allow fast traversal across the space.
+- Search starts at an entry point in an upper layer, moving to nodes that appear closer to the query.
+- It then continues in lower layers with a finer search scope.
+- The algorithm maintains a candidate set rather than comparing against every vector.
 
 ~~~mermaid
 flowchart TD
-    Q["Query vector"] --> E["Entry point ở tầng cao"]
-    E --> H["Di chuyển qua các node gần hơn"]
-    H --> M["Xuống tầng tiếp theo"]
-    M --> L["Khám phá candidate ở tầng thấp"]
-    L --> C["Giữ candidate tốt nhất"]
-    C --> R["Trả top k"]
+    Q["Query vector"] --> E["Entry point in upper layer"]
+    E --> H["Traverse through closer nodes"]
+    H --> M["Descend to next layer"]
+    M --> L["Explore candidates in lower layer"]
+    L --> C["Keep best candidates"]
+    C --> R["Return top k"]
 ~~~
 
-Sơ đồ chỉ mô tả trực giác. HNSW thực tế dùng graph traversal và priority queues với các quy tắc chọn candidate cụ thể.
+The diagram only illustrates intuition. Actual HNSW uses graph traversal and priority queues with specific candidate selection rules.
 
-### 5.2. Vì sao HNSW nhanh hơn brute force?
+### 5.2. Why Is HNSW Faster Than Brute Force?
 
-Brute force tính similarity với tất cả N vectors. Với D dimensions, phần tính toán có quy mô gần O(N × D) cho mỗi query, chưa kể fetch và các bước khác.
+Brute force computes similarity against all N vectors. With D dimensions, computation scales nearly O(N × D) per query, excluding fetch and other steps.
 
-HNSW khám phá một phần graph để thu thập candidate. Nó không cần so sánh với mọi vector, vì vậy có thể giảm latency đáng kể trên corpus lớn.
+HNSW explores a portion of the graph to collect candidates. It avoids comparing against every vector, significantly reducing latency on large corpora.
 
-HNSW đổi một phần độ chính xác lấy tốc độ. Nếu search budget quá thấp, một số neighbor thật có thể không được khám phá.
+HNSW trades a portion of accuracy for speed. If the search budget is too low, some true neighbors may remain unexplored.
 
-### 5.3. Tham số m
+### 5.3. Parameter m
 
-m là số neighbor tối đa mà mỗi node có thể kết nối trong graph theo cấu hình HNSW.
+m is the maximum number of neighbors each node can connect to in the graph per HNSW configuration.
 
-- m lớn hơn thường tạo graph kết nối dày hơn.
-- Graph dày hơn có thể giúp recall.
-- Memory và chi phí indexing tăng.
-- Graph traversal cũng có thể có thêm công việc.
+- Larger m generally builds a denser graph.
+- A denser graph can improve recall.
+- Memory and indexing costs increase.
+- Graph traversal may also incur extra work.
 
-Giá trị mặc định hiện hành trong mapping dense_vector là 16 cho HNSW index types có hỗ trợ. Chỉ thay đổi sau khi benchmark trên dataset thật.
+The current default value in dense_vector mapping is 16 for supported HNSW index types. Only change it after benchmarking on real datasets.
 
-### 5.4. Tham số ef_construction
+### 5.4. Parameter ef_construction
 
-ef_construction điều khiển số candidate được xem xét khi xây danh sách neighbor cho node mới.
+ef_construction controls how many candidates are considered when building the neighbor list for a new node.
 
-- Giá trị lớn hơn thường tạo graph chất lượng hơn.
-- Indexing chậm hơn và tốn thêm công việc build graph.
-- Chất lượng graph tốt có thể giúp recall khi query.
-- Đây là tham số xây dựng index, không phải ngân sách query.
+- Larger values generally produce higher-quality graphs.
+- Indexing is slower and incurs extra graph-building work.
+- Better graph quality can help query-time recall.
+- This is an index-build parameter, not a query budget.
 
-Giá trị mặc định hiện hành là 100 trong mapping dense_vector cho HNSW index types có hỗ trợ.
+The current default value is 100 in dense_vector mapping for supported HNSW index types.
 
-### 5.5. num_candidates là tham số query-time quan trọng
+### 5.5. num_candidates Is a Key Query-Time Parameter
 
-Trong Elasticsearch, num_candidates là ngân sách candidate cho approximate HNSW search. Đây là núm điều chỉnh chính giữa latency và recall khi search.
+In Elasticsearch, num_candidates is the candidate budget for approximate HNSW search. It is the primary knob balancing latency and recall at search time.
 
-- num_candidates phải lớn hơn hoặc bằng k.
-- Giá trị tối đa được hỗ trợ là 10.000.
-- Nếu tăng num_candidates, search thường khám phá nhiều candidate hơn và recall có thể tăng.
-- Đổi lại, latency và công việc xử lý tăng.
+- num_candidates must be greater than or equal to k.
+- Maximum supported value is 10,000.
+- Increasing num_candidates lets search explore more candidates, potentially increasing recall.
+- In return, latency and processing work increase.
 
-Elasticsearch tìm graph trong từng segment, giữ top k ở shard, rồi phối hợp kết quả shard để tạo top k toàn cục. Vì vậy, nhiều segment có thể làm tăng candidate exploration.
+Elasticsearch searches the graph per segment, keeps top k at each shard, and merges shard results to produce the global top k. Thus, many segments can increase candidate exploration.
 
-Đừng nhầm num_candidates với tham số ef_search trong các thư viện HNSW khác. Với Search API của Elasticsearch, num_candidates là tham số được dùng để điều khiển candidate set.
+Do not confuse num_candidates with ef_search in other HNSW libraries. In the Elasticsearch Search API, num_candidates is the parameter used to control the candidate set.
 
-### 5.6. Tác động của shard và segment
+### 5.6. Impact of Shards and Segments
 
-Vector graph được tổ chức theo segment trên shard. Một search có thể cần khám phá graph ở nhiều segment và nhiều shard.
+Vector graphs are organized per segment on shards. A search may need to explore graphs across multiple segments and multiple shards.
 
-Các yếu tố ảnh hưởng:
+Influencing factors:
 
-- Số primary shards.
-- Số segment trên mỗi shard.
-- Kích thước vector index.
-- Mức độ phân bố dữ liệu.
-- Số candidate mỗi segment.
-- Tải concurrent search và indexing.
-- Page cache có giữ được dữ liệu vector cần thiết hay không.
+- Number of primary shards.
+- Number of segments per shard.
+- Vector index size.
+- Data distribution.
+- Candidates per segment.
+- Concurrent search and indexing load.
+- Whether the page cache can hold the necessary vector data.
 
-HNSW cần vector data/graph có thể được phục vụ hiệu quả từ filesystem page cache. Nếu dữ liệu vector vượt xa page cache, disk I/O có thể làm latency tăng mạnh.
+HNSW needs vector data/graphs to be served efficiently from the filesystem page cache. If vector data far exceeds the page cache, disk I/O can cause latency to spike sharply.
 
-Không tăng số shard chỉ để tăng tốc vector search. Nhiều shard có thể làm tăng fan-out, graph traversal và merge work. Chọn shard count dựa trên kích thước index, node resources và workload tổng thể.
+Do not increase shard count just to speed up vector search. More shards can increase fan-out, graph traversal, and merge work. Choose shard count based on index size, node resources, and overall workload.
 
-### 5.7. HNSW và indexing cost
+### 5.7. HNSW and Indexing Cost
 
-Xây graph là công việc tốn CPU và có thể làm ingest chậm hơn so với lưu vector không index.
+Building graphs is CPU-intensive and can slow down ingest compared to storing unindexed vectors.
 
-Khi ingest:
+During ingest:
 
-- Dùng bulk indexing với batch hợp lý.
-- Theo dõi indexing latency và merge.
-- Tránh refresh quá thường xuyên khi ingest hàng loạt.
-- Theo dõi segment count.
-- Đảm bảo node có RAM/page cache phù hợp.
-- Đo thời gian build graph sau khi thay m hoặc ef_construction.
+- Use bulk indexing with reasonable batch sizes.
+- Monitor indexing latency and merges.
+- Avoid refreshing too frequently during mass ingestion.
+- Monitor segment count.
+- Ensure nodes have adequate RAM/page cache.
+- Measure graph build times after changing m or ef_construction.
 
-## 6. Approximate kNN bằng Search API
+## 6. Approximate kNN via the Search API
 
-### 6.1. Tạo HNSW mapping
+### 6.1. Creating an HNSW Mapping
 
-Ví dụ mapping có vector 3 chiều:
+Example mapping with 3-dimensional vectors:
 
 ~~~http
 PUT products-ann
@@ -460,9 +460,9 @@ Content-Type: application/json
 }
 ~~~
 
-HNSW type được khai báo tường minh để bài lab dễ đọc. Với production, kiểu index mặc định, quantization và các index_options được hỗ trợ phụ thuộc phiên bản Elasticsearch, element_type và dimensions. Kiểm tra mapping thực tế và tài liệu đúng version trước khi dựa vào default.
+The HNSW type is declared explicitly to make the lab readable. In production, the default index type, quantization, and supported index_options depend on Elasticsearch version, element_type, and dimensions. Check actual mappings and version-specific documentation before relying on defaults.
 
-### 6.2. Index document vectors
+### 6.2. Indexing Document Vectors
 
 ~~~http
 POST products-ann/_bulk?refresh=true
@@ -482,9 +482,9 @@ Content-Type: application/x-ndjson
 {"product_id":"p-006","title":"Bình nước thể thao","category":"sports","embedding":[0.70,0.20,0.60]}
 ~~~
 
-Các vector 3 chiều là dữ liệu giả để minh họa metric và API. Chúng không phải embedding thực của ngôn ngữ tự nhiên và không đại diện cho chất lượng model.
+These 3-dimensional vectors are mock data to illustrate metrics and APIs. They are not real natural language embeddings and do not represent model quality.
 
-### 6.3. Query bằng top-level knn option
+### 6.3. Querying via the Top-Level knn Option
 
 ~~~http
 POST products-ann/_search
@@ -506,19 +506,19 @@ Content-Type: application/json
 }
 ~~~
 
-Các tham số:
+Parameters:
 
-- field: dense_vector field cần tìm.
-- query_vector: embedding của truy vấn.
-- k: số nearest neighbors mong muốn.
-- num_candidates: số candidate được khám phá để chọn top k.
-- size: số hits cuối cùng được trả trong response.
+- field: dense_vector field to search.
+- query_vector: query embedding.
+- k: desired number of nearest neighbors.
+- num_candidates: number of candidates explored to select top k.
+- size: number of final hits returned in the response.
 
-Với query vector [1, 0, 0] và cosine metric, vector p-001, p-002, p-003 được thiết kế gần hướng query nhất trong fixture. Approximate result vẫn là kết quả gần đúng; exact baseline ở phần sau dùng để kiểm chứng thứ tự.
+With query vector [1, 0, 0] and cosine metric, p-001, p-002, and p-003 are designed to align closest to the query direction in the fixture. Approximate results remain approximate; the exact baseline later verifies the ordering.
 
-### 6.4. Dùng knn query trong bool
+### 6.4. Using the knn Query Inside bool
 
-Khi muốn kết hợp vector query với các query/filter khác, có thể dùng knn query:
+When combining vector queries with other queries/filters, you can use the knn query:
 
 ~~~http
 POST products-ann/_search
@@ -542,11 +542,11 @@ Content-Type: application/json
 }
 ~~~
 
-knn query có thể đặt trong bool query để kết hợp các điều kiện. Cần chú ý phạm vi filter: filter nằm bên trong knn clause có semantics pre-filter; filter là sibling của knn trong bool có thể được áp dụng sau vector retrieval.
+A knn query can be placed inside a bool query to combine conditions. Pay attention to filter placement: a filter inside the knn clause has pre-filter semantics; a filter as a sibling of knn inside bool may be applied after vector retrieval.
 
-### 6.5. Điều khiển candidate budget
+### 6.5. Controlling the Candidate Budget
 
-Ví dụ lấy 10 kết quả với 100 candidates:
+Example fetching 10 results with 100 candidates:
 
 ~~~json
 {
@@ -560,22 +560,22 @@ Ví dụ lấy 10 kết quả với 100 candidates:
 }
 ~~~
 
-Khi tuning:
+When tuning:
 
-1. Giữ k và corpus cố định.
-2. Chạy num_candidates thấp làm baseline latency.
-3. Tăng dần num_candidates.
-4. So sánh recall@k với exact results.
-5. Ghi p50/p95/p99 latency và CPU.
-6. Chọn mức đáp ứng SLO và chất lượng tìm kiếm.
+1. Keep k and the corpus fixed.
+2. Run a low num_candidates as a latency baseline.
+3. Gradually increase num_candidates.
+4. Compare recall@k against exact results.
+5. Record p50/p95/p99 latency and CPU.
+6. Choose the level meeting SLO and search quality.
 
-Không mặc định num_candidates càng cao càng tốt. Sau một mức, recall có thể tăng ít trong khi latency tăng đáng kể.
+Do not assume higher num_candidates is always better. Past a certain point, recall may improve minimally while latency grows significantly.
 
-## 7. Filter trong approximate kNN: pre-filter và post-filter
+## 7. Filters in Approximate kNN: Pre-Filter and Post-Filter
 
-### 7.1. Filter nằm trong knn clause
+### 7.1. Filter Inside the knn Clause
 
-Nếu chỉ muốn tìm sản phẩm audio, đặt filter bên trong knn:
+To search only audio products, place the filter inside knn:
 
 ~~~json
 {
@@ -594,11 +594,11 @@ Nếu chỉ muốn tìm sản phẩm audio, đặt filter bên trong knn:
 }
 ~~~
 
-Elasticsearch tìm nearest neighbors trong tập document thỏa filter và cố gắng trả k document phù hợp.
+Elasticsearch finds nearest neighbors within the filtered document set and attempts to return k matching documents.
 
-### 7.2. Filter sibling có thể chạy sau kNN
+### 7.2. Sibling Filter May Run After kNN
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -623,38 +623,38 @@ Ví dụ:
 }
 ~~~
 
-Ở dạng này, knn retrieval không biết trước category filter. Elasticsearch lấy nearest candidates trước, sau đó bool filter loại document không phải audio. Response có thể có ít hơn k hits dù index còn các document audio tương tự.
+In this form, knn retrieval does not know about the category filter beforehand. Elasticsearch fetches nearest candidates first, and then the bool filter removes non-audio documents. The response may contain fewer than k hits even if the index holds more similar audio documents.
 
-### 7.3. So sánh
+### 7.3. Comparison
 
-| Cách đặt filter | Thời điểm | Hành vi |
+| Filter placement | Timing | Behavior |
 |---|---|---|
-| knn.filter | Trong quá trình kNN | Pre-filter; tìm k neighbors trong tập đã lọc |
-| bool.filter sibling của knn query | Sau candidate retrieval | Có thể trả ít hơn k |
-| top-level post_filter | Sau search retrieval | Có thể loại hits, không làm candidate retrieval tìm thêm |
-| Exact query bool.filter | Trước exact vector scoring | Chỉ score document trong tập lọc |
+| knn.filter | During kNN | Pre-filter; finds k neighbors in the filtered set |
+| bool.filter sibling of knn query | After candidate retrieval | May return fewer than k |
+| top-level post_filter | After search retrieval | May drop hits without making candidate retrieval search further |
+| Exact query bool.filter | Before exact vector scoring | Scores only documents in the filtered set |
 
-Với filter chọn lọc, pre-filter thường là lựa chọn phù hợp để bảo đảm đủ k kết quả trong tập được phép. Tuy nhiên, HNSW filtered search đôi khi phải khám phá graph nhiều hơn để tìm đủ candidate phù hợp, nên latency có thể tăng.
+With selective filters, pre-filter is usually the right choice to ensure enough k results within the allowed set. However, filtered HNSW search sometimes has to explore more of the graph to find enough matching candidates, so latency may rise.
 
-Với filter rất rộng, post-filter có thể là lựa chọn trade-off nếu chấp nhận số hit ít hơn. Đo trên workload thật.
+With very broad filters, post-filter can be a trade-off option if fewer hits are acceptable. Measure on real workloads.
 
-### 7.4. Filter không thay authorization ở backend
+### 7.4. Filters Do Not Replace Backend Authorization
 
-Tenant, quyền truy cập, trạng thái và soft-delete cần được áp dụng từ backend đáng tin cậy. Không cho client tự bỏ filter bảo mật hoặc tự thay tenant_id.
+Tenant, access permissions, status, and soft-delete must be enforced by a trusted backend. Do not let clients remove security filters or alter tenant_id arbitrarily.
 
-Với vector search đa tenant, filter cần nằm ở đúng phạm vi retrieval. Nếu filter tenant chỉ được áp dụng sau khi lấy top candidates, các candidate từ tenant khác có thể chiếm chỗ và làm giảm số kết quả của tenant hiện tại; đồng thời cần kiểm tra kỹ mọi đường truy cập để không trả dữ liệu ngoài quyền.
+For multi-tenant vector search, filters must sit at the right retrieval scope. If a tenant filter is only applied after taking top candidates, candidates from other tenants can occupy slots and reduce results for the current tenant; additionally, audit every access path so unauthorized data is never returned.
 
-## 8. Exact kNN bằng dense_vector query
+## 8. Exact kNN via dense_vector Query
 
-### 8.1. Exact search hoạt động thế nào?
+### 8.1. How Does Exact Search Work?
 
-Exact search tính similarity của query vector với mọi document có vector trong tập được chọn. Nếu query filter thu hẹp tập document, chỉ các document phù hợp mới cần được score.
+Exact search computes similarity between the query vector and every document containing a vector in the selected set. If a query filter narrows the document set, only matching documents need scoring.
 
-Exact search không dùng HNSW graph để bỏ qua vector. Kết quả là nearest neighbors chính xác theo metric và tập document mà query xác định.
+Exact search does not use an HNSW graph to skip vectors. Results are exact nearest neighbors under the metric and document set defined by the query.
 
-### 8.2. Mapping cho exact-only index
+### 8.2. Mapping for an Exact-Only Index
 
-Nếu không cần approximate kNN, có thể tắt indexing vector:
+If approximate kNN is not needed, vector indexing can be disabled:
 
 ~~~http
 PUT products-exact
@@ -682,9 +682,9 @@ Content-Type: application/json
 }
 ~~~
 
-index=false giúp tránh xây cấu trúc approximate vector index và có thể cải thiện indexing speed khi exact search là mục tiêu duy nhất.
+index=false avoids building an approximate vector index structure and can improve indexing speed when exact search is the sole objective.
 
-### 8.3. Index cùng vector fixture
+### 8.3. Indexing the Same Vector Fixture
 
 ~~~http
 POST products-exact/_bulk?refresh=true
@@ -704,7 +704,7 @@ Content-Type: application/x-ndjson
 {"product_id":"p-006","title":"Bình nước thể thao","category":"sports","embedding":[0.70,0.20,0.60]}
 ~~~
 
-### 8.4. Exact search bằng dense_vector query
+### 8.4. Exact Search Using dense_vector Query
 
 ~~~http
 POST products-exact/_search
@@ -736,11 +736,11 @@ Content-Type: application/json
 }
 ~~~
 
-dense_vector query chấm điểm tất cả document có vector trong tập query đã lọc. Vì fixture có category=audio, các document sports không cần tham gia vector scoring.
+The dense_vector query scores all documents with vectors in the filtered query set. Because the fixture filters category=audio, sports documents do not participate in vector scoring.
 
-Tên và hỗ trợ của dense_vector query phụ thuộc phiên bản Elasticsearch. Nếu phiên bản đang chạy chưa hỗ trợ query này, dùng script_score với filter như phần tiếp theo.
+Support and naming for the dense_vector query depend on the Elasticsearch version. If your running version does not support this query yet, use script_score with a filter as shown next.
 
-### 8.5. Exact search bằng script_score
+### 8.5. Exact Search Using script_score
 
 ~~~http
 POST products-exact/_search
@@ -777,50 +777,50 @@ Content-Type: application/json
 }
 ~~~
 
-script_score chạy script cho document được query con chọn. Filter bên trong script_score.query giúp giới hạn số document được tính similarity.
+script_score runs the script for documents selected by the inner query. The filter inside script_score.query limits how many documents undergo similarity calculation.
 
-Nếu dùng match_all, script có thể phải chạy trên toàn bộ corpus và làm latency tăng rất nhanh. Không dùng script_score vector trên tập lớn mà không có pre-filter đủ chọn lọc.
+If using match_all, the script may have to run over the entire corpus, causing latency to rise rapidly. Do not use vector script_score on large sets without a sufficiently selective pre-filter.
 
-### 8.6. dense_vector query và script_score có thể khác numeric score
+### 8.6. dense_vector Query and script_score Can Differ in Numeric Scores
 
-Hai cách có thể xếp document theo cùng thứ tự nếu dùng cùng metric, nhưng giá trị _score không nhất thiết giống nhau:
+Both methods can rank documents in the same order when using the same metric, yet _score values do not necessarily match:
 
-- dense_vector query dùng score transformation tích hợp của Elasticsearch.
-- script_score trả giá trị do script tính, ví dụ cosineSimilarity + 1.0.
+- dense_vector query uses Elasticsearch's built-in score transformation.
+- script_score returns the value computed by the script, such as cosineSimilarity + 1.0.
 
-Không so sánh ngưỡng score từ hai API mà không tính tới transformation. Nếu kết hợp score với lexical relevance, phải chuẩn hóa hoặc dùng chiến lược fusion phù hợp.
+Do not compare score thresholds from the two APIs without accounting for the transformation. If combining scores with lexical relevance, normalize or use an appropriate fusion strategy.
 
-## 9. Approximate và exact: chọn cách nào?
+## 9. Approximate vs. Exact: Which to Choose?
 
-| Tiêu chí | Approximate kNN với HNSW | Exact kNN |
+| Criterion | Approximate kNN with HNSW | Exact kNN |
 |---|---|---|
-| Cách tìm | Graph traversal và candidate retrieval | Tính similarity trên mọi document trong tập lọc |
-| Độ chính xác | Có thể bỏ lỡ neighbor thật | Chính xác theo metric/tập lọc |
-| Latency | Thường thấp hơn trên corpus lớn | Tăng theo số vector phải quét |
-| Indexing | Xây graph, có thể tốn CPU/memory | Có thể lưu vector không index |
-| Query tuning | k, num_candidates và HNSW graph | Filter scope, script/query cost |
-| Dùng cho | Production retrieval ở quy mô lớn | Tập nhỏ, filtered subset, ground truth |
-| Đánh giá | Cần recall benchmark | Làm baseline cho recall |
+| Search method | Graph traversal and candidate retrieval | Computes similarity on every document in the filtered set |
+| Accuracy | May miss true neighbors | Exact per metric/filtered set |
+| Latency | Usually lower on large corpora | Increases with number of vectors scanned |
+| Indexing | Builds graph, can consume CPU/memory | Can store vectors without indexing |
+| Query tuning | k, num_candidates, and HNSW graph | Filter scope, script/query cost |
+| Used for | Large-scale production retrieval | Small sets, filtered subsets, ground truth |
+| Evaluation | Requires recall benchmark | Serves as baseline for recall |
 
-### 9.1. Khi nào chọn HNSW?
+### 9.1. When to Choose HNSW?
 
-- Corpus lớn.
-- Search request có latency SLO thấp.
-- Mỗi query cần top-k neighbor.
-- Có thể chấp nhận recall nhỏ hơn 100% để đổi lấy tốc độ.
-- Hạ tầng đủ RAM/page cache cho vector graph.
+- Large corpus.
+- Search requests have low latency SLOs.
+- Each query needs top-k neighbors.
+- Recall below 100% is acceptable in exchange for speed.
+- Infrastructure has enough RAM/page cache for the vector graph.
 
-### 9.2. Khi nào chọn exact?
+### 9.2. When to Choose Exact?
 
-- Corpus nhỏ hoặc filter thu hẹp rất mạnh.
-- Cần baseline chuẩn để đánh giá HNSW.
-- Cần kết quả chính xác theo metric.
-- Batch analysis không yêu cầu latency tương tác.
-- Muốn dùng vector scoring tùy chỉnh bằng script_score.
+- Small corpus or very narrow filters.
+- Need a clean baseline to evaluate HNSW.
+- Need exact results according to the metric.
+- Batch analysis without interactive latency requirements.
+- Want custom vector scoring via script_score.
 
-### 9.3. Kết hợp hai cách
+### 9.3. Combining Both Approaches
 
-Một quy trình đánh giá thường dùng exact search để tạo ground truth trên một tập query mẫu, sau đó chạy HNSW với nhiều num_candidates và so sánh:
+An evaluation workflow typically uses exact search to build ground truth on a sample query set, then runs HNSW across various num_candidates values and compares:
 
 - Recall@k.
 - Latency p50/p95/p99.
@@ -829,109 +829,109 @@ Một quy trình đánh giá thường dùng exact search để tạo ground tru
 - Index size.
 - Ingest/merge cost.
 
-Trong production, có thể dùng HNSW để retrieval rồi exact-rescore candidate hoặc dùng quantized vector rescoring. Tuy nhiên, exact rescoring chỉ đánh giá lại candidate đã được tìm thấy; nó không khôi phục neighbor đã bị bỏ lỡ hoàn toàn ở bước retrieval.
+In production, you can use HNSW for retrieval and then exact-rescore candidates or use quantized vector rescoring. However, exact rescoring only re-evaluates candidates already found; it does not recover neighbors missed completely during retrieval.
 
-## 10. Đo recall@k bằng exact baseline
+## 10. Measuring recall@k Against an Exact Baseline
 
-### 10.1. Recall@k là gì?
+### 10.1. What Is Recall@k?
 
-Giả sử exact search trả tập E gồm k document chuẩn, approximate search trả tập A gồm k document. Recall@k:
+Suppose exact search returns set E of k ground-truth documents, and approximate search returns set A of k documents. Recall@k:
 
 \[
 \operatorname{Recall@k} = \frac{|A \cap E|}{k}
 \]
 
-Nếu k=10 và approximate có 9 document trùng với exact top 10, recall@10 = 0.9.
+If k=10 and approximate returns 9 documents overlapping with the exact top 10, recall@10 = 0.9.
 
-Recall đo tỷ lệ neighbor chuẩn được tìm thấy. Nó không trực tiếp đo thứ tự ranking giữa các neighbor đã tìm thấy; có thể bổ sung NDCG@k hoặc metric ranking khác khi cần.
+Recall measures the proportion of true neighbors found. It does not directly measure ranking order among the found neighbors; you can supplement with NDCG@k or other ranking metrics when needed.
 
-### 10.2. Xây ground-truth query set
+### 10.2. Building a Ground-Truth Query Set
 
-Tập đánh giá nên có:
+An evaluation set should contain:
 
-- Query vector đại diện cho input thật.
-- Filter và tenant scope giống production.
-- Exact top-k cho từng query.
-- Query thuộc nhiều category, độ dài và loại nội dung.
-- Query khó, query phổ biến và query hiếm.
-- Phiên bản embedding model được ghi lại.
+- Query vectors representative of real inputs.
+- Production-like filters and tenant scopes.
+- Exact top-k for each query.
+- Queries spanning multiple categories, lengths, and content types.
+- Hard, popular, and rare queries.
+- Recorded embedding model version.
 
-Exact baseline phải dùng cùng vector model, similarity metric, filter và snapshot dữ liệu với HNSW test.
+The exact baseline must use the exact same vector model, similarity metric, filters, and data snapshot as the HNSW test.
 
-### 10.3. Không chỉ đo một query
+### 10.3. Do Not Measure Just One Query
 
-Recall phụ thuộc phân bố query và filter. Một cấu hình num_candidates có thể tốt với query phổ biến nhưng kém với query hiếm hoặc filter chọn lọc.
+Recall depends on query distribution and filters. A num_candidates setting might work well for popular queries yet poorly for rare queries or selective filters.
 
-Báo cáo:
+Report:
 
 - Mean recall@k.
-- Recall phân vị hoặc nhóm query khó.
-- Tỷ lệ query đạt recall threshold.
+- Recall percentiles or hard-query subsets.
+- Percentage of queries meeting a recall threshold.
 - p50/p95/p99 latency.
-- Số hits thực trả.
-- CPU và memory.
-- Tải khi nhiều query đồng thời.
+- Actual hit counts returned.
+- CPU and memory.
+- Load under concurrent queries.
 
-### 10.4. Ví dụ đánh giá
+### 10.4. Evaluation Example
 
-| num_candidates | Recall@10 minh họa | p95 latency minh họa |
+| num_candidates | Illustrative Recall@10 | Illustrative p95 latency |
 |---:|---:|---:|
 | 20 | 0.88 | 18 ms |
 | 50 | 0.94 | 25 ms |
 | 100 | 0.97 | 39 ms |
 | 200 | 0.985 | 62 ms |
 
-Các con số chỉ minh họa trade-off, không phải benchmark của Elasticsearch hoặc cam kết cho cluster cụ thể.
+These numbers merely illustrate trade-offs, not an Elasticsearch benchmark or a guarantee for a specific cluster.
 
-Chọn cấu hình theo SLO. Nếu tăng candidate từ 100 lên 200 chỉ tăng recall rất ít nhưng latency tăng mạnh, cấu hình 100 có thể phù hợp hơn.
+Choose settings according to SLO. If increasing candidates from 100 to 200 barely improves recall while latency jumps steeply, 100 may be more suitable.
 
-## 11. Quantization, memory và rescoring
+## 11. Quantization, Memory, and Rescoring
 
-### 11.1. Vì sao cần quantization?
+### 11.1. Why Is Quantization Needed?
 
-Vector float32 chiếm nhiều memory. Khi số document và dimensions tăng, vector data cùng HNSW graph có thể gây áp lực lớn lên RAM/page cache.
+Float32 vectors consume significant memory. As document count and dimensions grow, vector data plus HNSW graphs can put heavy pressure on RAM/page cache.
 
-Quantization giảm độ chính xác biểu diễn để giảm memory:
+Quantization reduces representation precision to save memory:
 
-- int8_hnsw: scalar quantization 8-bit.
-- int4_hnsw: scalar quantization 4-bit.
+- int8_hnsw: 8-bit scalar quantization.
+- int4_hnsw: 4-bit scalar quantization.
 - bbq_hnsw: binary quantization.
-- Các kiểu flat/quantized flat có semantics khác HNSW.
+- flat/quantized flat types have different semantics from HNSW.
 
-Mức nén cao thường tiết kiệm memory hơn nhưng có thể làm recall giảm. Kiểu mặc định được Elasticsearch chọn có thể thay đổi theo phiên bản, dimensions và element_type. Kiểm tra mapping/index_options của cluster thay vì dựa vào giả định mặc định.
+Higher compression typically saves more memory, though it can lower recall. The default type selected by Elasticsearch can vary by version, dimensions, and element_type. Inspect your cluster's mapping/index_options rather than relying on default assumptions.
 
-### 11.2. Mức giảm memory chỉ là ước lượng
+### 11.2. Memory Reductions Are Estimates
 
-Theo tài liệu Elasticsearch hiện hành, các mức scalar/binary quantization có thể giảm footprint vector xấp xỉ:
+Per current Elasticsearch documentation, scalar/binary quantization levels can reduce vector footprints approximately by:
 
-| Kiểu | Mức memory so với float gốc | Đánh đổi |
+| Type | Memory relative to original float | Trade-off |
 |---|---:|---|
-| int8 | Khoảng 4 lần ít hơn | Mất accuracy nhỏ |
-| int4 | Khoảng 8 lần ít hơn | Mất accuracy nhiều hơn |
-| BBQ | Khoảng 32 lần ít hơn | Mất accuracy lớn hơn, thường cần rescoring |
+| int8 | Roughly 4x less | Minor accuracy loss |
+| int4 | Roughly 8x less | Higher accuracy loss |
+| BBQ | Roughly 32x less | Larger accuracy loss, usually requires rescoring |
 
-Đây là ước lượng cho vector representation/index và không phải tổng heap của toàn cluster. Graph, metadata, segment và các cấu trúc khác vẫn cần memory.
+These are estimates for the vector representation/index, not total cluster-wide heap. Graphs, metadata, segments, and other structures still require memory.
 
-### 11.3. Oversampling và rescoring
+### 11.3. Oversampling and Rescoring
 
-Với vector quantized, approximate search có thể lấy nhiều candidate hơn k. Sau đó Elasticsearch dùng vector gốc để tính lại score cho một tập candidate lớn hơn và chọn top k cuối.
+With quantized vectors, approximate search can retrieve more candidates than k. Elasticsearch then uses the original vectors to rescore a larger candidate set and select the final top k.
 
-Luồng:
+Flow:
 
 ~~~text
 HNSW / quantized retrieval
           |
           v
-lấy nhiều candidate hơn k
+retrieve more candidates than k
           |
           v
-rescore bằng original vectors
+rescore using original vectors
           |
           v
-chọn top k sau rescoring
+select top k after rescoring
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -948,108 +948,108 @@ Ví dụ:
 }
 ~~~
 
-oversample=2.0 yêu cầu rescoring một tập lớn hơn top k bằng original vectors. Giá trị phù hợp tùy model, dimensions, quantization và corpus; hãy đo recall/latency.
+oversample=2.0 requests rescoring a set larger than top k using the original vectors. Suitable values depend on model, dimensions, quantization, and corpus; measure recall/latency.
 
-rescore_vector chỉ có ý nghĩa với quantized dense_vector. Với vector không quantized, Elasticsearch đã dùng vector gốc để scoring và tùy chọn rescoring này bị bỏ qua.
+rescore_vector is only meaningful for quantized dense_vector fields. For unquantized vectors, Elasticsearch already uses the original vectors for scoring and ignores this rescoring option.
 
-### 11.4. Rescoring không thể tìm candidate chưa được retrieval
+### 11.4. Rescoring Cannot Find Unretrieved Candidates
 
-Nếu exact nearest neighbor không xuất hiện trong candidate set do HNSW bỏ qua, bước rescoring không thể tự tạo ra document đó. Rescoring cải thiện thứ tự trong tập candidate đã tìm được, không thay thế recall tuning.
+If an exact nearest neighbor does not appear in the candidate set because HNSW skipped it, the rescoring step cannot materialize that document. Rescoring improves ordering within the retrieved candidate set; it does not replace recall tuning.
 
-Khi recall thấp, kiểm tra num_candidates và graph quality trước. Nếu quantization gây mất recall, đánh giá oversampling/rescore.
+When recall is low, check num_candidates and graph quality first. If quantization causes recall loss, evaluate oversampling/rescoring.
 
-## 12. Hybrid search: kết hợp lexical và vector
+## 12. Hybrid Search: Combining Lexical and Vector
 
-Vector search không phải lúc nào cũng thay thế full-text search. Với mã sản phẩm, tên riêng, số hiệu và thuật ngữ chính xác, lexical query có thể quan trọng. Với ý định ngữ nghĩa hoặc diễn đạt khác từ khóa, vector retrieval có thể hữu ích.
+Vector search does not always replace full-text search. For product codes, proper names, serial numbers, and exact terminology, lexical queries can be essential. For semantic intent or phrasing without matching keywords, vector retrieval can be helpful.
 
-Một hệ thống có thể kết hợp:
+A system can combine:
 
-- Lexical retrieval bằng BM25.
-- Vector retrieval bằng kNN.
+- Lexical retrieval via BM25.
+- Vector retrieval via kNN.
 - Metadata filters.
-- Score fusion hoặc reranking.
+- Score fusion or reranking.
 
-Top-level knn option có thể được kết hợp với query trong Search API theo semantics của phiên bản, hoặc dùng retriever/score fusion pipeline phù hợp. Không cộng trực tiếp BM25 score với vector score mà chưa kiểm tra scale và ranking behavior.
+The top-level knn option can be combined with query in the Search API per version semantics, or via an appropriate retriever/score fusion pipeline. Do not directly add BM25 scores and vector scores without verifying scales and ranking behavior.
 
-Một hướng đơn giản là Reciprocal Rank Fusion (RRF): kết hợp thứ hạng từ nhiều retriever thay vì cộng score thô. Khi dùng hybrid search, đánh giá bằng relevance judgments và query set đại diện.
+A straightforward approach is Reciprocal Rank Fusion (RRF): combining ranks from multiple retrievers instead of adding raw scores. When using hybrid search, evaluate using relevance judgments and a representative query set.
 
-## 13. Vận hành vector index
+## 13. Operating Vector Indexes
 
-### 13.1. Page cache và memory
+### 13.1. Page Cache and Memory
 
-Approximate HNSW search cần truy cập graph/vector data hiệu quả. Elasticsearch khuyến nghị vector data phải vừa trong node page cache để đạt hiệu năng tốt.
+Approximate HNSW search requires efficient access to graph/vector data. Elasticsearch recommends that vector data fit in node page cache for good performance.
 
-Theo dõi:
+Monitor:
 
-- RAM khả dụng và page cache.
+- Available RAM and page cache.
 - JVM heap.
-- Disk I/O và page faults.
-- Search latency khi cache lạnh/nóng.
-- Kích thước vector index.
-- Segment count và merge activity.
+- Disk I/O and page faults.
+- Search latency on cold/warm cache.
+- Vector index size.
+- Segment count and merge activity.
 
-Không mặc định toàn bộ vector data nằm trong JVM heap. Lucene vector structures và file-backed data có thể dựa nhiều vào filesystem page cache.
+Do not assume all vector data lives inside JVM heap. Lucene vector structures and file-backed data rely heavily on the filesystem page cache.
 
-### 13.2. Segment merge
+### 13.2. Segment Merges
 
-HNSW structures gắn với segment. Khi segment được merge, cấu trúc vector có thể được xây lại cho segment mới. Số segment cao có thể làm search phải khám phá nhiều graph hơn.
+HNSW structures are tied to segments. When segments merge, vector structures can be rebuilt for the new segment. A high segment count can force search to traverse more graphs.
 
-Vận hành cần cân bằng:
+Operations must balance:
 
 - Refresh interval.
 - Ingest throughput.
 - Merge throughput.
 - Search latency.
-- Số segment trên shard.
+- Segments per shard.
 
-Không force merge thường xuyên trên index đang ghi. Force merge có thể tốn tài nguyên và không phải biện pháp tuning mặc định cho mọi vector index.
+Do not run force merge frequently on actively written indexes. Force merge can be resource-intensive and is not a default tuning measure for all vector indexes.
 
-### 13.3. Shard sizing
+### 13.3. Shard Sizing
 
-Mỗi shard giữ một phần corpus và xử lý candidate cục bộ. Quá nhiều shard làm tăng fan-out; shard quá lớn có thể tăng memory/segment pressure.
+Each shard holds a portion of the corpus and processes candidates locally. Too many shards increase fan-out; overly large shards can increase memory/segment pressure.
 
-Chọn shard dựa trên:
+Choose shards based on:
 
-- Số vectors.
-- Dimensions và vector type.
-- Kích thước index.
-- Số node và RAM.
+- Number of vectors.
+- Dimensions and vector type.
+- Index size.
+- Node count and RAM.
 - Query concurrency.
 - Ingest/merge workload.
-- Tenant/routing pattern.
+- Tenant/routing patterns.
 
-Đo recall và latency trên topology gần production. Kết quả của một shard không thể luôn suy ra kết quả nhiều shard.
+Measure recall and latency on a production-like topology. Single-shard results do not always extrapolate to multi-shard results.
 
-### 13.4. Ingest và refresh
+### 13.4. Ingest and Refresh
 
-HNSW graph construction làm tăng chi phí index vector. Với batch ingest:
+HNSW graph construction adds vector indexing overhead. For batch ingest:
 
-- Dùng Bulk API.
-- Đặt refresh interval phù hợp với yêu cầu freshness.
-- Giới hạn concurrency theo CPU và memory.
-- Theo dõi merge backlog.
-- Không index cùng embedding nhiều lần nếu không cần.
-- Lưu model version và document version để kiểm soát re-embedding.
+- Use the Bulk API.
+- Set refresh interval appropriately for freshness needs.
+- Limit concurrency according to CPU and memory.
+- Monitor merge backlog.
+- Avoid indexing the same embedding repeatedly if unnecessary.
+- Store model version and document version to control re-embedding.
 
-### 13.5. Reindex khi thay embedding model
+### 13.5. Reindexing When Changing Embedding Models
 
-Nếu đổi model hoặc dimensions, thường cần tạo field/index mới hoặc index mới với mapping đúng. Một migration có thể gồm:
+If changing models or dimensions, you usually need to create a new field/index or a new index with the proper mapping. A migration can consist of:
 
-1. Tạo index version mới.
-2. Recompute embeddings bằng model mới.
-3. Bulk index vectors và metadata.
-4. Đánh giá recall/relevance.
-5. So sánh latency/capacity.
-6. Chuyển alias khi dữ liệu đã sẵn sàng.
-7. Giữ khả năng rollback theo quy trình vận hành.
+1. Creating a new versioned index.
+2. Recomputing embeddings using the new model.
+3. Bulk indexing vectors and metadata.
+4. Evaluating recall/relevance.
+5. Comparing latency/capacity.
+6. Switching the alias once data is ready.
+7. Retaining rollback capability per operational procedures.
 
-Không cập nhật một phần document sang embedding model mới trong khi phần còn lại vẫn ở model cũ nếu chúng cùng được so sánh trong một không gian vector.
+Do not update part of the documents to a new embedding model while leaving the rest on the old model if they are compared together in one vector space.
 
-## 14. REST lab: so sánh HNSW và exact search
+## 14. REST Lab: Comparing HNSW and Exact Search
 
-Lab dùng một bộ vector giả 3 chiều và hai index riêng. Mục tiêu là hiểu API và cách so sánh, không phải kiểm chứng chất lượng một embedding model ngôn ngữ.
+The lab uses a set of mock 3-dimensional vectors and two separate indexes. The goal is to understand the APIs and how to compare them, not to validate the quality of a language embedding model.
 
-### 14.1. Chuẩn bị
+### 14.1. Preparation
 
 ~~~bash
 export ES_URL="https://your-elasticsearch-endpoint"
@@ -1058,9 +1058,9 @@ export ANN_INDEX="lab_vector_ann_004"
 export EXACT_INDEX="lab_vector_exact_004"
 ~~~
 
-Không commit API key hoặc đưa secret vào URL/log. Nếu index cùng tên đã tồn tại, chọn tên lab khác; không xóa index không rõ quyền sở hữu.
+Do not commit API keys or put secrets into URLs/logs. If an index with the same name already exists, choose another lab name; do not delete indexes whose ownership is unclear.
 
-### 14.2. Tạo index HNSW
+### 14.2. Create the HNSW Index
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -1089,7 +1089,7 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-### 14.3. Tạo index exact-only
+### 14.3. Create the Exact-Only Index
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -1112,9 +1112,9 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Index exact-only không xây HNSW. Similarity mặc định của float dense_vector không index là cosine trong phiên bản hiện hành; nếu phiên bản hỗ trợ dense_vector query với similarity_function, có thể khai báo rõ trong request.
+The exact-only index does not build HNSW. The default similarity of unindexed float dense_vector is cosine in current versions; if your version supports dense_vector query with similarity_function, you can declare it explicitly in the request.
 
-### 14.4. Index cùng corpus vào HNSW index
+### 14.4. Index the Same Corpus Into the HNSW Index
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -1137,7 +1137,7 @@ curl --fail-with-body --silent --show-error \
 NDJSON
 ~~~
 
-### 14.5. Index cùng corpus vào exact-only index
+### 14.5. Index the Same Corpus Into the Exact-Only Index
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -1160,9 +1160,9 @@ curl --fail-with-body --silent --show-error \
 NDJSON
 ~~~
 
-Nếu cả hai bulk responses không có lỗi, mỗi index có 6 document với cùng vector values.
+If both bulk responses have no errors, each index holds 6 documents with the same vector values.
 
-### 14.6. Chạy approximate HNSW
+### 14.6. Run Approximate HNSW
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -1181,9 +1181,9 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Quan sát hits, _score, took và sort order. Với corpus nhỏ, Elasticsearch có thể dùng flat search dưới ngưỡng segment nhất định; điều này không làm thay đổi semantics approximate kNN API nhưng có thể khiến fixture nhỏ trả kết quả trùng exact.
+Observe hits, _score, took, and sort order. For small corpora, Elasticsearch may use flat search below a certain segment threshold; this does not change approximate kNN API semantics, yet can cause small fixtures to return results matching exact search.
 
-### 14.7. Chạy exact bằng dense_vector query
+### 14.7. Run Exact Search via dense_vector Query
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -1203,9 +1203,9 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Nếu Elasticsearch version đang chạy chưa hỗ trợ dense_vector query, dùng script_score trong bước kế tiếp. Exact query dự kiến xếp p-001, p-002 và p-003 đầu tiên theo cosine similarity của fixture.
+If the running Elasticsearch version does not yet support dense_vector query, use script_score in the next step. The exact query is expected to rank p-001, p-002, and p-003 first based on the fixture's cosine similarity.
 
-### 14.8. Exact search có filter
+### 14.8. Filtered Exact Search
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -1234,9 +1234,9 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Chỉ document audio được score. Kỳ vọng p-001, p-002, p-003 nằm đầu; p-005 và p-006 không thuộc phạm vi filter.
+Only audio documents are scored. p-001, p-002, and p-003 are expected at the top; p-005 and p-006 are outside the filter scope.
 
-### 14.9. Exact search bằng script_score
+### 14.9. Exact Search Using script_score
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -1266,9 +1266,9 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Script score dùng cosine similarity trên các document audio. Score của script khác transformation tích hợp của dense_vector query; so sánh thứ tự xếp hạng, không yêu cầu numeric score giống nhau.
+Script score applies cosine similarity to audio documents. The script's score differs from the built-in transformation of dense_vector query; compare ranking order rather than requiring identical numeric scores.
 
-### 14.10. Approximate với pre-filter
+### 14.10. Approximate with Pre-Filter
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -1292,23 +1292,23 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Filter ở trong knn clause. Elasticsearch tìm neighbor trong tập audio, thay vì lấy top candidates từ toàn index rồi mới loại sports.
+The filter is inside the knn clause. Elasticsearch finds neighbors within the audio set rather than taking top candidates from the entire index and filtering out sports afterward.
 
-### 14.11. Thử thay đổi num_candidates
+### 14.11. Experiment with Changing num_candidates
 
-Chạy lại ANN query với các mức num_candidates hợp lệ, ví dụ 3, 4 và 6 trong fixture; với corpus thật, dùng mức lớn hơn theo quy mô và k. Ghi lại:
+Re-run the ANN query with valid num_candidates values, such as 3, 4, and 6 in the fixture; for real corpora, use larger values scaled to corpus size and k. Record:
 
-- IDs trả về.
-- Recall@k so với exact.
+- Returned IDs.
+- Recall@k against exact.
 - took.
-- p95/p99 qua nhiều lần chạy.
-- CPU và memory nếu có metrics.
+- p95/p99 across multiple runs.
+- CPU and memory if metrics are available.
 
-Corpus sáu document quá nhỏ để thể hiện lợi thế HNSW. Dùng dữ liệu lớn hơn khi benchmark thực tế.
+A six-document corpus is too small to demonstrate HNSW's advantages. Use larger datasets when running real benchmarks.
 
-### 14.12. Dọn index lab
+### 14.12. Clean Up Lab Indexes
 
-Chỉ xóa khi xác nhận hai index do bạn tạo và không còn cần:
+Delete only after confirming both indexes were created by you and are no longer needed:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -1320,13 +1320,13 @@ curl --fail-with-body --silent --show-error \
   -H "Authorization: ApiKey $ES_API_KEY"
 ~~~
 
-Các lệnh này xóa toàn bộ hai index lab. Không chạy trên index nghiệp vụ hoặc index dùng chung.
+These commands delete both lab indexes completely. Do not run them on production or shared indexes.
 
-## 15. Tích hợp Java và Spring Data Elasticsearch
+## 15. Java and Spring Data Elasticsearch Integration
 
-### 15.1. Giữ embedding contract trong ứng dụng
+### 15.1. Keeping the Embedding Contract in the Application
 
-DTO có thể biểu diễn document:
+A DTO can represent the document:
 
 ~~~java
 public record ProductDocument(
@@ -1339,7 +1339,7 @@ public record ProductDocument(
 ) {}
 ~~~
 
-Query service nên nhận query vector đã được tạo bằng embedding model đúng phiên bản:
+The query service should receive a query vector generated by the properly versioned embedding model:
 
 ~~~java
 public record VectorSearchRequest(
@@ -1350,11 +1350,11 @@ public record VectorSearchRequest(
 ) {}
 ~~~
 
-Cần validate dimensions, metric assumptions và authorization trước khi gửi request.
+Validate dimensions, metric assumptions, and authorization before sending requests.
 
-### 15.2. Approximate kNN bằng Elasticsearch Java API Client
+### 15.2. Approximate kNN Using Elasticsearch Java API Client
 
-Pseudocode minh họa:
+Illustrative pseudocode:
 
 ~~~java
 SearchRequest request = SearchRequest.of(s -> s
@@ -1373,9 +1373,9 @@ SearchRequest request = SearchRequest.of(s -> s
 );
 ~~~
 
-Builder syntax có thể khác theo version Java API Client. Hãy kiểm tra generated client version đang dùng và request JSON thực tế.
+Builder syntax may vary by Java API Client version. Verify your generated client version and actual JSON request.
 
-### 15.3. Exact search bằng script_score
+### 15.3. Exact Search Using script_score
 
 Pseudocode:
 
@@ -1398,83 +1398,83 @@ SearchRequest request = SearchRequest.of(s -> s
 );
 ~~~
 
-Exact scoring có chi phí theo số document sau filter. Không gọi script_score trên match_all của corpus lớn nếu endpoint cần latency thấp.
+Exact scoring incurs cost proportional to post-filter document count. Do not call script_score on match_all over a large corpus if the endpoint requires low latency.
 
 ### 15.4. Spring Data Elasticsearch
 
-Spring Data Elasticsearch cung cấp repository, query abstraction và SearchHits. Vector search hỗ trợ cụ thể phụ thuộc version Spring Data và Elasticsearch client được sử dụng.
+Spring Data Elasticsearch provides repositories, query abstractions, and SearchHits. Specific vector search support depends on the Spring Data and Elasticsearch client versions in use.
 
-Khi abstraction không biểu diễn đầy đủ knn options, filter hoặc vector query, có thể dùng Elasticsearch Java API Client trong repository adapter.
+When abstractions cannot fully express knn options, filters, or vector queries, you can use the Elasticsearch Java API Client inside a repository adapter.
 
-Kiểm tra:
+Check:
 
-- Mapping dense_vector và dimensions.
+- dense_vector mapping and dimensions.
 - Embedding model/version.
 - Similarity metric.
-- k và num_candidates.
-- Filter nằm trong knn hay ngoài knn.
-- Sort/score và source fields.
-- Query timeout và shard failures.
-- Exact search scope có filter trước scoring hay không.
-- Response parsing và metrics.
+- k and num_candidates.
+- Whether filters sit inside knn or outside knn.
+- Sort/score and source fields.
+- Query timeouts and shard failures.
+- Whether exact search scope filters before scoring.
+- Response parsing and metrics.
 
-Không giả định Pageable tự động trở thành vector candidate pagination. kNN top-k retrieval và from/size pagination là hai khái niệm khác nhau.
+Do not assume Pageable automatically translates to vector candidate pagination. kNN top-k retrieval and from/size pagination are two different concepts.
 
-### 15.5. Xử lý lỗi và validation
+### 15.5. Error Handling and Validation
 
-Ứng dụng cần xử lý:
+The application needs to handle:
 
-- Vector sai dimensions.
-- Query vector null hoặc zero khi dùng cosine.
-- Mapping mismatch giữa index.
-- Vector model/version mismatch.
-- Request timeout hoặc shard failure.
-- Circuit breaker/resource pressure.
-- Candidate count không hợp lệ.
-- Không đủ document sau filter.
+- Vectors with wrong dimensions.
+- Null query vector or zero vector when using cosine.
+- Mapping mismatches across indexes.
+- Vector model/version mismatches.
+- Request timeouts or shard failures.
+- Circuit breakers/resource pressure.
+- Invalid candidate counts.
+- Fewer documents than k after filtering.
 
-Không trả danh sách rỗng cho mọi exception. Phân biệt “không có neighbor phù hợp” với “search request thất bại”.
+Do not return an empty list for every exception. Distinguish “no matching neighbors” from “search request failed”.
 
-## 16. Hiệu năng, tuning và monitoring
+## 16. Performance, Tuning, and Monitoring
 
-### 16.1. Tuning theo thứ tự
+### 16.1. Tuning Order
 
-Một quy trình tuning thực tế:
+A practical tuning workflow:
 
-1. Xác nhận embedding model và similarity metric đúng.
-2. Kiểm tra dimensions và dữ liệu vector.
-3. Chạy exact baseline trên tập đánh giá đủ nhỏ.
-4. Chạy HNSW với k và num_candidates ban đầu.
-5. Tăng num_candidates để đạt recall mục tiêu.
-6. Đánh giá filter selectivity và pre-filter.
-7. Đo page cache, shard/segment và concurrency.
-8. Chỉ sau đó mới thay m, ef_construction hoặc quantization.
-9. Reindex/benchmark nếu thay đổi cấu trúc graph.
-10. Kiểm tra lại latency và recall trên workload đại diện.
+1. Verify the right embedding model and similarity metric.
+2. Validate dimensions and vector data.
+3. Run an exact baseline on a manageable evaluation set.
+4. Run HNSW with initial k and num_candidates.
+5. Increase num_candidates to reach target recall.
+6. Evaluate filter selectivity and pre-filtering.
+7. Measure page cache, shards/segments, and concurrency.
+8. Only then adjust m, ef_construction, or quantization.
+9. Reindex/benchmark if graph structure changes.
+10. Re-verify latency and recall on representative workloads.
 
-### 16.2. Metrics cần theo dõi
+### 16.2. Metrics to Monitor
 
-| Metric | Vì sao cần |
+| Metric | Why it is needed |
 |---|---|
-| Recall@k | Tỷ lệ neighbor chuẩn được tìm thấy |
-| NDCG@k hoặc ranking metric | Chất lượng thứ tự kết quả |
-| Search latency p50/p95/p99 | Trải nghiệm người dùng |
+| Recall@k | Proportion of true neighbors found |
+| NDCG@k or ranking metric | Quality of result ordering |
+| Search latency p50/p95/p99 | User experience |
 | num_candidates | Candidate exploration budget |
-| k và số hits thực trả | Kết quả có đủ số lượng không |
-| Filter selectivity | Tỷ lệ document còn lại sau filter |
-| CPU usage | Chi phí vector scoring/traversal |
-| Page cache hit / disk I/O | HNSW data có được phục vụ từ cache không |
-| JVM heap / GC | Áp lực memory trong node |
-| Segment count | Số graph cần khám phá |
-| Shard fan-out | Số shard tham gia và merge cost |
-| Indexing/merge latency | Chi phí xây graph và duy trì segment |
+| k and actual hits returned | Whether results meet desired count |
+| Filter selectivity | Proportion of documents remaining after filtering |
+| CPU usage | Vector scoring/traversal cost |
+| Page cache hit / disk I/O | Whether HNSW data is served from cache |
+| JVM heap / GC | Node memory pressure |
+| Segment count | Number of graphs to explore |
+| Shard fan-out | Participating shards and merge cost |
+| Indexing/merge latency | Cost of graph building and segment maintenance |
 | Vector index size | Capacity planning |
 
-### 16.3. Profile và exact comparison
+### 16.3. Profiling and Exact Comparison
 
-Profile API có thể giúp phân tích query execution nhưng có overhead. Dùng nó trong chẩn đoán có kiểm soát, không dùng profile latency làm con số benchmark production.
+The Profile API helps analyze query execution, yet adds overhead. Use it for controlled diagnostics rather than taking profile latency as production benchmark figures.
 
-Exact comparison phải dùng cùng:
+Exact comparisons must use the exact same:
 
 - Query vector.
 - Similarity.
@@ -1483,136 +1483,136 @@ Exact comparison phải dùng cùng:
 - k.
 - Document set.
 
-Nếu khác bất kỳ điều kiện nào, recall calculation không còn là so sánh công bằng.
+If any condition differs, the recall calculation is no longer a fair comparison.
 
-### 16.4. Tác động filter
+### 16.4. Filter Impact
 
-Filter rất chọn lọc có thể làm HNSW phải khám phá graph nhiều hơn để thu thập đủ candidate thỏa điều kiện. Elasticsearch có thể chuyển sang brute force trên segment khi số document thỏa filter nhỏ hơn ngân sách candidate hoặc khi graph traversal đã đi qua nhiều node hơn số document phù hợp.
+Very selective filters can force HNSW to explore more of the graph to gather enough qualifying candidates. Elasticsearch may fall back to brute force per segment when matching document counts are below the candidate budget or when graph traversal visits more nodes than matching documents.
 
-Vì vậy, không suy luận rằng filter càng chặt thì approximate kNN luôn càng nhanh. Đo các mức selectivity khác nhau.
+Therefore, do not assume tighter filters always make approximate kNN faster. Measure across varying selectivity levels.
 
-### 16.5. Concurrency và backpressure
+### 16.5. Concurrency and Backpressure
 
-Vector search có thể tiêu tốn CPU, page cache và network. Khi nhiều request đồng thời:
+Vector search can consume CPU, page cache, and network. Under concurrent load:
 
-- Giới hạn concurrent vector queries.
-- Đặt timeout.
-- Rate limit theo tenant/user.
-- Theo dõi search queue và rejected requests.
-- Tách workload interactive khỏi batch evaluation/export.
-- Giảm num_candidates khi SLO cho phép.
-- Dùng backpressure thay vì retry liên tục.
+- Limit concurrent vector queries.
+- Set timeouts.
+- Rate limit per tenant/user.
+- Monitor search queues and rejected requests.
+- Separate interactive workloads from batch evaluations/exports.
+- Reduce num_candidates when SLOs require it.
+- Use backpressure instead of continuous retries.
 
-### 16.6. Không tuning chỉ bằng một query
+### 16.6. Do Not Tune Using Only One Query
 
-Tập query benchmark cần phản ánh:
+A benchmark query set should reflect:
 
-- Prefix hoặc câu hỏi ngắn/dài.
-- Query phổ biến/hiếm.
-- Category/tenant filter khác nhau.
-- Query vectors có phân bố đa dạng.
-- Trường hợp corpus thay đổi sau ingest.
-- Cold cache và warm cache.
+- Short/long prefixes or questions.
+- Popular/rare queries.
+- Different category/tenant filters.
+- Query vectors with diverse distributions.
+- Corpus state changes after ingestion.
+- Cold cache and warm cache.
 - Concurrent load.
 
-## 17. Các lỗi thường gặp
+## 17. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Query vector bị reject | Sai dimensions hoặc vector không hợp lệ | Validate model output và mapping |
-| Không tìm thấy vector field | Mapping chưa đúng dense_vector | Kiểm tra mapping và field path |
-| Similarity ranking không hợp lý | Metric không khớp model hoặc vector normalization | Xác nhận model contract và metric |
-| Dot product score sai | Float vectors không unit length | Normalize cả document và query vectors |
-| Cosine query lỗi | Vector zero | Loại/kiểm tra zero vectors |
-| HNSW recall thấp | num_candidates quá nhỏ hoặc graph chưa tốt | Tăng candidate và đánh giá m/ef_construction |
-| HNSW latency cao | Candidate budget cao, nhiều segment/shard hoặc page cache thiếu | Đo candidate, segment, page cache và fan-out |
-| Filter trả ít hơn k | Filter được áp dụng sau kNN | Đưa filter vào knn clause nếu cần pre-filter |
-| Filtered HNSW chậm hơn dự kiến | Filter chọn lọc làm graph traversal khó hơn | Benchmark selectivity, kiểm tra fallback |
-| Exact search chậm | Quét quá nhiều vector | Giảm tập bằng filter hoặc dùng HNSW |
-| script_score làm CPU tăng | Script chạy trên nhiều document | Filter trước scoring, cân nhắc exact dense_vector query |
-| Approximate khác exact | HNSW là approximate | Đo recall@k, tăng num_candidates |
-| Rescore không khôi phục neighbor bị thiếu | Candidate không được retrieval ở bước đầu | Tăng candidate/recall trước rescoring |
-| Indexing vector chậm | Graph construction và merge tốn CPU | Điều chỉnh bulk, refresh và ingest concurrency |
-| Heap/page cache pressure | Vector graph/data lớn | Capacity planning, quantization và node sizing |
-| Kết quả khác giữa model versions | Trộn embedding spaces | Re-embed/reindex nhất quán |
-| Java query gửi sai filter | Builder đặt filter ngoài knn | Kiểm tra JSON request thực tế |
-| Benchmark không lặp lại | Snapshot/query/model khác nhau | Cố định corpus và query set |
+| Query vector rejected | Wrong dimensions or invalid vector | Validate model output and mapping |
+| Vector field not found | Mapping is not properly dense_vector | Check mapping and field path |
+| Unreasonable similarity ranking | Metric mismatch with model or normalization | Verify model contract and metric |
+| Wrong dot product scores | Float vectors not unit length | Normalize both document and query vectors |
+| Cosine query error | Zero vector | Filter/validate zero vectors |
+| Low HNSW recall | num_candidates too small or poor graph | Increase candidates and evaluate m/ef_construction |
+| High HNSW latency | High candidate budget, many segments/shards, or insufficient page cache | Measure candidates, segments, page cache, and fan-out |
+| Filter returns fewer than k | Filter applied after kNN | Move filter inside knn clause when pre-filtering is needed |
+| Filtered HNSW slower than expected | Selective filter complicates graph traversal | Benchmark selectivity, check fallback |
+| Slow exact search | Scanning too many vectors | Narrow set with filters or use HNSW |
+| script_score spikes CPU | Script runs over many documents | Filter before scoring, consider exact dense_vector query |
+| Approximate differs from exact | HNSW is approximate | Measure recall@k, increase num_candidates |
+| Rescore fails to recover missing neighbors | Candidates were not retrieved initially | Increase candidates/recall before rescoring |
+| Slow vector indexing | Graph construction and merges are CPU-intensive | Tune bulk sizes, refresh, and ingest concurrency |
+| Heap/page cache pressure | Large vector graph/data | Capacity planning, quantization, and node sizing |
+| Results differ across model versions | Mixed embedding spaces | Re-embed/reindex consistently |
+| Java query sends wrong filter | Builder places filter outside knn | Inspect actual generated JSON requests |
+| Non-reproducible benchmarks | Different snapshot/queries/models | Pin corpus and query set |
 
-### 17.1. Trình tự chẩn đoán
+### 17.1. Diagnostic Sequence
 
-1. Đọc mapping dense_vector và dimensions.
-2. Xác nhận model/version và vector normalization.
-3. Xác nhận similarity metric.
-4. Kiểm tra index=true/false và index_options.
-5. Chạy exact baseline với filter tương ứng.
-6. Chạy HNSW và so recall@k.
-7. Tăng num_candidates từng bước.
-8. Kiểm tra pre-filter/post-filter placement.
-9. Đọc node heap, page cache, disk I/O và segment count.
-10. Phân tích shard fan-out và concurrent requests.
-11. Chỉ thay HNSW build parameters sau khi có benchmark.
-12. Kiểm tra lại toàn bộ query contract trong Java/Spring.
+1. Read dense_vector mapping and dimensions.
+2. Verify model/version and vector normalization.
+3. Confirm similarity metric.
+4. Check index=true/false and index_options.
+5. Run exact baseline with matching filters.
+6. Run HNSW and compare recall@k.
+7. Increase num_candidates incrementally.
+8. Check pre-filter/post-filter placement.
+9. Inspect node heap, page cache, disk I/O, and segment count.
+10. Analyze shard fan-out and concurrent requests.
+11. Change HNSW build parameters only after benchmarking.
+12. Re-verify the entire query contract in Java/Spring.
 
-## 18. Bài tập tự kiểm tra
+## 18. Self-Check Exercises
 
-1. Embedding là gì và vì sao query/document vectors phải cùng không gian model?
-2. Phân biệt similarity và distance.
-3. Exact kNN và approximate kNN khác nhau ở bước nào?
-4. HNSW dùng graph nhiều tầng để giảm số vector phải so sánh như thế nào?
-5. m và ef_construction ảnh hưởng tới quá trình xây graph ra sao?
-6. num_candidates tác động tới recall và latency như thế nào?
-7. Vì sao Elasticsearch khám phá graph theo segment rồi hợp nhất kết quả shard?
-8. Khi nào nên dùng cosine và khi nào dùng dot_product?
-9. Vì sao dot_product với float yêu cầu vector unit length?
-10. Vì sao cosine không chấp nhận zero vector?
-11. dense_vector index=false phù hợp với use case nào?
-12. Khi nào exact search bằng script_score trở nên quá đắt?
-13. Filter trong knn clause khác filter sibling trong bool như thế nào?
-14. Vì sao filter rất chọn lọc có thể làm HNSW search chậm hơn?
-15. Recall@k được tính như thế nào?
-16. Vì sao cần exact baseline để tuning approximate search?
-17. Quantization tiết kiệm memory và đánh đổi điều gì?
-18. Rescore_vector có khôi phục được neighbor không xuất hiện trong candidate set không?
-19. Vì sao page cache và segment count quan trọng với HNSW?
-20. Thiết kế migration khi đổi embedding model hoặc dimensions.
-21. Đề xuất benchmark num_candidates với nhiều query và filter selectivity.
-22. Khi nào chọn HNSW, exact dense_vector query hoặc script_score?
+1. What is an embedding and why must query/document vectors share the same model space?
+2. Distinguish similarity and distance.
+3. At which step do exact kNN and approximate kNN differ?
+4. How does HNSW use a multi-layer graph to reduce the number of vectors compared?
+5. How do m and ef_construction affect graph construction?
+6. How does num_candidates impact recall and latency?
+7. Why does Elasticsearch traverse graphs per segment and then merge shard results?
+8. When should you use cosine versus dot_product?
+9. Why does dot_product with floats require unit-length vectors?
+10. Why does cosine reject zero vectors?
+11. Which use cases fit dense_vector index=false?
+12. When does exact search with script_score become too expensive?
+13. How does a filter inside the knn clause differ from a sibling filter in bool?
+14. Why can very selective filters make HNSW search slower?
+15. How is Recall@k calculated?
+16. Why is an exact baseline needed to tune approximate search?
+17. What memory savings and trade-offs does quantization bring?
+18. Can rescore_vector recover neighbors absent from the candidate set?
+19. Why are page cache and segment count important for HNSW?
+20. Design a migration when changing embedding models or dimensions.
+21. Propose a num_candidates benchmark across multiple queries and filter selectivities.
+22. When should you choose HNSW, exact dense_vector query, or script_score?
 
-## 19. Checklist trước khi đưa vector search vào production
+## 19. Pre-Production Checklist
 
-- [ ] Embedding model và version được ghi nhận.
-- [ ] Document và query vectors dùng cùng model/preprocessing.
-- [ ] Dimensions khớp mapping.
-- [ ] Không index NaN, Infinity hoặc zero vector khi dùng cosine.
-- [ ] Similarity metric phù hợp model.
-- [ ] Dot product float vectors được normalize unit length.
-- [ ] dense_vector mapping và index_options phù hợp phiên bản.
-- [ ] HNSW m và ef_construction được chọn sau benchmark.
-- [ ] k và num_candidates nằm trong giới hạn hợp lệ.
-- [ ] Recall@k được đo bằng exact baseline.
-- [ ] Latency p50/p95/p99 đạt SLO.
-- [ ] Filter được đặt trong knn clause khi cần pre-filter.
-- [ ] Tenant/authorization filters do backend kiểm soát.
-- [ ] Exact search chỉ chạy trên tập phù hợp và có filter.
-- [ ] script_score không quét corpus lớn ngoài dự kiến.
-- [ ] Quantization được đánh giá recall và memory.
-- [ ] Rescoring chỉ dùng cho quantized vectors khi phù hợp.
-- [ ] Page cache, RAM, disk I/O và segment count được theo dõi.
-- [ ] Shard count và fan-out được benchmark.
-- [ ] Ingest/refresh/merge không làm search SLO suy giảm.
-- [ ] Java/Spring request JSON được kiểm tra.
-- [ ] Có xử lý timeout, shard failures và resource errors.
-- [ ] Có kế hoạch re-embed/reindex khi đổi model.
-- [ ] Có regression set cho recall và ranking quality.
+- [ ] Embedding model and version are documented.
+- [ ] Document and query vectors use the same model/preprocessing.
+- [ ] Dimensions match the mapping.
+- [ ] No NaN, Infinity, or zero vectors indexed when using cosine.
+- [ ] Similarity metric matches the model.
+- [ ] Dot product float vectors are unit-length normalized.
+- [ ] dense_vector mapping and index_options fit the version.
+- [ ] HNSW m and ef_construction chosen after benchmarking.
+- [ ] k and num_candidates are within valid limits.
+- [ ] Recall@k measured against an exact baseline.
+- [ ] p50/p95/p99 latency meets SLOs.
+- [ ] Filters placed inside knn clause when pre-filtering is required.
+- [ ] Tenant/authorization filters controlled by backend.
+- [ ] Exact search runs only on suitable filtered subsets.
+- [ ] script_score does not scan large corpora unexpectedly.
+- [ ] Quantization evaluated for recall and memory.
+- [ ] Rescoring used only for quantized vectors when appropriate.
+- [ ] Page cache, RAM, disk I/O, and segment count monitored.
+- [ ] Shard count and fan-out benchmarked.
+- [ ] Ingest/refresh/merge do not degrade search SLOs.
+- [ ] Java/Spring request JSON verified.
+- [ ] Timeouts, shard failures, and resource errors handled.
+- [ ] Re-embed/reindex plan ready for model changes.
+- [ ] Regression suite exists for recall and ranking quality.
 
-## 20. Tài liệu tham khảo chính thức
+## 20. Official References
 
-- [Elasticsearch — Dense vector field type](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/dense-vector): dense_vector mapping, similarity, index_options, HNSW và quantization.
-- [Elasticsearch — Approximate kNN search](https://www.elastic.co/docs/solutions/search/vector/knn/approximate-knn): HNSW, Search API, indexing và approximate retrieval.
-- [Elasticsearch — Exact kNN search](https://www.elastic.co/docs/solutions/search/vector/knn/exact-knn): dense_vector query và script_score.
-- [Elasticsearch — Optimize approximate kNN performance and accuracy](https://www.elastic.co/docs/solutions/search/vector/knn/optimize-performance-accuracy): num_candidates, recall, quantization, oversampling và rescoring.
-- [Elasticsearch — Filter approximate kNN results](https://www.elastic.co/docs/solutions/search/vector/knn/filtered-knn-search): pre-filter, post-filter và filtered HNSW behavior.
-- [Elasticsearch — Search API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-search): knn option, query, filters và response.
-- [Elasticsearch — kNN search API v8](https://www.elastic.co/docs/api/elasticsearch/v8/operation/operation-knn-search): API cũ và ghi chú thay thế bằng Search API knn option.
+- [Elasticsearch — Dense vector field type](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/dense-vector): dense_vector mapping, similarity, index_options, HNSW, and quantization.
+- [Elasticsearch — Approximate kNN search](https://www.elastic.co/docs/solutions/search/vector/knn/approximate-knn): HNSW, Search API, indexing, and approximate retrieval.
+- [Elasticsearch — Exact kNN search](https://www.elastic.co/docs/solutions/search/vector/knn/exact-knn): dense_vector query and script_score.
+- [Elasticsearch — Optimize approximate kNN performance and accuracy](https://www.elastic.co/docs/solutions/search/vector/knn/optimize-performance-accuracy): num_candidates, recall, quantization, oversampling, and rescoring.
+- [Elasticsearch — Filter approximate kNN results](https://www.elastic.co/docs/solutions/search/vector/knn/filtered-knn-search): pre-filter, post-filter, and filtered HNSW behavior.
+- [Elasticsearch — Search API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-search): knn option, query, filters, and response.
+- [Elasticsearch — kNN search API v8](https://www.elastic.co/docs/api/elasticsearch/v8/operation/operation-knn-search): legacy API and deprecation note in favor of the Search API knn option.
 
-**Ghi nhớ:** HNSW tìm gần đúng bằng cách khám phá graph và candidate set; exact search tính similarity trên mọi document trong tập lọc. num_candidates là núm tuning chính cho HNSW query-time, còn m và ef_construction ảnh hưởng graph build. Dùng exact search làm baseline, đo recall@k và latency trên query/filter đại diện, giữ embedding model nhất quán và kiểm soát page cache, shard cùng segment trong production.
+**Key takeaway:** HNSW finds approximate matches by exploring a graph and candidate set; exact search computes similarity on every document in the filtered set. num_candidates is the main query-time tuning knob for HNSW, while m and ef_construction affect graph building. Use exact search as a baseline, measure recall@k and latency on representative queries/filters, keep embedding models consistent, and monitor page cache, shards, and segments in production.

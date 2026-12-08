@@ -1,44 +1,44 @@
-# Truy vấn, lọc, kết hợp, nhóm và tổng hợp dữ liệu
+# Querying, Filtering, Joining, Grouping, and Aggregating Data
 
-Một nền tảng học tập lưu học viên, khóa học, bài học, lượt ghi danh, trạng thái hoàn thành và kết quả nộp bài trong cơ sở dữ liệu. Người quản trị muốn biết: **mỗi khóa có bao nhiêu học viên?**, **những người nào chưa hoàn thành bài học?**, **điểm trung bình chỉ tính bài đã chấm là bao nhiêu?**, **khóa học nào không có lượt ghi danh?**, và **tại sao một báo cáo đếm gấp đôi số học viên?**. Những câu hỏi ấy không chỉ cần lưu dữ liệu bền vững, mà còn cần **truy vấn có ngữ nghĩa chính xác**.
+A learning platform stores students, courses, lessons, enrollments, completion status, and submissions in a database. Administrators ask: **how many students are in each course?**, **which learners have not completed any lesson yet?**, **what is the average score across graded attempts only?**, **which courses have zero enrollments?**, and **why did one report count double the number of students?**. Answering those questions takes more than durable storage—it requires **semantically accurate queries**.
 
-Trong cơ sở dữ liệu quan hệ, ngôn ngữ SQL cung cấp các thao tác quan trọng:
+In relational databases, SQL provides core operations:
 
-- **Truy vấn và chọn cột**: `SELECT`, biểu thức và bí danh.
-- **Lọc hàng**: `WHERE`, phép so sánh, điều kiện logic, tìm khoảng và xử lý `NULL`.
-- **Kết hợp bảng**: `JOIN` theo khóa, quan hệ và điều kiện kết hợp.
-- **Nhóm**: `GROUP BY` tạo tập các nhóm theo giá trị khóa.
-- **Tổng hợp**: `COUNT`, `SUM`, `AVG`, `MIN`, `MAX` và các phép tính có điều kiện.
-- **Lọc nhóm**: `HAVING`, khác với lọc hàng bằng `WHERE`.
+- **Projecting and computing columns:** `SELECT`, expressions, and aliases.
+- **Filtering rows:** `WHERE`, comparisons, boolean logic, ranges, and `NULL` handling.
+- **Combining tables:** `JOIN` on keys, relationships, and join predicates.
+- **Grouping:** `GROUP BY` forming groups per key values.
+- **Aggregating:** `COUNT`, `SUM`, `AVG`, `MIN`, `MAX`, and conditional aggregates.
+- **Filtering groups:** `HAVING`, distinct from row-level `WHERE`.
 
-Những thao tác này tương ứng với các ý tưởng khoa học máy tính: **tập hợp và đa tập (*bag*)**, ánh xạ, quan hệ, lọc, giảm (*reduce*), tính đúng của thuật toán, độ phức tạp và cấu trúc dữ liệu. Chúng cũng gắn với cách DBMS quản lý **trang lưu trữ, chỉ mục, kế hoạch thực thi, giao dịch và quyền truy cập**.
+These operations correspond directly to computer science ideas: **sets and multisets (*bags*)**, mappings, relations, filtering, reduction, algorithm correctness, complexity, and data structures. They also connect to how a DBMS manages **storage pages, indexes, execution plans, transactions, and access control**.
 
-Bài thuộc chương **Dữ liệu bền vững** trong học phần **COMPUTER_SCIENCE_FUNDAMENTALS**. Ví dụ chính sử dụng SQL gần với **PostgreSQL**, đồng thời chỉ rõ những điểm có thể khác giữa PostgreSQL, SQLite, MySQL và các hệ quản trị khác. Tất cả tên và dữ liệu học viên là **dữ liệu minh họa**, không phải dữ liệu thực.
+This lesson belongs to the **Persistent Data** chapter of the **COMPUTER_SCIENCE_FUNDAMENTALS** module. Primary examples use SQL close to **PostgreSQL**, while flagging differences across PostgreSQL, SQLite, MySQL, and other engines. All student names and records are **illustrative sample data**, not real user data.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Đọc lược đồ dữ liệu, khóa chính, khóa ngoại và xác định **độ hạt (*grain*)** của từng bảng.
-2. Viết `SELECT`, `WHERE`, `ORDER BY`, `DISTINCT` và phân biệt kết quả theo **bag semantics** với tập hợp toán học.
-3. Giải thích **thứ tự xử lý logic** của một truy vấn và vị trí của `WHERE`, `GROUP BY`, `HAVING`, `SELECT`.
-4. Sử dụng `INNER JOIN`, `LEFT JOIN`, `RIGHT JOIN`, `FULL OUTER JOIN`, `CROSS JOIN` và self-join theo yêu cầu.
-5. Nhận diện sai lệch do **một-nhiều**, **nhiều-nhiều**, thiếu điều kiện `ON` hoặc kết hợp nhiều bảng chi tiết.
-6. Tổng hợp với `COUNT(*)`, `COUNT(column)`, `COUNT(DISTINCT ...)`, `SUM`, `AVG`, `MIN` và `MAX` đúng với `NULL`.
-7. Dùng `GROUP BY`, `HAVING`, `CASE`, `FILTER`, CTE và truy vấn con để xây báo cáo rõ nghĩa.
-8. Tính tỷ lệ hoàn thành, điểm trung bình và số lượng chưa hoàn thành mà không **đếm trùng** hay **chia cho 0**.
-9. Phân biệt `WHERE` và `ON` đối với outer join, `NOT EXISTS` với `NOT IN` khi có `NULL`.
-10. Đọc ý nghĩa cơ bản của **execution plan**, index, selectivity và chi phí join/group.
-11. Hiểu vì sao isolation, snapshot, parameterized query và phân quyền ảnh hưởng tính đúng của dữ liệu báo cáo.
-12. Kiểm thử truy vấn với dữ liệu biên và kiểm chứng kết quả bằng lập luận về khóa, số hàng và bất biến.
+1. Read a schema's primary keys, foreign keys, and identify each table's **grain**.
+2. Write `SELECT`, `WHERE`, `ORDER BY`, and `DISTINCT`, contrasting **bag semantics** with mathematical sets.
+3. Explain the **logical processing order** of an SQL query and the roles of `WHERE`, `GROUP BY`, `HAVING`, and `SELECT`.
+4. Use `INNER JOIN`, `LEFT JOIN`, `RIGHT JOIN`, `FULL OUTER JOIN`, `CROSS JOIN`, and self-joins appropriately.
+5. Spot distortions caused by **one-to-many**, **many-to-many**, missing `ON` conditions, or joining multiple detail tables directly.
+6. Aggregate accurately with `COUNT(*)`, `COUNT(column)`, `COUNT(DISTINCT ...)`, `SUM`, `AVG`, `MIN`, and `MAX` alongside `NULL`.
+7. Use `GROUP BY`, `HAVING`, `CASE`, `FILTER`, CTEs, and subqueries to build clear reports.
+8. Compute completion rates, averages, and incomplete counts without **double counting** or **division by zero**.
+9. Distinguish `WHERE` from `ON` in outer joins, and `NOT EXISTS` from `NOT IN` when `NULL` may appear.
+10. Read the basics of **execution plans**, indexes, selectivity, and join/group cost.
+11. Understand how isolation, snapshots, parameterized queries, and authorization affect report correctness.
+12. Test queries on edge-case data and verify answers by reasoning over keys, row counts, and invariants.
 
-## 1. Từ dữ liệu bền vững đến truy vấn có ý nghĩa
+## 1. From Persistent Data to Meaningful Queries
 
-**Dữ liệu bền vững** là dữ liệu được hệ thống lưu theo cơ chế nhằm tồn tại vượt ra ngoài vòng đời một biến hoặc một lần chạy tiến trình, trong phạm vi những bảo đảm lưu trữ/giao dịch được chọn. SQL không tự làm mọi kết quả đọc **mới nhất tuyệt đối**; thời điểm nhìn thấy dữ liệu còn phụ thuộc giao dịch, isolation, replication, cache và chính sách hệ thống.
+**Persistent data** is stored by mechanisms designed to outlive a single variable or process run under chosen storage/transaction guarantees. SQL does not automatically make every read **globally freshest**; data visibility also depends on transactions, isolation, replication, caches, and system policies.
 
-### 1.1. Bảng, hàng, cột và kiểu dữ liệu
+### 1.1. Tables, Rows, Columns, and Data Types
 
-Một bảng có các **cột** được khai báo với kiểu/ràng buộc và những **hàng** chứa giá trị. Ví dụ:
+A table defines **columns** with types/constraints and **rows** holding values. For example:
 
 | student_id | full_name | region |
 | ---: | --- | --- |
@@ -47,35 +47,35 @@ Một bảng có các **cột** được khai báo với kiểu/ràng buộc và
 | 3 | Chi | Đà Nẵng |
 | 4 | Dũng | TP.HCM |
 
-`student_id` là định danh logic. `full_name` có thể trùng giữa hai học viên và **không phải khóa chính đáng tin cậy** chỉ vì ví dụ có bốn tên khác nhau.
+`student_id` is the logical identifier. `full_name` can collide across learners and is **not a reliable primary key** merely because four sample names happen to differ.
 
-### 1.2. Khóa chính và khóa ngoại
+### 1.2. Primary Keys and Foreign Keys
 
-- **Primary key (PK):** định danh duy nhất một hàng theo ràng buộc của bảng, không cho phép giá trị khóa null.
-- **Foreign key (FK):** ràng buộc tham chiếu đến một khóa phù hợp ở bảng khác, theo các quy tắc DBMS.
-- **Unique constraint:** cấm trùng các tổ hợp giá trị được định nghĩa, với hành vi chi tiết cho `NULL` tùy hệ quản trị/cú pháp.
-- **Check constraint:** kiểm tra một biểu thức hợp lệ đối với giá trị hàng được thay đổi; cần chú ý ngữ nghĩa ba giá trị với `NULL`.
+- **Primary key (PK):** uniquely identifies each row under table rules, disallowing null key values.
+- **Foreign key (FK):** referential constraint pointing to a matching parent key per DBMS rules.
+- **Unique constraint:** forbids duplicate value combinations, with `NULL` semantics varying by DBMS/syntax.
+- **Check constraint:** validates a row-level expression on modified rows; watch SQL three-valued logic with `NULL`.
 
-Các ràng buộc hỗ trợ **tính toàn vẹn**, nhưng không thay thế mọi quy tắc nghiệp vụ xuyên nhiều bảng.
+Constraints support **integrity** without replacing all multi-table business rules.
 
-### 1.3. Độ hạt (*grain*) của bảng
+### 1.3. Table Grain
 
-Độ hạt trả lời câu hỏi: **một hàng đại diện cho điều gì?**
+Grain answers: **what does a single row represent?**
 
-| Bảng | Một hàng đại diện cho |
+| Table | One row represents |
 | --- | --- |
-| `students` | Một học viên |
-| `courses` | Một khóa học |
-| `lessons` | Một bài học thuộc một khóa |
-| `enrollments` | Một quan hệ học viên–khóa học |
-| `lesson_progress` | Một cặp học viên–bài học đã hoàn thành |
-| `submissions` | Một lần nộp bài, có thể có nhiều lần cho cùng bài |
+| `students` | One student |
+| `courses` | One course |
+| `lessons` | One lesson belonging to a course |
+| `enrollments` | One student–course enrollment link |
+| `lesson_progress` | One completed student–lesson pair |
+| `submissions` | One submission attempt (multiple allowed per lesson) |
 
-Đếm hàng ở các bảng có **grain khác nhau** sẽ trả lời các câu hỏi khác nhau. Đây là cơ sở để tránh các báo cáo «đếm đúng cú pháp nhưng sai ý nghĩa».
+Counting rows on tables of **different grain** answers different questions. This is the foundation for avoiding reports that are "syntactically valid yet semantically wrong."
 
-## 2. Lược đồ xuyên suốt của nền tảng học tập
+## 2. Shared Schema Across the Learning Platform
 
-Để các ví dụ nhất quán, ta dùng bộ bảng đơn giản:
+To keep examples consistent, we use a compact six-table schema:
 
 ```mermaid
 erDiagram
@@ -88,7 +88,7 @@ erDiagram
     LESSONS ||--o{ SUBMISSIONS : receives
 ```
 
-### 2.1. SQL định nghĩa bảng (ví dụ PostgreSQL)
+### 2.1. Table DDL (PostgreSQL Example)
 
 ```sql
 CREATE TABLE students (
@@ -136,11 +136,11 @@ CREATE TABLE submissions (
 );
 ```
 
-Trong sơ đồ này, `lesson_progress` có khóa ghép **`(student_id, lesson_id)`**, nên một học viên được biểu diễn tối đa **một lần hoàn thành hiện hành** cho mỗi bài. Ngược lại, `submissions` có `submission_id` riêng, nên **một học viên có thể nộp lại một bài nhiều lần**.
+Here `lesson_progress` carries composite PK **`(student_id, lesson_id)`**, representing at most **one active completion record** per student per lesson. By contrast, `submissions` uses its own `submission_id`, permitting **multiple attempts per lesson**.
 
-**Giới hạn của lược đồ minh họa:** các FK xác nhận học viên và bài học tồn tại, nhưng **chưa tự chứng minh học viên đã ghi danh khóa chứa bài ấy**. Nếu nghiệp vụ yêu cầu điều đó, cần thiết kế ràng buộc/transaction/validation thích hợp, không giả định các FK trên đã đủ.
+**Limit of this illustrative schema:** FKs ensure the referenced student and lesson exist, yet **do not enforce that the student enrolled in the course owning that lesson**. If required, enforce it via constraints, transactions, or validation rather than assuming those FKs suffice.
 
-### 2.2. Dữ liệu mẫu
+### 2.2. Sample Data
 
 ```sql
 INSERT INTO students (student_id, full_name, region) VALUES
@@ -188,29 +188,29 @@ VALUES
     (1005, 3, 201, TIMESTAMPTZ '2026-11-13 09:00:00+00', 'GRADED', 9);
 ```
 
-Những truy vấn sau **giả định sáu bảng chứa đúng dữ liệu này** và không có thao tác ghi đồng thời trong lúc tính kết quả bằng tay. Không cần chạy SQL để theo dõi lập luận.
+Subsequent queries **assume these six tables hold this exact dataset** with no concurrent edits during manual tracing. No live SQL execution is needed to follow the reasoning.
 
-### 2.3. Tóm tắt dữ liệu theo grain
+### 2.3. Data Summary by Grain
 
-| Bảng | Số hàng | Điểm nổi bật |
+| Table | Row count | Notable detail |
 | --- | ---: | --- |
-| `students` | 4 | Hai học viên ở TP.HCM |
-| `courses` | 3 | Python, SQL, Thuật toán |
-| `lessons` | 5 | Python 2 bài, SQL 2 bài, Thuật toán 1 bài |
-| `enrollments` | 6 | An và Bình mỗi người ghi danh 2 khóa |
-| `lesson_progress` | 7 | Dũng chưa hoàn thành bài nào |
-| `submissions` | 5 | An nộp bài 101 hai lần; một bài đang chờ chấm |
+| `students` | 4 | Two learners in TP.HCM |
+| `courses` | 3 | Python, SQL, Algorithms |
+| `lessons` | 5 | Python 2 lessons, SQL 2 lessons, Algorithms 1 lesson |
+| `enrollments` | 6 | An and Bình each enrolled in 2 courses |
+| `lesson_progress` | 7 | Dũng has completed zero lessons |
+| `submissions` | 5 | An submitted lesson 101 twice; one attempt is pending grading |
 
-## 3. `SELECT`: lấy cột và tính biểu thức
+## 3. `SELECT`: Projecting Columns and Computing Expressions
 
-`SELECT` xác định biểu thức tạo thành các cột của kết quả:
+`SELECT` specifies the expressions forming output columns:
 
 ```sql
 SELECT student_id, full_name
 FROM students;
 ```
 
-Kết quả về mặt **tập hàng**:
+Output as a **row set**:
 
 | student_id | full_name |
 | ---: | --- |
@@ -219,9 +219,9 @@ Kết quả về mặt **tập hàng**:
 | 3 | Chi |
 | 4 | Dũng |
 
-**Không có `ORDER BY`, thứ tự trả hàng không được bảo đảm** bởi SQL theo cách người dùng nên dựa vào, ngay cả khi lần thử trông giống thứ tự khóa chính.
+**Without `ORDER BY`, result row order is not guaranteed** by SQL to be stable or PK-ordered, even if a quick test happens to print PK order.
 
-### 3.1. Bí danh cột `AS`
+### 3.1. Column Aliases (`AS`)
 
 ```sql
 SELECT
@@ -230,9 +230,9 @@ SELECT
 FROM students;
 ```
 
-`AS` đặt tên cho cột **trong kết quả truy vấn**, không đổi tên cột lưu trữ trong bảng.
+`AS` renames columns **in the query output**, never altering stored table column names.
 
-### 3.2. Biểu thức ở `SELECT`
+### 3.2. Expressions in `SELECT`
 
 ```sql
 SELECT
@@ -243,31 +243,31 @@ FROM submissions
 WHERE status = 'GRADED';
 ```
 
-Vì `points` nằm trong 0–10, `points * 10` tạo điểm phần trăm theo **quy ước minh họa**. Đó là một phép chuyển đổi biểu thức, không chứng minh hệ thống điểm thật luôn phải dùng thang 10.
+Because `points` spans 0–10, `points * 10` yields a percentage under an **illustrative convention**—simply an expression transformation, not a claim that real grading always uses a 10-point scale.
 
-### 3.3. `SELECT *` có mặt trái
+### 3.3. Downsides of `SELECT *`
 
-`SELECT *` thuận tiện khi thăm dò bảng nhỏ nhưng trong API/production có thể:
+`SELECT *` is handy for quick exploration on tiny tables, yet in APIs/production it can:
 
-- Trả nhiều byte hơn yêu cầu.
-- Vô tình lộ dữ liệu nhạy cảm khi schema thêm cột.
-- Tạo phụ thuộc vào thứ tự hoặc số cột.
-- Làm giảm một số cơ hội truy vấn chỉ từ index (*index-only*) tùy DBMS.
+- Transfer more bytes than needed.
+- Accidentally expose sensitive columns added in later migrations.
+- Break callers relying on positional column counts or order.
+- Defeat index-only scans depending on the DBMS.
 
-Với truy vấn dùng lâu dài, nên **nêu rõ cột cần lấy**, kèm quy tắc phân quyền.
+For durable queries, **list explicit columns** paired with authorization checks.
 
-## 4. SQL làm việc với đa tập (*bag*), không phải luôn với tập
+## 4. SQL Operates on Multisets (*Bags*), Not Always Sets
 
-Trong toán học, một tập hợp không chứa phần tử trùng. Nhưng kết quả `SELECT` thông thường có thể giữ **những hàng giống nhau** nếu nhiều hàng nguồn tạo ra cùng các giá trị được chọn.
+Mathematically, a set has no duplicate elements. Standard SQL `SELECT` outputs can contain **duplicate rows** whenever multiple source rows project to identical values.
 
 ```sql
 SELECT region
 FROM students;
 ```
 
-Kết quả có bốn hàng, trong đó `TP.HCM` xuất hiện **hai lần** vì Bình và Dũng có cùng giá trị vùng.
+This returns four rows where `TP.HCM` appears **twice** because Bình and Dũng share that region.
 
-### 4.1. `DISTINCT` bỏ trùng theo cột được chọn
+### 4.1. `DISTINCT` Deduplicates Selected Output Tuples
 
 ```sql
 SELECT DISTINCT region
@@ -275,20 +275,20 @@ FROM students
 ORDER BY region;
 ```
 
-Kết quả là ba vùng khác nhau. `DISTINCT` áp dụng cho **tổ hợp các biểu thức trong SELECT**, không có nghĩa một cột riêng lẻ luôn duy nhất nếu các cột khác cũng được chọn.
+Result has three distinct regions. `DISTINCT` applies across the **entire tuple of `SELECT` expressions**, not individual columns when multiple columns are selected.
 
-### 4.2. `DISTINCT` không sửa một mô hình JOIN sai
+### 4.2. `DISTINCT` Does Not Repair a Broken `JOIN`
 
-Nếu kết hợp hai bảng sai làm nhân bản hàng, thêm `DISTINCT` có thể **che triệu chứng** mà không sửa đúng quan hệ, đặc biệt khi tổng hợp `SUM` hoặc `AVG` đã bị ảnh hưởng.
+If a bad join multiplies rows, slapping `DISTINCT` on top **masks the symptom** without fixing the underlying relationship—especially when `SUM` or `AVG` already inflated.
 
-Khi thấy trùng, cần xác định:
+Whenever duplicates surprise you, check:
 
-1. Một hàng kết quả có grain dự kiến là gì?
-2. Khóa nào định danh một hàng?
-3. Quan hệ join là một-một, một-nhiều hay nhiều-nhiều?
-4. Trùng là hợp lệ do nghiệp vụ (nhiều lượt nộp) hay do kết hợp sai?
+1. What is the intended grain of one output row?
+2. Which key identifies an output row?
+3. Is the join one-to-one, one-to-many, or many-to-many?
+4. Are duplicates legitimate domain events (multiple attempts) or an unintended join fan-out?
 
-### 4.3. `UNION` so với `UNION ALL`
+### 4.3. `UNION` vs. `UNION ALL`
 
 ```sql
 SELECT student_id FROM enrollments WHERE course_id = 10
@@ -296,13 +296,13 @@ UNION
 SELECT student_id FROM enrollments WHERE course_id = 20;
 ```
 
-`UNION` loại các hàng trùng theo tổ hợp cột. `UNION ALL` giữ lại mọi hàng từ hai nhánh. Với dữ liệu mẫu, `UNION` trả {1, 2, 3}, còn `UNION ALL` có thể gồm {1, 2, 1, 2, 3} theo đa tập (thứ tự không bảo đảm).
+`UNION` deduplicates combined rows; `UNION ALL` preserves all rows from both branches. On our sample data, `UNION` returns `{1, 2, 3}`, whereas `UNION ALL` returns `{1, 2, 1, 2, 3}` as a bag (order unguaranteed).
 
-Nếu không cần loại trùng, `UNION ALL` thường tránh được công việc deduplication, nhưng **phải đúng với yêu cầu nghiệp vụ**.
+When duplicates are wanted or guaranteed impossible, `UNION ALL` avoids deduplication work—only use it when **aligned with business semantics**.
 
-## 5. `WHERE`: lọc hàng trước khi tổng hợp
+## 5. `WHERE`: Filtering Rows Before Grouping
 
-`WHERE` chọn những hàng thỏa điều kiện logic:
+`WHERE` keeps rows matching a logical predicate:
 
 ```sql
 SELECT student_id, full_name
@@ -316,7 +316,7 @@ ORDER BY student_id;
 | 2 | Bình |
 | 4 | Dũng |
 
-### 5.1. Phép so sánh và logic
+### 5.1. Comparisons and Boolean Logic
 
 ```sql
 SELECT submission_id, student_id, points
@@ -326,11 +326,11 @@ WHERE status = 'GRADED'
 ORDER BY submission_id;
 ```
 
-Các submission có điểm **8, 10, 9** tương ứng ID 1001, 1002, 1005.
+Matching submissions have scores **8, 10, 9** (IDs 1001, 1002, 1005).
 
-`AND` cần cả hai điều kiện thỏa; `OR` cần ít nhất một; `NOT` phủ định theo logic ba giá trị của SQL.
+`AND` requires both conditions; `OR` requires at least one; `NOT` negates under SQL's three-valued logic.
 
-### 5.2. Dùng ngoặc khi kết hợp `AND` và `OR`
+### 5.2. Use Parentheses When Combining `AND` and `OR`
 
 ```sql
 SELECT submission_id, status, points
@@ -339,9 +339,9 @@ WHERE (status = 'GRADED' AND points >= 9)
    OR (status = 'PENDING');
 ```
 
-Không có ngoặc có thể làm câu điều kiện khó đọc và dễ thay đổi phạm vi logic khi chỉnh sửa. Theo độ ưu tiên thông thường, `AND` được xử lý chặt hơn `OR`; **viết ngoặc làm rõ ý định**.
+Omitting parentheses makes conditions harder to read and brittle during edits. `AND` binds tighter than `OR` normally; **parentheses make intent unmistakable**.
 
-### 5.3. `IN` và `BETWEEN`
+### 5.3. `IN` and `BETWEEN`
 
 ```sql
 SELECT student_id, full_name
@@ -349,7 +349,7 @@ FROM students
 WHERE region IN ('Hà Nội', 'Đà Nẵng');
 ```
 
-`IN` kiểm tra thuộc một danh sách giá trị/quan hệ theo ngữ nghĩa SQL. `BETWEEN a AND b` **bao gồm hai đầu mút** khi so sánh phù hợp:
+`IN` tests set/relation membership per SQL semantics. `BETWEEN a AND b` is **inclusive of both endpoints** in standard comparisons:
 
 ```sql
 SELECT submission_id, points
@@ -357,9 +357,9 @@ FROM submissions
 WHERE points BETWEEN 8 AND 10;
 ```
 
-Khi lọc thời gian, cách hiểu «bao gồm cả ngày cuối» dễ tạo lỗi với dữ liệu chứa **giờ/phút/giây**; bài sẽ trình bày cách dùng khoảng **nửa mở**.
+With datetimes, "inclusive end day" `BETWEEN` causes notorious bugs when values carry **hours/minutes/seconds**; prefer **half-open intervals** shown below.
 
-### 5.4. `LIKE` và ký tự đại diện
+### 5.4. `LIKE` and Wildcards
 
 ```sql
 SELECT full_name
@@ -367,15 +367,15 @@ FROM students
 WHERE full_name LIKE 'B%';
 ```
 
-`%` khớp chuỗi có độ dài bất kỳ, `_` khớp một ký tự theo cú pháp `LIKE`. Phân biệt hoa–thường và khả năng sử dụng index phụ thuộc DBMS/collation/cấu hình. Trong PostgreSQL, `ILIKE` là mở rộng tìm kiếm không phân biệt hoa–thường theo quy tắc tương ứng, **không phải cú pháp SQL phổ quát**.
+`%` matches any sequence of characters; `_` matches a single character under `LIKE`. Case sensitivity and index usage depend on DBMS, collation, and config. PostgreSQL's `ILIKE` is a case-insensitive extension, **not universal SQL syntax**.
 
-## 6. `NULL` và logic ba giá trị
+## 6. `NULL` and Three-Valued Logic
 
-Trong SQL, `NULL` biểu diễn **thiếu/không xác định theo ngữ cảnh**, không đồng nghĩa số 0, chuỗi rỗng hoặc `FALSE`.
+In SQL, `NULL` represents **missing/unknown contextually**—never zero, empty string, or `FALSE`.
 
-### 6.1. Không so sánh `NULL` bằng `=`
+### 6.1. Never Compare `NULL` Using `=`
 
-**Sai về ý định tìm bài chưa chấm:**
+**Wrong for finding ungraded attempts:**
 
 ```sql
 SELECT submission_id
@@ -383,9 +383,9 @@ FROM submissions
 WHERE points = NULL;
 ```
 
-Vì so sánh với `NULL` thường tạo **UNKNOWN**, không có hàng nào qua được `WHERE` chỉ vì cột có `NULL`.
+Comparing anything to `NULL` yields **UNKNOWN**, so zero rows pass `WHERE`.
 
-**Đúng:**
+**Correct:**
 
 ```sql
 SELECT submission_id
@@ -393,11 +393,11 @@ FROM submissions
 WHERE points IS NULL;
 ```
 
-Với dữ liệu mẫu, kết quả là **1004**.
+On sample data, returns **1004**.
 
-### 6.2. Ba giá trị: TRUE, FALSE, UNKNOWN
+### 6.2. Three Truth Values: `TRUE`, `FALSE`, `UNKNOWN`
 
-| Biểu thức | Kết quả |
+| Expression | Result |
 | --- | --- |
 | `5 = 5` | TRUE |
 | `5 = 6` | FALSE |
@@ -409,9 +409,9 @@ Với dữ liệu mẫu, kết quả là **1004**.
 | `FALSE AND UNKNOWN` | FALSE |
 | `TRUE OR UNKNOWN` | TRUE |
 
-`WHERE` chỉ giữ hàng có predicate đánh giá thành **TRUE**. Những hàng nhận **FALSE** hoặc **UNKNOWN** đều bị loại.
+`WHERE` retains rows evaluating strictly to **TRUE**, filtering out both **FALSE** and **UNKNOWN**.
 
-### 6.3. `COALESCE` cần dùng đúng chỗ
+### 6.3. Use `COALESCE` Judiciously
 
 ```sql
 SELECT
@@ -420,19 +420,19 @@ SELECT
 FROM submissions;
 ```
 
-`COALESCE` trả giá trị đầu tiên không null; ở đây nó **hiển thị** bài chờ chấm như 0. Nếu người xem hiểu 0 là điểm thật đã chấm, báo cáo sẽ sai ý nghĩa.
+`COALESCE` returns the first non-null value, displaying pending submissions as `0`. If readers mistake `0` for an actual graded score of zero, the report misleads.
 
-Đối với điểm bài chưa chấm, tốt hơn thường là **giữ NULL và hiển thị «chưa có điểm»**; chỉ dùng `COALESCE` nếu hợp đồng nghiệp vụ thực sự muốn thay thế.
+For ungraded work, it is usually cleaner to **keep `NULL` and render "not yet graded"**, substituting `0` only if business rules explicitly demand it.
 
-### 6.4. `NULL` và unique/grouping
+### 6.4. `NULL` in Grouping and Uniqueness
 
-Khi nhóm hoặc `DISTINCT`, những giá trị null có những quy tắc gom nhóm riêng, khác với `NULL = NULL` trong predicate. Không thể lấy quy tắc so sánh `=` để suy ra tất cả hành vi của `GROUP BY` hoặc `DISTINCT`.
+`GROUP BY` and `DISTINCT` group `NULL`s together via specialized equality/grouping rules different from predicate `NULL = NULL`. Never assume `=` rules explain `GROUP BY` or `DISTINCT`.
 
-## 7. Lọc ngày giờ đúng với dữ liệu có thời gian
+## 7. Filtering Dates and Timestamps Properly
 
-Một truy vấn thường muốn lấy bài nộp trong **ngày 12/11/2026** theo một múi giờ đã chọn. Dùng `submitted_at = DATE '2026-11-12'` không phù hợp nếu cột là timestamp chứa cả giờ.
+Suppose a query wants submissions on **November 12, 2026** in a chosen timezone. Writing `submitted_at = DATE '2026-11-12'` fails when timestamps include time-of-day.
 
-### 7.1. Khoảng nửa mở
+### 7.1. Half-Open Intervals
 
 ```sql
 SELECT submission_id, submitted_at
@@ -442,28 +442,28 @@ WHERE submitted_at >= TIMESTAMPTZ '2026-11-12 00:00:00+00'
 ORDER BY submitted_at, submission_id;
 ```
 
-Kết quả theo dữ liệu mẫu: **1002 và 1004**.
+Sample output: **1002 and 1004**.
 
-`[start, end)` bao gồm thời điểm bắt đầu và **loại thời điểm kết thúc**, tránh lỗi bỏ sót bản ghi ở một số phần nhỏ hơn giây vào cuối ngày.
+`[start, end)` includes the start instant and **excludes the end instant**, catching fractional seconds up to midnight cleanly.
 
-### 7.2. Ngày phụ thuộc múi giờ nghiệp vụ
+### 7.2. Business Dates Depend on Timezones
 
-Khoảng trên mô tả **ngày UTC**, không tự đồng nghĩa ngày theo giờ Việt Nam. Nếu báo cáo «ngày 12/11 ở TP.HCM», cần xác định ranh giới ngày theo `Asia/Ho_Chi_Minh` rồi chuyển thành các thời điểm so sánh phù hợp.
+The interval above defines a **UTC day**, not Vietnam local time. Reporting "Nov 12 in Ho Chi Minh City" means computing boundaries in `Asia/Ho_Chi_Minh` and converting to instants.
 
-Không nên lấy múi giờ của máy chạy ứng dụng làm quy tắc âm thầm nếu sản phẩm có người dùng nhiều vùng.
+Never silently rely on the app server's local OS timezone when serving multi-region users.
 
-### 7.3. Vì sao tránh bọc cột trong hàm khi không cần?
+### 7.3. Avoid Wrapping Indexed Columns in Functions Unnecessarily
 
 ```sql
--- Cần cân nhắc hiệu năng khi dùng trên cột đã có index:
+-- Watch performance on indexed timestamp columns:
 WHERE DATE(submitted_at) = DATE '2026-11-12'
 ```
 
-Biểu thức trên còn có thể phụ thuộc **múi giờ phiên** khi ép `TIMESTAMPTZ` thành date. Dùng điều kiện khoảng trực tiếp trên `submitted_at` thường rõ nghĩa hơn và có thể **hữu ích cho index range scan**. Tuy nhiên optimizer và expression indexes là chi tiết DBMS, không có cam kết mọi truy vấn range luôn dùng index.
+Wrapping `submitted_at` can depend on **session timezone** for `TIMESTAMPTZ` casts and block standard B-tree range scans unless an expression index matches. Direct range bounds are both clearer and **index-friendly** (though planners still weigh selectivity/cost).
 
-## 8. `ORDER BY` và phân trang có thứ tự ổn định
+## 8. `ORDER BY` and Stable Pagination
 
-`ORDER BY` chỉ định thứ tự kết quả:
+`ORDER BY` defines output ordering:
 
 ```sql
 SELECT submission_id, student_id, submitted_at
@@ -471,13 +471,13 @@ FROM submissions
 ORDER BY submitted_at DESC, submission_id DESC;
 ```
 
-Hai khóa sắp xếp giúp phân biệt các hàng cùng thời điểm. Không có tie-breaker duy nhất, những hàng cùng `submitted_at` có thể đổi vị trí giữa các lần chạy.
+Adding a unique secondary sort key breaks ties cleanly. Without one, rows sharing `submitted_at` can shuffle across runs.
 
-### 8.1. `ASC` và `DESC`
+### 8.1. `ASC` and `DESC`
 
-- `ASC`: tăng dần.
-- `DESC`: giảm dần.
-- Vị trí `NULL` khi sắp xếp phụ thuộc DBMS và các tùy chọn như `NULLS FIRST/LAST` nơi hỗ trợ.
+- `ASC`: ascending.
+- `DESC`: descending.
+- Where `NULL` sorts depends on DBMS and optional `NULLS FIRST` / `NULLS LAST` clauses.
 
 ### 8.2. `LIMIT`/`OFFSET`
 
@@ -488,14 +488,14 @@ ORDER BY submitted_at DESC, submission_id DESC
 LIMIT 2 OFFSET 0;
 ```
 
-Trong PostgreSQL và nhiều DBMS, `LIMIT` giới hạn số hàng, `OFFSET` bỏ qua số hàng đầu trong thứ tự đó. Cú pháp chuẩn/những cách dùng `FETCH FIRST` khác nhau theo hệ quản trị.
+PostgreSQL and many DBMSs use `LIMIT` and `OFFSET`; standard SQL `FETCH FIRST` syntax varies by engine.
 
-### 8.3. OFFSET lớn có thể tốn kém
+### 8.3. Large Offsets Can Be Costly
 
-DBMS thường vẫn cần xác định/bỏ qua nhiều hàng trước khi trả trang có offset lớn. Với trang cuộn nhiều dữ liệu, cân nhắc **keyset pagination** theo bộ khóa sắp xếp đã chọn.
+The DB still typically scans and discards `OFFSET` rows before returning the requested page. For deep pagination, consider **keyset pagination** along the sort key:
 
 ```sql
--- Trang sau từ cursor (submitted_at, submission_id) đã nhận.
+-- Next page after received cursor (submitted_at, submission_id).
 SELECT submission_id, student_id, submitted_at
 FROM submissions
 WHERE (submitted_at, submission_id)
@@ -504,13 +504,13 @@ ORDER BY submitted_at DESC, submission_id DESC
 LIMIT 2;
 ```
 
-So sánh tuple ở ví dụ dùng cú pháp PostgreSQL và điều kiện giảm dần phù hợp cho hai cột **không null**. Trong nhiều hệ DBMS phải viết điều kiện so sánh tương đương theo cú pháp được hỗ trợ.
+Row-value tuple comparisons use PostgreSQL syntax suited here to **non-null** descending keys. Other DBMSs express equivalent inequality predicates per dialect.
 
-**Cả OFFSET và keyset đều chịu ảnh hưởng của dữ liệu thay đổi đồng thời**; keyset thường giảm trùng/nhảy trang trong một số tình huống nhưng không phải snapshot isolation toàn bộ chuỗi request.
+**Both OFFSET and keyset pagination remain affected by concurrent inserts/deletes**; keyset avoids duplicate shifts on inserts yet is not a cross-request snapshot isolation lock.
 
-## 9. Thứ tự xử lý logic của một truy vấn SQL
+## 9. Logical Evaluation Order of an SQL Query
 
-Thứ tự câu lệnh **được viết** không giống thứ tự **logic** dùng để suy luận kết quả:
+The order clauses are **written** differs from the **logical** order used to reason about results:
 
 ```sql
 SELECT
@@ -526,46 +526,46 @@ ORDER BY students_count DESC, c.course_id
 LIMIT 10;
 ```
 
-Một sơ đồ logic hữu ích:
+Logical flow:
 
 ```mermaid
 flowchart TD
-    A["FROM / JOIN / ON"] --> B["WHERE: lọc hàng"]
-    B --> C["GROUP BY: tạo nhóm"]
-    C --> D["HAVING: lọc nhóm"]
-    D --> E["SELECT: biểu thức, tổng hợp, bí danh"]
-    E --> F["DISTINCT nếu có"]
+    A["FROM / JOIN / ON"] --> B["WHERE: filter rows"]
+    B --> C["GROUP BY: form groups"]
+    C --> D["HAVING: filter groups"]
+    D --> E["SELECT: expressions, aggregates, aliases"]
+    E --> F["DISTINCT if present"]
     F --> G["ORDER BY"]
     G --> H["OFFSET / LIMIT, FETCH"]
 ```
 
-**Đây là mô hình lý giải ngữ nghĩa**, không phải cam kết DBMS phải chạy vật lý đúng theo từng bước này. Optimizer có thể đẩy predicate, đổi thứ tự join hoặc sử dụng index, miễn bảo toàn kết quả theo ngữ nghĩa và ràng buộc được áp dụng.
+**This is a semantic reasoning model**, not a mandate that the physical engine execute sequentially in that order. Optimizers push predicates down, reorder joins, and exploit indexes as long as logical semantics stay preserved.
 
-### 9.1. `WHERE` không lọc giá trị tổng hợp
+### 9.1. `WHERE` Cannot Filter Aggregates
 
 ```sql
--- Không hợp lệ theo ý định:
+-- Semantically invalid for the intent:
 SELECT course_id, COUNT(*) AS n
 FROM enrollments
 WHERE COUNT(*) >= 2
 GROUP BY course_id;
 ```
 
-`WHERE` lọc **hàng đầu vào** trước khi nhóm; điều kiện `COUNT(*) >= 2` thuộc **`HAVING`** sau khi nhóm.
+`WHERE` filters **input rows** prior to grouping; `COUNT(*) >= 2` belongs in **`HAVING`** after grouping.
 
-### 9.2. Bí danh và ngữ cảnh dùng
+### 9.2. Aliases and Scope
 
-Trong nhiều hệ SQL, bí danh `n` ở `SELECT` có thể dùng ở `ORDER BY` nhưng không dùng trực tiếp ở `WHERE` và đôi khi không ở `HAVING` theo cùng cú pháp. Điều này liên quan mô hình xử lý và quy tắc name resolution của hệ quản trị.
+In many SQL dialects, `SELECT` alias `n` works in `ORDER BY`, cannot be referenced in `WHERE`, and may or may not work in `HAVING` depending on name-resolution rules.
 
-Vì vậy, trong truy vấn có nhiều lớp, dùng **CTE/subquery** có thể giúp diễn đạt điều kiện trên kết quả đã tính.
+Using **CTEs or subqueries** clarifies filtering on computed metrics cleanly.
 
-### 9.3. Thứ tự vật lý do optimizer quyết định
+### 9.3. Physical Order Is Chosen by the Optimizer
 
-Một `JOIN` trong kế hoạch thực tế có thể dùng **nested-loop**, **hash join** hoặc **merge join**. Lệnh `GROUP BY` có thể dùng **hash aggregate** hoặc **sort aggregate**. Chúng không tạo ra thứ tự đầu ra được bảo đảm nếu không có `ORDER BY` phù hợp.
+A physical `JOIN` may execute as a **nested-loop**, **hash join**, or **merge join**; `GROUP BY` may use **hash aggregate** or **sort aggregate**. None guarantees output ordering without `ORDER BY`.
 
-## 10. `INNER JOIN`: kết hợp hàng thỏa điều kiện
+## 10. `INNER JOIN`: Matching Rows That Satisfy a Condition
 
-Một `INNER JOIN` ghép các cặp hàng thỏa predicate ở `ON`:
+`INNER JOIN` pairs rows satisfying the `ON` predicate:
 
 ```sql
 SELECT
@@ -581,7 +581,7 @@ JOIN courses AS c
 ORDER BY e.student_id, e.course_id;
 ```
 
-Kết quả:
+Result:
 
 | student_id | full_name | course_id | course_title |
 | ---: | --- | ---: | --- |
@@ -592,29 +592,29 @@ Kết quả:
 | 3 | Chi | 20 | SQL nhập môn |
 | 4 | Dũng | 30 | Thuật toán |
 
-### 10.1. `ON` biểu diễn quan hệ
+### 10.1. `ON` Expresses the Relationship
 
-`ON s.student_id = e.student_id` có nghĩa chỉ kết hợp những hàng thuộc **cùng học viên**. Nếu bỏ hoặc viết sai điều kiện, kết quả có thể nở thành nhiều cặp không liên quan.
+`ON s.student_id = e.student_id` matches rows belonging to the **same student**. Omitting or miswriting it generates Cartesian blowups pairing unrelated rows.
 
-### 10.2. Khóa ngoại và JOIN không phải một khái niệm
+### 10.2. Foreign Keys and `JOIN` Are Not the Same Concept
 
-FK là **ràng buộc dữ liệu lưu**; `JOIN` là thao tác **xây kết quả**. SQL có thể join theo các cột không phải FK, nhưng nếu là quan hệ nghiệp vụ, join theo khóa đúng giúp tránh ghép nhầm học viên có cùng tên.
+FKs are **storage constraints**; `JOIN` is a **query operation**. SQL lets you join on arbitrary columns, yet joining along true key links avoids mistakenly pairing homonymous students.
 
-### 10.3. INNER JOIN loại những hàng không có đối tác
+### 10.3. `INNER JOIN` Drops Unmatched Rows
 
-Nếu một khóa không có lượt ghi danh, truy vấn bắt đầu từ `courses INNER JOIN enrollments` sẽ **không trả khóa đó**. Muốn báo cả khóa có 0 học viên, cần xem `LEFT JOIN`.
+If a course has zero enrollments, `courses INNER JOIN enrollments` **drops that course**. To report courses with 0 students, use `LEFT JOIN`.
 
-## 11. Độ lớn kết quả JOIN: một-một, một-nhiều, nhiều-nhiều
+## 11. Join Cardinality: One-to-One, One-to-Many, Many-to-Many
 
-Giả sử bảng A có `m` hàng và bảng B có `n` hàng. Trong phép `CROSS JOIN` không có lọc, số cặp là `m×n`. Với inner join theo khóa đúng, số hàng thực tế phụ thuộc **bao nhiêu hàng khớp trên mỗi khóa**.
+Suppose table A has `m` rows and B has `n` rows. An unfiltered `CROSS JOIN` produces `m × n` pairs. Key-based inner joins produce rows proportional to **matching multiplicity per key**.
 
-### 11.1. Một-một
+### 11.1. One-to-One
 
-Nếu mỗi học viên có đúng một profile và cùng khóa `student_id`, một phép join có thể giữ **tối đa một hàng profile** cho mỗi học viên.
+If each student has at most one profile keyed by `student_id`, joining keeps **at most one profile row** per student.
 
-### 11.2. Một-nhiều
+### 11.2. One-to-Many
 
-Một học viên có thể có nhiều lượt ghi danh, nhiều bài hoàn thành hoặc nhiều bài nộp. Vì vậy:
+One student can hold multiple enrollments, progress rows, or submissions:
 
 ```sql
 SELECT s.student_id, s.full_name, e.course_id
@@ -623,23 +623,23 @@ JOIN enrollments AS e
     ON e.student_id = s.student_id;
 ```
 
-**An và Bình xuất hiện hai lần**. Đây không phải lỗi DB; đó là ngữ nghĩa một học viên với hai quan hệ ghi danh.
+**An and Bình appear twice.** That is not a DB bug—it reflects one learner having two enrollments.
 
-### 11.3. Nhiều-nhiều qua bảng nối
+### 11.3. Many-to-Many via a Junction Table
 
-Học viên có thể tham gia nhiều khóa và khóa có thể có nhiều học viên. Bảng `enrollments` mang **một hàng trên mỗi cặp**, cùng khóa chính ghép.
+Students take many courses and courses have many students. `enrollments` stores **one row per pair** with a composite PK.
 
-Không nên lưu danh sách ID khóa dạng chuỗi `"10,20,30"` trong một cột `students` rồi mới tách chuỗi mỗi lần truy vấn: cách này làm khó ràng buộc khóa ngoại và truy vấn quan hệ đúng đắn.
+Never store comma-separated course IDs `"10,20,30"` inside `students` and split strings per query—that breaks foreign keys and complicates relational queries.
 
-### 11.4. Ước lượng nở hàng
+### 11.4. Estimating Row Multiplication
 
-Nếu một học viên có 3 lượt ghi danh và 4 bài nộp, join trực tiếp cả hai quan hệ **chỉ theo `student_id`** có thể sinh tới `3×4=12` hàng cho học viên ấy, dù nguồn chỉ có 7 hàng chi tiết.
+If a learner has 3 enrollments and 4 submissions, joining both detail tables directly **solely on `student_id`** produces `3 × 4 = 12` rows for that one learner from only 7 source rows.
 
-Đây là một dạng **fan-out multiplication** rất hay gặp trong báo cáo tổng hợp.
+This **fan-out multiplication** is one of the commonest bugs in analytical SQL reports.
 
-## 12. `LEFT JOIN`: giữ cả hàng không có đối tác
+## 12. `LEFT JOIN`: Preserving Unmatched Left Rows
 
-`LEFT [OUTER] JOIN` giữ mọi hàng ở phía trái. Nếu không có hàng phù hợp ở phía phải, các cột phía phải được điền `NULL` trong kết quả:
+`LEFT [OUTER] JOIN` keeps every row from the left side, filling missing right-side columns with `NULL`:
 
 ```sql
 SELECT
@@ -661,17 +661,17 @@ ORDER BY c.course_id, e.student_id;
 | 20 | SQL nhập môn | 3 |
 | 30 | Thuật toán | 4 |
 
-Trong **dữ liệu hiện tại**, cả ba khóa đều có ít nhất một lượt ghi danh. Để thấy lợi ích rõ của outer join, có thể tạo thêm một khóa **chưa có học viên**:
+In our **current sample data**, all three courses have enrollments. Imagine adding an empty course:
 
 ```sql
--- Tình huống giả định mở rộng mẫu, không cần chạy:
+-- Hypothetical extension, no need to execute:
 -- INSERT INTO courses (course_id, title)
 -- VALUES (40, 'Mạng máy tính');
 ```
 
-Khi đó, `LEFT JOIN` có thể trả một hàng cho khóa 40 với `e.student_id = NULL`, trong khi inner join không trả khóa 40.
+Then `LEFT JOIN` returns course 40 with `e.student_id = NULL`, whereas an inner join hides it completely.
 
-### 12.1. Đếm học viên của từng khóa, kể cả khóa không có người
+### 12.1. Counting Students per Course Including Empty Courses
 
 ```sql
 SELECT
@@ -691,9 +691,9 @@ ORDER BY c.course_id;
 | 20 | SQL nhập môn | 3 |
 | 30 | Thuật toán | 1 |
 
-Nếu thêm khóa 40 như ví dụ, nó xuất hiện với **0 học viên**. `COUNT(e.student_id)` bỏ qua null ở hàng không khớp, vì vậy chính xác hơn `COUNT(*)` cho yêu cầu này.
+With course 40 added, it appears with **0** students because `COUNT(e.student_id)` skips `NULL` in unmatched rows, unlike `COUNT(*)`.
 
-### 12.2. Vì sao `COUNT(*)` trên LEFT JOIN có thể sai?
+### 12.2. Why `COUNT(*)` on `LEFT JOIN` Misleads
 
 ```sql
 SELECT c.course_id, COUNT(*) AS count_rows
@@ -703,15 +703,15 @@ LEFT JOIN enrollments AS e
 GROUP BY c.course_id;
 ```
 
-Với một khóa không có ai ghi danh, outer join vẫn tạo **một hàng** phía trái kèm các cột phải null. `COUNT(*)` đếm **hàng kết quả** đó thành 1, không phải 0.
+For an empty course, `LEFT JOIN` emits **one** NULL-padded row. `COUNT(*)` counts that result row as `1`, not `0`.
 
-**Quy tắc:** xác định bạn muốn đếm **hàng sau join** hay **định danh thực sự tồn tại phía bên phải**.
+**Rule:** Clarify whether you count **joined result rows** or **non-null right-side identifiers**.
 
-## 13. `ON` và `WHERE` có tác động khác nhau với outer join
+## 13. `ON` vs. `WHERE` Differ Critically in Outer Joins
 
-Đây là một lỗi SQL thường gặp và khó phát hiện khi dữ liệu thử quá đơn giản.
+This subtle bug slips past overly clean test datasets easily.
 
-### 13.1. Lọc bên phải ở `WHERE` có thể phá tính giữ hàng
+### 13.1. Filtering the Right Side in `WHERE` Breaks Preservation
 
 ```sql
 SELECT c.course_id, c.title, e.student_id
@@ -721,9 +721,9 @@ LEFT JOIN enrollments AS e
 WHERE e.student_id = 1;
 ```
 
-Chỉ những hàng có `e.student_id = 1` qua được `WHERE`. Hàng không có đối tác bên phải có `e.student_id=NULL` và bị loại. Kết quả về mặt tồn tại **gần giống inner join** cho điều kiện cụ thể này.
+Only rows where `e.student_id = 1` survive `WHERE`. Unmatched courses have `e.student_id = NULL` and get dropped—turning the result into an **effective inner join** here.
 
-### 13.2. Đưa predicate vào `ON` khi muốn giữ tất cả hàng trái
+### 13.2. Put Right-Side Conditions in `ON` to Keep All Left Rows
 
 ```sql
 SELECT c.course_id, c.title, e.student_id
@@ -740,9 +740,9 @@ ORDER BY c.course_id;
 | 20 | SQL nhập môn | 1 |
 | 30 | Thuật toán | NULL |
 
-Yêu cầu ở đây là **«liệt kê mọi khóa và cho biết An có ghi danh không»**, khác với **«chỉ liệt kê những khóa An đã ghi danh»**.
+This answers **"list every course and show whether An is enrolled,"** distinct from **"list only courses An enrolled in."**
 
-### 13.3. Điều kiện ở bảng trái vẫn có thể đặt trong `WHERE`
+### 13.3. Filtering the Left Side Still Belongs in `WHERE`
 
 ```sql
 SELECT c.course_id, c.title, e.student_id
@@ -752,22 +752,22 @@ LEFT JOIN enrollments AS e
 WHERE c.course_id >= 20;
 ```
 
-Điều kiện này lọc **khóa học phía trái**. Nếu cần bỏ hẳn các khóa `course_id < 20`, nó phù hợp yêu cầu, không phải sai chỉ vì có `LEFT JOIN`.
+This filters **left-side courses** (`course_id < 20` removed entirely), which matches the goal cleanly—not an outer-join mistake.
 
-### 13.4. Không có quy tắc «mọi điều kiện phải vào ON»
+### 13.4. There Is No Blanket Rule "Put Everything in `ON`"
 
-Vị trí predicate phải theo ý nghĩa:
+Place predicates by meaning:
 
-- `ON` xác định **cặp hàng nào phù hợp** trong bước join.
-- `WHERE` xác định **hàng kết quả nào được giữ**.
+- `ON` decides **which row pairs match** during the join.
+- `WHERE` decides **which result rows survive**.
 
-Đối với `INNER JOIN`, nhiều predicate có thể di chuyển giữa `ON` và `WHERE` mà không đổi kết quả trong những trường hợp thích hợp. Với **outer join**, di chuyển predicate có thể đổi tập hàng được giữ.
+In `INNER JOIN`, many predicates move between `ON` and `WHERE` equivalently. In **outer joins**, moving predicates changes which unmatched rows survive.
 
-## 14. `RIGHT JOIN`, `FULL OUTER JOIN` và `CROSS JOIN`
+## 14. `RIGHT JOIN`, `FULL OUTER JOIN`, and `CROSS JOIN`
 
-### 14.1. RIGHT JOIN
+### 14.1. `RIGHT JOIN`
 
-`RIGHT JOIN` giữ mọi hàng của **bảng phía phải**. Thường có thể đổi thứ tự hai bảng để diễn đạt bằng `LEFT JOIN`:
+`RIGHT JOIN` preserves all rows of the **right-side table**, usually equivalent to swapping table order and writing `LEFT JOIN`:
 
 ```sql
 SELECT c.course_id, c.title, e.student_id
@@ -776,11 +776,11 @@ RIGHT JOIN courses AS c
     ON c.course_id = e.course_id;
 ```
 
-Câu này có ý nghĩa giữ tất cả **courses**, tương tự `FROM courses LEFT JOIN enrollments` với điều kiện tương đương. Trong dự án, chọn cách diễn đạt **dễ đọc và nhất quán** thường có ích hơn đổi dạng chỉ vì sở thích cú pháp.
+Consistent `LEFT JOIN` phrasing across a codebase is typically easier to read than mixing `LEFT` and `RIGHT` arbitrarily.
 
-### 14.2. FULL OUTER JOIN
+### 14.2. `FULL OUTER JOIN`
 
-`FULL OUTER JOIN` giữ những hàng khớp, cộng các hàng không có đối tác ở **cả hai phía** (điền null phần thiếu).
+`FULL OUTER JOIN` keeps matched pairs plus unmatched rows from **both sides** (NULL-padded on the missing side):
 
 ```sql
 SELECT a.student_id AS left_id, b.student_id AS right_id
@@ -794,7 +794,7 @@ FULL OUTER JOIN (
 ORDER BY COALESCE(a.student_id, b.student_id);
 ```
 
-Kết quả:
+Result:
 
 | left_id (Python) | right_id (SQL) |
 | ---: | ---: |
@@ -802,13 +802,13 @@ Kết quả:
 | 2 | 2 |
 | NULL | 3 |
 
-Học viên 1, 2 học cả hai; học viên 3 chỉ học SQL. Dũng không có trong hai tập nguồn nên không xuất hiện.
+Students 1 and 2 take both; student 3 takes only SQL; Dũng appears in neither input set.
 
-**Khả chuyển:** PostgreSQL có `FULL OUTER JOIN`; một số hệ SQL như SQLite không phải mọi phiên bản đều hỗ trợ đầy đủ các biến thể outer join. Nếu dùng DB cụ thể, cần xem tài liệu phiên bản.
+**Portability:** PostgreSQL supports `FULL OUTER JOIN`; older versions of some engines like SQLite lacked full outer join variants—check version docs.
 
-### 14.3. CROSS JOIN
+### 14.3. `CROSS JOIN`
 
-`CROSS JOIN` tạo tất cả cặp từ hai quan hệ:
+`CROSS JOIN` emits the Cartesian product of both sets:
 
 ```sql
 SELECT s.student_id, c.course_id
@@ -817,11 +817,11 @@ CROSS JOIN courses AS c
 ORDER BY s.student_id, c.course_id;
 ```
 
-Với 4 học viên và 3 khóa, ta nhận **12 tổ hợp**. Điều này hữu ích khi lập **ma trận các cặp cần kiểm tra**, nhưng nếu join nhầm thiếu điều kiện, số hàng có thể tăng rất lớn.
+With 4 students and 3 courses, **12 pairs** emerge—handy for building completeness matrices, yet dangerous if triggered accidentally by missing join keys on huge tables.
 
-### 14.4. Self-join
+### 14.4. Self-Join
 
-Một bảng có thể được join với **chính nó** qua hai bí danh:
+Joining a table to **itself** via two aliases:
 
 ```sql
 SELECT
@@ -834,11 +834,11 @@ JOIN students AS b
    AND a.student_id < b.student_id;
 ```
 
-Kết quả là cặp **Bình–Dũng** cùng `TP.HCM`. Điều kiện `a.student_id < b.student_id` tránh cặp tự thân và hai thứ tự đối xứng khi ta chỉ cần **mỗi cặp một lần**.
+Returns **Bình–Dũng** in `TP.HCM`. `a.student_id < b.student_id` eliminates self-pairs and symmetric reversed duplicates when unique unordered pairs are desired.
 
-## 15. `EXISTS` và `NOT EXISTS`: hỏi về sự tồn tại, không đếm số cặp
+## 15. `EXISTS` and `NOT EXISTS`: Testing Existence Without Multiplying Rows
 
-Khi câu hỏi là **«có ít nhất một?»**, dùng `EXISTS` thường biểu đạt đúng hơn join rồi `DISTINCT`:
+When asking **"is there at least one?"**, `EXISTS` expresses intent directly without `JOIN` + `DISTINCT`:
 
 ```sql
 SELECT s.student_id, s.full_name
@@ -852,13 +852,13 @@ WHERE EXISTS (
 ORDER BY s.student_id;
 ```
 
-Kết quả: **An, Bình, Chi**. Truy vấn con được liên hệ (*correlated*) qua `s.student_id`.
+Result: **An, Bình, Chi**. The correlated subquery links via `s.student_id`.
 
-### 15.1. Semi-join theo ý nghĩa
+### 15.1. Semi-Join Semantics
 
-`EXISTS` chỉ cần biết **có hay không** một hàng phù hợp, không nhân bản học viên theo số lượt ghi danh. Optimizer có thể hiện thực tương đương một **semi-join** hoặc một chiến lược khác theo kế hoạch.
+`EXISTS` checks **whether any match exists**, never duplicating student rows across multiple matches. Optimizers can execute it as a **semi-join** or another equivalent strategy.
 
-### 15.2. Anti-join: tìm người chưa có quan hệ
+### 15.2. Anti-Join: Finding Unmatched Rows
 
 ```sql
 SELECT s.student_id, s.full_name
@@ -871,9 +871,9 @@ WHERE NOT EXISTS (
 ORDER BY s.student_id;
 ```
 
-Kết quả là **Dũng**, học viên chưa có bản ghi hoàn thành bài nào.
+Result: **Dũng**, who has zero completed lessons.
 
-### 15.3. Mẫu LEFT JOIN / IS NULL
+### 15.3. `LEFT JOIN / IS NULL` Pattern
 
 ```sql
 SELECT s.student_id, s.full_name
@@ -883,25 +883,25 @@ LEFT JOIN lesson_progress AS p
 WHERE p.student_id IS NULL;
 ```
 
-Với lược đồ này, `p.student_id` là cột **NOT NULL**, nên null ở kết quả join biểu thị không tìm được đối tác. Truy vấn tương đương ý nghĩa với `NOT EXISTS` ở trên. Tuy nhiên, khi nhiều điều kiện hoặc cột nullable xuất hiện, `NOT EXISTS` thường **rõ nghĩa hơn**.
+Here `p.student_id` is **NOT NULL**, so a null right-side column signals no match—semantically equivalent to `NOT EXISTS`. With extra predicates or nullable columns, `NOT EXISTS` is usually **clearer**.
 
-### 15.4. Bẫy `NOT IN` và `NULL`
+### 15.4. The `NOT IN` and `NULL` Trap
 
-Giả sử một truy vấn con tạo dãy `(1, NULL)`. Với một giá trị `s.student_id = 4`:
+Suppose a subquery returns `(1, NULL)`. Testing `s.student_id = 4`:
 
 ```sql
--- Kết quả bất ngờ vì NULL trong tập so sánh:
+-- Unexpected empty output due to NULL in the set:
 SELECT 4
 WHERE 4 NOT IN (1, NULL);
 ```
 
-`4 <> 1` là TRUE nhưng `4 <> NULL` là UNKNOWN, khiến toàn biểu thức trở thành UNKNOWN; `WHERE` loại hàng. Vì vậy **`NOT IN` có thể trả không hàng như mong đợi khi vế phải chứa `NULL`**. `NOT EXISTS` thường tránh bẫy này vì kiểm tra sự tồn tại của hàng thỏa predicate.
+`4 <> 1` is TRUE yet `4 <> NULL` is UNKNOWN, making `TRUE AND UNKNOWN = UNKNOWN`; `WHERE` discards the row. Thus **`NOT IN` silently returns zero rows whenever the right-hand list contains `NULL`**. `NOT EXISTS` avoids this trap cleanly.
 
-**Không phải mọi `NOT IN` đều sai**: nếu cột vế phải được ràng buộc `NOT NULL` và semantics phù hợp, nó có thể hợp lệ. Chọn theo dữ liệu và hợp đồng thực.
+**Not every `NOT IN` is wrong:** if the subquery column is guaranteed `NOT NULL` under matching semantics, it works—verify data and constraints carefully.
 
-## 16. Hàm tổng hợp: `COUNT`, `SUM`, `AVG`, `MIN`, `MAX`
+## 16. Aggregate Functions: `COUNT`, `SUM`, `AVG`, `MIN`, `MAX`
 
-Hàm tổng hợp chuyển **nhiều hàng đầu vào** thành một giá trị theo phạm vi một nhóm hoặc toàn bộ truy vấn.
+Aggregates collapse **many input rows** into one value per group or overall query.
 
 ```sql
 SELECT
@@ -914,37 +914,37 @@ SELECT
 FROM submissions;
 ```
 
-Với dữ liệu mẫu:
+Sample output:
 
 | submission_rows | graded_points | points_sum | points_avg | min_points | max_points |
 | ---: | ---: | ---: | ---: | ---: | ---: |
 | 5 | 4 | 34 | 8.5 | 7 | 10 |
 
-### 16.1. Khác biệt `COUNT(*)` và `COUNT(column)`
+### 16.1. `COUNT(*)` vs. `COUNT(column)`
 
-- `COUNT(*)`: đếm **mọi hàng đầu vào**, kể cả hàng có null ở một cột.
-- `COUNT(points)`: đếm các hàng mà **`points IS NOT NULL`**.
-- `COUNT(DISTINCT points)`: đếm **số giá trị points khác nhau và không null**.
+- `COUNT(*)`: counts **every input row**, even rows with null columns.
+- `COUNT(points)`: counts rows where **`points IS NOT NULL`**.
+- `COUNT(DISTINCT points)`: counts **distinct non-null values** of `points`.
 
 ```sql
 SELECT COUNT(DISTINCT points) AS distinct_scores
 FROM submissions;
 ```
 
-Trong mẫu, các giá trị không null là 8, 10, 7, 9: kết quả **4**.
+Non-null values are 8, 10, 7, 9 → **4**.
 
-### 16.2. `SUM` và `AVG` thường bỏ qua null
+### 16.2. `SUM` and `AVG` Ignore `NULL`
 
-Điểm `NULL` của submission 1004 **không góp vào SUM và mẫu số của AVG**. Vì vậy `AVG(points) = 34/4 = 8.5`, không phải 34/5.
+Submission 1004's `NULL` score **enters neither `SUM` nor `AVG`'s denominator**, giving `AVG(points) = 34 / 4 = 8.5` rather than `34 / 5`.
 
-Trong báo cáo «điểm trung bình của bài đã chấm», hành vi này phù hợp; còn nếu dữ liệu null biểu thị **điểm chưa biết**, thay nó bằng 0 sẽ đổi định nghĩa chỉ số.
+For "average across graded work," this is ideal; substituting `0` for `NULL` changes the metric's meaning.
 
-### 16.3. Tổng hợp trên tập rỗng
+### 16.3. Aggregating Empty Input Sets
 
-Khi không có hàng đầu vào:
+With zero matching rows:
 
-- `COUNT(*)` và `COUNT(column)` trả **0**.
-- `SUM`, `AVG`, `MIN`, `MAX` thông thường trả **NULL**, không phải 0.
+- `COUNT(*)` and `COUNT(column)` return **0**.
+- `SUM`, `AVG`, `MIN`, and `MAX` normally return **NULL**, not 0.
 
 ```sql
 SELECT
@@ -955,19 +955,19 @@ FROM submissions
 WHERE submission_id < 0;
 ```
 
-Kết quả logic: `n=0`, `s=NULL`, `a=NULL`.
+Logical result: `n = 0`, `s = NULL`, `a = NULL`.
 
-### 16.4. Tổng hợp toàn cục và tổng hợp theo nhóm
+### 16.4. Global Aggregation vs. Grouped Aggregation
 
-Không có `GROUP BY`, một truy vấn chỉ chứa các hàm tổng hợp như trên thường trả **một hàng tổng hợp toàn cục**, ngay cả khi tập đầu vào rỗng. Khi có `GROUP BY` nhưng không có hàng đầu vào, không có nhóm tương ứng để trả.
+Without `GROUP BY`, an aggregate-only query returns **one global row** even on empty input. With `GROUP BY`, zero input rows yield **zero output groups**.
 
-### 16.5. Kiểu số và tràn số
+### 16.5. Numeric Types and Overflow
 
-Với cột số nguyên, `SUM` và `AVG` có kiểu kết quả theo DBMS/kiểu đầu vào. Các phép chia, làm tròn và khả năng overflow cần kiểm tra cho workload thực. Không nên cho rằng `AVG` luôn trả một `float` không mất chính xác ở mọi hệ quản trị.
+On integer columns, `SUM` and `AVG` return types varying by DBMS (e.g., `BIGINT` or `NUMERIC` in PostgreSQL). Check division, rounding, and overflow rules for real workloads; never assume `AVG` returns exact floating point identically everywhere.
 
-## 17. `GROUP BY`: tạo nhóm theo giá trị khóa
+## 17. `GROUP BY`: Forming Groups by Key Values
 
-`GROUP BY` gom những hàng có cùng giá trị của các biểu thức nhóm để tính chỉ số cho mỗi nhóm.
+`GROUP BY` clusters rows sharing grouping-expression values to compute per-group metrics.
 
 ```sql
 SELECT
@@ -984,24 +984,22 @@ ORDER BY course_id;
 | 20 | 3 |
 | 30 | 1 |
 
-### 17.1. Mỗi nhóm là một đơn vị kết quả
+### 17.1. One Row per Group
 
-Trước nhóm có **6 hàng enrollments**. Sau nhóm theo `course_id` có **3 hàng kết quả**, mỗi hàng chứa khóa và tổng hợp của nhóm.
+Six `enrollments` rows collapse into **three group rows**, one per `course_id`.
 
-### 17.2. Không chọn tùy ý cột chưa nhóm
+### 17.2. Never Select Arbitrary Ungrouped Columns
 
 ```sql
--- Ví dụ không hợp lệ theo ngữ nghĩa chung:
+-- Invalid under standard strict grouping semantics:
 SELECT course_id, student_id, COUNT(*)
 FROM enrollments
 GROUP BY course_id;
 ```
 
-Một khóa có nhiều student, vậy giá trị `student_id` nào phải được trả? Với SQL có kiểm tra nhóm chặt chẽ, các biểu thức chọn phải là khóa nhóm, tổng hợp, hoặc được suy ra theo **functional dependency** được hệ quản trị công nhận.
+A course has many students—which `student_id` could it possibly return? In strict SQL, `SELECT` expressions must appear in `GROUP BY`, inside aggregates, or be functionally dependent on the `GROUP BY` primary key (supported by PostgreSQL in specific PK cases, disallowed or non-deterministic elsewhere). **Never rely on loose engines picking an arbitrary row** in correctness-critical reports.
 
-Trong PostgreSQL, một số trường hợp functional dependency dựa trên khóa chính được hỗ trợ; trong những DBMS khác, quy tắc khác nhau. **Không dựa vào việc một DB cho phép cột không nhóm rồi chọn một giá trị bất kỳ** để viết báo cáo có tính đúng.
-
-### 17.3. Nhóm theo nhiều cột
+### 17.3. Grouping by Multiple Columns
 
 ```sql
 SELECT
@@ -1013,9 +1011,9 @@ GROUP BY student_id, course_id
 ORDER BY student_id, course_id;
 ```
 
-Do `(student_id, course_id)` là PK, mọi nhóm trong mẫu có `COUNT(*)=1`. Điều này cũng cho thấy **GROUP BY không phải lúc nào có ích**: nếu biết grain/khóa, một truy vấn đơn giản hơn có thể đủ.
+Because `(student_id, course_id)` is PK, every group has `COUNT(*)=1`. This reminds us **`GROUP BY` is unneeded** when grouping already matches the table's unique key.
 
-### 17.4. Nhóm theo vùng
+### 17.4. Grouping by Region
 
 ```sql
 SELECT region, COUNT(*) AS students_count
@@ -1024,15 +1022,15 @@ GROUP BY region
 ORDER BY region;
 ```
 
-Kết quả: Hà Nội 1, Đà Nẵng 1, TP.HCM 2.
+Output: Hà Nội 1, Đà Nẵng 1, TP.HCM 2.
 
-### 17.5. Chọn đơn vị tổng hợp trước khi viết
+### 17.5. Pick the Aggregation Grain Before Writing SQL
 
-Muốn biết **số người** thì nhóm/đếm trên học viên hoặc enrollment theo khóa. Muốn biết **số lượt nộp**, đếm `submissions`. Muốn biết **số bài học đã hoàn thành**, đếm `lesson_progress`. Nếu không chọn rõ grain, `GROUP BY` rất dễ đưa ra một con số có vẻ hợp lý nhưng sai KPI.
+To count **people**, group/count students or enrollments per course. To count **attempts**, count `submissions`. To count **completed lessons**, count `lesson_progress`. Without explicit grain, `GROUP BY` yields plausible-looking numbers for the wrong KPI.
 
-## 18. `HAVING` lọc nhóm; `WHERE` lọc hàng
+## 18. `HAVING` Filters Groups; `WHERE` Filters Rows
 
-Yêu cầu: «Những khóa có ít nhất hai học viên».
+Requirement: "Courses with at least two students."
 
 ```sql
 SELECT course_id, COUNT(*) AS enrolled_students
@@ -1042,13 +1040,13 @@ HAVING COUNT(*) >= 2
 ORDER BY course_id;
 ```
 
-Kết quả là khóa **10 (2)** và **20 (3)**.
+Output: courses **10 (2)** and **20 (3)**.
 
-### 18.1. Vì sao `HAVING`?
+### 18.1. Why `HAVING`?
 
-`COUNT(*)` chỉ có ý nghĩa **sau khi tạo nhóm**. Nếu đặt điều kiện `COUNT(*) >= 2` ở `WHERE` thì sai giai đoạn logic.
+`COUNT(*)` exists **only after grouping**. Placing `COUNT(*) >= 2` in `WHERE` fails because `WHERE` runs before grouping.
 
-### 18.2. Kết hợp `WHERE` và `HAVING`
+### 18.2. Combining `WHERE` and `HAVING`
 
 ```sql
 SELECT
@@ -1062,21 +1060,21 @@ HAVING COUNT(*) >= 2
 ORDER BY course_id;
 ```
 
-`WHERE` chọn **enrollments trong tháng 11** trước khi nhóm; `HAVING` sau đó chỉ giữ **khóa có ít nhất hai lượt** trong tập đã lọc. Với dữ liệu mẫu, kết quả vẫn là 10 và 20.
+`WHERE` narrows down to **November enrollments** before grouping; `HAVING` then keeps **courses with at least two** among those November rows. Sample output remains 10 and 20.
 
-### 18.3. Tối ưu biểu thức không tổng hợp ở `WHERE` khi phù hợp
+### 18.3. Filter Non-Aggregates in `WHERE` Where Possible
 
-Nếu muốn xem riêng khóa `course_id >= 20`, có thể lọc tại `WHERE` trước nhóm. Predicate đặt sau nhóm trong `HAVING` có thể được optimizer di chuyển trong những trường hợp tương đương, nhưng **diễn đạt ý nghĩa đúng tại giai đoạn lọc** giúp người đọc kiểm tra tính đúng.
+If restricting to `course_id >= 20`, place that predicate in `WHERE` before grouping. Optimizers may push simple predicates down from `HAVING` when equivalent, yet writing filters in **their true logical phase** aids readability and verification.
 
-### 18.4. `HAVING` có thể dùng với tổng hợp toàn cục
+### 18.4. `HAVING` on Global Aggregates
 
-Một số truy vấn không có `GROUP BY` vẫn có thể dùng `HAVING` như điều kiện lên nhóm tổng thể. Nhưng với người mới học, nên bắt đầu từ **`GROUP BY` → `HAVING`** để tránh nhầm với lọc từng hàng.
+Queries without `GROUP BY` can still apply `HAVING` to the single global group, though beginners should start with explicit **`GROUP BY` → `HAVING`** to avoid confusing row and group filters.
 
-## 19. Tổng hợp có điều kiện với `CASE` và `FILTER`
+## 19. Conditional Aggregation with `CASE` and `FILTER`
 
-Một báo cáo có thể muốn vừa đếm toàn bộ lượt nộp, vừa đếm lượt đã chấm và đang chờ.
+A report can count total submissions, graded submissions, and pending submissions in one pass.
 
-### 19.1. Cách dùng `CASE` khả chuyển rộng
+### 19.1. Portable `CASE` Pattern
 
 ```sql
 SELECT
@@ -1097,9 +1095,9 @@ ORDER BY student_id;
 | 2 | 2 | 1 | 1 |
 | 3 | 1 | 1 | 0 |
 
-Dũng không có submission nên **không xuất hiện**. Muốn có cả Dũng với 0, cần bắt đầu từ `students` và left join/pre-aggregation phù hợp.
+Dũng has zero submissions and **does not appear**. To include Dũng with zeros, start from `students` and `LEFT JOIN` pre-aggregated counts.
 
-### 19.2. Cách dùng `FILTER` trong PostgreSQL
+### 19.2. PostgreSQL `FILTER` Clause
 
 ```sql
 SELECT
@@ -1112,9 +1110,9 @@ GROUP BY student_id
 ORDER BY student_id;
 ```
 
-`FILTER` cho phép đặt điều kiện riêng **cho từng hàm tổng hợp**. Mức hỗ trợ của cú pháp này phụ thuộc DBMS/phiên bản; `SUM(CASE ...)` thường khả chuyển hơn.
+`FILTER` attaches a condition directly **to each aggregate function**. Syntax support varies by DBMS/version; `SUM(CASE ...)` is more widely portable.
 
-### 19.3. `COUNT(CASE WHEN...)`
+### 19.3. `COUNT(CASE WHEN ...)`
 
 ```sql
 SELECT
@@ -1123,25 +1121,25 @@ SELECT
 FROM submissions;
 ```
 
-Những hàng không thỏa điều kiện trả null từ `CASE` không có `ELSE`, nên `COUNT(expression)` bỏ qua chúng. Kết quả: **4 graded, 1 pending**.
+Non-matching rows yield `NULL` when `ELSE` is omitted, and `COUNT(expression)` skips `NULL`. Result: **4 graded, 1 pending**.
 
-### 19.4. Không coi `COUNT(condition)` là cách đếm TRUE phổ quát
+### 19.4. Never Treat `COUNT(condition)` as a Universal `TRUE` Counter
 
 ```sql
--- Dễ sai về ý định:
+-- Likely wrong for the intent:
 SELECT COUNT(status = 'GRADED')
 FROM submissions;
 ```
 
-Biểu thức boolean có thể là TRUE hoặc FALSE nhưng **cả hai đều không null**, nên `COUNT` đếm cả TRUE và FALSE trong những DBMS hỗ trợ kiểu boolean như vậy. Dùng `CASE` hoặc `FILTER` để đếm đúng điều kiện.
+Boolean expressions evaluate to `TRUE` or `FALSE`—**both non-null**—so `COUNT` counts both `TRUE` and `FALSE` in DBMSs with native booleans. Always use `CASE` or `FILTER`.
 
-### 19.5. Nhiều KPI trong một lần nhóm
+### 19.5. Multiple KPIs in One Pass
 
-Tổng hợp có điều kiện giúp tránh chạy một truy vấn riêng cho mỗi trạng thái nếu cùng grain. Tuy vậy, truy vấn nhiều chỉ số vẫn phải giữ **nguồn hàng không bị nở do join sai**, nếu không các chỉ số đều có thể sai cùng lúc.
+Conditional aggregation avoids scanning once per status when all metrics share one grain. Still keep **input rows free of accidental join multiplication**, or every KPI inflates together.
 
-## 20. `COUNT(DISTINCT ...)` và khác biệt giữa số lượt với số người
+## 20. `COUNT(DISTINCT ...)` and Attempts vs. People
 
-An nộp bài 101 hai lần, nhưng vẫn là **một học viên**.
+An submitted lesson 101 twice yet remains **one student**.
 
 ```sql
 SELECT
@@ -1151,21 +1149,21 @@ SELECT
 FROM submissions;
 ```
 
-Kết quả:
+Result:
 
 | submission_count | students_submitted | distinct_lessons |
 | ---: | ---: | ---: |
 | 5 | 3 | 2 |
 
-### 20.1. Đừng dùng DISTINCT để thay cho định nghĩa chỉ số
+### 20.1. Do Not Use `DISTINCT` as a Substitute for Metric Definitions
 
-Nếu muốn biết **số lượt chấm**, `COUNT(*)` trên các hàng `GRADED` là 4. Nếu muốn biết **số học viên có ít nhất một bài đã chấm**, `COUNT(DISTINCT student_id)` theo `GRADED` là 3. Hai chỉ số đúng theo **hai câu hỏi khác nhau**.
+To count **graded attempts**, `COUNT(*)` on `GRADED` rows gives 4. To count **distinct students with at least one graded attempt**, `COUNT(DISTINCT student_id)` gives 3. Both answer **two distinct business questions**.
 
-### 20.2. Distinct có thể tốn tài nguyên
+### 20.2. `DISTINCT` Has Resource Cost
 
-Để loại trùng, DBMS có thể dùng hash hoặc sort; chi phí phụ thuộc kích thước đầu vào, phân phối khóa và kế hoạch. Không nên thêm `DISTINCT` để «cho chắc» trong mọi câu SQL.
+Deduplication typically uses hashing or sorting proportional to input cardinality and distribution. Never sprinkle `DISTINCT` everywhere "just in case."
 
-### 20.3. Distinct trên nhiều cột
+### 20.3. `DISTINCT` Across Multiple Columns
 
 ```sql
 SELECT DISTINCT student_id, lesson_id
@@ -1173,33 +1171,33 @@ FROM submissions
 ORDER BY student_id, lesson_id;
 ```
 
-Kết quả có **4 cặp** duy nhất:
+Returns **4 unique pairs**:
 
 ```text
 (1,101), (2,101), (2,201), (3,201)
 ```
 
-Điều này khác việc đếm từng cột riêng biệt. Một số DBMS hỗ trợ `COUNT(DISTINCT col1, col2)` với cú pháp/semantics khác nhau; cách dễ hiểu và dễ kiểm tra là **đếm các cặp từ một subquery DISTINCT** nếu cần khả chuyển.
+This differs from counting distinct values per column separately. Multi-column `COUNT(DISTINCT col1, col2)` syntax varies across DBMSs; counting rows from a `DISTINCT` subquery is clearer and more portable.
 
-## 21. Báo cáo tỷ lệ hoàn thành khóa học
+## 21. Course Completion-Rate Reporting
 
-Đây là bài toán dễ kết hợp sai nhất: **mỗi khóa có nhiều bài**, **mỗi học viên tham gia nhiều khóa**, và **mỗi học viên có nhiều hàng tiến độ**.
+This report trips people up easily: **courses have many lessons**, **students take many courses**, and **students complete many lessons**.
 
-### 21.1. Xác định công thức trước
+### 21.1. Define the Formula First
 
-Với học viên `s` và khóa `c` có `L_c` bài, định nghĩa:
+For student `s` and course `c` having `L_c` lessons:
 
 \[
 \operatorname{rate}(s,c) =
 \begin{cases}
  \dfrac{\operatorname{completed}(s,c)}{L_c}, & L_c>0,\\
- \text{NULL/không áp dụng}, & L_c=0.
+ \text{NULL / not applicable}, & L_c=0.
 \end{cases}
 \]
 
-Trong đó `completed(s,c)` là số **bài thuộc khóa c** mà học viên s đã hoàn thành. Vì bảng `lesson_progress` có khóa chính `(student_id, lesson_id)`, một bài chỉ được đếm một lần trong mô hình này.
+Here `completed(s, c)` counts **lessons in course `c`** completed by student `s`. Because `lesson_progress` enforces PK `(student_id, lesson_id)`, each lesson counts at most once.
 
-### 21.2. Đếm số bài trong từng khóa
+### 21.2. Counting Lessons per Course
 
 ```sql
 SELECT
@@ -1213,9 +1211,9 @@ GROUP BY c.course_id, c.title
 ORDER BY c.course_id;
 ```
 
-Kết quả: Python 2, SQL 2, Thuật toán 1. Nếu có khóa không có bài, `COUNT(l.lesson_id)=0`.
+Result: Python 2, SQL 2, Algorithms 1. An empty course gives `COUNT(l.lesson_id) = 0`.
 
-### 21.3. Đếm số bài hoàn thành theo học viên/khóa
+### 21.3. Counting Completed Lessons per Student/Course
 
 ```sql
 SELECT
@@ -1229,7 +1227,7 @@ GROUP BY p.student_id, l.course_id
 ORDER BY p.student_id, l.course_id;
 ```
 
-Kết quả:
+Result:
 
 | student_id | course_id | completed_lessons |
 | ---: | ---: | ---: |
@@ -1239,9 +1237,9 @@ Kết quả:
 | 2 | 20 | 2 |
 | 3 | 20 | 1 |
 
-Dũng/khóa 30 **không có hàng tiến độ**, nên kết quả nhóm này **chưa có cặp (4,30)**; điều đó phải được xử lý ở bước ghép với bảng ghi danh.
+Dũng/course 30 **has zero progress rows**, so `(4, 30)` is absent here; joining back to `enrollments` restores it with `0`.
 
-### 21.4. Ghép các kết quả tổng hợp trước
+### 21.4. Joining Pre-Aggregated Subsets
 
 ```sql
 WITH totals AS (
@@ -1278,7 +1276,7 @@ LEFT JOIN completed AS d
 ORDER BY e.student_id, e.course_id;
 ```
 
-### 21.5. Kết quả dự kiến
+### 21.5. Expected Output
 
 | student_id | course_id | total_lessons | completed_lessons | completion_percent |
 | ---: | ---: | ---: | ---: | ---: |
@@ -1289,25 +1287,25 @@ ORDER BY e.student_id, e.course_id;
 | 3 | 20 | 2 | 1 | 50.0 |
 | 4 | 30 | 1 | 0 | 0.0 |
 
-### 21.6. Vì sao dùng `NULLIF`?
+### 21.6. Why `NULLIF`?
 
-`NULLIF(x, 0)` trả `NULL` nếu `x=0`. Nhờ đó một khóa **chưa có bài** không bị chia cho 0; tỷ lệ sẽ là `NULL` (không áp dụng) thay vì một con số giả. Nếu nghiệp vụ cần hiển thị 0%, phải **quyết định rõ ý nghĩa** rồi xử lý ở tầng trình bày hoặc biểu thức thích hợp.
+`NULLIF(x, 0)` returns `NULL` when `x = 0`. A course **with zero lessons** avoids division-by-zero errors and yields `NULL` (not applicable) instead of an arbitrary figure. If UI rules require `0%`, define that explicitly at the display or business tier.
 
-### 21.7. Phân biệt «hoàn thành» và «đã ghi danh»
+### 21.7. Distinguishing "Completed" from "Enrolled"
 
-Truy vấn bắt đầu từ `enrollments`, tức chỉ tính **cặp học viên–khóa học đã ghi danh**. Nếu muốn tính người học tự truy cập bài mà chưa ghi danh, cần thay định nghĩa nguồn và ràng buộc nghiệp vụ. Điều quan trọng là **nêu điều kiện thuộc tập mẫu** trước khi viết SQL.
+Starting `FROM enrollments` limits output to **enrolled pairs**. If learners can complete un-enrolled preview lessons, change source tables and business rules accordingly. Always **define population scope** before writing SQL.
 
-## 22. JOIN nhiều bảng chi tiết: bẫy đếm nhân bản
+## 22. Joining Multiple Detail Tables: The Fan-Out Trap
 
-Giả sử muốn mỗi học viên có:
+Suppose per student we want:
 
-- Số lượt ghi danh.
-- Số lượt nộp bài.
+- Enrollment count.
+- Submission count.
 
-Một truy vấn dễ viết nhưng **sai**:
+An intuitive yet **broken** query:
 
 ```sql
--- SAI: hai quan hệ một-nhiều bị nhân chéo trên cùng student.
+-- WRONG: two one-to-many tables cross-multiply per student.
 SELECT
     s.student_id,
     COUNT(e.course_id) AS enrollment_count,
@@ -1321,25 +1319,25 @@ GROUP BY s.student_id
 ORDER BY s.student_id;
 ```
 
-Với An:
+For An:
 
-- `enrollments` có 2 hàng.
-- `submissions` có 2 hàng.
-- Kết quả sau join theo student có **2 × 2 = 4 hàng**.
+- `enrollments` has 2 rows.
+- `submissions` has 2 rows.
+- Joining both on `student_id` generates **2 × 2 = 4 rows**.
 
-Truy vấn trên sẽ cho An `enrollment_count=4` và `submission_count=4` thay vì **2 và 2**.
+The query falsely reports `enrollment_count = 4` and `submission_count = 4` instead of **2 and 2**.
 
-### 22.1. Vì sao `COUNT(DISTINCT ...)` không phải giải pháp tổng quát?
+### 22.1. Why `COUNT(DISTINCT ...)` Is Not a General Fix
 
-Trong trường hợp này, `COUNT(DISTINCT e.course_id)` và `COUNT(DISTINCT sub.submission_id)` có thể sửa **hai phép đếm định danh riêng**. Nhưng:
+Here `COUNT(DISTINCT e.course_id)` and `COUNT(DISTINCT sub.submission_id)` happen to rescue **those two distinct-ID counts**. However:
 
-- Một phép `SUM(sub.points)` vẫn bị lặp theo số enrollment.
-- Việc dùng DISTINCT trên điểm số có thể xóa các điểm bằng nhau hợp lệ.
-- Càng thêm nhiều bảng chi tiết, grain càng khó suy luận.
+- `SUM(sub.points)` would still double-count across enrollments!
+- Putting `DISTINCT` inside `SUM(DISTINCT sub.points)` would wrongly collapse two submissions with identical scores.
+- Adding more child tables quickly makes reasoning about grain fragile.
 
-**Cách mạnh hơn** là tính mỗi KPI ở **grain riêng** trước rồi ghép kết quả.
+The **clean solution** aggregates each source to the **target grain** first, then joins.
 
-### 22.2. Tiền tổng hợp từng nguồn
+### 22.2. Pre-Aggregating Each Source
 
 ```sql
 WITH enrollment_counts AS (
@@ -1372,27 +1370,27 @@ ORDER BY s.student_id;
 | 3 | Chi | 1 | 1 |
 | 4 | Dũng | 1 | 0 |
 
-Mỗi CTE có **tối đa một hàng trên mỗi `student_id`**, vì vậy ghép về `students` không còn nhân bản số lượng từ các nguồn chi tiết.
+Each CTE holds **at most one row per `student_id`**, so joining to `students` never multiplies counts.
 
-### 22.3. Quy tắc grain trước JOIN
+### 22.3. Check Grain Before Every `JOIN`
 
-Với mỗi bảng/CTE sắp join, hãy ghi:
+Annotate every input before joining:
 
 ```text
-students:             1 hàng / student_id
-enrollment_counts:    0..1 hàng / student_id
-submission_counts:    0..1 hàng / student_id
+students:             1 row / student_id
+enrollment_counts:    0..1 row / student_id
+submission_counts:    0..1 row / student_id
 
-JOIN theo student_id → vẫn 1 hàng / student_id
+JOIN on student_id → still 1 row / student_id
 ```
 
-Đây là một kiểu **chứng minh bằng ràng buộc duy nhất**, thường đáng tin hơn thêm `DISTINCT` thử đến khi số hàng «trông đúng».
+This **grain-invariant proof** is far more reliable than tossing in `DISTINCT` until numbers look right.
 
-## 23. Truy vấn con và CTE: tách bài toán thành các bước
+## 23. Subqueries and CTEs: Breaking Queries into Clear Steps
 
-Khi cần một báo cáo nhiều lớp, có thể tách truy vấn thành **truy vấn con** hoặc **common table expression (CTE)** bằng `WITH`. Chúng giúp diễn tả kết quả trung gian theo **grain và hợp đồng** rõ ràng.
+Multi-stage reports benefit from **subqueries** or **common table expressions (CTEs)** via `WITH`, clarifying intermediate **grain and contracts**.
 
-### 23.1. Truy vấn con trong `FROM`
+### 23.1. Subquery in `FROM`
 
 ```sql
 SELECT
@@ -1409,9 +1407,9 @@ JOIN (
 ORDER BY c.course_id;
 ```
 
-Truy vấn con `x` có **một hàng cho mỗi course_id** có lượt ghi danh. Vì dùng `JOIN`, khóa không có enrollment sẽ bị loại; nếu muốn giữ khóa đó, thay thành `LEFT JOIN` và dùng `COALESCE` phù hợp.
+Subquery `x` holds **one row per `course_id`** with enrollments. Because of `JOIN`, empty courses are excluded; switch to `LEFT JOIN` + `COALESCE` to retain them.
 
-### 23.2. CTE tương đương về cách tổ chức logic
+### 23.2. Logically Equivalent CTE
 
 ```sql
 WITH counts AS (
@@ -1429,9 +1427,9 @@ LEFT JOIN counts AS x
 ORDER BY c.course_id;
 ```
 
-CTE giúp đặt tên cho **đơn vị tính toán**, giảm lồng ngoặc và hỗ trợ kiểm tra từng đoạn. Tuy nhiên, CTE **không tự được materialize** ở mọi DBMS/phiên bản và không bảo đảm nhanh hơn subquery; optimizer có thể inline hoặc xử lý khác tùy hệ.
+CTEs name intermediate **computational steps**, reduce deep nesting, and simplify verification. Still, CTEs **are not automatically materialized** across every DBMS/version and are not guaranteed faster than subqueries; optimizers may inline or materialize as appropriate.
 
-### 23.3. Truy vấn con trong `WHERE`
+### 23.3. Subquery in `WHERE`
 
 ```sql
 SELECT student_id, full_name
@@ -1444,9 +1442,9 @@ WHERE student_id IN (
 ORDER BY student_id;
 ```
 
-Kết quả là An, Bình, Chi. Với predicate tồn tại, `EXISTS` cũng phù hợp và thường rõ quan hệ hơn nếu có điều kiện tương quan nhiều cột.
+Result: An, Bình, Chi. For existence checks—especially multi-column links—`EXISTS` is often clearer.
 
-### 23.4. Truy vấn con vô hướng (*scalar subquery*)
+### 23.4. Scalar Subqueries
 
 ```sql
 SELECT
@@ -1461,19 +1459,19 @@ FROM students AS s
 ORDER BY s.student_id;
 ```
 
-Mỗi học viên được đếm số khóa đã ghi danh. Đây là một diễn đạt dễ đọc; optimizer có thể decorrelate hoặc thực hiện theo chiến lược khác. Với dữ liệu lớn, cần xem execution plan thay vì đoán «subquery chạy lại từng hàng nên chắc chắn chậm».
+Counts enrolled courses per student cleanly. Modern optimizers may decorrelate scalar subqueries automatically; check execution plans on large datasets rather than assuming "correlated subqueries always loop row-by-row."
 
-### 23.5. Truy vấn con trả nhiều hàng ở nơi chỉ cho phép một giá trị
+### 23.5. Subquery Returning Multiple Rows in a Scalar Position
 
-Một scalar subquery phải trả **không quá một hàng** theo hợp đồng SQL/DBMS. Nếu trả nhiều hàng, DBMS có thể báo lỗi. Đừng tự sửa bằng `LIMIT 1` khi chưa xác định **bản ghi nào có ý nghĩa** và thứ tự quyết định là gì.
+A scalar subquery must return **at most one row** per SQL rules; returning multiple raises a runtime error. Never slap `LIMIT 1` on blindly without defining **which row matters** and its tie-breaking order.
 
-## 24. Window functions: tính theo nhóm nhưng giữ các hàng chi tiết
+## 24. Window Functions: Computing Over Groups While Keeping Detail Rows
 
-`GROUP BY` thường gom nhiều hàng thành **một hàng mỗi nhóm**. **Window function** tính chỉ số trên tập hàng liên quan (*window/partition*) nhưng vẫn có thể **giữ từng hàng chi tiết**.
+`GROUP BY` collapses rows into **one row per group**. **Window functions** compute metrics across a related row partition (*window*) while **preserving every detail row**.
 
-### 24.1. So sánh hai câu hỏi
+### 24.1. Contrasting Both Questions
 
-**GROUP BY:** «mỗi học viên có bao nhiêu lượt nộp?»
+**`GROUP BY`:** "how many submissions did each student make?"
 
 ```sql
 SELECT student_id, COUNT(*) AS submissions_count
@@ -1482,7 +1480,7 @@ GROUP BY student_id
 ORDER BY student_id;
 ```
 
-**Window:** «liệt kê từng lượt nộp và kèm số lượt của chính học viên đó».
+**Window:** "list each submission alongside that student's total submission count."
 
 ```sql
 SELECT
@@ -1502,11 +1500,11 @@ ORDER BY student_id, submission_id;
 | 1004 | 2 | 201 | 2 |
 | 1005 | 3 | 201 | 1 |
 
-### 24.2. `PARTITION BY` khác `GROUP BY`
+### 24.2. `PARTITION BY` Differs from `GROUP BY`
 
-`PARTITION BY student_id` xác định **nhóm để tính window**, nhưng **không gom hàng đầu ra**. Nếu muốn một hàng mỗi student, dùng `GROUP BY` hoặc chọn hàng đại diện bằng quy tắc rõ.
+`PARTITION BY student_id` defines **the window grouping for the function**, without **collapsing output rows**. To emit one row per student, use `GROUP BY` or filter deliberately to one representative row.
 
-### 24.3. Xếp hạng trong từng nhóm
+### 24.3. Ranking Within Each Group
 
 ```sql
 SELECT
@@ -1521,19 +1519,19 @@ FROM submissions
 ORDER BY student_id, rn;
 ```
 
-`ROW_NUMBER` đánh số các lượt nộp trong mỗi student, mới nhất trước. Điều kiện `submission_id DESC` dùng làm tie-breaker nếu timestamp trùng.
+`ROW_NUMBER` numbers submissions per student newest-first, using `submission_id DESC` as a deterministic tie-breaker.
 
-### 24.4. `RANK` với `DENSE_RANK`
+### 24.4. `RANK` vs. `DENSE_RANK`
 
-Khi xếp hạng các giá trị có bằng điểm:
+When ranking ties:
 
-- `ROW_NUMBER` phân biệt từng hàng theo thứ tự đã chọn.
-- `RANK` cho các hàng bằng nhau cùng hạng và **có thể bỏ số hạng tiếp theo**.
-- `DENSE_RANK` cho các hàng bằng nhau cùng hạng nhưng **không bỏ số hạng**.
+- `ROW_NUMBER` assigns distinct consecutive numbers by ordering.
+- `RANK` gives tied rows equal rank and **skips subsequent ranks**.
+- `DENSE_RANK` gives tied rows equal rank **without gaps**.
 
-Để một kết quả ổn định, phải xác định **thứ tự đối với giá trị bằng nhau** và cách xử lý null theo bài toán.
+Always define **tie ordering** and `NULL` placement explicitly.
 
-### 24.5. Window frame với tổng lũy kế
+### 24.5. Window Frames for Running Totals
 
 ```sql
 SELECT
@@ -1549,11 +1547,11 @@ FROM submissions
 ORDER BY student_id, submitted_at, submission_id;
 ```
 
-Với An, số lũy kế theo hai lượt lần lượt là 1, 2. Ghi tường minh **`ROWS BETWEEN...`** để giảm nhầm với frame mặc định kiểu `RANGE` và các hàng đồng hạng thời gian.
+For An, running counts yield 1 then 2. Specify **`ROWS BETWEEN ...`** explicitly to avoid surprises from default `RANGE` frames when peer timestamps tie.
 
-### 24.6. Không đặt window function trực tiếp trong `WHERE`
+### 24.6. Window Functions Cannot Appear Directly in `WHERE`
 
-Theo ngữ nghĩa SQL, window functions được tính sau những bước lọc/nhóm phù hợp; muốn lọc `rn = 1`, thường cần **CTE/subquery**:
+In SQL evaluation order, window functions compute after `WHERE`/`GROUP BY`/`HAVING`. To filter `rn = 1`, wrap in a **CTE or subquery**:
 
 ```sql
 WITH ranked AS (
@@ -1574,11 +1572,11 @@ WHERE rn = 1
 ORDER BY student_id, lesson_id;
 ```
 
-## 25. «Lần nộp mới nhất» và cách tránh sai grain
+## 25. "Latest Submission" and Avoiding Grain Bugs
 
-Yêu cầu: «mỗi cặp học viên–bài học, lấy **lần nộp mới nhất**».
+Requirement: "for each student–lesson pair, fetch the **latest submission**."
 
-### 25.1. Vì sao `MAX(submitted_at)` chưa đủ?
+### 25.1. Why `MAX(submitted_at)` Alone Falls Short
 
 ```sql
 SELECT student_id, lesson_id, MAX(submitted_at) AS latest_at
@@ -1586,9 +1584,9 @@ FROM submissions
 GROUP BY student_id, lesson_id;
 ```
 
-Câu trên trả đúng **thời điểm mới nhất**, nhưng **không trả toàn bộ hàng nộp tương ứng** một cách đơn giản. Nếu có hai submission cùng timestamp, join ngược về bảng nguồn theo timestamp có thể trả **hai hàng**.
+This finds the **latest timestamp**, yet does **not directly yield all columns of that submission row**. Joining back solely on timestamp returns **two rows** whenever two attempts share the same timestamp.
 
-### 25.2. `ROW_NUMBER` với tie-breaker
+### 25.2. `ROW_NUMBER` with a Tie-Breaker
 
 ```sql
 WITH ranked AS (
@@ -1612,25 +1610,25 @@ WHERE rn = 1
 ORDER BY student_id, lesson_id;
 ```
 
-Với dữ liệu mẫu, lần mới nhất của **An, bài 101** là submission **1002** có điểm **10**.
+On sample data, the latest attempt for **(An, lesson 101)** is submission **1002** with **10** points.
 
-### 25.3. «Mới nhất» khác «điểm cao nhất»
+### 25.3. "Latest" Differs from "Highest Score"
 
-Một hệ thống có thể chọn:
+A platform might define official grades as:
 
-- Lần nộp mới nhất, kể cả đang chờ chấm.
-- Điểm cao nhất trong các lần `GRADED`.
-- Điểm của một lần nộp được giáo viên chọn làm chính thức.
+- Latest submission, even if pending.
+- Highest score among `GRADED` attempts.
+- One specific submission selected by an instructor.
 
-Không thể dùng một câu SQL duy nhất cho ba yêu cầu mà không quyết định **quy tắc nghiệp vụ**. Đặc biệt, «mới nhất» theo `submitted_at` cần tie-breaker nếu timestamp có thể trùng.
+You cannot write SQL without choosing the **business rule**. For "latest" by `submitted_at`, include a unique tie-breaker.
 
-### 25.4. Cách khác tùy PostgreSQL
+### 25.4. PostgreSQL Alternative
 
-PostgreSQL có cú pháp mở rộng `DISTINCT ON` hữu ích cho việc lấy một hàng đầu theo mỗi nhóm khi có `ORDER BY` phù hợp. Nhưng vì **không phải SQL phổ quát**, window `ROW_NUMBER` là ví dụ dễ chuyển đổi sang nhiều hệ quản trị hơn.
+PostgreSQL offers `DISTINCT ON` for fetching the first row per group under matching `ORDER BY`. Since it is **non-standard**, `ROW_NUMBER()` is far more portable across engines.
 
-## 26. Tổng hợp theo ngày/tháng và tránh nhầm với timestamp
+## 26. Daily/Monthly Grouping and Timestamp Pitfalls
 
-Yêu cầu: «đếm số lượt nộp mỗi ngày theo UTC».
+Requirement: "count submissions per UTC day."
 
 ```sql
 SELECT
@@ -1641,7 +1639,7 @@ GROUP BY (submitted_at AT TIME ZONE 'UTC')::DATE
 ORDER BY submission_day_utc;
 ```
 
-Với dữ liệu mẫu:
+Sample output:
 
 | submission_day_utc | submissions_count |
 | --- | ---: |
@@ -1649,36 +1647,36 @@ Với dữ liệu mẫu:
 | 2026-11-12 | 2 |
 | 2026-11-13 | 1 |
 
-### 26.1. Múi giờ phải là một phần của hợp đồng
+### 26.1. Timezones Are Part of the Contract
 
-Từ «hôm nay» không mang một mốc thời gian tuyệt đối cho mọi học viên trên thế giới. Với khóa học quốc tế, báo cáo có thể dùng:
+"Today" differs across learners worldwide. Global platforms specify:
 
-- Ngày UTC cho hệ thống và audit.
-- Ngày theo múi giờ của người học.
-- Ngày theo múi giờ đơn vị đào tạo.
+- UTC days for engineering/auditing.
+- Learner's local timezone.
+- Organization/school timezone.
 
-Mỗi lựa chọn có thể tạo **nhóm khác nhau** cho một sự kiện sát nửa đêm. Khi nói «theo ngày», cần ghi rõ **múi giờ và quy tắc lịch**.
+Each choice shifts **day buckets** around midnight. Whenever grouping "by day," document the **timezone and calendar rules**.
 
-### 26.2. Nhóm theo biểu thức có thể ảnh hưởng index
+### 26.2. Expression Grouping Affects Index Usage
 
-`GROUP BY (submitted_at AT TIME ZONE 'UTC')::DATE` có thể yêu cầu DB tính biểu thức cho nhiều hàng. Với dữ liệu lớn, cân nhắc **lọc khoảng thời gian trước**, index phù hợp, cột tổng hợp/materialized view hoặc expression index nếu hệ quản trị hỗ trợ.
+`GROUP BY (submitted_at AT TIME ZONE 'UTC')::DATE` evaluates an expression per row. On large tables, consider **filtering date ranges first**, expression indexes, or pre-aggregated summary tables.
 
-Không nên tự khẳng định «GROUP BY theo ngày luôn dùng index `submitted_at` nhanh nhất»; cần đọc plan và đo.
+Never assume "grouping by date automatically uses the `submitted_at` index at peak speed"—verify the plan and measure.
 
-### 26.3. Ngày không có dữ liệu không tự có hàng 0
+### 26.3. Empty Days Do Not Auto-Appear with Zero
 
-Nếu không có submission vào ngày 14/11, `GROUP BY` trên `submissions` sẽ **không sinh một hàng 14/11 với 0**. Muốn biểu đồ đầy đủ mọi ngày, cần một **bảng/calendar series** rồi `LEFT JOIN` kết quả tổng hợp vào lịch.
+If zero submissions arrive on Nov 14, `GROUP BY` on `submissions` emits **no row for Nov 14**. Complete charts require generating a **calendar table/series** and `LEFT JOIN`ing aggregated counts onto it.
 
-Trong PostgreSQL, `generate_series` có thể tạo dãy ngày theo cách phù hợp; đó là **tính năng hệ quản trị**, không phải một bảng tự có trong mọi SQL.
+PostgreSQL's `generate_series` builds date ranges conveniently, though it is an **engine-specific function** rather than universal standard SQL.
 
-## 27. Nhiều cấp tổng hợp: `ROLLUP` và `GROUPING SETS`
+## 27. Multi-Level Aggregation: `ROLLUP` and `GROUPING SETS`
 
-Một dashboard có thể cần:
+A dashboard may need:
 
-- Số lượt nộp theo học viên.
-- Tổng số lượt nộp toàn hệ thống.
+- Submission counts per student.
+- Grand total across the system.
 
-Ta có thể chạy hai truy vấn, hoặc dùng **grouping sets** nếu DBMS hỗ trợ:
+You can run two queries or use **grouping sets** where supported:
 
 ```sql
 SELECT
@@ -1688,48 +1686,48 @@ FROM submissions
 GROUP BY GROUPING SETS ((student_id), ());
 ```
 
-Kết quả về mặt logic gồm nhóm học viên 1:2, 2:2, 3:1 và một hàng **tổng 5**. Khi tổng hợp toàn cục, `student_id` ở hàng tổng có thể là `NULL`.
+Logically returns student totals (`1: 2, 2: 2, 3: 1`) plus a **grand total row of `5`** with `student_id = NULL`.
 
-### 27.1. Cần phân biệt NULL thật với hàng tổng
+### 27.1. Distinguish Real `NULL`s from Subtotal/Total Rows
 
-Nếu cột nhóm thật cũng có thể null, không thể chỉ nhìn `student_id IS NULL` mà kết luận đó là hàng tổng. Những DBMS hỗ trợ `GROUPING(...)` cung cấp cơ chế phân biệt hàng được tạo bởi tổng hợp cấp cao với giá trị null thực của nhóm.
+If a grouping column itself can be `NULL`, checking `student_id IS NULL` cannot tell a real null group from a grand total. Use `GROUPING(...)` where supported to disambiguate.
 
 ### 27.2. `ROLLUP`
 
-`ROLLUP(region, status)` theo mô hình SQL hỗ trợ có thể tạo:
+`ROLLUP(region, status)` generates hierarchical subtotals in supporting engines:
 
-- Nhóm theo `region, status`.
-- Tổng theo `region`.
-- Tổng toàn cục.
+- Groups by `(region, status)`.
+- Subtotals per `region`.
+- Grand total.
 
-Không nên lấy ví dụ này làm bằng chứng mọi DBMS hỗ trợ cùng cú pháp hoặc cùng kiểu kết quả. Với người mới, hãy hiểu thật chắc **GROUP BY thông thường** trước khi mở rộng báo cáo nhiều tầng.
+Syntax and support vary across DBMSs. Master **plain `GROUP BY`** solidly before reaching for multi-level extensions.
 
-### 27.3. Tổng của trung bình có thể sai
+### 27.3. Averaging Averages Is Wrong
 
-Nếu một vùng có 2 bài điểm 8, 10 (trung bình 9) và vùng khác có 1 bài điểm 7 (trung bình 7), **trung bình đơn giản của hai số trung bình là 8**, trong khi trung bình tất cả ba bài là `(8+10+7)/3 ≈ 8.33`.
+If Region A has 2 scores (8, 10 → avg 9) and Region B has 1 score (7 → avg 7), the **unweighted mean of averages is 8**, whereas the true mean across all 3 scores is `(8 + 10 + 7) / 3 ≈ 8.33`.
 
-Khi tổng hợp nhiều tầng, cần mang theo **tổng và số lượng** nếu muốn tính trung bình có trọng số, không lấy `AVG` của các `AVG` một cách máy móc.
+When rolling up averages across levels, carry **sums and counts** to compute weighted averages instead of averaging precomputed averages blindly.
 
-## 28. Tối ưu truy vấn: kế hoạch thực thi, chỉ mục và chi phí
+## 28. Query Optimization: Execution Plans, Indexes, and Costs
 
-SQL mô tả **kết quả muốn lấy**, còn DBMS chọn **cách tạo ra kết quả**. Một truy vấn có thể có nhiều chiến lược vật lý với chi phí khác nhau.
+SQL states **what result you want**; the DBMS chooses **how to compute it** from multiple physical strategies.
 
-### 28.1. Một số thao tác trong execution plan
+### 28.1. Common Execution-Plan Operators
 
-| Thuật ngữ | Ý nghĩa khái niệm | Khi nào có thể hữu ích |
+| Operator | Conceptual meaning | When typically useful |
 | --- | --- | --- |
-| **Sequential/Full scan** | Duyệt nhiều/trọn bảng | Bảng nhỏ hoặc cần phần lớn hàng |
-| **Index scan/seek** | Dựa trên cấu trúc index để tìm vị trí/hàng | Predicate chọn lọc, join key, range |
-| **Nested-loop join** | Với mỗi bên ngoài, tìm các hàng bên trong | Input ngoài nhỏ và lookup trong hiệu quả |
-| **Hash join** | Xây hash table cho một phía rồi dò phía còn lại | Equality join trên tập dữ liệu thích hợp |
-| **Merge join** | Ghép hai input đã được sắp theo khóa | Dữ liệu đã sắp/index phù hợp |
-| **Hash aggregate** | Gom nhóm bằng cấu trúc hash | Nhiều nhóm, đủ bộ nhớ theo plan |
-| **Sort/Group aggregate** | Sắp rồi nhóm theo khóa | Có thể tận dụng thứ tự/index phù hợp |
-| **Sort / Top-N** | Tạo thứ tự kết quả | `ORDER BY`, giới hạn trang, ranking |
+| **Sequential / Full scan** | Scans most or all table pages | Tiny tables or queries needing most rows |
+| **Index scan / seek** | Traverses index to locate keys/rows | Selective filters, join keys, narrow ranges |
+| **Nested-loop join** | Probes inner input for each outer row | Small outer input with indexed inner lookup |
+| **Hash join** | Builds hash table on one side, probes with the other | Equality joins over sizable sets |
+| **Merge join** | Streams two inputs sorted on the join key | Pre-sorted or index-ordered inputs |
+| **Hash aggregate** | Groups rows via a hash table | Many groups fitting memory budgets |
+| **Sort / Group aggregate** | Sorts then groups by key | Exploiting existing index sort order |
+| **Sort / Top-N** | Orders rows for output | `ORDER BY`, limits, rankings |
 
-Không có quy tắc «index scan luôn tốt hơn full scan». Nếu truy vấn lấy gần hết bảng, duyệt tuần tự có thể tiết kiệm công việc hơn nhiều lần truy cập ngẫu nhiên.
+There is no rule "index scans always beat full scans." Fetching 80% of a table is often cheaper sequentially than chasing random index lookups.
 
-### 28.2. `EXPLAIN` trong PostgreSQL
+### 28.2. `EXPLAIN` in PostgreSQL
 
 ```sql
 EXPLAIN
@@ -1740,13 +1738,13 @@ LEFT JOIN enrollments AS e
 GROUP BY s.student_id, s.full_name;
 ```
 
-`EXPLAIN` cho biết **kế hoạch dự kiến**. Trong PostgreSQL, `EXPLAIN ANALYZE` thực sự chạy truy vấn để đo các bước, nên cần thận trọng với **truy vấn thay đổi dữ liệu** hoặc workload production.
+`EXPLAIN` prints the **estimated plan**. `EXPLAIN ANALYZE` **actually executes the statement** to time steps—be careful with mutating statements or production workloads!
 
-Các con số estimated cost **không đơn giản là mili giây**. Phải đọc row estimates, actual rows/timing khi có, số loops, memory/spill và môi trường cache.
+Estimated cost numbers **are not milliseconds**. Read estimated vs. actual row counts, loops, memory spills, and cache state.
 
-### 28.3. Chỉ mục theo khóa join/lọc
+### 28.3. Indexes on Join and Filter Keys
 
-Ví dụ:
+Examples:
 
 ```sql
 CREATE INDEX idx_enrollments_course
@@ -1759,66 +1757,66 @@ CREATE INDEX idx_submissions_time
     ON submissions (submitted_at);
 ```
 
-Những index này là **ý tưởng lựa chọn**, không phải khuyến nghị tạo cả ba trên mọi DB sản xuất. PK đã tạo các index tương ứng theo DBMS thường gặp; những index mới còn tăng **chi phí ghi, bộ nhớ và dung lượng đĩa**.
+These illustrate **design candidates**, not advice to slap all three onto every production DB. PKs already create corresponding unique indexes in typical DBMSs; every extra index adds **write, memory, and disk cost**.
 
-### 28.4. Composite index và thứ tự cột
+### 28.4. Composite Indexes and Column Order
 
-Chỉ mục `(student_id, submitted_at DESC, submission_id DESC)` có thể hữu ích khi truy vấn **lọc theo student_id và đọc các submission theo thứ tự thời gian**. Một câu chỉ lọc riêng `submitted_at` có thể không hưởng cùng mức lợi ích từ vị trí cột thứ hai tùy DBMS và kế hoạch.
+Index `(student_id, submitted_at DESC, submission_id DESC)` helps queries **filtering by `student_id` and scanning chronologically**. A query filtering solely on `submitted_at` usually cannot exploit the second column efficiently without `student_id`, depending on engine/plan.
 
-Chọn index cần dựa vào **workload thực, selectivity, thứ tự tìm kiếm và dạng join**, không chỉ liệt kê tất cả cột vào index.
+Design indexes around **real workloads, selectivity, sort orders, and join patterns**, not every column blindly.
 
-### 28.5. Sargability: predicate có thể dùng đường tìm kiếm
+### 28.5. Sargability: Predicates That Can Use Index Searches
 
-Điều kiện trên cột:
+Range predicates directly on a column:
 
 ```sql
 WHERE submitted_at >= TIMESTAMPTZ '2026-11-01 00:00:00+00'
   AND submitted_at <  TIMESTAMPTZ '2026-12-01 00:00:00+00'
 ```
 
-thường dễ cho optimizer xem xét range scan hơn điều kiện tính hàm trên **mỗi giá trị cột** rồi so với một ngày, nếu chỉ mục phù hợp và không có expression index. Nhưng việc index có được chọn hay không vẫn phụ thuộc cardinality/cost.
+let optimizers evaluate index range scans directly, unlike wrapping every row value in a function without an expression index. Whether an index actually wins still depends on cardinality and cost.
 
-### 28.6. Số hàng ước lượng sai và join plan
+### 28.6. Bad Row Estimates and Poor Join Plans
 
-Optimizer dự đoán số hàng sau lọc/join bằng **thống kê dữ liệu**. Nếu phân phối khóa thay đổi mạnh, các row estimates có thể sai và kế hoạch có thể kém.
+Optimizers estimate row counts from **table statistics**. Skewed distributions produce stale estimates and bad plans.
 
-Khi tối ưu nên kiểm tra:
+Optimization checklist:
 
-1. Truy vấn có đúng ngữ nghĩa không?
-2. Số hàng sau mỗi join có nở ngoài dự kiến không?
-3. Statistics/index có phù hợp và được cập nhật không?
-4. Có sort/hash spill do thiếu bộ nhớ không?
-5. DB đang chờ I/O, lock hay CPU?
+1. Is the query semantically right?
+2. Do row counts blow up unexpectedly after any join?
+3. Are indexes and statistics fresh and suitable?
+4. Do sorts or hashes spill to disk from tight memory?
+5. Is the DB bottlenecked on I/O, locks, or CPU?
 
-Không tối ưu một câu SQL **đếm sai** thành «nhanh hơn» trước khi sửa đúng kết quả.
+Never make a query **faster at computing the wrong number** before fixing correctness.
 
-### 28.7. Độ phức tạp lý thuyết và thực tế
+### 28.7. Theoretical vs. Practical Complexity
 
-Một nested-loop join ngây thơ giữa hai tập `m` và `n` có thể phải kiểm tra tới `O(mn)` cặp. Hash join theo mô hình hợp lệ có thể có chi phí xây/dò gần `O(m+n)` kỳ vọng cho một số equality joins, đổi lại cần bộ nhớ và xử lý collision/spill.
+A naive nested-loop join over sets `m` and `n` inspects up to `O(mn)` pairs. Hash joins often achieve roughly `O(m + n)` expected work on equality joins given enough RAM, trading off memory and hash-spill costs.
 
-Chi phí thực tế còn phụ thuộc **disk/page I/O, cache, phân bố khóa, parallelism và index**, nên Big-O giúp hiểu tăng trưởng nhưng chưa đủ dự đoán độ trễ production.
+Real latency also depends on **page I/O, caches, data skew, parallelism, and indexes**—Big-O shows scaling trends rather than predicting exact production milliseconds.
 
-## 29. Giao dịch và tính nhất quán của báo cáo
+## 29. Transactions and Report Consistency
 
-Khi dữ liệu đang được cập nhật đồng thời, hai phép `SELECT` liên tiếp có thể không nhìn thấy cùng một trạng thái.
+Under concurrent writes, two consecutive `SELECT`s can see two different database states.
 
-### 29.1. Ví dụ báo cáo hai bước
+### 29.1. Two-Step Dashboard Example
 
 ```text
-Thời điểm 1: đọc tổng số enrollment = 6.
-Thời điểm 2: người dùng ghi danh thêm một khóa và transaction commit.
-Thời điểm 3: đọc phân bổ theo khóa, tổng bằng 7.
+Time 1: read total enrollments = 6.
+Time 2: a user enrolls in another course and commits.
+Time 3: read per-course breakdown; rows sum to 7.
 ```
 
-Nếu hai kết quả được ghép thành cùng dashboard mà không xác định snapshot, số tổng và số chi tiết có thể **không khớp**. Điều này không nhất thiết là lỗi SQL syntax; đó có thể là sự khác nhau về **thời điểm quan sát**.
+Combining both on one dashboard without snapshot isolation makes totals **disagree with details**. That is not an SQL syntax bug—it is **observing two different timestamps**.
 
-### 29.2. Isolation level
+### 29.2. Isolation Levels
 
-Những mức cô lập như **READ COMMITTED, REPEATABLE READ, SERIALIZABLE** được các DBMS triển khai theo những cơ chế/quy tắc cụ thể. Có hệ dùng MVCC để cung cấp snapshot; một số thao tác vẫn có đặc điểm locking riêng.
+**READ COMMITTED, REPEATABLE READ, SERIALIZABLE** follow engine-specific rules (e.g., MVCC snapshots vs. locking nuances).
 
-**Không nên coi mọi DBMS có cùng hành vi của các mức isolation chỉ vì cùng tên**. Khi yêu cầu «báo cáo nhất quán ở một thời điểm», cần đọc hợp đồng của hệ quản trị đang dùng và thiết kế giao dịch phù hợp.
+**Never assume identical isolation level names behave identically across DBMSs.** Read your engine's documentation when point-in-time consistency is required.
 
-### 29.3. Một transaction read-only trong PostgreSQL
+### 29.3. Read-Only Snapshot Transaction in PostgreSQL
 
 ```sql
 BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;
@@ -1833,37 +1831,37 @@ ORDER BY course_id;
 COMMIT;
 ```
 
-Trong PostgreSQL, giao dịch `REPEATABLE READ` sử dụng snapshot nhất quán theo mô hình MVCC để những câu đọc thích hợp trong cùng transaction nhìn thấy một tập dữ liệu ổn định. Đoạn mã **minh họa cách nêu yêu cầu snapshot**, không phải lời khuyên luôn giữ transaction đọc dài trong production.
+In PostgreSQL, `REPEATABLE READ` uses a consistent MVCC snapshot so both reads observe the same committed instant. This **illustrates requesting snapshot consistency**, not advice to keep long-running read transactions open needlessly in production.
 
-### 29.4. Dữ liệu replicate hoặc cache có thể trễ
+### 29.4. Replicas and Caches Can Lag
 
-Nếu một dashboard đọc từ **read replica** bất đồng bộ, dữ liệu có thể chậm hơn primary. Một giao dịch trên replica không tự đảm bảo nó đã nhận mọi commit mới nhất.
+Reading dashboards from an asynchronous **read replica** may trail the primary. Starting a transaction on a lagging replica does not fetch un-replicated primary commits.
 
-Khi nghiệp vụ cần **read-after-write**, hệ thống phải chọn đường đọc/phương án đồng bộ phù hợp, không chỉ chỉnh SQL query.
+When **read-after-write** freshness is required, pick an appropriate read route or sync policy rather than tweaking SQL alone.
 
-### 29.5. Báo cáo lớn và thời gian giữ snapshot
+### 29.5. Long Reports and Snapshot Retention
 
-Một truy vấn/transaction lâu có thể giữ tài nguyên, tăng áp lực lưu phiên bản và ảnh hưởng vận hành tùy DBMS. Cần đo và chọn phạm vi snapshot phù hợp; đôi khi một bảng số liệu tổng hợp được duy trì theo giao dịch sẽ hiệu quả hơn chạy lại nhiều join lớn cho mỗi request.
+Long snapshot transactions hold old row versions and resources, adding operational pressure. Pick tight snapshot scopes—or maintain transactionally updated summary tables instead of running massive live joins per page load.
 
-## 30. An toàn truy vấn: SQL injection và phân quyền
+## 30. Query Safety: SQL Injection and Authorization
 
-Một truy vấn đúng phép toán vẫn nguy hiểm nếu xây bằng cách **nối trực tiếp dữ liệu người dùng vào chuỗi SQL**.
+An accurate query becomes dangerous if built by **concatenating user input directly into SQL strings**.
 
-### 30.1. Mẫu sai
+### 30.1. Unsafe Pattern
 
 ```python
-# KHÔNG DÙNG: dữ liệu untrusted được ghép vào câu SQL.
+# DO NOT USE: untrusted input concatenated into SQL.
 student_id = user_input
 query = "SELECT * FROM students WHERE student_id = " + student_id
 ```
 
-Nếu `user_input` không được ràng buộc đúng, câu SQL có thể bị thay đổi cấu trúc. Không giải quyết SQL injection chỉ bằng cách thêm dấu nháy thủ công.
+Unconstrained `user_input` can alter SQL syntax arbitrarily. Never try fixing SQL injection by manually escaping quotes.
 
-### 30.2. Parameterized query
+### 30.2. Parameterized Queries
 
 ```python
-# Ví dụ với driver Python theo phong cách paramstyle %s
-# như psycopg; kết nối cursor đã được tạo theo quyền phù hợp.
+# Example with a Python driver using %s paramstyle such as psycopg;
+# cursor is already opened under least-privilege permissions.
 cursor.execute(
     """
     SELECT student_id, full_name
@@ -1875,35 +1873,35 @@ cursor.execute(
 rows = cursor.fetchall()
 ```
 
-Driver truyền tham số như **giá trị**, tách khỏi cấu trúc câu SQL theo API của nó. Dấu placeholder thay đổi theo driver (`%s`, `?`, `:name`...), vì vậy không sao chép nguyên sang mọi thư viện.
+Drivers pass parameters as **bound values**, separate from SQL syntax. Placeholder syntax varies (`%s`, `?`, `:name`), so match your specific driver.
 
-### 30.3. Không phải placeholder thay được tên cột/bảng
+### 30.3. Placeholders Cannot Substitute Column or Table Names
 
-Tham số giá trị thường **không dùng để thay identifier** như tên bảng hoặc hướng sắp xếp `ASC/DESC`. Nếu API cho phép người dùng chọn cột, phải đối chiếu **allowlist của các tên cột hợp lệ** rồi xây câu SQL bằng cơ chế quote identifier an toàn do driver cung cấp khi cần.
+Value parameters **cannot replace SQL identifiers** like table names or `ASC/DESC`. When letting users choose sort columns, match against a strict **allowlist of valid identifiers** and use driver-provided safe identifier quoting where supported.
 
-### 30.4. Phân quyền dữ liệu không đến từ bộ lọc giao diện
+### 30.4. UI Filters Are Not Authorization
 
-Nếu API nhận `student_id` từ trình duyệt rồi truy vấn bảng `submissions`, không được coi việc có `WHERE student_id = :requested_id` là đủ khi người dùng có thể yêu cầu ID người khác. Cần kiểm tra **user identity/authorization** và ranh giới tenant ở tầng phù hợp.
+If an API accepts `student_id` from a browser and queries `submissions`, `WHERE student_id = :requested_id` does not stop a user from passing someone else's ID. Verify **caller identity, permissions, and tenant boundaries** on the backend.
 
-Một số DBMS có cơ chế như row-level security; dù dùng hay không, **tính đúng truy vấn** và **quyền ai được xem kết quả** là hai hợp đồng phải được bảo vệ.
+Some DBMSs also offer row-level security; either way, **query correctness** and **caller authorization** are both mandatory contracts.
 
-### 30.5. Giới hạn tài nguyên
+### 30.5. Resource Limits
 
-API tìm kiếm nên có:
+Reporting/search APIs need:
 
-- Giới hạn trang/kích thước kết quả.
-- Deadline hoặc statement timeout phù hợp.
-- Chính sách filter/sort được phép.
-- Giám sát query chậm và tránh trả mọi cột nhạy cảm.
-- Cơ chế chống lạm dụng/tải quá mức.
+- Page-size and total-result caps.
+- Request deadlines and statement timeouts.
+- Allowlisted filters and sorts.
+- Slow-query monitoring and omitting sensitive columns.
+- Abuse and rate-limit protections.
 
-Không để một người dùng yêu cầu báo cáo `CROSS JOIN` khổng lồ hoặc truy vấn không giới hạn làm nghẽn DB dùng chung.
+Never let one caller trigger a runaway `CROSS JOIN` or unbounded export that starves a shared DB.
 
-## 31. Xây API báo cáo hoàn thành đúng ngữ nghĩa
+## 31. Building a Semantically Accurate Completion Report API
 
-Ví dụ yêu cầu: «API trả danh sách các khóa học học viên đã ghi danh cùng tổng bài, số bài hoàn thành và tỷ lệ».
+Requirement: "API returns enrolled courses for a student with total lessons, completed lessons, and completion percentage."
 
-### 31.1. Hợp đồng dữ liệu đầu ra
+### 31.1. Output Data Contract
 
 ```json
 {
@@ -1925,56 +1923,56 @@ Ví dụ yêu cầu: «API trả danh sách các khóa học học viên đã gh
 }
 ```
 
-Đây là **đầu ra minh họa** của logic SQL ở mục 21, không phải response đã gọi từ dịch vụ thật.
+This is an **illustrative JSON shape** matching section 21's SQL logic, not a live service response.
 
-### 31.2. Các quyết định nghiệp vụ cần ghi
+### 31.2. Business Decisions to Document Explicitly
 
-1. Tỷ lệ tính trên toàn bộ bài hay chỉ bài đã mở?
-2. Thế nào là «hoàn thành» nếu bài học có trạng thái pass/fail nhiều lần?
-3. Nếu khóa chưa có bài, tỷ lệ là `NULL`/«chưa áp dụng» hay 0?
-4. Có loại bài đã bị xóa/ẩn khỏi mẫu số không?
-5. Học viên chưa ghi danh có xuất hiện không?
-6. Dữ liệu phải đọc **ngay sau commit** hay được phép trễ?
-7. Có giới hạn quyền cho học viên xem khóa của người khác không?
+1. Is the denominator all lessons or only published/unlocked lessons?
+2. What counts as "completed" if lessons allow pass/fail retries?
+3. If a course has zero lessons, is percentage `NULL` / "N/A" or `0`?
+4. Are archived/hidden lessons excluded from the denominator?
+5. Should un-enrolled students appear?
+6. Must reads reflect **immediate post-commit** state or tolerate slight lag?
+7. Are students blocked from viewing other students' course progress?
 
-SQL **không tự quyết định** các quy tắc đó. Khi đề bài không rõ, hai câu SQL khác nhau có thể cùng chạy chính xác nhưng trả **hai chỉ số khác nghĩa**.
+SQL **cannot guess** these policies. When specs are vague, two valid SQL queries return **two different metrics**.
 
-### 31.3. Không dùng kết quả GROUP BY làm thứ tự hiển thị
+### 31.3. Never Rely on `GROUP BY` Output Order for Display
 
-Truy vấn báo cáo cần có `ORDER BY c.title, c.course_id` hoặc một thứ tự nghiệp vụ được chỉ định. Thứ tự nhóm do hash/sort aggregate trong execution plan **không phải API contract**.
+Add explicit `ORDER BY c.title, c.course_id` or a defined business ordering. Hash/sort aggregate order in execution plans **is not an API contract**.
 
-### 31.4. Dữ liệu lớn: tránh N+1 query
+### 31.4. Large Datasets: Avoid N+1 Queries
 
-Một cách kém hiệu quả là:
+Inefficient pattern:
 
 ```text
-1 truy vấn lấy 100 khóa
-→ 100 truy vấn đếm bài mỗi khóa
-→ 100 truy vấn đếm bài hoàn thành mỗi khóa
+1 query fetches 100 courses
+→ 100 queries count lessons per course
+→ 100 queries count completed lessons per course
 ```
 
-Đây là một dạng **N+1** hoặc hơn, có thể tăng đáng kể round trips tới DB. Tùy workload, truy vấn tổng hợp/CTE theo tập khóa có thể giảm số lượt gọi. Tuy nhiên, một truy vấn khổng lồ với JOIN sai cũng có thể tệ; cần thiết kế đúng grain và **đo trên workload thực**.
+This creates **N+1 (or 2N+1) round-trips**. Depending on workload, set-based CTE aggregations collapse round-trips cleanly. Still verify grain and **benchmark on real data** rather than assuming one massive broken join is automatically faster.
 
-### 31.5. Cache kết quả tổng hợp
+### 31.5. Caching Aggregated Results
 
-Một dashboard truy cập thường xuyên có thể cache số liệu, nhưng phải chọn:
+Frequently viewed dashboards may cache aggregates, provided you define:
 
-- Cache key gồm những ranh giới nào (student, course, quyền, version)?
-- TTL và invalidation khi có lượt hoàn thành mới?
-- Có thể trả dữ liệu hơi cũ không?
-- Cache có giữ dữ liệu không được phép của tenant khác không?
+- Cache key dimensions (student, course, role/permissions, version).
+- TTL and invalidation on new completions.
+- Acceptable bounded staleness.
+- Tenant isolation preventing cross-tenant cache leaks.
 
-Tính bền của DB và độ tươi của cache là **hai đặc tính riêng**; không được xem một response nhanh như chứng minh nó mới nhất.
+DB durability and cache freshness are **separate properties**; a fast cached response never proves it reflects the latest commit.
 
-## 32. Quy trình chẩn đoán một báo cáo SQL sai
+## 32. Workflow for Diagnosing a Broken SQL Report
 
-Khi dashboard hiển thị «4 lượt ghi danh» cho An dù dữ liệu chỉ có 2, hãy điều tra theo thứ tự:
+When a dashboard shows "4 enrollments" for An despite only 2 existing in `enrollments`, diagnose step by step:
 
-### 32.1. Xác định chỉ số thực sự
+### 32.1. State the Exact Metric Definition
 
-Viết thành lời: «Mỗi học viên, đếm **những cặp học viên–khóa học** khác nhau trong `enrollments`». Không dùng từ chung chung «số khóa» nếu bảng có thể lưu lịch sử ghi danh/hủy ghi danh theo nhiều bản ghi.
+Write plainly: "Per student, count **distinct student–course pairs** in `enrollments`." Avoid vague phrasing like "number of courses" if enrollments store multiple historical statuses.
 
-### 32.2. Kiểm tra dữ liệu nguồn riêng lẻ
+### 32.2. Inspect Source Tables Individually
 
 ```sql
 SELECT *
@@ -1988,9 +1986,9 @@ WHERE student_id = 1
 ORDER BY submission_id;
 ```
 
-Trong mẫu, mỗi bảng có **2 hàng** cho An.
+In our dataset, An has **2 rows** in each table.
 
-### 32.3. Đếm hàng sau từng bước JOIN
+### 32.3. Inspect Row Counts After Each `JOIN`
 
 ```sql
 SELECT
@@ -2003,54 +2001,54 @@ WHERE e.student_id = 1
 ORDER BY e.course_id, sub.submission_id;
 ```
 
-Kết quả có bốn cặp:
+Four pairs appear:
 
 ```text
 (10,1001), (10,1002),
 (20,1001), (20,1002)
 ```
 
-Trên dữ liệu, phép join **không gắn submission với một course cụ thể**, nên cùng một submission được ghép với mọi enrollment của An. Nếu mục tiêu chỉ là hai KPI độc lập, hãy **tổng hợp trước theo student**.
+Joining solely on `student_id` paired every submission with every enrollment of An. When computing two independent per-student KPIs, **pre-aggregate each by student first**.
 
-### 32.4. Kiểm tra kiểu JOIN và vị trí predicate
+### 32.4. Check Join Types and Predicate Placement
 
-Một `LEFT JOIN` bị thêm điều kiện phía phải trong `WHERE` có thể làm khóa không có bài **biến mất**. Kiểm tra điều kiện đó cần lọc cặp phù hợp hay cần lọc hàng đầu ra.
+A `LEFT JOIN` with a right-side filter in `WHERE` silently drops unmatched left rows. Verify whether the predicate belongs in `ON` or `WHERE`.
 
-### 32.5. Kiểm tra `NULL` và phép đếm
+### 32.5. Audit `NULL`s and Counting Rules
 
-- `COUNT(*)` đếm cả hàng null-padded của outer join.
-- `COUNT(points)` bỏ bài đang chờ chấm.
-- `AVG(points)` bỏ null, không chia cho số submission tổng.
-- `NOT IN` có thể có UNKNOWN khi tập vế phải chứa null.
+- `COUNT(*)` counts NULL-padded unmatched outer-join rows.
+- `COUNT(points)` skips ungraded rows.
+- `AVG(points)` drops nulls from the denominator.
+- `NOT IN` turns `UNKNOWN` if any `NULL` sits on the right-hand side.
 
-### 32.6. Kiểm tra thời gian và snapshot
+### 32.6. Check Timing and Snapshots
 
-Nếu kết quả lúc đúng lúc sai:
+If numbers fluctuate inconsistently:
 
-- Có transaction khác đang ghi không?
-- Các truy vấn báo cáo có cùng snapshot không?
-- Có read replica trễ hay cache cũ không?
-- Múi giờ và khoảng ngày đang tính có đúng không?
+- Are concurrent transactions committing in between?
+- Do dashboard sub-queries share a single snapshot?
+- Is a read replica or cache lagging?
+- Are timezones and date ranges aligned?
 
-### 32.7. Chỉ tối ưu sau khi kết quả đúng
+### 32.7. Optimize Only After Correctness Holds
 
-Sau khi tìm đúng nguyên nhân, mới dùng plan, index và benchmark. **Index không sửa một phép JOIN sai quan hệ**, cũng không sửa một phép chia nhầm mẫu số.
+Once the root cause is fixed, tune plans, indexes, and benchmarks. **An index never fixes a fan-out join bug** or a wrong denominator.
 
-## 33. Bài tập tự luyện kèm đáp án gợi ý
+## 33. Self-Practice Exercises with Suggested Answers
 
-Các bài tập dùng **sáu bảng và dữ liệu mẫu ở mục 2**, trừ khi đề nêu tình huống giả định khác. Hãy tự dự đoán kết quả trước khi đọc đáp án; đặc biệt chú ý **grain, NULL, số hàng và thứ tự**.
+Exercises use **section 2's six tables and sample data** unless noted otherwise. Predict outcomes first, watching **grain, `NULL`, row counts, and ordering**.
 
-### Bài 1 — Khóa và grain
+### Exercise 1 — Keys and Grain
 
-Một hàng `lesson_progress` đại diện cho điều gì? Vì sao khóa chính `(student_id, lesson_id)` hữu ích khi đếm số bài đã hoàn thành?
+What does one row in `lesson_progress` represent? Why does PK `(student_id, lesson_id)` help when counting completed lessons?
 
-**Đáp án:** một cặp học viên–bài học đã hoàn thành theo dữ liệu hiện hành. Khóa ghép ngăn một cặp được ghi lặp trong bảng, giúp `COUNT(*)` theo student/course có ý nghĩa đếm bài duy nhất, miễn các quy tắc nghiệp vụ còn lại được duy trì đúng.
+**Answer:** one completed student–lesson pair in current state. The composite PK prevents duplicate completion rows per pair, ensuring `COUNT(*)` per student/course counts distinct lessons cleanly when other domain rules hold.
 
-### Bài 2 — `SELECT` và thứ tự
+### Exercise 2 — `SELECT` and Ordering
 
-`SELECT full_name FROM students;` có bảo đảm trả lần lượt An, Bình, Chi, Dũng không? Muốn thứ tự theo ID cần viết gì?
+Does `SELECT full_name FROM students;` guarantee returning An, Bình, Chi, Dũng in that order? What must you add to sort by ID?
 
-**Đáp án:** không có `ORDER BY` thì không được dựa vào thứ tự; dùng:
+**Answer:** without `ORDER BY`, order is never guaranteed; write:
 
 ```sql
 SELECT full_name
@@ -2058,17 +2056,17 @@ FROM students
 ORDER BY student_id;
 ```
 
-### Bài 3 — Đa tập và `DISTINCT`
+### Exercise 3 — Multisets and `DISTINCT`
 
-`SELECT region FROM students` trả mấy hàng? `SELECT DISTINCT region FROM students` trả mấy giá trị?
+How many rows does `SELECT region FROM students` return? How many does `SELECT DISTINCT region FROM students` return?
 
-**Đáp án:** câu đầu 4 hàng, `TP.HCM` xuất hiện hai lần; câu sau 3 vùng khác nhau.
+**Answer:** 4 rows (`TP.HCM` appears twice); the second returns 3 distinct regions.
 
-### Bài 4 — Lọc điều kiện điểm
+### Exercise 4 — Filtering Scores
 
-Liệt kê ID những submission đã chấm và có điểm ít nhất 8. Viết predicate.
+List IDs of graded submissions scoring at least 8. Write the predicate.
 
-**Đáp án:**
+**Answer:**
 
 ```sql
 SELECT submission_id
@@ -2077,44 +2075,44 @@ WHERE status = 'GRADED' AND points >= 8
 ORDER BY submission_id;
 ```
 
-Kết quả: **1001, 1002, 1005**.
+Output: **1001, 1002, 1005**.
 
-### Bài 5 — `AND` và `OR`
+### Exercise 5 — `AND` and `OR`
 
-Bạn muốn lấy (bài đã chấm điểm ít nhất 9) **hoặc** (mọi bài đang chờ chấm). Vì sao cần ngoặc?
+Fetch (graded submissions scoring at least 9) **or** (all pending submissions). Why use parentheses?
 
-**Đáp án:** ngoặc chỉ rõ hai nhóm điều kiện:
+**Answer:** parentheses clarify the two condition groups:
 
 ```sql
 WHERE (status = 'GRADED' AND points >= 9)
    OR status = 'PENDING'
 ```
 
-Trong mẫu có 1002, 1004, 1005. Khi chỉnh predicate, không nên phụ thuộc vào trí nhớ về độ ưu tiên toán tử.
+Matches 1002, 1004, 1005. Never rely on operator precedence memory during future edits.
 
-### Bài 6 — `NULL`
+### Exercise 6 — `NULL`
 
-Vì sao `WHERE points = NULL` không tìm được bài 1004? Cách đúng?
+Why does `WHERE points = NULL` miss submission 1004? What is right?
 
-**Đáp án:** so sánh `= NULL` cho UNKNOWN; dùng `WHERE points IS NULL`.
+**Answer:** `= NULL` yields `UNKNOWN`; use `WHERE points IS NULL`.
 
-### Bài 7 — `COUNT`
+### Exercise 7 — `COUNT`
 
-Đoán `COUNT(*)` và `COUNT(points)` của `submissions`.
+Predict `COUNT(*)` and `COUNT(points)` on `submissions`.
 
-**Đáp án:** 5 và 4; hàng 1004 có `points=NULL` nên chỉ bị loại khỏi `COUNT(points)`.
+**Answer:** 5 and 4; row 1004 has `points=NULL`, excluded from `COUNT(points)`.
 
-### Bài 8 — `AVG` và dữ liệu thiếu
+### Exercise 8 — `AVG` and Missing Values
 
-Điểm của các submission đã chấm là 8, 10, 7, 9. `AVG(points)` trên toàn bảng trả gì?
+Graded submission points are 8, 10, 7, 9. What does `AVG(points)` across `submissions` return?
 
-**Đáp án:** `(8+10+7+9)/4=8.5`. Hàng null không nằm trong mẫu số; nếu thay null bằng 0 sẽ đổi định nghĩa thống kê.
+**Answer:** `(8 + 10 + 7 + 9) / 4 = 8.5`. The null row is excluded from the denominator; substituting 0 changes the metric definition.
 
-### Bài 9 — Nhóm theo khóa học
+### Exercise 9 — Grouping by Course
 
-Viết SQL đếm số lượt ghi danh của mỗi khóa, kết quả bao nhiêu?
+Write SQL counting enrollments per course and state the numbers.
 
-**Đáp án:**
+**Answer:**
 
 ```sql
 SELECT course_id, COUNT(*) AS n
@@ -2123,25 +2121,25 @@ GROUP BY course_id
 ORDER BY course_id;
 ```
 
-Khóa 10:2, khóa 20:3, khóa 30:1.
+Course 10: 2, course 20: 3, course 30: 1.
 
-### Bài 10 — `HAVING`
+### Exercise 10 — `HAVING`
 
-Chỉ giữ những khóa có ít nhất 2 học viên. Vì sao không đặt `COUNT(*) >= 2` trong `WHERE`?
+Keep only courses with at least 2 students. Why can't `COUNT(*) >= 2` go in `WHERE`?
 
-**Đáp án:** `WHERE` lọc hàng trước nhóm; `HAVING` lọc kết quả sau tổng hợp. Các khóa thỏa là **10 và 20**.
+**Answer:** `WHERE` filters input rows prior to grouping; `HAVING` filters groups afterward. Matching courses: **10 and 20**.
 
-### Bài 11 — Đếm khóa không có học viên
+### Exercise 11 — Counting Courses with Zero Students
 
-Giả sử thêm khóa 40 chưa có enrollment. Với `courses LEFT JOIN enrollments`, `COUNT(*)` và `COUNT(e.student_id)` trả bao nhiêu cho khóa 40?
+Suppose empty course 40 is added. Under `courses LEFT JOIN enrollments`, what do `COUNT(*)` and `COUNT(e.student_id)` return for course 40?
 
-**Đáp án:** `COUNT(*)=1` vì có hàng trái null-padded; `COUNT(e.student_id)=0` vì không có đối tác phía phải.
+**Answer:** `COUNT(*) = 1` (the NULL-padded left row); `COUNT(e.student_id) = 0` (no non-null right match).
 
-### Bài 12 — `ON` so với `WHERE`
+### Exercise 12 — `ON` vs. `WHERE`
 
-Muốn hiện **mọi khóa** và cột ID học viên **1** nếu An ghi danh, nếu không thì null. Đặt `e.student_id=1` ở đâu?
+Show **all courses** alongside student ID **1** if An enrolled, else `NULL`. Where does `e.student_id = 1` belong?
 
-**Đáp án:** đặt điều kiện ở `ON` của `LEFT JOIN`:
+**Answer:** inside the `LEFT JOIN`'s `ON` clause:
 
 ```sql
 SELECT c.course_id, e.student_id
@@ -2152,35 +2150,35 @@ LEFT JOIN enrollments AS e
 ORDER BY c.course_id;
 ```
 
-Kết quả: `(10,1), (20,1), (30,NULL)`. Đặt `e.student_id=1` trong `WHERE` sẽ loại khóa 30.
+Result: `(10, 1), (20, 1), (30, NULL)`. Putting `e.student_id = 1` in `WHERE` drops course 30.
 
-### Bài 13 — Inner join và hàng không khớp
+### Exercise 13 — Inner Joins Drop Unmatched Rows
 
-Nếu khóa 40 không có enrollment, nó có xuất hiện trong `courses INNER JOIN enrollments` không?
+If course 40 has zero enrollments, does it appear in `courses INNER JOIN enrollments`?
 
-**Đáp án:** không. Inner join chỉ giữ các cặp thỏa điều kiện nối.
+**Answer:** no. Inner joins emit only matched pairs.
 
-### Bài 14 — `FULL OUTER JOIN`
+### Exercise 14 — `FULL OUTER JOIN`
 
-Tập học viên học Python là {1,2}, tập học viên học SQL là {1,2,3}. Full join theo ID trả mấy cặp kết quả?
+Python students `{1, 2}` and SQL students `{1, 2, 3}`. How many pairs does a full join on ID return?
 
-**Đáp án:** 3 cặp: `(1,1), (2,2), (NULL,3)`. Dũng không ở tập nào nên không xuất hiện.
+**Answer:** 3 pairs: `(1, 1), (2, 2), (NULL, 3)`. Dũng sits in neither set and stays absent.
 
-### Bài 15 — `CROSS JOIN`
+### Exercise 15 — `CROSS JOIN`
 
-Có 4 học viên và 3 khóa. Cross join toàn bộ tạo bao nhiêu cặp?
+With 4 students and 3 courses, how many pairs does a full cross join emit?
 
-**Đáp án:** `4×3=12` cặp, vì lấy tích Descartes của hai tập hàng.
+**Answer:** `4 × 3 = 12` pairs (the Cartesian product).
 
-### Bài 16 — Semi-join
+### Exercise 16 — Semi-Join
 
-Liệt kê học viên **có ít nhất một enrollment ở khóa SQL** bằng `EXISTS`. Kết quả?
+List students with **at least one enrollment in SQL** using `EXISTS`. Output?
 
-**Đáp án:** An, Bình, Chi. `EXISTS` hỏi về sự tồn tại nên không nhân bản học viên theo số hàng khớp.
+**Answer:** An, Bình, Chi. `EXISTS` tests existence without multiplying student rows across matches.
 
-### Bài 17 — Anti-join
+### Exercise 17 — Anti-Join
 
-Tìm học viên chưa hoàn thành bất kỳ bài nào. Dùng `NOT EXISTS`:
+Find students who have completed zero lessons using `NOT EXISTS`:
 
 ```sql
 SELECT student_id
@@ -2192,144 +2190,144 @@ WHERE NOT EXISTS (
 );
 ```
 
-**Đáp án:** `student_id=4`, tức Dũng.
+**Answer:** `student_id = 4` (Dũng).
 
-### Bài 18 — `NOT IN` và null
+### Exercise 18 — `NOT IN` and `NULL`
 
-Vì sao `SELECT 4 WHERE 4 NOT IN (1, NULL)` không trả 4?
+Why does `SELECT 4 WHERE 4 NOT IN (1, NULL)` fail to return 4?
 
-**Đáp án:** phần so sánh với `NULL` dẫn tới UNKNOWN; toàn predicate không thành TRUE nên `WHERE` loại hàng. Khi có khả năng null, dùng `NOT EXISTS` theo quan hệ thích hợp hoặc xử lý null có chủ đích.
+**Answer:** comparing with `NULL` yields `UNKNOWN`, preventing the predicate from evaluating `TRUE`, so `WHERE` filters out the row. When nulls may appear, use `NOT EXISTS` or handle `NULL`s explicitly.
 
-### Bài 19 — Fan-out multiplication
+### Exercise 19 — Fan-Out Multiplication
 
-An có 2 enrollment và 2 submission. Join cả hai bảng chi tiết chỉ qua `student_id` tạo bao nhiêu hàng cho An? `COUNT(e.course_id)` và `COUNT(submission_id)` sai thế nào?
+An has 2 enrollments and 2 submissions. Joining both detail tables directly on `student_id` emits how many rows for An? How do `COUNT(e.course_id)` and `COUNT(submission_id)` break?
 
-**Đáp án:** tạo `2×2=4` hàng. Mỗi phép đếm đều có thể trả 4 thay vì 2. Tiền tổng hợp từng nguồn theo student rồi ghép.
+**Answer:** `2 × 2 = 4` rows, causing both counts to falsely output 4 instead of 2. Pre-aggregate each source by student before joining.
 
-### Bài 20 — Tỷ lệ hoàn thành
+### Exercise 20 — Completion Rates
 
-Theo dữ liệu mẫu, tính `completed/total` cho cặp (Bình, SQL), (Chi, SQL) và (Dũng, Thuật toán).
+From sample data, compute `completed / total` for `(Bình, SQL)`, `(Chi, SQL)`, and `(Dũng, Algorithms)`.
 
-**Đáp án:** Bình `2/2=100%`, Chi `1/2=50%`, Dũng `0/1=0%`.
+**Answer:** Bình `2/2 = 100%`, Chi `1/2 = 50%`, Dũng `0/1 = 0%`.
 
-### Bài 21 — Khóa không có bài
+### Exercise 21 — Empty Courses
 
-Nếu một khóa mới chưa có `lessons`, nên trả tỷ lệ học viên hoàn thành là 100%, 0% hay NULL?
+If a new course has zero `lessons`, should completion rate return 100%, 0%, or `NULL`?
 
-**Đáp án:** phải **định nghĩa nghiệp vụ**. Trong công thức của bài, kết quả là **NULL/không áp dụng** để tránh chia cho 0; không tự giả định 0% hoặc 100%.
+**Answer:** define it **by business rule**. Under this lesson's formula, return **`NULL` / not applicable** to avoid dividing by zero rather than inventing 0% or 100%.
 
-### Bài 22 — Tổng số bài hoàn thành theo khóa
+### Exercise 22 — Completed Lessons per Course
 
-Nhóm `lesson_progress JOIN lessons` theo `course_id`, dự đoán số lượt hoàn thành trong từng khóa.
+Group `lesson_progress JOIN lessons` by `course_id` and predict completion counts per course.
 
-**Đáp án:** Python 3 (An hai, Bình một); SQL 4 (An một, Bình hai, Chi một); Thuật toán 0. Muốn hiện Thuật toán với 0, bắt đầu từ `courses`/`lessons` và left join/tổng hợp phù hợp.
+**Answer:** Python 3 (An 2, Bình 1); SQL 4 (An 1, Bình 2, Chi 1); Algorithms 0. To show Algorithms with 0, start from `courses`/`lessons` and `LEFT JOIN`.
 
-### Bài 23 — `DISTINCT`
+### Exercise 23 — `DISTINCT`
 
-`COUNT(DISTINCT student_id)` và `COUNT(*)` trên `submissions` khác nhau thế nào?
+How do `COUNT(DISTINCT student_id)` and `COUNT(*)` differ on `submissions`?
 
-**Đáp án:** 3 học viên khác nhau đã nộp so với 5 lượt nộp. Không được dùng hai con số như thể cùng một KPI.
+**Answer:** 3 distinct submitters vs. 5 total submission attempts. Never treat them as interchangeable metrics.
 
-### Bài 24 — Lần nộp mới nhất
+### Exercise 24 — Latest Submission
 
-An có submission 1001 điểm 8 ngày 11/11 và 1002 điểm 10 ngày 12/11 cho bài 101. Nếu yêu cầu «lần mới nhất», chọn ID nào và vì sao cần tie-breaker?
+An has submission 1001 (8 pts, Nov 11) and 1002 (10 pts, Nov 12) for lesson 101. Which ID wins "latest," and why include a tie-breaker?
 
-**Đáp án:** 1002. Khi timestamp bằng nhau, `ORDER BY submitted_at DESC, submission_id DESC` cho quy tắc chọn một hàng ổn định.
+**Answer:** 1002. When timestamps match, `ORDER BY submitted_at DESC, submission_id DESC` picks one row deterministically.
 
-### Bài 25 — `GROUP BY` so với window function
+### Exercise 25 — `GROUP BY` vs. Window Functions
 
-`COUNT(*) OVER (PARTITION BY student_id)` có gom hai submission của An thành một hàng không?
+Does `COUNT(*) OVER (PARTITION BY student_id)` collapse An's two submissions into one row?
 
-**Đáp án:** không. Mỗi submission vẫn có một hàng và mang số lượng 2. `GROUP BY student_id` mới gom chúng thành một hàng tổng hợp.
+**Answer:** no. Each submission keeps its own row alongside count 2. Only `GROUP BY student_id` collapses rows into one per student.
 
-### Bài 26 — Tổng hợp theo ngày
+### Exercise 26 — Daily Aggregation
 
-Theo dữ liệu mẫu, có mấy lượt nộp ngày UTC 12/11/2026? Một event ở 00:30 UTC có chắc nằm trong ngày 12/11 theo giờ Việt Nam không?
+On sample data, how many submissions occurred on UTC `2026-11-12`? Must an event at `00:30 UTC` fall on Nov 12 in Vietnam local time?
 
-**Đáp án:** ngày UTC 12/11 có **2 lượt** (1002 và 1004). Sự kiện 00:30 UTC cũng là 07:30 cùng ngày theo UTC+7 của Việt Nam trong ví dụ, nhưng không thể suy rộng cho mọi timestamp/múi giờ; luôn xác định zone khi gom ngày.
+**Answer:** **2** submissions on UTC Nov 12 (1002 and 1004). Here `00:30 UTC` equals `07:30` the same day in Vietnam UTC+7, yet timestamps near midnight shift days depending on timezone—always define the timezone when bucketing by day.
 
-### Bài 27 — Khoảng thời gian nửa mở
+### Exercise 27 — Half-Open Time Intervals
 
-Viết điều kiện lấy các submission trong tháng 11/2026 theo UTC mà không bỏ sót bản ghi có phần nhỏ hơn giây ở cuối tháng.
+Write a predicate selecting November 2026 UTC submissions without missing sub-second timestamps at month-end.
 
-**Đáp án:**
+**Answer:**
 
 ```sql
 WHERE submitted_at >= TIMESTAMPTZ '2026-11-01 00:00:00+00'
   AND submitted_at <  TIMESTAMPTZ '2026-12-01 00:00:00+00'
 ```
 
-Không dùng mốc `2026-11-30 23:59:59` như một thời điểm cuối bao gồm mọi giá trị timestamp.
+Never use `2026-11-30 23:59:59` as an inclusive endpoint.
 
-### Bài 28 — Execution plan
+### Exercise 28 — Execution Plans
 
-Vì sao có index trên `submitted_at` nhưng DB vẫn chọn sequential scan cho một câu query?
+Why might a DB pick a sequential scan despite an index existing on `submitted_at`?
 
-**Đáp án:** có thể vì query lấy phần lớn hàng, bảng nhỏ, thống kê phân phối, chi phí đọc index/heap hoặc các ràng buộc khác. Chỉ mục không bảo đảm optimizer luôn sử dụng; cần xem `EXPLAIN` và đo.
+**Answer:** the query may match most rows, the table may be tiny, statistics/selectivity may favor sequential reads, or random index/heap I/O costs more. Indexes never force planner choice; inspect `EXPLAIN` and measure.
 
-### Bài 29 — Snapshot
+### Exercise 29 — Snapshots
 
-Một dashboard chạy hai `SELECT` trong hai thời điểm và có giao dịch ghi commit ở giữa. Vì sao tổng toàn cục có thể khác tổng các nhóm?
+A dashboard executes two `SELECT`s with a concurrent commit in between. Why might the grand total disagree with the sum of group rows?
 
-**Đáp án:** hai truy vấn có thể nhìn thấy **hai trạng thái dữ liệu khác nhau**. Nếu cần nhất quán, phải chọn isolation/snapshot hoặc thiết kế materialized/report snapshot phù hợp.
+**Answer:** the two queries observed **two different database states**. Use consistent snapshot isolation or a materialized summary when cross-panel consistency matters.
 
-### Bài 30 — SQL injection và phân quyền
+### Exercise 30 — SQL Injection and Authorization
 
-Một API đưa `student_id` từ URL vào chuỗi SQL bằng cách nối trực tiếp. Kể hai vấn đề cần giải quyết.
+An API concatenates `student_id` from the URL directly into an SQL string. Name two issues to fix.
 
-**Đáp án:** (1) dùng **parameterized query** tách giá trị khỏi SQL để tránh injection; (2) xác minh người gọi **có quyền truy cập học viên đó**, không mặc nhiên tin ID từ client.
+**Answer:** (1) use **parameterized queries** separating values from SQL syntax to prevent injection; (2) enforce backend **authorization** checking the caller may view that student rather than trusting URL IDs.
 
-### Bài 31 — Case study báo cáo tổng hợp
+### Exercise 31 — Summary Report Case Study
 
-Yêu cầu: «mỗi học viên có số khóa ghi danh, số bài hoàn thành và số lượt nộp». Hãy nêu cách tổ chức SQL sao cho An không bị nhân số hàng.
+Requirement: "per student, show enrolled course count, completed lesson count, and submission count." Structure the SQL so An's row never multiplies.
 
-**Gợi ý:** tạo ba CTE tổng hợp riêng theo `student_id` từ `enrollments`, `lesson_progress` và `submissions`, mỗi CTE có tối đa một hàng/student; `LEFT JOIN` từng CTE vào `students` và dùng `COALESCE` cho các số đếm khi thiếu.
+**Hint:** create three separate CTEs grouped by `student_id` from `enrollments`, `lesson_progress`, and `submissions` (each at most 1 row per student); `LEFT JOIN` all three onto `students` with `COALESCE` defaulting missing counts to 0.
 
-### Bài 32 — Trung bình của trung bình
+### Exercise 32 — Average of Averages
 
-Nhóm A có hai điểm 8,10; nhóm B có một điểm 7. Trung bình tất cả ba điểm là bao nhiêu? Có thể lấy `(AVG(A)+AVG(B))/2` không?
+Group A scores (8, 10); Group B scores (7). What is the true mean of all three scores, and can you compute `(AVG(A) + AVG(B)) / 2`?
 
-**Đáp án:** `25/3≈8.33`; trung bình đơn giản của 9 và 7 là 8 nên **sai**. Khi tổng hợp từ nhóm nhỏ, cần trọng số bằng số bài/giá trị không null.
+**Answer:** `25 / 3 ≈ 8.33`; averaging 9 and 7 yields 8, which is **wrong**. When combining subgroup averages, weight by non-null item counts.
 
-## 34. Bảng kiểm khi viết truy vấn và báo cáo dữ liệu
+## 34. Checklist for Writing Queries and Data Reports
 
-1. **Câu hỏi nghiệp vụ:** chỉ số đang đếm người, lượt ghi danh, bài học hay lượt nộp?
-2. **Độ hạt:** một hàng ở mỗi bảng và trong kết quả đại diện cho điều gì?
-3. **Khóa:** các PK, FK, unique constraint và functional dependency có rõ không?
-4. **Phạm vi mẫu:** ai/bài/khóa nào được tính, có điều kiện thời gian và quyền không?
-5. **`SELECT`:** chỉ lấy những cột và biểu thức thật cần cho kết quả?
-6. **`WHERE`:** điều kiện lọc hàng đúng, ngoặc `AND/OR` rõ ràng?
-7. **`NULL`:** dùng `IS NULL`, phân biệt thiếu dữ liệu với giá trị 0?
-8. **Thời gian:** khoảng nửa mở, múi giờ và mốc báo cáo đã được nêu?
-9. **JOIN:** khóa kết hợp đúng, quan hệ một-một/một-nhiều được hiểu rõ?
-10. **Outer join:** muốn giữ hàng nào, predicate nằm ở `ON` hay `WHERE`?
-11. **Fan-out:** có nối hai bảng chi tiết nhiều hàng trên cùng khóa khiến số liệu nhân chéo?
-12. **`COUNT`:** cần đếm mọi hàng, giá trị không null hay định danh distinct?
-13. **`GROUP BY`:** khóa nhóm có đúng grain chỉ số mong muốn?
-14. **`HAVING`:** điều kiện tổng hợp không bị nhầm vào `WHERE`?
-15. **`SUM/AVG`:** mẫu số và cách xử lý null/điểm chưa chấm có đúng?
-16. **Chia cho 0:** tỷ lệ trên nhóm không có bài được định nghĩa ra sao?
-17. **CTE/subquery:** mỗi kết quả trung gian có tối đa bao nhiêu hàng trên mỗi khóa join?
-18. **Window functions:** có giữ hàng chi tiết khi yêu cầu chỉ một hàng không?
-19. **«Mới nhất»:** có tie-breaker ổn định và biết khác «tốt nhất» không?
-20. **`DISTINCT`:** có đang che một lỗi join/grain thay vì sửa?
-21. **`ORDER BY`:** kết quả và phân trang có thứ tự ổn định?
-22. **Page size:** API có giới hạn số hàng và kiểm soát offset/keyset?
-23. **Hiệu năng:** index, selectivity, cardinality, join method và aggregate plan đã được đánh giá?
-24. **Tính nhất quán:** các chỉ số đang dùng cùng snapshot/nguồn dữ liệu có độ trễ phù hợp?
-25. **Bảo mật:** tham số hóa truy vấn, giới hạn quyền và phân tách tenant đúng?
-26. **Kiểm thử:** có trường hợp zero, null, duplicate, one-to-many, empty group và timestamp ranh giới?
-27. **Quan sát:** có đo query time, actual rows, CPU/I/O/lock waits và kết quả theo workload?
-28. **Diễn giải:** số liệu, đơn vị, mốc thời gian, mức độ đầy đủ và chính sách cache có được công bố?
+1. **Business question:** are we counting people, enrollments, lessons, or submissions?
+2. **Grain:** what does one row represent in each source table and in the final output?
+3. **Keys:** are PKs, FKs, unique constraints, and FDs clear?
+4. **Population scope:** which learners/lessons/courses qualify, under which time bounds and permissions?
+5. **`SELECT`:** selecting only needed columns and expressions?
+6. **`WHERE`:** accurate row filters with explicit `AND`/`OR` parentheses?
+7. **`NULL`:** using `IS NULL`, keeping missing data distinct from zero?
+8. **Time bounds:** half-open intervals, explicit timezones, and clear reporting dates?
+9. **`JOIN`:** right join keys and clear 1:1 / 1:N understanding?
+10. **Outer joins:** which side stays preserved, and do filters belong in `ON` or `WHERE`?
+11. **Fan-out:** are two child detail tables joined directly on the same key, multiplying counts?
+12. **`COUNT`:** counting all rows, non-null columns, or distinct identifiers?
+13. **`GROUP BY`:** do grouping keys match the intended metric grain?
+14. **`HAVING`:** are aggregate conditions placed in `HAVING` rather than `WHERE`?
+15. **`SUM`/`AVG`:** correct denominators and handling of nulls/ungraded rows?
+16. **Division by zero:** how are rates defined when denominators equal zero?
+17. **CTEs/subqueries:** how many rows per join key can each intermediate produce?
+18. **Window functions:** should detail rows remain, or was one row per group wanted?
+19. **"Latest":** deterministic tie-breakers defined, and kept distinct from "best"?
+20. **`DISTINCT`:** hiding a broken join/grain instead of fixing it?
+21. **`ORDER BY`:** stable ordering with unique tie-breakers for display and pagination?
+22. **Page size:** API limits enforced alongside offset vs. keyset pagination?
+23. **Performance:** indexes, selectivity, cardinality, join methods, and aggregate plans reviewed?
+24. **Consistency:** metrics sharing one snapshot and acceptable replication/cache lag?
+25. **Security:** parameterized queries, authorization checks, and tenant isolation enforced?
+26. **Testing:** tested zero, null, duplicate, one-to-many, empty-group, and midnight-boundary cases?
+27. **Observability:** measured query duration, actual rows, CPU/I/O/lock waits under realistic load?
+28. **Interpretation:** metric definitions, units, timestamps, completeness, and cache policies documented?
 
-## 35. Tổng kết: từ một câu hỏi dữ liệu đến truy vấn đúng và đáng tin cậy
+## 35. Summary: From a Data Question to Accurate, Trustworthy Queries
 
-Trong cơ sở dữ liệu quan hệ, `SELECT` tạo các biểu thức kết quả, `WHERE` lọc hàng, `JOIN` kết hợp quan hệ, `GROUP BY` tạo nhóm và các hàm `COUNT/SUM/AVG/MIN/MAX` tính chỉ số, còn `HAVING` lọc nhóm theo điều kiện tổng hợp. `DISTINCT` quản lý giá trị trùng theo tổ hợp cột; `ORDER BY` là công cụ cần thiết khi muốn có thứ tự kết quả ổn định.
+In relational databases, `SELECT` computes output expressions, `WHERE` filters rows, `JOIN` combines relations, `GROUP BY` forms groups, `COUNT`/`SUM`/`AVG`/`MIN`/`MAX` aggregate metrics, and `HAVING` filters groups. `DISTINCT` deduplicates output tuples, and `ORDER BY` guarantees stable ordering.
 
-**Nguy cơ lớn nhất trong báo cáo không phải luôn là lỗi cú pháp.** Một phép JOIN đúng cú pháp nhưng sai grain có thể nhân bản số lượt ghi danh; `COUNT(*)` trên outer join có thể biến nhóm trống thành 1; `AVG(points)` bỏ null và vì vậy trả kết quả khác khi thay null bằng 0; `NOT IN` có thể gặp bẫy UNKNOWN; nhóm theo ngày có thể lệch do múi giờ và truy vấn ở hai snapshot có thể không nhất quán.
+**The biggest reporting hazards are rarely syntax errors.** Syntactically valid queries at the wrong grain double-count enrollments; `COUNT(*)` on outer joins turns empty groups into `1`; `AVG(points)` excludes `NULL` unlike substituting `0`; `NOT IN` hits `UNKNOWN` traps; daily groupings shift across timezones; and unsynchronized reads observe inconsistent snapshots.
 
-Để tính toán đáng tin, hãy đi theo thứ tự: **định nghĩa chỉ số → xác định grain và khóa → lọc hàng → kết hợp quan hệ đúng → nhóm/tổng hợp đúng → kiểm tra giá trị biên → sắp xếp/giới hạn kết quả → đo và tối ưu**. Khi có nhiều bảng một-nhiều, tiền tổng hợp mỗi nguồn về cùng **grain kết quả** trước JOIN thường là một thiết kế rõ ràng và dễ kiểm chứng.
+Follow a reliable sequence: **define the metric → determine grain and keys → filter rows → join cleanly → group and aggregate properly → test edge cases → sort and bound output → measure and tune**. Whenever combining multiple one-to-many child tables, pre-aggregating each source to the **target grain** before joining keeps logic clear and verifiable.
 
-Kế hoạch thực thi, chỉ mục và optimizer giúp tăng hiệu năng, nhưng không thay thế yêu cầu tính đúng. Giao dịch, snapshot và replication quyết định **thời điểm dữ liệu được quan sát**; parameterized queries và phân quyền quyết định **ai được phép truy vấn điều gì**. Một báo cáo tốt không chỉ chạy nhanh và trả số, mà còn có **ý nghĩa chỉ số, ranh giới dữ liệu, tính nhất quán và quyền truy cập** được xác định rõ.
+Execution plans, indexes, and optimizers deliver speed without guaranteeing correctness. Transactions, snapshots, and replication govern **when data is observed**; parameterized queries and backend authorization govern **who can see what**. Great reports don't just run fast and print numbers—they carry clear **metric semantics, data boundaries, consistency, and access control**.
 
-**Ghi nhớ:** **lọc hàng với `WHERE`; kết hợp bằng `JOIN ... ON`; nhóm bằng `GROUP BY`; tính chỉ số với `COUNT/SUM/AVG`; lọc nhóm bằng `HAVING`**. Luôn phân biệt **số hàng với số thực thể**, **`COUNT(*)` với `COUNT(column)`**, **`NULL` với 0**, **`LEFT JOIN` với `INNER JOIN`**, và **thứ tự logic với kế hoạch vật lý**. Trước khi hỏi «câu SQL này có nhanh không?», hãy chứng minh **nó đang tính đúng thứ mình muốn đo**.
+**Remember:** **filter rows with `WHERE`; combine with `JOIN ... ON`; group with `GROUP BY`; aggregate with `COUNT/SUM/AVG`; filter groups with `HAVING`**. Always keep **rows distinct from entities**, **`COUNT(*)` from `COUNT(column)`**, **`NULL` from `0`**, **`LEFT JOIN` from `INNER JOIN`**, and **logical evaluation order from physical execution plans**. Before asking "is this SQL fast?", prove **it measures the right thing**.

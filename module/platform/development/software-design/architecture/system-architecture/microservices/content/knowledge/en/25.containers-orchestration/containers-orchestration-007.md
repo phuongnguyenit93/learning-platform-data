@@ -1,80 +1,80 @@
-# Lưu trữ bền vững và trách nhiệm vận hành thành phần có trạng thái
+# Persistent Storage and Operational Ownership of Stateful Components
 
-> **Chủ đề:** Software Design Architecture → System Architecture → Microservices → Container và điều phối.  
-> **Mục tiêu:** hiểu giới hạn của vòng đời container/Pod, thiết kế lưu trữ bền vững phù hợp, phân biệt những gì Kubernetes bảo đảm với những gì database hoặc hệ thống phân tán phải tự bảo đảm, và phân định rõ người chịu trách nhiệm vận hành thành phần có trạng thái.
+> **Topic:** Software Design Architecture -> System Architecture -> Microservices -> Containers and Orchestration.  
+> **Objective:** Understand container and Pod lifecycle limits, design appropriate persistent storage, distinguish guarantees provided by Kubernetes from those that databases or distributed systems must uphold themselves, and clearly assign operational ownership for stateful components.
 
-## 1. Vấn đề: container có thể biến mất, dữ liệu nghiệp vụ thì không
+## 1. The Problem: Containers Come and Go, Business Data Does Not
 
-Trong hệ thống microservices, Order Service có thể được triển khai bằng nhiều container giống nhau. Nếu một Pod lỗi hoặc một node hỏng, bộ điều phối tạo Pod thay thế; miễn code và cấu hình còn đúng, service có thể tiếp tục phục vụ.
+In microservices, Order Service can run across multiple identical containers. If a Pod crashes or a node fails, the orchestrator creates a replacement Pod; as long as code and configuration remain valid, the service keeps running.
 
-Nhưng **Order Database**, **message broker** và **object storage** chứa dữ liệu cần tồn tại sau khi process ngừng, node bị thay hoặc ứng dụng nâng phiên bản. Nếu đặt dữ liệu quan trọng trên filesystem ghi được của container, việc tạo container/Pod mới có thể làm mất dữ liệu đó.
+By contrast, the **Order Database**, **message broker**, and **object storage** hold state that must outlive process restarts, node replacements, and application upgrades. Writing critical data to a container's writable filesystem risks losing that data whenever a container or Pod is recreated.
 
-Ví dụ Order Service ghi file **/app/orders.db** trong container. Lúc đầu API chạy đúng. Khi triển khai image mới, Pod cũ bị xóa và Pod mới được tạo. Dữ liệu có thể biến mất vì filesystem ghi được gắn với vòng đời container, không phải với vòng đời nghiệp vụ.
+For example, suppose Order Service writes `/app/orders.db` inside its container. Initially the API works fine. When a new image rolls out, the old Pod is deleted and replaced. The data disappears because the container's writable layer is bound to container lifecycle, not business lifecycle.
 
-Một trường hợp khác: PostgreSQL chạy trong Pod, mount một PersistentVolume. Pod được tạo lại và gắn lại volume cũ, database vẫn đọc được dữ liệu. Tuy nhiên nếu vùng lưu trữ bị hỏng, người vận hành xóa nhầm volume, transaction log không được bảo vệ hoặc backup không thể restore, **PersistentVolume không tự cứu được dữ liệu**.
+Consider another case: PostgreSQL runs in a Pod mounting a PersistentVolume. When the Pod is recreated and reattaches the old volume, the database still reads its data. Yet if the storage backend corrupts, an operator deletes the wrong volume, transaction logs go unprotected, or backups fail to restore, **a PersistentVolume will not save the data on its own**.
 
-Cần phân biệt ba mục tiêu:
+Distinguish three distinct goals:
 
-1. **Persistence:** dữ liệu vẫn tồn tại khi container hoặc Pod bị thay.
-2. **Availability:** dịch vụ tiếp tục hoặc sớm phục hồi khi node, process hay một vùng lỗi.
-3. **Durability và recoverability:** dữ liệu đã được cam kết không bị mất quá mức được chấp nhận, và có thể khôi phục sau sự cố, thao tác sai hoặc mất cả cụm.
+1. **Persistence:** Data survives container or Pod replacement.
+2. **Availability:** Service continues or recovers promptly when a node, process, or zone fails.
+3. **Durability and recoverability:** Committed data is not lost beyond acceptable limits and can be restored after hardware faults, human error, or full cluster loss.
 
-Ba mục tiêu liên quan nhưng không tương đương. Có PVC không đồng nghĩa hệ thống có HA hoặc backup.
+These goals relate closely but are not equivalent. Having a PVC does not imply HA or working backups.
 
-## 2. Phân biệt stateless và stateful workload
+## 2. Stateless vs. Stateful Workloads
 
-| Đặc điểm | Stateless service | Stateful component |
-| --- | --- | --- |
-| Dữ liệu chính | Lưu ở hệ thống bên ngoài | Thường sở hữu dữ liệu hoặc trạng thái bền vững |
-| Bản sao | Có thể thay Pod tương đối dễ | Có thể cần node identity, replication, leader/follower |
-| Restart | Không cần giữ local runtime state quan trọng | Cần khôi phục WAL, index, offset, membership hoặc dữ liệu |
-| Scale | Thường thêm replica và cân bằng tải | Phụ thuộc sharding, quorum, consistency và khả năng lưu trữ |
-| Storage | Config/ephemeral cache, tmp | PVC, database volume, object store hoặc dịch vụ lưu trữ quản lý |
-| Lỗi node | Scheduling Pod mới thường đủ cho compute | Phải xét volume attach, fencing, replica health và recovery |
-| Release | Rolling update thường đơn giản hơn | Cần lưu ý schema, protocol, quorum và thứ tự nâng cấp |
+| Aspect | Stateless Service | Stateful Component |
+|---|---|---|
+| Primary data | Stored externally | Owns persistent data or durable state locally |
+| Replicas | Pods are easily interchangeable | Often requires node identity, replication, leader/follower roles |
+| Restarts | No critical local runtime state to preserve | Must recover WAL, indexes, offsets, membership, or data |
+| Scaling | Typically add replicas and load balance | Governed by sharding, quorum, consistency, and storage limits |
+| Storage | Ephemeral cache, config, `/tmp` | PVCs, database volumes, object stores, or managed storage services |
+| Node failure | Scheduling a new Pod generally suffices for compute | Must handle volume attach, fencing, replica health, and recovery |
+| Releases | Rolling updates are relatively straightforward | Must coordinate schemas, protocols, quorum, and upgrade order |
 
-**Stateless không có nghĩa không dùng dữ liệu.** Order API vẫn đọc/ghi database, nhưng bản thân Pod Order không cần giữ bản sao database nội bộ để hoạt động. Ngược lại, PostgreSQL, Redis có persistence, Kafka broker, Elasticsearch node hoặc một service tự quản lý ledger là những thành phần có trạng thái.
+**Stateless does not mean "uses no data."** Order API still reads and writes a database, yet individual Order Pods retain no internal database copy to function. Conversely, PostgreSQL, persisted Redis, Kafka brokers, Elasticsearch nodes, or a self-managed ledger service are stateful components.
 
-**Một dịch vụ có thể có cả hai loại state:** ví dụ Inventory Service dùng database bên ngoài, còn local cache là state có thể tái tạo. Không nên buộc toàn bộ Pod thành stateful chỉ vì nó dùng cache; chỉ những dữ liệu thật sự cần sống qua vòng đời Pod mới cần cơ chế bền vững.
+**A single service may mix both kinds of state:** Inventory Service uses an external database while keeping a rebuildable local cache. Do not force the entire Pod into a stateful model just for a cache; only data that must survive Pod lifecycles needs durable storage.
 
-## 3. Phân loại dữ liệu trước khi chọn storage
+## 3. Classify Data Before Choosing Storage
 
-| Loại dữ liệu | Ví dụ | Hướng xử lý |
-| --- | --- | --- |
-| **Tạm thời, có thể mất** | File tạm, cache có thể nạp lại, scratch space | **emptyDir**, bộ nhớ hoặc ephemeral volume có giới hạn |
-| **Trạng thái ứng dụng đã cam kết** | Order, payment ledger, inventory reservation | Database bền vững với backup/restore và integrity rules |
-| **File được chia sẻ** | Ảnh upload, tài liệu, dữ liệu media | Object storage hoặc shared filesystem phù hợp workload |
-| **Transaction log** | PostgreSQL WAL, database redo log | Storage có latency/durability phù hợp, bảo vệ PITR |
-| **Message log/offset** | Kafka log, consumer state | Hệ thống broker có replication, lưu trữ và retention rõ |
-| **Cấu hình** | Endpoint, timeout, feature flag snapshot | Config repository/control plane, không đặt vào database ứng dụng tùy tiện |
-| **Bí mật** | DB password, signing key, credential | Secret manager hoặc Kubernetes Secret theo threat model, bảo vệ quyền và mã hóa |
-| **Artifact/backup** | DB snapshot, logical dump, WAL archive | Kho backup tách failure domain và có chính sách retention |
+| Data Category | Examples | Recommended Handling |
+|---|---|---|
+| **Ephemeral, expendable** | Temp files, reloadable caches, scratch space | `emptyDir`, memory, or bounded ephemeral volumes |
+| **Committed application state** | Orders, payment ledgers, inventory reservations | Durable database with backups/restore and integrity constraints |
+| **Shared files** | Uploaded images, documents, media assets | Object storage or shared filesystem suited to the workload |
+| **Transaction logs** | PostgreSQL WAL, database redo logs | Low-latency, durable storage protecting PITR |
+| **Message logs / offsets** | Kafka logs, consumer state | Broker with explicit replication, storage, and retention |
+| **Configuration** | Endpoints, timeouts, feature flag snapshots | Config repository / control plane rather than ad-hoc app DB tables |
+| **Secrets** | DB passwords, signing keys, credentials | Secret manager or Kubernetes Secret per threat model, with access controls and encryption |
+| **Artifacts / backups** | DB snapshots, logical dumps, WAL archives | Backup store in a separate failure domain with retention policies |
 
-Một bảng dữ liệu hay object cần được thiết kế theo **RPO**, **RTO**, tính bảo mật, dung lượng, tần suất đọc/ghi, latency và thời hạn lưu. Không chọn PersistentVolume cho mọi dữ liệu chỉ vì Kubernetes hỗ trợ nó.
+Design every dataset around **RPO**, **RTO**, security, capacity, read/write throughput, latency, and retention. Never put everything on PersistentVolumes simply because Kubernetes supports them.
 
-Các câu hỏi đầu tiên:
+Start by asking:
 
-- Mất dữ liệu này có ảnh hưởng đến tài chính, giao hàng hay tuân thủ không?
-- Có nguồn khác để tái tạo không?
-- Cần bao nhiêu IOPS/throughput, latency p95/p99 và dung lượng?
-- Cần một writer hay nhiều writer?
-- Có cần gắn volume trên node/zone khác sau sự cố?
-- Dữ liệu nằm ở jurisdiction nào, mã hóa ra sao?
-- Backup được giữ bao lâu và ai đã từng restore thử?
+- Does losing this data impact finance, fulfillment, or compliance?
+- Can it be reconstructed from another authoritative source?
+- What IOPS, throughput, p95/p99 latency, and capacity are required?
+- Does it need a single writer or multiple writers?
+- Must the volume reattach across nodes or availability zones after failure?
+- Which legal jurisdiction governs residency and encryption?
+- How long are backups retained, and who last tested a restore?
 
-## 4. Vòng đời container, Pod, node và volume
+## 4. Container, Pod, Node, and Volume Lifecycles
 
-Một vài ranh giới rất dễ nhầm:
+Several boundaries are frequently misunderstood:
 
-- **Container filesystem:** lớp ghi của container không phải nơi đáng tin để lưu dữ liệu nghiệp vụ qua lần tái tạo.
-- **emptyDir:** tồn tại cùng Pod và có thể được các container trong Pod chia sẻ. Dữ liệu mất khi Pod bị xóa khỏi node; restart riêng container trong cùng Pod thường vẫn giữ volume.
-- **hostPath:** truy cập đường dẫn trên host; dữ liệu phụ thuộc node, tăng rủi ro bảo mật và không tạo storage di động giữa node. Tránh dùng làm giải pháp persistence mặc định cho ứng dụng phân tán.
-- **PersistentVolume (PV):** tài nguyên lưu trữ trong cluster có vòng đời quản lý riêng với Pod.
-- **PersistentVolumeClaim (PVC):** yêu cầu sử dụng storage theo dung lượng, access mode và những thuộc tính khác.
-- **StorageClass:** chính sách/cơ chế cấp phát storage động, thường qua CSI driver.
-- **CSI driver:** thành phần tích hợp nền tảng lưu trữ; hỗ trợ các khả năng như provision, attach, mount, expand hoặc snapshot tùy driver và môi trường.
+- **Container filesystem:** The container writable layer is unreliable for business data across recreations.
+- **`emptyDir`:** Bound to the Pod lifecycle and shareable across containers in that Pod. Data vanishes when the Pod is removed from its node, though single-container restarts within the same Pod normally preserve it.
+- **`hostPath`:** Accesses a node host path directly; ties data to one node, widens security risks, and is non-portable across nodes. Avoid as a default persistence solution for distributed apps.
+- **`PersistentVolume` (PV):** Cluster storage resource with a lifecycle independent of Pods.
+- **`PersistentVolumeClaim` (PVC):** Request for storage specifying capacity, access modes, and attributes.
+- **`StorageClass`:** Policy/provisioner definition for dynamic storage allocation, usually backed by a CSI driver.
+- **`CSI driver`:** Storage platform integration component supporting provisioning, attaching, mounting, expansion, or snapshots depending on driver and environment.
 
-Không phải PV nào cũng là disk gắn block; backend có thể là network block storage, distributed storage hoặc filesystem. **Access mode và topology** phụ thuộc driver. Kubernetes điều phối việc gắn storage theo API và khả năng hạ tầng, nhưng không tự đảm bảo dữ liệu database nhất quán.
+Not every PV is a raw block disk; backends may be network block storage, distributed storage, or network filesystems. **Access modes and topology** depend on the driver. Kubernetes orchestrates volume attachment per APIs and infrastructure support, without guaranteeing database-level consistency.
 
 ~~~mermaid
 flowchart LR
@@ -87,19 +87,19 @@ flowchart LR
     P -.-> B
 ~~~
 
-Sơ đồ thể hiện đường phụ thuộc, không ngụ ý backup tự được tạo khi cấp PVC.
+This diagram shows dependency paths—it does not imply backups happen automatically when a PVC is provisioned.
 
-## 5. PV, PVC và StorageClass: mô hình cấp phát
+## 5. PV, PVC, and `StorageClass`: Provisioning Model
 
-### 5.1. PersistentVolume (PV)
+### 5.1. `PersistentVolume` (PV)
 
-PV đại diện một tài nguyên storage có thể được cấp trước hoặc cấp động. PV có capacity, access modes, reclaim policy, storageClassName, volume mode và những thông tin backend khác.
+A PV represents a storage resource provisioned statically or dynamically. It specifies capacity, access modes, reclaim policy, `storageClassName`, volume mode, and backend metadata.
 
-**PV không trực tiếp là hợp đồng nghiệp vụ về backup.** Thời gian tồn tại của PV, độ bền backend, replication và khả năng restore cần được xác định riêng.
+**A PV is not a business backup contract.** Volume lifetime, backend durability, replication, and restore workflows must be engineered separately.
 
-### 5.2. PersistentVolumeClaim (PVC)
+### 5.2. `PersistentVolumeClaim` (PVC)
 
-Ứng dụng yêu cầu storage bằng PVC:
+Applications request storage through a PVC:
 
 ~~~yaml
 apiVersion: v1
@@ -116,13 +116,13 @@ spec:
       storage: 20Gi
 ~~~
 
-**fast-rwo** là tên StorageClass minh họa; cluster thật phải có class phù hợp. PVC này đề nghị 20 GiB và ReadWriteOnce; việc được cấp và gắn thành công tùy StorageClass, CSI driver, quota và topology.
+`fast-rwo` is an illustrative `StorageClass` name; your cluster must provide a matching class. This PVC requests 20 GiB with `ReadWriteOnce`; provisioning and mounting depend on the `StorageClass`, CSI driver, quotas, and topology.
 
-Nếu Pod khác mount cùng PVC, phải xét chế độ truy cập và bảo vệ ghi đồng thời; không được mặc định PVC là khóa phân tán.
+If multiple Pods ever mount the same PVC, verify access modes and concurrent write protections; never treat a PVC as a distributed lock.
 
-### 5.3. StorageClass
+### 5.3. `StorageClass`
 
-StorageClass có thể định nghĩa provisioner, parameters, reclaimPolicy, volumeBindingMode và allowVolumeExpansion:
+A `StorageClass` defines the provisioner, parameters, `reclaimPolicy`, `volumeBindingMode`, and `allowVolumeExpansion`:
 
 ~~~yaml
 apiVersion: storage.k8s.io/v1
@@ -137,75 +137,75 @@ parameters:
   tier: fast
 ~~~
 
-**Đây là ví dụ cấu trúc, không thể áp dụng trực tiếp.** Tên provisioner và parameters phải lấy từ CSI driver thực; không có driver chung mang tên example.csi.storage.provider. Chỉ cluster administrator hoặc platform team nên tạo và quản lý StorageClass.
+**This is a structural example and cannot be applied verbatim.** Replace `provisioner` and `parameters` with values from a real CSI driver; no generic `example.csi.storage.provider` exists. Only cluster administrators or platform teams should create and manage `StorageClass` definitions.
 
-**WaitForFirstConsumer** có thể trì hoãn binding/provisioning đến khi scheduler biết Pod sẽ chạy ở đâu, giúp chọn storage phù hợp topology. Nó không giải quyết mọi trường hợp volume bị khóa vào zone hoặc node; điều kiện gắn lại vẫn phụ thuộc backend.
+**`WaitForFirstConsumer`** defers volume binding/provisioning until the scheduler chooses the Pod's node, helping match storage topology. It does not solve every zone-locked or node-locked volume issue; reattachment rules still depend on the backend.
 
-## 6. Access modes và vấn đề nhiều writer
+## 6. Access Modes and the Multi-Writer Problem
 
-Các access mode thường gặp:
+Common access modes:
 
-| Access mode | Ý nghĩa ở tầng Kubernetes | Cần nhớ |
-| --- | --- | --- |
-| **ReadWriteOnce (RWO)** | Có thể mount đọc/ghi bởi một node | Nhiều Pod trên cùng node có thể cùng truy cập tùy backend; không tự bảo đảm chỉ một Pod ghi |
-| **ReadOnlyMany (ROX)** | Nhiều node mount read-only khi driver hỗ trợ | Phù hợp dữ liệu chia sẻ chỉ đọc |
-| **ReadWriteMany (RWX)** | Nhiều node có thể mount đọc/ghi khi driver hỗ trợ | Không tự giải quyết locking, transaction hoặc consistency của ứng dụng |
-| **ReadWriteOncePod (RWOP)** | PVC chỉ được mount đọc/ghi bởi một Pod khi hỗ trợ | Phù hợp giảm nguy cơ nhiều Pod cùng ghi trên một PVC |
+| Access Mode | Kubernetes-Level Meaning | Caveats |
+|---|---|---|
+| **`ReadWriteOnce` (RWO)** | Mountable read/write by a single node | Multiple Pods on that same node may still share access depending on backend; does not enforce single-Pod exclusivity |
+| **`ReadOnlyMany` (ROX)** | Mountable read-only across multiple nodes if supported | Suitable for shared read-only datasets |
+| **`ReadWriteMany` (RWX)** | Mountable read/write across multiple nodes if supported | Does not provide application locking, transactions, or consistency |
+| **`ReadWriteOncePod` (RWOP)** | PVC mountable read/write by strictly one Pod when supported | Reduces risk of concurrent Pods writing to one PVC |
 
-RWO không phải quyền sở hữu độc quyền theo Pod. RWOP chỉ được hỗ trợ trong các điều kiện driver/CSI thích hợp. Kiểm tra phiên bản cluster và CSI trước khi dùng.
+RWO does not enforce per-Pod exclusivity. RWOP requires compatible Kubernetes and CSI driver support—check versions before relying on it.
 
-Một database đơn instance không được “scale” bằng cách mount cùng thư mục dữ liệu qua RWX cho hai Pod rồi cho hai process ghi đồng thời. Điều này có thể làm hỏng dữ liệu. Muốn nhiều replica database, phải sử dụng **replication protocol, leader election, consensus hoặc cluster manager** của chính database.
+Never "scale" a single-instance database by mounting the same data directory over RWX into two Pods and letting both write concurrently. That corrupts data. Multi-replica databases require native **replication protocols, leader election, consensus, or cluster managers**.
 
-Tương tự, **RWX filesystem** không tự cung cấp exactly-once processing hay distributed locking an toàn cho một ứng dụng bất kỳ.
+Likewise, an **RWX filesystem** never provides exactly-once processing or safe distributed locking on its own.
 
-## 7. Reclaim policy và vòng đời dữ liệu
+## 7. Reclaim Policies and Data Lifecycle
 
-Khi xóa PVC, điều gì xảy ra với backend storage phụ thuộc PV và reclaim policy:
+When a PVC is deleted, what happens to the backing storage depends on the PV's reclaim policy:
 
-- **Delete:** backend volume có thể bị xóa khi claim được giải phóng, theo driver và controller.
-- **Retain:** PV/backend được giữ lại để người vận hành quyết định xử lý hoặc tái sử dụng; có thể cần thao tác thủ công.
-- **Recycle:** là cơ chế cũ không còn phù hợp để sử dụng trong nhiều trường hợp hiện đại.
+- **`Delete`:** Backend storage may be deleted automatically once the claim is released, per driver/controller behavior.
+- **`Retain`:** The PV and backend volume are preserved for manual operator review, recovery, or cleanup.
+- **`Recycle`:** Deprecated legacy mechanism unsuitable for modern workflows.
 
-Reclaim policy không phải **backup strategy**. Retain giúp tránh việc backend storage bị xóa ngay khi claim biến mất, nhưng không bảo vệ khỏi corruption, tấn công, mất vùng lưu trữ hoặc thao tác xóa trực tiếp ở provider.
+A reclaim policy is not a **backup strategy**. `Retain` prevents immediate deletion when a claim disappears, yet offers zero protection against corruption, ransomware, regional storage loss, or direct deletion in the storage provider.
 
-Với StatefulSet sử dụng **volumeClaimTemplates**, PVC thường được giữ qua việc xóa StatefulSet hoặc scale down theo hành vi và cấu hình retention policy; vẫn phải kiểm tra thiết lập thực tế, vì có chính sách tự động xóa PVC trong một số cấu hình.
+With StatefulSets using `volumeClaimTemplates`, PVCs are normally retained across StatefulSet deletion or scale-down depending on retention policy configuration; always verify active settings, as newer policies can enable automatic PVC deletion.
 
-Quy trình xóa một thành phần stateful cần xác định rõ:
+Before deleting any stateful component, clarify:
 
-1. Có giữ dữ liệu để khôi phục không?
-2. PVC/PV/backend volume nào đang thuộc service?
-3. Backup mới nhất đã verify có khả dụng không?
-4. Có legal hold hoặc retention requirement không?
-5. Có consumer, replica hoặc job nào còn sử dụng storage không?
-6. Ai có quyền duyệt xóa dữ liệu vật lý?
+1. Must the data be retained for recovery?
+2. Which PVCs, PVs, and backend volumes belong to the service?
+3. Is the latest verified backup restorable?
+4. Are legal holds or compliance retention rules active?
+5. Do any consumers, replicas, or jobs still reference that storage?
+6. Who holds authority to approve physical data deletion?
 
-Không gộp thao tác **xóa Deployment**, **xóa PVC** và **xóa backend disk** thành một hoạt động dọn dẹp không phân biệt.
+Never lump **deleting a Deployment**, **deleting a PVC**, and **deleting a backend disk** into one indiscriminate cleanup step.
 
-## 8. StatefulSet cung cấp những bảo đảm gì?
+## 8. What Guarantees Does `StatefulSet` Provide?
 
-**StatefulSet** là workload controller phù hợp cho các Pod cần danh tính ổn định hoặc storage gắn theo từng replica. Nó có các đặc điểm:
+**`StatefulSet`** is a workload controller suited for Pods needing stable identity or per-replica storage. It provides:
 
-- **Tên Pod ổn định** theo ordinal, ví dụ postgres-0, postgres-1.
-- **Stable network identity** thông qua headless Service và DNS khi cấu hình đúng.
-- **volumeClaimTemplates** tạo PVC riêng cho mỗi replica, ví dụ data-postgres-0 và data-postgres-1.
-- Có chính sách thứ tự tạo/xóa Pod và cập nhật theo chiến lược controller.
-- Khi thay Pod cùng ordinal, mục tiêu là gắn lại PVC tương ứng, tùy storage driver và scheduler.
+- **Predictable Pod names** with ordinal indexes (`postgres-0`, `postgres-1`).
+- **Stable network identity** via a headless Service and DNS when configured properly.
+- **`volumeClaimTemplates`** creating a dedicated PVC per replica (`data-postgres-0`, `data-postgres-1`).
+- Ordered Pod creation, deletion, and rolling update policies.
+- Reattaching the matching ordinal's PVC when replacing a Pod, subject to storage driver and scheduler constraints.
 
-StatefulSet **không** tự:
+`StatefulSet` **does not** automatically:
 
-- Sao chép database từ Pod 0 sang Pod 1.
-- Thiết lập leader election, quorum hoặc fencing.
-- Tạo backup/PITR.
-- Bảo đảm một database luôn sẵn sàng khi zone bị mất.
-- Nâng cấp schema hoặc protocol an toàn.
-- Sửa dữ liệu corrupted.
-- Bảo đảm mỗi write đã nhận được acknowledgment có độ bền theo business RPO.
+- Replicate database data from Pod 0 to Pod 1.
+- Implement leader election, quorum, or fencing.
+- Perform backups or PITR.
+- Keep a database available when an entire zone goes down.
+- Coordinate safe schema or protocol upgrades.
+- Repair corrupted data.
+- Guarantee acknowledged writes meet business RPO durability.
 
-Tạo **StatefulSet replicas: 3** cho một image PostgreSQL đơn lẻ không biến nó thành cụm PostgreSQL HA. Mỗi Pod có thể tạo một database độc lập trên PVC riêng, và nếu client gửi write vào nhiều Pod thì có thể tạo dữ liệu phân kỳ. Cần operator hoặc thiết kế cluster theo cơ chế replication chính thức.
+Setting `replicas: 3` on a `StatefulSet` running a standalone PostgreSQL image does not create an HA PostgreSQL cluster. Each Pod initializes an independent database on its own PVC, and sending writes across Pods creates divergent data. Use an operator or official clustered replication architecture.
 
-## 9. Ví dụ Kubernetes: PostgreSQL một replica để học cơ chế persistence
+## 9. Kubernetes Example: Single-Replica PostgreSQL to Study Persistence
 
-Manifest dưới đây minh họa **headless Service + StatefulSet + volumeClaimTemplates**. Nó phù hợp để hiểu storage lifecycle trong môi trường học/test. **Đây không phải cấu hình PostgreSQL production HA**: chỉ có một DB instance, chưa có backup, TLS, network policy, monitoring, resource sizing, pod disruption budget hay quy trình nâng cấp.
+This manifest demonstrates **headless Service + StatefulSet + `volumeClaimTemplates`** for studying storage lifecycles in lab/test environments. **It is not a production HA PostgreSQL setup:** it runs a single instance with no backups, TLS, network policies, monitoring, production sizing, PDB, or upgrade automation.
 
 ~~~yaml
 apiVersion: v1
@@ -277,474 +277,474 @@ spec:
             storage: 20Gi
 ~~~
 
-Các điều kiện để thử nghiệm:
+Prerequisites to test:
 
-- Namespace **commerce** đã tồn tại.
-- Secret **orders-db-credentials** đã được tạo an toàn, chứa key **password**. Không commit plaintext password vào repo.
-- StorageClass **fast-rwo** tồn tại và hoạt động với node/zone phù hợp.
-- Nền tảng cho phép image được pull; production nên pin image bằng **digest** và có quy trình quét/lưu trữ image.
-- Có service hoặc client kiểm tra cơ sở dữ liệu; việc Pod chạy không tự chứng minh data bền vững.
-- Để phục vụ client một cách ổn định, có thể cấu hình Service riêng cho endpoint writer/read-only tùy topology; headless Service chủ yếu hỗ trợ danh tính Pod.
+- Namespace `commerce` exists.
+- Secret `orders-db-credentials` is provisioned securely with key `password`. Never commit plaintext passwords to Git.
+- `StorageClass` `fast-rwo` exists and supports the target node/zone.
+- Platform permits pulling the image; production should pin an immutable **digest** with image scanning and mirroring.
+- A client or service verifies database reads/writes; a running Pod alone proves nothing about durability.
+- For stable client access, pair with dedicated Services for writer/read-only endpoints per topology; the headless Service primarily supports Pod identity.
 
-Trong StatefulSet này, PVC thường có tên **data-orders-postgres-0**. Khi Pod orders-postgres-0 bị tái tạo, nó có thể mount lại PVC tương ứng, nếu backend volume còn nguyên và node/zone có thể gắn volume. Đừng thử xóa PVC khi muốn kiểm chứng Pod recreation.
+In this StatefulSet, the PVC will be named `data-orders-postgres-0`. When `orders-postgres-0` is recreated, it reattaches the same PVC as long as the backend volume remains intact and attachable from the scheduled node/zone. Do not delete the PVC when testing Pod recreation.
 
-Ví dụ dùng **postgres:16** để đơn giản hóa; trong production phải xem supported patch version, quyền process/container, storage performance, readiness/liveness/startup probes, TLS, secret rotation, update strategy và backup/restore. Các probes phải phản ánh hoạt động an toàn của database, tránh liveness probe quá nhạy khiến DB đang phục hồi cứ bị restart liên tục.
+Using `postgres:16` simplifies the example; production deployments must manage supported patch versions, container user permissions, storage IOPS, startup/readiness/liveness probes, TLS, secret rotation, update strategies, and backups/restore. Ensure liveness probes never restart a recovering DB aggressively.
 
-## 10. Kiểm chứng persistence mà không nhầm với durability
+## 10. Verifying Persistence Without Confusing It with Durability
 
-Một thử nghiệm nhỏ:
+A minimal persistence test:
 
-1. Tạo Pod/PVC và chờ database khởi động.
-2. Tạo một bảng và ghi record thử nghiệm.
-3. Xác định PVC đã được bind với PV phù hợp.
-4. Xóa **chỉ Pod**, để StatefulSet tạo Pod cùng ordinal.
-5. Đọc lại record từ Pod mới.
-6. Ghi nhận PVC/PV cũ vẫn được sử dụng.
+1. Create the Pod/PVC and wait for the database to start.
+2. Create a table and insert a test record.
+3. Confirm the PVC bound to a matching PV.
+4. Delete **only the Pod** so StatefulSet recreates the same ordinal.
+5. Read the record back from the new Pod.
+6. Confirm the original PVC/PV remained attached.
 
-Nếu record còn tồn tại, thử nghiệm chứng minh dữ liệu đã sống qua **Pod recreation** trong tình huống đó. Nó **không chứng minh**:
+If the record survives, the test demonstrates survival across **Pod recreation** under those conditions. It **does not prove**:
 
-- Backend chịu được mất hẳn storage zone.
-- Dữ liệu chịu được đứt điện đúng thời điểm fsync.
-- Backup có thể restore.
-- Xóa nhầm PVC có thể khôi phục.
-- Một replica khác có thể nhận quyền writer an toàn.
-- RPO/RTO sản xuất được đáp ứng.
+- The backend survives losing an entire storage zone.
+- Data survives power loss mid-`fsync`.
+- Backups can actually restore.
+- Accidental PVC deletion can be recovered.
+- Another replica can safely assume writer leadership.
+- Production RPO/RTO targets are met.
 
-Để chứng minh durability và recoverability, cần fault injection ở những failure domain khác và diễn tập restore phù hợp với dữ liệu nghiệp vụ.
+Proving durability and recoverability requires fault injection across real failure domains and scheduled restore drills on realistic datasets.
 
-## 11. Khi nào nên dùng database managed, operator hoặc tự vận hành?
+## 11. Managed Database vs. Operator vs. Self-Managed
 
-| Lựa chọn | Ưu điểm | Trách nhiệm còn lại |
-| --- | --- | --- |
-| **Managed database** | Nhà cung cấp xử lý một phần hạ tầng, backups, patching/replication theo dịch vụ đã mua | Schema, dữ liệu, quyền, connection, SLO, restore strategy, chi phí, kiểm thử phục hồi |
-| **Database operator trong Kubernetes** | Có thể tự động hóa cluster lifecycle, failover và backups nếu operator hỗ trợ | Vận hành operator/CSI/storage, kiểm tra automation và kiểm soát phiên bản |
-| **Tự triển khai StatefulSet thủ công** | Linh hoạt, học được internals | Tự chịu HA, failover, backup, fencing, upgrades, monitoring, recovery |
-| **Lưu dữ liệu trong service qua managed external storage** | Stateless service dễ scale và rollout | Phụ thuộc network, latency, quotas, security và contract storage |
+| Option | Advantages | Remaining Responsibilities |
+|---|---|---|
+| **Managed database** | Provider manages portions of infra, backups, patching/replication per SLA | Schemas, data integrity, permissions, connection pools, SLOs, restore validation, cost, recovery drills |
+| **Database operator on Kubernetes** | Automates cluster lifecycle, failovers, and backups where supported | Operating operator/CSI/storage, validating automation, controlling upgrades |
+| **Manual self-managed StatefulSet** | Maximum flexibility, deep internals learning | Full ownership of HA, failover, backups, fencing, upgrades, monitoring, recovery |
+| **Stateless services + external managed storage** | Easy horizontal scaling and rollouts for app Pods | Network dependency, latency, quotas, security, storage SLA contracts |
 
-**Không có câu trả lời “mọi database phải chạy trong Kubernetes” hoặc “không database nào nên ở Kubernetes”.** Cân nhắc năng lực vận hành, RPO/RTO, failure domain, chi phí, yêu cầu dữ liệu, độ trễ và mức độ hỗ trợ của nhà cung cấp.
+**There is no universal dogma like "every database must run in Kubernetes" or "no database belongs in Kubernetes."** Weigh operational expertise, RPO/RTO, failure domains, cost, data residency, latency, and vendor support.
 
-Với nhóm chưa có kinh nghiệm phục hồi database cluster, managed database thường giảm công sức vận hành hạ tầng. Nhưng không được suy luận managed service đã thay nhóm ứng dụng kiểm tra backup, logic migration, audit, quyền và khả năng khôi phục theo nhu cầu kinh doanh.
+For teams lacking hands-on database cluster recovery experience, managed databases sharply reduce infrastructure risk. Still, never assume a managed service absolves app teams from testing restores, validating migrations, auditing access, or verifying business recovery.
 
-Nếu dùng operator, phải đọc contract của **operator cụ thể**: số replica, synchronous/asynchronous replication, failover, fence, backup, restore, upgrade version, split-brain prevention và yêu cầu storage. Không khẳng định mọi operator có cùng bảo đảm.
+If adopting an operator, study the **specific operator's contract**: replica topology, sync vs. async replication, failover mechanics, fencing, backup/restore, version upgrades, split-brain prevention, and storage requirements. Never assume all operators offer equal guarantees.
 
-## 12. Replication, high availability và backup là ba cơ chế khác nhau
+## 12. Replication, High Availability, and Backups Are Three Separate Mechanisms
 
 ### 12.1. Replication
 
-Sao chép trạng thái giữa các replica để tăng khả năng phục vụ và/hoặc mức độ bền dữ liệu theo cấu hình. Có thể là đồng bộ hoặc bất đồng bộ.
+Copies state across replicas to improve availability and/or durability depending on mode—synchronous or asynchronous.
 
-**Replication không phải backup**: nếu dữ liệu bị DELETE nhầm, corruption được ghi và replicate sang replica khác, hệ thống có thể mất dữ liệu ở tất cả replica.
+**Replication is not a backup:** if an accidental `DELETE` runs or corruption writes to primary, replication faithfully propagates that deletion or corruption to every replica.
 
-### 12.2. High availability
+### 12.2. High Availability
 
-Khả năng tiếp tục hoặc sớm phục hồi dịch vụ khi một thành phần lỗi. Với database, HA có thể yêu cầu:
+The ability to keep serving or recover quickly when a component fails. For databases, true HA often requires:
 
-- Leader/follower rõ ràng.
-- Health và membership có cơ chế tránh false-positive.
-- Replication state đủ tốt để promote.
-- Fencing writer cũ trước khi writer mới nhận traffic.
-- Quorum/consensus theo cơ chế của database/cluster manager.
-- Routing client đến đúng endpoint hiện tại.
-- Recovery sau network partition.
+- Clear leader/follower roles.
+- Health and membership checks resistant to false positives.
+- Sufficient replication state to promote safely.
+- Fencing old writers before a new writer accepts traffic.
+- Quorum/consensus per the database or cluster manager design.
+- Client routing pointing cleanly to the current writer.
+- Safe recovery after network partitions.
 
-Chỉ tăng replica count không đủ để có HA.
+Increasing `replicas` alone never creates HA.
 
-### 12.3. Backup/restore
+### 12.3. Backup / Restore
 
-Giữ một bản sao có lịch sử và khả năng khôi phục ngoài runtime chính. Cần retention, bảo mật, kiểm tra integrity, lịch backup, PITR nếu cần và restore drill.
+Preserving historical, restorable copies outside the primary runtime. Requires retention schedules, security, integrity checks, PITR logs where needed, and regular restore drills.
 
-### 12.4. RPO và RTO
+### 12.4. RPO and RTO
 
-- **RPO — Recovery Point Objective:** khoảng mất dữ liệu tối đa nghiệp vụ chấp nhận, ví dụ 5 phút.
-- **RTO — Recovery Time Objective:** thời gian mục tiêu để phục hồi dịch vụ sau sự cố, ví dụ 30 phút.
+- **RPO — Recovery Point Objective:** Maximum acceptable data loss window (e.g., 5 minutes).
+- **RTO — Recovery Time Objective:** Target time to restore service after an outage (e.g., 30 minutes).
 
-Hai con số là **yêu cầu**; việc có volume hoặc ba replica không tự chứng minh đáp ứng. Kiểm chứng bằng diễn tập fault/restore thực tế và đo thời gian.
+Both are **requirements**; having volumes or three replicas does not prove compliance. Validate them through fault and restore drills with measured timings.
 
-Một database với replication async có thể failover nhanh nhưng vẫn mất các write mới nhất chưa đến replica. Synchronous replication có thể giảm cửa sổ mất dữ liệu nhưng ảnh hưởng latency và availability dưới network partition. Chính sách phải phản ánh ưu tiên của nghiệp vụ.
+An asynchronously replicated database may fail over quickly yet lose the most recent writes not yet shipped to replicas. Synchronous replication narrows the data-loss window at the expense of write latency and availability during network partitions. Policy must reflect business priorities.
 
-## 13. Lưu ý đặc biệt với quorum, split-brain và fencing
+## 13. Special Care with Quorum, Split-Brain, and Fencing
 
-Trong hệ thống stateful phân tán, khi network partition xảy ra, hai nút có thể cùng tin rằng mình là leader nếu thiết kế không bảo vệ đúng.
+In distributed stateful systems, a network partition can leave two nodes both believing they are the active leader if safeguards fail.
 
-**Split-brain** nguy hiểm khi hai writer đồng thời nhận update trên cùng logical data hoặc cùng storage. Hậu quả có thể là dữ liệu phân kỳ hoặc corruption.
+**Split-brain** occurs dangerously when two writers simultaneously accept updates to the same logical dataset or shared storage, causing divergent state or corruption.
 
-Cần phân biệt:
+Distinguish clearly:
 
-- **Pod readiness:** Pod có báo sẵn sàng nhận traffic không?
-- **Leader election:** ai được phép thực hiện thao tác ghi?
-- **Quorum:** nhóm đủ phiếu để xác nhận trạng thái/membership?
-- **Fencing/STONITH tương đương:** làm writer cũ không thể tiếp tục ghi sau khi mất quyền lãnh đạo?
-- **Storage attachment fencing:** backend có ngăn hai node ghi nguy hiểm cùng một volume khi chuyển owner không?
+- **Pod readiness:** Is the Pod advertising readiness for traffic?
+- **Leader election:** Which node holds authority to accept writes?
+- **Quorum:** Does a majority agree on cluster membership and state?
+- **Fencing / STONITH equivalents:** What prevents a deposed writer from continuing to write?
+- **Storage attachment fencing:** Does the backend block two nodes from dangerously writing to one volume during ownership handoff?
 
-StatefulSet và PVC không tự thực hiện toàn bộ chính sách trên. Nếu dùng PostgreSQL HA, Kafka, etcd hoặc Elasticsearch, phải dùng cơ chế cluster/manager được thiết kế riêng và hiểu tính chất consistency của chúng.
+StatefulSets and PVCs do not implement these mechanisms on their own. When running HA PostgreSQL, Kafka, etcd, or Elasticsearch, rely on their purpose-built cluster managers and understand their consistency guarantees.
 
-Một database có leader bị cô lập nhưng Pod vẫn “Running” không đồng nghĩa nó an toàn để nhận write. Endpoint và liveness check phải phù hợp vai trò leader/follower, tránh routing write sai và tránh restart cascade khi cluster đang phục hồi.
+An isolated database leader whose Pod still reports `Running` is not safe to accept writes. Endpoint routing and liveness checks must respect leader/follower roles without routing split writes or triggering restart loops during cluster recovery.
 
-## 14. Storage topology: node, zone, region và scheduler
+## 14. Storage Topology: Node, Zone, Region, and Scheduler
 
-Một volume có thể chỉ gắn được trong một **availability zone**. Khi Pod từ zone A chuyển sang node ở zone B:
+A volume may be locked to a single **availability zone**. If a Pod moves from zone A to a node in zone B:
 
-- Scheduler có thể không tìm được node phù hợp volume affinity.
-- PVC đã bound với PV ở zone A.
-- Backend không hỗ trợ attach xuyên zone.
-- Pod có thể ở **Pending** dù cluster còn nhiều CPU/RAM.
+- The scheduler may find no eligible node matching volume affinity.
+- The PVC is already bound to a PV in zone A.
+- The storage backend cannot attach across zones.
+- The Pod remains **`Pending`** even though the cluster has plenty of CPU and RAM.
 
-**WaitForFirstConsumer** giúp việc cấp volume ban đầu phù hợp vị trí Pod, nhưng không biến một volume theo zone thành multi-zone storage.
+**`WaitForFirstConsumer`** aligns initial volume creation with the Pod's scheduled node, yet it cannot turn a zonal disk into multi-zone storage.
 
-Thiết kế topology:
+Topology guidelines:
 
-1. Xác định storage hỗ trợ node/zone/region nào.
-2. Đặt node affinity/anti-affinity/topology spread theo khả năng thực tế của DB cluster.
-3. Nếu dùng replicas ở nhiều zone, các replica cần storage riêng và replication cấp ứng dụng phù hợp.
-4. Chọn rõ failure domain của backup: backup cùng zone không bảo vệ khỏi mất zone.
-5. Xem xét latency giữa replica và băng thông/chi phí cross-zone.
-6. Có runbook xử lý Pod Pending do volume attach hoặc zone outage.
+1. Map which nodes, zones, and regions your storage backend spans.
+2. Align node affinity, anti-affinity, and topology spread with actual database cluster topology.
+3. For multi-zone replicas, provision separate per-replica storage and application-level replication.
+4. Place backups in a separate failure domain: same-zone backups do not survive zone loss.
+5. Account for cross-zone replication latency and data-transfer cost.
+6. Maintain runbooks for `Pending` Pods caused by volume attachment or zone outages.
 
-**PodDisruptionBudget (PDB)** có thể giới hạn một số cuộc gián đoạn tự nguyện như drain node, nhưng không ngăn mất node, hỏng storage hay mọi loại sự cố. PDB cũng không thay cluster manager xử lý failover.
+**`PodDisruptionBudget` (PDB)** restricts voluntary disruptions such as node drains, yet cannot stop node crashes, disk corruption, or involuntary outages—nor does it replace database cluster failover managers.
 
-## 15. Vận hành backup, snapshot và PITR
+## 15. Operating Backups, Snapshots, and PITR
 
-### 15.1. Snapshot storage chưa chắc là database-consistent backup
+### 15.1. Storage Snapshots Are Not Always Database-Consistent Backups
 
-Một CSI **VolumeSnapshot** có thể chụp trạng thái volume theo khả năng driver. Snapshot ở tầng storage thường tạo ảnh chụp tại một thời điểm nhưng **không tự bảo đảm application consistency** khi DB đang có ghi.
+A CSI **`VolumeSnapshot`** captures volume state as supported by the storage driver. Storage-layer snapshots capture a point-in-time block view, **without automatically guaranteeing application consistency** while writes are active.
 
-Database có buffer, transaction log, nhiều volume và các quy tắc flush riêng. Snapshot khi database đang chạy có thể chỉ **crash-consistent**; cần hiểu cơ chế recovery của DB và công cụ snapshot.
+Databases maintain dirty memory buffers, transaction logs, multiple volumes, and flush ordering. Snapshotting a live database may yield only a **crash-consistent** image requiring careful understanding of DB recovery rules.
 
-Một phương án an toàn có thể sử dụng công cụ backup chính thức của database, hoặc phối hợp quiesce/checkpoint và snapshot theo quy trình hỗ trợ của DB. Không tự chạy **fsfreeze** hoặc stop writes trên production nếu chưa hiểu tác động đến availability.
+Safer approaches use official database backup tools or coordinate quiesce/checkpoint steps with snapshots per vendor documentation. Never run `fsfreeze` or pause production writes without fully understanding availability impact.
 
-### 15.2. Logical backup
+### 15.2. Logical Backups
 
-Ví dụ PostgreSQL dùng **pg_dump** để xuất dữ liệu logic. Phù hợp một số nhu cầu backup, migration và restore chọn lọc; tốc độ, độ nhất quán và khả năng đáp ứng RPO tùy kích thước và lịch chạy.
+For example, PostgreSQL `pg_dump` exports logical SQL/archive dumps. Useful for selective restores, migrations, and smaller backups; speed, consistency, and RPO suitability depend on data size and frequency.
 
-Logical dump không thay toàn bộ chiến lược PITR có WAL khi yêu cầu khôi phục sát thời điểm.
+Logical dumps alone cannot replace WAL-based PITR when near-zero data loss or fine-grained point-in-time recovery is required.
 
-### 15.3. Physical backup và WAL archive
+### 15.3. Physical Backups and WAL Archiving
 
-Đối với PostgreSQL có thể dùng base backup cùng **WAL archiving** để phục hồi đến một thời điểm trong cửa sổ được hỗ trợ. Phải giữ liên tục WAL cần thiết; thiếu một đoạn có thể làm không thể replay đến mốc mong muốn.
+For PostgreSQL, combine physical base backups with **WAL archiving** to replay up to an exact point in time within the retention window. Continuous WAL segments are critical: missing a single WAL file breaks replay past that gap.
 
-Cần kiểm soát:
+Operational controls:
 
-- Backup thành công theo lịch và checksum/integrity.
-- Backup được lưu ngoài failure domain của database chính.
-- WAL/archive retention đủ cho điểm phục hồi mục tiêu.
-- Mã hóa, key management và quyền restore.
-- Tốc độ tải dữ liệu khi disaster recovery.
-- Khả năng khôi phục sau upgrade database version.
-- Test restore, chạy query kiểm tra dữ liệu và bất biến domain.
+- Verify scheduled backup completion and checksum integrity.
+- Store backups outside the primary database's failure domain.
+- Retain WAL/archive logs long enough to cover target recovery points.
+- Enforce encryption, key management, and restore access controls.
+- Measure restore transfer speeds against disaster-recovery windows.
+- Validate restorability across database version upgrades.
+- Rehearse restores and run queries checking data and domain invariants.
 
-### 15.4. Backup không nên phụ thuộc vào cùng cluster
+### 15.4. Never Couple Backups to the Same Cluster
 
-Nếu cả database và backup job, backup index, object storage endpoint đều chỉ sống trong cùng cluster hoặc cùng tài khoản không được bảo vệ, cluster-wide outage hoặc tài khoản bị chiếm quyền có thể làm mất cả hai.
+If the database, backup jobs, backup catalogs, and object storage endpoints all reside inside the same cluster or unprotected account, a cluster-wide outage or compromised credential can wipe out both live data and backups.
 
-Áp dụng **phân tách failure domain**, bảo vệ quyền xóa, retention/immutability khi cần và có cách khôi phục credential ngoài môi trường sự cố.
+Enforce **failure-domain separation**, deletion protection, backup immutability/retention locks where required, and out-of-band credential recovery.
 
-### 15.5. Restore drill
+### 15.5. Restore Drills
 
-Một diễn tập restore thực tế nên:
+A realistic restore drill should:
 
-1. Chọn recovery point cụ thể và loại sự cố giả định.
-2. Dựng môi trường phục hồi cô lập.
-3. Restore backup/snapshot/WAL theo tài liệu hệ quản trị.
-4. Kiểm tra database có thể startup và phục hồi transaction log.
-5. Đối soát dữ liệu bằng checksum, row counts hoặc business invariants phù hợp.
-6. Kiểm tra quyền, migration version, schema và ứng dụng tương thích.
-7. Đo RTO thực tế, xác định RPO đạt được.
-8. Ghi lỗi runbook và cải thiện quy trình.
+1. Pick a specific recovery point and simulated failure scenario.
+2. Provision an isolated recovery environment.
+3. Restore the backup, snapshot, and WAL per database documentation.
+4. Verify the database boots cleanly and finishes transaction log recovery.
+5. Audit data integrity using checksums, row counts, and business invariants.
+6. Verify permissions, migration state, schemas, and application compatibility.
+7. Measure actual RTO and achieved RPO.
+8. Log runbook gaps and fix procedures.
 
-**Backup job xanh chỉ chứng minh job báo thành công.** Để tin được dữ liệu, phải chứng minh có thể restore và sử dụng kết quả.
+**A green backup job proves only that the job exited zero.** Trust comes only from proving you can restore and use the resulting data.
 
-## 16. Ma trận lỗi: thành phần nào thực sự cứu được dữ liệu?
+## 16. Failure Matrix: Which Layer Actually Saves Data?
 
-| Sự cố | PVC/PV | Replication/HA | Backup/restore |
-| --- | --- | --- | --- |
-| Container crash | Dữ liệu thường còn nếu trên volume phù hợp | Replica có thể phục vụ trong lúc restart | Thường không cần |
-| Pod bị xóa | PVC có thể được mount lại | Có thể chuyển traffic | Thường không cần |
-| Node mất tạm thời | Phụ thuộc attach/mount backend | Replica trên node khác có thể tiếp quản | Dùng nếu không phục hồi được |
-| Mất một zone | Volume trong zone đó có thể unavailable | Multi-zone replication có thể hỗ trợ | Cần nếu mất dữ liệu hoặc không có replica phù hợp |
-| Xóa nhầm PVC/backend volume | Có thể mất dữ liệu | Replication chưa chắc bảo vệ khỏi thao tác xóa | Backup/PITR có thể cần |
-| DELETE dữ liệu do lỗi ứng dụng | PV vẫn hoạt động nhưng dữ liệu sai | Có thể replicate dữ liệu sai | PITR/repair/reconcile |
-| Corruption trong DB | Không tự sửa | Corruption có thể lan | Backup sạch và kiểm tra tính toàn vẹn |
-| Ransomware/credential bị chiếm | Cần IAM và isolation | Replica vẫn có thể bị ảnh hưởng | Bản backup được bảo vệ và quy trình recovery |
-| Cluster bị mất toàn bộ | PVC/PV trong cluster chưa chắc tiếp cận được | DR bên ngoài cluster nếu có | Restore sang môi trường mới |
-| Thao tác upgrade DB sai | Storage còn nhưng schema/data không tương thích | Replica có thể cùng bị ảnh hưởng | Roll forward/restore/repair theo trạng thái |
+| Incident | PVC / PV | Replication / HA | Backup / Restore |
+|---|---|---|---|
+| Container crash | Data normally survives on attached volume | Replicas can serve during restart | Usually not needed |
+| Pod deleted | PVC can reattach to replacement Pod | Traffic shifts to healthy replicas | Usually not needed |
+| Temporary node loss | Depends on backend attach/mount rules | Replicas on other nodes take over | Used if volume cannot recover |
+| Zone loss | Volumes in that zone may be unreachable | Multi-zone replication can sustain service | Needed if data is lost or no valid replica exists |
+| Accidental PVC/volume deletion | Data may be lost | Replication may not shield against storage deletion | Backup / PITR likely required |
+| App bug `DELETE`s data | PV stays healthy yet holds bad data | Bad writes replicate to all replicas | PITR / repair / reconciliation |
+| Database corruption | Does not self-heal | Corruption can propagate | Clean backup + integrity checks |
+| Ransomware / leaked credentials | Requires IAM and isolation | Replicas may be encrypted/wiped too | Protected immutable backups + recovery runbook |
+| Total cluster loss | Cluster PVCs/PVs may be inaccessible | Off-cluster DR if provisioned | Restore into a new environment |
+| Broken DB upgrade | Storage intact yet schema/data incompatible | Replicas may upgrade together | Roll forward / restore / repair per state |
 
-Không có cơ chế duy nhất xử lý mọi hàng trong bảng. Thiết kế tốt phối hợp **cô lập, nhân bản, backup và vận hành khôi phục**.
+No single layer covers every row. Resilient systems combine **isolation, replication, backups, and rehearsed recovery**.
 
-## 17. Những loại stateful component cần lưu ý riêng
+## 17. Stateful Component Considerations by Type
 
-### 17.1. Relational database
+### 17.1. Relational Databases
 
-PostgreSQL/MySQL giữ transaction, index, WAL/redo log, replication state và schema. Cần quản lý transaction durability, recovery, backup, connection và migration.
+PostgreSQL and MySQL manage transactions, indexes, WAL/redo logs, replication state, and schemas. Enforce transaction durability, recovery, backups, connection budgets, and migrations.
 
-Đừng cho nhiều Pod PostgreSQL độc lập ghi cùng một **PGDATA** chỉ vì storage cho phép RWX. Dùng replication/clustering được hỗ trợ và endpoint writer rõ.
+Never let multiple independent PostgreSQL Pods write to the same `PGDATA` merely because RWX storage allows mounting it. Use supported replication/clustering and a clear writer endpoint.
 
-### 17.2. Redis và cache
+### 17.2. Redis and Caches
 
-Redis có thể chỉ là cache **có thể tái tạo**, hoặc là data store dùng cho lock/session/workflow. Mức độ persistence cần khác nhau:
+Redis may act as a **rebuildable cache** or a data store holding locks, sessions, or workflow state. Durability expectations differ sharply:
 
-- **Cache thuần túy:** mất cache có thể chấp nhận, nhưng cần bảo vệ backend khỏi cache stampede.
-- **Session store:** mất session có thể đăng xuất người dùng; xác định SLA.
-- **Dữ liệu nghiệp vụ duy nhất:** Redis persistence/replication cần được đánh giá như hệ stateful thật.
+- **Pure cache:** Losing cache is tolerable, provided backends are shielded against cache stampedes.
+- **Session store:** Losing state logs users out; align with SLAs.
+- **System-of-record data:** Evaluate Redis persistence and replication as a full stateful system.
 
-Không dùng Redis volatile cache như source of truth cho payment hoặc inventory nếu chưa thiết kế durability và recovery phù hợp.
+Never use volatile Redis as the sole source of truth for payments or inventory without explicit durability and recovery design.
 
-### 17.3. Kafka hoặc message broker
+### 17.3. Kafka or Message Brokers
 
-Broker có log/queue, retention, partition, replica placement và membership. Một PVC cho mỗi broker giúp giữ local log, nhưng **durability của message** còn phụ thuộc replication factor, in-sync replicas, ack policy, producer idempotence, retention và cluster operation.
+Brokers manage logs, queues, retention, partitions, replica placement, and cluster membership. Per-broker PVCs preserve local logs, yet **message durability** depends on replication factor, in-sync replicas (`ISR`), producer `acks`, idempotence, retention, and cluster health.
 
-Khi thay Pod broker, danh tính, storage và quorum controllers phải được quản lý theo cơ chế broker đang dùng. Không gắn replica của cùng partition vào một shared directory để “chia sẻ dữ liệu”.
+When replacing broker Pods, preserve broker identities, storage, and quorum controllers per broker architecture. Never mount multiple partition replicas onto one shared directory to "share data."
 
-### 17.4. Search index
+### 17.4. Search Indexes
 
-Elasticsearch/OpenSearch hoặc search engine có index, replicas và snapshots. Index có thể tái tạo từ database/event source nếu nguồn đầy đủ; cần xác định thời gian rebuild. Nếu index chứa dữ liệu không tái tạo được, nó phải được bảo vệ như source of truth.
+Elasticsearch/OpenSearch maintains indexes, replicas, and snapshots. Indexes can be rebuilt from primary databases or event streams if full history exists—measure rebuild times! If an index holds non-reconstructible data, protect it as a primary source of truth.
 
-### 17.5. Object storage
+### 17.5. Object Storage
 
-Object storage quản lý object và metadata theo API riêng. Tránh lưu file upload quan trọng vào local disk của một API Pod. Cần lifecycle/retention, versioning khi phù hợp, encryption, access policy và backup/replication theo dữ liệu.
+Object stores manage blobs and metadata via dedicated APIs. Never save important user uploads to local disks of API Pods. Define lifecycle/retention rules, object versioning where helpful, encryption, access policies, and cross-domain replication/backups.
 
-### 17.6. Work queue và scheduler
+### 17.6. Work Queues and Schedulers
 
-Một worker có thể không cần volume nhưng **trạng thái job** phải bền: queue, checkpoint, retry, idempotency và xử lý duplicate delivery. Dùng filesystem tạm của Pod làm hàng đợi duy nhất có thể mất job khi Pod bị xóa.
+Workers may need no local volume, yet **job state** must stay durable: queues, checkpoints, retries, idempotency, and duplicate handling. Using a Pod's local temp filesystem as the sole queue loses pending jobs whenever the Pod is replaced.
 
-## 18. Data consistency giữa các microservice
+## 18. Data Consistency Across Microservices
 
-Mỗi service sở hữu database riêng không có nghĩa hệ thống có một transaction ACID bao trùm tất cả.
+Database-per-service means there is no single global ACID transaction spanning all services.
 
-Ví dụ Order và Payment giữ dữ liệu riêng:
+Suppose Order and Payment maintain separate databases:
 
-- Order đặt **PAYMENT_PENDING**.
-- Payment nhận charge và commit.
-- Network timeout trước khi trả response.
-- Order không biết charge đã thành công hay chưa.
+- Order marks `PAYMENT_PENDING`.
+- Payment charges the card and commits.
+- Network times out before the response reaches Order.
+- Order does not know whether the charge succeeded.
 
-Dù cả hai database được lưu trên PV tốt, trạng thái hai service vẫn có thể khác nhau trong thời gian ngắn. Cần:
+Even with rock-solid PVs on both databases, cross-service state diverges briefly. Protect correctness using:
 
-- **Idempotency key** cho thao tác tạo side effect.
-- **Outbox/inbox** hoặc event delivery có kiểm soát để giảm khoảng mất message.
-- **Saga/compensation** cho workflow nhiều bước.
-- **Reconciliation job** để sửa trạng thái không nhất quán.
-- **State machine** rõ, phân biệt pending/unknown/failed/success.
-- **Event versioning và schema compatibility** để consumer cũ còn xử lý được message tồn đọng.
+- **Idempotency keys** on side-effecting calls.
+- **Transactional outbox/inbox** or reliable event delivery to prevent lost state transitions.
+- **Sagas and compensating actions** for multi-step workflows.
+- **Reconciliation jobs** to detect and repair drift.
+- **Explicit state machines** separating pending, unknown, failed, and succeeded states.
+- **Event versioning and schema compatibility** so older consumers handle backlog safely.
 
-Đây là phần **data correctness** nằm trên storage durability. PV không tạo atomic transaction xuyên Order và Payment.
+This **data correctness** layer sits above storage durability. A PV cannot create atomic transactions across Order and Payment.
 
-## 19. Nâng cấp, migration và cửa sổ tương thích
+## 19. Upgrades, Migrations, and Compatibility Windows
 
-Một service stateful không chỉ nâng image như stateless API. Khi nâng phiên bản:
+Upgrading stateful components is far trickier than bumping stateless API images. Before upgrading:
 
-1. Kiểm tra compatibility của data format, storage format, cluster protocol và plugin.
-2. Kiểm tra hướng nâng cấp được hỗ trợ; có thể cần đi qua version trung gian.
-3. Xác nhận backup và restore point trước các bước phá hủy.
-4. Kiểm tra cách rolling restart ảnh hưởng leader/quorum.
-5. Nếu có schema migration, dùng **expand–migrate–contract** khi nhiều phiên bản app chạy đồng thời.
-6. Giữ đường đọc cũ đủ lâu nếu cần rollback app.
-7. Theo dõi replication lag, backlog, latency và storage usage.
-8. Sau nâng cấp, xác nhận dữ liệu và query quan trọng hoạt động đúng, không chỉ Pod Ready.
+1. Verify compatibility of data formats, on-disk storage formats, cluster protocols, and plugins.
+2. Check supported upgrade paths; intermediate versions may be mandatory.
+3. Verify fresh backups and restore points before destructive steps.
+4. Understand how rolling restarts affect leaders and quorum.
+5. For schema migrations, apply **expand–migrate–contract** while old and new app versions overlap.
+6. Retain older read/compatibility paths long enough to cover app rollbacks.
+7. Watch replication lag, backlogs, latency, and disk consumption.
+8. Validate real data queries and business checks post-upgrade—not just Pod `Ready` status.
 
-**Rollback image không nhất thiết rollback database format.** Một số database hoặc storage engine nâng format trên disk; phiên bản cũ có thể không đọc được. Phải tra cứu compatibility của chính database/phiên bản trước khi chọn rollback.
+**Rolling back a container image does not roll back on-disk database formats.** Many storage engines upgrade disk formats irreversibly; older binaries may refuse to start. Always verify version compatibility before counting on image rollbacks.
 
-### 19.1. Migration mất dữ liệu
+### 19.1. Destructive Migrations
 
-Các thao tác drop column, thay semantics, re-encode hoặc xóa record lịch sử có thể không đảo ngược. “Down migration” có thể phục hồi schema tên cột nhưng không khôi phục giá trị cũ. Cần backup/PITR hoặc plan roll-forward và repair.
+Dropping columns, changing column semantics, re-encoding values, or purging historical rows can be irreversible. A "down migration" can restore a column name without restoring lost values. Back up or plan roll-forward repairs beforehand.
 
-### 19.2. Rolling upgrade và quorum
+### 19.2. Rolling Upgrades and Quorum
 
-Với cluster có nhiều replica, thay từng Pod theo thứ tự đã được thiết kế, giữ quorum, bảo vệ leader và không để quá nhiều replica unavailable cùng lúc. **PodDisruptionBudget** có thể hỗ trợ giới hạn voluntary disruption; nó không thay thủ tục upgrade của database hoặc operator.
+In multi-replica clusters, upgrade Pods in deliberate order, preserving quorum, protecting leaders, and bounding simultaneous unavailability. **`PodDisruptionBudget`** limits voluntary evictions, yet does not replace database or operator upgrade procedures.
 
-## 20. Quản trị trách nhiệm vận hành
+## 20. Operational Ownership Governance
 
-Điểm khó của stateful microservices thường không phải chỉ là manifest, mà là **ai sở hữu từng loại rủi ro**.
+The hardest part of stateful microservices is rarely the YAML—it is knowing **who owns each class of risk**.
 
-Có thể phân định như sau:
+Example division of responsibilities:
 
-| Trách nhiệm | Nhóm ứng dụng/service | Nhóm nền tảng/SRE | DBA hoặc managed provider |
-| --- | --- | --- | --- |
-| Quy tắc dữ liệu và business invariants | **Chịu trách nhiệm chính** | Hỗ trợ | Hỗ trợ |
-| Schema migration, query và index design | **Chịu trách nhiệm cùng DBA** | Hạ tầng CI/CD | **Chuyên môn database** |
-| Cấu hình StorageClass/CSI/PV backend | Nêu yêu cầu IOPS, durability, topology | **Sở hữu hạ tầng K8s/storage** | Provider quản lý phần contract |
-| Cluster DB replication/failover | Hiểu rủi ro nghiệp vụ | Tùy mô hình vận hành | **Đơn vị sở hữu DB** |
-| Backup policy/RPO/RTO | **Đặt yêu cầu nghiệp vụ, xác minh kết quả** | Triển khai vận hành | Công cụ và khả năng restore |
-| Restore drill và data reconciliation | **Xác minh dữ liệu nghiệp vụ** | Điều phối/khôi phục hạ tầng | Phục hồi database |
-| Security và truy cập dữ liệu | Quyền API, tenant, service account | RBAC/network/storage IAM | DB role/encryption/tooling |
-| Capacity, latency và availability | SLO dịch vụ, connection/pool | Node, disk, network | DB/storage performance |
-| Incident response | **On-call service, quyết định tác động nghiệp vụ** | **On-call platform, khôi phục hạ tầng** | Chuyên gia DB hoặc nhà cung cấp |
-| Xóa data/retention | **Owner dữ liệu phê duyệt** | Thực thi hạ tầng theo quy trình | Snapshot/backup lifecycle |
+| Responsibility | Application / Service Team | Platform / SRE Team | DBA or Managed Provider |
+|---|---|---|---|
+| Data invariants and business rules | **Primary owner** | Supports | Supports |
+| Schema migrations, queries, indexes | **Co-owns with DBA** | CI/CD pipelines | **Database expertise** |
+| `StorageClass` / CSI / PV backend | Defines IOPS, durability, topology needs | **Owns K8s/storage infra** | Provider manages SLA contract |
+| DB cluster replication / failover | Understands business risk | Varies by operating model | **Owns DB cluster ops** |
+| Backup policy / RPO / RTO | **Sets business targets, validates results** | Runs operational automation | Tooling and restore execution |
+| Restore drills and data reconciliation | **Verifies business data integrity** | Coordinates infra recovery | Restores database engine |
+| Security and data access | API auth, tenant rules, service accounts | RBAC, network, storage IAM | DB roles, encryption, tooling |
+| Capacity, latency, and availability | Service SLOs, connection pools | Nodes, disks, networking | DB/storage engine tuning |
+| Incident response | **Service on-call; assesses business impact** | **Platform on-call; restores infra** | DB specialist or vendor support |
+| Data deletion / retention | **Data owner approves** | Executes infra cleanup per process | Snapshot/backup lifecycle |
 
-Bảng là **ví dụ phân định**; tổ chức thực tế có thể phân vai khác. Điều quan trọng: **không được có vùng trách nhiệm bỏ trống**. Managed database có thể nhận trách nhiệm patching và một số backup, nhưng nhóm ứng dụng vẫn phải biết dữ liệu nào là chính, yêu cầu phục hồi và cách xác minh sau restore.
+This matrix is an **illustrative split**; organizations allocate roles differently. What matters is leaving **zero unowned gaps**. A managed database may handle engine patching and automated snapshots, yet the application team still owns knowing which data is authoritative, defining recovery targets, and verifying restored business state.
 
-### 20.1. RACI tối thiểu
+### 20.1. Minimal RACI
 
-Với một thao tác như “xóa PVC production”, nên biết:
+For high-risk actions like "deleting a production PVC," clearly establish:
 
-- **Responsible:** ai thao tác trực tiếp?
-- **Accountable:** ai phê duyệt mất/giữ dữ liệu?
-- **Consulted:** ai xác minh backup và consumer dependency?
-- **Informed:** ai cần biết downtime và tác động?
+- **Responsible:** Who executes the operation?
+- **Accountable:** Who approves data retention or deletion?
+- **Consulted:** Who verifies backups and downstream consumers?
+- **Informed:** Who needs notice of downtime or impact?
 
-Không xây quy trình phê duyệt phức tạp cho mọi restart Pod. Nhưng những thao tác có khả năng xóa dữ liệu hoặc đổi replication topology phải có ownership rõ, audit và cơ chế thao tác an toàn.
+Do not bury routine Pod restarts under heavy approval gates, yet enforce strict ownership, auditing, and safeguards on operations that can delete data or alter replication topology.
 
-## 21. Những chỉ số cần quan sát
+## 21. Essential Observability Metrics
 
-### 21.1. Storage-level metrics
+### 21.1. Storage-Level Metrics
 
-- PVC/PV capacity và filesystem **used bytes/available bytes**.
-- **Inodes** còn lại với filesystem có inode quota.
-- IOPS, throughput, latency đọc/ghi và **fsync latency** khi được cung cấp.
-- Disk queue depth, saturation và throttling.
-- Storage errors, attach/mount errors và volume provisioning failures.
-- Snapshot/backup size, thời gian tạo, thất bại và tuổi backup cuối.
+- PVC/PV capacity and filesystem **used bytes / available bytes**.
+- Remaining **inodes** on inode-constrained filesystems.
+- Read/write IOPS, throughput, latency, and **`fsync` latency** where exposed.
+- Disk queue depth, saturation, and I/O throttling.
+- Storage errors, attach/mount failures, and volume provisioning errors.
+- Snapshot/backup sizes, durations, failures, and age of last verified backup.
 
-### 21.2. Database/cluster-level metrics
+### 21.2. Database / Cluster-Level Metrics
 
-- Database availability, readiness và error rate.
-- Query p50/p95/p99 latency; long transactions và lock wait.
-- Connection count, pool exhaustion và timeouts.
-- Replication lag, WAL/archive lag và tình trạng đồng bộ.
-- Leader/quorum state, failover count và thời gian chuyển đổi.
+- Database availability, readiness, and error rates.
+- Query p50/p95/p99 latency, long-running transactions, and lock waits.
+- Connection counts, pool exhaustion, and wait timeouts.
+- Replication lag, WAL/archive lag, and sync state.
+- Leader/quorum status, failover counts, and failover durations.
 - Transaction commit/rollback rates.
-- Dung lượng WAL, bloat và thời gian vacuum/compaction nếu hệ quản trị có.
-- Slow queries, deadlocks và integrity alerts.
+- WAL size, table/index bloat, and vacuum/compaction times.
+- Slow queries, deadlocks, and integrity alerts.
 
-### 21.3. Business-level metrics
+### 21.3. Business-Level Metrics
 
-- Số order ở trạng thái không hợp lệ hoặc pending quá lâu.
-- Số payment bị trùng hoặc cần đối soát.
-- Số reservation bị treo sau khi order hủy.
-- Backlog consumer, DLQ, lag theo topic hoặc partition.
-- Độ trễ xây read model hoặc cập nhật search index.
-- Số bản ghi không thể khôi phục/reconcile sau sự cố.
+- Orders stuck in invalid or prolonged pending states.
+- Duplicate payments or records needing reconciliation.
+- Lingering inventory reservations after order cancellations.
+- Consumer backlogs, DLQ counts, and per-topic/partition lag.
+- Read-model or search-index projection lag.
+- Unreconciled records following an incident.
 
-### 21.4. Metrics cho recovery
+### 21.4. Recovery Metrics
 
-- **RPO đạt được** trong lần diễn tập hoặc sự cố.
-- **RTO thực tế** theo loại sự cố.
-- Tỷ lệ backup thành công và số bản backup có thể restore.
-- Restore drill gần nhất và lỗi còn mở.
-- Số lần failover, kết quả và ảnh hưởng đến write availability.
+- **Achieved RPO** during drills or real incidents.
+- **Actual RTO** broken down by failure type.
+- Backup success rates and count of verified restorable backups.
+- Timestamp of last restore drill and open findings.
+- Failover counts, outcomes, and write unavailability impact.
 
-Đừng chỉ cảnh báo “disk sử dụng 90%” rồi coi như đủ. Một service có thể còn 30% dung lượng nhưng fsync latency tăng cao, transaction timeouts tăng hoặc replication lag vượt ngưỡng.
+Never rely solely on a "disk 90% full" alert. A database with 30% free disk can still fail SLOs due to spiking `fsync` latency, transaction timeouts, or runaway replication lag.
 
-## 22. Capacity planning cho storage
+## 22. Capacity Planning for Storage
 
-### 22.1. Dung lượng không chỉ là kích thước database hiện tại
+### 22.1. Capacity Is More Than Current Table Size
 
-Ước lượng:
+Estimate total need as:
 
-**Dung lượng cần = dữ liệu hiện tại + tăng trưởng + index + WAL/log + khoảng trống bảo trì + buffer cho sự cố.**
+**Required capacity = current data + projected growth + indexes + WAL/logs + maintenance headroom + incident buffer.**
 
-Ví dụ một database có 200 GiB data, index thêm 80 GiB, tăng 10 GiB/ngày và cần chịu 30 ngày không mở rộng storage:
+For example, a database with 200 GiB data, 80 GiB indexes, growing 10 GiB/day over a 30-day runway without resizing:
 
-- Phần data + index hiện tại: 280 GiB.
-- Tăng trưởng 30 ngày: 300 GiB.
-- Tổng trước WAL/bloat/maintenance buffer: khoảng 580 GiB.
+- Current data + indexes: 280 GiB.
+- 30-day growth: 300 GiB.
+- Subtotal before WAL, bloat, and maintenance buffer: ~580 GiB.
 
-Con số minh họa; retention, compaction, index rebuild và snapshot cơ chế backend có thể làm nhu cầu thực cao hơn. Không lấy đúng 580 GiB làm cấu hình production.
+These numbers are illustrative; retention, compaction, index rebuilds, and backend snapshots can push real demand higher. Never size production tightly to bare subtotals.
 
-### 22.2. Storage expansion
+### 22.2. Storage Expansion
 
-Nếu StorageClass hỗ trợ **allowVolumeExpansion**, PVC có thể được yêu cầu tăng dung lượng theo quy trình driver. Nhưng:
+When a `StorageClass` sets `allowVolumeExpansion: true`, PVCs can request larger capacity per driver workflows. Keep in mind:
 
-- Không phải backend hỗ trợ expansion.
-- Filesystem có thể cần resize, online/offline tùy driver và loại filesystem.
-- Không phải hệ thống hỗ trợ **shrink** volume.
-- Database có thể cần bước vận hành riêng.
-- Tăng disk không tự giải quyết bottleneck IOPS hoặc phân vùng dữ liệu.
+- Not all backends support volume expansion.
+- Filesystem resizing may require online or offline steps depending on driver and filesystem.
+- Almost no storage backend supports **shrinking** volumes.
+- The database itself may require configuration or operational steps.
+- Larger disks do not automatically fix IOPS bottlenecks or hot partitions.
 
-### 22.3. Chi phí và performance
+### 22.3. Cost vs. Performance
 
-Storage “nhanh” có thể tính tiền theo provisioned IOPS, throughput, capacity, snapshot và cross-zone transfer. Cần đặt yêu cầu thực tế từ workload:
+"Fast" storage often bills for provisioned IOPS, throughput, capacity, snapshots, and cross-zone traffic. Match tiers to workload needs:
 
-- Transactional OLTP nhạy fsync latency.
-- Analytics/search có nhu cầu throughput lớn.
-- Broker cần xử lý write liên tục và retention.
-- Backup cần băng thông để hoàn thành trong cửa sổ RTO/RPO.
+- Transactional OLTP is highly sensitive to `fsync` latency.
+- Analytics and search demand sustained throughput.
+- Brokers need continuous sequential write capacity and retention space.
+- Backups need sufficient bandwidth to finish inside RTO/RPO windows.
 
-Một storage class tiết kiệm nhưng quá chậm có thể làm Pod luôn Ready mà database không đáp ứng SLO.
+A cheap, slow `StorageClass` can leave Pods `Ready` while the database consistently misses SLOs.
 
-## 23. Bảo mật của thành phần có trạng thái
+## 23. Securing Stateful Components
 
-### 23.1. Phân quyền và cô lập
+### 23.1. Access Control and Isolation
 
-- Namespace, ServiceAccount và Kubernetes RBAC phải theo **least privilege**.
-- Ứng dụng thông thường không cần quyền tạo/xóa PVC hoặc thay StorageClass.
-- NetworkPolicy hạn chế đường đi đến DB, nhưng phải xác minh network plugin thực thi chính sách.
-- DB user có quyền theo chức năng, tách account migration/admin khỏi runtime app.
-- Không mount cùng một PVC chứa dữ liệu nhạy cảm sang những Pod không có quyền.
-- Hạn chế khả năng đọc secret và snapshot/backup.
+- Enforce **least privilege** across namespaces, ServiceAccounts, and Kubernetes RBAC.
+- Standard app workloads rarely need permission to create/delete PVCs or alter StorageClasses.
+- Restrict DB paths with `NetworkPolicy`, verifying actual CNI enforcement.
+- Scope database accounts by function, separating migration/admin roles from runtime app accounts.
+- Never mount a sensitive PVC into unauthorized Pods.
+- Restrict access to Secrets, snapshots, and backups.
 
-### 23.2. Mã hóa
+### 23.2. Encryption
 
-- Dùng TLS/mTLS khi truyền dữ liệu qua mạng theo threat model.
-- Bật encryption at rest tại backend nếu cần; hiểu ai quản lý key.
-- Backup và snapshot cũng phải được mã hóa và bảo vệ.
-- Tránh lưu encryption key cùng vị trí duy nhất với dữ liệu được mã hóa.
-- Có quy trình rotation và khôi phục key sau disaster recovery.
+- Enforce TLS/mTLS for network transport per threat model.
+- Enable encryption at rest on storage backends and clarify key ownership.
+- Encrypt and protect all backups and snapshots.
+- Never store encryption keys solely alongside the encrypted data they protect.
+- Maintain key rotation and disaster-recovery key restoration procedures.
 
-### 23.3. File permission và container user
+### 23.3. File Permissions and Container Users
 
-Các volume có POSIX owner/group, file modes và bảo vệ từ CSI/backend. **securityContext**, **runAsUser**, **fsGroup** có thể hữu ích tùy image và driver; không copy cấu hình chung mà không kiểm tra quyền của database image và chính sách platform.
+Volumes carry POSIX owners/groups, file modes, and CSI/backend protections. `securityContext`, `runAsUser`, and `fsGroup` help align access depending on image and driver—test against your specific database image and platform policy instead of copying snippets blindly.
 
-Đừng giải quyết lỗi permission bằng cách chạy tất cả Pod đặc quyền hoặc mở mode 0777 cho dữ liệu production. Cần kiểm tra điều kiện mount và identity process.
+Never fix permission errors by running database Pods privileged or setting `0777` on production data. Resolve mount options and process UIDs cleanly.
 
-### 23.4. Bảo vệ khỏi xóa nhầm và rò rỉ
+### 23.4. Guarding Against Accidental Deletion and Leaks
 
-- Bật audit cho delete/attach/snapshot/restore theo khả năng nền tảng.
-- Kiểm soát việc xóa backend disk và backup object.
-- Dùng retention/immutability cho backup quan trọng theo nhu cầu.
-- Không đưa plaintext password, connection string chứa secret hoặc dữ liệu nhạy cảm vào logs.
-- Đặt cảnh báo cho thao tác delete PVC/PV bất thường, mất snapshot, thay key hoặc thay IAM policy.
+- Enable audit logging for deletes, attaches, snapshots, and restores.
+- Restrict backend disk and backup object deletion rights.
+- Enforce backup retention locks / immutability for critical data.
+- Keep plaintext passwords, secret-bearing connection strings, and sensitive rows out of logs.
+- Alert on unexpected PVC/PV deletions, missing snapshots, key edits, or IAM policy changes.
 
-## 24. Khôi phục sau sự cố xuyên nhiều service
+## 24. Cross-Service Incident Recovery
 
-Ví dụ Order Database được restore đến 10:00, trong khi Payment Database vẫn có giao dịch thành công lúc 10:05.
+Suppose Order Database is restored to 10:00, while Payment Database still contains successful charges committed at 10:05.
 
-Lúc này:
+At that point:
 
-- Order có thể không thấy bản ghi mới.
-- Payment vẫn ghi nhận tiền đã thu.
-- Inventory còn reservation đang giữ.
-- Broker vẫn chứa các sự kiện phát sau 10:00.
-- Notification đã gửi email xác nhận.
+- Order lacks records from 10:00–10:05.
+- Payment records money collected.
+- Inventory still holds reservations.
+- Brokers still retain events published after 10:00.
+- Notifications already sent confirmation emails.
 
-**Restore riêng Order Database không hoàn tác thế giới bên ngoài.**
+**Restoring Order Database alone does not rewind the outside world.**
 
-Quy trình phục hồi cần:
+Recovery requires:
 
-1. Xác định recovery point của từng data source.
-2. Xác định khoảng giao dịch bị mất hoặc trạng thái không còn nhất quán.
-3. Đối chiếu Order với Payment ledger, Inventory reservations và events.
-4. Dùng idempotency key, transaction ID và event ID để tránh tạo side effect trùng.
-5. Repair hoặc compensation theo workflow nghiệp vụ được xác minh.
-6. Kiểm tra read models/cache/search index nếu cần rebuild.
-7. Ghi audit và xác nhận dữ liệu không còn vi phạm business invariants.
+1. Determining the recovery point of every affected data store.
+2. Identifying the window of missing or diverged transactions.
+3. Reconciling Order against Payment ledgers, Inventory reservations, and event logs.
+4. Using idempotency keys, transaction IDs, and event IDs to prevent duplicate side effects.
+5. Applying verified business repair or compensation workflows.
+6. Rebuilding read models, caches, or search indexes where needed.
+7. Recording audit trails and verifying zero remaining business invariant violations.
 
-**Không phát lại mọi message một cách mù.** Consumer có thể đã xử lý trước khi database bị restore; replay không có deduplication có thể charge, gửi email hoặc ghi dữ liệu lần hai.
+**Never blindly replay all messages.** Consumers may have already processed events prior to the DB restore; un-deduplicated replay can double-charge cards, resend emails, or corrupt records.
 
-## 25. Quy trình vận hành hằng ngày của một StatefulSet/database
+## 25. Day-2 Operations for StatefulSets and Databases
 
-Các hoạt động “day 2” cần có người chịu trách nhiệm, lịch và runbook:
+Every "day-2" task needs an owner, schedule, and runbook:
 
-| Hoạt động | Điều cần biết |
-| --- | --- |
-| Khởi động lại Pod | Dữ liệu nằm ở đâu, có downtime không, volume attach mất bao lâu |
-| Drain node | PDB, replication/quorum, leader và storage topology |
-| Nâng image | Compatibility data format, backup và test rollback |
-| Tăng storage | CSI expansion support, filesystem/database steps |
-| Giảm replica | Những Pod/PVC nào bị giữ, replica/member nào cần remove |
-| Đổi StorageClass | Không phải thay một field PVC là di chuyển backend; cần kế hoạch data migration |
-| Di chuyển zone/region | Replica/backup, network latency, data residency và failover |
-| Quay vòng secret | Dual credential window, DB connection refresh, không dùng lại key lộ |
-| Chạy migration | Schema compatibility, backfill, checkpoint, rollback/roll-forward |
-| Restore | Recovery point, staging rehearsal, data reconciliation, RPO/RTO |
-| Xóa service | Data retention, PVC/PV reclaim policy, backup archival và quyền phê duyệt |
+| Operation | What to Verify |
+|---|---|
+| Pod restart | Data persistence location, downtime impact, volume reattach duration |
+| Node drain | PDBs, replication/quorum state, leadership, storage topology |
+| Image upgrade | On-disk data compatibility, fresh backups, rollback testing |
+| Storage expansion | CSI expansion support, filesystem and DB resize steps |
+| Scale-down | Which Pods/PVCs remain, safe member removal from cluster |
+| Changing `StorageClass` | Changing a PVC field does not migrate data; plan explicit data migration |
+| Zone / region migration | Replicas/backups, network latency, data residency, failover |
+| Secret rotation | Dual-credential overlap, connection refresh, zero reuse of leaked keys |
+| Schema migrations | Backward/forward compatibility, backfills, checkpoints, roll-forward/back |
+| Restore | Recovery point, isolated rehearsal, data reconciliation, RPO/RTO |
+| Service decommissioning | Retention rules, PV reclaim policy, backup archival, deletion sign-off |
 
-**GitOps** có thể quản lý StatefulSet/Service/StorageClass manifest, nhưng phần state ngoài declarative manifest vẫn cần quản lý: schema, user, replication membership, backups, secrets và dữ liệu nghiệp vụ.
+**GitOps** manages declarative StatefulSet, Service, and StorageClass manifests, yet external operational state still needs dedicated management: schemas, DB users, replication membership, backups, secrets, and business data.
 
-Nếu GitOps liên tục áp lại desired state, một thao tác hotfix thủ công trên cluster có thể bị đảo ngược. Runbook phải xác định cách cập nhật source of truth.
+If GitOps continuously reapplies desired state, manual emergency fixes on the cluster can be overwritten—runbooks must specify how to update the source of truth cleanly.
 
-## 26. Thiết kế thực hành cho hệ Order/Inventory/Payment
+## 26. Practical Architecture for Order / Inventory / Payment
 
-Một kiến trúc đơn giản về trách nhiệm:
+A clean separation of responsibilities:
 
 ~~~mermaid
 flowchart TB
@@ -763,122 +763,122 @@ flowchart TB
     DBBACK -.-> PDB
 ~~~
 
-Giả sử:
+Design assumptions:
 
-- Order API, Inventory API, Payment API: **stateless Pods** có thể scale độc lập.
-- Mỗi service sở hữu database/schema theo ranh giới nghiệp vụ.
-- Database có thể là managed service hoặc cluster stateful có owner vận hành rõ.
-- Broker là hệ thống có state, cần replication, retention và monitoring riêng.
-- Outbox giúp phối hợp việc commit DB với ý định phát event.
-- Backup phải ở failure domain thích hợp và được restore thử.
-- Các luồng thanh toán/inventory dùng idempotency và reconciliation.
+- Order API, Inventory API, and Payment API run as **stateless Pods** scaling independently.
+- Each service owns its own database/schema aligned to business boundaries.
+- Databases run as managed services or dedicated stateful clusters with clear operational owners.
+- The message broker is stateful with dedicated replication, retention, and monitoring.
+- Outbox coordinates DB commits with event publishing intent.
+- Backups live in an independent failure domain and undergo regular restore drills.
+- Payment and inventory workflows enforce idempotency and reconciliation.
 
-Thiết kế tốt không làm database biến thành stateless. Nó làm **ranh giới trạng thái rõ**, để ứng dụng có thể thay Pod mà không làm mất dữ liệu, đồng thời mọi thành phần có trạng thái có policy vận hành riêng.
+Good design does not pretend databases are stateless. It draws **clear state boundaries** so stateless app Pods can be replaced freely while every stateful component receives dedicated operational rigor.
 
-## 27. Bài thực hành: quan sát sự khác nhau giữa emptyDir và PVC
+## 27. Hands-On Labs: Observing `emptyDir` vs. PVC
 
-**Bài A — dữ liệu tạm**
+**Lab A — Ephemeral data**
 
-1. Tạo một Pod có volume **emptyDir** và ghi một file thử.
-2. Restart container trong cùng Pod; quan sát file có thể còn.
-3. Xóa Pod và tạo Pod mới; quan sát dữ liệu của emptyDir cũ không theo sang Pod mới.
+1. Create a Pod with an `emptyDir` volume and write a test file.
+2. Restart the container inside the same Pod; observe the file typically persists.
+3. Delete the Pod and create a new one; observe data from the old `emptyDir` is gone.
 
-**Bài B — dữ liệu bền qua Pod recreation**
+**Lab B — Data surviving Pod recreation**
 
-1. Tạo PVC bằng StorageClass phù hợp và gắn vào StatefulSet một replica.
-2. Ghi một record vào database thử nghiệm.
-3. Xác định Pod/PVC/PV đang dùng.
-4. Xóa Pod, để StatefulSet tái tạo theo ordinal.
-5. Đọc record để kiểm chứng persistence.
-6. Quan sát events trong khi detach/attach volume.
+1. Provision a PVC via an appropriate `StorageClass` and mount it in a single-replica StatefulSet.
+2. Insert a record into the test database.
+3. Identify the active Pod, PVC, and PV.
+4. Delete the Pod so StatefulSet recreates the same ordinal.
+5. Query the record to confirm persistence.
+6. Inspect events during volume detach and attach.
 
-**Bài C — mô phỏng storage outage**
+**Lab C — Simulating a storage outage**
 
-1. Trên môi trường cô lập, mô phỏng backend storage tạm không thể mount.
-2. Quan sát Pod Pending/ContainerCreating và volume attachment errors.
-3. Khôi phục backend hoặc chuyển về topology hỗ trợ.
-4. Không xóa PVC/PV để “sửa nhanh” nếu dữ liệu cần giữ.
-5. Ghi lại RTO thực tế.
+1. In an isolated lab, simulate the storage backend becoming temporarily unmountable.
+2. Observe `Pending`/`ContainerCreating` states and volume attachment errors.
+3. Restore backend connectivity or move back to a supported topology.
+4. Never delete PVCs/PVs as a "quick fix" when data must be preserved.
+5. Record observed RTO.
 
-**Bài D — khôi phục từ backup**
+**Lab D — Restoring from backup**
 
-1. Tạo database test và ghi bộ dữ liệu có thể kiểm chứng.
-2. Chụp backup bằng công cụ hỗ trợ của database.
-3. Restore sang một instance/namespace cô lập.
-4. Chạy checksum và các invariant kiểm tra.
-5. Ghi thời gian restore, khả năng truy cập và dữ liệu mất theo mục tiêu.
+1. Populate a test database with verifiable records.
+2. Take a backup using supported database tooling.
+3. Restore into an isolated instance/namespace.
+4. Verify checksums and domain invariants.
+5. Record restore duration, accessibility, and data loss relative to targets.
 
-Không tiến hành xóa disk, restore đè dữ liệu hoặc fault injection trên production chỉ để thực hành.
+Never delete disks, overwrite data via restores, or inject faults in production merely for practice.
 
-## 28. Câu hỏi kiểm tra kiến thức
+## 28. Knowledge Check Questions
 
-**1. Nếu Pod bị xóa rồi tạo lại, dữ liệu trong emptyDir có sống sót không?**  
-Không. emptyDir gắn với vòng đời Pod; restart container trong cùng Pod có thể giữ dữ liệu, nhưng Pod mới không nhận lại emptyDir cũ.
+**1. If a Pod is deleted and recreated, does data in `emptyDir` survive?**  
+No. `emptyDir` is tied to the Pod lifecycle; container restarts inside the same Pod can preserve it, but a newly created Pod gets a fresh empty volume.
 
-**2. Có PVC thì đã có backup chưa?**  
-Chưa. PVC cung cấp cơ chế gắn và yêu cầu storage; backup và restore phải được thiết kế và vận hành riêng.
+**2. Does having a PVC mean you have backups?**  
+No. A PVC provisions and attaches storage; backups and restores must be engineered and operated separately.
 
-**3. StatefulSet có ba replica PostgreSQL có tự tạo cluster HA không?**  
-Không. StatefulSet cấp danh tính, lifecycle và PVC per ordinal, nhưng replication, leader, quorum, failover và fencing cần cơ chế của database/operator.
+**3. Does a 3-replica PostgreSQL StatefulSet automatically create an HA cluster?**  
+No. StatefulSet manages ordinal identity, lifecycle, and per-ordinal PVCs, whereas replication, leadership, quorum, failover, and fencing require database or operator mechanisms.
 
-**4. RWO có đảm bảo chỉ một Pod ghi cùng PVC không?**  
-Không tuyệt đối. RWO là giới hạn theo node; nhiều Pod trên cùng node có thể dùng chung trong những điều kiện nhất định. Nếu cần ràng buộc mount cho một Pod, xem xét RWOP và hỗ trợ CSI, đồng thời giữ bảo vệ cấp ứng dụng.
+**4. Does RWO guarantee only one Pod can ever write to a PVC?**  
+Not strictly. RWO restricts mounting to one node; multiple Pods on the same node can share access under certain conditions. Use RWOP with CSI support where single-Pod mount enforcement is needed, alongside app-level safeguards.
 
-**5. RWX có nghĩa database có thể chạy nhiều process ghi cùng một thư mục dữ liệu không?**  
-Không. RWX nói về khả năng mount, không cung cấp locking/consistency của database.
+**5. Does RWX allow multiple database processes to write to the same data directory?**  
+No. RWX governs multi-node mounting, not database locking or transactional consistency.
 
-**6. Tại sao replication không thay backup?**  
-Vì lỗi xóa/corruption có thể được nhân bản sang mọi replica. Backup giữ khả năng khôi phục về trạng thái lịch sử phù hợp.
+**6. Why does replication not replace backups?**  
+Accidental deletions or corruption replicate across every replica. Backups preserve historical recovery points.
 
-**7. Storage snapshot có luôn database-consistent không?**  
-Không. Snapshot tầng storage có thể chỉ crash-consistent; cần cơ chế backup/checkpoint đúng với database và kiểm tra restore.
+**7. Are storage snapshots always database-consistent?**  
+No. Storage snapshots may only be crash-consistent; coordinate with database backup/checkpoint mechanics and validate restores.
 
-**8. Mất một zone thì Pod có tự gắn cùng volume sang zone khác không?**  
-Tùy storage backend, topology và volume affinity. Một volume zonal thường không gắn được ở zone khác nếu backend không hỗ trợ.
+**8. If a zone fails, can a Pod automatically attach the same volume in another zone?**  
+Depends on storage backend, topology, and volume affinity. Zonal volumes typically cannot attach across zones unless backed by multi-zone replication.
 
-**9. RPO bằng 5 phút và RTO bằng 30 phút nghĩa là gì?**  
-Tổ chức chấp nhận tối đa khoảng 5 phút mất dữ liệu theo mục tiêu và đặt mục tiêu phục hồi dịch vụ trong 30 phút. Phải đo bằng diễn tập, không chỉ khai báo.
+**9. What do RPO = 5 minutes and RTO = 30 minutes mean?**  
+The business tolerates at most ~5 minutes of data loss and targets restoring service within 30 minutes. Both must be verified by drills, not just written down.
 
-**10. Ai chịu trách nhiệm xác minh dữ liệu sau restore khi dùng managed database?**  
-Nhóm sở hữu nghiệp vụ/dữ liệu phải xác minh business invariants và reconciliation; provider hoặc DBA có thể thực hiện khôi phục hạ tầng.
+**10. Who is responsible for verifying data after a managed database restore?**  
+The business/data-owning application team must validate business invariants and reconciliation; the provider or DBA executes engine/infrastructure recovery.
 
-**11. Có thể rollback image database sau khi nâng format trên disk không?**  
-Không được giả định. Phải kiểm tra backward compatibility của storage/data format; có thể cần roll forward hoặc restore được hỗ trợ.
+**11. Can you always roll back a database image after an on-disk format upgrade?**  
+Never assume so. Verify backward compatibility of storage/data formats; rolling forward or restoring from backup may be required.
 
-**12. Sau khi restore Order DB về thời điểm cũ, tại sao phải đối soát Payment?**  
-Payment có thể đã thu tiền trong khoảng mà Order bị đưa lùi lại, dẫn đến trạng thái xuyên service lệch và rủi ro retry tạo giao dịch trùng.
+**12. After restoring Order DB to an earlier timestamp, why must you reconcile with Payment?**  
+Payment may have committed charges during the lost window, leaving cross-service state inconsistent and risking duplicate transactions on retries.
 
-## 29. Bảng kiểm trước khi vận hành stateful component
+## 29. Pre-Production Checklist for Stateful Components
 
-### Storage và topology
+### Storage and Topology
 
-- [ ] Dữ liệu nào là source of truth, dữ liệu nào tái tạo được?
-- [ ] PVC/PV, StorageClass, CSI và access mode phù hợp.
-- [ ] Đã kiểm tra zone affinity, attach/mount và capacity.
-- [ ] Đã hiểu reclaim policy và PVC retention.
-- [ ] Không có nhiều writer không được hỗ trợ cùng ghi một database directory.
-- [ ] Có dự phòng hiệu năng/dung lượng phù hợp workload.
+- [ ] Classify which data is source-of-truth vs. rebuildable.
+- [ ] Verify PVC/PV, `StorageClass`, CSI driver, and access modes match requirements.
+- [ ] Confirm zone affinity, attach/mount behavior, and capacity limits.
+- [ ] Understand reclaim policy and PVC retention settings.
+- [ ] Ensure no unsupported multi-writer setup writes to a shared database directory.
+- [ ] Size IOPS, throughput, and capacity headroom for workload peaks.
 
-### Tính sẵn sàng và phục hồi
+### Availability and Recovery
 
-- [ ] Đã xác định replication topology, leader/quorum và fencing khi cần.
-- [ ] Có RPO/RTO rõ theo dữ liệu nghiệp vụ.
-- [ ] Backup ở failure domain thích hợp, retention và encryption phù hợp.
-- [ ] Có restore drill và bằng chứng kiểm tra integrity.
-- [ ] Đã kiểm tra các sự cố Pod, node, zone và backend storage.
-- [ ] Có runbook failover, rollback/roll-forward và data reconciliation.
+- [ ] Define replication topology, leader/quorum behavior, and fencing where needed.
+- [ ] Establish clear RPO and RTO per business dataset.
+- [ ] Isolate backups in a separate failure domain with proper retention and encryption.
+- [ ] Perform restore drills with integrity verification evidence.
+- [ ] Test Pod, node, zone, and storage-backend failure scenarios.
+- [ ] Maintain runbooks for failover, rollback/roll-forward, and data reconciliation.
 
-### Bảo mật và vận hành
+### Security and Operations
 
-- [ ] RBAC, ServiceAccount, DB roles và IAM theo least privilege.
-- [ ] Secret/credential có owner, rotation và không bị commit vào code.
-- [ ] Network/TLS/encryption-at-rest theo threat model.
-- [ ] Có metrics disk/IOPS/latency, replication lag, backup age, business health.
-- [ ] Có owner cho migration, backup, restore, patching, deletion và incident.
-- [ ] Có quy trình phê duyệt xóa dữ liệu và retention.
-- [ ] Đã kiểm tra mixed-version compatibility trong rolling release.
+- [ ] Enforce least privilege across RBAC, ServiceAccounts, DB roles, and IAM.
+- [ ] Assign owners and rotation for secrets/credentials; keep them out of code.
+- [ ] Apply network/TLS/encryption-at-rest per threat model.
+- [ ] Monitor disk/IOPS/latency, replication lag, backup age, and business invariants.
+- [ ] Assign clear owners for migrations, backups, restores, patching, deletion, and incidents.
+- [ ] Enforce deletion approval and data retention policies.
+- [ ] Verify mixed-version compatibility across rolling upgrades.
 
-## 30. Tài liệu tham khảo
+## 30. References
 
 - Kubernetes — Persistent Volumes: https://kubernetes.io/docs/concepts/storage/persistent-volumes/
 - Kubernetes — PersistentVolumeClaims: https://kubernetes.io/docs/concepts/storage/persistent-volumes/#persistentvolumeclaims
@@ -893,4 +893,4 @@ Payment có thể đã thu tiền trong khoảng mà Order bị đưa lùi lại
 - PostgreSQL — High Availability, Load Balancing, and Replication: https://www.postgresql.org/docs/current/high-availability.html
 - AWS Well-Architected — Reliability Pillar: https://docs.aws.amazon.com/wellarchitected/latest/reliability-pillar/welcome.html
 
-**Ghi nhớ:** Kubernetes có thể cấp phát storage và giúp Pod có trạng thái giữ danh tính cùng PVC khi được tái tạo. **Khả năng dữ liệu sống sót trước lỗi, tính nhất quán, failover và phục hồi** vẫn phụ thuộc đặc tính backend, cơ chế database/broker, backup, lựa chọn kiến trúc và trách nhiệm vận hành được phân công rõ.
+**Takeaway:** Kubernetes can provision storage and preserve identities and PVC bindings across stateful Pod recreations. **Data survival across faults, consistency, failover, and recovery** still depend on backend capabilities, database/broker internals, backups, architectural choices, and explicitly assigned operational ownership.

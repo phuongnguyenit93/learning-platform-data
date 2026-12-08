@@ -1,184 +1,184 @@
-# Thêm biểu mẫu và phân tách các loại kiểm tra
+# Adding Forms and Separating Validation Concerns
 
-Bài thực hành này xây dựng biểu mẫu thêm sản phẩm trong ứng dụng web MVC dùng Spring MVC và Thymeleaf. Người học theo dõi dữ liệu từ HTML form vào Controller, qua các lớp kiểm tra, chuyển thành command, đi qua application service và domain model, rồi tạo phản hồi phù hợp cho người dùng.
+This hands-on exercise builds an add-product form in an MVC web application using Spring MVC and Thymeleaf. Learners trace data from an HTML form into the Controller, through layers of checks, into a command, through the application service and domain model, and back into an appropriate response for the user.
 
-Một lỗi thường gặp là gom mọi kiểm tra vào Controller hoặc chỉ dùng annotation trên form rồi cho rằng dữ liệu đã an toàn. Trong bài này, mỗi loại kiểm tra có mục đích và vị trí riêng:
+A common mistake is cramming all checks into the Controller or relying solely on form annotations and assuming data is safe. In this exercise, each type of check has its own purpose and place:
 
-- Binding kiểm tra dữ liệu HTTP có chuyển được thành kiểu Java hay không.
-- Form validation kiểm tra đầu vào có đủ và đúng định dạng để người dùng gửi hay không.
-- Domain invariant bảo vệ những điều kiện mà một Product hợp lệ luôn phải thỏa mãn.
-- Business validation kiểm tra ngữ cảnh nghiệp vụ, ví dụ SKU đã được sử dụng chưa.
-- Authorization xác định người dùng có quyền thêm sản phẩm không.
-- Database constraint bảo vệ tính duy nhất kể cả khi hai request đến đồng thời.
+- Binding checks whether HTTP data can be converted into Java types.
+- Form validation checks whether input is complete and formatted properly for user submission.
+- Domain invariants protect conditions that a valid Product must always satisfy.
+- Business validation checks business context, such as whether an SKU is already in use.
+- Authorization determines whether the user is permitted to add a product.
+- Database constraints protect uniqueness even when two requests arrive concurrently.
 
-Các kiểm tra bổ sung cho nhau nhưng không thay thế nhau. Controller điều phối phản hồi; application service và domain bảo vệ hành vi; security layer kiểm soát quyền; database bảo vệ tính nhất quán cuối cùng.
+These checks complement one another rather than replacing one another. The Controller coordinates the response; the application service and domain enforce behavior; the security layer controls permissions; and the database protects final consistency.
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Giả sử ứng dụng có trang quản trị danh mục sản phẩm. Người dùng có vai trò quản trị danh mục mở trang thêm sản phẩm, nhập thông tin rồi gửi biểu mẫu.
+Suppose the application has a product catalog administration page. A user with the catalog administrator role opens the add-product page, enters details, and submits the form.
 
-Biểu mẫu cần các trường:
+The form requires the following fields:
 
-| Trường | Ý nghĩa | Quy tắc đầu vào |
+| Field | Meaning | Input Rules |
 |---|---|---|
-| name | Tên sản phẩm | Bắt buộc, tối đa 120 ký tự |
-| sku | Mã định danh hàng hóa | Bắt buộc, 4–20 ký tự chữ/số/dấu gạch ngang |
-| price | Giá bán | Bắt buộc, lớn hơn 0, tối đa 2 chữ số thập phân |
-| stock | Số lượng tồn ban đầu | Bắt buộc, số nguyên từ 0 trở lên |
+| name | Product name | Required, max 120 characters |
+| sku | Stock keeping unit | Required, 4–20 alphanumeric/hyphen characters |
+| price | Selling price | Required, greater than 0, max 2 decimal places |
+| stock | Initial stock quantity | Required, integer 0 or greater |
 
-Ngoài các quy tắc đầu vào, hệ thống có quy tắc nghiệp vụ: SKU sau khi chuẩn hóa phải là duy nhất. Chỉ người có quyền quản trị danh mục mới được tạo sản phẩm.
+Beyond input rules, the system has a business rule: the normalized SKU must be unique. Only users with catalog administration permissions may create products.
 
-### 1.1. Kết quả cần đạt
+### 1.1. Expected Outcomes
 
-1. Tạo GET endpoint hiển thị form và POST endpoint tiếp nhận form.
-2. Dùng Form DTO riêng thay vì bind trực tiếp vào Entity.
-3. Dùng Bean Validation cho kiểm tra đầu vào.
-4. Phân biệt lỗi binding, lỗi form, domain invariant và business validation.
-5. Chuyển Form DTO thành application command.
-6. Trả lại form với lỗi gắn đúng trường.
-7. Dùng Post/Redirect/Get khi tạo thành công.
-8. Bảo vệ endpoint bằng authorization và CSRF.
-9. Viết test riêng cho Controller, application service, domain và persistence.
+1. Create a GET endpoint to display the form and a POST endpoint to accept the form.
+2. Use a dedicated Form DTO instead of binding directly to the Entity.
+3. Use Bean Validation for input checks.
+4. Distinguish binding errors, form errors, domain invariants, and business validation.
+5. Convert the Form DTO into an application command.
+6. Return the form with errors attached to the appropriate fields.
+7. Use Post/Redirect/Get on successful creation.
+8. Protect endpoints with authorization and CSRF.
+9. Write separate tests for Controller, application service, domain, and persistence.
 
-### 1.2. Luồng xử lý mong đợi
+### 1.2. Expected Processing Flow
 
 ~~~mermaid
 flowchart TD
-    A[GET /admin/products/new] --> B[Controller tạo Form DTO]
-    B --> C[Thymeleaf render biểu mẫu]
-    C --> D[Người dùng gửi POST]
-    D --> E[HTTP binding và type conversion]
+    A[GET /admin/products/new] --> B[Controller creates Form DTO]
+    B --> C[Thymeleaf renders form]
+    C --> D[User submits POST]
+    D --> E[HTTP binding and type conversion]
     E --> F[Form validation]
-    F -->|Có lỗi| G[Trả lại form + lỗi theo trường]
-    F -->|Hợp lệ| H[Controller tạo command]
+    F -->|Errors| G[Return form + field errors]
+    F -->|Valid| H[Controller creates command]
     H --> I[Application service]
-    I --> J[Kiểm tra SKU trùng]
-    J -->|Trùng| G
-    J -->|Không trùng| K[Domain tạo Product]
+    I --> J[Check duplicate SKU]
+    J -->|Duplicate| G
+    J -->|Not duplicate| K[Domain creates Product]
     K --> L[Repository adapter + unique constraint]
-    L --> M[Redirect tới danh sách]
+    L --> M[Redirect to list]
 ~~~
 
-Authorization và CSRF được kiểm tra ở security filter trước khi Controller xử lý POST. Database unique constraint vẫn cần thiết vì hai request có thể cùng vượt qua bước kiểm tra SKU trước khi một request ghi dữ liệu.
+Authorization and CSRF are checked in the security filter before the Controller handles POST. A database unique constraint is still necessary because two requests may both pass the SKU check before either writes data.
 
-## 2. Phân loại các loại kiểm tra
+## 2. Classifying Types of Checks
 
-Trước khi viết code, hãy xác định mỗi điều kiện thuộc ranh giới nào.
+Before writing code, determine which boundary each condition belongs to.
 
-| Loại kiểm tra | Ví dụ | Nơi thực hiện | Phản hồi thường thấy |
+| Check Type | Example | Where Executed | Typical Response |
 |---|---|---|---|
-| Binding/type conversion | Chuỗi giá không chuyển được thành BigDecimal | Spring MVC binder | Lỗi trường trong form |
-| Form/input validation | Tên rỗng, SKU sai định dạng, giá không dương | Form DTO + Bean Validation | Trả lại form |
-| Domain invariant | Product không thể có giá không dương hoặc tồn kho âm | Domain model/value object | Từ chối tạo đối tượng |
-| Business validation | SKU đã tồn tại trong danh mục | Application service/domain policy | Lỗi nghiệp vụ gắn với SKU |
-| Authorization | Người dùng không có quyền quản trị danh mục | Spring Security hoặc policy | HTTP 403/đăng nhập |
-| CSRF protection | POST form thiếu token hợp lệ | Spring Security filter | HTTP 403 |
-| Persistence constraint | Hai request đồng thời tạo cùng SKU | Database unique constraint | Adapter ánh xạ lỗi về lỗi nghiệp vụ |
+| Binding/type conversion | Price string cannot convert to BigDecimal | Spring MVC binder | Field error in form |
+| Form/input validation | Blank name, malformed SKU, non-positive price | Form DTO + Bean Validation | Return form |
+| Domain invariant | Product cannot have non-positive price or negative stock | Domain model/value object | Reject object creation |
+| Business validation | SKU already exists in catalog | Application service/domain policy | Business error attached to SKU |
+| Authorization | User lacks catalog admin permission | Spring Security or policy | HTTP 403/login |
+| CSRF protection | POST form missing valid token | Spring Security filter | HTTP 403 |
+| Persistence constraint | Two concurrent requests create the same SKU | Database unique constraint | Adapter maps error to business error |
 
-### 2.1. Binding không phải validation
+### 2.1. Binding Is Not Validation
 
-Nếu người dùng gửi price=abc, Spring không thể chuyển chuỗi đó thành BigDecimal. Đây là lỗi chuyển kiểu, xảy ra trước khi Bean Validation kiểm tra @DecimalMin.
+If a user submits price=abc, Spring cannot convert that string into a BigDecimal. This is a type conversion error, occurring before Bean Validation checks @DecimalMin.
 
-Nếu người dùng gửi price=0, việc chuyển kiểu thành công nhưng giá trị không thỏa @DecimalMin("0.01"). Đây là lỗi validation.
+If a user submits price=0, type conversion succeeds, but the value violates @DecimalMin("0.01"). This is a validation error.
 
-Cả hai có thể xuất hiện trong BindingResult, nhưng nguyên nhân và cách xử lý khác nhau. Không nên viết code để tự parse tất cả trường trong Controller.
+Both can appear in BindingResult, yet their causes and handling differ. You should not write code in the Controller to manually parse every field.
 
-### 2.2. Form validation không thay thế domain invariant
+### 2.2. Form Validation Does Not Replace Domain Invariants
 
-Form DTO kiểm tra dữ liệu đến từ một màn hình cụ thể và cung cấp lỗi dễ hiểu cho người dùng. Domain invariant bảo vệ trạng thái hợp lệ bất kể Product được tạo từ web form, REST API, import file hay job nền.
+A Form DTO validates data arriving from a specific screen and provides user-friendly messages. Domain invariants protect valid state regardless of whether Product is created from a web form, REST API, file import, or background job.
 
-Ví dụ, @DecimalMin("0.01") giúp người dùng thấy lỗi tại trường price. Nhưng Product vẫn phải từ chối giá không dương nếu một caller khác bỏ qua Controller.
+For example, @DecimalMin("0.01") lets the user see an error on the price field. Yet Product must still reject non-positive prices if another caller bypasses the Controller.
 
-### 2.3. Business validation khác với kiểm tra định dạng
+### 2.3. Business Validation Differs from Format Checks
 
-SKU có thể đúng định dạng nhưng đã được một sản phẩm khác sử dụng. Pattern chỉ xác nhận hình dạng chuỗi; application cần kiểm tra tính duy nhất theo dữ liệu hiện tại.
+An SKU may match the format yet already be used by another product. A pattern only verifies string shape; the application must check uniqueness against current data.
 
-Kiểm tra trước khi lưu cải thiện trải nghiệm, còn unique constraint trong database bảo vệ trường hợp cạnh tranh đồng thời. Hai lớp này có mục đích khác nhau.
+Checking before saving improves user experience, while a unique constraint in the database protects against concurrent races. These two layers serve different purposes.
 
-### 2.4. Authorization không phải lỗi form
+### 2.4. Authorization Is Not a Form Error
 
-Người không có quyền không nên được phép tạo sản phẩm chỉ vì form hợp lệ. Ẩn nút hoặc không hiển thị link quản trị không phải biện pháp bảo mật. Server phải kiểm tra quyền trên request.
+An unauthorized user should not be allowed to create a product merely because the form is valid. Hiding a button or omitting an admin link is not a security control. The server must enforce permissions on the request.
 
-## 3. Thiết kế dữ liệu đầu vào
+## 3. Designing Input Data
 
-Không bind trực tiếp vào Product Entity. Tạo một Form DTO chỉ chứa các trường người dùng được phép nhập.
+Do not bind directly to the Product Entity. Create a Form DTO containing only fields the user is permitted to enter.
 
 ~~~java
 public class CreateProductForm {
 
-    @NotBlank(message = "Tên sản phẩm không được để trống")
-    @Size(max = 120, message = "Tên sản phẩm tối đa 120 ký tự")
+    @NotBlank(message = "Product name must not be blank")
+    @Size(max = 120, message = "Product name must be at most 120 characters")
     private String name;
 
-    @NotBlank(message = "SKU không được để trống")
+    @NotBlank(message = "SKU must not be blank")
     @Pattern(
         regexp = "^[A-Za-z0-9-]{4,20}$",
-        message = "SKU phải có 4–20 ký tự chữ, số hoặc dấu gạch ngang"
+        message = "SKU must be 4–20 letters, digits, or hyphens"
     )
     private String sku;
 
-    @NotNull(message = "Giá bán là bắt buộc")
+    @NotNull(message = "Selling price is required")
     @DecimalMin(
         value = "0.01",
-        message = "Giá bán phải lớn hơn 0"
+        message = "Selling price must be greater than 0"
     )
     @Digits(
         integer = 10,
         fraction = 2,
-        message = "Giá bán tối đa 10 chữ số nguyên và 2 chữ số thập phân"
+        message = "Selling price supports at most 10 integer digits and 2 decimal places"
     )
     private BigDecimal price;
 
-    @NotNull(message = "Số lượng tồn là bắt buộc")
-    @Min(value = 0, message = "Số lượng tồn không được âm")
+    @NotNull(message = "Stock quantity is required")
+    @Min(value = 0, message = "Stock quantity must not be negative")
     private Integer stock;
 
-    // Thêm getter và setter cho các trường.
+    // Add getters and setters for the fields.
 }
 ~~~
 
-Dùng Integer thay vì int cho stock để phân biệt trường bị bỏ trống (null) với giá trị 0. Dùng BigDecimal cho tiền để tránh sai số dấu phẩy động.
+Use Integer instead of int for stock to distinguish a blank field (null) from the value 0. Use BigDecimal for money to avoid floating-point rounding errors.
 
-### 3.1. Vì sao không dùng Entity làm Form DTO?
+### 3.1. Why Not Use the Entity as a Form DTO?
 
-Product Entity có thể chứa ID, trạng thái kiểm duyệt, ngày tạo, người tạo hoặc thông tin nội bộ. Những trường này do server quản lý, không được phép nhận tùy ý từ client.
+The Product Entity may contain an ID, moderation status, creation date, creator, or internal metadata. These fields are server-managed and must not be accepted arbitrarily from clients.
 
-Form DTO giới hạn rõ những gì người dùng có thể gửi. Khi form thay đổi, cấu trúc persistence không cần thay đổi theo.
+A Form DTO clearly restricts what users can submit. When the form changes, the persistence structure does not have to change with it.
 
-### 3.2. Xác định quy tắc chuẩn hóa
+### 3.2. Defining Normalization Rules
 
-Trong bài tập, SKU không phân biệt chữ hoa/chữ thường. Ví dụ ab-1200 và AB-1200 được xem là cùng một SKU.
+In this exercise, SKUs are case-insensitive. For instance, ab-1200 and AB-1200 are considered the same SKU.
 
-Chọn một quy tắc chuẩn hóa thống nhất:
+Choose one consistent normalization rule:
 
-- Loại bỏ khoảng trắng ở đầu và cuối.
-- Chuyển chữ cái thành uppercase bằng Locale.ROOT.
-- Thực hiện kiểm tra duy nhất trên giá trị đã chuẩn hóa.
-- Lưu giá trị chuẩn hóa để truy vấn nhất quán.
+- Trim leading and trailing whitespace.
+- Convert letters to uppercase using Locale.ROOT.
+- Perform uniqueness checks on the normalized value.
+- Store the normalized value for consistent querying.
 
-Không kiểm tra SKU trùng trên chuỗi chưa chuẩn hóa rồi lưu chuỗi đã chuẩn hóa, vì cách đó có thể tạo bản ghi trùng logic.
+Do not check duplicate SKUs on an unnormalized string and then store a normalized string, as doing so can create logically duplicate records.
 
-## 4. Tạo View cho biểu mẫu
+## 4. Creating the Form View
 
-Tạo template tại templates/admin/products/new.html:
+Create a template at templates/admin/products/new.html:
 
 ~~~html
 <!DOCTYPE html>
-<html lang="vi" xmlns:th="http://www.thymeleaf.org">
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
 <head>
     <meta charset="UTF-8">
-    <title>Thêm sản phẩm</title>
+    <title>Add Product</title>
 </head>
 <body>
 <main>
-    <h1>Thêm sản phẩm</h1>
+    <h1>Add Product</h1>
 
     <form th:action="@{/admin/products}"
           th:object="${form}"
           method="post">
 
         <div>
-            <label for="name">Tên sản phẩm</label>
+            <label for="name">Product Name</label>
             <input id="name" type="text" th:field="*{name}">
             <p th:if="${#fields.hasErrors('name')}"
                th:errors="*{name}"></p>
@@ -192,7 +192,7 @@ Tạo template tại templates/admin/products/new.html:
         </div>
 
         <div>
-            <label for="price">Giá bán</label>
+            <label for="price">Selling Price</label>
             <input id="price" type="number" step="0.01"
                    th:field="*{price}">
             <p th:if="${#fields.hasErrors('price')}"
@@ -200,27 +200,27 @@ Tạo template tại templates/admin/products/new.html:
         </div>
 
         <div>
-            <label for="stock">Số lượng tồn</label>
+            <label for="stock">Stock Quantity</label>
             <input id="stock" type="number" step="1"
                    th:field="*{stock}">
             <p th:if="${#fields.hasErrors('stock')}"
                th:errors="*{stock}"></p>
         </div>
 
-        <button type="submit">Lưu sản phẩm</button>
+        <button type="submit">Save product</button>
     </form>
 </main>
 </body>
 </html>
 ~~~
 
-th:object xác định Form DTO làm đối tượng binding. th:field nối input với thuộc tính. th:errors hiển thị lỗi đúng trường. Dùng th:text/th:errors để render dữ liệu dưới dạng text đã escape; không chèn thông báo người dùng bằng HTML không tin cậy.
+th:object specifies the Form DTO as the binding target. th:field connects inputs to properties. th:errors displays errors for the right field. Use th:text/th:errors to render data as escaped text; never inject user messages as untrusted raw HTML.
 
-Khi Spring Security và Thymeleaf integration được cấu hình đúng, form POST dùng th:action có thể được bổ sung CSRF token tự động. Hãy kiểm tra HTML được render và cấu hình thực tế của dự án; không tắt CSRF chỉ để form hoạt động.
+When Spring Security and Thymeleaf integration are properly configured, POST forms using th:action can have a CSRF token inserted automatically. Inspect the rendered HTML and your project's actual configuration; do not disable CSRF just to get the form working.
 
-## 5. Controller: hiển thị form và tiếp nhận POST
+## 5. Controller: Displaying the Form and Receiving POST
 
-Controller chỉ xử lý HTTP, binding, gọi application service và chọn View hoặc redirect.
+The Controller only handles HTTP, binding, calling the application service, and choosing a View or redirect.
 
 ~~~java
 @Controller
@@ -260,14 +260,14 @@ public class ProductAdminController {
             bindingResult.rejectValue(
                 "sku",
                 "product.sku.duplicate",
-                "SKU này đã được sử dụng"
+                "This SKU is already in use"
             );
             return "admin/products/new";
         }
 
         redirectAttributes.addFlashAttribute(
             "successMessage",
-            "Sản phẩm đã được tạo"
+            "Product created"
         );
 
         return "redirect:/admin/products";
@@ -275,29 +275,29 @@ public class ProductAdminController {
 }
 ~~~
 
-Trong ví dụ, Form DTO có getter/setter theo JavaBean convention. BindingResult phải đứng ngay sau tham số có @Valid để Spring gắn lỗi binding và validation vào đúng đối tượng.
+In this example, the Form DTO has getters/setters following JavaBean conventions. BindingResult must immediately follow the parameter annotated with @Valid so Spring binds binding and validation errors to the right object.
 
-### 5.1. Vì sao trả lại cùng View khi có lỗi?
+### 5.1. Why Return the Same View on Error?
 
-Khi validation thất bại, Controller trả admin/products/new. Spring giữ Form DTO và BindingResult trong Model để template hiển thị giá trị đã nhập cùng lỗi theo trường.
+When validation fails, the Controller returns admin/products/new. Spring preserves the Form DTO and BindingResult in the Model so the template renders entered values along with field-level errors.
 
-Không cần tạo lại Form DTO rỗng trong nhánh lỗi, vì như vậy người dùng sẽ mất dữ liệu vừa nhập.
+You should not instantiate a fresh empty Form DTO in the error branch, because doing so wipes out what the user just entered.
 
-### 5.2. Vì sao redirect khi thành công?
+### 5.2. Why Redirect on Success?
 
-POST/Redirect/GET giúp tránh gửi lại thao tác tạo sản phẩm khi người dùng refresh trang kết quả. Flash attribute được lưu tạm để hiển thị thông báo ở trang đích.
+POST/Redirect/GET prevents resubmitting the create-product operation when the user refreshes the result page. A flash attribute is stored temporarily to display the notification on the target page.
 
-Không nên trả trực tiếp View danh sách từ POST nếu hợp đồng ứng dụng muốn tránh resubmit.
+Do not return the list View directly from POST if the application contract requires avoiding resubmission.
 
-### 5.3. Xử lý lỗi nghiệp vụ có phạm vi
+### 5.3. Handling Scoped Business Errors
 
-SKU trùng là lỗi có thể gắn với trường sku, nên Controller có thể chuyển nó thành field error. Các lỗi kỹ thuật không nên bị bắt chung rồi hiển thị như lỗi nhập liệu.
+A duplicate SKU is an error that can be attached to the sku field, so the Controller can turn it into a field error. Technical errors should not be caught broadly and displayed as input errors.
 
-Trong dự án lớn, có thể dùng @ControllerAdvice hoặc một kết quả application có kiểu để ánh xạ lỗi nhất quán. Giữ quy tắc ánh xạ ở một nơi phù hợp, tránh mỗi Controller tự diễn giải exception theo cách khác nhau.
+In larger projects, you can use @ControllerAdvice or a typed application result to map errors consistently. Keep mapping rules in one appropriate place instead of letting every Controller interpret exceptions differently.
 
-## 6. Application service và domain invariant
+## 6. Application Service and Domain Invariants
 
-Application service kiểm tra quy tắc phụ thuộc vào ngữ cảnh hiện tại, như SKU đã tồn tại chưa, rồi yêu cầu domain tạo Product.
+The application service enforces rules that depend on current context, such as whether an SKU already exists, and then asks the domain to create Product.
 
 ~~~java
 public record CreateProductCommand(
@@ -317,7 +317,7 @@ public interface ProductRepository {
 }
 ~~~
 
-Một implementation có thể như sau:
+A possible implementation:
 
 ~~~java
 public class CreateProductService implements CreateProductUseCase {
@@ -349,7 +349,7 @@ public class CreateProductService implements CreateProductUseCase {
 }
 ~~~
 
-### 6.1. Chuẩn hóa SKU bằng Value Object
+### 6.1. Normalizing SKU with a Value Object
 
 ~~~java
 public record ProductSku(String value) {
@@ -371,9 +371,9 @@ public record ProductSku(String value) {
 }
 ~~~
 
-Value Object kiểm tra cú pháp sau chuẩn hóa để mọi nguồn tạo SKU đều dùng cùng quy tắc. Form DTO vẫn giữ @Pattern để cung cấp lỗi thân thiện ngay trên biểu mẫu; hai kiểm tra có mục đích khác nhau: một kiểm tra phản hồi đầu vào, một bảo vệ giá trị domain.
+The Value Object validates syntax after normalization so every source creating an SKU uses the same rules. The Form DTO still keeps @Pattern to provide friendly messages directly on the form; the two checks serve different purposes: one validates input feedback, the other protects domain values.
 
-### 6.2. Domain bảo vệ điều kiện luôn đúng
+### 6.2. Domain Protecting Always-True Conditions
 
 ~~~java
 public class Product {
@@ -404,13 +404,13 @@ public class Product {
             int stock) {
 
         if (name == null || name.isBlank()) {
-            throw new InvalidProductException("Tên sản phẩm bắt buộc");
+            throw new InvalidProductException("Product name is required");
         }
         if (price == null || price.signum() <= 0) {
-            throw new InvalidProductException("Giá phải lớn hơn 0");
+            throw new InvalidProductException("Price must be greater than 0");
         }
         if (stock < 0) {
-            throw new InvalidProductException("Tồn kho không được âm");
+            throw new InvalidProductException("Stock must not be negative");
         }
 
         return new Product(
@@ -424,35 +424,35 @@ public class Product {
 }
 ~~~
 
-Domain invariant là hàng rào cuối ở cấp mô hình nghiệp vụ. Dù một message listener hoặc API khác gọi use case mà không đi qua HTML form, Product vẫn không được tạo với giá không hợp lệ.
+Domain invariants are the final barrier at the business model level. Even if a message listener or another API invokes the use case without going through the HTML form, Product still cannot be created in an invalid state.
 
-## 7. Bảo vệ tính duy nhất khi có request đồng thời
+## 7. Protecting Uniqueness Under Concurrent Requests
 
-Kiểm tra existsBySku trước khi lưu giúp trả lỗi dễ hiểu, nhưng không bảo đảm tuyệt đối tính duy nhất.
+Checking existsBySku before saving returns a clear error, but it does not strictly guarantee uniqueness.
 
-Ví dụ hai request đến gần như cùng lúc:
+For example, two requests arrive nearly simultaneously:
 
-1. Request A kiểm tra SKU chưa tồn tại.
-2. Request B cũng kiểm tra SKU chưa tồn tại.
-3. A lưu thành công.
-4. B cố lưu cùng SKU.
+1. Request A checks and sees the SKU does not exist.
+2. Request B also checks and sees the SKU does not exist.
+3. A saves successfully.
+4. B attempts to save the same SKU.
 
-Cả hai đều vượt qua bước kiểm tra trước khi ghi. Database cần unique constraint trên cột SKU đã chuẩn hóa.
+Both pass the pre-write check. The database needs a unique constraint on the normalized SKU column.
 
-Ví dụ migration SQL:
+Example SQL migration:
 
 ~~~sql
 ALTER TABLE products
 ADD CONSTRAINT uk_products_sku UNIQUE (sku);
 ~~~
 
-Repository adapter hoặc lớp persistence bắt lỗi vi phạm unique constraint và chuyển thành DuplicateSkuException. Controller có thể trả lại form với lỗi SKU như trong ví dụ.
+The repository adapter or persistence layer catches the unique constraint violation and translates it into DuplicateSkuException. The Controller can return the form with an SKU error as shown in the example.
 
-Không nên để DataIntegrityViolationException hoặc thông điệp SQL thô xuất hiện với người dùng. Đồng thời, không bắt mọi lỗi database rồi coi là SKU trùng; chỉ ánh xạ đúng constraint đã biết.
+Never let DataIntegrityViolationException or raw SQL messages reach the user. At the same time, do not catch every database error and treat it as a duplicate SKU; map only the specific known constraint.
 
-## 8. Authorization và CSRF
+## 8. Authorization and CSRF
 
-Endpoint thêm sản phẩm chỉ dành cho người có quyền quản trị danh mục. Có thể cấu hình quyền ở Spring Security:
+The add-product endpoint is restricted to users with catalog administration permissions. Permissions can be configured in Spring Security:
 
 ~~~java
 @Bean
@@ -466,35 +466,35 @@ SecurityFilterChain securityFilterChain(HttpSecurity http)
             .authenticated()
     );
 
-    // Giữ CSRF protection cho form dùng session cookie.
+    // Keep CSRF protection enabled for session-cookie forms.
     return http.build();
 }
 ~~~
 
-hasRole("CATALOG_ADMIN") thường kiểm tra authority ROLE_CATALOG_ADMIN. Cấu hình thực tế cần phù hợp với cách ứng dụng cấp role.
+hasRole("CATALOG_ADMIN") typically checks for the ROLE_CATALOG_ADMIN authority. Actual configuration must align with how the application grants roles.
 
-Các điểm cần kiểm tra:
+Points to verify:
 
-- Người chưa đăng nhập được chuyển tới login hoặc nhận 401 theo cấu hình.
-- Người đã đăng nhập nhưng không có role nhận 403.
-- Người có role hợp lệ được mở form và gửi POST.
-- POST thiếu hoặc sai CSRF token bị từ chối.
-- Ẩn link quản trị trong View chỉ là trải nghiệm; security layer vẫn phải bảo vệ endpoint.
+- Unauthenticated users are redirected to login or receive 401 per configuration.
+- Authenticated users lacking the role receive 403.
+- Users with the valid role can open the form and submit POST.
+- POST requests missing or using an invalid CSRF token are rejected.
+- Hiding the admin link in the View is purely UX; the security layer must still protect the endpoint.
 
-Không dùng canCreateProduct trong Form DTO làm bằng chứng phân quyền. Quyền phải được xác định từ danh tính đã xác thực ở server.
+Do not use a field like canCreateProduct in the Form DTO as proof of authorization. Permissions must be determined from the server-authenticated identity.
 
-## 9. Tách kiểm thử theo loại trách nhiệm
+## 9. Separating Tests by Responsibility
 
-Không viết một bài test khổng lồ vừa kiểm tra annotation, domain, database và template. Mỗi test nên xác nhận một ranh giới cụ thể.
+Do not write one giant test that simultaneously checks annotations, domain, database, and templates. Each test should verify one specific boundary.
 
-### 9.1. Domain unit test
+### 9.1. Domain Unit Test
 
 ~~~java
 @Test
 void rejectsNonPositivePrice() {
     assertThatThrownBy(() ->
         Product.create(
-            "Bàn phím",
+            "Keyboard",
             ProductSku.of("KB-100"),
             new BigDecimal("0.00"),
             5
@@ -506,7 +506,7 @@ void rejectsNonPositivePrice() {
 void rejectsNegativeStock() {
     assertThatThrownBy(() ->
         Product.create(
-            "Bàn phím",
+            "Keyboard",
             ProductSku.of("KB-100"),
             new BigDecimal("100.00"),
             -1
@@ -515,11 +515,11 @@ void rejectsNegativeStock() {
 }
 ~~~
 
-Hai test này không kiểm tra Bean Validation. Chúng xác nhận domain không cho phép tạo trạng thái bất hợp lệ.
+These two tests do not test Bean Validation. They verify that the domain forbids creating invalid states.
 
-### 9.2. Application service unit test
+### 9.2. Application Service Unit Test
 
-Dùng fake repository để kiểm tra quy tắc SKU duy nhất:
+Use a fake repository to test the unique SKU rule:
 
 ~~~java
 @Test
@@ -530,7 +530,7 @@ void rejectsDuplicateSkuBeforeSaving() {
     CreateProductService service = new CreateProductService(repository);
 
     assertThatThrownBy(() -> service.handle(new CreateProductCommand(
-        "Bàn phím",
+        "Keyboard",
         "kb-100",
         new BigDecimal("100.00"),
         5
@@ -540,9 +540,9 @@ void rejectsDuplicateSkuBeforeSaving() {
 }
 ~~~
 
-Test này xác nhận application chuẩn hóa SKU, kiểm tra tính duy nhất và không lưu khi trùng. Fake repository cần cung cấp existsBySku, save và danh sách sản phẩm đã lưu theo hợp đồng của dự án.
+This test verifies that the application normalizes the SKU, checks uniqueness, and does not save on duplicate. The fake repository needs to provide existsBySku, save, and saved products according to the project's contract.
 
-### 9.3. Controller/MockMvc test cho form validation
+### 9.3. Controller/MockMvc Test for Form Validation
 
 ~~~java
 @Test
@@ -564,11 +564,11 @@ void returnsFormWhenInputValidationFails() throws Exception {
 }
 ~~~
 
-Test này xác nhận lỗi đầu vào được phát hiện trước khi gọi use case. Nó không thay thế domain test hoặc application test.
+This test verifies that input errors are caught before calling the use case. It does not replace domain tests or application tests.
 
-### 9.4. Controller test cho binding error
+### 9.4. Controller Test for Binding Errors
 
-Gửi giá không thể chuyển thành BigDecimal:
+Send a price that cannot be converted to BigDecimal:
 
 ~~~java
 @Test
@@ -576,7 +576,7 @@ void returnsFormWhenPriceCannotBeConverted() throws Exception {
     mockMvc.perform(post("/admin/products")
             .with(user("catalog-admin").roles("CATALOG_ADMIN"))
             .with(csrf())
-            .param("name", "Bàn phím")
+            .param("name", "Keyboard")
             .param("sku", "KB-100")
             .param("price", "not-a-number")
             .param("stock", "5"))
@@ -588,11 +588,11 @@ void returnsFormWhenPriceCannotBeConverted() throws Exception {
 }
 ~~~
 
-Đây là binding/type conversion error. Giá trị không chuyển thành BigDecimal nên Bean Validation không nhận được một giá trị số hợp lệ để kiểm tra.
+This is a binding/type conversion error. The value cannot convert to BigDecimal, so Bean Validation never receives a valid numeric value to check.
 
-### 9.5. Controller test cho business error
+### 9.5. Controller Test for Business Errors
 
-Giả lập use case ném DuplicateSkuException, rồi xác nhận lỗi được gắn vào trường sku:
+Stub the use case to throw DuplicateSkuException, then verify the error is attached to the sku field:
 
 ~~~java
 @Test
@@ -603,7 +603,7 @@ void returnsFormWhenSkuAlreadyExists() throws Exception {
     mockMvc.perform(post("/admin/products")
             .with(user("catalog-admin").roles("CATALOG_ADMIN"))
             .with(csrf())
-            .param("name", "Bàn phím")
+            .param("name", "Keyboard")
             .param("sku", "KB-100")
             .param("price", "100.00")
             .param("stock", "5"))
@@ -613,11 +613,11 @@ void returnsFormWhenSkuAlreadyExists() throws Exception {
 }
 ~~~
 
-Test này tập trung vào cách Controller chuyển lỗi nghiệp vụ thành phản hồi form. Quy tắc SKU trùng đã được kiểm tra riêng trong application service test.
+This test focuses on how the Controller translates a business error into form feedback. The duplicate SKU rule itself is tested separately in the application service test.
 
-### 9.6. Security test
+### 9.6. Security Tests
 
-Tách quyền và CSRF thành test riêng:
+Separate authorization and CSRF into dedicated tests:
 
 ~~~java
 @Test
@@ -625,7 +625,7 @@ void rejectsUserWithoutCatalogRole() throws Exception {
     mockMvc.perform(post("/admin/products")
             .with(user("reader").roles("READER"))
             .with(csrf())
-            .param("name", "Bàn phím"))
+            .param("name", "Keyboard"))
         .andExpect(status().isForbidden());
 
     verifyNoInteractions(createProduct);
@@ -635,214 +635,213 @@ void rejectsUserWithoutCatalogRole() throws Exception {
 void rejectsPostWithoutCsrfToken() throws Exception {
     mockMvc.perform(post("/admin/products")
             .with(user("catalog-admin").roles("CATALOG_ADMIN"))
-            .param("name", "Bàn phím"))
+            .param("name", "Keyboard"))
         .andExpect(status().isForbidden());
 
     verifyNoInteractions(createProduct);
 }
 ~~~
 
-Các test này giả định MockMvc được cấu hình với Spring Security filter chain thật. Nếu dùng standaloneSetup, cần cấu hình filter phù hợp hoặc dùng @SpringBootTest/@WebMvcTest để kiểm tra security integration.
+These tests assume MockMvc is configured with the real Spring Security filter chain. If using standaloneSetup, configure the appropriate filters or use @SpringBootTest/@WebMvcTest to test security integration.
 
-### 9.7. Persistence integration test
+### 9.7. Persistence Integration Test
 
-Kiểm tra unique constraint bằng database test thực tế hoặc Testcontainers:
+Test the unique constraint using an actual test database or Testcontainers:
 
-- Lưu một sản phẩm có SKU KB-100.
-- Thử lưu sản phẩm thứ hai có cùng SKU chuẩn hóa.
-- Xác nhận database từ chối.
-- Xác nhận adapter ánh xạ đúng constraint thành lỗi ứng dụng.
-- Kiểm tra transaction không để lại bản ghi dở dang.
+- Save a product with SKU KB-100.
+- Attempt to save a second product with the same normalized SKU.
+- Verify the database rejects it.
+- Verify the adapter maps the exact constraint to an application error.
+- Verify the transaction does not leave behind partial records.
 
-Không dùng H2 để giả định mọi hành vi constraint giống hệt production database nếu dự án phụ thuộc vào đặc tính riêng của PostgreSQL/MySQL.
+Do not use H2 to assume all constraint behaviors match the production database if the project relies on specific PostgreSQL/MySQL characteristics.
 
-## 10. Kịch bản thực hành theo từng bước
+## 10. Step-by-Step Practice Scenario
 
-Thực hiện lần lượt. Mỗi bước cần có một kết quả có thể kiểm tra.
+Follow these steps in order. Each step should produce a verifiable outcome.
 
-### Bước 1: Tạo Form DTO
+### Step 1: Create the Form DTO
 
-- Tạo CreateProductForm.
-- Thêm các trường name, sku, price, stock.
-- Thêm constraint Bean Validation tương ứng.
-- Dùng BigDecimal cho price và Integer cho stock.
-- Không thêm ID, role, createdAt hoặc trạng thái nội bộ.
+- Create CreateProductForm.
+- Add name, sku, price, and stock fields.
+- Add corresponding Bean Validation constraints.
+- Use BigDecimal for price and Integer for stock.
+- Do not add ID, role, createdAt, or internal state.
 
-**Kết quả:** Form DTO chỉ đại diện dữ liệu người dùng được phép nhập.
+**Outcome:** the Form DTO represents only user-permitted input data.
 
-### Bước 2: Tạo template
+### Step 2: Create the Template
 
-- Tạo trang thêm sản phẩm.
-- Dùng th:object và th:field.
-- Gắn label cho từng input.
-- Hiển thị lỗi theo từng trường.
-- Thêm nút submit.
-- Dùng POST form với CSRF protection.
+- Create the add-product page.
+- Use th:object and th:field.
+- Attach a label to each input.
+- Display errors per field.
+- Add a submit button.
+- Use a POST form with CSRF protection.
 
-**Kết quả:** Người dùng có thể nhập và gửi đủ bốn trường.
+**Outcome:** users can enter and submit all four fields.
 
-### Bước 3: Tạo GET endpoint
+### Step 3: Create the GET Endpoint
 
 - Route GET /admin/products/new.
-- Tạo Form DTO rỗng.
-- Đưa form vào Model với tên form.
-- Trả template admin/products/new.
+- Instantiate an empty Form DTO.
+- Add the form to the Model under the name form.
+- Return the admin/products/new template.
 
-**Kết quả:** Mở URL hiển thị trang form không lỗi.
+**Outcome:** opening the URL displays the form page without error.
 
-### Bước 4: Tạo POST endpoint
+### Step 4: Create the POST Endpoint
 
-- Bind vào Form DTO bằng @ModelAttribute.
-- Dùng @Valid.
-- Đặt BindingResult ngay sau Form DTO.
-- Nếu có lỗi, trả lại cùng View.
-- Nếu hợp lệ, chuyển dữ liệu thành CreateProductCommand.
+- Bind to the Form DTO using @ModelAttribute.
+- Apply @Valid.
+- Place BindingResult immediately after the Form DTO.
+- If errors exist, return the same View.
+- If valid, convert data into CreateProductCommand.
 
-**Kết quả:** Lỗi binding/form không gọi use case.
+**Outcome:** binding/form errors do not invoke the use case.
 
-### Bước 5: Tạo domain model
+### Step 5: Create the Domain Model
 
-- Tạo ProductSku và quy tắc chuẩn hóa.
-- Tạo Product factory.
-- Bảo vệ name, price và stock invariant.
-- Không để domain biết Spring MVC hoặc Thymeleaf.
+- Create ProductSku and normalization rules.
+- Create the Product factory.
+- Protect name, price, and stock invariants.
+- Keep the domain unaware of Spring MVC or Thymeleaf.
 
-**Kết quả:** Product không thể được tạo với trạng thái bất hợp lệ dù caller không đi qua form.
+**Outcome:** Product cannot be created in an invalid state even when callers bypass the form.
 
-### Bước 6: Tạo application service
+### Step 6: Create the Application Service
 
-- Tạo CreateProductUseCase.
-- Tạo CreateProductCommand.
-- Kiểm tra SKU đã tồn tại.
-- Tạo Product qua domain factory.
-- Lưu qua ProductRepository port.
+- Create CreateProductUseCase.
+- Create CreateProductCommand.
+- Check whether the SKU already exists.
+- Create Product via the domain factory.
+- Save via the ProductRepository port.
 
-**Kết quả:** Quy tắc duy nhất được kiểm tra ở application; domain giữ invariant.
+**Outcome:** uniqueness rules are checked in the application; the domain preserves invariants.
 
-### Bước 7: Thêm unique constraint
+### Step 7: Add a Unique Constraint
 
-- Tạo migration có unique constraint cho SKU chuẩn hóa.
-- Trong persistence adapter, ánh xạ vi phạm constraint đã biết thành DuplicateSkuException.
-- Không làm lộ SQL hoặc exception hạ tầng ra Controller.
+- Create a migration with a unique constraint on the normalized SKU.
+- In the persistence adapter, map the known constraint violation to DuplicateSkuException.
+- Do not leak SQL or infrastructure exceptions to the Controller.
 
-**Kết quả:** Tính duy nhất vẫn được bảo vệ khi có request đồng thời.
+**Outcome:** uniqueness remains protected under concurrent requests.
 
-### Bước 8: Xử lý lỗi và redirect
+### Step 8: Handle Errors and Redirect
 
-- SKU trùng trả lại form và lỗi ở trường sku.
-- Thành công redirect tới danh sách sản phẩm.
-- Hiển thị flash message ở trang đích.
-- Không bắt mọi exception rồi trả cùng một lỗi form.
+- Duplicate SKU returns the form with an error on the sku field.
+- Success redirects to the product list.
+- Display a flash message on the target page.
+- Do not catch all exceptions and return the same generic form error.
 
-**Kết quả:** Phản hồi phân biệt rõ lỗi người dùng và thành công.
+**Outcome:** responses clearly distinguish user errors from success.
 
-### Bước 9: Bảo vệ endpoint
+### Step 9: Secure the Endpoint
 
-- Yêu cầu role CATALOG_ADMIN.
-- Giữ CSRF protection.
-- Kiểm tra người không có quyền bị từ chối.
-- Kiểm tra POST không có token bị từ chối.
+- Require the CATALOG_ADMIN role.
+- Keep CSRF protection enabled.
+- Verify unauthorized users are rejected.
+- Verify POST requests without a token are rejected.
 
-**Kết quả:** Form không thể được sử dụng trái quyền.
+**Outcome:** the form cannot be used without authorization.
 
-### Bước 10: Viết test theo ranh giới
+### Step 10: Write Tests by Boundary
 
-- Domain test cho invariant.
-- Application test cho SKU trùng.
-- MockMvc test cho binding và form validation.
-- MockMvc test cho business error mapping.
-- Security test cho role và CSRF.
-- Persistence integration test cho unique constraint.
+- Domain tests for invariants.
+- Application tests for duplicate SKU.
+- MockMvc tests for binding and form validation.
+- MockMvc tests for business error mapping.
+- Security tests for role and CSRF.
+- Persistence integration tests for the unique constraint.
 
-**Kết quả:** Mỗi nhóm test chỉ rõ loại kiểm tra và trách nhiệm được bảo vệ.
+**Outcome:** each test group clearly targets a specific check type and protected responsibility.
 
-## 11. Bộ dữ liệu kiểm thử thủ công
+## 11. Manual Testing Dataset
 
-Dùng các trường hợp sau để kiểm tra form qua trình duyệt:
+Use the following cases to test the form in a browser:
 
-| Lần thử | Name | SKU | Price | Stock | Kết quả mong đợi |
+| Attempt | Name | SKU | Price | Stock | Expected Result |
 |---|---|---|---:|---:|---|
-| 1 | Bàn phím cơ | KB-100 | 1250000.00 | 5 | Thành công nếu SKU chưa có |
-| 2 | Trống | KB-101 | 100.00 | 2 | Lỗi name |
-| 3 | Chuột | !@# | 100.00 | 2 | Lỗi định dạng SKU |
-| 4 | Chuột | MS-100 | 0 | 2 | Lỗi price |
-| 5 | Chuột | MS-101 | 100.00 | -1 | Lỗi stock |
-| 6 | Chuột | KB-100 | 100.00 | 2 | Lỗi SKU trùng |
-| 7 | Chuột | MS-102 | abc | 2 | Lỗi chuyển kiểu price |
-| 8 | Chuột | MS-103 | 100.00 | để trống | Lỗi stock bắt buộc |
+| 1 | Mechanical Keyboard | KB-100 | 1250000.00 | 5 | Succeeds if SKU does not exist |
+| 2 | Blank | KB-101 | 100.00 | 2 | Name error |
+| 3 | Mouse | !@# | 100.00 | 2 | SKU format error |
+| 4 | Mouse | MS-100 | 0 | 2 | Price error |
+| 5 | Mouse | MS-101 | 100.00 | -1 | Stock error |
+| 6 | Mouse | KB-100 | 100.00 | 2 | Duplicate SKU error |
+| 7 | Mouse | MS-102 | abc | 2 | Price type conversion error |
+| 8 | Mouse | MS-103 | 100.00 | blank | Required stock error |
 
-Giá trị ở lần 1 phù hợp với giới hạn @Digits đã khai báo. Nếu dùng tối đa 10 chữ số nguyên và 2 chữ số thập phân, giá trị 1250000.00 là hợp lệ; không nhập dấu phân tách hàng nghìn vào trường number nếu trình duyệt gửi chuỗi không phù hợp với locale.
+The values in attempt 1 fit the declared @Digits limits. With up to 10 integer digits and 2 fractional digits, 1250000.00 is valid; do not enter thousand separators in a number input if the browser submits locale-incompatible strings.
 
-Sau đó thử cùng form bằng tài khoản không có role quản trị và thử POST thiếu CSRF token trong test. Không cần dựa vào việc nút submit có bị ẩn hay không.
+Afterward, test the same form with an account lacking the admin role and test a POST without a CSRF token in automated tests. Do not rely on whether the submit button is hidden.
 
-## 12. Tiêu chí nghiệm thu
+## 12. Acceptance Criteria
 
-| Tiêu chí | Đạt khi |
+| Criterion | Passed When |
 |---|---|
-| Form GET | Trang thêm sản phẩm render với đủ bốn trường |
-| Form binding | Giá trị hợp lệ được bind đúng kiểu |
-| Form validation | Lỗi hiển thị đúng trường và giữ lại dữ liệu |
-| Binding error | Giá trị không chuyển kiểu được xử lý như lỗi form |
-| Application validation | SKU trùng bị từ chối trước khi lưu |
-| Domain invariant | Giá không dương và tồn kho âm không tạo được Product |
-| Persistence | Database có unique constraint cho SKU chuẩn hóa |
-| Security | Chỉ role quản trị danh mục được tạo sản phẩm |
-| CSRF | POST thiếu token bị từ chối |
-| Thành công | Tạo sản phẩm xong redirect theo PRG |
-| Kiểm thử | Có test riêng cho domain, application, MVC, security và persistence |
+| Form GET | Add-product page renders with all four fields |
+| Form binding | Valid values bind to the correct types |
+| Form validation | Errors appear on the right fields and preserve entered data |
+| Binding error | Non-convertible values are handled as form errors |
+| Application validation | Duplicate SKUs are rejected before saving |
+| Domain invariant | Non-positive prices and negative stock cannot create Product |
+| Persistence | Database enforces a unique constraint on normalized SKU |
+| Security | Only the catalog admin role can create products |
+| CSRF | POST missing a token is rejected |
+| Success | Successful product creation redirects via PRG |
+| Testing | Separate tests exist for domain, application, MVC, security, and persistence |
 
-## 13. Lỗi thường gặp và cách tự sửa
+## 13. Common Mistakes and How to Fix Them
 
-### Đặt BindingResult sai vị trí
+### Placing BindingResult in the Wrong Position
 
-Nếu BindingResult không đứng ngay sau tham số có @Valid, Spring có thể không gắn lỗi vào đúng form. Đặt nó liền sau Form DTO.
+If BindingResult is not placed immediately after the @Valid parameter, Spring may fail to attach errors to the right form. Place it right after the Form DTO.
 
-### Bind trực tiếp vào Entity
+### Binding Directly to the Entity
 
-Client có thể gửi thêm trường nội bộ hoặc làm ứng dụng phụ thuộc cấu trúc persistence. Dùng Form DTO chỉ chứa trường được phép nhập.
+Clients can submit extra internal fields, or the application becomes coupled to persistence structure. Use a Form DTO containing only permitted input fields.
 
-### Gọi use case dù form đã có lỗi
+### Calling the Use Case Despite Form Errors
 
-Điều này khiến tầng application nhận dữ liệu chưa hợp lệ và tạo lỗi khó hiểu. Kiểm tra bindingResult.hasErrors() trước khi gọi use case.
+This passes invalid data to the application layer and produces confusing errors. Check bindingResult.hasErrors() before calling the use case.
 
-### Chỉ dùng JavaScript validation
+### Relying Only on JavaScript Validation
 
-Client có thể bị bỏ qua. Server vẫn phải bind, validate, kiểm tra nghiệp vụ và phân quyền.
+Client checks can be bypassed. The server must still bind, validate, enforce business rules, and authorize.
 
-### Chỉ kiểm tra SKU trùng bằng truy vấn trước khi lưu
+### Checking Duplicate SKU Only via Pre-Save Query
 
-Hai request đồng thời có thể cùng thấy SKU chưa tồn tại. Database unique constraint mới bảo vệ tính duy nhất cuối cùng.
+Two concurrent requests can both observe that the SKU does not exist yet. Only a database unique constraint guarantees final uniqueness.
 
-### Đặt mọi quy tắc vào Controller
+### Putting All Rules in the Controller
 
-Controller phình to và use case khó dùng lại từ API khác hoặc job. Chuyển quy tắc nghiệp vụ vào application/domain.
+The Controller bloats and use cases become difficult to reuse from other APIs or jobs. Move business rules into application/domain layers.
 
-### Bắt mọi exception rồi trả lỗi form
+### Catching Every Exception and Returning Form Errors
 
-Lỗi database, timeout hoặc bug không phải lỗi nhập liệu. Chỉ ánh xạ các lỗi nghiệp vụ đã biết; lỗi kỹ thuật cần được xử lý tập trung và trả phản hồi an toàn.
+Database errors, timeouts, or bugs are not input errors. Map only known business exceptions; technical errors must be handled centrally and return a safe response.
 
-### Tắt CSRF để làm form chạy
+### Disabling CSRF to Make Forms Work
 
-Điều này làm mất lớp bảo vệ cho form dùng session cookie. Kiểm tra token và cấu hình Thymeleaf/Spring Security đúng cách.
+This removes protection for session-cookie forms. Verify tokens and configure Thymeleaf/Spring Security properly.
 
-### Kiểm thử mọi thứ trong một integration test
+### Testing Everything in One Integration Test
 
-Một test lớn khó chỉ ra ranh giới nào sai và thường chậm. Tách domain, application, MVC, security và persistence test; bổ sung integration test để xác nhận wiring thật.
+One large test makes it hard to pinpoint which boundary broke and is typically slow. Separate domain, application, MVC, security, and persistence tests; add integration tests to confirm real wiring.
 
-## 14. Phần mở rộng
+## 14. Extensions
 
-Sau khi hoàn thành yêu cầu cơ bản, có thể chọn một hoặc nhiều bài mở rộng:
+After completing the baseline requirements, choose one or more extensions:
 
-1. Thêm trường category và kiểm tra category phải tồn tại.
-2. Thêm ảnh sản phẩm, giới hạn loại MIME và dung lượng; không tin phần mở rộng file do client gửi.
-3. Thêm chức năng sửa sản phẩm và xử lý optimistic locking khi hai quản trị viên cùng cập nhật.
-4. Thêm thông báo lỗi chung cho lỗi hệ thống bằng ControllerAdvice.
-5. Thêm localization cho thông báo validation.
-6. Thêm test kiểm tra dữ liệu không tin cậy được escape trong HTML.
-7. Thêm audit record lưu actorId và thời điểm tạo ở application boundary.
-8. Thêm API REST dùng chung CreateProductUseCase để chứng minh quy tắc nghiệp vụ không phụ thuộc HTML Controller.
+1. Add a category field and verify the category exists.
+2. Add product image upload, restrict MIME types and file size; do not trust client-sent file extensions.
+3. Add product editing and handle optimistic locking when two admins update concurrently.
+4. Add a generic error notice for system errors using ControllerAdvice.
+5. Add localization for validation messages.
+6. Add tests verifying untrusted data is escaped in HTML.
+7. Add an audit record storing actorId and creation timestamp at the application boundary.
+8. Add a REST API reusing CreateProductUseCase to prove business rules do not depend on the HTML Controller.
 
-## Kết luận
+## Conclusion
 
-Bài thực hành hoàn thành khi form thêm sản phẩm hoạt động và mỗi loại kiểm tra nằm đúng ranh giới. Binding và Bean Validation giúp phản hồi lỗi nhập liệu; domain invariant giữ Product hợp lệ; application service kiểm tra SKU theo ngữ cảnh; database unique constraint bảo vệ cạnh tranh đồng thời; authorization và CSRF bảo vệ request; các test riêng xác nhận từng hợp đồng. Khi tách rõ trách nhiệm như vậy, MVC vừa tạo được trải nghiệm biểu mẫu dễ dùng vừa giữ được quy tắc và dữ liệu an toàn ở phía server.
-
+The exercise is complete when the add-product form works and every type of check sits at its proper boundary. Binding and Bean Validation provide input error feedback; domain invariants keep Product valid; the application service checks SKU contextually; the database unique constraint guards against concurrent races; authorization and CSRF protect requests; and dedicated tests verify each contract. With responsibilities clearly separated, MVC delivers both a smooth form experience and safe server-side rules and data.

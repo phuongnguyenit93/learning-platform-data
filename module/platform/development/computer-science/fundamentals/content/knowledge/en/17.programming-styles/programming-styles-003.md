@@ -1,59 +1,59 @@
-# Lập trình hướng đối tượng: đối tượng, trách nhiệm và sự cộng tác
+# Object-Oriented Programming: Objects, Responsibilities, and Collaboration
 
-Trong một hệ thống bán hàng, yêu cầu “khách đặt một đơn hàng” không chỉ là việc gọi một hàm. Chương trình phải ghi nhận sản phẩm, kiểm tra số lượng, tính tổng tiền, xác nhận còn hàng, lưu đơn và phản hồi cho người dùng. Ta có thể đặt tất cả vào một hàm rất dài; nhưng khi quy tắc giao hàng, ưu đãi và phương thức thanh toán thay đổi, hàm ấy thường trở nên khó hiểu và khó kiểm thử. **Lập trình hướng đối tượng** (*object-oriented programming*, OOP) đề xuất một cách tổ chức: xác định những đối tượng có ý nghĩa, trao cho mỗi đối tượng **trách nhiệm rõ ràng**, rồi để chúng **cộng tác qua giao diện/hành vi** nhằm thực hiện một yêu cầu.
+In a sales system, the requirement "a customer places an order" is not just calling one function. The program must record products, validate quantities, calculate totals, verify stock availability, persist the order, and respond to the user. We could put all of that into one very long function; yet when shipping rules, promotions, and payment methods change, that function often becomes hard to understand and hard to test. **Object-oriented programming** (OOP) proposes a way of organizing software: identify meaningful objects, give each object **clear responsibilities**, and let them **collaborate through interfaces/behavior** to fulfill a requirement.
 
-OOP không đơn thuần là “viết nhiều `class`”, càng không phải quy tắc “mọi dữ liệu đều phải nằm trong đối tượng”. Một thiết kế hữu ích cần trả lời: Đối tượng nào biết thông tin gì? Ai được phép thay đổi trạng thái? Ai ra quyết định nghiệp vụ? Những thành phần nào cần biết nhau, và biết đến mức nào? Một đối tượng có bảo vệ bất biến của chính nó không? Sự phối hợp giữa nhiều đối tượng có vô tình tạo phụ thuộc vòng, rò rỉ trạng thái hoặc giao dịch không nhất quán không?
+OOP is not simply "writing many `class` definitions," nor is it a rule that "all data must live inside objects." A useful design must answer: Which object knows what information? Who is allowed to modify state? Who makes business decisions? Which components need to know about each other, and to what extent? Does an object protect its own invariants? Does collaboration across multiple objects accidentally create circular dependencies, state leaks, or inconsistent transactions?
 
-Bài học **“Lập trình hướng đối tượng: đối tượng, trách nhiệm và sự cộng tác”** nằm trong chương **Phong cách lập trình** của học phần **COMPUTER_SCIENCE_FUNDAMENTALS**. Nội dung kết nối tư duy tính toán, biểu diễn dữ liệu, logic, thuật toán, cấu trúc dữ liệu và độ phức tạp với cách chương trình vận hành trên bộ nhớ, hệ điều hành, mạng và cơ sở dữ liệu. Các ví dụ chính dùng Python để người học có thể thực hành; khi cần, bài chỉ ra những kết luận phụ thuộc vào ngôn ngữ, thư viện và môi trường.
+The lesson **"Object-Oriented Programming: Objects, Responsibilities, and Collaboration"** belongs to the **Programming Styles** chapter of **COMPUTER_SCIENCE_FUNDAMENTALS**. Its content connects computational thinking, data representation, logic, algorithms, data structures, and complexity with how programs operate over memory, operating systems, networks, and databases. The main examples use Python so learners can practice directly; where relevant, the lesson points out conclusions that depend on language, library, and environment.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **đối tượng, lớp, danh tính, trạng thái, hành vi, thuộc tính và phương thức**, phân biệt lớp với đối tượng cụ thể.
-2. Phân biệt **thực thể có danh tính** (*entity*), **đối tượng giá trị** (*value object*) và đối tượng điều phối hay dịch vụ theo trách nhiệm.
-3. Diễn đạt quy tắc “**đối tượng nào chịu trách nhiệm việc gì?**”, tránh đối tượng làm quá nhiều việc hoặc chỉ chứa dữ liệu cho nơi khác thao tác tùy ý.
-4. Dùng **đóng gói** (*encapsulation*) và các phương thức có hợp đồng để bảo vệ bất biến trạng thái.
-5. Giải thích **cộng tác qua thông điệp/phương thức**, vẽ luồng xử lý một yêu cầu từ điểm vào tới các đối tượng chuyên trách.
-6. Phân biệt **hợp thành/kết hợp** (*composition/association*) với **kế thừa** (*inheritance*); chọn kế thừa khi có quan hệ thay thế được theo hợp đồng.
-7. Dùng **đa hình** (*polymorphism*) và giao diện trừu tượng để giảm phụ thuộc vào một triển khai cụ thể.
-8. Nhận diện mức **gắn kết nội bộ** (*cohesion*), **phụ thuộc giữa thành phần** (*coupling*) và các dấu hiệu thiết kế không lành mạnh.
-9. Thiết kế một mô hình đơn hàng nhỏ, có kiểm tra đầu vào, trạng thái hợp lệ, điều phối kho hàng và điểm lưu trữ.
-10. Kiểm thử riêng hành vi đối tượng và kiểm thử sự cộng tác; hiểu giới hạn của unit test với DB, mạng và tính đồng thời.
-11. Phân tích ảnh hưởng của cách chia đối tượng tới **độ phức tạp, bộ nhớ, I/O, số lượt gọi mạng** và khả năng thay đổi.
-12. So sánh OOP với phong cách thủ tục, hàm và hướng dữ liệu để lựa chọn dựa trên vấn đề chứ không dựa vào khẩu hiệu.
+1. Explain **objects, classes, identity, state, behavior, attributes, and methods**, distinguishing a class from concrete instances.
+2. Distinguish **entities** (objects with identity), **value objects**, and coordinating objects or services by responsibility.
+3. Articulate the rule "**which object is responsible for what?**", avoiding objects that do too much or merely hold data for others to manipulate arbitrarily.
+4. Use **encapsulation** and contracted methods to protect state invariants.
+5. Explain **collaboration via messages/method calls**, and trace the processing flow of a request from entry point to specialized objects.
+6. Distinguish **composition/association** from **inheritance**; choose inheritance when a substitutable contract relation holds.
+7. Use **polymorphism** and abstract interfaces to reduce coupling to a concrete implementation.
+8. Identify levels of **cohesion**, **coupling**, and signs of unhealthy design.
+9. Design a small order model with input validation, valid states, inventory coordination, and a persistence boundary.
+10. Test individual object behavior and collaboration separately; understand the limits of unit tests with databases, networks, and concurrency.
+11. Analyze the impact of object decomposition on **complexity, memory, I/O, network round-trips**, and modifiability.
+12. Compare OOP with procedural, functional, and data-oriented styles to choose based on the problem rather than slogans.
 
-## 2. Mô hình tư duy: đối tượng có danh tính, trạng thái và hành vi
+## 2. Mental Model: Objects Have Identity, State, and Behavior
 
-Một **đối tượng** trong OOP thường được hiểu là một đơn vị có:
+An **object** in OOP is typically understood as a unit having:
 
-- **Danh tính (*identity*)**: cách phân biệt một đối tượng cụ thể với các đối tượng khác, tùy ngôn ngữ và mô hình.
-- **Trạng thái (*state*)**: những giá trị mà đối tượng lưu hoặc tham chiếu tại một thời điểm.
-- **Hành vi (*behavior*)**: các thao tác mà đối tượng cung cấp; có thể đọc hoặc chuyển trạng thái theo quy tắc.
-- **Giao diện (*interface*)**: các cách hợp lệ mà bên ngoài có thể tương tác với đối tượng.
-- **Bất biến (*invariants*)**: điều kiện phải được giữ trong các trạng thái mà giao diện cam kết.
+- **Identity**: how one specific object is distinguished from other objects, depending on language and model.
+- **State**: the values an object stores or references at a given point in time.
+- **Behavior**: the operations the object provides; these may read or transition state according to rules.
+- **Interface**: the valid ways external callers can interact with the object.
+- **Invariants**: conditions that must hold across all states promised by the interface.
 
-Ví dụ một giỏ hàng:
+Example of a shopping cart:
 
 ~~~text
 ┌─────────────────────────┐
 │ Cart                    │
 ├─────────────────────────┤
-│ owner_id = "C05"        │  ← trạng thái
+│ owner_id = "C05"        │  ← state
 │ items = [...]           │
 ├─────────────────────────┤
-│ add(product, quantity)  │  ← hành vi
+│ add(product, quantity)  │  ← behavior
 │ remove(product)         │
 │ total_vnd()             │
 │ snapshot_items()        │
 └─────────────────────────┘
 ~~~
 
-Nếu giỏ hàng quy định số lượng từng dòng phải là số nguyên dương thì `add` không nên chấp nhận số lượng âm. Nếu danh sách hàng là dữ liệu nội bộ, bên ngoài không nên được tự do sửa nó theo một đường khác làm mất bất biến.
+If the cart specifies that each line's quantity must be a positive integer, `add` should not accept negative quantities. If the item list is internal data, external code should not be free to mutate it through another path and break the invariant.
 
-### 2.1. Lớp khác đối tượng
+### 2.1. Classes Differ from Objects
 
-**Lớp (*class*)** là cách mô tả cấu trúc và hành vi dùng để tạo các instance; **đối tượng (*object/instance*)** là thực thể cụ thể được tạo trong lúc chạy.
+A **class** describes structure and behavior used to create instances; an **object/instance** is a concrete entity created at runtime.
 
 ~~~python
 class Counter:
@@ -76,29 +76,29 @@ print(b.value())  # 2
 print(a is b)     # False
 ~~~
 
-`a` và `b` là hai instance khác nhau, dù ban đầu cùng giá trị. Chúng có trạng thái riêng, trừ khi ta cố ý cho cả hai tham chiếu tới một tài nguyên chung. Class mô tả cách tạo và thao tác; không có nghĩa mọi instance chia sẻ cùng một biến `_value`.
+`a` and `b` are two distinct instances, even though they started with the same value. They have separate state unless we intentionally point both at a shared resource. A class describes how to create and operate on instances; it does not mean all instances share a single `_value` variable.
 
-### 2.2. Danh tính và bằng nhau về giá trị
+### 2.2. Identity and Value Equality
 
-Trong Python:
+In Python:
 
 ~~~python
 a = {"code": "P01"}
 b = {"code": "P01"}
 alias = a
 
-print(a == b)      # True: nội dung bằng nhau
-print(a is b)      # False: hai dictionary khác nhau
-print(alias is a)  # True: alias cùng đối tượng
+print(a == b)      # True: equal contents
+print(a is b)      # False: two distinct dictionaries
+print(alias is a)  # True: alias to the same object
 ~~~
 
-Hai đối tượng có thể có nội dung bằng nhau nhưng không phải cùng một đối tượng trong bộ nhớ. Đồng thời, **danh tính nghiệp vụ** như `order_id="O10"` khác với `is` của Python: hai bản ghi được tải từ DB vào hai object riêng vẫn có thể cùng biểu diễn **một đơn hàng logic**.
+Two objects can have equal contents yet not be the same object in memory. Meanwhile, **business identity** such as `order_id="O10"` differs from Python's `is`: two records loaded from a database into two separate objects can still represent **one logical order**.
 
-**Không đồng nhất** danh tính bộ nhớ, khóa định danh nghiệp vụ và phép so sánh bằng nhau. Mỗi khái niệm có phạm vi và quy tắc riêng.
+**Do not equate** memory identity, business identifier keys, and equality comparison. Each concept has its own scope and rules.
 
-### 2.3. Trạng thái nội bộ có thể thay đổi theo thời gian
+### 2.3. Internal State Can Change Over Time
 
-Nếu một đơn hàng đi qua các trạng thái:
+If an order moves through states:
 
 ~~~text
 DRAFT ──submit()──> SUBMITTED ──confirm()──> CONFIRMED
@@ -107,36 +107,36 @@ DRAFT ──submit()──> SUBMITTED ──confirm()──> CONFIRMED
                          └──cancel()──> CANCELLED
 ~~~
 
-thì đối tượng không chỉ giữ chuỗi trạng thái; nó cần quyết định **chuyển trạng thái nào hợp lệ**. Ví dụ không thể tùy tiện `confirm()` một đơn đã bị hủy nếu nghiệp vụ cấm. Hành vi giúp đóng gói quy tắc này thay vì để mọi module tự gán `order.status="CONFIRMED"`.
+then the object does not merely hold a status string; it must decide **which state transitions are valid**. For instance, one cannot arbitrarily `confirm()` a cancelled order if business rules forbid it. Behavior encapsulates these rules instead of letting every module freely assign `order.status="CONFIRMED"`.
 
-## 3. Từ bài toán tới đối tượng: đừng biến mọi danh từ thành một lớp
+## 3. From Problem to Objects: Don't Turn Every Noun into a Class
 
-Khi đọc yêu cầu, việc đánh dấu các danh từ như “khách hàng”, “đơn hàng”, “sản phẩm” là **gợi ý khám phá mô hình**, không phải thuật toán tự động tạo class. Có những danh từ là giá trị đơn giản, những danh từ là thực thể có vòng đời, và những khái niệm cần được thể hiện bằng hành vi hoặc ràng buộc thay vì lớp.
+When reading requirements, highlighting nouns like "customer," "order," and "product" is a **heuristic for exploring the model**, not an automatic class-generation algorithm. Some nouns are simple values, some are entities with lifecycles, and some concepts belong as behavior or constraints rather than classes.
 
-### 3.1. Tình huống: đặt hàng
+### 3.1. Scenario: Placing an Order
 
-Đặc tả nhỏ:
+Mini-specification:
 
-> Khách hàng tạo đơn gồm một hoặc nhiều dòng hàng. Mỗi dòng ghi mã sản phẩm, số lượng nguyên dương và đơn giá VND không âm. Trước khi xác nhận, hệ thống phải kiểm tra tồn kho đủ. Sau khi xác nhận thành công, đơn không được sửa danh sách hàng trong ví dụ này.
+> A customer creates an order containing one or more order lines. Each line records a product code, a positive integer quantity, and a non-negative integer unit price in VND. Before confirmation, the system must verify sufficient stock. After successful confirmation, the order's item list cannot be modified in this example.
 
-Các khái niệm có thể chọn:
+Possible concepts to choose:
 
-| Khái niệm | Vai trò | Quyết định thiết kế |
+| Concept | Role | Design decision |
 |---|---|---|
-| `Order` | Thực thể nghiệp vụ có `order_id` và trạng thái | Giữ dòng hàng, quy tắc chuyển trạng thái |
-| `OrderLine` | Giá trị gồm mã, số lượng, đơn giá | Kiểm tra tính hợp lệ, tính thành tiền |
-| `Inventory` hoặc `InventoryPort` | Dịch vụ/đối tượng quản lý khả năng cấp hàng | Cung cấp thao tác giữ/trừ tồn kho |
-| `OrderRepository` | Điểm lưu/tải đơn hàng | Ẩn chi tiết DB hoặc bộ nhớ |
-| `CheckoutService` | Điều phối quy trình dùng nhiều thành phần | Không tự làm tất cả phép tính của dòng hàng |
-| `CustomerId` | Giá trị định danh hoặc chuỗi có ràng buộc | Không bắt buộc cần một object riêng ngay từ đầu |
+| `Order` | Business entity with `order_id` and status | Holds order lines, transition rules |
+| `OrderLine` | Value with code, quantity, unit price | Validates fields, calculates line subtotal |
+| `Inventory` or `InventoryPort` | Service/object managing stock fulfillment | Provides stock reservation/deduction operations |
+| `OrderRepository` | Storage/loading boundary for orders | Hides DB or in-memory details |
+| `CheckoutService` | Coordinates a workflow across multiple components | Does not itself perform every line calculation |
+| `CustomerId` | Identifier value or constrained string | Does not necessarily need its own wrapper object initially |
 
-Bảng chỉ là **một phương án**. Nếu ứng dụng rất nhỏ, dùng vài cấu trúc dữ liệu và hàm thuần có thể rõ hơn. Nếu hệ thống có hủy đơn, hoàn tiền, hàng tồn nhiều kho hoặc phân quyền phức tạp, cần phát triển mô hình khác. Chọn đối tượng dựa trên **trách nhiệm, vòng đời và các thay đổi dự kiến**, không dựa vào số lượng danh từ.
+This table is **one option**. If the application is tiny, a few data structures and pure functions may be clearer. If the system includes order cancellation, refunds, multi-warehouse stock, or complex authorization, a different model will be needed. Choose objects based on **responsibilities, lifecycles, and expected changes**, not by counting nouns.
 
-### 3.2. Thực thể (*entity*) và đối tượng giá trị (*value object*)
+### 3.2. Entities and Value Objects
 
-**Thực thể** thường được nhận diện qua một ID ổn định ngay cả khi các thuộc tính khác thay đổi. Hai đơn hàng có tổng tiền bằng nhau không phải cùng đơn.
+An **entity** is typically recognized by a stable ID even when other attributes change. Two orders with the same total price are not the same order.
 
-**Đối tượng giá trị** được mô tả chủ yếu bằng nội dung; hai giá trị `Money(100_000, "VND")` có thể coi là bằng nhau nếu cùng số tiền và đơn vị. Các đối tượng giá trị thường được thiết kế **bất biến** để dễ chia sẻ và so sánh.
+A **value object** is characterized primarily by its contents; two values `Money(100_000, "VND")` can be considered equal if they have the same amount and currency. Value objects are often designed to be **immutable** so they are easy to share and compare.
 
 ~~~python
 from dataclasses import dataclass
@@ -148,9 +148,9 @@ class Money:
 
     def __post_init__(self) -> None:
         if type(self.amount) is not int or self.amount < 0:
-            raise ValueError("amount phải là số nguyên không âm")
+            raise ValueError("amount must be a non-negative integer")
         if self.currency != "VND":
-            raise ValueError("Ví dụ này chỉ hỗ trợ VND")
+            raise ValueError("This example only supports VND")
 
 
 a = Money(100_000, "VND")
@@ -158,25 +158,25 @@ b = Money(100_000, "VND")
 print(a == b)  # True
 ~~~
 
-`frozen=True` của Python ngăn gán lại các trường theo cơ chế dataclass, nhưng không tạo bất biến sâu nếu trường chứa container mutable. Ví dụ dùng hai trường `int` và `str` bất biến nên phù hợp với ý đồ. Trong hệ thống tiền tệ thực, cần đặc tả riêng về tiền âm, hoàn tiền, phân số đơn vị, tỷ giá, cách làm tròn và nghiệp vụ kế toán.
+Python's `frozen=True` prevents reassigning fields through standard dataclass mechanics, but does not provide deep immutability if a field holds a mutable container. The example uses two immutable fields (`int` and `str`), matching its intent. In real currency systems, separate specifications are needed for negative amounts, refunds, fractional subunits, exchange rates, rounding rules, and accounting rules.
 
-### 3.3. Phân biệt đối tượng dữ liệu với đối tượng hành vi
+### 3.3. Distinguishing Data Objects from Behavioral Objects
 
-Một record bất biến chỉ chứa thông tin vẫn có thể là một mô hình hữu ích. Không bắt buộc `Money` hay `OrderLine` phải có nhiều phương thức mới được xem là OOP.
+An immutable record holding only information can still be a useful model. `Money` or `OrderLine` does not need many methods to qualify as OOP.
 
-Ngược lại, một class chỉ gói dictionary rồi cung cấp toàn bộ setter/getter mà không giữ ràng buộc hay hành vi có thể **không cải thiện mô hình** so với dùng record. Thước đo là **những quyết định nghiệp vụ có được đặt đúng nơi và được bảo vệ không**, chứ không phải số phương thức.
+Conversely, a class that merely wraps a dictionary and exposes getters/setters for everything without enforcing constraints or behavior may **not improve the model** over a plain record. The measure is **whether business decisions are placed in the right location and protected**, not the method count.
 
-## 4. Trách nhiệm: ai biết, ai làm, ai quyết định?
+## 4. Responsibilities: Who Knows, Who Does, Who Coordinates?
 
-**Trách nhiệm** là điều một đối tượng cam kết biết hoặc làm. Có thể chia:
+**Responsibility** is what an object commits to knowing or doing. It can be divided into:
 
-- **Trách nhiệm biết (*knowing*)**: biết giá trị, quan hệ, quy tắc liên quan trực tiếp.
-- **Trách nhiệm làm (*doing*)**: thực hiện phép tính, thay đổi trạng thái hợp lệ, nhờ đối tượng khác thực hiện công việc.
-- **Trách nhiệm điều phối (*coordinating*)**: tổ chức một quy trình cần nhiều đối tượng khác nhau.
+- **Knowing responsibilities**: knowing values, relationships, and directly related rules.
+- **Doing responsibilities**: performing calculations, making valid state transitions, asking other objects to perform work.
+- **Coordinating responsibilities**: orchestrating a workflow involving multiple distinct objects.
 
-### 4.1. Giao trách nhiệm cho nơi có thông tin cần thiết
+### 4.1. Assign Responsibility Where the Needed Information Lives
 
-Một dòng hàng biết `quantity` và `unit_price`, nên có thể tự tính thành tiền:
+An order line knows `quantity` and `unit_price`, so it can calculate its own subtotal:
 
 ~~~python
 from dataclasses import dataclass
@@ -189,11 +189,11 @@ class OrderLine:
 
     def __post_init__(self) -> None:
         if type(self.product_id) is not str or not self.product_id.strip():
-            raise ValueError("product_id không hợp lệ")
+            raise ValueError("Invalid product_id")
         if type(self.quantity) is not int or self.quantity <= 0:
-            raise ValueError("quantity phải nguyên dương")
+            raise ValueError("quantity must be a positive integer")
         if type(self.unit_price_vnd) is not int or self.unit_price_vnd < 0:
-            raise ValueError("unit_price_vnd phải nguyên không âm")
+            raise ValueError("unit_price_vnd must be a non-negative integer")
 
     def subtotal_vnd(self) -> int:
         return self.quantity * self.unit_price_vnd
@@ -203,39 +203,39 @@ line = OrderLine("P01", 3, 50_000)
 assert line.subtotal_vnd() == 150_000
 ~~~
 
-Thiết kế này bám vào nguyên tắc **Information Expert**: đặt trách nhiệm ở đối tượng có dữ liệu cần cho nó khi điều đó cải thiện gắn kết và tính đúng. Không cần một “GlobalCalculator” phải biết cấu trúc nội bộ của tất cả dòng hàng chỉ để nhân hai giá trị.
+This design follows the **Information Expert** principle: place a responsibility on the object that holds the data needed for it when doing so improves cohesion and correctness. We do not need a "GlobalCalculator" knowing the internal structure of every order line just to multiply two numbers.
 
-### 4.2. Một đối tượng không nên biết mọi thứ
+### 4.2. One Object Should Not Know Everything
 
-Nếu `OrderLine` tự đọc database, tự tạo thanh toán và tự gửi email thì nó bị kéo ra khỏi trách nhiệm dòng hàng. Những thay đổi ở network, DB hoặc định dạng email sẽ buộc sửa lớp vốn chỉ cần hiểu sản phẩm, số lượng và đơn giá.
+If `OrderLine` reads the database, processes payments, and sends emails, it is pulled away from its order-line responsibility. Changes in networking, databases, or email formatting would force edits to a class that only needs to understand product, quantity, and unit price.
 
-Ngược lại, nếu `Order` chỉ có hàng chục trường public còn mọi quy tắc do một `OrderManager` khổng lồ thực hiện, thiết kế có thể rơi vào kiểu **anemic domain model**: đối tượng dữ liệu mất trách nhiệm giữ bất biến; nơi khác liên tục chọc vào trạng thái. Tuy nhiên mô hình dữ liệu thuần vẫn hợp lý trong các ứng dụng CRUD đơn giản, luồng dữ liệu hoặc hệ thống ưu tiên phong cách hàm. Điều cần đánh giá là **vị trí hợp lý của quy tắc**, không phải cấm dữ liệu thuần.
+Conversely, if `Order` has dozens of public fields while all rules live inside a giant `OrderManager`, the design can fall into an **anemic domain model**: data objects lose responsibility for preserving invariants, while external code constantly pokes at their state. Still, pure data models remain reasonable in simple CRUD apps, data pipelines, or systems prioritizing a functional style. What must be evaluated is the **appropriate placement of rules**, not banning plain data.
 
-### 4.3. Gắn kết cao (*high cohesion*)
+### 4.3. High Cohesion
 
-Một đối tượng có gắn kết tốt khi các trách nhiệm của nó phục vụ **một mục đích rõ ràng** và thay đổi vì các nguyên nhân liên quan.
+An object has good cohesion when its responsibilities serve **one clear purpose** and change for related reasons.
 
-Ví dụ:
+Example:
 
-- `OrderLine`: kiểm tra dòng hàng, tính thành tiền.
-- `Order`: giữ danh sách dòng, tính tổng, quản lý trạng thái đơn.
-- `InventoryPort`: cung cấp thao tác kiểm tra/đặt giữ hàng theo hợp đồng.
-- `OrderRepository`: lưu và tải đơn hàng.
-- `CheckoutService`: điều phối các bước của một use case.
+- `OrderLine`: validates a line item, calculates subtotal.
+- `Order`: holds line items, computes total, manages order status.
+- `InventoryPort`: provides stock check/reservation operations under a contract.
+- `OrderRepository`: saves and loads orders.
+- `CheckoutService`: orchestrates the steps of a use case.
 
-Không có ngưỡng số phương thức hay số dòng mã nào tự động xác định “gắn kết cao”. Một class dài vẫn có thể hợp lý nếu toàn bộ hành vi cùng phục vụ một bất biến; một class nhỏ vẫn có thể sai nếu pha trộn hai trách nhiệm không liên quan.
+No method-count or line-count threshold automatically defines "high cohesion." A long class can still be reasonable if all its behavior serves one invariant; a tiny class can still be poor if it mixes two unrelated responsibilities.
 
-### 4.4. Trách nhiệm và khả năng thay đổi
+### 4.4. Responsibilities and Changeability
 
-Hãy hỏi: “Nếu quy tắc giảm giá thay đổi, phần nào phải sửa? Nếu DB đổi công nghệ, phần nào phải sửa? Nếu giao diện chuyển từ CLI sang HTTP, phần nào phải sửa?”
+Ask: "If the discount rule changes, what must be edited? If database technology changes, what must be edited? If the interface moves from CLI to HTTP, what must be edited?"
 
-Mục tiêu là tránh để một thay đổi cục bộ lan qua hàng chục class. Ví dụ đổi DB không nên buộc viết lại phép nhân số lượng × đơn giá. Tách trách nhiệm **không bảo đảm mọi thay đổi chỉ chạm một file**; nó làm quan hệ thay đổi có chủ đích và dễ dự đoán hơn.
+The goal is to prevent a local change from rippling across dozens of classes. For example, switching databases should not require rewriting quantity × unit price multiplication. Separating responsibilities **does not guarantee every change touches only one file**; it makes change relationships deliberate and more predictable.
 
-## 5. Đóng gói: bảo vệ bất biến thay vì công khai mọi trường
+## 5. Encapsulation: Protecting Invariants Instead of Exposing Every Field
 
-**Đóng gói (*encapsulation*)** là tổ chức dữ liệu và thao tác theo một ranh giới, cung cấp những cách tương tác được phép và hạn chế bên ngoài phá vỡ quy tắc bên trong.
+**Encapsulation** organizes data and operations behind a boundary, providing permitted interactions and restricting external code from breaking internal rules.
 
-### 5.1. Vấn đề với trạng thái public dễ sửa
+### 5.1. The Problem with Freely Mutable Public State
 
 ~~~python
 class UnsafeOrder:
@@ -248,9 +248,9 @@ order.status = "CONFIRMED"
 order.items.append({"quantity": -3})
 ~~~
 
-Không có gì ngăn một đơn vừa tạo đi thẳng tới trạng thái confirmed hoặc chứa dòng số lượng âm. Class tồn tại nhưng **bất biến không được bảo vệ**.
+Nothing stops a newly created order from jumping straight to confirmed status or holding a negative-quantity line. The class exists, yet **invariants are unprotected**.
 
-### 5.2. Cung cấp hành vi có ý nghĩa
+### 5.2. Providing Meaningful Behavior
 
 ~~~python
 from enum import Enum
@@ -265,7 +265,7 @@ class OrderStatus(str, Enum):
 class Order:
     def __init__(self, order_id: str):
         if type(order_id) is not str or not order_id.strip():
-            raise ValueError("order_id không hợp lệ")
+            raise ValueError("Invalid order_id")
         self._order_id = order_id
         self._status = OrderStatus.DRAFT
         self._lines: list[OrderLine] = []
@@ -280,9 +280,9 @@ class Order:
 
     def add_line(self, line: OrderLine) -> None:
         if self._status is not OrderStatus.DRAFT:
-            raise ValueError("Chỉ sửa dòng hàng ở trạng thái DRAFT")
+            raise ValueError("Lines can only be modified in DRAFT status")
         if not isinstance(line, OrderLine):
-            raise TypeError("line phải là OrderLine")
+            raise TypeError("line must be an OrderLine")
         self._lines.append(line)
 
     def lines(self) -> tuple[OrderLine, ...]:
@@ -293,19 +293,19 @@ class Order:
 
     def submit(self) -> None:
         if self._status is not OrderStatus.DRAFT:
-            raise ValueError("Chỉ submit đơn DRAFT")
+            raise ValueError("Only DRAFT orders can be submitted")
         if not self._lines:
-            raise ValueError("Không thể submit đơn trống")
+            raise ValueError("Cannot submit an empty order")
         self._status = OrderStatus.SUBMITTED
 
     def confirm(self) -> None:
         if self._status is not OrderStatus.SUBMITTED:
-            raise ValueError("Chỉ confirm đơn SUBMITTED")
+            raise ValueError("Only SUBMITTED orders can be confirmed")
         self._status = OrderStatus.CONFIRMED
 
     def cancel(self) -> None:
         if self._status not in (OrderStatus.DRAFT, OrderStatus.SUBMITTED):
-            raise ValueError("Không thể hủy đơn ở trạng thái hiện tại")
+            raise ValueError("Cannot cancel order in current status")
         self._status = OrderStatus.CANCELLED
 
 
@@ -318,47 +318,47 @@ assert order.status is OrderStatus.CONFIRMED
 assert order.total_vnd() == 140_000
 ~~~
 
-Ở thiết kế này, người dùng **yêu cầu đối tượng làm việc** bằng `submit()` hay `confirm()`, thay vì trực tiếp gán một chuỗi trạng thái không kiểm tra. Mỗi phương thức chịu trách nhiệm kiểm tra điều kiện chuyển trạng thái.
+In this design, callers **ask the object to perform work** via `submit()` or `confirm()`, rather than assigning an unchecked status string directly. Each method enforces transition preconditions.
 
-### 5.3. Ranh giới của cách đóng gói trong Python
+### 5.3. Limits of Encapsulation in Python
 
-Tên có dấu gạch dưới như `_lines` là **quy ước nội bộ**, không phải rào chắn bảo mật tuyệt đối. Người dùng Python vẫn có thể truy cập `order._lines` nếu cố tình làm vậy. Đóng gói ở đây là **hợp đồng thiết kế và API được tuân thủ**, không phải tính năng bảo mật chống mã độc cùng tiến trình.
+Leading underscores such as `_lines` are an **internal convention**, not an absolute security barrier. Python callers can still access `order._lines` if they deliberately choose to. Encapsulation here is a **design contract and API convention**, not an in-process security boundary against untrusted code.
 
-Phương thức `lines()` trả **tuple mới** chứa các `OrderLine` được khai báo frozen với các trường immutable ở ví dụ này. Do đó người gọi không thể trực tiếp `append` vào danh sách nội bộ hoặc thay một dòng hàng qua phương thức trả về. Nếu dòng hàng chứa list/dict mutable, tuple bên ngoài **không đủ** để bảo vệ bất biến sâu.
+`lines()` returns a **new tuple** containing `OrderLine` instances declared frozen with immutable fields in this example. Thus callers cannot `append` to the internal list or alter an item through the returned value. If lines contained mutable lists/dicts, an outer tuple **would not be enough** to protect deep immutability.
 
-### 5.4. Luật bất biến có hai tầng
+### 5.4. Two Levels of Invariant Rules
 
-- **Bất biến cục bộ của `OrderLine`**: số lượng nguyên dương, giá không âm, mã không rỗng.
-- **Bất biến của `Order`**: trạng thái thuộc tập cho phép; không submit khi rỗng; không thêm dòng sau khi submit; chỉ chuyển trạng thái đúng quy tắc.
+- **Local invariants of `OrderLine`**: positive integer quantity, non-negative price, non-empty code.
+- **Invariants of `Order`**: status in allowed set; cannot submit when empty; cannot add lines after submit; only valid state transitions allowed.
 
-Trong thực tế còn có **bất biến liên đối tượng**: không xác nhận đơn nếu kho không giữ được hàng; không xác nhận thanh toán nếu tiền thực nhận không đúng; không bán vượt tồn kho giữa nhiều người mua. Những bất biến ấy thường vượt qua phạm vi một object Python, cần phối hợp ở tầng điều phối, lưu trữ hoặc transaction.
+In practice there are also **cross-object invariants**: do not confirm an order if inventory cannot reserve stock; do not confirm payment if received funds do not match; do not oversell stock across concurrent buyers. Such invariants typically span beyond a single Python object and require coordination at the orchestration, storage, or transaction layer.
 
-### 5.5. Không phải mọi trường đều cần getter/setter
+### 5.5. Not Every Field Needs a Getter/Setter
 
-Một loạt phương thức `get_status()` và `set_status(any_value)` chỉ che giấu cú pháp thuộc tính, **chưa bảo vệ bất biến**. Hành vi `submit()`, `confirm()`, `cancel()` thể hiện ý nghĩa hơn vì hạn chế các chuyển trạng thái không hợp lệ.
+A set of `get_status()` and `set_status(any_value)` methods merely hides attribute syntax without **protecting invariants**. Behavioral operations `submit()`, `confirm()`, and `cancel()` express intent better because they forbid illegal transitions.
 
-Khi trạng thái được chủ động thiết kế là record công khai hay DTO, getter/setter có thể không cần thiết. Hãy phân biệt **đối tượng miền có hành vi** với **dữ liệu truyền qua ranh giới**: lựa chọn phụ thuộc mục tiêu của lớp.
+When state is intentionally designed as a public record or DTO, getters/setters may be unnecessary. Distinguish **domain objects with behavior** from **data transferred across boundaries**: the choice depends on the class's purpose.
 
-## 6. Sự cộng tác: đối tượng trao yêu cầu, không phơi toàn bộ nội bộ
+## 6. Collaboration: Objects Exchange Requests, Not Full Internals
 
-Một chương trình có nhiều đối tượng đạt mục tiêu bằng cách **gọi hành vi của nhau qua giao diện được công bố**. Trong OOP, việc gọi phương thức thường được mô tả là “gửi thông điệp” (*message passing*), nhưng trong Python hoặc Java thông thường đó là một lời gọi phương thức trong tiến trình, **không đồng nghĩa gửi thông điệp qua mạng**.
+A multi-object program achieves goals by **invoking each other's behavior through published interfaces**. In OOP, method invocation is often described as "message passing," though in typical Python or Java that is an in-process method call, **not equivalent to sending a network message**.
 
-### 6.1. Một tác vụ được chia cho những đối tượng nào?
+### 6.1. Which Objects Share a Task?
 
-Tác vụ: “xác nhận đơn hàng nếu tất cả các dòng hàng đủ tồn kho”.
+Task: "confirm an order if all order lines have sufficient stock."
 
 ~~~text
-Khách hàng / Controller
+Customer / Controller
            |
            | checkout(order_id)
            v
     CheckoutService
       |       |       |
       |       |       +------> OrderRepository
-      |       |                lưu trạng thái đơn
+      |       |                persist order state
       |       |
       |       +--------------> Inventory
-      |                        giữ/trừ hàng theo quy tắc
+      |                        reserve/deduct stock by rule
       |
       +----------------------> Order
                                submit()/confirm()
@@ -369,11 +369,11 @@ Khách hàng / Controller
                                   subtotal_vnd()
 ~~~
 
-Trong thiết kế hợp lý, `CheckoutService` không cần biết một dòng hàng **tính tích như thế nào**: nó có thể yêu cầu `order.total_vnd()`, còn `Order` hỏi `OrderLine.subtotal_vnd()`. Tương tự, nó không cần biết kho lưu trong dictionary hay DB; nó chỉ cần giao diện giữ hàng phù hợp.
+In a sound design, `CheckoutService` does not need to know how an order line **computes its product**: it can ask `order.total_vnd()`, while `Order` asks `OrderLine.subtotal_vnd()`. Likewise, it does not need to know whether inventory is stored in a dictionary or a database; it only needs an appropriate reservation interface.
 
-### 6.2. Biểu đồ trình tự một lời gọi
+### 6.2. Sequence Diagram of a Call
 
-Sơ đồ sau mô tả ý tưởng một use case; **không** tự chứng minh tính nguyên tử khi lưu DB và giữ tồn kho:
+The diagram below illustrates a use-case flow; it does **not** by itself prove atomicity across DB persistence and inventory reservation:
 
 ~~~mermaid
 sequenceDiagram
@@ -383,71 +383,71 @@ sequenceDiagram
     participant Order
     participant Inventory
     participant Repo as OrderRepository
-    Customer->>API: xác nhận đơn O10
+    Customer->>API: confirm order O10
     API->>Checkout: checkout(O10)
     Checkout->>Repo: get(O10)
     Repo-->>Checkout: order
     Checkout->>Order: lines()
-    Order-->>Checkout: các dòng hàng
+    Order-->>Checkout: order lines
     Checkout->>Inventory: reserve_all(lines)
-    alt Không đủ hàng
+    alt Insufficient stock
         Inventory-->>Checkout: False
-        Checkout-->>API: báo thiếu hàng
-    else Giữ hàng thành công
+        Checkout-->>API: report out of stock
+    else Stock reserved
         Inventory-->>Checkout: True
         Checkout->>Order: submit()
         Checkout->>Order: confirm()
         Checkout->>Repo: save(order)
-        Repo-->>Checkout: đã lưu
-        Checkout-->>API: thành công
+        Repo-->>Checkout: saved
+        Checkout-->>API: success
     end
-    API-->>Customer: kết quả
+    API-->>Customer: result
 ~~~
 
-Khi lưu DB thất bại **sau khi** kho đã giữ hàng, sơ đồ trên cần một chính sách bổ sung: rollback giao dịch chung, hoàn trả reservation có định danh hoặc quy trình bù trừ. Bỏ qua điều đó sẽ tạo ra một hệ thống lỗi nghiệp vụ dù mọi class riêng lẻ có mã hợp lệ. Ta sẽ phân tích ranh giới giao dịch ở phần sau.
+When saving to the DB fails **after** inventory reserved stock, the diagram requires an additional policy: shared transaction rollback, releasing an identified reservation, or a compensating workflow. Ignoring that produces a broken business system even if every individual class has valid code. We will analyze transaction boundaries in a later section.
 
-### 6.3. Sự cộng tác khác việc chuyển mọi việc sang một “manager”
+### 6.3. Collaboration Differs from Moving Everything into a "Manager"
 
-Nếu `CheckoutService` tự cập nhật `order._status`, tự sửa `inventory._stock`, tự tạo SQL và tự tính mọi dòng hàng, nó **biết quá nhiều chi tiết**. Đối tượng khác lúc ấy chỉ là những container bị thao tác từ bên ngoài.
+If `CheckoutService` directly mutates `order._status`, modifies `inventory._stock`, constructs SQL, and calculates every line item, it **knows too many details**. Other objects then become mere data containers manipulated from outside.
 
-Một sự phân chia cân đối:
+A balanced division:
 
-- `OrderLine` quyết định thành tiền của chính dòng đó.
-- `Order` bảo đảm quy tắc chuyển trạng thái và tính tổng các dòng.
-- `Inventory` sở hữu thao tác giữ hàng và bất biến số lượng còn lại.
-- `OrderRepository` xử lý truy xuất/lưu theo hợp đồng.
-- `CheckoutService` quyết định **thứ tự hợp tác** để thực hiện use case, xử lý lỗi ngoài đối tượng miền.
+- `OrderLine` decides the subtotal of its own line.
+- `Order` enforces state-transition rules and sums its lines.
+- `Inventory` owns reservation operations and remaining-stock invariants.
+- `OrderRepository` handles retrieval/storage per contract.
+- `CheckoutService` decides the **collaboration sequence** to execute the use case and handles errors outside domain objects.
 
-Sự hợp tác tốt thường có dạng “**hỏi đối tượng có trách nhiệm thực hiện điều nó biết**” hơn là “lấy mọi thuộc tính của nó rồi tự tính toán ở bên ngoài”.
+Good collaboration typically looks like **"asking the responsible object to perform what it knows"** rather than "fetching all its attributes and computing externally."
 
-### 6.4. Đừng hỏi quá sâu chuỗi đối tượng
+### 6.4. Don't Reach Deeply Through Chains of Objects
 
-Ví dụ:
+Example:
 
 ~~~python
-# Mùi thiết kế nếu caller phải hiểu nhiều tầng cấu trúc nội bộ:
+# Design smell if callers must understand multiple internal layers:
 city = order.customer.profile.address.city
 ~~~
 
-Bản thân chuỗi truy cập thuộc tính **không luôn sai**: đối với một DTO/read model chỉ đọc, nó có thể rõ ràng. Nhưng nếu code nghiệp vụ ở nhiều nơi liên tục phụ thuộc hình dạng sâu của những đối tượng bên trong, thay đổi cấu trúc `customer.profile.address` có thể gây sửa hàng loạt.
+Attribute access chains themselves are **not always wrong**: for a read-only DTO/read model, they can be clear. However, if business logic in many places repeatedly depends on the deep shape of internal objects, changing `customer.profile.address` forces widespread edits.
 
-Khi phù hợp, có thể đặt hành vi gần đối tượng biết dữ liệu:
+When appropriate, place behavior closer to the object owning the data:
 
 ~~~python
-# Ý tưởng: Order hoặc ShippingAddress cung cấp một hành vi có ý nghĩa
-# nếu bài toán có quy tắc xác định điểm giao hàng.
+# Idea: Order or ShippingAddress exposes a meaningful behavior
+# if the domain has rules determining the delivery destination.
 shipping_destination = order.shipping_destination()
 ~~~
 
-Đừng tạo hàng trăm phương thức chuyển tiếp vô nghĩa chỉ để không nhìn thấy dấu chấm. **Mức đóng gói thích hợp dựa trên bất biến và những thay đổi dự kiến**, không dựa vào việc đếm dấu chấm.
+Do not create hundreds of pointless forwarding methods merely to hide dots. **The right level of encapsulation is guided by invariants and expected changes**, not by counting dots.
 
-## 7. Quan hệ giữa các đối tượng: association, composition và ownership
+## 7. Object Relationships: Association, Composition, and Ownership
 
-Trong mô hình OOP, các đối tượng có thể **biết nhau**, **chứa hoặc tham chiếu nhau** và **phối hợp vòng đời**. Không phải mọi tham chiếu đều có cùng ngữ nghĩa sở hữu.
+In an OOP model, objects may **know about each other**, **contain or reference each other**, and **coordinate lifecycles**. Not every reference carries the same ownership semantics.
 
-### 7.1. Association — quan hệ liên kết
+### 7.1. Association
 
-Một `Order` có thể tham chiếu tới `CustomerId`, hoặc một service có thể giữ tham chiếu tới repository.
+An `Order` might reference a `CustomerId`, or a service might hold a reference to a repository.
 
 ~~~python
 class OrderLookupService:
@@ -455,11 +455,11 @@ class OrderLookupService:
         self._repository = repository
 ~~~
 
-Đây là một quan hệ liên kết: service biết nơi tìm đơn qua một giao diện. Không thể từ một thuộc tính Python suy rằng service “sở hữu” toàn bộ vòng đời của repository; repo có thể được nhiều service dùng chung.
+This is an association: the service knows where to find orders via an interface. One cannot infer from a Python attribute alone that the service "owns" the entire lifecycle of the repository; the repository may be shared across multiple services.
 
-### 7.2. Composition — thành phần có ý nghĩa là bộ phận của tổng thể
+### 7.2. Composition — Parts Belonging Meaningfully to a Whole
 
-Một đơn hàng gồm các dòng hàng, và trong mô hình đơn giản, dòng hàng có vòng đời phụ thuộc đơn:
+An order consists of order lines, and in a simple model, lines depend on the order's lifecycle:
 
 ~~~text
 Order ("O10")
@@ -467,33 +467,33 @@ Order ("O10")
   └── OrderLine(P21, 1, 40000)
 ~~~
 
-Theo khái niệm composition trong mô hình miền, các dòng hàng là **thành phần** của đơn. Nhưng Python chỉ lưu tham chiếu trong list; ngôn ngữ không tự cưỡng chế mọi quy tắc ownership nghiệp vụ hoặc “xóa đơn thì giải phóng hết object con” theo quan hệ UML.
+In domain-modeling terms, order lines are **components** of the order. However, Python simply stores references in a list; the language does not automatically enforce all business ownership rules or "delete child objects when the order is deleted" in the UML sense.
 
-Vì vậy, composition có hai lớp ý nghĩa:
+Therefore, composition has two layers of meaning:
 
-1. **Mô hình:** phần–toàn thể, bất biến và vòng đời được định nghĩa.
-2. **Cài đặt:** các object/ID/tham chiếu và chính sách sở hữu cụ thể trong ngôn ngữ, bộ nhớ hoặc DB.
+1. **Model:** whole–part relationship, invariants, and defined lifecycles.
+2. **Implementation:** specific objects/IDs/references and ownership policies in language memory or a database.
 
-### 7.3. Aggregation — tập hợp yếu hơn
+### 7.3. Aggregation — A Weaker Collection
 
-Một lớp học có nhiều học viên, nhưng học viên vẫn tồn tại khi lớp học kết thúc. Nếu mô hình cần phân biệt, đây là liên kết tổng hợp lỏng hơn composition. Tuy nhiên các định nghĩa UML chi tiết về aggregation thường ít tạo giá trị nếu bài toán không có yêu cầu vòng đời cụ thể.
+A class has many students, yet students continue to exist when the class ends. Where a model needs to distinguish this, it is a looser aggregate relationship than composition. However, fine-grained UML distinctions about aggregation often add little value if the problem has no specific lifecycle requirements.
 
-**Đừng cố dùng mọi loại mũi tên UML** trước khi biết bất biến và ownership. Hãy hỏi: “Nếu đối tượng cha không còn, đối tượng con có còn ý nghĩa và được phép tồn tại độc lập không?”
+**Do not try to use every UML arrow type** before understanding invariants and ownership. Ask: "If the parent object ceases to exist, do child objects still make sense and have permission to exist independently?"
 
-### 7.4. Tính đa trị và tính duy nhất
+### 7.4. Multiplicity and Uniqueness
 
-Một `Order` có nhiều dòng. Nếu hai dòng có cùng `product_id`, chúng có được coi là hai dòng hợp lệ hay phải gộp? Đây là một **quy tắc nghiệp vụ**, không phải điều tự động đến từ việc dùng list, set hoặc map.
+An `Order` has many lines. If two lines have the same `product_id`, are they two valid lines or must they be merged? This is a **business rule**, not something that automatically follows from using a list, set, or map.
 
-Ví dụ `_lines: list[OrderLine]` cho phép nhiều dòng cùng product ID. Nếu quy định “mỗi sản phẩm chỉ xuất hiện một lần”, có thể kiểm tra trước khi thêm hoặc dùng cấu trúc theo khóa, nhưng phải giữ nhất quán với yêu cầu về thứ tự dòng và lịch sử giá.
+For instance, `_lines: list[OrderLine]` allows multiple lines with the same product ID. If the rule says "each product appears at most once," we can check before adding or use a keyed structure, while staying consistent with line ordering and price-history requirements.
 
-### 7.5. Phạm vi sở hữu ảnh hưởng tính đúng khi có alias
+### 7.5. Ownership Scope Affects Correctness Under Aliasing
 
-Nếu bên ngoài giữ một list rồi truyền nó vào đối tượng:
+If external code keeps a list and passes it into an object:
 
 ~~~python
 class BadOrder:
     def __init__(self, lines: list[OrderLine]):
-        self._lines = lines  # giữ trực tiếp list của caller
+        self._lines = lines  # directly retains caller's list
 
 
 lines = [OrderLine("P01", 1, 30_000)]
@@ -501,17 +501,17 @@ order = BadOrder(lines)
 lines.append(OrderLine("P02", 1, 20_000))
 ~~~
 
-Người gọi sửa `lines` có thể thay đổi nội dung `order` mà không đi qua quy tắc nghiệp vụ của nó. Khi nhận một cấu trúc mutable, constructor phải quyết định **giữ tham chiếu hay tạo bản sao**. Bản sao nông list là đủ để chặn caller thêm/bớt phần tử ngoài khi từng `OrderLine` bất biến như ví dụ; với phần tử con mutable, cần chính sách mạnh hơn.
+A caller mutating `lines` can alter `order`'s contents without going through its business rules. When accepting a mutable structure, a constructor must decide whether to **retain the reference or copy it**. A shallow copy of the list suffices to block callers from adding/removing elements externally when each `OrderLine` is immutable as in this example; with mutable child elements, a stronger policy is needed.
 
-## 8. Kế thừa hay hợp thành? Dùng đúng quan hệ
+## 8. Inheritance or Composition? Use the Right Relationship
 
-**Kế thừa (*inheritance*)** tạo một quan hệ giữa lớp con và lớp cha, trong đó lớp con có thể dùng hoặc điều chỉnh hành vi được định nghĩa bởi lớp cha. **Hợp thành (*composition*)** ghép một đối tượng từ những thành phần và ủy quyền công việc cho chúng.
+**Inheritance** creates a relationship between subclass and superclass in which the subclass can reuse or specialize behavior defined by the superclass. **Composition** builds an object from component parts and delegates work to them.
 
-Không nên dùng kế thừa chỉ vì hai lớp có một số thuộc tính cùng tên.
+Do not use inheritance just because two classes share some attribute names.
 
-### 8.1. Ví dụ kế thừa có quan hệ thay thế được
+### 8.1. Example of Substitutable Inheritance
 
-Giả sử một ứng dụng cần gửi thông báo theo nhiều kênh. Một cách là định nghĩa giao diện:
+Suppose an application sends notifications across multiple channels. One approach defines an interface:
 
 ~~~python
 from abc import ABC, abstractmethod
@@ -519,7 +519,7 @@ from abc import ABC, abstractmethod
 class Notifier(ABC):
     @abstractmethod
     def send(self, recipient: str, message: str) -> None:
-        """Gửi thông báo theo hợp đồng; có thể phát sinh lỗi."""
+        """Send notification per contract; may raise errors."""
 
 
 class ConsoleNotifier(Notifier):
@@ -527,23 +527,23 @@ class ConsoleNotifier(Notifier):
         print(f"{recipient}: {message}")
 ~~~
 
-`ConsoleNotifier` thực hiện giao diện gửi. Một nơi dùng `Notifier` có thể thay bằng triển khai khác nếu mọi triển khai **đáp ứng cùng hợp đồng**. Tuy nhiên nếu một triển khai âm thầm bỏ thông báo hoặc một triển khai yêu cầu điều kiện chặt hơn, tính thay thế có thể bị phá.
+`ConsoleNotifier` implements the sending interface. Any place using `Notifier` can swap in another implementation if all implementations **satisfy the same contract**. However, if one implementation silently drops notifications or requires stricter conditions, substitutability breaks.
 
-### 8.2. Nguyên lý thay thế Liskov: quan trọng hơn tên lớp
+### 8.2. Liskov Substitution Principle: More Important Than Class Names
 
-Một lớp con không nên phá những kỳ vọng mà client hợp lệ dựa vào lớp cha. Diễn đạt theo hợp đồng:
+A subclass must not break expectations that valid clients rely on from the superclass. Expressed by contract:
 
-- Không áp đặt **tiền điều kiện mạnh hơn** mà client cũ không biết.
-- Không làm yếu các **hậu điều kiện và bất biến** đã cam kết.
-- Không bất ngờ thay đổi ý nghĩa của lỗi hoặc tác dụng phụ quan trọng.
+- Do not impose **stronger preconditions** unknown to existing clients.
+- Do not weaken promised **postconditions and invariants**.
+- Do not unexpectedly alter the meaning of errors or key side effects.
 
-Ví dụ một subtype của `Notifier` chỉ chấp nhận địa chỉ trong một miền nội bộ trong khi hợp đồng `Notifier` cam kết nhận mọi recipient hợp lệ sẽ không thay thế được ở mọi nơi, trừ khi hợp đồng lớp cha đã nêu giới hạn đó.
+For example, a subtype of `Notifier` accepting only internal-domain addresses when `Notifier`'s contract promises to accept any valid recipient is not substitutable everywhere, unless the superclass contract already stated that restriction.
 
-**Không cần mọi lớp trong hệ thống đều nằm trong cây kế thừa sâu**. Nhiều trường hợp chỉ cần một interface nhỏ rồi triển khai trực tiếp.
+**Not every class in a system needs to sit in a deep inheritance tree.** Many cases simply need a small interface implemented directly.
 
-### 8.3. Hợp thành bằng chiến lược thay đổi được
+### 8.3. Composition with Swappable Strategies
 
-Giả sử phí giao hàng phụ thuộc chiến lược tính:
+Suppose shipping fees depend on a calculation policy:
 
 ~~~python
 from typing import Protocol
@@ -555,25 +555,25 @@ class ShippingPolicy(Protocol):
 class FlatShipping:
     def __init__(self, fee: int):
         if type(fee) is not int or fee < 0:
-            raise ValueError("fee phải không âm")
+            raise ValueError("fee must be non-negative")
         self._fee = fee
 
     def fee_vnd(self, weight_grams: int) -> int:
         if type(weight_grams) is not int or weight_grams < 0:
-            raise ValueError("weight không hợp lệ")
+            raise ValueError("Invalid weight")
         return self._fee
 
 
 class WeightShipping:
     def __init__(self, base_fee: int, per_kg: int):
         if any(type(x) is not int or x < 0 for x in (base_fee, per_kg)):
-            raise ValueError("Phí phải không âm")
+            raise ValueError("Fees must be non-negative")
         self._base_fee = base_fee
         self._per_kg = per_kg
 
     def fee_vnd(self, weight_grams: int) -> int:
         if type(weight_grams) is not int or weight_grams < 0:
-            raise ValueError("weight không hợp lệ")
+            raise ValueError("Invalid weight")
         whole_kg_rounded_up = (weight_grams + 999) // 1000
         return self._base_fee + whole_kg_rounded_up * self._per_kg
 
@@ -593,33 +593,33 @@ assert flat.total_vnd(100_000, 1500) == 120_000
 assert by_weight.total_vnd(100_000, 1500) == 140_000
 ~~~
 
-`DeliveryQuote` **có một** `ShippingPolicy`; không cần kế thừa từ từng loại phí vận chuyển. Trong Python, `Protocol` hỗ trợ quan hệ tương thích theo **cấu trúc phương thức** ở thời điểm kiểm tra kiểu tĩnh; nó không tự kiểm soát mọi điều kiện miền ở runtime.
+`DeliveryQuote` **has a** `ShippingPolicy`; it does not need to inherit from each shipping fee type. In Python, `Protocol` supports compatibility based on **method structure** during static type checking; it does not automatically enforce all domain conditions at runtime.
 
-Ví dụ phí theo từng kg làm tròn lên là **quy tắc minh họa**, không phải chuẩn vận chuyển chung. Nếu có tính theo khu vực, mức trần hoặc ưu đãi, cần bổ sung hợp đồng và test tương ứng.
+The per-kg ceiling rule is an **illustrative rule**, not a universal shipping standard. If regional pricing, caps, or discounts apply, corresponding contracts and tests must be added.
 
-### 8.4. Khi nào kế thừa hợp lý?
+### 8.4. When Is Inheritance Reasonable?
 
-Có thể cân nhắc khi:
+Consider it when:
 
-- Có một quan hệ **is-a** có ý nghĩa và đáp ứng thay thế được.
-- Nhiều triển khai cần chia sẻ một hành vi cơ sở ổn định.
-- Framework/library có extension point được thiết kế bằng kế thừa.
-- Nhóm phát triển kiểm soát được hợp đồng giữa lớp cha và lớp con.
+- There is a meaningful **is-a** relationship satisfying substitutability.
+- Multiple implementations share stable base behavior.
+- A framework/library provides an extension point designed around inheritance.
+- The development team controls the contract between superclass and subclass.
 
-Cẩn trọng nếu:
+Be cautious when:
 
-- Lớp con liên tục ghi đè nhiều phương thức để vô hiệu hóa hành vi của cha.
-- Một thay đổi của lớp cha phá nhiều lớp con không liên quan.
-- Cây kế thừa sâu làm khó hiểu luồng phương thức được gọi.
-- Chọn lớp cha vì muốn tái sử dụng vài dòng mã chứ không vì hợp đồng thay thế.
+- Subclasses repeatedly override methods to disable parent behavior.
+- A parent class change breaks unrelated subclasses.
+- Deep inheritance trees obscure which method runs.
+- A parent class is chosen just to reuse a few lines of code rather than for a substitutable contract.
 
-**Ưu tiên hợp thành khi cần lắp ghép các khả năng độc lập**, nhưng không biến câu nói đó thành luật tuyệt đối cấm kế thừa.
+**Prefer composition when assembling independent capabilities**, without turning that phrase into an absolute ban on inheritance.
 
-## 9. Đa hình: cộng tác với hành vi thay vì phụ thuộc lớp cụ thể
+## 9. Polymorphism: Collaborating with Behavior Rather Than Concrete Classes
 
-**Đa hình (*polymorphism*)** cho phép nhiều đối tượng có cách thực hiện khác nhau được sử dụng qua **một hợp đồng tương thích**. Trong Python, có thể dùng duck typing, `Protocol` hoặc ABC; ở ngôn ngữ khác có thể dùng interface, virtual method hoặc cơ chế khác.
+**Polymorphism** allows multiple objects with different implementations to be used through **one compatible contract**. In Python, this can use duck typing, `Protocol`, or ABCs; other languages may use interfaces, virtual methods, or other mechanisms.
 
-### 9.1. Một client không cần biết loại notifier cụ thể
+### 9.1. A Client Needs Not Know the Concrete Notifier Type
 
 ~~~python
 class CollectingNotifier:
@@ -635,32 +635,32 @@ def announce_confirmation(
     recipient: str,
     order_id: str,
 ) -> None:
-    notifier.send(recipient, f"Đơn {order_id} đã xác nhận")
+    notifier.send(recipient, f"Order {order_id} confirmed")
 
 
 fake = CollectingNotifier()
 announce_confirmation(fake, "customer@example.test", "O10")
 assert fake.messages == [
-    ("customer@example.test", "Đơn O10 đã xác nhận")
+    ("customer@example.test", "Order O10 confirmed")
 ]
 ~~~
 
-Đoạn mã theo ngữ nghĩa duck typing của Python có thể chạy với `CollectingNotifier` dù nó không kế thừa `Notifier`, vì có phương thức `send` tương ứng. Nhưng chú thích kiểu `Notifier` là ABC nên công cụ kiểm tra kiểu tĩnh có thể yêu cầu quan hệ danh nghĩa; nếu muốn chấp nhận theo cấu trúc ở static typing, nên dùng một `Protocol` riêng.
+Under Python's duck-typing runtime semantics, this works with `CollectingNotifier` even without inheriting `Notifier`, because it provides a matching `send` method. However, the type annotation `Notifier` is an ABC, so static type checkers may require a nominal subtype relationship; to accept structural typing statically, define a separate `Protocol`.
 
-### 9.2. Đa hình không loại bỏ yêu cầu về tính đúng
+### 9.2. Polymorphism Does Not Eliminate Correctness Requirements
 
-Nếu một đối tượng có `send(...)` nhưng:
+If an object has `send(...)` but:
 
-- đọc sai địa chỉ người nhận;
-- gửi hai lần khi API hứa một lần;
-- nuốt mọi lỗi và trả như thành công;
-- gửi sang người dùng khác;
+- misreads the recipient address;
+- sends twice when the API promises once;
+- swallows all errors and reports success;
+- delivers to another user;
 
-thì trùng tên phương thức **không đủ** để nó đáp ứng hợp đồng `Notifier`. Đa hình có giá trị khi các triển khai **thay thế được về hành vi quan sát được**, không chỉ có cùng chữ ký.
+then matching method names **are not enough** to satisfy the `Notifier` contract. Polymorphism is valuable when implementations are **substitutable in observable behavior**, not merely in signature.
 
-### 9.3. Interface nhỏ giúp giảm phụ thuộc
+### 9.3. Small Interfaces Reduce Coupling
 
-Nếu một service chỉ cần đọc số lượng tồn kho, đừng buộc nó phụ thuộc một interface khổng lồ gồm bán hàng, thanh toán, vận chuyển, thống kê và quản lý người dùng. Một interface tập trung giúp client biết ít hơn:
+If a service only needs to read stock quantities, do not force it to depend on a giant interface covering sales, payments, shipping, analytics, and user management. A focused interface lets clients know less:
 
 ~~~python
 class StockReader(Protocol):
@@ -677,32 +677,32 @@ class AvailabilityService:
         return self._stock.quantity_of(product_id) >= quantity
 ~~~
 
-Nhưng `can_fulfill` chỉ trả quyết định **ở thời điểm đọc**. Nó không thể cam kết tồn kho sẽ còn nguyên khi thao tác xác nhận diễn ra, nếu có giao dịch đồng thời. Đừng dùng chữ ký interface “đẹp” để che lấp ranh giới tính nguyên tử của nghiệp vụ.
+Yet `can_fulfill` only returns a decision **at read time**. It cannot promise stock will still be available when confirmation executes under concurrent transactions. Do not let a "clean" interface signature obscure business atomicity boundaries.
 
-### 9.4. Đa hình và chi phí
+### 9.4. Polymorphism and Cost
 
-Một lời gọi gián tiếp qua interface có thể có overhead nhỏ hoặc được compiler tối ưu, tùy ngôn ngữ/runtime. Nhưng chi phí chính thường nằm ở công việc được gọi: truy vấn DB, gửi mạng, đọc đĩa hoặc thuật toán xử lý dữ liệu.
+An indirect call through an interface may carry small overhead or be optimized by the compiler depending on language/runtime. The main cost usually lies in the invoked work: DB queries, network calls, disk reads, or data-processing algorithms.
 
-Không nên từ bỏ khả năng thay thế hợp lý chỉ vì cho rằng “mọi lời gọi phương thức đều đắt”; cũng không nên tạo một mạng lưới lớp trừu tượng dày đặc cho một phép cộng hằng số. **Đo ở môi trường mục tiêu và cân nhắc độ phức tạp thiết kế** là phù hợp hơn.
+Do not abandon reasonable substitutability out of fear that "every method call is slow"; equally, do not build a dense web of abstraction layers around a constant-time addition. **Measure in the target environment and weigh design complexity** instead.
 
-## 10. Phụ thuộc tường minh: từ object cộng tác tới dependency injection
+## 10. Explicit Dependencies: From Collaborating Objects to Dependency Injection
 
-Một đối tượng thường cần những đối tượng khác: repository, inventory, notifier, clock, client thanh toán. Cách **cung cấp dependency** quyết định mức độ liên kết giữa các thành phần.
+An object often needs other objects: repositories, inventory, notifiers, clocks, payment clients. How **dependencies are provided** determines the level of coupling among components.
 
-### 10.1. Phụ thuộc ngầm khiến lớp khó kiểm thử
+### 10.1. Hidden Dependencies Make Classes Hard to Test
 
 ~~~python
-# Minh họa mùi thiết kế:
+# Illustrating a design smell:
 class BadCheckout:
     def checkout(self, order_id: str) -> None:
         order = GLOBAL_DATABASE.find_order(order_id)
         GLOBAL_PAYMENT_GATEWAY.charge(order.total_vnd())
-        GLOBAL_MAILER.send(order.customer_email, "Đã thanh toán")
+        GLOBAL_MAILER.send(order.customer_email, "Paid")
 ~~~
 
-Class có một phương thức ngắn nhưng phụ thuộc ba global mà constructor và chữ ký không cho thấy. Để kiểm thử riêng logic, ta phải thiết lập global database, payment gateway và mailer hoặc monkeypatch chúng. Khi thay provider thanh toán, có thể buộc sửa lớp điều phối.
+The class has one short method yet depends on three globals invisible in its constructor and signature. To unit-test its logic in isolation, we must configure global database, payment gateway, and mailer objects or monkeypatch them. Switching payment providers may force edits to the coordinating class.
 
-### 10.2. Constructor injection
+### 10.2. Constructor Injection
 
 ~~~python
 class CheckoutCoordinator:
@@ -712,38 +712,38 @@ class CheckoutCoordinator:
         self._notifier = notifier
 ~~~
 
-Dependency được đưa qua constructor, nên người khởi tạo biết service cần gì. Trong một hệ thống lớn, có thể định nghĩa những dependency này qua `Protocol`/interface để hỗ trợ static typing và thay triển khai.
+Dependencies are passed through the constructor, so the instantiator knows what the service needs. In a larger system, these dependencies can be typed with `Protocol`/interfaces to support static checking and swappable implementations.
 
-**Dependency injection (DI)** không phải một loại ngôn ngữ lập trình riêng, không bắt buộc dùng container, và không tự bảo đảm dependency được tiêm là thread-safe hoặc có giao dịch đúng. Nó làm rõ **đường cấp thành phần**; hợp đồng nghiệp vụ vẫn phải được thiết kế.
+**Dependency injection (DI)** is not a separate programming language, does not require a container, and does not automatically make injected dependencies thread-safe or transactionally sound. It clarifies **how components are wired**; business contracts still must be designed.
 
-### 10.3. Composition root
+### 10.3. Composition Root
 
-**Composition root** là nơi chương trình chọn triển khai và ghép các object thành hệ thống:
+The **composition root** is where the program selects implementations and wires objects into a system:
 
 ~~~text
-composition root (khởi động)
- ├── tạo database pool
- ├── tạo SqlOrderRepository(pool)
- ├── tạo SqlInventoryGateway(pool)
- ├── tạo EventNotifier(publisher)
- └── tạo CheckoutService(order_repo, inventory, notifier)
+composition root (startup)
+ ├── create database pool
+ ├── create SqlOrderRepository(pool)
+ ├── create SqlInventoryGateway(pool)
+ ├── create EventNotifier(publisher)
+ └── create CheckoutService(order_repo, inventory, notifier)
 ~~~
 
-Khi chạy unit test:
+When running unit tests:
 
 ~~~text
 test setup
- ├── tạo FakeOrderRepository()
- ├── tạo FakeInventory()
- ├── tạo CollectingNotifier()
- └── tạo CheckoutService(fake_repo, fake_inventory, fake_notifier)
+ ├── create FakeOrderRepository()
+ ├── create FakeInventory()
+ ├── create CollectingNotifier()
+ └── create CheckoutService(fake_repo, fake_inventory, fake_notifier)
 ~~~
 
-Dòng khởi tạo ở “vỏ ứng dụng” được phép biết triển khai cụ thể; còn một class nghiệp vụ ít bị ràng buộc với công nghệ lưu trữ.
+Wiring at the "application shell" is allowed to know concrete implementations, leaving business classes minimally coupled to storage technology.
 
-### 10.4. Không nhất thiết giữ mọi dependency cả vòng đời
+### 10.4. Not Every Dependency Must Be Held for the Whole Lifetime
 
-Không phải mọi dependency đều cần lưu vào trường `self._x`. Có thể truyền qua tham số phương thức:
+Not every dependency needs to be stored in a `self._x` field. It can be passed as a method parameter:
 
 ~~~python
 def create_shipping_quote(
@@ -754,21 +754,21 @@ def create_shipping_quote(
     return amount_vnd + policy.fee_vnd(weight_grams)
 ~~~
 
-Nếu policy khác nhau theo mỗi request, truyền vào phương thức có thể làm scope rõ hơn. Nếu service dùng policy ổn định suốt vòng đời, constructor injection có thể hợp lý hơn. **Chọn phạm vi dependency theo vòng đời thật**, không áp đặt một mẫu chung.
+If the policy varies per request, passing it to the method clarifies scope. If a service uses a stable policy throughout its lifetime, constructor injection makes more sense. **Choose dependency scope by real lifetime**, rather than enforcing one universal pattern.
 
-## 11. Ví dụ end-to-end: các đối tượng cùng thực hiện một use case
+## 11. End-to-End Example: Objects Collaborating on a Use Case
 
-Ta xây dựng bản **minh họa trong một tiến trình**: hai kiểu miền `OrderLine` và `Order` đã định nghĩa ở phần 4–5; service điều phối dùng interface để truy cập đơn và giữ hàng.
+We build an **in-process illustration**: the two domain types `OrderLine` and `Order` defined in sections 4–5; the coordinating service uses interfaces to access orders and reserve stock.
 
-**Mục tiêu:**
+**Goals:**
 
-- Một đơn ở trạng thái DRAFT có ít nhất một dòng hợp lệ.
-- Giữ hàng thành công khi **tổng số lượng cần của từng sản phẩm** không vượt tồn kho.
-- Nếu thiếu hàng, không trừ kho và không xác nhận đơn.
-- Nếu giữ hàng thành công, đơn được submit rồi confirm.
-- Có thể thay kho và repository bằng fake trong test.
+- An order in DRAFT status has at least one valid line.
+- Reservation succeeds when the **total quantity needed for each product** does not exceed available stock.
+- If stock is insufficient, do not deduct inventory and do not confirm the order.
+- If reservation succeeds, the order is submitted and then confirmed.
+- Inventory and repository can be replaced with fakes in tests.
 
-### 11.1. Hợp đồng của các đối tượng cộng tác
+### 11.1. Contracts of Collaborating Objects
 
 ~~~python
 from typing import Protocol
@@ -780,13 +780,13 @@ class OrderRepositoryPort(Protocol):
 
 class InventoryPort(Protocol):
     def reserve_all(self, lines: tuple[OrderLine, ...]) -> bool:
-        """Giữ tất cả dòng hoặc không dòng nào, theo hợp đồng."""
+        """Reserve all lines or none, per contract."""
         ...
 ~~~
 
-`CheckoutService` không cần biết tồn kho được lưu trong dictionary, DB hay một dịch vụ khác. Nhưng chính hợp đồng `reserve_all` phải quy định xử lý nhiều dòng **tất cả hoặc không gì**, nếu không use case có thể giữ một vài sản phẩm rồi bỏ dở.
+`CheckoutService` does not need to know whether inventory lives in a dictionary, a DB, or another service. However, `reserve_all`'s contract itself must specify **all-or-nothing** handling across multiple lines, otherwise the use case could reserve some products and fail partway.
 
-### 11.2. Service điều phối
+### 11.2. Coordinating Service
 
 ~~~python
 class CheckoutService:
@@ -798,11 +798,11 @@ class CheckoutService:
         order = self._repo.get(order_id)
 
         if order.status is not OrderStatus.DRAFT:
-            raise ValueError("Đơn không còn ở trạng thái DRAFT")
+            raise ValueError("Order is no longer in DRAFT status")
 
         lines = order.lines()
         if not lines:
-            raise ValueError("Không thể checkout đơn rỗng")
+            raise ValueError("Cannot checkout an empty order")
 
         if not self._inventory.reserve_all(lines):
             return False
@@ -813,13 +813,13 @@ class CheckoutService:
         return True
 ~~~
 
-**Trách nhiệm được chia:** `CheckoutService` điều phối trình tự; `Order` kiểm soát quy tắc trạng thái; `OrderLine` bảo đảm kiểu/miền giá trị; `InventoryPort` cam kết giữ đủ hàng hoặc không giữ; `OrderRepositoryPort` cung cấp ranh giới lưu/tải.
+**Responsibilities are divided:** `CheckoutService` coordinates sequence; `Order` enforces state rules; `OrderLine` ensures field types/ranges; `InventoryPort` guarantees reserving all stock or none; `OrderRepositoryPort` provides load/save boundaries.
 
-**Giới hạn quan trọng:** Mã trên **không có transaction xuyên inventory và repository**. Nếu `reserve_all` đã giảm tồn kho nhưng `save` thất bại, trạng thái hai nơi có thể lệch. Đây là **ví dụ về phân chia trách nhiệm**, không phải một dịch vụ checkout an toàn cho sản xuất.
+**Important limitation:** The code above has **no transaction spanning inventory and repository**. If `reserve_all` deducts stock and `save` fails, the two states diverge. This is an **example of responsibility separation**, not a production-safe checkout service.
 
-### 11.3. Fake inventory: cộng dồn số lượng của một mã
+### 11.3. Fake Inventory: Aggregating Quantities per Product Code
 
-Một đơn có thể có hai dòng cùng mã sản phẩm. Nếu kiểm tra từng dòng độc lập trên tồn kho ban đầu mà không cộng gộp, dễ xác nhận quá số lượng.
+An order can contain two lines with the same product code. Checking each line independently against initial stock without aggregating would risk over-confirming.
 
 ~~~python
 from collections import Counter
@@ -828,7 +828,7 @@ from threading import Lock
 class InMemoryInventory:
     def __init__(self, initial: dict[str, int]):
         if any(type(v) is not int or v < 0 for v in initial.values()):
-            raise ValueError("Tồn kho phải là số nguyên không âm")
+            raise ValueError("Stock must be a non-negative integer")
         self._stock = dict(initial)
         self._lock = Lock()
 
@@ -853,9 +853,9 @@ class InMemoryInventory:
             return self._stock.get(product_id, 0)
 ~~~
 
-`Counter` cộng số lượng theo mã; lock bảo vệ **toàn bộ bước kiểm tra và trừ** trên một instance, miễn mọi nơi cập nhật dữ liệu ấy tuân thủ cùng lock. Nó **không** bảo vệ tồn kho trên nhiều tiến trình/DB và không làm `repo.save` trở thành một phần cùng giao dịch.
+`Counter` sums quantities per code; the lock protects the **entire check-and-deduct step** on one instance, provided all updates to that data honor the same lock. It **does not** protect inventory across multiple processes/DBs, nor does it place `repo.save` into the same transaction.
 
-### 11.4. Fake repository và chạy ví dụ
+### 11.4. Fake Repository and Running the Example
 
 ~~~python
 class InMemoryOrderRepository:
@@ -864,7 +864,7 @@ class InMemoryOrderRepository:
 
     def add(self, order: Order) -> None:
         if order.order_id in self._orders:
-            raise ValueError("order_id bị trùng")
+            raise ValueError("Duplicate order_id")
         self._orders[order.order_id] = order
 
     def get(self, order_id: str) -> Order:
@@ -891,36 +891,36 @@ assert stock.quantity_of("P01") == 0
 assert order.total_vnd() == 210_000
 ~~~
 
-Kết quả đúng vì hai dòng cùng mã được cộng thành nhu cầu 3 sản phẩm. Nếu kho chỉ có 2, `reserve_all` trả `False`, không trừ kho và service trả `False`; đơn vẫn là DRAFT theo flow này.
+This succeeds because the two lines for the same code are summed into a demand of 3 units. If stock only had 2, `reserve_all` returns `False`, stock is untouched, and the service returns `False`; the order remains DRAFT under this flow.
 
-**Giới hạn bổ sung:** Fake repository giữ **chính object `Order`** do caller tạo. Mutation từ một tham chiếu khác có thể được nhìn thấy ngay cả khi chưa gọi `save`; fake không mô phỏng serialization/transaction của DB và không cung cấp isolation cho nhiều luồng. Nó phù hợp kiểm thử phối hợp lớp, không phải bằng chứng DB thật an toàn.
+**Additional limitation:** The fake repository stores **the exact `Order` object** created by the caller. Mutations through another reference become visible even without calling `save`; the fake does not simulate DB serialization/transactions and provides no multi-thread isolation. It suits testing class collaboration, not proving real DB safety.
 
-### 11.5. Vì sao service điều phối không phải luôn là “God object”?
+### 11.5. Why a Coordinating Service Is Not Always a "God Object"
 
-Một service được phép phối hợp nhiều đối tượng nếu nó tập trung vào **một use case rõ ràng**. Vấn đề xuất hiện khi nó bắt đầu giữ mọi chi tiết cấu trúc, tính mọi quy tắc, dựng SQL, quản lý email, quyết định quyền truy cập và hỗ trợ hàng chục use case không liên quan.
+A service is allowed to coordinate multiple objects if it focuses on **one clear use case**. The problem arises when it starts holding all structural details, computing every rule, building SQL, managing email, enforcing authorization, and handling dozens of unrelated use cases.
 
-Nguyên tắc thực dụng: **đối tượng miền chịu trách nhiệm luật cục bộ; service điều phối trình tự qua các ranh giới; adapter thực hiện chi tiết bên ngoài**. Không cần một class mới cho mỗi câu lệnh.
+Pragmatic rule: **domain objects own local rules; services coordinate sequences across boundaries; adapters handle external details.** You do not need a new class for every statement.
 
-## 12. Khi nhiều đối tượng cùng cập nhật: giao dịch và tính nhất quán
+## 12. When Multiple Objects Update Together: Transactions and Consistency
 
-Phân chia trách nhiệm hợp lý ở code **chưa đủ** để giữ đúng nghiệp vụ khi trạng thái nằm ở nhiều nơi.
+Proper responsibility separation in code is **not enough** to keep business logic correct when state lives in multiple places.
 
-### 12.1. Phản ví dụ giữ hàng rồi lưu đơn thất bại
+### 12.1. Counterexample: Reserving Stock Then Failing to Save the Order
 
 ~~~text
-Thời điểm 1: Inventory.reserve_all(...) -> True, đã giảm kho
-Thời điểm 2: Order.confirm() -> CONFIRMED trong bộ nhớ
-Thời điểm 3: OrderRepository.save(...) -> lỗi mạng hoặc DB
-Thời điểm 4: request trả lỗi; tồn kho vẫn bị giữ
+Time 1: Inventory.reserve_all(...) -> True, stock deducted
+Time 2: Order.confirm() -> CONFIRMED in memory
+Time 3: OrderRepository.save(...) -> network or DB failure
+Time 4: request returns error; stock remains reserved
 ~~~
 
-Nếu người dùng retry, có thể giữ hàng thêm lần nữa nếu thiếu idempotency. Nếu sau đó đơn được lưu lại theo đường khác, trạng thái có thể không nhất quán.
+If the user retries, stock might be reserved again without idempotency. If the order is later saved via another path, states can become inconsistent.
 
-Trong trường hợp repository và inventory cùng ở **một cơ sở dữ liệu có giao dịch phù hợp**, thường cần điều phối các thao tác trong **một transaction**, kiểm tra số hàng cập nhật và commit/rollback theo quy tắc.
+When the repository and inventory live in **one database with suitable transactions**, operations typically need coordination in **one transaction**, checking updated row counts and committing/rolling back accordingly.
 
-### 12.2. Thao tác DB có điều kiện
+### 12.2. Conditional DB Operations
 
-Ví dụ SQL minh họa cho một sản phẩm:
+Illustrative SQL for one product:
 
 ~~~sql
 UPDATE inventory
@@ -929,59 +929,59 @@ WHERE product_id = :product_id
   AND available >= :quantity;
 ~~~
 
-Ứng dụng phải xác thực `quantity` nguyên dương, kiểm tra số dòng bị cập nhật, xử lý rollback/lỗi và gắn với transaction tạo hoặc cập nhật đơn hàng. Với nhiều sản phẩm, cần một giao dịch bảo vệ tất cả hàng liên quan và tuân thủ mức isolation phù hợp.
+The application must validate positive integer `quantity`, inspect updated row counts, handle rollback/errors, and tie this to the transaction creating or updating the order. For multiple products, a transaction must protect all affected rows at an appropriate isolation level.
 
-**Không được** coi đoạn SQL này tự đủ cho checkout: còn những rủi ro như order_id trùng, thanh toán, retry, event notification và logic khi không có hàng nào được cập nhật.
+**Do not** consider this SQL sufficient for checkout on its own: risks remain such as duplicate `order_id`, payment, retries, event notifications, and handling zero updated rows.
 
-### 12.3. Khi các hệ thống không chung transaction
+### 12.3. When Systems Do Not Share a Transaction
 
-Nếu giữ hàng ở một dịch vụ, thanh toán ở cổng ngoài và lưu đơn ở DB khác, một transaction SQL đơn lẻ thường không bao trùm mọi bước. Có thể cần:
+If stock reservation lives in one service, payment in an external gateway, and order persistence in another DB, a single SQL transaction generally cannot span every step. Solutions may require:
 
-- **Reservation có ID và thời hạn**, không chỉ trừ kho vĩnh viễn.
-- **Idempotency key** để retry không tạo hiệu ứng lặp.
-- **Outbox/sự kiện đáng tin cậy** giúp phát thông báo sau commit.
-- **Bước bù trừ** khi một phần quy trình thất bại.
-- **State machine** cho các trạng thái như PENDING, RESERVED, PAID, FAILED và quy tắc chuyển đổi.
+- **Reservations with an ID and expiration (TTL)**, rather than permanent immediate deduction.
+- **Idempotency keys** so retries do not duplicate effects.
+- **Outbox/reliable events** to publish notifications after commit.
+- **Compensating steps** when part of a workflow fails.
+- A **state machine** covering states such as PENDING, RESERVED, PAID, FAILED and transition rules.
 
-Đây là các vấn đề **thiết kế hệ thống phân tán**, không tự được giải quyết chỉ bằng việc tạo class; OOP giúp mô hình hóa owner và hợp đồng để phối hợp dễ hiểu hơn.
+These are **distributed systems design** problems not solved merely by creating classes; OOP helps model owners and contracts so coordination is easier to understand.
 
-### 12.4. Bất biến xuyên đối tượng
+### 12.4. Cross-Object Invariants
 
-Không nên chỉ kiểm tra:
+Do not check only:
 
 \[
 order.status=\mathrm{CONFIRMED}.
 \]
 
-Có thể cần bất biến mạnh hơn:
+A stronger invariant may be needed:
 
 \[
 order.status=\mathrm{CONFIRMED}
 \Rightarrow inventory\_reserved(order)=\mathrm{true}
 \]
 
-theo hợp đồng của hệ thống. Nếu thanh toán là điều kiện bắt buộc, còn phải xét trạng thái thanh toán đã cam kết. Điều đó đòi hỏi những **sự kiện thành công được xác nhận**, không chỉ thao tác gán chuỗi trạng thái trong một object.
+per the system contract. If payment is mandatory, confirmed payment status must also be included. That requires **confirmed success events**, not merely assigning a status string inside one object.
 
-### 12.5. Cạnh tranh giữa nhiều request
+### 12.5. Contention Between Concurrent Requests
 
-Nếu hai yêu cầu cùng mua đơn vị hàng cuối cùng, cả hai có thể đọc tồn kho 1 rồi đều quyết định đặt. Hai instance `Order` có method `confirm()` hoàn toàn đúng vẫn không bảo vệ tồn kho. Bất biến giảm tồn kho phải được bảo vệ tại **nguồn sự thật chung**, chẳng hạn thao tác cập nhật nguyên tử hoặc transaction DB.
+If two requests try to buy the last unit simultaneously, both can read stock 1 and decide to order. Two `Order` instances with completely correct `confirm()` methods still do not protect stock. The inventory-deduction invariant must be enforced at the **shared source of truth**, such as atomic conditional updates or DB transactions.
 
-**Phân lớp để dễ hiểu và đồng bộ để đúng là hai công việc bổ sung cho nhau.**
+**Layering for clarity and synchronizing for correctness are complementary tasks.**
 
-## 13. Hợp đồng đối tượng, lỗi và điều kiện đúng đắn
+## 13. Object Contracts, Errors, and Correctness Conditions
 
-Một phương thức OOP không chỉ được đặc tả bằng tên và kiểu. Nó có **tiền điều kiện, hậu điều kiện, bất biến, lỗi và tác dụng phụ**.
+An OOP method is not specified solely by its name and types. It has **preconditions, postconditions, invariants, errors, and side effects**.
 
 ### 13.1. Design by Contract
 
-Với `Order.add_line(line)`:
+For `Order.add_line(line)`:
 
-- **Tiền điều kiện**: `line` là `OrderLine` hợp lệ; đơn ở DRAFT.
-- **Hậu điều kiện thành công**: dòng hàng xuất hiện thêm đúng một lần ở cuối danh sách; trạng thái không thay đổi.
-- **Hậu điều kiện thất bại**: đơn vẫn giữ trạng thái/danh sách cũ theo hợp đồng minh họa.
-- **Bất biến**: mọi dòng hàng có số lượng dương và đơn giá không âm; không thêm dòng sau khi submit.
+- **Precondition**: `line` is a valid `OrderLine`; order is in DRAFT.
+- **Success postcondition**: the line appears once more at the end of the list; status is unchanged.
+- **Failure postcondition**: the order keeps its prior status and line list per the illustrative contract.
+- **Invariant**: every line has positive quantity and non-negative unit price; no lines added after submit.
 
-Có thể viết dạng logic:
+Written logically:
 
 \[
 \{status=DRAFT\land valid(line)\}
@@ -989,49 +989,49 @@ Có thể viết dạng logic:
 \{lines'=lines+[line]\}.
 \]
 
-Điều này không bắt buộc dùng một thư viện contract riêng; nó là cách **suy luận và kiểm thử** về hành vi được phép.
+This does not require a specialized contract library; it is a way of **reasoning about and testing** permitted behavior.
 
-### 13.2. Lỗi đầu vào khác lỗi hệ thống
+### 13.2. Input Errors Differ from System Errors
 
-Một API rõ ràng phân biệt:
+A clear API distinguishes:
 
-- `ValueError` khi giá trị như số lượng âm vi phạm điều kiện;
-- `KeyError` hoặc lỗi miền khi một mã đơn không tồn tại;
-- lỗi xung đột trạng thái khi cố confirm đơn đã hủy;
-- lỗi DB/network cần retry hoặc báo thất bại;
-- lỗi lập trình do bất biến nội bộ đã bị phá.
+- `ValueError` when values such as negative quantity violate rules;
+- `KeyError` or domain error when an order ID does not exist;
+- state-conflict error when trying to confirm a cancelled order;
+- DB/network errors requiring retry or failure reporting;
+- programming bugs when internal invariants were broken.
 
-Không nên dùng mọi ngoại lệ thành `False` rồi để client không biết thiếu hàng hay DB lỗi. Ví dụ `reserve_all(...) -> bool` chỉ nên dành giá trị `False` cho **không đủ hàng theo hợp đồng**; lỗi hệ thống cần có kênh báo lỗi khác. Khi retry một thao tác có tác dụng phụ, cần thêm idempotency để không tạo hiệu ứng lặp.
+Do not turn every exception into `False` and leave clients unable to tell out-of-stock apart from DB failures. For instance, `reserve_all(...) -> bool` should reserve `False` strictly for **insufficient stock per contract**; system errors need a separate error path. When retrying an operation with side effects, add idempotency to avoid duplicate effects.
 
-### 13.3. Đóng gói không thay validation đầu vào bên ngoài
+### 13.3. Encapsulation Does Not Replace External Input Validation
 
-Các object miền giúp giữ quy tắc cục bộ, nhưng input từ JSON vẫn cần giải mã và xác thực. Ví dụ Python nhận:
+Domain objects enforce local rules, yet JSON inputs still require decoding and validation. Suppose Python receives:
 
 ~~~json
 {"quantity": true, "unit_price_vnd": 70000}
 ~~~
 
-Trong Python, `bool` là lớp con của `int`, vì vậy một kiểm tra chung `isinstance(quantity, int)` có thể chấp nhận `True` như số lượng 1. Mã `OrderLine.__post_init__` trong bài dùng `type(quantity) is int` để tách kiểu Boolean ra khỏi số nguyên theo hợp đồng minh họa.
+In Python, `bool` is a subclass of `int`, so a generic `isinstance(quantity, int)` check can accept `True` as quantity 1. `OrderLine.__post_init__` in this lesson uses `type(quantity) is int` to separate Booleans from integers per the illustrative contract.
 
-Vẫn cần giới hạn độ dài mã sản phẩm, mức tiền, số dòng, quyền truy cập và cấu trúc JSON; constructor của class không tự bảo vệ hệ thống khỏi mọi payload lỗi hoặc đối kháng.
+Limits on product-code length, monetary amounts, line counts, authorization, and JSON structure are still required; class constructors do not automatically shield the system from every malformed or adversarial payload.
 
-### 13.4. Hậu điều kiện phải phản ánh tác dụng phụ bên ngoài
+### 13.4. Postconditions Must Reflect External Side Effects
 
-Một `Notifier.send()` có thể hoàn tất việc **gửi yêu cầu** cho hệ thống email nhưng không bảo đảm người nhận đã đọc. Một `PaymentGateway.charge()` trả kết quả cần được định nghĩa là “đã ghi nhận”, “đang chờ” hay “đã hoàn tất”.
+A `Notifier.send()` call might finish **submitting a request** to an email system without guaranteeing the recipient read it. A `PaymentGateway.charge()` return value must be defined as "accepted," "pending," or "settled."
 
-Sự cộng tác qua interface tốt đòi hỏi các **hợp đồng trạng thái và lỗi** được diễn đạt đúng ngữ nghĩa, không chỉ chữ ký `send() -> None`.
+Effective interface collaboration requires **state and error contracts** expressed with accurate semantics, not just `send() -> None`.
 
-## 14. Kiểm thử hành vi và sự cộng tác giữa đối tượng
+## 14. Testing Object Behavior and Collaboration
 
-Nên kiểm thử ở nhiều mức:
+Testing should occur at multiple levels:
 
-1. **Unit test đối tượng giá trị**: validation, so sánh, phép tính.
-2. **Unit test đối tượng miền**: state machine, bất biến, chuyển trạng thái.
-3. **Unit test service điều phối**: service gọi đúng dependency và xử lý kết quả theo hợp đồng, dùng fake có hành vi phù hợp.
-4. **Integration test**: adapter DB, network, transaction, serialization và những phụ thuộc thật.
-5. **Kiểm thử đồng thời/khả năng chịu lỗi** khi hệ thống có nhiều chủ thể truy cập cùng trạng thái.
+1. **Value-object unit tests**: validation, equality, calculations.
+2. **Domain-entity unit tests**: state machines, invariants, transitions.
+3. **Coordinating-service unit tests**: verifying the service calls dependencies properly and handles outcomes per contract, using well-behaved fakes.
+4. **Integration tests**: DB adapters, networking, transactions, serialization, and real dependencies.
+5. **Concurrency/fault-tolerance tests** when multiple actors access shared state.
 
-### 14.1. Kiểm thử một đối tượng miền
+### 14.1. Testing a Domain Object
 
 ~~~python
 def test_order_transitions() -> None:
@@ -1043,7 +1043,7 @@ def test_order_transitions() -> None:
     except ValueError:
         pass
     else:
-        raise AssertionError("Đơn rỗng không được submit")
+        raise AssertionError("Empty order must not submit")
 
     order.add_line(OrderLine("P01", 1, 100_000))
     order.submit()
@@ -1054,7 +1054,7 @@ def test_order_transitions() -> None:
     except ValueError:
         pass
     else:
-        raise AssertionError("Không được thêm dòng sau submit")
+        raise AssertionError("Cannot add line after submit")
 
     order.confirm()
     assert order.status is OrderStatus.CONFIRMED
@@ -1064,9 +1064,9 @@ def test_order_transitions() -> None:
 test_order_transitions()
 ~~~
 
-Mã không cần DB hay HTTP. Ta kiểm tra **trạng thái được phép** và hậu điều kiện thực tế của các phương thức.
+This code requires no DB or HTTP. It verifies **permitted states** and actual method postconditions.
 
-### 14.2. Kiểm thử service bằng fake
+### 14.2. Testing a Service with Fakes
 
 ~~~python
 def test_checkout_insufficient_stock() -> None:
@@ -1087,11 +1087,11 @@ def test_checkout_insufficient_stock() -> None:
 test_checkout_insufficient_stock()
 ~~~
 
-Kiểm thử này xác nhận **hợp đồng giả lập trong một tiến trình**: thiếu hàng không giảm kho và không đổi trạng thái đơn. Nó không chứng minh service đúng trên một DB thật khi `save` lỗi, hoặc khi nhiều request cùng checkout với cùng `order_id`.
+This test verifies the **in-process simulated contract**: insufficient stock does not deduct inventory or change order status. It does not prove the service works on a real DB when `save` fails, or when concurrent requests check out the same `order_id`.
 
-### 14.3. Kiểm thử tính cộng tác: kiểm tra kết quả trước, chi tiết gọi sau
+### 14.3. Testing Collaboration: Check Results First, Call Details Second
 
-Có thể tạo fake notifier thu thập thông điệp:
+One can build a fake notifier that collects messages:
 
 ~~~python
 class RecordingNotifier:
@@ -1106,165 +1106,165 @@ notifier = RecordingNotifier()
 announce_confirmation(notifier, "customer@example.test", "T01")
 
 assert notifier.sent == [
-    ("customer@example.test", "Đơn T01 đã xác nhận")
+    ("customer@example.test", "Order T01 confirmed")
 ]
 ~~~
 
-Chỉ kiểm tra “`send` được gọi một lần” đôi khi chưa đủ: phải xét recipient, nội dung, thời điểm gửi theo trạng thái nghiệp vụ và không gửi khi transaction thất bại. Ngược lại, những mock đếm mọi lời gọi nội bộ có thể khiến test hỏng khi refactor hợp lệ dù **hành vi quan sát được** không đổi.
+Checking only "`send` was called once" is often insufficient: inspect recipient, content, timing relative to business state, and ensure no message is sent when a transaction fails. Conversely, mocks asserting every internal call can break on valid refactorings even when **observable behavior** is unchanged.
 
-### 14.4. Kiểm thử đa hình theo hợp đồng
+### 14.4. Contract Testing Polymorphism
 
-Nếu nhiều lớp triển khai `ShippingPolicy`, có thể chạy cùng bộ test với mỗi policy, ví dụ:
+If multiple classes implement `ShippingPolicy`, run the same test suite against each policy, e.g.:
 
-- Phí luôn là số nguyên không âm trong miền hợp lệ.
-- Đầu vào trọng lượng âm bị từ chối theo hợp đồng.
-- Không sửa trạng thái nguồn ngoài ý muốn.
-- Các công thức phí đúng ví dụ nghiệp vụ cho mỗi policy.
+- Fee is always a non-negative integer within valid domain.
+- Negative weight input is rejected per contract.
+- No unintended mutation of input state.
+- Fee formulas match business examples for each policy.
 
-Nếu một policy trả `-100` thay vì phí không âm, việc có đúng tên phương thức `fee_vnd` không bảo đảm thay thế được.
+If one policy returns `-100` instead of a non-negative fee, having the right `fee_vnd` method name does not ensure substitutability.
 
-### 14.5. Fake không phải DB
+### 14.5. A Fake Is Not a Real DB
 
-`InMemoryOrderRepository` đang lưu tham chiếu object; DB lưu hàng/byte và có giao dịch. Fake không thể thay cho việc kiểm tra:
+`InMemoryOrderRepository` stores object references; a DB stores rows/bytes and enforces transactions. Fakes cannot replace verifying:
 
-- Ràng buộc khóa chính/khóa ngoại.
-- Isolation khi nhiều luồng/tiến trình.
-- Retry và rollback khi lỗi.
-- Tải một đơn sau khi dữ liệu cũ đã thay đổi.
-- Mapping kiểu và độ chính xác số.
-- Outbox/event sau transaction.
+- Primary/foreign key constraints.
+- Isolation across threads/processes.
+- Retries and rollbacks on error.
+- Reloading an order after external changes.
+- Type mapping and numeric precision.
+- Outbox/events after transactions.
 
-Dùng **unit test để suy luận nhanh**; dùng **integration test để xác minh ranh giới hệ thống**. Hai tầng bổ sung chứ không thay nhau.
+Use **unit tests for fast reasoning**; use **integration tests to verify system boundaries**. The two layers complement rather than replace each other.
 
-## 15. Chi phí và giới hạn hiệu năng của mô hình đối tượng
+## 15. Cost and Performance Limits of Object Models
 
-Thiết kế object có thể tăng tính rõ ràng, nhưng cũng ảnh hưởng số lần cấp phát, bộ nhớ, locality và đường truy cập dữ liệu. OOP không tự bảo đảm thuật toán hiệu quả.
+Object design can improve clarity, yet also affects allocation counts, memory, locality, and data access paths. OOP does not automatically guarantee efficient algorithms.
 
-### 15.1. Phân tích chi phí phép tính đơn hàng
+### 15.1. Cost Analysis of Order Total Calculation
 
-Với một đơn có \(n\) dòng, `Order.total_vnd()`:
+For an order with \(n\) lines, `Order.total_vnd()`:
 
 ~~~python
 def total_vnd(self) -> int:
     return sum(line.subtotal_vnd() for line in self._lines)
 ~~~
 
-duyệt \(n\) dòng và tính một thành tiền cho mỗi dòng. Trong mô hình số nguyên máy và truy cập danh sách chi phí hằng số, thời gian là:
+iterates over \(n\) lines and computes one subtotal per line. Assuming machine-word integers and constant-time list access, runtime is:
 
 \[
 T(n)=\Theta(n).
 \]
 
-Việc gọi phương thức trên mỗi dòng **không biến thuật toán thành \(\Theta(n^2)\)**. Nếu mỗi dòng cần gọi network hoặc thực hiện truy vấn DB, chi phí sẽ khác; không nên nhầm một lời gọi phương thức đơn giản với một lần truy cập từ xa.
+Calling a method per line **does not turn the algorithm into \(\Theta(n^2)\)**. If each line performed a network call or DB query, the cost would be different; do not confuse a simple method call with a remote access.
 
-### 15.2. Tránh N+1 queries
+### 15.2. Avoiding N+1 Queries
 
-Nếu có 100 đơn và mỗi `Order.total_vnd()` **tự truy vấn database để lấy dòng hàng**, một vòng qua 100 đơn có thể tạo hơn 100 truy vấn:
+If there are 100 orders and each `Order.total_vnd()` **queries the database for its lines**, looping over 100 orders can trigger over 100 queries:
 
 ~~~text
-1 truy vấn lấy danh sách order
-100 truy vấn lấy lines của từng order
+1 query to fetch order list
+100 queries to fetch lines per order
 -------------------------------
-101 truy vấn, chưa kể thao tác khác
+101 queries, excluding other operations
 ~~~
 
-Đây là dạng **N+1 query problem**. Một thiết kế có thể tải dữ liệu cần thiết theo lô, dùng join hoặc cơ chế eager loading khi phù hợp. Đóng gói không nên trở thành lý do để che giấu I/O đắt và không được kiểm soát.
+This is an instance of the **N+1 query problem**. A design can load required data in batches, use joins, or apply eager loading where appropriate. Encapsulation should not hide expensive, uncontrolled I/O.
 
-### 15.3. Object graph và chi phí bộ nhớ
+### 15.3. Object Graphs and Memory Overhead
 
-Một triệu đối tượng Python với nhiều trường, dictionary nội bộ và con trỏ thường có overhead khác một mảng số liên tục. Nếu xử lý dữ liệu khoa học hoặc phân tích cột, một thiết kế **array of structures** có thể có locality kém hơn **structure of arrays** hay mảng số chuyên dụng trong những môi trường cụ thể.
+One million Python objects with multiple fields, internal dictionaries, and pointers have different overhead from a contiguous numeric array. In scientific computing or columnar analytics, an **array of structures** layout may have worse locality than a **structure of arrays** or specialized numeric arrays in certain environments.
 
-Mô hình logic về đối tượng vẫn có thể tồn tại ở ranh giới API, trong khi xử lý hiệu năng cao dùng vector hóa và cấu trúc theo cột bên trong. **Phong cách lập trình và bố cục bộ nhớ không bắt buộc trùng nhau**.
+A logical object model can still exist at API boundaries while high-performance internals use vectorization and columnar layouts. **Programming style and physical memory layout do not have to be identical.**
 
-### 15.4. Không dùng class cho mọi giá trị
+### 15.4. Do Not Create Classes for Every Value
 
-Việc tạo một lớp `Adder` chỉ để làm `a+b` hoặc một hệ thống interface nhiều tầng cho một vòng lặp đơn giản có thể thêm độ phức tạp, tăng đường gọi và gây khó đọc mà không bảo vệ bất biến nào. Một hàm thuần hoặc record phù hợp có thể tốt hơn.
+Creating an `Adder` class just to compute `a+b` or a multi-layer interface hierarchy for a simple loop adds complexity, lengthens call chains, and hurts readability without protecting any invariants. A pure function or simple record may be better.
 
-Nếu bài toán tập trung vào phép biến đổi dữ liệu, một pipeline hàm rõ ràng có thể giảm số object trung gian. Nếu bài toán có thực thể sống lâu, vòng đời, trạng thái và hành vi thay đổi theo thời gian, OOP có thể hữu ích.
+When a problem centers on data transformations, a clear functional pipeline can reduce intermediate objects. When a problem has long-lived entities with lifecycles, state, and behavior evolving over time, OOP can be helpful.
 
-### 15.5. Khi đo hiệu năng, đo đúng tầng
+### 15.5. When Measuring Performance, Measure the Right Layer
 
-- **Phân tích thuật toán**: số vòng lặp, số phần tử, độ phức tạp phép toán.
-- **Memory profiling**: cấp phát, retention do tham chiếu, chi phí object graph.
-- **I/O profiling**: số query, số round-trip mạng, khối dữ liệu truyền.
-- **Concurrency profiling**: tranh chấp lock, thời gian chờ, throughput.
-- **Benchmark**: thời gian thực tế trên dữ liệu và môi trường đặc trưng.
+- **Algorithm analysis**: loop counts, item counts, operation complexity.
+- **Memory profiling**: allocations, reference retention, object graph overhead.
+- **I/O profiling**: query counts, network round-trips, payload sizes.
+- **Concurrency profiling**: lock contention, wait times, throughput.
+- **Benchmarking**: actual runtime on representative data and environments.
 
-Không suy “interface chậm”, “OOP nhanh” hoặc “hợp thành tiết kiệm bộ nhớ” chỉ từ số lượng class; cần nhìn **công việc được thực hiện và đặc tính runtime**.
+Do not conclude "interfaces are slow," "OOP is fast," or "composition saves memory" solely from class counts; look at the **actual work performed and runtime characteristics**.
 
-## 16. Những nguyên tắc giúp chọn trách nhiệm và kiểm soát phụ thuộc
+## 16. Principles for Choosing Responsibilities and Controlling Dependencies
 
-Có nhiều bộ nguyên tắc OOP như **GRASP**, **SOLID** hoặc các mẫu thiết kế. Chúng nên được dùng làm **câu hỏi đánh giá**, không phải những luật khiến mọi ứng dụng phải có cùng cấu trúc.
+Many OOP principle sets exist, such as **GRASP**, **SOLID**, or design patterns. Use them as **evaluation questions**, not rigid rules forcing every application into the same structure.
 
 ### 16.1. Single Responsibility Principle (SRP)
 
-Diễn đạt thực dụng: một module/lớp nên có **một trọng tâm trách nhiệm và những lý do thay đổi có liên hệ**. Ví dụ, một `OrderLine` không nên đồng thời xuất PDF, gửi email và quyết định phương thức vận chuyển.
+Pragmatic phrasing: a module/class should have **one central responsibility and related reasons to change**. For example, `OrderLine` should not simultaneously generate PDFs, send emails, and select shipping methods.
 
-**Không hiểu SRP thành “một class chỉ có một phương thức”.** Một `Order` có nhiều phương thức `add_line`, `submit`, `cancel` vẫn có thể gắn kết tốt nếu chúng cùng phục vụ bất biến và vòng đời của đơn hàng.
+**Do not misinterpret SRP as "a class must have only one method."** An `Order` with `add_line`, `submit`, and `cancel` can still be cohesive if those methods jointly serve the order's invariants and lifecycle.
 
 ### 16.2. Open/Closed Principle (OCP)
 
-Một thiết kế có thể mở rộng hành vi bằng thêm một triển khai thay vì sửa trực tiếp client ổn định. Ví dụ `DeliveryQuote` nhận `ShippingPolicy`, nên có thể thêm chính sách phí cho một vùng mới mà không viết lại cách phối hợp chung.
+A design can extend behavior by adding a new implementation rather than editing a stable client directly. For instance, `DeliveryQuote` accepts `ShippingPolicy`, allowing new regional fee policies without rewriting the overall quote logic.
 
-Nhưng **không có hệ thống nào đóng với mọi thay đổi**. Nếu hợp đồng tính phí thay đổi căn bản, việc sửa interface có thể hợp lý. Đừng tạo interface cho mọi class chỉ vì một ngày nào đó có thể có phiên bản thứ hai.
+However, **no system is closed to all changes**. If the pricing contract fundamentally changes, modifying the interface is reasonable. Do not create interfaces for every class just because a second implementation might exist someday.
 
 ### 16.3. Liskov Substitution Principle (LSP)
 
-Như đã trình bày ở phần 8, một lớp con/triển khai phải đáp ứng **hợp đồng** để được thay thế trong code client. Cùng tên phương thức hoặc cùng chữ ký chưa đủ nếu hậu điều kiện hoặc lỗi khác nhau một cách không tương thích.
+As covered in Section 8, a subclass/implementation must satisfy the **contract** to be substitutable in client code. Matching method names or signatures is not enough if postconditions or errors diverge incompatibly.
 
 ### 16.4. Interface Segregation Principle (ISP)
 
-Client nên phụ thuộc vào **giao diện tập trung** vào những việc nó cần. Ví dụ `StockReader` chỉ đọc tồn kho có thể phù hợp cho màn hình kiểm tra hàng; một service thực hiện đặt giữ cần interface rõ hơn `InventoryPort.reserve_all`.
+Clients should depend on **focused interfaces** covering only what they need. For example, `StockReader` for read-only availability checks suits an availability screen; a reservation service needs a clearer contract like `InventoryPort.reserve_all`.
 
-Đừng để mọi lớp dùng chung một interface lớn gồm quá nhiều phương thức không liên quan mà một số triển khai phải để `raise NotImplementedError`.
+Avoid forcing all classes onto one huge interface with many unrelated methods where some implementations must raise `NotImplementedError`.
 
 ### 16.5. Dependency Inversion Principle (DIP)
 
-Logic cấp cao có thể phụ thuộc một **hợp đồng trừu tượng** thay vì phụ thuộc trực tiếp một cơ sở dữ liệu, một HTTP client hoặc một vendor cụ thể.
+High-level logic can depend on an **abstract contract** rather than directly depending on a specific database, HTTP client, or vendor.
 
 ~~~text
-Trước:
+Before:
 CheckoutService ──────────> SqlInventoryDatabase
 
-Sau:
+After:
 CheckoutService ──────────> InventoryPort <──────── SqlInventoryAdapter
                                       ^
                                       |
                                FakeInventory (test)
 ~~~
 
-Quan hệ mũi tên trong sơ đồ chỉ quan hệ phụ thuộc vào giao diện, **không tự tạo một transaction** giữa các adapter. DIP giúp chọn nơi chứa hợp đồng và giảm sự lan truyền thay đổi công nghệ.
+Arrows in the diagram represent interface dependencies, **not an automatic transaction** across adapters. DIP helps choose where contracts live and limits technology-change ripple.
 
-### 16.6. Information Expert và Low Coupling (GRASP)
+### 16.6. Information Expert and Low Coupling (GRASP)
 
-- **Information Expert:** giao trách nhiệm cho nơi biết dữ liệu cần thiết để thực hiện, miễn không kéo trách nhiệm vượt ranh giới.
-- **Low Coupling:** giảm những hiểu biết không cần thiết giữa thành phần; thay đổi mô hình nội bộ của một object không bắt nhiều object khác sửa theo.
-- **Controller:** một đối tượng có thể nhận/use case và điều phối, nhưng không được trở thành nơi chứa mọi luật nghiệp vụ.
+- **Information Expert:** assign responsibility where the needed data lives, provided it does not cross proper boundaries.
+- **Low Coupling:** reduce unnecessary knowledge between components; internal model changes in one object should not force many others to change.
+- **Controller:** an object can receive a use case and coordinate it, without becoming a dumping ground for all business rules.
 
-Một mẫu kiểm tra hữu ích: “**Nếu muốn thay cách lưu đơn từ dictionary sang DB, bao nhiêu nơi phải sửa? Nếu thay quy tắc submit, bao nhiêu nơi phải sửa?**” Câu trả lời giúp đánh giá sự phân chia trách nhiệm có đúng ranh giới thay đổi không.
+A useful check: **"If we switch order persistence from a dictionary to a DB, how many places change? If we change submit rules, how many places change?"** The answer evaluates whether responsibilities align with change boundaries.
 
-### 16.7. Pattern nào phù hợp, khi nào không?
+### 16.7. Which Patterns Fit, and When They Don't
 
-| Pattern/ý tưởng | Bài toán hỗ trợ | Cẩn trọng |
+| Pattern/idea | Problem addressed | Caution |
 |---|---|---|
-| **Strategy** | Thay quy tắc tính phí/giảm giá theo interface | Không tạo hàng chục class cho một phép tính đơn giản |
-| **Repository** | Tách lưu/tải object miền khỏi chi tiết DB | Không che giấu N+1 queries hoặc giao dịch |
-| **Factory** | Khởi tạo object nhiều bước có bất biến | Không dùng factory khi constructor rõ và đơn giản |
-| **Adapter** | Chuyển interface giữa hệ thống/SDK | Phải xử lý lỗi và thay đổi ngữ nghĩa, không chỉ đổi tên phương thức |
-| **Observer/Event** | Một thay đổi kích hoạt nhiều bên quan tâm | Thứ tự, retry, lặp và nhất quán cần quy định |
-| **State** | Trạng thái có nhiều quy tắc chuyển phức tạp | Enum + phương thức có thể đủ cho state machine nhỏ |
-| **Unit of Work** | Nhóm thao tác repository trong một transaction | Phạm vi transaction phải khớp nguồn sự thật |
-| **Dependency Injection** | Tách lựa chọn triển khai khỏi logic | Không bảo đảm dependency tự an toàn hoặc đúng nghiệp vụ |
+| **Strategy** | Swap pricing/discount rules behind an interface | Don't create dozens of classes for a trivial formula |
+| **Repository** | Separate domain load/save from DB details | Don't hide N+1 queries or transactions |
+| **Factory** | Multi-step object creation enforcing invariants | Don't add a factory when a constructor is clear |
+| **Adapter** | Translate interfaces between systems/SDKs | Must translate errors and semantics, not just method names |
+| **Observer/Event** | One change triggers multiple interested parties | Ordering, retries, duplicates, and consistency need rules |
+| **State** | State with many complex transition rules | Enum + methods suffice for small state machines |
+| **Unit of Work** | Group repository operations in one transaction | Transaction scope must match the source of truth |
+| **Dependency Injection** | Separate choosing implementations from logic | Does not make dependencies thread-safe or business-correct |
 
-Sự hiện diện của pattern không phải thước đo chất lượng. Một thiết kế đơn giản được kiểm thử rõ ràng thường tốt hơn một hệ thống có nhiều lớp chỉ để “đúng mẫu”.
+The presence of patterns is not a measure of quality. A simple, clearly tested design is usually better than a multi-layer system built merely to "follow patterns."
 
-## 17. So sánh OOP với những phong cách lập trình khác
+## 17. Comparing OOP with Other Programming Styles
 
-Một bài toán có thể được giải theo nhiều phong cách. Các phong cách này **không loại trừ nhau**: một hệ thống OOP vẫn có thể dùng hàm thuần, dữ liệu bất biến và thuật toán dựa trên mảng.
+A problem can be solved in several styles. These styles are **not mutually exclusive**: an OOP system can still use pure functions, immutable data, and array-based algorithms.
 
-### 17.1. Phong cách thủ tục
+### 17.1. Procedural Style
 
-Cách thủ tục thường mô tả **chuỗi bước thao tác dữ liệu**:
+The procedural approach typically describes a **sequence of data-manipulation steps**:
 
 ~~~python
 def total_procedural(lines: list[dict]) -> int:
@@ -1274,20 +1274,20 @@ def total_procedural(lines: list[dict]) -> int:
     return result
 ~~~
 
-Phù hợp với tác vụ ngắn và rõ. Nhưng nếu luật liên quan đến nhiều thuộc tính được lặp lại ở hàng chục hàm khác nhau, có thể khó bảo đảm tính nhất quán.
+Suited to short, clear tasks. However, if rules spanning multiple attributes are duplicated across dozens of functions, maintaining consistency can be hard.
 
-### 17.2. Phong cách hướng đối tượng
+### 17.2. Object-Oriented Style
 
 ~~~python
 def total_object_oriented(lines: list[OrderLine]) -> int:
     return sum(line.subtotal_vnd() for line in lines)
 ~~~
 
-Quy tắc thành tiền được đặt ở `OrderLine`. Client không cần biết tên trường và cách nhân, miễn các `OrderLine` thực thi hợp đồng. Tuy nhiên các object có chi phí tạo/quản lý và cách tổ chức không tự phù hợp nếu bài toán chủ yếu là xử lý hàng triệu dòng dữ liệu phẳng.
+The subtotal rule lives on `OrderLine`. Clients need not know field names or multiplication details, provided `OrderLine` fulfills its contract. However, objects carry creation/management overhead and may not fit when processing millions of flat records.
 
-### 17.3. Phong cách hàm
+### 17.3. Functional Style
 
-Một cách khác là tách **dữ liệu bất biến và hàm thuần**:
+Another option separates **immutable data and pure functions**:
 
 ~~~python
 from dataclasses import dataclass
@@ -1306,11 +1306,11 @@ def total_functional(lines: tuple[LineData, ...]) -> int:
     return sum(subtotal(line) for line in lines)
 ~~~
 
-Mã này không yêu cầu `subtotal` là phương thức của class. Nó vẫn có lợi thế rõ ràng: hàm không sửa input; dễ test đầu ra theo đầu vào. Nhưng giống mọi thiết kế, cần xác thực miền hợp lệ của `LineData` ở ranh giới phù hợp; `frozen=True` không tự kiểm tra số lượng dương.
+This code does not require `subtotal` to be a class method. It keeps clear benefits: functions do not mutate inputs; outputs are easy to test from inputs. Like every design, `LineData`'s valid domain still needs checking at appropriate boundaries; `frozen=True` does not validate positive quantities on its own.
 
-### 17.4. Hướng dữ liệu (*data-oriented*)
+### 17.4. Data-Oriented Style
 
-Với ứng dụng phân tích một triệu dòng có số lượng và giá, có thể lưu hai cột:
+For analytics over one million lines of quantities and prices, one can store two columns:
 
 ~~~python
 quantities = [1, 3, 2]
@@ -1320,53 +1320,53 @@ total = sum(q * p for q, p in zip(quantities, unit_prices))
 assert total == 100000
 ~~~
 
-Dữ liệu được bố trí theo cột giúp một số thư viện/CPU tối ưu việc xử lý hàng loạt, nhưng cần bất biến hai mảng cùng độ dài và cùng vị trí biểu diễn cùng dòng. Trong đoạn Python dùng list thông thường, **không tự có** lợi thế SIMD; hiệu năng thật phụ thuộc thư viện, kiểu dữ liệu và bố cục vật lý.
+Columnar layout helps certain libraries/CPUs optimize batch processing, while requiring the invariant that both arrays have equal length and matching indices represent the same row. In plain Python lists, SIMD advantages do **not** appear automatically; real performance depends on libraries, types, and physical layout.
 
-### 17.5. Bảng so sánh có điều kiện
+### 17.5. Conditional Comparison Table
 
-| Nhu cầu chính | Phong cách thường thuận lợi | Lý do |
+| Primary need | Often favorable style | Reason |
 |---|---|---|
-| Viết một thuật toán ngắn, ít trạng thái | Thủ tục hoặc hàm | Ít trừu tượng, dễ theo dõi bước |
-| Tính toán thuần, dễ tái sử dụng | Hàm/giá trị bất biến | Đầu ra phụ thuộc đầu vào, dễ kiểm thử |
-| Mô hình thực thể có vòng đời và bất biến | OOP | Trạng thái và hành vi có thể đi cùng nhau |
-| Nhiều triển khai cùng hợp đồng | OOP với interface/hợp thành | Cho phép thay thế, tiêm dependency |
-| Xử lý khối dữ liệu lớn theo cột | Hướng dữ liệu/vectorized | Có thể khai thác locality và thao tác hàng loạt |
-| Đồng bộ nhiều hệ thống qua network/DB | Kiến trúc dịch vụ và giao dịch | Cần thêm idempotency, transaction, consistency |
+| Short algorithm with little state | Procedural or functional | Minimal abstraction, easy step tracing |
+| Pure, reusable calculations | Functional / immutable values | Output depends on input, easy to test |
+| Modeling entities with lifecycles and invariants | OOP | State and behavior stay together |
+| Multiple implementations of one contract | OOP with interfaces/composition | Enables substitution and dependency injection |
+| Processing large columnar datasets | Data-oriented / vectorized | Exploits locality and bulk operations |
+| Synchronizing systems across network/DB | Service architecture & transactions | Requires idempotency, transactions, consistency |
 
-**Không có phong cách tốt nhất tuyệt đối**. Một hệ thống thực tế có thể dùng object miền cho đơn hàng, hàm thuần để tính giảm giá, repository cho DB, và mảng số để chạy báo cáo.
+**There is no universally best style.** A real system can use domain objects for orders, pure functions for discount math, repositories for the DB, and numeric arrays for reporting.
 
-## 18. Những sai lầm khi thiết kế đối tượng và sự cộng tác
+## 18. Common Mistakes in Object Design and Collaboration
 
-| Sai lầm | Hậu quả | Hướng sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Coi mọi danh từ là class | Bùng nổ lớp không mang trách nhiệm | Chọn class khi có ý nghĩa, bất biến hoặc hợp đồng |
-| Class chỉ có getter/setter tùy ý | Bên ngoài vẫn phá được bất biến | Cung cấp thao tác có ý nghĩa nghiệp vụ |
-| “God object” biết và làm mọi việc | Thay đổi một nơi gây tác động rộng | Chia trách nhiệm theo dữ liệu và ranh giới |
-| Service điều phối tự sửa trường nội bộ của mọi object | Đóng gói không còn giá trị | Nhờ object chịu trách nhiệm thực hiện hành vi |
-| Kế thừa để tái sử dụng vài dòng mã | Lớp con bị ràng buộc vào cha không phù hợp | Xét composition và hàm chung |
-| Cây kế thừa quá sâu | Khó truy vết method override | Giữ quan hệ is-a có hợp đồng rõ |
-| Có cùng phương thức là thay thế được | Một triển khai phá hậu điều kiện | Kiểm thử contract và LSP |
-| Mọi class đều cần interface riêng | Tăng độ phức tạp mà không có biến thể thực | Trừu tượng tại ranh giới cần thay thế |
-| Global registry/service locator | Phụ thuộc ngầm, test khó cô lập | Constructor injection hoặc tham số rõ |
-| Service đọc DB cho từng dòng trong vòng lặp | N+1 queries và độ trễ lớn | Batch query, eager loading, đo I/O |
-| Repository fake giữ object rồi giả định như DB thật | Không phát hiện isolation/serialization | Integration test và hợp đồng persistence |
-| Trả list nội bộ cho caller | Caller sửa trạng thái vượt qua validation | Snapshot, dữ liệu immutable hoặc API cập nhật |
-| Dùng `frozen=True` rồi tin mọi object con bất biến | List/dict bên trong vẫn mutable | Kiểm tra bất biến sâu và ownership |
-| Ghép nhiều class rồi cho rằng có transaction | Lưu nửa vời khi một bước lỗi | Đặt transaction đúng nguồn sự thật |
-| Gửi network trong critical section không kiểm soát | Tắc nghẽn và nguy cơ deadlock/timeouts | Chọn phạm vi khóa và thứ tự tác vụ |
-| Chỉ unit test fake | Bỏ sót lỗi DB, mạng, concurrency | Thêm integration/concurrency tests |
-| Trùng product_id không được cộng lượng | Bán vượt tồn kho | Tổng hợp theo khóa trước khi kiểm tra |
-| Gán `order.status="CONFIRMED"` từ mọi nơi | State transition vô kiểm soát | Phương thức nghiệp vụ kiểm tra điều kiện |
-| Đơn vị tiền/khối lượng không rõ | Tính sai dù đúng kiểu số | Định nghĩa đơn vị và ràng buộc |
-| Mặc định “OOP luôn nhanh hơn” | Bỏ qua cấp phát, cache, I/O | Phân tích thuật toán và đo thực tế |
-| Mặc định OOP xấu trong xử lý dữ liệu | Bỏ qua lợi ích hợp đồng domain | Kết hợp phong cách theo nhiệm vụ |
-| Dùng mẫu thiết kế để khoe cấu trúc | Quá nhiều lớp/boilerplate | Chỉ thêm abstraction khi giải quyết vấn đề cụ thể |
+| Treating every noun as a class | Explosion of classes with no responsibility | Create classes for meaning, invariants, or contracts |
+| Classes with arbitrary getters/setters | Callers can still break invariants | Expose meaningful business operations |
+| "God object" knowing and doing everything | Editing one concern ripples widely | Divide responsibilities by data and boundaries |
+| Service directly mutates internal fields of objects | Encapsulation loses value | Ask the responsible object to perform behavior |
+| Inheriting just to reuse a few lines | Subclasses bound to an unsuitable parent | Consider composition and shared functions |
+| Overly deep inheritance hierarchies | Hard to trace method overrides | Keep `is-a` relationships with clear contracts |
+| Assuming matching method names mean substitutability | An implementation breaks postconditions | Write contract and LSP tests |
+| Creating an interface for every class | Extra complexity with no real variants | Abstract at boundaries that actually vary |
+| Global registry / service locator | Hidden dependencies, hard-to-isolate tests | Constructor injection or explicit parameters |
+| Service queries DB per item in a loop | N+1 queries and high latency | Batch queries, eager loading, I/O measurement |
+| Assuming fake repositories behave like real DBs | Misses isolation/serialization bugs | Integration tests and persistence contracts |
+| Returning internal mutable lists to callers | Callers mutate state bypassing validation | Snapshots, immutable data, or update APIs |
+| Assuming `frozen=True` makes nested objects immutable | Inner lists/dicts remain mutable | Enforce deep immutability and ownership |
+| Wiring classes and assuming transactions exist | Partial writes on failure | Place transactions at the source of truth |
+| Network calls inside an uncontrolled critical section | Contention and deadlock/timeout risks | Scope locks carefully and order tasks properly |
+| Unit-testing only with fakes | Misses DB, network, concurrency bugs | Add integration/concurrency tests |
+| Not aggregating duplicate `product_id` quantities | Overselling stock | Aggregate by key before checking stock |
+| Setting `order.status="CONFIRMED"` everywhere | Uncontrolled state transitions | Behavioral methods validating conditions |
+| Unclear money/weight units | Wrong results despite matching numeric types | Define units and constraints explicitly |
+| Assuming "OOP is always faster" | Ignores allocations, cache, I/O | Analyze algorithms and measure |
+| Assuming OOP is bad in data processing | Misses domain-contract benefits | Mix styles per task |
+| Using patterns just to show structure | Excessive classes/boilerplate | Add abstraction only to solve real problems |
 
-## 19. Bài luyện tập có lời giải định hướng
+## 19. Guided Practice Exercises
 
-Các bài tập tập trung vào **cách suy luận khi thiết kế OOP**: xác định danh tính, trách nhiệm, bất biến và sự cộng tác, không chỉ đọc cú pháp. Hãy thử giải trước khi xem hướng dẫn.
+These exercises focus on **reasoning in OOP design**: identifying identity, responsibilities, invariants, and collaboration, not just reading syntax. Try solving each before checking the hints.
 
-### Bài 1 — Class và instance
+### Exercise 1 — Class and Instance
 
 ~~~python
 class Lamp:
@@ -1383,11 +1383,11 @@ a.switch_on()
 print(a.on, b.on, a is b)
 ~~~
 
-**Yêu cầu:** Dự đoán kết quả và giải thích vì sao.
+**Task:** Predict the output and explain why.
 
-**Lời giải định hướng:** In `True False False`. `a` và `b` là hai instance riêng, mỗi instance có trạng thái `on` của chính nó. Gọi phương thức trên `a` không tự sửa `b`. Biến class hoặc object được chia sẻ cố ý có thể tạo hành vi khác, nhưng đoạn này không có chia sẻ ấy.
+**Guided solution:** Prints `True False False`. `a` and `b` are two distinct instances, each with its own `on` state. Calling a method on `a` does not modify `b`. Class variables or intentionally shared objects could behave differently, but no sharing exists here.
 
-### Bài 2 — Danh tính và đẳng trị
+### Exercise 2 — Identity and Equality
 
 ~~~python
 x = {"id": "O10", "status": "DRAFT"}
@@ -1396,17 +1396,17 @@ z = x
 print(x == y, x is y, x is z)
 ~~~
 
-**Lời giải định hướng:** `True False True`. Hai dictionary `x` và `y` có nội dung bằng nhau nhưng khác object; `z` là alias của `x`. Cùng mã đơn `O10` có thể biểu diễn cùng thực thể **nghiệp vụ**, nhưng sự đồng nhất logic đó khác phép `is` trong bộ nhớ.
+**Guided solution:** `True False True`. Dictionaries `x` and `y` have equal contents but are distinct objects; `z` is an alias for `x`. Sharing order code `O10` can represent the same **business** entity, yet that logical identity differs from memory `is`.
 
-### Bài 3 — Thực thể và đối tượng giá trị
+### Exercise 3 — Entity and Value Object
 
-Một hệ thống có `Customer(customer_id, name)` và `Money(amount, currency)`.
+A system has `Customer(customer_id, name)` and `Money(amount, currency)`.
 
-**Yêu cầu:** Khái niệm nào thiên về entity, khái niệm nào thiên về value object?
+**Task:** Which concept leans toward an entity, and which toward a value object?
 
-**Lời giải định hướng:** `Customer` thường là entity vì ID duy trì danh tính qua những lần đổi tên; `Money` thường là value object vì giá trị xác định bởi số tiền và đơn vị. Tuy nhiên quy tắc bằng nhau cần được đặc tả: cùng `customer_id` ở hai bản sao dữ liệu có được xem là cùng thực thể; hai lượng tiền khác currency không tự so sánh bằng nhau.
+**Guided solution:** `Customer` is typically an entity because the ID preserves identity across name changes; `Money` is typically a value object because its value is determined by amount and currency. Still, equality rules must be specified: whether two copies with the same `customer_id` count as the same entity; amounts with different currencies are not directly equal.
 
-### Bài 4 — Mùi thiết kế setter
+### Exercise 4 — Setter Design Smell
 
 ~~~python
 class Order:
@@ -1417,35 +1417,35 @@ class Order:
         self.status = value
 ~~~
 
-**Yêu cầu:** Lớp có thật sự bảo vệ bất biến chuyển trạng thái không? Đề xuất thiết kế.
+**Task:** Does the class genuinely protect state-transition invariants? Propose a design.
 
-**Lời giải định hướng:** Không. `set_status("CONFIRMED")` có thể bỏ qua điều kiện submit, kiểm tra dòng hàng và giữ tồn kho. Có thể dùng enum và phương thức `submit()`, `confirm()`, `cancel()` có tiền điều kiện. Nếu confirm còn phụ thuộc kho/DB, cần thiết kế sự cộng tác và transaction, không chỉ thêm `if` trong setter.
+**Guided solution:** No. `set_status("CONFIRMED")` bypasses submit preconditions, line checks, and stock reservation. Use an enum and `submit()`, `confirm()`, `cancel()` methods with preconditions. If confirmation also depends on inventory/DB, design collaboration and transactions rather than just putting an `if` inside a setter.
 
-### Bài 5 — Giao trách nhiệm tính thành tiền
+### Exercise 5 — Assigning Subtotal Responsibility
 
-Dòng hàng có `quantity` và `unit_price_vnd`.
+An order line has `quantity` and `unit_price_vnd`.
 
-**Yêu cầu:** Thành tiền nên được tính ở đâu? Có bắt buộc phải tạo một class `MathService` không?
+**Task:** Where should the subtotal be calculated? Is a `MathService` class required?
 
-**Lời giải định hướng:** Dòng hàng biết những dữ liệu cần thiết, nên `OrderLine.subtotal_vnd()` là lựa chọn dễ hiểu theo **Information Expert**. Không bắt buộc cần `MathService` riêng cho phép nhân đơn giản. Một hàm thuần nhận dòng dữ liệu cũng hợp lệ nếu hệ thống chủ động dùng phong cách data + functions.
+**Guided solution:** The order line knows the required data, so `OrderLine.subtotal_vnd()` is a clear choice per **Information Expert**. A separate `MathService` is not needed for simple multiplication. A pure function taking a line record is also valid if the system intentionally uses a data + functions style.
 
-### Bài 6 — Đặt sai trách nhiệm
+### Exercise 6 — Misplaced Responsibilities
 
-Một lớp `OrderLine` chứa phương thức: `subtotal_vnd()`, `send_email()`, `execute_sql()`, `render_pdf()`.
+An `OrderLine` class contains: `subtotal_vnd()`, `send_email()`, `execute_sql()`, `render_pdf()`.
 
-**Yêu cầu:** Có điểm gì không ổn? Hãy đề xuất cách chia.
+**Task:** What is wrong? Propose how to split it.
 
-**Lời giải định hướng:** `OrderLine` bị pha trộn phép tính miền với infrastructure và presentation. Có thể giữ việc kiểm tra/tính thành tiền tại dòng hàng; email thuộc notifier, SQL thuộc repository/adapter và PDF thuộc formatter/reporting service. Không nhất thiết mỗi thao tác một class, nhưng lý do thay đổi cần được phân chia hợp lý.
+**Guided solution:** `OrderLine` mixes domain math with infrastructure and presentation. Keep validation/subtotal calculation on the line; email belongs in a notifier, SQL in a repository/adapter, and PDF rendering in a formatter/reporting service. You do not need one class per operation, but reasons to change should be separated sensibly.
 
-### Bài 7 — Kiểm tra state transition
+### Exercise 7 — Checking State Transitions
 
-Cho đơn `Order("O10")` vừa tạo, chưa có dòng. Gọi `submit()`; sau đó thêm dòng hợp lệ, gọi `submit()` lần nữa và `confirm()`.
+Take a newly created `Order("O10")` with no lines. Call `submit()`; then add a valid line, call `submit()` again, and call `confirm()`.
 
-**Yêu cầu:** Lệnh đầu và các lệnh sau dẫn tới trạng thái gì theo class `Order` đã cho?
+**Task:** What states and outcomes do the first and subsequent calls produce under the `Order` class shown?
 
-**Lời giải định hướng:** `submit()` đầu tiên ném `ValueError` vì đơn rỗng và để nguyên DRAFT. Sau khi thêm một `OrderLine` hợp lệ, `submit()` chuyển sang SUBMITTED và `confirm()` chuyển sang CONFIRMED. Một lần gọi `add_line()` sau đó bị từ chối; không được sửa dòng sau khi đã submit theo hợp đồng.
+**Guided solution:** The first `submit()` raises `ValueError` because the order is empty and leaves it DRAFT. After adding a valid `OrderLine`, `submit()` transitions to SUBMITTED and `confirm()` transitions to CONFIRMED. A subsequent `add_line()` call is rejected; lines cannot be modified after submit per contract.
 
-### Bài 8 — Chia sẻ tham chiếu tới list nội bộ
+### Exercise 8 — Sharing References to an Internal List
 
 ~~~python
 class Bag:
@@ -1462,103 +1462,103 @@ values.append("X")
 print(bag.items)
 ~~~
 
-**Lời giải định hướng:** In `["X"]`. Người gọi nhận cùng list và sửa trực tiếp. Nếu cần bảo vệ bất biến, có thể trả snapshot phù hợp hoặc chỉ cho cập nhật qua phương thức có kiểm tra. Nếu phần tử lồng nhau mutable, một bản sao nông list chưa bảo vệ toàn bộ.
+**Guided solution:** Prints `["X"]`. The caller receives the exact same list and mutates it directly. To protect invariants, return an appropriate snapshot or allow updates only through validated methods. If nested elements are mutable, a shallow list copy alone does not protect everything.
 
-### Bài 9 — Hợp thành hay kế thừa?
+### Exercise 9 — Composition or Inheritance?
 
-Một lớp báo giá cần dùng chính sách tính phí: giao hàng phẳng, theo khối lượng, hoặc theo vùng.
+A quote class needs a fee policy: flat shipping, weight-based, or regional.
 
-**Yêu cầu:** Nên cho `DeliveryQuote` kế thừa tất cả các loại chính sách, hay sở hữu một `ShippingPolicy`?
+**Task:** Should `DeliveryQuote` inherit from every policy class, or hold a `ShippingPolicy`?
 
-**Lời giải định hướng:** Hợp thành thường hợp lý hơn: `DeliveryQuote` **có một** policy và gọi `policy.fee_vnd()` qua interface. Quote không phải một loại chính sách phí. Các chính sách có thể là những triển khai đa hình của một hợp đồng chung. Cần kiểm tra đầu vào và hậu điều kiện phù hợp giữa các policy.
+**Guided solution:** Composition usually makes more sense: `DeliveryQuote` **has a** policy and calls `policy.fee_vnd()` through an interface. A quote is not a kind of fee policy. Policies can be polymorphic implementations of a shared contract. Validate inputs and postconditions across policies.
 
-### Bài 10 — LSP và tiền điều kiện bị siết chặt
+### Exercise 10 — LSP and Strengthened Preconditions
 
-Một interface `Notifier.send(recipient, message)` cho phép mọi recipient hợp lệ theo hợp đồng. Lớp con chỉ cho phép recipient kết thúc bằng một tên miền riêng và luôn ném lỗi với recipient hợp lệ ở miền khác.
+A `Notifier.send(recipient, message)` interface accepts any valid recipient per contract. A subclass accepts only recipients ending with a private domain and always throws on valid recipients from other domains.
 
-**Yêu cầu:** Lớp con có thay thế được không?
+**Task:** Is the subclass substitutable?
 
-**Lời giải định hướng:** Không trong ngữ cảnh hợp đồng gốc cho phép nhiều miền hợp lệ. Subtype đã **siết chặt tiền điều kiện**, làm hỏng client vốn hợp lệ. Có thể thay bằng interface có điều kiện chặt hơn hoặc thiết kế cơ chế chọn provider/kiểm tra khả năng gửi sao cho client nắm rõ giới hạn.
+**Guided solution:** Not under the original contract allowing multiple valid domains. The subtype **strengthened preconditions**, breaking previously valid clients. Either define an interface with narrower conditions or design a provider-selection/capability-check mechanism so clients know the limits.
 
-### Bài 11 — Vì sao cần cộng dồn số lượng?
+### Exercise 11 — Why Must Quantities Be Aggregated?
 
-Kho `P01` còn 3 đơn vị. Đơn hàng có hai dòng `OrderLine("P01", 2, ...)` và `OrderLine("P01", 2, ...)`.
+Stock for `P01` has 3 units. An order has two lines `OrderLine("P01", 2, ...)` and `OrderLine("P01", 2, ...)`.
 
-**Yêu cầu:** Nếu kiểm tra hai dòng độc lập mỗi dòng `quantity<=3` thì sao? Tại sao ví dụ `reserve_all` dùng `Counter`?
+**Task:** What goes wrong if each line is checked independently as `quantity<=3`? Why does `reserve_all` use `Counter`?
 
-**Lời giải định hướng:** Cả hai dòng riêng lẻ đều “đủ” nhưng tổng nhu cầu là 4, lớn hơn 3. Cần cộng số lượng theo mã sản phẩm trước rồi kiểm tra tổng. `Counter` giúp tính `needed["P01"]=4`. Nếu không đủ hàng, hợp đồng `reserve_all` phải không trừ kho.
+**Guided solution:** Both lines individually look "sufficient" yet total demand is 4, exceeding 3. Quantities must be summed per product code before checking total stock. `Counter` computes `needed["P01"]=4`. When stock is insufficient, `reserve_all`'s contract must leave stock untouched.
 
-### Bài 12 — Checkout trên nhiều hệ thống
+### Exercise 12 — Checkout Across Multiple Systems
 
-Một service giảm tồn kho thành công rồi lưu đơn thất bại do DB timeout.
+A service deducts inventory successfully and then fails to save the order due to a DB timeout.
 
-**Yêu cầu:** Lớp `Order` kiểm soát chuyển trạng thái đúng có đủ để bảo đảm hệ thống đúng không? Đề xuất hai hướng.
+**Task:** Is `Order`'s correct state-transition logic enough to keep the system correct? Propose two directions.
 
-**Lời giải định hướng:** Không. Có thể cần transaction bao cả giảm kho và lưu đơn nếu cùng DB; nếu khác dịch vụ, cần reservation có ID/TTL, retry idempotent, bước bù trừ hoặc quy trình trạng thái phù hợp. Ranh giới đồng bộ ở nguồn dữ liệu chung, không chỉ ở method của một object.
+**Guided solution:** No. A transaction spanning both stock deduction and order save is needed if in the same DB; if across separate services, use reservations with ID/TTL, idempotent retries, compensating actions, or an appropriate state workflow. Synchronization boundaries live at shared data sources, not only in one object's methods.
 
-### Bài 13 — Fake repository và DB thật
+### Exercise 13 — Fake Repository vs. Real DB
 
-Trong ví dụ, `InMemoryOrderRepository.get` trả object được lưu trực tiếp. Caller gọi `order.confirm()` nhưng chưa gọi `save()`.
+In the example, `InMemoryOrderRepository.get` returns the stored object directly. A caller invokes `order.confirm()` without calling `save()`.
 
-**Yêu cầu:** Có thể thấy thay đổi qua lần `get` tiếp theo không? Điều này có mô phỏng đúng DB không?
+**Task:** Will the next `get` see the change? Does this accurately simulate a DB?
 
-**Lời giải định hướng:** Có thể thấy ngay vì repository giữ cùng object trong bộ nhớ, dù chưa gọi `save`. Một DB thật thường cần thao tác ghi/commit, và tải lại có thể tạo object mới. Do đó fake chỉ mô phỏng một phần hợp đồng, không chứng minh transaction, isolation hay serialization.
+**Guided solution:** Yes, it sees the change immediately because the repository holds the same in-memory object, even without `save`. A real DB typically requires a write/commit operation, and reloading may construct a new object. Thus fakes simulate only part of the contract and do not prove transactions, isolation, or serialization.
 
-### Bài 14 — Interface nhiều phương thức
+### Exercise 14 — Wide Interfaces
 
-Một interface `CompanyService` có 45 phương thức cho kho, thanh toán, email, xuất báo cáo và phân quyền; nhiều class triển khai chỉ cần 2 phương thức.
+A `CompanyService` interface has 45 methods for inventory, billing, email, reporting, and permissions; many implementing classes need only 2 methods.
 
-**Yêu cầu:** Đây có thể là dấu hiệu gì? Đề xuất hướng cải tiến.
+**Task:** What might this indicate? Propose an improvement.
 
-**Lời giải định hướng:** Có thể vi phạm **Interface Segregation** và tạo liên kết chặt. Tách những interface tập trung như `StockReader`, `InventoryReserver`, `Notifier` và `OrderRepository` theo các client thực sự cần, miễn không biến thành vô số abstraction vô ích. Nên xem tác vụ và ranh giới thay đổi trước khi tách.
+**Guided solution:** Potential violation of **Interface Segregation** and tight coupling. Split focused interfaces such as `StockReader`, `InventoryReserver`, `Notifier`, and `OrderRepository` tailored to actual client needs, without creating countless useless abstractions. Review tasks and change boundaries before splitting.
 
-### Bài 15 — Phân tích số lượt xử lý
+### Exercise 15 — Analyzing Operation Counts
 
-Một đơn có \(n\) dòng. `Order.total_vnd()` gọi `subtotal_vnd()` của từng dòng, mỗi lần nhân hai số nguyên máy.
+An order has \(n\) lines. `Order.total_vnd()` calls `subtotal_vnd()` on each line, each multiplying two machine integers.
 
-**Yêu cầu:** Bậc thời gian là gì? Có phải \(\Theta(n^2)\) vì có hai phương thức không?
+**Task:** What is the time complexity? Is it \(\Theta(n^2)\) because two methods are involved?
 
-**Lời giải định hướng:** \(\Theta(n)\) dưới mô hình thao tác hằng số trên mỗi dòng. Vòng `sum` duyệt \(n\) dòng, mỗi lần gọi phương thức tính thành tiền là hằng số. Số cấp lời gọi method không tự tạo vòng lặp bậc hai. Nếu mỗi phương thức con truy vấn DB, cần tính thêm số round-trip và chi phí I/O.
+**Guided solution:** \(\Theta(n)\) under a constant-cost per-line operation model. The `sum` loop visits \(n\) lines, and each subtotal call takes constant time. Method call nesting by itself does not create a quadratic loop. If each child method queried a DB, round-trips and I/O costs would need to be counted.
 
-### Bài 16 — Phát hiện N+1 queries
+### Exercise 16 — Detecting N+1 Queries
 
-Một ứng dụng tải 200 đơn bằng một truy vấn, rồi gọi một phương thức trên từng `Order` và mỗi phương thức chạy một truy vấn riêng để lấy dòng hàng.
+An application loads 200 orders in one query, then calls a method on each `Order` that runs its own query to fetch order lines.
 
-**Yêu cầu:** Có bao nhiêu truy vấn? Cách cải thiện?
+**Task:** How many queries occur? How can this be improved?
 
-**Lời giải định hướng:** Có ít nhất **201 truy vấn** cho các bước đã nêu. Có thể batch load, join hoặc eager load phù hợp và theo dõi kích thước dữ liệu/số dòng kết quả. Cần tránh “đóng gói đẹp” nhưng ẩn chi phí I/O lớn bên trong phương thức.
+**Guided solution:** At least **201 queries** for the stated steps. Use batch loading, joins, or eager loading appropriately and monitor data size/row counts. Avoid "clean encapsulation" that hides heavy I/O inside methods.
 
-### Bài 17 — DI có tự bảo đảm an toàn đồng thời không?
+### Exercise 17 — Does DI Automatically Guarantee Concurrency Safety?
 
-Một `CheckoutService` nhận `InventoryPort` qua constructor. Hai request ở hai worker cùng gọi `reserve_all` tới một DB.
+A `CheckoutService` receives `InventoryPort` via its constructor. Two requests on two workers simultaneously call `reserve_all` against one DB.
 
-**Yêu cầu:** Chỉ dùng DI có giải quyết bán vượt tồn kho không?
+**Task:** Does using DI alone prevent overselling stock?
 
-**Lời giải định hướng:** Không. DI làm rõ dependency và thay triển khai dễ hơn; không bảo vệ atomicity của trạng thái DB. Phải dùng cập nhật có điều kiện/giao dịch hoặc cơ chế owner đúng phạm vi. Những test chỉ dùng fake in-memory không thể chứng minh an toàn toàn hệ thống.
+**Guided solution:** No. DI clarifies dependencies and eases swapping implementations; it does not enforce atomicity on DB state. Conditional updates/transactions or appropriately scoped ownership mechanisms must be used. Tests using only in-memory fakes cannot prove system-wide concurrency safety.
 
-### Bài 18 — OOP hay data-oriented?
+### Exercise 18 — OOP or Data-Oriented?
 
-Một ứng dụng mỗi giây phải nhân hai triệu cặp số lượng–đơn giá, không có trạng thái sống lâu cho từng dòng. Cách đầu lưu hàng triệu object dictionary.
+An application must multiply two million quantity–price pairs per second, with no long-lived per-line state. An initial design stores millions of dictionary objects.
 
-**Yêu cầu:** Có nên bắt buộc mỗi cặp là một instance class?
+**Task:** Should every pair be required to be a class instance?
 
-**Lời giải định hướng:** Không. Cấu trúc mảng số/vectơ theo cột và phép tính batch có thể phù hợp hơn, tùy thư viện và phần cứng. Có thể giữ lớp `PricingService` ở ranh giới API nhưng xử lý dữ liệu bằng array/vector bên trong. Trọng tâm là tính đúng, chi phí bộ nhớ, locality và throughput.
+**Guided solution:** No. Columnar numeric arrays/vectors and batch operations may fit better depending on libraries and hardware. A `PricingService` class can still be kept at the API boundary while processing data internally via arrays/vectors. Focus on correctness, memory cost, locality, and throughput.
 
-### Bài 19 — Thiết kế mô hình thông báo
+### Exercise 19 — Designing a Notification Model
 
-Một yêu cầu sau khi xác nhận đơn phải gửi email và thông báo đẩy. Nhóm đề xuất cho `Order.confirm()` trực tiếp tạo SMTP client và gọi API push.
+A requirement states that after confirming an order, email and push notifications must be sent. The team proposes having `Order.confirm()` directly instantiate an SMTP client and call a push API.
 
-**Yêu cầu:** Có điểm nào cần cân nhắc về trách nhiệm, lỗi và transaction?
+**Task:** What considerations arise regarding responsibilities, errors, and transactions?
 
-**Lời giải định hướng:** `Order` có thể quyết định trạng thái miền; việc gửi email/push qua mạng nên được giao cho adapter/notifier hay cơ chế sự kiện phù hợp. Nếu gửi trước khi DB commit, người dùng có thể nhận thông báo cho đơn chưa được xác nhận. Có thể cần outbox/sự kiện sau commit, retry và idempotency. Không đơn thuần là “thêm interface là xong”.
+**Guided solution:** `Order` can decide domain state; sending email/push over the network should go to an adapter/notifier or suitable event mechanism. Sending before DB commit risks notifying users of an unconfirmed order. Outbox/post-commit events, retries, and idempotency may be needed. It is not simply "add an interface and you're done."
 
-### Bài 20 — Thiết kế từ đặc tả
+### Exercise 20 — Designing from a Specification
 
-Đề bài: một thư viện có `Book`, `Member` và `Loan`. Thành viên được mượn tối đa 3 cuốn đang mở; mỗi bản sao sách chỉ được cho mượn bởi tối đa một khoản mượn đang mở.
+Prompt: a library has `Book`, `Member`, and `Loan`. A member may have at most 3 open loans; each book copy may be lent in at most one active loan.
 
-**Yêu cầu:** Đề xuất entity/value object, trách nhiệm và một bất biến liên đối tượng.
+**Task:** Propose entities/value objects, responsibilities, and one cross-object invariant.
 
-**Lời giải định hướng:** Có thể chọn `Member` (ID và quy tắc giới hạn lượt mượn), `BookCopy` (ID bản sao cụ thể), `Loan` (ID, thời điểm mượn, trạng thái) và `LibraryService/LoanService` điều phối tạo khoản mượn. Một `LoanRepository` và `BookCopyRepository` quản lý lưu dữ liệu. Bất biến cần giữ:
+**Guided solution:** Choose `Member` (ID and borrowing-limit rule), `BookCopy` (specific copy ID), `Loan` (ID, loan timestamp, status), and `LibraryService/LoanService` orchestrating loan creation. A `LoanRepository` and `BookCopyRepository` manage persistence. Invariants to enforce:
 
 \[
 open\_loans(member)\le3,
@@ -1566,68 +1566,68 @@ open\_loans(member)\le3,
 active\_loan\_count(book\_copy)\le1.
 \]
 
-Nếu nhiều nhân viên mượn sách đồng thời, việc kiểm tra cả hai điều kiện và ghi khoản mượn phải có transaction/ràng buộc phù hợp ở nguồn chung. Một check chỉ trên object cục bộ không đủ. Nếu mã sách biểu diễn **tựa sách** chứ không phải **bản sao vật lý**, cần tách hai khái niệm vì một tựa có thể có nhiều bản sao cho mượn.
+If multiple staff lend books concurrently, checking both conditions and recording the loan require appropriate transactions/constraints at the shared store. A check on local objects alone is insufficient. If book ID refers to a **title** rather than a **physical copy**, separate the two concepts because one title can have many borrowable copies.
 
-## 20. Quy trình áp dụng và checklist trước khi bàn giao thiết kế
+## 20. Implementation Workflow and Pre-Handoff Design Checklist
 
-Để áp dụng OOP cho một tính năng mới, có thể làm theo trình tự dưới đây thay vì bắt đầu bằng việc liệt kê class.
+To apply OOP to a new feature, follow this sequence instead of starting by listing classes.
 
-### 20.1. Quy trình thiết kế ngắn gọn
+### 20.1. Concise Design Workflow
 
-1. **Viết use case dưới dạng hành vi**: người dùng yêu cầu gì, kết quả và lỗi nào có thể xảy ra?
-2. **Xác định dữ liệu và ràng buộc**: những giá trị nào, khóa định danh nào, đơn vị nào; bất biến ở cấp trường, đối tượng và toàn hệ thống?
-3. **Phác thảo những đối tượng có trách nhiệm thực sự**: entity, value object, service điều phối, adapter; không tự biến mọi danh từ thành class.
-4. **Giao luật cho nơi thích hợp**: tính toán cục bộ ở object biết dữ liệu, chuyển trạng thái ở owner của trạng thái, I/O ở adapter, quy trình phối hợp ở service use case.
-5. **Thiết kế giao diện từ góc nhìn người gọi**: phương thức nào biểu đạt thao tác nghiệp vụ, tiền/hậu điều kiện gì, có được sửa trạng thái/giữ tham chiếu không?
-6. **Vẽ sơ đồ cộng tác đơn giản**: ai gọi ai, dữ liệu chuyển qua đâu, bước nào cần transaction, event hay retry?
-7. **Chọn composition và đa hình có lý do**: tạo interface khi có ranh giới biến đổi thực sự, không thêm tầng chỉ để có pattern.
-8. **Đặt dependency ở composition root**: những nguồn bên ngoài như DB, clock, payment, notifier cần vòng đời và quyền sở hữu rõ.
-9. **Viết unit test cho object và use case**: kiểm tra trạng thái hợp lệ, lỗi, bất biến, sự cộng tác và trường hợp biên.
-10. **Kiểm tra ranh giới hệ thống bằng integration test**: database, mạng, transaction, concurrency, dữ liệu thật và đường lỗi.
-11. **Đánh giá độ phức tạp và vận hành**: đếm số lần truy vấn, kích thước object graph, chi phí copy, contention và round-trip.
-12. **Giảm trừu tượng không tạo giá trị**: nếu một lớp chỉ chuyển tiếp lời gọi mà không bảo vệ hợp đồng hay giúp thay đổi, xem có cần giữ nó không.
+1. **Write the use case as behavior**: what does the user request, and what outcomes and errors can occur?
+2. **Identify data and constraints**: which values, identifier keys, units; invariants at field, object, and system levels?
+3. **Sketch objects with real responsibilities**: entities, value objects, coordinating services, adapters; don't turn every noun into a class.
+4. **Place rules appropriately**: local calculations on the data-holding object, state transitions on the state owner, I/O in adapters, orchestration in use-case services.
+5. **Design interfaces from the caller's perspective**: which methods express business operations, their pre/postconditions, and whether they mutate state or retain references?
+6. **Draw a simple collaboration diagram**: who calls whom, where data flows, and which steps need transactions, events, or retries?
+7. **Choose composition and polymorphism purposefully**: introduce interfaces where real variation boundaries exist, not layers just to display patterns.
+8. **Wire dependencies at the composition root**: external resources like DBs, clocks, payments, and notifiers need clear lifecycles and ownership.
+9. **Write unit tests for objects and use cases**: verify valid states, errors, invariants, collaboration, and edge cases.
+10. **Verify system boundaries with integration tests**: databases, networks, transactions, concurrency, real data, and failure paths.
+11. **Evaluate complexity and operations**: count query counts, object graph sizes, copy costs, contention, and round-trips.
+12. **Trim non-value abstractions**: if a class only forwards calls without protecting a contract or aiding change, reconsider keeping it.
 
-### 20.2. Checklist về đối tượng và trạng thái
+### 20.2. Checklist on Objects and State
 
-- [ ] Đã xác định rõ **đối tượng nào là entity, đối tượng nào là value object**?
-- [ ] Danh tính nghiệp vụ có được tách khỏi danh tính object trong bộ nhớ?
-- [ ] Trạng thái có **bất biến và chuyển trạng thái hợp lệ** được mô tả?
-- [ ] Những hành vi quan trọng có nằm ở **đối tượng chịu trách nhiệm** thay vì caller tự sửa trường?
-- [ ] Có object mutable nào bị trả thẳng ra ngoài và làm lộ trạng thái nội bộ?
-- [ ] Việc sao chép, bất biến nông/sâu và aliasing đã được cân nhắc?
-- [ ] Những quy tắc số lượng, tiền tệ, đơn vị và miền giá trị có được kiểm tra?
+- [ ] Is it clear **which objects are entities and which are value objects**?
+- [ ] Is business identity separated from in-memory object identity?
+- [ ] Does state have documented **invariants and valid transitions**?
+- [ ] Do key behaviors live on the **responsible object** rather than callers mutating fields?
+- [ ] Are mutable objects prevented from leaking internal state directly?
+- [ ] Have copying, shallow/deep immutability, and aliasing been considered?
+- [ ] Are quantity, currency, unit, and value-domain rules validated?
 
-### 20.3. Checklist về sự cộng tác và kiến trúc
+### 20.3. Checklist on Collaboration and Architecture
 
-- [ ] Mỗi object có **mục đích gắn kết** và các lý do thay đổi rõ?
-- [ ] Các đối tượng cộng tác qua **giao diện có ý nghĩa** thay vì phụ thuộc cấu trúc nội bộ?
-- [ ] Mối quan hệ là **association, composition hay inheritance** có được chọn từ ngữ nghĩa thực?
-- [ ] Nếu dùng kế thừa/đa hình, các triển khai có **thay thế được theo hợp đồng**?
-- [ ] Interface có đủ tập trung cho client, không trở thành “siêu interface”?
-- [ ] Những dependency như DB, HTTP client, clock và notifier có được cấp tường minh?
-- [ ] Điểm khởi tạo ứng dụng có quản lý vòng đời và chia sẻ dependency đúng phạm vi?
-- [ ] Service điều phối có giới hạn vào một use case, không trở thành “God object”?
-- [ ] Các ranh giới I/O có xử lý lỗi, timeout và retry theo chính sách rõ?
+- [ ] Does each object have a **cohesive purpose** and clear reasons to change?
+- [ ] Do objects collaborate via **meaningful interfaces** rather than internal structure?
+- [ ] Are **association, composition, and inheritance** chosen from actual semantics?
+- [ ] If inheritance/polymorphism is used, are implementations **substitutable per contract**?
+- [ ] Are interfaces focused on client needs rather than becoming "mega-interfaces"?
+- [ ] Are dependencies like DBs, HTTP clients, clocks, and notifiers supplied explicitly?
+- [ ] Does application startup manage dependency lifecycles and sharing scopes properly?
+- [ ] Is each coordinating service scoped to one use case rather than becoming a "God object"?
+- [ ] Do I/O boundaries handle errors, timeouts, and retries under clear policies?
 
-### 20.4. Checklist về độ đúng, hiệu năng và kiểm thử
+### 20.4. Checklist on Correctness, Performance, and Testing
 
-- [ ] Có **test cho đối tượng giá trị**, quy tắc miền và chuyển trạng thái?
-- [ ] Có test cho **các nhánh cộng tác**, gồm khi dependency báo lỗi?
-- [ ] Fake repository có những giới hạn đã được ghi rõ, không bị nhầm với DB thật?
-- [ ] Những thay đổi nhiều bản ghi/dịch vụ có **transaction, idempotency hoặc bù trừ** khi cần?
-- [ ] Bất biến xuyên object có được bảo đảm **ở nguồn sự thật chung**, không chỉ object Python?
-- [ ] Có xét các request đồng thời, khóa/transaction và duplicate request?
-- [ ] Chi phí của một phương thức có gọi DB hoặc mạng có được ghi rõ, tránh N+1?
-- [ ] Khi có tập dữ liệu lớn, đã cân nhắc biểu diễn **theo object hay theo cột**?
-- [ ] Có đo trên dữ liệu và môi trường đặc trưng thay vì suy hiệu năng từ số lượng class?
-- [ ] Thiết kế có đủ đơn giản để người khác hiểu **ai sở hữu trách nhiệm nào**?
+- [ ] Are there **tests for value objects**, domain rules, and state transitions?
+- [ ] Are there tests for **collaboration branches**, including dependency failures?
+- [ ] Are fake repository limitations documented rather than mistaken for real DB behavior?
+- [ ] Do multi-record/multi-service updates use **transactions, idempotency, or compensation** as needed?
+- [ ] Are cross-object invariants enforced **at the shared source of truth**, not only in Python objects?
+- [ ] Have concurrent requests, locks/transactions, and duplicate requests been considered?
+- [ ] Are DB or network costs per method documented to avoid N+1?
+- [ ] For large datasets, has **object-based vs. columnar** representation been evaluated?
+- [ ] Has performance been measured on representative data and environments rather than guessed from class counts?
+- [ ] Is the design simple enough for others to understand **who owns which responsibility**?
 
-### 20.5. Năm điều cần nhớ
+### 20.5. Five Key Takeaways
 
-1. **Đối tượng không chỉ là dữ liệu kèm phương thức**: nó là ranh giới của danh tính, hành vi, bất biến và trách nhiệm theo mô hình.
-2. **Giao trách nhiệm đúng nơi** tạo gắn kết và giảm việc các thành phần phải biết chi tiết nội bộ của nhau.
-3. **Sự cộng tác tốt cần hợp đồng rõ**: gọi phương thức không đồng nghĩa bảo đảm transaction, gửi email hay xử lý lỗi ngoài.
-4. **Hợp thành, đa hình và DI là công cụ**, không phải mục tiêu tự thân; chỉ sử dụng khi chúng giúp mô hình dễ thay đổi, dễ kiểm thử hoặc giữ đúng nghiệp vụ hơn.
-5. **OOP nên phối hợp với các phong cách khác**: hàm thuần cho tính toán, dữ liệu có cấu trúc cho trao đổi, vector hóa cho xử lý lớn và giao dịch phù hợp cho trạng thái bền vững.
+1. **An object is not merely data plus methods**: it is a boundary for identity, behavior, invariants, and modeled responsibility.
+2. **Assigning responsibility to the right place** increases cohesion and reduces how much components must know about each other's internals.
+3. **Good collaboration requires clear contracts**: calling a method does not automatically guarantee transactions, email delivery, or external error handling.
+4. **Composition, polymorphism, and DI are tools**, not goals in themselves; use them when they make the model easier to modify, test, or keep accurate.
+5. **OOP should work alongside other styles**: pure functions for computation, structured data for interchange, vectorization for bulk processing, and proper transactions for persistent state.
 
-**Kết luận:** Cốt lõi của lập trình hướng đối tượng là biết **đối tượng nào chịu trách nhiệm điều gì và các đối tượng cộng tác như thế nào để thực hiện một hành vi đúng**. Một hệ thống có hàng trăm class nhưng không có bất biến, quyền sở hữu hay hợp đồng rõ ràng có thể khó bảo trì hơn hệ thống chỉ có vài cấu trúc và hàm. Ngược lại, khi thực thể, giá trị, dịch vụ điều phối và adapter được phân chia theo đúng ranh giới, ta có thể kiểm chứng từng phần, thay thế triển khai có kiểm soát và kết nối các quy tắc miền với bộ nhớ, hệ điều hành, mạng và cơ sở dữ liệu một cách đáng tin cậy.
+**Conclusion:** The core of object-oriented programming is knowing **which object is responsible for what, and how objects collaborate to carry out correct behavior**. A system with hundreds of classes lacking clear invariants, ownership, or contracts can be harder to maintain than one with a few structures and functions. Conversely, when entities, value objects, coordinating services, and adapters are divided along proper boundaries, we can verify each part, substitute implementations cleanly, and connect domain rules reliably with memory, operating systems, networks, and databases.

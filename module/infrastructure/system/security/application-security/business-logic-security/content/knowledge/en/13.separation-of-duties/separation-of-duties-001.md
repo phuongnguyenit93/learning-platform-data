@@ -1,77 +1,77 @@
-# Duty separation principle: nguyên tắc phân tách nhiệm vụ
+# Duty separation principle
 
-## 1. Mục tiêu bài học
+## 1. Lesson objectives
 
-Trong chương **Separation of Duties** của module **Bảo mật logic nghiệp vụ** (mã dịch vụ: SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY), **phân tách nhiệm vụ** — Separation of Duties, viết tắt là **SoD** — là nguyên tắc không để một chủ thể tự kiểm soát toàn bộ các công đoạn xung đột của một nghiệp vụ nhạy cảm.
+In the **Separation of Duties** chapter of the **Business Logic Security** module (service code: SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY), **separation of duties** — abbreviated as **SoD** — is the principle of preventing a single principal from controlling all conflicting stages of a sensitive business operation.
 
-Ví dụ, người lập yêu cầu chi không được tự duyệt chính yêu cầu đó. Nếu nghiệp vụ yêu cầu một lớp kiểm soát tiếp theo, người phát lệnh chi có thể còn phải độc lập với cả người lập lẫn người duyệt.
+For example, the person who creates a payment request must not approve that same request. If the business requires an additional layer of control, the person who releases the payment may also need to be independent of both the creator and the approver.
 
-Mục đích là tạo điểm kiểm tra có thẩm quyền và độc lập trước khi tiền, quyền truy cập, dữ liệu hoặc tài sản bị thay đổi. Việc đặt hai tên role hoặc hai nút bấm chưa đủ để tạo sự độc lập này.
+The goal is to establish an authoritative and independent checkpoint before funds, access rights, data, or assets are altered. Having two different role names or two buttons is not sufficient to create this independence.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt SoD với quyền tối thiểu, nhiều bước xử lý và xác thực tăng cường.
-- Chọn phạm vi phân tách phù hợp: khi cấp quyền, trong phiên làm việc hoặc theo lịch sử của một nghiệp vụ.
-- Viết bất biến về người lập, người sửa, người duyệt và người thực thi.
-- Bảo vệ quy tắc khỏi tài khoản phụ, ủy quyền, impersonation và các đường API khác nhau.
-- Thực thi kiểm tra trong transaction, gắn quyết định với đúng revision và kiểm thử các cuộc đua liên quan.
+- Distinguish SoD from least privilege, multi-step workflows, and step-up authentication.
+- Choose the appropriate separation scope: at permission assignment, within a session, or based on the history of a business entity.
+- Express invariants for creators, editors, approvers, and executors.
+- Protect the rule against secondary accounts, delegation, impersonation, and alternate API paths.
+- Enforce checks within transactions, bind decisions to the exact revision, and test related race conditions.
 
-## 2. Vì sao một người làm được mọi bước là rủi ro?
+## 2. Why is allowing one person to perform every step a risk?
 
-Xét quy trình:
+Consider the following workflow:
 
 ~~~text
-Tạo yêu cầu chi
-    → xác minh nội dung
-    → phê duyệt
-    → phát lệnh thanh toán
+Create payment request
+    → verify content
+    → approve
+    → issue payment order
 ~~~
 
-Nếu cùng một người có thể tạo nội dung, xác nhận nội dung đó hợp lệ rồi phát lệnh chi, một sai sót hoặc tài khoản bị chiếm có thể tác động xuyên suốt quy trình mà không gặp kiểm tra độc lập.
+If the same person can create the content, confirm its validity, and then issue the payment order, a single mistake or compromised account can affect the entire workflow without encountering any independent check.
 
-Một số ví dụ:
+Some examples:
 
-| Nghiệp vụ | Nhiệm vụ có thể xung đột |
+| Business operation | Potentially conflicting duties |
 |---|---|
-| Chi trả | Lập khoản chi và duyệt khoản chi đó |
-| Quản lý nhà cung cấp | Đổi tài khoản nhận tiền và duyệt khoản trả sử dụng tài khoản vừa đổi |
-| Cấp quyền | Xin quyền và tự phê duyệt cấp quyền |
-| Hoàn tiền | Đề xuất hoàn tiền và duyệt hoàn cho giao dịch liên quan |
-| Điều chỉnh tồn kho | Ghi giảm tồn và xác nhận điều chỉnh đó hợp lệ |
-| Quản lý kiểm soát | Tự sửa chính sách duyệt rồi sử dụng phiên bản dễ hơn cho yêu cầu của mình |
+| Disbursement | Creating a payment and approving that same payment |
+| Vendor management | Changing the payout account and approving a payment using the newly changed account |
+| Access provisioning | Requesting permissions and self-approving the grant |
+| Refunds | Proposing a refund and approving the refund for the related transaction |
+| Inventory adjustment | Recording an inventory write-down and confirming that the adjustment is valid |
+| Control management | Modifying an approval policy and then using the relaxed version for one's own request |
 
-Phân tách không bảo đảm người duyệt sẽ luôn phát hiện mọi vấn đề hoặc hai người không thông đồng. Nó giảm khả năng một chủ thể đơn lẻ tự hoàn tất chuỗi hành vi bị kiểm soát, đồng thời làm rõ trách nhiệm và bằng chứng.
+Separation does not guarantee that an approver will always catch every issue or that two people will not collude. It reduces the ability of a single principal to complete a controlled sequence of actions end-to-end on their own, while clarifying accountability and evidence.
 
-Muốn người duyệt thực hiện kiểm tra có ý nghĩa, hệ thống còn phải cho họ thấy đúng nội dung, đúng thay đổi và đúng phạm vi mà họ đang chấp thuận.
+For an approver to perform a meaningful check, the system must also show them the exact content, exact changes, and exact scope they are approving.
 
-## 3. Phân biệt SoD với các kiểm soát liên quan
+## 3. Distinguishing SoD from related controls
 
-| Kiểm soát | Câu hỏi chính | Vì sao chưa thay thế được SoD |
+| Control | Core question | Why it does not replace SoD |
 |---|---|---|
-| Least privilege — quyền tối thiểu | Chủ thể cần những quyền nào để làm việc? | Một tập quyền nhỏ vẫn có thể chứa cả tạo và duyệt cùng đối tượng |
-| Xác thực nhiều yếu tố | Người đăng nhập có chứng minh được danh tính không? | Cùng một người xác thực hai lần vẫn là một người |
-| Workflow nhiều bước | Nghiệp vụ đi qua những trạng thái nào? | Cùng một chủ thể có thể đi hết mọi trạng thái |
-| RBAC | Role nào được gọi hành động nào? | Một người có thể có nhiều role hoặc dùng nhiều tài khoản |
-| Quyền theo đối tượng | Chủ thể có được tác động tới đối tượng này không? | Vẫn cần xét họ đã tham gia bước xung đột nào trên đối tượng |
-| Dual control/four-eyes | Hành động có cần sự tham gia của hai người không? | Phải xác định hai người nào, làm nhiệm vụ gì và độc lập theo tiêu chí nào |
-| SoD | Những nhiệm vụ nào không được cùng một chủ thể kiểm soát trong phạm vi đã chọn? | Cần kết hợp các kiểm soát trên để thực thi |
+| Least privilege | Which permissions does a principal need to do their job? | A minimal permission set can still contain both creating and approving the same object |
+| Multi-factor authentication | Did the user logging in prove their identity? | The same person authenticating twice is still the same person |
+| Multi-step workflow | Which states does the business process pass through? | The same principal can walk through every state |
+| RBAC | Which role is allowed to invoke which action? | One person may hold multiple roles or use multiple accounts |
+| Object-level authorization | Is the principal allowed to act on this object? | It is still necessary to check which conflicting step they already performed on the object |
+| Dual control/four-eyes | Does the action require the participation of two people? | Must specify which two people, performing which duties, and independent by what criteria |
+| SoD | Which duties must not be controlled by the same principal within the chosen scope? | Requires combining the controls above to enforce |
 
-Dual control thường là một cách hiện thực hóa yêu cầu SoD, nhưng không phải mọi chính sách SoD đều có cùng cấu trúc “hai phiếu approve”.
+Dual control is often one way to realize an SoD requirement, but not every SoD policy shares the same "two approval votes" structure.
 
-Ví dụ, một người lập và một người duyệt độc lập đã tạo hai vai trò kiểm soát. Nếu chính sách yêu cầu thêm hai reviewer độc lập, tổng số người và điều kiện đếm phải được quy định riêng.
+For example, one creator and one independent approver already form two control roles. If a policy requires two additional independent reviewers, the total number of people and counting rules must be specified separately.
 
-## 4. Xác định chủ thể độc lập
+## 4. Identifying independent principals
 
-### 4.1. Hai userId chưa chắc là hai người
+### 4.1. Two userIds do not necessarily mean two people
 
-Giả sử Lan có:
+Suppose Lan has:
 
 ~~~text
 lan.employee → person-17
 lan.finance  → person-17
 ~~~
 
-Lan dùng tài khoản thứ nhất tạo yêu cầu, tài khoản thứ hai duyệt. Kiểm tra sau sẽ cho qua:
+Lan uses the first account to create a request and the second account to approve it. The following check will let it pass:
 
 ~~~java
 if (!request.createdByUserId().equals(actor.userId())) {
@@ -79,156 +79,156 @@ if (!request.createdByUserId().equals(actor.userId())) {
 }
 ~~~
 
-Nhưng nếu quy tắc là hai **người** khác nhau, cả hai tài khoản vẫn thuộc person-17.
+However, if the rule requires two different **people**, both accounts still belong to `person-17`.
 
-Cần xác định đơn vị danh tính phù hợp với chính sách: thường là personId chuẩn được quản lý bởi nguồn danh tính có thẩm quyền. Không tự suy luận hai người khác nhau từ tên hiển thị, email hoặc việc họ đăng nhập trên hai thiết bị.
+You must identify the identity unit that matches the policy: typically a canonical `personId` managed by an authoritative identity source. Do not infer two different people from display names, email addresses, or logging in from two different devices.
 
-Quan hệ giữa account và person phải được lưu và quản lý đủ bền vững để còn giải thích được lịch sử khi tài khoản đổi tên, bị khóa hoặc nhân sự rời tổ chức.
+The relationship between account and person must be stored and managed durably enough to still explain history when an account is renamed, locked, or an employee leaves the organization.
 
-### 4.2. Người đứng tên và người thực sự khởi tạo
+### 4.2. Nominal owner vs. actual initiator
 
-Một API có thể được gọi bởi service account nhưng hành động được một nhân viên yêu cầu. Nếu chỉ ghi service-user vào createdBy, hệ thống có thể mất dấu người lập thực tế.
+An API may be called by a service account while the action was requested by an employee. If only `service-user` is recorded in `createdBy`, the system may lose track of the actual creator.
 
-Cần phân biệt khi nghiệp vụ có các lớp này:
+When a business process has these layers, you must distinguish:
 
-- Tài khoản đã xác thực.
-- Người thực sự điều khiển thao tác.
-- Danh tính có hiệu lực khi thao tác thay mặt.
-- Nguồn thẩm quyền ủy quyền hoặc impersonation.
-- Danh tính kỹ thuật của dịch vụ ghi dữ liệu.
+- The authenticated account.
+- The person actually controlling the operation.
+- The effective identity when acting on behalf of someone.
+- The source of delegation or impersonation authority.
+- The technical identity of the service writing the data.
 
-Các trường này phải đến từ ngữ cảnh tin cậy và giao thức nội bộ được xác minh, không phải từ một header hoặc trường JSON do client tự khai.
+These fields must come from a trusted context and verified internal protocols, not from a client-supplied header or JSON field.
 
-Một tài khoản dịch vụ tự động ghi nhận yêu cầu không được mặc định coi là một người độc lập để đủ số lượng kiểm soát. Nếu có bước kiểm soát tự động được chính sách công nhận, phải mô hình hóa rõ ý nghĩa của bước đó.
+An automated service account recording a request must not by default be counted as an independent human to satisfy the required number of controls. If an automated control step is recognized by policy, the meaning of that step must be explicitly modeled.
 
-### 4.3. Độc lập có thể mạnh hơn “khác người”
+### 4.3. Independence can be stronger than "different person"
 
-Tùy nghiệp vụ, hai người còn có thể phải:
+Depending on the business domain, two people may also need to be:
 
-- Khác bộ phận.
-- Không nằm trong cùng quan hệ phê duyệt trực tiếp bị cấm.
-- Không là người thụ hưởng hoặc có lợi ích liên quan.
-- Đại diện cho hai nguồn thẩm quyền khác nhau.
-- Không cùng tham gia tạo nội dung cần kiểm tra.
+- In different departments.
+- Not in a prohibited direct reporting/approval relationship.
+- Not the beneficiary or having a related conflict of interest.
+- Representing two different sources of authority.
+- Not jointly involved in creating the content under review.
 
-Không áp dụng mọi điều kiện này cho mọi hệ thống. Hãy chọn và ghi rõ tiêu chí độc lập mà nghiệp vụ thực sự yêu cầu.
+Do not apply every one of these conditions to every system. Select and explicitly document the independence criteria that the business actually requires.
 
-## 5. Các phạm vi phân tách
+## 5. Scopes of separation
 
-### 5.1. Phân tách khi cấp quyền
+### 5.1. Separation at permission assignment
 
-**Static Separation of Duties** đặt ràng buộc ở bước phân quyền. Ví dụ:
-
-~~~text
-Một person không được đồng thời có role
-PAYMENT_REQUESTER và PAYMENT_APPROVER
-trong cùng phạm vi tổ chức bị kiểm soát.
-~~~
-
-Ưu điểm là hạn chế từ sớm việc tích lũy quyền xung đột. Hạn chế là có thể quá cứng nếu cùng một nhân viên cần lập yêu cầu của mình nhưng được duyệt yêu cầu của người khác.
-
-Muốn thực thi đúng, cần xét các đường nhận quyền như role trực tiếp, role qua nhóm, role kế thừa và delegation. Chỉ chặn việc tick hai checkbox trực tiếp không bao phủ các đường còn lại.
-
-### 5.2. Phân tách khi kích hoạt role trong phiên
-
-Trong mô hình RBAC, **Dynamic Separation of Duties** có thể giới hạn những role được kích hoạt đồng thời trong một session, dù tài khoản có thể được gán nhiều role.
-
-Ví dụ, một phiên không được đồng thời kích hoạt hai role xung đột.
-
-Ràng buộc theo phiên không đủ để bảo vệ quy tắc “không tự duyệt yêu cầu đã lập”. Người dùng có thể tạo ở phiên trước, đăng xuất rồi duyệt ở phiên sau nếu hệ thống không kiểm tra lịch sử nghiệp vụ.
-
-### 5.3. Phân tách theo đối tượng và lịch sử thao tác
-
-Với logic nghiệp vụ, thường cần một ràng buộc như:
+**Static Separation of Duties** places constraints at the authorization assignment step. For example:
 
 ~~~text
-Một person có thể lập yêu cầu A và duyệt yêu cầu B,
-nhưng không được duyệt A nếu đã thực hiện nhiệm vụ
-xung đột trên A hoặc ngữ cảnh nghiệp vụ được bảo vệ.
+A person must not simultaneously hold the roles
+PAYMENT_REQUESTER and PAYMENT_APPROVER
+within the same controlled organizational scope.
 ~~~
 
-Đây là kiểm soát theo đối tượng/giao dịch và lịch sử tham gia. Nó có thể kết hợp với ràng buộc cấp quyền hoặc theo phiên, nhưng cần dữ liệu lịch sử riêng để thực thi.
+The advantage is preventing the accumulation of conflicting permissions early. The limitation is that it can be too rigid if the same employee needs to create their own requests while being allowed to approve other people's requests.
 
-Hãy mô tả phạm vi thay vì chỉ ghi “áp dụng dynamic SoD”. Phạm vi có thể là:
+To enforce this properly, all permission acquisition paths must be considered: direct roles, group-based roles, inherited roles, and delegation. Blocking only the direct ticking of two checkboxes fails to cover the remaining paths.
 
-- Một request.
-- Một revision hoặc một dòng nội dung cụ thể.
-- Một hồ sơ nghiệp vụ chứa nhiều request.
-- Một thay đổi thông tin nhà cung cấp và các khoản trả liên quan.
-- Một kỳ đối soát hoặc một tài nguyên dùng chung.
+### 5.2. Separation at role activation in a session
 
-Nếu chỉ kiểm tra requestId trong khi nhiệm vụ xung đột trải trên nhiều đối tượng liên quan, người dùng có thể tạo đối tượng mới để né kiểm soát.
+In the RBAC model, **Dynamic Separation of Duties** can restrict which roles are activated simultaneously within a single session, even though an account may be assigned multiple roles.
 
-### 5.4. Kết hợp có chọn lọc
+For example, a session must not simultaneously activate two conflicting roles.
 
-Ví dụ một chính sách có thể:
+Session-level constraints are not enough to protect the rule "do not self-approve a request you created." A user can create a request in a previous session, log out, and then approve it in a later session if the system does not check business history.
 
-- Cấm người quản trị quyền tự phê chuẩn việc cấp quyền cho mình.
-- Cho phép nhân viên có cả quyền lập và quyền duyệt trong phạm vi được giao.
-- Chặn duyệt nếu người đó là người lập hoặc người sửa nội dung trọng yếu của chính hồ sơ.
-- Yêu cầu hai bộ phận độc lập cho khoản chi vượt một ngưỡng.
+### 5.3. Separation by object and action history
 
-Sự kết hợp phải có chủ đích. Một rule cấp role không tự bao phủ lịch sử thao tác, và một rule trên request không tự ngăn việc quản trị viên tự nâng quyền.
-
-## 6. Viết chính sách thành bất biến nghiệp vụ
-
-Ví dụ sau dùng một hồ sơ chi trả với chính sách minh họa:
-
-- Một người có thể được cấp cả quyền lập và quyền duyệt.
-- Trong cùng hồ sơ nghiệp vụ, người tạo và mọi người sửa nội dung trọng yếu không được duyệt.
-- Người thụ hưởng bị cấm duyệt khoản chi cho mình.
-- Một người duyệt độc lập, đúng phạm vi và đủ hạn mức là đủ cho ví dụ cơ bản.
-- Quyết định gắn với một revision; nội dung đã duyệt không được sửa trực tiếp.
-- Thanh toán tự động sau phê duyệt không được tính là thêm một người kiểm soát độc lập.
-
-Gọi:
+For business logic, a constraint such as the following is typically required:
 
 ~~~text
-b       = ngữ cảnh hồ sơ nghiệp vụ được bảo vệ
-r       = revision đang được xem xét
-M(b)    = tập person đã tạo hoặc sửa nội dung trọng yếu của hồ sơ
-A(b, r) = tập person có quyết định approve hợp lệ cho revision r
-B(b, r) = tập person thụ hưởng bị cấm duyệt theo chính sách
+A person may create request A and approve request B,
+but must not approve A if they have already performed a
+conflicting duty on A or on the protected business context.
 ~~~
 
-Bất biến cốt lõi:
+This is object/transaction-level and participation-history-based control. It can be combined with permission-assignment or session-based constraints, but requires dedicated historical data for enforcement.
+
+Describe the exact scope instead of merely writing "apply dynamic SoD." The scope may be:
+
+- A single request.
+- A specific revision or line item.
+- A business case containing multiple requests.
+- A vendor profile change and its related disbursements.
+- A reconciliation period or a shared resource.
+
+If you only check `requestId` while conflicting duties span multiple related objects, a user can create a new object to bypass the control.
+
+### 5.4. Selective combination
+
+For example, a policy may:
+
+- Prohibit permission administrators from self-approving permission grants for themselves.
+- Allow employees to hold both creator and approver permissions within their assigned scope.
+- Block approval if that person is the creator or a material editor of that same case.
+- Require two independent departments for payments exceeding a threshold.
+
+The combination must be intentional. A role-assignment rule does not automatically cover action history, and a request-level rule does not automatically prevent an administrator from elevating their own privileges.
+
+## 6. Expressing policy as business invariants
+
+The following example uses a payment case with an illustrative policy:
+
+- One person may be granted both creator and approver permissions.
+- Within the same business case, the creator and any material editor must not approve.
+- A beneficiary is prohibited from approving a disbursement for themselves.
+- One independent approver within the right scope and with sufficient authority limit is sufficient for the basic example.
+- A decision is bound to a specific revision; approved content must not be modified directly.
+- Automated payment execution after approval does not count as an additional independent human controller.
+
+Let:
+
+~~~text
+b       = protected business case context
+r       = revision under review
+M(b)    = set of persons who created or materially edited the case content
+A(b, r) = set of persons with a valid approve decision for revision r
+B(b, r) = set of beneficiary persons prohibited from approving by policy
+~~~
+
+Core invariants:
 
 ~~~text
 M(b) ∩ A(b, r) = ∅
 B(b, r) ∩ A(b, r) = ∅
 ~~~
 
-Điều kiện thực thi còn cần:
+Execution conditions also require:
 
 ~~~text
-có đủ quyết định hợp lệ cho revision r
-∧ revision được thực thi đúng là r
-∧ request chưa bị hủy hoặc vô hiệu hóa
-∧ các điều kiện nghiệp vụ khác vẫn được đáp ứng
+sufficient valid decisions exist for revision r
+∧ the revision being executed is strictly r
+∧ the request has not been cancelled or invalidated
+∧ other business conditions remain satisfied
 ~~~
 
-SoD là một phần của hợp đồng, không thay thế kiểm tra số tiền, quyền theo đối tượng, trạng thái, hạn mức hoặc chống thực thi trùng.
+SoD is part of the contract; it does not replace amount checks, object-level authorization, state checks, authority limits, or duplicate-execution prevention.
 
-### 6.1. Ai được tính vào tập người lập?
+### 6.1. Who is included in the maker set?
 
-Chỉ so với createdBy có thể bỏ sót người sửa tài khoản nhận tiền, tăng số tiền hoặc thay đơn vị chịu chi.
+Comparing only against `createdBy` can miss someone who changed the payout account, increased the amount, or switched the cost center.
 
-Trong ví dụ, M(b) chứa:
+In the example, `M(b)` includes:
 
-- Người khởi tạo thực tế.
-- Người thay đổi số tiền hoặc currency.
-- Người thay người thụ hưởng hoặc thông tin nhận tiền.
-- Người sửa dữ liệu trọng yếu khác được chính sách liệt kê.
+- The actual initiator.
+- Anyone who changed the amount or currency.
+- Anyone who changed the beneficiary or payout details.
+- Anyone who edited other material data listed by the policy.
 
-Không nhất thiết mọi người thêm ghi chú hoặc sửa lỗi chính tả đều trở thành người lập. Cần xác định loại thay đổi nào tạo xung đột nhiệm vụ.
+Not everyone who adds a note or fixes a typo necessarily becomes a maker. It is necessary to define which types of changes create a duty conflict.
 
-Chính sách ví dụ giữ lịch sử tham gia trọng yếu xuyên suốt các revision trong cùng hồ sơ. Tạo revision mới không xóa người đã tham gia. Nghiệp vụ khác có thể chọn phạm vi khác, nhưng phải chứng minh rằng cách reset phạm vi đó không tạo đường tự duyệt.
+The example policy preserves material participation history across revisions within the same case. Creating a new revision does not erase previous participants. Other business processes may choose a different scope, but must prove that their scope-reset mechanism does not create a self-approval path.
 
-### 6.2. Dữ liệu tham gia phải do server ghi
+### 6.2. Participation data must be recorded by the server
 
-Không nhận danh sách makers từ client để quyết định SoD. Một request có thể bỏ tên người tạo hoặc gửi personId giả.
+Do not accept a `makers` list from the client to make SoD decisions. A request could omit the creator's name or send a forged `personId`.
 
-Mỗi thao tác tạo/sửa trọng yếu cần ghi dấu tham gia cùng transaction với thay đổi nội dung. Có thể lưu:
+Every material creation/edit operation must record participation within the same transaction as the content change. It may store:
 
 ~~~text
 businessContextId
@@ -240,52 +240,52 @@ occurredAt
 delegationOrImpersonationContext
 ~~~
 
-Dữ liệu này phải được bảo vệ khỏi các endpoint chỉnh sửa thông thường. Việc thay owner, chuyển người xử lý hoặc đổi createdBy hiển thị không được làm mất nguồn gốc thực tế.
+This data must be protected from ordinary edit endpoints. Changing the owner, reassigning the handler, or changing the displayed `createdBy` must not erase the true origin.
 
-Nếu cần sửa một sai sót về định danh, sử dụng quy trình hiệu chỉnh có thẩm quyền và dấu vết; không cho phép người dùng tự xóa bản ghi tham gia để trở thành reviewer.
+If an identity error needs to be corrected, use an authorized correction workflow with an audit trail; do not allow users to delete participation records to become a reviewer.
 
-### 6.3. Phạm vi phải ổn định qua các đường thao tác
+### 6.3. Scope must remain stable across operation paths
 
-Nếu các revision, bản sao hoặc request con thực chất thuộc cùng hồ sơ kiểm soát, cần liên kết với ngữ cảnh nghiệp vụ bền vững do server xác định.
+If revisions, copies, or sub-requests actually belong to the same controlled case, link them to a durable, server-determined business context.
 
-Nếu người dùng chỉ cần clone request để có requestId mới và xóa lịch sử người lập, quy tắc theo requestId đã chọn sai phạm vi.
+If a user only needs to clone a request to get a new `requestId` and wipe out creator history, a rule scoped by `requestId` chose the wrong scope.
 
-Không phải mọi giao dịch tương tự đều phải bị gộp. Việc xác định cùng hồ sơ cần dựa trên quan hệ nghiệp vụ rõ ràng, tránh vừa bỏ sót đường né tránh vừa chặn những giao dịch độc lập hợp lệ.
+Not every similar transaction should be merged together. Determining whether items belong to the same case must be based on clear business relationships, avoiding both leaving bypass paths open and blocking legitimate independent transactions.
 
-### 6.4. Hai người hay ba người là quyết định chính sách
+### 6.4. Two people vs. three people is a policy decision
 
-Trong mô hình hai người:
+In a two-person model:
 
 ~~~text
-Maker M ──lập──> Hồ sơ
-Checker A ──duyệt──> Hồ sơ
-Worker ──thực thi quyết định đã duyệt──> Thanh toán
+Maker M ──creates──> Case
+Checker A ──approves──> Case
+Worker ──executes approved decision──> Payment
 ~~~
 
-Worker tự động là cơ chế thực thi, không phải một người thứ ba.
+An automated worker is an execution mechanism, not a third person.
 
-Nếu cần thêm người phát lệnh độc lập, gọi tập người phát lệnh là E(b, r), có thể bổ sung:
+If an independent releaser is also needed, let the set of releasers be `E(b, r)`, and add:
 
 ~~~text
 E(b, r) ∩ M(b) = ∅
 E(b, r) ∩ A(b, r) = ∅
 ~~~
 
-Khi đó phải có bước quyết định của một người phát lệnh đủ thẩm quyền. Thêm một service account khác để gửi API không đáp ứng yêu cầu ba người độc lập.
+In that case, there must be a decision step by an authorized human releaser. Adding another service account to call the API does not satisfy a three-independent-person requirement.
 
-## 7. Ma trận quyền chỉ là lớp nền
+## 7. A permission matrix is only the baseline layer
 
-Một ma trận đơn giản:
+A simple matrix:
 
-| Hành động | Người lập | Người duyệt | Người phát lệnh, nếu có | Worker |
+| Action | Maker | Approver | Releaser, if applicable | Worker |
 |---|---|---|---|---|
-| Tạo nội dung | Có quyền nền | Theo phân quyền | Theo phân quyền | Chỉ qua luồng được phép |
-| Sửa nội dung trọng yếu | Có quyền nền, đúng trạng thái | Nếu sửa thì trở thành người tham gia xung đột | Tương tự nếu chính sách quy định | Ghi đúng nguồn khởi tạo |
-| Duyệt | Không với hồ sơ mình tham gia | Có nếu độc lập và đủ thẩm quyền | Theo chính sách | Không giả lập quyết định con người |
-| Phát lệnh thủ công | Theo chính sách | Theo chính sách | Có nếu đáp ứng SoD | Không áp dụng như người |
-| Gửi thanh toán đã được cho phép | Không tự bỏ qua kiểm soát | Không tự bỏ qua kiểm soát | Không tự bỏ qua kiểm soát | Có theo trạng thái và bằng chứng |
+| Create content | Baseline permission | Per role assignment | Per role assignment | Only through permitted flows |
+| Edit material content | Baseline permission, valid state | If edited, becomes a conflicting participant | Same if specified by policy | Record true initiation source |
+| Approve | No for cases participated in | Yes if independent and authorized | Per policy | Do not simulate human decisions |
+| Manual release | Per policy | Per policy | Yes if SoD is satisfied | Not applicable as a human |
+| Send authorized payment | Cannot self-bypass controls | Cannot self-bypass controls | Cannot self-bypass controls | Yes based on state and evidence |
 
-Ma trận cho biết quyền nền. Quyền thực tế cần kết hợp:
+The matrix indicates baseline permissions. Effective permission must combine:
 
 ~~~text
 canApprove =
@@ -298,40 +298,40 @@ canApprove =
     ∧ remainingPolicyConditions
 ~~~
 
-Không viết theo kiểu:
+Do not write logic like:
 
 ~~~text
-có role APPROVER hoặc có role ADMIN thì luôn được duyệt
+has role APPROVER or has role ADMIN then always allow approval
 ~~~
 
-Một nhánh allow quá rộng có thể vô hiệu hóa toàn bộ điều kiện SoD. Trong chính sách thông thường của ví dụ, role quản trị không bỏ qua ràng buộc độc lập.
+An overly broad allow branch can nullify all SoD conditions. Under typical example policies, an administrative role does not bypass independence constraints.
 
-## 8. Thực thi nguyên tắc trong transaction
+## 8. Enforcing the principle inside a transaction
 
-### 8.1. Các bước phải nhìn cùng một phiên bản nghiệp vụ
+### 8.1. All steps must observe the same business version
 
-Luồng approve cần:
+The approve flow must:
 
-1. Xác thực actor và xác định danh tính chuẩn.
-2. Đọc đúng tenant, đúng hồ sơ.
-3. Bảo vệ revision, trạng thái và lịch sử tham gia khỏi thay đổi cạnh tranh.
-4. Kiểm tra quyền nền, object scope và hạn mức.
-5. Kiểm tra xung đột nhiệm vụ và người thụ hưởng.
-6. Ghi quyết định gắn với nội dung đã xem.
-7. Cập nhật trạng thái, audit và ý định bước tiếp theo trong cùng transaction.
+1. Authenticate the actor and resolve their canonical identity.
+2. Read the right tenant and the right case.
+3. Protect the revision, state, and participation history from concurrent modifications.
+4. Check baseline permissions, object scope, and authority limits.
+5. Check duty conflicts and beneficiary restrictions.
+6. Record the decision bound to the reviewed content.
+7. Update state, audit log, and next-step intent in the same transaction.
 
-Nếu đọc lịch sử tham gia rồi để một transaction khác sửa nội dung trước lúc commit approve, quyết định có thể được áp dụng cho dữ liệu mà người duyệt chưa được phép duyệt.
+If participation history is read and another transaction modifies the content before the approval commits, the decision could be applied to data the approver was not permitted to approve.
 
-### 8.2. Java minh họa
+### 8.2. Illustrative Java
 
-Mã sau là phác thảo tầng ứng dụng với repository giả định. Nó minh họa một checker trực tiếp, chưa có bước người phát lệnh riêng.
+The following code is an application-layer sketch with hypothetical repositories. It illustrates a direct checker without a separate releaser step.
 
-Các giả định:
+Assumptions:
 
-- Actor là người duyệt trực tiếp; luồng mẫu không chấp nhận service account hoặc impersonation để tạo quyết định con người.
-- Mọi thao tác sửa nội dung và ghi participation dùng cùng giao thức khóa gốc hồ sơ.
-- Các repository dùng cùng transaction; exception bắt buộc làm rollback.
-- Không có lời gọi thanh toán bên ngoài trong transaction này.
+- The actor is a direct human approver; the sample flow does not accept service accounts or impersonation to make human decisions.
+- All content edit and participation write operations use the same locking protocol on the case root.
+- Repositories participate in the same transaction; exceptions trigger a mandatory rollback.
+- No external payment calls occur inside this transaction.
 
 ~~~java
 ApprovalResult approve(AuthenticatedActor actor, ApproveCommand cmd) {
@@ -376,217 +376,217 @@ ApprovalResult approve(AuthenticatedActor actor, ApproveCommand cmd) {
 }
 ~~~
 
-Các kiểm tra duties phải là validation bắt buộc, không dùng Java assert vì assertion có thể không được bật khi chạy.
+Duty checks must be mandatory validations; do not use Java `assert` because assertions may be disabled at runtime.
 
-Hash ràng buộc quyết định với snapshot; dữ liệu được hash phải có biểu diễn chuẩn và bao gồm các trường trọng yếu. Bản thân hash không thay cho việc đọc đúng revision hoặc kiểm tra thẩm quyền.
+The hash binds the decision to the snapshot; the hashed data must have a canonical representation and include all material fields. The hash alone does not replace reading the right revision or checking authority.
 
-Unique constraint, state/version và quy tắc transaction cần ngăn tạo thêm quyết định cho cùng vị trí duyệt khi chính sách chỉ cho phép một. Nếu có nhiều slot, constraint phải phản ánh đúng mô hình đó thay vì cấm mọi quyết định thứ hai.
+Unique constraints, state/version checks, and transaction rules must prevent creating an extra decision for the same approval slot when the policy allows only one. If multiple slots exist, constraints must reflect that model rather than banning every second decision.
 
-Ví dụ chưa trình bày receipt của idempotency. Khi API hỗ trợ gửi lại, cùng khóa và cùng nội dung phải trả kết quả đã lưu mà không ghi thêm quyết định; cùng khóa nhưng nội dung khác phải bị phát hiện. State check vẫn cần để hai khóa khác nhau không biến thành hai lần thực thi hợp lệ.
+The example omits the idempotency receipt. When an API supports retries, the same key with the same payload must return the stored result without recording another decision; the same key with a different payload must be detected. State checks are still required so that two different keys do not turn into two valid executions.
 
-### 8.3. Luồng sửa phải tham gia cùng cơ chế bảo vệ
+### 8.3. Edit flows must participate in the same protection mechanism
 
-Chỉ khóa ở approve chưa đủ. Luồng sửa trọng yếu cũng phải:
-
-~~~text
-Khóa cùng gốc hồ sơ/request
-    → kiểm tra version và trạng thái cho phép sửa
-    → tạo revision mới nếu cần
-    → ghi danh tính người sửa vào participation
-    → cập nhật hiệu lực vòng duyệt theo chính sách
-    → commit cùng thay đổi nội dung
-~~~
-
-Trong ví dụ, nội dung APPROVED không được sửa trực tiếp. Muốn thay đổi phải đi qua command mở lại/sửa đổi được kiểm soát trước khi bước thực thi khiến thay đổi không còn an toàn.
-
-Không mở lại một khoản đã gửi thanh toán bằng cách đơn giản đổi trạng thái về DRAFT. Lúc đó cần xử lý cả hiệu ứng đã phát sinh.
-
-### 8.4. Cuộc đua giữa sửa và duyệt
-
-Giả sử Bình là reviewer, đồng thời cố sửa số tiền rồi approve bằng request khác.
-
-Nếu sửa thắng:
+Locking only at approve time is insufficient. Material edit flows must also:
 
 ~~~text
-revision tăng
-Bình được ghi vào tập người sửa trọng yếu
-approve theo revision cũ bị từ chối
-approve revision mới cũng bị từ chối theo SoD
+Lock the same case/request root
+    → check version and whether state allows editing
+    → create a new revision if needed
+    → record the editor's identity in participation
+    → update approval round validity according to policy
+    → commit together with content changes
 ~~~
 
-Nếu approve thắng:
+In the example, `APPROVED` content cannot be edited directly. Making changes requires going through a controlled reopen/amendment command before execution steps render changes unsafe.
+
+Do not reopen an already-disbursed payment simply by flipping its status back to `DRAFT`. At that stage, any side effects already produced must also be handled.
+
+### 8.4. Race between edit and approve
+
+Suppose Binh is a reviewer and simultaneously attempts to modify the amount and approve via another request.
+
+If edit wins:
 
 ~~~text
-quyết định gắn với revision đã duyệt
-lệnh sửa thông thường không được ghi đè revision APPROVED
+revision increments
+Binh is recorded in the set of material editors
+approve for the old revision is rejected
+approve for the new revision is also rejected by SoD
 ~~~
 
-Hai command phải được tuần tự hóa hoặc một bên bị phát hiện xung đột. Việc cả hai cùng đọc trạng thái SUBMITTED rồi cùng ghi thành công trên dữ liệu cũ là dấu hiệu giao thức bảo vệ chưa đầy đủ.
-
-## 9. Bảo vệ nguyên tắc trên mọi đường thực thi
-
-### 9.1. Ẩn nút trên giao diện chưa đủ
-
-Người dùng có thể gửi HTTP request trực tiếp, dùng client cũ hoặc gọi endpoint batch/import. Kiểm tra SoD phải nằm trong lớp xử lý nghiệp vụ mà các đường thực thi đều sử dụng.
-
-Những nơi cần rà soát gồm:
-
-- Endpoint tạo, sửa, submit, approve và execute.
-- API hàng loạt hoặc import dữ liệu.
-- Worker và scheduled job.
-- Công cụ hỗ trợ khách hàng và trang quản trị.
-- Luồng migration hoặc thao tác vận hành có quyền ghi.
-- Tích hợp nội bộ gọi thay người dùng.
-
-Không cần lặp lại cùng một đoạn kiểm tra ở mọi controller nếu đã có một command handler chung được bảo vệ đúng. Nhưng phải chứng minh không có đường ghi khác bỏ qua handler đó.
-
-### 9.2. Ủy quyền không xóa xung đột
-
-Giả sử Mai tạo yêu cầu. Reviewer Hùng ủy quyền cho Mai duyệt:
+If approve wins:
 
 ~~~text
-Mai là maker.
-Mai có delegation để thực hiện nhiệm vụ checker.
+decision is bound to the approved revision
+ordinary edit commands cannot overwrite an APPROVED revision
 ~~~
 
-Nếu chính sách cấm maker duyệt, delegation không được biến Mai thành checker độc lập. Quyền được ủy quyền và điều kiện SoD phải cùng được đáp ứng.
+The two commands must be serialized, or one side must detect a conflict. Both reading `SUBMITTED` and both succeeding against stale data indicates an incomplete protection protocol.
 
-Hai reviewer ủy quyền cho cùng một người cũng không mặc định tạo thành hai người kiểm soát. Nếu chính sách đòi hỏi nhiều nguồn thẩm quyền độc lập, phải xét thêm quan hệ nguồn ủy quyền, không chỉ người bấm nút.
+## 9. Protecting the principle across all execution paths
 
-Lưu người thực hiện thực tế, nguồn thẩm quyền và đối tượng được duyệt để quyết định có thể được đánh giá đúng.
+### 9.1. Hiding buttons in the UI is not enough
 
-### 9.3. Impersonation cần giữ dấu người điều khiển
+Users can send HTTP requests directly, use an outdated client, or call batch/import endpoints. SoD checks must reside in the business processing layer shared by all execution paths.
 
-Nhân viên hỗ trợ có thể đăng nhập thay người dùng theo một tính năng có kiểm soát. Nếu họ lập yêu cầu qua tài khoản A rồi duyệt bằng tài khoản riêng, hệ thống chỉ nhìn “effective user” có thể bỏ sót cùng một người điều khiển.
+Places to review include:
 
-Có hai cách thiết kế theo chính sách:
+- Create, edit, submit, approve, and execute endpoints.
+- Bulk APIs or data imports.
+- Workers and scheduled jobs.
+- Customer support tools and admin consoles.
+- Migration flows or operational tools with write privileges.
+- Internal integrations calling on behalf of users.
 
-- Không cho phép tạo quyết định phê duyệt trong phiên impersonation.
-- Hỗ trợ nghiệp vụ thay mặt nhưng lưu đầy đủ danh tính thực tế và danh tính có hiệu lực, áp dụng kiểm tra xung đột lên các chủ thể liên quan.
+There is no need to duplicate the same check across every controller if a single shared command handler is properly protected. However, you must verify that no alternate write path bypasses that handler.
 
-Không cho client tự khai danh tính thực tế để né kiểm tra. Dữ liệu này phải được xác minh tại ranh giới xác thực và được truyền qua các dịch vụ bằng cơ chế tin cậy.
+### 9.2. Delegation does not erase conflicts
 
-### 9.4. Không làm mất nguồn gốc qua service account
-
-Một dịch vụ có thể xử lý lệnh do An khởi tạo:
+Suppose Mai creates a request. Reviewer Hung delegates approval authority to Mai:
 
 ~~~text
-An → API → worker-service → bản ghi yêu cầu
+Mai is the maker.
+Mai holds a delegation to perform the checker duty.
 ~~~
 
-Nếu business policy coi An là maker, bản ghi participation phải giữ được quan hệ đó. Chỉ lưu worker-service rồi cho An approve sẽ làm sai chính sách.
+If policy prohibits the maker from approving, delegation must not turn Mai into an independent checker. Both the delegated permission and SoD conditions must be satisfied.
 
-Với yêu cầu thực sự được tạo tự động, chẳng hạn theo lịch, cần định nghĩa:
+Two reviewers delegating to the same person also do not by default constitute two independent controllers. If policy requires multiple independent sources of authority, the relationship of delegation sources must also be evaluated, not just who clicked the button.
 
-- Thẩm quyền nào cho phép tạo yêu cầu.
-- Ai được sửa cấu hình sinh yêu cầu.
-- Những người nào bị cấm duyệt các yêu cầu liên quan.
-- Có cần kiểm soát độc lập đối với thay đổi cấu hình hay không.
+Store the actual actor, the source of authority, and the object being approved so decisions can be evaluated properly.
 
-Không gán một người giả làm maker chỉ để đủ cấu trúc bảng; cũng không mặc định “do hệ thống tạo” là không có xung đột cần xem xét.
+### 9.3. Impersonation must preserve the controller's trace
 
-### 9.5. Thay người xử lý không thay lịch sử
+Support staff may log in as a user via a controlled feature. If they create a request through account A and then approve it using their own account, a system that only looks at the "effective user" can miss that it is the same controlling person.
 
-Các thao tác sau không được tự xóa M(b):
+There are two design options depending on policy:
+
+- Disallow making approval decisions during an impersonation session.
+- Support acting on behalf of others while storing both the actual identity and the effective identity, applying conflict checks to all relevant principals.
+
+Do not allow the client to self-declare the actual identity to bypass checks. This data must be verified at the authentication boundary and propagated across services via trusted mechanisms.
+
+### 9.4. Do not lose provenance through service accounts
+
+A service may process a command initiated by An:
 
 ~~~text
-đổi owner
-chuyển phòng ban xử lý
-thay người được giao duyệt
-hủy rồi mở lại round
-tạo revision mới trong cùng hồ sơ
+An → API → worker-service → request record
 ~~~
 
-Nếu có chính sách thay đổi phạm vi xung đột, nó phải là một quyết định được quản lý và audit, không phải tác dụng phụ của việc cập nhật một trường hiển thị.
+If business policy considers An the maker, the participation record must preserve that relationship. Recording only `worker-service` and allowing An to approve violates the policy.
 
-### 9.6. Phân tách có thể trải qua nhiều đối tượng
+For genuinely automated requests, such as scheduled jobs, define:
 
-Ví dụ một người sửa bank account của nhà cung cấp rồi duyệt khoản trả. Request chi trả có thể do người khác tạo, nên kiểm tra createdBy của request vẫn cho qua.
+- Which authority permits creating the request.
+- Who is allowed to modify the generation configuration.
+- Which individuals are prohibited from approving related requests.
+- Whether independent control is required for configuration changes.
 
-Nếu chính sách coi hai nhiệm vụ đó xung đột, cần liên kết:
+Do not assign a fake human as the maker merely to satisfy a table schema; nor assume "system-generated" means there are no conflicts to evaluate.
+
+### 9.5. Changing handlers does not change history
+
+The following operations must not automatically erase `M(b)`:
+
+~~~text
+changing owner
+transferring handling department
+replacing the assigned approver
+cancelling and reopening a round
+creating a new revision within the same case
+~~~
+
+If a policy allows resetting the conflict scope, it must be a governed and audited decision, not a side effect of updating a display field.
+
+### 9.6. Separation can span multiple objects
+
+For example, one person updates a vendor's bank account and then approves a disbursement. The disbursement request might have been created by someone else, so checking only the request's `createdBy` still lets it pass.
+
+If policy considers those two duties conflicting, link:
 
 ~~~text
 payment request
     → beneficiary profile version
-    → sự kiện thay đổi thông tin nhận tiền
-    → người thực hiện thay đổi
+    → payout detail change event
+    → actor who performed the change
 ~~~
 
-Khi approve, kiểm tra lịch sử liên quan theo đúng phạm vi chính sách. Khi execute, sử dụng đúng snapshot/version thông tin nhận tiền được chấp thuận, không tự đọc “giá trị mới nhất” rồi chuyển tiền tới một tài khoản khác.
+At approval time, check the relevant history according to the policy scope. At execution time, use the exact approved snapshot/version of payout details rather than automatically reading the "latest value" and sending money to a different account.
 
-Hash hoặc snapshot bảo vệ nội dung được duyệt; điều kiện về người thay đổi thông tin mới bảo vệ phân tách nhiệm vụ. Hai lớp giải quyết hai câu hỏi khác nhau.
+The hash or snapshot protects the approved content; conditions on who changed the details protect separation of duties. These two layers answer two different questions.
 
-## 10. Thiếu người, ngoại lệ và quyền vận hành
+## 10. Shortages, exceptions, and operational privileges
 
-### 10.1. Thiếu người độc lập không có nghĩa là được bỏ qua
+### 10.1. Lack of independent people does not mean skipping the check
 
-Nếu không tìm được checker đủ điều kiện:
+If no eligible checker can be found:
 
-- Giữ yêu cầu ở trạng thái chờ hoặc cần hỗ trợ.
-- Tìm người thay thế theo tuyến đã được chính sách cho phép.
-- Kiểm tra lại phạm vi, hạn mức và sự độc lập của người thay.
-- Không tự duyệt khi hết thời gian chờ.
-- Không giảm số người chỉ vì một người có nhiều role.
+- Keep the request in a pending or assistance-needed state.
+- Find a replacement through a policy-approved routing path.
+- Re-verify the replacement's scope, authority limit, and independence.
+- Do not auto-approve on timeout.
+- Do not reduce the required headcount simply because one person holds multiple roles.
 
-Một chức danh cao hơn hoặc role ADMIN không tự giải quyết xung đột nhiệm vụ. Người đó vẫn có thể là maker hoặc người thụ hưởng.
+A higher job title or the `ADMIN` role does not automatically resolve a duty conflict. That person can still be the maker or the beneficiary.
 
-### 10.2. Ngoại lệ phải được mô hình hóa rõ
+### 10.2. Exceptions must be explicitly modeled
 
-Một số nghiệp vụ có thể cần cơ chế khẩn cấp. Nếu sản phẩm cho phép, cần định nghĩa riêng:
+Some business processes may require an emergency mechanism. If the product allows it, define separately:
 
 ~~~text
-Tình huống được dùng:
-Ai được kích hoạt:
-Phạm vi đối tượng và hạn mức:
-Thời hạn:
-Kiểm soát độc lập nào vẫn bắt buộc:
-Bằng chứng và lý do:
-Thông báo và rà soát sau sử dụng:
-Cách thu hồi hiệu lực:
+When it may be used:
+Who may activate it:
+Object scope and limits:
+Duration:
+Which independent controls remain mandatory:
+Evidence and justification:
+Notification and post-use review:
+How validity is revoked:
 ~~~
 
-Nếu ngoại lệ thực sự cho phép một người làm các nhiệm vụ vốn xung đột, phải ghi nhận rằng mức kiểm soát đã được nới theo chính sách ngoại lệ. Audit sau đó không biến sự kiện thành một lần ngăn ngừa độc lập đã xảy ra trước khi thực thi.
+If an exception genuinely permits one person to perform normally conflicting duties, it must record that the control level was relaxed under an exception policy. A subsequent audit does not turn the event into a preventive independent check that occurred prior to execution.
 
-Tránh một biến bỏ qua kiểm tra do client điều khiển hoặc một tài khoản đặc biệt có thể bỏ qua mọi rule mà không để lại bằng chứng.
+Avoid a client-controlled bypass flag or a special account that can skip all rules without leaving evidence.
 
-### 10.3. Bảo vệ chính cơ chế kiểm soát
+### 10.3. Protecting the control mechanism itself
 
-SoD ở ứng dụng không tự bảo vệ được trước chủ thể có toàn quyền sửa cả dữ liệu nghiệp vụ, chính sách và audit.
+Application-level SoD cannot protect itself against a principal with unrestricted authority to modify business data, policies, and audit logs.
 
-Tùy mô hình vận hành, cần giới hạn quyền ghi trực tiếp, quản lý việc sửa chính sách và bảo vệ log/audit khỏi người có thể tác động đến nghiệp vụ. Ví dụ người soạn chính sách không được tự phê chuẩn và áp dụng thay đổi làm giảm kiểm soát cho hồ sơ của mình.
+Depending on the operational model, restrict direct write permissions, govern policy changes, and protect logs/audit trails from those who can influence the business transactions. For example, a policy author must not self-approve and apply changes that weaken controls for their own case.
 
-Các thao tác vận hành hợp lệ cũng cần ghi rõ ai làm, lý do, đối tượng và phiên bản trước/sau. Một script “sửa nhanh” đặt APPROVED không được trở thành đường phê duyệt ngoài quy trình.
+Legitimate operational actions must also record who acted, the reason, the target object, and before/after versions. A "quick fix" script setting `APPROVED` must not become an out-of-band approval path.
 
-## 11. Kiểm thử các bất biến phân tách nhiệm vụ
+## 11. Testing separation of duties invariants
 
-Các ví dụ dưới đây là hướng dẫn xây dựng kiểm thử khi triển khai. Bài học không yêu cầu chạy một hệ thống hoàn chỉnh để hiểu nguyên tắc.
+The examples below serve as a guide for building tests during implementation. This lesson does not require running a complete system to understand the principles.
 
-### 11.1. Ma trận tình huống
+### 11.1. Scenario matrix
 
-| Tình huống | Kết quả cần kiểm chứng |
+| Scenario | Expected result to verify |
 |---|---|
-| Người có cả role maker và checker duyệt hồ sơ mình tạo | Bị từ chối theo SoD |
-| Người đó duyệt hồ sơ độc lập của người khác | Có thể được chấp nhận nếu mọi quyền và điều kiện khác đều đúng |
-| Maker đăng xuất rồi đăng nhập phiên mới để duyệt | Vẫn bị từ chối theo lịch sử nghiệp vụ |
-| Maker dùng tài khoản thứ hai cùng personId | Không được coi là người độc lập |
-| Người không tạo nhưng đã sửa số tiền hoặc tài khoản nhận | Bị từ chối nếu thuộc tập người sửa trọng yếu của chính sách |
-| Chỉ thêm ghi chú không trọng yếu | Xử lý đúng phân loại thay đổi, không tự biến thành maker nếu chính sách không yêu cầu |
-| Đổi owner hoặc createdBy hiển thị rồi approve | Không xóa được nguồn gốc xung đột |
-| Tạo revision/clone trong cùng hồ sơ | Không tự mất lịch sử tham gia liên quan |
-| Reviewer được ủy quyền chính là maker | Không có quyết định hợp lệ |
-| Tạo qua worker rồi người khởi tạo approve | Kiểm tra đúng danh tính nguồn, không chỉ tài khoản dịch vụ |
-| Approve qua phiên impersonation | Bị chặn hoặc kiểm tra đầy đủ theo chính sách đã chọn |
-| Admin là maker và gọi endpoint approve | Không được bỏ qua SoD trong luồng thông thường |
-| Gọi API thực thi trước khi đủ quyết định | Không tạo hiệu ứng nghiệp vụ |
-| Sửa nội dung và approve đồng thời | Chỉ có thứ tự hợp lệ hoặc xung đột; không duyệt nhầm revision |
-| Ghi quyết định thành công nhưng audit bắt buộc lỗi | Rollback cả quyết định và trạng thái |
-| Retry sau mất response | Không tạo thêm quyết định hoặc lệnh chi trả |
-| Thiếu checker độc lập | Chờ tuyến hợp lệ, không tự động thông qua |
-| Người sửa bank profile duyệt khoản trả dùng version đó | Bị chặn nếu chính sách xác định đây là xung đột |
+| Person holding both maker and checker roles approves a case they created | Rejected by SoD |
+| That person approves an independent case created by someone else | May be accepted if all other permissions and conditions hold |
+| Maker logs out and logs into a new session to approve | Still rejected based on business history |
+| Maker uses a second account sharing the same `personId` | Not counted as an independent person |
+| Non-creator who edited the amount or payout account approves | Rejected if included in the policy's material editor set |
+| Only added a non-material note | Handled according to change classification; does not become a maker unless policy requires it |
+| Change owner or displayed `createdBy` then approve | Does not erase the conflicting origin |
+| Create a revision/clone within the same case | Does not automatically lose related participation history |
+| Delegated reviewer is the maker | No valid decision produced |
+| Created via worker then initiator approves | Checks true source identity, not just the service account |
+| Approve through an impersonation session | Blocked or fully checked according to chosen policy |
+| Admin is the maker and calls the approve endpoint | Cannot bypass SoD in normal flows |
+| Call execute API before sufficient decisions exist | Produces no business side effects |
+| Concurrent content edit and approve | Only a valid ordering or conflict; never approves the wrong revision |
+| Decision insert succeeds but mandatory audit fails | Both decision and state roll back |
+| Retry after lost response | Does not create an extra decision or payment order |
+| No independent checker available | Waits on a valid routing path, does not auto-pass |
+| Editor of a bank profile approves a disbursement using that version | Blocked if policy defines this as a conflict |
 
-### 11.2. Một kiểm thử danh tính có sức phân biệt
+### 11.2. A discriminating identity test
 
-Chuẩn bị:
+Setup:
 
 ~~~text
 account-maker   → person-A
@@ -594,97 +594,97 @@ account-checker → person-A
 independent-B   → person-B
 ~~~
 
-Thực hiện:
+Execution:
 
-1. Tạo hồ sơ bằng account-maker.
-2. Đăng nhập bằng account-checker và gọi approve trực tiếp.
-3. Kiểm tra bị từ chối, không có quyết định mới, trạng thái không đổi.
-4. Đăng nhập bằng independent-B với quyền/phạm vi/hạn mức hợp lệ.
-5. Approve cùng revision.
-6. Đọc lại bằng transaction mới và kiểm tra quyết định thuộc person-B.
+1. Create the case using `account-maker`.
+2. Log in with `account-checker` and call `approve` directly.
+3. Verify it is rejected, no new decision exists, and state is unchanged.
+4. Log in with `independent-B` having valid permissions/scope/authority limit.
+5. Approve the same revision.
+6. Read back in a new transaction and verify the decision belongs to `person-B`.
 
-Kiểm thử này phát hiện lỗi so sánh userId trong khi đơn vị độc lập thực sự là personId.
+This test catches the bug of comparing `userId` when the true unit of independence is `personId`.
 
-Không chỉ kiểm tra HTTP status. Cần xác nhận cơ sở dữ liệu không có decision, outbox hoặc hiệu ứng nghiệp vụ của lần bị từ chối.
+Do not check only the HTTP status. Verify in the database that no `decision`, `outbox`, or business side effect exists from the rejected attempt.
 
-### 11.3. Kiểm thử người sửa trở thành checker
+### 11.3. Testing an editor becoming a checker
 
-Chuẩn bị A tạo hồ sơ, B có quyền sửa và quyền duyệt, C là checker độc lập.
-
-~~~text
-A tạo revision 1.
-B thay số tiền và tạo revision 2.
-B cố duyệt revision 1.
-B cố duyệt revision 2.
-C duyệt revision 2.
-~~~
-
-Kết quả mong đợi:
-
-- Duyệt revision 1 bị từ chối do dữ liệu cũ.
-- B duyệt revision 2 bị từ chối do đã tham gia sửa trọng yếu.
-- C có thể duyệt revision 2 nếu đủ mọi điều kiện.
-- Quyết định cuối cùng gắn đúng số tiền và thông tin nhận tiền của revision 2.
-
-### 11.4. Kiểm thử cạnh tranh
-
-Dùng hai transaction/kết nối độc lập và điều phối để edit với approve cùng tranh chấp dữ liệu đang được bảo vệ.
-
-Sau khi cả hai kết thúc, đọc lại:
+Setup: A creates the case, B has edit and approve permissions, and C is an independent checker.
 
 ~~~text
-revision hiện tại
-trạng thái hồ sơ
-participation của người sửa
-decision và snapshot được duyệt
-outbox cho bước tiếp theo
+A creates revision 1.
+B changes the amount and creates revision 2.
+B attempts to approve revision 1.
+B attempts to approve revision 2.
+C approves revision 2.
 ~~~
 
-Không được có trạng thái mà số tiền đã thay đổi nhưng quyết định vẫn được tính cho dữ liệu cũ, hoặc người sửa đã góp nội dung nhưng vẫn được tính là checker độc lập.
+Expected results:
 
-Kiểm thử transaction cần chạy trên cơ chế lưu trữ thực phù hợp. Chỉ mock repository rồi xác nhận hàm requireNotIn được gọi không chứng minh cuộc đua đã được chặn.
+- Approving revision 1 is rejected due to stale data.
+- B approving revision 2 is rejected due to material editing participation.
+- C can approve revision 2 if all conditions are satisfied.
+- The final decision is bound to the exact amount and payout details of revision 2.
 
-### 11.5. Kiểm thử chuỗi hành vi
+### 11.4. Concurrency testing
 
-Ngoài từng endpoint, thử các chuỗi:
+Use two independent transactions/connections and coordinate them so `edit` and `approve` contend on the protected data.
+
+After both finish, read back:
 
 ~~~text
-tạo → đổi owner → tự duyệt
-tạo → chuyển role → tự duyệt
-tạo → đăng xuất → tài khoản phụ → duyệt
-tạo → hủy → mở lại cùng hồ sơ → tự duyệt
-tạo → service cập nhật thay mặt → người khởi tạo duyệt
-sửa bank profile → duyệt khoản trả liên quan
+current revision
+case status
+editor participation
+approved decision and snapshot
+outbox for the next step
 ~~~
 
-Sau mỗi hành động được chấp nhận, bất biến SoD phải vẫn đúng. Các bước đổi role, session hoặc owner có thể hợp lệ riêng lẻ nhưng không được làm mất lịch sử dùng để kiểm tra bước tiếp theo.
+There must never be a state where the amount changed while the decision still counts for old data, or where an editor contributed content yet still counted as an independent checker.
 
-## 12. Audit để giải thích trách nhiệm và phát hiện đường né tránh
+Transaction tests must run against an appropriate real storage engine. Merely mocking a repository and asserting `requireNotIn` was called does not prove race conditions are prevented.
 
-Audit nên giúp trả lời:
+### 11.5. Sequence testing
 
-- Ai thực sự lập hoặc sửa nội dung trọng yếu?
-- Danh tính tài khoản liên hệ với person nào tại thời điểm đó?
-- Ai duyệt, qua nguồn quyền trực tiếp hay ủy quyền?
-- Quyết định dựa trên revision, snapshot và policy version nào?
-- Khi từ chối vì xung đột nhiệm vụ, điều kiện nào đã bị vi phạm?
-- Có mở lại, thay người hoặc dùng ngoại lệ không?
+In addition to individual endpoints, test sequences such as:
 
-Không ghi thông tin xác thực hoặc bí mật thanh toán chỉ để thuận tiện truy vết. Dấu vết cần đủ để chứng minh quyết định và được bảo vệ theo quyền truy cập phù hợp.
+~~~text
+create → change owner → self-approve
+create → switch role → self-approve
+create → log out → secondary account → approve
+create → cancel → reopen same case → self-approve
+create → service updates on behalf → initiator approves
+edit bank profile → approve related disbursement
+~~~
 
-Có thể theo dõi những mẫu như liên tục tự duyệt bằng tài khoản khác, đổi owner trước approve, tập trung delegation về maker hoặc nhiều thao tác vận hành đặt trạng thái trực tiếp. Các dấu hiệu này cần được điều tra trong ngữ cảnh, không tự động chứng minh một người có ý đồ xấu.
+After every accepted action, SoD invariants must still hold. Steps like changing roles, sessions, or owners may be valid individually, but must not erase history needed to check subsequent steps.
 
-## 13. Những câu hỏi cần chốt khi thiết kế
+## 12. Auditing to explain accountability and detect bypass paths
 
-1. Những nhiệm vụ cụ thể nào xung đột?
-2. Đơn vị độc lập là account, person, bộ phận hay nguồn thẩm quyền?
-3. Phạm vi kiểm tra là session, request, revision hay một hồ sơ gồm nhiều đối tượng?
-4. Ai được tính là người tham gia nội dung trọng yếu?
-5. Lịch sử đó được ghi và bảo vệ cùng dữ liệu bằng cách nào?
-6. Các luồng ủy quyền, impersonation, service account và vận hành giữ danh tính thực tế ra sao?
-7. Quyết định được ràng buộc với nội dung nào và điều gì xảy ra khi nội dung đổi?
-8. Làm sao edit, approve và execute không vượt qua nhau khi chạy đồng thời?
-9. Thiếu người hoặc cần ngoại lệ thì trạng thái và mức kiểm soát được biểu diễn thế nào?
-10. Những kiểm thử nào chứng minh quy tắc vẫn đúng khi đổi phiên, đổi tài khoản và đi qua endpoint khác?
+Audit logs should help answer:
 
-Một chính sách phân tách nhiệm vụ có thể thực thi phải nêu rõ **ai không được kết hợp những nhiệm vụ nào, trên phạm vi nào và dựa trên lịch sử nào**. Sau đó, mọi đường thay đổi dữ liệu và thực thi nghiệp vụ phải giữ đúng ràng buộc ấy.
+- Who actually created or materially edited the content?
+- Which person was the account identity linked to at that time?
+- Who approved, and via direct permission or delegation?
+- Which revision, snapshot, and policy version was the decision based on?
+- When rejected for a duty conflict, which condition was violated?
+- Was there a reopen, reassignment, or exception used?
+
+Do not log authentication credentials or payment secrets merely for tracing convenience. Trails must be sufficient to substantiate decisions and protected by appropriate access controls.
+
+Patterns worth monitoring include repeated self-approval attempts via alternate accounts, owner changes just before approval, delegation concentrated back toward makers, or frequent operational commands setting status directly. These indicators require investigation in context and do not automatically prove malicious intent.
+
+## 13. Design questions to settle upfront
+
+1. Which specific duties conflict?
+2. Is the unit of independence an account, a person, a department, or an authority source?
+3. Is the check scope a session, a request, a revision, or a case spanning multiple objects?
+4. Who counts as a material content participant?
+5. How is that history recorded and protected alongside the data?
+6. How do delegation, impersonation, service accounts, and operational flows preserve true identity?
+7. What content is a decision bound to, and what happens when content changes?
+8. How are edit, approve, and execute prevented from overtaking each other concurrently?
+9. When no independent person is available or an exception is needed, how are state and control levels represented?
+10. Which tests prove the rule remains intact across session switches, account switches, and alternate endpoints?
+
+An enforceable separation of duties policy must clearly state **who may not combine which duties, over what scope, and based on what history**. Thereafter, every path that modifies data or executes business logic must uphold that constraint.

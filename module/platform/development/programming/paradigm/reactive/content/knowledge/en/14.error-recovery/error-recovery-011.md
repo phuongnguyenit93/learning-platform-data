@@ -1,26 +1,26 @@
-# Lỗi và phục hồi
+# Errors and Recovery
 
-## Tín hiệu lỗi không thể chuyển tiếp và các cơ chế quan sát toàn cục
+## Undeliverable Error Signals and Global Observation Mechanisms
 
-Trong mô-đun **REACTIVE_PROGRAMMING**, ta học cách xây dựng ứng dụng quanh các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và backpressure của Reactive Streams. Ta thực hành `Mono`, `Flux`, kết hợp toán tử, kiểm soát scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Một pipeline có thể phát lỗi bình thường tới Subscriber, nhưng cũng có lúc lỗi xuất hiện sau khi Subscriber đã hủy hoặc luồng đã kết thúc. Khi đó không còn Subscriber nào có thể nhận lỗi. Reactor gọi đây là **lỗi bị loại bỏ (dropped error)** và cung cấp các hook toàn cục để quan sát những tín hiệu không thể chuyển tiếp.
+In the **REACTIVE_PROGRAMMING** module, we learn to build applications around asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure. We practice `Mono`, `Flux`, operator composition, scheduler control, error handling, and pipeline testing in the Java ecosystem. A pipeline normally delivers errors to its Subscriber, yet sometimes an error occurs after the Subscriber has cancelled or the stream has already terminated. When that happens, no Subscriber remains to receive the error. Reactor calls this a **dropped error** and provides global hooks to observe undeliverable signals.
 
-Cần phân biệt lỗi bị loại bỏ với lỗi thông thường. Lỗi thông thường đi qua `onError` và có thể được xử lý bằng `onErrorResume`, `onErrorMap` hoặc ghi nhận bằng `doOnError`. Lỗi bị loại bỏ không còn đường đi tới downstream; một hook toàn cục có thể giúp ghi nhận nó, nhưng không thể quay lại Subscriber đã hủy để tiếp tục workflow. Việc hiểu rõ ranh giới này giúp ta phát hiện race condition, lỗi callback đến muộn và những vi phạm vòng đời trong adapter bất đồng bộ.
+Distinguish dropped errors from normal errors. Normal errors travel through `onError` and can be handled with `onErrorResume`, `onErrorMap`, or observed with `doOnError`. Dropped errors no longer have a path downstream; a global hook can record them, but it cannot go back to the cancelled Subscriber to resume the workflow. Understanding this boundary helps uncover race conditions, late callback failures, and lifecycle violations in asynchronous adapters.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt lỗi được truyền qua `onError`, lỗi bị loại bỏ và lỗi do thiếu error callback ở `subscribe`.
-- Nhận diện các nguyên nhân khiến một tín hiệu lỗi không thể chuyển tiếp tới Subscriber.
-- Cấu hình `Hooks.onErrorDropped` và hiểu phạm vi toàn cục của hook.
-- Phân biệt `onErrorDropped`, `onNextDropped`, `onOperatorError` và các hook lắp ráp toán tử.
-- Chọn vị trí quan sát phù hợp giữa `doOnError`, `doFinally`, Reactor Context và hook toàn cục.
-- Thiết kế logging, metric và cleanup an toàn cho lỗi đến muộn.
-- Kiểm thử dropped error mà không để trạng thái hook rò rỉ giữa các bài test.
+- Distinguish errors delivered via `onError`, dropped errors, and errors caused by a missing `subscribe` error callback.
+- Identify the causes that make an error signal undeliverable to a Subscriber.
+- Configure `Hooks.onErrorDropped` and understand its global scope.
+- Distinguish `onErrorDropped`, `onNextDropped`, `onOperatorError`, and operator assembly hooks.
+- Choose the right observation point among `doOnError`, `doFinally`, Reactor Context, and global hooks.
+- Design safe logging, metrics, and cleanup for late-arriving errors.
+- Test dropped errors without leaking hook state across tests.
 
-## 1. Lỗi thông thường và lỗi không thể chuyển tiếp
+## 1. Normal Errors vs. Undeliverable Errors
 
-Trong Reactive Streams, `onError(Throwable)` là tín hiệu kết thúc của một Subscription. Khi Publisher phát `onError`, Subscriber nhận lỗi và luồng đó kết thúc. Nếu pipeline có toán tử phục hồi, lỗi có thể được thay bằng một Publisher khác trước khi tới Subscriber cuối.
+In Reactive Streams, `onError(Throwable)` is a Subscription's terminal signal. When a Publisher emits `onError`, the Subscriber receives the failure and that stream terminates. If the pipeline has recovery operators, the error can be replaced with another Publisher before reaching the final Subscriber.
 
 ~~~java
 Mono<Customer> customer =
@@ -30,39 +30,39 @@ Mono<Customer> customer =
             error -> customerCache.findById(customerId));
 ~~~
 
-Ở đây, lỗi được phát trong luồng thông thường. `doOnError` quan sát lỗi, còn `onErrorResume` có thể chuyển sang cache. Subscriber cuối vẫn nhận được giá trị cache hoặc lỗi từ fallback.
+Here, the error is emitted in the normal flow. `doOnError` observes the failure, and `onErrorResume` can switch to cache. The final Subscriber still receives either the cached value or an error from the fallback.
 
-Tình huống khác xảy ra khi Subscriber đã hủy hoặc đã nhận tín hiệu kết thúc. Nếu một callback bất đồng bộ sau đó cố phát lỗi vào cùng sink, không còn Subscriber hợp lệ để nhận lỗi đó. Reactor không thể chuyển tín hiệu này qua `onError` của Subscriber cũ. Lỗi trở thành dropped error.
+A different situation arises once the Subscriber has cancelled or already received a terminal signal. If an asynchronous callback later attempts to emit an error into the same sink, no valid Subscriber remains to receive it. Reactor cannot forward this signal through the old Subscriber's `onError`. The error becomes a dropped error.
 
 ~~~mermaid
 sequenceDiagram
     participant S as Subscriber
     participant P as Publisher / adapter
-    participant L as Callback thư viện ngoài
+    participant L as External library callback
     participant H as onErrorDropped hook
     S->>P: subscribe
     P-->>S: onSubscribe
     S->>P: cancel
-    Note over P,S: Subscription đã kết thúc
-    L-->>P: callback lỗi đến muộn
-    P-->>H: lỗi không thể chuyển tiếp
+    Note over P,S: Subscription has terminated
+    L-->>P: late error callback
+    P-->>H: undeliverable error
 ~~~
 
-Các trường hợp thường dẫn đến dropped error:
+Common causes leading to dropped errors:
 
-- Subscriber đã gọi `cancel()`, nhưng callback từ thư viện ngoài vẫn chạy.
-- Publisher đã phát `onComplete` hoặc `onError`, sau đó một callback khác lại gọi `sink.error(...)`.
-- Hai thread cạnh tranh phát tín hiệu kết thúc; chỉ một tín hiệu được chấp nhận, tín hiệu lỗi còn lại không còn nơi nhận.
-- Một adapter callback không dừng listener khi dispose, khiến callback tiếp tục gửi tín hiệu sau khi pipeline đã kết thúc.
-- Một nguồn hoặc toán tử phát tín hiệu vi phạm giao thức sau khi đã terminal.
+- The Subscriber called `cancel()`, yet an external library callback still fired.
+- The Publisher already emitted `onComplete` or `onError`, and another callback later called `sink.error(...)`.
+- Two threads race to emit terminal signals; only one signal wins, and the remaining error signal has nowhere to go.
+- A callback adapter failed to unregister its listener on dispose, allowing callbacks to continue sending signals after the pipeline ended.
+- A source or operator emitted signals violating protocol after reaching terminal state.
 
-Không phải mọi lỗi xuất hiện gần thời điểm cancellation đều chắc chắn là dropped error. Kết quả phụ thuộc thứ tự tín hiệu và việc Publisher đã chuyển lỗi tới Subscriber hay chưa. Khi điều tra, hãy quan sát cả vòng đời subscription và trạng thái nguồn.
+Not every error occurring near cancellation is guaranteed to be a dropped error. The outcome depends on signal ordering and whether the Publisher had already delivered an error to the Subscriber. When investigating, examine both subscription lifecycle and source state.
 
-## 2. Dấu hiệu của dropped error
+## 2. Signs of a Dropped Error
 
-Một dropped error không đi qua chuỗi xử lý lỗi thông thường của downstream. Vì vậy, những toán tử như `doOnError` hoặc `onErrorResume` ở phía Subscriber cuối có thể không nhìn thấy nó.
+A dropped error does not traverse the downstream normal error-handling chain. Therefore, operators such as `doOnError` or `onErrorResume` near the final Subscriber will not see it.
 
-Ví dụ, một adapter tạo Publisher từ listener:
+For example, an adapter building a Publisher from a listener:
 
 ~~~java
 Flux<String> events = Flux.create(sink -> {
@@ -83,21 +83,21 @@ Flux<String> events = Flux.create(sink -> {
 });
 ~~~
 
-Nếu thư viện gọi `onFailure` sau khi subscription đã bị hủy hoặc đã kết thúc, `sink.error(error)` không thể gửi lỗi tới Subscriber đó. Hook dropped error có thể ghi nhận tình huống. Tuy nhiên, việc hook được gọi không thay thế trách nhiệm gỡ listener; adapter vẫn phải dừng nguồn và xử lý callback đến muộn đúng cách.
+If the library invokes `onFailure` after the subscription was cancelled or already terminated, `sink.error(error)` cannot deliver the error to that Subscriber. The dropped-error hook can record the situation. However, the hook firing does not replace the responsibility to unregister the listener; the adapter must still stop the source and handle late callbacks cleanly.
 
-Một lỗi bị loại bỏ thường chỉ ra một trong các vấn đề:
+A dropped error usually points to one of these issues:
 
-- Vòng đời callback không gắn đúng với subscription.
-- Nguồn phát tín hiệu trễ sau cancellation.
-- Có nhiều nơi cùng cố kết thúc một Publisher.
-- Một lỗi phụ phát sinh trong quá trình cleanup hoặc callback.
-- Một thư viện tích hợp không tuân thủ kỳ vọng về thứ tự hoặc số lần callback.
+- Callback lifecycle is not tied properly to subscription lifecycle.
+- Source emits signals late after cancellation.
+- Multiple places attempt to terminate the same Publisher.
+- A secondary error occurs during cleanup or callbacks.
+- An integrated library violates expectations around callback ordering or multiplicity.
 
-Hook giúp ta thấy dấu hiệu. Để tìm nguyên nhân, cần kết hợp log theo nguồn, metric cancellation, số listener đang đăng ký và trạng thái kết thúc của pipeline.
+Hooks show the symptom. Finding the root cause requires combining source-level logs, cancellation metrics, active listener counts, and pipeline termination states.
 
-## 3. Hooks.onErrorDropped: quan sát lỗi bị loại bỏ
+## 3. `Hooks.onErrorDropped`: Observing Dropped Errors
 
-Reactor cung cấp API toàn cục `Hooks.onErrorDropped` để đăng ký callback nhận các lỗi bị loại bỏ:
+Reactor exposes the global API `Hooks.onErrorDropped` to register a callback for dropped errors:
 
 ~~~java
 Hooks.onErrorDropped(error ->
@@ -105,15 +105,15 @@ Hooks.onErrorDropped(error ->
 );
 ~~~
 
-Callback này là nơi cuối cùng để quan sát một lỗi không còn được chuyển tiếp tới Subscriber. Có thể dùng nó để:
+This callback is the last-resort place to observe an error that can no longer be delivered to a Subscriber. You can use it to:
 
-- Ghi log có cấu trúc và stack trace.
-- Tăng counter cho dropped error.
-- Phân loại loại exception thường xuất hiện sau cancellation.
-- Gửi tín hiệu tới hệ thống giám sát để điều tra.
-- Phát hiện lỗi callback đến muộn trong adapter.
+- Emit structured logs and stack traces.
+- Increment counters for dropped errors.
+- Categorize exception types frequently appearing after cancellation.
+- Send signals to monitoring systems for investigation.
+- Detect late callback bugs in adapters.
 
-Một cấu hình thực tế có thể ghi nhận loại lỗi và metric:
+A practical setup can record error types and metrics:
 
 ~~~java
 Hooks.onErrorDropped(error -> {
@@ -128,13 +128,13 @@ Hooks.onErrorDropped(error -> {
 });
 ~~~
 
-`Exceptions.unwrap` giúp bóc một số wrapper exception do Reactor sử dụng. Không nên dùng message tùy ý làm nhãn metric vì message có thể chứa ID, URL hoặc dữ liệu biến thiên, tạo cardinality rất cao.
+`Exceptions.unwrap` unwraps certain wrapper exceptions used by Reactor. Avoid putting arbitrary error messages into metric tags because messages can contain IDs, URLs, or high-variance strings, causing high cardinality.
 
-Hook này không nhận Subscriber để tiếp tục luồng. Khi lỗi đã bị loại bỏ, không thể gọi `onErrorResume` trên pipeline cũ để phục hồi. Nếu nghiệp vụ cần xử lý lỗi đó, phải thiết kế một kênh xử lý độc lập có chủ sở hữu rõ ràng, ví dụ hàng đợi lỗi hoặc worker giám sát.
+This hook receives no Subscriber to resume the stream. Once an error is dropped, you cannot invoke `onErrorResume` on the old pipeline to recover. If the business requires handling such failures, design an independent processing channel with clear ownership, such as an error queue or monitoring worker.
 
-### Cấu hình hook ở thời điểm khởi động
+### Configuring Hooks at Startup
 
-Các hook trong `Hooks` có phạm vi toàn cục trong tiến trình. Nên cài đặt chúng ở giai đoạn khởi động ứng dụng, trước khi các pipeline cần được quan sát bắt đầu chạy:
+Hooks in `Hooks` have process-wide global scope. Install them at application startup before the observed pipelines start running:
 
 ~~~java
 @Configuration
@@ -149,21 +149,21 @@ class ReactorObservabilityConfiguration {
 }
 ~~~
 
-Đây là ví dụ minh họa cấu hình khởi động. Trong ứng dụng thực tế, hãy bảo đảm chỉ có một thành phần chịu trách nhiệm đăng ký hook, tránh nhiều module thay thế hoặc chồng callback ngoài ý muốn.
+This is an illustrative startup configuration. In real applications, ensure a single component owns hook registration so multiple modules do not overwrite or stack callbacks unintentionally.
 
-## 4. onErrorDropped khác với doOnError
+## 4. How `onErrorDropped` Differs from `doOnError`
 
-Hai cơ chế có mục đích khác nhau:
+These two mechanisms serve different purposes:
 
-| Cơ chế | Quan sát loại tín hiệu nào? | Phạm vi | Có thể phục hồi pipeline hiện tại? |
+| Mechanism | Signals Observed | Scope | Can Recover Current Pipeline? |
 |---|---|---|---|
-| `doOnError` | Lỗi đang đi qua vị trí toán tử | Một pipeline | Không; chỉ quan sát |
-| `onErrorResume` | Lỗi được truyền tới toán tử | Một pipeline | Có thể thay bằng Publisher khác |
-| `onErrorMap` | Lỗi được truyền tới toán tử | Một pipeline | Chuyển thành exception khác |
-| `Hooks.onErrorDropped` | Lỗi không còn nơi nhận downstream | Toàn cục | Không |
-| `Hooks.onOperatorError` | Lỗi phát sinh khi toán tử thực thi callback hoặc logic nội bộ theo đường xử lý lỗi của Reactor | Toàn cục | Có thể biến đổi exception được phát ra, không phải cơ chế fallback |
+| `doOnError` | Errors passing through the operator position | Single pipeline | No; observation only |
+| `onErrorResume` | Errors delivered to the operator | Single pipeline | Yes, switches to another Publisher |
+| `onErrorMap` | Errors delivered to the operator | Single pipeline | Transforms into another exception |
+| `Hooks.onErrorDropped` | Errors with no downstream recipient | Global | No |
+| `Hooks.onOperatorError` | Errors raised when operators execute callbacks or internal logic along Reactor's error path | Global | Can transform emitted exceptions, not a fallback mechanism |
 
-Ví dụ lỗi thông thường:
+Normal error example:
 
 ~~~java
 Mono<String> result =
@@ -172,29 +172,29 @@ Mono<String> result =
         .onErrorResume(error -> Mono.just("cached"));
 ~~~
 
-`doOnError` được gọi và `onErrorResume` thay lỗi bằng giá trị cache.
+`doOnError` runs and `onErrorResume` replaces the error with the cached value.
 
-Ngược lại, nếu Subscriber đã hủy rồi nguồn cố phát lỗi, lỗi đó không đi qua downstream `doOnError` hoặc `onErrorResume`. Khi đó `Hooks.onErrorDropped` là điểm quan sát thích hợp.
+Conversely, if the Subscriber already cancelled and the source attempts to emit an error, that error never reaches downstream `doOnError` or `onErrorResume`. In that case, `Hooks.onErrorDropped` is the right observation point.
 
-Không nên chuyển mọi xử lý lỗi sang hook toàn cục. Lỗi nghiệp vụ và lỗi hạ tầng bình thường cần được xử lý ở pipeline hoặc ranh giới ứng dụng nơi có đủ ngữ cảnh để quyết định retry, fallback hay phản hồi caller.
+Do not move regular error handling into global hooks. Normal business and infrastructure errors should be handled inside the pipeline or at application boundaries where enough context exists to decide retries, fallbacks, or caller responses.
 
-## 5. Phân biệt các hook toàn cục chính
+## 5. Distinguishing Key Global Hooks
 
-Reactor cung cấp nhiều hook phục vụ những điểm khác nhau trong vòng đời tín hiệu và toán tử:
+Reactor provides several hooks targeting different points in signal and operator lifecycles:
 
-| Hook | Vai trò | Khi nào cần quan tâm |
+| Hook | Role | When to Care |
 |---|---|---|
-| `Hooks.onErrorDropped` | Quan sát lỗi không thể chuyển tới Subscriber | Callback lỗi đến muộn, lỗi sau cancel/terminal |
-| `Hooks.onNextDropped` | Quan sát phần tử không thể chuyển tới Subscriber | Nguồn phát giá trị sau cancel/terminal |
-| `Hooks.onOperatorError` | Biến đổi hoặc bổ sung xử lý cho lỗi do đường thực thi toán tử phát sinh | Callback trong `map`, `filter` hoặc toán tử ném exception |
-| `Hooks.onEachOperator` | Áp dụng hook tại thời điểm lắp ráp mỗi toán tử | Instrumentation, tracing hoặc quan sát pipeline |
-| `Hooks.onLastOperator` | Áp dụng hook ở toán tử cuối trong quá trình lắp ráp | Tích hợp ở ranh giới Subscriber hoặc instrumentation chuyên biệt |
+| `Hooks.onErrorDropped` | Observes errors that cannot be delivered to a Subscriber | Late error callbacks, errors after cancel/terminal |
+| `Hooks.onNextDropped` | Observes elements that cannot be delivered to a Subscriber | Source emits values after cancel/terminal |
+| `Hooks.onOperatorError` | Transforms or augments handling of errors raised on operator execution paths | Callbacks in `map`, `filter`, or operators throwing exceptions |
+| `Hooks.onEachOperator` | Applies a hook at assembly time for every operator | Instrumentation, tracing, or pipeline observation |
+| `Hooks.onLastOperator` | Applies a hook to the last operator during assembly | Subscriber-boundary integration or specialized instrumentation |
 
-Các hook không thay thế nhau. Đặc biệt, `onOperatorError` không phải bộ thu mọi lỗi upstream và `onEachOperator` không phải một error handler.
+Hooks do not substitute for one another. In particular, `onOperatorError` is not a collector for every upstream error, and `onEachOperator` is not an error handler.
 
-### onNextDropped
+### `onNextDropped`
 
-Nếu một nguồn phát giá trị sau khi Subscriber đã hủy hoặc luồng đã kết thúc, giá trị đó có thể bị loại bỏ. Có thể quan sát bằng:
+If a source emits a value after the Subscriber has cancelled or the stream has terminated, that value can be dropped. Observe it via:
 
 ~~~java
 Hooks.onNextDropped(value ->
@@ -203,7 +203,7 @@ Hooks.onNextDropped(value ->
 );
 ~~~
 
-Không nên ghi toàn bộ giá trị nếu nó chứa dữ liệu cá nhân hoặc payload lớn. Một số kiểu dữ liệu quản lý tài nguyên như buffer có thể cần được giải phóng khi bị loại bỏ. Với việc loại bỏ phần tử do toán tử cụ thể như filter hoặc take, hãy cân nhắc `doOnDiscard` tại pipeline để cleanup theo kiểu dữ liệu:
+Do not log the entire value if it contains personal data or large payloads. Some resource-backed types like buffers may need to be released when dropped. For elements discarded by specific pipeline operators such as `filter` or `take`, consider `doOnDiscard` on the pipeline for typed cleanup:
 
 ~~~java
 Flux<ByteBuf> payloads =
@@ -212,11 +212,11 @@ Flux<ByteBuf> payloads =
         .doOnDiscard(ByteBuf.class, ByteBuf::release);
 ~~~
 
-`doOnDiscard` là cơ chế cleanup theo pipeline cho những toán tử hỗ trợ discard; nó không giống hook toàn cục `onNextDropped`. Dùng đúng cơ chế giúp tránh giải phóng tài nguyên hai lần hoặc bỏ sót tài nguyên.
+`doOnDiscard` is a per-pipeline cleanup mechanism for operators supporting discard; it is distinct from the global `onNextDropped` hook. Using the right mechanism avoids double-releasing or leaking resources.
 
-### onOperatorError
+### `onOperatorError`
 
-`Hooks.onOperatorError` cho phép quan sát hoặc chuyển đổi exception phát sinh khi Reactor xử lý lỗi ở một toán tử, ví dụ callback người dùng ném exception trong `map`:
+`Hooks.onOperatorError` lets you observe or transform exceptions thrown when Reactor handles errors inside an operator, such as a user callback throwing in `map`:
 
 ~~~java
 Hooks.onOperatorError((error, data) -> {
@@ -227,7 +227,7 @@ Hooks.onOperatorError((error, data) -> {
 });
 ~~~
 
-Hook nhận exception và đối tượng dữ liệu liên quan nếu có, rồi trả về exception sẽ tiếp tục đi qua pipeline. Nếu chỉ muốn quan sát, hãy trả lại chính exception. Nếu muốn chuyển đổi, giữ cause và ngữ nghĩa gốc:
+The hook receives the exception and the associated data item if available, returning the exception that continues through the pipeline. If you only want to observe, return the same exception. If transforming, keep the original cause and semantics:
 
 ~~~java
 Hooks.onOperatorError((error, data) ->
@@ -235,38 +235,38 @@ Hooks.onOperatorError((error, data) ->
 );
 ~~~
 
-Không nên biến mọi lỗi thành một exception chung nếu việc đó làm mất loại lỗi gốc cần thiết cho recovery. Hook này cũng không bắt mọi lỗi được phát từ upstream: một Publisher có thể phát `onError` trực tiếp mà không phát sinh lỗi trong callback của toán tử hiện tại.
+Avoid turning every error into one generic exception if doing so strips original error types needed by recovery logic. This hook also does not intercept every error emitted from upstream: a Publisher can emit `onError` directly without raising an exception in the current operator's callback.
 
-## 6. Hook lắp ráp toán tử và instrumentation
+## 6. Operator Assembly Hooks and Instrumentation
 
-`Hooks.onEachOperator` và `Hooks.onLastOperator` tác động trong giai đoạn lắp ráp Publisher. Chúng cho phép tích hợp instrumentation hoặc bọc Subscriber/Publisher ở quy mô ứng dụng. Đây là cơ chế nâng cao, thường được thư viện tracing, metrics hoặc công cụ debug sử dụng.
+`Hooks.onEachOperator` and `Hooks.onLastOperator` take effect during Publisher assembly. They enable application-wide instrumentation or wrapping of Subscribers/Publishers. This is an advanced mechanism typically used by tracing, metrics, or debugging libraries.
 
-Khác với `doOnError`, hook lắp ráp không chỉ gắn callback quan sát một tín hiệu. Nó có thể thay đổi cách các toán tử được bọc và ảnh hưởng đến nhiều pipeline được tạo sau khi hook được cài đặt. Vì vậy:
+Unlike `doOnError`, assembly hooks do not merely attach a callback observing one signal. They can alter how operators are wrapped and affect all pipelines created after the hook is installed. Therefore:
 
-- Chỉ cài hook khi thực sự cần instrumentation xuyên suốt ứng dụng.
-- Đăng ký hook sớm, trước khi tạo những Publisher cần được instrument.
-- Dùng key riêng nếu API overload được chọn hỗ trợ key, để quản lý hook của từng thành phần.
-- Không bọc Publisher hoặc Subscriber theo cách làm thay đổi demand, cancellation hay thứ tự tín hiệu.
-- Đo overhead và kiểm tra tương thích với các thư viện khác cũng sử dụng hook.
+- Install them only when cross-cutting application instrumentation is genuinely required.
+- Register hooks early, before creating the Publishers that need instrumentation.
+- Use a dedicated key if the chosen overload supports keys, so per-component hooks can be managed cleanly.
+- Never wrap Publishers or Subscribers in ways that alter demand, cancellation, or signal ordering.
+- Measure overhead and verify compatibility with other libraries that also install hooks.
 
-Không dùng `onEachOperator` chỉ để ghi log mọi lỗi. Đối với một pipeline cụ thể, `doOnError`, `doOnEach` hoặc tracing ở tầng ứng dụng thường dễ hiểu và ít tác động hơn.
+Do not use `onEachOperator` merely to log every error. For a specific pipeline, `doOnError`, `doOnEach`, or application-level tracing is usually clearer and lower-impact.
 
-## 7. Lỗi do thiếu error callback khi subscribe
+## 7. Errors Caused by Missing an Error Callback at `subscribe`
 
-Một nguồn nhầm lẫn khác là gọi overload `subscribe` mà không cung cấp error consumer:
+Another source of confusion is calling a `subscribe` overload without supplying an error consumer:
 
 ~~~java
 somePublisher.subscribe(value -> process(value));
 ~~~
 
-Overload này có callback xử lý giá trị nhưng không có callback lỗi do ứng dụng cung cấp. Khi Publisher phát lỗi thông thường, Reactor dùng hành vi mặc định để báo rằng lỗi không có error callback phù hợp; ứng dụng có thể thấy `Exceptions.ErrorCallbackNotImplemented` bao quanh lỗi gốc.
+This overload supplies a value callback without an application-provided error callback. When the Publisher emits a normal error, Reactor falls back to default behavior indicating no error callback was supplied; the application may see `Exceptions.ErrorCallbackNotImplemented` wrapping the original failure.
 
-Đây là tình huống khác với dropped error:
+This differs from a dropped error:
 
-- **Thiếu error callback:** lỗi được phát tới cơ chế Subscriber mặc định nhưng ứng dụng không cung cấp nơi xử lý lỗi.
-- **Dropped error:** không còn Subscriber hợp lệ để nhận lỗi vì luồng đã hủy hoặc kết thúc, hoặc tín hiệu không thể được chuyển tiếp.
+- **Missing error callback:** the error is delivered to the default Subscriber mechanism, yet the application supplied no handler for it.
+- **Dropped error:** no valid Subscriber remains to receive the error because the stream was cancelled or already terminated, or the signal could not be delivered.
 
-Ở điểm subscribe do ứng dụng tự quản lý, hãy cung cấp cả callback thành công và lỗi:
+At application-managed subscribe points, provide both success and error callbacks:
 
 ~~~java
 Disposable task = somePublisher.subscribe(
@@ -276,25 +276,25 @@ Disposable task = somePublisher.subscribe(
 );
 ~~~
 
-Nếu không cần tự quản lý subscription, tốt hơn là trả Publisher về caller hoặc framework để lỗi vẫn nằm trong pipeline và được xử lý tại ranh giới phù hợp.
+If you do not need to manage the subscription manually, prefer returning the Publisher to the caller or framework so errors stay inside the pipeline and are handled at the proper boundary.
 
-Đừng dùng `Hooks.onErrorDropped` như một cách thay thế error consumer bị thiếu. Hai tình huống có ngữ nghĩa khác nhau và cần được theo dõi riêng.
+Never use `Hooks.onErrorDropped` as a substitute for a missing error consumer. The two scenarios carry different semantics and should be tracked separately.
 
-## 8. Quan sát lỗi toàn cục mà không làm hệ thống tệ hơn
+## 8. Observing Global Errors Without Making the System Worse
 
-Hook toàn cục có thể được gọi trên thread phát tín hiệu hoặc thread của thư viện tích hợp. Callback nên ngắn, không chặn và an toàn khi được gọi đồng thời.
+Global hooks may run on signal-emitting threads or integration library threads. Callbacks should be short, non-blocking, and thread-safe.
 
-Một số nguyên tắc vận hành:
+Operational guidelines:
 
-1. **Không thực hiện I/O blocking trong hook.** Ghi log qua logger bất đồng bộ hoặc đẩy một bản ghi nhỏ vào hàng đợi có giới hạn.
-2. **Không ném exception từ hook.** Nếu chính callback quan sát lỗi ném lỗi mới, việc điều tra sẽ khó hơn và có thể làm mất thông tin ban đầu.
-3. **Không bỏ qua lỗi một cách im lặng.** Hook rỗng hoặc chỉ tăng metric không có ngữ cảnh có thể khiến lỗi quan trọng biến mất khỏi khả năng điều tra.
-4. **Giới hạn cardinality của metric.** Dùng loại exception, dependency hoặc mã lỗi ổn định; tránh tag theo message, request ID hay payload.
-5. **Không ghi dữ liệu nhạy cảm.** Log stack trace và metadata đã lọc, không ghi token, mật khẩu hoặc nội dung message nguyên vẹn.
-6. **Tách lỗi vận hành khỏi lỗi nghiệp vụ.** Dropped error thường là tín hiệu vòng đời hoặc race; không nên tính chung với lỗi validation của request.
-7. **Có cảnh báo theo ngưỡng.** Một vài callback đến muộn có thể là race được dự kiến; tỷ lệ tăng đột biến có thể chỉ ra rò rỉ listener hoặc nguồn không dừng.
+1. **Never perform blocking I/O in a hook.** Log via an asynchronous logger or push a small record into a bounded queue.
+2. **Never throw exceptions from a hook.** If the error-observing callback itself throws, investigation becomes harder and original details can be lost.
+3. **Never silently ignore errors.** Empty hooks or counters without context can make critical failures invisible to investigation.
+4. **Bound metric cardinality.** Use exception class, dependency, or stable error codes; avoid tagging with messages, request IDs, or payloads.
+5. **Never log sensitive data.** Log stack traces and sanitized metadata, never tokens, passwords, or raw message contents.
+6. **Separate operational errors from business errors.** Dropped errors are usually lifecycle or race signals; do not lump them with request validation errors.
+7. **Alert on thresholds.** Occasional late callbacks may be expected races; sudden spikes can indicate listener leaks or non-stopping sources.
 
-Ví dụ một hook nhẹ:
+Example of a lightweight hook:
 
 ~~~java
 Hooks.onErrorDropped(error -> {
@@ -308,13 +308,13 @@ Hooks.onErrorDropped(error -> {
 });
 ~~~
 
-Trong hệ thống có lưu lượng cao, nên cân nhắc rate limit log hoặc lấy mẫu để tránh một lỗi lặp lại tạo ra lượng log quá lớn. Không được rate limit theo cách làm mất metric tổng; metric có thể ghi nhận mọi lần trong khi log chi tiết được lấy mẫu.
+In high-throughput systems, consider rate-limiting or sampling logs so a repeating error does not flood logs. Do not rate-limit in a way that drops total metrics; metrics can count every occurrence while detailed logs are sampled.
 
-## 9. Dùng Reactor Context cho ngữ cảnh theo subscription
+## 9. Using Reactor Context for Per-Subscription Context
 
-Hook toàn cục có phạm vi tiến trình và thường không biết đầy đủ ngữ cảnh nghiệp vụ của từng request. Nếu cần ghi correlation ID, tenant hoặc trace context, hãy ưu tiên mang thông tin đó theo Reactor Context và quan sát lỗi trong pipeline nơi context còn sẵn.
+Global hooks are process-wide and typically lack full per-request business context. When you need correlation IDs, tenants, or trace context, prefer carrying them via Reactor Context and observing errors inside the pipeline where context is still available.
 
-Ví dụ:
+Example:
 
 ~~~java
 Mono<Response> response =
@@ -330,15 +330,15 @@ Mono<Response> response =
         .contextWrite(context -> context.put("requestId", requestId));
 ~~~
 
-`doOnEach` nhận tín hiệu và có thể đọc ContextView gắn với tín hiệu đó. Đây là vị trí thích hợp để ghi lỗi thông thường cùng ngữ cảnh của subscription.
+`doOnEach` receives the signal and can read the `ContextView` attached to that signal. This is the right place to log normal errors alongside subscription context.
 
-Không nên giả định hook toàn cục `onErrorDropped` tự động có cùng Context như một callback `doOnEach` của pipeline. Nếu cần liên kết dropped error với request, hãy thiết kế adapter hoặc nguồn phát để ghi nhận metadata an toàn ngay khi callback được tạo, hoặc ghi nhận trạng thái vòng đời bằng cơ chế riêng. Tránh lưu mutable request context trong biến static dùng chung giữa các subscription.
+Do not assume the global `onErrorDropped` hook automatically shares the same Context as a pipeline's `doOnEach` callback. If dropped errors must be correlated with requests, design the adapter or source to capture safe metadata when creating the callback, or track lifecycle state via a separate mechanism. Avoid storing mutable request context in shared static variables across subscriptions.
 
-## 10. Kiểm thử dropped error và quản lý trạng thái hook
+## 10. Testing Dropped Errors and Managing Hook State
 
-Các hook trong `Hooks` là trạng thái toàn cục. Một bài test cài hook phải khôi phục trạng thái sau khi chạy để không ảnh hưởng test khác.
+Hooks in `Hooks` are global state. Any test installing a hook must restore state afterward so it does not affect other tests.
 
-Ví dụ, ta có thể dùng `Flux.create` để giữ sink, hủy subscription rồi mô phỏng callback lỗi đến muộn:
+For example, you can use `Flux.create` to retain the sink, cancel the subscription, and simulate a late error callback:
 
 ~~~java
 AtomicReference<FluxSink<String>> sinkRef = new AtomicReference<>();
@@ -362,22 +362,22 @@ try {
 }
 ~~~
 
-Ví dụ minh họa việc kiểm tra lỗi được phát sau cancellation. Trong test thực tế, cần bảo đảm callback lỗi thật sự xảy ra sau khi dispose và kiểm tra thêm kết quả phát của nguồn nếu adapter cung cấp trạng thái phát. Việc reset phải nằm trong `finally` để kể cả assertion thất bại, hook toàn cục cũng được khôi phục.
+This example illustrates checking an error emitted after cancellation. In real tests, ensure the error callback genuinely happens after dispose and also check source emission state if the adapter exposes it. The reset must live in `finally` so global hooks are restored even when assertions fail.
 
-Có thể kiểm thử thêm các trường hợp:
+Additional cases to test:
 
-- Callback lỗi xảy ra sau `onComplete`.
-- Hai callback cạnh tranh gọi `sink.error`.
-- Listener được gỡ khi Subscriber hủy và callback đến muộn không tiếp tục tạo tác dụng phụ.
-- Lỗi thông thường vẫn được `doOnError` hoặc error consumer nhận.
-- Dropped error được ghi nhận nhưng không làm phát sinh exception mới từ hook.
-- Hook không rò rỉ sang test chạy tiếp theo.
+- An error callback arriving after `onComplete`.
+- Two competing callbacks calling `sink.error`.
+- Listener removal when the Subscriber cancels, ensuring late callbacks produce no further side effects.
+- Normal errors still reaching `doOnError` or the error consumer.
+- Dropped errors being recorded without raising a new exception from the hook.
+- Hooks not leaking into subsequent tests.
 
-Không nên chạy các test thay đổi global hook song song nếu chúng có thể cài/reset cùng một hook. Có thể tuần tự hóa nhóm test này hoặc cô lập cấu hình hook ở fixture có vòng đời rõ ràng.
+Do not run tests that mutate global hooks in parallel if they install/reset the same hook. Serialize such tests or isolate hook setup in fixtures with explicit lifecycles.
 
-## 11. Reset và quản lý hook
+## 11. Resetting and Managing Hooks
 
-Reactor cung cấp các phương thức reset để khôi phục hành vi hook mặc định, ví dụ:
+Reactor provides reset methods to restore default hook behavior, for example:
 
 ~~~java
 Hooks.resetOnErrorDropped();
@@ -385,41 +385,41 @@ Hooks.resetOnNextDropped();
 Hooks.resetOnOperatorError();
 ~~~
 
-Một số hook lắp ráp có cơ chế reset riêng. Hãy dùng đúng phương thức tương ứng với hook đã cài và đọc API của phiên bản Reactor đang dùng trước khi quản lý hook có key hoặc nhiều thành phần cùng đăng ký.
+Some assembly hooks have their own reset mechanisms. Call the exact reset method matching the installed hook and check the API for your Reactor version before managing keyed hooks or multiple registering components.
 
-Không gọi `Hooks.reset()` tùy tiện trong ứng dụng đang chạy vì nó có thể xóa cấu hình hook do framework hoặc thư viện khác cài đặt. Reset toàn cục phù hợp hơn trong test hoặc môi trường khởi tạo được kiểm soát, nơi thành phần sở hữu hook chịu trách nhiệm cài và khôi phục.
+Never call `Hooks.reset()` indiscriminately in a running application because it can wipe out hooks installed by frameworks or other libraries. Global resets belong in tests or controlled initialization environments where the hook owner manages setup and teardown.
 
-Nếu ứng dụng có nhiều module cần quan sát lỗi, nên thống nhất một cấu hình hook ở cấp ứng dụng và cho các module gửi metric/log qua thành phần đó. Việc nhiều module tự ý cài rồi reset hook có thể gây mất callback hoặc thay đổi thứ tự quan sát khó dự đoán.
+If an application has multiple modules needing error observation, centralize hook configuration at the application level and let modules report metrics/logs through that component. Multiple modules independently setting and resetting hooks can drop callbacks or alter observation order unpredictably.
 
-## 12. Những nhầm lẫn thường gặp
+## 12. Common Misconceptions
 
-- **Dropped error giống lỗi bình thường:** lỗi bình thường được truyền qua `onError`; dropped error không còn Subscriber hợp lệ để nhận.
-- **`doOnError` nhìn thấy mọi exception:** nó chỉ thấy lỗi đi qua vị trí toán tử; lỗi đến sau cancellation có thể không đi qua pipeline.
-- **`onErrorDropped` có thể phục hồi workflow:** hook chỉ quan sát lỗi không thể chuyển tiếp; muốn phục hồi phải thiết kế kênh xử lý độc lập.
-- **Thiếu error callback là dropped error:** `ErrorCallbackNotImplemented` xuất hiện khi subscribe không cung cấp error consumer; đó là trường hợp khác.
-- **`onOperatorError` nhận tất cả lỗi:** hook này liên quan đến lỗi phát sinh trong đường thực thi toán tử, không thay thế handler cho mọi lỗi upstream.
-- **`onNextDropped` giống `doOnDiscard`:** một hook quan sát phần tử bị loại bỏ toàn cục, còn `doOnDiscard` xử lý cleanup phần tử bị discard ở những toán tử hỗ trợ trong một pipeline.
-- **Hook toàn cục chỉ ảnh hưởng một request:** hook `Hooks` có phạm vi tiến trình và có thể ảnh hưởng nhiều pipeline.
-- **Có thể log mọi payload trong hook:** payload có thể chứa dữ liệu nhạy cảm và tạo log/metric quá lớn.
-- **Reset hook là thao tác vô hại:** reset có thể xóa cấu hình của module khác; cần có một chủ sở hữu rõ ràng.
-- **Callback đến muộn có thể bỏ qua cleanup:** dropped error là tín hiệu cần điều tra vòng đời listener, request và cancellation.
+- **Dropped errors are just normal errors:** normal errors flow through `onError`; dropped errors have no valid Subscriber left to receive them.
+- **`doOnError` sees every exception:** it only sees errors passing through its operator position; errors arriving after cancellation may bypass the pipeline.
+- **`onErrorDropped` can recover the workflow:** the hook only observes undeliverable errors; recovery requires designing an independent processing channel.
+- **A missing error callback is a dropped error:** `ErrorCallbackNotImplemented` happens when subscribing without an error consumer; that is a different case.
+- **`onOperatorError` receives all errors:** this hook relates to errors raised along operator execution paths, not replacing handlers for every upstream failure.
+- **`onNextDropped` is the same as `doOnDiscard`:** one globally observes undeliverable values, while `doOnDiscard` handles cleanup of elements discarded by supporting operators in one pipeline.
+- **A global hook affects only one request:** `Hooks` are process-wide and can affect all pipelines.
+- **You can log full payloads in hooks:** payloads may hold sensitive data and create oversized logs/metrics.
+- **Resetting hooks is always harmless:** resetting can wipe out another module's configuration; enforce clear ownership.
+- **Late callbacks can ignore cleanup:** dropped errors signal a need to inspect listener, request, and cancellation lifecycles.
 
-## 13. Bài tập vận dụng
+## 13. Practice Exercise
 
-Một adapter tích hợp thư viện cảm biến. Mỗi subscription đăng ký một listener; khi Subscriber hủy, adapter gọi `removeListener`. Tuy nhiên, đôi khi thư viện vẫn gọi callback lỗi sau khi listener đã bị gỡ.
+An adapter integrates a sensor library. Each subscription registers a listener; when the Subscriber cancels, the adapter calls `removeListener`. However, the library occasionally still invokes the error callback after the listener was removed.
 
-Hãy thiết kế cách quan sát và xử lý:
+Design observation and handling:
 
-1. Vì sao callback lỗi sau cancellation có thể trở thành dropped error?
-2. Vì sao `doOnError` ở cuối pipeline có thể không nhận được lỗi này?
-3. Cài `Hooks.onErrorDropped` để ghi metric và log an toàn như thế nào?
-4. Những metadata nào có thể dùng để điều tra mà không ghi payload nhạy cảm?
-5. Làm sao phân biệt lỗi này với trường hợp code gọi `subscribe` mà không cung cấp error consumer?
-6. Ngoài hook, adapter cần kiểm tra hoặc cải thiện điều gì để giảm callback đến muộn?
-7. Viết một test cài hook, hủy subscription, phát lỗi muộn và reset hook trong `finally`.
+1. Why can an error callback after cancellation become a dropped error?
+2. Why might a `doOnError` at the end of the pipeline miss this error?
+3. How do you configure `Hooks.onErrorDropped` to record metrics and logs safely?
+4. What metadata can help investigation without logging sensitive payloads?
+5. How do you distinguish this issue from code calling `subscribe` without an error consumer?
+6. Beyond the hook, what should the adapter verify or improve to reduce late callbacks?
+7. Write a test that installs the hook, cancels the subscription, emits a late error, and resets the hook in `finally`.
 
-**Gợi ý:** hook toàn cục là điểm quan sát cuối cùng, không phải giải pháp thay thế cleanup. Adapter vẫn cần gỡ listener, đánh dấu trạng thái đã dispose và tránh kích hoạt thêm tác dụng phụ từ callback đến muộn. Test phải reset hook để không ảnh hưởng test khác.
+**Hint:** global hooks are the final observation point, not a substitute for cleanup. The adapter must still remove listeners, track disposed state, and avoid triggering further side effects from late callbacks. Tests must reset hooks so other tests stay unaffected.
 
-## Kết luận
+## Conclusion
 
-Dùng `onError` cho lỗi còn nằm trong vòng đời của Subscription; dùng `onErrorDropped` để quan sát lỗi không thể chuyển tiếp vì Subscriber đã hủy, luồng đã kết thúc hoặc tín hiệu đến muộn. `Hooks.onErrorDropped`, `onNextDropped` và `onOperatorError` phục vụ các điểm khác nhau, còn hook lắp ráp toán tử dành cho instrumentation nâng cao. Hook toàn cục cần được cài đặt có chủ sở hữu, callback nhẹ và an toàn đồng thời, đồng thời phải bảo vệ dữ liệu nhạy cảm. Hãy kết hợp hook với `doOnError`, Reactor Context, metric vòng đời và cleanup listener để vừa quan sát được lỗi, vừa sửa đúng nguyên nhân tạo ra tín hiệu không thể chuyển tiếp.
+Use `onError` for failures within a Subscription's lifecycle; use `onErrorDropped` to observe errors that cannot be delivered because the Subscriber cancelled, the stream already ended, or the signal arrived late. `Hooks.onErrorDropped`, `onNextDropped`, and `onOperatorError` target distinct lifecycle points, while operator assembly hooks serve advanced instrumentation. Global hooks require clear ownership, lightweight thread-safe callbacks, and protection of sensitive data. Combine hooks with `doOnError`, Reactor Context, lifecycle metrics, and listener cleanup both to observe failures and to fix the root causes producing undeliverable signals.

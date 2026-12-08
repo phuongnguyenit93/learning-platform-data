@@ -1,46 +1,46 @@
-# Bài toán người du lịch trên tập đỉnh nhỏ
+# Traveling Salesperson Problem on Small Vertex Sets
 
-## Mục tiêu học tập
+## Learning Objectives
 
-**Bài toán người du lịch** (*Traveling Salesperson Problem — TSP*) yêu cầu tìm một hành trình có tổng chi phí nhỏ nhất, xuất phát từ một thành phố, **đi qua mỗi thành phố đúng một lần** rồi **quay về nơi xuất phát**. Trong phiên bản tổng quát, đây là bài toán tối ưu tổ hợp rất khó khi số đỉnh lớn. Tuy nhiên, nếu tập đỉnh cần xét **nhỏ**, ta có thể dùng **quy hoạch động trên tập con — bitmask DP**, thường được gọi là **thuật toán Held–Karp**.
+The **Traveling Salesperson Problem** (*TSP*) asks for a minimum-total-cost tour that starts at a city, **visits every city exactly once**, and **returns to the starting city**. In general, this is a notoriously hard combinatorial optimization problem when the number of vertices is large. However, when the vertex set under consideration is **small**, we can solve it exactly with **subset dynamic programming — bitmask DP**, commonly known as the **Held–Karp algorithm**.
 
-Sau bài này, bạn sẽ:
+After this lesson, you will be able to:
 
-1. Phát biểu TSP chính xác trên đồ thị có hướng/không hướng, trọng số và cạnh có thể thiếu.
-2. Hiểu vì sao thử hết thứ tự thăm đỉnh có độ phức tạp giai thừa và khi nào bitmask DP phù hợp.
-3. Biểu diễn tập đỉnh đã thăm bằng một số nguyên `mask`; kiểm tra, thêm và bỏ đỉnh bằng phép toán bit.
-4. Xây công thức `dp[mask][v]` — chi phí nhỏ nhất xuất phát từ 0, thăm đúng tập `mask` và kết thúc ở `v`.
-5. Hiểu điều kiện khởi tạo, chuyển trạng thái, đóng chu trình và cách xử lý trạng thái không thể đạt.
-6. Chứng minh tính đúng bằng **nguyên lý tối ưu Bellman** và quy nạp theo kích thước tập đã thăm.
-7. Phân tích `O(n²2^n)` thời gian, `O(n2^n)` bộ nhớ, cùng các giới hạn thực tế.
-8. Khôi phục **một chu trình tối ưu thực sự**, không chỉ giá trị chi phí.
-9. Cài đặt chương trình **Java 17+** hoàn chỉnh; kiểm thử với trọng số không đối xứng, không có chu trình, số đỉnh 1 và 2.
-10. Phân biệt TSP với đường đi ngắn nhất, đường Hamilton không quay về, TSP trên các điểm quan trọng và những biến thể có ràng buộc khác.
+1. Formulate TSP precisely on directed or undirected graphs with weights and potentially missing edges.
+2. Understand why testing all visit orders takes factorial time and when bitmask DP is appropriate.
+3. Represent the set of visited vertices as an integer `mask`; test, add, and remove vertices with bit operations.
+4. Formulate `dp[mask][v]` — the minimum cost starting from 0, visiting the exact set `mask`, and ending at `v`.
+5. Understand initialization, transitions, closing the tour, and handling unreachable states.
+6. Prove correctness using **Bellman's principle of optimality** and induction on visited-set size.
+7. Analyze `O(n²2^n)` time, `O(n2^n)` space, and practical limits.
+8. Reconstruct **an actual optimal tour**, not just the cost value.
+9. Implement a complete **Java 17+** program; test asymmetric weights, no-tour cases, and 1- or 2-vertex inputs.
+10. Distinguish TSP from shortest paths, open Hamiltonian paths, TSP over key waypoints, and constrained variants.
 
 ---
 
-## 1. Định nghĩa chính xác bài toán
+## 1. Exact Problem Definition
 
-Cho một đồ thị có `n` đỉnh, đánh số từ `0` tới `n-1`. Gọi:
+Given a graph with `n` vertices numbered `0` to `n-1`. Let:
 
 \[
-w[u][v]=\text{chi phí đi trực tiếp từ đỉnh }u\text{ đến đỉnh }v.
+w[u][v]=\text{direct travel cost from vertex }u\text{ to vertex }v.
 \]
 
-Trong ví dụ Java, `w[u][v]` là **số nguyên không âm**; giá trị `-1` nghĩa là **không có cạnh trực tiếp**. Trọng số 0 vẫn là một cạnh hợp lệ.
+In the Java example, `w[u][v]` is a **nonnegative integer**; `-1` indicates **no direct edge**. A weight of `0` is still a valid edge.
 
-Ta cần tìm thứ tự các đỉnh:
+We seek an ordering of vertices:
 
 \[
 (0,v_1,v_2,\ldots,v_{n-1},0)
 \]
 
-sao cho:
+such that:
 
-- `v_1,\ldots,v_{n-1}` là một hoán vị của tất cả đỉnh khác 0.
-- Mỗi cặp liên tiếp trong hành trình có **cạnh hợp lệ**.
-- Hành trình kết thúc tại 0.
-- Tổng chi phí là nhỏ nhất:
+- `v_1,\ldots,v_{n-1}` is a permutation of all vertices other than 0.
+- Every consecutive pair in the tour has a **valid edge**.
+- The tour ends at 0.
+- Total cost is minimized:
 
 \[
 \operatorname{cost}=
@@ -48,254 +48,254 @@ w[0][v_1]+
 \sum_{i=1}^{n-2}w[v_i][v_{i+1}]+w[v_{n-1}][0].
 \]
 
-Chu trình thỏa các điều kiện này là **một tour Hamilton** (theo quy ước chu trình TSP), và bài toán tối ưu chọn tour có chi phí nhỏ nhất.
+A cycle meeting these conditions is a **Hamiltonian tour** (under the TSP cycle convention), and the optimization problem picks a tour of minimum cost.
 
-### 1.1. Vì sao cố định đỉnh bắt đầu là 0?
+### 1.1. Why Fix the Starting Vertex at 0?
 
-Một chu trình đi qua mọi đỉnh có thể được viết bắt đầu từ bất kỳ đỉnh nào bằng cách **xoay vị trí xuất phát**. Vì thế, đối với bài toán tìm **chu trình khép kín** không có ràng buộc riêng theo thời điểm hay điểm xuất phát, chọn đỉnh 0 làm điểm bắt đầu **không loại bỏ nghiệm tối ưu**.
+Any cycle visiting all vertices can be written starting at any vertex by **rotating the starting position**. Therefore, for finding a **closed cycle** with no time-dependent or start-specific constraints, fixing vertex 0 as the start **never excludes an optimal solution**.
 
-Điều này giúp trạng thái DP đơn giản hơn: bit của đỉnh 0 luôn được bật. Nếu đề bài ấn định xuất phát ở một đỉnh khác `s`, có thể thay 0 bằng s trong toàn bộ công thức hoặc đổi nhãn đỉnh.
+This simplifies the DP state: bit 0 is always set. If a problem specifies starting at another vertex `s`, replace 0 with `s` throughout or relabel vertices.
 
-**Cẩn thận:** với bài toán **đường đi Hamilton không cần quay về**, điểm bắt đầu có thể ảnh hưởng đáp án. Không tự cố định 0 nếu đề yêu cầu chọn tự do điểm xuất phát và kết thúc cho một đường đi không khép kín.
+**Caution:** for an **open Hamiltonian path that does not return**, the starting vertex can affect the answer. Never fix 0 arbitrarily if the problem allows choosing start and end freely for a non-closed path.
 
-### 1.2. Có hướng và không hướng
+### 1.2. Directed vs. Undirected
 
-- **Đồ thị có hướng (asymmetric TSP):** `w[u][v]` có thể khác `w[v][u]`. Tour đi chiều ngược có thể tốn chi phí khác hoặc không tồn tại.
-- **Đồ thị vô hướng (symmetric TSP):** mỗi cạnh có chi phí như nhau ở hai chiều, thường biểu diễn bằng ma trận đối xứng `w[u][v]=w[v][u]`.
-- **Không đầy đủ:** có thể thiếu cạnh. Khi đó một thứ tự đỉnh có thể **không hợp lệ**, và thậm chí toàn bộ bài toán không có tour Hamilton.
-- **Đồ thị đầy đủ:** mọi cặp đỉnh khác nhau đều có cạnh. Khi `n≥2`, luôn có thể viết thứ tự thăm tất cả đỉnh rồi quay về theo cạnh có sẵn.
+- **Directed graph (asymmetric TSP):** `w[u][v]` may differ from `w[v][u]`. Reversing a tour can cost differently or be invalid.
+- **Undirected graph (symmetric TSP):** each edge has identical cost in both directions, typically represented by a symmetric matrix `w[u][v]=w[v][u]`.
+- **Incomplete graph:** edges may be missing. A vertex ordering may be **invalid**, and the graph may have no Hamiltonian tour at all.
+- **Complete graph:** every pair of distinct vertices has an edge. For `n≥2`, any visit order forms a valid tour.
 
-Trong một chương trình quản lý tuyến đường thực tế, chi phí có thể là quãng đường, thời gian, năng lượng hoặc một đại lượng khác. Hợp đồng phải nói rõ **được phép đi qua đỉnh nào, có được quay lại đỉnh trung gian không và chi phí cạnh có thỏa các giả thiết cần dùng hay không**.
+In a real routing system, cost might represent distance, time, energy, or another metric. The contract must specify **which vertices must be visited, whether intermediate revisits are permitted, and whether edge costs satisfy any assumed properties**.
 
-### 1.3. TSP khác bài toán đường đi ngắn nhất
+### 1.3. TSP Differs from Shortest Path
 
-Đường đi ngắn nhất từ `u` đến `v` thường chỉ yêu cầu **đến đích với chi phí nhỏ nhất**, không bắt buộc thăm mọi đỉnh. Trong đồ thị có trọng số không âm, Dijkstra là một lựa chọn quen thuộc cho đường đi ngắn nhất từ một nguồn.
+Shortest path from `u` to `v` merely asks to **reach the destination at minimum cost**, without visiting every vertex. On graphs with nonnegative weights, Dijkstra's algorithm is standard for single-source shortest paths.
 
-TSP lại yêu cầu **thăm tất cả đỉnh đúng một lần và quay về**. Vì vậy trạng thái chỉ gồm “đang ở đỉnh v” là **chưa đủ**: hai hành trình cùng kết thúc tại v nhưng đã thăm các tập đỉnh khác nhau có những lựa chọn tiếp theo khác nhau.
+TSP requires **visiting every vertex once and returning**. Hence a state consisting solely of "currently at vertex `v`" is **insufficient**: two paths ending at `v` that have visited different sets of vertices have different remaining choices.
 
-Muốn giải TSP chính xác cần lưu cả **tập đã thăm**. Đây chính là cơ sở của `dp[mask][v]`.
+Solving TSP exactly requires remembering the **visited set**. That is the basis of `dp[mask][v]`.
 
 ---
 
-## 2. Ví dụ trực quan với bốn thành phố
+## 2. Visual Four-City Example
 
-Giả sử bốn thành phố `0,1,2,3` có ma trận chi phí đối xứng:
+Suppose four cities `0,1,2,3` have the symmetric cost matrix:
 
-| Từ / đến | 0 | 1 | 2 | 3 |
+| From / to | 0 | 1 | 2 | 3 |
 | --- | ---: | ---: | ---: | ---: |
 | **0** | 0 | 10 | 15 | 20 |
 | **1** | 10 | 0 | 35 | 25 |
 | **2** | 15 | 35 | 0 | 30 |
 | **3** | 20 | 25 | 30 | 0 |
 
-Một tour:
+One tour:
 
 ```text
 0 -> 1 -> 2 -> 3 -> 0
 10 + 35 + 30 + 20 = 95
 ```
 
-Một tour tốt hơn:
+A better tour:
 
 ```text
 0 -> 2 -> 3 -> 1 -> 0
 15 + 30 + 25 + 10 = 80
 ```
 
-Một tour khác có cùng chi phí:
+Another tour with the same cost:
 
 ```text
 0 -> 1 -> 3 -> 2 -> 0
 10 + 25 + 30 + 15 = 80
 ```
 
-Đáp án tối ưu là **80**. Có **nhiều tour tối ưu**; thuật toán không cần chọn một tour duy nhất trừ khi đặc tả có quy tắc phá hòa.
+Optimal cost is **80**. There are **multiple optimal tours**; an algorithm need not pick a specific one unless the spec defines tie-breaking.
 
-### 2.1. Vì sao số phương án tăng rất nhanh?
+### 2.1. Why Does the Search Space Grow So Fast?
 
-Với điểm xuất phát cố định là 0, có `(n-1)!` hoán vị của `n-1` đỉnh còn lại. Trên đồ thị có hướng, về cơ bản phải xem xét tới `(n-1)!` thứ tự nếu vét cạn trực tiếp.
+With start fixed at 0, there are `(n-1)!` permutations of the remaining `n-1` vertices. On a directed graph, direct brute force essentially examines up to `(n-1)!` orderings.
 
-| n | Số thứ tự thăm với điểm đầu cố định, `(n-1)!` |
+| n | Visit orders with fixed start, `(n-1)!` |
 | ---: | ---: |
 | 4 | 6 |
-| 8 | 5.040 |
-| 10 | 362.880 |
-| 12 | 39.916.800 |
-| 15 | 87.178.291.200 |
-| 20 | 121.645.100.408.832.000 |
+| 8 | 5,040 |
+| 10 | 362,880 |
+| 12 | 39,916,800 |
+| 15 | 87,178,291,200 |
+| 20 | 121,645,100,408,832,000 |
 
-Với đồ thị **vô hướng** và `n≥3`, hai hướng đi ngược trên cùng chu trình thường tương đương khi chỉ đếm chu trình không phân biệt chiều; có thể chia đôi số chu trình khác nhau. Nhưng dù có giảm hệ số 2, số phương án vẫn tăng **giai thừa**.
+On **undirected** graphs with `n≥3`, forward and reverse traversals of the same cycle have equal cost when direction does not matter, halving distinct cycle counts. Even divided by 2, growth remains **factorial**.
 
-Vét cạn có thể dùng cho n rất nhỏ và có ưu điểm dễ kiểm chứng. Nhưng khi n tăng, ta cần khai thác **các bài toán con lặp lại**: rất nhiều thứ tự thăm khác nhau dẫn đến **cùng một tập đỉnh đã thăm và cùng một đỉnh kết thúc**.
+Brute force works for tiny `n` and is great for verification. As `n` grows, we must exploit **overlapping subproblems**: many distinct visit orderings reach **the exact same visited set and ending vertex**.
 
 ---
 
-## 3. Nhận diện trạng thái lặp: tập đã thăm và đỉnh cuối
+## 3. Identifying Overlapping States: Visited Set and Last Vertex
 
-Xét hai đường đi từ 0:
+Consider two paths from 0:
 
 ```text
 0 -> 1 -> 2 -> 3
 0 -> 2 -> 1 -> 3
 ```
 
-Cả hai đều:
+Both have:
 
-- Đã thăm tập `{0,1,2,3}`.
-- Đang ở đỉnh `3`.
-- Còn cùng một tập đỉnh chưa thăm.
+- Visited the set `{0,1,2,3}`.
+- Ended at vertex `3`.
+- The exact same unvisited vertices remaining.
 
-Giả sử đường thứ nhất có chi phí lớn hơn đường thứ hai. Khi hai đường đã thăm **đúng cùng tập** và đều kết thúc tại `3`, **mọi cách đi tiếp hợp lệ** của chúng đều giống nhau về khả năng chọn đỉnh mới. Vì thế ta chỉ cần giữ đường có chi phí nhỏ hơn.
+Suppose the first path costs more than the second. Once two paths have visited the **exact same set** and both end at `3`, **all valid continuations** from here onward offer identical vertex choices and edge costs. Thus we only need to keep the cheaper prefix.
 
-Đây là tính **trạng thái trội** trong quy hoạch động:
+This is **state dominance** in dynamic programming:
 
-> Với cùng cặp **(tập đỉnh đã thăm, đỉnh cuối)**, một hành trình có chi phí cao hơn không thể trở thành phương án tối ưu nhờ bất kỳ phần tiếp nối hợp lệ nào, vì chi phí tiếp nối phụ thuộc vào trạng thái hiện tại chứ không phụ thuộc thứ tự đã đi trước đó.
+> For the same **(visited set, last vertex)** pair, a higher-cost prefix can never yield a better overall tour via any valid continuation, because future costs depend only on the current state, not on the earlier visit order.
 
-Chính nhờ việc **gộp nhiều hoán vị vào cùng một trạng thái** mà bitmask DP tránh được duyệt toàn bộ `(n-1)!` hoán vị.
+Merging many permutations into one state lets bitmask DP avoid scanning all `(n-1)!` permutations.
 
-### 3.1. Vì sao chỉ lưu tập đỉnh là chưa đủ?
+### 3.1. Why Isn't Storing Only the Visited Set Enough?
 
-Giả sử đã thăm `{0,1,2}`. Nếu đang ở `1`, chi phí đi tiếp đến `3` là `w[1][3]`; nếu đang ở `2`, chi phí đi tiếp là `w[2][3]`. Chúng có thể khác nhau.
+Suppose we have visited `{0,1,2}`. If we are at `1`, the cost to go to `3` is `w[1][3]`; if at `2`, it is `w[2][3]`. Those costs can differ.
 
-Vì vậy trạng thái phải nhớ cả **đỉnh cuối**. `dp[mask]` chỉ lưu một giá trị cho tập `mask` mà không ghi đỉnh cuối thường **không đủ thông tin** để tính đúng bước tiếp theo.
+Hence the state must remember the **last vertex**. Storing only `dp[mask]` for a set `mask` without recording the endpoint **lacks enough information** for subsequent transitions.
 
-### 3.2. Vì sao không cần lưu toàn bộ thứ tự đã thăm?
+### 3.2. Why Don't We Need to Store the Entire Prefix Order?
 
-Để tính chi phí đi tiếp, ta chỉ cần biết:
+To compute future costs, we only need to know:
 
-- Đỉnh nào **chưa** thăm, để tránh lặp.
-- Đang ở **đỉnh nào**, để lấy trọng số cạnh tiếp theo.
+- Which vertices are **unvisited**, to avoid repeats.
+- Which vertex we are **currently at**, to look up the next edge weight.
 
-Tổng chi phí tốt nhất đã đạt được được lưu ngay trong DP. Toàn bộ thứ tự trước đó chỉ cần thêm nếu đề bài muốn **khôi phục tour**, khi ấy ta lưu con trỏ cha thay vì đưa toàn bộ chuỗi đường đi vào mỗi trạng thái.
+The best cumulative cost so far is stored directly in the DP entry. The full prefix sequence is only needed if the problem asks to **reconstruct the tour**, in which case we store a parent pointer rather than embedding whole path strings inside each DP state.
 
 ---
 
-## 4. Biểu diễn tập đỉnh bằng bitmask
+## 4. Representing Visited Sets with Bitmasks
 
-Với `n` đỉnh, một số nguyên `mask` có n bit thấp đại diện cho tập:
+For `n` vertices, an integer `mask` uses its lowest `n` bits to represent a set:
 
-- Bit thứ i bằng `1`: đỉnh i **đã được thăm**.
-- Bit thứ i bằng `0`: đỉnh i **chưa được thăm**.
+- Bit `i` equal to `1`: vertex `i` **has been visited**.
+- Bit `i` equal to `0`: vertex `i` **has not been visited**.
 
-Ví dụ có bốn đỉnh:
+Example with four vertices:
 
 ```text
-Các bit:     3 2 1 0
-mask = 0001  => đã thăm {0}
-mask = 0101  => đã thăm {0,2}
-mask = 1101  => đã thăm {0,2,3}
-mask = 1111  => đã thăm {0,1,2,3}
+Bits:        3 2 1 0
+mask = 0001  => visited {0}
+mask = 0101  => visited {0,2}
+mask = 1101  => visited {0,2,3}
+mask = 1111  => visited {0,1,2,3}
 ```
 
-Trong Java với `int`:
+In Java using `int`:
 
-| Thao tác | Biểu thức | Ý nghĩa |
+| Operation | Expression | Meaning |
 | --- | --- | --- |
-| Mask chỉ gồm đỉnh 0 | `1 << 0` | `000...001` |
-| Kiểm tra i đã thăm | `(mask & (1 << i)) != 0` | Bit i bật |
-| Kiểm tra i chưa thăm | `(mask & (1 << i)) == 0` | Bit i tắt |
-| Thêm đỉnh i | `mask \| (1 << i)` | Bật bit i |
-| Bỏ đỉnh i, khi biết i đã thăm | `mask ^ (1 << i)` | Lật bit i từ 1 về 0 |
-| Mask gồm mọi đỉnh | `(1 << n) - 1` | n bit thấp đều bằng 1 |
+| Mask with only vertex 0 | `1 << 0` | `000...001` |
+| Check if `i` is visited | `(mask & (1 << i)) != 0` | Bit `i` is set |
+| Check if `i` is unvisited | `(mask & (1 << i)) == 0` | Bit `i` is clear |
+| Add vertex `i` | `mask \| (1 << i)` | Set bit `i` |
+| Remove `i`, when `i` is known visited | `mask ^ (1 << i)` | Flip bit `i` from 1 to 0 |
+| Mask with all vertices | `(1 << n) - 1` | Lowest `n` bits set to 1 |
 
-**Chú ý:** dùng XOR (`^`) để **bỏ** đỉnh chỉ đúng khi bit đó **đang bằng 1**; nếu bit chưa bật, XOR sẽ **thêm** đỉnh thay vì bỏ. Cách xóa bit an toàn hơn khi không biết trước trạng thái là `mask & ~(1 << i)`.
+**Note:** using XOR (`^`) to **remove** a vertex works only when that bit is **currently 1**; if the bit is 0, XOR **adds** the vertex instead. When prior state is uncertain, `mask & ~(1 << i)` clears the bit safely.
 
-Nếu mask đang là `0101` và muốn thêm đỉnh 3:
+If `mask` is `0101` and we add vertex 3:
 
 ```text
 0101 | 1000 = 1101
 ```
 
-### 4.1. Số lượng tập con
+### 4.1. Number of Subsets
 
-Mỗi đỉnh có hai trạng thái “đã thăm/chưa thăm”, nên có `2^n` mask. Nhưng vì bắt đầu ở 0 và không rời rồi quay lại sớm, mọi trạng thái hợp lệ của hành trình từ 0 đều phải **chứa bit 0**. Số mask chứa 0 là `2^{n-1}`.
+Each vertex is visited or unvisited, giving `2^n` masks. Since we start at 0 and do not return early, every valid state along a tour from 0 has **bit 0 set**. There are `2^{n-1}` masks containing 0.
 
-Đối với mỗi mask, có tối đa n lựa chọn đỉnh cuối, nên có chặn `O(n2^n)` trạng thái. Không phải tất cả trạng thái đều khả đạt hoặc có ý nghĩa, nhưng cấp phát mảng hai chiều `dp[1<<n][n]` thường là cách cài dễ hiểu cho n nhỏ.
+For each mask, there are up to `n` choices of last vertex, bounding states at `O(n2^n)`. Not all states are reachable or meaningful, yet allocating a 2D array `dp[1<<n][n]` is typically straightforward for small `n`.
 
-### 4.2. Giới hạn của `1 << n` trong Java
+### 4.2. Limits of `1 << n` in Java
 
-Kiểu `int` có 32 bit và biểu thức shift của Java chỉ dùng 5 bit thấp của số dịch đối với `int`. Ví dụ `1 << 32` **không** tạo `2^{32}` mà có hành vi tương đương dịch 0 bit. Với `n=31`, `1 << n` còn đổi dấu.
+`int` has 32 bits, and Java shift expressions on `int` use only the lowest 5 bits of the shift count. Thus `1 << 32` **does not** produce `2^{32}`; it behaves like shifting by 0 bits. At `n=31`, `1 << n` turns negative.
 
-Do đó:
+Therefore:
 
-- Không dùng `1 << n` tùy tiện khi n lớn.
-- Nếu cần biểu diễn mask tới hơn 30 đỉnh bằng `long`, vẫn phải xét giới hạn shift của `long` và **đặc biệt** là bộ nhớ DP `2^n`, vốn đã không khả thi từ lâu.
-- Chương trình Java của bài giới hạn `1≤n≤16` để minh họa an toàn với một máy thông thường. Đây là **giới hạn triển khai mẫu**, không phải ranh giới toán học cố định của thuật toán.
+- Never compute `1 << n` carelessly for large `n`.
+- Even if representing masks for over 30 vertices with `long`, you still face `long` shift limits and **especially** `2^n` DP memory, which becomes infeasible much earlier.
+- The Java demo caps `1≤n≤16` as a safe demonstration bound on typical hardware. That is a **sample implementation guard**, not a fixed mathematical boundary of the algorithm.
 
-Không được nghĩ “n chỉ 40 nên dùng `long` là giải xong”: `2^{40}` tập con đã quá lớn cho một DP bảng đầy đủ trong thực tế.
+Never think "n is only 40, so using `long` solves it": `2^{40}` subsets are far beyond full-table DP in practice.
 
 ---
 
-## 5. Trạng thái Held–Karp và công thức quy hoạch động
+## 5. Held–Karp State and Dynamic Programming Recurrence
 
-Định nghĩa:
+Definition:
 
 \[
 dp[mask][v]
-=\text{chi phí nhỏ nhất của một đường đi bắt đầu tại 0,}
+=\text{minimum cost of a path starting at 0,}
 \]
 
 \[
-\text{thăm đúng các đỉnh trong }mask\text{, kết thúc tại }v.
+\text{visiting the exact vertices in }mask\text{, ending at }v.
 \]
 
-Trong định nghĩa này:
+Under this definition:
 
-- Bit 0 phải bật trong `mask`.
-- Bit v phải bật trong `mask`.
-- Mỗi đỉnh thuộc mask được thăm **đúng một lần**.
-- Đường đi **chưa đóng chu trình về 0**, trừ trường hợp khởi tạo đơn lẻ.
-- Nếu không có đường đi thỏa mãn, giá trị là `INF`.
+- Bit 0 must be set in `mask`.
+- Bit `v` must be set in `mask`.
+- Each vertex in `mask` is visited **exactly once**.
+- The path **has not yet closed the cycle back to 0**, except in the trivial initial state.
+- If no valid path exists, the value is `INF`.
 
-### 5.1. Khởi tạo
+### 5.1. Initialization
 
-Ta bắt đầu ở đỉnh 0, chưa đi cạnh nào:
+We start at vertex 0 with zero edges traversed:
 
 \[
 \boxed{dp[1<<0][0]=0}.
 \]
 
-Mọi trạng thái còn lại khởi tạo bằng `INF`.
+All other states start at `INF`.
 
-Ví dụ n=4:
+Example `n=4`:
 
 ```text
 dp[0001][0] = 0
-dp[0011][1] = INF lúc đầu
-dp[0101][2] = INF lúc đầu
+dp[0011][1] = INF initially
+dp[0101][2] = INF initially
 ...
 ```
 
-Ta không mở rộng một tour đã quay về 0 trong quá trình DP. Đỉnh 0 chỉ xuất hiện là **đỉnh cuối ở trạng thái khởi tạo**, rồi các bước tiếp theo chỉ thêm đỉnh khác 0. Việc quay về 0 được xét **duy nhất ở bước kết thúc**.
+We never extend a tour that has already returned to 0 mid-DP. Vertex 0 appears as the **ending vertex only in the initial state**, and subsequent transitions add only nonzero vertices. Returning to 0 is handled **exclusively at the closing step**.
 
-### 5.2. Công thức chuyển theo đỉnh trước
+### 5.2. Pull Recurrence (By Predecessor Vertex)
 
-Với `v≠0` và `v∈mask`:
+For `v≠0` and `v∈mask`:
 
 \[
 \boxed{
 dp[mask][v]
 =
 \min_{\substack{u\in mask\setminus\{v\}\\
-(u,v)\text{ có cạnh}}}
+(u,v)\text{ edge exists}}}
 \left(
 dp[mask\setminus\{v\}][u]+w[u][v]
 \right).
 }
 \]
 
-Ý nghĩa:
+Interpretation:
 
-1. Chọn đỉnh `u` ngay trước đỉnh cuối `v`.
-2. Phần đường đi trước cạnh `u→v` đã thăm đúng `mask\setminus\{v\}` và kết thúc tại u.
-3. Nếu phần trước có chi phí tối ưu là `dp[mask\setminus\{v\}][u]`, thêm cạnh `u→v` tạo ứng viên cho `dp[mask][v]`.
-4. Lấy min trên các u hợp lệ.
+1. Pick vertex `u` immediately before the ending vertex `v`.
+2. The prefix before edge `u→v` visited `mask\setminus\{v\}` and ended at `u`.
+3. If that prefix has optimal cost `dp[mask\setminus\{v\}][u]`, appending edge `u→v` yields a candidate for `dp[mask][v]`.
+4. Take the minimum over all valid `u`.
 
-Nếu mọi ứng viên đều `INF` hoặc không có cạnh hợp lệ, trạng thái đích không thể đạt.
+If all candidates are `INF` or no valid edge exists, the target state is unreachable.
 
-### 5.3. Dạng chuyển tiến trong chương trình
+### 5.3. Push Transitions in Implementation
 
-Thực tế code thường duyệt mask từ nhỏ tới lớn và **mở rộng**:
+In code, we commonly iterate `mask` upward and **extend forward**:
 
 \[
 \boxed{
@@ -308,48 +308,48 @@ dp[mask][u]+w[u][v]
 }
 \]
 
-với điều kiện:
+subject to:
 
-- `dp[mask][u]` hữu hạn.
+- `dp[mask][u]` is finite.
 - `u∈mask`.
 - `v∉mask`.
 - `v≠0`.
-- Có cạnh `u→v`.
+- Edge `u→v` exists.
 
-Dạng này tương đương với công thức chọn đỉnh trước: ta chỉ viết các ứng viên theo thứ tự **trạng thái nguồn → trạng thái đích**.
+This is equivalent to the predecessor recurrence, simply evaluating transitions in **source-state → target-state** order.
 
-Khi thêm một đỉnh v chưa thăm, giá trị mask mới luôn lớn hơn mask cũ vì bật một bit 0 thành 1. Bởi vậy, nếu duyệt mask tăng dần, mọi trạng thái nguồn cần thiết sẽ được xử lý trước khi mở rộng trạng thái đích; ta cũng có thể duyệt theo **số bit bật** để thể hiện rõ thứ tự tập con.
+When adding an unvisited vertex `v`, turning a 0-bit into a 1-bit strictly increases the integer mask value. Thus iterating `mask` upward processes every source state before its targets; alternatively, iterating by **popcount** makes the subset layering explicit.
 
-### 5.4. Bước kết thúc: đóng chu trình
+### 5.4. Closing Step: Completing the Cycle
 
-Đặt:
+Let:
 
 \[
 FULL=(1<<n)-1.
 \]
 
-Sau khi đã thăm tất cả đỉnh, đường đi đang kết thúc ở một đỉnh `v≠0`. Phải **thêm chi phí cạnh quay về 0**:
+After visiting all vertices, the path ends at some vertex `v≠0`. We must **add the cost of the return edge to 0**:
 
 \[
 \boxed{
 OPT=\min_{\substack{1\le v<n\\
 dp[FULL][v]<INF\\
-(v,0)\text{ có cạnh}}}
+(v,0)\text{ edge exists}}}
 \left(dp[FULL][v]+w[v][0]\right).
 }
 \]
 
-Nếu không có v thỏa mãn, bài toán không có tour Hamilton theo các cạnh hợp lệ.
+If no `v` qualifies, there is no Hamiltonian tour using valid edges.
 
-**Lỗi rất thường gặp:** trả ngay `min_v dp[FULL][v]` mà **quên cạnh quay về 0**. Khi đó đang giải bài toán **đường đi thăm đủ đỉnh** chứ không phải TSP chu trình.
+**Very common mistake:** returning `min_v dp[FULL][v]` directly while **forgetting the return edge to 0**. That solves the **Hamiltonian path** problem from 0, not the TSP cycle problem.
 
-Đối với n=1, chương trình mẫu quy ước hành trình tầm thường `[0,0]` có chi phí **0**, không cần cạnh tự khép `0→0`. Đối với n≥2, bước đóng chu trình như công thức trên là bắt buộc.
+For `n=1`, the demo adopts the convention that the trivial tour `[0,0]` costs **0**, requiring no self-loop `0→0`. For `n≥2`, the closing step above is mandatory.
 
 ---
 
-## 6. Minh họa trạng thái trên ma trận bốn đỉnh
+## 6. Tracing States on the Four-Vertex Matrix
 
-Dùng lại ma trận:
+Reusing the matrix:
 
 ```text
         0   1   2   3
@@ -359,21 +359,21 @@ Dùng lại ma trận:
 3:     20  25  30   0
 ```
 
-Khởi tạo:
+Initialization:
 
 ```text
 dp[0001][0] = 0
 ```
 
-Từ đỉnh 0, đi đến mỗi đỉnh khác:
+From vertex 0, move to each other vertex:
 
 ```text
-dp[0011][1] = 10     Tour tạm: 0 -> 1
-dp[0101][2] = 15     Tour tạm: 0 -> 2
-dp[1001][3] = 20     Tour tạm: 0 -> 3
+dp[0011][1] = 10     Partial path: 0 -> 1
+dp[0101][2] = 15     Partial path: 0 -> 2
+dp[1001][3] = 20     Partial path: 0 -> 3
 ```
 
-Từ trạng thái `dp[0101][2]=15` (đã thăm 0,2; đang ở 2), có thể thêm 3:
+From `dp[0101][2]=15` (visited 0, 2; at 2), add 3:
 
 ```text
 newMask = 0101 | 1000 = 1101
@@ -384,7 +384,7 @@ candidate = dp[0101][2] + w[2][3]
 dp[1101][3] = 45   // 0 -> 2 -> 3
 ```
 
-Sau đó thêm đỉnh 1:
+Then add vertex 1:
 
 ```text
 newMask = 1101 | 0010 = 1111
@@ -395,56 +395,56 @@ candidate = dp[1101][3] + w[3][1]
 dp[1111][1] = 70   // 0 -> 2 -> 3 -> 1
 ```
 
-Khi đóng chu trình:
+Closing the tour:
 
 ```text
 dp[1111][1] + w[1][0] = 70 + 10 = 80
 ```
 
-Các đỉnh cuối khác cho:
+All ending vertices:
 
-| Đỉnh cuối v | `dp[1111][v]` | Chi phí `w[v][0]` | Tổng tour |
+| Last vertex `v` | `dp[1111][v]` | Cost `w[v][0]` | Tour total |
 | ---: | ---: | ---: | ---: |
 | 1 | 70 | 10 | **80** |
 | 2 | 65 | 15 | **80** |
 | 3 | 75 | 20 | 95 |
 
-Vì thế `OPT=80`. Nếu duyệt đỉnh cuối theo thứ tự tăng và chỉ cập nhật khi chi phí **nhỏ hơn nghiêm ngặt**, chương trình có thể chọn v=1, dẫn đến tour:
+Hence `OPT=80`. Scanning ending vertices in ascending order and updating only on **strictly smaller** cost selects `v=1`, yielding tour:
 
 ```text
 0 -> 2 -> 3 -> 1 -> 0
-Tổng chi phí = 15 + 30 + 25 + 10 = 80
+Total cost = 15 + 30 + 25 + 10 = 80
 ```
 
-Nhận xét: nhiều đường đi dẫn đến cùng trạng thái `dp[mask][v]`, nhưng chỉ giữ **chi phí tốt nhất** là đủ cho mục tiêu tối thiểu; những đường đắt hơn sẽ không đem lại phần tiếp nối có lợi thế vì đều có cùng đỉnh cuối và tập đỉnh còn lại.
+Observation: many paths reach the same `dp[mask][v]`, yet keeping only the **best cost** suffices for minimization; costlier prefixes gain no advantage later because they share the same endpoint and remaining vertices.
 
 ---
 
-## 7. Cài đặt bitmask DP bằng giả mã
+## 7. Held–Karp Pseudocode
 
 ```text
 TSP_HELD_KARP(w, n):
-    yêu cầu: 1 <= n; w là ma trận n x n
-    nếu n == 1:
+    require: 1 <= n; w is an n x n matrix
+    if n == 1:
         return (cost=0, tour=[0,0])
 
     FULL = (1 << n) - 1
 
-    tạo dp[0..FULL][0..n-1], điền INF
+    create dp[0..FULL][0..n-1], fill with INF
     dp[1][0] = 0
 
-    for mask từ 1 đến FULL:
-        if bit 0 của mask chưa bật:
+    for mask from 1 to FULL:
+        if bit 0 of mask is not set:
             continue
 
-        for u từ 0 đến n-1:
-            if u chưa thuộc mask hoặc dp[mask][u] == INF:
+        for u from 0 to n-1:
+            if u not in mask or dp[mask][u] == INF:
                 continue
 
-            for v từ 1 đến n-1:
-                if v đã thuộc mask:
+            for v from 1 to n-1:
+                if v in mask:
                     continue
-                if cạnh (u,v) không tồn tại:
+                if edge (u,v) does not exist:
                     continue
 
                 next = mask | (1 << v)
@@ -454,63 +454,63 @@ TSP_HELD_KARP(w, n):
                 )
 
     answer = INF
-    for v từ 1 đến n-1:
-        if dp[FULL][v] hữu hạn và có cạnh (v,0):
+    for v from 1 to n-1:
+        if dp[FULL][v] is finite and edge (v,0) exists:
             answer = min(answer, dp[FULL][v] + w[v][0])
 
-    nếu answer == INF: return không có tour
+    if answer == INF: return no tour exists
     return answer
 ```
 
-Đây là bản chỉ tính chi phí. Để **khôi phục tour**, ta cần lưu `parent[next][v]=u` mỗi khi một ứng viên **cải thiện** `dp[next][v]`. Nếu hai ứng viên bằng nhau, có thể giữ cha cũ để kết quả xác định theo thứ tự duyệt.
+This version computes only the cost. To **reconstruct the tour**, store `parent[next][v]=u` whenever a candidate **strictly improves** `dp[next][v]`. On ties, keeping the older parent yields deterministic results given the traversal order.
 
-### 7.1. Bất biến khi mở rộng trạng thái
+### 7.1. Invariant During State Extension
 
-Mỗi trạng thái hữu hạn `dp[mask][u]` phải biểu diễn một đường đi hợp lệ:
+Every finite state `dp[mask][u]` must represent a valid path:
 
-- Bắt đầu tại 0.
-- Đã thăm **đúng** các đỉnh có bit bật.
-- Không lặp đỉnh.
-- Đang ở u.
-- Có tổng chi phí bằng giá trị lưu.
+- Starts at 0.
+- Visits **exactly** the vertices whose bits are set.
+- Never repeats a vertex.
+- Ends at `u`.
+- Has total cost equal to the stored value.
 
-Khi chọn `v∉mask` và có cạnh `u→v`, nối v tạo một đường đi hợp lệ cho `nextMask`. Vì mọi trạng thái trước đó đã đúng, việc chuyển trạng thái không thể tự tạo ra một đường đi lặp đỉnh hoặc dùng cạnh thiếu.
+Picking `v∉mask` with edge `u→v` extends this into a valid path for `nextMask`. Because prior states are valid, transitions can never introduce repeated vertices or missing edges.
 
-Tuy nhiên **tính hợp lệ** chưa đủ để suy ra **tính tối ưu**; điều đó cần chứng minh dùng tất cả lựa chọn đỉnh trước, trình bày ở mục 9.
+However, **validity** alone does not imply **optimality**; that requires the induction proof over all predecessor choices in Section 9.
 
-### 7.2. Các phép kiểm tra phải làm trước phép cộng
+### 7.2. Checks Required Before Addition
 
-Không thực hiện:
+Never compute:
 
 ```text
 candidate = INF + w[u][v]
 ```
 
-rồi hy vọng kết quả tự mang nghĩa vô hạn. Với số nguyên hữu hạn, phép cộng có thể **tràn số** và cho một giá trị âm nhỏ, làm DP ghi nhận nghiệm giả.
+hoping the result remains infinity. With fixed-width integers, addition can **overflow** into a small negative number, causing DP to accept a bogus solution.
 
-Hãy kiểm tra:
+Always verify:
 
-1. Trạng thái nguồn có hữu hạn không?
-2. Cạnh `u→v` có tồn tại không?
-3. Trọng số tổng có nằm trong phạm vi kiểu số không?
+1. Is the source state finite?
+2. Does edge `u→v` exist?
+3. Does the summed weight stay within numeric type bounds?
 
-Chương trình Java chọn sentinel `INF` lớn và **giới hạn trọng số hợp lệ** để mọi đường đi/tour được xem xét có chi phí nhỏ hơn `INF`. Nhờ đó có thể cộng `long` mà không nhầm trạng thái không thể đạt với chi phí hợp lệ.
+The Java program picks a large sentinel `INF` and **bounds valid edge weights** so every candidate tour cost stays strictly below `INF`. That keeps `long` additions overflow-free and distinguishable from unreachable states.
 
 ---
 
-## 8. Khôi phục tour tối ưu bằng parent
+## 8. Reconstructing an Optimal Tour via `parent`
 
-Khi chỉ cần **giá trị chi phí**, đủ dùng `dp`. Nhưng nhiều đề yêu cầu in hành trình, tức một hoán vị đỉnh hợp lệ quay về 0.
+If only the **cost** is needed, `dp` suffices. Yet many problems require printing the route—a valid vertex permutation returning to 0.
 
-Thêm mảng:
+Add array:
 
 \[
 parent[mask][v]=u
 \]
 
-nghĩa là: trong đường đi tối ưu đang lưu cho `dp[mask][v]`, đỉnh ngay trước v là u.
+meaning: in the optimal path currently recorded for `dp[mask][v]`, the vertex immediately preceding `v` is `u`.
 
-Mỗi khi cập nhật tốt hơn:
+On every strict improvement:
 
 ```text
 if candidate < dp[nextMask][v]:
@@ -518,196 +518,196 @@ if candidate < dp[nextMask][v]:
     parent[nextMask][v] = u
 ```
 
-Sau khi tìm được đỉnh cuối `last` tạo tổng tour nhỏ nhất, bắt đầu từ:
+Once the optimal closing vertex `last` is chosen, start from:
 
 ```text
 mask = FULL
 current = last
 ```
 
-Lần ngược:
+Trace backward:
 
-1. Ghi current vào cuối phần hành trình chưa dựng.
-2. Lấy `previous=parent[mask][current]`.
-3. Bỏ current khỏi mask: `mask ^= (1<<current)`.
-4. Đặt `current=previous`.
-5. Lặp đến khi đã truy ngược về đỉnh 0.
+1. Place `current` at the end of the remaining unbuilt route.
+2. Read `previous=parent[mask][current]`.
+3. Clear `current` from `mask`: `mask ^= (1<<current)`.
+4. Set `current=previous`.
+5. Repeat until backtracking reaches vertex 0.
 
-Cuối cùng thêm 0 ở **hai đầu** của biểu diễn chu trình.
+Finally, place 0 at **both ends** of the cycle representation.
 
-### 8.1. Ví dụ truy vết
+### 8.1. Reconstruction Example
 
-Trên ma trận bốn thành phố, giả sử nghiệm được chọn có đỉnh cuối `last=1`:
+On the four-city matrix, suppose the chosen solution ends at `last=1`:
 
 ```text
 mask 1111, current 1
 parent[1111][1] = 3
-=> bỏ bit 1, mask thành 1101
+=> clear bit 1, mask becomes 1101
 
 mask 1101, current 3
 parent[1101][3] = 2
-=> bỏ bit 3, mask thành 0101
+=> clear bit 3, mask becomes 0101
 
 mask 0101, current 2
 parent[0101][2] = 0
-=> bỏ bit 2, mask thành 0001
+=> clear bit 2, mask becomes 0001
 
-current = 0; dừng
+current = 0; stop
 ```
 
-Các đỉnh được truy ngược là `1,3,2`; đảo ngược và ghép điểm đầu/cuối:
+Vertices traced backward are `1,3,2`; reversing and attaching start/end 0 yields:
 
 ```text
 [0, 2, 3, 1, 0]
 ```
 
-### 8.2. Vì sao không thể chỉ nhớ đỉnh cuối?
+### 8.2. Why Can't We Remember Only the Final Vertex?
 
-Nếu lưu mỗi `last` mà không lưu `parent`, ta biết tour kết thúc ở đỉnh nào nhưng **không biết thứ tự đỉnh trước đó** đã tạo nên chi phí tối ưu. Có thể tái tính một số trạng thái để khôi phục, nhưng bản truy vết trực tiếp cần lưu quan hệ cha (hoặc thông tin tương đương).
+Storing only `last` without `parent` tells us where the tour ends before returning to 0, but **not the preceding vertex order** that achieved that cost. You could recompute states backward from `dp`, yet direct reconstruction requires storing `parent` (or equivalent metadata).
 
-Mảng `parent` bổ sung `O(n2^n)` bộ nhớ trong cách cài mảng đầy đủ. Khi n đã ở giới hạn bộ nhớ, việc lưu cả `dp` và `parent` có thể là nguyên nhân chính làm chương trình không chạy được; lúc đó phải cân nhắc chỉ trả chi phí, nén bộ nhớ hoặc tính lại phần đường đi.
+The `parent` array adds `O(n2^n)` memory in the full-table implementation. Near the memory ceiling, storing both `dp` and `parent` can push RAM past limits; in that case, consider returning cost only, compressing memory, or recomputing path steps backward from `dp`.
 
 ---
 
-## 9. Chứng minh Held–Karp cho đáp án tối ưu
+## 9. Proof of Held–Karp Optimality
 
-Để chứng minh đúng, ta sử dụng **quy nạp theo số đỉnh đã thăm**.
+We prove correctness by **induction on the number of visited vertices**.
 
-### 9.1. Mệnh đề
+### 9.1. Claim
 
-Với mỗi trạng thái hợp lệ chứa đỉnh 0 và đỉnh cuối v, `dp[mask][v]` bằng chi phí nhỏ nhất của mọi đường đi:
+For every valid state containing vertex 0 and ending vertex `v`, `dp[mask][v]` equals the minimum cost of any path:
 
-- Bắt đầu ở 0.
-- Đi qua **mỗi đỉnh trong mask đúng một lần**.
-- Không đi qua đỉnh ngoài mask.
-- Kết thúc tại v.
+- Starting at 0.
+- Visiting **each vertex in `mask` exactly once**.
+- Visiting no vertices outside `mask`.
+- Ending at `v`.
 
-Nếu không có đường đi hợp lệ, trạng thái mang giá trị `INF`.
+If no valid path exists, the state holds `INF`.
 
-### 9.2. Cơ sở
+### 9.2. Base Case
 
-Khi `mask={0}` và `v=0`, đường đi chỉ gồm đỉnh 0, chưa dùng cạnh, có chi phí 0. Vì vậy:
+When `mask={0}` and `v=0`, the path consists solely of vertex 0 using zero edges, costing 0. Hence:
 
 \[
 dp[\{0\}][0]=0
 \]
 
-là chính xác. Các trạng thái khác có cùng tập `{0}` nhưng đỉnh cuối không phải 0 là không hợp lệ và giữ `INF`.
+is exact. Any other state for set `{0}` with endpoint `v≠0` is invalid and stays `INF`.
 
-### 9.3. Bước quy nạp
+### 9.3. Inductive Step
 
-Giả sử mệnh đề đúng cho mọi tập đã thăm chứa ít hơn k đỉnh. Xét trạng thái `dp[S][v]` với `|S|=k` và `v≠0`.
+Assume the claim holds for all visited sets of size strictly less than `k`. Consider `dp[S][v]` with `|S|=k` and `v≠0`.
 
-Bất kỳ đường đi hợp lệ nào cho trạng thái này đều có một **đỉnh áp chót u** thuộc `S\setminus\{v\}` và một cạnh cuối `u→v`. Phần đường đi trước cạnh cuối:
+Any valid path for this state has a **penultimate vertex `u`** in `S\setminus\{v\}` and a final edge `u→v`. The prefix before that final edge:
 
-- Bắt đầu ở 0.
-- Thăm đúng `S\setminus\{v\}`.
-- Kết thúc ở u.
+- Starts at 0.
+- Visits exactly `S\setminus\{v\}`.
+- Ends at `u`.
 
-Theo giả thiết quy nạp, chi phí phần đó **không thể nhỏ hơn** `dp[S\setminus\{v\}][u]`.
+By the inductive hypothesis, that prefix cannot cost less than `dp[S\setminus\{v\}][u]`.
 
-Vì vậy chi phí mọi đường đi tới `(S,v)` bị chặn dưới bởi một ứng viên:
+Hence every path to `(S,v)` is lower-bounded by some candidate:
 
 \[
 dp[S\setminus\{v\}][u]+w[u][v].
 \]
 
-Ngược lại, nếu trạng thái tiền nhiệm hữu hạn và cạnh `u→v` tồn tại, ta có thể nối v vào đường đi tối ưu của trạng thái tiền nhiệm để tạo một đường đi **hợp lệ** với chi phí **đúng bằng ứng viên**.
+Conversely, whenever the predecessor state is finite and edge `u→v` exists, appending `v` to an optimal path for the predecessor state forms a **valid** path costing **exactly that candidate**.
 
-Do đó, lấy min trên **tất cả** u hợp lệ cho đúng chi phí tối ưu của `dp[S][v]`. Mệnh đề được chứng minh cho tập có k đỉnh.
+Thus taking the minimum over **all** valid `u` yields the exact optimal cost of `dp[S][v]`, proving the claim for sets of size `k`.
 
-### 9.4. Đóng chu trình
+### 9.4. Closing the Cycle
 
-Một tour Hamilton bất kỳ n≥2 phải có một đỉnh `v≠0` đứng ngay trước khi quay về 0.
+Any Hamiltonian tour for `n≥2` has some vertex `v≠0` right before returning to 0.
 
-- Bỏ **cạnh cuối `v→0`** khỏi tour, ta được một đường đi thăm tất cả đỉnh và kết thúc ở v.
-- Chi phí của đường đi ấy không thể nhỏ hơn `dp[FULL][v]`.
-- Ngược lại, bất kỳ đường đi tối ưu `dp[FULL][v]` nào có thêm cạnh `v→0` hợp lệ đều tạo một tour.
+- Removing the **final edge `v→0`** leaves a path visiting all vertices and ending at `v`.
+- That path cannot cost less than `dp[FULL][v]`.
+- Conversely, any optimal path for `dp[FULL][v]` with a valid return edge `v→0` forms a tour.
 
-Vậy lấy min `dp[FULL][v]+w[v][0]` qua mọi v có cạnh quay về 0 là **đúng chi phí TSP tối ưu**. Nếu không có ứng viên hữu hạn, không tồn tại tour.
+Taking the minimum of `dp[FULL][v]+w[v][0]` over all `v` with a return edge to 0 yields the **exact optimal TSP cost**. If no finite candidate exists, no tour exists.
 
-### 9.5. Tính dừng
+### 9.5. Termination
 
-Có hữu hạn `2^n` mask, mỗi mask xét hữu hạn n đỉnh cuối và n đỉnh kế tiếp. Mỗi chuyển trạng thái luôn **bật thêm một bit** nên không thể quay lại một trạng thái có ít đỉnh đã thăm hơn. Vòng tính DP kết thúc.
+There are finitely many `2^n` masks, each considering at most `n` endpoints and `n` next vertices. Every transition **sets one additional bit**, preventing cycles in state dependencies. The DP loop terminates.
 
-Lần ngược parent có tối đa `n-1` bước; mỗi bước bỏ đúng bit của đỉnh hiện tại và đi đến một chỉ số tiền nhiệm trong tập còn lại, nên cũng kết thúc.
+Parent backtracking takes at most `n-1` steps; each step clears the current vertex bit and moves to a predecessor index within the smaller mask, so it terminates as well.
 
 ---
 
-## 10. Phân tích độ phức tạp
+## 10. Complexity Analysis
 
-### 10.1. So sánh với vét cạn
+### 10.1. Comparison with Brute Force
 
-Vét cạn thứ tự thăm:
-
-\[
-\text{Số hoán vị}=(n-1)!.
-\]
-
-Nếu tính tổng tour từ đầu cho mỗi hoán vị thì có thêm yếu tố n; nếu cập nhật chi phí khi backtrack, thời gian vẫn có tăng trưởng **giai thừa** theo n.
-
-Bitmask DP dùng nhiều nhất `n2^n` trạng thái. Với mỗi trạng thái `(mask,u)`, thử tối đa n đỉnh v chưa thăm:
+Brute-forcing visit orders:
 
 \[
-\boxed{\text{Thời gian }O(n^2 2^n)}.
+\text{Number of permutations}=(n-1)!.
 \]
 
-Lưu `dp[mask][v]` cho mỗi trạng thái:
+Summing tour cost from scratch per permutation adds a factor of `n`; updating running cost during backtracking still exhibits **factorial** growth in `n`.
+
+Bitmask DP uses at most `n2^n` states. For each `(mask,u)`, it tries up to `n` unvisited vertices `v`:
 
 \[
-\boxed{\text{Bộ nhớ }O(n2^n)}.
+\boxed{\text{Time }O(n^2 2^n)}.
 \]
 
-Nếu lưu `parent[mask][v]` cùng `dp`, bậc bộ nhớ vẫn `O(n2^n)` nhưng **hằng số tăng đáng kể**.
+Storing `dp[mask][v]` per state:
 
-### 10.2. Tại sao gọi là quy hoạch động trên tập con?
+\[
+\boxed{\text{Space }O(n2^n)}.
+\]
 
-Chỉ số mask chạy qua **các tập con** của tập đỉnh. Mỗi trạng thái kết hợp một tập con và đỉnh cuối, chuyển tới tập con lớn hơn một phần tử. Đây là quy hoạch động trên cấu trúc tổ hợp, thay vì trên một chỉ số tuyến tính hay số tiền.
+Storing `parent[mask][v]` alongside `dp` keeps asymptotic space `O(n2^n)` while **increasing the constant factor noticeably**.
 
-Hàm `dp[S][v]` gộp nhiều đường đi đã dùng **chính xác tập S** vào một kết quả tốt nhất. Khai thác các trạng thái lặp này làm số bài toán con giảm từ rất nhiều **hoán vị** xuống số cặp **(tập con, đỉnh cuối)**.
+### 10.2. Why Is This Called Subset Dynamic Programming?
 
-### 10.3. Bảng ước lượng bộ nhớ
+The `mask` index ranges over **subsets** of vertices. Each state pairs a subset with an ending vertex, transitioning to subsets one element larger. This is dynamic programming over combinatorial structure rather than a linear index or monetary amount.
 
-Nếu cấp phát một giá trị `long` và một chỉ số `int` cho mỗi ô `(mask,v)`, chỉ tính dung lượng phần tử lý thuyết, chưa tính overhead mảng Java:
+`dp[S][v]` merges all paths visiting **the exact set `S`** into a single best value. Exploiting these overlapping subproblems cuts subproblem counts from `(n-1)!` **permutations** down to **(subset, endpoint)** pairs.
 
-| n | Số mask `2^n` | Số ô `n2^n` | `dp` long[] (8 byte/ô) | `parent` int[] (4 byte/ô) |
+### 10.3. Memory Estimate Table
+
+Allocating one `long` and one `int` per `(mask,v)` cell, counting raw element payload only (excluding Java array object overhead):
+
+| n | Masks `2^n` | Cells `n2^n` | `dp` `long[]` (8 bytes/cell) | `parent` `int[]` (4 bytes/cell) |
 | ---: | ---: | ---: | ---: | ---: |
-| 10 | 1.024 | 10.240 | khoảng 80 KiB | khoảng 40 KiB |
-| 15 | 32.768 | 491.520 | khoảng 3,75 MiB | khoảng 1,88 MiB |
-| 16 | 65.536 | 1.048.576 | khoảng 8 MiB | khoảng 4 MiB |
-| 20 | 1.048.576 | 20.971.520 | khoảng 160 MiB | khoảng 80 MiB |
+| 10 | 1,024 | 10,240 | ~80 KiB | ~40 KiB |
+| 15 | 32,768 | 491,520 | ~3.75 MiB | ~1.88 MiB |
+| 16 | 65,536 | 1,048,576 | ~8 MiB | ~4 MiB |
+| 20 | 1,048,576 | 20,971,520 | ~160 MiB | ~80 MiB |
 
-**Trong Java thực tế**, mảng hai chiều là mảng chứa các tham chiếu tới các mảng con; object header, căn chỉnh, tham chiếu, GC và dữ liệu khác làm mức dùng RAM cao hơn số byte lý thuyết. Thời gian cũng tăng rất mạnh khi n tăng.
+**In real Java execution**, 2D arrays are arrays of references to row arrays; object headers, alignment, pointers, GC, and other data push actual RAM usage higher than raw payload estimates. Runtime also climbs sharply as `n` rises.
 
-Đây là lý do nói thuật toán phù hợp với **tập đỉnh nhỏ**, thường ở mức khoảng **15–20** tùy giới hạn máy và bài toán, chứ không phải thuật toán mặc định cho hàng trăm thành phố.
+This explains why the algorithm fits **small vertex sets**, typically around **15–20** depending on hardware and constraints, rather than serving as a default solver for hundreds of cities.
 
-### 10.4. Tối ưu bộ nhớ và cách cài
+### 10.4. Memory and Implementation Optimizations
 
-- **Chỉ cần chi phí:** có thể không lưu parent.
-- **Theo lớp số bit bật:** giữ hai lớp DP liên tiếp theo số đỉnh đã thăm có thể giảm bộ nhớ ở một số cách tổ chức, nhưng truy vết sẽ khó hơn và vẫn có nhiều tập con ở lớp giữa.
-- **Dùng map cho trạng thái thưa:** khi đồ thị thiếu nhiều cạnh, chỉ giữ trạng thái có thể đạt có thể tiết kiệm bộ nhớ; overhead hash map và độ phức tạp thực tế phải được tính.
-- **Bỏ qua cạnh thiếu hoặc trạng thái INF:** không thay đổi đáp án và thường giảm công.
-- **Đổi nhãn cố định đỉnh xuất phát:** không ảnh hưởng bậc độ phức tạp nhưng giúp loại các mask không có điểm bắt đầu.
-- **Quay về đầu chỉ một lần:** không thêm các trạng thái lặp đỉnh 0 trước khi thăm đủ tập.
+- **Cost only:** omit `parent`.
+- **Layer by set-bit count:** keeping only two consecutive popcount layers can shrink `dp` memory in some layouts, though reconstruction becomes harder and middle layers still have many subsets.
+- **Map for sparse reachable states:** on sparse graphs, tracking only reachable states can save memory; hash-map overhead and actual lookup costs must be weighed.
+- **Skip missing edges and `INF` states:** preserves correctness and reduces inner-loop work.
+- **Relabel to fix the start vertex:** keeps asymptotic order unchanged while halving masks by ignoring those without the start bit.
+- **Return to start only once:** never allow states revisiting vertex 0 before all vertices are visited.
 
-Không có tối ưu đơn giản nào khiến `O(n^2 2^n)` trở thành thuật toán đa thức theo n cho TSP tổng quát. Với n lớn cần cân nhắc phương pháp khác: branch and bound, cắt nhánh theo cận dưới, heuristic, local search, approximation trong điều kiện thích hợp hoặc giải tối ưu chuyên dụng.
+No simple trick turns `O(n^2 2^n)` into a polynomial-time algorithm for general TSP. For large `n`, consider other approaches: branch-and-bound with lower bounds, heuristics, local search, approximation algorithms under metric assumptions, or dedicated optimization solvers.
 
 ---
 
-## 11. Java 17+: Held–Karp có khôi phục tour
+## 11. Java 17+: Held–Karp with Tour Reconstruction
 
-Chương trình sau dùng:
+The program below uses:
 
-- Đỉnh bắt đầu **0**.
-- Ma trận `long[][]` với chi phí nguyên **không âm**.
-- Giá trị `-1` cho **cạnh không tồn tại**.
-- **Không dùng cạnh tự khép** `w[i][i]` trong các chuyển trạng thái.
-- **Có thể là đồ thị có hướng**: không ép ma trận đối xứng.
-- Số đỉnh trong khoảng **1..16** để tránh cấp phát bảng quá lớn ở ví dụ.
-- Sentinel `INF = Long.MAX_VALUE / 4`; đầu vào được kiểm tra để tổng tối đa n cạnh luôn **nhỏ hơn INF**. Nhờ đó phân biệt chi phí hợp lệ và trạng thái không thể đạt.
-- Mảng `parent` để trả về một chu trình tối ưu `[0,...,0]`.
+- Start vertex **0**.
+- A `long[][]` matrix with **nonnegative** integer costs.
+- Value `-1` for **missing edges**.
+- **No self-loops** `w[i][i]` in state transitions.
+- **Directed graph support**: symmetry is not assumed.
+- Vertex count bounded to **1..16** to prevent excessive demo allocations.
+- Sentinel `INF = Long.MAX_VALUE / 4`; inputs are validated so any sum of up to `n` edges stays **strictly below `INF`**, keeping valid costs separate from unreachable states.
+- A `parent` table to return an optimal tour `[0,...,0]`.
 
-Tệp đầy đủ là **`TspBitmaskDemo.java`**.
+The complete file is **`TspBitmaskDemo.java`**.
 
 ```java
 import java.util.Arrays;
@@ -916,14 +916,14 @@ public class TspBitmaskDemo {
 }
 ```
 
-Biên dịch và chạy trên **JDK 17+**:
+Compile and run on **JDK 17+**:
 
 ```bash
 javac TspBitmaskDemo.java
 java TspBitmaskDemo
 ```
 
-**Đầu ra chuẩn chính xác:**
+**Exact stdout:**
 
 ```text
 Symmetric optimal cost: 80
@@ -938,330 +938,330 @@ One city cost: 0
 One city tour: [0, 0]
 ```
 
-### 11.1. Giải thích các kết quả
+### 11.1. Explaining the Results
 
-**Ví dụ đối xứng:** `[0,2,3,1,0]` có chi phí:
+**Symmetric example:** `[0,2,3,1,0]` has cost:
 
 \[
 15+30+25+10=80.
 \]
 
-Một chu trình đảo chiều `[0,1,3,2,0]` cũng có chi phí 80. Do vòng xét đỉnh cuối theo thứ tự tăng và chỉ cập nhật khi ứng viên **nhỏ hơn** giá trị cũ, chương trình chọn một trong những lời giải tối ưu là `[0,2,3,1,0]`.
+The reversed cycle `[0,1,3,2,0]` also costs 80. Because the closing loop scans ending cities in ascending order and updates only when a candidate is **strictly smaller**, the program returns `[0,2,3,1,0]` as one optimal tour.
 
-**Ví dụ có hướng:** `[0,3,1,2,0]` có chi phí:
+**Directed example:** `[0,3,1,2,0]` has cost:
 
 \[
 5+5+2+1=13.
 \]
 
-Đường quay về `2→0` chỉ tốn 1, còn đường khác có thể tốn nhiều hơn; không được thay `w[u][v]` bằng `w[v][u]` nếu ma trận không đối xứng.
+Returning via `2→0` costs only 1, while other directions cost more; never replace `w[u][v]` with `w[v][u]` on asymmetric matrices.
 
-**Không có tour:** đường duy nhất theo các cạnh dương có thể đi `0→1→2`, nhưng không có cạnh `2→0`. Vì phải quay về 0, bài toán **không có nghiệm**, nên `possible=false` và route rỗng. Không được trả chi phí 5 của đường `0→1→2` như một chu trình hợp lệ.
+**No tour:** the only directed path over valid edges is `0→1→2`, with no `2→0` edge. Because returning to 0 is mandatory, the instance has **no solution**, so `possible=false` and `route` is empty. Never return the cost 5 of path `0→1→2` as a valid tour.
 
-**Hai thành phố:** tour `0→1→0` có chi phí `7+5=12`. Với đồ thị có hướng, hai chiều có thể khác giá. Với đồ thị vô hướng hai đỉnh và một cạnh, quy ước “tour TSP đóng” đi qua cạnh đó theo hai chiều; nếu một đề yêu cầu **chu trình đơn theo định nghĩa đồ thị vô hướng** thì trường hợp n=2 có thể được xử lý theo quy ước khác.
+**Two cities:** tour `0→1→0` costs `7+5=12`. On directed graphs, the two directions can differ. On a two-vertex undirected graph with one edge, the closed "TSP tour" convention traverses that edge both ways; if a problem defines a **simple cycle in the undirected graph sense**, `n=2` may follow a different convention.
 
-**Một thành phố:** tour tầm thường `[0,0]` được định nghĩa là không di chuyển, chi phí 0. Đây là một quy ước lập trình phổ biến để tránh cần cạnh tự khép.
+**One city:** the trivial tour `[0,0]` represents staying in place with cost 0. This is a common convention avoiding the need for a self-loop edge.
 
-### 11.2. Vì sao đầu ra có tính xác định?
+### 11.2. Why Is Output Deterministic?
 
-Trong chương trình:
+In the program:
 
-- Mask được duyệt theo giá trị tăng, chỉ mask chứa đỉnh 0.
-- Đỉnh cuối và đỉnh tiếp theo được duyệt theo chỉ số tăng.
-- Một trạng thái chỉ cập nhật parent nếu `candidate < oldValue`, **không ghi đè khi bằng nhau**.
-- Đỉnh cuối đóng chu trình cũng chỉ được thay khi tổng chi phí **nhỏ hơn nghiêm ngặt**.
+- Masks are scanned in ascending order, restricted to masks containing vertex 0.
+- `last` and `next` vertices are scanned in ascending index order.
+- A state updates `parent` only if `candidate < oldValue`, **never overwriting on ties**.
+- The closing vertex also updates only on **strict inequality**.
 
-Vì vậy với cùng ma trận và cùng quy tắc duyệt, chương trình chọn cùng một tour tối ưu. Nhưng **điều này không chứng minh tour được chọn là nhỏ nhất theo từ điển** trong tất cả tour tối ưu. Nếu bài yêu cầu quy tắc hòa phức tạp, cần bổ sung logic và chứng minh riêng.
+Hence on identical inputs and loop order, the solver picks the same optimal tour deterministically. Note that **this does not guarantee the chosen tour is lexicographically smallest** among all optimal tours. A more specific tie-breaking rule requires separate logic and proof.
 
-### 11.3. Kiểu số, sentinel và giới hạn thực tế
+### 11.3. Numeric Types, Sentinels, and Practical Bounds
 
-`w[u][v]=-1` nghĩa là **không có cạnh**. Giá trị 0 là một cạnh chi phí 0 hợp lệ. Chương trình cấm các trọng số âm khác.
+`w[u][v]=-1` means **no edge**. Cost `0` is a valid zero-cost edge. Other negative weights are rejected.
 
-Dùng `INF=Long.MAX_VALUE/4` và giới hạn:
+With `INF=Long.MAX_VALUE/4` and constraint:
 
 \[
 0\le w[u][v]<\frac{INF}{n}
 \]
 
-cho các cạnh tồn tại. Vì một tour có tối đa n cạnh, mọi tổng chi phí hợp lệ được xem xét trong thuật toán nhỏ hơn INF. Việc cộng hai đại lượng `long` trong DP vì thế không tràn trong miền input được chấp nhận.
+for existing edges, any valid tour of at most `n` edges stays strictly below `INF`. Thus `long` additions inside DP never overflow within the accepted input range.
 
-Đây là **giới hạn số học của chương trình minh họa**, không phải yêu cầu của bài toán TSP trên số nguyên nói chung. Nếu hệ thống cần trọng số cực lớn, có thể dùng kiểm tra tràn `Math.addExact` kết hợp biểu diễn reachability riêng hoặc `BigInteger`, và phải tránh sử dụng một giá trị hợp lệ làm sentinel.
+This is an **arithmetic bound of the demo program**, not a constraint of integer TSP in general. If huge weights are required, combine `Math.addExact` with separate reachability tracking or `BigInteger`, avoiding any valid cost as a sentinel.
 
-Số đỉnh tối đa 16 là giới hạn minh họa để giữ bộ nhớ trong phạm vi tương đối hợp lý. Không nên bỏ giới hạn này mà không đo và tính lại `n2^n`, vì n tăng vài đơn vị có thể làm bộ nhớ tăng gấp nhiều lần.
+The maximum of 16 vertices is a demo cap keeping memory reasonable. Never remove this cap without recalculating `n2^n`, as adding just a few vertices multiplies memory many times over.
 
 ---
 
-## 12. Thiết kế kiểm thử đầy đủ
+## 12. Comprehensive Test Design
 
-Một cài đặt TSP nên được kiểm thử cả **giá trị chi phí**, **tính hợp lệ của chu trình** và **trường hợp không có nghiệm**.
+A TSP implementation should be tested for **cost accuracy**, **tour validity**, and **infeasible instances**.
 
-### 12.1. Các test biên
+### 12.1. Boundary Tests
 
-| Input | Kết quả mong đợi | Lưu ý |
+| Input | Expected result | Notes |
 | --- | --- | --- |
-| Một thành phố `[[0]]` | Chi phí 0, tour `[0,0]` | Trường hợp đặc biệt theo quy ước |
-| Hai thành phố `[[0,7],[5,0]]` | Chi phí 12, `[0,1,0]` | Cần cả hai hướng |
-| 4 thành phố đối xứng ở mục 2 | Chi phí **80** | Có nhiều tour tối ưu |
-| 4 thành phố có hướng ở mục 11 | Chi phí **13** | Không giả định hai chiều bằng nhau |
-| 3 thành phố chỉ có `0→1→2` | Không có tour | Thiếu cạnh quay về 0 |
-| Một số cạnh có trọng số 0 | Vẫn hợp lệ | 0 không phải sentinel |
-| Đồ thị không có cạnh giữa các đỉnh khác nhau | Không có tour nếu `n≥2` | Không được trả chi phí 0 |
-| Ma trận không vuông | Báo lỗi input | `w[u][v]` không được xác định đầy đủ |
-| Trọng số `-2` | Báo lỗi input | Chỉ `-1` được dùng là cạnh thiếu |
-| n=0 theo chương trình mẫu | Báo lỗi input | Không tự dùng `dp[1][0]` |
-| n>16 theo chương trình mẫu | Báo lỗi input | Tránh quá hạn bộ nhớ demo |
+| Single city `[[0]]` | Cost 0, tour `[0,0]` | Special case by convention |
+| Two cities `[[0,7],[5,0]]` | Cost 12, `[0,1,0]` | Needs both directions |
+| 4 symmetric cities from Section 2 | Cost **80** | Multiple optimal tours |
+| 4 directed cities from Section 11 | Cost **13** | Do not assume symmetry |
+| 3 cities with only `0→1→2` | No tour | Missing return edge to 0 |
+| Some edges with weight 0 | Still valid | 0 is not a sentinel |
+| Graph with no edges between distinct vertices | No tour if `n≥2` | Must not return cost 0 |
+| Non-square matrix | Input error | `w[u][v]` not fully defined |
+| Weight `-2` | Input error | Only `-1` denotes missing edge |
+| `n=0` in sample program | Input error | Never index `dp[1][0]` blindly |
+| `n>16` in sample program | Input error | Prevents demo memory exhaustion |
 
-### 12.2. Thuộc tính của tour hợp lệ
+### 12.2. Properties of a Valid Tour
 
-Với n≥2 và `result.possible()==true`:
+For `n≥2` and `result.possible()==true`:
 
 1. `result.route().length==n+1`.
-2. `route[0]==0` và `route[n]==0`.
-3. Mỗi đỉnh trong `0..n-1` xuất hiện **đúng một lần** ở `route[0..n)`.
-4. Mọi cạnh `route[i]→route[i+1]` tồn tại theo **đúng chiều**.
-5. Tổng các trọng số cạnh theo thứ tự tour bằng `result.cost()`.
-6. Chi phí đó không lớn hơn chi phí của bất kỳ tour hợp lệ nào khác (đây là điều kiện tối ưu, cần oracle/brute force cho n nhỏ hoặc chứng minh thuật toán).
+2. `route[0]==0` and `route[n]==0`.
+3. Every vertex in `0..n-1` appears **exactly once** in `route[0..n)`.
+4. Every edge `route[i]→route[i+1]` exists in the **forward direction**.
+5. Summing edge weights along `route` equals `result.cost()`.
+6. That cost is no larger than any other valid tour (optimality, checked via brute-force oracle for small `n` or algorithmic proof).
 
-Với `possible=false`, mảng route phải rỗng trong hợp đồng của ví dụ; không được in một đường đi dở dang như một tour.
+When `possible=false`, `route` must be empty under the demo contract; never print an incomplete path as a tour.
 
-### 12.3. Vét cạn làm oracle khi n nhỏ
+### 12.3. Brute-Force Oracle for Small `n`
 
-Có thể viết bộ kiểm thử độc lập cho `n≤8`:
+An independent oracle for `n≤8`:
 
-1. Cố định điểm đầu 0.
-2. Liệt kê mọi hoán vị các đỉnh `1..n-1`.
-3. Bỏ những hoán vị dùng cạnh không tồn tại.
-4. Cộng chi phí các cạnh của đường đi và **cạnh quay về 0**.
-5. Lấy giá trị nhỏ nhất; nếu không có tour hợp lệ, báo không có nghiệm.
-6. So với kết quả Held–Karp và kiểm tra chu trình được khôi phục.
+1. Fix start vertex 0.
+2. Enumerate all permutations of `1..n-1`.
+3. Discard permutations using any missing edge.
+4. Sum path edge weights plus the **return edge to 0**.
+5. Take the minimum; if no valid tour exists, report infeasible.
+6. Compare against Held–Karp and validate the reconstructed cycle.
 
-Brute force có chi phí giai thừa nên chỉ dùng cho n nhỏ như một **oracle kiểm thử**, không nên dùng thay Held–Karp khi n đã đủ lớn để cần tối ưu.
+Brute force has factorial runtime, so use it strictly as a **testing oracle** for small `n`, never as a substitute for Held–Karp at larger sizes.
 
-### 12.4. Test trên đồ thị ngẫu nhiên
+### 12.4. Random Graph Tests
 
-Với đồ thị có 4–8 đỉnh, tạo các ma trận:
+For graphs of 4–8 vertices, generate matrices that are:
 
-- Có hướng, chi phí hai chiều độc lập.
-- Vô hướng, ma trận đối xứng.
-- Đầy đủ.
-- Thiếu ngẫu nhiên một số cạnh.
-- Có nhiều cạnh cùng trọng số (để kiểm tra tie).
-- Có cạnh chi phí 0.
-- Có một đỉnh không thể đến hoặc không thể đi về.
+- Directed with independent asymmetric weights.
+- Undirected with symmetric matrices.
+- Complete.
+- Sparse with randomly omitted edges.
+- Heavy on equal weights (to exercise tie-breaking).
+- Containing zero-cost edges.
+- Containing an unreachable vertex or one with no return path.
 
-Với mỗi ma trận, chạy cả **brute force** lẫn **Held–Karp**, so giá trị tối ưu/trạng thái không có nghiệm và kiểm tra tour trả về. Một test ví dụ thành công không thay thế được kiểm tra trên đa dạng cấu trúc.
-
----
-
-## 13. Những lỗi thường gặp trong bitmask DP TSP
-
-1. **Quên điểm xuất phát trong mask:** khởi tạo `dp[0][0]=0` nhưng định nghĩa trạng thái yêu cầu đã thăm 0; dễ làm sai số đỉnh và truy vết.
-2. **Cho phép quay về 0 trong vòng chuyển:** có thể quay về quá sớm, thăm lại điểm xuất phát rồi tạo đường đi không Hamilton.
-3. **Không kiểm tra đỉnh next đã thăm:** tạo đường đi lặp đỉnh và phá điều kiện “đúng một lần”.
-4. **Chỉ lưu `dp[mask]`, không lưu đỉnh cuối:** không biết dùng cạnh nào để mở rộng đúng.
-5. **Trả `min_v dp[FULL][v]` mà quên cạnh `v→0`:** đang giải Hamiltonian path, không phải tour.
-6. **Bỏ qua cạnh thiếu:** dùng `-1` trực tiếp như chi phí âm, vô tình làm đường đi “không tồn tại” trở nên rất rẻ.
-7. **Dùng 0 làm sentinel cạnh thiếu:** làm mất các cạnh thật sự có chi phí 0.
-8. **Cộng INF với trọng số:** có thể tràn số hoặc ghi nhận nghiệm giả.
-9. **Giả định ma trận đối xứng:** sai trên đồ thị có hướng hoặc đường một chiều.
-10. **Tính sai vị trí bit:** bit i phải ứng với đúng đỉnh i, không lẫn số thứ tự 1-based của đề.
-11. **Dùng `1 << n` không kiểm tra n:** với n quá lớn, kết quả shift hoặc bộ nhớ không hợp lệ.
-12. **Vòng lặp mask sai thứ tự:** nếu dùng cập nhật tiến, phải bảo đảm trạng thái nguồn được xử lý trước trạng thái đích; mask tăng hoặc theo popcount đều đáp ứng cách làm chuẩn.
-13. **Cập nhật parent khi chi phí không cải thiện mà không có quy tắc:** có thể làm truy vết không nhất quán hoặc làm kết quả khó tái hiện.
-14. **Truy ngược nhưng không bỏ bit của đỉnh hiện tại:** parent được đọc bằng mask sai và có thể tạo chu trình truy vết vô hạn.
-15. **Không đảo thứ tự truy vết:** nhận đường đi từ đỉnh cuối về đầu thay vì từ đầu đến cuối.
-16. **Bỏ qua n=1:** vòng chọn đỉnh cuối rỗng rồi báo không có tour dù có thể định nghĩa tour tầm thường chi phí 0.
-17. **Nhầm TSP với shortest path:** dùng Dijkstra từ 0 trở về 0 có thể cho kết quả 0 mà không đi qua các thành phố còn lại.
-18. **Nhầm TSP chu trình với Hamiltonian path:** bỏ cạnh quay về hoặc cho phép điểm cuối tự do mà vẫn gọi là cùng bài toán.
-19. **Giả định n≈30 là đủ nhỏ:** `2^{30}` mask làm DP bảng đầy đủ vượt khả năng RAM thông thường.
-20. **Không kiểm thử khi có nhiều lời giải tối ưu:** chỉ đối chiếu một mảng route cụ thể thay vì xét tính hợp lệ và chi phí tối ưu.
+For each matrix, run both **brute force** and **Held–Karp**, comparing optimal cost/infeasibility and validating the returned tour. One passing textbook example cannot replace diverse structural testing.
 
 ---
 
-## 14. Biến thể: không cần quay về điểm xuất phát
+## 13. Common Mistakes in Bitmask DP for TSP
 
-Đôi khi đề yêu cầu:
+1. **Omitting the start vertex from the mask:** initializing `dp[0][0]=0` when the state definition requires 0 to be visited corrupts vertex counts and backtracking.
+2. **Allowing transitions back to 0 inside the loop:** returns early, revisiting the start and forming non-Hamiltonian walks.
+3. **Not checking if `next` is already visited:** creates repeated vertices, violating "visit once".
+4. **Storing only `dp[mask]` without the ending vertex:** loses which edge weights apply next.
+5. **Returning `min_v dp[FULL][v]` without edge `v→0`:** solves open Hamiltonian path instead of TSP cycle.
+6. **Ignoring missing edges:** adding `-1` directly as a negative cost makes nonexistent edges artificially cheap.
+7. **Using 0 as the missing-edge sentinel:** drops real zero-cost edges.
+8. **Adding weights to `INF`:** causes overflow or accepts bogus solutions.
+9. **Assuming a symmetric matrix:** fails on directed graphs or one-way roads.
+10. **Off-by-one bit positions:** bit `i` must match 0-based vertex `i`, not 1-based problem numbering.
+11. **Using `1 << n` without validating `n`:** causes shift wrap-around or invalid memory allocations.
+12. **Wrong mask loop order:** with forward updates, sources must precede targets; ascending mask order or popcount order satisfies this.
+13. **Updating `parent` on non-improving costs without a consistent rule:** breaks reproducibility or corrupts backtracking.
+14. **Backtracking without clearing the current vertex bit:** reads `parent` from the wrong mask and can loop infinitely.
+15. **Forgetting to reverse the backtracked path:** outputs the route backward.
+16. **Mishandling `n=1`:** an empty loop over `1..n-1` reports no tour instead of the zero-cost trivial tour `[0,0]`.
+17. **Confusing TSP with shortest paths:** running Dijkstra from 0 back to 0 returns 0 without visiting the other cities.
+18. **Confusing TSP cycle with Hamiltonian path:** dropping the return edge or allowing arbitrary endpoints changes the problem.
+19. **Assuming `n≈30` is small enough:** `2^{30}` masks exceed standard RAM for full-table DP.
+20. **Failing to test tied optima:** asserting one hardcoded route array instead of checking tour validity and optimal cost.
 
-> Xuất phát ở 0, thăm mọi đỉnh đúng một lần, **không bắt buộc quay về 0**.
+---
 
-Đây là bài toán **đường đi Hamilton có chi phí nhỏ nhất** với điểm đầu cố định, không phải tour TSP chu trình.
+## 14. Variant: No Need to Return to the Start Vertex
 
-Ta giữ nguyên trạng thái:
+Sometimes a problem asks:
+
+> Start at 0, visit every vertex once, **with no requirement to return to 0**.
+
+This is the **minimum-cost Hamiltonian path** problem with a fixed start, not a TSP cycle.
+
+Keep the same state:
 
 \[
-dp[mask][v]=\text{chi phí đường đi bắt đầu tại 0, thăm }mask,\text{ kết thúc ở }v.
+dp[mask][v]=\text{cost of path starting at 0, visiting }mask,\text{ ending at }v.
 \]
 
-Nhưng **đáp án** đổi thành:
+Change the **final answer** to:
 
 \[
 \boxed{OPT_{path}=\min_{0\le v<n}dp[FULL][v]}.
 \]
 
-Không cộng `w[v][0]`.
+Do not add `w[v][0]`.
 
-Ví dụ với đồ thị có đường đi `0→1→2` mà không có cạnh `2→0`:
+For a graph with `0→1→2` and no `2→0`:
 
-- Bài Hamiltonian path từ 0 có thể **có nghiệm**.
-- Bài TSP chu trình **không có nghiệm**.
+- Hamiltonian path from 0 **has a solution**.
+- TSP cycle **has no solution**.
 
-Nếu còn được phép chọn **đỉnh bắt đầu và kết thúc tùy ý**, có thể dùng các trạng thái khởi đầu `dp[1<<s][s]=0` cho mọi s, hoặc thêm nguồn giả theo một thiết kế rõ ràng, rồi lấy min các trạng thái đầy đủ. Không tự dùng công thức xuất phát cố định từ 0 trong bài có start tự do mà không chứng minh phép biến đổi hợp lệ.
-
----
-
-## 15. Biến thể: tập điểm quan trọng nhỏ trong một đồ thị lớn
-
-Nhiều bài toán thực tế nói “đi qua k điểm bắt buộc” trên một mạng đường có thể có hàng nghìn hoặc hàng triệu giao lộ. Số **điểm quan trọng** k có thể nhỏ, dù số đỉnh mạng ban đầu `V` rất lớn.
-
-Một cách tiếp cận có điều kiện:
-
-1. Chọn tập k điểm bắt buộc, gồm điểm xuất phát.
-2. Tính **đường đi ngắn nhất giữa mọi cặp điểm quan trọng**:
-   - Dijkstra từ từng điểm quan trọng nếu trọng số cạnh không âm, hoặc
-   - Một thuật toán đường đi ngắn nhất khác phù hợp loại đồ thị và trọng số.
-3. Xây ma trận khoảng cách `dist[i][j]` giữa các điểm quan trọng.
-4. Chạy Held–Karp trên **k điểm** thay vì V đỉnh.
-5. Khôi phục thứ tự điểm quan trọng, rồi mở rộng mỗi cạnh `i→j` thành đường đi thật đã lưu ở bước 2.
-
-### 15.1. Vì sao phải kiểm tra ngữ nghĩa?
-
-Đường đi ngắn nhất từ một điểm quan trọng tới điểm khác **có thể đi qua một điểm quan trọng thứ ba** hoặc đi lại các giao lộ đã qua. Vì vậy phép rút gọn này giải một dạng **lộ trình ghé các điểm bắt buộc**, nhưng có thể **không tương đương** với yêu cầu “đi qua mỗi đỉnh của đồ thị gốc đúng một lần”.
-
-Nếu bài yêu cầu **chu trình Hamilton đơn trên toàn bộ mạng gốc** hoặc cấm ghé điểm quan trọng ngoài thứ tự chỉ định, việc lấy khoảng cách ngắn nhất qua đồ thị rồi dùng TSP có thể thay đổi miền nghiệm.
-
-**Kết luận:** thuật toán trên ma trận khoảng cách giữa k đỉnh là hợp lý khi bài cho phép các đoạn hành trình đi qua đỉnh trung gian, có thể lặp lại những đỉnh không bị hạn chế và định nghĩa ghé thăm phù hợp. Phải xác nhận những điều kiện này trước khi áp dụng.
-
-### 15.2. Chi phí của phép rút gọn
-
-Nếu dùng Dijkstra k lần trên một đồ thị thưa có trọng số không âm, chi phí tiền xử lý phụ thuộc `V,E` và cấu trúc hàng đợi, điển hình `O(k(E+V)\log V)` với cài đặt heap phổ biến. Sau đó Held–Karp tốn `O(k²2^k)`.
-
-Sự hữu ích đến từ việc **k nhỏ**, không phải vì toàn bộ đồ thị ban đầu nhỏ. Khi k đã lớn, bước TSP vẫn có độ phức tạp mũ theo k.
+If both **start and end vertices are free**, initialize `dp[1<<s][s]=0` for every `s`, or introduce a clean virtual source, and take the minimum over full masks. Never blindly reuse the fixed-start-0 formula for a free-start problem without proving validity.
 
 ---
 
-## 16. TSP có thêm ràng buộc: khi trạng thái (mask,v) chưa đủ
+## 15. Variant: Small Set of Required Waypoints in a Large Graph
 
-Bài cơ bản có **nguyên lý Markov**: phần tương lai chỉ phụ thuộc **tập đã thăm** và **đỉnh hiện tại**. Khi thêm ràng buộc mới, đôi khi phải mở rộng trạng thái.
+Many practical problems say "visit `k` mandatory waypoints" on a road network with thousands or millions of intersections. The number of **key waypoints** `k` may be small even when the network has huge vertex count `V`.
 
-### 16.1. Thời gian mở cửa / khung giờ
+A conditional reduction:
 
-Nếu mỗi thành phố chỉ cho phép thăm trong một khoảng thời gian, hai đường đi đến cùng `(mask,v)` nhưng **thời điểm đến khác nhau** có thể có tập lựa chọn tiếp theo khác nhau.
+1. Identify the `k` mandatory waypoints, including the start.
+2. Compute **all-pairs shortest paths between the key waypoints**:
+   - Dijkstra from each waypoint if edge weights are nonnegative, or
+   - Another shortest-path algorithm appropriate to graph type and weights.
+3. Build the reduced `k × k` distance matrix `dist[i][j]` between waypoints.
+4. Run Held–Karp on the **`k` waypoints** instead of all `V` vertices.
+5. Reconstruct the waypoint order, expanding each `i→j` hop into the underlying shortest path saved in step 2.
 
-Một giá trị “chi phí nhỏ nhất” duy nhất cho mỗi `(mask,v)` không luôn đủ. Có thể cần lưu thời gian, các cặp `(chi phí, thời gian)` không trội nhau, hoặc thiết kế DP tài nguyên cụ thể.
+### 15.1. Why Semantics Must Be Checked
 
-### 16.2. Sức chứa và giao hàng
+A shortest path between two waypoints **may pass through a third waypoint** or revisit intersections. Thus this reduction solves a **mandatory-waypoint tour**, which may **not be equivalent** to "visit every vertex of the original graph exactly once".
 
-Nếu người du lịch còn phải mang hàng có khối lượng thay đổi theo thứ tự ghé, trạng thái có thể cần lưu tải hiện tại, số lần nạp hoặc tài nguyên liên quan. Không thể áp dụng nguyên công thức nếu tính hợp lệ của cạnh tiếp theo phụ thuộc thông tin đã bị loại khỏi `(mask,v)`.
+If the problem requires a **simple Hamiltonian cycle on the whole original network** or forbids passing through waypoints out of sequence, substituting shortest-path distances changes the feasible solution space.
 
-### 16.3. Phải thăm một số đỉnh trước đỉnh khác
+**Conclusion:** running TSP on a waypoint distance matrix is valid when hops may traverse intermediate vertices, unrestricted vertices may be revisited, and visiting semantics allow it. Verify those conditions before applying the reduction.
 
-Ví dụ đỉnh a phải được thăm **trước** b. Khi chuyển sang b, kiểm tra bit của a đã bật chưa. Nếu ràng buộc chỉ là **quan hệ thứ tự đã thăm** và không thêm một đại lượng tài nguyên nào khác, có thể giữ nguyên `dp[mask][v]` và chỉ **lọc chuyển trạng thái** hợp lệ.
+### 15.2. Cost of the Reduction
 
-### 16.4. Chỉ cần thăm một tập con không bắt buộc
+Running Dijkstra `k` times on a sparse nonnegative graph costs `O(k(E+V)\log V)` with a standard binary heap. Held–Karp then takes `O(k²2^k)`.
 
-Nếu một số đỉnh là tùy chọn và có thưởng/phạt khi ghé, hoặc chỉ được chọn đúng r đỉnh trong n, hàm mục tiêu và điều kiện kết thúc thay đổi. Có thể vẫn dùng bitmask DP nhưng phải phát biểu lại tập trạng thái, giá trị khởi tạo và cách kết thúc; không mặc định `FULL` luôn là điều kiện dừng.
-
-### 16.5. K đỉnh là điểm bắt buộc, còn các điểm khác không bắt buộc
-
-Đây có thể là một biến thể thích hợp cho tiền xử lý khoảng cách như mục 15, nhưng phải hiểu rõ việc **đi qua** khác với **ghé thăm theo lịch**. Một lời giải tối ưu trên đồ thị rút gọn không tự bảo đảm cùng đường đi hợp lệ dưới mọi ràng buộc của bài toán gốc.
+The speedup comes from **`k` being small**, not from the original graph being small. If `k` itself is large, the TSP step remains exponential in `k`.
 
 ---
 
-## 17. Khi n lớn: dùng gì thay Held–Karp?
+## 16. Constrained TSP: When `(mask,v)` Is Insufficient
 
-TSP tổng quát là bài toán **NP-hard**. Không có thuật toán đa thức theo n được biết cho mọi trường hợp tổng quát, nên Held–Karp cũng là một thuật toán mũ, chỉ khả thi khi n đủ nhỏ.
+The basic problem satisfies the **Markov property**: the future depends only on the **visited set** and **current vertex**. Adding extra constraints can require expanding the state.
 
-Một số hướng thay thế hoặc bổ sung:
+### 16.1. Opening Hours / Time Windows
 
-### 17.1. Vét cạn và branch-and-bound
+If each city may only be visited during a time window, two paths reaching `(mask,v)` at **different arrival times** can face different valid continuations.
 
-Với n rất nhỏ, vét cạn `(n-1)!` tour là oracle tuyệt vời cho kiểm thử. Với n lớn hơn một chút, **branch-and-bound** có thể cắt những nhánh mà cận dưới của chi phí đã không thể đánh bại tour tốt nhất hiện tại.
+A single "minimum cost" per `(mask,v)` is no longer enough. You may need to track arrival time, maintain non-dominated `(cost, time)` pairs, or design a resource-indexed DP.
 
-Hiệu quả cắt nhánh phụ thuộc rất mạnh vào dữ liệu và cận dưới được chọn; worst-case vẫn có thể tăng theo hàm mũ hoặc giai thừa.
+### 16.2. Capacity and Pickups/Deliveries
 
-### 17.2. Heuristic và local search
+If the traveler carries cargo whose weight changes across stops, the state may need current load, refill counts, or related resource dimensions. Never reuse the unaugmented recurrence when edge feasibility depends on information discarded from `(mask,v)`.
 
-Các phương án **nearest neighbor**, **2-opt**, **3-opt**, hoặc những heuristic khác có thể nhanh chóng tạo tour tốt trên nhiều bộ dữ liệu. Chúng **không có cùng bảo đảm tối ưu tuyệt đối** như Held–Karp cho TSP tổng quát.
+### 16.3. Precedence Constraints
 
-Nếu đề yêu cầu **chi phí nhỏ nhất chính xác**, không được thay bằng nearest neighbor mà không công bố rằng kết quả chỉ là heuristic.
+Suppose vertex `a` must be visited **before** `b`. When transitioning to `b`, check whether bit `a` is already set. When the constraint is purely a **visited-precedence requirement** adding no extra numeric resource, `dp[mask][v]` can stay 2D by **filtering out invalid transitions**.
 
-### 17.3. Approximation trên metric TSP
+### 16.4. Visiting an Optional Subset
 
-Trong **metric TSP**, chi phí không âm, đối xứng và thỏa **bất đẳng thức tam giác**:
+If some vertices are optional with rewards/penalties, or if exactly `r` out of `n` vertices must be chosen, both objective and termination change. Bitmask DP may still apply, but states, initialization, and termination must be reformulated; never assume `FULL` is always the stopping condition.
+
+### 16.5. `k` Mandatory Vertices, Others Optional
+
+This often fits the shortest-path reduction of Section 15, provided you carefully distinguish **passing through** from **scheduled visiting**. An optimal tour on the compressed graph does not automatically satisfy arbitrary path constraints on the original graph.
+
+---
+
+## 17. When `n` Is Large: Alternatives to Held–Karp
+
+General TSP is **NP-hard**. No polynomial-time algorithm in `n` is known for arbitrary instances, so Held–Karp is exponential and viable only for small `n`.
+
+Alternatives and complements:
+
+### 17.1. Brute Force and Branch-and-Bound
+
+For tiny `n`, brute-forcing `(n-1)!` tours makes an ideal testing oracle. For slightly larger `n`, **branch-and-bound** prunes partial tours whose lower bound already cannot beat the best tour found so far.
+
+Pruning effectiveness depends heavily on the data and lower bound; worst-case runtime can still grow exponentially or factorially.
+
+### 17.2. Heuristics and Local Search
+
+**Nearest neighbor**, **2-opt**, **3-opt**, and other heuristics quickly produce good tours on many inputs. They **carry no global optimality guarantee** for general TSP.
+
+If the problem requires the **exact minimum cost**, never substitute nearest neighbor without explicitly stating the result is heuristic.
+
+### 17.3. Approximation for Metric TSP
+
+In **metric TSP**, costs are nonnegative, symmetric, and satisfy the **triangle inequality**:
 
 \[
 w[u][v]\le w[u][x]+w[x][v].
 \]
 
-Có thể áp dụng các thuật toán xấp xỉ có bảo đảm nhất định, chẳng hạn chiến lược dựa trên MST hoặc Christofides trong điều kiện phù hợp.
+Guaranteed approximation algorithms exist, such as MST-based or Christofides-style strategies under appropriate assumptions.
 
-Nhưng với **TSP có hướng không đối xứng**, **cạnh thiếu** hoặc chi phí không thỏa bất đẳng thức tam giác, không được lấy các bảo đảm của metric TSP rồi áp dụng máy móc.
+However, for **asymmetric directed TSP**, **missing edges**, or costs violating the triangle inequality, never blindly apply metric TSP approximation guarantees.
 
-### 17.4. Chọn thuật toán từ yêu cầu
+### 17.4. Choosing an Algorithm by Requirement
 
-| Dạng yêu cầu | Hướng cân nhắc |
+| Requirement | Approach to consider |
 | --- | --- |
-| n rất nhỏ, muốn kiểm chứng | Vét cạn/backtracking |
-| n nhỏ, cần nghiệm **tối ưu chính xác** | Held–Karp bitmask DP |
-| k điểm quan trọng nhỏ trong mạng lớn | Tiền xử lý khoảng cách + Held–Karp, nếu ngữ nghĩa cho phép |
-| n lớn, chỉ cần một hành trình tương đối tốt | Heuristic / local search |
-| n lớn, cần tối ưu chính xác và có tài nguyên | Solver tối ưu chuyên dụng, cắt nhánh/cận và mô hình hóa chặt chẽ |
-| Có time windows / sức chứa / thứ tự đặc biệt | DP mở rộng hoặc phương pháp tối ưu phù hợp ràng buộc |
+| Tiny `n`, verification needed | Brute force / backtracking |
+| Small `n`, **exact optimum** needed | Held–Karp bitmask DP |
+| Small set of `k` waypoints in a large network | Shortest-path preprocessing + Held–Karp, if semantics permit |
+| Large `n`, decent tour suffices | Heuristics / local search |
+| Large `n`, exact optimum needed with solver budget | Specialized exact solver, branch-and-bound, tight modeling |
+| Time windows / capacity / special ordering | Augmented DP or constraint-specific optimization |
 
-Độ khó của thuật toán phải được đánh giá theo **số đỉnh thực sự được đưa vào trạng thái tập con**, cùng các ràng buộc và tính chất ma trận chi phí.
-
----
-
-## 18. Quy trình giải một bài TSP bằng bitmask DP
-
-Khi gặp một đề bài “người du lịch” hoặc “thăm tất cả các đỉnh”, hãy làm theo checklist:
-
-1. **Hành trình phải quay về điểm đầu không?** Nếu có, đó là tour; nếu không, dùng biến thể đường đi.
-2. **Phải thăm mỗi đỉnh đúng một lần hay chỉ cần ghé qua tất cả điểm bắt buộc?** Hai bài khác nhau nếu cho phép đi qua các đỉnh trung gian nhiều lần.
-3. **Đồ thị có hướng hay vô hướng?** Không giả định `w[u][v]=w[v][u]` khi đề không nói.
-4. **Cạnh có thể thiếu không?** Phải có sentinel hoặc cấu trúc riêng cho cạnh không tồn tại.
-5. **Số đỉnh n lớn cỡ nào?** Ước lượng `n2^n` ô bộ nhớ **trước khi cấp phát**.
-6. **Chọn điểm đầu:** cố định 0 nếu giải tour và có thể xoay chu trình; hoặc dùng điểm đầu do đề ấn định.
-7. **Chốt trạng thái:** `dp[mask][last]` và ý nghĩa của mask.
-8. **Khởi tạo:** `dp[1][0]=0`; các trạng thái khác `INF`.
-9. **Chuyển:** chỉ sang **đỉnh chưa thăm**, không quay về 0 sớm; kiểm tra cạnh hợp lệ và tổng chi phí.
-10. **Kết thúc:** lấy min trên đỉnh cuối và **cạnh quay về 0**.
-11. **Nếu cần tour:** lưu parent khi cải thiện trạng thái và truy ngược từ `(FULL,last)`.
-12. **Kiểm thử:** đồ thị nhỏ đối xứng, không đối xứng, thiếu cạnh, cạnh 0, n=1/n=2, nhiều nghiệm tối ưu.
-13. **Đối chiếu:** trên n rất nhỏ, so với brute-force và kiểm tra mọi điều kiện Hamilton.
-14. **Kiểm soát giới hạn:** không cố cấp phát `2^n` trạng thái khi n vượt giới hạn RAM.
+Evaluate difficulty by the **number of vertices entering the subset state**, alongside constraints and cost-matrix properties.
 
 ---
 
-## 19. Bài tập tự kiểm tra
+## 18. Checklist for Solving a TSP Problem with Bitmask DP
 
-### Bài 1 — Xác định bài toán
+When encountering a "traveling salesperson" or "visit all vertices" problem:
 
-Một đề cho n thành phố, phải xuất phát từ 0, thăm tất cả các thành phố rồi kết thúc tại bất kỳ thành phố nào. Đây đã phải là TSP chu trình chưa? Điều kiện kết thúc DP khác gì?
+1. **Must the route return to the start?** If yes, tour; if no, path variant.
+2. **Must every vertex be visited once, or only mandatory stops?** Allowing intermediate revisits changes the problem.
+3. **Directed or undirected?** Never assume `w[u][v]=w[v][u]` unless stated.
+4. **Can edges be missing?** Reserve a sentinel or structure for nonexistent edges.
+5. **How large is `n`?** Estimate `n2^n` table cells **before allocating**.
+6. **Choose start vertex:** fix 0 for cyclic tours if rotation-invariant, or use the specified start.
+7. **Define state:** `dp[mask][last]` and mask semantics.
+8. **Initialize:** `dp[1][0]=0`; all others `INF`.
+9. **Transition:** move only to **unvisited** vertices, never back to 0 early; check edge existence and cost bounds.
+10. **Finish:** take minimum over ending vertices plus **return edge to 0**.
+11. **If route is needed:** store `parent` on strict improvement and backtrack from `(FULL,last)`.
+12. **Test:** small symmetric, asymmetric, missing edges, 0-weight edges, `n=1/n=2`, tied optima.
+13. **Cross-check:** on tiny `n`, compare with brute force and verify all Hamiltonian tour conditions.
+14. **Respect limits:** never allocate `2^n` states beyond RAM capacity.
 
-### Bài 2 — Mã hóa tập bằng bitmask
+---
 
-Với n=5, mask biểu diễn tập `{0,2,4}` là số nhị phân nào và giá trị thập phân bao nhiêu? Sau khi thêm đỉnh 3, mask mới là gì? Kiểm tra đỉnh 1 chưa thăm bằng biểu thức nào?
+## 19. Self-Check Exercises
 
-### Bài 3 — Công thức chuyển
+### Exercise 1 — Problem Classification
 
-Viết ý nghĩa `dp[mask][v]` và công thức chuyển khi thêm đỉnh `next` chưa thăm. Vì sao đỉnh 0 không được thêm lần nữa trước khi có đầy đủ tập đã thăm?
+A problem gives `n` cities, requires starting at 0, visiting all cities, and ending at any city. Is this a TSP cycle? How does DP termination differ?
 
-### Bài 4 — Vết bốn thành phố
+### Exercise 2 — Bitmask Encoding
 
-Với ma trận ở mục 2, hãy tính `dp[0001][0]`, `dp[0101][2]`, `dp[1101][3]`, `dp[1111][1]` và tổng tour khi quay từ đỉnh 1 về 0.
+For `n=5`, what binary and decimal value represent `{0,2,4}`? After adding vertex 3, what is the new mask? What expression checks if vertex 1 is unvisited?
 
-### Bài 5 — Truy vết parent
+### Exercise 3 — Transitions
 
-Giả sử `parent[1111][1]=3`, `parent[1101][3]=2`, `parent[0101][2]=0`. Hãy viết tour đầy đủ và tính tổng chi phí.
+State the meaning of `dp[mask][v]` and the transition when adding an unvisited vertex `next`. Why cannot vertex 0 be added again before all vertices are visited?
 
-### Bài 6 — Cạnh thiếu
+### Exercise 4 — Four-City Trace
 
-Đồ thị có cạnh `0→1` chi phí 2, `1→2` chi phí 3, nhưng không có cạnh `2→0`, và không có các cạnh khác giữa ba đỉnh. Có Hamiltonian path bắt đầu 0 không? Có TSP tour không?
+Using the matrix in Section 2, compute `dp[0001][0]`, `dp[0101][2]`, `dp[1101][3]`, `dp[1111][1]`, and the tour total returning from 1 to 0.
 
-### Bài 7 — Đồ thị có hướng
+### Exercise 5 — Parent Backtracking
 
-Với ma trận:
+Suppose `parent[1111][1]=3`, `parent[1101][3]=2`, `parent[0101][2]=0`. Write out the complete tour and its total cost.
+
+### Exercise 6 — Missing Edges
+
+A graph has edges `0→1` (cost 2) and `1→2` (cost 3), no edge `2→0`, and no other edges among the three vertices. Does a Hamiltonian path from 0 exist? Does a TSP tour exist?
+
+### Exercise 7 — Directed Graph
+
+Given matrix:
 
 ```text
 [ [0,3,8,5],
@@ -1270,55 +1270,55 @@ Với ma trận:
   [6,5,3,0] ]
 ```
 
-Kiểm tra chi phí của tour `0→3→1→2→0`. Có được giả định tour đảo chiều cũng cùng chi phí không?
+Compute the cost of tour `0→3→1→2→0`. May we assume the reversed tour has the same cost?
 
-### Bài 8 — Độ phức tạp
+### Exercise 8 — Complexity
 
-Với n=20, có bao nhiêu mask và bao nhiêu ô `dp[mask][v]` nếu cấp phát bảng đầy đủ? Ước lượng riêng byte cho mảng long và mảng int parent, chưa tính overhead Java.
+For `n=20`, how many masks and how many `dp[mask][v]` cells exist in a full table? Estimate raw bytes for the `long` DP array and `int` parent array, excluding Java overhead.
 
-### Bài 9 — Đếm tour và tối ưu tour
+### Exercise 9 — Counting Tours vs. Optimizing
 
-Với bốn thành phố và điểm bắt đầu cố định, có bao nhiêu hoán vị cần xét khi vét cạn TSP có hướng? Nếu hai tour cùng chi phí thấp nhất, có cần lưu cả hai khi đề chỉ yêu cầu một tour tối ưu?
+With four cities and fixed start, how many permutations are checked by directed brute-force TSP? If two tours tie for minimum cost, must both be stored when only one optimal tour is requested?
 
-### Bài 10 — Tìm lỗi
+### Exercise 10 — Spot the Bug
 
-Một đoạn mã trả `min_v dp[FULL][v]` và gọi đó là chi phí TSP chu trình. Lỗi ở đâu? Hãy sửa công thức kết thúc.
+Code returns `min_v dp[FULL][v]` and claims it is the TSP cycle cost. What is wrong? Fix the closing formula.
 
-### Bài 11 — Giới hạn trạng thái
+### Exercise 11 — State Limits
 
-Một lập trình viên dùng `int mask` với `n=32` và cấp phát `long[1 << n][n]`. Hãy chỉ ra ít nhất hai vấn đề độc lập của thiết kế này.
+A developer uses `int mask` with `n=32` and allocates `long[1 << n][n]`. Point out at least two independent bugs in this design.
 
-### Bài 12 — Đồ thị lớn, ít điểm quan trọng
+### Exercise 12 — Large Graph, Few Waypoints
 
-Một mạng đường có 10.000 giao lộ nhưng chỉ có 12 điểm bắt buộc. Khi nào có thể tính khoảng cách ngắn nhất giữa 12 điểm rồi áp dụng Held–Karp? Khi nào phép rút gọn đó có thể làm sai điều kiện “thăm đúng một lần”?
+A road network has 10,000 intersections but only 12 mandatory stops. When can you precompute shortest paths among the 12 stops and run Held–Karp? When could that reduction violate a "visit every vertex once" constraint?
 
-### Bài 13 — Kiểm chứng nghiệm
+### Exercise 13 — Solution Validation
 
-Hãy viết tập điều kiện kiểm tra `route` của một kết quả có `possible=true`: chiều dài mảng, đỉnh đầu/cuối, tính duy nhất các đỉnh, các cạnh hợp lệ, tổng chi phí.
+List the checks required to validate `route` when `possible=true`: array length, endpoints, vertex uniqueness, edge validity, and total cost.
 
-### Bài 14 — Biến thể ràng buộc
+### Exercise 14 — Constrained Variant
 
-Nếu mỗi thành phố có một giờ đóng cửa và thời gian đến phụ thuộc vào thứ tự đi, tại sao trạng thái `dp[mask][v]` chỉ lưu **chi phí nhỏ nhất** có thể chưa đủ? Cần giữ thêm thông tin gì?
+If each city has a closing time and arrival time depends on visit order, why might `dp[mask][v]` storing only **minimum cost** be insufficient? What extra information is needed?
 
-### Đáp án gợi ý
+### Suggested Answers
 
-1. Chưa phải tour TSP chu trình vì không yêu cầu quay về 0. Đáp án là `min_v dp[FULL][v]`, không cộng cạnh `v→0`.
-2. Mask `10101₂=21`. Thêm đỉnh 3: `11101₂=29`. Kiểm tra đỉnh 1 chưa thăm bằng `(mask & (1 << 1)) == 0`.
-3. `dp[mask][v]` là chi phí nhỏ nhất của đường đi từ 0, thăm đúng mask, kết thúc tại v. Chuyển sang `nextMask=mask|(1<<next)` và cập nhật min với `dp[mask][v]+w[v][next]` khi next chưa thăm, next≠0 và có cạnh. Quay về 0 chỉ xét sau khi thăm đủ đỉnh.
-4. `dp[0001][0]=0`; `dp[0101][2]=15`; `dp[1101][3]=45`; `dp[1111][1]=70`. Thêm `w[1][0]=10` được tổng `80`.
-5. Truy ngược `1←3←2←0`; tour `[0,2,3,1,0]` có chi phí `15+30+25+10=80`.
-6. Có đường Hamilton `0→1→2` chi phí 5, nhưng không có tour vì không quay được từ 2 về 0.
-7. Chi phí `5+5+2+1=13`. Không; ma trận có hướng không nhất thiết đối xứng.
-8. `2^{20}=1.048.576` mask, `20.971.520` ô. Mảng long cần khoảng **160 MiB**, parent int thêm **80 MiB**, chưa tính overhead.
-9. `(4-1)!=6` thứ tự. Không cần lưu cả hai nếu bài chỉ yêu cầu **một** tour tối ưu; giá trị min vẫn đúng.
-10. Thiếu chi phí cạnh quay về 0. Sửa thành `min_{v=1..n-1}(dp[FULL][v]+w[v][0])` trên các cạnh hợp lệ, với trường hợp n=1 xử lý riêng.
-11. `1<<32` không tạo `2^{32}` do quy tắc dịch bit của Java; ngoài ra kích thước bảng `2^{32}×32` là phi thực tế với RAM và giới hạn độ dài mảng Java.
-12. Có thể rút gọn nếu các đoạn giữa điểm bắt buộc được phép đi qua các giao lộ trung gian, không bị ràng buộc “mỗi đỉnh đúng một lần”. Nếu đường ngắn nhất đi qua những điểm bắt buộc ngoài thứ tự hoặc tái sử dụng đỉnh bị cấm, việc rút gọn có thể không tương đương.
-13. Route dài `n+1`; bắt đầu/kết thúc ở 0; mỗi đỉnh xuất hiện đúng một lần trong `n` vị trí đầu; mọi cạnh liên tiếp tồn tại; tổng trọng số bằng cost. Tối ưu có thể đối chiếu với brute-force khi n nhỏ.
-14. Hai đường đi cùng tập đã thăm và đỉnh cuối nhưng đến vào các giờ khác nhau có thể có cơ hội đi tiếp khác nhau. Cần lưu thời gian đến hoặc các trạng thái `(chi phí, thời gian)` không trội nhau, cùng quy tắc ràng buộc giờ mở cửa.
+1. Not a TSP cycle, because returning to 0 is not required. The answer is `min_v dp[FULL][v]`, without adding `w[v][0]`.
+2. Mask `10101₂=21`. Adding vertex 3 gives `11101₂=29`. Check vertex 1 unvisited via `(mask & (1 << 1)) == 0`.
+3. `dp[mask][v]` is the minimum cost of a path from 0 visiting `mask` and ending at `v`. Transition to `nextMask=mask|(1<<next)` updating min with `dp[mask][v]+w[v][next]` when `next` is unvisited, `next≠0`, and the edge exists. Returning to 0 happens only after visiting all vertices.
+4. `dp[0001][0]=0`; `dp[0101][2]=15`; `dp[1101][3]=45`; `dp[1111][1]=70`. Adding `w[1][0]=10` gives total `80`.
+5. Backtrack `1←3←2←0`; tour `[0,2,3,1,0]` costs `15+30+25+10=80`.
+6. Hamiltonian path `0→1→2` exists with cost 5, but no TSP tour exists because there is no return edge from 2 to 0.
+7. Cost `5+5+2+1=13`. No; directed matrices need not be symmetric.
+8. `2^{20}=1,048,576` masks, `20,971,520` cells. `long` DP uses ~**160 MiB** and `int` parent adds ~**80 MiB**, excluding JVM overhead.
+9. `(4-1)!=6` orderings. No need to store both when only **one** optimal tour is needed; minimum cost is unaffected.
+10. Missing the return edge to 0. Fix to `min_{v=1..n-1}(dp[FULL][v]+w[v][0])` over valid edges, handling `n=1` separately.
+11. `1<<32` does not yield `2^{32}` due to Java's shift rules; furthermore, a `2^{32}×32` table exceeds practical RAM and Java array length limits.
+12. Valid when segments between mandatory stops may traverse intermediate intersections without a "visit every graph vertex once" restriction. If shortest paths traverse mandatory stops out of order or forbid vertex reuse, the reduction may not be equivalent.
+13. Length `n+1`; starts and ends at 0; each vertex appears once in the first `n` positions; every consecutive edge exists; summed weights equal `cost`. Optimality can be cross-checked with brute force on small `n`.
+14. Two paths with the same visited set and endpoint arriving at different times may have different valid continuations. Store arrival time or non-dominated `(cost, time)` states alongside opening-hour checks.
 
 ---
 
-## Ghi nhớ
+## Key Takeaways
 
-**TSP trên tập đỉnh nhỏ** là ví dụ tiêu biểu của **quy hoạch động trên tập con**. Vét cạn xét tới `(n-1)!` thứ tự ghé thăm, nhưng Held–Karp gộp các hành trình có cùng **tập đỉnh đã thăm** và **đỉnh cuối** thành một trạng thái `dp[mask][v]` tốt nhất. Khởi tạo `dp[1][0]=0`, chỉ mở rộng sang đỉnh chưa thăm, rồi kết thúc bằng **cạnh quay về 0**. Thuật toán có `O(n²2^n)` thời gian, `O(n2^n)` bộ nhớ và có thể khôi phục một tour tối ưu bằng mảng `parent`. Cần xác nhận chính xác **chu trình hay đường đi**, **có hướng hay vô hướng**, **cạnh có thể thiếu**, **trọng số và sentinel**, **quy tắc n=1/n=2**, và **giới hạn bộ nhớ**. Khi tập đỉnh rất lớn, bitmask DP không khả thi; khi chỉ có một **tập điểm quan trọng nhỏ**, có thể tiền xử lý khoảng cách rồi chạy Held–Karp nếu phép biến đổi vẫn bảo toàn đúng ngữ nghĩa lộ trình.
+**TSP on small vertex sets** is the quintessential example of **subset dynamic programming**. Brute force checks up to `(n-1)!` visit orders, whereas Held–Karp merges prefixes sharing the same **visited set** and **last vertex** into one optimal `dp[mask][v]` state. Initialize `dp[1][0]=0`, extend only to unvisited vertices, and close with the **return edge to 0**. The algorithm takes `O(n²2^n)` time and `O(n2^n)` space, reconstructing an optimal tour via `parent`. Always verify **cycle vs. path**, **directed vs. undirected**, **missing edges**, **weights and sentinels**, **`n=1/n=2` conventions**, and **memory limits**. When the vertex count is huge, bitmask DP is infeasible; when only a **small set of key waypoints** matters, shortest-path preprocessing followed by Held–Karp can work if route semantics allow it.

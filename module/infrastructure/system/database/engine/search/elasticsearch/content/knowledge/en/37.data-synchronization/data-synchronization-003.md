@@ -1,44 +1,44 @@
-# Transactional outbox, CDC và luồng sự kiện cập nhật
+# Transactional Outbox, CDC, and Update Event Streams
 
-Bài học thuộc chương **Đồng bộ dữ liệu** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module hướng dẫn dùng Elasticsearch để lập chỉ mục, tìm kiếm toàn văn và phân tích dữ liệu document, từ mapping, analyzer, Query DSL và relevance scoring đến aggregation, vector search. Nội dung cũng thực hành quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và kết nối Java hoặc Spring Data Elasticsearch.
+This lesson belongs to the **Data Synchronization** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module teaches how to use Elasticsearch for document indexing, full-text search, and data analysis—from mappings, analyzers, Query DSL, and relevance scoring to aggregations and vector search. It also covers hands-on shard administration, query optimization, security, backups, and Java or Spring Data Elasticsearch integration.
 
-Khi một nghiệp vụ cập nhật dữ liệu trong cơ sở dữ liệu quan hệ và đồng thời phải cập nhật Elasticsearch, ứng dụng thường gặp bài toán dual-write: ghi database thành công nhưng ghi Elasticsearch thất bại, hoặc ngược lại. Nếu hai thao tác không nằm trong cùng một transaction phân tán được quản lý chặt chẽ, hệ thống có thể tạo ra trạng thái lệch giữa nguồn dữ liệu chuẩn và search projection.
+When a business operation updates data in a relational database and must simultaneously update Elasticsearch, applications commonly encounter the dual-write problem: writing to the database succeeds while writing to Elasticsearch fails, or vice versa. If the two operations do not participate in a tightly managed distributed transaction, the system can drift between its authoritative data source and the search projection.
 
-Transactional outbox kết hợp Change Data Capture (CDC) giải quyết phần lớn vấn đề này bằng cách ghi thay đổi nghiệp vụ và sự kiện vào cùng một database transaction, sau đó đọc sự kiện từ transaction log để chuyển qua message broker. Consumer cập nhật Elasticsearch theo cách idempotent, có kiểm soát thứ tự và có khả năng replay khi cần phục hồi.
+Transactional outbox combined with Change Data Capture (CDC) solves most of this problem by writing the business change and the event inside the same database transaction, then reading events from the transaction log to stream through a message broker. Consumers update Elasticsearch idempotently with ordering controls and replay capability for recovery.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích dual-write problem và vai trò của transactional outbox.
-- Thiết kế outbox table cùng event envelope có version và schema.
-- Ghi business data và outbox event trong cùng transaction.
-- Phân biệt polling publisher với CDC dựa trên transaction log.
-- Cấu hình Debezium Outbox Event Router và Kafka topic key.
-- Xây dựng consumer cập nhật Elasticsearch bằng Bulk API.
-- Xử lý duplicate, retry, out-of-order event và version conflict.
-- Thiết kế delete/tombstone, dead-letter queue và replay.
-- Theo dõi replication lag, Kafka lag và projection lag.
-- Rebuild index từ snapshot kết hợp CDC mà không mất thay đổi.
-- Vận hành schema evolution, retention, bảo mật và reconciliation.
+- Explain the dual-write problem and the role of a transactional outbox.
+- Design an outbox table and a versioned, schema-aware event envelope.
+- Write business data and outbox events in the same transaction.
+- Distinguish polling publishers from transaction-log-based CDC.
+- Configure the Debezium Outbox Event Router and Kafka topic keys.
+- Build a consumer that updates Elasticsearch via the Bulk API.
+- Handle duplicates, retries, out-of-order events, and version conflicts.
+- Design deletes/tombstones, dead-letter queues, and replay flows.
+- Monitor replication lag, Kafka lag, and projection lag.
+- Rebuild indexes from snapshots combined with CDC without losing changes.
+- Operate schema evolution, retention, security, and reconciliation.
 
-## 1. Bài toán đồng bộ database và Elasticsearch
+## 1. The Database and Elasticsearch Synchronization Problem
 
-### 1.1. Database là nguồn dữ liệu chuẩn
+### 1.1. The Database as the System of Record
 
-Trong nhiều hệ thống, PostgreSQL hoặc MySQL quản lý giao dịch và ràng buộc nghiệp vụ. Elasticsearch giữ một projection được tối ưu cho tìm kiếm, lọc, sort và aggregation.
+In many systems, PostgreSQL or MySQL manages transactions and business constraints. Elasticsearch holds a projection optimized for searching, filtering, sorting, and aggregation.
 
-Ví dụ khi đơn hàng chuyển sang trạng thái PAID, hệ thống cần:
+For instance, when an order transitions to `PAID`, the system needs to:
 
-1. Cập nhật trạng thái đơn hàng trong database.
-2. Cập nhật projection đơn hàng trong Elasticsearch.
-3. Có thể phát thông báo cho billing, analytics hoặc notification service.
+1. Update the order status in the database.
+2. Update the order projection in Elasticsearch.
+3. Optionally notify billing, analytics, or notification services.
 
-Database thường là source of truth. Elasticsearch là read model có thể tái tạo từ dữ liệu chuẩn và luồng sự kiện.
+The database is typically the source of truth. Elasticsearch is a read model that can be rebuilt from authoritative data and the event stream.
 
-### 1.2. Dual-write tạo ra khoảng hở lỗi
+### 1.2. Dual-Write Creates a Failure Gap
 
-Một đoạn code đơn giản có thể ghi hai hệ thống:
+A simple piece of code might write to both systems:
 
 ```java
 @Transactional
@@ -55,20 +55,20 @@ public void markOrderPaid(String orderId) {
 }
 ```
 
-Annotation Transactional thường chỉ điều khiển transaction của database được cấu hình với transaction manager đó. Elasticsearch không tự tham gia cùng transaction quan hệ. Nếu database commit nhưng request Elasticsearch timeout, hai nơi lệch nhau. Nếu ghi Elasticsearch trước rồi database rollback, search projection có thể hiển thị trạng thái chưa từng được commit.
+The `@Transactional` annotation normally controls only the database transaction configured with that transaction manager. Elasticsearch does not automatically join the relational transaction. If the database commits while the Elasticsearch request times out, the two diverge. If Elasticsearch is written first and the database rolls back, the search projection can display a state that was never committed.
 
-Các tình huống thường gặp:
+Common scenarios:
 
-| Thời điểm lỗi | Database | Elasticsearch | Hệ quả |
+| Failure Point | Database | Elasticsearch | Consequence |
 |---|---|---|---|
-| DB commit, ES timeout | Đã cập nhật | Chưa cập nhật | Search dữ liệu cũ |
-| ES ghi thành công, DB rollback | Không cập nhật | Đã cập nhật | Search hiển thị trạng thái ma |
-| Ứng dụng crash giữa hai lệnh | Có thể đã commit | Không rõ | Không biết chắc phải retry phần nào |
-| Retry cả nghiệp vụ | Có thể ghi lặp | Có thể ghi lặp | Duplicate event hoặc side effect |
+| DB commits, ES times out | Updated | Not updated | Search serves stale data |
+| ES write succeeds, DB rolls back | Not updated | Updated | Search shows phantom state |
+| App crashes between calls | Possibly committed | Unknown | Unclear which part must be retried |
+| Retrying whole operation | May double-write | May double-write | Duplicate events or side effects |
 
-Một distributed transaction có thể phối hợp nhiều resource nếu tất cả tham gia cùng protocol, nhưng Elasticsearch và nhiều message broker không phải lúc nào cũng phù hợp với mô hình XA/2PC. Outbox tránh yêu cầu một transaction bao trùm database, broker và search engine.
+A distributed transaction can coordinate multiple resources if all participate in the same protocol, yet Elasticsearch and many message brokers are not always well-suited to XA/2PC models. An outbox avoids requiring a single transaction spanning the database, broker, and search engine.
 
-### 1.3. Luồng tổng thể
+### 1.3. Overall Flow
 
 ```mermaid
 flowchart LR
@@ -84,33 +84,33 @@ flowchart LR
     I -.-> F
 ```
 
-Database commit là ranh giới nguyên tử của business update và outbox record. CDC đọc transaction log đã commit rồi chuyển sự kiện sang Kafka. Consumer xây dựng projection trong Elasticsearch.
+The database commit forms the atomic boundary for both the business update and the outbox record. CDC reads the committed transaction log and forwards events to Kafka. The consumer builds the projection in Elasticsearch.
 
-## 2. Transactional outbox hoạt động thế nào?
+## 2. How Does Transactional Outbox Work?
 
-### 2.1. Ý tưởng cốt lõi
+### 2.1. Core Idea
 
-Thay vì ghi trực tiếp sang Elasticsearch trong transaction nghiệp vụ, ứng dụng ghi một outbox event vào cùng database transaction với thay đổi domain.
+Instead of writing directly to Elasticsearch inside the business transaction, the application inserts an outbox event within the same database transaction as the domain change.
 
-Nếu transaction rollback, cả business row và outbox row đều rollback. Nếu transaction commit, cả hai cùng tồn tại và CDC có thể đọc event sau đó.
+If the transaction rolls back, both the business row and the outbox row roll back. If the transaction commits, both persist and CDC can read the event afterward.
 
-Outbox không làm database và Elasticsearch trở thành một transaction nguyên tử. Nó tạo một nguồn sự kiện bền vững để hệ thống có thể chuyển tiếp và retry cho đến khi projection được cập nhật.
+An outbox does not turn the database and Elasticsearch into one atomic transaction. Instead, it creates a durable event source so the system can forward and retry until the projection is updated.
 
-### 2.2. Outbox event là sự kiện nghiệp vụ
+### 2.2. Outbox Events Are Business Events
 
-Nên ghi event thể hiện điều gì đã xảy ra, ví dụ:
+Record events expressing what occurred, such as:
 
-- OrderPlaced.
-- OrderPaid.
-- OrderAddressChanged.
-- ProductPriceChanged.
-- CustomerDeactivated.
+- `OrderPlaced`.
+- `OrderPaid`.
+- `OrderAddressChanged`.
+- `ProductPriceChanged`.
+- `CustomerDeactivated`.
 
-Tránh chỉ phát một thông báo chung chung như RowUpdated nếu consumer phải tự suy luận ý nghĩa nghiệp vụ từ cấu trúc bảng.
+Avoid emitting generic notices like `RowUpdated` if consumers must infer business meaning from table schemas.
 
-Event contract nên có đủ metadata để consumer xác định entity, thứ tự và cách diễn giải payload.
+The event contract should contain sufficient metadata for consumers to identify the entity, ordering, and payload interpretation.
 
-Một envelope thường có dạng:
+A typical envelope looks like:
 
 ```json
 {
@@ -131,35 +131,35 @@ Một envelope thường có dạng:
 }
 ```
 
-Các trường quan trọng:
+Key fields:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| eventId | ID duy nhất để deduplicate và truy vết |
-| eventType | Tên sự kiện nghiệp vụ |
-| aggregateType | Loại thực thể phát sinh sự kiện |
-| aggregateId | Khóa thực thể, thường dùng làm Kafka key |
-| aggregateVersion | Version tăng đơn điệu theo aggregate |
-| occurredAt | Thời điểm nghiệp vụ xảy ra |
-| schemaVersion | Phiên bản event contract |
-| payload | Dữ liệu consumer cần để cập nhật projection |
+| `eventId` | Unique ID for deduplication and tracing |
+| `eventType` | Business event name |
+| `aggregateType` | Type of entity emitting the event |
+| `aggregateId` | Entity key, commonly used as the Kafka key |
+| `aggregateVersion` | Monotonically increasing version per aggregate |
+| `occurredAt` | Timestamp when the business event occurred |
+| `schemaVersion` | Event contract version |
+| `payload` | Data consumers need to update projections |
 
-Không dùng timestamp làm version nếu hai event có thể cùng timestamp hoặc đồng hồ nguồn không đồng bộ. Aggregate version hoặc sequence do database/domain quản lý phù hợp hơn để kiểm soát thứ tự.
+Do not use timestamps as versions if two events can share a timestamp or source clocks are unsynchronized. An aggregate version or sequence managed by the database/domain is better suited for ordering control.
 
-### 2.3. Event đầy đủ hay event tham chiếu?
+### 2.3. Full-State Events vs. Reference Events
 
-Có hai cách phổ biến:
+Two common patterns:
 
-- **Event mang dữ liệu cần thiết:** payload chứa snapshot của phần dữ liệu mà consumer cần để tạo projection. Consumer không phải gọi ngược database.
-- **Event chỉ mang ID:** consumer nhận ID rồi đọc lại entity từ source. Cách này giảm kích thước message nhưng có thể đọc trạng thái mới hơn event đang xử lý, làm mất ý nghĩa của thứ tự sự kiện.
+- **Data-carrying events:** The payload holds a snapshot of the data consumers need to build the projection. Consumers do not need to call back to the database.
+- **ID-only events:** Consumers receive the ID and query the entity back from the source. This reduces message size, but consumers may read a state newer than the event being processed, defeating event ordering.
 
-Với projection cập nhật theo event, payload đủ dữ liệu thường giúp xử lý độc lập và replay ổn định hơn. Tuy nhiên, không nên đưa toàn bộ row hoặc thông tin nhạy cảm vào message nếu consumer không cần.
+For event-driven projections, carrying sufficient payload data generally enables more independent processing and deterministic replays. However, avoid stuffing entire rows or sensitive fields into messages when consumers do not need them.
 
-## 3. Thiết kế outbox table
+## 3. Designing the Outbox Table
 
-### 3.1. Schema PostgreSQL mẫu
+### 3.1. Sample PostgreSQL Schema
 
-Debezium Outbox Event Router có convention cho các cột như id, aggregatetype, aggregateid, type và payload. Có thể mở rộng bảng với aggregate version, timestamp và trace context:
+Debezium's Outbox Event Router has conventions for columns like `id`, `aggregatetype`, `aggregateid`, `type`, and `payload`. You can extend the table with aggregate version, timestamp, and trace context:
 
 ```sql
 CREATE TABLE outbox_event (
@@ -178,41 +178,41 @@ CREATE INDEX outbox_event_occurred_at_idx
     ON outbox_event (occurred_at);
 ```
 
-Các cột theo convention giúp cấu hình Outbox Event Router đơn giản. Cột bổ sung có thể được đưa vào header hoặc envelope nếu connector được cấu hình tương ứng.
+Following the conventions keeps Outbox Event Router configuration simple. Additional columns can be placed into headers or the envelope if the connector is configured accordingly.
 
-### 3.2. Quy tắc thiết kế
+### 3.2. Design Rules
 
-- `id` phải duy nhất và bất biến.
-- `aggregateid` phải ổn định; dùng cùng ID cho các event của một aggregate.
-- `aggregatetype` xác định nhóm topic hoặc routing rule.
-- `type` mô tả event.
-- `payload` phải tuân theo event schema đã công bố.
-- `aggregate_version` tăng đơn điệu trong phạm vi aggregate.
-- Event đã commit không được sửa nội dung.
-- Outbox event chỉ được insert; tránh update row sau khi CDC đã phát.
-- Retention/cleanup phải tính đến connector lag và khả năng replay.
+- `id` must be unique and immutable.
+- `aggregateid` must be stable; use the same ID across events for an aggregate.
+- `aggregatetype` determines the topic group or routing rule.
+- `type` describes the event.
+- `payload` must conform to the published event schema.
+- `aggregate_version` increases monotonically within the aggregate.
+- Committed events must not have their contents modified.
+- Outbox events should be insert-only; avoid updating rows after CDC has emitted them.
+- Retention/cleanup must account for connector lag and replay needs.
 
-Không dùng outbox như bảng trạng thái xử lý mà liên tục update cột `published=true` nếu đang dùng Debezium Outbox Event Router. Router kỳ vọng insert event; update có thể bị cảnh báo hoặc xử lý theo cấu hình invalid operation. CDC đã theo dõi vị trí transaction log, vì vậy không cần đánh dấu từng row là published theo cách polling truyền thống.
+Do not treat the outbox as a state table where a `published=true` column is repeatedly updated if using Debezium's Outbox Event Router. The router expects event inserts; updates can trigger warnings or invalid-operation handling. CDC already tracks the transaction log position, so marking rows as published as in traditional polling is unnecessary.
 
-Outbox Event Router tự lọc các thao tác DELETE trên bảng outbox; cleanup row không được hiểu là một business delete event. Nếu consumer cần xóa Product hoặc Order khỏi projection, phải phát một event nghiệp vụ riêng như ProductDeleted trước khi cleanup outbox record.
+The Outbox Event Router automatically filters `DELETE` operations on the outbox table; row cleanup is not interpreted as a business delete event. If consumers need to delete a Product or Order from projections, emit an explicit business event such as `ProductDeleted` before cleaning up outbox records.
 
-### 3.3. Partition và retention
+### 3.3. Partitioning and Retention
 
-Outbox có thể tăng nhanh. Cần lập kế hoạch:
+The outbox can grow quickly. Plan ahead:
 
-- Index theo thời gian nếu cần cleanup hoặc tra cứu vận hành.
-- Partition theo tháng/ngày khi lượng event lớn và database hỗ trợ phù hợp.
-- Xóa dữ liệu cũ sau khoảng retention đã xác định.
-- Theo dõi dung lượng table, index và transaction log.
-- Không cleanup chỉ dựa trên tuổi row nếu connector còn lag hoặc cần replay lịch sử.
+- Add a time-based index if needed for cleanup or operational queries.
+- Partition by month/day when event volume is high and the database supports it cleanly.
+- Purge old data after the defined retention window.
+- Monitor table, index, and transaction log sizes.
+- Do not purge solely by row age if connectors are still lagging or historical replay is needed.
 
-Nếu dùng partitioned table, phải kiểm tra yêu cầu primary key/unique constraint của database và khả năng nhận diện table của connector. Đừng áp dụng partitioning trước khi đo kích thước và tốc độ tăng trưởng.
+If using partitioned tables, verify database primary-key/unique-constraint rules and connector table discovery support. Do not introduce partitioning prematurely before measuring size and growth rate.
 
-## 4. Ghi business data và outbox trong cùng transaction
+## 4. Writing Business Data and Outbox in the Same Transaction
 
-### 4.1. Ví dụ service Java/Spring
+### 4.1. Java/Spring Service Example
 
-Giả sử service cập nhật order và lưu outbox entity bằng cùng datasource và transaction manager:
+Suppose a service updates an order and saves an outbox entity using the same datasource and transaction manager:
 
 ```java
 @Service
@@ -273,15 +273,15 @@ public class OrderApplicationService {
 }
 ```
 
-Nếu serialization lỗi, exception phải làm transaction rollback. Không bắt exception rồi tiếp tục commit business update khi outbox row chưa được ghi.
+If serialization fails, the exception must roll back the transaction. Never catch the exception and commit the business update without writing the outbox row.
 
-Hai repository phải dùng cùng database transaction manager. Nếu outbox ghi vào datasource khác, atomicity giữa business row và event không còn được bảo đảm.
+Both repositories must share the same database transaction manager. If the outbox writes to a separate datasource, atomicity between the business row and the event is no longer guaranteed.
 
-Khi nhiều transaction có thể cập nhật cùng một aggregate, việc tăng version phải được bảo vệ bằng row lock, optimistic locking hoặc câu lệnh cập nhật nguyên tử. Không đọc version 6 ở hai transaction rồi để cả hai cùng phát event version 7. Nếu xảy ra lost update ở nguồn, external versioning phía Elasticsearch cũng không thể tự khôi phục thứ tự nghiệp vụ đã mất.
+When multiple transactions can update the same aggregate, version increments must be protected by row locks, optimistic locking, or atomic update statements. Never let two transactions both read version 6 and emit competing version 7 events. If a lost update occurs at the source, Elasticsearch external versioning cannot automatically restore the lost business ordering.
 
-### 4.2. Ví dụ SQL cùng transaction
+### 4.2. Same-Transaction SQL Example
 
-Có thể biểu diễn cùng ý tưởng bằng SQL:
+The same idea can be expressed in SQL:
 
 ```sql
 BEGIN;
@@ -316,92 +316,92 @@ VALUES (
 COMMIT;
 ```
 
-Trong code thực tế, payload và aggregate version nên được lấy từ kết quả cập nhật đã commit trong cùng transaction. Cần kiểm tra số row được update; nếu không có order phù hợp, không được phát OrderPaid.
+In production code, the payload and aggregate version should be retrieved from the update results within the same transaction. Verify the updated row count; if no order matched, do not emit `OrderPaid`.
 
-### 4.3. Transaction boundary và event timing
+### 4.3. Transaction Boundaries and Event Timing
 
-Outbox row chỉ xuất hiện trong transaction log sau khi transaction commit. CDC không nên phát event của transaction đã rollback.
+Outbox rows appear in the transaction log only after the transaction commits. CDC must not emit events from rolled-back transactions.
 
-Không gọi Kafka producer trực tiếp trong transaction method rồi hy vọng database rollback sẽ thu hồi message. Message broker có transaction riêng và không tự đồng bộ với database transaction.
+Do not call the Kafka producer directly inside a transactional method hoping a database rollback will retract the message. Message brokers have their own transactions and do not synchronize automatically with database transactions.
 
-## 5. Polling publisher và CDC
+## 5. Polling Publishers vs. CDC
 
-### 5.1. Polling outbox
+### 5.1. Polling Outbox
 
-Một background worker định kỳ truy vấn các row chưa được đánh dấu đã gửi, khóa theo batch, publish Kafka rồi cập nhật trạng thái.
+A background worker periodically queries unsent rows, locks a batch, publishes to Kafka, and updates the row status.
 
-Ưu điểm:
+Advantages:
 
-- Dễ triển khai với database và broker phổ biến.
-- Không cần đọc transaction log.
-- Có thể kiểm soát batch và lịch chạy.
+- Easy to implement with common databases and brokers.
+- Does not require reading the transaction log.
+- Batch size and schedule are easy to control.
 
-Nhược điểm:
+Disadvantages:
 
-- Phải quản lý lease/locking giữa nhiều worker.
-- Polling tạo query định kỳ và độ trễ theo chu kỳ.
-- Có cửa sổ lỗi giữa publish và đánh dấu đã gửi.
-- Cần xử lý duplicate và cleanup state.
+- Requires managing leases/locks across multiple workers.
+- Polling introduces periodic queries and cycle-based latency.
+- Contains a failure window between publishing and marking sent.
+- Requires duplicate handling and state cleanup.
 
-Polling publisher vẫn phải thiết kế at-least-once và idempotent. Nếu worker publish thành công nhưng crash trước khi cập nhật sent flag, event sẽ được gửi lại.
+A polling publisher must still be designed for at-least-once delivery and idempotency. If a worker publishes successfully and crashes before updating the sent flag, the event will be re-published.
 
-### 5.2. CDC đọc transaction log
+### 5.2. Transaction-Log-Based CDC
 
-Change Data Capture đọc thay đổi từ log của database thay vì quét bảng liên tục:
+Change Data Capture reads changes from the database log instead of scanning tables continuously:
 
-- PostgreSQL: logical decoding qua WAL, thường dùng plugin `pgoutput`.
+- PostgreSQL: logical decoding via WAL, typically using the `pgoutput` plugin.
 - MySQL: binlog.
-- SQL Server: transaction log/CDC mechanism.
-- Oracle: redo log hoặc cơ chế CDC tương ứng.
+- SQL Server: transaction log / CDC mechanism.
+- Oracle: redo log or corresponding CDC mechanism.
 
-Debezium là nền tảng CDC phổ biến, thường chạy qua Kafka Connect. Connector đọc transaction log, quản lý offset/LSN và phát change event lên Kafka.
+Debezium is a popular CDC platform, typically run on Kafka Connect. Connectors read transaction logs, manage offsets/LSNs, and publish change events to Kafka.
 
-### 5.3. Vì sao CDC phù hợp với outbox?
+### 5.3. Why Does CDC Fit the Outbox Pattern?
 
-CDC giúp:
+CDC provides:
 
-- Chỉ phát event từ transaction đã commit.
-- Giảm polling query vào outbox table.
-- Theo dõi thay đổi theo vị trí log.
-- Phát hiện event mới với độ trễ thấp.
-- Dễ mở rộng sang nhiều consumer độc lập qua Kafka.
+- Emission of events only from committed transactions.
+- Elimination of polling queries against the outbox table.
+- Change tracking via log positions.
+- Low-latency detection of new events.
+- Easy fan-out to multiple independent consumers through Kafka.
 
-CDC vẫn cần vận hành replication slot, log retention, connector offsets và schema evolution. Nếu connector dừng lâu, WAL/binlog có thể bị giữ lại làm database tăng dung lượng.
+CDC still requires operating replication slots, log retention, connector offsets, and schema evolution. If a connector stops for too long, WAL/binlogs may be retained and inflate database disk usage.
 
-### 5.4. CDC trực tiếp bảng nghiệp vụ hay CDC outbox?
+### 5.4. Direct Business Table CDC vs. Outbox CDC
 
-| Tiêu chí | CDC trực tiếp bảng nghiệp vụ | CDC outbox |
+| Criterion | Direct Business Table CDC | Outbox CDC |
 |---|---|---|
-| Sự kiện | Thay đổi row/column | Sự kiện nghiệp vụ có tên |
-| Coupling | Consumer phụ thuộc schema DB | Consumer phụ thuộc event contract |
-| Ý nghĩa | Insert/update/delete kỹ thuật | OrderPaid, ProductPriceChanged |
-| Join dữ liệu | Có thể cần ghép nhiều bảng | Payload có thể chứa dữ liệu cần thiết |
-| Schema evolution | Dễ ảnh hưởng consumer khi đổi bảng | Có thể version event độc lập |
-| Phù hợp | Đồng bộ row hoặc data lake | Tích hợp service và cập nhật projection |
+| Events | Row/column changes | Named business events |
+| Coupling | Consumers depend on DB schema | Consumers depend on event contract |
+| Meaning | Technical insert/update/delete | `OrderPaid`, `ProductPriceChanged` |
+| Data joining | May require joining multiple tables | Payloads can include needed data |
+| Schema evolution | Table changes easily impact consumers | Events can be versioned independently |
+| Best suited for | Row replication or data lakes | Service integration and projection updates |
 
-CDC trực tiếp có thể phù hợp khi xây dựng replica dữ liệu hoặc pipeline phân tích theo schema nguồn. Với sự kiện nghiệp vụ, outbox thường thể hiện contract rõ ràng hơn.
+Direct CDC can work well when building data replicas or analytics pipelines aligned with source schemas. For business events, an outbox generally expresses contracts more clearly.
 
 ## 6. Debezium Outbox Event Router
 
-### 6.1. Convention của Outbox Event Router
+### 6.1. Outbox Event Router Conventions
 
-Debezium Outbox Event Router (SMT) đọc change event từ outbox table và chuyển thành message có cấu trúc phù hợp.
+Debezium Outbox Event Router (SMT) reads change events from an outbox table and transforms them into structured messages.
 
-Convention phổ biến:
+Common conventions:
 
-| Cột | Ý nghĩa trong message |
+| Column | Role in Message |
 |---|---|
-| id | Event ID, thường được đưa vào header `id` |
-| aggregatetype | Dùng để định tuyến topic |
-| aggregateid | Kafka message key |
-| type | Event type |
-| payload | Message value hoặc phần payload của envelope |
+| `id` | Event ID, commonly placed in the `id` header |
+| `aggregatetype` | Used for topic routing |
+| `aggregateid` | Kafka message key |
+| `type` | Event type |
+| `payload` | Message value or payload section of the envelope |
 
-Mặc định, topic được đặt theo dạng `outbox.event.<aggregatetype>`. Kafka key dùng aggregateid giúp các event cùng aggregate đi vào cùng partition khi partitioner mặc định theo key được sử dụng. Điều này hỗ trợ giữ thứ tự trong phạm vi aggregate.
+By default, topics are named `outbox.event.<aggregatetype>`. Using `aggregateid` as the Kafka key routes events for the same aggregate to the same partition when the default key-based partitioner is used. This helps preserve per-aggregate ordering.
 
-### 6.2. Ví dụ cấu hình PostgreSQL connector
+### 6.2. Sample PostgreSQL Connector Configuration
 
-Đây là cấu hình minh họa cho Kafka Connect với Debezium PostgreSQL Connector. Các trường password, plugin version, publication, replication slot và converter phải được cấu hình theo môi trường thực tế:
+Below is an illustrative configuration for Kafka Connect with the Debezium PostgreSQL Connector. Fields such as password, plugin version, publication, replication slot, and converters must be configured for the actual environment:
 
 ```json
 {
@@ -429,60 +429,60 @@ Mặc định, topic được đặt theo dạng `outbox.event.<aggregatetype>`.
 }
 ```
 
-Đây là cấu hình mẫu, không phải file production hoàn chỉnh. Kiểm tra tên property theo phiên bản Debezium đang triển khai, Kafka Connect converter, plugin và cơ chế quản lý secret. Không commit password thật vào connector config.
+This is a sample configuration, not a complete production file. Verify property names against the deployed Debezium version, Kafka Connect converters, plugins, and secret management. Never commit real passwords into connector configs.
 
-### 6.3. Điều kiện phía PostgreSQL
+### 6.3. PostgreSQL Prerequisites
 
-Vận hành logical decoding thường cần:
+Running logical decoding typically requires:
 
 - `wal_level=logical`.
-- Số lượng `max_replication_slots` và `max_wal_senders` đủ.
-- Replication slot riêng cho connector.
-- Publication bao gồm bảng outbox.
-- Database user có quyền đọc schema/table và quyền replication phù hợp.
-- Giám sát WAL retained bởi replication slot.
+- Sufficient `max_replication_slots` and `max_wal_senders`.
+- A dedicated replication slot for the connector.
+- A publication including the outbox table.
+- A database user with schema/table read privileges and appropriate replication permissions.
+- Monitoring WAL retained by the replication slot.
 
-Replication slot giúp connector tiếp tục từ vị trí đã lưu, nhưng slot bị bỏ quên có thể giữ WAL lâu dài. Theo dõi khoảng cách giữa current WAL LSN và confirmed flush LSN, dung lượng WAL và trạng thái connector.
+Replication slots allow connectors to resume from saved positions, but abandoned slots can retain WAL indefinitely. Monitor the gap between current WAL LSN and `confirmed_flush_lsn`, WAL disk usage, and connector state.
 
-Khi bootstrap connector hoặc thay đổi offset/snapshot mode, xác định rõ cách xử lý các row outbox đã tồn tại. Kiểm thử snapshot policy trong môi trường lab và bảo đảm consumer có idempotency trước khi cho connector phát lại dữ liệu cũ.
+When bootstrapping a connector or changing offset/snapshot modes, clearly define how existing outbox rows should be handled. Test snapshot policies in a lab environment and ensure consumers are idempotent before letting a connector replay historical data.
 
-### 6.4. Topic key và thứ tự
+### 6.4. Topic Keys and Ordering
 
-Outbox Event Router mặc định dùng aggregateid làm Kafka key. Đây là lựa chọn quan trọng:
+The Outbox Event Router uses `aggregateid` as the Kafka key by default. This is an important choice:
 
-- Event của cùng aggregate thường vào cùng partition.
-- Kafka bảo đảm thứ tự trong một partition.
-- Kafka không bảo đảm thứ tự toàn cục giữa các partition.
-- Nếu key thay đổi hoặc partition count thay đổi, mapping key-to-partition có thể thay đổi theo partitioner.
+- Events for the same aggregate usually land in the same partition.
+- Kafka guarantees ordering within a single partition.
+- Kafka does not guarantee global ordering across partitions.
+- If the key or partition count changes, the key-to-partition mapping may shift depending on the partitioner.
 
-Nếu consumer cần xử lý theo thứ tự của một order, tất cả event của order đó phải có cùng key và consumer không được xử lý song song các event của cùng partition theo cách làm đảo thứ tự.
+If a consumer needs ordered processing for an order, all events for that order must share the same key and the consumer must not process records from the same partition concurrently in a way that breaks order.
 
-### 6.5. Payload và schema
+### 6.5. Payloads and Schemas
 
-Outbox Event Router có thể chuyển payload JSON, Avro hoặc format được converter hỗ trợ. Với JSONB, payload thường được truyền như JSON. Nếu dùng Avro hoặc schema registry, cần quản lý schema compatibility và serializer/converter tương ứng.
+The Outbox Event Router can emit payloads in JSON, Avro, or any format supported by converters. With `JSONB`, payloads are typically forwarded as JSON. If using Avro or a schema registry, manage schema compatibility and corresponding serializers/converters.
 
-Đặt `schemaVersion` trong event envelope hoặc dùng schema registry để consumer biết cách giải mã. Khi thêm field mới, ưu tiên thay đổi backward-compatible: consumer cũ bỏ qua field lạ và consumer mới có default hợp lý cho field vắng mặt.
+Include `schemaVersion` in the event envelope or use a schema registry so consumers know how to decode messages. When adding new fields, prefer backward-compatible changes: old consumers ignore unknown fields, and new consumers supply sensible defaults for absent fields.
 
-## 7. Consumer cập nhật Elasticsearch
+## 7. Consumers Updating Elasticsearch
 
-### 7.1. Projection consumer
+### 7.1. Projection Consumer
 
-Consumer đọc event từ Kafka, xác thực schema, chuyển payload thành document và ghi vào Elasticsearch. Một consumer thường có các bước:
+The consumer reads events from Kafka, validates schemas, transforms payloads into documents, and writes them to Elasticsearch. A typical consumer performs:
 
-1. Parse event envelope.
-2. Kiểm tra eventId, aggregateId và aggregateVersion.
-3. Kiểm tra schemaVersion/eventType được hỗ trợ.
-4. Xây dựng document projection.
-5. Ghi bằng Bulk API.
-6. Phân loại kết quả từng item.
-7. Retry lỗi tạm thời hoặc đưa poison event vào DLQ.
-8. Chỉ commit Kafka offset sau khi mọi event trước offset đó đã được xử lý an toàn.
+1. Parse the event envelope.
+2. Validate `eventId`, `aggregateId`, and `aggregateVersion`.
+3. Verify the `schemaVersion`/`eventType` is supported.
+4. Construct the projection document.
+5. Write via the Bulk API.
+6. Classify per-item results.
+7. Retry transient errors or route poison events to a DLQ.
+8. Commit Kafka offsets only after all preceding events have been safely handled.
 
-Consumer nên tách logic xử lý event khỏi transport Kafka để có thể kiểm thử bằng event fixture và replay độc lập.
+Consumers should decouple event-processing logic from Kafka transport so it can be unit-tested with event fixtures and replayed independently.
 
-### 7.2. Dùng aggregateId làm Elasticsearch _id
+### 7.2. Using `aggregateId` as Elasticsearch `_id`
 
-Với projection đại diện cho trạng thái hiện tại của một order, dùng aggregateId làm `_id`:
+For a projection representing an order's current state, use `aggregateId` as `_id`:
 
 ```http
 POST /_bulk?require_alias=true
@@ -490,13 +490,13 @@ POST /_bulk?require_alias=true
 {"orderId":"ORD-1001","status":"PAID","total":1250000,"aggregateVersion":7,"updatedAt":"2026-11-29T10:15:30Z"}
 ```
 
-Dùng cùng `_id` khiến event lặp không tạo nhiều document. `require_alias=true` yêu cầu action nhắm qua alias; nhờ đó producer không ghi nhầm vào physical index trong quá trình rollover hoặc rebuild.
+Using the same `_id` prevents duplicate events from creating multiple documents. `require_alias=true` ensures actions target an alias, preventing producers from accidentally writing to physical indexes during rollovers or rebuilds.
 
-Nếu muốn lưu event history thay vì trạng thái hiện tại, `_id` nên là eventId hoặc một khóa duy nhất cho event. Chọn document identity theo mục đích projection.
+If storing event history instead of current state, `_id` should be `eventId` or another unique key per event. Choose document identity according to the projection's purpose.
 
-### 7.3. Bulk API và kết quả từng item
+### 7.3. Bulk API and Per-Item Results
 
-Bulk API giảm round-trip và phù hợp với consumer xử lý batch. Tuy nhiên, HTTP response thành công không có nghĩa mọi item đều thành công. Consumer phải đọc `errors` và kết quả từng item.
+The Bulk API reduces round-trips and suits batch-processing consumers. However, a successful HTTP response does not mean all items succeeded. The consumer must inspect `errors` and each item's outcome.
 
 ```http
 POST /_bulk?require_alias=true
@@ -506,42 +506,42 @@ POST /_bulk?require_alias=true
 {"orderId":"ORD-1002","status":"SHIPPED","aggregateVersion":4}
 ```
 
-Phân loại lỗi:
+Error classification:
 
-| Lỗi item | Hướng xử lý |
+| Item Result | Handling |
 |---|---|
-| 2xx created/updated | Đã xử lý |
-| 409 version conflict | Có thể là event cũ hoặc duplicate; kiểm tra version/ordering |
-| 429 rejected execution | Retry có backoff và giới hạn concurrency |
-| 5xx/transient unavailable | Retry có giới hạn, giữ offset chưa commit |
-| 400 mapping/parsing | Poison event; đưa DLQ và cảnh báo |
-| 401/403 | Lỗi cấu hình credential/privilege; dừng hoặc mở circuit |
+| `2xx` created/updated | Processed |
+| `409` version conflict | Likely stale event or duplicate; check version/ordering |
+| `429` rejected execution | Retry with backoff and limit concurrency |
+| `5xx`/transient unavailable | Bounded retries, hold offset uncommitted |
+| `400` mapping/parsing | Poison event; route to DLQ and alert |
+| `401/403` | Credential/privilege misconfiguration; stop or open circuit |
 
-Không retry vô hạn lỗi mapping hoặc schema. Một poison event không được làm mất dữ liệu; phải lưu đủ event, topic, partition, offset, key, headers, exception và số lần retry trong DLQ.
+Never infinitely retry mapping or schema errors. A poison event must not lose data; store the full event, topic, partition, offset, key, headers, exception, and retry count in the DLQ.
 
-## 8. Idempotency và duplicate delivery
+## 8. Idempotency and Duplicate Delivery
 
-### 8.1. Vì sao duplicate là bình thường?
+### 8.1. Why Are Duplicates Normal?
 
-Consumer có thể ghi Elasticsearch thành công rồi crash trước khi commit Kafka offset. Khi restart, Kafka phát lại event đó. Đây là hành vi bình thường của at-least-once processing.
+A consumer may write to Elasticsearch successfully and crash before committing the Kafka offset. On restart, Kafka redelivers that event. This is normal behavior under at-least-once processing.
 
-Không thể mặc định có exactly-once end-to-end giữa database, Kafka và Elasticsearch chỉ vì bật Kafka idempotent producer hoặc transaction. Các hệ thống có transaction boundary riêng.
+You cannot assume end-to-end exactly-once semantics across the database, Kafka, and Elasticsearch merely by enabling Kafka's idempotent producer or transactions. Each system has its own transaction boundary.
 
-### 8.2. Idempotent projection
+### 8.2. Idempotent Projections
 
-Một projection consumer nên:
+A projection consumer should:
 
-- Dùng document ID ổn định.
-- Ghi kết quả theo kiểu thay thế trạng thái có thể lặp lại.
-- Dùng aggregateVersion để loại event cũ.
-- Deduplicate eventId nếu event tạo side effect ngoài Elasticsearch.
-- Chỉ commit offset sau khi Elasticsearch xác nhận ghi thành công hoặc event được phân loại là duplicate/stale hợp lệ.
+- Use a stable document ID.
+- Write results using repeatable state-replacement semantics.
+- Use `aggregateVersion` to drop older events.
+- Deduplicate by `eventId` if the event triggers side effects outside Elasticsearch.
+- Commit offsets only after Elasticsearch confirms writes or events are classified as valid duplicates/stale.
 
-Nếu cùng một event được xử lý nhiều lần, kết quả projection cuối cùng phải giống nhau.
+If the same event is processed multiple times, the final projection state must remain identical.
 
-### 8.3. External versioning
+### 8.3. External Versioning
 
-Elasticsearch hỗ trợ external versioning trên thao tác index/delete. Với `version_type=external`, document chỉ được ghi khi version từ event lớn hơn version hiện tại. Điều này giúp event cũ đến sau không ghi đè dữ liệu mới hơn.
+Elasticsearch supports external versioning on index and delete operations. With `version_type=external`, a document is written only when the incoming event version is greater than the current version. This prevents late-arriving old events from overwriting newer data.
 
 ```http
 PUT /orders-v1/_doc/ORD-1001?version=7&version_type=external
@@ -552,63 +552,63 @@ PUT /orders-v1/_doc/ORD-1001?version=7&version_type=external
 }
 ```
 
-Khi event version 6 đến sau version 7, Elasticsearch trả version conflict thay vì ghi đè projection mới hơn.
+When event version 6 arrives after version 7, Elasticsearch returns a version conflict instead of overwriting the newer projection.
 
-`external_gte` cho phép version bằng nhau hoặc lớn hơn. Cách này chỉ nên dùng khi cùng một version luôn đại diện cho cùng payload bất biến; nếu hai payload khác nhau cùng version, lần ghi sau có thể ghi đè dữ liệu trước.
+`external_gte` accepts versions greater than or equal to the current version. This mode should only be used when the same version always represents an identical immutable payload; if two different payloads share a version, the later write will overwrite the earlier data.
 
-External versioning có ý nghĩa khi version được tạo và tăng ở nguồn dữ liệu chuẩn, không phải sequence tự tăng riêng ở từng consumer.
+External versioning is meaningful only when versions are generated and incremented at the authoritative source, not via independent consumer-side counters.
 
-### 8.4. Phân biệt stale event với conflict thật
+### 8.4. Distinguishing Stale Events from Real Conflicts
 
-Không coi mọi 409 là thành công một cách mù quáng. Có thể đọc version hiện tại hoặc đối chiếu aggregateVersion trong document:
+Do not blindly treat every 409 as success. Inspect the current version or compare `aggregateVersion` in the document:
 
-- Version đích lớn hơn event: event cũ, có thể đánh dấu stale/duplicate.
-- Version đích bằng event và eventId/payload tương ứng: duplicate.
-- Version bằng nhau nhưng payload khác: lỗi contract hoặc nguồn version.
-- Version đích thấp hơn nhưng vẫn conflict: kiểm tra request và cơ chế concurrency.
+- Destination version is greater than event version: stale event, can be marked stale/duplicate.
+- Destination version equals event version and `eventId`/payload match: duplicate.
+- Equal versions with differing payloads: contract or source version-generation bug.
+- Destination version is lower yet still conflicts: inspect the request and concurrency controls.
 
-Ghi metric cho stale event và conflict bất thường để phát hiện producer tạo version sai.
+Emit metrics for stale events and unexpected conflicts to catch producers generating invalid versions.
 
-## 9. Thứ tự sự kiện và cập nhật ngoài thứ tự
+## 9. Event Ordering and Out-of-Order Updates
 
-### 9.1. Kafka ordering chỉ theo partition
+### 9.1. Kafka Ordering Is Per-Partition Only
 
-Kafka giữ thứ tự record trong một partition. Nếu cùng aggregateId luôn dùng cùng key, các event của aggregate đó được đưa vào cùng partition.
+Kafka preserves record order within a single partition. If the same `aggregateId` is always used as the key, events for that aggregate land in the same partition.
 
-Tuy vậy, thứ tự vẫn có thể bị ảnh hưởng bởi:
+Even so, ordering can still be affected by:
 
-- Nhiều producer phát event đồng thời.
-- Consumer xử lý song song các record trong cùng partition.
-- Retry một event trong khi các event sau tiếp tục chạy.
-- Rebalance và replay.
-- Topic partition count thay đổi.
+- Multiple producers emitting events concurrently.
+- Consumers processing records within the same partition concurrently.
+- Retrying one event while subsequent events continue executing.
+- Rebalances and replays.
+- Changing topic partition counts.
 
-Vì vậy, Kafka key là một lớp hỗ trợ ordering, còn aggregateVersion là hàng rào kiểm soát thứ tự ở tầng projection.
+Therefore, Kafka keys provide one layer of ordering support, while `aggregateVersion` serves as the ordering fence at the projection layer.
 
-### 9.2. Version phải được cấp ở nguồn
+### 9.2. Versions Must Be Assigned at the Source
 
-Trong cùng transaction cập nhật aggregate, tăng version và ghi cùng version vào outbox. Ví dụ order version 7 phát OrderPaid, version 8 phát OrderShipped.
+Within the same transaction that updates the aggregate, increment the version and record that same version in the outbox. For example, order version 7 emits `OrderPaid`, and version 8 emits `OrderShipped`.
 
-Không tạo version ở consumer bằng cách cộng một đơn vị mỗi lần nhận event. Duplicate hoặc replay sẽ làm version tăng sai và không thể so sánh với thứ tự nguồn.
+Never generate versions in the consumer by incrementing by one on each received event. Duplicates or replays will skew versions and prevent comparison against source order.
 
-### 9.3. Full-state event và delta event
+### 9.3. Full-State Events vs. Delta Events
 
-- **Full-state event:** chứa snapshot trạng thái projection sau thay đổi. Nếu event mới đến trước event cũ, external versioning có thể loại event cũ.
-- **Delta event:** chỉ chứa thay đổi như tăng quantity thêm 1 hoặc cộng amount. Nếu xử lý sai thứ tự hoặc lặp event, kết quả có thể sai.
+- **Full-state events:** Contain a snapshot of projection state after the change. If a newer event arrives before an older one, external versioning drops the older event.
+- **Delta events:** Contain only incremental changes such as adding 1 to quantity or adding an amount. Processing out of order or duplicating them produces incorrect results.
 
-Với Elasticsearch search projection, full-state event thường đơn giản và dễ idempotent hơn. Delta event cần sequence, dedupe bền vững và logic áp dụng event chính xác.
+For Elasticsearch search projections, full-state events are typically simpler and easier to make idempotent. Delta events require sequence numbers, durable deduplication, and exact event application logic.
 
-## 10. Delete event và tombstone
+## 10. Delete Events and Tombstones
 
-### 10.1. Xóa thực thể trong nguồn
+### 10.1. Entity Deletion at the Source
 
-Khi order hoặc product bị xóa, cần phát event có ý nghĩa như ProductDeleted. Consumer phải xóa hoặc đánh dấu document đích.
+When an order or product is deleted, emit a meaningful event like `ProductDeleted`. The consumer must delete or mark the target document.
 
-Nếu chỉ phát event sau khi xóa row mà payload không có aggregateId/version, consumer có thể không biết document nào cần xóa. Do đó, event xóa cần giữ khóa và version của aggregate.
+If an event is emitted after deleting a row without `aggregateId`/`version` in its payload, consumers may not know which document to delete. Delete events must therefore preserve the aggregate's key and version.
 
-### 10.2. Soft-delete/tombstone document
+### 10.2. Soft-Delete / Tombstone Documents
 
-Một cách an toàn cho projection là ghi tombstone document:
+A safe projection pattern is writing a tombstone document:
 
 ```http
 PUT /products-write/_doc/PRD-1001?version=12&version_type=external
@@ -620,62 +620,62 @@ PUT /products-write/_doc/PRD-1001?version=12&version_type=external
 }
 ```
 
-Search query của ứng dụng loại document có `deleted=true`. Cách dùng `must_not term deleted:true` vẫn giữ các document cũ chưa có field deleted; nếu dùng `term deleted:false`, phải bảo đảm mọi document hiện hữu đều được backfill giá trị false. Tombstone giữ lại version để event cũ đến sau không tái tạo document đã xóa.
+Application search queries exclude documents with `deleted=true`. Using `must_not` with a `term` query on `deleted: true` still keeps older documents lacking the `deleted` field; if filtering with `term` on `deleted: false`, ensure all existing documents have been backfilled with `false`. Tombstones retain the version so late-arriving older events cannot recreate deleted documents.
 
-Có thể cleanup tombstone sau thời gian đủ dài, nhưng phải tính tới replay window, Kafka retention và snapshot/rebuild. Nếu xóa tombstone quá sớm, event cũ có thể tạo lại document.
+Tombstones can be cleaned up after a sufficiently long period, taking into account the replay window, Kafka retention, and snapshots/rebuilds. Deleting tombstones too early allows old events to recreate documents.
 
-### 10.3. Physical delete
+### 10.3. Physical Deletes
 
-Bulk API hỗ trợ delete action với version/version_type. Tuy nhiên, Elasticsearch chỉ giữ delete-version tombstone trong một khoảng thời gian cấu hình được. Sau khi thông tin xóa hết hạn, một event cũ có thể tạo lại document nếu consumer replay không còn biết version xóa.
+The Bulk API supports delete actions with `version`/`version_type`. However, Elasticsearch keeps internal delete-version tombstones only for a configurable interval. Once deletion metadata expires, an older event can recreate the document if replay consumers no longer know the deletion version.
 
-Với hệ thống có khả năng replay dài ngày, soft-delete tombstone hoặc deletion ledger bền vững thường dễ kiểm soát hơn physical delete đơn thuần.
+For systems with multi-day replay capabilities, soft-delete tombstones or a durable deletion ledger are usually easier to control than bare physical deletes.
 
-## 11. Retry, DLQ và replay
+## 11. Retries, DLQ, and Replay
 
-### 11.1. Retry theo loại lỗi
+### 11.1. Retrying by Error Category
 
-Retry có backoff cho lỗi tạm thời như 429, 502, 503 hoặc network timeout. Nên có exponential backoff, jitter và giới hạn số lần retry.
+Retry with backoff for transient errors such as 429, 502, 503, or network timeouts. Use exponential backoff, jitter, and a retry cap.
 
-Không retry liên tục:
+Do not keep retrying:
 
-- Mapping exception do field sai kiểu.
-- Event schema không hỗ trợ.
-- Document vượt giới hạn hoặc malformed.
-- Authorization failure.
-- Version conflict đã được xác định là stale.
+- Mapping exceptions caused by wrong field types.
+- Unsupported event schemas.
+- Oversized or malformed documents.
+- Authorization failures.
+- Version conflicts already identified as stale.
 
-### 11.2. Dead-letter queue
+### 11.2. Dead-Letter Queue
 
-Khi event không thể xử lý sau chính sách retry, lưu vào DLQ. Một record DLQ nên có:
+When an event cannot be processed within the retry policy, persist it to a DLQ. A DLQ record should contain:
 
-- Event envelope gốc.
-- Topic, partition, offset và Kafka key.
-- Event ID và aggregate ID/version.
-- Lỗi và stack/context cần thiết.
-- Thời điểm thất bại và retry count.
-- Consumer version và schema version.
+- Original event envelope.
+- Topic, partition, offset, and Kafka key.
+- Event ID and aggregate ID/version.
+- Error details and necessary stack/context.
+- Failure timestamp and retry count.
+- Consumer version and schema version.
 
-DLQ cần quyền truy cập, retention và quy trình sửa/replay. Payload có thể chứa dữ liệu nhạy cảm nên phải mã hóa và giới hạn quyền đọc.
+The DLQ needs access controls, retention, and a fix/replay workflow. Payloads may contain sensitive data, so encrypt and restrict read permissions.
 
-### 11.3. Replay có kiểm soát
+### 11.3. Controlled Replay
 
-Trước khi replay:
+Before replaying:
 
-1. Xác định lỗi gốc đã được sửa.
-2. Xác định event có stale hay không.
-3. Giữ nguyên eventId, aggregateId và aggregateVersion.
-4. Không phát lại bằng một version mới tự tạo.
-5. Replay theo aggregate key nếu ordering quan trọng.
-6. Theo dõi version conflict và projection lag.
-7. Đánh dấu DLQ record đã xử lý sau khi kết quả được xác minh.
+1. Verify the root error has been fixed.
+2. Determine whether the event is stale.
+3. Preserve the original `eventId`, `aggregateId`, and `aggregateVersion`.
+4. Never replay with a newly fabricated version.
+5. Replay in aggregate-key order if ordering matters.
+6. Monitor version conflicts and projection lag.
+7. Mark DLQ records processed only after verifying outcomes.
 
-Không replay toàn bộ DLQ vào production một cách đồng loạt nếu chưa ước lượng tải Elasticsearch và khả năng ảnh hưởng consumer đang chạy.
+Never blast an entire DLQ back into production simultaneously without estimating Elasticsearch load and impact on live consumers.
 
-## 12. Commit Kafka offset đúng thời điểm
+## 12. Committing Kafka Offsets at the Right Time
 
-### 12.1. Ghi ES trước, commit offset sau
+### 12.1. Write to ES First, Commit Offset Afterward
 
-Với consumer thủ công, thứ tự cơ bản:
+For manual consumers, the basic sequence is:
 
 ```text
 poll Kafka records
@@ -685,45 +685,45 @@ wait for per-item bulk results
 commit offset only after safe completion
 ```
 
-Nếu commit offset trước khi Elasticsearch xác nhận, consumer crash có thể làm event bị bỏ qua vĩnh viễn. Nếu ghi ES xong nhưng chưa commit, event có thể được phát lại; idempotency và external versioning xử lý trường hợp đó.
+If offsets are committed before Elasticsearch confirms writes, a consumer crash can permanently skip events. If ES writes complete before committing, events may be redelivered; idempotency and external versioning handle that safely.
 
-### 12.2. Xử lý batch và offset theo partition
+### 12.2. Handling Batches and Per-Partition Offsets
 
-Một poll có thể trả record từ nhiều partition. Chỉ commit offset đã xử lý liên tục theo thứ tự trong từng partition.
+A single poll can return records from multiple partitions. Only commit offsets contiguously completed in order within each partition.
 
-Nếu record offset 12 lỗi nhưng offset 13 đã ghi thành công, không commit tới 14 nếu làm như vậy sẽ bỏ qua offset 12 khi restart. Có thể tạm dừng partition, retry/DLQ record lỗi rồi tiếp tục commit theo contiguous completed offset.
+If record offset 12 fails while offset 13 succeeds, do not commit 14 if doing so would skip offset 12 on restart. Pause the partition, retry/DLQ the failed record, and then resume committing contiguous completed offsets.
 
-Nếu xử lý song song, cần giữ trạng thái completion theo partition và tránh để record sau được commit vượt qua record trước chưa hoàn tất.
+If processing concurrently, track completion state per partition so later records are never committed ahead of incomplete earlier records.
 
-### 12.3. Consumer rebalance
+### 12.3. Consumer Rebalances
 
-Khi partition được thu hồi và giao cho consumer khác:
+When a partition is revoked and assigned to another consumer:
 
-- Dừng nhận thêm công việc từ partition sắp mất.
-- Chờ hoặc hủy xử lý đang chạy theo chính sách.
-- Commit offset cuối cùng đã hoàn tất an toàn.
-- Không commit record đang còn Bulk request chưa xác nhận.
-- Bảo đảm worker mới có thể xử lý lại event chưa commit.
+- Stop accepting new work from the revoked partition.
+- Wait for or cancel in-flight work per policy.
+- Commit the last safely completed offset.
+- Never commit records belonging to unconfirmed Bulk requests.
+- Ensure the new worker can reprocess uncommitted events.
 
-Dùng cooperative rebalancing hoặc cấu hình phù hợp có thể giảm gián đoạn, nhưng không thay thế idempotent processing.
+Using cooperative rebalancing or appropriate settings reduces disruption, but does not replace idempotent processing.
 
-## 13. Rebuild Elasticsearch index từ snapshot và CDC
+## 13. Rebuilding Elasticsearch Indexes from Snapshots and CDC
 
-### 13.1. Vì sao cần rebuild?
+### 13.1. Why Rebuild?
 
-Projection có thể cần rebuild khi:
+A projection may require rebuilding when:
 
-- Mapping thay đổi không tương thích.
-- Logic transform event thay đổi.
-- Index bị hỏng hoặc dữ liệu bị xóa nhầm.
-- Cần chuyển sang shard layout mới.
-- Cần backfill field hoặc tái tính toán dữ liệu.
+- Incompatible mapping changes occur.
+- Event transformation logic changes.
+- An index is corrupted or data is accidentally deleted.
+- Changing to a new shard layout.
+- Backfilling fields or recomputing derived data.
 
-Không nên phụ thuộc vào việc replay Kafka vô thời hạn. Kafka retention có giới hạn và topic có thể không chứa toàn bộ lịch sử cần thiết.
+Do not rely on replaying Kafka indefinitely. Kafka retention is bounded, and topics may no longer contain all required history.
 
-### 13.2. Tạo index version mới
+### 13.2. Creating a New Index Version
 
-Tạo index mới với mapping, settings và lifecycle đã kiểm tra:
+Create a new index with verified mappings, settings, and lifecycle policies:
 
 ```http
 PUT /orders-v2
@@ -744,30 +744,30 @@ PUT /orders-v2
 }
 ```
 
-Consumer cần hỗ trợ destination alias hoặc cấu hình target index để có thể nạp dữ liệu vào index mới mà không sửa business service.
+Consumers should support destination aliases or configurable target indexes so data can be loaded into the new index without modifying business services.
 
-### 13.3. Đồng bộ snapshot với CDC
+### 13.3. Synchronizing Snapshots with CDC
 
-Một quy trình rebuild phải xác định ranh giới nhất quán giữa snapshot và event stream. Nếu export database trước rồi mới bật CDC, thay đổi xảy ra ở khoảng giữa có thể bị mất. Nếu replay CDC rồi ghi snapshot cũ đè lên projection mới, dữ liệu có thể lùi version.
+A rebuild process must establish a consistent boundary between the snapshot and the event stream. Exporting the database first and then starting CDC loses changes occurring in between. Replaying CDC and then letting an old snapshot overwrite the newer projection regresses versions.
 
-Một cách tiếp cận:
+One approach:
 
-1. Tạo index đích mới.
-2. Bắt đầu hoặc xác định CDC stream tại một LSN/offset có thể khôi phục.
-3. Lấy consistent snapshot của dữ liệu nguồn theo chiến lược được database/CDC connector hỗ trợ.
-4. Nạp snapshot vào index mới với aggregateVersion nguồn.
-5. Phát lại CDC sau ranh giới snapshot vào cùng index.
-6. Dùng external versioning để event có version cao hơn thắng snapshot cũ.
-7. Chờ consumer lag về mức chấp nhận được.
-8. Reconcile số lượng và dữ liệu mẫu.
-9. Swap read alias nguyên tử sang index mới.
-10. Giữ index cũ trong cửa sổ rollback.
+1. Create the new destination index.
+2. Start or establish the CDC stream at a recoverable LSN/offset.
+3. Capture a consistent snapshot of source data using the strategy supported by the database/CDC connector.
+4. Load the snapshot into the new index with source `aggregateVersion`.
+5. Replay CDC events occurring after the snapshot boundary into the same index.
+6. Use external versioning so higher-version events beat older snapshot rows.
+7. Wait for consumer lag to drop to an acceptable threshold.
+8. Reconcile counts and sample records.
+9. Atomically swap the read alias to the new index.
+10. Retain the old index during the rollback window.
 
-Debezium có cơ chế snapshot và offset riêng theo connector. Khi dùng snapshot mode, hãy hiểu rõ connector sẽ snapshot bảng nào, bắt đầu streaming ở vị trí nào và cách resume sau restart. Không tự giả định một lần export SQL thông thường đã đồng bộ với LSN.
+Debezium manages snapshots and offsets specifically per connector. When using snapshot modes, understand which tables the connector snapshots, where streaming resumes, and how restarts behave. Never assume an ordinary SQL export aligns automatically with an LSN.
 
-### 13.4. Alias cutover
+### 13.4. Alias Cutover
 
-Dùng một Update Aliases request để chuyển read alias:
+Use a single Update Aliases request to switch the read alias:
 
 ```http
 POST /_aliases
@@ -789,234 +789,234 @@ POST /_aliases
 }
 ```
 
-Alias update được áp dụng nguyên tử trong cluster metadata. Trước cutover, kiểm tra index mới đã có đủ dữ liệu và consumer có thể tiếp tục ghi đúng destination sau khi đổi alias.
+Alias updates apply atomically in cluster metadata. Before cutover, verify the new index holds complete data and consumers continue writing to the proper destination after the swap.
 
-## 14. Event schema evolution
+## 14. Event Schema Evolution
 
-### 14.1. Version hóa event
+### 14.1. Versioning Events
 
-Event schema có thể thay đổi theo thời gian. Hãy định nghĩa rõ:
+Event schemas evolve over time. Clearly define:
 
 - Event type.
 - Schema version.
 - Required/optional fields.
-- Default value.
-- Semantic meaning của từng field.
+- Default values.
+- Semantic meaning of each field.
 - Compatibility policy.
 
-Ví dụ thêm trường `paymentMethod` có thể backward-compatible nếu consumer cũ bỏ qua field lạ. Đổi `total` từ đơn vị đồng sang đơn vị xu mà không đổi tên hoặc version có thể làm consumer hiểu sai dữ liệu.
+For instance, adding a `paymentMethod` field can be backward-compatible if older consumers ignore unknown fields. Changing `total` from VND to cents without changing the name or version can cause consumers to misinterpret values.
 
-### 14.2. Consumer upcasting
+### 14.2. Consumer Upcasting
 
-Consumer có thể chuyển event schema cũ về model nội bộ hiện tại bằng upcaster:
+Consumers can translate older event schemas to the current internal model via upcasters:
 
-- Version 1 không có currency: gán default đã được định nghĩa.
-- Version 2 có currency: đọc trực tiếp.
-- Version 3 đổi cấu trúc address: chuyển sang canonical address model.
+- Version 1 lacks `currency`: assign a defined default.
+- Version 2 includes `currency`: read directly.
+- Version 3 restructures `address`: convert into the canonical address model.
 
-Không dùng suy đoán tùy tiện để chuyển dữ liệu cũ. Quy tắc upcast cần deterministic và có test fixture cho từng version.
+Do not rely on ad-hoc guesswork to transform old data. Upcasting rules must be deterministic and covered by test fixtures for every version.
 
-### 14.3. Topic và schema registry
+### 14.3. Topics and Schema Registries
 
-Với nhiều producer/consumer, schema registry giúp quản lý compatibility. Cần quyết định compatibility mode phù hợp với thứ tự triển khai producer và consumer.
+With multiple producers/consumers, a schema registry helps enforce compatibility. Decide on a compatibility mode suited to producer and consumer deployment order.
 
-Không thay đổi schema event chỉ vì mapping Elasticsearch đổi. Event contract phản ánh nghiệp vụ; projection mapping là quyết định riêng của consumer.
+Do not alter the event schema merely because Elasticsearch mappings changed. Event contracts reflect business domain events; projection mappings are purely a consumer concern.
 
-## 15. Monitoring và đo projection lag
+## 15. Monitoring and Measuring Projection Lag
 
-### 15.1. Các tầng cần quan sát
+### 15.1. Layers to Observe
 
-| Thành phần | Chỉ số |
+| Component | Metrics |
 |---|---|
 | Database | Transaction rate, outbox insert rate, WAL/binlog growth |
 | Replication slot | Retained WAL, confirmed flush LSN, slot lag |
 | Debezium | Connector/task state, source lag, snapshot progress, errors |
 | Kafka | Topic throughput, partition distribution, consumer lag |
-| Consumer | Records processed, retry, DLQ, rebalance, processing latency |
-| Elasticsearch | Bulk latency, item failures, 429, indexing pressure, cluster health |
-| Projection | Event age, source version so với destination version, missing aggregate |
+| Consumer | Records processed, retries, DLQ, rebalances, processing latency |
+| Elasticsearch | Bulk latency, item failures, 429s, indexing pressure, cluster health |
+| Projection | Event age, source vs. destination version, missing aggregates |
 
-### 15.2. Định nghĩa projection lag
+### 15.2. Defining Projection Lag
 
-Một phép đo đơn giản:
+A simple measurement:
 
 ```text
 projection_lag =
     elasticsearch_applied_at - event_occurred_at
 ```
 
-Nên đo thêm thời gian từ database commit đến Kafka publish và Kafka publish đến Elasticsearch apply. `occurredAt` có thể phản ánh thời điểm nghiệp vụ, không phải thời điểm commit; dùng CDC source timestamp hoặc commit timestamp nếu cần phân rã chính xác từng chặng.
+Also measure time from database commit to Kafka publish and from Kafka publish to Elasticsearch apply. `occurredAt` may reflect business event time rather than commit time; use CDC source timestamps or commit timestamps when decomposing per-stage lag accurately.
 
-Theo dõi percentile p50/p95/p99 thay vì chỉ trung bình. Một số aggregate có thể bị chậm lâu do poison event hoặc partition nóng dù lag trung bình vẫn thấp.
+Track p50/p95/p99 percentiles rather than averages alone. Specific aggregates may stall long behind due to poison events or hot partitions even while average lag looks low.
 
-### 15.3. Cảnh báo
+### 15.3. Alerting
 
-Thiết lập cảnh báo cho:
+Configure alerts for:
 
-- Connector task FAILED hoặc không tiến LSN.
-- Replication slot giữ WAL vượt ngưỡng.
-- Kafka consumer lag tăng liên tục.
-- DLQ rate lớn hơn 0 hoặc tăng đột biến.
-- Elasticsearch bulk 429/5xx tăng.
-- Projection lag vượt SLA.
-- Event version gap hoặc conflict bất thường.
-- Destination index bị read-only hoặc cluster red.
+- Connector task `FAILED` or LSN not advancing.
+- Replication slot retaining WAL past threshold.
+- Kafka consumer lag continuously rising.
+- DLQ rate greater than 0 or spiking sharply.
+- Elasticsearch bulk 429/5xx increases.
+- Projection lag exceeding SLA.
+- Event version gaps or abnormal conflicts.
+- Destination index becoming read-only or cluster going red.
 
-## 16. Bảo mật và quyền dữ liệu
+## 16. Security and Data Permissions
 
-- Dùng database role riêng cho ứng dụng và Debezium.
-- Cấp quyền replication và đọc bảng cần thiết ở mức tối thiểu.
-- Mã hóa kết nối database, Kafka và Elasticsearch.
-- Quản lý credential qua secret manager.
-- Không đưa password vào connector config được commit.
-- Loại bỏ hoặc token hóa PII không cần thiết trong event payload.
-- Giới hạn quyền consumer ghi vào đúng Elasticsearch alias/index.
-- Dùng `require_alias=true` khi bulk write để ngăn ghi nhầm physical index.
-- Bảo vệ DLQ vì nó chứa payload và lỗi gốc.
-- Ghi audit cho thao tác replay, rebuild và đổi alias.
+- Use separate database roles for applications and Debezium.
+- Grant least-privilege replication and table-read permissions.
+- Encrypt connections for databases, Kafka, and Elasticsearch.
+- Manage credentials via a secret manager.
+- Never include passwords in committed connector configs.
+- Strip or tokenize unnecessary PII in event payloads.
+- Restrict consumer write permissions to only the target Elasticsearch alias/index.
+- Use `require_alias=true` on bulk writes to prevent writing to physical indexes by mistake.
+- Protect the DLQ since it stores raw payloads and errors.
+- Audit replay, rebuild, and alias-switch operations.
 
-Outbox có thể chứa dữ liệu nhạy cảm được copy từ domain. Cần xác định retention, encryption at rest, quyền truy cập và quy trình xóa theo chính sách dữ liệu.
+The outbox can contain sensitive data copied from the domain. Define retention, encryption at rest, access controls, and deletion workflows per data policy.
 
-## 17. Các lựa chọn kiến trúc
+## 17. Architectural Options
 
-| Kiến trúc | Ưu điểm | Giới hạn |
+| Architecture | Pros | Limitations |
 |---|---|---|
-| App dual-write DB + ES | Dễ bắt đầu | Không nguyên tử, dễ lệch dữ liệu |
-| Transactional outbox + polling | Không cần CDC connector | Polling, locking và publish/mark race |
-| Transactional outbox + Debezium + Kafka | Durable stream, fan-out, replay, CDC offset | Nhiều thành phần cần vận hành |
-| CDC trực tiếp bảng nghiệp vụ | Tốt cho row replication/data lake | Coupling với schema DB, thiếu domain intent |
-| DB transaction + after-commit callback | Đơn giản cho tác vụ phụ | Process crash sau commit có thể mất callback nếu không có durable queue |
+| App dual-write DB + ES | Easy to start | Non-atomic, prone to data drift |
+| Transactional outbox + polling | No CDC connector needed | Polling overhead, locking, publish/mark race |
+| Transactional outbox + Debezium + Kafka | Durable stream, fan-out, replay, CDC offsets | More operational components |
+| Direct business table CDC | Good for row replication/data lakes | Coupled to DB schema, lacks domain intent |
+| DB transaction + after-commit callback | Simple for auxiliary tasks | Crash after commit loses callbacks without a durable queue |
 
-Không có lựa chọn duy nhất cho mọi hệ thống. Với nghiệp vụ cần đồng bộ đáng tin cậy và nhiều consumer, outbox + CDC thường đáng cân nhắc. Với ứng dụng nhỏ và yêu cầu đơn giản, polling outbox có thể đủ.
+No single choice fits every system. For business domains requiring reliable sync and multiple consumers, outbox + CDC is often worth considering. For smaller applications with simpler requirements, polling an outbox can suffice.
 
 ## 18. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Remediation |
 |---|---|---|
-| Business row có nhưng không có event | Outbox không cùng transaction hoặc code path bỏ qua insert | Kiểm tra transaction manager và mọi nhánh nghiệp vụ |
-| Event xuất hiện trùng | Consumer crash trước commit offset hoặc connector replay | Dùng eventId, document ID và version |
-| Event bị đảo thứ tự | Key không ổn định, nhiều partition hoặc xử lý song song | Dùng aggregateId làm key và aggregateVersion |
-| Connector không tiến LSN | Replication slot, permission hoặc task lỗi | Kiểm tra connector logs, slot và PostgreSQL |
-| WAL tăng liên tục | Slot giữ log vì connector dừng/lag | Khôi phục connector hoặc xử lý slot theo runbook |
-| Kafka lag tăng | Consumer chậm, partition nóng hoặc ES overload | Scale consumer, batch phù hợp, backpressure |
-| Bulk có HTTP 200 nhưng dữ liệu thiếu | Một số bulk item thất bại | Đọc từng item và retry/DLQ |
-| 409 version conflict tăng | Event cũ, duplicate hoặc version source sai | So sánh aggregateVersion và eventId |
-| Document bị hồi sinh sau delete | Tombstone bị xóa quá sớm hoặc delete không version-aware | Dùng soft-delete tombstone và replay policy |
-| Rebuild thiếu thay đổi | Snapshot và CDC không có boundary nhất quán | Phối hợp snapshot/LSN và replay |
-| Consumer poison event lặp mãi | Mapping hoặc schema incompatibility | DLQ, sửa contract/mapper rồi replay |
-| Alias cutover gây gián đoạn ghi | Consumer ghi physical index hoặc alias chưa có write index | Dùng alias ổn định và smoke test trước cutover |
+| Business row exists but no event | Outbox outside transaction or code path skipped insert | Inspect transaction manager and all business branches |
+| Duplicate events appear | Consumer crashed before offset commit or connector replayed | Use `eventId`, stable document ID, and versioning |
+| Events arrive out of order | Unstable key, multiple partitions, or concurrent processing | Key by `aggregateId` and enforce `aggregateVersion` |
+| Connector LSN stops advancing | Replication slot, permission, or task error | Inspect connector logs, slot, and PostgreSQL |
+| WAL grows continuously | Slot holding logs while connector stopped/lagging | Restore connector or handle slot per runbook |
+| Kafka lag grows | Slow consumer, hot partition, or ES overload | Scale consumers, tune batches, apply backpressure |
+| Bulk returns HTTP 200 yet data missing | Individual bulk items failed | Inspect per-item results and retry/DLQ |
+| 409 version conflicts spike | Old events, duplicates, or faulty version source | Compare `aggregateVersion` and `eventId` |
+| Deleted document resurrects | Tombstone removed too early or non-versioned delete | Use soft-delete tombstones and replay policies |
+| Rebuild misses recent changes | Snapshot and CDC lacked a consistent boundary | Align snapshot/LSN with replay |
+| Consumer loops on poison event | Mapping or schema incompatibility | Route to DLQ, fix contract/mapper, then replay |
+| Alias cutover disrupts writes | Consumer writes physical index or alias lacks write index | Target stable alias and smoke test before cutover |
 
-## 19. Bài thực hành end-to-end
+## 19. End-to-End Lab Exercise
 
-Xây dựng pipeline đồng bộ đơn hàng từ PostgreSQL sang Elasticsearch.
+Build an order synchronization pipeline from PostgreSQL to Elasticsearch.
 
-### 19.1. Chuẩn bị database
+### 19.1. Prepare the Database
 
-Tạo bảng orders và outbox_event. Outbox chứa eventId, aggregateType, aggregateId, type, payload, aggregateVersion và occurredAt.
+Create `orders` and `outbox_event` tables. The outbox includes `eventId`, `aggregateType`, `aggregateId`, `type`, `payload`, `aggregateVersion`, and `occurredAt`.
 
-### 19.2. Tạo transaction nghiệp vụ
+### 19.2. Create the Business Transaction
 
-Viết service `markPaid`:
+Implement a `markPaid` service:
 
-1. Đọc order.
-2. Chuyển trạng thái sang PAID.
-3. Tăng aggregate version.
-4. Lưu order.
-5. Tạo OrderPaid payload.
-6. Insert outbox event.
-7. Commit một transaction.
+1. Load the order.
+2. Transition status to `PAID`.
+3. Increment aggregate version.
+4. Save the order.
+5. Build the `OrderPaid` payload.
+6. Insert the outbox event.
+7. Commit in a single transaction.
 
-Thử gây exception sau khi insert outbox nhưng trước commit và xác minh cả hai thay đổi rollback.
+Test throwing an exception after inserting the outbox row but before committing, and verify that both changes roll back.
 
-### 19.3. Cấu hình Debezium
+### 19.3. Configure Debezium
 
-1. Bật logical replication ở PostgreSQL lab.
-2. Tạo replication role, publication và slot.
-3. Đăng ký PostgreSQL connector.
-4. Cấu hình table include list cho outbox.
-5. Bật Outbox Event Router.
-6. Xác minh topic `outbox.event.Order`.
-7. Kiểm tra message key là aggregateId và header có event ID.
+1. Enable logical replication on the lab PostgreSQL instance.
+2. Create a replication role, publication, and slot.
+3. Register the PostgreSQL connector.
+4. Configure `table.include.list` for the outbox.
+5. Enable the Outbox Event Router.
+6. Verify the `outbox.event.Order` topic.
+7. Check that the message key is `aggregateId` and headers carry the event ID.
 
-### 19.4. Xây dựng consumer
+### 19.4. Build the Consumer
 
-1. Consume OrderPaid event.
-2. Validate event schema.
-3. Map payload sang OrderDocument.
-4. Index qua alias `orders-write`.
-5. Dùng aggregateVersion với external versioning.
-6. Commit offset sau khi mọi bulk item được xử lý.
-7. Tạo tình huống duplicate và xác minh document không bị nhân đôi.
-8. Phát event version 8 trước version 7 và xác minh version 7 không ghi đè.
-9. Tạo mapping failure để kiểm thử DLQ.
+1. Consume `OrderPaid` events.
+2. Validate the event schema.
+3. Map the payload to `OrderDocument`.
+4. Index through the `orders-write` alias.
+5. Apply `aggregateVersion` with external versioning.
+6. Commit offsets after all bulk items are handled.
+7. Simulate duplicates and confirm documents are not duplicated.
+8. Emit event version 8 before version 7 and confirm version 7 does not overwrite.
+9. Trigger a mapping failure to test the DLQ.
 
-### 19.5. Rebuild và cutover
+### 19.5. Rebuild and Cutover
 
-1. Tạo `orders-v2`.
-2. Nạp snapshot với source aggregateVersion.
-3. Replay CDC sau snapshot boundary.
-4. Đợi consumer lag về ngưỡng chấp nhận được.
-5. So sánh count và sample document.
-6. Swap `orders-read` sang `orders-v2`.
-7. Kiểm tra truy vấn ứng dụng.
-8. Giữ `orders-v1` trong cửa sổ rollback.
+1. Create `orders-v2`.
+2. Load a snapshot with source `aggregateVersion`.
+3. Replay CDC after the snapshot boundary.
+4. Wait for consumer lag to reach an acceptable threshold.
+5. Compare counts and sample documents.
+6. Swap `orders-read` to `orders-v2`.
+7. Verify application queries.
+8. Keep `orders-v1` for the rollback window.
 
-### 19.6. Kịch bản lỗi cần thử
+### 19.6. Failure Scenarios to Test
 
-- Kill application sau khi database commit.
-- Restart Debezium connector.
-- Dừng Kafka consumer trước khi commit offset.
-- Làm Elasticsearch trả 429.
-- Gửi duplicate event.
-- Gửi event out-of-order.
-- Gửi event có schemaVersion không hỗ trợ.
-- Replay DLQ sau khi sửa lỗi.
-- Tạo tombstone rồi replay event cũ.
-- Rebuild index trong khi nguồn vẫn tiếp tục có giao dịch mới.
+- Kill the application right after database commit.
+- Restart the Debezium connector.
+- Stop the Kafka consumer before committing offsets.
+- Force Elasticsearch to return 429.
+- Send duplicate events.
+- Send out-of-order events.
+- Send an event with an unsupported `schemaVersion`.
+- Replay the DLQ after fixing the error.
+- Create a tombstone and replay an older event.
+- Rebuild the index while new transactions continue arriving at the source.
 
-## 20. Checklist production
+## 20. Production Checklist
 
-- [ ] Database là source of truth và projection Elasticsearch có thể rebuild.
-- [ ] Business update và outbox insert nằm trong cùng DB transaction.
-- [ ] Event có eventId duy nhất, aggregateId và aggregateVersion.
-- [ ] Event payload có schemaVersion và contract rõ ràng.
-- [ ] Outbox row bất biến, chỉ insert theo convention của router.
-- [ ] Đã chọn polling hay CDC dựa trên tải và yêu cầu vận hành.
-- [ ] Debezium connector có replication slot/publication/permission phù hợp.
-- [ ] Outbox Event Router dùng aggregateId làm Kafka key.
-- [ ] Consumer idempotent và xử lý duplicate.
-- [ ] Version nguồn bảo vệ projection khỏi event cũ.
-- [ ] Bulk item errors được xử lý riêng, không chỉ kiểm tra HTTP status.
-- [ ] Kafka offset chỉ commit sau khi record được xử lý an toàn.
-- [ ] Retry có backoff; poison event có DLQ và replay runbook.
-- [ ] Delete event có version/tombstone strategy.
-- [ ] Snapshot rebuild được phối hợp với CDC boundary/LSN.
-- [ ] Destination được kiểm chứng trước alias cutover.
-- [ ] Có reconciliation giữa source và projection.
-- [ ] Theo dõi WAL, connector lag, Kafka lag, DLQ và projection lag.
-- [ ] Event payload và DLQ được bảo vệ như dữ liệu nghiệp vụ.
-- [ ] Có runbook cho connector restart, replay, rebuild và rollback.
+- [ ] Database is the source of truth and the Elasticsearch projection is rebuildable.
+- [ ] Business update and outbox insert share the same DB transaction.
+- [ ] Events include a unique `eventId`, `aggregateId`, and `aggregateVersion`.
+- [ ] Event payloads carry `schemaVersion` and an explicit contract.
+- [ ] Outbox rows are immutable and insert-only per router conventions.
+- [ ] Polling vs. CDC is selected based on load and operational requirements.
+- [ ] Debezium connector has appropriate replication slot/publication/permissions.
+- [ ] Outbox Event Router uses `aggregateId` as the Kafka key.
+- [ ] Consumers are idempotent and handle duplicates.
+- [ ] Source versions protect projections from stale events.
+- [ ] Bulk item errors are handled individually, not just via HTTP status.
+- [ ] Kafka offsets commit only after records are safely handled.
+- [ ] Retries use backoff; poison events have a DLQ and replay runbook.
+- [ ] Delete events use a versioning/tombstone strategy.
+- [ ] Snapshot rebuilds align with a CDC boundary/LSN.
+- [ ] Destinations are validated prior to alias cutover.
+- [ ] Reconciliation exists between source and projection.
+- [ ] Monitoring covers WAL, connector lag, Kafka lag, DLQ, and projection lag.
+- [ ] Event payloads and DLQs are secured as business data.
+- [ ] Runbooks exist for connector restarts, replays, rebuilds, and rollbacks.
 
-## 21. Câu hỏi ôn tập
+## 21. Review Questions
 
-1. Vì sao ghi database rồi ghi Elasticsearch trong cùng method không tạo thành một transaction nguyên tử?
-2. Transactional outbox bảo đảm điều gì khi business transaction commit hoặc rollback?
-3. Vì sao event nên mô tả hành động nghiệp vụ thay vì chỉ phát row update?
-4. CDC đọc WAL/binlog khác polling table ở điểm nào?
-5. Debezium Outbox Event Router sử dụng aggregateid làm Kafka key để làm gì?
-6. Kafka bảo đảm ordering ở phạm vi nào?
-7. Vì sao consumer phải chấp nhận duplicate delivery?
-8. AggregateVersion giúp bảo vệ projection ra sao?
-9. Khác biệt giữa external và external_gte versioning là gì?
-10. Vì sao soft-delete tombstone hữu ích khi replay event cũ?
-11. Vì sao HTTP 200 của Bulk API chưa đủ để commit offset?
-12. Tại sao phải commit offset sau khi Elasticsearch xác nhận?
-13. Làm thế nào xử lý offset khi một record trong batch lỗi?
-14. Vì sao snapshot và CDC cần một ranh giới nhất quán?
-15. Cần theo dõi chỉ số nào để phát hiện projection lag?
-16. Khi nào nên dùng DLQ và điều kiện để replay event là gì?
+1. Why doesn't writing to the database and then writing to Elasticsearch in the same method form an atomic transaction?
+2. What does a transactional outbox guarantee when a business transaction commits or rolls back?
+3. Why should events describe business actions instead of merely emitting row updates?
+4. How does transaction-log-based CDC (WAL/binlog) differ from polling a table?
+5. Why does Debezium Outbox Event Router use `aggregateid` as the Kafka key?
+6. Within what scope does Kafka guarantee ordering?
+7. Why must consumers tolerate duplicate deliveries?
+8. How does `aggregateVersion` protect projections?
+9. What is the difference between `external` and `external_gte` versioning?
+10. Why are soft-delete tombstones helpful when replaying old events?
+11. Why is an HTTP 200 from the Bulk API insufficient to commit offsets?
+12. Why must offsets be committed only after Elasticsearch acknowledges writes?
+13. How should offsets be handled when one record in a batch fails?
+14. Why do snapshots and CDC require a consistent boundary?
+15. Which metrics should be monitored to detect projection lag?
+16. When should a DLQ be used and what are the prerequisites for replaying events?
 
-## 22. Tài liệu tham khảo
+## 22. References
 
 - [Debezium Outbox Event Router](https://debezium.io/documentation/reference/stable/transformations/outbox-event-router.html)
 - [Debezium PostgreSQL Connector](https://debezium.io/documentation/reference/stable/connectors/postgresql.html)
@@ -1027,5 +1027,4 @@ Thử gây exception sau khi insert outbox nhưng trước commit và xác minh 
 - [Kafka Consumer configuration](https://kafka.apache.org/documentation/#consumerconfigs)
 - [Kafka design and delivery semantics](https://kafka.apache.org/documentation/#design)
 
-Transactional outbox kết hợp CDC tạo ra một đường đi bền vững từ transaction nghiệp vụ đến search projection. Database chỉ cần commit một lần cho business state và outbox event; connector chuyển event đã commit sang Kafka; consumer cập nhật Elasticsearch bằng document ID ổn định và version từ nguồn. Khi kết hợp idempotency, ordering, DLQ, replay, snapshot/CDC boundary và reconciliation, hệ thống có thể chịu được retry, restart và rebuild mà vẫn kiểm soát được độ lệch dữ liệu.
-
+Transactional outbox paired with CDC establishes a durable path from business transactions to search projections. The database commits only once for both business state and the outbox event; the connector forwards committed events to Kafka; the consumer updates Elasticsearch using stable document IDs and source versions. Combined with idempotency, ordering, DLQs, replays, snapshot/CDC boundaries, and reconciliation, the system withstands retries, restarts, and rebuilds while keeping data drift under control.

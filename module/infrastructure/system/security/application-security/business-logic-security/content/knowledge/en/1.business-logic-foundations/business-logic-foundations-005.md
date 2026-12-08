@@ -1,119 +1,119 @@
-# Lạm dụng tính năng hợp lệ — Abuse of valid features
+# Abuse of valid features
 
-## 1. Vì sao một tính năng hoạt động đúng vẫn có thể bị lạm dụng?
+## 1. Why can a properly functioning feature still be abused?
 
-Trong chương **Business Logic Foundations** của học phần **Business Logic Security**, ta cần phân biệt hai câu hỏi: “Yêu cầu này có hợp lệ về kỹ thuật không?” và “Hệ thống có được phép tạo ra kết quả nghiệp vụ này không?”. Một yêu cầu có thể vượt qua xác thực, kiểm tra dữ liệu đầu vào và kiểm tra quyền cơ bản, nhưng vẫn góp phần tạo ra kết quả mà doanh nghiệp không chấp nhận.
+Within the **Business Logic Foundations** chapter of the **Business Logic Security** module, we must distinguish two questions: "Is this request technically valid?" and "Is the system allowed to produce this business outcome?" A request can pass authentication, input validation, and basic permission checks, yet still contribute to an outcome the business does not accept.
 
-**Abuse of valid features** là việc sử dụng tính năng có thật, với dữ liệu hoặc thao tác được hệ thống chấp nhận, để đạt lợi ích trái với quy tắc, mục đích hoặc giới hạn nghiệp vụ. Người thực hiện có thể lặp lại một thao tác, phối hợp nhiều tính năng, dùng nhiều tài khoản hoặc chọn thời điểm có lợi. Không nhất thiết có SQL injection, mã độc hay dữ liệu sai định dạng.
+**Abuse of valid features** is using a legitimate feature, with data or operations accepted by the system, to obtain benefits contrary to business rules, intent, or limits. An actor can repeat an operation, combine multiple features, use multiple accounts, or choose advantageous timing. There does not need to be SQL injection, malware, or malformed data.
 
-Ví dụ, một cửa hàng cho phép áp mã giảm giá, thanh toán và trả hàng từng phần. Cả ba tính năng đều cần thiết. Nếu dịch vụ hoàn tiền trả lại giá niêm yết của món hàng thay vì phần tiền đã phân bổ cho món đó sau giảm giá, người mua có thể giữ lại hàng với số tiền thực trả thấp hơn chính sách cho phép. Từng API trả về thành công, nhưng toàn bộ quy trình vi phạm quy tắc tài chính.
+For example, a store allows applying discount codes, paying, and returning items partially. All three features are necessary. If the refund service refunds the item's list price rather than the portion allocated to that item after the discount, a buyer can keep items for a net payment lower than policy allows. Each API returns success, yet the overall workflow violates financial rules.
 
-Sau bài này, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-- Nhận diện việc lạm dụng một tính năng hợp lệ theo đối tượng, chuỗi thao tác, số lượng, thời gian và tác động kinh tế.
-- Chuyển mô tả như “không cho gian lận hoàn tiền” thành các điều kiện có thể kiểm tra ở phía máy chủ.
-- Phân biệt quyền theo đối tượng, state machine, transaction và idempotency trong cùng một phương án bảo vệ.
-- Thiết kế kiểm thử chứng minh rằng nhiều thao tác hợp lệ không thể tạo ra trạng thái nghiệp vụ bị cấm.
+- Identify abuse of a valid feature across object, operation sequence, quantity, timing, and economic impact.
+- Translate descriptions such as "prevent refund fraud" into server-verifiable conditions.
+- Distinguish object-level permissions, state machines, transactions, and idempotency within one defense plan.
+- Design tests proving that multiple valid operations cannot produce a prohibited business state.
 
-## 2. Hợp lệ ở tầng nào?
+## 2. Valid at which layer?
 
-Một API không thể kết luận an toàn chỉ từ mã HTTP 200 hoặc việc người gọi đã đăng nhập.
+An API cannot be deemed secure solely from HTTP 200 status codes or the fact that the caller is logged in.
 
-| Tầng kiểm tra | Câu hỏi cần trả lời | Điều vẫn có thể bị bỏ sót |
+| Check layer | Question to answer | What can still be missed |
 | --- | --- | --- |
-| Cú pháp | JSON có đúng cấu trúc, số tiền có đúng định dạng? | Số tiền đúng định dạng nhưng sai chính sách hoàn tiền |
-| Xác thực | Người gọi là ai? | Tài khoản thật vẫn có thể lạm dụng chương trình giới thiệu |
-| Quyền theo chức năng | Người gọi có vai trò được tạo yêu cầu hoàn tiền? | Nhân viên có quyền tiếp nhận nhưng không có quyền tự duyệt |
-| Quyền theo đối tượng | Người gọi có được thao tác trên đơn, tenant và khoản thanh toán cụ thể này? | Chủ đơn vẫn có thể gửi nhiều yêu cầu vượt tổng tiền được hoàn |
-| Quy tắc nghiệp vụ | Tổng kết quả có tuân thủ giới hạn tài chính, số lượt, thời hạn và quy trình? | Quy tắc đúng trong một request nhưng bị phá khi có request đồng thời |
-| Thực thi nhất quán | Điều kiện có được giữ khi retry, chạy song song và gọi dịch vụ ngoài? | Hai worker cùng thực hiện một tác động đã được duyệt |
+| Syntax | Is JSON well-structured and amount properly formatted? | Amount is well-formatted yet violates refund policy |
+| Authentication | Who is the caller? | Real accounts can still abuse a referral program |
+| Function-level permission | Does the caller have a role to create refund requests? | Support staff may have intake permission without self-approval permission |
+| Object-level permission | May the caller act on this specific order, tenant, and payment? | The order owner can still submit multiple requests exceeding refundable total |
+| Business rules | Does the combined outcome comply with financial limits, counts, deadlines, and workflow? | Rule holds in one request but breaks under concurrent requests |
+| Consistent execution | Do conditions hold under retries, parallel execution, and external service calls? | Two workers both execute one approved effect |
 
-Các tầng này bổ sung cho nhau. Kiểm tra quyền theo đối tượng là bắt buộc, nhưng chủ sở hữu hợp lệ vẫn phải tuân thủ hạn mức và trạng thái. Tương tự, một giao dịch cơ sở dữ liệu không tự hiểu quy tắc “không được hoàn nhiều hơn số tiền còn được hoàn”. Lập trình viên phải biểu diễn và thực thi quy tắc đó.
+These layers complement each other. Object-level permission checks are mandatory, yet legitimate owners must still obey limits and state rules. Similarly, a database transaction does not inherently understand "do not refund more than the remaining refundable amount." Developers must express and enforce that rule.
 
-Không nên đồng nhất mọi hành vi gây thiệt hại với một lỗ hổng đã xác nhận. Nếu chính sách cho phép một người nhận thưởng không giới hạn thì trước hết cần làm rõ chính sách. Nếu chính sách đã quy định một lần nhưng hệ thống cho nhận nhiều lần thì đó là khoảng cách giữa quy tắc và cách thực thi. Kiểm soát rủi ro cũng có thể được bổ sung cho hành vi chưa bị cấm rõ ràng, với tiêu chí và quy trình xử lý minh bạch.
+Not every loss-causing behavior should automatically be equated with a confirmed vulnerability. If policy allows unlimited rewards per person, clarify the policy first. If policy specifies once per person while the system allows multiple claims, that is a gap between rule and enforcement. Risk controls can also be added for behavior not yet explicitly prohibited, with transparent criteria and handling workflows.
 
-## 3. Nhìn theo tính năng, chuỗi thao tác và tác động
+## 3. Looking by feature, operation sequence, and impact
 
-Một cách phân tích hữu ích là bắt đầu từ câu hỏi: **Người dùng có thể kết hợp những quyền sẵn có nào để tạo ra kết quả vượt giới hạn?**
+A useful analysis begins with the question: **Which available permissions can a user combine to produce an out-of-bounds outcome?**
 
-| Tính năng hợp lệ | Cách có thể bị lạm dụng | Quy tắc cần xác định |
+| Valid feature | How it can be abused | Rule to define |
 | --- | --- | --- |
-| Giảm giá cho khách mới | Tạo nhiều tài khoản để hưởng lại ưu đãi | “Khách mới” được xác định theo chủ thể nào và xử lý nhầm lẫn ra sao? |
-| Hoàn tiền từng phần | Gửi nhiều yêu cầu riêng, mỗi yêu cầu nhỏ hơn giá trị đơn | Tổng tiền đã hoàn và đang giữ chỗ không vượt ngân sách hoàn tiền |
-| Giữ chỗ khi đặt hàng | Liên tục gia hạn hoặc tạo lại giữ chỗ để chiếm hàng | Thời hạn, tổng số lượng và ngân sách giữ chỗ theo chủ thể |
-| Xuất báo cáo | Tạo nhiều tác vụ xuất dữ liệu lớn bằng tài khoản có quyền | Phạm vi dữ liệu và ngân sách tài nguyên phù hợp với quyền sử dụng |
-| Giới thiệu bạn bè | Tự giới thiệu qua các tài khoản liên quan rồi rút thưởng | Điều kiện người được giới thiệu đủ tư cách và thời điểm thưởng có hiệu lực |
-| Đề nghị và phê duyệt | Người đề nghị dùng quyền khác để tự duyệt hồ sơ của mình | Tách biệt người đề nghị với người duyệt nếu quy trình yêu cầu |
-| Hủy đơn hoặc trả hàng | Nhận thưởng từ giao dịch rồi đảo ngược giao dịch gốc | Thưởng chỉ được quyết toán hoặc thu hồi theo trạng thái giao dịch gốc |
+| New-customer discount | Create multiple accounts to reuse the promotion | Which entity defines a "new customer" and how ambiguity is handled? |
+| Partial refund | Submit multiple separate requests, each smaller than order value | Sum of refunded and pending-reserved amounts must not exceed refund budget |
+| Checkout inventory hold | Repeatedly extend or recreate holds to lock up stock | Expiration, total quantity, and hold budget per subject |
+| Report export | Launch many large exports using an authorized account | Data scope and resource budget suited to usage rights |
+| Friend referral | Self-refer across related accounts then withdraw rewards | Referee eligibility criteria and when rewards vest/settle |
+| Request and approval | Requester uses another role to self-approve own filing | Separation of requester and approver if workflow requires it |
+| Cancellation or return | Claim rewards from a transaction then reverse the original transaction | Rewards settle only or are clawed back per original transaction state |
 
-Không phải bảng nào cũng cần một lệnh cấm tuyệt đối. Một khách hàng có thể mua số lượng lớn hợp pháp; một công ty có thể có nhiều nhân viên chung địa chỉ IP. Mục tiêu là xác định chính xác quyền lợi, chi phí, phạm vi và điều kiện, sau đó chọn kiểm soát tương ứng.
+Not every row requires an absolute ban. One customer may legitimately buy in bulk; one company may have many employees sharing an IP address. The goal is defining exact entitlements, costs, scope, and conditions, then picking matching controls.
 
-### 3.1. Lạm dụng không nhất thiết phải bỏ qua bước
+### 3.1. Abuse does not always require skipping steps
 
-Có ít nhất ba dạng khác nhau:
+There are at least three distinct patterns:
 
-1. **Bỏ qua hoặc đảo thứ tự:** quyết toán trước khi duyệt, giao hàng trước khi xác nhận thanh toán.
-2. **Đi đúng các bước nhưng phối hợp sai lợi ích:** mua, nhận thưởng, trả hàng, giữ thưởng dù chính sách yêu cầu thu hồi.
-3. **Lặp lại hoặc tăng quy mô:** từng tác vụ xuất báo cáo đều được phép nhưng tổng tải làm cạn tài nguyên dùng chung.
+1. **Skipping or reordering steps:** settling before approval, shipping before payment confirmation.
+2. **Following all steps yet combining benefits improperly:** buy, claim reward, return item, keep reward despite policy requiring clawback.
+3. **Repeating or scaling up:** each export task is permitted individually, yet aggregate load exhausts shared resources.
 
-State machine đặc biệt hữu ích cho dạng thứ nhất. Dạng thứ hai cần thêm quan hệ giữa các thực thể và sổ ghi nhận quyền lợi. Dạng thứ ba cần ngân sách, hạn mức và kiểm soát tài nguyên. Một sơ đồ trạng thái đúng cho từng đơn hàng chưa đủ để chặn việc một người tạo quá nhiều đơn giữ chỗ.
+State machines are especially effective for the first pattern. The second requires cross-entity relationships and benefit ledgers. The third requires budgets, quotas, and resource controls. A correct state diagram per order is not enough to stop one person from creating too many inventory-hold orders.
 
-### 3.2. Các chiều cần thay đổi khi phân tích
+### 3.2. Dimensions to vary during analysis
 
-- **Chủ thể:** một tài khoản, nhiều tài khoản, nhân viên và khách hàng, các tenant khác nhau.
-- **Đối tượng:** một món hàng, nhiều dòng hàng, cùng khoản thanh toán, nhiều đơn cùng chương trình khuyến mãi.
-- **Thời gian:** trước hoặc sau thanh toán, trước khi ghi sổ, sát thời điểm hết hạn, trước khi xử lý trả hàng xong.
-- **Tần suất và đồng thời:** retry, gửi tuần tự, nhiều request chạy cùng lúc, nhiều worker xử lý lại.
-- **Giá trị:** số tiền, số lượng tồn kho, số điểm thưởng, số phút tính toán, dung lượng dữ liệu xuất.
+- **Subject:** single account, multiple accounts, staff and customers, different tenants.
+- **Object:** single line item, multiple line items, same payment, multiple orders under one promotion.
+- **Timing:** before or after payment, before settlement, near expiration, before return processing finishes.
+- **Frequency and concurrency:** retries, sequential calls, concurrent requests, multiple workers reprocessing.
+- **Value:** money, stock quantity, reward points, compute minutes, exported data volume.
 
-Những chiều này giúp tìm phần quy tắc còn thiếu mà không cần bắt đầu từ danh sách payload tấn công kỹ thuật.
+These dimensions uncover missing rules without needing to start from a list of technical attack payloads.
 
-## 4. Ví dụ xuyên suốt: trả hàng sau khi dùng mã giảm giá
+## 4. Running example: returning items after using a discount code
 
-Xét chính sách minh họa sau:
+Consider the following illustrative policy:
 
-- Đơn hàng có hai món A giá 200.000 đồng và B giá 800.000 đồng.
-- Mã giảm giá giảm 200.000 đồng cho cả đơn, được phân bổ theo tỷ lệ giá của các món đủ điều kiện.
-- Khách thực trả 800.000 đồng; bỏ qua thuế và phí vận chuyển trong ví dụ này.
-- Khi trả một món, khách được hoàn phần tiền đã trả phân bổ cho món đó, trừ phần đã hoàn trước đó.
-- Chính sách ví dụ không tính lại ngưỡng hưởng mã khi khách trả hàng. Nếu sản phẩm thực tế có quy định thu hồi ưu đãi vì không còn đạt ngưỡng, đó phải là một quy tắc bổ sung được xác định rõ.
+- An order has two items: A priced at 200,000 VND and B priced at 800,000 VND.
+- A discount code deducts 200,000 VND from the whole order, allocated proportionally across eligible items.
+- The customer actually paid 800,000 VND; taxes and shipping fees are omitted in this example.
+- When returning an item, the customer is refunded the paid portion allocated to that item, minus any prior refunds.
+- The example policy does not recalculate promo threshold eligibility upon partial returns. If a real product requires revoking a promo when the threshold is no longer met, that must be an explicitly specified additional rule.
 
-| Dòng hàng | Giá gốc | Giảm giá phân bổ | Phần tiền đã trả |
+| Line item | List price | Allocated discount | Paid amount |
 | --- | ---: | ---: | ---: |
-| A | 200.000 | 40.000 | 160.000 |
-| B | 800.000 | 160.000 | 640.000 |
-| Tổng | 1.000.000 | 200.000 | 800.000 |
+| A | 200,000 | 40,000 | 160,000 |
+| B | 800,000 | 160,000 | 640,000 |
+| Total | 1,000,000 | 200,000 | 800,000 |
 
-Nếu khách trả B nhưng hệ thống hoàn 800.000 đồng theo giá gốc, khách lấy lại toàn bộ số tiền đã trả và vẫn giữ A. Theo chính sách đã nêu, số tiền được hoàn cho B chỉ là 640.000 đồng.
+If the customer returns B and the system refunds 800,000 VND based on list price, the customer recovers their entire payment while keeping A. Under the stated policy, the refundable amount for B is only 640,000 VND.
 
-Điểm sai nằm ở quan hệ giữa giá, giảm giá, thanh toán và hoàn tiền. Việc ẩn nút sửa giá trên giao diện không sửa được lỗi này. Từ chối số tiền âm cũng không sửa được lỗi vì 800.000 là một số dương hợp lệ.
+The flaw lies in the relationship among price, discount, payment, and refund. Hiding a price-edit button in the UI does not fix this bug. Rejecting negative numbers does not fix it either because 800,000 is a valid positive number.
 
-### 4.1. Các đại lượng cần được máy chủ quyết định
+### 4.1. Quantities the server must determine
 
-Máy chủ cần lưu hoặc có khả năng tái dựng một cách xác định:
+The server must store or deterministically reconstruct:
 
-- Giá đã chốt tại thời điểm đặt hàng, số lượng và đơn vị tiền tệ.
-- Khoản giảm giá phân bổ cho mỗi dòng hàng và phiên bản chính sách đã áp dụng.
-- Số tiền thực thu theo từng khoản thanh toán và phần đã hoàn.
-- Số lượng đủ điều kiện trả, số lượng đang xử lý trả và số lượng đã trả.
-- Quyết định duyệt trả hàng và quyền của người thực hiện quyết định đó.
+- Price locked at order placement, quantity, and currency unit.
+- Discount allocated per line item and the applied policy version.
+- Captured amount per payment and amounts already refunded.
+- Eligible returnable quantity, return-in-progress quantity, and already-returned quantity.
+- Return approval decision and the authority of the person making it.
 
-Không tính lại giá của giao dịch cũ bằng bảng giá hiện tại. Không lấy trường `unitPrice`, `discount` hoặc `refundableAmount` từ phía khách làm nguồn quyết định. Khách có thể gửi dòng hàng và số lượng muốn trả; máy chủ xác định quyền lợi tương ứng. Nếu API cho nhập số tiền theo nghiệp vụ của nhân viên hỗ trợ, số tiền đó vẫn phải được kiểm tra theo quyền và hạn mức phía máy chủ.
+Do not recalculate old transaction prices using the current catalog price list. Never treat client-supplied `unitPrice`, `discount`, or `refundableAmount` fields as authoritative. Customers can submit the line items and quantities they want to return; the server determines the corresponding entitlement. If an API lets support staff enter a custom amount, that amount must still be checked against server-side permissions and limits.
 
-Khi có nhiều đơn vị hàng trong một dòng, việc làm tròn giảm giá phải nhất quán với đơn vị tiền tệ. Tổng các phần phân bổ phải khớp tổng tiền đã chốt. Không dùng phép chia làm tròn độc lập khiến tổng tiền hoàn của các lần trả nhỏ lớn hơn tiền thực trả ban đầu.
+When a line has multiple units, discount rounding must be consistent with the currency unit. The sum of allocated shares must match the locked total. Do not use independent rounding divisions that cause the sum of small partial refunds to exceed the original paid amount.
 
-## 5. Chuyển mục đích kinh doanh thành invariant
+## 5. Turning business intent into invariants
 
-**Business invariant** là điều kiện phải được giữ trong mọi trạng thái nghiệp vụ được chấp nhận. Câu “không cho hoàn tiền gian lận” chưa đủ cụ thể để lập trình hoặc kiểm thử.
+A **business invariant** is a condition that must hold in every accepted business state. The phrase "prevent refund fraud" is too vague to code or test.
 
-Với mỗi khoản thanh toán và cùng một đơn vị tiền tệ, đặt:
+For each payment and in the same currency, let:
 
-- `C`: số tiền đã thực thu có thể dùng làm ngân sách hoàn tiền.
-- `S`: số tiền hoàn đã được xác nhận thành công.
-- `P`: số tiền đang được giữ cho các yêu cầu hoàn chưa có kết quả cuối cùng.
-- `R`: số tiền muốn giữ cho yêu cầu hoàn mới.
+- `C`: captured amount available as refund budget.
+- `S`: refund amount confirmed as succeeded.
+- `P`: amount currently reserved for pending refund requests without a final outcome.
+- `R`: amount to reserve for the new refund request.
 
-Điều kiện chấp nhận yêu cầu mới là:
+The condition to accept a new request is:
 
 ~~~text
 R > 0
@@ -122,55 +122,55 @@ P >= 0
 S + P + R <= C
 ~~~
 
-Đây mới là giới hạn trên ở cấp thanh toán. Một yêu cầu còn phải thỏa ngân sách của dòng hàng, số lượng được phép trả và chính sách đã chốt. Việc ngân sách thanh toán còn dư không cho phép hoàn thêm cho một dòng hàng đã hoàn đủ.
+This is only the upper bound at the payment level. A request must also satisfy line-item budget, eligible returnable quantity, and locked policy. Remaining payment-level budget does not authorize extra refunds for a line item that has already been fully refunded.
 
-| Phạm vi | Invariant minh họa | Thời điểm thực thi |
+| Scope | Illustrative invariant | Enforcement timing |
 | --- | --- | --- |
-| Đối tượng | Đơn, dòng hàng, hồ sơ trả và thanh toán thuộc cùng tenant, cùng giao dịch hợp lệ | Khi tải và trước khi thay đổi dữ liệu |
-| Số lượng | Đã trả + đang giữ để trả + lượng mới không vượt lượng đã mua đủ điều kiện | Khi chấp nhận yêu cầu trả |
-| Giá trị | Đã hoàn + đang giữ + yêu cầu mới không vượt ngân sách tương ứng | Khi giữ ngân sách hoàn |
-| Trạng thái | Chỉ hồ sơ đã được duyệt mới được tạo tác động hoàn tiền | Khi chuyển trạng thái và tạo lệnh hoàn |
-| Tách biệt nhiệm vụ | Người đề nghị không tự duyệt nếu chính sách quy định | Trong thao tác phê duyệt |
-| Tính duy nhất | Một quyết định hoàn cụ thể chỉ tạo một lệnh tài chính | Trong cơ sở dữ liệu và khi gọi nhà cung cấp |
+| Object | Order, line item, return case, and payment belong to the same tenant and valid transaction | On load and before mutating data |
+| Quantity | Returned + pending-return + new quantity does not exceed eligible purchased quantity | When accepting return request |
+| Value | Refunded + reserved + new request does not exceed corresponding budget | When reserving refund budget |
+| State | Only approved return cases may trigger refund execution | On state transition and creating refund command |
+| Separation of duties | Requester does not self-approve if policy specifies | During approval operation |
+| Uniqueness | A specific refund decision creates at most one financial command | In database and when calling provider |
 
-Mỗi invariant nên có chủ sở hữu nghiệp vụ, nguồn dữ liệu và nơi thực thi. Các ràng buộc quan trọng cần được kiểm tra tại nơi ghi dữ liệu có thẩm quyền, thay vì chỉ có trong controller hoặc giao diện.
+Each invariant should have a business owner, data source, and enforcement point. Critical constraints must be checked where authoritative data is written, rather than living solely in controllers or UIs.
 
-## 6. Bốn cơ chế bảo vệ và giới hạn của chúng
+## 6. Four defense mechanisms and their limits
 
-### 6.1. Quyền theo đối tượng và quan hệ giữa đối tượng
+### 6.1. Object-level permissions and cross-object relationships
 
-Không chỉ kiểm tra rằng người gọi sở hữu `orderId`. Cần kiểm tra `lineItemId` thuộc đúng đơn, `returnCaseId` thuộc đúng dòng hàng và `paymentId` là khoản thanh toán liên quan. Nếu không, một người có thể ghép các mã định danh riêng lẻ hợp lệ thành một tổ hợp không được phép.
+Do not verify only that the caller owns `orderId`. Verify that `lineItemId` belongs to that order, `returnCaseId` belongs to that line item, and `paymentId` is the associated payment. Otherwise, someone can mix individually valid identifiers into an unauthorized combination.
 
-Tenant và danh tính người gọi phải đến từ ngữ cảnh xác thực đáng tin cậy. Không coi `tenantId` hoặc `userId` trong JSON là bằng chứng quyền sở hữu. Với nhân viên hỗ trợ, quyền còn có thể bị giới hạn theo chi nhánh, giá trị tiền, loại hồ sơ và trạng thái phê duyệt.
+Tenant and caller identity must come from a trusted authentication context. Never treat `tenantId` or `userId` in JSON as proof of ownership. For support staff, permissions may also be restricted by branch, monetary limit, case type, and approval state.
 
-Khi thực thi một lần retry, vẫn phải kiểm tra quyền truy cập kết quả. Một khóa idempotency không được trở thành cách đọc phản hồi của người dùng khác.
+When executing a retry, still check permission to access the outcome. An idempotency key must never become a way to read another user's response.
 
-### 6.2. State machine và điều kiện chuyển trạng thái
+### 6.2. State machines and transition guards
 
-Một luồng minh họa cho hồ sơ hoàn tiền:
+An illustrative flow for a refund case:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> REQUESTED
-    REQUESTED --> APPROVED: Duyệt đúng quyền và đủ điều kiện
-    REQUESTED --> REJECTED: Từ chối
-    APPROVED --> REFUND_PENDING: Giữ ngân sách và ghi lệnh hoàn
-    REFUND_PENDING --> REFUNDED: Nhà cung cấp xác nhận thành công
-    REFUND_PENDING --> REFUND_FAILED: Nhà cung cấp xác nhận thất bại cuối cùng
-    REFUND_FAILED --> APPROVED: Giải phóng khoản giữ và duyệt thử lại theo chính sách
+    REQUESTED --> APPROVED: Approved with proper permission and eligibility
+    REQUESTED --> REJECTED: Reject
+    APPROVED --> REFUND_PENDING: Reserve budget and record refund command
+    REFUND_PENDING --> REFUNDED: Provider confirms success
+    REFUND_PENDING --> REFUND_FAILED: Provider confirms final failure
+    REFUND_FAILED --> APPROVED: Release reservation and approve retry per policy
 ~~~
 
-Mỗi mũi tên cần điều kiện cụ thể. Không cho phía khách gửi một trạng thái đích bất kỳ rồi gán trực tiếp vào bản ghi. Hành động “duyệt” và “thực hiện hoàn” phải kiểm tra quyền, trạng thái nguồn, ngân sách và điều kiện liên quan.
+Every arrow needs concrete conditions. Never let clients send an arbitrary target state and assign it directly to the record. "Approve" and "execute refund" actions must check permissions, source state, budget, and related conditions.
 
-Timeout khi gọi nhà cung cấp không chứng minh giao dịch hoàn đã thất bại. Khi chưa biết kết quả, giữ trạng thái chờ xác minh và tiếp tục giữ ngân sách. Nếu giải phóng ngân sách ngay rồi tạo lệnh khác, cả hai lệnh có thể cùng thành công.
+A timeout calling the provider does not prove the refund transaction failed. When the outcome is unknown, keep the pending-verification state and maintain the budget reservation. Releasing budget immediately and creating another command could allow both commands to succeed.
 
-### 6.3. Transaction và kiểm soát tranh chấp
+### 6.3. Transactions and contention control
 
-Giả sử ngân sách còn lại là 640.000 đồng. Hai request đồng thời, mỗi request 400.000 đồng, đều có thể đọc thấy đủ tiền nếu kiểm tra và ghi nhận tách rời. Cuối cùng hệ thống chấp nhận tổng cộng 800.000 đồng.
+Suppose remaining budget is 640,000 VND. Two concurrent requests, each for 400,000 VND, can both read sufficient funds if check and reservation are separated. Ultimately the system accepts a total of 800,000 VND.
 
-Đưa mã vào transaction chưa đủ nếu các transaction vẫn đọc cùng số dư cũ mà không có cơ chế phát hiện hoặc ngăn tranh chấp. Tùy hệ quản trị và thiết kế, có thể dùng khóa hàng, cập nhật có điều kiện, optimistic locking với phiên bản hoặc mức cô lập thích hợp kèm xử lý retry.
+Putting code inside a transaction is not enough if transactions still read the same stale balance without a mechanism to detect or prevent contention. Depending on the DBMS and design, use row locks, conditional updates, optimistic locking with versions, or an appropriate isolation level paired with retry handling.
 
-Ví dụ sau minh họa **cập nhật có điều kiện trong PostgreSQL**, dùng số nguyên theo đơn vị tiền nhỏ nhất của đồng tiền đang xử lý:
+The following example illustrates a **conditional update in PostgreSQL**, using integers in the smallest unit of the currency being processed:
 
 ~~~sql
 UPDATE refund_budget
@@ -182,31 +182,31 @@ WHERE tenant_id = :tenant_id
   AND :amount_minor <= captured_minor - refunded_minor - pending_minor;
 ~~~
 
-Chỉ khi số hàng bị cập nhật bằng 1 mới tiếp tục. Giá trị 0 có thể là ngân sách không đủ hoặc không có bản ghi phù hợp; lớp ứng dụng xử lý mà không tiết lộ dữ liệu trái quyền. Các placeholder ở đây biểu diễn tham số bind, không phải ghép chuỗi SQL.
+Proceed only when updated rows equal 1. A value of 0 may mean insufficient budget or no matching record; the application layer handles it without disclosing unauthorized data. Placeholders here represent bound parameters, not SQL string concatenation.
 
-Bảng ngân sách cần có khóa duy nhất theo tenant, khoản thanh toán và tiền tệ, cùng ràng buộc miền giá trị phù hợp. Việc giữ ngân sách, giữ quyền lợi theo dòng hàng, ghi bản ghi hoàn tiền và tạo lệnh cần cùng thành công hoặc cùng rollback trong transaction cục bộ. Các luồng khác thay đổi cùng ngân sách cũng phải tuân thủ cùng cơ chế nhất quán.
+The budget table needs a unique key by tenant, payment, and currency, along with proper value-range constraints. Reserving budget, reserving line-item entitlements, writing the refund record, and creating the command must all succeed or roll back together in the local transaction. Other flows modifying the same budget must follow the same consistency mechanism.
 
-Nếu dùng khóa, cần có thứ tự khóa thống nhất khi một yêu cầu chạm nhiều dòng hàng và khoản thanh toán. Deadlock hoặc xung đột phiên bản có thể xảy ra; retry có giới hạn phải giữ nguyên ý nghĩa thao tác và không tạo thêm tác động tài chính.
+If using locks, enforce a consistent lock ordering whenever one request touches multiple line items and payments. Deadlocks or version conflicts can happen; bounded retries must preserve operation meaning and avoid adding financial effects.
 
-### 6.4. Idempotency và tính duy nhất nghiệp vụ
+### 6.4. Idempotency and business uniqueness
 
-**Idempotency** giúp một thao tác được gửi lại nhiều lần vẫn chỉ tạo một tác động nghiệp vụ dự kiến. Ví dụ, trình duyệt timeout rồi gửi lại cùng yêu cầu hoàn tiền với cùng khóa thì máy chủ trả lại cùng mã yêu cầu đã tạo.
+**Idempotency** ensures that an operation submitted multiple times still produces only one intended business effect. For example, a browser times out and resends the same refund request with the same key, so the server returns the same already-created request ID.
 
-Thiết kế khóa cần làm rõ:
+Key design must specify:
 
-- Phạm vi khóa gồm tenant, chủ thể được xác thực và loại thao tác.
-- Khóa được gắn với fingerprint của nội dung nghiệp vụ đã chuẩn hóa, như hồ sơ trả hàng, số lượng và tiền tệ.
-- Cùng khóa, cùng nội dung: trả kết quả đã lưu hoặc báo thao tác đang xử lý theo hợp đồng API.
-- Cùng khóa, khác nội dung: từ chối xung đột, không âm thầm dùng kết quả cũ cho yêu cầu mới.
-- Có ràng buộc duy nhất trong cơ sở dữ liệu để hai request cùng khóa không cùng thắng.
+- Key scope includes tenant, authenticated subject, and operation type.
+- Key is bound to a fingerprint of normalized business content, such as return case, quantity, and currency.
+- Same key, same content: return stored result or report operation in progress per API contract.
+- Same key, different content: reject conflict, never silently return the old result for a new request.
+- Database unique constraint so two requests with the same key cannot both win.
 
-Idempotency không thay thế invariant. Người dùng có thể tạo hai khóa khác nhau cho hai yêu cầu hoàn cùng một món. Hệ thống vẫn phải bảo vệ tổng tiền, tổng số lượng và tính duy nhất của quyết định hoàn.
+Idempotency does not replace invariants. A user can create two different keys for two refund requests on the same item. The system must still protect total amount, total quantity, and uniqueness of the refund decision.
 
-Thời gian lưu khóa cần phù hợp với cửa sổ retry. Khi khóa hết hạn, ràng buộc nghiệp vụ và sổ giao dịch vẫn phải ngăn tạo thêm quyền lợi. Chỉ lưu khóa vào cache ngắn hạn không đủ để bảo vệ một tác động tài chính tồn tại lâu hơn.
+Key retention must fit the retry window. Once keys expire, business constraints and transaction ledgers must still prevent granting extra benefits. Storing keys only in short-lived cache is insufficient to protect long-lived financial effects.
 
-## 7. Minh họa tổ chức mã Java tại ranh giới nghiệp vụ
+## 7. Illustrating Java code organization at the business boundary
 
-Đoạn mã sau là **mã khung minh họa**, chưa phải ứng dụng chạy độc lập. Các thành phần repository, phân quyền, idempotency và transaction phải được hiện thực theo hợp đồng mô tả bên dưới. Ví dụ chỉ nhận hồ sơ trả đã được duyệt với số tiền do máy chủ tính, không hỗ trợ phía khách tự đặt số tiền hoàn.
+The code below is **illustrative skeleton code**, not a standalone runnable application. Repository, authorization, idempotency, and transaction components must be implemented per the contracts described below. The example accepts only approved return cases with server-computed amounts and does not support client-specified refund amounts.
 
 ~~~java
 record RefundCommand(String returnCaseId, String idempotencyKey) {}
@@ -251,136 +251,136 @@ public RefundAccepted requestRefund(Actor actor, RefundCommand command) {
 }
 ~~~
 
-Các hợp đồng quan trọng của mã khung:
+Key contracts of this skeleton:
 
-1. `lockByTenantAndId` tải đúng tenant và bảo vệ hồ sơ khỏi thay đổi cạnh tranh trong transaction. Kiểm tra quyền diễn ra trước khi trả kết quả replay.
-2. `claimOrReplay` dùng lưu trữ có ràng buộc duy nhất, phân biệt nội dung khác nhau và xử lý trường hợp request khác đang giữ cùng khóa. Tạo dấu nhận khóa và hoàn tất kết quả phải gắn với transaction cục bộ. Nếu có tranh chấp làm transaction bị hủy, tầng ngoài phải kết thúc transaction đó trước khi đọc lại hoặc retry.
-3. `approvedRefundAllocation` đọc snapshot hoặc sổ phân bổ đáng tin cậy. Nếu chính sách có thể thay đổi sau phê duyệt thì phải có phiên bản hoặc điều kiện tái phê duyệt rõ ràng.
-4. Giữ số lượng và ngân sách phải nguyên tử trên các bản ghi dùng chung. Khóa một hồ sơ trả không tự khóa các hồ sơ khác cùng sử dụng một khoản thanh toán.
-5. `createPendingUniqueForDecision` có ràng buộc duy nhất cho quyết định hoàn, nên đổi khóa idempotency cũng không tạo được lệnh thứ hai cho cùng quyết định. Chính sách ví dụ coi một quyết định duyệt là bất biến.
-6. Transaction bao gồm cả bản ghi outbox và kết quả nhận yêu cầu. Khi một bước thất bại, các khoản giữ và bản ghi liên quan được rollback cùng nhau.
+1. `lockByTenantAndId` loads within the right tenant and protects the case from concurrent edits inside the transaction. Permission checks run before returning replay results.
+2. `claimOrReplay` uses storage with a unique constraint, distinguishes different content, and handles cases where another request holds the same key. Claiming the key and completing the result must bind to the local transaction. If contention aborts the transaction, the outer layer must terminate that transaction before re-reading or retrying.
+3. `approvedRefundAllocation` reads a trusted snapshot or allocation ledger. If policies can change post-approval, explicit versioning or re-approval conditions are needed.
+4. Reserving quantities and budget must be atomic on shared records. Locking one return case does not lock other cases sharing the same payment.
+5. `createPendingUniqueForDecision` has a unique constraint on the refund decision, so changing idempotency keys cannot create a second command for the same decision. The example policy treats an approval decision as immutable.
+6. The transaction includes both the outbox record and accepted result. When any step fails, reservations and related records roll back together.
 
-Trong triển khai Java, tiền nên dùng số nguyên theo đơn vị nhỏ nhất với kiểm tra tràn số, hoặc `BigDecimal` với scale và quy tắc làm tròn rõ ràng. Không dùng `double` để quyết định số tiền được hoàn. Không cộng trực tiếp các khoản khác tiền tệ.
+In Java implementations, money should use integers in smallest currency units with overflow checks, or `BigDecimal` with explicit scale and rounding rules. Never use `double` to decide refund amounts. Never add amounts of different currencies directly.
 
-## 8. Tác động bên ngoài: tránh hoàn hai lần khi worker xử lý lại
+## 8. External side effects: preventing double refunds on worker retries
 
-Transaction cơ sở dữ liệu cục bộ không bao trùm lời gọi tới nhà cung cấp thanh toán. Vì vậy, không thể suy luận rằng rollback cơ sở dữ liệu sẽ thu hồi một lệnh hoàn đã thành công bên ngoài.
+Local database transactions do not span calls to external payment providers. Therefore, you cannot assume a database rollback reverses a refund already succeeded externally.
 
-Một luồng thực hiện phù hợp với ví dụ:
+An appropriate execution flow for the example:
 
-1. Transaction cục bộ giữ ngân sách, tạo `refundId`, chuyển hồ sơ sang chờ hoàn và ghi sự kiện outbox.
-2. Worker đọc outbox sau commit và gửi lệnh tới nhà cung cấp với khóa ổn định suy ra từ `refundId`, nếu nhà cung cấp hỗ trợ idempotency với ngữ nghĩa phù hợp.
-3. Worker có thể nhận lại cùng sự kiện. Mỗi lần xử lý vẫn dùng cùng mã giao dịch và cùng khóa, không sinh khóa mới.
-4. Khi thành công được xác nhận, transaction cục bộ chuyển khoản giữ từ `pending` sang `refunded`, ghi sổ và đánh dấu kết quả đúng một lần.
-5. Khi thất bại cuối cùng được xác nhận, transaction cục bộ giải phóng khoản giữ đúng một lần và cập nhật trạng thái theo chính sách.
-6. Nếu kết quả chưa rõ, tiếp tục đối soát bằng mã giao dịch ổn định. Không giải phóng ngân sách chỉ vì timeout.
+1. Local transaction reserves budget, creates `refundId`, moves case to refund-pending, and writes an outbox event.
+2. Worker reads the outbox post-commit and sends the command to the provider with a stable key derived from `refundId`, if the provider supports idempotency with matching semantics.
+3. The worker may receive the same event again. Each processing attempt reuses the same transaction ID and key, never generating a new key.
+4. When success is confirmed, a local transaction moves the reservation from `pending` to `refunded`, posts ledger entries, and marks the outcome exactly once.
+5. When final failure is confirmed, a local transaction releases the reservation exactly once and updates state per policy.
+6. If the outcome is unknown, keep reconciling via the stable transaction ID. Never release budget merely due to a timeout.
 
-Outbox giúp không bỏ mất ý định xử lý sau commit; nó không tự bảo đảm tác động bên ngoài xảy ra đúng một lần. Cần kết hợp tính duy nhất của lệnh nghiệp vụ, khả năng idempotency hoặc truy vấn giao dịch của nhà cung cấp và đối soát. Nếu hệ thống bên ngoài không hỗ trợ các khả năng đó, phải thiết kế cơ chế xử lý trạng thái chưa rõ; không được giả định retry là an toàn.
+An outbox prevents losing processing intent after commit; it does not by itself guarantee external effects occur once. You must combine business command uniqueness, provider idempotency or transaction-lookup capabilities, and reconciliation. If the external system lacks those capabilities, design unknown-outcome handling; never assume retries are safe.
 
-Webhook cũng có thể được gửi nhiều lần hoặc đến lệch thứ tự. Ngoài kiểm tra nguồn gửi, trình xử lý cần bỏ qua sự kiện đã áp dụng và chỉ chấp nhận chuyển trạng thái hợp lệ. Một webhook “thất bại” đến muộn không được tự động giải phóng ngân sách của lệnh đã xác nhận thành công.
+Webhooks can also be delivered multiple times or arrive out of order. Besides verifying sender origin, handlers must ignore already-applied events and accept only valid state transitions. A late "failed" webhook must never automatically release budget for a command already confirmed succeeded.
 
-## 9. Hạn mức phải gắn với tài sản đang bảo vệ
+## 9. Quotas must bind to the asset being protected
 
-Không phải mọi lạm dụng đều được giải quyết bằng tiền hoặc trạng thái của một giao dịch. Với giữ chỗ và xuất báo cáo, cần xác định ngân sách tài nguyên.
+Not every abuse is resolved by money or single-transaction state. For inventory holds and report exports, resource budgets must be defined.
 
-| Tài sản | Kiểm soát phù hợp để cân nhắc | Vì sao giới hạn request đơn thuần chưa đủ? |
+| Asset | Controls to consider | Why simple request limits are insufficient |
 | --- | --- | --- |
-| Tồn kho | Giới hạn số đơn vị đang giữ, thời gian giữ, tổng thời gian gia hạn; thu hồi giữ chỗ hết hạn nhất quán | Một request có thể giữ số lượng rất lớn |
-| CPU và bộ nhớ xuất báo cáo | Giới hạn số tác vụ đang chạy, kích thước dữ liệu, chi phí truy vấn và ngân sách theo tenant | Một báo cáo có thể đắt hơn hàng nghìn truy vấn nhỏ |
-| Ưu đãi | Hạn mức theo điều kiện đủ tư cách, chiến dịch và sổ cấp quyền lợi | Một tài khoản hoặc khóa request mới không nhất thiết là một khách hàng mới |
-| Điểm thưởng | Trạng thái chờ quyết toán, liên kết giao dịch gốc, điều chỉnh khi đảo giao dịch | Phát điểm thành công không chứng minh quyền rút điểm đã có hiệu lực |
+| Inventory | Limit held units, hold duration, total extension time; consistently reclaim expired holds | A single request can reserve a massive quantity |
+| Export CPU and memory | Limit concurrent jobs, data size, query cost, and per-tenant budget | One report can cost more than thousands of small queries |
+| Promotions | Limits by eligibility criteria, campaign, and benefit ledger | A new account or new request key is not necessarily a new customer |
+| Reward points | Pending-settlement state, link to original transaction, adjustments on transaction reversal | Issuing points successfully does not prove withdrawal rights are vested |
 
-Giới hạn theo tài khoản vẫn hữu ích nhưng không đồng nghĩa với giới hạn theo con người. Các dấu hiệu tài khoản liên quan có thể hỗ trợ đánh giá rủi ro; địa chỉ IP chung không đủ để khẳng định cùng người. Chỉ thu thập dữ liệu cần thiết và có cách xử lý khi chặn nhầm.
+Per-account limits remain useful yet do not equate to per-person limits. Linked-account signals can aid risk evaluation; a shared IP address alone is insufficient to prove the same person. Collect only necessary data and provide handling for false positives.
 
-Rate limiting bảo vệ tần suất ở một phạm vi cụ thể. Nó không chứng minh đúng giá, đúng quyền, đúng ngân sách hoặc đúng thứ tự. CAPTCHA có thể tăng chi phí tự động hóa nhưng cũng không thay thế các điều kiện nghiệp vụ phía máy chủ.
+Rate limiting protects frequency within a specific scope. It does not prove right pricing, right permissions, right budget, or right ordering. CAPTCHA can raise automation cost but likewise cannot replace server-side business rules.
 
-## 10. Kiểm thử theo kết quả bị cấm
+## 10. Testing against prohibited outcomes
 
-Kiểm thử logic cần bắt đầu từ invariant rồi xây dựng chuỗi thao tác có thể phá nó. Một bài kiểm thử có giá trị phải kiểm tra trạng thái cuối, sổ ghi nhận và tác động tài chính, thay vì chỉ xem request thứ hai có bị trả lỗi hay không.
+Logic testing must start from invariants and construct action sequences capable of breaking them. A valuable test verifies final state, ledgers, and financial effects, rather than merely checking whether the second request returned an error.
 
-| Tình huống | Thao tác trong môi trường kiểm thử | Kết quả cần chứng minh |
+| Scenario | Action in test environment | Outcome to prove |
 | --- | --- | --- |
-| Trả một phần sau giảm giá | Mua A và B theo ví dụ, trả B sau khi được duyệt | Tổng quyền hoàn của B là 640.000 đồng |
-| Chia nhỏ lần trả | Trả các đơn vị của cùng dòng bằng nhiều hồ sơ | Tổng hoàn không vượt phân bổ, kể cả phần làm tròn |
-| Retry cùng yêu cầu | Gửi lại cùng khóa và cùng nội dung | Cùng mã yêu cầu, không thêm khoản giữ hoặc lệnh hoàn |
-| Tái sử dụng khóa sai nội dung | Dùng khóa cũ cho hồ sơ khác trong cùng phạm vi | Xung đột được xử lý, không tạo tác động mới |
-| Đổi khóa | Gửi nhiều khóa cho cùng quyết định đã duyệt | Chỉ một lệnh tài chính cho quyết định đó |
-| Cạnh tranh ngân sách | Đồng bộ hai request cùng bắt đầu khi chỉ đủ ngân sách cho một | Tổng đã hoàn và đang giữ luôn nằm trong ngân sách |
-| Ghép sai đối tượng | Dùng hồ sơ, dòng hàng hoặc payment không thuộc cùng quan hệ | Không phát sinh ghi nhận hoặc tiết lộ dữ liệu trái quyền |
-| Sai trạng thái hoặc quyền | Gửi yêu cầu trước duyệt; thử tự duyệt nếu bị cấm | Không tạo outbox, không giữ ngân sách |
-| Worker xử lý lại | Phát lại cùng sự kiện outbox hoặc chạy lại sau khi worker dừng | Không tạo thêm tác động tại nhà cung cấp |
-| Mất phản hồi từ bên ngoài | Nhà cung cấp thành công nhưng phản hồi bị mất | Khoản giữ còn được bảo toàn và kết quả được đối soát |
-| Webhook trùng hoặc lệch thứ tự | Gửi lại sự kiện đã xử lý, sau đó gửi sự kiện cũ | Không cộng tiền hai lần, không quay lùi trạng thái cuối |
-| Đảo giao dịch có thưởng | Hủy hoặc trả hàng của giao dịch đã phát thưởng | Quyền lợi được giữ, thu hồi hoặc điều chỉnh đúng chính sách |
+| Partial return after discount | Buy A and B per example, return B after approval | Total refund entitlement for B is 640,000 VND |
+| Splitting returns | Return units of the same line across multiple cases | Total refunded does not exceed allocation, including rounding |
+| Retry same request | Resend same key and same content | Same request ID returned, no extra reservation or refund command |
+| Reuse key with wrong content | Use old key for different return case in same scope | Conflict handled, no new side effect created |
+| Rotate keys | Send multiple keys for same approved decision | Only one financial command for that decision |
+| Budget contention | Synchronize two requests starting together when budget suffices for only one | Total refunded plus pending stays within budget |
+| Mismatched objects | Mix return case, line item, or payment not belonging together | No records created and no out-of-scope data disclosed |
+| Wrong state or permission | Submit request before approval; try self-approval if banned | No outbox created, no budget reserved |
+| Worker re-execution | Replay same outbox event or restart after worker crash | No extra side effect at provider |
+| Lost external response | Provider succeeds but response is lost | Reservation stays preserved and outcome is reconciled |
+| Duplicate or out-of-order webhooks | Resend already-processed event, then send stale event | Not credited twice, final state never regresses |
+| Reverse rewarded transaction | Cancel or return a transaction that issued rewards | Benefits kept, clawed back, or adjusted per policy |
 
-Với kiểm thử đồng thời, dùng cơ chế đồng bộ để các request thực sự tranh chấp trên cùng ngân sách. Gửi hai request tuần tự không chứng minh được tính an toàn khi chạy song song. Kiểm thử cần chạy với cơ sở dữ liệu thật hoặc môi trường có ngữ nghĩa khóa tương ứng; mock repository không chứng minh hành vi transaction.
+For concurrency tests, use synchronization primitives so requests genuinely contend on the same budget. Sending two sequential requests does not prove safety under parallel execution. Tests must run against a real database or environment with matching locking semantics; mock repositories do not prove transaction behavior.
 
-Có thể bổ sung kiểm thử sinh chuỗi thao tác như duyệt, hoàn, retry, nhận webhook và đối soát. Sau mỗi transaction đã commit, kiểm tra rằng ngân sách không âm, không có hai lệnh cho cùng quyết định và các quan hệ giữa đối tượng còn hợp lệ. Đây là cách tìm lỗi ở tổ hợp thao tác mà các ca đơn lẻ dễ bỏ sót.
+You can add generative sequence tests exercising approve, refund, retry, webhook delivery, and reconciliation. After each committed transaction, assert that budget is non-negative, no two commands share one decision, and cross-object relationships remain valid. This uncovers interaction bugs that isolated single-case tests easily miss.
 
-## 11. Quan sát để phát hiện lạm dụng và sai lệch
+## 11. Observability to detect abuse and discrepancies
 
-Một hệ thống vẫn cần phát hiện dấu hiệu bất thường sau khi triển khai. Log phục vụ điều tra nên cho phép nối chuỗi giữa chủ thể, đối tượng và tác động:
+A system still needs to detect anomalous signals after deployment. Investigative logs should link subject, object, and effect:
 
-- Tenant, actor, đơn hàng, hồ sơ trả, quyết định duyệt, `refundId` và mã giao dịch ngoài.
-- Trạng thái trước và sau, số tiền, tiền tệ, phiên bản chính sách và lý do quyết định.
-- Mã tương quan và tham chiếu idempotency phù hợp; tránh ghi toàn bộ token hoặc bí mật thanh toán.
-- Quyết định từ chối do ngân sách, sai trạng thái, sai quyền hoặc trùng thao tác.
+- Tenant, actor, order, return case, approval decision, `refundId`, and external transaction ID.
+- Before/after state, amount, currency, policy version, and decision reason.
+- Correlation ID and appropriate idempotency reference; avoid logging full tokens or payment secrets.
+- Rejections due to budget, invalid state, missing permission, or duplicate operations.
 
-Các tín hiệu hữu ích gồm tỷ lệ hoàn sau nhận thưởng, nhiều khóa cho cùng quyết định, nhiều tài khoản cùng tiêu thụ một loại ưu đãi và lượng giữ chỗ hết hạn bất thường. Đây là tín hiệu để đánh giá, không tự nó là bằng chứng gian lận.
+Useful signals include post-reward refund rates, multiple keys for one decision, multiple accounts consuming the same promotion, and unusually high expired holds. These are signals to evaluate, not standalone proof of fraud.
 
-Đối soát cần so sánh sổ nội bộ với kết quả bên ngoài. Ví dụ, lệnh chờ quá lâu cần được truy vấn lại hoặc chuyển người xử lý. Cảnh báo không thay thế ràng buộc: phát hiện tiền hoàn vượt mức sau khi đã trả tiền không giữ được invariant ở thời điểm quyết định.
+Reconciliation must compare internal ledgers with external outcomes. For instance, long-pending commands must be queried or escalated to operators. Alerts do not replace constraints: detecting an over-refund after money has left cannot enforce the invariant at decision time.
 
-## 12. Những cách sửa thường để lại lỗ hổng
+## 12. Common fixes that leave gaps
 
-| Cách sửa | Phần còn thiếu | Hướng hoàn thiện |
+| Fix attempted | What is missing | How to complete it |
 | --- | --- | --- |
-| Ẩn nút hoàn tiền hoặc bước duyệt trên giao diện | Người dùng vẫn gọi được API trực tiếp | Kiểm tra quyền và trạng thái tại máy chủ |
-| Chỉ kiểm tra số tiền không vượt giá trị toàn đơn | Bỏ qua dòng hàng, phần đã hoàn và phần đang giữ | Bảo vệ ngân sách ở từng phạm vi liên quan |
-| Đọc tổng tiền rồi ghi request trong transaction mặc định | Hai transaction có thể cùng đọc một số dư | Cập nhật có điều kiện hoặc cơ chế tranh chấp phù hợp |
-| Dùng idempotency key cho mọi yêu cầu | Khóa mới vẫn có thể nhận lại cùng quyền lợi | Thêm tính duy nhất theo quyết định và invariant tổng |
-| Dùng một khóa trong bộ nhớ tiến trình | Nhiều instance và việc khởi động lại vượt qua được | Dùng lưu trữ và ràng buộc có thẩm quyền dùng chung |
-| Kiểm tra quyền sở hữu đơn nhưng tin mọi ID con | Có thể ghép đối tượng không cùng quan hệ | Kiểm tra tenant và quan hệ giữa toàn bộ đối tượng |
-| Coi timeout là thất bại cuối cùng | Có thể giải phóng tiền trong khi bên ngoài đã hoàn | Giữ trạng thái chưa rõ và đối soát trước khi quyết định |
-| Chỉ thêm rate limit | Từng lần gọi vẫn có thể tạo sai lợi ích | Sửa quy tắc giá trị, trạng thái, quyền và tính duy nhất |
+| Hide refund button or approval step in UI | Users can still call API directly | Check permissions and state on the server |
+| Check only that amount does not exceed total order value | Ignores line items, already-refunded, and pending-reserved amounts | Enforce budget at every relevant scope |
+| Read total then write request in default transaction | Two transactions can read the same balance | Conditional update or matching contention control |
+| Add idempotency key to every request | New keys can still claim the same benefit again | Add per-decision uniqueness and aggregate invariants |
+| Store keys in process memory | Multiple instances and restarts bypass it | Use shared authoritative storage and constraints |
+| Verify order ownership but trust all child IDs | Unrelated objects can be combined | Check tenant and relationships across all objects |
+| Treat timeout as final failure | May release funds while external refund succeeded | Keep unknown-outcome state and reconcile before deciding |
+| Only add rate limiting | Individual calls can still grant wrong benefits | Fix rules for value, state, permissions, and uniqueness |
 
-## 13. Cách áp dụng khi nhận một tính năng mới
+## 13. How to apply when receiving a new feature
 
-Trước khi triển khai, hãy viết ra câu trả lời cụ thể cho các câu sau:
+Before implementing, write down concrete answers to these questions:
 
-1. Tính năng cấp quyền lợi hoặc tiêu thụ tài sản nào: tiền, hàng, điểm, dữ liệu hay tài nguyên tính toán?
-2. Quyền lợi thuộc chủ thể và đối tượng nào? Hạn mức tính theo tài khoản, giao dịch, chiến dịch hay quan hệ khác?
-3. Người dùng có thể thực hiện lặp, chia nhỏ, đảo thứ tự hoặc kết hợp tính năng này với hủy, trả, chuyển nhượng hay giới thiệu không?
-4. Điều kiện nào phải đúng trước và sau thao tác? Dữ liệu nào được máy chủ quyết định?
-5. Hai yêu cầu cùng hợp lệ khi đứng riêng có thể cùng vượt một giới hạn chung không?
-6. Khi retry hoặc dịch vụ ngoài mất phản hồi, hệ thống nhận ra cùng một ý định nghiệp vụ bằng cách nào?
-7. Kiểm thử nào chứng minh kết quả bị cấm không xuất hiện, kể cả khi các bước riêng lẻ đều hợp lệ?
+1. Which benefit or asset does the feature grant or consume: money, goods, points, data, or compute resources?
+2. Which subject and object own the entitlement? Is the limit per account, transaction, campaign, or another relationship?
+3. Can users repeat, split, reorder, or combine this feature with cancellation, return, transfer, or referral?
+4. Which conditions must hold before and after the operation? Which data is server-determined?
+5. Can two individually valid requests jointly exceed a shared limit?
+6. Under retries or lost external responses, how does the system recognize the same business intent?
+7. Which tests prove prohibited outcomes never appear, even when every individual step is valid?
 
-Nếu chưa trả lời được, cần làm rõ mô hình nghiệp vụ cùng người sở hữu tính năng. Những câu như “frontend sẽ không cho bấm hai lần” hoặc “người dùng bình thường sẽ không làm vậy” không phải điều kiện bảo vệ.
+If you cannot answer yet, clarify the business model with the feature owner. Claims like "the frontend won't let them click twice" or "normal users wouldn't do that" are not security controls.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-check exercises
 
-### Bài 1: hạn mức theo request có đủ không?
+### Exercise 1: is a per-request limit enough?
 
-Một API cho phép hoàn tối đa 300.000 đồng mỗi request. Đơn hàng đã thanh toán 500.000 đồng. Khách gửi hai yêu cầu khác khóa, mỗi yêu cầu 300.000 đồng.
+An API allows refunding at most 300,000 VND per request. An order paid 500,000 VND. A customer sends two requests with different keys, each for 300,000 VND.
 
-**Gợi ý trả lời:** giới hạn theo request không bảo vệ tổng quyền lợi. Cần kiểm tra tổng đã hoàn, đang giữ và yêu cầu mới so với ngân sách thanh toán, đồng thời kiểm tra ngân sách dòng hàng. Điều kiện phải được thực thi nguyên tử khi hai request chạy song song. Khóa idempotency khác nhau không làm hai yêu cầu trở thành cùng một thao tác retry.
+**Suggested answer:** a per-request limit does not protect total entitlement. You must check the sum of already-refunded, pending-reserved, and newly requested amounts against payment budget, as well as line-item budget. Conditions must be enforced atomically when two requests run in parallel. Different idempotency keys do not make two requests a retry of the same operation.
 
-### Bài 2: đủ quyền sử dụng có đồng nghĩa được xuất vô hạn?
+### Exercise 2: does access permission mean unlimited exports?
 
-Nhân viên có quyền xem và xuất dữ liệu của tenant mình. Người đó tạo liên tiếp nhiều báo cáo lớn làm chậm hệ thống.
+An employee has permission to view and export their tenant's data. They continuously trigger many large reports that slow down the system.
 
-**Gợi ý trả lời:** quyền dữ liệu và ngân sách xử lý là hai điều kiện khác nhau. Cần đánh giá phạm vi dữ liệu, giới hạn số tác vụ đồng thời, chi phí và thời gian chạy, cùng khả năng hủy tác vụ. Không cần giả định việc người đó nhìn thấy dữ liệu là trái quyền mới có thể áp dụng ngân sách tài nguyên.
+**Suggested answer:** data permission and processing budget are two separate conditions. Evaluate data scope, limit concurrent jobs, bound query cost and runtime, and support job cancellation. You do not need to assume viewing the data is unauthorized in order to enforce resource budgets.
 
-### Bài 3: mất phản hồi sau khi hoàn tiền
+### Exercise 3: lost response after refunding
 
-Worker gửi lệnh hoàn cho nhà cung cấp, sau đó timeout. Một worker khác sắp xử lý lại sự kiện.
+A worker sends a refund command to the provider, then times out. Another worker is about to reprocess the event.
 
-**Gợi ý trả lời:** giữ nguyên mã yêu cầu và khóa cho lệnh tài chính, bảo toàn khoản giữ, kiểm tra trạng thái nội bộ và truy vấn hoặc retry theo hợp đồng của nhà cung cấp. Không tạo một lệnh nghiệp vụ mới chỉ vì phản hồi của lệnh cũ bị mất.
+**Suggested answer:** keep the same request ID and key for the financial command, preserve the reservation, check internal state, and query or retry per the provider's contract. Never create a new business command merely because the previous command's response was lost.
 
-## 15. Các điểm cần ghi nhớ
+## 15. Key takeaways
 
-Tính năng hợp lệ có thể trở thành công cụ lạm dụng khi các giới hạn chỉ tồn tại trong ý định của người thiết kế. Muốn bảo vệ được, cần biến ý định đó thành quyền theo đối tượng, invariant về giá trị và số lượng, cùng điều kiện chuyển trạng thái có thể thực thi.
+Valid features become abuse vectors when limits exist only in the designer's head. To protect them, turn intent into object-level permissions, value and quantity invariants, and enforceable state-transition guards.
 
-Transaction bảo vệ nhóm thay đổi dữ liệu khi đi kèm cơ chế xử lý tranh chấp phù hợp. Idempotency xử lý việc gửi lại cùng ý định. Ràng buộc tính duy nhất và ngân sách nghiệp vụ ngăn việc nhận lại quyền lợi bằng ý định hoặc khóa khác. Đối soát xử lý khoảng trống giữa dữ liệu cục bộ và tác động bên ngoài.
+Transactions protect groups of data changes when paired with proper contention controls. Idempotency handles resending the same intent. Uniqueness constraints and business budgets stop claiming benefits again via a new intent or key. Reconciliation bridges the gap between local data and external side effects.
 
-Tiêu chí quan trọng nhất khi kiểm thử là: **sau một chuỗi thao tác được hệ thống chấp nhận, quyền lợi và tài sản có còn nằm trong các quy tắc đã xác định hay không?**
+The single most important testing criterion is: **after a sequence of system-accepted operations, do entitlements and assets still remain within the defined rules?**

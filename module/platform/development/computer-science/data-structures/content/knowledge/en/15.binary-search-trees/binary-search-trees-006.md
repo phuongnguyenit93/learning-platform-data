@@ -1,21 +1,21 @@
-# Xóa nút lá và nút chỉ có một con
+# Deleting a Leaf Node and a Node with One Child
 
-**Cây tìm kiếm nhị phân** (*Binary Search Tree — BST*) lưu khóa theo quan hệ thứ tự giữa cây con trái, nút hiện tại và cây con phải. Nhờ bất biến đó, ta có thể tìm một khóa bằng cách đi xuống một nhánh thay vì quét toàn bộ cây. Khi xóa một khóa, thử thách là **loại bỏ đúng nút nhưng vẫn giữ nguyên thứ tự tìm kiếm của tất cả nút còn lại**.
+A **Binary Search Tree (BST)** stores keys according to an ordering relation among the left subtree, the current node, and the right subtree. Because of that invariant, we can search for a key by descending along a single branch instead of scanning the entire tree. When deleting a key, the challenge is **removing the exact node while preserving the search order of all remaining nodes**.
 
-Bài này tập trung vào hai trường hợp cơ bản: **xóa nút lá** (không có con) và **xóa nút chỉ có một con**. Đây là hai trường hợp đơn giản nhất trong thuật toán xóa BST; chúng cũng là nền tảng để hiểu trường hợp nút có hai con. Ta sẽ xem xét cách nối lại liên kết, xử lý riêng khi nút bị xóa là gốc, cài đặt bằng đệ quy và lặp, rồi phân tích độ phức tạp theo chiều cao cây.
+This lesson focuses on the two foundational cases: **deleting a leaf node** (no children) and **deleting a node with only one child**. These are the simplest cases in BST deletion; they are also the basis for understanding the two-child case. We will examine how to reconnect links, handle the special case where the deleted node is the root, implement both recursively and iteratively, and analyze complexity in terms of tree height.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Nêu bất biến thứ tự của BST và điều kiện cần giữ sau khi xóa.
-2. Xóa nút lá bằng cách bỏ liên kết từ cha tới nút.
-3. Xóa nút có một con bằng cách **nối cha trực tiếp với đứa con duy nhất**.
-4. Xử lý đúng trường hợp nút cần xóa là gốc, kể cả khi cây chỉ còn một nút.
-5. Viết thao tác xóa trả về gốc cây con mới hoặc cập nhật liên kết cha một cách nhất quán.
-6. Phân tích thời gian O(h), với h là chiều cao cây, và phân biệt cây cân bằng với cây lệch.
+1. State the BST ordering invariant and the condition that must hold after deletion.
+2. Delete a leaf node by removing the link from its parent to the node.
+3. Delete a node with one child by **connecting its parent directly to its sole child**.
+4. Handle the case where the node to delete is the root, including when the tree has only one node.
+5. Write a delete operation that returns the new subtree root or updates parent links consistently.
+6. Analyze O(h) time complexity, where h is tree height, and distinguish balanced trees from skewed trees.
 
-## 1. Ôn lại bất biến của cây tìm kiếm nhị phân
+## 1. Reviewing the Invariant of a Binary Search Tree
 
-BST là cây nhị phân có khóa ở mỗi nút và thỏa **quy tắc thứ tự**. Với quy ước không cho phép khóa trùng:
+A BST is a binary tree with keys at each node satisfying an **ordering rule**. Under the convention that duplicate keys are not allowed:
 
 \[
 \boxed{\forall x\in left(v):\ key(x)<key(v)}
@@ -25,13 +25,13 @@ BST là cây nhị phân có khóa ở mỗi nút và thỏa **quy tắc thứ t
 \boxed{\forall y\in right(v):\ key(y)>key(v)}
 \]
 
-Nói cách khác:
+In other words:
 
-- Mọi khóa trong **cây con trái** của nút v nhỏ hơn khóa tại v.
-- Mọi khóa trong **cây con phải** của nút v lớn hơn khóa tại v.
-- Quy tắc áp dụng cho **toàn bộ hậu duệ**, không chỉ hai con trực tiếp.
+- Every key in the **left subtree** of node v is smaller than the key at v.
+- Every key in the **right subtree** of node v is greater than the key at v.
+- The rule applies to **all descendants**, not only the two direct children.
 
-Ví dụ:
+Example:
 
 ~~~text
               50
@@ -41,32 +41,32 @@ Ví dụ:
        20   40  60   80
 ~~~
 
-Tại gốc 50, mọi khóa trong cây trái đều nhỏ hơn 50 và mọi khóa trong cây phải đều lớn hơn 50. Ở nút 30, 20 nhỏ hơn 30, còn 40 lớn hơn 30. Các điều kiện phải đồng thời đúng ở mọi nút.
+At root 50, all keys in the left tree are smaller than 50 and all keys in the right tree are greater than 50. At node 30, 20 is smaller than 30, while 40 is greater than 30. These conditions must hold simultaneously at every node.
 
-### Tìm kiếm dựa trên bất biến
+### Search Based on the Invariant
 
-Muốn tìm khóa k tại nút có khóa v:
+To look up key k at a node with key v:
 
-- Nếu `k == v`: tìm thấy.
-- Nếu `k < v`: chỉ cần tiếp tục ở cây con trái.
-- Nếu `k > v`: chỉ cần tiếp tục ở cây con phải.
+- If `k == v`: found.
+- If `k < v`: only need to continue in the left subtree.
+- If `k > v`: only need to continue in the right subtree.
 
-Nhờ đó, một đường đi từ gốc xuống lá hoặc vị trí trống là đủ. Độ dài đường đi không vượt quá chiều cao h của cây.
+Thus, a single path from the root down to a leaf or an empty slot suffices. Path length never exceeds the height h of the tree.
 
-### Vì sao xóa phải giữ đúng bất biến?
+### Why Must Deletion Preserve the Invariant?
 
-Nếu ta chỉ bỏ một nút khỏi bộ nhớ nhưng không cập nhật liên kết, cây có thể chứa con trỏ treo hoặc nút con bị tách khỏi gốc. Nếu nối nhầm cây con trái vào vị trí phải, hoặc ngược lại, thứ tự BST có thể bị phá vỡ. **Xóa đúng** phải đồng thời:
+If we merely drop a node from memory without updating links, the tree can contain dangling pointers or child nodes disconnected from the root. If we accidentally attach a left subtree into a right slot, or vice versa, the BST ordering can break. **Proper deletion** must simultaneously:
 
-1. Làm cho khóa cần xóa không còn xuất hiện trong cây.
-2. Giữ mọi khóa còn lại đúng một lần theo chính sách khóa của BST.
-3. Bảo toàn quan hệ trái/phải của mọi cây con được giữ lại.
-4. Cập nhật gốc hoặc liên kết từ cha để tất cả nút còn lại vẫn truy cập được.
+1. Ensure the deleted key no longer appears in the tree.
+2. Keep every remaining key exactly once per the BST key policy.
+3. Preserve the left/right relationship of all retained subtrees.
+4. Update the root or the link from the parent so all remaining nodes stay reachable.
 
-## 2. Xác định nút cần xóa và nút cha
+## 2. Locating the Target Node and Its Parent
 
-Trước khi xóa, ta tìm nút có khóa k. Khi đi từ gốc, cần biết **nút hiện tại** và, nếu cài đặt có liên kết cha, cả **nút cha** của nó.
+Before deleting, we locate the node with key k. Descending from the root, we need the **current node** and, if the implementation does not store parent links, its **parent node** as well.
 
-Ví dụ tìm khóa 20:
+Example finding key 20:
 
 ~~~text
               50
@@ -75,12 +75,12 @@ Ví dụ tìm khóa 20:
           /
         20
 
-Đường tìm: 50 → 30 → 20
+Search path: 50 → 30 → 20
 parent = 30
 target = 20
 ~~~
 
-Một nút BST thường lưu:
+A BST node typically stores:
 
 ~~~text
 Node:
@@ -90,52 +90,52 @@ Node:
     (optional) parent
 ~~~
 
-Không phải mọi triển khai đều lưu `parent`. Có hai cách phổ biến:
+Not all implementations store `parent`. There are two common approaches:
 
-- **Đệ quy trả về gốc cây con mới:** hàm xóa trả lại tham chiếu gốc sau khi xử lý; cha gán kết quả vào `left` hoặc `right`.
-- **Lặp và giữ biến parent:** tìm nút cần xóa cùng cha của nó, rồi sửa đúng liên kết từ cha; nếu target là gốc thì cập nhật biến root.
+- **Recursive returning the new subtree root:** the delete function returns a reference to the root after modification; the parent assigns the result to `left` or `right`.
+- **Iterative tracking `parent`:** find the node to delete along with its parent, then update the appropriate link from `parent`; if `target` is the root, update the `root` variable.
 
-Hai cách có thể cùng đúng. Điều quan trọng là không quên trường hợp target chính là **gốc của toàn cây**, vì lúc đó không có cha để nối lại.
+Both approaches can be equally correct. What matters is not forgetting the case where `target` is the **root of the entire tree**, since then there is no parent to relink.
 
-## 3. Phân loại nút trước khi xóa
+## 3. Classifying the Node Before Deletion
 
-Sau khi tìm thấy target, chỉ cần kiểm tra hai liên kết con:
+Once `target` is found, simply inspect its two child links:
 
-| Điều kiện | Loại nút | Cách xử lý |
+| Condition | Node type | Action |
 | --- | --- | --- |
-| `left == null` và `right == null` | **Nút lá** | Thay nút bằng null trong liên kết của cha; nếu là gốc thì cây trở thành rỗng |
-| Chỉ một trong hai `left`, `right` khác null | **Nút có một con** | Nối cha với con duy nhất; nếu là gốc thì con duy nhất trở thành gốc |
-| Cả `left` và `right` đều khác null | Nút có hai con | Cần bước thay thế bằng successor/predecessor; không thuộc trọng tâm bài này |
+| `left == null` and `right == null` | **Leaf node** | Replace the node with null in its parent's link; if it is the root, the tree becomes empty |
+| Exactly one of `left`, `right` is non-null | **One-child node** | Connect parent to the sole child; if it is the root, the sole child becomes the root |
+| Both `left` and `right` are non-null | Two-child node | Requires replacement via successor/predecessor; outside the focus of this lesson |
 
-Trong Python, liên kết vắng mặt thường được biểu diễn bằng `None`; trong C/C++ có thể là con trỏ `NULL` hoặc `nullptr`. **Không được nhầm nút có giá trị khóa bằng 0 với nút không tồn tại**: sự hiện diện của nút được xác định bởi liên kết, không phải giá trị khóa.
+In Python, an absent link is typically represented by `None`; in C/C++, it can be a `NULL` or `nullptr` pointer. **Never confuse a node with key value 0 with a non-existent node**: a node's presence is determined by its link, not its key value.
 
-Sơ đồ quyết định:
+Decision diagram:
 
 ~~~text
-             Tìm thấy target
-                    |
-                    v
-             target.left?
-               /       \
-             null     khác null
-              |           |
-              v           v
-       target.right?   target.right?
-          /    \          /    \
-        null  khác       null  khác
-         |      |         |      |
-         v      v         v      v
-        Lá   Một con    Một con  Hai con
+             Found target
+                  |
+                  v
+            target.left?
+              /       \
+            null     non-null
+             |           |
+             v           v
+      target.right?   target.right?
+         /    \          /    \
+       null  non-null  null  non-null
+        |      |        |      |
+        v      v        v      v
+      Leaf  One child One child Two children
 ~~~
 
-## 4. Xóa nút lá: bỏ liên kết từ cha
+## 4. Deleting a Leaf Node: Remove the Link from Parent
 
-**Nút lá** là nút không có con trái và cũng không có con phải. Khi xóa một nút lá, không có cây con nào cần giữ lại. Ta chỉ cần làm cho liên kết từ cha tới nút đó trở thành null.
+A **leaf node** has neither a left child nor a right child. When deleting a leaf, there is no subtree to keep. We simply set the link from its parent to that node to null.
 
-Ví dụ xóa 20:
+Example deleting 20:
 
 ~~~text
-Trước:                         Sau:
+Before:                        After:
 
           50                         50
          /  \                       /  \
@@ -143,35 +143,35 @@ Trước:                         Sau:
       / \                         \
     20  40                        40
 
-20 là lá: left = null, right = null.
-Cha của 20 là 30; 30.left được đặt thành null.
+20 is a leaf: left = null, right = null.
+Parent of 20 is 30; 30.left is set to null.
 ~~~
 
-Các bước:
+Steps:
 
-1. Tìm target và parent.
-2. Xác nhận target không có con.
-3. Nếu target là gốc, đặt root thành null.
-4. Nếu target là con trái của parent, đặt `parent.left = null`.
-5. Nếu target là con phải của parent, đặt `parent.right = null`.
-6. Thu hồi bộ nhớ của target nếu ngôn ngữ yêu cầu quản lý thủ công.
+1. Find `target` and `parent`.
+2. Confirm `target` has no children.
+3. If `target` is the root, set `root` to null.
+4. If `target` is `parent`'s left child, set `parent.left = null`.
+5. If `target` is `parent`'s right child, set `parent.right = null`.
+6. Reclaim `target`'s memory if the language requires manual memory management.
 
-**Không cần di chuyển các nút khác.** Các khóa còn lại vẫn nằm trong đúng cây con trái/phải của tổ tiên. Chỉ một liên kết bị bỏ.
+**No other nodes need to move.** Remaining keys still reside in the proper left/right subtrees of their ancestors. Only one link is removed.
 
-### Trường hợp xóa gốc là lá
+### Case: Deleting the Root When It Is a Leaf
 
 ~~~text
-Trước:        Sau:
+Before:       After:
 
-   50          cây rỗng
+   50         empty tree
 ~~~
 
-Nếu cây chỉ có một nút và ta xóa nút đó, root phải được cập nhật thành null. Không thể cố tìm cha của root vì root **không có cha**.
+If the tree has only one node and we delete it, `root` must be updated to null. You cannot look up the parent of `root` because `root` **has no parent**.
 
-### Trường hợp lá là con trái hay con phải
+### Case: Leaf Is a Left Child vs. Right Child
 
 ~~~text
-Xóa 20:                 Xóa 40:
+Delete 20:              Delete 40:
 
        30                     30
       /  \                   /  \
@@ -180,16 +180,16 @@ Xóa 20:                 Xóa 40:
 30.left = null           30.right = null
 ~~~
 
-Phải xác định đúng phía của target. Nếu chỉ gán `parent.left = null` mà target thực tế là con phải, ta có thể làm mất nhầm cây con bên trái hoặc để liên kết target còn tồn tại.
+You must identify the correct side of `target`. Blindly setting `parent.left = null` when `target` is actually the right child can accidentally drop the left subtree or leave `target` still linked.
 
-## 5. Xóa nút chỉ có một con: nối cha với con duy nhất
+## 5. Deleting a One-Child Node: Connect Parent to Sole Child
 
-Một nút có một con khi **chính xác một** trong hai liên kết trái/phải tồn tại. Sau khi xóa target, cây con duy nhất ấy có thể thay thế target trực tiếp vì mọi khóa trong nó vẫn nằm đúng phía tương đối với tổ tiên.
+A node has one child when **exactly one** of its left/right links exists. After removing `target`, that sole subtree can replace `target` directly because all of its keys still lie on the correct side relative to ancestors.
 
-### Trường hợp chỉ có con trái
+### Case: Only Left Child
 
 ~~~text
-Trước:                         Sau khi xóa 30:
+Before:                        After deleting 30:
 
           50                           50
          /  \                         /  \
@@ -200,15 +200,15 @@ Trước:                         Sau khi xóa 30:
 30.left = 20
 30.right = null
 
-Nối 50.left trực tiếp tới 20.
+Link 50.left directly to 20.
 ~~~
 
-Vì 30 nằm trong cây con trái của 50 nên mọi khóa ở dưới 30 đều nhỏ hơn 50. Đưa cây con gốc 20 lên vị trí 30 vẫn giữ tất cả khóa đó ở bên trái 50.
+Because 30 was in the left subtree of 50, every key below 30 is smaller than 50. Moving the subtree rooted at 20 up into 30's position keeps all those keys to the left of 50.
 
-### Trường hợp chỉ có con phải
+### Case: Only Right Child
 
 ~~~text
-Trước:                         Sau khi xóa 30:
+Before:                        After deleting 30:
 
           50                           50
          /  \                         /  \
@@ -219,24 +219,24 @@ Trước:                         Sau khi xóa 30:
 30.left = null
 30.right = 40
 
-Nối 50.left trực tiếp tới 40.
+Link 50.left directly to 40.
 ~~~
 
-Tương tự, 30 vốn nằm bên trái 50; cây con gốc 40 của nó cũng chứa toàn khóa nhỏ hơn 50. Vì vậy, nối 40 vào vị trí của 30 là hợp lệ.
+Similarly, 30 was to the left of 50; its subtree rooted at 40 also contains only keys smaller than 50. Therefore, connecting 40 into 30's position is valid.
 
-### Tại sao có thể nối cả cây con lên?
+### Why Can the Entire Subtree Be Linked Up?
 
-Giả sử target có khóa x và chỉ có một cây con C:
+Suppose `target` has key x and only one subtree C:
 
-- Nếu C là **cây con trái**, mọi khóa trong C nhỏ hơn x.
-- Nếu C là **cây con phải**, mọi khóa trong C lớn hơn x.
+- If C is the **left subtree**, all keys in C are smaller than x.
+- If C is the **right subtree**, all keys in C are greater than x.
 
-Nếu target là con trái của cha p, mọi khóa trong toàn bộ target vốn nằm trong khoảng giới hạn của cây trái p. Vì cây con C là một phần của target, nó vẫn thỏa giới hạn đó. Tương tự khi target là con phải của p. **Ta không cần thay đổi bất kỳ liên kết nội bộ nào trong C.**
+If `target` is the left child of parent p, prior to deletion every key in all of `target` fell within the allowed interval of p's left tree. Since subtree C is part of `target`, it still satisfies that interval. The same holds when `target` is the right child of p. **We do not need to change any internal links inside C.**
 
-### Trường hợp nút gốc chỉ có một con
+### Case: Root Node Has Only One Child
 
 ~~~text
-Chỉ có con trái:          Chỉ có con phải:
+Only left child:          Only right child:
 
       50                         50
      /                             \
@@ -244,7 +244,7 @@ Chỉ có con trái:          Chỉ có con phải:
   /                                  \
 20                                    80
 
-Xóa root 50:             Xóa root 50:
+Delete root 50:          Delete root 50:
 
       30                         70
      /                             \
@@ -253,67 +253,67 @@ Xóa root 50:             Xóa root 50:
 root = 30                root = 70
 ~~~
 
-Với root, không có cha để sửa. Ta chỉ cần **gán root bằng con duy nhất** của target. Đây là một trong những lỗi thường gặp nhất khi viết thuật toán xóa lặp.
+For the root, there is no parent to update. We simply **assign `root` to the sole child** of `target`. Missing this is one of the most common bugs when writing iterative deletion.
 
-## 6. Thuật toán tổng quát cho nút lá và nút một con
+## 6. Unified Algorithm for Leaf and One-Child Nodes
 
-Ta có thể gộp hai trường hợp thành một quy tắc rất ngắn. Gọi:
+We can combine both cases into one very short rule. Let:
 
-- `target` là nút cần xóa.
-- `replacement` là con duy nhất nếu có, hoặc null nếu target là lá.
+- `target` be the node to delete.
+- `replacement` be its sole child if present, or null if `target` is a leaf.
 
-Khi target có **không quá một con**:
+When `target` has **at most one child**:
 
 \[
 replacement=
 \begin{cases}
-target.left, & \text{nếu có con trái},\\
-target.right, & \text{ngược lại}.
+target.left, & \text{if left child exists},\\
+target.right, & \text{otherwise}.
 \end{cases}
 \]
 
-Sau đó, thay **liên kết đang trỏ tới target** bằng replacement. Nếu liên kết ấy là biến root, root mới chính là replacement. Nếu liên kết thuộc cha, cập nhật đúng trường left hoặc right của cha.
+Then replace **the link pointing to `target`** with `replacement`. If that link is the `root` variable, the new root is `replacement`. If the link belongs to a parent, update the parent's `left` or `right` field accordingly.
 
 ~~~text
 delete_leaf_or_one_child(root, key):
-    target_link = liên kết bắt đầu từ root
-    đi theo BST để tìm target_link trỏ tới nút có key
+    target_link = link starting from root
+    follow BST rules until target_link points to the node with key
 
-    nếu không tìm thấy:
+    if not found:
         return root
 
     target = *target_link
-    nếu target có cả left và right:
-        xử lý trường hợp hai con bằng thuật toán riêng
+    if target has both left and right:
+        handle two-child case with a separate algorithm
 
-    nếu target.left khác null:
+    if target.left != null:
         replacement = target.left
-    ngược lại:
-        replacement = target.right  // có thể null nếu target là lá
+    else:
+        replacement = target.right  // may be null if target is a leaf
 
     *target_link = replacement
-    thu hồi target nếu cần
-    return root mới
+    reclaim target if needed
+    return new root
 ~~~
 
-**Điểm tinh tế:** target_link không nhất thiết là một con trỏ cha; đó là **liên kết đang giữ địa chỉ của target**. Nó có thể chính là biến root hoặc trường left/right của cha. Cách diễn đạt này giúp xử lý trường hợp xóa gốc và xóa nút thường bằng cùng một thao tác thay liên kết.
+**Subtle point:** `target_link` does not have to be a parent pointer; it is **the link holding `target`'s address**. It can be the `root` variable itself or the parent's `left`/`right` field. Expressing it this way handles root deletion and interior-node deletion with the exact same link replacement.
 
-### Bảng chuyển liên kết
+### Link Replacement Table
 
-| Vị trí target | Số con | Liên kết thay thế |
+| `target` position | Child count | Replacement link |
 | --- | ---: | --- |
 | Root | 0 | `root = null` |
 | Root | 1 | `root = child` |
-| Con trái của P | 0 | `P.left = null` |
-| Con phải của P | 0 | `P.right = null` |
-| Con trái của P | 1 | `P.left = child` |
-| Con phải của P | 1 | `P.right = child` |
+| Left child of P | 0 | `P.left = null` |
+| Right child of P | 0 | `P.right = null` |
+| Left child of P | 1 | `P.left = child` |
+| Right child of P | 1 | `P.right = child` |
 
-Với nút một con, **không quan trọng con duy nhất là trái hay phải**: ta nối đúng cây con đó lên. Không cần đảo con trái thành con phải hoặc ngược lại.
+For a one-child node, **it does not matter whether the sole child is left or right**: we connect that exact subtree up. We never flip a left child into a right child or vice versa.
 
-## 7. Cài đặt Python bằng đệ quy: trả về gốc cây con mới
+## 7. Recursive Python Implementation: Returning the New Subtree Root
 
-Cách đệ quy phổ biến là hàm xóa trả về **gốc mới của cây con**. Cha nhận kết quả và cập nhật liên kết. Vì gốc toàn cây cũng có thể thay đổi, bên gọi phải gán lại:
+A common recursive approach has the delete function return the **new root of the subtree**. The parent receives the return value and updates its link. Because the root of the entire tree can also change, the caller must reassign it:
 
 ~~~python
 from dataclasses import dataclass
@@ -330,10 +330,10 @@ class Node:
 def delete_leaf_or_one_child(
     root: Optional[Node], key: int
 ) -> Tuple[Optional[Node], bool]:
-    """Xóa key nếu nút có 0 hoặc 1 con.
+    """Delete key if the node has 0 or 1 child.
 
-    Trả về (gốc cây mới, đã xóa hay chưa).
-    Nút có hai con được dành cho bước xóa kế tiếp của bài học.
+    Returns (new subtree root, whether deletion occurred).
+    Nodes with two children are left for the next deletion step in the lesson.
     """
     if root is None:
         return None, False
@@ -346,15 +346,15 @@ def delete_leaf_or_one_child(
         root.right, deleted = delete_leaf_or_one_child(root.right, key)
         return root, deleted
 
-    # Đã tìm thấy nút cần xóa.
+    # Found the node to delete.
     if root.left is not None and root.right is not None:
-        raise ValueError("Nút có hai con: cần thuật toán thay thế riêng")
+        raise ValueError("Node has two children: separate replacement algorithm required")
 
-    # Lá: replacement là None.
-    # Một con: replacement là chính cây con đang tồn tại.
+    # Leaf: replacement is None.
+    # One child: replacement is the existing subtree itself.
     replacement = root.left if root.left is not None else root.right
 
-    # Tách nút bị xóa khỏi cây; hữu ích nếu mã khác còn giữ tham chiếu.
+    # Detach deleted node from the tree; useful if external code still holds a reference.
     root.left = None
     root.right = None
     return replacement, True
@@ -368,7 +368,7 @@ def insert(root, key):
     elif key > root.key:
         root.right = insert(root.right, key)
     else:
-        raise ValueError("Ví dụ này không cho phép khóa trùng")
+        raise ValueError("This example does not allow duplicate keys")
     return root
 
 
@@ -393,52 +393,52 @@ for value in [50, 30, 70, 20, 40, 60, 80]:
 print(inorder(root))
 # [20, 30, 40, 50, 60, 70, 80]
 
-root, deleted = delete_leaf_or_one_child(root, 20)  # Xóa lá.
+root, deleted = delete_leaf_or_one_child(root, 20)  # Delete leaf.
 print(deleted, inorder(root))
 # True [30, 40, 50, 60, 70, 80]
 
-# Tạo một nút chỉ có một con: 30 có con phải 40.
+# Create a node with only one child: 30 has right child 40.
 root, deleted = delete_leaf_or_one_child(root, 30)
 print(deleted, inorder(root))
 # True [40, 50, 60, 70, 80]
 
-# Xóa lá 40 để root 50 chỉ còn con phải 70.
+# Delete leaf 40 so root 50 only has right child 70.
 root, deleted = delete_leaf_or_one_child(root, 40)
 print(deleted, inorder(root))
 # True [50, 60, 70, 80]
 
-# Xóa root 50: gốc mới là 70.
+# Delete root 50: new root is 70.
 root, deleted = delete_leaf_or_one_child(root, 50)
 print(deleted, inorder(root))
 # True [60, 70, 80]
 ~~~
 
-### Vì sao phải gán lại root?
+### Why Must `root` Be Reassigned?
 
-Lời gọi `delete_leaf_or_one_child(root, key)` có thể trả về:
+Calling `delete_leaf_or_one_child(root, key)` can return:
 
-- `None` nếu nút duy nhất trong cây bị xóa.
-- Một nút con nếu gốc cũ có đúng một con.
-- Chính gốc cũ nếu xóa một nút sâu hơn hoặc không tìm thấy khóa.
+- `None` if the tree's sole node was deleted.
+- A child node if the old root had exactly one child.
+- The old root itself if a deeper node was deleted or the key was not found.
 
-Nếu gọi hàm mà không nhận giá trị trả về, biến root bên ngoài vẫn giữ tham chiếu tới **gốc cũ**, có thể là nút đã bị xóa. Do đó, luôn viết:
+If you call the function and discard the return value, the caller's `root` variable still references the **old root**, which may be the deleted node. Hence, always write:
 
 ~~~python
 root, deleted = delete_leaf_or_one_child(root, key)
 ~~~
 
-**Lưu ý về phạm vi:** hàm này cố ý từ chối nút có hai con thay vì âm thầm bỏ một cây con. Khi hoàn thiện API xóa BST đầy đủ, nhánh đó sẽ được xử lý bằng successor hoặc predecessor.
+**Scope note:** this function intentionally rejects nodes with two children instead of silently dropping a subtree. When completing the full BST delete API, that branch will be handled using successor or predecessor.
 
-## 8. Cài đặt Python lặp: giữ cha và thay liên kết
+## 8. Iterative Python Implementation: Tracking Parent and Replacing Link
 
-Một cách khác là tìm target bằng vòng lặp, giữ cha của nó. Sau đó xác định con duy nhất và cập nhật đúng liên kết.
+Another approach finds `target` in a loop while keeping its parent. Then it determines the sole child and updates the appropriate link.
 
 ~~~python
 def delete_leaf_or_one_child_iterative(root, key):
     parent = None
     target = root
 
-    # Tìm target và parent.
+    # Find target and parent.
     while target is not None and target.key != key:
         parent = target
         if key < target.key:
@@ -450,42 +450,42 @@ def delete_leaf_or_one_child_iterative(root, key):
         return root, False
 
     if target.left is not None and target.right is not None:
-        raise ValueError("Nút có hai con: cần thuật toán thay thế riêng")
+        raise ValueError("Node has two children: separate replacement algorithm required")
 
     child = target.left if target.left is not None else target.right
 
     if parent is None:
-        # target chính là root.
+        # target is root.
         root = child
     elif parent.left is target:
         parent.left = child
     else:
-        # Trong BST hợp lệ, target phải là parent.right.
+        # In a valid BST, target must be parent.right.
         parent.right = child
 
-    # Tách target khỏi cây trước khi trả về.
+    # Detach target from the tree before returning.
     target.left = None
     target.right = None
     return root, True
 ~~~
 
-Trong cài đặt trên, phép kiểm tra `parent.left is target` dùng **định danh đối tượng**, không so sánh khóa. Vì target đã được tìm thấy từ một trong hai liên kết của parent, nếu không phải con trái thì nó là con phải. Trong mã kiểm tra nghiêm ngặt, có thể thêm nhánh xác nhận `parent.right is target` và báo lỗi nếu liên kết cha–con bị sai.
+In the implementation above, `parent.left is target` uses **object identity**, not key comparison. Because `target` was reached via one of `parent`'s two links, if it is not the left child it must be the right child. In strict validation code, you can add an assertion confirming `parent.right is target` and raise an error if parent–child links are corrupted.
 
-### So sánh đệ quy và lặp
+### Comparing Recursive vs. Iterative
 
-| Tiêu chí | Đệ quy trả về root mới | Lặp giữ parent |
+| Criterion | Recursive returning new root | Iterative tracking parent |
 | --- | --- | --- |
-| Cách cập nhật con trái/phải | Cha gán giá trị trả về từ lời gọi đệ quy | Tự kiểm tra target là con trái hay phải |
-| Xóa root | Bên gọi nhận root mới | Nhánh `parent is None` cập nhật root |
-| Bộ nhớ phụ | O(h) stack lời gọi | O(1) tham chiếu |
-| Dễ đọc | Gần với định nghĩa đệ quy của BST | Rõ từng bước liên kết |
-| Cây lệch rất sâu | Có nguy cơ vượt giới hạn đệ quy | Không dùng stack đệ quy |
+| Updating left/right child | Parent assigns return value of recursive call | Checks explicitly whether `target` is left or right child |
+| Deleting root | Caller receives new root | `parent is None` branch updates `root` |
+| Auxiliary space | O(h) call stack | O(1) references |
+| Readability | Close to the recursive BST definition | Explicit step-by-step link updates |
+| Very deep skewed tree | Risks exceeding recursion limit | Does not use recursion stack |
 
-Hai phiên bản giả định BST **không chứa khóa trùng** và chỉ xử lý nút có tối đa một con. Chúng trả lại cờ deleted để bên gọi phân biệt “không tìm thấy” với “đã xóa”.
+Both versions assume the BST **contains no duplicate keys** and only handle nodes with at most one child. They return a `deleted` flag so the caller can distinguish "not found" from "deleted."
 
-## 9. Cài đặt C: dùng con trỏ tới liên kết cần thay
+## 9. C Implementation: Using a Pointer to the Link to Replace
 
-Trong C, ta có thể tránh lưu riêng cha bằng cách giữ **con trỏ tới vị trí đang trỏ tới nút** (`Node **link`). Ban đầu đó là địa chỉ biến root; khi đi trái/phải, nó lần lượt trở thành địa chỉ trường left/right của nút cha.
+In C, we can avoid tracking `parent` separately by holding a **pointer to the location currently pointing to the node** (`Node **link`). Initially this is the address of `root`; when descending left/right, it becomes the address of the parent's `left`/`right` field.
 
 ~~~c
 #include <stdbool.h>
@@ -509,7 +509,7 @@ static DeleteStatus delete_leaf_or_one_child(Node **root, int key) {
         return BST_NOT_FOUND;
     }
 
-    /* link luôn trỏ tới biến root hoặc trường left/right của cha. */
+    /* link always points to the root variable or a parent's left/right field. */
     Node **link = root;
     while (*link != NULL && (*link)->key != key) {
         if (key < (*link)->key) {
@@ -528,13 +528,13 @@ static DeleteStatus delete_leaf_or_one_child(Node **root, int key) {
         return BST_REQUIRES_TWO_CHILDREN;
     }
 
-    /* Lá: child == NULL; một con: child là cây con còn lại. */
+    /* Leaf: child == NULL; one child: child is the remaining subtree. */
     Node *child = (target->left != NULL)
                     ? target->left
                     : target->right;
 
-    *link = child;   /* Nối cha (hoặc root) với replacement. */
-    free(target);    /* Chỉ giải phóng nút target, không free child. */
+    *link = child;   /* Connect parent (or root) to replacement. */
+    free(target);    /* Only free target, never free child. */
     return BST_DELETED;
 }
 
@@ -557,7 +557,7 @@ static bool insert(Node **root, int key) {
         } else if (key > (*link)->key) {
             link = &(*link)->right;
         } else {
-            return false; /* Không cho phép khóa trùng. */
+            return false; /* Duplicate keys not allowed. */
         }
     }
 
@@ -604,19 +604,19 @@ int main(void) {
     inorder(root);
     puts("");
 
-    /* Sau khi xóa 20, nút 30 chỉ còn con phải 40. */
+    /* After deleting 20, node 30 has only right child 40. */
     status = delete_leaf_or_one_child(&root, 30);
     printf("Delete one-child node 30: %d\n", (int)status);
     inorder(root);
     puts("");
 
-    /* Xóa lá 40 để root 50 chỉ còn con phải 70. */
+    /* Delete leaf 40 so root 50 has only right child 70. */
     status = delete_leaf_or_one_child(&root, 40);
     printf("Delete leaf 40: %d\n", (int)status);
     inorder(root);
     puts("");
 
-    /* Xóa root 50; link lúc này chính là &root, child là nút 70. */
+    /* Delete root 50; link here is &root, child is node 70. */
     status = delete_leaf_or_one_child(&root, 50);
     printf("Delete root 50: %d\n", (int)status);
     inorder(root);
@@ -627,54 +627,54 @@ int main(void) {
 }
 ~~~
 
-### Vì sao Node** xử lý được root?
+### Why Does `Node**` Handle Root Automatically?
 
-Khi bắt đầu, `link = root` nghĩa là link trỏ tới biến lưu gốc. Nếu target là root, phép gán `*link = child` thực chất cập nhật biến root. Nếu target là con trái của P, sau khi đi theo nhánh trái, link trỏ tới `P.left`; tương tự với con phải. Vì vậy, **cùng một câu lệnh thay liên kết** xử lý cả gốc và nút bên trong.
+At the start, `link = root` means `link` points to the variable holding the root. If `target` is the root, `*link = child` directly updates `root`. If `target` is the left child of P, after following the left branch, `link` points to `P.left`; similarly for the right child. Thus, **the exact same link-assignment statement** handles both the root and interior nodes.
 
-**Quản lý bộ nhớ:** `free(target)` giải phóng đúng nút bị xóa. Không giải phóng child vì child cùng toàn bộ cây con của nó vẫn được giữ trong BST. Sau `free`, không được đọc target hoặc dùng con trỏ cũ trỏ vào nó.
+**Memory management:** `free(target)` frees only the deleted node. Do not free `child` because `child` and its entire subtree are retained in the BST. After `free`, never read `target` or dereference old pointers to it.
 
-Ví dụ này dùng khóa int, không cho phép khóa trùng, không lưu parent pointer và giả định cây không bị nhiều luồng sửa đồng thời. Mã sản phẩm cần quy định thêm quyền sở hữu node, đồng bộ, và cách xử lý khi bộ nhớ được quản lý bởi arena/pool thay vì malloc/free.
+This example uses `int` keys, disallows duplicates, omits parent pointers, and assumes no concurrent modifications across threads. Production code must additionally define node ownership, synchronization, and behavior when memory is managed by an arena/pool instead of `malloc`/`free`.
 
-## 10. Nếu nút có liên kết parent: phải cập nhật hai phía
+## 10. If Nodes Have a `parent` Link: Update Both Directions
 
-Một số BST lưu thêm trường `parent` để đi ngược từ nút lên cha mà không cần tìm lại từ gốc. Khi xóa nút một con, ngoài việc cập nhật liên kết từ cha tới child, phải cập nhật **parent của child**.
+Some BSTs store an extra `parent` field to traverse upward from a node without searching from the root again. When deleting a one-child node, in addition to updating the link from the parent to `child`, you must update **`child`'s `parent`**.
 
-Ví dụ target T là con trái của P và có con duy nhất C:
+Example where target T is the left child of P and has sole child C:
 
 ~~~text
-Trước:
+Before:
 P.left = T
 T.left = C
 C.parent = T
 
-Sau:
+After:
 P.left = C
 C.parent = P
 ~~~
 
-Nếu target là gốc, child trở thành root và **parent của child phải là null**:
+If `target` is the root, `child` becomes `root` and **`child`'s `parent` must be null**:
 
 ~~~text
-Trước: root = T, T.right = C, C.parent = T
-Sau:   root = C, C.parent = null
+Before: root = T, T.right = C, C.parent = T
+After:  root = C, C.parent = null
 ~~~
 
-Nếu target là lá, chỉ cần bỏ liên kết từ cha; không có child để cập nhật parent. Nếu target là nút duy nhất, root thành null.
+If `target` is a leaf, simply clear the link from its parent; there is no `child` whose `parent` needs updating. If `target` is the sole node, `root` becomes null.
 
-### Mã giả với parent pointer
+### Pseudocode with Parent Pointers
 
 ~~~text
 replace_node(target, child):
     parent = target.parent
 
-    nếu parent == null:
+    if parent == null:
         root = child
-    ngược lại nếu parent.left == target:
+    else if parent.left == target:
         parent.left = child
-    ngược lại:
+    else:
         parent.right = child
 
-    nếu child != null:
+    if child != null:
         child.parent = parent
 
     target.left = null
@@ -682,143 +682,143 @@ replace_node(target, child):
     target.parent = null
 ~~~
 
-Quy trình tìm target và xác nhận target có tối đa một con giống các phần trước. Sau khi chọn child, gọi `replace_node`. Nếu cấu trúc có thêm metadata như số nút trong cây con, chiều cao hoặc cân bằng, phải cập nhật các giá trị đó theo đường tổ tiên; **chỉ sửa parent/child pointer chưa đủ** cho các biến thể BST có metadata.
+Finding `target` and confirming it has at most one child work the same as in previous sections. After selecting `child`, call `replace_node`. If the structure carries extra metadata such as subtree node count, height, or balance factor, those values must be updated along the ancestor path; **updating only parent/child pointers is not enough** for BST variants with metadata.
 
-## 11. Chứng minh tính đúng đắn của phép nối
+## 11. Proof of Correctness of Link Replacement
 
-Ta chứng minh thao tác thay target bằng replacement giữ được bất biến BST, giả sử trước khi xóa cây là BST hợp lệ và các khóa phân biệt.
+We prove that replacing `target` with `replacement` preserves the BST invariant, assuming the tree was a valid BST with distinct keys prior to deletion.
 
-### Trường hợp 1: target là lá
+### Case 1: `target` Is a Leaf
 
-Target không có cây con. Bỏ liên kết từ cha tới target chỉ loại đúng khóa target. Không có khóa nào khác bị di chuyển hoặc đổi vị trí. Mọi quan hệ thứ tự giữa các nút còn lại giữ nguyên. Nếu target là root duy nhất, kết quả là cây rỗng, cũng là BST hợp lệ.
+`target` has no subtrees. Removing the link from its parent to `target` removes only `target`'s key. No other key is moved or repositioned. All ordering relationships among remaining nodes stay intact. If `target` was the sole root, the result is an empty tree, which is also a valid BST.
 
-### Trường hợp 2: target chỉ có con trái C
+### Case 2: `target` Has Only a Left Child C
 
-Gọi khóa target là x. Vì C là cây con trái, mọi khóa trong C nhỏ hơn x. Nếu target có cha p và target là con trái của p, trước khi xóa mọi khóa trong toàn bộ target nằm trong khoảng giá trị được phép ở cây trái của p. C là tập con của target nên vẫn nằm trong khoảng đó. Nếu target là con phải của p, tương tự mọi khóa trong C vẫn nằm trong khoảng bên phải p. Các quan hệ bên trong C không đổi khi ta nối C lên vị trí target.
+Let `target`'s key be x. Since C is the left subtree, every key in C is smaller than x. If `target` has parent p and `target` is p's left child, prior to deletion every key in all of `target` lay within the value interval allowed in p's left tree. C is a subset of `target`, so it still lies within that interval. Similarly if `target` is p's right child, every key in C remains within p's right interval. Internal relations inside C do not change when C is spliced into `target`'s position.
 
-### Trường hợp 3: target chỉ có con phải C
+### Case 3: `target` Has Only a Right Child C
 
-Tương tự, mọi khóa trong C lớn hơn x. Khi C được đưa lên vị trí target, nó vẫn nằm trong cùng giới hạn do các tổ tiên áp đặt. Quan hệ BST bên trong C được giữ nguyên.
+Symmetrically, every key in C is greater than x. When C is lifted into `target`'s position, it remains within the same bounds imposed by ancestors. BST relationships inside C are preserved.
 
-### Kết luận
+### Conclusion
 
-Trong cả ba trường hợp, khóa target bị loại bỏ, mọi nút còn lại vẫn có đúng vị trí tương đối theo bất biến, và root/liên kết cha được cập nhật để cây còn lại truy cập được. Do đó, phép **thay target bằng cây con duy nhất hoặc null** là đúng cho nút có không quá một con.
+In all three cases, `target`'s key is removed, all remaining nodes retain valid relative positions under the invariant, and `root`/parent links are updated so the rest of the tree remains reachable. Therefore, **replacing `target` with its sole subtree or null** is correct for any node with at most one child.
 
-### Vì sao không áp dụng thẳng cho nút hai con?
+### Why Does This Not Apply Directly to a Two-Child Node?
 
-Nếu target có cả cây con trái L và cây con phải R, không thể nối đồng thời cả hai cây con vào **một** liên kết duy nhất từ cha. Chọn L làm replacement rồi bỏ R sẽ mất dữ liệu; chọn R rồi bỏ L cũng vậy. Trường hợp hai con cần một nút thay thế theo thứ tự — thường là **successor** (nhỏ nhất của cây con phải) hoặc **predecessor** (lớn nhất của cây con trái) — rồi xử lý liên kết của nút thay thế. Đó là một trường hợp riêng của thuật toán xóa BST đầy đủ.
+If `target` has both a left subtree L and a right subtree R, we cannot connect both subtrees simultaneously into **a single** parent link. Choosing L as `replacement` and discarding R loses data; choosing R and discarding L does the same. The two-child case requires an in-order replacement node — typically the **successor** (minimum of the right subtree) or **predecessor** (maximum of the left subtree) — and then handling the replacement node's links. That is a separate case of the full BST deletion algorithm.
 
-## 12. Khóa trùng và chính sách so sánh
+## 12. Duplicate Keys and Comparison Policies
 
-Các thuật toán trong bài dùng quy ước **mỗi khóa xuất hiện tối đa một lần**:
+The algorithms in this lesson follow the convention **each key appears at most once**:
 
 \[
 key(left)<key(node)<key(right).
 \]
 
-Trong ứng dụng thật, có thể có nhiều bản ghi cùng một khóa. Khi ấy cần chọn chính sách trước khi cài đặt:
+In real applications, multiple records may share a key. A policy must be chosen before implementation:
 
-| Chính sách | Cách tổ chức | Ảnh hưởng khi xóa |
+| Policy | Organization | Impact on deletion |
 | --- | --- | --- |
-| **Từ chối khóa trùng** | Chỉ chèn khi chưa có khóa | Xóa một khóa duy nhất; mã ví dụ của bài dùng cách này |
-| **Gộp giá trị** | Một nút khóa giữ danh sách/counter các bản ghi cùng khóa | Xóa một bản ghi có thể chỉ giảm collection; chỉ bỏ nút khi collection rỗng |
-| **Quy định khóa bằng nhau đi về một phía** | Ví dụ khóa bằng nhau luôn đi phải | Phải giữ nhất quán khi tìm, chèn, xóa và khi tái cấu trúc |
-| **Dùng khóa ghép** | So sánh cặp (key, unique_id) | Mỗi bản ghi có khóa thứ tự duy nhất |
+| **Reject duplicates** | Insert only if key is absent | Delete a single unique key; sample code uses this |
+| **Aggregate values** | One key node holds a list/counter of records sharing the key | Deleting one record may only shrink the collection; remove node only when collection is empty |
+| **Equal keys go to one side** | E.g., equal keys always go right | Must stay consistent across search, insert, delete, and restructuring |
+| **Composite key** | Compare `(key, unique_id)` pairs | Each record has a unique ordering key |
 
-Nếu cho phép khóa trùng bằng quy tắc “bằng thì đi phải”, sau khi xóa và nối cây con lên, vẫn phải kiểm tra quy ước cụ thể ấy có được giữ hay không. Các bản sao cùng khóa có thể nằm trong cả những vùng khác nhau tùy định nghĩa bất biến. Cách an toàn là đặc tả **thứ tự toàn phần trên khóa dùng để so sánh**, hoặc lưu các giá trị trùng trong một nút.
+If duplicates are allowed via an "equal goes right" rule, after deleting and lifting a subtree you must verify that the specific convention still holds. Copies of the same key can reside in different regions depending on the invariant definition. A safer approach is specifying a **total order on comparison keys**, or storing duplicate values inside a single node.
 
-**Không dùng phép so sánh bằng nhau không nhất quán.** Ví dụ hàm so sánh xem hai khóa tương đương khi `compare(a,b)==0`; mọi thao tác tìm/chèn/xóa phải dùng cùng một quy tắc. Nếu dùng `==` ở một chỗ và một comparator khác ở chỗ khác, thuật toán có thể không tìm thấy khóa đã lưu.
+**Do not use inconsistent equality checks.** For example, if the comparison treats two keys as equivalent when `compare(a,b)==0`, all search/insert/delete operations must use the exact same rule. Using `==` in one place and a different comparator elsewhere can cause operations to miss stored keys.
 
-## 13. Độ phức tạp thời gian và bộ nhớ
+## 13. Time and Space Complexity
 
-Gọi:
+Let:
 
-- `n` là số nút trong BST.
-- `h` là chiều cao cây, tính theo số cạnh từ gốc tới lá sâu nhất.
-- `d(v)` là số con trực tiếp của nút v.
+- `n` be the number of nodes in the BST.
+- `h` be the tree height, measured in edges from root to deepest leaf.
+- `d(v)` be the number of direct children of node v.
 
-Để xóa một khóa, trước hết phải **tìm nút**. Sau khi tìm thấy, phân loại lá/một con và thay liên kết chỉ tốn O(1) thao tác. Vì vậy, tổng thời gian chủ yếu là chi phí tìm kiếm:
+To delete a key, we must first **find the node**. Once found, classifying leaf/one-child and replacing links take only O(1) operations. Thus, total time is dominated by the search cost:
 
 \[
 \boxed{T_{\text{delete}}=O(h).}
 \]
 
-| Hình dạng cây | Chiều cao h | Tìm và xóa |
+| Tree shape | Height h | Find and delete |
 | --- | --- | --- |
-| Cây cân bằng hoặc gần cân bằng | O(log n) | O(log n) |
-| Cây hoàn chỉnh | O(log n) | O(log n) |
-| Cây lệch thành một đường | O(n) | O(n) |
+| Balanced or nearly balanced tree | O(log n) | O(log n) |
+| Complete tree | O(log n) | O(log n) |
+| Skewed into a single path | O(n) | O(n) |
 
-### Đệ quy và lặp dùng bộ nhớ phụ khác nhau
+### Recursive and Iterative Versions Use Different Auxiliary Space
 
-- Bản **đệ quy** giữ một frame lời gọi cho mỗi mức đường tìm kiếm: bộ nhớ stack phụ **O(h)**.
-- Bản **lặp** giữ `parent`, `target` và một vài con trỏ: bộ nhớ phụ **O(1)**.
-- Bản thân thao tác nối cây con không cần cấp phát một nút mới.
-- Trong C, `free(target)` trả bộ nhớ nút bị xóa về allocator; trong Python, việc thu hồi phụ thuộc tham chiếu còn lại và garbage collector.
+- The **recursive** version keeps one call frame per level along the search path: **O(h)** auxiliary stack space.
+- The **iterative** version keeps `parent`, `target`, and a few pointers: **O(1)** auxiliary space.
+- Splicing the subtree itself allocates no new nodes.
+- In C, `free(target)` returns the deleted node's memory to the allocator; in Python, reclamation depends on remaining references and the garbage collector.
 
-### Phân biệt thời gian tìm kiếm với thời gian thu hồi
+### Distinguishing Search Time from Reclamation Time
 
-Nếu nút được giải phóng nhưng bên ngoài còn giữ tham chiếu tới nó, cách quản lý bộ nhớ có thể không thu hồi ngay (Python) hoặc tạo lỗi use-after-free nếu mã C tiếp tục dùng con trỏ. Nếu xóa cả cây con thì đó là một thao tác khác có chi phí O(k) để đi qua và giải phóng k nút; bài này **giữ nguyên cây con duy nhất**, chỉ xóa target.
+If a node is freed while external code still holds a reference to it, memory management may delay reclamation (Python) or cause a use-after-free bug if C code keeps using the pointer. Deleting an entire subtree is a different operation costing O(k) to traverse and free k nodes; this lesson **keeps the sole subtree intact** and deletes only `target`.
 
-### Nếu có metadata cây con?
+### What About Subtree Metadata?
 
-Một BST tăng cường có thể lưu `subtree_size`, chiều cao, số nút theo màu hoặc thông tin tổng hợp khác. Khi target bị bỏ và child thay vị trí, metadata ở các tổ tiên có thể cần cập nhật dọc đường từ parent về root. Chi phí vẫn thường O(h) nếu mỗi nút cập nhật trong O(1), nhưng phải tính riêng cho từng loại metadata.
+An augmented BST may store `subtree_size`, height, color count, or other aggregates. When `target` is removed and `child` takes its place, metadata at ancestors may need updating along the path from `parent` to `root`. Cost typically remains O(h) if each node updates in O(1), though it must be accounted for per metadata type.
 
-## 14. Lỗi thường gặp và cách kiểm tra
+## 14. Common Mistakes and Verification
 
-| Lỗi | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to avoid |
 | --- | --- | --- |
-| Xóa target khỏi bộ nhớ nhưng không bỏ liên kết từ cha | Cha vẫn trỏ tới vùng nhớ đã giải phóng hoặc nút cũ | Cập nhật liên kết trước khi thu hồi target |
-| Xóa nút lá nhưng không phân biệt con trái/phải | Bỏ nhầm nhánh của cha | Xác định chính xác liên kết đang trỏ tới target |
-| Xóa nút một con bằng cách đặt liên kết thành null | Làm mất toàn bộ cây con còn lại | Nối cha trực tiếp với child duy nhất |
-| Chỉ sửa parent mà quên root | Biến root vẫn trỏ tới nút đã xóa | Xử lý riêng khi target là root hoặc dùng liên kết root như Node** |
-| Nối child nhưng quên cập nhật child.parent | Hai hướng liên kết không nhất quán | Nếu có parent pointer, cập nhật cả hai phía |
-| Gọi hàm đệ quy nhưng bỏ qua root trả về | Gốc cũ không được thay bằng child/null | Gán lại root từ kết quả delete |
-| Free cả target và child | Mất cây con phải được giữ lại | Chỉ thu hồi target; child được nối vào cây |
-| Cố dùng thuật toán một con cho nút hai con | Mất một trong hai cây con | Từ chối hoặc chuyển sang thuật toán successor/predecessor |
-| Không tìm thấy khóa nhưng vẫn sửa liên kết | Cây bị thay đổi dù không có target | Chỉ cập nhật sau khi tìm thấy target |
-| Không xác định chính sách khóa trùng | Tìm/xóa có thể tác động nhầm bản ghi | Quy định unique, collection, khóa ghép hoặc comparator |
-| Dùng tham chiếu tới nút sau khi free | Undefined behavior/use-after-free | Không dùng target sau khi thu hồi bộ nhớ |
-| Quên cập nhật metadata cây con | Kích thước/chiều cao cache sai | Cập nhật dọc đường tổ tiên |
+| Freeing `target` without clearing parent link | Parent still points to freed memory or old node | Update link before reclaiming `target` |
+| Deleting a leaf without checking left vs. right | Drops the wrong branch of parent | Identify exact link pointing to `target` |
+| Deleting a one-child node by setting link to null | Loses the entire remaining subtree | Connect parent directly to sole `child` |
+| Updating parent but forgetting `root` | `root` still points to deleted node | Handle `target` as root explicitly or use a link pointer like `Node**` |
+| Splicing `child` without updating `child.parent` | Bidirectional links become inconsistent | If parent pointers exist, update both directions |
+| Calling recursive delete and ignoring returned root | Old root is not replaced by child/null | Reassign `root` from delete's return value |
+| Freeing both `target` and `child` | Loses subtree that should be retained | Reclaim only `target`; `child` stays linked in the tree |
+| Applying the one-child algorithm to a two-child node | Drops one of the two subtrees | Reject or delegate to successor/predecessor algorithm |
+| Modifying links when key is not found | Tree changes even though `target` was absent | Only update after confirming `target` is found |
+| Not defining duplicate-key policy | Search/delete may affect wrong record | Specify unique, collection, composite key, or comparator |
+| Accessing node reference after `free` | Undefined behavior / use-after-free | Never use `target` after reclaiming memory |
+| Forgetting to update subtree metadata | Cached sizes/heights become stale | Recompute along ancestor path |
 
-### Checklist sau mỗi lần xóa
+### Checklist After Every Deletion
 
-1. Khóa cần xóa không còn được tìm thấy.
-2. Mọi khóa còn lại vẫn tìm được đúng một lần theo chính sách khóa đã chọn.
-3. Duyệt inorder cho ra dãy tăng nghiêm ngặt nếu BST không cho phép khóa trùng.
-4. Nút cha của mỗi con (nếu lưu parent) trỏ về đúng cha.
-5. Root mới đúng khi xóa root; cây rỗng có root = null.
-6. Khi xóa nút một con, toàn bộ cây con duy nhất vẫn còn truy cập được.
-7. Số nút giảm đúng một nếu thao tác thành công, không đổi nếu không tìm thấy.
-8. Không còn liên kết tới target đã giải phóng.
+1. The deleted key is no longer found.
+2. Every remaining key is still found once per the chosen key policy.
+3. Inorder traversal yields a strictly increasing sequence if duplicates are disallowed.
+4. Every child's `parent` (if stored) points to the correct parent.
+5. New `root` is right when deleting root; an empty tree has `root = null`.
+6. When deleting a one-child node, the entire sole subtree remains reachable.
+7. Node count decreases by one on success, unchanged if not found.
+8. No links remain pointing to the freed `target`.
 
-### Dùng inorder để kiểm tra bất biến
+### Using Inorder to Check the Invariant
 
-Với BST có khóa phân biệt, duyệt inorder phải trả về dãy **tăng dần nghiêm ngặt**. Ví dụ trước khi xóa:
+For a BST with distinct keys, inorder traversal must return a **strictly increasing** sequence. For example, before deletion:
 
 ~~~text
 20, 30, 40, 50, 60, 70, 80
 ~~~
 
-Sau khi xóa lá 20:
+After deleting leaf 20:
 
 ~~~text
 30, 40, 50, 60, 70, 80
 ~~~
 
-Sau khi xóa nút một con 30:
+After deleting one-child node 30:
 
 ~~~text
 40, 50, 60, 70, 80
 ~~~
 
-Kiểm tra inorder rất hữu ích nhưng **chưa đủ** để phát hiện mọi lỗi liên kết: một cây có thể có đường duyệt cho ra dãy tăng nhưng vẫn có nút không thể truy cập từ root hoặc parent pointer sai. Nên kiểm tra thêm số nút, tính liên thông, không chu trình và quan hệ parent-child.
+Checking inorder is very helpful yet **not sufficient** to catch every linking bug: a tree can have a traversal yielding an increasing sequence while still having unreachable nodes from `root` or corrupted parent pointers. Also verify node count, reachability, acyclicity, and parent–child consistency.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-### Bài 1 — Xóa nút lá bên trái
+### Exercise 1 — Deleting a Left Leaf
 
-Cho BST:
+Given BST:
 
 ~~~text
         40
@@ -828,19 +828,19 @@ Cho BST:
   10  30  50
 ~~~
 
-Xóa khóa 10. Nút nào thay đổi liên kết? Inorder sau xóa là gì?
+Delete key 10. Which node changes its link? What is the inorder sequence afterward?
 
-**Đáp án:** 10 là con trái của 20 và là lá. Đặt `20.left = null`. Inorder: **20, 30, 40, 50, 60**.
+**Answer:** 10 is the left child of 20 and is a leaf. Set `20.left = null`. Inorder: **20, 30, 40, 50, 60**.
 
-### Bài 2 — Xóa nút lá bên phải
+### Exercise 2 — Deleting a Right Leaf
 
-Với cùng cây ở bài 1, xóa khóa 30. Cần sửa liên kết nào?
+On the same tree in Exercise 1, delete key 30. Which link needs updating?
 
-**Đáp án:** 30 là con phải của 20 và là lá. Đặt `20.right = null`. Không thay đổi liên kết tới 10 hoặc các nhánh khác.
+**Answer:** 30 is the right child of 20 and is a leaf. Set `20.right = null`. Links to 10 or other branches do not change.
 
-### Bài 3 — Xóa nút chỉ có con trái
+### Exercise 3 — Deleting a Node with Only a Left Child
 
-Cho cây:
+Given tree:
 
 ~~~text
        50
@@ -850,13 +850,13 @@ Cho cây:
   20
 ~~~
 
-Xóa 30. Root có đổi không? Cây còn lại thế nào?
+Delete 30. Does `root` change? What does the remaining tree look like?
 
-**Đáp án:** Root vẫn là 50. Nối `50.left` trực tiếp tới 20. Cây còn 50 với cây con trái gốc 20.
+**Answer:** `root` stays 50. Connect `50.left` directly to 20. The tree has 50 with left subtree rooted at 20.
 
-### Bài 4 — Xóa nút chỉ có con phải
+### Exercise 4 — Deleting a Node with Only a Right Child
 
-Cho cây:
+Given tree:
 
 ~~~text
        50
@@ -866,64 +866,64 @@ Cho cây:
        40
 ~~~
 
-Xóa 30. Vì sao 40 có thể trở thành con trái của 50?
+Delete 30. Why can 40 become the left child of 50?
 
-**Đáp án:** 30 nằm trong cây con trái của 50 nên mọi khóa trong cây con của 30 đều nhỏ hơn 50. 40 vốn là con phải của 30 và lớn hơn 30; sau khi nối lên vị trí 30, nó vẫn thỏa giới hạn nhỏ hơn 50. Nối `50.left = 40`.
+**Answer:** 30 lies in the left subtree of 50, so every key in 30's subtree is smaller than 50. 40 was the right child of 30 and greater than 30; after lifting it to 30's slot, it still satisfies being smaller than 50. Set `50.left = 40`.
 
-### Bài 5 — Xóa root là lá
+### Exercise 5 — Deleting Root When It Is a Leaf
 
-BST chỉ có một nút 25. Sau khi xóa 25, giá trị root phải là gì?
+A BST has only one node, 25. After deleting 25, what must `root` be?
 
-**Đáp án:** `null` (Python `None`, C `NULL`). Cây trở thành rỗng.
+**Answer:** `null` (Python `None`, C `NULL`). The tree becomes empty.
 
-### Bài 6 — Xóa root có một con
+### Exercise 6 — Deleting Root with One Child
 
-BST có root 40 và chỉ có con phải 60; 60 có con trái 50. Xóa 40. Root mới là nút nào và cây con nào được giữ?
+A BST has root 40 with only right child 60; 60 has left child 50. Delete 40. Which node is the new root and which subtree is kept?
 
-**Đáp án:** Root mới là **60**; cây con trái của 60 vẫn là 50. Không cần di chuyển 50 hoặc thay đổi quan hệ nội bộ của cây con 60.
+**Answer:** The new root is **60**; 60's left subtree remains 50. There is no need to move 50 or alter internal links of 60's subtree.
 
-### Bài 7 — Xác định số con trước khi xóa
+### Exercise 7 — Determining Child Count Before Deletion
 
-Một nút T có `left = null` và `right = R`. Đây là loại nút nào? Replacement là gì?
+A node T has `left = null` and `right = R`. What kind of node is this? What is `replacement`?
 
-**Đáp án:** T có **một con**, cụ thể là con phải R. Replacement chính là **R**; nối liên kết cha (hoặc root) tới R.
+**Answer:** T has **one child**, specifically right child R. `replacement` is **R**; connect the parent (or root) link to R.
 
-### Bài 8 — Không tìm thấy khóa
+### Exercise 8 — Key Not Found
 
-Một BST không chứa khóa 99. Sau lời gọi xóa 99, những liên kết và số nút phải thay đổi thế nào?
+A BST does not contain key 99. After calling delete(99), how should links and node count change?
 
-**Đáp án:** Không liên kết nào thay đổi; số nút giữ nguyên. API có thể trả `False`, `NOT_FOUND` hoặc một trạng thái tương đương.
+**Answer:** No links change; node count stays the same. The API can return `False`, `NOT_FOUND`, or an equivalent status.
 
-### Bài 9 — Vì sao không free child?
+### Exercise 9 — Why Not Free `child`?
 
-Trong C, target có một con C. Sau khi gán `*link = C`, tại sao chỉ gọi `free(target)` mà không gọi `free(C)`?
+In C, `target` has one child C. After assigning `*link = C`, why call `free(target)` only and not `free(C)`?
 
-**Đáp án:** C cùng cây con của nó vẫn là phần dữ liệu cần giữ trong BST. `*link = C` đã nối nó vào đúng vị trí; free(C) sẽ giải phóng nhầm cây con và để lại liên kết treo.
+**Answer:** C and its subtree remain data that must stay in the BST. `*link = C` has spliced it into place; `free(C)` would mistakenly free the retained subtree and leave a dangling link.
 
-### Bài 10 — Parent pointer
+### Exercise 10 — Parent Pointer
 
-P là cha của T; T chỉ có con phải C. Sau khi xóa T, các liên kết nào cần cập nhật?
+P is the parent of T; T has only right child C. After deleting T, which links must be updated?
 
-**Đáp án:** Liên kết của P tới T được thay bằng C (đúng phía trái/phải mà T đang chiếm); đồng thời `C.parent = P`. Sau đó tách các liên kết của T nếu cần.
+**Answer:** P's link to T is replaced with C (on whichever left/right side T occupied); simultaneously set `C.parent = P`. Then detach T's links if needed.
 
-### Bài 11 — Độ phức tạp
+### Exercise 11 — Complexity
 
-Một BST có n nút nhưng được tạo bằng cách chèn khóa tăng dần, tạo thành một đường lệch. Xóa nút cuối mất bao nhiêu thời gian trong trường hợp xấu? Vì sao?
+A BST has n nodes built by inserting ascending keys, forming a skewed path. What is the worst-case time to delete the last node? Why?
 
-**Đáp án:** **O(n)** vì chiều cao h có thể n−1 và phải đi từ root qua gần toàn bộ đường để tìm nút cuối. Phần sửa liên kết sau khi tìm chỉ O(1).
+**Answer:** **O(n)** because height h can be n−1 and we must traverse from root down nearly the entire path to locate the last node. Relinking afterward is only O(1).
 
-### Bài 12 — Cây có hai con
+### Exercise 12 — Two-Child Node
 
-Một nút T có cả left và right. Vì sao không được dùng luôn công thức replacement = left nếu có, nếu không thì right?
+A node T has both `left` and `right`. Why can't we always use `replacement = left` if present, else `right`?
 
-**Đáp án:** Cả hai cây con đều chứa dữ liệu phải giữ. Chọn left sẽ bỏ mất right; chọn right sẽ bỏ mất left. Cần bước thay thế bằng successor/predecessor để hợp nhất hai phía mà vẫn giữ thứ tự BST.
+**Answer:** Both subtrees hold data that must be preserved. Picking `left` drops `right`; picking `right` drops `left`. A replacement step using successor/predecessor is needed to merge both sides while maintaining BST order.
 
-### Bài 13 — Chính sách khóa trùng
+### Exercise 13 — Duplicate-Key Policy
 
-Một BST lưu nhiều bản ghi cùng mã khách hàng. Một nút giữ danh sách các bản ghi cùng khóa. Khi xóa một bản ghi nhưng danh sách vẫn còn phần tử, có nên xóa nút BST không?
+A BST stores multiple records with the same customer ID. One node holds a list of records sharing the key. When deleting one record while the list still has elements, should the BST node be deleted?
 
-**Đáp án:** Không. Chỉ xóa bản ghi khỏi collection trong nút. Chỉ khi collection rỗng mới cần loại bỏ nút khóa khỏi BST.
+**Answer:** No. Only remove the record from the collection inside the node. Only when the collection becomes empty should the key node be removed from the BST.
 
 ---
 
-**Ghi nhớ:** Với nút BST có **0 con**, xóa bằng cách thay liên kết cha (hoặc root) bằng **null**. Với nút có **1 con**, thay liên kết ấy bằng **chính cây con duy nhất**. Nếu nút bị xóa là root, phải cập nhật root; nếu lưu parent pointer, phải cập nhật cả liên kết con và parent của child. Tìm kiếm tốn **O(h)**, bước nối lại liên kết **O(1)**; cây cân bằng thường cho O(log n), cây lệch có thể O(n). Luôn giữ bất biến thứ tự BST, chính sách khóa trùng và quyền sở hữu bộ nhớ nhất quán.
+**Takeaway:** For a BST node with **0 children**, delete by replacing the parent (or root) link with **null**. For a node with **1 child**, replace that link with the **sole subtree itself**. If the deleted node is `root`, update `root`; if storing parent pointers, update both the child link and `child`'s `parent`. Search costs **O(h)** and relinking costs **O(1)**; balanced trees typically give O(log n), while skewed trees can cost O(n). Always keep the BST ordering invariant, duplicate-key policy, and memory ownership consistent.

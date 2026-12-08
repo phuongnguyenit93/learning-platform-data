@@ -1,270 +1,270 @@
-# Ký tự đại diện và biểu thức mẫu theo cú pháp công cụ trong pointcut AOP
+# Wildcards and Tool-Specific Pattern Expressions in AOP Pointcuts
 
-## 1. Vì sao pointcut cần ký tự đại diện và biểu thức mẫu?
+## 1. Why Do Pointcuts Need Wildcards and Pattern Expressions?
 
-Trong **lập trình hướng khía cạnh (Aspect-Oriented Programming — AOP)**, một **pointcut** xác định những **join point** nào sẽ được chọn để áp dụng **advice**. Join point là điểm mà mô hình thực thi và cơ chế AOP cho phép can thiệp, chẳng hạn một lần gọi hoặc thực thi phương thức nếu công cụ hỗ trợ.
+In **Aspect-Oriented Programming (AOP)**, a **pointcut** determines which **join points** are selected for applying **advice**. A join point is a point in the execution model where an AOP mechanism permits interception, such as a method call or method execution if supported by the tool.
 
-Nếu chỉ định từng phương thức bằng tên đầy đủ, pointcut có thể trở nên dài, lặp và khó duy trì. **Ký tự đại diện (wildcard)** và **biểu thức mẫu (pattern expression)** cho phép mô tả một tập các tên, kiểu, chữ ký hoặc vị trí chương trình bằng quy tắc tổng quát.
+If every method had to be specified by full name, pointcuts would become long, repetitive, and hard to maintain. **Wildcards** and **pattern expressions** allow describing a set of names, types, signatures, or program locations with general rules.
 
-Ví dụ, một yêu cầu có thể được mô tả bằng lời:
+For example, a requirement might be described verbally:
 
-> Ghi nhận thời gian cho tất cả phương thức công khai của các lớp dịch vụ trong một nhóm package, không phụ thuộc tên phương thức và số tham số.
+> Record timing for all public methods of service classes in a group of packages, regardless of method name and parameter count.
 
-Thay vì viết hàng chục biểu thức cho từng phương thức, một ngôn ngữ pointcut có thể cung cấp ký hiệu để mô tả tập tương ứng. Tuy nhiên, **không tồn tại một bộ ký tự đại diện và cú pháp pointcut thống nhất cho mọi giải pháp AOP**. Mỗi công cụ quyết định cú pháp, loại join point, cách khớp tên/kiểu, độ ưu tiên toán tử và cơ chế weaving của chính nó.
+Instead of writing dozens of expressions for individual methods, a pointcut language may provide notation to describe the corresponding set. However, **no unified wildcard set or pointcut syntax exists across all AOP solutions**. Each tool defines its own syntax, join point kinds, name/type matching rules, operator precedence, and weaving mechanism.
 
-Bài này phân biệt **nguyên tắc chung** với **cú pháp cụ thể**, sau đó dùng **AspectJ** làm ví dụ cho một ngôn ngữ pointcut AOP có tài liệu chính thức. Các biểu thức AspectJ bên dưới chỉ có hiệu lực khi dùng công cụ và phạm vi weaving hỗ trợ ngữ nghĩa tương ứng; không phải mã Java thuần tự chạy được.
+This article distinguishes **general principles** from **tool-specific syntax**, and then uses **AspectJ** as an example of an officially documented AOP pointcut language. The AspectJ expressions below take effect only when using a tool and weaving scope supporting those semantics; they are not standalone runnable Java code.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, bạn cần:
+After this lesson, you should be able to:
 
-1. Hiểu vì sao wildcard hữu ích nhưng có rủi ro chọn nhầm join point.
-2. Phân biệt mẫu tên, mẫu kiểu, mẫu chữ ký và điều kiện theo ngữ cảnh.
-3. Đọc được ý nghĩa của `*`, `..`, `+` và các toán tử logic trong **cú pháp AspectJ**.
-4. Phân biệt mẫu chọn *method call* và *method execution*, cùng ý nghĩa của `within`, `args`, `this`, `target`.
-5. Tự xác minh tập join point được chọn bằng ca phải khớp/không được khớp, và không nhầm biểu thức pointcut với Java regex hay glob thông thường.
+1. Understand why wildcards are useful yet carry the risk of selecting unintended join points.
+2. Distinguish name patterns, type patterns, signature patterns, and context-based conditions.
+3. Read the meaning of `*`, `..`, `+`, and logical operators in **AspectJ syntax**.
+4. Distinguish patterns selecting *method call* vs. *method execution*, along with the meanings of `within`, `args`, `this`, and `target`.
+5. Verify the selected join point set yourself using must-match/must-not-match cases, and avoid confusing pointcut expressions with Java regex or ordinary globs.
 
-## 2. Từ mục tiêu chọn điểm đến một biểu thức pointcut
+## 2. From Selection Goal to a Pointcut Expression
 
-Hãy xem quy trình suy nghĩ:
+Consider the reasoning flow:
 
 ```text
-Mục tiêu chính sách
+Policy goal
     |
     v
-Cần can thiệp sự kiện nào?
+Which event needs interception?
     |        (call, execution, field access, ...)
     v
-Cần lọc cấu trúc tĩnh nào?
-    |        (package, kiểu khai báo, chữ ký, modifier, ...)
+Which static structure needs filtering?
+    |        (package, declaring type, signature, modifier, ...)
     v
-Cần lọc ngữ cảnh động nào?
-    |        (kiểu đối tượng thực tế, giá trị tham số, luồng chạy, ...)
+Which dynamic context needs filtering?
+    |        (runtime object type, argument values, control flow, ...)
     v
-Biểu thức pointcut theo cú pháp công cụ
+Pointcut expression in tool syntax
     |
     v
-Weaving / interception tại các join point được hỗ trợ
+Weaving / interception at supported join points
     |
     v
-Advice chạy cho những lần thực thi thực sự khớp
+Advice runs for executions that actually match
 ```
 
-Có ba lớp thông tin dễ nhầm:
+Three layers of information are easily confused:
 
-| Lớp | Ví dụ | Vai trò |
+| Layer | Example | Role |
 | --- | --- | --- |
-| **Loại điểm** | Method execution | Chọn dạng sự kiện có thể can thiệp |
-| **Mẫu tĩnh** | Phương thức tên `save*`, thuộc kiểu `*Service` | Chọn theo cấu trúc của chương trình |
-| **Điều kiện động** | Đối tượng/đối số tại lần chạy cụ thể | Lọc những lần xuất hiện thực sự phù hợp |
+| **Point kind** | Method execution | Selects the kind of interceptable event |
+| **Static pattern** | Method named `save*`, belonging to type `*Service` | Selects by program structure |
+| **Dynamic condition** | Object/arguments on a specific run | Filters actual occurrences that qualify |
 
-Một wildcard như `*` thường hoạt động **trong một vị trí của ngữ pháp**, không phải tự động quét mọi hoạt động của chương trình. Trước khi đọc `*`, phải hỏi: **nó đang thay cho tên phương thức, kiểu trả về, tên kiểu, hay một kiểu tham số?**
+A wildcard such as `*` usually operates **within a grammatical position**, rather than automatically scanning every activity in the program. Before reading `*`, ask: **is it standing in for a method name, return type, type name, or parameter type?**
 
-## 3. Cú pháp ví dụ được dùng trong bài: AspectJ
+## 3. Example Syntax Used in This Article: AspectJ
 
-Để có ngữ nghĩa kiểm chứng được, phần này dùng cú pháp biểu thức pointcut từ **AspectJ**. Đây là một ngôn ngữ/cơ chế AOP cho Java, có mô hình pointcut và weaving riêng.
+To have verifiable semantics, this section uses pointcut expression syntax from **AspectJ**. It is an AOP language/mechanism for Java with its own pointcut model and weaving.
 
-Một biểu thức thường có dạng:
+An expression typically takes the form:
 
 ```aspectj
 execution(public * com.example.service.OrderService.placeOrder(..))
 ```
 
-Có thể đọc từ ngoài vào trong:
+You can read it from the outside in:
 
-- `execution(...)`: chọn **lần thực thi phương thức**, khi phần thân phương thức tương ứng được chạy.
-- `public`: yêu cầu modifier phù hợp.
-- `*` sau `public`: chấp nhận **bất kỳ kiểu trả về**.
-- `com.example.service.OrderService`: tên kiểu khai báo trong mẫu.
-- `placeOrder`: tên phương thức.
-- `(..)`: chấp nhận **không, một hoặc nhiều tham số** thuộc các kiểu bất kỳ.
+- `execution(...)`: selects **method execution**, when the corresponding method body runs.
+- `public`: requires a matching modifier.
+- `*` after `public`: accepts **any return type**.
+- `com.example.service.OrderService`: declaring type name in the pattern.
+- `placeOrder`: method name.
+- `(..)`: accepts **zero, one, or more parameters** of any types.
 
-Trong ví dụ, package/lớp chỉ là **tên giả định phục vụ giải thích**; đoạn trên là **biểu thức AspectJ**, không phải một dòng Java có thể đặt trực tiếp trong `main()`.
+In the example, package/class names are **hypothetical names for explanation**; the snippet above is an **AspectJ expression**, not a Java line you can place directly inside `main()`.
 
-Hai giới hạn cần nhớ:
+Two limits to keep in mind:
 
-1. Biểu thức hợp lệ **chưa đủ** bảo đảm advice chạy. Phải có join point đúng loại và phạm vi mã được weaving.
-2. Khi một công cụ khác cũng dùng từ `execution` hay `*`, không nên tự suy diễn rằng nó hỗ trợ mọi thành phần cú pháp và kiểu join point giống nhau.
+1. A valid expression is **not enough** to guarantee advice runs. There must be join points of the right kind and code within weaving scope.
+2. When another tool also uses `execution` or `*`, do not assume it supports all the same syntactic elements and join point kinds.
 
-## 4. Wildcard `*`: ý nghĩa phụ thuộc vào vị trí
+## 4. The `*` Wildcard: Meaning Depends on Position
 
-Trong các mẫu kiểu, tên và chữ ký của AspectJ, `*` là ký hiệu đại diện cơ bản. Nhưng cách đọc chính xác thay đổi theo cấu trúc biểu thức.
+In AspectJ type, name, and signature patterns, `*` is the basic wildcard symbol. Yet its exact reading changes with expression structure.
 
-### 4.1. Thay cho bất kỳ kiểu trả về nào
+### 4.1. Standing In for Any Return Type
 
 ```aspectj
 execution(* com.example.OrderService.find(..))
 ```
 
-`*` trước tên kiểu có nghĩa là kiểu trả về của phương thức có thể là `void`, một kiểu nguyên thủy hoặc một kiểu tham chiếu, miễn các phần khác của mẫu khớp.
+`*` before the type name means the method's return type can be `void`, a primitive type, or a reference type, provided the rest of the pattern matches.
 
-Nếu muốn chỉ phương thức trả `boolean`:
+If you want only methods returning `boolean`:
 
 ```aspectj
 execution(boolean com.example.OrderService.isValid(..))
 ```
 
-Đừng nhầm dấu `*` trong vị trí **kiểu trả về** với dấu `*` dùng làm **tên phương thức** trong ví dụ khác.
+Do not confuse `*` in the **return type** position with `*` used as the **method name** in another example.
 
-### 4.2. Thay cho tên phương thức
+### 4.2. Standing In for the Method Name
 
 ```aspectj
 execution(* com.example.OrderService.*(..))
 ```
 
-Dấu `*` ngay trước `(..)` nằm ở vị trí **tên phương thức**, nên mẫu này chọn các lần thực thi phương thức có tên bất kỳ trong kiểu tương ứng, với kiểu trả về và danh sách tham số bất kỳ.
+The `*` right before `(..)` sits in the **method name** position, so this pattern selects method executions of any name in the corresponding type, with any return type and parameter list.
 
-Có thể dùng `*` như một phần của tên:
+You can use `*` as part of a name:
 
 ```aspectj
 execution(* com.example.OrderService.find*(..))
 ```
 
-Tên `find`, `findById`, `findAll` có thể khớp phần `find*`, còn `save` thì không. Ký tự `*` ở đây đại diện chuỗi ký tự có độ dài **từ không trở lên** trong phần tên được mẫu cho phép.
+Names like `find`, `findById`, and `findAll` can match the `find*` part, whereas `save` does not. Here, `*` represents a character sequence of **zero or more characters** within the name segment permitted by the pattern.
 
-**Cẩn thận:** `find*` không có nghĩa chỉ chọn các phương thức *thật sự chỉ đọc*. Nếu mã nghiệp vụ có phương thức `findAndDelete`, nó vẫn có thể khớp theo tên. Mẫu tên không tự kiểm chứng ngữ nghĩa nghiệp vụ.
+**Be careful:** `find*` does not mean selecting only methods that are *truly read-only*. If business code has a method `findAndDelete`, it can still match by name. Name patterns do not verify business semantics.
 
-### 4.3. Mẫu tên kiểu
+### 4.3. Type Name Patterns
 
 ```aspectj
 within(com.example.service.*Service)
 ```
 
-Biểu thức trên dùng `*Service` để khớp tên kiểu kết thúc bằng `Service`, trong package phù hợp. Đây là mẫu **kiểu**, không phải mẫu tên phương thức.
+The expression above uses `*Service` to match type names ending with `Service` in the matching package. This is a **type** pattern, not a method name pattern.
 
-Một dấu `*` trong mẫu tên kiểu không tự ý đi qua mọi dấu chấm phân cách package. Vì vậy, không nên suy từ `com.example.service.*Service` rằng nó luôn bao phủ cả các package con.
+A single `*` in a type name pattern does not arbitrarily cross every package separator dot. Therefore, do not assume `com.example.service.*Service` automatically covers subpackages as well.
 
-### 4.4. Một kiểu tham số bất kỳ
+### 4.4. Any Single Parameter Type
 
 ```aspectj
 execution(* com.example.OrderService.find(*))
 ```
 
-Dấu `*` bên trong danh sách tham số, trong ngữ nghĩa signature pattern của AspectJ, nghĩa là **chính xác một tham số thuộc kiểu bất kỳ**.
+`*` inside the parameter list, under AspectJ signature-pattern semantics, means **exact one parameter of any type**.
 
-So sánh:
+Comparison:
 
-| Mẫu phần tham số | Ý nghĩa |
+| Parameter Pattern | Meaning |
 | --- | --- |
-| `()` | Không có tham số |
-| `(*)` | Chính xác một tham số, kiểu bất kỳ |
-| `(*,*)` | Chính xác hai tham số, mỗi kiểu bất kỳ |
-| `(java.lang.String)` | Chính xác một tham số `String` |
-| `(..)` | Bất kỳ số lượng tham số, bao gồm không có |
-| `(java.lang.String,..)` | Tham số đầu là `String`, theo sau có thể có thêm bất kỳ số lượng tham số |
+| `()` | No parameters |
+| `(*)` | Exactly one parameter, any type |
+| `(*,*)` | Exactly two parameters, each any type |
+| `(java.lang.String)` | Exactly one `String` parameter |
+| `(..)` | Any number of parameters, including none |
+| `(java.lang.String,..)` | First parameter is `String`, followed by any number of parameters |
 
-Đây là một trong những sai lầm phổ biến nhất: **`(*)` không đồng nghĩa `(..)`**.
+This is one of the most common mistakes: **`(*)` is not synonymous with `(..)`**.
 
-## 5. Ký hiệu `..`: hai vai trò quan trọng
+## 5. The `..` Notation: Two Important Roles
 
-Trong cú pháp AspectJ, `..` xuất hiện ở ít nhất hai ngữ cảnh khác nhau. Không nên đọc mọi cặp dấu chấm như “mọi thứ” một cách chung chung.
+In AspectJ syntax, `..` appears in at least two distinct contexts. Do not read every double dot loosely as "anything."
 
-### 5.1. Bỏ qua không hoặc nhiều thành phần package trong mẫu kiểu
+### 5.1. Skipping Zero or More Package Components in a Type Pattern
 
 ```aspectj
 within(com.example.service..*)
 ```
 
-Ở vị trí mẫu kiểu, `..` cho phép khớp qua các mức package hoặc kiểu lồng theo các quy tắc của AspectJ. Theo ý định thông thường, mẫu trên bao gồm các kiểu nằm dưới namespace `com.example.service`, kể cả những mức con phù hợp.
+In a type pattern position, `..` allows matching across package levels or nested types per AspectJ rules. Under standard intent, the pattern above includes types under the `com.example.service` namespace, including matching sublevels.
 
-So sánh:
+Compare:
 
 ```aspectj
 within(com.example.service.*)
 within(com.example.service..*)
 ```
 
-Mẫu thứ nhất chỉ có một wildcard tên kiểu trong package được viết. Mẫu thứ hai cho phép biểu diễn phạm vi rộng hơn qua các package con. Đây là lý do ký hiệu `..` rất hay xuất hiện trong các chính sách chọn theo package.
+The first pattern has only a single type-name wildcard in the stated package. The second allows expressing a broader scope across subpackages. This is why `..` frequently appears in package-based selection policies.
 
-Ví dụ giả định:
+Hypothetical example:
 
-| Tên kiểu | `com.example.service.*` | `com.example.service..*` |
+| Type Name | `com.example.service.*` | `com.example.service..*` |
 | --- | --- | --- |
-| `com.example.service.OrderService` | Khớp | Khớp |
-| `com.example.service.payment.PaymentService` | Không | Khớp |
-| `com.example.repository.OrderRepository` | Không | Không |
+| `com.example.service.OrderService` | Match | Match |
+| `com.example.service.payment.PaymentService` | No | Match |
+| `com.example.repository.OrderRepository` | No | No |
 
-Ý nghĩa này được mô tả theo **cú pháp mẫu kiểu AspectJ**; cách xử lý package lồng của công cụ khác có thể khác.
+This meaning is described per **AspectJ type-pattern syntax**; how another tool handles nested packages may differ.
 
-### 5.2. Bỏ qua không hoặc nhiều tham số trong signature pattern
+### 5.2. Skipping Zero or More Parameters in a Signature Pattern
 
 ```aspectj
 execution(* com.example.OrderService.update(..))
 ```
 
-Trong `update(..)`, ký hiệu `..` có nghĩa **danh sách tham số dài tùy ý**, kể cả rỗng.
+In `update(..)`, `..` means a **parameter list of arbitrary length**, including empty.
 
 ```aspectj
 execution(* com.example.OrderService.update(java.lang.String,..))
 ```
 
-Mẫu thứ hai yêu cầu **ít nhất một tham số**, trong đó tham số đầu là `String`, và cho phép có thêm tham số bất kỳ sau nó.
+The second pattern requires **at least one parameter**, where the first parameter is `String`, and permits any additional parameters after it.
 
-So sánh bốn chữ ký giả định:
+Compare four hypothetical signatures:
 
-| Phương thức | `update()` | `update(*)` | `update(..)` | `update(String,..)` |
+| Method | `update()` | `update(*)` | `update(..)` | `update(String,..)` |
 | --- | --- | --- | --- | --- |
-| `update()` | Có | Không | Có | Không |
-| `update(String)` | Không | Có | Có | Có |
-| `update(int)` | Không | Có | Có | Không |
-| `update(String,int)` | Không | Không | Có | Có |
+| `update()` | Yes | No | Yes | No |
+| `update(String)` | No | Yes | Yes | Yes |
+| `update(int)` | No | Yes | Yes | No |
+| `update(String,int)` | No | No | Yes | Yes |
 
-Ký hiệu `String` trong bảng viết gọn cho `java.lang.String`. Bảng giả định mọi phần khác của pointcut đều tương ứng đúng với phương thức.
+`String` in the table abbreviates `java.lang.String`. The table assumes all other parts of the pointcut correspond properly to the method.
 
-### 5.3. Không nhầm `..` với `.*` của regular expression
+### 5.3. Do Not Confuse `..` with `.*` in Regular Expressions
 
-Trong Java regex, `.*` có nghĩa **không hoặc nhiều ký tự bất kỳ** theo quy tắc của regular expression. Trong AspectJ, `..` nằm ở **mẫu package** hoặc **danh sách tham số** lại có ngữ nghĩa riêng.
+In Java regex, `.*` means **zero or more of any character** according to regular expression rules. In AspectJ, `..` in a **package pattern** or **parameter list** carries its own semantics.
 
-Không nên biến chuỗi `com.example..*` thành Java regex rồi khẳng định kết quả khớp giống pointcut của công cụ. Có thể dùng regex trong mã ứng dụng, nhưng đó là một ngôn ngữ mẫu **khác**.
+Do not convert `com.example..*` into a Java regex and claim the match result equals the tool's pointcut. Regex can be used inside application code, yet it is a **different** pattern language.
 
-## 6. Ký hiệu `+`: kiểu cùng các kiểu con phù hợp
+## 6. The `+` Notation: A Type Together with Matching Subtypes
 
-Một số biểu thức AspectJ dùng `+` **sau type pattern** để biểu diễn kiểu đó và các kiểu con của nó:
+Some AspectJ expressions use `+` **after a type pattern** to represent that type and its subtypes:
 
 ```aspectj
 execution(* com.example.PaymentService+.*(..))
 ```
 
-Theo ngữ nghĩa mẫu subtype của AspectJ, `PaymentService+` bao gồm `PaymentService` và các subtype phù hợp, bao gồm lớp triển khai giao diện nếu `PaymentService` là giao diện.
+Under AspectJ subtype-pattern semantics, `PaymentService+` includes `PaymentService` and matching subtypes, including implementing classes if `PaymentService` is an interface.
 
-Điều này hữu ích khi chính sách phải áp dụng nhất quán cho cả một họ kiểu. Tuy nhiên, cần phân biệt:
+This is useful when a policy must apply consistently to a whole family of types. Still, distinguish:
 
-- **Kiểu khai báo mà mẫu đang nhắm đến**, ví dụ `PaymentService+`.
-- **Kiểu runtime cụ thể** của đối tượng lúc chạy, có thể là một lớp triển khai.
-- **Loại join point được chọn**, ở đây là execution theo mẫu chữ ký.
+- **The declared type the pattern targets**, such as `PaymentService+`.
+- **The concrete runtime type** of the object when running, which may be an implementing class.
+- **The selected join point kind**, here execution per signature pattern.
 
-Không suy rằng cứ có đối tượng thuộc subtype thì mọi lời gọi của nó chắc chắn được can thiệp: kết quả còn phụ thuộc phạm vi weaving, kiểu điểm và những điều kiện khác.
+Do not assume that merely having an object of a subtype guarantees every call on it is intercepted: results also depend on weaving scope, point kind, and other conditions.
 
-### 6.1. `+` không phải wildcard tên phương thức
+### 6.1. `+` Is Not a Method Name Wildcard
 
-`PaymentService+` là dạng **subtype type pattern**. Không dùng `+` tùy tiện sau tên phương thức như `find+` để diễn đạt một phần tên theo cách Java regex; điều đó không phải ngữ nghĩa tương ứng của ký hiệu này trong cú pháp AspectJ.
+`PaymentService+` is a **subtype type pattern**. Do not use `+` arbitrarily after a method name like `find+` to express a partial name in Java regex style; that is not the corresponding semantics of this symbol in AspectJ syntax.
 
-## 7. Phép toán logic để kết hợp nhiều điều kiện
+## 7. Logical Operators for Combining Conditions
 
-Khi mẫu đơn chưa đủ chính xác, các phép toán logic kết hợp pointcut:
+When a single pattern is not precise enough, logical operators combine pointcuts:
 
-- `&&` — **AND**: phải thỏa cả hai điều kiện.
-- `||` — **OR**: thỏa ít nhất một điều kiện.
-- `!` — **NOT**: loại những điểm thỏa điều kiện bị phủ định.
-- `(...)` — dùng **ngoặc** để biểu diễn rõ nhóm điều kiện.
+- `&&` — **AND**: both conditions must hold.
+- `||` — **OR**: at least one condition holds.
+- `!` — **NOT**: excludes points satisfying the negated condition.
+- `(...)` — uses **parentheses** to explicitly group conditions.
 
-Ví dụ:
+Example:
 
 ```aspectj
 execution(* com.example..*Service.*(..))
     && !within(com.example..*Generated*)
 ```
 
-Đây là biểu thức AspectJ chia thành nhiều dòng để dễ đọc. Nó chọn điểm thực thi phương thức theo mẫu `*Service`, đồng thời loại những join point được định nghĩa bên trong các kiểu phù hợp với `*Generated*` theo điều kiện `within`.
+This is an AspectJ expression split across lines for readability. It selects method execution points matching `*Service` while excluding join points defined inside types matching `*Generated*` via the `within` condition.
 
-Một ví dụ kết hợp hai nhóm:
+An example combining two groups:
 
 ```aspectj
 execution(* com.example.order..*Service.*(..))
     || execution(* com.example.payment..*Service.*(..))
 ```
 
-Nếu muốn loại các điểm được định nghĩa trong một tập kiểu khỏi **cả hai nhánh**, nên đặt ngoặc rõ ràng:
+If you want to exclude points defined in a set of types from **both branches**, place parentheses explicitly:
 
 ```aspectj
 (
@@ -274,42 +274,42 @@ Nếu muốn loại các điểm được định nghĩa trong một tập kiể
 && !within(com.example..*Generated*)
 ```
 
-Ngoặc có thể quyết định kết quả chọn điểm. Thay vì dựa vào trí nhớ về độ ưu tiên toán tử ở từng DSL, viết ngoặc và đặt tên các pointcut con giúp người đọc kiểm tra mục đích dễ hơn.
+Parentheses can decide the selected points. Instead of relying on memory of operator precedence in each DSL, writing parentheses and naming sub-pointcuts helps readers verify intent more easily.
 
-### 7.1. Kết hợp mẫu rộng với điều kiện loại trừ
+### 7.1. Combining Broad Patterns with Exclusion Conditions
 
-Một mẫu rộng có thể giúp phủ nhiều nơi, nhưng dễ tạo hiệu ứng không mong muốn. Mẫu loại trừ cải thiện độ chính xác **chỉ khi tập loại trừ có ý nghĩa và được duy trì**.
+A broad pattern helps cover many places, but risks unwanted effects. Exclusion patterns improve precision **only when the exclusion set is meaningful and maintained**.
 
-Nếu chính sách đặc biệt quan trọng, nên ưu tiên dấu hiệu cấu trúc ổn định — kiểu hoặc annotation có hợp đồng rõ — hơn là dựa hoàn toàn vào hậu tố tên như `*Service` hoặc `*Generated*`.
+For especially important policies, prefer stable structural signals—types or annotations with clear contracts—over relying entirely on name suffixes like `*Service` or `*Generated*`.
 
-## 8. Mẫu chữ ký có cấu trúc: đừng đọc như một glob duy nhất
+## 8. Structured Signature Patterns: Do Not Read Them as a Single Glob
 
-Trong AspectJ, một **method signature pattern** có thể chứa các vị trí như:
+In AspectJ, a **method signature pattern** can contain positions such as:
 
 ```text
 [modifiers] return-type declaring-type.method-name(parameter-patterns)
 ```
 
-Một ví dụ:
+An example:
 
 ```aspectj
 execution(public * com.example.api.*Service.find*(java.lang.String,..))
 ```
 
-Đọc từng thành phần:
+Reading each component:
 
-1. `execution`: loại join point.
-2. `public`: modifier yêu cầu.
-3. `*`: mọi kiểu trả về.
-4. `com.example.api.*Service`: kiểu có tên phù hợp ở package được chỉ định.
-5. `find*`: tên phương thức bắt đầu bằng `find`.
-6. `java.lang.String,..`: tham số đầu là `String`, sau đó thêm không hoặc nhiều tham số.
+1. `execution`: join point kind.
+2. `public`: required modifier.
+3. `*`: any return type.
+4. `com.example.api.*Service`: type with matching name in the specified package.
+5. `find*`: method name starting with `find`.
+6. `java.lang.String,..`: first parameter is `String`, followed by zero or more parameters.
 
-Nếu một thành phần không khớp, toàn bộ biểu thức không khớp. Bởi vậy, khi debug biểu thức, nên tách thành từng câu hỏi về modifier, return type, declaring type, method name và parameters.
+If one component fails to match, the entire expression fails to match. Therefore, when debugging expressions, split them into individual questions about modifiers, return type, declaring type, method name, and parameters.
 
-### 8.1. Ví dụ so sánh theo số tham số và kiểu trả về
+### 8.1. Comparison Example by Parameter Count and Return Type
 
-Giả sử có các phương thức trong cùng kiểu `com.example.api.OrderService`:
+Suppose the following methods exist in `com.example.api.OrderService`:
 
 ```java
 void save();
@@ -318,63 +318,63 @@ boolean save(String id, int quantity);
 String find(String id);
 ```
 
-Đây là **mã minh họa chữ ký**, không phải Java class độc lập.
+This is **signature illustration code**, not a standalone Java class.
 
-| Biểu thức AspectJ | Những phương thức khớp trong tập trên |
+| AspectJ Expression | Methods Matching in the Set Above |
 | --- | --- |
-| `execution(* com.example.api.OrderService.save(..))` | Cả ba `save` |
-| `execution(* com.example.api.OrderService.save())` | Chỉ `save()` |
-| `execution(* com.example.api.OrderService.save(*))` | Chỉ `save(String)` |
-| `execution(boolean com.example.api.OrderService.save(..))` | Chỉ `save(String,int)` trả `boolean` |
-| `execution(* com.example.api.OrderService.find*(..))` | Chỉ `find(String)` |
+| `execution(* com.example.api.OrderService.save(..))` | All three `save` methods |
+| `execution(* com.example.api.OrderService.save())` | Only `save()` |
+| `execution(* com.example.api.OrderService.save(*))` | Only `save(String)` |
+| `execution(boolean com.example.api.OrderService.save(..))` | Only `save(String,int)` returning `boolean` |
+| `execution(* com.example.api.OrderService.find*(..))` | Only `find(String)` |
 
-Đừng chỉ đọc “save có wildcard” rồi bỏ qua vị trí của wildcard. Dấu `*` trước kiểu khai báo và dấu `*` trong tham số đang giải quyết **hai yêu cầu khác nhau**.
+Do not just read "`save` with wildcard" and ignore the wildcard's position. The `*` before the declaring type and the `*` inside parameters solve **two different requirements**.
 
-## 9. Mẫu tên và điều kiện theo vị trí khác nhau thế nào?
+## 9. How Do Name Patterns and Location Conditions Differ?
 
-Một pointcut có thể chọn loại join point bằng `execution`, `call`, và lọc thêm ngữ cảnh tĩnh bằng `within` hoặc `withincode`, nếu công cụ cung cấp các designator tương ứng.
+A pointcut can select the join point kind using `execution` or `call`, and filter static context further using `within` or `withincode`, if the tool provides those designators.
 
-### 9.1. `execution(...)` và `call(...)`
+### 9.1. `execution(...)` and `call(...)`
 
 ```aspectj
 execution(* com.example.PaymentGateway.pay(..))
 call(* com.example.PaymentGateway.pay(..))
 ```
 
-- `execution` chọn **việc thực thi thân phương thức phù hợp**, về phía được gọi.
-- `call` chọn **vị trí gọi phương thức phù hợp**, về phía bên gọi.
+- `execution` selects **execution of the matching method body**, on the callee side.
+- `call` selects **the call site invoking the matching method**, on the caller side.
 
-Một phương thức có thể được gọi từ nhiều nơi. Nếu cần quan sát các vị trí gọi cụ thể, `call` có thể biểu đạt yêu cầu khác với `execution`. Một số cơ chế AOP chỉ hỗ trợ subset của các loại join point, vì vậy không thể thay designator rồi mặc định công cụ hoạt động.
+A method can be called from many places. When specific call sites must be observed, `call` expresses a different requirement from `execution`. Some AOP mechanisms support only a subset of join point kinds, so you cannot swap designators and assume the tool works.
 
-### 9.2. `within(TypePattern)` giới hạn phạm vi từ vựng
+### 9.2. `within(TypePattern)` Restricts Lexical Scope
 
 ```aspectj
 within(com.example.checkout..*)
 ```
 
-Trong ngữ nghĩa AspectJ, `within` chọn các join point thuộc **mã được định nghĩa trong các kiểu phù hợp**. Nó thiên về **vị trí trong cấu trúc mã**, không phải “mọi đối tượng runtime thuộc package này”.
+In AspectJ semantics, `within` selects join points belonging to **code defined inside matching types**. It focuses on **location in code structure**, not "every runtime object belonging to this package."
 
-Ví dụ chọn **lời gọi đến** `pay` xuất phát từ mã nằm trong nhóm kiểu checkout:
+Example selecting **calls to** `pay` originating from code inside the checkout type group:
 
 ```aspectj
 call(* com.example.PaymentGateway.pay(..))
     && within(com.example.checkout..*)
 ```
 
-Đây không giống việc chọn tất cả **execution** của `pay`, vì call pointcut gắn với mã phía gọi.
+This differs from selecting all **executions** of `pay`, because the `call` pointcut attaches to caller-side code.
 
-### 9.3. `withincode(Signature)` lọc theo vị trí mã chứa điểm
+### 9.3. `withincode(Signature)` Filters by Code Location Containing the Point
 
 ```aspectj
 call(* com.example.PaymentGateway.pay(..))
     && withincode(* com.example.CheckoutService.checkout(..))
 ```
 
-Theo ngữ nghĩa AspectJ, ví dụ hướng tới những call join point của `pay` nằm trong phần mã được định nghĩa của `checkout(..)` tương ứng. `withincode` không đơn giản là “mọi lời gọi xảy ra trong cây lời gọi runtime bắt đầu từ `checkout`”.
+Under AspectJ semantics, the example targets call join points of `pay` inside the code defined by the matching `checkout(..)` method. `withincode` does not simply mean "every call occurring anywhere in the runtime call tree starting from `checkout`."
 
-### 9.4. `args`, `this`, `target` và `cflow` không chỉ là wildcard tên
+### 9.4. `args`, `this`, `target`, and `cflow` Are Not Just Name Wildcards
 
-Các designator sau có thể xét **ngữ cảnh động**:
+The following designators can inspect **dynamic context**:
 
 ```aspectj
 args(java.lang.String,..)
@@ -383,43 +383,43 @@ target(com.example.PaymentGateway+)
 cflow(execution(* com.example.CheckoutService.checkout(..)))
 ```
 
-- `args` mô tả kiểu/khớp đối số trong ngữ cảnh join point; có thể hỗ trợ bind đối số tùy khai báo.
-- `this` liên quan đến đối tượng hiện tại theo mô hình join point của AspectJ.
-- `target` liên quan đến đối tượng đích.
-- `cflow` liên quan đến **luồng điều khiển động**, kể cả các điểm nằm trong phạm vi một điểm gốc được chọn.
+- `args` describes argument types/matching in the join point context; it may support binding arguments depending on declaration.
+- `this` relates to the current object per AspectJ's join point model.
+- `target` relates to the target object.
+- `cflow` relates to **dynamic control flow**, including points occurring within the dynamic extent of a selected root point.
 
-Không được nhầm các designator động với wildcard dựa hoàn toàn vào tên lớp trong mã. Ví dụ `within` xét **vị trí từ vựng**, trong khi `cflow` xét **diễn tiến lời gọi runtime**. Mức độ hỗ trợ và chi phí kiểm tra khác nhau theo công cụ và điểm được weaving.
+Do not confuse dynamic designators with wildcards based solely on class names in code. For example, `within` inspects **lexical location**, whereas `cflow` inspects **runtime call progression**. Level of support and checking cost vary by tool and woven points.
 
-## 10. Mẫu tên, regex và glob: ba ngôn ngữ khác nhau
+## 10. Name Patterns, Regex, and Globs: Three Different Languages
 
-Một điểm dễ gây lỗi là mang cú pháp từ ngôn ngữ này sang ngôn ngữ kia:
+A common source of errors is carrying syntax from one language into another:
 
-| Hệ biểu thức | Ví dụ | Ý nghĩa được minh họa |
+| Expression System | Example | Illustrated Meaning |
 | --- | --- | --- |
-| **AspectJ name pattern** | `save*` | Tên có tiền tố `save` trong vị trí tên phù hợp |
-| **Java regex** | `save.*` | Biểu thức chính quy khớp `save` theo sau là không hoặc nhiều ký tự |
-| **Glob tệp** | `*.java` | Tên tệp có phần kết `.java` trong quy tắc glob tương ứng |
+| **AspectJ name pattern** | `save*` | Name with prefix `save` in an appropriate name position |
+| **Java regex** | `save.*` | Regular expression matching `save` followed by zero or more characters |
+| **File glob** | `*.java` | Filename ending in `.java` under the corresponding glob rules |
 
-Có thể cả ba cùng khớp một vài chuỗi như `save` và `saveAll`, nhưng **cú pháp không hoán đổi được**. Trong regex, dấu chấm là ký tự đặc biệt; trong biểu thức tên kiểu AOP, dấu chấm thường phân tách thành phần package/kiểu và có ngữ nghĩa khác.
+All three might match simple strings like `save` and `saveAll`, yet **their syntax is not interchangeable**. In regex, a dot is a special character; in AOP type-name expressions, a dot usually separates package/type components and carries different semantics.
 
-Những giả định sai thường thấy:
+Common false assumptions:
 
-- **`*` không tự động là “mọi thứ qua nhiều package”**.
-- **`(*)` không đồng nghĩa “mọi danh sách tham số”**.
-- **`..` không phải `.*` của regex**.
-- **`+` trong type pattern không có nghĩa regex “một hoặc nhiều lần lặp tên ký tự”**.
-- **`?` không thể mặc định là wildcard một ký tự trong mọi DSL AOP**.
-- **`**` không tự động mang ý nghĩa “đệ quy mọi package” theo thói quen glob tệp**.
+- **`*` does not automatically mean "everything across multiple packages."**
+- **`(*)` is not synonymous with "any parameter list."**
+- **`..` is not regex `.*`.**
+- **`+` in a type pattern does not mean regex "one or more repetitions of a character."**
+- **`?` cannot be assumed to be a single-character wildcard in every AOP DSL.**
+- **`**` does not automatically mean "recursively across all packages" as in file-glob habits.**
 
-Cần tra đúng tài liệu của ngôn ngữ pointcut, bao gồm phiên bản đang dùng. Ví dụ trong bài về AspectJ nhằm minh họa một bộ cú pháp **cụ thể**, không đại diện tuyệt đối cho tất cả công cụ.
+Always consult the documentation of the exact pointcut language, including the version in use. Examples of AspectJ in this article illustrate one **concrete** syntax set, not an absolute representative for all tools.
 
-## 11. Ví dụ Java 17 chạy được: chọn phương thức theo mẫu tên và số tham số
+## 11. Runnable Java 17 Example: Selecting Methods by Name Pattern and Parameter Count
 
-Để kiểm chứng ý tưởng **một biểu thức mẫu chọn một tập phương thức**, ta có thể dùng JDK thuần với `java.lang.reflect.Proxy`. Ví dụ này tự tạo một quy tắc tên dạng `save*` bằng cách kiểm tra tiền tố `save`, rồi kiểm tra số tham số bằng reflection.
+To verify the idea of **a pattern expression selecting a set of methods**, we can use plain JDK with `java.lang.reflect.Proxy`. This example constructs a `save*`-style name rule by checking the `"save"` prefix, then checks parameter count via reflection.
 
-**Đây là bộ lọc minh họa do ứng dụng tự viết**, không phải parser hay engine pointcut AspectJ. Một công cụ AOP có DSL riêng còn quyết định cú pháp, join point, weaving và điều kiện khớp của nó.
+**This is an illustrative filter written by the application itself**, not an AspectJ parser or pointcut engine. An AOP tool with its own DSL also determines its own syntax, join points, weaving, and match conditions.
 
-Tạo `PointcutPatternDemo.java`:
+Create `PointcutPatternDemo.java`:
 
 ```java
 import java.lang.reflect.InvocationTargetException;
@@ -485,14 +485,14 @@ public class PointcutPatternDemo {
 }
 ```
 
-Biên dịch/chạy với JDK 17 trở lên:
+Compile/run with JDK 17 or later:
 
 ```bash
 javac PointcutPatternDemo.java
 java PointcutPatternDemo
 ```
 
-Đầu ra dự kiến:
+Expected output:
 
 ```text
 advice:before save
@@ -504,46 +504,46 @@ advice:after saveAll
 business:delete C
 ```
 
-### 11.1. Phân tích kết quả
+### 11.1. Output Analysis
 
-- `save` và `saveAll` đều có tiền tố `save`, tương ứng ý tưởng tên mẫu `save*` có wildcard độ dài từ không trở lên.
-- Cả hai phương thức nhận chính xác **một tham số**, nên thỏa điều kiện bổ sung.
-- `delete` cũng có một tham số nhưng **không** khớp tên; phương thức vẫn chạy nghiệp vụ nhưng không nhận hai dòng advice.
-- Logic `before/after` nằm trong bộ chặn lời gọi, nên mã `SimpleStore` không cần gọi nó trực tiếp.
+- `save` and `saveAll` both have the `save` prefix, corresponding to the idea of name pattern `save*` with a zero-or-more-character wildcard.
+- Both methods take exactly **one parameter**, so they satisfy the additional condition.
+- `delete` also takes one parameter, yet **does not** match the name; the method still runs business logic without receiving the two advice lines.
+- The `before`/`after` logic resides in the call interceptor, so `SimpleStore` code does not call it directly.
 
-Nếu thêm `saveAll()` **không tham số** vào giao diện và đích, nó sẽ khớp điều kiện tên nhưng **không** thỏa điều kiện một tham số — tương tự việc một mẫu pointcut thực cần khớp **toàn bộ điều kiện**, không chỉ khớp tên.
+If you add a zero-parameter `saveAll()` to the interface and target, it will match the name condition but **fail** the single-parameter condition—similar to how a real pointcut pattern must match **all conditions**, not just the name.
 
-### 11.2. Giới hạn cố ý của ví dụ
+### 11.2. Intentional Limitations of the Example
 
-- Dấu `*` không hề được một trình phân tích DSL xử lý; chương trình dùng `startsWith("save")` để minh họa **một quy tắc đơn giản**.
-- Proxy JDK chỉ can thiệp các lời gọi tới phương thức giao diện **đi qua proxy**. Lời gọi trực tiếp tới `target` hoặc một lời gọi nội bộ trên cùng đối tượng không mặc nhiên đi qua handler.
-- `Method.getParameterCount()` phản ánh số tham số khai báo; nó khác việc áp dụng những điều kiện `args` động của ngôn ngữ pointcut.
-- `finally` được dùng để minh họa phần xử lý sau lời gọi; với advice thật, thời điểm và cách xử lý kết quả/ngoại lệ thuộc ngữ nghĩa cụ thể của công cụ.
+- The `*` character is never parsed by a DSL parser; the program uses `startsWith("save")` to illustrate **a simple rule**.
+- A JDK proxy intercepts only calls to interface methods **passing through the proxy**. Direct calls to `target` or internal calls on the same object do not automatically go through the handler.
+- `Method.getParameterCount()` reflects declared parameter count; it differs from applying dynamic `args` conditions in a pointcut language.
+- `finally` is used to illustrate post-call processing; with real advice, timing and handling of return values/exceptions depend on tool-specific semantics.
 
-Ví dụ giúp nhìn thấy **điều kiện tên + điều kiện chữ ký + hành vi chặn lời gọi**, trong khi các biểu thức AspectJ trước đó giải thích cú pháp thực tế của một công cụ AOP cụ thể.
+The example lets you see **name condition + signature condition + call-interception behavior**, while the earlier AspectJ expressions explain the real syntax of one concrete AOP tool.
 
-## 12. Viết pointcut tập trung và dễ bảo trì
+## 12. Writing Focused and Maintainable Pointcuts
 
-Các mẫu càng ngắn và rộng thì càng dễ viết, nhưng cũng càng dễ áp dụng lời khuyên sai cho quá nhiều phương thức.
+Shorter and broader patterns are easier to write, yet also easier to apply wrong advice to too many methods.
 
-Giả sử mục tiêu là ghi metric cho phương thức public trong một nhóm service, đồng thời loại những điểm được định nghĩa trong kiểu nội bộ phục vụ thử nghiệm. Một biểu thức AspectJ minh họa:
+Suppose the goal is recording metrics for public methods in a group of services while excluding points defined in internal test types. An illustrative AspectJ expression:
 
 ```aspectj
 execution(public * com.example.business..*Service.*(..))
     && !within(com.example.business..*Test*)
 ```
 
-Nên thẩm định từng điều kiện:
+You should audit every condition:
 
-1. **Loại join point:** có thực sự muốn method execution không?
-2. **Modifier:** public có đúng ranh giới nghiệp vụ cần quan sát không?
-3. **Kiểu khai báo:** các lớp cần theo dõi có nhất quán theo hậu tố `Service` không?
-4. **Package:** có cần các package con? Có bỏ sót module liên quan?
-5. **Loại trừ:** lớp có `Test` trong tên có thật sự là lớp cần loại? Có lớp dùng tên khác?
-6. **Phạm vi weaving:** các lớp đã được công cụ xử lý chưa?
-7. **Tác động advice:** nếu advice thay đổi kết quả hay từ chối thực thi, rủi ro có lớn hơn việc chỉ ghi metric không?
+1. **Join point kind:** do you truly want method execution?
+2. **Modifier:** is `public` the true business boundary needing observation?
+3. **Declaring type:** do monitored classes consistently follow the `Service` suffix?
+4. **Package:** are subpackages needed? Are related modules missed?
+5. **Exclusions:** are classes with `Test` in their name truly the ones to exclude? Are there test classes named differently?
+6. **Weaving scope:** have the classes been processed by the tool?
+7. **Advice impact:** if advice alters results or rejects execution, is the risk greater than merely recording metrics?
 
-Một thiết kế có thể dùng **named pointcut** để biểu đạt ý nghĩa rõ hơn. Ví dụ sau là một **mảnh cú pháp AspectJ** đặt bên trong khai báo aspect phù hợp, chưa phải chương trình có thể biên dịch độc lập:
+A design can use **named pointcuts** to express intent more clearly. The example below is an **AspectJ syntax snippet** placed inside an appropriate aspect declaration, not a standalone compilable program:
 
 ```aspectj
 pointcut businessOperations():
@@ -554,161 +554,161 @@ pointcut measuredOperations():
     && !within(com.example.business..*Test*);
 ```
 
-Lợi ích của pointcut có tên là tách **mục đích** và **biểu thức kỹ thuật**, cho phép tái sử dụng và đọc lại dễ dàng. Nhưng named pointcut không tự động bảo đảm chọn đúng mọi phương thức: vẫn cần kiểm thử tập khớp.
+The benefit of named pointcuts is separating **purpose** from **technical expression**, enabling reuse and easier review. Yet a named pointcut does not automatically guarantee selecting all the right methods: the matched set still needs testing.
 
-## 13. Những tình huống mẫu thường gặp và cách diễn giải
+## 13. Common Pattern Scenarios and Interpretations
 
-Bảng sau dùng **cú pháp AspectJ**, với package và kiểu giả định:
+The following table uses **AspectJ syntax**, with hypothetical packages and types:
 
-| Mong muốn | Biểu thức minh họa | Lưu ý |
+| Intent | Illustrative Expression | Notes |
 | --- | --- | --- |
-| Mọi lần thực thi phương thức | `execution(* *(..))` | Rất rộng, tùy phạm vi weaving |
-| Phương thức `save` có số tham số tùy ý | `execution(* *.save(..))` | Mẫu tên chính xác `save` |
-| Phương thức bắt đầu bằng `find` | `execution(* *.find*(..))` | Khớp theo tên, không xác nhận tính chỉ đọc |
-| Phương thức có một tham số kiểu bất kỳ | `execution(* *.*(*))` | Khác `(..)` |
-| Các kiểu trong một package | `within(com.example.api.*)` | Không mặc định gồm mọi package con |
-| Các kiểu trong package và package con | `within(com.example.api..*)` | Phạm vi từ vựng của kiểu |
-| Method call tên `pay` | `call(* *.pay(..))` | Phía vị trí gọi |
-| Chỉ method execution trả `boolean` | `execution(boolean *.*(..))` | Ràng buộc kiểu trả về |
-| Các loại triển khai thuộc họ kiểu | `execution(* com.example.PaymentService+.*(..))` | `+` là subtype pattern |
-| Loại trừ một vùng mã | `execution(* *(..)) && !within(com.example.generated..*)` | Phải giữ điều kiện loại trừ đúng ngữ nghĩa |
+| Every method execution | `execution(* *(..))` | Very broad, depends on weaving scope |
+| `save` methods with arbitrary parameters | `execution(* *.save(..))` | Exact name pattern `save` |
+| Methods starting with `find` | `execution(* *.find*(..))` | Matches by name, does not confirm read-only behavior |
+| Methods with one parameter of any type | `execution(* *.*(*))` | Differs from `(..)` |
+| Types in one package | `within(com.example.api.*)` | Does not include subpackages by default |
+| Types in a package and subpackages | `within(com.example.api..*)` | Lexical scope of types |
+| Method call named `pay` | `call(* *.pay(..))` | Call-site side |
+| Only method executions returning `boolean` | `execution(boolean *.*(..))` | Return-type constraint |
+| Implementation types in a type family | `execution(* com.example.PaymentService+.*(..))` | `+` is a subtype pattern |
+| Exclude a region of code | `execution(* *(..)) && !within(com.example.generated..*)` | Must keep exclusion condition semantically accurate |
 
-Không nên sao chép bảng vào dự án chỉ vì biểu thức nhìn hợp lý. Việc chọn đúng join point còn phụ thuộc loại điểm thực thi, giới hạn công cụ và quyền truy cập vào mã cần weaving.
+Do not copy the table into a project just because an expression looks reasonable. Selecting the right join points also depends on execution point kind, tool limitations, and access to code needing weaving.
 
-### 13.1. Mẫu “rộng trước, hẹp sau” có rủi ro gì?
+### 13.1. What Are the Risks of "Broad First, Narrow Later"?
 
-Biểu thức như `execution(* *(..))` có thể chạm tới rất nhiều phương thức trong mã được weaving, kể cả những điểm mà advice không nên chạy. Điều này gây overhead và có thể tạo log dày đặc, đệ quy không mong muốn nếu aspect ghi log bằng một phương thức cũng nằm trong tập khớp.
+An expression such as `execution(* *(..))` can touch a vast number of methods in woven code, including points where advice must not run. This causes overhead and can produce heavy logging or unintended recursion if the aspect logs via a method that also lies inside the matched set.
 
-Cần định nghĩa ranh giới rõ: package, kiểu, dấu đánh dấu có ý nghĩa hoặc tập pointcut con đã được kiểm chứng. **Mẫu rộng không phải mặc định tốt nhất** chỉ vì nó giảm số ký tự.
+Define clear boundaries: packages, types, meaningful markers, or verified sub-pointcuts. **A broad pattern is not automatically best** just because it uses fewer characters.
 
-## 14. Điều kiện điểm tĩnh và điều kiện runtime
+## 14. Static Point Conditions vs. Runtime Conditions
 
-Wildcard tên/chữ ký chủ yếu mô tả **cấu trúc tĩnh**. Nhưng một số pointcut còn dùng điều kiện runtime như kiểu đối tượng thực, đối số hoặc luồng điều khiển.
+Name/signature wildcards primarily describe **static structure**. Yet some pointcuts also use runtime conditions such as actual object type, arguments, or control flow.
 
-Ví dụ:
+Example:
 
 ```aspectj
 execution(* com.example.TransferService.transfer(..))
     && args(java.lang.String, long)
 ```
 
-Biểu thức trên minh họa việc kết hợp **method execution** với điều kiện theo **kiểu/cấu trúc đối số** theo ngữ nghĩa `args` của AspectJ.
+The expression above illustrates combining **method execution** with an **argument type/structure** condition under AspectJ's `args` semantics.
 
-Đừng tự coi `args` luôn là cùng một phép so khớp chữ ký `(String,long)`: các designator xét đối tượng hoặc giá trị runtime có thể mang ngữ nghĩa khác với signature pattern; đặc biệt khi có overload, kiểu con, tham số kiểu tham chiếu và dữ liệu được bind.
+Do not assume `args` is always the exact same match as signature `(String,long)`: designators inspecting runtime objects or values can carry different semantics from signature patterns, especially with overloads, subtypes, reference parameters, and bound data.
 
-Nếu yêu cầu là “chỉ khi số tiền vượt 1000”, điều kiện đó phụ thuộc **giá trị thực tế của lần gọi**. Không thể suy ra từ wildcard tên hoặc chữ ký. Cần dùng chức năng pointcut động/advice tương ứng nếu công cụ hỗ trợ và xác định rõ thời điểm kiểm tra.
+If the requirement is "only when amount exceeds 1000," that condition depends on **runtime values of the call**. It cannot be deduced from name or signature wildcards. You must use corresponding dynamic pointcut/advice features if the tool supports them and determine the evaluation timing clearly.
 
-### 14.1. Chi phí của điều kiện động
+### 14.1. Cost of Dynamic Conditions
 
-Một biểu thức có nhiều điều kiện tĩnh có thể được công cụ tối ưu sớm tại những vị trí không có khả năng khớp. Điều kiện runtime vẫn có thể phải được đánh giá ở mỗi invocation tiềm năng. Với điểm rất “nóng” (hot path), sự khác biệt này ảnh hưởng chi phí thực thi và tần suất advice.
+An expression with many static conditions can be optimized out early by the tool at places that cannot possibly match. Runtime conditions may still have to be evaluated on every potential invocation. On very "hot" paths, this difference affects execution overhead and advice frequency.
 
-Tránh đưa tác vụ I/O đắt hoặc gọi mạng vào điều kiện chọn điểm nếu không có lý do mạnh. Pointcut nên giữ mục đích rõ; logic phức tạp thường cần được cân nhắc ở lớp chính sách phù hợp và kiểm thử hiệu năng.
+Avoid putting expensive I/O or network calls inside point-selection conditions without strong reason. Pointcuts should keep clear intent; complex logic often belongs in an appropriate policy layer with performance testing.
 
-## 15. Kiểm thử pointcut: kiểm tra cả tập khớp lẫn tập loại trừ
+## 15. Testing Pointcuts: Check Both Matched and Excluded Sets
 
-Một pointcut đúng không chỉ cần bắt được phương thức mong muốn; nó còn phải **không bắt nhầm** những phương thức khác. Trước khi triển khai, lập một bảng các ca khớp và không khớp.
+A correct pointcut must not only catch desired methods; it must also **avoid accidentally catching** other methods. Before deploying, build a table of matching and non-matching cases.
 
-Ví dụ mục tiêu: các method execution `find*` của kiểu `*Repository` dưới `com.example.data`, có danh sách tham số bất kỳ.
+Example goal: `find*` method executions on `*Repository` types under `com.example.data`, with any parameter list.
 
-Mẫu minh họa:
+Illustrative pattern:
 
 ```aspectj
 execution(* com.example.data..*Repository.find*(..))
 ```
 
-Bảng dự đoán theo tên/chữ ký, giả định các join point có thể được weaving:
+Prediction table by name/signature, assuming join points can be woven:
 
-| Phương thức | Dự đoán | Lý do |
+| Method | Prediction | Reason |
 | --- | --- | --- |
-| `com.example.data.OrderRepository.find(String)` | Khớp | Kiểu và tên phương thức phù hợp |
-| `com.example.data.archive.ArchiveRepository.findAll()` | Khớp | Có package con, tên `find*` |
-| `com.example.data.OrderRepository.save(String)` | Không | Tên không bắt đầu `find` |
-| `com.example.api.OrderRepository.find(String)` | Không | Package nằm ngoài mẫu |
-| `com.example.data.OrderReader.find(String)` | Không | Tên kiểu không có hậu tố `Repository` |
+| `com.example.data.OrderRepository.find(String)` | Match | Type and method name match |
+| `com.example.data.archive.ArchiveRepository.findAll()` | Match | Subpackage included, `find*` name |
+| `com.example.data.OrderRepository.save(String)` | No | Name does not start with `find` |
+| `com.example.api.OrderRepository.find(String)` | No | Package outside pattern |
+| `com.example.data.OrderReader.find(String)` | No | Type name lacks `Repository` suffix |
 
-Bảng chỉ minh họa **điều kiện cấu trúc**, không tự chứng minh behavior runtime. Bước xác minh thực tế là thực hiện những ca gọi tương ứng, quan sát số lần advice chạy và đối chiếu với tập join point mà công cụ thông báo/ghi nhận.
+The table illustrates only **structural conditions**, and does not by itself prove runtime behavior. Actual verification means executing the corresponding call cases, observing advice execution counts, and comparing against the join point set reported/recorded by the tool.
 
-### 15.1. Quy trình debug khi biểu thức không khớp
+### 15.1. Debugging Workflow When an Expression Fails to Match
 
-1. **Đọc chính xác thông báo từ compiler/weaver:** lỗi cú pháp khác với biểu thức hợp lệ nhưng không khớp.
-2. **Rút gọn biểu thức:** bắt đầu từ một mẫu chữ ký cụ thể đã biết, sau đó thêm từng wildcard hoặc điều kiện.
-3. **Kiểm tra package/declaring type thực tế:** chú ý lớp kế thừa, giao diện, lớp lồng, lớp sinh ra và package con.
-4. **Kiểm tra overload/return type/modifier:** cùng tên phương thức chưa chắc cùng chữ ký.
-5. **Kiểm tra loại join point:** `call` và `execution` không thay thế nhau.
-6. **Kiểm tra phạm vi weaving/interception:** lời gọi đã đi qua điểm công cụ hỗ trợ chưa?
-7. **Kiểm tra điều kiện động:** `args`, `this`, `target`, `cflow` nếu có.
-8. **Kiểm tra hiệu ứng từ advice khác:** advice bên ngoài có thể từ chối lời gọi hoặc đổi đường thực thi.
-9. **Thử ca âm tính:** đảm bảo mẫu không khớp vùng không mong muốn.
+1. **Read compiler/weaver messages carefully:** syntax errors differ from valid expressions that match nothing.
+2. **Simplify the expression:** start from a known concrete signature pattern, then add wildcards or conditions one by one.
+3. **Check actual package/declaring type:** pay attention to inherited classes, interfaces, nested classes, generated classes, and subpackages.
+4. **Check overload/return type/modifiers:** same method name does not mean same signature.
+5. **Check join point kind:** `call` and `execution` are not interchangeable.
+6. **Check weaving/interception scope:** did the call pass through a point supported by the tool?
+7. **Check dynamic conditions:** `args`, `this`, `target`, `cflow` if present.
+8. **Check effects from other advice:** outer advice may reject the call or alter execution path.
+9. **Test negative cases:** ensure the pattern does not match unwanted regions.
 
-Đừng sửa wildcard bằng cách làm nó rộng tối đa ngay khi có lỗi thiếu điểm; điều đó có thể vô tình mở rộng chính sách sang những vùng không được phép.
+Do not fix a missing-point error by widening wildcards to the maximum; that can accidentally extend the policy into unauthorized areas.
 
-## 16. Các lỗi phổ biến và cách sửa
+## 16. Common Mistakes and Fixes
 
-**Lỗi 1 — Dùng `(*)` khi muốn mọi danh sách tham số.** Trong signature pattern AspectJ, `(*)` chọn đúng **một** tham số. Dùng `(..)` khi muốn không hoặc nhiều tham số.
+**Mistake 1 — Using `(*)` when intending any parameter list.** In AspectJ signature patterns, `(*)` selects strictly **one** parameter. Use `(..)` when intending zero or more parameters.
 
-**Lỗi 2 — Dùng `*` cho tên kiểu rồi cho rằng có cả package con.** Cần hiểu sự khác nhau giữa `package.*` và `package..*` trong cú pháp mẫu kiểu cụ thể.
+**Mistake 2 — Using `*` for a type name and assuming subpackages are included.** Understand the difference between `package.*` and `package..*` in that specific type-pattern syntax.
 
-**Lỗi 3 — Coi `save*` là Java regex `save.*`.** Có thể cùng mô tả một tiền tố trong trường hợp đơn giản, nhưng ngôn ngữ biểu thức khác nhau; không sao chép nguyên văn qua lại.
+**Mistake 3 — Treating `save*` as Java regex `save.*`.** Both may describe a prefix in simple cases, yet the expression languages differ; do not copy verbatim between them.
 
-**Lỗi 4 — Áp dụng `+` cho mẫu tên phương thức.** `+` được dùng cho quan hệ subtype trong type pattern, không phải cú pháp chung để lặp ký tự của tên.
+**Mistake 4 — Applying `+` to method name patterns.** `+` is used for subtype relationships in type patterns, not general syntax for repeating characters in a name.
 
-**Lỗi 5 — Lạm dụng `execution(* *(..))`.** Mẫu quá rộng có thể chạm tới nhiều phương thức, làm tăng chi phí và gây ảnh hưởng ngoài mong muốn.
+**Mistake 5 — Overusing `execution(* *(..))`.** Overly broad patterns can touch many methods, increasing overhead and causing unintended side effects.
 
-**Lỗi 6 — Không đặt ngoặc khi kết hợp OR với điều kiện loại trừ.** Một điều kiện `!within(...)` có thể chỉ áp dụng cho một nhánh nếu biểu thức được nhóm sai. Dùng `(...)` rõ ràng.
+**Mistake 6 — Omitting parentheses when combining OR with exclusions.** A `!within(...)` condition may apply to only one branch if grouped wrongly. Use explicit `(...)`.
 
-**Lỗi 7 — Nhầm `within` với việc đối tượng runtime thuộc kiểu nào.** `within` mô tả phạm vi từ vựng của mã ở join point, còn `this/target` mang ngữ nghĩa theo đối tượng phù hợp.
+**Mistake 7 — Confusing `within` with an object's runtime type.** `within` describes the lexical scope of code at the join point, while `this`/`target` carry semantics tied to the relevant objects.
 
-**Lỗi 8 — Nhầm call và execution.** Cùng tên phương thức có thể tạo các điểm ở hai phía khác nhau; cần xác định thiết kế muốn chặn vị trí gọi hay phần thực thi.
+**Mistake 8 — Confusing `call` and `execution`.** The same method name can yield points on two different sides; design must decide whether to intercept the call site or execution body.
 
-**Lỗi 9 — Chỉ kiểm thử các điểm phải khớp.** Cần kiểm thử cả điểm **không được khớp**; wildcard rộng có thể gây tác động ngoài ý muốn.
+**Mistake 9 — Testing only points that must match.** You must also test points that **must not match**; broad wildcards can cause unintended effects.
 
-**Lỗi 10 — Quên khả năng của công cụ.** Biểu thức cú pháp đúng không bảo đảm mọi lớp được weaving hoặc mọi đường gọi đi qua proxy; đặc biệt lưu ý self-invocation và mã thư viện.
+**Mistake 10 — Forgetting tool capabilities.** A syntactically correct expression does not guarantee every class is woven or every call passes through a proxy; watch out especially for self-invocation and library code.
 
-## 17. Câu hỏi luyện tập có đáp án
+## 17. Practice Questions with Answers
 
-**Câu 1. Trong cú pháp AspectJ, `execution(* *.save(*))` có chọn `save()` không?**
+**Question 1. In AspectJ syntax, does `execution(* *.save(*))` select `save()`?**
 
-Không. Vùng tham số `(*)` yêu cầu đúng một tham số; `save()` có không tham số. Nếu muốn khớp mọi số tham số, dùng `(..)`.
+No. The parameter area `(*)` requires strictly one parameter; `save()` has zero parameters. To match any number of parameters, use `(..)`.
 
-**Câu 2. Khác biệt giữa `com.example.api.*` và `com.example.api..*` là gì?**
+**Question 2. What is the difference between `com.example.api.*` and `com.example.api..*`?**
 
-Trong mẫu kiểu AspectJ, dạng có `..` có thể bao phủ các mức package con phù hợp, còn dạng `.*` ở cuối chỉ diễn đạt một thành phần tên kiểu trực tiếp theo mẫu.
+In AspectJ type patterns, the `..` form can span matching subpackage levels, whereas trailing `.*` expresses only a direct type-name component matching the pattern.
 
-**Câu 3. Trong `execution(* com.example.*Service.find*(java.lang.String,..))`, dấu `*` đầu tiên nghĩa gì?**
+**Question 3. In `execution(* com.example.*Service.find*(java.lang.String,..))`, what does the first `*` mean?**
 
-Nó ở vị trí **kiểu trả về**, nên cho phép kiểu trả về bất kỳ. `*Service` lại là phần mẫu tên kiểu, `find*` là phần mẫu tên phương thức.
+It sits in the **return type** position, allowing any return type. `*Service` is the type-name pattern part, and `find*` is the method-name pattern part.
 
-**Câu 4. `PaymentService+` dùng để làm gì?**
+**Question 4. What is `PaymentService+` used for?**
 
-Đây là subtype type pattern của AspectJ, mô tả `PaymentService` và các subtype phù hợp. Nó không phải quy tắc “mọi tên bắt đầu bằng PaymentService”.
+It is an AspectJ subtype type pattern describing `PaymentService` and matching subtypes. It is not a rule meaning "any name starting with PaymentService."
 
-**Câu 5. Tại sao `execution(* *.pay(..))` và `call(* *.pay(..))` có thể quan sát khác nhau?**
+**Question 5. Why can `execution(* *.pay(..))` and `call(* *.pay(..))` observe differently?**
 
-Vì `execution` mô tả việc thực thi thân phương thức, còn `call` mô tả vị trí gọi. Một phương thức có thể có nhiều call sites, trong khi execution thuộc ranh giới phần thân được gọi.
+Because `execution` describes executing the method body, whereas `call` describes the call site. A method can have many call sites, while `execution` belongs to the boundary of the invoked body.
 
-**Câu 6. Viết một mẫu theo cú pháp AspectJ để chọn method execution có tên bắt đầu bằng `find`, trong các kiểu kết thúc bằng `Repository` dưới package `com.example.data` và các package con.**
+**Question 6. Write a pattern in AspectJ syntax to select method executions whose name starts with `find`, in types ending with `Repository` under package `com.example.data` and its subpackages.**
 
 ```aspectj
 execution(* com.example.data..*Repository.find*(..))
 ```
 
-Mẫu này cần được kiểm tra với các kiểu/chữ ký thật và phạm vi weaving thực tế trước khi dùng cho chính sách quan trọng.
+This pattern must be checked against real types/signatures and actual weaving scope before using it for critical policies.
 
-**Câu 7. Một pointcut theo tên đã khớp nhưng advice không chạy. Có thể kết luận cú pháp wildcard sai không?**
+**Question 7. A name-based pointcut matched, yet advice did not run. Can you conclude the wildcard syntax is wrong?**
 
-Không. Cần kiểm tra loại join point, điều kiện động, phạm vi mã được weaving, đường đi qua proxy và các advice bao ngoài. “Khớp mẫu chữ ký” mới là một phần của điều kiện để advice thực sự chạy.
+No. Check join point kind, dynamic conditions, woven code scope, proxy paths, and enclosing advice. "Matching the signature pattern" is only part of the conditions required for advice to actually run.
 
-## 18. Ghi nhớ và nguồn tham khảo cú pháp
+## 18. Takeaways and Syntax References
 
-- **Wildcard là thành phần của ngữ pháp, không phải lời hứa rằng mọi ký tự hay mọi hành vi đều được khớp.**
-- Trong ví dụ AspectJ, `*` đại diện cho tên/kiểu theo vị trí, `..` dùng cho phạm vi package hoặc số tham số tùy ngữ cảnh, `+` mở rộng subtype, và `&&`, `||`, `!` kết hợp các điều kiện.
-- **Mẫu tĩnh và điều kiện động bổ sung cho nhau**: một biểu thức có thể hợp lệ nhưng không áp dụng cho mọi lần chạy.
-- **Công cụ quyết định cú pháp lẫn khả năng can thiệp**. Khi chuyển sang một công cụ AOP khác, cần đọc lại ngữ pháp và loại join point được hỗ trợ.
-- **Đánh giá pointcut bằng cả ca dương tính lẫn âm tính**, quan sát hành vi khi chạy và kiểm tra đúng phạm vi weaving.
+- **Wildcards are parts of a grammar, not a promise that every character or behavior is matched.**
+- In the AspectJ examples, `*` stands for names/types by position, `..` handles package scope or parameter counts depending on context, `+` expands subtypes, and `&&`, `||`, `!` combine conditions.
+- **Static patterns and dynamic conditions complement each other**: an expression can be valid yet not apply to every run.
+- **The tool determines both syntax and interception capability.** When moving to another AOP tool, re-read its grammar and supported join point kinds.
+- **Evaluate pointcuts with both positive and negative cases**, observe runtime behavior, and verify actual weaving scope to avoid applying advice outside its designed scope.
 
-Tham khảo để xác minh **riêng cú pháp AspectJ** được minh họa trong bài:
+References to verify **specifically the AspectJ syntax** illustrated in this article:
 
 - [AspectJ Quick Reference — Pointcuts, Type Patterns, Advice](https://eclipse.dev/aspectj/doc/latest/progguide/quickreference.html)
-- [AspectJ Programming Guide — Pointcuts và Pattern Syntax](https://eclipse.dev/aspectj/doc/released/progguide/semantics-pointcuts.html)
+- [AspectJ Programming Guide — Pointcuts and Pattern Syntax](https://eclipse.dev/aspectj/doc/released/progguide/semantics-pointcuts.html)
 
-Hai tài liệu này mô tả cú pháp/khả năng của **một công cụ AOP cụ thể**. Ý tưởng tổng quát cần giữ là: chọn đúng điểm, hiểu đúng cách biểu thức mẫu hoạt động, kiểm chứng được hành vi thực tế và tránh áp dụng advice ngoài phạm vi đã thiết kế.
+These two documents describe the syntax and capabilities of **one specific AOP tool**. The general takeaway to keep is: choose the right points, understand how pattern expressions work, verify real behavior, and avoid applying advice outside its designed scope.

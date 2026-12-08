@@ -1,1884 +1,1884 @@
-# Chuẩn bị sự hỗ trợ của lãnh đạo và quyền ra quyết định phù hợp
+# Preparing Leadership Support and Appropriate Decision Rights
 
-> **Chương:** Chuyển đổi Agile  
-> **Học phần:** **AGILE_DEVELOPMENT** — hiểu giá trị và nguyên tắc Agile trong phát triển phần mềm thích ứng qua phản hồi sớm, giao sản phẩm tăng dần và cải tiến liên tục; thực hành user story, backlog, Scrum, Kanban, XP và đo lường dòng công việc để lựa chọn cách phối hợp phù hợp.
+> **Chapter:** Agile Transformation  
+> **Module:** **AGILE_DEVELOPMENT** — understanding Agile values and principles in software development that adapts through early feedback, incremental product delivery, and continuous improvement; practicing user stories, backlogs, Scrum, Kanban, XP, and workflow measurement to choose appropriate collaboration methods.
 
-Một công ty công bố chương trình “chuyển đổi Agile” và yêu cầu mọi nhóm tổ chức Sprint Planning, Daily Scrum, Sprint Review, Sprint Retrospective. Nhóm sản phẩm đặt lịch nhanh chóng tạo Product Backlog và giao được một vài Increment nhỏ. Tuy nhiên, mỗi khi Product Owner muốn đổi thứ tự công việc theo phản hồi khách hàng, đề xuất phải chờ ba cấp quản lý ký duyệt. Developers phát hiện hệ thống có nguy cơ tạo lịch trùng nhưng không có quyền dành năng lực sửa lỗi nếu kế hoạch quý chưa ghi. Người quản lý yêu cầu vừa “tự tổ chức” vừa “cam kết không thay đổi ngày và phạm vi”. Sprint diễn ra đều đặn, **cơ chế ra quyết định vẫn ngăn nhóm thích ứng**.
+A company announces an “Agile transformation” program and instructs every team to hold Sprint Planning, Daily Scrum, Sprint Review, and Sprint Retrospective. The booking product team quickly builds a Product Backlog and delivers a few small Increments. Yet whenever the Product Owner wants to reorder work based on customer feedback, the proposal must wait for three levels of management sign-off. Developers discover a risk of double booking but lack authority to allocate capacity to fix it unless it was written into the quarterly plan. Managers demand teams both “self-organize” and “commit to zero date or scope changes.” Sprints happen like clockwork, yet **decision-making mechanisms still prevent the team from adapting**.
 
-Đây là một vấn đề của **hệ thống lãnh đạo và quản trị**, không thể sửa chỉ bằng cách huấn luyện nhóm về các sự kiện Scrum. Chuyển đổi Agile đòi hỏi tổ chức biết **mình muốn cải thiện kết quả gì, lãnh đạo cam kết thay đổi điều kiện nào, ai được quyết định việc gì, và khi nào phải phối hợp hoặc báo cáo rủi ro**.
+This is a **leadership and governance system problem**, unfixable simply by coaching teams on Scrum events. Agile transformation requires the organization to know **what outcomes it wants to improve, what conditions leadership commits to changing, who decides what, and when coordination or risk escalation is required**.
 
-**Thông điệp cốt lõi:** *Trao quyền* không phải để mọi người tự quyết mọi thứ; *hỗ trợ lãnh đạo* không phải để một nhà quản lý tham dự mọi cuộc họp. Một tổ chức thích ứng tốt khi **quyết định được đưa ra gần nơi có thông tin và năng lực phù hợp nhất, trong các ranh giới chiến lược, an toàn và trách nhiệm minh bạch**.
+**Core message:** *Empowerment* does not mean everyone decides everything; *leadership support* does not mean a manager sits in every meeting. An organization adapts well when **decisions are made close to the relevant information and capability, within transparent strategic boundaries, safety guardrails, and clear accountability**.
 
-Bài học trình bày cách chuẩn bị **sự bảo trợ thực chất của lãnh đạo**, định nghĩa **quyền quyết định sản phẩm, kỹ thuật, con người và rủi ro**, thiết kế đường **ủy quyền và leo thang** không tạo nút thắt, rồi kiểm tra hiệu quả bằng các kết quả có thể quan sát. Ví dụ xuyên suốt là nền tảng đặt lịch tư vấn có ba nhóm cùng phát triển một sản phẩm.
+This lesson covers how to build **substantive leadership sponsorship**, define **decision rights across product, engineering, people, and risk**, design **delegation and escalation paths** without creating bottlenecks, and verify effectiveness via observable outcomes. The running example is a consultation-booking platform developed by three teams sharing one product.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao **Agile transformation là thay đổi hệ thống làm việc**, không đồng nghĩa lắp đặt công cụ hoặc tổ chức các buổi họp mới.
-2. Phân biệt **sự đồng ý trên lời nói, sự bảo trợ chủ động và hỗ trợ vận hành thường xuyên** của lãnh đạo.
-3. Xác định những **điểm nghẽn quyền quyết định** khiến phản hồi người dùng hoặc rủi ro kỹ thuật không được xử lý đúng lúc.
-4. Phân biệt quyết định **chiến lược/đầu tư, giá trị và thứ tự Product Backlog, thực thi kỹ thuật, nhân sự, bảo mật, phát hành, vận hành và ứng cứu sự cố**.
-5. Hiểu trách nhiệm chính thức của **Product Owner, Developers và Scrum Master** trong Scrum, đồng thời thiết kế cơ chế tổ chức bổ sung mà không tự tạo “Scrum role” sai.
-6. Viết **decision charter** và ma trận quyền quyết định, gồm phạm vi tự chủ, giới hạn ngân sách/rủi ro, người tham vấn và cơ chế giải quyết xung đột.
-7. Đề xuất cách lãnh đạo hỗ trợ bằng **mục tiêu rõ, nhóm đủ năng lực, ngân sách, thời gian học, điều kiện kỹ thuật, phản hồi và xử lý trở ngại cơ cấu**.
-8. Thiết kế **thử nghiệm chuyển đổi có giới hạn**, đo kết quả người dùng, flow, chất lượng, thời gian chờ quyết định và sự phát triển năng lực ra quyết định.
-9. Xử lý tình huống quyền hạn chồng chéo, quản lý trung gian thiếu vai trò rõ hoặc yêu cầu khẩn xung đột với kế hoạch đã chọn.
+1. Explain why **Agile transformation is a change to the work system**, not installing tools or scheduling new meetings.
+2. Distinguish leadership **verbal agreement, active sponsorship, and ongoing operational support**.
+3. Identify **decision-right bottlenecks** that stop user feedback or technical risks from being addressed in time.
+4. Separate decisions across **strategy/investment, Product Backlog value and order, technical execution, staffing, security, release, operations, and incident response**.
+5. Understand the formal accountabilities of **Product Owner, Developers, and Scrum Master** in Scrum while designing complementary organizational mechanisms without inventing invalid “Scrum roles.”
+6. Write a **decision charter** and decision-rights matrix covering autonomy scope, budget/risk limits, consultation, and conflict resolution.
+7. Propose ways leaders support teams via **clear goals, capable teams, budgets, learning time, engineering conditions, feedback, and removing structural impediments**.
+8. Design **bounded transformation experiments**, measuring user outcomes, flow, quality, decision latency, and growth in decision-making capability.
+9. Handle overlapping authority, middle managers lacking clear roles, or urgent requests conflicting with planned work.
 
-## 2. Chuyển đổi Agile là thay đổi điều kiện để học và giao giá trị
+## 2. Agile Transformation Means Changing Conditions to Learn and Deliver Value
 
-### 2.1. Đổi tên chức danh chưa thay được cơ chế ra quyết định
+### 2.1. Renaming Titles Does Not Change Decision Mechanisms
 
-| Thay đổi bề mặt | Thay đổi hệ thống có ý nghĩa hơn |
+| Surface change | More meaningful systemic change |
 | --- | --- |
-| Đổi “Project Manager” thành “Scrum Master”. | Làm rõ trách nhiệm, năng lực hỗ trợ và những trở ngại tổ chức có thể được xử lý. |
-| Tất cả nhóm chạy Sprint hai tuần. | Giao Increment đủ chất lượng, nhận phản hồi và thích ứng Product Backlog theo Product Goal. |
-| Có bảng Kanban mới. | Công khai workflow, kiểm soát WIP, cải thiện thời gian chờ và khả năng hoàn tất. |
-| Mọi người tham gia khóa Agile. | Lãnh đạo thay đổi mục tiêu, cách phân bổ năng lực, quyền quyết định và phản hồi khi có bằng chứng mới. |
-| Mỗi quý báo “Agile maturity tăng”. | Người dùng nhận giá trị sớm hơn, chất lượng được bảo vệ và nhóm có thể thay đổi hướng khi cần. |
-| Quản lý tuyên bố “hãy tự chủ”. | Nhóm biết **những quyết định nào thuộc quyền mình**, guardrails nào áp dụng, có nguồn lực và đường leo thang rõ. |
+| Rename “Project Manager” to “Scrum Master.” | Clarify accountability, enabling skills, and which organizational impediments can be removed. |
+| All teams run two-week Sprints. | Deliver quality-compliant Increments, gather feedback, and adapt the Product Backlog toward the Product Goal. |
+| Create a new Kanban board. | Make workflow explicit, control WIP, and improve wait times and completion capability. |
+| Everyone attends an Agile course. | Leadership changes goals, capacity allocation, decision rights, and responses to new evidence. |
+| Report “Agile maturity rose” every quarter. | Users get value earlier, quality is protected, and teams can pivot when needed. |
+| Management announces “be autonomous.” | Teams know **which decisions belong to them**, which guardrails apply, and have resources and clear escalation paths. |
 
-Một tổ chức có thể thực hiện Scrum đúng các sự kiện mà vẫn khó thích ứng nếu cơ chế ngân sách, hợp đồng, kiến trúc, đánh giá hiệu suất hay quyền phê duyệt đi ngược với nhu cầu giao tăng dần.
+An organization can execute every Scrum event properly and still struggle to adapt if budgeting, contracts, architecture, performance reviews, or approval rights work against incremental delivery.
 
-### 2.2. Kết quả cần thay đổi là gì?
+### 2.2. What Outcomes Should Change?
 
-Mục tiêu chuyển đổi không nên chỉ là:
+A transformation goal should not merely be:
 
-> “Đến cuối năm có 100% nhóm sử dụng Scrum.”
+> “By year-end, 100% of teams use Scrum.”
 
-Một mục tiêu có thể kiểm tra tốt hơn:
+A better, testable goal:
 
-> “Rút ngắn thời gian từ phát hiện vấn đề đặt lịch tới khi khách nhận thay đổi an toàn, tăng khả năng hoàn tất tác vụ tự phục vụ, giảm lỗi nghiêm trọng và giữ nhịp làm việc bền vững.”
+> “Shorten time from detecting a booking problem to customers receiving a safe fix, raise self-service task completion, cut severe defects, and maintain a sustainable pace.”
 
-Các chỉ báo có thể gồm **outcome người dùng**, **cycle time/blocked time**, **lỗi hồi quy**, **thời gian ra quyết định**, **khả năng thay đổi ưu tiên theo bằng chứng** và **sức khỏe hệ thống làm việc**. Không có chỉ báo đơn lẻ chứng minh chuyển đổi thành công.
+Indicators can include **user outcomes**, **cycle time/blocked time**, **regression defects**, **decision latency**, **ability to reprioritize on evidence**, and **work-system health**. No single indicator proves transformation success.
 
-### 2.3. Lãnh đạo phải thay đổi cách hành xử, không chỉ yêu cầu người khác đổi
+### 2.3. Leaders Must Change Their Own Behavior, Not Just Ask Others to Change
 
-Khi nhóm đưa ra dữ liệu cho thấy giả thuyết thị trường sai, lãnh đạo có thể:
+When a team presents data showing a market assumption is wrong, leaders can respond:
 
-- **Cách cũ:** “Đã cam kết roadmap thì làm cho đủ; báo cáo phần trăm hoàn thành.”
-- **Cách thích ứng:** “Mục tiêu người dùng vẫn quan trọng. Có phương án nào làm lát cắt khác để kiểm chứng nhanh hơn và an toàn hơn? Phạm vi hoặc đầu tư nào cần điều chỉnh?”
+- **Old way:** “We committed to the roadmap, so finish it; report percentage complete.”
+- **Adaptive way:** “The user goal still matters. Is there a different slice we can test faster and safer? What scope or investment needs adjusting?”
 
-Khi một lỗi nghiêm trọng xuất hiện:
+When a severe defect appears:
 
-- **Cách cũ:** “Đừng ảnh hưởng deadline; đưa bug vào quý sau.”
-- **Cách có trách nhiệm:** “Bảo vệ người dùng theo mức nghiêm trọng trước, sau đó nêu ảnh hưởng đến năng lực và cập nhật dự báo.”
+- **Old way:** “Don't affect the deadline; push the bug to next quarter.”
+- **Responsible way:** “Protect users according to severity first, then surface the capacity impact and update the forecast.”
 
-**Trao quyền không có nghĩa mặc kệ.** Lãnh đạo vẫn phải đặt định hướng, bảo vệ các ranh giới pháp lý/an toàn và chịu trách nhiệm đối với quyết định thuộc thẩm quyền của mình.
+**Empowerment does not mean hands-off neglect.** Leaders still set direction, protect legal/safety boundaries, and remain accountable for decisions within their authority.
 
-### 2.4. Sơ đồ vòng hỗ trợ lãnh đạo
+### 2.4. Leadership Support Loop Diagram
 
 ~~~mermaid
 flowchart TD
-    G["Mục tiêu và kết quả tổ chức cần đạt"] --> P["Product Goal và các ranh giới quyết định"]
-    P --> T["Nhóm có năng lực và quyền thực thi phù hợp"]
-    T --> I["Increment nhỏ đạt chất lượng"]
-    I --> F["Phản hồi người dùng, flow và chất lượng"]
-    F --> D["Quyết định thích ứng dựa trên bằng chứng"]
+    G["Organizational goals and desired outcomes"] --> P["Product Goal and decision boundaries"]
+    P --> T["Teams with capability and matching execution authority"]
+    T --> I["Small quality-compliant Increments"]
+    I --> F["User, flow, and quality feedback"]
+    F --> D["Evidence-based adaptation decisions"]
     D --> P
-    F --> L["Lãnh đạo xem trở ngại hệ thống"]
-    L --> R["Điều chỉnh cấu trúc, đầu tư, chính sách, năng lực"]
+    F --> L["Leaders inspect systemic impediments"]
+    L --> R["Adjust structure, funding, policy, capability"]
     R --> T
 ~~~
 
-Nếu vòng **lãnh đạo xem trở ngại → thay đổi điều kiện** không hoạt động, phản hồi thu được trong Sprint Review có thể chỉ tạo thêm ticket nhưng không làm sản phẩm tiến lên.
+If the **leaders inspect impediments → change conditions** loop does not operate, feedback raised in Sprint Review only generates more tickets without moving the product forward.
 
-## 3. Sự hỗ trợ của lãnh đạo có ba mức
+## 3. Leadership Support Has Three Levels
 
-### 3.1. Đồng ý, bảo trợ và duy trì hỗ trợ không giống nhau
+### 3.1. Agreement, Sponsorship, and Sustained Support Are Different
 
-| Mức | Biểu hiện | Giá trị và giới hạn |
+| Level | Observable behavior | Value and limitations |
 | --- | --- | --- |
-| **Đồng ý về chủ trương** | Cho phép thử Scrum/Kanban, tham dự buổi khởi động. | Cần thiết nhưng **chưa giải quyết** ngân sách, quyền và phụ thuộc. |
-| **Bảo trợ chủ động (sponsorship)** | Nêu mục đích chuyển đổi, nhận trách nhiệm điều chỉnh chính sách, dành năng lực và xử lý xung đột vượt nhóm. | Tạo điều kiện cho thay đổi **thực chất**. |
-| **Hỗ trợ liên tục** | Xem bằng chứng, bỏ rào cản, giữ cam kết, sửa cơ chế đánh giá/đầu tư khi cần. | Ngăn tổ chức quay lại lối cũ khi áp lực tiến độ tăng. |
+| **Agreement in principle** | Allows piloting Scrum/Kanban, attends kickoff. | Necessary, yet **does not resolve** budget, authority, or dependencies. |
+| **Active sponsorship** | Clarifies transformation purpose, owns policy changes, allocates capacity, resolves cross-team conflicts. | Creates conditions for **substantive** change. |
+| **Ongoing support** | Inspects evidence, removes barriers, upholds commitments, fixes appraisal/funding mechanisms when needed. | Prevents reverting to old habits under schedule pressure. |
 
-Một tuyên bố trong cuộc họp toàn công ty không phải bằng chứng đủ của sponsorship. Cần xem **quyết định và nguồn lực đã thực sự thay đổi**.
+A town-hall speech is insufficient evidence of sponsorship. Look at **which decisions and resource allocations actually changed**.
 
-### 3.2. Nhà bảo trợ chuyển đổi (executive sponsor) làm gì?
+### 3.2. What Does an Executive Sponsor Do?
 
-Vai trò bảo trợ là **cách tổ chức phân công**, không phải một accountability bắt buộc của Scrum Guide. Người bảo trợ có thể:
+The sponsor role is an **organizational assignment**, not a mandatory Scrum Guide accountability. A sponsor can:
 
-1. Nói rõ **vì sao** chuyển đổi và kết quả cần đạt.
-2. Bảo đảm mục tiêu chuyển đổi phù hợp chiến lược, người dùng và nghĩa vụ hiện hành.
-3. Tài trợ thử nghiệm, huấn luyện, chất lượng kỹ thuật và thời gian cải tiến.
-4. Bảo vệ quyền quyết định đã ủy quyền khi xảy ra áp lực kéo mọi thứ trở lại cơ chế duyệt cũ.
-5. Tháo các trở ngại **vượt khả năng xử lý của Scrum Team**: phân bổ ngân sách, cấu trúc nhóm, quy trình mua sắm, quyền truy cập môi trường.
-6. Hỗ trợ cơ chế leo thang nhanh với rủi ro, bảo mật, tuân thủ và các quyết định liên phòng ban.
-7. Nhìn **kết quả thực và tác động phụ** thay vì chỉ số số lượng sự kiện Agile.
-8. Chấp nhận học từ thử nghiệm không đạt giả thuyết nhưng **không cho phép bỏ qua an toàn hoặc gian lận số liệu**.
+1. Articulate **why** the transformation exists and what outcomes matter.
+2. Ensure transformation goals align with strategy, users, and current obligations.
+3. Fund experiments, coaching, engineering quality, and improvement time.
+4. Defend delegated decision rights when pressure builds to revert to old sign-offs.
+5. Remove impediments **beyond a Scrum Team's authority**: budgeting, team structure, procurement, environment access.
+6. Support fast escalation paths for risk, security, compliance, and cross-department decisions.
+7. Inspect **real outcomes and side effects** instead of Agile event counts.
+8. Accept learning from disproven hypotheses while **refusing safety shortcuts or metric gaming**.
 
-Người bảo trợ không nên quyết định mọi Product Backlog Item hoặc tự chỉ định task cho Developers. Làm vậy có thể vừa tăng thời gian chờ vừa khiến trách nhiệm sản phẩm không rõ.
+Sponsors should not decide every Product Backlog Item or assign individual tasks to Developers. Doing so both increases wait times and blurs product accountability.
 
-### 3.3. Người quản lý trung gian không phải “chướng ngại phải loại bỏ”
+### 3.3. Middle Managers Are Not “Obstacles to Eliminate”
 
-Trong một chuyển đổi, trưởng bộ phận, engineering manager, quản lý QA, vận hành và chuyên gia an toàn thường đang nắm **trách nhiệm con người, năng lực, tiêu chuẩn và quản trị**. Nếu chỉ nói “từ nay nhóm tự tổ chức nên không cần quản lý”, người ta có thể lo mất quyền, còn công việc quản trị quan trọng bị bỏ trống.
+During a transformation, department heads, engineering managers, QA leads, operations, and security specialists typically hold **people, capability, standards, and governance accountabilities**. Merely declaring “teams self-organize now, so managers aren't needed” triggers fear of losing authority while critical management duties fall through the cracks.
 
-Thay vì bỏ qua họ, cần làm rõ cách hỗ trợ mới:
+Rather than sidelining them, clarify their new enabling support:
 
-- Xây **năng lực và con đường phát triển** của nhân viên.
-- Bảo đảm nhóm có đủ kỹ năng, môi trường, quyền truy cập và sự ổn định.
-- Tháo trở ngại liên phòng ban, giảm lệ thuộc một chuyên gia.
-- Hỗ trợ tiêu chuẩn kỹ thuật, bảo mật và việc vận hành lâu dài.
-- Cải tiến hệ thống đánh giá để không khuyến khích che lỗi, làm việc quá tải hoặc tối đa hóa số ticket.
-- Tôn trọng quyền quyết định giá trị của Product Owner và quyền lập kế hoạch của Developers.
+- Build **staff capability and career growth**.
+- Ensure teams have needed skills, environments, access, and stability.
+- Clear cross-department impediments and reduce single-expert bottlenecks.
+- Uphold engineering, security, and long-term operational standards.
+- Reform appraisal systems so they stop encouraging hiding bugs, overwork, or maximizing ticket counts.
+- Respect the Product Owner's value ordering authority and Developers' planning authority.
 
-**Quyền quản lý nhân sự không tự đồng nghĩa quyền sắp thứ tự Product Backlog**. Ngược lại, Product Owner **không tự động** có thẩm quyền quyết định lương, kỷ luật nhân sự hoặc vượt chuẩn bảo mật chỉ vì chịu trách nhiệm giá trị sản phẩm.
+**People-management authority does not equal authority to reorder the Product Backlog.** Conversely, a Product Owner **does not automatically** gain authority over pay, HR discipline, or overriding security standards just because they are accountable for product value.
 
-### 3.4. Hỗ trợ phải hiển thị qua hành động cụ thể
+### 3.4. Support Must Show Up in Concrete Actions
 
-Một *sponsorship backlog* nội bộ có thể ghi những trở ngại cơ cấu cần người có thẩm quyền tháo, chẳng hạn:
+An internal *sponsorship backlog* can track structural impediments needing authorized action, such as:
 
-| Trở ngại | Tác động | Việc lãnh đạo có thể quyết định | Cách kiểm chứng |
+| Impediment | Impact | What leadership can decide | How to verify |
 | --- | --- | --- | --- |
-| Cấp môi trường test cần ba cấp duyệt. | Story chờ nhiều ngày trước tích hợp. | Phê duyệt cơ chế cấp quyền có kiểm soát và self-service. | Thời gian chờ giảm, không tăng sự cố quyền truy cập. |
-| Mỗi thay đổi nhỏ phải qua hội đồng phát hành cố định mỗi tháng. | Increment đạt DoD nhưng khách chờ lâu. | Phân loại rủi ro phát hành, tự động hóa kiểm tra và điều kiện release phù hợp. | Tần suất giao an toàn, lỗi và thời gian khôi phục. |
-| Một chuyên gia kỹ thuật là điểm duyệt duy nhất. | Các nhóm chờ review và kiến thức không lan tỏa. | Dành năng lực huấn luyện và reviewer dự phòng có đủ chuyên môn. | Blocked time và chất lượng review. |
-| PO phải xin phép ba quản lý để đổi thứ tự PBI. | Phản hồi người dùng không vào kế hoạch kịp. | Xác định rõ ủy quyền về thứ tự và giới hạn đầu tư. | Độ trễ quyết định, số lần leo thang vô ích. |
+| Provisioning test environments takes three approvals. | Stories wait days before integration. | Approve controlled access and self-service provisioning. | Wait time drops without increasing access incidents. |
+| Every small change awaits a monthly release board. | DoD Increments sit while customers wait. | Classify release risk, automate checks, and match release criteria. | Safe delivery frequency, defects, and recovery time. |
+| One technical specialist is the sole approver. | Teams wait on reviews; knowledge stays siloed. | Fund training capacity and qualified backup reviewers. | Blocked time and review quality. |
+| PO needs three managers' consent to reorder PBIs. | User feedback misses planning windows. | Define explicit ordering delegation and spending limits. | Decision latency and pointless escalation counts. |
 
-Danh sách trở ngại không phải một Product Backlog thứ hai để tranh quyền ưu tiên sản phẩm; nó là **công cụ minh bạch việc hệ thống quản trị cần thay đổi**, với thẩm quyền và trách nhiệm rõ.
+An impediment list is not a rival Product Backlog competing over product priorities; it is **a tool making governance changes transparent**, with clear authority and accountability.
 
-## 4. Chẩn đoán hiện trạng quyền ra quyết định
+## 4. Diagnosing Current Decision Rights
 
-Trước khi viết ma trận RACI mới, nhóm cần quan sát **cách quyết định thực sự đi qua tổ chức**, bao gồm sự chờ đợi, vòng lặp duyệt lại, ngoại lệ và những quyết định không ai dám đưa ra.
+Before writing a new RACI chart, observe **how decisions actually travel through the organization**, including waits, re-approval loops, exceptions, and decisions nobody dares to make.
 
-### 4.1. Đi theo một quyết định thật, không chỉ nhìn sơ đồ chức danh
+### 4.1. Follow a Real Decision, Not Just Title Charts
 
-Ví dụ người dùng báo **không nhận được trạng thái đặt lịch**. Hãy lần theo:
+Suppose users report **not receiving booking status**. Trace:
 
-1. Ai nhận phản hồi và kiểm chứng vấn đề?
-2. Ai có thể yêu cầu sửa lỗi, khám phá hoặc cập nhật Product Backlog?
-3. Ai quyết định thứ tự công việc này so với SMS hoặc đổi giao diện?
-4. Developers có quyền chọn phương án giải quyết và test cần thiết không?
-5. Ai phải chấp thuận sử dụng dữ liệu test, môi trường, API đối tác?
-6. Ai quyết định có thể phát hành trong phạm vi kiểm soát?
-7. Nếu rủi ro dữ liệu được xác minh, ai có quyền dừng rollout và ứng cứu?
-8. Khi thông tin mới mâu thuẫn kế hoạch quý, ai cập nhật ngân sách/phạm vi?
+1. Who receives feedback and verifies the issue?
+2. Who can request a bug fix, discovery, or Product Backlog update?
+3. Who decides this work's priority relative to SMS or UI tweaks?
+4. Do Developers have authority to pick the technical fix and required tests?
+5. Who must approve using test data, environments, or partner APIs?
+6. Who decides it is safe for a controlled release?
+7. If data risk is confirmed, who has authority to halt rollout and respond?
+8. When new facts clash with the quarterly plan, who updates budget/scope?
 
-Tìm **đường chờ thực tế**: “chờ ai?”, “để biết điều gì?”, “quy định nào yêu cầu?”, “có thể giảm số cấp duyệt mà vẫn bảo vệ rủi ro không?”.
+Look for **actual wait paths**: “waiting on whom?”, “to learn what?”, “which policy requires it?”, “can approval tiers be reduced without sacrificing risk protection?”
 
-### 4.2. Những dấu hiệu quyền hạn không rõ
+### 4.2. Signs of Unclear Decision Rights
 
-| Dấu hiệu | Giả thuyết về cơ chế | Cách kiểm tra |
+| Signal | Mechanism hypothesis | How to verify |
 | --- | --- | --- |
-| PO được gọi “owner” nhưng thứ tự PBI luôn bị quản lý đổi. | Quyền quyết định sản phẩm chỉ trên danh nghĩa. | So log thay đổi ưu tiên với quyết định cuối và thẩm quyền. |
-| Developers phải chờ người ngoài duyệt mọi thay đổi test. | Chính sách kỹ thuật không phân loại mức rủi ro. | Kiểm tra thời gian chờ, tỷ lệ trường hợp phải duyệt và lỗi. |
-| Mỗi team có “PO riêng” quyết định độc lập cho một sản phẩm. | Không có trách nhiệm giá trị thống nhất. | Xác định ranh giới sản phẩm, Product Goal, nguồn PBI chuẩn. |
-| Manager bị yêu cầu bảo đảm deadline nhưng không được tham gia điều chỉnh năng lực. | Trách nhiệm không khớp quyền quyết định. | Xem thỏa thuận đầu tư, nhân sự, forecast và cách xử lý thay đổi. |
-| Một lỗi nghiêm trọng phải chờ phiên lập kế hoạch mới. | Đường incident/triage không rõ hoặc bị lẫn backlog. | Quan sát một tình huống giả lập an toàn, không cố tạo lỗi production. |
-| Cuộc họp “đồng thuận” kéo dài nhưng không ai có quyền chốt. | Thiếu người quyết định cuối hoặc tiêu chí/giới hạn rõ. | Ghi thời gian từ nêu vấn đề tới quyết định thực thi. |
+| PO is called “owner” yet managers constantly reorder PBIs. | Product authority exists on paper only. | Compare priority-change logs against final decisions and authority. |
+| Developers wait for outsiders to approve every test change. | Technical policy fails to tier risk levels. | Check wait times, share of changes needing approval, and defects. |
+| Each team has its own “PO” making independent calls for one product. | No unified value accountability. | Check product boundaries, Product Goal, and backlog source. |
+| Managers are told to hit deadlines without input on capacity. | Accountability mismatches decision rights. | Inspect funding agreements, staffing, forecasts, and change handling. |
+| A severe bug waits for the next planning session. | Incident/triage path is unclear or mixed into the backlog. | Walk through a safe tabletop drill; never manufacture real outages. |
+| “Consensus” meetings drag on with nobody able to finalize. | Missing final decider or clear criteria/limits. | Track time from raising an issue to actionable decision. |
 
-Một dấu hiệu có thể có nhiều nguyên nhân. Chẳng hạn, thời gian duyệt lâu có thể do **rủi ro pháp lý thật**, chứ không nhất thiết do quản lý thích kiểm soát. Cần làm rõ rủi ro và cách giảm bằng chứng/kiểm tra, **không tự ý bỏ kiểm soát bắt buộc**.
+One symptom can have multiple causes. Long approval delays may stem from **real regulatory risk**, not merely managers wanting control. Clarify the risk and how to address it with evidence/checks—**never bypass mandatory controls arbitrarily**.
 
-### 4.3. Bản đồ dòng quyết định
+### 4.3. Decision Flow Map
 
 ~~~mermaid
 flowchart LR
-    A["Tín hiệu / vấn đề từ khách"] --> B["Phân loại và xác minh"]
-    B --> C["Quyết định giá trị / ưu tiên"]
-    C --> D["Thiết kế và triển khai"]
-    D --> E["Kiểm chứng chất lượng / rủi ro"]
-    E --> F["Quyết định phát hành"]
-    F --> G["Quan sát kết quả"]
-    G -. "Bằng chứng mới" .-> B
-    B -. "Sự cố khẩn" .-> H["Incident response theo chính sách"]
-    H -. "Khắc phục / học" .-> C
+    A["Customer signal / issue"] --> B["Triage and verification"]
+    B --> C["Value / priority decision"]
+    C --> D["Design and implementation"]
+    D --> E["Quality / risk verification"]
+    E --> F["Release decision"]
+    F --> G["Observe outcomes"]
+    G -. "New evidence" .-> B
+    B -. "Urgent incident" .-> H["Policy-driven incident response"]
+    H -. "Remediation / learning" .-> C
 ~~~
 
-Trong sơ đồ trên, **mỗi nút có thể thuộc thẩm quyền khác nhau**. Vấn đề xuất hiện khi tất cả buộc phải đi qua cùng một người, hoặc không ai biết ai quyết định khi có rủi ro.
+In this diagram, **each node may belong to a different authority**. Trouble arises when every node must pass through the same person, or when nobody knows who decides under risk.
 
-### 4.4. Đo thời gian quyết định, không chỉ thời gian viết code
+### 4.4. Measure Decision Time, Not Just Coding Time
 
-Một nhóm có thể xử lý thay đổi trong hai ngày nhưng mất mười ngày chờ duyệt ưu tiên/môi trường. Nếu chỉ đo thời gian coding thì chương trình chuyển đổi không nhìn thấy giới hạn thực.
+A team might implement a change in two days yet wait ten days for priority or environment approval. Measuring only coding time hides the real constraint.
 
-Một chỉ số hữu ích là **decision latency**: khoảng thời gian từ lúc vấn đề có đủ dữ liệu và được đưa vào đường quyết định phù hợp đến lúc có quyết định có thể hành động. Phải định nghĩa:
+A helpful metric is **decision latency**: elapsed time from when an issue has sufficient data and enters the proper decision path until an actionable decision is made. Specify:
 
-- Mốc bắt đầu/kết thúc của từng loại quyết định.
-- Mức độ quan trọng và rủi ro; quyết định phức tạp không nên so thô với việc nhỏ.
-- Bao nhiêu lần yêu cầu bổ sung dữ liệu vì **thật sự cần** và vì **quyền hạn mơ hồ**.
-- Mất bao lâu để thực thi quyết định sau khi đã chốt?
-- Kết quả có tốt và an toàn không, hay quyết định quá nhanh dẫn tới làm lại?
+- Start/end milestones per decision type.
+- Significance and risk level; complex decisions should not be lumped raw with trivial ones.
+- How often extra data is requested out of **genuine need** versus **ambiguous authority**.
+- How long execution takes after the decision is made.
+- Whether outcomes are good and safe, or fast decisions caused rework.
 
-**Không cố rút mọi quyết định về “trong một giờ”.** Quyết định quan trọng cần kiểm tra đủ; mục tiêu là bỏ **thời gian chờ và lặp duyệt không tạo thông tin**, không bỏ chất lượng.
+**Do not try to force every decision down to “under one hour.”** High-stakes decisions need thorough checks; the goal is removing **non-informative waiting and redundant approval loops**, not quality.
 
-## 5. Phân loại quyền quyết định trước khi ủy quyền
+## 5. Classifying Decision Rights Before Delegating
 
-### 5.1. Một quyết định có nhiều loại ảnh hưởng
+### 5.1. Decisions Carry Different Types of Impact
 
-| Loại quyết định | Ví dụ | Vì sao cần ranh giới |
+| Decision type | Example | Why boundaries matter |
 | --- | --- | --- |
-| **Chiến lược/đầu tư** | Đầu tư cho nền tảng đặt lịch hay một sản phẩm khác. | Liên quan ngân sách, mục tiêu nhiều sản phẩm và trách nhiệm tổ chức. |
-| **Mục tiêu và thứ tự sản phẩm** | Ưu tiên trạng thái Pending hơn SMS; điều chỉnh Product Backlog. | Cần người chịu trách nhiệm tối đa hóa giá trị một sản phẩm. |
-| **Thực thi và thiết kế** | Chọn API, test, cách cắt lát, thiết kế chống trùng. | Cần kiến thức kỹ thuật và khả năng kiểm chứng gần công việc. |
-| **Nhân sự và năng lực** | Tuyển thêm kỹ năng bảo mật, đào tạo, phân bổ người. | Liên quan trách nhiệm quản lý con người và dài hạn. |
-| **Chính sách rủi ro/tuân thủ** | Quyền truy cập dữ liệu, ngưỡng bảo mật, nghĩa vụ báo cáo. | Cần đúng tiêu chuẩn và người chịu trách nhiệm pháp lý/chuyên môn. |
-| **Phát hành/vận hành** | Rollout theo nhóm, rollback, giám sát và ứng cứu. | Có tác động thật tới dữ liệu và người dùng. |
-| **Khám phá/đo lường** | Thử usability với dữ liệu giả, gắn event không nhạy cảm. | Có thể làm nhanh nếu trong chính sách bảo vệ, nhưng vẫn có giới hạn riêng tư. |
-| **Xử lý xung đột liên nhóm** | Hai nhóm cùng cần một chuyên gia để giải quyết sự cố hoặc feature. | Cần nhìn tác động tới mục tiêu toàn sản phẩm và quyền phân bổ năng lực. |
+| **Strategy / investment** | Investing in the booking platform vs. another product. | Involves budgets, multi-product goals, and enterprise accountability. |
+| **Product goal and ordering** | Prioritizing Pending status over SMS; ordering Product Backlog. | Needs one accountable owner maximizing value for a product. |
+| **Execution and design** | Choosing APIs, tests, slicing, duplicate-prevention design. | Requires technical expertise and validation close to the work. |
+| **Staffing and capability** | Hiring security skills, training, allocating people. | Ties to people management and long-term capability. |
+| **Risk / compliance policy** | Data access rights, security thresholds, reporting obligations. | Requires proper standards and legal/domain accountability. |
+| **Release / operations** | Cohort rollout, rollback, monitoring, incident response. | Directly affects live data and users. |
+| **Discovery / measurement** | Testing usability with synthetic data, adding non-sensitive events. | Can move fast inside protective policies, yet privacy limits still apply. |
+| **Cross-team conflict resolution** | Two teams need the same specialist for an incident or feature. | Requires product-wide impact view and capacity allocation rights. |
 
-Không nhất thiết giao mỗi loại cho một chức danh riêng. Một người có thể kiêm nhiều trách nhiệm trong tổ chức nhỏ. Tuy nhiên, **cùng một người không xóa nhu cầu minh bạch về cơ chế và rủi ro**.
+You do not need a separate job title for every category. In a small company one person may hold multiple accountabilities. Still, **one person wearing multiple hats does not remove the need for clear mechanisms and risk transparency**.
 
-### 5.2. Trao quyền theo mức rủi ro và tính đảo ngược
+### 5.2. Delegate by Risk Level and Reversibility
 
-| Loại quyết định | Tình huống | Cách ủy quyền phù hợp |
+| Decision class | Situation | Appropriate delegation |
 | --- | --- | --- |
-| **Nhỏ, dễ đảo ngược** | Thay thứ tự thử hai cách diễn đạt thông báo với dữ liệu giả. | Nhóm chuyên môn tự quyết trong mục tiêu và quy tắc thử đã thống nhất; chia sẻ kết quả. |
-| **Giới hạn, cần phối hợp** | Thay hợp đồng API dùng bởi hai team. | Developers/chủ hợp đồng phối hợp với consumer, test tương thích và thông báo. |
-| **Có tác động tài chính/nguồn lực** | Thuê thêm dịch vụ cloud vượt ngân sách được phân bổ. | Người được ủy quyền ngân sách xem xét chi phí và giới hạn. |
-| **Rủi ro dữ liệu/bảo mật cao** | Thay transaction đặt lịch, quyền tra cứu thông tin khách. | Bắt buộc tuân thủ chuẩn kiểm thử, bảo mật và phê duyệt theo phân loại rủi ro. |
-| **Khó đảo ngược hoặc chiến lược** | Đóng một dòng sản phẩm, tái cơ cấu lớn. | Thẩm quyền chiến lược tham vấn các nhóm và người bị ảnh hưởng. |
-| **Sự cố đang gây hại** | Lịch tạo trùng và email gửi sai trạng thái. | Kích hoạt quyền ứng cứu/dừng rollout theo chính sách ngay, không chờ biểu quyết backlog. |
+| **Small, easily reversible** | Testing two ways to phrase status copy with synthetic data. | Specialist team decides within agreed goals and testing rules; shares results. |
+| **Bounded, requires coordination** | Changing an API contract used by two teams. | Developers/contract owners coordinate with consumers, run compatibility tests, notify. |
+| **Financial / resource impact** | Purchasing extra cloud services above allocated budget. | Budget delegate reviews cost and limits. |
+| **High data / security risk** | Changing booking transactions or customer-lookup permissions. | Must follow testing standards, security checks, and risk-tiered approvals. |
+| **Hard to reverse or strategic** | Sunsetting a product line or major restructuring. | Strategic authority consults affected teams and stakeholders. |
+| **Active harmful incident** | Duplicate bookings and wrong status emails going out. | Trigger incident/halt rollout powers per policy immediately—do not wait for backlog votes. |
 
-**Thấp rủi ro không có nghĩa muốn làm gì cũng được:** vẫn phải giữ mục tiêu, chất lượng và nghĩa vụ bảo vệ dữ liệu. **Cao rủi ro cũng không mặc định cần ba cấp duyệt nối tiếp:** có thể dùng kiểm tra tự động, chuẩn hóa bằng chứng và người có thẩm quyền chuyên môn để rút thời gian chờ mà không giảm an toàn.
+**Low risk does not mean anything goes:** goals, quality, and data-protection obligations still hold. **High risk does not automatically demand three sequential sign-offs:** automated checks, standardized evidence, and domain authorities can cut waits without lowering safety.
 
-### 5.3. Quyền quyết định gồm cả quyền nói “chưa đủ dữ liệu”
+### 5.3. Decision Rights Include Saying “Not Enough Information Yet”
 
-Nếu Product Owner muốn đưa một chức năng đổi lịch vào Sprint nhưng Developers biết hợp đồng đối tác chưa rõ và việc tạo lịch trùng có thể xảy ra, phản hồi chuyên môn phải được lắng nghe. **Quyền ưu tiên giá trị không tự động quyết định phương án kỹ thuật an toàn.**
+If the Product Owner wants a rescheduling feature in the Sprint while Developers know the partner contract is unclear and double booking could occur, technical feedback must be heard. **Value-ordering authority does not automatically decide safe technical designs.**
 
-Ngược lại, nếu Developers thích viết lại kiến trúc vì thẩm mỹ, họ cần chỉ ra **vấn đề và chi phí cơ hội** khi dùng năng lực sản phẩm. **Quyền thiết kế kỹ thuật không tự động cho phép bỏ qua Product Goal và quyết định đầu tư.**
+Conversely, if Developers want to rewrite an architecture purely for aesthetics, they must show **the problem and opportunity cost** to product capacity. **Technical design authority does not grant license to ignore the Product Goal and investment choices.**
 
-## 6. Viết ma trận quyền quyết định không làm biến mất trách nhiệm Scrum
+## 6. Writing a Decision Matrix Without Erasing Scrum Accountabilities
 
-Ma trận ra quyết định có thể giúp một tổ chức thấy **ai quyết định, ai tham vấn, ai thực thi và khi nào leo thang**. Nó là **công cụ tổ chức tùy chọn**, không thay thế định nghĩa chính thức về Scrum accountabilities.
+A decision matrix helps an organization see **who decides, who is consulted, who executes, and when to escalate**. It is an **optional organizational tool**, not a replacement for official Scrum accountabilities.
 
-### 6.1. Ma trận minh họa cho một sản phẩm đặt lịch
+### 6.1. Illustrative Matrix for a Booking Product
 
-| Câu hỏi / loại quyết định | Quyền quyết định chính / trách nhiệm | Cần tham vấn | Ranh giới/điều kiện |
+| Question / decision type | Primary decision right / accountability | Consulted | Boundaries / conditions |
 | --- | --- | --- | --- |
-| Định hướng đầu tư và hạn mức ngân sách sản phẩm | Lãnh đạo/cấp có thẩm quyền đầu tư. | Product Owner, tài chính, nhóm phát triển, stakeholder. | Mục tiêu tổ chức, ngân sách, nghĩa vụ và rủi ro. |
-| Mục tiêu và thứ tự Product Backlog trong Scrum | **Product Owner** chịu trách nhiệm, quyết định thứ tự. | Developers, người dùng, stakeholder, chuyên gia miền. | Chiến lược/mục tiêu sản phẩm, chính sách và nghĩa vụ áp dụng. |
-| Sprint Goal và cách lập Sprint Backlog | **Scrum Team** tạo Sprint Goal; **Developers** chịu trách nhiệm lập và thích ứng kế hoạch Sprint Backlog. | Product Owner làm rõ giá trị, Scrum Master hỗ trợ khi cần. | Definition of Done, năng lực, Sprint Goal, chất lượng. |
-| Thiết kế kỹ thuật, cách kiểm thử và tích hợp | **Developers/người có thẩm quyền kỹ thuật theo tổ chức**, cộng tác và tự quản trong Scrum. | Consumer, bảo mật, vận hành, chuyên gia nghiệp vụ. | Tiêu chuẩn kỹ thuật, quyền, dữ liệu và DoD. |
-| Đổi chính sách truy cập dữ liệu nhạy cảm | Người có thẩm quyền bảo mật/pháp lý theo quy trình tổ chức. | Developers, Product Owner, vận hành. | Quy định và đánh giá rủi ro áp dụng. |
-| Mở rộng rollout cho khách thật | Người được giao quyền release/vận hành theo chính sách. | Product Owner, Developers, support, an toàn khi cần. | Bằng chứng chất lượng, guardrails và năng lực khôi phục. |
-| Dừng rollout/ứng cứu sự cố | Người trực ứng cứu hoặc vai trò được ủy quyền. | Các bên bị ảnh hưởng và lãnh đạo khi cần. | Mức sự cố, hậu quả dữ liệu, quyền thông báo. |
-| Bổ sung kỹ năng, tuyển dụng, thay cơ cấu | Người có thẩm quyền quản lý nhân sự/đầu tư. | Developers, Scrum Master, Product Owner và người bị ảnh hưởng. | Năng lực dài hạn, pháp lý lao động và kế hoạch sản phẩm. |
-| Tháo trở ngại liên phòng ban về ngân sách/quy định | Nhà bảo trợ hoặc người có quyền về vấn đề đó. | Những nhóm phụ thuộc và người chịu trách nhiệm kiểm soát. | Không tự bỏ kiểm soát bắt buộc khi đơn giản hóa. |
+| Product investment direction & budget cap | Leadership / investment authority. | Product Owner, finance, dev teams, stakeholders. | Organizational goals, budget, obligations, risk. |
+| Product Goal & Product Backlog order in Scrum | **Product Owner** is accountable and decides ordering. | Developers, users, stakeholders, domain experts. | Product strategy/goals, applicable policies & obligations. |
+| Sprint Goal & Sprint Backlog planning | **Scrum Team** crafts Sprint Goal; **Developers** own and adapt Sprint Backlog plan. | Product Owner clarifies value; Scrum Master supports as needed. | Definition of Done, capacity, Sprint Goal, quality. |
+| Technical design, testing & integration | **Developers / org technical authorities**, collaborating and self-managing in Scrum. | Consumers, security, operations, business experts. | Technical standards, permissions, data, and DoD. |
+| Changing sensitive data access policies | Security/legal authority per org process. | Developers, Product Owner, operations. | Applicable regulations and risk assessments. |
+| Expanding rollout to live customers | Role delegated release/operations authority per policy. | Product Owner, Developers, support, safety as needed. | Quality evidence, guardrails, recovery capability. |
+| Halting rollout / incident response | On-call responder or delegated authority. | Affected parties and leadership when needed. | Incident severity, data impact, notification rights. |
+| Adding skills, hiring, structural changes | People-management / investment authority. | Developers, Scrum Master, Product Owner, affected staff. | Long-term capability, labor law, product plan. |
+| Removing cross-dept budget/policy impediments | Sponsor or authority over that domain. | Dependent teams and control owners. | Never strip mandatory controls when simplifying. |
 
-**Cảnh báo:** “Người ra quyết định chính” trong bảng không có nghĩa mọi tổ chức dùng Scrum phải có đúng những chức danh quản lý ngoài Scrum. Tên vai trò ngoài **Product Owner, Developers, Scrum Master** tùy thực tế. Đừng áp bảng khi nó mâu thuẫn với quyền pháp lý hoặc hợp đồng.
+**Warning:** “Primary decider” in this table does not mean every organization using Scrum must employ those exact external management titles. Role names beyond **Product Owner, Developers, and Scrum Master** vary in practice. Never apply a table where it conflicts with legal or contractual rights.
 
-### 6.2. RACI, DACI, RAPID là hỗ trợ, không phải mục tiêu
+### 6.2. RACI, DACI, and RAPID Are Aids, Not Goals
 
-Các công cụ phân quyền có thể hữu ích:
+Delegation frameworks can be useful:
 
-- **RACI:** Responsible (thực hiện), Accountable (chịu trách nhiệm cuối), Consulted (được tham vấn), Informed (được thông báo).
-- **DACI:** Driver (thúc đẩy), Approver (người chốt), Contributors (đóng góp), Informed (được biết).
-- **RAPID:** Một khung phân vai trong quyết định gồm các nhiệm vụ đề xuất, đồng ý theo phạm vi, thực hiện, cung cấp dữ liệu và chốt quyết định.
+- **RACI:** Responsible (executes), Accountable (final owner), Consulted, Informed.
+- **DACI:** Driver, Approver, Contributors, Informed.
+- **RAPID:** A decision-role framework covering recommending, agreeing within scope, performing, providing input, and deciding.
 
-Chúng có **những định nghĩa/biến thể khác nhau tùy tổ chức**. Không nên trộn ba khung rồi kết luận “mỗi quyết định phải có đúng một chữ A là Product Owner”. Với Scrum, **accountabilities chính thức của Scrum Guide không biến mất** vì một bảng quản trị được vẽ.
+They carry **varying definitions across organizations**. Do not mash three frameworks together and conclude “every decision must have exactly one A belonging to the Product Owner.” In Scrum, **Scrum Guide accountabilities do not vanish** because a governance chart was drawn.
 
-Một công cụ đủ tốt giúp trả lời:
+Any good tool answers:
 
-1. **Ai có quyền chốt?**
-2. **Ai phải cung cấp bằng chứng hoặc được tham vấn vì ảnh hưởng?**
-3. **Ai thực thi trong phạm vi quyền nào?**
-4. **Nếu vượt ranh giới thì leo thang đến ai và trong điều kiện nào?**
-5. **Quyết định được lưu/chia sẻ ra sao để không phải xin lại?**
+1. **Who has final decision authority?**
+2. **Who must provide evidence or be consulted due to impact?**
+3. **Who executes within what boundaries?**
+4. **If boundaries are exceeded, who do we escalate to and under what conditions?**
+5. **How are decisions recorded/shared so nobody has to re-ask?**
 
-### 6.3. “Tham vấn” không nhất thiết là “phê duyệt”
+### 6.3. “Consulted” Does Not Automatically Mean “Veto”
 
-Với thay đổi nhỏ của giao diện, nhóm có thể **tham vấn** chuyên gia accessibility và người dùng, nhưng không phải mọi người được hỏi đều có **quyền phủ quyết vô hạn**. Ngược lại, với dữ liệu nhạy cảm, một ý kiến bảo mật có thể đi kèm **quyền phê duyệt hoặc chặn thực sự do nghĩa vụ áp dụng**.
+For a minor UI change, the team may **consult** an accessibility expert and users, yet not everyone asked holds an **unlimited veto**. Conversely, for sensitive data, security input may carry **real approval or blocking authority due to compliance obligations**.
 
-Cần công khai sự khác biệt để tránh hai cực đoan: **duyệt mọi thứ ở mọi cấp** hoặc **bỏ mọi kiểm soát vì gọi đó là Agile**.
+Make this distinction explicit to avoid two extremes: **multi-tier sign-off on everything** or **dropping all controls in the name of Agile**.
 
-### 6.4. Ví dụ decision charter một trang
+### 6.4. Sample One-Page Decision Charter
 
 ~~~yaml
-product: "Nền tảng đặt lịch tư vấn"
-product_goal: "Khách đặt và tra cứu lịch hợp lệ, rõ trạng thái"
+product: "Consultation Booking Platform"
+product_goal: "Customers book and check valid appointments with clear status"
 investment_boundaries:
-  - "Trong ngân sách và mục tiêu sản phẩm được phê duyệt"
-  - "Các chi phí vượt hạn mức phải chuyển cấp có thẩm quyền"
+  - "Within approved product budget and goals"
+  - "Over-limit expenditures require investment authority approval"
 decision_rights:
   backlog_order: "Product Owner"
-  sprint_plan: "Developers cùng Scrum Team theo Scrum Guide"
-  technical_implementation: "Developers trong tiêu chuẩn kỹ thuật"
-  sensitive_data_controls: "Vai trò có thẩm quyền bảo mật/pháp lý"
-  production_release: "Vai trò release/operations được tổ chức ủy quyền"
+  sprint_plan: "Developers with Scrum Team per Scrum Guide"
+  technical_implementation: "Developers within engineering standards"
+  sensitive_data_controls: "Authorized security/legal roles"
+  production_release: "Organization-delegated release/operations role"
 guardrails:
-  - "Không bỏ Definition of Done để giữ deadline"
-  - "Không tạo lịch trùng hoặc sai trạng thái dữ liệu"
-  - "Không dùng dữ liệu cá nhân production cho demo tùy tiện"
+  - "Never skip Definition of Done to hit deadlines"
+  - "Never create duplicate bookings or invalid data states"
+  - "Never use live customer personal data arbitrarily in demos"
 escalation:
-  - "Rủi ro đang gây hại: đường ứng cứu sự cố"
-  - "Xung đột ưu tiên sản phẩm: Product Owner làm rõ đánh đổi"
-  - "Vượt ngân sách/chiến lược: cấp đầu tư có thẩm quyền"
-  - "Xung đột quyền kiểm soát: người phụ trách chính sách thích hợp"
-review_trigger: "Sau một vòng thử hoặc khi có thay đổi rủi ro lớn"
+  - "Active harmful risk: incident response path"
+  - "Product priority conflict: Product Owner clarifies trade-offs"
+  - "Budget/strategy overrun: authorized investment level"
+  - "Control authority conflict: relevant policy owner"
+review_trigger: "After one trial cycle or upon major risk change"
 ~~~
 
-Đây là **mẫu minh họa**, không phải chính sách được cấp thẩm quyền của một công ty thật. Một decision charter nên **ngắn, dễ tìm, được những người liên quan hiểu, có điểm xem lại**, thay vì chỉ được ký rồi cất trong kho tài liệu.
+This is an **illustrative template**, not an official policy of any real company. A decision charter should be **short, discoverable, understood by those involved, and have review triggers**, rather than signed and buried in a document vault.
 
-## 7. Hiểu đúng trách nhiệm và quyền tự quản trong Scrum
+## 7. Understanding Self-Management and Accountability in Scrum
 
-### 7.1. Một Scrum Team tự quản không phải tổ chức không có lãnh đạo
+### 7.1. A Self-Managing Scrum Team Does Not Mean an Organization Without Leaders
 
-Theo *Scrum Guide 2020*, Scrum Team gồm **Product Owner, Scrum Master và Developers**. Scrum Team **self-managing**: họ quyết định nội bộ *ai làm gì, khi nào và như thế nào* trong khuôn khổ trách nhiệm, Product Goal, Sprint Goal, tiêu chuẩn chất lượng và điều kiện tổ chức.
+Per the *Scrum Guide 2020*, a Scrum Team consists of **Product Owner, Scrum Master, and Developers**. The Scrum Team is **self-managing**: they decide internally *who does what, when, and how* within their accountabilities, Product Goal, Sprint Goal, quality standards, and organizational conditions.
 
-Điều này không xóa các quyền về **ngân sách, tuyển dụng, pháp lý, bảo mật hoặc quản trị vận hành**. Chuyển đổi cần phân biệt **quyền nhóm tự quản đối với công việc** với **thẩm quyền tổ chức đối với điều kiện và giới hạn**.
+This does not erase authority over **budgets, hiring, legal compliance, security, or operational governance**. Transformation must separate **team self-management over their work** from **organizational authority over conditions and boundaries**.
 
-Một nhà quản lý hỗ trợ hiệu quả có thể đặt câu hỏi: “Các bạn cần tôi tháo điều gì để làm được điều nhóm đã chọn?” thay vì “Tôi phân công từng story và duyệt từng ước lượng.”
+An effective supportive manager asks: “What do you need me to unblock so you can achieve what the team chose?” rather than “I'll assign every story and approve every estimate.”
 
-### 7.2. Product Owner chịu trách nhiệm giá trị nhưng không phải người duyệt mọi thay đổi
+### 7.2. The Product Owner Is Accountable for Value, Not Approving Every Code Edit
 
-Product Owner chịu trách nhiệm tối đa hóa **giá trị sản phẩm do Scrum Team tạo ra** và quản lý hiệu quả Product Backlog. Những trách nhiệm gắn với Product Backlog gồm:
+The Product Owner is accountable for maximizing **the value of the product resulting from the work of the Scrum Team** and effective Product Backlog management. Responsibilities tied to the Product Backlog include:
 
-- Phát triển và truyền đạt Product Goal một cách rõ ràng.
-- Tạo và truyền đạt Product Backlog Items.
-- Sắp thứ tự Product Backlog Items.
-- Bảo đảm Product Backlog minh bạch, có thể thấy và được hiểu.
+- Developing and explicitly communicating the Product Goal.
+- Creating and clearly communicating Product Backlog Items.
+- Ordering Product Backlog Items.
+- Ensuring the Product Backlog is transparent, visible, and understood.
 
-Product Owner **có thể ủy quyền việc thực hiện** các hoạt động nhưng **vẫn chịu trách nhiệm cuối**. Họ là **một người**, không phải hội đồng; có thể đại diện nhu cầu nhiều stakeholder, song quyết định giá trị cần đủ nhất quán.
+The Product Owner **may delegate the work** of these activities yet **remains accountable**. They are **one person**, not a committee; they may represent many stakeholders' needs, yet value decisions must stay coherent.
 
-**Ví dụ đúng:** Sau Sprint Review cho thấy khách không hiểu trạng thái Pending, Product Owner đưa một PBI làm rõ trạng thái lên trên SMS và giải thích đánh đổi. Lãnh đạo đã ủy quyền trong giới hạn ngân sách/chiến lược nên không buộc phải xin lại ba cấp duyệt cho thay đổi trong Product Backlog.
+**Right example:** After a Sprint Review shows customers confuse Pending status, the Product Owner moves a status-clarification PBI ahead of SMS and explains the trade-off. Leadership delegated within budget/strategy limits, so no three-tier sign-off is required to reorder the Product Backlog.
 
-**Giới hạn đúng:** Product Owner không thể chỉ vì muốn ra tính năng nhanh mà yêu cầu bỏ kiểm tra bảo mật bắt buộc hoặc ghi lịch Confirmed khi chưa có trạng thái có thẩm quyền.
+**Right boundary:** The Product Owner cannot demand skipping mandatory security checks or recording a booking as Confirmed without authoritative confirmation just to launch faster.
 
-### 7.3. Developers chịu trách nhiệm tạo Increment đủ chất lượng
+### 7.3. Developers Are Accountable for Quality Increments
 
-Developers chịu trách nhiệm:
+Developers are accountable for:
 
-- Tạo kế hoạch của Sprint, tức **Sprint Backlog**.
-- Đảm bảo chất lượng bằng cách tuân thủ **Definition of Done**.
-- Thích ứng kế hoạch mỗi ngày để hướng tới **Sprint Goal**.
-- Có trách nhiệm lẫn nhau trong tư cách người làm nghề.
+- Creating a plan for the Sprint, the **Sprint Backlog**.
+- Instilling quality by adhering to a **Definition of Done**.
+- Adapting their plan each day toward the **Sprint Goal**.
+- Holding each other accountable as professionals.
 
-Lãnh đạo cần tạo điều kiện để Developers **chọn giải pháp kỹ thuật phù hợp, phối hợp kiểm thử và điều chỉnh cách làm**. Đồng thời, Developers cần giữ minh bạch về năng lực, rủi ro, dữ liệu và tiến độ; **tự quản không phải quyền tự ý tạo thiệt hại hoặc bỏ cam kết chất lượng**.
+Leadership must enable Developers to **choose appropriate technical solutions, coordinate testing, and adapt how they work**. Meanwhile, Developers must preserve transparency around capacity, risks, data, and progress; **self-management is not permission to cause damage or drop quality commitments**.
 
-### 7.4. Scrum Master giúp hiệu quả Scrum, không phải “sếp của nhóm”
+### 7.4. The Scrum Master Enables Scrum Effectiveness, Not “Boss of the Team”
 
-Scrum Master chịu trách nhiệm giúp Scrum được thiết lập đúng như Scrum Guide và giúp **Scrum Team tăng hiệu quả**. Trong chuyển đổi, họ có thể hỗ trợ:
+The Scrum Master is accountable for establishing Scrum as defined in the Scrum Guide and for **the Scrum Team's effectiveness**. During transformation, they can help by:
 
-- Dạy và giúp các bên hiểu Scrum và empiricism.
-- Giúp nhóm cải thiện tự quản, đa chức năng và khả năng tập trung tạo Increment.
-- Hỗ trợ tháo trở ngại ảnh hưởng tiến độ Scrum Team.
-- Hỗ trợ Product Owner làm rõ Product Goal và kỹ thuật quản lý Product Backlog.
-- Giúp tổ chức hiểu, chấp nhận và áp dụng Scrum phù hợp; hỗ trợ tương tác giữa stakeholder và Scrum Team.
+- Teaching and coaching everyone on Scrum and empiricism.
+- Helping the team improve self-management, cross-functionality, and focus on creating Increments.
+- Causing the removal of impediments to the Scrum Team's progress.
+- Helping the Product Owner clarify the Product Goal and Product Backlog management techniques.
+- Helping the organization understand, adopt, and enact Scrum appropriately; facilitating stakeholder–Scrum Team collaboration.
 
-Scrum Master **không tự động có quyền ưu tiên Product Backlog, chỉ định task, duyệt thiết kế hoặc thay đổi chính sách công ty**. Nếu trở ngại vượt quyền nhóm, họ có thể giúp đưa vấn đề tới người có thẩm quyền và theo dõi cách giải quyết.
+The Scrum Master **does not automatically hold authority to prioritize the Product Backlog, assign tasks, approve designs, or rewrite company policies**. When impediments exceed team authority, they help surface the issue to authorized leaders and track resolution.
 
-### 7.5. Sprint Goal giúp thích ứng mà không rơi vào tùy tiện
+### 7.5. Sprint Goals Enable Adaptation Without Chaos
 
-**Sprint Goal** là mục tiêu duy nhất của Sprint, cam kết của Sprint Backlog. Trong Sprint, **không được thay đổi gây nguy hiểm cho Sprint Goal; chất lượng không giảm; Product Backlog được làm rõ khi cần; phạm vi có thể được làm rõ và thương lượng với Product Owner khi học thêm**.
+The **Sprint Goal** is the single objective for the Sprint, the commitment for the Sprint Backlog. During the Sprint, **no changes are made that would endanger the Sprint Goal; quality does not decrease; the Product Backlog is refined as needed; scope may be clarified and renegotiated with the Product Owner as more is learned**.
 
-Giả sử Sprint Goal là “Khách thấy trạng thái đặt lịch rõ ràng và an toàn khi mạng chậm”. Developers phát hiện API đối tác không hỗ trợ retry như giả định. Họ không nên cố hoàn thành mọi ticket ban đầu bằng cách hiển thị kết quả giả. Thay vào đó, **trao đổi về phạm vi an toàn** có thể đạt Sprint Goal, làm rõ phần chưa xong và cập nhật dự báo.
+Suppose the Sprint Goal is “Customers see clear, safe booking status during slow networks.” Developers discover a partner API does not support retries as assumed. They should not force every initial ticket through by faking results. Instead, **renegotiate safe scope** that still fulfills the Sprint Goal, clarify remaining work, and update forecasts.
 
-Quản lý hỗ trợ đúng sẽ ưu tiên **mục tiêu và khả năng thích ứng** thay vì ép nhóm giữ tất cả tasks ban đầu bất chấp sự thật mới.
+Supportive managers prioritize **goals and adaptability** rather than forcing teams to keep every initial task regardless of newly uncovered reality.
 
-### 7.6. Nhiều Scrum Team cùng làm một sản phẩm
+### 7.6. Multiple Scrum Teams on One Product
 
-Khi nhiều Scrum Team cùng làm **một sản phẩm**, theo Scrum Guide họ nên **chia sẻ cùng Product Goal, Product Backlog và Product Owner**; những Scrum Team này cũng phải **cùng định nghĩa và tuân thủ một Definition of Done**. Có thể có Sprint Backlog và Sprint Goal của từng Scrum Team, nhưng Increment cần **tích hợp**.
+When multiple Scrum Teams work on **one product**, per the Scrum Guide they should **share the same Product Goal, Product Backlog, and Product Owner**; they must also **mutually define and comply with the same Definition of Done**. Each Scrum Team may have its own Sprint Backlog and Sprint Goal, yet the Increment must be **integrated**.
 
-Lãnh đạo tạo điều kiện:
+Leadership enables this via:
 
-- Ranh giới sản phẩm và trách nhiệm giá trị rõ.
-- Các nhóm đủ năng lực liên chức năng, không chia cắt công việc khiến ai cũng chờ.
-- Tiêu chuẩn chất lượng và môi trường tích hợp dùng chung phù hợp.
-- Quyền tham vấn và xử lý phụ thuộc giữa các nhóm.
-- Cơ chế quản lý đầu tư không biến mỗi nhóm thành một sản phẩm giả với ưu tiên đối nghịch.
+- Clear product boundaries and value accountability.
+- Cross-functional teams without slicing work so everyone waits on everyone else.
+- Appropriate shared quality standards and integration environments.
+- Authority to consult and resolve cross-team dependencies.
+- Funding mechanisms that avoid turning each team into a pseudo-product with competing priorities.
 
-**Không phải tổ chức nhiều nhóm là phải lập thêm một “chief Product Owner” hoặc hội đồng thay PO.** Những mô hình điều phối mở rộng có thể là lựa chọn, nhưng phải minh bạch và không nhầm với các vai trò chính thức của Scrum cơ bản.
+**Having multiple teams does not mandate inventing a “chief Product Owner” or a committee replacing the PO.** Scaling coordination patterns can be optional aids, provided they remain transparent and are not confused with core Scrum accountabilities.
 
-## 8. Trao quyền trong giới hạn rõ: autonomy with guardrails
+## 8. Empowerment Within Clear Limits: Autonomy with Guardrails
 
-### 8.1. Hai thái cực đều có hại
+### 8.1. Both Extremes Are Harmful
 
-**Kiểm soát quá mức:** Mọi thay đổi nhỏ phải xin duyệt qua nhiều cấp. Hậu quả là decision latency cao, chờ đợi, ngại nêu vấn đề và ít thích ứng theo phản hồi.
+**Over-control:** Every minor change needs multi-level sign-off. Decision latency climbs, queues grow, people hesitate to raise issues, and adaptation stalls.
 
-**Buông kiểm soát:** “Đã Agile thì tự quyết hết.” Nhóm không biết quyền truy cập dữ liệu, hạn mức ngân sách, chuẩn bảo mật hay ai chịu trách nhiệm khi có incident. Hậu quả có thể là rủi ro pháp lý, bảo mật và trách nhiệm chồng chéo.
+**Abandoning control:** “We're Agile, so decide everything yourselves.” Teams do not know data access rules, budget caps, security standards, or incident accountability. Legal, security, and overlapping-responsibility risks rise.
 
-**Mô hình hữu ích:** Lãnh đạo công khai **mục tiêu, nguồn lực, tiêu chuẩn và ngưỡng**, sau đó để người có thông tin và chuyên môn phù hợp tự quyết trong ranh giới. Khi vượt ranh giới, họ biết **đường leo thang ngắn và người có quyền chốt**.
+**Useful model:** Leadership publishes **goals, resources, standards, and thresholds**, then lets people with the closest information and expertise decide within boundaries. When boundaries are crossed, they know **the short escalation path and who decides**.
 
-### 8.2. Những guardrails thường cần
+### 8.2. Commonly Needed Guardrails
 
-| Guardrail | Ví dụ | Ai cần hiểu rõ? |
+| Guardrail | Example | Who needs clarity? |
 | --- | --- | --- |
-| **Product Goal / ranh giới giá trị** | Thay đổi phục vụ đặt lịch tự phục vụ và tin cậy, không tự chuyển toàn bộ đầu tư sang sản phẩm khác. | Product Owner, Developers, lãnh đạo, stakeholder. |
-| **Ngân sách và mua sắm** | Team có thể dùng dịch vụ nội bộ đã duyệt trong hạn mức; vượt ngưỡng cần người có quyền đầu tư. | PO, engineering, tài chính/mua sắm. |
-| **An toàn dữ liệu và quyền riêng tư** | Không dùng dữ liệu khách thật trong demo nếu không có cơ sở và kiểm soát thích hợp. | Tất cả người thu thập, xử lý hoặc kiểm thử dữ liệu. |
-| **Bảo mật kỹ thuật** | Các thay đổi quyền truy cập phải đạt kiểm tra thích hợp; không bỏ vì deadline. | Developers, bảo mật, vận hành. |
-| **Chất lượng/DoD** | Không gọi Increment Done khi kiểm thử quan trọng còn thiếu. | Scrum Team và những người nhận kết quả. |
-| **Phát hành** | Mở rộng rollout khi đáp ứng tiêu chí chất lượng, có giám sát và phương án xử lý sự cố. | Vai trò release/vận hành, PO, Developers. |
-| **Con người** | Không dùng “tăng velocity” để ép làm thêm giờ liên tục; có quy tắc hỗ trợ và bảo vệ nhân viên. | Lãnh đạo, quản lý, Scrum Team. |
-| **Hợp đồng đối tác** | Không tự thay API hoặc điều khoản vượt quyền của nhóm. | Nhóm tích hợp, người chịu trách nhiệm đối tác. |
+| **Product Goal / value boundary** | Changes serve reliable self-service booking, not diverting all funds to another product. | Product Owner, Developers, leadership, stakeholders. |
+| **Budget and procurement** | Teams use pre-approved internal services within caps; overages go to investment owners. | PO, engineering, finance/procurement. |
+| **Data safety and privacy** | Never use real customer data in demos without proper basis and controls. | Everyone collecting, processing, or testing data. |
+| **Technical security** | Access-control changes pass proper checks; never skipped for deadlines. | Developers, security, operations. |
+| **Quality / DoD** | Never mark an Increment Done while critical tests are missing. | Scrum Team and output recipients. |
+| **Release** | Expand rollouts only when quality criteria, monitoring, and recovery plans hold. | Release/ops roles, PO, Developers. |
+| **People** | Never use “raise velocity” to demand chronic overtime; enforce support and protection rules. | Leadership, managers, Scrum Team. |
+| **Partner contracts** | Never alter APIs or terms beyond team authority. | Integration teams, partner account owners. |
 
-Guardrails cần **diễn đạt có thể thực hiện**: “dữ liệu test phải được tạo từ fixture an toàn” rõ hơn “hãy cẩn thận với dữ liệu”. Một quy tắc quá mơ hồ sẽ khiến Developers phải hỏi lại mỗi lần.
+Guardrails must be **actionable**: “test data must come from safe synthetic fixtures” beats “be careful with data.” Vague rules force Developers to ask permission every time.
 
-### 8.3. Từ quyền xin phép sang quyền tự thực hiện có kiểm chứng
+### 8.3. From Asking Permission to Verifiable Self-Service
 
-Ví dụ hiện trạng: mỗi thay đổi cấu hình test cần một quản lý duyệt bằng email vì “tránh rủi ro”. Nhóm đề xuất:
+Current state example: every test-config edit needs a manager's email approval to “avoid risk.” The team proposes:
 
-1. Phân loại rõ **cấu hình sandbox ít rủi ro** và **thay đổi production quan trọng**.
-2. Chuẩn hóa quyền, ghi log, kiểm tra tự động và phạm vi tài nguyên.
-3. Cho nhóm tự tạo dữ liệu/test environment trong **hạn mức và mẫu đã duyệt**.
-4. Giữ đường kiểm soát chuyên môn cho trường hợp **vượt ngưỡng**.
-5. Đo blocked time, lỗi cấu hình và chi phí trước/sau.
+1. Clearly separate **low-risk sandbox configurations** from **critical production changes**.
+2. Standardize permissions, logging, automated checks, and resource quotas.
+3. Let teams self-provision test data/environments within **approved limits and templates**.
+4. Retain specialist control for **out-of-bounds** cases.
+5. Measure blocked time, configuration defects, and cost before/after.
 
-Đây là **thay đổi hệ thống quản trị**, không chỉ một yêu cầu Developers “làm nhanh hơn”.
+This is a **governance system change**, not merely asking Developers to “work faster.”
 
-### 8.4. “Quyền từ chối” là một phần của trách nhiệm chuyên môn
+### 8.4. “Right to Refuse” Is Part of Professional Accountability
 
-Một Developer nhận thấy cách triển khai sẽ tạo lịch trùng trong trường hợp gửi lặp. Họ cần có đường để nói:
+A Developer notices an implementation will create duplicate bookings on retries. They need a safe channel to say:
 
-> “Phương án hiện tại vi phạm bất biến đặt lịch; chúng tôi cần kiểm chứng retry trong môi trường an toàn trước khi đưa vào production.”
+> “The current approach violates booking invariants; we need to verify retry behavior in a safe environment before releasing to production.”
 
-Điều đó không có nghĩa bất kỳ cá nhân nào cũng có quyền **veto vô hạn vì sở thích**. Tổ chức cần tiêu chuẩn kỹ thuật, người đánh giá có chuyên môn và cách giải quyết bất đồng dựa trên bằng chứng. Khi liên quan rủi ro dữ liệu/bảo mật thực, **không dùng quyền ưu tiên kinh doanh để phủ quyết cảnh báo an toàn một cách tùy tiện**.
+That does not grant any individual an **unlimited personal veto**. The organization needs technical standards, qualified reviewers, and evidence-based disagreement resolution. Where real data/security risks exist, **business priority must never arbitrarily override safety warnings**.
 
-### 8.5. Một ví dụ điều chỉnh thẩm quyền theo cấp độ
+### 8.5. Example of Tiered Authority by Risk
 
 ~~~text
-Thay copy UI với dữ liệu giả, trong Product Goal và chuẩn accessibility?
-  -> Nhóm có thể thử theo quyền được ủy quyền, đo khả năng hiểu.
+Changing UI copy with synthetic data, inside Product Goal and accessibility standards?
+  -> Team tests within delegated authority, measures comprehension.
 
-Thay hợp đồng trạng thái API giữa hai nhóm?
-  -> Chủ sở hữu/consumer cùng làm rõ, contract tests, tích hợp.
+Changing API status contract between two teams?
+  -> Owner/consumers align, contract tests, integrate.
 
-Mua dịch vụ cloud vượt hạn mức đã duyệt?
-  -> Người có thẩm quyền đầu tư/mua sắm quyết định sau khi có bằng chứng.
+Buying cloud services above approved cap?
+  -> Investment/procurement authority decides upon evidence.
 
-Thay xử lý transaction với dữ liệu khách thật?
-  -> Phải tuân thủ kiểm thử, tiêu chuẩn an toàn và quy trình release áp dụng.
+Changing transaction handling on live customer data?
+  -> Must satisfy testing, safety standards, and applicable release process.
 
-Phát hiện lỗi tạo lịch trùng đang gây thiệt hại?
-  -> Kích hoạt incident response ngay theo quyền ứng cứu, không đợi backlog.
+Detecting an active duplicate-booking bug causing harm?
+  -> Trigger incident response immediately per response authority; do not wait for backlog.
 ~~~
 
-## 9. Lãnh đạo hỗ trợ bằng cơ cấu, năng lực và thời gian
+## 9. Leaders Support Through Structure, Capability, and Time
 
-### 9.1. Nhóm được “trao quyền” nhưng không có năng lực là trao trách nhiệm rỗng
+### 9.1. “Empowering” a Team Without Capability Is Empty Responsibility
 
-Một Product Owner có quyền sắp thứ tự backlog nhưng không có ai đủ khả năng sửa API đối tác có thể **không tạo ra kết quả**. Developers được tự chọn giải pháp nhưng môi trường test chỉ người ngoài cấp quyền cũng vẫn bị chặn.
+A Product Owner with authority to order the backlog still **cannot deliver outcomes** if nobody has the skill to fix a partner API. Developers authorized to pick solutions remain blocked if only outsiders can provision test environments.
 
-Lãnh đạo cần đánh giá **quyền quyết định có đi cùng năng lực và nguồn lực không**:
+Leaders must check whether **decision rights come paired with capability and resources**:
 
-- Đủ kỹ năng để tạo Increment: phát triển, kiểm thử, hiểu miền, bảo mật, vận hành khi cần.
-- Cách chia sẻ tri thức để tránh một chuyên gia thành nút thắt.
-- Quyền truy cập công cụ/môi trường phù hợp, có kiểm soát.
-- Thời gian cho refinement, kiểm thử, refactoring và cải tiến liên tục.
-- Khả năng tiếp cận stakeholder và người dùng thật theo chính sách.
-- Ngân sách hạ tầng, giám sát và trả nợ kỹ thuật có chứng cứ.
-- Cơ chế giải quyết các phụ thuộc liên nhóm.
+- Sufficient skills to build Increments: development, testing, domain knowledge, security, operations as needed.
+- Knowledge sharing so one specialist does not become a permanent bottleneck.
+- Controlled, appropriate access to tools and environments.
+- Time for refinement, testing, refactoring, and continuous improvement.
+- Policy-compliant access to stakeholders and real users.
+- Budgets for infrastructure, monitoring, and evidence-backed tech debt reduction.
+- Mechanisms for resolving cross-team dependencies.
 
-### 9.2. Ưu tiên nhóm đủ ổn định để học về cùng một sản phẩm
+### 9.2. Favor Teams Stable Enough to Learn One Product Together
 
-Nếu một Developer phải tham gia bốn dự án, đổi ngữ cảnh liên tục và không biết Product Goal nào quan trọng hơn, việc yêu cầu họ “tăng velocity” hiếm khi giải quyết được nút thắt.
+If a Developer splits across four projects, constantly context-switching without knowing which Product Goal matters more, demanding higher velocity rarely fixes the bottleneck.
 
-Một nhóm đủ ổn định có thể:
+A reasonably stable team can:
 
-1. Hiểu miền và người dùng sâu hơn.
-2. Giữ trách nhiệm với chất lượng sau phát hành.
-3. Nhận phản hồi và cải tiến cách làm dựa trên dữ liệu của **cùng workflow**.
-4. Xây quan hệ tin cậy và chia sẻ tri thức.
-5. Giảm thời gian chuyển giao và chờ người ngoài nhóm.
+1. Deepen domain and user understanding.
+2. Own post-release quality.
+3. Receive feedback and improve using data from **the same workflow**.
+4. Build trust and share knowledge.
+5. Cut handoffs and waits on external people.
 
-Điều đó **không có nghĩa cấm mọi thay đổi nhân sự**. Tổ chức vẫn cần điều chỉnh năng lực; quan trọng là tính tới chi phí chuyển ngữ cảnh, rủi ro tri thức và thời gian học khi lên kế hoạch.
+This **does not forbid staffing changes**. Organizations still adjust capacity; what matters is accounting for context-switching costs, knowledge risk, and ramp-up time in plans.
 
-### 9.3. Gỡ phụ thuộc tổ chức thay vì buộc nhóm chịu đựng
+### 9.3. Remove Organizational Dependencies Instead of Making Teams Suffer Them
 
-| Cơ chế hiện tại | Tác động lên Agile | Cải tiến có thể thử |
+| Current mechanism | Impact on Agile | Improvement to test |
 | --- | --- | --- |
-| Mỗi team phụ thuộc một QA tập trung vào cuối Sprint. | Test dồn cuối, feedback trễ. | Chia sẻ kỹ năng test sớm, CI, tiêu chuẩn kiểm thử và năng lực hỗ trợ phù hợp. |
-| Mọi database migration phải đợi một người duyệt. | PBI nhỏ thường chờ nhiều ngày. | Tạo tiêu chuẩn migration, review theo rủi ro và người dự phòng. |
-| Một nhóm giao diện có nhiều Product Owners cạnh tranh. | Mọi yêu cầu được coi là khẩn. | Xác định Product Goal, quyền quyết định thứ tự và cơ chế intake. |
-| Công cụ release cố định mỗi tháng, bất kể rủi ro. | Increment Done vẫn chờ tới khách. | Đánh giá đường phát hành ít rủi ro với kiểm tra tự động, giám sát và rollback phù hợp. |
-| Ngân sách chỉ cấp theo dự án có phạm vi khóa. | Phản hồi mới khó thay đổi đầu tư. | Xem khả năng phân bổ theo mục tiêu sản phẩm và các điểm review định kỳ. |
+| Every team depends on centralized QA at Sprint end. | Testing piles up late; feedback delayed. | Share testing skills earlier, CI, testing standards, proper enabling support. |
+| Every database migration awaits one person's approval. | Small PBIs stall for days. | Migration standards, risk-tiered reviews, and backup reviewers. |
+| One UI team serves multiple competing Product Owners. | Everything marked urgent. | Clarify Product Goal, ordering authority, and intake mechanism. |
+| Fixed monthly release train regardless of risk. | Done Increments wait to reach customers. | Evaluate low-risk release paths with automated checks, monitoring, and rollbacks. |
+| Budgets issued only for locked-scope projects. | New feedback cannot redirect funding. | Explore product-goal allocations with periodic review checkpoints. |
 
-Những cải tiến phải phù hợp bối cảnh. Một hệ thống chịu yêu cầu quản lý nghiêm ngặt có thể cần bằng chứng và người phê duyệt chuyên môn khác hệ thống nội bộ ít rủi ro; **không sao chép đường release liên tục của nơi khác mà bỏ nghĩa vụ áp dụng**.
+Improvements must fit context. Heavily regulated systems require different evidence and specialist sign-offs than low-risk internal tools; **never copy another company's continuous release pipeline while dropping mandatory obligations**.
 
-### 9.4. Dành năng lực cho việc cần thiết nhưng không trực tiếp là feature
+### 9.4. Reserve Capacity for Necessary Non-Feature Work
 
-Chuyển đổi Agile thường thất bại khi kế hoạch chỉ ghi **feature người dùng nhìn thấy**, còn hạ tầng test, chất lượng, bảo mật, giám sát, nợ kỹ thuật và học cách làm mới phải tranh thời gian “ngoài giờ”.
+Agile transformations often fail when plans list only **user-visible features**, forcing test infrastructure, quality, security, monitoring, tech debt, and learning into “spare time.”
 
-Một số hạng mục có thể được ưu tiên vì **giúp sản phẩm giao giá trị bền vững**:
+Items worth prioritizing because they **sustain value delivery**:
 
-- Test chống tạo lịch trùng trong tình huống concurrent requests.
-- Bộ fixture dữ liệu giả cho integration tests.
-- Kiểm thử hợp đồng API đối tác.
-- Cải thiện observability cho Pending/Unknown.
-- Refactor điểm coupling đang làm mọi thay đổi lan sang nhiều mô đun.
-- Huấn luyện chung một quy tắc nghiệp vụ phức tạp.
+- Concurrency tests preventing duplicate bookings.
+- Synthetic data fixtures for integration tests.
+- Partner API contract tests.
+- Better observability for Pending/Unknown states.
+- Refactoring tight coupling that ripples small edits across modules.
+- Shared training on complex business rules.
 
-Người chịu trách nhiệm giá trị và Developers cần **minh bạch chi phí cơ hội**. Không nên gọi mọi đề nghị công nghệ là “nợ kỹ thuật bắt buộc”; cũng không nên bác bỏ mọi việc không tạo UI ngay hôm nay là “không có giá trị”.
+Value owners and Developers must **make opportunity costs transparent**. Neither label every tech preference “mandatory tech debt” nor dismiss everything lacking immediate UI as “non-value.”
 
-### 9.5. Hạn mức năng lực là giả định, không phải luật 20%
+### 9.5. Capacity Splits Are Hypotheses, Not a Rigid 20% Law
 
-Một đội có thể tạm dự trù năng lực cho incident/support và cải tiến kỹ thuật dựa trên dữ liệu lịch sử. Nhưng không có quy tắc Scrum bắt buộc “mỗi Sprint 20% nợ kỹ thuật, 10% discovery, 70% feature”.
+A team can reserve capacity for incidents/support and technical improvements based on historical demand. Yet there is no Scrum rule dictating “20% tech debt, 10% discovery, 70% features every Sprint.”
 
-Nếu có sự cố nghiêm trọng, tỷ trọng khắc phục có thể tăng; nếu đang thử Product Goal mới cần discovery, tỷ trọng học có thể tăng. **Lãnh đạo hỗ trợ khi cho phép điều chỉnh phân bổ theo bằng chứng**, không xem mọi thay đổi tỷ lệ là thất bại kỷ luật.
+During a major incident, remediation share rises; when testing a risky new Product Goal, discovery share rises. **Leaders support by letting teams adjust allocation on evidence**, rather than treating ratio shifts as a breach of discipline.
 
-## 10. Hành vi lãnh đạo giúp xây năng lực ra quyết định
+## 10. Leadership Behaviors That Build Decision-Making Capability
 
-### 10.1. Hỏi về kết quả và rủi ro, không hỏi ai đang bận nhất
+### 10.1. Ask About Outcomes and Risks, Not Who Is Busiest
 
-| Câu hỏi tạo kiểm soát vi mô | Câu hỏi thúc đẩy tự chủ có trách nhiệm |
+| Micromanaging questions | Questions fostering accountable autonomy |
 | --- | --- |
-| “Vì sao hôm nay bạn chỉ đóng hai ticket?” | “Điều gì đang ngăn một lát cắt có giá trị đi tới Done?” |
-| “Ai là người gây trễ?” | “Chúng ta đang chờ quyết định hoặc thông tin ở đâu?” |
-| “Có giữ đúng mọi hạng mục đã hứa không?” | “Sprint Goal và chất lượng có được bảo vệ khi học thêm không?” |
-| “Bao giờ mọi người bận 100%?” | “WIP và hàng đợi đang ảnh hưởng cycle time toàn hệ thống thế nào?” |
-| “Hãy chuyển sang Scrum ngay tháng sau.” | “Vấn đề hiện tại nào Scrum/Kanban/XP có thể giúp chúng ta giải quyết?” |
-| “Thử không thành công thì ai chịu trách nhiệm?” | “Giả thuyết nào bị bác bỏ và quyết định tiếp theo đã rõ chưa?” |
-| “Tại sao PO không xin duyệt?” | “Quyết định này có nằm trong ranh giới đã ủy quyền không?” |
+| “Why did you close only two tickets today?” | “What is stopping a valuable slice from reaching Done?” |
+| “Who caused the delay?” | “Where are we waiting on a decision or information?” |
+| “Did you keep every single initial item?” | “Are the Sprint Goal and quality protected as we learn?” |
+| “When will everyone be 100% utilized?” | “How are WIP and queues affecting system-wide cycle time?” |
+| “Switch to Scrum next month.” | “Which current problems can Scrum/Kanban/XP help us solve?” |
+| “If the test fails, who takes the blame?” | “Which hypothesis was disproven, and is the next decision clear?” |
+| “Why didn't the PO ask for sign-off?” | “Does this decision fall inside delegated boundaries?” |
 
-Lãnh đạo vẫn cần **kỳ vọng, trách nhiệm và năng lực đánh giá**. Câu hỏi tốt giúp họ thấy kết quả và hệ thống thay vì tạo áp lực làm đẹp dữ liệu.
+Leaders still need **expectations, accountability, and evaluative judgment**. Good questions expose outcomes and systemic issues without pressuring teams to fudge metrics.
 
-### 10.2. Psychological safety không đồng nghĩa thiếu tiêu chuẩn
+### 10.2. Psychological Safety Does Not Mean Lowering Standards
 
-Một môi trường có **an toàn tâm lý** giúp người tham gia nêu rủi ro, nhận mình chưa biết, báo lỗi hoặc đề xuất thay đổi mà không sợ bị sỉ nhục hay trừng phạt tùy tiện. Điều này đặc biệt quan trọng khi chuyển từ “làm đúng kế hoạch” sang “học từ thực tế”.
+A climate of **psychological safety** lets members raise risks, admit gaps, report bugs, or propose changes without fearing humiliation or arbitrary punishment. This is vital when moving from “follow the plan” to “learn from reality.”
 
-Nhưng an toàn tâm lý **không thay thế trách nhiệm nghề nghiệp**. Người làm vẫn cần:
+Yet psychological safety **never replaces professional accountability**. Staff still must:
 
-- Tuân thủ quy tắc bảo mật và chất lượng.
-- Báo lỗi/cảnh báo dựa trên thông tin có thật.
-- Giải thích quyết định, giữ bằng chứng và tham gia khắc phục.
-- Nhận phản hồi chuyên môn và cải tiến kỹ năng.
-- Chịu trách nhiệm theo chính sách phù hợp khi cố ý vi phạm hoặc bỏ qua rủi ro nghiêm trọng.
+- Comply with security and quality rules.
+- Report bugs/alerts grounded in real evidence.
+- Explain decisions, preserve evidence, and join remediation.
+- Receive technical feedback and grow skills.
+- Be held accountable under fair policy for deliberate violations or ignoring grave risks.
 
-Mục tiêu là **phân biệt sai lầm do giả thuyết được kiểm thử có trách nhiệm** với **hành vi liều lĩnh hoặc che giấu**.
+The goal is **distinguishing errors from responsibly tested hypotheses** from **recklessness or concealment**.
 
-### 10.3. Lãnh đạo làm gương khi giả thuyết của chính mình sai
+### 10.3. Leaders Model Behavior When Their Own Hypothesis Fails
 
-Giả sử lãnh đạo từng tin rằng tăng họp cập nhật trạng thái sẽ rút ngắn cycle time. Một thử nghiệm hai tuần cho thấy không có lợi ích và Developers mất thời gian tập trung.
+Suppose a leader believed adding status-update meetings would shorten cycle time. A two-week test shows zero benefit and steals Developer focus.
 
-Cách làm mẫu:
+Exemplary response:
 
-1. Công nhận giả thuyết ban đầu chưa được hỗ trợ.
-2. Cùng nhóm kiểm tra thời gian chờ thật và loại việc.
-3. Dừng cuộc họp không tạo giá trị, giữ phương thức chia sẻ thông tin cần thiết.
-4. Thử cách tháo phụ thuộc đúng nơi.
-5. Công khai bài học, không tìm người để đổ lỗi.
+1. Acknowledge the initial hypothesis was not supported.
+2. Inspect actual wait times and work types with the team.
+3. Cancel the non-value meeting while keeping necessary information sharing.
+4. Test removing dependencies at the real bottleneck.
+5. Share lessons openly without blaming anyone.
 
-Nếu lãnh đạo có thể **thay đổi quyết định dựa trên bằng chứng** mà không mất uy tín, Developers và Product Owner cũng dễ hành xử tương tự.
+When leaders **change decisions based on evidence** without losing credibility, Developers and Product Owners find it far safer to do the same.
 
-### 10.4. Giữ cam kết ở cấp mục tiêu, chấp nhận thích ứng phương tiện
+### 10.4. Hold Firm on Goal Commitments, Adapt on Means
 
-Lãnh đạo có thể kiên định với **mục tiêu kết quả** như giảm lỗi xác nhận lịch và tăng tự phục vụ, đồng thời cho phép thay giải pháp từ SMS sang tra cứu trạng thái nếu bằng chứng cho thấy SMS không giải quyết vấn đề.
+Leaders can stay firm on **outcome goals**—like cutting booking confirmation errors and raising self-service—while allowing a pivot from SMS alerts to status lookup if evidence shows SMS fails to solve the issue.
 
-Giữ cam kết khác với **khóa mọi tính năng và ngày từ lúc chưa hiểu API đối tác**. Khi thông tin mới xuất hiện, nhóm cần thảo luận phạm vi, đầu tư, rủi ro và dự báo thay vì giấu bất định để giữ vẻ “đúng kế hoạch”.
+Commitment differs from **locking every feature and date before understanding partner APIs**. When new facts arrive, discuss scope, investment, risk, and forecasts instead of hiding uncertainty to look “on plan.”
 
-### 10.5. Không giao KPI cá nhân trái mục tiêu sản phẩm
+### 10.5. Do Not Assign Individual KPIs That Clash with Product Goals
 
-Nếu Product Owner được thưởng theo **số tính năng hoàn thành**, còn Developers bị đánh giá theo **story points**, còn vận hành bị phạt theo **số lần triển khai**, các bên có thể làm đúng KPI của mình nhưng sản phẩm **ít được giao, ít phản hồi và nhiều rủi ro**.
+If the Product Owner is rewarded on **features shipped**, Developers on **story points**, and operations penalized on **deployment count**, each party hits their KPI while the product **ships less, learns less, and carries more risk**.
 
-Cần xem hệ thống đánh giá có vô tình khuyến khích:
+Check whether appraisal systems accidentally incentivize:
 
-- Đẩy việc chưa Done sang nhóm khác.
-- Chia ticket thành mảnh nhỏ để tăng số lượng.
-- Trì hoãn phát hành dù đã đủ an toàn.
-- Che sự cố, né phản hồi tiêu cực.
-- Làm thêm giờ liên tục để giữ cam kết bất khả thi.
-- Tranh quyền ưu tiên thay vì hợp tác giải quyết Product Goal.
+- Pushing unfinished work to other teams.
+- Splitting tickets into fragments to inflate counts.
+- Delaying safe releases.
+- Hiding incidents and dodging negative feedback.
+- Chronic overtime to meet impossible promises.
+- Fighting over priorities instead of collaborating toward the Product Goal.
 
-**Không nên dùng một metric đơn lẻ để thưởng/phạt người**. Đo outcome, flow và chất lượng ở cấp phù hợp rồi dùng nó để học và cải thiện hệ thống.
+**Never tie individual rewards/punishments to a single metric.** Measure outcomes, flow, and quality at appropriate levels to learn and improve the system.
 
-## 11. Ngân sách, portfolio và cách đầu tư phải cho phép học
+## 11. Budgeting, Portfolio, and Funding Must Allow Learning
 
-### 11.1. Ngân sách dự án cố định có thể xung đột với việc thích ứng
+### 11.1. Fixed Project Budgets Clash with Adaptation
 
-Một mô hình đầu tư truyền thống có thể chỉ cho phép chi nếu đúng **danh sách hạng mục đã chốt một năm trước**. Khi khách cần tra cứu trạng thái thay vì SMS, Product Owner phải viết hồ sơ thay đổi dự án mất vài tháng. Tổ chức nói “ưu tiên phản hồi khách hàng” nhưng ngân sách lại **trừng phạt việc đổi hướng sau khi học**.
+Traditional funding may only approve spending against **a feature list locked a year ago**. When customers need status lookup instead of SMS, the Product Owner must file change-control paperwork taking months. The company preaches “prioritize customer feedback” while budgeting **punishes pivoting after learning**.
 
-Lãnh đạo có thể xem lại:
+Leaders can examine:
 
-- Đầu tư theo **mục tiêu sản phẩm/vấn đề** thay vì chỉ theo dự án với phạm vi khóa.
-- Các **điểm kiểm tra giá trị và rủi ro** để quyết định tiếp tục/điều chỉnh đầu tư.
-- Hạn mức ủy quyền cho Product Owner và nhóm trong phạm vi đã được duyệt.
-- Quy tắc kiểm soát thay đổi lớn có ảnh hưởng tài chính/chiến lược.
-- Cách lập dự báo theo **mức bất định** thay vì bắt mọi chi tiết có ngày chắc chắn.
+- Funding around **product goals/problems** rather than locked-scope projects only.
+- **Value and risk checkpoints** to continue, adjust, or redirect investment.
+- Delegated authority thresholds for the Product Owner and team inside approved limits.
+- Governance rules for major financial/strategic scope shifts.
+- Forecasting with **uncertainty ranges** instead of forcing false certainty on every detail.
 
-Không phải mọi công ty có thể đổi ngay ngân sách sang mô hình khác. Có thể bắt đầu bằng **một sản phẩm và một khoảng đầu tư giới hạn**, trong khi vẫn tuân thủ cam kết tài chính hiện hành.
+Not every company can overhaul budgeting overnight. Start with **one product and a bounded funding window** while honoring current financial commitments.
 
-### 11.2. Phân biệt quyết định giữa các sản phẩm và trong một sản phẩm
+### 11.2. Distinguish Across-Product vs. Within-Product Decisions
 
-**Cấp portfolio/chiến lược** có thể quyết định:
+**Portfolio / strategic level** decides:
 
-- Có nên tăng đầu tư cho nền tảng đặt lịch so với sản phẩm khác?
-- Mục tiêu kinh doanh/khách hàng ưu tiên trong kỳ?
-- Giới hạn ngân sách và rủi ro doanh nghiệp?
-- Khi nào dừng một khoản đầu tư không tạo giá trị?
+- Should investment grow in the booking platform versus another product?
+- Which business/customer goals take priority this period?
+- What are enterprise budget and risk limits?
+- When should a non-value investment be stopped?
 
-**Cấp sản phẩm**, Product Owner trong Scrum chịu trách nhiệm Product Backlog:
+**Product level**, where the Scrum Product Owner owns the Product Backlog:
 
-- Giải quyết Pending trước hay SMS?
-- Thử nghiệm giả thuyết khách dùng app hay cần tổng đài?
-- Làm lát cắt đổi lịch cơ bản hay thêm khả năng khác?
+- Fix Pending before SMS?
+- Test whether customers prefer app lookup or call-center support?
+- Ship basic rescheduling slice first or add extra options?
 
-**Cấp kỹ thuật và thực thi**, Developers:
+**Technical and execution level**, owned by Developers:
 
-- Thiết kế hợp đồng/API/test thế nào để giữ bất biến?
-- Cắt nhỏ công việc, tích hợp và xử lý dependency ra sao?
-- Điều chỉnh Sprint Backlog để hướng tới Sprint Goal thế nào?
+- How to design contracts/APIs/tests to preserve invariants?
+- How to slice work, integrate, and handle dependencies?
+- How to adapt the Sprint Backlog toward the Sprint Goal?
 
-Không nên để cuộc họp portfolio **trở thành nơi phê duyệt từng thay đổi PBI**, cũng không để Product Owner **quyết định đầu tư cho sản phẩm khác** vượt thẩm quyền.
+Portfolio meetings should not **approve individual PBI edits**, nor should a Product Owner **reallocate funding to other products** beyond their authority.
 
-### 11.3. “Đã chi tiền” không phải lý do tiếp tục không có giá trị
+### 11.3. “Already Spent Money” Is No Reason to Keep Building Low-Value Features
 
-Giả sử đã đầu tư một phần vào SMS nhắc lịch, nhưng sử dụng thử và dữ liệu hỗ trợ cho thấy khách cần **biết lịch đã Confirmed**, không phải nhận thêm kênh. Lãnh đạo có thể muốn tiếp tục SMS vì “đã bắt đầu”.
+Suppose money was spent on reminder SMS, yet trial usage and support logs show customers need **confirmation of Confirmed status**, not another notification channel. Leaders may push to finish SMS because “we already started.”
 
-Đây là bẫy **sunk cost**: chi phí đã bỏ ra không tự làm tăng giá trị của phần còn lại. Quyết định hợp lý xem:
+That is the **sunk-cost trap**: past spending adds zero value to remaining work. Rational decisions weigh:
 
-- Giá trị/rủi ro dự kiến **từ thời điểm này**.
-- Chi phí còn phải chi và các lựa chọn thay thế.
-- Các nghĩa vụ hợp đồng/chuyển đổi còn hiệu lực.
-- Khả năng tái sử dụng, dừng hoặc giảm phạm vi an toàn.
+- Expected value/risk **going forward**.
+- Remaining cost and alternative options.
+- Active contractual or migration obligations.
+- Ways to safely reuse, stop, or trim scope.
 
-Một chương trình chuyển đổi Agile tốt cho phép **dừng hoặc xoay hướng khi bằng chứng đủ**, không ép nhóm hoàn tất feature ít giá trị để làm đẹp kế hoạch.
+Good Agile transformation lets teams **stop or pivot when evidence warrants**, rather than forcing completion of low-value features to make plans look neat.
 
-### 11.4. Bảo trợ có thể cấp “ngân sách cho học” có điều kiện
+### 11.4. Sponsors Can Grant Conditional “Learning Budgets”
 
-Thay vì cấp kinh phí lớn để viết lại toàn hệ thống, lãnh đạo có thể phê duyệt **một discovery/spike có timebox** nhằm trả lời:
+Instead of funding a full rewrite upfront, leaders can approve **a timeboxed discovery/spike** to answer:
 
-> “API đối tác có hỗ trợ retry/idempotency an toàn để tự động đổi lịch không?”
+> “Do partner APIs safely support retry/idempotency for automated rescheduling?”
 
-Đầu ra của khoản đầu tư nhỏ là **bằng chứng cho quyết định tiếp theo**, không phải lượng code. Nếu kết quả cho thấy API không phù hợp, nhóm có thể **đổi thiết kế, chọn đối tác khác hoặc giảm phạm vi** trước khi đầu tư lớn.
+The output of that small investment is **evidence for the next decision**, not code volume. If the API proves unsuitable, the team can **redesign, pick another partner, or cut scope** before committing major funds.
 
-### 11.5. Dự báo là thông tin ra quyết định, không phải hợp đồng giả chắc
+### 11.5. Forecasts Inform Decisions; They Are Not False-Certainty Contracts
 
-Một báo cáo tốt phân biệt:
+Good reporting distinguishes:
 
-- **Đã giao:** Increment nào đạt DoD và đã được sử dụng?
-- **Dự kiến với dữ liệu:** Dựa trên throughput/cycle time/khả năng hiện tại, lựa chọn nào có thể hoàn tất trong phạm vi thời gian?
-- **Phụ thuộc/bất định:** Thông tin API, chính sách, dữ liệu hay năng lực nào chưa rõ?
-- **Tín hiệu đổi hướng:** Nếu giả thuyết sai hoặc rủi ro tăng, quyết định sẽ thay thế ra sao?
+- **Delivered:** which Increments met DoD and are in use?
+- **Projected with data:** given current throughput/cycle time/capacity, what range can finish within a window?
+- **Dependencies / uncertainties:** which API, policy, data, or capacity details remain open?
+- **Pivot signals:** if hypotheses fail or risks grow, how will decisions adapt?
 
-**Không biến mọi dự báo thành lời hứa tuyệt đối** khi thông tin còn thiếu; cũng không dùng “Agile linh hoạt” làm lý do né việc báo mức rủi ro và cập nhật dự báo thường xuyên.
+**Never turn rough forecasts into absolute promises** when information is missing; nor hide behind “Agile flexibility” to dodge reporting risks and updating forecasts regularly.
 
-## 12. Quản trị rủi ro, tuân thủ và phát hành không đối lập với Agile
+## 12. Risk Governance, Compliance, and Releases Do Not Oppose Agile
 
-### 12.1. Agile không có nghĩa bỏ governance
+### 12.1. Agile Does Not Mean Dropping Governance
 
-Một hệ thống đặt lịch có thể xử lý dữ liệu cá nhân, thông tin nhạy cảm và các nghĩa vụ với nhà cung cấp. Tổ chức phải hiểu **những ràng buộc thực** và ai có quyền xác nhận chúng.
+A booking system may handle personal data, sensitive records, and vendor obligations. Organizations must know **real constraints** and who holds authority to verify them.
 
-Một chương trình chuyển đổi đúng hướng **làm governance rõ và theo rủi ro hơn**:
+Healthy transformation **makes governance clearer and risk-based**:
 
-- Mục tiêu và quyền quyết định được công khai.
-- Các kiểm tra bắt buộc có bằng chứng, tiêu chí rõ.
-- Kiểm soát lặp lại có thể tự động hóa khi phù hợp.
-- Những thay đổi rủi ro thấp được xử lý nhanh trong giới hạn.
-- Những thay đổi rủi ro cao có đánh giá chuyên môn và quyền chặn cần thiết.
-- Sau phát hành có giám sát, phản hồi và cải tiến.
+- Goals and decision rights are public.
+- Mandatory checks have clear evidence and criteria.
+- Repeatable controls are automated where appropriate.
+- Low-risk changes move quickly inside boundaries.
+- High-risk changes get specialist review and blocking authority where needed.
+- Post-release monitoring, feedback, and improvement operate continuously.
 
-**Không có một “ngoại lệ Agile” cho nghĩa vụ pháp lý hoặc bảo mật.** Thay đổi cấu trúc phê duyệt phải do cấp có thẩm quyền thực hiện.
+**There is no “Agile exemption” from legal or security obligations.** Changes to approval structures must come from authorized levels.
 
-### 12.2. Thiết kế đường quyết định phát hành theo rủi ro
+### 12.2. Designing Risk-Tiered Release Decision Paths
 
-| Tình huống | Điều cần kiểm tra | Quyền quyết định |
+| Situation | What to verify | Decision right |
 | --- | --- | --- |
-| Sửa lỗi chính tả trong nội dung công khai, ít rủi ro. | Đúng nội dung, accessibility, kiểm tra phù hợp. | Theo quyền release đã ủy quyền cho loại thay đổi thấp rủi ro. |
-| Bổ sung trạng thái Pending. | Semantics, contract tests, quyền, test tích hợp, monitoring. | Theo quy trình release và năng lực vận hành đã duyệt. |
-| Thay transaction chống trùng. | Bất biến dữ liệu, test cạnh tranh, migration, rollback/đối soát. | Người có thẩm quyền release/kỹ thuật và đánh giá rủi ro áp dụng. |
-| Thu dữ liệu hành vi người dùng. | Mục đích, tối thiểu hóa, đồng ý/cơ sở phù hợp, lưu trữ, truy cập. | Vai trò sản phẩm/nghiên cứu/bảo mật/pháp lý theo chính sách. |
-| Ứng cứu lỗi production nghiêm trọng. | Giảm thiệt hại, dữ liệu bị ảnh hưởng, khôi phục, thông báo cần thiết. | Người có quyền ứng cứu theo mức sự cố; không chờ họp Scrum. |
+| Fixing a typo in low-risk public copy. | Content accuracy, accessibility, basic checks. | Delegated release authority for low-risk changes. |
+| Adding Pending status. | Semantics, contract tests, permissions, integration tests, monitoring. | Approved release process and operational readiness. |
+| Changing duplicate-prevention transactions. | Data invariants, concurrency tests, migration, rollback/reconciliation. | Technical/release authorities and applicable risk review. |
+| Collecting user behavioral data. | Purpose, minimization, consent/lawful basis, retention, access. | Product/research/security/legal roles per policy. |
+| Responding to a severe production bug. | Mitigate harm, audit affected data, recover, issue required notices. | Incident response authority per severity; never wait for Scrum meetings. |
 
-Trong Scrum, **Sprint Review không phải cổng phê duyệt phát hành bắt buộc**. Increment có thể được giao trước Review nếu đạt Definition of Done và các điều kiện vận hành/pháp lý áp dụng. Một demo đẹp không làm tính năng chưa đạt DoD trở thành Done.
+In Scrum, **Sprint Review is not a mandatory release approval gate**. Increments can ship before Review if they meet the Definition of Done and applicable operational/legal conditions. Conversely, a polished demo never makes an unfinished feature Done.
 
-### 12.3. Điều kiện dừng và quyền ứng cứu phải cụ thể
+### 12.3. Stop Conditions and Response Authority Must Be Explicit
 
-Nếu một pilot tạo lịch trùng hoặc gửi thông báo sai trạng thái, cần biết:
+If a pilot creates duplicate bookings or sends wrong status alerts, everyone must know:
 
-1. Ai **có quyền dừng rollout ngay**?
-2. Ai điều tra và đối soát dữ liệu?
-3. Ai quyết định thông báo/hỗ trợ khách theo nghĩa vụ?
-4. Có thể rollback hành vi phần mềm đến đâu, hậu quả nào cần bù trừ?
-5. Ai xác nhận điều kiện mở lại?
-6. Hạng mục phòng ngừa và bài học đưa vào Product Backlog/cách làm thế nào?
+1. Who **has authority to halt rollout immediately**?
+2. Who investigates and reconciles data?
+3. Who decides customer notifications/support per obligations?
+4. How far can software behavior roll back, and what side effects require compensation?
+5. Who confirms conditions to re-enable?
+6. How do preventive actions and lessons enter the Product Backlog or practices?
 
-**Tắt feature flag không tự thu hồi email đã gửi, giao dịch đã ghi hoặc dữ liệu đã lộ.** Vì vậy quyết định chuyển đổi về tốc độ release phải đi cùng khả năng vận hành và xử lý sự cố thật.
+**Turning off a feature flag does not unsend emails, reverse recorded transactions, or erase leaked data.** Transformation decisions on release speed must pair with real operational and incident capability.
 
-### 12.4. Chính sách rõ giảm thời gian chờ tốt hơn quyền “ngoại lệ”
+### 12.4. Clear Policies Cut Waits Better Than “Exceptions”
 
-Nếu mọi lần phát hành cần quản lý cấp cao cấp phép ngoại lệ, đội sẽ phụ thuộc vào quan hệ cá nhân và không mở rộng được năng lực.
+If every release requires a senior executive granting an exception, teams depend on personal favors and cannot scale capability.
 
-Thay bằng:
+Replace with:
 
-- Chính sách phân loại thay đổi theo rủi ro.
-- Tiêu chuẩn test/monitoring/rollback hoặc compensation cụ thể.
-- Quyền tự thực hiện nếu đã đáp ứng ranh giới.
-- Đường phê duyệt chuyên môn khi vượt ngưỡng.
-- Dữ liệu về kết quả phát hành, lỗi và thời gian chờ để cải tiến.
+- Risk-based change classification policies.
+- Explicit test/monitoring/rollback or compensation standards.
+- Self-execution rights once boundaries are met.
+- Specialist approval paths when thresholds are crossed.
+- Release outcome, defect, and wait-time data to refine policy.
 
-**Không tự đổi chính sách khi chưa được phép**. Việc soạn phương án chỉ là bước đầu; sponsor và người chịu trách nhiệm kiểm soát phải quyết định việc ủy quyền mới.
+**Never alter policies without authorization.** Drafting a proposal is step one; sponsors and control owners must authorize new delegations.
 
-## 13. Chuẩn bị phối hợp nhiều nhóm và các chức năng liên quan
+## 13. Preparing Multi-Team and Cross-Functional Coordination
 
-### 13.1. Đa nhóm cần trách nhiệm sản phẩm thống nhất, không chỉ có nhiều Scrum Masters
+### 13.1. Multiple Teams Need Unified Product Accountability, Not Just More Scrum Masters
 
-Một tổ chức phát triển ứng dụng đặt lịch bằng ba nhóm: **A (trải nghiệm), B (Booking domain), C (tích hợp đối tác)**. Nếu mỗi nhóm có một danh sách ưu tiên độc lập, Product Goal “khách tự đặt lịch an toàn” có thể bị phá vỡ khi:
+Suppose a booking app has three teams: **A (experience), B (Booking domain), C (partner integration)**. If each team has an independent priority list, the Product Goal “customers safely book themselves” breaks down when:
 
-- A hoàn tất màn hình hiển thị “Thành công” nhưng B chưa xác nhận transaction.
-- B xử lý đặt trùng nhưng C không biết quy tắc retry của đối tác.
-- C làm SMS theo yêu cầu kinh doanh trong khi khách không thể tra cứu Pending.
-- Mọi nhóm báo tỷ lệ Done cao, Increment end-to-end vẫn chưa dùng được.
+- A finishes a “Success” screen while B has not confirmed the transaction.
+- B prevents duplicates while C ignores partner retry rules.
+- C builds SMS on a sales request while customers still cannot check Pending status.
+- Every team reports high Done rates while the end-to-end Increment remains unusable.
 
-**Lãnh đạo cần tháo xung đột cấu trúc**: cùng sản phẩm thì làm rõ Product Goal, Product Backlog, trách nhiệm Product Owner và Definition of Done chung (khi sử dụng Scrum). Có thể có board nội bộ theo nhóm nhưng không tạo ba nguồn ưu tiên sản phẩm cạnh tranh.
+**Leadership must clear structural conflict**: for one product, establish a shared Product Goal, Product Backlog, Product Owner accountability, and Definition of Done (when using Scrum). Team-level boards can exist internally, but never three competing product priority sources.
 
-### 13.2. Tách thẩm quyền theo vấn đề, không theo ai đang chủ trì họp
+### 13.2. Separate Authority by Issue, Not by Who Hosts the Meeting
 
-| Tình huống liên nhóm | Quyền quyết định cốt lõi | Hình thức phối hợp |
+| Cross-team situation | Core decision right | Coordination approach |
 | --- | --- | --- |
-| A muốn thêm UI trước B/C. | Product Owner về thứ tự sản phẩm; Developers về khả năng tích hợp an toàn. | Làm rõ một lát cắt có giá trị, hợp đồng API và test. |
-| B muốn refactor transaction. | Developers đánh giá thiết kế và tính đúng; Product Owner tham gia đánh đổi năng lực/giá trị. | Nêu bằng chứng coupling/rủi ro, PBI hoặc cải tiến kỹ thuật trong kế hoạch phù hợp. |
-| C cần nâng hạn mức dịch vụ đối tác. | Vai trò có thẩm quyền hợp đồng/chi phí. | Nêu tính cần thiết, dự báo chi phí, rủi ro và lựa chọn thay thế. |
-| Hai nhóm tranh một chuyên gia bảo mật. | Người có quyền phân bổ năng lực và kiểm soát rủi ro; PO nêu thứ tự giá trị sản phẩm. | Cân nhắc mức nghiêm trọng, điểm chặn và người dự phòng. |
-| Một lỗi production tạo lịch trùng. | Đường ứng cứu theo mức sự cố. | Phối hợp nhóm kỹ thuật, vận hành, sản phẩm và bảo mật khi cần. |
+| A wants UI before B/C. | Product Owner on product order; Developers on safe integration. | Define one valuable slice, API contract, and tests. |
+| B wants to refactor transactions. | Developers assess design and correctness; PO joins capacity/value trade-offs. | Present coupling/risk evidence; place PBI or tech work in plan. |
+| C needs higher partner API limits. | Role holding contract/cost authority. | Present necessity, cost forecast, risks, and alternatives. |
+| Two teams compete for one security expert. | Capacity-allocation and risk authority; PO states product value order. | Weigh severity, blockers, and backup reviewers. |
+| Production bug creates duplicate bookings. | Severity-based incident path. | Coordinate engineering, ops, product, and security as needed. |
 
-**Quyền quyết định không tự xuất hiện từ chức danh “coordinator”.** Người điều phối có thể giúp mọi bên thấy phụ thuộc nhưng phải biết quyết định nào do ai chốt.
+**Decision authority does not magically appear from a “coordinator” title.** Coordinators surface dependencies, yet everyone must know who actually decides what.
 
-### 13.3. Tổ chức một cuộc xem phụ thuộc ngắn, đúng người
+### 13.3. Run Short, Targeted Dependency Check-Ins
 
-Một phiên phối hợp liên nhóm có thể chỉ hỏi:
+A cross-team coordination session only needs to ask:
 
-1. **PBI kết quả** nào đang bị chặn và người dùng chịu ảnh hưởng gì?
-2. **Điều kiện chặn cụ thể** là gì: hợp đồng API, dữ liệu test, chính sách hay năng lực?
-3. **Ai có thông tin/quyền giải quyết**?
-4. Bước nhỏ nhất để giảm bất định và thử tích hợp là gì?
-5. Khi nào kiểm tra lại, và có phải cập nhật thứ tự/dự báo không?
+1. Which **outcome PBI** is blocked, and how are users affected?
+2. What is the **specific blocking condition**: API contract, test data, policy, or capacity?
+3. **Who holds information/authority** to resolve it?
+4. What is the smallest step to cut uncertainty and test integration?
+5. When do we re-check, and must priority/forecasts update?
 
-Nếu không có phụ thuộc mới, không cần bắt mọi người dự cuộc họp dài. **Một bảng minh bạch và liên hệ trực tiếp đúng người** có thể hiệu quả hơn nhiều tầng báo cáo.
+If no new dependencies exist, skip dragging everyone into a long meeting. **A transparent board and direct contact with the right person** beat layers of status reporting.
 
-### 13.4. Chính sách chung không đồng nghĩa mọi nhóm dùng y hệt công cụ
+### 13.4. Shared Policies Do Not Mean Identical Tools for Every Team
 
-Team A có thể sử dụng prototype và usability test, Team B dùng TDD và contract tests, Team C dùng sandbox và kiểm thử lỗi mạng. Không nhất thiết ép tất cả dùng cùng board chi tiết hay cùng số story points.
+Team A may use prototypes and usability tests, Team B TDD and contract tests, Team C sandboxes and network-fault tests. Do not force identical board columns or identical story-point scales.
 
-Điều cần thống nhất ở cấp sản phẩm là:
+What must align at the product level:
 
-- Product Goal và thứ tự PBI.
-- Nghĩa của các trạng thái nghiệp vụ và hợp đồng.
-- Chuẩn Definition of Done/tiêu chí tích hợp.
-- Cách phân loại, ứng cứu rủi ro và phát hành.
-- Điểm đo outcome và flow end-to-end.
-- Đường leo thang khi quyết định vượt giới hạn.
+- Product Goal and PBI ordering.
+- Meaning of business states and contracts.
+- Definition of Done / integration standards.
+- Risk classification, incident response, and release criteria.
+- End-to-end outcome and flow measurement points.
+- Escalation paths when boundaries are exceeded.
 
-### 13.5. Không dùng phối hợp liên nhóm để thay quyền Product Owner
+### 13.5. Do Not Replace the Product Owner with a Cross-Team Committee
 
-Một “hội đồng ba trưởng nhóm” có thể giúp nêu phụ thuộc. Nhưng nếu hội đồng này bỏ phiếu quyết định thứ tự Product Backlog cho cùng một sản phẩm và vô hiệu trách nhiệm PO, quyền quản lý giá trị trở nên không rõ trong Scrum.
+A “council of three team leads” can surface dependencies. Yet if that council votes on Product Backlog order for the same product and overrides PO accountability, value ownership dissolves in Scrum.
 
-Các stakeholder có quyền **đóng góp và tác động tới nhu cầu**. Product Owner cần lắng nghe và minh bạch đánh đổi, song **trách nhiệm thứ tự Product Backlog phải rõ**. Nếu cấp điều hành thật sự muốn đổi định hướng đầu tư, hãy công khai đó là quyết định chiến lược rồi điều chỉnh Product Goal/đường ưu tiên phù hợp, không lén sửa ticket.
+Stakeholders have the right to **contribute and influence demand**. The Product Owner listens and clarifies trade-offs, yet **Product Backlog ordering accountability must remain clear**. If executives truly want to change investment direction, make it an explicit strategic decision and update the Product Goal/priorities openly rather than sneaking tickets in.
 
-## 14. Xây liên minh bảo trợ và truyền thông thay đổi
+## 14. Building a Sponsorship Coalition and Communicating Change
 
-### 14.1. Một sponsor đơn lẻ thường không đủ tháo trở ngại liên chức năng
+### 14.1. One Lone Sponsor Rarely Clears Cross-Functional Impediments
 
-Nhiều rào cản Agile nằm ở giao điểm:
+Many Agile barriers sit at organizational intersections:
 
-- Tài chính quyết định ngân sách/mua sắm.
-- HR/quản lý quyết định lộ trình nghề nghiệp và tuyển dụng.
-- An ninh thông tin quản lý tiêu chuẩn truy cập/dữ liệu.
-- Vận hành kiểm soát release và ứng cứu.
-- Product Owner xác định thứ tự giá trị sản phẩm.
-- Developers chịu trách nhiệm chất lượng và thực thi kỹ thuật.
+- Finance controls budgets/procurement.
+- HR/managers control career paths and hiring.
+- InfoSec governs access/data standards.
+- Operations controls releases and incident response.
+- Product Owner sets product value order.
+- Developers own quality and technical execution.
 
-Nhà bảo trợ cần làm rõ **ai cùng cam kết thay đổi chính sách nào**. Nếu tài chính, bảo mật và vận hành chưa tham gia, một lời hứa “team sẽ deploy hằng ngày” có thể bất khả thi hoặc nguy hiểm.
+The sponsor must align **who commits to which policy shifts**. Without finance, security, and operations onboard, promising “teams will deploy daily” is either impossible or dangerous.
 
-### 14.2. Stakeholder map cho chương trình chuyển đổi
+### 14.2. Transformation Stakeholder Map
 
-| Nhóm liên quan | Mối quan tâm điển hình | Điều cần làm rõ | Cách tham gia hữu ích |
+| Stakeholder group | Typical concerns | What to clarify | Helpful involvement |
 | --- | --- | --- | --- |
-| **Lãnh đạo cấp đầu tư** | Kết quả kinh doanh, rủi ro, chi phí. | Mục tiêu và giới hạn đầu tư; quyết định nào được ủy quyền. | Bảo trợ, điều chỉnh chính sách và xem bằng chứng giá trị. |
-| **Product Owner / người làm sản phẩm** | Giá trị, người dùng, roadmap, Product Goal. | Quyền thực chất sắp thứ tự PBI và tương tác stakeholder. | Định hướng outcome, thu thập phản hồi, thay đổi backlog. |
-| **Developers và chuyên gia kỹ thuật** | Kỹ năng, chất lượng, quyền thiết kế, công cụ. | Phạm vi tự quản, tiêu chuẩn và môi trường hỗ trợ. | Thiết kế thử nghiệm, Increment, kiểm thử và cải tiến. |
-| **Engineering/people managers** | Năng lực, nghề nghiệp, duy trì nhân sự. | Trách nhiệm mới đối với hệ thống phát triển con người. | Huấn luyện, gỡ nút thắt, giảm chuyển ngữ cảnh. |
-| **Bảo mật/pháp lý/compliance** | Nghĩa vụ và khả năng chứng minh kiểm soát. | Ngưỡng rủi ro, chứng cứ cần, quyết định nào được tự động hóa. | Thiết kế guardrails phù hợp và đường xử lý ngoại lệ. |
-| **Vận hành/SRE/support** | Độ tin cậy, khách hàng, incident. | Quyền dừng/rollback, giám sát, hỗ trợ sau release. | Cùng thiết kế phát hành có kiểm soát và phản hồi. |
-| **Khách hàng/đại diện người dùng** | Nhu cầu, khả năng sử dụng và sự tin cậy. | Cách tham gia nghiên cứu và bảo vệ thông tin. | Phản hồi qua demo, thử tác vụ và quan sát được phép. |
+| **Investment leadership** | Business results, risk, cost. | Goals and spending limits; which decisions are delegated. | Sponsor, adjust policies, review value evidence. |
+| **Product Owner / product staff** | Value, users, roadmap, Product Goal. | Real PBI-ordering authority and stakeholder interaction. | Drive outcomes, gather feedback, adapt backlog. |
+| **Developers & tech specialists** | Skills, quality, design rights, tools. | Self-management scope, standards, supporting environments. | Design experiments, Increments, tests, improvements. |
+| **Engineering / people managers** | Capability, careers, retention. | New role in people-development system. | Coach, clear bottlenecks, cut context switching. |
+| **Security / legal / compliance** | Obligations and verifiable controls. | Risk thresholds, needed evidence, what can automate. | Co-design guardrails and exception paths. |
+| **Operations / SRE / support** | Reliability, customers, incidents. | Halt/rollback authority, monitoring, post-release support. | Co-design controlled releases and feedback loops. |
+| **Customers / user reps** | Needs, usability, trust. | Research participation and data privacy. | Give feedback via demos, task trials, permitted observation. |
 
-**Không phải mọi người cần ngồi trong mọi cuộc họp.** Tham vấn đúng lúc, với mục đích và quyền quyết định rõ, tốt hơn họp đông rồi chờ đồng thuận tuyệt đối.
+**Not everyone needs to sit in every meeting.** Timely consultation with clear purpose and authority beats crowded meetings chasing unanimous consensus.
 
-### 14.3. Cách truyền đạt “vì sao” chuyển đổi
+### 14.3. Communicating the “Why” of Transformation
 
-Một thông điệp khởi đầu có thể nói:
+An opening message could say:
 
-> “Chúng ta muốn người dùng đặt lịch nhanh hơn và an toàn hơn. Hiện một thay đổi nhỏ phải chờ nhiều lần duyệt, còn kiểm thử tích hợp phát hiện lỗi quá muộn. Trong phạm vi một sản phẩm, chúng ta sẽ thử làm rõ quyền ưu tiên của Product Owner, quyền quyết định kỹ thuật trong chuẩn chất lượng và đường phê duyệt theo mức rủi ro. Chúng ta sẽ đo outcome, thời gian chờ, lỗi và mức tải trước–sau; nếu phương án không giúp ích, chúng ta sẽ điều chỉnh. Không ai được bỏ qua các yêu cầu bảo mật hoặc làm thêm giờ vô hạn để đạt chỉ số.”
+> “We want customers to book faster and more safely. Today, small changes wait through multiple approvals, and integration testing catches bugs too late. Within one product, we will test clarifying Product Owner priority authority, technical decision rights inside quality standards, and risk-tiered approvals. We will measure outcomes, wait times, defects, and workload before and after; if the approach fails to help, we will adjust. Nobody may bypass security rules or work indefinite overtime to hit numbers.”
 
-Thông điệp này chứa **mục đích, ranh giới, hành động, bằng chứng và trách nhiệm**. Nó khác câu “từ tháng sau tất cả phải Agile” chỉ nêu nhãn.
+This message conveys **purpose, boundaries, actions, evidence, and accountability**. It stands in stark contrast to “starting next month everyone goes Agile,” which announces only a label.
 
-### 14.4. Nói rõ điều gì sẽ không thay đổi
+### 14.4. Explicitly State What Will Not Change
 
-Khi chuyển đổi, nhiều người lo rằng “trao quyền” nghĩa là:
+During transformation, staff often fear “empowerment” means:
 
-- Không còn con đường nghề nghiệp/đánh giá minh bạch.
-- Không còn ai chịu trách nhiệm về kiến trúc hoặc an toàn.
-- Team phải tự lo toàn bộ hợp đồng, ngân sách và sự cố.
-- Bị buộc nhận thêm công việc vì giờ có quyền tự chủ.
-- Những người không thích nghi ngay sẽ bị quy là chống đối.
+- Career paths and fair appraisals disappear.
+- Nobody owns architecture or safety anymore.
+- Teams must handle contracts, budgets, and outages alone.
+- Extra work piled on under the banner of autonomy.
+- Anyone slow to adapt gets branded resistant.
 
-Lãnh đạo nên khẳng định cụ thể: **những nghĩa vụ bảo vệ người dùng và nhân viên vẫn áp dụng**, các quyết định nhân sự/đầu tư có thẩm quyền rõ, và mục tiêu chuyển đổi là **cải thiện hệ thống giao giá trị** chứ không giảm hỗ trợ.
+Leaders should explicitly affirm: **protections for users and employees remain in force**, HR/investment authorities stay clear, and transformation aims to **improve the value-delivery system**, not strip away support.
 
-### 14.5. Cần có kênh phản hồi cả về chính chương trình chuyển đổi
+### 14.5. Maintain Feedback Channels on the Transformation Itself
 
-Một chương trình thay đổi chỉ dựa vào báo cáo của sponsor có thể không nhìn thấy rủi ro ở cấp nhóm. Nên có cách:
+A change program relying solely on sponsor reports misses team-level risks. Provide channels where:
 
-- Người làm công việc nêu trở ngại không sợ bị phạt vì báo tin xấu.
-- Quản lý nêu trách nhiệm đang bị bỏ trống.
-- Product Owner nêu xung đột ưu tiên và ngân sách.
-- Người chịu trách nhiệm bảo mật nêu các phần chưa đủ bằng chứng.
-- Nhóm phản hồi về cuộc họp/quy định mới có tạo giá trị hay không.
+- Practitioners raise obstacles without fearing retaliation for bad news.
+- Managers flag dropped or orphaned responsibilities.
+- Product Owners surface priority and budget clashes.
+- Security leads point out insufficient evidence.
+- Teams critique whether new meetings/rules actually add value.
 
-Quan trọng là **đóng vòng phản hồi**: ai xem, ai có quyền thay đổi, khi nào thông báo kết quả. Thu khảo sát rồi không đổi gì thường làm mất niềm tin.
+Crucially, **close the feedback loop**: who reads it, who can act, and when updates return. Collecting surveys without changing anything destroys trust.
 
-## 15. Leo thang và giải quyết xung đột mà không quay lại kiểm soát vi mô
+## 15. Escalating and Resolving Conflicts Without Reverting to Micromanagement
 
-### 15.1. Khi nào cần leo thang?
+### 15.1. When Is Escalation Needed?
 
-Một quyết định nên được xử lý **gần nơi có đủ thông tin và quyền**. Leo thang khi:
+Decisions belong **close to relevant information and authority**. Escalate when:
 
-- Vượt hạn mức ngân sách/đầu tư đã ủy quyền.
-- Có tác động pháp lý, bảo mật, an toàn hoặc dữ liệu ngoài ranh giới nhóm.
-- Hai mục tiêu sản phẩm/đơn vị cạnh tranh năng lực mà không có cơ chế cân bằng.
-- Có xung đột trách nhiệm chưa được định nghĩa.
-- Một phụ thuộc liên phòng ban bị chặn và người chịu trách nhiệm hiện tại không thể giải quyết.
-- Rủi ro cần thay đổi chiến lược, cấu trúc hoặc cam kết hợp đồng.
+- Delegated budget/investment caps are exceeded.
+- Legal, security, safety, or data impacts cross team boundaries.
+- Two product/unit goals compete for capacity with no balancing mechanism.
+- Conflicting accountabilities are undefined.
+- A cross-department dependency stalls and the current owner cannot unlock it.
+- Risks demand strategic, structural, or contractual changes.
 
-**Không leo thang mọi bất đồng nhỏ về tên class, giao diện thử nghiệm hoặc chi tiết task** nếu Developers có thể giải quyết theo chuẩn nghề nghiệp.
+**Do not escalate trivial disagreements over class names, UI wording tests, or task details** that Developers can resolve professionally.
 
-### 15.2. Bốn trạng thái cho một quyết định bị chặn
+### 15.2. Four States for a Blocked Decision
 
 ~~~text
-1. CẦN THÔNG TIN
-   -> Thiếu bằng chứng nghiệp vụ/kỹ thuật; làm spike hoặc hỏi đúng chuyên gia.
+1. NEEDS INFORMATION
+   -> Missing business/tech evidence; run a spike or ask the right expert.
 
-2. CẦN PHỐI HỢP
-   -> Có phụ thuộc giữa nhóm; cùng xác định hợp đồng, owner, thời điểm thử.
+2. NEEDS COORDINATION
+   -> Cross-team dependency; align on contract, owner, test timing.
 
-3. CẦN THẨM QUYỀN
-   -> Vượt ngân sách, chính sách hoặc rủi ro; đưa đến người có quyền chốt.
+3. NEEDS AUTHORITY
+   -> Exceeds budget, policy, or risk; bring to authorized decider.
 
-4. CẦN ỨNG CỨU
-   -> Có thiệt hại hiện tại; kích hoạt incident response theo mức nghiêm trọng.
+4. NEEDS RESPONSE
+   -> Active harm occurring; trigger incident response by severity.
 ~~~
 
-Đặt đúng loại giúp tránh biến mọi blocked thành “cần cấp trên quyết” hoặc ngược lại coi sự cố thật là một câu hỏi có thể chờ Sprint Review.
+Proper classification stops every blocker from turning into “ask upper management,” and prevents real outages from waiting until Sprint Review.
 
-### 15.3. Mẫu yêu cầu quyết định có thể hành động
+### 15.3. Actionable Decision-Request Template
 
 ~~~text
 Decision ID: DEC-17
-Vấn đề: Xác nhận trạng thái lịch sau API đối tác timeout.
-Ảnh hưởng: Khách không biết lịch đã Confirmed; gửi lại có nguy cơ trùng.
-Điều đã biết: Backend nhận request; API đối tác có thể timeout sau xử lý.
-Điều chưa biết: Có API truy vấn/đối soát được không?
-Lựa chọn:
-  A. Tạm dùng trạng thái Unknown và đối soát thủ công/được kiểm soát.
-  B. Đợi đối tác có khả năng truy vấn trước khi mở tự động đổi lịch.
-  C. Đổi thiết kế/đối tác nếu có căn cứ và nguồn lực.
-Đề xuất: Thử sandbox và làm rõ hợp đồng trước khi mở rộng.
-Quyền quyết định:
-  - Ưu tiên sản phẩm: Product Owner.
-  - Thiết kế và kiểm thử: Developers theo chuẩn kỹ thuật.
-  - Rủi ro/đối tác vượt quyền: người có thẩm quyền tương ứng.
-Cần trả lời trước: Mốc ra quyết định có thể hành động.
-Guardrail: Không tạo lịch trùng, không hiển thị Confirmed giả.
-Hệ quả nếu trì hoãn: Lát cắt tự đổi lịch chưa thể phát hành an toàn.
+Issue: Confirming booking status after partner API timeout.
+Impact: Customer unsure if Confirmed; retries risk duplicate bookings.
+Knowns: Backend receives request; partner API may timeout post-processing.
+Unknowns: Does a query/reconciliation API exist?
+Options:
+  A. Use temporary Unknown state with controlled/manual reconciliation.
+  B. Wait for partner query capability before enabling auto-reschedule.
+  C. Change design or partner if evidence and resources justify.
+Recommendation: Sandbox test and clarify contract before expanding.
+Decision rights:
+  - Product priority: Product Owner.
+  - Design and testing: Developers per engineering standards.
+  - Out-of-bounds risk/partner terms: corresponding authority.
+Needed by: Actionable decision milestone.
+Guardrail: Zero duplicate bookings, never display false Confirmed.
+Delay impact: Auto-reschedule slice cannot ship safely.
 ~~~
 
-Mẫu minh họa giúp **người có quyền quyết định nhận đủ bối cảnh**, thay vì nhận email “xin phê duyệt sớm giúp” không có lựa chọn hoặc rủi ro.
+This illustrative template ensures **decision makers get complete context**, rather than vague “please approve ASAP” emails lacking options or risks.
 
-### 15.4. Quy tắc “ai có quyền phản đối?”
+### 15.4. Rules on “Who Can Object?”
 
-Trong một quyết định:
+In any decision:
 
-- **Người cung cấp ý kiến** có thể đưa bằng chứng và nêu rủi ro.
-- **Người chịu trách nhiệm chuyên môn/kiểm soát** có thể có quyền chặn nếu điều kiện bắt buộc chưa đạt.
-- **Người chốt** cần cân nhắc các ý kiến trong phạm vi được ủy quyền.
-- **Người thực thi** cần đủ thông tin để làm và phản hồi khi giả định không đúng.
+- **Consulted contributors** supply evidence and raise risks.
+- **Technical/control authorities** hold blocking rights if mandatory conditions fail.
+- **Deciders** weigh input within delegated bounds.
+- **Executors** receive enough context to act and report when assumptions fail.
 
-Không thể đặt quy tắc “mọi người phải đồng ý 100%” cho mọi việc. Cũng không thể nói “chỉ PO muốn là được” với giao dịch nguy hiểm. **Quyền phản đối phải gắn loại rủi ro và thẩm quyền rõ**, tránh veto vô hạn vì sở thích.
+You cannot demand “100% unanimous agreement” on everything, nor accept “the PO wants it so ship it” for dangerous transactions. **Objection rights must match risk types and clear authority**, avoiding arbitrary personal vetoes.
 
-### 15.5. Decision log để tránh xin lại cùng một việc
+### 15.5. A Decision Log Prevents Re-Asking the Same Questions
 
-Một decision log ngắn có thể lưu:
+A brief decision log records:
 
-| Trường | Nội dung |
+| Field | Content |
 | --- | --- |
-| **Ngày/căn cứ** | Khi nào, vì sao cần quyết định. |
-| **Quyết định** | Chọn phương án nào, trong ranh giới nào. |
-| **Người có quyền** | Vai trò/đầu mối chốt theo chính sách. |
-| **Người được tham vấn** | Chuyên gia và stakeholder bị ảnh hưởng. |
-| **Giả định còn mở** | Điều gì chưa chắc, cần kiểm chứng. |
-| **Guardrails** | Điều kiện chất lượng, bảo mật, chi phí, an toàn. |
-| **Mốc xem lại** | Điều kiện hoặc thời điểm làm mới quyết định. |
-| **Tác động backlog/forecast** | PBI nào đổi thứ tự/phạm vi. |
+| **Date / rationale** | When and why a decision was needed. |
+| **Decision** | Which option was picked, within which bounds. |
+| **Authorized owner** | Role/owner finalizing per policy. |
+| **Consulted** | Affected specialists and stakeholders. |
+| **Open assumptions** | What remains uncertain and needs validation. |
+| **Guardrails** | Quality, security, cost, and safety conditions. |
+| **Review trigger** | Condition or time to revisit the decision. |
+| **Backlog / forecast impact** | Which PBIs shifted order or scope. |
 
-**Không ghi dữ liệu cá nhân hoặc bí mật vào log quyết định công khai** chỉ để đầy đủ. Thông tin nhạy cảm cần đường lưu trữ và truy cập phù hợp.
+**Never record personal data or secrets in public decision logs** just for completeness. Sensitive items need restricted storage and access.
 
-### 15.6. Đừng dùng “escalation” để phạt người nêu vấn đề
+### 15.6. Never Use “Escalation” to Punish People Who Surface Risks
 
-Nếu Developers báo rủi ro tạo lịch trùng, mà người quản lý coi đó là “không cam kết”, nhóm có thể học cách che lỗi. Leo thang nên là **cách huy động thẩm quyền để giải quyết giới hạn**, không phải bằng chứng một cá nhân thất bại.
+If Developers report a duplicate-booking risk and managers label them “uncommitted,” teams learn to hide bugs. Escalation should **mobilize authority to solve systemic limits**, not serve as proof of individual failure.
 
-Ngược lại, người đề nghị leo thang cần **làm rõ vấn đề, đưa bằng chứng và lựa chọn**, không dùng cấp trên để né mọi trách nhiệm chuyên môn. Cần cân bằng tự chủ với trách nhiệm có thể kiểm tra.
+Conversely, anyone escalating must **clarify the issue, bring evidence, and frame options**, not dump professional duties onto bosses. Balance autonomy with verifiable accountability.
 
-## 16. Thử chuyển đổi từng phần thay vì tái tổ chức “big bang”
+## 16. Trialing Transformation Incrementally Instead of “Big Bang” Reorgs
 
-### 16.1. Chọn một vấn đề hệ thống có bằng chứng
+### 16.1. Pick One Evidence-Backed Systemic Problem
 
-Ví dụ “Product Owner mất quá lâu xin duyệt thay đổi thứ tự trong cùng ngân sách”. Một giả thuyết:
+Example: “Product Owner waits too long for sign-off on priority changes inside the same budget.” Hypothesis:
 
-> “Nếu lãnh đạo ủy quyền rõ Product Owner sắp thứ tự Product Backlog trong giới hạn Product Goal và đầu tư đã duyệt, đồng thời giữ đường escalations cho rủi ro/ngân sách, thời gian quyết định ưu tiên sẽ giảm mà không làm tăng quyết định sai hoặc vi phạm chính sách.”
+> “If leadership delegates clear Product Backlog ordering authority to the PO within the approved Product Goal and budget, while keeping escalation paths for risk/budget, priority decision latency will fall without increasing bad decisions or policy breaches.”
 
-Giả thuyết này **không đòi thay toàn bộ cơ cấu công ty ngay**. Nó xác định **thay đổi chính sách có phạm vi và guardrail**.
+This hypothesis **does not require restructuring the whole enterprise at once**. It defines **a scoped policy change with guardrails**.
 
-### 16.2. Chọn phạm vi thử nghiệm
+### 16.2. Scope the Experiment
 
-| Chiều | Phạm vi minh họa |
+| Dimension | Illustrative scope |
 | --- | --- |
-| **Sản phẩm** | Nền tảng đặt lịch, không mặc định áp toàn doanh nghiệp. |
-| **Loại quyết định** | Đổi thứ tự PBI **trong** Product Goal và ngân sách đã duyệt. |
-| **Không thuộc thử nghiệm** | Phê duyệt chi phí vượt hạn mức, dữ liệu nhạy cảm, hợp đồng đối tác, incident. |
-| **Nhóm tham gia** | Product Owner, Scrum Teams, lãnh đạo bảo trợ và đầu mối tuân thủ liên quan. |
-| **Thời gian** | Một vài vòng làm việc đủ quan sát quyết định, có điểm xem sớm. |
-| **Baseline** | Thời gian chờ ưu tiên, số lần xin lại, PBI blocked, ảnh hưởng flow. |
-| **Guardrails** | Chất lượng, chi phí, quyền truy cập và rủi ro phù hợp. |
-| **Quyết định sau thử** | Giữ, sửa giới hạn ủy quyền, mở rộng có kiểm soát hoặc dừng. |
+| **Product** | Booking platform, not company-wide by default. |
+| **Decision type** | PBI reordering **within** approved Product Goal and budget. |
+| **Excluded from trial** | Over-budget spending, sensitive data, partner contracts, incidents. |
+| **Participants** | Product Owner, Scrum Teams, executive sponsor, relevant compliance leads. |
+| **Duration** | Enough work cycles to observe real decisions, with an early check-in. |
+| **Baseline** | Priority wait time, re-approval loops, blocked PBIs, flow impact. |
+| **Guardrails** | Quality, cost, access control, and applicable risks. |
+| **Post-trial choice** | Keep, adjust delegation limits, expand carefully, or stop. |
 
-Không chọn timebox quá ngắn khiến không có quyết định thực nào phát sinh; cũng không thay toàn tổ chức rồi tuyên bố hiệu quả nếu chưa phân biệt các yếu tố tác động.
+Avoid timeboxes so short that zero real decisions occur; nor change the whole organization and claim credit without isolating variables.
 
-### 16.3. Một chu kỳ PDSA cho lãnh đạo
+### 16.3. A PDSA Cycle for Leadership
 
 ~~~mermaid
 flowchart LR
-    P["PLAN: Vấn đề, quyền, guardrails, dự đoán"] --> D["DO: Thử ở một sản phẩm"]
-    D --> S["STUDY: Decision latency, flow, outcome, rủi ro"]
+    P["PLAN: Problem, authority, guardrails, prediction"] --> D["DO: Trial on one product"]
+    D --> S["STUDY: Decision latency, flow, outcomes, risk"]
     S --> A{"ACT"}
-    A -->|Có ích và an toàn| E["Giữ/mở rộng từng bước"]
-    A -->|Có vấn đề| R["Điều chỉnh ranh giới"]
-    A -->|Không hiệu quả| X["Dừng và ghi bài học"]
-    E -. "Vòng tiếp" .-> P
-    R -. "Thử lại" .-> P
+    A -->|Useful and safe| E["Keep / expand step-by-step"]
+    A -->|Issues found| R["Adjust boundaries"]
+    A -->|Ineffective| X["Stop and record lessons"]
+    E -. "Next cycle" .-> P
+    R -. "Re-test" .-> P
 ~~~
 
-**Plan–Do–Study–Act** là cách tổ chức học hỏi, không phải một “Scrum event” mới. Nó nhấn mạnh mỗi thử nghiệm cần **dự đoán, kết quả và quyết định tiếp theo**.
+**Plan–Do–Study–Act** is an organizational learning discipline, not a new “Scrum event.” It stresses that every trial needs **a prediction, observed results, and a next decision**.
 
-### 16.4. Bảo vệ những việc không thể thử ngẫu nhiên
+### 16.4. Protect What Cannot Be Experimented On Recklessly
 
-Không dùng khách thật làm nhóm đối chứng **thiếu kiểm soát quyền truy cập** để xem bảo mật có làm chậm không. Không để một nửa hệ thống dùng transaction có thể tạo trùng chỉ để đo “tốc độ”.
+Never put real customers into a control group **lacking access controls** just to see if security slows delivery. Never leave half a system running duplicate-prone transactions just to measure “speed.”
 
-Có thể thử trong **sandbox**, với **thay đổi quy trình ít rủi ro**, hoặc so hai đường kiểm tra **đều đáp ứng nghĩa vụ**. Với lỗi nghiêm trọng đã xác minh, cần khắc phục theo mức độ và sau đó kiểm tra hiệu lực cải tiến.
+Test inside **sandboxes**, via **low-risk process shifts**, or compare two paths **both meeting mandatory obligations**. Confirmed severe bugs get fixed immediately by severity, followed by verifying improvement effectiveness.
 
-### 16.5. Bản đồ năng lực chuyển đổi
+### 16.5. Transformation Capability Map
 
-Một chương trình thử nên dành nguồn lực cho:
+Trials should fund:
 
-- **Hiểu giá trị:** Product Goal, feedback người dùng, discovery.
-- **Kỹ thuật:** CI, TDD, integration tests, refactoring và release an toàn.
-- **Quản trị:** quyền quyết định, ngân sách, bảo mật, chính sách rủi ro.
-- **Con người:** quản lý phát triển năng lực, huấn luyện, ổn định nhóm.
-- **Đo lường:** outcome, flow, chất lượng, decision latency, trải nghiệm làm việc.
+- **Value understanding:** Product Goal, user feedback, discovery.
+- **Engineering:** CI, TDD, integration tests, refactoring, safe releases.
+- **Governance:** decision rights, budgeting, security, risk policy.
+- **People:** capability growth, coaching, team stability.
+- **Measurement:** outcomes, flow, quality, decision latency, work experience.
 
-Không nên chỉ mua khóa Scrum rồi kỳ vọng giải quyết mọi thứ. **Chuyển đổi là năng lực phối hợp của cả hệ thống**.
+Do not buy a Scrum course and expect everything else to resolve itself. **Transformation is system-wide capability coordination.**
 
-### 16.6. Thời điểm mở rộng không dựa vào “có vẻ ổn”
+### 16.6. Expansion Decisions Must Not Rely on “Seems Fine”
 
-Khi một sản phẩm có tín hiệu tích cực, trước khi mở rộng tới sản phẩm khác cần hỏi:
+When one product shows positive signals, before scaling to another ask:
 
-1. **Vấn đề của sản phẩm khác có tương tự không?**
-2. **Ranh giới pháp lý, ngân sách, dữ liệu và kỹ thuật có khác không?**
-3. **Cơ chế nào tạo lợi ích**, có bằng chứng ngoài việc nhóm thích cách mới?
-4. **Có người hỗ trợ đủ năng lực** để tránh chuyển gánh nặng sang nhóm khác?
-5. **Guardrails giữ được** khi quy mô lớn hơn không?
-6. **Có kế hoạch dừng/sửa** nếu kết quả khác dự đoán không?
+1. **Does the next product share similar problems?**
+2. **Do legal, budget, data, or technical boundaries differ?**
+3. **Which mechanism drove benefits**, with evidence beyond “the team liked it”?
+4. **Is enough enabling support available** without overloading another group?
+5. **Do guardrails hold** at larger scale?
+6. **Is there a stop/adjust plan** if results diverge from predictions?
 
-**Mở rộng thực hành có ích không đồng nghĩa nhân bản tất cả nghi thức.** Có thể giữ nguyên tắc phân quyền/đo lường, nhưng thích ứng workflow cho từng sản phẩm.
+**Scaling helpful practices does not mean cloning every ceremony.** Keep delegation and measurement principles while adapting workflows per product.
 
-## 17. Tình huống xuyên suốt: bảo trợ và phân quyền cho ba nhóm đặt lịch
+## 17. Running Case Study: Sponsorship and Delegation Across Three Booking Teams
 
-Toàn bộ số liệu, tên nhóm và diễn biến dưới đây là **giả định để học**, không phải mô tả công ty thực tế.
+All numbers, team names, and events below are **hypothetical for learning**, not descriptions of an actual company.
 
-### 17.1. Tổ chức trước chuyển đổi
+### 17.1. Pre-Transformation Organization
 
-Một doanh nghiệp có:
+An enterprise has:
 
-- **Team A — Web/Mobile:** Giao diện cho khách.
-- **Team B — Booking:** Quy tắc đặt lịch, bảo vệ transaction và trạng thái.
-- **Team C — Integration:** API đối tác, thông báo và đồng bộ.
-- Một **Product Owner** chịu trách nhiệm mục tiêu sản phẩm nhưng thường bị ba trưởng bộ phận đổi thứ tự công việc.
-- Một **nhà bảo trợ** cấp điều hành tuyên bố chuyển đổi Agile.
-- Các bộ phận **bảo mật, vận hành, tài chính và hỗ trợ khách hàng**.
+- **Team A — Web/Mobile:** customer interface.
+- **Team B — Booking:** booking rules, transaction protection, and state.
+- **Team C — Integration:** partner APIs, notifications, and sync.
+- One **Product Owner** accountable for product goals, yet regularly overridden by three department heads changing work order.
+- One **executive sponsor** announcing Agile transformation.
+- **Security, operations, finance, and customer support** groups.
 
-Product Goal dự kiến:
+Proposed Product Goal:
 
-> “Khách có thể tự đặt, tra cứu và đổi lịch hợp lệ, tin tưởng vào trạng thái xác nhận mà ít phải gọi tổng đài.”
+> “Customers can book, inspect, and reschedule valid appointments themselves, trusting confirmation status without calling support.”
 
-Nhưng mỗi nhóm báo cáo riêng. A ưu tiên thêm UI đổi lịch, B phải sửa retry có nguy cơ tạo lịch trùng, C tập trung SMS do một trưởng bộ phận đặt hàng. Thay đổi ưu tiên PBI phải chờ lịch ký duyệt hàng tuần.
+Yet each team reports separately. A prioritizes rescheduling UI, B must fix a duplicate-booking retry risk, C works on SMS ordered by a department head. PBI priority shifts wait for weekly sign-off meetings.
 
-### 17.2. Hiện trạng bằng dữ liệu giả định
+### 17.2. Hypothetical Baseline Data
 
-Nhóm xem bốn tuần và ghi:
+The group observes four weeks and records:
 
-| Tín hiệu | Hiện trạng giả định | Vấn đề cần kiểm tra |
+| Signal | Hypothetical baseline | Question to verify |
 | --- | ---: | --- |
-| Thời gian chờ quyết định đổi thứ tự PBI trung vị | 8 ngày làm việc | Ai cần ký, có thật sự thêm bằng chứng không? |
-| Số cấp duyệt theo quy trình hiện tại | 3 | Quyết định nào bắt buộc phải duyệt? |
-| Cycle time PBI tích hợp trung vị | 18 ngày làm việc | Phần nào đang chờ giữa các team? |
-| Số PBI đang làm trung bình | 15 | WIP có cao so với năng lực hoàn tất không? |
-| Sự cố nghiêm trọng đã xác minh | 1 | Quy trình ứng cứu và phòng ngừa có đủ không? |
-| Tỷ lệ khách hoàn tất đặt lịch (cửa sổ định nghĩa) | 68% | Phân đoạn nào gặp khó, tracking có đủ không? |
-| Số lần xin duyệt lại vì người chốt khác nhau | 9 trong bốn tuần | Ranh giới thẩm quyền có mơ hồ không? |
+| Median wait time to decide PBI order change | 8 working days | Who must sign, and do they add real evidence? |
+| Current approval tiers in process | 3 | Which decisions truly require approval? |
+| Median integrated PBI cycle time | 18 working days | Where are items waiting between teams? |
+| Average WIP PBIs | 15 | Is WIP too high relative to finishing capacity? |
+| Confirmed severe incidents | 1 | Are incident response and prevention sufficient? |
+| Customer booking completion rate (defined window) | 68% | Which segment struggles; is tracking complete? |
+| Re-approval loops from conflicting deciders | 9 in four weeks | Are authority boundaries ambiguous? |
 
-Các số này dùng để hỏi **có vấn đề hệ thống hay không**, chưa tự chứng minh nguyên nhân. Chẳng hạn cycle time 18 ngày có thể do thiếu môi trường test hoặc API đối tác, không chỉ do quyền ưu tiên.
+These figures ask **whether a systemic problem exists**; they do not yet prove root causes. An 18-day cycle time could stem from missing test environments or partner APIs, not just priority rights.
 
-### 17.3. Sponsor không cho phép “tự do tuyệt đối”, mà sửa ranh giới
+### 17.3. The Sponsor Fixes Boundaries Instead of Granting “Total Freedom”
 
-Sau khi nghe nhóm, sponsor cùng người có thẩm quyền thống nhất **một thử nghiệm**:
+After listening to teams, the sponsor and relevant authorities agree on **an experiment**:
 
-1. Trong **ngân sách và Product Goal đã phê duyệt**, Product Owner chịu trách nhiệm và có quyền thực chất sắp thứ tự Product Backlog.
-2. Developers lập Sprint Backlog và chọn phương án thực thi/kiểm thử trong tiêu chuẩn kỹ thuật.
-3. Các thay đổi **vượt ngân sách, dữ liệu nhạy cảm, bảo mật và hợp đồng đối tác** vẫn theo đường chuyên môn/phê duyệt thích hợp.
-4. Người quản lý không tự chèn ticket vào Sprint; nếu có nhu cầu mới, đưa qua cơ chế intake và làm rõ đánh đổi với PO.
-5. **Incident response** có đường riêng, kích hoạt theo mức độ, không phải chờ Sprint Planning.
-6. Cấp điều hành bảo trợ giải quyết những xung đột nguồn lực hoặc quyền mà nhóm không thể tự tháo.
-7. Thử trong một sản phẩm đủ các vòng để có dữ liệu, sau đó cùng người tham gia xem lại chính sách.
+1. Within **approved budget and Product Goal**, the Product Owner owns and genuinely orders the Product Backlog.
+2. Developers plan the Sprint Backlog and pick engineering/testing approaches within technical standards.
+3. Changes **exceeding budget or touching sensitive data, security, and partner contracts** still follow specialist/approval paths.
+4. Managers stop injecting tickets directly into Sprints; new needs enter intake and go through PO trade-offs.
+5. **Incident response** runs on a separate severity-triggered track, never waiting for Sprint Planning.
+6. Executive sponsorship resolves resource or authority clashes teams cannot fix alone.
+7. Trial within one product for enough cycles to gather data, then review policy with participants.
 
-**Điểm mấu chốt:** Những người có quyền bảo mật/tài chính đã tham gia xác định ranh giới, nên nhóm **không cần xin phép tùy tiện** nhưng cũng **không bỏ nghĩa vụ**.
+**Key point:** Security and finance authorities helped shape the boundaries, so teams **neither seek arbitrary permissions nor skip obligations**.
 
-### 17.4. Một quyết định ưu tiên được làm khác đi
+### 17.4. Handling a Priority Decision Differently
 
-Trong Sprint Review, nhóm phát hiện nhiều khách bấm gửi lại khi UI hiển thị trạng thái không rõ. Developers cũng tìm thấy điều kiện cạnh tranh có thể gây lịch trùng.
+In Sprint Review, evidence shows customers click submit repeatedly when UI status looks unclear. Developers also spot a race condition capable of duplicate bookings.
 
-Trước đây:
-
-~~~text
-Phản hồi khách -> Team A -> trưởng bộ phận A
-                    -> trưởng bộ phận B -> hội đồng dự án
-                    -> Product Owner nhận thứ tự được duyệt
-                    -> Developers chờ điều chỉnh và kiểm thử
-~~~
-
-Trong phạm vi thử:
+Previously:
 
 ~~~text
-Phản hồi khách / kiểm thử lỗi
-    -> Product Owner + Developers làm rõ tác động/rủi ro
-    -> Nếu sự cố: incident response theo mức độ
-    -> PO sắp thứ tự PBI trong ranh giới đã ủy quyền
-    -> Developers phối hợp thiết kế/test trong DoD
-    -> Nếu vượt ranh giới: chuyển đúng người có thẩm quyền
-    -> Increment tích hợp -> quan sát outcome
+Customer feedback -> Team A -> Dept Head A
+                  -> Dept Head B -> Project Board
+                  -> PO receives approved order
+                  -> Developers wait to adjust and test
 ~~~
 
-Product Owner đưa công việc chống trùng và trạng thái có thẩm quyền lên trước SMS. Nhóm C kiểm tra API đối tác, B bảo vệ bất biến, A thử giao diện trạng thái với dữ liệu giả; họ chia thành **lát cắt có thể tích hợp và kiểm tra**.
+Within the trial:
 
-### 17.5. Vai trò của từng bên trong thử nghiệm
+~~~text
+Customer feedback / bug check
+    -> Product Owner + Developers clarify impact/risk
+    -> If incident: severity-based incident response
+    -> PO orders PBI within delegated bounds
+    -> Developers co-design/test within DoD
+    -> If out-of-bounds: route to proper authority
+    -> Integrated Increment -> observe outcomes
+~~~
 
-| Bên | Hành động hữu hình |
+The Product Owner moves duplicate prevention and authoritative status ahead of SMS. Team C verifies the partner API, B protects invariants, A tests status UI with synthetic data; they split work into **integrable, testable slices**.
+
+### 17.5. Each Role's Action in the Experiment
+
+| Party | Concrete action |
 | --- | --- |
-| **Sponsor** | Chốt ranh giới ủy quyền; bảo đảm cấp quản lý khác không âm thầm vô hiệu; tháo chi phí môi trường test. |
-| **Product Owner** | Công khai Product Goal, thứ tự và lý do thay SMS bằng sửa trạng thái/an toàn. |
-| **Developers A/B/C** | Làm rõ contract, test chống trùng, tích hợp và tạo Increment đủ chất lượng. |
-| **Scrum Master** | Giúp nhóm dùng Scrum hiệu quả, nhìn điểm chờ, hỗ trợ gỡ trở ngại và cải tiến phối hợp. |
-| **Engineering/people managers** | Giúp chia sẻ kiến thức về transaction, tạo reviewer dự phòng, bảo vệ năng lực cho kiểm thử. |
-| **Bảo mật/tuân thủ** | Làm rõ tiêu chuẩn truy cập, dữ liệu và loại thay đổi được tự thực hiện. |
-| **Vận hành/support** | Thiết kế giám sát, rollback/đối soát phù hợp và cung cấp phản hồi khách hàng. |
+| **Sponsor** | Finalizes delegation boundaries; ensures other managers do not quietly override; clears test environment funding. |
+| **Product Owner** | Publishes Product Goal, ordering, and rationale for prioritizing status/safety over SMS. |
+| **Developers A/B/C** | Align contracts, write anti-duplicate tests, integrate, build compliant Increments. |
+| **Scrum Master** | Helps teams use Scrum effectively, spots waits, supports impediment removal and collaboration. |
+| **Engineering / people managers** | Arrange transaction knowledge sharing, backup reviewers, and protected testing capacity. |
+| **Security / compliance** | Clarify access/data standards and self-service change categories. |
+| **Operations / support** | Design monitoring, rollback/reconciliation, and supply customer feedback. |
 
-Không nhất thiết mọi vai trò này là một người hoặc một team độc lập; điều quan trọng là **các trách nhiệm không bị bỏ trống** và người cần quyết định có đủ thông tin.
+Each label need not be a separate person or team; what matters is that **accountabilities are not left vacant** and deciders have information.
 
-### 17.6. Số liệu sau thử và phép tính minh bạch
+### 17.6. Post-Trial Metrics and Transparent Calculations
 
-Giả sử sau một số vòng công việc, cùng định nghĩa và ranh giới đo, nhóm thu dữ liệu **giả định**:
+Suppose after several cycles under identical definitions and measurement boundaries, the group captures **hypothetical data**:
 
-| Tín hiệu | Trước | Sau thử |
+| Signal | Before | After trial |
 | --- | ---: | ---: |
-| Thời gian chờ quyết định ưu tiên trung vị | 8 ngày | 2 ngày |
-| Số lần phải xin duyệt lại vì quyền mơ hồ | 9 | 2 |
-| Cycle time PBI tích hợp trung vị | 18 ngày | 13 ngày |
-| WIP trung bình | 15 | 11 |
-| Sự cố nghiêm trọng được phát hiện trong kỳ | 1 | 1 |
-| Tỷ lệ đặt lịch thành công theo phiên | 68% | 73% |
+| Median priority decision latency | 8 days | 2 days |
+| Re-approvals due to unclear authority | 9 | 2 |
+| Median integrated PBI cycle time | 18 days | 13 days |
+| Average WIP | 15 | 11 |
+| Severe incidents detected in period | 1 | 1 |
+| Session booking completion rate | 68% | 73% |
 
-Mức giảm thời gian chờ quyết định:
+Drop in decision wait time:
 
 \[
 \frac{8-2}{8}\times100\% = 75\%
 \]
 
-Mức giảm cycle time trung vị:
+Drop in median cycle time:
 
 \[
-\frac{18-13}{18}\times100\%\approx27{,}8\%
+\frac{18-13}{18}\times100\%\approx27.8\%
 \]
 
-Số lần xin lại giảm từ 9 xuống 2, nhưng đây là **số tuyệt đối trong hai giai đoạn**: nếu tổng số quyết định khác nhau, cần dùng tỷ lệ hoặc mẫu số tương ứng để so phù hợp. Tỷ lệ đặt lịch tăng từ 68% lên 73% là **5 điểm phần trăm**, không phải “tăng 5% tương đối”.
+Re-approval loops dropped from 9 to 2, yet those are **absolute counts across two windows**: if total decision volume changed, compare rates using matching denominators. Booking rate rising from 68% to 73% is **5 percentage points**, not a “5% relative increase.”
 
-### 17.7. Diễn giải đúng mức chắc chắn
+### 17.7. Interpreting with Appropriate Certainty
 
-**Có thể nói:** “Trong phạm vi thử, thời gian chờ ưu tiên và cycle time PBI tích hợp giảm; nhóm báo ít trường hợp phải xin lại vì quyền quyết định mơ hồ.”
+**Fair to say:** “Within trial scope, priority wait times and integrated PBI cycle times decreased; teams reported fewer re-approval loops from unclear authority.”
 
-**Chưa thể nói:** “Việc ủy quyền PO chắc chắn tạo toàn bộ mức giảm 27,8% cycle time hoặc cải thiện 5 điểm phần trăm completion.”
+**Not yet valid to say:** “PO delegation definitely caused the entire 27.8% cycle-time drop or the 5-point completion gain.”
 
-Vì sao?
+Why?
 
-- Có thể đồng thời cải thiện CI, test data hoặc hợp đồng API.
-- Loại PBI, độ phức tạp và năng lực nhóm giữa hai kỳ có thể khác.
-- Sự cố production và kỳ nghỉ có thể tác động.
-- Mẫu số của các phép đo chưa được nêu đủ để suy luận thống kê.
-- Số sự cố nghiêm trọng bằng 1 trong hai kỳ **không chứng minh rủi ro bằng nhau**.
+- CI, test data, or API contracts may have improved concurrently.
+- PBI mix, complexity, and team capacity may have differed across periods.
+- Production incidents and holidays could influence numbers.
+- Denominators and sample sizes were not sufficient for statistical inference.
+- Equal severe incident counts (1 vs. 1) **do not prove equal underlying risk**.
 
-Cần xem **phân bố, work item age, số trường hợp, chất lượng và tác động dài hơn**, không chỉ hai số trung vị.
+Inspect **distributions, work item age, case specifics, quality, and longer-term impact**, not just two medians.
 
-### 17.8. Nút thắt tiếp theo xuất hiện
+### 17.8. The Next Bottleneck Emerges
 
-Sau khi PO không còn chờ duyệt thứ tự nhiều ngày, một số PBI vẫn bị chặn tại **integration testing** vì phải tạo dữ liệu test thủ công. Đây là một phát hiện tốt: rào cản về quyền ra quyết định có thể đã giảm, còn **rào cản kỹ thuật** nay rõ hơn.
+Once the PO stops waiting days for priority sign-off, several PBIs still stall in **integration testing** due to manual test-data setup. That is a good finding: decision-right friction eased, making **technical friction** clearer.
 
-Sponsor có thể hỗ trợ một thử nghiệm tiếp:
+The sponsor can back a follow-on experiment:
 
-- Tạo fixture test an toàn cho một luồng.
-- Phân quyền môi trường sandbox có kiểm soát.
-- Đo blocked time và độ tin cậy test.
-- Giữ người có thẩm quyền quản lý môi trường/rủi ro tham gia.
-- Chưa mở rộng sang mọi hệ thống cho tới khi có bằng chứng.
+- Create safe synthetic test fixtures for one flow.
+- Delegate controlled sandbox access.
+- Measure blocked time and test reliability.
+- Keep environment/risk authorities involved.
+- Hold off on scaling across all systems until evidence confirms.
 
-**Chuyển đổi Agile là chuỗi thích ứng**, không phải một dự án một lần ký sơ đồ quyền rồi kết thúc.
+**Agile transformation is a sequence of adaptations**, not a one-time project that signs an authority chart and closes.
 
-## 18. Đo sự hỗ trợ của lãnh đạo bằng hành vi và kết quả
+## 18. Measuring Leadership Support Through Behavior and Results
 
-### 18.1. Không dùng số cuộc họp Scrum làm thước đo chuyển đổi duy nhất
+### 18.1. Never Use Scrum Meeting Counts as the Sole Transformation Metric
 
-Một dashboard cho thấy **100% nhóm chạy Daily Scrum** không tự chứng minh rằng:
+A dashboard showing **100% of teams run Daily Scrum** fails to prove that:
 
-- Product Owner thật sự quyết định được thứ tự trong phạm vi trách nhiệm.
-- Developers có khả năng giao Increment tích hợp và an toàn.
-- Quyết định có ít thời gian chờ hơn.
-- Người dùng nhận phần mềm có ích sớm hơn.
-- Sự cố được phát hiện và xử lý đúng.
-- Nhóm có năng lực giữ nhịp bền vững.
+- Product Owners genuinely decide priority inside their accountability.
+- Developers can deliver safe, integrated Increments.
+- Decisions wait less.
+- Users receive useful software earlier.
+- Incidents are detected and handled properly.
+- Teams maintain a sustainable pace.
 
-Các chỉ số về **đào tạo, sự kiện hoặc công cụ** có thể hữu ích để biết hoạt động triển khai, nhưng phải đặt cạnh **kết quả người dùng, dòng công việc và chất lượng**.
+Counts of **training, ceremonies, or tools** track rollout activity, yet must sit alongside **user outcomes, workflow, and quality**.
 
-### 18.2. Bốn lớp đo lường bổ trợ
+### 18.2. Four Complementary Measurement Layers
 
-| Lớp | Tín hiệu khả dĩ | Câu hỏi lãnh đạo nên hỏi | Giới hạn |
+| Layer | Candidate signals | Questions leaders should ask | Limitations |
 | --- | --- | --- | --- |
-| **Kết quả sản phẩm** | Tỷ lệ khách hoàn thành tác vụ, giảm thời gian nhận giá trị, phản hồi hỗ trợ. | Quyền tự chủ giúp giải quyết vấn đề người dùng nào? | Nhiều yếu tố khác cũng ảnh hưởng outcome. |
-| **Flow** | Cycle time, WIP, throughput, work item age, blocked duration. | Quyết định/cơ cấu mới có giảm thời gian chờ toàn luồng không? | Ranh giới, loại việc và cơ cấu mẫu phải thống nhất. |
-| **Chất lượng và vận hành** | Lỗi hồi quy, incident, độ tin cậy, thời gian phục hồi, bảo mật. | Cải tiến tốc độ có chuyển rủi ro sang người dùng không? | Sự cố hiếm cần xem mức nghiêm trọng, không chỉ tần suất. |
-| **Năng lực quyết định** | Decision latency, vòng xin lại, phạm vi quyền hiểu đúng, chất lượng quyết định. | Nhóm biết quyền và có điều kiện đưa quyết định đúng lúc không? | Ra quyết định nhanh không có nghĩa quyết định đúng. |
+| **Product outcomes** | Task completion rate, time to value, support feedback. | Which user problem did autonomy help solve? | External factors also shape outcomes. |
+| **Flow** | Cycle time, WIP, throughput, work item age, blocked duration. | Did new decisions/structure reduce end-to-end waits? | Boundaries, work types, and mix must match. |
+| **Quality & operations** | Regressions, incidents, reliability, recovery time, security. | Did faster delivery shift risk onto users? | Rare incidents require severity analysis, not counts alone. |
+| **Decision capability** | Decision latency, re-approval loops, clarity of authority, decision quality. | Do teams know rights and decide on time? | Fast decisions do not equal good decisions. |
 
-Một chương trình lành mạnh theo dõi **nhiều tín hiệu cân bằng**, không ép tất cả thành một con số “Agility Score” khó diễn giải.
+Healthy programs track **balanced signals** instead of compressing everything into an opaque “Agility Score.”
 
-### 18.3. Metric contract cho decision latency
+### 18.3. Metric Contract for Decision Latency
 
-Ví dụ cần đo thời gian chờ đổi thứ tự Product Backlog:
+Example measuring Product Backlog reprioritization wait:
 
 ~~~yaml
 metric: "Product backlog reprioritization decision latency"
-unit: "Ngày làm việc / quyết định"
-start_event: "Đã có vấn đề, bằng chứng tối thiểu và đề xuất quyết định"
-end_event: "Người có thẩm quyền chốt lựa chọn có thể hành động"
-scope: "Quyết định trong Product Goal/ngân sách đã ủy quyền"
+unit: "Working days / decision"
+start_event: "Problem, minimum evidence, and decision proposal are ready"
+end_event: "Authorized owner finalizes an actionable choice"
+scope: "Decisions inside delegated Product Goal/budget"
 exclusions:
-  - "Incident khẩn: đo bằng quy trình sự cố riêng"
-  - "Đầu tư vượt hạn mức: phân tích ở lớp chiến lược riêng"
+  - "Urgent incidents: tracked in separate incident process"
+  - "Over-cap investments: analyzed at strategic layer"
 breakdowns:
-  - "Chờ thông tin thật sự cần"
-  - "Chờ phê duyệt vì quyền mơ hồ"
-  - "Chờ người có thẩm quyền sẵn sàng"
+  - "Waiting for genuinely needed information"
+  - "Waiting for sign-off due to unclear authority"
+  - "Waiting for authorized decider availability"
 guardrails:
-  - "Số quyết định phải làm lại vì bỏ thiếu kiểm soát"
-  - "Vi phạm chất lượng, quyền truy cập hoặc ngân sách"
-  - "Ảnh hưởng tới mục tiêu và flow sản phẩm"
+  - "Decisions reworked due to skipped controls"
+  - "Breaches of quality, access rights, or budget"
+  - "Impact on product goals and flow"
 ~~~
 
-**Điểm quan trọng:** Nếu đổi mốc bắt đầu từ “khi yêu cầu xuất hiện” sang “khi mọi người đã ký hồ sơ”, chỉ số latency có thể giảm trên báo cáo mà **thời gian thực không thay đổi**. Phải công khai định nghĩa và giữ nhất quán khi so sánh.
+**Crucial detail:** Shifting start from “when the issue appears” to “after all managers signed the packet” drops reported latency while **real waiting stays unchanged**. Publish definitions and keep comparisons consistent.
 
-### 18.4. Thử đếm những vòng xin lại vô nghĩa
+### 18.4. Counting Pointless Re-Approval Loops
 
-Giả sử một tháng có **25 quyết định đổi thứ tự PBI**. Trong đó:
+Suppose a month has **25 PBI reordering decisions**:
 
-- 10 quyết định đi qua một vòng ký duyệt bổ sung vì người chịu trách nhiệm chưa rõ.
-- 5 quyết định cần bổ sung bằng chứng về giá trị thật.
-- 3 quyết định phải xem xét bảo mật/nghĩa vụ.
-- 7 quyết định được chốt trong ranh giới đã ủy quyền.
+- 10 go through an extra sign-off loop because ownership was unclear.
+- 5 legitimately need stronger value evidence.
+- 3 require security/compliance review.
+- 7 finalize smoothly inside delegated bounds.
 
-Đây là **bốn loại nguyên nhân giả định**, không nên gộp toàn bộ **18 quyết định chưa chốt ngay** thành “bureaucracy”. Vòng bổ sung bằng chứng hoặc kiểm tra rủi ro có thể tạo giá trị; vòng duyệt trùng chỉ xác nhận quyền đã rõ có thể là ứng viên cải tiến.
+These are **four distinct hypothetical causes**; do not lump all **18 non-instant decisions** into “bureaucracy.” Evidence checks or risk reviews add value; duplicate sign-offs merely confirming already-delegated rights are improvement targets.
 
-Tỷ lệ quyết định phải qua duyệt lại **do quyền mơ hồ** trong ví dụ:
+Share of decisions looped **due to unclear authority** here:
 
 \[
 \frac{10}{25}\times100\%=40\%
 \]
 
-Đo lại chỉ số này **không nhằm tăng tốc bằng mọi giá**, mà giúp sponsor xem việc định nghĩa lại thẩm quyền có giảm những vòng chờ không tạo thông tin hay không.
+Re-measuring this **is not about blindly rushing**; it shows the sponsor whether clarifying authority cut non-informative waits.
 
-### 18.5. Decision quality không được xem chỉ bằng tốc độ
+### 18.5. Decision Quality Must Not Be Judged on Speed Alone
 
-Giả sử thời gian quyết định rút từ tám ngày xuống một ngày, nhưng số lần phải rollback quyết định do thiếu tham vấn chuyên gia tăng mạnh. Nhóm có thể đã **dịch chi phí từ lúc cân nhắc sang lúc sửa hậu quả**.
+If decision latency falls from eight days to one day while decision rollbacks spike because experts were skipped, the organization merely **shifted cost from deliberation to cleanup**.
 
-Nên kiểm tra:
+Verify:
 
-1. Quyết định có bám Product Goal và bằng chứng không?
-2. Những bên có thẩm quyền rủi ro đã tham gia đúng lúc?
-3. Có phải quyết định phải đảo ngược vì bỏ sót thông tin cần thiết?
-4. Đầu ra có tạo Increment/giá trị hoặc giảm bất định?
-5. Chi phí phối hợp sau quyết định có giảm không?
-6. Khi sai, tổ chức có học và sửa mà không che kết quả?
+1. Do decisions align with the Product Goal and evidence?
+2. Were risk authorities involved on time?
+3. Did decisions reverse because key information was missed?
+4. Did outputs create Increments/value or cut uncertainty?
+5. Did post-decision coordination costs drop?
+6. When wrong, did the organization learn and fix without hiding results?
 
-**Một quyết định đúng có thể cần nhiều thời gian hơn quyết định sai được đưa ra nhanh**, nhất là với giao dịch dữ liệu hoặc nghĩa vụ pháp lý.
+**A right decision can rightly take longer than a fast wrong one**, especially around data transactions or legal obligations.
 
-### 18.6. Chỉ số sự hỗ trợ có thể quan sát
+### 18.6. Observable Signals of Sponsorship Support
 
-Một số tín hiệu quản trị bổ sung:
+Additional governance signals:
 
-- Tỷ lệ **trở ngại vượt nhóm được xử lý hoặc có bước tiếp rõ** trong thời gian phù hợp.
-- Thời gian cấp **quyền môi trường/test** theo các mức rủi ro.
-- Số lần **quyết định đã ủy quyền bị vô hiệu âm thầm**.
-- Năng lực thực dành cho **chất lượng, discovery và học** thay vì chỉ khóa feature.
-- Mức độ rõ của **Product Goal, thẩm quyền, guardrails và incident path** qua phỏng vấn thực tế.
-- Việc sponsor **sửa chính sách hoặc phân bổ nguồn lực** khi có bằng chứng.
-- Tính nhất quán giữa **thông điệp Agile** và **cơ chế KPI/đánh giá/đầu tư**.
+- Share of **cross-team impediments resolved or given a clear next step** in reasonable windows.
+- Provisioning times for **test environments/access** by risk tier.
+- Instances where **delegated decisions were quietly overridden**.
+- Real capacity dedicated to **quality, discovery, and learning** rather than locking features only.
+- Clarity on **Product Goal, authority, guardrails, and incident paths** in real interviews.
+- Instances of sponsors **revising policy or resources** when evidence demands.
+- Consistency between **Agile messaging** and **KPI/appraisal/funding mechanisms**.
 
-Các tín hiệu định tính cần được thu từ nhiều góc nhìn và xử lý an toàn; không nên dùng chúng làm công cụ xếp hạng cá nhân hoặc thưởng/phạt những người nêu trở ngại.
+Collect qualitative signals across roles safely; never use them to rank individuals or penalize people raising obstacles.
 
-### 18.7. Không nhầm đo dòng với giám sát con người
+### 18.7. Never Confuse Flow Measurement with People Surveillance
 
-**Cycle time** mô tả hạng mục đi qua một workflow; nó không phải thước đo đạo đức hay năng lực một Developer. **WIP** giúp thấy tải và hàng đợi; nó không phải lý do ép mọi người luôn có nhiều task. **Decision latency** giúp nhận diện quy trình chờ; nó không phải KPI khiến người chịu trách nhiệm ký bừa.
+**Cycle time** describes items passing through a workflow; it does not measure a Developer's character or skill. **WIP** reveals load and queues; it is not an excuse to pile tasks onto people. **Decision latency** exposes wait steps; it is not a KPI pushing deciders to rubber-stamp requests.
 
-Một hệ thống đánh giá dựa duy nhất vào số liệu dễ khuyến khích:
+Performance systems driven purely by raw metrics invite:
 
-- Đóng ticket sớm trước khi tích hợp.
-- Chuyển work item ra ngoài ranh giới đo.
-- Bỏ qua bug khó hoặc che incident.
-- Giảm chất lượng thẩm định để ra quyết định nhanh.
-- Tránh hỏi người có chuyên môn vì sợ mất thời gian.
+- Closing tickets before integration.
+- Moving items outside tracked columns.
+- Ignoring hard bugs or hiding incidents.
+- Skimming risk reviews for speed.
+- Avoiding expert input to save hours.
 
-**Dùng số liệu làm công cụ học và quyết định cải tiến**, cân bằng với thông tin định tính và outcome thực.
+**Use metrics for system learning and improvement decisions**, balanced with qualitative context and real outcomes.
 
-### 18.8. Minh họa quan hệ WIP, throughput và thời gian
+### 18.8. Illustrating WIP, Throughput, and Lead Time
 
-Trong workflow **đủ ổn định và cùng ranh giới đo**, Little's Law cho:
-
-\[
-\text{WIP trung bình}=\text{Throughput trung bình}\times\text{Thời gian trung bình trong hệ thống}
-\]
-
-Nếu WIP trung bình là **18 PBI** và throughput trung bình là **6 PBI/tuần**, thời gian trung bình theo mô hình là:
+In a **reasonably stable workflow with consistent boundaries**, Little's Law states:
 
 \[
-\frac{18}{6}=3\text{ tuần/PBI}
+\text{Average WIP}=\text{Average Throughput}\times\text{Average Time in System}
 \]
 
-Nếu nhóm tuyên bố cắt một nửa WIP bằng cách **đưa nhiều PBI đang chờ phê duyệt ra ngoài cột In Progress**, con số có thể đẹp nhưng thời gian khách chờ không đổi. **Thay quyền quyết định phải được kiểm tra ở đường giao giá trị thật**, không chỉ đổi nơi đặt card.
+If average WIP is **18 PBIs** and average throughput is **6 PBIs/week**, average time per model is:
 
-## 19. Dẫn dắt thay đổi về con người và vai trò quản lý
+\[
+\frac{18}{6}=3\text{ weeks/PBI}
+\]
 
-### 19.1. Kháng cự có thể là thông tin về rủi ro hoặc quyền hạn chưa rõ
+If the team claims WIP halved by **moving approval-waiting PBIs out of the In Progress column**, charts improve while customer waits do not budge. **Authority changes must be verified along real value-delivery paths**, not by rearranging cards.
 
-Một quản lý nói “tôi không muốn PO tự đổi backlog”. Có thể do:
+## 19. Leading People and Management Role Transitions
 
-- Họ đang chịu trách nhiệm với hợp đồng ngân sách không cho thay phạm vi.
-- Product Goal và giới hạn ưu tiên chưa được phê duyệt.
-- Họ lo các nhóm bỏ qua kiểm soát an toàn.
-- Họ chưa thấy con đường nghề nghiệp mới sau khi bỏ vai trò giao task.
-- Họ quen với cơ chế quyền lực cũ và chưa muốn từ bỏ.
+### 19.1. Resistance Often Signals Unclear Risks or Authority
 
-**Không nên mặc định mọi ý kiến phản đối là xấu hoặc chỉ do thiếu hiểu Agile.** Cần tìm cơ chế thật, nêu ranh giới, xử lý rủi ro chính đáng và yêu cầu thay đổi hành vi khi kiểm soát cũ không còn phù hợp.
+A manager says, “I don't want the PO reordering the backlog alone.” Possible reasons:
 
-### 19.2. Từ “quản lý task” sang “xây hệ thống tạo giá trị”
+- They are held accountable for a fixed-scope budget contract.
+- Product Goal and priority limits were never approved.
+- They fear teams will bypass safety checks.
+- They see no clear career path once task assignment goes away.
+- They are comfortable with old power dynamics and reluctant to let go.
 
-| Trách nhiệm theo cách cũ | Điều có thể cần chuyển đổi | Kết quả tốt cần thấy |
+**Do not assume every objection is bad faith or ignorance of Agile.** Investigate actual mechanisms, state boundaries, address valid risks, and demand behavior shifts where old controls no longer fit.
+
+### 19.2. From “Assigning Tasks” to “Building a Value-Creating System”
+
+| Old responsibility | Potential transition | Desired observable outcome |
 | --- | --- | --- |
-| Giao ticket hằng ngày cho từng người. | Trao Developers trách nhiệm lập kế hoạch trong ranh giới. | Sprint Goal/flow rõ, ít chờ điều phối. |
-| Kiểm tra số giờ bận và story points. | Xem outcome, flow, chất lượng và năng lực học. | Hành vi không bị tối ưu lệch KPI. |
-| Tự duyệt mọi thay đổi kỹ thuật. | Định nghĩa tiêu chuẩn, reviewer đủ năng lực và ranh giới rủi ro. | Chất lượng giữ, số vòng chờ không cần thiết giảm. |
-| Đổi ưu tiên theo khách hàng có quyền lực. | Làm rõ nhu cầu qua Product Owner và Product Goal. | Backlog có thứ tự minh bạch. |
-| Che tin xấu để bảo vệ deadline. | Báo sớm bất định, đề xuất phạm vi/đường giải quyết. | Forecast đáng tin và thiệt hại được giảm sớm. |
-| Xem nhân sự là nguồn lực có thể đổi liên tục. | Phát triển đội đủ ổn định và năng lực liên chức năng. | Ít chuyển ngữ cảnh, chia sẻ tri thức tốt hơn. |
+| Assigning daily tickets per person. | Delegate Sprint planning to Developers within guardrails. | Clear Sprint Goal/flow, fewer coordination waits. |
+| Monitoring busy hours and story points. | Inspect outcomes, flow, quality, and learning capability. | Behavior not skewed toward gaming KPIs. |
+| Approving every technical edit personally. | Define standards, qualified reviewers, and risk boundaries. | Quality preserved; redundant wait loops shrink. |
+| Overriding priorities for powerful clients. | Channel demand via Product Owner and Product Goal. | Transparent, ordered backlog. |
+| Hiding bad news to protect deadlines. | Surface uncertainty early; propose scope/path options. | Trustworthy forecasts; early harm mitigation. |
+| Treating staff as swappable resources. | Build stable teams and cross-functional skills. | Less context switching, stronger knowledge sharing. |
 
-Không phải mọi chức năng cũ đều biến mất: trách nhiệm pháp lý, tuyển dụng, chuyên môn kỹ thuật, quản trị ngân sách và bảo vệ nhân viên vẫn cần người nắm. Chuyển đổi thực tế là **tái phân định công việc cần thiết**, không đổi tên rồi bỏ trống.
+Not every traditional duty vanishes: legal duties, hiring, technical mentorship, budget governance, and employee protection still need owners. Real transformation **reallocates necessary work** rather than renaming titles and leaving gaps.
 
-### 19.3. Huấn luyện theo tình huống quyết định thật
+### 19.3. Coach Using Real Decision Scenarios
 
-Một buổi đào tạo lý thuyết Scrum có thể chưa giúp nhà quản lý xử lý câu hỏi:
+A Scrum theory class rarely prepares managers for:
 
-> “Nếu Product Owner đẩy việc sửa lỗi lên trước feature hợp đồng đã cam kết, nhưng finance nói ngân sách chỉ dành cho feature, ai có quyền quyết?”
+> “If the Product Owner puts bug fixes ahead of a contracted feature, while finance says budget covers only the feature, who decides?”
 
-Một hoạt động thực hành tốt hơn:
+Better practice exercise:
 
-1. Dùng tình huống thật đã loại thông tin nhạy cảm.
-2. Phân loại: **incident, ưu tiên sản phẩm, phạm vi đầu tư hay rủi ro kỹ thuật**?
-3. Xác định **quyền quyết định và giới hạn**.
-4. Lập các lựa chọn, căn cứ giá trị/chi phí/rủi ro.
-5. Thử một đường quyết định ngắn hơn nếu chính sách cho phép.
-6. Theo dõi thời gian chờ và kết quả thay vì chỉ điểm danh đào tạo.
+1. Use an anonymized real scenario.
+2. Classify: **incident, product priority, investment scope, or technical risk**?
+3. Identify **decision rights and boundaries**.
+4. Frame options with value, cost, and risk rationale.
+5. Trial a shorter decision path if policy allows.
+6. Track wait times and outcomes instead of just training attendance.
 
-### 19.4. Những người không có chức danh Agile vẫn cần được hỗ trợ
+### 19.4. People Without “Agile Titles” Need Support Too
 
-Support, vận hành, bảo mật, kiến trúc, tài chính và HR thường gắn với **điều kiện để nhóm tạo giá trị**. Chuyển đổi Agile chỉ tập trung Developers/PO/SM dễ tạo xung đột khi các phòng ban còn lại không hiểu mục tiêu mới.
+Support, operations, security, architecture, finance, and HR shape **the conditions enabling teams to deliver value**. Transformations focused purely on Developers/PO/SM spark friction when adjacent groups never see the new goals.
 
-Hỗ trợ phù hợp có thể là:
+Appropriate support includes:
 
-- Cùng thiết kế quy trình release theo mức rủi ro với vận hành/bảo mật.
-- Mở kênh phản hồi khách hàng được bảo vệ từ support tới Product Owner.
-- Thay đổi lập ngân sách theo những mốc học có thể kiểm chứng.
-- Xây chương trình phát triển năng lực và hướng dẫn quản lý trung gian.
-- Giảm khoảng cách giữa thiết kế kiến trúc và việc tích hợp Increment nhỏ.
+- Co-designing risk-tiered release flows with operations and security.
+- Opening protected customer-feedback pipes from support to the Product Owner.
+- Shifting budgeting toward verifiable learning milestones.
+- Building skill programs and guidance for middle managers.
+- Closing gaps between architecture design and small Increment integration.
 
-**Lãnh đạo cần làm công việc kết nối hệ thống**, không coi bộ phận khác là “không Agile” rồi yêu cầu họ tự thích nghi không hỗ trợ.
+**Leaders must connect the whole system**, rather than branding other departments “not Agile” and expecting them to adapt unsupported.
 
-### 19.5. Công bằng trong chuyển đổi
+### 19.5. Fairness in Transformation
 
-Chuyển đổi có thể thay đổi cách đánh giá và quyền quyết định. Cần lưu ý:
+Change shifts appraisals and authority. Keep in mind:
 
-- Nói rõ mục tiêu, giới hạn và điều **không phải** mục tiêu (ví dụ không dùng Agile để tăng giờ làm).
-- Có cơ hội học và phản hồi cho những người chịu thay đổi.
-- Không chỉ mời người có chức vụ cao vào nơi quyết định; lắng nghe người trực tiếp làm việc.
-- Quy định rõ về quyền nhân sự và việc xử lý vi phạm.
-- Không công khai dữ liệu khảo sát nhạy cảm hoặc lời phản hồi có thể gây trả đũa.
-- Đánh giá tác động tới người có năng lực khác nhau, nhu cầu trợ năng, nhóm ở múi giờ khác và nhân viên hỗ trợ ngoài giờ.
+- State goals, limits, and **non-goals** (e.g., Agile will not be used to increase overtime).
+- Give affected people channels to learn and give input.
+- Do not invite only executives to design decisions; listen to practitioners.
+- Establish clear rules on HR rights and misconduct handling.
+- Never expose sensitive survey data or retaliatory feedback.
+- Assess impacts across differing capabilities, accessibility needs, remote time zones, and on-call staff.
 
-Sự tham gia có trách nhiệm khác việc đòi **mọi người hoàn toàn đồng ý trước mọi thay đổi**. Sponsor vẫn có thể phải ra quyết định khó và giải thích bằng chứng/đánh đổi minh bạch.
+Responsible participation does not mean **requiring unanimous consent for every change**. Sponsors may still make tough calls, explaining evidence and trade-offs openly.
 
-### 19.6. Nhận biết dấu hiệu “Agile fatigue”
+### 19.6. Spotting “Agile Fatigue”
 
-Nhóm có thể mệt mỏi khi:
+Teams burn out when:
 
-- Mỗi tháng lại dùng một framework mới.
-- Có nhiều biểu mẫu và cuộc họp tăng thêm, không giảm quy trình cũ.
-- Vẫn bị đánh giá theo KPI cũ nhưng phải báo thêm “Agile metrics”.
-- Liên tục tham gia workshop mà trở ngại về quyền, ngân sách không được giải quyết.
-- Chương trình thay đổi đánh giá người ta bằng mức độ tuân thủ thuật ngữ.
+- A new framework arrives every month.
+- New forms and ceremonies pile onto old processes without removing anything.
+- Old KPIs stay intact while “Agile metrics” get tacked on.
+- Workshops run endlessly while authority and budget impediments stay frozen.
+- Programs judge staff by jargon compliance.
 
-Một quyết định lãnh đạo có ích có thể là **dừng một nghi thức không tạo giá trị**, giữ một thí nghiệm nhỏ và dành thời gian tháo một điểm chặn có bằng chứng. **Đơn giản hóa có mục đích** quan trọng hơn thu thập thêm nghi thức.
+A helpful leadership move is **canceling one low-value meeting**, keeping one small experiment, and using leadership clout to remove one evidence-backed bottleneck. **Purposeful simplification** beats collecting ceremonies.
 
-## 20. Những phản mẫu khi bảo trợ và phân quyền chuyển đổi Agile
+## 20. Anti-Patterns in Sponsorship and Decision Rights
 
-| Phản mẫu | Dấu hiệu | Hệ quả | Điều chỉnh |
+| Anti-pattern | Symptom | Consequence | Correction |
 | --- | --- | --- | --- |
-| **Sponsor chỉ phát biểu khai mạc** | Sau kickoff, không ai xử lý ngân sách/phụ thuộc. | Quyền trên giấy, rào cản giữ nguyên. | Cam kết hành động cụ thể, owner và thời điểm xem lại. |
-| **Agile là dự án đổi tên vai trò** | Project Manager đổi thành Scrum Master nhưng vẫn giao task/duyệt mọi việc. | Không đổi cơ chế quyết định. | Kiểm tra trách nhiệm Scrum và quyền tổ chức thật. |
-| **Ủy quyền không có ranh giới** | Nhóm được nói “tự quyết” nhưng không rõ ngân sách, dữ liệu. | Thiếu trách nhiệm, rủi ro cao. | Decision charter và guardrails cụ thể. |
-| **Trao trách nhiệm mà không cấp quyền** | PO chịu outcome nhưng phải xin ba cấp duyệt thứ tự. | Chậm phản hồi, mơ hồ accountability. | Sponsor thống nhất quyền PO trong phạm vi được duyệt. |
-| **PO được gọi là CEO của sản phẩm** | PO tự phê duyệt chi phí vượt ngân sách, bỏ qua bảo mật. | Vượt quyền và rủi ro tổ chức. | Phân biệt quyền sản phẩm với đầu tư/rủi ro/pháp lý. |
-| **Lãnh đạo duyệt mọi PBI** | Quyết định nhỏ chờ cuộc họp quản lý hằng tuần. | Decision latency, WIP tăng. | Phân loại rủi ro và ủy quyền trong giới hạn. |
-| **Hội đồng PO** | Nhiều người bỏ phiếu thứ tự cho cùng một sản phẩm. | Không rõ trách nhiệm tối đa hóa giá trị. | Một PO theo Scrum, tham vấn đủ stakeholder. |
-| **Scrum Master làm “mini-manager”** | SM phân task, ép commitment, báo cáo cá nhân. | Mất tự quản, Scrum sai mục đích. | SM giúp Scrum và hiệu quả, không thay PO/Developers. |
-| **Quản lý trung gian bị gạt ra** | Không có ai chịu trách nhiệm đào tạo, nghề nghiệp, nguồn lực. | Kháng cự và trách nhiệm bỏ trống. | Làm rõ vai trò quản lý phát triển năng lực và rủi ro. |
-| **Nhóm tự quyết mọi thứ** | Team thay chuẩn quyền truy cập production tùy ý. | Rủi ro pháp lý và an toàn. | Guardrails, kiểm tra chuyên môn, thẩm quyền rõ. |
-| **Tăng tốc bằng bỏ kiểm thử** | “Agile không cần gate” nên bỏ test transaction. | Sự cố, mất niềm tin và rework. | Tối ưu kiểm soát theo rủi ro, giữ DoD và nghĩa vụ. |
-| **Sprint Review là cổng duyệt bắt buộc** | Increment Done vẫn chờ Review cuối Sprint mới phát hành. | Chậm feedback không có lý do kỹ thuật. | Review để kiểm tra/thích ứng; release theo điều kiện thực. |
-| **Mỗi team có backlog ưu tiên riêng cho một sản phẩm** | Ba team cùng làm tính năng khác nhau, không tích hợp. | Tối ưu cục bộ, giá trị đứt đoạn. | Product Goal, Product Backlog và PO chung khi dùng Scrum cùng sản phẩm. |
-| **Đổi toàn tổ chức một lần** | Tái cơ cấu, thay công cụ và ngân sách cùng một kỳ. | Rủi ro lớn, khó biết điều gì hiệu quả. | Chọn vấn đề và thử từng phạm vi có thể kiểm chứng. |
-| **Đào tạo thay đổi thay việc tháo chặn** | Nhân viên học Scrum nhiều lần, vẫn chờ môi trường test. | Mất niềm tin, lãng phí. | Kết hợp học với điều chỉnh quyền, công cụ và năng lực thật. |
-| **Agile maturity trở thành KPI cá nhân** | Mọi người chạy đủ họp để có điểm đẹp. | Game hóa số liệu, che vấn đề. | Đo outcome, flow, chất lượng và cải tiến hệ thống. |
-| **Suy nguyên nhân từ trước–sau** | Cycle time giảm rồi quy toàn bộ công lao cho coach/sponsor. | Mở rộng sai thực hành. | Nêu biến số nhiễu, số mẫu và kiểm chứng tiếp. |
-| **Bỏ qua incident vì đã khóa Sprint** | Lỗi dữ liệu chờ backlog refinement. | Thiệt hại cho khách. | Đường ứng cứu riêng, cập nhật năng lực/dự báo. |
-| **Chỉ sửa quy trình Developers** | Finance/HR/security/ops vẫn hoạt động với quyền mơ hồ. | Phụ thuộc liên chức năng không đổi. | Liên minh bảo trợ và thiết kế guardrails cùng các bên. |
-| **Nhiều cuộc họp để bù quyền không rõ** | Ai cũng tham dự để “cùng chịu trách nhiệm”, không ai chốt. | Chờ đồng thuận, giảm tập trung. | Người quyết định chính, tham vấn đúng người và decision log. |
-| **Giao quyền rồi rút khi có tin xấu** | PO tự ưu tiên được tới lúc một stakeholder phàn nàn. | Nhóm không còn tin vào ủy quyền. | Sponsor bảo vệ quyết định trong ranh giới, sửa chính sách minh bạch nếu cần. |
-| **Thưởng tốc độ, phạt nêu rủi ro** | Nhóm ngại báo lỗi vì sợ mất velocity. | Sự cố bị giấu và học chậm. | An toàn tâm lý đi cùng tiêu chuẩn nghề nghiệp. |
+| **Kickoff-only sponsor** | After launch, nobody fixes budgets or dependencies. | Authority on paper; blockers intact. | Commit concrete actions, owners, and review dates. |
+| **Title-swap Agile** | PM renamed Scrum Master yet keeps assigning tasks and approving everything. | Decision mechanics unchanged. | Verify Scrum accountabilities and actual org rights. |
+| **Unbounded delegation** | Teams told “decide everything” without budget or data limits. | Blurred accountability, high risk. | Explicit decision charter and guardrails. |
+| **Accountability without authority** | PO owns outcomes yet needs three sign-offs to reorder backlog. | Slow response, confused ownership. | Sponsor enforces PO ordering within approved bounds. |
+| **“PO as Product CEO”** | PO approves over-cap spending and bypasses security. | Overreach and enterprise risk. | Separate product rights from investment/risk/legal authority. |
+| **Leadership approves every PBI** | Small choices await weekly management boards. | High decision latency, rising WIP. | Tier risks and delegate within bounds. |
+| **PO committee** | Multiple managers vote on backlog order for one product. | No clear value owner. | One PO per Scrum, consulting stakeholders fully. |
+| **Scrum Master as mini-manager** | SM assigns tasks, forces commitments, reports individual progress. | Kills self-management; distorts Scrum. | SM serves Scrum effectiveness, never replaces PO/Developers. |
+| **Middle managers sidelined** | Nobody owns training, careers, or resource stability. | Resistance and dropped duties. | Clarify management role in capability and risk. |
+| **Teams decide everything** | Teams alter live access rules arbitrarily. | Legal and safety exposure. | Clear guardrails, expert checks, explicit authority. |
+| **Speed via skipping tests** | “Agile needs no gates,” dropping transaction tests. | Outages, lost trust, rework. | Risk-optimize controls; protect DoD and obligations. |
+| **Sprint Review as approval gate** | DoD Increments wait for Sprint end to ship. | Pointless feedback delays. | Review inspects and adapts; release on real readiness. |
+| **Each team keeps its own priority backlog for one product** | Three teams build unintegrated features. | Local optimization, fractured value. | Shared Product Goal, Product Backlog, PO for shared product. |
+| **Big-bang org change** | Restructuring, tools, and budgets changed simultaneously. | High risk; impossible to tell what worked. | Pick problems and trial verifiable scopes. |
+| **Training instead of unblocking** | Staff attend Scrum classes repeatedly while waiting on test environments. | Cynicism and waste. | Pair learning with real changes to rights, tools, capacity. |
+| **Agile maturity as personal KPI** | Staff run meetings purely to score green. | Metric gaming, hidden issues. | Measure outcomes, flow, quality, system improvements. |
+| **Causal claims from before/after** | Cycle time drops and all credit goes to coach/sponsor. | Scales flawed practices. | Disclose confounders, sample size, keep testing. |
+| **Ignoring incidents for locked Sprints** | Data bugs wait for refinement. | Harm to customers. | Dedicated incident path; update capacity/forecasts. |
+| **Fixing only Developer processes** | Finance/HR/security/ops keep ambiguous authority. | Cross-functional bottlenecks persist. | Build sponsorship coalition and joint guardrails. |
+| **Endless meetings compensating for unclear rights** | Everyone joins to “share accountability,” nobody decides. | Consensus delays, fragmented focus. | Primary decider, targeted consultation, decision log. |
+| **Granting authority then revoking on bad news** | PO orders freely until one stakeholder complains. | Teams lose trust in delegation. | Sponsor backs in-bounds choices; revises charters openly if flawed. |
+| **Rewarding speed, punishing risk reports** | Teams hide bugs to protect velocity. | Hidden outages and slow learning. | Pair psychological safety with professional standards. |
 
-### 20.1. Chỉ làm Scrum ở cấp nhóm là chưa đủ
+### 20.1. Team-Level Scrum Alone Is Not Enough
 
-Ba nhóm có thể tuân thủ từng sự kiện Scrum và tạo Sprint Backlog tốt nhưng **đường xin ngân sách để tạo môi trường test vẫn mất ba tháng**. Đó là trở ngại hệ thống cần người có thẩm quyền cấp tổ chức tháo.
+Three teams can follow every Scrum event and build solid Sprint Backlogs while **getting budget for a test environment still takes three months**. That is a systemic impediment requiring executive authority.
 
-**Câu hỏi đúng:** “Điều kiện nào bên ngoài Scrum Team đang làm họ không thể tạo Increment?” thay vì “Có thể yêu cầu các nhóm cam kết nhiều story points hơn không?”.
+**Right question:** “Which conditions outside the Scrum Team prevent creating an Increment?” rather than “Can we demand teams commit to more story points?”
 
-### 20.2. Chuyển sang microservices không tự trao quyền
+### 20.2. Microservices Do Not Automatically Grant Autonomy
 
-Một lãnh đạo muốn “độc lập hóa team” bằng việc chuyển tất cả thành microservices. Nhưng nếu hợp đồng dữ liệu, môi trường và quyền đầu tư vẫn tập trung một người, sự phụ thuộc còn nguyên, thậm chí tăng vì mạng, triển khai và transaction phân tán.
+An executive wants “independent teams” by splitting everything into microservices. Yet if data contracts, environments, and funding rights stay centralized under one gatekeeper, dependencies stay—and worsen via network, deployment, and distributed-transaction complexity.
 
-Cần xác định **cơ chế gây chờ** trước. Có thể thử modular monolith với ranh giới và ownership rõ, contract tests, khả năng triển khai từng lát cắt; chỉ chọn service riêng khi **nhu cầu độc lập và năng lực vận hành** đủ căn cứ.
+Diagnose **what causes waits** first. Consider a modular monolith with crisp boundaries, ownership, contract tests, and slice deployment; adopt separate services only when **independent deployment needs and operational maturity** justify the cost.
 
-### 20.3. Sự im lặng trong cuộc họp không chứng minh mọi người đã được trao quyền
+### 20.3. Silence in a Meeting Does Not Prove Empowerment
 
-Trong một cuộc họp có nhiều lãnh đạo, Developers không phản đối đề xuất “bỏ test retry để kịp demo”. Họ có thể không hiểu, hoặc sợ phản ứng khi nêu rủi ro.
+In a meeting with senior leaders, Developers stay quiet when someone proposes “skip retry tests to make the demo.” They may lack context or fear pushback when raising risks.
 
-Một cơ chế tốt cần **kênh nêu cảnh báo chất lượng có trách nhiệm**, hỏi ví dụ thật và tiêu chí an toàn. Không kết luận “mọi người đã đồng thuận” từ việc không ai phát biểu.
+Good governance maintains **responsible quality-escalation channels**, asking for concrete examples and safety criteria. Never equate silence with consensus.
 
-### 20.4. Chương trình chuyển đổi có thể cần dừng hoặc đổi hướng
+### 20.4. Transformation Programs Sometimes Need Pausing or Redirection
 
-Nếu sau một thời gian thử, chỉ số họp/đào tạo tăng nhưng outcome không cải thiện và nhân viên kiệt sức, **đó là bằng chứng phải kiểm tra lại chương trình**. Có thể giảm số sáng kiến, giữ những thay đổi giúp flow và chất lượng, dừng những việc chỉ tạo báo cáo.
+If training and meeting metrics climb while outcomes stall and burnout spreads, **that is evidence to re-examine the program**. Cut back initiatives, keep what demonstrably improves flow and quality, and stop pure reporting exercises.
 
-**Bản thân kế hoạch chuyển đổi cũng phải thích ứng**. Không dùng nhãn Agile để bảo vệ một kế hoạch chuyển đổi đã mất giá trị.
+**The transformation plan itself must adapt.** Never use the Agile label to defend a change program that stopped creating value.
 
-## 21. Bài tập tình huống: phân định quyền và hành động có trách nhiệm
+## 21. Case Scenarios: Clarifying Authority and Responsible Action
 
-### Tình huống A — Product Owner phải xin ba chữ ký để đổi PBI
+### Scenario A — Product Owner Needs Three Signatures to Reorder PBIs
 
-Một Product Owner phụ trách nền tảng đặt lịch. Trong Sprint Review, nhóm có bằng chứng khách không hiểu trạng thái Pending. PO muốn ưu tiên sửa trạng thái lên trước tính năng SMS trong phạm vi Product Goal và ngân sách đã được duyệt. Nhưng quy trình yêu cầu trưởng nhóm UI, trưởng nhóm backend và giám đốc dự án ký duyệt mỗi lần đổi thứ tự Product Backlog.
+A Product Owner oversees the booking platform. At Sprint Review, evidence shows customers misunderstand Pending status. The PO wants to move status fixes ahead of SMS within the approved Product Goal and budget. Yet company policy requires UI lead, backend lead, and project director signatures for every Product Backlog order change.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Quyết định nào đang bị chậm? Nó thuộc trách nhiệm nào trong Scrum?
-2. Lãnh đạo cần hỗ trợ bằng hành động gì ngoài lời tuyên bố “trao quyền”?
-3. Guardrails và loại quyết định nào vẫn cần leo thang?
-4. Nên đo thử thay đổi chính sách bằng tín hiệu nào?
+1. Which decision is delayed, and which Scrum accountability covers it?
+2. What must leadership do beyond announcing “empowerment”?
+3. Which guardrails and decision types still require escalation?
+4. Which signals should measure the policy trial?
 
-**Hướng giải:** Trong Scrum, PO chịu trách nhiệm thứ tự Product Backlog. Sponsor cần cùng các bên có thẩm quyền xác định ranh giới ủy quyền thật để PO không xin lại quyết định trong hạn mức. Vượt ngân sách, nghĩa vụ bảo mật/hợp đồng và rủi ro đặc biệt vẫn có đường quyết định riêng. Theo dõi decision latency, các lần xin lại vì mơ hồ, tác động flow/outcome và chất lượng, không chỉ tốc độ chốt.
+**Solution guide:** In Scrum, the PO owns Product Backlog ordering. The sponsor must align authorities on real delegation limits so the PO stops re-asking inside approved bounds. Budget overruns, security/contract obligations, and exceptional risks retain dedicated paths. Track decision latency, ambiguity loops, flow/outcome effects, and quality—not just approval speed.
 
-### Tình huống B — PO yêu cầu bỏ test chống trùng để đúng deadline
+### Scenario B — PO Demands Skipping Duplicate-Booking Tests for a Deadline
 
-Developers nhận thấy request gửi lại có thể tạo hai lịch Confirmed. Product Owner muốn ra mắt trước hội nghị khách hàng và yêu cầu bỏ một số kiểm thử tích hợp để kịp.
+Developers warn retries could create two Confirmed bookings. The Product Owner wants to launch before a customer conference and asks to skip integration tests to hit the date.
 
-**Câu hỏi:**
+**Questions:**
 
-1. PO có quyền quyết định tiêu chuẩn chất lượng như một lựa chọn ưu tiên không?
-2. Developers cần phản hồi và làm rõ điều gì?
-3. Có phương án giảm phạm vi hoặc thử nghiệm an toàn nào?
+1. Does the PO hold authority to lower quality standards as a priority choice?
+2. How should Developers respond and clarify trade-offs?
+3. What scope reduction or safe test options exist?
 
-**Hướng giải:** Product Owner quyết định giá trị và thứ tự, không có quyền yêu cầu Increment chưa đạt Definition of Done được tính Done. Developers phải giữ chất lượng, báo rủi ro có bằng chứng, cùng PO điều chỉnh phạm vi/forecast. Có thể trình bày prototype hoặc demo với dữ liệu giả và nói rõ chưa đủ điều kiện production; sửa bất biến, test cạnh tranh và chỉ phát hành khi điều kiện an toàn phù hợp được đáp ứng.
+**Solution guide:** The Product Owner owns value and priority, never authority to mark an Increment Done when it breaks the Definition of Done. Developers protect quality, present evidence-backed risk, and work with the PO to adjust scope/forecasts. They may show a prototype or synthetic-data demo clearly labeled non-production; fix invariants, run concurrency tests, and ship only once safety conditions hold.
 
-### Tình huống C — Scrum Master bị giao vai trò quản lý tiến độ cá nhân
+### Scenario C — Scrum Master Assigned Individual Progress Tracking
 
-Một giám đốc yêu cầu Scrum Master gửi bảng “ai đóng bao nhiêu ticket mỗi ngày” và nhắc từng Developer hoàn thành task, vì cho rằng Scrum Master là người quản lý nhóm trong Scrum.
+A director tells the Scrum Master to send daily reports on “how many tickets each Developer closed” and chase individuals on tasks, viewing the Scrum Master as the team's manager.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Vai trò Scrum Master đang bị hiểu sai như thế nào?
-2. Có thể giúp lãnh đạo có thông tin dự báo mà không vi mô hóa không?
-3. Ai điều chỉnh Sprint Backlog hằng ngày?
+1. How is the Scrum Master accountability misunderstood?
+2. How can leaders get forecast visibility without micromanagement?
+3. Who adapts the Sprint Backlog daily?
 
-**Hướng giải:** Scrum Master giúp thiết lập Scrum và tăng hiệu quả, không thay người giao task. Developers chịu trách nhiệm Sprint Backlog và điều chỉnh kế hoạch để đạt Sprint Goal. Có thể công khai Increment, Sprint Goal, impediments, WIP/flow, chất lượng và mức bất định cho stakeholder; không dùng số ticket mỗi người làm KPI đơn giản.
+**Solution guide:** The Scrum Master supports Scrum enactment and effectiveness, not task assignment. Developers own the Sprint Backlog and adapt daily toward the Sprint Goal. Provide stakeholders visibility on Increments, Sprint Goals, impediments, WIP/flow, quality, and forecast uncertainty rather than per-person ticket KPIs.
 
-### Tình huống D — Quản lý trung gian phản đối vì sợ bỏ trống trách nhiệm
+### Scenario D — Middle Manager Objects Over Orphaned Responsibilities
 
-Một engineering manager nói: “Nếu Developers tự quyết định cách làm và PO quyết định Product Backlog thì tôi còn chịu trách nhiệm gì? Ai đào tạo người mới và xử lý thiếu năng lực kiến trúc?”
+An engineering manager asks: “If Developers decide how to work and the PO owns the Product Backlog, what is left for me? Who mentors juniors and addresses architecture gaps?”
 
-**Câu hỏi:**
+**Questions:**
 
-1. Đây có thể là lo lắng hợp lý nào?
-2. Những việc cần tiếp tục có người chịu trách nhiệm?
-3. Một hành động cụ thể của sponsor là gì?
+1. What valid concerns are surfaced here?
+2. Which responsibilities still need clear owners?
+3. What concrete step should the sponsor take?
 
-**Hướng giải:** Cần phân định quyền nhân sự, năng lực, tiêu chuẩn, nguồn lực, coaching, môi trường và phụ thuộc liên đội. Manager có thể tập trung phát triển con người, chuẩn kiến trúc/đào tạo phù hợp và gỡ trở ngại hệ thống. Sponsor công khai vai trò mới và bảo đảm các trách nhiệm quan trọng không bị bỏ trống; không chỉ đổi tên/loại bỏ chức danh.
+**Solution guide:** Clarify accountability for staffing, capability, standards, resources, coaching, environments, and cross-team dependencies. Managers focus on people growth, engineering/training standards, and removing systemic blocks. The sponsor publishes updated role clarity so critical governance never gets orphaned instead of simply renaming or deleting titles.
 
-### Tình huống E — Incident xuất hiện giữa Sprint
+### Scenario E — Production Incident Strikes Mid-Sprint
 
-Giữa Sprint, production ghi nhận lịch Confirmed bị trùng. Kế hoạch ban đầu tập trung SMS và đổi giao diện. Quản lý dự án cấm bất kỳ ai đổi thứ tự vì “đã chốt commitment từ đầu Sprint”.
+Mid-Sprint, production logs duplicate Confirmed bookings. The Sprint plan focused on SMS and UI tweaks. A project manager forbids any priority shift because “Sprint commitment was locked.”
 
-**Câu hỏi:**
+**Questions:**
 
-1. Đường xử lý khẩn cần được kích hoạt ra sao?
-2. Sprint Goal, Product Backlog và năng lực nên được xem lại thế nào?
-3. Vì sao việc xử lý incident không phải bằng chứng nhóm “không Agile”?
+1. How should urgent incident response trigger?
+2. How should Sprint Goal, Product Backlog, and capacity be reviewed?
+3. Why is handling the incident not proof of “being un-Agile”?
 
-**Hướng giải:** Kích hoạt ứng cứu theo mức độ, giảm thiệt hại, đối soát và bảo vệ dữ liệu; không đợi refinement. PO và Developers trao đổi ảnh hưởng tới Product Goal/Sprint Goal và phạm vi có thể thương lượng; không hạ chất lượng. Thích ứng vì bằng chứng rủi ro mới **là trách nhiệm**, không phải thiếu kỷ luật.
+**Solution guide:** Trigger severity-based incident response, stop harm, reconcile, and protect data immediately—never wait for refinement. The PO and Developers evaluate impacts on the Product Goal / Sprint Goal and renegotiate scope without lowering quality. Adapting to new risk evidence **is responsible engineering**, not lack of discipline.
 
-### Tình huống F — Ba Product Owners cho một sản phẩm
+### Scenario F — Three Product Owners for One Product
 
-Ba team A/B/C cùng làm một ứng dụng đặt lịch. Mỗi team có “PO” độc lập tự quyết PBI quan trọng nhất. A chọn UI đổi lịch, B chọn refactor, C chọn SMS. Không có một Product Goal rõ.
+Teams A, B, and C build one booking application. Each team has an independent “PO” picking top PBIs: A picks rescheduling UI, B picks refactoring, C picks SMS. There is no shared Product Goal.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Đây có phải dấu hiệu vấn đề Scrum ở phạm vi sản phẩm không?
-2. Nếu đúng là một sản phẩm, cần chia sẻ điều gì?
-3. Nếu thực ra là ba sản phẩm khác nhau thì sao?
+1. Is this a product-level Scrum issue?
+2. If it is truly one product, what must be shared?
+3. What if they are actually three separate products?
 
-**Hướng giải:** Nếu cùng một sản phẩm sử dụng Scrum, các team nên có cùng Product Goal, Product Backlog và Product Owner, cùng định nghĩa/tuân thủ một DoD. Cần làm rõ ranh giới sản phẩm theo người dùng/giá trị, không theo team. Nếu là ba sản phẩm thực sự khác nhau, có thể có Product Goals/Backlogs/PO riêng và một cơ chế đầu tư liên sản phẩm.
+**Solution guide:** For one product using Scrum, teams share one Product Goal, Product Backlog, Product Owner, and Definition of Done. Define product boundaries by users/value, not org teams. If genuinely three distinct products, separate Product Goals/Backlogs/POs make sense alongside a portfolio investment mechanism.
 
-### Tình huống G — Lãnh đạo muốn bỏ mọi bước phê duyệt release
+### Scenario G — Leadership Wants to Eliminate All Release Approvals
 
-Một CEO đọc về Continuous Delivery và yêu cầu “từ nay mọi thay đổi được deploy tự động không qua kiểm soát”, kể cả migration dữ liệu nhạy cảm và quyền truy cập.
+A CEO reads about Continuous Delivery and orders: “From now on, deploy everything automatically with zero gates,” including sensitive data migrations and access changes.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Phần nào của mục tiêu release nhanh là hợp lý?
-2. Phần nào cần guardrail hoặc thẩm quyền chuyên môn?
-3. Một thử nghiệm nhỏ ít rủi ro có thể là gì?
+1. What part of the faster-release intent is sound?
+2. What still requires guardrails or specialist authority?
+3. What small, low-risk trial makes sense?
 
-**Hướng giải:** Mong muốn rút feedback cycle có giá trị, nhưng không thể bỏ nghĩa vụ an toàn. Phân loại thay đổi, tự động hóa bằng chứng kiểm tra, thí điểm luồng ít rủi ro trong chính sách đã duyệt; giữ review chuyên môn khi thay quyền, dữ liệu, transaction. Đo time-to-release, lỗi và khả năng phục hồi, không chỉ số lần deploy.
+**Solution guide:** Cutting feedback cycles is valuable, yet safety obligations cannot vanish. Classify changes by risk, automate verification evidence, and pilot low-risk paths within approved policy while keeping specialist review for permissions, data, and transactions. Track time-to-release, defects, and recovery—not just deployment counts.
 
-### Tình huống H — Sponsor vắng mặt sau kickoff
+### Scenario H — Absent Sponsor After Kickoff
 
-Lãnh đạo công bố “chuyển đổi Agile”, thuê huấn luyện Scrum và lập bảng maturity. Sau ba tháng, nhóm vẫn chờ quyền môi trường test, PO vẫn phải xin phê duyệt thứ tự, còn ngân sách CI bị từ chối.
+Leadership announces “Agile transformation,” hires Scrum trainers, and creates a maturity scorecard. Three months later, teams still wait on test environments, the PO needs sign-offs to reorder work, and CI budgets get rejected.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Có thể nói đây là sponsorship thực chất không?
-2. Hai việc sponsor có thể làm ngay theo thẩm quyền?
-3. Nên cập nhật cách đo chương trình thế nào?
+1. Is this real sponsorship?
+2. What two immediate actions can a sponsor take within their authority?
+3. How should program measurement shift?
 
-**Hướng giải:** Chưa có bằng chứng sponsorship thực chất. Sponsor cần xử lý điểm chặn có tác động rõ: ví dụ ủy quyền có giới hạn cho PO, điều chỉnh quyền test environment phù hợp và cấp nguồn lực cho CI/đào tạo. Xem outcome, blocked time, decision latency và chất lượng; không chỉ số khóa học/sự kiện đã tổ chức.
+**Solution guide:** No evidence of real sponsorship yet. The sponsor should clear concrete bottlenecks—such as bounded PO delegation, proper test-environment access policies, and funding CI/enablement. Track outcomes, blocked time, decision latency, and quality rather than training/event counts.
 
-### Tình huống I — Số liệu cải thiện nhưng phạm vi đo bị thay
+### Scenario I — Metrics Improve After Changing Measurement Boundaries
 
-Nhóm báo decision latency giảm từ 10 ngày còn 2 ngày. Khi kiểm tra, chỉ số cũ bắt đầu từ lúc yêu cầu xuất hiện, còn chỉ số mới bắt đầu **sau khi tất cả quản lý ký hồ sơ**.
+A team reports decision latency dropped from 10 days to 2 days. Inspection reveals the old metric started when a request appeared, while the new metric starts **after all managers sign the packet**.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Hai con số có so sánh trực tiếp được không?
-2. Đề xuất metric contract mới?
-3. Làm sao biết quá trình ủy quyền có giúp khách nhận giá trị sớm hơn?
+1. Are the two numbers comparable?
+2. What metric contract should replace them?
+3. How do we tell whether delegation actually speeds up customer value?
 
-**Hướng giải:** Không, vì điểm bắt đầu đã thay. Cần đo cùng ranh giới, phân loại quyết định, vòng duyệt cần/không cần, thời gian tới tác động thực thi. Đối chiếu cycle time end-to-end, Increment, chất lượng và outcome theo mục tiêu; không kết luận chỉ từ latency.
+**Solution guide:** No—the start boundary moved. Measure consistently across start/finish boundaries, decision types, needed vs. redundant approvals, and time to actual execution impact. Cross-check end-to-end cycle time, Increments, quality, and goal outcomes rather than isolated latency numbers.
 
-### Tình huống J — Người có quyền kỹ thuật và PO bất đồng
+### Scenario J — Technical Authority and PO Disagree
 
-Product Owner muốn thiết kế một nút “Đã xác nhận” ngay sau client gửi request để tăng tỷ lệ hoàn tất tác vụ. Developers và vận hành chỉ ra API đối tác có thể timeout sau khi tiếp nhận nhưng chưa xác nhận kết quả.
+The Product Owner wants a “Confirmed” button immediately on client submit to lift completion rates. Developers and operations warn the partner API can timeout after intake without confirming outcome.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Đây là xung đột giá trị hay tính đúng đắn nghiệp vụ?
-2. Ai cần cung cấp bằng chứng và quyết định phần nào?
-3. Làm sao tránh cuộc họp đồng thuận kéo dài vô hạn?
+1. Is this a value conflict or a business-correctness constraint?
+2. Who provides evidence and decides which parts?
+3. How do we prevent endless “consensus” meetings?
 
-**Hướng giải:** Giá trị sản phẩm cần trải nghiệm rõ, nhưng trạng thái không được sai. PO làm rõ outcome và ưu tiên; Developers/chuyên gia miền/đối tác làm rõ semantics, thiết kế, test và rủi ro. Chốt cách biểu diễn Pending/Unknown và tra cứu có thẩm quyền; khi vượt ranh giới cần người có quyền chuyên môn, decision log và mốc kiểm tra.
+**Solution guide:** Value needs clarity, yet system state must never lie. The PO clarifies outcomes and priorities; Developers, domain experts, and partner specs establish state semantics, design, tests, and risks. Agree on representing Pending/Unknown states and authoritative lookups; escalate out-of-bounds conflicts to proper authorities, recording decisions and review dates.
 
-### Tình huống K — Một nút thắt nhân sự kéo dài
+### Scenario K — Long-Running Single-Person Bottleneck
 
-Một chuyên gia duy nhất được duyệt mọi schema changes, thường mất bốn ngày mỗi yêu cầu. CEO đề xuất bỏ review schema để đạt mục tiêu “deploy hằng ngày”.
+One specialist approves every schema change, averaging four days per request. The CEO proposes dropping schema reviews entirely to reach “daily deploys.”
 
-**Câu hỏi:**
+**Questions:**
 
-1. Cần phân biệt hai loại chờ đợi nào?
-2. Có thể giảm nút thắt mà không bỏ tính đúng đắn không?
-3. Cần nhà bảo trợ hỗ trợ điều gì?
+1. Which two kinds of waiting must be separated?
+2. How can the bottleneck shrink without sacrificing correctness?
+3. What support must the sponsor provide?
 
-**Hướng giải:** Một phần review có thể quan trọng để bảo vệ dữ liệu; phần chờ người độc quyền không tạo thêm bằng chứng có thể cải tiến. Chuẩn migration, contract tests, kiểm tra tự động, reviewer dự phòng có chuyên môn và quyền được ủy quyền theo mức rủi ro. Sponsor bảo đảm năng lực/tiêu chuẩn/ủy quyền, đo thời gian chờ cùng lỗi schema.
+**Solution guide:** Part of review protects data integrity; idle waiting on a single bottleneck adds no evidence and can be fixed. Standardize migrations, contract tests, automated checks, qualified backup reviewers, and risk-tiered delegation. Sponsors fund capability/standards/delegation and track wait times alongside schema defects.
 
-### Tình huống L — Chuyển đổi khiến quản lý ép làm thêm giờ
+### Scenario L — Transformation Triggers Overtime Pressure
 
-Sau khi chuyển sang Sprint hai tuần, các nhóm phải vừa thực hiện feature cũ, vừa tham gia thêm workshop và chuẩn hóa công cụ. Chỉ số bận rộn tăng, nghỉ phép giảm và chất lượng bắt đầu xấu đi.
+After adopting two-week Sprints, teams must deliver old feature commitments while attending workshops and standardizing tools. Utilization climbs, leave drops, and quality degrades.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Đây có phải bằng chứng tổ chức “chưa đủ kỷ luật Agile” không?
-2. Lãnh đạo có thể thay đổi điều kiện nào?
-3. Tín hiệu nào giúp kiểm tra cải tiến mà không biến thành theo dõi cá nhân?
+1. Does this prove the organization “lacks Agile discipline”?
+2. Which conditions can leadership change?
+3. Which signals track improvement without becoming personal surveillance?
 
-**Hướng giải:** Có thể là overload do chương trình thay đổi không dự trù năng lực. Sponsor cần ưu tiên bớt sáng kiến, gỡ cuộc họp trùng, dành thời gian học, xem WIP và sự cố. Theo dõi cycle time, lỗi, blocked và phản hồi về nhịp bền vững ở mức phù hợp, không ép velocity cá nhân.
+**Solution guide:** This reflects overload from launching change without reserving capacity. Sponsors must trim initiatives, cut duplicate meetings, protect learning time, and watch WIP and incidents. Track cycle time, defects, blockers, and sustainable-pace feedback at system level—never individual velocity quotas.
 
-### Tình huống M — Một quyết định ngân sách bị ngụy trang thành quyết định backlog
+### Scenario M — Budget Decision Disguised as a Backlog Decision
 
-PO muốn mua một dịch vụ đối soát mới vượt hạn mức ngân sách. Họ nói: “Theo Scrum, PO tối đa hóa giá trị nên tôi có quyền ký mọi hợp đồng phục vụ sản phẩm.”
+A PO wants to buy a new reconciliation service over budget caps, arguing: “Per Scrum, the PO maximizes value, so I can sign any product-serving vendor contract.”
 
-**Câu hỏi:**
+**Questions:**
 
-1. Quyền PO và quyền đầu tư khác nhau ở đâu?
-2. PO cần chuẩn bị thông tin gì cho người có thẩm quyền?
-3. Có thể thử giảm bất định trước khi ký hợp đồng lớn không?
+1. How do PO authority and investment authority differ?
+2. What evidence should the PO present to budget owners?
+3. Can uncertainty be reduced before signing a large contract?
 
-**Hướng giải:** Trách nhiệm Product Backlog không mặc định cấp quyền mua sắm vượt hạn mức. PO đưa giá trị/rủi ro, chi phí trì hoãn, lựa chọn, giới hạn và kết quả dự kiến tới người có quyền đầu tư. Có thể thử sandbox, proof-of-concept hoặc khảo sát có timebox trong phạm vi cho phép, rồi quyết định sau.
+**Solution guide:** Product Backlog accountability does not grant unlimited procurement rights. The PO brings value/risk analysis, cost of delay, options, limits, and expected outcomes to investment authorities. Use timeboxed sandboxes, proofs-of-concept, or research within permitted limits first, then decide.
 
-### Tình huống N — Tính toán và diễn giải tỷ lệ cải thiện
+### Scenario N — Calculating and Interpreting Improvement Ratios
 
-Trong một pilot giả định, thời gian chờ ưu tiên trung vị giảm từ **6 ngày** xuống **1,5 ngày**; cycle time của các PBI hoàn tất giảm từ **12 ngày** xuống **9 ngày**. Số PBI đủ điều kiện đo là 10 trước và 11 sau.
+In a hypothetical pilot, median priority wait drops from **6 days** to **1.5 days**; completed PBI cycle time drops from **12 days** to **9 days**. Eligible PBIs measured: 10 before and 11 after.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Thời gian chờ ưu tiên giảm bao nhiêu phần trăm?
-2. Cycle time giảm bao nhiêu phần trăm?
-3. Vì sao không thể nói “ủy quyền làm năng suất tăng 75%”?
+1. What is the percentage drop in priority wait time?
+2. What is the percentage drop in cycle time?
+3. Why is it invalid to say “delegation raised productivity 75%”?
 
-**Đáp án:** (1) \((6-1{,}5)/6\times100\%=75\%\); (2) \((12-9)/12\times100\%=25\%\); (3) đó là mức giảm **trung vị hai chỉ số thời gian**, không phải đo năng suất; mẫu nhỏ, loại việc và biến số khác có thể thay đổi, không chứng minh nhân quả hoặc outcome. Cần xem bảo vệ chất lượng, khối lượng công việc, phân bố và phản hồi.
+**Answers:** (1) \((6-1.5)/6\times100\%=75\%\); (2) \((12-9)/12\times100\%=25\%\); (3) those are drops in **two median duration metrics**, not productivity measures; small samples, work mix, and other factors may have shifted without proving causation or outcomes. Inspect quality protection, volume, distributions, and feedback.
 
-### Tình huống O — Quyền chốt rõ nhưng thiếu tham vấn
+### Scenario O — Clear Final Decider, Missing Consultation
 
-Để rút thời gian, tổ chức đặt người duyệt duy nhất cho các thay đổi liên quan dữ liệu khách nhưng không yêu cầu lấy ý kiến nhóm vận hành hay pháp lý. Quyết định nhanh hơn nhưng nhiều lần phải sửa lại vì nghĩa vụ bị bỏ sót.
+To move faster, the company picks a single approver for customer-data changes without consulting operations or legal. Decisions accelerate, yet multiple reversals happen because obligations were missed.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Thiếu điều gì ngoài một người có quyền chốt?
-2. Tham vấn và phê duyệt khác nhau thế nào?
-3. Có thể cải tiến gì trước khi rút thêm thời gian?
+1. What was missing besides a single decider?
+2. How do consultation and approval differ?
+3. What must improve before cutting decision time further?
 
-**Hướng giải:** Cần quy định thông tin/bằng chứng bắt buộc và chuyên gia phải tham gia **đúng loại quyết định**. Tham vấn cung cấp căn cứ, phê duyệt gắn quyền chốt/chặn theo chính sách. Dùng tiêu chuẩn, checklist rủi ro và liên hệ sớm, đo cả quyết định phải sửa lại, không chỉ latency.
+**Solution guide:** Define required evidence and mandatory domain input for **each decision class**. Consultation supplies evidence; approval exercises policy-backed sign-off/blocking rights. Use standards, risk checklists, and early engagement; track decision rework alongside latency.
 
-### Tình huống P — Kháng cự sau thay đổi quyền hạn
+### Scenario P — Resistance After Authority Shifts
 
-Một quản lý trước đây duyệt từng backlog item. Sau khi PO được ủy quyền, họ âm thầm yêu cầu Developers báo riêng kế hoạch để điều chỉnh qua kênh khác. PO không biết vì sao thứ tự thay đổi.
+A manager previously approved every backlog item. After PO delegation takes effect, the manager quietly asks Developers for private plan updates and redirects tasks off-channel. The PO does not know why priorities keep shifting.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Đây là vấn đề cơ chế nào?
-2. Sponsor cần hành động thế nào mà không biến thành phê bình cá nhân công khai?
-3. Làm sao kiểm tra ranh giới mới đã được tuân thủ?
+1. What governance breakdown is occurring?
+2. How should the sponsor intervene without turning it into public personal shaming?
+3. How do we verify new boundaries actually hold?
 
-**Hướng giải:** Quyền trên giấy chưa đi vào thực tế, tạo “shadow approval”. Sponsor làm rõ thẩm quyền và phản ánh mối quan ngại về ngân sách/rủi ro của manager; nếu có thiếu sót trong charter thì sửa công khai. Dùng decision log, trao đổi trực tiếp, theo dõi những lần ưu tiên bị đổi ngoài đường quyết định và tác động tới flow; không tạo môi trường trừng phạt người nêu vấn đề.
+**Solution guide:** Paper delegation has given way to “shadow approval.” The sponsor reinforces authority boundaries while addressing the manager's underlying budget/risk concerns—updating the charter openly if real gaps exist. Use decision logs, direct coaching, and track out-of-band priority overrides and flow impact without creating retaliatory surveillance.
 
-## 22. Lộ trình chuẩn bị sự hỗ trợ và quyền quyết định theo từng giai đoạn
+## 22. Phased Roadmap for Building Leadership Support and Decision Rights
 
-Một chương trình chuyển đổi không cần bắt đầu bằng **tái cơ cấu toàn công ty**. Có thể đi từ **thống nhất vấn đề → thử thay đổi chính sách trong phạm vi nhỏ → học và mở rộng có điều kiện**. Những khoảng thời gian dưới đây là **gợi ý nhịp làm việc**, không phải mẫu 30–60–90 ngày bắt buộc.
+Transformation need not start with a **company-wide reorg**. Move from **aligning on the problem → trialing scoped policy shifts → learning and expanding conditionally**. Timeframes below are **illustrative cadence suggestions**, not rigid 30–60–90-day rules.
 
-### 22.1. Giai đoạn A — Hiểu mục tiêu và quyền hiện có
+### 22.1. Phase A — Understand Goals and Current Authority
 
-**Mục đích:** Không thay đổi một quyền nào khi chưa hiểu quyết định nào đang thật sự bị chặn và những kiểm soát nào là cần thiết.
+**Purpose:** Change no rights until you know which decisions actually stall and which controls are essential.
 
-Hoạt động:
+Activities:
 
-1. Ghi rõ **vấn đề sản phẩm/flow**: ví dụ phản hồi khách phải chờ phê duyệt nhiều ngày.
-2. Xác định **Product Goal, ranh giới sản phẩm và nhóm liên quan**.
-3. Lần theo hai hoặc ba **quyết định thật** từ đề xuất tới người chốt/thi hành.
-4. Phân loại các điểm chờ: thiếu dữ liệu, phụ thuộc kỹ thuật, quyền mơ hồ, kiểm soát bắt buộc hoặc chờ năng lực.
-5. Xác định **nhà bảo trợ, PO, Developers, quản lý trung gian, tài chính, bảo mật, vận hành** cần tham gia.
-6. Thu baseline về **decision latency, blocked, cycle time, chất lượng và outcome** với ranh giới rõ.
-7. Kiểm tra chính sách hiện hành: điều gì **không thể đổi** nếu chưa có thẩm quyền hoặc nghĩa vụ pháp lý?
+1. State the **product/flow problem**: e.g., customer feedback waits days for sign-off.
+2. Clarify **Product Goal, product boundaries, and involved groups**.
+3. Trace two or three **real decisions** from proposal to sign-off and execution.
+4. Classify waits: missing data, technical dependencies, unclear authority, mandatory controls, or capacity waits.
+5. Identify **sponsor, PO, Developers, middle managers, finance, security, operations** needed.
+6. Capture baselines for **decision latency, blockers, cycle time, quality, and outcomes** with crisp boundaries.
+7. Audit active policies: what **cannot change** without legal/executive authority?
 
-**Đầu ra nên có:** Một phát biểu vấn đề, bản đồ quyết định, vài bằng chứng, danh sách rủi ro và người có thể sửa điều kiện hệ thống.
+**Expected outputs:** Problem statement, decision map, concrete evidence, risk list, and named owners able to adjust systemic conditions.
 
-**Chưa nên làm:** Công bố “từ nay team được làm mọi thứ” hoặc bắt tất cả team đổi công cụ khi chưa biết vấn đề.
+**Avoid yet:** Announcing “teams can do whatever they want now” or forcing company-wide tool swaps before understanding the problem.
 
-### 22.2. Giai đoạn B — Thiết kế quyền và thử trong phạm vi rõ
+### 22.2. Phase B — Design Authority and Trial in Clear Scope
 
-**Mục đích:** Kiểm tra một giả thuyết thay đổi có thể giúp cải thiện kết quả.
+**Purpose:** Test a change hypothesis likely to improve outcomes.
 
-Hoạt động:
+Activities:
 
-1. Chọn **loại quyết định** cụ thể để ủy quyền, chẳng hạn thay thứ tự PBI trong ngân sách/Product Goal đã duyệt.
-2. Viết **decision charter**: người chốt, người thực thi, người tham vấn, giới hạn, điều kiện vượt quyền.
-3. Đồng thiết kế **guardrails** với người chịu trách nhiệm rủi ro.
-4. Xác định **điểm dừng, đường ứng cứu, cách giải quyết bất đồng**.
-5. Chuẩn bị **năng lực kỹ thuật và con người** để quyền không chỉ nằm trên giấy.
-6. Chọn một sản phẩm hoặc một loại quyết định có **đủ tình huống phát sinh để học**, không thử quá hẹp đến mức không có dữ liệu.
-7. Công bố mục tiêu, điều **đã và chưa được ủy quyền**, nơi ghi phản hồi.
-8. Đo theo metric contract, ghi cả trường hợp không đạt hoặc phải quay lại chính sách cũ.
+1. Pick a specific **decision class** to delegate, such as PBI reordering inside approved Product Goal and budget.
+2. Draft a **decision charter**: decider, executors, consulted roles, limits, escalation triggers.
+3. Co-design **guardrails** with risk owners.
+4. Define **stop conditions, incident path, and conflict resolution**.
+5. Prepare **technical and people capability** so authority is not merely on paper.
+6. Pick a product or decision scope generating **enough cases to learn**, not so narrow zero data appears.
+7. Publish goals, **what is and is not delegated**, and feedback channels.
+8. Measure per metric contracts, including misses or policy rollbacks.
 
-**Đầu ra nên có:** Một charter được người có thẩm quyền thực sự chấp thuận, kế hoạch thử nhỏ, nguồn lực và điều kiện đo.
+**Expected outputs:** Charter endorsed by real authorities, small trial plan, allocated resources, and measurement setup.
 
-**Chưa nên làm:** Gộp việc đổi cơ cấu, HR, ngân sách, công cụ, Sprint length, CI và toàn bộ release policy vào một thử nghiệm duy nhất rồi tìm một nguyên nhân cho kết quả.
+**Avoid yet:** Bundling org structure, HR, budgets, tools, Sprint lengths, CI, and full release policy into one giant test and attributing outcomes to a single cause.
 
-### 22.3. Giai đoạn C — Học, điều chỉnh và quyết định mở rộng
+### 22.3. Phase C — Learn, Adjust, and Decide Scaling
 
-**Mục đích:** Kiểm tra xem quyết định nhanh hơn có tạo **giá trị và chất lượng bền vững** không.
+**Purpose:** Verify whether faster decisions deliver **sustained value and quality**.
 
-Hoạt động:
+Activities:
 
-1. So kết quả với **dự đoán ban đầu**, không chỉ với cảm giác tích cực.
-2. Xem decision latency, các lần xin lại, blocked time và **cycle time end-to-end**.
-3. Xem **guardrails**: bảo mật, dữ liệu, độ tin cậy, chi phí, tải công việc.
-4. Hỏi PO, Developers, managers và những người có quyền kiểm soát về những quyết định **vẫn mơ hồ**.
-5. Chỉnh charter khi xuất hiện trường hợp mới, công khai người chốt và lý do.
-6. Quyết định **giữ, sửa, mở rộng từng bước hoặc dừng**.
-7. Nếu mở rộng, kiểm tra **sản phẩm mới có ranh giới/rủi ro khác** không.
-8. Đưa bài học vào cách cấp năng lực, huấn luyện, workflow và đánh giá kết quả.
+1. Compare results against **initial predictions**, not just positive feelings.
+2. Review decision latency, re-approval loops, blocked time, and **end-to-end cycle time**.
+3. Inspect **guardrails**: security, data, reliability, cost, workload.
+4. Interview PO, Developers, managers, and control owners on decisions that **remain murky**.
+5. Revise the charter as new edge cases appear, publishing owners and rationale.
+6. Decide to **keep, adjust, expand incrementally, or stop**.
+7. Before scaling, check whether **the next product differs in boundaries or risk**.
+8. Fold lessons into capability funding, training, workflows, and outcome reviews.
 
-**Đầu ra nên có:** Quyết định có căn cứ về lần thử, phiên bản charter mới nếu cần và vấn đề tiếp theo đáng cải tiến.
+**Expected outputs:** Evidence-backed post-trial decision, updated charter if needed, and next worthy improvement target.
 
-### 22.4. Bảng tổng hợp giai đoạn
+### 22.4. Phase Summary Table
 
-| Giai đoạn | Câu hỏi then chốt | Sponsor đóng góp | Nhóm và PO đóng góp | Bằng chứng hoàn tất |
+| Phase | Key question | Sponsor contribution | Team & PO contribution | Completion evidence |
 | --- | --- | --- | --- | --- |
-| **Hiểu** | Điều gì đang ngăn giao giá trị? | Cho phép nhìn thẳng vấn đề, mở quyền tiếp cận dữ liệu/chính sách. | Vẽ dòng thực, nêu rủi ro và ranh giới Product Goal. | Phát biểu vấn đề, baseline và bản đồ thẩm quyền. |
-| **Thử** | Quyền nào có thể chuyển gần công việc hơn? | Phê duyệt ranh giới, cấp năng lực, bảo vệ sự ủy quyền. | Thực thi trong guardrails, ghi kết quả và điều còn thiếu. | Charter, thử nghiệm và dữ liệu hợp lệ. |
-| **Học** | Kết quả/thiệt hại thay đổi ra sao? | Chọn giữ/sửa/dừng/mở rộng, xử lý trở ngại mới. | Đánh giá flow, quality, outcome và feedback. | Quyết định sau thử, bài học và kế hoạch tiếp. |
+| **Understand** | What blocks value delivery? | Enable candid inspection; open policy/data access. | Map real flow, risks, Product Goal bounds. | Problem statement, baseline, authority map. |
+| **Trial** | Which rights can move closer to work? | Approve bounds, fund enablement, protect delegation. | Execute inside guardrails; log results and gaps. | Charter, trial execution, valid data. |
+| **Learn** | How did results and harm shift? | Decide keep/adjust/stop/scale; clear new obstacles. | Evaluate flow, quality, outcomes, feedback. | Post-trial decision, lessons, next plan. |
 
-### 22.5. Năm điều kiện trước khi gọi là “sẵn sàng thử”
+### 22.5. Five Conditions Before Calling a Trial “Ready”
 
-- **Có mục tiêu rõ:** Tại sao phải thay quyền quyết định này?
-- **Có thẩm quyền thật:** Ai có quyền cấp ủy quyền và ai chấp nhận thay đổi?
-- **Có năng lực:** Nhóm có kỹ năng, thời gian, môi trường và hỗ trợ cần thiết?
-- **Có guardrails:** Ngân sách, chất lượng, dữ liệu, bảo mật, ứng cứu và dừng thử?
-- **Có phép đo và điểm xem lại:** Biết điều gì tạo giá trị và điều gì khiến phải sửa?
+- **Clear purpose:** Why change these decision rights?
+- **Real authority:** Who grants delegation and accepts policy shifts?
+- **Capability:** Does the team have skills, time, environments, and support?
+- **Guardrails:** Budget, quality, data, security, incident response, and stop rules?
+- **Measurement and review:** How will we tell value from harm?
 
-Nếu thiếu một điều kiện quan trọng, thay vì hủy cả chương trình, có thể chọn **bước chuẩn bị nhỏ** để làm rõ hoặc tạo điều kiện đó.
+If a key condition is missing, rather than scrapping the program, run a **small enabling step** to establish that prerequisite first.
 
-## 23. Workshop 90–120 phút: chuẩn bị quyết định và bảo trợ chuyển đổi
+## 23. 90–120 Minute Workshop: Preparing Decisions and Transformation Sponsorship
 
-### 23.1. Bối cảnh workshop
+### 23.1. Workshop Context
 
-Một công ty xây nền tảng đặt lịch tư vấn. Sponsor nói cần chuyển đổi Agile để phát hành thường xuyên hơn. Hiện có ba Scrum Teams A/B/C:
+A company builds a consultation-booking platform. The sponsor wants Agile transformation to release more often. Three Scrum Teams (A/B/C) exist:
 
-- Product Owner muốn ưu tiên sửa lỗi trạng thái Pending sau phản hồi người dùng.
-- Ba trưởng bộ phận có quyền ký duyệt thứ tự Product Backlog.
-- Developers không tự cấp được môi trường test dù có thể thiết kế kiểm soát phù hợp.
-- Bộ phận bảo mật lo thay transaction và dữ liệu cá nhân bị triển khai thiếu kiểm tra.
-- Vận hành đang chịu trách nhiệm incident, release và các rủi ro sau giao.
-- Một engineering manager sợ trách nhiệm phát triển nhân sự bị bỏ trống.
-- CEO muốn “mọi team self-organize từ đầu tháng sau”.
+- The Product Owner wants to prioritize fixing Pending status after user feedback.
+- Three department heads currently hold sign-off power over Product Backlog order.
+- Developers cannot provision test environments despite being able to design safe controls.
+- Security worries transaction and personal-data edits might ship under-tested.
+- Operations owns incidents, releases, and post-delivery risk.
+- An engineering manager fears people-development duties will be abandoned.
+- The CEO wants “every team self-organizing starting next month.”
 
-**Nhiệm vụ:** Xây một kế hoạch **sponsor action + decision charter + thử nghiệm có guardrails** để hệ thống học và giao giá trị tốt hơn, không chỉ đổi khẩu hiệu.
+**Task:** Build a **sponsor action + decision charter + bounded experiment** plan that genuinely improves learning and value delivery rather than trading slogans.
 
-### 23.2. Các vòng làm việc
+### 23.2. Working Rounds
 
-| Thời gian | Hoạt động | Đầu ra |
+| Time | Activity | Output |
 | --- | --- | --- |
-| **0–10 phút** | Thống nhất Product Goal và vấn đề hiện tại; nêu những rủi ro cần xử lý ngay. | Vấn đề, outcome và đường ứng cứu tách riêng. |
-| **10–25 phút** | Vẽ dòng một quyết định thật: từ phản hồi khách tới quyết định sửa/phát hành. | Decision flow và điểm chờ. |
-| **25–40 phút** | Phân loại loại quyết định và người có quyền hiện tại. | Ma trận hiện trạng, chỗ chồng chéo/bỏ trống. |
-| **40–55 phút** | Thiết kế decision charter trong một phạm vi nhỏ. | Người chốt, tham vấn, thực thi, guardrails, escalation. |
-| **55–70 phút** | Chọn hành động bảo trợ: ngân sách, môi trường, kỹ năng, ranh giới backlog. | Ba việc sponsor thực sự có thể làm. |
-| **70–85 phút** | Viết giả thuyết thử và metric contract. | Baseline, chỉ số chính, chất lượng, điều kiện dừng. |
-| **85–100 phút** | Mô phỏng một thay đổi/rủi ro bất ngờ. | Quyết định điều chỉnh, cách thông báo đánh đổi. |
-| **100–120 phút (nếu có)** | Phản biện chéo và chốt điểm xem lại. | Kế hoạch khả thi, trách nhiệm và ngày/điều kiện đánh giá. |
+| **0–10 min** | Align on Product Goal and current problems; separate urgent risks needing immediate action. | Problem, outcomes, separate incident path. |
+| **10–25 min** | Trace one real decision from user feedback to fix/release decision. | Decision flow and wait points. |
+| **25–40 min** | Classify decision types and current authorities. | Current-state matrix showing overlaps/gaps. |
+| **40–55 min** | Design a scoped decision charter. | Deciders, consulted, executors, guardrails, escalation. |
+| **55–70 min** | Select sponsor actions: budget, environments, skills, backlog bounds. | Three concrete actions the sponsor can execute. |
+| **70–85 min** | Write testable hypothesis and metric contract. | Baseline, primary signals, quality, stop criteria. |
+| **85–100 min** | Simulate an unexpected change/risk card. | Adjustment decision and trade-off communication. |
+| **100–120 min (optional)** | Cross-critique and set review gates. | Feasible plan, accountabilities, review trigger. |
 
-Đây là **khung thực hành minh họa**. Nếu đang có sự cố production gây hại, đường ứng cứu **không được chờ workshop kết thúc**.
+This is an **illustrative workshop structure**. If an active production incident is causing harm, incident response **must never wait for the workshop to end**.
 
-### 23.3. Mẫu bảng decision charter trong workshop
+### 23.3. Workshop Decision Charter Matrix Sample
 
-| Quyết định cần thực hiện | Người chốt trong phạm vi thử | Người tham vấn | Giới hạn/điểm leo thang | Bằng chứng và trạng thái |
+| Decision needed | Final decider in trial | Consulted | Limits / escalation point | Evidence and status |
 | --- | --- | --- | --- | --- |
-| Đổi thứ tự PBI Pending so với SMS | Product Owner | Developers, support, stakeholder | Trong Product Goal và ngân sách đã duyệt; nếu vượt thì cấp đầu tư. | Phản hồi khách, tác động và decision log. |
-| Chọn giải pháp chống retry tạo trùng | Developers và người có trách nhiệm kỹ thuật theo chuẩn | Chuyên gia miền, bảo mật, vận hành | Không vi phạm DoD, quyền dữ liệu, transaction. | Test và kiểm chứng bất biến. |
-| Cho phép tạo dữ liệu test trong sandbox | Người có quyền môi trường chấp thuận chính sách tự phục vụ; nhóm áp dụng sau đó | QA, security, ops | Không dùng dữ liệu production, giữ log và hạn mức. | Chính sách mới, blocked time và sự cố test. |
-| Điều chỉnh ngân sách vượt ngưỡng | Người có thẩm quyền đầu tư | PO, tài chính, engineering | Giới hạn tài chính/hợp đồng. | Hồ sơ lựa chọn và chi phí. |
-| Dừng rollout khi tạo trùng | Người được ủy quyền incident/release | Developers, support, security khi cần | Mức sự cố kích hoạt hành động ngay. | Incident log và khắc phục. |
+| Reorder Pending PBI ahead of SMS | Product Owner | Developers, support, stakeholders | Inside approved Product Goal and budget; overages go to investment tier. | Customer feedback, impact, decision log. |
+| Pick anti-duplicate retry fix | Developers and technical authorities per standard | Domain, security, operations | Never break DoD, data permissions, transactions. | Tests and invariant checks. |
+| Self-provision sandbox test data | Environment owner approves self-service policy; team applies thereafter | QA, security, ops | Synthetic data only; preserve logs and quotas. | New policy, blocked time, test incidents. |
+| Over-threshold budget shift | Investment authority | PO, finance, engineering | Financial/contract limits. | Options packet and costs. |
+| Halt rollout on duplicate bookings | Delegated incident/release role | Developers, support, security as needed | Severity triggers immediate halt. | Incident log and remediation. |
 
-**Điểm cần kiểm tra:** Với một quyết định nhỏ đã nằm trong hạn mức, có còn **nhiều người cùng bắt buộc ký lại** mà không bổ sung bằng chứng hay không? Với quyết định rủi ro cao, các chuyên gia và người có quyền chặn **có được tham gia đúng lúc** hay không?
+**Key check:** For small in-bounds decisions, are **multiple people still forced to re-sign** without adding evidence? For high-risk choices, are specialists and blocking authorities **engaged on time**?
 
-### 23.4. Mẫu “Sponsor Action Plan” một trang
+### 23.4. One-Page “Sponsor Action Plan” Template
 
 ~~~text
 PROGRAM PURPOSE
-  Vì sao thay đổi hệ thống ra quyết định:
-  Outcome sản phẩm / flow cần cải thiện:
+  Why change the decision system:
+  Product / flow outcomes to improve:
 
 SPONSOR
-  Người có quyền bảo trợ:
-  Những chính sách hoặc nguồn lực thực sự có thể điều chỉnh:
-  Những quyền vẫn thuộc cấp khác:
+  Authorized sponsor:
+  Policies or resources truly adjustable:
+  Rights remaining at other tiers:
 
 CURRENT PROBLEM
-  Quyết định nào thường bị chặn:
-  Ai chịu hệ quả:
-  Bằng chứng / baseline:
-  Nguyên nhân giả định:
+  Which decisions stall most:
+  Who bears the consequences:
+  Evidence / baseline:
+  Hypothesized causes:
 
 DECISION CHARTER - PILOT
-  Loại quyết định được ủy quyền:
-  Người chịu trách nhiệm cuối:
-  Người thực thi và người tham vấn:
-  Những giới hạn ngân sách/chiến lược/kỹ thuật:
-  Quyền bảo mật / release / incident:
-  Khi vượt phạm vi thì liên hệ ai:
+  Delegated decision class:
+  Accountable final owner:
+  Executors and consulted roles:
+  Budget/strategic/technical limits:
+  Security / release / incident authority:
+  Out-of-bounds escalation contact:
 
 ENABLEMENT
-  Kỹ năng/đào tạo cần hỗ trợ:
-  Công cụ/môi trường/CI cần tạo:
-  Năng lực/tải công việc cần bảo vệ:
-  Quản lý trung gian sẽ hỗ trợ theo vai trò nào:
+  Skills/training support needed:
+  Tools/environments/CI needed:
+  Capacity/workload to protect:
+  How middle managers will support:
 
 EXPERIMENT
-  Giả thuyết có thể bác bỏ:
-  Sản phẩm / nhóm / loại quyết định / timebox:
+  Falsifiable hypothesis:
+  Product / teams / decision type / timebox:
   Primary signal:
-  Flow/outcome signal:
+  Flow/outcome signals:
   Guardrails:
-  Điều kiện dừng/đường ứng cứu:
+  Stop conditions / incident path:
 
 REVIEW AND ADAPT
-  Người xem lại kết quả:
-  Khi nào hoặc khi điều kiện nào:
-  Những lựa chọn: giữ / điều chỉnh / mở rộng / dừng:
-  Cách công khai quyết định và bài học:
+  Who reviews results:
+  When or on what trigger:
+  Options: keep / adjust / expand / stop:
+  How decisions and lessons get shared:
 ~~~
 
-### 23.5. Một phương án tham khảo
+### 23.5. Reference Option
 
-**Vấn đề:** Việc đổi thứ tự PBI trong cùng Product Goal mất tám ngày vì ba lần duyệt lại, trong khi khách cần sửa trạng thái Pending.
+**Problem:** Reordering PBIs inside the same Product Goal takes eight days due to three sign-off layers while customers wait on Pending fixes.
 
-**Giả thuyết:** Nếu PO có quyền thật sắp thứ tự PBI trong phạm vi đầu tư đã chấp thuận, thời gian quyết định sẽ giảm và các hạng mục giá trị được xử lý sớm hơn, **mà không tăng vi phạm chất lượng hoặc ngân sách**.
+**Hypothesis:** If the PO holds real authority to order PBIs within approved investment limits, decision latency drops and valuable items move sooner **without increasing quality or budget breaches**.
 
-**Sponsor:** Cấp có quyền điều chỉnh quy trình phê duyệt xác định rằng **thứ tự Product Backlog trong phạm vi đã duyệt do PO quyết định**, còn thay đổi đầu tư, hợp đồng, dữ liệu nhạy cảm đi qua thẩm quyền chuyên môn.
+**Sponsor:** Authorized approval-process owner confirms **Product Backlog order inside approved bounds belongs to the PO**, while funding, contract, and sensitive-data changes stay with domain authorities.
 
-**Developers:** Đưa ra giải pháp kỹ thuật, test và khả năng triển khai trong DoD; không để UI báo Confirmed khi backend chưa biết kết quả.
+**Developers:** Design technical fixes, tests, and releasability inside DoD; never let UI show Confirmed before backend confirmation.
 
-**Manager:** Bảo đảm reviewer dự phòng, môi trường test, kỹ năng và đường hỗ trợ, không tiếp tục phê duyệt PBI qua kênh riêng.
+**Managers:** Secure backup reviewers, test environments, skills, and support paths without continuing shadow PBI approvals.
 
-**Pilot:** Một sản phẩm, các quyết định đổi thứ tự PBI thường xuyên trong một số vòng làm việc đủ quan sát; đo decision latency, lần xin lại, cycle time toàn luồng và rủi ro.
+**Pilot:** One product, routine PBI ordering decisions over enough cycles to observe; measure decision latency, re-approval loops, end-to-end cycle time, and risk.
 
-**Guardrails:** Không bỏ test, bảo mật, quyền dữ liệu, ngân sách hay incident path; quyết định vượt phạm vi được chuyển đúng cấp.
+**Guardrails:** Preserve tests, security, data permissions, budgets, and incident paths; route out-of-bounds choices to proper tiers.
 
-**Act:** Nếu tín hiệu tích cực và chất lượng giữ, duy trì rồi xem xét mở rộng có điều kiện; nếu xuất hiện quyết định sai vì thiếu tham vấn, sửa charter và yêu cầu bằng chứng, không quay về việc mọi cấp ký mọi thứ theo thói quen.
+**Act:** If signals are positive and quality holds, sustain and review conditional expansion; if poor decisions stem from missing consultation, tighten the charter and evidence checks rather than reverting to habitual multi-tier signatures.
 
-### 23.6. Phản biện bằng ba thẻ biến cố
+### 23.6. Stress-Testing with Three Event Cards
 
-**Thẻ 1 — Sự cố production:** Đang thử phân quyền thì xuất hiện lỗi tạo lịch trùng. Nhóm phải giải thích **đường ứng cứu, quyền dừng rollout, ảnh hưởng Sprint Goal và cách cập nhật backlog**, không tranh luận “ai chịu lỗi Scrum”.
+**Card 1 — Production incident:** During the delegation trial, duplicate bookings occur. The group must explain **the incident path, halt-rollout authority, Sprint Goal impact, and backlog updates**, not argue “whose fault it is in Scrum.”
 
-**Thẻ 2 — Vượt ngân sách:** Product Owner muốn mua một công cụ mới vượt hạn mức để giảm thời gian chờ. Nhóm phải mô tả **thẩm quyền đầu tư, bằng chứng CoD/chi phí, phương án thử nhỏ** và lý do không tự ký hợp đồng.
+**Card 2 — Budget overrun:** The Product Owner wants to buy a costly tool beyond limits to cut waits. The group must detail **investment authority, Cost of Delay / cost evidence, small trial options**, and why the PO cannot sign the contract alone.
 
-**Thẻ 3 — Shadow approval:** Một manager tiếp tục đổi thứ tự PBI bằng tin nhắn riêng với Developers. Nhóm phải nêu **tín hiệu phát hiện, cách sponsor xử lý, mối lo hợp lý của manager và cách công khai quyền**, không tạo cơ chế giám sát trả đũa.
+**Card 3 — Shadow approval:** A manager keeps reordering PBIs via private DMs to Developers. The group must specify **detection signals, sponsor intervention, valid concerns behind the manager's behavior, and public clarity of rights** without creating retaliatory surveillance.
 
-### 23.7. Tiêu chí đánh giá kế hoạch workshop
+### 23.7. Criteria to Evaluate Workshop Plans
 
-Một kế hoạch tốt cần trả lời rõ:
+A strong plan clearly answers:
 
-1. **Vấn đề thực** nào đang cần sửa, có bằng chứng không?
-2. Sponsor có **thẩm quyền và cam kết hành động** nào?
-3. Những loại quyết định nào được chuyển gần nhóm, loại nào giữ ở cấp khác?
-4. Quyền và trách nhiệm **PO/Developers/SM** có đúng Scrum khi áp dụng không?
-5. Người quản lý trung gian và các chức năng hỗ trợ có công việc rõ không?
-6. Có tiêu chuẩn chất lượng, quyền dữ liệu, ngân sách và **incident path** không?
-7. Người dùng có thể nhận giá trị nhỏ tăng dần thay vì chỉ thấy biểu mẫu mới không?
-8. Thử nghiệm có **phạm vi, thời gian, baseline, guardrails và quyền dừng** không?
-9. Kết quả được đo **cân bằng** giữa decision latency, flow, outcome và rủi ro không?
-10. Nếu kết quả khác dự đoán, sponsor và nhóm có **quyết định tiếp theo** không?
+1. Which **real problem** needs fixing, and what evidence backs it?
+2. Which **authorities and action commitments** does the sponsor hold?
+3. Which decisions move closer to teams, and which stay elsewhere?
+4. Do **PO/Developers/SM** rights align with Scrum where Scrum is used?
+5. Do middle managers and supporting functions have clear work?
+6. Are quality, data, budget, and **incident paths** explicitly protected?
+7. Can users receive small incremental value rather than just new forms?
+8. Does the experiment specify **scope, duration, baseline, guardrails, and stop rights**?
+9. Are results balanced across decision latency, flow, outcomes, and risk?
+10. If results diverge from predictions, do sponsor and team have **clear next decisions**?
 
-## 24. Checklist chuẩn bị sự hỗ trợ của lãnh đạo và quyền ra quyết định
+## 24. Checklist for Preparing Leadership Support and Decision Rights
 
-### 24.1. Mục tiêu và bảo trợ
+### 24.1. Purpose and Sponsorship
 
-- [ ] Có vấn đề cụ thể về giá trị, flow hoặc chất lượng mà chuyển đổi cần giúp giải quyết.
-- [ ] Mục tiêu diễn đạt thành **outcome**, không chỉ tần suất Scrum events hay phần trăm nhóm được đào tạo.
-- [ ] Lãnh đạo bảo trợ hiểu và cam kết thay đổi **điều kiện/cơ chế** trong thẩm quyền của mình.
-- [ ] Có người chịu trách nhiệm xử lý trở ngại vượt nhóm và mốc xem lại.
-- [ ] Mục tiêu và đầu tư chuyển đổi không mâu thuẫn với chuẩn an toàn/đạo đức hoặc nghĩa vụ thật.
-- [ ] Người bị ảnh hưởng hiểu điều gì thay đổi, điều gì không thay đổi và vì sao.
-- [ ] Có đường nhận phản hồi về chính chương trình chuyển đổi và cách đóng vòng.
+- [ ] Is there a concrete value, flow, or quality problem the transformation aims to solve?
+- [ ] Are goals phrased as **outcomes**, not Scrum event frequency or % trained?
+- [ ] Does the executive sponsor understand and commit to changing **conditions/mechanisms** within their authority?
+- [ ] Are owners and review dates assigned for cross-team impediments?
+- [ ] Do transformation goals and spending align with safety/ethical standards and real obligations?
+- [ ] Do affected staff understand what changes, what stays the same, and why?
+- [ ] Is there a feedback channel on the transformation itself with a closed loop?
 
-### 24.2. Quyền quyết định và trách nhiệm
+### 24.2. Decision Rights and Accountability
 
-- [ ] Đã xác định đúng **ranh giới sản phẩm** và Product Goal.
-- [ ] Quyền đầu tư/chiến lược khác quyền sắp thứ tự Product Backlog.
-- [ ] Product Owner trong Scrum có trách nhiệm thật đối với Product Backlog; không phải hội đồng cùng ký mọi PBI.
-- [ ] Developers có quyền lập Sprint Backlog và lựa chọn thực thi phù hợp với DoD, kỹ năng và tiêu chuẩn.
-- [ ] Scrum Master không bị biến thành người giao task hoặc quản lý tiến độ cá nhân.
-- [ ] Quyền quản lý nhân sự, ngân sách, pháp lý và an toàn không bị bỏ trống.
-- [ ] Ma trận hoặc charter chỉ rõ **người chốt, người thực thi, người tham vấn, giới hạn và đường leo thang**.
-- [ ] Không có vòng phê duyệt trùng lặp cho những quyết định ít rủi ro đã được ủy quyền.
-- [ ] Quyền tham vấn và quyền chặn/phê duyệt chuyên môn được phân biệt.
-- [ ] Có decision log/nguồn thông tin phù hợp để người khác không phải xin lại cùng quyết định.
+- [ ] Are **product boundaries** and the Product Goal properly defined?
+- [ ] Are investment/strategic rights separated from Product Backlog ordering?
+- [ ] In Scrum, does the Product Owner have real accountability for the Product Backlog rather than a committee signing every PBI?
+- [ ] Do Developers have authority over Sprint Backlog and technical execution within DoD, skills, and standards?
+- [ ] Is the Scrum Master protected from being turned into a task assigner or individual progress tracker?
+- [ ] Are people, budget, legal, and safety accountabilities kept staffed?
+- [ ] Does a matrix or charter name **decider, executor, consulted roles, limits, and escalation path**?
+- [ ] Are duplicate approval loops removed for delegated low-risk choices?
+- [ ] Is consultation clearly separated from specialist approval/blocking authority?
+- [ ] Is there a decision log/record preventing people from re-asking settled questions?
 
-### 24.3. Điều kiện trao quyền
+### 24.3. Enabling Conditions
 
-- [ ] Nhóm có đủ năng lực liên chức năng hoặc đường phối hợp để tạo Increment tích hợp.
-- [ ] Môi trường test, dữ liệu thử, CI, hợp đồng API và công cụ được hỗ trợ phù hợp.
-- [ ] Có kế hoạch chia sẻ tri thức và reviewer dự phòng cho điểm nghẽn chuyên môn.
-- [ ] Có năng lực để xử lý discovery, nợ kỹ thuật có tác động, kiểm thử và cải tiến liên tục.
-- [ ] Không ép utilization mọi người đạt 100% hoặc làm thêm giờ liên tục để bù chương trình thay đổi.
-- [ ] Vai trò của engineering/people managers trong phát triển con người và gỡ trở ngại được diễn đạt rõ.
-- [ ] Sponsor có quyền điều chỉnh chính sách liên phòng ban hoặc biết cách đưa vấn đề tới người có quyền.
-- [ ] Các bên tài chính, bảo mật, vận hành, HR và stakeholder cần thiết được tham gia đúng quyết định.
+- [ ] Do teams have enough cross-functional skill or coordination paths to deliver integrated Increments?
+- [ ] Are test environments, test data, CI, API contracts, and tools adequately supported?
+- [ ] Are knowledge-sharing and backup reviewers planned for specialist bottlenecks?
+- [ ] Is capacity reserved for discovery, impactful tech debt, testing, and continuous improvement?
+- [ ] Are 100% utilization mandates and chronic overtime avoided?
+- [ ] Are engineering/people managers' roles in people growth and impediment removal clearly framed?
+- [ ] Can the sponsor adjust cross-department policies or route them to authorized peers?
+- [ ] Are finance, security, operations, HR, and key stakeholders involved in the right decisions?
 
-### 24.4. Rủi ro và quản trị
+### 24.4. Risk and Governance
 
-- [ ] Ranh giới ngân sách/chiến lược và điều kiện vượt quyền được công khai.
-- [ ] Quy định bảo mật, dữ liệu cá nhân, kiểm thử và Definition of Done áp dụng vẫn được tuân thủ.
-- [ ] Release có quyền thực hiện, giám sát và khả năng khắc phục theo mức rủi ro.
-- [ ] Có đường incident response **không phụ thuộc vào lịch Sprint Review**.
-- [ ] Người có quyền dừng rollout/ứng cứu được xác định rõ.
-- [ ] Feature flag không bị coi là cách hoàn tác mọi dữ liệu/giao dịch đã xảy ra.
-- [ ] Không thực hiện thử nghiệm để người dùng chịu rủi ro đã biết chỉ nhằm thu thêm dữ liệu.
-- [ ] Các quyết định khó đảo ngược được kiểm tra và tham vấn đúng thẩm quyền.
-- [ ] Không tự ý bỏ một kiểm soát bắt buộc chỉ để báo “ra quyết định nhanh”.
+- [ ] Are budget/strategic limits and escalation triggers public?
+- [ ] Are security, privacy, testing, and Definition of Done standards enforced?
+- [ ] Do releases have risk-tiered authority, monitoring, and remediation?
+- [ ] Is there an incident response path **independent of Sprint Review schedules**?
+- [ ] Are rollout-halt and incident-response authorities named?
+- [ ] Do teams avoid treating feature flags as undo buttons for committed data/transactions?
+- [ ] Are users shielded from known unmitigated risks during trials?
+- [ ] Are hard-to-reverse decisions verified and consulted with proper authorities?
+- [ ] Are mandatory controls protected from arbitrary removal to report “fast decisions”?
 
-### 24.5. Thử, đo và thích ứng
+### 24.5. Trial, Measure, and Adapt
 
-- [ ] Có baseline cho một hoặc vài quyết định/workflow thật.
-- [ ] Metric contract nêu rõ loại quyết định, start/finish, đơn vị và cách phân nhóm.
-- [ ] Thử nghiệm có phạm vi đủ nhỏ để bảo vệ rủi ro nhưng đủ trường hợp để quan sát.
-- [ ] Có giả thuyết và cả kết quả có thể **bác bỏ** giả thuyết.
-- [ ] Chỉ số decision latency được xem với **chất lượng quyết định, flow và outcome**.
-- [ ] Các trường hợp bị chặn và việc chưa hoàn tất vẫn xuất hiện trong phân tích.
-- [ ] Có ghi biến số nhiễu, thay đổi mẫu và giới hạn suy luận trước–sau.
-- [ ] Không dùng số story points, ticket hoặc sự kiện Agile để xếp hạng/đánh giá cá nhân.
-- [ ] Có thời điểm xem lại và khả năng **giữ, sửa, mở rộng hoặc dừng**.
-- [ ] Những điều sai dự đoán được ghi như bài học, không bị che để giữ chương trình chuyển đổi “thành công”.
-- [ ] Sau mỗi vòng, sponsor thực sự điều chỉnh nguồn lực, quyền hoặc chính sách khi bằng chứng đòi hỏi.
+- [ ] Is there a baseline for one or more real decisions/workflows?
+- [ ] Do metric contracts specify decision class, start/finish, units, and segmentation?
+- [ ] Are trials scoped small enough to bound risk yet broad enough to observe cases?
+- [ ] Are hypotheses falsifiable, noting what could **disprove** them?
+- [ ] Is decision latency read alongside **decision quality, flow, and outcomes**?
+- [ ] Do blocked cases and unfinished work stay visible in analysis?
+- [ ] Are confounders, sample shifts, and before/after limits documented?
+- [ ] Are story points, ticket counts, and Agile ceremonies kept out of individual ranking/appraisal?
+- [ ] Are review triggers set to **keep, adjust, expand, or stop**?
+- [ ] Are disproven predictions logged as lessons rather than buried to keep transformation “green”?
+- [ ] After each cycle, does the sponsor genuinely adjust resources, authority, or policies when evidence demands?
 
-## 25. Ghi nhớ cốt lõi
+## 25. Core Takeaways
 
-**Chuyển đổi Agile không thể thành công chỉ nhờ các nhóm học Scrum nếu hệ thống lãnh đạo vẫn ngăn họ ra quyết định đúng lúc.** Sự hỗ trợ thực chất cần được nhìn thấy qua **mục tiêu có ý nghĩa, quyền đã ủy quyền rõ ràng, năng lực đủ để thực hiện, guardrails phù hợp, đường leo thang và thói quen học từ bằng chứng**.
+**Agile transformation cannot succeed solely through teams learning Scrum if leadership systems still stop timely decisions.** Real support shows up in **meaningful goals, clearly delegated rights, capability to execute, sound guardrails, escalation paths, and the habit of learning from evidence**.
 
-Nhớ sáu câu hỏi trước khi thay cơ chế quản trị:
+Remember six questions before changing governance:
 
-1. **Vì sao chúng ta cần thay đổi?** Khách hàng, flow hoặc chất lượng đang gặp vấn đề nào?
-2. **Lãnh đạo sẽ làm gì khác?** Chính sách, đầu tư, cơ cấu hoặc trở ngại nào sẽ được xử lý?
-3. **Ai quyết định điều gì?** Phân biệt mục tiêu/đầu tư, Product Backlog, kế hoạch thực thi, kỹ thuật, nhân sự, release và rủi ro.
-4. **Quyền đi kèm năng lực và ranh giới nào?** Nhóm có kỹ năng, môi trường, ngân sách và tiêu chuẩn không?
-5. **Khi vượt quyền hoặc có sự cố, đi đâu?** Có người chốt, quyền ứng cứu và đường xử lý ngắn phù hợp không?
-6. **Làm sao biết đang tốt lên?** Có outcome, flow, chất lượng, decision latency và khả năng sửa quyết định khi học thêm không?
+1. **Why do we need to change?** Which customer, flow, or quality problem exists?
+2. **What will leaders do differently?** Which policies, investments, structures, or impediments will change?
+3. **Who decides what?** Separate goals/funding, Product Backlog, execution plans, engineering, staffing, releases, and risks.
+4. **What capability and boundaries accompany authority?** Do teams have skills, environments, budgets, and standards?
+5. **When boundaries are crossed or incidents occur, where does it go?** Are deciders, response rights, and short paths clear?
+6. **How do we know things are improving?** Do we track outcomes, flow, quality, decision latency, and ability to revise choices as we learn?
 
-Với **Scrum**, Product Owner chịu trách nhiệm tối đa hóa giá trị và quản lý Product Backlog; Developers tạo Sprint Backlog và Increment đủ chất lượng; Scrum Master hỗ trợ Scrum và hiệu quả. **Lãnh đạo tổ chức** không bị xóa khỏi bức tranh: họ tạo điều kiện về đầu tư, nhân sự, rủi ro, quyền và năng lực. **Kanban** giúp thấy dòng quyết định/công việc và những điểm chờ; **XP** giúp CI, TDD và refactoring giảm rủi ro khi thay đổi; **PDSA** giúp thử và điều chỉnh chính sách một cách có bằng chứng.
+In **Scrum**, the Product Owner maximizes value and manages the Product Backlog; Developers craft Sprint Backlogs and quality Increments; the Scrum Master enables Scrum and effectiveness. **Organizational leadership** does not disappear: they enable investment, people, risk, authority, and capability. **Kanban** makes decision/work flow and wait points visible; **XP** cuts change risk via CI, TDD, and refactoring; **PDSA** tests and tunes policies on evidence.
 
-**Trao quyền thực chất là đưa quyết định tới nơi có thông tin và chuyên môn phù hợp, trong giới hạn minh bạch; bảo trợ thực chất là bảo vệ điều kiện ấy và cùng chịu trách nhiệm sửa hệ thống khi nó không hoạt động.**
+**Real empowerment places decisions where information and expertise live, inside transparent boundaries; real sponsorship protects those conditions and shares accountability for fixing the system when it stalls.**
 
-### Tài liệu tham khảo để tìm hiểu sâu
+### References for Deeper Study
 
-- [Manifesto for Agile Software Development](https://agilemanifesto.org/) — ưu tiên cộng tác, phần mềm hoạt động và thích ứng trước thay đổi.
-- [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html) — giao giá trị thường xuyên, kết hợp kinh doanh và kỹ thuật, nhóm tự tổ chức, nhịp bền vững và tự cải tiến.
-- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html) — ba accountabilities, Product Goal, Product Backlog, Sprint Goal, Sprint Backlog, Definition of Done và cách nhiều Scrum Team cùng một sản phẩm.
-- [The Kanban Guide](https://kanbanguides.org/) — Definition of Workflow, WIP, cycle time, throughput, work item age và cải tiến dòng công việc.
-- [Scrum.org — Evidence-Based Management Guide](https://www.scrum.org/resources/evidence-based-management-guide) — khung nhìn giá trị, khả năng tạo giá trị và quyết định dựa trên bằng chứng.
-- [DORA](https://dora.dev/) — tham khảo năng lực giao thay đổi phần mềm và độ tin cậy vận hành.
-- [Lean Enterprise Institute](https://www.lean.org/) — tư duy dòng giá trị, giải quyết vấn đề và cải tiến hệ thống.
-- [The W. Edwards Deming Institute](https://deming.org/) — tư duy hệ thống, hiểu biến động và phương pháp Plan–Do–Study–Act.
-- Amy C. Edmondson (1999), *Psychological Safety and Learning Behavior in Work Teams* — nền tảng nghiên cứu về việc nêu vấn đề và học hỏi trong nhóm.
-- Nicole Forsgren, Jez Humble và Gene Kim (2018), *Accelerate* — nghiên cứu năng lực giao phần mềm và hiệu quả tổ chức.
-- Mik Kersten (2018), *Project to Product* — tư duy dịch chuyển đầu tư và quản trị theo dòng giá trị sản phẩm.
+- [Manifesto for Agile Software Development](https://agilemanifesto.org/) — valuing collaboration, working software, and responding to change.
+- [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html) — frequent delivery, business–engineering alignment, self-organizing teams, sustainable pace, continuous self-improvement.
+- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html) — three accountabilities, Product Goal, Product Backlog, Sprint Goal, Sprint Backlog, Definition of Done, and multi-team product rules.
+- [The Kanban Guide](https://kanbanguides.org/) — Definition of Workflow, WIP, cycle time, throughput, work item age, and workflow improvement.
+- [Scrum.org — Evidence-Based Management Guide](https://www.scrum.org/resources/evidence-based-management-guide) — framework for value, capability to deliver value, and evidence-based decisions.
+- [DORA](https://dora.dev/) — reference on software delivery performance and operational reliability.
+- [Lean Enterprise Institute](https://www.lean.org/) — value-stream thinking, problem solving, and systemic improvement.
+- [The W. Edwards Deming Institute](https://deming.org/) — systems thinking, variation, and Plan–Do–Study–Act.
+- Amy C. Edmondson (1999), *Psychological Safety and Learning Behavior in Work Teams* — foundational research on speaking up and team learning.
+- Nicole Forsgren, Jez Humble, and Gene Kim (2018), *Accelerate* — research on software delivery capability and organizational performance.
+- Mik Kersten (2018), *Project to Product* — shifting funding and management around product value streams.

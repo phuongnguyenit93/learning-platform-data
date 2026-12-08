@@ -1,144 +1,144 @@
-# Scale-in an toàn và giải phóng công việc đang xử lý trên Alibaba Cloud
+# Safe Scale-In and Draining In-Flight Work on Alibaba Cloud
 
-> **Chương:** Co giãn và lựa chọn compute  
-> **Mô-đun:** `CLOUD_PROVIDERS_ALIBABA`  
-> **Bối cảnh:** Xây dựng và vận hành hệ thống Java/Spring Boot trên Alibaba Cloud với ECS, Auto Scaling, ALB, VPC, RDS, OSS và các nền tảng container/serverless. Bài học tập trung vào **giảm số instance mà không làm hỏng request, mất công việc nền hoặc gây lỗi dữ liệu**, đồng thời giữ chi phí compute phù hợp với nhu cầu thực.
+> **Chapter:** Compute Scaling and Selection  
+> **Module:** `CLOUD_PROVIDERS_ALIBABA`  
+> **Context:** Building and operating Java/Spring Boot systems on Alibaba Cloud using ECS, Auto Scaling, ALB, VPC, RDS, OSS, and container/serverless platforms. This lesson focuses on **reducing instance count without breaking requests, losing background work, or corrupting data**, while keeping compute costs aligned with actual demand.
 
-## 1. Vì sao scale-in khó hơn việc tắt máy?
+## 1. Why is scale-in harder than shutting down a machine?
 
-Trong giai đoạn lưu lượng tăng, hệ thống thường **scale-out**: thêm instance để chia tải. Khi lưu lượng giảm, **scale-in**: giảm số instance để tránh trả tiền cho tài nguyên nhàn rỗi.
+During traffic surges, systems typically **scale out**: adding instances to distribute load. When traffic subsides, they **scale in**: reducing instances to avoid paying for idle resources.
 
-Một thao tác tắt ECS giữa lúc có request hoặc job đang chạy có thể khiến:
+Terminating an ECS instance while requests or jobs are still running can cause:
 
-- Client nhận `502`, `503`, `connection reset` hoặc timeout.
-- Một giao dịch tạo đơn hàng đã ghi xuống RDS nhưng phản hồi HTTP chưa tới khách hàng, khiến lần retry tiếp theo tạo trùng.
-- Worker đã tải object từ OSS, xử lý được 90% nhưng bị tắt; file trung gian không được dọn và kết quả chưa hoàn thành.
-- Consumer xác nhận (*acknowledge*) message quá sớm, khiến message bị coi đã xử lý dù nghiệp vụ chưa commit.
-- Một WebSocket/SSE stream bị ngắt đột ngột, client không biết cách nối lại.
-- Auto Scaling liên tục thêm/bớt instance do metric dao động, làm gián đoạn dịch vụ và tạo chi phí không cần thiết.
+- Clients receiving `502`, `503`, `connection reset`, or timeouts.
+- An order-creation transaction committed to RDS before the HTTP response reached the customer, causing the next retry to create a duplicate.
+- A worker that downloaded an object from OSS and reached 90% completion getting killed, leaving uncleaned intermediate files and incomplete output.
+- A consumer acknowledging (*acknowledge*) a message too early, marking it processed even though business changes never committed.
+- A WebSocket/SSE stream abruptly disconnecting with no reconnect strategy on the client.
+- Auto Scaling oscillating between adding and removing instances on noisy metrics, disrupting service and creating needless cost.
 
-Vì vậy, **scale-in an toàn** không đơn thuần là “đợi vài giây trước khi terminate”. Nó là một giao thức phối hợp giữa **hệ thống điều phối compute, load balancer, ứng dụng, hàng đợi, database và hệ thống quan sát**.
+Therefore, **safe scale-in** is not simply "waiting a few seconds before terminating." It is a coordinated protocol across **compute orchestration, load balancer, application, queues, database, and observability**.
 
-**Kết quả học tập:** Sau bài này, người học có thể giải thích vòng đời scale-in của ECS Auto Scaling, thiết kế *connection draining*, dùng graceful shutdown của Spring Boot, dừng nhận job mới, bảo toàn job đang chạy, đặt thời gian chờ có giới hạn, xử lý retry/idempotency và kiểm thử scale-in có chủ đích.
+**Learning outcomes:** After this lesson, learners can explain the ECS Auto Scaling scale-in lifecycle, design *connection draining*, configure Spring Boot graceful shutdown, stop accepting new jobs, preserve in-flight jobs, enforce bounded wait deadlines, handle retries/idempotency, and run intentional scale-in tests.
 
-**Giới hạn:** Tên API, trạng thái lifecycle, thời lượng chờ, tính năng connection draining, cơ chế gắn backend và policy terminate phụ thuộc phiên bản/dịch vụ Alibaba Cloud cụ thể. Nội dung trình bày **mô hình kiến trúc và các điểm phải kiểm chứng**; khi cấu hình production cần đối chiếu tài liệu chính thức của Auto Scaling (ESS), ALB/SLB, ECS và nền tảng runtime được chọn.
+**Caveats:** API names, lifecycle states, wait durations, connection draining features, backend attachment mechanics, and termination policies depend on specific Alibaba Cloud services and versions. This lesson presents **architectural models and verification checkpoints**; when configuring production, cross-check official documentation for Auto Scaling (ESS), ALB/SLB, ECS, and your chosen runtime platform.
 
-## 2. Phân loại công việc trước khi quyết định drain
+## 2. Classifying work before deciding how to drain
 
-Một instance Spring Boot có thể vừa xử lý HTTP vừa chạy tác vụ nền. Mỗi loại cần cách giải phóng khác nhau.
+A Spring Boot instance may serve HTTP traffic and run background tasks simultaneously. Each workload class requires a different draining approach.
 
-| Loại công việc | Ví dụ | Rủi ro khi instance biến mất | Cách hoàn tất phù hợp |
+| Work type | Examples | Risk when instance disappears | Proper completion approach |
 | --- | --- | --- | --- |
-| HTTP request ngắn | `GET /products`, `POST /orders` | Mất response, client retry và gây trùng side effect | Ngừng nhận request mới; chờ in-flight; idempotency cho lệnh ghi |
-| HTTP request dài | Xuất báo cáo, upload lớn | Bị cắt khi timeout drain | Tách thành job bất đồng bộ hoặc có resume/checkpoint |
-| Background job | Tạo PDF hóa đơn, resize ảnh OSS | Mất tiến độ, ghi kết quả dở dang | Dừng nhận job; hoàn tất trong giới hạn hoặc trả lại queue |
-| Message consumer | RocketMQ/Kafka-compatible/queue phù hợp | Ack sai, mất/nhân đôi xử lý | Pause consumer; ack sau commit; xử lý duplicate |
-| Scheduler | Tổng hợp cuối ngày | Nhiều instance cùng chạy hoặc job bị cắt | Lease/leader election hoặc scheduler phân tán |
-| WebSocket/SSE | Live notification, dashboard | Kết nối dài bị ngắt | Thông báo reconnect, cursor/resume và giới hạn timeout |
-| Transaction với RDS | Trừ tồn kho, tạo invoice | Transaction rollback hoặc commit chưa biết kết quả | Transaction ngắn, khóa/idempotency, retry có kiểm soát |
-| File/multipart upload OSS | Tải file lớn lên bucket | Multipart parts còn dở, object không hoàn chỉnh | Resume/abort theo vòng đời; idempotent object key |
+| Short HTTP requests | `GET /products`, `POST /orders` | Lost response, client retries causing duplicate side effects | Stop new requests; wait for in-flight; idempotency for writes |
+| Long HTTP requests | Report exports, large uploads | Cut off at drain timeout | Move to async jobs or add resume/checkpoints |
+| Background jobs | PDF invoice generation, OSS image resizing | Lost progress, partial outputs | Stop claiming jobs; finish within deadline or return to queue |
+| Message consumers | RocketMQ/Kafka-compatible/appropriate queue | Bad acks, lost or duplicated processing | Pause consumer; ack after commit; handle duplicates |
+| Schedulers | End-of-day aggregation | Multiple instances overlap or job aborted | Leases/leader election or distributed schedulers |
+| WebSocket/SSE | Live notifications, dashboards | Long-lived connections severed | Signal reconnect, cursor/resume, and max timeout |
+| RDS transactions | Inventory deduction, invoice creation | Rolled-back transactions or uncertain commit outcome | Short transactions, locks/idempotency, controlled retries |
+| OSS file/multipart uploads | Large file uploads to buckets | Dangling multipart parts, incomplete objects | Resume/abort lifecycle rules; idempotent object keys |
 
-Phân loại theo *thời gian xử lý, khả năng retry, tính idempotent và dữ liệu lưu bền vững*. Những tác vụ không có cơ chế khôi phục sau crash không thể được bảo đảm chỉ bằng một lifecycle hook.
+Classify work by *duration, retryability, idempotency, and durable persistence*. Work without crash recovery cannot be guaranteed safe by a lifecycle hook alone.
 
-### 2.1. Ba mục tiêu kỹ thuật
+### 2.1. Three engineering objectives
 
-1. **Không cấp việc mới cho instance sắp rời nhóm:** loại instance khỏi routing/assignment.
-2. **Cho việc đang xử lý cơ hội kết thúc:** áp dụng thời gian drain hợp lý, không chờ vô hạn.
-3. **Nếu không hoàn thành, có thể làm lại an toàn:** dùng queue bền vững, checkpoint, lease, idempotency và transaction phù hợp.
+1. **Assign no new work to a departing instance:** remove the instance from routing/work assignment.
+2. **Give in-flight work a fair chance to finish:** enforce bounded drain windows rather than waiting forever.
+3. **If unfinished, make safe retry possible:** use durable queues, checkpoints, leases, idempotency, and proper transactions.
 
-Mục tiêu thứ ba là thiết yếu vì shutdown có thể không được báo trước: OOM, kernel panic, mất điện phần cứng, lỗi vùng hoặc thu hồi tài nguyên theo điều kiện nền tảng vẫn có thể xảy ra.
+The third objective is vital because unannounced shutdowns—OOM kills, kernel panics, hardware power loss, zone failures, or platform-policy reclaims—can always occur.
 
-## 3. Những thành phần Alibaba Cloud tham gia scale-in
+## 3. Alibaba Cloud components involved in scale-in
 
-Hãy xem sơ đồ logic cho một backend `order-service`:
+Consider the logical diagram for an `order-service` backend:
 
 ```mermaid
 flowchart TB
     Client["Client / mobile"] --> ALB["ALB: target health + drain"]
-    subgraph ASG["Auto Scaling group / nhóm compute"]
+    subgraph ASG["Auto Scaling group / compute pool"]
         A["ECS A\nSpring Boot"]
         B["ECS B\nSpring Boot"]
-        C["ECS C\nSpring Boot\nsắp scale-in"]
+        C["ECS C\nSpring Boot\nscaling in"]
     end
     ALB --> A
     ALB --> B
     ALB --> C
-    C -->|Đang xử lý| RDS[("RDS")]
-    C -->|Đang xử lý| OSS["OSS"]
+    C -->|Processing| RDS[("RDS")]
+    C -->|Processing| OSS["OSS"]
     C -->|Consumer| MQ["Message queue"]
     ESS["Auto Scaling decision"] --> HOOK["Lifecycle hook / orchestration"]
-    HOOK -->|Ngừng cấp việc| ALB
+    HOOK -->|Stop new work| ALB
     HOOK -->|Drain + checkpoint| C
-    HOOK -->|Cho phép tiếp tục xóa| ESS
+    HOOK -->|Allow termination to proceed| ESS
 ```
 
-**Các lớp trách nhiệm:**
+**Layers of responsibility:**
 
-- **Auto Scaling:** quyết định thay đổi capacity và instance nào thuộc nhóm có thể bị scale-in, theo policy và tình trạng nhóm.
-- **Lifecycle hook/điều phối vòng đời:** nếu tính năng hỗ trợ và được cấu hình đúng, tạo khoảng chờ để thực hiện tác vụ dọn dẹp trước khi instance bị xóa.
-- **ALB/Server Load Balancer:** quản lý backend targets, health check và cơ chế ngừng nhận kết nối mới/connection draining theo sản phẩm.
-- **Spring Boot:** dừng nhận request mới, hoàn tất request được quản lý và đóng resource khi nhận tín hiệu dừng.
-- **Queue/worker:** ngừng nhận job, ghi trạng thái checkpoint/lease và xử lý ack đúng thời điểm.
-- **RDS/OSS:** lưu trạng thái bền vững để instance khác tiếp tục hoặc client retry.
-- **CloudMonitor, SLS, ActionTrail:** nguồn metric/log/audit hỗ trợ quan sát và điều tra, tùy khả năng từng sản phẩm.
+- **Auto Scaling:** decides capacity changes and which group instance is eligible for scale-in per policies and group state.
+- **Lifecycle hook/orchestration:** when supported and configured, opens a waiting window to execute cleanup before termination.
+- **ALB/Server Load Balancer:** manages backend targets, health checks, and stopping new connections/connection draining per product specs.
+- **Spring Boot:** stops accepting new requests, finishes managed in-flight requests, and closes resources on stop signals.
+- **Queue/worker:** stops claiming jobs, writes checkpoints/leases, and acks at the right moment.
+- **RDS/OSS:** persists durable state so another instance can resume or clients can safely retry.
+- **CloudMonitor, SLS, ActionTrail:** metric/log/audit sources supporting visibility and investigation per product capabilities.
 
-**Không có một cơ chế đơn lẻ** bảo đảm toàn bộ các lớp hoàn tất công việc. Ví dụ, ALB có thể ngừng điều hướng request HTTP mới tới target nhưng không tự làm cho một consumer RocketMQ ngừng nhận message.
+**No single mechanism** covers every layer automatically. For instance, ALB can stop sending HTTP requests to a target, but it will not automatically pause a RocketMQ consumer.
 
-## 4. Scale-out, scale-in và thứ tự an toàn
+## 4. Scale-out, scale-in, and safe ordering
 
-Scale-out tương đối đơn giản: tạo instance → bootstrap → ứng dụng sẵn sàng → đưa vào pool nhận traffic.
+Scale-out is relatively straightforward: create instance -> bootstrap -> app ready -> enter traffic pool.
 
-Scale-in nên đi theo thứ tự ngược với các bước bổ sung:
+Scale-in should proceed in reverse with extra safeguards:
 
 ```mermaid
 flowchart TD
-    Decide["Xác định giảm capacity"] --> Select["Chọn instance rời nhóm"]
-    Select --> Wait["Lifecycle wait / điều phối nếu có"]
-    Wait --> NoNew["Dừng nhận HTTP/job mới"]
-    NoNew --> Dereg["Deregister/drain ở ALB và assignment"]
-    Dereg --> Finish{"In-flight hoàn tất\ntrong thời gian cho phép?"}
-    Finish -->|Có| Commit["Commit kết quả + ack phù hợp"]
-    Finish -->|Không| Recover["Checkpoint / trả lại queue / retry an toàn"]
-    Commit --> Close["Đóng resource, shutdown Spring Boot"]
+    Decide["Decide capacity reduction"] --> Select["Select departing instance"]
+    Select --> Wait["Lifecycle wait / orchestration if present"]
+    Wait --> NoNew["Stop accepting new HTTP/jobs"]
+    NoNew --> Dereg["Deregister/drain at ALB and dispatchers"]
+    Dereg --> Finish{"In-flight finished\nwithin allowed window?"}
+    Finish -->|Yes| Commit["Commit results + ack properly"]
+    Finish -->|No| Recover["Checkpoint / return to queue / safe retry"]
+    Commit --> Close["Close resources, shutdown Spring Boot"]
     Recover --> Close
-    Close --> Complete["Kết thúc hook / cho phép terminate"]
-    Complete --> Terminate["ECS rời nhóm"]
+    Close --> Complete["Complete hook / allow termination"]
+    Complete --> Terminate["ECS leaves group"]
 ```
 
-Đây là **thứ tự logic mong muốn**, không mặc định hành vi tự động của một phiên bản Auto Scaling. Có sản phẩm/kiểu attachment thực hiện deregistration hoặc lifecycle callback theo thứ tự riêng. Hãy đo và kiểm chứng trên môi trường thực tế, tránh giả định ALB tự chặn request mới ngay khi lifecycle hook bắt đầu.
+This is the **desired logical sequence**, not the default automatic behavior of every Auto Scaling version. Different products or attachment types execute deregistration or lifecycle callbacks in specific orders. Measure and verify in your actual environment rather than assuming ALB stops traffic the instant a lifecycle hook fires.
 
-### 4.1. Không đồng nhất “chọn để scale-in” với “đã hết traffic”
+### 4.1. Do not equate "selected for scale-in" with "traffic stopped"
 
-Một instance bị chọn scale-in vẫn có thể có:
+An instance selected for scale-in may still hold:
 
-- Request HTTP đang chạy trong thread pool.
-- Connection HTTP keep-alive hoặc HTTP/2 stream còn hoạt động.
-- Worker consumer đã nhận message nhưng chưa ack.
-- Scheduled task đang thực thi.
-- Transaction database đang mở.
-- WebSocket hoặc SSE session dài hàng giờ.
+- Active HTTP requests running in thread pools.
+- Open HTTP keep-alive connections or HTTP/2 streams.
+- Queue messages received by a consumer but not yet acked.
+- Actively executing scheduled tasks.
+- Open database transactions.
+- Multi-hour WebSocket or SSE sessions.
 
-Phải đo **in-flight work** của từng instance; metric CPU thấp hoặc tổng QPS giảm không chứng minh mọi phiên kết thúc.
+Measure per-instance **in-flight work**; low CPU or falling aggregate QPS does not prove all sessions have closed.
 
-### 4.2. Scale-in policy khác chính sách ngừng nhận việc
+### 4.2. Scale-in policy differs from work-drain policy
 
-Một nhóm có thể chọn instance để loại theo tuổi máy, vùng sẵn sàng, cấu hình hoặc các chính sách được dịch vụ hỗ trợ. Nhưng chính sách đó chỉ giải quyết **máy nào nên rời nhóm**, không trả lời **máy có thể rời vào lúc nào**.
+A group can select instances for removal by age, Availability Zone, configuration, or supported policies. Those policies answer **which machine leaves**, not **when it is safe to leave**.
 
-Nếu một instance đang xử lý job 30 phút, trong khi lifecycle timeout chỉ 2 phút, phải chuyển job sang mô hình checkpoint/lease hoặc giới hạn worker chạy trên nhóm có thể scale-in. Không mở rộng thời gian chờ vô hạn để né yêu cầu thiết kế độ bền.
+If an instance runs 30-minute jobs while the lifecycle timeout is 2 minutes, redesign the jobs with checkpoints/leases or isolate workers onto an appropriate pool. Do not stretch wait windows indefinitely to dodge durability design.
 
-## 5. Lifecycle hook trong ECS Auto Scaling
+## 5. Lifecycle hooks in ECS Auto Scaling
 
-Khi được hỗ trợ và cấu hình, **lifecycle hook** có thể đưa instance vào trạng thái chờ trong quá trình scale-in để một bộ điều phối thực hiện các bước như thông báo, kiểm tra task đang chạy và hoàn tất công việc trước khi instance bị terminate.
+When supported and configured, a **lifecycle hook** places an instance into a wait state during scale-in so an orchestrator can send notifications, check running tasks, and finish work before termination.
 
-Một quy trình tham khảo:
+Reference flow:
 
-1. Auto Scaling phát hiện phải giảm instance theo capacity policy.
-2. Hệ thống chọn ECS cần loại khỏi nhóm.
-3. Lifecycle hook scale-in tạo trạng thái **waiting** và phát sự kiện/thông báo theo kênh đã cấu hình.
-4. Một bộ xử lý đáng tin cậy nhận event, xác định **instance ID, scaling group ID, lifecycle token và deadline** theo dữ liệu event thực tế.
-5. Bộ xử lý đánh dấu instance không nhận việc mới, phối hợp ALB/consumer, quan sát số task in-flight.
-6. Khi hoàn tất hoặc đạt giới hạn, xử lý checkpoint/requeue và gọi thao tác kết thúc lifecycle phù hợp.
-7. Auto Scaling hoàn tất việc loại instance theo cơ chế sản phẩm.
+1. Auto Scaling determines capacity must shrink per policy.
+2. The system selects an ECS to remove from the group.
+3. The scale-in lifecycle hook enters a **waiting** state and emits an event/notification via the configured channel.
+4. A reliable handler receives the event, extracting **instance ID, scaling group ID, lifecycle token, and deadline** from the actual event payload.
+5. The handler marks the instance ineligible for new work, coordinates ALB/consumers, and tracks in-flight task counts.
+6. Upon completion or approaching deadline, it checkpoints/requeues unfinished work and invokes the lifecycle completion action.
+7. Auto Scaling finishes removing the instance per product mechanics.
 
 ```mermaid
 sequenceDiagram
@@ -159,98 +159,98 @@ sequenceDiagram
     ESS->>App: Shutdown / terminate instance
 ```
 
-Tên API Alibaba Cloud có thể gồm thao tác kiểu **CompleteLifecycleAction** và cơ chế gia hạn chờ/heartbeat nếu hook hỗ trợ. Cần xác minh tên action, tham số token/instance, quyền RAM và giới hạn thời gian từ tài liệu chính thức hiện hành. Không tự giả định rằng mọi lifecycle hook cho phép gia hạn vô hạn hoặc có thể hủy scale-in chỉ bằng cách không gọi complete.
+Alibaba Cloud APIs may include actions like **CompleteLifecycleAction** and wait-extension/heartbeat mechanisms if supported by the hook. Verify exact action names, token/instance parameters, RAM permissions, and time limits in current official docs. Never assume every lifecycle hook allows infinite extensions or that omitting the complete call cancels scale-in.
 
-### 5.1. Nếu notification bị mất hoặc bộ điều phối không chạy?
+### 5.1. What if notifications are lost or the controller crashes?
 
-Phải thiết kế cho tình huống xấu:
+Design for failure modes:
 
-- Không nhận được sự kiện hoặc nhận **trùng** sự kiện.
-- Controller crash sau khi deregister target nhưng trước khi complete hook.
-- Controller gửi lệnh drain nhiều lần.
-- Instance đã biến mất khi callback đến.
-- Lifecycle deadline hết trước khi job hoàn tất.
-- Quyền RAM không đủ để thao tác trên ALB/Auto Scaling.
+- Missing notifications or **duplicate** deliveries.
+- Controller crashing after deregistering the target but before completing the hook.
+- Controller sending drain commands multiple times.
+- Instance already gone when a callback arrives.
+- Lifecycle deadline expiring before a job finishes.
+- Insufficient RAM permissions to act on ALB/Auto Scaling.
 
-**Bộ điều phối nên idempotent.** Gắn mỗi lần drain với instance/lifecycle token, lưu trạng thái có thời hạn, có retry backoff và cảnh báo; hoàn thành hook theo một chính sách thất bại được phê duyệt. Không để việc xử lý notification lặp lại xóa hoặc ngừng các instance không liên quan.
+**Controllers should be idempotent.** Tie each drain to an instance/lifecycle token, persist state with expiration, implement backoff retries and alerts, and complete hooks under an approved failure policy. Never allow duplicate notification handling to terminate or stop unrelated instances.
 
-### 5.2. Instance protection và chọn đúng nhóm
+### 5.2. Instance protection and proper grouping
 
-Nếu Auto Scaling hỗ trợ **instance scale-in protection** cho loại instance/nhóm, có thể dùng trong những trường hợp đặc biệt khi máy đang thực hiện công việc chưa thể dừng. Tuy vậy, việc bảo vệ quá nhiều instance có thể khiến nhóm không giảm capacity được hoặc làm mất cân bằng vùng/tăng chi phí.
+If Auto Scaling supports **instance scale-in protection** for the instance/group type, use it selectively when a machine holds uninterruptible work. Overusing protection can prevent the group from shrinking, skew zone balance, and inflate costs.
 
-Không dùng protection như cách chính để lưu trạng thái nghiệp vụ. **Job state phải ở kho bền vững**, không phụ thuộc vào một ECS sống mãi. Bảo vệ instance chỉ là công cụ bổ trợ và phải có quy trình gỡ bảo vệ.
+Never treat protection as your primary mechanism for persisting business state. **Job state belongs in durable storage**, not on an immortal ECS. Instance protection is only a supplemental control and needs a removal workflow.
 
-## 6. Draining tại ALB: ngừng traffic mới trước khi tắt ứng dụng
+## 6. ALB draining: stopping new traffic before stopping the app
 
-Đối với API HTTP/HTTPS, điểm kiểm soát quan trọng nằm ở **load balancer**. Với ALB, cần xem đúng các tính năng backend target deregistration, connection draining, listener/server group và health check được sản phẩm hỗ trợ.
+For HTTP/HTTPS APIs, a vital control point sits at the **load balancer**. With ALB, verify supported backend target deregistration, connection draining, listener/server group, and health check capabilities.
 
-Quy trình hợp lý:
+Sound sequence:
 
-1. Đặt instance vào trạng thái không sẵn sàng nhận request mới hoặc loại khỏi danh sách backend target theo cơ chế ALB.
-2. Chờ thay đổi routing có hiệu lực; không suy rằng lệnh API thành công nghĩa mọi POP/proxy đã ngừng gửi ngay.
-3. Cho request đã đến instance hoàn tất trong giới hạn cho phép.
-4. Chỉ sau đó phát lệnh dừng process Spring Boot, hoặc phối hợp thời điểm SIGTERM phù hợp với cách ALB xử lý.
-5. Xác nhận request error rate không tăng và service còn đủ instance khỏe mạnh.
+1. Mark the instance unready for new requests or remove it from the backend target list via ALB mechanics.
+2. Wait for routing changes to propagate; never assume an API return means every proxy/POP stopped routing instantly.
+3. Let already-arrived requests finish within an allowed window.
+4. Only then signal Spring Boot to stop, aligning SIGTERM timing with ALB behavior.
+5. Verify request error rates stay flat and sufficient healthy instances remain.
 
-**Cần phân biệt ba khái niệm:**
+**Distinguish three concepts:**
 
-| Khái niệm | Ý nghĩa | Điều không bảo đảm |
+| Concept | Meaning | What it does not guarantee |
 | --- | --- | --- |
-| Health check failing/readiness false | ALB hoặc bộ điều phối có cơ sở không chọn target cho request mới | Không đồng nghĩa mọi request đang xử lý đã xong |
-| Target deregistration | Đưa target ra khỏi server group theo cơ chế sản phẩm | Không bảo đảm ngừng mọi kết nối ngay lập tức |
-| Connection draining | Cho phép một số kết nối/request cũ kết thúc trong thời gian chờ | Không xử lý message queue, DB transaction hay scheduler ngoài HTTP |
+| Health check failing / readiness false | Signals ALB or orchestrator not to pick the target for new requests | Does not mean in-flight requests have finished |
+| Target deregistration | Removes target from server group per product mechanics | Does not guarantee instant termination of all connections |
+| Connection draining | Allows existing connections/requests to finish within a wait window | Does not handle message queues, DB transactions, or non-HTTP schedulers |
 
-Đừng trông chờ duy nhất vào health check. Health checks thường có **chu kỳ và ngưỡng liên tiếp**, nên chuyển readiness sang false có thể cần một khoảng thời gian mới khiến bộ cân bằng tải ngừng chọn target. Với các sản phẩm ALB/SLB, cơ chế graceful connection release có thể khác nhau; cần thử trên chính cấu hình.
+Do not rely exclusively on health checks. Health checks use **intervals and consecutive failure thresholds**, so flipping readiness to false takes time before the load balancer stops selecting the target. Graceful connection release differs across ALB/SLB products; test directly against your exact setup.
 
-### 6.1. Ví dụ đường đi của một POST tạo đơn
+### 6.1. Example trace of a POST order request
 
-Khách gửi `POST /api/orders` đến ALB, ALB chuyển tới ECS C. ECS C ghi RDS rồi trả HTTP. Ngay lúc đó Auto Scaling muốn loại C.
+A client sends `POST /api/orders` to ALB, which forwards to ECS C. ECS C writes to RDS and returns HTTP. Simultaneously, Auto Scaling moves to remove C.
 
-- Nếu C bị kill trước DB commit, transaction có thể rollback; client retry.
-- Nếu commit thành công nhưng socket bị cắt trước response, client **không biết** đơn đã được tạo; retry có thể tạo trùng.
-- Nếu ALB ngừng gửi request mới và cho request cũ hoàn tất, xác suất lỗi giảm nhưng không loại trừ crash giữa chừng.
+- If C is killed before DB commit, the transaction rolls back; the client retries.
+- If commit succeeds but the socket closes before sending the response, the client **does not know** the order succeeded; a retry could create a duplicate.
+- If ALB stops routing new requests and lets existing requests complete, error probability drops, though mid-flight crashes remain possible.
 
-Do đó, ngoài draining cần **idempotency key** hoặc cơ chế nhận diện lệnh trùng và ràng buộc duy nhất ở database cho các thao tác có side effect.
+Therefore, alongside draining, enforce **idempotency keys** or duplicate-detection rules and database unique constraints on mutating operations.
 
-### 6.2. WebSocket, SSE và HTTP streaming
+### 6.2. WebSocket, SSE, and HTTP streaming
 
-WebSocket/SSE có thể kéo dài vượt quá timeout lifecycle; không thể đợi “mọi kết nối kết thúc tự nhiên”. Cần thiết kế:
+WebSocket/SSE connections can outlast lifecycle timeouts; you cannot wait for "all connections to close naturally." Design for:
 
-- Gửi tín hiệu ứng dụng sắp chuyển hoặc close frame phù hợp.
-- Client reconnect qua ALB và giữ được session/authentication.
-- Nếu luồng sự kiện cần không mất dữ liệu, dùng cursor/last-event-ID hoặc offset lưu bền vững.
-- Có giới hạn tối đa cho connection draining và kế hoạch client backoff.
-- Không kỳ vọng session in-memory trên ECS cũ vẫn tồn tại sau scale-in.
+- Sending an application shutdown warning or appropriate close frame.
+- Client reconnection through ALB while preserving session/authentication.
+- Persistent cursors/`last-event-ID` or durable offsets if streams cannot drop events.
+- Maximum connection draining caps plus client reconnect backoff.
+- Zero reliance on in-memory sessions surviving on the departed ECS.
 
-Với HTTP/2 multiplexing và long polling, cần kiểm thử behavior cụ thể; “ngừng kết nối mới” chưa chắc làm cho một kết nối hiện hữu không tiếp tục mở stream mới theo đúng kỳ vọng.
+For HTTP/2 multiplexing and long polling, test exact behavior; "stopping new connections" does not always stop an already-open connection from opening new streams as expected.
 
-## 7. Spring Boot graceful shutdown: cho request đang xử lý hoàn tất
+## 7. Spring Boot graceful shutdown: letting active requests finish
 
-Spring Boot hỗ trợ graceful shutdown trên những embedded web server được hỗ trợ theo phiên bản sử dụng. Cấu hình điển hình:
+Spring Boot supports graceful shutdown on supported embedded web servers per version. Typical config:
 
 ```properties
-# Spring Boot (kiểm tra theo version của dự án)
+# Spring Boot (verify against your project version)
 server.shutdown=graceful
 spring.lifecycle.timeout-per-shutdown-phase=45s
 
-# Dùng Actuator nếu triển khai health/readiness probes
+# Use Actuator if exposing health/readiness probes
 management.endpoint.health.probes.enabled=true
 management.endpoints.web.exposure.include=health,info
 ```
 
-Khi process nhận tín hiệu dừng phù hợp (ví dụ SIGTERM và Spring application context được đóng bình thường), graceful shutdown cố gắng ngừng nhận request mới và cho những request đang xử lý hoàn thành trong giới hạn. **Không nên coi graceful shutdown là tính năng tắt bất kỳ job nền nào theo cách an toàn**; worker, scheduler, database và client connections cần được quản lý riêng.
+When the process receives a proper stop signal (e.g., SIGTERM closing the Spring application context cleanly), graceful shutdown stops accepting new requests and allows active requests to complete within the timeout. **Do not treat graceful shutdown as a safe shutdown for arbitrary background jobs**; workers, schedulers, databases, and client connections must be managed explicitly.
 
-Các lưu ý vận hành:
+Operational notes:
 
-- `timeout-per-shutdown-phase` là giới hạn cho **mỗi pha lifecycle** tương ứng, không nhất thiết là tổng thời gian dừng toàn process.
-- Kubernetes, systemd, ECS Auto Scaling và ALB có timeout **riêng**; giới hạn bên ngoài có thể kill process trước khi Spring hoàn tất.
-- SIGKILL, OOM hoặc hard power-off **không** thực hiện graceful shutdown.
-- Endpoint readiness phải thực sự được cấu hình trong ALB/health check nếu muốn dùng làm tín hiệu routing.
-- Giới hạn server thread pool/connection và timeout request phải tương thích với drain window.
+- `timeout-per-shutdown-phase` caps **each lifecycle phase**, not necessarily total process shutdown time.
+- Kubernetes, systemd, ECS Auto Scaling, and ALB each enforce **their own timeouts**; external limits can kill the process before Spring finishes.
+- SIGKILL, OOM, or hard power-off **bypass** graceful shutdown.
+- The readiness endpoint must actually be wired into ALB/health checks to influence routing.
+- Server thread pool/connection limits and request timeouts must align with the drain window.
 
-### 7.1. Đặt readiness false sớm hơn khi dừng process
+### 7.1. Setting readiness false earlier during shutdown
 
-Với Spring Boot Actuator, có thể dùng trạng thái **ApplicationAvailability** để phản ánh hệ thống tạm không nhận traffic. Ví dụ bộ điều phối gọi một *internal drain action* được bảo vệ; ứng dụng chuyển readiness sang `REFUSING_TRAFFIC` trước khi dừng process:
+With Spring Boot Actuator, **ApplicationAvailability** lets the app signal refusal of traffic. For example, an orchestrator calls a protected *internal drain action*, shifting readiness to `REFUSING_TRAFFIC` prior to stopping the process:
 
 ```java
 import org.springframework.boot.availability.AvailabilityChangeEvent;
@@ -269,18 +269,18 @@ public class DrainCoordinator {
     public void beginDrain() {
         AvailabilityChangeEvent.publish(
                 context, ReadinessState.REFUSING_TRAFFIC);
-        // Thông báo các worker ngừng nhận job mới tại đây.
+        // Notify workers to stop accepting new jobs here.
     }
 }
 ```
 
-Đây là ví dụ **phần lõi của một thao tác drain**, chưa bao gồm API quản trị hay auth. Nếu có endpoint gọi `beginDrain()`, endpoint đó phải nằm trên mạng riêng, được xác thực và ủy quyền nghiêm ngặt; tuyệt đối không mở công khai để bất kỳ client nào cũng có thể làm backend ngừng nhận traffic.
+This illustrates the **core of a drain action**, omitting management APIs and authentication. Any endpoint invoking `beginDrain()` must live on a private network with strict authentication and authorization; never expose it publicly where any client could stop a backend from serving traffic.
 
-Điểm quan trọng: trạng thái readiness giúp ALB/health check phát hiện khi **nó thực sự gọi endpoint readiness và hiểu kết quả**. Nó không bắt buộc loại target khỏi ALB ngay lập tức. Bộ điều phối cần chờ propagation/health window hoặc deregistration theo thiết kế, sau đó mới dừng process.
+Key nuance: readiness lets ALB/health checks observe status **only if they actively poll that readiness endpoint and interpret its output**. It does not instantly remove a target from ALB. The orchestrator must wait for propagation/health windows or explicit deregistration before stopping the process.
 
-### 7.2. Systemd trên ECS
+### 7.2. Systemd on ECS
 
-Với `order-service` chạy qua systemd, có thể cấu hình:
+When running `order-service` via systemd, configure:
 
 ```ini
 [Unit]
@@ -302,20 +302,20 @@ KillSignal=SIGTERM
 WantedBy=multi-user.target
 ```
 
-`TimeoutStopSec=100` trong ví dụ cho systemd một khoảng chờ; phải điều chỉnh sau khi đo thời gian dừng thực tế và deadline của Auto Scaling hook. Nếu systemd bắt buộc kill sau timeout, Java không có cơ hội tiếp tục drain. Khi thực hiện scale-in, nếu stop thủ công bằng `systemctl stop`, cần đảm bảo không có trình quản lý khác tự khởi động lại service hoặc tiếp tục thêm target vào ALB.
+`TimeoutStopSec=100` grants systemd a wait window; adjust it after measuring actual shutdown time and Auto Scaling hook deadlines. If systemd force-kills after timeout, Java loses its chance to drain. When testing manual stops via `systemctl stop`, ensure no supervisor restarts the service or re-registers it into ALB.
 
-Không thay `SIGTERM` bằng `SIGKILL` để nhanh hơn; nếu thời gian dừng quá dài, điều tra job không kết thúc và giới hạn resource thay vì vô hiệu graceful shutdown.
+Never swap `SIGTERM` for `SIGKILL` to speed up stops; if shutdown takes too long, investigate hung jobs and resource limits instead of disabling graceful shutdown.
 
-### 7.3. Phân biệt readiness và liveness
+### 7.3. Distinguishing readiness and liveness
 
-- **Readiness:** instance có nên nhận **traffic mới** hay không?
-- **Liveness:** process còn có thể hoạt động hoặc cần được restart?
+- **Readiness:** should the instance receive **new traffic**?
+- **Liveness:** is the process alive or does it need a restart?
 
-Trong drain, readiness nên chuyển false, còn liveness không nhất thiết phải false ngay: nếu liveness bị đánh dấu lỗi, một bộ điều phối có thể restart process và vô tình cắt công việc đang hoàn tất. Cách ALB hay runtime nhận các tín hiệu này phải được cấu hình cụ thể; ALB health check và Kubernetes readiness/liveness là các khái niệm liên quan nhưng không hoàn toàn đồng nhất về cơ chế.
+During drain, readiness should turn false while liveness stays true: if liveness fails, a supervisor may restart the process and prematurely abort in-flight work. How ALB or runtimes consume these probes must be explicitly configured; ALB health checks and Kubernetes readiness/liveness are related but not identical in mechanics.
 
-## 8. Theo dõi công việc in-flight trong Java
+## 8. Tracking in-flight work in Java
 
-Để biết khi nào có thể đóng instance, cần đo những request/job còn đang chạy. Với worker tự quản, có thể dùng một **admission gate**:
+To know when an instance can exit, measure active requests/jobs. For self-managed workers, use an **admission gate**:
 
 ```java
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -332,7 +332,7 @@ public final class WorkGate {
 
         inFlight.incrementAndGet();
 
-        // Kiểm tra lại để xử lý race với tín hiệu bắt đầu drain.
+        // Re-check to handle race with drain start signal.
         if (!accepting.get()) {
             inFlight.decrementAndGet();
             return false;
@@ -359,19 +359,19 @@ public final class WorkGate {
 }
 ```
 
-**Giải thích điểm race:** nếu drain xảy ra sau lần kiểm tra đầu tiên nhưng trước khi tăng counter, lần kiểm tra thứ hai ngăn một job mới lọt qua sau khi drain được kích hoạt. Nếu job đã được chấp nhận và counter đã tăng trước khi drain, drain controller phải chờ job đó hoàn tất.
+**Race condition explanation:** if drain starts right after the first check but before incrementing the counter, the second check prevents a new job from slipping through post-drain. If a job was accepted and incremented before drain, the drain controller waits for that job to finish.
 
-Mọi code gọi `tryBegin()` thành công phải gọi `finish()` trong khối `finally` để không rò rỉ counter. Cần có kiểm thử race condition và tránh decrement khi job chưa được nhận.
+Every caller succeeding on `tryBegin()` must invoke `finish()` inside a `finally` block so the counter never leaks. Test race conditions and ensure rejected jobs never decrement the counter.
 
-**Giới hạn:** đây là mô hình cho *worker đồng bộ do ứng dụng tự quản*, không tự đo toàn bộ HTTP request, WebSocket, reactive stream hoặc công việc nằm trong thư viện khác. Với WebFlux/SSE, phải đếm theo vòng đời subscription/stream; với request HTTP servlet bất đồng bộ, `finally` của filter có thể chạy trước khi request hoàn tất. Dùng metric/observer theo đúng lifecycle của framework thay vì áp một counter đơn giản cho mọi loại traffic.
+**Limitation:** this pattern fits *application-managed synchronous workers*; it does not automatically track HTTP requests, WebSockets, reactive streams, or third-party library background threads. For WebFlux/SSE, track subscription/stream lifecycles; for async servlet HTTP requests, a filter's `finally` block may run before request completion. Use framework-lifecycle metrics/observers rather than forcing one simple counter onto every traffic type.
 
-### 8.1. Một bộ xử lý message mẫu
+### 8.1. Sample message handler
 
 ```java
 public void handle(Message message) {
     if (!workGate.tryBegin()) {
-        // Consumer nên dừng cấp việc hoặc dùng cơ chế retry/requeue
-        // của message broker; không ack message chưa xử lý.
+        // Consumer should pause intake or use broker retry/requeue;
+        // never ack an unprocessed message.
         return;
     }
 
@@ -384,71 +384,71 @@ public void handle(Message message) {
 }
 ```
 
-Đoạn trên là **pseudocode gần Java**: `Message`, `businessService` và `acknowledger` là abstraction của hệ thống cụ thể. Trong triển khai thật, nếu consumer đã nhận message nhưng `tryBegin()` trả false, phải dùng cơ chế **negative ack/requeue/retry hoặc không claim message** mà broker hỗ trợ; chỉ `return` không chắc sẽ làm message xuất hiện lại. Nếu broker auto-ack khi callback return, cần tắt auto-ack hoặc dùng API consumer đúng.
+This is **Java-like pseudocode**: `Message`, `businessService`, and `acknowledger` represent system abstractions. In real code, if a consumer already pulled a message and `tryBegin()` returns false, use the broker's **negative ack/requeue/retry or unclaim** mechanism; simply returning may not redeliver the message. If the broker auto-acks on callback return, disable auto-ack or use the right consumer API.
 
-Thứ tự thành công mong muốn: **xử lý nghiệp vụ bền vững → commit → ack**, không phải ack trước rồi hy vọng code xử lý sau. Nếu ack lỗi sau commit, message có thể được chuyển lại: vì vậy `processIdempotently` cần xử lý trùng.
+Desired success order: **durable business processing -> commit -> ack**, never ack first hoping processing succeeds later. If ack fails after commit, the message may be redelivered—so `processIdempotently` must tolerate duplicates.
 
-## 9. Dừng consumer và job nền đúng cách
+## 9. Stopping consumers and background jobs properly
 
-### 9.1. Queue consumer với RocketMQ hoặc broker tương đương
+### 9.1. Queue consumers with RocketMQ or equivalent brokers
 
-Trong hệ thống dùng Alibaba Cloud Message Queue for Apache RocketMQ (hoặc broker khác theo kiến trúc), một worker có thể nhận thông điệp để xử lý hóa đơn/ảnh. Khi scale-in:
+In systems using Alibaba Cloud Message Queue for Apache RocketMQ (or another broker), a worker pulls messages to generate invoices/images. On scale-in:
 
-1. Đánh dấu worker **draining**.
-2. Dừng hoặc pause việc nhận **message mới** bằng API/framework consumer phù hợp.
-3. Giữ lại những message đã nhận nhưng chưa hoàn thành.
-4. Cho job hoàn tất nếu đủ thời gian và commit bền vững.
-5. Chỉ ack theo ngữ nghĩa của broker **sau khi hoàn thành thành công**.
-6. Job không thể hoàn tất phải được retry/requeue theo cơ chế broker, có thể cần hết hạn visibility/lease hoặc consumer rebalance.
-7. Dừng client, thread pools và connections sau khi chắc chắn không tạo thêm việc.
+1. Mark the worker **draining**.
+2. Stop or pause pulling **new messages** using the proper consumer API/framework.
+3. Retain already-pulled, unfinished messages.
+4. Let jobs complete if time remains and commit durably.
+5. Ack per broker semantics **only after successful completion**.
+6. Unfinished jobs must be retried/requeued via broker mechanisms, potentially relying on visibility/lease expiration or consumer rebalancing.
+7. Close clients, thread pools, and connections only once no new work can start.
 
-Cách ack, offset commit, message invisibility, retry delay, max delivery, consumer group rebalance, FIFO/order và transaction semantics **khác nhau theo loại broker, phiên bản SDK và chế độ consumer**. Không sao chép một lệnh “nack” tổng quát vào mọi MQ client. Trước khi triển khai cần đọc đúng tài liệu RocketMQ/SDK hoặc Kafka-compatible stack đang dùng.
+Ack behavior, offset commits, message invisibility, retry delays, max delivery limits, consumer group rebalancing, FIFO ordering, and transaction semantics **differ by broker, SDK version, and consumer mode**. Never copy a generic "nack" call across different MQ clients. Read the exact docs for your RocketMQ/SDK or Kafka-compatible stack before implementation.
 
-### 9.2. At-least-once và idempotency
+### 9.2. At-least-once delivery and idempotency
 
-Với message processing, **at-least-once delivery** là ngữ nghĩa thường gặp: một message có thể đến lại sau timeout, instance chết hoặc ack không thành công.
+In messaging, **at-least-once delivery** is the norm: a message can arrive again after timeouts, instance crashes, or failed acks.
 
-Ví dụ tạo invoice:
+Invoice creation example:
 
-- `messageId` hoặc `invoiceCommandId` có giá trị ổn định qua các lần retry.
-- Bảng RDS có unique constraint trên `invoice_command_id`.
-- Trong transaction, xử lý chỉ khi command chưa hoàn tất; lưu trạng thái/kết quả liên quan.
-- Nếu message được phát lại, worker đọc trạng thái cũ và tránh tạo object/đơn hàng trùng.
-- Ack sau khi transaction và side effects đã được xử lý theo chiến lược nhất quán.
+- `messageId` or `invoiceCommandId` stays stable across retries.
+- An RDS table enforces a unique constraint on `invoice_command_id`.
+- Inside the transaction, execute only if the command is not yet completed; persist status/result.
+- If replayed, the worker reads prior status and avoids creating duplicate objects/orders.
+- Ack after transaction and side effects follow a consistent strategy.
 
-Không kết luận đã có **exactly-once end-to-end** chỉ vì broker hỗ trợ một số tính năng transaction. Hệ thống có RDS, OSS và API ngoài cần thiết kế duplicate handling tại ranh giới side effect.
+Never claim **end-to-end exactly-once** merely because a broker offers transaction features. Systems spanning RDS, OSS, and external APIs must enforce duplicate handling at side-effect boundaries.
 
-### 9.3. Job dài và checkpoint
+### 9.3. Long jobs and checkpoints
 
-Giả sử một job xử lý 30.000 ảnh mất 40 phút, trong khi drain window chỉ vài phút. Không đợi toàn bộ job hoàn thành trên ECS sắp terminate. Thay vào đó:
+Suppose a job processing 30,000 images takes 40 minutes while the drain window is only a few minutes. Never wait for the whole job on a terminating ECS. Instead:
 
-- Chia thành batch nhỏ, mỗi batch có job ID cố định.
-- Lưu checkpoint/offset trong RDS hoặc kho bền vững.
-- Dùng lease có hạn và cơ chế nhận quyền sở hữu job để instance khác tiếp tục.
-- Ghi kết quả từng batch theo thao tác có thể retry an toàn.
-- Khi drain: dừng nhận batch mới, hoàn tất batch hiện tại hoặc checkpoint, rồi giải phóng lease/để lease hết hạn theo thiết kế.
-- Khi instance mới tiếp quản: đọc checkpoint, kiểm tra version và tiếp tục.
+- Split into small batches, each with a stable job ID.
+- Persist checkpoints/offsets in RDS or durable storage.
+- Use expiring leases and job-claiming mechanics so another instance can resume.
+- Record each batch result via safely retryable operations.
+- When draining: stop claiming new batches, finish the current batch or checkpoint, then release or expire the lease per design.
+- When a new instance takes over: read checkpoint, check version, and continue.
 
-**Không dùng file local trên disk hệ điều hành ECS làm nguồn duy nhất của checkpoint**. Nếu instance bị xóa, disk có thể mất hoặc không còn được tái sử dụng bởi worker khác.
+**Never use local files on the ECS OS disk as the sole checkpoint store.** Once the instance terminates, the disk may be deleted or inaccessible to other workers.
 
-## 10. Lease, fencing và tránh hai worker cùng ghi
+## 10. Leases, fencing, and preventing split-brain writes
 
-Một job bền vững có thể lưu:
+A durable job record might store:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `job_id` | Khóa định danh công việc |
+| `job_id` | Job identifier key |
 | `state` | `PENDING`, `RUNNING`, `DONE`, `FAILED`, ... |
-| `owner_id` | Instance/worker đang giữ job |
-| `lease_until` | Thời điểm hết quyền xử lý tạm |
-| `attempt` | Số lần thử |
-| `checkpoint` | Vị trí hoàn tất gần nhất |
-| `lease_token` hoặc version | Mã thế hệ ownership để tránh ghi kết quả stale |
+| `owner_id` | Instance/worker currently holding the job |
+| `lease_until` | Temporary processing expiration timestamp |
+| `attempt` | Attempt counter |
+| `checkpoint` | Last completed position |
+| `lease_token` or version | Ownership generation tag preventing stale writes |
 
-Quy trình nhận job phải **atomic**. Ví dụ SQL minh họa, cần điều chỉnh theo schema và engine RDS MySQL thực tế:
+Job acquisition must be **atomic**. Illustrative SQL (adapt to actual RDS MySQL schema and engine):
 
 ```sql
--- Các giá trị :... là bind parameters của ứng dụng.
+-- :... values are application bind parameters.
 UPDATE jobs
 SET owner_id = :worker_id,
     lease_token = :new_token,
@@ -462,7 +462,7 @@ WHERE job_id = :job_id
   );
 ```
 
-Ứng dụng kiểm tra số row update: nếu bằng 0, worker không sở hữu job và không được chạy tác vụ. Khi hoàn tất, phải kiểm tra lại token:
+The application checks updated row count: if 0, the worker does not own the job and must not run it. On completion, re-verify the token:
 
 ```sql
 UPDATE jobs
@@ -474,19 +474,19 @@ WHERE job_id = :job_id
   AND state = 'RUNNING';
 ```
 
-Nếu kết quả update bằng 0, worker đã mất ownership hoặc job đổi state; **không được tự cho rằng commit hợp lệ**. Với side effect ở hệ thống khác (OSS hoặc API thanh toán), vẫn cần idempotency/fencing ở nơi thực hiện effect. Mã SQL là khung khái niệm; sử dụng transaction, isolation level và clock nhất quán phù hợp để tránh race trong production.
+If updated rows equal 0, the worker lost ownership or state changed; **never assume the commit succeeded**. For external side effects (OSS or payment APIs), enforce idempotency/fencing at the target system too. This SQL is a conceptual skeleton; use proper transactions, isolation levels, and consistent clocks to avoid production races.
 
-### 10.1. Lease hết hạn không đồng nghĩa worker cũ đã dừng
+### 10.1. Lease expiration does not stop the old worker
 
-Khi ECS bị network partition hoặc GC pause lâu, lease có thể hết hạn và worker mới nhận job. Worker cũ có thể **tỉnh lại và tiếp tục ghi**, khiến hai worker cùng làm việc.
+During a network partition or long GC pause on an ECS, its lease may expire and a new worker claims the job. The old worker can **wake up and keep writing**, resulting in two active writers.
 
-Giải pháp gồm fencing token tăng theo mỗi lần nhận job, kiểm tra token tại thời điểm ghi kết quả, timeout và ngừng làm việc khi không thể gia hạn lease. Với service bên ngoài không hiểu fencing token, cần thiết kế unique key/conditional write/transactional outbox để giảm duplicate side effects.
+Mitigations include monotonically increasing fencing tokens per claim, token validation on write, timeouts, and halting work when lease renewal fails. For external services unaware of fencing tokens, use unique keys, conditional writes, or transactional outboxes to prevent duplicate side effects.
 
-## 11. Đảm bảo ranh giới giao dịch giữa RDS, OSS và queue
+## 11. Protecting transaction boundaries across RDS, OSS, and queues
 
-Scale-in làm nổi bật các khoảng trống giữa những hệ thống không có chung transaction.
+Scale-in exposes gaps between systems that do not share atomic transactions.
 
-### 11.1. Tình huống commit RDS nhưng chưa ack MQ
+### 11.1. Committed to RDS but failed before MQ ack
 
 ```mermaid
 sequenceDiagram
@@ -494,85 +494,85 @@ sequenceDiagram
     participant A as Worker ECS A
     participant DB as RDS
     participant B as Worker ECS B
-    MQ->>A: Delivery message M
+    MQ->>A: Deliver message M
     A->>DB: Begin transaction + update
     DB-->>A: Commit OK
-    Note over A: Scale-in / crash trước ack
+    Note over A: Scale-in / crash before ack
     MQ->>B: Redeliver M
-    B->>DB: Thử thực hiện cùng business key
-    DB-->>B: Phát hiện đã xử lý (idempotency)
+    B->>DB: Attempt same business key
+    DB-->>B: Detect already processed (idempotency)
     B->>MQ: Ack M
 ```
 
-Không thể bảo đảm “commit và ack luôn cùng một atomic transaction” chỉ bằng Java `try/finally` khi RDS và MQ tách biệt. Thay vào đó, chấp nhận redelivery và **xử lý trùng an toàn**.
+A Java `try/finally` block cannot guarantee "RDS commit and MQ ack are always one atomic transaction" when RDS and MQ are separate systems. Instead, embrace redelivery and **handle duplicates safely**.
 
-### 11.2. Tình huống upload OSS rồi chưa ghi kết quả RDS
+### 11.2. Uploaded to OSS before recording result in RDS
 
-Giả sử worker đã upload `invoices/123.pdf` lên OSS, nhưng bị terminate trước khi lưu trạng thái thành công vào RDS. Lần xử lý lại cần:
+Suppose a worker uploads `invoices/123.pdf` to OSS, then terminates before saving success to RDS. Retries should:
 
-- Object key dựa trên business ID/version ổn định, tránh tạo hàng loạt file trùng mỗi retry.
-- Kiểm tra object tồn tại/metadata/checksum và tính toàn vẹn.
-- Có logic overwrite có điều kiện hoặc object versioning theo yêu cầu hệ thống.
-- Lưu trạng thái kết quả bằng transaction; dọn object không còn được tham chiếu theo quy trình.
-- Với multipart upload dở dang, có cleanup/lifecycle rule phù hợp để không tích lũy chi phí lưu trữ các part chưa hoàn tất.
+- Derive object keys from stable business IDs/versions to avoid piling up duplicate files per retry.
+- Verify object existence, metadata/checksum, and integrity.
+- Use conditional overwrites or object versioning as required.
+- Persist result status transactionally; clean up unreferenced objects via lifecycle workflows.
+- For incomplete multipart uploads, configure cleanup/lifecycle rules so orphaned parts do not accumulate storage bills.
 
-Đừng coi việc OSS trả thành công là dấu hiệu job toàn hệ thống đã hoàn tất nếu RDS chưa ghi nhận.
+Never treat an OSS upload success as whole-job completion until RDS commits the record.
 
 ### 11.3. Transactional outbox
 
-Khi cần phát sự kiện sau khi thay đổi trạng thái đơn hàng, pattern **transactional outbox** giúp ghi bản ghi nghiệp vụ và outbox event trong **cùng transaction RDS**. Một publisher độc lập gửi event từ outbox tới MQ và đánh dấu đã publish theo cơ chế retry.
+When an order state change must emit an event, the **transactional outbox** pattern writes the business row and outbox event inside the **same RDS transaction**. A separate publisher relays outbox events to MQ and marks them published with retries.
 
-Cách này giảm tình trạng “đã commit order nhưng app chết trước khi publish event”. Publisher vẫn có thể gửi trùng; consumer phải idempotent. Khi scale-in publisher, phải dừng lấy batch mới và hoàn tất hoặc trả lại batch chưa xong theo lease.
+This prevents "order committed but app died before publishing event." Publishers can still emit duplicates; consumers must remain idempotent. When scaling in a publisher, stop claiming new batches and finish or release unfinished batches per lease.
 
-## 12. Thiết kế thời gian chờ: mọi timeout phải ăn khớp
+## 12. Timeout budgeting: aligning every deadline
 
-Một cơ chế drain có nhiều deadline:
+A draining flow involves multiple deadlines:
 
-- **T_hook:** thời gian còn lại trước khi lifecycle hook bị timeout/Auto Scaling tiếp tục.
-- **T_routing:** thời gian ALB ngừng chọn instance và propagation theo sản phẩm.
-- **T_request:** thời gian chờ request in-flight kết thúc.
-- **T_worker:** thời gian dừng nhận message, checkpoint hoặc hoàn tất job.
-- **T_shutdown:** thời gian Spring Boot, systemd, JVM và tài nguyên đóng lại.
-- **T_margin:** phần dự phòng cho metric, API call chậm, GC pause, retry.
+- **T_hook:** remaining time before lifecycle hook timeout / Auto Scaling proceeds.
+- **T_routing:** time for ALB to stop selecting the target and propagate per product behavior.
+- **T_request:** wait time for in-flight requests to finish.
+- **T_worker:** time to pause consumers, checkpoint, or finish jobs.
+- **T_shutdown:** time for Spring Boot, systemd, JVM, and resources to close.
+- **T_margin:** buffer for slow metrics/APIs, GC pauses, and retries.
 
-Một điều kiện thiết kế bảo thủ:
+A conservative design constraint:
 
 ```text
 T_routing + max(T_request, T_worker) + T_shutdown + T_margin
     < T_hook_available
 ```
 
-Công thức giả định HTTP và worker có thể drain **song song** sau khi đã ngừng nhận việc. Nếu thực hiện tuần tự, phải cộng các khoảng tương ứng thay vì lấy `max`. Nếu hook có giới hạn không đủ, **đừng cố tăng timeout vô hạn**: thay đổi kiến trúc job thành checkpointable hoặc tách worker ra nhóm compute chuyên biệt.
+This assumes HTTP and workers drain **in parallel** after intake stops. If drained sequentially, sum their durations instead of taking `max`. If hook limits are insufficient, **do not stretch timeouts indefinitely**: make jobs checkpointable or isolate workers onto dedicated compute pools.
 
-### 12.1. Ví dụ ngân sách thời gian
+### 12.1. Timeout budget example
 
-Giả sử môi trường lab **đã kiểm chứng** cho phép một cửa sổ chờ 180 giây. Nhóm dự định:
+Suppose a **verified** lab environment grants a 180-second wait window. The team allocates:
 
-| Pha | Ngân sách minh họa |
+| Phase | Illustrative budget |
 | --- | ---: |
-| Phát hiện event, chuyển readiness và deregister | 20 giây |
-| Chờ request và job ngắn | 90 giây |
-| Đóng ứng dụng/systemd | 40 giây |
-| Dự phòng API/metric/jitter | 30 giây |
-| **Tổng** | **180 giây** |
+| Detect event, flip readiness, and deregister | 20 seconds |
+| Wait for requests and short jobs | 90 seconds |
+| Shut down application/systemd | 40 seconds |
+| Buffer for API/metric/jitter | 30 seconds |
+| **Total** | **180 seconds** |
 
-Đây là **con số minh họa để thiết kế**, không phải giá trị mặc định hay giới hạn được cam kết của Alibaba Cloud. Nếu hook thực tế chỉ có 120 giây và không thể gia hạn tương ứng, kế hoạch 180 giây **không hợp lệ**. Thời gian nên đo ở p95/p99 và cộng dự phòng, không dựa vào thời gian trung bình của máy phát triển.
+These are **illustrative design numbers**, not Alibaba Cloud defaults or guaranteed limits. If the real hook only grants 120 seconds without extension, a 180-second plan is **invalid**. Base budgets on p95/p99 measurements plus margin, never on developer-laptop averages.
 
-### 12.2. Không chờ vô hạn
+### 12.2. Never wait indefinitely
 
-Tình huống job treo do một API bên ngoài không trả lời:
+Suppose a job hangs waiting on an unresponsive external API:
 
-- Nếu drain chờ `inFlight == 0` mãi, Auto Scaling có thể kẹt hoặc timeout.
-- Nếu force kill ngay, việc dở dang có thể mất hoặc được redeliver và xử lý trùng.
-- Giải pháp là đặt **deadline**, timeout cho network/DB, cancellation/cooperative stop, checkpoint và retry có kiểm soát.
+- Waiting forever for `inFlight == 0` stalls or times out Auto Scaling.
+- Force-killing immediately risks losing partial work or causing duplicate redeliveries.
+- The fix is enforcing **deadlines**, network/DB timeouts, cooperative cancellation, checkpoints, and bounded retries.
 
-### 12.3. Đồng hồ và deadline
+### 12.3. Clocks and deadlines
 
-Dùng deadline từ hệ thống điều phối/nguồn tin cậy, tính thời gian còn lại. Với timeout nội bộ, dùng clock phù hợp và tránh dựa hoàn toàn vào thời gian wall clock có thể thay đổi do đồng bộ NTP. Nếu lease lưu trên database, dùng một nguồn thời gian nhất quán theo thiết kế thay vì so sánh giờ của nhiều máy lệch nhau.
+Compute remaining time from authoritative orchestrator deadlines. For internal timeouts, use monotonic clocks rather than relying purely on wall clocks vulnerable to NTP jumps. For database-stored leases, use one consistent time source per design rather than comparing skewed host clocks.
 
-## 13. Quy trình drain coordinator có thể review
+## 13. Reviewable drain coordinator workflow
 
-Dưới đây là **pseudocode kiến trúc**, không phải API cụ thể của Alibaba Cloud:
+Below is **architectural pseudocode**, not a literal Alibaba Cloud API:
 
 ```text
 onScaleInEvent(event):
@@ -582,9 +582,9 @@ onScaleInEvent(event):
 
     persist state = DRAIN_REQUESTED, deadline
 
-    stopNewRouting(instance_id)       # ALB/server group nếu chưa tự xử lý
+    stopNewRouting(instance_id)       # ALB/server group if not auto-handled
     markAppNotReady(instance_id)      # internal authenticated drain signal
-    pauseConsumers(instance_id)       # không lấy task mới
+    pauseConsumers(instance_id)       # stop claiming new tasks
 
     wait until routing stopped or safe timeout
     while time_left > shutdown_reserve:
@@ -597,79 +597,79 @@ onScaleInEvent(event):
     stopAppGracefully(instance_id)
     verify drain result and log any incomplete jobs
 
-    completeLifecycleAction(event.token)  # dùng API/role đúng sản phẩm
+    completeLifecycleAction(event.token)  # using proper product API/role
     persist state = COMPLETED
 ```
 
-**Cảnh báo quan trọng:** pseudocode ở trên phải điều chỉnh theo thứ tự lifecycle thực tế. Chẳng hạn một nhóm Auto Scaling có thể tự quản lý backend ALB; bộ điều phối không được vừa tự deregister vừa thực hiện thao tác không tương thích với dịch vụ. Trạng thái `COMPLETED` cục bộ không đồng nghĩa ECS bị xóa thành công; tiếp tục theo dõi lifecycle event/instance state.
+**Important warning:** adapt this pseudocode to actual lifecycle ordering. For example, an Auto Scaling group may manage ALB backends automatically; the coordinator must not manually deregister in conflict with service behavior. A local `COMPLETED` state does not confirm the ECS terminated cleanly; continue tracking lifecycle events/instance states.
 
-### 13.1. Bảo vệ endpoint điều phối
+### 13.1. Securing orchestration endpoints
 
-Nếu có API `POST /internal/drain`:
+If exposing an internal API like `POST /internal/drain`:
 
-- Chỉ cho phép từ mạng quản trị và principal được xác thực/ủy quyền.
-- Gắn instance ID hoặc token phiên làm khóa idempotency; không cho client tự drain instance tùy ý.
-- Không truyền private key/AccessKey qua query string hoặc log.
-- Dùng IAM/RAM role tối thiểu cho thao tác Auto Scaling/ALB; phân quyền đọc metric riêng nếu phù hợp.
-- Có audit log về ai ra lệnh, thời điểm, trạng thái và nguyên nhân drain.
-- Có timeout, request tracing và cảnh báo nếu endpoint không phản hồi.
+- Allow access only from management networks and authenticated/authorized principals.
+- Bind instance ID or session token as an idempotency key; never let arbitrary clients drain instances.
+- Never pass private keys/AccessKeys in query strings or logs.
+- Use least-privilege IAM/RAM roles for Auto Scaling/ALB calls; separate metric-reading permissions if appropriate.
+- Emit audit logs recording who initiated drain, timestamp, status, and reason.
+- Enforce timeouts, request tracing, and alerts if the endpoint stops responding.
 
-Nếu ứng dụng chỉ tin một HTTP header như `X-Internal-Request: true` mà không kiểm tra nguồn/identity, endpoint có thể bị giả mạo.
+Trusting an unverified HTTP header like `X-Internal-Request: true` without verifying network/identity leaves the endpoint open to spoofing.
 
-## 14. Scale-in ứng dụng HTTP khác scale-in worker
+## 14. Scale-in for HTTP apps vs. workers
 
-### 14.1. Nhóm API stateless
+### 14.1. Stateless API groups
 
-Thiết kế thuận lợi cho scale-in:
+Design conducive to scale-in:
 
-- Nhiều ECS/SAE instances sau ALB.
-- Session/token state nằm ở nơi dùng chung hoặc stateless token có chiến lược thu hồi.
-- Request ngắn, backend hỗ trợ graceful stop.
-- Database connection pool đóng khi dừng.
-- Request mutation có idempotency key.
-- ALB health/readiness và connection draining được kiểm chứng.
+- Multiple ECS/SAE instances behind ALB.
+- Shared session/token storage or revocable stateless tokens.
+- Short requests; backends support graceful stop.
+- Database connection pools close cleanly on shutdown.
+- Mutating requests include idempotency keys.
+- Verified ALB health/readiness and connection draining.
 
-Tránh lưu session hoặc file upload dở trên disk local của một instance mà client không thể tiếp tục trên instance khác.
+Avoid storing sessions or partial uploads on a single instance's local disk where clients cannot resume on another instance.
 
-### 14.2. Nhóm worker queue
+### 14.2. Queue worker groups
 
-Thiết kế thuận lợi:
+Design conducive to scale-in:
 
-- Queue broker giữ message bền vững.
-- Consumer ngừng nhận job mới khi draining.
-- Job được chia nhỏ, checkpoint trong RDS/OSS.
-- Ack/offset commit sau nghiệp vụ bền vững.
-- Message redelivery được xử lý idempotent.
-- Lease/visibility timeout được kiểm soát, không giữ job vô hạn.
-- Scale policy dựa vào backlog, tuổi message và thời gian xử lý, không chỉ CPU.
+- Durable queue broker holding messages.
+- Consumers pause new job intake when draining.
+- Jobs split into small units, checkpointed to RDS/OSS.
+- Ack/offset commit occurs after durable business execution.
+- Idempotent message redelivery handling.
+- Bounded lease/visibility timeouts so jobs never hang forever.
+- Scaling policies driven by backlog, message age, and processing duration rather than CPU alone.
 
-Không nhất thiết dùng một Auto Scaling group cho cả API và worker. Nếu API cần scale theo request rate còn worker cần scale theo queue depth, hai nhóm sẽ có tín hiệu capacity và thời gian drain khác nhau.
+Do not force APIs and workers into one Auto Scaling group if unnecessary. When APIs scale by request rate and workers scale by queue depth, separating groups lets each tune its own capacity signals and drain windows.
 
-### 14.3. Nhóm xử lý task dài
+### 14.3. Long-running task groups
 
-Nếu một job luôn kéo dài hơn lifecycle window:
+If jobs routinely exceed lifecycle windows:
 
-- Thiết kế job **checkpointable** hoặc tách batch.
-- Chuyển sang kiến trúc worker có task lease và storage bền vững.
-- Xem xét nền tảng compute/batch có cơ chế phân phối task, lifecycle và retry phù hợp; không tự khẳng định tính năng ngoài tài liệu.
-- Có thể dùng instance protection có kiểm soát cho job đặc biệt, nhưng không coi đây là nền tảng lưu trữ trạng thái.
+- Make jobs **checkpointable** or split into batches.
+- Move to worker architectures with task leases and durable storage.
+- Evaluate compute/batch platforms with native task distribution, lifecycles, and retries; never assume undocumented capabilities.
+- Use controlled instance protection for special jobs without treating it as a state storage layer.
 
-## 15. Compute khác nhau, điều kiện scale-in khác nhau
+## 15. Different compute models, different scale-in conditions
 
-Mô-đun Alibaba Cloud có nhiều lựa chọn compute. Nguyên tắc **ngừng cấp việc mới, hoàn tất hoặc chuyển lại việc cũ, rồi giải phóng tài nguyên** áp dụng rộng rãi, nhưng tín hiệu và thời gian khác nhau.
+The Alibaba Cloud module spans multiple compute choices. The principle—**stop assigning new work, finish or hand off existing work, then release compute**—applies broadly, though signals and timing vary.
 
-| Nền tảng | Thành phần điều phối | Cần kiểm tra khi scale-in |
+| Platform | Orchestrator | What to verify during scale-in |
 | --- | --- | --- |
-| **ECS + Auto Scaling (ESS)** | Scaling group, lifecycle hook/instance management | Hook scale-in, ALB backend, systemd/SIGTERM, thời hạn |
-| **SAE (Serverless App Engine)** | Nền tảng quản lý instance ứng dụng | Cơ chế rolling update, stop grace, traffic routing và readiness được hỗ trợ |
-| **ACK (Kubernetes)** | Deployment/HPA/Cluster Autoscaler hoặc bộ điều phối liên quan | Pod readiness, `terminationGracePeriodSeconds`, `preStop`, PodDisruptionBudget và node drain |
-| **Function Compute (FC)** | Nền tảng invocation/serverless | Request duration, timeout, retry và event delivery; không giả định có hook giống ECS |
-| **Container/worker chuyên biệt** | Queue/controller của ứng dụng | Retry, checkpoint, lease và trạng thái bền vững |
-| **ECS Spot/Preemptible** khi được sử dụng | Cơ chế thu hồi tài nguyên theo chính sách | Thông báo/notice nếu hỗ trợ, deadline ngắn, chịu được thu hồi đột ngột |
+| **ECS + Auto Scaling (ESS)** | Scaling group, lifecycle hook/instance management | Scale-in hooks, ALB backends, systemd/SIGTERM, deadlines |
+| **SAE (Serverless App Engine)** | Platform application instance management | Rolling updates, stop grace, traffic routing, and supported readiness |
+| **ACK (Kubernetes)** | Deployment/HPA/Cluster Autoscaler or related controllers | Pod readiness, `terminationGracePeriodSeconds`, `preStop`, PodDisruptionBudget, node drain |
+| **Function Compute (FC)** | Serverless invocation platform | Request duration, timeouts, retries, event delivery; do not assume ECS-like hooks |
+| **Dedicated container/worker** | Application queue/controller | Retries, checkpoints, leases, and durable state |
+| **ECS Spot/Preemptible** (when used) | Policy-based resource reclamation | Interruption notices if supported, short deadlines, tolerance for sudden reclaim |
 
-### 15.1. Ví dụ ACK với Kubernetes
+### 15.1. ACK with Kubernetes example
 
-Một Pod chạy Spring Boot có thể sử dụng readiness probe và grace period:
+A Spring Boot Pod can configure readiness probes and grace periods:
 
 ```yaml
 apiVersion: apps/v1
@@ -703,202 +703,202 @@ spec:
                 command: ["/bin/sh", "-c", "sleep 10"]
 ```
 
-Manifest chỉ minh họa. `preStop: sleep 10` có thể tạo một khoảng đệm cho cập nhật routing nhưng **không thay cho stop intake/checkpoint**, và thời gian preStop được tính vào grace period của Pod. Chỉ dùng khi đã đo endpoint propagation và có mục đích rõ; nếu job dài, cần worker-level drain. Kubernetes node scale-in còn phụ thuộc PDB, eviction và hành vi của Cluster Autoscaler; không coi YAML này tự bảo đảm mọi Pod được di chuyển không mất request.
+Illustrative manifest only. `preStop: sleep 10` adds a brief propagation buffer for endpoint updates, **not a substitute for stopping intake/checkpointing**, and `preStop` time counts toward Pod grace period. Use it only after measuring endpoint propagation with clear intent; long jobs still need worker-level draining. Kubernetes node scale-in also depends on PDBs, evictions, and Cluster Autoscaler behavior; never assume this YAML guarantees zero-loss Pod moves.
 
-### 15.2. Function Compute và serverless
+### 15.2. Function Compute and serverless
 
-Với Function Compute, instance lifecycle và timeout invocation do nền tảng quản lý theo mô hình dịch vụ. Tập trung thiết kế handler **idempotent**, việc ghi RDS/OSS bền vững và xử lý retry/event delivery. Không mang nguyên mã gọi `CompleteLifecycleAction` của ECS sang FC. Nếu công việc vượt giới hạn invocation, chia task hoặc dùng hàng đợi/workflow theo khả năng được dịch vụ hỗ trợ.
+In Function Compute, instance lifecycles and invocation timeouts are platform-managed per service model. Focus on **idempotent** handlers, durable RDS/OSS writes, and retry/event delivery handling. Do not port ECS `CompleteLifecycleAction` code to FC. If work exceeds invocation limits, split tasks or use supported queues/workflows.
 
-## 16. Scale-in policy, cooldown và chống dao động capacity
+## 16. Scale-in policy, cooldown, and preventing capacity oscillation
 
-Scale-in an toàn không chỉ phụ thuộc shutdown; phải **quyết định giảm capacity đúng lúc**.
+Safe scale-in is not just clean shutdown; it is **deciding to shrink at the right time**.
 
-Các yếu tố:
+Factors:
 
-- **Minimum capacity:** giữ đủ số instance phục vụ lưu lượng và yêu cầu HA.
-- **Scale-in threshold/window:** chỉ giảm khi metric thật sự thấp trong khoảng đủ dài.
-- **Cooldown/stabilization:** tránh liên tục scale-out/scale-in do QPS/CPU dao động.
-- **Backlog và độ tuổi job:** nhóm worker có thể CPU thấp trong khi queue chứa task lâu; không nên scale-in chỉ nhìn CPU.
-- **Scheduled workload:** tránh xóa worker trước giờ batch job được lên lịch.
-- **Số instance bị giảm mỗi lần:** giảm dần để quan sát error rate và latency, không đột ngột giảm nhiều target.
-- **Zone distribution:** tránh scale-in làm mất redundancy hoặc tập trung vào một Zone.
-- **Instance protection và warm-up:** cấu hình bảo vệ/hạn chế theo tính năng và tác động chi phí.
+- **Minimum capacity:** preserve enough instances for baseline traffic and HA.
+- **Scale-in threshold/window:** shrink only when metrics stay genuinely low long enough.
+- **Cooldown/stabilization:** avoid bouncing between scale-out and scale-in on fluctuating QPS/CPU.
+- **Backlog and job age:** workers may show low CPU while queues hold aging jobs; never scale in on CPU alone.
+- **Scheduled workloads:** avoid removing workers right before scheduled batch jobs start.
+- **Step size:** remove instances gradually to monitor error rates and latency rather than dropping many targets at once.
+- **Zone distribution:** avoid losing zone redundancy or concentrating survivors in one Zone.
+- **Instance protection and warm-up:** configure protections/limits per features and cost impact.
 
-### 16.1. Tình huống lựa chọn metric
+### 16.1. Metric selection scenario
 
-Giả sử ba instance API mỗi instance dùng CPU 10%, nhưng **worker** trên cùng máy vẫn có 200 job và mỗi job mất hai phút. Nếu scaling policy chỉ nhìn CPU, hệ thống có thể scale-in sai thời điểm. Cần tách metric theo service hoặc điều phối workload theo **queue backlog + age of oldest message + in-flight jobs**.
+Suppose three API instances show 10% CPU each, yet **workers** co-located on those machines still hold 200 two-minute jobs. A CPU-only scaling policy will scale in prematurely. Separate metrics by service or drive worker scaling from **queue backlog + age of oldest message + in-flight jobs**.
 
-Với tác vụ định kỳ, dùng desired capacity/schedule theo nhu cầu đã biết, nhưng vẫn phải drain đúng cách khi giảm. Không đặt min capacity bằng 0 nếu toàn bộ luồng nghiệp vụ bắt buộc có consumer luôn chạy mà không có cơ chế kích hoạt lại phù hợp.
+For periodic tasks, adjust desired capacity/schedules to known demand while still draining cleanly on scale-down. Never set min capacity to 0 if business flows require an always-running consumer without a wake-up trigger.
 
-## 17. Metric, log và cảnh báo cần quan sát
+## 17. Metrics, logs, and alerts to observe
 
-Một giải pháp drain cần bằng chứng ở ba cấp.
+A drain solution requires evidence across three layers.
 
-### 17.1. Cấp hạ tầng và routing
+### 17.1. Infrastructure and routing layer
 
-- Số ECS instances theo trạng thái của scaling group.
-- Số backend targets khỏe mạnh trong ALB/server group.
-- Số request/rate lỗi `502`, `503`, `504` và connection reset.
-- Độ trễ p95/p99 khi scale-in.
-- Thời lượng lifecycle hook; số hook timeout/thất bại.
-- Sự kiện detach/deregister/terminate và thời điểm xảy ra.
-- CPU/RAM/network của các instance còn lại sau khi giảm.
+- ECS instance counts by scaling group state.
+- Healthy backend target count in ALB/server group.
+- `502`, `503`, `504`, and connection reset counts/rates.
+- p95/p99 latency during scale-in.
+- Lifecycle hook duration; hook timeout/failure counts.
+- Detach/deregister/terminate events and timestamps.
+- CPU/RAM/network on surviving instances post-shrink.
 
-### 17.2. Cấp ứng dụng Java
+### 17.2. Java application layer
 
-- `http_server_requests_active` hoặc metric tương đương của HTTP stack đang dùng.
-- `jobs_inflight`, `consumer_paused`, `drain_state` và `drain_duration_seconds`.
-- HikariCP active/idle/pending connections và thời gian đóng pool.
-- JVM heap, GC pause, thread pool active, graceful shutdown duration.
-- Số request lỗi hoặc transaction thất bại gần thời điểm SIGTERM.
-- Số lần không hoàn thành việc do drain deadline.
+- `http_server_requests_active` or equivalent HTTP stack metric.
+- `jobs_inflight`, `consumer_paused`, `drain_state`, and `drain_duration_seconds`.
+- HikariCP active/idle/pending connections and pool close duration.
+- JVM heap, GC pauses, active threads, graceful shutdown duration.
+- Failed requests or transactions around SIGTERM.
+- Tasks incomplete at drain deadline.
 
-Tên metric phụ thuộc Spring Boot/Micrometer, Actuator, broker SDK và cách instrument. Không giả định metric bất kỳ tồn tại mặc định mà chưa bật instrumentation và được ghi nhận.
+Exact metric names depend on Spring Boot/Micrometer, Actuator, broker SDKs, and custom instrumentation. Never assume a metric exists by default without enabling instrumentation and verifying ingestion.
 
-### 17.3. Cấp độ tin cậy nghiệp vụ
+### 17.3. Business reliability layer
 
-- Số order tạo trùng hoặc idempotency conflict.
-- Queue redelivery/retry/dead-letter count.
-- Tuổi message lâu nhất và backlog.
-- Jobs bị lease expire hoặc được reassigned.
-- Object OSS dang dở/multipart uploads chưa hoàn tất.
-- Số invoice thiếu liên kết RDS/OSS.
-- SLO latency, availability và tỷ lệ thực hiện nghiệp vụ thành công.
+- Duplicate orders or idempotency conflicts.
+- Queue redelivery/retry/dead-letter counts.
+- Oldest message age and backlog.
+- Jobs with expired leases or reassignments.
+- Incomplete OSS objects/unfinished multipart uploads.
+- Invoices missing RDS/OSS links.
+- SLO latency, availability, and business completion rates.
 
-**Lưu ý:** queue redelivery tăng nhẹ trong một lần scale-in có thể là hiện tượng dự kiến nếu có job phải trả lại, nhưng **mất dữ liệu hoặc duplicate side effect** là dấu hiệu cần điều tra.
+**Note:** a slight rise in queue redeliveries during scale-in can be expected when unfinished jobs return to the queue, whereas **data loss or duplicate side effects** signals a bug requiring investigation.
 
-### 17.4. Nguồn quan sát trong Alibaba Cloud
+### 17.4. Alibaba Cloud observability sources
 
-Có thể kết hợp **CloudMonitor**, **Simple Log Service (SLS)**, log của ALB/Auto Scaling và **ActionTrail** theo khả năng dịch vụ để ghi nhận metric, request trace và thao tác quản trị. Mỗi event drain nên có `instance_id`, `scaling_group_id`, `trace_id` hoặc `lifecycle_token` đã được xử lý an toàn, `deadline`, số in-flight trước/sau và kết quả checkpoint/ack.
+Combine **CloudMonitor**, **Simple Log Service (SLS)**, ALB/Auto Scaling logs, and **ActionTrail** per service capabilities to capture metrics, traces, and admin actions. Each drain event log should record `instance_id`, `scaling_group_id`, safely handled `trace_id` or `lifecycle_token`, `deadline`, before/after in-flight counts, and checkpoint/ack outcomes.
 
-Không log bearer token, credential, nội dung order nhạy cảm hoặc toàn bộ payload message chỉ để debug shutdown.
+Never log bearer tokens, credentials, sensitive order contents, or full message payloads solely to debug shutdowns.
 
-## 18. Lab thực hành: scale-in một ECS chạy Spring Boot
+## 18. Hands-on lab: scaling in a Spring Boot ECS instance
 
-**Mục tiêu:** có thể chứng minh **request đã bắt đầu được hoàn tất**, **request mới không bị chuyển sang instance đang drain**, và **job không hoàn tất sẽ được retry an toàn**. Sử dụng VPC, ECS, ALB và Auto Scaling trên một môi trường lab được phê duyệt; đặt ngân sách/cảnh báo chi phí vì các tài nguyên có thể phát sinh phí.
+**Objective:** prove that **started requests finish**, **new requests avoid draining instances**, and **unfinished jobs retry safely**. Use VPC, ECS, ALB, and Auto Scaling in an approved lab environment; set budgets/alerts as resources incur fees.
 
-### 18.1. Môi trường
+### 18.1. Environment
 
-- Một scaling group có ít nhất hai instance chạy Spring Boot theo cấu hình khả dụng của lab.
-- ALB/server group có health check trỏ vào readiness/health endpoint.
-- Endpoint `GET /demo/slow?seconds=20` trả kết quả sau khoảng 20 giây, không có side effect.
-- Endpoint `POST /demo/orders` có idempotency key và ghi một record vào RDS lab (hoặc database thử nghiệm bền vững).
-- Worker xử lý message giả, có thể báo `jobs_inflight` và cố ý chạy trong 60 giây.
-- Lifecycle hook hoặc trình điều phối drain được cấu hình đúng sản phẩm/Region.
-- Log/metric phân biệt instance ID của từng response.
+- A scaling group with at least two Spring Boot instances per lab capacity.
+- ALB/server group health check targeting the readiness/health endpoint.
+- `GET /demo/slow?seconds=20` returning after ~20 seconds with zero side effects.
+- `POST /demo/orders` using an idempotency key and writing a record to lab RDS (or a durable test DB).
+- A worker handling mock messages, exposing `jobs_inflight` and intentionally running 60 seconds.
+- Lifecycle hook or drain controller configured appropriately for the product/Region.
+- Logs/metrics identifying which instance ID served each response.
 
-**Không thực hiện scale-in có chủ đích trên hệ thống production**, không sử dụng dữ liệu/credential khách hàng thật. Nếu môi trường không hỗ trợ lifecycle hook hay ALB drain theo cấu hình, ghi nhận giới hạn và kiểm tra một phương án thay thế thay vì giả lập đã có tính năng.
+**Never perform intentional scale-in tests in production**, and never use real customer data or credentials. If the lab environment lacks lifecycle hooks or ALB draining support, document the limitation and test an alternative rather than pretending the feature ran.
 
-### 18.2. Các bước thử HTTP drain
+### 18.2. HTTP drain test steps
 
-1. Bật graceful shutdown trong Spring Boot và readiness endpoint.
-2. Ghi lại số target ALB healthy, current instances và các timeout liên quan.
-3. Gọi nhiều request `GET /demo/slow`, cố định log theo instance nhận request.
-4. Kích hoạt giảm một instance theo cách được quản trị viên cho phép, hoặc mô phỏng event của lifecycle controller trong lab.
-5. Khi instance được chọn, quan sát nó chuyển readiness/drain và việc ALB ngừng cấp request mới.
-6. Đo số request in-flight hoàn thành và số request lỗi/reset.
-7. Kiểm tra instance còn lại tiếp tục trả lời bình thường.
-8. Đối chiếu thời điểm deregister, SIGTERM, cloud-init/systemd log (nếu liên quan) và ECS termination.
-9. Tăng tải lại và xác minh scale-out phục hồi mà không mất readiness/ALB health.
-10. Ghi lại timeline để điều chỉnh drain window/timeout.
+1. Enable Spring Boot graceful shutdown and readiness endpoint.
+2. Record healthy ALB targets, current instances, and relevant timeouts.
+3. Fire multiple `GET /demo/slow` requests, tracking which instance received each.
+4. Trigger removing one instance via admin-approved methods or simulate the lifecycle controller event in lab.
+5. Once selected, verify the instance flips readiness/drain and ALB stops sending new requests.
+6. Measure completed vs. error/reset in-flight requests.
+7. Verify remaining instances continue serving normally.
+8. Correlate timestamps for deregister, SIGTERM, cloud-init/systemd logs (if applicable), and ECS termination.
+9. Ramp load back up and verify scale-out recovers without losing readiness/ALB health.
+10. Record the timeline to tune drain windows/timeouts.
 
-Một request “hoàn tất” phải được **client nhận response thành công**, không chỉ thấy log trên server rằng database đã commit.
+A request counts as "completed" only when **the client receives the valid response**, not merely because server logs show a database commit.
 
-### 18.3. Thử job dài
+### 18.3. Long-job test
 
-1. Gửi một message có `job_id` cố định và thời gian xử lý dự kiến dài hơn drain window.
-2. Bắt đầu scale-in instance đang xử lý.
-3. Xác nhận consumer ngừng nhận message mới.
-4. Ghi checkpoint/lease nếu không đủ thời gian hoàn tất; không ack message chưa xong.
-5. Cho instance còn lại xử lý lại từ checkpoint/lease.
-6. Kiểm tra kết quả cuối **chỉ có một tác động nghiệp vụ** theo idempotency key.
-7. Xem retry/dead-letter, trạng thái queue và lịch sử RDS/OSS.
+1. Submit a message with a fixed `job_id` whose processing exceeds the drain window.
+2. Initiate scale-in on the instance executing it.
+3. Confirm the consumer stops pulling new messages.
+4. Persist checkpoint/lease when time runs short; never ack the unfinished message.
+5. Let the surviving instance resume from checkpoint/lease.
+6. Verify final outcome produced **exactly one business side effect** per idempotency key.
+7. Inspect retry/dead-letter metrics, queue status, and RDS/OSS history.
 
-### 18.4. Ma trận nghiệm thu
+### 18.4. Acceptance matrix
 
-| Kiểm thử | Kỳ vọng |
+| Test | Expected result |
 | --- | --- |
-| HTTP GET chậm đã vào instance trước drain | Hoàn tất nếu nằm trong window/khả năng dịch vụ |
-| HTTP request mới sau khi routing đã ngừng | Không được giao tới instance draining |
-| POST commit rồi mất response | Client retry không tạo duplicate order |
-| Worker đang xử lý message | Dừng nhận mới, hoàn tất hoặc checkpoint/requeue |
-| Message được redeliver | Idempotent, không tạo trùng tác động |
-| Scheduler trên instance bị loại | Không tạo job trùng và có cơ chế nhận lại job |
-| Đến deadline lifecycle | Có chính sách fallback rõ, không treo vô hạn |
-| Controller nhận notification trùng | Xử lý idempotent |
-| Controller mất kết nối | Không làm mất job nhờ lease/queue bền vững |
-| SIGTERM bình thường | Spring Boot thực hiện graceful shutdown trong thời gian |
-| SIGKILL/crash/OOM | Công việc recover được dù không có graceful stop |
-| ALB còn đủ target | Availability vẫn đạt SLO với capacity sau scale-in |
-| Quan sát và chi phí | Có timeline, metric, error count, thời gian và resource cleanup |
+| Slow HTTP GET arriving before drain | Completes if within window/service capability |
+| New HTTP request after routing stops | Never routed to draining instance |
+| POST committed then response lost | Client retry does not create duplicate order |
+| Worker processing message | Stops intake, completes or checkpoints/requeues |
+| Redelivered message | Idempotent, zero duplicate effects |
+| Scheduler on departing instance | No duplicate jobs; re-acquisition works |
+| Lifecycle deadline reached | Clear fallback policy, never hangs forever |
+| Coordinator gets duplicate notification | Handled idempotently |
+| Coordinator loses connectivity | No lost jobs thanks to durable leases/queues |
+| Normal SIGTERM | Spring Boot finishes graceful shutdown on time |
+| SIGKILL/crash/OOM | Work recovers despite missing graceful stop |
+| Sufficient remaining ALB targets | Availability meets SLO post-scale-in |
+| Observability and cost | Timeline, metrics, error counts, duration, and resource cleanup verified |
 
-### 18.5. Thử lỗi có kiểm soát
+### 18.5. Controlled failure injection
 
-Chỉ làm trong lab:
+Run in lab only:
 
-- Rút ngắn drain window dưới thời gian request để quan sát client timeout/reset.
-- Cho queue consumer auto-ack trước xử lý, phân tích vì sao job bị mất khi crash.
-- Tắt idempotency trong môi trường dữ liệu giả và mô phỏng POST retry để thấy duplicate.
-- Cho controller nhận cùng lifecycle event hai lần và xác minh không drain nhầm instance.
-- Simulate network partition hoặc kill worker, kiểm tra lease expiry và worker mới nhận job.
-- Tạm không gửi complete hook trong lab, theo dõi timeout/default action thực tế và ghi quy tắc sản phẩm.
+- Shorten the drain window below request duration to observe client timeouts/resets.
+- Configure a queue consumer to auto-ack pre-processing and observe why crashes lose jobs.
+- Disable idempotency on dummy data and simulate POST retries to observe duplicates.
+- Feed duplicate lifecycle events to the controller and verify unrelated instances are not drained.
+- Simulate network partition or kill a worker; verify lease expiration and handoff.
+- Omit hook completion in lab, observe actual timeout/default action, and record product behavior.
 
-Mỗi thử nghiệm phải có rollback và cleanup. Không thực hiện thao tác phá dữ liệu thật để chứng minh khả năng phục hồi.
+Every experiment requires rollback and cleanup. Never destroy real data to prove resilience.
 
-## 19. Playbook production trước khi bật scale-in
+## 19. Production playbook before enabling scale-in
 
-**Trước khi kích hoạt chính sách giảm capacity:**
+**Before activating capacity-reduction policies:**
 
-- [ ] Ứng dụng đã phân loại các loại request/job dài/ngắn và quy tắc retry.
-- [ ] ALB có health check, target deregistration và drain behavior được kiểm chứng.
-- [ ] Spring Boot đã bật graceful shutdown phù hợp và có readiness tách khỏi liveness.
-- [ ] HTTP mutation có idempotency key hoặc biện pháp tránh duplicate tương đương.
-- [ ] Worker có cơ chế pause intake và metric in-flight chính xác.
-- [ ] Message ack/offset commit xảy ra sau xử lý bền vững; auto-ack đã được xem xét.
-- [ ] Long jobs có checkpoint/lease/fencing hoặc cơ chế recover được thử nghiệm.
-- [ ] Transaction RDS và side effect OSS/API ngoài có chiến lược retry nhất quán.
-- [ ] Hook deadline, ALB drain, Spring timeout và systemd/container grace phù hợp nhau.
-- [ ] Controller dùng quyền RAM tối thiểu, event/authentication và idempotency.
-- [ ] Có min capacity, cooldown/stabilization và giới hạn số instance loại mỗi lần.
-- [ ] Đã thử normal scale-in **và** hard failure (SIGKILL/crash) trên staging.
-- [ ] Có dashboard/cảnh báo cho 5xx, queue backlog, drain timeout, duplicate effect, costs.
-- [ ] Có runbook và người trực xử lý nếu scale-in thất bại hoặc gây tăng error rate.
+- [ ] Application classifies short/long requests and jobs along with retry rules.
+- [ ] ALB health checks, target deregistration, and drain behavior are verified.
+- [ ] Spring Boot enables graceful shutdown and separates readiness from liveness.
+- [ ] HTTP mutations enforce idempotency keys or equivalent duplicate guards.
+- [ ] Workers support intake pausing and accurate in-flight metrics.
+- [ ] Message acks/offset commits occur after durable processing; auto-ack is reviewed.
+- [ ] Long jobs have tested checkpoint/lease/fencing or recovery mechanisms.
+- [ ] RDS transactions and OSS/external API side effects share consistent retry strategies.
+- [ ] Hook deadlines, ALB drains, Spring timeouts, and systemd/container grace periods align.
+- [ ] Controllers use least-privilege RAM roles, authentication, and idempotency.
+- [ ] Minimum capacity, cooldown/stabilization, and per-step removal caps are configured.
+- [ ] Tested both normal scale-in **and** hard failures (SIGKILL/crash) in staging.
+- [ ] Dashboards/alerts cover 5xx, queue backlog, drain timeouts, duplicates, and costs.
+- [ ] Runbooks and on-call owners exist if scale-in fails or raises errors.
 
-**Khi thực hiện một scale-in quan trọng:** theo dõi kết quả từng instance; nếu error rate/latency/queue age tăng vượt ngưỡng, tạm ngừng scale-in, khôi phục capacity theo quy trình và tìm nguyên nhân. Tránh tăng/giảm liên tục theo phản xạ khi hệ thống đang drain.
+**During a critical scale-in:** monitor per-instance outcomes; if error rates, latency, or queue age spike past thresholds, pause scale-in, restore capacity per runbook, and investigate root causes. Avoid knee-jerk scaling oscillations while draining.
 
-## 20. Câu hỏi kiểm tra và bài tập thiết kế
+## 20. Review questions and design exercises
 
-1. Tại sao instance có CPU thấp vẫn có thể **không an toàn** để scale-in?
-2. Scale-in policy, lifecycle hook, ALB deregistration và graceful shutdown giải quyết những nhiệm vụ khác nhau như thế nào?
-3. Vì sao readiness false không có nghĩa mọi request HTTP in-flight đã hoàn tất?
-4. Có nên dùng health/liveness failure làm tín hiệu drain? Tác động của auto-restart là gì?
-5. Vì sao `server.shutdown=graceful` không bảo đảm một RocketMQ consumer đã ack đúng?
-6. Nếu message commit thành công ở RDS nhưng worker chết trước ack, điều gì có thể xảy ra?
-7. Idempotency key và unique constraint ngăn duplicate effect ở đâu? Điều gì vẫn cần xử lý tại OSS?
-8. Khi lease hết hạn, worker cũ có thể ghi kết quả nữa không? Fencing token giải quyết vấn đề gì?
-9. Tại sao job 40 phút không nên dựa vào lifecycle hook chờ 2 phút?
-10. Cách thiết kế `terminationGracePeriodSeconds`, `preStop`, graceful shutdown và load balancer routing trong ACK phải tránh xung đột gì?
-11. Nếu người dùng dùng WebSocket kéo dài vài giờ, nên làm gì thay vì chờ tất cả socket đóng tự nhiên?
-12. Những metric nào chứng minh scale-in vừa tiết kiệm compute vừa không ảnh hưởng SLO và dữ liệu?
-13. Tại sao tách API scaling group và worker scaling group thường giúp chọn metric/drain window chính xác hơn?
-14. Sự khác nhau giữa normal scale-in và mất instance đột ngột là gì, và điều kiện nào chứng minh hệ thống thực sự chịu lỗi?
-15. Vì sao giảm capacity bằng desired count mà không kiểm tra remaining ALB targets theo Zone có thể tạo rủi ro HA?
+1. Why can an instance with low CPU still be **unsafe** to scale in?
+2. How do scale-in policies, lifecycle hooks, ALB deregistration, and graceful shutdown solve different responsibilities?
+3. Why does readiness=false not mean all in-flight HTTP requests have finished?
+4. Should health/liveness failures be used as a drain signal? What is the impact of auto-restart?
+5. Why does `server.shutdown=graceful` not guarantee a RocketMQ consumer acked properly?
+6. If a message commits to RDS but the worker dies before ack, what can happen?
+7. Where do idempotency keys and unique constraints prevent duplicate effects? What still needs handling in OSS?
+8. Once a lease expires, can the old worker still write results? What does a fencing token solve?
+9. Why should a 40-minute job not rely on a 2-minute lifecycle hook?
+10. What conflicts must be avoided when tuning `terminationGracePeriodSeconds`, `preStop`, graceful shutdown, and load balancer routing in ACK?
+11. If users hold multi-hour WebSocket sessions, what should you do instead of waiting for sockets to close naturally?
+12. Which metrics prove scale-in both saves compute and preserves SLOs and data?
+13. Why does separating API scaling groups from worker scaling groups usually allow more accurate metrics/drain windows?
+14. What differentiates normal scale-in from sudden instance loss, and what proves true fault tolerance?
+15. Why can reducing desired count without verifying remaining ALB targets per Zone create HA risks?
 
-**Bài tập tổng hợp:** thiết kế hệ thống `order-service` trên Alibaba Cloud có hai nhóm ECS Auto Scaling: nhóm API sau ALB, nhóm worker nhận sự kiện tạo PDF từ RocketMQ; trạng thái lưu RDS, file lưu OSS. Nêu scaling signal và minimum capacity cho mỗi nhóm, trình tự drain, timeout budget, idempotency scheme, checkpoint/lease, log/metric và kế hoạch rollback. Đối với mỗi nhóm, mô tả cả normal scale-in lẫn trường hợp instance chết không báo trước.
+**Capstone exercise:** design `order-service` on Alibaba Cloud with two ECS Auto Scaling groups: an API group behind ALB and a worker group consuming PDF-creation events from RocketMQ; state stored in RDS, files in OSS. Specify scaling signals and minimum capacity per group, drain sequence, timeout budget, idempotency scheme, checkpoints/leases, logs/metrics, and rollback plan. For each group, describe both normal scale-in and unannounced instance death.
 
-**Tiêu chí đạt:** Người học chứng minh được rằng hệ thống **ngừng cấp việc mới**, **giải quyết hoặc khôi phục việc đang chạy**, **không tạo tác động nghiệp vụ trùng**, và **giữ SLO** sau khi giảm compute; đồng thời có bằng chứng về deadline, chi phí và đường rollback.
+**Passing criteria:** learners demonstrate that the system **stops assigning new work**, **completes or recovers in-flight work**, **prevents duplicate business side effects**, and **preserves SLOs** after shrinking compute, backed by evidence on deadlines, costs, and rollback paths.
 
-## 21. Tài liệu nên đối chiếu khi triển khai thực tế
+## 21. Documentation to consult in practice
 
-Tìm theo đúng sản phẩm, Region, runtime và phiên bản đang sử dụng:
+Look up exact products, Regions, runtimes, and versions in use:
 
-- **Alibaba Cloud Auto Scaling (ESS):** scaling groups, scale-in rules/policies, lifecycle hooks, waiting/complete actions, timeouts và instance protection.
-- **Alibaba Cloud ALB / Server Load Balancer:** server groups, health checks, target deregistration, connection draining và các giới hạn phiên.
-- **Alibaba Cloud ECS / systemd:** signal delivery, instance termination, RAM roles và chuẩn bị image/user data.
-- **Alibaba Cloud Message Queue for Apache RocketMQ:** SDK consumer, ack/retry, consumer rebalance, invisibility/timeout và message ordering theo loại dịch vụ.
-- **Alibaba Cloud RDS / OSS:** transaction, unique constraints, object versioning, multipart upload và lifecycle cleanup.
-- **Alibaba Cloud SAE / ACK / Function Compute:** thời gian dừng, readiness, preStop, termination grace, invocation timeout và retry của runtime tương ứng.
-- **Spring Boot / Spring Framework / Micrometer:** graceful shutdown, lifecycle phases, ApplicationAvailability, Actuator probes và metrics.
-- **CloudMonitor / SLS / ActionTrail:** quan sát sự kiện scale-in, request errors, backlog, chi phí và thay đổi quản trị.
+- **Alibaba Cloud Auto Scaling (ESS):** scaling groups, scale-in rules/policies, lifecycle hooks, waiting/complete actions, timeouts, and instance protection.
+- **Alibaba Cloud ALB / Server Load Balancer:** server groups, health checks, target deregistration, connection draining, and session limits.
+- **Alibaba Cloud ECS / systemd:** signal delivery, instance termination, RAM roles, and image/user-data preparation.
+- **Alibaba Cloud Message Queue for Apache RocketMQ:** consumer SDKs, ack/retry, consumer rebalancing, invisibility/timeouts, and message ordering per service tier.
+- **Alibaba Cloud RDS / OSS:** transactions, unique constraints, object versioning, multipart uploads, and lifecycle cleanup.
+- **Alibaba Cloud SAE / ACK / Function Compute:** stop durations, readiness, preStop, termination grace, invocation timeouts, and runtime retries.
+- **Spring Boot / Spring Framework / Micrometer:** graceful shutdown, lifecycle phases, ApplicationAvailability, Actuator probes, and metrics.
+- **CloudMonitor / SLS / ActionTrail:** observing scale-in events, request errors, backlogs, costs, and admin changes.
 
-**Nguyên tắc cốt lõi:** Scale-in an toàn không có nghĩa “ECS tắt từ từ”. Nó có nghĩa **hệ thống còn lại tiếp tục phục vụ đúng, công việc chưa hoàn tất không biến mất và mỗi tác động nghiệp vụ chỉ được ghi nhận hợp lệ**, ngay cả khi quá trình tắt không diễn ra theo kế hoạch.
+**Core principle:** Safe scale-in does not mean "turning ECS off slowly." It means **the remaining fleet keeps serving accurately, unfinished work is never lost, and every business side effect is recorded validly once**, even when shutdown fails to follow the happy path.

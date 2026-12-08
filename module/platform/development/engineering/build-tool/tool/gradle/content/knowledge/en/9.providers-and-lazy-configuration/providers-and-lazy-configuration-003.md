@@ -1,48 +1,48 @@
-# RegularFileProperty, DirectoryProperty và collection properties trong Gradle
+# RegularFileProperty, DirectoryProperty, and Collection Properties in Gradle
 
-Trong Gradle, một task không chỉ cần biết “đường dẫn nào” hoặc “danh sách gì”; nó cần biết **giá trị đó đến từ đâu, khi nào sẵn sàng, có thể thay đổi trong giai đoạn cấu hình hay không và có thuộc đầu vào/đầu ra của task hay không**. Đó là lý do Gradle cung cấp hệ thống *managed properties* và `Provider`.
+In Gradle, a task needs to know more than just “which path” or “which list”; it needs to know **where that value comes from, when it is ready, whether it can change during configuration, and whether it belongs to the task's inputs or outputs**. That is why Gradle provides *managed properties* and `Provider`.
 
-Ba nhóm thường gặp trong Gradle Kotlin DSL:
+Three common groups in Gradle Kotlin DSL:
 
-- `RegularFileProperty`: lưu **vị trí một tệp thông thường** như `config.json`, `report.txt`, một file kết quả sinh ra.
-- `DirectoryProperty`: lưu **vị trí một thư mục** như thư mục dữ liệu đầu vào hoặc thư mục output.
-- `ListProperty<T>`, `SetProperty<T>`, `MapProperty<K, V>`: lưu **danh sách/tập hợp/bảng ánh xạ các giá trị** theo cơ chế lazy của Gradle.
+- `RegularFileProperty`: stores the **location of a regular file** such as `config.json`, `report.txt`, or a generated result file.
+- `DirectoryProperty`: stores the **location of a directory** such as an input data folder or an output directory.
+- `ListProperty<T>`, `SetProperty<T>`, `MapProperty<K, V>`: store **lists/sets/maps of values** under Gradle's lazy mechanism.
 
-Bài học này giải thích các kiểu trên từ nguyên lý đến cách khai báo, cấu hình, nối output task này vào input task khác, xử lý giá trị chưa có, kiểm tra up-to-date và lỗi thực tế.
+This lesson explains these types from first principles through declaration, configuration, wiring one task's output to another task's input, handling absent values, up-to-date checks, and real-world errors.
 
-## 1. Tại sao không chỉ dùng File, List hay Map của Kotlin?
+## 1. Why Not Just Use Kotlin's `File`, `List`, or `Map`?
 
-Giả sử bạn khai báo một đường dẫn output ngay trong `build.gradle.kts`:
+Suppose you declare an output path directly in `build.gradle.kts`:
 
 ```kotlin
 val path = file("build/reports/summary.txt")
 ```
 
-`path` là một `java.io.File` thông thường. Nó xác định **một vị trí** trên hệ thống tệp tại lúc biểu thức được đánh giá; bản thân `File` không chứa metadata “task nào tạo file này”. Nếu tính hoặc sử dụng sai thời điểm, build script dễ liên kết task bằng đường dẫn cứng, tự thêm `dependsOn` không đầy đủ và khó thay đổi `buildDirectory` từ nơi khác.
+`path` is a plain `java.io.File`. It identifies **a location** on the filesystem when the expression is evaluated; `File` itself carries no metadata about “which task creates this file.” If computed or used at the wrong time, build scripts easily end up wiring tasks with hardcoded paths, adding incomplete `dependsOn` declarations, and making it hard to relocate `buildDirectory` elsewhere.
 
-Gradle có thể biểu diễn cùng ý định bằng:
+Gradle can express the same intent with:
 
 ```kotlin
 val reportLocation = layout.buildDirectory.file("reports/summary.txt")
 ```
 
-Ở đây `reportLocation` có kiểu **`Provider<RegularFile>`**: đó là một giá trị vị trí file có thể được tính theo `layout.buildDirectory`. Nếu đặt nó vào `RegularFileProperty` của task và khai báo `@OutputFile`, Gradle biết đây là output của task. Task tiêu thụ output qua provider của task tạo ra có thể được Gradle suy ra dependency thích hợp.
+Here `reportLocation` has type **`Provider<RegularFile>`**: a file location value computable relative to `layout.buildDirectory`. When set on a task's `RegularFileProperty` and annotated with `@OutputFile`, Gradle knows this is an output of the task. A task consuming that output via the producer task's provider allows Gradle to infer the appropriate dependency.
 
-**Cần phân biệt ba lớp:**
+**Distinguish three layers:**
 
-| Lớp | Kiểu ví dụ | Ý nghĩa |
+| Layer | Example Types | Meaning |
 | --- | --- | --- |
-| Giá trị thông thường | `File`, `List<String>`, `Map<String,String>` | Dữ liệu/đường dẫn đã có; không tự mang cơ chế lazy hoặc task dependency |
-| Giá trị vị trí do Gradle mô hình hóa | `RegularFile`, `Directory` | Mô tả vị trí file/thư mục; `.asFile` cho `java.io.File` khi cần |
-| Provider và thuộc tính managed | `Provider<RegularFile>`, `RegularFileProperty`, `DirectoryProperty`, `ListProperty<String>` | Cách cung cấp, thay đổi hoặc kết nối giá trị có quản lý trong quá trình cấu hình build |
+| Plain values | `File`, `List<String>`, `Map<String,String>` | Existing data/paths; do not inherently carry laziness or task dependencies |
+| Gradle-modeled location values | `RegularFile`, `Directory` | Describe file/directory locations; `.asFile` gives `java.io.File` when needed |
+| Providers and managed properties | `Provider<RegularFile>`, `RegularFileProperty`, `DirectoryProperty`, `ListProperty<String>` | Ways to supply, mutate, or wire managed values during build configuration |
 
-**“File property” không phải nội dung file.** Nó giữ vị trí file. **“Directory property” không phải thư mục đã được tạo.** Nó giữ vị trí thư mục; việc tồn tại/thay đổi thư mục phụ thuộc task và hệ thống file.
+**A “file property” is not the file's contents.** It holds a file location. **A “directory property” is not an already-created directory.** It holds a directory location; whether the directory exists or changes depends on tasks and the filesystem.
 
-## 2. `Provider<T>` và `Property<T>`: nền tảng chung
+## 2. `Provider<T>` and `Property<T>`: Shared Foundation
 
-`Provider<T>` đại diện cho một giá trị có thể được tính sau hoặc chưa có. `Property<T>` vừa cung cấp giá trị theo giao diện provider, vừa có thể được **cấu hình** bằng `set(...)`, `convention(...)` và các cơ chế Gradle cho phép.
+`Provider<T>` represents a value that may be computed later or might not be present yet. `Property<T>` both supplies a value via the provider interface and can be **configured** with `set(...)`, `convention(...)`, and Gradle-supported lifecycle controls.
 
-Trong Kotlin DSL, một task tự định nghĩa có thể khai báo:
+In Kotlin DSL, a custom task can declare:
 
 ```kotlin
 import org.gradle.api.DefaultTask
@@ -55,44 +55,44 @@ abstract class PrintMessage : DefaultTask() {
 }
 ```
 
-Gradle tạo implementation cho getter `abstract val` và cấp một thuộc tính được quản lý; bạn không phải tự xây `Property`. Cách viết này đặc biệt phù hợp cho custom task hoặc extension do Gradle quản lý.
+Gradle generates the implementation for the `abstract val` getter and provides a managed property; you do not construct `Property` manually. This style fits Gradle-managed custom tasks and extensions particularly well.
 
-Các thao tác thường gặp:
+Common operations:
 
-| Thao tác | Ý nghĩa | Lưu ý |
+| Operation | Meaning | Notes |
 | --- | --- | --- |
-| `set(value)` | Gán giá trị rõ ràng cho property | Thay thế giá trị trước đó |
-| `set(provider)` | Nối property tới giá trị do provider cung cấp | Giữ quan hệ lazy thay vì đọc ngay |
-| `convention(value/provider)` | Đặt mặc định khi chưa có giá trị được set | Build script/người dùng có thể override |
-| `get()` | Đọc giá trị và yêu cầu phải có giá trị | Có thể ném lỗi nếu absent; tránh gọi sớm |
-| `getOrNull()` / Kotlin `orNull` | Đọc giá trị hoặc trả `null` khi absent | Đây vẫn là thao tác truy xuất |
-| `isPresent` | Hỏi provider có giá trị hay không | Không có nghĩa file trên đĩa đã tồn tại |
-| `map { ... }` | Biến đổi giá trị do provider cung cấp | Phù hợp cho hàm chuyển đổi thuần |
-| `flatMap { ... }` | Chọn một provider khác từ giá trị gốc | Thường dùng lấy output property từ task provider |
-| `finalizeValue()` | Khóa giá trị sau khi được chốt | Chỉ áp dụng khi đã có chủ đích cấu hình |
+| `set(value)` | Assigns an explicit value to the property | Replaces any prior value |
+| `set(provider)` | Connects the property to a provider-supplied value | Preserves lazy relationship instead of reading immediately |
+| `convention(value/provider)` | Sets a default when no value has been set | Build scripts/users can override |
+| `get()` | Reads the value and requires it to exist | May throw if absent; avoid early calls |
+| `getOrNull()` / Kotlin `orNull` | Reads the value or returns `null` when absent | Still a retrieval operation |
+| `isPresent` | Checks whether the provider has a value | Does not mean a file exists on disk |
+| `map { ... }` | Transforms the provider's value | Suitable for pure transformations |
+| `flatMap { ... }` | Selects another provider from the original value | Often used to get an output property from a task provider |
+| `finalizeValue()` | Locks the value after resolving it | Apply only when configuration is intentionally complete |
 
-**`convention` không giống `set`.** Ví dụ:
+**`convention` is not the same as `set`.** Example:
 
 ```kotlin
-// Trong closure cấu hình của một task có message: Property<String>
+// Inside the configuration closure of a task having message: Property<String>
 message.convention("hello")
 message.set("hello from user")
 ```
 
-Kết quả của `message.get()` là `"hello from user"`. Nếu bỏ `set`, kết quả là `"hello"`. Không nên gọi `get()` trong lúc đặt mặc định chỉ để biến provider thành giá trị thường: điều đó có thể gây tính toán sớm hoặc làm mất thông tin dependency.
+The result of `message.get()` is `"hello from user"`. If `set` is omitted, the result is `"hello"`. Do not call `get()` while setting defaults just to turn a provider into a plain value: that can force early evaluation or drop dependency metadata.
 
-Hệ thống này gắn với **Configuration** và **Execution**: cấu hình task nối các provider khi build được cấu hình; task action đọc giá trị ở thời điểm sử dụng. Đây không phải cơ chế “chạy background” hay tự theo dõi thay đổi file theo thời gian thực.
+This system ties into **Configuration** and **Execution**: task configuration wires providers when the build is configured; task actions read values at usage time. It is not a “background runner” or a real-time file watcher.
 
-## 3. `RegularFileProperty`: một vị trí tệp được cấu hình lười
+## 3. `RegularFileProperty`: A Lazily Configured File Location
 
-API `org.gradle.api.file.RegularFileProperty` là managed property cho vị trí **một file**, thường dùng với:
+The `org.gradle.api.file.RegularFileProperty` API is a managed property for the location of **a single file**, commonly paired with:
 
-- `@InputFile`: task cần đọc một file.
-- `@OutputFile`: task tạo một file.
-- `@Optional` kết hợp input annotation: file đầu vào có thể không được cấu hình.
-- `@PathSensitive(...)`: nói với Gradle phần nào của đường dẫn input quan trọng khi theo dõi thay đổi.
+- `@InputFile`: the task needs to read a file.
+- `@OutputFile`: the task produces a file.
+- `@Optional` combined with an input annotation: the input file might not be configured.
+- `@PathSensitive(...)`: tells Gradle which parts of the input path matter when tracking changes.
 
-Trong custom task Kotlin:
+In a Kotlin custom task:
 
 ```kotlin
 import org.gradle.api.DefaultTask
@@ -105,7 +105,7 @@ abstract class WriteReport : DefaultTask() {
 }
 ```
 
-Đây mới là **khai báo thuộc tính**, chưa có task action viết file. Khi đăng ký task, có thể cấu hình:
+This is only the **property declaration**, without a task action writing the file yet. When registering the task, you can configure:
 
 ```kotlin
 tasks.register<WriteReport>("writeReport") {
@@ -113,51 +113,51 @@ tasks.register<WriteReport>("writeReport") {
 }
 ```
 
-Các câu lệnh trên là **mảnh ghép minh họa** để hiểu khai báo/cấu hình; một ví dụ độc lập có `@TaskAction` được trình bày đầy đủ ở mục 8.
+These statements are **illustrative fragments** to clarify declaration and configuration; a standalone example with `@TaskAction` is presented completely in section 8.
 
-### Ba kiểu dễ nhầm trong biểu thức
+### Three Types Easily Confused in Expressions
 
 ```kotlin
 val futureFile: Provider<RegularFile> =
     layout.buildDirectory.file("reports/summary.txt")
 
-// Trong closure cấu hình task có reportFile: RegularFileProperty
+// Inside the configuration closure of a task with reportFile: RegularFileProperty
 reportFile.set(futureFile)
 
-// Khi thực sự cần truy cập đường dẫn bằng java.io.File:
+// When actually needing to access the path via java.io.File:
 val javaFile: File = reportFile.get().asFile
 ```
 
-- `layout.buildDirectory` là **`DirectoryProperty`** của `ProjectLayout`.
-- `layout.buildDirectory.file("reports/summary.txt")` trả **`Provider<RegularFile>`**.
-- `reportFile` là **`RegularFileProperty`** (vừa cấu hình được vừa đọc được).
-- `reportFile.get()` trả **`RegularFile`** (giá trị vị trí).
-- `reportFile.get().asFile` trả **`java.io.File`**. Bạn có thể dùng `readText`/`writeText` trong task action, nhưng việc có `File` không đảm bảo file hiện đã tồn tại.
+- `layout.buildDirectory` is a **`DirectoryProperty`** on `ProjectLayout`.
+- `layout.buildDirectory.file("reports/summary.txt")` returns **`Provider<RegularFile>`**.
+- `reportFile` is **`RegularFileProperty`** (both configurable and readable).
+- `reportFile.get()` returns **`RegularFile`** (a location value).
+- `reportFile.get().asFile` returns **`java.io.File`**. You can call `readText`/`writeText` inside a task action, though obtaining `File` does not guarantee the file currently exists.
 
-Cũng có thể viết `reportFile.asFile.get()` để lấy `File`. Dạng `asFile` của managed property trả một provider của `java.io.File` và vẫn giữ đường đi lazy cho tới lúc gọi `get()`.
+You can also write `reportFile.asFile.get()` to obtain a `File`. The `asFile` view on the managed property returns a provider of `java.io.File` and preserves laziness until `get()` is called.
 
-**Tại sao dùng `layout.buildDirectory`?** Thư mục build có thể được nhóm đổi cấu hình, và output sẽ đi theo cấu hình đó. Tránh ghim đường dẫn cứng `"build/..."` ở mọi task, đặc biệt trong multi-project build.
+**Why use `layout.buildDirectory`?** Teams may reconfigure the build directory, and outputs will follow that configuration. Avoid hardcoding `"build/..."` paths in every task, especially in multi-project builds.
 
-### Không có file khi cấu hình không có nghĩa là lỗi
+### A Missing File at Configuration Time Is Not an Error
 
 ```kotlin
 val output = layout.buildDirectory.file("reports/output.txt")
 ```
 
-Có thể cấu hình `output` dù file chưa được tạo. File chỉ cần tồn tại **sau task tạo ra nó**. Nếu đây là input của task, Gradle có thể kiểm tra file tại thời điểm task thực thi. Đối với output, task action có trách nhiệm tạo nội dung file ở vị trí đã khai báo.
+You can configure `output` even though the file has not been created yet. The file only needs to exist **after the task that produces it**. If it is a task input, Gradle can validate the file at task execution time. For outputs, the task action is responsible for creating the file contents at the declared location.
 
-## 4. `DirectoryProperty`: một vị trí thư mục
+## 4. `DirectoryProperty`: A Directory Location
 
-API `org.gradle.api.file.DirectoryProperty` biểu diễn vị trí **một thư mục**. Nó thường gắn với:
+The `org.gradle.api.file.DirectoryProperty` API represents the location of **a directory**. It is typically paired with:
 
-| Annotation | Ý định |
+| Annotation | Intent |
 | --- | --- |
-| `@InputDirectory` | Task đọc nội dung từ một thư mục đầu vào |
-| `@OutputDirectory` | Task tạo tệp/thư mục dưới một thư mục output |
-| `@Optional` + `@InputDirectory` | Thư mục đầu vào có thể vắng mặt như một input tùy chọn; task phải tự xử lý absent |
-| `@PathSensitive` + input annotation | Chọn cách nhận dạng path khi theo dõi thay đổi input |
+| `@InputDirectory` | The task reads contents from an input directory |
+| `@OutputDirectory` | The task creates files/subdirectories under an output directory |
+| `@Optional` + `@InputDirectory` | The input directory may be absent as an optional input; the task must handle absence itself |
+| `@PathSensitive` + input annotation | Chooses how paths are normalized when tracking input changes |
 
-Ví dụ khai báo:
+Declaration example:
 
 ```kotlin
 import org.gradle.api.DefaultTask
@@ -174,24 +174,24 @@ abstract class ProcessDirectory : DefaultTask() {
 }
 ```
 
-Đây là định nghĩa model; để chạy được, task cần có action xử lý nội dung và bạn phải cấu hình hai thuộc tính.
+This is the model definition; to run, the task needs an action processing the contents and both properties configured.
 
-Ví dụ cấu hình **trong task được đăng ký**:
+Configuration example **inside a registered task**:
 
 ```kotlin
 sourceDirectory.set(layout.projectDirectory.dir("docs"))
 destinationDirectory.set(layout.buildDirectory.dir("processed-docs"))
 ```
 
-- `layout.projectDirectory` là `Directory` đại diện cho thư mục project hiện tại.
-- `layout.projectDirectory.dir("docs")` là **`Directory`** con, được tính từ đường dẫn project.
-- `layout.buildDirectory.dir("processed-docs")` trả **`Provider<Directory>`** vì thư mục build là cấu hình có thể thay đổi.
-- `destinationDirectory.get().asFile` cho `File` khi task action cần tạo tệp con.
+- `layout.projectDirectory` is a `Directory` representing the current project directory.
+- `layout.projectDirectory.dir("docs")` is a child **`Directory`**, computed from the project path.
+- `layout.buildDirectory.dir("processed-docs")` returns **`Provider<Directory>`** because the build directory is a configurable setting.
+- `destinationDirectory.get().asFile` yields a `File` when the task action needs to create child files.
 
-### Tạo file con từ DirectoryProperty
+### Creating Child Locations from `DirectoryProperty`
 
 ```kotlin
-// Trong closure cấu hình task có destinationDirectory: DirectoryProperty
+// Inside configuration closure of a task having destinationDirectory: DirectoryProperty
 val outputFileProvider: Provider<RegularFile> =
     destinationDirectory.file("summary.txt")
 
@@ -199,44 +199,44 @@ val outputSubDirProvider: Provider<Directory> =
     destinationDirectory.dir("assets")
 ```
 
-Lưu ý `destinationDirectory.file(...)` và `.dir(...)` trả **provider của vị trí con**, không tự tạo file hoặc thư mục. Có thể nối provider file con đó vào input/output của task khác nếu quan hệ task và annotation được khai báo rõ.
+Note that `destinationDirectory.file(...)` and `.dir(...)` return **providers of child locations**; they do not create files or directories on disk. You can wire that child file provider into another task's input/output if task relationships and annotations are clearly declared.
 
-### Đường dẫn tương đối và ranh giới project
+### Relative Paths and Project Boundaries
 
-Trong multi-project build, `layout.projectDirectory` thuộc **project hiện tại**. Nếu task khai báo ở `:app`, đường dẫn `layout.projectDirectory.dir("src")` thường trỏ tới `app/src`, không phải root `src`. Tránh giả định current working directory của tiến trình luôn là root project.
+In a multi-project build, `layout.projectDirectory` belongs to **the current project**. If a task is declared in `:app`, `layout.projectDirectory.dir("src")` typically points to `app/src`, not root `src`. Avoid assuming the process current working directory is always the root project.
 
-Với đường dẫn đầu vào cố định theo project, dùng `layout.projectDirectory.file("...")` hoặc `.dir("...")`. Với đầu ra build, dùng `layout.buildDirectory.file("...")` hoặc `.dir("...")`. Không nối chuỗi absolute path theo hệ điều hành rồi dùng `File("relative/path")` trong task action nếu không xác định đúng base.
+For fixed input paths relative to the project, use `layout.projectDirectory.file("...")` or `.dir("...")`. For build outputs, use `layout.buildDirectory.file("...")` or `.dir("...")`. Do not concatenate OS-specific absolute path strings or use `File("relative/path")` inside a task action without an explicit base.
 
-## 5. Điểm giống và khác của hai file-system properties
+## 5. Similarities and Differences Between the Two Filesystem Properties
 
-| Tiêu chí | RegularFileProperty | DirectoryProperty |
+| Criterion | RegularFileProperty | DirectoryProperty |
 | --- | --- | --- |
-| Giá trị khi `get()` | `RegularFile` | `Directory` |
-| Cấu hình `set(...)` | Nhận vị trí file/provider file phù hợp | Nhận vị trí directory/provider directory phù hợp |
-| Ví dụ nguồn | `layout.projectDirectory.file("config/app.yml")` | `layout.projectDirectory.dir("src/main/resources")` |
-| Ví dụ output | `layout.buildDirectory.file("reports/report.txt")` | `layout.buildDirectory.dir("generated")` |
+| Value on `get()` | `RegularFile` | `Directory` |
+| `set(...)` configuration | Accepts a suitable file/file provider | Accepts a suitable directory/directory provider |
+| Input source example | `layout.projectDirectory.file("config/app.yml")` | `layout.projectDirectory.dir("src/main/resources")` |
+| Output example | `layout.buildDirectory.file("reports/report.txt")` | `layout.buildDirectory.dir("generated")` |
 | Input annotation | `@InputFile` | `@InputDirectory` |
 | Output annotation | `@OutputFile` | `@OutputDirectory` |
-| Truy cập bằng Java API | `get().asFile` | `get().asFile` |
-| Lấy đường dẫn con | Không phải nhiệm vụ của một file riêng lẻ | `file("child.txt")` hoặc `dir("child")` |
+| Java API access | `get().asFile` | `get().asFile` |
+| Obtaining child paths | Not the responsibility of a single file | `file("child.txt")` or `dir("child")` |
 
-Một file input không nên annotate `@Input` như một scalar string nếu thực chất nó là đường dẫn/nội dung file cần theo dõi. `@InputFile` cho Gradle biết phải fingerprint dữ liệu file theo mô hình input của task. Tương tự, `@OutputDirectory` cho biết tập kết quả được task quản lý nằm dưới một thư mục.
+An input file should not be annotated with `@Input` as a scalar string if it is actually a file path/content that needs tracking. `@InputFile` tells Gradle to fingerprint the file's data under the task input model. Likewise, `@OutputDirectory` indicates the set of outputs managed by the task resides under a directory.
 
-**Chỉ khai báo location không tự biến task thành incremental hay cacheable.** Gradle còn cần phân loại input/output chính xác, logic action ổn định, và đối với reuse từ build cache thì tuân thủ quy định cacheability.
+**Merely declaring locations does not automatically make a task incremental or cacheable.** Gradle also requires accurate input/output classification, deterministic action logic, and—for build cache reuse—compliance with cacheability rules.
 
-## 6. Collection properties: ListProperty, SetProperty, MapProperty
+## 6. Collection Properties: `ListProperty`, `SetProperty`, `MapProperty`
 
-Gradle cung cấp các kiểu đặc biệt thay vì chỉ dùng `Property<List<T>>` hay `Property<Map<K,V>>`:
+Gradle provides specialized types rather than relying only on `Property<List<T>>` or `Property<Map<K,V>>`:
 
-| Kiểu | Giá trị khi `get()` | Cách dùng phù hợp |
+| Type | Value on `get()` | Suitable Use Case |
 | --- | --- | --- |
-| `ListProperty<T>` | `List<T>` | Danh sách có thứ tự, cho phép phần tử trùng |
-| `SetProperty<T>` | `Set<T>` | Tập phần tử duy nhất; tránh phụ thuộc thứ tự tùy ý |
-| `MapProperty<K,V>` | `Map<K,V>` | Bảng ánh xạ key → value |
+| `ListProperty<T>` | `List<T>` | Ordered list, duplicate elements allowed |
+| `SetProperty<T>` | `Set<T>` | Collection of unique elements; avoids arbitrary ordering reliance |
+| `MapProperty<K,V>` | `Map<K,V>` | Key → value lookup table |
 
-Các property này cho phép nhiều lớp cấu hình đóng góp từng phần tử mà không phải đọc, sửa rồi gán lại cả collection. Điều đó có ích trong convention plugin, build script của từng module và plugin bổ sung.
+These properties allow multiple configuration layers to contribute individual elements without reading, modifying, and reassigning the entire collection. This is helpful across convention plugins, module build scripts, and supplementary plugins.
 
-### Khai báo trong custom task
+### Declaring in a Custom Task
 
 ```kotlin
 import org.gradle.api.DefaultTask
@@ -257,11 +257,11 @@ abstract class ReportOptions : DefaultTask() {
 }
 ```
 
-Khi task có action sử dụng ba property, `@Input` giúp Gradle theo dõi **các giá trị cấu hình** này khi tính trạng thái up-to-date. Đối với tập **các file**, hãy cân nhắc `ConfigurableFileCollection` và `@InputFiles` thay vì `ListProperty<String>` chứa đường dẫn.
+When a task action uses these three properties, `@Input` lets Gradle track **these configuration values** when computing up-to-date status. For a collection of **files**, consider `ConfigurableFileCollection` and `@InputFiles` rather than `ListProperty<String>` holding paths.
 
-### Set, convention và bổ sung từng phần
+### `set`, `convention`, and Incremental Additions
 
-Đoạn sau đây giả định đang ở closure cấu hình của task có ba thuộc tính như trên:
+The following snippet assumes we are inside the configuration closure of a task with the three properties above:
 
 ```kotlin
 modules.convention(listOf("api", "core"))
@@ -277,49 +277,49 @@ labels.put("language", "vi")
 labels.put("stage", "qa")
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `modules`: danh sách giữ **thứ tự** các giá trị, phù hợp khi việc sắp xếp module có ý nghĩa.
-- `tags`: tập hợp chỉ giữ **một** giá trị `"stable"`, dù thêm trùng.
-- `labels`: map chứa các cặp key-value, `put` cho phép thêm hoặc thay một key.
-- `convention` cung cấp dữ liệu mặc định; `add`/`addAll`/`put` cho phép đóng góp theo cơ chế collection property, thay vì `get()` rồi mutate một bản Kotlin list/map.
+- `modules`: a list preserving **ordering** of values, useful when module ordering matters.
+- `tags`: a set keeping **only one** `"stable"` value even if added twice.
+- `labels`: a map storing key-value pairs; `put` adds or replaces a single key.
+- `convention` provides defaults; `add`/`addAll`/`put` contribute through the collection property mechanism rather than calling `get()` and mutating a Kotlin list/map.
 
-Các kiểu Gradle này **không phải** `MutableList`/`MutableMap` của Kotlin. Gọi `modules.get().add("x")` là sai cách; giá trị trả về không nên được sửa trực tiếp. Hãy gọi `modules.add("x")` trên property ở giai đoạn cấu hình.
+These Gradle types are **not** Kotlin's `MutableList`/`MutableMap`. Calling `modules.get().add("x")` is the wrong approach; the returned value should not be mutated directly. Call `modules.add("x")` on the property during configuration.
 
-### `set` khác `add`, `put`
+### `set` vs. `add` and `put`
 
 ```kotlin
-modules.set(listOf("cli", "server"))      // Thay toàn bộ list
-modules.add("desktop")                  // Bổ sung một mục
-tags.set(setOf("release"))              // Thay toàn bộ set
-labels.put("owner", "docs")             // Thay value của một key
-labels.set(mapOf("mode" to "strict"))    // Thay toàn bộ map
+modules.set(listOf("cli", "server"))      // Replaces entire list
+modules.add("desktop")                    // Appends one item
+tags.set(setOf("release"))                // Replaces entire set
+labels.put("owner", "docs")               // Replaces value for one key
+labels.set(mapOf("mode" to "strict"))     // Replaces entire map
 ```
 
-Khi một plugin đặt convention và build script đặt explicit `set`, giá trị explicit được ưu tiên. Khi cần **tạo danh sách rỗng có chủ đích**, các collection property cũng có phương thức `empty()`; đừng nhầm giá trị **rỗng** với provider **absent**.
+When a plugin sets a convention and a build script sets an explicit `set`, the explicit value takes precedence. When you need to **intentionally create an empty collection**, collection properties also provide an `empty()` method; do not confuse an **empty** value with an **absent** provider.
 
-### Lấy một giá trị từ MapProperty
+### Reading a Single Value from `MapProperty`
 
 ```kotlin
-// Giả sử labels: MapProperty<String, String>
+// Assuming labels: MapProperty<String, String>
 val stageProvider = labels.getting("stage")
 val stageOrDefault = stageProvider.orElse("dev")
 ```
 
-`getting(key)` trả về **provider của giá trị cho key**, giúp giữ tính lazy khi truy xuất từng mục. Khác với `labels.get()["stage"]` là đọc **toàn bộ map** ngay rồi tra khóa, `labels.getting("stage")` có thể được truyền tiếp vào property khác. Nếu key không có giá trị, provider có thể absent và `orElse` chỉ định mặc định.
+`getting(key)` returns a **provider of the value for that key**, preserving laziness when accessing an individual entry. Unlike `labels.get()["stage"]`, which reads **the entire map** immediately and looks up the key, `labels.getting("stage")` can be passed along to another property. If the key has no value, the provider can be absent and `orElse` specifies a default.
 
-## 7. Property collection cũng có thể nhận Provider
+## 7. Collection Properties Can Also Accept Providers
 
-Thay vì biến input thành chuỗi ngay trong Configuration, bạn có thể nối provider:
+Instead of resolving inputs into strings during configuration, you can wire providers:
 
 ```kotlin
-// Trong closure có modules: ListProperty<String>
+// Inside closure with modules: ListProperty<String>
 modules.add(providers.gradleProperty("extraModule").orElse("docs"))
 ```
 
-Nếu CLI có `-PextraModule=api`, phần tử được góp vào list là `api`. Nếu không có, dùng `docs`. Lúc cấu hình, Gradle nhận **provider**; giá trị được giải quyết khi thực sự cần.
+If CLI passes `-PextraModule=api`, the element contributed to the list is `api`. If omitted, `docs` is used. During configuration, Gradle receives a **provider**; the value is resolved when actually needed.
 
-Ví dụ mapping giá trị:
+Value mapping example:
 
 ```kotlin
 val raw = providers.gradleProperty("modules").orElse("app,lib")
@@ -332,33 +332,33 @@ val parsed = raw.map { csv ->
 modules.set(parsed)
 ```
 
-Ở đây `parsed` là **`Provider<List<String>>`**, nên `modules.set(parsed)` nhận toàn bộ danh sách theo cơ chế lazy. Phân biệt:
+Here `parsed` is a **`Provider<List<String>>`**, so `modules.set(parsed)` lazily sets the entire list. Distinguish:
 
-- `modules.set(parsed)`: thay cả danh sách bằng list từ provider.
-- `modules.add(providerOfOneString)`: thêm **một phần tử**.
-- `modules.addAll(providerOfList)`: thêm **nhiều phần tử** từ provider list.
+- `modules.set(parsed)`: replaces the whole list with the list from the provider.
+- `modules.add(providerOfOneString)`: adds **a single element**.
+- `modules.addAll(providerOfList)`: adds **multiple elements** from a list provider.
 
-Đối với map:
+For maps:
 
 ```kotlin
 labels.put("branch", providers.gradleProperty("branch").orElse("local"))
 ```
 
-Nếu provider chỉ có giá trị tùy theo môi trường, dùng `orElse`/`getOrElse` hợp lý; đừng gọi `get()` trên provider có thể absent rồi để lỗi mơ hồ.
+If a provider only has a value depending on the environment, use `orElse`/`getOrElse` appropriately; do not call `get()` on a possibly absent provider and let it fail with an unhelpful error.
 
-**Không in hoặc chuyển credential thật thành `MapProperty` `@Input` rồi log ra output.** Với secret cần thiết, dùng nguồn credential phù hợp và tuân thủ chính sách xử lý dữ liệu, vì input fingerprints, task logs và cache có những cân nhắc riêng.
+**Do not print or put real credentials into an `@Input MapProperty` and log them to outputs.** For necessary secrets, use appropriate credential providers and follow data-handling policies, because input fingerprints, task logs, and caches have specific security considerations.
 
-## 8. Ví dụ hoàn chỉnh: tạo manifest rồi xử lý output qua Provider
+## 8. Complete Example: Generating a Manifest and Processing Output via Provider
 
-Ví dụ này có **hai custom task types**. Task đầu tạo một file `manifest.txt`, dùng cả `ListProperty`, `SetProperty`, `MapProperty` và `RegularFileProperty`. Task sau nhận file đó thông qua **`RegularFileProperty` đầu vào** và tạo một thư mục `DirectoryProperty` output.
+This example contains **two custom task types**. The first creates a `manifest.txt` file using `ListProperty`, `SetProperty`, `MapProperty`, and `RegularFileProperty`. The second receives that file via an input **`RegularFileProperty`** and creates an output `DirectoryProperty`.
 
-Trong project Gradle Kotlin DSL có Wrapper, tạo tệp `settings.gradle.kts`:
+In a Gradle Kotlin DSL project with a Wrapper, create `settings.gradle.kts`:
 
 ```kotlin
 rootProject.name = "managed-properties-demo"
 ```
 
-Tạo **toàn bộ** tệp `build.gradle.kts`:
+Create the **complete** `build.gradle.kts` file:
 
 ```kotlin
 import org.gradle.api.DefaultTask
@@ -441,26 +441,26 @@ val generateManifest = tasks.register<GenerateManifest>("generateManifest") {
 }
 
 tasks.register<CopyManifest>("copyManifest") {
-    // Không cần dependsOn thủ công: nối trực tiếp output task tạo file.
+    // No manual dependsOn needed: wire the producer task's output directly.
     sourceFile.set(generateManifest.flatMap { it.manifestFile })
 
     destinationDirectory.set(layout.buildDirectory.dir("processed"))
 }
 ```
 
-Chạy lệnh từ root của project (Linux/macOS):
+Run from the project root (Linux/macOS):
 
 ```bash
 ./gradlew copyManifest --no-configuration-cache --console=plain -q
 ```
 
-Tương đương Windows PowerShell:
+Windows PowerShell equivalent:
 
 ```powershell
 .\gradlew.bat copyManifest --no-configuration-cache --console=plain -q
 ```
 
-Trong **lần chạy đầu** khi chưa có output, không có build logic khác chèn thêm console output và tasks được thực thi, các dòng do hai task actions in ra là:
+On the **first run** when no outputs exist yet, no other build logic adds console output, and the tasks execute, the lines printed by the two task actions are:
 
 ```text
 Created: manifest.txt
@@ -468,7 +468,7 @@ Copied: manifest.txt
 First line: modules=api,worker,web
 ```
 
-Gradle tạo hai đầu ra:
+Gradle creates two outputs:
 
 ```text
 build/
@@ -478,7 +478,7 @@ build/
     └── manifest.txt
 ```
 
-Nội dung cả hai file là:
+Contents of both files:
 
 ```text
 modules=api,worker,web
@@ -486,73 +486,73 @@ tags=stable,verified
 labels=format:text,lang:vi
 ```
 
-**Phân tích từng bước:**
+**Step-by-step analysis:**
 
-1. `tasks.register<GenerateManifest>` đăng ký task theo cơ chế tránh cấu hình sớm. Trong closure, `convention` đặt mặc định cho collections và `add`/`put` góp thêm giá trị.
-2. `manifestFile.set(layout.buildDirectory.file(...))` đặt file output bằng một `Provider<RegularFile>`.
-3. `generateManifest` là `TaskProvider<GenerateManifest>`, chưa phải một task đã bắt buộc chạy.
-4. `generateManifest.flatMap { it.manifestFile }` trả provider cho output file của task tạo. Đặt provider này vào `sourceFile` giữ thông tin **producer task**.
-5. Khi yêu cầu `copyManifest`, Gradle hiểu file input được sản xuất bởi `generateManifest`, nên sắp xếp task tạo file **trước** task copy. Đây là **implicit task dependency** có ý nghĩa, không cần tự `dependsOn("generateManifest")`.
-6. `@Input` theo dõi ba collection values; `@OutputFile` ghi nhận manifest; `@InputFile` + `@PathSensitive` mô tả file tiêu thụ; `@OutputDirectory` mô tả thư mục chứa bản sao.
-7. Trong `@TaskAction`, mới gọi `get().asFile` và dùng API `writeText`/`readText`/tạo directory.
-8. Nếu chạy lặp lại mà inputs/outputs không đổi, Gradle có thể đánh dấu task là **UP-TO-DATE** và **không in** các dòng từ task actions. Đây là kết quả đúng, không phải thiếu output.
+1. `tasks.register<GenerateManifest>` registers the task using configuration avoidance. Inside the closure, `convention` sets defaults for the collections and `add`/`put` contribute extra values.
+2. `manifestFile.set(layout.buildDirectory.file(...))` sets the output file using a `Provider<RegularFile>`.
+3. `generateManifest` is a `TaskProvider<GenerateManifest>`, not yet a task forced to execute.
+4. `generateManifest.flatMap { it.manifestFile }` returns a provider for the producer task's output file. Assigning this provider to `sourceFile` retains **producer task** metadata.
+5. When requesting `copyManifest`, Gradle understands the input file is produced by `generateManifest`, so it schedules the producing task **before** the copy task. This is a meaningful **implicit task dependency**, removing the need to manually add `dependsOn("generateManifest")`.
+6. `@Input` tracks the three collection values; `@OutputFile` records the manifest; `@InputFile` + `@PathSensitive` describes the consumed file; `@OutputDirectory` describes the directory holding the copy.
+7. Only inside `@TaskAction` do we call `get().asFile` and use `writeText`/`readText`/directory creation APIs.
+8. On a repeated run with unchanged inputs/outputs, Gradle may mark the tasks **UP-TO-DATE** and **not print** the task action lines. This is the right result, not missing output.
 
-Ví dụ viết task types trực tiếp trong build script để dễ học. Với build lớn, nên đặt types trong convention plugin hoặc `build-logic`/`buildSrc` phù hợp để dễ test và reuse.
+The example writes task types directly inside the build script for ease of learning. In larger builds, place task types in convention plugins or `build-logic`/`buildSrc` for easier testing and reuse.
 
-### Vì sao không đặt cả hai task trỏ đến cùng một path?
+### Why Not Point Both Tasks to the Same Path?
 
-Nếu `copyManifest` tự gọi `file("build/generated/manifest.txt")` rồi thêm `dependsOn`, Gradle chỉ biết hai thông tin rời rạc. Khi file output đổi tên hoặc thư mục build đổi, các đường dẫn dễ lệch nhau. Kết nối qua `generateManifest.flatMap { it.manifestFile }` dùng **source of truth là output property của task tạo** và duy trì quan hệ dependency.
+If `copyManifest` independently called `file("build/generated/manifest.txt")` and added `dependsOn`, Gradle would only see two disconnected pieces of information. If the output file is renamed or the build directory changes, the paths easily drift out of sync. Wiring via `generateManifest.flatMap { it.manifestFile }` uses **the producer task's output property as the single source of truth** and maintains the dependency relationship.
 
-## 9. Đọc một thư mục đầu vào từ task tạo thư mục
+## 9. Reading an Input Directory from a Directory-Producing Task
 
-Giả sử một task sinh ra thư mục output có property `generatedDirectory: DirectoryProperty`, còn task tiếp theo cần đọc cả thư mục. Pattern trong closure cấu hình task tiêu thụ là:
+Suppose one task generates an output directory exposed via `generatedDirectory: DirectoryProperty`, and the next task needs to read the entire directory. The pattern inside the consuming task's configuration closure is:
 
 ```kotlin
-// producer: TaskProvider<Producer> với generatedDirectory: DirectoryProperty
-// consumer: task có sourceDirectory: DirectoryProperty được gắn @InputDirectory
+// producer: TaskProvider<Producer> with generatedDirectory: DirectoryProperty
+// consumer: task with sourceDirectory: DirectoryProperty annotated with @InputDirectory
 sourceDirectory.set(producer.flatMap { it.generatedDirectory })
 ```
 
-Đây là **mẫu mã minh họa**, không phải file có thể chạy độc lập vì hai task types chưa được định nghĩa ở đây. Nó cho thấy `DirectoryProperty` cũng tham gia implicit task dependency như `RegularFileProperty`.
+This is an **illustrative code pattern**, not a standalone runnable file since the two task types are not defined here. It shows that `DirectoryProperty` participates in implicit task dependencies just like `RegularFileProperty`.
 
-Nếu chỉ tiêu thụ **một file** do producer tạo trong thư mục, tốt nhất producer khai báo chính xác `@OutputFile` của file đó. Chỉ dùng `sourceDirectory.set(producer.flatMap { it.generatedDirectory })` khi mục đích của consumer thực sự là xử lý **toàn bộ directory**. Không đọc một thư mục khổng lồ khi task chỉ cần một file.
+If only consuming **a single file** created by a producer inside a directory, it is best for the producer to declare an exact `@OutputFile` for that file. Only use `sourceDirectory.set(producer.flatMap { it.generatedDirectory })` when the consumer's purpose is genuinely processing **the whole directory**. Do not read a huge directory when the task only needs one file.
 
-Đối với nhiều file input độc lập, ưu tiên `ConfigurableFileCollection` với `@InputFiles` hoặc `@Classpath` khi đó là classpath, để Gradle theo dõi đúng các file và task producers.
+For multiple independent input files, prefer `ConfigurableFileCollection` with `@InputFiles` or `@Classpath` when it represents a classpath, so Gradle accurately tracks files and producer tasks.
 
-## 10. Chọn annotation cho đúng ý nghĩa
+## 10. Choosing Annotations with the Right Meaning
 
-Các managed properties tự mô tả được kiểu, nhưng **Gradle vẫn cần annotation** ở custom task để phân loại input/output.
+Managed properties are self-describing in terms of type, yet **Gradle still needs annotations** on custom tasks to classify inputs and outputs.
 
-| Thuộc tính task | Annotation thường dùng | Gradle theo dõi |
+| Task Property | Common Annotation | Gradle Tracks |
 | --- | --- | --- |
-| `Property<String>` | `@Input` | Một giá trị cấu hình |
-| `ListProperty<String>` | `@Input` | Nội dung list |
-| `SetProperty<String>` | `@Input` | Các giá trị trong set |
-| `MapProperty<String,String>` | `@Input` | Các cặp trong map |
-| `RegularFileProperty` đầu vào | `@InputFile` | File đầu vào |
-| `DirectoryProperty` đầu vào | `@InputDirectory` | Thư mục đầu vào |
-| `RegularFileProperty` đầu ra | `@OutputFile` | File do task tạo |
-| `DirectoryProperty` đầu ra | `@OutputDirectory` | Thư mục do task tạo |
-| `ConfigurableFileCollection` đầu vào | `@InputFiles` hoặc `@Classpath` | Nhiều file/classpath |
-| Input có thể vắng mặt | `@Optional` + annotation đầu vào | Cho phép giá trị optional, task tự xử lý |
+| `Property<String>` | `@Input` | A configuration value |
+| `ListProperty<String>` | `@Input` | Contents of the list |
+| `SetProperty<String>` | `@Input` | Values in the set |
+| `MapProperty<String,String>` | `@Input` | Entries in the map |
+| Input `RegularFileProperty` | `@InputFile` | Input file |
+| Input `DirectoryProperty` | `@InputDirectory` | Input directory |
+| Output `RegularFileProperty` | `@OutputFile` | File produced by task |
+| Output `DirectoryProperty` | `@OutputDirectory` | Directory produced by task |
+| Input `ConfigurableFileCollection` | `@InputFiles` or `@Classpath` | Multiple files/classpath |
+| Possibly absent input | `@Optional` + input annotation | Allows optional value; task handles absence |
 
-Kotlin dùng **`@get:...`** cho các getter abstract properties, ví dụ `@get:InputFile`, `@get:OutputDirectory`.
+Kotlin uses **`@get:...`** on abstract property getters, such as `@get:InputFile`, `@get:OutputDirectory`.
 
-Với `@InputFile`/`@InputDirectory`, nên xem xét `@PathSensitive(PathSensitivity.RELATIVE)` hoặc `NAME_ONLY`/`NONE` tùy ý nghĩa. `RELATIVE` thường thích hợp khi đường dẫn tương đối của input quan trọng để phát hiện thay đổi; `ABSOLUTE` có thể khiến build kém relocatable. Chọn sai path sensitivity có thể làm up-to-date check thiếu hoặc thừa invalidation.
+With `@InputFile`/`@InputDirectory`, consider `@PathSensitive(PathSensitivity.RELATIVE)` or `NAME_ONLY`/`NONE` depending on semantics. `RELATIVE` is often appropriate when relative paths of inputs matter for detecting changes; `ABSOLUTE` can make builds less relocatable. Choosing the wrong path sensitivity can cause under- or over-invalidation in up-to-date checks.
 
-**Output properties không phải input properties.** Đừng đánh dấu một file chỉ dùng để ghi là `@InputFile` khi nó chưa tồn tại; Gradle có thể kiểm tra thiếu input và báo lỗi. Đừng annotate một `MapProperty<String,String>` như `@OutputFiles`: đó là các giá trị cấu hình, không phải tập output files.
+**Output properties are not input properties.** Do not mark a write-only file as `@InputFile` before it exists; Gradle may validate the missing input and fail. Do not annotate a `MapProperty<String,String>` with `@OutputFiles`: those are configuration values, not a set of output files.
 
-## 11. Giá trị optional: absent, empty và file chưa tồn tại
+## 11. Optional Values: Absent, Empty, and Non-Existent Files
 
-Ba trạng thái dưới đây khác nhau:
+These three states are distinct:
 
-| Trạng thái | Ví dụ | Ý nghĩa |
+| State | Example | Meaning |
 | --- | --- | --- |
-| Provider/property **absent** | Chưa `set`, không `convention`; đọc `orNull` trả null | Chưa có giá trị cấu hình |
-| Collection **rỗng nhưng present** | `modules.empty()` hoặc `modules.set(emptyList())` | Có giá trị hợp lệ là danh sách rỗng |
-| File location **present nhưng file chưa tồn tại** | `outputFile.set(layout.buildDirectory.file("new.txt"))` | Đã biết vị trí; nội dung sẽ được task tạo sau |
+| **Absent** provider/property | Not `set`, no `convention`; `orNull` returns null | No configured value yet |
+| **Empty but present** collection | `modules.empty()` or `modules.set(emptyList())` | Valid configured value representing an empty list |
+| **Present file location whose file does not exist yet** | `outputFile.set(layout.buildDirectory.file("new.txt"))` | Location is known; content will be created by a task later |
 
-Điều này rất quan trọng: `isPresent` ở `RegularFileProperty` cho biết **property có vị trí được cấu hình**, chứ không kiểm tra `File.exists()`. Với input thực sự tùy chọn, ví dụ:
+This distinction is critical: `isPresent` on `RegularFileProperty` reports **whether the property has a configured location**, rather than checking `File.exists()`. For genuinely optional inputs, for example:
 
 ```kotlin
 @get:Optional
@@ -560,32 +560,32 @@ Ba trạng thái dưới đây khác nhau:
 abstract val optionalConfig: RegularFileProperty
 ```
 
-Trong `@TaskAction`, xử lý:
+In `@TaskAction`, handle it like this:
 
 ```kotlin
 val config: File? = optionalConfig.orNull?.asFile
 if (config != null) {
-    // Chỉ đọc nếu đây là input đã được cấu hình và hợp lệ
+    // Read only if this is a configured and valid input
 }
 ```
 
-Đây là **mảnh ghép trong custom task**, không phải một đoạn độc lập. `@Optional` cho phép property **không có giá trị**; nó **không tự coi một đường dẫn đã được cấu hình nhưng không tồn tại là hợp lệ**. Nếu muốn task bỏ qua khi input files rỗng, `@SkipWhenEmpty` là khái niệm khác, áp dụng cho các loại file inputs tương thích.
+This is a **fragment inside a custom task**, not a standalone snippet. `@Optional` allows the property **to have no value**; it **does not treat a configured path that does not exist on disk as valid**. If you want a task to skip when input files are empty, `@SkipWhenEmpty` is a separate concept applicable to compatible file input types.
 
-Trong Kotlin, `getOrNull()`, `orNull`, `isPresent` và `getOrElse(default)` là các cách đọc provider; nên chọn mặc định theo nghiệp vụ, không chỉ để làm build vượt qua lỗi “chưa có cấu hình bắt buộc”.
+In Kotlin, `getOrNull()`, `orNull`, `isPresent`, and `getOrElse(default)` are ways to read providers; choose defaults based on domain logic rather than simply masking “missing required configuration” errors.
 
-## 12. Up-to-date, build cache và Configuration Cache
+## 12. Up-to-Date, Build Cache, and Configuration Cache
 
-Hai loại cache và kiểm tra up-to-date có phạm vi khác nhau:
+The two cache mechanisms and up-to-date checks have different scopes:
 
-- **Up-to-date checks**: dựa trên inputs/outputs của task để quyết định có cần chạy action hay không trong một build cụ thể.
-- **Build Cache**: có thể lưu/tái sử dụng output của các task đủ điều kiện cache. Chỉ `@OutputFile` hoặc `@OutputDirectory` **không tự đảm bảo** task được cache.
-- **Configuration Cache**: lưu cấu hình và task graph để tránh phải đánh giá lại settings/build scripts ở lần build tương thích tiếp theo.
+- **Up-to-date checks**: rely on task inputs/outputs to decide whether the action needs to run in a given build.
+- **Build Cache**: can store/reuse outputs of cacheable tasks. Having `@OutputFile` or `@OutputDirectory` alone **does not guarantee** a task is cached.
+- **Configuration Cache**: stores configuration and the task graph to avoid re-evaluating settings/build scripts on subsequent compatible builds.
 
-Managed properties giúp Gradle mô hình hóa input/output; chúng **không** làm một task trở nên pure, deterministic hay cacheable một cách tự động. Custom task muốn cache tốt còn phải khai báo đúng mọi input, không phụ thuộc vào dữ liệu ẩn và tạo output tái lập.
+Managed properties help Gradle model inputs/outputs; they **do not** automatically make a task pure, deterministic, or cacheable. A custom task that caches reliably must still declare all inputs accurately, avoid hidden dependencies, and produce reproducible outputs.
 
-### Tránh sử dụng Project từ task action
+### Avoid Using `Project` from Task Actions
 
-Pattern không khuyến nghị:
+Discouraged pattern:
 
 ```kotlin
 tasks.register("badAction") {
@@ -596,112 +596,112 @@ tasks.register("badAction") {
 }
 ```
 
-Action này truy cập `Project` khi Execution, có thể vi phạm yêu cầu của Configuration Cache. Hơn nữa, output chưa được khai báo bằng `@OutputFile` hoặc `outputs.file(...)` nên Gradle không có mô hình đầu ra đầy đủ.
+This action accesses `Project` during Execution, which can violate Configuration Cache requirements. Furthermore, the output is not declared with `@OutputFile` or `outputs.file(...)`, so Gradle lacks a complete output model.
 
-Cách tốt hơn: định nghĩa task type có `RegularFileProperty`, khai báo `@OutputFile` và cấu hình bằng `layout.buildDirectory.file(...)` như ví dụ ở mục 8. Khi action chạy, nó chỉ dùng property đã được quản lý.
+Better approach: define a task type with a `RegularFileProperty`, annotate it with `@OutputFile`, and configure it using `layout.buildDirectory.file(...)` as in section 8. When the action runs, it uses only managed properties.
 
-### Không đọc provider quá sớm
+### Do Not Read Providers Too Early
 
 ```kotlin
-// Không khuyến nghị: ép thành File trong lúc configuration
+// Not recommended: forcing into a File during configuration
 val outputPath = layout.buildDirectory.file("results/log.txt").get().asFile
 ```
 
-Cách trên làm mất ý nghĩa lazy của phép truy cập tại chỗ đó và gắn sớm vị trí output. Nếu cần truyền cho task, viết:
+This loses laziness at that call site and locks down the output location prematurely. When passing to a task, write:
 
 ```kotlin
-// Trong closure có property outputFile: RegularFileProperty
+// Inside closure having property outputFile: RegularFileProperty
 outputFile.set(layout.buildDirectory.file("results/log.txt"))
 ```
 
-Đọc `outputFile.get().asFile` **bên trong task action** khi thực sự cần tương tác với file.
+Read `outputFile.get().asFile` **inside the task action** when you actually need to interact with the file.
 
-### Provider không đồng nghĩa Gradle tự chạy một task
+### A Provider Does Not Automatically Make Gradle Run a Task
 
-Đoạn `layout.buildDirectory.file("results/log.txt")` chỉ là provider cho **vị trí** file; Gradle không thể tự biết task nào sẽ tạo file đó nếu không liên kết producer. Muốn suy ra dependency, hãy nối consumer tới **provider của output property trên producer task** (và khai báo input/output thích hợp), không chỉ truyền hai path giống nhau.
+`layout.buildDirectory.file("results/log.txt")` is only a provider for a file **location**; Gradle cannot automatically know which task creates that file without a producer link. To infer the dependency, connect the consumer to the **output property provider on the producer task** (with appropriate input/output annotations), rather than merely passing two matching paths.
 
-## 13. Lỗi thường gặp và cách xử lý
+## 13. Common Errors and How to Fix Them
 
-| Hiện tượng | Nguyên nhân | Cách khắc phục |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| `No value has been specified for property ...` | `Property` bắt buộc chưa set/convention | Khai báo input/output ở nơi đăng ký task; kiểm tra provider absent |
-| `input file does not exist` | Dùng `@InputFile` nhưng file chưa có; producer chưa được nối hoặc source path sai | Nối đúng `producer.flatMap { it.outputFile }`; kiểm tra file nguồn và annotation |
-| Một đường dẫn output đã cấu hình nhưng `isPresent` true dù file không tồn tại | Nhầm trạng thái property với trạng thái filesystem | Kiểm tra output sau task; đừng dùng `isPresent` để kiểm tra disk |
-| `get()` ném exception trong Configuration | Đọc quá sớm hoặc provider không có giá trị | Truyền provider sang property khác; dùng `convention`/`orElse` khi có mặc định hợp lý |
-| Thay `buildDirectory` mà output task không theo | Ghép path cứng hoặc gọi `.get()` sớm | Dùng `layout.buildDirectory.file/dir` và giữ provider |
-| Consumer chạy trước producer hoặc báo thiếu input | Chỉ dùng đường dẫn giống nhau, chưa truyền output property của task | Dùng `producer.flatMap { it.outputFile }` để giữ dependency |
-| Có nhiều file nhưng dùng `RegularFileProperty` | Kiểu chỉ biểu diễn **một** file | Dùng `ConfigurableFileCollection`/`@InputFiles` |
-| Muốn thêm mục vào list nhưng `get().add(...)` lỗi | Đang sửa list kết quả, không sửa managed property | Dùng `ListProperty.add` hoặc `addAll` |
-| Trùng lặp biến mất khỏi SetProperty | Set chỉ giữ phần tử duy nhất | Chọn `ListProperty` nếu trùng có ý nghĩa |
-| Đọc map thiếu key rồi gọi `get()` | Provider của key absent | Dùng `getting(key).orElse(default)` hoặc báo lỗi cấu hình có chủ đích |
-| Thay list bằng `set` và mất đóng góp của plugin | `set` thay toàn bộ collection | Dùng `convention`, `add`/`addAll` cho composition theo nhu cầu |
-| Gradle bỏ qua task ở lần chạy thứ hai | Inputs/outputs không đổi, task `UP-TO-DATE` | Đây thường là tối ưu hợp lệ; đổi input hoặc kiểm tra output |
-| File output được ghi nhưng build cache không dùng | Output annotation không tự làm task cacheable | Xem chính sách cacheability và kiểm tra task có deterministic/relocatable không |
-| Configuration Cache thất bại khi action truy cập `project` | Task action giữ object không phù hợp ở execution | Đưa dữ liệu cần dùng vào managed task properties |
-| `@OutputDirectory` và `@OutputFile` cùng quản lý một cây output lồng nhau | Khai báo output chồng lấn gây mơ hồ ownership | Thiết kế mỗi task sở hữu output riêng; tránh tasks cùng ghi một vị trí |
-| Build trên Windows khác Linux | Dùng path separator/absolute path cố định | Dùng `layout.projectDirectory`, `layout.buildDirectory`, `RegularFile`/`Directory` |
+| `No value has been specified for property ...` | Required `Property` has neither `set` nor `convention` | Declare input/output when registering task; check for absent provider |
+| `input file does not exist` | `@InputFile` used but file missing; producer not wired or source path wrong | Wire `producer.flatMap { it.outputFile }` properly; verify source file and annotation |
+| Configured output path has `isPresent` true even though file does not exist | Confusing property state with filesystem state | Check output after the task runs; do not use `isPresent` to test disk existence |
+| `get()` throws exception during Configuration | Read too early or provider has no value | Pass provider to another property; use `convention`/`orElse` when a default makes sense |
+| Changing `buildDirectory` does not update task output | Hardcoded path concatenation or early `.get()` | Use `layout.buildDirectory.file/dir` and keep the provider |
+| Consumer runs before producer or reports missing input | Used the same path without passing producer's output property | Use `producer.flatMap { it.outputFile }` to preserve the dependency |
+| Multiple files needed, but `RegularFileProperty` used | Type represents **a single** file | Use `ConfigurableFileCollection`/`@InputFiles` |
+| Adding items to list fails with `get().add(...)` | Mutating returned list rather than managed property | Use `ListProperty.add` or `addAll` |
+| Duplicates vanish from `SetProperty` | Set keeps only unique elements | Choose `ListProperty` if duplicates matter |
+| Reading map missing key via `get()` | Key provider is absent | Use `getting(key).orElse(default)` or fail deliberately |
+| Replacing list with `set` wipes out plugin contributions | `set` replaces the entire collection | Use `convention`, `add`/`addAll` for composition as needed |
+| Gradle skips task on second run | Inputs/outputs unchanged, task is `UP-TO-DATE` | Usually a valid optimization; change an input or inspect output |
+| Output file written but build cache not used | Output annotation does not automatically make task cacheable | Review cacheability policy and check whether task is deterministic/relocatable |
+| Configuration Cache fails when action accesses `project` | Task action captures unsupported objects at execution | Move needed data into managed task properties |
+| `@OutputDirectory` and `@OutputFile` manage overlapping nested output trees | Overlapping output declarations cause ownership ambiguity | Design each task to own distinct outputs; avoid multiple tasks writing one location |
+| Build differs on Windows vs. Linux | Hardcoded path separators or absolute paths | Use `layout.projectDirectory`, `layout.buildDirectory`, `RegularFile`/`Directory` |
 
-## 14. Lưu ý thiết kế trong dự án nhiều module
+## 14. Design Notes for Multi-Module Projects
 
-Trong multi-project Gradle build, `layout.buildDirectory` và `layout.projectDirectory` thuộc **Project nơi script/task được cấu hình**. Khi `:app` cần output của `:library`, không nên tự đoán `"../library/build/..."`; hãy dùng một provider sản xuất bởi task phù hợp, plugin convention, hoặc mechanism hỗ trợ chia sẻ artifacts giữa projects.
+In a multi-project Gradle build, `layout.buildDirectory` and `layout.projectDirectory` belong to **the Project where the script/task is configured**. When `:app` needs an output from `:library`, do not guess `"../library/build/..."`; use a provider produced by an appropriate task, a convention plugin, or a supported mechanism for sharing artifacts across projects.
 
-Tùy bối cảnh, output có thể được công bố qua **outgoing configuration** và consumed như một **project dependency**. Đây là lựa chọn tốt hơn cho ranh giới giữa nhiều project so với truy cập trực tiếp task internals của project khác. Ví dụ nội bộ ở mục 8 chỉ minh họa **producer và consumer trong cùng project**, nơi việc nối TaskProvider với task property là rõ ràng.
+Depending on context, outputs can be published via **outgoing configurations** and consumed as **project dependencies**. This is a better boundary between projects than directly reaching into another project's task internals. The internal example in section 8 only illustrates **a producer and consumer in the same project**, where wiring a TaskProvider to a task property is straightforward.
 
-Nếu plugin dùng chung cần đặt mặc định output:
+If a shared plugin needs to set a default output:
 
 ```kotlin
-// Trong cấu hình task có outputDirectory: DirectoryProperty
+// Inside task configuration with outputDirectory: DirectoryProperty
 outputDirectory.convention(layout.buildDirectory.dir("generated/my-plugin"))
 ```
 
-Build script của consumer có thể `set` một vị trí khác nếu API cho phép. Khi muốn plugin và build script cùng góp nhiều mục, chọn `ListProperty`/`SetProperty`/`MapProperty` thay cho `Property<List<...>>` opaque.
+A consuming build script can `set` a different location if the API allows it. When both plugins and build scripts should contribute multiple items, pick `ListProperty`/`SetProperty`/`MapProperty` over an opaque `Property<List<...>>`.
 
-Khi task tạo ra nhiều file dưới cùng một output directory, dùng `@OutputDirectory` nếu **toàn bộ thư mục là output được task sở hữu**. Khi task chỉ tạo một file, `@OutputFile` mô tả chính xác hơn; tránh đánh dấu thư mục `build/` chung của nhiều task là output riêng của một task.
+When a task generates multiple files under a single output directory, use `@OutputDirectory` if **the entire directory is output owned by that task**. When a task creates only one file, `@OutputFile` is more accurate; avoid marking a shared `build/` directory used by many tasks as the sole output of one task.
 
-## 15. Câu hỏi và bài tập tự kiểm tra
+## 15. Self-Check Questions and Exercises
 
-**Câu 1.** `layout.buildDirectory.file("a.txt")` trả `RegularFileProperty` hay `Provider<RegularFile>`?
+**Question 1.** Does `layout.buildDirectory.file("a.txt")` return a `RegularFileProperty` or a `Provider<RegularFile>`?
 
-**Đáp:** Trả `Provider<RegularFile>`. Bản thân `layout.buildDirectory` là `DirectoryProperty`. Có thể `set` provider này vào `RegularFileProperty` của task.
+**Answer:** It returns `Provider<RegularFile>`. `layout.buildDirectory` itself is a `DirectoryProperty`. You can `set` this provider on a task's `RegularFileProperty`.
 
-**Câu 2.** `RegularFileProperty.isPresent` trả `true` có đảm bảo file đã nằm trên ổ đĩa không?
+**Question 2.** If `RegularFileProperty.isPresent` returns `true`, does that guarantee the file is already on disk?
 
-**Đáp:** Không. Nó phản ánh vị trí được cấu hình/có giá trị, không phản ánh file tồn tại.
+**Answer:** No. It reflects that a location is configured/present, not that the file exists.
 
-**Câu 3.** Task tạo `report.txt`; task khác đọc file đó. Cách nào giúp Gradle tự biết dependency?
+**Question 3.** A task creates `report.txt`; another task reads that file. How can Gradle infer the dependency automatically?
 
-**Đáp:** Task tạo khai báo `@OutputFile abstract val reportFile: RegularFileProperty`, task đọc khai báo `@InputFile abstract val sourceFile: RegularFileProperty`, và cấu hình `sourceFile.set(producer.flatMap { it.reportFile })`.
+**Answer:** The producer declares `@OutputFile abstract val reportFile: RegularFileProperty`, the consumer declares `@InputFile abstract val sourceFile: RegularFileProperty`, and configuration wires `sourceFile.set(producer.flatMap { it.reportFile })`.
 
-**Câu 4.** Khác biệt giữa `ListProperty.add("x")` và `ListProperty.set(listOf("x"))`?
+**Question 4.** What is the difference between `ListProperty.add("x")` and `ListProperty.set(listOf("x"))`?
 
-**Đáp:** `add` góp thêm một mục vào tập giá trị hiện tại; `set` thay thế toàn bộ list bằng một giá trị rõ ràng. Dùng `convention` để cung cấp mặc định có thể override.
+**Answer:** `add` contributes an item to the current set of values; `set` replaces the entire list with an explicit value. Use `convention` to supply an overridable default.
 
-**Câu 5.** Dùng `SetProperty<String>` hay `ListProperty<String>` khi thứ tự lặp và phần tử trùng đều có ý nghĩa?
+**Question 5.** Should you use `SetProperty<String>` or `ListProperty<String>` when iteration order and duplicate elements matter?
 
-**Đáp:** `ListProperty<String>`, vì set loại bỏ phần tử trùng. Nếu thứ tự không là hợp đồng nghiệp vụ, vẫn nên sắp xếp rõ trước khi ghi output để build deterministic.
+**Answer:** `ListProperty<String>`, because a set removes duplicates. Even if order is not part of the business contract, explicitly sorting before writing output keeps builds deterministic.
 
-**Câu 6.** `MapProperty<String,String>.getting("mode")` khác `map.get()["mode"]` ở đâu?
+**Question 6.** How does `MapProperty<String,String>.getting("mode")` differ from `map.get()["mode"]`?
 
-**Đáp:** `getting("mode")` trả `Provider<String>` cho giá trị key; `get()["mode"]` đọc map ngay rồi tra cứu và cho kết quả Kotlin có thể null. Có thể nối `getting` vào một managed property khác.
+**Answer:** `getting("mode")` returns a `Provider<String>` for the key's value; `get()["mode"]` reads the map immediately, performs a lookup, and yields a nullable Kotlin result. You can wire `getting` into another managed property.
 
-**Câu 7.** Một task chỉ cần duy nhất file `config.yml`. Nên dùng `@InputDirectory` trên thư mục `config/` hay `@InputFile` trên file cụ thể?
+**Question 7.** A task only needs a single file `config.yml`. Should you use `@InputDirectory` on `config/` or `@InputFile` on the specific file?
 
-**Đáp:** Nếu thật sự chỉ đọc file đó, dùng `@InputFile RegularFileProperty` và path sensitivity phù hợp để input chính xác, tránh tracking thừa cả directory.
+**Answer:** If it truly only reads that file, use `@InputFile RegularFileProperty` with an appropriate path sensitivity so inputs stay accurate and avoid tracking the entire directory unnecessarily.
 
-**Câu 8.** Task action ghi vào `layout.buildDirectory.file("x.txt")` có được khuyến nghị không?
+**Question 8.** Is having a task action write to `layout.buildDirectory.file("x.txt")` recommended?
 
-**Đáp:** Không nên truy cập `ProjectLayout` qua `project` từ action. Hãy cấu hình một `@OutputFile RegularFileProperty` trước, action chỉ đọc `outputFile.get().asFile`. Cách này dễ hỗ trợ Configuration Cache và khai báo output rõ.
+**Answer:** Do not access `ProjectLayout` via `project` from an action. Configure an `@OutputFile RegularFileProperty` beforehand so the action only reads `outputFile.get().asFile`. This better supports Configuration Cache and declares outputs clearly.
 
-**Câu 9.** Đặt `@OutputDirectory` có nghĩa Gradle tự đảm bảo build cache hoạt động không?
+**Question 9.** Does adding `@OutputDirectory` mean Gradle automatically guarantees build caching works?
 
-**Đáp:** Không. Property chỉ mô tả output. Build cache có các điều kiện riêng về cacheability, inputs, tính tái lập và an toàn của task implementation.
+**Answer:** No. The property only describes the output. Build caching has separate requirements around cacheability, inputs, reproducibility, and task implementation safety.
 
-## 16. Nguồn tham khảo chính thức
+## 16. Official References
 
-- [Gradle — Properties and Providers](https://docs.gradle.org/current/userguide/properties_providers.html): managed properties, Provider/Property và các loại giá trị Gradle quản lý.
-- [Gradle — Implementing Custom Tasks](https://docs.gradle.org/current/userguide/implementing_custom_tasks.html): kiểu property task, `@InputFile`, `@InputDirectory`, `@OutputFile`, `@OutputDirectory` và `@TaskAction`.
-- [Gradle — Best Practices for Tasks](https://docs.gradle.org/current/userguide/best_practices_tasks.html): wiring input/output, collection property types và cách thiết kế task.
-- [Gradle — Working With Files](https://docs.gradle.org/current/userguide/working_with_files.html): file providers, project layout, paths, Copy/Sync và output directories.
-- [Gradle — Lazy Configuration](https://docs.gradle.org/current/userguide/lazy_configuration.html): cách nối, biến đổi và truy xuất providers.
-- [Gradle — Configuration Cache Requirements](https://docs.gradle.org/current/userguide/configuration_cache_requirements.html): giới hạn khi task actions truy cập `Project` và dữ liệu không thích hợp.
-- [Gradle API — RegularFileProperty](https://docs.gradle.org/current/javadoc/org/gradle/api/file/RegularFileProperty.html), [DirectoryProperty](https://docs.gradle.org/current/javadoc/org/gradle/api/file/DirectoryProperty.html), [ListProperty](https://docs.gradle.org/current/javadoc/org/gradle/api/provider/ListProperty.html), [SetProperty](https://docs.gradle.org/current/javadoc/org/gradle/api/provider/SetProperty.html), [MapProperty](https://docs.gradle.org/current/javadoc/org/gradle/api/provider/MapProperty.html): API và hành vi từng kiểu.
+- [Gradle — Properties and Providers](https://docs.gradle.org/current/userguide/properties_providers.html): managed properties, Provider/Property, and Gradle-managed value types.
+- [Gradle — Implementing Custom Tasks](https://docs.gradle.org/current/userguide/implementing_custom_tasks.html): task property types, `@InputFile`, `@InputDirectory`, `@OutputFile`, `@OutputDirectory`, and `@TaskAction`.
+- [Gradle — Best Practices for Tasks](https://docs.gradle.org/current/userguide/best_practices_tasks.html): input/output wiring, collection property types, and task design practices.
+- [Gradle — Working With Files](https://docs.gradle.org/current/userguide/working_with_files.html): file providers, project layout, paths, Copy/Sync, and output directories.
+- [Gradle — Lazy Configuration](https://docs.gradle.org/current/userguide/lazy_configuration.html): wiring, transforming, and accessing providers.
+- [Gradle — Configuration Cache Requirements](https://docs.gradle.org/current/userguide/configuration_cache_requirements.html): limitations when task actions access `Project` and unsupported data.
+- [Gradle API — RegularFileProperty](https://docs.gradle.org/current/javadoc/org/gradle/api/file/RegularFileProperty.html), [DirectoryProperty](https://docs.gradle.org/current/javadoc/org/gradle/api/file/DirectoryProperty.html), [ListProperty](https://docs.gradle.org/current/javadoc/org/gradle/api/provider/ListProperty.html), [SetProperty](https://docs.gradle.org/current/javadoc/org/gradle/api/provider/SetProperty.html), [MapProperty](https://docs.gradle.org/current/javadoc/org/gradle/api/provider/MapProperty.html): APIs and behavior of each type.

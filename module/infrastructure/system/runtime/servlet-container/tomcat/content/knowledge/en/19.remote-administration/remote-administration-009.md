@@ -1,224 +1,224 @@
-# Quản lý quyền truy cập trong pipeline CI/CD
+# Managing Access Permissions in CI/CD Pipelines
 
-Một pipeline CI/CD triển khai ứng dụng web Java lên Apache Tomcat cần có khả năng đưa artifact mới lên máy chủ, kiểm tra trạng thái ứng dụng và đôi khi rollback. Để làm được điều đó, pipeline có thể sử dụng **Tomcat Manager Text API**, một tài khoản triển khai qua SSH hoặc một deployment agent nội bộ. Những cơ chế này đều là **quyền quản trị nhạy cảm**: một actor có thể deploy WAR không được kiểm soát có thể chạy code Java bên trong tiến trình Tomcat, với quyền của tài khoản hệ điều hành chạy Tomcat.
+A CI/CD pipeline deploying a Java web application onto Apache Tomcat needs the ability to push new artifacts to the server, verify application status, and occasionally roll back. To do this, the pipeline may use the **Tomcat Manager Text API**, an SSH deployment account, or an internal deployment agent. All of these mechanisms carry **sensitive administrative privileges**: an actor able to deploy an uncontrolled WAR can run Java code inside the Tomcat process with the OS privileges of the Tomcat service account.
 
-Quản lý quyền truy cập trong pipeline không đơn giản là lưu username/password vào biến CI. Cần kiểm soát **ai được kích hoạt job**, **code nào được phép chạy trước khi secret được cấp**, **artifact nào được phê duyệt**, **tài khoản quản trị có thể làm gì**, **đường mạng nào được mở**, và **cách audit, thu hồi, rollback** khi có sự cố.
+Managing pipeline access permissions is not as simple as storing a username/password in CI variables. You must control **who can trigger the job**, **which code is allowed to run before secrets are provisioned**, **which artifacts are approved**, **what the admin account can do**, **which network paths are open**, and **how to audit, revoke, and roll back** during an incident.
 
-Bài học thuộc chương **Quản trị từ xa** của module vận hành Apache Tomcat. Nội dung tập trung vào CI/CD cho ứng dụng WAR: phân loại quyền Tomcat Manager và Host Manager, mô hình least privilege, cách hạn chế mạng và bảo vệ secret, thiết kế quy trình phát hành, ví dụ gọi Manager Text API, kiểm tra kết quả, quản trị thay đổi và thực hành kiểm thử.
+This lesson belongs to the **Remote Administration** chapter of the Apache Tomcat operations module. It focuses on CI/CD for WAR applications: classifying Tomcat Manager and Host Manager roles, least-privilege models, network restrictions and secret protection, release workflow design, Manager Text API call examples, verification checks, change management, and hands-on testing.
 
-> **Nguyên tắc chính:** Quyền deploy lên Tomcat là quyền có khả năng thực thi mã. Chỉ cấp cho pipeline phát hành đã được tin cậy, trong thời gian/phạm vi thật sự cần; tách biệt với job chạy code từ pull request không tin cậy. Không đặt Manager API trên Internet công khai chỉ vì pipeline cần deploy từ xa.
+> **Core Principle:** Tomcat deployment permission equals code-execution capability. Grant it only to trusted release pipelines for the duration and scope genuinely required; isolate it from jobs executing untrusted pull-request code. Never place the Manager API on the public Internet just because a pipeline deploys remotely.
 
-## 1. Bề mặt quản trị Tomcat trong một pipeline
+## 1. Tomcat Management Surfaces in a Pipeline
 
-Có nhiều cách điều khiển Tomcat từ xa, nhưng quyền và rủi ro khác nhau.
+Several mechanisms can control Tomcat remotely, with differing privileges and risks.
 
-| Cơ chế | Công việc thường dùng | Quyền có thể phát sinh | Lưu ý |
+| Mechanism | Typical Use | Resulting Privilege | Notes |
 |---|---|---|---|
-| **Manager Text API** | Deploy/redeploy WAR, start/stop/reload Context, xem trạng thái | Có thể chạy WAR tùy ý trong JVM Tomcat | Cần `manager-script`; quyền rất nhạy cảm |
-| Manager HTML | Thao tác qua trình duyệt | Deploy và điều khiển ứng dụng | `manager-gui`, dành cho người dùng tương tác |
-| Manager JMX Proxy | Truy cập MBean qua HTTP | Can thiệp sâu vào server, có tính chất gần root-like trong Tomcat | `manager-jmx`; không cấp cho deploy job thông thường |
-| Host Manager | Tạo/xóa/start/stop virtual host | Tác động phạm vi Host | `admin-script`/`admin-gui`; không cần cho deploy WAR thông thường |
-| JMX/RMI từ xa | Monitoring hoặc thao tác MBean | Có thể rất rộng tùy MBean | Tách monitoring và admin; bảo vệ TLS/auth/network |
-| SSH/SFTP hoặc deploy agent | Copy artifact, kích hoạt rollout | Phụ thuộc lệnh và file permission của account | Dùng account/forced command/agent giới hạn |
-| Filesystem `webapps` | Đặt WAR để Host auto-deploy | Ảnh hưởng Context trên Host | Chỉ cho deploy automation có quyền ghi đúng nơi cần |
+| **Manager Text API** | Deploy/redeploy WARs, start/stop/reload Contexts, inspect status | Can execute arbitrary WAR code inside Tomcat JVM | Requires `manager-script`; highly sensitive privilege |
+| Manager HTML | Browser-based interaction | Deploy and control applications | `manager-gui`, intended for interactive human operators |
+| Manager JMX Proxy | Access MBeans over HTTP | Deep server manipulation, near root-like within Tomcat | `manager-jmx`; never grant to ordinary deploy jobs |
+| Host Manager | Add/remove/start/stop virtual hosts | Host-wide impact | `admin-script`/`admin-gui`; unneeded for routine WAR deploys |
+| Remote JMX/RMI | Monitoring or MBean operations | Potentially very broad depending on MBeans | Separate monitoring from admin; protect TLS/auth/network |
+| SSH/SFTP or deploy agent | Copy artifacts, trigger rollouts | Depends on account commands and file permissions | Use restricted accounts/forced commands/agents |
+| Filesystem `webapps` | Drop WARs for Host auto-deploy | Affects Contexts on the Host | Grant write access only where deploy automation needs it |
 
-**AJP không phải giao diện quản trị CI/CD**. AJP phục vụ tích hợp reverse proxy/Servlet container; không mở AJP ra ngoài chỉ vì muốn deploy tự động.
+**AJP is not a CI/CD management interface**. AJP serves reverse proxy/Servlet container integration; never expose AJP externally just to automate deployments.
 
-### 1.1. Mô hình quyền truy cập
+### 1.1. Access Control Model
 
 ~~~mermaid
 flowchart TD
     A["Developer / Pull request"] --> B["CI: lint, test, build"]
-    B --> C["Artifact bất biến + digest"]
-    C --> D["Artifact repository tin cậy"]
+    B --> C["Immutable artifact + digest"]
+    C --> D["Trusted artifact repository"]
     D --> E{"Protected release + approval?"}
-    E -->|Không| F["Không cấp credential production"]
-    E -->|Có| G["Trusted deploy job"]
+    E -->|No| F["Never provision production credentials"]
+    E -->|Yes| G["Trusted deploy job"]
     G --> H["Secret broker / CI secret store"]
-    G --> I["Mạng quản trị riêng"]
+    G --> I["Private management network"]
     H --> I
-    I --> J["Tomcat Manager API hoặc deploy agent"]
+    I --> J["Tomcat Manager API or deploy agent"]
     J --> K["Tomcat Context"]
-    K --> L["Readiness / smoke test / quan sát"]
-    L --> M["Promote tiếp hoặc rollback"]
+    K --> L["Readiness / smoke test / observe"]
+    L --> M["Promote further or roll back"]
 ~~~
 
-Điểm quan trọng là build có thể xử lý code từ nhiều nguồn, nhưng **job giữ quyền deploy production** phải nằm sau ranh giới tin cậy độc lập, không thực thi script tùy ý từ pull request không được phê duyệt.
+Crucially, build stages may process code from many sources, yet **the job holding production deployment credentials** must sit behind an independent trust boundary and never execute arbitrary scripts from unapproved pull requests.
 
-## 2. Vì sao quyền deploy WAR là quyền đặc biệt cao?
+## 2. Why Is WAR Deployment Permission Especially High Privilege?
 
-WAR chứa Servlet, Filter, Listener, thư viện và code khởi tạo. Khi một WAR được triển khai, Tomcat có thể load class và chạy logic khởi tạo từ artifact đó.
+A WAR contains Servlets, Filters, Listeners, libraries, and initialization code. Once a WAR is deployed, Tomcat can load its classes and run initialization logic from that artifact.
 
-Nếu attacker lấy được credential có quyền deploy WAR, họ có thể tìm cách:
+If an attacker obtains credentials with WAR deployment rights, they can attempt to:
 
-- Triển khai một ứng dụng chứa code không được phê duyệt.
-- Đọc file mà user chạy Tomcat có quyền đọc, bao gồm cấu hình hoặc secret của các Context khác nếu quyền OS không được tách.
-- Gọi dịch vụ nội bộ qua network permission của server.
-- Sửa, dừng hoặc thay thế web application khác trên cùng Host nếu interface cho phép.
-- Can thiệp vào log, request/response hoặc session ở phạm vi quyền thực thi đang có.
+- Deploy an application containing unapproved code.
+- Read files readable by the Tomcat OS user, including configs or secrets of other Contexts if OS permissions are unisolated.
+- Call internal services using the server's network permissions.
+- Modify, stop, or replace other web applications on the same Host if the interface allows.
+- Tamper with logs, requests/responses, or sessions within the active execution scope.
 
-Đó là lý do role `manager-script` không phải một quyền “ghi đúng một file WAR” theo mặc định. Nếu cần chỉ cho pipeline A deploy `/orders` nhưng không được thay `/billing`, phải dùng biện pháp kiểm soát ngoài RBAC mặc định của Manager, ví dụ deployment broker kiểm tra allowlist, tách Host/instance, hoặc một agent chỉ nhận artifact được phê duyệt cho đúng ứng dụng.
+That is why `manager-script` is not a default "write only one WAR file" permission. If Pipeline A must deploy `/orders` without touching `/billing`, enforce controls outside Manager's default RBAC—such as a deployment broker checking allowlists, separate Hosts/instances, or an agent accepting only approved artifacts for a single app.
 
-### 2.1. Mức ảnh hưởng phụ thuộc tài khoản OS và kiến trúc
+### 2.1. Blast Radius Depends on the OS Account and Architecture
 
-Nếu Tomcat chạy bằng root hoặc có quyền đọc secret của nhiều hệ thống, credential deploy bị lộ có thể gây thiệt hại lớn hơn. Cần kết hợp:
+If Tomcat runs as root or can read secrets from multiple systems, leaked deployment credentials cause far greater damage. Combine controls:
 
-- Tomcat chạy bằng service account quyền tối thiểu.
-- Không để service account sửa `$CATALINA_HOME`, cấu hình bảo mật hoặc secret store.
-- Tách ứng dụng có mức độ tin cậy khác nhau sang instance/container riêng.
-- Giới hạn egress network, mount secret và quyền truy cập filesystem.
-- Không để một pipeline service account dùng chung mọi môi trường.
+- Run Tomcat under a least-privilege service account.
+- Never allow the service account to modify `$CATALINA_HOME`, security configs, or secret stores.
+- Isolate applications of differing trust levels onto separate instances/containers.
+- Restrict network egress, secret mounts, and filesystem permissions.
+- Never share a single pipeline service account across all environments.
 
-## 3. Các role của Tomcat Manager và Host Manager
+## 3. Tomcat Manager and Host Manager Roles
 
-Tomcat Manager 10.1 phân biệt các role sau:
+Tomcat Manager 10.1 distinguishes these roles:
 
-| Role | Cho phép | Có nên cấp cho CI deploy? |
+| Role | Permitted Access | Grant to CI Deploy? |
 |---|---|---|
-| `manager-status` | Xem trang trạng thái máy chủ | Chỉ cho tác vụ trạng thái thật sự cần; thường monitoring dùng đường riêng |
-| `manager-gui` | Giao diện HTML tương tác | **Không**, dành cho operator dùng browser |
-| `manager-script` | Giao diện text dành cho script, gồm các lệnh quản lý ứng dụng | **Có**, nếu chọn Manager Text API; phải hạn chế mạng/secret nghiêm ngặt |
-| `manager-jmx` | JMX proxy và server status | **Không** cho WAR deploy; quyền đặc biệt rộng |
+| `manager-status` | View server status page | Only for genuine status tasks; monitoring usually uses separate paths |
+| `manager-gui` | Interactive HTML interface | **No**, reserved for browser operators |
+| `manager-script` | Script-oriented text interface including app management commands | **Yes**, if using Manager Text API; strictly limit network/secrets |
+| `manager-jmx` | JMX proxy and server status | **No** for WAR deploys; overly broad privilege |
 
-Host Manager dùng role khác:
+Host Manager uses different roles:
 
-- `admin-gui`: quản trị virtual host qua HTML.
-- `admin-script`: quản trị virtual host qua text API.
+- `admin-gui`: administer virtual hosts via HTML.
+- `admin-script`: administer virtual hosts via text API.
 
-Pipeline chỉ deploy WAR lên một Host đã tồn tại **không cần** `admin-script` hoặc `admin-gui`. Một account có đủ mọi `manager-*` và `admin-*` role là cấu hình quá rộng.
+A pipeline deploying WARs onto an existing Host **does not need** `admin-script` or `admin-gui`. An account holding every `manager-*` and `admin-*` role is dangerously over-privileged.
 
-### 3.1. Không ghép role GUI và script/JMX cho cùng account
+### 3.1. Do Not Combine GUI and Script/JMX Roles on One Account
 
-Tomcat Manager HTML có cơ chế bảo vệ CSRF, nhưng Text API và JMX proxy không có cùng cách bảo vệ. Tài liệu Tomcat khuyến nghị **không kết hợp `manager-gui` với `manager-script` hoặc `manager-jmx` trên cùng account**.
+Tomcat Manager HTML includes CSRF protection, whereas the Text API and JMX proxy lack the same protection. Tomcat documentation recommends **not combining `manager-gui` with `manager-script` or `manager-jmx` on the same account**.
 
-Dùng danh tính riêng:
+Use separate identities:
 
-- `ops-ui-prod`: operator dùng GUI qua mạng quản trị.
-- `ci-deploy-prod`: tài khoản máy dành riêng cho Text API.
-- Monitoring: phương án read-only thích hợp, không lấy credential deploy để gọi `/manager/text/list` định kỳ nếu có cơ chế monitoring ít quyền hơn.
+- `ops-ui-prod`: operators using the GUI over the management network.
+- `ci-deploy-prod`: machine account dedicated to the Text API.
+- Monitoring: use an appropriate read-only mechanism rather than borrowing deploy credentials to poll `/manager/text/list` if lower-privilege monitoring works.
 
-### 3.2. Tách “xem trạng thái” và “thay đổi trạng thái”
+### 3.2. Separate "Inspect Status" from "Mutate State"
 
-Đọc health endpoint của ứng dụng không yêu cầu role `manager-script`. Nếu hệ thống chỉ cần xác minh `/health/ready` trả kết quả đúng, cấp credential quản trị Tomcat là không cần thiết.
+Reading an application's health endpoint does not require `manager-script`. If a step only verifies `/health/ready` responds cleanly, granting Tomcat admin credentials is unnecessary.
 
-Mỗi API trong pipeline nên được đối chiếu với permission thực tế, thay vì dùng một tài khoản quản trị cho mọi bước.
+Map every pipeline step to its minimum required permission rather than reusing one admin account everywhere.
 
-## 4. Ma trận danh tính và quyền theo môi trường
+## 4. Environment Identity and Privilege Matrix
 
-Một mô hình phân tách tối thiểu:
+A minimal separation model:
 
-| Chủ thể | Được làm | Không được làm |
+| Subject | Allowed To | Prohibited From |
 |---|---|---|
-| Developer trên feature branch | Commit code, chạy test và đọc log không nhạy cảm | Deploy production, đọc production secret |
-| CI build job | Build, test, scan, tạo artifact và manifest | Đăng nhập Manager production |
-| Release coordinator | Phê duyệt release theo chính sách | Tự lấy secret khỏi secret manager nếu không có vai trò vận hành |
-| CI staging deploy identity | Deploy vào staging, chạy smoke test | Deploy production, sửa host config |
-| CI production deploy identity | Chỉ thực hiện workflow rollout đã duyệt | Deploy ứng dụng ngoài scope policy, dùng GUI/JMX hoặc sửa Host |
-| Tomcat service account | Chạy application, đọc resource được cấp | Quản trị OS hoặc đọc secret không liên quan |
-| Emergency operator | Thực hiện break-glass có audit | Dùng quyền khẩn cấp cho công việc hằng ngày |
-| Monitoring agent | Đọc metric/trạng thái cần thiết | Undeploy, restart, sửa Context |
+| Developer on feature branch | Commit code, run tests, read non-sensitive logs | Deploying to production, reading production secrets |
+| CI build job | Build, test, scan, produce artifacts and manifests | Logging into production Manager |
+| Release coordinator | Approve releases per policy | Extracting secrets directly from secret manager without ops role |
+| CI staging deploy identity | Deploy to staging, run smoke tests | Deploying to production, altering host config |
+| CI production deploy identity | Execute approved rollout workflows only | Deploying out-of-scope apps, using GUI/JMX, modifying Hosts |
+| Tomcat service account | Run applications, read granted resources | OS administration or reading unrelated secrets |
+| Emergency operator | Perform audited break-glass actions | Using emergency access for routine daily work |
+| Monitoring agent | Read required metrics/status | Undeploying, restarting, editing Contexts |
 
-**Đây là mục tiêu quyền thực tế**, không phải tất cả đều được Tomcat Manager role mặc định hỗ trợ. Manager `manager-script` có quyền rộng trong Host; muốn hạn chế chỉ một Context thì cần kiến trúc bổ sung và kiểm tra độc lập.
+**These are practical privilege goals**, not capabilities enforced natively by Tomcat Manager's default roles. Manager's `manager-script` holds Host-wide rights; restricting to a single Context requires architectural controls and independent verification.
 
-### 4.1. Không chia sẻ credential giữa môi trường
+### 4.1. Never Share Credentials Across Environments
 
-Không dùng cùng username/password hoặc token để deploy dev, staging và production. Nếu staging bị xâm nhập, credential staging không được mở quyền production.
+Never reuse the same username/password or token across dev, staging, and production. If staging is compromised, staging credentials must never unlock production access.
 
-Tách cả:
+Isolate all of the following:
 
-- CI environment và secret namespace.
-- Runner/network segment.
-- Artifact promotion policy.
-- Tomcat account/Realm hoặc deployment agent identity.
-- Audit log và approval history.
+- CI environments and secret namespaces.
+- Runners and network segments.
+- Artifact promotion policies.
+- Tomcat accounts/Realms or deployment agent identities.
+- Audit logs and approval histories.
 
-## 5. Ranh giới tin cậy: Pull request khác release
+## 5. Trust Boundaries: Pull Requests vs. Releases
 
-Một rủi ro CI/CD điển hình: job kiểm thử pull request được cấp quyền đọc secret production. Attacker không cần có quyền sửa workflow chính nếu họ khiến job chạy code/dependency/script không tin cậy trước khi secret được cấp.
+A classic CI/CD risk: pull-request test jobs receive access to production secrets. Attackers do not need write access to the main workflow if they can make a PR job run untrusted code/dependencies/scripts while secrets are accessible.
 
-### 5.1. Build job không nên có deployment secret
+### 5.1. Build Jobs Should Not Hold Deployment Secrets
 
-Trên nhánh không tin cậy:
+On untrusted branches:
 
-- Có thể compile, chạy unit test, static analysis và scan.
-- Chỉ dùng secret test với quyền tối thiểu hoặc không secret.
-- Không mount key/token production.
-- Không gắn network route tới Manager production.
-- Không cho job tự sửa cấu hình CI bảo mật của nhánh protected.
-- Với contributor từ fork, áp dụng chính sách cô lập thích hợp của hệ thống CI.
+- Run compilation, unit tests, static analysis, and scans.
+- Use test-only secrets with minimal rights, or zero secrets.
+- Never mount production keys/tokens.
+- Never attach network routes to production Manager.
+- Never allow jobs to self-modify protected-branch CI security configurations.
+- For fork contributors, enforce appropriate CI isolation policies.
 
-Không coi việc dùng biến “masked” là đủ: script độc hại vẫn có thể truyền secret ra endpoint khác hoặc biến đổi đầu ra để qua bộ che log.
+Do not rely solely on CI "masked" variables: malicious scripts can exfiltrate secrets to external endpoints or transform output to evade log redaction.
 
-### 5.2. Release job chỉ chạy nội dung đã được tin cậy
+### 5.2. Release Jobs Run Only Trusted Content
 
-Một job deploy production nên:
+A production deploy job should:
 
-1. Chạy từ ref/tag/commit được bảo vệ và thỏa điều kiện release.
-2. Được phê duyệt theo chính sách môi trường.
-3. Dùng workflow định nghĩa ở nguồn có quyền kiểm soát, không chạy shell script do artifact không tin cậy mang theo.
-4. Tải artifact từ kho được phép, xác thực version/digest/signature.
-5. Chỉ sau bước validation mới lấy secret triển khai.
-6. Chỉ truy cập đúng endpoint quản trị đã allowlist.
-7. Ghi audit và thu hồi credential ngay khi job kết thúc nếu dùng lease ngắn hạn.
+1. Run strictly from a protected ref/tag/commit satisfying release rules.
+2. Require approval per environment policy.
+3. Use workflow definitions from a controlled source, never executing shell scripts carried inside untrusted artifacts.
+4. Fetch artifacts from an authorized repository, verifying version/digest/signature.
+5. Retrieve deployment credentials only after validation passes.
+6. Connect exclusively to allowlisted management endpoints.
+7. Emit audit records and revoke short-lived leases immediately upon completion.
 
-Tránh mô hình build lại WAR ngay trong privileged deploy job từ source đang thay đổi. Nên **promote đúng artifact bất biến đã được test**.
+Avoid rebuilding the WAR from mutable source inside the privileged deploy job. Always **promote the exact immutable artifact already tested**.
 
-## 6. Quản lý credential cho pipeline
+## 6. Managing Pipeline Credentials
 
-Có ba nhóm credential chính:
+Three distinct credential categories exist:
 
-- **Credential đối với CI platform:** quyền đọc repository, artifact, environment và trigger job.
-- **Credential đối với Tomcat/deployment endpoint:** username/password cho Manager Text API, mTLS client cert hoặc identity của deploy agent.
-- **Credential nằm trong runtime application:** password JDBC, key ký token, secret OAuth; không nên được pipeline công khai hoặc thay đổi tùy tiện khi deploy WAR.
+- **CI platform credentials:** rights to read repositories, artifacts, environments, and trigger jobs.
+- **Tomcat/deployment endpoint credentials:** Manager Text API username/password, mTLS client certs, or deploy agent identities.
+- **Runtime application credentials:** JDBC passwords, token signing keys, OAuth secrets; pipelines should not freely expose or alter these during WAR deploys.
 
-Các nhóm này phải được bảo vệ và cấp quyền khác nhau.
+Each category requires separate protection and scoping.
 
-### 6.1. Secret storage
+### 6.1. Secret Storage
 
-Ưu tiên secret manager hoặc secret store có quản lý truy cập:
+Prefer a secret manager or access-controlled secret store:
 
-- Secret được mã hóa ở nơi lưu.
-- Chỉ job/environment được phê duyệt mới đọc được.
-- Có audit ai/điều kiện nào đã lấy secret.
-- Secret không in ra console, log, test report, artifact hoặc debug trace.
-- Runner không giữ secret sau khi job kết thúc.
-- Có cơ chế rotation và revoke khi cần.
-- Nếu khả dụng, dùng identity federation/OIDC của CI để lấy credential thời hạn ngắn từ broker, tránh lưu một khóa cloud cố định lâu dài.
+- Secrets encrypted at rest.
+- Readable only by approved jobs/environments.
+- Audited access showing which job/condition retrieved each secret.
+- Secrets never printed to consoles, logs, test reports, artifacts, or debug traces.
+- Runners retain no secrets after job completion.
+- Rotation and revocation mechanisms ready when needed.
+- Where available, use CI identity federation/OIDC to obtain short-lived credentials from a broker instead of storing long-lived static cloud keys.
 
-Tomcat Manager Text API thường xác thực bằng username/password thông qua Realm. Việc CI có thể dùng OIDC để lấy secret từ vault **không có nghĩa Tomcat Manager mặc định hiểu OIDC**. Khi vẫn dùng Basic authentication, cần quản lý password tại broker hoặc xây cổng quản trị trung gian được bảo vệ.
+Tomcat Manager Text API typically authenticates username/password via a Realm. Simply because CI uses OIDC to fetch a vault secret **does not mean Tomcat Manager natively understands OIDC**. When Basic auth remains in use, manage passwords through a broker or build an intermediate protected management gateway.
 
-### 6.2. Credential ngắn hạn và giới hạn thời gian
+### 6.2. Short-Lived Credentials and Time Limits
 
-Với Manager built-in, password Realm có thể tồn tại lâu dài; cần giảm rủi ro bằng rotation, mạng riêng, account riêng theo environment, hạn chế thời gian mở kết nối, approval và log cảnh báo.
+With built-in Manager, Realm passwords may be long-lived; reduce risk via rotation, private networks, per-environment accounts, limited connection windows, approvals, and alert logs.
 
-Nếu dùng deployment broker nhận identity ngắn hạn, broker có thể giữ/đọc secret phía sau rồi chỉ cho phép hành động deploy theo policy. Broker phải thực sự kiểm tra:
+If using a deployment broker accepting short-lived identities, the broker can hold/fetch backend secrets and permit deploy actions strictly per policy. The broker must actually verify:
 
-- Job identity và environment.
-- Artifact digest đã được ký/phê duyệt.
-- Context path được cấp quyền.
-- Lệnh được phép.
-- Thời hạn và số lần sử dụng.
-- Kết quả/response của Tomcat.
+- Job identity and environment.
+- Signed/approved artifact digest.
+- Authorized Context path.
+- Permitted command.
+- Expiration and usage count.
+- Tomcat's response/outcome.
 
-Không coi broker là an toàn chỉ vì đổi tên API; broker có thể trở thành điểm tập trung quyền lớn nếu không có authorization, audit và bảo vệ riêng.
+Do not assume a broker is safe just because it wraps the API; a broker becomes a high-value concentration of privilege unless protected by its own authorization, auditing, and hardening.
 
-### 6.3. Tránh credential trong process arguments
+### 6.3. Avoid Credentials in Process Arguments
 
-Không khuyến nghị:
+Not recommended:
 
 ~~~bash
-# KHÔNG ÁP DỤNG trong CI: password có thể lộ trong process list/log.
+# DO NOT USE in CI: password may leak in process lists/logs.
 curl -u "deploy-user:REAL_PASSWORD" \
   "https://tomcat-mgmt.example.internal/manager/text/list"
 ~~~
 
-Nhiều runner sẽ hiển thị command trong debug trace; password có thể bị đưa vào process command line hoặc shell history. Thay bằng secret file được CI cấp với quyền truy cập chặt, hoặc secret broker/credential helper hỗ trợ truyền credential an toàn.
+Many runners echo commands in debug traces; passwords can enter process command lines or shell history. Replace with a tightly permissioned secret file provisioned by CI, or a secret broker/credential helper passing credentials safely.
 
-## 7. Cấu hình account chuyên dụng cho Manager Text API
+## 7. Dedicated Account Configuration for the Manager Text API
 
-Nếu Tomcat sử dụng UserDatabaseRealm với `tomcat-users.xml`, có thể tạo một user chỉ có role `manager-script`.
+If Tomcat uses `UserDatabaseRealm` with `tomcat-users.xml`, create a user holding only `manager-script`.
 
-**Fragment minh họa trong file user database, không phải credential thật:**
+**Illustrative fragment in user database file, not real credentials:**
 
 ~~~xml
 <role rolename="manager-script"/>
@@ -227,45 +227,45 @@ Nếu Tomcat sử dụng UserDatabaseRealm với `tomcat-users.xml`, có thể t
       roles="manager-script"/>
 ~~~
 
-Các điểm cần xác minh:
+Items to verify:
 
-1. Username riêng cho automation, không dùng account cá nhân.
-2. Chỉ có `manager-script`; không ghép `manager-gui`, `manager-jmx` hay `admin-script`.
-3. Nếu muốn lưu verifier PBKDF2/bcrypt, Realm phải có `CredentialHandler` tương ứng và format password khớp. **Chỉ đặt một chuỗi hash vào password field không tự bật hash verification.**
-4. File user database và backup chỉ đọc bởi tài khoản phù hợp.
-5. Không commit file chứa credential thật vào Git hoặc lưu trong WAR.
-6. Tài khoản deploy production khác hoàn toàn staging.
+1. Dedicated automation username; never reuse personal accounts.
+2. Holds `manager-script` only; never combine with `manager-gui`, `manager-jmx`, or `admin-script`.
+3. To store PBKDF2/bcrypt verifiers, the Realm must configure a matching `CredentialHandler` and password format. **Putting a hash string in the password field alone does not enable hash verification.**
+4. User database files and backups are readable only by authorized accounts.
+5. Never commit real credential files to Git or bundle them in WARs.
+6. Production deploy accounts are completely distinct from staging.
 
-Trong các tổ chức lớn, Realm có thể được quản lý qua LDAP/JDBC/IdP hoặc credential management system. Áp dụng chính sách tương đương; không nhất thiết sử dụng `tomcat-users.xml`.
+In larger organizations, Realms may back onto LDAP/JDBC/IdP or credential management systems. Apply equivalent policies rather than necessarily using `tomcat-users.xml`.
 
-### 7.1. Một user-manager role không hạn chế theo app
+### 7.1. A Manager Role Does Not Scope by App
 
-Role `manager-script` cho phép dùng API text của Manager trên Host. Tài khoản này không có quyền “chỉ deploy `/orders`” được định nghĩa sẵn bởi Manager.
+`manager-script` permits calling the Manager text API across the Host. Manager does not natively provide a built-in permission meaning "deploy `/orders` only."
 
-Nếu nhiều nhóm chia sẻ một Host:
+When multiple teams share a Host:
 
-- Tách Host/instance cho nhóm ứng dụng nhạy cảm.
-- Dùng deployment gateway/agent áp dụng allowlist chính xác cho Context, artifact và hành động.
-- Tách quyền filesystem và secret của từng ứng dụng.
-- Tránh dùng chung Runner và Manager credential giữa nhiều đội nếu không có phân quyền hạ tầng bổ sung.
+- Isolate sensitive application groups onto separate Hosts/instances.
+- Use a deployment gateway/agent enforcing strict allowlists on Context, artifact, and action.
+- Separate filesystem permissions and secrets per application.
+- Avoid sharing runners and Manager credentials across teams without extra infrastructure isolation.
 
-## 8. Hạn chế mạng cho Tomcat Manager
+## 8. Network Restrictions for Tomcat Manager
 
-Một mật khẩu mạnh vẫn không đủ nếu Manager API mở ra Internet.
+Even a strong password is insufficient if the Manager API faces the Internet.
 
-Các biện pháp nên xếp lớp:
+Layered defenses:
 
-1. Không định tuyến `/manager` và `/host-manager` qua reverse proxy public.
-2. Chỉ cho phép từ VPN, mạng quản trị hoặc runner egress được cấp quyền.
-3. Dùng firewall/security group/network policy ở tầng hạ tầng.
-4. Áp dụng Valve giới hạn địa chỉ tại Context Manager.
-5. Dùng HTTPS và kiểm tra chứng chỉ; có thể thêm mTLS ở ingress nội bộ nếu kiến trúc hỗ trợ.
-6. Bật authentication/authorization phù hợp tại Manager.
-7. Theo dõi truy cập từ địa chỉ ngoài allowlist.
+1. Never route `/manager` or `/host-manager` through public reverse proxies.
+2. Allow access only from VPN, management networks, or approved runner egress.
+3. Enforce infrastructure firewalls/security groups/network policies.
+4. Apply an address-restricting Valve on the Manager Context.
+5. Enforce HTTPS with certificate verification; optionally add mTLS on internal ingress where supported.
+6. Enable proper authentication/authorization in Manager.
+7. Monitor access attempts from off-allowlist addresses.
 
-### 8.1. RemoteCIDRValve trên Tomcat 10.1
+### 8.1. `RemoteCIDRValve` on Tomcat 10.1
 
-Tomcat hỗ trợ `RemoteCIDRValve` kiểm tra địa chỉ IP với CIDR. Ví dụ **fragment** của Manager Context descriptor:
+Tomcat supports `RemoteCIDRValve` to validate IP addresses against CIDRs. Example **fragment** of a Manager Context descriptor:
 
 ~~~xml
 <Context>
@@ -275,106 +275,106 @@ Tomcat hỗ trợ `RemoteCIDRValve` kiểm tra địa chỉ IP với CIDR. Ví d
 </Context>
 ~~~
 
-Các địa chỉ là ví dụ, phải thay bằng subnet runner/gateway tin cậy. `usePeerAddress=true` so sánh TCP peer thực tế, hữu ích khi không muốn quyết định allowlist dựa vào `X-Forwarded-For` do header có thể bị giả nếu hạ tầng cấu hình sai.
+Addresses are examples and must be replaced with trusted runner/gateway subnets. `usePeerAddress=true` inspects the actual TCP peer rather than trusting `X-Forwarded-For`, preventing spoofing if infrastructure is misconfigured.
 
-**Nếu Tomcat nằm sau reverse proxy**, peer mà Tomcat nhìn thấy có thể chính là proxy, không phải runner. Khi đó:
+**If Tomcat sits behind a reverse proxy**, the peer Tomcat sees may be the proxy rather than the runner. In that case:
 
-- Firewall/ingress ở phía proxy phải lọc runner hoặc identity.
-- Chỉ tin forwarded headers từ proxy được kiểm soát.
-- Kiểm tra `RemoteIpValve` nếu có và thứ tự Valve phù hợp.
-- Không mở whitelist toàn bộ proxy rồi coi đó là hạn chế quyền người dùng cuối.
-- Kiểm thử cả IPv4, IPv6 và đường vào trực tiếp đến Connector.
+- The proxy's firewall/ingress must filter runners or identities.
+- Trust forwarded headers only from controlled proxies.
+- Check `RemoteIpValve` if present and ensure proper Valve ordering.
+- Never whitelist the entire proxy and mistake that for end-user restriction.
+- Test IPv4, IPv6, and direct Connector bypass paths.
 
-### 8.2. Vì sao chọn RemoteCIDRValve?
+### 8.2. Why Choose `RemoteCIDRValve`?
 
-`RemoteAddrValve` hỗ trợ regex nhưng trong tài liệu Tomcat 10.1 hiện hành được đánh dấu deprecated và dự kiến loại bỏ trong Tomcat 12. `RemoteCIDRValve` phù hợp hơn cho danh sách subnet/IP.
+`RemoteAddrValve` uses regexes, and in current Tomcat 10.1 documentation it is marked deprecated for removal in Tomcat 12. `RemoteCIDRValve` is cleaner for IP/subnet lists.
 
-CIDR allowlist không thay thế credential: một runner bị xâm nhập vẫn có thể kết nối từ IP được phép.
+CIDR allowlists do not replace credentials: a compromised runner can still connect from an allowed IP.
 
-### 8.3. Connector riêng cho quản trị
+### 8.3. Separate Connector for Administration
 
-Nếu muốn chỉ mở Manager trên interface nội bộ, cần quy hoạch Host/Connector/routing thực tế. `Connector address="127.0.0.1"` chỉ có ý nghĩa khi một listener nội bộ riêng đáp ứng yêu cầu. **Không thêm tham số bind loopback lên Connector phục vụ cả ứng dụng public rồi kỳ vọng không ảnh hưởng lưu lượng khách hàng.**
+To expose Manager solely on an internal interface, plan Hosts, Connectors, and routing accurately. `Connector address="127.0.0.1"` helps only when a dedicated internal listener serves management traffic. **Never add loopback binding to a Connector serving public apps expecting customer traffic to stay unaffected.**
 
-## 9. Dùng HTTPS, mTLS và xác minh chứng chỉ
+## 9. HTTPS, mTLS, and Certificate Verification
 
-Manager Text API thường được gọi từ CI bằng HTTPS và Basic authentication. Basic authentication **không mã hóa password**, mà mã hóa Base64; TLS là lớp bảo vệ cần thiết trong truyền tải.
+CI calls the Manager Text API typically over HTTPS with Basic authentication. Basic auth **does not encrypt passwords**—it Base64-encodes them; TLS provides transport confidentiality.
 
 Checklist:
 
-- Chỉ dùng URL `https://` tới endpoint quản trị khi truyền qua mạng.
-- Kiểm tra chứng chỉ CA, hostname và hạn dùng.
-- Không dùng `curl -k`/`--insecure` để bỏ qua xác minh TLS trong production.
-- Đảm bảo proxy–Tomcat hoặc gateway–Tomcat có kênh truyền được kiểm soát.
-- Giới hạn certificate/key của client nếu dùng mTLS.
-- Rotation certificate không làm job treo hoặc âm thầm chuyển sang HTTP.
-- Không log header Authorization.
+- Use `https://` URLs exclusively for management endpoints over networks.
+- Verify CA trust, hostname, and certificate expiration.
+- Never use `curl -k`/`--insecure` to bypass TLS validation in production.
+- Secure proxy–Tomcat or gateway–Tomcat segments properly.
+- Restrict client certificates/keys when using mTLS.
+- Ensure certificate rotation does not hang jobs or silently fall back to HTTP.
+- Never log `Authorization` headers.
 
-Nếu Manager chỉ tiếp cận qua tunnel nội bộ được bảo vệ bằng SSH, đó là một thiết kế riêng phải được đánh giá end-to-end. Không coi mọi kết nối HTTP nội bộ đều an toàn mặc định.
+If Manager is reached solely via a secured internal SSH tunnel, evaluate that design end to end. Never assume all internal HTTP traffic is automatically safe.
 
-## 10. Artifact trust: chỉ triển khai đúng WAR được phê duyệt
+## 10. Artifact Trust: Deploy Only Approved WARs
 
-Nếu pipeline xác thực đúng tài khoản Manager nhưng upload nhầm hoặc upload WAR đã bị sửa, quyền truy cập vẫn bị lợi dụng.
+If a pipeline authenticates cleanly to Manager yet uploads the wrong or tampered WAR, the privilege is still compromised.
 
-Một release record nên chứa:
+A release record should capture:
 
-| Thành phần | Mục đích |
+| Element | Purpose |
 |---|---|
-| Tên ứng dụng và Context path | Ngăn deploy nhầm ứng dụng |
-| Version/release ID | Xác định thay đổi |
-| Git commit/ref | Truy xuất source |
-| Build ID và toolchain | Truy xuất cách tạo artifact |
-| SHA-256 digest | Kiểm tra tính toàn vẹn file |
-| SBOM và scan report | Theo dõi dependency/security |
-| Chữ ký/attestation nếu có | Xác minh nguồn gốc build |
-| Approval và người duyệt | Gắn trách nhiệm thay đổi |
-| Target environment/cluster | Tránh dùng credential sai nơi |
-| Artifact rollback | Khôi phục phiên bản trước |
+| Application name and Context path | Prevent deploying the wrong app |
+| Version/release ID | Identify the change |
+| Git commit/ref | Trace source code |
+| Build ID and toolchain | Trace how the artifact was produced |
+| SHA-256 digest | Verify file integrity |
+| SBOM and scan report | Track dependencies/security posture |
+| Signature/attestation if used | Verify build provenance |
+| Approval and approver | Establish accountability |
+| Target environment/cluster | Prevent using credentials against wrong target |
+| Rollback artifact | Restore previous version |
 
-### 10.1. Promote thay vì rebuild
+### 10.1. Promote Rather Than Rebuild
 
-Một luồng đáng tin cậy:
+A reliable flow:
 
 ~~~mermaid
 flowchart LR
-    A["Commit được bảo vệ"] --> B["Build/test/scan"]
+    A["Protected commit"] --> B["Build/test/scan"]
     B --> C["WAR + SHA-256 + provenance"]
     C --> D["Artifact repository"]
     D --> E["Deploy staging"]
     E --> F["Smoke/acceptance tests"]
     F --> G["Production approval"]
-    G --> H["Promote chính WAR đã test"]
+    G --> H["Promote exact tested WAR"]
     H --> I["Production Manager/Agent"]
 ~~~
 
-Đừng rebuild một WAR khác từ cùng branch ngay trong job production và giả định nội dung giống nhau. Hash, dependency và build environment có thể đã thay đổi.
+Never rebuild a fresh WAR from the same branch inside the production job assuming identical contents. Hashes, dependencies, and build environments may have shifted.
 
-### 10.2. Xác thực nguồn artifact
+### 10.2. Verify Artifact Provenance
 
-- Tải từ repository có phân quyền và checksum.
-- Không cho artifact của pull request không được tin cậy tự được promote.
-- Pin dependency và plugin build quan trọng theo chính sách.
-- Không chạy script tùy ý được nhúng vào artifact trong privileged deploy job.
-- Nếu có ký số, xác minh signature và identity của signer, không chỉ kiểm tra file có chữ ký.
-- Reject artifact không có release record hoặc digest không khớp.
+- Download from an access-controlled repository with checksums.
+- Prevent untrusted pull-request artifacts from being promoted.
+- Pin critical dependencies and build plugins per policy.
+- Never execute arbitrary scripts embedded inside artifacts from privileged deploy jobs.
+- If signed, verify both the signature and signer identity—not just that a signature file exists.
+- Reject any artifact lacking a release record or failing digest checks.
 
-## 11. Ví dụ gọi Manager Text API có kiểm soát
+## 11. Controlled Manager Text API Call Example
 
-Tomcat Manager Text API hỗ trợ deploy WAR bằng HTTP PUT. Endpoint minh họa:
+The Tomcat Manager Text API supports WAR deployment via HTTP PUT. Illustrative endpoint:
 
 ~~~text
 PUT https://tomcat-mgmt.example.internal/manager/text/deploy?path=/orders&update=true
 
-Request body: dữ liệu WAR nhị phân được phê duyệt
-Authentication: account có role manager-script
+Request body: approved binary WAR data
+Authentication: account holding manager-script role
 ~~~
 
-Đây là lệnh có khả năng thay thế Context hiện hữu; `update=true` có thể undeploy bản đang chạy trước khi deploy bản mới. Vì vậy cần maintenance/rolling deployment và rollback plan, không chạy tùy tiện trên node duy nhất đang phục vụ traffic.
+This command can replace an existing Context; `update=true` may undeploy the running version before deploying the new one. Plan maintenance/rolling deployments and rollbacks rather than running casually on a sole traffic-serving node.
 
-### 11.1. Cấp credential qua file được quản lý
+### 11.1. Provisioning Credentials via a Managed File
 
-Với `curl`, `--netrc-file` có thể đọc username/password từ file do secret store/CI runner cấp tại runtime.
+With `curl`, `--netrc-file` reads username/password from a file provisioned at runtime by a secret store/CI runner.
 
-Ví dụ nội dung **chỉ là format minh họa, không chứa secret thật**:
+**Format example only, containing no real secrets:**
 
 ~~~text
 machine tomcat-mgmt.example.internal
@@ -382,22 +382,22 @@ login ci-deploy-prod
 password REPLACE_WITH_SECRET_AT_RUNTIME
 ~~~
 
-Không commit file `.netrc` vào repository, không in nó ra log, và không gói trong WAR. Runner cần cấp file tạm với permission tối thiểu (trên Linux thường 0600), dọn khi hoàn tất, tránh copy sang cache/artifact và bảo vệ đường truyền từ secret manager.
+Never commit `.netrc` files to repositories, print them to logs, or package them inside WARs. Runners must create temporary files with minimal permissions (`0600` on Linux), clean up on completion, keep them out of caches/artifacts, and protect transport from the secret manager.
 
-### 11.2. Ví dụ Bash cho deploy job tin cậy
+### 11.2. Bash Example for a Trusted Deploy Job
 
-Ví dụ chạy trên Linux runner cô lập, chỉ sau approval và chỉ cho artifact đã có digest kiểm chứng:
+Example running on an isolated Linux runner, strictly post-approval and for digest-verified artifacts:
 
 ~~~bash
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Biến được cấp từ release record / secret store của CI.
+# Variables supplied from CI release record / secret store.
 : "$WAR_FILE"
 : "$TOMCAT_MANAGER_NETRC"
 : "$EXPECTED_SHA256"
 
-# WAR_FILE là artifact đã tải từ repository tin cậy.
+# WAR_FILE was downloaded from a trusted repository.
 actual_sha256="$(sha256sum "$WAR_FILE" | awk '{print $1}')"
 
 if [ "$actual_sha256" != "$EXPECTED_SHA256" ]; then
@@ -405,7 +405,7 @@ if [ "$actual_sha256" != "$EXPECTED_SHA256" ]; then
     exit 1
 fi
 
-# Không bật set -x; không đưa password vào -u hoặc CLI argument.
+# Never enable set -x; never pass passwords via -u or CLI args.
 response="$(curl \
     --silent --show-error --fail-with-body \
     --netrc-file "$TOMCAT_MANAGER_NETRC" \
@@ -415,7 +415,7 @@ response="$(curl \
     exit 1
 }
 
-# Manager Text API trả response bắt đầu OK - hoặc FAIL -.
+# Manager Text API responses begin with OK - or FAIL -.
 case "$response" in
     "OK - "*)
         echo "Manager accepted WAR deployment"
@@ -426,54 +426,54 @@ case "$response" in
         ;;
 esac
 
-# Bắt buộc có health/readiness và smoke test sau bước này.
+# Health/readiness and smoke tests are mandatory after this step.
 ~~~
 
-Giải thích:
+Explanation:
 
-- `--upload-file` khiến curl dùng HTTP PUT, đúng loại request của remote WAR deploy.
-- `--fail-with-body` yêu cầu curl tương đối mới; kiểm tra version của runner. Có thể dùng `--fail` nếu môi trường cũ, nhưng phải xử lý HTTP status và response body theo policy.
-- `--netrc-file` tránh đặt password trực tiếp trong URL, shell history hoặc tham số `-u`.
-- `sha256sum` đối chiếu artifact với release digest bất biến.
-- `set -euo pipefail` giúp giảm lỗi shell thông thường, không thay security review.
-- Không log response Manager thô nếu response có đường dẫn/tên ứng dụng nhạy cảm.
-- Script **không chạy `undeploy` riêng** trước deploy; quyết định update/rollback phải thuộc rollout policy.
+- `--upload-file` makes curl use HTTP PUT, matching remote WAR deploy expectations.
+- `--fail-with-body` requires a relatively recent curl version; check your runner's version. Older environments can use `--fail`, ensuring both HTTP status and response body are handled per policy.
+- `--netrc-file` avoids exposing passwords in URLs, shell history, or `-u` flags.
+- `sha256sum` checks the artifact against the immutable release digest.
+- `set -euo pipefail` reduces common shell errors but does not replace a security review.
+- Avoid logging raw Manager responses if they expose sensitive paths or app names.
+- The script **does not invoke a separate `undeploy`** before deploy; update/rollback decisions belong to rollout policy.
 
-**Quan trọng:** Manager trả “OK” nghĩa là lệnh quản trị đã được chấp nhận và xử lý theo API, **không chứng minh tất cả chức năng nghiệp vụ hoạt động**. Cần smoke test, readiness, metric và kiểm tra log.
+**Important:** Manager returning "OK" means the administrative command was accepted and processed at the API level, **not that all business functionality works**. Run smoke tests, readiness checks, metrics, and log reviews.
 
-### 11.3. Không tự retry deploy một cách mù quáng
+### 11.3. Never Auto-Retry Deploys Blindly
 
-Nếu request timeout sau khi server đã nhận và triển khai WAR, client có thể không biết trạng thái cuối. Retry `update=true` ngay có thể gây thêm downtime hoặc undeploy/redeploy lần nữa.
+If a request times out after the server already received and deployed the WAR, the client cannot tell the final state. Retrying `update=true` immediately can cause extra downtime or another undeploy/redeploy cycle.
 
-Quy trình nên:
+Proper workflow:
 
-1. Xác định kết quả request nếu có.
-2. Kiểm tra Context/release ID thực tế.
-3. Đối chiếu checksum/version trên node.
-4. Chỉ retry theo quy tắc idempotency/điều phối đã được thiết kế.
-5. Có người chịu trách nhiệm khi trạng thái không rõ ràng.
+1. Check the request outcome if recorded.
+2. Inspect the live Context/release ID.
+3. Verify checksum/version on the node.
+4. Retry only under designed idempotency/orchestration rules.
+5. Escalate to an accountable owner when state is ambiguous.
 
-## 12. Tách build job, verify job và deploy job
+## 12. Separating Build, Verify, and Deploy Jobs
 
-Không nên gộp mọi bước vào một job có production credential từ đầu đến cuối.
+Never combine every stage into one job holding production credentials from start to finish.
 
-### 12.1. Mẫu phân tầng
+### 12.1. Tiered Job Model
 
-| Job | Đầu vào | Secret được dùng | Quyền |
+| Job | Input | Secrets Used | Privileges |
 |---|---|---|---|
-| Build | Trusted/PR source | Không hoặc chỉ secret test | Read source, write build artifact |
-| Unit/integration test | Code và môi trường kiểm thử | Secret test | Không truy cập production |
-| Scan & attest | Artifact bất biến | Identity để ký/ghi nhận theo policy | Không deploy |
-| Staging deploy | Artifact được chấp nhận | Staging deploy credential | Chỉ staging |
-| Production approval | Release record | Không cần Manager secret | Quyền phê duyệt, audit |
-| Production deploy | WAR đã ký/verify, target env | Production deploy credential | Quản trị target được duyệt |
-| Post-deploy verify | Release ID, health endpoint | Read-only nếu cần | Không sửa ứng dụng |
-| Rollback | Artifact trước đã được xác minh | Scoped deployment credential | Đúng target theo runbook |
+| Build | Trusted/PR source | None or test-only secrets | Read source, write build artifact |
+| Unit/integration test | Code and test env | Test secrets | No production access |
+| Scan & attest | Immutable artifact | Signing/attestation identity per policy | No deploy rights |
+| Staging deploy | Accepted artifact | Staging deploy credential | Staging only |
+| Production approval | Release record | No Manager secret needed | Approval and audit rights |
+| Production deploy | Signed/verified WAR, target env | Production deploy credential | Administer approved target |
+| Post-deploy verify | Release ID, health endpoint | Read-only if needed | Cannot modify app |
+| Rollback | Verified prior artifact | Scoped deployment credential | Exact target per runbook |
 
-### 12.2. Mẫu pseudo pipeline
+### 12.2. Pseudo-Pipeline Model
 
 ~~~yaml
-# SƠ ĐỒ LOGIC - không phải YAML có thể chạy trực tiếp
+# LOGICAL DIAGRAM - not directly executable YAML
 jobs:
   build-and-test:
     source: approved-ref
@@ -502,184 +502,184 @@ jobs:
     output: release-audit-record
 ~~~
 
-Mỗi nền tảng CI có syntax và permission model khác nhau. Khi chuyển pseudo pipeline thành GitHub Actions, GitLab CI, Jenkins hoặc nền tảng khác, phải dùng security controls thực sự của nền tảng thay vì chỉ đặt tên job là “approval”.
+Each CI platform has its own syntax and permission model. When translating this pseudo-pipeline to GitHub Actions, GitLab CI, Jenkins, or other platforms, enforce real platform security controls rather than simply naming a job "approval."
 
-## 13. Kiểm soát ai có quyền sửa pipeline
+## 13. Controlling Who Can Modify the Pipeline
 
-Người sửa được workflow deploy có thể tìm cách đổi target, in secret, bỏ scan hoặc tải artifact khác. Do đó, **quyền sửa CI configuration** cũng là một phần của quyền truy cập production.
+Anyone able to edit the deploy workflow can change targets, print secrets, skip scans, or fetch different artifacts. Therefore, **CI configuration edit rights** are effectively part of production access.
 
-Các biện pháp:
+Controls:
 
-- Branch protection và code review cho workflow/pipeline config.
-- Tách reviewer của thay đổi deployment/security policy.
-- Hạn chế quyền của CI plugin, runner controller và webhook trigger.
-- Pin third-party action/plugin theo policy; không tự động chạy mọi bản cập nhật không kiểm soát.
-- Kiểm soát biến môi trường, runner tags, secret group và protected environments.
-- Ghi log thay đổi cấu hình pipeline, role và secret policy.
-- Khi cần, áp dụng separation of duties: người tạo thay đổi không tự phê duyệt production rollout.
+- Branch protection and code review on workflow/pipeline configs.
+- Separate reviewers for deployment/security policy changes.
+- Restrict permissions of CI plugins, runner controllers, and webhook triggers.
+- Pin third-party actions/plugins per policy; never auto-run uncontrolled updates.
+- Govern environment variables, runner tags, secret groups, and protected environments.
+- Audit changes to pipeline configs, roles, and secret policies.
+- Enforce separation of duties where needed: the change author cannot self-approve production rollouts.
 
-### 13.1. Workflow injection
+### 13.1. Workflow Injection
 
-Một giá trị như commit message, branch name hoặc pull request title là input không tin cậy. Nếu ghép trực tiếp vào shell command của privileged job, có thể thành command injection.
+Values like commit messages, branch names, or pull request titles are untrusted inputs. Interpolating them directly into shell commands inside privileged jobs enables command injection.
 
-Tránh:
+Avoid:
 
 ~~~text
-Shell script trong privileged job:
+Shell script in privileged job:
 execute("deploy --message=" + untrusted_commit_title)
 ~~~
 
-Thay bằng API truyền argument có cấu trúc, escaping đúng chuẩn và allowlist nếu giá trị được dùng để chọn target. Không đưa data từ PR vào lệnh shell chạy với Manager secret.
+Instead, pass structured arguments via APIs, escape properly, and validate against allowlists when values select targets. Never pass PR metadata into shell commands running with Manager secrets.
 
-## 14. Runner security và network identity
+## 14. Runner Security and Network Identity
 
-### 14.1. Runner ephemeral
+### 14.1. Ephemeral Runners
 
-Ưu tiên runner cô lập, ngắn hạn cho job nhạy cảm:
+Prefer isolated, ephemeral runners for sensitive jobs:
 
-- Tạo môi trường sạch từ image đã kiểm tra.
-- Không chia sẻ workspace/cache giữa untrusted test và production deploy.
-- Không lưu secret trong disk layer hoặc cache sau job.
-- Giới hạn quyền host/docker socket của runner.
-- Không gắn production network cho mọi job build.
-- Ghi log runner identity, release ID và thời gian truy cập.
-- Dùng OS account không có quyền root/Administrator nếu không bắt buộc.
+- Boot clean environments from verified images.
+- Never share workspaces/caches between untrusted tests and production deploys.
+- Never persist secrets in disk layers or caches after jobs finish.
+- Restrict runner access to host/Docker sockets.
+- Never attach production network routes to general build jobs.
+- Log runner identity, release ID, and access timestamps.
+- Run under non-root/non-Administrator OS accounts unless strictly required.
 
-Self-hosted runner bị xâm nhập có thể lấy credential khi job sau được chạy, ngay cả khi secret masking trên CI hoạt động hoàn hảo.
+A compromised self-hosted runner can steal credentials from subsequent jobs even when CI secret masking works flawlessly.
 
-### 14.2. Egress allowlist
+### 14.2. Egress Allowlist
 
-Deploy job nên chỉ cần:
+Deploy jobs should need access only to:
 
 - Artifact repository.
 - Secret broker.
 - Tomcat management endpoint/agent.
 - Health/check endpoints.
-- Audit/monitoring service theo chính sách.
+- Audit/monitoring services per policy.
 
-Không mở egress đến Internet tùy ý nếu kiến trúc cho phép thu hẹp. Egress control giúp giảm khả năng gửi secret ra bên ngoài khi có code độc hại.
+Block arbitrary Internet egress whenever architecture permits. Egress controls limit secret exfiltration if malicious code executes.
 
-## 15. Tách biệt deploy, cấu hình server và quản lý virtual host
+## 15. Separating Deployments from Server Config and Virtual Host Management
 
-Một pipeline phát hành ứng dụng thông thường **không cần** sửa:
+A standard application release pipeline **does not need** to modify:
 
-- `server.xml`, Connector, TLS keystore.
+- `server.xml`, Connectors, TLS keystores.
 - `conf/tomcat-users.xml`.
-- Realm/credential handler và security Valve.
-- Virtual host hoặc đường mạng.
-- Java runtime flags và truststore của server.
-- Host Manager application.
+- Realms/`CredentialHandler`s and security Valves.
+- Virtual hosts or network routes.
+- Server Java runtime flags and truststores.
+- The Host Manager application.
 
-Những thay đổi này thuộc **infrastructure/configuration pipeline** có approval, quyền và cơ chế rollback riêng.
+Those changes belong to an **infrastructure/configuration pipeline** with its own approvals, permissions, and rollback mechanisms.
 
-### 15.1. Không cấp Host Manager cho job deploy WAR
+### 15.1. Do Not Grant Host Manager Rights to WAR Deploy Jobs
 
-`admin-script` có thể quản lý virtual host qua Host Manager Text API. Đây là quyền lớn hơn nhu cầu deploy một Context. Chỉ dùng khi workflow thực sự có chức năng quản lý Host và được phê duyệt riêng.
+`admin-script` manages virtual hosts via the Host Manager Text API. That privilege exceeds deploying a Context. Grant it only when a workflow legitimately manages Hosts and has separate approval.
 
-### 15.2. Đường triển khai có phạm vi một ứng dụng
+### 15.2. Scoping Deployment Paths to One Application
 
-Nếu yêu cầu compliance buộc job chỉ deploy `/orders`:
+If compliance requires a job to deploy only `/orders`:
 
-- Dùng một Host/instance chỉ chứa `orders` hoặc phạm vi tin cậy tương ứng.
-- Hoặc một deployment broker đọc release policy, xác thực WAR digest, validate Context path và chỉ gọi Manager lệnh được phép.
-- Hoặc deployment agent có forced command/allowlist và filesystem write permission vào đúng đích.
-- Kiểm thử bằng cách cố gọi lệnh `/manager/text/undeploy?path=/other-app` bằng **cơ chế test có kiểm soát hoặc policy unit test**, không dùng production để thử phá app khác.
+- Dedicate a Host/instance solely to `orders` or matching trust scope.
+- Or place a deployment broker that reads release policies, verifies WAR digests, validates Context paths, and issues only allowed Manager commands.
+- Or use a deployment agent with forced commands/allowlists and filesystem write permissions limited to the exact target.
+- Verify by attempting `/manager/text/undeploy?path=/other-app` via **controlled tests or policy unit tests**—never test by breaking other apps in production.
 
-Nếu dùng Manager trực tiếp với `manager-script`, **không tuyên bố account đã bị giới hạn theo Context path** khi thực tế chưa có enforcement.
+If using Manager directly with `manager-script`, **never claim the account is scoped by Context path** when no enforcement actually exists.
 
-## 16. Deployment bằng SSH hoặc deploy agent: khi nào phù hợp?
+## 16. Deployment via SSH or Deploy Agent: When Appropriate?
 
-Một số tổ chức không muốn bật Manager application. Khi đó có thể dùng:
+Some organizations prefer not to enable the Manager application. Alternatives include:
 
-- SSH/SFTP đến một staging directory riêng rồi kích hoạt deploy helper được hạn chế.
-- Deployment agent chạy trong private network nhận signed artifact.
-- IaC/orchestrator (container image rollout) nếu Tomcat được đóng gói trong container.
+- SSH/SFTP to a dedicated staging directory, then invoking a restricted deploy helper.
+- A deployment agent running on a private network receiving signed artifacts.
+- IaC/orchestrator (container image rollouts) when Tomcat is containerized.
 
-### 16.1. SSH key không phải quyền “an toàn mặc định”
+### 16.1. SSH Keys Are Not "Safe by Default"
 
-Nếu CI có SSH key cho account có quyền root hoặc shell tùy ý, ảnh hưởng khi bị lộ có thể còn rộng hơn Manager.
+If CI holds an SSH key for a root account or unrestricted shell, compromise impact can exceed Manager.
 
-Biện pháp:
+Controls:
 
 - Dedicated `deploy` account.
-- Không đăng nhập trực tiếp root.
-- Forced command hoặc deploy helper kiểm tra artifact/target.
-- Chroot/container/sandbox khi phù hợp.
-- Chỉ write staging location và thao tác nguyên tử vào đúng appBase.
-- SSH host key verification, không bỏ kiểm tra danh tính host.
-- Key rotation/revocation, access log và network restriction.
-- Không dùng chung SSH key giữa dev/staging/production.
+- No direct root login.
+- Forced command or deploy helper validating artifacts/targets.
+- Chroot/container/sandbox where appropriate.
+- Write only to a staging directory followed by atomic placement into the target `appBase`.
+- SSH host key verification; never skip host identity checks.
+- Key rotation/revocation, access logs, and network restrictions.
+- Never share SSH keys across dev/staging/production.
 
-### 16.2. Không copy một phần WAR vào appBase đang autoDeploy
+### 16.2. Never Copy a Partial WAR into an `autoDeploy` `appBase`
 
-Nếu `autoDeploy` theo dõi `webapps`, việc copy WAR trực tiếp khi upload chưa hoàn tất có thể gây deploy bản chưa đủ dữ liệu.
+If `autoDeploy` watches `webapps`, copying a WAR directly while upload is still in progress can trigger deployment of a truncated file.
 
-Dùng giao thức promote an toàn:
+Use a safe promote protocol:
 
-1. Upload vào staging directory không bị Host theo dõi.
-2. Kiểm tra checksum, chữ ký và quyền file.
-3. Chuyển vào nơi deploy bằng thao tác được thiết kế để tránh trạng thái WAR nửa chừng, khi filesystem cho phép atomic rename.
-4. Xác minh Context start, health check và log.
-5. Nếu rollback, khôi phục đúng artifact trước đã xác minh.
+1. Upload to a staging directory not watched by the Host.
+2. Verify checksum, signature, and file permissions.
+3. Move into the deploy target via an operation designed to avoid half-written WAR states, such as atomic rename where supported by the filesystem.
+4. Verify Context startup, health checks, and logs.
+5. On rollback, restore the exact previously verified artifact.
 
-Không chỉnh sửa trực tiếp thư mục exploded deployment khi WAR là source of truth của release.
+Never edit exploded deployment directories directly when the WAR is the release source of truth.
 
-## 17. Bảo vệ lệnh quản trị có khả năng phá hoại
+## 17. Protecting Potentially Destructive Management Commands
 
-Các thao tác quản trị như `undeploy`, `stop` hoặc thay đổi virtual host cần đặc biệt thận trọng. Một pipeline bị cấu hình sai có thể khiến ứng dụng ngừng phục vụ dù không có attacker.
+Administrative actions like `undeploy`, `stop`, or virtual host changes demand extra care. A misconfigured pipeline can take services offline even without an attacker.
 
-### 17.1. Bảng hành động
+### 17.1. Action Matrix
 
-| Hành động | Rủi ro | Biện pháp |
+| Action | Risk | Control |
 |---|---|---|
-| List/status | Lộ thông tin nội bộ | Read-only identity và mạng riêng |
-| Deploy WAR mới | Chạy mã mới, sai version | Artifact approval, digest và smoke test |
-| Deploy `update=true` | Thay bản đang chạy, có thể downtime | Rolling strategy và rollback |
-| Reload Context | Gián đoạn session/in-flight request | Chỉ dùng đúng trường hợp, cân nhắc drain |
-| Stop Context | Ngừng nhận request | Approval/runbook, tránh tự động ngoài scope |
-| Undeploy | Gỡ Context và WAR tùy cách deploy | Quy trình rollback và backup artifact |
-| Host Manager add/remove | Tác động virtual host | Quyền riêng, không cấp cho deploy job |
-| JMX arbitrary management | Có thể thao tác server sâu | Không cấp `manager-jmx` nếu không bắt buộc |
+| List/status | Internal info exposure | Read-only identity and private network |
+| Deploy new WAR | Runs new code, wrong version | Artifact approval, digest, and smoke tests |
+| Deploy `update=true` | Replaces live version, potential downtime | Rolling strategy and rollback |
+| Reload Context | Disrupts sessions/in-flight requests | Use only when suitable; consider draining |
+| Stop Context | Stops serving requests | Approval/runbook; avoid out-of-scope automation |
+| Undeploy | Removes Context and WAR depending on mode | Rollback procedure and artifact backups |
+| Host Manager add/remove | Affects virtual hosts | Separate privilege; keep out of deploy jobs |
+| Arbitrary JMX management | Deep server manipulation | Never grant `manager-jmx` unless mandatory |
 
-### 17.2. Đừng phụ thuộc duy nhất vào tên môi trường
+### 17.2. Do Not Rely Solely on Environment Names
 
-Một string `PRODUCTION` trong CI không chứng minh target URL là cluster production đúng. Kiểm tra hostname, certificate, inventory, project/cluster identifier và allowlist. Mọi lệnh deploy phải ghi target rõ trong release record.
+A `PRODUCTION` string in CI does not guarantee the target URL belongs to the real production cluster. Verify hostnames, certificates, inventory, project/cluster IDs, and allowlists. Every deploy command must record its exact target in the release record.
 
-## 18. Kiểm tra trước và sau deploy
+## 18. Pre- and Post-Deployment Checks
 
-### 18.1. Pre-deployment gate
+### 18.1. Pre-Deployment Gate
 
-Một rollout nên bị chặn nếu:
+Block rollout if:
 
-- Artifact SHA-256 hoặc signature không khớp.
-- Branch/tag không được bảo vệ.
-- Thiếu approval hợp lệ.
-- Runner không thuộc nhóm trusted.
-- Target environment/Context path ngoài allowlist.
-- Secret chưa được cấp từ nguồn tin cậy.
-- Chứng chỉ TLS hoặc xác thực Manager lỗi.
-- Staging test hoặc vulnerability policy chưa đạt.
-- Không có bản rollback đã biết hoạt động.
-- Đang có incident/maintenance freeze theo policy.
+- Artifact SHA-256 or signature mismatches.
+- Branch/tag is unprotected.
+- Valid approval is missing.
+- Runner is not in the trusted group.
+- Target environment/Context path falls outside allowlist.
+- Secrets were not provisioned from a trusted source.
+- TLS certificate or Manager auth fails.
+- Staging tests or vulnerability policies did not pass.
+- No verified working rollback exists.
+- An incident/maintenance freeze is active per policy.
 
-### 18.2. Post-deployment gate
+### 18.2. Post-Deployment Gate
 
-Sau Manager phản hồi thành công:
+After Manager reports success:
 
-1. Kiểm tra Context có tồn tại và ở trạng thái mong đợi.
-2. Gọi health/readiness endpoint thực tế của ứng dụng.
-3. Chạy smoke test nghiệp vụ với dữ liệu test.
-4. Kiểm tra application/Catalina log và metric 4xx/5xx, latency.
-5. Xác minh version/release ID ứng dụng đang chạy.
-6. Theo dõi session behavior, connection pool và các dependency.
-7. Chỉ đưa node vào nhận traffic sau khi pass gate.
-8. Nếu fail: dừng rollout và kích hoạt rollback theo runbook.
+1. Verify the Context exists and is in the expected state.
+2. Call the application's actual health/readiness endpoint.
+3. Run business smoke tests with test data.
+4. Inspect application/Catalina logs and 4xx/5xx/latency metrics.
+5. Confirm the running application version/release ID.
+6. Monitor session behavior, connection pools, and dependencies.
+7. Return the node to live traffic only after passing all gates.
+8. On failure: halt rollout and trigger rollback per runbook.
 
-**Tomcat đang chạy không đồng nghĩa ứng dụng đã sẵn sàng**. Một WAR có thể deploy thành công nhưng API nghiệp vụ lỗi do JNDI, database hoặc migration.
+**Tomcat running does not mean the application is ready.** A WAR can deploy cleanly yet fail business APIs due to JNDI, database, or migration errors.
 
-## 19. Kiểm toán và giám sát truy cập CI/CD
+## 19. Auditing and Monitoring CI/CD Access
 
-Một audit record cho deployment nên gồm:
+A deployment audit record should include:
 
 ~~~text
 timestamp_utc: 2026-11-28T14:00:00Z
@@ -697,224 +697,223 @@ result: success
 health_check: passed
 ~~~
 
-Đây là dữ liệu minh họa. Không ghi password, `Authorization`, cookie `JSESSIONID`, private key hoặc secret vào record.
+This is illustrative data. Never put passwords, `Authorization`, `JSESSIONID` cookies, private keys, or secrets into audit records.
 
-### 19.1. Cần giám sát gì?
+### 19.1. What to Monitor?
 
-- Đăng nhập Manager thành công/thất bại từ IP lạ.
-- Role/account mới được cấp trong Realm.
-- Job deploy chạy ngoài thời gian hoặc không có approval.
-- `manager-script` credential được dùng từ runner không mong đợi.
-- Lệnh `undeploy`, `stop`, Host Manager/JMX bất thường.
-- Deploy artifact không có signature hoặc digest đã phê duyệt.
-- Nhiều deployment liên tiếp không đúng release plan.
-- Thay đổi `webapps` hoặc `conf` ngoài CI.
-- Bất thường trong TLS, firewall, RemoteCIDRValve hoặc forwarded headers.
-- CI runner bị đổi image, plugin, permission hoặc self-hosted runner registration.
+- Successful/failed Manager logins from unfamiliar IPs.
+- New roles/accounts added in the Realm.
+- Deploy jobs running off-hours or without approvals.
+- `manager-script` credentials used from unexpected runners.
+- Anomalous `undeploy`, `stop`, or Host Manager/JMX commands.
+- Artifact deployments lacking approved signatures or digests.
+- Repeated consecutive deployments deviating from release plans.
+- `webapps` or `conf` modifications outside CI.
+- Anomalies in TLS, firewalls, `RemoteCIDRValve`, or forwarded headers.
+- Changes to CI runner images, plugins, permissions, or self-hosted runner registrations.
 
-### 19.2. Phối hợp các nguồn log
+### 19.2. Correlating Multiple Log Sources
 
-Log Manager, access log, pipeline audit, secret manager audit, artifact repository và OS log có thể nằm ở nhiều hệ thống. Dùng correlation ID/release ID để đối chiếu.
+Manager logs, access logs, pipeline audits, secret manager audits, artifact repositories, and OS logs may live across separate systems. Use correlation IDs/release IDs to tie them together.
 
-Cấu hình retention và quyền đọc phù hợp; log được tập trung không được chứa raw credential. Masking của CI không bảo vệ các log ở Tomcat hoặc reverse proxy nếu họ tự ghi header nhạy cảm.
+Configure appropriate retention and read controls; centralized logs must never hold raw credentials. CI log masking does not protect Tomcat or reverse proxy logs if they record sensitive headers directly.
 
-## 20. Rotation, thu hồi và break-glass
+## 20. Rotation, Revocation, and Break-Glass
 
-### 20.1. Credential rotation
+### 20.1. Credential Rotation
 
-Với password Manager:
+For Manager passwords:
 
-1. Tạo credential mới trong nguồn identity/Realm được quản lý.
-2. Cập nhật secret store của CI theo phiên bản.
-3. Kiểm tra kết nối và job staging/controlled production.
-4. Thu hồi credential cũ.
-5. Xác minh credential cũ không còn hoạt động.
-6. Kiểm tra không có job khác phụ thuộc account cũ.
-7. Ghi audit.
+1. Create a new credential in the managed identity/Realm store.
+2. Update the CI secret store versioned entry.
+3. Test connectivity and jobs in staging/controlled production.
+4. Revoke the old credential.
+5. Verify the old credential no longer authenticates.
+6. Confirm no remaining jobs depend on the old account.
+7. Record the audit trail.
 
-Với mTLS cert, SSH key hoặc token broker, áp dụng nguyên tắc tương đương nhưng dùng cơ chế rotation riêng.
+For mTLS certs, SSH keys, or token brokers, follow equivalent principles using each mechanism's rotation flow.
 
-### 20.2. Khi nghi ngờ lộ secret deploy
+### 20.2. Suspected Compromised Deploy Secret
 
-Không chỉ “xóa dòng log”:
+Do not stop at "deleting a log line":
 
-1. Tạm ngừng privileged deploy job.
-2. Thu hồi hoặc disable credential.
-3. Hạn chế network route đến Manager.
-4. Kiểm tra access logs, pipeline runs, release artifact và thay đổi Context.
-5. Xác minh có WAR không được phép hoặc thay đổi filesystem/config hay không.
-6. Rotate các secret runtime có nguy cơ bị đọc bởi code được deploy trái phép.
-7. Redeploy từ artifact đáng tin cậy trên môi trường sạch nếu cần.
-8. Khôi phục đường phát hành với credential mới và approval.
-9. Lưu bằng chứng, timeline và bổ sung regression control.
+1. Pause privileged deploy jobs.
+2. Revoke or disable the credential.
+3. Restrict network routes to Manager.
+4. Inspect access logs, pipeline runs, release artifacts, and Context changes.
+5. Check for unauthorized WARs or filesystem/config modifications.
+6. Rotate runtime secrets that could have been read by unauthorized deployed code.
+7. Redeploy from trusted artifacts onto clean environments if necessary.
+8. Restore release pipelines with new credentials and approvals.
+9. Preserve evidence, build a timeline, and add regression controls.
 
-### 20.3. Break-glass
+### 20.3. Break-Glass
 
-Break-glass account phục vụ sự cố phải tách khỏi tài khoản CI hằng ngày, có owner, MFA hoặc vault approval nếu hỗ trợ, thời hạn sử dụng ngắn, ghi log và review sau mỗi lần dùng.
+Emergency break-glass accounts must stay separate from daily CI accounts, have an accountable owner, require MFA or vault approval if supported, use short validity windows, and be logged and reviewed after every use.
 
-Không đưa credential break-glass vào environment variables của mọi job build.
+Never expose break-glass credentials in general build job environment variables.
 
-## 21. Tình huống thực tế: pipeline bị lợi dụng
+## 21. Real-World Scenario: Compromised Pipeline
 
-Giả sử CI lưu secret `TOMCAT_MANAGER_PASSWORD` ở cấp repository và mọi pull request đều có thể truy cập. Một contributor sửa test script để in credential dạng biến đổi hoặc gọi HTTP đến một endpoint ngoài. Khi pipeline chạy, credential bị lộ; attacker dùng role `manager-script` deploy WAR lạ.
+Suppose CI stores `TOMCAT_MANAGER_PASSWORD` at repository scope accessible to all pull requests. A contributor edits a test script to print transformed credentials or call an external HTTP endpoint. When the pipeline runs, the credential leaks; the attacker uses `manager-script` to deploy a rogue WAR.
 
-Đường tấn công:
+Attack path:
 
 ~~~mermaid
 flowchart TD
-    A["Pull request chưa tin cậy"] --> B["Job có secret production"]
-    B --> C["Code tùy ý đọc secret"]
-    C --> D["Credential manager-script bị lộ"]
-    D --> E["Kết nối Manager qua mạng"]
-    E --> F["Deploy WAR độc hại"]
-    F --> G["Code chạy với quyền Tomcat service account"]
+    A["Untrusted pull request"] --> B["Job holding production secret"]
+    B --> C["Arbitrary code reads secret"]
+    C --> D["manager-script credential leaked"]
+    D --> E["Connects to Manager over network"]
+    E --> F["Deploys malicious WAR"]
+    F --> G["Code runs as Tomcat service account"]
 ~~~
 
-Biện pháp ngắt chuỗi:
+Chain-breaking controls:
 
-| Điểm | Cách chặn |
+| Point | Blocking Control |
 |---|---|
-| PR → CI | Không cấp production secret cho job PR |
-| CI → deploy secret | Chỉ cấp cho protected release job sau approval |
-| Credential → Manager | Private network, RemoteCIDRValve, TLS, separate account |
-| Manager → arbitrary WAR | Deployment broker/agent kiểm tra Context và signed artifact; hoặc cô lập instance |
-| WAR → OS | Tomcat service account ít quyền, secret và filesystem tách biệt |
-| Hoạt động → detection | Audit, cảnh báo artifact/command bất thường |
+| PR → CI | Never grant production secrets to PR jobs |
+| CI → deploy secret | Provision only to protected release jobs post-approval |
+| Credential → Manager | Private network, `RemoteCIDRValve`, TLS, separate accounts |
+| Manager → arbitrary WAR | Deployment broker/agent validating Context and signed artifacts; or instance isolation |
+| WAR → OS | Least-privilege Tomcat service account; isolated secrets and filesystems |
+| Activity → detection | Auditing and alerts on anomalous artifacts/commands |
 
-Nếu Manager vẫn cho phép tài khoản deploy tự do upload WAR, các kiểm soát ở CI là rất quan trọng nhưng không tự tạo quyền giới hạn theo Context ở Tomcat.
+If Manager still lets the deploy account upload arbitrary WARs freely, CI controls remain vital yet do not create per-Context restrictions inside Tomcat on their own.
 
-## 22. Bài lab: mô phỏng pipeline deploy WAR an toàn
+## 22. Lab: Simulating a Secure WAR Deployment Pipeline
 
-Mục tiêu là xây một workflow thử nghiệm từ build đến deploy trên Tomcat 10.1, kiểm tra phân quyền và xác minh artifact. **Chỉ thực hiện trên lab/staging do bạn quản lý.**
+Goal: build an end-to-end test workflow from build to deploy on Tomcat 10.1, verifying permissions and artifact checks. **Perform strictly in a lab/staging environment you manage.**
 
-### Bước 1. Chuẩn bị
+### Step 1. Preparation
 
-- Một Tomcat 10.1, JDK được hỗ trợ.
-- Webapp `orders-demo.war` chỉ chứa chức năng test.
-- Manager Text API được cài và chỉ cho phép truy cập từ lab runner.
-- Tài khoản `ci-deploy-lab` chỉ có role `manager-script`.
-- HTTPS endpoint/tunnel quản trị an toàn và runner thử nghiệm.
-- Secret file runtime dùng cho curl `--netrc-file`.
-- Một account khác chỉ có `manager-status` để kiểm tra quyền âm tính.
+- Tomcat 10.1 and a supported JDK.
+- Test-only `orders-demo.war` webapp.
+- Manager Text API installed and restricted solely to the lab runner.
+- Account `ci-deploy-lab` holding `manager-script` only.
+- Secure management HTTPS endpoint/tunnel and test runner.
+- Runtime secret file for `curl --netrc-file`.
+- A second account holding `manager-status` only for negative permission testing.
 
-### Bước 2. Tạo identity
+### Step 2. Create Identities
 
-Cấu hình `tomcat-users.xml`/Realm theo contract môi trường. Bảo đảm password được lưu đúng dạng verifier nếu dùng `CredentialHandler`. Không dùng password thật trong repository.
+Configure `tomcat-users.xml`/Realm per your environment contract. Ensure passwords use proper verifiers if using `CredentialHandler`. Never put real passwords in repositories.
 
-### Bước 3. Kiểm tra network allowlist
+### Step 3. Test Network Allowlist
 
-Đặt `RemoteCIDRValve` cho Manager Context chỉ cho runner lab và loopback. Thử từ một máy không trong allowlist để xác minh bị từ chối. Đảm bảo test không vô tình chặn operator khỏi đường quản trị hợp lệ.
+Configure `RemoteCIDRValve` on the Manager Context allowing only the lab runner and loopback. Test from a non-allowlisted machine to confirm denial. Ensure tests do not accidentally lock operators out of legitimate admin paths.
 
-### Bước 4. Build và xác thực artifact
+### Step 4. Build and Verify Artifact
 
-Sinh SHA-256 của `orders-demo.war`, lưu trong release manifest thử nghiệm, đối chiếu với file runner tải về. Nếu đổi một byte trong WAR, deploy job phải fail trước khi gọi Manager.
+Compute SHA-256 of `orders-demo.war`, store it in a test release manifest, and verify it against the file downloaded by the runner. Changing a single byte in the WAR must fail the deploy job before calling Manager.
 
-### Bước 5. Chạy deploy theo role
+### Step 5. Run Role-Scoped Deploy
 
-Gọi API `PUT /manager/text/deploy?path=/orders-demo&update=true` bằng account `manager-script` trên lab.
+Call `PUT /manager/text/deploy?path=/orders-demo&update=true` using the lab `manager-script` account.
 
-Kiểm tra:
+Verify:
 
-- Response của Manager bắt đầu bằng `OK -` khi thành công.
-- Context xuất hiện, readiness endpoint hoạt động.
-- Artifact version chính xác.
-- Secret không xuất hiện trong console, log hoặc CI artifact.
+- Manager response begins with `OK -` on success.
+- Context appears and its readiness endpoint passes.
+- Artifact version matches.
+- Secrets never appear in console output, logs, or CI artifacts.
 
-### Bước 6. Thử âm tính
+### Step 6. Negative Tests
 
-Trong môi trường lab:
+In the lab environment:
 
-- Account `manager-status` không được deploy WAR.
-- Request từ IP ngoài allowlist bị chặn.
-- Artifact checksum sai bị từ chối trước khi gửi.
-- Job không có approval không lấy được deployment credential.
-- Job build chạy PR giả lập không nhìn thấy secret production.
-- Chứng chỉ TLS không hợp lệ khiến client fail thay vì dùng `--insecure`.
-- Credential bị thu hồi không còn dùng được.
+- `manager-status` account cannot deploy WARs.
+- Requests from off-allowlist IPs are blocked.
+- Tampered artifact checksums are rejected before upload.
+- Unapproved jobs cannot retrieve deployment credentials.
+- Simulated PR build jobs cannot view production secrets.
+- Invalid TLS certificates cause client failure instead of using `--insecure`.
+- Revoked credentials no longer work.
 
-Không kiểm thử `undeploy` ứng dụng khác trong production. Với broker có per-context policy, có thể kiểm tra authorization bằng test giả lập hoặc lab có app giả.
+Never test `undeploy` against other apps in production. For brokers enforcing per-Context policies, test authorization with simulated tests or a lab hosting dummy apps.
 
-### Bước 7. Thử rollback
+### Step 7. Test Rollback
 
-Deploy bản thử nghiệm mới, mô phỏng smoke test thất bại rồi dùng artifact cũ có digest đã lưu để khôi phục theo runbook. Xác nhận rollback không tự phục hồi database migration hoặc session state nếu đã thay đổi; các phần đó cần kế hoạch riêng.
+Deploy a new test build, simulate a failing smoke test, and restore the prior artifact using its saved digest per runbook. Confirm rollback does not automatically undo database migrations or changed session state; those require dedicated plans.
 
-### Bước 8. Lập bảng kết quả
+### Step 8. Record Test Matrix
 
-| Bài kiểm tra | Kỳ vọng | Kết quả ghi nhận |
+| Test Case | Expectation | Recorded Result |
 |---|---|---|
-| Protected release approval | Chặn job chưa được duyệt | PASS/FAIL |
-| Artifact digest | File bị sửa bị reject | PASS/FAIL |
-| Secret isolation | Build/PR job không lấy được secret | PASS/FAIL |
-| `manager-script` account | Deploy đúng WAR trong lab | PASS/FAIL |
-| `manager-status` account | Không deploy được | PASS/FAIL |
-| RemoteCIDRValve | Chặn nguồn không tin cậy | PASS/FAIL |
-| TLS verification | Không chấp nhận cert sai | PASS/FAIL |
-| Manager response | Kiểm tra `OK -`/`FAIL -` | PASS/FAIL |
-| Health/readiness | Xác minh sau deploy | PASS/FAIL |
-| Rollback | Khôi phục đúng WAR cũ | PASS/FAIL |
-| Audit | Có identity, release, target, kết quả | PASS/FAIL |
+| Protected release approval | Unapproved job blocked | PASS/FAIL |
+| Artifact digest | Tampered file rejected | PASS/FAIL |
+| Secret isolation | Build/PR jobs cannot read secret | PASS/FAIL |
+| `manager-script` account | Deploys right WAR in lab | PASS/FAIL |
+| `manager-status` account | Cannot deploy | PASS/FAIL |
+| `RemoteCIDRValve` | Blocks untrusted sources | PASS/FAIL |
+| TLS verification | Rejects invalid certs | PASS/FAIL |
+| Manager response | Checks `OK -`/`FAIL -` | PASS/FAIL |
+| Health/readiness | Verified post-deploy | PASS/FAIL |
+| Rollback | Restores exact old WAR | PASS/FAIL |
+| Audit | Records identity, release, target, outcome | PASS/FAIL |
 
-## 23. Checklist production
+## 23. Production Checklist
 
-### Danh tính và quyền
+### Identity and Permissions
 
-- [ ] Build job không có quyền deploy production.
-- [ ] Production deploy chạy từ protected release và qua approval.
-- [ ] Không dùng chung credential giữa dev, staging và production.
-- [ ] Tài khoản CI chỉ có role `manager-script` nếu sử dụng Text API.
-- [ ] Không ghép `manager-gui` với `manager-script`/`manager-jmx` trên cùng account.
-- [ ] Không cấp `admin-script`/`admin-gui` nếu không quản lý virtual host.
-- [ ] Không tuyên bố per-Context least privilege khi Manager role chưa hỗ trợ; có biện pháp bù nếu cần.
-- [ ] Người sửa workflow và người duyệt rollout được kiểm soát riêng.
+- [ ] Build jobs have no production deploy rights.
+- [ ] Production deploys run from protected releases with approval.
+- [ ] Credentials are never shared across dev, staging, and production.
+- [ ] CI accounts hold only `manager-script` when using the Text API.
+- [ ] `manager-gui` is never combined with `manager-script`/`manager-jmx` on one account.
+- [ ] `admin-script`/`admin-gui` are not granted unless managing virtual hosts.
+- [ ] Per-Context least privilege is not claimed unless actually enforced; compensating controls exist if needed.
+- [ ] Workflow modifiers and rollout approvers are controlled separately.
 
-### Secret, runner và mạng
+### Secrets, Runners, and Network
 
-- [ ] Secret nằm trong vault/CI secret store, không trong Git/WAR/log.
-- [ ] Không truyền password trong command line hoặc URL.
-- [ ] Runner privileged được cô lập và dọn secret sau job.
-- [ ] Manager chỉ tiếp cận qua mạng quản trị; không public.
-- [ ] RemoteCIDRValve/firewall có allowlist đúng với runner/proxy thực tế.
-- [ ] HTTPS và xác minh certificate luôn bật; không dùng `curl -k`.
-- [ ] Có rotation, revoke và runbook credential compromise.
-- [ ] OS account chạy Tomcat có quyền tối thiểu.
+- [ ] Secrets live in a vault/CI secret store, never in Git/WARs/logs.
+- [ ] Passwords are never passed on command lines or in URLs.
+- [ ] Privileged runners are isolated and purge secrets post-job.
+- [ ] Manager is reachable only via management networks; never public.
+- [ ] `RemoteCIDRValve`/firewalls allowlist exact active runners/proxies.
+- [ ] HTTPS and certificate verification are always enabled; `curl -k` is never used.
+- [ ] Rotation, revocation, and credential-compromise runbooks exist.
+- [ ] Tomcat OS account runs with least privilege.
 
-### Release và kiểm tra
+### Releases and Verification
 
-- [ ] Artifact bất biến có digest và nguồn gốc.
-- [ ] Chính artifact đã test được promote đến production.
-- [ ] Context path và target Host được kiểm tra bằng policy.
-- [ ] Manager response được parse, không chỉ nhìn HTTP 200.
-- [ ] Có readiness/smoke test và quan sát sau deploy.
-- [ ] Có kế hoạch rolling deployment và rollback.
-- [ ] Lệnh stop/undeploy/JMX/Host Manager không nằm trong deploy job nếu không cần.
-- [ ] Có audit identity, artifact, approval, target, thời gian và kết quả.
-- [ ] Không log credential hoặc session trong pipeline/Tomcat/proxy.
+- [ ] Immutable artifacts carry digests and provenance.
+- [ ] The exact tested artifact is promoted to production.
+- [ ] Context paths and target Hosts are validated against policy.
+- [ ] Manager responses are parsed rather than trusting HTTP 200 alone.
+- [ ] Readiness/smoke tests and post-deploy observability are in place.
+- [ ] Rolling deployment and rollback plans exist.
+- [ ] Stop/undeploy/JMX/Host Manager actions stay out of deploy jobs unless needed.
+- [ ] Audits capture identity, artifact, approval, target, timestamp, and outcome.
+- [ ] Credentials and sessions are never logged across pipelines, Tomcat, or proxies.
 
-## 24. Kết quả cần đạt sau bài học
+## 24. Learning Outcomes
 
-Sau bài này, người học cần có thể:
+After this lesson, learners should be able to:
 
-1. Giải thích vì sao quyền deploy WAR tương đương một quyền thực thi mã trong Tomcat.
-2. Phân biệt `manager-status`, `manager-gui`, `manager-script`, `manager-jmx` và các role Host Manager.
-3. Thiết kế quyền theo môi trường và tách build/test khỏi privileged release.
-4. Quản lý CI secret bằng broker hoặc secret store, tránh credential trong command line.
-5. Giới hạn Manager bằng private network, HTTPS và `RemoteCIDRValve`.
-6. Xác định giới hạn RBAC mặc định của Manager và các phương án per-Context enforcement.
-7. Xây quy trình deploy WAR có digest, approval, artifact promotion và smoke test.
-8. Đọc response Manager Text API và tránh retry không idempotent.
-9. Thiết lập audit, rotation, break-glass và response khi credential bị lộ.
-10. Kiểm thử âm tính cho quyền, mạng, artifact và rollback trước khi triển khai thật.
+1. Explain why WAR deployment rights equal code execution inside Tomcat.
+2. Distinguish `manager-status`, `manager-gui`, `manager-script`, `manager-jmx`, and Host Manager roles.
+3. Design per-environment permissions separating build/test from privileged releases.
+4. Manage CI secrets via brokers or secret stores, keeping credentials off command lines.
+5. Restrict Manager with private networks, HTTPS, and `RemoteCIDRValve`.
+6. Identify Manager's default RBAC limits and options for per-Context enforcement.
+7. Build a WAR deployment flow featuring digests, approvals, artifact promotion, and smoke tests.
+8. Parse Manager Text API responses and avoid non-idempotent retries.
+9. Establish auditing, rotation, break-glass controls, and credential-compromise response.
+10. Run negative tests for permissions, networks, artifacts, and rollbacks prior to production rollout.
 
-Một pipeline quản trị Tomcat an toàn là pipeline có **định danh rõ ràng, quyền tối thiểu theo phạm vi thực tế, artifact được xác minh, secret được cấp đúng thời điểm, mạng quản trị bị cô lập và mọi thay đổi có thể audit/rollback**. Việc job deploy thành công chưa đủ; cần chứng minh rằng job không thể bị kích hoạt hoặc sử dụng sai ngoài chính sách.
+A secure Tomcat management pipeline has **clear identities, least privilege matching actual enforcement scope, verified artifacts, just-in-time secret provisioning, isolated management networks, and auditable/reversible changes**. A green deploy job is not enough; you must prove the job cannot be triggered or misused outside policy.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Tomcat 10.1 — Manager App How-To](https://tomcat.apache.org/tomcat-10.1-doc/manager-howto.html): các role `manager-*`, Manager Text API và remote WAR deployment.
-- [Apache Tomcat 10.1 — Host Manager How-To](https://tomcat.apache.org/tomcat-10.1-doc/host-manager-howto.html): các role `admin-*` và quản trị virtual host.
-- [Apache Tomcat 10.1 — Valve Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/valve.html): `RemoteCIDRValve`, `RemoteAddrValve` và `RemoteIpValve`.
-- [Apache Tomcat 10.1 — Security Considerations](https://tomcat.apache.org/tomcat-10.1-doc/security-howto.html): hardening runtime, ứng dụng quản trị và quyền truy cập.
-- [Apache Tomcat 10.1 — Host Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/host.html): `appBase`, `autoDeploy` và chiến lược deploy.
-- [OWASP CI/CD Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/CI_CD_Security_Cheat_Sheet.html): least privilege, pipeline trust, secrets và runner security.
-- [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): lưu, cấp phát, rotation và thu hồi secret.
-- [NIST Secure Software Development Framework (SSDF)](https://csrc.nist.gov/Projects/ssdf): nguồn gốc artifact, kiểm soát build/release và quản trị phát hành.
-
+- [Apache Tomcat 10.1 — Manager App How-To](https://tomcat.apache.org/tomcat-10.1-doc/manager-howto.html): `manager-*` roles, Manager Text API, and remote WAR deployment.
+- [Apache Tomcat 10.1 — Host Manager App How-To](https://tomcat.apache.org/tomcat-10.1-doc/host-manager-howto.html): `admin-*` roles and virtual host management.
+- [Apache Tomcat 10.1 — Valve Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/valve.html): `RemoteCIDRValve`, `RemoteAddrValve`, and `RemoteIpValve`.
+- [Apache Tomcat 10.1 — Security Considerations](https://tomcat.apache.org/tomcat-10.1-doc/security-howto.html): runtime hardening, admin apps, and access permissions.
+- [Apache Tomcat 10.1 — Host Configuration](https://tomcat.apache.org/tomcat-10.1-doc/config/host.html): `appBase`, `autoDeploy`, and deployment strategies.
+- [OWASP CI/CD Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/CI_CD_Security_Cheat_Sheet.html): least privilege, pipeline trust, secrets, and runner security.
+- [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): secret storage, provisioning, rotation, and revocation.
+- [NIST Secure Software Development Framework (SSDF)](https://csrc.nist.gov/Projects/ssdf): artifact provenance, build/release controls, and release governance.

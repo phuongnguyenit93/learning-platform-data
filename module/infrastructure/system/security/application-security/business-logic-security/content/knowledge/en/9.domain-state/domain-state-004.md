@@ -1,42 +1,42 @@
-# Trạng thái kết thúc của miền nghiệp vụ — Terminal domain state
+# Terminal Domain State
 
-## 1. Trạng thái kết thúc là một cam kết về vòng đời
+## 1. A Terminal State Is a Lifecycle Commitment
 
-Một khoản giữ tồn kho đã hết hạn không được dùng lại để xác nhận bán. Một lệnh hoàn đã thành công không được gửi như một lệnh mới chỉ vì client retry. Một quyết định đã bị thu hồi không được sống lại khi một message cũ đến muộn.
+An expired inventory reservation must not be reused to confirm a sale. A refund command that already succeeded must not be submitted as a new command merely because the client retried. A revoked decision must not come back to life when an old message arrives late.
 
-Những yêu cầu đó liên quan đến **terminal domain state**: trạng thái kết thúc trong một vòng đời nghiệp vụ đã xác định. Từ trạng thái này, đối tượng không còn được đi tiếp qua các chuyển trạng thái thông thường của chính vòng đời đó.
+These requirements relate to **terminal domain state**: an ending state within a defined business lifecycle. From this state, the object can no longer advance through the normal transitions of that same lifecycle.
 
-Trong chương **Domain State** của học phần **Business Logic Security**, trạng thái kết thúc cần được xem như một ranh giới bảo vệ quyền lợi và tác động. Nó xác định quyết định nào đã chốt, quyền nào đã tiêu thụ hoặc chấm dứt, và hành động nào không còn được phép.
+In the **Domain State** chapter of **Business Logic Security**, terminal states must be treated as boundaries protecting entitlements and side effects. They establish which decisions are finalized, which rights have been consumed or terminated, and which actions are no longer permitted.
 
-Một nhãn `COMPLETED`, `FAILED` hoặc `CLOSED` trong enum chưa tự tạo ra ranh giới đó. Hệ thống phải thực thi điều kiện chuyển, kiểm soát cạnh tranh, chống tác động trùng và giữ được ý nghĩa của lịch sử.
+A label like `COMPLETED`, `FAILED`, or `CLOSED` in an enum does not create that boundary on its own. The system must enforce transition conditions, concurrency control, duplicate-effect prevention, and historical integrity.
 
-Sau bài này, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-- Xác định trạng thái nào thật sự kết thúc trong phạm vi mô hình.
-- Phân biệt đóng vòng đời với bất biến toàn bộ dữ liệu hoặc không thể đảo ngược mọi tác động.
-- Ngăn request và sự kiện muộn tạo chuyển trạng thái hoặc quyền lợi mới trái phép.
-- Thiết kế xử lý đồng thời tại thời điểm đóng đối tượng.
-- Kiểm thử các tình huống retry, hết hạn, bù trừ và kết quả chưa rõ.
+- Determine which states are truly terminal within the model's scope.
+- Distinguish closing a lifecycle from immutability of all data or irreversibility of all effects.
+- Prevent late requests and stale events from causing unauthorized transitions or creating new entitlements.
+- Design concurrency handling at the moment an object closes.
+- Test scenarios involving retries, expiration, compensation, and unknown outcomes.
 
-## 2. Xác định phạm vi trước khi gọi một trạng thái là terminal
+## 2. Define Scope Before Calling a State Terminal
 
-Một đối tượng có thể kết thúc một vòng đời nhưng vẫn liên quan tới các quy trình khác.
+An object may finish one lifecycle while still remaining relevant to other workflows.
 
-| Đối tượng và phạm vi | Trạng thái có thể là terminal theo chính sách | Điều không được tự suy ra |
-| --- | --- | --- |
-| Khoản giữ tồn kho | Đã sử dụng, đã giải phóng, đã hết hạn | Đơn hàng liên quan không thể bị trả hoặc điều chỉnh |
-| Một lần thực thi hoàn tiền | Thành công hoặc thất bại cuối cùng đã xác minh | Timeout là thất bại cuối cùng |
-| Yêu cầu phê duyệt một nội dung | Đã duyệt, bị từ chối hoặc bị thu hồi tùy vòng đời | Mọi quy trình coi “bị từ chối” là không thể sửa và gửi lại |
-| Tác vụ xuất dữ liệu | Hoàn tất, hủy xong hoặc thất bại cuối cùng | File đầu ra tồn tại mãi hoặc ai cũng được tải |
-| Đơn hàng | Đã đóng theo vòng đời đơn được định nghĩa | Không còn quy trình trả hàng, tranh chấp hoặc đối soát riêng |
+| Object and Scope | Potentially Terminal States per Policy | What Must Not Be Inferred |
+|---|---|---|
+| Inventory reservation | Consumed, released, expired | That the associated order cannot be returned or adjusted |
+| Single refund execution attempt | Verified final success or final failure | That timeout equals final failure |
+| Content approval request | Approved, rejected, or withdrawn depending on lifecycle | That every process treats "rejected" as uneditable and unresubmitable |
+| Data export job | Completed, cancelled, or finally failed | That the output file persists forever or anyone can download it |
+| Order | Closed under the defined order lifecycle | That separate return, dispute, or reconciliation workflows no longer exist |
 
-Một trạng thái chỉ là terminal khi mô hình nói rõ không còn chuyển trạng thái thông thường nào từ nó trong phạm vi đó.
+A state is terminal only when the model explicitly states no normal transitions leave it within that scope.
 
-Nếu hồ sơ bị từ chối vẫn có thể sửa rồi gửi lại trên cùng đối tượng, `REJECTED` không phải terminal theo mô hình ấy. Nếu mỗi lần gửi là một phiên bản hoặc một yêu cầu riêng, lần xét cũ có thể kết thúc trong khi một lần mới bắt đầu.
+If a rejected request can still be edited and resubmitted on the same object, `REJECTED` is not terminal in that model. If each submission is its own version or request, the old review round can terminate while a new one begins.
 
-### 2.1. Tách nhiều chiều trạng thái khi cần
+### 2.1. Separate Multiple State Dimensions When Needed
 
-Một đơn có thể có đồng thời:
+An order can concurrently hold:
 
 ~~~text
 orderLifecycle: CLOSED
@@ -45,33 +45,33 @@ returnCaseStatus: OPEN
 refundExecutionStatus: PENDING_RECONCILIATION
 ~~~
 
-Đây có thể là trạng thái hợp lệ nếu các vòng đời và quan hệ được định nghĩa rõ. Một cột `status` dùng cho tất cả dễ tạo những kết luận sai như “đơn đóng nên không cần đối soát hoàn tiền nữa”.
+This can be a valid state if the lifecycles and relationships are clearly defined. A single `status` column used for everything easily creates wrong conclusions such as "the order is closed so refund reconciliation is no longer needed."
 
-Mỗi chiều cần nguồn có thẩm quyền, chuyển trạng thái và invariant liên quan. Việc tách nhiều cột cũng không tự bảo đảm đúng: cần kiểm soát các tổ hợp bị cấm.
+Each dimension needs an authoritative owner, transitions, and relevant invariants. Splitting into multiple columns does not guarantee correctness on its own: forbidden combinations must still be blocked.
 
-### 2.2. Kết thúc vòng đời không có nghĩa mọi dữ liệu trở thành bất biến
+### 2.2. Ending a Lifecycle Does Not Mean All Data Becomes Immutable
 
-Sau khi một khoản giữ đã sử dụng, hệ thống có thể bổ sung mã tương quan hoặc ghi thêm kết quả kiểm toán. Điều đó không nhất thiết làm sống lại khoản giữ.
+After a reservation has been consumed, the system might append a correlation ID or additional audit notes. That does not necessarily revive the reservation.
 
-Cần tách:
+Separate:
 
-- Nội dung quyết định và tác động đã chốt.
-- Thông tin bổ sung không làm đổi ý nghĩa quyết định.
-- Một hành động nghiệp vụ mới có thẩm quyền, như điều chỉnh hoặc bù trừ.
+- The finalized decision content and committed side effects.
+- Supplemental metadata that does not alter the decision's meaning.
+- A new authoritative business action, such as an adjustment or compensation.
 
-Không cho một endpoint “sửa ghi chú” đồng thời thay số lượng, chủ sở hữu, payment hoặc trạng thái kết thúc. Danh sách trường được phép và quyền ghi phải phản ánh ranh giới này.
+Never allow a "edit notes" endpoint to simultaneously change quantities, owners, payment fields, or terminal status. Permitted field lists and write permissions must reflect this boundary.
 
-### 2.3. Kết thúc không đồng nghĩa không thể có sự kiện mới trong thực tế
+### 2.3. Terminal Does Not Mean No New Real-World Events Can Happen
 
-Một khoản tiền đã được ghi nhận thành công có thể liên quan tới một giao dịch đảo hoặc tranh chấp sau đó. Một đơn đã đóng vẫn có thể phát sinh yêu cầu hỗ trợ.
+A payment recorded as succeeded may later face a reversal or dispute. A closed order may still generate a support request.
 
-Cần biểu diễn sự kiện mới theo quy trình và sổ phù hợp, thay vì sửa lịch sử để làm như kết quả trước chưa từng xảy ra.
+Represent new events via appropriate workflows and ledgers rather than rewriting history as if the earlier outcome never happened.
 
-Ngược lại, nếu hệ thống vẫn chưa biết một lệnh đã thành công hay chưa, gọi nó là terminal quá sớm sẽ tạo nền tảng sai cho các quyết định tiếp theo.
+Conversely, if the system still does not know whether a command succeeded, declaring it terminal prematurely builds a false foundation for subsequent decisions.
 
-## 3. Ví dụ xuyên suốt: vòng đời khoản giữ tồn kho
+## 3. Running Example: Inventory Reservation Lifecycle
 
-Xét một reservation của tenant T1, dành một lượng hàng cho khách C42:
+Consider a reservation in tenant `T1`, reserving stock for customer `C42`:
 
 ~~~text
 reservationId: R-42
@@ -80,115 +80,115 @@ customer: C42
 SKU: P1
 quantity: 4
 state: ACTIVE
-expiresAt: thời điểm do máy chủ xác định
+expiresAt: server-determined timestamp
 version: 7
 ~~~
 
-Các trạng thái minh họa:
+Illustrative states:
 
-| Trạng thái | Ý nghĩa | Terminal trong vòng đời reservation? |
-| --- | --- | --- |
-| ACTIVE | Đang giữ quyền sử dụng 4 đơn vị | Không |
-| CONSUMED | Quyền giữ đã được dùng để cấp hàng cho một đơn cụ thể | Có |
-| RELEASED | Quyền giữ đã được giải phóng theo yêu cầu hợp lệ | Có |
-| EXPIRED | Quyền giữ đã được giải phóng theo điều kiện hết hạn | Có |
+| State | Meaning | Terminal in Reservation Lifecycle? |
+|---|---|---|
+| `ACTIVE` | Holds right to use 4 units | No |
+| `CONSUMED` | Reservation was used to allocate stock to a specific order | Yes |
+| `RELEASED` | Reservation was released per valid request | Yes |
+| `EXPIRED` | Reservation was released under expiration condition | Yes |
 
-`CONSUMED` ở đây là phân bổ hàng trong nghiệp vụ, không khẳng định đã giao vật lý hoặc đã thu tiền.
+`CONSUMED` here represents business inventory allocation; it does not assert physical shipment or payment capture.
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> ACTIVE: Giữ hàng thành công
-    ACTIVE --> CONSUMED: Xác nhận hợp lệ và còn hiệu lực
-    ACTIVE --> RELEASED: Giải phóng theo quyền và chính sách
-    ACTIVE --> EXPIRED: Xử lý hết hạn hợp lệ
+    [*] --> ACTIVE: Reservation created
+    ACTIVE --> CONSUMED: Valid confirmation while active
+    ACTIVE --> RELEASED: Release per permission and policy
+    ACTIVE --> EXPIRED: Valid expiration processing
     CONSUMED --> [*]
     RELEASED --> [*]
     EXPIRED --> [*]
 ~~~
 
-Không có mũi tên từ EXPIRED về ACTIVE trong mô hình cơ sở. Nếu khách muốn giữ lại hàng, cần một lần giữ mới có kiểm tra tồn và quyền hiện tại.
+There is no edge from `EXPIRED` back to `ACTIVE` in the base model. If the customer wants to reserve stock again, a new reservation checking current stock and permissions is required.
 
-### 3.1. Các invariant
+### 3.1. Invariants
 
 ~~~text
-Chỉ ACTIVE mới được tiêu thụ hoặc giải phóng theo luồng cơ sở.
-Một reservation chỉ có một kết quả kết thúc.
-Tiêu thụ, giải phóng và hết hạn không được cùng tạo tác động.
-Số lượng và phạm vi thực thi phải khớp reservation có thẩm quyền.
-Một reservation chỉ cấp lượng hàng được phép cho đúng đơn.
-Retry không tạo thêm quyền giữ hoặc phân bổ.
-Sự kiện cũ không làm trạng thái terminal trở lại ACTIVE.
+Only ACTIVE may be consumed or released in the base flow.
+One reservation has at most one terminal outcome.
+Consumption, release, and expiration must never collectively produce multiple effects.
+Executed quantity and scope must match the authoritative reservation.
+One reservation allocates only its authorized quantity to the right order.
+Retries do not create extra holds or allocations.
+Stale events never return a terminal state back to ACTIVE.
 ~~~
 
-Mỗi invariant cần áp dụng trên mọi đường ghi: API, worker, job hết hạn, batch và công cụ quản trị.
+Each invariant must apply across every write path: APIs, workers, expiration jobs, batch processes, and admin tools.
 
-### 3.2. Tác động lên tồn kho
+### 3.2. Impact on Inventory Counters
 
-Gọi:
+Let:
 
-- A: lượng khả dụng.
-- H: lượng đang giữ.
-- C: lượng đã phân bổ từ các khoản giữ được sử dụng.
+- `A`: available quantity.
+- `H`: held quantity.
+- `C`: allocated quantity from consumed reservations.
 
-Trong mô hình đóng không có nhập, trả hoặc điều chỉnh ngoài phạm vi:
+In a closed model with no restocks, returns, or out-of-scope adjustments:
 
 ~~~text
 A + H + C = K
 ~~~
 
-Khi giữ 4 đơn vị:
+When holding 4 units:
 
 ~~~text
-A giảm 4
-H tăng 4
+A decreases by 4
+H increases by 4
 ~~~
 
-Khi tiêu thụ reservation:
+When consuming the reservation:
 
 ~~~text
-H giảm 4
-C tăng 4
-A không đổi
+H decreases by 4
+C increases by 4
+A unchanged
 ~~~
 
-Khi giải phóng hoặc xử lý hết hạn:
+When releasing or expiring:
 
 ~~~text
-H giảm 4
-A tăng 4
-C không đổi
+H decreases by 4
+A increases by 4
+C unchanged
 ~~~
 
-Nếu luồng tiêu thụ và luồng hết hạn cùng áp dụng tác động, hệ thống có thể vừa cấp hàng vừa trả 4 đơn vị về khả dụng. Một nhãn trạng thái cuối hợp lệ không đủ nếu các bộ đếm hoặc lệnh phía sau đã bị áp dụng hai lần.
+If both consumption and expiration paths apply their effects, the system could both allocate goods and return 4 units to available stock. A valid-looking final state label is insufficient if downstream counters or commands were applied twice.
 
-## 4. Thiết kế điều kiện đóng đối tượng
+## 4. Designing Conditions for Closing an Object
 
-Đối với mỗi chuyển sang terminal, cần xác định đủ các điều kiện:
+For each transition to a terminal state, specify all conditions clearly:
 
-| Điều kiện | Câu hỏi |
-| --- | --- |
-| Actor | Ai được thực hiện hoặc khởi phát? |
-| Phạm vi | Đúng tenant, khách hàng, SKU và đối tượng liên quan không? |
-| Trạng thái nguồn | Có còn ở trạng thái cho phép không? |
-| Nội dung | Số lượng, số tiền hoặc người nhận có khớp quyết định không? |
-| Thời gian | Quy tắc xét hạn áp dụng ở mốc nào? |
-| Tác động | Những bản ghi, sổ hoặc lệnh nào phải đi cùng? |
-| Cạnh tranh | Điều gì bảo đảm chỉ một chuyển trạng thái thắng? |
-| Gửi lại | Request hoặc message lặp được xử lý thế nào? |
+| Condition | Question |
+|---|---|
+| Actor | Who is authorized to execute or trigger it? |
+| Scope | Do tenant, customer, SKU, and related objects match? |
+| Source state | Is it still in a permitted source state? |
+| Content | Do quantities, amounts, or recipients match the decision? |
+| Time | At what point do expiration rules apply? |
+| Side effects | Which records, ledgers, or commands must accompany it? |
+| Concurrency | What guarantees only one transition wins? |
+| Retries | How are repeated requests or messages handled? |
 
-### 4.1. Thời điểm hết hạn cần có nghĩa rõ ràng
+### 4.1. Expiration Time Must Have Clear Semantics
 
-Trong ví dụ, chính sách cho tiêu thụ nếu thời gian máy chủ kiểm tra dưới cơ chế kiểm soát tranh chấp còn nhỏ hơn `expiresAt`. Tại hoặc sau mốc đó, không tạo tiêu thụ mới.
+In this example, policy permits consumption if the server time checked under concurrency control is strictly less than `expiresAt`. At or after that point, no new consumption is allowed.
 
-Job hết hạn có thể chạy muộn. Việc bản ghi còn ACTIVE không tự chứng minh reservation còn được tiêu thụ. Cần kiểm tra cả thời gian theo chính sách.
+Expiration jobs can run late. A record still showing `ACTIVE` does not prove the reservation is still consumable. Time must also be checked per policy.
 
-Ngược lại, đồng hồ client báo hết hạn không tự làm bộ đếm tồn thay đổi. Giải phóng phải được ghi nhận nhất quán tại nguồn có thẩm quyền.
+Conversely, a client clock reporting expiration does not automatically alter inventory counters. Release must be recorded consistently at the authoritative source.
 
-Không hứa một mốc thời gian có nghĩa “mọi dịch vụ đã cập nhật đồng thời” nếu kiến trúc không thực hiện điều đó. Cần xác định nơi quyết định hiệu lực và cách các bên khác theo dõi.
+Never promise a timestamp means "all services have updated simultaneously" if the architecture does not guarantee that. Specify where validity is decided and how other parties observe it.
 
-### 4.2. Không dùng trạng thái terminal như giá trị đích do caller lựa chọn
+### 4.2. Never Treat Terminal State as a Caller-Chosen Target Value
 
-Một API kiểu:
+An API like:
 
 ~~~json
 {
@@ -199,52 +199,52 @@ Một API kiểu:
 }
 ~~~
 
-không được gán trực tiếp các trường đó vào entity rồi coi thao tác hợp lệ.
+must never assign those fields directly onto an entity and treat the operation as valid.
 
-Nên có command theo ý định, chẳng hạn yêu cầu dùng reservation cho một đơn. Máy chủ tải lượng đã chốt, kiểm tra quan hệ, quyền, thời hạn và trạng thái nguồn.
+Use intent-based commands, such as requesting to consume a reservation for an order. The server loads the locked quantity, checks relationships, permissions, expiration, and source state.
 
-Khách hàng sở hữu reservation không có quyền tự chọn bất kỳ kết quả nào hoặc tự tăng lượng hàng. Quyền sở hữu là một điều kiện, không thay thế các invariant khác.
+The customer owning a reservation does not have authority to pick arbitrary outcomes or increase quantities. Ownership is one precondition; it does not replace other invariants.
 
-## 5. Đóng đối tượng phải nguyên tử với tác động cục bộ
+## 5. Closing an Object Must Be Atomic with Local Effects
 
-Nếu lưu CONSUMED trước rồi tiến trình dừng trước khi phân bổ hàng, reservation có thể trông như đã hoàn tất nhưng tác động còn thiếu.
+If `CONSUMED` is saved first and the process crashes before allocating stock, the reservation appears completed while the effect is missing.
 
-Nếu phân bổ trước rồi dừng trước khi đóng reservation, retry có thể phân bổ lần nữa.
+If stock is allocated first and the process crashes before closing the reservation, retries can allocate again.
 
-Trong mô hình dữ liệu cùng một cơ sở dữ liệu, nên đưa các thay đổi liên quan vào cùng transaction:
+Within a single database model, keep related updates in the same transaction:
 
 ~~~text
-kiểm tra quyền và điều kiện
-  -> giành quyền chuyển ACTIVE sang kết quả cuối
-  -> cập nhật lượng giữ và phân bổ hoặc khả dụng
-  -> lưu bản ghi tác động có tính duy nhất
-  -> ghi outbox nếu cần
+verify permissions and preconditions
+  -> atomically claim transition from ACTIVE to terminal outcome
+  -> update held and allocated or available counters
+  -> persist unique side-effect record
+  -> write outbox if needed
   -> commit
 ~~~
 
-Thứ tự mã cụ thể có thể khác, nhưng không để trạng thái kết thúc và tác động cục bộ commit rời nhau nếu invariant yêu cầu chúng đi cùng.
+Exact code ordering may vary, but never commit terminal state and local effects separately if invariants require them together.
 
-Một annotation transaction chưa tự bảo đảm cạnh tranh. Cần cơ chế như khóa hàng, cập nhật có điều kiện hoặc phiên bản, cùng quy tắc cho mọi đường ghi.
+A transaction annotation alone does not ensure concurrency safety. Use mechanisms such as row locking, conditional updates, or versioning consistently across every write path.
 
-## 6. Kiểm soát cạnh tranh tại điểm kết thúc
+## 6. Controlling Concurrency at the Terminal Boundary
 
-Hai luồng có thể cùng đọc ACTIVE:
+Two threads can read `ACTIVE` simultaneously:
 
 ~~~text
-Luồng A: khách xác nhận dùng reservation.
-Luồng B: job xử lý hết hạn.
+Flow A: customer confirms consuming the reservation.
+Flow B: job processes expiration.
 ~~~
 
-Nếu kiểm tra và cập nhật tách rời, A có thể phân bổ hàng trong khi B trả cùng lượng về khả dụng.
+If checking and updating are separated, A may allocate goods while B returns the same quantity to available stock.
 
-Cần giành quyền thực hiện một chuyển trạng thái cuối. Có thể dùng:
+Only one party may win the right to execute a terminal transition. Options include:
 
-- Khóa bản ghi, đọc lại và kiểm tra điều kiện dưới khóa.
-- Cập nhật có điều kiện trên trạng thái nguồn cùng phiên bản.
-- Optimistic locking và xử lý xung đột bằng cách đánh giá lại.
-- Mô hình transaction khác phù hợp với cơ sở dữ liệu và invariant.
+- Lock the record, reload, and validate preconditions under the lock.
+- Conditional update on source state and version.
+- Optimistic locking, handling conflicts by re-evaluating.
+- Other transactional models fitting the database and invariants.
 
-### 6.1. Mẫu cập nhật có điều kiện
+### 6.1. Conditional Update Pattern
 
 ~~~sql
 UPDATE reservation
@@ -258,31 +258,31 @@ WHERE tenant_id = :tenant_id
   AND version = :expected_version;
 ~~~
 
-Chỉ tiếp tục nếu số hàng cập nhật bằng 1. Các placeholder biểu diễn tham số bind.
+Proceed only if affected rows equal 1. Placeholders represent bound parameters.
 
-Mẫu này minh họa guard trạng thái và phiên bản. Nó chưa tự giải quyết quyền, thời hạn, quan hệ với order hoặc bộ đếm tồn. Những điều kiện đó phải được kiểm tra trong cùng cơ chế nhất quán phù hợp; phần Java dưới đây minh họa kiểm tra dưới khóa.
+This pattern illustrates state and version guards. It does not by itself resolve permissions, expiration, order relationships, or stock counters. Those must be checked under an appropriate consistency mechanism; the Java example below illustrates checking under locks.
 
-Nếu số hàng bằng 0, không được tiếp tục phân bổ hàng rồi coi như cập nhật trạng thái đã thành công. Cần đọc hoặc trả kết quả theo hợp đồng mà không tiết lộ đối tượng ngoài quyền.
+If affected rows equal 0, never proceed to allocate stock or pretend the state update succeeded. Read or return outcomes per contract without leaking unauthorized objects.
 
-### 6.2. Trạng thái cuối không được ghi đè bằng dữ liệu cũ
+### 6.2. Terminal State Must Not Be Overwritten by Stale Data
 
-Một object đã được đọc khi ACTIVE có thể trở nên cũ sau khi transaction khác đóng reservation. Lệnh save không có guard có thể ghi lại ACTIVE cùng các trường cũ.
+An object read while `ACTIVE` becomes stale once another transaction closes the reservation. An unguarded save can write `ACTIVE` along with stale fields back to storage.
 
-Không dùng cơ chế cập nhật toàn bộ entity mà bỏ qua phiên bản hoặc trạng thái có thẩm quyền. Một thao tác chỉ sửa ghi chú cũng không được vô tình ghi đè các trường vòng đời đã thay đổi.
+Avoid full-entity update mechanisms that ignore authoritative version or state. Even an operation updating only notes must not accidentally overwrite changed lifecycle fields.
 
-Cần kiểm tra cả đường ORM, SQL trực tiếp, batch và job. Guard chỉ tồn tại trên một đường không bảo vệ được cả vòng đời.
+Inspect ORMs, direct SQL, batch jobs, and scheduled tasks. Guards present on only one path do not protect the lifecycle.
 
-### 6.3. Khóa đúng đối tượng dùng chung
+### 6.3. Lock the Right Shared Objects
 
-Khóa reservation ngăn hai kết quả cuối trên cùng reservation nếu mọi đường tham gia đúng cơ chế. Nó chưa tự ngăn hai reservation khác nhau vượt tổng tồn hoặc cùng phân bổ quá nhu cầu một order.
+Locking the reservation prevents two terminal outcomes on that same reservation if every path participates properly. It does not by itself stop two distinct reservations from exceeding total inventory or over-allocating beyond one order's demand.
 
-Các ngân sách và quan hệ dùng chung cũng cần primitive nguyên tử hoặc khóa tương ứng. Khi khóa nhiều bản ghi, dùng thứ tự thống nhất và transaction đủ ngắn để giảm tranh chấp.
+Shared budgets and relationships also need atomic primitives or corresponding locks. When locking multiple records, use a consistent lock ordering and keep transactions brief to minimize contention.
 
-Nếu gặp deadlock hoặc xung đột, retry phải tải và đánh giá lại dữ kiện hiện tại. Không dùng lại kết luận ACTIVE đã có trước lỗi.
+On deadlock or conflict, retries must reload and re-evaluate current facts. Never reuse a pre-error `ACTIVE` conclusion.
 
-## 7. Minh họa Java: tiêu thụ reservation và đóng vòng đời
+## 7. Java Illustration: Consuming a Reservation and Closing the Lifecycle
 
-Đoạn mã sau là **mã khung kiến trúc**, chưa phải ứng dụng chạy độc lập. Nó minh họa mô hình dữ liệu liên quan cùng tham gia transaction cục bộ. Các repository, quyền và primitive tồn kho phải được hiện thực đúng hợp đồng.
+The following is **architectural skeleton code**, not a standalone runnable application. It illustrates related data participating together in a local transaction. Repositories, authorization, and inventory primitives must be implemented per contract.
 
 ~~~java
 record ConsumeReservationCommand(
@@ -347,76 +347,76 @@ public AllocationReceipt consumeReservation(
 }
 ~~~
 
-Các hợp đồng bắt buộc:
+Mandatory contracts:
 
-1. Actor và tenant được xác thực, quan hệ với order cùng reservation được kiểm chứng. Không tin chủ sở hữu hoặc số lượng do client tự khai.
-2. Hai repository thực sự bảo vệ bản ghi trong transaction. Các luồng khác dùng thứ tự khóa tương thích; không có một đường ghi bỏ qua guard.
-3. Kiểm tra quyền trước replay bảo vệ việc đọc kết quả. Nó không được trộn với điều kiện trạng thái chỉ dành cho thực thi mới, vì lần đầu đã chuyển trạng thái hợp lệ.
-4. `claimOrReplay` có phạm vi, fingerprint và ràng buộc duy nhất, xử lý cùng khóa khác nội dung cũng như request cạnh tranh. Transaction bị hủy phải được kết thúc trước khi đọc lại hoặc retry.
-5. Thời gian được lấy sau khi đã kiểm soát tranh chấp trên reservation, rồi áp dụng quy tắc hiệu lực của ví dụ.
-6. `requireCanAcceptReservation` kiểm tra đúng SKU, nhu cầu, phạm vi và trạng thái order. Việc caller sở hữu cả hai đối tượng không đủ chứng minh chúng ghép được với nhau.
-7. `createUniqueForReservation` ngăn một reservation tạo thêm allocation ngoài chính sách. Unique constraint là một lớp bảo vệ tại dữ liệu, không chỉ kiểm tra tồn tại trong Java.
-8. `consumeHeldOrThrow` cập nhật các bộ đếm theo cơ chế nhất quán trên dữ liệu dùng chung, không chỉ sửa một object trong bộ nhớ.
-9. Allocation, các bộ đếm, trạng thái kết thúc, order, outbox và kết quả idempotency cùng commit hoặc rollback.
-10. Nếu reservation đã terminal và đây là một request mới, luồng minh họa từ chối tạo tác động mới. API có thể cung cấp cách đọc kết quả hiện tại hoặc một hợp đồng trả lại kết quả tương đương nếu được thiết kế rõ.
+1. Actor and tenant are authenticated; relationships to both order and reservation are verified. Never trust client-supplied owners or quantities.
+2. Both repositories genuinely protect records inside the transaction. Other flows use compatible lock ordering; no write path bypasses guards.
+3. Permission checks before replay protect reading the outcome. They must not be conflated with state preconditions meant only for fresh execution, because the first execution validly transitioned the state.
+4. `claimOrReplay` enforces scope, fingerprint, and uniqueness constraints, handling key-reuse with different payloads as well as concurrent requests. Aborted transactions must complete rollback before rereading or retrying.
+5. Current time is captured after concurrency control on the reservation, then applied per the example's validity rule.
+6. `requireCanAcceptReservation` checks matching SKU, demand, scope, and order state. Owning both objects does not prove the caller may pair them.
+7. `createUniqueForReservation` prevents one reservation from producing extra allocations outside policy. A unique constraint provides data-layer protection, not merely a Java existence check.
+8. `consumeHeldOrThrow` updates counters consistently on shared storage, not just an in-memory object.
+9. Allocation, counters, terminal state, order, outbox, and idempotency result commit or roll back together.
+10. If the reservation is already terminal and this is a fresh request, the example flow refuses to create a new effect. APIs may offer reading the current result or an equivalent idempotent contract if explicitly designed.
 
-Không gọi nhà cung cấp hoặc kho bên ngoài trong đoạn mã rồi giả định rollback cục bộ sẽ thu hồi được tác động đó. Nếu phân bổ còn cần tác vụ ngoài, dùng định danh ổn định và một quy trình điều phối có trạng thái riêng.
+Never call external providers or external warehouses inside this transaction assuming local rollback will undo external effects. If allocation requires external calls, use stable identifiers and an orchestration process with its own states.
 
-`CONSUMED` xác nhận vòng đời giữ hàng đã được dùng để tạo allocation. Nó không tự xác nhận thanh toán hay giao hàng hoàn tất.
+`CONSUMED` confirms the reservation lifecycle was used to create an allocation. It does not by itself confirm payment or completed delivery.
 
-## 8. Idempotency khi đối tượng đã terminal
+## 8. Idempotency Once an Object Is Terminal
 
-Một request lặp có thể tới sau khi trạng thái đã đổi. Hệ thống cần phân biệt đọc lại kết quả với tạo chuyển trạng thái mới.
+Repeated requests can arrive after state has changed. The system must distinguish re-reading an existing outcome from creating a new transition.
 
-| Tình huống | Cách xử lý có thể chấp nhận theo hợp đồng | Điều không được làm |
-| --- | --- | --- |
-| Cùng khóa, cùng nội dung sau CONSUMED | Trả kết quả đã lưu sau kiểm tra quyền | Phân bổ hoặc giảm lượng giữ lần nữa |
-| Cùng khóa, khác order | Báo xung đột | Dùng kết quả cũ như quyền cấp cho order mới |
-| Khóa mới cho reservation đã CONSUMED | Trả kết quả hiện tại hoặc từ chối tác động mới | Tạo allocation thứ hai |
-| Tiêu thụ reservation EXPIRED | Từ chối hoặc yêu cầu tạo lần giữ mới | Chuyển lại ACTIVE rồi tiếp tục |
-| Giải phóng lại RELEASED | Trả trạng thái ổn định hoặc báo không còn hành động theo hợp đồng | Cộng khả dụng lần nữa |
-| Message cũ yêu cầu ACTIVE | Bỏ cập nhật không hợp lệ và ghi nhận phù hợp | Làm sống lại quyền đã kết thúc |
-| Cần hoàn tác allocation | Mở nghiệp vụ điều chỉnh có thẩm quyền | Tự đổi CONSUMED về ACTIVE |
+| Scenario | Acceptable Contract Handling | What Not to Do |
+|---|---|---|
+| Same key, same payload after `CONSUMED` | Return stored result after permission check | Re-allocate or decrement held stock again |
+| Same key, different order | Report conflict | Use old result as authorization for new order |
+| New key for already `CONSUMED` reservation | Return current outcome or reject new effect | Create a second allocation |
+| Consuming `EXPIRED` reservation | Reject or require creating a new reservation | Flip back to `ACTIVE` and proceed |
+| Re-releasing `RELEASED` | Return stable state or report no-op per contract | Increment available stock again |
+| Stale message requests `ACTIVE` | Ignore invalid update and log appropriately | Revive terminated privilege |
+| Need to reverse allocation | Open authorized adjustment operation | Manually change `CONSUMED` back to `ACTIVE` |
 
-Idempotency không nhất thiết yêu cầu mọi request khác nhau đều trả cùng mã HTTP. Nó yêu cầu tác động nghiệp vụ không bị nhân lên ngoài hợp đồng khi gửi lại cùng ý định.
+Idempotency does not require every distinct request to return the same HTTP status code. It requires business effects not to multiply beyond the contract when the same intent is resent.
 
-Tính duy nhất theo reservation hoặc quyết định bảo vệ trước việc đổi khóa. State machine bảo vệ tính hợp lệ của hành động. Hai cơ chế bổ sung cho nhau.
+Uniqueness per reservation or decision defends against rotating keys. The state machine defends action validity. Both mechanisms complement each other.
 
-### 8.1. Hết hạn cache không mở lại quyền đã dùng
+### 8.1. Cache Expiration Does Not Reopen Used Rights
 
-Nếu idempotency key chỉ được lưu một thời gian, ràng buộc miền và dấu vết kết thúc vẫn phải ngăn dùng lại reservation sau đó.
+If idempotency keys are retained only for a limited window, domain constraints and terminal records must still block reusing the reservation afterward.
 
-Không để việc cache bị xóa hoặc tiến trình khởi động lại trở thành điều kiện tạo một allocation mới từ cùng quyền cũ.
+Never allow cache eviction or process restarts to enable creating a new allocation from an old right.
 
-Không dùng lại định danh reservation cũ cho một lần giữ mới. Một lần giữ mới có điều kiện hiện tại, ngân sách hiện tại và lịch sử riêng.
+Never reuse an old reservation identifier for a new hold. A new hold has current conditions, current inventory budget, and its own history.
 
-### 8.2. Một kết quả terminal không phải quyền đọc công khai
+### 8.2. Terminal Results Are Not Public Read Privileges
 
-Người biết reservationId hoặc khóa request không mặc nhiên có quyền xem order, chủ sở hữu hoặc kết quả allocation. Kiểm tra tenant và quan hệ vẫn cần khi trả replay hoặc truy vấn trạng thái.
+Knowing a `reservationId` or request key does not automatically grant permission to read the order, owner, or allocation outcome. Tenant and relationship checks still apply on replays or status queries.
 
-Nếu quyền đọc đã bị thu hồi theo chính sách, có thể không trả dữ liệu cho caller hiện tại. Điều đó không làm tác động đã commit bị thực hiện lại hoặc tự đảo ngược.
+If read access is revoked per policy, data may be withheld from the current caller. That does not re-execute or automatically reverse committed effects.
 
-## 9. Sự kiện muộn và kết quả chưa rõ
+## 9. Late Events and Unknown Outcomes
 
-### 9.1. Bỏ qua sự kiện cũ cần dựa trên ngữ nghĩa
+### 9.1. Ignoring Stale Events Must Be Based on Semantics
 
-Một consumer nhận sự kiện ACTIVE phiên bản 7 sau khi đã áp dụng EXPIRED phiên bản 8 không được làm bản sao quay về ACTIVE.
+A consumer receiving an `ACTIVE` version 7 event after having applied `EXPIRED` version 8 must not revert the projection back to `ACTIVE`.
 
-Cần so phạm vi đối tượng, nguồn và phiên bản hoặc quy tắc thứ tự được định nghĩa. Thời điểm message tới không chứng minh đó là dữ kiện mới nhất.
+Compare object scope, origin, and versions or defined ordering rules. Message arrival time does not prove an event is the newest fact.
 
-Nếu sự kiện là lệnh tạo tác động chứ không chỉ cập nhật projection, còn cần tính duy nhất và guard tại nơi thực thi. Projection đúng trạng thái không tự ngăn một worker gửi lệnh trùng.
+If an event triggers side effects rather than only updating projections, uniqueness and execution guards are still needed at the execution point. A projection showing the right state does not by itself stop a worker from sending duplicate commands.
 
-### 9.2. Không bỏ qua một sự kiện thực tế quan trọng chỉ vì có chữ terminal
+### 9.2. Never Ignore Significant Real-World Events Just Because of a "Terminal" Label
 
-Giả sử một lệnh hoàn bị đánh dấu thất bại nhưng sau đó nhà cung cấp xác nhận đã chuyển tiền. Không được đơn giản bỏ thông báo thành công rồi giữ một sổ sai.
+Suppose a refund command was marked failed, yet the provider later confirms funds were transferred. Do not simply discard the success notification and keep an inaccurate ledger.
 
-Cần xác minh sự kiện và giải quyết mâu thuẫn: trạng thái thất bại trước đó có thật sự đủ điều kiện cuối cùng hay đã được chốt sai? Việc sửa sai phải có lịch sử, đối soát và thẩm quyền phù hợp.
+Verify the event and resolve the discrepancy: did the prior failure genuinely meet final criteria, or was it closed erroneously? Corrections require history, reconciliation, and proper authority.
 
-Một sự kiện đảo giao dịch sau thành công cũng có thể là nghiệp vụ mới cần ghi nhận, không phải một message cũ để bỏ qua. Tùy mô hình, nó thuộc vòng đời liên quan hoặc chứng minh trạng thái được gọi là terminal đã được định nghĩa quá rộng.
+A transaction reversal arriving after success may also be a new business event to record, not a stale message to ignore. Depending on the model, it belongs to a related lifecycle or proves the "terminal" state was defined too broadly.
 
-### 9.3. Timeout không phải trạng thái thất bại cuối cùng
+### 9.3. Timeouts Are Not Final Failure States
 
-Các trạng thái như sau thường cần tiếp tục được xử lý:
+States such as the following typically require continued handling:
 
 ~~~text
 PENDING_EXTERNAL_RESULT
@@ -424,174 +424,174 @@ PENDING_RECONCILIATION
 OUTCOME_UNKNOWN
 ~~~
 
-Tên cụ thể tùy hệ thống. Ý nghĩa là chưa có bằng chứng đủ để chốt thành công hoặc thất bại.
+Exact names depend on the system. The meaning is insufficient evidence to finalize success or failure.
 
-Nếu đánh dấu FAILED ngay khi timeout rồi giải phóng ngân sách, một retry có thể tạo tác động thứ hai trong khi lần đầu đã thành công. Cần giữ mã lệnh ổn định, bảo toàn khoản giữ liên quan và truy vấn hoặc đối soát theo hợp đồng.
+If marked `FAILED` immediately on timeout and budget is released, a retry may trigger a second side effect while the first actually succeeded. Keep stable command identifiers, preserve related holds, and query or reconcile per contract.
 
-Một trạng thái cuối phải dựa trên điều kiện nghiệp vụ đã được xác định, không chỉ dựa trên việc số lần retry nội bộ đã hết.
+A terminal state must rest on defined business conditions, not merely exhausting internal retry counts.
 
-### 9.4. Job hết hạn không được tin snapshot cũ
+### 9.4. Expiration Jobs Must Not Trust Stale Snapshots
 
-Nếu sản phẩm cho phép gia hạn khi ACTIVE, job có thể đã chụp expiresAt cũ trước khi một lần gia hạn hợp lệ hoàn tất.
+If the product allows extending an `ACTIVE` reservation, a job may have snapshotted an older `expiresAt` before a valid extension completed.
 
-Job phải kiểm tra lại trạng thái, thời hạn và phiên bản có thẩm quyền dưới cơ chế nhất quán. Không cập nhật EXPIRED chỉ vì một danh sách cũ nói rằng đối tượng đã đến hạn.
+The job must re-check authoritative state, deadline, and version under consistency controls. Never mark `EXPIRED` purely because a stale list indicated the object was due.
 
-Mọi việc gia hạn cũng phải có chính sách, hạn mức và guard riêng. Không cho gia hạn một reservation đã terminal như cách phục hồi quyền cũ.
+Any extension must also have its own policy, limits, and guards. Never permit extending a terminal reservation as a way to resurrect expired rights.
 
-## 10. Bù trừ và mở quy trình mới không phải làm sống lại lịch sử
+## 10. Compensation and Starting New Flows Instead of Reviving History
 
-Trạng thái terminal không loại bỏ nhu cầu kinh doanh thay đổi kết quả. Nó buộc thay đổi đó phải có mô hình và quyền riêng.
+Terminal states do not remove the business need to alter outcomes. They require those changes to have their own model and authority.
 
-### 10.1. Hủy đơn sau khi reservation đã được dùng
+### 10.1. Cancelling an Order After Reservation Consumption
 
-Nếu order bị hủy sau khi tạo allocation, không nên đổi reservation từ CONSUMED về ACTIVE. Cách đó có thể:
+If an order is cancelled after creating an allocation, do not revert the reservation from `CONSUMED` to `ACTIVE`. Doing so could:
 
-- Làm cùng reservation tiêu thụ lần nữa.
-- Mất dấu allocation đã từng được tạo.
-- Gây lệch bộ đếm và các sự kiện đã phát.
-- Cho phép dùng lại thời hạn hoặc điều kiện cũ.
+- Cause the same reservation to be consumed again.
+- Erase traces of the allocation that once existed.
+- Desynchronize counters and emitted events.
+- Allow reusing old deadlines or conditions.
 
-Thay vào đó, có thể tạo một thao tác giải phóng hoặc điều chỉnh allocation, tham chiếu allocation gốc, với điều kiện và tính duy nhất phù hợp.
+Instead, create an allocation release or adjustment operation referencing the original allocation, with appropriate preconditions and uniqueness.
 
-Chỉ đưa hàng về khả dụng khi có đủ căn cứ theo quy trình. Hàng đã bàn giao vật lý không tự trở lại kho chỉ vì trạng thái đơn đổi.
+Only return stock to available when process evidence supports it. Physically dispatched goods do not automatically return to the warehouse simply because order state changed.
 
-Nếu mở rộng mô hình để có lượng trả lại khả dụng, phải mở rộng cả sổ và invariant. Ví dụ, khi C là tổng lượng đã phân bổ trong lịch sử và R là tổng lượng được khôi phục hợp lệ:
+If extending the model to return quantity to available, extend the ledger and invariants too. For example, where `C` is total historical allocated quantity and `R` is total validly restored quantity:
 
 ~~~text
 A + H + C - R = K
 ~~~
 
-Đây chỉ là một mô hình mở rộng minh họa khi không có nguồn nhập hoặc điều chỉnh khác. R cần chứng từ và giới hạn để không khôi phục cùng allocation nhiều lần. Không sửa công thức trong test mà bỏ cơ chế bảo vệ thực tế.
+This is only one illustrative extension when no other stock-in or adjustment sources exist. `R` requires documentation and bounds so the same allocation cannot be restored multiple times. Never tweak formulas in tests while omitting actual protections.
 
-### 10.2. Thử lại sau một lần thực thi thất bại cuối cùng
+### 10.2. Retrying After a Confirmed Final Failure
 
-Nếu nghiệp vụ cho phép một attempt mới sau thất bại cuối cùng đã xác minh, attempt cũ vẫn giữ kết quả cũ. Attempt mới có định danh, điều kiện và liên kết rõ ràng với ý định chung.
+If the business permits a new attempt after a verified final failure, the old attempt keeps its old result. The new attempt receives a distinct identity, preconditions, and clear link to the overall intent.
 
-Không được tạo thêm quyền lợi chỉ vì có attempt mới. Các giới hạn tổng, số tiền đã thành công và phần đang chờ vẫn phải được bảo vệ.
+Never create extra entitlements merely because a new attempt exists. Aggregate caps, already-succeeded amounts, and pending portions must remain protected.
 
-Đặc biệt, chưa rõ kết quả không đủ để coi attempt cũ đã thất bại cuối cùng rồi tạo lệnh mới. Đây là khác biệt quan trọng giữa retry kỹ thuật của cùng lệnh và một lần thực hiện nghiệp vụ mới được cho phép.
+In particular, an unknown outcome is insufficient to declare an old attempt finally failed and spawn a new command. This is a crucial distinction between technical retry of the same command and a newly authorized business attempt.
 
-### 10.3. Nếu sản phẩm thật sự cho mở lại cùng đối tượng
+### 10.3. If the Product Genuinely Permits Reopening the Same Object
 
-Có những quy trình cho mở lại một hồ sơ đã đóng. Khi đó cần mô hình hóa chuyển trạng thái, actor, điều kiện và phiên bản rõ ràng.
+Some workflows allow reopening a closed case. In that case, model transitions, actors, preconditions, and versions explicitly.
 
-Trong phạm vi vòng đời bao gồm thao tác mở lại, CLOSED không phải terminal theo nghĩa không còn chuyển thông thường. Có thể tách từng lần xử lý thành một vòng đời con có kết quả cuối riêng.
+Within the lifecycle that includes reopening, `CLOSED` is not terminal in the sense of having no normal outbound transitions. Each processing round can be separated into a sub-lifecycle with its own terminal outcome.
 
-Không nên vừa tuyên bố trạng thái là bất biến kết thúc, vừa để một API `reopen=true` bỏ mọi guard. Tên gọi và hợp đồng cần nhất quán.
+Never claim a state is an immutable endpoint while leaving a `reopen=true` API that skips every guard. Naming and contracts must stay consistent.
 
-### 10.4. Sửa một kết quả đã bị chốt sai
+### 10.4. Correcting an Erroneously Finalized Outcome
 
-Một lỗi có thể khiến dữ liệu terminal không phản ánh sự thật. Cần điều tra, đối soát và sửa theo quy trình có quyền, có lý do và lịch sử trước–sau.
+A bug may cause terminal data not to reflect reality. Investigate, reconcile, and correct through an authorized process with reason codes and before–after history.
 
-Giữ lịch sử không đồng nghĩa giữ một số dư hoặc trạng thái thực tế sai mãi. Mục tiêu là không che việc đã xảy ra và không tạo tác động mới ngoài quyền trong quá trình sửa.
+Preserving history does not mean keeping an incorrect balance or factual state forever. The goal is never hiding what happened while avoiding unauthorized new effects during correction.
 
-## 11. Lưu trữ, xóa và khôi phục không được tái cấp quyền
+## 11. Archival, Deletion, and Restoration Must Not Re-Grant Authority
 
-Một reservation đã terminal có thể được lưu trữ hoặc giảm dữ liệu theo chính sách. Nhưng việc thiếu bản ghi không được tự biến thành quyền thực hiện lại.
+A terminal reservation may be archived or data-minimized per policy. However, absence of a record must never turn into permission to execute again.
 
-### 11.1. Xác định bằng chứng tối thiểu cần giữ
+### 11.1. Identify Minimum Evidence to Retain
 
-Tùy mô hình, có thể cần:
+Depending on the model, you may need:
 
-- Định danh reservation và phạm vi tenant.
-- Kết quả cuối, phiên bản và tham chiếu tác động.
-- Tính duy nhất của allocation hoặc ý định đã dùng.
-- Bằng chứng cần thiết để xử lý retry và đối soát.
-- Liên kết với thao tác điều chỉnh nếu có.
+- Reservation identifier and tenant scope.
+- Terminal outcome, version, and effect reference.
+- Uniqueness key of consumed allocation or intent.
+- Evidence needed to handle retries and reconciliation.
+- Link to any adjustment operation.
 
-Không mặc nhiên giữ mọi dữ liệu cá nhân vô hạn. Cần chính sách lưu và cách bảo toàn thuộc tính chống tái sử dụng bằng dữ kiện tối thiểu phù hợp.
+Do not retain all personal data indefinitely by default. Combine retention policies with preserving anti-reuse properties using minimal appropriate facts.
 
-Nếu dùng dấu vết tối thiểu hoặc tombstone để ghi nhận đối tượng đã kết thúc, nó cũng cần được bảo vệ và tham gia hợp đồng tạo hoặc thực thi. Một bảng tombstone không được caller kiểm tra sẽ không tự ngăn gì.
+If minimal markers or tombstones record closed objects, they must also be protected and consulted by creation or execution contracts. A tombstone table that callers never check prevents nothing.
 
-### 11.2. Không để đồng bộ ngược làm sống lại
+### 11.2. Do Not Let Reverse Sync Revive Closed State
 
-Các nguồn có thể chứa bản cũ:
+Sources that may hold stale copies:
 
-- Cache.
-- Search index.
-- File import.
-- Message tồn đọng.
-- Backup.
-- Công cụ đồng bộ hai chiều.
+- Caches.
+- Search indexes.
+- Import files.
+- Backlogged messages.
+- Backups.
+- Bidirectional sync tools.
 
-Nguồn có thẩm quyền cần giữ quy tắc phiên bản và chuyển trạng thái. Một file import chứa ACTIVE không được ghi đè terminal chỉ vì nó được chạy sau.
+The authoritative source must enforce versioning and transition rules. An import file containing `ACTIVE` must not overwrite a terminal state merely because it ran later.
 
-Sau restore, cần khôi phục những quyết định và tác động đã có hiệu lực sau thời điểm backup theo kế hoạch phục hồi. Không chạy worker tạo tác động mới từ dữ liệu cũ trong khi lệnh bên ngoài có thể đã hoàn tất.
+After a backup restore, restore decisions and effects that took effect after the backup point per recovery plans. Do not let workers execute new effects from stale records when external commands may already have completed.
 
-### 11.3. Không coi xóa cờ kết thúc là một thao tác bảo trì vô hại
+### 11.3. Never Treat Clearing Terminal Flags as Harmless Maintenance
 
-Các trường như `closedAt`, `consumedBy` hoặc `terminalVersion` có thể là bằng chứng của tác động. Một công cụ “làm sạch dữ liệu” xóa chúng có thể phá idempotency hoặc truy nguyên.
+Fields like `closedAt`, `consumedBy`, or `terminalVersion` can serve as proof of side effects. A "data cleanup" tool clearing them can break idempotency or traceability.
 
-Cần phân biệt sửa metadata không ảnh hưởng nghĩa với xóa điều kiện bảo vệ. Quyền quản trị và direct SQL vẫn phải nằm trong mô hình tin cậy, không phải ngoại lệ mặc định cho vòng đời.
+Distinguish editing metadata that does not alter meaning from erasing protective conditions. Admin permissions and direct SQL remain inside the trust model, not automatic exemptions from lifecycle rules.
 
-## 12. Kiểm thử trạng thái kết thúc
+## 12. Testing Terminal States
 
-Bắt đầu từ state machine và kiểm tra cả chuyển được phép lẫn chuyển bị cấm.
+Start from the state machine and test both permitted and forbidden transitions.
 
-| Tình huống | Thao tác trong môi trường kiểm thử | Điều cần chứng minh |
-| --- | --- | --- |
-| Kết thúc hợp lệ | Tiêu thụ reservation ACTIVE đủ điều kiện | Có đúng allocation, trạng thái và bộ đếm |
-| Tiêu thụ sau hết hạn | Dùng ACTIVE nhưng thời gian đã qua mốc | Không tạo phân bổ mới trái chính sách |
-| Tiêu thụ EXPIRED | Gọi API sau khi job đã đóng | Không đổi lại ACTIVE hoặc phân bổ |
-| Giải phóng CONSUMED | Gọi hủy khoản giữ đã dùng | Không trả khả dụng bằng đường cũ |
-| Retry cùng request | Mất phản hồi sau commit rồi gửi lại | Cùng kết quả, không lặp tác động |
-| Khóa mới | Dùng khóa khác cho reservation đã kết thúc | Không tạo quyền lợi mới |
-| Cùng khóa khác order | Phát lại khóa với đối tượng đích khác | Xử lý xung đột và không dùng nhầm allocation |
-| Xác nhận và hết hạn cạnh tranh | Hai transaction cùng chạm reservation | Chỉ một kết quả cuối và một loại tác động thắng |
-| Entity cũ | Đọc ACTIVE, transaction khác đóng, rồi save bản cũ | Không ghi đè trạng thái terminal |
-| Sửa metadata | Cập nhật ghi chú sau terminal | Không sửa lượng, chủ thể hoặc kết quả đã chốt |
-| Message lệch thứ tự | Áp dụng terminal rồi nhận ACTIVE cũ | Không làm sống lại bản sao hoặc tác động |
-| Job dùng hạn cũ | Gia hạn hợp lệ rồi cho job cũ chạy | Job đánh giá đúng dữ kiện hiện hành |
-| Lỗi giữa transaction | Gây lỗi giữa trạng thái và bộ đếm hoặc outbox | Không commit kết quả cục bộ dở dang |
-| Tác động ngoài chưa rõ | Bên ngoài thực hiện nhưng phản hồi mất | Không chốt thất bại và cấp lại quyền sai |
-| Bù trừ | Hủy allocation theo quy trình mới | Giữ lịch sử reservation, không khôi phục cùng quyền cũ |
-| Import hoặc restore | Nạp dữ liệu cũ có ACTIVE | Không tái thực thi tác động đã hoàn tất |
-| Sai actor hoặc tenant | Dùng ID terminal của chủ thể khác | Không đọc kết quả hoặc tạo sửa đổi trái quyền |
+| Scenario | Action in Test Environment | What to Prove |
+|---|---|---|
+| Valid termination | Consume eligible `ACTIVE` reservation | Exact allocation, state, and counters |
+| Consume after expiration | Use `ACTIVE` past deadline | No new allocation created against policy |
+| Consume `EXPIRED` | Call API after job closed it | Never reverts to `ACTIVE` or allocates |
+| Release `CONSUMED` | Call cancel on used hold | Does not return stock to available via old path |
+| Retry same request | Lose response after commit, then resend | Same outcome, no duplicate side effect |
+| New key | Use a different key on closed reservation | No new entitlement created |
+| Same key, different order | Replay key against another target object | Conflict handled; allocation not misapplied |
+| Concurrent consume and expire | Two transactions touch same reservation | Exactly one final outcome and one effect type wins |
+| Stale entity | Read `ACTIVE`, another tx closes it, save stale copy | Terminal state is not overwritten |
+| Edit metadata | Update notes post-terminal | Does not alter quantity, subject, or finalized outcome |
+| Out-of-order message | Apply terminal then receive old `ACTIVE` | Does not revive projection or side effects |
+| Job uses stale deadline | Validly extend, then run stale job | Job evaluates against current facts |
+| Mid-transaction failure | Fault between state and counters or outbox | No partial local result commits |
+| Unknown external effect | External executes, response lost | Does not finalize failure and mis-regrant rights |
+| Compensation | Cancel allocation via new flow | Preserves reservation history; does not restore old right |
+| Import or restore | Load old data containing `ACTIVE` | Does not re-execute completed side effects |
+| Wrong actor or tenant | Use terminal ID belonging to another subject | Neither reads outcome nor mutates illegally |
 
-### 12.1. Kiểm tra hơn một cột trạng thái
+### 12.1. Inspect More Than One Status Column
 
-Sau mỗi kịch bản, cần xem:
+After each scenario, check:
 
-- Reservation đang ở trạng thái nào và version nào?
-- Có bao nhiêu allocation và chúng thuộc order nào?
-- A, H và C hoặc mô hình điều chỉnh có khớp không?
-- Có bao nhiêu outbox và tác động phía sau?
-- Quyền và danh tính thực của actor có được giữ đúng không?
-- Có dấu vết chuyển trạng thái bị từ chối hoặc xử lý lại phù hợp không?
+- What state and version is the reservation in?
+- How many allocations exist and which orders do they belong to?
+- Do `A`, `H`, and `C` (or adjustment model) balance?
+- How many outbox entries and downstream side effects occurred?
+- Were actor permissions and true identity preserved?
+- Is there an appropriate trace of rejected or re-processed transitions?
 
-Một hệ thống có thể kết thúc ở CONSUMED nhưng đã trả tồn về khả dụng trước đó. Chỉ kiểm tra `state == CONSUMED` sẽ bỏ sót lỗi này.
+A system can end in `CONSUMED` yet have previously returned inventory to available stock. Checking only `state == CONSUMED` misses this bug.
 
-### 12.2. Kiểm thử cạnh tranh và thời gian
+### 12.2. Testing Concurrency and Time
 
-Dùng request hoặc session dữ liệu độc lập và cơ chế đồng bộ để tạo cạnh tranh thực sự. Hai request tuần tự không chứng minh được guard khi chạy song song.
+Use independent requests or database sessions with synchronization primitives to force true contention. Two sequential requests do not prove guards hold under concurrency.
 
-Nếu dùng barrier, không đặt nó ở nơi luồng thứ nhất đã giữ khóa khiến luồng thứ hai không thể tới barrier. Test có thể tự tạo deadlock ngoài kịch bản muốn kiểm tra.
+If using barriers, never place a barrier where the first thread already holds a lock blocking the second thread from reaching the barrier. The test itself can deadlock outside the scenario under test.
 
-Dùng đồng hồ kiểm soát cho mốc hết hạn, đồng thời xác định thời điểm kiểm tra có thẩm quyền. Tránh chỉ sleep rồi hy vọng job đã hoàn tất.
+Use a controllable clock for deadlines while establishing authoritative check timestamps. Avoid sleeping and hoping a job finished.
 
-Đọc snapshot nhất quán hoặc quan sát tại mốc hệ thống đã ổn định có kiểm soát. Ghép A từ trước chuyển trạng thái với H từ sau chuyển trạng thái có thể tạo lỗi giả.
+Read consistent snapshots or observe at controlled settled points. Mixing `A` from before a transition with `H` from after it produces false failures.
 
-### 12.3. Sinh chuỗi thao tác
+### 12.3. Generating Operation Sequences
 
-Có thể sinh các chuỗi:
+You can generate sequences such as:
 
 ~~~text
-giữ
-  -> gia hạn nếu được phép
-  -> tiêu thụ hoặc giải phóng
+reserve
+  -> extend if permitted
+  -> consume or release
   -> retry
-  -> phát message cũ
-  -> chạy job hết hạn
-  -> thử cập nhật entity cũ
+  -> replay old message
+  -> run expiration job
+  -> attempt stale entity save
 ~~~
 
-Sau mỗi commit, kiểm tra không có chuyển từ terminal về trạng thái có quyền sử dụng trong mô hình cơ sở, không có allocation trùng và các tổng còn đúng.
+After every commit, verify there is no transition from terminal back to an actionable state in the base model, no duplicate allocations, and that totals still hold.
 
-Lưu seed, chuỗi thao tác và dữ kiện quan sát khi có counterexample. Một lần chạy qua chỉ cung cấp bằng chứng cho các lịch đã quan sát; cần kết hợp kiểm tra cơ chế dữ liệu và những đường ghi liên quan.
+Save seeds, operation sequences, and observed facts whenever a counterexample occurs. Passing runs provide evidence only for observed histories; combine with testing database mechanisms and all related write paths.
 
-## 13. Quan sát vận hành và đối soát
+## 13. Operational Observability and Reconciliation
 
-Dấu vết nên nối được:
+Traces should link:
 
 ~~~text
 reservationId
@@ -602,87 +602,87 @@ reservationId
   -> downstreamExecutionId
 ~~~
 
-Ghi actor, tenant, trạng thái trước–sau, lý do và thời điểm máy chủ cần thiết. Không đưa credential hoặc dữ liệu cá nhân không cần thiết vào log.
+Log actor, tenant, before–after state, reason, and required server timestamps. Never place credentials or unnecessary personal data in logs.
 
-Các dấu hiệu cần điều tra:
+Signals warranting investigation:
 
-- Một reservation có nhiều allocation ngoài chính sách.
-- Tác động cấp hàng không có chuyển trạng thái hợp lệ.
-- ACTIVE xuất hiện sau khi cùng reservation đã terminal.
-- Bộ đếm giữ hoặc khả dụng không khớp chi tiết.
-- Nhiều lần ép chuyển trạng thái qua công cụ quản trị.
-- Đối tượng được đóng dù lệnh ngoài chưa rõ kết quả.
-- Sự kiện đến muộn làm consumer quay lùi version.
+- One reservation having more allocations than policy allows.
+- Stock allocation effects without valid state transitions.
+- `ACTIVE` appearing after the same reservation already reached terminal.
+- Held or available counters diverging from detail records.
+- Frequent forced state transitions via admin tools.
+- Objects closed while external commands have unknown outcomes.
+- Late events causing consumers to roll back versions.
 
-Không tự sửa trạng thái hàng loạt để làm hết cảnh báo. Cần tìm nguyên nhân, xác minh tác động thật và dùng quy trình điều chỉnh có thẩm quyền.
+Never bulk-patch states simply to silence alerts. Find root cause, verify actual impact, and use an authoritative adjustment process.
 
-Đối soát hỗ trợ phát hiện và phục hồi. Nó không thay thế guard nguyên tử ở điểm kết thúc hoặc unique constraint tại nơi tạo quyền lợi.
+Reconciliation supports detection and recovery. It does not replace atomic guards at closure points or unique constraints where entitlements are created.
 
-## 14. Hồ sơ thiết kế cho một trạng thái terminal
+## 14. Design Profile for a Terminal State
 
-Với mỗi trạng thái được gọi là terminal, nên trả lời ngắn gọn:
+For every state called terminal, concisely answer:
 
-| Nội dung | Câu hỏi cần ghi rõ |
-| --- | --- |
-| Phạm vi vòng đời | Đối tượng hoặc lần xử lý nào đã kết thúc? |
-| Ý nghĩa | Quyền nào đã được dùng, giải phóng hoặc chấm dứt? |
-| Bằng chứng | Dữ kiện nào đủ để chốt kết quả? |
-| Chuyển vào | Actor và điều kiện nào được phép đóng? |
-| Tác động đi cùng | Bản ghi, sổ và outbox nào phải nhất quán? |
-| Gửi lại | Cùng khóa, khóa mới và message trùng được xử lý ra sao? |
-| Sự kiện muộn | Cái gì bị bỏ qua, cái gì cần đối soát hoặc quy trình mới? |
-| Sửa dữ liệu | Trường nào được bổ sung mà không đổi nghĩa kết quả? |
-| Bù trừ | Nếu cần thay đổi hậu quả, quy trình mới nào được dùng? |
-| Lưu trữ | Bằng chứng tối thiểu nào cần giữ để không tái cấp quyền? |
-| Kiểm thử | Những race, lỗi và đường ghi nào phải được kiểm tra? |
+| Item | Question to Document |
+|---|---|
+| Lifecycle scope | Which object or processing attempt has ended? |
+| Meaning | Which rights were consumed, released, or terminated? |
+| Evidence | Which facts suffice to finalize the outcome? |
+| Entry | Which actors and preconditions may close it? |
+| Coupled effects | Which records, ledgers, and outbox items must stay consistent? |
+| Retries | How are same-key, new-key, and duplicate messages handled? |
+| Late events | What is ignored, and what needs reconciliation or a new workflow? |
+| Data edits | Which fields may be appended without changing outcome meaning? |
+| Compensation | If consequences must change, what new workflow is used? |
+| Retention | What minimum evidence must be kept to block re-granting rights? |
+| Testing | Which races, faults, and write paths must be verified? |
 
-Một tài liệu như vậy giúp phát hiện sớm các trạng thái chỉ có tên “hoàn tất” nhưng chưa có điều kiện đủ để coi là kết thúc.
+Such a profile quickly exposes states named "completed" that lack sufficient conditions to truly be considered terminal.
 
-## 15. Những cách triển khai dễ phá ranh giới kết thúc
+## 15. Implementation Patterns That Break Terminal Boundaries
 
-| Cách triển khai | Vấn đề | Hướng hoàn thiện |
-| --- | --- | --- |
-| Enum có trạng thái cuối nhưng không guard | Caller vẫn đổi tùy ý | Command và chuyển trạng thái có điều kiện |
-| Chỉ ẩn nút sau khi đóng | API vẫn gọi trực tiếp được | Thực thi tại máy chủ |
-| Đóng trước, cập nhật sổ sau | Có thể commit nửa chừng | Transaction cục bộ và outbox phù hợp |
-| Entity cũ save toàn bộ trường | Có thể ghi lại ACTIVE | Phiên bản, cập nhật có điều kiện hoặc khóa |
-| Chỉ dùng idempotency cache | Hết cache có thể tạo lại tác động | Ràng buộc miền và tính duy nhất lâu dài phù hợp |
-| Timeout được gán FAILED | Chốt kết quả khi chưa biết | Trạng thái chưa rõ và đối soát |
-| Bỏ mọi message sau terminal | Có thể bỏ sự kiện thật hoặc bằng chứng chốt sai | Phân loại ngữ nghĩa và xử lý mâu thuẫn |
-| Đổi về ACTIVE để bù trừ | Tái cấp quyền cũ và mất lịch sử | Điều chỉnh hoặc vòng đời mới có tham chiếu |
-| Terminal đồng nghĩa không được sửa gì | Cản thông tin bổ sung hợp lệ | Tách metadata và nội dung quyết định |
-| Restore rồi chạy worker ngay | Dữ liệu cũ có thể phát lại tác động | Khôi phục bằng chứng và đối soát trước khi phục vụ |
+| Implementation Pattern | Problem | Improvement Direction |
+|---|---|---|
+| Enum has terminal states without guards | Callers still mutate freely | Commands and conditional state transitions |
+| Only hiding buttons after closure | API remains directly callable | Server-side enforcement |
+| Close first, update ledger later | Can commit halfway | Local transaction and appropriate outbox |
+| Stale entity saves all fields | Can overwrite back to `ACTIVE` | Versioning, conditional updates, or locking |
+| Relying solely on idempotency cache | Cache expiration allows re-execution | Domain constraints and durable uniqueness |
+| Assigning `FAILED` on timeout | Finalizes outcome while unknown | Unknown state and reconciliation |
+| Ignoring all post-terminal messages | May drop real events or mis-closed evidence | Semantic classification and discrepancy handling |
+| Reverting to `ACTIVE` to compensate | Re-grants old rights and erases history | Referenced adjustment or new lifecycle |
+| Treating terminal as "no edits allowed" | Blocks legitimate supplemental notes | Separate metadata from decision content |
+| Restoring backup then running workers immediately | Old records may replay effects | Recover evidence and reconcile before serving |
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-### Bài 1: đã hết giờ nhưng vẫn ACTIVE
+### Exercise 1: Expired by Time but Still ACTIVE
 
-Job hết hạn chưa chạy. Request tiêu thụ đến sau expiresAt và code chỉ kiểm tra `state == ACTIVE`.
+The expiration job has not run yet. A consume request arrives after `expiresAt`, and the code checks only `state == ACTIVE`.
 
-**Gợi ý trả lời:** ACTIVE chưa đủ chứng minh còn hiệu lực. Phải kiểm tra thời gian theo chính sách tại mốc có thẩm quyền, cùng cơ chế tranh chấp. Job chạy muộn không tự gia hạn quyền giữ.
+**Answer hint:** `ACTIVE` alone does not prove validity. Time must be checked per policy at an authoritative moment under concurrency control. A late job does not extend reservation validity.
 
-### Bài 2: hủy đơn sau allocation
+### Exercise 2: Order Cancelled After Allocation
 
-Order bị hủy sau khi reservation đã CONSUMED. Lập trình viên đổi reservation về ACTIVE để khách dùng lại sau.
+An order is cancelled after the reservation became `CONSUMED`. A developer changes the reservation back to `ACTIVE` so the customer can reuse it later.
 
-**Gợi ý trả lời:** cách này làm sống lại một quyền đã dùng và có thể tạo allocation mới từ điều kiện cũ. Cần quy trình giải phóng hoặc điều chỉnh allocation có căn cứ, giữ lịch sử reservation và tạo lần giữ mới nếu muốn cấp quyền mới.
+**Answer hint:** This revives a consumed right and can create a new allocation from old conditions. Use a substantiated allocation release or adjustment process, keep reservation history, and create a new hold if granting new rights.
 
-### Bài 3: retry sau khi idempotency cache hết hạn
+### Exercise 3: Retry After Idempotency Cache Expires
 
-Một request tiêu thụ cũ được gửi lại bằng khóa mới sau khi cache đã xóa.
+An old consume request is resent with a new key after the cache evicted the earlier entry.
 
-**Gợi ý trả lời:** state machine và unique theo reservation phải ngăn allocation thứ hai. Cache chỉ hỗ trợ nhận diện request trong cửa sổ của nó, không phải bằng chứng duy nhất rằng quyền đã được sử dụng.
+**Answer hint:** The state machine and reservation-level uniqueness must block a second allocation. Cache only helps recognize requests within its window; it is not the sole proof that a right was used.
 
-### Bài 4: thông báo thành công sau trạng thái FAILED
+### Exercise 4: Success Notification After FAILED State
 
-Lệnh ngoài bị gán FAILED do timeout. Sau đó nhận bằng chứng đã thành công.
+An external command was marked `FAILED` due to timeout. Later, proof of success arrives.
 
-**Gợi ý trả lời:** cần xác minh và đối soát, không bỏ qua chỉ vì trạng thái đã được gọi là terminal. Timeout chưa đủ để chốt thất bại cuối cùng. Phải sửa mâu thuẫn có lịch sử, đồng thời kiểm tra đã có lệnh mới hoặc ngân sách bị giải phóng sai hay chưa.
+**Answer hint:** Verify and reconcile rather than ignoring simply because the state was called terminal. Timeout is insufficient to finalize failure. Correct the discrepancy with history while checking whether a new command was already sent or budget wrongly released.
 
-## 17. Các điểm cần ghi nhớ
+## 17. Key Takeaways
 
-Trạng thái terminal kết thúc một vòng đời được định nghĩa rõ, với điều kiện và bằng chứng đủ để chốt quyền hoặc kết quả. Nó không đồng nghĩa mọi dữ liệu bất biến hoặc mọi sự kiện tương lai đều không còn ý nghĩa.
+A terminal state ends a clearly defined lifecycle using sufficient conditions and evidence to finalize rights or outcomes. It does not imply all data is immutable or all future events lose meaning.
 
-Guard trạng thái, quyền theo đối tượng, binding nội dung, transaction, kiểm soát cạnh tranh và tính duy nhất phải cùng giữ ranh giới kết thúc. Retry, job, message cũ, import và công cụ quản trị đều phải tuân thủ.
+State guards, object-level permissions, content binding, transactions, concurrency control, and uniqueness must work together to hold the terminal boundary. Retries, jobs, stale messages, imports, and admin tools must all abide by it.
 
-Câu hỏi cốt lõi là: **Khi hệ thống nói đối tượng đã kết thúc, điều gì đã thật sự được chốt, và cơ chế nào ngăn quyền hoặc tác động cũ bị sử dụng lại mà vẫn cho phép xử lý đúng các sự kiện mới?**
+The core question is: **When the system declares an object finished, what has genuinely been finalized, and what mechanisms stop old rights or effects from being reused while still properly handling new events?**

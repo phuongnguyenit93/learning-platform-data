@@ -1,298 +1,298 @@
-# Chuyển nhu cầu kinh doanh thành mục tiêu chất lượng có thể kiểm chứng
+# Translating Business Needs into Verifiable Quality Objectives
 
-## 1. Vì sao cần mục tiêu chất lượng?
+## 1. Why Are Quality Objectives Needed?
 
-Nhu cầu kinh doanh thường được diễn đạt bằng kết quả mà tổ chức muốn đạt được: khách hàng hoàn tất giao dịch thuận tiện, nhân viên xử lý hồ sơ nhanh hơn, dữ liệu được bảo vệ, dịch vụ luôn sẵn sàng hoặc chi phí vận hành được kiểm soát. Những phát biểu này định hướng sản phẩm nhưng chưa đủ cụ thể để nhóm phát triển và kiểm thử quyết định hệ thống cần đáp ứng điều gì, kiểm tra bằng cách nào và khi nào có thể chấp nhận phát hành.
+Business needs are often expressed in terms of the outcomes an organization wants to achieve: customers complete transactions conveniently, staff process records faster, data is protected, services are always available, or operating costs are controlled. These statements provide direction for the product, but they are not specific enough for development and testing teams to decide what the system must satisfy, how to verify it, and when a release can be accepted.
 
-**Mục tiêu chất lượng** chuyển kết quả mong muốn thành các điều kiện có thể quan sát và đo lường trong một bối cảnh xác định. Mục tiêu tốt giúp các bên thống nhất mức chất lượng cần đạt, ưu tiên rủi ro, thiết kế hoạt động xác nhận và theo dõi sản phẩm sau khi đưa vào sử dụng.
+**Quality objectives** translate desired outcomes into observable and measurable conditions within a defined context. Well-defined objectives help stakeholders agree on the required level of quality, prioritize risks, design validation activities, and monitor the product after it is put into use.
 
-Trong phạm vi **VALIDATION_TESTING_STRATEGY**, mục tiêu chất lượng là cầu nối giữa nhu cầu kinh doanh, yêu cầu sản phẩm, chiến lược kiểm thử và bằng chứng chấp nhận. Chuỗi liên kết cần rõ ràng:
+Within the scope of **VALIDATION_TESTING_STRATEGY**, quality objectives serve as the bridge between business needs, product requirements, the testing strategy, and acceptance evidence. The chain of linkage must be clear:
 
 ```text
-Nhu cầu kinh doanh
+Business needs
        |
        v
-Người dùng và hành trình quan trọng
+Users and critical journeys
        |
        v
-Rủi ro và thuộc tính chất lượng liên quan
+Risks and relevant quality attributes
        |
        v
-Mục tiêu chất lượng có chỉ số, ngưỡng và điều kiện
+Quality objectives with metrics, thresholds, and conditions
        |
        v
-Phương pháp xác nhận và tiêu chí chấp nhận
+Validation methods and acceptance criteria
        |
        v
-Bằng chứng trước phát hành và giám sát sau phát hành
+Pre-release evidence and post-release monitoring
 ```
 
-Nếu thiếu một mắt xích, nhóm có thể hoàn thành nhiều kiểm thử nhưng vẫn không chứng minh được sản phẩm đáp ứng nhu cầu ban đầu. Ví dụ, kiểm thử chức năng xác nhận nút “Thanh toán” hoạt động không chứng minh quy trình thanh toán đủ nhanh, không thu tiền hai lần khi người dùng thử lại hoặc xử lý đúng khi cổng thanh toán tạm thời mất kết nối.
+If any link is missing, the team may complete extensive testing and still fail to prove that the product meets the original need. For example, functional testing that confirms the "Pay" button works does not prove that the checkout flow is fast enough, does not charge twice when the user retries, or handles situations properly when the payment gateway temporarily loses connectivity.
 
-## 2. Phân biệt nhu cầu, yêu cầu và mục tiêu chất lượng
+## 2. Distinguishing Needs, Requirements, and Quality Objectives
 
-Các khái niệm liên quan cần được phân biệt để tránh biến mục tiêu kinh doanh thành một chỉ số kỹ thuật thiếu ý nghĩa.
+Related concepts must be distinguished to avoid turning a business goal into a meaningless technical metric.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Nhu cầu kinh doanh | Kết quả tổ chức hoặc khách hàng cần đạt | Người mua có thể đặt hàng thuận tiện và tin tưởng giao dịch |
-| Kết quả/nghiệp vụ mong đợi | Hành vi hoặc kết quả sản phẩm phải hỗ trợ | Người mua tạo được đơn hàng hợp lệ và nhận xác nhận |
-| Yêu cầu chức năng | Hệ thống phải thực hiện hành vi nào | Hệ thống ghi nhận đơn hàng và gửi yêu cầu thanh toán |
-| Yêu cầu chất lượng | Mức chất lượng cần có trong một điều kiện sử dụng | Giao dịch phải phản hồi nhanh và không tạo giao dịch trùng |
-| Mục tiêu chất lượng | Mức chất lượng được diễn đạt bằng phép đo, ngưỡng, phạm vi và điều kiện | 95% yêu cầu tạo đơn hàng hợp lệ phản hồi trong không quá 2 giây ở tải đã thống nhất |
-| Bằng chứng xác nhận | Kết quả chứng minh mục tiêu đã hoặc chưa đạt | Báo cáo kiểm thử tải, kết quả kiểm thử tính lặp an toàn và số liệu giám sát |
+| Business need | An outcome the organization or customer needs to achieve | Buyers can place orders conveniently and trust the transaction |
+| Expected outcome/business result | Behavior or result the product must support | Buyers can create a valid order and receive confirmation |
+| Functional requirement | What behavior the system must perform | The system records the order and sends a payment request |
+| Quality requirement | The level of quality needed under a usage condition | Transactions must respond quickly and must not create duplicate transactions |
+| Quality objective | A quality level expressed with a measurement, threshold, scope, and conditions | 95% of valid order creation requests respond in no more than 2 seconds at the agreed load |
+| Validation evidence | Results proving whether the objective has been met | Load test reports, idempotency test results, and monitoring metrics |
 
-Một chỉ số kinh doanh như tỷ lệ chuyển đổi, doanh thu hoặc tỷ lệ giữ chân người dùng có thể phản ánh kết quả cuối cùng, nhưng thường chịu ảnh hưởng của nhiều yếu tố ngoài phần mềm. Nhóm sản phẩm cần tìm ra các điều kiện chất lượng mà hệ thống có thể kiểm soát và có khả năng đóng góp vào kết quả đó.
+A business metric such as conversion rate, revenue, or user retention rate can reflect the final outcome, but it is often influenced by many factors outside the software. The product team needs to identify the quality conditions that the system can control and that are likely to contribute to that outcome.
 
-Ví dụ, tỷ lệ chuyển đổi thấp có thể liên quan đến tốc độ tải trang, lỗi thanh toán, nội dung, giá cả hoặc mức độ phù hợp của sản phẩm. Không nên tự động đặt mục tiêu “tăng chuyển đổi 10%” làm tiêu chí kiểm thử phần mềm. Hãy kiểm tra dữ liệu và hành trình người dùng để xác định những vấn đề chất lượng có thể kiểm chứng, chẳng hạn tỷ lệ lỗi ở bước thanh toán, thời gian phản hồi hoặc khả năng sử dụng trên thiết bị di động.
+For example, a low conversion rate might be related to page load speed, checkout errors, content, pricing, or product-market fit. You should not automatically set "increase conversion by 10%" as a software testing criterion. Inspect the data and user journeys to identify verifiable quality issues, such as error rates at the checkout step, response time, or usability on mobile devices.
 
-### 2.1. Mục tiêu chất lượng, KPI, SLI, SLO và SLA
+### 2.1. Quality Objectives, KPIs, SLIs, SLOs, and SLAs
 
-Các thuật ngữ đo lường thường xuất hiện trong cùng cuộc thảo luận nhưng có vai trò khác nhau:
+Measurement terms often appear in the same discussion but serve different roles:
 
-- **KPI (Key Performance Indicator):** chỉ số theo dõi hiệu quả kinh doanh hoặc hoạt động, ví dụ tỷ lệ đơn hàng hoàn tất. KPI có thể chịu tác động từ chất lượng phần mềm nhưng không nhất thiết là chỉ số chất lượng trực tiếp.
-- **SLI (Service Level Indicator):** chỉ số đo lường một khía cạnh của dịch vụ, ví dụ tỷ lệ yêu cầu thành công hoặc độ trễ phản hồi.
-- **SLO (Service Level Objective):** mục tiêu đặt ra cho một SLI trong một khoảng thời gian và phạm vi xác định, ví dụ tỷ lệ yêu cầu đọc thành công đạt ít nhất 99,9% trong cửa sổ 30 ngày.
-- **SLA (Service Level Agreement):** cam kết mức dịch vụ giữa các bên, thường gắn với điều kiện, phạm vi và hệ quả khi không đáp ứng. SLA có thể dựa trên SLO nhưng không đồng nghĩa với mục tiêu kiểm thử nội bộ.
+- **KPI (Key Performance Indicator):** a metric tracking business or operational effectiveness, such as the completed order rate. A KPI may be affected by software quality, but it is not necessarily a direct quality metric.
+- **SLI (Service Level Indicator):** a metric measuring one aspect of a service, such as the successful request rate or response latency.
+- **SLO (Service Level Objective):** a target set for an SLI within a defined time window and scope, such as achieving at least a 99.9% successful read request rate over a 30-day window.
+- **SLA (Service Level Agreement):** a service-level commitment between parties, typically tied to conditions, scope, and consequences when unmet. An SLA may be based on an SLO, but it is not synonymous with internal testing objectives.
 
-Mục tiêu chất lượng có thể dùng SLI/SLO khi đánh giá dịch vụ vận hành, đồng thời bao gồm các mục tiêu khác như độ chính xác dữ liệu, khả năng sử dụng, bảo mật, tương thích và khả năng phục hồi. Không phải mọi mục tiêu chất lượng đều là cam kết SLA.
+Quality objectives can use SLIs/SLOs when evaluating operational services, while also covering other objectives such as data accuracy, usability, security, compatibility, and recoverability. Not every quality objective is an SLA commitment.
 
-## 3. Những thuộc tính chất lượng cần xem xét
+## 3. Quality Attributes to Consider
 
-Không cần đặt mục tiêu cho mọi thuộc tính trong mọi sản phẩm. Hãy chọn thuộc tính liên quan trực tiếp đến hành trình người dùng, tác động kinh doanh, nghĩa vụ pháp lý và rủi ro của hệ thống.
+There is no need to set objectives for every attribute in every product. Choose attributes directly relevant to user journeys, business impact, regulatory obligations, and system risks.
 
-| Thuộc tính | Câu hỏi cần trả lời | Chỉ số hoặc bằng chứng có thể dùng |
+| Attribute | Question to Answer | Usable Metrics or Evidence |
 |---|---|---|
-| Tính phù hợp chức năng | Hệ thống có cung cấp đúng và đủ kết quả nghiệp vụ không? | Tỷ lệ xử lý đúng, độ chính xác tính toán, kết quả đối chiếu, số lỗi nghiệp vụ |
-| Hiệu năng và hiệu quả | Người dùng có nhận được phản hồi trong thời gian chấp nhận được ở tải dự kiến không? | Độ trễ p50/p95/p99, thông lượng, số người dùng đồng thời, mức sử dụng CPU/bộ nhớ |
-| Độ tin cậy và sẵn sàng | Dịch vụ có hoạt động ổn định và phục hồi được khi xảy ra lỗi không? | Tỷ lệ yêu cầu thành công, thời gian sẵn sàng, tỷ lệ lỗi, thời gian khôi phục, RTO/RPO |
-| Bảo mật và riêng tư | Tài sản và dữ liệu có được bảo vệ theo quyền và chính sách không? | Kết quả kiểm thử phân quyền, phát hiện lỗ hổng, mã hóa, nhật ký kiểm toán, kiểm soát dữ liệu |
-| Khả dụng và khả năng tiếp cận | Người dùng mục tiêu có thể hoàn thành tác vụ dễ dàng và tiếp cận được không? | Tỷ lệ hoàn thành tác vụ, thời gian hoàn thành, tỷ lệ lỗi thao tác, kiểm tra bàn phím/trình đọc màn hình |
-| Tương thích và liên thông | Hệ thống có hoạt động đúng với thiết bị, trình duyệt, phiên bản và đối tác được hỗ trợ không? | Ma trận môi trường, tỷ lệ tương thích, kết quả kiểm thử hợp đồng và tích hợp |
-| Toàn vẹn dữ liệu | Dữ liệu có chính xác, nhất quán, không bị mất hoặc nhân đôi không? | Sai lệch đối soát, số bản ghi lỗi, tính duy nhất, kết quả kiểm thử chuyển đổi và khôi phục |
-| Khả năng mở rộng | Hệ thống có đáp ứng khi số người dùng hoặc khối lượng dữ liệu tăng không? | Thông lượng theo mức tải, độ trễ khi tăng tải, tài nguyên trên mỗi giao dịch |
-| Khả năng bảo trì và vận hành | Nhóm có thể thay đổi, triển khai, chẩn đoán và khôi phục hệ thống an toàn không? | Thời gian xây dựng/triển khai, tỷ lệ thay đổi gây lỗi, khả năng quan sát, thời gian chẩn đoán |
+| Functional suitability | Does the system provide accurate and complete business results? | Correct processing rate, calculation accuracy, reconciliation results, business defect count |
+| Performance and efficiency | Do users receive responses within an acceptable time at expected load? | p50/p95/p99 latency, throughput, concurrent users, CPU/memory utilization |
+| Reliability and availability | Does the service operate stably and recover when errors occur? | Successful request rate, uptime, error rate, recovery time, RTO/RPO |
+| Security and privacy | Are assets and data protected according to permissions and policies? | Authorization test results, vulnerability findings, encryption, audit logs, data controls |
+| Usability and accessibility | Can target users complete tasks easily and access the system? | Task completion rate, completion time, interaction error rate, keyboard/screen reader checks |
+| Compatibility and interoperability | Does the system work properly with supported devices, browsers, versions, and partners? | Environment matrix, compatibility rate, contract and integration test results |
+| Data integrity | Is data accurate, consistent, and free from loss or duplication? | Reconciliation discrepancies, erroneous record count, uniqueness, migration and recovery test results |
+| Scalability | Does the system keep up when the number of users or data volume grows? | Throughput across load levels, latency under increasing load, resources per transaction |
+| Maintainability and operability | Can the team safely change, deploy, diagnose, and recover the system? | Build/deployment time, change failure rate, observability, diagnosis time |
 
-Một thuộc tính có thể cần nhiều chỉ số. Chẳng hạn, đo hiệu năng chỉ bằng thời gian trung bình có thể che khuất một nhóm nhỏ người dùng phải chờ rất lâu. Khi phân tích độ trễ, các phân vị như p95 hoặc p99 thường cho thấy trải nghiệm ở phần đuôi phân phối rõ hơn. Ngược lại, không nên chọn nhiều chỉ số đến mức nhóm không thể giải thích hoặc hành động dựa trên chúng.
+One attribute may require multiple metrics. For instance, measuring performance solely by average time can hide a small group of users waiting a very long time. When analyzing latency, percentiles such as p95 or p99 usually reveal tail-distribution experience much better. Conversely, do not select so many metrics that the team cannot explain or act on them.
 
-## 4. Cấu trúc của một mục tiêu chất lượng có thể kiểm chứng
+## 4. Structure of a Verifiable Quality Objective
 
-Một mục tiêu cần đủ thông tin để hai người độc lập có thể xác định cùng một phép đo và kết luận đạt hay không đạt. Có thể sử dụng cấu trúc sau:
+An objective must contain enough information so that two independent people can determine the same measurement and conclude whether it passes or fails. You can use the following structure:
 
-> Trong **[bối cảnh/phạm vi]**, khi **[tác nhân và điều kiện kích hoạt]**, hệ thống phải **[hành vi hoặc kết quả chất lượng quan sát được]**, được đo bằng **[chỉ số và cách tính]**, đạt **[ngưỡng/mục tiêu]** trong **[khoảng thời gian hoặc điều kiện tải]**. Kết quả được xác nhận bằng **[phương pháp và nguồn bằng chứng]**.
+> Within **[context/scope]**, when **[actor and triggering condition]**, the system must **[observable behavior or quality outcome]**, measured by **[metric and calculation method]**, achieving **[threshold/target]** over **[time period or load condition]**. The result is verified by **[method and source of evidence]**.
 
-Mỗi mục tiêu nên xác định các thành phần sau:
+Each objective should define the following components:
 
-1. **Đối tượng và phạm vi:** dịch vụ, chức năng, nhóm người dùng, loại dữ liệu hoặc môi trường áp dụng.
-2. **Điều kiện:** tải, thiết bị, mạng, dữ liệu, phiên bản, thời điểm và trạng thái hệ thống.
-3. **Hành vi/kết quả mong đợi:** điều gì phải xảy ra hoặc điều gì không được xảy ra.
-4. **Chỉ số:** đại lượng đo, đơn vị, công thức, mẫu số, cách lấy mẫu và các trường hợp loại trừ.
-5. **Ngưỡng chấp nhận:** giá trị mục tiêu, giới hạn tối đa/tối thiểu và mức cảnh báo nếu cần.
-6. **Cửa sổ đánh giá:** một lần chạy, một phiên, một ngày, 30 ngày hoặc khoảng thời gian phù hợp khác.
-7. **Phương pháp xác nhận:** kiểm thử, phân tích, kiểm tra tài liệu, thử nghiệm với người dùng hoặc giám sát vận hành.
-8. **Chủ sở hữu:** người chịu trách nhiệm về định nghĩa, dữ liệu và xử lý khi mục tiêu không đạt.
+1. **Subject and scope:** applicable service, feature, user group, data type, or environment.
+2. **Conditions:** load, device, network, data, version, timing, and system state.
+3. **Expected behavior/outcome:** what must happen or what must not happen.
+4. **Metric:** measured quantity, unit, formula, denominator, sampling method, and exclusions.
+5. **Acceptance threshold:** target value, maximum/minimum limits, and warning levels if needed.
+6. **Evaluation window:** a single run, a session, a day, 30 days, or another appropriate interval.
+7. **Validation method:** testing, analysis, document inspection, user testing, or operational monitoring.
+8. **Owner:** the person responsible for the definition, data, and actions when the objective is not met.
 
-Ví dụ chưa đủ rõ: “Trang thanh toán phải nhanh.”
+Unclear example: "The checkout page must be fast."
 
-Ví dụ có thể kiểm chứng hơn: “Ở môi trường kiểm thử gần với cấu hình sản xuất, với 500 phiên người dùng đồng thời và dữ liệu giỏ hàng đại diện, 95% yêu cầu tải bước xác nhận thanh toán phải có thời gian phản hồi phía máy chủ không quá 800 ms trong bài kiểm thử kéo dài 30 phút; báo cáo phải ghi lại độ trễ p50/p95/p99, thông lượng và tỷ lệ lỗi.”
+More verifiable example: "In a test environment close to production configuration, with 500 concurrent user sessions and representative cart data, 95% of requests loading the payment confirmation step must have a server-side response time of no more than 800 ms during a 30-minute test; the report must record p50/p95/p99 latency, throughput, and error rate."
 
-Ngưỡng trong ví dụ chỉ minh họa cách diễn đạt. Nhóm phải xác định con số thực tế từ kỳ vọng người dùng, dữ liệu nền, năng lực hạ tầng, mức rủi ro và chi phí. Không sao chép ngưỡng ví dụ vào sản phẩm khi chưa có căn cứ.
+The threshold in the example only illustrates how to phrase it. The team must determine actual numbers from user expectations, baseline data, infrastructure capacity, risk level, and cost. Do not copy example thresholds into a product without evidence.
 
-### 4.1. Định nghĩa chỉ số chính xác
+### 4.1. Defining Metrics Precisely
 
-Đối với chỉ số dạng tỷ lệ, cần ghi rõ tử số và mẫu số. Ví dụ “tỷ lệ thanh toán thành công” có thể được hiểu theo nhiều cách: số yêu cầu được cổng thanh toán chấp thuận trên tổng yêu cầu gửi đi, số đơn hàng được xác nhận trên tổng đơn hợp lệ, hoặc số phiên người dùng hoàn tất trên tổng phiên bắt đầu thanh toán. Các mẫu số này phản ánh những vấn đề khác nhau.
+For ratio-based metrics, clearly specify the numerator and denominator. For example, "payment success rate" can be interpreted in multiple ways: the number of requests approved by the payment gateway over total requests sent, the number of confirmed orders over total valid orders, or the number of completed user sessions over total sessions that started checkout. These denominators reflect different issues.
 
-Một định nghĩa chỉ số nên nêu:
+A metric definition should state:
 
-- Sự kiện bắt đầu và kết thúc được tính vào phép đo.
-- Đơn vị đo và nguồn dữ liệu.
-- Những trường hợp loại trừ có lý do rõ ràng, chẳng hạn giao dịch bị ngân hàng từ chối hợp lệ không được tính là lỗi kỹ thuật của dịch vụ.
-- Cách xử lý yêu cầu trùng, retry, timeout, hủy bởi người dùng và dữ liệu thiếu.
-- Cửa sổ thời gian, cách tổng hợp và quy tắc xử lý khi không đủ mẫu.
+- The start and end events included in the measurement.
+- Unit of measurement and data source.
+- Justified exclusions, such as transactions legitimately declined by a bank not counting as technical service errors.
+- Handling of duplicate requests, retries, timeouts, user cancellations, and missing data.
+- Time window, aggregation method, and rules for handling insufficient samples.
 
-Đối với độ trễ, cần xác định điểm bắt đầu/kết thúc, đo ở phía máy khách hay máy chủ, có tính thời gian mạng hay không và phân vị nào được dùng. Đối với tính sẵn sàng, cần xác định dịch vụ nào được đo, phép kiểm tra nào đại diện cho khả năng sử dụng, cách tính thời gian gián đoạn và lịch bảo trì có được xử lý riêng hay không.
+For latency, specify the start/end points, whether it is measured client-side or server-side, whether network time is included, and which percentile is used. For availability, specify which service is measured, which check represents usability, how downtime is calculated, and whether scheduled maintenance is handled separately.
 
-### 4.2. Dùng kịch bản chất lượng để mô tả điều kiện
+### 4.2. Using Quality Scenarios to Describe Conditions
 
-Khi yêu cầu còn trừu tượng, có thể mô tả một kịch bản chất lượng với sáu thành phần:
+When requirements are still abstract, you can describe a quality scenario using six components:
 
-| Thành phần | Nội dung cần mô tả |
+| Component | Content to Describe |
 |---|---|
-| Nguồn kích thích | Ai hoặc thành phần nào tạo ra sự kiện? |
-| Kích thích | Sự kiện, tải hoặc tình huống nào xảy ra? |
-| Môi trường | Hệ thống đang ở điều kiện vận hành nào? |
-| Thành phần chịu tác động | Dịch vụ, giao diện, dữ liệu hoặc tài nguyên nào liên quan? |
-| Phản hồi mong đợi | Hệ thống cần xử lý hoặc duy trì điều gì? |
-| Thước đo phản hồi | Ngưỡng nào cho biết phản hồi đạt yêu cầu? |
+| Source of stimulus | Who or what component generates the event? |
+| Stimulus | What event, load, or situation occurs? |
+| Environment | Under what operating conditions is the system running? |
+| Artifact affected | Which service, interface, data, or resource is involved? |
+| Expected response | What must the system handle or maintain? |
+| Response measure | What threshold indicates the response meets the requirement? |
 
-Ví dụ: “Khi cổng thanh toán không phản hồi trong lúc người mua xác nhận đơn hàng, dịch vụ đặt hàng phải giữ trạng thái giao dịch có thể truy vấn, không ghi nhận thanh toán thành công khi chưa có xác nhận và cho phép đối soát lại; không tạo khoản thu trùng khi yêu cầu được gửi lại.” Kịch bản này làm rõ tình huống lỗi và hành vi mong đợi. Để thành mục tiêu hoàn chỉnh, cần bổ sung phép đo và tiêu chí cụ thể, ví dụ số trường hợp tạo giao dịch trùng trong tập kiểm thử phải bằng 0 và mọi giao dịch chưa rõ kết quả phải được đưa vào trạng thái có thể đối soát.
+Example: "When the payment gateway does not respond while a buyer confirms an order, the order service must keep the transaction state queryable, must not record a successful payment without confirmation, and must allow reconciliation; it must not create a duplicate charge when the request is resent." This scenario clarifies the failure situation and expected behavior. To become a complete objective, specific measurements and criteria must be added—for instance, the number of duplicate transactions created in the test suite must be 0, and every transaction with an uncertain outcome must be placed into a reconcilable state.
 
-## 5. Quy trình chuyển nhu cầu kinh doanh thành mục tiêu chất lượng
+## 5. Process for Translating Business Needs into Quality Objectives
 
-### Bước 1: Làm rõ kết quả kinh doanh và người dùng
+### Step 1: Clarify Business and User Outcomes
 
-Hỏi vì sao nhu cầu xuất hiện, ai được hưởng lợi, tác vụ nào cần hoàn thành và hậu quả nếu tác vụ thất bại. Xác định người dùng chính, người vận hành, đối tác tích hợp và các bên có nghĩa vụ pháp lý hoặc kiểm soát. Tránh bắt đầu bằng danh sách công nghệ hay chỉ số có sẵn.
+Ask why the need exists, who benefits, what task must be completed, and what happens if the task fails. Identify primary users, operators, integration partners, and parties with regulatory or control obligations. Avoid starting with a list of technologies or pre-existing metrics.
 
-Ví dụ, “giảm thời gian xử lý hồ sơ” cần làm rõ thời gian tính từ lúc nào đến lúc nào, hồ sơ nào thuộc phạm vi, ai xử lý và phần chậm trễ nào do hệ thống gây ra. Nếu phần lớn thời gian phụ thuộc vào bước phê duyệt của con người, tối ưu tốc độ máy chủ có thể không tạo ra kết quả kinh doanh mong muốn.
+For example, "reduce record processing time" requires clarifying when the time starts and ends, which records are in scope, who processes them, and what portion of the delay is caused by the system. If most of the time depends on a human approval step, optimizing server speed may not deliver the desired business outcome.
 
-### Bước 2: Phân rã hành trình và xác định điểm chất lượng quan trọng
+### Step 2: Decompose the Journey and Identify Critical Quality Points
 
-Vẽ hoặc mô tả các bước người dùng đi qua để đạt kết quả. Đánh dấu điểm có thể gây thất bại, chờ đợi, nhầm lẫn, mất dữ liệu, lộ thông tin hoặc phát sinh chi phí. Xem xét cả luồng bình thường và tình huống ngoại lệ: tải cao, mạng yếu, yêu cầu lặp, dữ liệu không hợp lệ, dịch vụ phụ thuộc bị lỗi, phiên hết hạn và khôi phục sau gián đoạn.
+Map or describe the steps users go through to achieve the outcome. Mark points that could cause failure, waiting, confusion, data loss, information exposure, or extra cost. Consider both normal flows and exceptional situations: high load, weak network, repeated requests, invalid data, failing dependencies, session expiration, and recovery after interruption.
 
-### Bước 3: Xác định thuộc tính chất lượng và rủi ro
+### Step 3: Identify Quality Attributes and Risks
 
-Với mỗi điểm quan trọng, chọn thuộc tính chất lượng liên quan. Đánh giá tác động nếu lỗi xảy ra, khả năng xảy ra, phạm vi ảnh hưởng và khả năng phát hiện trước khi người dùng chịu tác động. Cân nhắc rủi ro về tiền, an toàn, dữ liệu cá nhân, nghĩa vụ pháp lý, uy tín và vận hành.
+For each critical point, select the relevant quality attributes. Assess the impact if a failure occurs, likelihood of occurrence, blast radius, and detectability before users are affected. Consider risks to money, safety, personal data, regulatory obligations, reputation, and operations.
 
-Không phải mọi rủi ro đều có thể quy về một điểm số. Các yêu cầu bắt buộc về bảo mật, an toàn hoặc tuân thủ cần được giữ thành điều kiện riêng, kể cả khi điểm ưu tiên định lượng của chúng không cao.
+Not all risks can be reduced to a single score. Mandatory security, safety, or compliance requirements must be kept as separate conditions, even if their quantitative priority score is not high.
 
-### Bước 4: Thu thập dữ liệu nền và xác định điều kiện thực tế
+### Step 4: Collect Baseline Data and Determine Realistic Conditions
 
-Tìm số liệu hiện tại từ hệ thống đang vận hành, thử nghiệm người dùng, báo cáo sự cố, dữ liệu hỗ trợ, kiểm thử hiệu năng và môi trường triển khai. Xác định tải bình thường, tải đỉnh, tăng trưởng dự kiến, cấu hình thiết bị, chất lượng mạng, vùng địa lý, dữ liệu đại diện và phụ thuộc bên ngoài.
+Find current figures from the running system, user testing, incident reports, support data, performance tests, and deployment environments. Identify normal load, peak load, projected growth, device configurations, network quality, geographic regions, representative data, and external dependencies.
 
-Nếu chưa có dữ liệu nền, ghi rõ giả định và độ không chắc chắn. Có thể cần tạo phép đo ban đầu, chạy thử nghiệm có kiểm soát hoặc thực hiện nghiên cứu người dùng trước khi cam kết một ngưỡng. Không biến một con số ước lượng thành yêu cầu chính thức mà không ghi nguồn và người xác nhận.
+If baseline data is not yet available, document the assumptions and uncertainty. It may be necessary to establish an initial measurement, run controlled experiments, or conduct user research before committing to a threshold. Never turn an estimated number into an official requirement without recording its source and approver.
 
-### Bước 5: Viết mục tiêu và tiêu chí chấp nhận
+### Step 5: Write Objectives and Acceptance Criteria
 
-Dùng cấu trúc ở mục 4 để diễn đạt từng mục tiêu. Mỗi mục tiêu phải có một ý nghĩa rõ ràng và có thể truy vết đến nhu cầu hoặc rủi ro. Tách các mục tiêu khác bản chất, ví dụ độ trễ và tỷ lệ lỗi, để kết quả của một phép đo không che khuất phép đo còn lại.
+Use the structure in Section 4 to express each objective. Every objective must have a clear meaning and be traceable to a need or risk. Separate objectives of different natures, such as latency and error rate, so that the result of one measurement does not mask the other.
 
-Đặt cả giới hạn đạt và điều kiện đo. “99,9% thành công” chưa đầy đủ nếu không nêu thành công của loại yêu cầu nào, đo ở đâu, trong khoảng thời gian nào và có bao nhiêu mẫu. Khi cần, xác định ngưỡng cảnh báo thấp hơn ngưỡng chấp nhận để nhóm có thời gian hành động trước khi vi phạm mục tiêu.
+Set both passing limits and measurement conditions. "99.9% success" is incomplete without stating success of which request type, measured where, over what time period, and with how many samples. When needed, define a warning threshold tighter than the acceptance threshold so the team has time to act before violating the objective.
 
-### Bước 6: Chọn cách xác nhận phù hợp
+### Step 6: Choose Appropriate Validation Methods
 
-Chọn phương pháp theo bản chất mục tiêu. Kiểm thử tải phù hợp để xác nhận hiệu năng trong điều kiện xác định; kiểm thử bảo mật và rà soát quyền phù hợp với rủi ro truy cập; kiểm thử khả dụng với người dùng đại diện giúp đánh giá khả năng hoàn thành tác vụ; kiểm thử phục hồi giúp xác nhận hành vi khi phụ thuộc bị lỗi. Một số mục tiêu cần kết hợp kiểm thử trước phát hành với giám sát sau phát hành.
+Select methods based on the nature of the objective. Load testing is suitable for validating performance under defined conditions; security testing and permission reviews suit access risks; usability testing with representative users helps evaluate task completion; recovery testing validates behavior when dependencies fail. Some objectives require combining pre-release testing with post-release monitoring.
 
-### Bước 7: Thống nhất ưu tiên, đánh đổi và trách nhiệm
+### Step 7: Align on Priorities, Trade-offs, and Responsibilities
 
-Trao đổi với người phụ trách sản phẩm, kiến trúc, phát triển, kiểm thử, vận hành, bảo mật và nghiệp vụ. Làm rõ đánh đổi về chi phí, thời gian, trải nghiệm và rủi ro. Ghi lại người phê duyệt ngưỡng, chủ sở hữu chỉ số, nơi lưu bằng chứng và hành động khi mục tiêu không đạt.
+Collaborate with leads across product, architecture, development, testing, operations, security, and business domains. Clarify trade-offs in cost, time, experience, and risk. Document who approves the thresholds, who owns the metrics, where evidence is stored, and what actions are taken if an objective is missed.
 
-### Bước 8: Theo dõi và cập nhật
+### Step 8: Monitor and Update
 
-Sau khi phát hành, so sánh số liệu thực tế với mục tiêu. Xem xét lại khi tải, nhóm người dùng, quy trình nghiệp vụ, kiến trúc, nhà cung cấp, quy định hoặc mức độ rủi ro thay đổi. Mục tiêu cần được cập nhật có kiểm soát, có lý do và lịch sử quyết định để không âm thầm hạ chuẩn chất lượng.
+After release, compare actual figures against the objectives. Revisit them when load, user segments, business processes, architecture, vendors, regulations, or risk levels change. Objectives must be updated in a controlled manner, with rationale and decision history, so quality standards are not quietly lowered.
 
-## 6. Ví dụ xuyên suốt: chuyển nhu cầu đặt hàng trực tuyến thành mục tiêu
+## 6. End-to-End Example: Translating an Online Ordering Need into Objectives
 
-Giả sử doanh nghiệp muốn người mua hoàn tất đơn hàng thuận tiện và tin tưởng rằng khoản thanh toán được ghi nhận chính xác. Nhóm phân tích hành trình gồm xem giỏ hàng, nhập thông tin, xác nhận đơn, chuyển yêu cầu đến cổng thanh toán và nhận kết quả.
+Suppose a business wants buyers to complete orders conveniently and trust that payments are recorded accurately. The team analyzes the journey consisting of viewing the cart, entering details, confirming the order, forwarding the request to the payment gateway, and receiving the result.
 
-| Nhu cầu/rủi ro | Mục tiêu chất lượng minh họa | Cách xác nhận |
+| Need/Risk | Illustrative Quality Objective | Validation Method |
 |---|---|---|
-| Người mua không phải chờ quá lâu | Với tải đại diện đã thống nhất, p95 thời gian phản hồi của API tạo đơn hợp lệ không vượt quá 800 ms trong bài kiểm thử 30 phút | Kiểm thử tải, phân tích p50/p95/p99, thông lượng và tỷ lệ lỗi |
-| Người mua có thể hoàn tất giao dịch | Ít nhất 99,5% yêu cầu tạo đơn hợp lệ được xử lý thành công trong cửa sổ đo đã thống nhất, loại trừ các giao dịch bị từ chối hợp lệ bởi đơn vị phát hành thanh toán | Kiểm thử tích hợp, kiểm thử luồng đầu cuối và giám sát tỷ lệ lỗi theo nguyên nhân |
-| Không thu tiền hai lần khi thử lại | Trong các kịch bản gửi lặp cùng khóa idempotency và các tình huống timeout/retry được xác định, không có giao dịch nào tạo khoản thu trùng | Kiểm thử tích hợp với mô phỏng timeout, retry, phản hồi trễ và đối soát trạng thái |
-| Người mua có thể sử dụng dịch vụ khi cần | Các hành trình đặt hàng cốt lõi đạt mục tiêu sẵn sàng đã được chủ sản phẩm phê duyệt trong cửa sổ theo dõi, được đo bằng kiểm tra tổng hợp từ các vùng đại diện | Kiểm thử health check, giám sát tổng hợp và rà soát sự cố |
-| Thông tin người mua được bảo vệ | Mọi thao tác xem hoặc sửa dữ liệu đơn hàng đều được kiểm tra quyền theo vai trò; không có trường hợp truy cập trái phép trong bộ kiểm thử ma trận quyền đã xác định | Kiểm thử bảo mật, kiểm thử âm tính theo vai trò và rà soát nhật ký truy cập |
-| Có thể khôi phục sau sự cố | Dịch vụ đặt hàng phục hồi trong RTO đã thống nhất và dữ liệu giao dịch đáp ứng RPO đã phê duyệt trong diễn tập khôi phục | Diễn tập khôi phục, kiểm thử sao lưu và đối chiếu dữ liệu sau phục hồi |
+| Buyers do not have to wait too long | Under the agreed representative load, the p95 response time of the valid order creation API does not exceed 800 ms in a 30-minute test | Load testing, p50/p95/p99 analysis, throughput, and error rate |
+| Buyers can complete the transaction | At least 99.5% of valid order creation requests are processed successfully within the agreed measurement window, excluding transactions legitimately declined by the payment issuer | Integration testing, end-to-end testing, and error rate monitoring by cause |
+| No double charging on retry | In scenarios with repeated submissions using the same idempotency key and defined timeout/retry situations, no transaction creates a duplicate charge | Integration testing simulating timeouts, retries, delayed responses, and state reconciliation |
+| Buyers can use the service when needed | Core ordering journeys meet the availability target approved by the product owner during the monitoring window, measured via synthetic checks from representative regions | Health check testing, synthetic monitoring, and incident review |
+| Buyer information is protected | Every operation to view or modify order data is checked for role-based permissions; zero unauthorized accesses occur in the defined permission matrix test suite | Security testing, role-based negative testing, and access log review |
+| Recoverable after an incident | The order service recovers within the agreed RTO and transaction data meets the approved RPO during recovery drills | Recovery drills, backup testing, and post-recovery data reconciliation |
 
-Các giá trị 800 ms và 99,5% chỉ là số minh họa cho cách viết mục tiêu. Nhóm phải kiểm chứng chúng bằng dữ liệu thực tế, kỳ vọng khách hàng, năng lực hạ tầng và mức chấp nhận rủi ro. “Không có giao dịch trùng” là điều kiện cho tập tình huống và phạm vi kiểm thử được mô tả; để kiểm soát trong thực tế, cần thêm cơ chế idempotency, đối soát và giám sát giao dịch.
+The values 800 ms and 99.5% are purely illustrative for how objectives are written. The team must verify them using actual data, customer expectations, infrastructure capacity, and risk tolerance. "No duplicate transactions" is a condition for the described scenario set and test scope; to control it in production, idempotency mechanisms, reconciliation, and transaction monitoring are also required.
 
-Ví dụ trên cũng cho thấy một nhu cầu kinh doanh có thể tạo ra nhiều mục tiêu chất lượng bổ sung cho nhau. Chỉ đo tốc độ hoặc tỷ lệ hoàn tất là chưa đủ nếu hệ thống vẫn có thể ghi nhận sai trạng thái thanh toán hoặc làm lộ dữ liệu.
+The example above also shows that one business need can generate multiple complementary quality objectives. Measuring speed or completion rate alone is insufficient if the system can still record an incorrect payment status or leak data.
 
-## 7. Từ mục tiêu đến chiến lược kiểm thử và cổng chất lượng
+## 7. From Objectives to Testing Strategy and Quality Gates
 
-Sau khi mục tiêu được thống nhất, nhóm cần chỉ rõ bằng chứng nào chứng minh mục tiêu đạt. Có thể lập ma trận truy vết:
+Once objectives are agreed upon, the team must specify what evidence proves each objective is met. A traceability matrix can be created:
 
-| Mục tiêu | Rủi ro cần kiểm soát | Hoạt động xác nhận | Bằng chứng | Điểm quyết định |
+| Objective | Risk to Control | Validation Activity | Evidence | Decision Point |
 |---|---|---|---|---|
-| p95 phản hồi dưới ngưỡng ở tải quy định | Người dùng chờ lâu hoặc hệ thống quá tải | Kiểm thử tải và phân tích hồ sơ hiệu năng | Báo cáo tải, biểu đồ phân vị, thông lượng và lỗi | Không phát hành nếu vượt ngưỡng đã phê duyệt hoặc chưa giải thích được điểm nghẽn nghiêm trọng |
-| Không phát sinh giao dịch trùng khi retry | Thu tiền sai hoặc đối soát khó khăn | Kiểm thử idempotency, timeout và tích hợp | Kết quả kịch bản, nhật ký giao dịch và đối chiếu dữ liệu | Không chấp nhận lỗi tạo giao dịch trùng trong phạm vi bắt buộc |
-| Quyền truy cập đúng theo vai trò | Rò rỉ hoặc sửa dữ liệu trái phép | Kiểm thử phân quyền dương tính và âm tính | Ma trận quyền, kết quả kiểm thử và nhật ký | Không chấp nhận đường truy cập trái phép thuộc phạm vi kiểm soát |
-| Khôi phục trong RTO/RPO đã duyệt | Dịch vụ ngừng lâu hoặc mất dữ liệu | Diễn tập phục hồi và kiểm tra sao lưu | Biên bản diễn tập, thời gian phục hồi, kết quả đối soát | Chỉ chấp nhận khi đạt mục tiêu và có người chịu trách nhiệm xác nhận |
+| p95 response below threshold at specified load | Users wait too long or system overloads | Load testing and performance profiling | Load report, percentile charts, throughput, and errors | Do not release if approved threshold is exceeded or severe bottlenecks are unexplained |
+| No duplicate transactions on retry | Incorrect charging or difficult reconciliation | Idempotency, timeout, and integration testing | Scenario results, transaction logs, and data reconciliation | Do not accept duplicate transaction bugs within mandatory scope |
+| Role-based access permissions enforced | Unauthorized data leak or modification | Positive and negative authorization testing | Permission matrix, test results, and logs | Do not accept unauthorized access paths within controlled scope |
+| Recovery within approved RTO/RPO | Prolonged downtime or data loss | Recovery drills and backup verification | Drill records, recovery time, reconciliation results | Accept only when targets are met and confirmed by the accountable owner |
 
-Cổng chất lượng nên được xác định theo mức rủi ro. Một số điều kiện là bắt buộc, ví dụ không có lỗi làm sai lệch giao dịch hoặc truy cập trái phép nghiêm trọng trong phạm vi đã xác định. Một số điều kiện có thể được chấp nhận có điều kiện nếu có phương án giảm thiểu, người phê duyệt và thời hạn xử lý. Quyết định ngoại lệ cần ghi lại rủi ro còn lại, tác động đến người dùng và kế hoạch theo dõi.
+Quality gates should be defined according to risk level. Some conditions are mandatory, such as zero bugs that corrupt transactions or cause severe unauthorized access within the defined scope. Some conditions may be conditionally accepted if there is a mitigation plan, an approver, and a remediation deadline. Exception decisions must document residual risk, user impact, and a monitoring plan.
 
-Không nên dựa vào một tỷ lệ bao phủ mã nguồn chung để kết luận các mục tiêu chất lượng đã đạt. Bao phủ mã nguồn cho biết phần mã được thực thi trong kiểm thử theo một định nghĩa cụ thể; nó không chứng minh kịch bản quan trọng đã được kiểm tra đúng, môi trường đại diện hoặc ngưỡng hiệu năng được đáp ứng.
+You should not rely on a single overall code coverage percentage to conclude that quality objectives have been met. Code coverage indicates which code was executed during testing under a specific definition; it does not prove that critical scenarios were tested properly, that the environment was representative, or that performance thresholds were satisfied.
 
-### 7.1. Chọn phương pháp theo loại mục tiêu
+### 7.1. Choosing Methods by Objective Type
 
-- **Hiệu năng:** kiểm thử tải, tải đỉnh, tải kéo dài, tăng tải và đo trên cấu hình gần sản xuất. Báo cáo cả độ trễ, thông lượng, lỗi và tài nguyên.
-- **Độ tin cậy:** kiểm thử lỗi phụ thuộc, timeout, retry, mất kết nối, khởi động lại, chuyển vùng và khôi phục dữ liệu khi phù hợp.
-- **Bảo mật:** rà soát thiết kế, phân tích phụ thuộc, kiểm thử xác thực/ủy quyền, kiểm thử xâm nhập theo phạm vi và xác minh xử lý dữ liệu nhạy cảm.
-- **Khả dụng:** thử nghiệm với người dùng đại diện, đo tỷ lệ hoàn thành và thời gian tác vụ, kiểm tra khả năng tiếp cận bằng bàn phím và công nghệ hỗ trợ.
-- **Tương thích:** kiểm thử trên ma trận thiết bị, trình duyệt, hệ điều hành, phiên bản API và cấu hình được cam kết hỗ trợ.
-- **Toàn vẹn dữ liệu:** kiểm thử quy tắc, đối soát, dữ liệu biên, tính lặp, chuyển đổi schema, sao lưu và phục hồi.
-- **Khả năng bảo trì/vận hành:** diễn tập triển khai, rollback, quan sát, cảnh báo, chẩn đoán và quy trình xử lý sự cố.
+- **Performance:** load, spike, soak, and stress testing, measured on a near-production configuration. Report latency, throughput, errors, and resource usage together.
+- **Reliability:** dependency failure testing, timeouts, retries, connection drops, restarts, failover, and data recovery where applicable.
+- **Security:** design review, dependency analysis, authentication/authorization testing, scoped penetration testing, and sensitive data handling verification.
+- **Usability:** testing with representative users, measuring completion rate and task time, and checking accessibility with keyboards and assistive technologies.
+- **Compatibility:** testing across the matrix of supported devices, browsers, operating systems, API versions, and committed configurations.
+- **Data integrity:** rule testing, reconciliation, boundary data, idempotency, schema migrations, backups, and restores.
+- **Maintainability/operability:** deployment drills, rollbacks, observability, alerting, diagnostics, and incident response procedures.
 
-Mục tiêu định lượng thường cần cả kiểm thử có kiểm soát và quan sát sản xuất. Kiểm thử trước phát hành giúp tạo điều kiện lặp lại; số liệu sản xuất xác nhận hành vi trong môi trường và tải thực. Hai nguồn bằng chứng bổ sung cho nhau.
+Quantitative objectives often require both controlled testing and production observation. Pre-release testing provides repeatable conditions; production metrics confirm behavior under real environments and loads. These two sources of evidence complement each other.
 
-## 8. Ưu tiên mục tiêu và xử lý đánh đổi
+## 8. Prioritizing Objectives and Handling Trade-offs
 
-Nguồn lực có hạn nên cần ưu tiên mục tiêu dựa trên tác động kinh doanh và rủi ro. Có thể xem xét:
+Because resources are finite, objectives must be prioritized based on business impact and risk. Considerations include:
 
-- Mức độ nghiêm trọng nếu mục tiêu không đạt: ảnh hưởng đến người dùng, doanh thu, dữ liệu, an toàn, uy tín và nghĩa vụ pháp lý.
-- Khả năng xảy ra: độ phức tạp, lịch sử lỗi, mức biến động, phụ thuộc bên ngoài và điều kiện vận hành.
-- Khả năng phát hiện và phục hồi: hệ thống có phát hiện nhanh, giới hạn tác động và khôi phục được không.
-- Phạm vi ảnh hưởng: một người dùng, một nhóm, toàn bộ khách hàng hay hệ thống liên kết.
-- Chi phí đạt mục tiêu: tác động đến hạ tầng, thời gian phát triển, vận hành và trải nghiệm.
+- Severity if the objective is missed: impact on users, revenue, data, safety, reputation, and regulatory obligations.
+- Likelihood of occurrence: complexity, defect history, volatility, external dependencies, and operating conditions.
+- Detectability and recoverability: whether the system can detect issues quickly, limit blast radius, and recover.
+- Scope of impact: a single user, a segment, all customers, or connected systems.
+- Cost to achieve the objective: impact on infrastructure, development time, operations, and user experience.
 
-Một ma trận xác suất/tác động có thể giúp sắp xếp thảo luận, nhưng không thay thế phán đoán chuyên môn. Không để một điểm rủi ro tổng hợp làm mất đi yêu cầu bắt buộc về an toàn, bảo mật hoặc tuân thủ.
+A probability/impact matrix can help structure discussions, but it does not replace expert judgment. Do not let a composite risk score override mandatory safety, security, or compliance requirements.
 
-Các mục tiêu có thể xung đột. Tăng mã hóa và kiểm tra có thể làm tăng độ trễ; tăng thời gian lưu dữ liệu có thể hỗ trợ đối soát nhưng làm tăng nghĩa vụ bảo vệ dữ liệu; triển khai thường xuyên giúp nhận phản hồi nhanh nhưng đòi hỏi kiểm soát phát hành và khôi phục tốt. Khi có xung đột:
+Objectives can conflict. Stronger encryption and checks may increase latency; longer data retention may aid reconciliation but increase data protection obligations; frequent deployments yield faster feedback but require strong release and recovery controls. When conflicts arise:
 
-1. Nêu rõ mục tiêu nào đang xung đột và nhóm người dùng nào chịu ảnh hưởng.
-2. Xác định giới hạn không được vi phạm, như quy định bảo mật hoặc tính đúng đắn giao dịch.
-3. Đo tác động của các phương án trong điều kiện đại diện.
-4. Thống nhất đánh đổi với đúng người có thẩm quyền và ghi lại lý do.
-5. Đặt ngưỡng theo dõi và điều kiện xem xét lại quyết định.
+1. Clearly state which objectives conflict and which user groups are affected.
+2. Identify non-negotiable boundaries, such as security regulations or transaction correctness.
+3. Measure the impact of alternatives under representative conditions.
+4. Agree on trade-offs with the right authority and document the rationale.
+5. Set monitoring thresholds and conditions for revisiting the decision.
 
-Không nên đặt mục tiêu “tối đa hóa mọi thuộc tính”. Một mục tiêu hữu ích nêu rõ mức chất lượng cần thiết cho hành trình và rủi ro cụ thể, trong giới hạn nguồn lực và nghĩa vụ của sản phẩm.
+Avoid setting an objective to "maximize every attribute." A useful objective specifies the necessary quality level for a particular journey and risk, within the product's resource limits and obligations.
 
-## 9. Quản lý mục tiêu trong suốt vòng đời sản phẩm
+## 9. Managing Objectives Throughout the Product Lifecycle
 
-Mục tiêu chất lượng có thể thay đổi khi sản phẩm mở rộng, người dùng thay đổi, kiến trúc được tái cấu trúc hoặc phụ thuộc bên ngoài thay đổi. Cần quản lý mục tiêu như một phần của yêu cầu sản phẩm:
+Quality objectives can change as the product scales, users evolve, architecture is refactored, or external dependencies shift. Manage objectives as part of product requirements:
 
-- Gắn mã định danh hoặc liên kết ổn định cho từng mục tiêu để truy vết từ nhu cầu đến kiểm thử và số liệu vận hành.
-- Lưu phiên bản, ngày hiệu lực, người đề xuất, người phê duyệt và lý do thay đổi ngưỡng.
-- Xác định chủ sở hữu chỉ số, nguồn dữ liệu, dashboard hoặc báo cáo và người xử lý khi vi phạm.
-- Rà soát mục tiêu khi có thay đổi đáng kể về tải, nhóm người dùng, quy trình, dữ liệu, kiến trúc hoặc nghĩa vụ pháp lý.
-- Loại bỏ hoặc thay thế mục tiêu không còn phù hợp, nhưng lưu lại lịch sử để hiểu các quyết định trước đó.
-- Kiểm tra xem phép đo có còn đại diện cho trải nghiệm thực tế và có bị tác động bởi thay đổi cách thu thập dữ liệu hay không.
+- Assign a stable identifier or link to each objective for traceability from needs to tests and operational metrics.
+- Record version, effective date, proposer, approver, and rationale for threshold changes.
+- Identify the metric owner, data source, dashboard or report, and responder when breached.
+- Review objectives when there are significant changes in load, user groups, processes, data, architecture, or regulatory obligations.
+- Retire or replace obsolete objectives, while preserving history to understand past decisions.
+- Verify whether the measurement still represents the real user experience and whether it has been affected by changes in data collection.
 
-Khi một mục tiêu liên tục không đạt, cần phân tích nguyên nhân thay vì tự động nới ngưỡng. Có thể nguyên nhân nằm ở kiến trúc, dữ liệu, hạ tầng, thiết kế trải nghiệm, hệ thống bên ngoài hoặc cách định nghĩa phép đo. Chỉ điều chỉnh mục tiêu khi bối cảnh hoặc mức chấp nhận rủi ro thực sự thay đổi và quyết định được phê duyệt.
+When an objective repeatedly fails, analyze the root cause instead of automatically relaxing the threshold. The cause may lie in architecture, data, infrastructure, experience design, external systems, or metric definition. Adjust an objective only when the context or risk tolerance genuinely changes and the decision is approved.
 
-## 10. Những sai lầm thường gặp
+## 10. Common Pitfalls
 
-- **Dùng khẩu hiệu thay cho tiêu chí:** “nhanh”, “ổn định”, “an toàn” không cho biết cách đo hoặc ngưỡng chấp nhận.
-- **Chọn chỉ số dễ lấy thay vì chỉ số có ý nghĩa:** số lượng kiểm thử hoặc tỷ lệ bao phủ cao không trực tiếp chứng minh người dùng đạt được kết quả mong muốn.
-- **Không định nghĩa mẫu số và trường hợp loại trừ:** tỷ lệ thành công có thể bị diễn giải khác nhau giữa nhóm sản phẩm, kiểm thử và vận hành.
-- **Đặt ngưỡng không có dữ liệu:** một con số tùy ý có thể quá dễ, không khả thi hoặc không phản ánh trải nghiệm người dùng.
-- **Chỉ đo giá trị trung bình:** phân phối có thể có phần đuôi chậm hoặc lỗi tập trung ở một nhóm nhỏ người dùng.
-- **Chỉ xác nhận trước phát hành:** môi trường kiểm thử không thể đại diện hoàn toàn cho mọi điều kiện sản xuất; cần giám sát phù hợp.
-- **Đặt quá nhiều mục tiêu:** danh sách dài nhưng không có chủ sở hữu hoặc hành động rõ ràng làm giảm khả năng tập trung.
-- **Hạ ngưỡng để che giấu vấn đề:** thay đổi mục tiêu không có phân tích và phê duyệt làm mất khả năng so sánh và trách nhiệm giải trình.
-- **Không kiểm tra đánh đổi:** tối ưu một chỉ số có thể làm xấu trải nghiệm, bảo mật, chi phí hoặc độ tin cậy ở nơi khác.
+- **Using slogans instead of criteria:** "fast", "stable", and "secure" do not state how to measure or what the acceptance threshold is.
+- **Choosing easy-to-collect metrics instead of meaningful ones:** a high number of tests or high coverage does not directly prove users achieve their desired outcome.
+- **Failing to define denominators and exclusions:** success rates can be interpreted differently across product, testing, and operations teams.
+- **Setting thresholds without data:** an arbitrary number may be too easy, infeasible, or unrepresentative of user experience.
+- **Measuring only averages:** a distribution can have a slow tail or errors concentrated on a small group of users.
+- **Validating only before release:** test environments cannot fully represent all production conditions; appropriate monitoring is required.
+- **Setting too many objectives:** a long list without clear owners or actions reduces focus.
+- **Lowering thresholds to hide problems:** changing objectives without analysis and approval undermines comparability and accountability.
+- **Ignoring trade-offs:** optimizing one metric can degrade user experience, security, cost, or reliability elsewhere.
 
-## 11. Mẫu ghi nhận mục tiêu chất lượng
+## 11. Quality Objective Recording Template
 
-Có thể dùng mẫu sau trong tài liệu yêu cầu hoặc hồ sơ xác nhận. Một mục tiêu nên có một bản ghi riêng.
+The following template can be used in requirement specifications or validation records. Each objective should have its own record.
 
-| Trường | Nội dung cần điền |
+| Field | Content to Fill In |
 |---|---|
-| ID và tên mục tiêu | Mã định danh và tên ngắn, dễ nhận biết |
-| Nhu cầu kinh doanh | Kết quả kinh doanh/người dùng mà mục tiêu hỗ trợ |
-| Hành trình và phạm vi | Tác vụ, dịch vụ, nhóm người dùng và thành phần liên quan |
-| Rủi ro | Hậu quả nếu mục tiêu không đạt |
-| Thuộc tính chất lượng | Hiệu năng, độ tin cậy, bảo mật, khả dụng, dữ liệu hoặc thuộc tính khác |
-| Điều kiện đo | Môi trường, tải, thiết bị, dữ liệu, phiên bản và cửa sổ thời gian |
-| Chỉ số và công thức | Định nghĩa sự kiện, tử số/mẫu số, đơn vị, phân vị và trường hợp loại trừ |
-| Ngưỡng chấp nhận | Giá trị mục tiêu, giới hạn và ngưỡng cảnh báo nếu có |
-| Phương pháp xác nhận | Loại kiểm thử, phân tích, thử nghiệm người dùng hoặc giám sát |
-| Bằng chứng | Báo cáo, kết quả pipeline, dashboard, biên bản hoặc liên kết hồ sơ |
-| Chủ sở hữu/phê duyệt | Người duy trì chỉ số và người chấp nhận ngưỡng |
-| Quyết định khi không đạt | Dừng phát hành, giảm phạm vi, giảm thiểu rủi ro, ngoại lệ có thời hạn hoặc kế hoạch sửa |
-| Ngày rà soát | Thời điểm và sự kiện cần xem xét lại mục tiêu |
+| Objective ID and name | Identifier and short, recognizable name |
+| Business need | The business/user outcome supported by the objective |
+| Journey and scope | Tasks, services, user groups, and components involved |
+| Risk | Consequences if the objective is not met |
+| Quality attribute | Performance, reliability, security, usability, data, or other attribute |
+| Measurement conditions | Environment, load, device, data, version, and time window |
+| Metric and formula | Event definition, numerator/denominator, unit, percentile, and exclusions |
+| Acceptance threshold | Target value, limits, and warning threshold if applicable |
+| Validation method | Test type, analysis, user testing, or monitoring |
+| Evidence | Reports, pipeline results, dashboards, records, or dossier links |
+| Owner/approver | Person maintaining the metric and person approving the threshold |
+| Decision when unmet | Halt release, reduce scope, mitigate risk, time-boxed exception, or remediation plan |
+| Review date | Timing and events that trigger revisiting the objective |
 
-### Checklist rà soát
+### Review Checklist
 
-- [ ] Mục tiêu truy vết được đến một nhu cầu kinh doanh hoặc rủi ro đã xác định.
-- [ ] Người dùng, hành trình và phạm vi áp dụng được mô tả rõ.
-- [ ] Thuộc tính chất lượng được chọn có lý do.
-- [ ] Điều kiện đo phản ánh môi trường và tải đại diện.
-- [ ] Chỉ số, công thức, mẫu số, đơn vị và trường hợp loại trừ đã được thống nhất.
-- [ ] Ngưỡng có căn cứ từ dữ liệu, kỳ vọng người dùng hoặc nghĩa vụ áp dụng.
-- [ ] Có phương pháp xác nhận và bằng chứng cụ thể.
-- [ ] Có chủ sở hữu, người phê duyệt và hành động khi mục tiêu không đạt.
-- [ ] Các đánh đổi và rủi ro còn lại đã được ghi nhận.
-- [ ] Có kế hoạch theo dõi sau phát hành và thời điểm rà soát lại.
+- [ ] The objective traces to an identified business need or risk.
+- [ ] Users, journeys, and applicable scope are clearly described.
+- [ ] The chosen quality attribute is justified.
+- [ ] Measurement conditions reflect representative environments and loads.
+- [ ] The metric, formula, denominator, unit, and exclusions are agreed upon.
+- [ ] Thresholds are grounded in data, user expectations, or applicable obligations.
+- [ ] Specific validation methods and evidence are defined.
+- [ ] There is an owner, an approver, and an action plan when the objective is unmet.
+- [ ] Trade-offs and residual risks are documented.
+- [ ] There is a post-release monitoring plan and review schedule.
 
-## Kết luận
+## Conclusion
 
-Chuyển nhu cầu kinh doanh thành mục tiêu chất lượng có thể kiểm chứng đòi hỏi hiểu đúng người dùng và hành trình, xác định rủi ro, chọn thuộc tính phù hợp, định nghĩa phép đo và thống nhất ngưỡng trong điều kiện rõ ràng. Mỗi mục tiêu cần liên kết với hoạt động xác nhận, bằng chứng, người chịu trách nhiệm và quyết định khi không đạt. Khi mối liên kết này được duy trì từ lúc hình thành yêu cầu đến vận hành, chiến lược kiểm thử có thể chứng minh chất lượng bằng kết quả cụ thể và hỗ trợ quyết định phát hành dựa trên rủi ro.
+Translating business needs into verifiable quality objectives requires understanding users and journeys accurately, identifying risks, selecting appropriate attributes, defining measurements, and agreeing on thresholds under clear conditions. Each objective must link to validation activities, evidence, accountable owners, and decisions when unmet. When this linkage is maintained from requirements formulation through operations, the testing strategy can prove quality with concrete results and support risk-based release decisions.

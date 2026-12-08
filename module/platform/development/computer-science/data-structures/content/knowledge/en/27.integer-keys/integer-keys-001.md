@@ -1,84 +1,84 @@
-# Miền khóa hữu hạn và kích thước từ máy
+# Finite Key Universe and Machine Word Size
 
-Khi khóa là số nguyên và miền giá trị của khóa được giới hạn, ta có thể khai thác chính giới hạn đó để chọn cấu trúc dữ liệu. Nếu mọi khóa chỉ nằm trong một khoảng nhỏ, một mảng đánh địa chỉ trực tiếp có thể lưu giá trị tại vị trí tương ứng với khóa. Nếu chỉ cần biết một khóa đã xuất hiện hay chưa, một bitset có thể biểu diễn trạng thái của nhiều khóa bằng rất ít bộ nhớ.
+When keys are integers and the range of key values is bounded, we can exploit that very bound to choose a data structure. If all keys lie within a small range, a direct-address array can store values at the position corresponding to each key. If we only need to know whether a key has appeared, a bitset can represent the state of many keys using very little memory.
 
-Tuy nhiên, cần phân biệt **số phần tử đang lưu** với **kích thước miền khóa**. Một tập có 100 khóa nằm rải rác trong khoảng từ 0 đến một tỷ có số phần tử nhỏ nhưng miền đánh địa chỉ rất lớn; cấp phát một ô cho mọi khóa sẽ lãng phí. Ngược lại, nếu miền chỉ có vài nghìn giá trị, direct addressing hoặc bitset có thể đơn giản và nhanh hơn hash table.
+However, we must distinguish **the number of stored elements** from **the size of the key universe**. A set of 100 keys scattered between 0 and one billion has a small element count but a huge addressing universe; allocating one slot for every possible key would be wasteful. Conversely, if the universe only has a few thousand values, direct addressing or a bitset can be simpler and faster than a hash table.
 
-Kích thước từ máy (*machine word size*) cũng ảnh hưởng cách biểu diễn và thao tác số nguyên. Một từ w bit có thể biểu diễn \(2^w\) mẫu bit; số nguyên không dấu và có dấu diễn giải các mẫu đó khác nhau. Phép cộng, dịch bit, tạo mask và tính chỉ số đều cần tôn trọng độ rộng kiểu dữ liệu để tránh tràn số hoặc truy cập sai bộ nhớ.
+Machine word size (*machine word size*) also affects how integers are represented and manipulated. A w-bit word can represent \(2^w\) bit patterns; unsigned and signed integers interpret those patterns differently. Addition, bit shifting, masking, and index calculation all need to respect data type widths to avoid overflow or invalid memory access.
 
-Bài thuộc chương **Khóa số nguyên** của học phần cấu trúc dữ liệu. Ta sẽ xác định miền khóa hữu hạn, xây dựng direct addressing và bitset, hiểu độ rộng từ máy cùng miền biểu diễn số nguyên, phân tích chi phí bộ nhớ và nhận biết khi nào nên chuyển sang hash table, cây tìm kiếm hoặc nén tọa độ.
+This lesson belongs to the **Integer Keys** chapter of the data structures course. We will define finite key universes, build direct addressing and bitsets, understand machine word widths along with integer representation ranges, analyze memory costs, and recognize when to switch to hash tables, search trees, or coordinate compression.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt tập khóa hợp lệ, số phần tử n và kích thước miền khóa U.
-- Tính số vị trí cần thiết cho một miền số nguyên liên tiếp.
-- Ánh xạ khóa trong [L,H] sang chỉ số mảng bằng phép trừ offset.
-- Giải thích direct addressing và bitset.
-- So sánh bộ nhớ O(U), O(U/w) và O(n).
-- Diễn giải miền giá trị của số nguyên w-bit có dấu và không dấu.
-- Giải thích tràn số, phép modulo và rủi ro khi tính độ dài miền hoặc offset.
-- Dùng mask, shift và bit operation an toàn theo độ rộng từ.
-- Chọn cấu trúc phù hợp với miền khóa dày, thưa hoặc chưa biết trước.
-- Nhận biết khi nào cần coordinate compression hoặc cấu trúc dữ liệu khác.
+- Distinguish the set of valid keys, the number of elements n, and the key universe size U.
+- Calculate the number of positions required for a contiguous integer universe.
+- Map keys in [L,H] to array indices by subtracting an offset.
+- Explain direct addressing and bitsets.
+- Compare O(U), O(U/w), and O(n) memory usage.
+- Interpret the value ranges of signed and unsigned w-bit integers.
+- Explain integer overflow, modulo arithmetic, and risks when computing universe lengths or offsets.
+- Use masks, shifts, and bit operations safely according to word width.
+- Choose structures suited for dense, sparse, or unknown key universes.
+- Recognize when coordinate compression or another data structure is needed.
 
-## 1. Miền khóa hữu hạn là gì?
+## 1. What Is a Finite Key Universe?
 
-**Miền khóa** (*key universe*) là tập tất cả giá trị khóa mà bài toán cho phép. Ký hiệu U là số lượng giá trị hợp lệ trong miền, còn n là số phần tử thực tế đang được lưu.
+A **key universe** is the set of all key values permitted by the problem. Let U denote the number of valid values in the universe, and n denote the actual number of elements currently stored.
 
-Nếu khóa là số nguyên trong đoạn đóng:
+If keys are integers in the closed interval:
 
 \[
 L\le key\le H,
 \]
 
-thì số giá trị có thể có là:
+then the number of possible values is:
 
 \[
 U=H-L+1.
 \]
 
-Ví dụ, khóa từ −20 đến 35 có:
+For example, keys from −20 to 35 have:
 
 \[
 U=35-(-20)+1=56
 \]
 
-giá trị khác nhau. Nếu hiện chỉ có 8 khóa được dùng, ta có n=8 nhưng U=56.
+distinct values. If only 8 keys are currently in use, we have n=8 while U=56.
 
-### Đừng nhầm n với U
+### Do Not Confuse n with U
 
-| Đại lượng | Ý nghĩa | Ví dụ |
+| Quantity | Meaning | Example |
 |---|---|---:|
-| n | Số khóa đang có | 8 |
-| L | Khóa nhỏ nhất được phép | −20 |
-| H | Khóa lớn nhất được phép | 35 |
-| U | Số khóa có thể có | 56 |
+| n | Number of keys currently stored | 8 |
+| L | Smallest permitted key | −20 |
+| H | Largest permitted key | 35 |
+| U | Number of possible keys | 56 |
 
-Khi chọn cấu trúc, U thường quyết định chi phí của cách đánh địa chỉ trực tiếp; n thường quyết định chi phí của hash table hoặc cây cân bằng.
+When choosing a structure, U usually determines the cost of direct addressing; n usually determines the cost of a hash table or balanced tree.
 
-### Miền liên tiếp và miền rời rạc
+### Contiguous and Discrete Universes
 
-Miền khóa có thể là:
+A key universe can be:
 
-- **Liên tiếp:** mọi số nguyên từ L đến H đều hợp lệ.
-- **Rời rạc:** chỉ một số giá trị cụ thể hợp lệ, ví dụ {2, 7, 100, 9000}.
-- **Bị chặn bởi kiểu số:** khóa có thể là bất kỳ giá trị nào của một kiểu số nguyên cố định, ví dụ uint16.
+- **Contiguous:** every integer from L to H is valid.
+- **Discrete:** only specific values are valid, e.g., {2, 7, 100, 9000}.
+- **Type-bounded:** a key can be any value of a fixed-width integer type, e.g., uint16.
 
-Với miền rời rạc, số giá trị hợp lệ có thể nhỏ hơn nhiều so với khoảng cách giữa giá trị nhỏ nhất và lớn nhất. Nếu chỉ có các khóa {2, 7, 100, 9000}, số phần tử miền là 4 nhưng span từ 2 đến 9000 là 8999. Đánh địa chỉ theo span sẽ tạo nhiều ô không dùng; có thể dùng bảng ánh xạ hoặc nén tọa độ để ánh xạ bốn khóa này thành các chỉ số 0..3.
+With a discrete universe, the number of valid values may be much smaller than the gap between the minimum and maximum values. If the only keys are {2, 7, 100, 9000}, the universe size is 4, but the span from 2 to 9000 is 8999. Addressing across the span creates many unused slots; a lookup mapping or coordinate compression can map these four keys to indices 0..3.
 
-## 2. Direct addressing: dùng khóa làm chỉ số
+## 2. Direct Addressing: Using the Key as an Index
 
-Nếu miền khóa liên tiếp và đủ nhỏ, ta có thể tạo một mảng có U ô. Mỗi khóa ánh xạ đến đúng một vị trí:
+If the key universe is contiguous and small enough, we can create an array of U slots. Each key maps to exactly one position:
 
 \[
 index(key)=key-L.
 \]
 
-Với khóa từ L đến H, chỉ số nằm trong [0,U−1].
+For keys from L to H, the index lies in [0,U−1].
 
-Ví dụ L=−20, H=35:
+Example with L=−20, H=35:
 
 | key | index = key − L |
 |---:|---:|
@@ -88,353 +88,353 @@ Ví dụ L=−20, H=35:
 | 7 | 27 |
 | 35 | 55 |
 
-Mảng có 56 vị trí; khóa −20 nằm ở ô 0 và khóa 35 nằm ở ô 55.
+The array has 56 positions; key −20 sits at slot 0 and key 35 sits at slot 55.
 
 ~~~text
-Miền khóa:  -20  -19  ...  -1   0   1   ...  34  35
-Chỉ số:       0    1  ...  19  20  21   ...  54  55
-              |    |         |   |         |    |
-              +----+---------+---+---------+----+
-                         mảng U ô
+Key universe: -20  -19  ...  -1   0   1   ...  34  35
+Index:          0    1  ...  19  20  21   ...  54  55
+                |    |         |   |         |    |
+                +----+---------+---+---------+----+
+                           U-slot array
 ~~~
 
-### Các thao tác cơ bản
+### Basic Operations
 
-Giả sử mỗi ô lưu một giá trị hoặc một dấu hiệu “đang có”:
+Assuming each slot stores a value or a "present" marker:
 
-- Tìm khóa: kiểm tra ô `key - L`.
-- Thêm khóa: ghi vào ô đó.
-- Xóa khóa: đặt ô về trạng thái rỗng.
-- Cập nhật giá trị: ghi đè ô tương ứng.
+- Search key: inspect slot `key - L`.
+- Insert key: write to that slot.
+- Delete key: reset the slot to empty.
+- Update value: overwrite the corresponding slot.
 
-Nếu kiểm tra khóa nằm trong miền trước khi truy cập mảng, mỗi thao tác là O(1) worst-case.
+Provided we verify that the key lies within the universe before accessing the array, each operation is O(1) worst-case.
 
-### Ví dụ ánh xạ
+### Mapping Example
 
-Nếu L=100 và key=103, chỉ số là 3. Không cần tìm kiếm tuần tự hoặc tính hash để xác định vị trí. Vị trí của khóa đã được quyết định trực tiếp bởi giá trị khóa.
+If L=100 and key=103, the index is 3. No sequential search or hash computation is needed to locate the position. The key's location is directly determined by the key value itself.
 
-### Điều kiện phải kiểm tra
+### Preconditions to Check
 
-Trước khi tính chỉ số và truy cập mảng, cần bảo đảm:
+Before computing the index and accessing the array, ensure:
 
 \[
 L\le key\le H.
 \]
 
-Nếu key ngoài miền, `key - L` có thể âm hoặc vượt số ô. Trong ngôn ngữ có kiểm tra biên, thao tác có thể báo lỗi; trong C/C++ truy cập ngoài mảng có thể dẫn đến hành vi không xác định.
+If key is outside the universe, `key - L` may be negative or exceed the number of slots. In bounds-checked languages, the operation may raise an error; in C/C++, out-of-bounds array access can lead to undefined behavior.
 
-Đừng dựa vào việc chỉ số “có vẻ hợp lý”. Kiểm tra miền là một phần của hợp đồng dữ liệu.
+Do not rely on an index "looking plausible." Bounds checking is part of the data contract.
 
-## 3. Kích thước miền và chi phí bộ nhớ
+## 3. Universe Size and Memory Cost
 
-Direct addressing cấp phát U ô dù hiện tại chỉ có n khóa. Nếu mỗi ô chiếm b byte, bộ nhớ cho mảng xấp xỉ:
+Direct addressing allocates U slots even when only n keys are currently present. If each slot takes b bytes, the array memory is approximately:
 
 \[
 Memory\approx U\cdot b.
 \]
 
-Chi phí không phụ thuộc trực tiếp vào n. Vì vậy, direct addressing hấp dẫn khi U vừa phải và phần lớn miền có khả năng được dùng; nó kém phù hợp khi U rất lớn nhưng n nhỏ.
+The cost does not depend directly on n. Therefore, direct addressing is attractive when U is moderate and most of the universe is likely to be used; it is poorly suited when U is huge while n is small.
 
-Ví dụ:
+Examples:
 
-| n | U | Nhận xét |
+| n | U | Notes |
 |---:|---:|---|
-| 8.000 | 10.000 | Mảng trực tiếp có thể hợp lý |
-| 8.000 | 1.000.000.000 | Mảng trực tiếp rất lãng phí |
-| 100 | 1.000 | Mảng trực tiếp đơn giản |
-| 1.000.000 | 1.000.000 | Miền dày, direct addressing có thể hiệu quả |
+| 8,000 | 10,000 | A direct array can be reasonable |
+| 8,000 | 1,000,000,000 | A direct array is very wasteful |
+| 100 | 1,000 | A direct array is simple |
+| 1,000,000 | 1,000,000 | Dense universe; direct addressing can be effective |
 
-Đây chỉ là so sánh định tính; quyết định cuối còn phụ thuộc kích thước mỗi ô, overhead của hash table, yêu cầu thứ tự và dung lượng bộ nhớ thực tế.
+This is only a qualitative comparison; the final decision also depends on slot size, hash table overhead, ordering requirements, and actual available memory.
 
-### Direct-address map và direct-address set
+### Direct-Address Map vs. Direct-Address Set
 
-- **Set:** mỗi ô lưu một bit hoặc trạng thái có/không.
-- **Map:** mỗi ô lưu giá trị gắn với khóa; cần một sentinel hoặc mảng phụ để phân biệt khóa chưa có với giá trị hợp lệ như 0 hoặc `None`.
+- **Set:** each slot stores a bit or a presence/absence state.
+- **Map:** each slot stores a value associated with the key; a sentinel or auxiliary array is needed to distinguish an absent key from a valid value like 0 or `None`.
 
-Nếu chỉ cần membership, lưu một bit cho mỗi khóa thường tiết kiệm hơn nhiều so với một con trỏ hoặc một object cho mỗi ô.
+If only membership is needed, storing one bit per key is usually much more economical than one pointer or one object per slot.
 
-## 4. Bitset: nhiều khóa trong một từ bit
+## 4. Bitset: Multiple Keys in One Bit Word
 
-Một **bitset** (bitmap) biểu diễn trạng thái của U khóa bằng U bit. Mỗi bit ứng với một khóa:
+A **bitset** (bitmap) represents the state of U keys using U bits. Each bit corresponds to one key:
 
-- 0: khóa chưa có.
-- 1: khóa đã có.
+- 0: key is absent.
+- 1: key is present.
 
-Với khóa trong [L,H], offset là:
+For keys in [L,H], the offset is:
 
 \[
 offset=key-L.
 \]
 
-Nếu một từ máy có w bit, vị trí bit được chia thành:
+If a machine word has w bits, the bit position splits into:
 
 \[
 wordIndex=\left\lfloor\frac{offset}{w}\right\rfloor,\qquad
 bitIndex=offset\bmod w.
 \]
 
-Bitset cần:
+The bitset requires:
 
 \[
 \left\lceil\frac{U}{w}\right\rceil
 \]
 
-từ máy, tương đương xấp xỉ U bit. Nếu w=64 và U=1.000.000, số từ là 15.625; dung lượng bit thô khoảng 125.000 byte, gần 122.1 KiB.
+machine words, which is approximately U bits. If w=64 and U=1,000,000, the number of words is 15,625; raw bit storage is about 125,000 bytes, nearly 122.1 KiB.
 
-### Bật, kiểm tra và tắt một bit
+### Setting, Testing, and Clearing a Bit
 
-Với bitIndex=b:
+With bitIndex=b:
 
-- Bật: `word |= (1 << b)`.
-- Kiểm tra: `word & (1 << b)`.
-- Tắt: `word &= ~(1 << b)`.
+- Set: `word |= (1 << b)`.
+- Test: `word & (1 << b)`.
+- Clear: `word &= ~(1 << b)`.
 
-Phép OR đặt bit thành 1; AND với mask đảo đặt bit thành 0; AND kiểm tra bit có đang bật không.
+Bitwise OR sets the bit to 1; AND with an inverted mask clears the bit to 0; AND tests whether the bit is set.
 
 ~~~text
-word 8 bit (minh họa):
+8-bit word (illustration):
 
 bitIndex: 7 6 5 4 3 2 1 0
 word:     0 1 0 0 1 0 0 1
 mask b=3: 0 0 0 0 1 0 0 0
 AND:      0 0 0 0 1 0 0 0
 
-Bit 3 đang bật.
+Bit 3 is set.
 ~~~
 
-### Độ phức tạp
+### Complexity
 
-Với một bitset có kích thước cố định:
+For a fixed-size bitset:
 
-- Kiểm tra một khóa: O(1).
-- Bật hoặc tắt một khóa: O(1).
-- Duyệt tất cả khóa đang bật: O(U/w + r), tùy cách quét từ và số bit 1 r.
-- Bộ nhớ: O(U) bit, hay O(U/w) từ máy.
+- Check a key: O(1).
+- Set or clear a key: O(1).
+- Iterate over all set keys: O(U/w + r), depending on word scanning and the number of set bits r.
+- Memory: O(U) bits, or O(U/w) machine words.
 
-Bitset đặc biệt hữu ích khi cần membership, giao, hợp, hiệu hoặc đếm tập hợp trong miền nhỏ/vừa. Các phép AND/OR/XOR có thể xử lý w khóa trong một thao tác từ máy.
+Bitsets are especially useful when you need membership, intersection, union, difference, or set cardinality on a small-to-medium universe. AND/OR/XOR operations can process w keys in a single machine-word operation.
 
-## 5. Ví dụ: giao và hợp hai tập bằng bitset
+## 5. Example: Set Intersection and Union with a Bitset
 
-Giả sử miền khóa là các số từ 0 đến 7. Hai tập:
+Suppose the key universe consists of numbers from 0 to 7. Two sets:
 
 - A={0, 2, 3, 6}
 - B={1, 2, 3, 7}
 
-Biểu diễn 8 bit, với bit i ứng với khóa i:
+8-bit representation, where bit i corresponds to key i:
 
 ~~~text
-A = 0 1 0 0 1 1 0 1  (đọc từ bit 7 về bit 0)
+A = 0 1 0 0 1 1 0 1  (read from bit 7 down to bit 0)
 B = 1 0 0 0 1 1 1 0
 
-A AND B -> bit 2 và 3: giao {2, 3}
-A OR  B -> bit 0,1,2,3,6,7: hợp {0,1,2,3,6,7}
-A XOR B -> bit chỉ có ở một tập: {0,1,6,7}
+A AND B -> bits 2 and 3: intersection {2, 3}
+A OR  B -> bits 0,1,2,3,6,7: union {0,1,2,3,6,7}
+A XOR B -> bits in only one set: {0,1,6,7}
 ~~~
 
-Nếu bitset được lưu bằng nhiều từ, thực hiện phép AND/OR/XOR theo từng cặp từ tương ứng. Chi phí cho một phép tập hợp là O(ceil(U/w)) từ máy, thay vì O(U) phép kiểm tra từng khóa.
+If the bitset spans multiple words, perform AND/OR/XOR across each corresponding pair of words. The cost of a set operation is O(ceil(U/w)) machine words, instead of O(U) per-key checks.
 
-## 6. Khi nào dùng mảng, bitset hay hash table?
+## 6. When to Use an Array, Bitset, or Hash Table?
 
-Lựa chọn phụ thuộc vào cả U, n và thao tác cần hỗ trợ.
+The choice depends on U, n, and the operations required.
 
-| Cấu trúc | Bộ nhớ chính | Membership | Lưu giá trị | Điểm mạnh |
+| Structure | Primary Memory | Membership | Value Storage | Strengths |
 |---|---:|---:|---:|---|
-| Direct-address array | O(U) ô | O(1) | Có | Truy cập trực tiếp, worst-case O(1) |
-| Bitset | O(U) bit | O(1) | Không, chỉ trạng thái | Rất gọn; thao tác tập hợp theo từ |
-| Hash table | O(n) kỳ vọng | O(1) kỳ vọng | Có | Hợp với miền lớn/thưa |
-| Cây tìm kiếm cân bằng | O(n) | O(log n) worst-case | Có | Có thứ tự, truy vấn min/max/range |
+| Direct-address array | O(U) slots | O(1) | Yes | Direct access, worst-case O(1) |
+| Bitset | O(U) bits | O(1) | No, state only | Very compact; word-level set operations |
+| Hash table | O(n) expected | O(1) expected | Yes | Fits large/sparse universes |
+| Balanced search tree | O(n) | O(log n) worst-case | Yes | Ordered; min/max/range queries |
 
-### Quy tắc chọn nhanh
+### Quick Selection Rules
 
-- U nhỏ, dày và cần truy cập trực tiếp: dùng direct-address array.
-- U vừa phải và chỉ cần membership hoặc phép toán tập hợp: dùng bitset.
-- U rất lớn hoặc chưa biết trước, n nhỏ: dùng hash table.
-- Cần duyệt theo thứ tự hoặc truy vấn khoảng: dùng cây tìm kiếm cân bằng.
-- Miền rời rạc đã biết trước: cân nhắc nén tọa độ để biến các khóa thành chỉ số dày đặc.
+- U is small, dense, and direct access is needed: use a direct-address array.
+- U is moderate and only membership or set operations are needed: use a bitset.
+- U is huge or unknown beforehand and n is small: use a hash table.
+- Ordered traversal or range queries are needed: use a balanced search tree.
+- Discrete universe known in advance: consider coordinate compression to turn keys into dense indices.
 
-Không nên chọn direct addressing chỉ vì khóa là số nguyên. Điều quyết định là span của miền khóa có đủ nhỏ so với số phần tử và ngân sách bộ nhớ hay không.
+Do not choose direct addressing just because keys are integers. What matters is whether the key universe span is small enough relative to the element count and memory budget.
 
-## 7. Kích thước từ máy là gì?
+## 7. What Is Machine Word Size?
 
-**Từ máy** (*machine word*) là đơn vị dữ liệu mà kiến trúc xử lý có thể thao tác tự nhiên trong một số phép toán. Độ rộng thường được nói bằng số bit w. Các hệ thống hiện đại phổ biến kiến trúc 32-bit hoặc 64-bit, nhưng không được mặc định rằng mọi kiểu số nguyên trong chương trình đều có độ rộng đúng bằng từ máy.
+A **machine word** is the unit of data that a processor architecture can manipulate naturally in a single set of instructions. Its width is usually stated as w bits. Modern systems commonly use 32-bit or 64-bit architectures, but you must not assume every integer type in a program has a width equal to the machine word.
 
-Cần phân biệt:
+Distinguish between:
 
-- Độ rộng từ của CPU/kiến trúc.
-- Độ rộng của một kiểu số nguyên cụ thể như int, long, uint32_t hoặc uint64_t.
-- Độ rộng con trỏ và kiểu dùng để biểu diễn kích thước như size_t.
+- The CPU/architecture word width.
+- The width of a specific integer type such as int, long, uint32_t, or uint64_t.
+- Pointer width and size-representing types such as size_t.
 
-Chúng có thể liên quan nhưng không nhất thiết bằng nhau. Ví dụ, trên một hệ thống 64-bit, kiểu int trong C/C++ thường vẫn là 32 bit, còn con trỏ thường là 64 bit. Muốn biết độ rộng của kiểu cụ thể, hãy kiểm tra đặc tả kiểu hoặc dùng `sizeof(T) * CHAR_BIT` trong C/C++.
+They may be related, but they are not necessarily equal. For example, on a 64-bit system, `int` in C/C++ is often still 32 bits, while pointers are usually 64 bits. To know the width of a specific type, check the type specification or use `sizeof(T) * CHAR_BIT` in C/C++.
 
-### Một từ w bit biểu diễn bao nhiêu mẫu?
+### How Many Patterns Can a w-Bit Word Represent?
 
-Mỗi bit có hai trạng thái 0 hoặc 1. Vì thế w bit có:
+Each bit has two states: 0 or 1. Thus, w bits have:
 
 \[
 2^w
 \]
 
-mẫu bit khác nhau.
+distinct bit patterns.
 
-Ví dụ:
+Examples:
 
-| Độ rộng | Số mẫu bit |
+| Width | Number of Bit Patterns |
 |---:|---:|
-| 8 bit | 256 |
-| 16 bit | 65.536 |
-| 32 bit | 4.294.967.296 |
-| 64 bit | \(2^{64}\) |
+| 8 bits | 256 |
+| 16 bits | 65,536 |
+| 32 bits | 4,294,967,296 |
+| 64 bits | \(2^{64}\) |
 
-Các mẫu bit chưa tự nói đó là số âm hay số không âm. Cách diễn giải phụ thuộc kiểu dữ liệu.
+Bit patterns themselves do not state whether they represent negative or non-negative numbers. The interpretation depends on the data type.
 
-## 8. Số nguyên không dấu và có dấu
+## 8. Unsigned and Signed Integers
 
-### Unsigned w-bit
+### Unsigned w-Bit
 
-Số nguyên không dấu dùng toàn bộ mẫu bit để biểu diễn các số từ 0 đến:
+Unsigned integers use all bit patterns to represent numbers from 0 to:
 
 \[
 0\ldots 2^w-1.
 \]
 
-Với uint8, miền là 0..255. Với uint16, miền là 0..65.535.
+For uint8, the range is 0..255. For uint16, the range is 0..65,535.
 
-### Signed w-bit theo bù hai
+### Signed w-Bit in Two's Complement
 
-Trên các nền tảng dùng biểu diễn bù hai (*two's complement*), số nguyên có dấu w-bit biểu diễn:
+On platforms using *two's complement* representation, a w-bit signed integer represents:
 
 \[
 -2^{w-1}\ldots 2^{w-1}-1.
 \]
 
-Với int8, miền là −128..127. Với int32, miền là −2.147.483.648..2.147.483.647.
+For int8, the range is −128..127. For int32, the range is −2,147,483,648..2,147,483,647.
 
-| Kiểu minh họa | Miền giá trị |
+| Illustrative Type | Value Range |
 |---|---|
 | unsigned 8-bit | 0..255 |
 | signed 8-bit | −128..127 |
-| unsigned 16-bit | 0..65.535 |
-| signed 16-bit | −32.768..32.767 |
-| unsigned 32-bit | 0..4.294.967.295 |
-| signed 32-bit | −2.147.483.648..2.147.483.647 |
+| unsigned 16-bit | 0..65,535 |
+| signed 16-bit | −32,768..32,767 |
+| unsigned 32-bit | 0..4,294,967,295 |
+| signed 32-bit | −2,147,483,648..2,147,483,647 |
 
-Đây là miền cho kiểu có đúng độ rộng đã nêu. Không nên suy ra độ rộng từ tên int nếu ngôn ngữ hoặc nền tảng không cam kết.
+These are the ranges for types with the exact stated width. Do not infer width from the name `int` if the language or platform does not guarantee it.
 
-### Ví dụ đọc một mẫu bit
+### Example of Reading a Bit Pattern
 
-Với 8 bit:
+With 8 bits:
 
 ~~~text
-Mẫu bit:       1111 1111
+Bit pattern:            1111 1111
 
-Unsigned:      255
-Signed bù hai: -1
+Unsigned:               255
+Two's complement signed: -1
 ~~~
 
-Cùng một mẫu bit có giá trị khác nhau tùy kiểu diễn giải.
+The same bit pattern has different values depending on the interpreting type.
 
-## 9. Tràn số và phép toán modulo
+## 9. Overflow and Modulo Arithmetic
 
-Với số nguyên không dấu w-bit, kết quả phép cộng được giữ trong w bit, tương đương lấy modulo \(2^w\):
+For w-bit unsigned integers, addition results stay within w bits, equivalent to taking modulo \(2^w\):
 
 \[
 (a+b)\bmod 2^w.
 \]
 
-Ví dụ với uint8:
+Example with uint8:
 
 \[
 250+10=260\equiv4\pmod{256}.
 \]
 
-Kết quả lưu trong uint8 là 4.
+The result stored in uint8 is 4.
 
-Với số nguyên có dấu, không được giả định phép toán tràn sẽ quay vòng như unsigned. Trong C và C++, tràn số nguyên có dấu là hành vi không xác định (*undefined behavior*). Trình biên dịch có thể tối ưu dựa trên giả định rằng tràn signed không xảy ra. Một số ngôn ngữ khác có quy tắc riêng; hãy theo đặc tả của ngôn ngữ.
+For signed integers, you must not assume overflow wraps around like unsigned integers. In C and C++, signed integer overflow is *undefined behavior*. The compiler may optimize under the assumption that signed overflow never happens. Other languages have their own rules; follow the language specification.
 
-### Vì sao điều này liên quan đến miền khóa?
+### Why Does This Matter for Key Universes?
 
-Giả sử cần tính:
+Suppose we need to compute:
 
 \[
 U=H-L+1.
 \]
 
-Nếu L là số âm rất nhỏ và H là số dương rất lớn, phép H−L có thể vượt miền biểu diễn của kiểu đang dùng. Khi đó U có thể thành số âm, số nhỏ bất thường hoặc gây hành vi không xác định, dẫn tới cấp phát mảng sai.
+If L is a very small negative number and H is a very large positive number, H−L can exceed the representable range of the type in use. U could then become negative, unexpectedly small, or trigger undefined behavior, resulting in an incorrect array allocation.
 
-Tương tự, offset:
+Similarly, the offset:
 
 \[
 offset=key-L
 \]
 
-cũng có thể tràn trước khi được dùng làm chỉ số, ngay cả khi key nằm trong miền hợp lệ.
+can also overflow before being used as an index, even when key lies in the valid range.
 
-### Ví dụ nguy hiểm với int64
+### Dangerous Example with int64
 
-Nếu L là giá trị nhỏ nhất của int64 và H là giá trị lớn nhất của int64, span cần biểu diễn là \(2^{64}\) vị trí. Giá trị này không thể chứa trong int64, và một mảng có từng ấy ô cũng không thể cấp phát thực tế trên hệ thống thông thường.
+If L is the minimum value of int64 and H is the maximum value of int64, the span to represent is \(2^{64}\) positions. That value cannot fit in int64, and an array of that many slots cannot be practically allocated on ordinary systems.
 
-Vì vậy, kiểm tra miền không chỉ là so sánh key. Cần tính U và offset bằng kiểu đủ rộng hoặc phép toán có kiểm tra tràn, sau đó kiểm tra U phù hợp với giới hạn cấp phát và kiểu chỉ số.
+Therefore, universe checking is not merely comparing key. We must compute U and offset using a sufficiently wide type or checked arithmetic, then verify that U fits allocation limits and the index type.
 
-## 10. Tính offset và kích thước miền an toàn
+## 10. Computing Offsets and Universe Size Safely
 
-Một trình tự an toàn khi ánh xạ khóa vào mảng:
+A safe sequence when mapping keys into an array:
 
-1. Xác thực key thuộc [L,H].
-2. Tính U=H−L+1 bằng kiểu đủ rộng hoặc phép toán checked arithmetic.
-3. Kiểm tra U dương và không vượt giới hạn cấp phát.
-4. Tính offset=key−L bằng kiểu đủ rộng.
-5. Kiểm tra \(0\le offset<U\).
-6. Chuyển offset sang kiểu chỉ số mảng sau khi đã xác minh có thể biểu diễn.
+1. Validate that key belongs to [L,H].
+2. Compute U=H−L+1 using a sufficiently wide type or checked arithmetic.
+3. Verify that U is positive and does not exceed allocation limits.
+4. Compute offset=key−L using a sufficiently wide type.
+5. Verify \(0\le offset<U\).
+6. Convert offset to the array index type after verifying it is representable.
 
-Trong C/C++, có thể dùng kiểu rộng hơn khi nền tảng hỗ trợ, chẳng hạn `__int128` trên một số compiler, hoặc dùng hàm kiểm tra tràn/kiểm tra giới hạn trước phép tính. Không nên mặc định `long` luôn rộng hơn `int`; độ rộng các kiểu này phụ thuộc ABI và nền tảng.
+In C/C++, a wider type can be used where supported by the platform, such as `__int128` on some compilers, or overflow-checking functions/pre-operation range checks. Never assume `long` is always wider than `int`; these type widths depend on the ABI and platform.
 
-### Quy tắc thực hành
+### Practical Rules
 
-- Không tính H−L trước khi xác minh phép trừ có thể biểu diễn.
-- Không chuyển số âm sang kiểu unsigned để “sửa” chỉ số; phép chuyển đổi có thể tạo một giá trị unsigned rất lớn.
-- Không cấp phát theo U trước khi kiểm tra U và phép nhân U×sizeof(T).
-- Nếu miền quá rộng để đánh địa chỉ trực tiếp, đổi cấu trúc thay vì cố cấp phát.
+- Do not compute H−L before verifying the subtraction is representable.
+- Do not cast a negative number to an unsigned type to "fix" an index; conversion can produce a huge unsigned value.
+- Do not allocate by U before checking U and the multiplication U×sizeof(T).
+- If the universe is too wide for direct addressing, switch data structures instead of forcing an allocation.
 
-## 11. Phép dịch bit và mask theo độ rộng từ
+## 11. Bit Shifts and Masks by Word Width
 
-Bitset thường dùng các phép dịch và mask để thao tác với một bit. Với từ w bit, chỉ số bit hợp lệ là:
+Bitsets commonly use shifts and masks to manipulate a single bit. For a w-bit word, valid bit indices are:
 
 \[
 0\le b<w.
 \]
 
-Mask có bit b được bật:
+Mask with bit b set:
 
 \[
 mask=1\ll b.
 \]
 
-Khi kiểm tra, bật hoặc tắt bit:
+When testing, setting, or clearing a bit:
 
-- Kiểm tra: `word & mask`.
-- Bật: `word |= mask`.
-- Tắt: `word &= ~mask`.
+- Test: `word & mask`.
+- Set: `word |= mask`.
+- Clear: `word &= ~mask`.
 
-### Những lỗi khi shift
+### Common Shift Mistakes
 
-Trong C/C++:
+In C/C++:
 
-- Số bit dịch phải nhỏ hơn độ rộng kiểu bên trái.
-- Dịch một literal kiểu int có thể không đủ rộng cho bit cao.
-- Dịch vào bit dấu của số nguyên có dấu có thể dẫn đến hành vi không xác định.
-- Dùng sai kiểu mask có thể làm mất bit cao hoặc tạo kết quả khác mong muốn.
+- The shift count must be strictly less than the width of the left-hand type.
+- Shifting an `int` literal may not be wide enough for high bits.
+- Shifting into the sign bit of a signed integer can cause undefined behavior.
+- Using the wrong mask type can drop high bits or produce unintended results.
 
-Ví dụ nếu cần bit thứ 40 của một từ 64-bit, biểu thức dùng literal 1 kiểu int có thể sai hoặc không hợp lệ. Dùng kiểu không dấu đủ rộng, ví dụ `UINT64_C(1) << b`, và bảo đảm b<64.
+For example, if you need bit 40 of a 64-bit word, an expression using an `int` literal `1` can be wrong or invalid. Use a sufficiently wide unsigned type, such as `UINT64_C(1) << b`, and ensure b<64.
 
-### Bitset cuối có thể chưa dùng hết bit
+### Partially Used Final Word in a Bitset
 
-Nếu U không chia hết cho w, từ cuối chỉ có U mod w bit hợp lệ. Những bit dư phải được giữ bằng 0 hoặc bỏ qua khi duyệt. Nếu không, các bit ngoài miền có thể bị hiểu nhầm là khóa hợp lệ.
+If U is not divisible by w, the final word has only U mod w valid bits. Unused trailing bits must be kept at 0 or ignored during traversal. Otherwise, out-of-universe bits may be mistaken for valid keys.
 
-Ví dụ U=70, w=64 cần hai từ. Từ đầu dùng đủ 64 bit; từ thứ hai chỉ dùng 6 bit thấp. Sáu bit cao còn lại không đại diện cho khóa nào.
+For example, U=70 with w=64 requires two words. The first word uses all 64 bits; the second word uses only the lowest 6 bits. The remaining 58 high bits do not represent any key.
 
-## 12. Cài đặt direct-address map trong Python
+## 12. Implementing a Direct-Address Map in Python
 
-Python có số nguyên độ chính xác tùy ý, nên phép tính key−lower không bị tràn theo độ rộng cố định như int32 hoặc int64. Ví dụ sau vẫn kiểm tra miền trước khi truy cập mảng, và dùng sentinel riêng để phân biệt ô rỗng với giá trị None hợp lệ.
+Python has arbitrary-precision integers, so computing key−lower does not overflow at a fixed width like int32 or int64. The following example still checks universe bounds before array access and uses a dedicated sentinel to distinguish empty slots from a valid `None` value.
 
 ~~~python
 _MISSING = object()
@@ -495,13 +495,13 @@ assert table.delete(-20) is True
 assert table.delete(-20) is False
 ~~~
 
-### Giới hạn của ví dụ
+### Limitations of This Example
 
-Mảng `values` có đúng U vị trí. Nếu U rất lớn, khởi tạo và bộ nhớ sẽ rất tốn kém ngay cả khi chỉ thêm vài khóa. Python không bị tràn số nguyên trong phép trừ, nhưng giới hạn bộ nhớ và giới hạn kích thước container vẫn tồn tại.
+The `values` list has exactly U positions. If U is very large, initialization and memory will be expensive even if only a few keys are added. Python does not experience integer overflow in subtraction, but memory limits and container size limits still apply.
 
-## 13. Cài đặt bitset theo các từ w-bit
+## 13. Implementing a Bitset Over w-Bit Words
 
-Ví dụ sau mô phỏng một bitset gồm các từ có độ rộng cấu hình. Mỗi phần tử trong danh sách Python là một số nguyên, nhưng ta luôn giới hạn giá trị của nó trong word_mask để mô phỏng w bit.
+The following example simulates a bitset composed of words with configurable width. Each element in the Python list is an integer, but we always bound its value with `word_mask` to simulate w bits.
 
 ~~~python
 class IntegerUniverseBitSet:
@@ -568,114 +568,114 @@ assert not bits.contains(0)
 assert bits.contains(-10)
 ~~~
 
-Danh sách có \(\lceil U/w\rceil\) phần tử. Về mặt thuật toán, mỗi từ chỉ giữ tối đa w bit. Tuy nhiên, Python int là object số nguyên tùy độ lớn và list lưu tham chiếu cùng overhead object; đây là ví dụ minh họa cách chia từ, không phải cam kết rằng bộ nhớ vật lý đúng bằng U bit. Trong chương trình cần bitmap đóng gói thật, có thể dùng bytearray hoặc mảng kiểu số nguyên cố định phù hợp nền tảng.
+The list has \(\lceil U/w\rceil\) elements. Algorithmically, each word holds at most w bits. However, a Python `int` is an arbitrary-precision integer object and a `list` stores references with object overhead; this example illustrates word partitioning, not a guarantee that physical memory equals U bits. In programs requiring a genuinely packed bitmap, use a `bytearray` or a platform-appropriate fixed-width integer array.
 
-## 14. Nén tọa độ cho miền rời rạc
+## 14. Coordinate Compression for Discrete Universes
 
-Nếu các khóa hợp lệ đã biết trước nhưng nằm rải rác, có thể sắp xếp các khóa phân biệt và ánh xạ mỗi khóa sang thứ hạng:
+If the valid keys are known in advance but scattered, we can sort the distinct keys and map each key to its rank:
 
 ~~~text
-Khóa gốc:       2      7      100      9000
-Chỉ số nén:     0      1       2         3
+Original keys:     2      7      100      9000
+Compressed index:  0      1       2         3
 ~~~
 
-Khi đó, thay vì cấp phát theo span 8999, ta chỉ cần bốn vị trí. Đây là **coordinate compression** (nén tọa độ).
+Then, instead of allocating across a span of 8999, we only need four positions. This is **coordinate compression**.
 
-Nén tọa độ hữu ích khi:
+Coordinate compression is useful when:
 
-- Tập khóa rời rạc đã biết trước hoặc có thể thu thập trước.
-- Muốn dùng mảng, Fenwick tree hoặc segment tree trên các khóa đó.
-- Cần giữ thứ tự khóa sau khi nén.
+- The discrete key set is known beforehand or can be collected upfront.
+- You want to use an array, Fenwick tree, or segment tree over those keys.
+- You need to preserve key ordering after compression.
 
-Ánh xạ nén giữ thứ tự nhưng không giữ khoảng cách số học. Ví dụ khóa 7 và 100 trở thành hai chỉ số liên tiếp dù hiệu gốc là 93. Vì vậy, không thể dùng hiệu chỉ số nén để thay cho hiệu khóa gốc trong phép tính khoảng cách hoặc độ dài đoạn.
+The compressed mapping preserves ordering, but does not preserve arithmetic distances. For example, keys 7 and 100 become adjacent indices even though their original difference is 93. Therefore, compressed index differences cannot replace original key differences in distance or interval-length calculations.
 
-Nếu khóa mới xuất hiện ngoài danh sách đã nén, cần xây lại ánh xạ hoặc dùng cấu trúc động khác.
+If a new key appears outside the compressed list, the mapping must be rebuilt or another dynamic structure must be used.
 
-## 15. Khi nào miền khóa hữu hạn không còn hữu ích?
+## 15. When Is a Finite Key Universe No Longer Useful?
 
-Miền hữu hạn về mặt toán học không đồng nghĩa có thể cấp phát trực tiếp. Một miền 64-bit là hữu hạn nhưng có tới \(2^{64}\) mẫu unsigned; không thể tạo mảng với từng ấy vị trí.
+Being mathematically finite does not mean a universe can be allocated directly. A 64-bit universe is finite yet has \(2^{64}\) unsigned patterns; creating an array with that many positions is impossible.
 
-Hãy chọn cấu trúc theo các câu hỏi:
+Choose a structure based on these questions:
 
-1. U có đủ nhỏ để cấp phát U ô hoặc U bit không?
-2. n có gần bằng U hay chỉ chiếm một phần rất nhỏ?
-3. Tập khóa có thay đổi động hay biết trước toàn bộ?
-4. Có cần lưu giá trị theo khóa hay chỉ cần membership?
-5. Có cần thứ tự, min/max hoặc truy vấn khoảng?
-6. Kiểu số nguyên dùng để tính offset và kích thước có thể biểu diễn kết quả không?
+1. Is U small enough to allocate U slots or U bits?
+2. Is n close to U, or only a tiny fraction?
+3. Does the key set change dynamically, or is it fully known beforehand?
+4. Do we need to store values per key, or only check membership?
+5. Do we need ordering, min/max, or range queries?
+6. Can the integer type used for offsets and sizes represent the results?
 
-| Tình huống | Cấu trúc thường phù hợp |
+| Scenario | Typically Suitable Structure |
 |---|---|
-| Miền nhỏ, gần như mọi khóa có thể xuất hiện | Direct addressing |
-| Miền vừa, membership hoặc tập hợp | Bitset |
-| Miền cực lớn, dữ liệu thưa | Hash table |
-| Cần thứ tự và range query | Cây tìm kiếm cân bằng |
-| Khóa rời rạc đã biết trước | Coordinate compression + mảng/cây |
-| Miền số nguyên rất rộng nhưng thao tác theo từng chữ số/byte | Radix-based structure, nếu workload phù hợp |
+| Small universe, nearly all keys may appear | Direct addressing |
+| Moderate universe, membership or set operations | Bitset |
+| Huge universe, sparse data | Hash table |
+| Ordering and range queries needed | Balanced search tree |
+| Discrete keys known in advance | Coordinate compression + array/tree |
+| Very wide integer universe with digit/byte-level operations | Radix-based structure, if workload fits |
 
-## 16. Các lỗi thường gặp
+## 16. Common Pitfalls
 
-1. **Nhầm n với U:** số khóa đang lưu nhỏ không có nghĩa span miền nhỏ.
-2. **Quên trừ L:** khóa âm hoặc miền bắt đầu khác 0 có thể tạo chỉ số sai.
-3. **Không kiểm tra key ngoài miền:** có thể truy cập ngoài mảng.
-4. **Tính H−L+1 bằng kiểu quá hẹp:** phép tính kích thước miền có thể tràn trước khi cấp phát.
-5. **Tính key−L bằng kiểu có dấu không đủ rộng:** offset có thể tràn dù key hợp lệ.
-6. **Cho rằng int luôn là 32 bit hoặc 64 bit:** độ rộng phụ thuộc ngôn ngữ và nền tảng.
-7. **Nhầm độ rộng con trỏ với độ rộng int:** hai kiểu có thể khác nhau.
-8. **Giả định signed overflow quay vòng:** trong C/C++, signed overflow là undefined behavior.
-9. **Dùng literal 1 kiểu int để tạo bit cao:** shift có thể vượt độ rộng kiểu hoặc chạm bit dấu.
-10. **Dịch với số bit lớn hơn hoặc bằng độ rộng từ:** hành vi không hợp lệ trong C/C++.
-11. **Quên bit dư ở từ cuối:** có thể coi bit ngoài miền là khóa hợp lệ.
-12. **Dùng bitset để lưu nhiều giá trị cho một khóa:** bitset chỉ biểu diễn trạng thái, không lưu payload.
-13. **Dùng direct addressing cho miền cực thưa:** bộ nhớ tỷ lệ với U, không phải n.
-14. **Nén tọa độ rồi dùng hiệu chỉ số như hiệu khóa:** nén chỉ giữ thứ tự, không giữ khoảng cách.
-15. **Coi ví dụ Python là biểu diễn máy cố định:** Python int có độ chính xác tùy ý; phải mô phỏng mask nếu cần w bit.
+1. **Confusing n with U:** having few stored keys does not mean the universe span is small.
+2. **Forgetting to subtract L:** negative keys or universes not starting at 0 can produce wrong indices.
+3. **Skipping out-of-universe checks:** can cause out-of-bounds array accesses.
+4. **Computing H−L+1 in too narrow a type:** the universe size calculation can overflow before allocation.
+5. **Computing key−L in an insufficiently wide signed type:** the offset can overflow even when key is valid.
+6. **Assuming `int` is always 32-bit or 64-bit:** width depends on language and platform.
+7. **Confusing pointer width with `int` width:** the two types can differ.
+8. **Assuming signed overflow wraps around:** in C/C++, signed overflow is undefined behavior.
+9. **Using an `int` literal `1` to form high bits:** shifts can exceed type width or hit the sign bit.
+10. **Shifting by a count greater than or equal to the word width:** invalid behavior in C/C++.
+11. **Forgetting trailing bits in the final word:** out-of-universe bits may be treated as valid keys.
+12. **Using a bitset to store multiple values per key:** a bitset only represents presence state, not payloads.
+13. **Using direct addressing for an extremely sparse universe:** memory scales with U, not n.
+14. **Compressing coordinates and treating index differences as key differences:** compression preserves order, not distance.
+15. **Treating Python examples as fixed-width machine representations:** Python `int` has arbitrary precision; masking must be simulated if w-bit semantics are needed.
 
-## 17. Bài tập tự kiểm tra
+## 17. Self-Check Exercises
 
-**Câu 1.** Miền khóa nguyên đóng từ −15 đến 24 có bao nhiêu giá trị?
+**Question 1.** How many values are in the closed integer key universe from −15 to 24?
 
-**Câu 2.** Với L=−15, khóa key=6 ánh xạ đến chỉ số nào trong direct-address array?
+**Question 2.** With L=−15, which index does key=6 map to in a direct-address array?
 
-**Câu 3.** Một tập có n=100 khóa trong miền [0, 10⁹]. Vì sao direct addressing thường không phù hợp?
+**Question 3.** A set has n=100 keys in the universe [0, 10⁹]. Why is direct addressing usually unsuitable?
 
-**Câu 4.** Bitset cho U=1000 khóa với w=64 cần bao nhiêu từ?
+**Question 4.** How many words does a bitset for U=1000 keys with w=64 require?
 
-**Câu 5.** Với w=8, miền unsigned có những giá trị nào? Miền signed bù hai có những giá trị nào?
+**Question 5.** With w=8, what values are in the unsigned range? What values are in the two's complement signed range?
 
-**Câu 6.** Cùng mẫu bit 11111111 biểu diễn bao nhiêu dưới unsigned 8-bit và signed 8-bit bù hai?
+**Question 6.** What values does the same bit pattern 11111111 represent under unsigned 8-bit and two's complement signed 8-bit?
 
-**Câu 7.** Vì sao không nên giả định signed overflow có modulo \(2^w\) trong C/C++?
+**Question 7.** Why should you not assume signed overflow wraps modulo \(2^w\) in C/C++?
 
-**Câu 8.** Vì sao tính H−L+1 có thể nguy hiểm ngay cả khi cả L và H đều là số nguyên hợp lệ?
+**Question 8.** Why can computing H−L+1 be dangerous even when both L and H are valid integers?
 
-**Câu 9.** Nếu U=70 và w=64, từ cuối có bao nhiêu bit thuộc miền?
+**Question 9.** If U=70 and w=64, how many bits in the final word belong to the universe?
 
-**Câu 10.** Khi nào bitset tiết kiệm bộ nhớ hơn direct-address array?
+**Question 10.** When does a bitset save memory compared to a direct-address array?
 
-**Câu 11.** Nén tọa độ giữ lại tính chất nào của thứ tự khóa, và không giữ lại tính chất nào về khoảng cách?
+**Question 11.** Which property of key order does coordinate compression preserve, and which distance property does it lose?
 
-**Câu 12.** Một kiểu int trên máy 64-bit có nhất thiết phải là 64-bit không? Giải thích.
+**Question 12.** Must an `int` type on a 64-bit machine necessarily be 64-bit? Explain.
 
-### Gợi ý đáp án
+### Answer Key
 
 1. \(24-(-15)+1=40\).
 2. \(6-(-15)=21\).
-3. U hơn một tỷ trong khi chỉ có 100 khóa; mảng phải cấp phát hơn một tỷ ô.
-4. \(\lceil1000/64\rceil=16\) từ.
-5. Unsigned 8-bit: 0..255; signed bù hai 8-bit: −128..127.
-6. Unsigned là 255; signed bù hai là −1.
-7. C/C++ quy định signed overflow là undefined behavior; không được dựa vào wraparound.
-8. Hiệu H−L hoặc phép cộng 1 có thể vượt miền kiểu lưu kết quả và tràn trước khi tạo kích thước mảng.
-9. 6 bit thấp của từ thứ hai; 58 bit còn lại không thuộc miền.
-10. Khi chỉ cần trạng thái có/không; bitset dùng xấp xỉ U bit, còn mảng giá trị cần một ô/payload cho mỗi khóa.
-11. Giữ thứ tự tương đối của các khóa đã nén; không giữ khoảng cách số học giữa chúng.
-12. Không. Trên nhiều ABI 64-bit, int vẫn là 32-bit; cần kiểm tra độ rộng kiểu cụ thể.
+3. U is over one billion while there are only 100 keys; the array would have to allocate over one billion slots.
+4. \(\lceil1000/64\rceil=16\) words.
+5. Unsigned 8-bit: 0..255; two's complement signed 8-bit: −128..127.
+6. Unsigned is 255; two's complement signed is −1.
+7. C/C++ specifies signed overflow as undefined behavior; wraparound cannot be relied upon.
+8. The difference H−L or adding 1 can exceed the result type's range and overflow before creating the array size.
+9. The lowest 6 bits of the second word; the remaining 58 bits are outside the universe.
+10. When only presence/absence state is needed; a bitset uses roughly U bits, whereas a value array requires one slot/payload per key.
+11. It preserves the relative order of the compressed keys; it loses the arithmetic distances between them.
+12. No. On many 64-bit ABIs, `int` remains 32-bit; the specific type width must be checked.
 
-## Ghi nhớ
+## Key Takeaways
 
-Miền khóa hữu hạn là tập giá trị khóa hợp lệ. Với miền số nguyên liên tiếp [L,H], kích thước U=H−L+1; direct addressing ánh xạ key thành index=key−L và cần O(U) ô. Cần kiểm tra biên và tính U/offset bằng kiểu đủ rộng trước khi cấp phát hoặc truy cập.
+A finite key universe is the set of valid key values. For a contiguous integer universe [L,H], size U=H−L+1; direct addressing maps key to index=key−L and requires O(U) slots. Bounds must be checked and U/offset computed in a sufficiently wide type before allocation or access.
 
-Bitset dùng U bit, tương đương \(\lceil U/w\rceil\) từ w-bit. Nó phù hợp cho membership và phép toán tập hợp; direct-address array phù hợp khi cần lưu giá trị theo khóa. Hash table phù hợp miền lớn/thưa, cây cân bằng phù hợp truy vấn có thứ tự, còn nén tọa độ giúp biến tập khóa rời rạc đã biết thành chỉ số dày đặc.
+A bitset uses U bits, equivalent to \(\lceil U/w\rceil\) w-bit words. It suits membership and set operations; a direct-address array suits storing values by key. Hash tables suit large/sparse universes, balanced trees suit ordered queries, and coordinate compression turns known discrete key sets into dense indices.
 
-Một từ w bit có \(2^w\) mẫu. Unsigned biểu diễn 0..\(2^w-1\); signed bù hai biểu diễn −\(2^{w-1}\)..\(2^{w-1}-1\). Độ rộng kiểu int không nhất thiết bằng độ rộng kiến trúc. Trong C/C++, unsigned wrap theo modulo \(2^w\), còn signed overflow là undefined behavior; shift phải nằm trong giới hạn độ rộng kiểu.
+A w-bit word has \(2^w\) patterns. Unsigned represents 0..\(2^w-1\); two's complement signed represents −\(2^{w-1}\)..\(2^{w-1}-1\). The width of `int` does not necessarily match the architecture width. In C/C++, unsigned wraps modulo \(2^w\), whereas signed overflow is undefined behavior; shifts must stay within the type's width limits.

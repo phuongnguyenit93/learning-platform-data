@@ -1,177 +1,177 @@
-# Requester reviewer separation — Tách người yêu cầu và người xét duyệt
+# Requester reviewer separation
 
-## 1. Quy tắc cần bảo vệ là sự độc lập của người xét duyệt
+## 1. The rule to protect is reviewer independence
 
-**Requester reviewer separation** yêu cầu người xét duyệt một yêu cầu phải độc lập với người đứng phía tạo ra yêu cầu đó, theo phạm vi mà chính sách nghiệp vụ xác định. Tên gọi quen thuộc khác là nguyên tắc người lập và người kiểm tra, hay maker–checker.
+**Requester reviewer separation** requires that the reviewer of a request be independent of the party behind creating that request, according to the scope defined by business policy. Another familiar name is the maker–checker principle.
 
-Trong chương **Separation of Duties** của module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`, đây là một business invariant: quyền có role `REVIEWER` không đủ để cho phép một người xét duyệt yêu cầu do chính họ tạo ra hoặc chịu trách nhiệm ở phía yêu cầu.
+In the **Separation of Duties** chapter of module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`, this is a business invariant: holding the `REVIEWER` role is not enough to allow someone to review a request they created or are responsible for on the requesting side.
 
-Mục đích là giảm khả năng một chủ thể tự tạo và tự hợp thức hóa một hành động, chẳng hạn đề nghị mua hàng với giá đã sửa, cấp quyền cho chính mình hoặc tự chấp nhận hoàn tiền. NIST mô tả separation of duty như nguyên tắc tránh trao đủ đặc quyền để một người có thể tự lạm dụng hệ thống; kiểm soát có thể dựa trên vai trò hoặc được thực thi tại lúc truy cập. [NIST: Separation of Duty](https://csrc.nist.gov/glossary/term/separation_of_duty).
+The goal is to reduce the risk of a single principal creating and legitimizing an action on their own, such as submitting a purchase request with an altered price, granting themselves privileges, or self-approving a refund. NIST describes separation of duty as the principle of avoiding giving a single person enough privileges to abuse a system on their own; enforcement can be role-based or evaluated at access time. [NIST: Separation of Duty](https://csrc.nist.gov/glossary/term/separation_of_duty).
 
-Ví dụ xuyên suốt là đề nghị mua hàng. Chính sách minh họa trong bài quy định:
+The running example is a purchase request. The illustrative policy in this lesson specifies:
 
-- Một yêu cầu đang `PENDING_REVIEW` cần một quyết định của reviewer độc lập để kết thúc vòng xét duyệt.
-- Reviewer phải có quyền trên đúng yêu cầu và đúng tenant, tức phạm vi tổ chức sở hữu dữ liệu.
-- Người yêu cầu nghiệp vụ, người thực sự tạo, người gửi duyệt và người sửa nội dung quan trọng đều thuộc phía maker.
-- Những người đó không được `APPROVE` hoặc `REJECT` bằng chức năng reviewer trong suốt vòng đời của cùng yêu cầu. Người yêu cầu muốn rút yêu cầu dùng action riêng theo policy.
-- Lịch sử tham gia không bị xóa khi đổi người được phân công hoặc gửi duyệt lại.
-- Mô hình triển khai chính chỉ nhận reviewer là người dùng trực tiếp đã xác minh; ủy quyền được bàn riêng vì cần thêm điều kiện.
+- A request in `PENDING_REVIEW` requires a decision from an independent reviewer to conclude the review round.
+- The reviewer must have permissions on the exact request and the exact tenant, meaning the organizational scope owning the data.
+- The business requester, actual creator, submitter, and material content editors all belong to the maker side.
+- Those individuals must not `APPROVE` or `REJECT` using the reviewer function throughout the lifecycle of the same request. A requester wishing to withdraw the request uses a separate action per policy.
+- Participation history is not erased when changing the assignee or resubmitting for review.
+- The primary implementation model only accepts reviewers who are verified direct human users; delegation is discussed separately as it requires additional conditions.
 
-Đây là chính sách ví dụ có phạm vi rõ ràng, không phải yêu cầu mọi hệ thống phải coi tất cả người chỉnh sửa là maker. Khi triển khai thực tế, tổ chức cần chọn ai thuộc phạm vi xung đột và trong khoảng thời gian nào.
+This is an example policy with an explicit scope, not a requirement that every system treat every editor as a maker. In real implementations, an organization must choose who falls within the conflict scope and for what timeframe.
 
-## 2. Vì sao hai role chưa chắc tạo ra hai người độc lập?
+## 2. Why two roles do not necessarily create two independent people
 
-### 2.1. Phân quyền chức năng và phân tách trách nhiệm khác nhau
+### 2.1. Functional permissions and separation of responsibilities differ
 
-RBAC có thể trả lời “người này có chức năng xét duyệt hay không?”. Quy tắc đang học còn phải trả lời “người này có được xét duyệt **yêu cầu cụ thể này** hay không?”.
+RBAC can answer "does this person have the review function?". The rule we are studying must also answer "is this person allowed to review **this specific request**?".
 
 ```java
-// Chưa đủ: chỉ biết người gọi có chức năng xét duyệt.
+// Insufficient: only knows the caller has the review function.
 if (actor.hasRole("REVIEWER")) {
     approve(requestId);
 }
 ```
 
-Một người có thể hợp lệ khi tạo yêu cầu A và xét duyệt yêu cầu B của đồng nghiệp. Cấm toàn bộ người có role `REQUESTER` nhận role `REVIEWER` có thể quá cứng, trong khi cho cả hai role mà không kiểm tra quan hệ với đối tượng lại cho phép tự duyệt.
+One person may legitimately create request A and review request B submitted by a colleague. Prohibiting everyone with the `REQUESTER` role from holding the `REVIEWER` role can be overly rigid, whereas granting both roles without checking the relationship to the object enables self-approval.
 
-| Kiểm soát | Điều nó bảo vệ | Giới hạn |
+| Control | What it protects | Limitation |
 | --- | --- | --- |
-| Role được phép tạo yêu cầu | Quyền sử dụng chức năng tạo | Không xác định ai được duyệt từng yêu cầu |
-| Role được phép xét duyệt | Quyền sử dụng chức năng reviewer | Không ngăn requester dùng role reviewer cho chính yêu cầu của mình |
-| Hạn chế tổ hợp role | Tách một số trách nhiệm ở mức cấp quyền | Có thể không phù hợp khi cùng người được làm hai việc trên các đối tượng khác nhau |
-| Kiểm tra lịch sử và quan hệ đối tượng | Ngăn cùng chủ thể đứng cả hai phía trên yêu cầu được bảo vệ | Phụ thuộc dữ liệu danh tính và lịch sử đầy đủ |
+| Role allowed to create requests | Permission to use the creation function | Does not determine who may approve each individual request |
+| Role allowed to review | Permission to use the reviewer function | Does not stop a requester from using the reviewer role on their own request |
+| Role combination restrictions | Separates certain responsibilities at permission assignment | May be unsuitable when the same person can perform both duties on different objects |
+| History and object-relationship checks | Prevents the same principal from standing on both sides of a protected request | Depends on complete identity and history data |
 
-Trong thiết kế requester–reviewer, thường cần kiểm tra động tại thời điểm hành động và dữ liệu lịch sử theo đối tượng. Chỉ đổi role đang kích hoạt trong phiên không làm biến mất việc người đó đã tạo hoặc sửa yêu cầu trước đây.
+In requester–reviewer designs, dynamic checking at action time paired with object-level historical data is usually required. Simply switching active roles within a session does not erase the fact that the person previously created or edited the request.
 
-### 2.2. Thực thi ở backend trên mọi đường gọi
+### 2.2. Enforce on the backend across all invocation paths
 
-Ẩn nút “Duyệt” là hỗ trợ trải nghiệm. Người dùng vẫn có thể gọi API trực tiếp, dùng ứng dụng di động, gửi batch hoặc đi qua chức năng quản trị.
+Hiding the "Approve" button is a UX aid. Users can still call the API directly, use mobile apps, submit batches, or go through admin tools.
 
-OWASP nhấn mạnh kiểm tra quyền trên mọi request và quyền đối với đúng đối tượng được truy cập; quan hệ giữa chủ thể và đối tượng là dữ liệu quan trọng ngoài role. [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
+OWASP emphasizes checking permissions on every request and verifying authorization for the specific object accessed; the relationship between principal and object is crucial data beyond roles. [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
 
-Điểm thực thi invariant nên nằm gần application service hoặc domain operation tạo ra quyết định, để các controller, job và adapter đều dùng cùng quy tắc. Kiểm tra ở API gateway không đủ nếu gateway không có lịch sử maker có thẩm quyền.
+The invariant enforcement point should sit close to the application service or domain operation producing the decision, so controllers, jobs, and adapters all share the exact same rule. Checking at an API gateway is insufficient if the gateway lacks authoritative maker history.
 
-## 3. Xác định đúng người ở hai phía
+## 3. Identifying the right people on both sides
 
-### 3.1. Tài khoản khác nhau có thể vẫn là một người
+### 3.1. Different accounts may still be the same person
 
-Không nên chỉ so sánh email hiển thị, tên đăng nhập hoặc hai access token. Các giá trị đó có thể đổi, có nhiều alias hoặc thuộc nhiều tài khoản của cùng một người.
+Do not compare only display emails, usernames, or two access tokens. Those values can change, have multiple aliases, or belong to multiple accounts owned by the same individual.
 
-Trong bài, `person_id` là danh tính người được chuẩn hóa trong miền danh tính mà hệ thống tin cậy. `account_id` là tài khoản đang được xác thực. Hai tài khoản A1 và A2 ánh xạ cùng `person_id = P` không tạo ra hai người độc lập.
+In this lesson, `person_id` is the canonical human identity within the identity domain trusted by the system. `account_id` is the authenticated account. Two accounts `A1` and `A2` mapped to the same `person_id = P` do not create two independent people.
 
-Nguồn ánh xạ cần có quy trình kiểm soát, ví dụ directory nhân sự hoặc dịch vụ danh tính được cấu hình tin cậy. Không nhận `person_id` trong body hoặc header tự khai của client rồi dùng nó để chứng minh sự độc lập.
+The mapping source must have controlled governance, such as an HR directory or a trusted identity service. Do not accept a `person_id` in the request body or a self-declared client header and use it to prove independence.
 
-Nếu hệ thống chỉ biết hai account ID khác nhau mà không có bằng chứng liên kết người thật, kiểm tra chỉ bảo đảm khác tài khoản. Không nên mô tả nó như bảo đảm tuyệt đối về hai con người độc lập.
+If the system only knows two distinct account IDs without reliable evidence linking real humans, the check only guarantees different accounts. It should not be described as an absolute guarantee of two independent humans.
 
-### 3.2. Người tạo kỹ thuật và người yêu cầu nghiệp vụ
+### 3.2. Technical creator vs. business requester
 
-Một trợ lý tạo yêu cầu cho trưởng bộ phận. Lúc đó có thể có:
+An assistant creates a request for a department head. In that case, there may be:
 
-| Danh tính | Ví dụ | Ý nghĩa |
+| Identity | Example | Meaning |
 | --- | --- | --- |
-| Người yêu cầu nghiệp vụ | Trưởng bộ phận An | Người đứng tên và chịu trách nhiệm phía yêu cầu |
-| Người thực sự tạo | Trợ lý Bình | Người đã nhập/tạo nội dung |
-| Người gửi duyệt | Bình hoặc một người được phép khác | Chủ thể đưa yêu cầu vào quy trình xét duyệt |
-| Người sửa nội dung quan trọng | Người thay nhà cung cấp hoặc đơn giá | Chủ thể có thể ảnh hưởng kết quả cần kiểm soát |
-| Tài khoản thực thi | Tài khoản đăng nhập hoặc service hỗ trợ | Dấu vết kỹ thuật, không mặc nhiên là danh tính người độc lập |
+| Business requester | Department head An | The person named as responsible on the requesting side |
+| Actual creator | Assistant Binh | The person who entered/created the content |
+| Submitter | Binh or another authorized person | The principal who submitted the request into the review workflow |
+| Material content editor | Someone changing the vendor or unit price | A principal who can influence the outcome under control |
+| Execution account | Login account or helper service | Technical trace; not automatically an independent human identity |
 
-Theo policy ví dụ, cả An và Bình đều không được xét duyệt yêu cầu đó. Chỉ so sánh reviewer với `created_by_account_id` sẽ bỏ sót An; chỉ so với người đứng tên sẽ bỏ sót Bình.
+Under the example policy, neither An nor Binh may review that request. Comparing the reviewer only against `created_by_account_id` misses An; comparing only against the named requester misses Binh.
 
-### 3.3. Đổi phân công không đổi lịch sử
+### 3.3. Changing assignment does not change history
 
-Trường “người đang phụ trách” có thể thay đổi để vận hành công việc. Nó không nên được dùng thay cho lịch sử ai đã đứng ở phía maker.
+A "current assignee" field can change for operational routing. It must not be used in place of the history of who stood on the maker side.
 
-Ví dụ An tạo yêu cầu rồi chuyển người phụ trách sang Chi. Nếu backend chỉ so reviewer với assignee hiện tại, An có thể trở thành reviewer của yêu cầu mình tạo. Cần giữ danh tính maker lịch sử, còn assignee là quan hệ khác.
+For example, An creates a request and reassigns it to Chi. If the backend only compares the reviewer against the current assignee, An could become the reviewer of their own request. Historical maker identities must be preserved, while assignment is a separate relationship.
 
-Trong policy chính của bài, người yêu cầu ban đầu không bị ghi đè như một cách xóa xung đột. Nếu nghiệp vụ cho đổi requester, requester mới được thêm vào tập maker; requester cũ vẫn được giữ trong lịch sử theo phạm vi đã chọn.
+In the main policy of this lesson, the original requester is not overwritten as a way to clear conflicts. If the business allows changing the requester, the new requester is added to the maker set; the old requester remains in history for the chosen scope.
 
-### 3.4. Thiếu bằng chứng không đồng nghĩa không có xung đột
+### 3.4. Missing evidence does not mean no conflict
 
-Một bản ghi nhập từ hệ thống cũ có `created_by = NULL` không chứng minh reviewer độc lập. Nó chứng minh hệ thống chưa biết đủ.
+A legacy record imported with `created_by = NULL` does not prove the reviewer is independent. It proves the system does not know enough.
 
-Với quy trình bắt buộc tách người, yêu cầu thiếu lịch sử cần được chặn đường tự động và chuyển qua bước bổ sung/xác minh có kiểm soát. Không dùng tài khoản service chung hoặc UUID mặc định để biến “không biết ai tạo” thành “khác người duyệt”.
+For processes requiring strict human separation, requests missing history must be blocked from the normal automated path and routed to a controlled enrichment/verification step. Never use a shared service account or a default UUID to turn "unknown creator" into "different from reviewer."
 
-## 4. Biểu diễn invariant bằng tập chủ thể
+## 4. Expressing the invariant with sets of principals
 
-Gọi `M(request)` là tập người thuộc phía maker theo policy. Trong ví dụ:
+Let `M(request)` be the set of individuals on the maker side according to policy. In the example:
 
 ```text
-M(request) = người yêu cầu nghiệp vụ
-             ∪ người tạo thực tế
-             ∪ người gửi duyệt
-             ∪ người sửa nội dung quan trọng.
+M(request) = business requester
+             ∪ actual creator
+             ∪ submitter
+             ∪ material content editors.
 ```
 
-Với reviewer trực tiếp, `R(decision)` chỉ gồm người reviewer thực sự. Nếu hỗ trợ ủy quyền, tập này có thể còn gồm người được đại diện và các chủ thể phải chịu trách nhiệm theo policy.
+For a direct human reviewer, `R(decision)` contains only the actual reviewer. If delegation is supported, this set may also include the represented person and other accountable principals per policy.
 
-Điều kiện tách trách nhiệm:
+Separation of responsibilities condition:
 
 ```text
 M(request) ∩ R(decision) = ∅
 ```
 
-Điều kiện đó phải đi cùng các điều kiện khác:
+That condition must accompany all other preconditions:
 
 ```text
-Cho phép quyết định mới
-    = đã xác thực đúng chủ thể
-    AND được phép thao tác trên đúng tenant/đối tượng
-    AND được phân công hoặc đủ điều kiện reviewer theo policy
-    AND vòng và nội dung đang có hiệu lực
-    AND dữ liệu maker đủ tin cậy
-    AND không có giao giữa phía maker và phía reviewer.
+Allow new decision
+    = principal properly authenticated
+    AND authorized to act on the exact tenant/object
+    AND assigned or eligible as reviewer per policy
+    AND round and content are currently valid
+    AND maker data is sufficiently trustworthy
+    AND empty intersection between maker side and reviewer side.
 ```
 
-`reviewer != requester` chỉ là trường hợp tối thiểu khi nghiệp vụ thật sự chỉ có hai danh tính cần so sánh. Nó không bao quát tạo hộ, sửa nội dung và các quan hệ đại diện phức tạp.
+`reviewer != requester` is only the minimal case when the business truly has just two identities to compare. It fails to cover creating on behalf of others, editing content, and complex representation relationships.
 
-### 4.1. Chọn phạm vi lịch sử có chủ đích
+### 4.1. Choosing the history scope deliberately
 
-Các hệ thống có thể chọn phạm vi khác nhau:
+Systems may choose different scopes:
 
-- Cả vòng đời yêu cầu, như ví dụ của bài.
-- Chỉ vòng phê duyệt hoặc content revision hiện tại.
-- Một khoảng thời gian xung đột hoặc phạm vi dữ liệu đặc thù.
+- The entire request lifecycle, as in this lesson's example.
+- Only the current approval round or current content revision.
+- A specific conflict window or specialized data scope.
 
-Không có lựa chọn chung cho mọi nghiệp vụ. Phạm vi hẹp hơn phải giải thích được vì sao đóng vòng và mở lại không giúp maker xóa dấu vết để trở thành reviewer. Phạm vi rộng hơn cũng cần xử lý đúng người chỉ sửa dữ liệu không ảnh hưởng quyết định.
+There is no single choice for every business domain. A narrower scope must explain why closing a round and reopening it does not let a maker erase their trace to become a reviewer. A broader scope must also appropriately handle people who only edit data that does not affect the decision.
 
-### 4.2. Phân loại chỉnh sửa quan trọng
+### 4.2. Classifying material edits
 
-Trong ví dụ, sửa đơn giá, số lượng, nhà cung cấp, tài khoản nhận hoặc điều kiện chi trả là chỉnh sửa có ý nghĩa nghiệp vụ. Sửa lỗi trình bày có thể được policy xem khác.
+In the example, modifying unit price, quantity, vendor, payout account, or payment terms is a business-significant edit. Fixing formatting typos may be treated differently by policy.
 
-Backend quyết định loại chỉnh sửa từ các trường thật sự thay đổi, không tin cờ `is_minor_edit = true` do client gửi. Nếu cho người dùng tự gắn nhãn chỉnh sửa nhẹ, maker có thể sửa giá rồi né việc bị đưa vào tập xung đột.
+The backend determines edit classification from the fields that actually changed, never trusting an `is_minor_edit = true` flag sent by the client. If users can self-label edits as minor, a maker can change the price while avoiding being added to the conflict set.
 
-## 5. Những đường lách cần đưa vào thiết kế
+## 5. Bypass paths to address in the design
 
-| Cách lách | Vì sao kiểm tra đơn giản thất bại? | Kiểm soát cần có |
+| Bypass method | Why naive checks fail | Required control |
 | --- | --- | --- |
-| Dùng tài khoản thứ hai | Account ID khác nhưng cùng người | Ánh xạ danh tính chuẩn hóa có nguồn tin cậy |
-| Tạo hộ người đứng tên | Chỉ so với creator hoặc chỉ với requester | Ghi cả người thực hiện và người yêu cầu nghiệp vụ |
-| Chuyển assignee rồi tự duyệt | Trường hiện tại ghi đè lịch sử | Tách assignment với lịch sử maker |
-| Sửa giá rồi nhờ đổi người gửi duyệt | Chỉ ghi submitter cuối cùng | Ghi người sửa nội dung quan trọng theo policy |
-| Tự phân công mình làm reviewer | Danh sách reviewer được coi là đủ quyền | SoD vẫn phải được kiểm tra tại quyết định cuối |
-| Chuyển sang role quản trị | Nhánh `isAdmin` bỏ qua invariant | Quyền quản trị không tự tạo độc lập nghiệp vụ |
-| Dùng delegate để duyệt yêu cầu của mình | Chỉ so người bấm nút hoặc chỉ so người được đại diện | Kiểm tra tập chủ thể đại diện theo policy |
-| Gọi bulk/import/job | Chỉ controller chính có kiểm tra | Dùng chung operation có thực thi invariant |
-| Tạo mới yêu cầu giống hệt bằng service | Lịch sử người thật bị mất khi chuyển hệ thống | Giữ provenance và kiểm soát tạo thay; không coi service là reviewer người độc lập |
-| Gửi request trong lúc thay dữ liệu maker | Kiểm tra và ghi ở hai thời điểm không được bảo vệ | Transaction, version và giao thức khóa chung |
+| Using a second account | Different account IDs but the same person | Canonical identity mapping from a trusted source |
+| Creating on behalf of a named owner | Checks only against creator or only against requester | Record both the actor and the business requester |
+| Reassigning then self-approving | Current field overwrites history | Separate assignment from maker history |
+| Editing price then having someone else submit | Records only the final submitter | Record material content editors per policy |
+| Self-assigning as reviewer | Reviewer list treated as sufficient authority | SoD must still be checked at final decision time |
+| Switching to an admin role | `isAdmin` branch bypasses the invariant | Admin privileges do not create business independence |
+| Using delegation to approve one's own request | Compares only the clicker or only the delegator | Check the full set of represented principals per policy |
+| Calling bulk/import/job endpoints | Only the main controller has the check | Share one operation that enforces the invariant |
+| Recreating an identical request via a service | Human history is lost when crossing systems | Preserve provenance and control on-behalf creation; never count a service as an independent human reviewer |
+| Submitting a review while maker data is changing | Check and write occur at two unprotected points | Transaction, versioning, and a shared locking protocol |
 
-Tách requester và reviewer không ngăn hoàn toàn hai người thông đồng. Nó tạo rào cản và khả năng quy trách nhiệm; với rủi ro cao còn có thể cần giới hạn quyền, kiểm tra nhiều bên và giám sát hành vi. Cũng cần bảo vệ tài khoản reviewer trước việc bị chiếm quyền.
+Separating requester and reviewer does not completely prevent two people from colluding. It creates friction and accountability; high-risk workflows may also require authority limits, multi-party checks, and behavioral monitoring. Reviewer accounts must also be protected from takeover.
 
-## 6. Mô hình dữ liệu giữ được lịch sử xung đột
+## 6. A data model that preserves conflict history
 
-### 6.1. Dữ liệu hiện tại và dữ liệu tham gia có nhiệm vụ riêng
+### 6.1. Current data and participation data have distinct responsibilities
 
-Mô hình minh họa dùng:
+The illustrative model uses:
 
-- `purchase_request`: nội dung hiện tại, state, vòng xét duyệt hiện tại và các version.
-- `request_maker_participation`: bằng chứng một người đã tham gia phía maker; các quan hệ đã ghi không bị xóa tùy ý.
-- `request_review_decision`: quyết định của reviewer gắn với đúng vòng/nội dung và phiên bản tập maker đã kiểm tra.
+- `purchase_request`: current content, state, current review round, and versions.
+- `request_maker_participation`: evidence that a person participated on the maker side; recorded relationships must not be deleted arbitrarily.
+- `request_review_decision`: the reviewer's decision bound to the exact round/content and maker-set version that was checked.
 
-`content_version` tăng khi dữ liệu ảnh hưởng quyết định thay đổi. `row_version` tăng khi trạng thái hoặc dữ liệu kiểm soát thay đổi. `review_round_no` tăng khi bắt đầu một vòng xét duyệt mới, kể cả trường hợp policy cho gửi lại nội dung chưa đổi.
+`content_version` increments when decision-affecting data changes. `row_version` increments when state or control metadata changes. `review_round_no` increments when a new review round begins, even if policy permits resubmitting unchanged content.
 
-`maker_set_version` tăng khi tập quan hệ maker được bổ sung. Mỗi quan hệ ghi mốc version mà nó được đưa vào. Nhờ vậy có thể xác định tập maker đã được biết tại lúc một quyết định được chấp nhận, thay vì diễn giải lịch sử chỉ bằng dữ liệu hiện tại.
+`maker_set_version` increments when the maker relationship set is appended to. Each relationship records the version at which it was added. This makes it possible to determine the maker set known at the moment a decision was accepted, rather than interpreting history solely from current state.
 
-### 6.2. Schema PostgreSQL minh họa
+### 6.2. Illustrative PostgreSQL schema
 
 ```sql
 CREATE TABLE purchase_request (
@@ -251,56 +251,56 @@ CREATE TABLE request_review_decision (
 );
 ```
 
-Schema mô tả quy trình có một quyết định kết thúc mỗi vòng. Unique theo request và round không phù hợp nguyên trạng nếu nghiệp vụ cần nhiều reviewer trong cùng vòng; lúc đó phải mô hình hóa nhiều quyết định và kiểm tra tính độc lập/quorum tương ứng.
+This schema models a workflow where a single decision concludes each round. Uniqueness on `(tenant_id, request_id, review_round_no)` does not fit verbatim if the business requires multiple reviewers in the same round; in that case, multiple decisions must be modeled along with corresponding independence and quorum checks.
 
-Cờ `maker_history_verified` không tự chứng minh lịch sử đúng. Nó là trạng thái kiểm soát do quy trình xác minh quản lý. Khi gửi duyệt, backend còn cần kiểm tra có đủ quan hệ bắt buộc, đúng requester và nguồn danh tính phù hợp. Client không được sửa cờ này hoặc các version kiểm soát.
+The `maker_history_verified` flag does not prove history is accurate on its own. It is a control state managed by the verification workflow. On submission, the backend still needs to check that required relationships, the correct requester, and appropriate identity sources are present. Clients must not modify this flag or the control versions.
 
-Foreign key có tenant bảo vệ quan hệ dữ liệu, nhưng schema này chưa tự biểu diễn được điều kiện “reviewer không xuất hiện trong bảng maker”. Một `CHECK` chỉ trên hai cột của decision cũng không bao quát toàn bộ tập tham gia. Invariant liên bảng cần được thực thi bằng operation/giao thức database được thiết kế cho nó.
+Tenant-scoped foreign keys protect data integrity, but this schema does not on its own express "the reviewer does not appear in the maker table." A `CHECK` constraint over only two columns of the decision row also cannot cover the entire participation set. Cross-table invariants must be enforced by database operations/protocols designed for them.
 
-Các binding snapshot, policy và version phải lấy từ dữ liệu server. Kho snapshot cần giữ nội dung hoặc tham chiếu bất biến, không chỉ một hash không còn dữ liệu để đối chiếu.
+Snapshot, policy, and version bindings must come from server data. The snapshot store must retain the actual content or an immutable reference, not merely a hash with no underlying data left for verification.
 
-### 6.3. Mọi thay đổi phía maker phải được ghi nguyên tử
+### 6.3. Every maker-side change must be recorded atomically
 
-Khi tạo, gửi duyệt hoặc sửa nội dung quan trọng:
+When creating, submitting for review, or editing material content:
 
-1. Khóa hàng `purchase_request` theo tenant và ID.
-2. Xác minh quyền của action và các chủ thể thực sự liên quan.
-3. Thêm quan hệ maker chưa tồn tại, cấp `maker_set_version` mới khi tập quan hệ thay đổi.
-4. Cập nhật nội dung/version và trạng thái phù hợp trong cùng transaction.
-5. Ghi audit của thay đổi; không commit nội dung mới mà thiếu danh tính người đã tạo ra thay đổi đó.
+1. Lock the `purchase_request` row by tenant and ID.
+2. Verify action authorization and the actual principals involved.
+3. Insert non-existent maker relationships, issuing a new `maker_set_version` whenever the relationship set changes.
+4. Update content/version and state accordingly within the same transaction.
+5. Record an audit entry for the change; never commit new content without the identity of the person who produced that change.
 
-Một người sửa nhiều lần không cần bị tính thành nhiều người maker. Quan hệ có thể lưu lần đầu tham gia cho mục đích kiểm tra xung đột; audit thay đổi nội dung vẫn lưu các thao tác cụ thể theo yêu cầu điều tra.
+One person editing multiple times does not need to count as multiple makers. The relationship can store the first participation for conflict checking; content change audits still store specific actions as needed for investigation.
 
-## 7. Kiểm tra và ghi quyết định trong cùng transaction
+## 7. Checking and recording decisions in the same transaction
 
-### 7.1. Giao thức khóa bảo vệ cả phép kiểm tra không tồn tại
+### 7.1. A locking protocol protects absence checks as well
 
-Kiểm tra “không tìm thấy reviewer trong tập maker” là kiểm tra trên một tập có thể thay đổi. Chỉ đọc bảng maker rồi cập nhật request ở transaction khác tạo ra cửa sổ dữ liệu bị đổi.
+Checking "reviewer is not found in the maker set" is a check over a mutable set. Merely reading the maker table while another transaction updates the request creates a window where data can change.
 
-Trong ví dụ, mọi đường thêm maker, đổi nội dung, gửi duyệt và ghi quyết định đều khóa hàng cha `purchase_request` trước. Sau khi giành khóa mới đọc state, binding và tập maker cần kiểm tra.
+In the example, every path that adds a maker, edits content, submits for review, or records a decision locks the parent `purchase_request` row first. Only after acquiring the lock does it read state, bindings, and the maker set to check.
 
 ```mermaid
 flowchart TD
-    A[Danh tính người được xác minh] --> B[Khóa yêu cầu theo tenant và ID]
-    B --> C[Kiểm tra quyền và tra idempotency]
-    C --> D[Kiểm tra vòng và nội dung]
-    D --> E[Đọc lịch sử maker đủ tin cậy]
-    E --> F{Reviewer có trong tập maker?}
-    F -->|Có| G[Từ chối quyết định reviewer]
-    F -->|Không| H[Ghi decision và đổi state cùng transaction]
+    A[Verified human identity] --> B[Lock request by tenant and ID]
+    B --> C[Check permissions and idempotency]
+    C --> D[Verify round and content]
+    D --> E[Read trusted maker history]
+    E --> F{Is reviewer in maker set?}
+    F -->|Yes| G[Reject reviewer decision]
+    F -->|No| H[Record decision and change state in same transaction]
 ```
 
-PostgreSQL giữ row lock của `SELECT ... FOR UPDATE` đến khi transaction kết thúc và chặn writer/locker xung đột trên cùng hàng. Nhưng khóa hàng cha không thay thế việc tất cả writer của bảng con phải tuân thủ giao thức đã quy định. [PostgreSQL: Row-level locks](https://www.postgresql.org/docs/current/explicit-locking.html#LOCKING-ROWS).
+PostgreSQL holds row locks from `SELECT ... FOR UPDATE` until the transaction ends and blocks conflicting writers/lockers on the same row. However, locking the parent row does not substitute for ensuring every writer to child tables follows the prescribed protocol. [PostgreSQL: Row-level locks](https://www.postgresql.org/docs/current/explicit-locking.html#LOCKING-ROWS).
 
-Ví dụ dưới giả định isolation `READ COMMITTED`, đọc tập maker sau khi đã lấy khóa cha, và mọi thay đổi liên quan cập nhật `row_version` của cha. Với isolation khác hoặc quy trình retry khi serialization/deadlock, cần kiểm chứng lại cách đọc dữ liệu và luôn chạy lại kiểm tra từ đầu trên lần thử mới.
+The example below assumes `READ COMMITTED` isolation, reading the maker set after acquiring the parent lock, and updating the parent's `row_version` on all related changes. Under different isolation levels or serialization/deadlock retry loops, verify how reads behave and always re-run all checks from the start on each retry attempt.
 
-### 7.2. Khung application service Java
+### 7.2. Java application service skeleton
 
-Đây là khung dùng `TransactionTemplate` của Spring. Các repository và kiểu dữ liệu là hợp đồng minh họa, không phải ứng dụng hoàn chỉnh có thể chép chạy ngay.
+This skeleton uses Spring's `TransactionTemplate`. The repositories and data types are illustrative contracts, not a complete copy-paste runnable application.
 
 ```java
 public ReviewReceipt review(ReviewCommand cmd, TrustedActor actor) {
-    // Không nhận person_id tự khai; mô hình chính không cho delegate/service review.
+    // Do not accept self-declared person_id; main model disallows delegate/service review.
     TrustedHuman reviewer = identities.requireVerifiedDirectHuman(actor);
 
     return transactions.execute(tx -> {
@@ -353,21 +353,21 @@ public ReviewReceipt review(ReviewCommand cmd, TrustedActor actor) {
 }
 ```
 
-Các hợp đồng quan trọng:
+Key contracts:
 
-- `TrustedActor` đã được xác thực và gắn đúng tenant. `TrustedHuman` có ánh xạ account–person được nguồn tin cậy xác nhận, kèm version/tham chiếu phù hợp để điều tra.
-- `readVerifiedForLocked` không coi danh sách rỗng là bằng chứng không có xung đột. Nó kiểm tra trạng thái xác minh và các quan hệ maker bắt buộc của yêu cầu.
-- `requireReviewerPermission` kiểm tra quyền chức năng và đúng đối tượng; `requireAssignedOrEligible` kiểm tra assignment/hạn mức và những điều kiện policy khác. Có role rộng không bỏ qua kiểm tra maker.
-- `fingerprints.review` gồm request ID, round, content version, snapshot hash, lựa chọn và các trường nghiệp vụ khác nếu được bổ sung. Cùng key nhưng khác fingerprint bị từ chối; claim có cơ chế cạnh tranh bền vững.
-- `ReviewDecision.accepted` lấy binding nội dung, policy và version từ request đang khóa, không lấy reviewer hoặc policy do client tự khai.
-- `applyReviewDecisionOrThrow` dùng điều kiện state/version/round phù hợp và yêu cầu đúng một hàng thay đổi. `APPROVE` dẫn đến `APPROVED`; `REJECT` dẫn đến `REJECTED` trong policy ví dụ.
-- Decision, state mới, outbox và kết quả idempotency tham gia cùng transaction. Lỗi bất kỳ bước lưu nào phải rollback toàn bộ; không trả thành công trước khi transaction hoàn tất.
+- `TrustedActor` is already authenticated and bound to the right tenant. `TrustedHuman` carries an account–person mapping confirmed by a trusted source, along with the version/reference needed for investigations.
+- `readVerifiedForLocked` does not treat an empty list as proof of no conflict. It checks the verification status and mandatory maker relationships of the request.
+- `requireReviewerPermission` checks functional and object-level permissions; `requireAssignedOrEligible` checks assignment/authority limits and other policy conditions. Holding a broad role does not bypass maker checks.
+- `fingerprints.review` includes request ID, round, content version, snapshot hash, choice, and other business fields if added. Same key with a different fingerprint is rejected; claiming uses durable concurrency control.
+- `ReviewDecision.accepted` takes content, policy, and version bindings from the locked request, never taking reviewer or policy values self-declared by the client.
+- `applyReviewDecisionOrThrow` uses appropriate state/version/round predicates and requires exactly one modified row. In the example policy, `APPROVE` transitions to `APPROVED`; `REJECT` transitions to `REJECTED`.
+- Decision, new state, outbox, and idempotency result participate in the same transaction. Any storage error must roll back everything; never return success before the transaction completes.
 
-Quyền đọc receipt cũ được kiểm tra trước nhánh replay. Kiểm tra điều kiện cho **quyết định mới** nằm sau replay, vì state hoặc quan hệ hiện tại có thể khác lúc quyết định cũ được chấp nhận. Replay chỉ trả bằng chứng cũ, không tạo lần xét duyệt mới.
+Permission to read the old receipt is checked before the replay branch. Condition checks for a **new decision** sit after replay, because the current state or relationships may differ from when the old decision was accepted. Replay only returns the old evidence; it does not create a new review action.
 
-### 7.3. Điều kiện cập nhật bổ sung tại database
+### 7.3. Additional database update predicate
 
-Với reviewer trực tiếp, cập nhật cuối có thể kiểm tra thêm sự vắng mặt của reviewer trong tập maker:
+For a direct reviewer, the final update can also guard against the reviewer appearing in the maker set:
 
 ```sql
 UPDATE purchase_request p
@@ -391,102 +391,102 @@ WHERE p.tenant_id = :tenant_id
   );
 ```
 
-Các tham số actor và target state do application operation đã kiểm tra tạo ra; không mở câu SQL này thành endpoint cập nhật trạng thái tùy ý. Nếu số hàng thay đổi khác một, rollback cả decision vừa insert.
+Actor parameters and target state are produced by the already-verified application operation; do not expose this SQL statement as an arbitrary state-update endpoint. If the modified row count differs from one, roll back the inserted decision as well.
 
-Đây là lớp bảo vệ bổ sung trong giao thức khóa đã mô tả. Nếu một writer khác tự ý sửa bảng con mà không khóa/cập nhật hàng cha, không được kết luận đoạn `NOT EXISTS` tự giải quyết mọi cuộc đua. Trigger hoặc stored procedure, nếu được dùng để tập trung quy tắc, cũng phải xử lý đúng concurrency và quyền ghi trực tiếp.
+This is an extra layer of defense within the described locking protocol. If another writer modifies the child table directly without locking/updating the parent row, do not conclude that the `NOT EXISTS` clause alone solves all race conditions. Triggers or stored procedures, if used to centralize rules, must also properly handle concurrency and direct write permissions.
 
-## 8. Phân tích các cuộc đua và thay đổi sau quyết định
+## 8. Analyzing race conditions and post-decision changes
 
-### 8.1. Reviewer sửa giá đồng thời với xét duyệt
+### 8.1. Reviewer edits price concurrently with review
 
-Giả sử Cường chưa thuộc tập maker và gửi quyết định trong lúc một request khác của Cường sửa đơn giá:
+Suppose Cuong is not yet in the maker set and submits a decision at the same time another request by Cuong modifies the unit price:
 
-- Nếu sửa giá giành khóa và commit trước, Cường được thêm `MATERIAL_EDITOR`, content version thay đổi và vòng cũ không còn được duyệt như trước. Lệnh review sau đó phải bị từ chối hoặc yêu cầu vòng mới theo state.
-- Nếu review giành khóa và commit trước, đường sửa nội dung sau đó phải tuân chính sách sau phê duyệt: chặn sửa hoặc mở lại/tạo bản sửa cần xét duyệt mới. Không được sửa giá rồi giữ quyết định cũ như bằng chứng cho giá mới.
+- If the price edit acquires the lock and commits first, Cuong is added as `MATERIAL_EDITOR`, `content_version` changes, and the old round can no longer be approved as before. The subsequent review command must be rejected or require a new round depending on state.
+- If the review acquires the lock and commits first, subsequent content-edit paths must obey post-approval policy: block edits or reopen/create an amendment requiring fresh review. Never modify the price while retaining the old decision as proof for the new price.
 
-Khóa chỉ tuần tự hóa thao tác. Quy tắc chuyển trạng thái sau khi lấy khóa mới quyết định trường hợp nào hợp lệ; không thể dùng khóa để thay cho việc định nghĩa policy.
+Locks only serialize operations. State transition rules after acquiring the lock determine which outcomes are valid; locking cannot replace defining the policy.
 
-### 8.2. Đổi người phụ trách hoặc phân công reviewer
+### 8.2. Reassigning owner or reviewer
 
-Assignment mới không xóa An khỏi tập maker lịch sử. Nếu An tự được đưa vào danh sách reviewer, kiểm tra cuối vẫn từ chối vì có giao giữa hai phía.
+A new assignment does not remove An from the historical maker set. If An is added to the reviewer list, the final check still rejects because the two sides intersect.
 
-Đường phân công nên lọc người xung đột để tránh giao việc không thể hoàn tất. Tuy nhiên, kiểm tra tại lúc phân công không thay thế kiểm tra tại lúc quyết định, vì nội dung và lịch sử có thể thay đổi sau đó.
+The assignment flow should filter out conflicted users to avoid assigning work that cannot be completed. However, checks at assignment time do not replace checks at decision time, as content and history may change afterward.
 
-### 8.3. Hai reviewer cùng quyết định
+### 8.3. Two reviewers deciding simultaneously
 
-Ví dụ chính chỉ chấp nhận một quyết định kết thúc mỗi vòng. Hai reviewer độc lập cùng gửi thì transaction lấy khóa sau sẽ thấy vòng đã kết thúc và không được thêm quyết định mới, trừ khi đó là replay đúng thao tác đã lưu của chính người gọi.
+The main example accepts only one concluding decision per round. If two independent reviewers submit simultaneously, the transaction that acquires the lock second will see the round has ended and must not add another decision, unless it is an exact replay of the caller's own saved operation.
 
-Nếu mở rộng sang nhiều phiếu, mỗi reviewer còn phải độc lập với phía maker; đồng thời phải kiểm tra các reviewer có độc lập với nhau hay không. Hai bài toán này khác nhau. “Có hai phiếu” không tự chứng minh không có tự duyệt.
+If extended to multiple votes, each reviewer must still be independent of the maker side; additionally, you must check whether the reviewers are independent of one another. These are two separate problems. "Having two votes" does not prove there was no self-approval.
 
-### 8.4. Ánh xạ danh tính được hợp nhất sau này
+### 8.4. Identity mappings merged later
 
-Hệ thống có thể phát hiện hai account/person record trước đây thật ra cùng một người. Cần có quy trình đối soát các vòng chưa thực thi và xử lý xung đột mới phát hiện theo policy.
+The system may later discover that two previously distinct account/person records actually belong to the same individual. There must be a reconciliation process for unexecuted rounds and handling for newly discovered conflicts according to policy.
 
-Giữ bằng chứng ánh xạ đã dùng tại lúc quyết định, kèm sự kiện sửa/hợp nhất danh tính. Không âm thầm viết lại lịch sử như thể hệ thống luôn biết điều đó. Quy tắc về độ mới của dữ liệu danh tính và thu hồi quyền phải được định nghĩa; khóa một yêu cầu không tạo ra transaction nguyên tử với mọi directory bên ngoài.
+Retain the mapping evidence used at decision time alongside the identity correction/merge event. Do not silently rewrite history as if the system always knew it. Rules on identity data freshness and permission revocation must be defined; locking a single request does not create an atomic transaction across external directories.
 
-## 9. Tạo hộ, delegation, service account và quản trị
+## 9. On-behalf creation, delegation, service accounts, and administration
 
-### 9.1. Tạo hộ không làm mất maker thực sự
+### 9.1. Creating on behalf must not lose the true maker
 
-Khi Bình tạo hộ An, server phải xác minh quyền tạo hộ và ghi cả hai danh tính từ nguồn được kiểm soát. Thay `requester_id` trong request body không phải bằng chứng An thực sự ủy quyền.
+When Binh creates a request on behalf of An, the server must verify permission to act on behalf and record both identities from controlled sources. Changing `requester_id` in the request body is not evidence that An actually authorized it.
 
-Một quy trình hợp lệ có thể cho người dùng chọn requester trong danh sách được phép, nhưng backend phải xác minh quan hệ và lưu người thao tác thật. Không nhận `created_by` do client gửi rồi ghi đè chủ thể xác thực.
+A valid workflow may allow a user to pick a requester from an authorized list, but the backend must verify the relationship and store the actual actor. Do not accept a client-sent `created_by` and overwrite the authenticated principal.
 
-### 9.2. Delegate phải độc lập theo cả phía thực hiện và đại diện
+### 9.2. Delegates must be independent on both acting and represented sides
 
-Giả sử reviewer Dung ủy quyền cho An, trong khi An là requester. Nếu chỉ so requester với Dung, An có thể trực tiếp xét duyệt yêu cầu của mình dưới tên Dung.
+Suppose reviewer Dung delegates to An, while An is the requester. If you compare the requester only against Dung, An could directly review their own request under Dung's name.
 
-Ngược lại, An là requester và ủy quyền quyền reviewer của mình cho Dung. Nếu chỉ so requester với người bấm nút Dung, quyền xét duyệt của An có thể được dùng vòng qua một người khác.
+Conversely, An is the requester and delegates their reviewer authority to Dung. If you compare the requester only against the button-clicker Dung, An's review authority could be exercised indirectly through another person.
 
-Với policy yêu cầu cả hai phía độc lập, kiểm tra:
+For policies requiring independence on both sides, check:
 
 ```text
-M(request) ∩ {người thực hiện thật, người được đại diện cần kiểm tra} = ∅
+M(request) ∩ {actual actor, represented principals required by policy} = ∅
 ```
 
-Grant phải đúng tenant, action, đối tượng/phạm vi và thời hạn; chuỗi ủy quyền được phép đến đâu cũng cần định nghĩa. Không nhận `on_behalf_of` tự khai làm danh tính đại diện. Nếu hỗ trợ nhiều slot, còn phải ngăn một slot hoặc một người bị tính lặp qua các grant khác nhau.
+A grant must match tenant, action, object/scope, and validity window; how far delegation chains are permitted must also be defined. Do not accept a self-declared `on_behalf_of` as the represented identity. If multiple slots are supported, also prevent one slot or one person from being double-counted across different grants.
 
-Khung Java và SQL ở phần trước chủ động chỉ xử lý người trực tiếp; muốn thêm delegation phải mở rộng tập kiểm tra và dữ liệu bằng chứng, không chỉ thêm một cột tên người đại diện.
+The earlier Java and SQL skeletons intentionally handle only direct human users; adding delegation requires expanding the checked sets and evidence data, not just adding a column for the delegate's name.
 
-### 9.3. Service account không phải người thứ hai
+### 9.3. Service accounts are not a second human
 
-Một service import gửi yêu cầu hoặc bot chuyển tiếp action không trở thành reviewer người độc lập chỉ vì service ID khác requester ID. Phải phân biệt service thực thi kỹ thuật với người chịu trách nhiệm nghiệp vụ.
+An import service submitting a request or a bot forwarding an action does not become an independent human reviewer merely because its service ID differs from the requester ID. Technical execution services must be distinguished from business-accountable humans.
 
-Nếu policy cần review của con người, một kiểm tra tự động có thể là bước bổ sung nhưng không được âm thầm lấp vào vị trí reviewer độc lập. Nếu nghiệp vụ cho phép auto-approval, mô hình hóa đó là policy riêng với điều kiện, phạm vi và bằng chứng riêng.
+If policy requires human review, an automated check may serve as an additional step, but must not silently fill the slot of an independent reviewer. If the business allows auto-approval, model it as a separate policy with its own conditions, scope, and evidence.
 
-Với request chuyển từ hệ thống khác, giữ provenance, chủ thể gốc và mức độ tin cậy của thông tin. Nếu không xác định được maker, dùng đường xử lý thiếu bằng chứng, không cho qua vì actor hiện tại là service.
+For requests transferred from external systems, preserve provenance, original principal, and the trust level of that information. If the maker cannot be determined, route through the missing-evidence handling path rather than letting it pass simply because the current actor is a service.
 
-### 9.4. Quyền quản trị và trường hợp khẩn cấp
+### 9.4. Administrative privileges and emergencies
 
-Không đặt nhánh kiểu `if (isAdmin) allow()` trước invariant tách trách nhiệm. Khả năng quản lý hệ thống hoặc phân công công việc không tự chứng minh độc lập để phê duyệt nghiệp vụ.
+Do not place an `if (isAdmin) allow()` branch before the separation invariant. The ability to administer a system or assign work does not establish business independence to approve operations.
 
-Nếu có quy trình khẩn cấp, nó phải là action được thiết kế riêng với phạm vi, lý do, thời hạn và kiểm soát độc lập theo rủi ro. Không ghi kết quả ngoại lệ như một lần review thông thường đã đáp ứng sự độc lập khi thực tế đã dùng cơ chế khác.
+If an emergency workflow exists, it must be a dedicated action with explicit scope, justification, expiration, and risk-appropriate independent controls. Do not record an exception outcome as a standard review that satisfied independence when a different mechanism was actually used.
 
-Tài khoản database có thể sửa trực tiếp state hoặc lịch sử maker là một đường vượt kiểm soát. Cần giới hạn quyền ghi, bảo vệ các trường danh tính/bằng chứng và có dấu vết cho thao tác vận hành đặc quyền.
+A database account able to edit state or maker history directly is a bypass path. Restrict write privileges, protect identity/evidence fields, and maintain audit trails for privileged operational actions.
 
-## 10. Idempotency, audit và sử dụng kết quả review
+## 10. Idempotency, auditing, and consuming review outcomes
 
-### 10.1. Retry không được tạo người hay quyết định mới
+### 10.1. Retries must not create new people or decisions
 
-Cùng idempotency key và nội dung phải trả kết quả đã lưu. Cùng key nhưng khác lựa chọn, vòng hoặc snapshot phải bị từ chối xung đột.
+The same idempotency key and payload must return the stored result. The same key with a different choice, round, or snapshot must be rejected as a conflict.
 
-Đổi key không làm một maker trở thành reviewer, cũng không cho tạo quyết định thứ hai trong vòng. SoD, unique constraint và idempotency bảo vệ các khía cạnh khác nhau.
+Changing the key does not turn a maker into a reviewer, nor allow creating a second decision in the same round. SoD, unique constraints, and idempotency protect distinct aspects.
 
-Nếu client mất response sau commit, retry cùng key để xác định kết quả. Không suy ra HTTP timeout có nghĩa chưa ghi quyết định.
+If the client loses the response after commit, retry with the same key to determine the outcome. Do not assume an HTTP timeout means no decision was recorded.
 
-### 10.2. Ghi cả quyết định hợp lệ và nỗ lực vi phạm
+### 10.2. Log both valid decisions and violation attempts
 
-Với quyết định hợp lệ, lưu ít nhất request/tenant, vòng, content version/hash, account và person reviewer, maker set version, policy version, bằng chứng ánh xạ danh tính và thời điểm quyết định.
+For valid decisions, store at least request/tenant, round, content version/hash, reviewer account and person, maker-set version, policy version, identity-mapping evidence, and decision timestamp.
 
-Với lần tự duyệt bị chặn, ghi security attempt có mã như `REQUESTER_REVIEWER_CONFLICT`. Không insert nó như một quyết định `REJECT` hợp lệ của reviewer.
+For blocked self-approval attempts, log a security attempt with a code such as `REQUESTER_REVIEWER_CONFLICT`. Do not insert it as a valid reviewer `REJECT` decision.
 
-Nếu transaction nghiệp vụ rollback khi từ chối, log attempt cần đường ghi bền vững phù hợp sau rollback hoặc kênh thu thập độc lập; insert cùng transaction rồi rollback sẽ làm mất bằng chứng. Ngược lại, audit về review thành công phải gắn với transaction đã commit, tránh có dấu vết thành công cho thao tác bị hủy.
+If the business transaction rolls back on rejection, attempt logs need an appropriate durable write path outside the rolled-back transaction or an independent collection channel; inserting inside the same transaction and rolling back loses the evidence. Conversely, audits of successful reviews must be bound to the committed transaction to avoid leaving success traces for aborted operations.
 
-Chỉ lộ lý do hoặc danh tính liên quan cho người có quyền đọc. Đặc biệt, không trả toàn bộ tập maker hoặc thông tin tenant khác cho người gọi không được phép biết yêu cầu tồn tại. Audit không chứa token, mật khẩu hoặc bí mật xác thực.
+Only expose rejection reasons or involved identities to callers authorized to read them. In particular, do not return the entire maker set or cross-tenant details to a caller not authorized to know the request exists. Audits must not contain tokens, passwords, or authentication secrets.
 
-### 10.3. Đối soát một xung đột lịch sử
+### 10.3. Reconciling historical conflicts
 
-Với dữ liệu danh tính chuẩn hóa và quan hệ maker bất biến của mô hình, truy vấn sau tìm reviewer đã nằm trong tập maker được ghi nhận tại lúc quyết định:
+With canonical identity data and immutable maker relationships in this model, the following query finds reviewers who were in the maker set recorded at decision time:
 
 ```sql
 SELECT d.id AS decision_id,
@@ -503,69 +503,69 @@ JOIN request_maker_participation m
 WHERE d.tenant_id = :tenant_id;
 ```
 
-Trong dữ liệu được xử lý đúng, kết quả phải rỗng. Truy vấn không chứng minh mọi danh tính đã được nhận diện đúng hoặc mọi quan hệ maker đều được ghi đầy đủ. Quan hệ bị bỏ sót từ đầu, alias chưa liên kết hoặc lịch sử bị xóa cần cơ chế đối soát và bảo vệ khác.
+In properly processed data, the result must be empty. This query does not prove every identity was resolved accurately or every maker relationship was recorded completely. Omitted relationships, unlinked aliases, or deleted history require separate reconciliation and protection mechanisms.
 
-Nếu một reviewer chỉ trở thành editor sau quyết định, mốc maker set version giúp không diễn giải sai rằng họ đã xung đột từ trước. Tính hợp lệ của việc chỉnh sửa sau đó vẫn phải được xử lý bằng state/version và policy mở lại yêu cầu.
+If a reviewer only became an editor after the decision, the `maker_set_version` marker prevents misinterpreting that they were already conflicted beforehand. The validity of subsequent edits must still be governed by state/version checks and reopen policies.
 
-### 10.4. Kết quả review chỉ áp dụng cho đúng nội dung
+### 10.4. Review outcomes apply only to the exact content
 
-Bước đặt hàng hoặc tạo tác dụng tiếp theo phải kiểm tra đúng request, vòng, content version/hash và trạng thái có hiệu lực. Không chỉ kiểm tra có một hàng decision `APPROVE` ở đâu đó trong lịch sử.
+Downstream ordering or side-effect steps must verify the exact request, round, content version/hash, and valid state. Do not merely check whether an `APPROVE` decision row exists somewhere in history.
 
-Nếu gửi sự kiện qua broker, lưu outbox cùng transaction với decision và state. Relay có thể gửi lại nên consumer cần deduplicate theo event ID. Tác dụng nghiệp vụ ở nơi nhận cũng cần idempotency; sự độc lập của reviewer không tự ngăn việc thực thi hai lần.
+If publishing events via a broker, store the outbox record in the same transaction as the decision and state. Since relays may redeliver, consumers must deduplicate by event ID. Business side effects at the receiving end also require idempotency; reviewer independence alone does not prevent double execution.
 
-## 11. Các tình huống kiểm thử cần có
+## 11. Essential test scenarios
 
-Thiết kế kiểm thử quanh quan hệ người–đối tượng và dữ liệu đã commit, không chỉ quanh role hoặc trạng thái nút trên UI.
+Design tests around person–object relationships and committed data, not merely around roles or UI button states.
 
-| Tình huống | Kết quả mong đợi theo policy ví dụ |
+| Scenario | Expected outcome under example policy |
 | --- | --- |
-| Reviewer độc lập, đủ quyền, đúng nội dung/vòng | Quyết định được ghi và state đổi nguyên tử |
-| Requester có cả role reviewer | Vẫn bị từ chối trên yêu cầu của mình |
-| Cùng người dùng account thứ hai | Bị từ chối sau ánh xạ person chuẩn hóa |
-| Người tạo hộ khác người đứng tên | Cả hai nằm trong tập maker và không được review |
-| Người chỉ được chuyển assignee, không có lịch sử maker | Đánh giá theo policy thật, không suy diễn assignee tự động là requester/reviewer |
-| Maker cũ chuyển việc hoặc đổi người phụ trách | Lịch sử maker không biến mất |
-| Người sửa giá trước khi duyệt | Trở thành maker; không review nội dung đó theo policy |
-| Client gắn chỉnh sửa giá là “nhẹ” | Backend vẫn phân loại từ dữ liệu thay đổi |
-| Request thiếu danh tính creator hoặc provenance | Không tự coi là không xung đột; đi đường xác minh |
-| Người ngoài tenant biết request ID | Không đọc/ghi review hoặc lộ danh sách maker |
-| Tự phân công làm reviewer rồi gọi API | Kiểm tra cuối vẫn ngăn xung đột |
-| Dùng endpoint batch, mobile, quản trị hoặc job | Cùng invariant được thực thi |
-| Gọi `REJECT` thay cho `APPROVE` để tự đóng review | Bị từ chối; action rút yêu cầu được kiểm soát riêng |
-| Delegate là requester hoặc đại diện cho requester | Bị chặn theo policy tập chủ thể khi triển khai delegation |
-| Service account thay mặt requester | Không được coi là reviewer người độc lập |
-| Reviewer sửa giá đồng thời với review | Không commit kết quả review cho nội dung mới chưa được kiểm tra |
-| Hai reviewer cùng quyết định một vòng | Chỉ một quyết định kết thúc có hiệu lực trong mô hình một reviewer |
-| Retry cùng key sau commit | Trả receipt cũ, không tạo quyết định/state/event nghiệp vụ mới |
-| Đổi key hoặc đổi tài khoản của cùng người | Không vượt SoD hoặc constraint của vòng |
-| Lỗi insert decision, update state, outbox hoặc idempotency | Không có commit dở dang |
-| Thử xóa maker history bằng quyền ứng dụng | Bị kiểm soát quyền/bất biến ngăn chặn |
-| Hợp nhất hai identity sau khi vòng đã duyệt | Có quy trình phát hiện và xử lý, giữ được bằng chứng lịch sử |
+| Independent, authorized reviewer, right content/round | Decision recorded and state updated atomically |
+| Requester also holds the reviewer role | Still rejected on their own request |
+| Same person uses a second account | Rejected after canonical person mapping |
+| Creator on behalf differs from named requester | Both are in the maker set and neither may review |
+| Person only reassigned as assignee with no maker history | Evaluated per real policy; do not infer assignee is automatically requester/reviewer |
+| Former maker leaves or assignee changes | Maker history does not disappear |
+| Person edits price before review | Becomes a maker; cannot review that content per policy |
+| Client tags a price edit as "minor" | Backend still classifies based on changed fields |
+| Request missing creator identity or provenance | Not treated as conflict-free; routed to verification |
+| Cross-tenant user knows request ID | Cannot read/write review or leak maker list |
+| Self-assigns as reviewer then calls API | Final check still prevents conflict |
+| Uses batch, mobile, admin, or job endpoints | Same invariant is enforced |
+| Calls `REJECT` instead of `APPROVE` to self-close review | Rejected; withdrawal action is controlled separately |
+| Delegate is the requester or represents the requester | Blocked per principal-set policy when delegation is implemented |
+| Service account acting on behalf of requester | Not treated as an independent human reviewer |
+| Reviewer edits price concurrently with review | Never commits review outcome for unreviewed new content |
+| Two reviewers decide on the same round | Only one concluding decision takes effect in single-reviewer model |
+| Retry with same key after commit | Returns old receipt; creates no new decision/state/business event |
+| Changes key or switches account for same person | Cannot bypass SoD or round constraints |
+| Failure inserting decision, updating state, outbox, or idempotency | No partial commit |
+| Attempt to delete maker history via app privileges | Blocked by access control/invariants |
+| Two identities merged after round approved | Detection and handling workflow exists, preserving historical evidence |
 
-Với race condition, dùng hai kết nối/transaction thật và điều phối lúc giữ/nhả khóa. Sau khi cả hai kết thúc, đọc bằng kết nối khác để xác minh content version, maker set, decision và state nhất quán.
+For race conditions, use two real connections/transactions and coordinate lock acquisition and release. After both finish, read from a separate connection to confirm `content_version`, `maker_set`, `decision`, and `state` are consistent.
 
-Với lỗi giữa chừng, chèn lỗi tại các ranh giới ghi quan trọng và xác nhận rollback toàn bộ. Chỉ kiểm tra mock của hàm `isDifferentUser()` không chứng minh operation thật đã bảo vệ invariant.
+For mid-operation failures, inject faults at critical write boundaries and verify full rollback. Merely checking mocks of `isDifferentUser()` does not prove the real operation protected the invariant.
 
-Khung mã và danh sách trên phục vụ thiết kế; bài học không khẳng định chúng đã được chạy như một ứng dụng hoàn chỉnh.
+Code skeletons and lists above are for design guidance; this lesson does not claim they have been executed as a complete application.
 
-## 12. Áp dụng vào hệ thống đang có và bài tập
+## 12. Applying to existing systems and exercise
 
-Khi bổ sung requester–reviewer separation vào hệ thống cũ, trước hết xác định đúng nghĩa của các trường như creator, requester, submitter và owner. Không mặc định chúng tương đương chỉ vì một số màn hình hiện cùng tên người.
+When adding requester–reviewer separation to a legacy system, first determine the exact semantics of fields like `creator`, `requester`, `submitter`, and `owner`. Do not assume they are equivalent simply because some screens currently display the same person's name.
 
-Sau đó xác định nguồn danh tính, dữ liệu thiếu và mọi đường ghi. Gắn kiểm tra vào operation dùng chung, bảo vệ lịch sử maker và xử lý các yêu cầu cũ theo mức bằng chứng có thật. Không tự bịa creator để làm dữ liệu vượt qua kiểm tra.
+Next, identify identity sources, missing data, and all write paths. Attach checks to the shared operation, protect maker history, and handle legacy requests according to their true level of evidence. Never fabricate creators to make data pass checks.
 
-Trước khi bật bắt buộc, cần có cách phân công người độc lập và xử lý trường hợp không còn reviewer đủ điều kiện. Quy tắc sẽ khó vận hành nếu chỉ chặn nhưng không có quy trình chuyển việc; giải pháp là điều phối hoặc ngoại lệ được thiết kế rõ, không phải nút bỏ qua không dấu vết.
+Before enabling strict enforcement, ensure there is a way to assign independent people and handle cases where no eligible reviewer remains. Rules become hard to operate if they only block without an escalation/reassignment workflow; the solution is structured routing or explicitly designed exceptions, not an untraceable bypass button.
 
-Bài tập: một trưởng bộ phận nhờ trợ lý tạo yêu cầu cấp quyền, kỹ sư hỗ trợ sửa phạm vi quyền, sau đó trưởng bộ phận được phân công làm reviewer và ủy quyền việc review cho chính trợ lý.
+Exercise: a department head asks an assistant to create an access-grant request, a support engineer edits the permission scope, and then the department head is assigned as the reviewer and delegates the review to that same assistant.
 
-Hãy thiết kế:
+Design:
 
-1. Ai thuộc tập maker, và bằng chứng nào xác định từng người?
-2. Phía reviewer gồm những chủ thể nào khi có ủy quyền?
-3. Chỉ so sánh account ID, requester hiện tại hoặc assignee sẽ bỏ sót những trường hợp nào?
-4. Sửa phạm vi quyền rồi gửi duyệt lại có làm người sửa được phép review không theo policy đã chọn?
-5. Đường chỉnh sửa và đường quyết định khóa/cập nhật dữ liệu ra sao để không có cửa sổ tự duyệt?
-6. Khi lịch sử từ hệ thống cũ thiếu creator, cần quy trình nào trước khi cho phép review?
-7. Bằng chứng nào phải được giữ để giải thích quyết định sau khi nhân sự đổi vai trò hoặc hai identity được hợp nhất?
+1. Who belongs to the maker set, and what evidence identifies each person?
+2. Which principals are included on the reviewer side when delegation is used?
+3. Which cases would comparing only account IDs, current requester, or current assignee miss?
+4. Does editing the permission scope and resubmitting allow the editor to review under the chosen policy?
+5. How do the edit path and decision path lock/update data so there is no self-approval window?
+6. When history from a legacy system is missing the creator, what workflow is needed before allowing review?
+7. What evidence must be retained to explain the decision after personnel change roles or two identities are merged?
 
-Thiết kế đạt yêu cầu phải chỉ rõ phạm vi xung đột, nguồn danh tính, lịch sử tham gia và điểm thực thi invariant. Tách requester và reviewer có hiệu lực khi hệ thống bảo vệ được sự độc lập trên đúng đối tượng, không để đổi tài khoản, phân công, đại diện hoặc dữ liệu đồng thời làm mất dấu người đã đứng ở phía yêu cầu.
+A satisfactory design must specify the conflict scope, identity sources, participation history, and invariant enforcement points. Requester–reviewer separation is effective when the system protects independence on the exact object, preventing account switches, reassignments, delegation, or concurrent data changes from obscuring who stood on the requesting side.

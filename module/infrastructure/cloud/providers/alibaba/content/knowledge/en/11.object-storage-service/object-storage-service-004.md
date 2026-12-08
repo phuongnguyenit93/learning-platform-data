@@ -1,152 +1,152 @@
-# Upload, download, multipart upload và tiếp tục truyền tệp trên Alibaba Cloud OSS
+# Upload, Download, Multipart Upload, and Resumable Transfer on Alibaba Cloud OSS
 
-## 1. Bối cảnh và mục tiêu học tập
+## 1. Context and Learning Objectives
 
-**Object Storage Service (OSS)** là dịch vụ lưu trữ đối tượng trên Alibaba Cloud. Một ứng dụng Spring Boot chạy trên ECS, nhóm container ACK hoặc function serverless có thể gửi ảnh, tài liệu, video, bản sao lưu và tệp dữ liệu đến OSS thay vì lưu mọi thứ trên ổ đĩa cục bộ. Trong module **CLOUD_PROVIDERS_ALIBABA**, việc truyền tệp đúng cách còn gắn với thiết kế VPC, phân quyền RAM, tích hợp sự kiện, khả năng mở rộng, giám sát và kiểm soát chi phí.
+**Object Storage Service (OSS)** is Alibaba Cloud's object storage service. A Spring Boot application running on ECS, ACK container clusters, or serverless functions can send images, documents, videos, backups, and data files to OSS instead of keeping everything on local disks. In the **CLOUD_PROVIDERS_ALIBABA** module, proper file transfer also connects to VPC design, RAM authorization, event integration, scalability, monitoring, and cost control.
 
-Bài học thuộc chương **Object Storage Service**, trực tiếp giải quyết chủ đề **Upload, download, multipart upload và tiếp tục truyền tệp**. Điểm khó của hệ thống thật không phải chỉ là gọi API thành công một lần: mạng di động có thể mất kết nối khi đang truyền file 8 GiB; client có thể khởi động lại; quyền STS có thể hết hạn; hai phiên upload có thể tranh cùng object key; hoặc backend nhận kết quả thành công nhưng chưa kịp cập nhật cơ sở dữ liệu.
+This lesson in the **Object Storage Service** chapter directly addresses **Upload, download, multipart upload, and resumable file transfer**. The hard part in real systems is not making an API call succeed once: mobile networks can drop mid-way through an 8 GiB transfer; clients can restart; STS credentials can expire; two upload sessions can race for the same object key; or the backend can receive a success result before updating its database.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt bucket, object key, region endpoint, object metadata và quyền truy cập.
-2. Giải thích các thao tác **PutObject**, **GetObject**, **HeadObject**, **Range GET**.
-3. Triển khai đúng tư duy **multipart upload**: Initiate → UploadPart → Complete hoặc Abort.
-4. Thiết kế **checkpoint**, **resume**, retry và idempotency cho truyền tệp lớn.
-5. Chọn phương án upload/download qua backend hay trực tiếp bằng STS/presigned URL.
-6. Xác minh integrity với content length, ETag, checksum, versioning và hash ứng dụng.
-7. Tối ưu part size, concurrency, network, chi phí request và dọn part bỏ dở.
-8. Thiết kế bài thực hành có các trường hợp upload/download bị gián đoạn nhưng không làm hỏng dữ liệu.
+1. Distinguish buckets, object keys, regional endpoints, object metadata, and access permissions.
+2. Explain **PutObject**, **GetObject**, **HeadObject**, and **Range GET** operations.
+3. Apply the **multipart upload** lifecycle properly: Initiate → UploadPart → Complete or Abort.
+4. Design **checkpoints**, **resume**, retries, and idempotency for large file transfers.
+5. Choose between proxying uploads/downloads through the backend versus direct access via STS/presigned URLs.
+6. Verify integrity using content length, ETag, checksums, versioning, and application hashes.
+7. Tune part size, concurrency, networking, request costs, and cleanup of abandoned parts.
+8. Design hands-on exercises with interrupted uploads/downloads that never corrupt data.
 
-**Lưu ý:** Các tên API mô tả thao tác chính của OSS; tên class, method, tham số SDK, giới hạn part và công thức tính giá có thể khác theo phiên bản SDK, region và thời điểm. Khi viết code production, đối chiếu tài liệu OSS và SDK chính thức thay vì xem pseudocode trong bài là mã nhập trực tiếp.
+**Note:** API names describe core OSS operations; actual class names, methods, SDK parameters, part limits, and pricing formulas vary by SDK version, Region, and time. When writing production code, consult official OSS and SDK documentation rather than treating pseudocode here as copy-pasteable code.
 
-## 2. Object khác file trên ECS/NAS thế nào?
+## 2. How Do Objects Differ from Files on ECS/NAS?
 
-OSS lưu dữ liệu theo **bucket + object key**. Key có thể chứa dấu gạch chéo giống đường dẫn, chẳng hạn tenants/t-42/reports/2026/report.pdf, nhưng nó là tên object chứ không phải đầy đủ ngữ nghĩa một thư mục POSIX.
+OSS stores data by **bucket + object key**. A key may contain slashes resembling paths, such as `tenants/t-42/reports/2026/report.pdf`, yet it is an object name rather than full POSIX directory semantics.
 
-Ví dụ:
+Example:
 
 ~~~text
 Bucket:         shop-uploads-prod
-Region:         region-tuong-ung
+Region:         corresponding-region
 Object key:     tenants/t-42/uploads/2026/obj-7f2a/report.pdf
 Content-Type:   application/pdf
 Content-Length: 8,388,608 bytes
 Access:         private
 ~~~
 
-| Loại lưu trữ | Mô hình truy cập | Thường dùng cho |
+| Storage Type | Access Model | Commonly Used For |
 | --- | --- | --- |
-| **OSS** | API đối tượng theo bucket/key | Ảnh, tài liệu, backup, log archive, artifact |
-| **Cloud disk ECS** | Thiết bị khối, tạo filesystem trên OS | OS disk, database volume, dữ liệu ứng dụng cần block semantics |
-| **NAS** | Hệ thống tệp chia sẻ qua mạng | File dùng chung nhiều máy, ứng dụng cần NFS/SMB theo cấu hình |
-| **Database** | Truy vấn và transaction | Metadata file, trạng thái upload, quyền người dùng |
+| **OSS** | Object API by bucket/key | Images, documents, backups, log archives, artifacts |
+| **ECS cloud disk** | Block device formatted with OS filesystem | OS disks, database volumes, workloads needing block semantics |
+| **NAS** | Shared network filesystem | Files shared across hosts, apps needing NFS/SMB per setup |
+| **Database** | Queries and transactions | File metadata, upload state, user permissions |
 
-OSS không mặc nhiên cung cấp read/write tại arbitrary offset của một file POSIX đang mở. **Multipart upload** tạo ra một object hoàn chỉnh từ các part; **Range GET** lấy một đoạn byte từ object đã có. Chúng không biến OSS thành ổ đĩa có thể sửa từng block tùy ý.
+OSS does not inherently support reading/writing at arbitrary offsets of an open POSIX file. **Multipart upload** constructs one complete object from parts; **Range GET** fetches a byte slice from an existing object. Neither turns OSS into a disk that can be modified block-by-block at will.
 
-Một ứng dụng thường lưu **file payload** trên OSS, đồng thời lưu **metadata nghiệp vụ** trong database: file ID, tenant ID, object key, hash, kích thước, trạng thái quét virus và quyền download. Cách tách này tránh biến một record DB thành nơi chứa nhiều GiB binary data.
+Applications typically store the **file payload** in OSS while keeping **business metadata** in a database: file ID, tenant ID, object key, hash, size, virus-scan status, and download permissions. This separation keeps multi-GiB binary blobs out of database records.
 
-## 3. Thành phần và điều kiện trước khi truyền tệp
+## 3. Components and Prerequisites Before Transferring Files
 
-### 3.1. Bucket, endpoint và tên object
+### 3.1. Bucket, Endpoint, and Object Name
 
-- **Bucket** là không gian chứa object, gắn với một region.
-- **Endpoint** quyết định URL OSS mà client/SDK gửi request; cần dùng endpoint đúng region và loại mạng.
-- **Object key** là danh tính logic bên trong bucket, cần được sinh và giới hạn theo tenant.
-- **Metadata** như Content-Type và Content-Disposition giúp client xử lý file, không phải bằng chứng bảo mật độc lập.
-- **Object version** nếu bật versioning giúp quản lý thay đổi, nhưng phải tính đến chi phí các phiên bản cũ.
+- **Bucket** is the container holding objects, bound to a Region.
+- **Endpoint** determines the OSS URL that clients/SDKs target; use the endpoint matching the Region and network type.
+- **Object key** is the logical identifier inside the bucket, generated and scoped per tenant.
+- **Metadata** such as Content-Type and Content-Disposition guide client handling, not standalone security proof.
+- **Object versions**, when versioning is enabled, track changes, though older versions incur storage costs.
 
-Ví dụ naming convention:
+Example naming convention:
 
 ~~~text
 tenants/{tenantId}/uploads/{yyyy}/{mm}/{serverGeneratedFileId}/{safeFilename}
 
-Không nên:
-  tenant A được tự đặt key = tenants/tenantB/private.pdf
+Avoid:
+  tenant A choosing key = tenants/tenantB/private.pdf
 
-Nên:
-  backend xác thực tenant, sinh random/UUID file ID,
-  lưu mapping file ID -> bucket/key trong DB.
+Prefer:
+  backend authenticates tenant, generates random/UUID file ID,
+  stores file ID -> bucket/key mapping in DB.
 ~~~
 
-Không tin đường dẫn hoặc filename do client gửi. Dấu chấm, slash, ký tự điều khiển, Unicode lạ, filename quá dài và tên file trùng có thể gây lỗi khi ứng dụng ghép key thành local filesystem path hoặc hiển thị lên UI.
+Never trust client-supplied paths or filenames. Dots, slashes, control characters, unusual Unicode, overly long filenames, and duplicate names can trigger bugs when mapped to local filesystem paths or rendered in UI.
 
-### 3.2. Quyền truy cập
+### 3.2. Access Permissions
 
-Mặc định nên dùng **private bucket** và phân quyền tối thiểu bằng RAM/policy:
+Default to **private buckets** and enforce least privilege via RAM/policies:
 
-- Backend ECS nên dùng **instance RAM role** hoặc credential ngắn hạn phù hợp.
-- Client web/mobile không nhận AccessKey Secret cố định của tổ chức.
-- Với direct upload, backend có thể cấp **STS temporary credential** có policy giới hạn hoặc **presigned URL** cho một key/method và thời gian hiệu lực.
-- Chỉ cấp quyền cần dùng: upload key được duyệt, download object thuộc người dùng, quản lý multipart trong phạm vi hợp lệ.
-- Không đưa credential, Authorization header hoặc presigned URL đầy đủ vào access log/analytics, vì chúng có thể bị dùng lại khi còn hiệu lực.
+- Backend ECS instances should use **instance RAM roles** or suitable short-lived credentials.
+- Web/mobile clients must never receive permanent organizational AccessKey Secrets.
+- For direct uploads, the backend can issue scoped **STS temporary credentials** or a **presigned URL** restricted to one key/method and expiration window.
+- Grant only necessary permissions: uploading approved keys, downloading objects belonging to the user, and managing multipart within valid scope.
+- Never write credentials, Authorization headers, or full presigned URLs to access logs/analytics, as they can be replayed while still valid.
 
-Cần đối chiếu tên action RAM cụ thể mà OSS yêu cầu cho Initiate/UploadPart/ListParts/Complete/Abort theo phiên bản tài liệu. Không lấy tên API giả định làm quyền RAM chính thức mà chưa kiểm tra bảng mapping quyền.
+Cross-check the exact RAM action names required by OSS for Initiate/UploadPart/ListParts/Complete/Abort in your documentation version. Never treat assumed API names as official RAM actions without verifying the permission mapping table.
 
-### 3.3. Kết nối và chi phí
+### 3.3. Connectivity and Cost
 
-ECS trong cùng region với bucket có thể dùng endpoint nội bộ nếu topology, quyền và dịch vụ cho phép; thiết kế phải kiểm tra cách định tuyến và phí. Truyền qua Internet hoặc giữa nhiều region có độ trễ và chi phí khác. Tải lên từ browser còn chịu ảnh hưởng ISP, mạng di động, NAT, TLS và giới hạn trình duyệt.
+ECS instances in the same Region as the bucket can use internal endpoints when topology, permissions, and product rules allow; verify routing and pricing during design. Internet or cross-region transfers have different latency and cost profiles. Browser uploads are also affected by ISPs, mobile networks, NAT, TLS, and browser limits.
 
-Cần bật TLS, timeout phù hợp, retry có giới hạn và quan sát request ID. Không cho rằng endpoint tồn tại nghĩa là mọi VPC hoặc mạng doanh nghiệp tự có đường đến endpoint đó.
+Enable TLS, configure sensible timeouts, apply bounded retries, and capture request IDs. Do not assume an endpoint's existence means every VPC or corporate network automatically has a route to it.
 
-## 4. Chọn đường dữ liệu: qua backend hay direct-to-OSS?
+## 4. Choosing the Data Path: Via Backend or Direct-to-OSS?
 
-### 4.1. Upload qua backend
+### 4.1. Upload Through the Backend
 
 ~~~mermaid
 flowchart LR
-    User["Browser / Mobile"] --> API["Backend Spring Boot"]
+    User["Browser / Mobile"] --> API["Spring Boot Backend"]
     API --> OSS["OSS private bucket"]
-    API --> DB["DB metadata"]
+    API --> DB["Metadata DB"]
 ~~~
 
-Backend nhận file rồi stream lên OSS. Phương án này tiện cho nghiệp vụ cần kiểm tra payload tại backend và giữ logic tập trung, nhưng làm backend chịu **hai chặng truyền dữ liệu**: client→backend và backend→OSS. Với file lớn, backend có thể là điểm nghẽn network, CPU, RAM và thời gian request.
+The backend receives the file and streams it to OSS. This is convenient when payload inspection must happen in the backend and logic stays centralized, yet it forces the backend to bear **two transfer hops**: client→backend and backend→OSS. For large files, the backend can bottleneck on network, CPU, RAM, and request timeouts.
 
-**Không tải toàn bộ file nhiều GiB vào heap JVM** chỉ để gọi PutObject. Stream và buffer hữu hạn; kiểm tra giới hạn upload tại reverse proxy, application server, container memory và thời gian timeout.
+**Never load multi-GiB files entirely into the JVM heap** just to call PutObject. Stream with bounded buffers; verify upload size and timeout limits across reverse proxies, app servers, and container memory.
 
-### 4.2. Direct upload bằng quyền tạm
+### 4.2. Direct Upload with Temporary Authorization
 
 ~~~mermaid
 sequenceDiagram
     participant C as Browser/Mobile
-    participant A as API xác thực
+    participant A as Auth API
     participant O as OSS
     participant D as Metadata DB
-    C->>A: Xin quyền upload, cung cấp size/type
-    A->>A: Kiểm tra user, tenant, quota và policy
-    A-->>C: STS tạm thời hoặc signed PUT URL
-    C->>O: Upload đúng key, header và quyền
-    O-->>C: Kết quả / ETag
-    C->>A: Báo phiên upload hoàn thành
-    A->>O: HeadObject / verify theo chính sách
-    A->>D: Chuyển trạng thái file thành READY
-    A-->>C: File ID cho người dùng
+    C->>A: Request upload permission with size/type
+    A->>A: Check user, tenant, quota, and policy
+    A-->>C: Temporary STS or signed PUT URL
+    C->>O: Upload exact key, headers, and auth
+    O-->>C: Result / ETag
+    C->>A: Report upload completion
+    A->>O: HeadObject / verify per policy
+    A->>D: Transition file status to READY
+    A-->>C: File ID for user
 ~~~
 
-Ở phương án này, API không phải proxy toàn bộ byte. Tuy vậy:
+Here, the API avoids proxying all payload bytes. However:
 
-- Backend phải **xác minh OSS** trước khi công nhận file, không tin status success do client gửi.
-- Backend cần cấp **key duy nhất** và scope rõ theo tenant; không cấp quyền ghi toàn bucket.
-- Cần ràng buộc kích thước, loại nội dung, thời hạn, số lần tạo upload và quota.
-- Với multipart browser, cần thiết kế quyền hoặc signed URL **cho các bước multipart**, không chỉ một signed URL PutObject đơn.
-- Bucket CORS chỉ điều khiển truy cập từ trình duyệt theo origin; **CORS không phải cơ chế xác thực**.
+- The backend must **verify with OSS** before accepting the file—never trust a client-reported success status.
+- The backend must issue **unique keys** scoped tightly per tenant; never grant write access to an entire bucket.
+- Enforce limits on size, content type, expiration, active upload count, and quotas.
+- For browser multipart uploads, design permissions or signed URLs **across all multipart steps**, not just a single PutObject signed URL.
+- Bucket CORS only governs browser origin rules; **CORS is not an authentication mechanism**.
 
-### 4.3. Download qua backend hoặc bằng signed URL
+### 4.3. Downloading via Backend or Signed URL
 
-Backend có thể trả file stream sau khi kiểm tra quyền, hoặc cấp **presigned GET URL** để client tải trực tiếp từ OSS. Signed URL có thời hạn và gắn với phương thức/điều kiện ký phù hợp; ai cầm URL hợp lệ có thể dùng nó như một bearer capability. Đừng lưu URL vào log chia sẻ, đừng trả signed URL của tenant khác, và cân nhắc header Content-Disposition cho tài liệu download.
+The backend can stream file contents after authorization, or issue a **presigned GET URL** for direct client download from OSS. Signed URLs carry expiration windows and are bound to signed methods/conditions; anyone holding a valid URL can use it as a bearer capability. Do not log URLs in shared logs, never return another tenant's signed URL, and consider `Content-Disposition` headers for downloadable documents.
 
-## 5. Upload một request: PutObject
+## 5. Single-Request Upload: PutObject
 
-**PutObject** ghi nội dung một object trong một lần truyền. Đây là cơ chế đơn giản khi kích thước file nằm trong giới hạn của API/SDK và kết nối đủ ổn định.
+**PutObject** writes an object's contents in a single request. It is straightforward when file size fits API/SDK limits and the network link is stable.
 
-### 5.1. Các bước thực hiện
+### 5.1. Execution Steps
 
-1. Xác thực người dùng và kiểm tra quyền upload.
-2. Xác định bucket/region và sinh object key do server quản lý.
-3. Kiểm tra file size, content policy, dung lượng theo quota và ghi trạng thái **PENDING** vào DB.
-4. Mở stream dữ liệu và dùng SDK gọi **PutObject**.
-5. SDK ký request bằng credential hợp lệ, xử lý timeout/retry theo cấu hình.
-6. Nếu thành công, ghi request ID, object ETag và metadata cần thiết.
-7. Xác minh kích thước/checksum theo yêu cầu, sau đó chuyển trạng thái nghiệp vụ sang **READY**.
+1. Authenticate the user and verify upload permission.
+2. Determine bucket/region and generate a server-managed object key.
+3. Validate file size, content policy, and quota; record **PENDING** state in DB.
+4. Open the data stream and invoke **PutObject** via the SDK.
+5. The SDK signs the request with valid credentials and handles configured timeouts/retries.
+6. On success, record request ID, object ETag, and necessary metadata.
+7. Verify size/checksum as required, then transition business status to **READY**.
 
 ~~~text
 function uploadSmallFile(user, stream, metadata):
@@ -171,75 +171,75 @@ function uploadSmallFile(user, stream, metadata):
     return opaqueFileId()
 ~~~
 
-Đoạn trên là **pseudocode**, không phải chữ ký method thực của một SDK cụ thể. Hệ thống production còn cần xử lý lỗi ghi DB sau khi OSS đã ghi thành công, xung đột phiên, sự khác nhau giữa ETag và checksum, điều kiện overwrite và cách phục hồi khi response bị mất.
+This is **pseudocode**, not exact method signatures of a specific SDK. Production systems must also handle DB write failures after OSS succeeds, version conflicts, ETag-vs-checksum distinctions, overwrite conditions, and recovery from lost responses.
 
-### 5.2. Gián đoạn PutObject
+### 5.2. PutObject Interruptions
 
-Nếu kết nối bị ngắt giữa một PutObject lớn, cách thường gặp là retry **cả request**. Không tự giả định một TCP connection mới tiếp tục từ byte cuối của request cũ.
+If the connection drops mid-way through a large PutObject, the typical behavior is retrying **the entire request**. Never assume a fresh TCP connection resumes from the last byte of the previous request.
 
-Ví dụ file 2 GiB mất mạng sau khi gần xong: retry PutObject có thể phải truyền lại 2 GiB. Đó là lý do nên chọn multipart cho file lớn, đường truyền có tỷ lệ lỗi cao hoặc tác vụ cần pause/resume.
+For example, if a 2 GiB file drops near completion, retrying PutObject may retransmit all 2 GiB. That is why multipart upload should be chosen for large files, lossy networks, or tasks needing pause/resume.
 
-### 5.3. Khác biệt với AppendObject
+### 5.3. Difference from AppendObject
 
-OSS có API **AppendObject** cho các trường hợp append được hỗ trợ. Nó không đồng nghĩa multipart upload và có những điều kiện riêng về kiểu object, vị trí append, khả năng cập nhật và tính tương thích với các tính năng khác. Không dùng AppendObject để thay thế resume multipart chỉ vì muốn nối dữ liệu ở cuối một object.
+OSS provides **AppendObject** for supported append use cases. It is not equivalent to multipart upload and comes with specific constraints regarding object type, append position, mutability, and feature compatibility. Never use AppendObject as a substitute for multipart resume merely to tack bytes onto an object.
 
-## 6. Download một lần: GetObject
+## 6. Single-Request Download: GetObject
 
-**GetObject** đọc object được phép truy cập. Một ứng dụng có thể stream response, ghi file ra ổ đĩa, hoặc trả signed URL để client download trực tiếp.
+**GetObject** reads an authorized object. Applications can stream the response, write to disk, or return a signed URL for direct client download.
 
-### 6.1. Download vào file tạm
+### 6.1. Downloading to a Temporary File
 
-Để tránh biến một file bị ngắt thành “file hoàn tất”:
+To avoid turning an interrupted download into a "complete file":
 
-1. Đọc HeadObject nếu cần để biết Content-Length, ETag, version/metadata.
-2. Tạo **file tạm** trong nơi có đủ dung lượng.
-3. Download/stream từng chunk, kiểm tra lỗi và timeout.
-4. Xác minh tổng số byte và checksum đáng tin cậy nếu có.
-5. Đồng bộ ghi và đổi tên file tạm sang tên đích trong cùng filesystem, khi nền tảng hỗ trợ atomic rename.
-6. Chỉ sau khi hoàn tất mới ghi trạng thái file ở ứng dụng thành **VERIFIED**.
+1. Call HeadObject if needed to inspect Content-Length, ETag, version/metadata.
+2. Create a **temporary file** where sufficient disk space exists.
+3. Stream chunks, checking errors and timeouts.
+4. Verify total byte count and a trusted checksum if available.
+5. Flush writes and rename the temporary file to the final name on the same filesystem, where the platform supports atomic renames.
+6. Only upon completion mark the application's file status as **VERIFIED**.
 
 ~~~text
-report.pdf.part     <- file tạm, không được phục vụ như file hoàn tất
-report.pdf          <- chỉ xuất hiện sau khi xác minh thành công
+report.pdf.part     <- temporary file, never served as complete
+report.pdf          <- appears only after verification succeeds
 ~~~
 
-Với file lớn, nên stream/chunk thay vì đọc toàn bộ vào memory. Nếu download trùng tên, áp dụng quy tắc overwrite và versioning có chủ đích; không ghi đè file quan trọng khi chưa xác định đúng đối tượng.
+For large files, stream/chunk rather than loading entirely into memory. When downloading to existing filenames, apply intentional overwrite and versioning rules; never overwrite important files before confirming the exact object.
 
-### 6.2. Download bằng signed URL
+### 6.2. Downloading via Signed URL
 
-Một client HTTP có thể dùng URL GET do backend đã cấp:
+An HTTP client can use a backend-issued GET URL:
 
 ~~~bash
-# Thí dụ trong sandbox; biến môi trường chứa signed URL đã được cấp phép.
-# Không bật chế độ debug ghi lộ token hoặc đặt URL vào source control.
+# Sandbox example; environment variable holds an authorized signed URL.
+# Do not enable debug flags that leak tokens or commit URLs to source control.
 curl --fail --location \
      --output report.pdf.part \
      "$SIGNED_GET_URL"
 ~~~
 
-Lệnh trên chỉ tạo file tạm theo tên chỉ định; không tự xác minh hash hoặc rename. Không dùng URL còn hiệu lực trong ví dụ đăng công khai.
+This command only writes a temporary file to the specified name; it neither verifies hashes nor renames automatically. Never publish live URLs in public examples.
 
-### 6.3. HeadObject và metadata
+### 6.3. HeadObject and Metadata
 
-HeadObject cho phép kiểm tra thuộc tính mà không cần tải body, theo quyền:
+HeadObject inspects properties without downloading the body, subject to permissions:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 | --- | --- |
-| **Content-Length** | Kích thước object, dùng xác định phạm vi download |
-| **ETag** | Validator/token có thể dùng khi kiểm tra thay đổi |
-| **Last-Modified** | Thời điểm thay đổi metadata theo dịch vụ |
-| **Version ID** | Khóa phiên bản khi bucket/versioning và API hỗ trợ |
-| **Content-Type** | Kiểu nội dung được khai báo, không thay kiểm tra payload |
-| **Content-Disposition** | Cách trình duyệt xử lý download |
-| **Checksum/CRC64 hoặc custom metadata** | Tham chiếu kiểm tra toàn vẹn theo cơ chế đã thiết kế |
+| **Content-Length** | Object size, used to plan download ranges |
+| **ETag** | Validator/token usable for change detection |
+| **Last-Modified** | Service-recorded metadata modification time |
+| **Version ID** | Version identifier when bucket versioning and API support it |
+| **Content-Type** | Declared content type; does not replace payload inspection |
+| **Content-Disposition** | How browsers handle downloads |
+| **Checksum/CRC64 or custom metadata** | Integrity reference per configured mechanism |
 
-Một HEAD thành công **không khóa** object mãi mãi. Nếu key có thể bị overwrite giữa HEAD và GET, cần conditional request, version ID hoặc object key bất biến để bảo vệ download.
+A successful HEAD **does not lock** the object forever. If a key might be overwritten between HEAD and GET, use conditional requests, version IDs, or immutable object keys to protect downloads.
 
-## 7. Download từng đoạn byte: Range GET
+## 7. Byte-Slice Downloads: Range GET
 
-**Range GET** là cơ sở để tiếp tục download sau ngắt mạng hoặc tải nhiều đoạn song song. HTTP Range yêu cầu một khoảng byte có vị trí xác định.
+**Range GET** enables resuming interrupted downloads or fetching multiple segments in parallel. HTTP Range requests a specific byte interval.
 
-Ví dụ request lý thuyết lấy **1 MiB đầu**:
+Conceptual request fetching the **first 1 MiB**:
 
 ~~~http
 GET /object-key HTTP/1.1
@@ -248,7 +248,7 @@ Range: bytes=0-1048575
 Authorization: [OSS signature generated by SDK]
 ~~~
 
-Server hỗ trợ trả **206 Partial Content** cùng phạm vi:
+Supporting servers return **206 Partial Content** with the interval:
 
 ~~~http
 HTTP/1.1 206 Partial Content
@@ -257,53 +257,53 @@ Content-Length: 1048576
 ETag: "[opaque-etag]"
 ~~~
 
-Hai khối HTTP chỉ mô tả hình dạng giao tiếp, **không phải request OSS thật có chữ ký hợp lệ**. Dùng SDK với credential/URL đã ký đúng endpoint thay vì ghép header thủ công trong production.
+Both HTTP blocks illustrate protocol shape and **are not valid signed OSS requests**. Use an SDK with proper credentials/signed URLs for your endpoint rather than hand-crafting headers in production.
 
-### 7.1. Công thức chia range
+### 7.1. Range Partitioning Formula
 
-Với object size **S**, chunk size **C**, segment i bắt đầu từ 0:
+Given object size **S**, chunk size **C**, and 0-based segment index *i*:
 
 \[
 start_i=iC,\qquad end_i=\min((i+1)C-1,S-1)
 \]
 
-Tổng segment:
+Total segments:
 
 \[
 N=\left\lceil\frac{S}{C}\right\rceil
 \]
 
-Ví dụ object **8 MiB**, chunk **1 MiB**:
+Example for an **8 MiB** object with **1 MiB** chunks:
 
-| Segment | Byte bắt đầu | Byte kết thúc, bao gồm | Độ dài |
+| Segment | Start Byte | End Byte (inclusive) | Length |
 | --- | ---: | ---: | ---: |
-| 0 | 0 | 1.048.575 | 1 MiB |
-| 1 | 1.048.576 | 2.097.151 | 1 MiB |
-| 2 | 2.097.152 | 3.145.727 | 1 MiB |
-| 7 | 7.340.032 | 8.388.607 | 1 MiB |
+| 0 | 0 | 1,048,575 | 1 MiB |
+| 1 | 1,048,576 | 2,097,151 | 1 MiB |
+| 2 | 2,097,152 | 3,145,727 | 1 MiB |
+| 7 | 7,340,032 | 8,388,607 | 1 MiB |
 
-Nếu start ≥ S thì đoạn đó không tồn tại. Với tệp lớn, dùng integer 64-bit hoặc kiểu đủ rộng để tránh tràn số khi tính offset.
+If start ≥ S, that segment does not exist. For large files, use 64-bit integers or wide types to avoid offset overflow.
 
-### 7.2. Không append mù quáng response
+### 7.2. Never Blindly Append Responses
 
-Client phải kiểm tra:
+Clients must verify:
 
-- Response có đúng **206** cho partial range mong đợi không.
-- **Content-Range** có đúng byte start/end/total không.
-- Số byte nhận có bằng độ dài range không.
-- **ETag/version** có nhất quán với object ban đầu không.
-- Chunk đã ghi đúng offset chưa.
-- Tổng file cuối có size/checksum phù hợp không.
+- Response status is **206** for the expected partial range.
+- **Content-Range** matches exact start/end/total bytes.
+- Bytes received equal the requested range length.
+- **ETag/version** stays consistent with the initial object.
+- Chunks are written at exact offsets.
+- Final assembled file passes size/checksum checks.
 
-**Nếu server trả 200 OK** thay cho range đã yêu cầu, có thể body chứa **toàn bộ object**. Không append body đó vào những byte đã tải trước vì sẽ làm hỏng file. Cần dừng để xác minh và quyết định tải lại.
+**If the server returns 200 OK** instead of the requested range, the body likely contains the **entire object**. Never append that body onto previously downloaded bytes, or you will corrupt the file. Stop, inspect, and restart cleanly.
 
-## 8. Multipart upload giải quyết vấn đề gì?
+## 8. What Problem Does Multipart Upload Solve?
 
-**Multipart upload** chia file thành nhiều part, cho phép gửi độc lập, có thể song song, sau đó yêu cầu OSS ghép chúng thành **một object cuối**.
+**Multipart upload** splits a file into parts, uploads them independently (and optionally in parallel), and asks OSS to assemble them into **one final object**.
 
 ~~~mermaid
 flowchart LR
-    F["Local file lớn"] --> SPLIT["Chia part và lập kế hoạch"]
+    F["Large local file"] --> SPLIT["Split parts & plan"]
     SPLIT --> P1["Part 1"]
     SPLIT --> P2["Part 2"]
     SPLIT --> P3["Part 3"]
@@ -311,52 +311,52 @@ flowchart LR
     P2 --> OSS
     P3 --> OSS
     OSS --> COMPLETE["CompleteMultipartUpload"]
-    COMPLETE --> OBJ["Một object hoàn chỉnh"]
+    COMPLETE --> OBJ["Single complete object"]
 ~~~
 
-**Lợi ích:**
+**Benefits:**
 
-- Nếu part 7 lỗi, chỉ thử lại part 7 thay vì truyền lại toàn file.
-- Upload song song có thể cải thiện throughput khi đường truyền cho phép.
-- Có thể lưu **upload ID + part ETag/checkpoint** để tiếp tục sau restart.
-- Có khả năng truyền object vượt giới hạn của single PUT theo quy định OSS.
+- If part 7 fails, retry only part 7 instead of re-uploading the whole file.
+- Parallel part uploads can raise throughput when bandwidth permits.
+- Saving **upload ID + part ETags/checkpoints** enables resuming across restarts.
+- Can transfer objects larger than single-PUT limits under OSS rules.
 
-**Đánh đổi:**
+**Trade-offs:**
 
-- Phải quản lý uploadId, part number, ETag, retry và completion.
-- Nhiều request hơn, checkpoint và trạng thái phức tạp.
-- Các part bỏ dở chiếm tài nguyên và có thể phát sinh chi phí.
-- Nếu file nguồn đổi khi đang upload, các part cũ và mới có thể bị trộn.
-- Concurrency cao không bảo đảm nhanh hơn khi client/OSS/network bị nghẽn.
+- Must manage uploadId, part numbers, ETags, retries, and completion.
+- More API requests, state tracking, and checkpoint complexity.
+- Abandoned parts consume storage and can incur charges.
+- If the source file changes mid-upload, old and new parts can mix.
+- Higher concurrency does not guarantee faster transfers when client, OSS, or network saturates.
 
-### 8.1. Multipart khác tự lưu nhiều object
+### 8.1. Multipart Differs from Storing Multiple Separate Objects
 
 ~~~text
-Multipart do OSS quản lý:
-  một bucket + key + uploadId
+OSS-managed multipart:
+  one bucket + key + uploadId
   part 1 + part 2 + part 3
   CompleteMultipartUpload
-  => một object tên reports/big.zip
+  => single object named reports/big.zip
 
-Tự chia file thành nhiều object:
+Manually splitting into separate objects:
   reports/big.zip.part1
   reports/big.zip.part2
   reports/big.zip.part3
-  => ba object riêng; ứng dụng phải lưu manifest và tự ghép
+  => three separate objects; app must track manifest and reassemble
 ~~~
 
-Hai thiết kế không thay thế nhau. Trong multipart, OSS tạo một object có key đã chọn khi completion thành công.
+These two designs are not interchangeable. In multipart upload, OSS produces one unified object under the chosen key when completion succeeds.
 
-## 9. API và vòng đời của multipart upload
+## 9. Multipart Upload APIs and Lifecycle
 
-Các thao tác cốt lõi:
+Core operations:
 
-1. **InitiateMultipartUpload:** bắt đầu upload với bucket/key; nhận **uploadId**.
-2. **UploadPart:** gửi phần dữ liệu có **partNumber** và uploadId; nhận **ETag** của part.
-3. **ListParts:** hỏi những part đã lưu trên server, hữu ích khi resume.
-4. **CompleteMultipartUpload:** gửi danh sách partNumber/ETag đã xác nhận, theo đúng thứ tự và yêu cầu của OSS.
-5. **AbortMultipartUpload:** hủy phiên dở, yêu cầu xóa các part của phiên đó.
-6. **ListMultipartUploads:** xem các phiên dở theo quyền và khả năng API.
+1. **InitiateMultipartUpload:** starts an upload for bucket/key; returns **uploadId**.
+2. **UploadPart:** sends a data slice tagged with **partNumber** and uploadId; returns the part's **ETag**.
+3. **ListParts:** queries parts already received by the server, helpful for resuming.
+4. **CompleteMultipartUpload:** submits the list of confirmed partNumbers/ETags in ascending order per OSS rules.
+5. **AbortMultipartUpload:** cancels an incomplete session and tells OSS to discard its parts.
+6. **ListMultipartUploads:** inspects in-progress sessions per permissions and API capabilities.
 
 ~~~mermaid
 sequenceDiagram
@@ -364,7 +364,7 @@ sequenceDiagram
     participant O as OSS
     C->>O: InitiateMultipartUpload(bucket,key)
     O-->>C: uploadId
-    par Upload song song
+    par Parallel upload
       C->>O: UploadPart(1,uploadId,bytes1)
       O-->>C: ETag1
     and
@@ -375,162 +375,162 @@ sequenceDiagram
       O-->>C: ETag3
     end
     C->>O: CompleteMultipartUpload([1,e1],[2,e2],[3,e3])
-    O-->>C: Object hoàn tất
+    O-->>C: Completed object
 ~~~
 
-| Định danh | Dùng để làm gì? |
+| Identifier | Purpose |
 | --- | --- |
-| Bucket | Kho chứa object |
-| Object key | Tên object cuối sẽ được tạo |
-| uploadId | Định danh phiên multipart, khác object key |
-| partNumber | Số thứ tự logic của part |
-| Part ETag | Token trả về khi upload part thành công |
-| Local checksum/fingerprint | Bảo đảm part thuộc đúng phiên bản file nguồn |
-| Object version/ETag | Thông tin của object sau hoàn tất |
+| Bucket | Target object store |
+| Object key | Name of the final object to create |
+| uploadId | Multipart session ID, distinct from object key |
+| partNumber | Logical sequence index of a part |
+| Part ETag | Token returned when a part upload succeeds |
+| Local checksum/fingerprint | Ensures parts come from the exact same source version |
+| Object version/ETag | Metadata of the completed object |
 
-### 9.1. Part có thể gửi không theo thứ tự
+### 9.1. Parts May Arrive Out of Order
 
-Các worker có thể hoàn tất part 3 trước part 1. Nhưng danh sách cung cấp lúc **CompleteMultipartUpload** cần theo **partNumber tăng dần**, kèm đúng ETag:
+Workers may finish part 3 before part 1. However, the list submitted to **CompleteMultipartUpload** must be sorted by **ascending partNumber** with matching ETags:
 
 ~~~text
-Thứ tự part trả lời:   3, 1, 2
-Complete request:      (1,etag1), (2,etag2), (3,etag3)
+Completion arrival order:  3, 1, 2
+Complete request:          (1,etag1), (2,etag2), (3,etag3)
 ~~~
 
-Khi upload lại một part cùng partNumber trong cùng phiên, part được lưu sau có thể thay thế part trước đó theo semantics OSS. Cần lưu ETag cuối cùng đúng với bytes sẽ ghép.
+When re-uploading the same partNumber within a session, the later upload replaces the earlier part per OSS semantics. Persist the latest ETag matching the exact bytes to be assembled.
 
-### 9.2. Phân biệt Complete và Abort
+### 9.2. Distinguish Complete from Abort
 
-- **Complete** tạo object cuối từ các part hợp lệ.
-- **Abort** hủy một phiên multipart chưa hoàn tất và giải phóng part theo cơ chế OSS.
-- **DeleteObject** xóa/đánh dấu xóa object đã tạo, không thay thế Abort.
-- Khi một phiên Complete bị timeout, object cuối **có thể đã được tạo** dù client chưa nhận response. Phải kiểm tra object cuối và trạng thái phiên thay vì tự động Abort một cách mù quáng.
+- **Complete** finalizes the object from valid parts.
+- **Abort** terminates an unfinished multipart session and frees its parts per OSS mechanics.
+- **DeleteObject** removes/marks an already finalized object; it does not replace Abort.
+- If a Complete request times out, the final object **may already exist** even if the client missed the response. Inspect the target object and session state instead of blindly calling Abort.
 
-Các part đang gửi đồng thời khi Abort có thể tạo race; ứng dụng nên ngừng worker, xử lý những request đang bay và xác minh trạng thái theo API.
+Parts still in flight during an Abort can race; stop workers, drain in-flight requests, and verify session state via API.
 
-## 10. Chọn part size và concurrency
+## 10. Choosing Part Size and Concurrency
 
-Multipart có giới hạn về **số part**, **kích thước part nhỏ nhất/lớn nhất**, và **kích thước object cuối** theo OSS. Cần xem tài liệu hiện hành/SDK vì cấu hình không hợp lệ có thể làm Complete thất bại.
+Multipart enforces limits on **part count**, **minimum/maximum part size**, and **final object size** in OSS. Consult current documentation/SDKs because invalid parameters cause Complete to fail.
 
-### 10.1. Tính số part
+### 10.1. Calculating Part Count
 
-File **8 GiB**, mỗi part **16 MiB**:
+An **8 GiB** file with **16 MiB** parts:
 
 \[
 S=8\times1024=8192\ \text{MiB},\quad N=\left\lceil\frac{8192}{16}\right\rceil=512
 \]
 
-Nếu chọn part **64 MiB**:
+If **64 MiB** parts are chosen:
 
 \[
 N=\left\lceil\frac{8192}{64}\right\rceil=128
 \]
 
-Part lớn hơn làm giảm request count và checkpoint overhead nhưng khi part gần xong thất bại, lượng dữ liệu retry lớn hơn. Part cuối có thể nhỏ hơn các part khác theo quy tắc API được hỗ trợ; xác minh mức tối thiểu áp dụng cho part không cuối.
+Larger parts cut request counts and checkpoint overhead, but a failure near the end of a part forces more bytes to be retried. The last part may be smaller than the others per supported API rules; verify the minimum size required for non-final parts.
 
-### 10.2. Concurrency không phải càng cao càng tốt
+### 10.2. Higher Concurrency Is Not Always Better
 
-| Concurrency | Tác động có thể có | Đánh đổi |
+| Concurrency | Possible Effect | Trade-off |
 | --- | --- | --- |
-| 1 | Đơn giản, dễ debug | Không tận dụng được nhiều TCP connection ở đường RTT cao |
-| 2–4 | Điểm khởi đầu thử nghiệm thường hợp lý | Tăng connection và buffer |
-| 8–16 | Có thể tăng throughput với file lớn | Dễ chạm network/CPU, rate limit hoặc memory |
-| Rất lớn | Không mặc nhiên hiệu quả | Tăng timeout, contention, request và chi phí |
+| 1 | Simple, easy to debug | Underutilizes TCP pipes on high-RTT links |
+| 2–4 | Reasonable starting point for testing | Extra connections and buffers |
+| 8–16 | Can boost throughput on huge files | Can hit network/CPU caps, rate limits, or memory limits |
+| Very high | Not inherently faster | Increases timeouts, contention, requests, and cost |
 
-Một client upload 10 GiB, throughput đo được 40 MiB/s, có thời gian payload lý tưởng:
+Uploading 10 GiB at a sustained 40 MiB/s yields an ideal payload transfer time of:
 
 \[
-T_{\text{ideal}}=\frac{10\times1024}{40}=256\ \text{giây}
+T_{\text{ideal}}=\frac{10\times1024}{40}=256\ \text{seconds}
 \]
 
-Đây là số lý thuyết, chưa tính initiate, completion, TLS, RTT, retry, checksum, giới hạn OSS và phía client.
+This is theoretical, excluding initiation, completion, TLS, RTT, retries, checksums, OSS throttling, and client overhead.
 
-### 10.3. Buffer và memory
+### 10.3. Buffers and Memory
 
-Nếu mỗi worker buffer một part 64 MiB và có 8 worker, chỉ riêng buffer payload đã có thể chiếm khoảng **512 MiB**, chưa tính SDK, TLS, hệ điều hành và ứng dụng. Một SDK hỗ trợ streaming per-part có thể giảm nhu cầu buffer; phải đo memory thật.
+If each worker buffers a 64 MiB part across 8 workers, payload buffers alone consume roughly **512 MiB**, excluding SDK, TLS, OS, and application overhead. SDKs that stream per-part reduce buffer footprint; measure real memory usage.
 
-Đặc biệt trong Spring Boot hoặc container có memory limit thấp, không nên thiết kế multipart theo kiểu đọc toàn bộ file + toàn bộ các part vào heap.
+Especially in Spring Boot or memory-constrained containers, never design multipart uploads that pull the entire file and all parts onto the heap.
 
-## 11. Toàn vẹn dữ liệu: ETag không phải checksum vạn năng
+## 11. Data Integrity: ETag Is Not a Universal Checksum
 
-### 11.1. ETag cho part và ETag cho object
+### 11.1. Part ETag vs. Object ETag
 
-**ETag của part** là token OSS trả khi UploadPart thành công; token đó được gửi lại trong Complete. **ETag object cuối** không nên mặc định là **MD5 của toàn bộ file**, nhất là multipart hoặc khi có cơ chế mã hóa/khác biệt SDK.
+A **part ETag** is the token OSS returns when UploadPart succeeds; you submit it during Complete. The **final object ETag** must not be assumed to equal the **MD5 of the whole file**, especially for multipart uploads, encrypted objects, or across SDK variations.
 
-Phân biệt:
+Distinguish:
 
-- **Content-Length:** kích thước object/part.
-- **Content-MD5:** giá trị kiểm tra nội dung tại API hỗ trợ.
-- **CRC64/SDK checksum:** một cơ chế toàn vẹn theo API OSS và SDK hỗ trợ.
-- **ETag:** định danh/validator phù hợp với ngữ nghĩa dịch vụ, không thay cho SHA-256 end-to-end trong mọi trường hợp.
-- **SHA-256 ứng dụng:** có thể do producer và hệ thống tin cậy tính riêng để so nội dung nguyên vẹn.
-- **Version ID:** giúp chọn đúng phiên bản object nếu versioning bật và được dùng nhất quán.
+- **Content-Length:** byte size of an object or part.
+- **Content-MD5:** request-level integrity check supported on specific APIs.
+- **CRC64/SDK checksum:** integrity verification supported by OSS APIs and SDKs.
+- **ETag:** service-defined identifier/validator, not a substitute for end-to-end SHA-256 in every scenario.
+- **Application SHA-256:** computed independently by producers and trusted verifiers to confirm bit-exact content.
+- **Version ID:** pins a specific object version when versioning is enabled and used consistently.
 
-### 11.2. Quy trình xác minh chặt chẽ
+### 11.2. Rigorous Verification Workflow
 
-1. Xác định độ dài và **fingerprint** của file nguồn trước upload; nếu cần bảo mật/toàn vẹn cao, tính SHA-256.
-2. Đảm bảo mọi part được đọc từ đúng phiên bản nguồn đó.
-3. Kiểm tra kết quả UploadPart và lưu ETag part.
-4. Sau Complete, HEAD object để xác minh size, metadata/version.
-5. Nếu cần đảm bảo **bit-for-bit**, dùng checksum tin cậy: tính lại khi download hoặc xác minh bằng cơ chế checksum mà OSS/SDK thực sự cung cấp.
-6. Chỉ công bố file cho người dùng hoặc downstream khi trạng thái nghiệp vụ chuyển thành **VERIFIED**.
+1. Record source length and **fingerprint** before upload; compute SHA-256 when high assurance is needed.
+2. Ensure every part is read from that exact source version.
+3. Verify each UploadPart response and persist its part ETag.
+4. After Complete, HEAD the object to confirm size, metadata/version.
+5. For **bit-for-bit** assurance, use a reliable checksum: recompute on download or verify using OSS/SDK checksum mechanisms actually supported.
+6. Expose the file to users or downstream systems only once business state reaches **VERIFIED**.
 
-Custom metadata do client tự gửi (ví dụ x-oss-meta-sha256) **không tự chứng minh payload đúng** nếu bên tin cậy chưa xác minh. Một đối tượng độc hại có thể ghi metadata sai cùng nội dung sai.
+Client-supplied custom metadata (e.g., `x-oss-meta-sha256`) **does not prove payload integrity** unless verified by a trusted party. A malicious uploader can attach a forged hash alongside bad bytes.
 
-### 11.3. Overwrite và versioning
+### 11.3. Overwrites and Versioning
 
-Nếu user A và B cùng upload vào một key, object vừa hoàn tất có thể bị thay thế bởi lần ghi sau. Phương án bền vững:
+If users A and B upload to the same key, the newly completed object can be overwritten by the second write. Resilient practices:
 
-- Mỗi phiên/file có **key bất biến** hoặc ID do server sinh.
-- Bật **versioning** nếu cần lưu nhiều bản và đủ điều kiện sản phẩm.
-- Dùng conditional operations nếu SDK/API hỗ trợ và quy tắc nghiệp vụ yêu cầu.
-- Metadata DB có state machine và ràng buộc uniqueness cho file ID.
-- Chỉ cho phép backend/tenant được ủy quyền truy cập đúng prefix.
+- Assign an **immutable key** or server-generated ID per session/file.
+- Enable **versioning** when retaining multiple revisions fits product requirements.
+- Use conditional operations if supported by SDK/API and business rules.
+- Enforce state machines and uniqueness constraints for file IDs in the metadata DB.
+- Restrict prefix access strictly to authorized backends/tenants.
 
-Không coi tên file gốc mà người dùng nhập là danh tính duy nhất của nội dung.
+Never treat a user-supplied original filename as a unique content identifier.
 
-## 12. Resumable upload: lưu checkpoint và tiếp tục
+## 12. Resumable Upload: Checkpointing and Continuing
 
-**Resumable upload** dựa trên cơ chế multipart và **trạng thái bền vững**: nếu một số part đã thành công trước khi mạng mất, client có thể tải tiếp những part còn thiếu thay vì làm lại toàn file.
+**Resumable upload** builds on multipart upload and **durable state**: if some parts succeed before a drop, the client uploads only missing parts instead of restarting from scratch.
 
-### 12.1. Cần lưu checkpoint gì?
+### 12.1. What Should a Checkpoint Store?
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| Bucket, region, endpoint | Tránh resume sang nhầm nơi |
-| Object key | Xác định đúng đích |
-| uploadId | Chỉ đúng phiên multipart chưa hoàn tất |
-| Total file size | Phát hiện nguồn đổi độ dài |
-| Part size và mapping offset | Tính part number, range và kế hoạch |
-| Completed partNumber → ETag | Biết part nào OSS đã nhận |
-| Local fingerprint | Xác định file nguồn có còn cùng nội dung không |
-| State, timestamps, owner | Kiểm soát resume, TTL và phân quyền |
-| Business file ID | Liên kết tiến trình OSS với trạng thái nghiệp vụ |
+| Bucket, region, endpoint | Prevent resuming against the wrong target |
+| Object key | Pin exact destination |
+| uploadId | Identify the incomplete multipart session |
+| Total file size | Detect source length changes |
+| Part size and offset mapping | Compute part numbers, ranges, and upload plan |
+| Completed partNumber → ETag | Know which parts OSS already persisted |
+| Local fingerprint | Detect if the source file changed |
+| State, timestamps, owner | Govern resume validity, TTL, and authorization |
+| Business file ID | Tie OSS progress to application workflow state |
 
-**Không lưu AccessKey Secret hoặc URL ký trước còn hiệu lực dài hạn trong checkpoint.** Bản ghi uploadId/checkpoint cũng cần được bảo vệ vì có thể bị lạm dụng nếu kết hợp với credential có quyền.
+**Never store AccessKey Secrets or long-lived presigned URLs inside checkpoints.** Protect checkpoint/uploadId records as well, since they could be abused alongside valid credentials.
 
-### 12.2. State machine gợi ý
+### 12.2. Suggested State Machine
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> NEW
     NEW --> INITIATED: Initiate
-    INITIATED --> UPLOADING: Gửi part
-    UPLOADING --> PAUSED: Mạng hoặc process lỗi
+    INITIATED --> UPLOADING: Send parts
+    UPLOADING --> PAUSED: Network or process error
     PAUSED --> RECONCILING: Load checkpoint + ListParts
-    RECONCILING --> UPLOADING: Gửi part còn thiếu
-    UPLOADING --> COMPLETING: Tất cả part hợp lệ
+    RECONCILING --> UPLOADING: Send missing parts
+    UPLOADING --> COMPLETING: All parts valid
     COMPLETING --> COMPLETE: Complete + verify
-    INITIATED --> ABORTED: Hủy
-    UPLOADING --> ABORTED: Stop workers và Abort
+    INITIATED --> ABORTED: Cancel
+    UPLOADING --> ABORTED: Stop workers & Abort
     PAUSED --> ABORTED: Abort
     COMPLETE --> [*]
     ABORTED --> [*]
 ~~~
 
-Đây là trạng thái do **ứng dụng thiết kế**, không phải enum chính thức của OSS. Trạng thái COMPLETING đặc biệt quan trọng: request Complete có thể thành công ở server nhưng response bị mất ở client.
+These are **application-defined states**, not official OSS enums. The `COMPLETING` state is critical: a Complete request may succeed on the server while the client loses the response.
 
-### 12.3. Thuật toán khôi phục ở mức logic
+### 12.3. Logical Resume Algorithm
 
 ~~~text
 function resumeUpload(localFile, checkpoint, authorizedUser):
@@ -558,79 +558,79 @@ function resumeUpload(localFile, checkpoint, authorizedUser):
     setBusinessStatus("READY")
 ~~~
 
-Đây là pseudocode; cách gọi thật phụ thuộc SDK. Không coi partNumber tồn tại trong ListParts là đủ chứng minh part đó thuộc **file nguồn hiện tại**. Cần so độ dài, fingerprint và dữ liệu/validator liên quan; nếu file nguồn đổi, phải hủy hoặc tạo phiên mới theo chính sách.
+This is pseudocode; real calls depend on your SDK. Never treat a `partNumber` appearing in ListParts as sufficient proof that it belongs to the **current source file**. Verify length, fingerprint, and related validators; if the source changed, abort or start a fresh session per policy.
 
-### 12.4. Nếu checkpoint và OSS không khớp?
+### 12.4. What If Checkpoint and OSS Disagree?
 
-Có thể:
+Scenarios include:
 
-- OSS nhận thành công part, nhưng client crash **trước khi ghi ETag**.
-- Checkpoint ghi part hoàn tất, nhưng bị sửa, hỏng hoặc chưa đồng bộ bền vững.
-- UploadId đã được Abort hoặc quá hạn.
-- Một worker khác đã upload lại cùng partNumber.
-- Complete thành công nhưng client nhận timeout và vẫn tưởng đang ở trạng thái UPLOADING.
+- OSS persisted a part, yet the client crashed **before saving its ETag**.
+- A checkpoint marked a part done, yet got corrupted or wasn't durably flushed.
+- The `uploadId` was aborted or expired.
+- Another worker re-uploaded the same `partNumber`.
+- Complete succeeded while the client timed out and still thinks it is UPLOADING.
 
-Cách xử lý an toàn là **reconcile**: kiểm tra ListParts, metadata file nguồn, uploadId và object hoàn tất trước khi quyết định làm gì tiếp. Nếu thiếu thông tin để chứng minh tính nhất quán, ưu tiên khởi tạo phiên mới và dọn phiên cũ theo quyền, không ghép dữ liệu mơ hồ.
+The safe response is **reconcile**: inspect ListParts, source metadata, `uploadId`, and the final object before deciding next steps. If consistency cannot be proven, start a fresh session and clean up the old one per permissions rather than assembling ambiguous data.
 
-### 12.5. Khôi phục trong môi trường container/serverless
+### 12.5. Resuming in Container/Serverless Environments
 
-Checkpoint lưu trên local disk của ECS có thể sống qua restart ứng dụng nhưng không mặc nhiên qua việc ECS bị thay. Với ACK pod hoặc serverless function, local filesystem thường không được bảo đảm bền vững qua phiên.
+Checkpoints written to an ECS local disk survive an app restart but not instance replacement. In ACK pods or serverless functions, local filesystems are generally not durable across invocations.
 
-Cần thiết kế:
+Design for:
 
-- Upload session record trong DB/Redis có durability thích hợp hoặc storage bền vững.
-- Client giữ một opaque upload session ID do backend cấp, không tự cấp quyền từ uploadId.
-- ListParts để kiểm tra server-side truth khi cần.
-- Lease/lock/idempotency để hai worker không cùng Complete hoặc ghi nhầm part.
-- Cleanup TTL và Abort cho upload không hoạt động lâu.
-- Khả năng cấp lại STS/signed URL khi credential hết hạn mà **không làm mất uploadId** còn hợp lệ.
+- Upload session records in durable DB/Redis or persistent storage.
+- Clients holding an opaque backend-issued upload session ID rather than deriving permissions from `uploadId`.
+- ListParts checks for server-side truth when reconciling.
+- Leases/locks/idempotency so two workers never Complete concurrently or clobber parts.
+- Cleanup TTLs and Abort for stale uploads.
+- Refreshing STS/signed URLs upon credential expiration **without losing the active `uploadId`**.
 
-## 13. Resumable download: tiếp tục tải về mà không trộn phiên bản
+## 13. Resumable Download: Resuming Without Mixing Versions
 
-Khác với multipart upload (ghép các part được ghi lên OSS), **resumable download** có thể dùng **Range GET** để chỉ tải những byte còn thiếu từ một object đã hoàn chỉnh.
+Unlike multipart uploads (which assemble uploaded parts on OSS), **resumable download** can use **Range GET** to fetch only missing bytes of a completed object.
 
-### 13.1. Ví dụ client đã tải 600 MiB của file 1 GiB
+### 13.1. Example: Client Downloaded 600 MiB of a 1 GiB File
 
-Giả sử:
+Suppose:
 
 ~~~text
 Remote object size: 1,073,741,824 bytes (1 GiB)
 Local temp size:      629,145,600 bytes (600 MiB)
 
-Đoạn cần tiếp tục:
+Remaining range needed:
 Range: bytes=629145600-1073741823
 Expected remaining: 444,596,224 bytes (424 MiB)
 ~~~
 
-Không append tự động nếu local file chưa được xác minh, chẳng hạn file tạm bị hỏng giữa chừng hoặc là dữ liệu của lần tải trước.
+Never auto-append if the local file hasn't been validated—for instance, if the temp file got truncated/corrupted or belongs to an earlier download.
 
-### 13.2. Kiểm tra tính ổn định object trước khi resume
+### 13.2. Verifying Object Stability Before Resuming
 
-Một kế hoạch an toàn:
+A safe plan:
 
-1. Lúc bắt đầu, đọc metadata từ HeadObject: size, ETag, Last-Modified, version ID nếu dùng.
-2. Ghi checkpoint chứa bucket, key, object identity/version, size, đường dẫn tệp tạm và danh sách chunk đã hoàn thành.
-3. Khi resume, HEAD lại hoặc sử dụng version ID/conditional read để xác nhận đang tải **cùng nội dung logic**.
-4. Nếu object đã thay đổi, dừng resume hoặc tạo file tạm mới; không nối byte của hai phiên bản.
-5. Gửi GET với Range từ byte còn thiếu, có điều kiện ETag/If-Match hoặc versioning khi SDK/API hỗ trợ.
-6. Xác nhận HTTP **206**, Content-Range, total size, byte count.
-7. Ghi đúng offset; cập nhật checkpoint sau khi dữ liệu đã được ghi bền vững theo yêu cầu.
-8. Khi đủ byte, kiểm tra checksum và đổi tên file tạm sang tên cuối.
+1. At start, fetch metadata via HeadObject: size, ETag, Last-Modified, version ID if used.
+2. Save a checkpoint holding bucket, key, object identity/version, size, temp file path, and completed chunks.
+3. On resume, re-HEAD or use version ID/conditional reads to confirm you are still reading the **same logical content**.
+4. If the object changed, abort resuming or start a new temp file; never splice bytes from two versions.
+5. Issue Range GETs for missing bytes with `ETag`/`If-Match` or versioning conditions where SDK/API supports them.
+6. Confirm HTTP **206**, Content-Range, total size, and byte count.
+7. Write at exact offsets; persist checkpoint updates after durable writes as required.
+8. Once all bytes arrive, verify checksum and rename temp file to target path.
 
-**Điểm khó TOCTOU (time-of-check/time-of-use):** object có thể thay đổi giữa HEAD và GET. Dùng object key bất biến hoặc tải theo version ID cụ thể là cách hạn chế rủi ro. Nếu API/SDK hỗ trợ conditional GET, dùng đúng cơ chế đó để server từ chối khi validator không phù hợp.
+**TOCTOU pitfall (time-of-check/time-of-use):** an object can change between HEAD and GET. Using immutable keys or fetching a pinned version ID mitigates this. Where conditional GET is supported by API/SDK, rely on it so the server rejects mismatched validators.
 
-### 13.3. Download song song theo Range
+### 13.3. Parallel Range Downloads
 
-Các chunk khác nhau có thể được tải đồng thời, nhưng **không để hai worker ghi đè chồng lên một offset**. Một triển khai có thể:
+Different chunks can download concurrently, provided **two workers never overwrite overlapping offsets**. An implementation can:
 
-- Phân hoạch các đoạn [start, end] không chồng lấp.
-- Mỗi worker tải một đoạn và xác minh Content-Range.
-- Dùng file tạm preallocated và cơ chế ghi theo offset (chẳng hạn random-access file hoặc pwrite tương đương).
-- Ghi checkpoint/bitmap những chunk đã hoàn tất.
-- Chỉ công bố file cuối khi toàn bộ chunk hợp lệ và checksum đạt.
+- Partition non-overlapping `[start, end]` intervals.
+- Have each worker fetch one range and validate Content-Range.
+- Use a preallocated temp file with offset writes (e.g., random-access file or `pwrite` equivalent).
+- Maintain a checkpoint/bitmap of completed chunks.
+- Publish the final file only when all chunks pass and the whole-file checksum matches.
 
 ~~~text
-Object 8 MiB, chunk 1 MiB:
+8 MiB object, 1 MiB chunks:
 
 Worker 1: bytes 0-1048575        -> file.tmp offset 0
 Worker 2: bytes 1048576-2097151  -> file.tmp offset 1048576
@@ -638,11 +638,11 @@ Worker 3: bytes 2097152-3145727  -> file.tmp offset 2097152
 ...
 Worker 8: bytes 7340032-8388607  -> file.tmp offset 7340032
 
-Một chunk lỗi -> retry riêng chunk đó.
-Không ghi report.pdf cho tới khi mọi chunk đã VERIFIED.
+One chunk fails -> retry that chunk alone.
+Never write report.pdf until every chunk is VERIFIED.
 ~~~
 
-### 13.4. Pseudocode download có resume
+### 13.4. Resumable Download Pseudocode
 
 ~~~text
 function resumeDownload(bucket, key, localTemp, checkpoint):
@@ -669,52 +669,52 @@ function resumeDownload(bucket, key, localTemp, checkpoint):
     markDownloadVerified()
 ~~~
 
-Pseudocode không thể chạy trực tiếp. Một SDK có chức năng resumable download thường đã triển khai các bước range/checkpoint cơ bản; nên ưu tiên API của SDK ổn định thay vì tự xây download manager khi không có yêu cầu đặc biệt.
+Pseudocode is not directly runnable. Official SDKs with resumable download helpers typically already handle basic range/checkpoint logic; prefer stable SDK APIs over building custom download managers unless special requirements dictate otherwise.
 
-### 13.5. Trường hợp Range không thể được đáp ứng
+### 13.5. When Ranges Cannot Be Satisfied
 
-Một HTTP server có thể trả lỗi phạm vi không hợp lệ (thường là **416 Range Not Satisfiable**), hoặc trả 200 thay cho partial content theo trường hợp cụ thể. Với object storage khác storage class hoặc trạng thái chưa restore, việc đọc cũng có điều kiện riêng.
+An HTTP server may return an invalid-range error (typically **416 Range Not Satisfiable**), or return 200 instead of partial content in edge cases. Cold storage classes or unrestored states also impose reading preconditions.
 
-Ứng dụng phải xử lý có chủ đích:
-- Kiểm tra lại size và version.
-- Nếu local size bằng remote size, **vẫn phải verify**, không tự kết luận file hoàn chỉnh.
-- Nếu local size lớn hơn remote size, bỏ checkpoint cũ hoặc xử lý phục hồi.
-- Nếu object ở archive tier cần restore, thực hiện luồng restore trước khi download theo chính sách dịch vụ.
-- Không tiếp tục blindly append khi server từ chối Range hoặc trả body toàn object.
+Applications must handle these intentionally:
+- Re-check size and version.
+- If local size equals remote size, **still verify**—do not assume the file is valid.
+- If local size exceeds remote size, discard the stale checkpoint or run recovery.
+- If an object is in an archive tier requiring restore, complete the restore workflow per service policy before downloading.
+- Never blindly append when the server rejects Range or returns the full body.
 
-## 14. Dùng OSS SDK hay tự thực hiện multipart?
+## 14. Use the OSS SDK or Build a Custom Multipart Orchestrator?
 
-SDK chính thức cho những ngôn ngữ được hỗ trợ thường cung cấp các thao tác upload/download, multipart và một số cơ chế **resumable transfer**. Tên helper và cấu hình như multipart threshold, part size, checkpoint store hoặc số worker thay đổi theo phiên bản SDK.
+Official SDKs for supported languages provide upload/download, multipart, and **resumable transfer** helpers. Exact helper names and settings such as multipart threshold, part size, checkpoint store, or worker count vary by SDK version.
 
-### 14.1. Khi nên dùng SDK resumable transfer
+### 14.1. When to Use SDK Resumable Transfer
 
-Ưu tiên SDK khi:
-- Muốn tránh tự triển khai logic signature, retry, chia part, ETag và checkpoint.
-- Backend hoặc client được SDK hỗ trợ.
-- Checkpoint cục bộ đủ cho yêu cầu, hoặc SDK cho phép tích hợp checkpoint store thích hợp.
-- Tính năng đã được test với loại file, endpoint, credential và platform đang dùng.
+Prefer the SDK when:
+- You want to avoid implementing signing, retries, part splitting, ETags, and checkpointing yourself.
+- The backend or client platform is supported by the SDK.
+- Local checkpoints suffice, or the SDK supports plugging in a durable checkpoint store.
+- The feature has been tested across your file types, endpoints, credentials, and target OS.
 
-Tuy nhiên, **SDK resumable không thay quản trị nghiệp vụ**: vẫn cần tenant authorization, file ID, quota, xác minh object, trạng thái DB, chống upload trùng và dọn bản ghi bỏ dở.
+However, **SDK resumable helpers do not replace business governance**: you still need tenant authorization, file IDs, quotas, object verification, DB state tracking, duplicate-upload guards, and cleanup of abandoned records.
 
-### 14.2. Khi cần tự xây orchestrator multipart?
+### 14.2. When to Build a Custom Multipart Orchestrator
 
-Có thể cần orchestrator riêng nếu:
-- Browser/mobile upload trực tiếp bằng các URL ký riêng từng part.
-- Cần pause/resume trên nhiều thiết bị hoặc nhiều phiên đăng nhập.
-- Backend kiểm soát quota và permission cho từng phiên.
-- Muốn dàn part qua nhiều worker và lưu trạng thái trong DB.
-- Cần kết hợp quét malware, nội dung do người dùng gửi và workflow phê duyệt.
-- Cần upload file rất lớn trong mạng chập chờn nhưng vẫn duy trì một business session.
+A custom orchestrator may be needed if:
+- Browsers/mobile clients upload directly using per-part signed URLs.
+- Transfers must pause/resume across multiple devices or login sessions.
+- The backend enforces per-session quotas and permissions.
+- You want to fan parts out across multiple workers with DB-backed state.
+- You integrate malware scanning, user-content moderation, and approval workflows.
+- Huge files must upload over flaky networks under a persistent business session.
 
-Trong trường hợp đó, hãy sử dụng **OSS SDK cho từng API** và tự quản lý state machine, không tự viết thuật toán ký request nếu SDK đã hỗ trợ.
+In those cases, use the **OSS SDK for individual API calls** and manage the state machine yourself rather than hand-rolling request signing when the SDK already provides it.
 
-### 14.3. Ví dụ bản mô tả cấu hình
+### 14.3. Example Configuration Spec
 
 ~~~yaml
-# BẢN THIẾT KẾ - KHÔNG PHẢI YAML NHẬP TRỰC TIẾP VÀO OSS.
+# DESIGN SPEC - NOT YAML FOR DIRECT IMPORT INTO OSS.
 transfer:
   bucket: shop-uploads-prod
-  region: region-phu-hop
+  region: appropriate-region
   key_prefix: tenants/{tenantId}/uploads/{fileId}/
   access: private
   use_temporary_credentials: true
@@ -742,525 +742,525 @@ cleanup:
   retention_policy: reviewed
 ~~~
 
-Mọi giá trị threshold/part size/concurrency ở đây đều là **giả định để thảo luận**; kiểm tra giới hạn OSS và yêu cầu ứng dụng trước khi dùng. Mục retention và cleanup cần đối chiếu lifecycle rule đang cấu hình tại bucket.
+All thresholds, part sizes, and concurrency numbers here are **hypothetical discussion values**; check OSS limits and app constraints before adopting. Retention and cleanup settings should align with bucket lifecycle rules.
 
-### 14.4. Tích hợp với Spring Boot ở mức trách nhiệm
+### 14.4. Spring Boot Responsibility Breakdown
 
-Một thiết kế Spring Boot có thể chia các thành phần:
+A Spring Boot design might split responsibilities as:
 
 ~~~text
 UploadController
-  - Xác thực user, nhận metadata, tạo upload session
-  - Không trao toàn quyền bucket cho client
+  - Authenticate user, accept metadata, create upload session
+  - Never expose full bucket access to clients
 
 TransferService
-  - Chọn single PUT hay multipart
-  - Tạo short-lived credentials hoặc signed URL
-  - Điều phối uploadId, part status, Complete/Abort
-  - Xác minh final object và cập nhật business state
+  - Choose single PUT vs. multipart
+  - Generate short-lived credentials or signed URLs
+  - Orchestrate uploadId, part status, Complete/Abort
+  - Verify final object and update business state
 
 UploadSessionRepository
-  - Lưu owner, key, uploadId, partSize, state, version, timestamps
-  - Đảm bảo idempotency và transaction/lease hợp lệ
+  - Persist owner, key, uploadId, partSize, state, version, timestamps
+  - Enforce idempotency and valid transactions/leases
 
 ObjectValidationWorker
-  - Kiểm tra checksum, MIME/magic bytes, malware scan nếu cần
-  - Chỉ đánh dấu object dùng được khi đã xác minh
+  - Verify checksum, MIME/magic bytes, malware scan if needed
+  - Mark object usable only once verified
 
 CleanupWorker
-  - Hết hạn session bỏ dở, dọn multipart, kiểm tra orphan data
+  - Expire abandoned sessions, abort multipart uploads, check orphan data
 ~~~
 
-Một hệ thống thực tế cũng cần API để tra cứu trạng thái upload/download và trả thông tin lỗi có thể xử lý cho client.
+Production systems also need APIs for polling upload/download status and returning actionable errors to clients.
 
-## 15. Lỗi mạng, retry và tính idempotent
+## 15. Network Failures, Retries, and Idempotency
 
-Một request bị timeout **không chứng minh server chưa thực hiện thao tác**. Với multipart, một UploadPart có thể thành công ở OSS nhưng client không nhận được response. Với Complete, object cuối có thể đã được tạo trước khi request timeout ở phía client.
+A timed-out request **does not prove the server never executed the operation**. In multipart uploads, an `UploadPart` may succeed at OSS while the client drops before seeing the response. On `Complete`, the final object may already exist before the client times out.
 
-### 15.1. Phân loại lỗi
+### 15.1. Error Classification
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Handling |
 | --- | --- | --- |
-| Kết nối ngắt giữa UploadPart | Mạng mất, client bị dừng | Retry part đó với cùng bytes sau khi xác minh trạng thái |
-| HTTP 429 hoặc thông báo throttling | Vượt tốc độ request hoặc giới hạn dịch vụ/tài khoản | Exponential backoff + jitter, giảm concurrency, xem quota |
-| HTTP 5xx | Lỗi tạm thời của dịch vụ/đường truyền | Retry có giới hạn, tôn trọng thông tin retry nếu có |
-| HTTP 403 | Thiếu quyền, token hết hạn, policy không phù hợp | Kiểm tra RAM/STS/URL, không retry vô hạn |
-| SignatureDoesNotMatch | Sai ký, header, method, endpoint hoặc signed URL bị sửa | Tái tạo request/signature đúng, kiểm tra time skew |
-| RequestTimeTooSkewed | Đồng hồ client lệch quá mức | Đồng bộ thời gian hệ thống và kiểm tra thời hạn credential |
-| NoSuchUpload / uploadId invalid | Phiên đã Abort/Complete hoặc ID sai | Reconcile, xác minh object cuối, bắt đầu phiên mới nếu cần |
-| InvalidPart / InvalidPartOrder | Part thiếu/ETag sai/thứ tự sai | ListParts, sắp xếp đúng, upload lại part cần thiết |
-| HeadObject 404 | Sai bucket/key/version hoặc object chưa tồn tại | Kiểm tra endpoint, phân quyền và trạng thái completion |
-| Range 416 hoặc 200 bất thường | Range không hợp lệ hoặc object thay đổi | Kiểm tra size/version, không append mù quáng |
-| Client OOM | Buffer quá nhiều part/chunk | Giảm concurrency/part size, dùng streaming |
-| Quá dung lượng local disk | File tạm download lớn | Kiểm tra free space/quota trước khi bắt đầu |
-| Complete timeout | Response mất, object có thể đã hoàn tất | HEAD theo key/version/manifest, không Complete/Abort mù quáng |
+| Connection drop mid-UploadPart | Network drop, client shutdown | Retry that part with identical bytes after checking state |
+| HTTP 429 or throttling message | Request rate or service/account limit exceeded | Exponential backoff + jitter, lower concurrency, check quotas |
+| HTTP 5xx | Transient service or network error | Bounded retries, honor retry guidance if provided |
+| HTTP 403 | Missing permission, expired token, policy mismatch | Inspect RAM/STS/URL; never retry infinitely |
+| SignatureDoesNotMatch | Bad signature, headers, method, endpoint, or modified signed URL | Regenerate valid request/signature; check clock skew |
+| RequestTimeTooSkewed | Client clock skewed too far | Sync system clock and verify credential lifetime |
+| NoSuchUpload / invalid uploadId | Session aborted/completed or wrong ID | Reconcile, check final object, start fresh session if needed |
+| InvalidPart / InvalidPartOrder | Missing part / wrong ETag / wrong order | ListParts, sort properly, re-upload needed parts |
+| HeadObject 404 | Wrong bucket/key/version or object doesn't exist yet | Verify endpoint, permissions, and completion status |
+| Range 416 or unexpected 200 | Invalid range or object changed | Re-check size/version; never blindly append |
+| Client OOM | Buffering too many parts/chunks | Lower concurrency/part size, use streaming |
+| Local disk full | Large temporary download file | Check free space/quota before starting |
+| Complete timeout | Lost response, object may already be finalized | HEAD by key/version/manifest; don't blindly Complete/Abort |
 
-Bảng mang tính định hướng. HTTP status có thể bị ảnh hưởng bởi proxy, SDK, policy hoặc dịch vụ đích; phải đối chiếu **OSS error code, request ID và log** khi điều tra.
+This table is directional. HTTP statuses may be altered by proxies, SDKs, policies, or targets; inspect **OSS error codes, request IDs, and logs** when investigating.
 
-### 15.2. Retry an toàn
+### 15.2. Safe Retries
 
-Một retry policy nên có:
-- **Max attempts** hoặc thời gian tối đa cho mỗi part/chunk.
-- **Exponential backoff** và **jitter** để tránh nhiều client đồng thời đập lại OSS.
-- Phân loại lỗi retryable với lỗi vĩnh viễn như thiếu quyền hoặc sai tham số.
-- Timeout connect, read, write và tổng thời gian thực hiện phù hợp file size.
-- Cơ chế hủy theo tín hiệu user và giải phóng connection/buffer.
-- Logging có request ID, partNumber, upload session ID, attempts và latency, nhưng không lộ token.
+A retry policy should specify:
+- **Max attempts** or total time budget per part/chunk.
+- **Exponential backoff** and **jitter** to prevent synchronized client thundering herds against OSS.
+- Separating retryable failures from permanent errors like missing permissions or bad parameters.
+- Connect, read, write, and overall timeouts scaled to file size.
+- Cancellation hooks on user abort to release connections/buffers.
+- Logging of request IDs, partNumber, upload session ID, attempt counts, and latency without leaking tokens.
 
-Ví dụ logic backoff minh họa:
+Illustrative backoff formula:
 
 \[
 delay_k=\min(D_{\max},D_0\times2^k)+jitter_k
 \]
 
-Nếu \(D_0=0.5s\), \(D_{\max}=8s\) và jitter được chọn có giới hạn, các lần retry dần giãn ra để giảm áp lực lên dịch vụ. Các tham số là ví dụ, không phải khuyến nghị SLA OSS. Nếu response cung cấp Retry-After hoặc tín hiệu tương đương, xem quy tắc SDK/dịch vụ trước khi tự quyết định.
+With \(D_0=0.5s\), \(D_{\max}=8s\), and bounded jitter, retries space out progressively to reduce pressure on the service. These parameters are examples, not OSS SLA recommendations. If a response includes `Retry-After` or equivalent signals, follow SDK/service rules first.
 
-### 15.3. Idempotency ở nhiều lớp
+### 15.3. Multi-Layer Idempotency
 
-**UploadPart lại cùng partNumber và cùng bytes** trong một phiên có thể an toàn theo semantics cập nhật part, nhưng phải giữ ETag/nguồn nhất quán. **CompleteMultipartUpload** cần thận trọng vì một lần Complete thành công có thể làm uploadId không còn dùng được nữa; retry blindly sau timeout có thể báo NoSuchUpload dù object đã được tạo.
+**Retrying `UploadPart` with the same `partNumber` and identical bytes** within a session is generally safe under part-update semantics, provided ETags and source data stay consistent. **`CompleteMultipartUpload`** requires care because a successful Complete can invalidate the `uploadId`; blindly retrying after a timeout can return `NoSuchUpload` even though the object was already created.
 
-Ở tầng nghiệp vụ:
+At the business layer:
 
-- Client cung cấp **idempotency key** hoặc backend phát session ID.
-- Database ràng buộc một session chỉ được chuyển sang READY một lần.
-- Trước khi tạo uploadId mới do retry API tạo phiên, kiểm tra session hiện có.
-- Với object cùng key, dùng unique key và version/condition để tránh hai session ghi đè.
-- Nếu OSS thành công nhưng DB thất bại, có **reconciliation job** tìm object hợp lệ hoặc dọn orphan có kiểm soát.
+- Clients pass an **idempotency key** or the backend issues session IDs.
+- Database constraints allow a session to transition to READY only once.
+- Before creating a new `uploadId` on a retried session-creation call, check for an existing session.
+- For same-key uploads, use unique keys and versions/conditions to prevent concurrent session overwrites.
+- If OSS succeeds while DB fails, run a **reconciliation job** to confirm valid objects or clean orphans safely.
 
-Không giả định transaction DB và thao tác OSS nằm trong cùng một ACID transaction.
+Never assume a DB transaction and an OSS API call share an ACID transaction.
 
-## 16. Bảo mật: STS, presigned URL, CORS và dữ liệu không tin cậy
+## 16. Security: STS, Presigned URLs, CORS, and Untrusted Inputs
 
-### 16.1. STS temporary credentials
+### 16.1. STS Temporary Credentials
 
-**Security Token Service (STS)** có thể cấp credential ngắn hạn trong phạm vi quyền được phép. Ứng dụng direct upload nên giới hạn:
+**Security Token Service (STS)** issues short-lived credentials scoped to authorized permissions. Direct-upload applications should constrain:
 
-- Bucket và prefix/key mà client có thể thao tác.
-- Thời gian sống đủ cho nhu cầu, có cơ chế refresh.
-- Những quyền multipart cần thiết, không cho client xóa mọi object.
-- Chủ sở hữu/tenant, file size/quota, số phiên đồng thời ở tầng backend.
-- Ghi nhận session và ngắt quyền theo cơ chế được hỗ trợ khi phát hiện lạm dụng.
+- Allowed buckets and prefixes/keys.
+- Credential lifetime tailored to need, with refresh support.
+- Only required multipart actions—never let clients delete arbitrary objects.
+- Ownership/tenant, file size/quotas, and concurrent session limits at the backend.
+- Session tracking and revocation mechanisms via supported controls when abuse occurs.
 
-Một credential STS có thể hết hạn khi đang upload file lớn. **Hết hạn token không nhất thiết làm uploadId biến mất**; client cần lấy credential mới để tiếp tục các part, khi vẫn có quyền đối với phiên và chưa Abort/Complete.
+An STS credential can expire mid-upload on a large file. **Token expiration does not necessarily erase the `uploadId`**; the client can obtain refreshed credentials to continue parts while still authorized on the session and before Abort/Complete.
 
-### 16.2. Presigned URL là quyền truy cập tạm
+### 16.2. Presigned URLs as Temporary Access
 
-Backend có thể ký URL cho GET hoặc PUT theo key, method và header được ràng buộc phù hợp. Browser gửi request trực tiếp tới OSS.
+The backend can sign GET or PUT URLs bound to specific keys, methods, and headers. Browsers then talk directly to OSS.
 
-Hạn chế:
-- Nếu URL bị lộ, người khác có thể dùng nó trong thời hạn và scope chữ ký.
-- Một URL PUT cho cả file **không đồng nghĩa** client đã được cấp các URL cho InitiateMultipartUpload, UploadPart và Complete.
-- Thay đổi signed header, method, query parameter hoặc content-type bắt buộc có thể khiến signature lỗi.
-- URL thời gian ngắn cần được cấp lại khi hết hạn, không nên lưu cố định trong browser nhiều ngày.
-- Backend vẫn kiểm tra object trước khi gán cho người dùng hoặc kích hoạt sự kiện xử lý.
+Limitations:
+- If leaked, anyone can use the URL within its validity window and signed scope.
+- A single full-file PUT URL **does not grant** URLs for `InitiateMultipartUpload`, `UploadPart`, and `Complete`.
+- Altering signed headers, method, query parameters, or required `Content-Type` breaks the signature.
+- Short-lived URLs must be refreshed on expiration rather than cached across days in a browser.
+- The backend must still validate the object before exposing it to users or triggering downstream jobs.
 
-Với multipart trực tiếp từ browser, backend phải hỗ trợ luồng ký/ủy quyền các thao tác multipart đúng theo SDK, policy và thiết kế của hệ thống; không chỉ trả một URL đơn cho toàn bộ phiên.
+For direct browser multipart uploads, the backend must sign/authorize each multipart step per SDK, policy, and architecture—not issue one generic URL for the entire session.
 
-### 16.3. CORS không mở quyền OSS
+### 16.3. CORS Does Not Open OSS Permissions
 
-**Cross-Origin Resource Sharing (CORS)** xác định trình duyệt có được phép gọi hoặc đọc response từ origin khác theo quy tắc web hay không. CORS **không thay RAM policy, bucket ACL hoặc chữ ký**. Không cấu hình CORS cho phép mọi origin/method/header chỉ để chữa lỗi 403 mà chưa hiểu request bị từ chối do đâu.
+**Cross-Origin Resource Sharing (CORS)** governs whether browsers permit cross-origin calls or reading responses under web security rules. CORS **does not replace RAM policies, bucket ACLs, or signatures**. Never set CORS to allow every origin/method/header just to silence a 403 without knowing why the request was rejected.
 
-Nên giới hạn origins của frontend thật, các method cần thiết, các request headers cần ký và response headers cần đọc như ETag khi được hỗ trợ. Trường hợp browser upload multipart có thể cần CORS để client đọc part ETag trong response.
+Restrict allowed origins to real frontends, required methods, signed request headers, and response headers needed by JavaScript (such as `ETag`) where supported. Direct browser multipart uploads often require exposing part `ETag` headers via CORS.
 
-### 16.4. Kiểm soát file độc hại
+### 16.4. Guarding Against Malicious Files
 
-Content-Type và phần mở rộng là dữ liệu client có thể giả. Với hệ thống nhận file từ người dùng không tin cậy:
+`Content-Type` and file extensions can be spoofed by clients. When accepting files from untrusted users:
 
-1. Không phục vụ trực tiếp object vừa upload như một file đã được duyệt.
-2. Dùng prefix hoặc bucket **quarantine/private** cho object chưa xác minh.
-3. Kiểm tra kích thước thực, file magic, định dạng, phần mềm độc hại theo chính sách.
-4. Hạn chế giải nén zip bomb, parser vulnerability và xử lý tài liệu nguy hiểm.
-5. Chỉ chuyển trạng thái sang VERIFIED/PUBLISHED sau khi scan đạt yêu cầu.
-6. Dùng Content-Disposition, MIME, domain download và chính sách bảo mật trình duyệt phù hợp.
+1. Never serve freshly uploaded objects directly as approved assets.
+2. Land unverified objects in a **quarantine/private** prefix or bucket.
+3. Verify real size, file magic bytes, format, and malware scan per policy.
+4. Guard against zip bombs, parser vulnerabilities, and hazardous document payloads.
+5. Transition to VERIFIED/PUBLISHED only after passing checks.
+6. Set appropriate `Content-Disposition`, MIME types, download domains, and browser security headers.
 
-### 16.5. Bảo vệ chống lạm dụng chi phí
+### 16.5. Preventing Cost Abuse
 
-Một user có quyền tạo rất nhiều multipart nhưng không Complete có thể làm tăng storage tạm và request. Cần giới hạn:
-- Tổng bytes/ngày hoặc số object cho mỗi tenant.
-- Số upload session đang mở.
-- Kích thước file tối đa.
-- Thời gian không hoạt động trước khi Abort.
-- Concurrency và request rate.
-- Alert khi incomplete multipart storage tăng bất thường.
+A user allowed to initiate unlimited multipart uploads without completing them can inflate temporary storage and request bills. Enforce limits on:
+- Daily bytes or object count per tenant.
+- Open concurrent upload sessions.
+- Maximum file size.
+- Idle duration before automatic Abort.
+- Concurrency and request rates.
+- Alerts when incomplete multipart storage spikes abnormally.
 
-## 17. State machine nghiệp vụ và xử lý sự kiện
+## 17. Business State Machine and Event Processing
 
-Một hệ thống upload thường có hai trạng thái khác nhau:
+An upload pipeline typically tracks two distinct states:
 
-- **Trạng thái OSS**: một phiên multipart đang có part, đã Complete hoặc Abort.
-- **Trạng thái ứng dụng**: file được yêu cầu, đã upload, đang scan, được phép hiển thị hay bị từ chối.
+- **OSS state:** an active multipart session holding parts, completed, or aborted.
+- **Application state:** file requested, uploaded, scanning, approved for viewing, or rejected.
 
-Có thể thiết kế bảng nghiệp vụ như sau:
+A sample business state table:
 
-| State | Ý nghĩa | Điều kiện chuyển tiếp |
+| State | Meaning | Transition Condition |
 | --- | --- | --- |
-| **REQUESTED** | User xin upload, đã qua kiểm tra sơ bộ | Tạo key và session |
-| **UPLOADING** | Đang truyền hoặc đang retry part | Client tiếp tục hoặc hết hạn |
-| **UPLOADED** | Đã Complete/Put thành công, cần verify | HEAD/checksum/scan |
-| **VERIFYING** | Đang xác minh/scan bất đồng bộ | Đạt/không đạt policy |
-| **READY** | Có thể cho phép download theo quyền | Đã xác minh và cập nhật DB |
-| **FAILED** | Vi phạm policy, checksum hoặc lỗi không phục hồi | Cần xử lý/dọn dữ liệu |
-| **ABORTED** | User/hệ thống hủy phiên | Abort multipart và dọn |
-| **EXPIRED** | Quá thời hạn giữ phiên | Cleanup/reconcile |
+| **REQUESTED** | User requested upload, passed pre-checks | Create key and session |
+| **UPLOADING** | Transferring or retrying parts | Client continues or expires |
+| **UPLOADED** | Complete/Put succeeded, needs verification | HEAD/checksum/scan |
+| **VERIFYING** | Asynchronous verification/scanning running | Passes/fails policy |
+| **READY** | Downloadable by authorized users | Verified and DB updated |
+| **FAILED** | Violates policy, checksum mismatch, or unrecoverable error | Needs handling/cleanup |
+| **ABORTED** | User/system canceled session | Abort multipart and clean up |
+| **EXPIRED** | Exceeded session TTL | Cleanup/reconcile |
 
 ~~~mermaid
 flowchart TD
     R["REQUESTED"] --> U["UPLOADING"]
     U --> UP["UPLOADED"]
-    U --> F["FAILED hoặc ABORTED"]
+    U --> F["FAILED or ABORTED"]
     UP --> V["VERIFYING"]
-    V -->|Đạt| RD["READY"]
-    V -->|Không đạt| F
+    V -->|Pass| RD["READY"]
+    V -->|Fail| F
     U --> E["EXPIRED"]
     E --> C["Cleanup / Abort"]
     F --> C
 ~~~
 
-### 17.1. Xử lý lỗi giữa OSS và DB
+### 17.1. Handling Failures Between OSS and DB
 
-Ví dụ OSS Complete thành công nhưng API timeout trước khi ghi DB:
+Example: OSS Complete succeeds, yet the API times out before committing to DB:
 
-- Không tạo một file nghiệp vụ thứ hai chỉ vì client retry.
-- Lookup upload session theo idempotency key.
-- HEAD object đúng key/version và đối chiếu manifest/size/checksum.
-- Cập nhật trạng thái nếu dữ liệu đáng tin cậy; nếu không, quarantine hoặc cleanup.
-- Dùng retry worker/outbox để phát sự kiện xử lý file sau commit DB.
+- Do not create a second business file record on client retry.
+- Look up the upload session by idempotency key.
+- HEAD the exact object key/version and reconcile against manifest/size/checksum.
+- Update DB state if valid; otherwise quarantine or clean up.
+- Use a retry worker/outbox to emit post-commit file-processing events.
 
-**Không yêu cầu OSS và DB commit đồng thời theo ACID**; hãy thiết kế eventual consistency có reconciliation rõ ràng.
+**Do not expect OSS and DB to commit in a single ACID transaction**; design eventual consistency with explicit reconciliation.
 
-### 17.2. Tích hợp sự kiện OSS
+### 17.2. Integrating OSS Events
 
-OSS có khả năng tạo thông báo sự kiện theo điều kiện/cấu hình hỗ trợ. Một workflow có thể phát hiện object mới rồi đưa công việc vào hàng đợi hoặc function để tạo thumbnail/scan.
+OSS can emit event notifications under supported triggers/configurations. A workflow can detect new objects and dispatch jobs to queues or functions for thumbnailing/scanning.
 
 ~~~mermaid
 flowchart LR
-    C["Client hoàn tất upload"] --> O["OSS private bucket"]
-    O --> EVENT["OSS event/notification theo cấu hình"]
+    C["Client finishes upload"] --> O["OSS private bucket"]
+    O --> EVENT["OSS event/notification per config"]
     EVENT --> WORKER["Worker / Function Compute"]
     WORKER --> SCAN["Validate + scan + transform"]
     SCAN --> DB["Update metadata/status"]
 ~~~
 
-Cần xử lý sự kiện **có thể lặp/đến trễ**, thiết kế idempotent, xác định đúng object key/version, không tin file đã hợp lệ chỉ vì có sự kiện tạo object. Đọc chi tiết nguồn sự kiện, delivery semantics và quyền liên quan theo dịch vụ đang dùng.
+Handle **duplicate or delayed** events via idempotency, verify exact object key/version, and never assume a file is valid just because an object-created event fired. Review exact event sources, delivery semantics, and permissions for the chosen services.
 
-### 17.3. Chặn xem file trước khi verify
+### 17.3. Blocking Pre-Verification Access
 
-Khi frontend hiển thị danh sách file, chỉ những record **READY** theo quyền người dùng mới được backend cấp signed download URL. Đừng public một bucket chỉ để frontend đọc object vừa upload trong lúc chờ scan.
+When listing files in the frontend, issue signed download URLs only for authorized **READY** records. Never make a bucket public just so the frontend can read newly uploaded objects while scans are still running.
 
-## 18. Hiệu năng, chi phí và giám sát truyền tệp
+## 18. Transfer Performance, Cost, and Monitoring
 
-### 18.1. Các chỉ số nên đo
+### 18.1. Key Metrics to Track
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Upload/download throughput | MiB/s thực nhận ở client/backend |
-| Part average và p95/p99 latency | Chất lượng từng request part |
-| Time to first byte | Độ trễ bắt đầu download/response |
-| Retry rate theo error code | Mạng kém, quyền sai hoặc throttle |
-| Concurrent uploads | Số phiên đang chạy |
-| Upload success/complete rate | Tỷ lệ phiên kết thúc với object hợp lệ |
-| Bytes retransmitted | Lưu lượng mất thêm do retry |
-| Incomplete multipart bytes/count | Dữ liệu dở dang cần dọn |
-| Download 206/416/200 anomalies | Lỗi Range/resume |
-| Hash validation failures | Nguy cơ corruption hoặc lỗi phối hợp |
-| Backend memory/CPU/network | Chi phí và bottleneck của proxy |
-| OSS request/traffic/billing | Phí theo request, storage, truyền dữ liệu |
+| Upload/download throughput | Actual MiB/s observed at client/backend |
+| Part average and p95/p99 latency | Health of individual part requests |
+| Time to first byte | Startup latency for downloads/responses |
+| Retry rate by error code | Poor network, auth bugs, or throttling |
+| Concurrent uploads | Active session count |
+| Upload success/completion rate | Share of sessions yielding valid objects |
+| Bytes retransmitted | Overhead from retries |
+| Incomplete multipart bytes/count | Uncleaned staging data |
+| Download 206/416/200 anomalies | Range/resume issues |
+| Hash validation failures | Corruption or coordination bugs |
+| Backend memory/CPU/network | Proxy resource cost and bottlenecks |
+| OSS requests/traffic/billing | Request, storage, and transfer charges |
 
-Dữ liệu có thể thu qua SDK telemetry, application logs, CloudMonitor hoặc dịch vụ quan sát theo khả năng hiện hành. Không mặc định metric nào cũng xuất hiện ở cùng tên hay granularity cho tất cả OSS region.
+Collect data via SDK telemetry, application logs, CloudMonitor, or observability tools as available. Do not assume identical metric names or granularities across all OSS Regions.
 
-### 18.2. Chi phí khi dùng multipart
+### 18.2. Multipart Cost Breakdown
 
-Cần xét:
+Account for:
 
-- Storage của **object hoàn tất**.
-- Storage và request cho **multipart chưa hoàn tất**.
-- Số lần Initiate, UploadPart, Complete, ListParts, Abort và các API khác theo loại tính phí áp dụng.
-- Lưu lượng truyền qua Internet hoặc liên region.
-- Tải lại part bị lỗi, egress download và CDN nếu có.
-- Phiên bản object cũ, lifecycle, logging, scan và database session metadata.
-- Chi phí sử dụng ECS/backend khi proxy file.
-- Storage class và phí truy xuất/restore nếu object nằm ở lớp lưu trữ lạnh.
+- Storage of **completed objects**.
+- Storage and requests for **incomplete multipart uploads**.
+- Calls to Initiate, UploadPart, Complete, ListParts, Abort, and other billed APIs.
+- Internet or cross-region data transfer.
+- Retried parts, download egress, and CDN traffic if used.
+- Old object versions, lifecycle actions, logging, scanning, and DB session metadata.
+- ECS/backend compute costs if proxying files.
+- Storage class and retrieval/restore fees if objects live in cold tiers.
 
-Một file 8 GiB chia 512 part thường đòi hỏi nhiều request hơn single PUT. **Không có nghĩa multipart luôn đắt hơn tổng thể**: nó có thể giảm lượng bytes phải truyền lại khi lỗi và cải thiện thời gian hoàn tất. Cần tính từ workload và bảng giá OSS hiện hành.
+Splitting an 8 GiB file into 512 parts generates more API requests than a single PUT. **That does not automatically make multipart costlier overall**: it can save retransmitted bytes on errors and improve completion times. Model costs using actual workload rates and current OSS pricing.
 
-### 18.3. Tính thêm bytes retry
+### 18.3. Quantifying Retry Bytes
 
-Giả sử file 8 GiB, part 16 MiB; trong quá trình upload, có **20 part** phải gửi lại một lần:
+Suppose an 8 GiB file uses 16 MiB parts, and **20 parts** require one retry during upload:
 
 \[
 RetryBytes=20\times16=320\ \text{MiB}
 \]
 
-So với file 8 GiB:
+Relative to the 8 GiB file:
 
 \[
-RetryRatio=\frac{320}{8192}\times100\%\approx3,91\%
+RetryRatio=\frac{320}{8192}\times100\%\approx3.91\%
 \]
 
-Nếu một single PUT 8 GiB bị ngắt gần cuối và phải gửi lại từ đầu, bytes lặp lại có thể lớn hơn nhiều. Tuy nhiên, so sánh phải dựa trên xác suất lỗi, thời gian và mức tính phí upload thực tế; không thể kết luận trước phương án nào tối ưu cho mọi trường hợp.
+If a single 8 GiB PUT drops near the end and restarts from byte 0, retransmitted bytes would be far larger. Still, compare options using realistic failure rates, transfer duration, and billing rules rather than assuming one method wins universally.
 
-### 18.4. Thông số tùy chọn cần benchmark
+### 18.4. Parameters to Benchmark
 
-| Tham số | Thử nghiệm đề xuất |
+| Parameter | Suggested Experiments |
 | --- | --- |
-| Part size | 8 MiB, 16 MiB, 64 MiB nếu phù hợp giới hạn/SDK |
-| Number of workers | 1, 2, 4, 8 với client test |
-| Network type | ECS cùng region qua endpoint phù hợp so với đường khác |
-| Retry policy | Bound retries, exponential backoff, jitter |
-| File size | Nhỏ, trung bình, rất lớn và file bằng 0 nếu được hỗ trợ |
-| Source disk read speed | Đủ nhanh để không chặn upload? |
-| Client memory | Buffering và số worker ảnh hưởng RSS thế nào? |
-| Checkpoint store | Local, DB hoặc durable store, tốc độ và độ tin cậy |
-| Download ranges | Chunk nhỏ/lớn và cache |
-| TLS/client CPU | Số kết nối và mã hóa tạo bottleneck? |
+| Part size | 8 MiB, 16 MiB, 64 MiB within limits/SDK support |
+| Worker count | 1, 2, 4, 8 on test clients |
+| Network path | Same-Region ECS via proper endpoint vs. external paths |
+| Retry policy | Bounded retries, exponential backoff, jitter |
+| File sizes | Small, medium, very large, and 0-byte files if supported |
+| Source disk read speed | Fast enough not to starve uploads? |
+| Client memory | How buffering and workers affect RSS? |
+| Checkpoint store | Local, DB, or durable store speed and reliability |
+| Download ranges | Small vs. large chunks and caching |
+| TLS/client CPU | Do connection count and crypto bottleneck CPU? |
 
-Không chạy thử tải làm gián đoạn production; dùng bucket/prefix sandbox, quota và ngân sách đã được phê duyệt.
+Never run disruptive load tests in production; use approved sandbox buckets/prefixes, quotas, and budgets.
 
-### 18.5. Lifecycle cho multipart bỏ dở
+### 18.5. Lifecycle for Abandoned Multipart Uploads
 
-Với ứng dụng cho phép resume trong thời gian hữu hạn, cần quy tắc dọn:
+When apps allow resuming within a bounded window, enforce cleanup rules:
 
-- Upload còn hoạt động được giữ trong TTL nghiệp vụ.
-- Upload bị hủy → Stop workers, **AbortMultipartUpload**.
-- Upload không hoạt động quá TTL → job kiểm tra session và Abort nếu an toàn.
-- Có thể cấu hình **bucket lifecycle** dọn incomplete multipart uploads theo khả năng sản phẩm.
-- Theo dõi thời điểm Cleanup, các lỗi Abort và số bytes còn dở.
-- Không xóa bản ghi DB trước khi đã giải quyết được trạng thái OSS hoặc còn phương án reconcile.
+- Active uploads stay alive for the business TTL.
+- Canceled uploads → stop workers and call **AbortMultipartUpload**.
+- Idle uploads past TTL → background job inspects session and aborts safely.
+- Configure **bucket lifecycle** rules to clean up incomplete multipart uploads per product capabilities.
+- Track cleanup timestamps, Abort failures, and lingering incomplete bytes.
+- Never delete DB records before resolving OSS state or retaining a reconciliation hook.
 
-Lifecycle không thay cho kiểm soát ứng dụng khi user cần hủy ngay, và cần được cấu hình cẩn thận để không xóa một phiên mà client vẫn còn quyền tiếp tục.
+Lifecycle does not replace explicit app cancellation when a user hits Cancel, and must be tuned so it does not wipe out sessions a client is still permitted to resume.
 
-## 19. Ba tình huống kiến trúc điển hình
+## 19. Three Typical Architectural Scenarios
 
-### 19.1. Ảnh hồ sơ 2 MiB
+### 19.1. 2 MiB Profile Avatar
 
-**Yêu cầu:** Người dùng tải avatar PNG/JPEG vài MiB; ứng dụng kiểm tra định dạng và tạo thumbnail.
+**Requirement:** Users upload PNG/JPEG avatars of a few MiB; the app validates format and generates thumbnails.
 
-**Thiết kế tham khảo:**
+**Reference design:**
 
-1. Client xin quyền upload, backend tạo file ID/key riêng.
-2. Dùng single PutObject hoặc direct signed PUT/STS trong giới hạn phù hợp.
-3. Backend HEAD object và kiểm tra size, content type/magic bytes.
-4. Worker/Function Compute tạo thumbnail nếu được phép.
-5. Backend chỉ cho GET sau khi file đạt trạng thái READY.
+1. Client requests upload permission; backend creates a dedicated file ID/key.
+2. Use a single PutObject or direct signed PUT/STS within configured limits.
+3. Backend HEADs the object and checks size, content type, and magic bytes.
+4. Worker/Function Compute generates thumbnails if authorized.
+5. Backend enables GET only after the file reaches READY.
 
-Không cần tự triển khai multipart cho mọi ảnh nhỏ vì complexity/checkpoint/request có thể không mang lại lợi ích.
+Do not build custom multipart orchestration for tiny avatars—checkpoint and request overhead yield no benefit.
 
-### 19.2. Video 8 GiB từ mạng di động
+### 19.2. 8 GiB Video Over Mobile Networks
 
-**Yêu cầu:** Người dùng có thể mất mạng, đóng ứng dụng, mở lại và tiếp tục upload.
+**Requirement:** Users may lose signal, close the app, reopen later, and resume uploading.
 
-**Thiết kế tham khảo:** Multipart upload với part size thử nghiệm 16–64 MiB, checkpoint bền vững, uploadId theo session, ListParts khi resume, SHA-256 hoặc kiểm tra integrity thích hợp, refresh STS khi hết hạn, Abort sau khi quá TTL.
+**Reference design:** Multipart upload with benchmarked 16–64 MiB parts, durable checkpoints, session-linked `uploadId`, ListParts on resume, SHA-256 or suitable integrity verification, STS refresh on expiration, and Abort past TTL.
 
-**Test bắt buộc:** gửi được một phần, ngắt kết nối, khởi động lại app, xác minh không gửi lại toàn bộ file và object cuối có checksum đúng. Sau Complete, chỉ publish khi metadata DB và file scan đạt.
+**Mandatory test:** upload partial progress, cut connectivity, restart the app, verify earlier bytes are not resent, and verify final object checksum. After Complete, publish only once DB metadata and scans pass.
 
-### 19.3. Báo cáo 12 GiB tải xuống cho người đã xác thực
+### 19.3. 12 GiB Report Download for Authenticated Users
 
-**Yêu cầu:** Người dùng tải file một lần, mạng yếu, có thể download theo từng dải byte và tiếp tục.
+**Requirement:** Users download a large file once over weak links, supporting byte-range resumption.
 
-**Thiết kế tham khảo:** Backend kiểm tra quyền, cấp signed GET URL còn hạn; client dùng resumable Range GET, pin ETag/version nếu hỗ trợ, ghi file tạm, verify checksum và rename. Khi URL hết hạn, cấp lại sau khi reauthorize, không ghép chunk từ object phiên bản khác.
+**Reference design:** Backend verifies permission and issues a valid signed GET URL; client performs resumable Range GET, pins ETag/version where supported, writes a temp file, verifies checksum, and renames. When the URL expires, reauthorize and issue a new one—never stitch chunks from a changed object version.
 
-Nếu bucket đặt trong storage class cần restore trước khi đọc, backend phải xử lý workflow restore theo trạng thái và phí áp dụng; không giả định Range GET luôn đọc được ngay.
+If the bucket stores objects in a class requiring prior restore, the backend must manage the restore workflow, states, and fees—never assume Range GET always reads immediately.
 
-## 20. Bài thực hành: upload/download OSS có thể tiếp tục
+## 20. Lab: Resumable OSS Upload and Download
 
-**Mục tiêu:** Tạo một luồng upload file test lên private bucket, cố ý ngắt giữa chừng, rồi tiếp tục mà không làm mất part đã được xác nhận. Sau đó download theo Range, ngắt, resume và kiểm tra hash.
+**Goal:** Upload a test file to a private bucket, intentionally interrupt mid-transfer, and resume without losing confirmed parts. Then perform a Range download, interrupt, resume, and verify hashes.
 
-**Điều kiện:** Sandbox có bucket riêng, RAM role/STS hoặc credential tạm được cấp phép, ngân sách và quyền multipart cần thiết. Không dùng production bucket chứa dữ liệu quan trọng; không tạo policy public cho mục đích thử nghiệm.
+**Prerequisites:** Dedicated sandbox bucket, authorized RAM role/STS or temporary credentials, budget, and required multipart permissions. Never use production buckets with important data; never make policies public for testing.
 
-### 20.1. Chuẩn bị
+### 20.1. Preparation
 
-- Tạo một file test đủ lớn để SDK chọn multipart; nếu file nhỏ hơn threshold, phải cấu hình test phù hợp.
-- Xác định bucket, region endpoint, key được tạo riêng cho bài.
-- Đo file size và checksum ban đầu.
-- Cấu hình SDK chính thức với credential tạm và retry có giới hạn.
-- Bật logging request ID/error code/part number **không ghi lộ token**.
-- Chọn checkpoint store và vị trí file temp không chứa dữ liệu quan trọng.
+- Create a test file large enough for the SDK to choose multipart; if smaller than threshold, adjust test threshold accordingly.
+- Identify the dedicated lab bucket, regional endpoint, and key.
+- Record initial file size and checksum.
+- Configure the official SDK with temporary credentials and bounded retries.
+- Enable logging of request IDs, error codes, and part numbers **without leaking tokens**.
+- Choose a checkpoint store and temp file path free of sensitive data.
 
-Ví dụ bash chỉ để đo file local:
+Bash example just to measure the local file:
 
 ~~~bash
-# Chỉ dùng với tệp thử đã tạo riêng.
+# Use only with your dedicated test file.
 ls -lh ./oss-transfer-test.bin
 sha256sum ./oss-transfer-test.bin
 
-# Xem free space trước khi tải về
+# Check free disk space before downloading
 df -h .
 ~~~
 
-Không có file test thì các lệnh sẽ lỗi; người học tự tạo file trong sandbox theo quy trình được phép. Không tự phát sinh file test nhiều GiB trên ổ production.
+Commands fail if the test file does not exist; generate the test file in your sandbox via approved steps. Never generate multi-GiB dummy files on production disks.
 
-### 20.2. Phần A — Single PUT và GET
+### 20.2. Part A — Single PUT and GET
 
-1. Upload file test nhỏ bằng SDK PutObject.
-2. HEAD object, xác minh kích thước và metadata.
-3. Download vào file tạm, đối chiếu SHA-256 với nguồn.
-4. Ghi thời gian, throughput, request count và memory.
-5. Kiểm tra quyền: user không thuộc tenant phải bị từ chối.
+1. Upload a small test file via SDK PutObject.
+2. HEAD the object to verify size and metadata.
+3. Download to a temp file and compare SHA-256 against the source.
+4. Record duration, throughput, request count, and memory.
+5. Check permissions: a user outside the tenant must be denied.
 
-**Tiêu chí thành công:** Object lưu trong bucket private, upload và download qua quyền hợp lệ, hash nguồn và file download giống nhau.
+**Success criteria:** Object resides in a private bucket, upload and download succeed under valid permissions, and source and downloaded hashes match.
 
-### 20.3. Phần B — Multipart có resume
+### 20.3. Part B — Resumable Multipart
 
-1. InitiateMultipartUpload, lưu uploadId cùng file fingerprint/part size.
-2. Upload vài part, lưu ETag cho từng part.
-3. Cố ý dừng client khi vẫn còn part chưa gửi, **không Abort**.
-4. Khởi động lại ứng dụng, load checkpoint và gọi ListParts.
-5. Chỉ upload những part thiếu hoặc không đáng tin cậy.
-6. Complete với ETag từng part theo thứ tự.
-7. HEAD/verify object, so lại hash nếu có thể.
-8. Đo số bytes truyền lại, số request và tổng thời gian.
+1. InitiateMultipartUpload, saving `uploadId` with file fingerprint and part size.
+2. Upload several parts, recording each part's ETag.
+3. Intentionally stop the client while parts remain—**do not Abort**.
+4. Restart the app, load the checkpoint, and call ListParts.
+5. Upload only missing or unconfirmed parts.
+6. Complete with ordered part ETags.
+7. HEAD/verify the object and re-verify hash if possible.
+8. Measure retransmitted bytes, request counts, and total time.
 
-Bảng log kết quả:
+Result log table:
 
-| Trường đo | Giá trị cần điền |
+| Measurement Field | Value to Fill |
 | --- | --- |
 | File size | ... MiB |
 | Part size | ... MiB |
 | Total parts | ... |
-| Parts thành công trước khi dừng | ... |
-| Parts còn thiếu khi resume | ... |
-| Upload ID được tái sử dụng | Có/Không |
-| Số part gửi lại | ... |
+| Parts succeeded before stop | ... |
+| Remaining parts on resume | ... |
+| Upload ID reused | Yes/No |
+| Parts re-sent | ... |
 | Total transferred bytes | ... |
-| Complete thành công | Có/Không |
-| Hash sau download so với nguồn | Khớp/Không khớp |
+| Complete succeeded | Yes/No |
+| Post-download hash vs. source | Match/Mismatch |
 
-Không điền giá trị giả như một kết quả benchmark thật. Nếu không có quyền OSS, làm bài bằng mô phỏng state machine và ghi rõ không thử dịch vụ.
+Never fabricate numbers as real benchmark results. If OSS access is unavailable, complete the exercise by simulating the state machine and clearly note no live service test was run.
 
-### 20.4. Phần C — Download theo Range và resume
+### 20.4. Part C — Range Download and Resume
 
-1. HEAD object để lấy size, validator và version nếu có.
-2. Phân thành nhiều range không chồng lấp.
-3. Tải một số chunk xuống file temp.
-4. Ngắt và khởi động lại client, lưu checkpoint.
-5. Tải tiếp những chunk còn thiếu, dùng conditional/version check.
-6. Kiểm tra HTTP 206 và Content-Range cho từng chunk.
-7. Verify full SHA-256 và rename file tạm sau khi đủ byte.
+1. HEAD the object to capture size, validator, and version if any.
+2. Partition into non-overlapping ranges.
+3. Download several chunks into a temp file.
+4. Interrupt and restart the client, persisting checkpoint state.
+5. Download remaining chunks using conditional/version checks.
+6. Confirm HTTP 206 and Content-Range per chunk.
+7. Verify full SHA-256 and rename the temp file once complete.
 
-**Negative test:** Thay đổi object key/version trong sandbox giữa hai lần download; client phải phát hiện mismatch và **không ghép** dữ liệu của hai object thành một file hoàn chỉnh.
+**Negative test:** Change the object key/version in the sandbox between downloads; the client must detect the mismatch and **refuse to stitch** bytes from two objects into one file.
 
-### 20.5. Phần D — Quyền và lifecycle
+### 20.5. Part D — Permissions and Lifecycle
 
-- Kiểm tra signed URL hết hạn thì request bị từ chối.
-- Kiểm tra prefix/tenant khác không upload hoặc download được.
-- Xác minh không log URL đã ký/STS secret.
-- Abort một phiên multipart test bỏ dở, kiểm tra trạng thái sau hủy.
-- Xác minh lifecycle cleanup không làm mất phiên vẫn được phép resume trong khoảng TTL.
-- Xóa object/file test khi kết thúc theo chính sách sandbox và ghi phí thực tế nếu có.
+- Verify expired signed URLs are rejected.
+- Verify other prefixes/tenants cannot upload or download.
+- Confirm signed URLs and STS secrets are never logged.
+- Abort an abandoned test multipart session and inspect post-abort state.
+- Confirm lifecycle cleanup does not prematurely wipe sessions still within resume TTL.
+- Delete test objects/files per sandbox policy at completion and note any incurred costs.
 
-### 20.6. Tiêu chí hoàn thành
+### 20.6. Completion Deliverables
 
-Người học cần nộp:
+Learners should submit:
 
-- Sơ đồ dữ liệu client/backend/OSS.
-- Mô tả single PUT, GET, multipart lifecycle và Range download.
-- Bảng file ID/key, uploadId, part size và ETag/checkpoint **không chứa credential**.
-- Kết quả resume upload và download sau ngắt kết nối.
-- Chứng minh tính toàn vẹn bằng checksum hợp lệ, không nhầm ETag multipart với MD5 file.
-- Checklist quyền RAM/STS/CORS, giới hạn tenant/quota, theo dõi chi phí và dọn phiên bỏ dở.
-- Nhật ký test thành công và lỗi, cách khôi phục từ từng lỗi.
+- Client/backend/OSS data flow diagram.
+- Description of single PUT, GET, multipart lifecycle, and Range download.
+- Table of file ID/key, `uploadId`, part size, and ETags/checkpoints **containing no credentials**.
+- Upload and download resume results after interruption.
+- Proof of integrity via valid checksums, without mistaking multipart ETag for file MD5.
+- Checklist of RAM/STS/CORS permissions, tenant/quota limits, cost tracking, and orphan cleanup.
+- Log of pass and failure test cases and recovery steps for each failure.
 
-## 21. Troubleshooting: tìm đúng lớp lỗi
+## 21. Troubleshooting: Pinpointing the Failing Layer
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra |
+| Symptom | Possible Cause | Checks |
 | --- | --- | --- |
-| Upload trả 403 | Sai credential, RAM, bucket policy, STS hết hạn | Scope permission và thời hạn token |
-| Browser CORS error | Origin/method/header/response header chưa được khai báo | CORS bucket và request thật; không nhầm với auth |
-| SignatureDoesNotMatch | URL/header/method/endpoint bị sửa | Signed headers, đồng hồ, endpoint, SDK |
-| UploadPart timeout liên tục | Network không ổn định, part lớn, concurrency quá cao | RTT, timeout, retry metrics, part size |
-| Complete báo InvalidPart | Part thiếu hoặc ETag/part number sai | ListParts và checkpoint |
-| Complete báo InvalidPartOrder | Danh sách part sai thứ tự | Sort theo partNumber |
-| NoSuchUpload khi resume | UploadId bị hủy/đã hoàn tất hoặc sai scope | Kiểm tra uploadId và object cuối |
-| Upload xong nhưng không thấy object | Chưa Complete, sai key/bucket/region, state DB sai | HEAD đúng bucket/key, lifecycle |
-| Object sai checksum | Nguồn đổi, sai offset, trộn part/chunk | Source fingerprint, offset và server validators |
-| Download resume bị file hỏng | Trả HTTP 200 thay cho 206, object version đổi | Content-Range, size, ETag/version |
-| Range GET trả 416 | Offset vượt size, object thay đổi | HEAD size, checkpoint |
-| Nhiều file tạm/orphan | Thiếu cleanup và DB reconciliation | Session TTL, Abort, lifecycle |
-| Java backend OOM | Buffer toàn file hoặc quá nhiều part song song | Heap/RSS, streaming, concurrency |
-| Upload chậm dù OSS hoạt động | Network, disk source, RTT, TLS, part size | Client bandwidth, logs, benchmarks |
-| Chi phí tăng | Incomplete parts, retries, versions, cross-region, requests | Billing + storage/request metrics |
-| Lỗi khi chuyển storage class | Object cần restore hoặc hạn chế đọc theo tier | Class/restore status và chính sách truy cập |
+| Upload returns 403 | Wrong creds, RAM, bucket policy, expired STS | Permission scope and token expiry |
+| Browser CORS error | Missing origin/method/header/expose header | Bucket CORS and actual request; don't confuse with auth |
+| SignatureDoesNotMatch | Modified URL/header/method/endpoint | Signed headers, clock, endpoint, SDK |
+| Repeated UploadPart timeouts | Unstable network, oversized parts, excessive concurrency | RTT, timeouts, retry metrics, part size |
+| Complete returns InvalidPart | Missing part or wrong ETag/part number | ListParts and checkpoint |
+| Complete returns InvalidPartOrder | Out-of-order part list | Sort by partNumber |
+| NoSuchUpload on resume | UploadId aborted/completed or wrong scope | Check uploadId and final object |
+| Upload finished yet object missing | Complete never ran, wrong key/bucket/region, bad DB state | HEAD exact bucket/key, lifecycle |
+| Wrong object checksum | Source changed, bad offset, mixed parts/chunks | Source fingerprint, offsets, server validators |
+| Resumed download corrupted | Got HTTP 200 instead of 206, object version changed | Content-Range, size, ETag/version |
+| Range GET returns 416 | Offset past size, object altered | HEAD size, checkpoint |
+| Many temp/orphan files | Missing cleanup and DB reconciliation | Session TTL, Abort, lifecycle |
+| Java backend OOM | Buffering whole file or too many parallel parts | Heap/RSS, streaming, concurrency |
+| Slow upload despite healthy OSS | Network, source disk, RTT, TLS, part size | Client bandwidth, logs, benchmarks |
+| Rising costs | Incomplete parts, retries, versions, cross-region, requests | Billing + storage/request metrics |
+| Error converting storage class | Object needs restore or tier read restrictions | Class/restore status and access policy |
 
-### 21.1. Sơ đồ xử lý lỗi
+### 21.1. Error Triage Flowchart
 
 ~~~mermaid
 flowchart TD
-    A["Truyền tệp thất bại"] --> B{"Request có quyền hợp lệ?"}
-    B -->|Không| C["RAM/STS, signed headers, bucket policy, CORS"]
-    B -->|Có| D{"Single PUT hay Multipart/Range?"}
-    D -->|Single| E["Kiểm tra timeout, size, retry toàn request"]
-    D -->|Multipart| F{"uploadId và part state hợp lệ?"}
-    F -->|Không| G["Reconcile ListParts, source, object cuối"]
-    F -->|Có| H["Retry part lỗi, Complete có thứ tự, verify"]
-    D -->|Range download| I["HEAD/version, HTTP206/Content-Range, offset"]
-    E --> J["Đối chiếu checksum và business state"]
+    A["File transfer failed"] --> B{"Request properly authorized?"}
+    B -->|No| C["RAM/STS, signed headers, bucket policy, CORS"]
+    B -->|Yes| D{"Single PUT or Multipart/Range?"}
+    D -->|Single| E["Check timeout, size, retry whole request"]
+    D -->|Multipart| F{"uploadId and part state valid?"}
+    F -->|No| G["Reconcile ListParts, source, final object"]
+    F -->|Yes| H["Retry failed parts, ordered Complete, verify"]
+    D -->|Range download| I["HEAD/version, HTTP 206/Content-Range, offset"]
+    E --> J["Verify checksum and business state"]
     G --> J
     H --> J
     I --> J
 ~~~
 
-Không thay policy thành public hay tắt TLS chỉ vì gặp lỗi upload. Cần đọc **mã lỗi OSS, request ID, signed request conditions, log SDK và trạng thái nghiệp vụ** để sửa đúng lớp.
+Never switch policies to public or disable TLS just to work around an upload error. Inspect **OSS error codes, request IDs, signed request conditions, SDK logs, and business states** to fix the right layer.
 
-## 22. Những lỗi thiết kế cần tránh
+## 22. Design Pitfalls to Avoid
 
-| Lỗi | Hậu quả | Cách phòng tránh |
+| Pitfall | Consequence | Prevention |
 | --- | --- | --- |
-| Upload mọi file lớn bằng PutObject đơn | Ngắt mạng gần cuối phải gửi lại file | Multipart/resumable khi phù hợp |
-| UploadPart xong không lưu ETag/checkpoint | Khó resume và Complete | Persist checkpoint có version |
-| Complete với part sai thứ tự | Object không hoàn tất hoặc API báo lỗi | Sort và đối chiếu ListParts |
-| Tin một ETag multipart là MD5 file | Xác minh integrity sai | SHA-256/CRC64 theo cơ chế đáng tin cậy |
-| Download Range nhưng không kiểm tra HTTP 206 | Ghi sai offset hoặc append toàn object | Validate Content-Range |
-| Resume khi file nguồn/object đã thay đổi | Trộn dữ liệu của hai phiên bản | Fingerprint, version/If-Match |
-| Cấp client quyền đầy đủ trên bucket | Lộ dữ liệu hoặc ghi đè tenant khác | RAM/STS least privilege, server-generated key |
-| Public bucket để chữa CORS | Mở dữ liệu ngoài ý định | Sửa CORS và chữ ký/quyền đúng cách |
-| Lưu secret trong checkpoint | Rò rỉ credential lâu dài | Lưu trạng thái, dùng token tạm |
-| Không Abort multipart bỏ dở | Tăng storage/cost | Cleanup + lifecycle |
-| Concurrency càng lớn càng tốt | OOM, throttling, timeout | Benchmark và giới hạn song song |
-| Tin client nói upload thành công | Metadata DB có file không tồn tại/sai | Server-side HEAD/checksum verify |
-| Một key cho tất cả bản upload | Race overwrite, khó khôi phục | Unique key, version/idempotency |
-| Download trực tiếp vào tên file cuối | Người dùng đọc file chưa đủ byte | Temp + verify + atomic rename |
-| Retry lỗi 403 vô hạn | Tốn request và không giải quyết quyền | Phân loại lỗi, refresh token đúng cách |
-| Dùng OSS như POSIX database disk | Sai semantics và hiệu năng | Cloud disk/NAS khi cần filesystem |
+| Uploading all huge files via single PutObject | Late disconnects force full restarts | Use multipart/resumable where fitting |
+| Skipping ETag/checkpoint saves after UploadPart | Cannot resume or Complete reliably | Persist versioned checkpoints |
+| Submitting unordered parts to Complete | Object fails or API errors | Sort and reconcile against ListParts |
+| Assuming multipart ETag equals file MD5 | False integrity validation | Use trusted SHA-256/CRC64 |
+| Range downloading without checking HTTP 206 | Offset corruption or appending full object | Validate Content-Range |
+| Resuming after source file or object changed | Splices bytes from two versions | Checkpoints, fingerprints, version/If-Match |
+| Giving clients full bucket permissions | Data leaks or cross-tenant overwrites | RAM/STS least privilege, server-generated keys |
+| Opening bucket public to fix CORS | Unintended data exposure | Configure CORS and signatures/permissions properly |
+| Storing secrets in checkpoints | Long-lived credential leaks | Store session state only, use temporary tokens |
+| Never aborting abandoned multipart sessions | Bloated storage and cost | Cleanup jobs + lifecycle |
+| Maximizing concurrency blindly | OOM, throttling, timeouts | Benchmark and cap concurrency |
+| Trusting client claims of upload success | DB metadata points to missing/wrong objects | Server-side HEAD/checksum validation |
+| Reusing one key across all uploads | Overwrite races, hard recovery | Unique keys, versioning/idempotency |
+| Downloading straight to final filename | Readers see partial files | Temp file + verify + atomic rename |
+| Infinite retries on 403 | Wasted requests without fixing auth | Classify errors, refresh tokens properly |
+| Treating OSS as a POSIX database disk | Broken semantics and poor performance | Use cloud disk/NAS when filesystem needed |
 
-## 23. Checklist trước khi triển khai production
+## 23. Pre-Production Checklist
 
-- [ ] Bucket, region, endpoint và storage class phù hợp yêu cầu dữ liệu.
-- [ ] Bucket private; user/tenant chỉ được thao tác với đúng prefix/key.
-- [ ] Credential dùng RAM role, STS hoặc signed URL; không hard-code AccessKey.
-- [ ] Có quota file size, số phiên, tổng dung lượng và TTL upload.
-- [ ] Với file lớn/đường mạng yếu, dùng multipart/resumable SDK hoặc state machine phù hợp.
-- [ ] Part size, part count, concurrency nằm trong giới hạn OSS và memory budget.
-- [ ] Ghi uploadId, partNumber, ETag, file fingerprint, tiến trình và thời gian tồn tại.
-- [ ] Có retry theo lỗi với exponential backoff/jitter và số lần hữu hạn.
-- [ ] Upload xong phải Complete/verify; không đánh dấu READY khi chưa có object đúng.
-- [ ] Download Range kiểm tra HTTP 206, Content-Range và object version/ETag.
-- [ ] Download vào file tạm, kiểm tra checksum và chỉ công bố sau khi xác minh.
-- [ ] Không dùng ETag multipart như MD5 toàn file nếu không có bằng chứng.
-- [ ] Backend xử lý DB-OSS consistency bằng idempotency và reconciliation.
-- [ ] Có policy CORS đúng origin/method/header, không coi CORS là quyền truy cập.
-- [ ] Có scan/validation với file từ người dùng không tin cậy.
-- [ ] Abort multipart bị hủy và lifecycle cleanup incomplete parts.
-- [ ] Có test STS hết hạn, timeout, process restart, object đổi version, part lỗi.
-- [ ] Có dashboard success rate, p95 latency, retry, retransmitted bytes, cost.
-- [ ] Có runbook rollback, người chịu trách nhiệm và quy trình xóa dữ liệu test.
+- [ ] Bucket, region, endpoint, and storage class match data requirements.
+- [ ] Bucket is private; users/tenants restricted to their exact prefixes/keys.
+- [ ] Credentials use RAM roles, STS, or signed URLs; no hardcoded AccessKeys.
+- [ ] Quotas enforce file size, session count, total storage, and upload TTL.
+- [ ] Large files / flaky networks use multipart/resumable SDKs or proper state machines.
+- [ ] Part size, part count, and concurrency fit OSS limits and memory budgets.
+- [ ] Persist `uploadId`, `partNumber`, ETag, file fingerprint, progress, and expiration.
+- [ ] Bounded retries use error classification with exponential backoff and jitter.
+- [ ] Completed uploads verify object validity before transitioning to READY.
+- [ ] Range downloads validate HTTP 206, Content-Range, and object version/ETag.
+- [ ] Downloads write to temp files, verify checksums, and publish only once verified.
+- [ ] Multipart ETags are never assumed to be full-file MD5s without proof.
+- [ ] Backend handles DB-OSS consistency via idempotency and reconciliation.
+- [ ] CORS specifies exact origins/methods/headers and never substitutes for auth.
+- [ ] Untrusted user uploads undergo scanning/validation.
+- [ ] Canceled multipart uploads are aborted and lifecycle cleans incomplete parts.
+- [ ] Tests cover STS expiration, timeouts, process restarts, version changes, and failed parts.
+- [ ] Dashboards track success rate, p95 latency, retries, retransmitted bytes, and cost.
+- [ ] Rollback runbook, owners, and test-data cleanup procedures documented.
 
-## 24. Tài liệu Alibaba Cloud cần đối chiếu
+## 24. Alibaba Cloud References to Consult
 
-Tài liệu chính thức được tra cứu trong hệ thống **Alibaba Cloud Help Center: https://www.alibabacloud.com/help/en/oss/**. Trước khi áp dụng, tìm đúng sản phẩm OSS, SDK và phiên bản đang sử dụng, ưu tiên các nhóm hướng dẫn sau:
+Official documentation is available in the **Alibaba Cloud Help Center: https://www.alibabacloud.com/help/en/oss/**. Before implementation, check the exact OSS product, SDK, and version in use, prioritizing:
 
-1. **OSS overview / Basic concepts:** bucket, object, key, endpoint và region.
-2. **Upload objects / PutObject:** giới hạn single request, header, metadata và tính phí.
-3. **Download objects / GetObject / HeadObject:** truy cập object, response header và conditional request.
-4. **Range download:** HTTP 206, Content-Range và các điều kiện hỗ trợ.
-5. **Multipart upload:** InitiateMultipartUpload, UploadPart, ListParts, CompleteMultipartUpload, AbortMultipartUpload, ListMultipartUploads; part size/count và giới hạn object.
-6. **Resumable upload and download:** helper API theo SDK Java, Python, JavaScript hoặc SDK khác đang dùng; checkpoint directory/store và các trường hợp không thể resume.
-7. **Data integrity verification:** CRC64, Content-MD5, ETag semantics và các checksum SDK hỗ trợ.
-8. **RAM/STS/security:** temporary credentials, policy scope, presigned URLs, bucket policy, encryption và CORS.
-9. **Lifecycle management:** dọn incomplete multipart uploads, object versioning và retention.
+1. **OSS overview / Basic concepts:** buckets, objects, keys, endpoints, and regions.
+2. **Upload objects / PutObject:** single-request limits, headers, metadata, and pricing.
+3. **Download objects / GetObject / HeadObject:** object access, response headers, and conditional requests.
+4. **Range download:** HTTP 206, Content-Range, and supported conditions.
+5. **Multipart upload:** InitiateMultipartUpload, UploadPart, ListParts, CompleteMultipartUpload, AbortMultipartUpload, ListMultipartUploads; part size/count and object limits.
+6. **Resumable upload and download:** helper APIs in Java, Python, JavaScript, or other SDKs; checkpoint stores and non-resumable edge cases.
+7. **Data integrity verification:** CRC64, Content-MD5, ETag semantics, and SDK checksum options.
+8. **RAM/STS/security:** temporary credentials, policy scoping, presigned URLs, bucket policies, encryption, and CORS.
+9. **Lifecycle management:** cleaning incomplete multipart uploads, object versioning, and retention.
 10. **OSS error codes / troubleshooting:** retryable errors, RequestTimeTooSkewed, InvalidPart, NoSuchUpload.
-11. **Monitoring and billing:** request count, storage class, data transfer, multipart incomplete storage, cross-region transfer và chi phí phụ trợ.
-12. **OSS events and Function Compute:** thông báo object creation, xác minh nghiệp vụ và event-driven processing.
+11. **Monitoring and billing:** request counts, storage classes, data transfer, incomplete multipart storage, cross-region transfer, and ancillary charges.
+12. **OSS events and Function Compute:** object-creation notifications, business validation, and event-driven processing.
 
-Những điều kiện như **maximum object size, phần nhỏ nhất/lớn nhất, số part tối đa, token TTL, CRC support, region, phí PUT/GET/LIST và phí data transfer** cần được xác minh theo tài liệu tại thời điểm triển khai. Các con số part size, concurrency và thời gian trong bài là giá trị **minh họa thiết kế**.
+Parameters such as **maximum object size, min/max part size, max part count, token TTL, CRC support, regional availability, PUT/GET/LIST pricing, and transfer pricing** must be confirmed against current documentation at deployment time. Part sizes, concurrency, and timing numbers in this lesson are **illustrative design figures**.
 
-**Kết luận:** PutObject và GetObject phù hợp với truyền tệp đơn giản; multipart upload chia một object thành nhiều part để retry và resume hiệu quả; Range GET giúp tải đoạn dữ liệu còn thiếu. Để quy trình an toàn trong hệ thống thật, cần kết hợp **quyền truy cập tối thiểu, checkpoint/identity ổn định, xác minh toàn vẹn, idempotency, dọn các phiên bỏ dở, monitoring và kiểm soát chi phí**. Đây là nền tảng để ứng dụng ECS, container, serverless và các dịch vụ Alibaba Cloud sử dụng OSS đáng tin cậy khi file lớn và mạng không ổn định.
+**Conclusion:** PutObject and GetObject handle simple transfers; multipart upload splits an object into parts for efficient retries and resumption; Range GET fetches missing byte slices. Making these flows production-safe requires combining **least-privilege access, stable checkpoints/identities, integrity checks, idempotency, orphan cleanup, monitoring, and cost controls**. This foundation enables ECS, containers, serverless, and other Alibaba Cloud services to rely on OSS even for huge files over unreliable networks.

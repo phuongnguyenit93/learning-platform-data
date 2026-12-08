@@ -1,1457 +1,1457 @@
-# Chia nhỏ đầu việc nhưng không tạo phần giá trị có thể kiểm chứng
+# Breaking Down Tasks Without Creating Verifiable Value Increments
 
-Một nhóm phát triển nền tảng đăng ký workshop bắt đầu Sprint với yêu cầu: **“Học viên đủ điều kiện có thể đăng ký một workshop còn chỗ và biết mình đã được xác nhận hay chưa.”** Nhóm tách yêu cầu thành tám thẻ: thiết kế bảng dữ liệu, viết entity, tạo API, thêm nút đăng ký, viết email, cấu hình pipeline, kiểm thử tích hợp và cập nhật tài liệu. Đến cuối Sprint, sáu trong tám thẻ có trạng thái **Done**. Dashboard báo hoàn thành 75% số đầu việc. Nhưng khi Product Owner thử luồng đăng ký, API chưa kết nối với giao diện, thao tác đồng thời có thể giữ quá số chỗ, người dùng không biết đăng ký thành công hay chưa. **Không có một hành trình đăng ký hoàn chỉnh nào đủ tin cậy để xác nhận với người dùng.**
+A team building a workshop registration platform starts a Sprint with the requirement: **“Eligible learners can register for an available workshop and know whether they are confirmed.”** The team splits the requirement into eight cards: design database table, write entity, create API, add registration button, draft email, configure pipeline, write integration tests, and update documentation. By Sprint end, six of the eight cards show **Done**. The dashboard reports 75% task completion. Yet when the Product Owner tries the registration flow, the API is not wired to the UI, concurrent actions can overbook capacity, and users cannot tell whether registration succeeded. **Not a single end-to-end registration journey is reliable enough to confirm with users.**
 
-Nhóm đã **chia nhỏ công việc**, nhưng chưa **chia nhỏ giá trị**. Đây là một sai lầm phổ biến trong phát triển Agile: tối ưu việc tạo nhiều đơn vị công việc nhỏ và dễ đánh dấu hoàn tất, trong khi các đơn vị ấy vẫn phụ thuộc lẫn nhau để tạo nên một kết quả có thể sử dụng, kiểm chứng hoặc học hỏi.
+The team **broke down work**, without **breaking down value**. This is a common mistake in Agile development: optimizing for many tiny, easy-to-close work units while those units still depend on one another to yield a usable, verifiable, or learnable result.
 
-Bài thuộc chương **Sai lầm thường gặp** của module **AGILE_DEVELOPMENT**. Nội dung vận dụng giá trị, nguyên tắc Agile, **user story, Product Backlog, Scrum, Kanban, XP, kiểm thử liên tục, phản hồi sớm và giao sản phẩm tăng dần** để phân biệt **tách task theo tầng kỹ thuật** với **tạo lát cắt giá trị theo chiều dọc**. Mục tiêu không phải biến mọi đầu việc kỹ thuật thành tính năng độc lập, mà là xây dựng cách tổ chức công việc giúp nhóm **hoàn tất được kết quả có ý nghĩa, chứng minh bằng bằng chứng phù hợp và ra quyết định dựa trên phản hồi thật**.
+This lesson belongs to the **Common Mistakes** chapter of the **AGILE_DEVELOPMENT** module. It applies Agile values and principles—**user stories, Product Backlog, Scrum, Kanban, XP, continuous testing, early feedback, and incremental product delivery**—to distinguish **splitting tasks by technical layer** from **creating vertical slices of value**. The goal is not turning every technical task into a standalone feature, but organizing work so the team **finishes meaningful outcomes, proves them with fitting evidence, and decides from real feedback**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **ý tưởng lớn, Product Backlog Item (PBI), user story, task kỹ thuật, lát cắt dọc và Increment**.
-2. Phát hiện dấu hiệu nhóm đang **chia nhỏ đầu việc nhưng chưa giao được giá trị có thể kiểm chứng**.
-3. Giải thích vì sao chia theo **database → backend → frontend → QA** có thể làm tăng phụ thuộc, thời gian chờ và tích hợp muộn.
-4. Viết user story có **đối tượng, mục đích và hành vi có thể kiểm tra**, không chỉ gắn nhãn “user story” cho task kỹ thuật.
-5. Áp dụng các cách chia theo **luồng hành vi, kịch bản, quy tắc, nhóm dữ liệu, phân đoạn người dùng, mức độ phức tạp và giả thuyết**.
-6. Giữ **Definition of Done, tiêu chí chấp nhận, bảo mật, dữ liệu và chất lượng** khi giảm phạm vi.
-7. Nhận ra trường hợp cần **spike, enabler hoặc work item kỹ thuật**, cùng cách kiểm chứng kết quả của chúng mà không gọi nhầm là giá trị người dùng đã giao.
-8. Tổ chức phản hồi sớm với Product Owner, Developers, kiểm thử, vận hành và người dùng liên quan.
-9. Sử dụng **WIP, work item age, cycle time, throughput, outcome và guardrail** mà không bị đánh lừa bởi số thẻ Done.
-10. Luyện chia một yêu cầu lớn thành các lát cắt có thứ tự, có thể thử và đủ an toàn để bổ sung dần.
+1. Distinguish **broad ideas, Product Backlog Items (PBIs), user stories, technical tasks, vertical slices, and Increments**.
+2. Spot signs a team is **breaking down tasks without delivering verifiable value**.
+3. Explain why splitting along **database → backend → frontend → QA** increases dependencies, wait times, and late integration.
+4. Write user stories with **beneficiary, purpose, and testable behavior**, rather than slapping “user story” labels onto technical tasks.
+5. Apply slicing approaches by **workflow steps, scenarios, rules, data groups, user segments, complexity, and hypotheses**.
+6. Uphold **Definition of Done, acceptance criteria, security, data integrity, and quality** when narrowing scope.
+7. Recognize when **spikes, enablers, or technical work items** are needed and verify their outputs without mislabeling them delivered user value.
+8. Organize early feedback across Product Owner, Developers, testing, operations, and relevant users.
+9. Use **WIP, work item age, cycle time, throughput, outcomes, and guardrails** without being misled by Done card counts.
+10. Practice slicing a large requirement into ordered, testable slices safe enough to expand incrementally.
 
-## 2. Tách công việc nhỏ chưa chắc tạo được giá trị nhỏ
+## 2. Splitting Work Small Does Not Automatically Create Small Value
 
-Hãy nhìn hai kiểu chia cho cùng một yêu cầu đăng ký workshop:
+Compare two ways of splitting the same workshop registration requirement:
 
-| Kiểu chia | Các phần được tạo ra | Điều có thể chứng minh khi một phần xong |
+| Splitting Style | Resulting Pieces | What Can Be Proven When One Piece Finishes |
 | --- | --- | --- |
-| **Theo tầng hoặc chuyên môn** | Thiết kế database, tạo API, xây UI, viết test, cấu hình email | Một phần kỹ thuật đã hoàn tất; người dùng thường chưa thực hiện được hành trình |
-| **Theo hành vi đầu cuối** | Xem workshop còn chỗ; đăng ký hợp lệ và nhận trạng thái; xem đăng ký của mình; hủy theo chính sách | Mỗi lát cắt hướng tới một hành vi/điều kiện kinh doanh có thể kiểm chứng xuyên qua các tầng cần thiết |
+| **By layer or specialty** | Design database, build API, build UI, write tests, configure email | One technical part finished; users usually cannot execute the journey yet |
+| **By end-to-end behavior** | View open workshops; register validly and receive status; view own registrations; cancel per policy | Each slice delivers a verifiable business behavior/condition across needed layers |
 
-Tách theo tầng **không sai trong mọi trường hợp**. Developers vẫn cần task database, API, frontend và test để phối hợp. Sai lầm xuất hiện khi **coi việc hoàn tất các task thành bằng chứng giao giá trị** mà chưa tích hợp và xác nhận được hành vi tổng thể.
+Splitting by layer **is not wrong in all cases**. Developers still use database, API, frontend, and test tasks to coordinate. The mistake arises when **counting task closures as proof of delivered value** before integrating and verifying overall behavior.
 
-### 2.1. “Nhỏ” có ít nhất ba nghĩa khác nhau
+### 2.1. “Small” Has at Least Three Meanings
 
-- **Ít khối lượng:** Chỉ cần vài giờ để sửa một file.
-- **Hẹp phạm vi:** Xử lý một trường hợp nghiệp vụ cụ thể thay vì mọi trường hợp.
-- **Nhỏ về giá trị có thể kiểm chứng:** Hoàn tất được một hành vi, rủi ro hoặc giả thuyết đủ rõ để nhận phản hồi.
+- **Small effort:** Takes only hours to edit one file.
+- **Narrow scope:** Covers one specific business case rather than all cases.
+- **Small verifiable value:** Completes a clear enough behavior, risk reduction, or hypothesis to gather feedback.
 
-Một task đổi tên biến có thể rất nhỏ về khối lượng nhưng không tạo một kết quả sản phẩm riêng để người dùng kiểm chứng. Một lát cắt “học viên đăng ký một workshop còn chỗ theo chính sách cơ bản” có thể cần nhiều tầng kỹ thuật nhưng **đủ hẹp và có ý nghĩa**.
+Renaming a variable takes tiny effort yet produces no standalone user outcome to verify. A slice “learner registers for an open workshop under basic rules” may cross multiple technical layers while staying **narrow and meaningful**.
 
-### 2.2. Giá trị không đồng nghĩa doanh thu ngay lập tức
+### 2.2. Value Does Not Mean Instant Revenue Alone
 
-Giá trị có thể là:
+Value can mean:
 
-- Người dùng hoàn thành tác vụ nhanh và đúng hơn.
-- Người học biết rõ trạng thái của mình.
-- Giảm lỗi dữ liệu và rủi ro bảo mật.
-- Xác minh một giả thuyết sản phẩm trước khi đầu tư lớn.
-- Giảm thời gian chờ hoặc làm lại có bằng chứng.
-- Tạo một năng lực kỹ thuật cần thiết để giao giá trị tiếp theo.
+- Users complete tasks faster and accurately.
+- Learners clearly see their status.
+- Data bugs and security risks drop.
+- Validating a product hypothesis before heavy investment.
+- Cutting wait times or rework with evidence.
+- Building a technical capability needed for upcoming value.
 
-Tuy nhiên, cần **gọi đúng loại kết quả**: một spike xác minh công nghệ có thể tạo **giá trị học hỏi**, nhưng không có nghĩa một khả năng dành cho người dùng đã sẵn sàng phát hành.
+Still, **name outcomes accurately**: a technology spike creates **learning value**, not a user-facing capability ready for release.
 
-## 3. Phân biệt user story, PBI, task và Increment
+## 3. Distinguishing User Stories, PBIs, Tasks, and Increments
 
-Các khái niệm này liên quan nhưng không thay thế nhau.
+These concepts connect without substituting for one another.
 
-| Khái niệm | Vai trò | Ví dụ workshop | Sai lầm cần tránh |
+| Concept | Role | Workshop Example | Mistake to Avoid |
 | --- | --- | --- | --- |
-| **Mục tiêu sản phẩm / Product Goal** | Hướng giá trị lâu dài | Học viên chủ động đăng ký workshop an toàn | Nhầm với danh sách task |
-| **Ý tưởng lớn / epic (từ dùng tùy công cụ)** | Gom một nhu cầu rộng cần chia | Quản lý toàn bộ vòng đời đăng ký | Coi epic là việc hoàn tất trong một Sprint dù chưa rõ phạm vi |
-| **Product Backlog Item** | Một hạng mục công việc để cải thiện sản phẩm | Đăng ký một workshop còn chỗ, có xác nhận | Mặc định PBI luôn phải có cùng định dạng |
-| **User story** | Cách mô tả nhu cầu từ góc nhìn người hưởng lợi | Là học viên, tôi muốn biết mình đã có chỗ... | Chỉ gắn tiền tố “Là người dùng...” cho task kỹ thuật |
-| **Task kỹ thuật** | Bước thực hiện, có thể thuộc một PBI | Thêm ràng buộc dữ liệu, tạo endpoint, viết test | Tính một task Done như một Increment |
-| **Acceptance criteria** | Điều kiện để xác nhận hành vi/nhu cầu của PBI | Nếu workshop còn chỗ và đủ điều kiện, đăng ký có trạng thái xác nhận | Viết mơ hồ “API hoạt động tốt” |
-| **Definition of Done (DoD)** | Cam kết chất lượng chung cho Increment trong Scrum | Đã tích hợp, được kiểm chứng, bảo mật/đặc tính cần thiết đạt | Hạ DoD để tăng số lượng Done |
-| **Increment** | Phần bổ sung sản phẩm đáp ứng DoD và hoạt động cùng các phần trước | Luồng đăng ký mới tương thích với hành trình hiện có | Demo UI giả rồi gọi đã giao chức năng |
+| **Product Goal** | Long-term value direction | Learners proactively register for workshops safely | Confusing with a task checklist |
+| **Large idea / epic (tool-dependent term)** | Groups a broad need needing slicing | Full registration lifecycle management | Treating an epic as one-Sprint work while scope stays vague |
+| **Product Backlog Item** | Work item improving the product | Register for an available workshop with confirmation | Assuming every PBI shares one identical format |
+| **User story** | Framing a need from beneficiary view | As a learner, I want to know my seat status... | Just adding “As a user...” to technical tasks |
+| **Technical task** | Implementation step, often under a PBI | Add DB constraint, create endpoint, write tests | Counting one Done task as an Increment |
+| **Acceptance criteria** | Conditions verifying PBI behavior/needs | If open and eligible, registration stores confirmed status | Writing vague “API works fine” |
+| **Definition of Done (DoD)** | Shared quality commitment for Scrum Increments | Integrated, verified, required security/quality bars met | Diluting DoD to inflate Done counts |
+| **Increment** | Product addition meeting DoD and integrating with prior work | New registration flow works within existing learner journey | Demoing mock UI and claiming shipped functionality |
 
-**User story không phải artifact bắt buộc riêng của Scrum**, và Scrum cũng không bắt buộc một kiểu chia task nhất định. Scrum hướng tới Increment có giá trị, đáp ứng Definition of Done và hỗ trợ Product Goal; nhóm có thể dùng user story khi cách diễn đạt ấy giúp hiểu nhu cầu.
+**User stories are not mandatory Scrum artifacts**, nor does Scrum dictate one task-splitting format. Scrum focuses on valuable Increments meeting the Definition of Done and supporting the Product Goal; teams use user stories when that framing helps clarify needs.
 
-### 3.1. Một PBI có thể có nhiều task
+### 3.1. One PBI Can Hold Multiple Tasks
 
-Ví dụ PBI **“Học viên đủ điều kiện đăng ký workshop còn chỗ và biết kết quả”** có thể chứa task:
+For instance, the PBI **“Eligible learners register for open workshops and see results”** may include tasks:
 
-1. Làm rõ quy tắc còn chỗ/đủ điều kiện.
-2. Chọn cách kiểm soát tranh chỗ cuối.
-3. Viết test giao dịch và phân quyền.
-4. Xây endpoint phù hợp.
-5. Kết nối giao diện và trạng thái.
-6. Kiểm tra lỗi, quan sát và hỗ trợ.
+1. Clarify availability/eligibility rules.
+2. Select last-seat race-control mechanism.
+3. Write transaction and permission tests.
+4. Build appropriate endpoint.
+5. Wire UI and statuses.
+6. Verify error handling, observability, and support readiness.
 
-Từng task hữu ích để **thực hiện và phối hợp**. Nhưng **PBI chưa Done** chỉ vì năm trong sáu task xong nếu hành vi trọng yếu chưa đạt DoD.
+Individual tasks help **coordinate execution**. Yet **the PBI is not Done** just because five of six tasks finished while core behavior misses DoD.
 
-### 3.2. Không có công thức “mỗi story = đúng một tính năng lớn”
+### 3.2. No Formula Says “One Story = One Big Feature”
 
-Một story tốt có thể rất nhỏ: “Học viên xem được danh sách workshop còn mở đăng ký theo bộ lọc mặc định”. Nó không nhất thiết có email, dashboard hay các tùy chọn nâng cao. Quan trọng là **phạm vi đủ rõ để kiểm chứng, giá trị có nghĩa và sự phụ thuộc được hiểu**.
+A strong story can be tiny: “Learners view workshops open for registration under default sorting.” It needs no emails, dashboards, or advanced filters yet. What counts is **clear verifiable scope, meaningful value, and understood dependencies**.
 
-## 4. Bốn phép thử cho một lát cắt có thể kiểm chứng
+## 4. Four Tests for a Verifiable Slice
 
-Trước khi đưa một hạng mục vào Sprint hoặc bắt đầu làm, nhóm có thể hỏi bốn nhóm câu:
+Before pulling an item into a Sprint or starting work, ask four groups of questions:
 
-### 4.1. Phép thử giá trị
+### 4.1. Value Test
 
-- **Ai** nhận lợi ích? Học viên, nhân viên hỗ trợ, người vận hành hay một nhóm tích hợp?
-- **Họ làm được gì hoặc biết thêm điều gì** sau khi hạng mục hoàn tất?
-- Điều đó giúp **Product Goal hoặc giảm rủi ro** nào?
-- Nếu bỏ hạng mục, hậu quả hoặc cơ hội bị mất là gì?
+- **Who** benefits? Learners, support staff, operators, or an integrating team?
+- **What can they do or learn** once it finishes?
+- Which **Product Goal or risk reduction** does it advance?
+- If skipped, what consequence or opportunity is lost?
 
-Nếu câu trả lời chỉ là **“backend có thêm class”**, có thể đây là task hoặc enabler chứ chưa phải lát cắt hành vi sản phẩm.
+If the answer is merely **“backend gains a new class,”** it is likely a task or enabler, not a product-behavior slice.
 
-### 4.2. Phép thử kiểm chứng
+### 4.2. Verification Test
 
-- Có thể đưa ra **đầu vào, hành động, kết quả mong đợi** không?
-- Có bằng chứng từ test, demo thật, log/metric hoặc nghiên cứu người dùng?
-- Bằng chứng có kiểm tra **đường đi đầu cuối cần thiết** hay chỉ một mock?
-- Những trường hợp thất bại và quyền truy cập đã được xét?
+- Can we state **inputs, actions, and expected results**?
+- Is there evidence via tests, live demo, logs/metrics, or user research?
+- Does evidence test **needed end-to-end paths** or just a mock?
+- Are failure modes and access permissions covered?
 
-### 4.3. Phép thử hoàn tất và chất lượng
+### 4.3. Completion and Quality Test
 
-- Lát cắt có đạt **DoD/chính sách hoàn tất phù hợp**?
-- Đã tích hợp với các phần liên quan, không làm hỏng hành vi cũ?
-- Có cần dữ liệu thử, test đồng thời, phân quyền, khả năng vận hành?
-- Nếu có lỗi, người dùng hoặc người vận hành biết trạng thái và cách xử lý?
+- Does the slice meet **DoD / applicable completion policies**?
+- Is it integrated with connected parts without breaking existing behavior?
+- Does it need test data, concurrency tests, authorization, operability?
+- When errors occur, do users or operators see accurate status and recovery options?
 
-### 4.4. Phép thử phản hồi và quyết định
+### 4.4. Feedback and Decision Test
 
-- Sau khi xong, **ai có thể xem và phản hồi**?
-- Học được điều gì khiến nhóm **giữ, sửa, bổ sung hoặc dừng**?
-- Có thể phát hành an toàn cho đối tượng phù hợp, hoặc ít nhất **được kiểm chứng trong môi trường đáng tin**?
-- Hạng mục có bị phụ thuộc vào năm PBI chưa Done mới kiểm tra được không?
+- Once finished, **who inspects and gives feedback**?
+- What learning lets the team **keep, revise, expand, or stop**?
+- Can it ship safely to an appropriate audience, or at least **be verified in a trustworthy environment**?
+- Does testing require waiting on five un-Done PBIs?
 
-Lát cắt chưa cần mở cho toàn bộ người dùng ngay, nhưng phải rõ **đã kiểm chứng gì**, **chưa kiểm chứng gì** và **điều kiện phát hành nào còn thiếu**. Tránh gọi một mock/demo hình ảnh là bằng chứng mọi hành vi production đã an toàn.
+A slice need not open to every user immediately, yet teams must clarify **what was verified**, **what remains unverified**, and **which release conditions stay open**. Never treat visual mock demos as proof of production safety.
 
-## 5. Chia ngang và chia dọc: hình dung bằng luồng công việc
+## 5. Horizontal vs. Vertical Slicing: Visualizing Flow
 
-**Chia ngang (*horizontal slicing*)** tập trung vào một tầng hoặc chuyên môn; **chia dọc (*vertical slicing*)** tập trung vào một hành vi có ý nghĩa đi qua các tầng cần thiết.
+**Horizontal slicing** isolates one layer or specialty; **vertical slicing** spans needed layers around one meaningful behavior.
 
 ~~~mermaid
 flowchart TB
-    subgraph H["Chia ngang: nhiều tầng xong rời rạc"]
+    subgraph H["Horizontal slicing: layers finish piecemeal"]
         direction TB
         H1["Task A: Database"] --> H2["Task B: Backend"]
         H2 --> H3["Task C: Frontend"]
-        H3 --> H4["Task D: Tích hợp và kiểm thử"]
-        H4 --> H5["Người dùng chỉ nhận giá trị ở cuối"]
+        H3 --> H4["Task D: Integration and testing"]
+        H4 --> H5["Users receive value only at the end"]
     end
-    subgraph V["Chia dọc: từng lát cắt có thể kiểm chứng"]
+    subgraph V["Vertical slicing: verifiable slices sequentially"]
         direction TB
-        V1["Lát cắt 1: Xem workshop còn mở"]
-        V2["Lát cắt 2: Đăng ký đúng một chỗ"]
-        V3["Lát cắt 3: Xem lại trạng thái"]
+        V1["Slice 1: View open workshops"]
+        V2["Slice 2: Register one valid seat"]
+        V3["Slice 3: View registration status"]
         V1 --> V2 --> V3
     end
-    H5 -.-> C["So sánh: thời điểm có bằng chứng về giá trị"]
+    H5 -.-> C["Compare: when value evidence appears"]
     V3 -.-> C
 ~~~
 
-Sơ đồ **minh họa cách tổ chức công việc**, không có nghĩa một lát cắt dọc tự động không có phụ thuộc. Lát cắt 2 có thể cần dùng dữ liệu/khả năng từ lát cắt 1, nhưng **từng bước phải có tiêu chí hoàn tất và có thể được kiểm chứng ở thời điểm thích hợp**.
+The diagram **illustrates work organization**; vertical slices do not magically lack dependencies. Slice 2 may build on data/capabilities from Slice 1, yet **each step holds clear Done criteria verifiable at the right point**.
 
-### 5.1. Vì sao chia theo phòng ban dễ dẫn tới tích hợp muộn?
+### 5.1. Why Department-Based Splitting Causes Late Integration
 
-Khi mỗi chuyên môn nhận một “gói việc” lớn:
+When each specialty grabs a large “batch”:
 
-- Database được thiết kế theo giả định chưa kiểm tra từ hành vi thật.
-- Backend cung cấp API rồi phải chờ frontend thử.
-- Frontend dùng mock và báo Done dù contract chưa khớp.
-- QA nhận tất cả phần việc gần cuối Sprint.
-- Lỗi yêu cầu và giao dịch phát hiện khi **không còn nhiều thời gian điều chỉnh**.
-- Mọi người tối ưu phần đã bàn giao, ít ai chịu trách nhiệm cho **luồng người dùng đầy đủ**.
+- Database gets designed around unverified assumptions about real flows.
+- Backend builds APIs then waits on frontend integration.
+- Frontend codes against mocks and marks Done despite contract mismatches.
+- QA receives everything right before Sprint end.
+- Requirement and transaction bugs surface when **little time remains to adapt**.
+- People optimize handed-off parts while nobody owns the **complete user journey**.
 
-### 5.2. Chia dọc không bắt buộc từng người tự làm mọi tầng
+### 5.2. Vertical Slicing Does Not Require Everyone Doing Every Layer Solo
 
-Một nhóm cross-functional có thể phối hợp để cùng hoàn tất lát cắt: có người chuyên dữ liệu, người chuyên giao diện và người chuyên test. Điều cần thay là **cách cùng chịu trách nhiệm hoàn tất hành vi**, không phải ép mọi Developer thành chuyên gia ở tất cả lĩnh vực.
+A cross-functional team collaborates to finish slices: data, UI, and testing specialists work together. What changes is **shared ownership of finishing behavior**, rather than forcing every Developer to master all domains.
 
-## 6. Vì sao nhiều thẻ Done có thể làm ảo giác tiến độ?
+## 6. Why Many Done Cards Create an Illusion of Progress
 
-Xem một Sprint với mười task thuộc cùng hành trình đăng ký:
+Consider a Sprint with ten tasks for the registration journey:
 
-| Hạng mục | Trạng thái cuối Sprint | Người dùng nhận được gì? |
+| Item | End-of-Sprint Status | What Does the User Get? |
 | --- | --- | --- |
-| Tạo bảng đăng ký | Done | Chưa thấy hành vi |
-| Tạo entity | Done | Chưa thấy hành vi |
-| Tạo repository | Done | Chưa thấy hành vi |
-| Tạo endpoint đăng ký | Done theo task | Chưa nối luồng và test quyền |
-| Giao diện form | Done với mock | Chưa xác nhận thật |
-| CSS/hiển thị nút | Done | Chưa xác nhận thật |
-| Tài liệu endpoint | Done | Người dùng chưa đăng ký được |
-| Tạo email template | Done | Chưa có trạng thái gửi |
-| Integration test đồng thời | Chưa Done | Chưa có bằng chứng không vượt sức chứa |
-| Luồng giao diện–API–dữ liệu | Chưa Done | Chưa có hành trình end-to-end |
+| Create registration table | Done | No visible behavior yet |
+| Create entity | Done | No visible behavior yet |
+| Create repository | Done | No visible behavior yet |
+| Create registration endpoint | Done per task | Unwired, permissions untested |
+| Form UI | Done with mock | Unconfirmed against real backend |
+| CSS/button styling | Done | Users still cannot register |
+| Endpoint documentation | Done | Users still cannot register |
+| Create email template | Done | No actual send state |
+| Concurrency integration test | Not Done | No proof against overbooking |
+| UI–API–Data end-to-end flow | Not Done | No end-to-end journey |
 
-Nếu chỉ đếm task, nhóm báo **8/10 = 80% hoàn thành**. Nhưng mục tiêu người học đăng ký an toàn có thể vẫn **0% được chứng minh ở mức hành vi trọn vẹn**.
+Counting tasks gives **8/10 = 80% complete**. Yet the goal of safe learner registration remains **0% proven end-to-end**.
 
-### 6.1. Tỷ lệ task Done không tương đương tỷ lệ giá trị
+### 6.1. Task Done % Does Not Equal Value %
 
-Tám task đầu không nhất thiết tương đương về khối lượng, rủi ro hoặc giá trị với hai task còn lại. Không có lý do để suy ra **80% số task = 80% giá trị**. Đặc biệt, hai task cuối có thể chứa rủi ro quyết định khả năng phát hành.
+The first eight tasks rarely carry equal effort, risk, or value as the final two. There is zero basis to infer **80% of tasks = 80% of value**. Worse, the last two often contain release-blocking risk.
 
-### 6.2. “90% xong” kéo dài nhiều tuần
+### 6.2. “90% Done” Dragging Out for Weeks
 
-Khi nhiều công việc kỹ thuật được xem như gần xong nhưng không có tiêu chuẩn Done đầu cuối, tiến độ dễ treo ở trạng thái “chỉ còn tích hợp và test”. Tích hợp và kiểm chứng **không phải phần việc nhỏ mặc định**; chúng có thể bộc lộ giả định sai cần thiết kế lại.
+When technical layers are marked nearly finished without end-to-end Done bars, progress stalls in “just integration and testing left.” Integration and verification **are not trivial wrap-up chores**; they expose broken assumptions demanding redesign.
 
-### 6.3. Ngược lại, nhiều lát cắt nhỏ không tự động là tốt
+### 6.3. Conversely, Tiny Slices Are Not Automatically Good
 
-Chia một story thành mười thẻ “đổi label”, “đổi màu”, “đổi vị trí nút” có thể tăng throughput nhưng **không tăng giá trị** nếu không gắn với một thay đổi hành vi hoặc giả thuyết có thể quan sát. Quy mô nhỏ là **phương tiện**, không phải mục tiêu tự thân.
+Splitting one story into ten cards for “change label,” “change color,” “move button” boosts throughput **without raising value** unless tied to observable behavior shifts or hypotheses. Small size is a **means**, not an end.
 
-## 7. Dấu hiệu nhận biết backlog bị chia thành đầu việc thuần kỹ thuật
+## 7. Signs a Backlog Split Into Purely Technical Chores
 
-Một backlog có nguy cơ chia sai khi xuất hiện nhiều dấu hiệu:
+A backlog risks bad splitting when multiple signs show:
 
-1. Tên PBI đều bắt đầu bằng **“Tạo DB”, “Làm API”, “Làm UI”, “Viết test”** và thiếu nhu cầu sử dụng.
-2. Người dùng hoặc Product Owner không thể hiểu **điều gì sẽ thay đổi** khi thẻ Done.
-3. Một story chỉ kiểm chứng được sau khi **năm story khác Done**.
-4. Mỗi nhóm chuyên môn đánh dấu phần mình Done nhưng không ai kiểm tra **hành trình tổng thể**.
-5. Acceptance criteria nói “code compile”, “endpoint trả 200” nhưng không nêu hành vi/ngoại lệ cần bảo vệ.
-6. QA hoặc security luôn nhận việc **sát cuối** sau khi phần khác báo hoàn tất.
-7. Dashboard đếm nhiều thẻ Done nhưng Sprint Review không có **Increment đáp ứng DoD**.
-8. Công việc bị chuyển trạng thái để làm đẹp cycle time dù vẫn chưa tích hợp.
-9. Story points được chia theo người hoặc tầng rồi dùng để đánh giá **năng suất cá nhân**.
-10. Khi hỏi “nếu dừng dự án hôm nay, người dùng có thêm khả năng gì?”, câu trả lời chỉ là **“đã có khung hệ thống”**.
+1. PBI names start with **“Build DB,” “Build API,” “Build UI,” “Write tests”** with no user need.
+2. Users or the Product Owner cannot explain **what changes** when a card hits Done.
+3. One story verifies only after **five other stories hit Done**.
+4. Each specialty marks its piece Done while nobody verifies the **overall journey**.
+5. Acceptance criteria read “code compiles” or “endpoint returns 200” without protecting business rules/exceptions.
+6. QA or security always receives work **at the very end** after others declare completion.
+7. Dashboards count many Done cards while Sprint Review lacks **Increments meeting DoD**.
+8. Work shifts states to flatter cycle time even though integration never happened.
+9. Story points get split by person or layer to measure **individual productivity**.
+10. Asking “if the project stopped today, what new capability do users have?” yields only **“we built the framework.”**
 
-### 7.1. Không kết luận chỉ từ tên thẻ
+### 7.1. Do Not Judge From Card Titles Alone
 
-Một PBI **“Nâng cấp pipeline tích hợp dữ liệu”** có thể là enabler cần thiết và có giá trị giảm rủi ro. Vấn đề là **tổ chức mô tả, ưu tiên và kiểm chứng kết quả ra sao**, không chỉ tiêu đề có chữ API hay không.
+A PBI **“Upgrade data integration pipeline”** might be an essential risk-reducing enabler. What counts is **how outcomes are framed, prioritized, and verified**, not whether “API” appears in the title.
 
-### 7.2. Một câu hỏi mạnh trong refinement
+### 7.2. A Strong Refinement Question
 
-> **“Nếu chỉ PBI này hoàn tất đúng chất lượng, chúng ta có thể kiểm chứng được điều gì mới mà trước đó chưa thể kiểm chứng?”**
+> **“If only this PBI finishes cleanly to quality standards, what new outcome can we verify that we couldn’t verify before?”**
 
-Nếu câu trả lời phụ thuộc toàn bộ vào những phần còn chưa xây, nhóm nên **xem lại ranh giới PBI** hoặc **chủ động nhận đây là enabler** với kết quả học hỏi/kỹ thuật rõ, không gọi nhầm tính năng đã giao.
+If the answer hinges entirely on unbuilt pieces, **revisit PBI boundaries** or **explicitly classify it as an enabler** with clear technical/learning outputs instead of pretending it delivers a user feature.
 
-## 8. User story cần mô tả hành vi và giá trị, không phải câu thần chú
+## 8. User Stories Describe Behavior and Value, Not a Magic Incantation
 
-Một cách diễn đạt thông dụng:
+A common format:
 
-> **Là [đối tượng], tôi muốn [khả năng/hành vi], để [lợi ích hoặc kết quả].**
+> **As [beneficiary], I want [capability/behavior], so that [benefit or outcome].**
 
-Ví dụ:
+Example:
 
-> **“Là học viên đủ điều kiện, tôi muốn đăng ký một workshop còn chỗ và nhận trạng thái xác nhận, để biết mình có thể tham gia hay không.”**
+> **“As an eligible learner, I want to register for an available workshop and receive confirmation status, so that I know whether I can attend.”**
 
-Nhưng định dạng này chỉ là **điểm bắt đầu cuộc trao đổi**. Một câu có đủ ba ô nhưng vẫn không có tiêu chí chấp nhận, quy tắc và rủi ro thì chưa đủ để nhóm làm đúng.
+Yet this template is only a **conversation starter**. Filling three blanks without acceptance criteria, rules, and risks still leaves teams guessing.
 
-### 8.1. Ví dụ story giả tạo
+### 8.1. Example of an Artificial Story
 
-> “Là backend Developer, tôi muốn tạo repository cho bảng đăng ký, để backend có repository.”
+> “As a backend Developer, I want a repository for the registration table, so that the backend has a repository.”
 
-Câu này **có thể mô tả task kỹ thuật**, nhưng không đưa ra hành vi người dùng hoặc kết quả học hỏi rõ. Nếu nó thuộc một PBI đăng ký hoàn chỉnh, nên giữ như task dưới PBI. Nếu cần công việc nền độc lập, mô tả **rủi ro được giảm hoặc khả năng kỹ thuật cần chứng minh**.
+That **describes a technical task**, offering neither user behavior nor clear learning output. If part of a registration PBI, keep it as a task under that PBI. If standalone foundational work is needed, state the **risk reduced or technical capability proven**.
 
-### 8.2. Ba thành phần thực hành của một story
+### 8.2. Three Practical Parts of a Story
 
-- **Card:** Một tên ngắn để nhớ nhu cầu.
-- **Conversation:** Trao đổi với Product Owner, người hiểu nghiệp vụ, Developers, kiểm thử và bên chịu tác động.
-- **Confirmation:** Những ví dụ/điều kiện xác nhận được hành vi mong đợi.
+- **Card:** Brief label recalling the need.
+- **Conversation:** Alignment among Product Owner, domain experts, Developers, testing, and affected parties.
+- **Confirmation:** Concrete examples/conditions verifying expected behavior.
 
-Không cần xem ba chữ C là luật bắt buộc của Scrum; đây là **cách thực hành giúp user story không biến thành một dòng giao việc**.
+The Three Cs are not Scrum law; they are **practical reminders preventing user stories from becoming rigid task tickets**.
 
-### 8.3. Khi user story chưa phải cách diễn đạt tốt nhất
+### 8.3. When User Stories Are Not the Best Framing
 
-Một spike “đánh giá khả năng tái hiện lỗi tranh chỗ cuối trên database đang dùng” không có người dùng trực tiếp thực hiện hành vi mới. Thay vì gượng ép thành user story, nên nêu **câu hỏi kỹ thuật, giới hạn thời gian, đầu ra và cách dùng kết quả**.
+A spike to “evaluate preventing last-seat race conditions on our current database” introduces no direct user behavior. Rather than forcing a fake user story, specify the **technical question, timebox, expected outputs, and how results inform decisions**.
 
-## 9. Tình huống xuyên suốt: đăng ký workshop và ranh giới giá trị
+## 9. End-to-End Scenario: Workshop Registration and Value Boundaries
 
-**Bối cảnh học tập:** Nền tảng tổ chức workshop có số chỗ giới hạn. Học viên đăng nhập, xem buổi học, đăng ký và biết trạng thái của mình. Product Goal là **giúp người học chủ động đặt chỗ đáng tin và giảm xử lý thủ công**.
+**Learning context:** A platform hosts limited-seat workshops. Learners sign in, browse sessions, register, and check status. Product Goal: **help learners reserve seats reliably with minimal manual support.**
 
-### 9.1. Yêu cầu lớn ban đầu
+### 9.1. Broad Initial Requirement
 
-> “Xây module quản lý đăng ký workshop, gồm danh sách, bộ lọc, đăng ký, giữ chỗ cuối, email, hủy, lịch tháng, dashboard, báo cáo, phân quyền và tích hợp vận hành.”
+> “Build the workshop registration module, including listings, filters, registration, last-seat locking, email, cancellation, monthly calendar, dashboard, reporting, permissions, and ops integration.”
 
-Yêu cầu này có nhiều loại giá trị và rủi ro. Nếu giữ nguyên một PBI lớn rồi chia task theo tầng, nhóm khó chứng minh tiến độ theo giá trị.
+This bundles varied value and risks. Keeping one giant PBI and splitting by technical layer obscures real progress.
 
-### 9.2. Phân biệt lõi và tiện ích
+### 9.2. Separating Core From Enhancements
 
-| Khả năng | Giá trị/rủi ro | Có thể xem là lát cắt riêng? |
+| Capability | Value / Risk | Can It Be a Separate Slice? |
 | --- | --- | --- |
-| Xem workshop đang mở đăng ký | Người học tìm được buổi phù hợp | Có, nếu dữ liệu đúng và hành vi có thể thử |
-| Đăng ký workshop còn chỗ | Người học giữ vị trí hợp lệ | Có, nhưng phải bảo vệ đồng thời/trạng thái theo rủi ro |
-| Xem đăng ký của chính mình | Người học kiểm chứng kết quả | Có, nếu quyền và dữ liệu đúng |
-| Hủy theo chính sách | Người học thay đổi quyết định hợp lệ | Có, nếu chính sách hủy/hoàn chỗ được làm rõ |
-| Email xác nhận | Bổ sung kênh thông tin | Có thể tách nếu không là điều kiện bắt buộc của đăng ký |
-| Bộ lọc nâng cao | Tìm nhanh trong danh sách lớn | Có thể làm sau luồng tìm kiếm tối thiểu |
-| Lịch tháng | Trải nghiệm thay thế | Có thể hoãn nếu không bắt buộc |
-| Báo cáo vận hành | Giám sát và đối soát | Phải xác định phần nào bắt buộc ngay |
+| View open workshops | Learners find suitable sessions | Yes, if data is accurate and testable |
+| Register for available workshop | Learners reserve valid seats | Yes, yet concurrency/state must be protected per risk |
+| View own registrations | Learners verify results | Yes, if ownership and permissions hold |
+| Cancel per policy | Learners adjust choices validly | Yes, once cancel/seat-release rules are clear |
+| Confirmation email | Extra notification channel | Splittable if not mandatory for initial registration |
+| Advanced filters | Faster search in huge lists | Can follow minimal listing/search |
+| Monthly calendar | Alternate browse view | Deferrable unless mandatory |
+| Ops reporting | Monitoring and reconciliation | Must clarify what is mandatory at launch |
 
-**Lưu ý:** Nhãn “có thể tách” chưa quyết định thứ tự hay tính bắt buộc. Nếu có nghĩa vụ hợp đồng, chính sách nghiệp vụ hoặc an toàn yêu cầu hủy/email/báo cáo ngay khi mở đăng ký, nhóm **không được tự ý hoãn**.
+**Note:** “Splittable” does not decide order or obligation. If contracts, business policies, or safety require cancellation/email/reporting at launch, the team **cannot unilaterally defer them**.
 
-### 9.3. Định nghĩa người nhận giá trị
+### 9.3. Defining Value Recipients
 
-Không chỉ có học viên. Nhân viên Support cần thấy trạng thái đối soát để xử lý lỗi; người vận hành cần alert; Product Owner cần hiểu số người đăng ký thành công. Một lát cắt có thể mang **giá trị cho vai trò nội bộ**, nhưng phải nêu **kết quả kiểm chứng được**, không chỉ tên chức năng kỹ thuật.
+Beneficiaries are not learners alone. Support needs reconciliation visibility for errors; ops needs alerts; Product Owner needs valid signup counts. Slices can deliver **internal-role value**, provided **verifiable outcomes** are stated rather than pure technical names.
 
-## 10. So sánh hai cách chia cùng yêu cầu
+## 10. Comparing Two Ways to Split the Same Requirement
 
-### 10.1. Phân rã theo tầng — nguy cơ tích hợp muộn
+### 10.1. Layer Breakdown — Late-Integration Risk
 
-| Thẻ | Kết quả kỹ thuật dự kiến | Có thể demo hành vi người dùng? |
+| Card | Expected Technical Result | Can Demo User Behavior? |
 | --- | --- | --- |
-| T1. Tạo bảng và entity | Dữ liệu lưu được | Chưa |
-| T2. Thêm endpoint đăng ký | API có đường gọi | Chưa chắc đúng giao dịch/điều kiện |
-| T3. Tạo form đăng ký | UI nhận input, có thể dùng mock | Chưa chắc kết nối thật |
-| T4. Thêm queue gửi email | Hệ thống có thể phát sự kiện | Chưa chắc nhận trạng thái đúng |
-| T5. Viết integration tests | Kiểm tra liên tầng | Chỉ lúc này mới biết giả định đã khớp |
-| T6. Kết nối UI/API | Hành trình đầu cuối | Rủi ro tập trung cuối luồng |
+| T1. Create table and entity | Data persists | Not yet |
+| T2. Add registration endpoint | Callable API route | Transaction/rules unverified |
+| T3. Build registration form | UI accepts input, maybe mocked | Real connection unverified |
+| T4. Add email queue | Emits events | Real status unverified |
+| T5. Write integration tests | Cross-layer checks | Only now do assumptions clash |
+| T6. Connect UI/API | End-to-end journey | Risk bunched at the end |
 
-Cách chia này có thể dùng **làm task nội bộ**, nhưng nếu xem T1–T4 là **bốn Increment độc lập**, dashboard sẽ tạo nhận thức sai.
+This works for **internal tasks**, yet treating T1–T4 as **four independent Increments** makes dashboards lie.
 
-### 10.2. Phân rã theo lát cắt dọc — ưu tiên kiểm chứng sớm
+### 10.2. Vertical Slices — Prioritizing Early Verification
 
-| PBI/lát cắt | Điều người dùng làm được | Kiểm chứng tối thiểu |
+| PBI / Slice | What Users Can Do | Minimum Verification |
 | --- | --- | --- |
-| S1. Xem workshop mở đăng ký | Nhìn được buổi, thời điểm, trạng thái còn chỗ đáng tin | API và UI dùng cùng nguồn dữ liệu, test điều kiện mở |
-| S2. Đăng ký một workshop còn chỗ | Đặt chỗ hợp lệ, nhận kết quả rõ | Trạng thái, phân quyền, giao dịch và test concurrent |
-| S3. Xem đăng ký của mình | Xác minh trạng thái đã lưu | Kiểm tra chủ thể và truy cập tài khoản khác |
-| S4. Hủy theo chính sách đã xác minh | Hủy đúng điều kiện, không làm sai sức chứa | Quy tắc hủy, quyền, trạng thái và test cạnh tranh |
-| S5. Nhận thông báo sau xác nhận | Có kênh cập nhật bổ sung | Contract, retry/idempotency, không báo sai |
-| S6. Tìm kiếm/lọc nâng cao | Tìm workshop nhanh hơn | Acceptance examples và quan sát thực |
+| S1. View open workshops | See accurate sessions, times, open-seat status | API & UI share data source; open-state tests |
+| S2. Register for open workshop | Book valid seat, get clear status | Status, permissions, transactions, concurrency test |
+| S3. View own registrations | Verify stored status | Ownership and cross-account access checks |
+| S4. Cancel per verified policy | Cancel validly without corrupting capacity | Cancel rules, permissions, state, race tests |
+| S5. Post-confirmation alerts | Receive supplemental updates | Contracts, retry/idempotency, no false alerts |
+| S6. Advanced search/filters | Locate workshops faster | Acceptance examples and real usage checks |
 
-### 10.3. Không phải mỗi lát cắt đều phải độc lập với tất cả phần trước
+### 10.3. Not Every Slice Must Be Independent of Prior Slices
 
-S2 sử dụng dữ liệu workshop mà S1 đã giới thiệu; S3 dùng đăng ký từ S2. **Tính tăng dần** nghĩa là mỗi bước **bổ sung khả năng có thể kiểm chứng trên nền sản phẩm hiện tại**, không bắt buộc “mỗi story không có dependency nào”.
+S2 uses workshop records from S1; S3 reads registrations from S2. **Incremental** means each step **adds verifiable capability atop current software**, not “zero dependencies between stories.”
 
-### 10.4. Không chia phạm vi an toàn thành giai đoạn gây hại
+### 10.4. Never Split Safety Rules Into Harmful Phases
 
-Không được tách thành:
+Never split into:
 
-- “Đăng ký hoạt động nhưng chưa kiểm soát vượt sức chứa” rồi **mở cho người dùng thật**.
-- “Xem trạng thái nhưng chưa kiểm tra chủ sở hữu dữ liệu” rồi phát hành.
-- “Gửi email xác nhận dù giao dịch chưa được xác nhận” rồi gọi là hoàn tất.
+- “Registration works without overbooking protection” then **open to real learners**.
+- “View status without ownership checks” then release.
+- “Send confirmation email before transaction commits” then mark finished.
 
-Nếu kiểm soát đồng thời, phân quyền hoặc chính xác trạng thái là điều kiện bắt buộc, chúng **thuộc ranh giới an toàn của lát cắt tương ứng**, không phải tùy chọn trang trí.
+Where concurrency control, authorization, or accurate status are mandatory, they **belong inside the safety boundary of that slice**, not optional decoration.
 
-## 11. Phép thử đầu cuối cho lát cắt đăng ký tối thiểu
+## 11. End-to-End Checks for the Minimal Registration Slice
 
-Lát cắt **“Học viên đủ điều kiện đăng ký workshop còn chỗ và nhận xác nhận”** có thể phải vượt qua các trường hợp:
+The slice **“Eligible learners register for open workshops and receive confirmation”** may need to pass:
 
-1. Workshop tồn tại, đang mở đăng ký, còn chỗ và học viên đủ điều kiện.
-2. Không đăng ký được nếu workshop hết chỗ hoặc đã đóng.
-3. Không được xem/sửa dữ liệu đăng ký của học viên khác.
-4. Khi hai yêu cầu tranh chỗ cuối, trạng thái cuối cùng không vượt sức chứa.
-5. Không sinh xác nhận trùng hoặc kết quả mơ hồ khi client gửi lại sau timeout theo chính sách đã thống nhất.
-6. Giao diện biểu thị kết quả dựa trên **nguồn dữ liệu đáng tin**, không chỉ nhờ một thông báo thành công giả.
-7. Hệ thống có log/quan sát và đường hỗ trợ phù hợp mức rủi ro.
+1. Workshop exists, registration is open, seats remain, and learner is eligible.
+2. Registration blocked if workshop is full or closed.
+3. No viewing/editing another learner’s registrations.
+4. When two requests race for the last seat, final state never exceeds capacity.
+5. No duplicate confirmations or ambiguous states when clients retry after timeout under agreed rules.
+6. UI shows status from **authoritative data**, never fake client-side success banners.
+7. Logs/observability and support paths match risk level.
 
-### 11.1. Một số acceptance examples bằng Gherkin
+### 11.1. Sample Gherkin Acceptance Examples
 
 ~~~gherkin
-Feature: Đăng ký workshop còn chỗ
+Feature: Register for an available workshop
 
-  Scenario: Học viên hợp lệ đăng ký thành công
-    Given học viên đã đăng nhập và đủ điều kiện
-    And workshop đang mở đăng ký và còn 2 chỗ
-    When học viên xác nhận đăng ký
-    Then hệ thống lưu đúng một đăng ký được xác nhận
-    And học viên thấy trạng thái "Đã xác nhận"
-    And số chỗ còn lại phản ánh trạng thái đã lưu
+  Scenario: Eligible learner registers successfully
+    Given learner is logged in and eligible
+    And workshop is open with 2 remaining seats
+    When learner confirms registration
+    Then system stores one confirmed registration
+    And learner sees status "Confirmed"
+    And remaining seats reflect the persisted state
 
-  Scenario: Workshop đã hết chỗ
-    Given workshop đang mở đăng ký nhưng không còn chỗ
-    When học viên yêu cầu đăng ký
-    Then hệ thống không tạo đăng ký được xác nhận
-    And học viên nhận thông báo phù hợp
+  Scenario: Workshop is full
+    Given workshop is open with zero remaining seats
+    When learner requests registration
+    Then system creates no confirmed registration
+    And learner receives an appropriate full-workshop message
 
-  Scenario: Không cho xem đăng ký của người khác
-    Given học viên A đã đăng ký workshop
-    And học viên B đã đăng nhập
-    When học viên B yêu cầu xem đăng ký của A
-    Then yêu cầu bị từ chối theo chính sách phân quyền
-    And dữ liệu riêng của A không bị tiết lộ
+  Scenario: Prevent viewing another user's registration
+    Given learner A registered for a workshop
+    And learner B is logged in
+    When learner B requests A's registration
+    Then request is denied per authorization policy
+    And none of A's private data is disclosed
 ~~~
 
-Các bước là **mô tả hành vi**, không phải bộ mã test thực thi sẵn. Mỗi kịch bản phải được nối với cách kiểm chứng phù hợp và dữ liệu có kiểm soát.
+Steps describe **behavior**, not runnable test code. Connect every scenario to real verification and controlled test data.
 
-### 11.2. Kiểm thử đồng thời không chỉ là hai lệnh nối tiếp
+### 11.2. Concurrency Testing Is More Than Sequential Calls
 
-Khi chỉ còn một chỗ và hai yêu cầu tới gần như cùng lúc, cần thẩm định **nguồn sự thật, transaction/constraint, isolation hoặc cơ chế phù hợp của kiến trúc thực tế**. Một unit test với repository giả có thể xác minh một phần logic, nhưng **chưa chứng minh database thật xử lý tranh chỗ đúng**.
+With one seat left and two nearly simultaneous requests, verify **source of truth, transactions/constraints, isolation, or actual architecture controls**. Unit tests with mocked repositories verify partial logic, yet **never prove real databases handle last-seat races safely**.
 
-### 11.3. Test và phản hồi cần có thể tái hiện
+### 11.3. Make Tests and Feedback Reproducible
 
-Với một lỗi cạnh tranh, nhóm nên lưu **điều kiện bắt đầu, dữ liệu, cách phát đồng thời, kết quả thực tế, kết quả mong đợi và phiên bản code/môi trường**. Nếu chỉ nói “QA thấy lỗi đôi khi xảy ra”, nhóm khó biết đã sửa và có thể giảm nguy cơ quay lại không.
+For race bugs, log **initial state, data, concurrent firing setup, actual result, expected result, and code/environment version**. Saying “QA saw it flake occasionally” makes confirming fixes or preventing regressions hard.
 
-## 12. Definition of Done và acceptance criteria: hai lớp kiểm chứng khác nhau
+## 12. Definition of Done vs. Acceptance Criteria: Two Distinct Verification Layers
 
-**Acceptance criteria** mô tả những ví dụ/điều kiện cụ thể của PBI. **Definition of Done** là chuẩn chất lượng chung cho Increment trong Scrum.
+**Acceptance criteria** specify concrete examples/rules of one PBI. **Definition of Done** sets shared quality standards for Increments in Scrum.
 
-| Điều kiện | Chủ yếu thuộc phạm vi nào? | Ví dụ |
+| Condition | Primarily Belongs To? | Example |
 | --- | --- | --- |
-| Workshop hết chỗ không được xác nhận thêm | Acceptance criteria | Quy tắc nghiệp vụ của lát cắt đăng ký |
-| Người dùng chỉ thấy dữ liệu đăng ký của mình | Acceptance criteria, đồng thời có thể liên hệ chuẩn bảo mật chung | Kiểm chứng phân quyền |
-| Increment được tích hợp và kiểm thử theo tiêu chuẩn nhóm | Definition of Done | Build/test bắt buộc đạt |
-| Không đưa secret vào mã hoặc log không an toàn | Chuẩn chất lượng/bảo mật chung | Review, kiểm tra phù hợp |
-| UI phản ánh đúng trạng thái lưu | Acceptance criteria và kiểm chứng tích hợp | Hành trình người dùng end-to-end |
-| Có cách chẩn đoán lỗi quan trọng | Chuẩn vận hành tùy mức rủi ro | Log/metric/runbook tương ứng |
+| Full workshops reject new bookings | Acceptance criteria | Business rule of registration slice |
+| Users see only own registration data | Acceptance criteria, plus shared security standards | Authorization check |
+| Increment integrated and tested to team bar | Definition of Done | Required builds/tests pass |
+| No secrets in code or unsafe logs | Shared quality/security standards | Reviews and appropriate scans |
+| UI reflects true stored status | Acceptance criteria and integration checks | End-to-end user journey |
+| Diagnostic capability for critical bugs | Operational standard fit to risk | Matching logs/metrics/runbooks |
 
-### 12.1. DoD không tự động đồng nhất với “đã release”
+### 12.1. DoD Does Not Automatically Equal “Released”
 
-Một Increment đạt DoD trong Scrum **có thể sẵn sàng sử dụng** và có thể được giao cho stakeholder trước Sprint Review, nhưng quyết định mở cho người dùng thật còn tùy **quyền phát hành, chính sách sản phẩm, nghĩa vụ bảo mật/vận hành và điều kiện release phù hợp**.
+A Scrum Increment meeting DoD **is usable** and may deliver to stakeholders before Sprint Review, yet opening to all production users depends on **release authority, product policies, security/ops duties, and rollout gates**.
 
-Nếu một PBI chưa đạt DoD, **không được xem là Increment Done** chỉ vì demo trên mock trông đẹp. Nhưng cũng không nên mặc định mọi PBI đã Done phải lập tức mở rộng tới tất cả người dùng nếu rollout cần kiểm soát.
+If a PBI misses DoD, **never treat it as a Done Increment** just because mock demos look polished. Equally, not every Done PBI must instantly expose to 100% of users if controlled rollout is required.
 
-### 12.2. Thu hẹp phạm vi khác hạ chuẩn chất lượng
+### 12.2. Narrowing Scope Differs from Lowering Quality
 
-Đúng:
+Right:
 
-> “Lần đầu chỉ hỗ trợ đăng ký workshop mở, không có tính năng lịch tháng nâng cao; kiểm soát dữ liệu và phân quyền vẫn đầy đủ.”
+> “Initial release supports open workshops only, skipping monthly calendar view; data controls and permissions remain complete.”
 
-Sai:
+Wrong:
 
-> “Lần đầu cho phép đăng ký nhưng chưa xử lý tranh chỗ cuối; Sprint sau mới sửa vì lần này cần demo số lượng chức năng.”
+> “Initial release allows booking without last-seat race checks; fix next Sprint because this Sprint needs feature count for demos.”
 
-**Phạm vi có thể thương lượng trong giới hạn nghĩa vụ; tính đúng và an toàn cần giữ theo rủi ro thực.**
+**Scope negotiates within obligations; correctness and safety stay anchored to real risk.**
 
-## 13. Các kỹ thuật chia lát cắt theo hành vi
+## 13. Behavioral Slicing Techniques
 
-Không có một công thức chung cho mọi user story. Khi một story quá lớn, hãy hỏi **có những khác biệt hành vi nào có thể đưa ra phản hồi độc lập**, thay vì chỉ tìm cách giao bớt file cho từng người.
+No single recipe fits every user story. When one grows huge, ask **what behavioral differences yield independent feedback**, rather than hunting files to distribute per person.
 
-| Kỹ thuật | Câu hỏi chia | Ví dụ workshop | Điều cần giữ |
+| Technique | Slicing Question | Workshop Example | What Must Hold |
 | --- | --- | --- | --- |
-| **Các bước của luồng** | Bước nào tạo một kết quả hoàn chỉnh? | Xem workshop → đăng ký → xem trạng thái → hủy | Không tạo bước vô dụng hoặc gây hiểu nhầm |
-| **Kịch bản nghiệp vụ** | Happy path và trường hợp nào có thể tách? | Đăng ký thường; đăng ký theo danh sách chờ | Happy path vẫn phải an toàn và đúng |
-| **Quy tắc nghiệp vụ** | Có nhóm quy tắc nào có thể bổ sung sau? | Buổi miễn phí trước; chính sách ưu đãi phức tạp sau | Không bỏ quy tắc bắt buộc của lần dùng đầu |
-| **Phân đoạn người dùng** | Có nhóm người dùng có phạm vi nhu cầu khác? | Học viên nội bộ trước, đối tác sau | Quyền và cam kết cho từng nhóm vẫn đúng |
-| **Dữ liệu đầu vào** | Tập dữ liệu đơn giản nào đủ làm tác vụ thật? | Workshop một lịch cố định trước lịch nhiều ca | Không giả dữ liệu production thành công |
-| **Thao tác theo trường hợp sử dụng** | Read-only và write path có thể tách? | Xem workshop trước đăng ký | Không coi chỉ có DB/API là giá trị đọc được |
-| **Phức tạp trải nghiệm** | Giao diện đơn giản giải quyết nhu cầu chưa? | Danh sách trước lịch tháng | Kết quả nghiệp vụ không bị giảm chất lượng |
-| **Tích hợp** | Có giá trị nào trước khi thêm kênh phụ? | Trạng thái trong ứng dụng trước email nhắc | Nếu email bắt buộc theo cam kết thì không thể hoãn |
-| **Mức hỗ trợ/khả năng mở rộng** | Có thể bắt đầu với lưu lượng đã định nghĩa? | Nhóm người dùng thử được phép trước khi mở rộng | Guardrail và thẩm quyền release rõ |
-| **Khám phá/giảm rủi ro** | Có một câu hỏi cần kiểm chứng trước khi chọn giải pháp? | Spike về concurrency trên database thật | Ghi đúng là học hỏi, không giả giao tính năng |
+| **Workflow steps** | Which step yields a complete outcome? | Browse → register → view status → cancel | Avoid useless or misleading partial steps |
+| **Business scenarios** | Happy path vs. deferrable edge cases? | Standard booking; waitlist booking | Happy path stays safe and accurate |
+| **Business rules** | Can rule groups layer incrementally? | Free sessions first; complex discount tiers later | Never drop launch-mandatory rules |
+| **User segments** | Do user groups have narrower needs? | Internal learners first, external partners later | Permissions and duties fit each group |
+| **Input data** | Which simple dataset executes real tasks? | Single-date workshops before multi-session schedules | Never fake production success |
+| **Use-case operations** | Can read-only and write paths split? | Browse workshops before registering | Never count DB/API alone as user-readable value |
+| **UX complexity** | Does a simpler UI solve the core job? | List view before monthly calendar | Business accuracy stays uncompromised |
+| **Integrations** | Does core value exist before secondary channels? | In-app status before reminder emails | If emails are committed mandatory, cannot defer |
+| **Scale / support tier** | Can we start with defined traffic/cohort? | Authorized pilot cohort before full launch | Explicit guardrails and release authority |
+| **Discovery / risk reduction** | What single question needs testing first? | Spike concurrency on real database | Label clearly as learning, not shipped feature |
 
-### 13.1. “Dễ nhất trước” không phải nguyên tắc duy nhất
+### 13.1. “Easiest First” Is Not the Only Rule
 
-Một lát cắt nhỏ nhưng ít giá trị có thể làm nhóm bận mà không giúp giảm bất định. Có lúc nên ưu tiên **rủi ro lớn trước**: ví dụ thẩm định tranh chỗ cuối và phân quyền trước khi xây email hay lịch tháng.
+Tiny low-value slices keep teams busy without cutting uncertainty. Sometimes prioritize **highest risk first**: e.g., verify last-seat concurrency and permissions before building emails or calendars.
 
-### 13.2. Chọn hướng chia theo điều cần học
+### 13.2. Slice Around What Needs Learning
 
-- Nếu chưa biết người dùng hiểu trạng thái không → chia theo **giao diện/thông tin phản hồi** có thể thử.
-- Nếu rủi ro nằm ở giao dịch → làm **lát cắt đăng ký tối thiểu và test đồng thời**.
-- Nếu sợ dependency đối tác → thử **contract/integration path tối thiểu** để giảm rủi ro.
-- Nếu PBI chờ QA lâu → giảm kích thước lô, cùng viết examples và **test sớm**.
+- Unsure whether users grasp status labels → slice a **testable UI/copy feedback loop**.
+- Risk sits in transactions → build **minimal booking slice with concurrency tests**.
+- Fear partner dependencies → build **minimal contract/integration path** to cut risk.
+- PBIs stall in QA → shrink batch sizes, co-write examples, and **test early**.
 
-## 14. Chia theo kịch bản: happy path và ngoại lệ đúng cách
+## 14. Slicing by Scenarios: Happy Paths and Exceptions Properly
 
-Một kỹ thuật phổ biến là làm rõ **kịch bản thông thường** trước, sau đó xem ngoại lệ nào có thể đưa vào phần tiếp theo. Nhưng có hai loại ngoại lệ rất khác nhau.
+A common tactic clarifies the **typical happy path** first, then evaluates which exceptions follow later. Yet exceptions fall into two very different buckets.
 
-### 14.1. Ngoại lệ có thể hoãn nếu không bắt buộc
+### 14.1. Exceptions Deferrable When Non-Mandatory
 
-Ví dụ **đăng ký workshop cơ bản** có thể chưa hỗ trợ:
+For example, **basic workshop registration** might defer:
 
-- Mã giảm giá nhiều tầng.
-- Danh sách chờ tự động.
-- Đổi từ một workshop sang workshop khác.
-- Gợi ý khóa học dựa trên sở thích.
-- Gửi SMS nhắc lịch.
+- Multi-tier promo codes.
+- Automated waitlists.
+- Swapping between workshops.
+- Interest-based course suggestions.
+- SMS reminders.
 
-Nhóm vẫn có thể tạo một luồng đăng ký **đúng cho phạm vi cho phép**, với điều kiện không có nghĩa vụ hoặc quy tắc hiện hành yêu cầu các khả năng trên.
+Teams can deliver a **correct booking flow within allowed scope**, provided no binding obligation demands those features immediately.
 
-### 14.2. Ngoại lệ không thể bỏ để “nhỏ”
+### 14.2. Exceptions Never Skipped Just to Look “Small”
 
-Những trường hợp như **workshop đã hết chỗ, người không có quyền, request gửi lại, dữ liệu không hợp lệ, giao dịch bị tranh chấp** có thể trực tiếp quyết định tính đúng và an toàn của hành vi cốt lõi.
+Cases like **full workshops, unauthorized users, retried requests, invalid inputs, and concurrent seat contention** directly determine core correctness and safety.
 
-Nếu sản phẩm cho phép nhiều người đăng ký cùng lúc, không nên xem cạnh tranh chỗ cuối là một “edge case optional” có thể mở sau khi phát hành dù đã biết nó có thể gây dữ liệu sai.
+If multiple users register concurrently, never label last-seat races an “optional edge case” deferred post-launch when known to corrupt data.
 
-### 14.3. Quy tắc thực dụng
+### 14.3. Pragmatic Rule
 
-> **“Bỏ một trường hợp chỉ khi phạm vi được phép sử dụng đã được giới hạn rõ và phần đang mở vẫn đúng, an toàn, đáng tin.”**
+> **“Defer a case only when allowed usage scope is bounded clearly and what stays open remains accurate, safe, and trustworthy.”**
 
-Nếu chưa thể giới hạn phạm vi để bỏ ngoại lệ, hạng mục cần đủ kiểm chứng hoặc chưa nên phát hành.
+If scope cannot safely exclude an exception, test it thoroughly before release.
 
-## 15. Chia theo luồng hoạt động mà không tạo mảnh vụn
+## 15. Slicing Along Journeys Without Creating Useless Fragments
 
-Yêu cầu rộng **“Quản lý đăng ký workshop”** chứa nhiều hành trình có thể xem là những giá trị tăng dần:
+The broad ask **“Manage workshop registrations”** holds multiple incremental journeys:
 
-1. Học viên **tìm** buổi đang mở.
-2. Học viên **chọn và đăng ký** đúng một chỗ.
-3. Học viên **xem lại trạng thái**.
-4. Học viên **hủy hợp lệ** khi có nhu cầu.
-5. Học viên **nhận thông báo** theo chính sách.
-6. Support **đối soát** khi gặp sự cố.
+1. Learner **finds** open sessions.
+2. Learner **selects and reserves** one seat.
+3. Learner **checks status**.
+4. Learner **cancels validly** when plans change.
+5. Learner **receives notices** per policy.
+6. Support **reconciles** errors.
 
-### 15.1. Chọn một đường đi từ đầu tới cuối
+### 15.1. Pick One End-to-End Path
 
-Thay vì xây toàn bộ tính năng cho tất cả hành trình trước khi tích hợp, chọn một hành trình nhỏ nhưng **khép kín**. Ví dụ:
+Instead of building every step across all journeys before integrating, pick one small **closed journey**. Example:
 
-> “Học viên đã đăng nhập, đủ điều kiện, chọn một workshop còn chỗ trong danh sách và nhận kết quả xác nhận đúng từ hệ thống.”
+> “Signed-in, eligible learner picks an available workshop from the list and receives accurate system confirmation.”
 
-Nó có thể cần cả UI/API/database/test, nhưng **bề rộng nghiệp vụ nhỏ hơn** nhiều so với toàn bộ module.
+It still crosses UI/API/database/tests, yet covers **far narrower business breadth** than the whole module.
 
-### 15.2. Đặt điều kiện rõ cho phần chưa hỗ trợ
+### 15.2. Make Unsupported Boundaries Explicit
 
-Nếu chưa có danh sách chờ:
+When waitlists do not exist yet:
 
-- Người dùng không thấy nút “Tham gia danh sách chờ”.
-- Hệ thống không tạo một trạng thái chờ không được hỗ trợ.
-- Trường hợp hết chỗ được thông báo rõ.
-- Backlog ghi rằng danh sách chờ là khả năng tương lai, không phải phần đã hoàn tất.
+- Users see no “Join Waitlist” button.
+- The system never creates unsupported wait states.
+- Full sessions display clear messages.
+- Backlog tracks waitlists as future work, not finished scope.
 
-Đó là **giới hạn sản phẩm minh bạch**, không phải “ẩn một nửa chức năng lỗi”.
+That is **transparent product scope**, not “hiding half-broken features.”
 
-### 15.3. Đừng chia thành “một click” nếu không có kết quả
+### 15.3. Never Slice Down to “One Click” With No Real Effect
 
-Một PBI “nút đăng ký bấm được” mà không lưu trạng thái thật thường **không có giá trị đăng ký**. Nó có thể là task hoặc prototype phục vụ thử thiết kế, nhưng cần nói rõ **đang kiểm chứng thao tác UI hay đã giao được đăng ký thật**.
+A PBI “registration button clicks” without saving real state **delivers zero registration value**. It may be a task or design prototype, yet label clearly **whether you’re testing UI layout or shipping real booking**.
 
-## 16. Chia theo quy tắc nghiệp vụ: từ đơn giản tới phức tạp
+## 16. Slicing by Business Rules: Simple to Complex
 
-Quy tắc đăng ký có thể gồm:
+Registration rules may cover:
 
-- Workshop có số chỗ giới hạn.
-- Học viên phải có tài khoản và đủ điều kiện.
-- Một người có thể hoặc không thể đăng ký cùng buổi nhiều lần.
-- Có chính sách hủy trước giờ học.
-- Có danh sách chờ, ưu tiên hoặc mã giảm giá.
-- Có mức quyền khác nhau cho nhân viên hỗ trợ.
+- Limited seat capacity.
+- Account and eligibility checks.
+- Single vs. repeat registrations.
+- Pre-session cancellation cutoffs.
+- Waitlists, priority tiers, discount codes.
+- Support staff permission levels.
 
-### 16.1. Thứ tự ví dụ
+### 16.1. Sample Progression
 
-| Lát cắt | Phạm vi quy tắc | Vì sao có thể kiểm chứng |
+| Slice | Rule Scope | Why Verifiable |
 | --- | --- | --- |
-| R1. Workshop chỉ có một loại chỗ | Hiển thị đúng sức chứa và tình trạng mở | Kiểm tra danh sách và dữ liệu nguồn |
-| R2. Đăng ký với quy tắc đủ điều kiện cơ bản | Xác nhận không vượt sức chứa, không trùng theo chính sách | Test nghiệp vụ, đồng thời và trạng thái |
-| R3. Hủy theo một chính sách thống nhất | Giải phóng chỗ nếu đúng điều kiện | Test hủy, quyền, đối soát dữ liệu |
-| R4. Quy tắc đặc biệt theo loại workshop | Một số workshop có điều kiện hoặc ưu tiên riêng | Test từng nhóm quy tắc |
-| R5. Danh sách chờ | Người chưa có chỗ có thể chờ hợp lệ | Test thứ tự, chuyển trạng thái, thông báo |
+| R1. Single seat type workshops | Display accurate capacity and open state | Verify listing and authoritative data |
+| R2. Basic eligibility booking | Confirm without overbooking or disallowed duplicates | Business, concurrency, and state tests |
+| R3. Uniform cancellation policy | Free seats when eligible | Cancel, permission, and reconciliation tests |
+| R4. Workshop-specific special rules | Priority or custom conditions | Test per rule group |
+| R5. Waitlists | Unseated learners queue validly | Ordering, promotion state, notification tests |
 
-**Điểm quan trọng:** Phần R2 vẫn phải kiểm soát chỗ và quyền trong phạm vi đang hoạt động. “Quy tắc đơn giản” không có nghĩa cho phép sai dữ liệu vì chưa làm R4/R5.
+**Key point:** R2 still guards capacity and permissions within active scope. “Simple rules” never means tolerating bad data while awaiting R4/R5.
 
-### 16.2. Khi nào không tách được một quy tắc?
+### 16.2. When a Rule Cannot Split
 
-Nếu quy định bắt buộc nói **mọi đăng ký phải kiểm tra học viên đủ 18 tuổi hoặc có sự đồng ý hợp lệ**, không được mở đăng ký cho nhóm thuộc phạm vi ấy mà bỏ kiểm tra. Khi đó quy tắc **thuộc ranh giới chất lượng/tuân thủ của lát cắt**.
+If mandatory rules state **every booking must verify learners are 18+ or hold valid consent**, never open booking to that audience without checks. That rule sits inside the **compliance/quality boundary of the slice**.
 
-### 16.3. Quy tắc phụ thuộc nhau phải được biểu diễn thật
+### 16.3. Interdependent Rules Must Stay Honest
 
-Hủy chỗ có thể ảnh hưởng danh sách chờ và số chỗ trống. Nếu phần hủy chưa xử lý đúng sức chứa, **đừng đánh dấu phần hủy Done** chỉ vì UI xóa dòng khỏi danh sách.
+Canceling seats impacts waitlists and open counts. If cancellation fails to update capacity cleanly, **never mark cancellation Done** simply because UI removed a row.
 
-## 17. Chia theo dữ liệu và đối tượng sử dụng
+## 17. Slicing by Data and Audience
 
-Một yêu cầu có thể quá lớn do phải hỗ trợ nhiều loại dữ liệu hoặc người dùng. Có thể chọn **một tập đại diện, hợp lệ và đủ tạo kết quả hữu ích** trước.
+Requirements grow huge from supporting many data shapes or user cohorts at once. Pick a **valid, representative subset delivering real utility** first.
 
-### 17.1. Chia theo nhóm workshop
+### 17.1. Slicing by Workshop Type
 
-Ví dụ:
+Example:
 
-- Giai đoạn đầu hỗ trợ workshop **một ca, một địa điểm**, có số chỗ hữu hạn.
-- Sau đó thêm workshop **nhiều ca, có điều kiện đổi lịch**.
-- Cuối cùng thêm workshop **kết hợp online/offline, danh sách chờ, nhiều loại chỗ**.
+- Phase 1 supports **single-session, single-location** workshops with finite capacity.
+- Next add **multi-session, reschedulable** workshops.
+- Later add **hybrid online/offline, waitlists, multi-tier tickets**.
 
-Nhưng nếu một workshop nhiều ca thuộc cam kết mở bán ngày D, không thể tùy ý bỏ nó chỉ vì nó khó hơn; cần **làm rõ phạm vi và quyền quyết định**.
+Yet if multi-session workshops belong to a committed launch on Day D, never drop them arbitrarily just for difficulty; **clarify scope and decision rights**.
 
-### 17.2. Chia theo nhóm người dùng
+### 17.2. Slicing by User Group
 
-Một release có thể được thử trên **nhân viên nội bộ được phép** để xác nhận trải nghiệm hoặc vận hành, rồi mở rộng cho người học bên ngoài theo điều kiện kiểm soát.
+A release may trial with **authorized internal staff** to validate usability or operations before opening externally under controlled gates.
 
-**Nhóm thử nghiệm không tự tạo giá trị production cho mọi người dùng.** Nêu rõ tính chất pilot, khả năng đã kiểm chứng và nghĩa vụ vẫn phải đáp ứng khi mở thực tế.
+**Pilot cohorts do not automatically prove production readiness for all users.** Clarify pilot nature, verified bounds, and remaining launch obligations.
 
-### 17.3. Tránh dữ liệu giả dẫn tới quyết định sai
+### 17.3. Avoid Mock Data Driving False Confidence
 
-Một demo dùng ba workshop hard-code có thể giúp kiểm tra cách trình bày UI. Nhưng nó không chứng minh luồng thật hoạt động khi số chỗ thay đổi theo đăng ký đồng thời.
+A demo with three hard-coded workshops helps test UI layout, yet proves nothing when capacity shifts under concurrent bookings.
 
-Nên tách câu hỏi:
+Separate questions:
 
-- **Prototype:** Người dùng có hiểu cách chọn workshop không?
-- **Increment tích hợp:** Hệ thống thật có đưa ra trạng thái đúng và giữ dữ liệu nhất quán không?
+- **Prototype:** Do users grasp how to pick a workshop?
+- **Integrated Increment:** Does the real system show accurate status and protect data consistency?
 
-Cả hai có thể tạo học hỏi, nhưng **không nên đánh đồng mức bằng chứng**.
+Both generate learning, yet **never equate their evidence levels**.
 
-## 18. Chia theo giao diện và trải nghiệm: bỏ tiện ích, không bỏ ý nghĩa
+## 18. Slicing UI and Experience: Drop Frills, Keep Meaning
 
-Nhiều yêu cầu UI được gộp trong một PBI lớn. Có thể chia theo **mức tiện dụng tăng dần**:
+Many UI enhancements bundle into oversized PBIs. Split by **incremental usability**:
 
-| Phiên bản | Hành vi có ích | Phần có thể để sau |
+| Version | Useful Behavior | Deferrable Extras |
 | --- | --- | --- |
-| V1. Danh sách workshop rõ | Xem tên, lịch, điều kiện, trạng thái còn chỗ | Lịch tháng, animation |
-| V2. Tìm kiếm cơ bản | Tìm theo tên/địa điểm | Bộ lọc nhiều điều kiện và lưu truy vấn |
-| V3. Lọc nâng cao | Lọc theo thời gian, loại workshop | Cá nhân hóa tự động |
-| V4. Gợi ý thông minh | Đề xuất buổi phù hợp có bằng chứng giá trị | Tùy biến ít được dùng |
+| V1. Clear workshop list | See title, schedule, eligibility, seat status | Monthly calendar, animations |
+| V2. Basic search | Search by title/location | Multi-attribute filters & saved queries |
+| V3. Advanced filters | Filter by date, workshop type | Automated personalization |
+| V4. Smart recommendations | Value-evidenced session suggestions | Rarely used custom tweaks |
 
-### 18.1. Đừng mặc định accessibility là polish
+### 18.1. Never Treat Accessibility as Optional Polish
 
-Khả năng sử dụng bàn phím, tên nhãn rõ ràng, trạng thái lỗi có thể hiểu và yêu cầu tiếp cận theo chính sách **không nên bị cắt như animation trang trí**. Mức bắt buộc phụ thuộc đối tượng, cam kết và tiêu chuẩn áp dụng.
+Keyboard navigation, clear labels, understandable errors, and policy-required accessibility **must not be cut like decorative animations**. Mandatory scope reflects target users, commitments, and applicable standards.
 
-### 18.2. Tránh “bản tối giản” làm người dùng hiểu sai
+### 18.2. Avoid “Minimal Versions” That Mislead Users
 
-Nếu giao diện ban đầu hiển thị **“Còn 1 chỗ”** trong khi backend cho phép hai xác nhận đồng thời, thiếu sót không nằm ở giao diện đẹp/xấu mà ở **tính đúng của trải nghiệm**. Cần nguồn trạng thái đáng tin và cách thông báo kết quả thích hợp.
+If UI initially prints **“1 seat left”** while the backend lets two concurrent bookings succeed, the flaw isn’t ugly styling—it’s **broken experience truth**. Rely on trustworthy status sources and accurate messaging.
 
-## 19. Lát cắt theo giả thuyết: kiểm chứng nhu cầu trước khi xây quá nhiều
+## 19. Hypothesis-Driven Slicing: Validate Demand Before Overbuilding
 
-Không phải mọi yêu cầu cần bắt đầu bằng code production. Đôi khi bất định lớn nhất là **người dùng có thật sự cần tính năng**.
+Not every requirement begins with production code. Sometimes the biggest risk is **whether users even want the capability**.
 
-### 19.1. Ví dụ giả thuyết sản phẩm
+### 19.1. Sample Product Hypothesis
 
-> “Học viên thường bỏ dở đăng ký vì không hiểu trạng thái còn chỗ và điều kiện tham gia, chứ không phải vì thiếu lịch tháng.”
+> “Learners abandon booking because seat status and eligibility look unclear, not because they lack a monthly calendar.”
 
-Cách thử:
+How to test:
 
-1. Phỏng vấn/quan sát một số học viên phù hợp.
-2. Kiểm tra cách họ tìm buổi và xác minh trạng thái.
-3. Dùng prototype hoặc lát cắt nhỏ để hỏi về thông tin cần thiết.
-4. Xác định hành vi nào thay đổi, điều gì chưa rõ.
-5. Đưa kết quả vào Product Backlog trước khi đầu tư lịch tháng phức tạp.
+1. Interview/observe a few representative learners.
+2. Watch how they locate sessions and check status.
+3. Use a prototype or tiny slice to test clarity of needed info.
+4. Identify what changes in behavior and what stays unclear.
+5. Feed findings into the Product Backlog before investing in complex calendars.
 
-### 19.2. Không gọi prototype là tính năng đã hoàn tất
+### 19.2. Never Call a Prototype a Finished Feature
 
-Một prototype Figma hoặc UI với dữ liệu giả có thể là **bằng chứng về khả năng hiểu giao diện**, nhưng chưa xác nhận bảo mật, dữ liệu, hiệu năng hay vận hành production. Cần ghi **mục tiêu thử và giới hạn**.
+A Figma mockup or UI running synthetic data yields **evidence of UI comprehension**, not security, data integrity, performance, or production operability. Log **test goals and limits**.
 
-### 19.3. Lát cắt tạo giá trị học hỏi
+### 19.3. Slices Delivering Learning Value
 
-Nếu kết quả thử cho thấy người dùng chỉ cần một nhãn trạng thái rõ, nhóm có thể **bỏ hoặc hoãn** một hạng mục lịch tháng lớn. Giá trị ở đây là **tránh làm một thứ ít hữu ích**, không phải đếm số màn hình đã thiết kế.
+If testing proves learners merely needed clearer status labels, the team can **drop or defer** a massive calendar module. Value here means **avoiding building low-utility features**, not counting screens designed.
 
-## 20. Spike và enabler: công việc kỹ thuật cần thiết nhưng phải gọi đúng
+## 20. Spikes and Enablers: Essential Engineering Work, Labeled Honestly
 
-Không phải mọi PBI đều là tính năng người dùng. Một nhóm Agile vẫn cần:
+Not every PBI is a user-facing feature. Agile teams also need to:
 
-- Điều tra giới hạn công nghệ.
-- Nâng cấp CI/test để giao sản phẩm an toàn.
-- Tạo công cụ đối soát dữ liệu.
-- Cải thiện môi trường để phát hiện lỗi nhanh.
-- Refactor ranh giới một module nhằm giảm nguy cơ thay đổi.
-- Chuẩn bị đường migration có kiểm chứng.
+- Investigate technology limits.
+- Upgrade CI/tests for safe shipping.
+- Build data reconciliation tooling.
+- Improve environments for faster bug detection.
+- Refactor module boundaries to cut change risk.
+- Prepare verified migration paths.
 
-### 20.1. Spike cần một câu hỏi và timebox
+### 20.1. Spikes Need a Clear Question and Timebox
 
-Ví dụ:
+Example:
 
-> **Spike:** “Trong một khoảng thời gian đã thỏa thuận, kiểm chứng hai cơ chế xử lý tranh chỗ cuối trên database hiện tại; so sánh tính đúng khi request đồng thời, chi phí triển khai, mức khóa và cách kiểm thử; ghi kết luận, rủi ro còn lại và quyết định đề xuất.”
+> **Spike:** “Within an agreed timebox, test two mechanisms preventing last-seat overbooking on our current database; compare correctness under concurrent requests, implementation cost, locking impact, and testability; record findings, remaining risks, and proposed approach.”
 
-Đầu ra có thể gồm **test proof-of-concept, kết quả chạy, ADR ngắn và PBI tiếp theo được làm rõ**.
+Outputs may include **proof-of-concept tests, benchmark runs, a brief ADR, and refined follow-up PBIs**.
 
-### 20.2. Spike không phải cách trì hoãn vô hạn
+### 20.2. Spikes Are Not Open-Ended Delays
 
-Nếu một spike chỉ ghi “nghiên cứu concurrency” mà không có câu hỏi kết thúc, nhóm khó biết đã học đủ chưa. Nên nêu:
+If a spike merely reads “research concurrency” with no exit question, teams never know when learning is enough. State:
 
-- Điều cần quyết định sau spike.
-- Các phương án cần so sánh.
-- Bằng chứng cần thu.
-- Giới hạn thử và thời điểm xem lại.
-- Rủi ro nếu không thể kết luận.
+- Decisions the spike must inform.
+- Options compared.
+- Evidence needed.
+- Trial timebox and review date.
+- Fallback if inconclusive.
 
-### 20.3. Enabler nên liên hệ với giá trị kế tiếp
+### 20.3. Tie Enablers to Upcoming Value
 
-Ví dụ enabler **“Tăng độ tin cậy integration tests của đăng ký”** có thể giúp nhóm giao nhiều lát cắt an toàn hơn. Nên mô tả **nó gỡ blocker nào, cách xác nhận pipeline ổn và nhóm nào sẽ hưởng lợi**, không đơn giản đếm số test viết thêm.
+An enabler **“Stabilize registration integration tests”** helps teams deliver future slices safely. Describe **which blocker it removes, how pipeline health is verified, and who benefits**, rather than counting tests added.
 
-### 20.4. Không biến mọi refactor thành user story giả
+### 20.4. Never Disguise Every Refactor as a Fake User Story
 
-Một refactor không làm thay đổi hành vi người dùng nhưng giúp giảm phức tạp và tăng testability vẫn có thể cần thiết. Hãy quản lý nó **minh bạch như công việc kỹ thuật có tiêu chí kiểm chứng**, không viết một câu “Là học viên, tôi muốn code sạch hơn” cho có định dạng.
+A refactor altering no user behavior while cutting complexity and boosting testability remains worthwhile. Manage it **transparently as technical work with verification criteria**, instead of writing “As a learner, I want cleaner code” just to fit templates.
 
-## 21. Walking skeleton: dựng đường đầu cuối mỏng để phát hiện tích hợp sớm
+## 21. Walking Skeleton: Thin End-to-End Path Catching Integration Early
 
-**Walking skeleton** là một đường đi tối thiểu xuyên qua những phần chính của kiến trúc nhằm chứng minh **các thành phần có thể kết nối và vận hành cùng nhau**, trước khi bổ sung toàn bộ quy tắc nghiệp vụ.
+A **walking skeleton** is a minimal end-to-end path across core architectural pieces proving **components connect and run together** before layering full business rules.
 
-Ví dụ đường kỹ thuật:
+Technical path example:
 
 ~~~text
 Browser/UI
-  -> API gateway / ứng dụng
-  -> Service đăng ký
-  -> Database thử nghiệm
-  -> Response hiển thị ở UI
-  -> Test trong CI
+  -> API gateway / app
+  -> Registration service
+  -> Test database
+  -> Response rendered in UI
+  -> Tested in CI
 ~~~
 
-### 21.1. Nó giúp học gì?
+### 21.1. What Does It Teach?
 
-- Có thể chạy pipeline build/deploy/test với các thành phần tương ứng?
-- Contract UI–API có khớp?
-- Quyền truy cập môi trường và dữ liệu thử có sẵn?
-- Có quan sát log/trace để chẩn đoán lỗi?
-- Các tầng có thể tích hợp trong một thay đổi nhỏ?
+- Can build/deploy/test pipelines run across these components?
+- Do UI–API contracts align?
+- Are environment access and test data ready?
+- Are logs/traces observable to diagnose errors?
+- Can layers integrate inside small changes?
 
-### 21.2. Nó chưa chứng minh điều gì?
+### 21.2. What Does It Not Prove Yet?
 
-Một skeleton có thể chỉ lưu một bản ghi đơn giản, chưa bảo đảm:
+A skeleton saving one dummy record does not verify:
 
-- Đúng chính sách đăng ký.
-- Không vượt sức chứa khi đồng thời.
-- Quyền của từng học viên.
-- Retry/idempotency.
-- Dữ liệu production hoặc tải thực.
+- Full booking policies.
+- Last-seat concurrency safety.
+- Individual learner authorization.
+- Retries/idempotency.
+- Production data or real load.
 
-Do đó nó là **bằng chứng giảm rủi ro tích hợp/hạ tầng**, chưa phải mặc định một **Increment giá trị người dùng hoàn chỉnh**.
+Thus it yields **integration/infrastructure risk reduction**, not automatically a **complete user-value Increment**.
 
-### 21.3. Từ skeleton tới lát cắt có giá trị
+### 21.3. From Skeleton to Value Slice
 
-Bổ sung một hành vi nghiệp vụ cụ thể cùng điều kiện chất lượng vào đường đã kết nối. Khi có thể xác minh **“một học viên hợp lệ được xác nhận đúng và trạng thái được đọc lại”** trong môi trường phù hợp, nhóm đã tiến gần một lát cắt thực hơn việc xây toàn bộ tầng backend mà không đi qua UI.
+Layer one concrete business behavior and quality criteria onto the wired path. Once you can verify **“one eligible learner gets validly confirmed and reads status back”** in a fitting environment, you stand far closer to real slices than building all backend layers blind of UI.
 
-## 22. Kiểm thử theo rủi ro trong từng lát cắt
+## 22. Risk-Based Testing Inside Every Slice
 
-Để một PBI có thể kiểm chứng sớm, kiểm thử không nên chỉ xuất hiện **sau khi tất cả task kỹ thuật báo hoàn tất**.
+For early verification, testing cannot appear **only after all technical tasks mark complete**.
 
-### 22.1. Các tầng kiểm chứng có vai trò khác nhau
+### 22.1. Verification Layers Serve Distinct Roles
 
-| Tầng hoặc loại kiểm chứng | Câu hỏi | Ví dụ workshop |
+| Layer / Check Type | Question | Workshop Example |
 | --- | --- | --- |
-| **Unit test** | Logic nhỏ có đúng trong các tình huống đại diện? | Hàm xác định đủ điều kiện, tính thời hạn hủy |
-| **Integration test** | Thành phần thật tương tác đúng? | Database transaction và truy cập đồng thời |
-| **Contract test** | Hai hệ thống thống nhất input/output và ý nghĩa? | API dịch vụ email/đối tác |
-| **End-to-end test** | Người dùng hoàn tất hành trình qua các tầng? | Chọn workshop, đăng ký, đọc lại trạng thái |
-| **Security/authorization test** | Vai trò và dữ liệu được bảo vệ? | Tài khoản B không đọc đăng ký của A |
-| **Performance/operational check** | Hành vi đáng tin dưới tải/môi trường đã định? | Timeout và tranh chấp khi nhiều yêu cầu |
-| **User/stakeholder feedback** | Kết quả có dễ hiểu và hữu ích? | Người học hiểu mình đã có chỗ hay chưa |
+| **Unit test** | Is small logic right across key cases? | Eligibility check, cancel cutoff math |
+| **Integration test** | Do real components interact cleanly? | DB transactions and concurrent access |
+| **Contract test** | Do connected systems agree on payload & meaning? | Email/partner service API |
+| **End-to-end test** | Can users finish journeys across layers? | Pick workshop, register, view status |
+| **Security/authorization test** | Are roles and data protected? | Account B cannot read A’s bookings |
+| **Performance/ops check** | Does behavior hold under defined load/env? | Timeouts and contention under bursts |
+| **User/stakeholder feedback** | Is output clear and useful? | Learners know whether they hold a seat |
 
-### 22.2. Không phải mọi lát cắt đều cần cùng số lượng test
+### 22.2. Not Every Slice Needs Identical Test Volume
 
-Một thay đổi hiển thị nhãn có rủi ro khác với thay đổi giao dịch dữ liệu. Chọn kiểm chứng theo **rủi ro của hành vi và chuẩn chất lượng áp dụng**; không dùng việc “lát cắt nhỏ” làm lý do bỏ test trọng yếu.
+A label tweak carries different risk than a transactional write. Match checks to **behavior risk and quality standards**; never use “small slice” to dodge essential tests.
 
-### 22.3. Ví dụ test cạnh tranh chỗ cuối ở mức mô tả
+### 22.3. Descriptive Concurrency Test Example
 
 ~~~text
-GIVEN: Workshop còn đúng 1 chỗ; hai học viên hợp lệ khác nhau
-WHEN: Hai yêu cầu đăng ký đến gần như đồng thời
-THEN: Không có hơn 1 đăng ký được xác nhận
-AND: Dữ liệu sức chứa và danh sách đăng ký nhất quán
-AND: Học viên không được xác nhận nhận trạng thái phù hợp
-AND: Các thao tác retry không tạo xác nhận trùng trái chính sách
+GIVEN: Workshop has exactly 1 seat left; two distinct eligible learners
+WHEN: Two registration requests arrive near-simultaneously
+THEN: At most 1 registration is confirmed
+AND: Remaining seat count and registration rows stay consistent
+AND: Unconfirmed learner receives appropriate failure status
+AND: Retries create no duplicate policy-violating confirmations
 ~~~
 
-Một test như vậy cần triển khai với **database và cơ chế thực tế**, không chỉ giả lập hàm trừ số chỗ đơn luồng.
+Such tests must hit **real databases and locking/transaction controls**, not single-threaded in-memory mocks.
 
-## 23. TDD, CI và refactoring giúp lát cắt thật sự Done
+## 23. TDD, CI, and Refactoring Make Slices Genuinely Done
 
-Các thực hành kỹ thuật từ XP hỗ trợ **giao những thay đổi nhỏ mà vẫn giữ chất lượng**.
+XP engineering practices help **ship small changes while preserving quality**.
 
-### 23.1. TDD theo một hành vi nhỏ
+### 23.1. Slice-Sized TDD
 
-Vòng **Red → Green → Refactor**:
+The **Red → Green → Refactor** loop:
 
-1. **Red:** Viết một test cho hành vi/rủi ro cụ thể trước khi triển khai.
-2. **Green:** Viết lượng code nhỏ đủ làm test đạt.
-3. **Refactor:** Cải thiện cấu trúc, giữ test xanh.
-4. Lặp với ví dụ tiếp theo.
+1. **Red:** Write a test for a concrete behavior/risk before implementing.
+2. **Green:** Write minimal code to pass.
+3. **Refactor:** Improve structure while keeping tests green.
+4. Repeat with the next example.
 
-Ví dụ đầu tiên có thể là “học viên không đủ điều kiện không được đăng ký”, tiếp theo “workshop hết chỗ phải từ chối”. Các rủi ro giao dịch đồng thời cần **integration tests thích hợp**, không thể chỉ dùng unit tests.
+First example: “ineligible learners cannot register”; next: “full workshops reject bookings.” Concurrent transaction risks still require **fitting integration tests**, never unit tests alone.
 
-### 23.2. CI giảm kích thước lô tích hợp
+### 23.2. CI Shrinks Integration Batch Size
 
-Khi một PR nhỏ được merge và chạy test tự động, nhóm có thể phát hiện **API contract, migration, lỗi cấu hình hoặc test regression** sớm hơn so với chờ tất cả tầng hoàn tất cuối kỳ.
+Merging small PRs with automated tests catches **API contracts, migrations, config flaws, or regressions** far sooner than waiting for all layers at Sprint end.
 
 ~~~mermaid
 flowchart LR
-    A["Ví dụ chấp nhận / rủi ro"] --> B["Code + test lát cắt nhỏ"]
-    B --> C["Review và tích hợp"]
-    C --> D{"CI/test đạt?"}
-    D -->|"Không"| E["Sửa khi thay đổi còn nhỏ"]
+    A["Acceptance / risk example"] --> B["Code + test small slice"]
+    B --> C["Review and integrate"]
+    C --> D{"CI / tests pass?"}
+    D -->|"No"| E["Fix while change is small"]
     E --> C
-    D -->|"Có"| F["Kiểm chứng DoD + demo/feedback"]
-    F --> G["Quyết định lát cắt tiếp theo"]
+    D -->|"Yes"| F["Verify DoD + demo/feedback"]
+    F --> G["Choose next slice"]
     G --> A
 ~~~
 
-### 23.3. Refactoring không phải “làm thêm cho đẹp”
+### 23.3. Refactoring Is Not “Cosmetic Extra Work”
 
-Một module đăng ký có code lặp khiến mỗi thay đổi dễ phá phân quyền. Refactor với test phù hợp có thể **giảm chi phí giao những lát cắt tiếp theo**. Khi cần đầu tư đáng kể, nên làm rõ **lợi ích, rủi ro, phạm vi và cách kiểm chứng**, thay vì che dưới một story người dùng không liên quan.
+Duplicated booking code makes every edit risk breaking permissions. Test-backed refactoring **lowers cost of future slices**. When substantial effort is needed, make **benefits, risks, scope, and tests explicit** instead of hiding it inside unrelated user stories.
 
-### 23.4. Pair programming để hoàn tất thay vì song song hóa giả
+### 23.4. Pair Programming to Finish vs. Fake Parallelism
 
-Hai Developers cùng xử lý rủi ro dữ liệu hoặc một reviewer hỗ trợ sớm có thể làm **số task cá nhân ít hơn** nhưng giúp PBI đạt DoD sớm. Đo “ai làm nhiều task” có thể khuyến khích họ tách ra và để hàng đợi tích hợp lớn hơn.
+Two Developers pairing on data races or a peer reviewing early may yield **fewer solo task closures** while bringing PBIs to DoD sooner. Measuring “who closed more tasks” pushes people apart and swells integration queues.
 
-## 24. Feature flag, deploy và release: giúp phản hồi an toàn, không che thiếu sót
+## 24. Feature Flags, Deploy, and Release: Safe Feedback Without Masking Flaws
 
-Một lát cắt được tích hợp có thể chưa được mở cho toàn bộ người dùng. Có thể dùng **feature flag, pilot nội bộ, rollout theo pha hoặc canary** khi thích hợp để kiểm soát phạm vi tiếp cận.
+An integrated slice need not open to every learner immediately. **Feature flags, internal pilots, phased rollouts, or canaries** can control exposure safely.
 
-### 24.1. Ba khái niệm cần tách
+### 24.1. Three Distinct Concepts
 
-- **Deploy:** Đưa mã/cấu hình vào một môi trường.
-- **Release:** Cho phép một khả năng được sử dụng theo quyết định sản phẩm/vận hành.
-- **Exposure:** Người dùng hoặc nhóm người dùng thật sự gặp khả năng đó.
+- **Deploy:** Moving code/config into an environment.
+- **Release:** Enabling capability per product/ops decision.
+- **Exposure:** Target users encountering that capability.
 
-### 24.2. Lợi ích khi chia lát cắt đúng
+### 24.2. Benefits With Proper Slicing
 
-Nhóm có thể deploy phần tích hợp có kiểm chứng, giữ cờ tắt cho người dùng bên ngoài, thử với nhóm được ủy quyền và mở rộng sau khi **quality gate và outcome phù hợp**.
+Teams deploy verified integrated slices with flags off externally, trial with authorized groups, and widen exposure once **quality gates and outcomes hold**.
 
-### 24.3. Giới hạn quan trọng
+### 24.3. Critical Limits
 
-Feature flag **không làm biến mất lỗi bảo mật hoặc dữ liệu đã biết**. Một thay đổi ghi sai đăng ký không trở nên an toàn chỉ vì mở cho 1% người dùng. Rollback code có thể không khôi phục giao dịch đã ghi hoặc email đã gửi. Phải bảo vệ người dùng, kiểm soát dữ liệu và có quy trình khôi phục được phê duyệt.
+Feature flags **do not erase known security or data bugs**. Corrupting registrations does not turn safe because only 1% see it. Code rollbacks may fail to undo written DB rows or sent emails. Protect users, guard data, and hold approved recovery procedures.
 
-## 25. Xử lý phụ thuộc giữa các tầng và các nhóm
+## 25. Handling Dependencies Across Layers and Teams
 
-Một lát cắt dọc có thể cần frontend, backend, database, bảo mật và vận hành. Khi các nhóm chuyên môn khác nhau giữ quyền, khó khăn là **cách phối hợp theo dòng giá trị**.
+One vertical slice may span frontend, backend, database, security, and ops. When separate teams hold authority, the challenge becomes **coordinating along the value flow**.
 
-### 25.1. Mô hình phối hợp tránh bàn giao mù
+### 25.1. Collaboration Model Preventing Blind Handovers
 
-| Bước | Vai trò/cách làm | Kết quả mong muốn |
+| Step | Roles / Practice | Expected Result |
 | --- | --- | --- |
-| Làm rõ nhu cầu | Product Owner, Developers, kiểm thử, người hiểu nghiệp vụ | Ví dụ chấp nhận và rủi ro chung |
-| Chọn lát cắt | Nhóm phát triển cùng PO | Đầu ra có giá trị và ranh giới Done |
-| Thiết kế hợp đồng | Người tạo/tiêu thụ API | Contract và cách kiểm chứng |
-| Thực hiện | Developers phối hợp, pairing khi phù hợp | Thay đổi nhỏ xuyên các tầng |
-| Kiểm chứng | Tự động + thẩm định rủi ro | Bằng chứng thật, lỗi phát hiện sớm |
-| Hoàn tất | Đánh giá DoD và quy tắc phát hành | Increment không chỉ là task merge |
-| Nhận phản hồi | PO, người dùng, Support/Operations | Quyết định giữ/sửa/đưa gì vào backlog |
+| Clarify need | PO, Developers, testers, domain experts | Shared acceptance examples and risks |
+| Pick slice | Builders and PO | Valuable deliverable and Done boundary |
+| Design contract | API providers and consumers | Contracts and verification tests |
+| Build | Coordinated Developers, pairing when helpful | Small cross-layer changes |
+| Verify | Automated + risk checks | Real evidence, early bug catch |
+| Finish | Check DoD and release policies | Increment, not merely merged tasks |
+| Feedback | PO, users, Support/Ops | Decide keep/fix/backlog updates |
 
-### 25.2. Nếu hai nhóm cần làm một lát cắt thì sao?
+### 25.2. When Two Teams Share One Slice
 
-Có thể dùng **working agreement, API contract, integration test, trách nhiệm release và kế hoạch phụ thuộc**. Nhưng không nên kết luận “nhóm A Done vì đã chuyển yêu cầu cho nhóm B” nếu hành vi tổng thể chưa thể kiểm chứng.
+Use **working agreements, API contracts, integration tests, release ownership, and dependency plans**. Never declare “Team A is Done because we handed off to Team B” while overall behavior stays untestable.
 
-### 25.3. Cần phân biệt ownership và khả năng phối hợp
+### 25.3. Ownership Differs from Coordination Capability
 
-Một nhóm có thể sở hữu API và một nhóm khác sở hữu UI, nhưng **cả dòng giao giá trị** vẫn cần người điều phối quyết định và kiểm chứng. Nếu bottleneck ở phê duyệt ngoài nhóm, chuyển sang Scrum hoặc Kanban **không tự làm mất hàng đợi ấy**.
+One team may own the API and another the UI, yet the **end-to-end stream** still needs clear decision and verification ownership. If bottlenecks sit in external approvals, adopting Scrum or Kanban **won’t delete that queue automatically**.
 
-### 25.4. Khi phụ thuộc quá lớn cần thay hệ thống
+### 25.4. When Systemic Dependencies Demand Structural Change
 
-Nếu mọi lát cắt phải chờ chuyên gia duy nhất hoặc staging chung, vấn đề có thể không giải quyết chỉ bằng chia story nhỏ. Cần xem **kiến trúc, quyền tự phục vụ môi trường, review policy, đào tạo người dự phòng và thứ tự Product Backlog**.
+If every slice stalls on one specialist or shared staging, slicing stories smaller won’t fix it alone. Revisit **architecture, self-service environments, review policies, backup training, and Product Backlog order**.
 
-## 26. Scrum: Sprint Goal và Increment quan trọng hơn số task Done
+## 26. Scrum: Sprint Goal and Increments Outweigh Done Task Counts
 
-Trong Scrum, Product Owner chịu trách nhiệm tối đa hóa giá trị sản phẩm và quản lý Product Backlog; Developers lập kế hoạch và tạo Increment đáp ứng DoD; Scrum Master giúp Scrum Team và tổ chức cải thiện hiệu quả áp dụng Scrum.
+In Scrum, the Product Owner owns maximizing value and Product Backlog management; Developers plan and deliver DoD-compliant Increments; the Scrum Master supports Scrum Team and organizational effectiveness.
 
-### 26.1. Sprint Goal nên gắn kết quả
+### 26.1. Sprint Goals Should State Outcomes
 
-Ví dụ Sprint Goal:
+Good Sprint Goal:
 
-> **“Học viên đủ điều kiện có thể đăng ký một workshop còn chỗ và nhận trạng thái chính xác.”**
+> **“Eligible learners can register for an available workshop and receive accurate status.”**
 
-Nó khác với:
+Versus:
 
-> **“Hoàn thành 12 task backend và 8 task frontend.”**
+> **“Finish 12 backend tasks and 8 frontend tasks.”**
 
-Câu thứ hai chỉ mô tả hoạt động, không nói khi nào mục tiêu người dùng đạt.
+The second lists motion without stating when user goals are achieved.
 
-### 26.2. Sprint Backlog là kế hoạch, không phải hợp đồng đóng băng task
+### 26.2. Sprint Backlog Is a Plan, Not a Frozen Task Contract
 
-Developers có thể cập nhật kế hoạch trong Sprint khi hiểu thêm về công việc. Phạm vi có thể được làm rõ và thương lượng với Product Owner khi cần, **không làm nguy hại Sprint Goal hoặc giảm chất lượng**.
+Developers update the plan mid-Sprint as they learn. Scope can be clarified and negotiated with the Product Owner as needed **without endangering the Sprint Goal or lowering quality**.
 
-Nếu phát hiện rủi ro tranh chỗ cuối, việc ưu tiên integration test và điều chỉnh task có thể là **thích ứng đúng**, dù số task “giao diện nâng cao” ít đi.
+If last-seat concurrency risk surfaces, prioritizing integration tests and adjusting tasks is **healthy adaptation**, even if fewer “UI polish” tasks finish.
 
-### 26.3. Sprint Review cần kiểm tra kết quả thật
+### 26.3. Sprint Review Inspects Real Results
 
-Nếu chỉ demo API dùng mock rồi nói “80% xong”, stakeholder không biết **người dùng có đăng ký được hay không**. Sprint Review là cơ hội **kiểm tra Increment và tiến độ tới Product Goal**, nhận phản hồi và điều chỉnh Product Backlog.
+Demoing mocked APIs and claiming “80% done” hides whether **users can actually register**. Sprint Review exists to **inspect Increments and Product Goal progress**, collect feedback, and adapt the Product Backlog.
 
-### 26.4. PBI chưa Done thì không trở thành Increment
+### 26.4. Un-Done PBIs Never Enter the Increment
 
-Trong Scrum, PBI không đạt Definition of Done **không được xem là phần của Increment Done**; phần chưa hoàn tất cần được xem xét lại trong Product Backlog. Không tự cộng một task đã code xong vào sản lượng Increment hay kéo dài Sprint theo mặc định.
+In Scrum, a PBI missing Definition of Done **does not count toward a Done Increment**; unfinished items return to the Product Backlog for reconsideration. Never count coded tasks as delivered Increments or stretch Sprints automatically.
 
-### 26.5. Không biến “mỗi Sprint phải có mười story” thành KPI
+### 26.5. Never Make “Ten Stories Per Sprint” a KPI
 
-Nếu nhóm bị thưởng theo số story Done, họ có thể chia giả một lát cắt thành nhiều thẻ rồi tính nhiều lần. **Sprint Goal, DoD và phản hồi sản phẩm** có ích hơn số lượng story đơn lẻ.
+Rewarding Done story counts pushes teams to slice one behavior artificially into multiple cards and count them repeatedly. **Sprint Goal, DoD, and product feedback** tell far more than story counts.
 
-## 27. Kanban: quản lý dòng của lát cắt thay vì các mảnh rời
+## 27. Kanban: Manage Slice Flow Rather Than Scattered Fragments
 
-Kanban giúp hình dung **công việc đang làm**, giới hạn WIP, quản lý luồng và dùng dữ liệu để cải tiến. Nếu board chỉ có các thẻ “Create class”, “Write endpoint”, “Style form” không liên hệ PBI, nhóm có thể thấy mọi người bận nhưng không biết **hành vi người dùng nào đang chờ hoàn tất**.
+Kanban visualizes **active work**, caps WIP, manages flow, and improves from data. If boards only show disconnected “Create class,” “Write endpoint,” and “Style form” cards lacking PBI ties, teams see busyness without knowing **which user behaviors await completion**.
 
-### 27.1. Hiển thị lớp giá trị và lớp task
+### 27.1. Showing Value Layer and Task Layer
 
-Một cách thực hành:
+One practical setup:
 
-- **Tầng PBI/lát cắt:** Từ Ready → In Progress → Review/Test → Done theo chính sách đã định.
-- **Các task thực hiện:** Database, API, UI, test, docs thuộc PBI.
-- **Blocker:** Ai/điều kiện nào làm lát cắt chưa đạt DoD?
-- **WIP policy:** Hạn chế mở nhiều PBI cùng lúc; ưu tiên đưa PBI cũ tới Done.
+- **PBI/slice tier:** Ready → In Progress → Review/Test → Done per explicit policies.
+- **Execution tasks:** DB, API, UI, tests, docs under each PBI.
+- **Blockers:** Who/what prevents the slice from meeting DoD?
+- **WIP policy:** Limit parallel open PBIs; prioritize finishing older slices to Done.
 
-Không cần bắt mọi nhóm dùng đúng cấu trúc hai tầng; điều quan trọng là board **không che mất kết quả đầu cuối**.
+No mandatory two-tier board structure applies everywhere; what matters is that boards **never obscure end-to-end outcomes**.
 
-### 27.2. Bốn flow metrics cơ bản
+### 27.2. Four Core Flow Metrics
 
-| Chỉ số | Định nghĩa thực dụng | Cách dùng đúng |
+| Metric | Pragmatic Definition | Proper Use |
 | --- | --- | --- |
-| **WIP** | Số work item đã bắt đầu và chưa Done trong luồng đã định | Giảm mở việc khi nhiều lát cắt đang bị chặn |
-| **Throughput** | Số item đạt Done theo chính sách trong một khoảng | Dự báo có điều kiện, không chấm cá nhân |
-| **Work item age** | Tuổi của item đang làm chưa hoàn tất | Phát hiện PBI mắc kẹt trước khi quá muộn |
-| **Cycle time** | Thời gian từ điểm bắt đầu tới kết thúc của item đã Done | Nhìn phân phối và thời gian chờ |
+| **WIP** | Work items started and not yet Done in defined flow | Stop pulling new work while slices sit blocked |
+| **Throughput** | Items hitting Done per policy within a period | Conditional forecasting, never grading people |
+| **Work item age** | Elapsed time of unfinished active items | Catch stuck PBIs before it’s too late |
+| **Cycle time** | Elapsed time from start to finish for Done items | Inspect distribution and waiting delays |
 
-### 27.3. Một board “nhiều Done” vẫn có thể là tín hiệu xấu
+### 27.3. High “Done” Counts Can Still Signal Trouble
 
-Nếu throughput task tăng nhưng cycle time của **lát cắt có giá trị** kéo dài, cần hỏi:
+If task throughput rises while cycle time of **valuable slices** lengthens, ask:
 
-- WIP của PBI có tăng không?
-- Review/test có bị dồn về cuối?
-- Các task có được đóng trước khi tích hợp không?
-- Chính sách Done có đổi?
-- Người dùng có nhận một khả năng mới an toàn không?
+- Did PBI WIP climb?
+- Did review/testing bunch at the end?
+- Were tasks closed prior to integration?
+- Did Done criteria loosen?
+- Did users gain any safe new capability?
 
-**Đơn vị đếm phải nhất quán với câu hỏi quản trị**, không phải “thẻ nào đóng được cũng quy thành năng suất”.
+**Counting units must fit governance questions**, never “every closable card equals productivity.”
 
-## 28. Đo lường: tránh dùng số thẻ nhỏ để chứng minh tiến độ lớn
+## 28. Measurement: Avoid Using Tiny Card Counts to Claim Big Progress
 
-Khi một nhóm chủ động chia PBI nhỏ hơn, **số item tăng** không tự chứng minh nhóm tạo nhiều giá trị hơn. Số lượng là chỉ báo phụ thuộc vào **cách định nghĩa đơn vị**.
+When teams intentionally slice PBIs smaller, **item count rises** without proving higher value creation. Counts depend completely on **unit definitions**.
 
-### 28.1. Phân biệt activity, output, flow và outcome
+### 28.1. Separating Activity, Output, Flow, and Outcome
 
-| Nhóm đo | Ví dụ | Câu hỏi hữu ích | Không suy ra được |
+| Group | Examples | Useful Question | What Cannot Be Inferred |
 | --- | --- | --- | --- |
-| **Activity** | Commit, PR, task đóng, giờ họp | Có những hoạt động nào diễn ra? | Người dùng đã nhận giá trị |
-| **Output** | PBI đáp ứng DoD, Increment được tạo | Có gì thực sự hoàn tất? | Người dùng chắc chắn đạt mục tiêu |
-| **Flow** | WIP, throughput, work item age, cycle time | Giá trị chảy qua hệ thống ra sao? | Một item có giá trị ngang item khác |
-| **Quality** | Lỗi nghiêm trọng, dữ liệu đúng, kiểm thử, DoD | Có giữ tính đáng tin? | Sản phẩm đã đúng nhu cầu |
-| **Outcome** | Tỷ lệ đăng ký hợp lệ thành công, giảm ticket hỗ trợ | Hành vi và kết quả người dùng thay đổi thế nào? | Mọi thay đổi đều do một thực hành gây ra |
-| **Sustainability** | Quá tải, chuyển ngữ cảnh, thời gian chờ người review | Nhóm có duy trì được nhịp? | Hiệu suất từng cá nhân qua một con số |
+| **Activity** | Commits, PRs, closed tasks, meeting hours | What motion occurred? | Users received value |
+| **Output** | PBIs meeting DoD, built Increments | What genuinely finished? | Users hit their goals |
+| **Flow** | WIP, throughput, work item age, cycle time | How smoothly does work cross the system? | Equal value per item |
+| **Quality** | Critical bugs, data integrity, test health, DoD | Are we keeping reliability? | Product meets real needs |
+| **Outcome** | Valid booking completion rate, drop in support tickets | How did user behavior and results shift? | One practice caused all change |
+| **Sustainability** | Overload, context switching, reviewer wait times | Can the team sustain its pace? | Individual performance from one number |
 
-### 28.2. Ví dụ vì sao số task tăng có thể là dấu hiệu xấu
+### 28.2. Why Higher Task Counts Can Be a Bad Sign
 
-Nhóm A đóng 45 task kỹ thuật trong một Sprint nhưng **không có PBI đăng ký nào đạt DoD**. Nhóm B đóng 28 task, nhưng hoàn tất **ba lát cắt**: xem workshop đúng dữ liệu, đăng ký hợp lệ và xem lại trạng thái.
+Team A closes 45 technical tasks in one Sprint with **zero booking PBIs meeting DoD**. Team B closes 28 tasks yet completes **three slices**: accurate workshop listing, valid registration, and status view.
 
-Nếu chỉ đếm task, A có vẻ “nhiều output”. Nếu xem **Increment và hành vi người dùng có thể kiểm chứng**, B có bằng chứng mạnh hơn. Tuy vậy không nên xếp hạng hai team chỉ từ ba con số: cần biết **bối cảnh, loại việc, rủi ro và kết quả thật**.
+Counting tasks makes A look higher-output. Inspecting **DoD Increments and verifiable behavior** gives B stronger proof. Even then, never rank teams from three numbers alone without checking **context, item types, risks, and real outcomes**.
 
-### 28.3. Goodhart và tác dụng phụ của KPI “nhiều story hơn”
+### 28.3. Goodhart and Side Effects of “More Stories” KPIs
 
-Khi thưởng theo số user story Done, nhóm có thể:
+Rewarding Done user story counts pushes teams to:
 
-- Chia một hành vi thành nhiều story không có giá trị độc lập.
-- Đổi cách ước lượng hoặc định nghĩa Done để đóng thẻ nhanh.
-- Né hạng mục phức tạp nhưng bắt buộc về dữ liệu/bảo mật.
-- Đẩy integration test sang nhóm khác hoặc Sprint sau.
-- Chọn demo đẹp thay vì kết quả chính xác.
-- Giảm pairing/review vì các hoạt động này không tạo thẻ cá nhân.
+- Split one behavior into valueless dependent fragments.
+- Shift estimates or Done definitions to close cards faster.
+- Dodge complex yet mandatory data/security items.
+- Shove integration tests onto another team or Sprint.
+- Pick flashy demos over accurate results.
+- Cut pairing/reviews that earn no personal cards.
 
-**Chỉ số nên giúp phát hiện vấn đề và ra quyết định, không là mục tiêu làm đẹp bằng mọi giá.**
+**Metrics should reveal problems and inform decisions, not become targets gamed at all costs.**
 
-### 28.4. Không đánh giá người theo số thẻ hoàn tất
+### 28.4. Never Evaluate People by Closed Card Counts
 
-Một người cùng hỗ trợ sửa lỗi concurrency có thể tạo ít PR hơn người làm nhiều chỉnh sửa UI nhỏ. So năng suất bằng **story points, số commit, số task, dòng code** thiếu ngữ cảnh và có thể làm hợp tác xấu đi.
+An engineer helping solve concurrency bugs opens fewer PRs than someone making tiny UI tweaks. Judging productivity by **story points, commits, tasks, or lines of code** lacks context and erodes collaboration.
 
-Trong Agile, nên xem **khả năng hoàn tất giá trị của luồng**, chất lượng, phối hợp và bằng chứng thực tế; phản hồi nghề nghiệp cá nhân cần **ví dụ cụ thể, vai trò và bối cảnh**, không dùng bảng xếp hạng thô.
+In Agile, inspect **team flow completion**, quality, collaboration, and concrete evidence; individual career feedback requires **specific examples, role expectations, and context**, never raw leaderboards.
 
-## 29. Một ví dụ dữ liệu trước/sau khi thay cách chia PBI
+## 29. Before/After Example When Changing PBI Slicing
 
-**Tình huống giả định:** Trong hai khoảng bốn tuần của cùng một nhóm workshop, nhóm điều chỉnh từ chia theo tầng sang chia theo lát cắt dọc và tích hợp sớm.
+**Hypothetical scenario:** Across two four-week periods, the workshop team shifts from layer splitting to vertical slicing and early integration.
 
-| Tín hiệu trong mỗi giai đoạn bốn tuần | Trước cải tiến | Sau cải tiến |
+| Signal per Four-Week Period | Before Change | After Change |
 | --- | ---: | ---: |
-| Task kỹ thuật được đánh dấu Done | 42 | 31 |
-| PBI giá trị đạt DoD | 2 | 5 |
-| Cycle time trung vị của PBI đạt DoD | 16 ngày | 9 ngày |
-| PBI đang mở cuối kỳ | 12 | 6 |
-| Lỗi nghiêm trọng lọt production | 3 | 1 |
-| Hành trình đăng ký bắt đầu hợp lệ | 400 | 500 |
-| Hành trình đăng ký xác nhận thành công | 200 | 360 |
-| Ticket “không biết đã có chỗ chưa” | 30 | 18 |
-| Ngày nhóm phải làm thêm giờ kéo dài | 6 | 3 |
+| Technical tasks marked Done | 42 | 31 |
+| Value PBIs meeting DoD | 2 | 5 |
+| Median cycle time of DoD PBIs | 16 days | 9 days |
+| Open PBIs at period end | 12 | 6 |
+| Severe bugs escaping to production | 3 | 1 |
+| Valid started booking journeys | 400 | 500 |
+| Confirmed successful bookings | 200 | 360 |
+| “Don’t know if I have a seat” tickets | 30 | 18 |
+| Days of extended team overtime | 6 | 3 |
 
-Các con số chỉ là **ví dụ học tập**, không phải nghiên cứu hay mức benchmark ngành.
+Figures are **learning examples**, not empirical research or industry benchmarks.
 
-### 29.1. Task giảm có nghĩa năng suất giảm?
+### 29.1. Do Fewer Tasks Mean Lower Productivity?
 
-Số task Done giảm từ 42 xuống 31:
+Done tasks fell from 42 to 31:
 
 \[
-\frac{31-42}{42}\times100\%\approx-26{,}2\%.
+\frac{31-42}{42}\times100\%\approx-26.2\%.
 \]
 
-Nếu quản lý chỉ thưởng theo task, nhóm sẽ bị chê dù **PBI đạt DoD tăng từ 2 lên 5** và thời gian hoàn tất trung vị giảm. Điều này minh họa tác hại của việc lấy **đơn vị công việc do chính cách chia quyết định** làm thước đo giá trị.
+A manager rewarding task count would penalize the team even as **DoD PBIs rose from 2 to 5** and median cycle time fell. This exposes the folly of measuring value using **work units determined by splitting style**.
 
-### 29.2. PBI Done tăng có chắc giá trị tăng 150%?
+### 29.2. Does +150% Done PBIs Prove +150% Value?
 
-Số PBI Done tăng:
+Done PBIs grew:
 
 \[
 \frac{5-2}{2}\times100\%=150\%.
 \]
 
-**Không được kết luận giá trị hay năng suất tăng 150%**: độ lớn và cách chia PBI thay đổi, mẫu ít, loại công việc có thể khác. Số này chỉ mô tả lượng item theo quy tắc đếm.
+**Do not conclude productivity or value jumped 150%:** PBI sizing changed, samples are tiny, and item types may differ. This counts units under new slicing rules.
 
-### 29.3. Tỷ lệ hoàn tất đăng ký
+### 29.3. Booking Completion Rate
 
-Trước:
+Before:
 
 \[
 \frac{200}{400}\times100\%=50\%.
 \]
 
-Sau:
+After:
 
 \[
 \frac{360}{500}\times100\%=72\%.
 \]
 
-Mức chênh mô tả là **22 điểm phần trăm**. Có thể là tín hiệu tích cực về hành trình, nhưng còn ảnh hưởng bởi **số workshop còn chỗ, kênh người dùng, tính ổn định dịch vụ, cách ghi event và thay đổi khác**. Cần kiểm chứng trước khi gán toàn bộ cho kỹ thuật chia story.
+Descriptive difference is **22 percentage points**. While encouraging, it also reflects **available workshop capacity, traffic mix, service stability, event tracking, and concurrent shifts**. Verify before crediting slicing alone.
 
-### 29.4. Ticket hỗ trợ cần chuẩn hóa theo sử dụng
+### 29.4. Support Tickets Need Normalization by Usage
 
-Số ticket giảm từ 30 xuống 18. Nếu tính tỷ lệ thô:
-
-\[
-\frac{30}{400}\times100=7{,}5\text{ ticket/100 hành trình}
-\]
-
-so với:
+Tickets dropped from 30 to 18. Raw rate:
 
 \[
-\frac{18}{500}\times100=3{,}6\text{ ticket/100 hành trình}.
+\frac{30}{400}\times100=7.5\text{ tickets/100 journeys}
 \]
 
-Đây là dấu hiệu cần xem tiếp, không khẳng định nhân quả. Một người dùng có thể gửi nhiều ticket, cách phân loại vấn đề cũng có thể đổi.
+versus:
 
-### 29.5. Đọc các chỉ số cùng nhau
+\[
+\frac{18}{500}\times100=3.6\text{ tickets/100 journeys}.
+\]
 
-Nhóm nên hỏi:
+An encouraging sign to investigate further, not causal proof. One user can open multiple tickets, or ticket categories may have shifted.
 
-1. PBI có cùng ranh giới Done không?
-2. Phần tăng output có đến từ chia giả item?
-3. Cycle time ngắn hơn do ít hàng đợi hay do bỏ test?
-4. Lỗi nghiêm trọng giảm có phải do ít traffic không?
-5. Người dùng có hoàn tất hành trình và hiểu trạng thái hơn không?
-6. Nhóm có phải làm thêm giờ để đạt kết quả?
+### 29.5. Reading Signals Together
 
-**Dữ liệu giúp mở cuộc điều tra, không tự trả lời mọi câu hỏi.**
+Ask:
 
-## 30. Khép kín vòng phản hồi sau từng lát cắt
+1. Do PBIs share identical Done boundaries?
+2. Did output gains come from artificial splitting?
+3. Did cycle time fall from fewer queues or skipped tests?
+4. Did severe bugs drop because traffic dropped?
+5. Do users actually finish journeys and grasp status better?
+6. Did the team burn overtime to achieve these numbers?
 
-Một lát cắt nhỏ chỉ thật sự phát huy giá trị Agile khi nó giúp nhóm **học sớm và điều chỉnh**.
+**Data opens investigation; it never answers every question solo.**
 
-### 30.1. Vòng học hỏi hoàn chỉnh
+## 30. Closing the Feedback Loop After Every Slice
+
+A small slice delivers full Agile value only when it drives **early learning and adjustment**.
+
+### 30.1. Complete Learning Loop
 
 ~~~mermaid
 flowchart TD
-    A["Mục tiêu người dùng / giả thuyết"] --> B["Chọn lát cắt nhỏ + điều kiện chấp nhận"]
-    B --> C["Triển khai xuyên các tầng cần thiết"]
-    C --> D["Kiểm chứng DoD và rủi ro"]
-    D --> E{"Đã đủ điều kiện?"}
-    E -->|"Chưa"| F["Sửa lỗi hoặc làm rõ phạm vi"]
+    A["User goal / hypothesis"] --> B["Pick small slice + acceptance rules"]
+    B --> C["Build across required layers"]
+    C --> D["Verify DoD and risks"]
+    D --> E{"Conditions met?"}
+    E -->|"Not yet"| F["Fix defects or clarify scope"]
     F --> C
-    E -->|"Có"| G["Demo/release có kiểm soát và thu phản hồi"]
-    G --> H["Outcome, support, vận hành, quan sát"]
-    H --> I["Giữ / sửa / hoãn / chọn lát cắt tiếp"]
+    E -->|"Yes"| G["Controlled demo/release and gather feedback"]
+    G --> H["Outcomes, support, ops, observation"]
+    H --> I["Keep / adjust / defer / pick next slice"]
     I --> A
 ~~~
 
-### 30.2. Demo không đồng nghĩa nhận phản hồi hữu ích
+### 30.2. Demoing Does Not Guarantee Useful Feedback
 
-Một buổi demo màn hình đẹp có thể tạo sự hài lòng nhưng chưa trả lời:
+A clean UI demo may please audiences without answering:
 
-- Người học hiểu trạng thái “đã nhận yêu cầu” và “đã xác nhận” khác nhau thế nào?
-- Khi hết chỗ, thông điệp có giúp họ quyết định bước tiếp?
-- Khi có timeout, trạng thái cuối cùng có đúng không?
-- Người dùng có thể tự xem lại đăng ký để không gọi Support?
+- Do learners grasp “request received” vs. “confirmed”?
+- When full, do messages guide next choices clearly?
+- On timeout, does final status stay accurate?
+- Can users check bookings themselves instead of calling Support?
 
-Cần đưa **những câu hỏi cụ thể** vào Sprint Review, user testing hoặc quan sát sau release.
+Bring **targeted questions** to Sprint Review, usability tests, and post-release observation.
 
-### 30.3. Phản hồi định lượng và định tính hỗ trợ nhau
+### 30.3. Quantitative and Qualitative Feedback Reinforce Each Other
 
-**Định lượng** cho biết có bao nhiêu hành trình thành công, thời gian chờ và số lỗi. **Định tính** giúp hiểu vì sao người dùng bỏ dở, thông điệp khó hiểu hay điều kiện nghiệp vụ không phù hợp. Một lát cắt nhỏ giúp dễ **nối nguyên nhân với thay đổi vừa thực hiện**, dù vẫn phải thận trọng với yếu tố đồng thời.
+**Quantitative** shows how many journeys succeeded, waits, and defects. **Qualitative** reveals why users drop off, where copy confuses, or which business rules clash. Small slices make it easier to **link outcomes to recent changes**, while staying cautious about confounders.
 
-## 31. Lập kế hoạch dưới deadline: ít khả năng hoàn chỉnh tốt hơn nhiều khả năng dở
+## 31. Planning Under Deadlines: Fewer Complete Capabilities Beat Many Broken Ones
 
-Khi ngày mở workshop đã được xác minh là bắt buộc, nhóm dễ muốn chia thành hàng chục task để mọi người đều có việc. Nhưng **mục tiêu là đạt điều kiện mở đăng ký an toàn**, không phải có bảng đầy thẻ Done.
+When a workshop launch date is confirmed mandatory, teams feel tempted to spawn dozens of tasks so everyone looks busy. Yet the **goal is meeting safe registration criteria**, not filling boards with Done cards.
 
-### 31.1. Chọn mức tối thiểu có giá trị
+### 31.1. Choose Minimum Valuable Integrity
 
-Ví dụ các điều cần xác nhận:
+Checks to confirm:
 
-- Workshop hiển thị đúng thông tin và trạng thái còn chỗ.
-- Học viên đủ điều kiện đăng ký hợp lệ.
-- Không vượt sức chứa, không xác nhận trùng trái chính sách.
-- Trạng thái có thể kiểm tra và được bảo vệ quyền truy cập.
-- Có khả năng hỗ trợ/khôi phục phù hợp khi lỗi quan trọng.
-- Những nghĩa vụ về hủy, thông báo hay báo cáo đã được xác minh.
+- Workshops show accurate details and seat availability.
+- Eligible learners register validly.
+- Zero overbooking and zero policy-violating duplicates.
+- Status stays inspectable and access-protected.
+- Support/recovery options exist for critical errors.
+- Mandatory cancellation, notice, or reporting duties are verified.
 
-Những tiện ích như lịch tháng, phân tích nâng cao hoặc cá nhân hóa có thể hoãn **nếu người có thẩm quyền xác nhận không phải điều kiện bắt buộc của mốc**.
+Extras like monthly calendars, rich analytics, or personalization can wait **if authorized owners confirm they are non-mandatory for launch**.
 
-### 31.2. Dự báo theo lát cắt Done thay vì task “có thể code”
+### 31.2. Forecast by Done Slices Rather Than “Codable” Tasks
 
-Nếu lịch sử cho thấy nhóm thường hoàn tất bốn lát cắt tương đối tương đồng mỗi tuần, dữ liệu có thể giúp **thảo luận năng lực**. Nhưng không hứa chắc bốn lát cắt bất kỳ sẽ hoàn tất nếu một phần có rủi ro giao dịch hoặc phụ thuộc mới.
+If history shows a team completes roughly four comparable slices weekly, that informs **capacity discussions**. Never promise any four random slices finish if one holds transaction risk or external dependencies.
 
-Phải xem **WIP, work item age, thời gian chờ kiểm thử, dữ liệu lịch sử và điều kiện phát hành**. Không biến phép chia throughput thành chỉ tiêu “mỗi người phải đóng bốn thẻ”.
+Check **WIP, work item age, testing waits, history, and release rules**. Never turn throughput averages into “each person closes four cards.”
 
-### 31.3. Chọn “hoãn một tính năng” thay vì “hoãn test của tính năng phải có”
+### 31.3. Prefer “Deferring a Feature” Over “Deferring Tests of a Must-Have Feature”
 
-Nếu chỉ còn hai ngày và luồng đăng ký chưa qua test đồng thời, không nên giải quyết bằng:
+With two days left and concurrency tests missing on booking, never solve it via:
 
-> “Bỏ test transaction, đổi trạng thái PBI thành Done và đưa vào production. Có lỗi thì Sprint sau sửa.”
+> “Skip transaction tests, flip PBI to Done, push to production, fix bugs next Sprint.”
 
-Các lựa chọn có trách nhiệm hơn:
+Responsible options:
 
-- Hoãn một tiện ích không bắt buộc để tập trung sửa rủi ro lõi.
-- Giới hạn phạm vi release nếu hợp lệ và vẫn bảo đảm an toàn.
-- Thương lượng mốc/phạm vi với người có quyền dựa trên bằng chứng.
-- Quyết định **no-go** nếu chưa có phương án đáp ứng điều kiện tối thiểu.
+- Defer a non-essential enhancement to focus on core risk.
+- Limit release scope safely if permissible.
+- Renegotiate dates/scope with decision-makers using evidence.
+- Call **no-go** if minimum safety cannot hold.
 
-**Một deadline không làm chất lượng trở thành phần có thể cắt tùy tiện.**
+**A deadline never makes quality optional.**
 
-## 32. Hợp tác trong refinement: để người hiểu giá trị và người biết rủi ro cùng chia
+## 32. Collaborative Refinement: Value Experts and Risk Experts Slice Together
 
-Chia story không chỉ là việc Product Owner “viết lại câu”. Những lát cắt tốt thường xuất hiện khi **người hiểu nghiệp vụ, Developers, người kiểm thử và người có chuyên môn vận hành/bảo mật** cùng xem một hành trình.
+Slicing stories is not the Product Owner “rewriting sentences” alone. Strong slices emerge when **business understanding, Developers, testing, and ops/security** examine a journey together.
 
-### 32.1. Các góc nhìn bổ sung nhau
+### 32.1. Complementary Perspectives
 
-| Góc nhìn | Câu hỏi cần mang tới |
+| Perspective | Questions Brought |
 | --- | --- |
-| **Product Owner/nghiệp vụ** | Ai cần gì, vì sao, trường hợp nào phải hỗ trợ trước? |
-| **Developers** | Ranh giới kỹ thuật nào làm thay đổi khả thi, phụ thuộc gì? |
-| **Kiểm thử** | Ví dụ chấp nhận nào phân biệt đúng/sai, nguy cơ nào cần test? |
-| **Bảo mật/dữ liệu** | Quyền, tính nhất quán, dữ liệu cá nhân và điều kiện bắt buộc nào? |
-| **Vận hành/Support** | Khi lỗi, ai biết gì và có thể phục hồi/hỗ trợ thế nào? |
-| **Người dùng/stakeholder phù hợp** | Hành vi và thông điệp có đúng nhu cầu không? |
+| **Product Owner / business** | Who needs what, why, which cases come first? |
+| **Developers** | Which technical boundaries shift feasibility and dependencies? |
+| **Testing** | Which examples separate pass/fail; what risks need testing? |
+| **Security / data** | Which permissions, consistency, privacy, and compliance rules hold? |
+| **Operations / Support** | When failures hit, who sees what and how do we recover/help? |
+| **Users / key stakeholders** | Do behavior and wording match real needs? |
 
-### 32.2. Cách trao đổi tránh tranh luận theo tầng
+### 32.2. Framing Dialogue to Avoid Layer Wars
 
-Thay vì:
+Instead of:
 
-> “Backend cần xong hết entity trước, frontend tuần sau, QA cuối cùng.”
+> “Backend must finish all entities first, frontend next week, QA at the end.”
 
-Nhóm có thể hỏi:
+Ask:
 
-> “Hành trình nhỏ nhất giúp một học viên xác nhận đúng một chỗ là gì? Nó cần những thay đổi database, API, UI và test nào để đạt Done? Chúng ta cần kiểm tra lỗi đồng thời ngay từ lát cắt đầu hay không?”
+> “What is the smallest journey confirming one valid seat for a learner? Which DB, API, UI, and test changes make it Done? Must concurrency protection land in slice one?”
 
-Vẫn có task chuyên môn, nhưng chúng **phục vụ một mục tiêu tích hợp chung**.
+Specialist tasks still exist, yet they **serve one shared integrated objective**.
 
-### 32.3. Người vắng mặt cần nhìn thấy ranh giới giá trị
+### 32.3. Keep Value Boundaries Visible for Absentees
 
-Trong nhóm phân tán, nên ghi lại:
+In distributed teams, record:
 
-- PBI và mục tiêu.
-- Acceptance examples và điều kiện không được bỏ.
-- Quyết định phạm vi đã chọn/hoãn, lý do.
-- Contract, dependency và trạng thái kiểm chứng.
-- Người có quyền làm rõ hoặc quyết release.
+- PBI and user goal.
+- Acceptance examples and non-negotiable rules.
+- Chosen/deferred scope decisions and rationale.
+- Contracts, dependencies, and verification status.
+- Who clarifies rules or approves release.
 
-Một người mới đọc backlog cần biết **mình đang giúp hành vi nào hoàn tất**, không chỉ nhận task “thêm field vào DTO”.
+Anyone joining the backlog should know **which behavior they help finish**, not just grab “add field to DTO.”
 
-## 33. Workshop thực hành “story slicing clinic” trong 45–60 phút
+## 33. 45–60 Minute “Story Slicing Clinic” Workshop
 
-Một phiên làm rõ đủ gọn có thể giúp nhóm chuyển từ danh sách đầu việc sang lát cắt giá trị. Khoảng thời lượng chỉ là **gợi ý**, có thể điều chỉnh theo độ phức tạp và mức rủi ro.
+A crisp refinement session shifts teams from task lists to value slices. Durations are **suggestions**, adaptable to complexity and risk.
 
-| Giai đoạn | Mục tiêu | Câu hỏi hoặc hoạt động |
+| Phase | Goal | Questions or Activities |
 | --- | --- | --- |
-| **0–10 phút: xác định outcome** | Hiểu vấn đề và người hưởng lợi | “Học viên phải làm được gì?” |
-| **10–20 phút: vẽ hành trình** | Thấy chuỗi hành vi và ngoại lệ | Xem → chọn → đăng ký → xác nhận → xem lại |
-| **20–35 phút: đề xuất lát cắt** | Chia theo hành vi, rủi ro, đối tượng | Chọn luồng tối thiểu, liệt kê phần có thể hoãn |
-| **35–45 phút: kiểm chứng** | Gắn acceptance examples và DoD | Người không có quyền? Hết chỗ? Đồng thời? |
-| **45–55 phút: ưu tiên** | Chọn lát cắt giảm bất định và có giá trị | Phần nào nên làm đầu tiên và vì sao? |
-| **55–60 phút: chốt hành động** | Có PBI đủ rõ và người cần tham gia | Owner quyết định, blocker, thử nghiệm đầu |
+| **0–10 min: define outcome** | Grasp problem and beneficiary | “What must learners accomplish?” |
+| **10–20 min: map journey** | See behavioral steps and exceptions | Browse → select → register → confirm → view |
+| **20–35 min: propose slices** | Slice by behavior, risk, audience | Pick minimal flow, list deferrable parts |
+| **35–45 min: verify checks** | Attach acceptance examples and DoD | Unauthorized user? Full? Concurrent? |
+| **45–55 min: prioritize** | Pick slice cutting uncertainty with value | Which goes first and why? |
+| **55–60 min: lock actions** | Clear PBIs and needed participants | Decision owners, blockers, first trial |
 
-### 33.1. Đầu ra mong muốn
+### 33.1. Desired Outputs
 
-Không phải một backlog có thật nhiều thẻ. Đầu ra tốt gồm:
+Not a backlog stuffed with cards. Useful outputs:
 
-1. **Một mục tiêu có thể diễn giải bằng hành vi người dùng.**
-2. Một số lát cắt nhỏ **có lý do ưu tiên**.
-3. Acceptance examples cho lát cắt sắp làm.
-4. Rủi ro và phụ thuộc cần giải quyết sớm.
-5. Quyết định về phần chưa làm, không để thành “ngầm hiểu”.
-6. Người sẽ kiểm chứng và nguồn phản hồi phù hợp.
+1. **A goal expressible in user behavior.**
+2. A few small slices with **priority rationale**.
+3. Acceptance examples for near-term slices.
+4. Risks and dependencies needing early action.
+5. Explicit decisions on excluded parts—nothing left “implied.”
+6. Designated verifiers and feedback sources.
 
-### 33.2. Nếu nhóm chưa thống nhất được?
+### 33.2. What If the Team Cannot Align Yet?
 
-Có thể cần **spike, prototype, làm rõ chính sách hoặc gặp người có thẩm quyền**. Đừng ép nhóm ước lượng chính xác một vấn đề chưa biết rồi báo là đủ sẵn sàng chỉ vì đã có tên thẻ.
+You may need a **spike, prototype, policy clarification, or authorized decision-maker**. Never force exact estimates onto ununderstood problems just because a card exists.
 
-## 34. Sơ đồ lựa chọn: đây là task, lát cắt giá trị hay enabler?
+## 34. Decision Flow: Task, Value Slice, or Enabler?
 
 ~~~mermaid
 flowchart TD
-    A["Một hạng mục nhỏ trong backlog"] --> B{"Có đối tượng, hành vi hoặc kết quả cần kiểm chứng?"}
-    B -->|"Có"| C{"Có thể kiểm chứng trong phạm vi rõ + chất lượng phù hợp?"}
-    C -->|"Có"| D["Ứng viên lát cắt giá trị / PBI"]
-    C -->|"Chưa"| E["Làm rõ, giảm phạm vi hoặc xử lý dependency"]
-    B -->|"Chưa rõ"| F{"Có câu hỏi kỹ thuật hoặc rủi ro cần giảm?"}
-    F -->|"Có"| G["Spike / enabler với đầu ra kiểm chứng"]
-    F -->|"Không"| H["Task kỹ thuật hoặc hoạt động cần xem lại lý do"]
-    E --> I["Gắn acceptance examples, DoD, guardrail"]
-    G --> J["Ghi giới hạn, kết quả học hỏi, quyết định tiếp"]
-    H --> K["Liên kết tới PBI/kết quả cấp cao hơn"]
+    A["Small item in backlog"] --> B{"Clear beneficiary, behavior, or verifiable outcome?"}
+    B -->|"Yes"| C{"Verifiable in clear scope + fitting quality?"}
+    C -->|"Yes"| D["Candidate value slice / PBI"]
+    C -->|"Not yet"| E["Clarify, narrow scope, or resolve dependency"]
+    B -->|"Unclear"| F{"Technical question or risk to reduce?"}
+    F -->|"Yes"| G["Spike / enabler with verifiable output"]
+    F -->|"No"| H["Technical task or activity needing rationale review"]
+    E --> I["Attach acceptance examples, DoD, guardrails"]
+    G --> J["Log bounds, learning output, next decision"]
+    H --> K["Link to parent PBI / higher outcome"]
     D --> I
 ~~~
 
-### 34.1. Dùng sơ đồ như công cụ hỏi, không là máy phân loại tự động
+### 34.1. Use the Diagram for Inquiry, Not Automated Sorting
 
-Một hạng mục có thể vừa giảm rủi ro kỹ thuật vừa tạo khả năng người dùng. Người viết backlog cần **phân tích bối cảnh**, không chỉ nhìn vào tên hoặc một từ khóa.
+An item may simultaneously lower technical risk and add user capability. Backlog authors must **analyze context**, not sort blindly by keywords.
 
-### 34.2. Câu hỏi “độc lập” có giới hạn
+### 34.2. Limits of “Independent”
 
-Theo kinh nghiệm thiết kế user story, một lát cắt nên **giảm phụ thuộc không cần thiết và có thể ưu tiên/kiểm chứng rõ**. Nhưng không phải lúc nào cũng có thể làm mỗi lát cắt độc lập hoàn toàn về dữ liệu, hợp đồng hoặc thứ tự hành vi.
+In user-story guidance, slices should **minimize needless coupling and remain orderable/verifiable**. Yet total independence across data, contracts, or sequence is not always possible.
 
-Điều quan trọng hơn là **phụ thuộc được minh bạch, không che khoảng trống giá trị và không đẩy mọi kiểm chứng sang cuối dự án**.
+What matters is **making dependencies visible, never faking value gaps, and never pushing all verification to project end**.
 
-## 35. Những sai lầm phổ biến và cách sửa
+## 35. Common Mistakes and Fixes
 
-| Sai lầm | Hậu quả có thể xảy ra | Cách sửa |
+| Mistake | Likely Consequence | Fix |
 | --- | --- | --- |
-| Chia một story thành DB/API/UI rồi gọi từng phần là giá trị | Tích hợp muộn, demo rời rạc | Task dưới PBI có hành vi end-to-end |
-| Đánh dấu Done khi code merge | Người dùng chưa thực hiện được tác vụ | Dùng DoD và acceptance examples |
-| Coi frontend dùng mock là tính năng đã giao | Không kiểm chứng backend/dữ liệu | Ghi rõ prototype; tích hợp trước khi gọi Increment |
-| Đếm số task như phần trăm giá trị | Báo cáo tiến độ sai | Xem lát cắt đạt DoD và outcome |
-| Mỗi story là một commit | Chia theo thao tác lập trình | Chia theo hành vi có thể kiểm tra |
-| Chia quá nhỏ đến mức không còn mục đích | Tăng số thẻ và overhead | Gắn mỗi PBI với mục tiêu/rủi ro |
-| Chỉ chia happy path và bỏ an toàn | Dữ liệu sai/không đủ quyền | Giữ các điều kiện bắt buộc của lát cắt |
-| “Story nhỏ” nghĩa là không cần test | Lỗi lọt, làm lại | Test theo rủi ro trong từng lát cắt |
-| Để QA test sau mọi task | Dồn lỗi cuối Sprint | Cùng viết ví dụ chấp nhận, kiểm chứng sớm |
-| Không xử lý dependency giữa nhóm | Chờ dù task nội bộ đã Done | Contract, người quyết, lịch tích hợp, swarming |
-| Phát hành một phần chưa được phép | Không đáp ứng cam kết hoặc gây hại | Xác minh phạm vi, quyền và quality gate |
-| Lát cắt chỉ có hiệu quả trên demo hard-code | Thực tế không dùng được | Phân biệt prototype với Increment |
-| Làm mọi CRUD endpoint trước khi thử một hành trình | Xây nhiều mà chưa biết đúng nhu cầu | Bắt đầu một đường đi tối thiểu |
-| Chia theo developer thay vì người dùng | Khó cùng chịu trách nhiệm | Cross-functional phối hợp hoàn tất |
-| Gọi mọi task kỹ thuật là user story | Backlog mất ngữ nghĩa | Gọi đúng task, enabler, spike hoặc PBI |
-| Không timebox spike | Nghiên cứu kéo dài không ra quyết định | Câu hỏi, bằng chứng, hạn, kết quả |
-| Bỏ refactor/CI vì không “user-facing” | Không giữ chất lượng khi giao nhỏ | Ưu tiên kỹ thuật theo rủi ro và khả năng giao |
-| Mỗi Sprint đổi DoD để tăng velocity | Số liệu không so được, rủi ro tăng | Giữ chuẩn chất lượng có kiểm soát |
-| Story points thành KPI cá nhân | Chia giả việc, né việc khó | Dùng để trao đổi ước lượng nếu phù hợp |
-| Bảo mọi PBI phải độc lập tuyệt đối | Thực tế không thể đáp ứng, tạo thiết kế kỳ lạ | Giảm dependency và nêu thứ tự minh bạch |
-| Lát cắt quá hẹp không có feedback | Học hỏi chậm dù nhiều thẻ | Chọn kết quả có người kiểm chứng |
-| Lát cắt quá rộng vì “người dùng cần đủ hết” | Không có Increment sớm | Tách workflow, quy tắc, phân đoạn khi hợp lệ |
-| Bỏ ngoại lệ hết chỗ như tiện ích phụ | Xác nhận vượt sức chứa | Phân loại rủi ro bắt buộc của hành vi |
-| Đo throughput mọi loại task như nhau | Dự báo méo vì đơn vị khác nhau | Định nghĩa item và loại việc |
-| Dùng feature flag để che bug đã biết | Gây hại cho nhóm người dùng thử | Chỉ mở khi đạt điều kiện an toàn |
-| Có dashboard nhiều số nhưng không quyết định | Tốn chi phí đo lường | Bắt đầu từ câu hỏi và hành động |
-| Review chỉ trình chiếu tiến độ task | Stakeholder không biết sản phẩm đạt gì | Demo Increment và phản hồi thật |
-| Coi mọi phản hồi sau release là bằng chứng nhân quả | Quyết định sai | Xem mẫu, confounding và độ tin cậy |
-| Cắt phạm vi không ghi điều chưa hỗ trợ | Người dùng hiểu lầm hoặc Support bị động | Ghi giới hạn, thông báo, backlog rõ |
-| Tối đa 100% người bận | WIP và chờ tăng | Ưu tiên hoàn tất lát cắt cũ |
+| Splitting stories into DB/API/UI and calling layers value | Late integration, disjointed demos | Keep tasks under end-to-end PBIs |
+| Marking Done on code merge | Users still cannot complete tasks | Use DoD and acceptance examples |
+| Treating mocked UI as shipped feature | Unverified backend/data | Label prototype; integrate before calling Increment |
+| Counting tasks as % value delivered | Misleading progress reports | Watch DoD slices and outcomes |
+| One commit per user story | Coding-step fragmentation | Slice by testable behavior |
+| Over-slicing until purpose vanishes | Card bloat and overhead | Anchor every PBI to goal/risk |
+| Building only happy path without safety | Corrupted data / access leaks | Keep mandatory safety checks in slice |
+| “Small story” means no tests | Escaped bugs, rework | Risk-appropriate tests in every slice |
+| Leaving QA after all tasks | End-of-Sprint defect pileup | Co-write acceptance examples, verify early |
+| Ignoring cross-team dependencies | Waiting despite local tasks Done | Contracts, owners, integration cadence, swarming |
+| Releasing unauthorized partial work | Broken commitments or user harm | Verify scope, permissions, quality gates |
+| Slices working only on hard-coded demos | Unusable in reality | Separate prototypes from Increments |
+| Building all CRUD endpoints before one journey | Overbuilding before testing demand | Build one minimal path first |
+| Splitting by developer instead of user | Weak shared ownership | Cross-functional completion together |
+| Calling every technical task a user story | Backlog loses meaning | Label task, enabler, spike, or PBI accurately |
+| Un-timeboxed spikes | Endless research with no decision | Question, evidence, timebox, outcome |
+| Skipping refactoring/CI as “not user-facing” | Quality degrades across small drops | Prioritize engineering by risk and flow |
+| Changing DoD each Sprint to boost velocity | Uncomparable data, rising risk | Keep quality standards controlled |
+| Story points as personal KPIs | Fake splitting, dodging hard work | Use only for collaborative sizing |
+| Demanding absolute PBI independence | Impossible in practice, awkward design | Cut needless coupling, make sequence explicit |
+| Slices too narrow for feedback | Slow learning despite high card count | Pick outcomes someone can verify |
+| Slices too huge because “users need everything” | Zero early Increments | Split journeys, rules, segments cleanly |
+| Deferring full-workshop checks as polish | Overbooked capacity | Include mandatory risks in core behavior |
+| Counting all card types identically in throughput | Skewed forecasts from mixed units | Define items and work types |
+| Using feature flags to hide known data bugs | Harms trial users | Expose only when safety holds |
+| Dashboards full of numbers without decisions | Wasted tracking overhead | Start from questions and actions |
+| Review showing task progress slides | Stakeholders miss product reality | Demo real Increments and gather feedback |
+| Treating post-release shifts as causal proof | Flawed conclusions | Check samples, confounders, reliability |
+| Cutting scope without documenting limits | Users confused, Support blindsided | Explicit limits, UI copy, clear backlog |
+| Maximizing 100% individual busyness | High WIP and waits | Prioritize finishing existing slices |
 
-## 36. Checklist trước khi đưa một lát cắt vào thực hiện
+## 36. Pre-Execution Slice Checklist
 
-Checklist này là **công cụ học tập và refinement**, không phải artifact bắt buộc của Scrum/Kanban/XP.
+This checklist is a **learning and refinement aid**, not a mandatory Scrum/Kanban/XP artifact.
 
 ~~~text
-GIA TRI
-[ ] Co doi tuong huong loi va hanh vi/ket qua ro?
-[ ] Hanh vi co lien he Product Goal hoac rui ro can giam?
-[ ] Neu lat cat Done, chung minh duoc dieu gi moi?
-[ ] Co phan biet value slice voi task ky thuat / spike?
+VALUE
+[ ] Clear beneficiary and verifiable behavior/outcome?
+[ ] Tied to Product Goal or targeted risk reduction?
+[ ] If Done, what new thing can we prove?
+[ ] Separated value slices from technical tasks / spikes?
 
-RANH GIOI
-[ ] Pham vi du nho de nhan feedback som?
-[ ] Co neu kieu nguoi dung, luong hoac quy tac duoc ho tro?
-[ ] Phan hoan lai duoc ghi minh bach, khong phai nghia vu bat buoc?
-[ ] Dependency voi cac PBI/nhom khac co ro?
-[ ] Khong chi tach theo DB/API/UI/QA roi goi la Increment?
+BOUNDARIES
+[ ] Small enough for early feedback?
+[ ] User types, paths, or supported rules stated explicitly?
+[ ] Deferred scope recorded cleanly, not hidden mandatory work?
+[ ] Dependencies on other PBIs/teams visible?
+[ ] Not merely split by DB/API/UI/QA and labeled Increment?
 
-KIEM CHUNG
-[ ] Acceptance examples co input, hanh dong, ket qua?
-[ ] Test nguon su that, phan quyen, dong thoi neu lien quan?
-[ ] Co cach chay end-to-end tren moi truong phu hop?
-[ ] Co xac minh failure path va trang thai nguoi dung?
-[ ] Co nguoi du dieu kien demo/review/phan hoi?
+VERIFICATION
+[ ] Acceptance examples list inputs, actions, results?
+[ ] Authoritative data, permission, concurrency checks included if relevant?
+[ ] Executable end-to-end in a fitting environment?
+[ ] Failure paths and user statuses verified?
+[ ] Eligible reviewers/users lined up for demo/feedback?
 
-CHAT LUONG VA VAN HANH
-[ ] Definition of Done va chinh sach chat luong duoc giu?
-[ ] Khong giam test de dat so story Done?
-[ ] CI/integration/review can thiet da duoc len ke hoach?
-[ ] Khong mo user that khi biet rui ro bao mat/du lieu nghiem trong?
-[ ] Co cach theo doi va ho tro loi quan trong?
+QUALITY AND OPERATIONS
+[ ] Definition of Done and quality policies upheld?
+[ ] No tests cut to boost Done story count?
+[ ] Needed CI/integration/reviews planned?
+[ ] Real users protected from known severe security/data flaws?
+[ ] Critical error monitoring and support ready?
 
-HOC HOI VA DO LUONG
-[ ] Co cau hoi can quyet dinh sau feedback?
-[ ] Metric phan biet task activity voi PBI Done va outcome?
-[ ] Khong xep hang ca nhan bang story points, task hoac commit?
-[ ] Co guardrail ve quality, user impact va nhom?
-[ ] Neu gia thuyet sai, co the sua/hoan/bo backlog?
+LEARNING AND MEASUREMENT
+[ ] Follow-up decision framed for post-feedback?
+[ ] Metrics separate task motion from Done PBIs and outcomes?
+[ ] No individual rankings via story points, tasks, or commits?
+[ ] Guardrails set for quality, user impact, and team pace?
+[ ] Backlog stays adaptable if hypotheses fail?
 ~~~
 
-Không cần đọc 25 ô trong mỗi cuộc họp. Với một PBI nhỏ, nhóm có thể chọn **những câu hỏi quan trọng nhất theo rủi ro**. Điều cốt lõi là có khả năng chứng minh **Done theo hành vi và chất lượng**, thay vì chỉ có nhiều task được gạch bỏ.
+You need not recite all 25 boxes in every meeting. For small PBIs, focus on **top risk questions**. What matters is proving **Done by behavior and quality**, not merely crossing off tasks.
 
-## 37. Bài tập 1 — Biến backlog chia theo tầng thành lát cắt dọc
+## 37. Exercise 1 — Turning a Layer-Split Backlog Into Vertical Slices
 
-**Bối cảnh:** Product Owner muốn học viên đăng ký workshop. Developers nhận các thẻ:
+**Context:** Product Owner wants learners to register for workshops. Developers received cards:
 
-| Thẻ ban đầu | Ước lượng khối lượng tương đối | Điều được báo là xong |
+| Initial Card | Relative Effort | Reported Complete State |
 | --- | --- | --- |
-| A. Tạo bảng WorkshopRegistration | Nhỏ | Migration chạy được ở môi trường dev |
-| B. Tạo repository và entity | Nhỏ | Unit test repository giả đạt |
-| C. Tạo REST API đăng ký | Vừa | Endpoint trả kết quả mẫu |
-| D. Tạo form đăng ký | Vừa | UI dùng mock hoạt động |
-| E. Thêm email template | Nhỏ | Template render được |
-| F. Tạo integration tests | Vừa/khó | Chưa bắt đầu |
-| G. Kiểm tra phân quyền và xử lý chỗ cuối | Khó | Chưa bắt đầu |
-| H. Nối API thật vào UI | Vừa | Chưa bắt đầu |
+| A. Create WorkshopRegistration table | Small | Migration runs in dev |
+| B. Create repository and entity | Small | Mock repo unit tests pass |
+| C. Create registration REST API | Medium | Endpoint returns sample payload |
+| D. Create registration form | Medium | Mocked UI works |
+| E. Add email template | Small | Template renders |
+| F. Write integration tests | Medium/Hard | Not started |
+| G. Authorization & last-seat race checks | Hard | Not started |
+| H. Wire real API to UI | Medium | Not started |
 
-### Yêu cầu
+### Tasks
 
-1. Phân loại các thẻ ban đầu là **task**, ứng viên **enabler** hay **lát cắt hành vi**.
-2. Viết **một câu user story** diễn đạt nhu cầu người học.
-3. Chọn **hai hoặc ba lát cắt có ý nghĩa** phù hợp với Product Goal.
-4. Với mỗi lát cắt, nêu **ai nhận giá trị, hành vi, acceptance examples và cách kiểm chứng**.
-5. Chỉ rõ task A–H được gom/di chuyển dưới PBI nào; task nào nên thực hiện sớm để giảm rủi ro.
-6. Khi nào email template là Should và khi nào nó là một phần Must?
-7. Vì sao F/G/H không thể bị xem như “việc phụ cuối Sprint” nếu đang kiểm soát tính đúng của đăng ký?
-8. Nếu còn ba ngày mà chưa có integration test đồng thời, bạn sẽ quyết định gì?
+1. Classify initial cards as **task**, **enabler** candidate, or **behavioral slice**.
+2. Draft **one user story** expressing the learner’s need.
+3. Propose **two or three meaningful slices** serving the Product Goal.
+4. For each slice, state **beneficiary, behavior, acceptance examples, and verification**.
+5. Map tasks A–H into those PBIs; note which tasks should run early to cut risk.
+6. When is email template Should vs. Must?
+7. Why can’t F/G/H remain “Sprint-end extras” if guaranteeing registration correctness?
+8. With three days left and zero concurrency integration tests, what decision do you make?
 
-### Gợi ý hướng giải
+### Suggested Guidance
 
-**User story:** “Là học viên đủ điều kiện, tôi muốn đăng ký workshop còn chỗ và nhận xác nhận đáng tin, để biết mình có vị trí tham dự.”
+**User story:** “As an eligible learner, I want to register for an available workshop and receive reliable confirmation, so that I know I hold a seat.”
 
-Các lát cắt có thể gồm:
+Slices could include:
 
-| Lát cắt | Kết quả và kiểm chứng | Các task có thể nằm bên trong |
+| Slice | Result and Verification | Tasks Inside |
 | --- | --- | --- |
-| **S1. Xem workshop mở đăng ký** | Người học thấy thông tin và trạng thái đúng từ dữ liệu; test danh sách và điều kiện mở | Phần schema, API danh sách, UI, test |
-| **S2. Đăng ký một workshop hợp lệ** | Người học được xác nhận tối đa theo sức chứa; kết quả đúng khi đồng thời, quyền hợp lệ, UI đọc trạng thái thật | A, B, C, D, F, G, H theo phạm vi thực |
-| **S3. Xem lại đăng ký của mình** | Học viên đọc trạng thái đã lưu; tài khoản khác không xem được | API/UI/test phân quyền |
+| **S1. View open workshops** | Learners see accurate details and availability from real data; listing/open tests | Schema slice, list API, UI, tests |
+| **S2. Register validly** | Learners confirmed within capacity; concurrency, permissions, real UI status | A, B, C, D, F, G, H per actual scope |
+| **S3. View own registrations** | Learners read persisted status; other accounts blocked | API/UI/authorization tests |
 
-**E — email template** có thể là task thuộc PBI thông báo riêng nếu email không bắt buộc cho luồng đầu. Nhưng nếu cam kết/điều kiện chấp nhận yêu cầu email xác nhận ngay, nó thuộc phạm vi cần hoàn tất hoặc cần phương án được chấp thuận. **F/G/H** không thể bỏ chỉ để gọi S2 Done.
+**E — email template** fits a separate notification PBI if emails are optional initially. If committed criteria require confirmation emails immediately, keep it in scope or get explicit approval. **F/G/H** cannot be skipped to call S2 Done.
 
-**Không cần nhất thiết triển khai S1 riêng trước S2** nếu hành trình đăng ký đã được thiết kế sẵn hoặc điều kiện sản phẩm khác. Quan trọng là chọn **lát cắt có ý nghĩa, phụ thuộc minh bạch, kiểm chứng đủ rủi ro**.
+**S1 need not always precede S2** if discovery/context differs. Pick **meaningful slices with visible dependencies and risk-matched verification**.
 
-## 38. Bài tập 2 — Acceptance examples và trường hợp không thể hoãn
+## 38. Exercise 2 — Acceptance Examples and Non-Deferrable Cases
 
-**Đề bài:** Nhóm muốn tách “Đăng ký workshop” thành:
+**Prompt:** A team splits “Workshop registration” into:
 
-- Story 1: Học viên bấm nút Đăng ký, UI báo thành công bằng mock.
-- Story 2: Backend tạo đăng ký, nhưng chưa kiểm soát tranh chỗ cuối.
-- Story 3: Test phân quyền.
-- Story 4: Test concurrent, dự kiến Sprint sau.
-- Story 5: Email xác nhận.
+- Story 1: Learner clicks Register, mocked UI shows success.
+- Story 2: Backend creates booking without last-seat race protection.
+- Story 3: Authorization tests.
+- Story 4: Concurrency tests, slated for next Sprint.
+- Story 5: Confirmation email.
 
-Product Owner được thông báo “Story 1 và 2 đã Done, có thể demo với người dùng thật”.
+The Product Owner is told “Stories 1 and 2 are Done, ready to demo with real users.”
 
-### Câu hỏi
+### Questions
 
-1. Story nào hiện chỉ là **prototype hoặc task kỹ thuật**, chưa tạo hành vi đăng ký có thể tin cậy?
-2. Nếu còn một chỗ và hai yêu cầu đồng thời, điều kiện dữ liệu tối thiểu phải bảo đảm là gì?
-3. Vì sao không nên xem kiểm tra phân quyền là tiện ích trang trí có thể hoãn?
-4. Viết **ba acceptance examples**: thành công, hết chỗ và truy cập trái phép.
-5. Một test với mock repository chưa chứng minh điều gì về giao dịch database?
-6. Trong điều kiện nào email có thể hoãn?
-7. Có thể phát hành qua feature flag cho nhóm nhỏ khi biết lỗi dữ liệu nghiêm trọng không? Vì sao?
-8. Bạn sẽ viết lại PBI đầu tiên thế nào để **nhỏ hơn nhưng không sai**?
+1. Which stories are merely **UI prototypes or technical components**, lacking reliable booking behavior?
+2. With one seat left and two concurrent requests, what minimum data invariant must hold?
+3. Why shouldn’t authorization tests be deferred as polish?
+4. Write **three acceptance examples**: success, full workshop, unauthorized access.
+5. What does a mocked repository unit test fail to prove about DB transactions?
+6. Under what conditions can email be deferred?
+7. Can this ship via feature flag to a tiny cohort despite known severe data bugs? Why?
+8. Rewrite the first PBI so it stays **smaller without becoming wrong**.
 
-### Gợi ý hướng giải
+### Suggested Guidance
 
-Story 1 là **prototype UI**, Story 2 là **thành phần backend** nếu chưa đáp ứng các rủi ro bắt buộc. Trước khi mở luồng đăng ký thật, nhóm cần có **hành vi end-to-end đúng, giao dịch không xác nhận vượt sức chứa, phân quyền phù hợp và trạng thái phản ánh nguồn dữ liệu**.
+Story 1 is a **UI prototype**; Story 2 is a **backend component** lacking core safety. Before opening real registration, ensure **end-to-end correctness, zero overbooking, proper authorization, and authoritative UI status**.
 
-Ba examples có thể theo dạng:
+Three examples:
 
 ~~~gherkin
-Scenario: Còn chỗ và học viên đủ điều kiện
-  Given workshop còn một chỗ và học viên A đủ điều kiện
-  When A đăng ký
-  Then hệ thống tạo một xác nhận hợp lệ cho A
-  And trạng thái hiển thị nhất quán với dữ liệu đã lưu
+Scenario: Seat available and learner eligible
+  Given workshop has one remaining seat and learner A is eligible
+  When A registers
+  Then system creates one valid confirmation for A
+  And displayed status matches stored data
 
-Scenario: Không còn chỗ
-  Given workshop đã hết chỗ
-  When học viên B yêu cầu đăng ký
-  Then hệ thống không tạo xác nhận mới
-  And B nhận trạng thái không thành công phù hợp
+Scenario: Workshop full
+  Given workshop has zero seats left
+  When learner B requests registration
+  Then system creates no new confirmation
+  And B sees an accurate unsuccessful status
 
-Scenario: Người khác yêu cầu xem đăng ký
-  Given A có đăng ký đã lưu
-  When B yêu cầu xem đăng ký của A
-  Then hệ thống từ chối theo chính sách phân quyền
-  And không tiết lộ thông tin riêng của A
+Scenario: Someone else views registration
+  Given A has a stored registration
+  When B requests to view A's registration
+  Then system denies per authorization policy
+  And discloses none of A's private details
 ~~~
 
-Đối với tranh chỗ cuối, cần **bài test đồng thời riêng có cơ chế lưu trữ thực**, chứ ba kịch bản tuần tự trên chưa chứng minh được cạnh tranh được xử lý đúng. Email có thể hoãn nếu **không nằm trong nghĩa vụ và trạng thái tối thiểu vẫn được thông báo rõ**.
+Last-seat contention requires a **dedicated concurrency test against real storage**, because sequential scenarios above never verify race safety. Email waits only when **excluded from launch obligations and minimum status stays clear**.
 
-## 39. Bài tập 3 — Đọc số liệu mà không bị số thẻ Done đánh lừa
+## 39. Exercise 3 — Reading Metrics Without Being Fooled by Done Card Counts
 
-**Dữ liệu giả định:** Hai khoảng quan sát bốn tuần:
+**Hypothetical data:** Two four-week windows:
 
-| Tín hiệu | Trước | Sau |
+| Signal | Before | After |
 | --- | ---: | ---: |
-| Task kỹ thuật Done | 42 | 31 |
-| PBI đạt DoD | 2 | 5 |
-| Cycle time trung vị của PBI | 16 ngày | 9 ngày |
-| Lượt đăng ký bắt đầu hợp lệ | 400 | 500 |
-| Lượt đăng ký xác nhận thành công | 200 | 360 |
-| Lỗi nghiêm trọng sau phát hành | 3 | 1 |
+| Technical tasks Done | 42 | 31 |
+| PBIs meeting DoD | 2 | 5 |
+| Median PBI cycle time | 16 days | 9 days |
+| Valid started booking attempts | 400 | 500 |
+| Successful confirmed bookings | 200 | 360 |
+| Severe post-release bugs | 3 | 1 |
 
-### Câu hỏi
+### Questions
 
-1. Tính tỷ lệ phần trăm biến động **task Done**.
-2. Tính tỷ lệ phần trăm biến động **PBI đạt DoD**.
-3. Tính tỷ lệ hoàn tất đăng ký của mỗi kỳ và chênh lệch **điểm phần trăm**.
-4. Có thể nói nhóm “năng suất tăng 150%” vì PBI Done tăng từ 2 lên 5 không?
-5. Vì sao giảm cycle time có thể là cải thiện thật hoặc là do **đổi ranh giới đo**?
-6. Những guardrail nào cần đọc cùng outcome?
-7. Nếu nhóm cố chia thêm 20 PBI từ cùng một hành vi để báo cáo throughput, bạn sẽ phản biện thế nào?
-8. Chọn một thử nghiệm cải tiến tiếp theo và nêu bằng chứng muốn thấy.
+1. Calculate % change in **Done tasks**.
+2. Calculate % change in **PBIs meeting DoD**.
+3. Calculate booking completion rate per window and **percentage-point** difference.
+4. Can you claim “productivity jumped 150%” because Done PBIs rose from 2 to 5?
+5. Why could shorter cycle time reflect true flow gains OR **shifted measurement boundaries**?
+6. Which guardrails should accompany outcomes?
+7. If the team splits one behavior into 20 PBIs to boost throughput, how do you push back?
+8. Pick one follow-up improvement experiment and expected evidence.
 
-### Gợi ý đáp án
+### Suggested Answers
 
-- Task Done giảm khoảng **26,2%** theo số lượng đơn vị được đếm.
-- PBI Done tăng **150%** theo số lượng đơn vị được đếm.
-- Tỷ lệ hoàn tất tăng từ **50%** lên **72%**, chênh **22 điểm phần trăm**.
-- Không có đủ cơ sở kết luận tăng năng suất hay nhân quả tương ứng vì **kích thước/loại item, cách đếm và điều kiện sử dụng** có thể đổi.
-- Nên xem **DoD, lỗi nghiêm trọng, dữ liệu đúng, quá tải, WIP và thời gian chờ** để hiểu cải tiến có bền vững không.
+- Done tasks fell ~**26.2%** by counted unit count.
+- Done PBIs rose **150%** by counted unit count.
+- Completion rate rose from **50%** to **72%**, a **+22 percentage-point** gap.
+- Insufficient grounds to claim +150% productivity or causation because **item size/type, counting rules, and usage mix** may differ.
+- Watch **DoD, critical bugs, data correctness, overload, WIP, and waiting times** to verify sustainability.
 
-## 40. Bài tập 4 — Tách story dưới deadline mà vẫn giữ chất lượng
+## 40. Exercise 4 — Slicing Under Deadlines Without Dropping Quality
 
-**Bối cảnh:** Một công ty đã xác minh ngày mở đăng ký workshop với đối tác. Còn bốn ngày. Luồng xem workshop đã Done. Luồng đăng ký vẫn có lỗi tranh chỗ cuối. Phần email nhắc và bộ lọc nâng cao đã gần hoàn tất. Lãnh đạo đề xuất “đánh dấu đăng ký Done, cho người dùng thử trước, sửa concurrency sau”.
+**Context:** A company confirmed a workshop launch date with a partner. Four days remain. Viewing workshops is Done. Booking still suffers last-seat race bugs. Reminder emails and advanced filters are nearly finished. Management proposes “mark booking Done, let users try early, fix concurrency later.”
 
-### Nhiệm vụ
+### Tasks
 
-1. Viết outcome **bắt buộc phải có ở ngày mở**.
-2. Xác định hai hạng mục **có thể cân nhắc hoãn** và điều kiện để hoãn hợp lệ.
-3. Rủi ro dữ liệu nào khiến không thể gọi luồng đăng ký Done?
-4. Nếu có feature flag, nó giúp điều gì và không giúp điều gì?
-5. Những kiểm chứng nào phải có trước quyết định release?
-6. Ai cần được tham gia khi phạm vi cam kết phải đổi?
-7. Nếu thực sự không kịp làm luồng đăng ký an toàn, có những phương án quản trị nào?
-8. Viết thông báo ngắn cho stakeholder nêu **điều đã Done, điều chưa đủ điều kiện, phương án và thời điểm cần quyết định**.
+1. Write the **mandatory launch-day outcome**.
+2. Identify two items **safe to defer** and conditions making deferral valid.
+3. Which data risk prevents calling booking Done?
+4. If feature flags exist, what can they help with and what can’t they fix?
+5. Which checks must pass before any release decision?
+6. Who must align when committed scope changes?
+7. If safe booking truly cannot finish in time, what governance options exist?
+8. Draft a concise stakeholder update covering **what is Done, what falls short, options, and decision deadline**.
 
-### Gợi ý hướng giải
+### Suggested Guidance
 
-Giữ **tính đúng của giao dịch, phân quyền, trạng thái xác nhận và hỗ trợ phù hợp**. Bộ lọc nâng cao hoặc email nhắc có thể hoãn **nếu không là nghĩa vụ đã xác minh**. Không mở đăng ký có lỗi tranh chỗ cuối đã biết chỉ vì phạm vi thử nhỏ.
+Protect **transaction correctness, permissions, confirmation accuracy, and supportability**. Advanced filters or reminder emails can defer **if unrequired by verified obligations**. Never open live booking with known overbooking flaws just because the trial cohort is small.
 
-Thông báo mẫu:
+Sample update:
 
-> “Luồng xem workshop đã đạt DoD. Luồng đăng ký chưa đạt điều kiện phát hành do integration test đồng thời phát hiện khả năng xác nhận vượt sức chứa. Nhóm đang ưu tiên sửa và kiểm chứng, đề nghị hoãn bộ lọc nâng cao và xác nhận lại nghĩa vụ email. Nếu không có phương án an toàn trước mốc quyết định, cần chủ cam kết và bên vận hành đánh giá điều chỉnh phạm vi/ngày hoặc no-go. Chúng tôi sẽ cập nhật dựa trên kết quả test, không đánh dấu Done trước khi đạt chuẩn.”
+> “Workshop browsing meets DoD. Booking is not release-ready because concurrent integration tests expose potential overbooking. The team is prioritizing the fix and verification, proposing deferring advanced filters and reconfirming email obligations. If safety isn’t verified before our cutoff checkpoint, commitment owners and ops must review scope/date changes or call a no-go. We will update from test evidence, never marking Done before standards pass.”
 
-## 41. Bài tập 5 — Thử thiết kế một chuỗi Increment có thể phản hồi
+## 41. Exercise 5 — Designing a Feedback-Ready Increment Sequence
 
-**Bài toán:** Product Goal là giảm số học viên phải nhờ nhân viên hỗ trợ đăng ký workshop. Hiện người dùng phải gửi email thủ công để hỏi còn chỗ. Nhóm có Product Backlog với các ý tưởng: danh sách workshop, đăng ký, hủy, thông báo, tìm kiếm nâng cao, báo cáo, đồng bộ lịch và giao diện mobile.
+**Problem:** Product Goal is reducing learners emailing Support to ask about workshop seats. Currently users email manually to check availability. Backlog wishes: workshop list, registration, cancellation, alerts, advanced search, reporting, calendar sync, mobile UI.
 
-### Yêu cầu
+### Tasks
 
-1. Đề xuất một **chuỗi ba đến năm lát cắt** theo thứ tự học hỏi hợp lý.
-2. Giải thích vì sao lát cắt đầu tiên có thể tạo bằng chứng về nhu cầu hoặc giảm rủi ro.
-3. Với mỗi lát cắt, ghi một **bài test hành vi** và một người sẽ phản hồi.
-4. Đánh dấu những yếu tố **bắt buộc trong phạm vi mở thật** và những thứ cần xác minh nghĩa vụ.
-5. Chỉ ra **hai task kỹ thuật** thuộc một lát cắt, không phải PBI giá trị độc lập.
-6. Thiết kế một spike nếu rủi ro quan trọng chưa đủ thông tin.
-7. Nêu một chỉ số flow, một outcome và hai guardrail để quan sát.
-8. Khi phản hồi cho thấy người dùng không cần lịch tháng, quyết định Product Backlog có thể thay đổi thế nào?
+1. Propose a **sequence of three to five slices** ordered for learning.
+2. Explain how slice 1 yields demand evidence or cuts risk.
+3. For each slice, name one **behavioral test** and one feedback reviewer.
+4. Flag **launch-mandatory scope** vs. items needing obligation confirmation.
+5. Name **two technical tasks** inside one slice that are not independent value PBIs.
+6. Design one spike if a major risk lacks facts.
+7. Pick one flow metric, one outcome, and two guardrails.
+8. When feedback shows users ignore monthly calendars, how does the Product Backlog adapt?
 
-### Một hướng giải minh họa
+### Illustrative Solution
 
-| Thứ tự | Lát cắt / hoạt động | Bằng chứng chính |
+| Order | Slice / Activity | Key Evidence |
 | --- | --- | --- |
-| 1 | **Xem workshop có thông tin và chỗ đáng tin** | Người học tự tìm buổi phù hợp, dữ liệu không sai |
-| 2 | **Đăng ký hợp lệ với trạng thái xác nhận đúng** | End-to-end, đồng thời, phân quyền, lỗi và retry theo chính sách |
-| 3 | **Xem lại đăng ký và nhận trợ giúp khi trạng thái bất thường** | Người học biết mình có chỗ; Support có nguồn đối soát |
-| 4 | **Hủy theo chính sách hợp lệ** | Không sai sức chứa/trạng thái, người học kiểm tra kết quả |
-| 5 | **Tìm/lọc nâng cao hoặc thông báo** theo phản hồi/những nghĩa vụ đã xác nhận | Thay đổi được đánh giá bằng nhu cầu và dữ liệu |
+| 1 | **View workshops with accurate details and seats** | Learners locate sessions; data accuracy holds |
+| 2 | **Valid registration with accurate confirmation** | End-to-end, concurrency, permissions, errors, policy retries |
+| 3 | **View own registrations & anomaly support** | Learners verify seats; Support gains reconciliation source |
+| 4 | **Valid cancellation per policy** | Capacity/state stay accurate; learners verify updates |
+| 5 | **Advanced search/filters or notices** per feedback/confirmed duties | Changes justified by real demand and data |
 
-Đường đi này chỉ là **một phương án học tập**. Nếu chính sách hủy/email là điều kiện bắt buộc ngay khi mở đăng ký, cần **đưa vào ranh giới Must**; không hoãn máy móc.
+This sequence is **one learning path**. If cancel/email duties are mandatory at launch, **include them inside Must scope** rather than deferring blindly.
 
-Một spike có thể xác minh **cơ chế chống xác nhận vượt sức chứa**. Hai task của lát cắt 2 có thể là **viết migration/ràng buộc và kết nối UI với API**; chỉ hoàn tất chúng chưa chứng minh kết quả người dùng.
+A spike can verify **anti-overbooking mechanisms**. Two tasks inside slice 2 are **writing DB migration/constraints and wiring UI to API**; finishing them alone proves zero user outcome.
 
-## 42. Câu hỏi tự kiểm tra
+## 42. Self-Check Questions
 
-1. Vì sao một hạng mục kỹ thuật nhỏ không tự động là một lát cắt giá trị?
-2. Tách theo database, backend, frontend và QA thường tạo rủi ro tích hợp nào?
-3. User story, PBI, task và Increment khác nhau như thế nào?
-4. User story có phải một định dạng bắt buộc của Scrum không?
-5. Bốn phép thử của lát cắt có thể kiểm chứng gồm những gì?
-6. Vì sao 8/10 task Done không tương đương 80% giá trị đã giao?
-7. Thế nào là một hành vi có thể demo **trên hệ thống thật hoặc môi trường phù hợp**?
-8. Acceptance criteria khác Definition of Done ở điểm nào?
-9. Scrum có cho phép gọi PBI chưa đạt DoD là Increment không?
-10. Khi nào có thể chia theo kịch bản happy path và hoãn ngoại lệ?
-11. Vì sao lỗi vượt sức chứa hoặc lộ dữ liệu thường không được hoãn nếu lát cắt đã mở thật?
-12. Chia theo workflow, quy tắc, dữ liệu và nhóm người dùng khác nhau thế nào?
-13. Vì sao một prototype với mock có thể hữu ích nhưng chưa chứng minh tích hợp production?
-14. Spike nên có câu hỏi, timebox và bằng chứng gì?
-15. Walking skeleton giúp giảm rủi ro nào? Chưa chứng minh điều gì?
-16. Unit test, integration test và end-to-end test có vai trò khác nhau ra sao?
-17. TDD và CI giúp chia nhỏ thay đổi nhưng vẫn giữ chất lượng như thế nào?
-18. Có thể sử dụng feature flag để chấp nhận lỗi dữ liệu đã biết không?
-19. Vì sao Scrum Sprint Goal nên nêu outcome thay vì số task phải đóng?
-20. Có thể thay đổi phạm vi Sprint khi học thêm những gì? Giới hạn nào phải giữ?
-21. Khi nào task kỹ thuật nên nằm dưới một PBI, khi nào enabler cần được theo dõi riêng?
-22. Kanban flow metrics giúp thấy các lát cắt bị chặn thế nào?
-23. Vì sao không nên đếm số task như throughput giá trị người dùng?
-24. Story points và số PR có phù hợp để xếp hạng đóng góp cá nhân không?
-25. Khi cycle time giảm, cần xem điều gì để biết không phải do đổi cách đo hoặc hạ DoD?
-26. Vì sao outcome có thể tăng cùng thời điểm nhưng chưa chứng minh kỹ thuật chia PBI là nguyên nhân?
-27. Nếu hai nhóm cùng tham gia một lát cắt, cần kiểm soát phụ thuộc thế nào?
-28. Một phiên story slicing clinic nên tạo những đầu ra nào ngoài danh sách thẻ?
-29. Khi deadline không còn đủ cho tất cả tính năng, phần nào nên cân nhắc giảm trước?
-30. Câu hỏi gì giúp bạn quyết định PBI nào nên làm tiếp theo sau khi có feedback từ người dùng?
+1. Why isn’t a tiny technical task automatically a value slice?
+2. What integration risks arise from splitting along database, backend, frontend, and QA?
+3. How do user stories, PBIs, tasks, and Increments differ?
+4. Are user stories a mandatory Scrum format?
+5. What are the four tests of a verifiable slice?
+6. Why doesn’t 8/10 tasks Done equal 80% delivered value?
+7. What makes behavior demoable **on real systems or fitting environments**?
+8. How do acceptance criteria differ from Definition of Done?
+9. Does Scrum allow calling a non-DoD PBI an Increment?
+10. When can teams build happy paths first and defer exceptions?
+11. Why can’t overbooking or data-leak bugs be deferred if a slice goes live?
+12. How do slicing by workflow, rules, data, and user segments differ?
+13. Why do mocked prototypes provide value yet fail to prove production integration?
+14. What questions, timeboxes, and evidence should spikes define?
+15. Which risks does a walking skeleton cut, and what does it leave unproven?
+16. How do unit, integration, and end-to-end tests answer different questions?
+17. How do TDD and CI shrink batch size while protecting quality?
+18. Can feature flags excuse shipping known data corruption?
+19. Why should Scrum Sprint Goals state outcomes rather than task counts?
+20. What Sprint scope changes are allowed upon learning, and what limits hold?
+21. When should technical tasks stay under a PBI vs. tracked separately as enablers?
+22. How do Kanban flow metrics reveal stalled slices?
+23. Why shouldn’t task counts serve as user-value throughput?
+24. Do story points and PR counts fit ranking individual contributions?
+25. When cycle time drops, what checks confirm it wasn’t shifted definitions or diluted DoD?
+26. Why can outcome rise simultaneously without proving slicing caused it?
+27. When two teams share one slice, how must dependencies be controlled?
+28. What outputs should a story slicing clinic produce beyond card lists?
+29. When deadlines cannot fit everything, what should be considered for trimming first?
+30. What question guides selecting the next PBI after user feedback?
 
-## 43. Ghi nhớ: chia nhỏ để giao và học, không chia nhỏ để đóng thêm thẻ
+## 43. Takeaway: Slice to Deliver and Learn, Not to Close More Cards
 
-**Chia nhỏ đầu việc nhưng không tạo phần giá trị có thể kiểm chứng** là sai lầm khi nhóm lấy **đơn vị tổ chức công việc** làm **đơn vị chứng minh tiến độ sản phẩm**. Những task như tạo database, viết API, dựng giao diện hay viết test vẫn cần thiết, nhưng **nhiều task Done không thay thế một hành vi người dùng được tích hợp và kiểm chứng đúng**.
+**Breaking down tasks without creating verifiable value** happens when teams mistake **work-organization units** for **product-progress units**. Tasks like creating tables, writing APIs, building forms, and writing tests remain necessary, yet **many Done tasks never substitute for an integrated, verified user behavior**.
 
-Khi chia một yêu cầu lớn, hãy giữ mười nguyên tắc:
+When breaking down large needs, uphold ten principles:
 
-1. **Bắt đầu từ người hưởng lợi và hành vi cần thay đổi**, không bắt đầu từ danh sách file phải sửa.
-2. **Chia theo chiều dọc khi phù hợp:** Mỗi lát cắt nên bổ sung khả năng hoặc bằng chứng có ý nghĩa qua các tầng cần thiết.
-3. **Nhỏ về phạm vi, không nhỏ về chất lượng:** Giữ rủi ro dữ liệu, phân quyền, giao dịch và DoD trong phần đang làm thật.
-4. **Phân biệt PBI với task:** Dùng task cho thực hiện, dùng PBI/lát cắt để theo dõi giá trị và Increment.
-5. **Gọi đúng spike/enabler:** Học hỏi hoặc giảm rủi ro kỹ thuật là kết quả cần thiết, nhưng không giả gọi chức năng người dùng đã giao.
-6. **Viết acceptance examples rõ:** Có người dùng, điều kiện, hành động, kết quả và tình huống lỗi quan trọng.
-7. **Tích hợp và kiểm thử sớm:** CI, TDD, review, pairing và test theo rủi ro giúp phát hiện sai giả định khi thay đổi còn nhỏ.
-8. **Giảm WIP để ưu tiên hoàn tất:** Tránh mở thêm nhiều task khi lát cắt cũ vẫn chờ review/test.
-9. **Đo bằng chứng cân bằng:** Increment Done, flow, outcome, chất lượng và nhịp làm việc bền vững; không dùng số thẻ/commit làm bảng xếp hạng.
-10. **Nhận phản hồi rồi thay quyết định:** Sự khác biệt của Agile nằm ở khả năng học sớm và thích ứng, không chỉ ở kích thước backlog.
+1. **Start from beneficiaries and behavior changes**, not lists of files to edit.
+2. **Slice vertically where fitting:** Each slice adds meaningful capability or evidence across needed layers.
+3. **Narrow in scope, never narrow in quality:** Keep data, permission, transaction, and DoD protections intact in live work.
+4. **Separate PBIs from tasks:** Use tasks for coordination; use PBIs/slices to track value and Increments.
+5. **Name spikes/enablers honestly:** Technical learning and risk reduction matter, without pretending they shipped user features.
+6. **Write crisp acceptance examples:** Cover users, preconditions, actions, outcomes, and critical failure cases.
+7. **Integrate and test early:** CI, TDD, reviews, pairing, and risk-matched checks expose wrong assumptions while changes stay small.
+8. **Lower WIP to finish:** Avoid opening extra tasks while earlier slices stall in review/testing.
+9. **Measure balanced evidence:** Done Increments, flow, outcomes, quality, and sustainable pace—never card/commit leaderboards.
+10. **Act on feedback:** Agile’s edge comes from early learning and adaptation, not backlog granularity alone.
 
-Trước khi nói một story đã được chia đủ nhỏ, hãy tự hỏi: **“Nếu chỉ phần này được làm xong đúng Definition of Done, người dùng hoặc người ra quyết định có thể kiểm chứng được kết quả mới nào, bằng bằng chứng gì, và những rủi ro nào vẫn không được phép để sang phần sau?”**
+Before calling a story “sliced small enough,” ask: **“If only this piece finishes cleanly to Definition of Done, what new result can users or decision-makers verify, with what evidence, and which risks remain non-deferrable?”**
 
-Trả lời được câu hỏi đó giúp nhóm **giao Increment có giá trị, phản hồi sớm, giảm lãng phí và cải tiến liên tục**, thay vì chỉ làm đầy dashboard bằng những đầu việc nhỏ nhưng chưa tạo được hành vi có thể tin cậy.
+Answering that equips teams to **deliver valuable Increments, gather early feedback, cut waste, and improve continuously**, rather than packing dashboards with tiny tasks that still fail to work reliably together.

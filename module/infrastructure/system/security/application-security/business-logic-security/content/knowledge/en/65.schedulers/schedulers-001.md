@@ -1,84 +1,84 @@
-# Quyền sở hữu hành động theo lịch (Scheduled action ownership)
+# Scheduled action ownership
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Trong chương **Schedulers**, quyền sở hữu hành động theo lịch trả lời câu hỏi: ai chịu trách nhiệm cho một hành động sẽ chạy trong tương lai, ai được quản lý nó và hệ thống dựa vào quyền của chủ thể nào khi thực thi?
+In the **Schedulers** chapter, scheduled action ownership answers the questions: who is responsible for an action that will run in the future, who is allowed to manage it, and whose principal permissions does the system rely on when executing?
 
-Một lịch chạy có thể tồn tại lâu hơn phiên đăng nhập, nhiệm kỳ của người quản trị hoặc quan hệ sở hữu của đối tượng đích. Nếu hệ thống chỉ lưu người tạo rồi để scheduler thực hiện mãi bằng tài khoản dịch vụ có quyền rộng, một quyền đã bị thu hồi có thể tiếp tục tạo tác động nghiệp vụ.
+A schedule can outlive a login session, an administrator's tenure, or the ownership relationship of a target object. If the system only records the creator and then lets the scheduler execute indefinitely using a service account with broad permissions, a revoked permission can continue creating business effects.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt người tạo, chủ sở hữu nghiệp vụ, danh tính cấp quyền và worker đang xử lý một lần chạy.
-- Ràng buộc lịch với tenant, đối tượng, hành động và quyền quản lý cụ thể.
-- Thiết kế vòng đời chuyển chủ, tạm dừng và xử lý lịch mất chủ thể có trách nhiệm.
-- Ngăn lần chạy cũ tiếp tục tạo tác động sau khi lịch hoặc quyền sở hữu thay đổi.
-- Phối hợp transaction, phiên bản, lease và idempotency để bảo vệ bất biến nghiệp vụ.
-- Kiểm thử việc chiếm lịch, chuyển chủ trái quyền, phát lại và thực thi bằng quyền đã hết hiệu lực.
+- Distinguish between the creator, the business owner, the execution authority principal, and the worker processing a run.
+- Bind a schedule to a specific tenant, target object, action, and management permissions.
+- Design a lifecycle for ownership transfer, pausing, and handling schedules that lose a responsible principal.
+- Prevent stale runs from continuing to create effects after a schedule or ownership changes.
+- Coordinate transactions, versions, leases, and idempotency to protect business invariants.
+- Test schedule hijacking, unauthorized ownership transfer, replay, and execution using expired permissions.
 
-Các mô hình dữ liệu, trạng thái và API trong bài là một thiết kế minh họa. Chính sách thực tế cần được xác định từ yêu cầu nghiệp vụ và mức độ chấp nhận độ trễ thu hồi quyền.
+The data models, states, and APIs in this lesson are an illustrative design. Actual policies must be determined from business requirements and the acceptable tolerance for permission revocation latency.
 
-## 2. Bốn câu hỏi khác nhau về quyền sở hữu
+## 2. Four distinct questions about ownership
 
-Không nên gom mọi loại “owner” vào một trường không rõ nghĩa:
+Do not collapse every type of "owner" into a single ambiguous field:
 
-| Vai trò | Ý nghĩa | Điều không được suy ra tự động |
+| Role | Meaning | What must not be inferred automatically |
 | --- | --- | --- |
-| Người tạo (`createdBy`) | Chủ thể đã tạo lịch, phục vụ truy vết. | Có quyền sửa lịch hoặc xem kết quả mãi mãi. |
-| Chủ sở hữu nghiệp vụ (`ownerPrincipalId`) | Chủ thể chịu trách nhiệm và được quản lý lịch theo chính sách. | Có quyền trên mọi dữ liệu mà lịch có thể tham chiếu. |
-| Danh tính cấp quyền thực thi (`executionPrincipalId`) | Chủ thể hoặc ủy quyền mà hành động dựa vào khi chạy. | Có cùng quyền với tài khoản dịch vụ của worker. |
-| Worker giữ lease | Tiến trình tạm thời được giao xử lý một lần chạy. | Có quyền nghiệp vụ chỉ vì đã lấy được lease. |
+| Creator (`createdBy`) | The principal that created the schedule, for traceability. | Having permission to modify the schedule or view results forever. |
+| Business owner (`ownerPrincipalId`) | The principal responsible for and permitted to manage the schedule under policy. | Having permission on all data the schedule might reference. |
+| Execution authority principal (`executionPrincipalId`) | The principal or delegation that the action relies on when running. | Having the same permissions as the worker's service account. |
+| Worker holding the lease | The temporary process assigned to process a single run. | Having business authority merely because it acquired the lease. |
 
-Ngoài ra, chủ sở hữu dữ liệu nguồn và người nhận kết quả có thể là các chủ thể khác. Chuyển chủ lịch không tự chuyển quyền sở hữu tập dữ liệu hoặc quyền truy cập của người nhận.
+In addition, the source data owner and the result recipients may be different principals. Transferring schedule ownership does not automatically transfer dataset ownership or recipient access permissions.
 
-Ví dụ, người có quyền sửa thời gian chạy một báo cáo chưa chắc được phép đổi báo cáo sang dữ liệu của tenant khác. Người có quyền xuất dữ liệu cũng chưa chắc được phép giao lịch cho một tài khoản bất kỳ.
+For example, someone with permission to change the run time of a report is not necessarily allowed to point the report to another tenant's data. Someone with permission to export data is not necessarily allowed to hand off the schedule to an arbitrary account.
 
-OWASP khuyến nghị mặc định từ chối khi chưa có quyền rõ ràng và kiểm tra quyền ở mỗi yêu cầu. Với hành động theo lịch, nguyên tắc này cần được áp dụng tại các cổng tạo, sửa, chuyển chủ, kích hoạt và thực thi phù hợp. [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
+OWASP recommends denying by default when explicit authorization is absent and checking permissions on every request. For scheduled actions, this principle must be applied at the appropriate creation, modification, ownership transfer, activation, and execution gates. [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
 
-## 3. Tình huống xuyên suốt: báo cáo định kỳ của tenant
+## 3. Running scenario: a tenant's recurring report
 
-Giả sử tenant `T-17` có lịch `SCH-204` xuất báo cáo doanh thu hằng ngày từ tập dữ liệu `SALES-17` đến nơi nhận nội bộ `DEST-08` do tenant quản lý.
+Suppose tenant `T-17` has schedule `SCH-204` that exports a daily revenue report from dataset `SALES-17` to internal destination `DEST-08` managed by the tenant.
 
-Ban đầu:
+Initially:
 
 ```text
-Lịch: SCH-204
+Schedule: SCH-204
 Tenant: T-17
-Người tạo: user-an
-Chủ sở hữu hiện tại: user-an
-Mô hình thực thi: Kiểm tra quyền hiện tại của chủ sở hữu
-Danh tính cấp quyền: user-an
-Dữ liệu nguồn: SALES-17
-Nơi nhận: DEST-08
-Trạng thái: ACTIVE
+Creator: user-an
+Current owner: user-an
+Execution model: Check current permissions of the owner
+Execution authority principal: user-an
+Source data: SALES-17
+Destination: DEST-08
+Status: ACTIVE
 ```
 
-Sau đó An rời nhóm phụ trách và Bình tiếp nhận công việc. Những sai sót có thể xảy ra:
+Later, An leaves the responsible team and Binh takes over the work. Potential mistakes include:
 
-- Hệ thống chỉ đổi email người nhận nhưng vẫn thực thi bằng quyền cũ của An.
-- Lịch tiếp tục chạy dù An đã mất quyền đọc dữ liệu.
-- An còn quyền sửa lịch vì được ghi nhận là người tạo.
-- Bình được gán làm owner nhưng chưa có quyền xuất dữ liệu hoặc ghi vào `DEST-08`.
-- Một worker đã lấy lịch trước khi chuyển chủ vẫn công bố file theo cấu hình cũ.
-- Scheduler phát lại cùng kỳ báo cáo và tạo nhiều bản công bố ngoài ý muốn.
+- The system only changes the recipient email address while still executing with An's old permissions.
+- The schedule keeps running even though An has lost read access to the data.
+- An still has permission to modify the schedule because An is recorded as the creator.
+- Binh is assigned as the owner without having permission to export the data or write to `DEST-08`.
+- A worker that fetched the schedule before the ownership transfer still publishes the file using the old configuration.
+- The scheduler replays the same reporting period and creates multiple unintended publications.
 
-Trong thiết kế minh họa, đầu ra được tạo ở vùng lưu trữ riêng tư. Việc **công bố** là một thay đổi trong cơ sở dữ liệu cho phép truy cập báo cáo qua cổng kiểm tra quyền. Không gửi trực tiếp file đính kèm ra email trong luồng chính của ví dụ.
+In the illustrative design, output is generated in a private storage area. **Publishing** is a database change that grants access to the report through an authorization-checking gate. File attachments are not sent directly via email in the example's primary flow.
 
-Lựa chọn này giúp xác định rõ cổng tạo tác động: một file tạm chưa đồng nghĩa đã được công bố cho người nhận.
+This choice helps define the effect-creation gate clearly: a temporary file does not mean it has been published to recipients.
 
-## 4. Các bất biến nghiệp vụ cần giữ
+## 4. Business invariants to uphold
 
-| Bất biến | Điều kiện cần bảo đảm |
+| Invariant | Condition to guarantee |
 | --- | --- |
-| Đúng tenant | Lịch, owner, danh tính cấp quyền, dữ liệu và nơi nhận thuộc quan hệ tenant được cho phép. |
-| Có chủ thể chịu trách nhiệm | Lịch đang hoạt động phải có owner hợp lệ theo mô hình đã chọn. |
-| Không mượn quyền của worker | Quyền kỹ thuật của worker không thay thế cơ sở cho phép hành động nghiệp vụ. |
-| Không tự cấp quyền qua chuyển chủ | Người nhận sở hữu phải đáp ứng quyền cần thiết; việc đổi `ownerId` không tự cấp quyền dữ liệu. |
-| Ràng buộc phiên bản | Lần chạy gắn với đúng cấu hình và phiên bản quyền sở hữu đã được kiểm tra. |
-| Chặn tác động cũ | Sau điểm thu hồi đã định nghĩa, lần chạy mang quyền hoặc cấu hình cũ không được công bố kết quả mới. |
-| Chống trùng | Một kỳ chạy logic không tạo nhiều lần công bố do retry hoặc nhiều scheduler. |
-| Truy vết được | Lịch sử người tạo, chuyển chủ, người cho phép và từng lần chạy không bị viết lại khi owner đổi. |
+| Correct tenant | The schedule, owner, execution authority principal, data, and destination belong to permitted tenant relationships. |
+| Accountable principal exists | An active schedule must have a valid owner under the chosen model. |
+| No borrowing worker privileges | A worker's technical permissions do not substitute for the authorization basis of a business action. |
+| No privilege escalation via ownership transfer | The ownership recipient must hold the required permissions; changing `ownerId` does not automatically grant data permissions. |
+| Version binding | The run is bound to the exact configuration and ownership version that were verified. |
+| Block stale effects | After the defined revocation point, runs carrying stale authority or configuration must not publish new results. |
+| Deduplication | A logical run period does not create multiple publications due to retries or multiple schedulers. |
+| Traceability | The history of creator, ownership transfers, authorizer, and each run is not rewritten when the owner changes. |
 
-Đối với bước công bố, có thể mô tả điều kiện như sau:
+For the publishing step, the condition can be expressed as follows:
 
 ```text
 mayPublish = scheduleIsActive
@@ -92,40 +92,40 @@ mayPublish = scheduleIsActive
           AND occurrenceNotAlreadyPublished
 ```
 
-Những điều kiện liên quan trạng thái và phiên bản cần được kiểm tra cùng cơ chế ghi nguyên tử. Một lần kiểm tra lúc scheduler quét lịch không bảo vệ được hành động diễn ra nhiều phút sau đó.
+Conditions involving state and versions must be checked together with an atomic write mechanism. A check performed when the scheduler scans schedules does not protect an action that takes place many minutes later.
 
-## 5. Chọn mô hình chủ sở hữu và cơ sở thực thi
+## 5. Choosing the owner and execution authority model
 
-### 5.1. Lịch dựa trên quyền hiện tại của một người dùng
+### 5.1. Schedule based on a user's current permissions
 
-Trong mô hình này, chủ sở hữu phải còn quyền tại thời điểm quyết định thực thi và công bố. Tài khoản bị vô hiệu hóa hoặc mất quyền thì lịch không được tiếp tục tạo tác động mới theo quyền cũ.
+In this model, the owner must still hold permissions at the time of the execution and publishing decisions. If the account is disabled or loses permissions, the schedule must not continue creating new effects under the old permissions.
 
-Mô hình phù hợp khi lịch là phần mở rộng của thao tác cá nhân. Nó cũng đòi hỏi quy trình bàn giao trước khi người phụ trách rời vị trí.
+This model fits when a schedule is an extension of personal operations. It also requires a handover process before a responsible person leaves their position.
 
-Ví dụ xuyên suốt sử dụng mô hình này và giữ `executionPrincipalId` khớp owner hiện tại. Worker vẫn đăng nhập bằng tài khoản dịch vụ riêng, nhưng cơ sở nghiệp vụ cho phép xuất báo cáo là quyền hiện tại của owner.
+The running scenario uses this model and keeps `executionPrincipalId` aligned with the current owner. The worker still logs in with its own service account, but the business basis for permitting the report export is the owner's current permissions.
 
-### 5.2. Lịch của tổ chức với ủy quyền giới hạn
+### 5.2. Organizational schedule with bounded delegation
 
-Một lịch vận hành lâu dài có thể thuộc trách nhiệm của nhóm hoặc đơn vị và thực thi bằng một service principal được cấp quyền riêng. Khi đó cần phân biệt:
+A long-lived operational schedule may belong to a team or organizational unit and execute using a separately provisioned service principal. In that case, distinguish:
 
-- Ai được thay mặt tổ chức quản lý lịch.
-- Service principal được làm hành động nào trên phạm vi nào.
-- Thời hạn và cơ chế thu hồi ủy quyền.
-- Ai tiếp nhận cảnh báo khi lịch bị dừng hoặc không còn đủ quyền.
+- Who is allowed to manage the schedule on behalf of the organization.
+- Which actions and which scope the service principal is permitted to perform.
+- The expiration and revocation mechanism for the delegation.
+- Who receives alerts when the schedule is stopped or no longer has sufficient permissions.
 
-Không dùng một tài khoản quản trị toàn hệ thống làm cơ sở mặc định cho mọi lịch. Cũng không tự chuyển lịch cá nhân sang mô hình tổ chức chỉ vì người tạo đã bị khóa.
+Do not use a system-wide administrative account as the default authority for every schedule. Also do not automatically convert a personal schedule into an organizational model merely because the creator was locked out.
 
-Nếu owner là nhóm, nhóm đó cần là một chủ thể quản lý ổn định trong mô hình quyền. Việc một thành viên rời nhóm không đồng nghĩa xóa nhóm; quyền quản lý của từng thành viên vẫn phải được kiểm tra hiện tại.
+If the owner is a group, that group must be a stable management principal in the permission model. A member leaving the group does not mean deleting the group; each member's management permissions must still be checked against their current status.
 
-### 5.3. Phiên đăng nhập không phải cơ chế sở hữu lâu dài
+### 5.3. A login session is not a long-term ownership mechanism
 
-Không lưu mật khẩu, cookie phiên hoặc token truy cập dài hạn của người tạo vào lịch để scheduler sử dụng lại. Phiên đăng nhập là bằng chứng cho một ngữ cảnh xác thực, không phải hợp đồng ủy quyền vô thời hạn.
+Do not store the creator's password, session cookie, or long-lived access token in the schedule for the scheduler to reuse. A login session is proof of an authentication context, not an indefinite delegation contract.
 
-Nếu hệ thống dùng ủy quyền bền vững, phải có bản ghi phạm vi, mục đích, thời hạn và điều kiện thu hồi rõ ràng. Nếu dùng quyền hiện tại, cần truy vấn hoặc kiểm chứng quyền theo chính sách độ mới đã quy định.
+If the system uses durable delegation, there must be a record with an explicit scope, purpose, expiration, and revocation conditions. If it uses current permissions, permissions must be queried or verified according to the specified freshness policy.
 
-## 6. Mô hình dữ liệu và các loại phiên bản
+## 6. Data model and version types
 
-Một bản ghi lịch có thể gồm:
+A schedule record may include:
 
 ```json
 {
@@ -146,29 +146,29 @@ Một bản ghi lịch có thể gồm:
 }
 ```
 
-Ba giá trị phiên bản thường phục vụ ba mục đích khác nhau:
+Three version values typically serve three distinct purposes:
 
-| Trường | Tăng khi nào? | Bảo vệ điều gì? |
+| Field | When does it increment? | What does it protect against? |
 | --- | --- | --- |
-| `scheduleRevision` | Có thay đổi cấu hình hoặc trạng thái điều khiển ảnh hưởng hiệu lực lần chạy. | Ngăn tác vụ dùng cấu hình đã bị thay thế hoặc bị tạm dừng. |
-| `ownershipEpoch` | Cơ sở sở hữu/ủy quyền được thay đổi hoặc bị thu hồi theo chính sách. | Ngăn lần chạy dùng quyền sở hữu cũ tiếp tục tạo tác động. |
-| `leaseGeneration` của lần chạy | Worker mới tiếp quản sau khi lease được cấp lại. | Ngăn worker cũ ghi kết quả khi đã mất quyền xử lý kỹ thuật. |
+| `scheduleRevision` | A configuration or control-state change affects run validity. | Prevents tasks from using a superseded or paused configuration. |
+| `ownershipEpoch` | The ownership/delegation basis is changed or revoked under policy. | Prevents runs using old ownership authority from continuing to create effects. |
+| Run's `leaseGeneration` | A new worker takes over after the lease is reissued. | Prevents a stale worker from writing results after losing technical processing rights. |
 
-Đây là quy ước của thiết kế, không phải tên trường bắt buộc. Cần xác định mọi đường cập nhật liên quan đều tăng phiên bản phù hợp. Chỉ thêm cột mà không kiểm tra tại cổng tạo tác động sẽ không có tác dụng bảo vệ.
+These are design conventions, not mandatory field names. Every relevant update path must increment the appropriate version. Merely adding a column without checking it at the effect-creation gate provides no protection.
 
-Một số ràng buộc dữ liệu có ích:
+Useful data constraints include:
 
-- Khóa ngoại có tenant để không gắn lịch `T-17` với một owner hoặc nơi nhận ngoài tenant trái chính sách.
-- Unique constraint cho kỳ chạy logic.
-- Cấm client tùy ý ghi `createdBy`, `ownershipEpoch`, danh tính cấp quyền hoặc tenant.
-- Bảo toàn danh tính lịch sử khi tài khoản ngừng hoạt động; tránh xóa dây chuyền làm mất dấu vết lịch và lần chạy.
-- Kiểm tra trạng thái tài khoản và quyền ở tầng chính sách; khóa ngoại chỉ chứng minh bản ghi tồn tại, không chứng minh chủ thể còn được phép hoạt động.
+- Tenant-scoped foreign keys so schedule `T-17` cannot be linked to an out-of-tenant owner or destination against policy.
+- A unique constraint for the logical run period.
+- Forbidding clients from arbitrarily writing `createdBy`, `ownershipEpoch`, the execution authority principal, or the tenant.
+- Preserving historical identities when an account becomes inactive; avoid cascading deletes that erase schedule and run trails.
+- Checking account status and permissions at the policy layer; a foreign key only proves a record exists, not that the principal is still permitted to act.
 
-Không chuyển lịch sang tenant khác bằng một thao tác cập nhật `tenantId` thông thường. Việc di chuyển dữ liệu xuyên tenant cần quy trình riêng; trong thiết kế minh họa, tenant của lịch là bất biến.
+Do not move a schedule to another tenant via an ordinary `tenantId` update. Cross-tenant data migration requires a dedicated workflow; in this illustrative design, a schedule's tenant is immutable.
 
-## 7. Tạo và quản lý lịch qua API
+## 7. Creating and managing schedules via API
 
-### 7.1. Tạo lịch
+### 7.1. Creating a schedule
 
 ```http
 POST /api/schedules
@@ -183,41 +183,41 @@ Content-Type: application/json
 }
 ```
 
-Server lấy danh tính và tenant từ ngữ cảnh đã xác thực, rồi kiểm tra:
+The server derives identity and tenant from the authenticated context, then verifies:
 
-1. Người gọi có quyền tạo loại lịch này.
-2. Có quyền xuất tập dữ liệu nguồn trong phạm vi yêu cầu.
-3. Có quyền dùng nơi nhận và nơi nhận được phép chứa loại dữ liệu đó.
-4. Mô hình thực thi và owner phù hợp với chính sách.
-5. Tần suất, phạm vi dữ liệu và giới hạn tài nguyên nằm trong quyền được cấp.
+1. The caller has permission to create this schedule type.
+2. They have permission to export the source dataset within the requested scope.
+3. They have permission to use the destination, and the destination is allowed to hold that data type.
+4. The execution model and owner comply with policy.
+5. The frequency, data scope, and resource limits fall within granted permissions.
 
-Trong mô hình cá nhân, server có thể đặt owner là người gọi. Nếu cho phép tạo thay người khác, đó phải là quyền rõ ràng và phải xác minh người nhận, không phải việc tin một trường `ownerId` trong body.
+In the personal model, the server can set the owner to the caller. If creating on someone else's behalf is allowed, that must be an explicit permission and must verify the target principal, rather than trusting an `ownerId` field in the request body.
 
-### 7.2. Phân quyền theo hành động quản lý
+### 7.2. Authorization by management action
 
-Quyền sở hữu nên được thể hiện qua các thao tác cụ thể:
+Ownership should be expressed through specific operations:
 
-| Thao tác | Điều cần kiểm tra thêm |
+| Operation | Additional checks required |
 | --- | --- |
-| Xem lịch | Quyền đọc lịch và mức thông tin cấu hình được phép thấy. |
-| Đổi thời gian | Quyền quản lý lịch, tần suất và giới hạn chạy. |
-| Đổi nguồn/nơi nhận | Quyền trên nguồn mới, nơi nhận mới và điều kiện phê duyệt nếu có. |
-| Tạm dừng/hủy | Quyền điều khiển lịch và quy tắc xử lý tác vụ đang chạy. |
-| Chuyển chủ | Quyền bàn giao, người nhận hợp lệ và phạm vi tenant. |
-| Chạy ngay | Quyền thực thi thực tế, chống trùng và giới hạn thao tác. |
-| Xem/tải kết quả | Quyền dữ liệu hiện tại; không chỉ quyền xem lịch. |
+| View schedule | Permission to read the schedule and the level of configuration detail allowed to be seen. |
+| Change timing | Schedule management permission, frequency, and run limits. |
+| Change source/destination | Permission on the new source, new destination, and approval conditions if any. |
+| Pause/cancel | Schedule control permission and rules for handling in-flight tasks. |
+| Transfer ownership | Handover permission, valid recipient, and tenant scope. |
+| Run now | Effective execution permission, deduplication, and rate/operation limits. |
+| View/download results | Current data permission; not merely schedule view permission. |
 
-Một endpoint cập nhật chung nhận mọi thuộc tính có thể tạo lỗi mass assignment. Nên có schema cập nhật giới hạn hoặc endpoint chuyên biệt cho các thay đổi nhạy cảm như chuyển chủ.
+A generic update endpoint that accepts all attributes can introduce mass assignment vulnerabilities. Use restricted update schemas or dedicated endpoints for sensitive changes such as ownership transfer.
 
-“Chạy ngay” cũng phải đi qua cùng bộ kiểm tra nghiệp vụ. Không để nó trở thành đường tắt bỏ qua việc owner mất quyền hoặc lịch đang bị chặn.
+"Run now" must also pass through the same set of business checks. Do not let it become a shortcut that bypasses an owner losing permissions or a blocked schedule.
 
-## 8. Chuyển chủ là một quy trình có trạng thái
+## 8. Ownership transfer as a stateful workflow
 
-Chỉ cập nhật `ownerId` có thể để lại danh tính cấp quyền, nơi nhận hoặc tác vụ đang chạy ở trạng thái không nhất quán. Một quy trình bàn giao cần xác định cả người quản lý lẫn hiệu lực của các lần chạy đã tạo.
+Simply updating `ownerId` can leave the execution authority principal, destination, or running tasks in an inconsistent state. A handover workflow must determine both the manager and the validity of already-created runs.
 
-### 8.1. Đề xuất chuyển chủ
+### 8.1. Proposing an ownership transfer
 
-Ví dụ:
+Example:
 
 ```http
 POST /api/schedules/SCH-204/ownership-transfers
@@ -226,92 +226,92 @@ Content-Type: application/json
 {
   "newOwnerPrincipalId": "user-binh",
   "expectedScheduleRevision": 12,
-  "reason": "Bàn giao công việc phụ trách báo cáo"
+  "reason": "Handing over report ownership"
 }
 ```
 
-Server kiểm tra quyền bàn giao của người gọi, người nhận cùng tenant, trạng thái tài khoản và khả năng tiếp nhận phạm vi hành động. Bản đề xuất gắn với owner hiện tại, người nhận, revision cấu hình, nội dung quan trọng và thời hạn chấp thuận.
+The server checks the caller's handover permission, that the recipient belongs to the same tenant, account status, and eligibility to take over the action scope. The proposal is bound to the current owner, recipient, configuration revision, critical content, and acceptance deadline.
 
-Trong thiết kế này, đề xuất hợp lệ đưa lịch vào `PAUSED_TRANSFER` và tăng `scheduleRevision`. Vì cổng công bố kiểm tra trạng thái và revision hiện tại, một lần chạy đang tạo file không được công bố bằng cấu hình trước khi tạm dừng.
+In this design, a valid proposal moves the schedule into `PAUSED_TRANSFER` and increments `scheduleRevision`. Because the publish gate checks the current status and revision, a run currently generating a file cannot be published using the pre-pause configuration.
 
-Không giữ transaction hoặc khóa cơ sở dữ liệu trong lúc chờ người nhận chấp thuận.
+Do not hold a transaction or database lock while waiting for the recipient to accept.
 
-### 8.2. Chấp thuận và ghi nhận chuyển chủ
+### 8.2. Accepting and recording the ownership transfer
 
-Khi Bình chấp thuận, server thực hiện một transaction ngắn:
+When Binh accepts, the server executes a short transaction:
 
-1. Khóa lịch và bản đề xuất theo thứ tự đã quy định.
-2. Kiểm tra danh tính người chấp thuận, thời hạn và trạng thái đề xuất.
-3. Kiểm tra owner cũ và revision vẫn khớp nội dung bàn giao.
-4. Kiểm tra lại người nhận còn hoạt động và có quyền trên dữ liệu, nơi nhận.
-5. Cập nhật owner và danh tính cấp quyền theo mô hình đã chọn.
-6. Tăng `ownershipEpoch` và `scheduleRevision`.
-7. Ghi kiểm toán và sự kiện thông báo bằng cơ chế bền vững.
+1. Lock the schedule and the proposal in a defined order.
+2. Verify the acceptor's identity, expiration, and proposal status.
+3. Verify the old owner and revision still match the handover payload.
+4. Re-verify that the recipient is active and has permissions on the data and destination.
+5. Update the owner and execution authority principal according to the chosen model.
+6. Increment `ownershipEpoch` and `scheduleRevision`.
+7. Write audit logs and notification events through a durable mechanism.
 
-Ví dụ giữ lịch ở `PAUSED` sau khi chuyển thành công. Bình cần xem lại cấu hình rồi kích hoạt lịch bằng một thao tác kiểm tra quyền riêng. Chính sách này tránh tự động chạy bù hàng loạt ngay khi bàn giao.
+The example keeps the schedule in `PAUSED` after a successful transfer. Binh must review the configuration and then activate the schedule via a separate permission-checked operation. This policy prevents automatic mass catch-up runs immediately upon handover.
 
-Nếu có yêu cầu phê duyệt độc lập, kiểm tra đó phải gắn với đúng nội dung chuyển chủ. Không nhận `approved=true` từ client thay cho bằng chứng phê duyệt.
+If independent approval is required, that check must bind to the exact transfer content. Do not accept `approved=true` from the client in place of approval evidence.
 
-### 8.3. Xử lý lần chạy cũ và quyền của người cũ
+### 8.3. Handling stale runs and the former owner's permissions
 
-Lần chạy mang epoch cũ chưa công bố sẽ bị chặn hoặc đánh dấu không còn hiệu lực. File tạm của nó cần được xử lý theo chính sách dọn dẹp; không tự thay tên owner trên lịch sử run để làm run trông như được người mới cho phép.
+Unpublished runs carrying an old epoch will be blocked or marked invalid. Their temporary files must be handled according to a cleanup policy; do not overwrite the owner name in run history to make the run look as if the new owner authorized it.
 
-Người cũ không còn được dùng tư cách owner để sửa lịch sau bàn giao. Nếu họ còn một quyền độc lập khác, chẳng hạn quản trị tenant, hệ thống vẫn đánh giá quyền đó theo chính sách. Không đồng nhất việc mất ownership với việc xóa mọi quyền không liên quan.
+The former owner can no longer use the owner role to modify the schedule after handover. If they still hold another independent permission, such as tenant administrator, the system still evaluates that permission under policy. Do not equate losing ownership with stripping all unrelated permissions.
 
-Kết quả đã được công bố trước bàn giao là một sự kiện lịch sử. Việc tiếp tục truy cập kết quả đó dựa vào quyền dữ liệu hiện tại và chính sách lưu trữ. Hệ thống không thể thu hồi những byte mà người dùng đã tải hợp lệ về trước đó.
+Results already published before handover are a historical fact. Continued access to those results relies on current data permissions and retention policies. The system cannot revoke bytes that a user already legitimately downloaded earlier.
 
-## 9. Vòng đời lịch và xử lý owner không còn hợp lệ
+## 9. Schedule lifecycle and handling an invalid owner
 
 ```mermaid
 stateDiagram-v2
-    [*] --> PAUSED: Tạo lịch và chờ kích hoạt
-    PAUSED --> ACTIVE: Kiểm tra quyền và kích hoạt
-    ACTIVE --> PAUSED: Tạm dừng có thẩm quyền
-    ACTIVE --> PAUSED_TRANSFER: Đề xuất chuyển chủ
-    PAUSED_TRANSFER --> PAUSED: Chấp thuận hoặc kết thúc bàn giao
-    ACTIVE --> PAUSED_AUTHORITY: Owner hoặc quyền không còn hợp lệ
-    PAUSED_AUTHORITY --> PAUSED: Khắc phục quyền hoặc bàn giao
-    PAUSED --> ARCHIVED: Kết thúc lịch
-    PAUSED_AUTHORITY --> ARCHIVED: Kết thúc lịch
+    [*] --> PAUSED: Create schedule and await activation
+    PAUSED --> ACTIVE: Check permissions and activate
+    ACTIVE --> PAUSED: Authorized pause
+    ACTIVE --> PAUSED_TRANSFER: Propose ownership transfer
+    PAUSED_TRANSFER --> PAUSED: Accept or conclude handover
+    ACTIVE --> PAUSED_AUTHORITY: Owner or permissions no longer valid
+    PAUSED_AUTHORITY --> PAUSED: Restore permissions or hand over
+    PAUSED --> ARCHIVED: Retire schedule
+    PAUSED_AUTHORITY --> ARCHIVED: Retire schedule
     ARCHIVED --> [*]
 ```
 
-Đây là sơ đồ các chuyển trạng thái chính của ví dụ. Mọi đường quản trị bổ sung cũng phải giữ cùng bất biến.
+This diagram shows the example's primary state transitions. Any additional administrative paths must also preserve the same invariants.
 
-Các tình huống cần có chính sách rõ ràng:
+Scenarios requiring clear policies:
 
-| Sự kiện | Hướng xử lý trong mô hình quyền hiện tại |
+| Event | Handling under the current-permissions model |
 | --- | --- |
-| Owner bị vô hiệu hóa | Chặn tác động mới, đánh dấu chờ xử lý và thông báo cho vai trò có trách nhiệm. |
-| Owner mất quyền dữ liệu | Chặn lần chạy/công bố cần quyền đó; không thay bằng quyền rộng của worker. |
-| Nơi nhận bị thu hồi hoặc đổi phạm vi | Kiểm tra lại và dừng công bố khi không còn đáp ứng chính sách. |
-| Owner rời tenant | Không tự chuyển tenant của lịch; yêu cầu bàn giao hoặc kết thúc lịch. |
-| Nhóm owner không còn tồn tại | Chuyển sang trạng thái chờ quản trị có thẩm quyền xử lý. |
-| Nguồn dữ liệu được chuyển chủ | Đánh giá lại quan hệ truy cập; không chỉ xem owner của lịch. |
-| Dịch vụ kiểm tra quyền gặp lỗi | Không tự coi lỗi là được phép; xử lý trì hoãn hoặc dự phòng theo chính sách đã định nghĩa. |
+| Owner is disabled | Block new effects, mark pending handling, and notify the responsible role. |
+| Owner loses data permissions | Block runs/publications requiring those permissions; do not substitute the worker's broad permissions. |
+| Destination is revoked or scope changes | Re-evaluate and stop publishing when policy is no longer satisfied. |
+| Owner leaves the tenant | Do not automatically move the schedule's tenant; require handover or schedule retirement. |
+| Owner group no longer exists | Transition to a state awaiting handling by authorized administration. |
+| Data source changes ownership | Re-evaluate access relationships; do not inspect only the schedule owner. |
+| Authorization service fails | Do not treat an error as allowed; defer or fall back according to the defined policy. |
 
-Một tác vụ rà soát định kỳ có thể phát hiện lịch mất owner, nhưng không thay thế cổng kiểm tra lúc thực thi. Trong khoảng giữa hai lần rà soát, lịch vẫn phải bị ngăn tạo tác động trái quyền.
+A periodic sweep job can detect orphaned schedules, but it does not replace the execution-time authorization gate. In the interval between two sweeps, the schedule must still be prevented from creating unauthorized effects.
 
-Quy trình quản trị tiếp nhận lịch mất owner cần có quyền riêng, lý do và dấu vết. Không sử dụng quy tắc mặc định như “owner không tồn tại thì chuyển cho tài khoản admin” vì có thể âm thầm mở rộng phạm vi cho phép.
+An administrative workflow to take over an orphaned schedule requires dedicated permissions, a reason, and an audit trail. Do not use a default rule like "if owner does not exist, transfer to an admin account," as it can silently expand allowed scope.
 
-## 10. Từ lịch đến kỳ chạy: giữ định danh nghiệp vụ ổn định
+## 10. From schedule to run period: keeping business identity stable
 
-Một lịch là định nghĩa lặp lại; một **occurrence** là một kỳ chạy logic cụ thể. Retry và việc chuyển worker không được tự tạo ra kỳ nghiệp vụ mới.
+A schedule is a recurring definition; an **occurrence** is a specific logical run period. Retries and worker handoffs must not automatically create a new business period.
 
-Ví dụ báo cáo doanh thu ngày 22/11:
+Example for the November 22 daily revenue report:
 
 ```text
 scheduleId = SCH-204
 occurrenceKey = DAILY_SALES:2026-11-22
 runId = RUN-901
-ownerPrincipalId lúc tạo run = user-an
-ownershipEpoch lúc tạo run = 7
-scheduleRevision lúc tạo run = 12
+ownerPrincipalId at run creation = user-an
+ownershipEpoch at run creation = 7
+scheduleRevision at run creation = 12
 ```
 
-Kỳ báo cáo được xác định bằng quy tắc lịch và ngày nghiệp vụ. Không tạo khóa bằng `now()` mỗi lần retry, vì mỗi lần thử sẽ trông như một kỳ mới.
+The reporting period is determined by the schedule rule and business date. Do not generate the key using `now()` on every retry, because each attempt would look like a new period.
 
-Một unique constraint minh họa:
+An illustrative unique constraint:
 
 ```sql
 ALTER TABLE schedule_occurrence
@@ -319,73 +319,73 @@ ADD CONSTRAINT uq_schedule_occurrence
 UNIQUE (tenant_id, schedule_id, occurrence_key);
 ```
 
-Không thêm `ownershipEpoch` hoặc số lần thử vào khóa này chỉ để cho phép tạo lại sau bàn giao. Cùng kỳ nghiệp vụ vẫn cần được nhận diện là cùng kỳ, dù owner hoặc worker đã thay đổi.
+Do not add `ownershipEpoch` or the attempt number to this key just to allow re-creation after handover. The same business period must still be recognized as the same period, even if the owner or worker has changed.
 
-Nếu nghiệp vụ cấm tác động trùng ngay cả qua nhiều lịch khác nhau, cần thêm một khóa ở cấp hành động nghiệp vụ phù hợp. Tính duy nhất theo `scheduleId` chỉ bảo vệ trong phạm vi lịch đó.
+If the business prohibits duplicate effects even across different schedules, add a key at the appropriate business action level. Uniqueness by `scheduleId` only protects within that schedule's scope.
 
-Các chính sách thời gian cần được xác định:
+Time policies to define:
 
-- Múi giờ và ranh giới ngày nghiệp vụ.
-- Cách xử lý giờ địa phương lặp lại hoặc không tồn tại do thay đổi giờ mùa hè.
-- Chạy bù, bỏ qua hay gộp các kỳ bị lỡ khi hệ thống dừng.
-- Cách xử lý kỳ đang chờ khi sửa múi giờ hoặc tần suất.
-- Có cho phép chạy lại một kỳ đã bị chặn sau chuyển chủ hay cần thao tác nghiệp vụ mới được cho phép riêng.
+- Time zone and business date boundaries.
+- How to handle repeated or non-existent local times due to daylight saving time transitions.
+- Catching up, skipping, or coalescing missed periods during downtime.
+- How to handle pending periods when the time zone or frequency is modified.
+- Whether re-running a blocked period after ownership transfer is permitted or requires a separate authorized business operation.
 
-Khi bàn giao, thiết kế minh họa không tự hồi sinh các run cũ. Muốn chạy bù phải áp dụng quyền hiện tại, nội dung hiện tại và quy tắc chống trùng của kỳ đó. Nếu cần một lần xuất bổ sung có chủ ý, phải phân biệt nó bằng hành động nghiệp vụ rõ ràng và liên kết lịch sử, không đổi khóa ngẫu nhiên để vượt hàng rào chống trùng.
+Upon handover, the illustrative design does not automatically resurrect old runs. Any catch-up must apply current permissions, current configuration, and that period's deduplication rules. If an intentional supplementary export is needed, distinguish it with an explicit business action and historical link rather than randomizing the key to bypass deduplication barriers.
 
-## 11. Lease và khóa phân tán không thay thế ownership
+## 11. Leases and distributed locks do not replace ownership
 
-Lease giúp các worker phối hợp việc ai đang xử lý run. Nó không chứng minh người dùng hoặc tổ chức đứng sau run còn quyền thực hiện hành động.
+A lease helps workers coordinate who is currently processing a run. It does not prove that the user or organization behind the run still has permission to perform the action.
 
-Một tình huống điển hình:
-
-```text
-1. Worker A nhận lease thế hệ 5 và bắt đầu tạo file.
-2. A bị treo đủ lâu để lease hết hạn.
-3. Worker B tiếp quản với lease thế hệ 6.
-4. A hoạt động lại và thử công bố file.
-```
-
-Điểm ghi tác động phải từ chối A vì thế hệ lease cũ. Chỉ dùng TTL của khóa ở phía A không đủ: tiến trình bị treo không thể tự ngăn mình tiếp tục sau khi tỉnh lại.
-
-Tương tự, nếu owner đã đổi từ epoch 7 sang 8, một worker có lease còn hạn nhưng mang epoch 7 vẫn không được công bố kết quả theo quyền cũ.
-
-Cần giữ hai loại kiểm tra độc lập:
+A typical scenario:
 
 ```text
-leaseGeneration hiện tại -> worker còn là bên được giao xử lý không?
-ownershipEpoch hiện tại -> cơ sở sở hữu/ủy quyền của run còn hợp lệ không?
+1. Worker A acquires lease generation 5 and begins generating the file.
+2. A pauses long enough for the lease to expire.
+3. Worker B takes over with lease generation 6.
+4. A resumes and attempts to publish the file.
 ```
 
-Nếu dùng fencing token ở một hệ thống khác, hệ thống nhận tác động phải thực sự kiểm tra token theo giao thức đã định nghĩa và gắn nó với ghi dữ liệu nguyên tử. Token chỉ nằm trong log hoặc chỉ được kiểm tra trong bộ nhớ worker không ngăn được tác động cũ. Fencing cũng không tự chống mọi tác động trùng; vẫn cần định danh nghiệp vụ và idempotency.
+The effect-writing point must reject A because of the stale lease generation. Relying solely on a lock TTL on A's side is insufficient: a stalled process cannot prevent itself from continuing after waking up.
 
-Đối với cơ sở dữ liệu cục bộ, có thể phối hợp khóa dòng và transaction để kiểm tra lịch, run và ghi công bố. PostgreSQL mô tả việc khóa dòng bằng `SELECT ... FOR UPDATE` trong cơ chế khóa tường minh; các luồng cạnh tranh phải dùng quy tắc khóa phù hợp. [PostgreSQL Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html).
+Similarly, if the owner changed from epoch 7 to 8, a worker holding a valid lease that carries epoch 7 must still be prevented from publishing results under the old authority.
 
-Không giữ khóa cơ sở dữ liệu suốt quá trình tạo báo cáo dài. Chia thành bước quyết định ngắn, xử lý tạm thời và bước kiểm tra/công bố ngắn.
+Maintain two independent checks:
 
-## 12. Cổng công bố: mã giả Java
+```text
+current leaseGeneration -> is the worker still the assigned processor?
+current ownershipEpoch  -> is the run's ownership/delegation basis still valid?
+```
 
-Luồng báo cáo trong ví dụ có ba giai đoạn:
+If using a fencing token in another system, the effect-receiving system must actually verify the token per the defined protocol and bind it to an atomic data write. A token only written to logs or checked in worker memory does not stop stale effects. Fencing also does not automatically prevent all duplicate effects; business identity and idempotency are still required.
 
-1. **Tạo run:** kiểm tra lịch, quyền và kỳ chạy; lưu snapshot cấu hình, owner và epoch trong transaction.
-2. **Tạo dữ liệu tạm:** worker đọc dữ liệu trong phạm vi cho phép, tạo file riêng tư gắn với run và phiên bản đầu vào.
-3. **Công bố:** kiểm tra lại quyền, trạng thái, epoch, revision và lease trước khi ghi quyền truy cập kết quả.
+For a local database, row locks and transactions can be combined to verify the schedule, run, and publication write. PostgreSQL documents row locking with `SELECT ... FOR UPDATE` under explicit locking; competing flows must follow consistent locking rules. [PostgreSQL Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html).
 
-Nếu chính sách đòi hỏi dừng cả việc đọc dữ liệu ngay khi thu hồi, tầng đọc cũng phải kiểm tra quyền hoặc bằng chứng còn hiệu lực theo mức độ chặt chẽ cần thiết. Chỉ chặn công bố không chứng minh rằng một tác vụ đã dừng đọc ở mọi hệ thống ngay lập tức.
+Do not hold a database lock throughout a long report-generation process. Split it into a short decision step, temporary processing, and a short verification/publish step.
 
-Mã dưới đây là mã giả Java, không phải chương trình độc lập. Nó giả định lịch, run, metadata công bố và chính sách quyền cần quyết định được phối hợp trong cùng cơ chế giao dịch. File tạm đã được xác minh trước và không truy cập trực tiếp từ bên ngoài.
+## 12. The publish gate: Java pseudocode
+
+The report flow in the example has three stages:
+
+1. **Run creation:** verify the schedule, permissions, and run period; save a snapshot of configuration, owner, and epoch inside a transaction.
+2. **Temporary artifact generation:** the worker reads data within the permitted scope and creates a private file bound to the run and input version.
+3. **Publishing:** re-verify permissions, status, epoch, revision, and lease before recording access permissions for the result.
+
+If policy requires stopping data reads immediately upon revocation, the read layer must also verify current permissions or valid credentials to the required strictness. Blocking only publication does not prove that a task stopped reading immediately across all systems.
+
+The code below is Java pseudocode, not a standalone program. It assumes the schedule, run, publication metadata, and authorization policy needed for the decision are coordinated within the same transactional mechanism. The temporary file has already been verified and is not directly accessible externally.
 
 ```java
 PublicationReceipt publishReport(PublishCommand command) {
     return transactions.required(() -> {
-        // Mọi luồng sửa cùng dữ liệu tuân thủ thứ tự khóa thống nhất.
+        // All flows modifying the same data follow a consistent lock order.
         Schedule schedule = schedules.lockById(command.scheduleId());
         ReportRun run = runs.lockById(command.runId());
 
         workerPolicy.requireAllowed(schedule.tenantId(), schedule.actionType());
         relations.requireRunBelongsToSchedule(run, schedule);
 
-        // Trả kết quả nội bộ cũ, không tạo thêm lần công bố.
+        // Return the existing internal receipt without creating another publication.
         if (run.isPublished()) {
             return publications.existingReceipt(run.publicationId());
         }
@@ -410,7 +410,7 @@ PublicationReceipt publishReport(PublishCommand command) {
         run.requireCurrentLease(command.leaseGeneration(), decisionTime);
         run.requirePublicationWindowAt(decisionTime);
 
-        // Unique theo kỳ chạy nghiệp vụ, không theo số lần thử.
+        // Unique per business run period, not per attempt count.
         Publication publication = publications.insertUniqueForOccurrence(
             run, artifact, authority.id(), decisionTime);
 
@@ -423,98 +423,98 @@ PublicationReceipt publishReport(PublishCommand command) {
 }
 ```
 
-Các điều cần giữ khi hiện thực hóa:
+Invariants to maintain when implementing:
 
-- Dữ liệu nguồn, nơi nhận và cấu hình của run phải đến từ snapshot đã kiểm tra, không lấy tham số thay thế từ request công bố.
-- Khóa lịch giúp tuần tự hóa cổng công bố với chuyển chủ hoặc tạm dừng nếu những luồng đó dùng cùng cơ chế. Các đường ghi khác không được bỏ qua quy tắc này.
-- Bản ghi công bố, trạng thái run, audit và outbox cùng commit hoặc cùng rollback; chỉ trả thành công sau commit.
-- Receipt nội bộ của run đã công bố không phải giấy phép tải file. Endpoint đọc kết quả vẫn kiểm tra quyền hiện tại của người gọi.
-- Xung đột unique constraint phải được xử lý bằng cách đối chiếu kỳ và nội dung sau rollback thích hợp, không tạo một khóa mới để thử lại.
-- Không gọi dịch vụ ngoài hoặc giữ transaction chờ con người trong cổng công bố.
+- The run's source data, destination, and configuration must come from the verified snapshot, not from substitute parameters in the publish request.
+- Locking the schedule serializes the publish gate with ownership transfer or pause if those flows use the same mechanism. Other write paths must not bypass this rule.
+- The publication record, run state, audit, and outbox commit or roll back together; return success only after commit.
+- The internal receipt of a published run is not a license to download the file. The result-reading endpoint still checks the caller's current permissions.
+- Unique constraint conflicts must be handled by reconciling the period and content after proper rollback, rather than generating a new key to retry.
+- Do not call external services or hold a transaction waiting for human input inside the publish gate.
 
-Nếu quyền nằm ở dịch vụ khác, một lần đọc quyền từ xa không tự nguyên tử với commit cục bộ. Cần thiết kế thời điểm quyết định, độ mới của bằng chứng và cơ chế thu hồi. Không thể bảo đảm thu hồi tức thời bằng cách chỉ thêm lời gọi kiểm tra quyền trước câu lệnh ghi.
+If permissions reside in another service, a remote permission read is not automatically atomic with the local commit. Decision timing, credential freshness, and revocation mechanisms must be designed accordingly. Immediate revocation cannot be guaranteed merely by adding a permission-check call before a write statement.
 
-## 13. Ranh giới hiệu lực của tạm dừng và bàn giao
+## 13. Effective boundaries of pausing and handover
 
-Hợp đồng cần trả lời: “Sau khi API tạm dừng hoặc chuyển chủ thành công, những tác động nào còn có thể xảy ra?”
+The contract must answer: "After a pause or ownership transfer API succeeds, what effects can still occur?"
 
-Với cổng công bố cục bộ trong ví dụ, có thể định nghĩa:
+For the local publish gate in the example, one can define:
 
-> Transaction tạm dừng/chuyển chủ và transaction công bố dùng cùng khóa lịch. Nếu thay đổi quyền hoặc trạng thái commit trước, lần công bố theo quyền/cấu hình cũ bị từ chối. Nếu công bố commit trước, đó là kết quả đã tồn tại trước thay đổi.
+> The pause/transfer transaction and the publish transaction use the same schedule lock. If the permission or state change commits first, a publication using stale permissions or configuration is rejected. If the publication commits first, it is a result that already existed before the change.
 
-Đây là một thứ tự có thể giải thích và kiểm thử. Nó không xóa kết quả đã công bố trước đó và không thu hồi dữ liệu đã được tải về.
+This is an explainable and testable ordering. It does not delete previously published results and does not revoke data already downloaded.
 
-Một request hủy chỉ đánh dấu một cờ nhưng không được kiểm tra ở cổng ghi tác động sẽ không bảo đảm điều này. Tương tự, một sự kiện “owner changed” có thể đến chậm; worker vẫn phải kiểm tra nguồn có thẩm quyền theo hợp đồng thu hồi.
+A cancel request that only sets a flag not checked at the effect-writing gate will not guarantee this. Similarly, an "owner changed" event may arrive late; the worker must still check the authoritative source according to the revocation contract.
 
-Nếu thay vì công bố nội bộ, hành động gửi email đính kèm, ghi tiền hoặc gọi hệ thống ngoài, ranh giới sẽ khác. Lệnh đã được bên ngoài tiếp nhận có thể không hủy được. Cần theo dõi operation, idempotency và cơ chế hủy/đối soát/khắc phục tương ứng; không hứa rằng đổi owner sẽ hoàn tác tác động đã gửi đi.
+If instead of internal publishing, the action sends email attachments, transfers money, or calls an external system, the boundary differs. A command already accepted by an external party may not be cancellable. Operation tracking, idempotency, and corresponding cancellation/reconciliation/remediation mechanisms are needed; do not promise that changing the owner will undo effects already dispatched.
 
-Quyền đọc báo cáo cũng cần một cổng riêng. Với dữ liệu nhạy cảm, việc phát URL công khai hoặc URL ký còn hiệu lực dài có thể làm việc thu hồi ở ứng dụng không còn kiểm soát được đường tải đó. Thiết kế ví dụ sử dụng nơi lưu riêng tư và truy cập qua kiểm tra quyền hiện tại; nếu dùng đường truy cập khác, phải nêu rõ giới hạn thu hồi của nó.
+Report read access also needs its own gate. For sensitive data, issuing public URLs or long-lived signed URLs can render application-level revocation ineffective over that download path. The example design uses private storage and access through current permission checks; if a different access path is used, its revocation limits must be stated explicitly.
 
-## 14. Kiểm thử tình huống tấn công logic
+## 14. Testing logic attack scenarios
 
-Kiểm thử cần bao phủ API quản lý, scheduler, worker và điểm công bố. Ẩn nút chuyển chủ trên giao diện không chứng minh backend đã giữ đúng quyền.
+Testing must cover management APIs, the scheduler, workers, and the publishing point. Hiding the ownership transfer button in the UI does not prove the backend enforces permissions properly.
 
-| Tình huống | Cách tạo trong môi trường kiểm thử | Kết quả cần xác minh |
+| Scenario | How to reproduce in the test environment | Expected verification outcome |
 | --- | --- | --- |
-| Chiếm lịch qua định danh | Gửi yêu cầu sửa lịch của người khác trong cùng tenant khi không có quyền. | Bị từ chối; biết `scheduleId` không cấp quyền quản lý. |
-| Vượt tenant | Dùng lịch `T-17` với owner, dữ liệu hoặc nơi nhận của tenant khác. | Quan hệ trái chính sách bị chặn ở API và cổng thực thi. |
-| Mass assignment | Thêm `ownerPrincipalId`, `executionPrincipalId` hoặc `ownershipEpoch` vào API sửa giờ. | Không cập nhật được trường đặc quyền qua đường không được phép. |
-| Người tạo đã chuyển giao | Người tạo cũ sửa lịch sau bàn giao chỉ dựa vào `createdBy`. | Không được cấp quyền ngầm từ lịch sử tạo. |
-| Người nhận chưa đủ quyền | Chuyển lịch cho tài khoản không có quyền xuất nguồn hoặc dùng nơi nhận. | Không hoàn tất bàn giao/kích hoạt theo chính sách. |
-| Giả chấp thuận bàn giao | Người đề xuất tự gửi xác nhận thay người nhận. | Backend kiểm tra chủ thể và bằng chứng cần thiết. |
-| Bàn giao đồng thời | Hai đề xuất hoặc hai chấp thuận cạnh tranh trên cùng revision. | Chỉ một thay đổi hợp lệ; không ghi đè owner âm thầm. |
-| Owner bị khóa | Vô hiệu hóa owner sau khi scheduler phát thông báo nhưng trước cổng tác động. | Worker không thay bằng quyền riêng của mình để tiếp tục. |
-| Quyền dữ liệu bị thu hồi | Giữ lịch hoạt động nhưng thu hồi quyền nguồn/nơi nhận. | Cổng hiện tại từ chối tác động; lịch có trạng thái và cảnh báo phù hợp. |
-| Run cũ sau chuyển chủ | Giữ worker tại bước tạo file, chuyển owner rồi cho worker tiếp tục. | Epoch/revision cũ không được công bố kết quả mới. |
-| Tạm dừng khi đang chạy | Commit tạm dừng trước transaction công bố. | Công bố bị chặn theo ranh giới hiệu lực đã công bố. |
-| Công bố trước khi tạm dừng | Cho transaction công bố commit trước. | Kết quả được ghi nhận đúng thứ tự; không báo sai rằng chưa từng công bố. |
-| Worker cũ sau hết lease | Cấp lại lease thế hệ mới rồi cho worker cũ ghi. | Thế hệ cũ không được tạo tác động. |
-| Hai scheduler cùng đến hạn | Cùng tạo occurrence cho một kỳ nghiệp vụ. | Unique constraint giữ một occurrence theo hợp đồng. |
-| Commit xong rồi mất phản hồi | Dừng worker sau commit nhưng trước khi nhận/gửi xác nhận thành công. | Retry trả bản công bố cũ; không tạo thêm tác động. |
-| Đổi owner để vượt chống trùng | Phát lại kỳ cũ dưới epoch mới. | Không tạo kỳ mới chỉ vì owner đã thay đổi. |
-| Chạy ngay để bỏ trạng thái chặn | Gọi endpoint chạy ngay khi owner mất quyền hoặc lịch chờ bàn giao. | Vẫn áp dụng cổng quyền và trạng thái nghiệp vụ. |
-| Nguồn quyền gặp lỗi | Gây timeout kiểm tra quyền. | Không mặc định cho phép; xử lý theo chính sách lỗi đã định nghĩa. |
-| Tải kết quả sau mất quyền | Dùng receipt hoặc định danh file đã biết sau khi bị thu hồi quyền. | Cổng tải kiểm tra quyền hiện tại; không chỉ kiểm tra người từng tạo run. |
-| Chạy bù sau bàn giao | Tích lũy nhiều kỳ lỡ rồi kích hoạt lại. | Áp dụng chính sách chạy bù, giới hạn và quyền hiện tại; không phát hàng loạt ngoài kiểm soát. |
+| Schedule hijacking via identifier | Send a request to edit someone else's schedule in the same tenant without permission. | Rejected; knowing `scheduleId` does not grant management permissions. |
+| Cross-tenant bypass | Use schedule `T-17` with an owner, data, or destination from another tenant. | Policy-violating relationships are blocked at the API and execution gate. |
+| Mass assignment | Add `ownerPrincipalId`, `executionPrincipalId`, or `ownershipEpoch` to the schedule-time update API. | Privileged fields cannot be updated through an unauthorized path. |
+| Former creator after handover | Have the original creator edit the schedule after handover based solely on `createdBy`. | No implicit permissions are granted from creation history. |
+| Under-privileged recipient | Transfer the schedule to an account lacking source export or destination permissions. | Handover/activation does not complete under policy. |
+| Forged handover acceptance | Have the proposer submit acceptance on behalf of the recipient. | Backend verifies the principal and required evidence. |
+| Concurrent handover | Two competing proposals or two acceptances on the same revision. | Only one valid change succeeds; owner is not silently overwritten. |
+| Locked owner | Disable the owner after the scheduler emits a notification but before the effect gate. | Worker does not substitute its own permissions to continue. |
+| Revoked data permissions | Keep the schedule active but revoke source/destination permissions. | Current gate rejects the effect; schedule gets appropriate status and alert. |
+| Stale run after transfer | Hold a worker at file generation, transfer ownership, then let the worker resume. | Old epoch/revision cannot publish new results. |
+| Pause while running | Commit pause before the publish transaction. | Publishing is blocked per the declared effective boundary. |
+| Publish before pause | Let the publish transaction commit first. | Result is recorded in the correct order; does not falsely claim it was never published. |
+| Stale worker after lease expiry | Reissue a new lease generation and let the old worker write. | Stale generation cannot create effects. |
+| Two schedulers due simultaneously | Both create an occurrence for one business period. | Unique constraint preserves one occurrence per contract. |
+| Lost response after commit | Stop the worker after commit but before receiving/sending acknowledgment. | Retry returns the existing publication; does not create additional effects. |
+| Change owner to bypass deduplication | Replay an old period under the new epoch. | Does not create a new period merely because the owner changed. |
+| Run now to bypass blocked state | Call the run-now endpoint when the owner lost permissions or schedule awaits handover. | Authorization gates and business state still apply. |
+| Authority source failure | Induce a timeout on permission checks. | Does not default to allow; handles per the defined failure policy. |
+| Download result after losing permission | Use a known receipt or file identifier after permissions are revoked. | Download gate checks current permissions; not just who created the run. |
+| Catch-up after handover | Accumulate multiple missed periods and reactivate. | Catch-up policy, limits, and current permissions apply; no uncontrolled burst. |
 
-Với tranh chấp, dùng barrier hoặc điểm đồng bộ để tạo thứ tự đọc/ghi lặp lại được. Hai thao tác nối tiếp không kiểm chứng được trường hợp công bố và chuyển chủ chạy đồng thời.
+For race conditions, use barriers or synchronization points to produce repeatable read/write orderings. Two sequential operations cannot verify concurrent publishing and ownership transfer.
 
-Ngoài mã trả về, cần kiểm tra owner hiện tại, epoch, revision, trạng thái run, số occurrence, số bản công bố và outbox. Nếu file tạm vẫn tồn tại sau khi run bị chặn, phải xác minh nó không được truy cập qua đường ngoài cổng quyền.
+Beyond return codes, verify the current owner, epoch, revision, run state, occurrence count, publication count, and outbox. If temporary files remain after a run is blocked, verify they cannot be accessed outside the authorization gate.
 
-## 15. Kiểm toán và bài tập vận dụng
+## 15. Auditing and practical exercise
 
-### 15.1. Truy vết trách nhiệm qua thời gian
+### 15.1. Tracing accountability over time
 
-Lịch sử nên liên kết được:
+History should link:
 
-- Tenant, lịch, kỳ nghiệp vụ và run.
-- Người tạo ban đầu, owner trước/sau và chủ thể thực hiện bàn giao.
-- Mô hình thực thi và danh tính làm cơ sở cho phép hành động.
-- Revision cấu hình, ownership epoch và thế hệ lease đã sử dụng.
-- Lý do chuyển chủ, tạm dừng, kích hoạt hoặc xử lý lịch mất owner.
-- Kết quả kiểm tra quyền và thời điểm quyết định tác động.
-- Bản công bố hoặc operation bên ngoài, retry và kết quả đối soát nếu có.
+- Tenant, schedule, business period, and run.
+- Original creator, previous/new owner, and the principal performing the handover.
+- Execution model and the identity serving as the basis for permitting the action.
+- Configuration revision, ownership epoch, and lease generation used.
+- Reason for ownership transfer, pause, activation, or handling an orphaned schedule.
+- Permission check outcome and the time of the effect decision.
+- Publication record or external operation, retries, and reconciliation results if any.
 
-Không sửa lịch sử run cũ thành tên owner mới. Việc biết ai chịu trách nhiệm hiện tại và ai đã cho phép một tác động trong quá khứ là hai nhu cầu truy vết khác nhau.
+Do not overwrite old run history with the new owner's name. Knowing who is currently responsible and who authorized a past effect are two distinct traceability needs.
 
-Theo dõi các tín hiệu như lịch hoạt động có owner không hợp lệ, lịch bị chặn do quyền, run mang epoch cũ, lần ghi bị từ chối do lease cũ và số kỳ chạy bù bất thường. Không ghi token truy cập hoặc toàn bộ nội dung báo cáo vào log chẩn đoán.
+Monitor signals such as active schedules with invalid owners, schedules blocked due to permissions, runs carrying stale epochs, writes rejected due to stale leases, and abnormal catch-up counts. Do not write access tokens or full report contents into diagnostic logs.
 
-### 15.2. Bài tập
+### 15.2. Exercise
 
-Lịch `SCH-204` đang thuộc An ở epoch 7. Worker A đã tạo file tạm cho kỳ ngày 22/11 với revision 12. Trong lúc đó, quản trị viên đề xuất chuyển lịch cho Bình; lịch chuyển sang `PAUSED_TRANSFER`, sau đó Bình chấp thuận và epoch tăng lên 8. Worker A nhận lại một message retry và thử công bố file.
+Schedule `SCH-204` currently belongs to An at epoch 7. Worker A has generated a temporary file for the November 22 period with revision 12. Meanwhile, an administrator proposes transferring the schedule to Binh; the schedule moves to `PAUSED_TRANSFER`, Binh accepts, and the epoch increments to 8. Worker A receives a retry message and attempts to publish the file.
 
-Hãy xác định:
+Determine:
 
-1. Worker A còn lease hợp lệ thì có được công bố không?
-2. Có được chỉ thay `ownerId` trong run từ An thành Bình để tiếp tục không?
-3. Nếu tạo lại occurrence với epoch 8 trong khóa idempotency, rủi ro là gì?
-4. Cần làm gì trước khi Bình kích hoạt lại lịch?
+1. If Worker A still holds a valid lease, can it publish?
+2. Is it acceptable to simply change `ownerId` in the run from An to Binh to continue?
+3. If an occurrence is recreated with epoch 8 in the idempotency key, what is the risk?
+4. What must be done before Binh reactivates the schedule?
 
-Định hướng xử lý:
+Resolution guidance:
 
-- Lease chỉ chứng minh quyền xử lý kỹ thuật. Run epoch 7/revision 12 không đáp ứng quyền và trạng thái hiện tại nên không được công bố mới.
-- Không viết lại danh tính lịch sử của run. Muốn thực hiện tiếp phải theo chính sách xử lý kỳ cũ, dùng cơ sở cho phép hiện tại và giữ dấu vết liên kết.
-- Đưa epoch vào khóa duy nhất có thể cho phép cùng kỳ nghiệp vụ tạo nhiều tác động. Khóa kỳ cần ổn định qua retry và bàn giao.
-- Kiểm tra quyền hiện tại của Bình, nguồn, nơi nhận, cấu hình và chính sách chạy bù; sau đó kích hoạt bằng thao tác có thẩm quyền. Không tự chạy lại mọi kỳ cũ chỉ vì đã có owner mới.
+- A lease only proves technical processing authority. The epoch 7 / revision 12 run does not satisfy current permissions and state, so it must not publish a new result.
+- Do not rewrite the historical identity of the run. To proceed, follow the policy for handling old periods, use the current authorization basis, and maintain linked audit trails.
+- Putting the epoch in the unique key can allow the same business period to create multiple effects. The period key must remain stable across retries and handovers.
+- Verify Binh's current permissions, source, destination, configuration, and catch-up policy; then activate via an authorized operation. Do not automatically re-run all old periods merely because there is a new owner.
 
-Quyền sở hữu hành động theo lịch cần đi cùng một cơ sở thực thi rõ ràng và có thể thu hồi. Khi kiểm tra quyền được gắn với phiên bản lịch, epoch sở hữu và cổng tạo tác động nguyên tử, scheduler có thể tiếp tục vận hành qua bàn giao, retry và thay đổi nhân sự mà vẫn giữ đúng các quy tắc nghiệp vụ.
+Scheduled action ownership must go hand in hand with a clear, revocable execution authority basis. When authorization checks are bound to schedule revisions, ownership epochs, and atomic effect-creation gates, the scheduler can continue operating across handovers, retries, and personnel changes while upholding business rules.

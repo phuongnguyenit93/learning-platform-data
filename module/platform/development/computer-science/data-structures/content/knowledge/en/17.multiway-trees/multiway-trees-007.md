@@ -1,40 +1,40 @@
-# Xóa bằng mượn khóa, gộp nút và điều chỉnh gốc
+# Deletion via Key Borrowing, Node Merging, and Root Shrinking
 
-**B-tree** là cây tìm kiếm nhiều nhánh được thiết kế để lưu nhiều khóa trong mỗi nút. Khi xóa một khóa, ta phải giữ cho số khóa trong từng nút nằm trong giới hạn cho phép, đồng thời bảo toàn thứ tự giữa các khóa và các cây con. Ba thao tác quan trọng là **mượn khóa từ nút anh em**, **gộp hai nút qua khóa phân cách của cha**, và **điều chỉnh gốc** khi gốc không còn khóa.
+A **B-tree** is a multiway search tree designed to store multiple keys in each node. When deleting a key, we must keep the key count of every node within permitted bounds while preserving key ordering and subtree intervals. Three essential operations are **borrowing a key from a sibling node**, **merging two nodes through a parent separator key**, and **shrinking the root** when the root has no keys left.
 
-Khác với BST nhị phân, một nút B-tree có thể chứa nhiều khóa đã sắp xếp và nhiều cây con. Vì vậy, xóa không chỉ là bỏ một liên kết. Nếu một nút có quá ít khóa sau khi xóa, ta phải tái phân phối khóa hoặc gộp nút để khôi phục bất biến cấu trúc.
+Unlike a binary BST, a B-tree node can contain multiple sorted keys and multiple subtrees. Thus deletion is not merely removing a link. If a node ends up with too few keys after deletion, we must redistribute keys or merge nodes to restore structural invariants.
 
-Bài học dùng quy ước **minimum degree t** (bậc tối thiểu t), với t ≥ 2. Quy ước này giúp mô tả chính xác giới hạn số khóa và các phép mượn/gộp. Nội dung tập trung vào B-tree chuẩn; **B+ tree có quy tắc phân phối khóa và dữ liệu ở lá khác**, nên không áp dụng máy móc thuật toán này cho B+ tree.
+This lesson uses the **minimum degree t** convention, with t ≥ 2. This convention precisely expresses key limits and borrow/merge operations. The content focuses on standard B-trees; **B+ trees have different key-distribution and leaf-data rules**, so do not mechanically apply this algorithm to B+ trees.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nêu giới hạn số khóa của nút gốc và nút không phải gốc trong B-tree bậc tối thiểu t.
-2. Xóa khóa nằm trong nút lá hoặc nút trong.
-3. Thay khóa trong nút trong bằng predecessor hoặc successor.
-4. Mượn khóa từ anh em trái/phải qua khóa phân cách của cha.
-5. Gộp hai nút cùng khóa phân cách và cập nhật danh sách con.
-6. Thu nhỏ gốc khi gốc hết khóa, đồng thời duy trì chiều cao các lá bằng nhau.
-7. Giải thích vì sao thuật toán xóa top-down chuẩn có thời gian O(log n) theo chiều cao B-tree.
+1. State the key-count bounds of root and non-root nodes in a B-tree of minimum degree t.
+2. Delete keys located in leaf nodes or internal nodes.
+3. Replace keys in internal nodes using predecessors or successors.
+4. Borrow keys from left/right siblings via a parent separator key.
+5. Merge two nodes along with a separator key and update the child list.
+6. Shrink the root when it runs out of keys while maintaining equal leaf depth.
+7. Explain why the standard top-down deletion algorithm runs in O(log n) time relative to B-tree height.
 
-## 1. Bất biến của B-tree
+## 1. B-tree Invariants
 
-Một B-tree có các tính chất sau:
+A B-tree has the following properties:
 
-- Mỗi nút chứa một dãy khóa **tăng dần nghiêm ngặt**.
-- Nút có k khóa thì nếu là nút trong, có đúng k+1 con.
-- Các khóa trong từng cây con nằm trong khoảng được xác định bởi các khóa ở nút cha.
-- Mọi lá nằm ở **cùng một độ sâu**.
-- Mọi nút không phải gốc có ít nhất t−1 và nhiều nhất 2t−1 khóa.
-- Mỗi nút có nhiều nhất 2t−1 khóa; do đó nút trong có nhiều nhất 2t con.
-- Gốc là trường hợp đặc biệt: nếu cây không rỗng, gốc có ít nhất 1 khóa; nếu gốc là nút trong thì có ít nhất 2 con. Gốc có thể có ít khóa hơn t−1.
+- Each node contains a **strictly increasing** sequence of keys.
+- A node with k keys, if internal, has exactly k+1 children.
+- Keys in each subtree lie within intervals defined by keys in the parent node.
+- All leaves lie at **the same depth**.
+- Every non-root node has at least t−1 and at most 2t−1 keys.
+- Every node has at most 2t−1 keys; therefore internal nodes have at most 2t children.
+- The root is a special case: if the tree is non-empty, the root has at least 1 key; if internal, it has at least 2 children. The root may have fewer than t−1 keys.
 
-Với t = 2:
+With t = 2:
 
-- Mỗi nút không phải gốc có từ **1 đến 3 khóa**.
-- Mỗi nút trong không phải gốc có từ **2 đến 4 con**.
-- Một nút có 3 khóa có thể có tối đa 4 con.
+- Every non-root node has from **1 to 3 keys**.
+- Every non-root internal node has from **2 to 4 children**.
+- A node with 3 keys can have at most 4 children.
 
-### Ví dụ B-tree bậc tối thiểu 2
+### Example B-tree of Minimum Degree 2
 
 ~~~text
                  [20 | 40]
@@ -42,395 +42,395 @@ Với t = 2:
           [5 | 10] [25 | 30] [50 | 60]
 ~~~
 
-Các khóa ở cây con thứ nhất nhỏ hơn 20; cây con giữa nằm giữa 20 và 40; cây con cuối lớn hơn 40. Cả ba nút lá đều ở cùng một độ sâu. Gốc có 2 khóa, mỗi lá có 2 khóa, nên cây thỏa giới hạn t=2.
+Keys in the first subtree are less than 20; the middle subtree lies between 20 and 40; the last subtree is greater than 40. All three leaf nodes share the same depth. The root has 2 keys and each leaf has 2 keys, satisfying t=2 bounds.
 
-### Ký hiệu dùng trong bài
+### Notation Used in This Lesson
 
-| Ký hiệu | Ý nghĩa |
+| Symbol | Meaning |
 | --- | --- |
 | t | Minimum degree, t ≥ 2 |
-| n | Tổng số khóa trong toàn cây |
-| h | Chiều cao cây, tính theo số cạnh từ gốc tới lá |
-| x | Khóa cần xóa |
-| parent | Nút cha đang chứa khóa phân cách |
-| child[i] | Cây con nằm giữa hai khóa phân cách tương ứng |
-| sibling | Nút anh em có cùng cha với child |
+| n | Total number of keys across the entire tree |
+| h | Tree height, measured in edges from root to leaf |
+| x | Key to delete |
+| parent | Parent node containing the separator key |
+| child[i] | Subtree lying between corresponding separator keys |
+| sibling | Sibling node sharing the same parent as child |
 
-Nếu một nút có các khóa `[k0, k1, ..., k(q-1)]` thì nó có q+1 cây con `C0 ... Cq`:
+If a node has keys `[k0, k1, ..., k(q-1)]`, it has q+1 subtrees `C0 ... Cq`:
 
 \[
 C_0 < k_0 < C_1 < k_1 < \cdots < k_{q-1} < C_q.
 \]
 
-Đây là bất biến thứ tự mà mọi thao tác xóa phải bảo toàn.
+This is the ordering invariant every deletion operation must preserve.
 
-## 2. Vì sao xóa cần mượn hoặc gộp?
+## 2. Why Does Deletion Need Borrowing or Merging?
 
-Giả sử t=2, mỗi nút không phải gốc phải có ít nhất 1 khóa. Nếu một nút lá đang có đúng một khóa và ta xóa khóa đó, nút sẽ còn 0 khóa — trạng thái **thiếu khóa** (*underflow*), không hợp lệ đối với nút không phải gốc.
+Suppose t=2, so every non-root node must have at least 1 key. If a leaf node currently has exactly one key and we delete it, the node is left with 0 keys — an **underflow** state, invalid for a non-root node.
 
 ~~~text
-Trước:                  Nếu xóa 25 ngay:
+Before:                 If deleting 25 directly:
 
       [20]                     [20]
       /  \                     /  \
     [10] [25]                [10] []
 
-Nút [] không hợp lệ vì là nút không phải gốc có 0 khóa.
+Node [] is invalid because it is a non-root node with 0 keys.
 ~~~
 
-Để sửa, ta có hai lựa chọn:
+To fix this, we have two options:
 
-- **Mượn (redistribution/rotation):** nếu một nút anh em có nhiều hơn số khóa tối thiểu, chuyển một khóa qua cha để nút thiếu nhận đủ khóa.
-- **Gộp (merge):** nếu cả hai nút anh em đều đang ở mức tối thiểu, ghép một nút, khóa phân cách ở cha và nút còn lại thành một nút hợp lệ.
+- **Borrow (redistribution/rotation):** if a sibling node has more than the minimum keys, move a key through the parent so the underflowing node gets enough keys.
+- **Merge:** if both sibling nodes are at the minimum bound, combine one node, the parent's separator key, and the other node into a valid node.
 
-Mượn và gộp đều phải chuyển cả **con trỏ cây con** khi nút là nút trong; chỉ chuyển khóa mà quên chuyển con sẽ làm sai khoảng khóa.
+Both borrowing and merging must also transfer **subtree pointers** when nodes are internal; moving keys without moving children breaks key intervals.
 
-### Giới hạn sau thao tác
+### Bounds After Operations
 
-Với nút không phải gốc:
+For non-root nodes:
 
 \[
 t-1 \le \#keys \le 2t-1.
 \]
 
-Với gốc không rỗng:
+For a non-empty root:
 
 \[
 1 \le \#keys(root) \le 2t-1.
 \]
 
-Gốc có thể tạm thời có 0 khóa trong lúc gộp; khi đó ta phải **thu nhỏ gốc** theo quy tắc ở phần 9.
+The root may temporarily have 0 keys during a merge; in that case we must **shrink the root** following the rules in Section 9.
 
-## 3. Xóa khóa nằm trong nút lá
+## 3. Deleting a Key Located in a Leaf Node
 
-Nếu khóa x nằm trong một nút lá, ta có thể bỏ trực tiếp khóa khỏi dãy đã sắp xếp. Sau đó kiểm tra số khóa:
+If key x lies in a leaf node, we can remove the key directly from its sorted sequence. Then check the key count:
 
-- Nếu nút vẫn có ít nhất t−1 khóa (hoặc nó chính là gốc), không cần mượn/gộp. Riêng khi gốc lá mất khóa cuối cùng, đặt root thành null để biểu diễn cây rỗng.
-- Nếu nút không phải gốc và còn ít hơn t−1 khóa, phải sửa thiếu khóa bằng mượn hoặc gộp.
+- If the node still has at least t−1 keys (or it is the root), no borrowing/merging is needed. Specifically, if a leaf root loses its last key, set root to null to represent an empty tree.
+- If the node is non-root and has fewer than t−1 keys, fix underflow via borrowing or merging.
 
-Ví dụ t=2:
+Example t=2:
 
 ~~~text
-Trước:                    Sau khi xóa 10:
+Before:                   After deleting 10:
 
        [20 | 40]                 [20 | 40]
        /   |   \                 /   |   \
     [5|10] [25] [50|60]        [5]  [25] [50|60]
 ~~~
 
-Nút lá trái còn một khóa, đúng giới hạn tối thiểu. Không cần mượn hay gộp.
+The left leaf still has one key, matching the minimum limit. No borrow or merge is needed.
 
-Ví dụ khác, nếu nút lá chỉ có [10] và ta xóa 10, nút đó còn 0 khóa. Nếu nó không phải gốc, đây là underflow; cần xem xét hai anh em cùng cha.
+As another example, if a leaf has only [10] and we delete 10, that node has 0 keys left. If it is not the root, this is underflow; we must inspect its adjacent siblings under the same parent.
 
-**Không được tự ý xóa cả nút lá rồi bỏ khỏi danh sách con** khi nút cha vẫn cần đúng số con tương ứng với số khóa. Mọi thao tác xóa nút phải đi kèm cập nhật khóa phân cách và con trỏ ở cha.
+**Never arbitrarily delete a whole leaf node and drop it from the child list** when the parent still needs exact child counts matching its keys. Every node removal must update the parent's separator keys and pointers.
 
-## 4. Xóa khóa nằm trong nút trong
+## 4. Deleting a Key Located in an Internal Node
 
-Nếu khóa x nằm ở nút trong, không thể đơn giản bỏ nó khỏi dãy khóa vì hai cây con kề hai bên cần một khóa phân cách. Ta thay x bằng một khóa kế cận theo thứ tự inorder:
+If key x sits in an internal node, we cannot simply remove it from the key array because its two adjacent subtrees need a separator key. We replace x with an adjacent key in inorder sequence:
 
-- **Predecessor:** khóa lớn nhất trong cây con ngay bên trái x.
-- **Successor:** khóa nhỏ nhất trong cây con ngay bên phải x.
+- **Predecessor:** largest key in the subtree immediately to the left of x.
+- **Successor:** smallest key in the subtree immediately to the right of x.
 
-Sau khi đưa khóa thay thế lên nút hiện tại, ta xóa bản sao của khóa đó ở nút lá nơi nó được lấy ra. Có ba trường hợp.
+After copying the replacement key up to the current node, delete the copy of that key from the leaf where it was taken. There are three cases.
 
-### 4.1. Thay bằng predecessor từ cây con trái đủ khóa
+### 4.1. Replacing with Predecessor from a Sufficiently Full Left Subtree
 
-Nếu cây con trái kề x có ít nhất t khóa, tìm predecessor (đi theo các con phải tới nút lá cuối cùng), chép predecessor lên vị trí x, rồi xóa predecessor tại vị trí cũ.
+If the left subtree adjacent to x has at least t keys, find the predecessor (descend rightmost children to the final leaf), copy the predecessor into x's position, then delete the predecessor from its original location.
 
 ~~~text
-Trước:
+Before:
 
              [20 | 40]
             /    |    \
       [5 | 10] [25] [50 | 60]
 
-Giả sử cần xóa 20:
+Suppose we delete 20:
 predecessor(20) = 10
 
-Sau khi thay 20 bằng 10, xóa 10 ở lá:
+After replacing 20 with 10 and deleting 10 from the leaf:
 
              [10 | 40]
             /    |    \
           [5]   [25] [50 | 60]
 ~~~
 
-Trong ví dụ t=2, cây con trái có 2 khóa, lớn hơn mức tối thiểu 1, nên sau khi lấy 10 nó vẫn còn [5] hợp lệ.
+In this t=2 example, the left subtree has 2 keys, exceeding minimum 1, so after taking 10 it still validly holds [5].
 
-### 4.2. Thay bằng successor từ cây con phải đủ khóa
+### 4.2. Replacing with Successor from a Sufficiently Full Right Subtree
 
-Nếu cây con trái chỉ có t−1 khóa nhưng cây con phải có ít nhất t khóa, lấy successor (đi theo các con trái tới nút lá đầu tiên), thay x bằng successor rồi xóa successor ở vị trí cũ.
+If the left subtree has only t−1 keys while the right subtree has at least t keys, take the successor (descend leftmost children to the first leaf), replace x with the successor, then delete the successor from its original location.
 
 ~~~text
-Trước:
+Before:
 
              [20 | 40]
             /    |    \
           [5]  [25] [50 | 60]
 
-Giả sử cần xóa 40:
+Suppose we delete 40:
 successor(40) = 50
 
-Sau khi thay 40 bằng 50 và xóa 50 ở lá:
+After replacing 40 with 50 and deleting 50 from the leaf:
 
              [20 | 50]
             /    |    \
           [5]  [25]  [60]
 ~~~
 
-Lá phải còn [60], vẫn đạt mức tối thiểu.
+The right leaf retains [60], still meeting the minimum limit.
 
-### 4.3. Hai cây con kề đều ở mức tối thiểu
+### 4.3. Both Adjacent Subtrees Are at Minimum Capacity
 
-Nếu cả cây con trái và cây con phải đều chỉ có t−1 khóa, không thể lấy predecessor hoặc successor mà không làm một bên thiếu khóa. Ta **gộp**:
+If both the left subtree and right subtree have only t−1 keys, neither predecessor nor successor can be taken without underflowing one side. We **merge**:
 
 \[
 left + [x] + right.
 \]
 
-Với mỗi bên có t−1 khóa, nút sau gộp có:
+With each side having t−1 keys, the merged node has:
 
 \[
 (t-1)+1+(t-1)=2t-1
 \]
 
-khóa — đúng bằng giới hạn tối đa. Sau đó xóa x trong nút vừa gộp.
+keys — matching the maximum bound. Then delete x from the merged node.
 
 ~~~text
-Trước:
+Before:
 
            [20]
           /    \
         [5]    [30]
 
-Gộp qua khóa 20:
+Merge across key 20:
 
           [5 | 20 | 30]
 
-Xóa 20:
+Delete 20:
 
             [5 | 30]
 ~~~
 
-Nếu nút cha là gốc chỉ có khóa 20, gốc sẽ còn 0 khóa sau khi gộp; cây con vừa gộp sẽ trở thành gốc mới.
+If the parent is the root containing only key 20, the root ends up with 0 keys after merging; the merged subtree becomes the new root.
 
-## 5. Mượn khóa từ anh em trái
+## 5. Borrowing a Key from the Left Sibling
 
-Khi chuẩn bị đi xuống cây con i có đúng t−1 khóa, nếu anh em trái của nó có ít nhất t khóa, ta có thể **mượn khóa lớn nhất của anh em trái**.
+When preparing to descend into child i which has exactly t−1 keys, if its left sibling has at least t keys, we can **borrow the largest key from the left sibling**.
 
-Các bước:
+Steps:
 
-1. Đưa khóa phân cách ở cha nằm ngay trước child i xuống **đầu** dãy khóa của child.
-2. Đưa khóa lớn nhất của anh em trái lên thay vị trí khóa phân cách ở cha.
-3. Nếu là nút trong, chuyển **con cuối cùng** của anh em trái thành con đầu tiên của child.
+1. Move the parent's separator key immediately preceding child i down to the **front** of child's key list.
+2. Move the largest key of the left sibling up to replace that separator key in the parent.
+3. If internal, transfer the **last child** of the left sibling to become the first child of child.
 
-Ví dụ t=2:
+Example t=2:
 
 ~~~text
-Trước:
+Before:
 
               [20 | 40]
              /    |    \
         [5 | 10] [25] [50 | 60]
 
-Child giữa thiếu khóa; anh em trái có [5 | 10].
+Middle child is short on keys; left sibling has [5 | 10].
 
-Mượn qua cha:
-10 đi lên cha, 20 đi xuống đầu child giữa.
+Borrow via parent:
+10 moves up to parent, 20 moves down to front of middle child.
 
-Sau:
+After:
 
               [10 | 40]
              /    |    \
            [5] [20 | 25] [50 | 60]
 ~~~
 
-Thứ tự vẫn đúng:
+Ordering remains valid:
 
-- [5] nhỏ hơn 10.
-- [20 | 25] nằm giữa 10 và 40.
-- [50 | 60] lớn hơn 40.
+- [5] is less than 10.
+- [20 | 25] lies between 10 and 40.
+- [50 | 60] is greater than 40.
 
-### Nếu nút là nút trong
+### If Nodes Are Internal
 
-Giả sử anh em trái có các con `A0, A1, ..., Aq`. Con cuối Aq nằm sau khóa lớn nhất của anh em trái. Khi mượn:
+Suppose the left sibling has children `A0, A1, ..., Aq`. The last child Aq sits after the left sibling's largest key. When borrowing:
 
-- Khóa phân cách từ cha xuống đầu child.
-- Khóa cuối của anh em trái đi lên cha.
-- Con cuối Aq của anh em trái chuyển thành con đầu của child.
+- Separator from parent moves to front of child.
+- Last key of left sibling moves up to parent.
+- Last child Aq of left sibling moves to become the first child of child.
 
-Số khóa và số con vẫn khớp nhau: child nhận thêm một khóa và thêm đúng một con nếu nó là nút trong.
+Key counts and child counts remain matched: child gains one key and one child if internal.
 
-## 6. Mượn khóa từ anh em phải
+## 6. Borrowing a Key from the Right Sibling
 
-Đối xứng với mượn trái. Nếu anh em phải có ít nhất t khóa:
+Symmetric to left borrowing. If the right sibling has at least t keys:
 
-1. Đưa khóa phân cách của cha nằm ngay sau child xuống **cuối** dãy khóa child.
-2. Đưa khóa nhỏ nhất của anh em phải lên cha.
-3. Nếu là nút trong, chuyển **con đầu tiên** của anh em phải thành con cuối của child.
+1. Move the parent's separator key immediately following child down to the **end** of child's key list.
+2. Move the smallest key of the right sibling up to the parent.
+3. If internal, transfer the **first child** of the right sibling to become the last child of child.
 
-Ví dụ t=2:
+Example t=2:
 
 ~~~text
-Trước:
+Before:
 
               [20 | 40]
              /    |    \
            [5]  [25] [50 | 60]
 
-Child giữa thiếu khóa; anh em phải có [50 | 60].
+Middle child is short on keys; right sibling has [50 | 60].
 
-Mượn qua cha:
-50 đi lên cha, 40 đi xuống cuối child giữa.
+Borrow via parent:
+50 moves up to parent, 40 moves down to end of middle child.
 
-Sau:
+After:
 
               [20 | 50]
              /    |    \
            [5] [25 | 40] [60]
 ~~~
 
-Thứ tự vẫn đúng: child giữa [25 | 40] nằm giữa 20 và 50; anh em phải [60] lớn hơn 50.
+Ordering remains valid: middle child [25 | 40] lies between 20 and 50; right sibling [60] is greater than 50.
 
-### Nếu nút là nút trong
+### If Nodes Are Internal
 
-Khi mượn từ anh em phải:
+When borrowing from the right sibling:
 
-- Khóa phân cách từ cha xuống cuối child.
-- Khóa đầu của anh em phải đi lên cha.
-- Con đầu của anh em phải chuyển thành con cuối của child.
+- Separator from parent moves to end of child.
+- First key of right sibling moves up to parent.
+- First child of right sibling moves to become the last child of child.
 
-Không chuyển con đầu ấy sẽ làm mất một khoảng khóa hoặc gán sai khoảng khóa cho child.
+Failing to transfer that first child loses a key interval or assigns the wrong key interval to child.
 
-## 7. Gộp child với anh em và khóa phân cách
+## 7. Merging Child with a Sibling and Separator Key
 
-Nếu child có t−1 khóa và các anh em có sẵn đều cũng chỉ có t−1 khóa, không thể mượn. Ta gộp child với một anh em và **khóa nằm giữa chúng trong cha**.
+If child has t−1 keys and available siblings also have only t−1 keys, borrowing is impossible. We merge child with a sibling and the **separator key between them in the parent**.
 
-Ví dụ gộp child i với anh em phải i+1:
+Example merging child i with right sibling i+1:
 
 ~~~text
-Cha trước:                 Cha sau:
+Parent before:             Parent after:
        [20 | 40]                 [20]
        /   |   \                 /  \
      [5] [25] [50]             [5] [25 | 40 | 50]
 
-Gộp child giữa [25] với separator 40 và child phải [50].
+Merge middle child [25] with separator 40 and right child [50].
 ~~~
 
-Nút mới có:
+The new node has:
 
 \[
 (t-1)+1+(t-1)=2t-1
 \]
 
-khóa. Khóa phân cách bị loại khỏi cha; một trong hai con trỏ tới nút cũ cũng bị loại khỏi danh sách con của cha. Nếu là nút trong, nối danh sách con trái rồi tới danh sách con phải theo đúng thứ tự.
+keys. The separator key is removed from the parent; one of the two old child pointers is also removed from the parent's child list. If internal, concatenate the left child list followed by the right child list in order.
 
-### Gộp với anh em trái
+### Merging with the Left Sibling
 
-Nếu child i là con cuối cùng, không có anh em phải. Ta gộp anh em trái i−1 với separator i−1 và child i:
+If child i is the last child, there is no right sibling. We merge left sibling i−1 with separator i−1 and child i:
 
 ~~~text
-Cha:       [20 | 40]
-Con:       [5] [25] [50]
+Parent:    [20 | 40]
+Children:  [5] [25] [50]
 
-Gộp [25] với separator 40 và [50]:
-Cha mới:   [20]
-Con mới:   [5] [25 | 40 | 50]
+Merge [25] with separator 40 and [50]:
+New parent:[20]
+New child: [5] [25 | 40 | 50]
 ~~~
 
-Trong cách cài đặt, nút trái được giữ lại làm nút nhận; khóa phân cách được thêm vào cuối nút trái, sau đó nối các khóa và con của nút phải vào.
+In implementation, the left node is kept as the receiving node; the separator key is appended to the end of the left node, followed by the keys and children of the right node.
 
-## 8. Chuẩn bị child trước khi đi xuống (top-down deletion)
+## 8. Preparing a Child Before Descending (Top-Down Deletion)
 
-Một thuật toán B-tree xóa phổ biến xử lý thiếu khóa **trước khi đệ quy xuống child**. Khi chuẩn bị đi vào child i:
+A common B-tree deletion algorithm prevents underflow **before recursing into a child**. When preparing to enter child i:
 
-- Nếu child có ít nhất t khóa, đi xuống trực tiếp.
-- Nếu child có t−1 khóa, trước hết cố mượn từ anh em trái hoặc phải có ít nhất t khóa.
-- Nếu không anh em nào đủ khóa, gộp child với một anh em qua separator của cha rồi đi xuống nút mới.
+- If child has at least t keys, descend directly.
+- If child has t−1 keys, first try borrowing from the left or right sibling that has at least t keys.
+- If neither sibling has enough keys, merge child with a sibling via the parent's separator, then descend into the merged node.
 
-Nhờ đó, một nút không phải gốc mà ta vừa đi vào luôn có ít nhất t khóa. Nếu sau đó xóa một khóa trong nút, nó vẫn còn ít nhất t−1 khóa và không bị underflow ngay khi quay lui.
+As a result, any non-root node we enter always has at least t keys. If a key is subsequently deleted inside that node, it still retains at least t−1 keys and will not underflow on return.
 
 ~~~text
 delete(node, key):
-    tìm vị trí i của key trong node
+    find position i of key in node
 
-    nếu key nằm trong node:
-        nếu node là lá:
-            xóa key
-        ngược lại:
-            xử lý predecessor / successor / merge
-    ngược lại:
-        nếu node là lá:
-            báo không tìm thấy
+    if key is in node:
+        if node is leaf:
+            remove key
+        else:
+            handle predecessor / successor / merge
+    else:
+        if node is leaf:
+            report not found
         child = node.children[i]
-        nếu child chỉ có t-1 khóa:
-            mượn từ anh em nếu có thể
-            nếu không thể mượn:
-                gộp child với anh em và separator
-        đệ quy xóa key trong child đã chuẩn bị
+        if child has only t-1 keys:
+            borrow from sibling if possible
+            if cannot borrow:
+                merge child with sibling and separator
+        recursively delete key in prepared child
 ~~~
 
-### Vì sao chuẩn bị trước khi đi xuống?
+### Why Prepare Before Descending?
 
-Nếu đi xuống một child đang ở mức tối thiểu, rồi xóa một khóa trong đó, ta có thể tạo underflow sâu bên dưới và phải xử lý khi quay ngược lên. Cách bottom-up vẫn có thể cài đặt đúng, nhưng phải truyền trạng thái thiếu khóa và sửa ở cha sau đệ quy.
+If we descend into a child already at minimum capacity and delete a key inside it, we can create underflow deep down and have to fix it while unwinding. A bottom-up approach can still be implemented correctly, but it must propagate underflow state and repair at parents after recursion returns.
 
-Top-down chủ động bảo đảm child có thêm một khóa trước khi đi vào. Nhờ vậy, khi xóa thành công trong child, child vẫn còn đủ số khóa tối thiểu. Việc sửa cấu trúc diễn ra ngay trên đường đi xuống, giúp thuật toán dễ diễn đạt theo bất biến.
+Top-down proactively guarantees the child has a spare key before entering it. Consequently, upon deleting successfully inside the child, the child still meets minimum key count. Structural repairs happen on the way down, making the algorithm straightforward to reason about via invariants.
 
-**Lưu ý:** top-down có thể mượn hoặc gộp trên đường tìm ngay cả khi cuối cùng không tìm thấy khóa. Khi đó số khóa trong cây không đổi, nhưng hình dạng và phân bố khóa có thể đã được điều chỉnh hợp lệ. Nếu API yêu cầu tìm thất bại tuyệt đối không làm thay đổi cấu trúc, có thể tìm trước một lượt rồi mới xóa; đổi lại có thêm một lần duyệt O(h).
+**Note:** top-down may borrow or merge along the search path even when the target key is ultimately not found. In that case, the set of keys in the tree stays unchanged, while tree shape and key distribution may have been validly adjusted. If an API requires failed searches to leave the structure untouched, perform a search pass first before deleting, trading an extra O(h) traversal.
 
-## 9. Điều chỉnh gốc sau khi gộp
+## 9. Shrinking the Root After Merging
 
-Gốc B-tree được phép có ít khóa hơn nút thường. Tuy nhiên, nếu một lần gộp làm gốc mất khóa cuối cùng, gốc có 0 khóa và chỉ còn một cây con. Khi đó ta bỏ gốc cũ và đưa cây con duy nhất lên làm gốc mới.
+A B-tree root is allowed fewer keys than regular nodes. However, if a merge leaves the root without its last key, the root has 0 keys and only one subtree remaining. We then discard the old root and promote its sole subtree to become the new root.
 
-Có hai tình huống:
+Two scenarios:
 
-- Nếu gốc cũ là **nút trong** và hết khóa, con duy nhất của nó trở thành gốc.
-- Nếu gốc cũ là **lá** và hết khóa, cây trở thành rỗng.
+- If the old root is an **internal node** with zero keys left, its sole child becomes the root.
+- If the old root is a **leaf** with zero keys left, the tree becomes empty.
 
-Ví dụ t=2:
+Example t=2:
 
 ~~~text
-Trước:
+Before:
 
            [20]
           /    \
         [5]    [30]
 
-Gộp hai lá qua khóa 20:
+Merge both leaves across key 20:
 
           [5 | 20 | 30]
 
-Gốc cũ [ ] không còn khóa và có một con.
-Đưa nút [5 | 20 | 30] lên làm gốc mới.
+Old root [] has 0 keys and one child.
+Promote [5 | 20 | 30] to be the new root.
 
-Nếu xóa tiếp 20:
+If deleting 20 next:
 
           [5 | 30]
 ~~~
 
-Trong triển khai, sau khi thuật toán đệ quy kết thúc, kiểm tra:
+In code, after the recursive deletion finishes, check:
 
 ~~~text
-if root có 0 khóa:
-    if root là lá:
+if root has 0 keys:
+    if root is leaf:
         root = null
     else:
         root = root.children[0]
 ~~~
 
-Phải thực hiện kiểm tra này ở **gốc toàn cây**. Không được áp dụng ngoại lệ gốc cho một nút trong bất kỳ khác: mọi nút không phải gốc vẫn phải có ít nhất t−1 khóa.
+This check must run at the **tree root**. Never apply the root exception to any other internal node: every non-root node must still hold at least t−1 keys.
 
-### Vì sao chiều cao giảm đúng một?
+### Why Does Height Decrease by Exactly One?
 
-Trước khi co gốc, mọi lá đều có cùng độ sâu. Khi gốc cũ bị bỏ, cây con duy nhất của nó trở thành gốc; mọi lá trong cây con đó đều giảm độ sâu đúng một. Vì vậy, tính chất **mọi lá cùng độ sâu** vẫn được giữ, còn chiều cao toàn cây giảm một mức.
+Before shrinking the root, all leaves share the same depth. When the old root is discarded, its sole subtree becomes the root; every leaf in that subtree drops in depth by exactly one. Thus, **all leaves at the same depth** still holds, while total tree height decreases by one level.
 
-## 10. Cài đặt Python: B-tree với mượn, gộp và co gốc
+## 10. Python Implementation: B-tree with Borrow, Merge, and Root Shrink
 
-Ví dụ dưới đây dùng khóa số nguyên, không cho phép khóa trùng và biểu diễn mỗi nút bằng hai danh sách:
+The example below uses integer keys, disallows duplicates, and represents each node with two lists:
 
-- `keys`: các khóa tăng dần.
-- `children`: các nút con theo thứ tự; danh sách rỗng nghĩa là nút lá.
+- `keys`: keys in ascending order.
+- `children`: child nodes in order; an empty list denotes a leaf node.
 
-Lớp cài đặt thuật toán xóa **top-down**. Trước khi đi vào một child có t−1 khóa, nó mượn từ anh em đủ khóa hoặc gộp qua separator ở cha.
+The class implements **top-down deletion**. Before descending into a child with t−1 keys, it borrows from a sibling with enough keys or merges through a parent separator.
 
 ~~~python
 from bisect import bisect_left
@@ -451,7 +451,7 @@ class BTreeNode:
 class BTree:
     def __init__(self, min_degree: int):
         if min_degree < 2:
-            raise ValueError("B-tree cần minimum degree t >= 2")
+            raise ValueError("B-tree requires minimum degree t >= 2")
         self.t = min_degree
         self.root: Optional[BTreeNode] = None
 
@@ -471,12 +471,12 @@ class BTree:
         child = parent.children[index]
         sibling = parent.children[index - 1]
 
-        # Separator của cha đi xuống đầu child.
+        # Parent separator moves down to the front of child.
         child.keys.insert(0, parent.keys[index - 1])
-        # Khóa lớn nhất của sibling đi lên cha.
+        # Largest key of sibling moves up to parent.
         parent.keys[index - 1] = sibling.keys.pop()
 
-        # Với nút trong, chuyển con cuối của sibling sang đầu child.
+        # For internal nodes, move sibling's last child to front of child.
         if sibling.children:
             child.children.insert(0, sibling.children.pop())
 
@@ -484,12 +484,12 @@ class BTree:
         child = parent.children[index]
         sibling = parent.children[index + 1]
 
-        # Separator của cha đi xuống cuối child.
+        # Parent separator moves down to the end of child.
         child.keys.append(parent.keys[index])
-        # Khóa nhỏ nhất của sibling đi lên cha.
+        # Smallest key of sibling moves up to parent.
         parent.keys[index] = sibling.keys.pop(0)
 
-        # Với nút trong, chuyển con đầu của sibling sang cuối child.
+        # For internal nodes, move sibling's first child to end of child.
         if sibling.children:
             child.children.append(sibling.children.pop(0))
 
@@ -510,7 +510,7 @@ class BTree:
     def _delete(self, node: BTreeNode, key: int) -> bool:
         index = bisect_left(node.keys, key)
 
-        # Trường hợp A: khóa nằm trong nút hiện tại.
+        # Case A: key is in the current node.
         if index < len(node.keys) and node.keys[index] == key:
             if node.leaf:
                 node.keys.pop(index)
@@ -519,29 +519,29 @@ class BTree:
             left = node.children[index]
             right = node.children[index + 1]
 
-            # A1: lấy predecessor từ cây con trái đủ khóa.
+            # A1: take predecessor from sufficiently full left subtree.
             if len(left.keys) >= self.t:
                 predecessor = self._max_key(left)
                 node.keys[index] = predecessor
                 return self._delete(left, predecessor)
 
-            # A2: lấy successor từ cây con phải đủ khóa.
+            # A2: take successor from sufficiently full right subtree.
             if len(right.keys) >= self.t:
                 successor = self._min_key(right)
                 node.keys[index] = successor
                 return self._delete(right, successor)
 
-            # A3: cả hai con đều tối thiểu, gộp qua khóa hiện tại.
+            # A3: both children are at minimum, merge across current key.
             merged = self._merge_children(node, index)
             return self._delete(merged, key)
 
-        # Trường hợp B: khóa không nằm trong nút hiện tại.
+        # Case B: key is not in the current node.
         if node.leaf:
             return False
 
         child = node.children[index]
 
-        # Chuẩn bị child trước khi đi xuống: child phải có ít nhất t khóa.
+        # Prepare child before descending: child must have at least t keys.
         if len(child.keys) == self.t - 1:
             if (
                 index > 0
@@ -556,7 +556,7 @@ class BTree:
                 self._borrow_from_next(node, index)
 
             else:
-                # Không anh em nào cho mượn được: gộp với một bên.
+                # Neither sibling can lend: merge with one side.
                 if index < len(node.children) - 1:
                     child = self._merge_children(node, index)
                 else:
@@ -570,7 +570,7 @@ class BTree:
 
         deleted = self._delete(self.root, key)
 
-        # Co gốc nếu một lần gộp làm gốc hết khóa.
+        # Shrink root if a merge emptied the root.
         if len(self.root.keys) == 0:
             if self.root.leaf:
                 self.root = None
@@ -612,33 +612,33 @@ class BTree:
             keys = node.keys
 
             if any(keys[i] >= keys[i + 1] for i in range(len(keys) - 1)):
-                raise ValueError("Khóa trong nút không tăng nghiêm ngặt")
+                raise ValueError("Keys in node are not strictly increasing")
             if low is not None and any(key <= low for key in keys):
-                raise ValueError("Khóa vi phạm cận dưới")
+                raise ValueError("Key violates lower bound")
             if high is not None and any(key >= high for key in keys):
-                raise ValueError("Khóa vi phạm cận trên")
+                raise ValueError("Key violates upper bound")
             if len(keys) > 2 * self.t - 1:
-                raise ValueError("Nút vượt số khóa tối đa")
+                raise ValueError("Node exceeds max key count")
 
             if is_root:
                 if len(keys) == 0:
-                    raise ValueError("Gốc rỗng chưa được co")
+                    raise ValueError("Empty root was not shrunk")
             elif len(keys) < self.t - 1:
-                raise ValueError("Nút không phải gốc bị thiếu khóa")
+                raise ValueError("Non-root node underflows")
 
             if node.leaf:
                 if leaf_depth is None:
                     leaf_depth = depth
                 elif leaf_depth != depth:
-                    raise ValueError("Các lá không cùng độ sâu")
+                    raise ValueError("Leaves are not at the same depth")
                 return
 
             if len(node.children) != len(keys) + 1:
-                raise ValueError("Số con phải bằng số khóa cộng một")
+                raise ValueError("Child count must equal key count + 1")
             if len(node.children) > 2 * self.t:
-                raise ValueError("Nút vượt số con tối đa")
+                raise ValueError("Node exceeds max child count")
             if is_root and len(node.children) < 2:
-                raise ValueError("Gốc trong phải có ít nhất hai con")
+                raise ValueError("Internal root must have at least two children")
 
             for index, child in enumerate(node.children):
                 child_low = low if index == 0 else keys[index - 1]
@@ -649,22 +649,22 @@ class BTree:
         return True
 ~~~
 
-### Đọc các hàm quan trọng
+### Reading Key Functions
 
-- `_borrow_from_prev` và `_borrow_from_next` chuyển một separator giữa cha và child; nếu là nút trong, chúng cũng chuyển một cây con.
-- `_merge_children` giữ nút trái làm nút nhận, thêm separator rồi nối khóa và con của nút phải.
-- `_delete` xử lý khóa nằm trong nút và khóa nằm sâu hơn; trước khi đi xuống một child tối thiểu, nó bảo đảm child có thể chịu được một lần xóa.
-- `delete` co gốc sau khi thuật toán đệ quy hoàn tất.
-- `validate` kiểm tra thứ tự khóa, số khóa, số con và độ sâu lá.
+- `_borrow_from_prev` and `_borrow_from_next` rotate a separator between parent and child; if internal, they also move a subtree.
+- `_merge_children` retains the left node as the receiving node, appends the separator, and then appends the keys and children of the right node.
+- `_delete` handles keys inside the current node and keys deeper down; before descending into a minimum-capacity child, it ensures the child can survive one deletion.
+- `delete` shrinks the root after recursion completes.
+- `validate` checks key order, key count, child count, and leaf depth.
 
-Mã giả định khóa số nguyên phân biệt, các nút được tạo đúng cấu trúc ban đầu và không có thao tác đồng thời. `validate` là công cụ kiểm tra minh họa; trong hệ thống thật cần bổ sung kiểm tra định danh nút, dữ liệu bản ghi và lỗi cấp phát.
+The code assumes distinct integer keys, properly initialized node structures, and no concurrent operations. `validate` is an illustrative verification helper; real systems must also verify node identifiers, record payloads, and allocation failures.
 
-### Chạy thử trên các cây mẫu
+### Testing on Sample Trees
 
-Lớp tập trung vào xóa nên ví dụ khởi tạo trực tiếp một cây hợp lệ. Trường hợp đầu mượn từ anh em phải; trường hợp sau gộp và làm gốc co lại:
+Because the class focuses on deletion, the example initializes valid trees directly. The first case borrows from the right sibling; the second merges and shrinks the root:
 
 ~~~python
-# Mượn từ anh em phải rồi xóa 25.
+# Borrow from right sibling then delete 25.
 tree = BTree(min_degree=2)
 tree.root = BTreeNode(
     keys=[20, 40],
@@ -688,7 +688,7 @@ print(tree.inorder_keys())
 assert tree.validate()
 
 
-# Xóa khóa ở gốc: gộp hai con tối thiểu rồi co gốc.
+# Delete key at root: merge two minimum children then shrink root.
 small = BTree(min_degree=2)
 small.root = BTreeNode(
     keys=[20],
@@ -706,15 +706,15 @@ print(small.inorder_keys())
 assert small.validate()
 ~~~
 
-Ví dụ không bao gồm hàm chèn; các nút khởi tạo phải thỏa bất biến B-tree trước khi gọi `delete`. Trong ứng dụng hoàn chỉnh, constructor/loader nên kiểm tra dữ liệu đầu vào hoặc chỉ cho phép tạo cây qua các thao tác đã duy trì bất biến.
+The example excludes insertion; manually initialized nodes must satisfy B-tree invariants before calling `delete`. In a complete application, constructors/loaders should validate input data or only allow building trees through invariant-preserving operations.
 
-## 11. Theo dõi ba tình huống bằng ví dụ
+## 11. Tracing Three Scenarios by Example
 
-Các ví dụ sau đều dùng t=2, nên mỗi nút không phải gốc phải giữ từ 1 đến 3 khóa.
+All following examples use t=2, so every non-root node must hold 1 to 3 keys.
 
-### 11.1. Mượn từ anh em phải trước khi xóa
+### 11.1. Borrowing from Right Sibling Before Deletion
 
-Ban đầu:
+Initially:
 
 ~~~text
              [20 | 40]
@@ -722,7 +722,7 @@ Ban đầu:
           [5]  [25] [50 | 60]
 ~~~
 
-Xóa 25. Child giữa có đúng t−1=1 khóa. Anh em phải có 2 khóa, nên mượn:
+Delete 25. Middle child has exactly t−1=1 key. Right sibling has 2 keys, so borrow:
 
 ~~~text
              [20 | 50]
@@ -730,7 +730,7 @@ Xóa 25. Child giữa có đúng t−1=1 khóa. Anh em phải có 2 khóa, nên 
           [5] [25 | 40] [60]
 ~~~
 
-Sau đó xóa 25 ở nút giữa:
+Then delete 25 from the middle node:
 
 ~~~text
              [20 | 50]
@@ -738,11 +738,11 @@ Sau đó xóa 25 ở nút giữa:
           [5]  [40]  [60]
 ~~~
 
-Mọi nút lá vẫn có ít nhất một khóa; không cần gộp.
+Every leaf still has at least one key; no merge is needed.
 
-### 11.2. Mượn từ anh em trái trước khi xóa
+### 11.2. Borrowing from Left Sibling Before Deletion
 
-Ban đầu:
+Initially:
 
 ~~~text
              [20 | 40]
@@ -750,7 +750,7 @@ Ban đầu:
        [5 | 10] [25] [50 | 60]
 ~~~
 
-Xóa 25. Child giữa thiếu khả năng dự phòng, nhưng anh em trái có 2 khóa. Mượn:
+Delete 25. Middle child lacks spare keys, but left sibling has 2 keys. Borrow:
 
 ~~~text
              [10 | 40]
@@ -758,7 +758,7 @@ Xóa 25. Child giữa thiếu khả năng dự phòng, nhưng anh em trái có 2
           [5] [20 | 25] [50 | 60]
 ~~~
 
-Xóa 25:
+Delete 25:
 
 ~~~text
              [10 | 40]
@@ -766,9 +766,9 @@ Xóa 25:
           [5]  [20] [50 | 60]
 ~~~
 
-### 11.3. Gộp khi không có anh em đủ khóa
+### 11.3. Merging When No Sibling Has Spare Keys
 
-Ban đầu:
+Initially:
 
 ~~~text
              [20 | 40]
@@ -776,7 +776,7 @@ Ban đầu:
           [5]  [25]  [50]
 ~~~
 
-Xóa 25. Hai anh em trái/phải đều chỉ có một khóa, nên không thể mượn. Gộp child giữa với separator 40 và child phải:
+Delete 25. Both left/right siblings have only one key, so borrowing is impossible. Merge middle child with separator 40 and right child:
 
 ~~~text
               [20]
@@ -784,7 +784,7 @@ Xóa 25. Hai anh em trái/phải đều chỉ có một khóa, nên không thể
            [5] [25 | 40 | 50]
 ~~~
 
-Sau đó xóa 25:
+Then delete 25:
 
 ~~~text
               [20]
@@ -792,11 +792,11 @@ Sau đó xóa 25:
            [5] [40 | 50]
 ~~~
 
-Nút nhận sau gộp có ba khóa trước khi xóa, đúng giới hạn tối đa 2t−1=3; sau khi xóa còn hai khóa.
+The receiving node after merge has three keys before deletion, matching max limit 2t−1=3; after deletion two keys remain.
 
-### 11.4. Gốc co lại
+### 11.4. Shrinking the Root
 
-Ban đầu:
+Initially:
 
 ~~~text
               [20]
@@ -804,200 +804,200 @@ Ban đầu:
            [5]    [30]
 ~~~
 
-Xóa 20 ở nút trong. Hai con đều ở mức tối thiểu nên gộp thành [5 | 20 | 30], rồi xóa 20:
+Delete 20 at internal node. Both children are at minimum so merge into [5 | 20 | 30], then delete 20:
 
 ~~~text
-Gốc cũ: []  →  nút con duy nhất: [5 | 30]
+Old root: []  →  sole child node: [5 | 30]
 ~~~
 
-Nút [5 | 30] trở thành gốc. Chiều cao cây giảm một; hai khóa còn lại vẫn được tìm kiếm đúng.
+Node [5 | 30] becomes the root. Height decreases by one; the remaining two keys are still found properly.
 
-## 12. Chứng minh các thao tác bảo toàn bất biến
+## 12. Proving Operations Preserve Invariants
 
-### Mượn từ anh em trái
+### Borrowing from Left Sibling
 
-Giả sử child nằm ngay bên phải sibling trái, với separator s ở cha. Theo thứ tự B-tree:
+Suppose child sits immediately right of left sibling, with separator s in parent. By B-tree ordering:
 
 \[
 keys(sibling) < s < keys(child).
 \]
 
-Khóa lớn nhất của sibling nhỏ hơn s. Khi đưa s xuống đầu child và đưa khóa lớn nhất của sibling lên cha, quan hệ giữa ba vùng vẫn đúng. Nếu là nút trong, con cuối của sibling chứa các khóa nằm giữa khóa lớn nhất mới chuyển lên cha và s; chuyển con đó sang đầu child giữ đúng khoảng khóa.
+The largest key of sibling is smaller than s. Moving s down to the front of child and moving sibling's largest key up to parent keeps ordering across all three regions valid. If internal, sibling's last child contains keys between the newly promoted largest key and s; transferring that child to the front of child preserves key intervals.
 
-### Mượn từ anh em phải
+### Borrowing from Right Sibling
 
-Tương tự, với separator s:
+Similarly, with separator s:
 
 \[
 keys(child) < s < keys(sibling).
 \]
 
-Khóa nhỏ nhất của sibling lớn hơn s. Đưa s xuống cuối child và đưa khóa nhỏ nhất sibling lên cha giữ nguyên thứ tự. Con đầu của sibling được chuyển sang cuối child vì nó chứa khoảng khóa giữa s và khóa nhỏ nhất vừa chuyển lên cha.
+The smallest key of sibling is greater than s. Moving s down to the end of child and moving sibling's smallest key up to parent preserves order. Sibling's first child transfers to the end of child because it holds the key interval between s and the newly promoted smallest key.
 
-### Gộp hai nút
+### Merging Two Nodes
 
-Hai nút anh em cùng cha có một separator s nằm giữa chúng. Mọi khóa của nút trái nhỏ hơn s; mọi khóa nút phải lớn hơn s. Vì vậy, nối:
+Two sibling nodes with the same parent have a separator s between them. Every key in left is less than s; every key in right is greater than s. Therefore, concatenating:
 
 \[
 left.keys \;+\; [s] \;+\; right.keys
 \]
 
-vẫn tạo một dãy khóa tăng dần. Nếu mỗi nút có t−1 khóa, tổng là 2t−1 — không vượt sức chứa tối đa. Với nút trong, nối danh sách con theo cùng thứ tự cũng giữ quan hệ khoảng khóa.
+still forms an ascending key sequence. If each node has t−1 keys, the sum is 2t−1 — not exceeding maximum capacity. For internal nodes, concatenating child lists in the same order also preserves key-interval relationships.
 
-### Thay bằng predecessor hoặc successor
+### Replacing with Predecessor or Successor
 
-Predecessor là khóa lớn nhất ở cây con trái, nên nó nhỏ hơn mọi khóa trong cây con phải và lớn hơn mọi khóa còn lại trong phần trái thích hợp. Thay khóa x bằng predecessor rồi xóa bản sao cũ giữ nguyên thứ tự. Successor có lập luận đối xứng.
+The predecessor is the largest key in the left subtree, so it is smaller than every key in the right subtree and larger than all remaining keys in the corresponding left portion. Replacing key x with predecessor and then deleting the old copy preserves ordering. The argument for successor is symmetric.
 
-### Co gốc
+### Shrinking the Root
 
-Gốc rỗng sau gộp chỉ có một con. Đưa con ấy lên gốc không thay đổi thứ tự khóa hoặc độ sâu tương đối giữa các lá; tất cả lá cùng giảm một mức. Nếu gốc rỗng không có con thì cây không còn khóa và được biểu diễn bằng root null.
+An empty root after merging has only one child. Promoting that child to root changes neither key ordering nor relative depths among leaves; all leaves uniformly rise by one level. If an empty root has no children, the tree has no keys left and is represented by null root.
 
-## 13. Độ phức tạp và ý nghĩa của bậc tối thiểu
+## 13. Complexity and Significance of Minimum Degree
 
-Với B-tree bậc tối thiểu t, mỗi nút có nhiều nhánh. Chiều cao tăng chậm theo số khóa:
+In a B-tree of minimum degree t, each node has many branches. Height grows slowly with key count:
 
 \[
 h=O(\log_t n).
 \]
 
-Ở mức thao tác trên cây:
+At the tree-operation level:
 
-| Công việc | Chi phí theo số nút/chiều cao |
+| Operation | Cost by nodes/height |
 | --- | --- |
-| Đi từ gốc tới nút chứa khóa | O(h) lần truy cập nút |
-| Mượn một khóa từ anh em | O(1) nút; có thể dịch O(t) phần tử trong mảng |
-| Gộp hai nút | O(t) thao tác khóa/con trong cách lưu mảng |
-| Tìm predecessor/successor | O(h) lần đi xuống |
-| Co gốc | O(1) cập nhật gốc |
-| Xóa tổng thể | O(h) lần truy cập nút; tương đương O(log_t n) I/O nút |
+| Descend from root to key's node | O(h) node accesses |
+| Borrow a key from sibling | O(1) nodes; may shift O(t) array elements |
+| Merge two nodes | O(t) key/child operations in array layout |
+| Find predecessor/successor | O(h) descents |
+| Shrink root | O(1) root update |
+| Overall deletion | O(h) node accesses; equivalently O(log_t n) node I/Os |
 
-Nếu mỗi nút chứa tối đa 2t−1 khóa, tìm vị trí trong một nút bằng tìm kiếm nhị phân cần O(log t) phép so sánh; nếu quét tuyến tính thì O(t). Việc chèn/xóa phần tử giữa list/array có thể dịch O(t) khóa. Vì vậy, khi phân tích chi tiết thời gian CPU, có thể mô tả:
+If each node holds at most 2t−1 keys, finding a position inside a node via binary search requires O(log t) comparisons; linear scan takes O(t). Inserting/deleting elements in the middle of a list/array can shift O(t) keys. Thus, in detailed CPU time analysis:
 
-- Tìm kiếm trong nút: O(log t) nếu dùng binary search.
-- Di chuyển khóa/con khi mượn hoặc gộp: O(t) trong biểu diễn mảng.
-- Số nút đi qua: O(log_t n).
+- In-node search: O(log t) if using binary search.
+- Moving keys/children on borrow or merge: O(t) in array representation.
+- Nodes traversed: O(log_t n).
 
-Trong cơ sở dữ liệu và hệ thống tệp, B-tree thường chọn t lớn để mỗi nút gần kích thước một **page/block** lưu trữ. Mục tiêu là giảm số lần đọc/ghi page; vì thế cận O(log_t n) lần truy cập nút (I/O) quan trọng hơn số phép so sánh khóa đơn lẻ.
+In databases and file systems, B-trees typically choose a large t so each node approximates a storage **page/block**. The aim is reducing page reads/writes; hence the O(log_t n) node-access (I/O) bound outweighs individual key comparison counts.
 
-### Vì sao t càng lớn thì cây càng thấp?
+### Why Does Larger t Make the Tree Shallower?
 
-Mỗi nút trong có thể có tới 2t con. Khi t tăng, một mức có thể chứa nhiều nhánh hơn, nên để lưu cùng n khóa, số mức thường giảm. Tuy nhiên, nút lớn hơn làm thao tác tìm/chèn/xóa trong một nút có thể phải xử lý nhiều khóa hơn. Thiết kế thực tế cân bằng kích thước page, chi phí I/O, cache và chi phí dịch chuyển trong bộ nhớ.
+Each internal node can have up to 2t children. As t grows, a level accommodates more branches, so storing the same n keys usually requires fewer levels. However, larger nodes mean search/insert/delete inside a single node may process more keys. Real designs balance page size, I/O cost, caching, and in-memory shifting cost.
 
-## 14. Những lỗi thường gặp
+## 14. Common Mistakes
 
-| Lỗi | Hậu quả | Cách tránh |
-| --- | --- | --- |
-| Dùng nhầm giới hạn khóa của BST nhị phân | Cho phép nút B-tree thiếu hoặc thừa khóa | Chốt minimum degree t và dùng t−1..2t−1 |
-| Quên ngoại lệ của root | Báo lỗi cho root có ít hơn t−1 khóa | Áp dụng quy tắc root riêng |
-| Mượn khóa trực tiếp từ sibling mà không qua parent | Sai thứ tự giữa hai vùng khóa | Đổi chỗ qua separator ở cha |
-| Mượn khóa nhưng quên chuyển con | Nút trong có khoảng khóa sai hoặc thiếu con | Chuyển con cuối/trước tương ứng cùng với khóa |
-| Gộp hai nút nhưng quên separator | Mất khóa phân cách của cha | Gộp left + separator + right |
-| Gộp mà không xóa khóa separator khỏi cha | Khóa trùng và số con không khớp | Xóa separator và con phải khỏi parent |
-| Chọn predecessor dù cây con trái ở mức tối thiểu | Có thể làm underflow | Chỉ chọn bên có ít nhất t khóa |
-| Quên co root sau merge | Giữ một gốc rỗng có một con | Đưa con duy nhất lên làm root |
-| Co root nhưng không cập nhật tham chiếu | API vẫn trỏ vào gốc cũ | Gán lại root của đối tượng cây |
-| Chỉ kiểm tra khóa trong một nút | Bỏ sót vi phạm khoảng khóa ở hậu duệ | Kiểm tra cận dưới/cận trên đệ quy |
-| Cho rằng tìm thất bại không thể làm đổi hình dạng | Bất ngờ khi top-down đã mượn/gộp trên đường đi | Quy định rõ API; pre-search nếu cần không sửa cây khi thất bại |
-| Áp dụng thuật toán B-tree cho B+ tree | Xóa sai separator hoặc bản ghi ở lá | Dùng đặc tả riêng của B+ tree |
+| Mistake | Consequence | How to avoid |
+|---|---|---|
+| Using binary BST key limits | Allows B-tree nodes to underflow or overflow | Lock in minimum degree t and use t−1..2t−1 |
+| Forgetting the root exception | Falsely flags a root with < t−1 keys | Apply separate root rules |
+| Borrowing directly from sibling without going through parent | Breaks order between the two key regions | Rotate via parent's separator |
+| Borrowing a key without transferring child | Internal node has wrong intervals or missing child | Move corresponding last/first child alongside the key |
+| Merging two nodes without separator | Loses parent's separator key | Merge left + separator + right |
+| Merging without removing separator from parent | Duplicate key and mismatched child count | Remove separator and right child from parent |
+| Choosing predecessor when left subtree is at minimum | Can cause underflow | Only pick a side with at least t keys |
+| Forgetting to shrink root after merge | Leaves an empty root with one child | Promote sole child to root |
+| Shrinking root without updating tree reference | API still points to old root | Reassign tree object's root reference |
+| Checking keys only inside one node | Misses interval violations in descendants | Recursively check lower/upper bounds |
+| Assuming failed search cannot change shape | Surprised when top-down already borrowed/merged en route | Specify API clearly; pre-search if failures must not mutate |
+| Applying B-tree algorithm to B+ trees | Corrupts separators or leaf records | Use a B+ tree-specific specification |
 
-### Checklist sau khi xóa
+### Post-Deletion Checklist
 
-1. Khóa mục tiêu đã biến mất đúng một lần; nếu không tìm thấy thì số khóa không đổi.
-2. Mọi nút không phải gốc có từ t−1 đến 2t−1 khóa.
-3. Gốc không rỗng có ít nhất một khóa; gốc trong có ít nhất hai con.
-4. Nút có k khóa và là nút trong có đúng k+1 con.
-5. Khóa trong từng nút tăng dần; khoảng khóa của từng con đúng.
-6. Mọi lá ở cùng độ sâu.
-7. Không có nút nào bị mất hoặc được tham chiếu từ hai vị trí không hợp lệ.
-8. Nếu gốc rỗng sau gộp, đã co gốc hoặc chuyển cây về rỗng.
+1. Target key is gone once; if not found, key count is unchanged.
+2. Every non-root node has from t−1 to 2t−1 keys.
+3. Non-empty root has at least one key; internal root has at least two children.
+4. Internal node with k keys has exactly k+1 children.
+5. Keys in each node are ascending; each child's key interval is valid.
+6. All leaves share the same depth.
+7. No node is lost or referenced from two invalid positions.
+8. If root became empty after merge, root was shrunk or tree set to empty.
 
-## 15. B-tree và B+ tree: không nhầm quy tắc xóa
+## 15. B-tree vs. B+ Tree: Do Not Confuse Deletion Rules
 
-Trong **B-tree chuẩn**, khóa và bản ghi (hoặc giá trị gắn với khóa) có thể nằm ở nút trong hoặc nút lá. Vì vậy, khi xóa khóa trong nút trong, ta thường thay bằng predecessor/successor hoặc gộp hai cây con.
+In a **standard B-tree**, keys and records (or values attached to keys) can reside in internal nodes or leaves. Therefore, when deleting a key inside an internal node, we usually replace it with its predecessor/successor or merge two subtrees.
 
-Trong **B+ tree**, bản ghi thường nằm ở lá; các khóa trong nút trong chủ yếu đóng vai trò separator/dẫn đường. Các lá thường được liên kết với nhau để quét theo khoảng. Khi xóa, ta phải xử lý bản ghi ở lá và có thể cần cập nhật separator ở nút trong theo quy tắc của biến thể B+ tree. Do đó:
+In a **B+ tree**, records usually reside at leaves; keys in internal nodes mainly act as separators/routing guides. Leaves are commonly linked together for range scans. On deletion, we must handle records at leaves and possibly update separators in internal nodes according to the B+ tree variant's rules. Consequently:
 
-- Không nên sao chép nguyên thuật toán xóa khóa trong nút trong của B-tree sang B+ tree.
-- Quy tắc separator có thể là khóa nhỏ nhất của cây con phải hoặc một quy ước khác.
-- Khi gộp lá, phải cập nhật liên kết lá trước/sau và metadata liên quan.
-- Quy tắc mượn/gộp phụ thuộc số lượng bản ghi tối thiểu ở lá và số separator tối thiểu ở nút trong.
+- Do not copy B-tree internal-node predecessor/successor deletion verbatim to a B+ tree.
+- Separator rules may be the smallest key of the right subtree or another convention.
+- When merging leaves, previous/next leaf links and related metadata must be updated.
+- Borrow/merge rules depend on minimum leaf record counts and minimum internal separator counts.
 
-Bài này dùng **B-tree chuẩn với minimum degree t**. Khi triển khai B+ tree, cần dùng bất biến và thuật toán xóa đúng với cấu trúc B+ tree của hệ thống.
+This lesson uses a **standard B-tree with minimum degree t**. When implementing a B+ tree, use the invariants and deletion algorithm matching that system's B+ tree specification.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-### Bài 1 — Giới hạn số khóa
+### Exercise 1 — Key-Count Bounds
 
-Một B-tree có minimum degree t=3. Mỗi nút không phải gốc có ít nhất và nhiều nhất bao nhiêu khóa? Nút trong có thể có tối đa bao nhiêu con?
+A B-tree has minimum degree t=3. At least and at most how many keys does each non-root node have? At most how many children can an internal node have?
 
-**Đáp án:** Ít nhất t−1=2 khóa, nhiều nhất 2t−1=5 khóa; nút trong tối đa 2t=6 con.
+**Answer:** At least t−1=2 keys, at most 2t−1=5 keys; internal nodes have at most 2t=6 children.
 
-### Bài 2 — Xóa khóa ở lá không underflow
+### Exercise 2 — Leaf Deletion Without Underflow
 
-Với t=2, một lá có [10, 20]. Xóa 10 thì có cần mượn/gộp không?
+With t=2, a leaf has [10, 20]. If 10 is deleted, are borrowing or merging needed?
 
-**Đáp án:** Không. Lá còn [20], đúng mức tối thiểu một khóa.
+**Answer:** No. The leaf still has [20], matching the minimum of one key.
 
-### Bài 3 — Mượn từ anh em phải
+### Exercise 3 — Borrowing from Right Sibling
 
-Cha có [20 | 40], ba lá lần lượt [5], [25], [50 | 60]. Chuẩn bị đi xuống child giữa để xóa 25. Mượn khóa nào, separator nào đổi?
+Parent has [20 | 40], three leaves are [5], [25], [50 | 60]. Preparing to descend into the middle child to delete 25. Which key is borrowed, and which separator changes?
 
-**Đáp án:** 50 từ anh em phải đi lên cha thay 40; 40 đi xuống cuối child giữa. Trước khi xóa, cha là [20 | 50], child giữa là [25 | 40], anh em phải là [60].
+**Answer:** 50 from right sibling moves up to parent replacing 40; 40 moves down to the end of middle child. Before deletion, parent is [20 | 50], middle child is [25 | 40], right sibling is [60].
 
-### Bài 4 — Mượn từ anh em trái
+### Exercise 4 — Borrowing from Left Sibling
 
-Cha có [20 | 40], các lá [5 | 10], [25], [50 | 60]. Chuẩn bị đi xuống child giữa. Kết quả sau khi mượn?
+Parent has [20 | 40], leaves are [5 | 10], [25], [50 | 60]. Preparing to descend into middle child. What is the result after borrowing?
 
-**Đáp án:** 10 đi lên cha thay 20; 20 đi xuống đầu child giữa. Cha thành [10 | 40], các lá thành [5], [20 | 25], [50 | 60].
+**Answer:** 10 moves up to parent replacing 20; 20 moves down to the front of middle child. Parent becomes [10 | 40], leaves become [5], [20 | 25], [50 | 60].
 
-### Bài 5 — Tính số khóa sau gộp
+### Exercise 5 — Computing Key Count After Merge
 
-Với t=4, hai nút tối thiểu có bao nhiêu khóa mỗi nút? Sau khi gộp cùng separator, nút mới có bao nhiêu khóa?
+With t=4, how many keys does each minimum node have? After merging with the separator, how many keys does the new node have?
 
-**Đáp án:** Mỗi nút có t−1=3 khóa. Sau gộp: 3+1+3=7=2t−1 khóa, đúng mức tối đa.
+**Answer:** Each node has t−1=3 keys. After merging: 3+1+3=7=2t−1 keys, matching the maximum bound.
 
-### Bài 6 — Gộp child cuối
+### Exercise 6 — Merging the Last Child
 
-Một cha có hai khóa [20 | 40] và ba con [5], [25], [50]. Nếu child cuối [50] thiếu khóa và không thể mượn, phải gộp với nút nào và separator nào?
+A parent has two keys [20 | 40] and three children [5], [25], [50]. If the last child [50] is short on keys and cannot borrow, which node and separator must it merge with?
 
-**Đáp án:** Gộp với anh em trái [25] qua separator 40. Nút nhận có [25 | 40 | 50], cha còn [20].
+**Answer:** Merge with left sibling [25] via separator 40. The receiving node becomes [25 | 40 | 50], and the parent becomes [20].
 
-### Bài 7 — Xóa khóa trong nút trong bằng predecessor
+### Exercise 7 — Deleting Internal Key via Predecessor
 
-Nút trong có khóa 20, cây con trái kề có ít nhất t khóa. Ta chọn predecessor nào và sau đó phải làm gì?
+An internal node has key 20, and its adjacent left subtree has at least t keys. Which predecessor is chosen and what must happen next?
 
-**Đáp án:** Chọn khóa lớn nhất trong cây con trái, thay 20 bằng khóa đó, rồi xóa bản sao predecessor ở vị trí cũ. Nếu đường đi tới predecessor có child tối thiểu, thuật toán top-down vẫn phải chuẩn bị child trước khi đi xuống.
+**Answer:** Pick the largest key in the left subtree, replace 20 with that key, then delete the predecessor copy from its old location. If the path to the predecessor hits minimum-capacity children, top-down must still prepare children before descending.
 
-### Bài 8 — Xóa khóa trong nút trong bằng successor
+### Exercise 8 — Deleting Internal Key via Successor
 
-Khi nào chọn successor thay vì predecessor?
+When is successor chosen instead of predecessor?
 
-**Đáp án:** Khi cây con trái chỉ có t−1 khóa nhưng cây con phải có ít nhất t khóa. Chọn khóa nhỏ nhất cây con phải, thay khóa mục tiêu rồi xóa successor ở vị trí cũ.
+**Answer:** When the left subtree has only t−1 keys while the right subtree has at least t keys. Pick the smallest key in the right subtree, replace the target key, then delete the successor from its old location.
 
-### Bài 9 — Co gốc
+### Exercise 9 — Shrinking the Root
 
-Gốc có một khóa và hai con lá đều ở mức tối thiểu. Gộp hai con qua khóa gốc làm gốc còn bao nhiêu khóa? Cần làm gì?
+Root has one key and two leaf children both at minimum occupancy. Merging both children via the root key leaves how many keys in the root? What must be done?
 
-**Đáp án:** Gốc cũ còn 0 khóa và một con là nút vừa gộp. Đưa nút con đó lên làm gốc mới; chiều cao giảm một.
+**Answer:** The old root has 0 keys left and one child, which is the merged node. Promote that child to be the new root; height decreases by one.
 
-### Bài 10 — Nút trong khi mượn khóa
+### Exercise 10 — Internal Nodes When Borrowing
 
-Khi mượn từ anh em trái cho child là nút trong, con nào của sibling được chuyển sang child?
+When borrowing from the left sibling for an internal child, which child of the sibling transfers to the child?
 
-**Đáp án:** **Con cuối cùng** của sibling trái được chuyển thành **con đầu tiên** của child, vì nó nằm trong khoảng khóa giữa khóa cuối sibling và separator được đưa xuống.
+**Answer:** The **last child** of the left sibling transfers to become the **first child** of child, because it spans the key interval between the sibling's last key and the separator brought down.
 
-### Bài 11 — Tìm thất bại trong top-down
+### Exercise 11 — Failed Lookup in Top-Down
 
-Một lần xóa không tìm thấy khóa nhưng thuật toán đã mượn một khóa trên đường đi. Đây có phải lỗi không?
+A deletion fails to find the key, yet the algorithm already borrowed a key along the path. Is this a bug?
 
-**Đáp án:** Không nhất thiết. Thuật toán top-down chuẩn có thể điều chỉnh nút trước khi biết khóa có tồn tại ở sâu hơn hay không. Cây vẫn hợp lệ và số khóa không đổi; nếu API cần không thay đổi cấu trúc khi tìm thất bại, hãy tìm trước một lượt.
+**Answer:** Not necessarily. Standard top-down algorithms adjust nodes before knowing whether the key exists deeper down. The tree remains valid and key count is unchanged; if the API requires failed lookups not to alter structure, pre-search first.
 
-### Bài 12 — Phân biệt B-tree và B+ tree
+### Exercise 12 — Distinguishing B-tree and B+ Tree
 
-Vì sao không thể áp dụng nguyên xi bước thay predecessor/successor trong nút trong của B-tree cho B+ tree?
+Why can't B-tree internal-node predecessor/successor replacement be applied verbatim to a B+ tree?
 
-**Đáp án:** B+ tree thường lưu bản ghi ở lá, còn khóa nút trong chỉ là separator. Xóa bản ghi ở lá và cập nhật separator có quy tắc riêng; không phải xóa một bản ghi thực nằm trong nút trong như B-tree chuẩn.
+**Answer:** B+ trees usually store records at leaves, while internal-node keys are only separators. Deleting leaf records and updating separators follow their own rules; it is not deleting an actual record residing in an internal node as in a standard B-tree.
 
 ---
 
-**Ghi nhớ:** Với B-tree minimum degree t, nút không phải gốc phải có **t−1 đến 2t−1 khóa**. Khi xóa, nếu child sắp đi xuống chỉ có t−1 khóa, hãy **mượn** qua separator từ anh em có ít nhất t khóa; nếu không có anh em nào đủ khóa, **gộp** child với separator và một anh em. Khi xóa khóa trong nút trong, dùng predecessor/successor nếu một cây con đủ khóa; nếu cả hai đều tối thiểu, gộp hai cây con qua khóa đó. Nếu gốc hết khóa, đưa con duy nhất lên làm gốc mới hoặc đặt cây thành rỗng. Luôn giữ thứ tự khóa, số con và độ sâu lá nhất quán.
+**Key takeaways:** In a B-tree of minimum degree t, non-root nodes must have **t−1 to 2t−1 keys**. During deletion, if the child to descend into has only t−1 keys, **borrow** via a separator from a sibling with at least t keys; if no sibling has spare keys, **merge** the child with the separator and a sibling. When deleting a key in an internal node, use predecessor/successor if a subtree has enough keys; if both are at minimum, merge both subtrees across that key. If the root runs out of keys, promote its sole child to be the new root or set the tree to empty. Always keep key ordering, child counts, and leaf depths consistent.

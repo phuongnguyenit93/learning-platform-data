@@ -1,31 +1,31 @@
-# Kho artifact và vai trò trong việc chia sẻ sản phẩm build
+# Artifact Repositories and Their Role in Sharing Build Outputs
 
-Sau khi build một dự án Java, ta thường nhận được một hoặc nhiều sản phẩm như JAR, WAR, ZIP, file metadata, báo cáo hoặc gói phân phối. Những file này được gọi chung là **artifact**. Artifact chỉ thực sự hữu ích cho nhóm khi có thể được nhận diện, lưu trữ, truy xuất và sử dụng lại một cách nhất quán.
+After building a Java project, we usually obtain one or more outputs such as a JAR, WAR, ZIP, metadata files, reports, or distribution packages. These files are collectively called **artifacts**. An artifact is only truly useful to a team when it can be identified, stored, retrieved, and reused consistently.
 
-**Kho artifact** (artifact repository) là nơi lưu các artifact cùng metadata để những dự án, thành viên hoặc pipeline khác có thể tìm và sử dụng chúng. Kho có thể là kho cục bộ trên máy, kho từ xa do tổ chức quản lý hoặc dịch vụ lưu trữ package. Trong hệ sinh thái Java, Maven repository format được Maven và Gradle hỗ trợ rộng rãi.
+An **artifact repository** is a place that stores artifacts along with metadata so other projects, team members, or pipelines can find and use them. A repository can be a local repository on a machine, a remote repository managed by an organization, or a package hosting service. In the Java ecosystem, the Maven repository format is widely supported by both Maven and Gradle.
 
-Kho artifact giải quyết một vấn đề quan trọng trong quy trình build: làm thế nào chia sẻ sản phẩm đã được build mà không phải gửi file JAR thủ công hoặc build lại từ source trong mọi dự án tiêu thụ. Một module có thể được build một lần, publish cùng metadata và sau đó được nhiều ứng dụng sử dụng theo tọa độ và phiên bản rõ ràng.
+An artifact repository solves an important problem in the build workflow: how to share built outputs without manually sending JAR files or rebuilding from source in every consuming project. A module can be built once, published with metadata, and then used by many applications through clear coordinates and versions.
 
-## 1. Artifact là gì?
+## 1. What is an Artifact?
 
-Artifact là sản phẩm được tạo ra hoặc được phân phối bởi một quy trình build. Với dự án Java, các loại phổ biến gồm:
+An artifact is an output produced or distributed by a build process. For Java projects, common types include:
 
-| Artifact | Nội dung hoặc mục đích |
+| Artifact | Content or Purpose |
 |---|---|
-| JAR | Thư viện Java hoặc ứng dụng được đóng gói dưới dạng Java Archive |
-| WAR | Ứng dụng web được đóng gói để triển khai lên servlet container hoặc application server |
-| ZIP/TAR | Gói phân phối gồm ứng dụng, script, cấu hình mẫu hoặc tài nguyên |
-| Sources JAR | Mã nguồn của thư viện, hữu ích khi đọc hoặc debug dependency |
-| Javadoc JAR | Tài liệu API được sinh từ mã nguồn và comment |
-| POM | Metadata Maven mô tả tọa độ, dependency và thông tin project |
-| Gradle Module Metadata | Metadata mô tả các variant, capability, dependency và thuộc tính của component Gradle |
-| Báo cáo | Kết quả test, coverage, phân tích mã hoặc kiểm tra bảo mật |
+| JAR | A Java library or application packaged as a Java Archive |
+| WAR | A web application packaged for deployment to a servlet container or application server |
+| ZIP/TAR | A distribution package containing the application, scripts, sample configurations, or resources |
+| Sources JAR | Source code of a library, useful when reading or debugging dependencies |
+| Javadoc JAR | API documentation generated from source code and comments |
+| POM | Maven metadata describing coordinates, dependencies, and project information |
+| Gradle Module Metadata | Metadata describing variants, capabilities, dependencies, and attributes of a Gradle component |
+| Reports | Test results, coverage, code analysis, or security check outputs |
 
-Không phải mọi file sinh ra đều nên publish lên repository dùng chung. Hãy xác định sản phẩm nào cần được dự án khác hoặc pipeline khác sử dụng. File tạm, log cục bộ hoặc output trung gian thường chỉ cần lưu trong workspace hoặc hệ thống CI có thời hạn phù hợp.
+Not every generated file should be published to a shared repository. Identify which outputs need to be used by other projects or other pipelines. Temporary files, local logs, or intermediate outputs usually only need to be stored in the workspace or CI system with an appropriate retention period.
 
-### 1.1. Artifact không chỉ là file JAR
+### 1.1. An Artifact is More Than Just a JAR File
 
-Khi một dự án publish thư viện Java, repository thường lưu cả binary artifact và metadata. Ví dụ, một thư viện có thể được publish dưới dạng:
+When a project publishes a Java library, the repository typically stores both the binary artifact and metadata. For example, a library may be published as:
 
 ```text
 com/example/catalog/catalog-core/1.4.0/
@@ -36,21 +36,21 @@ com/example/catalog/catalog-core/1.4.0/
 └── catalog-core-1.4.0.module
 ```
 
-Các file cụ thể phụ thuộc công cụ và cấu hình publish. POM cho phép Maven và nhiều công cụ khác hiểu dependency cơ bản. File `.module` là metadata Gradle có thể mô tả thông tin phong phú hơn, chẳng hạn các variant và thuộc tính của chúng. Sources và Javadoc JAR hỗ trợ người dùng thư viện khi phát triển.
+The exact files depend on the build tool and publishing configuration. The POM allows Maven and many other tools to understand basic dependencies. The `.module` file is Gradle metadata that can describe richer information, such as variants and their attributes. Sources and Javadoc JARs support library consumers during development.
 
-Nếu chỉ gửi file JAR mà không có metadata, người dùng có thể phải tự khai báo mọi dependency bắc cầu hoặc tự tìm phiên bản tương thích. Metadata giúp repository trở thành một điểm phân phối có cấu trúc thay vì chỉ là thư mục chứa file.
+If only a JAR file is shared without metadata, consumers may have to manually declare every transitive dependency or figure out compatible versions themselves. Metadata makes a repository a structured distribution point rather than just a folder of files.
 
-## 2. Tọa độ artifact và cách nhận diện phiên bản
+## 2. Artifact Coordinates and Version Identification
 
-Trong Maven repository, một artifact Java thường được nhận diện bằng các tọa độ:
+In a Maven repository, a Java artifact is typically identified by its coordinates:
 
-- `groupId`: nhóm hoặc namespace của tổ chức/dự án;
-- `artifactId`: tên artifact;
-- `version`: phiên bản;
-- `packaging` hoặc `type`: loại sản phẩm, thường là `jar`, `pom`, `war`;
-- `classifier`: hậu tố phân biệt biến thể như `sources` hoặc `javadoc`.
+- `groupId`: the group or namespace of the organization/project;
+- `artifactId`: the artifact name;
+- `version`: the version;
+- `packaging` or `type`: the output type, usually `jar`, `pom`, `war`;
+- `classifier`: a suffix distinguishing variants such as `sources` or `javadoc`.
 
-Ví dụ:
+Example:
 
 ```text
 groupId:    com.example
@@ -60,13 +60,13 @@ packaging:  jar
 classifier: sources
 ```
 
-Tọa độ dependency thường được viết ngắn gọn:
+Dependency coordinates are often written in shorthand:
 
 ```text
 com.example:catalog-core:1.4.0
 ```
 
-Trong Maven, tọa độ có thể xuất hiện trong POM:
+In Maven, coordinates can appear in the POM:
 
 ```xml
 <dependency>
@@ -76,7 +76,7 @@ Trong Maven, tọa độ có thể xuất hiện trong POM:
 </dependency>
 ```
 
-Trong Gradle:
+In Gradle:
 
 ```kotlin
 dependencies {
@@ -84,11 +84,11 @@ dependencies {
 }
 ```
 
-Tọa độ cho phép dự án tiêu thụ yêu cầu đúng artifact mà không cần biết file nằm ở máy nào hoặc URL tải file cụ thể ra sao. Build tool dùng danh sách repository đã cấu hình để tìm artifact theo tọa độ.
+Coordinates allow a consuming project to request the exact artifact without needing to know which machine holds the file or what the specific download URL is. The build tool uses the list of configured repositories to look up the artifact by coordinates.
 
-### 2.1. Cấu trúc đường dẫn trong Maven repository
+### 2.1. Directory Structure in a Maven Repository
 
-Một Maven repository thường ánh xạ `groupId` thành các thư mục, rồi đến `artifactId` và `version`:
+A Maven repository typically maps `groupId` to directories, followed by `artifactId` and `version`:
 
 ```text
 repository-root/
@@ -101,73 +101,73 @@ repository-root/
                 └── catalog-core-1.4.0-sources.jar
 ```
 
-`groupId` có dấu chấm được chuyển thành các thư mục con. Cách tổ chức này giúp repository phục vụ việc tra cứu theo tọa độ và hỗ trợ metadata phiên bản.
+Dots in `groupId` are converted into subdirectories. This organization helps the repository serve lookups by coordinates and support version metadata.
 
-### 2.2. Version là một phần của hợp đồng
+### 2.2. Version as Part of the Contract
 
-Version giúp người dùng biết họ đang yêu cầu bản phát hành nào. Khi publish một thư viện, không nên thay nội dung của một release version đã được người khác sử dụng. Ví dụ, nếu `1.4.0` đã được publish và project consumer đã build dựa trên nó, thay file JAR bên dưới cùng tọa độ sẽ làm cho cùng một cấu hình có thể cho kết quả khác nhau theo thời điểm tải.
+The version tells consumers which release they are requesting. When publishing a library, you should not change the contents of a release version that others are already using. For example, if `1.4.0` has been published and consumer projects have built against it, replacing the JAR file under the same coordinates will cause the same configuration to produce different results depending on when it was downloaded.
 
-Quy ước an toàn là:
+A safe convention is:
 
-- release version như `1.4.0` được xem là bất biến sau khi publish;
-- thay đổi nội dung cần tạo version mới;
-- snapshot hoặc version phát triển được quản lý theo chính sách riêng;
-- không dùng version động trong môi trường phát hành nếu cần kết quả có thể tái lập.
+- release versions such as `1.4.0` are treated as immutable after publishing;
+- content changes require creating a new version;
+- snapshots or development versions are managed under separate policies;
+- avoid dynamic versions in release environments when reproducible results are required.
 
-## 3. Các loại kho artifact thường gặp
+## 3. Common Types of Artifact Repositories
 
-### 3.1. Local repository trên máy lập trình viên
+### 3.1. Local Repository on a Developer Machine
 
-Maven có local repository, mặc định thường là:
+Maven has a local repository, which defaults to:
 
 ```text
 ~/.m2/repository
 ```
 
-Đây là cache và vùng lưu artifact cục bộ cho người dùng Maven. Khi Maven tải dependency từ remote repository, nó thường lưu bản tải xuống tại đây để các build sau có thể sử dụng lại. Khi chạy `mvn install`, Maven cài artifact vừa build vào local repository.
+This is a local cache and artifact storage area for the Maven user. When Maven downloads a dependency from a remote repository, it typically stores the downloaded copy here so subsequent builds can reuse it. When running `mvn install`, Maven installs the newly built artifact into the local repository.
 
-Gradle cũng có cache dependency và metadata riêng trong thư mục Gradle user home, thường là `~/.gradle/caches`. Cache này không phải một Maven repository local mà người dùng có thể mặc định trỏ đến bằng `mavenLocal()`.
+Gradle also has its own dependency and metadata cache in the Gradle user home directory, typically `~/.gradle/caches`. This cache is not a local Maven repository that users can point to by default using `mavenLocal()`.
 
-Local repository hữu ích cho một máy, nhưng không phải cơ chế chia sẻ đáng tin cậy giữa các thành viên. Một dependency có thể tồn tại trên máy của lập trình viên nhưng không có trên CI hoặc máy đồng đội. Vì vậy, không nên dựa vào artifact chỉ được cài cục bộ như một đầu vào bắt buộc của quy trình nhóm.
+A local repository is useful for a single machine, but it is not a reliable sharing mechanism across team members. A dependency might exist on a developer's machine while being absent on CI or a teammate's machine. Therefore, you should not rely on locally installed artifacts as a mandatory input for a team workflow.
 
-### 3.2. Remote repository
+### 3.2. Remote Repository
 
-Remote repository là kho được truy cập qua mạng, thường qua HTTPS. Nó có thể do tổ chức vận hành hoặc do nhà cung cấp dịch vụ quản lý.
+A remote repository is a repository accessed over a network, usually via HTTPS. It can be operated by an organization or managed by a service provider.
 
-Các loại thường gặp:
+Common types:
 
-| Loại kho | Vai trò | Ví dụ sử dụng |
+| Repository Type | Role | Usage Example |
 |---|---|---|
-| Hosted repository | Lưu artifact do tổ chức hoặc nhóm publish | Thư viện nội bộ, bản phát hành của sản phẩm |
-| Proxy repository | Đại diện truy cập một kho bên ngoài và cache artifact | Cache Maven Central qua repository manager của công ty |
-| Group/virtual repository | Hợp nhất nhiều kho dưới một URL | Cung cấp một endpoint cho dependency resolution |
-| Public repository | Phân phối artifact công khai | Thư viện open source |
-| Private repository | Chỉ người hoặc hệ thống được cấp quyền truy cập | Artifact nội bộ hoặc package chưa công khai |
+| Hosted repository | Stores artifacts published by an organization or team | Internal libraries, product releases |
+| Proxy repository | Proxies access to an external repository and caches artifacts | Caching Maven Central through a company repository manager |
+| Group/virtual repository | Combines multiple repositories under a single URL | Providing one endpoint for dependency resolution |
+| Public repository | Distributes artifacts publicly | Open-source libraries |
+| Private repository | Accessible only to authorized users or systems | Internal artifacts or unpublished packages |
 
-Một repository manager như Nexus Repository hoặc Artifactory có thể cung cấp các loại kho trên, quản lý quyền truy cập, proxy, retention và chính sách lưu trữ. GitHub Packages và các dịch vụ tương tự cũng có thể lưu package theo quyền của tổ chức/repository.
+A repository manager such as Nexus Repository or Artifactory can provide the repository types above, manage access control, proxying, retention, and storage policies. GitHub Packages and similar services can also host packages according to organization/repository permissions.
 
-### 3.3. Kho dependency khác hệ thống lưu artifact CI
+### 3.3. Dependency Repositories vs. CI Artifact Storage
 
-CI server thường có cơ chế lưu artifact của một lần chạy pipeline, ví dụ JAR, test report hoặc log được gắn với build number. Đây là cách chia sẻ output của một lần chạy hoặc giữ bằng chứng build trong một khoảng thời gian.
+A CI server usually has a mechanism to store artifacts from a pipeline run, such as JARs, test reports, or logs attached to a build number. This is a way to share outputs from a single run or retain build evidence for a period of time.
 
-Repository package thường phù hợp hơn cho việc phân phối component có tọa độ và version ổn định để nhiều dự án tiêu thụ. Hệ thống artifact CI phù hợp để tải output của job, kiểm tra kết quả hoặc chuyển file giữa các stage của cùng pipeline.
+Package repositories are generally more suitable for distributing components with stable coordinates and versions for consumption by multiple projects. CI artifact storage is suitable for downloading job outputs, inspecting results, or passing files between stages of the same pipeline.
 
-Hai hệ thống có thể cùng tồn tại:
+Both systems can coexist:
 
-- CI lưu test report và artifact tạm của mỗi build;
-- pipeline release publish JAR/WAR cùng metadata lên Maven repository;
-- pipeline deploy lấy artifact đã publish để triển khai.
+- CI stores test reports and temporary artifacts for each build;
+- release pipelines publish JARs/WARs along with metadata to a Maven repository;
+- deployment pipelines fetch published artifacts for deployment.
 
-Không nên nhầm một file đính kèm trong job CI với một dependency có thể khai báo ổn định trong POM hoặc Gradle build.
+Do not confuse a file attached to a CI job with a dependency that can be stably declared in a POM or Gradle build.
 
-## 4. Kho artifact tham gia vào quy trình build như thế nào?
+## 4. How Do Artifact Repositories Participate in the Build Process?
 
-Kho artifact có hai vai trò chính:
+An artifact repository has two primary roles:
 
-1. **Dependency resolution:** build tool tìm và tải dependency mà project cần.
-2. **Artifact publication:** build tool đưa sản phẩm của project lên kho để project khác sử dụng.
+1. **Dependency resolution:** the build tool locates and downloads dependencies required by the project.
+2. **Artifact publication:** the build tool uploads the project's outputs to a repository for other projects to use.
 
-Hai việc này liên quan nhưng có cấu hình và quyền truy cập khác nhau. Một URL có thể được cấu hình để đọc dependency, còn nơi publish có thể là hosted repository riêng với thông tin xác thực riêng.
+These two operations are related but have different configurations and access permissions. One URL may be configured for reading dependencies, while the publishing destination may be a separate hosted repository with separate credentials.
 
 ```mermaid
 flowchart TD
@@ -181,13 +181,13 @@ flowchart TD
     H --> I[Build consumer application]
 ```
 
-Ví dụ, project `catalog-core` build ra `catalog-core-1.4.0.jar` và publish lên kho nội bộ. Project `store-api` khai báo `com.example:catalog-core:1.4.0`; khi build, Maven hoặc Gradle tìm tọa độ này trong các repository đã cấu hình và tải artifact cùng metadata cần thiết.
+For example, the `catalog-core` project builds `catalog-core-1.4.0.jar` and publishes it to an internal repository. The `store-api` project declares `com.example:catalog-core:1.4.0`; when building, Maven or Gradle looks up these coordinates in the configured repositories and downloads the required artifact and metadata.
 
-## 5. Maven: khai báo repository để tải dependency
+## 5. Maven: Declaring Repositories to Download Dependencies
 
-Maven dùng phần tử `<repositories>` trong POM để khai báo các remote repository mà project có thể dùng khi resolve dependency.
+Maven uses the `<repositories>` element in the POM to declare remote repositories that the project can use when resolving dependencies.
 
-Ví dụ:
+Example:
 
 ```xml
 <repositories>
@@ -205,13 +205,13 @@ Ví dụ:
 </repositories>
 ```
 
-`id` dùng để nhận diện repository và có thể liên kết với thông tin xác thực trong `settings.xml`. Cấu hình `releases` và `snapshots` cho phép điều khiển loại version được resolve từ repository đó.
+`id` identifies the repository and can be linked to credentials in `settings.xml`. The `releases` and `snapshots` settings control which types of versions are resolved from that repository.
 
-Trong môi trường doanh nghiệp, repository thường được khai báo qua `settings.xml`, mirror hoặc cấu hình dùng chung thay vì lặp lại URL nội bộ trong mọi POM. Điều này giúp nhóm thay đổi endpoint tập trung và kiểm soát việc truy cập kho bên ngoài.
+In enterprise environments, repositories are often declared via `settings.xml`, mirrors, or shared configurations rather than repeating internal URLs in every POM. This allows teams to change endpoints centrally and control access to external repositories.
 
-### 5.1. Mirror và repository manager
+### 5.1. Mirrors and Repository Managers
 
-Maven hỗ trợ cấu hình mirror trong `settings.xml`. Một mirror có thể chuyển các yêu cầu repository về một repository manager nội bộ:
+Maven supports mirror configuration in `settings.xml`. A mirror can route repository requests to an internal repository manager:
 
 ```xml
 <mirrors>
@@ -223,15 +223,15 @@ Maven hỗ trợ cấu hình mirror trong `settings.xml`. Một mirror có thể
 </mirrors>
 ```
 
-Với cấu hình phù hợp, Maven có thể truy cập các dependency qua một endpoint nội bộ. Repository manager sẽ proxy kho công khai và cung cấp hosted repository theo chính sách của tổ chức.
+With appropriate configuration, Maven can access dependencies through a single internal endpoint. The repository manager proxies public repositories and serves hosted repositories according to organizational policy.
 
-Không nên tự đặt `mirrorOf` hoặc URL theo ví dụ mà chưa biết chính sách mạng của tổ chức. Một mirror có thể thay đổi nơi Maven tìm mọi dependency, nên cấu hình cần được quản lý thống nhất.
+Do not blindly copy `mirrorOf` or URL values from examples without knowing your organization's network policy. A mirror can alter where Maven resolves all dependencies, so configuration must be managed consistently.
 
-## 6. Maven: publish artifact lên remote repository
+## 6. Maven: Publishing Artifacts to a Remote Repository
 
-Khai báo repository dùng để tải dependency không đồng nghĩa đã cấu hình nơi publish. Maven thường dùng `<distributionManagement>` để mô tả đích deployment của artifact.
+Declaring a repository for downloading dependencies does not mean the publishing destination is configured. Maven typically uses `<distributionManagement>` to describe the deployment destination for artifacts.
 
-Ví dụ trong POM của thư viện:
+Example in a library's POM:
 
 ```xml
 <distributionManagement>
@@ -248,17 +248,17 @@ Ví dụ trong POM của thư viện:
 </distributionManagement>
 ```
 
-Khi chạy:
+When running:
 
 ```bash
 ./mvnw deploy
 ```
 
-Maven đi qua default lifecycle và ở phase `deploy` sử dụng cấu hình deployment để publish artifact cùng metadata lên repository tương ứng. Release version được đưa tới `repository`; snapshot version được đưa tới `snapshotRepository` nếu cả hai được cấu hình.
+Maven goes through the default lifecycle and, in the `deploy` phase, uses the deployment configuration to publish the artifact and metadata to the corresponding repository. Release versions are sent to `repository`; snapshot versions are sent to `snapshotRepository` if both are configured.
 
-### 6.1. Thông tin xác thực trong `settings.xml`
+### 6.1. Credentials in `settings.xml`
 
-Không ghi username, password hoặc token trực tiếp vào POM được commit. Thay vào đó, cấu hình server trong Maven `settings.xml` với `id` trùng với `id` trong `distributionManagement`:
+Do not put usernames, passwords, or tokens directly into a committed POM. Instead, configure servers in Maven `settings.xml` with an `id` matching the `id` in `distributionManagement`:
 
 ```xml
 <servers>
@@ -275,27 +275,27 @@ Không ghi username, password hoặc token trực tiếp vào POM được commi
 </servers>
 ```
 
-Tên biến môi trường chỉ là ví dụ. CI nên lấy token từ secret store được quản lý, cấp quyền tối thiểu cần thiết và không in giá trị secret ra log.
+The environment variable names are examples only. CI should obtain tokens from a managed secret store, grant minimal required permissions, and avoid printing secret values to logs.
 
-### 6.2. Phân biệt `install` và `deploy`
+### 6.2. Distinguishing `install` and `deploy`
 
 ```bash
 ./mvnw install
 ```
 
-`install` đưa artifact vào local Maven repository của người dùng. Nó không publish lên remote repository dùng chung.
+`install` puts the artifact into the user's local Maven repository. It does not publish to a shared remote repository.
 
 ```bash
 ./mvnw deploy
 ```
 
-`deploy` đưa artifact đến remote repository được cấu hình trong `distributionManagement`. Đây là bước chia sẻ sản phẩm build cho những máy hoặc pipeline khác.
+`deploy` sends the artifact to the remote repository configured in `distributionManagement`. This is the step that shares build outputs with other machines or pipelines.
 
-Nếu một module chỉ cần được project khác trong cùng Maven reactor sử dụng, không nhất thiết phải `install` trước. Maven reactor có thể build các module liên quan trong cùng lượt. `install` hữu ích khi cần project khác bên ngoài reactor dùng artifact local trong quá trình phát triển.
+If a module only needs to be used by another project within the same Maven reactor, running `install` beforehand is not necessarily required. The Maven reactor can build related modules in the same run. `install` is useful when another project outside the reactor needs to consume a local artifact during development.
 
-## 7. Gradle: khai báo repository để tải dependency
+## 7. Gradle: Declaring Repositories to Download Dependencies
 
-Gradle khai báo repository dùng để resolve dependency trong khối `repositories`:
+Gradle declares repositories used for dependency resolution in the `repositories` block:
 
 ```kotlin
 repositories {
@@ -308,9 +308,9 @@ repositories {
 }
 ```
 
-Khi Gradle resolve dependency, nó tìm artifact theo các tọa độ trong những repository được cấu hình. Có thể khai báo repository Maven, Ivy hoặc các loại repository khác mà Gradle hỗ trợ.
+When Gradle resolves dependencies, it looks up artifacts by coordinates in the configured repositories. You can declare Maven, Ivy, or other repository types supported by Gradle.
 
-Với dự án nhiều module, repository có thể được khai báo tập trung trong `settings.gradle.kts` bằng `dependencyResolutionManagement`, tùy phiên bản và cấu trúc build:
+For multi-module projects, repositories can be declared centrally in `settings.gradle.kts` using `dependencyResolutionManagement`, depending on the Gradle version and build structure:
 
 ```kotlin
 dependencyResolutionManagement {
@@ -324,13 +324,13 @@ dependencyResolutionManagement {
 }
 ```
 
-Chế độ `FAIL_ON_PROJECT_REPOS` yêu cầu project không tự thêm repository riêng nếu cấu hình đã được quản lý tập trung. Điều này giúp nhóm kiểm soát nguồn dependency và giảm tình trạng mỗi module resolve từ một nơi khác nhau.
+The `FAIL_ON_PROJECT_REPOS` mode forbids projects from adding their own repositories when configuration is centrally managed. This helps teams control dependency sources and reduces the risk of each module resolving from a different place.
 
-## 8. Gradle: publish artifact bằng `maven-publish`
+## 8. Gradle: Publishing Artifacts with `maven-publish`
 
-Gradle có plugin `maven-publish` để tạo publication và publish artifact lên Maven-compatible repository.
+Gradle provides the `maven-publish` plugin to create publications and publish artifacts to Maven-compatible repositories.
 
-Ví dụ cho một thư viện Java trong `build.gradle.kts`:
+Example for a Java library in `build.gradle.kts`:
 
 ```kotlin
 plugins {
@@ -362,21 +362,21 @@ publishing {
 }
 ```
 
-`from(components["java"])` tạo publication từ Java component, bao gồm artifact và metadata phù hợp. `group`, `artifactId` và `version` xác định tọa độ được publish.
+`from(components["java"])` creates a publication from the Java component, including the appropriate artifacts and metadata. `group`, `artifactId`, and `version` determine the published coordinates.
 
-Chạy task publish được Gradle tạo ra theo tên publication và repository, ví dụ:
+Run the publish task generated by Gradle based on the publication and repository names, for example:
 
 ```bash
 ./gradlew publishMavenJavaPublicationToCompanyReleasesRepository
 ```
 
-Tên task được suy ra từ publication và repository name. Có thể xem task được tạo bằng:
+The task name is derived from the publication and repository names. You can view the generated tasks with:
 
 ```bash
 ./gradlew tasks --all
 ```
 
-Nếu cần publish vào local Maven repository để thử nghiệm:
+If you need to publish to the local Maven repository for testing:
 
 ```kotlin
 publishing {
@@ -386,17 +386,17 @@ publishing {
 }
 ```
 
-Sau đó chạy task publish tương ứng. `mavenLocal()` ghi vào Maven local repository, thường là `~/.m2/repository`. Đây là cách thử cục bộ, không phải cơ chế chia sẻ giữa nhóm.
+Then run the corresponding publish task. `mavenLocal()` writes to the local Maven repository, usually `~/.m2/repository`. This is a local testing approach, not a team-wide sharing mechanism.
 
-### 8.1. Cấu hình credentials an toàn
+### 8.1. Secure Credentials Configuration
 
-Không hardcode token trong `build.gradle.kts`. Ví dụ trên đọc thông tin từ biến môi trường, nhưng trong CI nên bảo đảm các biến đó chỉ được cung cấp cho job có quyền publish. Có thể dùng secret store của nền tảng CI hoặc credential provider theo chính sách tổ chức.
+Do not hardcode tokens in `build.gradle.kts`. The example above reads credentials from environment variables, and in CI you should ensure those variables are provided only to jobs authorized to publish. You can use the CI platform's secret store or a credential provider according to organizational policy.
 
-Không in credentials, không đưa chúng vào artifact, không truyền token trong tham số command line nếu hệ thống có thể ghi lại process arguments. Token publish nên có quyền ghi đúng repository cần thiết và có thể thu hồi khi không còn sử dụng.
+Do not print credentials, include them in artifacts, or pass tokens as command-line arguments if the system may log process arguments. Publish tokens should have write access only to the required repository and be revocable when no longer used.
 
-### 8.2. Publish sources và Javadoc
+### 8.2. Publishing Sources and Javadoc
 
-Với thư viện Java, có thể tạo sources JAR và Javadoc JAR để người dùng dễ đọc và debug:
+For Java libraries, you can generate sources JARs and Javadoc JARs so consumers can easily read and debug code:
 
 ```kotlin
 java {
@@ -405,11 +405,11 @@ java {
 }
 ```
 
-Khi publication lấy từ `components["java"]`, các artifact bổ sung được cấu hình cho Java component có thể được đưa vào publication theo cách Gradle hỗ trợ. Hãy kiểm tra nội dung publication và repository sau khi publish.
+When the publication is derived from `components["java"]`, additional artifacts configured for the Java component can be included in the publication as supported by Gradle. Inspect the publication and repository contents after publishing.
 
-## 9. Gradle: tiêu thụ artifact đã publish
+## 9. Gradle: Consuming Published Artifacts
 
-Project tiêu thụ cần khai báo repository để resolve tọa độ và dependency:
+A consuming project needs to declare the repository to resolve coordinates and dependencies:
 
 ```kotlin
 repositories {
@@ -424,7 +424,7 @@ dependencies {
 }
 ```
 
-Trong Maven, project tiêu thụ khai báo `<repositories>` và dependency tương ứng:
+In Maven, the consuming project declares `<repositories>` and the corresponding dependency:
 
 ```xml
 <repositories>
@@ -443,40 +443,40 @@ Trong Maven, project tiêu thụ khai báo `<repositories>` và dependency tươ
 </dependencies>
 ```
 
-Sau khi cấu hình, build tool có thể tải JAR và metadata cần thiết. Nếu repository yêu cầu xác thực, người dùng cần credentials đọc trong Maven `settings.xml` hoặc Gradle credentials được cấp qua môi trường/secret store.
+Once configured, the build tool can download the required JAR and metadata. If the repository requires authentication, the consumer needs read credentials in Maven `settings.xml` or Gradle credentials supplied via environment/secret store.
 
-## 10. Release, snapshot và version phát triển
+## 10. Releases, Snapshots, and Development Versions
 
-Một kho artifact thường phân biệt bản phát hành ổn định với bản đang phát triển.
+An artifact repository typically distinguishes stable releases from versions under active development.
 
-### 10.1. Release version
+### 10.1. Release Versions
 
-Release version như `1.4.0` hoặc `2.0.1` đại diện cho một bản phát hành cụ thể. Sau khi publish, nên giữ nội dung bất biến. Nếu phát hiện lỗi, hãy phát hành version mới, ví dụ `1.4.1`.
+A release version such as `1.4.0` or `2.0.1` represents a specific release. Once published, its contents should remain immutable. If a bug is found, release a new version such as `1.4.1`.
 
-Quy tắc bất biến giúp:
+The immutability rule ensures that:
 
-- build cũ có thể được tái tạo;
-- consumer biết chính xác binary nào đang được sử dụng;
-- cache dependency hoạt động có thể dự đoán;
-- CI và production không âm thầm nhận nội dung khác dưới cùng tọa độ.
+- older builds can be reproduced;
+- consumers know exactly which binary is being used;
+- dependency caches behave predictably;
+- CI and production do not silently receive different content under the same coordinates.
 
-### 10.2. Maven SNAPSHOT
+### 10.2. Maven SNAPSHOTs
 
-Maven dùng hậu tố `-SNAPSHOT` cho version phát triển, ví dụ:
+Maven uses the `-SNAPSHOT` suffix for development versions, for example:
 
 ```xml
 <version>1.5.0-SNAPSHOT</version>
 ```
 
-Snapshot repository có thể lưu các bản timestamped snapshot duy nhất và metadata trỏ tới snapshot mới nhất. Vì vậy, cùng tọa độ `1.5.0-SNAPSHOT` có thể được cập nhật trong quá trình phát triển. Đây là hành vi có chủ đích, khác với release version bất biến.
+A snapshot repository can store unique timestamped snapshot builds and metadata pointing to the latest snapshot. Thus, the same `1.5.0-SNAPSHOT` coordinates can be updated during development. This is intentional behavior, unlike immutable release versions.
 
-Maven có thể được cấu hình để chỉ tải snapshot từ repository cho phép snapshots. Không nên publish snapshot vào release repository nếu chính sách kho yêu cầu tách biệt.
+Maven can be configured to download snapshots only from repositories that allow snapshots. Do not publish snapshots to a release repository if repository policy requires separating them.
 
-### 10.3. Gradle và changing/dynamic versions
+### 10.3. Gradle and Changing/Dynamic Versions
 
-Gradle có thể tiêu thụ version snapshot hoặc version động, ví dụ `1.+`. Version động tiện cho phát triển nhưng làm kết quả resolve có thể thay đổi theo thời gian. Gradle cache kết quả dependency resolution trong một khoảng thời gian; cấu hình cache và changing module ảnh hưởng thời điểm kiểm tra lại repository.
+Gradle can consume snapshot versions or dynamic versions, such as `1.+`. Dynamic versions are convenient during development, but they cause resolution results to potentially change over time. Gradle caches dependency resolution results for a period of time; cache settings and changing-module configuration affect when repositories are checked again.
 
-Với dependency snapshot hoặc module thay đổi nội dung theo cùng tọa độ, có thể khai báo dependency là changing khi cần:
+For snapshot dependencies or modules whose contents change under the same coordinates, you can mark the dependency as changing when needed:
 
 ```kotlin
 dependencies {
@@ -486,47 +486,47 @@ dependencies {
 }
 ```
 
-Thời gian cache changing modules có thể được điều chỉnh trong `resolutionStrategy`, nhưng không nên đặt thời gian quá ngắn hoặc dùng version động trong build phát hành nếu không có lý do rõ ràng.
+The cache duration for changing modules can be adjusted in `resolutionStrategy`, but you should not set an overly short duration or use dynamic versions in release builds without a clear reason.
 
-### 10.4. Khóa version trong build phát hành
+### 10.4. Locking Versions in Release Builds
 
-Đối với build cần tái lập, ưu tiên version cụ thể và quản lý tập trung bằng Maven dependency management/BOM hoặc Gradle version catalog/constraints. Tránh `latest.release`, `1.+` hoặc snapshot không kiểm soát trong pipeline phát hành.
+For builds that need reproducibility, prefer specific versions and manage them centrally using Maven dependency management/BOMs or Gradle version catalogs/constraints. Avoid `latest.release`, `1.+`, or uncontrolled snapshots in release pipelines.
 
-Nếu cần dùng snapshot để tích hợp các module đang phát triển, nên giới hạn trong môi trường development/CI tương ứng và chuyển sang release version trước khi phát hành sản phẩm.
+If snapshots are needed to integrate modules under active development, limit them to the corresponding development/CI environment and switch to release versions before shipping the product.
 
-## 11. Repository metadata và dependency graph
+## 11. Repository Metadata and the Dependency Graph
 
-Repository không chỉ lưu JAR. Metadata giúp build tool hiểu artifact cần những dependency nào và chọn biến thể phù hợp.
+Repositories do more than store JARs. Metadata helps build tools understand which dependencies an artifact needs and select the right variant.
 
-### 11.1. POM metadata
+### 11.1. POM Metadata
 
-POM có thể mô tả:
+A POM can describe:
 
-- tọa độ của artifact;
+- artifact coordinates;
 - packaging;
-- dependency trực tiếp;
-- dependency management và thông tin parent/BOM;
-- thông tin project và một số cấu hình liên quan.
+- direct dependencies;
+- dependency management and parent/BOM information;
+- project information and certain related configurations.
 
-Khi Maven tải một dependency, nó thường tải POM để biết các dependency bắc cầu cần resolve. Nếu POM thiếu hoặc không đúng, consumer có thể tải được JAR nhưng không resolve đúng các thư viện mà JAR cần.
+When Maven downloads a dependency, it typically downloads the POM to determine which transitive dependencies need to be resolved. If the POM is missing or incorrect, consumers may download the JAR but fail to resolve the libraries that the JAR requires.
 
 ### 11.2. Gradle Module Metadata
 
-Gradle Module Metadata (`.module`) có thể mô tả các variant, attributes, capabilities và dependency theo cách phong phú hơn POM Maven. Ví dụ, một thư viện có thể công bố các variant dành cho compile và runtime, hoặc thông tin tương thích theo thuộc tính.
+Gradle Module Metadata (`.module`) can describe variants, attributes, capabilities, and dependencies in a richer way than a Maven POM. For example, a library can publish variants dedicated to compile and runtime, or attribute-based compatibility information.
 
-Khi publish từ Gradle bằng `maven-publish`, Gradle có thể publish metadata Gradle cùng POM theo cấu hình và phiên bản plugin. Gradle consumer có thể ưu tiên metadata Gradle khi repository cung cấp và metadata được công bố. Maven consumer thường dựa vào POM.
+When publishing from Gradle with `maven-publish`, Gradle can publish Gradle metadata alongside the POM depending on configuration and plugin version. Gradle consumers can prefer Gradle metadata when the repository provides it and metadata is published. Maven consumers generally rely on the POM.
 
-Vì vậy, khi kiểm tra publication, hãy xem cả JAR, POM và file `.module` nếu được tạo. Không nên sửa metadata bằng tay mà không hiểu tác động tới consumer.
+Therefore, when inspecting a publication, check the JAR, POM, and `.module` file if generated. Do not manually edit metadata without understanding its impact on consumers.
 
-### 11.3. Classifier và variant
+### 11.3. Classifiers and Variants
 
-Classifier phân biệt các artifact cùng tọa độ/version, ví dụ `sources` hoặc `javadoc`. Gradle variants mô tả nhiều dạng sử dụng của component dựa trên thuộc tính và capability. Chúng liên quan nhưng không đồng nghĩa.
+Classifiers distinguish artifacts with the same coordinates and version, such as `sources` or `javadoc`. Gradle variants describe different forms of using a component based on attributes and capabilities. They are related, but not synonymous.
 
-Người tiêu thụ thường khai báo dependency chính, rồi build tool chọn artifact/variant phù hợp. Nếu metadata khai báo sai, consumer có thể nhận nhầm artifact hoặc thiếu dependency.
+Consumers typically declare the main dependency, and the build tool selects the appropriate artifact/variant. If metadata is declared incorrectly, consumers may receive the wrong artifact or miss dependencies.
 
-## 12. Cách tổ chức repository cho nhóm
+## 12. Organizing Repositories for a Team
 
-Một tổ chức có thể phân chia repository theo mục đích:
+An organization may separate repositories by purpose:
 
 ```text
 Repository Manager
@@ -535,44 +535,44 @@ Repository Manager
 │   └── proxy-other-public
 ├── maven-releases (hosted)
 ├── maven-snapshots (hosted)
-└── maven-staging (hosted hoặc staging area)
+└── maven-staging (hosted or staging area)
 ```
 
-Một số quy ước thường hữu ích:
+Some commonly useful conventions:
 
-- `maven-public` là endpoint đọc dependency tổng hợp, bao gồm proxy các kho công khai và các kho nội bộ cần thiết;
-- `maven-releases` chỉ nhận version phát hành, thường bất biến;
-- `maven-snapshots` nhận bản phát triển có thể cập nhật;
-- staging repository giữ bản phát hành đang chờ kiểm tra hoặc phê duyệt trước khi promote sang release repository.
+- `maven-public` is an aggregated read endpoint for dependencies, including proxies of public repositories and required internal repositories;
+- `maven-releases` accepts only release versions, typically immutable;
+- `maven-snapshots` accepts updatable development builds;
+- a staging repository holds releases awaiting verification or approval before promotion to the release repository.
 
-Tên và cấu trúc thực tế phụ thuộc repository manager. Có tổ chức dùng một group repository duy nhất cho việc đọc và các hosted repository riêng cho publish. Điều quan trọng là nhóm hiểu rõ endpoint nào dùng để resolve và endpoint nào dùng để deploy.
+Actual names and structures depend on the repository manager. Some organizations use a single group repository for reading and separate hosted repositories for publishing. The key is that the team clearly understands which endpoint is used for resolution and which is used for deployment.
 
-### 12.1. Quyền đọc và quyền ghi
+### 12.1. Read and Write Permissions
 
-Không phải mọi developer cần quyền publish release. Một mô hình quyền phổ biến:
+Not every developer needs permission to publish releases. A common permission model is:
 
-- developer có quyền đọc repository nội bộ;
-- CI build thường có quyền đọc dependency và publish snapshot nếu được phép;
-- pipeline release có quyền publish release sau khi vượt qua các bước phê duyệt;
-- service triển khai chỉ cần quyền đọc artifact hoặc package cần triển khai.
+- developers have read access to internal repositories;
+- CI builds typically have read access to dependencies and permission to publish snapshots if allowed;
+- release pipelines have permission to publish releases after passing approval steps;
+- deployment services only need read access to the artifacts or packages to be deployed.
 
-Tách quyền đọc/ghi giúp giảm rủi ro publish nhầm hoặc ghi đè artifact. Dùng token có phạm vi nhỏ và thời hạn phù hợp.
+Separating read and write permissions reduces the risk of accidental publishes or overwriting artifacts. Use tightly scoped tokens with appropriate lifetimes.
 
-### 12.2. Không dùng repository như thư mục chia sẻ tùy tiện
+### 12.2. Do Not Use a Repository as an Arbitrary Shared Folder
 
-Artifact repository được tổ chức theo tọa độ và version. Không nên tải file lên với tên tùy ý rồi yêu cầu người khác đoán URL. Hãy publish qua công cụ build để metadata, POM và checksum được tạo đúng theo format.
+Artifact repositories are organized by coordinates and versions. Do not upload files with arbitrary names and ask others to guess URLs. Publish through build tools so that metadata, POMs, and checksums are generated in the proper format.
 
-Nếu cần chia sẻ một file tạm cho một job khác, artifact storage của CI có thể phù hợp hơn. Nếu cần dependency có version và metadata, hãy dùng repository package.
+If you need to share a temporary file with another job, CI artifact storage may be more appropriate. If you need a versioned dependency with metadata, use a package repository.
 
-## 13. Repository trong CI/CD
+## 13. Repositories in CI/CD
 
-Một pipeline thường sử dụng repository ở hai hướng:
+A pipeline typically interacts with repositories in two directions:
 
-**Đọc:** tải plugin, dependency và artifact nội bộ cần để build.
+**Read:** download plugins, dependencies, and internal artifacts needed for the build.
 
-**Ghi:** publish sản phẩm build đã qua kiểm tra để các pipeline hoặc ứng dụng khác tiêu thụ.
+**Write:** publish verified build outputs for consumption by other pipelines or applications.
 
-Một quy trình ví dụ:
+An example workflow:
 
 ```mermaid
 flowchart TD
@@ -586,125 +586,125 @@ flowchart TD
     H --> I[Deploy by exact version]
 ```
 
-CI cần sử dụng cùng repository policy với máy phát triển để tránh khác biệt nguồn dependency. Tuy nhiên, pipeline release phải kiểm soát version và quyền publish chặt hơn pipeline kiểm tra thông thường.
+CI should use the same repository policy as developer machines to avoid discrepancies in dependency sources. However, release pipelines must enforce stricter version and publishing permission controls than ordinary verification pipelines.
 
-### 13.1. Chia sẻ artifact giữa các job
+### 13.1. Sharing Artifacts Between Jobs
 
-Nếu job A build JAR và job B triển khai JAR đó, có hai lựa chọn phổ biến:
+If job A builds a JAR and job B deploys that JAR, there are two common options:
 
-- job A lưu JAR làm artifact của pipeline; job B tải đúng artifact của cùng lần chạy;
-- job A publish JAR lên repository với version/coordinate rõ ràng; job B resolve version đó.
+- job A saves the JAR as a pipeline artifact; job B downloads that exact artifact from the same run;
+- job A publishes the JAR to a repository with clear version/coordinates; job B resolves that version.
 
-Lựa chọn thứ nhất phù hợp khi artifact chỉ cần di chuyển trong một pipeline hoặc một lần chạy. Lựa chọn thứ hai phù hợp khi nhiều pipeline hoặc dự án cần dùng component đó lâu dài.
+The first option works well when the artifact only needs to move within one pipeline or one run. The second option works well when multiple pipelines or projects need to consume the component over the long term.
 
-Tránh để job B build lại source độc lập rồi giả định binary giống job A. Nếu mục tiêu là triển khai đúng thứ đã được kiểm thử, hãy chuyển chính artifact đã kiểm thử qua các stage.
+Avoid having job B rebuild from source independently and assume the binary matches job A. If the goal is to deploy exactly what was tested, pass the tested artifact across stages.
 
-### 13.2. Không publish mọi commit thành release
+### 13.2. Do Not Publish Every Commit as a Release
 
-Pipeline CI có thể build mọi commit, nhưng không phải mọi build đều là release. Có thể:
+A CI pipeline can build every commit, but not every build is a release. You can:
 
-- giữ test report và binary tạm trong CI;
-- publish snapshot cho nhánh phát triển khi nhóm cần chia sẻ sớm;
-- chỉ publish release version khi tag/phiên bản phát hành và điều kiện kiểm tra được thỏa mãn.
+- keep test reports and temporary binaries in CI;
+- publish snapshots for development branches when the team needs early sharing;
+- publish release versions only when release tags/versions and verification criteria are met.
 
-Quy tắc này giúp repository release không chứa quá nhiều bản thử nghiệm và làm rõ artifact nào được phép dùng trong production.
+This rule keeps the release repository from accumulating experimental builds and clarifies which artifacts are approved for production use.
 
-## 14. Bảo mật và tính toàn vẹn của artifact
+## 14. Artifact Security and Integrity
 
-Artifact có thể chứa mã được chạy trong ứng dụng, do đó nguồn gốc và tính toàn vẹn rất quan trọng.
+Artifacts can contain code that runs in production applications, so provenance and integrity are critical.
 
-### 14.1. Dùng HTTPS và credentials phù hợp
+### 14.1. Use HTTPS and Proper Credentials
 
-Kết nối repository nên dùng HTTPS. Credentials nên được cung cấp qua secret store, credential manager hoặc file cấu hình người dùng có quyền truy cập hạn chế. Không commit token, password hoặc private key vào source repository.
+Repository connections should use HTTPS. Credentials should be supplied via a secret store, credential manager, or user configuration files with restricted permissions. Do not commit tokens, passwords, or private keys to source repositories.
 
-Không dùng chung một tài khoản quản trị cho mọi developer và pipeline. Tách quyền đọc/ghi, giới hạn repository và luân chuyển token theo chính sách tổ chức.
+Do not share a single administrative account across all developers and pipelines. Separate read/write permissions, restrict repository scope, and rotate tokens according to organizational policy.
 
-### 14.2. Checksum và chữ ký
+### 14.2. Checksums and Signatures
 
-Checksum giúp phát hiện file tải về không khớp với giá trị mong đợi. Repository manager và build tool có thể kiểm tra checksum theo metadata hoặc cấu hình tương ứng.
+Checksums help detect downloaded files that do not match expected values. Repository managers and build tools can verify checksums according to metadata or configuration.
 
-Chữ ký số có thể giúp xác minh artifact được ký bởi khóa phát hành tin cậy. Với môi trường yêu cầu chuỗi cung ứng phần mềm chặt chẽ, có thể bổ sung chữ ký, provenance, SBOM và attestation cho artifact.
+Digital signatures help verify that an artifact was signed by a trusted release key. For environments requiring a strict software supply chain, you can add signatures, provenance, SBOMs, and attestations to artifacts.
 
-Checksum không tự chứng minh người phát hành đáng tin cậy; nó chủ yếu xác nhận nội dung khớp với giá trị checksum được cung cấp. Chữ ký chỉ hữu ích khi public key và chính sách xác minh được quản lý đúng.
+Checksums alone do not prove the publisher is trustworthy; they primarily confirm the content matches the provided checksum value. Signatures are only effective when public keys and verification policies are properly managed.
 
-### 14.3. Không ghi đè release version
+### 14.3. Do Not Overwrite Release Versions
 
-Nếu release repository cho phép thay thế file dưới cùng tọa độ/version, hai lần resolve cùng một version có thể nhận binary khác nhau. Hãy cấu hình repository để ngăn redeploy release nếu chính sách hỗ trợ và xử lý bản phát hành sai bằng version mới hoặc quy trình thu hồi rõ ràng.
+If a release repository allows replacing files under the same coordinates/version, two resolutions of the same version may receive different binaries. Configure the repository to prevent release redeployment where policy supports it, and handle bad releases with a new version or a clear revocation process.
 
-### 14.4. Kiểm soát dependency nguồn ngoài
+### 14.4. Controlling External Dependencies
 
-Repository manager có thể proxy và cache kho công khai. Nhóm có thể áp dụng allowlist, kiểm tra license, quét lỗ hổng, kiểm tra checksum hoặc yêu cầu phê duyệt dependency mới. Điều này giúp biết dependency đến từ đâu và giảm phụ thuộc trực tiếp vào nhiều endpoint bên ngoài.
+A repository manager can proxy and cache public repositories. Teams can enforce allowlists, license checks, vulnerability scanning, checksum verification, or require approval for new dependencies. This provides visibility into where dependencies come from and reduces direct reliance on many external endpoints.
 
-## 15. Cache dependency khác repository
+## 15. Dependency Caches vs. Repositories
 
-Một nhầm lẫn thường gặp là coi cache dependency và repository là một thứ.
+A common mistake is treating a dependency cache and a repository as the same thing.
 
-| Thành phần | Vai trò | Phạm vi |
+| Component | Role | Scope |
 |---|---|---|
-| Remote artifact repository | Nguồn lưu và phân phối artifact có tọa độ/version | Dùng chung qua mạng |
-| Maven local repository | Lưu artifact đã tải hoặc cài cục bộ | Một người dùng/máy theo cấu hình |
-| Gradle dependency cache | Cache artifact và metadata đã resolve | Gradle user home của máy hoặc môi trường tương ứng |
-| CI artifact store | Lưu output của job/pipeline để tải hoặc chuyển giữa stage | Một hệ thống CI và chính sách retention |
-| Build cache | Lưu kết quả task có thể tái sử dụng dựa trên input/output | Cục bộ hoặc dùng chung tùy cấu hình |
+| Remote artifact repository | Source storing and distributing artifacts with coordinates/versions | Shared over the network |
+| Maven local repository | Stores downloaded or locally installed artifacts | Per user/machine as configured |
+| Gradle dependency cache | Caches resolved artifacts and metadata | Gradle user home of the machine or environment |
+| CI artifact store | Stores job/pipeline outputs for download or cross-stage transfer | Within a CI system and retention policy |
+| Build cache | Stores reusable task outputs based on inputs/outputs | Local or shared depending on configuration |
 
-Repository lưu sản phẩm theo tọa độ và version để phân phối. Dependency cache giữ bản tải xuống và metadata nhằm tránh truy cập mạng lặp lại. Build cache giữ kết quả của công việc build có thể tái sử dụng. CI artifact store giữ file được tạo bởi một lần chạy pipeline.
+A repository stores outputs by coordinates and versions for distribution. A dependency cache retains downloads and metadata to avoid repeated network access. A build cache retains results of reusable build work. A CI artifact store retains files generated by a pipeline run.
 
-### 15.1. Vì sao không nên phụ thuộc `mavenLocal()` trong CI?
+### 15.1. Why You Should Not Depend on `mavenLocal()` in CI
 
-`mavenLocal()` trỏ đến kho Maven cục bộ trên máy. Nếu dependency chỉ tồn tại ở local repository của developer, CI runner mới có thể không tìm thấy nó. Ngược lại, runner dùng lại workspace/cache có thể vô tình resolve một artifact cũ chưa được publish chính thức.
+`mavenLocal()` points to the local Maven repository on the machine. If a dependency exists only in a developer's local repository, a fresh CI runner will not find it. Conversely, a runner reusing a workspace/cache might accidentally resolve a stale artifact that was never officially published.
 
-Hãy publish artifact nội bộ lên repository dùng chung nếu nhiều máy hoặc pipeline cần tiêu thụ. Dùng `mavenLocal()` chủ yếu để thử nghiệm publication cục bộ và không nên là nguồn bắt buộc trong build phát hành.
+Publish internal artifacts to a shared repository if multiple machines or pipelines need to consume them. Use `mavenLocal()` primarily for testing publications locally, and never make it a mandatory source in release builds.
 
-### 15.2. Cache không thay thế version chính xác
+### 15.2. Caches Do Not Replace Exact Versions
 
-Cache giúp tải nhanh hơn nhưng không làm version động trở nên bất biến. Nếu build dùng `1.+` hoặc snapshot có thể thay đổi, kết quả resolve có thể thay đổi sau khi cache hết hạn hoặc bị làm mới. Build phát hành nên khóa version và dùng dependency verification/lockfile khi phù hợp.
+Caching speeds up downloads, but it does not make dynamic versions immutable. If a build uses `1.+` or mutable snapshots, resolution results may change once the cache expires or is refreshed. Release builds should lock versions and use dependency verification/lockfiles where appropriate.
 
-## 16. Những lỗi thường gặp khi làm việc với repository
+## 16. Common Errors When Working with Repositories
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution Approach |
 |---|---|---|
-| Không resolve được artifact | Sai tọa độ/version, repository URL sai hoặc artifact chưa publish | Kiểm tra tọa độ, URL và nội dung repository |
-| HTTP 401 | Thiếu hoặc sai credentials | Kiểm tra token, server ID/credentials và quyền đọc |
-| HTTP 403 | Có xác thực nhưng không đủ quyền | Yêu cầu quyền phù hợp; không dùng tài khoản quản trị thay thế |
-| HTTP 404 | Artifact không có ở repository hoặc đường dẫn không đúng | Kiểm tra groupId/artifactId/version và repository được truy cập |
-| Máy developer build được, CI thất bại | Dependency chỉ có trong local cache/repository hoặc CI thiếu quyền | Publish lên remote repository và cấu hình credentials CI |
-| JAR tải được nhưng thiếu dependency bắc cầu | POM/metadata sai hoặc thiếu | Kiểm tra POM/Gradle metadata được publish cùng artifact |
-| Consumer nhận phiên bản cũ | Snapshot/dynamic version bị cache hoặc tọa độ không đổi | Kiểm tra metadata, cache policy và version được resolve |
-| Hai build cùng version cho kết quả khác nhau | Release artifact bị ghi đè hoặc dependency động | Không redeploy release; khóa version và xem provenance |
-| Publish thành công nhưng consumer không thấy artifact | Publish sai repository hoặc consumer đọc endpoint khác | Đối chiếu publication URL với repository resolution URL |
-| Không publish được snapshot | Snapshot repository không cho phép ghi hoặc version không có hậu tố snapshot theo chính sách | Kiểm tra version, snapshot repository và quyền ghi |
+| Cannot resolve artifact | Wrong coordinates/version, wrong repository URL, or artifact not published | Check coordinates, URL, and repository contents |
+| HTTP 401 | Missing or invalid credentials | Check token, server ID/credentials, and read permissions |
+| HTTP 403 | Authenticated, but insufficient permissions | Request appropriate permissions; do not substitute an admin account |
+| HTTP 404 | Artifact absent from repository or incorrect path | Check groupId/artifactId/version and accessed repository |
+| Developer machine builds, CI fails | Dependency exists only in local cache/repository or CI lacks permissions | Publish to remote repository and configure CI credentials |
+| JAR downloads, but transitive dependencies are missing | Incorrect or missing POM/metadata | Inspect POM/Gradle metadata published with the artifact |
+| Consumer receives an old version | Cached snapshot/dynamic version or unchanged coordinates | Check metadata, cache policy, and resolved version |
+| Two builds with the same version yield different results | Release artifact overwritten or dynamic dependencies | Do not redeploy releases; lock versions and inspect provenance |
+| Publish succeeds, but consumer cannot see artifact | Published to wrong repository or consumer reads a different endpoint | Compare publication URL with repository resolution URL |
+| Cannot publish snapshot | Snapshot repository denies writes or version lacks snapshot suffix per policy | Check version, snapshot repository, and write permissions |
 
-### 16.1. Chẩn đoán Maven
+### 16.1. Maven Diagnostics
 
-Xem dependency tree:
+Inspect the dependency tree:
 
 ```bash
 ./mvnw dependency:tree
 ```
 
-Xem cấu hình POM hiệu lực:
+Inspect the effective POM configuration:
 
 ```bash
 ./mvnw help:effective-pom
 ```
 
-Chạy Maven với log chi tiết hơn khi cần xác định repository được truy cập:
+Run Maven with more verbose logging when you need to identify which repository is accessed:
 
 ```bash
 ./mvnw -X dependency:resolve
 ```
 
-Log debug có thể chứa đường dẫn, thông tin cấu hình hoặc dữ liệu môi trường. Không chia sẻ log chưa kiểm tra nếu nó có thể chứa secret hoặc thông tin nội bộ.
+Debug logs may contain paths, configuration details, or environment data. Do not share unreviewed logs if they might contain secrets or internal information.
 
-### 16.2. Chẩn đoán Gradle
+### 16.2. Gradle Diagnostics
 
-Xem dependency report:
+Inspect the dependency report:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
 ```
 
-Xem lý do một version được chọn:
+Check why a specific version was selected:
 
 ```bash
 ./gradlew dependencyInsight \
@@ -712,121 +712,120 @@ Xem lý do một version được chọn:
     --configuration runtimeClasspath
 ```
 
-Chạy với log thông tin:
+Run with info logging:
 
 ```bash
 ./gradlew build --info
 ```
 
-Nếu cần làm mới dependency cache để chẩn đoán, Gradle có tùy chọn:
+If you need to refresh the dependency cache for diagnostics, Gradle provides an option:
 
 ```bash
 ./gradlew build --refresh-dependencies
 ```
 
-Không nên dùng `--refresh-dependencies` như một giải pháp mặc định cho mọi lỗi. Trước hết hãy xác định repository, tọa độ và metadata nào đang gặp vấn đề.
+Do not use `--refresh-dependencies` as a default fix for every error. First identify which repository, coordinates, and metadata are causing the issue.
 
-## 17. Quy trình publish artifact có kiểm soát
+## 17. Controlled Artifact Publishing Workflow
 
-Một quy trình publish thư viện nội bộ có thể gồm các bước:
+An internal library publishing workflow may consist of the following steps:
 
-1. **Xác định tọa độ:** group, artifact và version theo quy ước của tổ chức.
-2. **Build:** biên dịch mã nguồn và tạo artifact.
-3. **Kiểm thử:** chạy unit test, integration test và các kiểm tra được yêu cầu.
-4. **Kiểm tra nội dung:** xác nhận JAR/WAR, POM, metadata và dependency đúng.
-5. **Kiểm tra version:** release version chưa được dùng; snapshot được đưa vào đúng kho.
-6. **Xác thực quyền publish:** CI sử dụng token có quyền ghi đúng repository.
-7. **Publish:** chạy `mvn deploy` hoặc task Gradle publication tương ứng.
-8. **Readback:** resolve artifact từ endpoint tiêu thụ hoặc tải lại để xác nhận publication có thể sử dụng.
-9. **Ghi nhận nguồn gốc:** lưu commit, build number, version và thông tin provenance cần thiết.
+1. **Determine coordinates:** group, artifact, and version following organizational conventions.
+2. **Build:** compile source code and produce artifacts.
+3. **Test:** run unit tests, integration tests, and required checks.
+4. **Verify contents:** confirm JAR/WAR, POM, metadata, and dependencies are accurate.
+5. **Verify version:** ensure the release version has not been used; ensure snapshots go to the proper repository.
+6. **Verify publish permissions:** CI uses a token with write permissions for the right repository.
+7. **Publish:** run `mvn deploy` or the corresponding Gradle publication task.
+8. **Readback:** resolve the artifact from the consumer endpoint or re-download it to confirm the publication is usable.
+9. **Record provenance:** save the commit, build number, version, and necessary provenance information.
 
-Việc build thành công không tự chứng minh artifact đã publish đúng. Cần xác nhận tọa độ, repository đích và metadata mà consumer sẽ sử dụng.
+A successful build alone does not prove the artifact was published properly. Confirm the coordinates, target repository, and metadata that consumers will use.
 
-## 18. Chọn nơi chia sẻ artifact theo nhu cầu
+## 18. Choosing Where to Share Artifacts Based on Need
 
-| Nhu cầu | Nơi lưu phù hợp | Lý do |
+| Need | Appropriate Storage | Reason |
 |---|---|---|
-| Một developer thử dùng JAR vừa build | Maven local repository hoặc thư mục build cục bộ | Nhanh và chỉ phục vụ thử nghiệm trên máy |
-| Module trong cùng một Maven/Gradle multi-project build | Reactor hoặc project dependency | Build tool quản lý dependency nội bộ trong cùng build |
-| Nhiều project trong tổ chức dùng chung thư viện | Hosted Maven repository hoặc package registry | Có tọa độ, version, metadata và quyền truy cập |
-| Chia sẻ output giữa các stage của một pipeline | CI artifact store | Gắn với lần chạy và dễ chuyển file giữa job |
-| Phân phối thư viện open source | Public package repository | Người dùng bên ngoài có thể resolve theo tọa độ |
-| Lưu container image | Container registry | Image có định danh và manifest riêng, phù hợp quy trình container |
-| Lưu báo cáo hoặc log của một build | CI artifact store hoặc hệ thống báo cáo | Có thể quản lý retention theo pipeline |
+| A single developer testing a newly built JAR | Maven local repository or local build directory | Fast and intended only for local machine testing |
+| Modules within the same Maven/Gradle multi-project build | Reactor or project dependency | The build tool manages internal dependencies within the same build |
+| Multiple projects in an organization sharing a library | Hosted Maven repository or package registry | Provides coordinates, versions, metadata, and access control |
+| Sharing outputs between stages of a single pipeline | CI artifact store | Tied to the run and easy to pass files between jobs |
+| Distributing an open-source library | Public package repository | External users can resolve by coordinates |
+| Storing container images | Container registry | Images have distinct identifiers and manifests suited for container workflows |
+| Storing reports or logs from a build | CI artifact store or reporting system | Allows retention management per pipeline |
 
-Không nên đưa mọi output vào cùng một nơi. Hãy chọn hệ thống dựa trên cách người nhận cần tìm, xác minh và sử dụng artifact.
+Do not dump every output into the same place. Choose the system based on how recipients need to locate, verify, and consume the artifact.
 
-## 19. Checklist cho project tiêu thụ và project publish
+## 19. Checklists for Consuming and Publishing Projects
 
-### Project tiêu thụ dependency
+### Dependency-Consuming Project
 
-- Repository URL có đúng endpoint đọc không?
-- Dependency tọa độ và version có chính xác không?
-- Repository có yêu cầu credentials không?
-- Credentials có được cấp qua cơ chế an toàn không?
-- POM hoặc Gradle metadata có mô tả dependency bắc cầu đúng không?
-- Build có dùng version động hoặc snapshot cần chính sách cache riêng không?
-- CI có thể resolve dependency trong môi trường sạch không?
+- Does the repository URL point to the right read endpoint?
+- Are the dependency coordinates and version accurate?
+- Does the repository require credentials?
+- Are credentials provided through a secure mechanism?
+- Do the POM or Gradle metadata describe transitive dependencies accurately?
+- Does the build use dynamic versions or snapshots that require a dedicated cache policy?
+- Can CI resolve dependencies in a clean environment?
 
-### Project publish artifact
+### Artifact-Publishing Project
 
-- Group, artifact và version có theo quy ước không?
-- Artifact binary có được tạo từ source/commit dự kiến không?
-- POM và metadata có đúng dependency và variant không?
-- Release version có bất biến và chưa bị publish trước đó không?
-- Snapshot có được gửi đến snapshot repository không?
-- Credentials có quyền tối thiểu và không nằm trong source control không?
-- Pipeline có lưu thông tin build/provenance cần thiết không?
-- Consumer có thể resolve artifact sau khi publish không?
+- Do the group, artifact, and version follow conventions?
+- Was the binary artifact built from the intended source/commit?
+- Do the POM and metadata list the right dependencies and variants?
+- Is the release version immutable and unpublished previously?
+- Are snapshots sent to the snapshot repository?
+- Do credentials follow least privilege and stay out of source control?
+- Does the pipeline store necessary build/provenance information?
 
-## 20. Bài tập thực hành
+## 20. Hands-on Exercises
 
-### Bài 1 — Phân biệt local và remote repository
+### Exercise 1 — Distinguish Local and Remote Repositories
 
-Tạo một thư viện Java nhỏ. Chạy Maven `install` hoặc publish vào `mavenLocal()` bằng Gradle. Xác định file JAR và POM được lưu ở đâu. Sau đó tạo một project khác dùng dependency đó từ local repository.
+Create a small Java library. Run Maven `install` or publish to `mavenLocal()` with Gradle. Locate where the JAR and POM files are stored. Then create another project that consumes that dependency from the local repository.
 
-Ghi lại vì sao project thứ hai có thể chạy trên máy của bạn nhưng chưa chắc chạy được trên một CI runner mới.
+Document why the second project can run on your machine but might fail on a fresh CI runner.
 
-### Bài 2 — Publish vào repository thử nghiệm
+### Exercise 2 — Publish to a Test Repository
 
-Nếu có repository manager thử nghiệm, cấu hình một hosted repository riêng cho snapshot và một repository cho release. Publish một version snapshot, sau đó tạo một project consumer resolve snapshot đó.
+If a test repository manager is available, configure separate hosted repositories for snapshots and releases. Publish a snapshot version, then create a consumer project that resolves that snapshot.
 
-Không dùng repository production hoặc token có quyền ghi rộng cho bài tập.
+Do not use production repositories or broadly scoped write tokens for exercises.
 
-### Bài 3 — Maven `deploy`
+### Exercise 3 — Maven `deploy`
 
-Tạo `distributionManagement` trong POM, đặt server credentials trong `settings.xml` và chạy `mvn deploy` với một version phù hợp chính sách repository. Xác nhận artifact, POM và metadata xuất hiện tại repository đích.
+Add `distributionManagement` to a POM, place server credentials in `settings.xml`, and run `mvn deploy` with a version compliant with repository policy. Verify that the artifact, POM, and metadata appear in the target repository.
 
-### Bài 4 — Gradle `maven-publish`
+### Exercise 4 — Gradle `maven-publish`
 
-Áp dụng plugin `maven-publish`, tạo publication từ Java component, cấu hình repository và publish một version thử nghiệm. Kiểm tra JAR, POM, sources JAR và Gradle Module Metadata nếu được tạo.
+Apply the `maven-publish` plugin, create a publication from the Java component, configure a repository, and publish a test version. Inspect the JAR, POM, sources JAR, and Gradle Module Metadata if generated.
 
-### Bài 5 — Kiểm tra dependency được consumer resolve
+### Exercise 5 — Verify Consumer Dependency Resolution
 
-Tạo project Maven hoặc Gradle khác khai báo dependency theo tọa độ đã publish. Xem dependency tree hoặc dependency report và xác nhận đúng version, dependency bắc cầu và repository được sử dụng.
+Create another Maven or Gradle project declaring a dependency using the published coordinates. View the dependency tree or dependency report and confirm the correct version, transitive dependencies, and repository are used.
 
-### Bài 6 — Mô phỏng lỗi repository
+### Exercise 6 — Simulate Repository Errors
 
-Thử các tình huống trong repository thử nghiệm: sai version, sai URL, thiếu quyền đọc hoặc dùng version snapshot với repository chỉ cho release. Ghi lại mã HTTP/log và phân loại nguyên nhân.
+Test scenarios against a test repository: wrong version, wrong URL, missing read permission, or using a snapshot version with a release-only repository. Record the HTTP codes/logs and classify the root causes.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-1. Artifact là gì? Vì sao artifact Java thường cần metadata đi kèm?
-2. `groupId`, `artifactId`, `version` và `classifier` dùng để nhận diện điều gì?
-3. Local Maven repository khác remote repository ở phạm vi và mục đích như thế nào?
-4. Repository manager có thể cung cấp hosted, proxy và group repository ra sao?
-5. Dependency resolution khác artifact publication ở điểm nào?
-6. Maven `<repositories>` và `<distributionManagement>` có vai trò gì?
-7. `mvn install` khác `mvn deploy` như thế nào?
-8. Gradle `repositories` và `publishing.repositories` phục vụ hai việc gì?
-9. `maven-publish` dùng publication và component để tạo những thông tin nào?
-10. Vì sao không nên ghi credentials trực tiếp vào POM hoặc build script?
-11. Release version khác snapshot version như thế nào?
-12. Vì sao không nên ghi đè một release version đã publish?
-13. POM và Gradle Module Metadata giúp consumer giải quyết dependency ra sao?
-14. CI artifact store khác package repository ở mục đích sử dụng nào?
-15. Vì sao `mavenLocal()` không nên là nguồn dependency bắt buộc trong CI?
-16. Khi build developer thành công nhưng CI không resolve được artifact, cần kiểm tra những gì?
-17. Vì sao cần xác nhận artifact có thể được consumer resolve sau khi publish?
+1. What is an artifact? Why do Java artifacts usually require accompanying metadata?
+2. What do `groupId`, `artifactId`, `version`, and `classifier` identify?
+3. How does a local Maven repository differ from a remote repository in scope and purpose?
+4. How can a repository manager provide hosted, proxy, and group repositories?
+5. How does dependency resolution differ from artifact publication?
+6. What are the roles of Maven `<repositories>` and `<distributionManagement>`?
+7. How does `mvn install` differ from `mvn deploy`?
+8. What two purposes do Gradle `repositories` and `publishing.repositories` serve?
+9. What information does `maven-publish` generate from a publication and component?
+10. Why should credentials not be placed directly inside a POM or build script?
+11. How does a release version differ from a snapshot version?
+12. Why should an already published release version not be overwritten?
+13. How do POM and Gradle Module Metadata help consumers resolve dependencies?
+14. How does a CI artifact store differ from a package repository in intended use?
+15. Why should `mavenLocal()` not be a mandatory dependency source in CI?
+16. When a developer build succeeds locally but CI fails to resolve an artifact, what should you check?
+17. Why is it important to verify that an artifact can be resolved by consumers after publishing?
 
-Khi hiểu vai trò của kho artifact, bạn có thể theo dõi trọn vòng đời của sản phẩm build: được tạo ra từ source, nhận tọa độ và version, publish cùng metadata, rồi được dự án khác resolve và sử dụng. Kho artifact vì vậy là một phần của hợp đồng chia sẻ giữa các nhóm và pipeline, giúp sản phẩm build có thể được truy xuất, kiểm soát và tái sử dụng một cách nhất quán.
+Once you understand the role of an artifact repository, you can trace the complete lifecycle of a build output: created from source, assigned coordinates and a version, published with metadata, and then resolved and consumed by other projects. An artifact repository is therefore part of the shared contract between teams and pipelines, enabling build outputs to be traced, governed, and reused consistently.

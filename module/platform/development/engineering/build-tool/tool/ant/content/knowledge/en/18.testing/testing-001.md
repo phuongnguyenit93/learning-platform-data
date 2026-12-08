@@ -1,17 +1,17 @@
-# Thiết kế target compile-test và test với đầu ra riêng
+# Designing compile-test and test targets with separate outputs
 
-Trong một dự án Java, mã nguồn ứng dụng và mã nguồn kiểm thử phục vụ hai mục đích khác nhau. Mã ứng dụng được đóng gói để chạy hoặc phân phối; mã kiểm thử được biên dịch để xác minh hành vi của ứng dụng. Nếu đưa tất cả file `.class` vào cùng một thư mục, build sẽ khó phân biệt sản phẩm chính với mã test, classpath dễ bị cấu hình nhầm và việc đóng gói có thể vô tình chứa cả test.
+In a Java project, application source code and test source code serve two different purposes. Application code is packaged for running or distribution; test code is compiled to verify application behavior. If all `.class` files are placed into the same directory, the build has difficulty distinguishing the main artifact from test code, the classpath can easily be misconfigured, and packaging might accidentally include tests.
 
-Apache Ant cho phép thiết kế quy trình thành các target riêng: `compile` biên dịch mã ứng dụng, `compile-test` biên dịch mã kiểm thử vào thư mục khác, và `test` chạy các test đã biên dịch. Cấu trúc này giúp mỗi bước có đầu vào, đầu ra và dependency rõ ràng; đồng thời cho phép chạy riêng từng giai đoạn khi phát triển hoặc khi điều tra lỗi.
+Apache Ant lets you design the workflow as separate targets: `compile` compiles application code, `compile-test` compiles test code into a different directory, and `test` runs the compiled tests. This structure gives each step clear inputs, outputs, and dependencies, while allowing individual stages to be run separately during development or when investigating failures.
 
-## 1. Vì sao cần tách đầu ra của mã ứng dụng và mã kiểm thử?
+## 1. Why separate application code and test code outputs?
 
-Một dự án Java thường có hai nhóm mã nguồn:
+A Java project typically has two source groups:
 
-- **Main source:** mã triển khai chức năng của ứng dụng.
-- **Test source:** mã kiểm thử, fixture và lớp hỗ trợ chỉ phục vụ quá trình xác minh.
+- **Main source:** code that implements the application's functionality.
+- **Test source:** test code, fixtures, and helper classes that serve only the verification process.
 
-Ví dụ cấu trúc thư mục phổ biến:
+Example of a common directory structure:
 
 ```text
 hello-ant/
@@ -35,63 +35,63 @@ hello-ant/
     └── test-results/
 ```
 
-Ta quy ước ba thư mục đầu ra:
+We establish a convention of three output directories:
 
-| Thư mục | Nội dung | Được dùng ở bước nào? |
+| Directory | Contents | Used in which step? |
 |---|---|---|
-| `build/classes` | Class đã biên dịch từ `src/main/java` | Chạy ứng dụng, biên dịch test, đóng gói sản phẩm |
-| `build/test-classes` | Class đã biên dịch từ `src/test/java` | Chạy kiểm thử |
-| `build/test-results` | Báo cáo kết quả test, chẳng hạn XML hoặc văn bản | Xem kết quả, lưu artifact CI |
+| `build/classes` | Compiled classes from `src/main/java` | Running the application, compiling tests, packaging the product |
+| `build/test-classes` | Compiled classes from `src/test/java` | Running tests |
+| `build/test-results` | Test result reports, such as XML or plain text | Viewing results, archiving CI artifacts |
 
-Tách thư mục có những lợi ích sau:
+Separating directories provides the following benefits:
 
-- File test không bị lẫn với class ứng dụng.
-- JAR phát hành có thể lấy riêng nội dung từ `build/classes`.
-- Test classpath có thể bổ sung JUnit và các thư viện test mà runtime ứng dụng không cần.
-- Có thể xóa hoặc tạo lại kết quả kiểm thử mà không phải thay đổi cấu trúc mã nguồn.
-- Các target thể hiện rõ thứ tự công việc và dễ được gọi riêng trong CI.
+- Test files are not mixed with application classes.
+- The release JAR can pull contents solely from `build/classes`.
+- The test classpath can add JUnit and test libraries that the application runtime does not need.
+- Test results can be deleted or regenerated without changing the source code structure.
+- Targets clearly express the order of work and are easy to invoke individually in CI.
 
-## 2. Phân biệt compile, compile-test và test
+## 2. Distinguishing compile, compile-test, and test
 
-Ba target có nhiệm vụ khác nhau:
+The three targets have different responsibilities:
 
-| Target | Công việc | Đầu ra chính |
+| Target | Work | Main output |
 |---|---|---|
-| `compile` | Biên dịch mã ứng dụng | `build/classes` |
-| `compile-test` | Biên dịch mã test sau khi mã ứng dụng đã sẵn sàng | `build/test-classes` |
-| `test` | Chạy các test đã biên dịch | Báo cáo trong `build/test-results` và trạng thái build |
+| `compile` | Compile application code | `build/classes` |
+| `compile-test` | Compile test code after application code is ready | `build/test-classes` |
+| `test` | Run compiled tests | Reports in `build/test-results` and build status |
 
-Luồng phụ thuộc thường là:
+The dependency flow is typically:
 
 ```mermaid
 flowchart TD
-    A["prepare: tạo thư mục output"] --> B["compile: biên dịch main source"]
-    B --> C["compile-test: biên dịch test source"]
-    C --> D["test: chạy test"]
-    D --> E["build/test-results: báo cáo"]
+    A["prepare: create output directories"] --> B["compile: compile main source"]
+    B --> C["compile-test: compile test source"]
+    C --> D["test: run tests"]
+    D --> E["build/test-results: reports"]
 ```
 
-Trong Ant, quan hệ này được thể hiện bằng `depends`:
+In Ant, this relationship is expressed using `depends`:
 
 ```xml
 <target name="compile" depends="prepare">
-    <!-- Biên dịch mã ứng dụng. -->
+    <!-- Compile application code. -->
 </target>
 
 <target name="compile-test" depends="compile">
-    <!-- Biên dịch mã kiểm thử. -->
+    <!-- Compile test code. -->
 </target>
 
 <target name="test" depends="compile-test">
-    <!-- Chạy các test đã biên dịch. -->
+    <!-- Run compiled tests. -->
 </target>
 ```
 
-Khi gọi `ant test`, Ant chạy các target phụ thuộc trước theo thứ tự cần thiết. Người dùng không phải tự gọi từng target bằng tay. Nếu chỉ muốn kiểm tra lỗi biên dịch của test, có thể gọi `ant compile-test`; nếu muốn chạy test, gọi `ant test`.
+When invoking `ant test`, Ant runs the dependent targets first in the required order. The user does not have to invoke each target manually. If you only want to check for compilation errors in tests, you can run `ant compile-test`; if you want to run tests, run `ant test`.
 
-## 3. Chuẩn bị property và các thư mục đầu ra
+## 3. Preparing properties and output directories
 
-Đầu tiên, khai báo các đường dẫn dùng chung ở đầu `build.xml`:
+First, declare shared paths at the top of `build.xml`:
 
 ```xml
 <property name="src.main.dir" location="src/main/java"/>
@@ -106,9 +106,9 @@ Khi gọi `ant test`, Ant chạy các target phụ thuộc trước theo thứ t
 <property name="lib.test.dir" location="lib/test"/>
 ```
 
-Các property giúp đường dẫn được quản lý tập trung. Nếu thư mục `build` thay đổi, các thư mục đầu ra dẫn xuất sẽ thay đổi theo.
+Properties allow paths to be managed centrally. If the `build` directory changes, the derived output directories will change accordingly.
 
-Target `prepare` tạo các thư mục cần thiết:
+The `prepare` target creates the necessary directories:
 
 ```xml
 <target name="prepare">
@@ -118,9 +118,9 @@ Target `prepare` tạo các thư mục cần thiết:
 </target>
 ```
 
-Task `mkdir` có thể tạo cả những thư mục cha chưa tồn tại. Vì vậy, không cần tạo `build` riêng trước khi tạo các thư mục con.
+The `mkdir` task can also create parent directories that do not yet exist. Therefore, there is no need to create `build` separately before creating its subdirectories.
 
-Target `clean` xóa toàn bộ kết quả của lượt build trước:
+The `clean` target deletes all results from the previous build:
 
 ```xml
 <target name="clean">
@@ -128,28 +128,28 @@ Target `clean` xóa toàn bộ kết quả của lượt build trước:
 </target>
 ```
 
-Sau khi chạy `ant clean`, cả class ứng dụng, class test và báo cáo cũ đều bị xóa. Khi gọi target `prepare` tiếp theo, Ant tạo lại các thư mục rỗng.
+After running `ant clean`, application classes, test classes, and old reports are all deleted. When the `prepare` target is invoked next, Ant recreates the empty directories.
 
-## 4. Khai báo classpath riêng cho main và test
+## 4. Declaring separate classpaths for main and test
 
-Mã ứng dụng và mã kiểm thử thường không cần cùng một tập thư viện. Mã ứng dụng cần dependency runtime/compile của ứng dụng; mã test cần thêm thư viện kiểm thử.
+Application code and test code usually do not need the same set of libraries. Application code needs the application's runtime/compile dependencies; test code additionally needs testing libraries.
 
-Ta có thể khai báo các Path sau:
+You can declare the following Paths:
 
 ```xml
-<!-- Dependency cần để biên dịch mã ứng dụng. -->
+<!-- Dependencies needed to compile application code. -->
 <path id="main.compile.classpath">
     <fileset dir="${lib.main.dir}" includes="*.jar"/>
 </path>
 
-<!-- Dependency cần để biên dịch test: class ứng dụng và thư viện main. -->
+<!-- Dependencies needed to compile tests: application classes and main libraries. -->
 <path id="test.compile.classpath">
     <pathelement location="${classes.dir}"/>
     <fileset dir="${lib.main.dir}" includes="*.jar"/>
     <fileset dir="${lib.test.dir}" includes="*.jar"/>
 </path>
 
-<!-- Runtime test: test classes, main classes và toàn bộ dependency cần chạy test. -->
+<!-- Test runtime: test classes, main classes, and all dependencies needed to run tests. -->
 <path id="test.runtime.classpath">
     <pathelement location="${test.classes.dir}"/>
     <pathelement location="${classes.dir}"/>
@@ -158,17 +158,17 @@ Ta có thể khai báo các Path sau:
 </path>
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `main.compile.classpath` được dùng khi biên dịch mã chính.
-- `test.compile.classpath` cho phép compiler tìm class ứng dụng và các API của JUnit khi biên dịch test.
-- `test.runtime.classpath` cho phép runner tìm class test, class ứng dụng và các thư viện cần thiết khi thực thi test.
+- `main.compile.classpath` is used when compiling main code.
+- `test.compile.classpath` allows the compiler to find application classes and JUnit APIs when compiling tests.
+- `test.runtime.classpath` allows the runner to find test classes, application classes, and required libraries when executing tests.
 
-Nếu dự án có nhiều dependency, nên quản lý chúng bằng Path có `id` để tránh lặp lại cấu hình. Hãy chỉ đưa thư viện test vào classpath test; không nên đưa JUnit vào classpath runtime của ứng dụng nếu ứng dụng không cần thư viện đó.
+If the project has many dependencies, manage them with Paths that have an `id` to avoid duplicating configuration. Only put test libraries on the test classpath; do not put JUnit on the application's runtime classpath if the application does not need that library.
 
-## 5. Target compile: biên dịch mã ứng dụng
+## 5. The compile target: compiling application code
 
-Target `compile` nhận source từ `src/main/java` và ghi class vào `build/classes`:
+The `compile` target takes sources from `src/main/java` and writes classes into `build/classes`:
 
 ```xml
 <target name="compile" depends="prepare">
@@ -181,37 +181,37 @@ Target `compile` nhận source từ `src/main/java` và ghi class vào `build/cl
 </target>
 ```
 
-Các thuộc tính quan trọng:
+Important attributes:
 
-- `srcdir`: thư mục chứa mã nguồn cần biên dịch.
-- `destdir`: thư mục nhận file `.class`.
-- `encoding`: encoding của file nguồn; ví dụ dùng UTF-8.
-- `includeantruntime="false"`: không tự đưa thư viện runtime của Ant vào classpath biên dịch ứng dụng.
-- Nested `<classpath>`: các dependency mà compiler cần để tìm class được tham chiếu.
+- `srcdir`: directory containing the source code to compile.
+- `destdir`: directory that receives `.class` files.
+- `encoding`: encoding of source files; for example, using UTF-8.
+- `includeantruntime="false"`: do not automatically add Ant's runtime libraries to the application compilation classpath.
+- Nested `<classpath>`: dependencies the compiler needs to locate referenced classes.
 
-Khi chạy `ant compile`, target `prepare` chạy trước để tạo output directory, sau đó `javac` biên dịch các file Java trong source tree. File `.class` được ghi vào `build/classes`, giữ cấu trúc package bên dưới thư mục này.
+When running `ant compile`, the `prepare` target runs first to create the output directories, then `javac` compiles the Java files in the source tree. `.class` files are written into `build/classes`, preserving the package structure underneath this directory.
 
-Ví dụ, source:
+For example, the source:
 
 ```text
 src/main/java/com/acme/Calculator.java
 ```
 
-sẽ tạo:
+will produce:
 
 ```text
 build/classes/com/acme/Calculator.class
 ```
 
-## 6. Target compile-test: biên dịch test vào thư mục riêng
+## 6. The compile-test target: compiling tests into a separate directory
 
-Test source thường tham chiếu đến class ứng dụng và các API của framework test. Vì vậy, classpath biên dịch test phải có:
+Test source typically references application classes and test framework APIs. Therefore, the test compile classpath must include:
 
-1. `build/classes` để tìm class của ứng dụng.
-2. Các thư viện main cần thiết để phân giải dependency của ứng dụng.
-3. JUnit hoặc framework kiểm thử và các thư viện phụ trợ mà test sử dụng.
+1. `build/classes` to find application classes.
+2. Main libraries required to resolve application dependencies.
+3. JUnit or the testing framework and auxiliary libraries used by tests.
 
-Target `compile-test`:
+The `compile-test` target:
 
 ```xml
 <target name="compile-test" depends="compile">
@@ -224,9 +224,9 @@ Target `compile-test`:
 </target>
 ```
 
-Điểm quan trọng là `destdir` trỏ đến `${test.classes.dir}`, tức `build/test-classes`, không phải `build/classes`. Target phụ thuộc vào `compile`, nên mã ứng dụng được biên dịch trước khi compiler xử lý test.
+The key point is that `destdir` points to `${test.classes.dir}`, i.e., `build/test-classes`, not `build/classes`. The target depends on `compile`, so application code is compiled before the compiler processes tests.
 
-Ví dụ test source:
+Example test source:
 
 ```java
 package com.acme;
@@ -245,19 +245,19 @@ public class CalculatorTest {
 }
 ```
 
-Sau khi `ant compile-test`, file test được tạo tại:
+After `ant compile-test`, the test file is generated at:
 
 ```text
 build/test-classes/com/acme/CalculatorTest.class
 ```
 
-Trong khi đó, `Calculator.class` vẫn nằm ở `build/classes/com/acme/Calculator.class`. Hai nhóm class được tách biệt nhưng test classpath có thể nhìn thấy cả hai.
+Meanwhile, `Calculator.class` remains in `build/classes/com/acme/Calculator.class`. Both sets of classes are separated, yet the test classpath can see both.
 
-### 6.1. Vì sao compile-test phải chạy sau compile?
+### 6.1. Why must compile-test run after compile?
 
-Test thường import và khởi tạo các lớp của ứng dụng. Nếu chưa có class ứng dụng, compiler có thể báo `cannot find symbol` hoặc `package ... does not exist`.
+Tests typically import and instantiate application classes. Without application classes present, the compiler may report `cannot find symbol` or `package ... does not exist`.
 
-Quan hệ:
+The relationship:
 
 ```xml
 <target name="compile-test" depends="compile">
@@ -265,13 +265,13 @@ Quan hệ:
 </target>
 ```
 
-đảm bảo target compile chạy trước. Không cần lặp lại task `javac` của main trong target test; chỉ cần khai báo dependency giữa các target.
+ensures the compile target runs first. There is no need to repeat the main `javac` task inside the test target; simply declare the dependency between targets.
 
-## 7. Target test: chạy các test đã biên dịch
+## 7. The test target: running compiled tests
 
-Sau khi test source được biên dịch, target `test` sử dụng runner để thực thi các lớp kiểm thử. Với Ant, một lựa chọn truyền thống là task `<junit>`.
+After test sources are compiled, the `test` target uses a runner to execute the test classes. In Ant, a traditional choice is the `<junit>` task.
 
-Task này là optional task. Môi trường Ant cần có thành phần `ant-junit` tương ứng và thư viện JUnit tương thích; các JAR cần thiết cho test cũng phải có trong runtime classpath. Ví dụ dưới đây minh họa cách dùng classic Ant JUnit task với các test theo JUnit 4.
+This task is an optional task. The Ant environment needs the corresponding `ant-junit` component and a compatible JUnit library; the JARs required for testing must also be on the runtime classpath. The example below illustrates using the classic Ant JUnit task with JUnit 4-style tests.
 
 ```xml
 <target name="test" depends="compile-test">
@@ -295,24 +295,24 @@ Task này là optional task. Môi trường Ant cần có thành phần `ant-jun
 </target>
 ```
 
-Giải thích:
+Explanation:
 
-- `fork="true"`: chạy test trong JVM con, tách biệt với JVM đang chạy Ant.
-- `printsummary="yes"`: in phần tổng kết test ra log.
-- `haltonfailure="true"`: làm target/build thất bại khi có assertion/test failure.
-- `haltonerror="true"`: làm target/build thất bại khi test phát sinh error theo cách runner phân loại.
-- `<classpath>`: cung cấp class test, class ứng dụng và các thư viện cần thiết cho test runner.
-- `<formatter type="plain"/>`: tạo kết quả dạng văn bản dễ đọc.
-- `<formatter type="xml"/>`: tạo báo cáo XML để công cụ CI có thể đọc.
-- `<batchtest>`: chạy nhiều test class được chọn từ FileSet.
-- `todir`: thư mục lưu báo cáo test.
-- `includes`: chỉ chọn những class có tên khớp `**/*Test.class`.
+- `fork="true"`: runs tests in a child JVM, isolated from the JVM running Ant.
+- `printsummary="yes"`: prints the test summary to the log.
+- `haltonfailure="true"`: fails the target/build when an assertion/test failure occurs.
+- `haltonerror="true"`: fails the target/build when a test raises an error as classified by the runner.
+- `<classpath>`: provides test classes, application classes, and required libraries to the test runner.
+- `<formatter type="plain"/>`: generates human-readable plain text results.
+- `<formatter type="xml"/>`: generates XML reports that CI tools can parse.
+- `<batchtest>`: runs multiple test classes selected from a FileSet.
+- `todir`: directory to store test reports.
+- `includes`: selects only classes whose names match `**/*Test.class`.
 
-Khi gọi `ant test`, Ant thực hiện `compile`, `compile-test`, sau đó chạy test. Nếu test thất bại và `haltonfailure` được bật, lượt build kết thúc với trạng thái thất bại, giúp CI không đánh dấu nhầm job thành công.
+When invoking `ant test`, Ant executes `compile`, `compile-test`, and then runs tests. If a test fails and `haltonfailure` is enabled, the build ends with a failure status, preventing CI from mistakenly marking the job as successful.
 
-### 7.1. Chạy một test class cụ thể
+### 7.1. Running a specific test class
 
-Khi điều tra lỗi, đôi khi chỉ muốn chạy một test class thay vì toàn bộ bộ test. Có thể tạo target riêng:
+When investigating a failure, sometimes you only want to run one test class instead of the entire test suite. You can create a dedicated target:
 
 ```xml
 <target name="test-one" depends="compile-test">
@@ -325,17 +325,17 @@ Khi điều tra lỗi, đôi khi chỉ muốn chạy một test class thay vì t
 </target>
 ```
 
-Chạy:
+Run:
 
 ```bash
 ant test-one
 ```
 
-Tên test phải là tên lớp đầy đủ gồm package. Target này hữu ích khi muốn lặp lại một test đang lỗi mà không phải chạy toàn bộ suite.
+The test name must be the fully qualified class name including its package. This target is useful when you want to rerun a failing test without running the whole suite.
 
-### 7.2. Chạy test theo pattern
+### 7.2. Running tests by pattern
 
-Nếu tên test tuân theo quy ước, FileSet có thể chọn nhiều test class:
+If test names follow a convention, a FileSet can select multiple test classes:
 
 ```xml
 <batchtest todir="${test.results.dir}">
@@ -346,11 +346,11 @@ Nếu tên test tuân theo quy ước, FileSet có thể chọn nhiều test cla
 </batchtest>
 ```
 
-FileSet làm việc trên thư mục class đã biên dịch, không phải thư mục source. Do đó, `dir` phải là `build/test-classes`. Nếu trỏ nhầm đến `src/test/java`, pattern `.class` sẽ không tìm thấy các test class đã biên dịch.
+The FileSet operates on the compiled classes directory, not the source directory. Therefore, `dir` must be `build/test-classes`. If mistakenly pointed to `src/test/java`, the `.class` pattern will not find the compiled test classes.
 
-## 8. Buildfile hoàn chỉnh: compile, compile-test và test
+## 8. Complete buildfile: compile, compile-test, and test
 
-Ví dụ dưới đây kết hợp các property, Path và target đã trình bày. Cấu trúc dự án giả định có thư viện ứng dụng trong `lib/main`, JUnit và các thư viện test trong `lib/test`.
+The example below combines the properties, Paths, and targets presented above. The project structure assumes application libraries are in `lib/main`, and JUnit and test libraries are in `lib/test`.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -438,38 +438,38 @@ Ví dụ dưới đây kết hợp các property, Path và target đã trình b�
 </project>
 ```
 
-Với buildfile này, target mặc định là `test`. Các lệnh thường dùng:
+With this buildfile, the default target is `test`. Common commands:
 
 ```bash
-# Xóa mọi output và báo cáo cũ
+# Delete all old outputs and reports
 ant clean
 
-# Chỉ biên dịch mã ứng dụng
+# Compile only application code
 ant compile
 
-# Biên dịch main và test, chưa chạy test
+# Compile main and tests without running tests
 ant compile-test
 
-# Biên dịch và chạy toàn bộ test được chọn
+# Compile and run all selected tests
 ant test
 
-# Làm sạch rồi chạy lại toàn bộ quy trình
+# Clean and rerun the entire workflow
 ant clean test
 ```
 
-## 9. Vì sao đầu ra riêng giúp tránh lỗi?
+## 9. Why separate outputs help prevent errors
 
-Nếu main và test cùng ghi vào `build/classes`, các vấn đề sau có thể xuất hiện:
+If main and tests both write into `build/classes`, the following problems can appear:
 
-- Test class có thể bị đưa nhầm vào JAR phát hành nếu task `jar` đóng gói toàn bộ thư mục.
-- Thư viện JUnit có thể bị thêm vào classpath ứng dụng ngoài ý muốn.
-- Một file test cũ còn sót lại có thể được runner phát hiện dù source test đã bị xóa.
-- Khó xác định class đến từ mã ứng dụng hay mã test khi điều tra lỗi.
-- Việc dọn output hoặc đóng gói riêng từng loại sản phẩm trở nên phức tạp.
+- Test classes can accidentally be included in the release JAR if the `jar` task packages the entire directory.
+- JUnit libraries might inadvertently be added to the application classpath.
+- A leftover old test file could be discovered by the runner even though the test source was deleted.
+- It becomes difficult to tell whether a class comes from application code or test code when investigating errors.
+- Cleaning outputs or packaging each type of artifact separately becomes complicated.
 
-Khi tách `build/classes` và `build/test-classes`, các target có thể dùng classpath chính xác theo mục đích. Target đóng gói chỉ cần lấy nội dung từ `build/classes`, còn target test dùng cả hai thư mục.
+When separating `build/classes` and `build/test-classes`, targets can use the exact classpath suited to their purpose. The packaging target only needs to pull contents from `build/classes`, while the test target uses both directories.
 
-Ví dụ target tạo JAR chỉ chứa mã ứng dụng:
+Example target that builds a JAR containing only application code:
 
 ```xml
 <target name="jar" depends="compile">
@@ -478,11 +478,11 @@ Ví dụ target tạo JAR chỉ chứa mã ứng dụng:
 </target>
 ```
 
-Task `jar` không đọc `build/test-classes`, vì vậy test code không bị đưa vào artifact ứng dụng.
+The `jar` task does not read `build/test-classes`, so test code is not included in the application artifact.
 
-## 10. Tổ chức báo cáo test riêng
+## 10. Organizing test reports separately
 
-Kết quả test cũng nên được tách khỏi class output. Ví dụ:
+Test results should also be kept separate from class outputs. For example:
 
 ```text
 build/
@@ -493,117 +493,117 @@ build/
     └── TEST-com.acme.UserServiceTest.xml
 ```
 
-Báo cáo XML có thể được CI đọc để hiển thị số test thành công, thất bại, lỗi và thời gian chạy. Báo cáo plain hữu ích khi đọc trực tiếp log hoặc khi task được cấu hình tạo file văn bản.
+XML reports can be read by CI to display passed, failed, errored test counts and execution time. Plain reports are useful when reading logs directly or when the task is configured to generate text files.
 
-Nên lưu báo cáo test làm artifact của CI ngay cả khi test thất bại, vì chúng giúp người phát triển xem test nào đã chạy và nguyên nhân thất bại. Việc lưu artifact là trách nhiệm của pipeline; target Ant chỉ tạo file báo cáo trong thư mục đã cấu hình.
+Test reports should be archived as CI artifacts even when tests fail, because they help developers see which tests ran and why they failed. Archiving artifacts is the pipeline's responsibility; the Ant target only generates report files in the configured directory.
 
-### 10.1. Không xóa báo cáo trước khi CI thu thập
+### 10.1. Do not delete reports before CI collects them
 
-Target `clean` xóa toàn bộ thư mục `build`, bao gồm cả báo cáo cũ. Trong pipeline, thứ tự thường là:
+The `clean` target deletes the entire `build` directory, including old reports. In a pipeline, the usual order is:
 
-1. Chạy `ant clean test` để tạo output và báo cáo mới.
-2. Dù test thành công hay thất bại, pipeline thu thập `build/test-results` nếu thư mục tồn tại.
-3. Chỉ sau khi đã lưu artifact, job mới có thể xóa workspace theo chính sách của CI.
+1. Run `ant clean test` to generate fresh outputs and reports.
+2. Whether tests pass or fail, the pipeline collects `build/test-results` if the directory exists.
+3. Only after artifacts are saved should the job clean the workspace according to CI policy.
 
-Nếu script gọi `ant clean` lần nữa ngay sau test trước khi CI thu thập báo cáo, các file XML vừa tạo sẽ bị xóa.
+If a script invokes `ant clean` again right after tests before CI collects reports, the newly generated XML files will be deleted.
 
-## 11. Cấu hình JUnit và giới hạn của task junit
+## 11. JUnit configuration and limitations of the junit task
 
-Task `<junit>` là một optional task của Ant. Để sử dụng, môi trường cần có phần hỗ trợ Ant JUnit và thư viện JUnit tương thích. Khi thiếu task hoặc thiếu thư viện, Ant có thể báo lỗi không tìm thấy task, runner hoặc class của JUnit.
+The `<junit>` task is an Ant optional task. To use it, the environment needs Ant JUnit support and a compatible JUnit library. When the task or library is missing, Ant may report an error that the task, runner, or JUnit class cannot be found.
 
-Ví dụ trong bài dùng classic Ant JUnit task và test theo phong cách JUnit 4. Hãy bảo đảm các JAR cần thiết, ví dụ JUnit và dependency phụ trợ tương ứng, nằm trong `lib/test` hoặc được cung cấp qua classpath thích hợp.
+The examples in this article use the classic Ant JUnit task and JUnit 4-style tests. Make sure the required JARs, such as JUnit and its corresponding auxiliary dependencies, are in `lib/test` or provided on an appropriate classpath.
 
-JUnit 5 sử dụng JUnit Platform. Với dự án JUnit 5, cần tích hợp runner/launcher tương thích, chẳng hạn dùng task hoặc công cụ build hỗ trợ JUnit Platform; không nên giả định cấu hình classic `<junit>` ở trên tự động chạy mọi test Jupiter.
+JUnit 5 uses the JUnit Platform. For JUnit 5 projects, a compatible runner/launcher integration is needed, such as using a task or build tool supporting JUnit Platform; do not assume the classic `<junit>` configuration above automatically runs all Jupiter tests.
 
-Nếu dự án không dùng JUnit, target `compile-test` vẫn có thể biên dịch mã test theo framework khác; target `test` cần gọi runner phù hợp với framework đó. Mô hình tách output và target dependency vẫn giữ nguyên.
+If a project does not use JUnit, the `compile-test` target can still compile test code for another framework; the `test` target needs to invoke the runner appropriate for that framework. The model of separate outputs and target dependencies remains the same.
 
-## 12. Lỗi thường gặp và cách xử lý
+## 12. Common errors and troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể có | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| `compile-test` báo không tìm thấy class ứng dụng | Test classpath thiếu `build/classes` hoặc target compile chưa chạy | Kiểm tra `depends="compile"` và `test.compile.classpath` |
-| Không tìm thấy `org.junit...` khi biên dịch test | JUnit không có trong test compile classpath | Thêm JUnit và dependency cần thiết vào `lib/test` hoặc Path tương ứng |
-| Test chạy nhưng báo `ClassNotFoundException` | Runtime test classpath thiếu test/main class hoặc thư viện | Kiểm tra `test.runtime.classpath` |
-| Test class không được tìm thấy | FileSet trỏ sai thư mục hoặc pattern không khớp | Trỏ đến `build/test-classes` và kiểm tra tên class kết thúc bằng `Test.class` |
-| Test fail nhưng build vẫn thành công | `haltonfailure` chưa bật hoặc script che mã thoát của Ant | Bật `haltonfailure="true"` và bảo toàn exit code |
-| Test cũ vẫn được chạy | Output test cũ còn trong `build/test-classes` | Chạy `ant clean test` hoặc xóa riêng thư mục test output trước khi biên dịch lại |
-| JAR phát hành chứa test class | Task jar đóng gói cả thư mục output dùng chung | Tách output và chỉ đóng gói `build/classes` |
-| `junit` task không được nhận diện | Thiếu thành phần optional Ant JUnit hoặc cấu hình task | Cài/cấu hình ant-junit và kiểm tra môi trường Ant |
-| Test JUnit 5 không chạy qua cấu hình classic | Runner không hỗ trợ JUnit Platform theo cách đang cấu hình | Dùng tích hợp JUnit Platform phù hợp |
-| Báo cáo XML không xuất hiện | Không có test được chọn, test task không chạy hoặc thư mục báo cáo sai | Kiểm tra FileSet, target dependency và `todir` |
+| `compile-test` reports application class not found | Test classpath is missing `build/classes` or compile target has not run | Check `depends="compile"` and `test.compile.classpath` |
+| `org.junit...` not found when compiling tests | JUnit is not on the test compile classpath | Add JUnit and required dependencies to `lib/test` or the corresponding Path |
+| Tests run but report `ClassNotFoundException` | Test runtime classpath is missing test/main classes or libraries | Check `test.runtime.classpath` |
+| Test classes are not found | FileSet points to the wrong directory or pattern does not match | Point to `build/test-classes` and verify class names end with `Test.class` |
+| Tests fail but build still succeeds | `haltonfailure` is not enabled or script masks Ant's exit code | Enable `haltonfailure="true"` and preserve the exit code |
+| Old tests still run | Stale test outputs remain in `build/test-classes` | Run `ant clean test` or delete the test output directory separately before recompiling |
+| Release JAR contains test classes | The jar task packages a shared output directory | Separate outputs and package only `build/classes` |
+| `junit` task is not recognized | Missing optional Ant JUnit component or task configuration | Install/configure ant-junit and check the Ant environment |
+| JUnit 5 tests do not run via classic configuration | Runner does not support JUnit Platform as configured | Use appropriate JUnit Platform integration |
+| XML reports do not appear | No tests selected, test task did not run, or wrong report directory | Check FileSet, target dependencies, and `todir` |
 
-### 12.1. Test compile lỗi nhưng main compile thành công
+### 12.1. Test compilation fails while main compilation succeeds
 
-Điều này thường cho thấy lỗi nằm ở test source hoặc test compile classpath. Hãy kiểm tra:
+This usually indicates the error lies in the test source or test compile classpath. Check:
 
-1. `src/test/java` có đúng thư mục source không?
-2. `destdir` có trỏ đến `build/test-classes` không?
-3. `test.compile.classpath` có chứa `build/classes` không?
-4. JUnit và các dependency test có được khai báo không?
-5. Test có import package hoặc class không tồn tại không?
+1. Is `src/test/java` the correct source directory?
+2. Does `destdir` point to `build/test-classes`?
+3. Does `test.compile.classpath` contain `build/classes`?
+4. Are JUnit and test dependencies declared?
+5. Do tests import a non-existent package or class?
 
-Không cần thêm thư viện test vào `main.compile.classpath` chỉ để làm `compile-test` chạy được. Hãy sửa đúng classpath của test.
+Do not add test libraries to `main.compile.classpath` just to make `compile-test` work. Fix the test classpath properly.
 
-### 12.2. Test compile thành công nhưng test runtime lỗi
+### 12.2. Test compilation succeeds but test runtime fails
 
-Nếu test đã biên dịch nhưng runner không tìm thấy class, hãy xem `test.runtime.classpath`. Compile classpath và runtime classpath có thể khác nhau; việc compiler tìm thấy một class không tự động làm cho JVM test tìm thấy class đó khi chạy.
+If tests compile but the runner cannot find classes, check `test.runtime.classpath`. Compile classpath and runtime classpath can differ; the compiler finding a class does not automatically make the test JVM find that class at runtime.
 
-Đảm bảo runtime classpath chứa:
+Ensure the runtime classpath contains:
 
 - `build/test-classes`.
 - `build/classes`.
-- Dependency runtime của ứng dụng.
-- JUnit runner và các dependency test cần thiết.
+- Application runtime dependencies.
+- JUnit runner and required test dependencies.
 
-### 12.3. Test fail nhưng CI vẫn xanh
+### 12.3. Tests fail but CI stays green
 
-Nếu Ant in thông báo test thất bại nhưng job CI vẫn được đánh dấu thành công, có thể target không truyền lỗi ra ngoài hoặc script đã chạy thêm một lệnh thành công và làm mất mã thoát ban đầu.
+If Ant prints a test failure message but the CI job is still marked successful, the target may not be propagating the failure outward or the script ran an additional successful command and lost the original exit code.
 
-Hãy dùng `haltonfailure="true"` và bảo đảm script/CI giữ nguyên exit code của lệnh Ant. Trong Bash, tránh để `tee` che mã thoát của Ant khi dùng pipeline; trong PowerShell, đọc `$LASTEXITCODE` ngay sau chương trình native.
+Use `haltonfailure="true"` and ensure the script/CI preserves the Ant command's exit code. In Bash, avoid letting `tee` mask Ant's exit code when using a pipeline; in PowerShell, read `$LASTEXITCODE` immediately after native executables.
 
-## 13. Một số lệnh kiểm tra hữu ích
+## 13. Useful verification commands
 
 ```bash
-# Xem các target có mô tả trong buildfile
+# View targets with descriptions in the buildfile
 ant -p
 
-# Xóa output cũ rồi biên dịch ứng dụng
+# Delete old outputs then compile application
 ant clean compile
 
-# Biên dịch test nhưng chưa chạy
+# Compile tests without running them
 ant compile-test
 
-# Chạy test với log chi tiết hơn
+# Run tests with more verbose logs
 ant -verbose test
 
-# Ghi log build vào file
+# Write build log to a file
 ant -logfile build-test.log clean test
 ```
 
-Khi kiểm tra một target riêng, hãy nhớ target đó có thể kéo theo dependency. Ví dụ `ant test` vẫn chạy `compile-test`, rồi `compile`, rồi `prepare` nếu các quan hệ `depends` được khai báo như trong ví dụ.
+When checking an individual target, remember that it may pull in dependencies. For example, `ant test` still runs `compile-test`, then `compile`, then `prepare` if `depends` relationships are declared as in the example.
 
-## 14. Nguyên tắc thiết kế target compile-test và test
+## 14. Principles for designing compile-test and test targets
 
-- Dùng source directory riêng cho main và test.
-- Ghi class main vào `build/classes` và class test vào `build/test-classes`.
-- Lưu báo cáo vào thư mục riêng như `build/test-results`.
-- Khai báo `compile-test depends="compile"` để test chỉ được biên dịch sau main.
-- Khai báo `test depends="compile-test"` để runner chỉ chạy sau khi test compile thành công.
-- Dùng compile classpath riêng cho main và test; test classpath bổ sung framework kiểm thử.
-- Dùng runtime test classpath có cả test classes và main classes.
-- Chỉ đóng gói output main vào artifact ứng dụng.
-- Cấu hình runner để test thất bại làm build thất bại.
-- Giữ báo cáo test để CI có thể thu thập sau khi chạy.
-- Chạy clean khi cần bảo đảm không còn class hoặc báo cáo cũ.
-- Chọn runner phù hợp với phiên bản framework test, đặc biệt khi dùng JUnit 5.
+- Use separate source directories for main and test.
+- Write main classes to `build/classes` and test classes to `build/test-classes`.
+- Store reports in a separate directory such as `build/test-results`.
+- Declare `compile-test depends="compile"` so tests are compiled only after main.
+- Declare `test depends="compile-test"` so the runner runs only after test compilation succeeds.
+- Use separate compile classpaths for main and test; the test classpath adds the testing framework.
+- Use a test runtime classpath that includes both test classes and main classes.
+- Package only main outputs into the application artifact.
+- Configure the runner so test failures fail the build.
+- Keep test reports so CI can collect them after execution.
+- Run clean when needed to ensure no stale classes or reports remain.
+- Choose a runner compatible with the test framework version, especially when using JUnit 5.
 
-## 15. Kết luận
+## 15. Conclusion
 
-Thiết kế target `compile-test` và `test` với đầu ra riêng giúp tách rõ mã ứng dụng, mã kiểm thử và báo cáo. Target `compile` ghi class chính vào `build/classes`; `compile-test` phụ thuộc vào `compile` và ghi class test vào `build/test-classes`; `test` phụ thuộc vào `compile-test`, sử dụng runtime test classpath để chạy test và ghi báo cáo vào `build/test-results`.
+Designing `compile-test` and `test` targets with separate outputs clearly separates application code, test code, and reports. The `compile` target writes main classes into `build/classes`; `compile-test` depends on `compile` and writes test classes into `build/test-classes`; `test` depends on `compile-test`, uses the test runtime classpath to run tests, and writes reports into `build/test-results`.
 
-Khi các target và classpath được tổ chức như vậy, người phát triển có thể biên dịch hoặc chạy test theo từng giai đoạn, tránh đóng gói nhầm test code, đồng thời cung cấp báo cáo và trạng thái thất bại rõ ràng cho CI. Đây là nền tảng để một quy trình Ant kiểm thử Java có thể lặp lại và dễ bảo trì.
+When targets and classpaths are organized this way, developers can compile or run tests stage by stage, avoid accidentally packaging test code, and provide clear reports and failure status to CI. This is the foundation for a repeatable and maintainable Java testing workflow in Ant.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Ant — Javac Task](https://ant.apache.org/manual/Tasks/javac.html)
 - [Apache Ant — JUnit Task](https://ant.apache.org/manual/Tasks/junit.html)

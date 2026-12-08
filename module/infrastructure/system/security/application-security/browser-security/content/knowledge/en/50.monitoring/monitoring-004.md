@@ -1,91 +1,91 @@
 # CSRF detection
 
-## Mục tiêu bài học
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Xây dựng cơ chế giám sát để phát hiện request có dấu hiệu Cross-Site Request Forgery (CSRF).
-- Phân biệt tín hiệu từ CSRF token, `Origin`, `Referer`, Fetch Metadata và cookie `SameSite`.
-- Thiết kế telemetry phía server cho request bị từ chối và các thao tác nhạy cảm được chấp nhận.
-- Nhận diện hành vi bất thường theo route, method, session, tài khoản, tenant và nguồn request.
-- Giảm false positive do browser privacy policy, luồng SSO, payment, iframe hoặc client cũ.
-- Tạo dashboard, cảnh báo và quy trình phản ứng khi có dấu hiệu CSRF.
-- Kiểm thử detection bằng fixture nhiều origin và xác minh log không chứa token, cookie hoặc dữ liệu nhạy cảm.
+- Build monitoring mechanisms to detect requests showing signs of Cross-Site Request Forgery (CSRF).
+- Distinguish signals from CSRF tokens, `Origin`, `Referer`, Fetch Metadata, and `SameSite` cookies.
+- Design server-side telemetry for rejected requests and accepted sensitive actions.
+- Identify anomalous behavior by route, method, session, account, tenant, and request source.
+- Reduce false positives caused by browser privacy policies, SSO flows, payments, iframes, or legacy clients.
+- Create dashboards, alerts, and response workflows when CSRF indicators appear.
+- Test detection using multi-origin fixtures and verify logs do not contain tokens, cookies, or sensitive data.
 
-## 1. CSRF detection là gì?
+## 1. What is CSRF detection?
 
-Cross-Site Request Forgery (CSRF) là kiểu tấn công khiến browser của người dùng gửi request đến một ứng dụng mà người dùng đã đăng nhập. Vì browser có thể tự đính kèm cookie hoặc credential khác, server có thể nhầm request do trang bên ngoài kích hoạt là hành động hợp lệ của người dùng.
+Cross-Site Request Forgery (CSRF) is an attack type that causes a user's browser to send a request to an application where the user is already authenticated. Because browsers may automatically attach cookies or other credentials, the server can mistake a request triggered by an external site for a legitimate user action.
 
-CSRF detection là việc thu thập và phân tích tín hiệu ở server để nhận biết request có khả năng được khởi tạo từ một site không đáng tin hoặc thiếu bằng chứng chống CSRF. Detection hỗ trợ phát hiện tấn công, điều tra và đo hiệu quả kiểm soát. Nó không thay thế việc xác minh CSRF token, kiểm tra `Origin`, Fetch Metadata hoặc authorization trước khi thực hiện thao tác.
+CSRF detection is the collection and analysis of server-side signals to recognize requests likely initiated from an untrusted site or lacking anti-CSRF proof. Detection supports attack identification, investigation, and measuring control effectiveness. It does not replace verifying CSRF tokens, checking `Origin`, Fetch Metadata, or authorization before executing an action.
 
-Một request bị từ chối vì thiếu token có thể là tấn công, nhưng cũng có thể do form cũ, session vừa rotate, tab mở lâu hoặc client không cập nhật token. Một request có `Sec-Fetch-Site: cross-site` có thể là hành vi tấn công, nhưng cũng có thể thuộc luồng đăng nhập SSO hoặc callback hợp lệ. Vì vậy, detection cần kết hợp nhiều tín hiệu với ngữ cảnh của endpoint và hành động.
+A request rejected for a missing token might be an attack, or it could be a stale form, a recently rotated session, a long-open tab, or a client that failed to refresh its token. A request with `Sec-Fetch-Site: cross-site` might be malicious, or it could belong to an SSO login flow or a valid callback. Therefore, detection must combine multiple signals with the context of the endpoint and action.
 
-Mục tiêu vận hành là trả lời:
+Operational goals are to answer:
 
-- Request nào đang cố thay đổi trạng thái bằng credential của browser?
-- Request có đến từ origin/site dự kiến không?
-- CSRF proof có hợp lệ và gắn với session hiện tại không?
-- Browser gửi những Fetch Metadata nào?
-- Endpoint nào có tỷ lệ CSRF rejection tăng bất thường?
-- Có thao tác nhạy cảm nào thành công trong ngữ cảnh đáng ngờ không?
-- Những request bị từ chối là tấn công hay lỗi tích hợp/client?
+- Which requests are attempting to change state using browser credentials?
+- Did the request arrive from the expected origin/site?
+- Is the CSRF proof valid and bound to the current session?
+- What Fetch Metadata did the browser send?
+- Which endpoints are experiencing an abnormal spike in CSRF rejections?
+- Did any sensitive action succeed within a suspicious context?
+- Are rejected requests attacks or integration/client errors?
 
-## 2. Xác định bề mặt cần giám sát
+## 2. Identifying surfaces to monitor
 
-Không phải mọi request đều có cùng rủi ro CSRF. Hãy lập danh sách endpoint có thể thay đổi trạng thái hoặc tạo tác động có giá trị.
+Not all requests carry the same CSRF risk. Inventory endpoints capable of changing state or producing meaningful side effects.
 
-| Nhóm endpoint | Ví dụ | Mức ưu tiên giám sát |
+| Endpoint group | Example | Monitoring priority |
 | --- | --- | --- |
-| Tài khoản | Đổi email, password, MFA, địa chỉ hoặc thông tin hồ sơ. | Rất cao |
-| Tài chính | Tạo giao dịch, chuyển tiền, cập nhật phương thức thanh toán. | Rất cao |
-| Quản trị | Thay đổi role, mời user, xóa thành viên, thay đổi tenant settings. | Rất cao |
-| Session/identity | Login, logout, liên kết tài khoản, đổi phương thức xác thực. | Cao |
-| Dữ liệu nghiệp vụ | Tạo, sửa, xóa tài liệu, đơn hàng hoặc cấu hình. | Cao |
-| Tác vụ phụ trợ | Đánh dấu đã đọc, cập nhật preference, đổi theme. | Trung bình |
-| Đọc dữ liệu | GET/HEAD tải danh sách hoặc xem trang. | Thấp hơn đối với CSRF side effect, nhưng vẫn cần kiểm tra rò rỉ và authorization |
+| Account | Change email, password, MFA, address, or profile details. | Very high |
+| Financial | Create transaction, transfer funds, update payment method. | Very high |
+| Administrative | Change roles, invite users, delete members, modify tenant settings. | Very high |
+| Session/identity | Login, logout, link accounts, change authentication method. | High |
+| Business data | Create, edit, or delete documents, orders, or configurations. | High |
+| Auxiliary actions | Mark as read, update preferences, switch theme. | Medium |
+| Data reads | GET/HEAD fetching lists or viewing pages. | Lower for CSRF side effects, though still needs leak and authorization checks |
 
-Các endpoint thay đổi trạng thái không được dùng `GET`, `HEAD` hoặc `OPTIONS`. Nếu một request GET làm thay đổi dữ liệu, browser có thể tự gửi request đó qua link, image, prefetch hoặc navigation. Detection có thể phát hiện bất thường nhưng cần sửa semantics của endpoint.
+State-changing endpoints must not use `GET`, `HEAD`, or `OPTIONS`. If a GET request mutates data, browsers can trigger it automatically via links, images, prefetches, or navigation. Detection can surface anomalies, but the endpoint semantics must be fixed.
 
-### 2.1. Lập route inventory
+### 2.1. Building a route inventory
 
-Với mỗi route, ghi:
+For each route, record:
 
-- Route template, method và loại dữ liệu thay đổi.
-- Có dùng cookie/session hoặc credential tự động gửi không.
-- CSRF defense nào đang áp dụng.
-- Có chấp nhận request cross-origin hợp lệ không, ví dụ SSO hoặc payment callback.
-- Origin/host được phép và loại browser/client hỗ trợ.
-- Mức độ tác động nếu request được thực hiện trái phép.
-- Owner và request ID/log field cần để điều tra.
+- Route template, method, and type of data modified.
+- Whether it relies on cookies/sessions or automatically attached credentials.
+- Which CSRF defenses are enforced.
+- Whether valid cross-origin requests are accepted, e.g., SSO or payment callbacks.
+- Allowed origins/hosts and supported browser/client types.
+- Impact severity if executed without authorization.
+- Owner and request ID/log fields needed for investigation.
 
-Ưu tiên giám sát route có session cookie và thay đổi trạng thái. API chỉ dùng bearer token được JavaScript chủ động gắn vào `Authorization` header có mô hình CSRF khác với cookie tự động gửi, nhưng vẫn cần bảo vệ token khỏi XSS và xác minh authorization. Nếu bearer token được đặt trong cookie, request vẫn có thể chịu rủi ro CSRF.
+Prioritize monitoring routes that use session cookies and change state. APIs using solely bearer tokens explicitly attached by JavaScript in the `Authorization` header have a different CSRF model than auto-sent cookies, yet still require protecting tokens from XSS and verifying authorization. If a bearer token is stored in a cookie, requests remain vulnerable to CSRF.
 
-## 3. Các tín hiệu phát hiện CSRF
+## 3. CSRF detection signals
 
-Không có một header đơn lẻ đủ để kết luận một request là CSRF. Mỗi tín hiệu có độ tin cậy, phạm vi và giới hạn riêng.
+No single header suffices to conclude a request is CSRF. Each signal has its own reliability, scope, and limitations.
 
 ### 3.1. CSRF token validation
 
-CSRF token là tín hiệu trực tiếp quan trọng. Server có thể dùng synchronizer token gắn với session hoặc signed double-submit cookie được ràng buộc an toàn với session. Token phải khó đoán, được xác minh server-side và không được chấp nhận chỉ vì client gửi một chuỗi có hình thức hợp lệ.
+CSRF tokens are a primary direct signal. The server can use a session-bound synchronizer token or a signed double-submit cookie securely bound to the session. Tokens must be unpredictable, verified server-side, and never accepted merely because the client sent a well-formed string.
 
-Detection nên ghi nhận kết quả validation theo reason code:
+Detection should log validation outcomes using reason codes:
 
-| Kết quả | Ý nghĩa | Cách phân tích |
+| Outcome | Meaning | How to analyze |
 | --- | --- | --- |
-| `valid` | Token hợp lệ với session/request context. | Không chứng minh toàn bộ request an toàn; vẫn kiểm tra authorization và các tín hiệu khác. |
-| `missing` | Request cần token nhưng không có token. | Có thể là cross-site request hoặc client/form cũ. |
-| `invalid` | Token không khớp, sai chữ ký hoặc sai định dạng. | Tín hiệu đáng chú ý; kiểm tra session binding và client behavior. |
-| `expired` | Token hết hạn hoặc session/token đã rotate. | Có thể là tab cũ, session refresh hoặc replay theo policy. |
-| `session_mismatch` | Token không gắn với session hiện tại. | Tín hiệu mạnh hơn, cần điều tra account/session và flow đổi tài khoản. |
-| `not_required` | Route không yêu cầu CSRF token theo thiết kế. | Phải có lý do rõ; không áp dụng cho endpoint thay đổi trạng thái dùng cookie nếu không có biện pháp tương đương. |
+| `valid` | Token valid for session/request context. | Does not prove the entire request is safe; still check authorization and other signals. |
+| `missing` | Request requires a token but none was provided. | Could be a cross-site request or a stale client/form. |
+| `invalid` | Token mismatch, invalid signature, or malformed. | Notable signal; check session binding and client behavior. |
+| `expired` | Token expired or session/token rotated. | Could be a stale tab, session refresh, or replay per policy. |
+| `session_mismatch` | Token not bound to current session. | Stronger signal; investigate account/session and account-switching flows. |
+| `not_required` | Route does not require a CSRF token by design. | Must have a clear justification; do not apply to cookie-backed state-changing endpoints without equivalent controls. |
 
-Không ghi giá trị token vào log. Chỉ ghi reason code, route template, method, request ID và identifier đã được pseudonymize nếu cần tương quan.
+Never log the token value. Log only the reason code, route template, method, request ID, and pseudonymized identifiers if needed for correlation.
 
 ### 3.2. Origin header
 
-Header `Origin` cho biết origin khởi tạo một số request. Với request thay đổi trạng thái được browser gửi, `Origin` thường là tín hiệu hữu ích để đối chiếu với allowlist.
+The `Origin` header indicates the initiating origin for certain requests. For state-changing requests sent by browsers, `Origin` is often a useful signal to match against an allowlist.
 
-Ví dụ:
+Example:
 
 ```http
 POST /api/profile/email HTTP/1.1
@@ -93,43 +93,43 @@ Origin: https://app.example.com
 Content-Type: application/json
 ```
 
-Nếu endpoint chỉ nhận request từ `https://app.example.com`, một origin khác là tín hiệu cần kiểm tra. Server nên so sánh origin đã parse theo scheme, host và port với allowlist chính xác; không dùng phép kiểm tra chuỗi con như `origin.includes("example.com")`.
+If the endpoint only accepts requests from `https://app.example.com`, any other origin is a signal to inspect. The server should parse and compare scheme, host, and port strictly against the allowlist; never use substring checks like `origin.includes("example.com")`.
 
-Giới hạn cần lưu ý:
+Limitations to note:
 
-- `Origin` có thể vắng mặt trong một số request/context hoặc client không phải browser.
-- Giá trị `null` có thể xuất hiện với opaque origin, sandboxed document hoặc một số ngữ cảnh đặc biệt.
-- Client HTTP không phải browser có thể tự đặt header `Origin`; header này không phải bằng chứng xác thực danh tính.
-- Luồng SSO, payment hoặc tích hợp cross-origin có thể cần allowlist riêng.
+- `Origin` may be absent in certain requests/contexts or non-browser clients.
+- The value `null` can appear with opaque origins, sandboxed documents, or special contexts.
+- Non-browser HTTP clients can set `Origin` arbitrarily; this header is not proof of identity authentication.
+- SSO, payment, or cross-origin integrations may require separate allowlists.
 
-Không cho phép `Origin: null` một cách tổng quát. Nếu một luồng hợp lệ cần opaque origin, thiết kế một cơ chế xác thực riêng, hẹp và có kiểm thử.
+Do not allow `Origin: null` globally. If a legitimate flow requires an opaque origin, design a separate, narrow, well-tested verification mechanism.
 
 ### 3.3. Referer header
 
-`Referer` có thể cung cấp URL của document nguồn, hữu ích khi `Origin` không có. Tuy nhiên, `Referrer-Policy`, browser privacy settings, redirect và HTTPS-to-HTTP downgrade có thể làm header bị rút gọn hoặc loại bỏ.
+`Referer` can provide the source document URL, useful when `Origin` is absent. However, `Referrer-Policy`, browser privacy settings, redirects, and HTTPS-to-HTTP downgrades can truncate or strip the header.
 
-Khi sử dụng:
+When using it:
 
-- Parse URL và so sánh origin chính xác.
-- Không yêu cầu path/query phải luôn có vì policy thường chỉ gửi origin cross-origin.
-- Không coi `Referer` bị thiếu là bằng chứng tấn công.
-- Không ghi query hoặc fragment thô vào log; chúng có thể chứa token hoặc dữ liệu cá nhân.
-- Ưu tiên `Origin` khi có và dùng `Referer` như tín hiệu bổ sung/fallback theo policy endpoint.
+- Parse the URL and compare the exact origin.
+- Do not require path/query to always be present since policies often send only the origin cross-origin.
+- Do not treat a missing `Referer` as proof of attack.
+- Never log raw queries or fragments; they may contain tokens or personal data.
+- Prefer `Origin` when present and use `Referer` as a supplementary/fallback signal per endpoint policy.
 
-Một request không có `Referer` có thể hoàn toàn hợp lệ. Detection chỉ nên nâng mức rủi ro khi kết hợp với token thiếu, `Sec-Fetch-Site` đáng ngờ hoặc endpoint có tác động cao.
+A request without `Referer` can be completely legitimate. Detection should only raise risk when combined with a missing token, suspicious `Sec-Fetch-Site`, or high-impact endpoint.
 
 ### 3.4. Fetch Metadata
 
-Browser hiện đại có thể gửi các header `Sec-Fetch-*` để mô tả ngữ cảnh request. Các header thường dùng:
+Modern browsers can send `Sec-Fetch-*` headers describing the request context. Common headers:
 
-| Header | Giá trị/ý nghĩa | Hỗ trợ detection |
+| Header | Values/meaning | Detection support |
 | --- | --- | --- |
-| `Sec-Fetch-Site` | `same-origin`, `same-site`, `cross-site`, `none`. | Tín hiệu quan trọng về quan hệ giữa initiator và target. |
-| `Sec-Fetch-Mode` | `navigate`, `cors`, `no-cors`, `same-origin`, `websocket`. | Cho biết mode của request. |
-| `Sec-Fetch-Dest` | `document`, `iframe`, `image`, `script`, `empty` và các destination khác. | Giúp nhận biết request navigation, subresource hoặc Fetch/XHR. |
-| `Sec-Fetch-User` | Thường có `?1` khi navigation được kích hoạt bởi người dùng. | Tín hiệu phụ để phân biệt một số top-level navigation. |
+| `Sec-Fetch-Site` | `same-origin`, `same-site`, `cross-site`, `none`. | Key signal on relationship between initiator and target. |
+| `Sec-Fetch-Mode` | `navigate`, `cors`, `no-cors`, `same-origin`, `websocket`. | Indicates request mode. |
+| `Sec-Fetch-Dest` | `document`, `iframe`, `image`, `script`, `empty`, and other destinations. | Helps identify navigation, subresource, or Fetch/XHR requests. |
+| `Sec-Fetch-User` | Typically `?1` when navigation is user-activated. | Secondary signal to distinguish certain top-level navigations. |
 
-Ví dụ request do trang khác khởi tạo:
+Example request initiated by another site:
 
 ```http
 POST /account/change-email HTTP/1.1
@@ -140,96 +140,96 @@ Sec-Fetch-Dest: document
 Cookie: [redacted]
 ```
 
-Với endpoint thay đổi trạng thái, `Sec-Fetch-Site: cross-site` thường là tín hiệu đáng chú ý. Nhưng `same-site` không đồng nghĩa `same-origin`: subdomain khác có thể bị chiếm hoặc do bên thứ ba quản lý. Nếu endpoint chỉ dành cho app origin, cần kiểm tra origin cụ thể thay vì tin `same-site`.
+For state-changing endpoints, `Sec-Fetch-Site: cross-site` is usually notable. However, `same-site` does not mean `same-origin`: another subdomain could be compromised or managed by a third party. If an endpoint is restricted to the app origin, verify the exact origin rather than trusting `same-site`.
 
-Giới hạn:
+Limitations:
 
-- Browser cũ hoặc client không phải browser có thể không gửi Fetch Metadata.
-- Non-browser client có thể tự giả mạo header.
-- `Sec-Fetch-User` không phải bằng chứng xác thực người dùng hay consent cho nghiệp vụ.
-- Luồng SSO, top-level navigation và tích hợp được thiết kế có thể tạo request cross-site hợp lệ.
-- Header mô tả ngữ cảnh request, không chứng minh người dùng thực sự có ý định thực hiện hành động.
+- Older browsers or non-browser clients may not send Fetch Metadata.
+- Non-browser clients can spoof headers.
+- `Sec-Fetch-User` is not proof of user authentication or business consent.
+- SSO flows, top-level navigations, and designed integrations can legitimately produce cross-site requests.
+- Headers describe request context; they do not prove genuine user intent to perform the action.
 
-Hãy dùng Fetch Metadata như một lớp tín hiệu và policy bổ sung, không phải nguồn authorization.
+Use Fetch Metadata as a supplementary signal and policy layer, not an authorization source.
 
-### 3.5. Cookie và SameSite
+### 3.5. Cookies and SameSite
 
-Cookie `SameSite` ảnh hưởng việc browser gửi cookie trong ngữ cảnh cross-site:
+Cookie `SameSite` affects whether browsers send cookies in cross-site contexts:
 
-- `Strict`: giới hạn cookie trong ngữ cảnh same-site chặt hơn.
-- `Lax`: cho phép một số top-level safe navigation, nhưng hạn chế nhiều request cross-site khác.
-- `None`: cho phép cookie trong cross-site context theo quy tắc browser và cần `Secure`.
+- `Strict`: restricts cookies more tightly to same-site contexts.
+- `Lax`: permits certain top-level safe navigations, while restricting many other cross-site requests.
+- `None`: permits cookies in cross-site contexts per browser rules and requires `Secure`.
 
-Detection phía server không phải lúc nào cũng biết browser đã bỏ cookie vì `SameSite`, third-party cookie policy hay lý do khác. Có thể ghi nhận session cookie có mặt/không có mặt dưới dạng boolean, nhưng không ghi giá trị. Không suy luận “cookie không có = CSRF” vì session hết hạn, user chưa đăng nhập hoặc browser privacy policy cũng có thể gây ra điều đó.
+Server-side detection cannot always tell whether the browser omitted a cookie due to `SameSite`, third-party cookie policies, or other reasons. You can log session cookie presence/absence as a boolean, but never log the value. Do not infer "missing cookie = CSRF" because expired sessions, unauthenticated users, or browser privacy policies can also cause it.
 
-SameSite là lớp giảm rủi ro, không thay CSRF token hoặc authorization. Các luồng top-level GET và endpoint dùng sai method vẫn có thể tạo vấn đề nếu ứng dụng thay đổi trạng thái qua safe method.
+SameSite is a defense-in-depth layer, not a replacement for CSRF tokens or authorization. Top-level GET flows and endpoints using improper methods can still pose issues if the application mutates state via safe methods.
 
-## 4. Phân biệt CSRF với CORS và XSS
+## 4. Distinguishing CSRF from CORS and XSS
 
-Các cơ chế này thường xuất hiện cùng lúc trong log nhưng không nên đánh đồng.
+These mechanisms frequently appear together in logs, yet must not be conflated.
 
-| Cơ chế | Vấn đề chính | Ý nghĩa đối với detection |
+| Mechanism | Core issue | Implications for detection |
 | --- | --- | --- |
-| CSRF | Browser gửi request có credential đến ứng dụng mà không có ý định hợp lệ của người dùng. | Theo dõi token, origin, Fetch Metadata và hành vi state-changing. |
-| CORS | JavaScript origin nào được đọc response cross-origin. | CORS error không tự chứng minh có CSRF; simple form request vẫn có thể được gửi. |
-| SOP | Giới hạn việc đọc giữa các origin/browsing context. | Attacker có thể kích hoạt một số request dù không đọc được response. |
-| XSS | Script không tin cậy chạy trong origin ứng dụng. | XSS có thể đọc token CSRF và thực hiện request cùng origin; CSRF token không bảo vệ khỏi XSS cùng origin. |
-| Authorization | Principal được phép làm gì trên resource. | Một request có CSRF proof hợp lệ vẫn phải qua authorization. |
+| CSRF | Browser sends credentialed request to app without valid user intent. | Monitor tokens, origin, Fetch Metadata, and state-changing behavior. |
+| CORS | Which JavaScript origins may read cross-origin responses. | A CORS error does not prove CSRF; simple form requests can still be sent. |
+| SOP | Restricts reading across origins/browsing contexts. | Attackers can trigger certain requests even without reading responses. |
+| XSS | Untrusted script runs within the application origin. | XSS can read CSRF tokens and issue same-origin requests; CSRF tokens do not protect against same-origin XSS. |
+| Authorization | What actions a principal is permitted on a resource. | A request with valid CSRF proof must still pass authorization. |
 
-CORS không phải CSRF protection. Một form HTML cross-site có thể gửi một số request đơn giản mà không cần preflight; browser chặn attacker đọc response nhưng request vẫn có thể tạo side effect. Ngược lại, nếu một Fetch cross-origin cần preflight và preflight thất bại, browser thường không gửi actual request đó. Không suy luận mọi request cross-site đều bị CORS chặn.
+CORS is not CSRF protection. A cross-site HTML form can submit certain simple requests without preflight; the browser blocks the attacker from reading the response, yet the request can still cause side effects. Conversely, if a cross-origin Fetch requires preflight and preflight fails, the browser typically does not send the actual request. Do not assume all cross-site requests are blocked by CORS.
 
-XSS có thể vô hiệu hóa nhiều biện pháp CSRF vì script chạy trong origin hợp lệ có thể đọc token mà ứng dụng đặt trong DOM hoặc response. Do đó, cần đồng thời phòng vệ XSS bằng safe DOM APIs, CSP, Trusted Types và kiểm soát dependency.
+XSS can bypass many CSRF defenses because scripts running in the legitimate origin can read tokens placed in the DOM or responses. Hence, concurrently defend against XSS using safe DOM APIs, CSP, Trusted Types, and dependency controls.
 
-## 5. Thiết kế telemetry cho CSRF
+## 5. Designing telemetry for CSRF
 
-Detection chỉ hữu ích nếu server ghi đủ dữ liệu để phân tích mà không thu thập credential hoặc nội dung không cần thiết.
+Detection is only useful if the server records enough data for analysis without collecting credentials or unnecessary content.
 
 ### 5.1. Event schema
 
-Một event có thể gồm:
+An event can include:
 
-| Field | Ví dụ | Ghi chú |
+| Field | Example | Notes |
 | --- | --- | --- |
-| `event_name` | `csrf.validation.rejected` | Tên event ổn định. |
-| `timestamp` | ISO-8601 UTC | Đồng bộ thời gian giữa app, gateway và SIEM. |
-| `request_id` | `req-7f31-demo` | Correlation ID đã được gateway/app quản lý. |
-| `route_template` | `/account/:accountId/email` | Không ghi raw URL hoặc query string. |
-| `method` | `POST` | Phân biệt safe và state-changing method. |
-| `csrf_result` | `missing`, `invalid`, `expired` | Reason code, không có token value. |
-| `origin_class` | `allowed`, `mismatch`, `null`, `missing` | Không cần ghi full origin nếu không cần; nếu cần, chuẩn hóa và allowlist. |
-| `fetch_site` | `cross-site`, `same-site`, `same-origin`, `none`, `missing`, `other` | Chuẩn hóa giá trị. |
-| `fetch_mode` | `navigate`, `cors`, `no-cors`, `same-origin`, `missing` | Không tin như danh tính client. |
-| `fetch_dest` | `document`, `empty`, `iframe`, `missing` | Tín hiệu context. |
-| `referer_class` | `same-origin`, `external`, `missing`, `invalid` | Không ghi URL đầy đủ. |
-| `session_present` | `true`/`false` | Boolean; không ghi session cookie/ID thô. |
-| `principal_key` | pseudonymous identifier | Chỉ dùng khi cần correlation và có kiểm soát truy cập. |
-| `tenant_key` | pseudonymous tenant ID | Hạn chế truy cập và retention. |
-| `action_risk` | `high`, `medium`, `low` | Phân loại theo route inventory. |
-| `decision` | `blocked`, `allowed`, `challenge` | Kết quả policy. |
+| `event_name` | `csrf.validation.rejected` | Stable event name. |
+| `timestamp` | ISO-8601 UTC | Synchronized time across app, gateway, and SIEM. |
+| `request_id` | `req-7f31-demo` | Correlation ID managed by gateway/app. |
+| `route_template` | `/account/:accountId/email` | Never log raw URLs or query strings. |
+| `method` | `POST` | Distinguish safe and state-changing methods. |
+| `csrf_result` | `missing`, `invalid`, `expired` | Reason code, no token value. |
+| `origin_class` | `allowed`, `mismatch`, `null`, `missing` | No need to log full origin unless required; if needed, normalize and allowlist. |
+| `fetch_site` | `cross-site`, `same-site`, `same-origin`, `none`, `missing`, `other` | Normalized value. |
+| `fetch_mode` | `navigate`, `cors`, `no-cors`, `same-origin`, `missing` | Do not trust as client identity. |
+| `fetch_dest` | `document`, `empty`, `iframe`, `missing` | Context signal. |
+| `referer_class` | `same-origin`, `external`, `missing`, `invalid` | Do not log full URL. |
+| `session_present` | `true`/`false` | Boolean; never log raw session cookie/ID. |
+| `principal_key` | pseudonymous identifier | Use only when correlation is needed and access is controlled. |
+| `tenant_key` | pseudonymous tenant ID | Restrict access and retention. |
+| `action_risk` | `high`, `medium`, `low` | Classified per route inventory. |
+| `decision` | `blocked`, `allowed`, `challenge` | Policy outcome. |
 
-Không ghi:
+Do not log:
 
-- CSRF token, session ID, cookie value, Authorization header hoặc refresh token.
-- Password, payment details, nội dung form hoặc request/response body mặc định.
-- Full URL có query/fragment vì có thể chứa token, email hoặc dữ liệu cá nhân.
-- Tọa độ, nội dung clipboard, thông tin media hoặc dữ liệu nghiệp vụ không liên quan.
+- CSRF tokens, session IDs, cookie values, Authorization headers, or refresh tokens.
+- Passwords, payment details, form contents, or request/response bodies by default.
+- Full URLs with queries/fragments as they may contain tokens, emails, or personal data.
+- Coordinates, clipboard contents, media info, or unrelated business data.
 
-Nếu cần lưu IP để phát hiện abuse, xác định mục đích, quyền truy cập, retention và biện pháp pseudonymization phù hợp. Không coi hash IP không salt là dữ liệu vô danh tuyệt đối.
+If IP storage is needed to detect abuse, define purpose, access controls, retention, and appropriate pseudonymization. Do not treat unsalted IP hashes as strictly anonymous data.
 
-### 5.2. Log request bị từ chối và request thành công
+### 5.2. Logging rejected and accepted requests
 
-Chỉ log rejection sẽ bỏ lỡ trường hợp request đáng ngờ vượt qua kiểm soát. Chỉ log request thành công cũng làm khó phân biệt request hợp lệ với request đã bị chặn.
+Logging rejections alone misses suspicious requests that bypassed controls. Logging accepted requests alone makes distinguishing valid requests from blocked ones difficult.
 
-Nên ghi hai loại event:
+Emit two event types:
 
-- **Validation event:** kết quả kiểm tra token, Origin, Fetch Metadata và policy decision.
-- **Sensitive action event:** hành động nhạy cảm đã được thực hiện sau khi qua CSRF validation và authorization.
+- **Validation event:** outcome of checking token, Origin, Fetch Metadata, and policy decision.
+- **Sensitive action event:** sensitive action executed after passing CSRF validation and authorization.
 
-Kết hợp hai event bằng `request_id`, principal pseudonymous key và route template. Với thao tác quan trọng, event thành công cần ghi action code, resource class, result và correlation ID, không ghi payload đầy đủ.
+Join both events via `request_id`, pseudonymous principal key, and route template. For critical operations, the success event should record action code, resource class, result, and correlation ID—never the full payload.
 
-### 5.3. Chuẩn hóa reason code
+### 5.3. Normalizing reason codes
 
-Tránh dùng message exception tự do làm dimension chính vì nội dung thay đổi theo phiên bản và có thể chứa dữ liệu. Chuẩn hóa mã như:
+Avoid using free-form exception messages as primary dimensions since text changes across versions and may contain data. Normalize codes like:
 
 ```text
 csrf_token_missing
@@ -244,11 +244,11 @@ referer_origin_mismatch
 csrf_policy_exception
 ```
 
-Một request có thể có nhiều tín hiệu. Hãy lưu reason chính và danh sách signal code đã chuẩn hóa nếu cần, nhưng không biến một request thành nhiều event đếm trùng trong dashboard.
+A single request may carry multiple signals. Store the primary reason and a list of normalized signal codes if needed, without turning one request into multiple duplicate-counted events on dashboards.
 
 ## 6. Detection pipeline
 
-Một pipeline giám sát CSRF có thể tổ chức như sau:
+A CSRF monitoring pipeline can be structured as follows:
 
 ```mermaid
 flowchart TD
@@ -265,77 +265,77 @@ flowchart TD
   M --> L[Alert triage and incident response]
 ```
 
-Thứ tự xử lý nên bảo đảm request không thực hiện business logic trước khi CSRF validation và authorization hoàn tất. Event có thể được ghi đồng bộ hoặc qua queue tùy yêu cầu độ tin cậy; nếu dùng async logging, cần có cơ chế tránh mất toàn bộ event trong thời điểm hệ thống lỗi.
+Processing order must ensure requests do not execute business logic before CSRF validation and authorization complete. Events can be emitted synchronously or via queues depending on reliability requirements; if using async logging, ensure mechanisms exist to avoid losing all events during outages.
 
-### 6.1. Đánh giá theo route
+### 6.1. Route-based evaluation
 
-Không áp cùng một policy cho mọi endpoint. Ví dụ:
+Do not apply the exact same policy to every endpoint. For example:
 
-- API state-changing chỉ dành cho app origin: yêu cầu token hợp lệ; kiểm tra Origin khi có; dùng Fetch Metadata để từ chối cross-site context theo policy.
-- OAuth/SSO callback: xác minh `state`, PKCE và redirect binding theo giao thức; không bỏ qua bảo vệ chỉ vì route là callback.
-- Payment return: xác minh chữ ký/server-to-server event và trạng thái giao dịch; không tin query parameter hoặc browser navigation là bằng chứng thanh toán.
-- Webhook: xác thực chữ ký và nguồn theo giao thức webhook; Fetch Metadata không phải tín hiệu chính.
-- Public endpoint không dùng cookie/session: đánh giá threat model riêng; không áp dụng CSRF token máy móc.
+- State-changing APIs restricted to the app origin: require valid token; check Origin when present; use Fetch Metadata to reject cross-site contexts per policy.
+- OAuth/SSO callbacks: verify `state`, PKCE, and redirect binding per protocol; do not skip protection just because the route is a callback.
+- Payment returns: verify signatures/server-to-server events and transaction status; do not trust query parameters or browser navigations as proof of payment.
+- Webhooks: authenticate signatures and sources per webhook protocol; Fetch Metadata is not a primary signal.
+- Public endpoints without cookies/sessions: evaluate separate threat models; do not mechanically apply CSRF tokens.
 
-Mọi exception phải có owner, lý do, phạm vi, thời hạn review và test chứng minh.
+Every exception must have an owner, justification, scope, review expiration, and verifying tests.
 
-## 7. Quy tắc phát hiện và tương quan
+## 7. Detection rules and correlation
 
-### 7.1. Request cross-site trên endpoint thay đổi trạng thái
+### 7.1. Cross-site requests on state-changing endpoints
 
-Tín hiệu:
+Signals:
 
-- Method là `POST`, `PUT`, `PATCH` hoặc `DELETE`.
-- Route có session cookie hoặc credential tự động gửi.
+- Method is `POST`, `PUT`, `PATCH`, or `DELETE`.
+- Route uses session cookies or auto-sent credentials.
 - `Sec-Fetch-Site: cross-site`.
-- Origin không nằm trong allowlist hoặc không khớp ứng dụng.
-- CSRF token thiếu/không hợp lệ.
+- Origin is outside the allowlist or mismatches the application.
+- CSRF token is missing/invalid.
 
-Khi nhiều tín hiệu cùng xuất hiện trên route nhạy cảm, đây là sự kiện ưu tiên cao. Nếu token hợp lệ nhưng Fetch Metadata là cross-site, không tự động kết luận tấn công; có thể là flow đã được thiết kế. Cần đối chiếu route policy và session.
+When multiple signals coincide on a sensitive route, treat it as a high-priority event. If the token is valid while Fetch Metadata is cross-site, do not automatically conclude an attack; it may be an intentional flow. Cross-reference route policy and session.
 
-### 7.2. Burst token failure
+### 7.2. Token failure bursts
 
-Một nguồn hoặc nhiều session có thể gửi nhiều request với token thiếu/sai vào cùng route. Theo dõi:
+A source or multiple sessions may send many requests with missing/bad tokens to the same route. Track:
 
-- Số lần reject trong cửa sổ thời gian.
-- Số principal/session pseudonymous khác nhau.
-- Số route bị thử.
-- Tỷ lệ reject so với tổng request state-changing.
-- Có request thành công bất thường ngay sau chuỗi reject không.
+- Rejection count within a time window.
+- Distinct pseudonymous principals/sessions.
+- Number of targeted routes.
+- Rejection ratio relative to total state-changing requests.
+- Whether anomalous successful requests immediately follow a burst of rejections.
 
-Burst có thể là bot, scanner hoặc lỗi deploy làm token không được render. Kết hợp browser family, release ID, route và thời điểm triển khai để phân biệt.
+Bursts can come from bots, scanners, or deployment bugs where tokens fail to render. Combine browser family, release ID, route, and deployment timing to distinguish them.
 
-### 7.3. Origin mismatch lặp lại
+### 7.3. Repeated origin mismatches
 
-Theo dõi các origin class không hợp lệ theo route. Một origin lạ xuất hiện một lần có thể là scanner hoặc tích hợp chưa được đăng ký; một origin lặp lại trên nhiều user và route nhạy cảm cần điều tra.
+Track invalid origin classes by route. A single unfamiliar origin occurrence may be a scanner or unregistered integration; an origin repeating across many users and sensitive routes warrants investigation.
 
-Không đưa raw origin vào metric label nếu có nguy cơ cardinality cao. Có thể dùng nhóm `allowlisted`, `known_partner`, `unknown`, `null`, `missing` và lưu giá trị đã chuẩn hóa trong security event có kiểm soát khi cần điều tra.
+Do not place raw origins into metric labels if cardinality risk is high. Use groups like `allowlisted`, `known_partner`, `unknown`, `null`, `missing` and store normalized values in access-controlled security events when needed for investigation.
 
-### 7.4. Fetch Metadata bất thường
+### 7.4. Anomalous Fetch Metadata
 
-Ví dụ:
+Examples:
 
-- State-changing request có `Sec-Fetch-Site: cross-site` và `Sec-Fetch-Dest: document`.
-- Route chỉ dành cho app origin nhưng request đến với `same-site` từ subdomain không được tin cậy.
-- Endpoint nhạy cảm nhận `Sec-Fetch-Mode: no-cors` trong khi client bình thường dùng Fetch/XHR.
-- Request có header Fetch Metadata thiếu đột ngột sau một thay đổi browser/client.
+- State-changing request with `Sec-Fetch-Site: cross-site` and `Sec-Fetch-Dest: document`.
+- Route restricted to app origin receiving `same-site` requests from an untrusted subdomain.
+- Sensitive endpoint receiving `Sec-Fetch-Mode: no-cors` while normal clients use Fetch/XHR.
+- Requests suddenly missing Fetch Metadata headers after a browser/client change.
 
-Không dùng một giá trị `Sec-Fetch-*` làm điều kiện duy nhất cho mọi endpoint. Header có thể thiếu ở browser cũ, non-browser client hoặc luồng đặc biệt. Hãy theo dõi coverage theo browser family và route.
+Do not use a single `Sec-Fetch-*` value as the sole condition for all endpoints. Headers may be absent on legacy browsers, non-browser clients, or special flows. Track coverage by browser family and route.
 
-### 7.5. Hành động thành công trong ngữ cảnh đáng ngờ
+### 7.5. Successful actions in suspicious contexts
 
-Đây là nhóm cần ưu tiên vì request đã qua được các lớp kiểm soát hoặc exception. Ví dụ:
+This group deserves priority because the request bypassed controls or used exceptions. Examples:
 
-- Sensitive action thành công sau một chuỗi CSRF rejection cùng session.
-- User/tenant nhận hành động mà trước đó không có hoạt động UI tương ứng trong hệ thống telemetry (chỉ là tín hiệu phụ, vì không phải mọi UI event đều được ghi).
-- Request thành công từ origin class không thường dùng cho route.
-- Nhiều tài khoản thực hiện cùng hành động từ một nguồn trong thời gian ngắn.
+- Sensitive action succeeds after a sequence of CSRF rejections in the same session.
+- User/tenant receives an action with no prior corresponding UI activity in telemetry (secondary signal only, as not all UI events are logged).
+- Request succeeds from an origin class not normally used for the route.
+- Multiple accounts perform the same action from one source within a short period.
 
-Không coi thiếu client-side click telemetry là bằng chứng CSRF. Client telemetry có thể bị chặn, mất do mạng hoặc không được bật. Dùng backend action log và policy decision làm nguồn sự thật.
+Do not treat missing client-side click telemetry as proof of CSRF. Client telemetry may be blocked, dropped on the network, or disabled. Use backend action logs and policy decisions as the source of truth.
 
-## 8. Ví dụ middleware ghi nhận CSRF rejection
+## 8. Example middleware recording CSRF rejections
 
-Ví dụ Express minh họa một lớp policy cho route dùng session cookie. Các hàm `verifyCsrfToken`, `audit.emit` và `getPseudonymousPrincipal` là abstraction của ứng dụng, cần được triển khai theo hệ thống thực tế.
+This Express example illustrates a policy layer for routes using session cookies. The functions `verifyCsrfToken`, `audit.emit`, and `getPseudonymousPrincipal` are application abstractions to be implemented per the real system.
 
 ```js
 const APP_ORIGIN = "https://app.example.com";
@@ -398,207 +398,207 @@ function csrfMonitoringAndProtection(req, res, next) {
 }
 ```
 
-Đây là ví dụ cho một ứng dụng chỉ nhận unsafe request từ app origin và không có cross-site exception. Trong production, cần xử lý `Origin` vắng mặt theo policy rõ ràng, kiểm tra `Referer` như fallback nếu thiết kế yêu cầu, và cấu hình exception riêng cho SSO/payment callback. Không mặc định mọi request không có `Origin` đều hợp lệ.
+This example targets an application accepting unsafe requests solely from the app origin with no cross-site exceptions. In production, handle missing `Origin` per explicit policy, check `Referer` as a fallback if design requires, and configure dedicated exceptions for SSO/payment callbacks. Never assume all requests without `Origin` are valid.
 
-Trong middleware thực tế, `req.route` có thể chưa có trước khi router match; nên lấy route template sau khi định tuyến hoặc dùng route metadata được gắn từ router. Không dùng `req.originalUrl` làm route label vì có thể chứa query nhạy cảm. Nếu app hỗ trợ nhiều origin, so sánh với allowlist cấu hình và parse origin bằng URL parser.
+In real middleware, `req.route` may not be populated prior to router matching; obtain the route template post-routing or via route metadata attached by the router. Never use `req.originalUrl` as a route label since it may contain sensitive query parameters. If the app supports multiple origins, compare against a configured allowlist and parse origins using a URL parser.
 
-Đoạn code trên dùng `Sec-Fetch-Site` như một điều kiện từ chối cho route được bảo vệ. Chỉ áp dụng khi đã xác nhận mọi luồng hợp lệ của route đều same-origin/site theo policy. Nếu có SSO hoặc partner flow, hãy định nghĩa rule riêng thay vì bỏ qua validation toàn cục.
+The snippet uses `Sec-Fetch-Site` as a rejection condition for protected routes. Apply this only after confirming all valid flows for the route are same-origin/site per policy. If SSO or partner flows exist, define dedicated rules rather than disabling validation globally.
 
-## 9. Dashboard và metric
+## 9. Dashboards and metrics
 
-Dashboard nên giúp đội vận hành nhận biết xu hướng, route bị nhắm tới và tác động đến user hợp lệ.
+Dashboards should help operators identify trends, targeted routes, and impact on legitimate users.
 
-Các metric gợi ý:
+Recommended metrics:
 
-| Metric | Dimension phù hợp | Câu hỏi |
+| Metric | Suitable dimensions | Question |
 | --- | --- | --- |
-| `csrf_validation_total` | route template, method, result | Tổng request đã được kiểm tra. |
-| `csrf_rejected_total` | route template, reason, browser family | Rejection tăng ở route hoặc browser nào? |
-| `csrf_origin_mismatch_total` | route, origin class | Có nguồn ngoài allowlist đang thử request không? |
-| `csrf_fetch_site_total` | route, fetch site, decision | Request cross-site đang được xử lý ra sao? |
-| `csrf_token_failure_ratio` | route, release, reason | Có deploy làm token validation lỗi hàng loạt không? |
-| `sensitive_action_allowed_total` | action class, route, risk | Có hành động nhạy cảm thành công bất thường không? |
-| `csrf_exception_total` | route, exception ID | Exception nào đang được dùng và với tần suất nào? |
+| `csrf_validation_total` | route template, method, result | Total requests checked. |
+| `csrf_rejected_total` | route template, reason, browser family | Which routes or browsers show rising rejections? |
+| `csrf_origin_mismatch_total` | route, origin class | Are sources outside the allowlist attempting requests? |
+| `csrf_fetch_site_total` | route, fetch site, decision | How are cross-site requests being handled? |
+| `csrf_token_failure_ratio` | route, release, reason | Did a deployment break token validation widely? |
+| `sensitive_action_allowed_total` | action class, route, risk | Are sensitive actions succeeding abnormally? |
+| `csrf_exception_total` | route, exception ID | Which exceptions are active and at what frequency? |
 
-Không đưa raw URL, session ID, token, user ID hoặc origin tùy ý làm metric label vì có thể gây cardinality cao và lộ dữ liệu. Dùng route template và nhóm origin. Chi tiết điều tra nên nằm trong security event có access control.
+Do not use raw URLs, session IDs, tokens, user IDs, or arbitrary origins as metric labels to avoid high cardinality and data leaks. Use route templates and origin classes. Investigative details belong in access-controlled security events.
 
-### 9.1. Biểu đồ nên có
+### 9.1. Essential charts
 
-- CSRF validation và rejection theo thời gian.
-- Rejection theo reason code và route risk.
-- Tỷ lệ token failure theo release/build.
-- Fetch Metadata `cross-site` trên unsafe method.
-- Origin mismatch theo origin class.
-- Sensitive action success/reject theo action class.
-- Top route có tỷ lệ rejection tăng nhanh.
-- Phân bố theo browser family/version ở mức tổng hợp.
+- CSRF validations and rejections over time.
+- Rejections by reason code and route risk.
+- Token failure ratio by release/build.
+- Fetch Metadata `cross-site` on unsafe methods.
+- Origin mismatches by origin class.
+- Sensitive action successes/rejections by action class.
+- Top routes with rapidly rising rejection rates.
+- Aggregate distribution by browser family/version.
 
-Luôn hiển thị cả số tuyệt đối và tỷ lệ. Tỷ lệ 100% trên một request không có cùng ý nghĩa với 10.000 request bị từ chối trong một phút.
+Always show absolute counts alongside rates. A 100% rate over one request does not carry the same meaning as 10,000 rejected requests in one minute.
 
-## 10. Alerting và ngưỡng phát hiện
+## 10. Alerting and detection thresholds
 
-Không nên gửi alert cho mọi request thiếu token. Hãy kết hợp mức rủi ro route, số lượng, tốc độ tăng và nhiều tín hiệu độc lập.
+Do not alert on every request missing a token. Combine route risk, volume, rate of increase, and multiple independent signals.
 
-Một số rule gợi ý:
+Suggested rules:
 
-| Rule | Điều kiện ví dụ | Mức ưu tiên |
+| Rule | Example condition | Priority |
 | --- | --- | --- |
-| CSRF high-risk attempt | Route tài chính/quản trị + token invalid/missing + Origin mismatch hoặc `cross-site`. | Cao |
-| CSRF rejection burst | Rejection vượt baseline và vượt ngưỡng số lượng tối thiểu trong cửa sổ ngắn. | Trung bình đến cao |
-| Token failures after deploy | Token failure tăng đồng thời trên nhiều browser sau release. | Cao, có thể là regression |
-| Origin spray | Nhiều origin lạ thử cùng route nhạy cảm. | Cao nếu có pattern rõ |
-| Cross-site action accepted | Sensitive action được phép trong context cross-site ngoài exception đã duyệt. | Rất cao |
-| Exception usage spike | Route exception nhận nhiều request hơn baseline. | Trung bình đến cao |
+| CSRF high-risk attempt | Financial/admin route + invalid/missing token + Origin mismatch or `cross-site`. | High |
+| CSRF rejection burst | Rejections exceed baseline and minimum count threshold in a short window. | Medium to high |
+| Token failures after deploy | Token failures spike across multiple browsers after a release. | High, potential regression |
+| Origin spray | Multiple unfamiliar origins probing the same sensitive route. | High if clear pattern |
+| Cross-site action accepted | Sensitive action allowed in cross-site context outside approved exceptions. | Very high |
+| Exception usage spike | Exception route receives higher traffic than baseline. | Medium to high |
 
-Ngưỡng số cụ thể phải được hiệu chỉnh theo traffic và baseline của hệ thống. Một cách tiếp cận là yêu cầu đồng thời:
+Specific numerical thresholds must be calibrated to system traffic and baselines. One approach requires simultaneously:
 
-- Mức tối thiểu request để tránh alert vì một sự kiện đơn lẻ.
-- Tỷ lệ rejection cao hơn baseline của route.
-- Tốc độ tăng đáng kể trong cửa sổ 5–15 phút.
-- Ít nhất hai tín hiệu độc lập, ví dụ token invalid cùng origin mismatch.
-- Route có action risk cao hoặc nhiều principal bị ảnh hưởng.
+- Minimum request floor to avoid alerting on a single event.
+- Rejection ratio higher than the route's baseline.
+- Significant spike within a 5–15 minute window.
+- At least two independent signals, e.g., invalid token plus origin mismatch.
+- Route with high action risk or multiple affected principals.
 
-Alert cho hành động nhạy cảm đã thành công trong context cross-site hoặc origin mismatch ngoài allowlist có thể cần ngưỡng thấp hơn vì impact lớn. Tuy nhiên, cần kiểm tra exception đã phê duyệt trước khi paging.
+Alerts for sensitive actions succeeding in cross-site contexts or out-of-allowlist origin mismatches may need lower thresholds due to high impact. However, verify against approved exceptions before paging.
 
-### 10.1. Phân biệt tấn công với lỗi triển khai
+### 10.1. Distinguishing attacks from deployment errors
 
-Một đợt `csrf_token_missing` tăng có thể do:
+A surge in `csrf_token_missing` can be caused by:
 
-- Deploy frontend không gửi hidden token hoặc header.
-- Backend rotate session nhưng trang cũ vẫn còn mở.
-- CDN cache HTML có token cũ hoặc token dùng chung sai cách.
-- Một browser update thay đổi cookie behavior.
-- Một integration hợp lệ không được thêm vào allowlist.
-- Tấn công tự động gửi request không có token.
+- Frontend deployment failing to send the hidden token or header.
+- Backend rotating sessions while old pages remain open.
+- CDN caching HTML containing stale or improperly shared tokens.
+- A browser update altering cookie behavior.
+- A legitimate integration omitted from the allowlist.
+- Automated attacks sending tokenless requests.
 
-Đối chiếu thời điểm deploy, release ID, browser family, route và user impact trước khi kết luận. Nếu rejection tăng đồng loạt ngay sau release và tập trung trên một phiên bản frontend, ưu tiên kiểm tra regression. Nếu origin lạ và token failure tập trung vào một route nhạy cảm từ nhiều account, tăng mức nghi ngờ tấn công.
+Correlate deployment times, release IDs, browser families, routes, and user impact before concluding. If rejections spike simultaneously right after a release and cluster on one frontend version, prioritize checking for a regression. If unfamiliar origins and token failures concentrate on a sensitive route across many accounts, raise attack suspicion.
 
-## 11. False positive và ngoại lệ hợp lệ
+## 11. False positives and legitimate exceptions
 
-Detection CSRF có thể tạo false positive nếu bỏ qua ngữ cảnh tích hợp.
+CSRF detection can produce false positives if integration contexts are ignored.
 
-### 11.1. SSO và OAuth/OIDC callback
+### 11.1. SSO and OAuth/OIDC callbacks
 
-Luồng đăng nhập có thể điều hướng cross-site giữa identity provider và ứng dụng. Bảo vệ callback bằng giao thức tương ứng:
+Login flows may navigate cross-site between the identity provider and the application. Protect callbacks using protocol mechanisms:
 
-- `state` ngẫu nhiên, ràng buộc với phiên khởi tạo.
-- PKCE cho authorization code flow khi áp dụng.
-- Kiểm tra issuer, audience, redirect URI và nonce theo giao thức.
-- Không bỏ qua kiểm tra chỉ vì callback đến từ identity provider.
+- Random `state` bound to the initiating session.
+- PKCE for authorization code flows when applicable.
+- Verify issuer, audience, redirect URI, and nonce per protocol.
+- Never skip checks simply because the callback originates from an identity provider.
 
-Callback có thể dùng top-level navigation và cookie behavior khác với Fetch/XHR. Tạo rule riêng cho endpoint callback, ghi exception ID và kiểm thử luồng hợp lệ lẫn callback giả.
+Callbacks may use top-level navigations and exhibit different cookie behaviors than Fetch/XHR. Create dedicated rules for callback endpoints, document exception IDs, and test both valid and forged callbacks.
 
-### 11.2. Payment provider
+### 11.2. Payment providers
 
-Payment return URL có thể được browser điều hướng từ site của nhà cung cấp. Không coi navigation đó là bằng chứng giao dịch đã thanh toán. Xác minh trạng thái qua server-to-server notification hoặc API có chữ ký/credential, kiểm tra transaction ID và idempotency.
+Payment return URLs may be navigated by the browser from the provider's site. Never treat that navigation as proof that a transaction succeeded. Verify payment status via signed/credentialed server-to-server notifications or APIs, checking transaction IDs and idempotency.
 
-Nếu provider gửi form POST cross-site, dùng cơ chế xác thực callback theo giao thức được hỗ trợ. Không tắt CSRF protection trên toàn bộ payment route chỉ để cho callback hoạt động.
+If a provider sends a cross-site form POST, use protocol-supported callback authentication. Do not disable CSRF protection across all payment routes merely to make the callback work.
 
-### 11.3. Browser privacy và Referrer-Policy
+### 11.3. Browser privacy and Referrer-Policy
 
-`Referer` có thể vắng mặt hoặc chỉ còn origin do policy. Third-party cookie restriction có thể làm cookie không được gửi trong iframe. Các trường hợp này không tự chứng minh CSRF.
+`Referer` may be absent or trimmed to origin due to policy. Third-party cookie restrictions may prevent cookies from being sent inside iframes. These cases do not prove CSRF on their own.
 
-Detection cần ưu tiên token validation và route policy; xem header thiếu là `missing` để theo dõi coverage, không tự động gắn nhãn `attack`.
+Detection must prioritize token validation and route policy; treat missing headers as `missing` to monitor coverage rather than automatically labeling them `attack`.
 
-### 11.4. Client cũ và non-browser client
+### 11.4. Legacy clients and non-browser clients
 
-Browser cũ có thể không gửi Fetch Metadata. Native app, CLI hoặc service integration có thể không có `Sec-Fetch-*`. Nếu endpoint hỗ trợ các client này, xác định authentication mechanism riêng, ví dụ bearer token hoặc mutual authentication, và không dùng header browser làm bằng chứng duy nhất.
+Older browsers may not send Fetch Metadata. Native apps, CLIs, or service integrations may lack `Sec-Fetch-*`. If an endpoint supports these clients, define separate authentication mechanisms such as bearer tokens or mutual authentication, and never rely on browser headers as sole proof.
 
-Client không phải browser có thể giả mạo `Origin` và `Sec-Fetch-*`. Không dùng chúng để xác thực client hoặc bỏ qua CSRF token cho cookie-authenticated endpoint.
+Non-browser clients can spoof `Origin` and `Sec-Fetch-*`. Never use them to authenticate clients or bypass CSRF tokens for cookie-authenticated endpoints.
 
-## 12. Phản ứng khi phát hiện CSRF
+## 12. Responding to CSRF detections
 
-Khi detection tạo alert, quy trình phản ứng nên bắt đầu từ request và hành động thực tế.
+When detection triggers an alert, the response workflow should start from the actual request and action.
 
-1. Xác định route, method, action risk, request ID và thời điểm.
-2. Xem CSRF token result, Origin class, Referer class và Fetch Metadata đã chuẩn hóa.
-3. Kiểm tra request có session cookie hay principal nào được xác thực; không mở hoặc sao chép giá trị credential.
-4. Đối chiếu sensitive action log để biết request có tạo thay đổi trạng thái hay đã bị chặn.
-5. Kiểm tra nguồn request, account/tenant bị ảnh hưởng và các request liên quan trong cùng khoảng thời gian.
-6. Đối chiếu deploy, feature flag, SSO/payment exception và browser update để loại trừ regression.
-7. Nếu có hành động trái phép thành công, xử lý theo incident response: khóa/revoke session liên quan, đảo ngược giao dịch nếu quy trình cho phép, bảo toàn log an toàn và đánh giá phạm vi.
-8. Sửa nguyên nhân ở server-side validation, cookie policy, route semantics hoặc exception scope.
-9. Bổ sung regression test và theo dõi metric sau khi triển khai.
+1. Identify route, method, action risk, request ID, and timestamp.
+2. Inspect CSRF token result, Origin class, Referer class, and normalized Fetch Metadata.
+3. Check whether the request carried a session cookie or authenticated principal; never view or copy raw credential values.
+4. Cross-reference sensitive action logs to confirm whether the request changed state or was blocked.
+5. Inspect request sources, affected accounts/tenants, and related requests in the same timeframe.
+6. Correlate deployments, feature flags, SSO/payment exceptions, and browser updates to rule out regressions.
+7. If an unauthorized action succeeded, follow incident response: lock/revoke affected sessions, reverse transactions if permitted by process, preserve logs securely, and assess blast radius.
+8. Remediate root cause in server-side validation, cookie policy, route semantics, or exception scope.
+9. Add regression tests and monitor metrics post-deployment.
 
-Không chặn toàn bộ một quốc gia, ASN hoặc browser family chỉ từ một CSRF signal. Nếu cần rate limit hoặc block, áp dụng theo route/session/account với căn cứ và thời hạn rõ; tránh gây gián đoạn diện rộng cho người dùng hợp lệ.
+Never block an entire country, ASN, or browser family based on a single CSRF signal. If rate limiting or blocking is required, apply it by route/session/account with clear justification and duration; avoid broad disruption to legitimate users.
 
-### 12.1. Mức độ sự cố
+### 12.1. Incident severity levels
 
-| Mức | Ví dụ | Hành động |
+| Severity | Example | Action |
 | --- | --- | --- |
-| Informational | Một request thiếu Referer, token hợp lệ và route ít rủi ro. | Ghi nhận, không paging. |
-| Low | Một vài token failure trên route thông thường, không có action thành công. | Theo dõi trend và kiểm tra client behavior. |
-| Medium | Rejection burst hoặc origin mismatch lặp lại trên route state-changing. | Điều tra nguồn, kiểm tra account/tenant và rule liên quan. |
-| High | Nhiều tín hiệu mạnh trên route tài chính/quản trị hoặc nhiều principal bị nhắm tới. | Kích hoạt security on-call và đánh giá containment. |
-| Critical | Sensitive action trái phép đã thành công hoặc có bằng chứng thay đổi dữ liệu. | Incident response, revoke/contain, đánh giá tác động và thông báo theo quy trình tổ chức. |
+| Informational | Single request missing Referer, valid token, low-risk route. | Log, do not page. |
+| Low | A few token failures on standard routes, no succeeded actions. | Monitor trend and check client behavior. |
+| Medium | Rejection burst or repeated origin mismatches on state-changing routes. | Investigate source, check accounts/tenants and related rules. |
+| High | Multiple strong signals on financial/admin routes or multiple principals targeted. | Page security on-call and evaluate containment. |
+| Critical | Unauthorized sensitive action succeeded or evidence of data modification. | Incident response, revoke/contain, assess impact, and notify per organizational procedure. |
 
-Mức severity cuối cùng cần xét impact thực tế, số lượng user/resource và khả năng đảo ngược.
+Final severity must account for actual impact, affected user/resource counts, and reversibility.
 
-## 13. Tích hợp WAF, gateway và SIEM
+## 13. Integrating WAF, gateway, and SIEM
 
-WAF hoặc API gateway có thể phát hiện pattern request, rate anomaly và một số header bất thường. Tuy nhiên, CSRF token thường gắn với session và logic nghiệp vụ nên ứng dụng vẫn phải validate ở server.
+A WAF or API gateway can detect request patterns, rate anomalies, and certain anomalous headers. However, CSRF tokens are typically bound to sessions and business logic, so the application must still perform server-side validation.
 
-Rà soát tích hợp:
+Integration checklist:
 
-- Reverse proxy có giữ `Origin`, `Referer` và `Sec-Fetch-*` nguyên vẹn không?
-- Header do client gửi có bị proxy tự ghi đè hoặc chuẩn hóa sai không?
-- `X-Forwarded-*` có chỉ được tin từ proxy đáng tin không?
-- Gateway có tạo request ID và chuyển tiếp nhất quán đến application log không?
-- WAF rule có làm block nhầm SSO/payment callback không?
-- SIEM có chuẩn hóa event và loại bỏ credential trước khi ingest không?
-- Metric label có giới hạn cardinality và không chứa raw token/URL không?
+- Does the reverse proxy preserve `Origin`, `Referer`, and `Sec-Fetch-*` intact?
+- Are client-sent headers overwritten or mis-normalized by the proxy?
+- Are `X-Forwarded-*` headers trusted strictly from trusted proxies?
+- Does the gateway generate request IDs and propagate them consistently to application logs?
+- Do WAF rules mistakenly block SSO/payment callbacks?
+- Does the SIEM normalize events and strip credentials before ingestion?
+- Do metric labels bound cardinality and avoid raw tokens/URLs?
 
-Nếu ứng dụng tin header do proxy thêm, chỉ chấp nhận header đó khi request đến từ proxy đáng tin và proxy xóa giá trị client tự gửi trước khi thêm giá trị mới. Không dùng header `X-Forwarded-Origin` hoặc header tùy biến do client có thể tự đặt làm bằng chứng origin nếu không có trust boundary rõ.
+If the application trusts proxy-added headers, accept them only when requests arrive from trusted proxies and ensure the proxy strips any client-supplied values before injecting new ones. Never use `X-Forwarded-Origin` or custom client-settable headers as origin proof without a clear trust boundary.
 
-## 14. Kiểm thử CSRF detection
+## 14. Testing CSRF detection
 
-Kiểm thử detection cần xác minh cả quyết định bảo vệ lẫn event được phát ra. Chỉ kiểm tra status `403` chưa đủ nếu log không ghi reason hoặc event chứa dữ liệu nhạy cảm.
+Detection testing must verify both the protection decision and the emitted events. Checking a `403` status alone is insufficient if logs omit reasons or events leak sensitive data.
 
-| Kịch bản | Cách kiểm tra | Kết quả mong đợi |
+| Scenario | Test method | Expected outcome |
 | --- | --- | --- |
-| Token hợp lệ, same-origin | Gửi state-changing request từ app test với token hợp lệ. | Request được xử lý; event validation ghi `valid` hoặc metric tương ứng. |
-| Token thiếu | Gửi request fixture thiếu CSRF token. | Request bị từ chối trước business logic; event reason `csrf_token_missing`. |
-| Token sai | Gửi token giả trong môi trường test. | Request bị từ chối; event `csrf_token_invalid`; không log token. |
-| Origin mismatch | Gửi từ attacker test origin. | Route policy từ chối; event origin class `mismatch`. |
-| Fetch Metadata cross-site | Gửi browser request từ attacker origin. | Route được bảo vệ từ chối theo policy; event `cross-site`. |
-| Referer bị loại bỏ | Dùng policy `no-referrer` trên fixture. | Không tự kết luận tấn công chỉ vì Referer thiếu; token và policy vẫn được kiểm tra. |
-| SameSite cookie không gửi | Dùng cross-site context và cookie policy test. | Request không được xác thực hoặc bị từ chối; không coi cookie absence tự nó là CSRF. |
-| SSO callback hợp lệ | Chạy flow callback test với state/PKCE hợp lệ. | Callback được xử lý qua exception hẹp và có log phù hợp. |
-| SSO state sai | Thay state trong callback test. | Callback bị từ chối và có event reason riêng. |
-| Sensitive action thành công | Gửi request hợp lệ từ app test. | Có action audit event gắn request ID; không có payload nhạy cảm. |
-| Burst rejection | Phát số lượng request test nhỏ theo kịch bản giới hạn. | Metric tăng và alert rule test được kích hoạt đúng ngưỡng lab. |
-| Telemetry privacy | Kiểm tra event/log đã phát. | Không có cookie, token, body hoặc raw query/fragment. |
+| Valid token, same-origin | Send state-changing request from test app with valid token. | Request processed; validation event logs `valid` or corresponding metric. |
+| Missing token | Send fixture request lacking CSRF token. | Request rejected prior to business logic; event reason `csrf_token_missing`. |
+| Invalid token | Send fake token in test environment. | Request rejected; event `csrf_token_invalid`; token not logged. |
+| Origin mismatch | Send from attacker test origin. | Route policy rejects; event origin class `mismatch`. |
+| Fetch Metadata cross-site | Send browser request from attacker origin. | Protected route rejects per policy; event `cross-site`. |
+| Stripped Referer | Use `no-referrer` policy on fixture. | Does not conclude attack solely from missing Referer; token and policy still checked. |
+| SameSite cookie omitted | Use cross-site context and cookie policy test. | Request unauthenticated or rejected; cookie absence alone not treated as CSRF. |
+| Valid SSO callback | Run test callback flow with valid state/PKCE. | Callback processed via narrow exception and properly logged. |
+| Invalid SSO state | Tamper with state in callback test. | Callback rejected with dedicated reason event. |
+| Sensitive action succeeded | Send valid request from test app. | Action audit event emitted with request ID; no sensitive payload. |
+| Burst rejection | Emit small controlled burst of test requests. | Metric increases and lab alert rule triggers at threshold. |
+| Telemetry privacy | Inspect emitted events/logs. | No cookies, tokens, bodies, or raw queries/fragments. |
 
-### 14.1. Browser test với nhiều origin
+### 14.1. Multi-origin browser test
 
-Dựng ba origin HTTPS trong staging:
+Set up three HTTPS origins in staging:
 
 ```text
-https://app.example.test       Ứng dụng và endpoint thay đổi trạng thái
-https://attacker.test          Trang tạo request cross-site
-https://idp.example.test       Identity provider giả lập cho SSO test
+https://app.example.test       Application and state-changing endpoints
+https://attacker.test          Site generating cross-site requests
+https://idp.example.test       Mock identity provider for SSO tests
 ```
 
-Từ `attacker.test`, tạo form POST đến endpoint test. Dùng user test đã đăng nhập ở `app.example.test`. Xác nhận server từ chối vì thiếu CSRF proof hoặc origin không hợp lệ, state không đổi và event detection có reason code.
+From `attacker.test`, submit a POST form to the test endpoint using a logged-in test user at `app.example.test`. Confirm the server rejects due to missing CSRF proof or invalid origin, state remains unchanged, and the detection event records the reason code.
 
-Sau đó chạy luồng app same-origin hợp lệ và SSO callback giả lập để bảo đảm rule không chặn nhầm. Không dùng endpoint thanh toán hoặc dữ liệu production trong lab.
+Then run valid same-origin app flows and mock SSO callbacks to ensure rules do not block legitimate traffic. Never use production endpoints or data in the lab.
 
-### 14.2. Test log schema
+### 14.2. Testing log schemas
 
-Test tự động nên đọc security event từ test sink và assert:
+Automated tests should read security events from a test sink and assert:
 
-- Có `request_id`, route template, method, decision và reason code.
-- Fetch Metadata được chuẩn hóa.
-- Principal identifier đã pseudonymize theo quy định.
-- Không có field tên `cookie`, `authorization`, `csrf_token`, `session_id` hoặc body.
-- URL không chứa query/fragment nhạy cảm.
-- Một request chỉ tạo event theo quy ước, không nhân đôi metric.
+- Presence of `request_id`, route template, method, decision, and reason code.
+- Normalized Fetch Metadata.
+- Pseudonymized principal identifiers per standards.
+- Absence of fields named `cookie`, `authorization`, `csrf_token`, `session_id`, or body.
+- URLs free of sensitive queries/fragments.
+- One request emits events per convention without double-counting metrics.
 
-Không chỉ tìm tên field; kiểm tra cả nested object và chuỗi message để tránh token bị nhúng trong error text.
+Do not check field names alone; inspect nested objects and message strings so tokens are not embedded inside error text.
 
-## 15. Ví dụ truy vấn phân tích log
+## 15. Example log analysis queries
 
-Ví dụ SQL giả định bảng `security_events` đã lưu event được làm sạch:
+SQL examples assuming a `security_events` table storing sanitized events:
 
 ```sql
 SELECT
@@ -613,9 +613,9 @@ GROUP BY route_template, reason
 ORDER BY rejected_requests DESC;
 ```
 
-Truy vấn này giúp tìm route và reason có rejection tăng trong 15 phút gần nhất. Cú pháp interval và tên cột cần điều chỉnh theo hệ quản trị log/database. `principal_key` nên là identifier pseudonymous; không dùng raw session ID làm dimension.
+This query finds routes and reasons with rising rejections over the last 15 minutes. Adapt interval syntax and column names to your log/database engine. `principal_key` should be a pseudonymous identifier; never use raw session IDs as dimensions.
 
-Ví dụ truy vấn request có nhiều tín hiệu:
+Example query for requests with multiple signals:
 
 ```sql
 SELECT
@@ -637,74 +637,74 @@ GROUP BY route_template, method
 ORDER BY suspicious_requests DESC;
 ```
 
-Đây là truy vấn điều tra, không phải rule alert hoàn chỉnh. Hãy thêm baseline, ngưỡng tối thiểu, exception ID và điều kiện giảm false positive trước khi paging.
+This is an investigative query, not a complete alert rule. Add baselines, minimum floors, exception IDs, and false-positive filters before paging.
 
-## 16. Những lỗi thường gặp
+## 16. Common mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Remediation |
 | --- | --- | --- |
-| Chỉ log CSRF token sai | Bỏ lỡ origin mismatch, Fetch Metadata và hành động nhạy cảm đã thành công. | Ghi validation event cùng sensitive action audit event. |
-| Ghi token/session cookie vào log | Credential có thể bị dùng lại nếu log bị lộ. | Chỉ ghi reason code và identifier pseudonymous. |
-| Coi thiếu Referer là tấn công | False positive do Referrer-Policy hoặc browser privacy. | Dùng như tín hiệu phụ; kết hợp token và context. |
-| Tin `Sec-Fetch-Site` là danh tính client | Non-browser client có thể giả mạo header. | Dùng như tín hiệu browser context, không thay authentication. |
-| Coi `same-site` là `same-origin` | Subdomain khác có thể bị chiếm hoặc không đáng tin. | So sánh origin chính xác cho route chỉ nhận app origin. |
-| Dùng CORS thay CSRF protection | Form cross-site vẫn có thể gửi request đơn giản. | Validate token/Origin/Fetch Metadata và authorization server-side. |
-| Block mọi request cross-site | Làm hỏng SSO, payment và tích hợp hợp lệ. | Policy theo route, exception hẹp và test cả allow/deny. |
-| Alert cho từng token failure | Alert fatigue do form cũ hoặc deploy lỗi. | Baseline, ngưỡng, correlation và route risk. |
-| Không ghi request thành công | Không phát hiện hành động trái phép đã vượt qua kiểm soát. | Audit các sensitive action với request ID. |
-| Dùng raw URL làm metric label | Cardinality cao và có thể lộ query token. | Dùng route template và origin class. |
-| Chỉ dựa vào WAF | WAF không hiểu đầy đủ session/token và nghiệp vụ. | Validate CSRF ở application; WAF là lớp bổ sung. |
-| Không phân biệt lỗi deploy với tấn công | Có thể block user hợp lệ hoặc bỏ lỡ attack. | Đối chiếu release, browser, route và nhiều tín hiệu. |
+| Logging only bad CSRF tokens | Misses origin mismatches, Fetch Metadata, and succeeded sensitive actions. | Log validation events alongside sensitive action audit events. |
+| Logging tokens/session cookies | Credentials can be replayed if logs leak. | Log only reason codes and pseudonymous identifiers. |
+| Treating missing Referer as an attack | False positives due to Referrer-Policy or browser privacy. | Use as secondary signal; combine with tokens and context. |
+| Trusting `Sec-Fetch-Site` as client identity | Non-browser clients can spoof headers. | Use as a browser context signal, not an authentication substitute. |
+| Treating `same-site` as `same-origin` | Other subdomains may be compromised or untrusted. | Compare exact origins for routes restricted to app origin. |
+| Using CORS instead of CSRF protection | Cross-site forms can still send simple requests. | Validate tokens/Origin/Fetch Metadata and server-side authorization. |
+| Blocking all cross-site requests | Breaks SSO, payments, and valid integrations. | Per-route policies, narrow exceptions, and test both allow/deny. |
+| Alerting on individual token failures | Alert fatigue from stale forms or buggy deploys. | Baselines, thresholds, correlation, and route risk. |
+| Not logging successful requests | Fails to detect unauthorized actions that bypassed controls. | Audit sensitive actions with request IDs. |
+| Using raw URLs as metric labels | High cardinality and potential query token leaks. | Use route templates and origin classes. |
+| Relying solely on WAF | WAF lacks full session/token and business context. | Validate CSRF in the application; WAF is an extra layer. |
+| Not separating deploy bugs from attacks | Risk of blocking legitimate users or missing attacks. | Correlate releases, browsers, routes, and multiple signals. |
 
-## 17. Checklist vận hành CSRF detection
+## 17. CSRF detection operational checklist
 
 ### Coverage
 
-- [ ] Inventory tất cả endpoint thay đổi trạng thái dùng cookie/session.
-- [ ] GET/HEAD/OPTIONS không thực hiện side effect nghiệp vụ.
-- [ ] Route nhạy cảm có CSRF protection phù hợp và authorization độc lập.
-- [ ] SSO, payment và partner callback có exception hẹp, owner và test riêng.
+- [ ] Inventory all state-changing endpoints using cookies/sessions.
+- [ ] GET/HEAD/OPTIONS perform no business side effects.
+- [ ] Sensitive routes have appropriate CSRF protection and independent authorization.
+- [ ] SSO, payment, and partner callbacks have narrow exceptions, owners, and dedicated tests.
 
 ### Detection signals
 
-- [ ] CSRF token validation có reason code chuẩn hóa.
-- [ ] Origin được parse và so sánh chính xác với allowlist.
-- [ ] Referer được xử lý như tín hiệu bổ sung, không bắt buộc trong mọi context.
-- [ ] Fetch Metadata được thu thập và phân tích theo route/browser support.
-- [ ] Cookie presence chỉ được ghi dạng boolean khi cần; không log giá trị.
-- [ ] `same-site` không bị coi tương đương `same-origin`.
+- [ ] CSRF token validation emits normalized reason codes.
+- [ ] Origin is parsed and compared strictly against an allowlist.
+- [ ] Referer is handled as a supplementary signal, not mandatory in all contexts.
+- [ ] Fetch Metadata is collected and analyzed by route/browser support.
+- [ ] Cookie presence is logged only as a boolean when needed; values are never logged.
+- [ ] `same-site` is never treated as equivalent to `same-origin`.
 
-### Telemetry và alert
+### Telemetry and alerting
 
-- [ ] Rejection event và sensitive action event có correlation ID.
-- [ ] Log không chứa token, cookie, Authorization, body hoặc query nhạy cảm.
-- [ ] Dashboard có số tuyệt đối, tỷ lệ, route risk và browser breakdown.
-- [ ] Alert có baseline, ngưỡng tối thiểu và kiểm soát false positive.
-- [ ] Metric label dùng route template/origin class, tránh cardinality cao.
-- [ ] SIEM/WAF/gateway giữ header và request ID theo trust boundary rõ.
+- [ ] Rejection events and sensitive action events share a correlation ID.
+- [ ] Logs contain no tokens, cookies, Authorization headers, bodies, or sensitive queries.
+- [ ] Dashboards include absolute counts, rates, route risk, and browser breakdown.
+- [ ] Alerts have baselines, minimum floors, and false-positive controls.
+- [ ] Metric labels use route templates/origin classes, avoiding high cardinality.
+- [ ] SIEM/WAF/gateway preserve headers and request IDs across clear trust boundaries.
 
 ### Response
 
-- [ ] Có quy trình xác minh request có tạo side effect hay không.
-- [ ] Có cách revoke session và xử lý resource bị thay đổi trái phép.
-- [ ] Có bước phân biệt attack với deploy/client regression.
-- [ ] Có regression test cho từng finding và exception.
+- [ ] Process exists to verify whether a request caused side effects.
+- [ ] Mechanism exists to revoke sessions and remediate unauthorized resource changes.
+- [ ] Steps exist to distinguish attacks from deploy/client regressions.
+- [ ] Regression tests exist for each finding and exception.
 
-## 18. Bài thực hành
+## 18. Practice lab
 
-Xây dựng một staging app có session cookie, endpoint đổi email giả lập, trang attacker và một identity provider giả lập. Dùng dữ liệu test.
+Build a staging app with session cookies, a mock email-change endpoint, an attacker page, and a mock identity provider. Use test data.
 
-1. Lập inventory endpoint state-changing và xác định route risk.
-2. Bổ sung CSRF token validation và Origin allowlist cho endpoint đổi email.
-3. Thu thập `Sec-Fetch-Site`, `Sec-Fetch-Mode`, `Sec-Fetch-Dest` và Referer class ở server.
-4. Phát event `csrf.validation.rejected` với reason code khi request bị từ chối.
-5. Phát event riêng cho sensitive action thành công và nối bằng request ID.
-6. Tạo request hợp lệ same-origin, request thiếu token và request cross-site từ attacker origin.
-7. Tạo SSO callback hợp lệ và callback có state sai; xác minh exception không làm yếu route khác.
-8. Tạo burst nhỏ có giới hạn để kiểm tra metric, dashboard và alert threshold.
-9. Kiểm tra false positive khi Referer bị loại bỏ hoặc Fetch Metadata không có.
-10. Kiểm tra log/event không chứa cookie, token, Authorization, raw query hoặc body.
-11. Viết truy vấn tìm route có rejection tăng và xác minh kết quả với request fixture.
-12. Lập báo cáo gồm tín hiệu, quyết định, action outcome, false positive đã loại trừ và bước phản ứng.
+1. Inventory state-changing endpoints and determine route risk.
+2. Add CSRF token validation and an Origin allowlist to the email-change endpoint.
+3. Collect `Sec-Fetch-Site`, `Sec-Fetch-Mode`, `Sec-Fetch-Dest`, and Referer class on the server.
+4. Emit `csrf.validation.rejected` events with reason codes when requests are rejected.
+5. Emit separate events for succeeded sensitive actions linked by request ID.
+6. Send valid same-origin requests, tokenless requests, and cross-site requests from the attacker origin.
+7. Send valid SSO callbacks and callbacks with invalid state; confirm exceptions do not weaken other routes.
+8. Generate a small bounded burst to verify metrics, dashboards, and alert thresholds.
+9. Test false positives when Referer is stripped or Fetch Metadata is absent.
+10. Verify logs/events contain no cookies, tokens, Authorization headers, raw queries, or bodies.
+11. Write a query finding routes with rising rejections and verify results against fixture requests.
+12. Write a report detailing signals, decisions, action outcomes, excluded false positives, and response steps.
 
-Hoàn thành bài thực hành khi bạn phát hiện được request cross-site đáng ngờ, chứng minh request bị chặn trước business logic, ghi nhận được reason và action outcome bằng telemetry đã làm sạch, đồng thời không cảnh báo sai các luồng SSO hoặc browser privacy hợp lệ.
+You complete the lab when you can detect suspicious cross-site requests, prove the request was blocked prior to business logic, capture reason codes and action outcomes via sanitized telemetry, and avoid false alerts on valid SSO or browser privacy flows.

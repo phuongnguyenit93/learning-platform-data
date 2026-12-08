@@ -1,61 +1,61 @@
-# Biểu diễn đồ thị theo danh sách kề hoặc ma trận
+# Representing Graphs as Adjacency Lists or Adjacency Matrices
 
-Đồ thị (*graph*) là mô hình gồm **tập đỉnh** (*vertices*) và **tập cạnh** (*edges*). Trong các bài toán như tìm đường, duyệt mạng lưới, phụ thuộc giữa tác vụ, quan hệ bạn bè hoặc lịch trình, thuật toán cần biết **đỉnh nào kết nối với đỉnh nào**. Hai cách lưu trữ phổ biến là **danh sách kề** (*adjacency list*) và **ma trận kề** (*adjacency matrix*).
+A *graph* models a **set of vertices** and a **set of edges**. In problems such as pathfinding, network traversal, task dependencies, social connections, or scheduling, an algorithm must determine **which vertices connect to which**. Two standard storage representations are the **adjacency list** and the **adjacency matrix**.
 
-Bài học này tập trung vào **biểu diễn đồ thị như một cấu trúc dữ liệu hỗ trợ thuật toán**: cách xây dựng, tra cứu, thêm/xóa cạnh, duyệt hàng xóm, ảnh hưởng đến BFS/DFS, chi phí bộ nhớ và cách chọn theo dữ liệu. Không có cách biểu diễn nào tối ưu cho mọi yêu cầu.
+This lesson focuses on **graph representation as a supporting data structure**: how to build it, query edges, insert/delete edges, traverse neighbors, how it affects BFS/DFS, memory costs, and choosing based on data characteristics. No single representation is optimal for every workload.
 
-## 1. Trước tiên, thống nhất mô hình đồ thị
+## 1. First, standardize the graph model
 
-Ký hiệu:
+Notation:
 
-- **V** (hoặc n): số lượng đỉnh. Trong ví dụ Java, các đỉnh được đánh số từ 0 đến V − 1.
-- **E** (hoặc m): số lượng cạnh. Với đồ thị vô hướng đơn, cạnh {u, v} không phân biệt chiều; với đồ thị có hướng, cạnh (u, v) đi từ u sang v.
-- **deg(u)**: số cạnh kề với u trong đồ thị vô hướng đơn, không có vòng tự nối. Với đồ thị có hướng, cần phân biệt **out-degree** (số cạnh đi ra) và **in-degree** (số cạnh đi vào).
-- **Đồ thị thưa** (*sparse*): E tương đối nhỏ so với V², chẳng hạn một cây có E = V − 1 khi V ≥ 1.
-- **Đồ thị dày** (*dense*): E gần bậc V². Đồ thị vô hướng đơn không có vòng tự nối có tối đa V(V − 1)/2 cạnh.
+- **V** (or `n`): number of vertices. In Java examples, vertices are numbered `0` to `V - 1`.
+- **E** (or `m`): number of edges. In a simple undirected graph, an edge `{u, v}` has no direction; in a directed graph, an edge `(u, v)` goes from `u` to `v`.
+- **`deg(u)`**: number of edges incident to `u` in a simple undirected graph without self-loops. In a directed graph, distinguish **out-degree** (outgoing edges) from **in-degree** (incoming edges).
+- **Sparse graph**: `E` is relatively small compared to `V²`; for instance, a tree has `E = V - 1` when `V ≥ 1`.
+- **Dense graph**: `E` approaches `V²`. A simple undirected graph without self-loops has at most `V(V - 1)/2` edges.
 
-Những khái niệm thường ảnh hưởng trực tiếp đến việc chọn biểu diễn:
+Graph properties directly impact storage choice:
 
-| Đặc điểm | Ý nghĩa đối với lưu trữ |
+| Property | Storage implication |
 | --- | --- |
-| Vô hướng | Cần biểu diễn cả hai chiều u → v và v → u để tiện duyệt, dù chúng là một cạnh logic |
-| Có hướng | Chỉ lưu quan hệ từ u đến v; chiều ngược lại là một cạnh khác nếu có |
-| Không trọng số | Chỉ cần biết cạnh có tồn tại hay không |
-| Có trọng số | Cần thêm chi phí/độ dài/giá trị của từng cạnh |
-| Đơn (*simple*) | Không có cạnh song song, thường không có vòng tự nối u → u |
-| Đa đồ thị (*multigraph*) | Có thể có nhiều cạnh giữa cùng một cặp đỉnh; phải lưu từng cạnh hoặc số lượng cạnh |
-| Đỉnh có nhãn | Có thể cần ánh xạ nhãn bất kỳ (chuỗi, ID) sang chỉ số 0..V − 1 |
+| Undirected | Must store both `u → v` and `v → u` for traversal convenience, even though they represent one logical edge |
+| Directed | Stores only `u → v`; the reverse direction is a separate edge if present |
+| Unweighted | Only needs to record whether an edge exists |
+| Weighted | Must also store cost/length/weight per edge |
+| Simple | No parallel edges, typically no self-loops `u → u` |
+| Multigraph | Multiple edges may connect the same vertex pair; must store individual edges or multiplicities |
+| Labeled vertices | May need to map arbitrary labels (strings, IDs) to indices `0..V - 1` |
 
-Khi nói “danh sách kề O(V + E)” hoặc “ma trận kề O(V²)”, ta đang xét cách biểu diễn cơ bản. Kiểu chứa thực tế, chính sách trùng cạnh, số lượng đỉnh thay đổi và trọng số có thể thay đổi hệ số chi phí đáng kể.
+When stating "adjacency list `O(V + E)`" or "adjacency matrix `O(V²)`," we refer to the baseline representation. Concrete container types, duplicate-edge policies, dynamic vertex counts, and weights can alter constant factors substantially.
 
-## 2. Cùng một đồ thị để so sánh
+## 2. Comparing on the same graph
 
-Xét **đồ thị vô hướng đơn, không trọng số**, có 5 đỉnh {0, 1, 2, 3, 4} và 4 cạnh:
+Consider a **simple, unweighted undirected graph** with 5 vertices `{0, 1, 2, 3, 4}` and 4 edges:
 
-- {0, 1}
-- {0, 2}
-- {1, 3}
-- {2, 3}
+- `{0, 1}`
+- `{0, 2}`
+- `{1, 3}`
+- `{2, 3}`
 
-Đỉnh 4 **cô lập**: không có cạnh nào nối với 4. Đồ thị **không liên thông**, bởi từ đỉnh 0 không thể đi đến đỉnh 4.
+Vertex `4` is **isolated**: it has no incident edges. The graph is **disconnected** because vertex `4` cannot be reached from vertex `0`.
 
-Hình dung các mối nối:
+Visualizing the connections:
 
 ```text
     0
    / \
-  1   2     4 (cô lập)
+  1   2     4 (isolated)
    \ /
     3
 ```
 
-Ta dùng cùng dữ liệu này để nhìn thấy điểm khác nhau giữa hai cách lưu.
+We use this exact graph to compare both representations.
 
-## 3. Danh sách kề (adjacency list)
+## 3. Adjacency list
 
-**Ý tưởng:** Mỗi đỉnh u có một tập hợp hoặc danh sách các đỉnh v nối trực tiếp với u. Với đỉnh được đánh số liên tiếp, có thể dùng `List<List<Integer>>`; phần tử `adj.get(u)` là danh sách hàng xóm của u.
+**Idea:** Every vertex `u` owns a collection or list of vertices `v` directly connected to `u`. With contiguous integer vertices, you can use `List<List<Integer>>`, where `adj.get(u)` is `u`'s neighbor list.
 
-Danh sách kề của ví dụ (theo thứ tự thêm cạnh):
+Adjacency list for our example (in edge-insertion order):
 
 ```text
 0 -> [1, 2]
@@ -65,9 +65,9 @@ Danh sách kề của ví dụ (theo thứ tự thêm cạnh):
 4 -> []
 ```
 
-Cạnh {0, 1} được ghi **hai lần trong các danh sách hàng xóm**: 1 nằm trong hàng của 0, và 0 nằm trong hàng của 1. Với đồ thị vô hướng đơn không có vòng tự nối, tổng số mục kề là **2E** (ở đây là 8), không phải E. Đỉnh 4 vẫn phải có một danh sách rỗng để không bị “biến mất”.
+Edge `{0, 1}` is recorded **twice across neighbor lists**: `1` appears in `0`'s list, and `0` appears in `1`'s list. In a simple undirected graph without self-loops, total adjacency entries equal **`2E`** (here `8`), not `E`. Vertex `4` must still have an empty list so it does not "disappear."
 
-### Tổ chức trong Java
+### Java layout
 
 ```java
 List<List<Integer>> adj = new ArrayList<>();
@@ -75,27 +75,27 @@ for (int u = 0; u < 5; u++) {
     adj.add(new ArrayList<>());
 }
 adj.get(0).add(1);
-adj.get(1).add(0); // Cạnh vô hướng {0,1}: ghi cả hai chiều
+adj.get(1).add(0); // Undirected edge {0,1}: record both directions
 ```
 
-Đây là **đoạn minh họa** và cần các import `java.util.*` hoặc import cụ thể; chương trình Java đầy đủ ở phần 8.
+This is an **illustrative snippet** requiring `java.util.*` or specific imports; the complete Java program appears in Section 8.
 
-**Chi phí và đặc điểm:**
+**Costs and characteristics:**
 
-- Bộ nhớ **O(V + E)** nếu lưu một danh sách cho mỗi đỉnh và một mục cho mỗi cạnh có hướng (hoặc hai mục cho mỗi cạnh vô hướng). Với Java `List<Integer>`, chi phí đối tượng `Integer`, mảng nền và danh sách có thể lớn hơn con số mục lý thuyết.
-- Duyệt tất cả hàng xóm của một đỉnh u tốn **Θ(deg(u))** với đồ thị vô hướng đơn; đồ thị có hướng dùng out-degree(u).
-- Kiểm tra có cạnh u → v với `ArrayList.contains(v)` mất **O(deg(u))** trong trường hợp xấu nhất vì phải dò danh sách.
-- Thêm cạnh bằng cách chỉ `add(v)` vào cuối `ArrayList` có thời gian **O(1) trung bình phân bổ** cho một chiều (giả sử không cần kiểm tra trùng và không tính tăng kích thước danh sách nền). Nếu bảo đảm **đồ thị đơn** bằng cách `contains` trước khi thêm, thao tác có thể mất **O(deg(u))**.
-- Xóa một cạnh với danh sách dựa trên `ArrayList` cần tìm vị trí và dịch phần tử; trường hợp xấu nhất O(deg(u)) mỗi chiều.
-- Có thể thay danh sách hàng xóm bằng `HashSet<Integer>` để kiểm tra tồn tại và thêm/xóa kỳ vọng gần O(1) mỗi thao tác, đổi lại bộ nhớ phụ lớn hơn và thứ tự duyệt không được bảo đảm. Cần phân biệt **danh sách kề như mô hình** với **kiểu chứa cụ thể của từng danh sách**.
+- Space is **`O(V + E)`** for one list per vertex plus one entry per directed edge (or two entries per undirected edge). With Java `List<Integer>`, `Integer` wrapper objects, backing arrays, and list objects can take more memory than the theoretical entry count.
+- Iterating over all neighbors of `u` takes **`Θ(deg(u))`** in a simple undirected graph; directed graphs use `out-degree(u)`.
+- Checking if edge `u → v` exists with `ArrayList.contains(v)` takes **`O(deg(u))`** worst-case because it scans the list.
+- Appending an edge via `add(v)` to `ArrayList` runs in **amortized `O(1)`** per direction (assuming no duplicate check and ignoring backing-array growth). Enforcing a **simple graph** via `contains` before insertion makes addition **`O(deg(u))`**.
+- Deleting an edge in an `ArrayList`-backed neighbor list requires locating and shifting elements: `O(deg(u))` worst-case per direction.
+- Replacing each neighbor list with a `HashSet<Integer>` makes edge checks, insertions, and deletions expected near `O(1)` per operation, at the cost of extra memory and losing deterministic iteration order. Distinguish **the adjacency list model** from **the concrete container chosen for each list**.
 
-Đồ thị thưa có rất nhiều cặp đỉnh **không nối nhau**. Danh sách kề chỉ lưu các cạnh đang tồn tại, nên thường tiết kiệm bộ nhớ và đặc biệt thuận tiện cho BFS, DFS, tìm thành phần liên thông hoặc liệt kê cạnh.
+Sparse graphs have many vertex pairs **without edges**. Adjacency lists store only existing edges, saving memory and fitting BFS, DFS, connected components, and edge enumeration naturally.
 
-## 4. Ma trận kề (adjacency matrix)
+## 4. Adjacency matrix
 
-**Ý tưởng:** Tạo bảng hai chiều kích thước **V × V**. Ô `matrix[u][v]` cho biết có cạnh u → v hay không. Với đồ thị không trọng số, dùng `boolean[][]` và quy ước `true` = có cạnh, `false` = không có cạnh.
+**Idea:** Allocate a 2D **`V × V`** table. Entry `matrix[u][v]` indicates whether edge `u → v` exists. For unweighted graphs, use `boolean[][]` where `true` = edge exists and `false` = no edge.
 
-Ma trận của đồ thị ví dụ, theo thứ tự cột 0, 1, 2, 3, 4:
+Matrix for the example graph, columns ordered `0, 1, 2, 3, 4`:
 
 ```text
         v=0 1 2 3 4
@@ -106,109 +106,109 @@ u=3       0 1 1 0 0
 u=4       0 0 0 0 0
 ```
 
-Trong bảng trên, 1 đại diện cho `true` và 0 đại diện cho `false`. Đường chéo chính bằng 0 vì đồ thị ví dụ **không có vòng tự nối**. Ma trận đối xứng qua đường chéo vì đây là đồ thị **vô hướng**: `matrix[u][v] == matrix[v][u]`.
+Above, `1` represents `true` and `0` represents `false`. The main diagonal is `0` because the example graph has **no self-loops**. The matrix is symmetric across the diagonal because the graph is **undirected**: `matrix[u][v] == matrix[v][u]`.
 
-### Tổ chức trong Java
+### Java layout
 
 ```java
 boolean[][] matrix = new boolean[5][5];
 matrix[0][1] = true;
-matrix[1][0] = true; // Cùng cạnh vô hướng {0,1}
+matrix[1][0] = true; // Same undirected edge {0,1}
 ```
 
-- Bộ nhớ **Θ(V²)** ô, bất kể có bao nhiêu cạnh. Ma trận 1.000 đỉnh chứa 1.000.000 ô, ngay cả khi đồ thị chỉ có vài cạnh. `boolean[][]` Java còn mang chi phí đối tượng cho từng hàng; độ lớn thực tế phụ thuộc JVM.
-- Kiểm tra tồn tại cạnh u → v mất **O(1)** bằng một lần truy cập ô đã biết chỉ số.
-- Thêm hoặc xóa cạnh giữa hai đỉnh đã tồn tại mất **O(1)** bằng cách gán một ô (hai ô với đồ thị vô hướng).
-- Duyệt hàng xóm của u phải nhìn qua **V cột** để biết ô nào `true`, nên mất **Θ(V)** kể cả khi u chỉ có một cạnh.
-- Lưu hoặc tính bậc đỉnh bằng cách quét hàng mất O(V), trừ khi duy trì thêm bộ đếm cập nhật.
-- Thêm một đỉnh mới có thể đòi hỏi cấp phát lại ma trận kích thước (V + 1)² và sao chép dữ liệu, thường tốn O(V²) nếu dùng mảng hai chiều cố định.
+- Space is **`Θ(V²)`** cells regardless of edge count. A 1,000-vertex matrix holds 1,000,000 cells even if the graph has only a few edges. Java's `boolean[][]` also incurs per-row array object overhead; exact footprint depends on the JVM.
+- Checking whether edge `u → v` exists takes **`O(1)`** via direct indexed lookup.
+- Adding or deleting an edge between existing vertices takes **`O(1)`** by setting one cell (two cells for undirected graphs).
+- Listing neighbors of `u` requires scanning all **`V` columns** to see which cells are `true`, taking **`Θ(V)`** even when `u` has only one edge.
+- Computing vertex degree by scanning a row takes `O(V)`, unless separate degree counters are maintained.
+- Adding a new vertex can require reallocating a `(V + 1)²` matrix and copying data, typically `O(V²)` for fixed 2D arrays.
 
-Ma trận kề phù hợp khi đồ thị tương đối dày, số đỉnh ổn định, hoặc thuật toán cần **hỏi nhiều lần “u và v có nối trực tiếp không?”**.
+Adjacency matrices suit relatively dense graphs, fixed vertex counts, or algorithms that **frequently query "are `u` and `v` directly connected?"**.
 
-## 5. Bảng so sánh độ phức tạp
+## 5. Complexity comparison table
 
-Đặt n = V, m = E, d(u) = số hàng xóm của u. Bảng áp dụng cho biểu diễn đơn giản: danh sách kề dùng **`ArrayList<Integer>` cho mỗi đỉnh**, ma trận dùng `boolean[][]`, không có các chỉ mục phụ.
+Let `n = V`, `m = E`, and `d(u)` = number of neighbors of `u`. The table applies to basic representations: adjacency list using **`ArrayList<Integer>` per vertex**, matrix using `boolean[][]`, with no auxiliary indices.
 
-| Thao tác | Danh sách kề | Ma trận kề |
+| Operation | Adjacency list | Adjacency matrix |
 | --- | --- | --- |
-| Lưu trữ | **O(V + E)** | **O(V²)** |
-| Liệt kê hàng xóm của u | **Θ(d(u))** | **Θ(V)** |
-| Kiểm tra cạnh u → v | **O(d(u))** với `contains` | **O(1)** |
-| Thêm một cạnh đã biết là mới | **O(1) trung bình phân bổ** khi thêm cuối mỗi danh sách | **O(1)** |
-| Thêm cạnh và từ chối cạnh trùng | **O(d(u))** để kiểm tra cạnh, rồi thêm; với vô hướng ghi cả hai chiều | **O(1)** |
-| Xóa cạnh | **O(d(u))** để tìm và xóa; đồ thị vô hướng còn cập nhật đầu v | **O(1)** |
-| BFS/DFS trên toàn đồ thị | **O(V + E)** | **O(V²)** nếu quét toàn bộ hàng ở mỗi đỉnh |
-| Xây dựng từ danh sách cạnh, với V đỉnh | **O(V + E)** nếu cứ thêm, không kiểm tra trùng | **O(V² + E)** do khởi tạo ma trận rồi gán cạnh |
+| Storage | **`O(V + E)`** | **`O(V²)`** |
+| Enumerate neighbors of `u` | **`Θ(d(u))`** | **`Θ(V)`** |
+| Check edge `u → v` | **`O(d(u))`** with `contains` | **`O(1)`** |
+| Add a known-new edge | **Amortized `O(1)`** appending to list(s) | **`O(1)`** |
+| Add edge rejecting duplicates | **`O(d(u))`** to check, then insert; update both ends if undirected | **`O(1)`** |
+| Delete an edge | **`O(d(u))`** to find and remove; undirected also updates `v` | **`O(1)`** |
+| BFS/DFS over entire graph | **`O(V + E)`** | **`O(V²)`** scanning full rows per vertex |
+| Build from edge list for `V` vertices | **`O(V + E)`** if appending without duplicate check | **`O(V² + E)`** initializing matrix then setting edges |
 
-Các ghi chú để dùng bảng chính xác:
+Notes for interpreting the table accurately:
 
-1. Với đồ thị vô hướng, mỗi cạnh cập nhật hai chiều nên có các hệ số 2, nhưng bậc Big O không đổi. Nếu cho phép tự nối u = v, phải xử lý riêng vì hai chiều trùng nhau.
-2. Nếu dùng `HashSet<Integer>` cho mỗi danh sách kề, kiểm tra cạnh, thêm và xóa có thể có thời gian **kỳ vọng** gần O(1), không phải bảo đảm O(1) tuyệt đối. Đây là **đổi cấu trúc chứa hàng xóm**, không đổi nguyên lý danh sách kề.
-3. Nếu mọi đỉnh đều được đánh số từ 0 đến V − 1, các thao tác truy cập danh sách theo chỉ số là O(1). Nếu đỉnh là tên chuỗi, có thể cần thêm `Map<String, Integer>` để ánh xạ.
-4. Với BFS/DFS bắt đầu ở một đỉnh, chỉ các đỉnh **có thể đi tới** được duyệt. Công thức O(V + E) và O(V²) ở bảng là **cận xấu nhất cho toàn đồ thị**; với ma trận từ một đỉnh, quét tối đa V cột cho mỗi đỉnh được thăm.
-5. Kích thước thực tế phụ thuộc kiểu dữ liệu. `boolean[][]` có thể sử dụng ít byte hơn trên mỗi ô so với nhiều đối tượng `Integer` trong danh sách; vì vậy không thể so sánh chính xác RAM chỉ bằng O(V + E) và O(V²).
+1. For undirected graphs, updating both endpoints adds a factor of 2 without changing Big-O bounds. Self-loops (`u = v`) need special handling because both endpoints coincide.
+2. Using `HashSet<Integer>` per neighbor list gives **expected** near-`O(1)` edge check, insertion, and deletion—not strict worst-case `O(1)`. That changes **the neighbor container**, not the adjacency-list model itself.
+3. When vertices are numbered `0` to `V - 1`, indexing into lists is `O(1)`. If vertices have string names, an extra `Map<String, Integer>` may be needed to map names to indices.
+4. For single-source BFS/DFS, only **reachable** vertices are traversed. `O(V + E)` and `O(V²)` in the table are **worst-case bounds for the full graph**; with a matrix from one source, up to `V` columns are scanned per visited vertex.
+5. Actual memory footprint depends on element types. A `boolean[][]` may consume fewer bytes per cell than `Integer` objects in lists; never compare RAM solely by `O(V + E)` vs. `O(V²)`.
 
-### Ví dụ đồ thị thưa và dày
+### Sparse vs. dense graph examples
 
-- **V = 1.000, E = 999** (một cây): danh sách kề vô hướng có 1.998 mục hàng xóm và 1.000 danh sách; ma trận có 1.000.000 ô, trong đó đa số là `false`. Danh sách kề thường thuận lợi về bộ nhớ và duyệt hàng xóm.
-- **V = 1.000, E = 499.500** (đồ thị vô hướng đơn đầy đủ): có 999.000 mục hàng xóm; ma trận vẫn 1.000.000 ô. Lúc này ma trận có lợi rõ ở tra cứu cạnh O(1), và mức RAM thực tế cần đo theo cách cài đặt cụ thể.
+- **`V = 1,000, E = 999`** (a tree): an undirected adjacency list holds `1,998` neighbor entries across `1,000` lists; a matrix holds `1,000,000` cells, nearly all `false`. Adjacency lists win clearly in memory and neighbor traversal.
+- **`V = 1,000, E = 499,500`** (complete simple undirected graph): `999,000` neighbor entries; the matrix still has `1,000,000` cells. Here the matrix excels at `O(1)` edge lookups, while actual RAM depends on concrete representation.
 
-**Không có ngưỡng phần trăm cạnh tuyệt đối** để khẳng định ma trận luôn tốt hơn danh sách: còn phụ thuộc loại truy vấn, cập nhật, số đỉnh, quy mô lớn nhất và cấu trúc thực tế trong bộ nhớ.
+**There is no universal edge-density percentage cutoff** where a matrix always beats a list: it depends on query mix, updates, vertex count, peak scale, and memory layout.
 
-## 6. Hướng cạnh, trọng số, cạnh song song và vòng tự nối
+## 6. Edge direction, weights, parallel edges, and self-loops
 
-### Đồ thị có hướng
+### Directed graphs
 
-Nếu có cạnh **0 → 2** nhưng không có **2 → 0**:
+If edge **`0 → 2`** exists without **`2 → 0`**:
 
-- Danh sách kề: chỉ thêm 2 vào hàng xóm đi ra từ 0; không thêm 0 vào hàng của 2.
-- Ma trận kề: đặt `matrix[0][2] = true`, giữ `matrix[2][0] = false`.
+- Adjacency list: add `2` to `0`'s outgoing neighbors only; do not add `0` to `2`'s list.
+- Adjacency matrix: set `matrix[0][2] = true`, keep `matrix[2][0] = false`.
 
-Vì vậy ma trận **không nhất thiết đối xứng** đối với đồ thị có hướng. Nếu bài toán cần truy vấn cạnh đi **vào** một đỉnh nhanh, có thể lưu thêm danh sách kề đảo chiều hoặc quét cột của ma trận. Danh sách kề đi ra một mình không có ngay danh sách đỉnh trỏ đến u.
+Hence a directed graph's matrix is **not necessarily symmetric**. If the problem requires fast **incoming-edge** queries for a vertex, store an inverse adjacency list or scan the matrix column. A standard outgoing adjacency list does not immediately expose vertices pointing into `u`.
 
-### Đồ thị có trọng số
+### Weighted graphs
 
-Cần phân biệt **cạnh không tồn tại** và **cạnh tồn tại có trọng số bằng 0**:
+Distinguish **absent edge** from **existing edge with weight 0**:
 
-- Với danh sách kề, có thể lưu đối tượng như `Edge(to, weight)` cho mỗi cạnh; hoặc `Map<Neighbor, Weight>` nếu mỗi cặp đỉnh chỉ có một trọng số. Cấu trúc vẫn lưu gần theo số cạnh.
-- Với ma trận, dùng `Integer[][] weight` và quy ước `null` nghĩa là không có cạnh, hoặc dùng ma trận trọng số đi kèm ma trận `boolean[][] exists`. **Không nên coi trọng số 0 là “không có cạnh”** nếu bài toán cho phép cạnh trọng số 0.
-- Nếu trọng số âm, thuật toán đường đi ngắn như Dijkstra còn có tiền điều kiện riêng; chọn cách biểu diễn không tự giải quyết vấn đề tính đúng của thuật toán.
+- In an adjacency list, store objects like `Edge(to, weight)` per edge, or `Map<Neighbor, Weight>` when at most one weight exists per pair. Storage remains proportional to edge count.
+- In a matrix, use `Integer[][] weight` with `null` for absent edges, or pair a weight matrix with a `boolean[][] exists` matrix. **Never treat weight `0` as "no edge"** if zero-weight edges are valid.
+- For negative weights, shortest-path algorithms like Dijkstra also impose their own preconditions; changing graph representation alone does not fix algorithmic correctness.
 
-Ví dụ về danh sách kề có trọng số (minh họa ý tưởng, chưa phải chương trình độc lập):
+Weighted adjacency list snippet (illustrative concept, not a standalone program):
 
 ```java
 record Edge(int to, int weight) {}
 List<List<Edge>> weightedAdj = new ArrayList<>();
-// Mỗi cạnh lưu cả đỉnh đích và trọng số, ví dụ new Edge(2, 7).
+// Each edge stores both destination vertex and weight, e.g. new Edge(2, 7).
 ```
 
-### Cạnh song song (multigraph)
+### Parallel edges (multigraphs)
 
-Nếu có **hai cạnh khác nhau** cùng nối u đến v, ma trận `boolean[u][v]` chỉ ghi “có ít nhất một cạnh”, nên **không giữ được số cạnh hay danh tính từng cạnh**. Có thể dùng ma trận số lượng, hoặc ma trận mỗi ô chứa một danh sách cạnh/trọng số; nhưng đây không còn là ma trận boolean cơ bản. Danh sách kề có thể lưu nhiều mục kề, kèm ID cạnh để phân biệt.
+If **two distinct edges** connect `u` to `v`, a `boolean[u][v]` matrix only records "at least one edge," **losing edge multiplicity and individual edge identity**. You can store counts or edge lists inside matrix cells, though it is no longer a basic boolean matrix. Adjacency lists naturally store multiple neighbor entries along with edge IDs if needed.
 
-### Vòng tự nối (self-loop)
+### Self-loops
 
-Cạnh u → u tương ứng `matrix[u][u] = true`. Với đồ thị vô hướng, vòng tự nối đóng góp **2 vào bậc đỉnh** theo định nghĩa chuẩn của đồ thị vô hướng; còn một mục `u` trong danh sách hàng xóm không tự thể hiện trực quan hai lần đóng góp này. Cần chốt quy ước khi tính bậc hoặc đếm cạnh. Ví dụ Java bên dưới **chủ động cấm vòng tự nối và cạnh trùng**, để biểu diễn một đồ thị vô hướng đơn nhất quán.
+An edge `u → u` sets `matrix[u][u] = true`. In standard undirected graph theory, a self-loop contributes **`2` to vertex degree**; a single `u` entry inside `u`'s adjacency list does not automatically reflect that factor of two. Lock down conventions when computing degrees or counting edges. The Java example below **explicitly forbids self-loops and duplicate edges** to model a clean simple undirected graph.
 
-## 7. Chọn cấu trúc theo thao tác chủ đạo
+## 7. Choosing a structure by dominant operation
 
-| Tình huống | Lựa chọn khởi đầu hợp lý | Lý do |
+| Scenario | Reasonable starting choice | Reason |
 | --- | --- | --- |
-| Mạng lưới giao thông lớn, mỗi nút chỉ nối với ít nút | Danh sách kề | Ít cạnh, thuận tiện duyệt hàng xóm, tránh cấp phát V² ô |
-| BFS/DFS, thành phần liên thông trên đồ thị thưa | Danh sách kề | Duyệt các cạnh đang tồn tại với O(V + E) |
-| Đồ thị dày và hỏi cạnh u–v liên tục | Ma trận kề | Truy cập trực tiếp mỗi cặp đỉnh O(1) |
-| Số lượng đỉnh nhỏ/cố định, thuật toán thao tác trên mọi cặp đỉnh | Ma trận kề | Cách biểu diễn đơn giản cho quan hệ từng cặp; thích hợp các thuật toán ma trận |
-| Thêm/xóa đỉnh thường xuyên hoặc không biết V trước | Danh sách kề / ánh xạ theo ID | Không cần tái cấp phát cả ma trận V × V khi tăng V |
-| Đồ thị trọng số có nhiều cạnh song song cần giữ riêng | Danh sách các đối tượng cạnh | Không mất danh tính, ID hoặc trọng số của từng cạnh |
-| Cần hỏi cạnh tồn tại nhanh và cũng cần duyệt cạnh nhanh | Danh sách kề với tập băm hoặc cấu trúc kết hợp | Đánh đổi thêm bộ nhớ để phù hợp hai thao tác |
+| Large transport network, each node connects to few others | Adjacency list | Few edges, fast neighbor iteration, avoids `V²` cells |
+| BFS/DFS, connected components on sparse graphs | Adjacency list | Traverses existing edges in `O(V + E)` |
+| Dense graph with frequent `u–v` edge checks | Adjacency matrix | Direct `O(1)` pair lookup |
+| Small/fixed vertex count, all-pairs algorithms | Adjacency matrix | Clean representation for pairwise relations and matrix algorithms |
+| Frequent vertex additions/deletions or unknown `V` | Adjacency list / ID-indexed map | Avoids reallocating a `V × V` matrix as `V` grows |
+| Weighted multigraph needing distinct edge identities | List of edge objects | Preserves each edge's ID and weight |
+| Need both fast edge checks and fast neighbor traversal | Adjacency list backed by hash sets or hybrid structure | Trades extra memory to satisfy both operations |
 
-**Quy trình ra quyết định:** (1) xác định có hướng, trọng số, vòng tự nối, cạnh trùng hay không; (2) ước lượng V và E; (3) xác định thao tác lặp lại nhiều nhất là **liệt kê hàng xóm** hay **tra cứu một cặp đỉnh**; (4) xét cập nhật đỉnh/cạnh và giới hạn RAM; (5) chọn cấu trúc và đo thực nghiệm nếu quy mô lớn.
+**Decision workflow:** (1) clarify directedness, weights, self-loops, and parallel edges; (2) estimate `V` and `E`; (3) identify whether the hottest operation is **enumerating neighbors** or **querying a vertex pair**; (4) check vertex/edge mutations and RAM limits; (5) select and benchmark at scale if needed.
 
-## 8. Ví dụ Java 17+ hoàn chỉnh: cùng một đồ thị, hai cách biểu diễn
+## 8. Complete Java 17+ example: one graph, two representations
 
-Chương trình sau giữ **cùng 5 đỉnh và 4 cạnh** bằng danh sách kề và ma trận kề, rồi thực hiện **BFS từ đỉnh 0**. Hai lớp không phụ thuộc thư viện ngoài JDK; thêm cạnh trùng được bỏ qua, vòng tự nối bị từ chối. Để thứ tự BFS trong ví dụ có thể dự đoán, ta thêm cạnh theo thứ tự đã nêu; danh sách kề giữ thứ tự chèn, còn ma trận duyệt các đỉnh theo chỉ số tăng dần.
+The program stores **the same 5 vertices and 4 edges** in both an adjacency list and an adjacency matrix, then runs **BFS from vertex 0**. Both classes use only JDK standard library classes; duplicate edges are ignored and self-loops are rejected. To make BFS order predictable in the demo, edges are inserted in the given order; the adjacency list preserves insertion order, while the matrix scans vertices in ascending index order.
 
-Lưu thành **`GraphRepresentations.java`**:
+Save as **`GraphRepresentations.java`**:
 
 ```java
 import java.util.ArrayDeque;
@@ -360,14 +360,14 @@ public class GraphRepresentations {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac GraphRepresentations.java
 java GraphRepresentations
 ```
 
-Stdout của chương trình:
+Program stdout:
 
 ```text
 Vertices: 5
@@ -381,64 +381,64 @@ BFS matrix from 0: [0, 1, 2, 3]
 Isolated vertex 4: true
 ```
 
-**Đọc kết quả:**
+**Reading the output:**
 
-- Danh sách kề hiện ra ở dạng mảng các danh sách hàng xóm; hàng số 4 rỗng.
-- `hasEdge(0, 2)` cho cùng kết quả `true` ở cả hai cách; `hasEdge(0, 4)` là `false`.
-- BFS đánh dấu `seen` **khi đưa đỉnh vào hàng đợi**, tránh đưa cùng một đỉnh vào hàng đợi nhiều lần.
-- Cả hai BFS trả về `[0, 1, 2, 3]`; không có 4 vì 4 không đi tới được từ 0. Nếu cần duyệt **toàn bộ đồ thị không liên thông**, phải khởi chạy BFS/DFS từ mỗi đỉnh chưa thăm.
-- Thứ tự thăm BFS **không duy nhất**: nó phụ thuộc thứ tự xét hàng xóm. Ví dụ này được sắp để cả hai biểu diễn cho cùng thứ tự, nhưng hai cấu trúc có thể trả thứ tự BFS khác nhau mà vẫn đúng về khoảng cách theo số cạnh.
-- Câu cuối kiểm tra riêng cạnh 0–4 và phù hợp với cấu trúc của ví dụ. Để xác minh **một đỉnh thật sự cô lập ở mọi đồ thị**, phải kiểm tra toàn bộ hàng xóm/cạnh liên quan đến đỉnh ấy, không chỉ một cặp đỉnh.
+- The adjacency list prints as an array of neighbor lists; index `4` is empty.
+- `hasEdge(0, 2)` returns `true` for both; `hasEdge(0, 4)` returns `false`.
+- BFS marks `seen` **when enqueueing**, avoiding duplicate queue entries.
+- Both BFS runs return `[0, 1, 2, 3]`; `4` is absent because it is unreachable from `0`. To traverse an **entire disconnected graph**, launch BFS/DFS from every unvisited vertex.
+- BFS visit order is **not unique**: it depends on neighbor iteration order. This demo arranges edges so both yield the same sequence, yet the two structures can emit different BFS orders while both remaining valid for shortest edge-count distances.
+- The last print line checks only edge `0–4` given this demo's topology. To verify whether **a vertex is truly isolated in an arbitrary graph**, check all neighbors/edges incident to that vertex, not just a single pair.
 
-**Tại sao chi phí BFS khác nhau?** Ở `ListGraph.bfs`, vòng `for (int v : neighbors.get(u))` chỉ xét các hàng xóm thực sự có. Tổng cộng trên toàn đồ thị là O(V + E). Trong `MatrixGraph.bfs`, vòng `for (int v = 0; v < connected.length; v++)` luôn quét toàn bộ V cột của mỗi đỉnh được thăm; trường hợp xấu nhất O(V²). Hai cách tạo ra cùng tập đỉnh reachable nhưng làm lượng công việc khác nhau.
+**Why do their BFS costs differ?** In `ListGraph.bfs`, `for (int v : neighbors.get(u))` iterates only over actual neighbors, totaling `O(V + E)` across the graph. In `MatrixGraph.bfs`, `for (int v = 0; v < connected.length; v++)` scans all `V` columns for each visited vertex, taking `O(V²)` worst-case. Both find the identical reachable set while doing different amounts of work.
 
-### Kiểm tra trường hợp biên
+### Checking boundary cases
 
-Với đồ thị **0 đỉnh**, cả hai constructor đều tạo cấu trúc rỗng hợp lệ; gọi `bfs(0)` hoặc `hasEdge(0, 0)` sẽ ném `IndexOutOfBoundsException` vì không có đỉnh 0. Với đồ thị **1 đỉnh**, BFS từ 0 trả `[0]` dù không có cạnh. Các lớp từ chối chỉ số âm, chỉ số ≥ V và vòng tự nối; danh sách kề bỏ qua cạnh trùng bằng bước `contains` còn ma trận gán lại `true`, nên đều không tạo nhiều cạnh song song.
+For a **0-vertex** graph, both constructors build a valid empty structure; calling `bfs(0)` or `hasEdge(0, 0)` throws `IndexOutOfBoundsException` since vertex `0` does not exist. For a **1-vertex** graph, BFS from `0` returns `[0]` with no edges. Both classes reject negative indices, indices `≥ V`, and self-loops; the adjacency list skips duplicate edges via `contains`, while the matrix overwrites `true`, preventing parallel edges in both.
 
-### Lưu ý về độ phức tạp của chính đoạn mã
+### Complexity note on the code itself
 
-Phương thức `ListGraph.addUndirectedEdge` có bước `contains(v)` để ngăn cạnh trùng, nên một lần thêm có thể tốn O(deg(u)). Nếu thay bằng việc thêm thẳng không kiểm tra, độ phức tạp trung bình phân bổ sẽ thấp hơn nhưng phải chấp nhận/tránh cạnh trùng theo một cơ chế khác. `MatrixGraph.addUndirectedEdge` gán hai ô, nên O(1).
+`ListGraph.addUndirectedEdge` calls `contains(v)` to reject duplicates, so adding one edge can take `O(deg(u))`. Appending blindly without checking lowers amortized insertion cost, requiring duplicate prevention or handling elsewhere. `MatrixGraph.addUndirectedEdge` writes two cells in `O(1)`.
 
-## 9. Sai lầm thường gặp
+## 9. Common pitfalls
 
-1. **Quên ghi chiều ngược ở đồ thị vô hướng:** Danh sách kề chỉ có v trong hàng của u hoặc ma trận chỉ ghi `matrix[u][v]` sẽ làm biểu diễn không nhất quán.
-2. **Giả định ma trận luôn nhanh hơn:** Truy vấn một cạnh nhanh O(1), nhưng quét hàng xóm hoặc BFS trên đồ thị thưa có thể làm nhiều việc hơn rất nhiều.
-3. **Quên đỉnh cô lập trong danh sách kề:** Nếu chỉ tạo danh sách khi đỉnh có cạnh thì sẽ làm mất số lượng đỉnh và khiến thuật toán duyệt sai.
-4. **Nhầm số lượng phần tử kề với số cạnh vô hướng:** Với đồ thị vô hướng đơn không có vòng tự nối, tổng số mục kề = 2E.
-5. **Không ngăn cạnh trùng:** Với `List<Integer>`, thêm nhiều lần có thể tạo nhiều mục giống nhau; thao tác tính bậc, đếm cạnh và xử lý cạnh có thể khác ý định.
-6. **Coi ma trận trọng số 0 là không có cạnh:** Nếu cạnh có trọng số 0 hợp lệ, cần sentinel khác hoặc bảng tồn tại riêng.
-7. **Đánh đồng danh sách kề với `LinkedList`:** “Adjacency list” mô tả mỗi đỉnh có tập hàng xóm; danh sách đó có thể lưu bằng `ArrayList`, `HashSet`, mảng hoặc cấu trúc khác.
-8. **Quên thuật toán BFS/DFS chỉ từ một nguồn không thăm toàn bộ đồ thị rời rạc:** Muốn bao phủ tất cả thành phần liên thông cần vòng lặp qua các đỉnh chưa thăm.
-9. **So Big O mà bỏ cấu trúc cụ thể:** “Kiểm tra cạnh trong danh sách kề là O(1)” chỉ có thể được kỳ vọng nếu dùng cấu trúc như hash set cho hàng xóm; với `ArrayList.contains` thường là O(deg(u)).
-10. **Đổi cách lưu mà quên chỉnh thuật toán:** BFS dùng danh sách kề chỉ duyệt các mục của hàng xóm; dùng ma trận phải quét hàng và kiểm tra từng ô.
+1. **Forgetting the reverse direction in undirected graphs:** putting `v` in `u`'s list or setting `matrix[u][v]` alone breaks representation consistency.
+2. **Assuming matrices are always faster:** single-edge checks are `O(1)`, yet scanning neighbors or running BFS on sparse graphs performs far more work.
+3. **Omitting isolated vertices in adjacency lists:** creating lists only when edges appear loses vertex count and breaks traversals.
+4. **Confusing adjacency entry count with undirected edge count:** in simple undirected graphs without self-loops, total entries equal `2E`.
+5. **Failing to prevent duplicate edges:** repeated `List<Integer>` insertions create duplicate neighbor entries, skewing degree, edge count, and traversals.
+6. **Treating weight `0` as "no edge" in a weighted matrix:** when zero-weight edges are valid, use a distinct sentinel or a separate `exists` table.
+7. **Equating "adjacency list" with `LinkedList`:** an adjacency list just assigns each vertex a neighbor collection; that collection can be `ArrayList`, `HashSet`, an array, or another structure.
+8. **Forgetting single-source BFS/DFS misses disconnected components:** covering all components requires looping over unvisited vertices.
+9. **Comparing Big-O while ignoring concrete containers:** "`O(1)` edge check in an adjacency list" only holds in expectation with a hash set per vertex; with `ArrayList.contains`, it is `O(deg(u))`.
+10. **Changing storage without updating the traversal loop:** list-based BFS iterates neighbors; matrix-based BFS scans row cells.
 
-## 10. Tự kiểm tra
+## 10. Self-check
 
-**Câu 1.** Có V = 10.000 đỉnh và E = 9.999 cạnh tạo thành một cây. Trong hai cách cơ bản, nên ưu tiên cách nào để duyệt BFS?
+**Question 1.** Given `V = 10,000` vertices and `E = 9,999` edges forming a tree, which of the two basic representations should you prefer for BFS?
 
-**Đáp án:** Danh sách kề, vì lưu O(V + E), BFS O(V + E), trong khi ma trận cần O(V²) ô và quét hàng xóm mỗi đỉnh bằng O(V).
+**Answer:** Adjacency list, because storage and BFS are `O(V + E)`, whereas a matrix uses `O(V²)` cells and scans `O(V)` columns per visited vertex.
 
-**Câu 2.** Cần trả lời hàng triệu truy vấn “có cạnh từ u đến v không?” trên đồ thị dày và số đỉnh nhỏ, ổn định. Ma trận có lợi gì?
+**Question 2.** You must answer millions of "is there an edge from `u` to `v`?" queries on a dense graph with a small, fixed vertex count. How does a matrix help?
 
-**Đáp án:** Kiểm tra mỗi cặp chỉ số bằng `matrix[u][v]` trong O(1); đổi lại phải dành O(V²) bộ nhớ. Với nhiều truy vấn và V đủ nhỏ, đây có thể là đánh đổi hợp lý.
+**Answer:** Direct `matrix[u][v]` lookup runs in `O(1)` per query at the cost of `O(V²)` memory. With heavy pair queries and small `V`, this trade-off pays off.
 
-**Câu 3.** Với đồ thị vô hướng có các cạnh {0,1} và {1,2}, danh sách kề cần lưu gì?
+**Question 3.** An undirected graph has edges `{0, 1}` and `{1, 2}`. What should its adjacency list store?
 
-**Đáp án:** `0:[1]`, `1:[0,2]`, `2:[1]`. Tổng 4 mục hàng xóm tương ứng 2E với E=2.
+**Answer:** `0: [1]`, `1: [0, 2]`, `2: [1]`. Four total neighbor entries corresponding to `2E` for `E = 2`.
 
-**Câu 4.** Một đồ thị có hướng chỉ có cạnh (2, 3). Giá trị nào phải là `true` trong ma trận?
+**Question 4.** A directed graph has only edge `(2, 3)`. Which matrix entry must be `true`?
 
-**Đáp án:** `matrix[2][3]`; `matrix[3][2]` phải giữ `false` nếu không có cạnh ngược.
+**Answer:** `matrix[2][3]`; `matrix[3][2]` must remain `false` since there is no reverse edge.
 
-**Câu 5.** Một đồ thị có cạnh (u, v) trọng số 0. Vì sao không nên dùng `weight[u][v] == 0` để suy ra không có cạnh?
+**Question 5.** A graph has an edge `(u, v)` of weight `0`. Why shouldn't `weight[u][v] == 0` mean "no edge"?
 
-**Đáp án:** Vì sẽ không phân biệt được cạnh tồn tại trọng số 0 với cạnh không tồn tại. Cần `exists[][]` hoặc sentinel không trùng với trọng số hợp lệ.
+**Answer:** It makes a valid weight-`0` edge indistinguishable from a missing edge. Use `exists[][]` or a sentinel outside valid weights.
 
-**Câu 6.** Vì sao hai bản BFS trong chương trình có thể có thứ tự thăm khác nhau dù đều đúng?
+**Question 6.** Why might the two BFS methods in our demo produce different traversal orders while both being correct?
 
-**Đáp án:** BFS xử lý hàng xóm theo thứ tự biểu diễn cung cấp. Danh sách kề có thể dùng thứ tự chèn, ma trận quét cột tăng dần; cả hai vẫn thăm các đỉnh reachable và xác định khoảng cách ngắn nhất theo số cạnh trong đồ thị không trọng số.
+**Answer:** BFS visits neighbors in the order exposed by the representation. An adjacency list may follow insertion order while a matrix scans columns in ascending order; both visit all reachable vertices and preserve shortest edge-count distances in unweighted graphs.
 
-## Ghi nhớ
+## Takeaway
 
-**Danh sách kề** ưu tiên lưu và duyệt **cạnh thực sự tồn tại**: bộ nhớ O(V + E), thuận tiện cho đồ thị thưa và BFS/DFS. **Ma trận kề** ưu tiên tra cứu **quan hệ giữa một cặp đỉnh bất kỳ**: truy cập ô O(1), đổi lại lưu O(V²) và quét hàng xóm O(V). Chọn cách biểu diễn dựa trên **V, E, loại đồ thị, thao tác chủ đạo, yêu cầu cập nhật và bộ nhớ**, đồng thời giữ đúng ngữ nghĩa cạnh, hướng và trọng số.
+An **adjacency list** prioritizes storing and traversing **existing edges**: `O(V + E)` memory, ideal for sparse graphs and BFS/DFS. An **adjacency matrix** prioritizes **pairwise edge lookups**: `O(1)` cell access at the cost of `O(V²)` space and `O(V)` neighbor scans. Choose based on **`V`, `E`, graph type, dominant operations, update patterns, and memory budget**, while preserving edge semantics, direction, and weights.

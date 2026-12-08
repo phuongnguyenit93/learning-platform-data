@@ -1,26 +1,26 @@
-# Tạo nguồn
+# Source Creation
 
-## Tạo nguồn từ hàm gọi lại và bộ lắng nghe sự kiện
+## Creating Sources from Callbacks and Event Listeners
 
-Trong mô-đun **REACTIVE_PROGRAMMING**, ta học cách tổ chức ứng dụng quanh các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams. Reactor cung cấp `Mono` và `Flux` để mô tả các nguồn dữ liệu, kết hợp toán tử, điều khiển scheduler, xử lý lỗi và kiểm thử pipeline. Trong thực tế, nhiều thư viện Java không trả về Publisher; chúng cung cấp API theo kiểu callback hoặc đăng ký bộ lắng nghe sự kiện. Ta cần một lớp chuyển đổi để đưa các API đó vào pipeline reactive.
+In the **REACTIVE_PROGRAMMING** module, we learn how to structure applications around asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure. Reactor provides `Mono` and `Flux` to describe data sources, compose operators, control schedulers, handle errors, and test pipelines. In practice, many Java libraries do not return Publishers; they provide callback-based APIs or event listener registration. We need an adapter layer to bring those APIs into reactive pipelines.
 
-Reactor cung cấp `Mono.create` và `Flux.create` để tạo Publisher từ callback, cùng `Flux.push` cho nguồn phát từ một thread. Khi chuyển một API sự kiện thành Publisher, ta phải quản lý vòng đời listener, chuyển tín hiệu lỗi và hoàn tất, xử lý cancellation, đồng thời chọn chính sách khi nguồn phát nhanh hơn Subscriber. Nếu bỏ qua các chi tiết này, adapter có thể gây rò rỉ listener, mất sự kiện hoặc tăng bộ nhớ không giới hạn.
+Reactor provides `Mono.create` and `Flux.create` to create Publishers from callbacks, along with `Flux.push` for sources emitting from a single thread. When adapting an event API into a Publisher, we must manage listener lifecycles, translate error and completion signals, handle cancellation, and choose a policy when the source emits faster than the Subscriber can consume. Neglecting these details can cause an adapter to leak listeners, drop events, or grow memory without bound.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Chuyển API callback một kết quả thành `Mono` và API sự kiện nhiều phần tử thành `Flux`.
-- Phân biệt `Mono.create`, `Flux.create`, `Flux.push` và `Flux.generate`.
-- Đăng ký và gỡ bộ lắng nghe theo vòng đời của subscription.
-- Chuyển callback thành `onNext`, `onError` và `onComplete` đúng quy tắc.
-- Chọn chính sách overflow phù hợp với khả năng điều tiết của nguồn và ý nghĩa dữ liệu.
-- Dùng demand, cancellation và scheduler đúng cách khi bọc API callback.
-- Kiểm thử adapter bằng Reactor Test và một nguồn sự kiện giả lập.
+- Adapt a single-result callback API into a `Mono` and a multi-element event API into a `Flux`.
+- Distinguish `Mono.create`, `Flux.create`, `Flux.push`, and `Flux.generate`.
+- Register and unregister listeners according to the subscription lifecycle.
+- Translate callbacks into `onNext`, `onError`, and `onComplete` according to the rules.
+- Choose an overflow policy suited to the source's throttling capability and the data's semantics.
+- Use demand, cancellation, and schedulers properly when wrapping callback APIs.
+- Test adapters using Reactor Test and a simulated event source.
 
-## 1. Vì sao cần adapter cho API callback?
+## 1. Why Do Callback APIs Need an Adapter?
 
-Nhiều API Java truyền thống dùng callback để báo kết quả:
+Many traditional Java APIs use callbacks to report outcomes:
 
 ~~~java
 legacyClient.fetchCustomer(
@@ -30,43 +30,43 @@ legacyClient.fetchCustomer(
 );
 ~~~
 
-Một API khác đăng ký listener để nhận nhiều sự kiện:
+Other APIs register listeners to receive multiple events:
 
 ~~~java
 eventBus.addListener(event -> handleEvent(event));
 ~~~
 
-Các API này có thể hoạt động bất đồng bộ, nhưng chúng không trực tiếp tham gia hợp đồng Reactive Streams. Ta không thể ghép chúng với `map`, `flatMap`, `timeout`, `retry` hoặc `StepVerifier` một cách tự nhiên nếu chưa chuyển đổi thành Publisher.
+These APIs can work asynchronously, yet they do not participate directly in the Reactive Streams contract. We cannot naturally compose them with `map`, `flatMap`, `timeout`, `retry`, or `StepVerifier` without first converting them into a Publisher.
 
-Adapter reactive tạo ranh giới giữa hai mô hình:
+A reactive adapter forms the boundary between the two models:
 
 ~~~mermaid
 flowchart LR
-    A[API callback hoặc listener] --> B[Adapter Reactor]
-    B --> C[Mono hoặc Flux]
-    C --> D[Toán tử xử lý]
+    A[Callback or listener API] --> B[Reactor Adapter]
+    B --> C[Mono or Flux]
+    C --> D[Processing operators]
     D --> E[Subscriber]
     E -. demand / cancel .-> C
 ~~~
 
-Adapter chịu trách nhiệm chuyển callback của thư viện thành tín hiệu Reactive Streams. Sau khi chuyển đổi, các bước nghiệp vụ có thể được ghép trong cùng pipeline và được điều khiển qua subscription.
+The adapter is responsible for translating library callbacks into Reactive Streams signals. Once converted, business steps can be composed in the same pipeline and controlled through the subscription.
 
-Điều quan trọng là adapter không tự biến một nguồn không hỗ trợ backpressure thành nguồn có thể điều tiết. Nếu thư viện ngoài cứ phát sự kiện bất kể Subscriber có nhu cầu hay không, adapter phải chọn cách buffer, bỏ phần tử, giữ phần tử mới nhất hoặc báo lỗi khi quá tải.
+Importantly, an adapter does not automatically turn a source that lacks backpressure into one that can be throttled. If an external library keeps emitting events regardless of whether the Subscriber has demand, the adapter must choose whether to buffer, drop elements, keep the latest element, or signal an error on overload.
 
-## 2. Chọn API tạo nguồn phù hợp
+## 2. Choosing the Right Source-Creation API
 
-Reactor có một số API tạo Publisher từ hàm gọi lại:
+Reactor offers several APIs for creating Publishers from callbacks or generators:
 
-| API | Dạng nguồn | Cách hoạt động | Trường hợp phù hợp |
+| API | Source shape | How it works | Suitable use cases |
 |---|---|---|---|
-| `Mono.create` | 0 hoặc 1 kết quả | Callback hoàn tất bằng giá trị hoặc lỗi | API bất đồng bộ trả về một kết quả |
-| `Flux.create` | 0 đến nhiều phần tử | Callback có thể phát nhiều tín hiệu, kể cả từ nhiều thread | API listener hoặc callback phát nhiều sự kiện |
-| `Flux.push` | 0 đến nhiều phần tử | Callback phát từ một thread đơn | Nguồn callback đảm bảo chỉ có một thread phát |
-| `Flux.generate` | 0 đến nhiều phần tử | Hàm đồng bộ tạo từng tín hiệu theo yêu cầu | Sinh phần tử tuần tự, có state, không dựa vào callback bất đồng bộ |
+| `Mono.create` | 0 or 1 result | Callback completes with a value or an error | Asynchronous APIs returning a single result |
+| `Flux.create` | 0 to many elements | Callbacks can emit multiple signals, including from multiple threads | Listener or callback APIs emitting multiple events |
+| `Flux.push` | 0 to many elements | Callbacks emit from a single thread | Callback sources guaranteed to emit from only one thread |
+| `Flux.generate` | 0 to many elements | Synchronous function generates one signal at a time on demand | Sequential, stateful generation not driven by async callbacks |
 
-### Mono.create cho callback một kết quả
+### Mono.create for single-result callbacks
 
-Giả sử thư viện cũ cung cấp một API lấy hồ sơ khách hàng:
+Suppose a legacy library provides an API to fetch a customer record:
 
 ~~~java
 interface Cancellable {
@@ -82,7 +82,7 @@ interface LegacyCustomerClient {
 }
 ~~~
 
-Có thể chuyển thành `Mono<Customer>`:
+This can be adapted into a `Mono<Customer>`:
 
 ~~~java
 Mono<Customer> findCustomer(String id) {
@@ -96,11 +96,11 @@ Mono<Customer> findCustomer(String id) {
 }
 ~~~
 
-`Mono.create` cung cấp một `MonoSink`. Callback thành công gọi `success(value)`; callback lỗi gọi `error(error)`. Nếu API hoàn tất mà không có giá trị, có thể gọi `success()` để phát Mono rỗng.
+`Mono.create` provides a `MonoSink`. The success callback calls `success(value)`; the error callback calls `error(error)`. If the API completes without a value, you can call `success()` to emit an empty Mono.
 
-Với API có khả năng trả về nhiều callback thành công do retry nội bộ hoặc lỗi lập trình, cần bảo đảm chỉ một kết quả được chấp nhận. `Mono` chỉ phát tối đa một phần tử và một tín hiệu kết thúc. Không nên giả định một thư viện callback luôn tuân thủ điều đó nếu hợp đồng của nó không nói rõ.
+For APIs that might invoke the success callback multiple times due to internal retries or programming bugs, ensure only one result is accepted. `Mono` emits at most one element and one terminal signal. Do not assume a callback library obeys that rule if its contract does not explicitly state it.
 
-Nếu API trả về handle để hủy request, hãy nối handle đó với cancellation:
+If the API returns a handle to cancel the request, wire that handle to cancellation:
 
 ~~~java
 Mono<Customer> findCustomer(String id) {
@@ -116,11 +116,11 @@ Mono<Customer> findCustomer(String id) {
 }
 ~~~
 
-Ví dụ giả định `fetch` trả về một đối tượng `Cancellable` có phương thức `cancel()`. Khi Subscriber hủy trước khi callback hoàn tất, Reactor gọi hàm hủy đã đăng ký. Nếu thư viện không hỗ trợ hủy, adapter không thể tự dừng công việc ở phía thư viện; nó chỉ có thể ngừng chuyển kết quả tới Subscriber.
+The example assumes `fetch` returns a `Cancellable` object with a `cancel()` method. When the Subscriber cancels before the callback completes, Reactor invokes the registered cancellation callback. If the library does not support cancellation, the adapter cannot stop the work on the library side; it can only stop forwarding results to the Subscriber.
 
-### Flux.create cho listener nhiều sự kiện
+### Flux.create for multi-event listeners
 
-Với API phát nhiều sự kiện, ta cần `Flux.create`:
+For APIs emitting multiple events, we need `Flux.create`:
 
 ~~~java
 Flux<OrderEvent> orderEvents() {
@@ -136,9 +136,9 @@ Flux<OrderEvent> orderEvents() {
 }
 ~~~
 
-Ví dụ minh họa ý tưởng: khi có subscription, adapter đăng ký listener; mỗi callback gọi `sink.next(event)`; khi subscription kết thúc hoặc bị hủy, listener được gỡ khỏi nguồn.
+The example illustrates the idea: on subscription, the adapter registers a listener; each callback invokes `sink.next(event)`; when the subscription terminates or is cancelled, the listener is removed from the source.
 
-Trong mã sản xuất, nên giữ đúng cùng một đối tượng listener để gỡ đăng ký và đăng ký cleanup trước khi nguồn có thể phát callback đồng bộ. Ví dụ đầy đủ hơn:
+In production code, retain the exact same listener instance for unregistration and register cleanup before the source could synchronously fire a callback. A more complete example:
 
 ~~~java
 Flux<OrderEvent> orderEvents() {
@@ -165,25 +165,25 @@ Flux<OrderEvent> orderEvents() {
 }
 ~~~
 
-Ở đây:
+Here:
 
-- Listener chỉ phát khi adapter còn hoạt động.
-- `onDispose` được gọi khi luồng hoàn tất, lỗi hoặc bị hủy; callback đặt cờ dừng và gỡ listener.
-- Nếu việc đăng ký listener ném exception, adapter chuyển lỗi thành `onError`.
-- `LATEST` giữ giá trị mới nhất khi downstream không theo kịp; các giá trị trung gian có thể bị bỏ qua.
+- The listener emits only while the adapter remains active.
+- `onDispose` is called when the stream completes, errors, or is cancelled; the callback clears the active flag and removes the listener.
+- If listener registration throws an exception, the adapter turns the error into `onError`.
+- `LATEST` keeps the newest value when downstream cannot keep up; intermediate values may be skipped.
 
-Đây là lựa chọn phù hợp cho trạng thái cập nhật liên tục mà chỉ giá trị mới nhất có ý nghĩa, chẳng hạn vị trí hiện tại của con trỏ hoặc nhiệt độ hiển thị trên dashboard. Không dùng chính sách này cho giao dịch, lệnh hoặc sự kiện kiểm toán cần xử lý đầy đủ.
+This is a suitable choice for continuously updated state where only the latest value matters, such as current cursor position or temperature shown on a dashboard. Do not use this policy for transactions, commands, or audit events that must all be processed.
 
-## 3. Quản lý vòng đời listener
+## 3. Managing Listener Lifecycle
 
-Một adapter listener phải xử lý cả thời điểm đăng ký lẫn thời điểm gỡ đăng ký. Nếu mỗi subscription đăng ký một listener nhưng không gỡ listener khi subscription kết thúc, listener cũ tiếp tục nhận sự kiện, giữ tham chiếu đến đối tượng không còn dùng và có thể gây rò rỉ bộ nhớ.
+A listener adapter must handle both registration time and unregistration time. If each subscription registers a listener without removing it when the subscription ends, the old listener continues receiving events, holds references to unused objects, and can cause memory leaks.
 
-Có hai callback vòng đời thường cần phân biệt:
+There are two lifecycle callbacks to distinguish:
 
-- `sink.onCancel(...)` chạy khi Subscriber hủy subscription.
-- `sink.onDispose(...)` chạy khi subscription kết thúc do complete, error hoặc cancel.
+- `sink.onCancel(...)` runs when the Subscriber cancels the subscription.
+- `sink.onDispose(...)` runs when the subscription terminates due to complete, error, or cancel.
 
-Nếu cần dọn tài nguyên trong mọi trường hợp, `onDispose` thường là điểm thích hợp. Nếu hành động chỉ có ý nghĩa khi Subscriber chủ động hủy, dùng `onCancel`. Có thể đăng ký cả hai, nhưng tránh thực hiện cleanup hai lần nếu thao tác không idempotent.
+If resources must be cleaned up in all termination paths, `onDispose` is usually the right place. If an action only makes sense when the Subscriber actively cancels, use `onCancel`. Both can be registered, but avoid running cleanup twice if the operation is not idempotent.
 
 ~~~java
 Flux<SensorEvent> sensorEvents() {
@@ -204,45 +204,45 @@ Flux<SensorEvent> sensorEvents() {
 }
 ~~~
 
-Ví dụ này dùng callback hủy để gỡ listener và callback dispose để ghi nhận kết thúc. Trong thực tế, cần cân nhắc cả complete và error: nếu nguồn có thể tự hoàn tất hoặc báo lỗi, listener cũng phải được gỡ trong các trường hợp đó. Một cleanup chung trong `onDispose` thường dễ bảo đảm hơn:
+This example uses the cancel callback to remove the listener and the dispose callback to record termination. In practice, consider both complete and error paths: if the source can self-complete or signal an error, the listener must also be removed in those cases. Placing shared cleanup in `onDispose` is usually easier to guarantee:
 
 ~~~java
 sink.onDispose(() -> sensor.removeListener(listener));
 ~~~
 
-Nếu `removeListener` có thể được gọi nhiều lần, hãy thiết kế nó idempotent hoặc bảo vệ bằng cờ trạng thái. Cũng cần xử lý trường hợp đăng ký listener thất bại một phần, ví dụ nguồn đã lưu listener rồi mới ném lỗi.
+If `removeListener` might be called multiple times, design it to be idempotent or guard it with a state flag. Also handle partial registration failures, such as when a source stores the listener and then throws an error.
 
-### Một subscription tương ứng với một listener hay dùng chung listener?
+### One listener per subscription or a shared listener?
 
-Đoạn `Flux.create` trên được gọi cho mỗi subscription. Vì vậy, nếu ba Subscriber đăng ký, adapter có thể tạo ba listener riêng trên nguồn. Đây là hành vi hợp lý nếu mỗi Subscriber cần một đăng ký độc lập.
+The `Flux.create` callback above is invoked for each subscription. Thus, if three Subscribers subscribe, the adapter may create three separate listeners on the source. That is reasonable when each Subscriber needs an independent registration.
 
-Nếu việc mở kết nối cảm biến tốn kém và nhiều Subscriber cần cùng một nguồn vật lý, hãy cân nhắc chia sẻ Publisher ở tầng phù hợp bằng `share()` hoặc quản lý một listener dùng chung. Khi chia sẻ, phải xác định ai sở hữu kết nối và khi nào kết nối được đóng. Đừng dùng một listener toàn cục mà không có chính sách vòng đời rõ ràng.
+If opening a sensor connection is expensive and multiple Subscribers need the same physical source, consider sharing the Publisher at the appropriate layer with `share()` or managing a single shared listener. When sharing, determine who owns the connection and when it is closed. Do not use a global listener without a clear lifecycle policy.
 
-## 4. Chọn chính sách overflow và backpressure
+## 4. Choosing an Overflow and Backpressure Policy
 
-Reactive Streams dùng demand để Subscriber thông báo số phần tử sẵn sàng nhận. Một nguồn callback bên ngoài có thể không biết demand này và vẫn gọi listener liên tục. `Flux.create` cung cấp các chính sách overflow:
+Reactive Streams uses demand so the Subscriber signals how many elements it is ready to receive. An external callback source may be unaware of this demand and keep calling the listener continuously. `Flux.create` provides overflow policies:
 
-| Chính sách | Hành vi khi downstream chưa có đủ demand | Phù hợp khi |
+| Policy | Behavior when downstream lacks sufficient demand | Suitable when |
 |---|---|---|
-| `BUFFER` | Lưu phần tử chờ tiêu thụ | Có thể chấp nhận buffer tăng và có giới hạn tài nguyên ở nơi khác |
-| `DROP` | Bỏ phần tử mới không thể chuyển ngay | Phần tử có thể mất mà không ảnh hưởng nghiệp vụ |
-| `LATEST` | Giữ phần tử mới nhất, thay phần tử chờ cũ | Chỉ cần trạng thái mới nhất |
-| `ERROR` | Báo lỗi khi không thể phát theo demand | Quá tải cần được thể hiện rõ để tầng gọi xử lý |
-| `IGNORE` | Bỏ qua demand của downstream | Chỉ dùng khi nguồn và consumer được kiểm soát để không bị quá tải |
+| `BUFFER` | Buffers elements waiting to be consumed | Buffer growth is acceptable and resources are bounded elsewhere |
+| `DROP` | Drops new elements that cannot be delivered immediately | Elements can be lost without affecting business logic |
+| `LATEST` | Keeps only the latest element, replacing older pending ones | Only the latest state is needed |
+| `ERROR` | Signals an error when unable to emit according to demand | Overload must be surfaced explicitly for callers to handle |
+| `IGNORE` | Ignores downstream demand | Used only when source and consumer are controlled so overload cannot occur |
 
-Mặc định của `Flux.create` là `BUFFER`. Buffer mặc định có thể tăng không giới hạn nếu nguồn liên tục phát nhanh hơn tốc độ tiêu thụ. Điều này trì hoãn quá tải chứ không giải quyết nó; bộ nhớ có thể tăng cho tới khi ứng dụng gặp GC pressure hoặc hết heap.
+The default for `Flux.create` is `BUFFER`. The default buffer can grow without bound if the source continuously emits faster than consumption. This delays overload rather than solving it; memory can grow until the application suffers GC pressure or runs out of heap.
 
-Hãy chọn chính sách theo ý nghĩa dữ liệu:
+Choose the policy according to data semantics:
 
-- Dashboard trạng thái hiện tại thường có thể dùng `LATEST`.
-- Bộ đếm hoặc telemetry có thể dùng `DROP` nếu mất mẫu được chấp nhận và có metric đo số mẫu bị bỏ.
-- Một sự kiện quan trọng không được phép mất cần được ghi vào hàng đợi bền vững hoặc cơ chế lưu trữ có thể đọc lại; buffer trong bộ nhớ không đủ để bảo đảm giao nhận.
-- `ERROR` phù hợp khi quá tải cần làm workflow thất bại rõ ràng thay vì âm thầm mất dữ liệu.
-- `IGNORE` có thể khiến downstream nhận nhiều tín hiệu hơn khả năng xử lý; chỉ dùng khi đã chứng minh được nguồn bị giới hạn hoặc consumer có khả năng chịu tải.
+- Live status dashboards can often use `LATEST`.
+- Counters or telemetry can use `DROP` if sample loss is acceptable and dropped-sample metrics are tracked.
+- Critical events that must never be lost should be written to a durable queue or replayable storage; an in-memory buffer is not enough to guarantee delivery.
+- `ERROR` fits when overload should fail the workflow explicitly rather than silently losing data.
+- `IGNORE` can cause downstream to receive more signals than it can handle; use it only when the source is proven bounded or the consumer can sustain the load.
 
-### Khi nguồn có thể nhận demand
+### When the source can accept demand
 
-Một số API callback có thể điều tiết nguồn, ví dụ message client hỗ trợ request thêm số message. Khi đó, adapter có thể chuyển demand từ Subscriber sang nguồn bằng `onRequest`:
+Some callback APIs can throttle the source, such as a message client supporting requests for more messages. In that case, the adapter can forward demand from the Subscriber to the source using `onRequest`:
 
 ~~~java
 Flux<Message> messages = Flux.create(sink -> {
@@ -255,19 +255,19 @@ Flux<Message> messages = Flux.create(sink -> {
 }, FluxSink.OverflowStrategy.ERROR);
 ~~~
 
-Ví dụ giả định `client.request(long n)` yêu cầu nguồn gửi thêm tối đa `n` message. Khi nguồn thực sự hỗ trợ demand, việc chuyển tiếp yêu cầu giúp hạn chế buffer và phối hợp tốc độ giữa hai phía.
+The example assumes `client.request(long n)` asks the source to send up to `n` more messages. When the source truly supports demand, forwarding requests limits buffering and coordinates speed between both sides.
 
-Nếu API không hỗ trợ điều tiết, `onRequest` không thể buộc nguồn dừng phát. Adapter vẫn phải áp dụng buffer, drop, latest hoặc error. Không nên gọi một API không có cơ chế demand là "backpressure-aware" chỉ vì Publisher đầu ra triển khai Reactive Streams.
+If the API does not support throttling, `onRequest` cannot force the source to stop emitting. The adapter must still apply buffer, drop, latest, or error. Do not describe an API lacking a demand mechanism as "backpressure-aware" merely because the output Publisher implements Reactive Streams.
 
-### Buffer có giới hạn
+### Bounded buffers
 
-`FluxSink.OverflowStrategy.BUFFER` là chính sách buffer của sink và không nhận tham số kích thước. Nếu cần giới hạn bộ đệm, hãy thiết kế rõ một hàng đợi hữu hạn trong adapter hoặc dùng một cơ chế trung gian có giới hạn và xử lý trường hợp đầy. Khi hàng đợi đầy, chính sách phải là một quyết định nghiệp vụ: từ chối, báo lỗi, drop theo quy tắc hoặc ghi vào lưu trữ bền vững.
+`FluxSink.OverflowStrategy.BUFFER` is the sink's buffering policy and does not take a size parameter. If you need to bound the buffer, explicitly design a bounded queue in the adapter or use a bounded intermediary and handle the full-queue case. When the queue is full, the policy must be a business decision: reject, fail with error, drop by rule, or persist to durable storage.
 
-## 5. Flux.create và Flux.push khác nhau thế nào?
+## 5. How Do Flux.create and Flux.push Differ?
 
-`Flux.create` phù hợp khi callback có thể được gọi từ nhiều thread. Reactor điều phối các tín hiệu đồng thời từ nhiều thread để downstream nhận chuỗi tín hiệu được tuần tự hóa theo hợp đồng.
+`Flux.create` is appropriate when callbacks can be invoked from multiple threads. Reactor serializes concurrent signals from multiple threads so downstream receives a serialized sequence conforming to the contract.
 
-`Flux.push` dành cho nguồn phát từ một thread đơn. Nó có thể giảm chi phí điều phối khi API bảo đảm chỉ một thread gọi callback. Nếu callback có thể đồng thời chạy trên nhiều thread, không dùng `push`; chọn `create` hoặc đồng bộ hóa nguồn trước khi phát.
+`Flux.push` is intended for sources emitting from a single thread. It can reduce coordination overhead when the API guarantees that only one thread invokes the callback. If callbacks can run concurrently on multiple threads, do not use `push`; choose `create` or synchronize the source before emitting.
 
 ~~~java
 Flux<Reading> readingsFromSingleThread() {
@@ -280,9 +280,9 @@ Flux<Reading> readingsFromSingleThread() {
 }
 ~~~
 
-Ví dụ chỉ hợp lệ nếu `sensor` bảo đảm callback luôn được gọi trên một thread phát duy nhất. Nếu thư viện không cam kết điều đó, hãy dùng `Flux.create`.
+This example is valid only if `sensor` guarantees the callback is always invoked on a single emitter thread. If the library does not make that guarantee, use `Flux.create`.
 
-`Flux.generate` có mục đích khác: tạo tín hiệu đồng bộ, từng phần tử một, dựa trên state. Nó không phải công cụ bọc listener bất đồng bộ:
+`Flux.generate` serves a different purpose: generating synchronous signals, one element at a time, based on state. It is not a tool for wrapping asynchronous listeners:
 
 ~~~java
 Flux<Integer> sequence =
@@ -300,11 +300,11 @@ Flux<Integer> sequence =
     );
 ~~~
 
-Mỗi lần generator được gọi, nó phát tối đa một phần tử hoặc một tín hiệu kết thúc và trả về state tiếp theo. Dùng `generate` cho thuật toán sinh tuần tự, không dùng để đăng ký callback từ thư viện ngoài.
+Each time the generator is called, it emits at most one element or one terminal signal and returns the next state. Use `generate` for sequential generation algorithms, not for registering callbacks from external libraries.
 
-## 6. Đưa callback vào pipeline nghiệp vụ
+## 6. Bringing Callbacks into Business Pipelines
 
-Sau khi chuyển API listener thành `Flux`, ta có thể dùng toán tử Reactor để xử lý sự kiện:
+Once a listener API is adapted into a `Flux`, you can use Reactor operators to process events:
 
 ~~~java
 Flux<OrderEvent> processedEvents =
@@ -319,9 +319,9 @@ Flux<OrderEvent> processedEvents =
         );
 ~~~
 
-`filter` bỏ các sự kiện không liên quan. `flatMap` ghép Publisher xử lý của từng sự kiện và giới hạn tối đa tám tác vụ con đồng thời. Lỗi đi vào pipeline kết quả để có thể được xử lý bằng `onErrorResume`, retry có giới hạn hoặc một chính sách khác.
+`filter` discards irrelevant events. `flatMap` composes the processing Publisher for each event and limits concurrency to at most eight simultaneous subtasks. Errors flow into the resulting pipeline so they can be handled with `onErrorResume`, bounded retry, or another policy.
 
-Nếu cần xử lý tuần tự, dùng `concatMap`:
+If sequential processing is required, use `concatMap`:
 
 ~~~java
 Flux<ProcessedEvent> processedSequentially =
@@ -329,15 +329,15 @@ Flux<ProcessedEvent> processedSequentially =
         .concatMap(orderService::process);
 ~~~
 
-Điều này hữu ích khi thứ tự sự kiện có ý nghĩa, nhưng một callback nguồn quá nhanh có thể khiến hàng đợi tăng. Cần chọn overflow strategy hoặc cơ chế demand phù hợp ngay ở adapter.
+This is useful when event ordering matters, though a fast callback source can cause queueing to grow. Choose an appropriate overflow strategy or demand mechanism right at the adapter.
 
-Nếu callback phát lỗi, adapter gọi `sink.error(error)`. Sau tín hiệu lỗi, luồng kết thúc; các callback đến sau không được xem như một luồng mới. Nếu nguồn có thể tự kết thúc, gọi `sink.complete()` và gỡ listener qua cleanup hook. Không phát thêm tín hiệu sau terminal signal.
+If a callback reports an error, the adapter calls `sink.error(error)`. After an error signal, the stream terminates; later callbacks must not be treated as a new stream. If the source can complete on its own, call `sink.complete()` and remove the listener via the cleanup hook. Do not emit further signals after a terminal signal.
 
-## 7. Threading và scheduler
+## 7. Threading and Schedulers
 
-Callback của thư viện ngoài thường được gọi trên thread do thư viện đó quản lý: event loop, thread I/O hoặc thread phát sự kiện. `Flux.create` không tự động chuyển callback sang `Schedulers.parallel()` hay `Schedulers.boundedElastic()`.
+External library callbacks are typically invoked on threads managed by that library: an event loop, an I/O thread, or an event-dispatcher thread. `Flux.create` does not automatically shift callbacks onto `Schedulers.parallel()` or `Schedulers.boundedElastic()`.
 
-Nếu cần chuyển các bước downstream sang scheduler khác, dùng `publishOn`:
+If downstream steps need to run on a different scheduler, use `publishOn`:
 
 ~~~java
 Flux<ProcessedEvent> processed =
@@ -346,9 +346,9 @@ Flux<ProcessedEvent> processed =
         .map(this::cpuBoundTransform);
 ~~~
 
-Các toán tử downstream sau `publishOn` được thực thi trên scheduler đã chọn. Nếu cần chuyển việc subscribe hoặc thiết lập nguồn sang scheduler khác, có thể dùng `subscribeOn`, nhưng callback sau đó vẫn có thể được gọi trên thread mà thư viện ngoài chọn.
+Operators downstream of `publishOn` execute on the chosen scheduler. If subscribing or source setup needs to shift to another scheduler, `subscribeOn` can be used, though subsequent callbacks may still be invoked on whatever thread the external library chooses.
 
-Nếu callback thực hiện công việc blocking, không nên chặn event loop hoặc thread phát sự kiện. Có thể chuyển đoạn blocking sang `boundedElastic`:
+If processing performs blocking work, do not block the event loop or event-dispatcher thread. You can offload the blocking section to `boundedElastic`:
 
 ~~~java
 Flux<Result> results =
@@ -360,13 +360,13 @@ Flux<Result> results =
         );
 ~~~
 
-Trong ví dụ, mỗi tác vụ blocking được bọc thành Mono và chạy trên bounded elastic scheduler, còn concurrency được giới hạn ở 16. Chuyển scheduler không thay thế việc giới hạn tải hoặc timeout.
+In the example, each blocking task is wrapped in a Mono and executed on the bounded elastic scheduler, while concurrency is capped at 16. Switching schedulers does not replace load limiting or timeouts.
 
-## 8. Xử lý cancellation và tài nguyên
+## 8. Handling Cancellation and Resources
 
-Khi Subscriber cuối hủy subscription, adapter cần ngừng nhận callback nếu thư viện hỗ trợ gỡ listener hoặc hủy request. Nếu không làm vậy, nguồn có thể tiếp tục phát vào sink đã bị hủy và giữ tài nguyên không cần thiết.
+When the final Subscriber cancels its subscription, the adapter should stop receiving callbacks if the library supports removing listeners or cancelling requests. Otherwise, the source may keep emitting into a cancelled sink and hold unnecessary resources.
 
-Ví dụ adapter nên gỡ listener khi dispose:
+For example, the adapter should remove the listener on dispose:
 
 ~~~java
 Flux<ConnectionEvent> connectionEvents() {
@@ -382,17 +382,17 @@ Flux<ConnectionEvent> connectionEvents() {
 }
 ~~~
 
-Nếu listener được đăng ký thành công, dispose sẽ gỡ nó khi subscription hoàn tất, lỗi hoặc bị hủy. Với nguồn có thể tự hoàn tất, hãy gọi `sink.complete()` khi biết không còn sự kiện nào; cleanup hook vẫn được chạy.
+If the listener was registered successfully, dispose removes it when the subscription completes, errors, or is cancelled. For sources that can self-complete, call `sink.complete()` when no more events remain; the cleanup hook still runs.
 
-Cancellation không phải rollback. Nếu callback đã kích hoạt một lệnh ghi hoặc giao dịch ở hệ thống từ xa, hủy subscription không bảo đảm tác dụng phụ đó được hoàn tác. Với thao tác nghiệp vụ, cần idempotency, timeout và trạng thái xử lý rõ ràng.
+Cancellation is not rollback. If a callback has already triggered a write or transaction in a remote system, cancelling the subscription does not guarantee that the side effect is undone. For business operations, idempotency, timeouts, and explicit processing states are required.
 
-Cũng cần xác định ai sở hữu listener khi Publisher được chia sẻ. Với Publisher cold, mỗi subscription thường tạo listener riêng. Nếu dùng `share()`, nhiều Subscriber có thể cùng dùng một listener upstream; listener thường được gỡ khi subscription upstream được dispose theo chính sách chia sẻ. Kiểm thử để xác nhận số lần đăng ký và gỡ listener.
+You must also define who owns the listener when a Publisher is shared. With a cold Publisher, each subscription typically creates its own listener. With `share()`, multiple Subscribers can share a single upstream listener; the listener is typically removed when the upstream subscription is disposed according to the sharing policy. Write tests to verify listener registration and removal counts.
 
-## 9. Kiểm thử adapter callback
+## 9. Testing Callback Adapters
 
-Adapter cần kiểm thử ít nhất bốn hành vi: đăng ký listener, chuyển sự kiện, chuyển lỗi và gỡ listener khi cancellation hoặc kết thúc.
+Adapter tests should cover at least four behaviors: listener registration, event forwarding, error forwarding, and listener removal upon cancellation or termination.
 
-Giả sử có một nguồn sự kiện đơn giản:
+Suppose there is a simple event source:
 
 ~~~java
 interface EventSource {
@@ -401,7 +401,7 @@ interface EventSource {
 }
 ~~~
 
-Một kiểm thử có thể dùng nguồn giả:
+A test can use a fake source:
 
 ~~~java
 AtomicReference<Consumer<String>> registered =
@@ -434,31 +434,31 @@ StepVerifier.create(events)
 assertThat(registered.get()).isNull();
 ~~~
 
-Kiểm thử này xác nhận listener được đăng ký, sự kiện được chuyển thành `onNext`, và listener được gỡ khi Subscriber hủy. Trong mã kiểm thử đầy đủ, cần thêm kiểm thử khi nguồn ném lỗi lúc đăng ký, khi callback báo lỗi, khi nguồn hoàn tất và khi nhiều Subscriber cùng tham gia.
+This test verifies that the listener is registered, the event is forwarded as `onNext`, and the listener is removed when the Subscriber cancels. In a complete test suite, add tests for when the source throws an error during registration, when a callback reports an error, when the source completes, and when multiple Subscribers participate.
 
-Một số trường hợp nên kiểm thử riêng:
+Specific scenarios worth testing individually:
 
-- Callback phát sự kiện đồng bộ ngay trong `addListener`; cleanup hook phải được đăng ký trước khi callback có thể chạy.
-- Callback được gọi từ nhiều thread; adapter dùng `Flux.create` nếu nguồn không bảo đảm một thread.
-- Subscriber hủy; listener phải được gỡ và callback đến muộn không được tạo tác dụng phụ.
-- Nguồn phát nhanh hơn demand; chính sách overflow phải tạo đúng hành vi buffer/drop/latest/error.
-- Hai subscription độc lập; số lần đăng ký listener có đúng với thiết kế không?
-- Publisher được chia sẻ; listener upstream có được mở một lần và đóng đúng lúc không?
+- Callback fires synchronously inside `addListener`; the cleanup hook must be registered before the callback can run.
+- Callback is invoked from multiple threads; the adapter uses `Flux.create` if the source does not guarantee a single thread.
+- Subscriber cancels; the listener must be removed and late callbacks must not cause side effects.
+- Source emits faster than demand; the overflow policy must produce the expected buffer/drop/latest/error behavior.
+- Two independent subscriptions; does the listener registration count match the design?
+- Shared Publisher; is the upstream listener opened once and closed at the right time?
 
-## 10. Những nhầm lẫn thường gặp
+## 10. Common Misconceptions
 
-- **`Flux.create` tự động làm nguồn có backpressure:** nó cung cấp chính sách overflow; nguồn callback không hỗ trợ demand vẫn có thể phát nhanh hơn consumer.
-- **Buffer mặc định luôn an toàn:** buffer có thể tăng không giới hạn và làm cạn bộ nhớ.
-- **Gỡ listener chỉ khi cancel là đủ:** nguồn cũng có thể complete hoặc error; dùng cleanup bao quát như `onDispose` khi cần.
-- **`Flux.push` và `Flux.create` giống nhau:** push dành cho một thread phát; create phù hợp khi callback có thể đến từ nhiều thread.
-- **`Flux.generate` dùng để bọc mọi callback:** generate là nguồn đồng bộ từng phần tử, còn callback bất đồng bộ cần create/push hoặc API thích hợp.
-- **Cancellation sẽ dừng mọi tác vụ từ xa:** nó chỉ gửi tín hiệu hủy; thư viện ngoài phải hỗ trợ hủy và tác dụng phụ đã xảy ra có thể không đảo ngược.
-- **Mỗi subscription luôn dùng chung một listener:** Publisher cold thường tạo nguồn riêng theo subscription; muốn chia sẻ phải thiết kế rõ bằng share/replay hoặc một thành phần sở hữu nguồn dùng chung.
-- **Callback có thể gọi sink sau khi luồng đã kết thúc:** adapter nên ngừng phát sau terminal signal và gỡ listener đúng lúc.
+- **`Flux.create` automatically gives a source backpressure:** it provides an overflow policy; a callback source that does not support demand can still emit faster than the consumer.
+- **The default buffer is always safe:** buffers can grow without bound and exhaust memory.
+- **Removing the listener only on cancel is enough:** the source can also complete or error; use a comprehensive cleanup hook like `onDispose` when needed.
+- **`Flux.push` and `Flux.create` are the same:** push is for a single emitter thread; create fits when callbacks may arrive from multiple threads.
+- **`Flux.generate` is for wrapping any callback:** generate is a synchronous element-by-element source, whereas asynchronous callbacks need create/push or an appropriate API.
+- **Cancellation stops every remote task:** it only sends a cancellation signal; the external library must support cancellation, and side effects that already occurred may not be reversible.
+- **Every subscription always shares a single listener:** cold Publishers usually create a separate source per subscription; sharing requires explicit design with share/replay or a component owning the shared source.
+- **Callbacks can keep calling the sink after the stream ends:** the adapter should stop emitting after a terminal signal and remove the listener promptly.
 
-## 11. Bài tập vận dụng
+## 11. Practice Exercise
 
-Một thư viện đọc dữ liệu cảm biến cung cấp API:
+A sensor data-reading library provides the API:
 
 ~~~java
 interface SensorApi {
@@ -467,20 +467,20 @@ interface SensorApi {
 }
 ~~~
 
-Callback được gọi từ một thread I/O riêng và có thể phát hàng nghìn mẫu mỗi giây. Màn hình chỉ cần giá trị gần nhất, còn dịch vụ phân tích cần xử lý mọi mẫu trong giới hạn năng lực đã định.
+Callbacks are invoked from a dedicated I/O thread and can emit thousands of samples per second. A display screen needs only the most recent value, while an analytics service must process every sample within a defined capacity limit.
 
-Hãy thiết kế adapter:
+Design the adapters:
 
-1. Vì sao `Flux.create` phù hợp hơn `Flux.push` nếu thư viện có thể thay đổi và phát callback từ nhiều thread?
-2. Viết `Flux<SensorReading>` đăng ký listener khi có subscription và gỡ listener khi dispose.
-3. Màn hình nên dùng chính sách overflow nào? Vì sao?
-4. Dịch vụ phân tích cần chính sách nào nếu không được phép mất mẫu? Buffer vô hạn có phải giải pháp an toàn không?
-5. Nếu API cảm biến có phương thức `request(long n)`, bạn sẽ nối demand bằng callback nào của sink?
-6. Nếu Subscriber hủy, điều gì cần xảy ra với listener và các callback đến muộn?
-7. Bạn sẽ viết các kiểm thử nào để xác nhận hành vi overflow, cancellation và nhiều subscription?
+1. Why is `Flux.create` safer than `Flux.push` if the library might later change and invoke callbacks from multiple threads?
+2. Write a `Flux<SensorReading>` that registers the listener on subscription and unregisters it on dispose.
+3. Which overflow policy should the display screen use, and why?
+4. Which policy does the analytics service need if no sample may be lost? Is an unbounded buffer a safe solution?
+5. If the sensor API has a `request(long n)` method, which sink callback would you use to wire demand?
+6. If the Subscriber cancels, what should happen to the listener and late callbacks?
+7. Which tests would you write to verify overflow behavior, cancellation, and multiple subscriptions?
 
-**Gợi ý:** dùng `Flux.create` với `LATEST` cho nhánh hiển thị trạng thái mới nhất. Với phân tích không được mất mẫu, cần một cơ chế tiếp nhận có giới hạn hoặc hàng đợi bền vững và một chính sách rõ khi đầy. Đăng ký cleanup bằng `onDispose`, và chỉ dùng `onRequest` để chuyển demand khi API nguồn thực sự hỗ trợ điều tiết.
+**Hint:** use `Flux.create` with `LATEST` for the branch displaying the latest state. For analytics that cannot lose samples, you need a bounded ingestion mechanism or durable queue and an explicit policy when full. Register cleanup with `onDispose`, and use `onRequest` to forward demand only when the source API genuinely supports throttling.
 
-## Kết luận
+## Conclusion
 
-`Mono.create` và `Flux.create` giúp đưa API callback hoặc listener vào mô hình Publisher–Subscriber. Adapter phải chuyển callback thành tín hiệu đúng loại, quản lý listener theo vòng đời subscription, xử lý lỗi và cancellation, đồng thời chọn chính sách overflow theo ý nghĩa dữ liệu. `Flux.push` phù hợp với nguồn phát từ một thread; `Flux.generate` dành cho nguồn đồng bộ từng phần tử. Khi hiểu giới hạn của nguồn ngoài và kiểm thử đăng ký, demand, overflow cùng cleanup, ta có thể ghép các API Java truyền thống vào pipeline Reactor mà vẫn kiểm soát được tài nguyên và hành vi khi tải thay đổi.
+`Mono.create` and `Flux.create` bring callback or listener APIs into the Publisher–Subscriber model. The adapter must translate callbacks into the right signal types, manage listeners across the subscription lifecycle, handle errors and cancellation, and choose an overflow policy aligned with data semantics. `Flux.push` fits sources emitting from a single thread; `Flux.generate` is for synchronous element-by-element generation. When you understand the limits of the external source and test registration, demand, overflow, and cleanup, you can integrate traditional Java APIs into Reactor pipelines while keeping resources and behavior under control as load varies.

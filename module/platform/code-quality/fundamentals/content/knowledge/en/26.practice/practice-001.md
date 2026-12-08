@@ -1,56 +1,56 @@
-# Đánh giá hai cách triển khai cùng một yêu cầu
+# Evaluating Two Implementations of the Same Requirement
 
-Khi review một thay đổi, ta thường phải lựa chọn giữa hai cách triển khai đều có vẻ hợp lý. Một cách có thể dùng các điều kiện tuần tự rất rõ ràng; cách kia tổ chức quy tắc thành một danh sách có thể mở rộng. Cả hai có thể cho cùng kết quả hôm nay, nhưng khác nhau về cách đọc, khả năng thêm quy tắc, thứ tự ưu tiên, chi phí kiểm thử và rủi ro khi yêu cầu thay đổi.
+When reviewing a change, we often have to choose between two implementations that both seem reasonable. One approach might use very explicit sequential conditions; the other organizes rules into an extensible list. Both may produce the same result today, yet differ in readability, ease of adding rules, precedence, testing cost, and risk when requirements change.
 
-Nếu chỉ nhìn số dòng hoặc mức độ “hiện đại” của kỹ thuật, ta dễ chọn nhầm. Một abstraction tổng quát có thể hữu ích khi quy tắc thay đổi thường xuyên, nhưng cũng có thể tạo thêm lớp gián tiếp cho một bài toán nhỏ. Một phương thức tuần tự có thể rất dễ hiểu ở hiện tại, nhưng trở nên khó mở rộng khi có nhiều quy tắc độc lập và thứ tự xử lý phức tạp.
+If you only look at line count or how "modern" a technique looks, it is easy to choose wrong. A general abstraction can help when rules change frequently, but it can also add an extra layer of indirection to a small problem. A sequential method can be very easy to understand right now, yet become hard to extend when there are many independent rules and complex processing order.
 
-Trong chương **Thực hành** của `CODE_QUALITY_FUNDAMENTALS`, bài học này đặt bạn vào vai trò reviewer: **đánh giá hai cách triển khai cùng một yêu cầu** bằng bằng chứng về hành vi, độ rõ ràng, khả năng thay đổi, kiểm thử và rủi ro vận hành. Nội dung gắn với mục tiêu của module: hiểu những thuộc tính khiến mã nguồn **đáng tin cậy, dễ hiểu và dễ thay đổi**.
+In the **Practice** chapter of `CODE_QUALITY_FUNDAMENTALS`, this lesson puts you in the reviewer's seat: **evaluating two implementations of the same requirement** using evidence about behavior, clarity, modifiability, testing, and operational risk. The content ties directly to the module's goal: understanding the attributes that make source code **reliable, understandable, and changeable**.
 
-Bạn sẽ làm việc với một bài toán đăng ký workshop. Hai triển khai Java 17 sử dụng cùng mô hình dữ liệu, cùng quy tắc và cùng thứ tự ưu tiên kết quả. Nhiệm vụ của bạn là kiểm tra chúng có thực sự tương đương không, xác định ưu/nhược điểm và chọn cách phù hợp với bối cảnh đã cho.
+You will work with a workshop registration problem. Two Java 17 implementations use the same data model, the same rules, and the same result precedence. Your task is to verify whether they are truly equivalent, identify pros and cons, and choose the approach suited to the given context.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Chuyển yêu cầu tự nhiên thành quy tắc và trường hợp kiểm thử có thể quan sát.
-- So sánh hai triển khai mà không để phong cách cá nhân thay thế bằng chứng.
-- Phát hiện khác biệt ở giá trị biên, thứ tự ưu tiên và xử lý dữ liệu không hợp lệ.
-- Đánh giá readability, maintainability, reliability, testability và chi phí thực thi.
-- Viết nhận xét review nêu rõ rủi ro, tác động và bằng chứng cần bổ sung.
-- Phân biệt quyết định đủ điều kiện với thao tác giữ chỗ thực tế trong hệ thống đồng thời.
+- Translate natural-language requirements into observable rules and test cases.
+- Compare two implementations without letting personal style replace evidence.
+- Detect differences in boundary values, precedence, and invalid-data handling.
+- Evaluate readability, maintainability, reliability, testability, and execution cost.
+- Write review comments that clearly state risks, impact, and missing evidence.
+- Distinguish an eligibility decision from an actual reservation operation in a concurrent system.
 
-## 1. Tình huống thực hành: kiểm tra điều kiện đăng ký workshop
+## 1. Practice Scenario: Checking Workshop Registration Eligibility
 
-Một nền tảng tổ chức workshop cần quyết định một người tham gia có đủ điều kiện đăng ký một buổi học hay không. Service đã tải dữ liệu cần thiết và tạo một snapshot gồm thông tin người tham gia, thời điểm hiện tại, thời điểm đóng đăng ký, số chỗ còn lại và việc người đó đã đăng ký trước đó hay chưa.
+A workshop platform needs to decide whether a participant is eligible to register for a session. The service has already loaded the required data and built a snapshot containing participant information, the current timestamp, the registration closing timestamp, remaining seats, and whether the person has already registered.
 
-Ta cần viết một policy thuần để đánh giá snapshot và trả về một quyết định. Policy **không truy cập database, không gửi thông báo và không giữ chỗ**. Nó chỉ đánh giá dữ liệu đầu vào.
+We need to write a pure policy to evaluate the snapshot and return a decision. The policy **does not access the database, does not send notifications, and does not reserve a seat**. It only evaluates the input data.
 
-### 1.1. Yêu cầu nghiệp vụ đã được xác nhận
+### 1.1. Confirmed Business Requirements
 
-Các quy tắc phải được áp dụng theo thứ tự sau. **Quy tắc đầu tiên khớp sẽ quyết định kết quả**:
+The rules must be applied in the following order. **The first matching rule determines the result**:
 
-1. Nếu snapshot là `null`, mã người tham gia hoặc mã workshop rỗng, hoặc thiếu thời điểm hiện tại/thời điểm đóng đăng ký, trả `INVALID_INPUT`.
-2. Nếu số chỗ còn lại âm, trả `INVALID_STATE`. Đây là dữ liệu không hợp lệ, không được hiểu như workshop đã hết chỗ.
-3. Nếu thời điểm hiện tại bằng hoặc sau thời điểm đóng đăng ký, trả `REGISTRATION_CLOSED`. Thời điểm đóng là mốc **không còn được phép đăng ký**.
-4. Nếu số chỗ còn lại bằng 0, trả `WORKSHOP_FULL`.
-5. Nếu người tham gia đã đăng ký workshop này, trả `ALREADY_REGISTERED`.
-6. Nếu không có điều kiện nào ở trên, cho phép đăng ký bằng `NONE`.
+1. If the snapshot is `null`, the participant ID or workshop ID is blank, or the current timestamp/closing timestamp is missing, return `INVALID_INPUT`.
+2. If remaining seats are negative, return `INVALID_STATE`. This is invalid data and must not be interpreted as the workshop being full.
+3. If the current timestamp is equal to or after the registration closing timestamp, return `REGISTRATION_CLOSED`. The closing timestamp is the point at which **registration is no longer allowed**.
+4. If remaining seats equal 0, return `WORKSHOP_FULL`.
+5. If the participant has already registered for this workshop, return `ALREADY_REGISTERED`.
+6. If none of the conditions above apply, allow registration with `NONE`.
 
-Các quy tắc có chủ ý phân biệt `remainingSeats < 0` với `remainingSeats == 0`: số âm biểu thị trạng thái dữ liệu bất thường cần điều tra; số 0 là tình trạng hết chỗ hợp lệ.
+The rules intentionally distinguish `remainingSeats < 0` from `remainingSeats == 0`: a negative number indicates an anomalous data state that needs investigation; 0 is a valid sold-out state.
 
-### 1.2. Thứ tự ưu tiên cũng là một phần của hợp đồng
+### 1.2. Precedence Is Also Part of the Contract
 
-Nếu workshop vừa đóng vừa hết chỗ, kết quả phải là `REGISTRATION_CLOSED`. Nếu workshop còn mở nhưng hết chỗ và người tham gia đã có tên, kết quả phải là `WORKSHOP_FULL`.
+If a workshop is both closed and full, the result must be `REGISTRATION_CLOSED`. If a workshop is still open but full and the participant is already registered, the result must be `WORKSHOP_FULL`.
 
-Điều này quan trọng vì một quyết định không chỉ có giá trị `accepted` hay `rejected`; lý do từ chối có thể được API hiển thị, ghi log hoặc dùng để hướng dẫn người dùng. Đổi thứ tự kiểm tra có thể đổi kết quả bên ngoài dù cả hai phiên bản đều từ chối đăng ký.
+This matters because a decision does not just carry `accepted` or `rejected`; the rejection reason may be displayed by the API, logged, or used to guide the user. Changing the check order can change the external outcome even if both versions reject registration.
 
-### 1.3. Phạm vi bài toán
+### 1.3. Problem Scope
 
-Bài tập giả định dữ liệu snapshot đã được tải và truyền vào policy. Ta đang đánh giá **quyết định đủ điều kiện**, chưa thực hiện thao tác ghi nhận đăng ký.
+The exercise assumes the snapshot data has already been loaded and passed into the policy. We are evaluating the **eligibility decision**, not performing the registration persistence operation yet.
 
-Một policy đúng không tự bảo đảm còn chỗ khi request được ghi vào database. Nếu nhiều request chạy đồng thời, phần giữ chỗ phải được bảo vệ bằng transaction, cập nhật có điều kiện hoặc cơ chế đồng bộ phù hợp. Ta sẽ quay lại giới hạn này ở phần sau.
+A correct policy does not by itself guarantee a seat remains available when the request is written to the database. If multiple requests run concurrently, seat reservation must be protected by a transaction, a conditional update, or an appropriate synchronization mechanism. We will return to this boundary later.
 
-## 2. Mô hình dữ liệu dùng chung
+## 2. Shared Data Model
 
-Hai cách triển khai sử dụng cùng các kiểu sau. Hãy xem đây là hợp đồng đầu vào/đầu ra chung; khi so sánh, không thay đổi model để làm một phương án có lợi hơn.
+Both implementations use the following types. Treat this as the shared input/output contract; when comparing, do not alter the model to favor one option.
 
 ```java
 import java.time.Instant;
@@ -108,13 +108,13 @@ interface RegistrationPolicy {
 }
 ```
 
-`RegistrationDecision` bảo vệ một bất biến nhỏ: quyết định được chấp nhận phải có lý do `NONE`, còn quyết định bị từ chối phải có lý do cụ thể. Nhờ đó, caller không thể tạo một kết quả mâu thuẫn như `accepted=true, reason=WORKSHOP_FULL`.
+`RegistrationDecision` enforces a small invariant: an accepted decision must have reason `NONE`, while a rejected decision must have a specific reason. As a result, callers cannot construct a contradictory outcome such as `accepted=true, reason=WORKSHOP_FULL`.
 
-`RegistrationFacts` là record bất biến ở mức tham chiếu. Những trường `String` và `Instant` không bị thay đổi qua accessor; policy không được sửa snapshot trong lúc đánh giá.
+`RegistrationFacts` is a shallowly immutable record. Its `String` and `Instant` fields cannot be mutated through accessors; the policy must not modify the snapshot during evaluation.
 
-## 3. Cách triển khai A: các điều kiện tuần tự tường minh
+## 3. Implementation A: Explicit Sequential Conditions
 
-Cách A biểu diễn yêu cầu theo đúng thứ tự ưu tiên đã mô tả. Mỗi nhánh trả về ngay khi tìm thấy lý do đầu tiên.
+Approach A expresses the requirements in the exact precedence order described. Each branch returns immediately when the first reason is found.
 
 ```java
 final class DirectRegistrationPolicy implements RegistrationPolicy {
@@ -161,19 +161,19 @@ final class DirectRegistrationPolicy implements RegistrationPolicy {
 }
 ```
 
-Điểm đáng chú ý:
+Notable points:
 
-- Phương thức đi từ kiểm tra đầu vào đến kiểm tra nghiệp vụ theo thứ tự ưu tiên.
-- Guard clauses giúp người đọc thấy ngay điều kiện từ chối và lý do tương ứng.
-- `hasRequiredInput` đặt logic kiểm tra dữ liệu bắt buộc ở một nơi.
-- Không tạo danh sách rule hoặc object bổ sung cho mỗi lần đánh giá.
-- Thứ tự ưu tiên hiện rõ ngay trong thân phương thức.
+- The method progresses from input validation to business checks in precedence order.
+- Guard clauses let the reader immediately see each rejection condition and its corresponding reason.
+- `hasRequiredInput` keeps mandatory-input validation logic in one place.
+- No rule list or extra objects are created per evaluation.
+- Precedence order is visible directly inside the method body.
 
-Với sáu quy tắc cố định, người đọc có thể lần theo từ trên xuống dưới mà không cần tìm một cấu hình khác.
+With six fixed rules, a reader can trace top to bottom without looking up a separate configuration.
 
-## 4. Cách triển khai B: danh sách rule có thứ tự
+## 4. Implementation B: Ordered Rule List
 
-Cách B biểu diễn mỗi quy tắc bằng một predicate và một lý do. Danh sách được duyệt tuần tự; rule đầu tiên khớp sẽ kết thúc việc đánh giá.
+Approach B represents each rule as a predicate paired with a reason. The list is iterated sequentially; the first matching rule ends evaluation.
 
 ```java
 import java.util.List;
@@ -227,45 +227,45 @@ final class OrderedRuleRegistrationPolicy implements RegistrationPolicy {
 }
 ```
 
-Điểm đáng chú ý:
+Notable points:
 
-- Các rule nằm trong một danh sách bất biến, có thứ tự.
-- Vòng lặp chung xử lý việc tìm rule đầu tiên khớp.
-- Có thể thêm một rule bằng cách bổ sung phần tử vào danh sách.
-- `Predicate` giúp biểu diễn điều kiện thành dữ liệu có thể truyền hoặc cấu hình.
-- Thứ tự danh sách vẫn quyết định lý do từ chối nếu nhiều rule cùng khớp.
+- Rules live in an immutable, ordered list.
+- A shared loop handles finding the first matching rule.
+- A rule can be added by inserting an element into the list.
+- `Predicate` allows conditions to be represented as data that can be passed or configured.
+- List order still determines the rejection reason if multiple rules match.
 
-Cách B không tự động tốt hơn vì dùng abstraction. Nó chuyển một phần luồng điều khiển từ các câu lệnh `if` sang cấu trúc dữ liệu và lambda. Người đọc cần hiểu thêm `Rule`, `Predicate`, danh sách `RULES` và nguyên tắc “first match wins”.
+Approach B is not automatically better just because it uses an abstraction. It shifts part of the control flow from `if` statements into a data structure and lambdas. The reader must additionally understand `Rule`, `Predicate`, the `RULES` list, and the "first match wins" rule.
 
-**Lưu ý về null:** Rule đầu tiên phải bắt mọi trường hợp thiếu input. Các rule sau chỉ được chạy khi rule đầu không khớp, nên có thể truy cập `facts.remainingSeats()` và các thời điểm an toàn. Nếu ai đó di chuyển hoặc xóa rule đầu, các rule sau có thể ném `NullPointerException`. Thứ tự ở đây vừa là ưu tiên nghiệp vụ, vừa là một phần của điều kiện an toàn.
+**Note on null:** The first rule must catch all missing-input cases. Later rules only run when the first rule does not match, so they can safely access `facts.remainingSeats()` and the timestamps. If someone moves or deletes the first rule, later rules can throw `NullPointerException`. Here, order serves both as business precedence and as part of the safety precondition.
 
-## 5. Kiểm tra hai cách có thực sự đáp ứng cùng yêu cầu
+## 5. Checking Whether Both Approaches Truly Satisfy the Same Requirement
 
-Không thể kết luận hai cách tương đương chỉ vì chúng trông giống nhau. Ta cần kiểm tra **từng quy tắc**, **thứ tự ưu tiên**, **giá trị biên** và **đường input lỗi**.
+We cannot conclude two approaches are equivalent simply because they look similar. We must check **every rule**, **precedence order**, **boundary values**, and **invalid-input paths**.
 
-### 5.1. Bảng ca kiểm thử kỳ vọng
+### 5.1. Expected Test Case Table
 
-Thời điểm đóng đăng ký trong ví dụ là `2026-12-01T10:00:00Z`.
+The registration closing timestamp in the examples is `2026-12-01T10:00:00Z`.
 
-| Ca | Snapshot | Kết quả kỳ vọng |
+| Case | Snapshot | Expected Result |
 | --- | --- | --- |
-| **T1 – Hợp lệ** | Đủ ID, hiện tại trước giờ đóng, còn 2 chỗ, chưa đăng ký | `accepted=true`, `NONE` |
-| **T2 – Snapshot null** | `facts == null` | `INVALID_INPUT` |
-| **T3 – ID rỗng** | `participantId` chỉ chứa khoảng trắng | `INVALID_INPUT` |
-| **T4 – Thiếu thời gian** | `now == null` | `INVALID_INPUT` |
-| **T5 – Số chỗ âm** | `remainingSeats = -1` | `INVALID_STATE` |
-| **T6 – Đúng giờ đóng** | `now == registrationClosesAt` | `REGISTRATION_CLOSED` |
-| **T7 – Sau giờ đóng** | `now` sau `registrationClosesAt` | `REGISTRATION_CLOSED` |
-| **T8 – Hết chỗ** | Còn 0 chỗ, chưa đóng, chưa đăng ký | `WORKSHOP_FULL` |
-| **T9 – Đã đăng ký** | Còn chỗ, chưa đóng, `alreadyRegistered=true` | `ALREADY_REGISTERED` |
-| **T10 – Đóng và hết chỗ** | Đã đóng, còn 0 chỗ | `REGISTRATION_CLOSED` |
-| **T11 – Hết chỗ và trùng đăng ký** | Còn 0 chỗ, đã đăng ký, chưa đóng | `WORKSHOP_FULL` |
+| **T1 – Valid** | Valid IDs, current time before closing, 2 seats left, not registered | `accepted=true`, `NONE` |
+| **T2 – Null snapshot** | `facts == null` | `INVALID_INPUT` |
+| **T3 – Blank ID** | `participantId` contains only whitespace | `INVALID_INPUT` |
+| **T4 – Missing timestamp** | `now == null` | `INVALID_INPUT` |
+| **T5 – Negative seats** | `remainingSeats = -1` | `INVALID_STATE` |
+| **T6 – Exact closing time** | `now == registrationClosesAt` | `REGISTRATION_CLOSED` |
+| **T7 – After closing time** | `now` after `registrationClosesAt` | `REGISTRATION_CLOSED` |
+| **T8 – Full** | 0 seats left, still open, not registered | `WORKSHOP_FULL` |
+| **T9 – Already registered** | Seats available, still open, `alreadyRegistered=true` | `ALREADY_REGISTERED` |
+| **T10 – Closed and full** | Closed, 0 seats left | `REGISTRATION_CLOSED` |
+| **T11 – Full and duplicate registration** | 0 seats left, already registered, still open | `WORKSHOP_FULL` |
 
-T10 và T11 không phải ca phụ. Chúng kiểm tra **thứ tự ưu tiên**. Nếu bỏ chúng, hai implementation có thể trả về các lý do khác nhau nhưng toàn bộ test cơ bản vẫn xanh.
+T10 and T11 are not secondary cases. They test **precedence order**. Without them, two implementations could return different reasons while all basic tests remain green.
 
-### 5.2. Contract test chạy cùng bộ ca cho cả hai implementation
+### 5.2. Contract Tests Running the Same Suite Against Both Implementations
 
-Một cách hữu ích là tạo cùng một bộ test cho mọi implementation của `RegistrationPolicy`. Trong ví dụ đơn giản, ta có thể duyệt hai policy trực tiếp:
+A useful technique is creating a single test suite for every implementation of `RegistrationPolicy`. In this simple example, we can iterate over both policies directly:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -400,13 +400,13 @@ class RegistrationPolicyContractTest {
 }
 ```
 
-Bộ test này kiểm tra **kết quả mong đợi độc lập** cho cả hai policy. Đây là điểm quan trọng: nếu chỉ viết test so sánh A bằng B, hai implementation cùng sai vẫn có thể vượt qua.
+This test suite checks **independent expected outcomes** for both policies. This is the crucial point: if you only write a test asserting that A equals B, two implementations with the same bug would still pass.
 
-Trong dự án thật, có thể tổ chức contract test bằng JUnit 5 `@TestFactory`, test interface hoặc parameterized test. Cách tổ chức nào phù hợp phụ thuộc số implementation và quy ước test của dự án; bài tập này ưu tiên cách đọc đơn giản.
+In a real project, contract tests can be structured using JUnit 5 `@TestFactory`, a test interface, or parameterized tests. Which organization fits best depends on the number of implementations and the project's testing conventions; this exercise prioritizes simple readability.
 
-### 5.3. Đối chiếu kết quả không thay thế test hợp đồng
+### 5.3. Output Parity Checks Do Not Replace Contract Tests
 
-Có thể thêm một test so sánh trực tiếp:
+We can add a direct comparison test:
 
 ```java
 @Test
@@ -429,90 +429,90 @@ void bothImplementationsAgreeForRepresentativeInputs() {
 }
 ```
 
-Test này hữu ích để phát hiện khác biệt giữa hai phiên bản trong các ca được chọn. Nhưng nó không thay thế test kỳ vọng cụ thể ở mục trước. Nếu cả hai implementation cùng trả sai `WORKSHOP_FULL` thay vì `REGISTRATION_CLOSED`, test parity vẫn xanh.
+This test is useful for detecting discrepancies between the two versions on selected cases. However, it does not replace the explicit expectation tests in the previous section. If both implementations wrongly returned `WORKSHOP_FULL` instead of `REGISTRATION_CLOSED`, the parity test would still stay green.
 
-## 6. So sánh theo các chiều chất lượng
+## 6. Comparing Across Quality Dimensions
 
-Hai cách triển khai đều có thể đáp ứng đúng hợp đồng. Việc chọn cách nào phụ thuộc quy mô quy tắc, tần suất thay đổi, khả năng mở rộng và mức độ quen thuộc của nhóm.
+Both implementations can satisfy the contract. Choosing between them depends on rule scale, change frequency, extensibility needs, and team familiarity.
 
-| Tiêu chí | Cách A – Điều kiện tuần tự | Cách B – Danh sách rule |
+| Criterion | Approach A – Sequential Conditions | Approach B – Rule List |
 | --- | --- | --- |
-| **Đọc luồng điều khiển** | Rất trực tiếp; đọc từ trên xuống | Phải hiểu rule, predicate, list và vòng lặp |
-| **Thấy thứ tự ưu tiên** | Thể hiện trực tiếp trong các nhánh | Phụ thuộc thứ tự phần tử trong danh sách |
-| **Thêm một quy tắc cố định** | Thêm một guard clause | Thêm một `Rule` vào list |
-| **Tái sử dụng rule** | Cần trích xuất phương thức hoặc policy riêng | Predicate có thể được truyền/tái sử dụng, nhưng cần quản lý phụ thuộc |
-| **Kiểm tra null** | Có thể thấy quan hệ giữa các guard rõ ràng | Rule sau phụ thuộc rule trước đã loại input lỗi |
-| **Debug** | Breakpoint theo từng nhánh đơn giản | Cần lần vào predicate và thứ tự duyệt |
-| **Chi phí runtime** | Ít cấu trúc phụ trợ hơn | Có vòng lặp, predicate và indirection; thường nhỏ nhưng cần đo nếu nóng |
-| **Khả năng cấu hình** | Không phải mục tiêu chính | Có thể phù hợp nếu rule list thật sự cần thay đổi theo cấu hình |
-| **Nguy cơ overengineering** | Thấp với số rule nhỏ | Cao hơn nếu danh sách chỉ là lớp bọc cho vài `if` |
-| **Nguy cơ rule order bị đổi** | Có thể xảy ra khi sắp xếp lại code | Có thể xảy ra khi di chuyển/thêm phần tử trong list |
+| **Reading control flow** | Very direct; read top to bottom | Must understand rule, predicate, list, and loop |
+| **Precedence visibility** | Expressed directly in the branches | Depends on element order in the list |
+| **Adding a fixed rule** | Add one guard clause | Add one `Rule` to the list |
+| **Rule reuse** | Requires extracting a method or separate policy | Predicates can be passed/reused, but dependencies must be managed |
+| **Null checks** | Relationships between guards are easy to see | Later rules depend on earlier rules filtering invalid input |
+| **Debugging** | Simple breakpoints per branch | Must step into predicates and iteration order |
+| **Runtime overhead** | Fewer supporting structures | Loop, predicates, and indirection; usually tiny, measure if hot |
+| **Configurability** | Not a primary goal | Can fit if the rule list genuinely needs configuration-driven changes |
+| **Overengineering risk** | Low for a small rule count | Higher if the list is just a wrapper around a few `if`s |
+| **Risk of rule-order mistakes** | Can happen when reordering code | Can happen when moving/adding list elements |
 
-### 6.1. Readability: người đọc phải giữ bao nhiêu thông tin trong đầu?
+### 6.1. Readability: How Much Must the Reader Keep in Mind?
 
-Ở cách A, một người mới có thể lần theo sáu nhánh ngay tại một phương thức. Các điều kiện và lý do từ chối ở gần nhau.
+In Approach A, a newcomer can trace all six branches right inside one method. Conditions and rejection reasons sit next to each other.
 
-Ở cách B, phần điều kiện được đặt trong danh sách, còn cơ chế thực thi nằm trong vòng lặp. Cách này có thể dễ mở rộng, nhưng người đọc cần biết quy tắc “first match wins” và đảm bảo rule không có tác dụng phụ.
+In Approach B, the conditions live in a list while the execution mechanism lives in a loop. This can be easy to extend, but the reader must know the "first match wins" rule and ensure rules have no side effects.
 
-Nếu số quy tắc ít và cố định, abstraction của B có thể làm tăng số khái niệm mà không giảm độ phức tạp nghiệp vụ. Nếu danh sách rule được quản lý như một policy pipeline có cấu hình rõ, B có thể làm cho cấu trúc dễ hiểu hơn.
+If the number of rules is small and fixed, B's abstraction may add concepts without reducing business complexity. If the rule list is managed as an explicitly configured policy pipeline, B can make that structure clearer.
 
-### 6.2. Maintainability: thêm quy tắc có dễ và an toàn không?
+### 6.2. Maintainability: Is Adding a Rule Easy and Safe?
 
-Giả sử yêu cầu mới là người tham gia bị khóa không được đăng ký. Cả hai cách đều có thể thêm quy tắc.
+Suppose a new requirement states that suspended participants cannot register. Both approaches can accommodate the rule.
 
-Với A, thêm một guard clause ở đúng vị trí ưu tiên. Với B, thêm một `Rule` vào đúng vị trí trong list. Không cách nào tự giải quyết câu hỏi **quy tắc mới phải ưu tiên trước hay sau quy tắc cũ**. Điều đó phải đến từ hợp đồng và test.
+With A, add a guard clause at the proper precedence position. With B, add a `Rule` at the proper position in the list. Neither approach automatically answers **whether the new rule takes precedence before or after existing rules**. That must come from the contract and tests.
 
-Nếu nhóm thường xuyên thêm/bớt rule qua cấu hình, plugin hoặc module độc lập, B có thể tạo một điểm mở rộng có chủ đích. Nhưng khi ấy cần thêm kiểm soát: ai có thể đăng ký rule, rule nào được phép chạy, cách xác định thứ tự, cách xử lý lỗi và cách quan sát.
+If the team frequently adds or removes rules via configuration, plugins, or independent modules, B can provide an intentional extension point. Even then, extra controls are needed: who can register rules, which rules are allowed to run, how order is determined, how errors are handled, and how execution is observed.
 
-### 6.3. Reliability: điều kiện lỗi và thứ tự có được bảo vệ không?
+### 6.3. Reliability: Are Error Conditions and Ordering Protected?
 
-Cả A và B đều dùng short-circuit: khi một điều kiện từ chối đầu tiên khớp, các điều kiện sau không được đánh giá.
+Both A and B short-circuit: once the first rejection condition matches, subsequent conditions are not evaluated.
 
-Với B, nếu một predicate có side effect hoặc phụ thuộc thứ tự ẩn, việc sắp xếp rule có thể làm thay đổi hành vi. Vì thế, predicate nên **thuần**, không ghi dữ liệu, không gửi event, không sửa snapshot và không phụ thuộc đồng hồ hệ thống bên trong. Thời điểm `now` được truyền vào snapshot để kết quả có thể tái lập.
+With B, if a predicate has side effects or hidden order dependencies, reordering rules can change behavior. Therefore, predicates should be **pure**: do not write data, emit events, mutate the snapshot, or depend on the internal system clock. The `now` timestamp is passed in via the snapshot so results remain reproducible.
 
-Cả hai implementation cũng cần kiểm tra null trước khi truy cập các trường khác. B phụ thuộc rõ hơn vào rule đầu tiên, vì vậy thứ tự của list cần được bảo vệ bằng test.
+Both implementations must also check for null before accessing other fields. B depends more visibly on the first rule, so list ordering must be protected by tests.
 
-### 6.4. Testability: kiểm thử có dễ đọc và dễ bảo trì không?
+### 6.4. Testability: Are Tests Easy to Read and Maintain?
 
-Hai cách cùng triển khai một interface nên có thể dùng chung contract tests. Đây là lợi thế của việc xác định hợp đồng trước khi so sánh.
+Both approaches implement the same interface, so they can share contract tests. That is an advantage of defining the contract before comparing implementations.
 
-Với B, có thể cần thêm test cho:
+With B, you may also need tests for:
 
-- Danh sách rule không rỗng và thứ tự đã định.
-- Predicate không có tác dụng phụ.
-- Rule mới được chèn đúng vị trí.
-- Không có rule cấu hình trùng hoặc mâu thuẫn.
+- Non-empty rule list and its intended order.
+- Pure predicates without side effects.
+- Inserting a new rule at the right position.
+- No duplicate or conflicting configured rules.
 
-Với A, test tập trung vào các nhánh và thứ tự ưu tiên. Không cần test riêng một cấu trúc danh sách không tồn tại.
+With A, tests focus on branches and precedence order. There is no need to separately test a list structure that does not exist.
 
-### 6.5. Performance: không đoán từ hình thức
+### 6.5. Performance: Do Not Guess From Appearance
 
-Với sáu rule, cả hai cách đều thực hiện một số lượng phép kiểm tra nhỏ. Chênh lệch runtime có thể không đáng kể so với chi phí đọc database để tạo snapshot.
+With six rules, both approaches perform only a small number of checks. Any runtime difference is likely negligible compared to the cost of reading the database to build the snapshot.
 
-Không nên chọn A chỉ vì nó có ít abstraction hơn và khẳng định nó nhanh hơn đáng kể; cũng không nên chọn B vì lambda “tối ưu hơn”. Nếu policy nằm trên đường xử lý cực nóng, hãy benchmark bằng workload đại diện và đo chi phí toàn luồng. Nếu chưa có bằng chứng hiệu năng là vấn đề, readability và khả năng thay đổi thường là tiêu chí quyết định quan trọng hơn.
+Do not pick A just because it has fewer abstractions and claim it is significantly faster; likewise, do not pick B claiming lambdas are "more optimal." If the policy sits on an ultra-hot execution path, benchmark with a representative workload and measure end-to-end cost. Unless performance is proven to be an issue, readability and modifiability are usually more important decision criteria.
 
-## 7. Hai implementation có thể cùng đúng nhưng phù hợp với bối cảnh khác nhau
+## 7. Both Implementations Can Be Right, Fitting Different Contexts
 
-### 7.1. Bối cảnh hiện tại: sáu rule cố định, nhóm cần đọc dễ dàng
+### 7.1. Current Context: Six Fixed Rules, Team Values Easy Reading
 
-Giả định:
+Assumptions:
 
-- Bộ quy tắc nhỏ và đã được xác định.
-- Chỉ nhóm sở hữu module mới thay đổi code.
-- Không cần tải rule từ cấu hình hoặc plugin.
-- Thứ tự ưu tiên là hợp đồng quan trọng.
-- Policy chạy sau khi snapshot đã được tạo.
-- Không có yêu cầu đo hiệu năng đặc biệt.
+- The rule set is small and already well-defined.
+- Only the team owning the module modifies the code.
+- No need to load rules from configuration or plugins.
+- Precedence is a critical part of the contract.
+- The policy runs after the snapshot has already been built.
+- There are no special performance measurement requirements.
 
-Trong bối cảnh này, **cách A thường là lựa chọn mặc định dễ hiểu hơn**. Nó biểu diễn đúng quy trình bằng guard clauses, không cần framework rule. Cách B vẫn hợp lệ nếu nhóm thấy danh sách rule rõ hơn, nhưng lợi ích mở rộng chưa chắc đủ bù indirection.
+In this context, **Approach A is usually the more understandable default choice**. It expresses the logic directly with guard clauses without needing a rule framework. Approach B remains valid if the team finds a rule list clearer, though its extensibility benefit may not justify the indirection.
 
-### 7.2. Bối cảnh thay đổi: rule được cấu hình theo từng chương trình
+### 7.2. Changing Context: Rules Configured Per Program
 
-Giả sử nền tảng mở rộng để nhiều chương trình workshop có các quy tắc bổ sung, nhưng vẫn giữ một số rule chung. Các rule được đăng ký theo một pipeline có thứ tự và có owner.
+Suppose the platform expands so multiple workshop programs add custom rules while keeping a set of shared rules. Rules are registered in an ordered pipeline with clear ownership.
 
-Khi đó, cách B hoặc một thiết kế policy pipeline có kiểu rõ ràng có thể phù hợp hơn. Tuy nhiên, không nên đơn giản lấy `Predicate` tùy ý từ file cấu hình. Cấu hình thường chỉ nên chọn **các rule đã được định nghĩa và kiểm soát trong code**, với thứ tự, version và phạm vi rõ ràng.
+In that case, Approach B or a strongly typed policy pipeline design may fit better. However, you should not simply pull arbitrary `Predicate` expressions from a config file. Configuration should generally only select **predefined, code-controlled rules**, with explicit ordering, versioning, and scope.
 
-Ví dụ cấu hình khái niệm:
+Conceptual configuration example:
 
 ```yaml
 registrationRules:
@@ -523,34 +523,34 @@ registrationRules:
   - ALREADY_REGISTERED
 ```
 
-Đây là ví dụ cấu hình, không phải đề xuất cho phép người dùng viết biểu thức code tùy ý. Nếu rule list được cấu hình, ứng dụng cần từ chối rule không hợp lệ, phát hiện rule trùng, xác định hành vi khi thiếu rule bắt buộc và kiểm tra thứ tự khi khởi động.
+This is a conceptual configuration example, not a recommendation to let users write arbitrary code expressions. If the rule list is configurable, the application must reject invalid rules, detect duplicates, define behavior when mandatory rules are missing, and validate ordering at startup.
 
-### 7.3. Khi cần trả về tất cả lý do từ chối
+### 7.3. When All Rejection Reasons Must Be Returned
 
-Hợp đồng hiện tại quy định **lý do đầu tiên**. Nếu sản phẩm muốn hiển thị đồng thời nhiều lý do, chẳng hạn “đã đóng đăng ký” và “đã hết chỗ”, thì cả hai implementation phải thay đổi hợp đồng.
+The current contract specifies the **first matching reason**. If the product wants to display multiple reasons at once—such as "registration closed" and "workshop full"—both implementations must change their contract.
 
-A có thể tích lũy kết quả qua các điều kiện. B có thể duyệt toàn bộ danh sách thay vì dừng ở rule đầu tiên. Nhưng phải quyết định:
+A can accumulate results across conditions. B can iterate through the entire list instead of stopping at the first match. But you must decide:
 
-- Có trả mọi lỗi hay chỉ lỗi có thể hành động?
-- Có thứ tự hiển thị không?
-- Lỗi input có chặn việc đánh giá rule nghiệp vụ không?
-- Một rule không thể chạy do thiếu dữ liệu được thể hiện thế nào?
-- Có cần phân biệt lỗi hệ thống với lý do từ chối nghiệp vụ?
+- Should all errors be returned or only actionable ones?
+- Is there a display order?
+- Should input errors block evaluation of business rules?
+- How is a rule that cannot run due to missing data represented?
+- Do system errors need to be distinguished from business rejection reasons?
 
-Đây là thay đổi yêu cầu, không phải lý do tự động để chọn B.
+This is a requirement change, not an automatic reason to choose B.
 
-## 8. Ranh giới quan trọng: đánh giá đủ điều kiện không phải giữ chỗ
+## 8. Crucial Boundary: Eligibility Evaluation Is Not Seat Reservation
 
-Hai policy trên chỉ nhận snapshot. Giả sử snapshot nói còn một chỗ:
+The two policies above only accept a snapshot. Suppose the snapshot reports one seat remaining:
 
-1. Request A đọc `remainingSeats = 1`.
-2. Request B cũng đọc `remainingSeats = 1`.
-3. Cả A và B đều nhận quyết định `accepted=true`.
-4. Nếu cả hai ghi đăng ký mà không có bảo vệ nguyên tử, hệ thống có thể nhận hai người vào một chỗ.
+1. Request A reads `remainingSeats = 1`.
+2. Request B also reads `remainingSeats = 1`.
+3. Both A and B receive `accepted=true`.
+4. If both write the registration without atomic protection, the system can admit two participants into one seat.
 
-Đây là lỗi ở **ranh giới thực thi và đồng thời**, không phải khác biệt giữa hai kiểu viết điều kiện.
+This is a defect at the **execution and concurrency boundary**, not a difference between two ways of writing conditions.
 
-Một thao tác database có điều kiện có thể là một phần của giải pháp:
+A conditional database operation can be part of the solution:
 
 ```sql
 UPDATE workshops
@@ -559,261 +559,261 @@ WHERE id = ?
   AND remaining_seats > 0;
 ```
 
-Ứng dụng phải kiểm tra số hàng bị cập nhật. Nếu là 0, không có chỗ để giữ tại thời điểm thực thi. Việc ghi đăng ký người tham gia cần nằm trong transaction phù hợp và có ràng buộc duy nhất trên cặp `(workshop_id, participant_id)` để chặn đăng ký trùng trong cạnh tranh. Nếu thao tác sau thất bại, transaction phải hoàn tác việc giảm chỗ.
+The application must check the affected row count. If it is 0, no seat could be reserved at execution time. Inserting the participant's registration must happen within an appropriate transaction and have a unique constraint on `(workshop_id, participant_id)` to prevent duplicate registrations under contention. If the subsequent operation fails, the transaction must roll back the seat decrement.
 
-Đây chỉ là **mảnh minh họa**, không phải thiết kế transaction đầy đủ cho mọi database. Chi tiết locking, isolation, retry và xử lý duplicate phụ thuộc hệ quản trị dữ liệu cùng mô hình ghi của ứng dụng.
+This is only an **illustrative snippet**, not a complete transaction design for every database. Details of locking, isolation, retries, and duplicate handling depend on the database engine and the application's write model.
 
-Điều reviewer cần nhận ra:
+What a reviewer must recognize:
 
-- Cả hai policy có thể đúng với snapshot đầu vào.
-- Snapshot có thể cũ ngay sau khi được đọc.
-- Quyết định đủ điều kiện không thay thế thao tác giữ chỗ nguyên tử.
-- Test unit cho policy không chứng minh hệ thống không oversell.
-- Cần integration/concurrency tests ở ranh giới database nếu đây là yêu cầu.
+- Both policies can be correct with respect to their input snapshot.
+- A snapshot can become stale immediately after being read.
+- An eligibility decision does not replace an atomic reservation operation.
+- Unit tests on the policy do not prove the system cannot oversell.
+- Integration/concurrency tests at the database boundary are needed if this guarantee is required.
 
-## 9. Bài tập thực hành: tự review trước khi xem gợi ý
+## 9. Practice Exercise: Self-Review Before Checking the Hints
 
-Hãy dành thời gian tự đánh giá hai implementation ở mục 3 và 4. Không đọc phần gợi ý trước khi ghi lại nhận xét của bạn.
+Take time to evaluate both implementations in Sections 3 and 4 yourself. Do not read the hints before recording your own observations.
 
-### Nhiệm vụ A — Kiểm tra tính tương đương
+### Task A — Check Equivalence
 
-Với mỗi rule trong yêu cầu ở mục 1, hãy đánh dấu:
+For each rule in Section 1's requirements, mark:
 
-- Cách A có triển khai không?
-- Cách B có triển khai không?
-- Có phụ thuộc thứ tự không?
-- Có ca test nào chứng minh kết quả không?
+- Does Approach A implement it?
+- Does Approach B implement it?
+- Is there an ordering dependency?
+- Which test case proves the result?
 
-Đặc biệt kiểm tra T2, T5, T6, T10 và T11. Đây là các trường hợp dễ phát hiện khác biệt về null safety, dữ liệu bất thường và thứ tự ưu tiên.
+Pay particular attention to T2, T5, T6, T10, and T11. These cases easily surface differences in null safety, anomalous data, and precedence.
 
-### Nhiệm vụ B — Review chất lượng mã
+### Task B — Code Quality Review
 
-Viết tối thiểu ba nhận xét cho mỗi implementation:
+Write at least three review comments for each implementation:
 
-1. Một nhận xét về readability.
-2. Một nhận xét về khả năng thay đổi.
-3. Một nhận xét về độ tin cậy hoặc khả năng kiểm thử.
+1. One comment on readability.
+2. One comment on modifiability.
+3. One comment on reliability or testability.
 
-Mỗi nhận xét phải có cấu trúc:
+Each comment must follow this structure:
 
-- **Quan sát:** Dòng code hoặc cấu trúc nào gây chú ý?
-- **Rủi ro/tác động:** Điều gì có thể khó hiểu, bị sai hoặc tốn chi phí?
-- **Đề xuất:** Có thể làm gì cụ thể?
-- **Điều kiện:** Đề xuất có phù hợp với yêu cầu hiện tại không?
+- **Observation:** Which line of code or structure stands out?
+- **Risk/Impact:** What could be confusing, wrong, or costly?
+- **Suggestion:** What concrete action can be taken?
+- **Condition:** Does the suggestion fit the current requirements?
 
-Tránh nhận xét kiểu “B tốt hơn vì hiện đại hơn” hoặc “A xấu vì có nhiều if”. Hãy chỉ ra bằng chứng và bối cảnh.
+Avoid comments like "B is better because it is more modern" or "A is bad because it has many ifs." Point to concrete evidence and context.
 
-### Nhiệm vụ C — Chọn phương án theo bối cảnh
+### Task C — Choose an Option by Context
 
-Hãy chọn A hoặc B cho từng tình huống và giải thích:
+Choose A or B for each scenario and explain why:
 
-1. Có sáu rule cố định, thay đổi ít, nhóm muốn code dễ debug.
-2. Có nhiều rule đã được định nghĩa trong các module, được đăng ký theo thứ tự có kiểm soát.
-3. Rule được người dùng cuối tự nhập dưới dạng biểu thức.
-4. Cần trả về tất cả lý do từ chối, không chỉ lý do đầu tiên.
-5. Policy nằm trên đường nóng của một dịch vụ xử lý lượng lớn request nhưng chưa có benchmark.
+1. Six fixed rules that rarely change; the team wants code easy to debug.
+2. Many rules defined across modules, registered in a controlled order.
+3. Rules entered directly by end users as expressions.
+4. Must return all rejection reasons, not just the first one.
+5. Policy sits on the hot path of a high-throughput service without benchmarks yet.
 
-Không có một câu trả lời duy nhất cho mọi trường hợp. Một lựa chọn tốt cần nêu rõ **giả định, rủi ro và bằng chứng còn thiếu**.
+There is no single answer for every case. A strong choice clearly states **assumptions, risks, and missing evidence**.
 
-### Nhiệm vụ D — Bổ sung một rule mới
+### Task D — Add a New Rule
 
-Yêu cầu mới: người tham gia có trạng thái `SUSPENDED` không được đăng ký, với lý do `PARTICIPANT_SUSPENDED`.
+New requirement: participants with status `SUSPENDED` cannot register, with reason `PARTICIPANT_SUSPENDED`.
 
-Hãy:
+Do the following:
 
-1. Thêm trường hoặc thông tin phù hợp vào snapshot.
-2. Xác định rule này đứng trước hay sau `REGISTRATION_CLOSED`.
-3. Cập nhật cả hai implementation.
-4. Bổ sung test cho trường hợp chỉ bị suspended.
-5. Bổ sung test khi vừa suspended vừa workshop đã đóng để bảo vệ ưu tiên.
-6. Kiểm tra những nơi tạo `RegistrationFacts` có cần cập nhật không.
+1. Add the appropriate field or information to the snapshot.
+2. Determine whether this rule comes before or after `REGISTRATION_CLOSED`.
+3. Update both implementations.
+4. Add a test for the suspended-only case.
+5. Add a test when the participant is suspended and the workshop is closed to protect precedence.
+6. Check whether call sites constructing `RegistrationFacts` need updating.
 
-Đừng tự chọn thứ tự nếu yêu cầu chưa xác định. Hãy nêu câu hỏi cần người sở hữu nghiệp vụ trả lời.
+Do not pick the order arbitrarily if the requirement is unspecified. State the question the business owner needs to answer.
 
-### Nhiệm vụ E — Review ranh giới thực thi
+### Task E — Review the Execution Boundary
 
-Giả sử service gọi `policy.evaluate(facts)` rồi gọi `registrationRepository.insert(...)`. Hai request đồng thời có thể dùng cùng snapshot. Hãy mô tả:
+Suppose the service calls `policy.evaluate(facts)` and then `registrationRepository.insert(...)`. Two concurrent requests can use the same snapshot. Describe:
 
-- Bất biến nào có thể bị phá?
-- Kiểm tra nào phải diễn ra trong transaction?
-- Ràng buộc dữ liệu nào có thể giúp chặn đăng ký trùng?
-- Test nào cần chạy ngoài unit test của policy?
+- Which invariants can be broken?
+- Which checks must happen inside the transaction?
+- Which data constraints can prevent duplicate registrations?
+- Which tests must run beyond policy unit tests?
 
-## 10. Rubric chấm bài: đánh giá có bằng chứng
+## 10. Grading Rubric: Evidence-Based Evaluation
 
-Tổng điểm đề xuất là **20 điểm**. Đây là rubric dùng để tự đánh giá hoặc review cùng đồng đội, không phải thước đo tuyệt đối cho mọi hệ thống.
+The suggested total score is **20 points**. This rubric is for self-assessment or peer review, not an absolute metric for every system.
 
-| Tiêu chí | Điểm tối đa | Bằng chứng cần có |
+| Criterion | Max Points | Required Evidence |
 | --- | ---: | --- |
-| **Đúng hợp đồng** | 5 | Đối chiếu đầy đủ các rule, null, thời điểm đóng và thứ tự ưu tiên |
-| **Chất lượng test** | 4 | Có expected result độc lập, giá trị biên, invalid state và trường hợp nhiều điều kiện cùng khớp |
-| **Readability** | 3 | Giải thích được luồng điều khiển, tên và mức độ gián tiếp |
-| **Maintainability** | 3 | Đánh giá chi phí thêm/sửa rule, phạm vi ảnh hưởng và khả năng kiểm soát thứ tự |
-| **Reliability và ranh giới** | 3 | Nhận ra snapshot/concurrency và giới hạn của policy thuần |
-| **Lập luận lựa chọn** | 2 | Nêu bối cảnh, đánh đổi và điều kiện khiến lựa chọn thay đổi |
+| **Contract correctness** | 5 | Thoroughly verifies rules, nulls, closing boundary, and precedence |
+| **Test quality** | 4 | Independent expected results, boundary values, invalid state, and multi-condition cases |
+| **Readability** | 3 | Explains control flow, naming, and level of indirection |
+| **Maintainability** | 3 | Evaluates cost of adding/editing rules, blast radius, and order control |
+| **Reliability and boundaries** | 3 | Identifies snapshot/concurrency risks and limits of a pure policy |
+| **Selection rationale** | 2 | States context, trade-offs, and conditions that would flip the choice |
 
-### 10.1. Cách hiểu mức điểm
+### 10.1. Interpreting Score Levels
 
-- **0 điểm:** Không có bằng chứng hoặc kết luận trái với yêu cầu.
-- **Khoảng một nửa điểm:** Nhận ra vấn đề nhưng giải thích chung chung, thiếu test hoặc bối cảnh.
-- **Đạt tối đa:** Lập luận cụ thể, kiểm tra được, phân biệt điều đã biết với giả định và nêu giới hạn.
+- **0 points:** No evidence or conclusions contradict the requirements.
+- **About half credit:** Identifies issues but explanations are vague, lacking tests or context.
+- **Full credit:** Specific, verifiable reasoning, separates known facts from assumptions, and states limitations.
 
-Một bài chọn A có thể đạt điểm tối đa; bài chọn B cũng vậy nếu lập luận phù hợp bối cảnh. **Không chấm theo việc người học chọn phương án giống đáp án tham khảo**, mà chấm theo chất lượng phân tích.
+An answer choosing A can earn full marks; an answer choosing B can too if its reasoning fits the context. **Do not grade based on matching the reference choice**, but on the quality of analysis.
 
-## 11. Gợi ý đáp án và lập luận tham khảo
+## 11. Reference Hints and Sample Reasoning
 
-Phần này giúp đối chiếu sau khi bạn đã tự làm. Nó không phải đáp án duy nhất; nếu bối cảnh bổ sung khác đi, kết luận có thể thay đổi.
+Use this section to compare after completing your own work. It is not the only valid answer; if additional context changes, the conclusion may change too.
 
-### 11.1. Hai implementation có tương đương không?
+### 11.1. Are the Two Implementations Equivalent?
 
-Theo hợp đồng đã cho, cả A và B:
+Under the given contract, both A and B:
 
-- Từ chối snapshot null và trường bắt buộc thiếu.
-- Phân biệt số chỗ âm với số chỗ bằng 0.
-- Đóng đăng ký tại đúng thời điểm `now == registrationClosesAt`.
-- Ưu tiên trạng thái đóng trước hết chỗ.
-- Ưu tiên hết chỗ trước đã đăng ký.
-- Cho phép nếu không có điều kiện từ chối.
+- Reject null snapshots and missing required fields.
+- Distinguish negative seat counts from 0 seats.
+- Close registration at the exact moment `now == registrationClosesAt`.
+- Prioritize closed status over full seats.
+- Prioritize full seats over already registered.
+- Allow registration when no rejection condition applies.
 
-B có một phụ thuộc quan trọng: rule đầu tiên phải bắt dữ liệu không hợp lệ trước khi predicate sau truy cập trường. Cả hai đều dựa vào helper `hasRequiredInput`, nên cùng quy tắc kiểm tra input.
+B has an important dependency: the first rule must catch invalid data before later predicates access fields. Both rely on the `hasRequiredInput` helper, so they share the same input-validation rules.
 
-Kết luận này dựa trên **đọc code và contract tests đã mô tả**, không có nghĩa hai cách sẽ tương đương với mọi thay đổi trong tương lai. Khi thêm rule, phải cập nhật test và kiểm tra lại thứ tự.
+This conclusion is based on **code inspection and the described contract tests**; it does not mean the two approaches will remain equivalent across future changes. Whenever a rule is added, tests must be updated and precedence re-verified.
 
-### 11.2. Lựa chọn mặc định cho bối cảnh hiện tại
+### 11.2. Default Choice for the Current Context
 
-Với sáu rule cố định, chỉ được thay đổi bởi nhóm sở hữu module, cách A thường có lợi thế:
+With six fixed rules changed only by the owning module's team, Approach A typically has advantages:
 
-- Luồng từ chối nhìn thấy trực tiếp.
-- Thứ tự ưu tiên rõ mà không cần hiểu một cơ chế rule riêng.
-- Ít khái niệm hơn.
-- Dễ đặt breakpoint và debug.
-- Không cần tạo abstraction chỉ để chứa vài predicate.
+- The rejection flow is directly visible.
+- Precedence is obvious without understanding a separate rule mechanism.
+- Fewer concepts to hold in mind.
+- Easy to set breakpoints and debug.
+- No need to introduce an abstraction just to hold a few predicates.
 
-Cách B không sai. Nó có thể đáng dùng nếu danh sách rule thật sự là một cấu trúc cần mở rộng, cấu hình hoặc kết hợp theo một hợp đồng rõ ràng. Khi ấy cần tài liệu về thứ tự, kiểm tra cấu hình và test riêng cho pipeline.
+Approach B is not wrong. It can be worthwhile if the rule list is genuinely a structure meant to be extended, configured, or composed under an explicit contract. In that case, document ordering, validate configuration, and write dedicated tests for the pipeline.
 
-### 11.3. Những nhận xét review có thể chấp nhận
+### 11.3. Acceptable Review Comments
 
-**Với A:**
+**For A:**
 
-> “Các guard clause đang đi theo thứ tự ưu tiên đã nêu trong yêu cầu, nên reviewer có thể đọc trực tiếp luồng từ chối. Nếu danh sách rule vẫn nhỏ và cố định, cấu trúc này dễ hiểu. Khi thêm rule mới, nhớ bổ sung test cho trường hợp nó cùng khớp với rule khác để bảo vệ thứ tự.”
+> "The guard clauses follow the precedence order stated in the requirements, so reviewers can read the rejection flow directly. As long as the rule list stays small and fixed, this structure is easy to understand. When adding a new rule, remember to add tests where it matches alongside another rule to protect precedence."
 
-> “Phương thức hiện chỉ đánh giá snapshot, nên không bảo đảm giữ chỗ khi nhiều request đồng thời. Service cần thực hiện cập nhật có điều kiện trong transaction và kiểm tra số hàng bị tác động.”
+> "This method currently evaluates only a snapshot, so it cannot guarantee seat reservation under concurrent requests. The service needs a conditional update inside a transaction and must check the affected row count."
 
-**Với B:**
+**For B:**
 
-> “Danh sách `RULES` làm cho việc thêm rule có cấu trúc, nhưng thứ tự phần tử quyết định lý do trả về. Nên giữ contract test cho các cặp điều kiện cùng khớp và ghi rõ nguyên tắc first-match-wins.”
+> "The `RULES` list gives structure to adding rules, but element order determines the returned reason. Keep contract tests for co-occurring conditions and explicitly document the first-match-wins principle."
 
-> “Các predicate sau phụ thuộc rule đầu đã loại `null` và trường thiếu. Hãy giữ helper kiểm tra đầu vào ở đầu pipeline và bảo đảm predicate thuần, không có tác dụng phụ.”
+> "Subsequent predicates rely on the first rule filtering out `null` and missing fields. Keep the input-validation helper at the start of the pipeline and ensure predicates remain pure with no side effects."
 
-### 11.4. Những nhận xét review chưa đủ căn cứ
+### 11.4. Unsubstantiated Review Comments
 
-- “B tốt hơn vì dùng functional programming.” Đây là sở thích về kỹ thuật, chưa chứng minh lợi ích.
-- “A không maintainable vì có nhiều `if`.” Sáu guard clause có thể rất dễ hiểu.
-- “B chắc chắn chậm hơn.” Chưa có benchmark hoặc bằng chứng tác động.
-- “A an toàn hơn khi concurrency.” Cả hai chỉ đánh giá snapshot; cả hai đều cần ranh giới giữ chỗ nguyên tử.
-- “Test parity xanh nên không có bug.” Hai implementation có thể cùng sai; cần expected result độc lập.
-- “Nên dùng rule list vì sau này có thể cần plugin.” Khả năng tương lai chưa có bằng chứng; cần cân nhắc chi phí abstraction ngay bây giờ.
+- "B is better because it uses functional programming." This is a stylistic preference without proven benefit.
+- "A is unmaintainable because it has many `if`s." Six guard clauses can be very easy to understand.
+- "B is definitely slower." There is no benchmark or impact evidence.
+- "A is safer under concurrency." Both only evaluate a snapshot; both need an atomic reservation boundary.
+- "The parity test is green so there are no bugs." Both implementations could be wrong together; independent expected results are required.
+- "We should use a rule list because we might need plugins later." Future possibility lacks evidence; weigh the abstraction cost right now.
 
-## 12. Những điều cần xem lại khi yêu cầu thay đổi
+## 12. What to Revisit When Requirements Change
 
-Một cách triển khai phù hợp hôm nay không phải cam kết vĩnh viễn. Khi yêu cầu thay đổi, hãy đánh giá lại cả hai phương án.
+An implementation that fits today is not a permanent commitment. Re-evaluate both options when requirements evolve.
 
-| Thay đổi yêu cầu | Điều cần xem lại |
+| Requirement Change | What to Revisit |
 | --- | --- |
-| Thêm rule `SUSPENDED` | Vị trí ưu tiên, snapshot, cả hai policy và test xung đột |
-| Trả nhiều lý do từ chối | Short-circuit có còn phù hợp không? |
-| Rule theo từng loại workshop | Cấu hình/version và cách kiểm soát rule |
-| Rule do module khác sở hữu | Hợp đồng plugin, dependency và quyền đăng ký |
-| Tăng số rule lên hàng chục | Khả năng nhóm rule, đặt tên, quan sát và test |
-| Yêu cầu audit lý do từ chối | Mã reason ổn định, log có kiểm soát dữ liệu |
-| Dữ liệu snapshot lấy từ nhiều nguồn | Tính nhất quán và thời điểm chụp snapshot |
-| Giữ chỗ đồng thời | Transaction, conditional update, unique constraint và retry |
-| Thay múi giờ hoặc lịch workshop | Time source, timezone và quy tắc mốc đóng |
-| Cần đánh giá hiệu năng | Benchmark đại diện và profiling toàn luồng |
+| Add `SUSPENDED` rule | Precedence position, snapshot, both policies, and conflict tests |
+| Return multiple rejection reasons | Is short-circuiting still appropriate? |
+| Rules per workshop type | Configuration/versioning and how rules are controlled |
+| Rules owned by other modules | Plugin contract, dependencies, and registration permissions |
+| Rule count grows to dozens | Grouping rules, naming, observability, and tests |
+| Requirement to audit rejection reasons | Stable reason codes, data-controlled logging |
+| Snapshot assembled from multiple sources | Consistency and snapshot capture timing |
+| Concurrent seat reservation | Transaction, conditional update, unique constraint, and retry |
+| Timezone or workshop schedule changes | Time source, timezone, and closing boundary rules |
+| Performance evaluation needed | Representative benchmarks and end-to-end profiling |
 
-### 12.1. Không để policy tự đọc đồng hồ hệ thống
+### 12.1. Do Not Let the Policy Read the System Clock Directly
 
-Cả hai implementation nhận `now` qua `RegistrationFacts`. Đây là chủ ý: kết quả không phụ thuộc thời điểm máy chạy test.
+Both implementations receive `now` via `RegistrationFacts`. This is intentional: results do not depend on when the test machine runs.
 
-Nếu policy tự gọi `Instant.now()` ở bên trong, hai lần đánh giá cùng input có thể cho kết quả khác nhau khi đi qua thời điểm đóng. Việc truyền thời gian vào giúp test xác định chính xác trường hợp biên và giúp caller kiểm soát nguồn thời gian.
+If the policy calls `Instant.now()` internally, two evaluations with the same input could yield different results across the closing boundary. Passing time in lets tests pinpoint boundary cases accurately and gives callers control over the time source.
 
-Nếu hệ thống có yêu cầu timezone nghiệp vụ, cần xác định thời điểm đóng được lưu dưới dạng instant hay local date/time kèm zone. Bài tập dùng `Instant` để tránh mơ hồ về múi giờ trong ví dụ.
+If the system has business timezone requirements, you must define whether the closing time is stored as an instant or as a local date/time with a zone. This exercise uses `Instant` to avoid timezone ambiguity in the example.
 
-### 12.2. Không log toàn bộ snapshot một cách tùy tiện
+### 12.2. Do Not Arbitrarily Log the Entire Snapshot
 
-Snapshot có ID người tham gia và workshop. Nếu cần ghi nhận lý do từ chối, hãy dùng dữ liệu tối thiểu cần thiết, chính sách retention và quyền truy cập phù hợp. Không đưa thông tin cá nhân hoặc dữ liệu nhạy cảm vào log chỉ để debug thuận tiện.
+The snapshot contains participant and workshop IDs. If rejection reasons need to be recorded, use the minimum necessary data along with appropriate retention policies and access controls. Do not dump personal or sensitive data into logs merely for debugging convenience.
 
-## 13. Checklist review khi đánh giá hai cách triển khai
+## 13. Review Checklist When Evaluating Two Implementations
 
-Khi so sánh hai phương án cùng một yêu cầu, hãy lần lượt hỏi:
+When comparing two implementations of the same requirement, ask in turn:
 
-1. **Yêu cầu có rõ và có thể kiểm tra không?** Các điều kiện và kết quả đã được định nghĩa?
-2. **Cả hai có cùng input/output contract không?** Kiểu dữ liệu, null, lỗi và lý do từ chối?
-3. **Giá trị biên có được định nghĩa không?** Trước, đúng và sau deadline?
-4. **Thứ tự ưu tiên có phải hợp đồng không?** Có ca nhiều điều kiện cùng khớp?
-5. **Hai implementation có cùng kết quả mong đợi không?** Test có expected value độc lập?
-6. **Có giả định ẩn nào không?** Null safety, timezone, snapshot freshness, side effects?
-7. **Luồng điều khiển có dễ theo dõi không?** Người mới có tìm được lý do kết quả?
-8. **Abstraction có mang lại lợi ích hiện tại không?** Có giảm lặp hoặc tạo extension point thực sự?
-9. **Thêm rule mới sẽ thay đổi những gì?** Code, cấu hình, thứ tự và test?
-10. **Có hành vi không thuần không?** Predicate có đọc clock, ghi dữ liệu hoặc gọi dịch vụ?
-11. **Hiệu năng có phải ràng buộc đã xác nhận không?** Có số đo đại diện?
-12. **Ranh giới thực thi có bảo vệ bất biến không?** Policy có bị nhầm với thao tác reservation?
-13. **Bằng chứng kiểm thử có đúng phạm vi không?** Unit test, integration, concurrency và contract?
-14. **Lựa chọn có phù hợp năng lực nhóm và cách vận hành không?** Có thể debug, theo dõi và thay đổi?
-15. **Điều gì khiến ta cần đánh giá lại lựa chọn?** Trigger và điều kiện xem lại đã rõ?
+1. **Are requirements clear and testable?** Are conditions and outcomes defined?
+2. **Do both share the same input/output contract?** Data types, nulls, errors, and rejection reasons?
+3. **Are boundary values defined?** Before, at, and after the deadline?
+4. **Is precedence part of the contract?** Are there cases where multiple conditions match?
+5. **Do both implementations match expected outcomes?** Do tests use independent expected values?
+6. **Are there hidden assumptions?** Null safety, timezone, snapshot freshness, side effects?
+7. **Is control flow easy to follow?** Can a newcomer find why an outcome occurred?
+8. **Does the abstraction provide present value?** Does it remove duplication or create a real extension point?
+9. **What changes when adding a new rule?** Code, configuration, ordering, and tests?
+10. **Is there impure behavior?** Do predicates read the clock, write data, or call services?
+11. **Is performance a confirmed constraint?** Are there representative measurements?
+12. **Does the execution boundary protect invariants?** Is the policy confused with the reservation operation?
+13. **Is test evidence scoped appropriately?** Unit, integration, concurrency, and contract tests?
+14. **Does the choice fit team capability and operations?** Can it be debugged, observed, and changed?
+15. **What would trigger re-evaluating the choice?** Are review triggers and conditions clear?
 
-## 14. Bài tập mở rộng
+## 14. Extension Exercises
 
-### Bài tập 1 — Đổi thứ tự ưu tiên
+### Exercise 1 — Changing Precedence Order
 
-Sản phẩm yêu cầu nếu người tham gia đã đăng ký thì luôn trả `ALREADY_REGISTERED`, kể cả workshop đã đóng hoặc hết chỗ.
+Product requires that if a participant is already registered, `ALREADY_REGISTERED` is always returned even if the workshop is closed or full.
 
-- Cập nhật thứ tự quy tắc.
-- Thay đổi cả A và B.
-- Viết ít nhất hai test xung đột.
-- Giải thích tác động đến thông báo hiển thị cho người dùng.
+- Update the rule order.
+- Modify both A and B.
+- Write at least two conflict tests.
+- Explain the impact on user-facing messages.
 
-### Bài tập 2 — Trả về nhiều lý do
+### Exercise 2 — Returning Multiple Reasons
 
-Yêu cầu mới là trả danh sách tất cả lý do từ chối.
+A new requirement asks to return a list of all rejection reasons.
 
-- Thiết kế kiểu kết quả phù hợp.
-- Cân nhắc lỗi input có nên chặn các rule còn lại không.
-- Sửa cả hai implementation theo cùng semantics.
-- Test thứ tự và tính ổn định của danh sách lý do.
+- Design an appropriate result type.
+- Consider whether input errors should block remaining rules.
+- Update both implementations with matching semantics.
+- Test ordering and stability of the reason list.
 
-### Bài tập 3 — Rule theo chương trình
+### Exercise 3 — Per-Program Rules
 
-Mỗi chương trình workshop có thể bổ sung tối đa ba rule đã được code review và đăng ký sẵn.
+Each workshop program can add up to three code-reviewed, pre-registered rules.
 
-- Đề xuất một interface có kiểu cho rule.
-- Xác định ai sở hữu thứ tự và cách kiểm tra rule trùng.
-- Đặt giới hạn cho việc cấu hình.
-- Giải thích vì sao không nên cho cấu hình chứa mã Java tùy ý.
+- Propose a typed interface for a rule.
+- Identify who owns ordering and how duplicate rules are checked.
+- Set limits on configuration.
+- Explain why configuration must not contain arbitrary Java code.
 
-### Bài tập 4 — Dữ liệu không nhất quán
+### Exercise 4 — Inconsistent Data
 
-Một service đọc `remainingSeats` từ cache, còn `alreadyRegistered` từ database. Hai giá trị có thể thuộc hai thời điểm khác nhau.
+A service reads `remainingSeats` from cache and `alreadyRegistered` from the database. The two values may come from different points in time.
 
-- Rủi ro nào phát sinh?
-- Có thể tạo snapshot nhất quán hơn bằng cách nào?
-- Policy thuần có thể giải quyết phần nào và không thể giải quyết phần nào?
-- Test tích hợp hoặc kiểm tra vận hành nào cần thêm?
+- What risks arise?
+- How can a more consistent snapshot be constructed?
+- What can a pure policy solve and what can it not solve?
+- Which integration tests or operational checks should be added?
 
-### Bài tập 5 — Đánh giá hiệu năng
+### Exercise 5 — Evaluating Performance
 
-Một benchmark nhỏ cho thấy B chậm hơn A một lượng nhỏ, nhưng database lookup để tạo snapshot chiếm gần như toàn bộ thời gian request.
+A microbenchmark shows B is slightly slower than A, while the database lookup to assemble the snapshot dominates request time.
 
-- Chênh lệch có ảnh hưởng SLA không?
-- Cần benchmark ở cấp độ nào?
-- Có đáng hy sinh readability để tối ưu không?
-- Bằng chứng nào cần có trước khi thay đổi?
+- Does the difference affect SLAs?
+- At what level should benchmarks be run?
+- Is it worth sacrificing readability to optimize?
+- What evidence is needed before making changes?
 
-## Ghi nhớ
+## Key Takeaways
 
-**Đánh giá hai cách triển khai cùng một yêu cầu phải bắt đầu từ hợp đồng và bằng chứng, rồi mới so sánh cấu trúc.** Hãy kiểm tra các rule, giá trị biên, thứ tự ưu tiên và đường lỗi bằng expected results độc lập. Sau đó mới cân nhắc readability, maintainability, reliability, testability và hiệu năng trong bối cảnh thực tế.
+**Evaluating two implementations of the same requirement must start with the contract and evidence before comparing structure.** Verify rules, boundary values, precedence, and error paths using independent expected results. Only then weigh readability, maintainability, reliability, testability, and performance in the actual context.
 
-Với bộ rule nhỏ, cố định, các guard clause tuần tự thường dễ đọc và dễ review. Danh sách rule có thứ tự có thể phù hợp khi pipeline là một phần có chủ đích của thiết kế và thật sự cần mở rộng. **Không có phương án tốt nhất nếu thiếu bối cảnh**; lựa chọn tốt là lựa chọn đáp ứng hợp đồng với chi phí hiểu, kiểm thử và thay đổi hợp lý.
+For a small, fixed rule set, sequential guard clauses are usually easy to read and review. An ordered rule list can fit when a pipeline is an intentional part of the design and truly needs extensibility. **There is no universally best option without context**; a good choice satisfies the contract at a reasonable cost to understand, test, and change.
 
-Cuối cùng, luôn phân biệt quyết định đủ điều kiện với thao tác ghi dữ liệu. Một policy thuần có thể trả kết quả chính xác cho snapshot nhưng không tự bảo đảm chỗ ngồi còn trống khi nhiều request cạnh tranh. Review tốt nhìn cả phần code đang so sánh lẫn ranh giới nơi hệ thống thực thi hành vi, để mã nguồn tiếp tục **đáng tin cậy, dễ hiểu và dễ thay đổi**.
+Finally, always distinguish an eligibility decision from a data-mutation operation. A pure policy can return the right answer for a snapshot without guaranteeing a seat remains available under concurrent requests. Good reviews inspect both the code under comparison and the boundary where the system enforces behavior, keeping code **reliable, understandable, and changeable**.

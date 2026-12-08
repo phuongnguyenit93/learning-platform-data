@@ -1,28 +1,28 @@
-# Đối chiếu chữ ký thực tế với biểu thức pointcut
+# Comparing Actual Signatures Against Pointcut Expressions
 
-## 1. Mục tiêu và bản chất của việc đối chiếu
+## 1. Goal and Essence of Signature Comparison
 
-Khi một advice không chạy, chạy sai phương thức hoặc chạy quá rộng, câu hỏi đầu tiên không phải “advice viết đúng chưa?” mà là **join point đang xảy ra có thật sự khớp với pointcut hay không?** Muốn trả lời, phải đối chiếu ba thành phần độc lập:
+When an advice fails to run, runs on the wrong method, or runs too broadly, the first question is not "is the advice written properly?" but **does the occurring join point actually match the pointcut?** To answer this, compare three independent components:
 
-1. **Join point cần bắt:** sự kiện đang xét là *gọi phương thức* (`call`), *thực thi phương thức* (`execution`), đọc/ghi trường hay sự kiện khác?
-2. **Chữ ký thực tế:** tên phương thức, kiểu khai báo, kiểu trả về, danh sách kiểu tham số, visibility, `static` và những chi tiết khác mà bộ dệt (weaver) thực sự nhìn thấy.
-3. **Biểu thức pointcut:** mẫu chữ ký, điều kiện về vị trí mã, đối tượng/đối số lúc chạy, annotation và tổ hợp điều kiện.
+1. **Join point to intercept:** is the event under consideration a *method call* (`call`), *method execution* (`execution`), field read/write, or another event?
+2. **Actual signature:** method name, declaring type, return type, parameter type list, visibility, `static`, and other details that the weaver actually sees.
+3. **Pointcut expression:** signature pattern, code location conditions, runtime object/argument conditions, annotations, and boolean combinations.
 
-Một phương thức có thể tồn tại, được gọi thành công và vẫn **không** khớp một pointcut. Ngược lại, pointcut dùng ký tự đại diện quá rộng có thể khớp hàng trăm vị trí không mong muốn. Đây là vấn đề chẩn đoán AOP nói chung; các ví dụ dùng **cú pháp pointcut của AspectJ** để có quy tắc cụ thể và khả năng kiểm chứng. Không nên suy rộng nguyên xi cú pháp đó sang mọi công cụ AOP: mỗi hệ thống chỉ hỗ trợ tập join point và cơ chế weaving mà nó định nghĩa.
+A method can exist, be called successfully, and still **not** match a pointcut. Conversely, a pointcut using overly broad wildcards can match hundreds of unintended locations. This is a general AOP diagnostic problem; the examples use **AspectJ pointcut syntax** for concrete rules and verifiability. Do not extrapolate that syntax verbatim to every AOP tool: each system supports only the join point set and weaving mechanism it defines.
 
-### Những dấu hiệu hay gặp
+### Common Symptoms
 
-- Không xuất hiện log của `before()` dù code trong phương thức đã chạy.
-- Pointcut dự kiến bắt một overload nhưng lại bắt nhiều overload, hoặc bỏ sót overload.
-- Pointcut `call(...)` và `execution(...)` cho số sự kiện khác nhau.
-- Một phương thức khi gọi qua kiểu interface, lớp con hoặc qua đường gọi nội bộ cho kết quả khó hiểu.
-- Biểu thức đúng về mặt cú pháp nhưng không có join point tương ứng trong tập class được dệt.
+- No `before()` log appears even though code inside the method executed.
+- A pointcut expected to match one overload matches multiple overloads or misses an overload.
+- `call(...)` and `execution(...)` pointcuts emit different event counts.
+- A method invoked via an interface type, subclass, or internal call yields confusing results.
+- An expression is syntactically valid yet has no matching join points in the woven class set.
 
-**Nguyên tắc điều tra:** quan sát chữ ký thực tế và loại join point trước; đối chiếu từng phần của mẫu; cuối cùng kiểm tra phạm vi weaving và điều kiện động. Không dùng kết quả của một chuỗi log duy nhất để suy ra mọi nguyên nhân.
+**Investigation principle:** observe the actual signature and join point kind first; compare each part of the pattern; finally check weaving scope and dynamic conditions. Do not use the result of a single log line to deduce every cause.
 
-## 2. Chữ ký Java, chữ ký join point và vị trí xảy ra sự kiện
+## 2. Java Signatures, Join Point Signatures, and Where Events Occur
 
-Xét đoạn Java:
+Consider the Java snippet:
 
 ```java
 package demo;
@@ -42,28 +42,28 @@ public class OrderService {
 }
 ```
 
-Ba phương thức có thể phân biệt bằng các đặc điểm:
+The three methods can be distinguished by these characteristics:
 
-| Phương thức | Kiểu trả về | Kiểu khai báo | Tên | Kiểu tham số |
+| Method | Return Type | Declaring Type | Name | Parameter Types |
 | --- | --- | --- | --- | --- |
 | `place(String)` | `java.lang.String` | `demo.OrderService` | `place` | `java.lang.String` |
 | `place(int)` | `java.lang.String` | `demo.OrderService` | `place` | `int` |
 | `cancel(String)` | `void` | `demo.OrderService` | `cancel` | `java.lang.String` |
 
-**Java phân biệt overload bằng tên và danh sách kiểu tham số**, không bằng kiểu trả về đơn thuần. Nhưng **mẫu chữ ký pointcut** của AspectJ còn có thể ràng buộc kiểu trả về, modifier và kiểu khai báo. Vì thế `execution(String demo.OrderService.place(String))` là một bộ lọc chặt hơn `execution(* demo.OrderService.place(..))`.
+**Java distinguishes overloads by name and parameter type list**, not by return type alone. However, an AspectJ **pointcut signature pattern** can also constrain return type, modifiers, and declaring type. Hence `execution(String demo.OrderService.place(String))` is a tighter filter than `execution(* demo.OrderService.place(..))`.
 
-**Join point** là một sự kiện có thể chọn để gắn advice, không đồng nhất với một dòng khai báo phương thức:
+A **join point** is an observable event where advice can attach, not identical to a method declaration line:
 
-- `call(String demo.OrderService.place(String))`: điểm gọi phù hợp, gắn với **call site** (vị trí mã có lời gọi).
-- `execution(String demo.OrderService.place(String))`: lúc thân phương thức phù hợp bắt đầu thực thi, gắn với **method body**.
-- `get(* demo.OrderService.someField)` / `set(* demo.OrderService.someField)`: sự kiện đọc/ghi trường theo mẫu trường, không phải gọi getter/setter.
-- `within(demo.OrderService)` kiểm tra nơi mã của join point **được định nghĩa**; `withincode(* demo.OrderService.place(..))` kiểm tra join point nằm trong mã của phương thức đó.
+- `call(String demo.OrderService.place(String))`: matching call point, tied to the **call site** (code location making the call).
+- `execution(String demo.OrderService.place(String))`: start of execution of the matching method body, tied to the **method body**.
+- `get(* demo.OrderService.someField)` / `set(* demo.OrderService.someField)`: field read/write events matching the field pattern, not getter/setter calls.
+- `within(demo.OrderService)` checks where the join point's code is **lexically defined**; `withincode(* demo.OrderService.place(..))` checks that the join point lies inside that method's code.
 
-Ví dụ lời gọi `service.place("A01")` nằm trong `demo.Main.main`: với join point `call`, `within(demo.Main)` có thể đúng và `within(demo.OrderService)` sai. Với join point `execution` của `place`, tình huống đảo lại. Vì vậy chỉ nhìn tên phương thức được gọi không đủ để kết luận biểu thức có khớp.
+For example, the call `service.place("A01")` inside `demo.Main.main`: for a `call` join point, `within(demo.Main)` can be true while `within(demo.OrderService)` is false. For an `execution` join point of `place`, the situation reverses. Therefore, looking only at the called method name is insufficient to conclude whether an expression matches.
 
-## 3. Đọc chính xác cú pháp mẫu chữ ký
+## 3. Reading Signature Pattern Syntax Precisely
 
-Dạng khái quát cho phương thức trong AspectJ:
+General form for methods in AspectJ:
 
 ```text
 execution(modifiers-pattern? return-type-pattern
@@ -71,59 +71,59 @@ execution(modifiers-pattern? return-type-pattern
           throws-pattern?)
 ```
 
-Không có nghĩa phải luôn viết hết mọi phần. Ví dụ:
+Not every part has to be written explicitly. Examples:
 
-| Mẫu | Cách hiểu |
+| Pattern | Interpretation |
 | --- | --- |
-| `execution(* *(..))` | Thực thi phương thức với kiểu trả về, tên và số lượng/kiểu tham số bất kỳ. |
-| `execution(String demo.OrderService.place(String))` | Chỉ phương thức có các thành phần chỉ định đúng mẫu. |
-| `execution(* demo.OrderService.place(..))` | Mọi overload tên `place` theo mẫu trên kiểu khai báo tương ứng. |
-| `execution(* demo.OrderService.place())` | Chỉ overload không có tham số. |
-| `execution(* demo.OrderService.place(*))` | Chính xác một tham số, kiểu bất kỳ. |
-| `execution(* demo.OrderService.place(String, ..))` | Tham số đầu là `String`, theo sau là 0 hoặc nhiều tham số khác. |
-| `execution(public !static * demo.OrderService.*(..))` | Các phương thức public không static trong phạm vi kiểu và tên đã nêu. |
-| `execution(* demo..*.place(..))` | Các kiểu phù hợp trong namespace `demo` và các cấp con theo quy tắc mẫu kiểu. |
+| `execution(* *(..))` | Method execution with any return type, name, and parameter count/types. |
+| `execution(String demo.OrderService.place(String))` | Only methods whose specified components match the pattern. |
+| `execution(* demo.OrderService.place(..))` | Any `place` overload on the matching declaring type. |
+| `execution(* demo.OrderService.place())` | Only the zero-argument overload. |
+| `execution(* demo.OrderService.place(*))` | Exactly one parameter, of any type. |
+| `execution(* demo.OrderService.place(String, ..))` | First parameter is `String`, followed by 0 or more other parameters. |
+| `execution(public !static * demo.OrderService.*(..))` | Public non-static methods within the stated type and name scope. |
+| `execution(* demo..*.place(..))` | Matching types within the `demo` namespace and subpackages per type pattern rules. |
 
-Phân biệt chính xác các ký hiệu:
+Distinguish each symbol accurately:
 
-- `*` trong vị trí kiểu trả về hoặc tên: đại diện cho phần tử bất kỳ theo **vị trí** đang xét. `place*` khớp những tên bắt đầu bằng `place`, không tự giới hạn ở tên `place`.
-- `()`: không tham số; `(*)`: **một** tham số bất kỳ; `(..)`: **0 hoặc nhiều** tham số bất kỳ; `(String, ..)`: từ một tham số, trong đó đầu tiên phải là `String`.
-- `..` trong **mẫu package/type** có tác dụng khác `..` trong **danh sách tham số**. Đừng đọc mọi dấu hai chấm thành wildcard chung.
-- `+` trong một *type pattern*, ví dụ `demo.BaseService+`, có thể chọn kiểu gốc và các subtype của nó. Không lẫn `+` với biểu thức cộng trong Java.
-- `!` phủ định mẫu/điều kiện được phép; `&&` yêu cầu đồng thời; `||` cho phép một trong các điều kiện. Dùng dấu ngoặc để tránh hiểu sai ưu tiên.
-- Tên kiểu đầy đủ `java.lang.String` giúp loại trừ nhầm lẫn tên lớp; tên viết ngắn chỉ nên dùng khi môi trường biên dịch và import giải quyết duy nhất.
+- `*` in return-type or name position: stands for any element at that **position**. `place*` matches names starting with `place`, not automatically limited to the exact name `place`.
+- `()`: zero parameters; `(*)`: **one** parameter of any type; `(..)`: **0 or more** parameters of any type; `(String, ..)`: one or more parameters, where the first must be `String`.
+- `..` in a **package/type pattern** works differently from `..` in a **parameter list**. Do not read every `..` as a generic wildcard.
+- `+` in a *type pattern*, e.g., `demo.BaseService+`, selects the base type and its subtypes. Do not confuse `+` with Java's addition operator.
+- `!` negates permitted patterns/conditions; `&&` requires both; `||` allows either. Use parentheses to avoid precedence misunderstandings.
+- Fully qualified type names like `java.lang.String` eliminate class-name ambiguity; short names should only be used when the compilation environment and imports resolve uniquely.
 
-Ví dụ điểm dễ nhầm:
+Common point of confusion:
 
 ```text
 execution(* demo.OrderService.place(*))
 execution(* demo.OrderService.place(..))
 ```
 
-Dòng thứ nhất có thể khớp cả `place(String)` và `place(int)` vì mỗi phương thức có đúng một tham số. Dòng thứ hai còn có thể khớp thêm overload không tham số hoặc nhiều tham số. Nếu muốn chỉ chọn tham số `String`, phải ghi kiểu `String` thay cho `*`.
+The first line matches both `place(String)` and `place(int)` because each method has exactly one parameter. The second line can also match zero-arg or multi-arg overloads. To select only a `String` parameter, write `String` instead of `*`.
 
-**Kiểu trả về cũng là phần so khớp.** `execution(void demo.OrderService.place(..))` không khớp hai phương thức `place` trên vì chúng trả về `String`. Tên phương thức giống nhau không thể “cứu” một return-type pattern sai.
+**Return type is also part of matching.** `execution(void demo.OrderService.place(..))` does not match the two `place` methods above because they return `String`. A matching method name cannot "save" a wrong return-type pattern.
 
-## 4. Bảng đối chiếu minh bạch trước khi kiểm thử
+## 4. Transparent Comparison Table Before Testing
 
-Giả sử class `demo.OrderService` chỉ có ba phương thức ở mục 2 và tất cả đều được dệt cho `execution`. Với ký hiệu ✓ là khớp:
+Suppose class `demo.OrderService` has only the three methods from Section 2 and all of them are woven for `execution`. Using ✓ for match:
 
-| Pointcut | `place(String)` | `place(int)` | `cancel(String)` | Giải thích |
+| Pointcut | `place(String)` | `place(int)` | `cancel(String)` | Explanation |
 | --- | :---: | :---: | :---: | --- |
-| `execution(String demo.OrderService.place(String))` | ✓ | ✗ | ✗ | Đúng cả tên, return type và tham số. |
-| `execution(* demo.OrderService.place(..))` | ✓ | ✓ | ✗ | Tên `place`, mọi overload. |
-| `execution(* demo.OrderService.place(*))` | ✓ | ✓ | ✗ | Một tham số nhưng không ràng buộc kiểu. |
-| `execution(* demo.OrderService.*(String))` | ✓ | ✗ | ✓ | Mọi tên, đúng một tham số `String`. |
-| `execution(void demo.OrderService.*(..))` | ✗ | ✗ | ✓ | Ràng buộc kiểu trả về `void`. |
-| `execution(* demo.OrderService.*())` | ✗ | ✗ | ✗ | Không phương thức nào không có tham số. |
+| `execution(String demo.OrderService.place(String))` | ✓ | ✗ | ✗ | Exact name, return type, and parameter. |
+| `execution(* demo.OrderService.place(..))` | ✓ | ✓ | ✗ | Name `place`, all overloads. |
+| `execution(* demo.OrderService.place(*))` | ✓ | ✓ | ✗ | One parameter without type constraint. |
+| `execution(* demo.OrderService.*(String))` | ✓ | ✗ | ✓ | Any name, exactly one `String` parameter. |
+| `execution(void demo.OrderService.*(..))` | ✗ | ✗ | ✓ | Constrains return type to `void`. |
+| `execution(* demo.OrderService.*())` | ✗ | ✗ | ✗ | No zero-parameter methods exist. |
 
-Bảng này kiểm **mẫu chữ ký**. Khi pointcut thực tế có thêm `&& within(...)`, `&& args(...)`, `&& target(...)`, annotation hoặc `cflow(...)`, cần lập thêm cột cho từng điều kiện; kết quả của toàn biểu thức là phép giao/hiệp/phủ định tương ứng. Một điều kiện `&&` sai làm cả pointcut không khớp.
+This table checks **signature patterns**. When an actual pointcut adds `&& within(...)`, `&& args(...)`, `&& target(...)`, annotations, or `cflow(...)`, add a column for each condition; the overall expression result is the corresponding intersection/union/negation. A single false `&&` condition makes the entire pointcut fail to match.
 
-## 5. Cách lấy chứng cứ về chữ ký thực tế
+## 5. How to Gather Evidence of Actual Signatures
 
-### 5.1. Từ mã nguồn: ghi đủ các thành phần
+### 5.1. From Source Code: Record Every Component
 
-Đối với mỗi phương thức nghi vấn, chép lại dưới dạng có ngữ cảnh:
+For each suspect method, write it out in full context:
 
 ```text
 public java.lang.String demo.OrderService.place(java.lang.String)
@@ -131,13 +131,13 @@ public java.lang.String demo.OrderService.place(int)
 public void demo.OrderService.cancel(java.lang.String)
 ```
 
-Đây là bản ghi **để phân tích**, không phải cú pháp pointcut phải copy nguyên trạng. Tên biến `code`, `number` không tham gia so khớp kiểu tham số. Cũng không được dùng kiểu của giá trị truyền vào để thay thế cho chữ ký đã khai báo: `place(Object)` không trở thành `place(String)` chỉ vì đối số thời điểm chạy là một `String`.
+This is a record **for analysis**, not pointcut syntax to copy verbatim. Variable names `code`, `number` do not participate in parameter type matching. Nor may you substitute the runtime value's type for the declared signature: `place(Object)` does not become `place(String)` merely because the runtime argument is a `String`.
 
-### 5.2. Dùng Java Reflection để xem khai báo được runtime tải
+### 5.2. Using Java Reflection to Inspect Runtime-Loaded Declarations
 
-Chương trình độc lập sau đây chạy được bằng JDK 17+, không yêu cầu thư viện AOP:
+The following standalone program runs on JDK 17+ with no AOP libraries required:
 
-**Tệp `SignatureInspector.java`**
+**File `SignatureInspector.java`**
 
 ```java
 import java.lang.reflect.Method;
@@ -172,7 +172,7 @@ public class SignatureInspector {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac SignatureInspector.java
@@ -187,19 +187,19 @@ public String place(String)
 public String place(int)
 ```
 
-`getDeclaredMethods()` cho các phương thức khai báo trực tiếp trên class, có thể bao gồm private và các phương thức do compiler tạo; **không tự bao gồm các phương thức kế thừa**. `getMethods()` nhìn các phương thức public có thể truy cập, bao gồm kế thừa. Các thông tin của `Method` rất hữu ích để xác minh tên, modifier, return type, parameter types; tuy nhiên **Reflection không thay thế quan sát join point được dệt**. Một phương thức xuất hiện trong Reflection vẫn có thể không có advice vì chưa nằm trong phạm vi weaving, vì `call` không có call site được dệt, hoặc vì điều kiện pointcut khác sai.
+`getDeclaredMethods()` returns methods declared directly on the class, potentially including private and compiler-generated methods; **it does not automatically include inherited methods**. `getMethods()` shows accessible public methods, including inherited ones. `Method` metadata is very useful for verifying names, modifiers, return types, and parameter types; however, **Reflection does not replace observing woven join points**. A method shown by Reflection can still lack advice because it is outside weaving scope, `call` has no woven call site, or another pointcut condition fails.
 
-Khi nghi ngờ overload, generic hoặc bridge, có thể in bổ sung `m.isBridge()`, `m.isSynthetic()`, `m.toGenericString()`. So sánh tiếp bytecode bằng `javap -p -s -c demo.OrderService` khi cần xem descriptor và lời gọi thực tế. Với `javap`, ký hiệu descriptor như `Ljava/lang/String;` là dạng JVM, không phải văn bản đặt trực tiếp vào mẫu AspectJ.
+When suspecting overloads, generics, or bridge methods, also print `m.isBridge()`, `m.isSynthetic()`, and `m.toGenericString()`. Further inspect bytecode with `javap -p -s -c demo.OrderService` when you need descriptors and actual invocations. In `javap`, descriptors like `Ljava/lang/String;` are JVM format, not text to paste directly into AspectJ patterns.
 
-### 5.3. Từ chính một join point AspectJ đã được dệt
+### 5.3. From an Already-Woven AspectJ Join Point
 
-Trong advice phục vụ chẩn đoán, các API `thisJoinPointStaticPart.getKind()` và `getSignature().toLongString()` cho biết loại và chữ ký join point. `thisJoinPoint.getArgs()` cho thấy **giá trị** đối số ở sự kiện đó. Khi in giá trị, lưu ý có thể chứa dữ liệu nhạy cảm, đối tượng lớn hoặc `toString()` gây tác dụng phụ.
+Inside diagnostic advice, `thisJoinPointStaticPart.getKind()` and `getSignature().toLongString()` reveal the join point kind and signature. `thisJoinPoint.getArgs()` shows the argument **values** at that event. When printing values, beware they may contain sensitive data, large objects, or `toString()` calls with side effects.
 
-**Tách rõ hai tầng chứng cứ:** Reflection/bytecode xác minh thành viên và đường gọi; thông tin join point xác minh sự kiện mà weaver đã bắt được. Không dùng một tầng làm bằng chứng tuyệt đối cho tầng kia.
+**Keep two layers of evidence separate:** Reflection/bytecode verifies members and call instructions; join point metadata verifies the event actually captured by the weaver. Do not treat either layer as absolute proof for the other.
 
-## 6. Ví dụ AspectJ native: tái hiện lỗi và sửa pointcut
+## 6. Native AspectJ Example: Reproducing a Mismatch and Fixing the Pointcut
 
-Ví dụ này dùng **AspectJ source weaving** (tệp `.aj`, trình biên dịch `ajc`), không cần container/framework. Cấu trúc:
+This example uses **AspectJ source weaving** (`.aj` file, `ajc` compiler), requiring no container/framework. Structure:
 
 ```text
 demo/
@@ -208,7 +208,7 @@ demo/
   Trace.aj
 ```
 
-**Tệp `demo/OrderService.java`**
+**File `demo/OrderService.java`**
 
 ```java
 package demo;
@@ -228,7 +228,7 @@ public class OrderService {
 }
 ```
 
-**Tệp `demo/Main.java`**
+**File `demo/Main.java`**
 
 ```java
 package demo;
@@ -243,7 +243,7 @@ public class Main {
 }
 ```
 
-**Tệp `demo/Trace.aj`**
+**File `demo/Trace.aj`**
 
 ```java
 package demo;
@@ -255,16 +255,16 @@ public aspect Trace {
 }
 ```
 
-Cài **AspectJ compiler `ajc` hỗ trợ Java 17** (AspectJ 1.9.8 trở lên) và bảo đảm `aspectjrt.jar` tương ứng có trên classpath. Với hệ thống Unix-like đặt `ASPECTJ_HOME` tới thư mục cài AspectJ, dùng:
+Install an **AspectJ compiler `ajc` supporting Java 17** (AspectJ 1.9.8 or later) and ensure the matching `aspectjrt.jar` is on the classpath. On Unix-like systems with `ASPECTJ_HOME` pointing to the AspectJ installation directory, use:
 
 ```bash
 ajc -17 -classpath "$ASPECTJ_HOME/lib/aspectjrt.jar" -d out demo/OrderService.java demo/Main.java demo/Trace.aj
 java -cp "out:$ASPECTJ_HOME/lib/aspectjrt.jar" demo.Main
 ```
 
-Trên Windows, chuyển dấu ngăn cách classpath từ `:` sang `;` và dùng cú pháp biến môi trường phù hợp với shell. Lệnh trên yêu cầu `ajc` có trong `PATH`; chạy bằng `javac` đơn thuần sẽ không biên dịch cú pháp `aspect`/`before` của `.aj`.
+On Windows, change the classpath separator from `:` to `;` and use shell-appropriate environment variable syntax. This command assumes `ajc` is on `PATH`; running plain `javac` will not compile `aspect`/`before` syntax in `.aj` files.
 
-Stdout dự kiến của mã nguồn nêu trên, khi weaving thành công:
+Expected stdout of the sources above when weaving succeeds:
 
 ```text
 [pointcut] place(String)
@@ -273,111 +273,111 @@ numeric:7
 cancel:A01
 ```
 
-Điểm đáng quan sát: advice chạy trước `place(String)`; `place(int)` không bị bắt dù cùng tên; `cancel(String)` không bị bắt dù cùng kiểu tham số. **Đây là bằng chứng đối chiếu mẫu, không phải bằng chứng rằng mọi loại lời gọi đều đã được instrument.**
+Key observations: the advice runs before `place(String)`; `place(int)` is not intercepted despite sharing the name; `cancel(String)` is not intercepted despite sharing the parameter type. **This is evidence of pattern matching, not proof that every kind of invocation is instrumented.**
 
-Thử lần lượt các thay đổi độc lập (mỗi lần chỉ sửa đúng biểu thức trong `Trace.aj`, biên dịch lại rồi chạy):
+Try independent changes one by one (editing only the expression in `Trace.aj` each time, recompiling, then running):
 
-1. `execution(* demo.OrderService.place(..))`: in log trước **cả hai** overload `place`.
-2. `execution(* demo.OrderService.place(String))`: chỉ log overload `String`; bỏ ràng buộc kiểu trả về nhưng vẫn giới hạn tham số.
-3. `execution(* demo.OrderService.place())`: không log; biểu thức hợp lệ nhưng không có overload không tham số.
-4. `execution(void demo.OrderService.place(String))`: không log; sai return type.
-5. `execution(* demo.OrderService.*(String))`: log cho `place(String)` **và** `cancel(String)`.
+1. `execution(* demo.OrderService.place(..))`: prints the log before **both** `place` overloads.
+2. `execution(* demo.OrderService.place(String))`: logs only the `String` overload; drops the return-type constraint while keeping the parameter restriction.
+3. `execution(* demo.OrderService.place())`: no log; valid expression, but no zero-parameter overload exists.
+4. `execution(void demo.OrderService.place(String))`: no log; wrong return type.
+5. `execution(* demo.OrderService.*(String))`: logs for `place(String)` **and** `cancel(String)`.
 
-Các phép thử đó cố ý thay **một điều kiện** tại một thời điểm: nếu sửa đồng thời return type, tên và tham số, ta không biết thành phần nào làm tập join point thay đổi. Hãy ghi mẫu, join point dự kiến, kết quả thực tế vào bảng rồi so sánh.
+These experiments intentionally alter **one condition** at a time: if you change return type, name, and parameters together, you cannot tell which component altered the join point set. Record the pattern, expected join points, and actual results in a table and compare.
 
-## 7. Khi chữ ký đúng nhưng pointcut vẫn không khớp
+## 7. When the Signature Is Right Yet the Pointcut Still Fails to Match
 
-### 7.1. Nhầm `call` và `execution`
+### 7.1. Confusing `call` and `execution`
 
-`call(...)` chọn sự kiện tại mã **gọi**; `execution(...)` chọn sự kiện vào **thân phương thức**. Với một call site ở class A gọi method class B:
+`call(...)` selects the event at the **calling** code; `execution(...)` selects entry into the **method body**. For a call site in class A calling a method on class B:
 
-- `call(...) && within(A)` có thể khớp nếu call site ở A.
-- `execution(...) && within(B)` có thể khớp nếu thân phương thức định nghĩa ở B.
-- Việc weaving chỉ đưa B vào phạm vi mà không đưa A vào có thể cho kết quả khác khi thử `execution` và `call`.
-- Một thân phương thức có thể chạy nhiều lần từ nhiều call site; điểm dệt và số lần sự kiện quan sát cần được phân biệt.
-- `call` không quan sát mọi chuyển điều khiển giống `execution`: chẳng hạn lời gọi `super` tới instance method có các quy tắc join point đặc biệt.
+- `call(...) && within(A)` can match if the call site is in A.
+- `execution(...) && within(B)` can match if the method body is defined in B.
+- Weaving scope including B without A can produce different results for `execution` vs. `call`.
+- One method body may run many times from many call sites; woven sites and observed event counts must be distinguished.
+- `call` does not observe every control transfer the same way `execution` does: for example, `super` calls to instance methods follow special join point rules.
 
-Khi chẩn đoán, đánh dấu rõ **file chứa lời gọi**, **file chứa phương thức** và **class nào được biên dịch/dệt**, thay vì suy từ tên method.
+When diagnosing, clearly mark **the file containing the call**, **the file containing the method**, and **which classes were compiled/woven**, rather than inferring from the method name.
 
-### 7.2. Kiểu khai báo, interface, kế thừa và dispatch
+### 7.2. Declared Type, Interfaces, Inheritance, and Dispatch
 
-Java có **kiểu tĩnh** ở call site và **kiểu thực tế** của đối tượng khi chạy. Biểu thức chữ ký (đặc biệt ở `call`) có thể phụ thuộc chữ ký mà compiler nhìn thấy ở vị trí gọi; `execution` liên quan đến method body thực sự thực thi. Đặc biệt khi phương thức được khai báo ở interface hoặc lớp cha, hãy thu thập:
+Java has a **static type** at the call site and an **actual runtime type** of the object. Signature expressions (especially in `call`) can depend on the signature seen by the compiler at the call site; `execution` relates to the method body actually executing. Especially when methods are declared on interfaces or superclasses, collect:
 
-- Kiểu của biến nhận lời gọi (ví dụ `Service`), kiểu đối tượng (ví dụ `DefaultService`).
-- Method được khai báo/override ở đâu, chữ ký của phần khai báo và phần override.
-- Mẫu kiểu đang viết là `BaseService`, `BaseService+` hay `ConcreteService`.
-- Join point là `call` hay `execution` và đoạn bytecode nào đã được dệt.
+- The variable type receiving the call (e.g., `Service`) and the object type (e.g., `DefaultService`).
+- Where the method is declared/overridden, and the signatures of both declaration and override.
+- Whether the type pattern is `BaseService`, `BaseService+`, or `ConcreteService`.
+- Whether the join point is `call` or `execution` and which bytecode was woven.
 
-Không áp dụng một câu “đổi sang tên class runtime là chắc chắn khớp” cho mọi trường hợp. Thử pointcut chỉ tên method với wildcard trong phạm vi hẹp, sau đó thêm type pattern đủ chính xác.
+Do not apply a blanket rule like "switch to the runtime class name and it will definitely match." Test a method-name-only pointcut with wildcards in a narrow scope first, then add precise type patterns.
 
-### 7.3. `args(...)` không phải danh sách tham số của `execution(...)`
+### 7.3. `args(...)` Is Not the Parameter List of `execution(...)`
 
-`execution(* demo.OrderService.place(String))` kiểm tra **chữ ký khai báo**. `args(String)` kiểm tra **kiểu ngữ cảnh/giá trị đối số phù hợp tại join point** theo ngữ nghĩa pointcut. Ví dụ phương thức khai báo `handle(Object)` nhận một `String` có thể khiến điều kiện động về đối số khác với việc yêu cầu chữ ký `handle(String)`. Điều này đặc biệt quan trọng khi đối số có polymorphism hoặc `null`; không đánh đồng giá trị runtime với parameter type khai báo.
+`execution(* demo.OrderService.place(String))` checks the **declared signature**. `args(String)` checks **matching argument context/runtime values at the join point** according to pointcut semantics. For example, a method declared as `handle(Object)` receiving a `String` makes dynamic argument checks differ from requiring signature `handle(String)`. This matters especially with polymorphism or `null` arguments; do not equate runtime values with declared parameter types.
 
-Tương tự, `this(SomeType)` kiểm tra đối tượng thực thi hiện tại trong ngữ cảnh join point, còn `target(SomeType)` kiểm tra đối tượng đích. Tại method call hai đối tượng có thể khác nhau; trong ngữ cảnh static, không có instance `this`. Nếu biểu thức `execution(...) && this(...) && target(...)` không khớp, phải xác minh từng thành phần chứ không chỉ method signature.
+Similarly, `this(SomeType)` checks the currently executing object in the join point context, whereas `target(SomeType)` checks the target object. At a method call, the two objects can differ; in a `static` context, no `this` instance exists. If `execution(...) && this(...) && target(...)` fails to match, verify each component individually rather than only the method signature.
 
-### 7.4. Điều kiện vị trí và luồng điều khiển
+### 7.4. Lexical Location and Control-Flow Conditions
 
-`within(TypePattern)` lọc phạm vi mã định nghĩa join point; `withincode(MethodPattern)` lọc các join point bên trong vùng mã của method/constructor tương ứng. `cflow(P)` chọn join point nằm trong luồng điều khiển của P (bao gồm P); `cflowbelow(P)` loại chính P. Vì thế hai lần gọi cùng một method, từ hai đường chạy khác nhau, có thể cho kết quả khác dù cùng chữ ký.
+`within(TypePattern)` filters by the lexical code defining the join point; `withincode(MethodPattern)` filters join points lexically inside the code of a specific method/constructor. `cflow(P)` selects join points in the dynamic control flow of `P` (including `P`); `cflowbelow(P)` excludes `P` itself. Thus, two calls to the same method from two different call paths can yield different results even with identical signatures.
 
-Ví dụ `execution(* demo.OrderService.*(..)) && cflow(execution(* demo.Main.trigger(..)))` cần cả phương thức đích lẫn ngữ cảnh luồng điều khiển của `trigger`. Nếu không có trigger phù hợp trong stack, phần chữ ký đúng vẫn không đủ.
+For example, `execution(* demo.OrderService.*(..)) && cflow(execution(* demo.Main.trigger(..)))` requires both the target method and the control-flow context of `trigger`. Without a matching `trigger` on the stack, a matching signature alone is insufficient.
 
-### 7.5. Annotation, overload, varargs và generic
+### 7.5. Annotations, Overloads, Varargs, and Generics
 
-- `@annotation(Tracked)` yêu cầu annotation theo quy tắc join point hỗ trợ; phân biệt annotation của phương thức với annotation trên **kiểu**, **tham số** hoặc **đối số lúc chạy**. Kiểm tra target của annotation, `@Retention` và đường weaving thay vì suy từ tên.
-- `String... values` trong Java là tham số varargs, ở bytecode về cơ bản có dạng mảng `String[]`. Khi mẫu không khớp, kiểm tra chữ ký biên dịch và cách pointcut biểu diễn kiểu tham số.
-- Với `List<String>` và `List<Integer>`, Java generics chịu **type erasure**; đừng giả định runtime có thể phân biệt mọi type argument như ở mã nguồn. Dùng descriptor bytecode và giới hạn của weaver làm cơ sở.
-- Override với kiểu trả về hiệp biến hoặc implement generic interface có thể phát sinh **bridge/synthetic methods** do compiler tạo. Đầu ra Reflection hoặc `javap -p -v` giúp nhận diện; số advice chạy thực tế còn phụ thuộc join point, kiểu bytecode, phiên bản và phạm vi weaving.
-- Constructor dùng pattern khác method: ví dụ `execution(demo.OrderService.new(..))` để chọn constructor execution; không cố tìm constructor tên `OrderService` như method thông thường. Đọc/ghi field cũng có pattern riêng.
-- Modifier như `private`/`protected`/`static` ảnh hưởng mẫu chữ ký và khả năng quan sát join point theo từng weaving mechanism. Một công cụ AOP không hỗ trợ chọn private method không đồng nghĩa với việc cú pháp AspectJ `execution(private * *(..))` sai.
+- `@annotation(Tracked)` requires annotations per supported join point rules; distinguish annotations on methods from annotations on **types**, **parameters**, or **runtime arguments**. Check annotation targets, `@Retention`, and weaving paths rather than inferring from names.
+- `String... values` in Java is a varargs parameter, represented in bytecode essentially as an array `String[]`. When patterns fail to match, check the compiled signature and how the pointcut expresses the parameter type.
+- For `List<String>` and `List<Integer>`, Java generics undergo **type erasure**; do not assume runtime can distinguish all type arguments as in source code. Rely on bytecode descriptors and weaver capabilities.
+- Overrides with covariant return types or implementing generic interfaces can cause the compiler to generate **bridge/synthetic methods**. Reflection output or `javap -p -v` helps identify them; actual advice execution counts depend on join point, bytecode kind, version, and weaving scope.
+- Constructors use different patterns from methods: e.g., `execution(demo.OrderService.new(..))` selects constructor execution; do not look for a method named `OrderService`. Field reads/writes also have dedicated patterns.
+- Modifiers such as `private`/`protected`/`static` affect signature patterns and join point visibility depending on the weaving mechanism. One AOP tool not supporting private methods does not mean AspectJ syntax `execution(private * *(..))` is invalid.
 
-## 8. Quy trình gỡ lỗi theo từng lớp
+## 8. Layer-by-Layer Debugging Workflow
 
-Đi theo thứ tự sau và ghi chứng cứ ngay tại từng bước:
+Follow this order and record evidence at every step:
 
-1. **Chốt hiện tượng:** advice mong đợi chạy ở phương thức nào, lúc gọi hay lúc thực thi, số lần mong đợi là bao nhiêu? Nếu có nhiều overload, liệt kê tất cả.
-2. **Xác minh class chạy thật:** đúng bản build/classpath, đúng classloader và đúng bytecode? Nếu vừa sửa source nhưng chưa rebuild, mọi phép đối chiếu sau đó có thể vô nghĩa.
-3. **Lấy chữ ký:** đọc khai báo, dùng Reflection/`javap` nếu cần; ghi modifier, return type, declaring type, tên, parameter types, annotation, bridge/synthetic flags.
-4. **Tách pointcut:** đánh dấu `call`/`execution`, tách method pattern, lexical scope, runtime context, annotation và control-flow conditions.
-5. **Lập bảng đúng/sai cho từng thành phần:** mỗi conjunct `&&` có một cột. Nếu một thành phần sai, giải thích *tại sao*, không sửa ngẫu nhiên các thành phần khác.
-6. **Thu hẹp mẫu thử:** trong một môi trường kiểm soát, bắt đầu từ `execution(* demo.OrderService.*(..))` với lớp đích cụ thể, xác nhận có sự kiện rồi lần lượt thêm tên, return type, tham số và modifier. Tránh `execution(* *(..))` trên toàn chương trình đang chạy vì quá nhiều sự kiện và log.
-7. **Kiểm tra weaving:** có biên dịch/dệt class đích không, dùng compile-time, post-compile hay load-time weaving, class có được tải trước khi weaver hoạt động không, có exclusion/include nào làm mất class? Bật thông tin weave phù hợp với compiler/weaver, chẳng hạn `ajc -showWeaveInfo` khi khả dụng, thay vì suy từ absence of log.
-8. **Đối chiếu số sự kiện:** tạo call site tối giản, chạy một phương thức tại một thời điểm, xem thông tin `thisJoinPointStaticPart` ở điểm đã xác nhận dệt. Tách lỗi pointcut khỏi lỗi advice (exception, filter trong body advice, logger level).
-9. **Khôi phục mức ràng buộc đúng:** khi đã biết nguyên nhân, viết lại pointcut đủ chặt, có bài kiểm thử khớp và không khớp, rồi chạy lại trên binary thật.
+1. **Pin down the symptom:** which method should trigger advice, at call or execution, and how many times? If overloads exist, list all of them.
+2. **Verify the actual running classes:** right build/classpath, right classloader, and right bytecode? If you edited source without rebuilding, all subsequent comparisons may be meaningless.
+3. **Extract the signature:** read the declaration, using Reflection/`javap` if needed; record modifiers, return type, declaring type, name, parameter types, annotations, and bridge/synthetic flags.
+4. **Decompose the pointcut:** mark `call`/`execution`, separate method pattern, lexical scope, runtime context, annotations, and control-flow conditions.
+5. **Build a pass/fail table per component:** each `&&` conjunct gets a column. If a component fails, explain *why* without randomly editing other components.
+6. **Narrow a test pattern:** in a controlled environment, start from `execution(* demo.OrderService.*(..))` on a specific target class, confirm events fire, then add name, return type, parameters, and modifiers one by one. Avoid `execution(* *(..))` across an entire live program due to excessive events and logs.
+7. **Check weaving:** were target classes compiled/woven, using compile-time, post-compile, or load-time weaving, was the class loaded before the weaver became active, and did any include/exclude filter drop it? Enable weave diagnostics appropriate to the compiler/weaver, such as `ajc -showWeaveInfo` when available, instead of inferring from missing logs.
+8. **Compare event counts:** build a minimal call site, run one method at a time, inspect `thisJoinPointStaticPart` at confirmed woven points. Separate pointcut bugs from advice bugs (exceptions, filters inside advice body, logger levels).
+9. **Restore proper constraints:** once the cause is clear, rewrite the pointcut tightly enough, backed by matching and non-matching tests, then rerun on the real binary.
 
-### Mẫu phiếu chẩn đoán
+### Sample Diagnostic Sheet
 
 ```text
-Mục tiêu:          demo.OrderService.place(String)
-Join point kind:   execution
-Chữ ký đo được:    public java.lang.String demo.OrderService.place(java.lang.String)
-Pointcut đang xét: execution(void demo.OrderService.place(String))
-Return type:       FAIL — thực tế String, biểu thức yêu cầu void
-Declaring type:    PASS
-Method name:       PASS
-Parameters:        PASS
-Weaving:           class được biên dịch/dệt, xác minh riêng
-Kết luận:          pointcut không match vì return-type pattern
-Bản sửa:           execution(String demo.OrderService.place(String))
+Target:              demo.OrderService.place(String)
+Join point kind:     execution
+Measured signature:  public java.lang.String demo.OrderService.place(java.lang.String)
+Pointcut tested:     execution(void demo.OrderService.place(String))
+Return type:         FAIL — actual String, expression requires void
+Declaring type:      PASS
+Method name:         PASS
+Parameters:          PASS
+Weaving:             class compiled/woven, verified separately
+Conclusion:          pointcut mismatch due to return-type pattern
+Fix:                 execution(String demo.OrderService.place(String))
 ```
 
-Phiếu tương tự có thể dùng cho lỗi scope: `call(... ) && within(demo.OrderService)` ở lời gọi đặt trong `demo.Main` có chữ ký method match nhưng lexical scope fail. Giữ hai kết luận tách biệt.
+A similar sheet applies to scope errors: `call(...) && within(demo.OrderService)` on a call inside `demo.Main` has a matching method signature yet fails lexical scope. Keep the two conclusions separate.
 
-## 9. Những cách sửa dễ gây lỗi mới
+## 9. Fixes That Easily Introduce New Bugs
 
-| Cách làm vội | Vì sao nguy hiểm | Cách làm có kiểm chứng |
+| Hasty Fix | Why It Is Dangerous | Verified Approach |
 | --- | --- | --- |
-| Thay bằng `execution(* *(..))` và để nguyên trong hệ thống | Khớp rộng, làm nhiễu log và có thể gây overhead. | Giới hạn package/type rồi siết dần return/name/params. |
-| Đổi `call` thành `execution` mà không xác định mục tiêu | Thay luôn ngữ nghĩa sự kiện và nơi dệt, có thể làm advice chạy lúc khác. | Xác định muốn quan sát call site hay method body. |
-| Nhìn log thiếu rồi kết luận pattern sai | Class có thể chưa được dệt; advice có thể lỗi hoặc log bị lọc. | Xác minh build, weaving, chạy thử pointcut tối giản. |
-| So sánh `args(String)` với tham số `Object` rồi xem là mâu thuẫn | Nhầm type động với chữ ký khai báo. | Ghi cả parameter type và runtime argument type. |
-| Đọc `(..)` như “một tham số bất kỳ” | Bắt cả phương thức 0/nhiều tham số. | Dùng `(*)` khi chính xác một tham số bất kỳ. |
-| Chỉ xem mã nguồn generic | Erasure/bridge làm bytecode khác kỳ vọng. | Dùng Reflection và `javap` để đối chiếu binary. |
-| Tin rằng mọi phương thức nhìn thấy ở Reflection đều được advice | Reflection liệt kê method, không chứng minh join point đã dệt. | Kiểm tra weave info và chạy test có điểm gọi cụ thể. |
+| Replacing with `execution(* *(..))` and leaving it in production | Matches too broadly, floods logs, and adds overhead. | Restrict package/type first, then tighten return/name/params. |
+| Switching `call` to `execution` without defining the goal | Changes event semantics and weave location, shifting when advice runs. | Decide whether you want to observe call sites or method bodies. |
+| Concluding the pattern is wrong from missing logs | Class may be unwoven; advice may error or logs may be filtered. | Verify build, weaving, and test a minimal pointcut. |
+| Comparing `args(String)` with `Object` parameter and calling it a contradiction | Confuses dynamic argument type with declared signature. | Record both parameter type and runtime argument type. |
+| Reading `(..)` as "one parameter of any type" | Matches 0 or multiple parameters as well. | Use `(*)` when expecting exactly one parameter of any type. |
+| Reading generic source code only | Erasure/bridge methods make bytecode differ from expectations. | Use Reflection and `javap` to verify the binary. |
+| Assuming every method visible in Reflection gets advice | Reflection lists methods; it does not prove join points are woven. | Check weave info and run tests with concrete call sites. |
 
-## 10. Bài luyện tập và tự kiểm tra
+## 10. Practice Exercises and Self-Check
 
-Với các phương thức sau (giả sử chúng thực sự có `execution` join point trong phạm vi weaving):
+Given these methods (assuming they have `execution` join points within weaving scope):
 
 ```java
 public String find(String id) { return id; }
@@ -386,31 +386,31 @@ public void find() {}
 public boolean find(String id, int limit) { return true; }
 ```
 
-Hãy dự đoán số phương thức khớp từng biểu thức:
+Predict how many methods match each expression:
 
-1. `execution(* *.find(..))` → **4**; không ràng buộc kiểu trả về, tham số.
-2. `execution(String *.find(*))` → **2**; hai overload một tham số trả về `String`.
-3. `execution(* *.find(String))` → **1**; chính xác một tham số `String`.
-4. `execution(* *.find(String, ..))` → **2**; `find(String)` và `find(String,int)`.
-5. `execution(void *.find())` → **1**; phương thức không tham số trả về `void`.
+1. `execution(* *.find(..))` → **4**; no constraints on return type or parameters.
+2. `execution(String *.find(*))` → **2**; the two single-parameter overloads returning `String`.
+3. `execution(* *.find(String))` → **1**; exactly one `String` parameter.
+4. `execution(* *.find(String, ..))` → **2**; `find(String)` and `find(String, int)`.
+5. `execution(void *.find())` → **1**; zero-parameter method returning `void`.
 
-Mỗi kết quả chỉ dựa trên **mẫu chữ ký** giả định; nếu thêm điều kiện context hoặc giới hạn weaving, kết quả thực tế có thể nhỏ hơn. Tự thực hành bằng cách đặt các phương thức trong một class riêng, dệt cùng một aspect rồi so sánh ma trận dự đoán với các sự kiện quan sát.
+Each result is based strictly on the assumed **signature pattern**; adding context conditions or weaving limits can shrink the actual matched set. Practice by placing these methods in a separate class, weaving with an aspect, and comparing your prediction matrix against observed events.
 
-## 11. Checklist trước khi kết luận
+## 11. Pre-Conclusion Checklist
 
-- [ ] Đã phân biệt `call`, `execution` hay join point loại khác.
-- [ ] Đã ghi chữ ký *đầy đủ* (modifier, return type, declaring type, name, parameter types).
-- [ ] Đã giải mã đúng `*`, `()`, `(*)`, `(..)`, `..` ở type pattern và `+`.
-- [ ] Đã xét overload, inheritance/interface, generic erasure và bridge khi có liên quan.
-- [ ] Đã đánh giá độc lập `within`, `withincode`, `this`, `target`, `args`, annotation và `cflow` nếu biểu thức có chúng.
-- [ ] Đã xác minh class/call site được dệt và chạy đúng binary.
-- [ ] Đã kiểm thử tối thiểu cả một phương thức **phải match** và một phương thức **không được match**.
-- [ ] Pointcut sau sửa đủ hẹp để tránh log sai chỗ và chi phí advice không cần thiết.
+- [ ] Distinguished `call`, `execution`, or another join point kind.
+- [ ] Recorded the *full* signature (modifiers, return type, declaring type, name, parameter types).
+- [ ] Decoded `*`, `()`, `(*)`, `(..)`, `..` in type patterns, and `+` accurately.
+- [ ] Considered overloads, inheritance/interfaces, generic erasure, and bridge methods where relevant.
+- [ ] Evaluated `within`, `withincode`, `this`, `target`, `args`, annotations, and `cflow` independently if present.
+- [ ] Verified target classes/call sites are woven and the right binary is running.
+- [ ] Tested at least one method that **must match** and one method that **must not match**.
+- [ ] Fixed pointcut is narrow enough to avoid misplaced logs and unnecessary advice overhead.
 
-**Kết luận:** đối chiếu chữ ký là phép so khớp có cấu trúc giữa *join point kind + chữ ký thật + các điều kiện pointcut + phạm vi weaving*. Khi biết thành phần cụ thể nào không khớp, ta sửa được biểu thức với thay đổi nhỏ, dự đoán được những phương thức bị ảnh hưởng và kiểm chứng kết quả bằng một tình huống có thể lặp lại.
+**Conclusion:** signature comparison is a structured match across *join point kind + actual signature + pointcut conditions + weaving scope*. Once you know which specific component failed to match, you can fix the expression with minimal edits, predict affected methods accurately, and verify the result with a repeatable test case.
 
-## Tài liệu đọc thêm
+## Further Reading
 
-- [AspectJ Programming Guide — Pointcuts](https://eclipse.dev/aspectj/doc/released/progguide/semantics-pointcuts.html): ngữ nghĩa các pointcut designator và signature patterns.
-- [AspectJ Programming Guide — Join Points and Pointcuts](https://eclipse.dev/aspectj/doc/released/progguide/language-joinPoints.html): ví dụ về `call`/`execution` và tổ hợp điều kiện.
-- [AspectJ Development Guide — ajc](https://eclipse.dev/aspectj/doc/latest/devguide/ajc.html): lệnh biên dịch, in thông tin weaving và quản lý tập class đầu vào.
+- [AspectJ Programming Guide — Pointcuts](https://eclipse.dev/aspectj/doc/released/progguide/semantics-pointcuts.html): semantics of pointcut designators and signature patterns.
+- [AspectJ Programming Guide — Join Points and Pointcuts](https://eclipse.dev/aspectj/doc/released/progguide/language-joinPoints.html): examples of `call`/`execution` and composite conditions.
+- [AspectJ Development Guide — ajc](https://eclipse.dev/aspectj/doc/latest/devguide/ajc.html): compiler options, printing weaving info, and managing input class sets.

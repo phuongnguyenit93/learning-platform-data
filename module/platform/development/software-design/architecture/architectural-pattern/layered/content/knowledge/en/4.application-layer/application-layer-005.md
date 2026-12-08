@@ -1,32 +1,32 @@
-# Quản lý ngữ cảnh người dùng, quyền thao tác và tham số ca sử dụng
+# Managing User Context, Action Permissions, and Use Case Parameters
 
-Tầng ứng dụng điều phối một ca sử dụng: xác định ai đang yêu cầu thực hiện, kiểm tra người đó có được phép thực hiện hành động trong phạm vi dữ liệu liên quan hay không, nhận các tham số cần thiết, gọi quy tắc nghiệp vụ và lưu kết quả. Nếu các thông tin này bị trộn lẫn hoặc lấy từ nguồn không đáng tin cậy, hệ thống có thể cho phép người dùng thao tác trên dữ liệu của người khác, áp dụng sai quyền hoặc khiến ca sử dụng phụ thuộc chặt vào HTTP và framework bảo mật.
+The application layer orchestrates a use case: identifying who is requesting execution, checking whether that person is allowed to perform the action within the relevant data scope, receiving the required parameters, invoking business rules, and persisting the result. If these pieces of information are mixed together or taken from untrusted sources, the system may let users operate on someone else's data, apply incorrect permissions, or tightly couple the use case to HTTP and the security framework.
 
-Bài học này thuộc module `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED`, tập trung vào tổ chức phần mềm theo kiến trúc phân tầng. Trong chương **Tầng ứng dụng**, ta tìm hiểu cách tầng ứng dụng quản lý ngữ cảnh người dùng, quyền thao tác và tham số của ca sử dụng qua ví dụ thay đổi địa chỉ giao hàng của một đơn hàng trong Java/Spring.
+This lesson belongs to the `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED` module, focusing on organizing software using layered architecture. In the **Application Layer** chapter, we examine how the application layer manages user context, action permissions, and use case parameters through an example of changing the delivery address of an order in Java/Spring.
 
-## Phân biệt danh tính, quyền và dữ liệu đầu vào
+## Distinguishing Identity, Permissions, and Input Data
 
-Ba nhóm thông tin có liên quan nhưng không nên bị xem là một:
+Three groups of information are related but should not be treated as one:
 
-| Nhóm thông tin | Ý nghĩa | Ví dụ |
+| Information Group | Meaning | Example |
 |---|---|---|
-| Ngữ cảnh người dùng (actor context) | Ai đang thực hiện yêu cầu và họ đang hoạt động trong phạm vi nào | `userId`, `tenantId`, các quyền đã được xác thực |
-| Quyền thao tác (authorization) | Người đó có được thực hiện hành động cụ thể trên chức năng hoặc tài nguyên này không | Được phép đổi địa chỉ đơn hàng; được quản lý mọi đơn hàng trong cửa hàng |
-| Tham số ca sử dụng (use-case input) | Dữ liệu mà người dùng muốn dùng để thực hiện hành động | `orderId`, địa chỉ mới, phiên bản đơn hàng mong đợi |
+| User context (actor context) | Who is making the request and in what scope they are operating | `userId`, `tenantId`, verified authorities |
+| Action permissions (authorization) | Whether that user is allowed to perform the specific action on this feature or resource | Allowed to change order delivery address; allowed to manage all orders in the store |
+| Use case parameters (use-case input) | Data the user wants to use to perform the action | `orderId`, new address, expected order version |
 
-Ví dụ, người dùng gửi yêu cầu đổi địa chỉ đơn hàng `A123`. `orderId` là tham số để xác định tài nguyên mục tiêu. Danh tính người gửi phải đến từ phiên đăng nhập hoặc thông tin xác thực đã được máy chủ kiểm chứng. Quyền đổi địa chỉ được đánh giá dựa trên danh tính, quyền hạn và chính đơn hàng đó. Không được coi `userId`, `tenantId` hay `role` do client tự gửi trong JSON là bằng chứng về danh tính hoặc quyền.
+For example, a user submits a request to change the delivery address of order `A123`. `orderId` is a parameter identifying the target resource. The sender's identity must come from the login session or authentication credentials verified by the server. Permission to change the address is evaluated based on identity, privileges, and the order itself. Do not treat `userId`, `tenantId`, or `role` sent by the client in JSON as proof of identity or permissions.
 
-### Xác thực và phân quyền
+### Authentication and Authorization
 
-**Xác thực (authentication)** trả lời câu hỏi “người gọi là ai?”. Ví dụ, Spring Security xác minh token hoặc phiên đăng nhập và tạo ra đối tượng `Authentication` đã được xác thực.
+**Authentication** answers the question "who is the caller?". For instance, Spring Security verifies a token or login session and produces an authenticated `Authentication` object.
 
-**Phân quyền (authorization)** trả lời câu hỏi “người gọi được làm gì?”. Việc này có thể dựa trên authority, vai trò, quan hệ sở hữu, trạng thái tài nguyên, phạm vi tenant hoặc chính sách của tổ chức. Đăng nhập thành công không đồng nghĩa người dùng được phép thực hiện mọi thao tác.
+**Authorization** answers the question "what is the caller allowed to do?". This may depend on authorities, roles, ownership relationships, resource state, tenant scope, or organizational policies. Logging in successfully does not mean the user is allowed to perform every operation.
 
-Vai trò (role) thường là cách gom nhóm quyền. Chẳng hạn vai trò `ORDER_MANAGER` có thể được ánh xạ thành các quyền `ORDER_READ`, `ORDER_CANCEL` và `ORDER_ADDRESS_CHANGE`. Trong mã ca sử dụng, kiểm tra một quyền cụ thể thường diễn đạt ý định rõ hơn việc kiểm tra tên vai trò chung.
+A role is typically a way of grouping permissions. For example, an `ORDER_MANAGER` role may map to the authorities `ORDER_READ`, `ORDER_CANCEL`, and `ORDER_ADDRESS_CHANGE`. In use case code, checking a specific authority usually expresses intent more clearly than checking a broad role name.
 
-## Ngữ cảnh người dùng trong tầng ứng dụng
+## User Context in the Application Layer
 
-Ngữ cảnh người dùng là tập thông tin tối thiểu để ca sử dụng biết ai đang hành động và giới hạn dữ liệu cần truy cập. Một kiểu dữ liệu bất biến có thể được định nghĩa như sau:
+User context is the minimal set of information needed for a use case to know who is acting and to scope the data to access. An immutable data type can be defined as follows:
 
 ```java
 public record ActorContext(
@@ -46,11 +46,11 @@ public record ActorContext(
 }
 ```
 
-`userId` xác định người đang thao tác; `tenantId` xác định tổ chức hoặc không gian dữ liệu mà người dùng đang hoạt động; `authorities` chứa các quyền đã được xác thực và chuẩn hóa. `Set.copyOf` tạo bản sao không thể sửa đổi để mã xử lý không vô tình thay đổi tập quyền trong lúc thực thi.
+`userId` identifies the person performing the operation; `tenantId` identifies the organization or data space the user is operating within; `authorities` holds verified and normalized permissions. `Set.copyOf` creates an unmodifiable copy so processing code cannot accidentally alter the permission set during execution.
 
-Đây là ví dụ về ngữ cảnh phù hợp với một ứng dụng nhiều tenant. Ứng dụng đơn tenant có thể không cần `tenantId`. Một hệ thống khác có thể cần thêm mã chi nhánh hoặc phạm vi dự án. Chỉ đưa vào ngữ cảnh những giá trị có ý nghĩa xuyên suốt ca sử dụng; không biến nó thành một túi chứa mọi header, cookie, thông tin HTTP, locale, địa chỉ IP và dữ liệu tùy ý.
+This is an example of a context suited for a multi-tenant application. A single-tenant application may not need `tenantId`. Another system might need a branch ID or project scope. Include in the context only values meaningful across use cases; do not turn it into a bag holding every header, cookie, HTTP detail, locale, IP address, and arbitrary data.
 
-Ngữ cảnh nên được tạo từ danh tính đã xác thực ở biên ứng dụng. Ví dụ controller nhận một principal do Spring Security cung cấp rồi ánh xạ sang kiểu dữ liệu của ứng dụng:
+The context should be built from the authenticated identity at the application boundary. For example, a controller receives a principal provided by Spring Security and maps it to the application's data type:
 
 ```java
 @RestController
@@ -87,13 +87,13 @@ class OrderController {
 }
 ```
 
-`UserPrincipal` ở đây là kiểu principal do ứng dụng định nghĩa và chỉ được tạo sau khi cơ chế xác thực kiểm chứng thông tin đăng nhập. Tên lớp và cách ánh xạ có thể khác theo cấu hình Spring Security. Controller làm nhiệm vụ chuyển đổi từ giao thức và principal sang ngữ cảnh cùng lệnh của ứng dụng. Application service không cần nhận `HttpServletRequest`, cookie hay token thô.
+`UserPrincipal` here is an application-defined principal type and is created only after the authentication mechanism verifies credentials. Class names and mapping mechanisms may vary per Spring Security configuration. The controller's job is converting from protocol and principal into the application's context and command. The application service does not need to receive `HttpServletRequest`, cookies, or raw tokens.
 
-Trong một thiết kế khác, application service có thể gọi một cổng như `CurrentActorProvider` để lấy ngữ cảnh hiện tại. Cách đó hữu ích khi không muốn truyền `ActorContext` qua nhiều lời gọi, nhưng cần tránh biến provider thành global state khó kiểm thử. Dù chọn cách nào, phụ thuộc vào Spring Security nên được giữ ở adapter hoặc biên phù hợp, còn ca sử dụng cần một hợp đồng rõ ràng để biết actor là ai.
+In another design, the application service can call a port such as `CurrentActorProvider` to obtain the current context. That approach is helpful when you do not want to pass `ActorContext` through many calls, though you should avoid turning the provider into hard-to-test global state. Whichever approach is chosen, dependencies on Spring Security should be kept at the adapter or appropriate boundary, and the use case needs a clear contract to know who the actor is.
 
-## Tham số ca sử dụng phải diễn đạt hành động
+## Use Case Parameters Must Express the Action
 
-Tham số ca sử dụng mô tả dữ liệu cần thiết để thực hiện một hành động cụ thể. Có thể gom chúng vào một command thay vì truyền một danh sách dài các tham số rời rạc:
+Use case parameters describe the data needed to execute a specific action. They can be grouped into a command rather than passing a long list of separate parameters:
 
 ```java
 public record ChangeDeliveryAddressCommand(
@@ -104,22 +104,22 @@ public record ChangeDeliveryAddressCommand(
 }
 ```
 
-Command chứa mã đơn hàng, địa chỉ mới và phiên bản mà client đã đọc trước đó. `expectedVersion` có thể được dùng để phát hiện cập nhật đồng thời, tránh ghi đè thay đổi mới hơn mà người dùng chưa nhìn thấy. Các trường bắt buộc, độ dài chuỗi và định dạng cơ bản nên được kiểm tra ở biên bằng Bean Validation hoặc bộ kiểm tra tương đương.
+The command holds the order ID, the new address, and the version the client previously read. `expectedVersion` can be used to detect concurrent updates and avoid overwriting newer changes the user has not seen. Required fields, string lengths, and basic formats should be checked at the boundary with Bean Validation or an equivalent validator.
 
-Ngữ cảnh và command có mục đích khác nhau. `ActorContext` mô tả người đang hành động; command mô tả hành động và dữ liệu được yêu cầu. Không nên thêm `userId` vào command chỉ vì client có thể gửi nó. Cũng không nên để client tự chọn `tenantId` hoặc danh sách quyền. Nếu ca sử dụng cần một đối tượng đích khác với actor, ví dụ quản trị viên cập nhật hồ sơ nhân viên, command có thể chứa `employeeId`; quyền truy cập đối tượng đó vẫn phải được kiểm tra dựa trên actor đã xác thực.
+Context and command serve different purposes. `ActorContext` describes who is acting; the command describes the action and requested data. Do not add `userId` to the command just because the client can send it. Nor should the client be allowed to choose `tenantId` or a list of authorities. If a use case needs a target subject distinct from the actor — for example, an administrator updating an employee profile — the command can contain `employeeId`; access permission to that target must still be checked based on the authenticated actor.
 
-## Kiểm tra quyền ở đúng phạm vi
+## Checking Permissions at the Right Scope
 
-Phân quyền thường cần nhiều lớp kiểm tra bổ sung cho nhau:
+Authorization often requires multiple complementary layers of checks:
 
-1. **Quyền chức năng:** người dùng có quyền thực hiện hành động này không, ví dụ `ORDER_ADDRESS_CHANGE`.
-2. **Phạm vi dữ liệu:** tài nguyên có thuộc tenant hoặc phạm vi mà người dùng được phép truy cập không.
-3. **Quyền trên tài nguyên cụ thể:** người dùng có phải chủ đơn hàng, người phụ trách, hoặc người có quyền quản lý đơn hàng đó không.
-4. **Quy tắc nghiệp vụ:** trạng thái hiện tại có cho phép thay đổi địa chỉ không, ví dụ đơn hàng đã giao không còn được sửa địa chỉ.
+1. **Functional permission:** does the user have permission to perform this action, such as `ORDER_ADDRESS_CHANGE`?
+2. **Data scope:** does the resource belong to the tenant or scope the user is permitted to access?
+3. **Resource-specific permission:** is the user the owner of the order, an assignee, or someone with permission to manage that order?
+4. **Business rule:** does the current state allow changing the address — for instance, a delivered order can no longer have its address edited?
 
-Các kiểm tra này giải quyết những câu hỏi khác nhau. Người dùng có quyền đổi địa chỉ nói chung vẫn không được sửa đơn hàng của tenant khác. Chủ đơn hàng vẫn không thể sửa địa chỉ sau khi đơn đã giao nếu quy tắc nghiệp vụ cấm thao tác đó.
+These checks answer different questions. A user with general permission to change addresses still cannot edit another tenant's order. An order owner still cannot edit the address after delivery if business rules forbid that operation.
 
-Ví dụ application service điều phối các bước:
+Example application service orchestrating the steps:
 
 ```java
 @Service
@@ -162,55 +162,55 @@ class ChangeDeliveryAddressService {
 }
 ```
 
-Ví dụ giả định repository có phương thức truy vấn theo cả mã đơn và tenant. Điều kiện tenant được đưa vào truy vấn để giới hạn dữ liệu ngay tại nơi tải tài nguyên. Khi không tìm thấy đơn hàng trong tenant hiện tại, ứng dụng có thể trả về lỗi không tìm thấy. Với một số hệ thống, cách phản hồi này còn giúp tránh tiết lộ rằng tài nguyên của tenant khác có tồn tại.
+The example assumes the repository has a method querying by both order ID and tenant. The tenant condition is pushed into the query to restrict data right where the resource is loaded. When no order is found in the current tenant, the application can return a not-found error. For some systems, responding this way also helps avoid leaking that another tenant's resource exists.
 
-`isOwnedBy` kiểm tra quan hệ giữa actor và đơn hàng; `ORDER_MANAGE_ALL` là quyền quản lý vượt qua điều kiện sở hữu trong phạm vi tenant. Sau khi quyền truy cập được xác nhận, `order.changeDeliveryAddress` vẫn phải tự bảo vệ bất biến của đơn hàng, chẳng hạn từ chối khi đơn đã giao. Application service điều phối quyền và luồng công việc; domain object bảo vệ trạng thái hợp lệ của chính nó.
+`isOwnedBy` checks the relationship between the actor and the order; `ORDER_MANAGE_ALL` is a management permission overriding the ownership requirement within the tenant scope. After access is confirmed, `order.changeDeliveryAddress` must still protect the order's invariants itself, such as rejecting when delivered. The application service orchestrates permissions and workflow; the domain object protects its own valid state.
 
-Không phải dự án nào cũng cần tách riêng một policy class. Khi quy tắc truy cập đơn giản, kiểm tra có thể nằm trong application service. Khi chính sách phức tạp hoặc được dùng ở nhiều ca sử dụng, có thể tách thành `OrderAccessPolicy` hoặc một abstraction phù hợp. Điều quan trọng là mọi đường gọi tới ca sử dụng đều đi qua kiểm tra cần thiết, kể cả lời gọi từ tác vụ nền hoặc một giao diện khác.
+Not every project needs a separate policy class. When access rules are simple, checks can reside in the application service. When policies are complex or used across multiple use cases, they can be extracted into an `OrderAccessPolicy` or an appropriate abstraction. What matters is that every call path to the use case goes through the necessary checks, including calls from background jobs or another interface.
 
-## Vị trí của các kiểm tra trong Spring
+## Where Checks Sit in Spring
 
-Spring Security cung cấp nhiều cách áp dụng quyền. Ví dụ, `@PreAuthorize("hasAuthority('ORDER_ADDRESS_CHANGE')")` có thể chặn một ca sử dụng khi actor thiếu quyền chức năng. Đây là lớp bảo vệ hữu ích và giúp biểu đạt chính sách ở điểm gọi. Tuy nhiên, kiểm tra này không tự xác minh người dùng có sở hữu đơn hàng cụ thể hay đơn hàng có thuộc tenant hiện tại hay không. Những điều kiện phụ thuộc tài nguyên cần được kiểm tra sau khi tải tài nguyên trong phạm vi thích hợp.
+Spring Security provides several ways to enforce permissions. For example, `@PreAuthorize("hasAuthority('ORDER_ADDRESS_CHANGE')")` can block a use case when the actor lacks the functional permission. This is a useful safeguard and expresses policy at the call site. However, that check does not automatically verify whether the user owns the specific order or whether the order belongs to the current tenant. Resource-dependent conditions must be checked after loading the resource within the appropriate scope.
 
-Một số dự án dùng `@PreAuthorize` ở controller, một số đặt ở application service, và một số kết hợp với kiểm tra tường minh trong ca sử dụng. Chọn vị trí sao cho mọi điểm gọi được bảo vệ nhất quán. Không nên chỉ dựa vào việc nút giao diện bị ẩn hoặc nút bấm bị vô hiệu hóa; client có thể tự tạo HTTP request.
+Some projects place `@PreAuthorize` on controllers, some place it on application services, and some combine it with explicit checks inside the use case. Choose placement so that every entry point is protected consistently. Do not rely merely on UI buttons being hidden or disabled; clients can craft HTTP requests directly.
 
-Các lỗi thường gặp nên có ý nghĩa nhất quán:
+Common errors should have consistent meanings:
 
-- Chưa xác thực: thường ánh xạ thành HTTP `401 Unauthorized`.
-- Đã xác thực nhưng thiếu quyền: thường ánh xạ thành `403 Forbidden`.
-- Không tìm thấy tài nguyên trong phạm vi truy cập: thường ánh xạ thành `404 Not Found`.
-- Dữ liệu đầu vào không hợp lệ: thường ánh xạ thành `400 Bad Request`.
-- Xung đột phiên bản hoặc trạng thái: có thể ánh xạ thành `409 Conflict` tùy hợp đồng API.
+- Unauthenticated: typically mapped to HTTP `401 Unauthorized`.
+- Authenticated but lacking permission: typically mapped to `403 Forbidden`.
+- Resource not found within accessible scope: typically mapped to `404 Not Found`.
+- Invalid input data: typically mapped to `400 Bad Request`.
+- Version or state conflict: may map to `409 Conflict` depending on API contract.
 
-Mã HTTP là quyết định của adapter giao diện. Application layer có thể ném các lỗi có ý nghĩa như `OrderNotFoundException` hoặc `ForbiddenOperationException`; controller advice hoặc bộ xử lý ngoại lệ chuyển chúng thành phản hồi phù hợp.
+HTTP status codes are a decision of the interface adapter. The application layer can throw meaningful errors such as `OrderNotFoundException` or `ForbiddenOperationException`; a controller advice or exception handler translates them into appropriate responses.
 
-## Không để ngữ cảnh trở thành global state
+## Not Turning Context into Global State
 
-Trong ứng dụng web đồng bộ, Spring Security thường lưu `SecurityContext` theo luồng thực thi. Cách lưu này thuận tiện cho adapter web, nhưng không có nghĩa mọi lớp nên tự gọi `SecurityContextHolder` ở bất cứ đâu. Việc đọc ngữ cảnh ẩn làm cho chữ ký ca sử dụng không thể hiện đầy đủ đầu vào, gây khó khăn khi unit test và dễ phát sinh lỗi khi chuyển công việc sang luồng khác.
+In synchronous web applications, Spring Security typically stores `SecurityContext` per execution thread. This storage mechanism is convenient for web adapters, but it does not mean every class should call `SecurityContextHolder` anywhere. Reading hidden context prevents use case signatures from showing complete inputs, complicates unit testing, and easily introduces bugs when offloading work to another thread.
 
-Với xử lý bất đồng bộ hoặc tác vụ nền, không nên giả định ngữ cảnh của request ban đầu tự động có mặt. Nếu cần tiếp tục một hành động dưới danh nghĩa người khởi tạo, hãy truyền một bản ghi công việc có actor và tenant đã được xác minh, ghi audit phù hợp và đánh giá lại quyền tại thời điểm thực thi theo chính sách hệ thống. Với công việc chạy bằng tài khoản dịch vụ, hãy biểu đạt rõ danh tính dịch vụ và quyền hạn riêng; không giả làm người dùng cuối.
+For asynchronous processing or background jobs, do not assume the original request's context is automatically present. If an action needs to continue on behalf of the initiator, pass a job record containing the verified actor and tenant, record proper audit logs, and re-evaluate permissions at execution time per system policy. For work running under a service account, explicitly express the service identity and its own permissions; do not impersonate an end user.
 
-Thông tin kỹ thuật như correlation ID có thể được truyền qua logging/tracing context. Locale hoặc múi giờ chỉ nên trở thành tham số ca sử dụng khi chúng thực sự ảnh hưởng đến kết quả nghiệp vụ. Việc phân biệt các loại ngữ cảnh giúp `ActorContext` không biến thành một đối tượng chứa mọi thứ.
+Technical information such as a correlation ID can be propagated via logging/tracing context. Locale or time zone should only become use case parameters when they actually affect business outcomes. Separating context types keeps `ActorContext` from turning into an object holding everything.
 
-## Kiểm thử ngữ cảnh và quyền thao tác
+## Testing Context and Action Permissions
 
-Nên kiểm tra cả trường hợp được phép và bị từ chối, đặc biệt ở ranh giới tenant và quyền trên tài nguyên:
+Both permitted and denied cases should be verified, especially at tenant boundaries and resource-level permissions:
 
-| Tình huống | Kết quả cần xác nhận |
+| Scenario | Expected Outcome to Verify |
 |---|---|
-| Không có actor đã xác thực | Ca sử dụng từ chối yêu cầu |
-| Actor thiếu `ORDER_ADDRESS_CHANGE` | Không tải hoặc thay đổi đơn hàng; trả lỗi phân quyền phù hợp |
-| Actor có quyền chức năng nhưng đơn thuộc tenant khác | Repository không trả đơn hàng ngoài tenant; không tiết lộ dữ liệu đó |
-| Actor cùng tenant nhưng không phải chủ đơn và không có quyền quản lý | Từ chối thao tác trên tài nguyên cụ thể |
-| Actor là chủ đơn hoặc có quyền quản lý phù hợp | Ca sử dụng tiếp tục và lưu thay đổi hợp lệ |
-| Đơn hàng đã giao | Domain từ chối thay đổi theo bất biến nghiệp vụ |
-| Phiên bản đơn hàng đã cũ | Phát hiện xung đột thay vì âm thầm ghi đè |
-| Client gửi `userId`, `tenantId` hoặc role giả trong body | Giá trị giả không ảnh hưởng đến actor context hoặc quyết định quyền |
+| No authenticated actor | Use case rejects the request |
+| Actor lacks `ORDER_ADDRESS_CHANGE` | Does not load or modify order; returns appropriate authorization error |
+| Actor has functional permission but order belongs to another tenant | Repository does not return out-of-tenant order; does not leak that data |
+| Actor in same tenant but neither owner nor manager | Denies operation on the specific resource |
+| Actor is owner or has appropriate management permission | Use case proceeds and persists valid change |
+| Order already delivered | Domain rejects change per business invariant |
+| Stale order version | Conflict detected rather than silently overwriting |
+| Client sends fake `userId`, `tenantId`, or role in body | Fake values do not affect actor context or permission decisions |
 
-Unit test application service có thể dùng repository giả để xác nhận các nhánh phân quyền và thứ tự điều phối. Test tích hợp cần xác nhận truy vấn tenant thực sự giới hạn dữ liệu. Test web với Spring Security có thể xác minh token hoặc principal được ánh xạ đúng và lỗi được chuyển thành mã HTTP đúng. Chỉ kiểm thử trường hợp thành công sẽ bỏ sót nhiều lỗi phân quyền nghiêm trọng.
+Application service unit tests can use fake repositories to verify authorization branches and orchestration order. Integration tests should confirm tenant queries actually restrict data. Web tests with Spring Security can verify tokens or principals map properly and errors convert to the right HTTP status codes. Testing only the happy path misses many critical authorization bugs.
 
-## Cân bằng giữa bảo mật và độ phức tạp
+## Balancing Security and Complexity
 
-Đưa actor và command thành các kiểu dữ liệu rõ ràng giúp ca sử dụng dễ đọc, dễ kiểm thử và có thể được gọi từ REST API, giao diện quản trị hoặc tác vụ nền. Đổi lại, cần định nghĩa và ánh xạ thêm một số kiểu dữ liệu. Với ứng dụng rất nhỏ, có thể bắt đầu bằng một context gọn và command đơn giản; chỉ mở rộng khi xuất hiện tenant, nhiều nhóm quyền hoặc quy tắc truy cập tài nguyên thực sự cần thiết.
+Making actor and command explicit data types keeps use cases readable, testable, and callable from REST APIs, admin interfaces, or background jobs. In return, some extra types must be defined and mapped. For very small applications, you can start with a lean context and simple commands; expand only when tenants, multiple permission groups, or resource access rules become genuinely necessary.
 
-Không nên gom mọi quyết định vào controller, cũng không nên biến application service thành một hệ thống phân quyền khổng lồ. Controller chuyển đổi thông tin xác thực thành ngữ cảnh ứng dụng; application service điều phối ca sử dụng và kiểm tra quyền phù hợp; domain bảo vệ bất biến nghiệp vụ; repository giới hạn việc đọc ghi theo phạm vi dữ liệu. Vai trò chính xác của từng thành phần có thể thay đổi theo mô hình, nhưng nguồn danh tính phải đáng tin cậy và mọi thao tác trên tài nguyên đều cần được kiểm tra ở phía máy chủ.
+Do not pile every decision into controllers, nor turn application services into gigantic authorization engines. Controllers convert authentication details into application context; application services orchestrate use cases and check appropriate permissions; the domain protects business invariants; repositories restrict reads and writes to the data scope. Exact component roles may vary by model, but the source of identity must be trustworthy and every operation on resources must be verified server-side.

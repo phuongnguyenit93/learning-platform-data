@@ -1,10 +1,10 @@
-# Mã hóa nội bộ và các ngưỡng chuyển đổi cấu trúc
+# Internal Encodings and Structure Conversion Thresholds
 
-## 1. Bài toán: cùng kiểu dữ liệu Redis nhưng dùng lượng RAM rất khác nhau
+## 1. Problem: Same Redis Data Type Yet Very Different RAM Usage
 
-Redis là hệ thống dữ liệu khóa–giá trị trong bộ nhớ, hỗ trợ String, Hash, Set, Sorted Set, List, Stream cùng nhiều kiểu dữ liệu chuyên biệt. Với cùng một API như **HSET**, **SADD** hoặc **ZADD**, Redis có thể chọn **cấu trúc biểu diễn nội bộ (internal encoding)** khác nhau tùy số phần tử, kích thước phần tử và phiên bản Redis.
+Redis is an in-memory key–value data system supporting Strings, Hashes, Sets, Sorted Sets, Lists, Streams, and many specialized data types. Through the exact same APIs such as **HSET**, **SADD**, or **ZADD**, Redis can pick different **internal representations (internal encodings)** depending on element count, element size, and Redis version.
 
-Ví dụ hai Hash đều được đọc bằng HGET và ghi bằng HSET:
+For example, two Hashes both read via HGET and written via HSET:
 
 ~~~text
 profile:42
@@ -15,146 +15,146 @@ profile:43
   field-1 ... field-2000
 ~~~
 
-Hash thứ nhất rất nhỏ, có thể được giữ dưới dạng **listpack** tiết kiệm RAM. Hash thứ hai thường dùng **hashtable** để thao tác với nhiều field hiệu quả hơn. **TYPE của cả hai vẫn là hash**; chỉ có **OBJECT ENCODING** và footprint bộ nhớ có thể khác.
+The first Hash is tiny and can be held as a RAM-saving **listpack**. The second Hash usually uses **hashtable** to operate across many fields efficiently. **The TYPE of both remains `hash`**; only **`OBJECT ENCODING`** and memory footprint differ.
 
 ~~~mermaid
 flowchart TD
-    A["Lệnh HSET / SADD / ZADD"] --> B["Kiểu logic Redis"]
-    B --> C{"Số phần tử / kích thước / đặc điểm có phù hợp encoding gọn?"}
-    C -- "Có" --> D["Listpack, intset, embstr ..."]
-    C -- "Không" --> E["Hashtable, skiplist, raw ..."]
-    D --> F["Đọc/ghi tiếp hoặc vượt ngưỡng"]
-    F --> G["Redis có thể chuyển encoding"]
+    A["HSET / SADD / ZADD command"] --> B["Redis logical type"]
+    B --> C{"Do element count / size / traits fit compact encoding?"}
+    C -- "Yes" --> D["Listpack, intset, embstr ..."]
+    C -- "No" --> E["Hashtable, skiplist, raw ..."]
+    D --> F["Further reads/writes or crossing threshold"]
+    F --> G["Redis can convert encoding"]
     G --> E
-    E --> H["MEMORY USAGE và latency có thể thay đổi"]
+    E --> H["MEMORY USAGE and latency may change"]
 ~~~
 
-Khả năng chọn encoding nhỏ giúp tiết kiệm đáng kể RAM khi có hàng triệu đối tượng nhỏ. Nhưng cấu trúc nén gọn không phải lúc nào cũng tốt: quét/tìm phần tử trong một cấu trúc tuần tự có thể tốn CPU; khi vượt ngưỡng, Redis phải **chuyển cấu trúc**, đôi khi gây một bước tăng RAM hoặc độ trễ.
+Choosing small encodings saves substantial RAM when holding millions of tiny objects. Yet compact structures are not always better: scanning/finding elements in a sequential structure can cost CPU; when crossing thresholds, Redis must **convert structures**, occasionally causing a jump in RAM or latency.
 
-**Điều cần nhớ:** ngưỡng encoding là điều kiện tối ưu cấu trúc nội bộ, **không phải** ngưỡng eviction, TTL, giới hạn kích thước key hay SLA hiệu năng.
+**Key takeaway:** encoding thresholds are conditions for optimizing internal structures, **not** eviction thresholds, TTLs, key size limits, or performance SLAs.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **TYPE**, **OBJECT ENCODING**, **MEMORY USAGE**, **INFO memory** và **maxmemory-policy**.
-2. Giải thích các encoding thường gặp: **int**, **embstr**, **raw**, **listpack**, **intset**, **hashtable**, **quicklist**, **skiplist** và **stream**.
-3. Xác định các ngưỡng **hash-max-listpack-entries/value**, **zset-max-listpack-entries/value**, **set-max-intset-entries**, **set-max-listpack-entries/value**, **list-max-listpack-size**, **list-compress-depth** và **stream-node-max-bytes/entries**.
-4. Thiết kế một bài thử quan sát chuyển đổi encoding mà không tác động production.
-5. Hiểu đánh đổi giữa tiết kiệm RAM, chi phí CPU, độ trễ tại ranh giới chuyển đổi, fragmentation và eviction.
-6. Vận dụng kết quả trong thiết kế key, Java Lettuce, cache/replication/Cluster và giám sát Redis.
+1. Distinguish **TYPE**, **OBJECT ENCODING**, **MEMORY USAGE**, **INFO memory**, and **maxmemory-policy**.
+2. Explain common encodings: **int**, **embstr**, **raw**, **listpack**, **intset**, **hashtable**, **quicklist**, **skiplist**, and **stream**.
+3. Identify thresholds **hash-max-listpack-entries/value**, **zset-max-listpack-entries/value**, **set-max-intset-entries**, **set-max-listpack-entries/value**, **list-max-listpack-size**, **list-compress-depth**, and **stream-node-max-bytes/entries**.
+4. Design an experiment to observe encoding conversion without affecting production.
+5. Understand trade-offs between RAM savings, CPU cost, conversion-boundary latency, fragmentation, and eviction.
+6. Apply findings to key design, Java Lettuce, cache/replication/Cluster, and Redis monitoring.
 
-## 2. Phân biệt logical type, internal encoding và bộ cấp phát RAM
+## 2. Distinguishing Logical Type, Internal Encoding, and RAM Allocator
 
-### 2.1. Logical type là hợp đồng API
+### 2.1. Logical Type Is the API Contract
 
 ~~~text
 TYPE user:42              -> hash
-HGET user:42 name         -> giá trị field name
-HSET user:42 city Hue     -> ghi field
+HGET user:42 name         -> value of field name
+HSET user:42 city Hue     -> writes field
 ~~~
 
-**TYPE** mô tả kiểu dữ liệu logic đang dùng. Nó quyết định bộ lệnh hợp lệ: HSET chỉ áp dụng cho Hash, ZADD áp dụng cho Sorted Set, v.v.
+**TYPE** describes the logical data type in use. It determines the valid command set: `HSET` applies only to Hash, `ZADD` applies to Sorted Set, etc.
 
-### 2.2. Internal encoding là cách Redis tổ chức dữ liệu
+### 2.2. Internal Encoding Is How Redis Organizes Data
 
 ~~~text
 OBJECT ENCODING user:42 -> listpack
 OBJECT ENCODING user:99 -> hashtable
 ~~~
 
-Cả hai key có thể đều trả TYPE=hash. Redis tự lựa chọn representation để cân bằng chi phí.
+Both keys can still return `TYPE=hash`. Redis selects representations automatically to balance costs.
 
-Các cấu trúc nền thường gặp:
+Common underlying structures:
 
-| Thuật ngữ | Vai trò |
+| Term | Role |
 | --- | --- |
-| **Redis object** | Lớp metadata ghi nhận kiểu và encoding của value |
-| **SDS** | Dynamic string nội bộ, dùng cho chuỗi trong nhiều cấu trúc |
-| **int** | Lưu một số nguyên trong representation gọn |
-| **embstr** | String ngắn, object và dữ liệu string trong vùng cấp phát gọn |
-| **raw** | String thông thường với biểu diễn động |
-| **listpack** | Dãy phần tử được mã hóa liên tiếp, tiết kiệm pointer và metadata |
-| **intset** | Tập số nguyên nhỏ lưu trong representation gọn |
-| **hashtable** | Bảng băm cho Hash hoặc Set quy mô/đặc điểm khác |
-| **quicklist** | Cấu trúc List chứa các node listpack, hỗ trợ thao tác hai đầu |
-| **skiplist** | Cấu trúc thứ tự dùng cùng index từ điển cho Sorted Set lớn |
-| **radix tree / listpack** | Biểu diễn nhiều entry của Stream theo node |
+| **Redis object** | Metadata layer recording the type and encoding of a value |
+| **SDS** | Internal dynamic string, used for strings across many structures |
+| **int** | Stores an integer in a compact representation |
+| **embstr** | Short string, object and string data inside a compact allocation |
+| **raw** | Standard string with dynamic representation |
+| **listpack** | Contiguously encoded sequence of elements, saving pointers and metadata |
+| **intset** | Small integer set stored in a compact representation |
+| **hashtable** | Hash table for Hashes or Sets of other scales/characteristics |
+| **quicklist** | List structure holding listpack nodes, supporting both-end operations |
+| **skiplist** | Ordered structure paired with a dictionary index for large Sorted Sets |
+| **radix tree / listpack** | Node-based representation of multiple Stream entries |
 
-Đây là những tên encoding/khái niệm implementation, **không phải kiểu dữ liệu mới mà Java phải chọn trước khi SET/HSET**.
+These are implementation encoding names/concepts, **not new data types Java must pick before `SET`/`HSET`**.
 
-### 2.3. Mã hóa gọn khác nén dữ liệu ứng dụng
+### 2.3. Compact Encoding Differs from Application Data Compression
 
-Một listpack có thể tiết kiệm overhead vì đặt nhiều field/value trong bộ nhớ liên tiếp, không cấp phát riêng từng node/field. Điều đó **khác** nén gzip toàn bộ JSON của ứng dụng.
+A listpack saves overhead by placing multiple fields/values in contiguous memory without allocating each node/field separately. That **differs** from application-level gzip compression of an entire JSON payload.
 
-Ví dụ nén application-level một JSON để SET:
+For example, application-level compressing JSON to `SET`:
 
 ~~~text
 SET profile:42 <gzip bytes>
 ~~~
 
-vẫn là **String** ở Redis, có thể mang encoding raw; còn HSET nhiều field nhỏ có thể dùng Hash listpack. Hai cách có tính năng đọc/sửa field, chi phí CPU/network, TTL và debug khác nhau. Không dựa vào việc “listpack” để suy dữ liệu Redis đã được gzip.
+is still a **String** in Redis, possibly carrying `raw` encoding; whereas `HSET` with several small fields can use a Hash listpack. Both approaches differ in reading/updating fields, CPU/network cost, TTL, and debugging. Never infer from "listpack" that Redis data is gzip-compressed.
 
-### 2.4. RAM tổng không chỉ bằng tổng value
+### 2.4. Total RAM Does Not Equal Sum of Values Alone
 
-Một key tiêu thụ thêm:
+One key also consumes:
 
-- Tên key và entry trong dictionary của database.
-- Metadata object, TTL, allocator overhead.
-- Cấu trúc node, con trỏ, hash buckets hoặc index.
-- Client buffers, replication buffers, scripts, module metadata và những bộ nhớ không thuộc key đơn lẻ.
-- Fragmentation và vùng nhớ allocator chưa trả về hệ điều hành.
+- Key name and entry in the database dictionary.
+- Object metadata, TTL, and allocator overhead.
+- Node structures, pointers, hash buckets, or indexes.
+- Client buffers, replication buffers, scripts, module metadata, and memory not tied to a single key.
+- Fragmentation and allocator regions not yet returned to the OS.
 
-Vì vậy, 1 triệu String mỗi cái chứa 1 byte **không** chỉ cần 1 MB RAM. Dùng **MEMORY USAGE** để ước lượng mỗi key, và **INFO memory/MEMORY STATS** để hiểu toàn tiến trình; các số có thể thay đổi theo Redis version, allocator, kiến trúc 32/64 bit và môi trường.
+Therefore, 1 million Strings holding 1 byte each **do not** cost only 1 MB of RAM. Use **MEMORY USAGE** to estimate each key, and **INFO memory/MEMORY STATS** to understand the whole process; numbers vary by Redis version, allocator, 32/64-bit architecture, and environment.
 
-### 2.5. Encoding là chi tiết implementation có phiên bản
+### 2.5. Encodings Are Versioned Implementation Details
 
-**OBJECT ENCODING** là công cụ quan sát rất hữu ích, nhưng tên encoding và cách Redis chọn chúng có thể thay đổi khi nâng cấp version. Không viết application business logic có điều kiện dựa vào chuỗi “listpack” hay “hashtable”; chỉ dùng để profiling, benchmark, vận hành và kiểm thử performance của môi trường xác định.
+**OBJECT ENCODING** is a very useful observation tool, yet encoding names and how Redis picks them can change across version upgrades. Do not write conditional application business logic based on strings like `"listpack"` or `"hashtable"`; use it strictly for profiling, benchmarking, operations, and performance testing in a known environment.
 
-## 3. Bản đồ encoding theo kiểu dữ liệu và phiên bản
+## 3. Encoding Map by Data Type and Version
 
-### 3.1. Bảng tổng quan
+### 3.1. Overview Table
 
-| Kiểu logic | Encoding thường gặp | Nguyên nhân chuyển/đặc điểm |
+| Logical type | Common encodings | Conversion triggers/characteristics |
 | --- | --- | --- |
-| **String** | **int**, **embstr**, **raw** | Giá trị có dạng số nguyên, chuỗi ngắn hoặc chuỗi dài/được sửa |
-| **Hash** | **listpack**, **hashtable** | Số field hoặc byte của field/value vượt ngưỡng; Redis 8.10 có thêm compact hash tùy chọn |
-| **Set** | **intset**, **listpack** (7.2+), **hashtable** | Tính nguyên vẹn số nguyên, số member, kích thước member |
-| **Sorted Set** | **listpack**, **skiplist** | Số member hoặc độ dài member vượt ngưỡng |
-| **List** | **quicklist** | Node listpack, số byte/phần tử mỗi node và optional compression |
-| **Stream** | **stream** | Radix tree chứa những node listpack; ngưỡng ảnh hưởng chia node |
-| **HyperLogLog** | Sparse/dense representation nội bộ | Độ dài/độ phức tạp của dữ liệu HLL, có ngưỡng riêng |
-| **Bitmap/Bitfield** | Về bản chất là String | Byte-level operations, không phải một Redis TYPE bitmap riêng |
-| **Geospatial** | Dựa trên Sorted Set | Có thể quan sát encoding tương ứng với ZSet |
+| **String** | **int**, **embstr**, **raw** | Integer-shaped value, short string, or long/mutated string |
+| **Hash** | **listpack**, **hashtable** | Field count or field/value bytes cross threshold; Redis 8.10 adds optional compact hash |
+| **Set** | **intset**, **listpack** (7.2+), **hashtable** | Integer integrity, member count, member size |
+| **Sorted Set** | **listpack**, **skiplist** | Member count or member length crosses threshold |
+| **List** | **quicklist** | Listpack nodes, bytes/elements per node, and optional compression |
+| **Stream** | **stream** | Radix tree holding listpack nodes; thresholds govern node splitting |
+| **HyperLogLog** | Internal sparse/dense representation | Length/complexity of HLL data, with dedicated threshold |
+| **Bitmap/Bitfield** | Fundamentally a String | Byte-level operations, not a separate Redis `TYPE` bitmap |
+| **Geospatial** | Built on Sorted Set | Shows ZSet-corresponding encodings |
 
-Không phải mọi phiên bản Redis hay Redis-compatible service đều dùng đúng cùng encoding. Đặc biệt với modules (JSON, Search, Vector, TimeSeries) và phiên bản Redis Open Source mới, có thể có biểu diễn chuyên biệt khác ngoài bảng cơ bản.
+Not every Redis version or Redis-compatible service uses identical encodings. Especially with modules (JSON, Search, Vector, TimeSeries) and newer Redis Open Source releases, specialized representations outside this basic table may exist.
 
-### 3.2. Chuyển tiếp ziplist → listpack và mốc 7.2
+### 3.2. Transition from ziplist → listpack and the 7.2 Milestone
 
-| Phiên bản | Hash nhỏ | Sorted Set nhỏ | Set nhỏ không chỉ gồm số nguyên | List |
+| Version | Small Hash | Small Sorted Set | Small Set not purely integers | List |
 | --- | --- | --- | --- | --- |
-| **Redis ≤ 6.2** | Thường **ziplist** | Thường **ziplist** | Thường **hashtable** | **quicklist** với node ziplist |
-| **Redis 7.0–7.1** | **listpack** | **listpack** | Thường **hashtable** | **quicklist** với node listpack |
-| **Redis ≥ 7.2** | **listpack** | **listpack** | Có thể **listpack** khi đủ nhỏ | **quicklist** với node listpack |
-| **Redis ≥ 8.10** | Có thêm **compact hash/template** cho schema field chia sẻ khi được bật/phù hợp | Các representation cơ bản vẫn có, tối ưu nội bộ tiếp tục thay đổi | Phụ thuộc version/config | Tùy version và cấu hình |
+| **Redis ≤ 6.2** | Usually **ziplist** | Usually **ziplist** | Usually **hashtable** | **quicklist** with ziplist nodes |
+| **Redis 7.0–7.1** | **listpack** | **listpack** | Usually **hashtable** | **quicklist** with listpack nodes |
+| **Redis ≥ 7.2** | **listpack** | **listpack** | Can use **listpack** when small enough | **quicklist** with listpack nodes |
+| **Redis ≥ 8.10** | Adds **compact hash/template** for shared field schemas when enabled/eligible | Basic representations remain, internal optimizations continue evolving | Version/config dependent | Version and config dependent |
 
-Không bê một ví dụ từ Redis 5 dùng **hash-max-ziplist-entries** sang Redis 7/8 mà coi đó là tham số chính của listpack. Tham số cũ có thể còn xuất hiện trong cấu hình tương thích/đầu ra nhưng **tên cấu hình cần xác nhận theo phiên bản**.
+Do not copy a Redis 5 example using **hash-max-ziplist-entries** onto Redis 7/8 and assume it is the main listpack parameter. Old parameters may linger in compatibility outputs, yet **config names must be verified by version**.
 
-### 3.3. Các giá trị tham chiếu phổ biến cho Redis 7.2/7.4
+### 3.3. Common Reference Values for Redis 7.2/7.4
 
-| Cấu hình | Giá trị tham chiếu | Ý nghĩa |
+| Configuration | Reference value | Meaning |
 | --- | ---: | --- |
-| **hash-max-listpack-entries** | 512 | Số field tối đa trong Hash listpack |
-| **hash-max-listpack-value** | 64 | Số byte tối đa cho mỗi field name/value trong Hash listpack |
-| **zset-max-listpack-entries** | 128 | Số member tối đa trong ZSet listpack |
-| **zset-max-listpack-value** | 64 | Độ dài member tối đa (byte) cho ZSet listpack |
-| **set-max-intset-entries** | 512 | Số member tối đa cho Set chỉ gồm số nguyên ở intset |
-| **set-max-listpack-entries** (≥7.2) | 128 | Số member tối đa trong Set listpack |
-| **set-max-listpack-value** (≥7.2) | 64 | Độ dài member tối đa (byte) trong Set listpack |
-| **list-max-listpack-size** | -2 | Giới hạn size node listpack trong quicklist; -2 thường là khoảng 8 KiB |
-| **list-compress-depth** | 0 | Không nén node quicklist theo depth |
+| **hash-max-listpack-entries** | 512 | Maximum fields in a Hash listpack |
+| **hash-max-listpack-value** | 64 | Maximum bytes per field name/value in a Hash listpack |
+| **zset-max-listpack-entries** | 128 | Maximum members in a ZSet listpack |
+| **zset-max-listpack-value** | 64 | Maximum member length (bytes) for a ZSet listpack |
+| **set-max-intset-entries** | 512 | Maximum members for an integer-only Set in intset |
+| **set-max-listpack-entries** (≥7.2) | 128 | Maximum members in a Set listpack |
+| **set-max-listpack-value** (≥7.2) | 64 | Maximum member length (bytes) in a Set listpack |
+| **list-max-listpack-size** | -2 | Listpack node size limit in quicklist; -2 is roughly 8 KiB |
+| **list-compress-depth** | 0 | Do not compress quicklist nodes by depth |
 
-**Đây là giá trị tham chiếu phổ biến trong tài liệu Redis 7.x, không phải hợp đồng bất biến cho Redis 8.x/managed Redis.** Dùng CONFIG GET trên server đang xét, và chỉ thử thay đổi ở lab. Dấu **≤** trong bảng là điều kiện để encoding gọn còn thích hợp theo ngưỡng, không nói các value dài hơn sẽ bị Redis từ chối; chúng thường được chuyển sang cấu trúc tổng quát.
+**These are common reference values from Redis 7.x docs, not immutable contracts for Redis 8.x/managed Redis.** Run `CONFIG GET` on the target server, and test changes only in a lab. The **≤** conditions indicate when compact encoding remains eligible, not that longer values are rejected by Redis; they normally convert to a general-purpose structure.
 
 ~~~bash
 redis-cli -p 6379 INFO server
@@ -164,81 +164,81 @@ redis-cli -p 6379 CONFIG GET 'set-max-*'
 redis-cli -p 6379 CONFIG GET 'list-*'
 ~~~
 
-Một số môi trường managed/ACL không cho CONFIG GET; khi đó đối chiếu version và dashboard/config được phép. Không tự nâng quyền trên production chỉ để xem nội bộ.
+Some managed/ACL environments disallow `CONFIG GET`; in that case cross-check version and permitted dashboards/configs. Never escalate privileges in production just to inspect internals.
 
-## 4. String: int, embstr và raw
+## 4. String: int, embstr, and raw
 
-### 4.1. String là dãy byte, không nhất thiết là chuỗi Unicode
+### 4.1. String Is a Byte Sequence, Not Necessarily a Unicode String
 
-Redis String chứa byte. Nó có thể là tên người dùng, JSON, token, counter, bitmap hoặc dữ liệu binary. Tại Redis TYPE, tất cả đều là **string**.
+Redis String holds bytes. It can be a username, JSON, token, counter, bitmap, or binary data. In Redis `TYPE`, all of these are **string**.
 
-Tùy nội dung và cách thao tác, OBJECT ENCODING của một String có thể là:
+Depending on content and operations, `OBJECT ENCODING` of a String can be:
 
 ~~~text
-int     -> biểu diễn giá trị dạng số nguyên phù hợp
-embstr  -> chuỗi ngắn, object và SDS nằm trong allocation gọn
-raw     -> chuỗi thông thường, có thể lớn hoặc cần thao tác sửa
+int     -> integer representation when eligible
+embstr  -> short string, object and SDS in a compact allocation
+raw     -> standard string, potentially large or needing mutation
 ~~~
 
-### 4.2. Giới hạn embstr 44 byte
+### 4.2. The 44-Byte embstr Boundary
 
-Trong nhiều Redis Open Source hiện đại, String được tạo từ giá trị ngắn **tối đa 44 byte** thường có thể dùng **embstr**; khi dài hơn sẽ thường dùng **raw**. Giá trị **44 là số byte**, không phải 44 ký tự Unicode, và là chi tiết implementation, không phải cấu hình tương tự hash-max-listpack-value.
+In many modern Redis Open Source builds, Strings created from short values **up to 44 bytes** can typically use **embstr**; longer values usually use **raw**. The value **44 is bytes**, not 44 Unicode characters, and is an implementation detail rather than a configuration knob like `hash-max-listpack-value`.
 
-Ví dụ với ASCII:
+ASCII examples:
 
 ~~~text
 SET lab:enc:s:short abc
 OBJECT ENCODING lab:enc:s:short
--> thường embstr
+-> usually embstr
 
 SET lab:enc:s:long "một nội dung dài quá ngưỡng"
 OBJECT ENCODING lab:enc:s:long
--> phụ thuộc độ dài bytes thực và phiên bản
+-> depends on actual byte length and version
 ~~~
 
-Trong lab nên dùng chuỗi ASCII được kiểm soát đúng 44/45 byte để minh họa ranh giới, thay vì đoán số byte của tiếng Việt có dấu.
+In a lab, use controlled ASCII strings of exactly 44/45 bytes to demonstrate the boundary rather than guessing byte lengths of accented Vietnamese text.
 
-### 4.3. String số nguyên và int encoding
+### 4.3. Integer Strings and int Encoding
 
 ~~~text
 SET lab:enc:s:counter 123
 OBJECT ENCODING lab:enc:s:counter
--> thường int
+-> usually int
 ~~~
 
-Redis có thể tối ưu String đại diện **số nguyên signed 64-bit** thành **int**. Nhưng chuỗi trông giống số không luôn có cùng encoding; ví dụ có leading zero, dấu cách, dấu cộng hoặc vượt phạm vi số nguyên có thể khiến Redis giữ dạng String thông thường.
+Redis can optimize Strings representing **signed 64-bit integers** into **int**. However, numeric-looking strings do not always receive the same encoding; leading zeros, spaces, plus signs, or out-of-range integers can keep Redis in regular String form.
 
-Không dựa vào encoding int để xác định business type: Redis vẫn là **String**, và **INCR** chỉ hợp lệ khi nội dung có thể diễn giải như số nguyên trong phạm vi hợp lệ.
+Do not rely on `int` encoding to determine business types: Redis's type is still **String**, and `INCR` is valid only when content parses as an integer within valid range.
 
-### 4.4. Thao tác ghi có thể đổi encoding
+### 4.4. Write Operations Can Change Encoding
 
 ~~~text
 SET lab:enc:s:mutate abc
 OBJECT ENCODING lab:enc:s:mutate
--> thường embstr
+-> usually embstr
 
 APPEND lab:enc:s:mutate def
 OBJECT ENCODING lab:enc:s:mutate
--> có thể raw
+-> may become raw
 ~~~
 
-Lý do: **embstr** tối ưu cho chuỗi ngắn, nhưng thao tác cập nhật có thể cần SDS linh hoạt hơn và chuyển sang raw. **Không phải cứ sau khi APPEND chuỗi vẫn ngắn thì tự quay lại embstr.**
+Reason: **embstr** is optimized for short strings, yet mutation operations may need a more flexible SDS and convert to `raw`. **Do not assume that because the string remains short after `APPEND`, it automatically reverts to `embstr`.**
 
-Nếu dùng SET để thay thế toàn bộ value, Redis có thể tạo object mới và tự chọn encoding lần nữa; đó khác với việc đang sửa object cũ tại chỗ.
+If using `SET` to replace the entire value, Redis can allocate a fresh object and re-select the encoding; that differs from mutating an existing object in place.
 
-### 4.5. Bẫy khi tối ưu String
+### 4.5. Pitfalls When Optimizing Strings
 
-- Đừng ép mọi giá trị thành “số” chỉ để có int encoding; cần hợp đồng kiểu dữ liệu phù hợp.
-- Không tối ưu bằng cách chia một String JSON thành nhiều String nhỏ nếu key metadata/TTL overhead lớn hơn lợi ích.
-- Một String hàng MB không được Redis Cluster tự chia qua nhiều node; một key thuộc một slot.
-- Nếu dùng **Bitfield/Bitmap**, việc SETBIT tại offset rất cao có thể làm String dài ra đáng kể.
-- Nếu cần cập nhật vài trường độc lập và profile nhỏ, Hash listpack có thể tiết kiệm bộ nhớ, nhưng phải đánh đổi TTL từng trường và ngữ nghĩa API.
+- Do not force every value into a "number" just to get `int` encoding; preserve proper data type contracts.
+- Do not optimize by splitting one JSON String into many small Strings if key metadata/TTL overhead exceeds the savings.
+- A multi-MB String is not auto-sharded across Redis Cluster nodes; one key belongs to one slot.
+- With **Bitfield/Bitmap**, running `SETBIT` at a very high offset can drastically lengthen the String.
+- When updating a few independent fields on small profiles, a Hash listpack can save memory, at the trade-off of per-field TTL and API semantics.
 
-## 5. Hash: listpack → hashtable và ngưỡng số field/byte
+## 5. Hash: listpack → hashtable and Field/Byte Thresholds
 
-### 5.1. Vì sao Hash nhỏ có thể rẻ hơn nhiều String key?
+### 5.1. Why Can Small Hashes Be Cheaper Than Multiple String Keys?
 
-Giả sử một tài khoản có năm thuộc tính:
+Suppose an account has five attributes:
 
 ~~~text
 user:42:name   = "An"
@@ -248,65 +248,65 @@ user:42:visits = "18"
 user:42:lang   = "vi"
 ~~~
 
-Lưu thành năm Redis key có overhead của năm entry trong keyspace, TTL/metadata riêng và cấp phát riêng. Nếu mô hình cho phép, có thể dùng **một Hash**:
+Storing five Redis keys incurs five keyspace entries, separate TTL/metadata, and separate allocations. If the data model allows, you can use **one Hash**:
 
 ~~~bash
 redis-cli -p 6379 HSET lab:enc:user:42 \
   name An city Hue tier gold visits 18 lang vi
 ~~~
 
-Với field và value nhỏ, Hash có thể nằm trong **listpack**, hạn chế nhiều pointer và overhead.
+With small fields and values, the Hash can reside in a **listpack**, avoiding per-field pointers and overhead.
 
-**Đánh đổi:** một Hash dùng một TTL cho toàn key trong các version cũ; từ Redis 7.4 có khả năng hash field expiration với những lệnh/chính sách liên quan. Không suy rằng nhóm các field lại luôn giữ nguyên ngữ nghĩa TTL, field-level ACL hoặc migration. Phải xét phiên bản và hợp đồng dữ liệu trước khi đổi schema.
+**Trade-off:** one Hash shares one key-level TTL in older versions; Redis 7.4+ adds hash field expiration capabilities with related commands/policies. Do not assume grouping fields keeps identical TTL semantics, field-level ACLs, or migration behavior. Check version and data contracts before altering schemas.
 
-### 5.2. Điều kiện listpack trên Redis 7.x
+### 5.2. Listpack Conditions in Redis 7.x
 
-Hai ngưỡng quan trọng:
+Two key thresholds:
 
 ~~~conf
 hash-max-listpack-entries 512
 hash-max-listpack-value 64
 ~~~
 
-Một Hash mới thường có thể dùng listpack khi:
+A new Hash can typically use listpack when:
 
-1. **Số cặp field-value không vượt ngưỡng entries**.
-2. **Độ dài byte của mỗi field hoặc value không vượt ngưỡng value**.
+1. **The number of field-value pairs does not exceed the entries threshold**.
+2. **The byte length of every field name or value does not exceed the value threshold**.
 
-Chỉ cần **một field name hoặc một field value vượt giới hạn byte**, Redis có thể chuyển toàn Hash sang hashtable, dù tổng số field rất ít.
+Even **one field name or value exceeding the byte limit** can cause Redis to convert the entire Hash to `hashtable`, regardless of how few fields exist.
 
 ~~~mermaid
 flowchart TD
-    A["HSET trên Hash mới/đang listpack"] --> B{"Số field có vượt giới hạn?"}
-    B -- "Có" --> H["Chuyển sang hashtable"]
-    B -- "Không" --> C{"Bất kỳ field/value vượt ngưỡng byte?"}
-    C -- "Có" --> H
-    C -- "Không" --> L["Giữ listpack"]
-    H --> D["Các HSET/HGET tiếp theo dùng Hash API như cũ"]
+    A["HSET on new or listpack Hash"] --> B{"Field count exceeds limit?"}
+    B -- "Yes" --> H["Convert to hashtable"]
+    B -- "No" --> C{"Any field/value exceeds byte limit?"}
+    C -- "Yes" --> H
+    C -- "No" --> L["Stay listpack"]
+    H --> D["Subsequent HSET/HGET keep using Hash API as usual"]
     L --> D
 ~~~
 
-Không có command **HSET ... ENCODING listpack** để bắt buộc Redis giữ listpack khi dữ liệu không hợp lệ. Đừng sửa nội bộ file RDB/AOF hay dựa vào implementation detail như một định dạng public API.
+There is no `HSET ... ENCODING listpack` command forcing Redis to keep listpack when data disqualifies it. Never tamper with RDB/AOF internals or treat implementation details as a public API format.
 
-### 5.3. Vượt ngưỡng entries
+### 5.3. Exceeding the Entries Threshold
 
-Ví dụ Redis lab cấu hình **hash-max-listpack-entries=4**:
+Example lab Redis configured with **hash-max-listpack-entries=4**:
 
 ~~~text
 HSET lab:enc:h:count f1 v1 f2 v2 f3 v3 f4 v4
 OBJECT ENCODING lab:enc:h:count
--> listpack (khi các field/value ngắn)
+-> listpack (when fields/values are short)
 
 HSET lab:enc:h:count f5 v5
 OBJECT ENCODING lab:enc:h:count
 -> hashtable
 ~~~
 
-**Năm** là số field phân biệt, không phải số lần HSET. Gọi lại HSET cùng field f1 không tạo field thứ sáu.
+**Five** is the count of distinct fields, not the number of `HSET` calls. Calling `HSET` again on existing field `f1` does not create a sixth field.
 
-### 5.4. Vượt ngưỡng độ dài value hoặc field
+### 5.4. Exceeding Value or Field Byte Length
 
-Với cấu hình lab **hash-max-listpack-value=8**:
+With lab config **hash-max-listpack-value=8**:
 
 ~~~text
 HSET lab:enc:h:bytes id abc
@@ -315,51 +315,51 @@ OBJECT ENCODING lab:enc:h:bytes
 
 HSET lab:enc:h:bytes description abcdefghi
 OBJECT ENCODING lab:enc:h:bytes
--> hashtable (giá trị dài 9 byte ASCII)
+-> hashtable (value is 9 ASCII bytes)
 ~~~
 
-Tên field **description** cũng dài hơn 8 byte, nên ví dụ trên có **hai lý do** làm chuyển đổi. Muốn kiểm chứng nguyên nhân chỉ do **value**, dùng field ngắn như **note**:
+The field name **description** is also longer than 8 bytes, so the example above has **two reasons** triggering conversion. To isolate conversion caused strictly by **value**, use a short field name like **note**:
 
 ~~~text
 HSET lab:enc:h:only-value id abc
 HSET lab:enc:h:only-value note abcdefghi
--> hashtable do value 9 byte > 8
+-> hashtable because 9-byte value > 8
 ~~~
 
-Để kiểm chứng **field name**:
+To test **field name**:
 
 ~~~text
 HSET lab:enc:h:only-field verylongf v
--> hashtable do tên field dài > 8 byte
+-> hashtable because field name > 8 bytes
 ~~~
 
-Việc tách từng thử nghiệm giúp không quy kết sai nguyên nhân conversion.
+Separating experiments prevents misattributing the cause of conversion.
 
-### 5.5. Sau khi giảm số field, có quay về listpack không?
+### 5.5. After Reducing Field Count, Does It Revert to listpack?
 
-Ở mô hình Hash listpack/hashtable thông thường trên Redis 7.x:
+In the standard Redis 7.x Hash listpack/hashtable model:
 
 ~~~text
-HSET ... f1..f5   -> đã chuyển hashtable
-HDEL ... f5       -> còn 4 field
-OBJECT ENCODING ... -> thường vẫn hashtable
+HSET ... f1..f5   -> converted to hashtable
+HDEL ... f5       -> 4 fields left
+OBJECT ENCODING ... -> usually stays hashtable
 ~~~
 
-**Không nên kỳ vọng Redis tự chuyển ngược hashtable về listpack ngay khi số field lại thấp hơn ngưỡng**. Redis thường thực hiện conversion theo chiều mở rộng khi thao tác làm representation gọn không còn phù hợp; giảm kích thước không tự hứa một lần tái cấu trúc về dạng gọn.
+**Do not expect Redis to auto-revert `hashtable` back to `listpack` right when field count drops below the threshold**. Redis normally converts in the expansion direction once compact representation no longer fits; shrinking does not promise re-compaction back to compact form.
 
-Đổi tham số CONFIG SET cũng không làm tất cả các Hash đã tồn tại được lập tức chuyển sang encoding mới. Nếu muốn đo lại trên cùng server, tạo **key lab mới** sau khi đổi config và so sánh.
+Changing parameters with `CONFIG SET` also does not immediately re-encode all existing Hashes to the new encoding. To re-measure on the same server, create **new lab keys** after changing config and compare.
 
-### 5.6. Đánh đổi memory/CPU
+### 5.6. Memory/CPU Trade-Off
 
-**Listpack** tiết kiệm bộ nhớ với dữ liệu nhỏ và có locality tốt; tuy nhiên tìm field có thể cần duyệt dãy entry. Khi Hash rất lớn hoặc field/value dài, **hashtable** phù hợp hơn cho tra cứu theo field quy mô lớn dù overhead pointer/bucket cao hơn.
+**Listpack** saves memory for small data and has good locality; however, finding a field can require scanning the sequence of entries. When a Hash grows very large or fields/values are long, **hashtable** suits large-scale field lookups better despite higher pointer/bucket overhead.
 
-Không tăng **hash-max-listpack-entries** từ 512 lên hàng trăm nghìn chỉ để tất cả Hash của hệ thống không chuyển encoding. Conversion một cấu trúc quá lớn và tìm kiếm tuyến tính có thể làm latency p99 tăng mạnh. Benchmark theo số field, độ dài field, HGET/HSET/HDEL/HGETALL và concurrency thực tế.
+Do not raise **hash-max-listpack-entries** from 512 to hundreds of thousands just to keep every Hash from converting. Converting an oversized structure and linear scanning can spike p99 latency. Benchmark across field count, field length, `HGET`/`HSET`/`HDEL`/`HGETALL`, and realistic concurrency.
 
-### 5.7. Redis 8.10: compact hash/template là một lựa chọn mới
+### 5.7. Redis 8.10: Compact Hash/Template as a New Option
 
-Từ **Redis Open Source 8.10**, một cơ chế **compact hashes** giúp nhiều Hash có **cùng tập tên field** chia sẻ template của field names, giảm overhead lặp lại ở những tập hàng nghìn hoặc hàng triệu Hash cùng schema.
+Starting in **Redis Open Source 8.10**, a **compact hashes** mechanism allows multiple Hashes sharing **the same set of field names** to share a field-name template, cutting repeated overhead across thousands or millions of Hashes with identical schemas.
 
-Ví dụ:
+Example:
 
 ~~~text
 user:100  fields: name, country, tier, last_login
@@ -367,103 +367,103 @@ user:101  fields: name, country, tier, last_login
 user:102  fields: name, country, tier, last_login
 ~~~
 
-Nhiều field names lặp lại là cơ hội tối ưu; Hash với field names hoàn toàn ngẫu nhiên/khác nhau có thể **không hưởng lợi**, thậm chí tốn overhead template.
+Many repeated field names offer optimization opportunities; Hashes with totally random/distinct field names may **gain nothing** and even incur template overhead.
 
-Tính năng có thể được kích hoạt qua **HIMPORT** hoặc chính sách tự chuyển (opt-in):
+The feature can be triggered via **HIMPORT** or opt-in auto-conversion policies:
 
 ~~~conf
-# Redis 8.10+; các tham số tự chuyển mặc định 0 (tắt).
+# Redis 8.10+; auto-conversion parameters default to 0 (disabled).
 hash-min-template-entries 3
 hash-max-template-entries 20
 ~~~
 
-Các tham số trên **chỉ minh họa khi có nhiều Hash cùng schema và triển khai Redis 8.10+**. Không chạy trên Redis 7.x hoặc mặc định áp dụng lên production. Trong cơ chế này:
+These parameters **are illustrative only when many Hashes share a schema and Redis 8.10+ is deployed**. Never run them on Redis 7.x or blindly push to production. Under this mechanism:
 
-- **hash-min-template-entries** đặt số field tối thiểu để xem xét auto-convert trên đường ghi.
-- **hash-max-template-entries** giới hạn số field tối đa được xét; 0 có nghĩa không áp upper bound theo tài liệu.
-- **hash-rdb-load-min-template-entries**, **hash-rdb-load-max-template-entries** và **hash-rdb-load-template-disassembly-threshold** liên quan chuyển đổi khi nạp RDB cũ, không đồng nhất với thao tác HSET.
-- Hash có hash field expiration có thể **không đủ điều kiện auto-convert** theo giới hạn đã công bố.
-- Một Hash đã chuyển thành compact hash có vòng đời/điều kiện chuyển đổi **khác** Hash listpack thông thường; không suy luận cơ chế tự quay lại plain Hash khi field thay đổi.
+- **hash-min-template-entries** sets minimum fields to consider auto-conversion on the write path.
+- **hash-max-template-entries** caps maximum fields considered; 0 means no upper bound per docs.
+- **hash-rdb-load-min-template-entries**, **hash-rdb-load-max-template-entries**, and **hash-rdb-load-template-disassembly-threshold** relate to conversions when loading old RDBs, distinct from `HSET` operations.
+- Hashes using hash field expiration may **not be eligible for auto-conversion** per published constraints.
+- A Hash converted to compact hash has **different** lifecycle/conversion conditions than a regular listpack Hash; do not assume automatic fallback to plain Hash when fields mutate.
 
-Theo dõi **INFO STATS hash_templates/hash_template_keys**, **INFO MEMORY used_memory_hash_templates** và MEMORY USAGE tùy version. Đây là **tính năng nâng cao**, không làm các ngưỡng listpack cổ điển vô nghĩa và không biến Hash thành giao dịch nhiều key.
+Monitor **`INFO STATS hash_templates/hash_template_keys`**, **`INFO MEMORY used_memory_hash_templates`**, and `MEMORY USAGE` depending on version. This is an **advanced feature**, neither invalidating classic listpack thresholds nor turning Hashes into multi-key transactions.
 
-## 6. Set: intset, listpack và hashtable
+## 6. Set: intset, listpack, and hashtable
 
-### 6.1. Set toàn số nguyên thường bắt đầu bằng intset
+### 6.1. Integer-Only Sets Usually Start as intset
 
 ~~~text
 SADD lab:enc:set:nums 1 2 3 4
 OBJECT ENCODING lab:enc:set:nums
--> thường intset
+-> usually intset
 ~~~
 
-**intset** lưu một tập số nguyên signed trong representation gọn; không cần một entry dict cho mỗi member khi Set nhỏ. Redis có thể dùng các độ rộng số nguyên khác nhau trong nội bộ intset và phải thay đổi representation khi thêm số nguyên cần miền giá trị rộng hơn.
+**intset** stores signed integers in a compact representation; no per-member dict entry is needed when the Set is small. Redis can use different integer widths internally inside `intset` and upgrade representation when adding an integer requiring a wider range.
 
-Không phải mọi chuỗi ký tự giống số đều được nhận làm member integer: ví dụ **"001"** không nhất thiết tương đương biểu diễn chuẩn **"1"**. Redis Set là tập những giá trị phân biệt theo ngữ nghĩa bytes/serialization; không tự chuẩn hóa ID nghiệp vụ vì muốn intset.
+Not every numeric-looking string qualifies as an integer member: e.g., **"001"** does not equal canonical **"1"**. Redis Set distinguishes members by byte/serialization semantics; never alter business IDs just to force `intset`.
 
-### 6.2. Ngưỡng intset
+### 6.2. The intset Threshold
 
 ~~~conf
 set-max-intset-entries 512
 ~~~
 
-Với Set gồm số nguyên biểu diễn phù hợp, khi số member vượt ngưỡng, Redis phải chuyển sang representation phù hợp cho Set lớn, thường là **hashtable**.
+For a Set of eligible integer values, once member count crosses the threshold, Redis must switch to a structure suited for larger Sets, typically **hashtable**.
 
-Lab đặt ngưỡng 4:
+Lab setting threshold to 4:
 
 ~~~text
 SADD lab:enc:set:many-nums 1 2 3 4
 -> intset
 
 SADD lab:enc:set:many-nums 5
--> hashtable (vượt giới hạn intset lab)
+-> hashtable (exceeds lab intset limit)
 ~~~
 
-Không nhầm giới hạn 512 **member** với số byte tối đa cho một số nguyên. Một member numeric có thể cần 64 bit, nhưng vẫn có thể được lưu trong intset nếu nằm trong phạm vi hỗ trợ và số member đủ nhỏ.
+Do not confuse the 512 **member** limit with maximum bytes per integer. A numeric member can need 64 bits yet still stay in `intset` if within supported range and member count stays small enough.
 
-### 6.3. Set có chuỗi không phải số nguyên: listpack ở Redis 7.2+
+### 6.3. Sets with Non-Integer Strings: listpack in Redis 7.2+
 
-Từ **Redis 7.2**, Set nhỏ chứa member chuỗi có thể được lưu bằng **listpack** nếu thỏa:
+Starting in **Redis 7.2**, small Sets containing string members can be stored using **listpack** when satisfying:
 
 ~~~conf
 set-max-listpack-entries 128
 set-max-listpack-value 64
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 SADD lab:enc:set:tags red green blue
 OBJECT ENCODING lab:enc:set:tags
--> listpack trên Redis 7.2+ với ngưỡng phù hợp
+-> listpack on Redis 7.2+ with matching thresholds
 ~~~
 
-Trong Redis ≤7.1, Set không hoàn toàn là số nguyên thường chuyển sang **hashtable**; **không** dùng kết quả trên Redis 7.4 để kết luận Redis 6.2 có Set listpack.
+In Redis ≤7.1, Sets that are not strictly integers typically convert to **hashtable**; **do not** use Redis 7.4 results to claim Redis 6.2 supports Set listpacks.
 
-### 6.4. Từ intset khi thêm phần tử không phải số nguyên
+### 6.4. From intset When Adding a Non-Integer Member
 
 ~~~text
 SADD lab:enc:set:mixed 1 2
 -> intset
 
 SADD lab:enc:set:mixed admin
--> listpack hoặc hashtable tùy Redis version/ngưỡng/độ dài member
+-> listpack or hashtable depending on Redis version/thresholds/member length
 ~~~
 
-Trên Redis 7.2+, nếu Set nhỏ và member nằm trong giới hạn listpack, có thể chuyển sang **listpack**. Nếu vượt giới hạn tương ứng hoặc không có Set listpack trong version, **hashtable** là lựa chọn phổ biến.
+On Redis 7.2+, if the Set is small and members fit listpack limits, it can convert to **listpack**. If crossing those limits or lacking Set listpack in that version, **hashtable** is the common choice.
 
-Trong ứng dụng Java, một lần SADD thêm một role/code chuỗi có thể khiến một Set trước đó intset chuyển encoding. Đây là lý do cần quan sát **phân phối giá trị thực** thay vì chỉ ước lượng số member.
+In Java apps, a single `SADD` adding a string role/code can convert a previously `intset` Set. That is why you should observe **actual value distributions** rather than estimating member counts alone.
 
-### 6.5. Ngưỡng cho Set listpack
+### 6.5. Thresholds for Set listpack
 
-Lab đặt:
+Lab setup:
 
 ~~~conf
 set-max-listpack-entries 4
 set-max-listpack-value 8
 ~~~
 
-Khi Set có năm chuỗi ngắn khác nhau hoặc một member vượt 8 byte, Redis có thể chuyển sang hashtable:
+When the Set reaches five distinct short strings or one member exceeds 8 bytes, Redis can convert to `hashtable`:
 
 ~~~text
 SADD lab:enc:set:tags a b c d
@@ -473,36 +473,36 @@ SADD lab:enc:set:tags e
 -> hashtable
 ~~~
 
-Với Set, **member trùng không làm tăng cardinality**, do đó việc SADD lại **a** không tạo thành phần tử thứ năm.
+For Sets, **duplicate members do not increase cardinality**, so re-adding `a` via `SADD` does not create a fifth element.
 
-### 6.6. Không tin vào ngưỡng như một ràng buộc nghiệp vụ
+### 6.6. Do Not Rely on Thresholds as Business Constraints
 
-**set-max-intset-entries** và **set-max-listpack-entries/value** không cấm thêm member mới. Redis chuyển encoding để hỗ trợ tập lớn. Khi tiến tới **maxmemory** hoặc memory allocation thất bại, lệnh có thể bị từ chối/evict theo chính sách, nhưng đó là vấn đề khác.
+**set-max-intset-entries** and **set-max-listpack-entries/value** do not forbid adding new members. Redis converts encodings to support larger sets. When approaching **maxmemory** or hitting allocation failures, commands can be rejected/evicted per policy, which is a separate concern.
 
-Một Set hàng triệu member có thể tiêu thụ nhiều RAM và tạo lệnh **SMEMBERS** trả dữ liệu rất lớn dù đã được chuyển sang hashtable. Dùng **SSCAN** cho duyệt có kiểm soát và theo dõi cardinality/thời gian xử lý.
+A Set with millions of members can consume heavy RAM and make `SMEMBERS` return huge replies even after converting to `hashtable`. Use `SSCAN` for controlled iteration and monitor cardinality/processing time.
 
-### 6.7. Đừng lấy encoding làm bằng chứng thứ tự phần tử
+### 6.7. Do Not Treat Encoding as Proof of Element Ordering
 
-Set **không bảo đảm thứ tự duyệt** trong hợp đồng API. Listpack có biểu diễn tuần tự nhưng sau conversion sang hashtable, thứ tự quan sát có thể đổi; ngay từ đầu ứng dụng không được dựa vào thứ tự SMEMBERS để làm logic ranking hoặc pagination.
+Sets **do not guarantee iteration order** in the API contract. Listpacks store elements sequentially, yet after converting to `hashtable`, observed order can shift; applications must never depend on `SMEMBERS` order for ranking or pagination.
 
-## 7. Sorted Set: listpack → skiplist và index băm
+## 7. Sorted Set: listpack → skiplist and Hash Index
 
-### 7.1. Vì sao Sorted Set cần biểu diễn khác?
+### 7.1. Why Does Sorted Set Need a Different Representation?
 
-Sorted Set lưu mỗi **member duy nhất** cùng **score**; các lệnh ZRANGE, ZRANK, ZADD, ZREM, ZSCORE và ZRANGEBYSCORE dựa vào việc giữ thứ tự.
+Sorted Set stores each **unique member** with a **score**; commands like `ZRANGE`, `ZRANK`, `ZADD`, `ZREM`, `ZSCORE`, and `ZRANGEBYSCORE` rely on maintaining order.
 
-Với tập nhỏ, Redis có thể dùng **listpack** vì chi phí metadata thấp; với tập lớn, Redis dùng representation thường được báo bởi OBJECT ENCODING là **skiplist**. Bên trong đó có tổ chức phục vụ tìm member theo hash/index và duy trì thứ tự theo score/member, không phải chỉ một danh sách nối đơn giản.
+For small sets, Redis can use **listpack** for low metadata cost; for large sets, Redis uses a representation reported by `OBJECT ENCODING` as **skiplist**. Internally it organizes hash/index structures for member lookup alongside score/member ordering, not just a simple linked list.
 
-### 7.2. Ngưỡng listpack của Sorted Set
+### 7.2. Sorted Set listpack Thresholds
 
 ~~~conf
 zset-max-listpack-entries 128
 zset-max-listpack-value 64
 ~~~
 
-Điều kiện là số member và độ dài byte member phù hợp. **Không nhầm tham số value với độ dài chuỗi biểu diễn score**; score là giá trị số phù hợp với API Sorted Set.
+Conditions apply to member count and member byte length. **Do not confuse the value parameter with the string length of the score representation**; score is a numeric value per Sorted Set API semantics.
 
-Ví dụ lab đặt ngưỡng entries=4:
+Lab example setting entries=4:
 
 ~~~text
 ZADD lab:enc:zset:rank 10 alice 20 bob 30 carol 40 dave
@@ -514,9 +514,9 @@ OBJECT ENCODING lab:enc:zset:rank
 -> skiplist
 ~~~
 
-### 7.3. Vượt giới hạn byte của member
+### 7.3. Exceeding Member Byte Limit
 
-Với **zset-max-listpack-value=8**:
+With **zset-max-listpack-value=8**:
 
 ~~~text
 ZADD lab:enc:zset:bigmember 1 alice
@@ -526,9 +526,9 @@ ZADD lab:enc:zset:bigmember 2 longusername
 -> skiplist
 ~~~
 
-Chỉ cần **một member đủ dài** để loại khả năng dùng listpack. Cẩn thận member có emoji, dấu tiếng Việt hoặc UUID: kích thước tính theo **bytes**, không phải số ký tự hiển thị.
+Just **one sufficiently long member** disqualifies `listpack`. Watch out for members containing emojis, Vietnamese diacritics, or UUIDs: size is measured in **bytes**, not displayed characters.
 
-### 7.4. ZADD cập nhật score không tăng cardinality
+### 7.4. ZADD Updating Score Does Not Increase Cardinality
 
 ~~~text
 ZADD rank 10 alice
@@ -536,26 +536,26 @@ ZADD rank 99 alice
 ZCARD rank -> 1
 ~~~
 
-Hai lần ZADD cùng member chỉ sửa score, không tạo member mới. Conversion theo ngưỡng entries cần xét **ZCARD thực**, không phải tổng số sự kiện ZADD từ ứng dụng.
+Two `ZADD` calls on the same member only update its score without creating a new member. Conversion by entries threshold depends on **actual `ZCARD`**, not total `ZADD` events from the application.
 
-### 7.5. Conversion không phải thay đổi contract sắp xếp
+### 7.5. Conversion Does Not Alter Ordering Contracts
 
-Sau khi chuyển listpack → skiplist, Redis vẫn giữ ngữ nghĩa score/member ordering của Sorted Set. Tuy nhiên:
+After converting `listpack` → `skiplist`, Redis preserves Sorted Set score/member ordering semantics. However:
 
-- Độ trễ **tại lệnh khiến conversion** có thể cao hơn những ZADD bình thường.
-- Dung lượng RAM có thể tăng do index/metadata.
-- Đọc nhiều phần tử lớn vẫn có chi phí scan/response/network.
-- Không dựa vào việc ZREM làm số phần tử giảm rồi Redis tự quay về listpack.
+- Latency **on the command triggering conversion** can exceed normal `ZADD`s.
+- RAM size can grow due to index/metadata.
+- Reading many large elements still incurs scan/response/network costs.
+- Do not rely on `ZREM` shrinking element count to make Redis auto-revert to `listpack`.
 
-Khi một leaderboard nhanh chóng vượt ngưỡng và luôn có hàng chục nghìn member, việc cố giữ listpack quá lớn thường là tối ưu sai hướng. Cần benchmark **ZADD, ZRANK, ZRANGE, ZREM**, memory và latency với workload thật.
+When a leaderboard quickly crosses thresholds and always holds tens of thousands of members, trying to keep `listpack` overly huge is usually mis-optimization. Benchmark **`ZADD`, `ZRANK`, `ZRANGE`, `ZREM`**, memory, and latency under realistic load.
 
-## 8. List: quicklist gồm các node listpack, không phải một listpack khổng lồ
+## 8. List: quicklist of listpack Nodes, Not One Giant listpack
 
-### 8.1. Quicklist giải quyết vấn đề gì?
+### 8.1. What Problem Does quicklist Solve?
 
-Redis List hỗ trợ LPUSH, RPUSH, LPOP, RPOP, LRANGE, LTRIM và các thao tác hàng đợi. Nếu lưu toàn bộ List dài hàng triệu phần tử trong **một dãy liên tiếp**, các thao tác chèn/xóa giữa dãy hoặc realloc có thể trở nên tốn kém.
+Redis List supports `LPUSH`, `RPUSH`, `LPOP`, `RPOP`, `LRANGE`, `LTRIM`, and queue operations. Storing a List millions of elements long in **one contiguous sequence** would make mid-list inserts/deletes or reallocations expensive.
 
-Redis hiện đại tổ chức List bằng **quicklist**: một chuỗi node, mỗi node chứa **một listpack** (Redis 7+; phiên bản cũ có thể là ziplist). Nhờ vậy, Redis có thể giữ nhiều phần tử gần nhau để tiết kiệm overhead mà vẫn hỗ trợ thao tác hai đầu hiệu quả.
+Modern Redis organizes List using **quicklist**: a linked list of nodes, each containing **a listpack** (Redis 7+; older versions may use ziplist). Thus Redis keeps nearby elements packed to save overhead while supporting fast operations at both ends.
 
 ~~~mermaid
 flowchart LR
@@ -568,133 +568,133 @@ flowchart LR
     N3 -.-> V3["h, i"]
 ~~~
 
-**OBJECT ENCODING list-key** thường trả **quicklist**, không phải “listpack”, ngay cả khi List chỉ có một vài phần tử. Không dùng danh sách nhỏ để kỳ vọng Redis 7.4 trả listpack ở cấp top-level List.
+**OBJECT ENCODING list-key** typically returns **quicklist**, not `"listpack"`, even when the List has only a few elements. Do not expect Redis 7.4 to report top-level `listpack` on small Lists.
 
-### 8.2. list-max-listpack-size điều khiển kích thước mỗi node
+### 8.2. list-max-listpack-size Controls Each Node's Size
 
 ~~~conf
 list-max-listpack-size -2
 ~~~
 
-Giá trị của tham số có hai nhóm:
+Parameter values fall into two groups:
 
-| Giá trị | Ý nghĩa thường gặp trong Redis 7.x |
+| Value | Common meaning in Redis 7.x |
 | --- | --- |
-| **-1** | Node listpack tối đa khoảng **4 KiB** |
-| **-2** | Node listpack tối đa khoảng **8 KiB** |
-| **-3** | Node listpack tối đa khoảng **16 KiB** |
-| **-4** | Node listpack tối đa khoảng **32 KiB** |
-| **-5** | Node listpack tối đa khoảng **64 KiB** |
-| **Giá trị dương** | Giới hạn **số phần tử trên mỗi node**, không phải số byte |
+| **-1** | Max listpack node roughly **4 KiB** |
+| **-2** | Max listpack node roughly **8 KiB** |
+| **-3** | Max listpack node roughly **16 KiB** |
+| **-4** | Max listpack node roughly **32 KiB** |
+| **-5** | Max listpack node roughly **64 KiB** |
+| **Positive value** | Limits **number of elements per node**, not bytes |
 
-Các byte size là quy ước cấu hình thực tế cho node, không phải hứa mỗi node sẽ có đúng từng ấy byte bất kể phần tử dài thế nào. **-2 thường là lựa chọn tham chiếu**, nhưng phải đo theo workload.
+Byte sizes are practical node-sizing conventions, not promises every node strictly fits that exact byte count regardless of element length. **-2 is a common reference choice**, yet must be measured on your workload.
 
-Một List chứa 1.000 phần tử không “chuyển sang hashtable” khi vượt 512 như Hash. Thay vào đó, Redis có thể sử dụng **nhiều node quicklist**.
+A List with 1,000 elements does not "convert to hashtable" above 512 like a Hash. Instead, Redis simply uses **more quicklist nodes**.
 
-### 8.3. list-compress-depth: nén các node ở giữa
+### 8.3. list-compress-depth: Compressing Middle Nodes
 
 ~~~conf
 list-compress-depth 0
 ~~~
 
-Giá trị **0** thường nghĩa là **không nén node quicklist**. Với depth dương, Redis có thể **giữ số node tương ứng ở mỗi đầu không nén**, còn những node ở giữa được phép nén theo cơ chế nội bộ.
+A value of **0** usually means **no quicklist node compression**. With positive depth, Redis can **leave that many nodes at each end uncompressed**, while middle nodes are eligible for internal compression.
 
-Ví dụ ý tưởng với depth=1:
+Conceptual example with `depth=1`:
 
 ~~~text
-[head node: không nén]
-[middle node: có thể nén]
-[middle node: có thể nén]
-[tail node: không nén]
+[head node: uncompressed]
+[middle node: compressible]
+[middle node: compressible]
+[tail node: uncompressed]
 ~~~
 
-Điều này có thể giúp tiết kiệm RAM cho List dài nhưng tăng CPU giải nén/nén khi truy cập những phần tử ở giữa. Đừng đặt list-compress-depth cao rồi cho rằng sẽ nén tất cả node; tăng depth thường **giữ nhiều node ở đầu/cuối không nén hơn**.
+This can save RAM for long Lists at the cost of CPU decompression/compression when accessing middle elements. Do not set `list-compress-depth` high thinking it compresses more nodes; raising depth actually **keeps more head/tail nodes uncompressed**.
 
-### 8.4. Đánh đổi theo kiểu truy cập List
+### 8.4. Trade-Offs by List Access Pattern
 
-| Workload | Cấu hình/hướng cân nhắc |
+| Workload | Config/consideration |
 | --- | --- |
-| Queue chủ yếu LPUSH/RPOP hoặc RPUSH/LPOP | Quicklist giữ đầu/cuối thuận tiện |
-| LRANGE lấy toàn bộ List dài | Trả nhiều dữ liệu, có thể CPU/network cao |
-| LINDEX truy cập giữa List rất thường xuyên | Độ sâu List và nén node ảnh hưởng latency |
-| List có phần tử rất lớn | Một số node không thể chứa nhiều phần tử; đo RAM/fragmentation |
-| List lưu job có TTL riêng từng job | TTL ở key cấp List không tự là TTL cho từng element |
-| Queue đáng tin cậy cần ACK/reclaim | Cân nhắc Stream consumer group hoặc thiết kế queue có trạng thái |
+| Queues mainly using `LPUSH`/`RPOP` or `RPUSH`/`LPOP` | Quicklist keeps ends efficient |
+| `LRANGE` fetching entire long Lists | Returns lots of data, high CPU/network |
+| `LINDEX` hitting mid-List very frequently | List depth and node compression impact latency |
+| Lists with huge elements | Nodes cannot pack many elements; measure RAM/fragmentation |
+| Lists holding jobs needing per-job TTL | Key-level List TTL does not give per-element TTL |
+| Reliable queues needing ACK/reclaim | Consider Stream consumer groups or stateful queue designs |
 
-Đừng tối ưu **list-max-listpack-size** mà bỏ qua **độ dài List, payload trung bình, cách trim, tần suất pop và độ trễ p99**.
+Do not tune **list-max-listpack-size** while ignoring **List length, average payload, trimming, pop frequency, and p99 latency**.
 
-## 9. Streams: radix tree và những listpack node bên trong
+## 9. Streams: Radix Tree and Internal Listpack Nodes
 
-### 9.1. Stream không phải một List thông thường
+### 9.1. A Stream Is Not a Plain List
 
-Redis Streams lưu các entry theo ID có thứ tự, hỗ trợ XADD, XRANGE, XREAD, XREADGROUP, XACK, XTRIM và consumer groups. Redis dùng cấu trúc **radix tree** với những node chứa **listpack** để tổ chức nhiều entry theo ID và hỗ trợ quản lý dữ liệu.
+Redis Streams store entries by ordered IDs, supporting `XADD`, `XRANGE`, `XREAD`, `XREADGROUP`, `XACK`, `XTRIM`, and consumer groups. Redis uses a **radix tree** with **listpack**-holding nodes to organize entries by ID and manage data.
 
 ~~~text
 Stream key: events:payments
   radix tree / index
-     |- node listpack A: nhiều entry ID liên tiếp
-     |- node listpack B: nhiều entry ID liên tiếp
-     |- node listpack C: nhiều entry ID liên tiếp
-  consumer groups / PEL / metadata liên quan
+     |- listpack node A: contiguous entry IDs
+     |- listpack node B: contiguous entry IDs
+     |- listpack node C: contiguous entry IDs
+  consumer groups / PEL / related metadata
 ~~~
 
-OBJECT ENCODING của Stream thường trả **stream**. Việc dữ liệu node được lưu bằng listpack **không có nghĩa** OBJECT ENCODING trả listpack hay dùng cấu hình hash-max-listpack-entries.
+`OBJECT ENCODING` for a Stream usually returns **stream**. Having node data stored in listpacks **does not mean** `OBJECT ENCODING` returns `listpack` or uses `hash-max-listpack-entries`.
 
-### 9.2. Các ngưỡng Stream
+### 9.2. Stream Thresholds
 
 ~~~conf
 stream-node-max-bytes 4096
 stream-node-max-entries 100
 ~~~
 
-Đây là các giá trị tham chiếu thường gặp trong Redis config; cần kiểm tra phiên bản/cấu hình thực. Chúng điều khiển khi nào Redis cần tạo node mới thay vì nhét thêm nhiều entry vào cùng node:
+These are common reference values in Redis configs; verify your actual version/config. They govern when Redis allocates a new node rather than packing more entries into the same node:
 
-- **stream-node-max-bytes**: kích thước mục tiêu/giới hạn node theo byte.
-- **stream-node-max-entries**: số entry tối đa mục tiêu trong một node.
+- **stream-node-max-bytes**: target/limit node size in bytes.
+- **stream-node-max-entries**: target maximum entries per node.
 
-**Không phải giới hạn tổng số entry của Stream.** Một Stream có thể có hàng triệu entry, được chia thành nhiều node; không có “Redis chỉ lưu tối đa 100 message trong Stream”.
+**Not a cap on total entries in the Stream.** A Stream can hold millions of entries across many nodes; there is no "Redis stores at most 100 messages in a Stream".
 
-Một entry rất lớn vẫn có thể làm node có kích thước khác thông thường; không nên suy đơn giản rằng 4096 bytes chắc chắn là kích thước thực của mọi node.
+A very large entry can still produce an unusually sized node; do not assume 4096 bytes is strictly the physical size of every node.
 
-### 9.3. XTRIM và XADD MAXLEN ảnh hưởng memory lifecycle
+### 9.3. XTRIM and XADD MAXLEN Affect Memory Lifecycle
 
 ~~~text
 XADD lab:enc:stream MAXLEN ~ 1000 * type click user u42
 ~~~
 
-**MAXLEN ~** cho phép cắt xấp xỉ, có thể giữ nhiều hơn số đích tại một thời điểm để tối ưu việc bỏ các node hoàn chỉnh; các thao tác trim cũng có thể bị giới hạn bởi chính sách lệnh/phiên bản.
+**MAXLEN ~** permits approximate trimming, potentially keeping slightly more than the target to efficiently drop whole nodes; trim operations can also be governed by command/version behavior.
 
-Đừng suy rằng sau lệnh trên **XLEN luôn đúng 1000**. Nếu cần giới hạn chính xác, phải xem semantics của trimming chính xác và đánh đổi chi phí CPU. Một Stream tăng mãi sẽ dùng thêm RAM dù các entry bên trong được nén gọn.
+Do not assume `XLEN` is always strictly 1000 right after this command. If an exact cap is needed, examine exact trimming semantics and CPU trade-offs. An unboundedly growing Stream keeps consuming RAM even if entries inside are packed compactly.
 
-### 9.4. Consumer group có overhead riêng
+### 9.4. Consumer Groups Carry Their Own Overhead
 
-Khi XREADGROUP nhận entry, Redis có thể tạo metadata trong **Pending Entries List (PEL)** cho đến khi ACK. Do đó:
+When `XREADGROUP` delivers entries, Redis tracks metadata in the **Pending Entries List (PEL)** until `XACK`. Thus:
 
 ~~~text
 XLEN stream = 1000
 XPENDING stream group = 200
 ~~~
 
-Hai con số diễn tả **số entry đang lưu** và **số entry pending**, không thể cộng/trừ đơn giản để biết RAM thực của Stream. PEL và group/consumer metadata cần bộ nhớ riêng, thường không thể suy từ kích thước payload message.
+These two numbers express **retained entries** and **pending entries**; you cannot simply add/subtract them to find actual Stream RAM. PEL and group/consumer metadata require dedicated memory, often unrelated to message payload size.
 
-Nếu ứng dụng trim/xóa entry trong khi vẫn còn pending, điều đó có thể ảnh hưởng khả năng xử lý lại dữ liệu. Cần thiết kế retention và recovery phù hợp, không trim chỉ vì muốn ép MEMORY USAGE thấp.
+If the application trims/deletes entries that are still pending, reprocessing capability can suffer. Design retention and recovery properly—do not trim merely to force `MEMORY USAGE` lower.
 
-### 9.5. Khi nào điều chỉnh stream-node-max-*?
+### 9.5. When Should stream-node-max-* Be Adjusted?
 
-Chỉ cân nhắc khi:
+Consider only when:
 
-- Đã đo số entry/node, payload size, tốc độ XADD, XREADGROUP và trimming.
-- Có dữ liệu cho thấy overhead node/CPU đang là nút thắt.
-- Có benchmark trước/sau trên dataset gần production.
-- Có rollback và chính sách quan sát load/replication/latency.
+- You have measured entries/node, payload size, `XADD`/`XREADGROUP` rates, and trimming.
+- Data shows node overhead/CPU is the bottleneck.
+- You have before/after benchmarks on a production-like dataset.
+- You have rollback and monitoring for load/replication/latency.
 
-Không đặt node thành vài MB để “tiết kiệm overhead” mà bỏ qua việc thao tác trim, replication, fork/CoW và latency có thể trở nên khó dự đoán.
+Never set nodes to multiple MBs to "save overhead" while ignoring that trimming, replication, fork/CoW, and latency can become unpredictable.
 
-## 10. Các kiểu dữ liệu đặc biệt và biểu diễn không thuộc bảng ngưỡng Hash/ZSet
+## 10. Special Data Types Outside the Hash/ZSet Threshold Table
 
-### 10.1. HyperLogLog: sparse và dense
+### 10.1. HyperLogLog: Sparse and Dense
 
-HyperLogLog dùng để ước lượng cardinality với sai số thống kê. Redis có representation sparse tiết kiệm RAM khi còn phù hợp và dense representation khi độ phức tạp tăng. Tham số **hll-sparse-max-bytes** có thể liên quan ngưỡng sparse theo version.
+HyperLogLog estimates cardinality within statistical error bounds. Redis uses a RAM-saving sparse representation when small enough and converts to dense representation as complexity grows. The **hll-sparse-max-bytes** parameter relates to the sparse threshold depending on version.
 
 ~~~bash
 redis-cli -p 6379 PFADD lab:enc:hll user42 user43 user44
@@ -702,9 +702,9 @@ redis-cli -p 6379 PFCOUNT lab:enc:hll
 redis-cli -p 6379 MEMORY USAGE lab:enc:hll
 ~~~
 
-Đừng dùng HLL thay Set nếu nghiệp vụ cần truy xuất từng member chính xác: PFCOUNT trả ước lượng và HLL không phải bộ sưu tập có thể liệt kê chính xác tất cả member.
+Do not substitute HLL for a Set if business logic needs exact member retrieval: `PFCOUNT` returns an estimate and HLL is not an enumerable collection of exact members.
 
-### 10.2. Bitmap/Bitfield và String
+### 10.2. Bitmap/Bitfield and String
 
 ~~~bash
 redis-cli -p 6379 SETBIT lab:enc:bitmap 1024 1
@@ -712,23 +712,23 @@ redis-cli -p 6379 BITCOUNT lab:enc:bitmap
 redis-cli -p 6379 TYPE lab:enc:bitmap
 ~~~
 
-TYPE vẫn là **string**. Giá trị String có thể được kéo dài để lưu bit ở offset được chỉ định; đặt một bit ở offset cực cao trên production có thể gây cấp phát bộ nhớ lớn.
+`TYPE` remains **string**. The String value expands to store bits at the specified offset; setting a bit at an extremely high offset in production can trigger a huge memory allocation.
 
-### 10.3. Geospatial và Sorted Set
+### 10.3. Geospatial and Sorted Set
 
-Redis GEO commands thường sử dụng representation **Sorted Set** để mã hóa vị trí. Khi quan sát OBJECT ENCODING, có thể thấy các tên encoding tương ứng với ZSet, không phải một lớp encoding “geo” độc lập trên mọi phiên bản.
+Redis GEO commands typically use a **Sorted Set** representation to encode coordinates. Inspecting `OBJECT ENCODING` shows ZSet encodings, not an independent `"geo"` encoding layer across versions.
 
-### 10.4. Modules/Redis 8.x và data types mới
+### 10.4. Modules/Redis 8.x and Newer Data Types
 
-Redis JSON, Search, Vector Sets, TimeSeries hoặc modules chuyên biệt có thể dùng representation khác và chỉ số MEMORY USAGE khác. Không dùng bảng ngưỡng Hash/Set/ZSet để suy memory của một JSON index hoặc vector index. Với Redis 8.10+, compact hashes còn tạo thêm metadata chia sẻ theo template; **MEMORY USAGE một key có thể bao gồm phần phân bổ chi phí template theo thuật toán version đó**.
+Redis JSON, Search, Vector Sets, TimeSeries, or specialized modules use different representations and different `MEMORY USAGE` reporting. Never apply Hash/Set/ZSet threshold tables to estimate memory of a JSON index or vector index. In Redis 8.10+, compact hashes also add shared template metadata; **`MEMORY USAGE` of a key can include its allocated share of template cost per that version's accounting**.
 
-**Kết luận phần này:** cấu trúc con dùng listpack **không đồng nghĩa Redis TYPE là List**; mỗi kiểu logic có encoding, ngưỡng và overhead riêng.
+**Section takeaway:** an internal node using listpack **does not mean Redis `TYPE` is List**; each logical type has its own encodings, thresholds, and overheads.
 
-## 11. Ngưỡng chuyển đổi: vì sao thường “mở rộng một chiều”?
+## 11. Conversion Thresholds: Why Is Expansion Usually "One-Way"?
 
-### 11.1. Một thao tác có thể gây chuyển đổi toàn object
+### 11.1. A Single Operation Can Convert the Entire Object
 
-Xét Hash với ngưỡng entries=4:
+Consider a Hash with `entries=4`:
 
 ~~~text
 HSET key f1 v1 f2 v2 f3 v3 f4 v4
@@ -738,64 +738,64 @@ HSET key f5 v5
 OBJECT ENCODING key -> hashtable
 ~~~
 
-Redis cần xây representation mới, chuyển các phần tử có sẵn và cập nhật object. Lệnh HSET thứ năm có thể tốn thêm CPU/memory **ngay lúc vượt ngưỡng**. Đây là một **latency cliff** có thể thấy khi ứng dụng liên tục tạo object gần ranh giới.
+Redis must build the new representation, migrate existing elements, and update the object. That fifth `HSET` can cost extra CPU/memory **at the instant the threshold is crossed**. This is a **latency cliff** observable when apps repeatedly grow objects near the boundary.
 
-### 11.2. Conversion không tự rollback khi xóa phần tử
+### 11.2. Conversion Does Not Auto-Rollback When Deleting Elements
 
 ~~~text
 HDEL key f5
 HLEN key -> 4
-OBJECT ENCODING key -> thường vẫn hashtable
+OBJECT ENCODING key -> usually stays hashtable
 ~~~
 
-Redis không nhất thiết chuyển ngược sang listpack khi kích thước xuống dưới ngưỡng. Điều này tránh nhiều lần xây lại cấu trúc khi object dao động quanh ranh giới, nhưng nghĩa là **vì sao cùng HLEN mà hai key tiêu thụ RAM khác nhau** còn phụ thuộc lịch sử thao tác.
+Redis does not necessarily convert back to `listpack` when size drops below the threshold. This avoids thrashing structures when objects oscillate around boundaries, yet means **why two keys with the same `HLEN` consume different RAM** also depends on mutation history.
 
-Không dựa vào một rule “HLEN ≤ 512 thì encoding chắc chắn listpack” cho **mọi Hash đang tồn tại**; chỉ nên đọc như điều kiện áp dụng khi Redis lựa chọn/duy trì encoding gọn.
+Never assume a rule like "`HLEN ≤ 512` guarantees `listpack` encoding" for **all existing Hashes**; treat it solely as the condition for initially selecting/maintaining compact encoding.
 
-### 11.3. Thay CONFIG SET không lập tức tái mã hóa toàn database
+### 11.3. Changing CONFIG SET Does Not Immediately Re-Encode the Whole Database
 
-Ví dụ:
+Example:
 
 ~~~text
 CONFIG SET hash-max-listpack-entries 1000
 ~~~
 
-Trên server hỗ trợ runtime config, thay đổi có thể ảnh hưởng quyết định của Redis đối với **những thao tác sau**, nhưng không có nghĩa mọi Hash lớn đang hashtable đều lập tức được thu nhỏ về listpack. Tránh chạy CONFIG SET trực tiếp trên production để “ép tiết kiệm RAM” khi chưa đo.
+On servers supporting runtime config, changes affect Redis decisions for **subsequent operations**, not instantly shrinking every large `hashtable` Hash down to `listpack`. Avoid running `CONFIG SET` directly on production to "force RAM savings" without measuring.
 
-Nếu muốn so sánh encoding ở hai cấu hình, dùng **instance test độc lập** hoặc tạo key mới sau khi đổi, cùng lượng dữ liệu và cùng trình tự ghi.
+To compare encodings under two configs, use **an isolated test instance** or create fresh keys after changing configs with identical data and write order.
 
-### 11.4. Không phải mọi encoding có một cặp ngưỡng
+### 11.4. Not Every Encoding Has One Pair of Thresholds
 
-| Kiểu | Điều kiện/chính sách điển hình | Chú ý |
+| Type | Typical conditions/policies | Notes |
 | --- | --- | --- |
-| String | int/embstr/raw, ranh giới embstr theo bytes | Không có “string-max-listpack-entries” |
-| Hash | entries và độ dài field/value | Một field/value lớn có thể ép chuyển |
-| Set | số integer members; chuỗi theo entries/value ở 7.2+ | Cardinality khác số lần SADD |
-| ZSet | số member và byte member | Score update không tăng cardinality |
-| List | kích thước **mỗi quicklist node** và compression depth | Không chuyển toàn List thành hashtable vì dài |
-| Stream | ngưỡng chia **node radix/listpack** | Không giới hạn tổng XLEN |
-| Compact Hash 8.10 | template field-set và các tham số opt-in | Có điều kiện chuyển và memory accounting riêng |
+| String | `int`/`embstr`/`raw`, byte boundary for `embstr` | No `"string-max-listpack-entries"` |
+| Hash | `entries` and field/value byte lengths | One large field/value can force conversion |
+| Set | Integer member count; string entries/value in 7.2+ | Cardinality differs from `SADD` call count |
+| ZSet | Member count and member bytes | Score updates do not increase cardinality |
+| List | Size **per quicklist node** and compression depth | Long Lists do not convert to `hashtable` |
+| Stream | Splitting thresholds for **radix/listpack nodes** | Does not limit total `XLEN` |
+| Compact Hash 8.10 | Field-set template and opt-in parameters | Dedicated conversion rules and memory accounting |
 
-### 11.5. Lưu ý về binary, Unicode và phiên bản
+### 11.5. Notes on Binary, Unicode, and Versions
 
-Ngưỡng “64” trong **hash-max-listpack-value** hoặc **zset-max-listpack-value** nghĩa là **64 byte** của member/field/value, không phải 64 ký tự Unicode. Nếu Java dùng UTF-8, một ký tự tiếng Việt có dấu có thể dài hơn một byte; emoji còn nhiều byte hơn.
+The `"64"` in **hash-max-listpack-value** or **zset-max-listpack-value** means **64 bytes** of a member/field/value, not 64 Unicode characters. If Java uses UTF-8, accented Vietnamese characters can take more than one byte; emojis take even more.
 
-Serializer khác nhau có thể tạo dữ liệu binary dài hơn payload logic, khiến object vượt ngưỡng sớm. Để giải thích một conversion bất ngờ, kiểm tra **byte thực do client gửi**, không chỉ chuỗi Java được log.
+Different serializers can emit binary payloads longer than the logical string, crossing thresholds earlier. To explain unexpected conversions, inspect **actual wire bytes sent by the client**, not just logged Java strings.
 
-## 12. Quan sát thực tế: TYPE, OBJECT ENCODING và MEMORY USAGE
+## 12. Practical Observation: TYPE, OBJECT ENCODING, and MEMORY USAGE
 
-### 12.1. Ba câu hỏi cần ba nhóm lệnh khác nhau
+### 12.1. Three Questions Require Three Command Groups
 
-| Câu hỏi | Lệnh | Ví dụ kết quả |
+| Question | Command | Example result |
 | --- | --- | --- |
-| Key có kiểu logic nào? | **TYPE key** | hash, list, string |
-| Redis đang mã hóa value ra sao? | **OBJECT ENCODING key** | listpack, hashtable, quicklist |
-| Key và value chiếm bao nhiêu byte theo ước lượng Redis? | **MEMORY USAGE key** | một số nguyên byte |
-| Có bao nhiêu member/field? | **HLEN, SCARD, ZCARD, LLEN, XLEN** | số phần tử |
-| TTL còn bao nhiêu? | **TTL/PTTL key** | thời gian hoặc sentinel |
-| Toàn Redis tiêu thụ bộ nhớ thế nào? | **INFO memory**, **MEMORY STATS** | allocator/RSS/overhead |
+| What logical type is the key? | **TYPE key** | hash, list, string |
+| How is Redis encoding the value? | **OBJECT ENCODING key** | listpack, hashtable, quicklist |
+| How many bytes do key & value cost per Redis estimate? | **MEMORY USAGE key** | an integer byte count |
+| How many members/fields exist? | **HLEN, SCARD, ZCARD, LLEN, XLEN** | element count |
+| How much TTL remains? | **TTL/PTTL key** | time or sentinel |
+| How is whole Redis using memory? | **INFO memory**, **MEMORY STATS** | allocator/RSS/overhead |
 
-Ví dụ:
+Example:
 
 ~~~bash
 redis-cli -p 6379 TYPE lab:enc:user:42
@@ -805,34 +805,34 @@ redis-cli -p 6379 HLEN lab:enc:user:42
 redis-cli -p 6379 TTL lab:enc:user:42
 ~~~
 
-**OBJECT ENCODING** trả null/nil nếu key không tồn tại. Không coi null là encoding đặc biệt hoặc kết luận Redis đã chuyển từ hashtable sang null vì tự tối ưu; có thể key đã hết TTL, bị DEL hoặc bị evict.
+**OBJECT ENCODING** returns null/nil if the key does not exist. Do not treat null as a special encoding or conclude Redis optimized `hashtable` to null; the key may have expired, been `DEL`'d, or been evicted.
 
-### 12.2. MEMORY USAGE có cả overhead, không chỉ payload
+### 12.2. MEMORY USAGE Includes Overhead, Not Just Payload
 
-MEMORY USAGE tính lượng bộ nhớ cho key/value cùng chi phí dữ liệu quản trị liên quan theo cách Redis version hiện hành đo được. Hai String có payload cùng độ dài nhưng encoding/allocator khác nhau có thể có MEMORY USAGE khác.
+`MEMORY USAGE` estimates memory for key/value plus associated administrative costs as measured by your Redis version. Two Strings with identical payload lengths yet different encodings/allocators can report different `MEMORY USAGE`.
 
-Không nhân máy móc kết quả của một key lab với một triệu rồi cho rằng đó chính xác là RAM production:
+Do not mechanically multiply one lab key's result by one million and claim it is exact production RAM:
 
-- Chi phí hashtable khi tăng kích thước có thể không tuyến tính ở mọi thời điểm.
-- Allocator phân lớp kích thước và fragmentation.
-- TTL, Redis key name, encoding, module, tracking, replica buffers làm thay đổi tổng.
-- Redis version/kiến trúc và cách cấp phát khác nhau.
+- Hashtable costs as size grows may not be strictly linear at every point.
+- Allocators bucket size classes and exhibit fragmentation.
+- TTLs, Redis key names, encodings, modules, tracking, and replica buffers alter totals.
+- Redis versions/architectures and allocation strategies differ.
 
-Nên lấy **phân phối MEMORY USAGE từ mẫu đại diện**, đo toàn node và dự phòng headroom.
+Gather a **MEMORY USAGE distribution from representative samples**, measure whole-node stats, and reserve headroom.
 
-### 12.3. MEMORY USAGE SAMPLES cho container type
+### 12.3. MEMORY USAGE SAMPLES for Container Types
 
 ~~~bash
-# Mẫu 5 nested elements (mặc định).
+# Sample 5 nested elements (default).
 redis-cli -p 6379 MEMORY USAGE lab:enc:user:42
 
-# Với loại dữ liệu hỗ trợ sampling, SAMPLES 0 duyệt toàn bộ nested values.
+# For sampling-supported types, SAMPLES 0 traverses all nested values.
 redis-cli -p 6379 MEMORY USAGE lab:enc:user:42 SAMPLES 0
 ~~~
 
-Với aggregate type, Redis có thể lấy mẫu một số phần tử bên trong rồi ước lượng tổng. **SAMPLES 0** yêu cầu lấy toàn bộ nested values để có kết quả chính xác hơn theo cơ chế đo của Redis, nhưng có thể tốn CPU trên key rất lớn. **Không quét hàng loạt tất cả key với SAMPLES 0 trên production giờ cao điểm**.
+For aggregate types, Redis can sample internal elements and extrapolate totals. **SAMPLES 0** inspects all nested values for a more accurate Redis estimate, yet can consume heavy CPU on huge keys. **Do not scan all keys with `SAMPLES 0` during production peak hours**.
 
-### 12.4. INFO memory và sự khác biệt giữa used_memory, RSS
+### 12.4. INFO memory and the Difference Between used_memory and RSS
 
 ~~~bash
 redis-cli -p 6379 INFO memory
@@ -840,171 +840,171 @@ redis-cli -p 6379 MEMORY STATS
 redis-cli -p 6379 MEMORY DOCTOR
 ~~~
 
-Những chỉ số thường gặp:
+Commonly seen metrics:
 
-| Tên chỉ số | Ý nghĩa |
+| Metric name | Meaning |
 | --- | --- |
-| **used_memory** | Bộ nhớ Redis đã cấp phát qua allocator |
-| **used_memory_rss** | Resident memory được OS ghi nhận cho process |
-| **used_memory_peak** | Mốc cấp phát cao nhất từng ghi nhận |
-| **used_memory_overhead** | Chi phí metadata/overhead theo Redis |
-| **used_memory_dataset** | Phần dữ liệu dataset theo cách Redis phân loại |
-| **mem_fragmentation_ratio** | Tỷ lệ phản ánh chênh lệch giữa RSS và memory; cần diễn giải thận trọng |
-| **allocator_frag_ratio/bytes** | Tín hiệu fragmentation bên allocator |
-| **allocator_rss_ratio/bytes** | Chênh lệch liên quan allocator active/resident |
+| **used_memory** | Memory allocated by Redis via allocator |
+| **used_memory_rss** | Resident memory recorded by OS for the process |
+| **used_memory_peak** | Highest allocation recorded |
+| **used_memory_overhead** | Metadata/overhead costs per Redis |
+| **used_memory_dataset** | Dataset portion as classified by Redis |
+| **mem_fragmentation_ratio** | Ratio reflecting RSS vs. memory gap; interpret carefully |
+| **allocator_frag_ratio/bytes** | Fragmentation signals inside allocator |
+| **allocator_rss_ratio/bytes** | Gap related to allocator active/resident |
 
-Ví dụ một server từng có 8 GiB dữ liệu rồi DEL bớt còn 3 GiB, **used_memory** có thể giảm nhưng **used_memory_rss** vẫn cao do allocator giữ pages để tái sử dụng. Vì vậy:
+For instance, if a server once held 8 GiB of data and deleted down to 3 GiB, **used_memory** can drop while **used_memory_rss** stays high because the allocator holds pages for reuse. Therefore:
 
 ~~~text
-RSS cao sau DEL
-    != chắc chắn Redis còn 8 GiB key sống
-    != chắc chắn memory leak
-    != chứng minh encoding đang hashtable
+High RSS after DEL
+    != Redis definitely still holds 8 GiB of live keys
+    != definitely a memory leak
+    != proof that encoding is hashtable
 ~~~
 
-Cần xem peak memory, allocator stats, memory churn, fork child, page cache và cách OS cấp phát. Không restart Redis chỉ để “lấy lại RAM” khi chưa cân nhắc persistence, failover, cache warm-up và availability.
+Inspect peak memory, allocator stats, memory churn, fork children, page cache, and OS allocation. Do not restart Redis just to "reclaim RAM" without weighing persistence, failover, cache warm-up, and availability.
 
-### 12.5. Dùng redis-cli --bigkeys và --memkeys đúng cách
+### 12.5. Using redis-cli --bigkeys and --memkeys Properly
 
-Một số phiên bản redis-cli hỗ trợ các chế độ:
+Some `redis-cli` versions support modes:
 
 ~~~bash
 redis-cli -p 6379 --bigkeys
 redis-cli -p 6379 --memkeys
 ~~~
 
-Chúng có thể dùng **SCAN** để tìm những key lớn/theo bộ nhớ, nhưng vẫn tạo **nhiều request** và tốn tài nguyên trên dataset lớn. Cú pháp/khả năng hỗ trợ tùy phiên bản CLI. Không dùng **KEYS \*** trên production chỉ để lấy mẫu encoding vì có thể gây tải trên main thread.
+They can use **SCAN** to hunt for large/memory-heavy keys, yet still issue **many requests** and consume resources on large datasets. Syntax/support depends on CLI version. Never use **KEYS \*** in production just to sample encodings, as it loads the main thread.
 
-Phương án quan sát an toàn hơn:
+Safer observation plan:
 
-1. Lấy mẫu một số key theo schema đã biết, tránh lộ dữ liệu nhạy cảm.
-2. Ghi nhận **TYPE, HLEN/SCARD/ZCARD/LLEN/XLEN, MEMORY USAGE, OBJECT ENCODING**.
-3. Phân nhóm theo version/TTL/bytes, so sánh p50/p95/p99 kích thước.
-4. Chỉ mở rộng sampling khi đã đánh giá ảnh hưởng CPU và network.
-5. Không chạy CONFIG SET/FLUSHALL/DEBUG OBJECT trên production để debug encoding.
+1. Sample a few keys from known schemas, avoiding exposing sensitive data.
+2. Record **TYPE, HLEN/SCARD/ZCARD/LLEN/XLEN, MEMORY USAGE, OBJECT ENCODING**.
+3. Group by version/TTL/bytes and compare p50/p95/p99 sizes.
+4. Expand sampling only after assessing CPU and network impact.
+5. Never run `CONFIG SET`/`FLUSHALL`/`DEBUG OBJECT` in production to debug encodings.
 
-### 12.6. Các chỉ số cần theo thời gian, không phải một lần đo
+### 12.6. Metrics Must Be Tracked Over Time, Not Once
 
-Giá trị OBJECT ENCODING của một key có thể khác giữa hai lần quan sát nếu:
+`OBJECT ENCODING` of a key can change between two observations if:
 
-- Một writer thêm field/member làm vượt ngưỡng.
-- Key cũ đã expire/evict rồi được tạo lại từ đầu.
-- RESTORE/RDB import tạo object phù hợp với version/setting đang chạy.
-- Application thay đổi serialization hoặc lưu dữ liệu dài hơn.
+- A writer adds a field/member crossing a threshold.
+- The old key expired/evicted and was recreated fresh.
+- `RESTORE`/RDB import created an object under active version/settings.
+- The application changed serialization or stored longer payloads.
 
-Một snapshot MEMORY USAGE duy nhất không chứng minh memory ổn định. Kết hợp số key tạo/xóa theo thời gian, dung lượng trung bình, DB keyspace, cache hit ratio, eviction, fragmentation và latency.
+A single `MEMORY USAGE` snapshot does not prove memory stability. Combine key creation/deletion rates over time, average sizes, DB keyspace, cache hit ratio, evictions, fragmentation, and latency.
 
-## 13. Encoding khác maxmemory, eviction và expiration
+## 13. Encoding Differs from maxmemory, Eviction, and Expiration
 
-### 13.1. Ba câu hỏi khác nhau
+### 13.1. Three Different Questions
 
-**Encoding:** Redis biểu diễn **một value đang tồn tại** như thế nào?
+**Encoding:** How does Redis represent **an existing value**?
 
-**Eviction:** Redis được phép **loại bỏ những key nào** khi chịu áp lực maxmemory?
+**Eviction:** Which keys is Redis allowed to **remove** under `maxmemory` pressure?
 
-**Expiration:** Key có **TTL** thì Redis xử lý khi hết thời hạn ra sao?
+**Expiration:** When a key has a **TTL**, how does Redis handle its deadline?
 
 ~~~mermaid
 flowchart TD
-    A["Redis có key/value trong RAM"] --> B["Encoding: listpack, hashtable, raw ..."]
-    A --> C["TTL: key hết hạn hay còn hiệu lực?"]
-    A --> D["maxmemory-policy: có evict key khi thiếu memory không?"]
-    B --> E["Thay đổi footprint và CPU"]
-    C --> F["Key có thể biến mất do expiration"]
-    D --> G["Key có thể bị eviction hoặc lệnh ghi bị từ chối"]
+    A["Redis holds key/value in RAM"] --> B["Encoding: listpack, hashtable, raw ..."]
+    A --> C["TTL: is key expired or still valid?"]
+    A --> D["maxmemory-policy: evict keys when short on memory?"]
+    B --> E["Changes footprint and CPU"]
+    C --> F["Key can disappear via expiration"]
+    D --> G["Key can be evicted or write rejected"]
 ~~~
 
-Việc Hash chuyển listpack → hashtable **không phải một sự kiện eviction**; nó vẫn là cùng key nếu thao tác thành công. Việc key bị evict/expire **không phải chuyển encoding** — key có thể không còn nữa.
+A Hash converting `listpack` → `hashtable` **is not an eviction event**; it remains the same key if the operation succeeds. A key being evicted/expired **is not an encoding conversion** — the key ceases to exist.
 
-### 13.2. maxmemory là giới hạn ở cấp Redis instance/node
+### 13.2. maxmemory Is an Instance/Node-Level Limit
 
 ~~~conf
 maxmemory 512mb
 maxmemory-policy allkeys-lru
 ~~~
 
-Đây chỉ là **cấu hình minh họa cho cache lab**, không phải khuyến nghị mặc định. Khi vượt ngân sách theo cơ chế maxmemory, Redis có thể evict hoặc từ chối các lệnh tăng bộ nhớ tùy policy.
+This is strictly an **illustrative config for a cache lab**, not a default recommendation. When exceeding the `maxmemory` budget, Redis can evict or reject memory-increasing commands per policy.
 
-**maxmemory không phải giới hạn tuyệt đối cho toàn RSS của máy**. Còn client/replication buffers, allocator fragmentation, fork/CoW, modules và overhead hệ điều hành. Một node maxmemory=512 MB trong container RAM limit 512 MB vẫn có thể gặp OOM nếu không có headroom.
+**`maxmemory` is not an absolute cap on whole-machine RSS**. There are also client/replication buffers, allocator fragmentation, fork/CoW, modules, and OS overhead. A node with `maxmemory=512 MB` in a 512 MB RAM-limited container can still hit OOM without headroom.
 
-### 13.3. Một số maxmemory-policy thường dùng
+### 13.3. Several Common maxmemory-policy Options
 
-| Policy | Hành vi khái quát | Điểm cần nhớ |
+| Policy | General behavior | Points to remember |
 | --- | --- | --- |
-| **noeviction** | Không evict key để giải phóng memory; ghi có thể bị từ chối khi hết ngân sách | Phù hợp khi tự quản trị capacity, nhưng có thể gây lỗi ghi |
-| **allkeys-lru** | Chọn key ít được dùng gần đây (ước lượng LRU) từ toàn keyspace | Thường phù hợp cache |
-| **allkeys-lfu** | Chọn theo tần suất truy cập (ước lượng LFU) | Cần xét workload và tham số LFU |
-| **allkeys-random** | Chọn ngẫu nhiên trong toàn keyspace | Không tối ưu locality |
-| **volatile-lru** | Chỉ xét key có expiration | Có thể không có ứng viên nếu không đặt TTL |
-| **volatile-ttl** | Ưu tiên theo TTL gần hết trong nhóm có TTL | Không thay thế chiến lược TTL nghiệp vụ |
+| **noeviction** | Does not evict keys to free memory; writes may be rejected when out of budget | Fits self-managed capacity, yet can cause write errors |
+| **allkeys-lru** | Picks least recently used keys (approximate LRU) across entire keyspace | Commonly suits caches |
+| **allkeys-lfu** | Picks by access frequency (approximate LFU) | Requires evaluating workload and LFU params |
+| **allkeys-random** | Picks randomly across entire keyspace | Does not optimize locality |
+| **volatile-lru** | Evaluates only keys with expiration | May lack candidates if TTLs aren't set |
+| **volatile-ttl** | Prioritizes soonest-expiring TTL among keys with TTL | Does not replace business TTL strategy |
 
-Redis cũng có các biến thể khác, và các version mới có thể bổ sung eviction policies. Hãy kiểm tra **CONFIG GET maxmemory-policy** trên Redis version/managed provider; không coi bảng này là danh sách đầy đủ bất biến.
+Redis also has other variants, and newer versions may add eviction policies. Check **CONFIG GET maxmemory-policy** on your Redis version/managed provider; do not treat this table as an immutable exhaustive list.
 
-### 13.4. Encoding gọn giúp trì hoãn áp lực memory, không làm mất nhu cầu eviction
+### 13.4. Compact Encoding Delays Memory Pressure, Without Eliminating Eviction Needs
 
-Nếu một triệu Hash nhỏ chuyển sang listpack tiết kiệm RAM đáng kể, tỷ lệ **used_memory/maxmemory** giảm, Redis có thể cần evict ít key hơn. Tuy nhiên:
+If one million small Hashes switch to `listpack` saving significant RAM, `used_memory`/`maxmemory` drops and Redis may need to evict fewer keys. However:
 
-- Khi Hash lớn dần và chuyển hashtable, footprint có thể tăng nhanh.
-- Cache hit ratio, TTL và loại key được evict mới quyết định hiệu quả cache.
-- Nếu một key hot rất lớn, encoding tối ưu không làm Redis tách nó giữa nhiều Cluster primary.
-- Giảm RAM có thể đổi lấy CPU cao, làm latency xấu dù eviction giảm.
+- As Hashes grow and convert to `hashtable`, footprint can climb fast.
+- Cache hit ratio, TTLs, and which keys are evicted determine cache effectiveness.
+- If one hot key is huge, compact encoding will not make Redis split it across Cluster primaries.
+- Saving RAM can trade off for higher CPU, hurting latency even if evictions fall.
 
-Đánh giá cả **mem_saved, throughput, p95/p99, CPU, eviction rate, cache hit ratio và thời gian phục hồi** thay vì chỉ nhìn used_memory.
+Evaluate **`mem_saved`, throughput, p95/p99, CPU, eviction rate, cache hit ratio, and recovery time** instead of looking at `used_memory` alone.
 
-### 13.5. Khi Redis trả OOM, không nên “cứ tăng ngưỡng listpack”
+### 13.5. When Redis Returns OOM, Do Not "Just Raise Listpack Thresholds"
 
-Lỗi kiểu:
+Errors like:
 
 ~~~text
 OOM command not allowed when used memory > 'maxmemory'
 ~~~
 
-có thể do node hết ngân sách hoặc không có key đủ điều kiện eviction, không nhất thiết do Hash dùng hashtable. Các bước phân tích:
+can happen because the node exhausted its budget or lacked eviction-eligible keys, not necessarily because Hashes use `hashtable`. Analysis steps:
 
-1. Xác nhận maxmemory/policy, memory metrics, evicted_keys.
-2. Xác định loại key lớn, tốc độ tạo key và TTL.
-3. Kiểm tra workload tăng kích thước cấu trúc vô hạn (SMEMBERS/Stream/XADD/Hash nhiều field).
-4. Đánh giá memory fragmentation, buffers, Redis version.
-5. Chỉ sau đó cân nhắc schema/encoding tuning hoặc tăng capacity.
+1. Confirm `maxmemory`/policy, memory metrics, and `evicted_keys`.
+2. Identify large key types, key creation rates, and TTLs.
+3. Check for workloads growing structures unboundedly (`SMEMBERS`/Stream/`XADD`/many-field Hashes).
+4. Evaluate memory fragmentation, buffers, and Redis version.
+5. Only afterward consider schema/encoding tuning or capacity increases.
 
-Không đổi **noeviction** sang allkeys-lru cho Redis giữ dữ liệu nghiệp vụ quan trọng chỉ để tạm hết lỗi; chính sách đó có thể xóa những key mà ứng dụng coi là cần tồn tại.
+Do not switch **noeviction** to `allkeys-lru` on a Redis holding critical business data just to silence errors temporarily; that policy can delete keys the application expects to persist.
 
-### 13.6. Replication/persistence cũng tiêu thụ RAM
+### 13.6. Replication/Persistence Also Consume RAM
 
-RDB BGSAVE và AOF rewrite có thể fork child, tạo **copy-on-write** khi Redis đang ghi mạnh. Replica lag có thể làm replication buffers tăng. Việc tăng ngưỡng giữ listpack rất lớn có thể thay đổi CPU/CoW trong quá trình snapshot/replication.
+RDB `BGSAVE` and AOF rewrite can fork children, causing **copy-on-write** during heavy Redis writes. Replica lag can swell replication buffers. Raising thresholds to keep very large listpacks can alter CPU/CoW during snapshots/replication.
 
-Mỗi primary Redis Cluster có maxmemory, key distribution và workload của riêng nó. Không lấy tổng RAM Cluster chia đều cho số node rồi cho rằng các key cùng hash tag sẽ tự cân bằng.
+Each Redis Cluster primary has its own `maxmemory`, key distribution, and workload. Do not divide total Cluster RAM by node count and assume keys sharing hash tags balance themselves.
 
-### 13.7. TTL không tính theo Hash field trừ khi có tính năng hỗ trợ riêng
+### 13.7. TTL Does Not Apply Per Hash Field Unless Supported by Dedicated Features
 
-Ở mô hình Hash truyền thống, **EXPIRE key** đặt TTL cho toàn Redis key, không cho từng field; Redis từ 7.4 có các lệnh hash-field expiration trong những trường hợp được hỗ trợ. Nếu tận dụng Hash listpack để gom nhiều session/cache object độc lập vào một key, cần thiết kế lại chính sách expiration/eviction:
+In the classic Hash model, **EXPIRE key** sets TTL for the entire Redis key, not per field; Redis 7.4+ adds hash-field expiration commands in supported cases. If leveraging Hash listpacks to pack multiple independent sessions/cache objects into one key, redesign expiration/eviction policies:
 
-- Một key bị evict có thể làm mất **toàn bộ field** gom bên trong.
-- TTL ở key ngoài có thể không phản ánh thời hạn từng đối tượng.
-- Field expiration hỗ trợ ở phiên bản mới có điều kiện riêng, không được suy là API giống key TTL trên mọi Redis service.
+- Evicting one key deletes **all packed fields** inside.
+- Key-level outer TTL may not match individual object lifetimes.
+- Newer-version field expiration has its own constraints; do not assume identical API behavior across all Redis services.
 
-Không giảm overhead bằng cách gom quá nhiều đối tượng không liên quan vào một Hash rồi làm mất khả năng evict/expire từng đối tượng phù hợp.
+Do not cut overhead by bundling unrelated objects into one Hash at the cost of losing independent per-object eviction/expiration.
 
-## 14. Thực hành: tái hiện chuyển encoding trên Redis lab
+## 14. Practice: Reproducing Encoding Conversions on a Lab Redis
 
-### 14.1. Chuẩn bị môi trường độc lập và phiên bản đúng
+### 14.1. Preparing an Isolated Environment and Matching Version
 
-Lab dùng **Redis Open Source 7.4** trong Docker để có listpack cho Hash/ZSet/Set và các tham số ngưỡng ổn định cho ví dụ. Một Redis khác phiên bản có thể thay đổi tên encoding/default. Các lệnh chạy trong **Bash, WSL hoặc shell tương thích**; nếu dùng PowerShell, cách quote/escape hoặc xuống dòng có thể khác.
+The lab uses **Redis Open Source 7.4** in Docker to have `listpack` for Hash/ZSet/Set and stable threshold parameters for examples. Another Redis version may differ in encoding names/defaults. Commands run in **Bash, WSL, or a compatible shell**; in PowerShell, quoting/escaping or line continuations differ.
 
-Chỉ dùng các key **lab:enc:** và một container mới, không chạy **CONFIG SET**, **FLUSHALL**, **KEYS \*** hoặc script bulk write trên production.
+Use only **`lab:enc:`** keys and a dedicated container; never run **CONFIG SET**, **FLUSHALL**, **KEYS \***, or bulk-write scripts in production.
 
-Mục tiêu:
+Goals:
 
-1. Giảm ngưỡng chỉ trong container lab để dễ vượt qua bằng 5 field/member.
-2. Đọc TYPE, OBJECT ENCODING, MEMORY USAGE **trước và sau** thao tác.
-3. Kiểm tra rằng Redis vẫn giữ API/giá trị sau chuyển đổi.
-4. Phân biệt conversion theo entries, byte length và tính nguyên vẹn numeric.
-5. Không suy kết quả một thí nghiệm nhỏ thành SLA production.
+1. Lower thresholds strictly inside the lab container so crossing them takes just 5 fields/members.
+2. Read `TYPE`, `OBJECT ENCODING`, and `MEMORY USAGE` **before and after** operations.
+3. Verify Redis preserves API/values after conversion.
+4. Distinguish conversions by entries, byte length, and numeric integrity.
+5. Never extrapolate a tiny experiment's numbers into production SLAs.
 
-### 14.2. Khởi động một Redis riêng tại localhost:6386
+### 14.2. Start a Dedicated Redis at localhost:6386
 
 ~~~bash
-# Chỉ thực hiện nếu tên container và cổng 6386 chưa được dùng.
+# Only execute if container name and port 6386 are unused.
 docker run -d --name lab-redis-enc \
   -p 127.0.0.1:6386:6379 \
   redis:7.4 redis-server \
@@ -1022,9 +1022,9 @@ docker run -d --name lab-redis-enc \
   --stream-node-max-entries 100
 ~~~
 
-Container không mount volume bền; đây là một instance test có thể xóa sau bài học. **Không đặt container trên máy dùng chung rồi vô tình ghi đè Redis thật**. Các port 6386/6379 là ví dụ, không phải yêu cầu cố định của Redis.
+The container mounts no persistent volume; it is a disposable test instance removable after the lesson. **Do not launch on a shared host and accidentally collide with real Redis**. Ports 6386/6379 are examples, not fixed Redis requirements.
 
-Kiểm tra version/config:
+Check version/config:
 
 ~~~bash
 docker exec lab-redis-enc redis-cli PING
@@ -1036,7 +1036,7 @@ docker exec lab-redis-enc redis-cli CONFIG GET set-max-listpack-entries
 docker exec lab-redis-enc redis-cli CONFIG GET set-max-intset-entries
 ~~~
 
-Kỳ vọng PING trả PONG, version thuộc Redis 7.4 và ngưỡng lab đúng 4/8. Nếu không, kiểm tra log container và image thật, không tiếp tục dựa trên output từ endpoint khác.
+Expect `PING` to return `PONG`, Redis 7.4 version, and lab thresholds at 4/8. Otherwise inspect container logs and actual image rather than continuing with output from another endpoint.
 
 ### 14.3. String: int, embstr, raw
 
@@ -1051,15 +1051,15 @@ docker exec lab-redis-enc redis-cli SET lab:enc:string:large abcdefghijklmnopqrs
 docker exec lab-redis-enc redis-cli OBJECT ENCODING lab:enc:string:large
 ~~~
 
-Kỳ vọng trên Redis 7.4 lab thông thường:
+Expected on a standard Redis 7.4 lab:
 
-| Key | Encoding thường thấy | Nguyên nhân |
+| Key | Commonly seen encoding | Cause |
 | --- | --- | --- |
-| **lab:enc:string:int** | int | Giá trị 123 có thể dùng biểu diễn số nguyên |
-| **lab:enc:string:small** | embstr | Chuỗi ngắn ASCII |
-| **lab:enc:string:large** | raw | Chuỗi ASCII dài hơn ngưỡng embstr |
+| **lab:enc:string:int** | int | Value `123` uses integer representation |
+| **lab:enc:string:small** | embstr | Short ASCII string |
+| **lab:enc:string:large** | raw | ASCII string longer than `embstr` threshold |
 
-Quan sát thay đổi khi APPEND:
+Observe changes on `APPEND`:
 
 ~~~bash
 docker exec lab-redis-enc redis-cli APPEND lab:enc:string:small def
@@ -1067,9 +1067,9 @@ docker exec lab-redis-enc redis-cli OBJECT ENCODING lab:enc:string:small
 docker exec lab-redis-enc redis-cli GET lab:enc:string:small
 ~~~
 
-Encoding có thể chuyển sang **raw**, còn value phải giữ đúng **abcdef**. Không tự kết luận data type đã đổi chỉ vì encoding đổi.
+Encoding may switch to **raw**, while the value must remain **`abcdef`**. Do not assume the data type changed just because encoding changed.
 
-### 14.4. Hash vượt ngưỡng entries
+### 14.4. Hash Exceeding Entries Threshold
 
 ~~~bash
 docker exec lab-redis-enc redis-cli HSET lab:enc:hash:count f1 v1 f2 v2 f3 v3 f4 v4
@@ -1084,17 +1084,17 @@ docker exec lab-redis-enc redis-cli HLEN lab:enc:hash:count
 docker exec lab-redis-enc redis-cli HGET lab:enc:hash:count f1
 ~~~
 
-Kỳ vọng:
+Expected:
 
 ~~~text
-Trước f5: TYPE hash, encoding listpack, HLEN 4.
-Sau f5:   TYPE hash, encoding hashtable, HLEN 5.
-HGET f1:  v1, nội dung được giữ đúng.
+Before f5: TYPE hash, encoding listpack, HLEN 4.
+After f5:  TYPE hash, encoding hashtable, HLEN 5.
+HGET f1:   v1, contents preserved accurately.
 ~~~
 
-**MEMORY USAGE** có thể tăng sau conversion, nhưng không công bố con số byte cố định vì allocator, version và key length ảnh hưởng kết quả.
+**MEMORY USAGE** may rise after conversion, yet do not assert a fixed byte number because allocator, version, and key length affect results.
 
-Thử xóa field thứ năm:
+Try deleting the fifth field:
 
 ~~~bash
 docker exec lab-redis-enc redis-cli HDEL lab:enc:hash:count f5
@@ -1102,9 +1102,9 @@ docker exec lab-redis-enc redis-cli HLEN lab:enc:hash:count
 docker exec lab-redis-enc redis-cli OBJECT ENCODING lab:enc:hash:count
 ~~~
 
-Quan sát Redis thường **không tự chuyển ngược** sang listpack sau HDEL. Đây là cách trực tiếp chứng minh cùng HLEN có thể không kéo theo cùng encoding.
+Observe that Redis normally **does not auto-convert back** to `listpack` after `HDEL`. This directly proves the same `HLEN` does not imply the same encoding.
 
-### 14.5. Hash vượt ngưỡng độ dài byte của value
+### 14.5. Hash Exceeding Value Byte Length Threshold
 
 ~~~bash
 docker exec lab-redis-enc redis-cli HSET lab:enc:hash:bytes id abc
@@ -1115,9 +1115,9 @@ docker exec lab-redis-enc redis-cli OBJECT ENCODING lab:enc:hash:bytes
 docker exec lab-redis-enc redis-cli MEMORY USAGE lab:enc:hash:bytes
 ~~~
 
-Ở đây **note** ngắn hơn 8 byte, **abcdefghi** dài 9 byte ASCII, nên nguyên nhân chuyển đổi cần quan sát là **value > hash-max-listpack-value=8**.
+Here **note** is under 8 bytes while **abcdefghi** is 9 ASCII bytes, isolating the conversion cause as **`value > hash-max-listpack-value=8`**.
 
-### 14.6. Set chỉ chứa số nguyên: intset → hashtable
+### 14.6. Integer-Only Set: intset → hashtable
 
 ~~~bash
 docker exec lab-redis-enc redis-cli SADD lab:enc:set:int 1 2 3 4
@@ -1129,9 +1129,9 @@ docker exec lab-redis-enc redis-cli OBJECT ENCODING lab:enc:set:int
 docker exec lab-redis-enc redis-cli SCARD lab:enc:set:int
 ~~~
 
-Vì **set-max-intset-entries=4**, Set sau member số nguyên thứ năm thường chuyển từ intset sang hashtable.
+Because **set-max-intset-entries=4**, adding the fifth integer member normally converts the Set from `intset` to `hashtable`.
 
-### 14.7. Set chuỗi: listpack → hashtable
+### 14.7. String Set: listpack → hashtable
 
 ~~~bash
 docker exec lab-redis-enc redis-cli SADD lab:enc:set:strings red blue green gold
@@ -1142,9 +1142,9 @@ docker exec lab-redis-enc redis-cli SADD lab:enc:set:strings black
 docker exec lab-redis-enc redis-cli OBJECT ENCODING lab:enc:set:strings
 ~~~
 
-Các member ban đầu dưới 8 byte, số lượng bằng 4 nên trên Redis 7.4 lab thường dùng listpack; member thứ năm vượt số lượng listpack cho phép nên chuyển hashtable.
+Initial members are under 8 bytes and count is 4, so on Redis 7.4 lab it normally uses `listpack`; the fifth member exceeds the allowed `listpack` count and converts to `hashtable`.
 
-Thử một Set pha trộn:
+Try a mixed Set:
 
 ~~~bash
 docker exec lab-redis-enc redis-cli SADD lab:enc:set:mixed 1 2
@@ -1153,7 +1153,7 @@ docker exec lab-redis-enc redis-cli SADD lab:enc:set:mixed admin
 docker exec lab-redis-enc redis-cli OBJECT ENCODING lab:enc:set:mixed
 ~~~
 
-Kỳ vọng quan sát khả năng **intset → listpack** vì Set trở thành mixed nhưng vẫn đủ nhỏ trên Redis 7.4.
+Expect to observe **`intset` → `listpack`** as the Set becomes mixed yet stays small enough on Redis 7.4.
 
 ### 14.8. Sorted Set: listpack → skiplist
 
@@ -1168,9 +1168,9 @@ docker exec lab-redis-enc redis-cli MEMORY USAGE lab:enc:zset
 docker exec lab-redis-enc redis-cli ZRANGE lab:enc:zset 0 -1 WITHSCORES
 ~~~
 
-Kỳ vọng **listpack → skiplist** với ZCARD=5. Thứ tự ZRANGE phải vẫn phù hợp score, không bị đảo bởi chuyển encoding.
+Expect **listpack → skiplist** at `ZCARD=5`. `ZRANGE` order must remain sorted by score, unaffected by encoding conversion.
 
-### 14.9. List và Stream giữ encoding top-level đặc thù
+### 14.9. List and Stream Keep Dedicated Top-Level Encodings
 
 ~~~bash
 docker exec lab-redis-enc redis-cli RPUSH lab:enc:list a b c d e f g h
@@ -1185,9 +1185,9 @@ docker exec lab-redis-enc redis-cli OBJECT ENCODING lab:enc:stream
 docker exec lab-redis-enc redis-cli XLEN lab:enc:stream
 ~~~
 
-Kỳ vọng **List → quicklist**, **Stream → stream**, dù các node bên trong có thể sử dụng listpack. Lệnh không minh họa một sự chuyển đổi List từ listpack top-level thành quicklist; quicklist đã là representation top-level bình thường.
+Expect **List → quicklist**, **Stream → stream**, even though internal nodes use `listpack`. These commands do not illustrate a List converting from top-level `listpack` to `quicklist`; `quicklist` is already the normal top-level representation.
 
-### 14.10. Đo các metric bộ nhớ của lab
+### 14.10. Measuring Lab Memory Metrics
 
 ~~~bash
 docker exec lab-redis-enc redis-cli MEMORY USAGE lab:enc:hash:count
@@ -1197,57 +1197,57 @@ docker exec lab-redis-enc redis-cli INFO memory
 docker exec lab-redis-enc redis-cli MEMORY STATS
 ~~~
 
-Ghi kết quả theo bảng:
+Record results in the table:
 
-| Key | TYPE | ENCODING trước | ENCODING sau | Cardinality | MEMORY trước/sau |
+| Key | TYPE | ENCODING before | ENCODING after | Cardinality | MEMORY before/after |
 | --- | --- | --- | --- | ---: | --- |
-| lab:enc:hash:count | hash | listpack | hashtable | 4 → 5 → 4 | Đo thực tế |
-| lab:enc:set:int | set | intset | hashtable | 4 → 5 | Đo thực tế |
-| lab:enc:set:strings | set | listpack | hashtable | 4 → 5 | Đo thực tế |
-| lab:enc:zset | zset | listpack | skiplist | 4 → 5 | Đo thực tế |
-| lab:enc:list | list | quicklist | quicklist | 8 | Đo thực tế |
-| lab:enc:stream | stream | stream | stream | 2 | Đo thực tế |
+| lab:enc:hash:count | hash | listpack | hashtable | 4 → 5 → 4 | Measure in practice |
+| lab:enc:set:int | set | intset | hashtable | 4 → 5 | Measure in practice |
+| lab:enc:set:strings | set | listpack | hashtable | 4 → 5 | Measure in practice |
+| lab:enc:zset | zset | listpack | skiplist | 4 → 5 | Measure in practice |
+| lab:enc:list | list | quicklist | quicklist | 8 | Measure in practice |
+| lab:enc:stream | stream | stream | stream | 2 | Measure in practice |
 
-Không so sánh **chỉ một lần đo có vài key** rồi kết luận listpack luôn rẻ hơn 10 lần; chi phí key name, allocator size class và overhead per instance có thể lấn át dataset quá nhỏ.
+Do not compare **just one run with a few keys** and conclude `listpack` is always 10x cheaper; key name costs, allocator size classes, and per-instance overhead dominate tiny datasets.
 
-### 14.11. Dọn đúng container lab
+### 14.11. Clean Up Only the Lab Container
 
 ~~~bash
-# Chỉ xóa container do bài học này tạo, sau khi không còn dữ liệu cần giữ.
+# Only delete the container created by this lesson, once no data needs to be kept.
 docker rm -f lab-redis-enc
 ~~~
 
-Không chạy lệnh này nếu tên **lab-redis-enc** đang do người khác sở hữu. Không dùng **FLUSHALL** trên Redis dùng chung và không xóa bất kỳ volume production nào.
+Do not run this if **`lab-redis-enc`** is owned by someone else. Never run `FLUSHALL` on a shared Redis or delete any production volumes.
 
-### 14.12. Kết quả lab chứng minh điều gì?
+### 14.12. What Do Lab Results Prove?
 
-| Quan sát | Kết luận hợp lệ | Không thể suy ra |
+| Observation | Valid conclusion | Cannot be inferred |
 | --- | --- | --- |
-| HSET thứ năm làm hashtable | Ngưỡng entries có tác động với config lab | Production cũng có ngưỡng 4 |
-| Một value dài ép chuyển Hash | Kích thước byte matter | Mọi value tiếng Việt có cùng số byte/ký tự |
-| Set pha trộn thành listpack | Redis 7.2+ có encoding này | Redis 6.2 hỗ trợ Set listpack |
-| HDEL không tự chuyển về listpack | Không thể suy encoding từ HLEN duy nhất | Redis không bao giờ tái mã hóa trong mọi bối cảnh |
-| MEMORY USAGE tăng | Footprint key trong điều kiện đo tăng | RAM RSS toàn process tăng đúng cùng lượng |
-| List vẫn quicklist | Node listpack nằm trong quicklist | List chỉ có một node hoặc memory nhỏ mãi |
-| Stream vẫn stream | Encoding top-level không đổi | Stream không có node overhead/PEL |
+| Fifth `HSET` produces `hashtable` | Entries threshold works under lab config | Production also has threshold 4 |
+| One long value forces Hash conversion | Byte size matters | Every Vietnamese value has 1 byte per char |
+| Mixed Set becomes `listpack` | Redis 7.2+ has this encoding | Redis 6.2 supports Set `listpack` |
+| `HDEL` does not revert to `listpack` | Encoding cannot be inferred from `HLEN` alone | Redis never re-encodes in any context |
+| `MEMORY USAGE` increases | Key footprint rose under test conditions | Whole-process RAM RSS rose by the exact same bytes |
+| List stays `quicklist` | `listpack` nodes sit inside `quicklist` | List has only one node or memory stays tiny forever |
+| Stream stays `stream` | Top-level encoding unchanged | Stream has no node overhead/PEL |
 
-## 15. Java Lettuce: kiểm tra encoding mà không can thiệp implementation
+## 15. Java Lettuce: Inspecting Encodings Without Interfering with Implementation
 
-### 15.1. Ứng dụng Java dùng Redis API, không chọn encoding thủ công
+### 15.1. Java Apps Use Redis APIs, Not Manual Encoding Selection
 
-Trong Java với Lettuce, các API đồng bộ và bất đồng bộ gửi lệnh Hash/Set/ZSet như bình thường. Redis tự chọn encoding khi tạo hoặc cập nhật object. Ví dụ:
+In Java with Lettuce, sync and async APIs send Hash/Set/ZSet commands as normal. Redis selects the encoding automatically when creating or updating objects:
 
 ~~~text
 Java RedisCommands.hset("profile:42", field, value)
-    -> Redis HSET xử lý dữ liệu
-    -> Redis chọn listpack/hashtable theo state và config
+    -> Redis HSET processes data
+    -> Redis selects listpack/hashtable per state and config
 ~~~
 
-**Không có thuộc tính RedisObjectEncoding trong entity Java** buộc Redis dùng listpack trong mọi tình huống. Nếu code nghiệp vụ phải hành xử khác khi Hash trở thành hashtable, thiết kế đó đang dựa vào detail implementation không ổn định.
+**There is no `RedisObjectEncoding` attribute on Java entities** forcing Redis to use `listpack` in every case. If business code behaves differently once a Hash becomes `hashtable`, that design relies on an unstable implementation detail.
 
-### 15.2. Ví dụ Java Lettuce đo chuyển đổi Hash
+### 15.2. Java Lettuce Example Measuring Hash Conversion
 
-Đoạn mã chạy với container Redis lab ở **127.0.0.1:6386** đã tạo tại mục 14, sử dụng Lettuce hỗ trợ Redis key/server commands. Nó chỉ thao tác một key lab:
+This snippet runs against the lab Redis container at **127.0.0.1:6386** created in Section 14, using Lettuce supporting Redis key/server commands. It touches only one lab key:
 
 ~~~java
 import io.lettuce.core.RedisClient;
@@ -1277,14 +1277,14 @@ public final class RedisEncodingObservation {
                      client.connect()) {
             RedisCommands<String, String> redis = connection.sync();
 
-            redis.del(KEY); // Xóa đúng key riêng của demo.
+            redis.del(KEY); // Delete only this demo's dedicated key.
             redis.hset(KEY, "f1", "v1");
             redis.hset(KEY, "f2", "v2");
             redis.hset(KEY, "f3", "v3");
             redis.hset(KEY, "f4", "v4");
             report(redis, "before");
 
-            // redis.conf lab: hash-max-listpack-entries = 4
+            // lab redis.conf: hash-max-listpack-entries = 4
             redis.hset(KEY, "f5", "v5");
             report(redis, "after adding f5");
 
@@ -1300,38 +1300,38 @@ public final class RedisEncodingObservation {
 }
 ~~~
 
-Trong lab được cấu hình đúng, các giai đoạn thường thấy:
+In a properly configured lab, phases typically output:
 
 ~~~text
 before:            4 fields, listpack
 after adding f5:   5 fields, hashtable
-after removing f5: 4 fields, hashtable (thường không tự chuyển ngược)
+after removing f5: 4 fields, hashtable (usually does not auto-revert)
 ~~~
 
-Số **memory bytes** phải lấy từ Redis thực tế, không hardcode. Code mẫu dùng API **objectEncoding** và **memoryUsage** có trên các dòng Lettuce hiện đại; trước khi đưa vào một phiên bản cũ/driver khác, cần đối chiếu API version tương ứng. **Không chạy Gradle hay thay dependency của dự án chỉ để sử dụng ví dụ kiến thức**.
+Actual **memory bytes** must be read from a live Redis, never hardcoded. The example uses `objectEncoding` and `memoryUsage` available in modern Lettuce lines; check your version's APIs before applying to older versions/drivers. **Do not run Gradle or alter project dependencies just to execute a knowledge snippet**.
 
-### 15.3. Serialization có thể thay đổi kết quả
+### 15.3. Serialization Can Change Outcomes
 
-Trong code:
+In code:
 
 ~~~java
 redis.hset("lab:enc:java:hash", "f1", "v1");
 ~~~
 
-khi connection dùng String codec, Redis nhận bytes của tên field/value tương ứng. Nhưng nếu một framework bọc serializer cho JSON, JDK serialization hoặc binary custom:
+when the connection uses a String codec, Redis receives bytes of those field/value names. Yet if a framework wraps a JSON, JDK serialization, or custom binary serializer:
 
 ~~~text
-Giá trị logic: "An"
-Bytes thực: có thể dài hơn "An" trong UTF-8 đơn thuần
+Logical value: "An"
+Actual bytes: may exceed plain UTF-8 "An"
 ~~~
 
-Kết quả có thể vượt **hash-max-listpack-value** sớm hơn dự đoán. Khi tối ưu memory, cần xem format wire thực tế và kích thước serialized bytes.
+It can cross **hash-max-listpack-value** sooner than expected. When optimizing memory, check actual wire formats and serialized byte sizes.
 
-Đừng kiểm tra encoding để giải quyết lỗi **ClassCastException** ở Java: Redis encoding là nội bộ server, còn lỗi deserialize thuộc codec và schema ứng dụng.
+Do not inspect Redis encodings to fix a Java **`ClassCastException`**: Redis encoding is server-internal, while deserialization errors belong to application codecs and schemas.
 
-### 15.4. Sampling trong ứng dụng quan sát
+### 15.4. Sampling in Instrumentation Apps
 
-Một công cụ instrumentation dành cho staging có thể ghi lại:
+A staging instrumentation tool might record:
 
 ~~~text
 sampledKeySchema = "profile:*"
@@ -1343,330 +1343,330 @@ redisVersion     = INFO server
 node             = cluster primary/shard
 ~~~
 
-Lưu ý:
+Notes:
 
-- Không quét KEY toàn database trong request người dùng.
-- Không gọi MEMORY USAGE SAMPLES 0 cho hàng triệu key ở p99 path.
-- Không đưa tên key chứa email/token hoặc value nhạy cảm vào metrics label.
-- Trong Redis Cluster, truy vấn phải route tới node **thực sự sở hữu key**.
-- Thu thập percentiles/phân phối theo schema, không chỉ một key ví dụ.
+- Never scan entire databases with `KEYS` inside user requests.
+- Never call `MEMORY USAGE SAMPLES 0` across millions of keys on the p99 path.
+- Never expose key names holding emails/tokens or sensitive values in metric labels.
+- In Redis Cluster, queries must route to the node **actually owning the key**.
+- Collect percentiles/distributions across a schema, not just one sample key.
 
-### 15.5. Không tối ưu bằng việc đổi data type vô điều kiện
+### 15.5. Do Not Unconditionally Switch Data Types to Optimize
 
-Một entity Java có ba field có thể được lưu:
+A three-field Java entity could be stored as:
 
 ~~~text
-1) String JSON:
+1) JSON String:
    SET profile:42 '{"name":"An","city":"Hue","visits":18}'
 
 2) Hash:
    HSET profile:42 name An city Hue visits 18
 ~~~
 
-Hash listpack có thể dùng RAM hiệu quả hơn và HSET sửa một field thuận tiện hơn. Nhưng String JSON có thể dễ cache-aside/serialization, truy cập nguyên object và migration schema. Chọn theo workload:
+Hash listpack can use RAM more efficiently and `HSET` updates one field conveniently. Yet JSON String can simplify cache-aside/serialization, whole-object reads, and schema migrations. Choose based on workload:
 
-- Đọc toàn object nhiều hay sửa từng field thường xuyên?
-- Có yêu cầu TTL/ACL mỗi field hoặc một số field cần expire riêng không?
-- Dữ liệu trung bình/độ lệch p95 của field/value là bao nhiêu?
-- Network/serializer CPU/latency khác nhau ra sao?
-- Tính nhất quán với database, transaction và cluster hash slot có phù hợp không?
+- Are whole objects read often, or individual fields mutated frequently?
+- Are per-field TTLs/ACLs needed, or must specific fields expire separately?
+- What are the average/p95 field/value lengths?
+- How do network/serializer CPU/latency compare?
+- Does it fit database consistency, transactions, and cluster hash slots?
 
-**Encoding là một yếu tố trong thiết kế dữ liệu, không phải yếu tố duy nhất.**
+**Encoding is one factor in data design, not the sole factor.**
 
-### 15.6. Chú ý khi dùng Redis Cluster cùng hash tags
+### 15.6. Beware Hash Tags When Using Redis Cluster
 
-Redis Cluster ánh xạ **mỗi key** tới một hash slot theo tên key. Một Hash lớn chứa hàng nghìn field vẫn là **một Redis key** trong **một slot/một primary**, cho dù field có được mã hóa listpack hay hashtable.
+Redis Cluster maps **each key** to a hash slot by key name. A large Hash with thousands of fields is still **one Redis key** in **one slot/one primary**, whether fields are encoded as `listpack` or `hashtable`.
 
-Nếu một tenant quá nóng được gom toàn bộ vào một Hash:
-
-~~~text
-tenant:{huge}:users  -> hàng triệu fields và hàng trăm nghìn HGET/s
-~~~
-
-thì thay đổi hash-max-listpack-entries **không** làm key tự chia ra nhiều primary. Cần thiết kế key partitioning, hot key handling hoặc data store khác nếu muốn scale-out.
-
-## 16. Chiến lược tuning: đo trước khi thay ngưỡng
-
-### 16.1. Mục tiêu tuning phải được định nghĩa
-
-Ví dụ doanh nghiệp muốn:
+If an ultra-hot tenant is packed into one Hash:
 
 ~~~text
-Giảm used_memory_dataset 20%
-Không để p99 HGET/HSET vượt SLO
-Không tăng tỷ lệ timeout
-Không làm Redis primary/replica bị OOM lúc BGSAVE
-Giữ được RPO/RTO và backup thành công
+tenant:{huge}:users  -> millions of fields and hundreds of thousands of HGET/s
 ~~~
 
-Đây là **mục tiêu giả định**, không phải kết quả có thể hứa từ việc tăng ngưỡng listpack. Một thay đổi tốt phải vượt qua các tiêu chí này khi chạy workload thực tế.
+changing `hash-max-listpack-entries` **will not** distribute that key across multiple primaries. You need key partitioning, hot-key handling, or a different data store to scale out.
 
-### 16.2. Phân tích dữ liệu trước
+## 16. Tuning Strategy: Measure Before Changing Thresholds
 
-Thu thập một mẫu đại diện:
+### 16.1. Tuning Goals Must Be Defined
 
-| Đặc điểm | Cách đo | Tại sao cần |
+Suppose the business wants:
+
+~~~text
+Reduce used_memory_dataset by 20%
+Keep HGET/HSET p99 within SLO
+Do not raise timeout rate
+Avoid primary/replica OOM during BGSAVE
+Maintain RPO/RTO and successful backups
+~~~
+
+These are **hypothetical goals**, not outcomes promised by raising listpack thresholds. A good change must pass these criteria under realistic workload testing.
+
+### 16.2. Analyze Data First
+
+Collect a representative sample:
+
+| Characteristic | How to measure | Why needed |
 | --- | --- | --- |
-| HLEN/SCARD/ZCARD p50/p95/p99 | Cardinality theo key schema | Biết bao nhiêu key gần ngưỡng |
-| Max byte length field/value/member | Instrument producer hoặc mẫu dữ liệu | Phát hiện một trường dài ép conversion |
-| MEMORY USAGE/key | Lấy mẫu đúng workload | Ước lượng khả năng tiết kiệm |
-| OBJECT ENCODING distribution | Lấy mẫu theo schema | Biết bao nhiêu key đang listpack/hashtable |
-| HGET/HSET/ZADD latency p95/p99 | App metrics và benchmark | Tìm latency cliff |
-| CPU server và eviction rate | INFO/metrics | Đo tác động gián tiếp |
-| used_memory_rss, allocator_frag_bytes | INFO memory/MEMORY STATS | Phân biệt dataset với fragmentation |
-| Fork/CoW và AOF rewrite | INFO persistence / hệ điều hành | Kiểm tra headroom khi ghi bền |
+| `HLEN`/`SCARD`/`ZCARD` p50/p95/p99 | Cardinality per key schema | Know how many keys sit near thresholds |
+| Max byte length of field/value/member | Producer instrumentation or data sampling | Spot a single long field forcing conversion |
+| `MEMORY USAGE`/key | Sample matching workload | Estimate potential savings |
+| `OBJECT ENCODING` distribution | Sample per schema | Know how many keys use `listpack`/`hashtable` |
+| `HGET`/`HSET`/`ZADD` p95/p99 latency | App metrics and benchmarks | Detect latency cliffs |
+| Server CPU and eviction rate | `INFO`/metrics | Measure indirect impact |
+| `used_memory_rss`, `allocator_frag_bytes` | `INFO memory`/`MEMORY STATS` | Separate dataset from fragmentation |
+| Fork/CoW and AOF rewrite | `INFO persistence` / OS | Verify durability headroom |
 
-Nếu 95% Hash chỉ có 10 field nhỏ, tăng hash-max-listpack-entries từ 512 lên 1024 **có thể gần như không thay đổi gì**. Nếu 60% Hash nằm ở 600 field, tăng ngưỡng có thể giảm RAM nhưng tăng CPU khi HGET/HSET.
+If 95% of Hashes have only 10 short fields, raising `hash-max-listpack-entries` from 512 to 1024 **may change almost nothing**. If 60% of Hashes sit around 600 fields, raising the threshold can cut RAM yet raise CPU on `HGET`/`HSET`.
 
-### 16.3. Thử nghiệm A/B có ý nghĩa
+### 16.3. Meaningful A/B Testing
 
-Một quy trình:
+A disciplined workflow:
 
-1. Cố định **Redis version/allocator/CPU/RAM/OS** cho A và B.
-2. Nạp cùng dữ liệu và thực hiện **cùng thứ tự ghi**.
-3. A dùng ngưỡng hiện hành; B dùng một mức ngưỡng mới.
-4. Đo used_memory/RSS, encoding distribution, throughput, CPU và latency p50/p95/p99.
-5. Thử cả **write path ở ranh giới chuyển đổi** và read path ở kích thước ổn định.
-6. Chạy đủ lâu để gặp TTL expiration, eviction, AOF/RDB persistence và peak traffic theo yêu cầu.
-7. Xác nhận tính đúng đắn của giá trị sau conversion, không chỉ mức dùng RAM.
-8. Triển khai canary có rollback được phê duyệt; monitor những key được tạo mới sau khi áp dụng.
+1. Hold **Redis version/allocator/CPU/RAM/OS** identical for A and B.
+2. Load identical data and replay **identical write order**.
+3. A uses current thresholds; B uses one new threshold level.
+4. Measure `used_memory`/RSS, encoding distribution, throughput, CPU, and p50/p95/p99 latency.
+5. Test both **write paths at conversion boundaries** and read paths at steady size.
+6. Run long enough to trigger TTL expiration, eviction, AOF/RDB persistence, and expected traffic peaks.
+7. Verify value correctness post-conversion, not just RAM levels.
+8. Deploy canary with approved rollback; monitor keys created after applying.
 
-Đừng so sánh một instance Redis 6.2 dùng ziplist với một instance Redis 8.10 dùng compact hash rồi gán toàn bộ khác biệt cho một tham số.
+Never compare a Redis 6.2 instance using `ziplist` against a Redis 8.10 instance using compact hashes and attribute the entire difference to a single parameter.
 
-### 16.4. Mô hình tradeoff cơ bản
+### 16.4. Basic Trade-Off Model
 
-Đặt:
+Let:
 
-- \(M_c\): bộ nhớ trung bình một key khi dùng encoding gọn.
-- \(M_g\): bộ nhớ trung bình khi dùng encoding tổng quát.
-- \(K\): số key tương tự được giữ.
-- \(C\): chi phí CPU/latency tăng thêm khi chọn encoding gọn.
+- \(M_c\): average memory per key using compact encoding.
+- \(M_g\): average memory using general-purpose encoding.
+- \(K\): number of similar keys retained.
+- \(C\): additional CPU/latency cost incurred by compact encoding.
 
-Lợi ích bộ nhớ được **ước lượng**:
+Estimated memory benefit:
 
 \[
 \Delta M \approx K(M_g-M_c).
 \]
 
-Ví dụ giả định:
+Hypothetical example:
 
 ~~~text
-K = 2.000.000 Hash
-M_g = 400 byte/key
-M_c = 240 byte/key
-=> tiết kiệm xấp xỉ 320.000.000 byte (~305 MiB)
+K = 2,000,000 Hashes
+M_g = 400 bytes/key
+M_c = 240 bytes/key
+=> saves roughly 320,000,000 bytes (~305 MiB)
 ~~~
 
-**Đây là phép minh họa**, không phải kết quả benchmark trên Redis của bạn. Nếu \(C\) làm p99 tăng gấp đôi hoặc Redis CPU bão hòa, giảm 305 MiB chưa chắc có lợi hơn việc mở rộng RAM.
+**This is an illustration**, not benchmark results from your Redis. If \(C\) doubles p99 or saturates Redis CPU, saving 305 MiB may be worse than adding RAM.
 
-### 16.5. Một số tuning dễ gây phản tác dụng
+### 16.5. Tuning Moves That Often Backfire
 
-| Ý định | Rủi ro |
+| Intention | Risk |
 | --- | --- |
-| Tăng hash-max-listpack-entries lên rất cao | HGET/HSET trên cấu trúc tuyến tính tốn CPU, conversion spike |
-| Tăng zset-max-listpack-entries lên rất cao | ZADD/ZRANGE trên ZSet lớn có thể chậm trước conversion |
-| Tăng set-max-listpack-entries/value không kiểm soát | SADD/SISMEMBER trên listpack lớn có chi phí tìm kiếm |
-| Cho list node tới 64 KiB | Thao tác giữa List, reallocation/nén và latency có thể tăng |
-| Nén quá nhiều quicklist node | Tăng CPU giải nén trên read path |
-| Tăng stream-node-max-bytes quá lớn | Trimming và xử lý node lớn có thể kém ổn định |
-| Gộp hàng triệu entity độc lập thành một Hash | Mất eviction/TTL theo từng entity, tạo hot key |
-| Tắt maxmemory eviction chỉ vì muốn giữ cache | Ứng dụng có thể nhận OOM khi dùng hết ngân sách |
-| Bật compact Hash 8.10 cho schema động | Template overhead, churn, không đạt kỳ vọng RAM |
+| Raising `hash-max-listpack-entries` very high | `HGET`/`HSET` on linear structure eats CPU, conversion spikes |
+| Raising `zset-max-listpack-entries` very high | `ZADD`/`ZRANGE` on large ZSets can slow down before conversion |
+| Raising `set-max-listpack-entries/value` unchecked | `SADD`/`SISMEMBER` on huge listpacks incurs scan cost |
+| Making list nodes 64 KiB | Mid-List ops, reallocation/compression, and latency can climb |
+| Compressing too many quicklist nodes | Increases decompression CPU on the read path |
+| Making `stream-node-max-bytes` huge | Trimming and handling giant nodes can destabilize latency |
+| Packing millions of independent entities into one Hash | Loses per-entity eviction/TTL, creates a hot key |
+| Disabling `maxmemory` eviction just to retain cache | App may hit OOM once budget runs out |
+| Enabling Redis 8.10 compact Hash on dynamic schemas | Template overhead, churn, misses RAM targets |
 
-### 16.6. Tuning trên một Redis node không tự áp dụng toàn Cluster
+### 16.6. Tuning One Redis Node Does Not Apply Cluster-Wide Automatically
 
-Trong Cluster, mỗi primary (và replica tương ứng) có cấu hình/phiên bản riêng theo cách triển khai. Cần:
+In Cluster, each primary (and its replicas) has its own config/version depending on deployment. You must:
 
-- Kiểm tra **đúng node**, đúng role và đúng config.
-- Lập kế hoạch rolling changes/upgrades, kiểm tra compatibility replication/persistence.
-- Theo dõi memory/CPU trên từng shard, tránh node nóng.
-- Tránh auto-resize/reshard đúng thời gian benchmark nếu cần kết quả đối chứng.
-- Giữ phương án rollback và backup/restore.
+- Check **the right node**, role, and config.
+- Plan rolling changes/upgrades and verify replication/persistence compatibility.
+- Monitor memory/CPU per shard, avoiding hot nodes.
+- Avoid auto-resizing/resharding mid-benchmark when needing controlled comparisons.
+- Keep rollback and backup/restore plans ready.
 
-Không dùng một kết quả MEMORY USAGE trên primary A để kết luận hiệu quả trên primary B nếu version, data distribution hoặc hot-key profile khác nhau.
+Never take one `MEMORY USAGE` reading on primary A to conclude effectiveness on primary B if versions, data distributions, or hot-key profiles differ.
 
-## 17. Chẩn đoán lỗi, checklist và bài tập tự đánh giá
+## 17. Troubleshooting, Checklist, and Self-Assessment Exercises
 
-### 17.1. Bảng tình huống vận hành thường gặp
+### 17.1. Common Operational Scenarios Table
 
-| Triệu chứng | Giả thuyết | Kiểm tra trước khi xử lý |
+| Symptom | Hypothesis | Check before acting |
 | --- | --- | --- |
-| Một Hash nhỏ nhưng OBJECT ENCODING=hashtable | Từng vượt ngưỡng, có field dài hoặc được tạo từ phiên bản/config khác | HLEN, độ dài field/value, lịch sử thao tác và Redis version |
-| Hash 500 field vẫn dùng listpack | Ngưỡng entries có thể ≥500; các field/value đều ngắn | CONFIG GET hash-max-listpack-*, đo p99 HGET |
-| Hash có 2 field nhưng dùng hashtable | Một field name/value vượt giới hạn bytes | Kiểm tra serialized bytes thực |
-| Hash sau HDEL vẫn hashtable | Không tự downconvert khi nhỏ lại | Đừng coi đó là memory leak |
-| Set chuỗi không phải int mà encoding=listpack | Redis ≥7.2 có Set listpack | INFO server và CONFIG GET set-max-listpack-* |
-| Set toàn số nhưng encoding=hashtable | Đã vượt set-max-intset-entries hoặc từng thay representation | SCARD, lịch sử SADD, config |
-| ZSet chuyển sang skiplist sau ZADD | Vượt số member hoặc byte length member | ZCARD, member max bytes, config |
-| List ngắn báo quicklist thay vì listpack | Quicklist là container top-level | Kiểm tra TYPE, LLEN; không phải lỗi |
-| Stream báo stream thay vì listpack | Node listpack nằm bên trong radix tree | Kiểm tra XLEN, INFO memory, retention |
-| used_memory giảm sau DEL nhưng RSS vẫn cao | Allocator giữ page, fragmentation/peak footprint | INFO memory, allocator stats, used_memory_peak |
-| p99 HSET tăng khi field thứ 513 xuất hiện | Hash vượt ngưỡng conversion tại write path | Benchmark tại 512→513 trong lab đúng version |
-| p99 HGET tăng sau tăng ngưỡng | Giữ listpack quá lớn, tìm kiếm tuần tự | Đo HGET theo HLEN p95/p99, so với hashtable |
-| Một primary OOM dù toàn Cluster còn RAM | Hot key/slot hoặc phân bố key lệch | Memory/QPS per-node, hash slot, maxmemory |
-| Nhiều key mất khi Redis gần maxmemory | Eviction/expiration, không phải encoding tự xóa | INFO stats evicted_keys, TTL, policy |
-| MEMORY USAGE trên Redis 8.10 khác dự đoán | Compact hash chia sẻ field-name template hoặc allocator khác | INFO STATS/MEMORY, version, template metrics |
-| HGET trả WRONGTYPE | Key bị ghi thành kiểu khác | TYPE, ứng dụng ghi, race/overwrite |
-| OBJECT ENCODING trả null | Key không tồn tại ở thời điểm đọc | EXISTS/TTL, key migration, eviction, đúng endpoint |
-| Cluster client đọc encoding không được | Route sai node, MOVED/ASK/ACL | Cluster-aware client, slot map, permission |
-| Lệnh CONFIG GET bị từ chối | ACL/managed restrictions | Quan sát bằng quyền/config đã cho phép |
+| Small Hash shows `OBJECT ENCODING=hashtable` | Once crossed threshold, had long field, or created under older version/config | `HLEN`, field/value lengths, mutation history, and Redis version |
+| 500-field Hash still uses `listpack` | Entries threshold ≥500; all fields/values are short | `CONFIG GET hash-max-listpack-*`, measure p99 `HGET` |
+| 2-field Hash uses `hashtable` | One field name/value exceeds byte limit | Check actual serialized bytes |
+| Hash after `HDEL` stays `hashtable` | Does not auto-downconvert when shrinking | Do not treat as a memory leak |
+| Non-int string Set shows `encoding=listpack` | Redis ≥7.2 supports Set `listpack` | `INFO server` and `CONFIG GET set-max-listpack-*` |
+| Integer-only Set shows `encoding=hashtable` | Exceeded `set-max-intset-entries` or previously changed representation | `SCARD`, `SADD` history, config |
+| ZSet switches to `skiplist` after `ZADD` | Exceeded member count or member byte length | `ZCARD`, max member bytes, config |
+| Short List reports `quicklist` instead of `listpack` | `quicklist` is the top-level container | Check `TYPE`, `LLEN`; not a bug |
+| Stream reports `stream` instead of `listpack` | `listpack` nodes live inside the radix tree | Check `XLEN`, `INFO memory`, retention |
+| `used_memory` drops after `DEL` yet RSS stays high | Allocator retains pages, fragmentation/peak footprint | `INFO memory`, allocator stats, `used_memory_peak` |
+| p99 `HSET` spikes when 513th field arrives | Hash crossed conversion threshold on write path | Benchmark 512→513 in version-matched lab |
+| p99 `HGET` climbs after raising threshold | Kept oversized `listpack`, linear scanning | Measure `HGET` vs. `HLEN` p95/p99, compare against `hashtable` |
+| One primary OOMs while Cluster still has spare RAM | Hot key/slot or skewed key distribution | Per-node memory/QPS, hash slots, `maxmemory` |
+| Many keys vanish near `maxmemory` | Eviction/expiration, not encoding auto-deleting keys | `INFO stats evicted_keys`, TTL, policy |
+| `MEMORY USAGE` in Redis 8.10 differs from expectation | Compact hash shares field-name templates or allocator differs | `INFO STATS/MEMORY`, version, template metrics |
+| `HGET` returns `WRONGTYPE` | Key overwritten with another type | `TYPE`, writer apps, race/overwrite |
+| `OBJECT ENCODING` returns null | Key did not exist at read time | `EXISTS`/`TTL`, key migration, eviction, verify endpoint |
+| Cluster client cannot read encoding | Routed to wrong node, `MOVED`/`ASK`/ACL | Cluster-aware client, slot map, permissions |
+| `CONFIG GET` rejected | ACL/managed restrictions | Observe via authorized permissions/configs |
 
-### 17.2. Phân biệt “giảm RAM” và “tăng năng lực chịu tải”
+### 17.2. Distinguishing "Saving RAM" from "Increasing Capacity"
 
-Một tối ưu encoding đạt mục tiêu khi:
+An encoding optimization meets its goal when:
 
-- Có **số liệu RAM thực giảm** với cùng lượng dữ liệu hữu ích.
-- **CPU và p95/p99** không tăng vượt giới hạn dịch vụ.
-- Không tăng số lỗi timeout hoặc tần suất Redis OOM/eviction không mong muốn.
-- Cấu hình tồn tại đúng qua restart/deployment.
-- Replication/persistence/backup vẫn hoạt động trong mức resource headroom.
-- Hành vi theo TTL, idempotency, quyền tenant và hot-slot vẫn đúng.
+- **Measured RAM truly drops** for the same useful data volume.
+- **CPU and p95/p99** do not breach service limits.
+- Timeout rates or unintended Redis OOM/eviction rates do not rise.
+- Configurations persist properly across restarts/deployments.
+- Replication/persistence/backups stay within resource headroom.
+- TTL, idempotency, tenant isolation, and hot-slot behavior remain intact.
 
-Tránh báo “tối ưu thành công” chỉ vì OBJECT ENCODING của một Hash chuyển từ hashtable sang listpack trong lab. Có thể bạn đã vô tình giảm số field, thay payload hoặc bỏ những key có TTL mà workload thực cần.
+Avoid declaring "optimization succeeded" merely because one Hash's `OBJECT ENCODING` flipped from `hashtable` to `listpack` in a lab. You may have accidentally dropped fields, altered payloads, or stripped TTL keys needed by the real workload.
 
-### 17.3. Các ngộ nhận cần tránh
+### 17.3. Misconceptions to Avoid
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “TYPE hash nghĩa là Redis luôn dùng hashtable.” | Hash nhỏ có thể dùng listpack/encoding khác tùy version. |
-| “OBJECT ENCODING là data type public ổn định mãi.” | Đây là chi tiết implementation, có thể thay đổi theo release. |
-| “listpack luôn là nén gzip.” | Listpack tiết kiệm overhead nhờ encoding liên tiếp, khác nén payload ứng dụng. |
-| “44 ký tự Unicode luôn là embstr.” | Ngưỡng chuỗi dựa trên **byte** và implementation. |
-| “Hash dưới 512 field chắc chắn là listpack.” | Một field/value dài hoặc lịch sử conversion vẫn có thể khiến nó hashtable. |
-| “HDEL xuống dưới ngưỡng sẽ tự làm Hash nhỏ lại thành listpack.” | Không có bảo đảm downconversion tự động như vậy. |
-| “Set có chữ không thể dùng encoding gọn.” | Redis 7.2+ có Set listpack phù hợp. |
-| “SADD cùng member nhiều lần đều tăng SCARD.” | Set chỉ chứa member phân biệt. |
-| “ZADD cập nhật score khiến ZCARD tăng.” | Chỉ thêm member mới làm cardinality tăng. |
-| “List nhỏ sẽ có OBJECT ENCODING listpack.” | Quicklist là representation top-level thường gặp ở Redis mới. |
-| “Stream tối đa 100 entry vì stream-node-max-entries=100.” | Đây là giới hạn node, không phải tổng XLEN. |
-| “Tăng ngưỡng listpack luôn giảm p99.” | Cấu trúc gọn lớn có thể làm tra cứu/chuyển đổi chậm. |
-| “Tăng maxmemory sẽ thay encoding của Hash.” | maxmemory quyết định ngân sách keyspace, không phải encoding ngưỡng. |
-| “Conversion sang hashtable là eviction.” | Key vẫn tồn tại; eviction là loại bỏ key khi memory pressure. |
-| “SAMPLES 0 là miễn phí.” | Có thể tốn thời gian nếu duyệt aggregate lớn. |
-| “used_memory_rss phải lập tức giảm sau DEL.” | Allocator có thể giữ pages để tái sử dụng. |
-| “Một Hash lớn trong Redis Cluster tự chia field trên nhiều shard.” | Một key thuộc một slot/một owner primary. |
-| “String Java và byte Redis luôn cùng độ dài.” | Codec/Unicode có thể làm nhiều byte hơn số ký tự. |
-| “Compact Hash 8.10 tự bật và phù hợp mọi schema.” | Cần điều kiện phù hợp, phần auto-convert mặc định tắt và có overhead template. |
-| “Ngưỡng chỉnh được tức khắc sẽ tái mã hóa mọi key cũ.” | Hiệu lực lựa chọn theo thao tác/phiên bản, không phải rewrite tức thời tất cả object. |
+| "`TYPE hash` means Redis always uses `hashtable`." | Small Hashes can use `listpack`/other encodings depending on version. |
+| "`OBJECT ENCODING` is a permanently stable public data type." | It is an implementation detail that can change across releases. |
+| "`listpack` always means gzip compression." | Listpack saves overhead via contiguous encoding, distinct from payload compression. |
+| "44 Unicode characters are always `embstr`." | String thresholds depend on **bytes** and implementation. |
+| "A Hash under 512 fields is definitely `listpack`." | One long field/value or conversion history can still leave it `hashtable`. |
+| "`HDEL` below the threshold shrinks a Hash back to `listpack`." | No such automatic downconversion guarantee exists. |
+| "String Sets cannot use compact encoding." | Redis 7.2+ supports Set `listpack` when eligible. |
+| "Adding the same member via `SADD` multiple times raises `SCARD`." | Sets hold distinct members only. |
+| "Updating a score with `ZADD` raises `ZCARD`." | Only adding new members raises cardinality. |
+| "Small Lists have `OBJECT ENCODING listpack`." | `quicklist` is the standard top-level representation in modern Redis. |
+| "Streams cap at 100 entries because `stream-node-max-entries=100`." | That is a per-node threshold, not total `XLEN`. |
+| "Raising `listpack` thresholds always lowers p99." | Oversized compact structures can slow lookups and conversions. |
+| "Increasing `maxmemory` changes a Hash's encoding." | `maxmemory` governs keyspace budget, not encoding thresholds. |
+| "Converting to `hashtable` is eviction." | The key remains present; eviction removes keys under memory pressure. |
+| "`SAMPLES 0` is free." | Can be slow when traversing large aggregates. |
+| "`used_memory_rss` must drop immediately after `DEL`." | The allocator may retain pages for reuse. |
+| "One large Hash in Redis Cluster splits fields across shards." | One key belongs to one slot/one primary owner. |
+| "Java String length and Redis bytes always match." | Codecs/Unicode can produce more bytes than character count. |
+| "Redis 8.10 Compact Hash auto-enables and fits every schema." | Requires eligibility; auto-convert defaults to off and incurs template overhead. |
+| "Changing thresholds at runtime re-encodes all old keys." | Changes take effect per operation/version, not instant whole-DB rewrites. |
 
-### 17.4. Checklist trước khi tối ưu encoding
+### 17.4. Pre-Encoding-Optimization Checklist
 
-| Câu hỏi | Cần xác minh |
+| Question | What to verify |
 | --- | --- |
-| Redis phiên bản nào? | INFO server, đặc biệt mốc 7.0, 7.2, 8.10 |
-| Logical type khác encoding chưa? | TYPE và OBJECT ENCODING |
-| Config thực của node là gì? | CONFIG GET các ngưỡng tương ứng |
-| Số field/member thực là bao nhiêu? | HLEN, SCARD, ZCARD, LLEN, XLEN |
-| Có field/value/member dài bất thường? | Phân phối độ dài byte, serialized payload |
-| Bao nhiêu key đã dùng hashtable/skiplist? | Sample encoding theo schema |
-| Một key có lịch sử vượt ngưỡng không? | Event logs hoặc lab tái hiện |
-| Dữ liệu có thể nhóm thành Hash an toàn không? | TTL, field expiry, ACL, transaction, key schema |
-| Đổi schema có tạo hot key/hot slot không? | QPS, used_memory/slot, Cluster routing |
-| MEMORY USAGE được lấy mẫu thế nào? | SAMPLES và số key thực đo |
-| RSS có đúng là memory dữ liệu không? | used_memory, RSS, peak, allocator fragmentation |
-| Có đang bị eviction không? | maxmemory, policy, evicted_keys |
-| Có memory pressure do fork/replication không? | Persistence, CoW, buffers và headroom |
-| Workload có cần p99 thấp? | Benchmark sát ranh giới chuyển đổi |
-| Có cần scan dữ liệu production không? | Lấy mẫu, rate limit, ACL, bảo vệ tên key |
-| Redis phiên bản mới có template/encoding khác không? | Tài liệu version, tính năng opt-in |
-| Thay đổi có rollback không? | Staging/canary, backup, deployment config |
-| Ứng dụng Java có codec ổn định không? | Serializer, bytes, field names, version |
+| Which Redis version? | `INFO server`, especially milestones 7.0, 7.2, 8.10 |
+| Does logical type differ from encoding? | `TYPE` and `OBJECT ENCODING` |
+| What is the node's actual config? | `CONFIG GET` for corresponding thresholds |
+| What is actual field/member count? | `HLEN`, `SCARD`, `ZCARD`, `LLEN`, `XLEN` |
+| Are any fields/values/members abnormally long? | Byte length distribution, serialized payloads |
+| How many keys already use `hashtable`/`skiplist`? | Sample encodings by schema |
+| Does a key have threshold-crossing history? | Event logs or lab reproduction |
+| Can data be safely grouped into a Hash? | TTL, field expiry, ACL, transactions, key schema |
+| Does changing schema create hot keys/hot slots? | QPS, `used_memory`/slot, Cluster routing |
+| How is `MEMORY USAGE` sampled? | `SAMPLES` and keys actually measured |
+| Is RSS truly data memory? | `used_memory`, RSS, peak, allocator fragmentation |
+| Is eviction happening? | `maxmemory`, policy, `evicted_keys` |
+| Is there fork/replication memory pressure? | Persistence, CoW, buffers, and headroom |
+| Does the workload require low p99? | Benchmark right at conversion boundaries |
+| Must production data be scanned? | Sampling, rate limits, ACLs, key-name privacy |
+| Do newer Redis versions offer different templates/encodings? | Version docs, opt-in features |
+| Does the change have a rollback? | Staging/canary, backups, deployment config |
+| Does the Java app use a stable codec? | Serializer, bytes, field names, versioning |
 
-### 17.5. Câu hỏi tự kiểm tra
+### 17.5. Self-Check Questions
 
-1. Khác nhau giữa **TYPE** và **OBJECT ENCODING** là gì?
-2. Vì sao một Hash 10 field có thể dùng nhiều RAM hơn một Hash 100 field?
-3. Redis String có những encoding thường gặp nào?
-4. **embstr** thường áp dụng đến bao nhiêu byte ở nhiều Redis hiện đại? Vì sao 44 ký tự tiếng Việt không tương đương 44 byte?
-5. Vì sao String ban đầu embstr có thể trở thành raw sau APPEND?
-6. Hai điều kiện chính để Hash dùng listpack trong Redis 7.x là gì?
-7. Vì sao chỉ một Hash value dài có thể làm toàn Hash chuyển encoding?
-8. Redis có bảo đảm HDEL khiến hashtable chuyển ngược listpack không?
-9. **set-max-intset-entries** áp dụng cho Set như thế nào?
-10. Redis 7.2 bổ sung điều gì đáng chú ý cho Set chứa String member?
-11. Tại sao SADD lại một member trùng không vượt ngưỡng entries?
-12. **zset-max-listpack-value** đo byte member hay byte của score?
-13. Vì sao một ZSet vượt ngưỡng thường chuyển sang skiplist?
-14. **list-max-listpack-size=-2** thường mang ý nghĩa gì?
-15. **list-compress-depth=1** giữ những node nào không nén?
-16. Vì sao OBJECT ENCODING của List thường là quicklist dù bên trong dùng listpack?
-17. **stream-node-max-entries=100** có nghĩa Stream chỉ chứa tối đa 100 entry không?
-18. **MEMORY USAGE key SAMPLES 0** có lợi/hại gì?
-19. **used_memory** và **used_memory_rss** khác nhau thế nào?
-20. maxmemory-policy và internal encoding có phải cùng một cơ chế không?
-21. Vì sao tăng ngưỡng Hash listpack quá cao có thể làm p99 tệ?
-22. Redis Cluster có chia field của một Hash cực lớn qua nhiều primary không?
-23. Những điều kiện nào khiến compact hashes Redis 8.10 phù hợp?
-24. Khi một Redis node báo OOM, nên điều tra những gì trước khi tăng ngưỡng listpack?
-25. Nếu Redis 7.4 lab HSET f5 làm Hash chuyển hashtable, bạn cần đọc những lệnh nào để xác minh dữ liệu vẫn đúng?
+1. What is the difference between **TYPE** and **OBJECT ENCODING**?
+2. Why can a 10-field Hash consume more RAM than a 100-field Hash?
+3. What are the common encodings for Redis String?
+4. Up to how many bytes does **embstr** typically apply in modern Redis? Why are 44 Vietnamese characters not equal to 44 bytes?
+5. Why can an initially `embstr` String become `raw` after `APPEND`?
+6. What are the two main conditions for a Hash to use `listpack` in Redis 7.x?
+7. Why can just one long Hash value convert the entire Hash's encoding?
+8. Does Redis guarantee `HDEL` converts `hashtable` back to `listpack`?
+9. How does **set-max-intset-entries** apply to Sets?
+10. What notable feature did Redis 7.2 add for Sets with String members?
+11. Why does calling `SADD` with a duplicate member not cross the entries threshold?
+12. Does **zset-max-listpack-value** measure member bytes or score bytes?
+13. Why does a ZSet crossing thresholds usually switch to `skiplist`?
+14. What does **list-max-listpack-size=-2** usually mean?
+15. Which nodes does **list-compress-depth=1** leave uncompressed?
+16. Why is a List's `OBJECT ENCODING` usually `quicklist` even though it uses `listpack` internally?
+17. Does **stream-node-max-entries=100** mean a Stream holds at most 100 entries?
+18. What are the pros/cons of **MEMORY USAGE key SAMPLES 0**?
+19. How do **used_memory** and **used_memory_rss** differ?
+20. Are `maxmemory-policy` and internal encoding the same mechanism?
+21. Why can setting Hash `listpack` thresholds too high hurt p99?
+22. Does Redis Cluster split fields of a giant Hash across multiple primaries?
+23. Under what conditions are Redis 8.10 compact hashes suitable?
+24. When a Redis node reports OOM, what should you investigate before raising `listpack` thresholds?
+25. In a Redis 7.4 lab, if `HSET f5` converts the Hash to `hashtable`, which commands verify the data remains intact?
 
-### 17.6. Gợi ý trả lời
+### 17.6. Suggested Answers
 
-1. TYPE là kiểu logic/API; OBJECT ENCODING là representation Redis dùng để lưu value.
-2. Độ dài value/field, encoding, metadata, lịch sử conversion và allocator đều ảnh hưởng memory.
+1. `TYPE` is the logical/API type; `OBJECT ENCODING` is the internal representation Redis uses to store the value.
+2. Value/field length, encoding, metadata, conversion history, and allocator all affect memory.
 3. **int, embstr, raw**.
-4. Thường tối đa **44 byte**; UTF-8 có thể dùng nhiều byte mỗi ký tự.
-5. APPEND cần biểu diễn SDS có khả năng cập nhật, Redis có thể chuyển sang raw.
-6. Số field và kích thước byte mỗi field/value không vượt ngưỡng.
-7. Listpack có điều kiện giới hạn độ dài; một phần tử không phù hợp ép representation tổng quát.
-8. Không, thường vẫn hashtable sau khi giảm field count.
-9. Giới hạn cardinality của intset chứa các member integer hợp lệ.
-10. **Set listpack** cho Set nhỏ có member chuỗi.
-11. Cardinality không đổi khi member đã tồn tại.
-12. Độ dài byte của **member**.
-13. Skiplist/index phù hợp tập lớn và thao tác có thứ tự.
-14. Node listpack của quicklist thường giới hạn khoảng **8 KiB**.
-15. Node đầu và node cuối không nén, node giữa có thể nén theo cấu hình.
-16. Quicklist là cấu trúc List cấp top-level, listpack nằm bên trong node.
-17. Không, đó là ngưỡng phân chia node, không giới hạn tổng XLEN.
-18. Đo nhiều nested values hơn nhưng có thể tốn CPU trên aggregate lớn.
-19. used_memory là allocator allocation; RSS là resident size OS ghi nhận.
-20. Không; maxmemory-policy chọn evict/error khi chịu memory pressure.
-21. Tìm kiếm trên cấu trúc compact lớn và conversion ở ranh giới có thể tốn CPU.
-22. Không, một Redis key vẫn thuộc một slot/primary.
-23. Nhiều Hash chung field-name schema ổn định, dùng Redis 8.10+ và tính năng phù hợp.
-24. maxmemory/policy, key count/size, TTL, eviction, fragmentation, buffers và capacity.
-25. TYPE, OBJECT ENCODING, MEMORY USAGE, HLEN, HGET hoặc HGETALL trong môi trường lab.
+4. Usually up to **44 bytes**; UTF-8 can use multiple bytes per character.
+5. `APPEND` requires an updatable SDS representation, so Redis may convert to `raw`.
+6. Field count and byte size of each field/value do not exceed thresholds.
+7. `listpack` imposes length constraints; a single ineligible element forces general representation.
+8. No, it usually stays `hashtable` after reducing field count.
+9. Limits cardinality of `intset` holding eligible integer members.
+10. **Set listpack** for small Sets with string members.
+11. Cardinality does not change when the member already exists.
+12. Byte length of the **member**.
+13. `skiplist`/index suits large sets and ordered operations.
+14. Quicklist's listpack nodes are normally capped around **8 KiB**.
+15. The head node and tail node remain uncompressed; middle nodes can be compressed per config.
+16. `quicklist` is the top-level List structure; `listpack` sits inside each node.
+17. No, it is a node-splitting threshold, not a total `XLEN` limit.
+18. Inspects more nested values for accuracy yet can burn CPU on large aggregates.
+19. `used_memory` is allocator allocation; RSS is OS-reported resident size.
+20. No; `maxmemory-policy` picks evictions/errors under memory pressure.
+21. Scanning large compact structures and boundary conversions can burn CPU.
+22. No, one Redis key belongs to one slot/primary.
+23. Many Hashes sharing a stable field-name schema, running Redis 8.10+ with eligible configs.
+24. `maxmemory`/policy, key count/size, TTLs, evictions, fragmentation, buffers, and capacity.
+25. `TYPE`, `OBJECT ENCODING`, `MEMORY USAGE`, `HLEN`, `HGET`, or `HGETALL` in a lab environment.
 
-### 17.7. Bài tập tình huống
+### 17.7. Scenario Exercise
 
-Một nền tảng Java có:
+A Java platform has:
 
 ~~~text
-2.000.000 user profiles lưu trong Redis Hash
-60% profile chứa 8 field ngắn
-30% profile chứa 300 field ngắn
-10% profile chứa 600 field, một số value là JSON dài
-Redis 7.4 với hash-max-listpack-entries=512, value=64
-Yêu cầu p99 HGET < 5 ms, không OOM lúc BGSAVE
-Mỗi user có TTL độc lập, profile đọc nhiều hơn ghi
+2,000,000 user profiles stored in Redis Hashes
+60% of profiles have 8 short fields
+30% of profiles have 300 short fields
+10% of profiles have 600 fields, with some values being long JSON
+Redis 7.4 with hash-max-listpack-entries=512, value=64
+Requirement: p99 HGET < 5 ms, no OOM during BGSAVE
+Each user has an independent TTL; profiles are read-heavy
 ~~~
 
-Hãy đề xuất kế hoạch tối ưu:
+Propose an optimization plan:
 
-1. Phân loại profile có thể listpack và profile sẽ thành hashtable do **entries** hoặc **byte length**.
-2. Giải thích vì sao **không thể cam kết** tất cả profile 8 field đang listpack nếu chưa đọc OBJECT ENCODING.
-3. Xác định những metric Redis/Java sẽ lấy trước khi đổi config.
-4. So sánh config entries=512 với entries=1024 trên staging, cùng dữ liệu và thứ tự thao tác.
-5. Đo ranh giới conversion, RAM/RSS, memory của key mẫu, HGET/HSET p99.
-6. Đề xuất cách xử lý profile JSON dài mà không ép tất cả profile vào hashtable.
-7. Đánh giá **Redis 8.10 compact hash** nếu nhiều profile có chung field-name schema; giải thích điều kiện opt-in và rủi ro không phù hợp khi field names rất động.
-8. Thiết kế rollout/canary/rollback và backup/restore phù hợp.
-9. Nếu profile được đưa vào Cluster, giải thích việc chọn tag theo user và tránh hot tenant.
+1. Classify which profiles can stay `listpack` and which will become `hashtable` due to **entries** or **byte length**.
+2. Explain why you **cannot guarantee** all 8-field profiles are `listpack` without checking `OBJECT ENCODING`.
+3. Identify Redis/Java metrics to capture before altering configs.
+4. Compare `entries=512` vs. `entries=1024` on staging using identical data and operation order.
+5. Measure conversion boundaries, RAM/RSS, sample key memory, and `HGET`/`HSET` p99.
+6. Propose how to handle long JSON profiles without forcing every profile into `hashtable`.
+7. Evaluate **Redis 8.10 compact hash** if many profiles share a field-name schema; explain opt-in conditions and risks when field names are highly dynamic.
+8. Design rollout/canary/rollback and backup/restore appropriately.
+9. If profiles move to Cluster, explain choosing per-user tags and avoiding hot tenants.
 
-**Tiêu chí hoàn thành:** chứng minh bằng dữ liệu rằng mức RAM tiết kiệm vượt chi phí CPU/latency và không phá TTL, idempotency, tính đúng đắn hoặc khả năng khôi phục của hệ thống. Không chấp nhận câu trả lời “tăng listpack entries là chắc chắn nhanh hơn” nếu không có benchmark.
+**Completion criterion:** prove with data that RAM savings outweigh CPU/latency cost without breaking TTLs, idempotency, correctness, or recoverability. Answers claiming "raising listpack entries is definitely faster" without benchmarks are unacceptable.
 
-### 17.8. Tài liệu tham khảo kỹ thuật
+### 17.8. Technical References
 
-Các tài liệu chính thức nên tra theo **Redis version đang triển khai**:
+Consult official documentation matching your **deployed Redis version**:
 
-- [Redis OBJECT ENCODING — các loại encoding nội bộ](https://redis.io/docs/latest/commands/object-encoding/)
-- [Redis Memory optimization — ngưỡng Hash/Set/ZSet](https://redis.io/docs/latest/management/optimization/memory-optimization/)
-- [Redis MEMORY USAGE — key memory và SAMPLES](https://redis.io/docs/latest/commands/memory-usage/)
-- [Redis INFO — các chỉ số bộ nhớ/allocator](https://redis.io/docs/latest/commands/info/)
-- [Redis CONFIG GET — cách đọc cấu hình hiện hành](https://redis.io/docs/latest/commands/config-get/)
-- [Redis hashes — compact hash/template từ Redis 8.10](https://redis.io/docs/latest/develop/data-types/hashes/)
-- [Redis 8.10 — những thay đổi encoding và tính năng mới](https://redis.io/docs/latest/develop/whats-new/8-10/)
+- [Redis OBJECT ENCODING — internal encoding types](https://redis.io/docs/latest/commands/object-encoding/)
+- [Redis Memory optimization — Hash/Set/ZSet thresholds](https://redis.io/docs/latest/management/optimization/memory-optimization/)
+- [Redis MEMORY USAGE — key memory and SAMPLES](https://redis.io/docs/latest/commands/memory-usage/)
+- [Redis INFO — memory/allocator metrics](https://redis.io/docs/latest/commands/info/)
+- [Redis CONFIG GET — reading active configuration](https://redis.io/docs/latest/commands/config-get/)
+- [Redis hashes — compact hash/template from Redis 8.10](https://redis.io/docs/latest/develop/data-types/hashes/)
+- [Redis 8.10 — encoding changes and new features](https://redis.io/docs/latest/develop/whats-new/8-10/)
 - [Lettuce JavaDoc — Redis key/server commands](https://javadoc.io/doc/io.lettuce/lettuce-core)
 
-**Kết luận:** Redis chọn **internal encoding** để cân bằng RAM với chi phí CPU cho từng kiểu dữ liệu. String có int/embstr/raw; Hash, Set và Sorted Set có những ngưỡng cho encoding gọn như listpack/intset trước khi chuyển sang hashtable/skiplist; List dùng quicklist với các node listpack; Streams dùng radix tree và các node listpack. **Conversion và ngưỡng encoding khác eviction và TTL**, không tự tạo rollback hay giới hạn số phần tử nghiệp vụ. Với hệ thống Java/Redis production, hãy quan sát TYPE, OBJECT ENCODING, MEMORY USAGE, INFO memory, kiểm tra byte serialization và Redis version, đo p99 tại ranh giới chuyển đổi rồi mới điều chỉnh config; bảo đảm không đánh đổi tính đúng đắn và khả năng khôi phục chỉ để giảm một chỉ số RAM.
+**Conclusion:** Redis picks **internal encodings** to balance RAM against CPU cost for each data type. String has `int`/`embstr`/`raw`; Hash, Set, and Sorted Set have thresholds for compact encodings like `listpack`/`intset` before converting to `hashtable`/`skiplist`; List uses `quicklist` with `listpack` nodes; Streams use radix trees and `listpack` nodes. **Conversions and encoding thresholds differ from eviction and TTL**, neither auto-rolling back nor imposing business element limits. For production Java/Redis systems, inspect `TYPE`, `OBJECT ENCODING`, `MEMORY USAGE`, `INFO memory`, verify serialized bytes and Redis version, and measure p99 at conversion boundaries before tuning configs; ensure correctness and recoverability are never traded away just to lower a single RAM metric.

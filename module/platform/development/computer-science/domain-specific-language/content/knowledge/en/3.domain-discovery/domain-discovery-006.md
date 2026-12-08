@@ -1,36 +1,36 @@
-﻿# Sự kiện và trạng thái
+﻿# Events and States
 
-Khi mô hình hóa một miền bằng ngôn ngữ miền chuyên biệt (Domain-Specific Language, DSL), hai khái niệm quan trọng là **sự kiện (event)** và **trạng thái (state)**. Sự kiện mô tả một điều đã xảy ra hoặc vừa được ghi nhận trong miền; trạng thái mô tả tình hình hiện tại của một đối tượng tại một thời điểm. Ví dụ, `OrderPlaced` là sự kiện cho biết một đơn hàng đã được đặt, còn `PendingPayment` có thể là trạng thái hiện tại của đơn hàng đó.
+When modeling a domain with a Domain-Specific Language (DSL), two fundamental concepts are **event** and **state**. An event describes something that has happened or has just been recorded in the domain; a state describes the current situation of an object at a point in time. For example, `OrderPlaced` is an event indicating an order was placed, while `PendingPayment` may be the current state of that order.
 
-Phân biệt rõ hai khái niệm giúp DSL biểu diễn quy trình và hành vi của miền một cách chính xác. Sự kiện thường là đầu vào kích hoạt xử lý hoặc làm thay đổi dữ liệu. Trạng thái cho biết đối tượng đang ở giai đoạn nào, những hành động nào được phép và những điều kiện nào cần được thỏa mãn trước khi chuyển sang giai đoạn tiếp theo. Trong một DSL mô tả quy trình, mô hình sự kiện và trạng thái thường kết hợp thành một máy trạng thái hoặc một luồng xử lý theo sự kiện.
+Clearly distinguishing these two concepts helps the DSL accurately represent domain processes and behavior. Events are typically inputs that trigger processing or mutate data. States indicate which stage an object is in, which actions are permitted, and which conditions must be satisfied before advancing to the next stage. In a process-modeling DSL, event and state models often combine into a state machine or an event-driven processing flow.
 
-## 1. Sự kiện trong miền nghiệp vụ
+## 1. Events in the Business Domain
 
-Sự kiện là một sự việc có ý nghĩa đối với miền, xảy ra tại một thời điểm và có thể được hệ thống hoặc người dùng quan tâm. Sự kiện thường được đặt tên ở dạng đã xảy ra, chẳng hạn `OrderPlaced`, `PaymentReceived`, `ShipmentDispatched` hoặc `AccountSuspended`.
+An event is a domain-meaningful occurrence that happens at a point in time and may be of interest to the system or users. Events are typically named in the past tense, such as `OrderPlaced`, `PaymentReceived`, `ShipmentDispatched`, or `AccountSuspended`.
 
-Một sự kiện có thể được phát sinh bởi người dùng, một hệ thống bên ngoài, một thiết bị, một lịch định kỳ hoặc kết quả xử lý của chính ứng dụng. Ví dụ:
+An event may be emitted by a user, an external system, a device, a recurring schedule, or the result of the application's own processing. Examples:
 
-- Khách hàng gửi yêu cầu đặt hàng.
-- Cổng thanh toán xác nhận đã nhận tiền.
-- Kho hàng ghi nhận một lô hàng đã được xuất.
-- Hệ thống phát hiện thời hạn hợp đồng đã kết thúc.
-- Nhân viên phê duyệt một hồ sơ.
+- A customer submits an order request.
+- A payment gateway confirms receipt of funds.
+- A warehouse records that a shipment has been dispatched.
+- The system detects that a contract term has expired.
+- A staff member approves an application.
 
-Sự kiện diễn tả điều đã xảy ra, thay vì chỉ mô tả ý định hoặc một lệnh cần thực hiện. `PaymentReceived` có nghĩa là khoản thanh toán đã được ghi nhận; `ReceivePayment` có thể là một yêu cầu hoặc lệnh yêu cầu hệ thống xử lý thanh toán. Phân biệt này quan trọng vì một yêu cầu có thể bị từ chối hoặc thất bại, trong khi sự kiện xác nhận kết quả đã xảy ra.
+An event expresses what has already happened, rather than merely describing an intent or a command to execute. `PaymentReceived` means payment has been recorded; `ReceivePayment` would be a request or command asking the system to process payment. This distinction matters because a request can be rejected or fail, whereas an event confirms an outcome that occurred.
 
-### 1.1. Cấu trúc của một sự kiện
+### 1.1. Structure of an Event
 
-Một sự kiện thường có các thông tin sau:
+An event typically contains the following information:
 
-- **Định danh:** mã duy nhất để nhận biết một lần phát sinh sự kiện.
-- **Loại sự kiện:** tên thể hiện ý nghĩa, ví dụ `PaymentReceived`.
-- **Đối tượng liên quan:** đơn hàng, tài khoản, hợp đồng hoặc thực thể chịu ảnh hưởng.
-- **Dữ liệu sự kiện:** các giá trị cần thiết để mô tả điều đã xảy ra, ví dụ số tiền và mã giao dịch.
-- **Thời điểm:** thời điểm sự kiện xảy ra hoặc được hệ thống ghi nhận.
-- **Nguồn phát sinh:** người dùng, dịch vụ, thiết bị hoặc hệ thống tạo sự kiện.
-- **Ngữ cảnh tương quan:** mã yêu cầu, phiên giao dịch hoặc quy trình để liên kết sự kiện với các sự kiện khác.
+- **Identifier:** a unique ID identifying one occurrence of the event.
+- **Event type:** a name conveying meaning, such as `PaymentReceived`.
+- **Related object:** the order, account, contract, or entity affected.
+- **Event payload:** values needed to describe what happened, such as amount and transaction ID.
+- **Timestamp:** when the event occurred or was recorded by the system.
+- **Source:** the user, service, device, or system that produced the event.
+- **Correlation context:** a request ID, transaction session, or workflow ID linking the event to other events.
 
-Ví dụ một sự kiện thanh toán có thể được biểu diễn dưới dạng dữ liệu:
+For example, a payment event can be represented as data:
 
 ```json
 {
@@ -44,71 +44,71 @@ Ví dụ một sự kiện thanh toán có thể được biểu diễn dưới 
 }
 ```
 
-Đây là một cấu trúc minh họa. DSL có thể cung cấp cú pháp ngắn gọn hơn, nhưng vẫn cần quy định trường nào bắt buộc, kiểu dữ liệu, đơn vị, múi giờ và cách xử lý dữ liệu không hợp lệ.
+This is an illustrative structure. A DSL may offer more concise syntax, yet still needs to specify which fields are required, data types, units, time zones, and how invalid data is handled.
 
-### 1.2. Sự kiện và lệnh
+### 1.2. Events and Commands
 
-Lệnh (command) thể hiện yêu cầu thực hiện một hành động; sự kiện (event) thể hiện kết quả hoặc sự việc đã xảy ra. Một lệnh có thể được chấp nhận hoặc từ chối. Nếu được chấp nhận và xử lý thành công, nó có thể dẫn đến một hoặc nhiều sự kiện.
+A command expresses a request to perform an action; an event expresses a result or fact that has occurred. A command can be accepted or rejected. If accepted and processed successfully, it may produce one or more events.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Command | Yêu cầu hệ thống thực hiện việc gì đó | `PlaceOrder` |
-| Event | Ghi nhận việc gì đã xảy ra | `OrderPlaced` |
-| State | Tình hình hiện tại của đối tượng | `PendingPayment` |
-| Query | Yêu cầu đọc thông tin | `GetOrderStatus` |
+| Command | Request the system to do something | `PlaceOrder` |
+| Event | Record that something has happened | `OrderPlaced` |
+| State | Current situation of an object | `PendingPayment` |
+| Query | Request to read information | `GetOrderStatus` |
 
-Ví dụ, khách hàng gửi lệnh `PlaceOrder`. Hệ thống kiểm tra dữ liệu và tồn kho. Nếu đơn hàng hợp lệ, hệ thống ghi nhận sự kiện `OrderPlaced`; trạng thái đơn hàng sau đó có thể chuyển sang `PendingPayment`. Nếu tồn kho không đủ, lệnh có thể bị từ chối và không phát sinh sự kiện `OrderPlaced`.
+For example, a customer sends a `PlaceOrder` command. The system validates data and inventory. If the order is valid, the system records an `OrderPlaced` event; the order's state may then transition to `PendingPayment`. If inventory is insufficient, the command may be rejected and no `OrderPlaced` event is emitted.
 
-Một DSL có thể biểu diễn cả lệnh và sự kiện, nhưng không nên dùng cùng một tên hoặc ngữ nghĩa cho cả hai. Nếu người đọc không biết một câu lệnh là yêu cầu hay thông báo về kết quả đã xảy ra, việc hiểu luồng xử lý sẽ trở nên khó khăn.
+A DSL can represent both commands and events, but it should not use the same name or semantics for both. If readers cannot tell whether a statement is a request or a notification of an already-occurred outcome, understanding the processing flow becomes difficult.
 
-## 2. Trạng thái của đối tượng miền
+## 2. States of Domain Objects
 
-Trạng thái mô tả tình hình hiện tại của một đối tượng tại một thời điểm. Nó thường được xác định từ các dữ liệu đã ghi nhận và những sự kiện đã được xử lý. Một đơn hàng có thể ở trạng thái `Draft`, `PendingPayment`, `Paid`, `Shipped`, `Delivered` hoặc `Cancelled`.
+A state describes the current situation of an object at a given time. It is usually determined from recorded data and processed events. An order can be in states `Draft`, `PendingPayment`, `Paid`, `Shipped`, `Delivered`, or `Cancelled`.
 
-Trạng thái giúp hệ thống trả lời các câu hỏi như:
+States help the system answer questions such as:
 
-- Đối tượng đang ở giai đoạn nào của quy trình?
-- Hành động nào được phép ở giai đoạn này?
-- Điều kiện nào cần có để chuyển sang giai đoạn tiếp theo?
-- Đối tượng đã hoàn thành hay đang chờ xử lý?
+- What stage of the process is the object currently in?
+- Which actions are allowed at this stage?
+- Which conditions must be met to advance to the next stage?
+- Is the object finished or awaiting processing?
 
-Không phải mọi thuộc tính của đối tượng đều là trạng thái của một máy trạng thái. Tên khách hàng, địa chỉ giao hàng và ghi chú là dữ liệu mô tả. `PendingPayment` và `Shipped` là các trạng thái quy trình vì chúng xác định giai đoạn và những chuyển tiếp hợp lệ. Trong một số miền, giá trị thuộc tính cũng có thể quyết định trạng thái, chẳng hạn số dư tài khoản âm dẫn đến trạng thái `Overdrawn`.
+Not every attribute of an object is a state in a state machine. Customer name, shipping address, and notes are descriptive data. `PendingPayment` and `Shipped` are process states because they determine stages and valid transitions. In some domains, attribute values can also determine state—for example, a negative account balance leading to state `Overdrawn`.
 
-### 2.1. Trạng thái hiện tại và lịch sử
+### 2.1. Current State and History
 
-Trạng thái hiện tại là kết quả đang có hiệu lực tại thời điểm quan sát. Lịch sử là tập hợp các sự kiện hoặc thay đổi đã xảy ra trước đó. Hai đơn hàng có thể cùng ở trạng thái `Paid` nhưng có lịch sử khác nhau: một đơn được thanh toán bằng thẻ, đơn còn lại được thanh toán bằng chuyển khoản.
+Current state is the active status at the time of observation. History is the collection of events or changes that occurred previously. Two orders might both be in state `Paid` yet have different histories: one paid by card, the other by bank transfer.
 
-Trạng thái hiện tại thường phù hợp cho việc hiển thị nhanh hoặc kiểm tra hành động tiếp theo. Lịch sử cần thiết khi phải giải thích vì sao đối tượng đến trạng thái đó, kiểm toán thay đổi hoặc tái tạo một quá trình xử lý. Một hệ thống có thể lưu cả trạng thái hiện tại lẫn lịch sử sự kiện.
+Current state is usually suited for quick display or checking the next allowed action. History is necessary when explaining why an object reached that state, auditing changes, or reconstructing a processing sequence. A system may store both current state and event history.
 
-### 2.2. Trạng thái đơn và trạng thái kết hợp
+### 2.2. Single State and Composite State
 
-Một đối tượng có thể có một trạng thái đơn tại mỗi thời điểm, ví dụ đơn hàng chỉ ở một trong các trạng thái `Draft`, `PendingPayment`, `Paid` hoặc `Cancelled`. Tuy nhiên, hệ thống thực tế có thể theo dõi nhiều khía cạnh độc lập. Đơn hàng có thể đã thanh toán nhưng chưa đóng gói; thanh toán có trạng thái `Settled`, còn giao hàng có trạng thái `Preparing`.
+An object may hold a single state at any given time—for example, an order is in only one of `Draft`, `PendingPayment`, `Paid`, or `Cancelled`. However, real systems often track multiple independent aspects. An order may be paid yet not packed; payment has state `Settled`, while fulfillment has state `Preparing`.
 
-Khi nhiều khía cạnh có vòng đời riêng, nên mô hình chúng thành các máy trạng thái hoặc thuộc tính trạng thái riêng thay vì tạo một danh sách trạng thái kết hợp quá lớn như `PaidAndPreparing`, `PaidAndShipped`, `UnpaidAndPreparing`... Cách tách này giảm số tổ hợp và làm rõ trách nhiệm của từng quy trình.
+When multiple aspects have independent lifecycles, model them as separate state machines or separate state attributes rather than creating an oversized list of combined states such as `PaidAndPreparing`, `PaidAndShipped`, `UnpaidAndPreparing`, etc. Separating them reduces combinatorial explosion and clarifies each process's responsibility.
 
-## 3. Mối quan hệ giữa sự kiện và trạng thái
+## 3. Relationship Between Events and States
 
-Sự kiện và trạng thái liên hệ với nhau theo một quy tắc cơ bản: một sự kiện được xử lý trong ngữ cảnh trạng thái hiện tại có thể tạo ra trạng thái mới. Tuy nhiên, không phải sự kiện nào cũng làm thay đổi trạng thái. Một sự kiện như `CustomerViewedOrder` có thể chỉ được ghi nhận để phân tích, còn `PaymentReceived` có thể làm đơn hàng chuyển từ `PendingPayment` sang `Paid`.
+Events and states relate through a fundamental rule: an event processed in the context of the current state can produce a new state. However, not every event changes state. An event like `CustomerViewedOrder` might only be logged for analytics, whereas `PaymentReceived` can transition an order from `PendingPayment` to `Paid`.
 
-Có thể mô tả quan hệ này bằng hàm chuyển trạng thái:
+This relationship can be described by a state transition function:
 
 \[
 S_{t+1} = \delta(S_t, E_t, C_t)
 \]
 
-Trong đó:
+Where:
 
-- \(S_t\) là trạng thái trước khi xử lý.
-- \(E_t\) là sự kiện được tiếp nhận.
-- \(C_t\) là ngữ cảnh hoặc dữ liệu cần thiết để đánh giá.
-- \(\delta\) là quy tắc chuyển trạng thái.
-- \(S_{t+1}\) là trạng thái sau khi xử lý.
+- \(S_t\) is the state before processing.
+- \(E_t\) is the received event.
+- \(C_t\) is the context or data required for evaluation.
+- \(\delta\) is the state transition rule.
+- \(S_{t+1}\) is the state after processing.
 
-Nếu sự kiện không hợp lệ trong trạng thái hiện tại, hệ thống có thể từ chối xử lý, ghi nhận sự kiện vào vùng chờ hoặc áp dụng một chính sách khôi phục. Cách xử lý phải được định nghĩa trong ngữ nghĩa DSL.
+If an event is invalid in the current state, the system may reject processing, place the event in a holding queue, or apply a recovery policy. The handling behavior must be defined in the DSL semantics.
 
-Ví dụ:
+Example:
 
-| Trạng thái hiện tại | Sự kiện | Trạng thái tiếp theo |
+| Current State | Event | Next State |
 |---|---|---|
 | `Draft` | `OrderSubmitted` | `PendingPayment` |
 | `PendingPayment` | `PaymentReceived` | `Paid` |
@@ -117,21 +117,21 @@ Ví dụ:
 | `Draft` | `OrderCancelled` | `Cancelled` |
 | `PendingPayment` | `OrderCancelled` | `Cancelled` |
 
-Bảng này là một phần của mô hình trạng thái. Nó cho biết chuyển tiếp nào được phép. Ví dụ, `DeliveryConfirmed` không nên đưa một đơn hàng đang ở `PendingPayment` sang `Delivered` nếu quy trình yêu cầu thanh toán và giao hàng theo đúng thứ tự.
+This table is part of a state model. It shows which transitions are permitted. For example, `DeliveryConfirmed` should not move an order from `PendingPayment` to `Delivered` if the process requires payment and shipping to occur in order.
 
-## 4. Máy trạng thái hữu hạn
+## 4. Finite-State Machines
 
-Máy trạng thái hữu hạn (Finite-State Machine, FSM) là mô hình gồm một tập trạng thái hữu hạn và các chuyển tiếp giữa chúng. Máy trạng thái thường có:
+A Finite-State Machine (FSM) is a model consisting of a finite set of states and transitions between them. A state machine typically includes:
 
-- Tập trạng thái có thể có.
-- Trạng thái bắt đầu.
-- Các sự kiện hoặc điều kiện kích hoạt chuyển tiếp.
-- Quy tắc xác định trạng thái tiếp theo.
-- Một hoặc nhiều trạng thái kết thúc, nếu quy trình có điểm kết thúc.
+- The set of possible states.
+- An initial state.
+- Events or conditions that trigger transitions.
+- Rules determining the next state.
+- One or more terminal states, if the process has an end point.
 
-Máy trạng thái giúp DSL mô tả vòng đời đối tượng một cách trực quan. Người viết có thể khai báo trạng thái và chuyển tiếp thay vì tự xây dựng nhiều nhánh điều kiện rải rác trong mã ứng dụng.
+State machines help a DSL describe object lifecycles visually and clearly. Authors can declare states and transitions instead of scattering conditional branches throughout application code.
 
-Ví dụ sơ đồ vòng đời đơn hàng:
+Example order lifecycle diagram:
 
 ```mermaid
 stateDiagram-v2
@@ -146,17 +146,17 @@ stateDiagram-v2
     Cancelled --> [*]
 ```
 
-Sơ đồ cho thấy `Delivered` và `Cancelled` là các trạng thái kết thúc trong quy trình minh họa. Một hệ thống thực tế có thể có thêm trạng thái hoàn tiền, giao thất bại hoặc yêu cầu trả hàng. Khi thiết kế, cần xác định liệu trạng thái kết thúc có thể được mở lại hay không và sự kiện nào được phép xảy ra sau đó.
+The diagram shows `Delivered` and `Cancelled` as terminal states in the illustrative workflow. A real system might add states for refund, delivery failure, or return requests. During design, determine whether a terminal state can be reopened and which events are allowed afterward.
 
-### 4.1. Trạng thái bắt đầu và kết thúc
+### 4.1. Initial and Terminal States
 
-Trạng thái bắt đầu là trạng thái mà đối tượng nhận khi được tạo hoặc khi quy trình khởi động. Trạng thái kết thúc biểu thị quy trình đã hoàn tất theo một kết quả xác định. Một quy trình có thể có nhiều trạng thái kết thúc, chẳng hạn `Completed`, `Rejected` và `Cancelled`.
+The initial state is the state an object receives when created or when the process starts. A terminal state indicates the process has finished with a defined outcome. A process can have multiple terminal states, such as `Completed`, `Rejected`, and `Cancelled`.
 
-Không nên mặc định rằng mọi trạng thái có tên nghe như kết thúc đều không thể thay đổi. Một đơn hàng `Cancelled` có thể được mở lại theo chính sách đặc biệt; một hồ sơ `Approved` có thể bị thu hồi nếu xuất hiện thông tin mới. Nếu có chuyển tiếp như vậy, DSL cần khai báo rõ điều kiện và quyền thực hiện.
+Do not assume that every state whose name sounds final is immutable. A `Cancelled` order might be reopened under a special policy; an `Approved` application might be revoked if new information emerges. If such transitions exist, the DSL needs to declare the conditions and permissions explicitly.
 
-### 4.2. Chuyển tiếp có điều kiện
+### 4.2. Guarded Transitions
 
-Một sự kiện có thể chỉ hợp lệ khi điều kiện bảo vệ (guard condition) được thỏa mãn. Ví dụ, sự kiện `ShipmentDispatched` chỉ được chấp nhận khi đơn hàng đã thanh toán và kho đã xác nhận đủ hàng.
+An event may be valid only when a guard condition is satisfied. For example, `ShipmentDispatched` is accepted only when the order is paid and the warehouse has confirmed sufficient reserved stock.
 
 ```text
 transition Paid -> Shipped
@@ -164,11 +164,11 @@ transition Paid -> Shipped
     when inventory.reserved == order.itemCount
 ```
 
-Điều kiện `when` quyết định chuyển tiếp có được phép hay không. Nếu điều kiện không thỏa mãn, hệ thống cần xác định phản hồi: từ chối sự kiện, trì hoãn xử lý, hoặc phát sinh một kết quả nghiệp vụ như `ShipmentBlocked`. Không nên âm thầm bỏ qua sự kiện vì người vận hành sẽ khó biết vì sao quy trình không tiến triển.
+The `when` condition decides whether the transition is allowed. If the condition is not satisfied, the system must define the response: reject the event, defer processing, or emit a business result such as `ShipmentBlocked`. Do not silently ignore the event, or operators will struggle to understand why the process is stuck.
 
-### 4.3. Hành động khi chuyển tiếp
+### 4.3. Transition Actions
 
-Một chuyển tiếp có thể phát sinh hành động phụ, ví dụ ghi thời điểm thanh toán, tạo yêu cầu đóng gói hoặc phát thông báo. DSL nên phân biệt điều kiện chuyển tiếp, thay đổi trạng thái và hiệu ứng phụ để có thể kiểm tra và kiểm soát chúng.
+A transition may trigger side actions, such as recording payment timestamp, creating a packing request, or sending a notification. The DSL should separate transition conditions, state changes, and side effects so they can be verified and controlled.
 
 ```text
 transition PendingPayment -> Paid
@@ -177,13 +177,13 @@ transition PendingPayment -> Paid
     do emit OrderPaid
 ```
 
-Trong ví dụ, sự kiện `PaymentReceived` kích hoạt chuyển tiếp. Hệ thống ghi mã giao dịch và phát sự kiện miền `OrderPaid`. Nếu hành động phụ gọi dịch vụ bên ngoài, cần quy định cách xử lý lỗi và tránh thực hiện lặp lại khi cùng một sự kiện được xử lý nhiều lần.
+In this example, the `PaymentReceived` event triggers the transition. The system records the transaction ID and emits the domain event `OrderPaid`. If side actions invoke external services, specify error handling and prevent repeated execution when the same event is processed multiple times.
 
-## 5. Biểu diễn sự kiện và trạng thái trong DSL
+## 5. Representing Events and States in a DSL
 
-Một DSL có thể dùng cú pháp khai báo để mô tả loại sự kiện, cấu trúc dữ liệu, trạng thái và chuyển tiếp. Cú pháp cụ thể phụ thuộc vào người dùng và mục tiêu của ngôn ngữ, nhưng mô hình cần thể hiện được ý nghĩa của từng thành phần.
+A DSL can use declarative syntax to describe event types, data structures, states, and transitions. Exact syntax depends on users and language goals, but the model must convey the meaning of each component.
 
-Ví dụ một DSL giả định:
+Hypothetical DSL example:
 
 ```text
 event PaymentReceived {
@@ -219,35 +219,35 @@ state OrderLifecycle {
 }
 ```
 
-Đoạn mã cho thấy cách khai báo kiểu sự kiện, dữ liệu đi kèm và chuyển tiếp theo từng trạng thái. Đây là cú pháp minh họa để giải thích khái niệm, không phải cú pháp của một công cụ cụ thể. Một DSL hoàn chỉnh cần xác định cách khai báo định danh, kiểu dữ liệu, trạng thái không hợp lệ, quyền truy cập và cách xử lý sự kiện chưa được hỗ trợ.
+The snippet shows how to declare event types, associated data, and per-state transitions. This is illustrative syntax to explain concepts, not the syntax of a specific tool. A complete DSL needs to define identifiers, data types, invalid states, access permissions, and how unsupported events are handled.
 
-### 5.1. Định kiểu dữ liệu sự kiện
+### 5.1. Typing Event Data
 
-Dữ liệu sự kiện nên có kiểu rõ ràng. Ví dụ, `amount` nên có kiểu tiền tệ thay vì một số thực không đơn vị; `receivedAt` nên có kiểu thời điểm thay vì chuỗi tùy ý. Kiểu dữ liệu giúp phát hiện lỗi trước khi chạy và ngăn việc so sánh hoặc tính toán sai đơn vị.
+Event data should be strongly typed. For example, `amount` should have a monetary type rather than a unitless floating-point number; `receivedAt` should have an instant/timestamp type rather than an arbitrary string. Data types catch errors before execution and prevent unit mismatches in comparisons or calculations.
 
-Một số trường nên bất biến sau khi sự kiện đã được ghi nhận. Nếu sự kiện `PaymentReceived` bị sửa số tiền sau khi lưu, lịch sử không còn phản ánh điều đã xảy ra. Khi cần điều chỉnh, hệ thống có thể phát sinh một sự kiện mới như `PaymentCorrected` hoặc `RefundIssued`, có liên hệ với giao dịch ban đầu.
+Certain fields should be immutable once an event is recorded. If a `PaymentReceived` event's amount were edited after storage, the history would no longer reflect what happened. When adjustments are needed, the system can emit a new event such as `PaymentCorrected` or `RefundIssued`, linked to the original transaction.
 
-### 5.2. Tên và phiên bản sự kiện
+### 5.2. Event Naming and Versioning
 
-Tên sự kiện nên diễn đạt một sự việc đã xảy ra, có nghĩa ổn định trong miền và tránh phụ thuộc vào tên lớp hoặc bảng cơ sở dữ liệu. `CustomerAddressChanged` mô tả ý nghĩa miền tốt hơn một tên kỹ thuật như `CustomerRowUpdated`.
+Event names should express something that occurred, carry stable domain meaning, and avoid depending on database table or class names. `CustomerAddressChanged` conveys domain meaning better than a technical name like `CustomerRowUpdated`.
 
-Nếu cấu trúc sự kiện được lưu lâu dài hoặc truyền qua nhiều dịch vụ, việc thay đổi trường có thể ảnh hưởng đến các thành phần đang tiêu thụ sự kiện. DSL hoặc nền tảng đi kèm nên hỗ trợ phiên bản schema, quy tắc tương thích và cách chuyển đổi dữ liệu cũ khi cần.
+If event schemas are persisted long-term or passed across multiple services, changing fields can break consumers. The DSL or accompanying platform should support schema versioning, compatibility rules, and data migration for older events when needed.
 
-## 6. Các mô hình xử lý sự kiện
+## 6. Event Processing Models
 
-Sự kiện có thể được dùng theo nhiều cách. Việc chọn mô hình ảnh hưởng đến cách DSL lưu dữ liệu, tính trạng thái và xử lý lỗi.
+Events can be used in several ways. Selecting a model affects how the DSL stores data, computes state, and handles errors.
 
-### 6.1. Xử lý sự kiện để cập nhật trạng thái
+### 6.1. Processing Events to Update State
 
-Trong mô hình đơn giản, hệ thống nhận sự kiện rồi cập nhật trạng thái hiện tại của đối tượng. Ví dụ, khi nhận `PaymentReceived`, đơn hàng được đổi từ `PendingPayment` sang `Paid`. Sau khi cập nhật, hệ thống có thể chỉ lưu trạng thái mới và các trường liên quan.
+In a simple model, the system receives an event and updates the object's current state. For example, upon receiving `PaymentReceived`, the order changes from `PendingPayment` to `Paid`. After updating, the system may store only the new state and related fields.
 
-Mô hình này dễ triển khai và truy vấn trạng thái nhanh. Tuy nhiên, nếu không lưu lịch sử, việc giải thích vì sao đơn hàng chuyển sang `Paid` có thể khó khăn. Nhiều hệ thống vì vậy lưu thêm nhật ký hoặc lịch sử sự kiện.
+This model is easy to implement and fast to query for current state. However, without storing history, explaining why the order became `Paid` can be difficult. Many systems therefore also store logs or an event history.
 
-### 6.2. Event sourcing
+### 6.2. Event Sourcing
 
-Event sourcing là cách tổ chức dữ liệu trong đó chuỗi sự kiện đã được ghi nhận là nguồn dữ liệu chính cho trạng thái của đối tượng. Trạng thái hiện tại được tái tạo bằng cách áp dụng lần lượt các sự kiện lên trạng thái ban đầu hoặc một bản chụp (snapshot).
+Event sourcing is a way of organizing data where the sequence of recorded events is the primary source of truth for an object's state. Current state is reconstructed by sequentially applying events to an initial state or a snapshot.
 
-Ví dụ, lịch sử đơn hàng có thể gồm:
+For example, an order's history might consist of:
 
 ```text
 OrderPlaced
@@ -256,83 +256,83 @@ ShipmentDispatched
 DeliveryConfirmed
 ```
 
-Áp dụng chuỗi này theo thứ tự hợp lệ sẽ tạo ra trạng thái hiện tại `Delivered`. Snapshot có thể được lưu định kỳ để không phải phát lại toàn bộ lịch sử mỗi lần cần đọc trạng thái.
+Applying this sequence in valid order produces the current state `Delivered`. Snapshots can be saved periodically to avoid replaying the entire history every time state is read.
 
-Event sourcing hữu ích khi cần kiểm toán, giải thích lịch sử hoặc tái tạo trạng thái theo thời gian. Nó cũng làm tăng yêu cầu về quản lý schema sự kiện, thứ tự, tính tương thích và lưu trữ. Không phải DSL hướng sự kiện nào cũng cần event sourcing; việc dùng sự kiện để kích hoạt xử lý không đồng nghĩa với việc toàn bộ dữ liệu được lưu dưới dạng chuỗi sự kiện bất biến.
+Event sourcing is useful when auditing, explaining history, or reconstructing point-in-time state is needed. It also increases requirements for event schema management, ordering, compatibility, and storage. Not every event-oriented DSL needs event sourcing; using events to trigger processing does not imply storing all data as immutable event streams.
 
-### 6.3. Event-driven architecture
+### 6.3. Event-Driven Architecture
 
-Kiến trúc hướng sự kiện (event-driven architecture) tổ chức các thành phần phần mềm giao tiếp bằng cách phát và tiêu thụ sự kiện. Thành phần phát sự kiện không nhất thiết biết thành phần nào sẽ xử lý nó. Ví dụ, dịch vụ đơn hàng phát `OrderPlaced`; dịch vụ kho tiêu thụ để giữ hàng, còn dịch vụ thông báo tiêu thụ để gửi xác nhận.
+Event-driven architecture organizes software components to communicate by publishing and consuming events. The event producer does not necessarily know which components will process it. For example, the order service emits `OrderPlaced`; the warehouse service consumes it to reserve inventory, while the notification service consumes it to send confirmation.
 
-DSL có thể mô tả sự kiện nào được phát, thành phần hoặc quy tắc nào quan tâm, điều kiện lọc và hành động được kích hoạt. Cần xác định hợp đồng sự kiện và cách xử lý khi người tiêu thụ chậm, lỗi hoặc nhận cùng một sự kiện nhiều lần.
+A DSL can describe which events are emitted, which components or rules subscribe, filter conditions, and triggered actions. Event contracts and handling for slow consumers, failures, or duplicate event delivery must be defined.
 
-## 7. Thời gian, thứ tự và tính nhất quán
+## 7. Time, Ordering, and Consistency
 
-Sự kiện mang thông tin thời gian, nhưng thời điểm xảy ra và thời điểm hệ thống nhận được có thể khác nhau. Một thiết bị có thể phát sự kiện lúc 10:00 nhưng kết nối mạng khiến hệ thống nhận lúc 10:03. Vì vậy, mô hình cần phân biệt `occurredAt` (thời điểm xảy ra) và `receivedAt` (thời điểm tiếp nhận), nếu nghiệp vụ cần cả hai.
+Events carry temporal information, yet occurrence time and system receipt time can differ. A device might emit an event at 10:00 while network delay causes the system to receive it at 10:03. Therefore, the model should distinguish `occurredAt` (occurrence time) from `receivedAt` (receipt time) if the business needs both.
 
-### 7.1. Thứ tự sự kiện
+### 7.1. Event Ordering
 
-Trong cùng một đối tượng, thứ tự sự kiện có thể quyết định trạng thái hợp lệ. `PaymentReceived` thường phải được xử lý trước `ShipmentDispatched`. Tuy nhiên, hệ thống phân tán có thể nhận sự kiện không đúng thứ tự do độ trễ hoặc gửi lại.
+Within a single object, event order can determine valid states. `PaymentReceived` typically must be processed before `ShipmentDispatched`. However, distributed systems can receive events out of order due to latency or retries.
 
-Có thể sử dụng số thứ tự theo đối tượng, phiên bản aggregate, dấu thời gian kèm quy tắc xử lý hoặc cơ chế sắp xếp lại. Không nên giả định rằng thời gian đồng hồ trên các máy luôn đồng bộ hoàn hảo. DSL cần xác định thứ tự nào có ý nghĩa nghiệp vụ và cách xử lý sự kiện đến muộn.
+You can use per-object sequence numbers, aggregate versions, timestamps with handling rules, or reordering buffers. Do not assume clocks across machines are perfectly synchronized. The DSL should specify which ordering is business-significant and how late events are handled.
 
-### 7.2. Sự kiện trùng lặp và idempotency
+### 7.2. Duplicate Events and Idempotency
 
-Một hệ thống truyền thông điệp có thể gửi lại sự kiện khi không nhận được xác nhận. Vì thế, một sự kiện có thể đến nhiều lần. Nếu xử lý lặp `PaymentReceived` dẫn đến ghi nhận tiền hai lần, hệ thống sẽ sai.
+A messaging system may resend an event when it does not receive an acknowledgment. Thus, the same event can arrive multiple times. If processing `PaymentReceived` repeatedly records funds twice, the system becomes incorrect.
 
-Xử lý idempotent có nghĩa là việc xử lý lại cùng một thông điệp không làm phát sinh thêm hiệu ứng ngoài dự kiến. Một cách phổ biến là dùng `eventId` hoặc khóa nghiệp vụ để nhận diện sự kiện đã xử lý. DSL có thể cho phép khai báo chính sách chống trùng lặp hoặc yêu cầu bộ thực thi bảo đảm điều đó.
+Idempotent processing means handling the same message again produces no unintended extra side effects. A common approach is using `eventId` or a business key to detect already-processed events. A DSL can allow declaring deduplication policies or require the runtime to guarantee idempotency.
 
-### 7.3. Sự kiện đến muộn hoặc không hợp lệ
+### 7.3. Late or Invalid Events
 
-Sự kiện đến muộn có thể không còn phù hợp với trạng thái hiện tại. Ví dụ, `PaymentReceived` đến sau khi đơn hàng đã bị hủy. Hệ thống cần chính sách như từ chối, đưa vào hàng chờ xử lý thủ công, phát sinh quy trình hoàn tiền hoặc ghi nhận ngoại lệ.
+A late event may no longer fit the current state. For example, `PaymentReceived` arrives after the order was cancelled. The system needs policies such as rejecting it, placing it in a manual review queue, triggering a refund workflow, or logging an exception.
 
-Sự kiện không hợp lệ cũng có thể xuất phát từ schema sai, thiếu định danh hoặc dữ liệu không tương thích. Nên phân biệt lỗi định dạng, lỗi xác thực, vi phạm chuyển tiếp và lỗi tích hợp để có thể xử lý phù hợp.
+Invalid events can also stem from malformed schemas, missing identifiers, or incompatible data. Distinguish format errors, validation errors, transition violations, and integration failures so each can be handled appropriately.
 
-## 8. Bất biến và tính hợp lệ của trạng thái
+## 8. Invariants and State Validity
 
-Bất biến (invariant) là điều kiện phải luôn đúng trong mọi trạng thái hợp lệ của miền. Ví dụ:
+An **invariant** is a condition that must always hold true in every valid state of the domain. Examples:
 
-- Một đơn hàng đã giao phải có thông tin giao hàng hoàn tất.
-- Một giao dịch thanh toán đã hoàn tiền không được tiếp tục được xem là đã thu tiền đầy đủ.
-- Một tài khoản bị đóng không được tạo giao dịch mới.
-- Số lượng hàng đã xuất không được vượt số lượng đã được giữ hoặc cấp phát theo chính sách.
+- A delivered order must have completed delivery details.
+- A refunded payment transaction must no longer be treated as fully collected.
+- A closed account must not initiate new transactions.
+- Shipped item quantity must not exceed reserved or allocated quantity per policy.
 
-DSL có thể khai báo bất biến ở cấp đối tượng hoặc ở từng trạng thái. Bộ kiểm tra nên xác nhận bất biến sau mỗi chuyển tiếp hoặc tại các điểm giao dịch phù hợp. Nếu một sự kiện khiến bất biến bị vi phạm, hệ thống phải từ chối chuyển tiếp hoặc đưa đối tượng vào trạng thái xử lý lỗi được định nghĩa trước.
+A DSL can declare invariants at the object level or per state. Validators should verify invariants after every transition or at appropriate transaction boundaries. If an event causes an invariant violation, the system must reject the transition or move the object into a predefined error-handling state.
 
-Bất biến giúp mô hình miền vững chắc hơn vì chúng mô tả những điều luôn phải đúng, trong khi guard condition chỉ xác định điều kiện cho một chuyển tiếp cụ thể. Ví dụ, “đơn hàng phải có ít nhất một sản phẩm” có thể là bất biến; “chỉ chuyển sang `Shipped` khi đã thanh toán” là điều kiện của chuyển tiếp.
+Invariants strengthen the domain model because they describe what must always be true, whereas guard conditions specify conditions for one particular transition. For instance, "an order must contain at least one item" can be an invariant; "only transition to `Shipped` when paid" is a transition guard.
 
-## 9. Sự kiện và trạng thái trong các miền khác nhau
+## 9. Events and States Across Different Domains
 
-Cùng một kỹ thuật có thể được áp dụng cho nhiều miền, nhưng tên và ý nghĩa sự kiện phải xuất phát từ miền cụ thể.
+The same techniques apply across many domains, though event names and meanings must originate from the specific domain.
 
-| Miền | Ví dụ sự kiện | Ví dụ trạng thái |
+| Domain | Example Events | Example States |
 |---|---|---|
-| Bán hàng | `OrderPlaced`, `PaymentReceived` | `PendingPayment`, `Paid` |
-| Quản lý tài khoản | `AccountVerified`, `PasswordReset` | `Unverified`, `Active`, `Locked` |
-| Nhân sự | `LeaveRequested`, `LeaveApproved` | `Draft`, `PendingApproval`, `Approved` |
-| Vận chuyển | `PackagePickedUp`, `DeliveryAttempted` | `AwaitingPickup`, `InTransit`, `Delivered` |
-| Xử lý dữ liệu | `FileUploaded`, `ValidationCompleted` | `Received`, `Validating`, `Ready` |
+| Sales | `OrderPlaced`, `PaymentReceived` | `PendingPayment`, `Paid` |
+| Account management | `AccountVerified`, `PasswordReset` | `Unverified`, `Active`, `Locked` |
+| Human resources | `LeaveRequested`, `LeaveApproved` | `Draft`, `PendingApproval`, `Approved` |
+| Logistics | `PackagePickedUp`, `DeliveryAttempted` | `AwaitingPickup`, `InTransit`, `Delivered` |
+| Data processing | `FileUploaded`, `ValidationCompleted` | `Received`, `Validating`, `Ready` |
 
-Các tên này là ví dụ minh họa. Khi thiết kế DSL, nhóm phát triển nên làm việc với chuyên gia miền để xác nhận cách gọi và ý nghĩa của từng sự kiện, trạng thái cũng như chuyển tiếp. Một thuật ngữ có thể có nghĩa khác nhau giữa các tổ chức hoặc quy trình.
+These names are illustrative examples. When designing a DSL, the development team should work with domain experts to confirm the naming and meaning of each event, state, and transition. A term can mean different things across organizations or workflows.
 
-## 10. Quy trình mô hình hóa sự kiện và trạng thái
+## 10. Process for Modeling Events and States
 
-Có thể xây dựng mô hình theo một quy trình có hệ thống:
+You can build the model systematically:
 
-1. **Chọn đối tượng miền:** xác định đối tượng có vòng đời cần mô tả, chẳng hạn đơn hàng, hồ sơ hoặc tài khoản.
-2. **Xác định các sự việc quan trọng:** liệt kê sự kiện làm thay đổi tình hình hoặc có ý nghĩa đối với quy trình.
-3. **Đặt tên trạng thái:** xác định các giai đoạn có ý nghĩa và phân biệt chúng với thuộc tính dữ liệu thông thường.
-4. **Vẽ chuyển tiếp:** chỉ ra sự kiện nào có thể đưa đối tượng từ trạng thái hiện tại sang trạng thái mới.
-5. **Bổ sung điều kiện và bất biến:** ghi rõ điều kiện bảo vệ, giới hạn và các quy tắc luôn phải đúng.
-6. **Xác định hiệu ứng:** mô tả hành động phụ hoặc sự kiện mới được phát ra sau chuyển tiếp.
-7. **Xử lý ngoại lệ:** quyết định hành vi khi sự kiện sai thứ tự, trùng lặp, đến muộn hoặc không hợp lệ.
-8. **Kiểm thử các đường đi:** kiểm tra đường đi thông thường, nhánh từ chối, hủy bỏ, khôi phục và các trường hợp biên.
+1. **Select the domain object:** identify the object with a lifecycle to describe, such as an order, application, or account.
+2. **Identify significant occurrences:** list events that alter the situation or carry meaning for the workflow.
+3. **Name states:** define meaningful stages and distinguish them from ordinary data attributes.
+4. **Draw transitions:** indicate which events can move the object from its current state to a new state.
+5. **Add guards and invariants:** document guard conditions, limits, and rules that must always hold.
+6. **Define effects:** describe side actions or new events emitted after transitions.
+7. **Handle exceptions:** decide behavior when events are out of order, duplicated, late, or invalid.
+8. **Test paths:** verify normal paths, rejection branches, cancellations, recovery, and boundary cases.
 
-Trong quá trình này, nên dùng ví dụ thực tế và ngôn ngữ của người làm nghiệp vụ. Một sơ đồ trạng thái chỉ có ích khi các trạng thái và sự kiện phản ánh đúng cách công việc diễn ra.
+Throughout this process, use real examples and the language of business practitioners. A state diagram is useful only when states and events accurately reflect how work happens.
 
-## 11. Ví dụ tổng hợp: quy trình xử lý hồ sơ
+## 11. Comprehensive Example: Application Processing Workflow
 
-Giả sử một tổ chức dùng DSL để mô tả vòng đời hồ sơ đăng ký. Hồ sơ bắt đầu ở `Draft`, được gửi để xét duyệt, có thể được yêu cầu bổ sung, được phê duyệt hoặc bị từ chối.
+Suppose an organization uses a DSL to describe the lifecycle of a registration application. An application starts in `Draft`, is submitted for review, may require additional information, and is either approved or rejected.
 
 ```text
 event ApplicationSubmitted {
@@ -382,9 +382,9 @@ state ApplicationLifecycle {
 }
 ```
 
-Mô hình thể hiện các sự kiện nghiệp vụ và những trạng thái chính. Trong thực tế, DSL cần bổ sung điều kiện như hồ sơ có đủ tài liệu bắt buộc trước khi chuyển sang `UnderReview`, người phê duyệt có quyền phù hợp và lý do từ chối không được để trống.
+The model expresses business events and primary states. In practice, the DSL needs additional conditions such as ensuring required documents are present before transitioning to `UnderReview`, verifying reviewer permissions, and ensuring rejection reasons are non-empty.
 
-Có thể khai báo bất biến và guard condition:
+Invariants and guard conditions can be declared as:
 
 ```text
 invariant Application {
@@ -397,24 +397,24 @@ transition Draft -> UnderReview
     when documents.containsAll(requiredDocuments)
 ```
 
-Khi hồ sơ được yêu cầu bổ sung, trạng thái chuyển sang `AwaitingInformation`. Sau khi người nộp cung cấp tài liệu, sự kiện `InformationProvided` đưa hồ sơ trở lại `UnderReview`. Việc quay lại trạng thái xét duyệt không tạo ra một hồ sơ mới; nó tiếp tục vòng đời của cùng một đối tượng.
+When additional information is requested, the state moves to `AwaitingInformation`. After the applicant supplies documents, the `InformationProvided` event returns the application to `UnderReview`. Returning to review does not create a new application; it continues the lifecycle of the same object.
 
-Nếu hệ thống nhận `ApplicationApproved` khi hồ sơ đang ở `Draft`, chuyển tiếp đó không hợp lệ theo mô hình. Bộ thực thi cần từ chối, ghi nhận lỗi hoặc chuyển yêu cầu đến quy trình xử lý ngoại lệ. Quy tắc này bảo vệ tính nhất quán của vòng đời hồ sơ.
+If the system receives `ApplicationApproved` while the application is in `Draft`, that transition is invalid under the model. The runtime must reject it, log an error, or route the request to an exception workflow. This rule protects the consistency of the application lifecycle.
 
-## 12. Kiểm thử và quan sát mô hình sự kiện
+## 12. Testing and Observing Event Models
 
-Mô hình sự kiện và trạng thái cần được kiểm thử cả về đường đi hợp lệ lẫn những chuyển tiếp bị cấm. Một bộ kiểm thử hữu ích có thể xác nhận:
+Event and state models need testing for both valid paths and forbidden transitions. A useful test suite verifies:
 
-- Trạng thái ban đầu được gán đúng khi tạo đối tượng.
-- Sự kiện hợp lệ đưa đối tượng sang trạng thái mong đợi.
-- Sự kiện không hợp lệ không làm thay đổi trạng thái.
-- Guard condition chặn chuyển tiếp khi điều kiện không thỏa mãn.
-- Bất biến vẫn đúng sau mọi chuyển tiếp được chấp nhận.
-- Sự kiện trùng lặp không gây hiệu ứng phụ lặp lại.
-- Sự kiện đến sai thứ tự được xử lý theo chính sách đã khai báo.
-- Lịch sử sự kiện đủ thông tin để giải thích trạng thái hiện tại.
+- The initial state is assigned properly on object creation.
+- Valid events move the object to the expected state.
+- Invalid events do not alter state.
+- Guard conditions block transitions when unsatisfied.
+- Invariants remain true after every accepted transition.
+- Duplicate events do not trigger repeated side effects.
+- Out-of-order events are handled according to declared policies.
+- Event history contains sufficient detail to explain the current state.
 
-Có thể kiểm tra toàn bộ đường đi bằng chuỗi sự kiện đầu vào và trạng thái mong đợi:
+Entire paths can be tested with input event sequences and expected states:
 
 ```text
 given state Draft
@@ -428,22 +428,22 @@ when ShipmentDispatched
 then state is Shipped
 ```
 
-Ngoài kiểm thử, hệ thống nên cung cấp khả năng quan sát (observability) như nhật ký sự kiện, trạng thái hiện tại, lịch sử chuyển tiếp, thời gian ở mỗi trạng thái và lý do chuyển tiếp bị từ chối. Những thông tin này giúp tìm các quy trình bị mắc kẹt, phát hiện sự kiện đến trễ và giải thích hành vi của ứng dụng.
+In addition to testing, the system should provide observability such as event logs, current state, transition history, dwell time in each state, and reasons transitions were rejected. This information helps locate stuck workflows, spot late events, and explain application behavior.
 
-Khi ghi log hoặc hiển thị dấu vết, cần kiểm soát dữ liệu cá nhân và thông tin nhạy cảm. Nhật ký nên lưu định danh và thông tin đủ để truy vết, nhưng không nhất thiết phải sao chép toàn bộ dữ liệu bí mật trong payload sự kiện.
+When logging or displaying traces, control personal data and sensitive information. Logs should record identifiers and enough detail for traceability without necessarily copying all confidential fields inside event payloads.
 
-## 13. Nguyên tắc thiết kế DSL cho sự kiện và trạng thái
+## 13. DSL Design Principles for Events and States
 
-Một DSL mô hình hóa sự kiện và trạng thái hiệu quả nên tuân theo một số nguyên tắc:
+An effective DSL for modeling events and states should follow several principles:
 
-- **Tên theo ngôn ngữ miền:** sự kiện mô tả điều đã xảy ra; trạng thái mô tả giai đoạn hoặc tình hình hiện tại.
-- **Tách lệnh khỏi sự kiện:** yêu cầu thực hiện hành động và thông báo kết quả là hai khái niệm khác nhau.
-- **Định kiểu dữ liệu rõ ràng:** quy định kiểu, đơn vị, thời điểm và trường bắt buộc của payload.
-- **Chuyển tiếp tường minh:** khai báo sự kiện, trạng thái nguồn, trạng thái đích và điều kiện bảo vệ.
-- **Bảo vệ bất biến:** xác định những điều phải luôn đúng và thời điểm kiểm tra.
-- **Quản lý hiệu ứng phụ:** mô tả hành động phát sinh và cách xử lý lỗi, gửi lại hoặc xử lý trùng lặp.
-- **Xác định ngữ nghĩa thời gian:** phân biệt thời điểm xảy ra và thời điểm nhận, quy định thứ tự và sự kiện đến muộn.
-- **Hỗ trợ tiến hóa schema:** quản lý phiên bản sự kiện để các thành phần có thể tương thích khi mô hình thay đổi.
-- **Giải thích được lịch sử:** cung cấp dấu vết để hiểu vì sao đối tượng đang ở trạng thái hiện tại.
+- **Domain-driven naming:** events describe what happened; states describe the current stage or condition.
+- **Separate commands from events:** requesting an action and announcing an outcome are two distinct concepts.
+- **Explicit data typing:** specify types, units, timestamps, and required payload fields.
+- **Explicit transitions:** declare the event, source state, target state, and guard conditions.
+- **Protect invariants:** specify conditions that must always hold and when they are checked.
+- **Manage side effects:** describe triggered actions and how errors, retries, or duplicates are handled.
+- **Define temporal semantics:** distinguish occurrence time from receipt time, and specify ordering and late-event handling.
+- **Support schema evolution:** manage event versions so components remain compatible as the model evolves.
+- **Explainable history:** provide auditability to understand why an object is in its current state.
 
-Sự kiện cho biết điều gì đã xảy ra; trạng thái cho biết đối tượng đang ở tình hình nào sau những sự việc đó. DSL kết nối hai khái niệm bằng các quy tắc chuyển tiếp, điều kiện và bất biến để mô tả vòng đời của đối tượng miền. Khi mô hình được đặt tên theo nghiệp vụ và có ngữ nghĩa rõ ràng về thứ tự, dữ liệu, lỗi và hiệu ứng phụ, chương trình trở nên dễ đọc, dễ kiểm tra và có thể dự đoán hơn.
+Events tell what happened; states tell what situation an object is in following those occurrences. A DSL connects both concepts through transition rules, guards, and invariants to describe the lifecycle of domain objects. When models use business vocabulary and clear semantics for ordering, data, errors, and side effects, programs become easier to read, test, and predict.

@@ -1,154 +1,154 @@
-# Expired operation response: Phản hồi khi thao tác nghiệp vụ hết hạn
+# Expired operation response
 
-## 1. Mục tiêu và phạm vi
+## 1. Purpose and scope
 
-**Expired operation response** là phản hồi cho biết một thao tác không còn được chấp nhận theo thời hạn nghiệp vụ của nó. Phản hồi đúng phải giải thích đủ để caller phục hồi an toàn, đồng thời không biến việc hết hạn thành đường bỏ qua phê duyệt, thay đổi giá hoặc thực hiện trùng tác động.
+An **expired operation response** indicates that a business operation can no longer be accepted according to its business expiration deadline. A proper response must explain enough for the caller to recover safely, without turning expiration into a way to bypass approvals, alter prices, or produce duplicate effects.
 
-Trong chương **Error Semantics** của module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`, thông báo “đã hết hạn” cần gắn với trạng thái có thẩm quyền, business invariants, quyền theo đối tượng, transaction và idempotency. Một deadline đã qua không tự chứng minh thao tác chưa từng được chấp nhận hoặc chưa tạo tác động.
+In the **Error Semantics** chapter of module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`, an “expired” notice must be grounded in authoritative state, business invariants, object-level authorization, transactions, and idempotency. A passed deadline does not by itself prove an operation was never accepted or never produced effects.
 
-Ví dụ xuyên suốt là một phiên xác nhận checkout có thời hạn, gắn với đơn hàng, người thực hiện và điều kiện giá đã được máy chủ xác định. Các ID, thời gian, trạng thái và mã lỗi trong bài đều là quy ước minh họa cho thiết kế, không phải chuẩn API bắt buộc.
+The running example is a time-bounded checkout confirmation session tied to an order, actor, and server-determined pricing conditions. All IDs, timestamps, states, and error codes in this lesson are illustrative design conventions, not mandatory API standards.
 
-Sau bài học, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-- Phân biệt hết hạn nghiệp vụ với hết hạn đăng nhập, timeout và kết quả chưa rõ.
-- Xác định thời điểm kiểm tra deadline và nguồn thời gian có thẩm quyền.
-- Thiết kế mã lỗi, outcome và hướng phục hồi không gây tác động trùng.
-- Giữ đúng state machine khi confirm, expiry worker và retry chạy đồng thời.
-- Trả kết quả lịch sử đúng khi một thao tác đã được chấp nhận trước đó.
-- Kiểm thử các ranh giới thời gian, lỗi transaction và tình huống lạm dụng.
+- Distinguish business expiration from login expiration, timeouts, and unknown outcomes.
+- Determine when deadlines are evaluated and identify authoritative time sources.
+- Design error codes, outcomes, and recovery paths that do not cause duplicate effects.
+- Preserve state machine correctness when confirm, expiry workers, and retries run concurrently.
+- Return accurate historical outcomes when an operation was previously accepted.
+- Test time boundaries, transaction failures, and abuse scenarios.
 
-## 2. Hết hạn cái gì, và có nghĩa là gì?
+## 2. What expires, and what does it mean?
 
-### 2.1. Không gộp các loại thời hạn
+### 2.1. Do not conflate different kinds of expiration
 
-| Thời hạn | Ý nghĩa | Không được tự suy ra |
+| Expiration type | Meaning | What must not be inferred |
 | --- | --- | --- |
-| Phiên xác nhận nghiệp vụ | Hạn để xét chấp nhận một lựa chọn đã được ràng buộc | Hết hạn không có nghĩa phải hoàn tác mọi kết quả trước đó |
-| Báo giá | Hạn sử dụng các điều kiện giá theo chính sách | Tạo phiên mới không tự giữ nguyên giá cũ |
-| Phê duyệt hoặc challenge một lần | Hạn sử dụng bằng chứng/quyền xác nhận trong đúng ngữ cảnh | Cấp reference mới không thay thế một lần phê duyệt mới nếu chính sách yêu cầu |
-| Token đăng nhập | Hạn xác thực theo cơ chế truy cập | Đăng nhập lại không gia hạn thao tác nghiệp vụ |
-| Reservation hoặc authorization bên ngoài | Hạn của một tài nguyên/phụ thuộc cụ thể | Phiên checkout còn hạn không bảo đảm phụ thuộc đó vẫn còn hiệu lực |
-| Bản ghi idempotency | Thời gian giữ kết quả để nhận diện retry | Bản ghi bị dọn không có nghĩa nghiệp vụ chưa từng xảy ra |
-| Timeout chờ response | Giới hạn chờ của caller hoặc hạ tầng | Timeout không chứng minh transaction rollback |
+| Business confirmation session | Deadline to consider accepting a bound selection | Expiration does not mean all prior results must be undone |
+| Price quote | Validity window of pricing terms per policy | Creating a new session does not automatically keep the old price |
+| One-time approval or challenge | Validity window of confirmation evidence/authority in the exact context | Issuing a new reference does not replace a fresh approval if policy requires one |
+| Login token | Authentication lifetime per access mechanism | Re-authenticating does not extend a business operation |
+| External reservation or authorization | Lifetime of a specific resource/dependency | An unexpired checkout session does not guarantee that dependency is still valid |
+| Idempotency record | Retention period of outcomes to recognize retries | Record eviction does not mean the business action never occurred |
+| Response wait timeout | Wait limit of caller or infrastructure | Timeout does not prove transaction rollback |
 
-Một giao diện có thể gọi nhiều trường hợp là “phiên đã hết hạn”. Backend vẫn phải giữ các nghĩa riêng để chọn hành vi đúng. Không bắt người dùng tạo command mới chỉ vì caller ngừng chờ response của command cũ.
+A UI might call several of these “session expired.” The backend must still preserve their distinct meanings to choose the right behavior. Do not force users to create a new command merely because the caller stopped waiting for the old command's response.
 
-### 2.2. Deadline cần có ranh giới được định nghĩa
+### 2.2. Deadlines need a defined boundary
 
-Một hợp đồng minh họa có thể chọn điều kiện:
+An illustrative contract can choose the condition:
 
 ```text
-Đủ điều kiện xét chấp nhận khi:
-    operation đang AWAITING_CONFIRMATION
-    và decision_time < expires_at
+Eligible for acceptance consideration when:
+    operation is AWAITING_CONFIRMATION
+    and decision_time < expires_at
 
-Không đủ điều kiện thời gian khi:
+Time-ineligible when:
     decision_time >= expires_at
 ```
 
-`decision_time` là thời gian được lấy từ nguồn đáng tin cậy tại bước xét điều kiện dưới cơ chế phối hợp của thao tác. Nó không phải thời gian trên trình duyệt, lúc mở trang, lúc request vào gateway hoặc lúc transaction bắt đầu từ rất lâu trước khi lấy được khóa.
+`decision_time` is read from a trusted source at the evaluation step under the operation's coordination mechanism. It is not the browser's clock, page-open time, gateway arrival time, or the start of a transaction long before a lock was acquired.
 
-Phải quy định rõ trường hợp bằng đúng deadline. Trong ví dụ này, khoảng hiệu lực không bao gồm `expires_at`. Độ phân giải thời gian cũng phải được thống nhất; không kiểm tra bằng giây ở một nơi và bằng mili giây ở nơi khác rồi mong các ranh giới giống nhau.
+Exact boundary equality must be specified. In this example, the validity interval excludes `expires_at`. Time resolution must also be unified; do not compare in seconds in one place and milliseconds in another and expect identical boundaries.
 
-### 2.3. Hạn xét chấp nhận khác với hạn hoàn tất
+### 2.3. Acceptance deadline differs from completion deadline
 
-Bài này chọn chính sách minh họa: điều kiện thời gian được xét tại điểm quyết định có phối hợp; quyết định chỉ được công bố là đã chấp nhận sau khi transaction commit. Chính sách này không hứa commit hoặc tác động ngoài hệ thống luôn hoàn tất trước `expires_at`.
+This lesson adopts an illustrative policy: the time condition is evaluated at a coordinated decision point; acceptance is published only after the transaction commits. This policy does not promise that commit or external side effects always finish before `expires_at`.
 
-Nếu sản phẩm yêu cầu “phải commit trước hạn” hoặc “nhà cung cấp phải nhận trước hạn”, đó là hợp đồng khác. Không dùng một lần kiểm tra sớm trong transaction rồi tuyên bố đã đáp ứng mọi loại deadline.
+If a product requires “must commit before deadline” or “provider must receive before deadline,” that is a different contract. Do not place an early check inside a transaction and claim every kind of deadline has been satisfied.
 
-Cần xác định điểm quyết định, cơ chế phối hợp và điều kiện của từng phụ thuộc theo chính sách thực tế. Tên trường `expires_at` tự nó không giải thích hết các bảo đảm này.
+Define the decision point, coordination mechanism, and each dependency's conditions according to actual policy. The field name `expires_at` alone does not spell out those guarantees.
 
-## 3. State machine phải giữ lịch sử đã xảy ra
+## 3. State machine must preserve what happened
 
-### 3.1. Một mô hình trạng thái minh họa
+### 3.1. An illustrative state model
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| `AWAITING_CONFIRMATION` | Đang chờ lựa chọn; chưa commit quyết định chấp nhận |
-| `ACCEPTED` | Quyết định chấp nhận đã commit tại nguồn; công việc tiếp theo có thể còn chờ |
-| `PROCESSING` | Đang thực hiện bước tiếp theo, có thể liên quan hệ thống ngoài |
-| `SUCCEEDED` | Kết quả hoàn tất đã được xác minh theo hợp đồng |
-| `EXPIRED` | Không còn chấp nhận xác nhận mới cho phiên này theo deadline |
-| `CANCELLED` | Đã hủy theo một chuyển trạng thái hợp lệ |
-| `RECONCILING` | Kết quả một bước chưa rõ, cần đối chiếu trước khi ra quyết định tiếp |
-| `FAILED_FINAL` | Đã xác định kết quả thất bại cuối theo hợp đồng của luồng |
+| `AWAITING_CONFIRMATION` | Waiting for selection; acceptance decision not yet committed |
+| `ACCEPTED` | Acceptance decision committed at the source; subsequent work may still be pending |
+| `PROCESSING` | Executing next steps, possibly involving external systems |
+| `SUCCEEDED` | Completion outcome verified per contract |
+| `EXPIRED` | No longer accepts new confirmation for this session per deadline |
+| `CANCELLED` | Cancelled via a valid state transition |
+| `RECONCILING` | A step's outcome is unclear; must reconcile before further decisions |
+| `FAILED_FINAL` | Final failure outcome determined per workflow contract |
 
-Các trạng thái chỉ là mô hình minh họa. `FAILED_FINAL` không tự cho biết mọi tác động phụ đã được hoàn tác; nếu luồng có nhiều tác động, cần lưu kết quả và bước bù tương ứng.
+These states are an illustrative model. `FAILED_FINAL` does not automatically mean all side effects were undone; if a workflow has multiple effects, persist their outcomes and corresponding compensation steps.
 
 ```mermaid
 stateDiagram-v2
     [*] --> AWAITING_CONFIRMATION
-    AWAITING_CONFIRMATION --> ACCEPTED: Điều kiện đạt và transaction commit
-    AWAITING_CONFIRMATION --> EXPIRED: Hết hạn theo điểm xét có phối hợp
-    AWAITING_CONFIRMATION --> CANCELLED: Hủy hợp lệ
-    ACCEPTED --> PROCESSING: Bắt đầu bước thực thi
-    PROCESSING --> SUCCEEDED: Xác minh hoàn tất
-    PROCESSING --> RECONCILING: Kết quả chưa rõ
-    RECONCILING --> SUCCEEDED: Đối chiếu xác nhận hoàn tất
-    RECONCILING --> FAILED_FINAL: Đối chiếu xác định thất bại cuối
+    AWAITING_CONFIRMATION --> ACCEPTED: Conditions met and transaction commits
+    AWAITING_CONFIRMATION --> EXPIRED: Expired at coordinated evaluation point
+    AWAITING_CONFIRMATION --> CANCELLED: Valid cancellation
+    ACCEPTED --> PROCESSING: Begin execution step
+    PROCESSING --> SUCCEEDED: Completion verified
+    PROCESSING --> RECONCILING: Outcome unclear
+    RECONCILING --> SUCCEEDED: Reconciliation confirms completion
+    RECONCILING --> FAILED_FINAL: Reconciliation determines final failure
 ```
 
-Sơ đồ không liệt kê mọi nhánh lỗi của một sản phẩm. Điều quan trọng là không có cạnh tự động từ `ACCEPTED` hoặc `SUCCEEDED` sang `EXPIRED` chỉ vì đồng hồ đã đi qua deadline xét xác nhận.
+The diagram does not list every failure branch of a product. What matters is having no automatic edge from `ACCEPTED` or `SUCCEEDED` to `EXPIRED` simply because the clock moved past the confirmation deadline.
 
-### 3.2. State đã được chấp nhận phải thắng phép suy luận từ đồng hồ
+### 3.2. Accepted state must override clock inference
 
-Giả sử phiên có deadline 09:10, được chấp nhận hợp lệ lúc xét quyết định trước hạn và đã commit. Client mất response rồi gọi lại lúc 09:12.
+Suppose a session has a 09:10 deadline, was validly accepted at the decision point before the deadline, and committed. The client loses the response and retries at 09:12.
 
-Không được chỉ thấy `now > expires_at` rồi trả “chưa thực hiện vì hết hạn”. Máy chủ phải tra kết quả và trạng thái đã lưu. Response có thể là receipt chấp nhận cũ hoặc trạng thái đang xử lý, tùy hợp đồng; nó không tạo một lần chấp nhận mới.
+Do not merely check `now > expires_at` and return “not executed because expired.” The server must inspect stored results and state. The response can be the prior acceptance receipt or an in-progress status depending on contract; it does not create a new acceptance.
 
-Ngược lại, một phiên thật sự đã `EXPIRED` không được trở lại chờ chỉ vì client thay giờ, đổi idempotency key hoặc gửi lại token có chữ ký còn kiểm tra được.
+Conversely, a session that is genuinely `EXPIRED` must not return to waiting merely because the client changed its clock, swapped idempotency keys, or re-sent a token whose signature still validates.
 
-### 3.3. Không dùng một boolean cho mọi kết quả
+### 3.3. Do not use a single boolean for every outcome
 
-Các cờ `expired=true` và `success=false` không đủ nếu không rõ chúng nói về phiên xác nhận, command hiện tại hay tác động bên ngoài. Một phiên đã được chấp nhận có thể đang chờ kết quả thanh toán, trong khi deadline của bước xác nhận đã qua.
+Flags like `expired=true` and `success=false` are insufficient if it is unclear whether they describe the confirmation session, current command, or external effect. An already accepted session may be waiting on a payment result even after the confirmation step's deadline passed.
 
-Nên biểu diễn trạng thái và outcome theo ranh giới nghiệp vụ. Khi có nhiều deadline, dùng tên và định nghĩa riêng thay vì để một cột `expired` điều khiển toàn bộ luồng.
+Represent state and outcome along business boundaries. When multiple deadlines exist, use distinct names and definitions rather than letting a single `expired` column govern the entire workflow.
 
-## 4. Ma trận quyết định phản hồi
+## 4. Response decision matrix
 
-### 4.1. Đánh giá sau khi có quyền xem thao tác
+### 4.1. Evaluating after confirming read permission on the operation
 
-| Điều hệ thống đã xác định | Phản hồi có ý nghĩa | Hành vi không được tự làm |
+| What the system determined | Meaningful response | Behavior not to perform |
 | --- | --- | --- |
-| Đang chờ, chưa tới deadline, điều kiện khác đạt | Tiếp tục xét chấp nhận theo transaction | Không bỏ kiểm tra revision, giá hoặc quyền |
-| Đang chờ, đã tới deadline, chưa có chấp nhận trước đó | `OPERATION_EXPIRED` cho bước xác nhận | Không enqueue xác nhận hoặc gia hạn từ payload |
-| Cùng command đã được chấp nhận | Trả kết quả command đã lưu và ngữ cảnh trạng thái phù hợp | Không thay kết quả cũ thành expired |
-| Phiên đã được chấp nhận nhưng caller dùng command mới | Kết quả đã chấp nhận/đã xử lý theo hợp đồng một lần | Không tạo tác động thứ hai |
-| Đang processing hoặc reconciling | Trạng thái chờ/đối chiếu với reference được phép | Không khẳng định chưa thực hiện vì deadline đã qua |
-| Đã hủy | Kết quả cancelled theo hợp đồng | Không đổi lịch sử hủy thành hết hạn cho tiện |
-| Không có đủ lịch sử hoặc nguồn không đọc được | Không xác định hoặc không khả dụng theo hợp đồng | Không tự khẳng định expired và chưa có tác động |
-| Caller không có quyền | Lỗi truy cập/không khả dụng theo chính sách che thông tin | Không tiết lộ trạng thái, deadline hoặc receipt |
+| Waiting, before deadline, other preconditions met | Proceed to consider acceptance in transaction | Do not skip checking revision, price, or permissions |
+| Waiting, at or past deadline, no prior acceptance | `OPERATION_EXPIRED` for the confirmation step | Do not enqueue confirmation or extend from payload |
+| Same command already accepted | Return stored command result and appropriate state context | Do not turn the old result into expired |
+| Session already accepted, but caller uses a new command | Already accepted/processed result per once-only contract | Do not create a second side effect |
+| Currently processing or reconciling | Pending/reconciling status with permitted reference | Do not assert not executed because deadline passed |
+| Cancelled | Cancelled outcome per contract | Do not rewrite cancellation history as expired for convenience |
+| Insufficient history or source unreadable | Undetermined or unavailable per contract | Do not fabricate expired with no side effect |
+| Caller lacks permission | Access/unavailable error per information-concealment policy | Do not disclose state, deadline, or receipt |
 
-Nếu nhiều điều kiện cùng không đạt, thứ tự phân loại phải được thiết kế nhất quán. Không để thông báo chi tiết về hạn dùng trở thành một cách dò sự tồn tại của đối tượng ngoài quyền.
+If multiple preconditions fail simultaneously, classification order must be designed consistently. Never let detailed expiration messages become a way to probe the existence of unauthorized objects.
 
-### 4.2. Thứ tự ưu tiên cho idempotency
+### 4.2. Priority order for idempotency
 
-Trong một luồng được phân quyền, trước khi suy ra kết quả chỉ từ deadline, cần tra command theo phạm vi và fingerprint phù hợp:
+In an authorized flow, before inferring outcomes solely from a deadline, look up the command within the appropriate scope and fingerprint:
 
-1. Cùng command và cùng payload đã có kết quả: trả kết quả đã lưu theo hợp đồng.
-2. Cùng key nhưng payload quan trọng khác: xử lý xung đột idempotency; không gán kết quả của ý định cũ cho ý định mới.
-3. Command đang xử lý hoặc kết quả chưa rõ: trả/tra trạng thái phù hợp, không tự chạy lại như một command mới.
-4. Chưa có kết quả áp dụng cho lần gọi này: xét trạng thái thao tác, deadline và các điều kiện nghiệp vụ.
+1. Same command and same payload already has a result: return the stored result per contract.
+2. Same key but materially different payload: handle as idempotency conflict; do not apply the old intent's result to the new intent.
+3. Command in progress or outcome unknown: return/query appropriate status; do not re-run as a new command.
+4. No applied outcome for this call: evaluate operation state, deadline, and business preconditions.
 
-Đây là thứ tự trách nhiệm sau bước kiểm tra quyền, không phải yêu cầu phải tiết lộ một command cũ cho bất kỳ ai biết key.
+This is the ordering of responsibilities after authorization checks—not a requirement to disclose an old command to anyone who knows a key.
 
-### 4.3. Không tìm thấy không tự đồng nghĩa hết hạn
+### 4.3. Not found does not automatically mean expired
 
-Một ID không có bản ghi có thể là ID sai, ngoài phạm vi, dữ liệu đã dọn hoặc lịch sử không còn đủ. Không lấy thời gian có trong một token do caller đưa làm cơ sở duy nhất để khẳng định chưa từng có tác động.
+An ID with no record could be a bad ID, out of scope, purged data, or insufficient history. Never treat a timestamp inside a caller-supplied token as sole proof that no side effect ever occurred.
 
-Nếu đã dùng tombstone hoặc dữ liệu lưu tối thiểu để phân biệt thao tác cũ, phải xác định điều nó chứng minh và thời hạn của nó. Không sinh lại cùng ID cho một thao tác mới rồi để retry cũ trỏ sang ý nghĩa mới.
+If tombstones or minimal retention records are used to distinguish old operations, specify what they prove and their retention period. Never regenerate the same ID for a new operation so that stale retries map to the new meaning.
 
-## 5. Thiết kế response có thể phục hồi an toàn
+## 5. Designing responses for safe recovery
 
-### 5.1. Ví dụ một phiên thật sự hết hạn trước khi được chấp nhận
+### 5.1. Example of a session genuinely expired before acceptance
 
-Giả sử máy chủ đã xác minh caller có quyền, phiên đang chờ, chưa có quyết định chấp nhận, và chuyển phiên sang `EXPIRED` theo transaction. Một error body có thể là:
+Suppose the server verified the caller is authorized, the session was waiting with no acceptance decision, and transitioned the session to `EXPIRED` in a transaction. An error body could be:
 
 ```json
 {
   "error": {
     "code": "OPERATION_EXPIRED",
-    "message": "Phiên xác nhận đã hết hạn. Hãy tạo lại phiên để xem điều kiện hiện tại."
+    "message": "The confirmation session has expired. Create a new session to review current terms."
   },
   "operation": {
     "ref": "checkout-op-731",
@@ -168,389 +168,388 @@ Giả sử máy chủ đã xác minh caller có quyền, phiên đang chờ, ch�
 }
 ```
 
-`NOT_ACCEPTED` chỉ nói về bước xác nhận của phiên này. Nó không khẳng định không hề có reservation tạm, không còn tài nguyên cần dọn hoặc mọi thao tác khác trên đơn đều chưa xảy ra.
+`NOT_ACCEPTED` speaks only to this session's confirmation step. It does not assert that no temporary reservation existed, no resources remain to be cleaned up, or no other order operations ever occurred.
 
-Hướng tạo phiên mới chỉ phù hợp vì hệ thống đã xác định bước xác nhận cũ không được chấp nhận. Không trả hướng này như một mặc định cho timeout hay trạng thái reconciling.
+Guidance to create a new session is appropriate only because the system determined the old confirmation step was not accepted. Do not return this guidance as a default for timeouts or reconciling states.
 
-### 5.2. Mã lỗi cho máy, thông điệp cho người
+### 5.2. Machine codes for software, messages for humans
 
-Client nên dựa vào mã ổn định và cấu trúc outcome/recovery được tài liệu hóa, không phân tích câu tiếng Việt để quyết định retry. Thông điệp có thể được dịch hoặc chỉnh cách diễn đạt mà không làm thay đổi hợp đồng máy.
+Clients should rely on stable codes and documented outcome/recovery structures, not parse human-readable text to decide retries. Messages may be localized or reworded without altering the machine contract.
 
-Mã trạng thái giao thức cũng phải được chọn và ánh xạ nhất quán theo API. Không coi riêng việc nhận một response lỗi là bằng chứng chắc chắn transaction chưa commit; điều đó phụ thuộc loại lỗi và outcome do hệ thống xác định.
+Protocol status codes must also be chosen and mapped consistently across the API. Do not treat receiving an error response by itself as proof the transaction did not commit; that depends on the error type and the system-determined outcome.
 
-Không dùng cùng một mã “expired” cho token đăng nhập, báo giá, phê duyệt và timeout nếu chúng yêu cầu các cách phục hồi khác nhau. Nếu dùng một nhóm mã chung, phải có phân loại con đủ rõ và được phép công bố.
+Do not share the same “expired” code across login tokens, quotes, approvals, and timeouts if they require different recovery actions. If a shared code group is used, include sufficiently clear sub-classifications allowed for disclosure.
 
-### 5.3. Một cờ retryable thường thiếu nghĩa
+### 5.3. A single retryable flag usually lacks meaning
 
-Câu hỏi “có thể retry không?” cần chỉ rõ retry cái gì:
+The question “can I retry?” must specify retry what:
 
-- Gửi lại cùng command với cùng key để lấy kết quả đã có.
-- Gửi lại xác nhận trên cùng phiên đã hết hạn.
-- Đọc trạng thái để đối soát một kết quả chưa rõ.
-- Tạo phiên mới với điều kiện mới.
+- Resending the same command with the same key to retrieve an existing result.
+- Resending confirmation on the same expired session.
+- Reading status to reconcile an unknown outcome.
+- Creating a new session with fresh terms.
 
-Các hành động này không tương đương. `DO_NOT_RETRY` trong ví dụ áp dụng cho việc xác nhận lại phiên expired; nó không cấm người dùng đọc receipt hoặc tạo một lựa chọn mới qua đúng quy trình.
+These actions are not equivalent. `DO_NOT_RETRY` in the example applies to re-confirming the expired session; it does not forbid reading a receipt or creating a new selection through the proper workflow.
 
-Không gửi hướng dẫn chờ vài giây rồi thử cùng phiên nếu deadline nghiệp vụ đã hết và không có cơ chế gia hạn được thiết kế. Backoff không làm một thao tác terminal trở lại hợp lệ.
+Do not advise waiting a few seconds and retrying the same session if the business deadline has passed and no extension mechanism exists by design. Backoff does not make a terminal operation valid again.
 
-### 5.4. Chỉ trả dữ liệu phù hợp với quyền và mục đích
+### 5.4. Return only data matching permissions and purpose
 
-Operation reference, deadline và request reference có thể hữu ích cho client đã được phép xem phiên. Không đưa token xác nhận, chữ ký đầy đủ, khóa bí mật, payload riêng tư hoặc stack trace vào error body.
+Operation reference, deadline, and request reference can help a client already permitted to view the session. Never include confirmation tokens, full signatures, secret keys, private payloads, or stack traces in error bodies.
 
-Một thời gian máy chủ được trả để hỗ trợ giao diện vẫn không biến đồng hồ client thành nguồn quyết định. Quyết định cuối nằm tại backend theo state machine và nguồn thời gian của hệ thống.
+A server timestamp returned to assist the UI still does not make the client clock authoritative. Final decisions stay in the backend per the state machine and the system's time source.
 
-## 6. Luồng xử lý phía máy chủ
+## 6. Server-side processing flow
 
-### 6.1. Ràng buộc đầu vào của thao tác
+### 6.1. Binding operation inputs
 
-Phiên xác nhận cần gắn với các dữ kiện ảnh hưởng quyết định, chẳng hạn:
+A confirmation session should bind decision-relevant facts, such as:
 
-- Tenant, đối tượng và chủ thể/actor được phép xác nhận.
-- Phạm vi thao tác, phiên bản nội dung hoặc đề xuất được xác nhận.
-- Giá, tiền tệ và các điều kiện máy chủ đã chọn theo chính sách.
-- Revision/generation cần đối chiếu và deadline do máy chủ phát hành.
-- Cơ chế nhận diện command và sử dụng một lần theo hợp đồng.
+- Tenant, target object, and permitted subject/actor.
+- Operation scope, content version, or proposal being confirmed.
+- Server-selected price, currency, and terms per policy.
+- Revision/generation to verify and server-issued deadline.
+- Command identification and single-use mechanism per contract.
 
-Client không được đổi `expires_at`, `subject_id`, số tiền hoặc đối tượng rồi giữ nguyên bằng chứng xác nhận cũ. Token có chữ ký chỉ hỗ trợ kiểm tra nguồn/nội dung theo cơ chế đó; nó không tự kiểm tra trạng thái hiện tại, quyền theo đối tượng hay việc đã sử dụng.
+The client must not alter `expires_at`, `subject_id`, amount, or target while keeping old confirmation proof. A signed token only verifies origin/content under that mechanism; it does not by itself check current state, object permissions, or prior use.
 
-### 6.2. Giả mã cho nhánh xác nhận hoặc hết hạn
+### 6.2. Pseudocode for confirmation or expiration
 
 ```text
-Xác thực caller và kiểm tra hình dạng request
-Xác định tenant từ ngữ cảnh đáng tin cậy
+Authenticate caller and validate request shape
+Resolve tenant from trusted context
 
 BEGIN TRANSACTION
-    Phối hợp trên operation và dữ liệu liên quan theo thiết kế
-    Đọc operation trong đúng phạm vi
-    Kiểm tra quyền theo đối tượng và ràng buộc actor
+    Coordinate on operation and related data per design
+    Read operation within the right scope
+    Check object-level permissions and actor constraints
 
-    Tra command/key trong đúng phạm vi và đối chiếu fingerprint
-    Nếu có kết quả đã lưu:
-        chọn kết quả lịch sử theo hợp đồng, không áp dụng lại
-    Nếu có xung đột key hoặc kết quả đang chưa rõ:
-        chọn kết quả phù hợp, không tạo command thay thế tự động
-    Nếu có thể xét command mới:
-        kiểm tra trạng thái operation
-        nếu đã ACCEPTED/PROCESSING/SUCCEEDED:
-            không thực hiện xác nhận lần hai
-        nếu đã EXPIRED hoặc CANCELLED:
-            chọn kết quả terminal tương ứng
-        nếu đang AWAITING_CONFIRMATION:
-            decision_time = lấy thời gian tại điểm xét đã định nghĩa
-            nếu decision_time >= expires_at:
-                chuyển sang EXPIRED theo điều kiện/version
-                lưu kết quả NOT_ACCEPTED của bước xác nhận
-                ghi bằng chứng cần thiết theo hợp đồng
-            nếu decision_time < expires_at:
-                kiểm tra revision, đề xuất, giá và invariant còn lại
-                chuyển sang ACCEPTED theo điều kiện/version
-                lưu kết quả command
-                ghi audit/outbox công việc được chấp nhận
+    Look up command/key within scope and verify fingerprint
+    If stored result exists:
+        select historical result per contract, do not re-apply
+    If key conflict or outcome currently unknown:
+        select appropriate result, do not auto-create replacement command
+    If eligible to evaluate a new command:
+        check operation state
+        if already ACCEPTED/PROCESSING/SUCCEEDED:
+            do not perform a second confirmation
+        if already EXPIRED or CANCELLED:
+            select corresponding terminal result
+        if AWAITING_CONFIRMATION:
+            decision_time = read time at the defined evaluation point
+            if decision_time >= expires_at:
+                transition to EXPIRED conditionally/with version
+                persist NOT_ACCEPTED result for the confirmation step
+                record required evidence per contract
+            if decision_time < expires_at:
+                check revision, proposal, price, and remaining invariants
+                transition to ACCEPTED conditionally/with version
+                persist command result
+                record audit/outbox for accepted work
 COMMIT
 
-Tạo response từ kết quả đã xác định sau commit
+Build response from determined outcome after commit
 ```
 
-Giả mã không yêu cầu mọi ứng dụng dùng cùng một cơ chế khóa hoặc schema. Những đường khác, gồm job nền và công cụ quản trị, cũng phải giữ điều kiện trạng thái, generation và các invariant tương ứng.
+This pseudocode does not require every application to use the same locking mechanism or schema. Other paths—including background jobs and admin tools—must also enforce state conditions, generation checks, and corresponding invariants.
 
-### 6.3. Không ghi expired rồi vô tình rollback phần cần lưu
+### 6.3. Do not record expired and accidentally roll back what must persist
 
-Nếu nhánh hết hạn cập nhật state, lưu command result và sau đó ném một exception làm transaction rollback, dữ liệu đánh dấu hết hạn có thể không tồn tại như lập trình viên tưởng.
+If the expiration branch updates state, saves the command result, and then throws an exception that rolls back the transaction, the expiration marker may not exist as the developer assumed.
 
-Với thiết kế chọn lưu kết quả terminal bền vững, cần hoàn tất transaction của quyết định đó rồi ánh xạ sang response lỗi ở tầng phù hợp. Không phát event “đã hết hạn” hoặc khẳng định đã lưu kết quả nếu transaction không commit.
+In designs that persist terminal results durably, complete the decision's transaction and then map to an error response at the proper layer. Do not emit an “expired” event or claim a result was persisted if the transaction did not commit.
 
-Một số thiết kế suy ra hết hạn khi đọc thay vì lưu state ngay. Khi đó, vẫn phải giữ đúng điều kiện ngăn chấp nhận và công bố rõ giới hạn lưu bằng chứng. Không trộn hai mô hình để vừa cho rằng đã lưu terminal, vừa thực tế chỉ trả một thông điệp tạm.
+Some designs compute expiration on read rather than persisting state immediately. Even then, keep blocking acceptance properly and document evidence-persistence limits clearly. Never mix the two models—claiming terminal persistence while actually returning only a transient message.
 
-### 6.4. Không tạo tác động trước khi quyết định chấp nhận được lưu
+### 6.4. Do not emit side effects before acceptance is persisted
 
-Nếu hệ thống gửi yêu cầu thanh toán trước rồi mới kiểm tra hạn xác nhận, response expired có thể đi cùng một tác động đã xảy ra. Việc sửa thông báo không chữa được lỗi thứ tự này.
+If the system sends a payment request first and checks confirmation expiry afterward, an expired response can accompany an effect that already happened. Changing the message text does not fix this ordering bug.
 
-Tách bước chấp nhận bền vững và ý định thực thi phù hợp với transaction/outbox. Tác động bên ngoài có cơ chế idempotency và đối soát riêng; outbox không tự làm mọi hệ thống commit cùng lúc hoặc thực hiện đúng một lần.
+Separate durable acceptance from execution intent using transactions/outbox appropriately. External effects need their own idempotency and reconciliation; an outbox does not automatically make all systems commit together or execute once.
 
-## 7. Nguồn thời gian và tranh chấp tại deadline
+## 7. Time sources and contention at deadlines
 
-### 7.1. Thời gian phía client chỉ hỗ trợ giao diện
+### 7.1. Client-side time is UI assistance only
 
-Máy chủ phát hành deadline theo chính sách và lưu nó cùng operation. Countdown trên trình duyệt có thể hỗ trợ trải nghiệm, nhưng không có quyền gia hạn hoặc xác nhận thay backend.
+The server issues the deadline per policy and stores it with the operation. Browser countdowns help user experience, but have no authority to extend or confirm on behalf of the backend.
 
-Caller có thể chỉnh đồng hồ, sửa trường timestamp, dùng lại trang cũ hoặc gọi API trực tiếp. Các thao tác đó không được làm thay đổi điều kiện thời gian và nội dung đã ràng buộc trên phiên.
+Callers can adjust device clocks, forge timestamp fields, reuse stale pages, or call APIs directly. None of those actions may alter the session's bound time conditions and content.
 
-Lưu thời điểm tuyệt đối với quy ước múi giờ rõ ràng, chẳng hạn UTC. Không so sánh hai chuỗi thời gian theo cách bỏ mất múi giờ hoặc độ phân giải.
+Store absolute timestamps with an explicit timezone convention, such as UTC. Never compare two time strings in a way that drops timezone or precision.
 
-### 7.2. Lấy thời gian đúng điểm kiểm tra
+### 7.2. Sample time at the actual check point
 
-Nếu request vào gateway lúc 09:09:59 nhưng phải chờ khóa tới 09:10:02, một deadline 09:10 có thể đã hết theo chính sách kiểm tra tại điểm quyết định của bài. Thời điểm vào gateway không giữ chỗ cho một quyết định chưa được xét.
+If a request enters the gateway at 09:09:59 but waits for a lock until 09:10:02, a 09:10 deadline may already be expired under this lesson's decision-point policy. Gateway arrival time does not reserve a decision not yet evaluated.
 
-Ngược lại, nếu chính sách sản phẩm dùng một điểm tiếp nhận khác, phải có bằng chứng tiếp nhận và cơ chế phối hợp tương ứng. Không chọn lại điểm có lợi sau khi nhìn thấy request bị trễ.
+Conversely, if product policy uses another intake point, it must have intake proof and matching coordination. Do not retroactively pick a favorable timestamp after seeing a request arrived late.
 
-Cần hiểu hàm thời gian đang dùng có trả thời điểm thực thi hay một giá trị cố định từ lúc bắt đầu transaction/ngữ cảnh. Một biến `now` lấy trước khi chờ lâu có thể khiến backend chấp nhận phiên theo thời gian đã cũ.
+Understand whether the time function used returns current execution time or a fixed value captured when the transaction/context began. A `now` captured before a long wait could let the backend accept a session using stale time.
 
-### 7.3. Nhiều node cần một hợp đồng thời gian nhất quán
+### 7.3. Multiple nodes need a consistent time contract
 
-Nếu một node coi phiên đã hết hạn còn node khác vẫn nhận, caller có thể thử lại trên nhiều node để tìm kết quả có lợi. Cần xác định nguồn thời gian có thẩm quyền, độ lệch được chấp nhận và cách kiểm tra tại điểm quyết định.
+If one node treats a session as expired while another still accepts it, callers can retry across nodes for a favorable outcome. Define the authoritative time source, acceptable skew, and how checks occur at the decision point.
 
-Theo dõi sai lệch đồng hồ hoặc vấn đề nguồn thời gian. Khi không đủ căn cứ xác định tính hợp lệ, không tự cấp quyền theo đồng hồ client và không khẳng định expired như một sự kiện đã được chứng minh. Hành vi không xác định phải có chính sách riêng, có thể gồm tạm dừng chấp nhận và đối chiếu.
+Monitor clock skew or time-source failures. When validity cannot be reliably determined, neither grant access from the client clock nor assert expiration as a proven fact. Undetermined behavior needs an explicit policy, potentially including pausing acceptance and reconciling.
 
-Trạng thái terminal đã lưu không được tự hồi sinh khi đồng hồ lùi. Các bộ đếm thời gian trong bộ nhớ cũng không tự thay thế được deadline bền vững qua restart hoặc chuyển node.
+Persisted terminal states must not revive if a clock steps backward. In-memory timers also cannot replace durable deadlines across restarts or node failover.
 
-### 7.4. Expiry worker phải phối hợp với confirm
+### 7.4. Expiry workers must coordinate with confirm
 
-Một job nền có thể tìm các phiên quá hạn rồi chuyển trạng thái và dọn tài nguyên. Job phải kiểm tra lại điều kiện tại lúc cập nhật, thay vì tin snapshot đã đọc trước đó.
+A background job may find overdue sessions to transition state and clean up resources. The job must re-check conditions at update time rather than trusting an earlier snapshot.
 
-Điều kiện cốt lõi trong mô hình là: chỉ chuyển từ `AWAITING_CONFIRMATION` phù hợp với deadline và version/generation. Nếu confirm đã commit `ACCEPTED`, job cũ không được ghi đè thành expired.
+The core condition in the model is: transition only from `AWAITING_CONFIRMATION` matching deadline and version/generation. If confirm already committed `ACCEPTED`, the stale job must not overwrite it to expired.
 
-Dùng khóa, cập nhật có điều kiện hoặc cơ chế phối hợp thích hợp để tránh hai quyết định cùng thắng. Nếu cập nhật không thành công, phải đánh giá lại trạng thái theo quyền; không công bố expired chỉ vì job đã chọn ID đó trong một danh sách trước đó.
+Use locks, conditional updates, or suitable coordination so two decisions cannot both win. If the update fails, re-evaluate state under permissions; do not report expired simply because the job picked that ID in an earlier query.
 
-Job chạy chậm không được làm phiên tự nhiên còn hợp lệ. Luồng confirm vẫn kiểm tra deadline tại điểm quyết định, không chờ cột state được job sửa xong mới từ chối.
+A slow job must not keep a session valid indefinitely. The confirm flow still checks the deadline at its decision point instead of waiting for a job to flip the state column before rejecting.
 
-## 8. Idempotency và kết quả lịch sử
+## 8. Idempotency and historical outcomes
 
-### 8.1. Retry sau hạn có thể phải trả kết quả chấp nhận cũ
+### 8.1. Retries after the deadline may have to return the old acceptance result
 
-Giả sử command A được chấp nhận hợp lệ, transaction commit nhưng response mất. Khi A được gửi lại sau deadline, kết quả đúng là nhận lại quyết định của A theo hợp đồng, không phải thực hiện một lần mới hoặc phủ nhận lịch sử bằng mã expired.
+Suppose command A was validly accepted, the transaction committed, and the response was lost. When A is resent after the deadline, the right result is returning A's decision per contract—not executing anew or denying history with an expired code.
 
-Có thể trả riêng kết quả gốc và trạng thái hiện tại. Chẳng hạn quyết định gốc là accepted, còn trạng thái hiện tại là processing hoặc succeeded. Cần ghi rõ thời điểm và vai trò của từng phần, không khiến client hiểu receipt lịch sử là kết quả cuối của mọi tác động.
+You can return the original decision and current state separately: for instance, original decision accepted while current state is processing or succeeded. Label timestamps and roles clearly so the client does not mistake a historical receipt for final completion of every downstream effect.
 
-Việc trả kết quả cũ vẫn phải tuân thủ quyền hiện tại và phạm vi dữ liệu. Biết một idempotency key không tạo quyền đọc receipt của người khác.
+Returning old results must still respect current permissions and data scope. Knowing an idempotency key does not grant permission to read someone else's receipt.
 
-### 8.2. Đổi key không làm phiên cũ trở thành thao tác mới hợp lệ
+### 8.2. Changing keys does not turn an old session into a valid new operation
 
-Phiên một lần cần có trạng thái hoặc ràng buộc tương ứng ngoài bản ghi key. Nếu A đã được chấp nhận, caller gửi key B cho cùng phiên không được tạo thêm một xác nhận chỉ vì B chưa có trong bảng idempotency.
+Single-use sessions need state or constraints beyond the key table. If A was already accepted, a caller sending key B for the same session must not trigger another confirmation merely because B is missing from the idempotency table.
 
-Nếu phiên đã expired, key mới không gia hạn nó. Backend trả trạng thái terminal theo hợp đồng và không enqueue tác động mới.
+If the session is already expired, a new key does not extend it. The backend returns terminal state per contract and enqueues no new side effect.
 
-Cùng key nhưng thay số tiền, đối tượng hoặc lựa chọn quan trọng là một xung đột khác. Không tự coi đó là retry của payload cũ; cũng không hướng dẫn đổi key để vượt qua việc đối chiếu fingerprint.
+Same key with changed amount, target, or critical option is a different conflict. Do not treat it as a retry of the old payload; also do not advise swapping keys to bypass fingerprint verification.
 
-### 8.3. Thời hạn idempotency không phải thời hạn nghiệp vụ
+### 8.3. Idempotency retention is not business validity
 
-Bản ghi idempotency có thể có thời hạn lưu riêng. Nếu nó bị dọn trong khi một tác động đã xảy ra, hệ thống vẫn cần cách giữ invariant một lần, chẳng hạn trạng thái operation, khóa duy nhất nghiệp vụ hoặc dữ liệu đối chiếu phù hợp với hợp đồng lưu giữ.
+Idempotency records may have their own retention period. If purged after an effect already occurred, the system still needs to uphold the once-only invariant—such as via operation state, business uniqueness constraints, or reconciliation records aligned with retention policy.
 
-Không hứa chống replay chỉ bằng key có TTL ngắn trong khi caller có thể gọi lại một operation cũ sau TTL. Phạm vi giữ bằng chứng và trạng thái terminal phải phù hợp với cửa sổ retry và rủi ro của sản phẩm.
+Do not promise replay protection solely via a short-TTL key when callers can resend an old operation after the TTL expires. Retention of evidence and terminal states must match the retry window and product risk.
 
-Nếu dữ liệu lịch sử không còn đủ để kết luận, phản ánh giới hạn đó. Không tạo một response `NOT_ACCEPTED` chỉ vì không tìm được key, rồi khuyến khích tạo tác động thay thế.
+If historical records are no longer sufficient to conclude, reflect that limitation. Do not fabricate a `NOT_ACCEPTED` response merely because no key was found and encourage creating a replacement effect.
 
-### 8.4. Kết quả hết hạn cũng cần nhất quán
+### 8.4. Expiration results must also be consistent
 
-Với thiết kế lưu kết quả terminal, retry cùng command đã bị từ chối do hết hạn không tạo nhiều lần chuyển trạng thái expired. Có thể có nhiều attempt audit, nhưng chỉ có quyết định terminal tương ứng theo state machine.
+In designs persisting terminal outcomes, retrying the same command already rejected as expired does not produce repeated expired state transitions. Multiple audit attempts may exist, yet only the single terminal decision per the state machine.
 
-Khi trả lại một kết quả đã lưu, phân biệt thời điểm quyết định gốc với thời điểm phục vụ response hiện tại. Không cập nhật receipt lịch sử để làm như quyết định đó vừa xảy ra.
+When returning a stored outcome, distinguish the original decision timestamp from when the current response is served. Never update a historical receipt to make it look as if the decision just happened.
 
-## 9. Reservation, tác động ngoài và kết quả chưa rõ
+## 9. Reservations, external effects, and undetermined outcomes
 
-### 9.1. Hết hạn xác nhận không đồng nghĩa mọi tài nguyên đã được dọn
+### 9.1. Confirmation expiry does not mean all resources are cleaned up
 
-Một phiên đang chờ có thể gắn với giữ hàng tạm hoặc tài nguyên chuẩn bị. Khi hết hạn, bước xác nhận có thể không được chấp nhận nhưng công việc dọn tài nguyên vẫn còn chờ.
+A pending session may hold temporary inventory or prepared resources. On expiry, the confirmation step is not accepted, yet cleanup work may still be pending.
 
-Response cần giữ đúng phạm vi: `CHECKOUT_CONFIRMATION=NOT_ACCEPTED` không phải tuyên bố mọi trạng thái ngoài hệ thống đều đã trở về ban đầu. Nếu cần hiển thị cleanup pending, phải có trạng thái được thiết kế, không suy diễn từ một error code.
+Responses must stay scoped: `CHECKOUT_CONFIRMATION=NOT_ACCEPTED` does not assert all external system state has returned to baseline. If cleanup-pending needs display, define an explicit state rather than inferring it from an error code.
 
-Dọn tài nguyên phải idempotent và gắn với đúng operation/generation. Một job dọn từ phiên cũ không được giải phóng reservation đã được chuyển hoặc tạo cho một phiên mới theo quy trình hợp lệ.
+Resource cleanup must be idempotent and bound to the exact operation/generation. A cleanup job from an old session must not release a reservation legitimately transferred to or created for a new session.
 
-### 9.2. Đã accepted nhưng chưa gửi tác động
+### 9.2. Accepted, but effect not yet sent
 
-Sau khi accepted, công việc có thể nằm trong outbox. Deadline xác nhận đã qua không tự hủy quyết định đã commit trong mô hình của bài.
+Once accepted, work may sit in an outbox. Passing the confirmation deadline does not cancel an already committed decision in this lesson's model.
 
-Tuy vậy, worker vẫn phải kiểm tra các điều kiện riêng của bước thực thi. Reservation, authorization hoặc quote phụ thuộc có thể có deadline khác. Việc xác nhận checkout hợp lệ không cho phép worker bỏ qua một điều kiện đã mất hiệu lực ở bước tiếp theo.
+Nevertheless, the worker must check conditions specific to the execution step. Dependent reservations, authorizations, or quotes may carry different deadlines. Valid checkout confirmation does not permit a worker to ignore a precondition that expired for the next step.
 
-Nếu không còn đủ điều kiện thực hiện, xử lý theo state machine và chính sách phục hồi/bù tương ứng. Không tự thay bằng một giá mới, một tài nguyên khác hoặc một quyền phê duyệt khác mà không có cơ sở nghiệp vụ.
+If no longer eligible to execute, follow the state machine and corresponding recovery/compensation policy. Do not silently substitute a new price, another resource, or a different approval without business basis.
 
-### 9.3. Mất response từ nhà cung cấp
+### 9.3. Lost response from provider
 
-Worker có thể gửi yêu cầu rồi timeout. Tác động có thể đã xảy ra. Khi đó, deadline của phiên đã qua không phải bằng chứng rằng có thể bỏ qua command cũ và tạo command mới.
+A worker can send a request and time out. The effect may have occurred. In that case, a passed session deadline is not evidence that the old command can be ignored and a new command created.
 
-Dùng operation/reference bên ngoài và cơ chế đối soát theo hợp đồng của nhà cung cấp. Giữ trạng thái processing hoặc reconciling phù hợp. Không ghi `NOT_ACCEPTED` cho một bước trước đó đã accepted chỉ để giao diện có thông báo đơn giản.
+Use external operation/references and provider reconciliation per their contract. Keep an appropriate processing or reconciling state. Never write `NOT_ACCEPTED` for a previously accepted step merely to give the UI a simpler message.
 
-Retry tác động ngoài cần idempotency riêng. Việc retry API xác nhận trả receipt đúng không tự bảo đảm worker không gửi hai yêu cầu cho cùng tác động.
+Retrying external effects needs its own idempotency. Having the confirmation API return receipts properly does not automatically ensure workers never emit two requests for the same effect.
 
-### 9.4. Callback đến muộn
+### 9.4. Late callbacks
 
-Nếu operation đã accepted và provider xác nhận thành công sau deadline, đánh giá callback theo nguồn, reference, trạng thái và thứ tự của luồng. Không từ chối kết quả hợp lệ chỉ vì thời gian nhận callback nằm sau hạn xác nhận.
+If an operation was accepted and the provider confirms success after the deadline, evaluate the callback by source, reference, state, and workflow ordering. Do not reject a valid result merely because callback arrival fell after the confirmation deadline.
 
-Nếu local state là expired nhưng callback khẳng định đã có tác động, đó là mâu thuẫn cần xác minh. Có thể có sự kiện sai, sai liên kết, lỗi thứ tự thực thi hoặc tác động chưa được ghi nhận đúng.
+If local state is expired yet a callback asserts an effect occurred, that is a contradiction requiring verification. There may be a spurious event, mislinked reference, ordering bug, or unrecorded effect.
 
-Không tự mở lại operation theo payload callback chưa kiểm chứng. Cũng không bỏ qua một bằng chứng tác động đã được xác minh chỉ vì nó làm lịch sử khó giải thích. Giữ bằng chứng và đưa vào quy trình đối chiếu/sửa sai phù hợp.
+Never reopen an operation from an unverified callback payload. Also never discard verified evidence of an effect simply because it complicates history. Preserve the evidence and route it into an appropriate reconciliation/remediation workflow.
 
-## 10. Chống lạm dụng thông qua error semantics
+## 10. Preventing abuse through error semantics
 
-### 10.1. Kiểm tra quyền trước khi tiết lộ chi tiết
+### 10.1. Check permissions before disclosing details
 
-Một caller không có quyền có thể dùng các response expired, cancelled hoặc already accepted để dò ID, trạng thái và thời điểm hoạt động của người khác.
+An unauthorized caller can use expired, cancelled, or already-accepted responses to probe IDs, states, and activity times of others.
 
-Áp dụng chính sách trả lỗi truy cập/không khả dụng nhất quán. Không đưa deadline, giá, actor hoặc receipt vào response trước khi caller có quyền xem chúng. Việc giải thích lỗi không được mở rộng quyền đọc theo đối tượng.
+Apply a consistent access/unavailability error policy. Do not place deadlines, prices, actors, or receipts into responses before the caller is permitted to view them. Explaining an error must not widen object read permissions.
 
-Quy trình tra trạng thái để phục hồi sau timeout cũng phải giữ cùng ràng buộc tenant, chủ thể và quyền đại diện. Endpoint chỉ đọc không có nghĩa được bỏ kiểm tra quyền.
+Status-lookup flows for timeout recovery must enforce the same tenant, subject, and delegation constraints. Being read-only does not mean an endpoint skips authorization.
 
-### 10.2. Không cho caller tự gia hạn bằng payload
+### 10.2. Do not let callers extend deadlines via payload
 
-Các cách sau không được thay thế quyết định máy chủ:
+None of these may override server decisions:
 
-- Sửa `expires_at` thành một thời điểm xa hơn.
-- Gửi `force=true` hoặc `ignore_expiry=true` ngoài hợp đồng được cấp quyền.
-- Đổi đồng hồ thiết bị hoặc gửi timestamp “đã bấm trước hạn”.
-- Tạo key mới hoặc replay token cũ để né state terminal.
-- Thay đối tượng, giá hoặc phạm vi nhưng giữ lại bằng chứng xác nhận trước đó.
+- Modifying `expires_at` to a later timestamp.
+- Sending `force=true` or `ignore_expiry=true` outside an authorized contract.
+- Changing the device clock or sending a “clicked before deadline” timestamp.
+- Generating a new key or replaying an old token to evade terminal state.
+- Altering target, price, or scope while keeping prior confirmation proof.
 
-Nếu sản phẩm có chức năng gia hạn, phải có quyền, điều kiện và audit riêng. Việc cập nhật deadline/generation phải phối hợp với confirm và expiry worker, đồng thời xử lý bằng chứng cũ theo chính sách.
+If a product supports deadline extension, it requires dedicated permissions, conditions, and audits. Updating deadline/generation must coordinate with confirm and expiry workers while handling old proof per policy.
 
-Mô hình mặc định của bài không mở lại một phiên terminal đã expired. Tạo phiên mới là một quyết định mới, với điều kiện và ràng buộc được xác lập lại.
+This lesson's default model does not reopen a terminal expired session. Creating a new session is a new decision with re-established terms and bindings.
 
-### 10.3. Không biến lỗi hết hạn thành đường bỏ phê duyệt
+### 10.3. Do not turn expiry errors into an approval bypass
 
-Một thao tác cần phê duyệt có thể hết hạn ở bước xác nhận. Tạo lại operation không được tự gán `approved=true` vì “trước đó đã từng được duyệt”.
+An operation requiring approval can expire at the confirmation step. Recreating the operation must not auto-set `approved=true` because it was “previously approved.”
 
-Cần xác định phê duyệt cũ gắn với nội dung/revision nào và có còn dùng được theo chính sách không. Nếu cần một lần duyệt mới, error recovery phải đưa người dùng qua bước đó thay vì âm thầm tái sử dụng dấu duyệt cũ.
+Determine which content/revision the old approval bound to and whether it remains valid under policy. If a fresh approval is required, error recovery must route the user through that step instead of silently reusing old approval marks.
 
-Tương tự, báo giá mới phải được tính theo nguồn hiện tại và trình bày những thay đổi cần xác nhận. Không dùng lỗi expired như một lý do để backend chấp nhận một giá cũ không còn hợp lệ.
+Similarly, new quotes must be computed from current sources and present changes needing confirmation. Never use an expired error as an excuse for the backend to honor a stale invalid price.
 
-### 10.4. Error path cũng phải được kiểm soát tác động
+### 10.4. Error paths must also restrict side effects
 
-Không cho một request expired không được phân quyền kích hoạt việc hủy, giải phóng hoặc sửa dữ liệu của operation khác. Các hành động dọn và bù phải có nguồn lệnh, phạm vi và điều kiện được kiểm chứng.
+Never let an unauthorized expired request trigger cancellation, release, or data modification of another operation. Cleanup and compensation actions must have verified command origin, scope, and conditions.
 
-Lưu lượng gọi lại phiên expired có thể gây tải. Các biện pháp kiểm soát tải phải giữ được invariant và khả năng tra kết quả cần thiết; không tự tạo phiên mới hoặc tài nguyên mới cho mỗi lần gọi lỗi.
+Repeated calls against expired sessions can generate load. Load controls must preserve invariants and necessary result lookups; never create a new session or new resources on every failed request.
 
-## 11. Hành vi phục hồi phía client
+## 11. Client-side recovery behavior
 
-### 11.1. Chọn hành động theo kết quả có nghĩa
+### 11.1. Choose actions from meaningful outcomes
 
-| Kết quả đã được xác định | Hành động client phù hợp |
+| Determined outcome | Appropriate client behavior |
 | --- | --- |
-| Expired và bước xác nhận chưa được chấp nhận | Kết thúc phiên cũ; cho phép tạo phiên mới và xem lại điều kiện |
-| Command đã accepted hoặc succeeded | Hiển thị receipt/trạng thái; không gửi một xác nhận thay thế |
-| Processing hoặc reconciling | Tra trạng thái/đối chiếu theo hướng dẫn, không tạo tác động mới tự động |
-| Hết hạn đăng nhập | Xác thực lại rồi truy vấn kết quả được phép; không coi như gia hạn nghiệp vụ |
-| Không đủ dữ liệu xác định kết quả | Giữ reference và đi theo quy trình tra cứu/hỗ trợ, không tự kết luận chưa xảy ra |
+| Expired and confirmation step not accepted | End old session; allow creating a new session and reviewing terms |
+| Command already accepted or succeeded | Display receipt/status; do not send a replacement confirmation |
+| Processing or reconciling | Poll status/reconcile as instructed; do not auto-create new effects |
+| Login expired | Re-authenticate and query permitted outcome; do not treat as business extension |
+| Insufficient data to determine outcome | Keep reference and follow lookup/support flow; do not conclude it did not happen |
 
-Hướng phục hồi có thể khác giữa sản phẩm, nhưng không được dựa vào một câu thông báo mơ hồ như “thử lại sau”.
+Recovery guidance can vary across products, but must never rely on vague wording like “try again later.”
 
-### 11.2. Tạo phiên mới cần một lựa chọn mới khi điều kiện thay đổi
+### 11.2. Creating a new session requires a new choice when terms change
 
-Với một phiên checkout hết hạn, client có thể yêu cầu backend tạo phiên mới. Backend kiểm tra lại quyền, đối tượng, hạn mức, giá và các điều kiện hiện tại.
+For an expired checkout session, the client can ask the backend to create a new session. The backend re-checks permissions, object, limits, price, and current conditions.
 
-Nếu điều kiện thay đổi, hiển thị cho người dùng và yêu cầu xác nhận theo chính sách. Không tự động bấm xác nhận thay người dùng hoặc sao chép payload cũ để tạo một giao dịch mới sau khi họ chỉ chọn “xem lại”.
+If terms changed, show them to the user and require confirmation per policy. Never auto-confirm on the user's behalf or copy the old payload to initiate a new transaction when they only chose “review.”
 
-Command mới có định danh mới theo hợp đồng. Các retry của chính command mới đó vẫn phải giữ quan hệ idempotency đúng. Không tạo key mới ở mọi lần lỗi mạng và làm mất khả năng nhận diện cùng một ý định.
+A new command gets a new identifier per contract. Retries of that new command must still maintain proper idempotency. Do not mint a new key on every network error and lose recognition of the same intent.
 
-### 11.3. Countdown chỉ là hỗ trợ
+### 11.3. Countdowns are assistance only
 
-Giao diện có thể vô hiệu hóa nút khi đồng hồ hiển thị hết hạn để giảm nhầm lẫn, nhưng backend vẫn phải kiểm tra mọi request. Ngược lại, nút còn sáng không bảo đảm operation còn hợp lệ khi request được xét.
+The UI can disable buttons when the displayed timer hits zero to reduce confusion, yet the backend must still validate every request. Conversely, an enabled button does not guarantee the operation remains valid when evaluated.
 
-Khi response nói đã hết hạn, dừng việc gửi lại xác nhận cũ theo vòng lặp. Khi response chưa rõ kết quả, không đổi màn hình thành “chắc chắn thất bại” rồi khuyến khích người dùng thực hiện thêm lần nữa.
+When a response says expired, stop looping old confirmation retries. When a response says outcome unknown, do not switch the screen to “definitely failed” and prompt the user to try another transaction.
 
-## 12. Ca minh họa với các ranh giới thời gian
+## 12. Case studies on time boundaries
 
-### 12.1. Trường hợp A: quyết định trước hạn, response bị mất
+### 12.1. Case A: decided before deadline, response lost
 
-Phiên `checkout-op-731` có `expires_at=09:10:00`. Hệ thống dùng chính sách xét tại điểm quyết định có phối hợp như mục 2.
+Session `checkout-op-731` has `expires_at=09:10:00`. The system uses coordinated decision-point evaluation as in Section 2.
 
-| Thời điểm | Sự kiện | Kết quả đúng |
+| Time | Event | Correct outcome |
 | --- | --- | --- |
-| 09:09:59 | Confirm giữ quyền phối hợp và xét điều kiện thời gian đạt | Chuẩn bị quyết định accepted trong transaction |
-| 09:10:00 | Expiry worker muốn cập nhật cùng operation | Phải phối hợp, không ghi đè bằng snapshot cũ |
-| 09:10:01 | Transaction confirm commit | Accepted và kết quả command được lưu; không hứa commit trước deadline |
-| Sau commit | Response mất trên đường về client | Không làm mất quyết định đã lưu |
-| 09:10:05 | Client retry cùng command và payload | Trả kết quả gốc cùng trạng thái phù hợp, không tạo expired giả |
-| Sau đó | Expiry worker đọc trạng thái đã accepted | Không chuyển sang expired |
+| 09:09:59 | Confirm holds coordination and time condition passes | Prepare accepted decision inside transaction |
+| 09:10:00 | Expiry worker wants to update the same operation | Must coordinate; does not overwrite from stale snapshot |
+| 09:10:01 | Confirm transaction commits | Accepted and command result persisted; no promise to commit before deadline |
+| After commit | Response lost on the way to client | Stored decision is not lost |
+| 09:10:05 | Client retries same command and payload | Returns original result with current state; no fake expired |
+| Afterward | Expiry worker reads accepted state | Does not transition to expired |
 
-Lần commit sau deadline là phù hợp chỉ vì hợp đồng minh họa dùng điểm xét điều kiện đã nêu. Không mang kết luận này sang sản phẩm yêu cầu commit trước hạn.
+Committing after the deadline is valid only because the illustrative contract uses that decision-point rule. Do not carry this conclusion to products requiring commit before the deadline.
 
-### 12.2. Trường hợp B: request đến sớm nhưng xét điều kiện muộn
+### 12.2. Case B: request arrived early, evaluated late
 
-Một phiên khác, `checkout-op-732`, cũng có deadline 09:10:00 nhưng chưa có quyết định chấp nhận trước đó.
+Another session, `checkout-op-732`, also has a 09:10:00 deadline with no prior acceptance decision.
 
 ```text
-09:09:59: request vào hạ tầng
-09:10:02: có quyền phối hợp, đọc trạng thái và xét deadline
-Kết quả: không chấp nhận xác nhận mới; lưu expired theo thiết kế
+09:09:59: request enters infrastructure
+09:10:02: acquires coordination, reads state, and checks deadline
+Outcome: new confirmation not accepted; record expired per design
 ```
 
-Luồng này không tạo outbox xác nhận mới. Nếu còn reservation tạm, việc dọn tuân theo quy trình riêng. Client chỉ được tạo phiên mới với điều kiện hiện tại sau khi nhận kết quả và thực hiện lựa chọn phù hợp.
+This flow creates no new confirmation outbox. If temporary reservations exist, cleanup follows its separate workflow. Only after receiving the outcome and making a proper choice may the client create a new session with current terms.
 
-### 12.3. Trường hợp C: hệ thống ngoài chưa rõ kết quả
+### 12.3. Case C: external system outcome unknown
 
-Một operation đã accepted và worker đã gửi yêu cầu ra ngoài. Nhà cung cấp không trả response trong thời gian chờ, còn deadline xác nhận nay đã qua.
+An operation was accepted and a worker sent the external request. The provider did not respond within the timeout, and the confirmation deadline has now passed.
 
-Kết quả phù hợp là processing/reconciling hoặc biểu diễn chưa rõ theo hợp đồng, không phải “expired nên chưa thực hiện”. Cần tra operation reference bên ngoài và giữ cơ chế chống trùng trước khi cho phép quyết định tiếp.
+The proper outcome is processing/reconciling or an unknown representation per contract—not “expired so not executed.” Query the external operation reference and maintain anti-duplication before allowing further decisions.
 
-Ba trường hợp có thể cùng xảy ra sau 09:10 nhưng yêu cầu ba hành vi khác nhau. So sánh thời gian hiện tại với deadline một mình không đủ để chọn response.
+All three cases can occur after 09:10 yet demand three distinct behaviors. Comparing current time to the deadline alone is never enough to pick a response.
 
-## 13. Kiểm thử tình huống lạm dụng và lỗi hệ thống
+## 13. Testing abuse scenarios and system failures
 
-| Tình huống | Điều cần kiểm chứng |
+| Scenario | What to verify |
 | --- | --- |
-| Đang chờ, điểm xét ngay trước deadline | Chỉ chấp nhận nếu mọi invariant và quyền khác cũng đạt |
-| Điểm xét bằng đúng deadline | Kết quả đúng theo khoảng hiệu lực đã định nghĩa |
-| Điểm xét sau deadline | Không chấp nhận command mới hoặc tạo outbox xác nhận trái phép |
-| Request vào gateway trước hạn nhưng chờ khóa tới sau hạn | Dùng đúng điểm quyết định, không dùng timestamp cũ cho tiện |
-| Client thay giờ, expires_at hoặc force flag | Không gia hạn hoặc bỏ qua kiểm tra từ máy chủ |
-| Node dùng thời gian cũ hoặc nguồn thời gian bất ổn | Không cấp quyền từ nguồn không được tin; xử lý không xác định đúng chính sách |
-| Expiry worker và confirm chạy đồng thời | Không cùng thắng ở hai trạng thái mâu thuẫn |
-| Job đọc snapshot trước khi confirm commit | Không ghi đè accepted bằng expired từ snapshot cũ |
-| Job hết hạn chạy chậm | Confirm vẫn tự kiểm tra thời gian, không chấp nhận vì state chưa được job sửa |
-| Same command accepted, retry sau hạn | Trả kết quả gốc, không áp dụng lại và không phủ nhận quyết định cũ |
-| Cùng key nhưng đổi payload | Không dùng kết quả cũ cho ý định mới, không khuyến khích đổi key để né |
-| Key mới cho operation đã accepted | Ràng buộc một lần vẫn ngăn tác động thứ hai |
-| Retry cùng command đã nhận expired | Kết quả terminal nhất quán, không tạo lại phiên hoặc tài nguyên |
-| Bản ghi idempotency bị dọn | Invariant một lần còn được bảo vệ theo hợp đồng; không suy ra chưa xảy ra |
-| Transaction ghi expired rồi gặp lỗi | Không công bố đã lưu terminal nếu transaction rollback |
-| Transaction accepted rollback | Không trả receipt accepted hoặc phát công việc như đã commit |
-| Commit thành công nhưng client timeout | Tra theo command, không tạo command thay thế tự động |
-| Provider timeout sau khi gửi | Không gán expired/not accepted thay cho kết quả chưa rõ |
-| Callback thành công đến sau hạn | Kiểm chứng nguồn và trạng thái; không bỏ kết quả hợp lệ chỉ vì đến muộn |
-| Callback mâu thuẫn với expired local | Giữ bằng chứng và đối chiếu, không tự mở lại hoặc bỏ qua mâu thuẫn |
-| Cleanup của phiên cũ chạy sau khi có phiên mới | Không giải phóng tài nguyên của operation/generation khác |
-| Báo giá hoặc nội dung cần duyệt đã đổi | Phiên mới không giữ giá/quyền phê duyệt cũ ngoài chính sách |
-| Caller sai tenant hoặc sai chủ thể | Không lộ state, deadline, giá hay receipt |
-| Không tìm thấy đủ dữ liệu lịch sử | Không bịa kết quả NOT_ACCEPTED hoặc hướng tạo tác động mới thiếu căn cứ |
-| Lỗi serializer hoặc exception trong error path | Không lộ token, raw payload hoặc stack trace nhạy cảm |
+| Waiting, evaluation just before deadline | Accepted only if all other invariants and permissions also pass |
+| Evaluation exactly at deadline | Outcome matches the defined validity interval |
+| Evaluation after deadline | New command not accepted and no unauthorized confirmation outbox created |
+| Request enters gateway before deadline, waits for lock until after | Uses actual decision point, not stale arrival timestamp for convenience |
+| Client alters clock, expires_at, or force flag | Server neither extends nor bypasses checks |
+| Node uses stale time or unstable time source | No privilege granted from untrusted source; undetermined handled per policy |
+| Expiry worker and confirm run concurrently | Cannot both win in conflicting states |
+| Job reads snapshot before confirm commits | Does not overwrite accepted with expired from stale snapshot |
+| Slow expiry job | Confirm still checks time itself; does not accept because job has not updated state |
+| Same command accepted, retried after deadline | Returns original result; neither re-applies nor denies prior decision |
+| Same key, changed payload | Old result not used for new intent; changing key to evade not advised |
+| New key for already-accepted operation | Single-use constraint still prevents a second effect |
+| Retry same command that received expired | Consistent terminal outcome; does not recreate session or resources |
+| Idempotency record evicted | Once-only invariant still protected per contract; do not infer never happened |
+| Transaction writing expired fails | Terminal state not reported as saved if transaction rolled back |
+| Accepted transaction rolls back | Does not return accepted receipt or dispatch work as committed |
+| Commit succeeds, client times out | Query by command; do not auto-create replacement command |
+| Provider times out after sending | Do not assign expired/not accepted in place of unknown outcome |
+| Success callback arrives after deadline | Verify source and state; do not discard valid result merely for arriving late |
+| Callback contradicts local expired | Preserve evidence and reconcile; do not auto-reopen or ignore contradiction |
+| Cleanup for old session runs after new session created | Does not release resources belonging to another operation/generation |
+| Quote or approval content changed | New session does not keep old price/approval rights against policy |
+| Wrong-tenant or wrong-subject caller | State, deadline, price, or receipt not leaked |
+| Insufficient historical data found | Do not fabricate NOT_ACCEPTED or unfounded new-effect guidance |
+| Serializer error or exception in error path | No sensitive tokens, raw payloads, or stack traces leaked |
 
-Dùng nguồn thời gian có thể điều khiển trong kiểm thử và điểm đồng bộ cho cạnh tranh. Kiểm tra ranh giới ở độ phân giải hệ thống thực sự hỗ trợ; không dựa vào việc đợi đúng một thời điểm trên đồng hồ thật.
+Use controllable time sources in tests and synchronization points for contention. Test boundaries at the actual resolution the system supports; never rely on wall-clock sleeps to hit an exact instant.
 
-Mỗi ca cần kiểm tra dữ liệu cuối, revision/state, kết quả command, audit/outbox và tác động giả lập bên ngoài khi có. Chỉ so mã lỗi hoặc nội dung message không đủ để chứng minh không có charge trùng, phê duyệt sai hoặc cleanup nhầm.
+Each case must inspect final data, revision/state, command result, audit/outbox, and mocked external effects if applicable. Comparing only error codes or message text cannot prove absence of duplicate charges, improper approvals, or wrong cleanups.
 
-## 14. Quan sát và bằng chứng cho phản hồi hết hạn
+## 14. Observability and evidence for expired responses
 
-Một bản ghi điều tra có thể cần operation reference, command/attempt reference, actor được kiểm chứng, state trước/sau, deadline, decision time và policy version. Phân biệt thời điểm request tới, thời điểm quyết định và thời điểm lưu/phục vụ response.
+An investigation record may require operation reference, command/attempt reference, verified actor, before/after state, deadline, decision time, and policy version. Distinguish request arrival time, decision time, and response persistence/serving time.
 
-Chỉ ghi những dữ liệu cần cho mục tiêu đó, theo quyền và thời hạn lưu của sản phẩm. Không log token nguyên giá trị hoặc toàn bộ nội dung riêng tư chỉ để chứng minh phiên hết hạn.
+Log only data needed for that goal under product authorization and retention rules. Never log raw token values or full private payloads merely to prove a session expired.
 
-Metric có thể đếm các attempt bị từ chối với reason `operation_expired`, theo một tập operation/reason hữu hạn. Số response lỗi không tự là số operation duy nhất đã chuyển trạng thái expired. Một caller retry nhiều lần có thể tạo nhiều attempt nhưng chỉ một quyết định terminal.
+Metrics can count rejected attempts with reason `operation_expired` over a finite set of operations/reasons. Error response counts do not equal the number of unique operations that transitioned to expired. A retrying caller can produce many attempts for a single terminal decision.
 
-Không đưa operation ID, user ID, token hoặc exception message tự do vào metric labels. Giữ reference chi tiết trong log/audit được kiểm soát để phục vụ đối chiếu.
+Never place operation IDs, user IDs, tokens, or free-form exception messages into metric labels. Keep detailed references in controlled logs/audits for reconciliation.
 
-Các dấu hiệu cần điều tra gồm tỷ lệ hết hạn tăng do độ trễ, nhiều lần cố dùng token cũ, tranh chấp confirm/expiry và trạng thái mâu thuẫn với kết quả nhà cung cấp. Không suy mọi lần hết hạn là tấn công, cũng không sửa chính sách thời hạn chỉ để giảm số lỗi trên biểu đồ.
+Signals warranting investigation include rising expiry rates due to latency, repeated attempts with stale tokens, confirm/expiry races, and states contradicting provider outcomes. Do not treat every expiration as an attack, nor weaken expiration policies merely to make charts look cleaner.
 
-Nếu telemetry không phát được, không tự thực hiện lại command hoặc thay đổi outcome đã xác định. Audit bền vững bắt buộc, nếu có, phải được giữ theo hợp đồng transaction riêng của luồng.
+If telemetry emission fails, never re-execute the command or change the determined outcome. Mandatory durable audits, if any, must follow the workflow's own transaction contract.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-check questions
 
-**Deadline đã qua có đủ để trả NOT_ACCEPTED không?**
+**Is a passed deadline enough to return NOT_ACCEPTED?**
 
-Không. Phải kiểm tra trạng thái và kết quả đã lưu. Thao tác có thể đã accepted trước đó hoặc đang có kết quả ngoài chưa rõ.
+No. You must inspect stored state and outcomes. The operation may already have been accepted earlier or have an undetermined external outcome.
 
-**Client bấm trước hạn thì backend có luôn phải chấp nhận không?**
+**If the client clicked before the deadline, must the backend always accept?**
 
-Không mặc định. Hệ thống phải dùng điểm quyết định và nguồn thời gian đã công bố. Timestamp client không thay thế bằng chứng tiếp nhận hoặc quyết định của máy chủ.
+Not by default. The system must use its documented decision point and authoritative time source. Client timestamps do not replace server intake proof or decisions.
 
-**Retry sau hạn của command đã commit có cần tạo phiên mới không?**
+**Does retrying a committed command after the deadline require a new session?**
 
-Không chỉ vì thời gian đã qua. Trước hết trả/tra kết quả command cũ theo quyền và idempotency để tránh thực hiện trùng.
+Not merely because time passed. First return/query the old command's outcome under authorization and idempotency to avoid duplicate execution.
 
-**DO_NOT_RETRY có nghĩa người dùng không bao giờ được làm lại nghiệp vụ không?**
+**Does DO_NOT_RETRY mean the user can never redo the business action?**
 
-Không. Phải chỉ rõ phạm vi. Không gửi lại xác nhận trên cùng phiên expired khác với tạo một phiên mới qua đầy đủ kiểm tra và lựa chọn cần thiết.
+No. Scope must be explicit. Not resending confirmation on the same expired session differs from creating a new session with full checks and selections.
 
-**Vì sao error response không nên hứa mọi tài nguyên đã được dọn?**
+**Why should the error response not promise all resources were cleaned up?**
 
-Vì bước xác nhận không được chấp nhận và công việc dọn reservation là hai kết quả khác nhau. Chỉ khẳng định điều hệ thống đã xác định trong đúng phạm vi.
+Because confirmation non-acceptance and reservation cleanup are two separate outcomes. Assert only what the system has determined within its exact scope.
 
-**Đăng nhập lại hoặc đổi key có làm operation còn hạn không?**
+**Does re-logging in or changing the key make an operation valid again?**
 
-Không. Xác thực, idempotency và thời hạn nghiệp vụ là các kiểm soát khác nhau. Mỗi kiểm soát phải giữ điều kiện riêng và được kết hợp tại backend.
+No. Authentication, idempotency, and business expiration are separate controls. Each control must preserve its own invariants and be enforced together on the backend.
 
-**Provider timeout sau khi gửi có thể được xử lý như expired không?**
+**Can a provider timeout after dispatch be treated as expired?**
 
-Không nếu chưa biết tác động đã xảy ra hay chưa. Cần trạng thái và quy trình đối soát phù hợp trước khi cho phép thực hiện thay thế.
+Not if it is unknown whether the effect already occurred. An appropriate status and reconciliation workflow are required before allowing any replacement.
 
-**Khi nào phản hồi hết hạn giúp bảo vệ logic nghiệp vụ?**
+**When does an expired operation response help protect business logic?**
 
-Khi nó được quyết định từ trạng thái và thời gian có thẩm quyền, không phủ nhận lịch sử đã commit, không tiết lộ đối tượng ngoài quyền, và hướng caller tới cách phục hồi giữ nguyên invariant, phê duyệt và chống trùng.
-
+When it is decided from authoritative state and time, never denies committed history, discloses no unauthorized objects, and guides the caller toward recovery that preserves invariants, approvals, and anti-duplication.

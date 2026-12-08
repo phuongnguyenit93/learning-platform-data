@@ -1,417 +1,417 @@
-# Kiểm thử dựa trên kinh nghiệm và giả thuyết về lỗi
+# Experience-Based and Error-Hypothesis Testing
 
-Kiểm thử dựa trên kinh nghiệm là cách thiết kế và thực hiện kiểm thử bằng cách vận dụng kiến thức, trực giác nghề nghiệp, hiểu biết về sản phẩm và những bài học từ các lỗi đã xảy ra. Người kiểm thử dùng kinh nghiệm để nhận ra khu vực dễ sai, đặt câu hỏi về những giả định chưa rõ và thử những tình huống mà tài liệu yêu cầu hoặc bộ kiểm thử hiện có có thể chưa đề cập.
+Experience-based testing is a way of designing and executing tests by drawing on knowledge, professional intuition, product understanding, and lessons from past defects. Testers use experience to spot fault-prone areas, question unclear assumptions, and try situations that requirement documents or existing test suites may not address.
 
-Một kỹ thuật tiêu biểu của cách tiếp cận này là **dự đoán lỗi (error guessing)**. Người kiểm thử dựa trên hiểu biết về hệ thống và các kiểu lỗi thường gặp để dự đoán điều gì có thể sai, sau đó thiết kế thao tác hoặc dữ liệu nhằm làm lộ lỗi đó. Ví dụ, khi kiểm tra chức năng đăng nhập, người kiểm thử có thể thử gửi biểu mẫu nhiều lần, nhập chuỗi rất dài, dùng tài khoản bị khóa, gửi yêu cầu đồng thời hoặc ngắt kết nối ngay sau khi gửi thông tin.
+A representative technique of this approach is **error guessing**. Testers rely on understanding the system and common failure modes to anticipate what could go wrong, then design actions or data aimed at exposing that fault. For instance, when testing a login feature, a tester might submit the form repeatedly, enter very long strings, use a locked account, send concurrent requests, or drop the network right after submitting.
 
-Cách tiếp cận này đặc biệt hữu ích khi yêu cầu chưa đầy đủ, hệ thống phức tạp, thời gian kiểm thử hạn chế hoặc nhóm có lịch sử lỗi phong phú. Nó giúp phát hiện những vấn đề khó mô tả thành quy tắc từ đầu. Tuy nhiên, kết quả phụ thuộc vào chất lượng kinh nghiệm và khả năng suy luận của người thực hiện. Vì vậy, kiểm thử dựa trên kinh nghiệm cần được tổ chức có chủ đích, ghi nhận được bằng chứng và kết hợp với các kỹ thuật kiểm thử khác.
+This approach is especially valuable when requirements are incomplete, systems are complex, testing time is tight, or the team has a rich defect history. It helps uncover issues difficult to capture as rules upfront. However, outcomes depend on the quality of the practitioner's experience and reasoning. Therefore, experience-based testing must be organized purposefully, produce traceable evidence, and complement other testing techniques.
 
-## 1. Bản chất của kiểm thử dựa trên kinh nghiệm
+## 1. The Nature of Experience-Based Testing
 
-Các kỹ thuật kiểm thử theo đặc tả thường bắt đầu từ yêu cầu, mô hình hoặc quy tắc đã được mô tả. Kiểm thử dựa trên kinh nghiệm bổ sung một nguồn thông tin khác: những gì người kiểm thử đã học được từ việc xây dựng, sử dụng, vận hành và điều tra lỗi của hệ thống.
+Specification-based testing techniques usually start from documented requirements, models, or rules. Experience-based testing adds another information source: what practitioners have learned from building, using, operating, and investigating defects in the system.
 
-Nguồn kinh nghiệm có thể đến từ:
+Sources of experience can come from:
 
-- Hiểu biết về nghiệp vụ, người dùng và các tình huống sử dụng thực tế.
-- Kiến thức về kiến trúc, công nghệ, framework, cơ sở dữ liệu và giao thức.
-- Những lỗi từng xuất hiện trong sản phẩm hoặc các hệ thống tương tự.
-- Các sự cố vận hành, phản hồi hỗ trợ khách hàng và khiếu nại của người dùng.
-- Những thay đổi gần đây, khu vực mã nguồn phức tạp hoặc phụ thuộc khó kiểm soát.
-- Các quy luật về lỗi thường gặp trong thiết kế giao diện, xử lý dữ liệu, phân quyền và tích hợp.
-- Trực giác được hình thành qua nhiều lần thiết kế, thực hiện và phân tích kiểm thử.
+- Understanding of the business domain, users, and real-world usage scenarios.
+- Knowledge of architecture, technologies, frameworks, databases, and protocols.
+- Defects that previously appeared in the product or similar systems.
+- Operational incidents, customer support feedback, and user complaints.
+- Recent changes, complex code areas, or hard-to-control dependencies.
+- Patterns of common faults in UI design, data processing, authorization, and integration.
+- Intuition built through repeated cycles of test design, execution, and analysis.
 
-Kinh nghiệm không chỉ là số năm làm việc. Một người làm lâu năm nhưng ít tiếp xúc với một lĩnh vực có thể không dự đoán tốt lỗi đặc thù của lĩnh vực đó. Ngược lại, một thành viên mới có thể phát hiện giả định khó hiểu hoặc hành vi bất thường vì họ nhìn hệ thống bằng góc nhìn ít bị ảnh hưởng bởi thói quen cũ.
+Experience is not merely years of tenure. Someone with many years of experience but little exposure to a specific domain may not predict domain-specific bugs well. Conversely, a new team member may spot confusing assumptions or odd behavior because old habits do not color their perspective.
 
-Do đó, nhóm nên kết hợp nhiều góc nhìn: người hiểu nghiệp vụ, người phát triển, người kiểm thử, người vận hành và người trực tiếp sử dụng sản phẩm. Sự đa dạng này làm tăng khả năng nhận diện các kiểu lỗi khác nhau.
+Thus, the team should combine multiple viewpoints: domain specialists, developers, testers, operations staff, and actual product users. This diversity increases the ability to identify different classes of defects.
 
-### Khi nào cách tiếp cận này có giá trị?
+### When Does This Approach Add Value?
 
-Kiểm thử dựa trên kinh nghiệm thường hữu ích trong các tình huống:
+Experience-based testing is typically helpful in situations where:
 
-- Yêu cầu còn thiếu chi tiết hoặc chưa mô tả hết hành vi ngoại lệ.
-- Cần kiểm tra nhanh một thay đổi hoặc một bản dựng mới.
-- Sản phẩm có nhiều tương tác và trạng thái khó liệt kê hết.
-- Nhóm có dữ liệu về lỗi cũ hoặc sự cố thực tế.
-- Một chức năng mới có hành vi chưa quen thuộc và cần khám phá.
-- Các bộ kiểm thử định sẵn chưa bao phủ được những giả định hoặc ranh giới bất thường.
-- Cần tìm hiểu sản phẩm trước khi hoàn thiện kế hoạch kiểm thử chi tiết.
+- Requirements lack detail or do not describe all exception behaviors.
+- A quick check is needed for a change or a new build.
+- The product has many interactions and states difficult to enumerate completely.
+- The team holds data on past defects or live incidents.
+- A new feature has unfamiliar behavior needing exploration.
+- Predefined test suites do not cover unusual assumptions or boundaries.
+- Understanding the product is needed before finalizing a detailed test plan.
 
-Cách tiếp cận này cũng hữu ích sau khi sửa lỗi. Người kiểm thử có thể dựa vào nguyên nhân gốc và những điều kiện từng làm lỗi xuất hiện để tìm thêm trường hợp liên quan, thay vì chỉ chạy lại đúng một tình huống đã tái hiện lỗi.
+This approach is also valuable after fixing a defect. A tester can leverage the root cause and conditions that triggered the bug to find additional related cases, rather than re-running only the single scenario that reproduced it.
 
-## 2. Phân biệt kiểm thử dựa trên kinh nghiệm với các cách tiếp cận khác
+## 2. Distinguishing Experience-Based Testing from Other Approaches
 
-Các cách tiếp cận kiểm thử bổ sung cho nhau. Không nên xem kinh nghiệm là sự thay thế cho yêu cầu, thiết kế kiểm thử hoặc kiểm thử tự động.
+Testing approaches complement each other. Experience should not be viewed as a replacement for requirements, test design, or automated testing.
 
-| Cách tiếp cận | Nguồn định hướng chính | Cách lựa chọn kiểm thử |
+| Approach | Primary Guiding Source | How Tests Are Selected |
 |---|---|---|
-| Dựa trên đặc tả | Yêu cầu, tiêu chí chấp nhận, mô hình và quy tắc | Xây dựng trường hợp từ hành vi được mô tả |
-| Dựa trên cấu trúc | Mã nguồn, kiến trúc và luồng điều khiển | Chọn kiểm thử để thực thi các cấu trúc hoặc nhánh cần thiết |
-| Dựa trên kinh nghiệm | Kiến thức, trực giác, lịch sử lỗi và hiểu biết thực tế | Dự đoán điểm yếu, khám phá hành vi và thử các tình huống có khả năng gây lỗi |
+| Specification-based | Requirements, acceptance criteria, models, and rules | Build cases from described behaviors |
+| Structure-based | Source code, architecture, and control flow | Select tests to exercise required structures or branches |
+| Experience-based | Knowledge, intuition, defect history, and practical understanding | Anticipate weak spots, explore behavior, and try fault-inducing scenarios |
 
-Ví dụ, với chức năng chuyển tiền:
+For example, with a money transfer feature:
 
-- Dựa trên đặc tả, nhóm kiểm tra số tiền hợp lệ, hạn mức và quy tắc số dư.
-- Dựa trên cấu trúc, nhóm xem xét các nhánh xử lý trong mã chuyển tiền và điều kiện lỗi.
-- Dựa trên kinh nghiệm, người kiểm thử thử gửi cùng yêu cầu nhiều lần, chuyển tiền đồng thời từ hai phiên, ngắt mạng sau khi xác nhận hoặc dùng số tiền có độ chính xác bất thường.
+- Specification-based: the team checks valid amounts, limits, and balance rules.
+- Structure-based: the team inspects handling branches in transfer code and error conditions.
+- Experience-based: the tester tries submitting the same request multiple times, transferring concurrently from two sessions, dropping the network after confirmation, or entering amounts with unusual decimal precision.
 
-Một kiểm thử có thể đồng thời xuất phát từ nhiều cách tiếp cận. Người kiểm thử có thể dự đoán lỗi gửi lặp từ kinh nghiệm, rồi chuyển tình huống đó thành trường hợp kiểm thử có thể tái tạo và tự động hóa. Điều quan trọng là hiểu nguồn gốc giả thuyết để biết vì sao kiểm thử được chọn và rủi ro nào đang được kiểm tra.
+A single test can originate from multiple approaches simultaneously. A tester may anticipate duplicate-submission bugs from experience, then convert that scenario into a reproducible, automated test case. What matters is understanding the origin of the hypothesis to know why the test was chosen and which risk is being checked.
 
-## 3. Dự đoán lỗi là gì?
+## 3. What Is Error Guessing?
 
-Dự đoán lỗi là kỹ thuật trong đó người kiểm thử dùng kinh nghiệm và hiểu biết về những sai sót có khả năng xảy ra để chủ động tạo tình huống kiểm thử. Thay vì chờ một danh sách trường hợp được cung cấp, người kiểm thử tự đặt câu hỏi: “Điều gì có thể bị làm sai ở đây?” và “Tôi có thể thao tác thế nào để làm lộ vấn đề đó?”
+Error guessing is a technique where the tester uses experience and knowledge of likely mistakes to proactively craft test scenarios. Rather than waiting for a supplied list of cases, the tester asks: "What could go wrong here?" and "How can I interact with it to expose that problem?"
 
-Một dự đoán tốt thường dựa trên một giả thuyết có thể kiểm chứng. Ví dụ:
+A good guess usually rests on a testable hypothesis. For example:
 
-- Giả thuyết: hệ thống không xử lý đúng khi người dùng nhấn nút gửi hai lần.
-- Thao tác: gửi cùng yêu cầu liên tiếp hoặc đồng thời.
-- Kết quả mong đợi: chỉ có một giao dịch hợp lệ được ghi nhận, hoặc hệ thống trả về cùng kết quả theo cơ chế idempotency.
-- Bằng chứng: phản hồi API, bản ghi giao dịch và trạng thái dữ liệu sau thao tác.
+- Hypothesis: the system handles double-clicking the submit button improperly.
+- Action: send the same request consecutively or concurrently.
+- Expected result: only one valid transaction is recorded, or the system returns the same result via idempotency.
+- Evidence: API response, transaction records, and post-action data state.
 
-Giả thuyết không nhất thiết phải đúng. Mục đích là tạo một phép thử có khả năng xác nhận hoặc bác bỏ nhận định. Nếu không có lỗi, kết quả vẫn cung cấp thông tin về hành vi của hệ thống trong điều kiện đã thử.
+A hypothesis does not have to be right. The goal is creating a test capable of confirming or refuting the claim. If no bug exists, the result still informs the team about system behavior under the tested conditions.
 
-### Các nguồn hình thành giả thuyết lỗi
+### Sources for Forming Error Hypotheses
 
-**Lỗi đã từng xảy ra.** Nếu một phiên bản trước từng làm mất dữ liệu khi người dùng rời trang giữa lúc lưu, hãy kiểm tra lại tình huống này ở những chức năng có cơ chế lưu tương tự.
+**Past defects.** If an earlier version lost data when a user navigated away mid-save, recheck that situation across features sharing a similar save mechanism.
 
-**Lỗi phổ biến theo công nghệ.** Hệ thống web có thể gặp lỗi trạng thái phiên, xử lý bộ nhớ đệm, mã hóa đầu vào hoặc yêu cầu đồng thời. Hệ thống phân tán có thể gặp thông điệp lặp, đến sai thứ tự, timeout hoặc lỗi một phần.
+**Technology-common bugs.** Web systems often face session-state bugs, caching issues, input encoding flaws, or concurrent requests. Distributed systems face duplicate messages, out-of-order arrivals, timeouts, or partial failures.
 
-**Đặc điểm nghiệp vụ.** Hệ thống tài chính cần chú ý làm tròn, dấu âm, đơn vị tiền và giao dịch lặp. Hệ thống đặt lịch cần chú ý múi giờ, thời gian chuyển đổi mùa, đặt trùng và khoảng thời gian sát nhau.
+**Domain characteristics.** Financial systems require attention to rounding, negative signs, currency units, and duplicate transactions. Scheduling systems require attention to time zones, daylight saving transitions, double booking, and adjacent time slots.
 
-**Đặc điểm triển khai.** Một thay đổi về cấu hình, quyền truy cập, phiên bản thư viện hoặc thứ tự triển khai có thể tạo lỗi chỉ xuất hiện trong một môi trường nhất định.
+**Deployment characteristics.** Changes in configuration, access permissions, library versions, or deployment order can cause bugs appearing only in a specific environment.
 
-**Hành vi người dùng.** Người dùng có thể nhấn nút nhiều lần, nhập dữ liệu bất thường, mở nhiều tab, quay lại trang trước, bỏ dở quy trình hoặc thao tác theo thứ tự không phổ biến.
+**User behavior.** Users may click buttons repeatedly, enter unusual data, open multiple tabs, hit the browser back button, abandon workflows mid-way, or act in uncommon sequences.
 
-**Dấu hiệu từ hệ thống.** Log có cảnh báo lặp lại, thời gian phản hồi tăng, lỗi chỉ xảy ra ở một nhóm người dùng hoặc dữ liệu có trạng thái không nhất quán đều có thể gợi ý giả thuyết mới.
+**System signals.** Logs with recurring warnings, rising response times, errors affecting only one user segment, or inconsistent data states all suggest new hypotheses.
 
-## 4. Một quy trình thực hiện dự đoán lỗi
+## 4. A Workflow for Conducting Error Guessing
 
-Dự đoán lỗi có thể diễn ra tự do trong một phiên khám phá, nhưng vẫn nên có quy trình để giữ trọng tâm và giúp nhóm học hỏi từ kết quả.
+Error guessing can occur freely during an exploratory session, yet still benefits from a structured process to keep focus and help the team learn from outcomes.
 
-### Bước 1: Hiểu mục tiêu và ranh giới của chức năng
+### Step 1: Understand the Feature's Goal and Boundaries
 
-Tìm hiểu chức năng đang làm gì, ai sử dụng, dữ liệu nào được xử lý, trạng thái nào có thể thay đổi và thành phần nào tham gia. Xác định các giả định chưa rõ hoặc điểm có thể gây hậu quả lớn nếu sai.
+Learn what the feature does, who uses it, what data is processed, which states can change, and which components participate. Identify unclear assumptions or points that could cause severe consequences if faulty.
 
-Ví dụ, với chức năng cập nhật địa chỉ giao hàng, cần hiểu địa chỉ được lưu vào hồ sơ hay đơn hàng, thời điểm nào địa chỉ bị khóa, vai trò nào được phép sửa và dữ liệu có được đồng bộ sang dịch vụ vận chuyển hay không.
+For example, with an update-shipping-address feature, understand whether the address is saved to the profile or the order, when the address becomes locked, which roles can edit it, and whether data syncs to a shipping service.
 
-### Bước 2: Thu thập dấu hiệu và kinh nghiệm liên quan
+### Step 2: Gather Relevant Signals and Experience
 
-Xem lại lỗi cũ, sự cố, phản hồi hỗ trợ, thay đổi mã nguồn, log và các vấn đề thường gặp ở công nghệ đang sử dụng. Trao đổi với người phát triển hoặc người hiểu nghiệp vụ để nhận diện những điểm dễ sai.
+Review past bugs, incidents, support feedback, code changes, logs, and common pitfalls in the technology stack. Speak with developers or domain experts to spot fault-prone areas.
 
-Không cần đọc mọi tài liệu. Hãy tập trung vào thông tin có thể làm thay đổi giả thuyết hoặc thứ tự ưu tiên.
+There is no need to read every document. Focus on information capable of changing hypotheses or priorities.
 
-### Bước 3: Liệt kê các giả thuyết lỗi
+### Step 3: List Error Hypotheses
 
-Viết giả thuyết ngắn gọn và cụ thể. Một giả thuyết có thể nêu:
+Write brief, specific hypotheses. A hypothesis can state:
 
-- Điều kiện hoặc thao tác gây lỗi.
-- Hành vi sai có thể xuất hiện.
-- Hậu quả đối với người dùng hoặc dữ liệu.
-- Lý do nghi ngờ, chẳng hạn lỗi tương tự trong quá khứ hoặc logic xử lý phức tạp.
+- Fault-inducing condition or action.
+- Potential faulty behavior.
+- Consequence to users or data.
+- Reason for suspicion, such as similar past bugs or complex processing logic.
 
-Ví dụ: “Nếu người dùng gửi yêu cầu cập nhật hồ sơ đồng thời từ hai thiết bị, bản cập nhật đến sau có thể ghi đè dữ liệu mới hơn mà không có cảnh báo.”
+Example: "If a user submits profile update requests concurrently from two devices, the later update may overwrite newer data without warning."
 
-### Bước 4: Xếp thứ tự ưu tiên
+### Step 4: Prioritize
 
-Ưu tiên giả thuyết dựa trên tác động, khả năng xảy ra, mức độ phơi nhiễm và khả năng phát hiện. Các giả thuyết liên quan đến mất dữ liệu, lộ thông tin, giao dịch sai hoặc không thể phục hồi thường cần được thử sớm.
+Prioritize hypotheses by impact, likelihood, exposure, and detectability. Hypotheses involving data loss, information exposure, erroneous transactions, or unrecoverable states typically need early testing.
 
-Nếu thời gian ngắn, hãy chọn các phép thử có khả năng cung cấp bằng chứng lớn nhất. Không cần cố thực hiện tất cả dự đoán chỉ vì chúng đã được liệt kê.
+If time is short, pick tests likely to provide the greatest evidence. Do not try to execute every guess merely because it was listed.
 
-### Bước 5: Thiết kế thao tác và kết quả mong đợi
+### Step 5: Design Actions and Expected Results
 
-Mỗi giả thuyết cần một cách kiểm tra có thể thực hiện. Xác định dữ liệu đầu vào, trạng thái ban đầu, thao tác, điều kiện môi trường và bằng chứng cần quan sát.
+Each hypothesis needs an executable check. Define input data, initial state, actions, environmental conditions, and evidence to observe.
 
-Kết quả mong đợi cần đủ rõ để phân biệt hành vi đúng với sai. Nếu chưa biết hành vi nào được chấp nhận, hãy ghi nhận đây là câu hỏi cần xác minh với người phụ trách sản phẩm hoặc kỹ thuật.
+Expected results must be clear enough to distinguish right from wrong behavior. If acceptable behavior is unknown, record it as a question to verify with product or technical owners.
 
-### Bước 6: Thực hiện và quan sát
+### Step 6: Execute and Observe
 
-Chạy phép thử, quan sát giao diện, phản hồi API, trạng thái dữ liệu, log, metric hoặc thông điệp giữa các dịch vụ. Khi phát hiện dấu hiệu bất thường, thử tái hiện với điều kiện được kiểm soát để phân biệt lỗi sản phẩm với sự cố môi trường hoặc dữ liệu thử nghiệm.
+Run the test; observe the UI, API responses, data state, logs, metrics, or inter-service messages. When anomalies appear, try reproducing under controlled conditions to distinguish product defects from environment or test-data glitches.
 
-### Bước 7: Ghi nhận kết quả và mở rộng có trọng điểm
+### Step 7: Record Results and Expand Selectively
 
-Nếu tìm thấy lỗi, lưu các bước tái hiện, dữ liệu, môi trường, kết quả thực tế, kết quả mong đợi và bằng chứng. Nếu không tìm thấy lỗi, ghi lại điều kiện đã thử và giới hạn của phép thử.
+If a defect is found, save reproduction steps, data, environment, actual results, expected results, and evidence. If no defect is found, record the tested conditions and limitations of the check.
 
-Từ kết quả, có thể mở rộng sang các trường hợp liên quan. Ví dụ, nếu gửi lặp không tạo giao dịch trùng nhưng một yêu cầu đến sau lại cập nhật trạng thái sai, hãy thử thêm các thứ tự thông điệp và tình huống phản hồi chậm.
+From the findings, expand to related cases. For example, if duplicate submissions do not create duplicate transactions yet a late request overwrites state incorrectly, try additional message orderings and slow-response scenarios.
 
-## 5. Các nhóm giả thuyết lỗi thường dùng
+## 5. Common Categories of Error Hypotheses
 
-Một danh sách gợi ý giúp người kiểm thử khởi đầu nhanh hơn. Danh sách này không phải checklist bắt buộc; cần chọn mục phù hợp với chức năng và kiến trúc.
+A starter list helps testers ramp up faster. This list is not a mandatory checklist; select items fitting the feature and architecture.
 
-### Đầu vào và dữ liệu
+### Input and Data
 
-- Bỏ trống trường bắt buộc.
-- Nhập chuỗi quá dài hoặc quá ngắn.
-- Dùng ký tự Unicode, dấu tiếng Việt, khoảng trắng đầu/cuối hoặc ký tự điều khiển.
-- Nhập số âm, số 0, số rất lớn, số thập phân hoặc định dạng không hợp lệ.
-- Dùng ngày không tồn tại, ngày nhuận, múi giờ khác hoặc thời điểm sát ranh giới.
-- Gửi dữ liệu sai kiểu, thiếu trường hoặc có trường thừa.
-- Dùng dữ liệu trùng lặp, dữ liệu cũ hoặc tham chiếu đến đối tượng đã bị xóa.
-- Thay đổi dữ liệu sau khi màn hình đã tải nhưng trước khi gửi.
+- Leaving mandatory fields blank.
+- Entering overly long or overly short strings.
+- Using Unicode characters, Vietnamese diacritics, leading/trailing spaces, or control characters.
+- Entering negative numbers, zero, very large numbers, decimals, or invalid formats.
+- Using non-existent dates, leap days, different time zones, or timestamps right on boundaries.
+- Sending wrong data types, missing fields, or extra fields.
+- Using duplicate data, stale data, or references to deleted objects.
+- Modifying data after the screen loads but before submitting.
 
-### Trạng thái và trình tự thao tác
+### State and Operation Sequence
 
-- Thực hiện thao tác khi đối tượng ở trạng thái không phù hợp.
-- Nhấn gửi nhiều lần hoặc làm mới trang ngay sau thao tác.
-- Quay lại trang trước rồi gửi lại biểu mẫu.
-- Mở cùng đối tượng trong nhiều tab hoặc thiết bị.
-- Thực hiện hai cập nhật đồng thời.
-- Gửi yêu cầu theo thứ tự khác dự kiến.
-- Hủy quy trình ở giữa và tiếp tục lại sau đó.
-- Thực hiện thao tác sau khi phiên đăng nhập hết hạn.
+- Performing an operation when the object is in an inappropriate state.
+- Clicking submit repeatedly or refreshing the page right after submitting.
+- Navigating back to the previous page and resubmitting the form.
+- Opening the same object across multiple tabs or devices.
+- Performing two concurrent updates.
+- Sending requests out of the expected order.
+- Cancelling a workflow mid-way and resuming it later.
+- Acting after the login session has expired.
 
-### Quyền và bảo mật
+### Permissions and Security
 
-- Truy cập tài nguyên của người dùng khác bằng cách thay mã định danh.
-- Gọi trực tiếp API dù giao diện không hiển thị nút thao tác.
-- Dùng tài khoản bị khóa, hết hạn hoặc thiếu quyền.
-- Thử thay đổi vai trò hoặc thuộc tính nhạy cảm trong yêu cầu.
-- Sử dụng token cũ sau khi đăng xuất hoặc thu hồi quyền.
-- Kiểm tra dữ liệu nhạy cảm có xuất hiện trong thông báo, log hoặc phản hồi lỗi không.
+- Accessing another user's resources by altering identifiers.
+- Calling APIs directly even when the UI hides the action button.
+- Using locked, expired, or under-privileged accounts.
+- Attempting to modify roles or sensitive attributes in requests.
+- Reusing old tokens after logging out or having permissions revoked.
+- Checking whether sensitive data leaks into messages, logs, or error responses.
 
-Các phép thử bảo mật cần được thực hiện trong môi trường và phạm vi được phép, với dữ liệu thử nghiệm phù hợp.
+Security checks must be performed in authorized environments and scopes using appropriate test data.
 
-### Tích hợp và phụ thuộc
+### Integration and Dependencies
 
-- Dịch vụ ngoài không phản hồi.
-- Phản hồi đến muộn hoặc đến sai thứ tự.
-- Nhận cùng một thông điệp nhiều lần.
-- Kết nối bị ngắt sau khi dịch vụ đã xử lý nhưng trước khi phía gọi nhận phản hồi.
-- Dữ liệu giữa hai dịch vụ không đồng bộ.
-- Một dịch vụ thành công trong khi dịch vụ khác thất bại.
-- Hết thời gian chờ, retry liên tiếp hoặc circuit breaker chuyển trạng thái.
-- Dịch vụ phụ thuộc trả dữ liệu thiếu, sai định dạng hoặc không còn tương thích.
+- External service does not respond.
+- Responses arrive late or out of order.
+- Receiving the same message multiple times.
+- Connection drops after the service processes the request but before the caller receives the response.
+- Data between two services falls out of sync.
+- One service succeeds while another fails.
+- Timeouts, consecutive retries, or circuit breakers changing state.
+- Dependent service returns missing, malformed, or incompatible data.
 
-### Giao diện và trải nghiệm
+### UI and Experience
 
-- Thay đổi kích thước cửa sổ hoặc xoay thiết bị trong lúc thao tác.
-- Dùng bàn phím thay cho chuột.
-- Nhấn nút liên tục khi giao diện đang tải.
-- Làm mới hoặc đóng trang giữa một thao tác.
-- Mất kết nối rồi kết nối lại.
-- Dùng trình duyệt hoặc phiên bản nằm trong phạm vi hỗ trợ.
-- Nhập nội dung dài làm tràn bố cục hoặc che mất nút thao tác.
-- Kiểm tra thông báo lỗi có chỉ rõ cách khắc phục hay không.
+- Resizing the window or rotating the device during interaction.
+- Using the keyboard instead of a mouse.
+- Clicking buttons repeatedly while the UI is loading.
+- Refreshing or closing the page mid-operation.
+- Losing connectivity and reconnecting.
+- Using supported browsers or versions.
+- Entering long content that overflows layout or obscures action buttons.
+- Checking whether error messages clearly guide recovery.
 
-### Hiệu năng và tài nguyên
+### Performance and Resources
 
-- Tạo nhiều bản ghi hoặc tải tập dữ liệu lớn.
-- Thực hiện nhiều yêu cầu đồng thời.
-- Giữ phiên làm việc lâu và lặp lại thao tác.
-- Gửi yêu cầu trong lúc hệ thống đang bận.
-- Kiểm tra hành vi khi bộ nhớ, kết nối hoặc dung lượng gần giới hạn.
-- Thử tải tăng đột ngột và giảm đột ngột.
-- Quan sát thời gian phản hồi khi bộ nhớ đệm chưa có dữ liệu và khi đã có dữ liệu.
+- Creating many records or loading large datasets.
+- Issuing many concurrent requests.
+- Keeping sessions open long-term and repeating operations.
+- Sending requests while the system is busy.
+- Checking behavior when memory, connections, or storage approach limits.
+- Testing sudden traffic spikes and sudden drops.
+- Observing response times with cold caches versus warm caches.
 
-Không phải mọi tình huống trong danh sách đều là lỗi. Chúng là gợi ý để hình thành giả thuyết; kết quả mong đợi phải dựa trên yêu cầu, hợp đồng và thiết kế của hệ thống.
+Not every scenario in this list constitutes a defect. They are prompts for forming hypotheses; expected results must rely on system requirements, contracts, and design.
 
-## 6. Ví dụ thực tế: dự đoán lỗi cho chức năng đăng nhập
+## 6. Practical Example: Error Guessing for Login Functionality
 
-Giả sử ứng dụng cho phép người dùng đăng nhập bằng email và mật khẩu. Yêu cầu cơ bản nêu rằng người dùng hợp lệ có thể đăng nhập và người dùng không hợp lệ nhận thông báo lỗi.
+Suppose an application allows users to log in using email and password. Basic requirements state that valid users can log in and invalid users receive an error message.
 
-Nếu chỉ kiểm tra một tài khoản hợp lệ và một mật khẩu sai, nhóm có thể bỏ sót nhiều hành vi quan trọng. Người kiểm thử có kinh nghiệm sẽ đặt thêm giả thuyết.
+Testing only one valid account and one wrong password may miss critical behaviors. An experienced tester forms additional hypotheses.
 
-| Giả thuyết | Cách thử | Kết quả mong đợi |
+| Hypothesis | How to Test | Expected Result |
 |---|---|---|
-| Email không được chuẩn hóa nhất quán | Nhập email có chữ hoa hoặc khoảng trắng đầu/cuối | Hệ thống xử lý theo quy tắc đã công bố và không tạo nhầm tài khoản |
-| Có thể gửi nhiều yêu cầu đăng nhập liên tiếp | Nhấn nút đăng nhập nhiều lần hoặc gửi yêu cầu đồng thời | Không tạo nhiều phiên bất thường; giới hạn thử sai được áp dụng đúng |
-| Thông báo lỗi tiết lộ tài khoản có tồn tại | Thử email không tồn tại và mật khẩu sai | Thông báo không làm lộ thông tin tài khoản ngoài chính sách |
-| Phiên cũ vẫn dùng được sau đăng xuất | Đăng nhập, sao chép token, đăng xuất rồi thử token cũ | Token bị vô hiệu hóa theo chính sách phiên |
-| Khóa tài khoản không được áp dụng nhất quán | Thử đăng nhập với tài khoản đã bị khóa | Hệ thống từ chối và không tạo phiên |
-| Phiên có thể bị ghi nhận dù phản hồi lỗi | Ngắt kết nối trong lúc đăng nhập rồi kiểm tra trạng thái phiên | Trạng thái phiên nhất quán và có thể xác định kết quả |
-| Giao diện xử lý sai khi nhập dài | Nhập email hoặc mật khẩu rất dài | Giao diện vẫn kiểm soát dữ liệu và phản hồi phù hợp |
-| Kiểm tra giới hạn thử sai có thể bị né qua nhiều địa chỉ | Thử theo cách mô phỏng phù hợp với chính sách bảo mật | Cơ chế giới hạn được áp dụng đúng theo thiết kế |
+| Email is not normalized consistently | Enter email with uppercase letters or leading/trailing spaces | System handles per published rules and does not mistakenly create accounts |
+| Multiple consecutive login requests can be sent | Click login repeatedly or send concurrent requests | No abnormal multiple sessions created; rate/attempt limits enforced properly |
+| Error message reveals account existence | Try non-existent email and wrong password | Message does not disclose account details beyond policy |
+| Old session stays active after logout | Log in, copy token, log out, and retry old token | Token is invalidated per session policy |
+| Account lock is not enforced consistently | Try logging in with a locked account | System rejects and creates no session |
+| Session gets recorded despite error response | Drop network during login then inspect session state | Session state is consistent and outcome is determinable |
+| UI mishandles long input | Enter very long email or password | UI still validates data and responds appropriately |
+| Rate limits can be bypassed across addresses | Test via simulated methods allowed by security policy | Limiting mechanism is enforced as designed |
 
-Bảng trên minh họa cách biến trực giác thành giả thuyết có thể kiểm chứng. Một số kết quả, chẳng hạn chuẩn hóa email hoặc chính sách vô hiệu hóa phiên, phụ thuộc vào yêu cầu sản phẩm. Người kiểm thử cần xác nhận quy tắc trước khi kết luận đó là lỗi.
+The table illustrates turning intuition into testable hypotheses. Some outcomes, like email normalization or session invalidation policies, depend on product requirements. Testers must confirm rules before concluding a defect.
 
-## 7. Ví dụ thực tế: dự đoán lỗi trong giao dịch thanh toán
+## 7. Practical Example: Error Guessing in Payment Transactions
 
-Với giao dịch thanh toán, những lỗi nghiêm trọng thường liên quan đến việc yêu cầu được xử lý nhiều lần, trạng thái không nhất quán hoặc kết quả từ nhà cung cấp đến muộn.
+For payment transactions, severe bugs often relate to duplicate processing, inconsistent states, or delayed provider results.
 
-Một số giả thuyết có thể gồm:
+Hypotheses may include:
 
-- Người dùng nhấn nút thanh toán hai lần tạo hai giao dịch.
-- Nhà cung cấp đã trừ tiền nhưng ứng dụng hết thời gian chờ và đánh dấu giao dịch thất bại.
-- Thông báo thanh toán thành công được gửi lại nhiều lần làm đơn hàng cập nhật lặp.
-- Thông báo thất bại đến sau thông báo thành công làm trạng thái bị ghi đè.
-- Người dùng hủy đơn trong lúc giao dịch đang xử lý.
-- Dịch vụ đơn hàng cập nhật thành công nhưng dịch vụ kho không nhận được sự kiện.
-- Số tiền gửi sang nhà cung cấp khác với tổng tiền hiển thị do làm tròn hoặc áp dụng ưu đãi.
-- Một yêu cầu cũ được gửi lại sau khi đơn hàng đã chuyển sang trạng thái khác.
+- User clicks pay twice, creating two transactions.
+- Provider captures funds, yet the app times out and marks the transaction failed.
+- Payment success notification is resent multiple times, updating the order repeatedly.
+- Failure notification arrives after success notification, overwriting the state.
+- User cancels the order while the transaction is processing.
+- Order service updates successfully, yet inventory service misses the event.
+- Amount sent to provider differs from displayed total due to rounding or discounts.
+- An old request is resent after the order has moved to another state.
 
-Có thể mô tả một giả thuyết theo cấu trúc:
+A hypothesis can be structured as:
 
 ~~~text
-Giả thuyết:
-Nếu nhà cung cấp đã xử lý thanh toán nhưng phản hồi bị mất,
-hệ thống có thể đánh dấu đơn hàng thất bại dù tiền đã được trừ.
+Hypothesis:
+If the provider processed the payment but the response was lost,
+the system may mark the order failed even though funds were charged.
 
-Thiết lập:
-- Tạo đơn hàng thử nghiệm.
-- Dùng phương thức thanh toán trong môi trường sandbox.
-- Có thể mô phỏng timeout sau khi nhà cung cấp nhận yêu cầu.
+Setup:
+- Create a test order.
+- Use a sandbox payment method.
+- Ability to simulate timeout after the provider receives the request.
 
-Thực hiện:
-1. Gửi yêu cầu thanh toán.
-2. Cho nhà cung cấp xử lý thành công.
-3. Ngắt phản hồi trước khi ứng dụng nhận được kết quả.
-4. Kiểm tra trạng thái đơn và giao dịch.
-5. Thực hiện cơ chế truy vấn hoặc đối soát theo thiết kế.
+Execution:
+1. Submit payment request.
+2. Allow provider to process successfully.
+3. Drop the response before the app receives the result.
+4. Inspect order and transaction state.
+5. Run polling or reconciliation mechanism per design.
 
-Kết quả mong đợi:
-- Không tạo giao dịch thanh toán thứ hai ngoài ý muốn.
-- Trạng thái cuối cùng phản ánh đúng kết quả của nhà cung cấp.
-- Có bằng chứng để nhân viên vận hành điều tra và đối soát.
+Expected Result:
+- No unintended second payment transaction is created.
+- Final state accurately reflects the provider's outcome.
+- Evidence exists for operations staff to investigate and reconcile.
 ~~~
 
-Phép thử này không chỉ kiểm tra một phản hồi API. Nó xem xét sự nhất quán giữa các hệ thống và cách sản phẩm xử lý trạng thái không chắc chắn. Nếu phát hiện vấn đề, nhóm cần điều tra cơ chế idempotency, đối soát, xử lý sự kiện và cập nhật trạng thái.
+This test checks more than a single API response. It examines cross-system consistency and how the product handles uncertain states. If issues arise, the team investigates idempotency, reconciliation, event handling, and state updates.
 
-## 8. Kết hợp dự đoán lỗi với kiểm thử thăm dò
+## 8. Combining Error Guessing with Exploratory Testing
 
-Kiểm thử thăm dò là cách người kiểm thử đồng thời học về hệ thống, thiết kế kiểm thử và thực hiện kiểm thử. Người kiểm thử có thể bắt đầu từ một mục tiêu hoặc phiên khám phá, sau đó điều chỉnh hướng đi dựa trên những gì quan sát được.
+Exploratory testing is an approach where the tester simultaneously learns the system, designs tests, and executes them. A tester can start from an objective or exploration session, then adjust direction based on observations.
 
-Dự đoán lỗi có thể cung cấp giả thuyết khởi đầu cho một phiên kiểm thử thăm dò. Trong phiên đó, người kiểm thử thử các tình huống, quan sát phản hồi và phát triển giả thuyết mới.
+Error guessing can supply starting hypotheses for an exploratory testing session. During the session, the tester runs scenarios, observes responses, and develops new hypotheses.
 
-Ví dụ, khi khám phá chức năng chỉnh sửa hồ sơ:
+For instance, when exploring profile editing:
 
-1. Mục tiêu là xác minh người dùng có thể cập nhật thông tin cá nhân an toàn.
-2. Giả thuyết ban đầu là hai phiên chỉnh sửa đồng thời có thể ghi đè dữ liệu.
-3. Người kiểm thử mở cùng hồ sơ ở hai phiên và thay đổi các trường khác nhau.
-4. Quan sát xem dữ liệu nào được lưu, có cảnh báo xung đột hay không.
-5. Từ kết quả, mở rộng sang trường hợp một phiên đã hết hạn hoặc người dùng khác cập nhật cùng bản ghi.
-6. Ghi nhận phát hiện và tạo trường hợp hồi quy nếu có lỗi.
+1. Goal is verifying users can update personal info safely.
+2. Initial hypothesis is that two concurrent editing sessions can overwrite data.
+3. Tester opens the same profile in two sessions and changes different fields.
+4. Observes which data is saved and whether a conflict warning appears.
+5. Based on results, expands to cases where one session expired or another user updates the same record.
+6. Records findings and creates regression cases if bugs appear.
 
-Để phiên khám phá không trở nên tùy tiện, có thể dùng **charter** (nhiệm vụ khám phá) gồm mục tiêu, phạm vi, thời lượng, dữ liệu cần chuẩn bị và những câu hỏi cần trả lời.
+To prevent exploratory sessions from becoming aimless, use a **charter** defining objective, scope, duration, required data, and questions to answer.
 
-Ví dụ charter:
+Charter example:
 
 ~~~text
-Mục tiêu:
-Khám phá cách hệ thống xử lý cập nhật hồ sơ đồng thời.
+Objective:
+Explore how the system handles concurrent profile updates.
 
-Phạm vi:
-API cập nhật hồ sơ và giao diện chỉnh sửa thông tin cá nhân.
+Scope:
+Profile update API and personal information edit UI.
 
-Tập trung:
-- Hai phiên cùng sửa một hồ sơ.
-- Một phiên lưu sau khi dữ liệu đã bị thay đổi.
-- Phiên đăng nhập hết hạn trong lúc chỉnh sửa.
-- Phản hồi chậm hoặc gửi lại yêu cầu.
+Focus:
+- Two sessions editing the same profile.
+- One session saving after data has already changed.
+- Login session expiring during editing.
+- Slow responses or resubmitted requests.
 
-Bằng chứng:
-- Giá trị dữ liệu trước và sau.
-- Phản hồi API và thông báo giao diện.
-- Log liên quan đến cập nhật.
+Evidence:
+- Data values before and after.
+- API responses and UI messages.
+- Update-related logs.
 
-Thời lượng:
-45 phút.
+Duration:
+45 minutes.
 ~~~
 
-Sau phiên khám phá, nhóm nên trao đổi ngắn về những gì đã học, rủi ro mới phát hiện, giả thuyết chưa kiểm tra và trường hợp nào cần được tự động hóa.
+After the session, the team briefly debriefs on what was learned, newly discovered risks, untested hypotheses, and which scenarios need automation.
 
-## 9. Ghi nhận và chuyển phát hiện thành kiểm thử hồi quy
+## 9. Recording and Converting Findings into Regression Tests
 
-Một phát hiện từ kinh nghiệm chỉ tạo giá trị lâu dài khi nhóm lưu lại đủ thông tin để người khác hiểu, tái hiện và sử dụng.
+An experience-based finding generates lasting value only when the team records enough information for others to understand, reproduce, and act on it.
 
-Khi ghi nhận một lỗi, nên có:
+When logging a defect, include:
 
-- Mô tả hành vi sai và ảnh hưởng.
-- Các bước tái hiện theo thứ tự.
-- Dữ liệu đầu vào và trạng thái ban đầu.
-- Môi trường, phiên bản và cấu hình liên quan.
-- Kết quả thực tế và kết quả mong đợi.
-- Log, ảnh chụp, phản hồi API hoặc bằng chứng khác.
-- Tần suất tái hiện và điều kiện khiến lỗi xuất hiện.
-- Giả thuyết nguyên nhân nếu đã có bằng chứng.
+- Description of faulty behavior and impact.
+- Ordered steps to reproduce.
+- Input data and initial state.
+- Relevant environment, version, and configuration.
+- Actual result and expected result.
+- Logs, screenshots, API responses, or other evidence.
+- Reproduction frequency and triggering conditions.
+- Cause hypothesis if evidence supports one.
 
-Sau khi lỗi được sửa, hãy xác định mức kiểm thử phù hợp để ngăn lỗi quay lại. Nếu lỗi nằm trong một quy tắc tính toán, có thể thêm kiểm thử đơn vị. Nếu lỗi xảy ra giữa hai dịch vụ, có thể thêm kiểm thử hợp đồng hoặc tích hợp. Nếu lỗi chỉ xuất hiện trong hành trình hoàn chỉnh, có thể cần một kiểm thử đầu cuối đại diện.
+Once the bug is fixed, determine the appropriate test level to prevent regression. If the bug lies in a calculation rule, add unit tests. If it occurs between two services, add contract or integration tests. If it surfaces only across a full user journey, a representative end-to-end test may be needed.
 
-Không phải mọi phát hiện thăm dò đều cần chuyển thành một kiểm thử tự động riêng. Có thể hợp nhất những trường hợp tương đương, dùng kiểm thử ở cấp độ thấp hơn hoặc giữ lại một charter để khám phá định kỳ. Cần cân nhắc giá trị bảo vệ so với thời gian chạy và chi phí bảo trì.
+Not every exploratory finding needs its own automated test. Equivalent cases can be consolidated, tested at a lower level, or kept as a periodic exploratory charter. Weigh protective value against runtime and maintenance cost.
 
-## 10. Những giới hạn và rủi ro của cách tiếp cận dựa trên kinh nghiệm
+## 10. Limitations and Risks of Experience-Based Approaches
 
-Kinh nghiệm có giá trị nhưng cũng có thể tạo ra điểm mù.
+Experience is valuable, yet can also create blind spots.
 
-### Thiên kiến xác nhận
+### Confirmation Bias
 
-Người kiểm thử có thể chỉ tìm những gì phù hợp với suy đoán ban đầu và bỏ qua dấu hiệu trái ngược. Để giảm rủi ro, hãy ghi giả thuyết trước khi thử, tìm cả bằng chứng ủng hộ và bác bỏ, đồng thời mời người khác xem xét những giả định quan trọng.
+Testers may look only for what confirms their initial guess and ignore contrary evidence. To mitigate this, write hypotheses before testing, look for both supporting and refuting evidence, and invite others to review key assumptions.
 
-### Phụ thuộc vào cá nhân
+### Individual Dependency
 
-Nếu chỉ một người biết các lỗi cũ hoặc hiểu những góc khuất của hệ thống, kiến thức có thể mất đi khi người đó chuyển nhóm. Hãy ghi lại bài học, tổ chức phiên chia sẻ và để nhiều thành viên cùng thực hiện các phiên khám phá.
+If only one person knows past defects or hidden corners of the system, that knowledge can be lost when they change teams. Document lessons, hold sharing sessions, and have multiple team members conduct exploratory sessions.
 
-### Bỏ sót vì thiếu kinh nghiệm
+### Oversight Due to Lack of Experience
 
-Người mới có thể chưa biết những kiểu lỗi đặc thù của công nghệ hoặc nghiệp vụ. Có thể hỗ trợ bằng checklist dựa trên sự cố, hướng dẫn theo cặp và các buổi xem lại lỗi đã xảy ra. Checklist nên được cập nhật, không biến thành danh sách cứng thay thế suy nghĩ.
+Newer members may not recognize technology- or domain-specific failure modes. Support them with incident-based checklists, paired testing, and defect-review sessions. Checklists should stay updated and not become rigid lists replacing thought.
 
-### Kết quả khó lặp lại
+### Hard-to-Reproduce Results
 
-Một thao tác khám phá có thể phụ thuộc vào thời điểm, dữ liệu, trạng thái môi trường hoặc trình tự thao tác. Khi phát hiện vấn đề, cần thu hẹp điều kiện và ghi lại đủ thông tin để tái hiện. Nếu chưa tái hiện được, hãy mô tả mức độ chắc chắn thay vì khẳng định nguyên nhân.
+An exploratory sequence may depend on timing, data, environment state, or step order. When issues appear, narrow down the conditions and record enough detail to reproduce. If unreproducible yet, state the confidence level rather than asserting a cause.
 
-### Bao phủ không có hệ thống
+### Unsystematic Coverage
 
-Kiểm thử tự do có thể dành quá nhiều thời gian cho khu vực quen thuộc và bỏ qua những chức năng ít được chú ý. Cần kết hợp charter, ma trận rủi ro, bản đồ hành trình và các kỹ thuật dựa trên đặc tả để theo dõi khoảng trống.
+Freeform testing may spend too much time on familiar areas and neglect less-noticed features. Combine charters, risk matrices, journey maps, and specification-based techniques to track gaps.
 
-### Dự đoán sai hoặc quá nhiều
+### Wrong or Excessive Guessing
 
-Không phải mọi khả năng tưởng tượng đều đáng kiểm tra. Nếu danh sách giả thuyết quá dài, nhóm sẽ mất trọng tâm. Hãy ưu tiên theo hậu quả, khả năng xảy ra và chi phí kiểm tra; bỏ qua hoặc ghi nhận riêng những giả thuyết ít liên quan.
+Not every imagined possibility is worth testing. If the hypothesis list grows too long, the team loses focus. Prioritize by consequence, likelihood, and test cost; drop or separately note low-relevance hypotheses.
 
-### Nhầm hành vi bất ngờ với lỗi
+### Mistaking Unexpected Behavior for a Bug
 
-Một hành vi có vẻ lạ chưa chắc vi phạm yêu cầu. Cần xác minh kỳ vọng với đặc tả, người phụ trách nghiệp vụ hoặc thiết kế đã thống nhất. Nếu yêu cầu chưa rõ, ghi nhận đó là điểm cần làm rõ thay vì tự đặt quy tắc.
+Strange behavior does not automatically violate requirements. Verify expectations against specifications, business owners, or agreed designs. If requirements are unclear, log it as a clarification item rather than inventing rules.
 
-## 11. Nâng cao chất lượng dự đoán lỗi trong nhóm
+## 11. Improving Error-Guessing Quality Across the Team
 
-Khả năng dự đoán lỗi có thể được cải thiện bằng cách biến kinh nghiệm cá nhân thành tri thức chung.
+Error-guessing capability improves by turning personal experience into shared team knowledge.
 
-**Tổ chức hồi cứu lỗi.** Sau sự cố, không chỉ sửa lỗi mà còn hỏi vì sao lỗi không được phát hiện, giả định nào đã sai và tình huống tương tự có thể xuất hiện ở đâu.
+**Hold defect retrospectives.** After incidents, do not just patch the bug—ask why it escaped detection, which assumptions failed, and where similar scenarios might exist.
 
-**Duy trì danh mục kiểu lỗi.** Ghi nhận các nhóm lỗi thường gặp theo sản phẩm hoặc công nghệ, chẳng hạn dữ liệu trùng, phân quyền sai, timeout, chuyển đổi múi giờ, làm tròn tiền và xử lý trạng thái không đồng bộ.
+**Maintain a failure-pattern catalog.** Document common defect categories by product or technology, such as duplicate data, broken authorization, timeouts, time zone conversions, currency rounding, and asynchronous state handling.
 
-**Chia sẻ tri thức theo cặp.** Ghép người hiểu nghiệp vụ với người hiểu kỹ thuật hoặc ghép người có kinh nghiệm với thành viên mới để cùng xây dựng giả thuyết và thực hiện kiểm thử.
+**Pair knowledge sharing.** Pair domain experts with technical specialists or experienced members with newcomers to co-create hypotheses and execute tests.
 
-**Dùng nhiều góc nhìn.** Người phát triển có thể dự đoán lỗi từ cấu trúc mã; người kiểm thử từ hành vi và lịch sử lỗi; người vận hành từ log và sự cố; người dùng từ những cách sử dụng thực tế.
+**Use multiple perspectives.** Developers can predict bugs from code structure; testers from behavior and defect history; operations from logs and incidents; users from real-world usage habits.
 
-**Cập nhật checklist có chọn lọc.** Khi một kiểu lỗi lặp lại, bổ sung gợi ý vào checklist phù hợp. Định kỳ loại bỏ mục không còn liên quan hoặc chuyển chúng thành kiểm thử tự động khi có thể.
+**Update checklists selectively.** When a defect pattern recurs, add prompts to relevant checklists. Periodically retire obsolete items or convert them into automated checks when possible.
 
-**Đánh giá hiệu quả bằng kết quả.** Theo dõi loại lỗi được phát hiện, mức độ nghiêm trọng, thời gian tìm ra vấn đề và khả năng tái hiện. Không dùng số lượng giả thuyết hoặc số lỗi tìm được làm mục tiêu đơn lẻ; điều đó có thể khuyến khích kiểm tra nhiều tình huống ít giá trị.
+**Measure effectiveness by outcomes.** Track types of discovered defects, severity, time to detect issues, and reproducibility. Never use hypothesis count or bug count as a standalone target; that encourages checking many low-value scenarios.
 
-## 12. Mẫu ghi nhận giả thuyết dự đoán lỗi
+## 12. Error-Guessing Hypothesis Record Template
 
-Nhóm có thể sử dụng mẫu sau trong buổi lập kế hoạch hoặc phiên kiểm thử thăm dò:
+Teams can use the following template during planning or exploratory sessions:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Chức năng hoặc luồng | Khu vực đang được kiểm tra |
-| Giả thuyết lỗi | Điều gì có thể sai và trong điều kiện nào |
-| Cơ sở dự đoán | Lỗi cũ, hiểu biết nghiệp vụ, thay đổi gần đây hoặc đặc điểm kỹ thuật |
-| Tác động | Hậu quả nếu giả thuyết xảy ra |
-| Mức ưu tiên | Cao, trung bình hoặc thấp theo rủi ro |
-| Thiết lập | Môi trường, dữ liệu và trạng thái ban đầu |
-| Thao tác | Các bước dùng để kiểm chứng |
-| Kết quả mong đợi | Hành vi đúng theo yêu cầu hoặc quy tắc đã xác nhận |
-| Kết quả thực tế | Điều đã quan sát được |
-| Bằng chứng | Log, phản hồi, ảnh chụp, dữ liệu hoặc mã lỗi |
-| Hành động tiếp theo | Báo lỗi, làm rõ yêu cầu, tạo hồi quy hoặc theo dõi thêm |
+| Feature or flow | Area under test |
+| Error hypothesis | What could go wrong and under what conditions |
+| Basis for guess | Past bug, domain insight, recent change, or technical characteristic |
+| Impact | Consequence if hypothesis occurs |
+| Priority | High, medium, or low based on risk |
+| Setup | Environment, data, and initial state |
+| Actions | Steps used to verify |
+| Expected result | Correct behavior per confirmed requirement or rule |
+| Actual result | What was observed |
+| Evidence | Logs, responses, screenshots, data, or error codes |
+| Next action | Log bug, clarify requirement, add regression, or monitor further |
 
-Ví dụ một bản ghi ngắn:
+Short record example:
 
-| Trường | Ví dụ |
+| Field | Example |
 |---|---|
-| Chức năng hoặc luồng | Cập nhật địa chỉ giao hàng |
-| Giả thuyết lỗi | Hai phiên cập nhật đồng thời có thể ghi đè dữ liệu mà không báo xung đột |
-| Cơ sở dự đoán | Chức năng mới dùng cơ chế cập nhật toàn bộ bản ghi |
-| Tác động | Đơn hàng có thể giao đến địa chỉ sai |
-| Mức ưu tiên | Cao |
-| Thiết lập | Một tài khoản, hai phiên, cùng một đơn thử nghiệm |
-| Thao tác | Mở hai phiên, sửa địa chỉ khác nhau và lưu lần lượt |
-| Kết quả mong đợi | Hệ thống bảo vệ cập nhật theo quy tắc, phát hiện xung đột hoặc áp dụng phiên bản mới nhất có chủ đích |
-| Kết quả thực tế | Ghi nhận sau khi thực hiện |
-| Bằng chứng | Phản hồi API, dữ liệu đơn hàng và log cập nhật |
-| Hành động tiếp theo | Điều tra cơ chế cập nhật và bổ sung kiểm thử hồi quy nếu có lỗi |
+| Feature or flow | Update shipping address |
+| Error hypothesis | Two concurrent update sessions may overwrite data without conflict warning |
+| Basis for guess | New feature uses full-record overwrite |
+| Impact | Order may ship to the wrong address |
+| Priority | High |
+| Setup | One account, two sessions, same test order |
+| Actions | Open two sessions, edit different address fields, save sequentially |
+| Expected result | System protects updates per rules, detects conflict, or intentionally applies latest version |
+| Actual result | Recorded after execution |
+| Evidence | API responses, order data, and update logs |
+| Next action | Investigate update mechanism and add regression test if buggy |
 
-Kết quả mong đợi trong ví dụ cần được xác nhận theo thiết kế sản phẩm. Một hệ thống có thể chọn từ chối cập nhật xung đột hoặc áp dụng chính sách ghi đè có kiểm soát; điều quan trọng là hành vi phải rõ ràng và không làm mất dữ liệu ngoài ý muốn.
+Expected results in the example must be confirmed against product design. One system may reject conflicting updates while another applies a controlled overwrite policy; what matters is that behavior is explicit and prevents unintended data loss.
 
-## Kết luận
+## Conclusion
 
-Kiểm thử dựa trên kinh nghiệm giúp nhóm tận dụng hiểu biết về nghiệp vụ, công nghệ, người dùng và lịch sử lỗi để phát hiện những tình huống mà đặc tả hoặc bộ kiểm thử định sẵn có thể bỏ sót. Dự đoán lỗi biến kinh nghiệm thành giả thuyết có thể kiểm chứng: xác định điều gì có thể sai, tạo điều kiện để thử, quan sát bằng chứng và mở rộng khi có dấu hiệu liên quan.
+Experience-based testing helps teams leverage domain, technical, user, and defect-history knowledge to uncover situations that specifications or predefined test suites might miss. Error guessing turns experience into testable hypotheses: defining what could go wrong, setting conditions to test it, observing evidence, and expanding when relevant signals appear.
 
-Để cách tiếp cận này tạo giá trị bền vững, nhóm cần ưu tiên giả thuyết theo rủi ro, ghi nhận kết quả có thể tái hiện, chia sẻ tri thức và chuyển những phát hiện quan trọng thành kiểm thử hồi quy phù hợp. Khi kết hợp với kiểm thử dựa trên đặc tả, cấu trúc và kiểm thử thăm dò, kinh nghiệm trở thành nguồn bổ sung mạnh mẽ giúp chiến lược kiểm thử bao quát thực tế hơn.
+For this approach to generate lasting value, teams need to prioritize hypotheses by risk, record reproducible outcomes, share knowledge, and convert significant findings into appropriate regression tests. When combined with specification-based, structure-based, and exploratory testing, experience becomes a powerful complement making the testing strategy more grounded in reality.

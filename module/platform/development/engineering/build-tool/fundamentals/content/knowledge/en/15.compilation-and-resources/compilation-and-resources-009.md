@@ -1,64 +1,64 @@
-# Tránh đóng gói nhầm bí mật và cấu hình riêng của máy
+# Avoiding Accidental Packaging of Secrets and Machine-Specific Configuration
 
-Một dự án Java thường cần cấu hình để kết nối database, gọi API, lưu file hoặc bật một tính năng. Trong lúc phát triển, lập trình viên cũng có thể tạo các tệp cấu hình riêng cho máy của mình. Nếu những tệp này nằm trong thư mục tài nguyên hoặc bị build tool sao chép vào output, chúng có thể vô tình xuất hiện trong JAR, WAR hoặc distribution được bàn giao.
+A Java project typically requires configuration to connect to databases, call APIs, store files, or enable features. During development, developers may also create configuration files specific to their own machines. If these files reside inside resource directories or are copied into outputs by the build tool, they can accidentally appear in the delivered JAR, WAR, or distribution.
 
-Rủi ro lớn nhất là đóng gói **bí mật** như mật khẩu, access token, API key, private key hoặc thông tin đăng nhập. Một vấn đề khác là đóng gói **cấu hình riêng của máy** như đường dẫn tuyệt đối, địa chỉ dịch vụ local, tên người dùng, port thử nghiệm hoặc cấu hình IDE. Những dữ liệu này có thể làm lộ thông tin hoặc khiến artifact chỉ chạy được trên máy đã tạo ra nó.
+The biggest risk is packaging **secrets** such as passwords, access tokens, API keys, private keys, or login credentials. Another issue is packaging **machine-specific configuration** such as absolute paths, local service addresses, usernames, experimental ports, or IDE settings. Such data can leak sensitive information or cause the artifact to run only on the machine that built it.
 
-Nguyên tắc quan trọng là: **artifact nên chứa mã nguồn đã biên dịch, tài nguyên dùng chung và cấu hình mặc định không nhạy cảm; bí mật và giá trị phụ thuộc môi trường phải được cung cấp từ bên ngoài khi chạy**.
+An important principle is: **an artifact should contain compiled code, shared resources, and non-sensitive default configuration; secrets and environment-dependent values must be supplied externally at runtime**.
 
-Bài học này giải thích cách tách cấu hình, cách build tool xử lý tài nguyên, những lỗi đóng gói thường gặp và cách kiểm tra artifact trước khi bàn giao.
+This lesson explains how to separate configuration, how build tools handle resources, common packaging mistakes, and how to inspect artifacts before delivery.
 
-## 1. Phân biệt bí mật, cấu hình môi trường và cấu hình máy cá nhân
+## 1. Distinguishing Secrets, Environment Configuration, and Personal Machine Configuration
 
-Không phải mọi file cấu hình đều có cùng mức độ nhạy cảm. Trước khi quyết định đặt file ở đâu, hãy xác định nó thuộc loại nào.
+Not every configuration file carries the same sensitivity level. Before deciding where to place a file, determine which category it belongs to.
 
-### 1.1. Bí mật (secret)
+### 1.1. Secrets
 
-Bí mật là dữ liệu mà người không được phép biết có thể dùng để truy cập hệ thống, giả mạo danh tính hoặc thực hiện hành động thay người sở hữu.
+A secret is data that unauthorized parties could use to access systems, impersonate identities, or act on behalf of an owner.
 
-Ví dụ:
+Examples:
 
-- Mật khẩu database.
-- API key hoặc access token.
-- Private key, signing key và chứng chỉ có khóa riêng.
-- Credentials của repository hoặc dịch vụ cloud.
-- Mật khẩu SMTP hoặc thông tin xác thực của dịch vụ bên ngoài.
+- Database passwords.
+- API keys or access tokens.
+- Private keys, signing keys, and certificates with private keys.
+- Repository or cloud service credentials.
+- SMTP passwords or authentication details for external services.
 
-Bí mật không nên nằm trong source code, file resource được đóng gói, build script hoặc repository Git. Đổi tên file thành application-prod.properties hoặc đặt nó trong thư mục config không làm nội dung trở nên an toàn.
+Secrets must not reside in source code, packaged resource files, build scripts, or Git repositories. Renaming a file to `application-prod.properties` or putting it inside a `config` directory does not make its contents safe.
 
-### 1.2. Cấu hình theo môi trường
+### 1.2. Environment-Specific Configuration
 
-Cấu hình môi trường mô tả cách ứng dụng hoạt động ở development, test, staging hoặc production.
+Environment configuration describes how the application operates in development, test, staging, or production.
 
-Ví dụ:
+Examples:
 
-- Database host và database name.
-- URL của dịch vụ bên ngoài.
-- Port mà ứng dụng lắng nghe.
+- Database host and database name.
+- URLs of external services.
+- Port the application listens on.
 - Log level.
-- Thư mục lưu file.
-- Feature flag.
+- File storage directory.
+- Feature flags.
 
-Một số giá trị không phải bí mật nhưng vẫn thay đổi theo môi trường. Nếu đóng cứng chúng vào artifact, nhóm có thể phải build lại cho từng môi trường và dễ triển khai nhầm cấu hình.
+Some values are not secrets yet still vary across environments. If they are hardcoded into the artifact, the team may have to rebuild for every environment and risk deploying the wrong configuration.
 
-### 1.3. Cấu hình riêng của máy phát triển
+### 1.3. Developer Machine-Specific Configuration
 
-Đây là những giá trị chỉ có ý nghĩa trên máy của một lập trình viên:
+These are values meaningful only on a single developer's machine:
 
-- Đường dẫn như C:\Users\An\workspace\project hoặc /home/dev/project.
-- Địa chỉ localhost của một dịch vụ đang chạy cục bộ.
-- Port đang được dùng bởi một ứng dụng khác.
-- Tên người dùng hoặc thư mục home.
-- Đường dẫn JDK, SDK hoặc thư mục công cụ cài đặt riêng.
-- Cấu hình debug của IDE.
+- Paths such as `C:\Users\An\workspace\project` or `/home/dev/project`.
+- `localhost` addresses of a locally running service.
+- Ports already used by another local application.
+- Usernames or home directories.
+- Personal JDK, SDK, or installed tool directory paths.
+- IDE debug configurations.
 
-Những giá trị này thường nên ở file local không được commit, biến môi trường cá nhân hoặc run configuration của IDE. Chúng không nên đi vào artifact được chia sẻ.
+These values should typically live in uncommitted local files, personal environment variables, or IDE run configurations. They should not go into shared artifacts.
 
-### 1.4. Cấu hình mặc định không nhạy cảm
+### 1.4. Non-Sensitive Default Configuration
 
-Ứng dụng có thể cần một số giá trị mặc định chung, ví dụ log level mặc định hoặc timeout an toàn. Những giá trị này có thể được đóng gói nếu chúng không chứa bí mật và không phụ thuộc vào máy cụ thể.
+An application may need shared default values, such as a default log level or safe timeout. These values can be packaged if they contain no secrets and do not depend on a specific machine.
 
-Một file mẫu có thể được commit:
+A template file can be committed:
 
 ```properties
 app.name=sample-service
@@ -66,13 +66,13 @@ app.timeout-seconds=10
 app.log-level=INFO
 ```
 
-Giá trị mẫu không nên chứa credentials thật hoặc địa chỉ nội bộ mà người nhận không được phép biết.
+Sample values must not contain real credentials or internal addresses that recipients are not authorized to know.
 
-## 2. Vì sao bí mật có thể lọt vào JAR hoặc distribution?
+## 2. How Can Secrets Slip into a JAR or Distribution?
 
-Build tool thường sao chép tài nguyên từ source resource directory vào thư mục output, sau đó đưa output vào artifact.
+Build tools typically copy resources from source resource directories into the output directory, then bundle outputs into the artifact.
 
-Ví dụ cấu trúc dự án:
+Example project layout:
 
 ```text
 my-app/
@@ -87,29 +87,29 @@ my-app/
 └── .gitignore
 ```
 
-Với cấu hình Java thông thường, nội dung trong src/main/resources được sao chép vào main output. Nếu tạo JAR từ output đó, các file resource cũng sẽ nằm trong JAR.
+Under standard Java configuration, everything inside `src/main/resources` is copied into main output. When creating a JAR from that output, resource files also end up inside the JAR.
 
-Quy trình khái quát:
+General flow:
 
 ```mermaid
 flowchart TD
-    A["src/main/java"] --> B["Biên dịch thành .class"]
-    C["src/main/resources"] --> D["Sao chép tài nguyên"]
+    A["src/main/java"] --> B["Compile to .class"]
+    C["src/main/resources"] --> D["Copy resources"]
     B --> E["Main output"]
     D --> E
-    E --> F["Tạo JAR hoặc distribution"]
-    F --> G["Artifact được bàn giao"]
+    E --> F["Create JAR or distribution"]
+    F --> G["Delivered artifact"]
 ```
 
-Nếu application-prod.properties chứa mật khẩu production và nằm trong src/main/resources, build tool có thể sao chép file đó rồi đóng gói vào JAR. Việc file có tên prod hoặc chỉ được dùng khi chạy production không ngăn nó bị đóng gói.
+If `application-prod.properties` contains a production password and sits in `src/main/resources`, the build tool can copy that file and package it into the JAR. Naming the file `prod` or using it only in production does not stop it from being packaged.
 
-**Bất kỳ file nào nằm trong resource input được cấu hình để đóng gói đều cần được xem xét như một phần có thể xuất hiện trong artifact.**
+**Any file located inside resource inputs configured for packaging must be treated as potentially appearing in the artifact.**
 
-## 3. Tách file mẫu và file cấu hình thật
+## 3. Separating Template Files and Real Configuration Files
 
-Một cách tổ chức rõ ràng là commit file mẫu không nhạy cảm, còn file thật được tạo hoặc cung cấp ở môi trường chạy.
+A clean organization commits non-sensitive template files, while real files are generated or supplied in the runtime environment.
 
-Ví dụ:
+For example:
 
 ```text
 my-app/
@@ -122,14 +122,14 @@ my-app/
 └── build.gradle
 ```
 
-Ý nghĩa:
+Meaning:
 
-- application-default.properties chứa giá trị mặc định không nhạy cảm, có thể đóng gói.
-- application.properties.example là mẫu để người triển khai tạo file cấu hình thật.
-- .env.example chỉ liệt kê tên biến và giá trị minh họa, không chứa secret thật.
-- File cấu hình thật nằm ở vị trí ngoài source resources và được cung cấp trên từng môi trường.
+- `application-default.properties` holds non-sensitive default values and can be packaged.
+- `application.properties.example` serves as a template for operators to create the real configuration file.
+- `.env.example` lists only variable names and illustrative values, without real secrets.
+- The real configuration file resides outside source resources and is provided per environment.
 
-Ví dụ file mẫu:
+Template file example:
 
 ```properties
 # Copy this file to config/application.properties and set environment values.
@@ -140,25 +140,25 @@ database.username=CHANGE_ME
 database.password=CHANGE_ME
 ```
 
-File mẫu có thể được commit nếu mọi giá trị đều là placeholder. File cấu hình thật cần được bảo vệ và không được đưa vào artifact.
+Template files can be committed when all values are placeholders. Real configuration files must be protected and kept out of artifacts.
 
-Nếu ứng dụng có framework hỗ trợ cấu hình ngoài, hãy dùng cơ chế của framework đó. Nếu không, ứng dụng có thể đọc đường dẫn cấu hình từ một biến môi trường hoặc tham số dòng lệnh.
+If the application uses a framework supporting external configuration, use that framework's mechanism. Otherwise, the application can read a config file path from an environment variable or command-line argument.
 
-## 4. Cung cấp cấu hình từ bên ngoài khi chạy
+## 4. Supplying Configuration Externally at Runtime
 
-Một artifact có thể được sử dụng ở nhiều môi trường nếu các giá trị thay đổi được cung cấp lúc khởi chạy.
+A single artifact can be used across multiple environments if varying values are provided at launch time.
 
-Các cách phổ biến:
+Common mechanisms:
 
 - Environment variables.
 - JVM system properties.
-- Tham số dòng lệnh.
-- File cấu hình bên ngoài artifact.
-- Secret manager hoặc cơ chế inject secret của nền tảng triển khai.
+- Command-line arguments.
+- Configuration files outside the artifact.
+- Secret managers or secret-injection mechanisms of the deployment platform.
 
-### 4.1. Đọc environment variable trong Java
+### 4.1. Reading Environment Variables in Java
 
-Ví dụ:
+For example:
 
 ```java
 package com.example;
@@ -188,54 +188,54 @@ public class Main {
 }
 ```
 
-Đoạn mã minh họa việc đọc cấu hình từ môi trường. Trong ứng dụng thật, không nên in mật khẩu hoặc token ra console, log hay exception message.
+This snippet illustrates reading configuration from the environment. In a real application, never print passwords or tokens to the console, logs, or exception messages.
 
-Biến môi trường cho phép cùng một JAR nhận các giá trị khác nhau mà không cần build lại. Tuy nhiên, biến môi trường cũng có thể bị lộ qua process inspection, diagnostic dump, log hoặc cấu hình CI sai. Hãy giới hạn quyền truy cập và dùng secret manager khi nền tảng hỗ trợ.
+Environment variables allow the same JAR to receive different values without rebuilding. However, environment variables can still be exposed via process inspection, diagnostic dumps, logs, or misconfigured CI. Restrict access permissions and use a secret manager when supported by the platform.
 
-### 4.2. Truyền cấu hình bằng JVM system properties
+### 4.2. Passing Configuration via JVM System Properties
 
-Java có thể đọc system property:
+Java can read system properties:
 
 ```java
 String region = System.getProperty("app.region", "local");
 ```
 
-Khởi chạy:
+Launch:
 
 ```bash
 java -Dapp.region=staging -jar my-app.jar
 ```
 
-System property phù hợp với một số cấu hình khởi động, nhưng giá trị nhạy cảm vẫn có thể xuất hiện trong command history hoặc danh sách tham số tiến trình. Tránh truyền mật khẩu trực tiếp trên dòng lệnh nếu có lựa chọn an toàn hơn.
+System properties work well for certain startup settings, though sensitive values can still appear in command history or process argument lists. Avoid passing passwords directly on the command line when safer options exist.
 
-### 4.3. File cấu hình ngoài JAR
+### 4.3. Configuration Files Outside the JAR
 
-Một số ứng dụng cần file cấu hình đầy đủ hơn. Có thể đặt file ở thư mục bên ngoài artifact và truyền đường dẫn khi khởi chạy.
+Some applications need more extensive configuration files. Files can be placed in a directory outside the artifact and passed by path at startup.
 
-Ví dụ:
+For example:
 
 ```bash
 java -jar my-app.jar --config=/etc/my-app/application.properties
 ```
 
-Đường dẫn trên chỉ là ví dụ cho môi trường Linux. Trên Windows hoặc nền tảng khác, đường dẫn và cách truyền tham số có thể khác.
+The path above is an example for Linux environments. On Windows or other platforms, paths and argument syntax may vary.
 
-Ứng dụng cần có logic đọc file ngoài JAR và xác định rõ thứ tự ưu tiên giữa cấu hình mặc định, file ngoài, environment variables và command-line arguments.
+The application needs logic to read external files and define clear precedence across default config, external files, environment variables, and command-line arguments.
 
-Một thứ tự thường gặp:
+A common precedence order:
 
-1. Cấu hình mặc định không nhạy cảm trong ứng dụng.
-2. File cấu hình ngoài artifact.
+1. Non-sensitive default config inside the application.
+2. External configuration file outside the artifact.
 3. Environment variables.
-4. Tham số khởi chạy có mức ưu tiên cao hơn nếu framework quy định như vậy.
+4. Launch arguments having higher priority if specified by the framework.
 
-Thứ tự thực tế phụ thuộc framework và cách ứng dụng triển khai. Hãy tài liệu hóa để người vận hành biết giá trị nào đang được áp dụng.
+Actual precedence depends on the framework and application implementation. Document it clearly so operators know which values take effect.
 
-## 5. Không commit file bí mật vào Git
+## 5. Never Commit Secret Files to Git
 
-File bí mật thường được tạo trên máy phát triển hoặc được cung cấp bởi môi trường triển khai. Cần thêm các mẫu file đó vào .gitignore.
+Secret files are typically created on developer machines or provided by deployment environments. Add patterns for those files to `.gitignore`.
 
-Ví dụ:
+For example:
 
 ```gitignore
 # Local configuration
@@ -262,40 +262,40 @@ local-secrets/
 Thumbs.db
 ```
 
-Các pattern trên chỉ là ví dụ. Cần điều chỉnh theo cấu trúc dự án để không vô tình bỏ qua những file cần commit, chẳng hạn file cấu hình mẫu.
+These patterns are examples. Adjust them to your project layout so you do not accidentally ignore files that must be committed, such as template config files.
 
-Một số lưu ý:
+Notes:
 
-- .gitignore chỉ ngăn Git theo dõi file chưa được track; nó không tự gỡ file đã commit trước đó.
-- Nếu file đã được commit, thêm pattern vào .gitignore không xóa nội dung khỏi lịch sử Git.
-- Không nên dùng wildcard quá rộng nếu có thể làm mất các file cấu hình mẫu hoặc tài nguyên hợp lệ.
-- File local có thể cần quyền truy cập hạn chế trên máy.
+- `.gitignore` only prevents Git from tracking untracked files; it does not untrack files committed previously.
+- If a file was already committed, adding its pattern to `.gitignore` does not remove its contents from Git history.
+- Avoid overly broad wildcards that might drop template config files or valid resources.
+- Local files may need restricted permissions on disk.
 
-Nếu file đã được đưa vào Git, cần loại nó khỏi index và xử lý secret như một thông tin có thể đã bị lộ.
+If a file has already been added to Git, remove it from the index and treat the secret as potentially compromised.
 
-Ví dụ bỏ file khỏi index nhưng giữ bản local:
+Example removing a file from the index while keeping the local copy:
 
 ```bash
 git rm --cached config/application.properties
 git commit -m "Stop tracking local application config"
 ```
 
-Lệnh này không xóa file khỏi các commit cũ. Nếu file chứa secret thật, việc thu hồi hoặc xoay vòng secret là bước cần thực hiện; chỉ xóa file ở commit mới không làm secret cũ mất hiệu lực.
+This command does not remove the file from earlier commits. If the file contained real secrets, revoking or rotating the secrets is essential; merely deleting the file in a new commit does not invalidate old secrets.
 
-## 6. Tránh đóng gói cấu hình máy cá nhân
+## 6. Avoiding Packaging Machine-Specific Configuration
 
-Cấu hình máy cá nhân thường lọt vào artifact theo các cách sau:
+Machine-specific configuration commonly sneaks into artifacts in the following ways:
 
-- File local được đặt trong src/main/resources.
-- Build script sao chép cả thư mục config của máy phát triển.
-- Resource filtering thay placeholder bằng giá trị từ môi trường local.
-- Task đóng gói lấy nhầm thư mục output có chứa file tạm.
-- Artifact được tạo từ thư mục dự án quá rộng, gom cả file local.
-- File cấu hình được sinh ra trong main output trước khi đóng gói.
+- Local files placed in `src/main/resources`.
+- Build scripts copying an entire developer config directory.
+- Resource filtering replacing placeholders with values from the local environment.
+- Packaging tasks picking up the wrong output directory containing temporary files.
+- Artifacts built from overly broad project directories, sweeping in local files.
+- Configuration files generated inside main output prior to packaging.
 
-Không nên đặt file riêng của máy trong source resource directory chỉ vì ứng dụng dễ đọc nó ở đó. Hãy giữ source resources cho dữ liệu dùng chung và có chủ đích đưa vào artifact.
+Do not place machine-specific files inside source resource directories merely because it is convenient for the application to read them there. Reserve source resources for shared data intentionally included in artifacts.
 
-Ví dụ cấu trúc nên tách:
+Example separated structure:
 
 ```text
 my-app/
@@ -310,15 +310,15 @@ my-app/
 └── build.gradle
 ```
 
-File .env thật được ignore; config mẫu được commit; file default được đóng gói nếu không chứa thông tin nhạy cảm.
+The real `.env` file is ignored; template configs are committed; default files are packaged if they contain no sensitive data.
 
-## 7. Kiểm soát resource processing trong Gradle
+## 7. Controlling Resource Processing in Gradle
 
-Gradle Java Plugin mặc định xử lý tài nguyên từ src/main/resources và đưa vào main output. Task processResources có thể được cấu hình để lọc hoặc loại file.
+The Gradle Java Plugin processes resources from `src/main/resources` by default into main output. The `processResources` task can be configured to filter or exclude files.
 
-### 7.1. Chỉ đóng gói resource được phép
+### 7.1. Packaging Only Permitted Resources
 
-Có thể dùng exclude để loại file không được đưa vào output:
+`exclude` can omit files that must not enter outputs:
 
 ```groovy
 tasks.named('processResources') {
@@ -328,11 +328,11 @@ tasks.named('processResources') {
 }
 ```
 
-Đây là lớp phòng vệ bổ sung. Tốt hơn hết, secret và file local không nên nằm trong source resource directory ngay từ đầu.
+This is an additional safeguard. Better yet, secrets and local files should never reside inside source resource directories in the first place.
 
-### 7.2. Chọn file resource tường minh
+### 7.2. Selecting Resource Files Explicitly
 
-Nếu dự án có nhiều loại tài nguyên, có thể cấu hình sourceSets để xác định rõ thư mục nguồn:
+If a project has multiple resource types, `sourceSets` can be configured to specify exact source directories:
 
 ```groovy
 sourceSets {
@@ -346,11 +346,11 @@ sourceSets {
 }
 ```
 
-Khi cần thêm thư mục tài nguyên khác, hãy xem xét mục đích của nó trước khi thêm vào main resources. Thêm cả thư mục cấu hình local vào main resources có thể làm file riêng bị đóng gói.
+When adding another resource directory, evaluate its purpose before adding it to `main` resources. Adding an entire local configuration folder to `main` resources can cause private files to be packaged.
 
-### 7.3. Cẩn trọng với resource filtering
+### 7.3. Be Careful with Resource Filtering
 
-Gradle có thể thay placeholder trong file resource:
+Gradle can replace placeholders in resource files:
 
 ```groovy
 tasks.named('processResources') {
@@ -363,13 +363,13 @@ tasks.named('processResources') {
 }
 ```
 
-Chỉ đưa vào expand những giá trị không nhạy cảm, ổn định và được phép xuất hiện trong artifact. Không truyền mật khẩu, token hoặc secret từ environment vào resource filtering.
+Pass only non-sensitive, stable values permitted inside the artifact to `expand`. Never pass passwords, tokens, or secrets from the environment into resource filtering.
 
-Nếu build script thay placeholder như DATABASE_PASSWORD bằng giá trị môi trường, secret có thể được ghi thành văn bản rõ trong file output và JAR. Đây là một trong những cách vô tình đóng gói bí mật thường gặp.
+If a build script replaces a placeholder such as `DATABASE_PASSWORD` with an environment value, the secret will be written in plaintext into output files and the JAR. This is one of the most common ways secrets get packaged accidentally.
 
-### 7.4. Không copy toàn bộ thư mục máy cá nhân
+### 7.4. Never Copy Entire Personal Machine Directories
 
-Tránh cấu hình kiểu:
+Avoid configurations like:
 
 ```groovy
 tasks.named('processResources') {
@@ -377,15 +377,15 @@ tasks.named('processResources') {
 }
 ```
 
-Cấu hình này làm artifact phụ thuộc vào thư mục riêng của người build và có thể sao chép dữ liệu ngoài dự án. Nếu thực sự cần file ngoài, hãy xác định rõ đó là input của task nào và file đó có thuộc artifact hay không. Với cấu hình runtime, thường nên cung cấp file bên ngoài lúc chạy thay vì copy vào JAR.
+This configuration ties the artifact to the builder's personal directory and may copy out-of-project data. If external files are truly needed, clearly identify which task takes them as input and whether they belong in the artifact. For runtime config, usually supply external files at runtime rather than copying them into the JAR.
 
-## 8. Kiểm soát resource processing trong Maven
+## 8. Controlling Resource Processing in Maven
 
-Maven Resources Plugin sao chép tài nguyên từ resource directories vào output. Nếu cấu hình resource filtering, placeholder trong file có thể được thay bằng giá trị từ POM hoặc filter properties.
+The Maven Resources Plugin copies resources from resource directories into outputs. When resource filtering is configured, placeholders in files can be replaced with values from the POM or filter properties.
 
-### 8.1. Loại file local khỏi resources
+### 8.1. Excluding Local Files from Resources
 
-Ví dụ cấu hình trong pom.xml:
+Example configuration in `pom.xml`:
 
 ```xml
 <build>
@@ -403,13 +403,13 @@ Ví dụ cấu hình trong pom.xml:
 </build>
 ```
 
-Ví dụ này loại một số pattern khỏi quá trình resource processing. Tuy nhiên, hãy tránh lưu secret trong thư mục này từ đầu.
+This example excludes specific patterns from resource processing. However, avoid storing secrets in this directory to begin with.
 
-Nếu không cần filtering, nên để filtering false hoặc không bật filtering cho toàn bộ resources. Chỉ bật cho những file thật sự cần thay placeholder.
+If filtering is unnecessary, keep `filtering` false or avoid enabling filtering for all resources. Enable it only for files that genuinely need placeholder substitution.
 
-### 8.2. Tách resource được filter và không được filter
+### 8.2. Separating Filtered and Unfiltered Resources
 
-Một số file nhị phân hoặc file chứa ký tự đặc biệt không nên bị filtering. Có thể khai báo hai resource block riêng:
+Binary files or files with special characters should not be filtered. Two separate resource blocks can be declared:
 
 ```xml
 <build>
@@ -433,75 +433,75 @@ Một số file nhị phân hoặc file chứa ký tự đặc biệt không nê
 </build>
 ```
 
-Cấu hình này minh họa cách chỉ filter một file mẫu cụ thể. Các placeholder chỉ nên được thay bằng dữ liệu không nhạy cảm như tên ứng dụng hoặc phiên bản.
+This configuration shows how to filter only a specific template file. Placeholders should only be substituted with non-sensitive data such as application name or version.
 
-### 8.3. Cẩn thận với Maven filtering và environment
+### 8.3. Be Careful with Maven Filtering and Environment
 
-Maven filtering có thể lấy giá trị từ project properties, filter files hoặc system properties tùy cấu hình. Nếu những nguồn này chứa secret, resource đã xử lý có thể ghi secret vào target/classes rồi đi vào JAR.
+Maven filtering can pull values from project properties, filter files, or system properties depending on configuration. If those sources contain secrets, processed resources may write secrets into `target/classes` and then into the JAR.
 
-Không nên dùng Maven filtering để nhúng credentials vào artifact. Thay vào đó, để ứng dụng đọc secret từ môi trường hoặc file cấu hình bên ngoài khi chạy.
+Do not use Maven filtering to embed credentials into artifacts. Instead, let the application read secrets from the environment or external config files at runtime.
 
-## 9. Cấu hình bí mật trong CI/CD
+## 9. Configuring Secrets in CI/CD
 
-Trong CI/CD, build thường cần credentials để truy cập repository riêng, ký artifact hoặc triển khai. Những credentials này phải được quản lý bởi hệ thống CI hoặc secret manager.
+In CI/CD, builds often require credentials to access private repositories, sign artifacts, or deploy. These credentials must be managed by the CI system or a secret manager.
 
-Các nguyên tắc:
+Principles:
 
-- Lưu secret trong kho secret được bảo vệ của CI.
-- Truyền secret vào tiến trình cần dùng trong phạm vi tối thiểu.
-- Không in secret ra log.
-- Không ghi secret vào file nằm trong output directory.
-- Không truyền secret qua tham số dòng lệnh nếu chúng có thể bị hiển thị trong process list hoặc log.
-- Giới hạn quyền và thời hạn sử dụng của token.
-- Dùng credentials riêng cho từng môi trường.
-- Thu hồi hoặc xoay vòng credentials khi có nghi ngờ bị lộ.
+- Store secrets in the CI's protected secret store.
+- Pass secrets to processes that need them with minimal scope.
+- Never print secrets to logs.
+- Never write secrets to files inside output directories.
+- Avoid passing secrets via command-line arguments where they can appear in process lists or logs.
+- Limit token permissions and lifetimes.
+- Use separate credentials per environment.
+- Revoke or rotate credentials whenever exposure is suspected.
 
-Ví dụ pipeline có thể inject biến môi trường DATABASE_PASSWORD từ secret store. Build artifact không cần chứa biến này; ứng dụng nhận nó khi được khởi chạy trong môi trường đích.
+For example, a pipeline may inject a `DATABASE_PASSWORD` environment variable from a secret store. The build artifact does not need to contain this variable; the application receives it when launched in the target environment.
 
-Cần phân biệt secret dùng cho build và secret dùng lúc chạy:
+Distinguish secrets used for building from secrets used at runtime:
 
-| Loại secret | Ví dụ | Cách quản lý |
+| Secret type | Example | Management approach |
 |---|---|---|
-| Build-time | Token tải dependency từ repository riêng | Secret store của CI hoặc settings cục bộ |
-| Signing | Private key ký artifact | Hệ thống ký hoặc secret store chuyên dụng |
-| Runtime | Database password, API token | Secret manager hoặc cơ chế secret của nền tảng chạy |
-| Developer-local | Credentials sandbox cá nhân | Secret store hoặc file local được ignore |
+| Build-time | Token to download dependencies from private repositories | CI secret store or local settings |
+| Signing | Private key to sign artifacts | Signing system or dedicated secret store |
+| Runtime | Database password, API token | Secret manager or runtime platform secret mechanism |
+| Developer-local | Personal sandbox credentials | Secret store or ignored local file |
 
-Không nên nhúng runtime secret vào artifact chỉ vì CI có thể truy cập nó trong lúc build.
+Do not embed runtime secrets into an artifact simply because CI has access to them during the build.
 
-## 10. Kiểm tra JAR và distribution trước khi bàn giao
+## 10. Inspecting JARs and Distributions Before Delivery
 
-Không nên chỉ kiểm tra source tree rồi kết luận artifact an toàn. Hãy kiểm tra chính file đã tạo.
+Do not inspect only the source tree and conclude the artifact is safe. Inspect the generated file itself.
 
-### 10.1. Liệt kê nội dung JAR
+### 10.1. Listing JAR Contents
 
-Dùng JDK:
+Using the JDK:
 
 ```bash
 jar --list --file build/libs/my-app.jar
 ```
 
-Hoặc:
+Or:
 
 ```bash
 jar tf build/libs/my-app.jar
 ```
 
-Kiểm tra xem có các file đáng ngờ như:
+Check for suspicious files such as:
 
-- application-prod.properties.
-- application-local.properties.
-- .env.
-- credentials.json.
-- id_rsa hoặc private key.
-- File cấu hình chứa đường dẫn máy cá nhân.
-- File log hoặc dump được tạo trong lúc phát triển.
+- `application-prod.properties`.
+- `application-local.properties`.
+- `.env`.
+- `credentials.json`.
+- `id_rsa` or private keys.
+- Config files containing personal machine paths.
+- Log files or dumps created during development.
 
-Tên file không đủ để xác định an toàn; cần xem nội dung của file cấu hình được đóng gói.
+File names alone are not enough to verify safety; inspect the contents of packaged configuration files as well.
 
-### 10.2. Trích xuất và tìm nội dung nhạy cảm
+### 10.2. Extracting and Searching for Sensitive Content
 
-Có thể giải nén JAR vào một thư mục tạm để kiểm tra:
+You can unpack the JAR into a temporary directory to inspect:
 
 ```bash
 mkdir artifact-check
@@ -509,7 +509,7 @@ cd artifact-check
 jar xf ../build/libs/my-app.jar
 ```
 
-Sau đó tìm các tên khóa nhạy cảm hoặc giá trị không nên xuất hiện. Ví dụ các từ khóa cần xem xét:
+Then search for sensitive key names or values that must not appear. Example keywords to review:
 
 ```text
 password
@@ -523,99 +523,98 @@ C:\Users\
 /home/
 ```
 
-Các từ khóa này chỉ hỗ trợ rà soát thủ công, có thể có false positive hoặc bỏ sót. Không nên dùng chúng như bằng chứng duy nhất rằng artifact an toàn.
+These keywords only assist manual review and may yield false positives or miss items. Do not rely on them as sole proof that an artifact is safe.
 
-### 10.3. Kiểm tra distribution
+### 10.3. Inspecting Distributions
 
-Nếu build tạo ZIP hoặc TAR, hãy liệt kê nội dung archive và kiểm tra cả thư mục config, bin, lib và file ẩn nếu có.
+If the build creates a ZIP or TAR, list the archive contents and inspect `config`, `bin`, `lib`, and hidden files if present.
 
 ```bash
 jar --list --file build/distributions/my-app.zip
 ```
 
-Với ZIP/TAR, có thể dùng công cụ tương ứng trên hệ điều hành để xem danh sách file và trích xuất vào thư mục tạm. Kiểm tra file cấu hình, script khởi chạy và nội dung được copy từ thư mục build.
+For ZIP/TAR, use appropriate OS tools to list files and extract into a temporary directory. Check configuration files, launch scripts, and contents copied from build directories.
 
-### 10.4. Kiểm tra bằng công cụ secret scanning
+### 10.4. Checking with Secret Scanning Tools
 
-Các công cụ secret scanning có thể phát hiện một số dạng token, private key và credential trong source hoặc artifact. Có thể tích hợp bước quét vào CI trước khi lưu artifact hoặc tạo release.
+Secret scanning tools can detect several forms of tokens, private keys, and credentials in sources or artifacts. Scanning steps can be integrated into CI before publishing artifacts or creating releases.
 
-Secret scanning là lớp kiểm tra bổ sung. Nó không thay thế việc thiết kế quy trình sao cho secret không được đưa vào resource input hoặc output ngay từ đầu.
+Secret scanning is an additional verification layer. It does not replace designing the workflow so secrets never enter resource inputs or outputs in the first place.
 
-## 11. Nếu bí mật đã bị đóng gói hoặc commit thì sao?
+## 11. What If a Secret Was Already Packaged or Committed?
 
-Nếu phát hiện secret thật trong JAR, ZIP, Git commit hoặc log, hãy coi secret đó có khả năng đã bị lộ.
+If a real secret is discovered in a JAR, ZIP, Git commit, or log, assume the secret has potentially been exposed.
 
-Các bước xử lý thường gồm:
+Remediation steps typically include:
 
-1. Xác định loại secret và hệ thống mà nó cấp quyền truy cập.
-2. Thu hồi hoặc xoay vòng secret ngay theo quy trình của hệ thống sở hữu.
-3. Kiểm tra artifact đã được tải lên, chia sẻ hoặc triển khai ở đâu.
-4. Xóa secret khỏi source và cấu hình build để ngăn tái xuất hiện.
-5. Tạo lại artifact từ đầu sau khi sửa.
-6. Kiểm tra lại JAR/distribution và log.
-7. Nếu secret đã nằm trong Git history, xử lý lịch sử theo quy trình repository của nhóm và phối hợp với những người đã clone repository.
+1. Identify the secret type and which systems it grants access to.
+2. Revoke or rotate the secret immediately following the owning system's procedure.
+3. Check where the artifact was uploaded, shared, or deployed.
+4. Remove the secret from source and build configuration to prevent recurrence.
+5. Rebuild the artifact from scratch after fixing.
+6. Re-inspect the JAR/distribution and logs.
+7. If the secret entered Git history, scrub history according to the team's repository procedure and coordinate with anyone who cloned the repository.
 
-Chỉ xóa file khỏi commit mới hoặc thêm vào .gitignore không làm secret trong lịch sử cũ mất hiệu lực. Xoay vòng secret là việc quan trọng hơn xóa dấu vết trong repository.
+Merely deleting the file in a new commit or adding it to `.gitignore` does not invalidate secrets in old history. Rotating the secret takes higher priority than scrubbing traces from the repository.
 
-Không nên sao chép secret bị lộ vào ticket, chat hoặc báo cáo. Khi cần mô tả, chỉ nêu loại secret, vị trí và trạng thái xử lý, không đưa giá trị thật.
+Do not paste exposed secrets into tickets, chats, or reports. When describing the incident, state only the secret type, location, and remediation status, never the actual value.
 
-## 12. Những lỗi thường gặp
+## 12. Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| JAR chứa application-prod.properties | File production nằm trong src/main/resources | Chuyển cấu hình thật ra ngoài artifact; chỉ giữ file mẫu hoặc default không nhạy cảm |
-| JAR có file .env | Resource processing hoặc task copy đưa file local vào output | Ignore file local và loại khỏi resource inputs |
-| Mật khẩu xuất hiện trong application.properties sau build | Resource filtering thay placeholder bằng secret môi trường | Không filter secret vào resource; đọc secret lúc runtime |
-| Artifact chứa đường dẫn C:\Users\... | Build script hoặc resource ghi cứng đường dẫn máy cá nhân | Dùng cấu hình runtime hoặc đường dẫn tương đối có chủ đích |
-| Build trên máy A được nhưng máy B lỗi | Artifact phụ thuộc file local không được bàn giao | Tách file cấu hình ngoài và tài liệu hóa yêu cầu runtime |
-| .gitignore đã có nhưng secret vẫn trong Git | File đã được track từ trước | Gỡ khỏi index, xử lý history và xoay vòng secret |
-| CI log có token | Script in biến môi trường hoặc command chứa credentials | Mask secret, tránh echo và dùng cơ chế inject an toàn |
-| ZIP distribution chứa log hoặc file tạm | Task đóng gói lấy cả thư mục output quá rộng | Xác định rõ include/exclude và kiểm tra archive |
-| Secret đã xóa nhưng artifact cũ còn tồn tại | Artifact được lưu ở registry hoặc đã chia sẻ | Thu hồi secret và xử lý các bản artifact đã phát hành |
+| JAR contains `application-prod.properties` | Production file resides in `src/main/resources` | Move real config outside artifact; keep only templates or non-sensitive defaults |
+| JAR contains `.env` file | Resource processing or copy task pulls local files into output | Ignore local files and exclude them from resource inputs |
+| Password appears in `application.properties` after build | Resource filtering substitutes placeholder with environment secret | Never filter secrets into resources; read secrets at runtime |
+| Artifact contains `C:\Users\...` paths | Build script or resource hardcodes personal machine paths | Use runtime configuration or intentional relative paths |
+| Builds on machine A work but machine B fails | Artifact depends on undelivered local files | Separate external config files and document runtime requirements |
+| `.gitignore` exists yet secret remains in Git | File was tracked previously | Remove from index, handle history, and rotate secret |
+| CI logs contain tokens | Script prints environment variables or commands containing credentials | Mask secrets, avoid echoing, and use safe injection mechanisms |
+| ZIP distribution contains logs or temp files | Packaging task grabs overly broad output directory | Define explicit includes/excludes and inspect archives |
+| Secret removed yet old artifact remains | Artifact stored in registry or already shared | Revoke secret and clean up/quarantine released artifacts |
 
-## 13. Quy trình an toàn trước khi tạo artifact
+## 13. Safe Workflow Before Creating Artifacts
 
-Một quy trình có thể áp dụng cho dự án Java:
+A workflow applicable to Java projects:
 
-1. Phân loại file nào là resource dùng chung, cấu hình môi trường, file local và secret.
-2. Chỉ commit cấu hình mẫu không nhạy cảm.
-3. Đưa file cấu hình thật và secret ra ngoài src/main/resources.
-4. Thêm file local vào .gitignore.
-5. Kiểm tra sourceSets hoặc Maven resources để xác định file nào được copy.
-6. Không dùng resource filtering để nhúng secret.
-7. Dùng environment variables hoặc secret manager khi chạy.
-8. Build artifact từ output đã xác định rõ.
-9. Liệt kê và trích xuất JAR/distribution để kiểm tra.
-10. Chạy secret scanning và rà soát file cấu hình.
-11. Chỉ bàn giao artifact sau khi xác nhận không chứa bí mật hoặc cấu hình máy riêng.
-12. Ghi rõ những biến môi trường và file cấu hình ngoài mà người triển khai phải cung cấp.
+1. Classify which files are shared resources, environment configs, local files, and secrets.
+2. Commit only non-sensitive template configs.
+3. Move real configuration files and secrets outside `src/main/resources`.
+4. Add local files to `.gitignore`.
+5. Check `sourceSets` or Maven resources to confirm which files are copied.
+6. Never use resource filtering to embed secrets.
+7. Use environment variables or a secret manager at runtime.
+8. Build the artifact from clearly defined outputs.
+9. List and extract the JAR/distribution to inspect it.
+10. Run secret scanning and review config files.
+11. Deliver the artifact only after confirming no secrets or machine-specific settings are present.
+12. Document which environment variables and external config files operators must provide.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-- Secret là dữ liệu cấp quyền truy cập; không đưa vào source, resource hoặc artifact.
-- Cấu hình theo môi trường và cấu hình máy cá nhân thường phải được cung cấp bên ngoài artifact.
-- File trong src/main/resources thường được copy vào output và có thể đi vào JAR.
-- File có tên production hoặc local vẫn có thể bị đóng gói nếu nằm trong resource input.
-- .gitignore không gỡ file đã được Git track và không xóa secret khỏi lịch sử.
-- Gradle processResources và Maven Resources Plugin có thể filter hoặc copy file; cần kiểm soát include/exclude.
-- Không đưa password, token hoặc private key vào resource filtering.
-- Dùng environment variables, file cấu hình ngoài hoặc secret manager để cung cấp giá trị khi chạy.
-- Secret build-time, signing và runtime có mục đích khác nhau; quản lý chúng theo quyền tối thiểu.
-- Kiểm tra chính JAR hoặc distribution bằng cách liệt kê, trích xuất và quét nội dung.
-- Nếu secret đã bị lộ, thu hồi hoặc xoay vòng secret; xóa file khỏi source là chưa đủ.
+- Secrets are access-granting data; never place them in sources, resources, or artifacts.
+- Environment-specific and machine-specific configurations must generally be provided outside the artifact.
+- Files in `src/main/resources` are typically copied to output and can enter the JAR.
+- Naming a file production or local does not stop it from being packaged if it sits inside resource inputs.
+- `.gitignore` does not untrack files already tracked by Git and does not erase secrets from history.
+- Gradle `processResources` and Maven Resources Plugin can filter or copy files; control includes/excludes carefully.
+- Never pass passwords, tokens, or private keys into resource filtering.
+- Use environment variables, external config files, or secret managers to supply values at runtime.
+- Build-time, signing, and runtime secrets serve different purposes; manage them with least privilege.
+- Verify the actual JAR or distribution by listing, extracting, and scanning its contents.
+- If a secret has been exposed, revoke or rotate it; deleting the file from sources is not enough.
 
-## 15. Tự kiểm tra
+## 15. Self-Check
 
-1. Secret khác cấu hình môi trường ở điểm nào?
-2. Vì sao file application-prod.properties trong src/main/resources có thể bị đóng gói dù chỉ dùng ở production?
-3. Cấu hình mặc định nào có thể được đóng gói an toàn?
-4. Vì sao không nên dùng resource filtering để thay password hoặc API token?
-5. .gitignore có tự gỡ một file đã được commit không?
-6. Làm thế nào để cung cấp database password cho ứng dụng khi chạy mà không nhúng vào JAR?
-7. Gradle processResources và Maven Resources Plugin có thể ảnh hưởng đến artifact như thế nào?
-8. Vì sao cần kiểm tra nội dung JAR sau khi build?
-9. Nếu secret đã xuất hiện trong Git history hoặc artifact đã chia sẻ, cần xử lý gì trước?
-10. Làm thế nào để phân biệt secret dùng lúc build với secret dùng lúc runtime?
+1. How do secrets differ from environment configuration?
+2. Why can `application-prod.properties` inside `src/main/resources` still be packaged even if used only in production?
+3. Which default configurations can be safely packaged?
+4. Why should resource filtering not be used to substitute passwords or API tokens?
+5. Does `.gitignore` automatically untrack an already-committed file?
+6. How do you supply a database password to an application at runtime without embedding it in the JAR?
+7. How can Gradle `processResources` and Maven Resources Plugin affect an artifact?
+8. Why inspect JAR contents after building?
+9. If a secret appeared in Git history or a shared artifact, what needs to be addressed first?
+10. How do you distinguish build-time secrets from runtime secrets?
 
-Khi có thể tách bí mật và cấu hình máy khỏi tài nguyên được đóng gói, kiểm soát resource processing và xác minh chính artifact trước khi bàn giao, bạn đã nắm được cách tránh làm lộ thông tin nhạy cảm trong quy trình build Java.
-
+When you can separate secrets and machine settings from packaged resources, control resource processing, and inspect the artifact itself before delivery, you have mastered how to prevent leaking sensitive data in a Java build pipeline.

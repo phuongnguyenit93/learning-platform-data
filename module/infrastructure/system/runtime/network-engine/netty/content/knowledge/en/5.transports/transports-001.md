@@ -1,91 +1,91 @@
-# Transport Java NIO và tính khả chuyển
+# Java NIO Transport and Portability
 
-Trong module **`RUNTIME_NETWORK_ENGINE_NETTY`**, chúng ta xây dựng client/server bất đồng bộ với Netty, tìm hiểu `EventLoop`, `Channel`, pipeline handler, codec, TCP/UDP, `ByteBuf`, reference counting, backpressure, TLS và kiểm thử `EmbeddedChannel`. Ở chương **Transport**, câu hỏi đầu tiên là: Netty đưa dữ liệu từ chương trình đến socket bằng cơ chế nào, và tại sao cùng một ứng dụng có thể chạy trên nhiều hệ điều hành?
+In the **`RUNTIME_NETWORK_ENGINE_NETTY`** module, we build asynchronous clients/servers with Netty and explore `EventLoop`, `Channel`, pipeline handlers, codecs, TCP/UDP, `ByteBuf`, reference counting, backpressure, TLS, and `EmbeddedChannel` testing. In the **Transport** chapter, the first question is: by what mechanism does Netty move data from the program to the socket, and why can the same application run on multiple operating systems?
 
-**Java NIO transport** là lựa chọn phổ biến để bắt đầu: nó tận dụng các API non-blocking của Java và cơ chế `Selector`, cho phép một số lượng thread tương đối nhỏ xử lý nhiều kết nối. Netty che giấu phần lớn thao tác quản lý selector, registration và buffer phía dưới qua các `Channel` và `EventLoop`. Tuy nhiên, **khả chuyển API không đồng nghĩa mọi hệ điều hành đều có đặc tính mạng, giới hạn và hiệu năng giống nhau**.
+**Java NIO transport** is a common starting choice: it leverages Java's non-blocking APIs and the `Selector` mechanism, allowing a relatively small number of threads to handle many connections. Netty hides most of the underlying selector management, registration, and buffer operations behind `Channel` and `EventLoop`. However, **API portability does not mean every operating system has the same network characteristics, limits, and performance**.
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích transport trong Netty là gì, Java NIO cung cấp những nguyên liệu nào và khác biệt giữa **readiness-based I/O** với blocking I/O.
-2. Chỉ ra vai trò của `Selector`, `SelectionKey`, `EventLoop` và `Channel` khi server có nhiều kết nối.
-3. Chọn đúng `NioServerSocketChannel`, `NioSocketChannel`, `NioDatagramChannel` và `NioEventLoopGroup` cho TCP/UDP.
-4. Xây dựng server/client TCP Echo dùng Java NIO transport, codec có framing và API bất đồng bộ của Netty.
-5. Biết ranh giới tính khả chuyển: JDK, dependency, socket options, IPv4/IPv6, môi trường container, TLS và transport native.
-6. Xác định khi nào cần thử nghiệm thực tế trên từng OS và cách đo sự khác biệt có ý nghĩa.
-7. Tránh blocking event loop, nhầm `OP_WRITE` với `Channel.isWritable()` và giữ `ByteBuf` không đúng vòng đời.
+1. Explain what a transport is in Netty, what primitives Java NIO provides, and the difference between **readiness-based I/O** and blocking I/O.
+2. Identify the roles of `Selector`, `SelectionKey`, `EventLoop`, and `Channel` when a server handles many connections.
+3. Choose the right `NioServerSocketChannel`, `NioSocketChannel`, `NioDatagramChannel`, and `NioEventLoopGroup` for TCP/UDP.
+4. Build a TCP Echo server/client using the Java NIO transport, a framing codec, and Netty's asynchronous API.
+5. Understand portability boundaries: JDK, dependencies, socket options, IPv4/IPv6, container environments, TLS, and native transports.
+6. Determine when practical testing on each OS is needed and how to measure meaningful differences.
+7. Avoid blocking the event loop, confusing `OP_WRITE` with `Channel.isWritable()`, and holding `ByteBuf` instances with an incorrect lifecycle.
 
-## 2. Transport trong Netty là gì?
+## 2. What Is a Transport in Netty?
 
-**Transport** là lớp thực hiện hoạt động I/O thực tế cho một `Channel`: nhận kết nối, đọc/ghi dữ liệu, gửi/nhận datagram, đăng ký nguồn sự kiện và quản lý tài nguyên tương ứng.
+A **transport** is the layer that performs the actual I/O operations for a `Channel`: accepting connections, reading/writing data, sending/receiving datagrams, registering event sources, and managing the corresponding resources.
 
-Từ góc nhìn ứng dụng, mã xử lý nghiệp vụ thường làm việc với:
+From the application's perspective, business logic code typically works with:
 
-- `Bootstrap` hoặc `ServerBootstrap` để tạo và cấu hình kết nối.
-- `Channel` để đại diện cho listener, kết nối TCP hoặc endpoint UDP.
-- `ChannelPipeline` cùng decoder, encoder và handler để xử lý message.
-- `ChannelFuture` / `ChannelPromise` để theo dõi thao tác bất đồng bộ.
-- `EventLoop` để xử lý sự kiện I/O và task.
+- `Bootstrap` or `ServerBootstrap` to create and configure connections.
+- `Channel` to represent a listener, a TCP connection, or a UDP endpoint.
+- `ChannelPipeline` along with decoders, encoders, and handlers to process messages.
+- `ChannelFuture` / `ChannelPromise` to track asynchronous operations.
+- `EventLoop` to process I/O events and tasks.
 
-Transport quyết định **loại Channel** và **cách kết nối Channel với hệ điều hành**. Ví dụ, cùng một logic Echo có thể dùng nhóm channel NIO hoặc nhóm native transport tương ứng, miễn là ứng dụng không phụ thuộc vào tính năng đặc thù của một transport.
+The transport determines the **Channel type** and **how the Channel connects to the operating system**. For example, the same Echo logic can use the NIO channel group or the corresponding native transport group, as long as the application does not depend on features specific to a single transport.
 
 ```mermaid
 flowchart TB
-    App["Ứng dụng: business handler, codec, TLS, backpressure"]
+    App["Application: business handlers, codecs, TLS, backpressure"]
     Pip["ChannelPipeline"]
     Ch["Netty Channel + EventLoop"]
     T{"Transport"}
     NIO["Java NIO: Selector / SocketChannel / DatagramChannel"]
     Native["Native: epoll (Linux), kqueue (macOS/BSD)"]
-    Other["Local / Embedded: trường hợp chuyên biệt"]
-    OS["Hệ điều hành và network stack"]
+    Other["Local / Embedded: specialized cases"]
+    OS["Operating system and network stack"]
     App --> Pip --> Ch --> T
     T --> NIO --> OS
     T --> Native --> OS
     T --> Other
 ```
 
-**Không phải mọi transport đều là socket TCP/UDP:** `LocalChannel` truyền dữ liệu trong phạm vi JVM qua local transport của Netty; `EmbeddedChannel` mô phỏng pipeline khi test. Bài này tập trung vào **Java NIO cho mạng IP**.
+**Not every transport is a TCP/UDP socket:** `LocalChannel` transfers data within the JVM via Netty's local transport; `EmbeddedChannel` simulates a pipeline during testing. This lesson focuses on **Java NIO for IP networking**.
 
-## 3. Từ Java I/O blocking đến Java NIO
+## 3. From Blocking Java I/O to Java NIO
 
-### 3.1. Cách đọc blocking dễ hiểu nhưng khó mở rộng theo thread
+### 3.1. Blocking reads are easy to understand but hard to scale by thread
 
-Một server Java truyền thống có thể dùng `ServerSocket.accept()` và một thread chuyên đọc `InputStream.read()` cho mỗi client:
+A traditional Java server can use `ServerSocket.accept()` and a dedicated thread calling `InputStream.read()` for each client:
 
 ```text
-Thread accept -> Client A -> Thread A chờ read()
-              -> Client B -> Thread B chờ read()
-              -> Client C -> Thread C chờ read()
+Accept thread -> Client A -> Thread A waiting on read()
+              -> Client B -> Thread B waiting on read()
+              -> Client C -> Thread C waiting on read()
               ...
 ```
 
-Khi client không gửi dữ liệu, `read()` có thể chờ. Với số lượng kết nối lớn, mô hình thread-per-connection tiêu thụ tài nguyên cho stack, scheduler và context switching. Mô hình này **không sai với mọi ứng dụng**; chỉ là khả năng mở rộng phụ thuộc số thread và đặc điểm tải.
+When a client does not send data, `read()` can block. With a large number of connections, the thread-per-connection model consumes resources for stacks, the scheduler, and context switching. This model **is not wrong for every application**; its scalability simply depends on thread count and workload characteristics.
 
-### 3.2. Java NIO và Selector
+### 3.2. Java NIO and Selector
 
-Java NIO cung cấp các thành phần thường gặp:
+Java NIO provides commonly used components:
 
-| Thành phần Java NIO | Vai trò |
+| Java NIO Component | Role |
 |---|---|
-| `java.nio.channels.SocketChannel` | Kênh TCP của một kết nối |
-| `ServerSocketChannel` | Kênh TCP lắng nghe các kết nối mới |
-| `DatagramChannel` | Kênh gửi/nhận UDP datagram |
-| `Selector` | Chờ và thu thập thông báo kênh nào đã **sẵn sàng** cho loại I/O đã đăng ký |
-| `SelectionKey` | Quan hệ đăng ký một `SelectableChannel` với `Selector`, chứa interest/ready operations |
-| `ByteBuffer` | Vùng byte do API Java NIO dùng cho I/O |
+| `java.nio.channels.SocketChannel` | TCP channel for a single connection |
+| `ServerSocketChannel` | TCP channel listening for new connections |
+| `DatagramChannel` | Channel for sending/receiving UDP datagrams |
+| `Selector` | Waits for and collects notifications on which channels are **ready** for registered I/O types |
+| `SelectionKey` | Registration relationship between a `SelectableChannel` and a `Selector`, containing interest/ready operations |
+| `ByteBuffer` | Byte region used by the Java NIO API for I/O |
 
-Một `SocketChannel` Java NIO ở chế độ non-blocking được cấu hình bằng `configureBlocking(false)`. Sau đó, nó có thể được đăng ký với `Selector` để theo dõi readiness.
+A Java NIO `SocketChannel` in non-blocking mode is configured using `configureBlocking(false)`. After that, it can be registered with a `Selector` to monitor readiness.
 
-Các bit sự kiện tiêu biểu:
+Typical event bits:
 
-- `SelectionKey.OP_ACCEPT`: listener có kết nối có thể chấp nhận.
-- `SelectionKey.OP_CONNECT`: kết nối non-blocking có thể hoàn thành bước connect (cần xử lý `finishConnect()` trong Java NIO thuần).
-- `SelectionKey.OP_READ`: có khả năng đọc được hoặc có trạng thái đọc cần xử lý.
-- `SelectionKey.OP_WRITE`: có khả năng ghi dữ liệu vào transport theo trạng thái sẵn sàng hiện tại.
+- `SelectionKey.OP_ACCEPT`: the listener has a connection ready to be accepted.
+- `SelectionKey.OP_CONNECT`: a non-blocking connection can complete the connect step (`finishConnect()` must be handled in raw Java NIO).
+- `SelectionKey.OP_READ`: readable data is available or there is a read state to process.
+- `SelectionKey.OP_WRITE`: data can be written to the transport given the current readiness state.
 
-Một event loop khái niệm:
+A conceptual event loop:
 
 ```text
 while running:
@@ -98,20 +98,20 @@ while running:
     run due tasks and scheduled tasks
 ```
 
-Đây là **giả mã định hướng**, không phản ánh toàn bộ trình tự nội bộ của Netty. Netty xử lý thêm registration, cancellation, wakeup, task queues, flush, lỗi selector và nhiều tình huống cạnh tranh.
+This is **illustrative pseudocode**, not a complete reflection of Netty's internal sequence. Netty additionally handles registration, cancellation, wakeup, task queues, flushing, selector errors, and many race/edge cases.
 
-### 3.3. Readiness khác với hoàn tất bất đồng bộ
+### 3.3. Readiness differs from asynchronous completion
 
-**Readiness-based** nghĩa là hệ điều hành thông báo một thao tác **có thể tiến hành mà không phải chờ thông thường**, chứ không hứa rằng toàn bộ payload đã có sẵn hay sẽ gửi hết trong một lần.
+**Readiness-based** means the operating system notifies that an operation **can proceed without normal blocking**, not that the entire payload is already available or will be sent completely in one shot.
 
-- `OP_READ` không có nghĩa nhận được trọn vẹn một request. TCP là **byte stream**; có thể chỉ đọc một phần message, và trạng thái EOF/lỗi cũng cần xử lý.
-- `OP_WRITE` không có nghĩa gửi hết một `ByteBuf` hoặc peer đã xử lý dữ liệu. Non-blocking write có thể ghi **một phần** hoặc tạm thời không ghi được byte nào.
-- Khi một socket thường xuyên writable, việc đăng ký `OP_WRITE` không kiểm soát có thể làm selector đánh thức liên tục; transport phải quản lý interest operations phù hợp.
-- Java NIO `Selector` không phải API `AsynchronousSocketChannel` của NIO.2. Netty API vẫn bất đồng bộ đối với **người gọi**, nhưng NIO transport bên dưới chủ yếu dựa trên **readiness**.
+- `OP_READ` does not mean a complete request has arrived. TCP is a **byte stream**; only part of a message might be read, and EOF/error states also need to be handled.
+- `OP_WRITE` does not mean an entire `ByteBuf` has been sent or that the peer has processed the data. A non-blocking write may write **only partially** or temporarily write zero bytes.
+- Since a socket is frequently writable, registering `OP_WRITE` without control can cause the selector to wake up continuously; the transport must manage interest operations appropriately.
+- Java NIO `Selector` is not the NIO.2 `AsynchronousSocketChannel` API. Netty's API remains asynchronous to the **caller**, but the underlying NIO transport is primarily **readiness-based**.
 
-## 4. Netty gói Java NIO vào Channel và EventLoop như thế nào?
+## 4. How Does Netty Wrap Java NIO into Channel and EventLoop?
 
-Java NIO thuần khiến ứng dụng phải trực tiếp quản lý `Selector` và `SelectionKey`. Netty tách phần đó ra khỏi handler nghiệp vụ:
+Raw Java NIO forces the application to directly manage `Selector` and `SelectionKey`. Netty separates that from business handlers:
 
 ```mermaid
 flowchart LR
@@ -124,20 +124,20 @@ flowchart LR
     Out --> Ch
 ```
 
-Các lớp điển hình trong Netty 4.1.x:
+Typical classes in Netty 4.1.x:
 
-| Vai trò | Netty NIO class | Ý nghĩa |
+| Role | Netty NIO class | Meaning |
 |---|---|---|
-| Nhóm event loop | `NioEventLoopGroup` | Quản lý các NIO event loop, registration và task |
-| TCP listening channel | `NioServerSocketChannel` | Bao quanh đầu mối chấp nhận kết nối TCP |
-| TCP established channel | `NioSocketChannel` | Bao quanh một đầu mối kết nối TCP của client hoặc server child |
-| UDP endpoint | `NioDatagramChannel` | Gửi và nhận UDP datagram |
-| Server bootstrap | `ServerBootstrap` | Tạo listening channel, khai báo parent/child group và child pipeline |
-| Client/UDP bootstrap | `Bootstrap` | Tạo client TCP hoặc UDP endpoint |
+| Event loop group | `NioEventLoopGroup` | Manages NIO event loops, registration, and tasks |
+| TCP listening channel | `NioServerSocketChannel` | Wraps the TCP connection acceptance endpoint |
+| TCP established channel | `NioSocketChannel` | Wraps a client or server-child TCP connection endpoint |
+| UDP endpoint | `NioDatagramChannel` | Sends and receives UDP datagrams |
+| Server bootstrap | `ServerBootstrap` | Creates the listening channel, declares parent/child groups and child pipeline |
+| Client/UDP bootstrap | `Bootstrap` | Creates a TCP client or UDP endpoint |
 
-**Quan hệ cần nhớ:** Một channel đã được đăng ký có **EventLoop** tương ứng; một event loop có thể phục vụ **nhiều channel**. Mỗi channel có pipeline riêng. Kích thước nhóm event loop và phân bố channel ảnh hưởng hiệu năng, nhưng **một client không có nghĩa một thread**.
+**Relationship to remember:** A registered channel has a corresponding **EventLoop**; one event loop can serve **multiple channels**. Each channel has its own pipeline. Event loop group size and channel distribution affect performance, but **one client does not mean one thread**.
 
-### Boss và worker trong TCP server
+### Boss and worker in a TCP server
 
 ```text
 ServerBootstrap
@@ -149,35 +149,35 @@ ServerBootstrap
                               ---> NioSocketChannel #3 --> pipeline #3
 ```
 
-- **Boss group** nhận/đăng ký sự kiện kết nối mới trên listener.
-- **Worker group** xử lý các kết nối đã accept: đọc, ghi, callback và các task được gắn với child channel.
-- Với `ServerBootstrap`, `handler(...)` thuộc pipeline của **listener**; `childHandler(...)` tạo pipeline cho **mỗi child**. Đặt decoder nghiệp vụ vào `childHandler`.
-- Một thread event loop có thể phục vụ nhiều kết nối nên callback phải ngắn, không chặn I/O.
+- **Boss group** receives/registers new connection events on the listener.
+- **Worker group** handles accepted connections: reading, writing, callbacks, and tasks attached to child channels.
+- With `ServerBootstrap`, `handler(...)` belongs to the **listener** pipeline; `childHandler(...)` creates the pipeline for **each child**. Place business decoders in `childHandler`.
+- Because one event loop thread can serve many connections, callbacks must be short and must not block on I/O.
 
-Số event loop hợp lý phụ thuộc CPU, workload, handler và đo thực tế; không thể suy ra “nhiều thread hơn luôn nhanh hơn”.
+The appropriate number of event loops depends on CPU, workload, handlers, and actual measurement; you cannot assume "more threads is always faster."
 
-## 5. Lựa chọn Channel NIO đúng cho TCP và UDP
+## 5. Choosing the Right NIO Channel for TCP and UDP
 
-| Yêu cầu | Bootstrap | Channel | Ý nghĩa |
+| Requirement | Bootstrap | Channel | Meaning |
 |---|---|---|---|
-| Server TCP lắng nghe | `ServerBootstrap` | `NioServerSocketChannel` | Chấp nhận các kết nối mới |
-| Một kết nối TCP phía server | Tạo khi listener accept | `NioSocketChannel` | Child phục vụ một peer |
-| TCP client chủ động kết nối | `Bootstrap` | `NioSocketChannel` | Connect đến remote IP/port |
-| UDP receiver/sender | `Bootstrap` | `NioDatagramChannel` | Bind/send/receive datagram; nhiều sender trên một channel |
+| Listening TCP server | `ServerBootstrap` | `NioServerSocketChannel` | Accepts new connections |
+| Server-side TCP connection | Created when listener accepts | `NioSocketChannel` | Child serving one peer |
+| Actively connecting TCP client | `Bootstrap` | `NioSocketChannel` | Connects to a remote IP/port |
+| UDP receiver/sender | `Bootstrap` | `NioDatagramChannel` | Binds/sends/receives datagrams; multiple senders on one channel |
 
-**TCP:** các bản ghi là byte stream, không có ranh giới message theo các lần gọi `write` hoặc `read`. Cần framing/codec (ví dụ length-field hoặc dòng kết thúc bằng newline).
+**TCP:** Records are a byte stream with no message boundaries aligned to `write` or `read` calls. Framing/codecs (such as length-field or newline-delimited) are required.
 
-**UDP:** mỗi `DatagramPacket` mang thông tin sender/recipient và nội dung datagram; không có bảo đảm về delivery, thứ tự hay retransmission từ giao thức UDP thuần. `NioDatagramChannel` có thể bind mà `remoteAddress()` vẫn là `null`; để biết người gửi gói hãy đọc `packet.sender()`.
+**UDP:** Each `DatagramPacket` carries sender/recipient info and datagram content; there are no guarantees of delivery, ordering, or retransmission from raw UDP. `NioDatagramChannel` can bind while `remoteAddress()` remains `null`; to know the packet sender, read `packet.sender()`.
 
-**Không được ghép nhầm group và channel:** `NioEventLoopGroup` phải kết hợp với loại channel NIO. Khi dùng native epoll/kqueue, nhóm event loop và lớp channel cũng phải chuyển thành cặp tương ứng, đồng thời bảo đảm dependency native hợp lệ.
+**Do not mismatch group and channel:** `NioEventLoopGroup` must be paired with NIO channel types. When using native epoll/kqueue, the event loop group and channel classes must also be switched to the corresponding pair, while ensuring valid native dependencies.
 
-## 6. Ví dụ hoàn chỉnh: TCP Echo server dùng Java NIO transport
+## 6. Complete Example: TCP Echo Server Using Java NIO Transport
 
-Bài thực hành sử dụng **Netty 4.1.x**; project cần dependency Netty phù hợp, ví dụ `io.netty:netty-all` (hoặc các module Netty cần thiết theo cách quản lý dependency của dự án). Đoạn mã Java dưới đây minh họa chạy trên JDK hỗ trợ phiên bản Netty đã chọn.
+The lab uses **Netty 4.1.x**; the project needs the appropriate Netty dependency, such as `io.netty:netty-all` (or the required Netty modules according to the project's dependency management). The Java code below demonstrates running on a JDK supporting the chosen Netty version.
 
-**Giao thức thử nghiệm:** mỗi message là một dòng UTF-8 kết thúc bằng `\n`. Server giải mã thành `String` rồi gửi lại chuỗi `echo: <message>\n`. Dùng `LineBasedFrameDecoder` để tránh nhầm ranh giới TCP.
+**Test protocol:** each message is a UTF-8 line ending with `\n`. The server decodes it into a `String` and sends back `echo: <message>\n`. `LineBasedFrameDecoder` is used to avoid misinterpreting TCP boundaries.
 
-Tạo `NioEchoServer.java`:
+Create `NioEchoServer.java`:
 
 ```java
 import io.netty.bootstrap.ServerBootstrap;
@@ -218,7 +218,7 @@ public final class NioEchoServer {
                     @Override
                     protected void initChannel(SocketChannel ch) {
                         ch.pipeline()
-                            // Inbound: ByteBuf -> một dòng ByteBuf -> String.
+                            // Inbound: ByteBuf -> one line ByteBuf -> String.
                             .addLast(new LineBasedFrameDecoder(1024))
                             .addLast(new StringDecoder(CharsetUtil.UTF_8))
                             // Outbound: String -> ByteBuf.
@@ -227,9 +227,9 @@ public final class NioEchoServer {
                     }
                 });
 
-            // Loopback IPv4: chỉ kết nối từ cùng network namespace.
+            // Loopback IPv4: only accepts connections from the same network namespace.
             Channel listener = bootstrap.bind("127.0.0.1", 8080)
-                .sync() // Chờ ở main, không chờ trong EventLoop handler.
+                .sync() // Wait on main, never inside an EventLoop handler.
                 .channel();
 
             System.out.println("Echo server: " + listener.localAddress());
@@ -253,7 +253,7 @@ public final class NioEchoServer {
         @Override
         protected void channelRead0(ChannelHandlerContext ctx,
                                     String message) {
-            // Ghi qua outbound StringEncoder đứng trước handler.
+            // Write through the outbound StringEncoder placed before this handler.
             ctx.writeAndFlush("echo: " + message + "\n")
                 .addListener((ChannelFutureListener) result -> {
                     if (!result.isSuccess()) {
@@ -275,21 +275,21 @@ public final class NioEchoServer {
 }
 ```
 
-**Phân tích từng phần:**
+**Part-by-part analysis:**
 
-1. `NioServerSocketChannel` tạo listening endpoint TCP. Port `8080` chỉ để demo; nếu đã bị dùng, `bind` sẽ lỗi. Có thể thay bằng port `0` và lấy `listener.localAddress()` để biết cổng thực được cấp.
-2. `NioEventLoopGroup(1)` dành cho listener; worker group phục vụ các child đã accept. Các child có pipeline riêng.
-3. `LineBasedFrameDecoder(1024)` cắt dòng và giới hạn độ dài frame; `StringDecoder` giải mã nội dung thành chuỗi UTF-8.
-4. `StringEncoder` biến outbound `String` thành byte. Khi `ctx.writeAndFlush(...)` được gọi **từ `EchoHandler`**, outbound đi ngược về phía đầu pipeline nên sẽ gặp encoder đứng trước nó.
-5. `TCP_NODELAY` điều chỉnh thuật toán Nagle cho child TCP socket trong trường hợp hỗ trợ; không tạo guarantee về độ trễ tuyệt đối.
-6. `WRITE_BUFFER_WATER_MARK` tạo tín hiệu cho chiến lược backpressure sau này; **riêng tùy chọn này không tự chặn mọi write**. Ví dụ echo ngắn chưa triển khai cơ chế điều tiết một nguồn tạo dữ liệu liên tục.
-7. `.sync()` được dùng **trong luồng khởi động `main`**, không đặt trong `channelRead0` hay callback event loop.
+1. `NioServerSocketChannel` creates the TCP listening endpoint. Port `8080` is just for demo; if already in use, `bind` will fail. You can replace it with port `0` and check `listener.localAddress()` to see the actual allocated port.
+2. `NioEventLoopGroup(1)` is dedicated to the listener; the worker group serves accepted child channels. Each child has its own pipeline.
+3. `LineBasedFrameDecoder(1024)` splits lines and limits frame length; `StringDecoder` decodes the content into a UTF-8 string.
+4. `StringEncoder` turns outbound `String` into bytes. When `ctx.writeAndFlush(...)` is called **from `EchoHandler`**, outbound events travel backward toward the head of the pipeline, so they encounter the encoder placed before it.
+5. `TCP_NODELAY` adjusts Nagle's algorithm for child TCP sockets where supported; it does not create an absolute latency guarantee.
+6. `WRITE_BUFFER_WATER_MARK` provides a signal for later backpressure strategies; **this option alone does not automatically block every write**. This short echo example does not yet implement throttling for a continuous data producer.
+7. `.sync()` is used **on the `main` startup thread**, never placed inside `channelRead0` or event loop callbacks.
 
-Ví dụ đơn giản này chưa làm xác thực, giới hạn số kết nối, timeout ứng dụng, TLS và chính sách overload đầy đủ; các mục đó cần khi triển khai ra mạng thật.
+This simple example does not yet implement authentication, connection limits, application timeouts, TLS, or a full overload policy; those are required when deploying to a real network.
 
-## 7. Ví dụ TCP client NIO cùng giao thức
+## 7. NIO TCP Client Example Using the Same Protocol
 
-Tạo `NioEchoClient.java`:
+Create `NioEchoClient.java`:
 
 ```java
 import io.netty.bootstrap.Bootstrap;
@@ -363,7 +363,7 @@ public final class NioEchoClient {
 }
 ```
 
-Chạy server trước, sau đó chạy client trong tiến trình khác với cùng dependency Netty. Kết quả minh họa:
+Run the server first, then run the client in another process with the same Netty dependency. Sample output:
 
 ```text
 Echo server: /127.0.0.1:8080
@@ -374,16 +374,16 @@ Client connected: /127.0.0.1:<ephemeral-port>
 Server response: echo: xin chao Netty
 ```
 
-**Kiểm tra tư duy về transport:** phần lớn logic giao thức nằm ở `LineBasedFrameDecoder`, `StringDecoder`, `StringEncoder` và `EchoHandler`/`ReplyHandler`. Hai chỗ gắn trực tiếp Java NIO transport là **loại channel** và **event loop group**. Đây chính là lợi ích của việc Netty tách transport và pipeline.
+**Transport mental check:** most of the protocol logic resides in `LineBasedFrameDecoder`, `StringDecoder`, `StringEncoder`, and `EchoHandler`/`ReplyHandler`. The two places directly tied to the Java NIO transport are the **channel type** and the **event loop group**. This is the benefit of Netty separating transport and pipeline.
 
-Lưu ý chương trình sẽ tiếp tục đợi nếu server không bao giờ gửi phản hồi dù kết nối chưa đóng; `CONNECT_TIMEOUT_MILLIS` chỉ giới hạn **thời gian thiết lập kết nối**, không phải thời gian chờ response. Ứng dụng thật cần response timeout/idle detection riêng và cách đóng kết nối khi hết hạn.
+Note that the program will keep waiting if the server never sends a response and the connection never closes; `CONNECT_TIMEOUT_MILLIS` only limits **connection establishment time**, not the time spent waiting for a response. Real applications need separate response timeouts/idle detection and a way to close expired connections.
 
-## 8. UDP qua Java NIO: một channel, nhiều datagram
+## 8. UDP via Java NIO: One Channel, Many Datagrams
 
-Java NIO transport của Netty không chỉ dành cho TCP. Với UDP:
+Netty's Java NIO transport is not only for TCP. For UDP:
 
 ```java
-// Minh họa trong hàm khởi động có xử lý InterruptedException.
+// Illustrative snippet inside a startup method handling InterruptedException.
 EventLoopGroup group = new NioEventLoopGroup(1);
 
 try {
@@ -404,7 +404,7 @@ try {
                 ctx.writeAndFlush(
                     new DatagramPacket(reply, packet.sender())
                 );
-                // Inbound packet được handler tự release theo mặc định.
+                // Inbound packet is auto-released by the handler by default.
             }
         });
 
@@ -412,166 +412,166 @@ try {
         .sync()
         .channel();
 
-    // Cần logic xác định khi nào dừng endpoint.
+    // Logic is needed to determine when to stop the endpoint.
     socket.closeFuture().sync();
 } finally {
     group.shutdownGracefully().sync();
 }
 ```
 
-Đoạn này là **minh họa cần đặt trong class Java cùng các imports**: `Bootstrap`, `NioDatagramChannel`, `NioEventLoopGroup`, `SimpleChannelInboundHandler`, `DatagramPacket`, `ByteBuf`, `Channel`, `ChannelHandlerContext`, `EventLoopGroup`. Nếu triển khai thực, phải thêm handler lỗi và thời điểm đóng channel; đoạn `closeFuture().sync()` sẽ đợi đến khi channel được đóng từ bên ngoài.
+This snippet is an **illustration that must be placed inside a Java class with imports**: `Bootstrap`, `NioDatagramChannel`, `NioEventLoopGroup`, `SimpleChannelInboundHandler`, `DatagramPacket`, `ByteBuf`, `Channel`, `ChannelHandlerContext`, `EventLoopGroup`. In a real implementation, you must add an error handler and define when to close the channel; `closeFuture().sync()` will wait until the channel is closed externally.
 
-Các đặc điểm cần phân biệt:
+Characteristics to distinguish:
 
-- `NioDatagramChannel` đại diện cho **một UDP endpoint local**, nhận datagram từ nhiều sender; không tạo một accepted child channel cho mỗi peer.
-- `packet.sender()` cho biết bên gửi **datagram cụ thể**, còn `channel.remoteAddress()` có thể là `null` khi UDP chưa đặt peer mặc định.
-- UDP **giữ ranh giới datagram** nhưng không bảo đảm message sẽ đến, đúng thứ tự hoặc duy nhất.
-- Datagrams lớn có thể bị phân mảnh/lỗi đường truyền; cần giới hạn kích thước payload phù hợp mục tiêu và đo MTU thực tế.
-- `isWritable()` và khả năng gửi trong Netty không tạo ra flow control xuyên mạng theo kiểu TCP. UDP cần rate limiting, pacing hoặc reliability/congestion control ở tầng ứng dụng nếu cần.
+- `NioDatagramChannel` represents **a single local UDP endpoint**, receiving datagrams from multiple senders; it does not create an accepted child channel per peer.
+- `packet.sender()` identifies the sender of a **specific datagram**, while `channel.remoteAddress()` may be `null` when UDP has not set a default peer.
+- UDP **preserves datagram boundaries** but does not guarantee delivery, ordering, or uniqueness.
+- Large datagrams may suffer IP fragmentation or transmission errors; payload size should be bounded to fit the target and measured against actual MTU.
+- `isWritable()` and Netty write capability do not provide end-to-end network flow control like TCP. UDP requires rate limiting, pacing, or application-layer reliability/congestion control if needed.
 
-## 9. Tính khả chuyển của NIO transport là gì?
+## 9. What Is Portability of the NIO Transport?
 
-Khả chuyển (**portability**) nghĩa là mã Java và API Netty **có thể được sử dụng trên nhiều môi trường hỗ trợ JVM/Netty** mà không cần viết riêng logic epoll/kqueue hoặc system call cho từng OS.
+**Portability** means Java code and Netty APIs **can be used across multiple JVM/Netty-supported environments** without writing separate epoll/kqueue logic or OS-specific system calls.
 
-Ví dụ hai lớp sau là **API Netty dùng chung**:
+For example, the following two patterns represent **shared Netty APIs**:
 
 ```java
-// Logic nghiệp vụ dùng API chung.
+// Business logic using shared APIs.
 Channel channel = ctx.channel();
 boolean readyForMoreWrites = channel.isWritable();
 channel.writeAndFlush(outboundMessage);
 ```
 
 ```java
-// Lựa chọn transport NIO cho TCP khi bootstrap.
+// Selecting the NIO transport for TCP at bootstrap time.
 EventLoopGroup workers = new NioEventLoopGroup();
 Class<? extends Channel> tcpClientType = NioSocketChannel.class;
 ```
 
-Chương trình NIO có thể được triển khai trên Linux, Windows hoặc macOS **khi** JDK, phiên bản Netty, dependency và cấu hình môi trường tương thích. Chính Java NIO trừu tượng hóa các cơ chế poll/selector ở tầng hệ điều hành. Nhưng ứng dụng vẫn chịu ảnh hưởng của network stack và cách JVM thực thi selector trên từng nền tảng.
+An NIO program can be deployed on Linux, Windows, or macOS **when** the JDK, Netty version, dependencies, and environment configuration are compatible. Java NIO itself abstracts OS-level poll/selector mechanisms. Still, the application remains subject to the network stack and how the JVM implements selectors on each platform.
 
-Khả chuyển có ít nhất **ba tầng**:
+Portability has at least **three layers**:
 
-1. **Khả chuyển mã nguồn:** API Netty NIO của ứng dụng giống nhau khi compile đúng dependency.
-2. **Khả chuyển runtime:** binary Java có thể chạy ở JVM được hỗ trợ, với điều kiện dependency, kiến trúc và môi trường mạng tương thích.
-3. **Khả chuyển hành vi:** ứng dụng giữ **ngữ nghĩa đúng** trước khác biệt IPv6, buffer, resource limits, DNS, timing, quy tắc socket và timeout; tầng này luôn cần kiểm thử.
+1. **Source-code portability:** the application's Netty NIO APIs remain the same when compiled with the right dependencies.
+2. **Runtime portability:** the Java binary can run on supported JVMs, provided dependencies, architecture, and network environment are compatible.
+3. **Behavioral portability:** the application preserves **correct semantics** across differences in IPv6, buffers, resource limits, DNS, timing, socket rules, and timeouts; this layer always requires testing.
 
-Điều thứ ba khó nhất: **chạy được** không đồng nghĩa **chạy với cùng độ trễ hoặc cùng lịch sự kiện**.
+The third layer is the hardest: **being able to run** does not mean **running with the same latency or event timing**.
 
-## 10. Những khác biệt giữa hệ điều hành vẫn cần kiểm tra
+## 10. Operating System Differences That Still Need Testing
 
-| Vấn đề | Điều có thể khác giữa môi trường | Cách thiết kế/kiểm tra |
+| Issue | What can differ across environments | How to design/test |
 |---|---|---|
-| IPv4/IPv6 | `localhost` có thể phân giải `127.0.0.1` hoặc `::1`; dual-stack và wildcard bind khác cấu hình | Test riêng hai IP family; dùng địa chỉ cụ thể khi cần |
-| Socket buffers | Mặc định và mức giới hạn `SO_SNDBUF`, `SO_RCVBUF` có thể khác | Đo throughput/latency; đặt mức hợp lý và kiểm tra hiệu lực |
-| Cổng và quyền bind | Port bị chiếm, chính sách firewall, quyền hệ điều hành | Xử lý `BindException`; dùng port `0` cho demo/test |
-| TCP options | Hành vi và phạm vi hỗ trợ của `TCP_NODELAY`, `SO_KEEPALIVE` và các option đặc thù | Ưu tiên option chung; test thực tế, không xem đây là lời hứa về hiệu năng |
-| Selector/wakeup | Cách JDK hiện thực selector và thứ tự sự kiện có thể khác | Không phụ thuộc thứ tự callback giữa các channel/thread |
-| Giới hạn tài nguyên | Số file descriptor/socket, bộ nhớ, thread, backlog, quotas | Kiểm thử tải theo hệ điều hành và giới hạn triển khai |
-| DNS và routing | Hostname, interface, search path, VPN, container namespace | Log local/remote endpoint; kiểm tra đường đi mạng |
-| Độ trễ/loss và TCP tuning | RTT, congestion control, retransmission và send buffering | Benchmark với tải đặc trưng thay vì suy từ một máy |
-| TLS/SSL | Provider và cấu hình cipher/protocol/certificate | Kiểm tra handshake, policy và trust trên từng môi trường |
-| Native dependency | Binary JNI/native transport cần đúng OS và kiến trúc | Có đường NIO fallback hoặc đóng gói dependency chính xác |
+| IPv4/IPv6 | `localhost` may resolve to `127.0.0.1` or `::1`; dual-stack and wildcard bind configs differ | Test both IP families separately; use explicit addresses when needed |
+| Socket buffers | Defaults and limits for `SO_SNDBUF`, `SO_RCVBUF` may differ | Measure throughput/latency; set reasonable sizes and verify effective values |
+| Ports and bind permissions | Port already in use, firewall policies, OS privileges | Handle `BindException`; use port `0` for demos/tests |
+| TCP options | Behavior and support scope of `TCP_NODELAY`, `SO_KEEPALIVE`, and specialized options | Prefer standard options; test in practice, do not treat as a performance guarantee |
+| Selector/wakeup | JDK selector implementation and event ordering may differ | Do not depend on callback ordering across channels/threads |
+| Resource limits | Number of file descriptors/sockets, memory, threads, backlog, quotas | Load-test according to OS and deployment limits |
+| DNS and routing | Hostname, interfaces, search paths, VPN, container namespaces | Log local/remote endpoints; inspect network paths |
+| Latency/loss and TCP tuning | RTT, congestion control, retransmission, and send buffering | Benchmark with representative load instead of extrapolating from one machine |
+| TLS/SSL | Providers and cipher/protocol/certificate configuration | Test handshake, policy, and trust in each environment |
+| Native dependencies | JNI/native transport binaries require exact OS and architecture | Provide an NIO fallback path or package dependencies accurately |
 
-Ví dụ nếu server bind vào `127.0.0.1`, client ở máy khác không truy cập được dù NIO hoạt động đúng. Nếu bind `0.0.0.0`, server lắng nghe các địa chỉ IPv4 thích hợp trong **network namespace hiện tại**; còn firewall và ánh xạ port của container vẫn cần cấu hình riêng. Địa chỉ `0.0.0.0` dùng để **bind**, không phải remote destination mà client nên kết nối.
+For example, if the server binds to `127.0.0.1`, clients on other machines cannot connect even though NIO is working properly. If it binds to `0.0.0.0`, the server listens on appropriate IPv4 addresses within the **current network namespace**; firewalls and container port mappings still require separate configuration. `0.0.0.0` is used for **binding**, not as a remote destination for clients to connect to.
 
-**Địa chỉ và thời gian không cố định:** `Channel.localAddress()`/`remoteAddress()` phụ thuộc thực tế network và thời điểm bind/connect; `ChannelFuture` hoàn thành ở thời điểm khác nhau giữa các máy. Đừng viết kiểm thử dựa vào một port tạm cố định hay thứ tự callback của hai event loop khác nhau.
+**Addresses and timing are not fixed:** `Channel.localAddress()`/`remoteAddress()` depend on the actual network and bind/connect timing; `ChannelFuture` completes at different times across machines. Do not write tests relying on a hardcoded ephemeral port or callback ordering across two different event loops.
 
-## 11. NIO transport và native transport: nên chọn cách nào?
+## 11. NIO Transport vs. Native Transport: Which Should You Choose?
 
-Netty có transport native dùng cơ chế riêng của hệ điều hành. Chúng có thể cung cấp các tính năng đặc thù hoặc khác biệt hiệu năng khi phần mềm và môi trường phù hợp.
+Netty has native transports that use OS-specific mechanisms. They can provide specialized features or performance differences when the software and environment match.
 
-| Lựa chọn | Nền tảng / yêu cầu | Điểm mạnh | Đánh đổi |
+| Choice | Platform / requirement | Strengths | Trade-offs |
 |---|---|---|---|
-| Java NIO: `NioEventLoopGroup` + `Nio*Channel` | JVM có Java NIO và phiên bản Netty tương thích | Dễ triển khai đa nền tảng; ít phụ thuộc native | Không phải lúc nào tận dụng được tính năng OS đặc thù |
-| Linux epoll: `EpollEventLoopGroup` + `Epoll*Channel` | Linux và module native Netty phù hợp | Có thể khai thác tính năng Linux và đường I/O native | Phụ thuộc thư viện native, OS và kiến trúc |
-| kqueue: `KQueueEventLoopGroup` + `KQueue*Channel` | Nền tảng BSD/macOS được Netty hỗ trợ cùng module native | Truy cập cơ chế event notification native | Phụ thuộc binary native và môi trường cụ thể |
-| Local/Embedded transports | Ngữ cảnh nội bộ JVM hoặc test | Phù hợp kiểm thử, IPC nội bộ Netty | Không thay thế được TCP/UDP mạng thật |
+| Java NIO: `NioEventLoopGroup` + `Nio*Channel` | JVM with Java NIO and compatible Netty version | Easy cross-platform deployment; fewer native dependencies | Does not always expose OS-specific features |
+| Linux epoll: `EpollEventLoopGroup` + `Epoll*Channel` | Linux and matching Netty native module | Can leverage Linux features and native I/O path | Depends on native library, OS, and architecture |
+| kqueue: `KQueueEventLoopGroup` + `KQueue*Channel` | Netty-supported BSD/macOS platforms with native module | Accesses native event notification mechanism | Depends on native binary and specific environment |
+| Local/Embedded transports | Intra-JVM context or testing | Suitable for testing, intra-Netty IPC | Cannot replace real TCP/UDP networking |
 
-Các cặp tên tiêu biểu trên Linux:
+Typical pairings on Linux:
 
 ```text
 NIO:    NioEventLoopGroup  + NioServerSocketChannel + NioSocketChannel
 epoll:  EpollEventLoopGroup + EpollServerSocketChannel + EpollSocketChannel
 ```
 
-Trên macOS/BSD được hỗ trợ:
+On supported macOS/BSD:
 
 ```text
 kqueue: KQueueEventLoopGroup + KQueueServerSocketChannel + KQueueSocketChannel
 ```
 
-**Không chọn transport dựa vào cảm tính “native chắc chắn nhanh hơn”.** Kết quả phụ thuộc workload, bản Netty/JDK, OS, số kết nối, tần suất message, TLS, GC, codec và cách đo. Với nhiều hệ thống thông thường, NIO đã đáp ứng đầy đủ nhu cầu.
+**Do not choose a transport based on the gut feeling that "native is definitely faster."** Results depend on workload, Netty/JDK version, OS, connection count, message rate, TLS, GC, codecs, and measurement methodology. For many ordinary systems, NIO meets all requirements.
 
-Khi thiết kế cơ chế lựa chọn runtime, ứng dụng có thể kiểm tra availability của native transport (ví dụ `Epoll.isAvailable()` và `KQueue.isAvailable()` khi đã đóng gói dependency cần thiết), rồi chọn **cùng cặp group/channel tương thích**. Nếu native không khả dụng, NIO thường là đường mặc định dễ duy trì. Những kiểm tra này cần triển khai riêng trong module cấu hình transport; không nên rải `if (OS == Linux)` vào từng handler nghiệp vụ.
+When designing runtime selection, the application can check native transport availability (for example, `Epoll.isAvailable()` and `KQueue.isAvailable()` when the required dependencies are packaged), and then select **a compatible group/channel pair**. If native is unavailable, NIO is usually the most maintainable default. These checks should be isolated in a transport configuration module rather than scattering `if (OS == Linux)` throughout business handlers.
 
-Các đặc điểm như `SO_REUSEPORT`, các option native chuyên biệt hoặc một số kỹ thuật truyền file/zero-copy **không phải hợp đồng chung cho mọi transport và hệ điều hành**. Tránh biến chúng thành yêu cầu ngầm của lớp nghiệp vụ nếu mục tiêu là portability.
+Features like `SO_REUSEPORT`, specialized native options, or certain file/zero-copy transfer techniques **are not a universal contract across all transports and operating systems**. Avoid turning them into implicit requirements of the business layer if portability is a goal.
 
-## 12. Vấn đề hiệu năng: NIO giúp gì và không giúp gì?
+## 12. Performance: What NIO Helps With and What It Does Not
 
-**NIO giải quyết khả năng quản lý nhiều nguồn I/O bằng ít thread hơn**, nhưng không loại bỏ giới hạn phần cứng và mạng:
+**NIO solves managing many I/O sources with fewer threads**, but it does not eliminate hardware and network limits:
 
-- **Số kết nối:** một `NioEventLoop` quản lý nhiều channel, không tạo thread tương ứng với mỗi client.
-- **CPU:** giải mã, nén, mã hóa, TLS handshake hoặc xử lý business logic vẫn cần CPU; callback dài làm mọi channel cùng event loop chậm theo.
-- **Bộ nhớ:** mỗi connection vẫn có metadata, buffer, queues; dùng ít thread không có nghĩa memory không tăng theo lượng kết nối.
-- **Băng thông:** socket vẫn chịu giới hạn NIC, đường truyền, TCP flow/congestion control và receiver.
-- **Độ trễ:** event-loop scheduling, queue, GC, syscall và network đều ảnh hưởng; không có bảo đảm tuyệt đối “NIO không chặn nên luôn nhanh”.
+- **Connection count:** one `NioEventLoop` manages many channels instead of creating a thread per client.
+- **CPU:** decoding, compression, encryption, TLS handshakes, or business logic processing still require CPU; long callbacks slow down all channels sharing the event loop.
+- **Memory:** each connection still has metadata, buffers, and queues; using fewer threads does not mean memory stops growing with connection count.
+- **Bandwidth:** sockets are still constrained by NIC, network link, TCP flow/congestion control, and the receiver.
+- **Latency:** event-loop scheduling, queues, GC, syscalls, and the network all contribute; there is no absolute guarantee that "NIO is non-blocking so it is always fast."
 
-Thực hiện một benchmark có ý nghĩa cần cố định:
+Running a meaningful benchmark requires fixing:
 
-1. Phiên bản JDK/Netty, transport, cấu hình TLS, codec, message size.
-2. Số kết nối, tần suất message, tỷ lệ đọc/ghi, số client chậm và kích thước queue.
-3. Phần cứng/OS/giới hạn container, CPU affinity nếu có, warmup và cách lấy mẫu.
-4. Các chỉ số latency **p50/p95/p99**, throughput, CPU, GC, direct memory, lỗi và tail latency khi tăng tải.
+1. JDK/Netty version, transport, TLS configuration, codecs, message size.
+2. Connection count, message rate, read/write ratio, number of slow clients, and queue sizes.
+3. Hardware/OS/container limits, CPU affinity if any, warmup, and sampling method.
+4. **p50/p95/p99** latency metrics, throughput, CPU, GC, direct memory, errors, and tail latency under increasing load.
 
-**Đừng so sánh transport khi vô tình đổi cả handler, codec hoặc cấu hình buffer.** Những thay đổi đó có thể che lấp nguyên nhân thực sự.
+**Do not compare transports while accidentally changing handlers, codecs, or buffer configurations.** Those changes can mask the real cause.
 
-## 13. Bất đồng bộ không đồng nghĩa có thể chặn EventLoop
+## 13. Asynchronous Does Not Mean You Can Block the EventLoop
 
-Sự kiện inbound/outbound trong Netty thường chạy trên `EventLoop` của channel. Một event loop phục vụ nhiều kết nối, do đó tránh:
+Inbound/outbound events in Netty usually run on the channel's `EventLoop`. One event loop serves many connections, so avoid:
 
 ```java
 @Override
 public void channelRead(ChannelHandlerContext ctx, Object msg) {
-    Thread.sleep(2000);      // Sai ý tưởng: chặn toàn bộ EventLoop.
-    // syncDbQuery();        // Cũng gây blocking nếu chạy trực tiếp ở đây.
+    Thread.sleep(2000);      // Bad idea: blocks the entire EventLoop.
+    // syncDbQuery();        // Also causes blocking if run directly here.
     ctx.fireChannelRead(msg);
 }
 ```
 
-Đây là **anti-pattern minh họa**; `Thread.sleep` còn cần xử lý `InterruptedException` nên snippet này không phải một handler Java hoàn chỉnh để copy chạy.
+This is an **illustrative anti-pattern**; `Thread.sleep` also requires handling `InterruptedException`, so this snippet is not a complete Java handler to copy and run.
 
-Thay vào đó, hẹn giờ việc không cần blocking:
+Instead, schedule non-blocking work:
 
 ```java
 ctx.executor().schedule(() -> {
     if (ctx.channel().isActive()) {
-        // Thực hiện tác vụ nhỏ, không blocking.
+        // Perform a small, non-blocking task.
         ctx.writeAndFlush("heartbeat\n");
     }
 }, 2, TimeUnit.SECONDS);
 ```
 
-Đoạn trên chỉ an toàn về **kiểu scheduling** khi pipeline thực sự có encoder hỗ trợ `String`. Cần import `TimeUnit` và đặt trong một handler có `ctx` phù hợp.
+The snippet above is only safe with respect to **scheduling style** when the pipeline actually includes an encoder supporting `String`. You must import `TimeUnit` and place it inside a handler with an appropriate `ctx`.
 
-Nếu công việc là blocking (truy cập legacy API, đọc I/O blocking), hãy chuyển sang executor phù hợp **có giới hạn thread và queue**; khi hoàn tất, phối hợp kết quả trở về event loop nếu cần bảo đảm thứ tự state của channel. Không tạo hàng triệu task chỉ để “chạy bất đồng bộ”; hàng đợi task cũng có thể trở thành nút nghẽn.
+If the work is blocking (calling legacy APIs, blocking I/O reads), offload it to a suitable executor **with bounded threads and queue**; upon completion, coordinate the result back to the event loop if channel state ordering must be preserved. Do not create millions of tasks just to "run asynchronously"; task queues can themselves become a bottleneck.
 
-### DNS cũng là một phần của đường đi kết nối
+### DNS is also part of the connection path
 
-Khi kết nối bằng hostname, phải xác định quá trình resolution diễn ra ở đâu. Nếu sử dụng thao tác phân giải đồng bộ trên event loop, chính DNS lookup có thể làm chậm nó. Netty cung cấp các resolver bất đồng bộ trong những cấu hình thích hợp, nhưng ứng dụng vẫn cần cấu hình đúng và xử lý timeout/lỗi phân giải. Đừng suy rằng mọi lời gọi API nhận hostname đều hoàn toàn không blocking trong tất cả cấu hình.
+When connecting by hostname, you must know where resolution happens. If synchronous resolution is used on the event loop, DNS lookup itself can slow it down. Netty provides asynchronous resolvers in appropriate configurations, but the application still must configure them properly and handle resolution timeouts/errors. Do not assume every API call accepting a hostname is completely non-blocking across all configurations.
 
-## 14. Backpressure: transport NIO không tự giới hạn producer
+## 14. Backpressure: The NIO Transport Does Not Automatically Throttle Producers
 
-Trong TCP, client có thể đọc chậm và network có thể tắc nghẽn. Hệ điều hành sẽ điều tiết theo TCP flow/congestion control, nhưng ứng dụng server vẫn có thể gọi `writeAndFlush` nhanh hơn tốc độ transport tiêu thụ.
+In TCP, a client may read slowly and the network may become congested. The operating system will throttle via TCP flow/congestion control, yet a server application can still call `writeAndFlush` faster than the transport can consume.
 
-Netty cung cấp:
+Netty provides:
 
-- `channel.isWritable()`: trạng thái writability do Netty quản lý.
-- `ChannelOption.WRITE_BUFFER_WATER_MARK`: ngưỡng low/high cho pending outbound data.
-- `channelWritabilityChanged(...)`: callback khi trạng thái writability thay đổi.
-- `ChannelFuture` của write: theo dõi kết quả của từng write cụ thể.
+- `channel.isWritable()`: writability state managed by Netty.
+- `ChannelOption.WRITE_BUFFER_WATER_MARK`: low/high thresholds for pending outbound data.
+- `channelWritabilityChanged(...)`: callback when writability state changes.
+- Write `ChannelFuture`: tracks the outcome of a specific write.
 
-Ví dụ cấu hình **trên accepted TCP channel**:
+Example configuration **on accepted TCP channels**:
 
 ```java
 serverBootstrap.childOption(
@@ -580,48 +580,48 @@ serverBootstrap.childOption(
 );
 ```
 
-Ý nghĩa: khi pending outbound vượt ngưỡng cao, channel có thể trở thành **không writable**; khi giảm xuống dưới ngưỡng thấp, writable có thể phục hồi. Đó là tín hiệu để producer **tạm ngừng hoặc giảm tốc**, không phải giới hạn RAM cứng. Việc vẫn gọi `write` liên tục có thể tiếp tục làm buffer tăng.
+Meaning: when pending outbound data exceeds the high watermark, the channel can become **not writable**; when it drops below the low watermark, writability can recover. This is a signal for the producer to **pause or slow down**, not a hard RAM cap. Continuing to call `write` repeatedly can still cause buffers to grow.
 
 ```text
-Producer -> Netty outbound buffer -> OS socket send buffer -> mạng -> client
+Producer -> Netty outbound buffer -> OS socket send buffer -> network -> client
   |                  |
-  |                  +-- pending tăng -> isWritable() = false
+  |                  +-- pending grows -> isWritable() = false
   |
-  +-- phải dừng/giảm tạo dữ liệu, không đẩy vô hạn sang queue khác
+  +-- must stop/slow data generation, not push endlessly into another queue
 ```
 
-Phân biệt:
+Distinguish:
 
-- `OP_WRITE` của Java NIO biểu thị trạng thái **transport có thể ghi** tại một thời điểm.
-- `Channel.isWritable()` của Netty là tín hiệu quản lý **khả năng nhận thêm outbound writes** dựa trên watermark và những yếu tố writability khác. **Không được đồng nhất** hai giá trị.
-- `writeFuture.isSuccess()` không có nghĩa client đã xử lý message. Nếu nghiệp vụ cần xác nhận, thiết kế ACK ở tầng ứng dụng.
+- Java NIO `OP_WRITE` indicates **whether the transport can write** at a given moment.
+- Netty `Channel.isWritable()` is a signal managing **capacity to accept more outbound writes** based on watermarks and other writability factors. **Do not equate** the two values.
+- `writeFuture.isSuccess()` does not mean the client has processed the message. If business logic requires confirmation, design an application-layer ACK.
 
-Đối với UDP, không có TCP receive window để tự điều tiết sender. Cần pacing, rate limiting và giới hạn queue; nếu yêu cầu delivery, phải thiết kế cơ chế reliability thích hợp hoặc cân nhắc transport khác.
+For UDP, there is no TCP receive window to naturally throttle the sender. Pacing, rate limiting, and queue limits are required; if delivery guarantees are needed, an appropriate reliability mechanism or a different transport must be considered.
 
-## 15. Java NIO transport, ByteBuf và codec
+## 15. Java NIO Transport, ByteBuf, and Codecs
 
-Java NIO API dùng `ByteBuffer`; Netty dùng **`ByteBuf`** ở tầng ứng dụng. Netty thực hiện tương tác giữa chúng theo implementation của transport và allocator. Các handler thông thường **không cần** thao tác trực tiếp với `Selector` hay `ByteBuffer`.
+Java NIO APIs use `ByteBuffer`; Netty uses **`ByteBuf`** at the application layer. Netty handles the interaction between them according to the transport implementation and allocator. Ordinary handlers **do not need** to work directly with `Selector` or `ByteBuffer`.
 
-Các điểm dễ sai:
+Common pitfalls:
 
-| Tình huống | Điều cần làm |
+| Situation | What to do |
 |---|---|
-| `ChannelInboundHandlerAdapter.channelRead` nhận `ByteBuf` | Chuyển tiếp message hoặc giải phóng bằng `ReferenceCountUtil.release(...)` khi tiêu thụ xong |
-| `SimpleChannelInboundHandler<ByteBuf>` | Mặc định giải phóng inbound `ByteBuf` sau `channelRead0` |
-| Đã chuyển `ByteBuf` cho `channel.writeAndFlush` | Không tự `release` ngay; quyền sở hữu thường được chuyển cho pipeline |
-| Cần giữ `ByteBuf` sau callback hoặc dùng đồng thời | Cân nhắc copy hoặc `retain()` trước khi chuyển, `release()` cân bằng khi xong |
-| Dữ liệu TCP bị chia/gộp ở các lần đọc | Dùng decoder framing như `LineBasedFrameDecoder` hoặc `LengthFieldBasedFrameDecoder` |
-| Gắn `SslHandler` vào pipeline | Cân nhắc buffer/overhead và cấu hình TLS độc lập với transport |
+| `ChannelInboundHandlerAdapter.channelRead` receives `ByteBuf` | Forward the message or release it via `ReferenceCountUtil.release(...)` once consumed |
+| `SimpleChannelInboundHandler<ByteBuf>` | Automatically releases inbound `ByteBuf` after `channelRead0` by default |
+| Passed `ByteBuf` to `channel.writeAndFlush` | Do not `release` immediately yourself; ownership is typically transferred to the pipeline |
+| Need to keep `ByteBuf` after callback or use concurrently | Consider copying or calling `retain()` before passing, and balance with `release()` when done |
+| TCP data is split/coalesced across reads | Use a framing decoder such as `LineBasedFrameDecoder` or `LengthFieldBasedFrameDecoder` |
+| Adding `SslHandler` to the pipeline | Account for buffer/overhead and configure TLS independently of transport |
 
-**Vòng đời ByteBuf phụ thuộc handler và message thực tế.** Không suy rằng chỉ vì transport là NIO thì buffer không cần release. Reference counting thuộc tầng quản lý bộ nhớ Netty, có thể dẫn đến leak direct memory hoặc `IllegalReferenceCountException` nếu xử lý sai.
+**ByteBuf lifecycle depends on the actual handler and message.** Do not assume that just because the transport is NIO, buffers do not need to be released. Reference counting belongs to Netty's memory management layer and can lead to direct memory leaks or `IllegalReferenceCountException` if mishandled.
 
-### Sử dụng TLS có phá tính khả chuyển không?
+### Does using TLS break portability?
 
-Không nhất thiết. `SslHandler` là một phần pipeline và có thể dùng với NIO, còn `SSLEngine`/TLS provider cụ thể quyết định phần triển khai mật mã. Tuy nhiên, phiên bản TLS, cipher suites, certificate trust, SNI và bộ nhớ của TLS handler cần được kiểm tra trên những môi trường triển khai thực tế. Native TLS provider có thể phát sinh dependency riêng.
+Not necessarily. `SslHandler` is part of the pipeline and can be used with NIO, while the specific `SSLEngine`/TLS provider determines the cryptographic implementation. However, TLS versions, cipher suites, certificate trust, SNI, and TLS handler memory must be tested in the actual deployment environments. A native TLS provider may introduce separate dependencies.
 
-## 16. Khả chuyển trong kiểm thử: EmbeddedChannel và TCP thật
+## 16. Portability in Testing: EmbeddedChannel and Real TCP
 
-`EmbeddedChannel` có ích để test handler/codec độc lập với socket hoặc network thực tế:
+`EmbeddedChannel` is useful for testing handlers/codecs independently of real sockets or networks:
 
 ```java
 EmbeddedChannel test = new EmbeddedChannel(
@@ -641,69 +641,69 @@ try {
 }
 ```
 
-Các import cần thiết: `EmbeddedChannel`, `LineBasedFrameDecoder`, `StringDecoder`, `Unpooled` và `CharsetUtil`.
+Required imports: `EmbeddedChannel`, `LineBasedFrameDecoder`, `StringDecoder`, `Unpooled`, and `CharsetUtil`.
 
-**Giới hạn:** `EmbeddedChannel` kiểm tra logic pipeline và message flow, nhưng không thực hiện TCP connect/accept, socket buffering, selector readiness hoặc hành vi thực của hệ điều hành. Vì vậy một chiến lược kiểm thử tốt dùng **hai tầng**:
+**Limitation:** `EmbeddedChannel` tests pipeline logic and message flow, but does not perform TCP connect/accept, socket buffering, selector readiness, or real OS behavior. Therefore, a good testing strategy uses **two tiers**:
 
-1. **Unit test bằng EmbeddedChannel:** framing, lỗi frame quá dài, exception propagation, decoder/encoder, ByteBuf lifetime.
-2. **Integration test với NIO channel thật:** loopback IPv4/IPv6, đóng kết nối đột ngột, bind port, timeout, client đọc chậm, TLS và các lỗi socket thực tế.
+1. **Unit tests with EmbeddedChannel:** framing, oversized-frame errors, exception propagation, decoders/encoders, ByteBuf lifetime.
+2. **Integration tests with real NIO channels:** IPv4/IPv6 loopback, abrupt connection close, port binding, timeouts, slow-reading clients, TLS, and real socket errors.
 
-Nếu tổ chức triển khai cả Linux/Windows/macOS, chạy integration tests quan trọng trên **đúng môi trường được hỗ trợ**; một test chạy trên Linux không thể chứng minh cấu hình IPv6 hoặc native library trên Windows cũng đúng.
+If your organization deploys on Linux/Windows/macOS, run critical integration tests on **the actual supported environments**; a test passing on Linux cannot prove IPv6 configuration or native libraries on Windows are also correct.
 
-## 17. Các lỗi thường gặp khi chọn hoặc dùng NIO transport
+## 17. Common Errors When Choosing or Using the NIO Transport
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Cách tiếp cận |
+| Symptom | Cause to check | Approach |
 |---|---|---|
-| `BindException: Address already in use` | Port/IP đã được bind; cấu hình bind trùng | Dùng port khác hoặc port `0` cho test; kiểm tra listener |
-| Client `Connection refused` | Không có TCP listener tại địa chỉ đích hoặc bị từ chối | Kiểm tra IP/port, trạng thái server, container/firewall |
-| Server chạy nhưng client bên ngoài không kết nối được | Bind loopback, network namespace, routing, firewall | Xem `listener.localAddress()`, IP thật và port mapping |
-| `localhost` lúc hoạt động, lúc lỗi | Khác biệt resolve IPv4/IPv6 | Dùng `127.0.0.1`/`::1` rõ ràng khi test |
-| Netty báo loại Channel/EventLoop không tương thích | Ghép NIO group với native channel hoặc ngược lại | Dùng cặp group/channel đúng transport |
-| NIO server nhiều connection nhưng rất chậm | Handler blocking, CPU quá tải hoặc queue tích tụ | Đo event loop delay, tách task blocking, kiểm soát backpressure |
-| `isWritable() == false` kéo dài | Client chậm, mạng nghẽn, pending writes lớn | Giảm tốc producer; theo dõi pending/queue/timeouts |
-| Echo TCP gửi được nhưng nhận chuỗi “dính” hoặc thiếu | Thiếu framing/decoder | Dùng newline/length-field framing |
-| `IllegalReferenceCountException` hoặc direct memory leak | Release sai hoặc buffer bị giữ quá lâu | Rà soát quyền sở hữu `ByteBuf` và handler |
-| Chạy được trên OS này nhưng lỗi transport native trên OS khác | Thiếu binary native hoặc môi trường không hỗ trợ | Kiểm tra availability và fallback sang NIO |
-| Benchmark native chậm hơn NIO | Tải đo, JDK, option, tuning, codec khác nhau | Đo lại cùng workload, tránh kết luận từ số liệu riêng lẻ |
+| `BindException: Address already in use` | Port/IP already bound; duplicate bind configuration | Use another port or port `0` for tests; check listeners |
+| Client `Connection refused` | No TCP listener at target address or connection rejected | Check IP/port, server status, container/firewall |
+| Server runs but external clients cannot connect | Bound to loopback, network namespace, routing, firewall | Inspect `listener.localAddress()`, real IP, and port mapping |
+| `localhost` works sometimes and fails other times | Differences in IPv4/IPv6 resolution | Use explicit `127.0.0.1`/`::1` when testing |
+| Netty reports incompatible Channel/EventLoop type | Mixing NIO group with native channel or vice versa | Use matching group/channel pairs for the transport |
+| NIO server has many connections but is very slow | Blocking handler, CPU overload, or queue buildup | Measure event loop delay, offload blocking tasks, control backpressure |
+| `isWritable() == false` persists | Slow client, congested network, large pending writes | Throttle producer; monitor pending/queue/timeouts |
+| TCP echo sends fine but receives "stuck" or partial strings | Missing framing/decoder | Use newline/length-field framing |
+| `IllegalReferenceCountException` or direct memory leak | Incorrect release or buffers held too long | Audit `ByteBuf` ownership and handlers |
+| Works on this OS but native transport fails on another OS | Missing native binary or unsupported environment | Check availability and fall back to NIO |
+| Native benchmark is slower than NIO | Different load, JDK, options, tuning, or codecs | Re-benchmark with identical workload, avoid conclusions from isolated numbers |
 
-## 18. Bài thực hành và câu hỏi tự kiểm tra
+## 18. Hands-On Labs and Self-Check Questions
 
-### Thực hành 1 — Quan sát nhiều TCP client
+### Lab 1 — Observe multiple TCP clients
 
-Chạy `NioEchoServer`, mở nhiều phiên `NioEchoClient` gần đồng thời hoặc viết client gửi nhiều dòng. Ghi lại `Channel.id()`, tên event-loop thread, `localAddress()` và `remoteAddress()` trên từng child. Chứng minh rằng **nhiều child channels có thể chia sẻ worker EventLoop**, nhưng vẫn giữ pipeline và trạng thái kết nối riêng.
+Run `NioEchoServer`, open multiple `NioEchoClient` sessions nearly concurrently, or write a client that sends multiple lines. Record `Channel.id()`, the event-loop thread name, `localAddress()`, and `remoteAddress()` on each child. Prove that **multiple child channels can share a worker EventLoop**, while still keeping separate pipelines and connection states.
 
-### Thực hành 2 — Chuyển bind address
+### Lab 2 — Change the bind address
 
-Đổi server từ `127.0.0.1:8080` sang `0.0.0.0:8080` (chỉ trong mạng kiểm thử được phép). Dùng IP interface thực của server từ một máy khác, cấu hình firewall phù hợp. Giải thích vì sao `0.0.0.0` có ý nghĩa tại `bind` nhưng không phải một địa chỉ đích kết nối đúng cho client.
+Switch the server from `127.0.0.1:8080` to `0.0.0.0:8080` (only within an authorized test network). Use the server's real interface IP from another machine, configuring the firewall appropriately. Explain why `0.0.0.0` makes sense at `bind` time but is not a valid destination address for a client to connect to.
 
-### Thực hành 3 — Kiểm tra framing
+### Lab 3 — Verify framing
 
-Gửi hai dòng liên tiếp bằng một `writeAndFlush`, sau đó gửi một dòng bị chia làm hai lần `write` trước khi flush. Quan sát `LineBasedFrameDecoder` vẫn tạo ra các dòng logic đúng; nếu bỏ decoder, handler nhận raw bytes sẽ không được đảm bảo một read cho một message.
+Send two consecutive lines in a single `writeAndFlush`, then send one line split across two `write` calls before flushing. Observe that `LineBasedFrameDecoder` still produces the proper logical lines; if you remove the decoder, a handler receiving raw bytes has no guarantee of one read per message.
 
-### Thực hành 4 — Portability checklist
+### Lab 4 — Portability checklist
 
-Thử chạy cùng bài demo trên hai môi trường có OS/JDK khác nhau. Ghi rõ JDK, Netty version, OS, địa chỉ bind/connect, kết quả IPv4/IPv6, timeout và throughput cơ bản. Nếu khác biệt xuất hiện, xác định xem do code, DNS, routing, firewall, TCP socket hay transport.
+Try running the same demo on two environments with different OS/JDK combinations. Record JDK, Netty version, OS, bind/connect addresses, IPv4/IPv6 results, timeouts, and basic throughput. If differences appear, determine whether they stem from code, DNS, routing, firewall, TCP sockets, or the transport.
 
-### Câu hỏi nhanh kèm đáp án
+### Quick Questions with Answers
 
-1. **Netty NIO dùng `Selector` để làm gì?** Để theo dõi readiness của nhiều nguồn I/O và điều phối các thao tác không chặn trên một số event loop.
-2. **`OP_WRITE` có nghĩa peer đã đọc hết dữ liệu chưa?** Chưa. Nó chỉ liên quan khả năng ghi của transport tại thời điểm quan sát.
-3. **Có phải mỗi TCP client cần một Java thread?** Không. Một NIO event loop có thể quản lý nhiều channel.
-4. **NIO transport có hoạt động trên Windows/macOS/Linux không?** Có trên các JVM/phiên bản Netty được hỗ trợ, nhưng môi trường và hành vi mạng cần được kiểm tra.
-5. **Có thể dùng `NioServerSocketChannel` cho UDP không?** Không; UDP dùng `NioDatagramChannel` với `Bootstrap`.
-6. **Thay NIO bằng epoll chỉ cần đổi một class Channel?** Không. Cần cặp event loop group/channel native tương ứng, dependency và điều kiện chạy phù hợp.
-7. **`ChannelFuture` ghi thành công có chứng minh message tới logic ứng dụng phía nhận?** Không. Cần acknowledgment ở tầng ứng dụng nếu nghiệp vụ yêu cầu.
-8. **`EmbeddedChannel` có tái hiện TCP retransmission/selector của OS không?** Không. Nó dùng để test pipeline; cần test TCP thật cho những hành vi transport đó.
+1. **What does Netty NIO use `Selector` for?** To monitor readiness of multiple I/O sources and dispatch non-blocking operations across a set of event loops.
+2. **Does `OP_WRITE` mean the peer has finished reading all data?** No. It only relates to the transport's ability to write at the time of observation.
+3. **Does every TCP client require one Java thread?** No. One NIO event loop can manage many channels.
+4. **Does the NIO transport work on Windows/macOS/Linux?** Yes on supported JVMs/Netty versions, though environment and network behavior must be tested.
+5. **Can `NioServerSocketChannel` be used for UDP?** No; UDP uses `NioDatagramChannel` with `Bootstrap`.
+6. **Does switching from NIO to epoll only require changing one Channel class?** No. It requires the matching native event loop group/channel pair, dependencies, and suitable runtime conditions.
+7. **Does a successful write `ChannelFuture` prove the message reached the receiving application logic?** No. An application-layer acknowledgment is needed if business logic requires it.
+8. **Does `EmbeddedChannel` reproduce OS TCP retransmission/selectors?** No. It is for testing pipelines; real TCP tests are needed for those transport behaviors.
 
-## 19. Những nguyên tắc cần mang sang các phần Netty tiếp theo
+## 19. Principles to Carry Forward into Subsequent Netty Sections
 
-**Java NIO transport** là nền tảng phù hợp để học và triển khai client/server Netty đa nền tảng: các lớp `NioEventLoopGroup`, `NioServerSocketChannel`, `NioSocketChannel` và `NioDatagramChannel` cho phép ứng dụng sử dụng Java NIO mà không trực tiếp quản lý `Selector`.
+**Java NIO transport** is a solid foundation for learning and deploying cross-platform Netty clients/servers: `NioEventLoopGroup`, `NioServerSocketChannel`, `NioSocketChannel`, and `NioDatagramChannel` let applications use Java NIO without directly managing `Selector`.
 
-Khi thiết kế hệ thống, hãy giữ rõ ranh giới:
+When designing systems, keep clear boundaries:
 
-- **Transport** chịu trách nhiệm tương tác I/O với socket/hệ điều hành.
-- **Channel và EventLoop** cung cấp vòng đời, context thực thi và API bất đồng bộ.
-- **Pipeline và handler** quản lý framing, codec, TLS, message và nghiệp vụ.
-- **Ứng dụng** phải điều tiết producer, quản lý `ByteBuf` và xác định chính sách timeout, retry, backpressure.
+- **Transport** is responsible for I/O interaction with sockets/the OS.
+- **Channel and EventLoop** provide lifecycle, execution context, and asynchronous APIs.
+- **Pipeline and handlers** manage framing, codecs, TLS, messages, and business logic.
+- **The application** must throttle producers, manage `ByteBuf`, and define timeout, retry, and backpressure policies.
 
-Tính khả chuyển của Netty giúp tái sử dụng code trên nhiều môi trường; **tính đúng của hệ thống** còn đến từ kiểm thử các giả định về địa chỉ mạng, scheduler, buffer và giới hạn của OS. Nắm vững NIO trước khi chọn epoll/kqueue sẽ giúp bạn đánh giá transport phù hợp bằng bằng chứng đo đạc, không chỉ bằng tên công nghệ.
+Netty's portability enables code reuse across environments; **system correctness** also comes from testing assumptions about network addresses, schedulers, buffers, and OS limits. Mastering NIO before choosing epoll/kqueue helps you evaluate the right transport with measured evidence rather than just technology names.

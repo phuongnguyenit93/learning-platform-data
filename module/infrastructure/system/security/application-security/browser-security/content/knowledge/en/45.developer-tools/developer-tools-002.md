@@ -1,36 +1,36 @@
-# Source map: hiểu ánh xạ mã đã build về mã nguồn khi debug
+# Source Maps: Understanding Built-to-Source Code Mapping During Debugging
 
-Source map là tệp dữ liệu mô tả cách các vị trí trong mã JavaScript hoặc CSS đã được build tương ứng với vị trí trong những tệp nguồn ban đầu. Nhờ source map, DevTools có thể hiển thị mã dễ đọc hơn, đặt breakpoint theo mã nguồn và ánh xạ stack trace về dòng đã viết trong dự án.
+A source map is a data file describing how positions in built JavaScript or CSS code correspond to positions in the original source files. Thanks to source maps, DevTools can display more readable code, set breakpoints against original source code, and map stack traces back to the lines written in the project.
 
-Trong ứng dụng web, source map cũng là một vấn đề cần xem xét về bảo mật. Nếu bản đồ được phát hành công khai và chứa nội dung nguồn, người truy cập có thể xem lại phần lớn mã nguồn trước khi bundler minify hoặc transpile. Source map không tự thực thi mã và không thay thế bất kỳ cơ chế bảo vệ nào của browser; rủi ro chính thường là lộ thông tin mà bản build production không định chủ ý công khai.
+In web applications, source maps are also a security consideration. If a map is published publicly and contains source content, visitors can inspect most of the source code before the bundler minified or transpiled it. A source map does not execute code by itself and does not replace any browser protection mechanism; the primary risk is typically information disclosure that the production build did not intend to expose publicly.
 
-Bài học này đặt source map trong quy trình build và debug của trình duyệt, giải thích cấu trúc Source Map v3, cách DevTools tải bản đồ, các chế độ tạo map phổ biến, cách quản lý map trong production và quy trình kiểm tra để tránh phát hành nhầm mã nguồn nội bộ.
+This lesson places source maps within the browser build and debugging workflow, explains the Source Map v3 structure, how DevTools loads maps, common map generation modes, how to manage maps in production, and verification procedures to prevent accidentally publishing internal source code.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vì sao bundler, transpiler và minifier tạo ra nhu cầu dùng source map.
-- Mô tả cách DevTools dùng source map để hiển thị mã nguồn, breakpoint và stack trace.
-- Nhận diện chỉ thị sourceMappingURL trong JavaScript và CSS.
-- Đọc các trường quan trọng trong một source map dạng JSON.
-- Phân biệt external, inline, hidden và no-sources source map.
-- Hiểu source map có thể tiết lộ mã nguồn, cấu trúc thư mục và thông tin triển khai như thế nào.
-- Phân biệt việc ẩn đường dẫn tới map với việc kiểm soát quyền truy cập map.
-- Cấu hình build và pipeline phát hành để giữ source map ở nơi phù hợp.
-- Kiểm tra bundle, map URL, CDN và artifact production.
-- Khắc phục lỗi DevTools không tải hoặc ánh xạ source map chính xác.
+- Explain why bundlers, transpilers, and minifiers create the need for source maps.
+- Describe how DevTools uses source maps to display source code, breakpoints, and stack traces.
+- Identify the `sourceMappingURL` directive in JavaScript and CSS.
+- Read the key fields in a JSON source map.
+- Distinguish external, inline, hidden, and no-sources source maps.
+- Understand how source maps can expose source code, directory structure, and deployment information.
+- Distinguish hiding the path to a map from controlling access permissions to the map.
+- Configure builds and release pipelines to keep source maps in appropriate locations.
+- Inspect bundles, map URLs, CDNs, and production artifacts.
+- Troubleshoot issues where DevTools fails to load or accurately map source maps.
 
-## 1. Vì sao cần source map?
+## 1. Why Are Source Maps Needed?
 
-Mã nguồn ứng dụng thường trải qua nhiều bước trước khi browser thực thi:
+Application source code typically goes through several steps before the browser executes it:
 
-1. Developer viết JavaScript, TypeScript, JSX hoặc mã CSS.
-2. Công cụ build có thể chuyển cú pháp mới về cú pháp tương thích, loại bỏ type, ghép module và tối ưu mã.
-3. Minifier rút gọn tên biến, xóa khoảng trắng và biến đổi biểu thức.
-4. Browser tải các bundle đã tạo và thực thi chúng.
+1. Developers write JavaScript, TypeScript, JSX, or CSS code.
+2. Build tools may transpile newer syntax to compatible syntax, strip types, bundle modules, and optimize code.
+3. Minifiers shorten variable names, remove whitespace, and transform expressions.
+4. The browser downloads the generated bundles and executes them.
 
-Ví dụ, mã ban đầu có thể dễ đọc:
+For example, the original code may be readable:
 
 ~~~javascript
 export function calculateTotal(items) {
@@ -40,116 +40,116 @@ export function calculateTotal(items) {
 }
 ~~~
 
-Sau khi minify, đoạn mã có thể trở thành:
+After minification, the snippet may become:
 
 ~~~javascript
 function n(e){return e.reduce((n,t)=>n+t.price*t.quantity,0)}
 ~~~
 
-Khi lỗi xảy ra trong bundle, stack trace có thể trỏ tới một dòng rất dài hoặc tên hàm khó hiểu. Developer phải lần ngược từ mã đã biến đổi để tìm đoạn mã ban đầu.
+When an error occurs in the bundle, the stack trace may point to a very long line or obscure function names. Developers have to trace backward from the transformed code to find the original code.
 
-Source map cung cấp ánh xạ giữa vị trí trong bundle và vị trí trong source. Khi DevTools nhận được bundle cùng map tương ứng, nó có thể trình bày vị trí lỗi theo tệp và dòng gần với mã developer đã viết.
+Source maps provide a mapping between positions in the bundle and positions in the source. When DevTools receives a bundle along with its corresponding map, it can present error locations in files and lines close to the code developers wrote.
 
 ~~~mermaid
 flowchart TD
-    A["Mã nguồn: TypeScript, JSX, CSS"] --> B["Transpile và bundle"]
-    B --> C["Minify / tối ưu"]
-    C --> D["Bundle production"]
-    B --> E["Thông tin ánh xạ"]
+    A["Source code: TypeScript, JSX, CSS"] --> B["Transpile and bundle"]
+    B --> C["Minify / optimize"]
+    C --> D["Production bundle"]
+    B --> E["Mapping information"]
     C --> E
     E --> F["Source map"]
-    D --> G["Browser thực thi bundle"]
-    D --> H["DevTools đọc bundle"]
+    D --> G["Browser executes bundle"]
+    D --> H["DevTools reads bundle"]
     F --> H
-    H --> I["Hiển thị vị trí trong source"]
+    H --> I["Display position in source"]
 ~~~
 
-Source map phục vụ việc gỡ lỗi và quan sát mã. Browser vẫn thực thi bundle đã tải; source map không thay bundle bằng mã nguồn ban đầu.
+Source maps serve debugging and code observability. The browser still executes the downloaded bundle; the source map does not replace the bundle with the original source code.
 
-### 1.1 Source map không phải bản sao chạy được của ứng dụng
+### 1.1 A Source Map Is Not an Executable Copy of the Application
 
-Source map là dữ liệu mô tả quan hệ vị trí. Nó không phải một runtime, không phải module loader và không làm browser thực thi lại TypeScript hoặc JSX.
+A source map is data describing positional relationships. It is not a runtime, not a module loader, and does not make the browser re-execute TypeScript or JSX.
 
-Nếu xóa source map nhưng giữ nguyên bundle, ứng dụng thường vẫn chạy như trước. Developer có thể mất khả năng xem mã nguồn gốc và stack trace có thể khó đọc hơn, nhưng logic thực thi của bundle không tự thay đổi.
+If you delete the source map while keeping the bundle intact, the application usually continues running as before. Developers may lose the ability to view original source code and stack traces may become harder to read, but the bundle's execution logic does not change on its own.
 
-### 1.2 Source map không phải source code protection
+### 1.2 Source Maps Are Not Source Code Protection
 
-Minify làm mã khó đọc hơn nhưng không mã hóa mã nguồn. Người dùng vẫn có thể tải bundle và phân tích nó. Nếu source map công khai chứa trường sourcesContent, việc xem lại mã nguồn ban đầu trở nên thuận tiện hơn nhiều.
+Minification makes code harder to read but does not encrypt source code. Users can still download the bundle and analyze it. If a public source map contains the `sourcesContent` field, reviewing the original source code becomes much more convenient.
 
-Không nên xem minification, obfuscation hoặc việc bỏ source map là cách giữ bí mật cho khóa API, mật khẩu hay thuật toán cần được bảo vệ. Mọi dữ liệu gửi xuống browser đều phải được xem là có thể bị người dùng phân tích.
+Do not treat minification, obfuscation, or omitting source maps as ways to keep API keys, passwords, or sensitive algorithms secret. All data sent to the browser must be considered analyzable by users.
 
-## 2. Source map được DevTools sử dụng như thế nào?
+## 2. How Does DevTools Use Source Maps?
 
-Một quy trình thường gặp gồm ba thành phần:
+A typical workflow involves three components:
 
-- Bundle JavaScript hoặc CSS được browser tải.
-- Chỉ thị hoặc metadata cho biết vị trí source map.
-- Tệp map mô tả ánh xạ về source ban đầu.
+- The JavaScript or CSS bundle downloaded by the browser.
+- A directive or metadata indicating the source map's location.
+- The map file describing the mapping back to original sources.
 
-Với JavaScript, bundle thường kết thúc bằng một chú thích như:
+For JavaScript, the bundle typically ends with a comment such as:
 
 ~~~javascript
 //# sourceMappingURL=app.8f31c2.js.map
 ~~~
 
-Với CSS, chỉ thị thường nằm trong comment:
+For CSS, the directive typically sits inside a comment:
 
 ~~~css
 /*# sourceMappingURL=app.8f31c2.css.map */
 ~~~
 
-Khi DevTools mở bundle và hỗ trợ source map, công cụ tìm chỉ thị này, phân giải URL map theo vị trí của tài nguyên được tải rồi đọc dữ liệu ánh xạ. DevTools có thể hiển thị các source đã được ánh xạ trong khu vực Sources và dùng map để diễn giải stack trace hoặc breakpoint.
+When DevTools opens a bundle and source maps are supported, the tool looks for this directive, resolves the map URL relative to the loaded resource's location, and reads the mapping data. DevTools can display the mapped sources in the Sources area and use the map to interpret stack traces or breakpoints.
 
-Cách tải map và các giới hạn truy cập có thể khác nhau theo browser, phiên bản DevTools, cấu hình máy chủ và cách công cụ build phát hành artifact. Hãy kiểm thử trên browser mục tiêu thay vì suy luận rằng một header CORS hoặc CSP cụ thể luôn có cùng tác động trong mọi công cụ.
+Map loading behavior and access restrictions may vary by browser, DevTools version, server configuration, and how the build tool outputs artifacts. Test on target browsers rather than assuming a specific CORS or CSP header always has the exact same effect across all tools.
 
-### 2.1 Bundle và map phải thuộc cùng một bản build
+### 2.1 Bundle and Map Must Belong to the Same Build
 
-Giả sử browser tải bundle phiên bản A nhưng URL source map lại trả map phiên bản B. DevTools có thể hiển thị dòng sai, đặt breakpoint không khớp hoặc ánh xạ stack trace đến một đoạn code khác.
+Suppose the browser downloads bundle version A, but the source map URL returns map version B. DevTools may display wrong lines, misalign breakpoints, or map stack traces to a different piece of code.
 
-Để tránh lỗi này:
+To prevent this issue:
 
-- Gắn hash nội dung hoặc version vào tên bundle và map.
-- Sinh bundle và map trong cùng một lần build.
-- Phát hành chúng như một bộ artifact có cùng release identifier.
-- Không ghi đè map của release cũ bằng map của release mới.
-- Khi upload map lên dịch vụ theo dõi lỗi, gắn đúng release, commit hoặc build identifier.
+- Include a content hash or version in both bundle and map filenames.
+- Generate the bundle and map in the same build run.
+- Release them as an artifact set sharing the same release identifier.
+- Do not overwrite an old release's map with a new release's map.
+- When uploading maps to an error tracking service, attach the exact release, commit, or build identifier.
 
-### 2.2 URL tương đối và sourceRoot
+### 2.2 Relative URLs and sourceRoot
 
-Giá trị sourceMappingURL thường có thể là đường dẫn tương đối. Đường dẫn đó được phân giải dựa trên URL của tài nguyên chứa chỉ thị. Ví dụ, nếu bundle ở:
+The `sourceMappingURL` value can often be a relative path. That path is resolved based on the URL of the resource containing the directive. For example, if the bundle is at:
 
 ~~~text
 https://static.example.test/assets/app.js
 ~~~
 
-và comment chỉ tới:
+and the comment points to:
 
 ~~~text
 app.js.map
 ~~~
 
-thì công cụ sẽ tìm map tương ứng trong thư mục assets theo quy tắc phân giải URL.
+then the tool looks for the corresponding map in the `assets` directory according to URL resolution rules.
 
-Trường sourceRoot trong map có thể bổ sung tiền tố cho các đường dẫn nằm trong sources. Nếu sourceRoot hoặc sources chứa đường dẫn nội bộ như thư mục máy developer, tên workspace hoặc cấu trúc repository, chúng có thể làm lộ thông tin về môi trường build.
+The `sourceRoot` field in the map can prepend a prefix to paths listed in `sources`. If `sourceRoot` or `sources` contains internal paths such as developer machine directories, workspace names, or repository structure, they can leak information about the build environment.
 
-Không sửa đường dẫn theo phỏng đoán khi map không tải được. Hãy kiểm tra URL cuối cùng trong Network panel, phản hồi HTTP và cấu trúc thư mục thực tế của artifact.
+Do not guess path fixes when a map fails to load. Check the final URL in the Network panel, the HTTP response, and the actual artifact directory layout.
 
-### 2.3 Map không tải được vẫn không nhất thiết làm ứng dụng lỗi
+### 2.3 A Failed Map Load Does Not Necessarily Break the Application
 
-Các tình huống phổ biến:
+Common scenarios:
 
-- Bundle tải thành công nhưng map trả về 404.
-- Map bị chặn hoặc không thể truy cập từ môi trường DevTools.
-- URL map sai do deploy thay đổi thư mục.
-- Map không hợp lệ hoặc không khớp bundle.
-- Map không có sourcesContent và source gốc cũng không thể tải.
-- DevTools tắt tùy chọn JavaScript hoặc CSS source maps.
+- The bundle loads successfully, but the map returns 404.
+- The map is blocked or unreachable from the DevTools environment.
+- The map URL is wrong because deployment changed directories.
+- The map is invalid or does not match the bundle.
+- The map lacks `sourcesContent` and original sources cannot be fetched either.
+- DevTools has JavaScript or CSS source maps disabled.
 
-Trong nhiều trường hợp, ứng dụng vẫn thực thi bundle bình thường. Vấn đề chủ yếu ảnh hưởng đến trải nghiệm debug.
+In many cases, the application still executes the bundle normally. The issue primarily affects the debugging experience.
 
-## 3. Cấu trúc source map
+## 3. Source Map Structure
 
-Source Map v3 thường được biểu diễn bằng một object JSON. Ví dụ rút gọn:
+Source Map v3 is commonly represented as a JSON object. Simplified example:
 
 ~~~json
 {
@@ -172,57 +172,57 @@ Source Map v3 thường được biểu diễn bằng một object JSON. Ví d�
 }
 ~~~
 
-Giá trị mappings trong ví dụ chỉ mang tính minh họa, không phải một bản đồ hoàn chỉnh có thể dùng cho bundle thật.
+The `mappings` value in this example is purely illustrative, not a complete map usable for a real bundle.
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| version | Phiên bản định dạng source map; các map phổ biến hiện nay dùng giá trị 3 |
-| file | Tên tệp được tạo ra, thường là bundle hoặc stylesheet |
-| sourceRoot | Tiền tố tùy chọn dùng khi phân giải đường dẫn source |
-| sources | Danh sách đường dẫn hoặc định danh source ban đầu |
-| sourcesContent | Nội dung source tương ứng, nếu công cụ build nhúng nội dung |
-| names | Danh sách tên định danh có thể được dùng trong ánh xạ |
-| mappings | Dữ liệu mã hóa các đoạn ánh xạ giữa vị trí generated và original |
+| `version` | Source map format version; modern maps commonly use value 3 |
+| `file` | Generated filename, typically a bundle or stylesheet |
+| `sourceRoot` | Optional prefix used when resolving source paths |
+| `sources` | List of original source paths or identifiers |
+| `sourcesContent` | Corresponding source contents, if the build tool embeds content |
+| `names` | List of identifier names that may be used in mappings |
+| `mappings` | Encoded mapping segments between generated and original positions |
 
 ### 3.1 sources
 
-sources liệt kê các tệp nguồn liên quan tới bundle. Đường dẫn có thể là tương đối, có thể kết hợp với sourceRoot và không nhất thiết là đường dẫn filesystem tuyệt đối.
+`sources` lists the source files associated with the bundle. Paths may be relative, may combine with `sourceRoot`, and are not necessarily absolute filesystem paths.
 
-Dù không có nội dung nguồn, danh sách này vẫn có thể tiết lộ:
+Even without source content, this list can reveal:
 
-- Tên module hoặc package nội bộ.
-- Cấu trúc thư mục của repository.
-- Tên tính năng chưa phát hành.
-- Tên tệp chứa logic xác thực hoặc xử lý nghiệp vụ.
-- Thông tin về framework và công cụ build.
+- Internal module or package names.
+- Repository directory structure.
+- Names of unreleased features.
+- Filenames containing authentication or business logic.
+- Information about frameworks and build tools.
 
-Đây là metadata có thể hữu ích cho người phân tích ứng dụng. Mức độ nhạy cảm phụ thuộc vào tên và cấu trúc dự án.
+This is metadata that can be useful to someone analyzing the application. Sensitivity depends on project naming and structure.
 
 ### 3.2 sourcesContent
 
-sourcesContent là mảng chứa nội dung source tương ứng với từng phần tử trong sources. Một số công cụ build nhúng mã nguồn vào map để DevTools không cần tải riêng các tệp source ban đầu.
+`sourcesContent` is an array containing the source content corresponding to each entry in `sources`. Some build tools embed source code into the map so DevTools does not need to fetch the original source files separately.
 
-Nếu trường này có mặt trong map công khai, người tải map có thể đọc source ngay trong phản hồi JSON. Đây thường là phần làm tăng đáng kể mức độ lộ mã nguồn.
+If this field is present in a public map, anyone downloading the map can read the source directly in the JSON response. This is typically the part that significantly increases source code exposure.
 
-Nếu không có sourcesContent hoặc một phần tử là null, DevTools có thể không hiển thị nội dung source từ map. Tùy môi trường và URL, công cụ có thể cần tải source riêng; vì vậy việc bỏ sourcesContent không tự bảo đảm source không thể truy cập.
+If `sourcesContent` is absent or an element is `null`, DevTools may not display source content from the map. Depending on environment and URLs, tools may need to fetch sources separately; thus omitting `sourcesContent` alone does not guarantee sources are inaccessible.
 
 ### 3.3 mappings
 
-mappings lưu các đoạn ánh xạ vị trí giữa mã generated và mã original. Dữ liệu thường dùng Base64 VLQ để mã hóa các giá trị chênh lệch, giúp giảm kích thước map.
+`mappings` stores positional mapping segments between generated code and original code. Data typically uses Base64 VLQ to encode delta values, reducing map size.
 
-Không nên sửa mappings thủ công. Một thay đổi nhỏ cũng có thể khiến vị trí dòng, cột, tên symbol hoặc source bị lệch. Hãy để công cụ build tạo lại map từ đúng bundle và source tương ứng.
+Do not edit `mappings` manually. Even a small change can shift line numbers, columns, symbol names, or sources. Let the build tool regenerate the map from the matching bundle and sources.
 
-### 3.4 Indexed source map
+### 3.4 Indexed Source Maps
 
-Một số quy trình build có thể dùng indexed source map, trong đó các phần ánh xạ được tổ chức theo sections và offset. Dạng này hữu ích khi ghép nhiều phần output. Khi xử lý map bằng công cụ tự viết, cần dùng parser hỗ trợ đúng dạng map thay vì giả định mọi tệp chỉ có một trường mappings đơn giản.
+Some build workflows may use indexed source maps, where mapping parts are organized into sections and offsets. This form is useful when concatenating multiple output parts. When processing maps with custom tools, use a parser that supports the exact map format rather than assuming every file has only a single simple `mappings` field.
 
-## 4. Các cách phát hành source map
+## 4. Ways of Publishing Source Maps
 
-Cần phân biệt nơi map được tạo ra, nơi map được lưu và ai có thể tải map.
+You must distinguish where a map is generated, where it is stored, and who can download it.
 
-### 4.1 External source map
+### 4.1 External Source Map
 
-Map được tạo thành tệp riêng, thường có phần mở rộng .map:
+The map is generated as a separate file, typically with a `.map` extension:
 
 ~~~text
 assets/
@@ -230,114 +230,114 @@ assets/
   app.8f31c2.js.map
 ~~~
 
-Bundle có thể chứa comment sourceMappingURL trỏ tới tệp map. Cách này dễ kiểm tra và phù hợp với nhiều quy trình phát triển.
+The bundle may include a `sourceMappingURL` comment pointing to the map file. This approach is easy to inspect and fits many development workflows.
 
-Nếu cả bundle và map đều được đưa vào thư mục public, người dùng có thể truy cập map theo URL nếu máy chủ cho phép. Không được mặc định rằng đuôi .map sẽ khiến máy chủ tự bảo vệ tệp.
+If both the bundle and the map are placed in a public directory, users can access the map by URL if the server allows it. Never assume the `.map` extension causes servers to protect the file automatically.
 
-### 4.2 Inline source map
+### 4.2 Inline Source Map
 
-Inline map được nhúng trong bundle bằng data URL. Một chỉ thị minh họa:
+An inline map is embedded inside the bundle using a data URL. Illustrative directive:
 
 ~~~javascript
 //# sourceMappingURL=data:application/json;base64,eyJ2ZXJzaW9uIjoz...
 ~~~
 
-Ưu điểm là không cần request riêng để lấy map. Nhược điểm là bundle lớn hơn và nội dung map đi cùng tài nguyên được phát hành. Nếu map chứa sourcesContent, source gốc cũng nằm trong bundle có thể tải xuống.
+The advantage is needing no separate request to fetch the map. The disadvantage is a larger bundle and the map content traveling alongside the published resource. If the map includes `sourcesContent`, the original source is also inside the downloadable bundle.
 
-Inline source map thường phù hợp với môi trường phát triển hoặc một số quy trình kiểm thử. Cần đánh giá kỹ trước khi dùng cho production.
+Inline source maps are usually suited for development environments or certain testing workflows. Evaluate carefully before using them in production.
 
-### 4.3 Hidden source map
+### 4.3 Hidden Source Map
 
-Một số công cụ có chế độ tạo tệp map nhưng không thêm comment sourceMappingURL vào bundle. Ví dụ, webpack có cấu hình hidden-source-map và Vite có giá trị build.sourcemap là hidden.
+Some tools have a mode that generates map files without adding the `sourceMappingURL` comment to the bundle. For example, webpack has the `hidden-source-map` setting and Vite has `build.sourcemap` set to `hidden`.
 
-Cách này giúp pipeline tạo map để upload lên hệ thống theo dõi lỗi mà bundle không công bố chỉ thị tới map. Tuy nhiên, hidden chỉ mô tả cách tạo output. Nếu tệp .map vẫn nằm trong thư mục public hoặc CDN cho phép tải, người dùng có thể truy cập nó khi biết hoặc đoán URL.
+This allows pipelines to generate maps for upload to error-tracking systems without the bundle advertising a directive to the map. However, `hidden` only describes how output is generated. If `.map` files remain in a public directory or on a CDN that allows downloads, users can access them if they know or guess the URL.
 
-Vì vậy, hidden source map chỉ có ý nghĩa khi bước deploy cũng loại map khỏi vùng public và lưu map trong hệ thống riêng có kiểm soát truy cập.
+Therefore, hidden source maps are only meaningful when the deployment step also excludes maps from public areas and stores them in a separate access-controlled system.
 
-### 4.4 No-sources source map
+### 4.4 No-Sources Source Map
 
-Một số công cụ hỗ trợ tạo map không nhúng nội dung source, ví dụ webpack nosources-source-map.
+Some tools support generating maps without embedding source content, such as webpack `nosources-source-map`.
 
-Chế độ này có thể giảm việc lộ nội dung trực tiếp qua sourcesContent, nhưng metadata vẫn có thể cho biết tên tệp, đường dẫn và cấu trúc module. Nếu source URL có thể truy cập độc lập, nội dung vẫn có thể bị tải theo cách khác.
+This mode can reduce direct content exposure via `sourcesContent`, though metadata can still disclose filenames, paths, and module structure. If source URLs are independently accessible, content may still be fetched another way.
 
-Không dùng no-sources như một cam kết bảo mật tuyệt đối. Hãy kiểm tra chính xác map đã phát hành và quyền truy cập các source liên quan.
+Do not treat no-sources as an absolute security guarantee. Inspect the exact published map and access controls on related sources.
 
-### 4.5 So sánh các chế độ
+### 4.5 Comparing Modes
 
-| Chế độ | Map nằm ở đâu? | Có thể lộ source? | Điểm cần kiểm tra |
+| Mode | Where Is the Map? | Can It Expose Source? | What to Check |
 |---|---|---|---|
-| External | Tệp .map riêng | Có, nếu map chứa sourcesContent hoặc source tải được | Quyền truy cập URL map |
-| Inline | Nhúng trong bundle | Có, nếu map chứa source | Nội dung bundle công khai |
-| Hidden | Tệp riêng, thường không có comment tham chiếu | Có, nếu tệp vẫn public | Quy tắc deploy và CDN |
-| No-sources | Tệp riêng, bỏ nội dung source nhúng | Giảm lộ trực tiếp, vẫn lộ metadata | sources, sourceRoot và URL source |
-| Không tạo map | Không có map | Không lộ qua map | Bundle vẫn có thể bị phân tích |
+| External | Separate `.map` file | Yes, if map has `sourcesContent` or sources are fetchable | Access control on map URL |
+| Inline | Embedded in bundle | Yes, if map contains source | Public bundle contents |
+| Hidden | Separate file, usually without reference comment | Yes, if file remains public | Deploy rules and CDN |
+| No-sources | Separate file, omits embedded source content | Reduces direct exposure, still reveals metadata | `sources`, `sourceRoot`, and source URLs |
+| No map generated | No map | No exposure via map | Bundle itself can still be analyzed |
 
-## 5. Source map và ranh giới bảo mật của ứng dụng web
+## 5. Source Maps and Web Application Security Boundaries
 
-Trong phạm vi bảo mật trình duyệt, cần hiểu rõ source map tác động đến tính bí mật của mã client như thế nào và không tác động đến những cơ chế nào khác.
+Within browser security, it is important to understand how source maps affect client-side code confidentiality and which other mechanisms they do not affect.
 
-### 5.1 Rủi ro lộ mã nguồn
+### 5.1 Source Code Disclosure Risk
 
-Nếu source map được công khai và chứa sourcesContent, người ngoài có thể khôi phục nội dung nhiều tệp nguồn. Họ có thể hiểu rõ hơn:
+If a source map is publicly accessible and contains `sourcesContent`, outsiders can reconstruct the contents of many source files. They can gain clearer insight into:
 
-- Cách frontend gọi API và cấu trúc request.
-- Tên route, feature flag và chức năng chưa hiển thị trong giao diện.
-- Cách client xử lý token hoặc dữ liệu phiên.
-- Các điều kiện kiểm tra quyền được viết ở phía client.
-- Tên module, thư viện và phiên bản phụ thuộc.
-- Comment, thông tin debug và đường dẫn môi trường phát triển.
+- How the frontend calls APIs and structures requests.
+- Route names, feature flags, and functionality not yet shown in the UI.
+- How the client handles tokens or session data.
+- Permission checks written on the client side.
+- Module names, libraries, and dependency versions.
+- Comments, debug information, and development environment paths.
 
-Mã client vốn có thể được phân tích từ bundle. Source map làm quá trình đó nhanh và rõ ràng hơn. Đây là rủi ro về tiết lộ thông tin và tăng khả năng trinh sát, không tự động đồng nghĩa với việc attacker có quyền truy cập dữ liệu server.
+Client-side code can already be analyzed from the bundle. Source maps make that process faster and clearer. This is an information disclosure and reconnaissance-amplification risk, and does not automatically mean an attacker has access to server data.
 
-### 5.2 Source map không thay thế authorization
+### 5.2 Source Maps Do Not Replace Authorization
 
-Một ứng dụng không được dựa vào việc người dùng không biết tên API, route hoặc tên hàm để bảo vệ tài nguyên.
+An application must never rely on users not knowing API names, routes, or function names to protect resources.
 
-Server phải xác thực người gọi và kiểm tra quyền trên từng tài nguyên, hành động và tenant. Việc ẩn source map không sửa được endpoint thiếu authorization. Ngược lại, source map công khai cũng không nên làm lộ dữ liệu mà server đã bảo vệ đúng cách.
+The server must authenticate callers and check permissions on every resource, action, and tenant. Hiding source maps does not fix an endpoint missing authorization. Conversely, a public source map should not expose data that the server already protects properly.
 
-### 5.3 Không đưa secret vào mã frontend
+### 5.3 Do Not Put Secrets in Frontend Code
 
-Không đặt các giá trị sau trong source code sẽ được bundle xuống browser:
+Do not place the following values in source code that will be bundled for the browser:
 
-- Private API key hoặc secret dùng server-to-server.
-- Database password hoặc signing key.
-- Token quản trị dài hạn.
-- Credential của dịch vụ nội bộ.
-- Khóa mã hóa cần giữ bí mật ở server.
+- Private API keys or server-to-server secrets.
+- Database passwords or signing keys.
+- Long-lived administrative tokens.
+- Internal service credentials.
+- Encryption keys that must remain secret on the server.
 
-Nếu secret đã nằm trong bundle hoặc sourcesContent được phát hành, xóa map khỏi CDN chưa đủ. Secret cần được xem là đã lộ và xử lý theo quy trình ứng phó tương ứng, bao gồm thu hồi hoặc xoay vòng nếu phù hợp.
+If a secret ended up in a published bundle or `sourcesContent`, removing the map from the CDN is not enough. The secret must be treated as compromised and handled according to incident response procedures, including revocation or rotation where appropriate.
 
-### 5.4 Đường dẫn nội bộ và thông tin môi trường
+### 5.4 Internal Paths and Environment Information
 
-Đường dẫn như ổ đĩa developer, tên user hệ điều hành, tên workspace, hostname nội bộ hoặc tên project có thể xuất hiện trong sources và sourceRoot nếu build tool ghi chúng vào map.
+Paths such as developer drive letters, OS usernames, workspace names, internal hostnames, or project names can appear in `sources` and `sourceRoot` if the build tool writes them into the map.
 
-Thông tin này có thể giúp attacker suy đoán công nghệ, tổ chức mã và môi trường build. Dùng đường dẫn tương đối hoặc cấu hình path mapping phù hợp; kiểm tra map thực tế trước khi phát hành.
+This information can help attackers infer technologies, code organization, and build environments. Use relative paths or appropriate path mapping configurations; inspect actual maps before release.
 
-### 5.5 CORS, CSP và MIME không phải biện pháp giữ kín map public
+### 5.5 CORS, CSP, and MIME Are Not Controls for Keeping Public Maps Private
 
-CORS chủ yếu kiểm soát việc JavaScript từ origin khác đọc response theo mô hình same-origin và CORS. Nó không biến một URL public thành tài nguyên bí mật. Người dùng có thể truy cập URL bằng công cụ HTTP hoặc môi trường khác nếu máy chủ cho phép.
+CORS primarily controls whether JavaScript from another origin can read a response under the same-origin and CORS model. It does not turn a public URL into a secret resource. Users can fetch the URL with HTTP tools or other environments if the server permits it.
 
-CSP giúp kiểm soát một số nguồn tài nguyên và hành vi của document. CSP không thay thế xác thực và phân quyền ở nơi lưu source map. Cũng không nên dựa vào khác biệt hành vi tải map của DevTools giữa các browser làm ranh giới bảo mật.
+CSP helps control certain resource sources and document behaviors. CSP does not replace authentication and authorization where source maps are stored. Nor should differences in how DevTools loads maps across browsers be relied upon as a security boundary.
 
-Content-Type chính xác và X-Content-Type-Options: nosniff là các cấu hình tốt cho tài nguyên web, nhưng chúng không ngăn người dùng đọc JSON map mà họ đã được phép tải.
+Accurate `Content-Type` and `X-Content-Type-Options: nosniff` are good configurations for web resources, but they do not stop users from reading a JSON map they are already allowed to download.
 
-Muốn giữ map riêng tư, hãy lưu nó ở kho artifact hoặc dịch vụ error monitoring có xác thực, sau đó chỉ cấp quyền cho pipeline và người cần debug.
+To keep maps private, store them in an authenticated artifact repository or error monitoring service, then grant access only to pipelines and people who need to debug.
 
-### 5.6 Source map không tự tạo XSS
+### 5.6 Source Maps Do Not Create XSS on Their Own
 
-Một source map hợp lệ là dữ liệu mô tả ánh xạ. Việc có một tệp map không tự biến nội dung trong đó thành JavaScript được thực thi trong trang.
+A valid source map is mapping data. Having a map file does not turn its contents into JavaScript executed in the page.
 
-Tuy nhiên, source được tiết lộ có thể giúp người kiểm thử nhận ra DOM sink, luồng dữ liệu không tin cậy hoặc logic xử lý HTML. Nếu tìm thấy một điểm yếu XSS trong mã gốc, cần đánh giá và sửa chính điểm yếu đó bằng output encoding, safe DOM APIs, CSP hoặc Trusted Types phù hợp.
+However, disclosed source can help testers spot DOM sinks, untrusted data flows, or HTML processing logic. If an XSS weakness is found in the original code, that weakness must be evaluated and fixed using output encoding, safe DOM APIs, CSP, or Trusted Types as appropriate.
 
-Không nên mô tả việc công khai source map là một lỗ hổng XSS nếu chưa có đường thực thi mã cụ thể.
+Exposing a source map should not be described as an XSS vulnerability without a specific code execution path.
 
-## 6. Cấu hình source map trong quy trình build
+## 6. Configuring Source Maps in the Build Pipeline
 
-Chính sách source map cần được quyết định theo môi trường và mục tiêu vận hành. Môi trường phát triển thường cần map đầy đủ để debug nhanh. Production có thể cần map cho việc giải mã stack trace nhưng không muốn phát hành map công khai.
+Source map policy should be decided per environment and operational goal. Development environments usually need full maps for fast debugging. Production may need maps for stack trace symbolication without wanting to publish maps publicly.
 
 ### 6.1 Webpack
 
-Webpack cung cấp nhiều lựa chọn qua cấu hình devtool. Ví dụ production tạo hidden source map:
+Webpack provides several options through the `devtool` configuration. Production example generating hidden source maps:
 
 ~~~javascript
 module.exports = {
@@ -349,25 +349,25 @@ module.exports = {
 };
 ~~~
 
-Trong pipeline này, cần bảo đảm tệp .map được upload tới dịch vụ theo dõi lỗi hoặc kho artifact riêng, còn bước deploy public chỉ đưa các bundle và tài nguyên được phép phát hành lên CDN.
+In this pipeline, ensure `.map` files are uploaded to an error tracking service or private artifact store, while the public deploy step pushes only allowed bundles and assets to the CDN.
 
-Một số lựa chọn thường gặp:
+Some common options:
 
-| Giá trị devtool | Đặc điểm cần hiểu |
+| `devtool` Value | Characteristics to Understand |
 |---|---|
-| source-map | Tạo map riêng và tham chiếu từ bundle |
-| hidden-source-map | Tạo map riêng nhưng không thêm comment tham chiếu |
-| nosources-source-map | Không nhúng source content vào map |
-| inline-source-map | Nhúng map vào bundle |
-| eval-source-map | Thường hướng tới trải nghiệm development, không nên chọn production chỉ vì build nhanh |
+| `source-map` | Generates a separate map and references it from the bundle |
+| `hidden-source-map` | Generates a separate map without adding the reference comment |
+| `nosources-source-map` | Does not embed source content into the map |
+| `inline-source-map` | Embeds the map inside the bundle |
+| `eval-source-map` | Usually aimed at development experience; should not be chosen for production just for build speed |
 
-Tên chế độ thể hiện hành vi tạo map, không phải policy phân quyền của máy chủ.
+Mode names describe map generation behavior, not server access-control policies.
 
 ### 6.2 Vite
 
-Vite hỗ trợ cấu hình build.sourcemap với các giá trị boolean hoặc chế độ inline/hidden tùy phiên bản và cấu hình build.
+Vite supports `build.sourcemap` with boolean values or `inline`/`hidden` modes depending on version and build config.
 
-Ví dụ:
+Example:
 
 ~~~javascript
 import { defineConfig } from "vite";
@@ -379,11 +379,11 @@ export default defineConfig({
 });
 ~~~
 
-Cấu hình hidden vẫn có thể tạo tệp .map trong output directory. Pipeline deploy phải lọc hoặc chuyển map sang nơi lưu riêng. Luôn đối chiếu hành vi với phiên bản Vite đang dùng và kiểm tra nội dung thư mục build thực tế.
+The `hidden` setting can still produce `.map` files in the output directory. The deploy pipeline must filter or move maps to private storage. Always verify behavior against the Vite version in use and inspect the actual build output directory.
 
-### 6.3 Phân tách artifact public và private
+### 6.3 Separating Public and Private Artifacts
 
-Một pipeline có thể tổ chức kết quả như sau:
+A pipeline can organize outputs as follows:
 
 ~~~text
 build/
@@ -397,319 +397,319 @@ build/
       app.8f31c2.css.map
 ~~~
 
-Bundle được đưa tới CDN hoặc web server. Map được upload tới dịch vụ theo dõi lỗi với release identifier tương ứng.
+Bundles go to the CDN or web server. Maps are uploaded to the error tracking service with the matching release identifier.
 
-Đây là ví dụ tổ chức logic; công cụ build có thể tạo output trong một thư mục duy nhất. Điều quan trọng là bước deploy phân loại artifact rõ ràng trước khi publish.
+This is a logical organization example; build tools may emit output into a single directory. What matters is that the deploy step clearly classifies artifacts before publishing.
 
-### 6.4 Kiểm soát bước deploy
+### 6.4 Controlling the Deploy Step
 
-Pipeline nên có các kiểm tra:
+The pipeline should include checks:
 
-1. Xác định chính sách map cho development, staging và production.
-2. Tạo bundle và map từ cùng một commit.
-3. Kiểm tra map có sourcesContent hay không.
-4. Upload map tới nơi lưu riêng nếu cần symbolication.
-5. Chỉ copy artifact public vào thư mục deploy.
-6. Kiểm tra thư mục public không chứa file .map ngoài allowlist.
-7. Kiểm tra bundle production có comment sourceMappingURL ngoài dự kiến hay không.
-8. Kiểm tra URL map cũ trên CDN và cache sau khi phát hành.
-9. Gắn release identifier để hệ thống lỗi chọn đúng map.
-10. Lưu log phát hành để có thể truy vết artifact.
+1. Define map policies for development, staging, and production.
+2. Build bundles and maps from the same commit.
+3. Check whether maps contain `sourcesContent`.
+4. Upload maps to private storage if symbolication is needed.
+5. Copy only public artifacts into the deploy directory.
+6. Verify the public directory contains no `.map` files outside an allowlist.
+7. Check production bundles for unexpected `sourceMappingURL` comments.
+8. Check old map URLs on the CDN and caches after release.
+9. Attach release identifiers so the error system selects the right map.
+10. Keep release logs for artifact traceability.
 
-Đừng chỉ dựa vào tên file hoặc comment cuối bundle. Một map có thể được public dưới URL dễ đoán ngay cả khi bundle không trỏ tới nó.
+Do not rely solely on filenames or trailing bundle comments. A map can still be publicly accessible at a guessable URL even if the bundle does not point to it.
 
-## 7. Kiểm tra source map bằng DevTools
+## 7. Inspecting Source Maps with DevTools
 
-Thực hiện trong ứng dụng lab hoặc môi trường bạn được phép kiểm thử.
+Perform this in a lab application or environment you are authorized to test.
 
-### 7.1 Kiểm tra DevTools có bật source maps
+### 7.1 Check That DevTools Has Source Maps Enabled
 
-Mở DevTools, vào Settings và tìm phần Sources hoặc Preferences liên quan đến JavaScript source maps và CSS source maps. Tên mục có thể thay đổi theo browser và phiên bản.
+Open DevTools, go to Settings, and look under Sources or Preferences for JavaScript source maps and CSS source maps. Setting names may vary by browser and version.
 
-Sau đó:
+Then:
 
-1. Mở trang ứng dụng.
-2. Vào Network và tải lại trang.
-3. Chọn bundle JavaScript hoặc stylesheet.
-4. Kiểm tra response và comment sourceMappingURL nếu có.
-5. Quan sát request map trong Network.
-6. Mở Sources và tìm source đã được ánh xạ.
+1. Open the application page.
+2. Go to Network and reload the page.
+3. Select a JavaScript bundle or stylesheet.
+4. Inspect the response and `sourceMappingURL` comment if present.
+5. Observe the map request in Network.
+6. Open Sources and locate the mapped source.
 
-Nếu DevTools không hiển thị source gốc, hãy xác minh map có được tạo, URL có đúng và phản hồi map có hợp lệ không.
+If DevTools does not display original sources, verify that the map was generated, the URL is correct, and the map response is valid.
 
-### 7.2 Kiểm tra lỗi ánh xạ
+### 7.2 Diagnosing Mapping Errors
 
-Khi DevTools báo lỗi source map:
+When DevTools reports a source map error:
 
-- Xem URL map cuối cùng mà browser yêu cầu.
-- Kiểm tra status HTTP như 200, 403 hoặc 404.
-- Kiểm tra body có phải JSON source map hợp lệ.
-- Xác nhận version và cấu trúc trường.
-- Kiểm tra map có khớp bundle đang tải.
-- Kiểm tra sourceRoot và các đường dẫn trong sources.
-- Kiểm tra source có được nhúng trong sourcesContent hay phải tải riêng.
-- Xem console có thông báo parse error hoặc network error không.
+- Check the final map URL requested by the browser.
+- Check the HTTP status such as 200, 403, or 404.
+- Verify the body is valid source map JSON.
+- Confirm `version` and field structure.
+- Verify the map matches the loaded bundle.
+- Inspect `sourceRoot` and paths in `sources`.
+- Check whether source is embedded in `sourcesContent` or must be fetched separately.
+- Check the Console for parse errors or network errors.
 
-Không sửa nội dung map để che lỗi. Hãy tạo lại từ đúng build hoặc sửa URL và pipeline phát hành.
+Do not edit map contents to hide errors. Regenerate from the matching build or fix the URL and release pipeline.
 
-### 7.3 Kiểm tra breakpoint và stack trace
+### 7.3 Checking Breakpoints and Stack Traces
 
-Đặt breakpoint trong source gốc được hiển thị bởi DevTools, thực hiện thao tác gây chạy đoạn code rồi xác nhận debugger dừng ở vị trí mong muốn.
+Set a breakpoint in the original source displayed by DevTools, perform the action that triggers that code path, and confirm the debugger pauses at the expected location.
 
-Để kiểm tra stack trace, tạo một lỗi có kiểm soát trong lab. So sánh vị trí khi bật map và khi tắt map. Vị trí sau khi ánh xạ phải trỏ về source và dòng tương ứng của release hiện tại.
+To verify stack traces, trigger a controlled error in the lab. Compare the locations with maps enabled versus disabled. Mapped positions should point to the source file and line matching the current release.
 
-Nếu stack trace trỏ sai source, kiểm tra sự lệch phiên bản giữa bundle và map trước khi nghi ngờ debugger.
+If stack traces point to the wrong source, check for a version mismatch between the bundle and map before suspecting the debugger.
 
-## 8. Kiểm tra rò rỉ source map trong production
+## 8. Checking for Source Map Exposure in Production
 
-Phần này dành cho domain, CDN và ứng dụng thuộc quyền quản lý của bạn.
+This section applies to domains, CDNs, and applications under your management.
 
-### 8.1 Kiểm tra comment trong bundle
+### 8.1 Checking Comments in Bundles
 
-Tải bundle production và tìm sourceMappingURL. Ví dụ:
+Download the production bundle and look for `sourceMappingURL`. Example:
 
 ~~~bash
 curl -fsS https://static.example.test/assets/app.js -o app.js
 grep -n "sourceMappingURL" app.js
 ~~~
 
-Nếu có comment, ghi lại URL map sau khi phân giải theo URL bundle. Nếu không có comment, vẫn tiếp tục kiểm tra thư mục artifact, manifest deploy và CDN vì map có thể tồn tại mà không được tham chiếu.
+If a comment exists, record the map URL resolved relative to the bundle URL. If no comment exists, continue checking artifact directories, deploy manifests, and CDNs because maps may still exist without being referenced.
 
-### 8.2 Kiểm tra URL map đã biết
+### 8.2 Checking Known Map URLs
 
-Nếu bạn biết URL map từ build artifact hoặc comment:
+If you know a map URL from build artifacts or comments:
 
 ~~~bash
 curl -I https://static.example.test/assets/app.js.map
 ~~~
 
-Đánh giá status và header. Nếu cần xác nhận body trong lab:
+Evaluate status and headers. If you need to confirm the body in a lab:
 
 ~~~bash
 curl -fsS https://static.example.test/assets/app.js.map -o app.js.map
 ~~~
 
-Không đưa map production chứa mã nội bộ vào công cụ chia sẻ công khai để phân tích. Nếu phải kiểm tra thủ công, dùng máy và nơi lưu trữ được tổ chức cho phép.
+Do not feed production maps containing internal code into public sharing tools for analysis. If manual inspection is necessary, use machines and storage approved by the organization.
 
-### 8.3 Kiểm tra nội dung map
+### 8.3 Checking Map Contents
 
-Trong môi trường an toàn, kiểm tra:
+In a secure environment, check:
 
-- sourcesContent có chứa source hay không.
-- sources có đường dẫn nội bộ hay tên module nhạy cảm hay không.
-- sourceRoot có chứa path tuyệt đối hoặc hostname nội bộ hay không.
-- Có comment, endpoint nội bộ hoặc tên tính năng chưa phát hành không.
-- Map có thuộc đúng release hay không.
-- Map có thể truy cập không cần xác thực hay không.
+- Whether `sourcesContent` contains source code.
+- Whether `sources` has internal paths or sensitive module names.
+- Whether `sourceRoot` contains absolute paths or internal hostnames.
+- Whether there are comments, internal endpoints, or unreleased feature names.
+- Whether the map belongs to the right release.
+- Whether the map is accessible without authentication.
 
-Đừng chỉ tìm chuỗi password hoặc token rồi kết luận an toàn khi không thấy. Mã nguồn và metadata vẫn có thể tiết lộ logic, kiến trúc hoặc thông tin vận hành.
+Do not just search for "password" or "token" strings and conclude it is safe if none are found. Source code and metadata can still disclose logic, architecture, or operational details.
 
-### 8.4 Kiểm tra cả nguồn phát hành
+### 8.4 Checking All Distribution Origins
 
-Một map có thể được phục vụ từ:
+A map may be served from:
 
-- Web server của ứng dụng.
-- CDN.
-- Object storage public bucket.
+- The application web server.
+- A CDN.
+- A public object storage bucket.
 - Static hosting.
-- Artifact registry được cấu hình public.
-- Error monitoring service có quyền chia sẻ không phù hợp.
+- A publicly configured artifact registry.
+- An error monitoring service with overly broad sharing permissions.
 
-Kiểm tra nơi lưu trữ thực tế và các bản release cũ. Xóa map khỏi thư mục build mới không tự xóa bản đã cache hoặc bản còn nằm ở bucket khác.
+Check actual storage locations and previous releases. Deleting a map from a new build directory does not automatically remove cached copies or copies still sitting in another bucket.
 
-## 9. Xử lý khi phát hiện map bị công khai ngoài ý muốn
+## 9. Handling Unintentionally Exposed Maps
 
-Nếu map production chứa nội dung nội bộ và có thể truy cập công khai:
+If a production map contains internal content and is publicly accessible:
 
-1. Xác nhận URL, release và phạm vi nội dung bị lộ.
-2. Gỡ quyền truy cập public hoặc loại map khỏi vùng public.
-3. Purge cache CDN và kiểm tra các replica hoặc object storage liên quan.
-4. Kiểm tra log truy cập nếu hệ thống có lưu để xác định phạm vi truy cập.
-5. Tìm secret hoặc credential vô tình nằm trong source; thu hồi và xoay vòng theo quy trình nếu phát hiện.
-6. Sửa pipeline để map được lưu ở nơi riêng tư.
-7. Build và deploy lại artifact theo chính sách mới.
-8. Kiểm tra lại URL cũ, URL mới và các release cũ.
-9. Ghi nhận nguyên nhân gốc và bổ sung kiểm tra tự động để ngăn tái diễn.
+1. Confirm the URL, release, and scope of exposed content.
+2. Remove public access or remove the map from public areas.
+3. Purge CDN caches and check related replicas or object storage.
+4. Check access logs if retained to determine access scope.
+5. Search for secrets or credentials accidentally present in source; revoke and rotate per procedure if found.
+6. Fix the pipeline so maps are stored privately.
+7. Rebuild and redeploy artifacts under the new policy.
+8. Recheck old URLs, new URLs, and previous releases.
+9. Document root cause and add automated checks to prevent recurrence.
 
-Không giả định rằng xóa comment sourceMappingURL là đủ. Người dùng có thể đã biết URL map, URL có thể được lưu trong log hoặc cache, và map có thể được truy cập độc lập.
+Do not assume deleting the `sourceMappingURL` comment is enough. Users may already know the map URL, the URL may be in logs or caches, and the map may be accessible independently.
 
-## 10. Những lỗi triển khai thường gặp
+## 10. Common Implementation Mistakes
 
-### 10.1 Nghĩ hidden source map là private
+### 10.1 Thinking Hidden Source Maps Are Private
 
-Hidden thường chỉ bỏ comment tham chiếu trong bundle. Nếu tệp map vẫn được deploy vào public directory, nó vẫn có thể tải được. Phải kiểm tra quyền truy cập thực tế.
+Hidden usually only omits the reference comment in the bundle. If the map file is still deployed to a public directory, it can still be downloaded. Actual access controls must be verified.
 
-### 10.2 Nghĩ no-sources bảo đảm không lộ thông tin
+### 10.2 Thinking No-Sources Guarantees No Information Disclosure
 
-No-sources bỏ nội dung source nhúng, nhưng sources và sourceRoot vẫn có thể tiết lộ cấu trúc dự án. Source gốc cũng có thể tải từ URL khác.
+No-sources removes embedded source content, but `sources` and `sourceRoot` can still expose project structure. Original sources might also be fetchable from another URL.
 
-### 10.3 Chỉ xóa file .map khỏi thư mục local
+### 10.3 Only Deleting `.map` Files from a Local Directory
 
-CDN, object storage, release cũ hoặc cache có thể vẫn giữ map. Kiểm tra toàn bộ nơi phát hành và purge bản cũ theo quy trình.
+CDNs, object storage, old releases, or caches may still hold maps. Check every distribution target and purge old copies per procedure.
 
-### 10.4 Chỉ xóa comment sourceMappingURL
+### 10.4 Only Removing the `sourceMappingURL` Comment
 
-Comment không phải cơ chế xác thực. Nếu map có URL public đã biết hoặc dễ đoán, map vẫn có thể truy cập.
+A comment is not an authentication mechanism. If the map has a known or guessable public URL, it can still be fetched.
 
-### 10.5 Để secret trong source rồi dựa vào minify
+### 10.5 Leaving Secrets in Source and Relying on Minification
 
-Mọi dữ liệu frontend gửi xuống browser đều có thể bị trích xuất. Secret cần được giữ ở server và không được bundle vào client.
+Any frontend data sent to the browser can be extracted. Secrets must remain on the server and never be bundled into the client.
 
-### 10.6 Dùng map không khớp release
+### 10.6 Using Maps That Do Not Match the Release
 
-Map sai phiên bản làm DevTools hiển thị vị trí sai và có thể khiến quá trình xử lý sự cố đi theo hướng không chính xác. Gắn map với release hash hoặc identifier duy nhất.
+A mismatched map causes DevTools to display wrong positions and can mislead incident investigation. Tie maps to a unique release hash or identifier.
 
-### 10.7 Đưa map private vào thư mục public vì tiện deploy
+### 10.7 Placing Private Maps in Public Directories for Deployment Convenience
 
-Nếu toàn bộ thư mục build được đồng bộ lên CDN, map có thể bị phát hành ngoài ý muốn. Phân loại artifact và dùng allowlist cho bước deploy.
+If the entire build folder is synced to a CDN, maps can be published unintentionally. Classify artifacts and use an allowlist in the deploy step.
 
-### 10.8 Dựa vào CORS để bảo vệ map
+### 10.8 Relying on CORS to Protect Maps
 
-CORS không thay thế xác thực. Nếu URL map public, người dùng vẫn có thể tải bằng công cụ HTTP. Dùng kho lưu trữ riêng và cơ chế kiểm soát truy cập.
+CORS does not replace authentication. If a map URL is public, users can still download it using HTTP tools. Use private storage and access control mechanisms.
 
-### 10.9 Không kiểm tra sourceRoot và đường dẫn nguồn
+### 10.9 Not Checking `sourceRoot` and Source Paths
 
-Map có thể chứa đường dẫn workstation, workspace hoặc hostname nội bộ. Kiểm tra metadata trước khi công khai.
+Maps can contain workstation paths, workspace names, or internal hostnames. Inspect metadata before making anything public.
 
-### 10.10 Nghĩ source map tự tạo ra XSS
+### 10.10 Thinking Source Maps Create XSS by Themselves
 
-Source map là dữ liệu ánh xạ. Muốn kết luận XSS phải xác định đường dữ liệu không tin cậy đi tới sink có thể thực thi. Không đánh đồng việc lộ source với thực thi mã.
+Source maps are mapping data. To conclude XSS, you must identify an untrusted data path reaching an executable sink. Do not equate source exposure with code execution.
 
-## 11. Quy trình review source map trước khi phát hành
+## 11. Pre-Release Source Map Review Process
 
-Một quy trình review có thể áp dụng cho frontend web:
+A review workflow applicable to web frontends:
 
-1. Xác định mục đích cần source map: debug tại browser, symbolication stack trace hay cả hai.
-2. Chọn chế độ map theo từng môi trường.
-3. Xác định map nào được public và map nào phải private.
-4. Kiểm tra sourcesContent và metadata.
-5. Xác nhận không có secret trong source hoặc bundle.
-6. Gắn bundle và map với cùng release identifier.
-7. Upload map private trước hoặc cùng thời điểm phát hành theo pipeline.
-8. Loại map private khỏi thư mục public.
-9. Kiểm tra comment sourceMappingURL trong bundle đã phát hành.
-10. Kiểm tra URL .map đã biết bằng request không có credential.
-11. Kiểm tra CDN, storage và artifact registry.
-12. Kiểm tra cache và release cũ.
-13. Thử giải mã một stack trace của release để xác nhận map private hoạt động.
-14. Lưu kết quả kiểm tra cùng thông tin build.
+1. Determine why source maps are needed: browser debugging, stack trace symbolication, or both.
+2. Select the map mode per environment.
+3. Specify which maps may be public and which must be private.
+4. Check `sourcesContent` and metadata.
+5. Confirm no secrets exist in source or bundles.
+6. Tag bundles and maps with the same release identifier.
+7. Upload private maps before or alongside release according to pipeline order.
+8. Exclude private maps from public directories.
+9. Check `sourceMappingURL` comments in published bundles.
+10. Test known `.map` URLs with unauthenticated requests.
+11. Check CDNs, storage, and artifact registries.
+12. Check caches and previous releases.
+13. Test symbolicating a release stack trace to confirm private maps work.
+14. Store verification results alongside build metadata.
 
-## 12. Bài thực hành
+## 12. Hands-On Labs
 
-Thực hiện các bài sau trong project local hoặc lab do bạn kiểm soát. Không cố ý phát hành source map chứa mã nội bộ lên một website public để thử nghiệm.
+Perform the following exercises in a local project or lab you control. Do not intentionally publish source maps containing internal code to a public website for testing.
 
-### Bài 1: Quan sát source map cơ bản
+### Lab 1: Observing Basic Source Maps
 
-Tạo một ứng dụng JavaScript nhỏ có hai module. Build bundle với source map ở chế độ development. Mở trang bằng browser, bật DevTools và quan sát source gốc trong Sources.
+Create a small JavaScript application with two modules. Build the bundle with source maps in development mode. Open the page in a browser, open DevTools, and observe the original sources in Sources.
 
-Ghi lại URL bundle, URL map và vị trí comment sourceMappingURL.
+Record the bundle URL, map URL, and position of the `sourceMappingURL` comment.
 
-### Bài 2: So sánh khi tắt source map
+### Lab 2: Comparing with Source Maps Disabled
 
-Tắt tùy chọn JavaScript source maps trong DevTools hoặc tạo build không có map. Tạo một lỗi có kiểm soát và so sánh stack trace giữa hai lần chạy.
+Disable JavaScript source maps in DevTools or create a build without maps. Trigger a controlled error and compare stack traces between the two runs.
 
-Giải thích phần nào thay đổi và vì sao ứng dụng vẫn thực thi bundle.
+Explain what changes and why the application still executes the bundle.
 
-### Bài 3: Đọc cấu trúc JSON map
+### Lab 3: Reading JSON Map Structure
 
-Mở tệp .map trong môi trường local. Xác định version, file, sources, sourcesContent, sourceRoot, names và mappings.
+Open a `.map` file in a local environment. Identify `version`, `file`, `sources`, `sourcesContent`, `sourceRoot`, `names`, and `mappings`.
 
-Kiểm tra số phần tử trong sources và sourcesContent có tương ứng không. Tìm các đường dẫn có thể tiết lộ workspace hoặc cấu trúc repository.
+Verify whether the element counts in `sources` and `sourcesContent` correspond. Look for paths that could expose workspace or repository structure.
 
-### Bài 4: So sánh external và inline
+### Lab 4: Comparing External and Inline
 
-Tạo hai bản build lab: một bản dùng external map và một bản dùng inline map. So sánh kích thước bundle, số request Network và khả năng truy cập nội dung map.
+Create two lab builds: one using external maps and one using inline maps. Compare bundle size, Network request count, and accessibility of map content.
 
-Không dùng inline map cho production chỉ vì thao tác cấu hình đơn giản.
+Do not use inline maps in production just because configuration is simpler.
 
-### Bài 5: Kiểm tra hidden source map
+### Lab 5: Testing Hidden Source Maps
 
-Tạo build hidden source map bằng công cụ build đang dùng. Xác nhận bundle không có comment tham chiếu theo cấu hình đó và tệp map vẫn được tạo.
+Create a hidden source map build with your build tool. Confirm the bundle has no reference comment under that config and that the map file is still generated.
 
-Sau đó thử deploy map vào thư mục public của máy chủ lab và kiểm tra URL. Kết quả cần cho thấy việc bỏ comment không ngăn truy cập nếu server vẫn phục vụ file.
+Then test deploying the map to the public directory of a lab server and check the URL. Results should show that omitting the comment does not prevent access if the server still serves the file.
 
-### Bài 6: Kiểm tra no-sources source map
+### Lab 6: Testing No-Sources Source Maps
 
-Tạo map không nhúng sourcesContent. Kiểm tra sources, sourceRoot và các URL source. Ghi nhận metadata còn lại và xác định source có thể được tải từ nơi khác hay không.
+Generate a map without embedded `sourcesContent`. Inspect `sources`, `sourceRoot`, and source URLs. Note remaining metadata and determine whether sources can be fetched elsewhere.
 
-### Bài 7: Kiểm tra pipeline deploy
+### Lab 7: Testing the Deploy Pipeline
 
-Tạo một thư mục public và một thư mục private cho artifact. Viết bước deploy chỉ copy bundle, CSS và tài nguyên được allowlist vào public; map được upload tới nơi lưu riêng.
+Create a public directory and a private directory for artifacts. Write a deploy step that copies only allowlisted bundles, CSS, and assets into public; upload maps to private storage.
 
-Sau deploy, xác nhận request không credential tới URL map trả về kết quả không thể truy cập theo policy. Đồng thời xác nhận hệ thống debug vẫn giải mã stack trace bằng map private.
+After deployment, confirm unauthenticated requests to map URLs return inaccessible according to policy. Also verify the debugging system can still symbolicate stack traces using the private map.
 
-### Bài 8: Kiểm tra release mismatch
+### Lab 8: Testing Release Mismatch
 
-Dùng bundle từ build A và map từ build B trong lab. Quan sát lỗi ánh xạ hoặc vị trí không chính xác. Khôi phục map đúng release và ghi lại cách pipeline ngăn nhầm lẫn này.
+Use a bundle from build A with a map from build B in the lab. Observe mapping errors or inaccurate positions. Restore the map matching the release and document how the pipeline prevents this mismatch.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-**1. Source map giải quyết vấn đề gì?**
+**1. What problem do source maps solve?**
 
-Source map ánh xạ vị trí trong mã generated về vị trí trong source ban đầu để DevTools hỗ trợ debug, breakpoint và stack trace dễ hiểu hơn.
+Source maps map positions in generated code back to positions in original source so DevTools can support debugging, breakpoints, and clearer stack traces.
 
-**2. Browser thực thi bundle hay source được ánh xạ?**
+**2. Does the browser execute the bundle or the mapped source?**
 
-Browser thực thi bundle đã tải. Source map hỗ trợ công cụ debug diễn giải vị trí trong mã generated.
+The browser executes the downloaded bundle. Source maps help debugging tools interpret positions in generated code.
 
-**3. sourceMappingURL có tác dụng gì?**
+**3. What does `sourceMappingURL` do?**
 
-Đây là chỉ thị trong bundle hoặc stylesheet cho biết vị trí source map tương ứng.
+It is a directive in a bundle or stylesheet indicating the location of the corresponding source map.
 
-**4. sources và sourcesContent khác nhau thế nào?**
+**4. How do `sources` and `sourcesContent` differ?**
 
-sources liệt kê định danh hoặc đường dẫn source; sourcesContent có thể chứa nội dung thực tế của từng source.
+`sources` lists source identifiers or paths; `sourcesContent` can contain the actual content of each source.
 
-**5. Vì sao source map công khai có thể làm lộ mã nguồn?**
+**5. Why can public source maps expose source code?**
 
-Map có thể nhúng nội dung source trong sourcesContent hoặc cung cấp đường dẫn để công cụ tải source. Người truy cập có thể đọc lại mã dễ dàng hơn.
+Maps can embed source content in `sourcesContent` or provide paths for tools to fetch sources. Visitors can read the code much more easily.
 
-**6. Hidden source map có tự bảo vệ tệp map không?**
+**6. Does a hidden source map protect the map file automatically?**
 
-Không. Hidden thường bỏ comment tham chiếu trong bundle. Nếu map vẫn nằm ở URL public, người dùng vẫn có thể tải.
+No. Hidden typically omits the reference comment in the bundle. If the map still sits at a public URL, users can still download it.
 
-**7. No-sources source map có loại bỏ mọi thông tin nhạy cảm không?**
+**7. Does a no-sources source map remove all sensitive information?**
 
-Không. Tên tệp, sourceRoot, đường dẫn và metadata ánh xạ vẫn có thể tiết lộ cấu trúc dự án; source cũng có thể truy cập từ nơi khác.
+No. Filenames, `sourceRoot`, paths, and mapping metadata can still reveal project structure; sources might also be accessible elsewhere.
 
-**8. Có thể dùng CORS để giữ bí mật một map public không?**
+**8. Can CORS be used to keep a public map secret?**
 
-Không. CORS không phải cơ chế xác thực hoặc phân quyền cho tài nguyên public.
+No. CORS is not an authentication or authorization mechanism for public resources.
 
-**9. Vì sao bundle và map phải cùng release?**
+**9. Why must the bundle and map match the same release?**
 
-Nếu không khớp, DevTools có thể ánh xạ dòng và vị trí sang source khác, khiến việc debug và xử lý sự cố sai lệch.
+If they do not match, DevTools can map lines and positions to different code, misleading debugging and incident response.
 
-**10. Nếu secret bị phát hiện trong sourcesContent, cần làm gì?**
+**10. If a secret is discovered in `sourcesContent`, what must be done?**
 
-Xem secret là có khả năng đã lộ, thu hồi hoặc xoay vòng theo quy trình, gỡ map khỏi nơi public, purge cache và sửa pipeline để ngăn tái diễn.
+Treat the secret as potentially compromised, revoke or rotate it per procedure, remove the map from public locations, purge caches, and fix the pipeline to prevent recurrence.
 
-## 14. Checklist bảo mật source map
+## 14. Source Map Security Checklist
 
-- [ ] Đã xác định mục đích tạo source map cho từng môi trường.
-- [ ] Development có map phù hợp để debug.
-- [ ] Production có chính sách rõ ràng về map public và private.
-- [ ] Bundle và map được tạo từ cùng commit và release.
-- [ ] Map private được upload tới kho artifact hoặc dịch vụ theo dõi lỗi có kiểm soát truy cập.
-- [ ] Map private không nằm trong thư mục public được deploy.
-- [ ] Đã kiểm tra comment sourceMappingURL trong bundle production.
-- [ ] Đã kiểm tra các URL map có thể truy cập mà không cần credential.
-- [ ] Đã kiểm tra cả CDN, object storage và artifact registry.
-- [ ] Đã kiểm tra sourcesContent.
-- [ ] Đã kiểm tra sources và sourceRoot để tìm đường dẫn nội bộ.
-- [ ] Không có secret trong source hoặc bundle frontend.
-- [ ] Đã hiểu hidden không đồng nghĩa private.
-- [ ] Đã hiểu no-sources vẫn có thể tiết lộ metadata.
-- [ ] Không dựa vào CORS, CSP, minification hoặc tên file để bảo vệ map.
-- [ ] Đã có quy trình purge map cũ và cache khi phát hiện phát hành nhầm.
-- [ ] Đã xác nhận stack trace có thể được giải mã bằng map đúng release.
-- [ ] Đã lưu bằng chứng kiểm tra cho lần phát hành.
+- [ ] Purpose of generating source maps defined for each environment.
+- [ ] Development has suitable maps for debugging.
+- [ ] Production has a clear policy for public vs. private maps.
+- [ ] Bundles and maps are built from the same commit and release.
+- [ ] Private maps are uploaded to an access-controlled artifact store or error tracking service.
+- [ ] Private maps are excluded from deployed public directories.
+- [ ] Production bundles checked for `sourceMappingURL` comments.
+- [ ] Map URLs tested for unauthenticated accessibility.
+- [ ] CDNs, object storage, and artifact registries checked.
+- [ ] `sourcesContent` inspected.
+- [ ] `sources` and `sourceRoot` inspected for internal paths.
+- [ ] No secrets in frontend source or bundles.
+- [ ] Understood that hidden does not mean private.
+- [ ] Understood that no-sources can still reveal metadata.
+- [ ] Not relying on CORS, CSP, minification, or filenames to protect maps.
+- [ ] Process in place to purge old maps and caches if accidentally published.
+- [ ] Verified stack traces can be symbolicated using matching-release maps.
+- [ ] Verification evidence recorded for the release.
 
-## Ghi nhớ
+## Takeaways
 
-Source map giúp DevTools ánh xạ mã đã build về mã nguồn ban đầu để debug. Browser vẫn thực thi bundle; map là dữ liệu hỗ trợ công cụ phát triển. Source map có thể tiết lộ source, tên module và đường dẫn nội bộ, đặc biệt khi sourcesContent được nhúng. Hidden chỉ bỏ chỉ thị tham chiếu, còn no-sources chỉ bỏ nội dung source nhúng; cả hai đều không thay thế kiểm soát truy cập. Với production, hãy gắn map đúng release, lưu map cần thiết ở nơi riêng tư, loại chúng khỏi artifact public và kiểm tra URL thực tế sau deploy. Không bao giờ đặt secret trong mã frontend.
+Source maps help DevTools map built code back to original source code for debugging. The browser still executes the bundle; maps are developer-tool data. Source maps can disclose source code, module names, and internal paths, especially when `sourcesContent` is embedded. Hidden only omits the reference directive, and no-sources only omits embedded source content; neither replaces access control. For production, bind maps to the exact release, store needed maps privately, exclude them from public artifacts, and test actual URLs after deployment. Never put secrets in frontend code.
 
-## Tài liệu tham khảo
+## References
 
 - [ECMA-426: Source Map Format](https://tc39.es/ecma426/)
 - [MDN: Source maps](https://developer.mozilla.org/en-US/docs/Glossary/Source_map)

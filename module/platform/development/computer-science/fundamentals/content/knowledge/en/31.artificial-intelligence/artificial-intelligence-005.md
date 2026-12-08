@@ -1,157 +1,157 @@
-# Huấn luyện, suy luận và sự khác nhau về chi phí thực hiện
+# Training, Inference, and Differences in Execution Cost
 
-## 1. Hai công việc khác nhau trong một hệ thống trí tuệ nhân tạo
+## 1. Two Distinct Tasks in an Artificial Intelligence System
 
-Một hệ thống trí tuệ nhân tạo (Artificial Intelligence, AI) có thể học từ các ví dụ để tạo ra một mô hình, rồi dùng mô hình đó giải quyết những yêu cầu mới. Hai hoạt động quan trọng nhất là:
+An artificial intelligence (AI) system can learn from examples to create a model, then use that model to handle new requests. The two most important activities are:
 
-- **Huấn luyện (training):** tìm hoặc điều chỉnh các **tham số** của mô hình dựa trên dữ liệu và một mục tiêu học tập.
-- **Suy luận (inference):** sử dụng mô hình đã có tham số để tính đầu ra cho dữ liệu mới, chẳng hạn dự đoán nhãn, tính điểm gợi ý hoặc sinh câu trả lời.
+- **Training:** finding or adjusting the model's **parameters** based on data and a learning objective.
+- **Inference:** using a model with existing parameters to compute outputs for new data, such as predicting labels, scoring recommendations, or generating answers.
 
-Trong chương **Trí tuệ nhân tạo** của nền tảng **COMPUTER_SCIENCE_FUNDAMENTALS**, sự phân biệt này kết nối trực tiếp với các khái niệm đã quen thuộc trong khoa học máy tính: thuật toán, cấu trúc dữ liệu, độ phức tạp tính toán, quản lý bộ nhớ, xử lý song song, hệ điều hành, mạng và cơ sở dữ liệu.
+In the **Artificial Intelligence** chapter of **COMPUTER_SCIENCE_FUNDAMENTALS**, this distinction connects directly to familiar computer science concepts: algorithms, data structures, computational complexity, memory management, parallel processing, operating systems, networks, and databases.
 
-**Ví dụ trên nền tảng học tập:** Để nhận biết một câu trả lời thuộc chủ đề “cấu trúc dữ liệu” hay “mạng máy tính”, hệ thống có thể huấn luyện một bộ phân loại từ nhiều câu trả lời đã gắn nhãn. Khi người học nhập câu trả lời mới, hệ thống chạy suy luận để dự đoán chủ đề. Không cần huấn luyện lại mô hình mỗi lần có một yêu cầu; nhưng sau một thời gian, hệ thống có thể dùng dữ liệu mới để huấn luyện lại nếu có lý do chính đáng.
+**Learning-platform example:** To recognize whether an answer belongs to "data structures" or "computer networks," a system can train a classifier on many labeled answers. When a learner enters a new answer, the system runs inference to predict the topic. There is no need to retrain the model on every single request; however, after some time, the system may retrain using new data if warranted.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Mô tả đầu vào, phép tính và đầu ra của quá trình huấn luyện so với suy luận.
-2. Giải thích vai trò của hàm mất mát, lan truyền ngược, thuật toán tối ưu và tham số mô hình.
-3. Ước lượng chi phí tính toán bằng số mẫu, số vòng lặp, kích thước mô hình và số yêu cầu suy luận.
-4. Phân biệt **chi phí tính toán**, **bộ nhớ**, **độ trễ**, **thông lượng** và **chi phí vận hành tổng thể**.
-5. Phân tích cách lựa chọn mô hình, phần cứng và kỹ thuật tối ưu theo một kịch bản thực tế.
+1. Describe the inputs, computations, and outputs of training compared with inference.
+2. Explain the roles of loss functions, backpropagation, optimization algorithms, and model parameters.
+3. Estimate computational cost using sample count, iteration count, model size, and inference request volume.
+4. Distinguish **computational cost**, **memory**, **latency**, **throughput**, and **total operating cost**.
+5. Analyze how to choose models, hardware, and optimization techniques for a practical scenario.
 
-## 2. Một mô hình là một hàm có tham số
+## 2. A Model Is a Parameterized Function
 
-Xét mô hình có đầu vào \(x\), đầu ra \(\hat{y}\) và tập tham số \(\theta\):
+Consider a model with input \(x\), output \(\hat{y}\), and parameter set \(\theta\):
 
 \[
 \hat{y}=f_{\theta}(x).
 \]
 
-Với bài toán phân loại, \(\hat{y}\) có thể là điểm số hoặc xác suất của các lớp; với hồi quy, đó có thể là một con số; với mô hình ngôn ngữ, đầu ra thường được xây dựng bằng việc dự đoán token tiếp theo nhiều lần.
+For classification, \(\hat{y}\) can be class scores or probabilities; for regression, it can be a number; for language models, outputs are typically constructed by predicting the next token repeatedly.
 
-- **Trong suy luận**, chương trình nhận \(x\), đọc các tham số \(\theta\), tính \(f_{\theta}(x)\) và trả kết quả.
-- **Trong huấn luyện**, chương trình cần dữ liệu mẫu \(D=\{(x_i,y_i)\}_{i=1}^{N}\), đo sai số, rồi cập nhật \(\theta\) để mô hình tạo đầu ra phù hợp hơn với mục tiêu.
+- **During inference**, the program receives \(x\), reads parameters \(\theta\), computes \(f_{\theta}(x)\), and returns the result.
+- **During training**, the program requires sample data \(D=\{(x_i,y_i)\}_{i=1}^{N}\), measures error, and updates \(\theta\) so the model produces outputs better aligned with the target.
 
-Không phải mọi hệ AI đều học theo cách này. Các hệ luật (rule-based) có thể không có tham số cần huấn luyện; một số kỹ thuật học không giám sát, học tăng cường hay tìm kiếm sử dụng tín hiệu học và quy trình khác. Trong bài, mô hình **học có giám sát với tối ưu bằng gradient** được dùng làm ví dụ để làm rõ phép tính và chi phí.
+Not every AI system learns this way. Rule-based systems may have no trainable parameters; some unsupervised, reinforcement learning, or search techniques use different learning signals and procedures. In this lesson, **supervised learning with gradient-based optimization** is used to illustrate computations and costs.
 
-| Câu hỏi | Huấn luyện | Suy luận |
+| Question | Training | Inference |
 | --- | --- | --- |
-| Mục đích | Điều chỉnh mô hình để giảm sai số theo mục tiêu | Sử dụng mô hình để tạo đầu ra |
-| Đầu vào điển hình | Dữ liệu, nhãn/tín hiệu học, tham số hiện tại và cấu hình tối ưu | Dữ liệu mới, tham số đã huấn luyện và cấu hình chạy |
-| Đầu ra chính | Bộ tham số mới, thống kê huấn luyện, bản lưu mô hình | Dự đoán, điểm số, phân loại hoặc nội dung sinh ra |
-| Phép tính | Chạy mô hình, tính mất mát, gradient, cập nhật | Chủ yếu chạy mô hình theo chiều tiến |
-| Tần suất | Theo đợt, lịch định kỳ hoặc liên tục tùy hệ thống | Theo yêu cầu hoặc theo lô |
-| Đặc trưng vận hành | Thường cần nhiều dữ liệu, bộ nhớ và phép tính lặp | Thường ưu tiên thời gian phản hồi và năng lực phục vụ nhiều yêu cầu |
-| Thay đổi tham số? | Có | Thông thường không |
+| Purpose | Adjust the model to reduce error against an objective | Use the model to generate outputs |
+| Typical inputs | Data, labels/learning signals, current parameters, optimizer configuration | New data, trained parameters, runtime configuration |
+| Primary outputs | Updated parameter set, training statistics, saved model checkpoint | Predictions, scores, classifications, or generated content |
+| Computation | Run model, compute loss, gradients, parameter updates | Primarily forward execution of the model |
+| Frequency | Batch, scheduled intervals, or continuous depending on the system | On-demand or in batches |
+| Operational traits | Often requires large data, memory, and iterative compute | Often prioritizes response time and serving many requests |
+| Parameters modified? | Yes | Normally no |
 
-## 3. Huấn luyện diễn ra như thế nào?
+## 3. How Does Training Work?
 
-### 3.1. Từ dữ liệu đến hàm mất mát
+### 3.1. From Data to Loss Function
 
-Với \(N\) ví dụ huấn luyện và hàm đo sai số \(\ell\), một cách định nghĩa mục tiêu là:
+Given \(N\) training examples and a per-sample error function \(\ell\), one way to define the objective is:
 
 \[
 L(\theta)=\frac{1}{N}\sum_{i=1}^{N}\ell(f_\theta(x_i),y_i).
 \]
 
-Hàm **mất mát** (loss) cho biết mô hình hiện tại sai lệch thế nào so với mục tiêu đã chọn. Một thuật toán tối ưu như **stochastic gradient descent (SGD)** cập nhật tham số theo hướng làm giảm mất mát:
+The **loss** function indicates how far the current model deviates from the chosen target. An optimizer such as **stochastic gradient descent (SGD)** updates parameters in the direction that lowers loss:
 
 \[
 \theta_{t+1}=\theta_t-\eta\nabla_{\theta}L_B(\theta_t).
 \]
 
-Trong đó:
+Where:
 
-- \(\eta\) là **tốc độ học** (learning rate).
-- \(B\) là một **mini-batch**, tức nhóm ví dụ dùng cho một lần cập nhật.
-- \(\nabla_{\theta}L_B\) là **gradient**, cho biết mất mát thay đổi ra sao khi thay đổi từng tham số.
+- \(\eta\) is the **learning rate**.
+- \(B\) is a **mini-batch**, the group of examples used for one update step.
+- \(\nabla_{\theta}L_B\) is the **gradient**, showing how loss changes with respect to each parameter.
 
-Đối với mạng nơ-ron, quá trình tính gradient thường dùng **lan truyền ngược (backpropagation)** kết hợp quy tắc dây chuyền trong đạo hàm. Việc cập nhật tham số có thể dùng SGD, Adam hoặc thuật toán khác.
+For neural networks, computing gradients normally uses **backpropagation** combined with the chain rule from calculus. Parameter updates may use SGD, Adam, or another optimizer.
 
-### 3.2. Các bước của một vòng huấn luyện
+### 3.2. Steps in a Training Loop
 
 ~~~mermaid
 flowchart TD
-    A["Tập dữ liệu huấn luyện"] --> B["Chọn mini-batch"]
-    B --> C["Forward pass: tính dự đoán"]
-    C --> D["Tính hàm mất mát"]
-    D --> E["Backward pass: tính gradient"]
-    E --> F["Optimizer cập nhật tham số"]
-    F --> G{"Còn bước huấn luyện?"}
-    G -- "Có" --> B
-    G -- "Không" --> H["Đánh giá và lưu mô hình"]
-    H --> I["Triển khai phục vụ suy luận"]
+    A["Training dataset"] --> B["Select mini-batch"]
+    B --> C["Forward pass: compute predictions"]
+    C --> D["Compute loss function"]
+    D --> E["Backward pass: compute gradients"]
+    E --> F["Optimizer updates parameters"]
+    F --> G{"More training steps?"}
+    G -- "Yes" --> B
+    G -- "No" --> H["Evaluate and save model"]
+    H --> I["Deploy for inference serving"]
 ~~~
 
-Một **epoch** là một lượt đi qua toàn bộ tập dữ liệu huấn luyện theo quy trình đã chọn. Nếu có \(N\) mẫu và mini-batch kích thước \(B\), số bước cập nhật trong mỗi epoch thường xấp xỉ \(\lceil N/B\rceil\). Huấn luyện \(E\) epoch tạo khoảng \(E\lceil N/B\rceil\) bước cập nhật; số bước thực tế có thể khác nếu lấy mẫu đặc biệt, bỏ batch cuối hoặc dừng sớm.
+An **epoch** is one pass through the entire training dataset under the chosen procedure. With \(N\) samples and mini-batch size \(B\), the number of update steps per epoch is typically around \(\lceil N/B\rceil\). Training for \(E\) epochs yields roughly \(E\lceil N/B\rceil\) update steps; the exact step count can differ with special sampling, dropping the final incomplete batch, or early stopping.
 
-Huấn luyện không chỉ là tính toán. Dữ liệu còn phải được đọc từ ổ lưu trữ, giải mã, làm sạch, chuyển đổi và đưa lên bộ nhớ của thiết bị tính toán. Với hệ nhiều máy, các máy còn cần truyền gradient hoặc tham số qua mạng để phối hợp.
+Training is not just arithmetic. Data must also be read from storage, decoded, cleaned, transformed, and transferred into compute device memory. In multi-machine setups, nodes must also exchange gradients or parameters over the network to coordinate.
 
-### 3.3. Dữ liệu huấn luyện, xác thực và kiểm thử
+### 3.3. Training, Validation, and Test Data
 
-Ba tập dữ liệu phục vụ ba mục đích khác nhau:
+Three datasets serve three different roles:
 
-| Tập dữ liệu | Vai trò | Có được dùng để cập nhật tham số trực tiếp? |
+| Dataset | Role | Used to Update Parameters Directly? |
 | --- | --- | --- |
-| **Training** | Tính mất mát và gradient để học | Có |
-| **Validation** | Chọn siêu tham số, theo dõi overfitting, quyết định dừng sớm | Không, trong quy trình tách tập thông thường |
-| **Test** | Đánh giá cuối trên dữ liệu chưa dùng để lựa chọn mô hình | Không |
+| **Training** | Compute loss and gradients to learn | Yes |
+| **Validation** | Choose hyperparameters, monitor overfitting, decide early stopping | No, in standard splitting workflows |
+| **Test** | Final evaluation on data unused during model selection | No |
 
-Nếu thông tin từ tập test bị dùng lặp lại để chỉnh mô hình, phép đánh giá có thể trở nên quá lạc quan. Với dữ liệu theo thời gian, cách chia tập cũng nên phản ánh thời điểm triển khai, nhằm hạn chế **rò rỉ dữ liệu (data leakage)**.
+If test set feedback is used repeatedly to tweak the model, evaluation becomes overly optimistic. For time-ordered data, splits should also reflect deployment timing to limit **data leakage**.
 
-## 4. Ví dụ tính tay: một bước huấn luyện khác gì một lần suy luận?
+## 4. Hand-Calculated Example: How One Training Step Differs from One Inference Call
 
-Xét mô hình hồi quy tuyến tính:
+Consider a linear regression model:
 
 \[
 \hat{y}=wx+b.
 \]
 
-Giả sử một ví dụ có \(x=2\), giá trị đúng \(y=5\), tham số ban đầu \(w=1,\ b=0\). Ta dùng mất mát cho một mẫu:
+Suppose an example has \(x=2\), true value \(y=5\), and initial parameters \(w=1,\ b=0\). We use a per-sample loss:
 
 \[
 \ell=\tfrac12(\hat{y}-y)^2.
 \]
 
-**Bước 1 – chạy chiều tiến:** \(\hat{y}=1\times2+0=2\).
+**Step 1 – Forward pass:** \(\hat{y}=1\times2+0=2\).
 
-**Bước 2 – đo sai số:** \(\ell=\tfrac12(2-5)^2=4{,}5\).
+**Step 2 – Measure error:** \(\ell=\tfrac12(2-5)^2=4.5\).
 
-**Bước 3 – tính gradient:**
+**Step 3 – Compute gradients:**
 
 \[
 \frac{\partial\ell}{\partial w}=(\hat{y}-y)x=(-3)\times2=-6,\quad
 \frac{\partial\ell}{\partial b}=\hat{y}-y=-3.
 \]
 
-**Bước 4 – cập nhật với \(\eta=0{,}1\):**
+**Step 4 – Update with \(\eta=0.1\):**
 
 \[
-w_{\mathrm{mới}}=1-0{,}1(-6)=1{,}6,\qquad
-b_{\mathrm{mới}}=0-0{,}1(-3)=0{,}3.
+w_{\mathrm{new}}=1-0.1(-6)=1.6,\qquad
+b_{\mathrm{new}}=0-0.1(-3)=0.3.
 \]
 
-Ở lần chạy tiếp theo trên chính đầu vào này, dự đoán là \(1{,}6\times2+0{,}3=3{,}5\), mất mát còn \(1{,}125\). Đây là minh họa về **một bước cập nhật**, không chứng minh mô hình đã khái quát tốt trên dữ liệu chưa gặp.
+On the next pass over this same input, the prediction is \(1.6\times2+0.3=3.5\), lowering the loss to \(1.125\). This illustrates **one update step**; it does not prove the model generalizes well to unseen data.
 
-Ngược lại, một lần **suy luận** chỉ tính \(wx+b\) với tham số đang có. Không cần giá trị đúng \(y\), không tính gradient và không thay đổi \(w,b\).
+By contrast, a single **inference** call only computes \(wx+b\) with current parameters. No ground-truth \(y\) is needed, no gradients are computed, and \(w,b\) do not change.
 
-### 4.1. Đoạn mã Python tối giản
+### 4.1. Minimal Python Code
 
-Đoạn mã này thực hiện hồi quy tuyến tính bằng vòng lặp thuần Python để làm rõ sự khác biệt. Với bài toán lớn, các thư viện học máy dùng phép toán ma trận và phần cứng chuyên dụng hiệu quả hơn.
+This snippet implements linear regression with pure-Python loops to highlight the difference. For large problems, machine learning frameworks use matrix operations and specialized hardware far more efficiently.
 
 ~~~python
-# Dữ liệu minh họa: quy luật mục tiêu y = 2*x + 1
+# Illustrative data: target pattern y = 2*x + 1
 train_data = [(0.0, 1.0), (1.0, 3.0), (2.0, 5.0), (3.0, 7.0)]
 w, b = 0.0, 0.0
 learning_rate = 0.1
 
 def predict(x, weight, bias):
-    # Suy luận: chỉ tính kết quả, không cập nhật tham số
+    # Inference: only compute output, do not update parameters
     return weight * x + bias
 
-# Huấn luyện bằng gradient descent trên toàn bộ tập nhỏ
+# Train via gradient descent on the whole small dataset
 for epoch in range(300):
     grad_w, grad_b = 0.0, 0.0
 
@@ -164,329 +164,329 @@ for epoch in range(300):
     w -= learning_rate * grad_w / n
     b -= learning_rate * grad_b / n
 
-# Sau huấn luyện: giữ nguyên w, b khi phục vụ dự đoán
+# After training: keep w, b fixed when serving predictions
 new_x = 4.0
-print(f"Tham số đã học: w={w:.3f}, b={b:.3f}")
-print(f"Dự đoán cho x={new_x}: {predict(new_x, w, b):.3f}")
+print(f"Learned parameters: w={w:.3f}, b={b:.3f}")
+print(f"Prediction for x={new_x}: {predict(new_x, w, b):.3f}")
 ~~~
 
-Hãy quan sát: vòng lặp <code>for epoch</code> và phép tính <code>grad_w</code>, <code>grad_b</code> chỉ phục vụ huấn luyện; lời gọi <code>predict</code> sau cùng là suy luận. Một hệ thống thực tế sẽ còn có bước lưu/nạp mô hình, đánh giá độc lập và kiểm soát phiên bản.
+Notice: the <code>for epoch</code> loop and the <code>grad_w</code>, <code>grad_b</code> calculations serve training only; the final <code>predict</code> call is inference. A production system also adds saving/loading models, independent evaluation, and version control.
 
-## 5. Vì sao huấn luyện thường đắt hơn một lần suy luận?
+## 5. Why Is Training Usually More Expensive Than One Inference Call?
 
-### 5.1. Phép tính nhiều hơn trên cùng một ví dụ
+### 5.1. More Computation Per Example
 
-Một lần chạy chiều tiến (**forward pass**) biến đầu vào thành đầu ra. Huấn luyện mạng nơ-ron còn phải:
+A **forward pass** turns inputs into outputs. Training a neural network must also:
 
-1. Lưu hoặc tái tạo thông tin trung gian cần thiết để tính đạo hàm.
-2. Chạy chiều ngược (**backward pass**) để tính gradient.
-3. Cập nhật nhiều tham số bằng thuật toán tối ưu.
-4. Lặp lại các bước trên với rất nhiều mini-batch qua nhiều epoch hoặc bước huấn luyện.
+1. Store or recompute intermediate values needed for differentiation.
+2. Run a **backward pass** to compute gradients.
+3. Update many parameters using an optimizer.
+4. Repeat these steps across many mini-batches over many epochs or training steps.
 
-Trong khi đó, suy luận thông thường chỉ thực hiện forward pass; nhiều thư viện còn tắt cơ chế ghi đồ thị đạo hàm để giảm chi phí và bộ nhớ.
+Meanwhile, inference normally executes only the forward pass; many frameworks disable gradient-graph tracking to cut compute and memory overhead.
 
-Với một số mạng nơ-ron dày đặc, ta thường gặp ước lượng kinh nghiệm: chi phí forward + backward của một bước huấn luyện có thể **gấp vài lần** một forward tương ứng. Tuy nhiên, không có hệ số chung đúng cho mọi mô hình: kiến trúc, thuật toán tối ưu, kích thước batch, độ dài chuỗi, cách triển khai và phần cứng đều làm thay đổi tỷ lệ.
+For certain dense neural networks, a common rule of thumb is that forward + backward in a training step takes **several times** the cost of a single forward pass. However, no single constant factor fits all models: architecture, optimizer, batch size, sequence length, implementation, and hardware all shift the ratio.
 
-### 5.2. Bộ nhớ trong huấn luyện và suy luận
+### 5.2. Memory in Training vs. Inference
 
-| Loại dữ liệu trong bộ nhớ | Huấn luyện | Suy luận |
+| Data Held in Memory | Training | Inference |
 | --- | --- | --- |
-| Tham số mô hình (weights) | Cần | Cần |
-| Kích hoạt trung gian (activations) | Thường cần giữ để tính gradient hoặc tái tính khi backward | Chủ yếu cần cho phép tính hiện tại; thường có thể giải phóng sớm hơn |
-| Gradient của tham số | Cần khi học bằng gradient | Thường không |
-| Trạng thái optimizer, như các moment của Adam | Có thể đáng kể | Không cần khi chỉ chạy suy luận |
-| Batch dữ liệu | Có | Có thể có |
-| KV cache của Transformer tự hồi quy | Tùy quy trình huấn luyện | Thường quan trọng khi sinh token tuần tự |
+| Model parameters (weights) | Required | Required |
+| Intermediate activations | Usually retained for gradients or recomputed in backward | Mostly needed only for active operations; often freed earlier |
+| Parameter gradients | Required for gradient-based learning | Usually not needed |
+| Optimizer state, e.g., Adam moments | Can be substantial | Not needed for inference alone |
+| Data batch | Yes | Possibly |
+| Autoregressive Transformer KV cache | Depends on training setup | Often crucial during sequential token generation |
 
-Vì vậy, cùng một mô hình có thể cần nhiều bộ nhớ hơn trong huấn luyện. Dẫu vậy, suy luận mô hình ngôn ngữ với **ngữ cảnh rất dài**, **batch lớn** hoặc nhiều yêu cầu đồng thời vẫn có thể tiêu tốn nhiều bộ nhớ do KV cache và các bộ đệm tạm.
+Hence, the same model generally demands more memory during training. Even so, language model inference with **very long contexts**, **large batches**, or high concurrency can still consume heavy memory due to the KV cache and temporary buffers.
 
-### 5.3. Dữ liệu, phần cứng và giao tiếp qua mạng
+### 5.3. Data, Hardware, and Network Communication
 
-GPU và bộ tăng tốc AI phù hợp với nhiều phép toán ma trận song song. Khi huấn luyện phân tán, các thiết bị phải truyền dữ liệu hoặc đồng bộ gradient; băng thông và độ trễ mạng có thể trở thành nút thắt. Trong suy luận, chi phí truyền yêu cầu, nạp mô hình và trả kết quả cũng có thể chiếm phần đáng kể của thời gian phản hồi đối với mô hình nhỏ.
+GPUs and AI accelerators suit massively parallel matrix operations. In distributed training, devices must transfer data or synchronize gradients; network bandwidth and latency can become bottlenecks. In inference, sending requests, loading models, and returning results can also dominate response time for small models.
 
-Hệ điều hành và runtime thực hiện lập lịch tác vụ, cấp phát bộ nhớ và truy xuất thiết bị; hệ thống lưu trữ và cơ sở dữ liệu phục vụ việc đọc tập dữ liệu huấn luyện, nạp checkpoint, lưu kết quả và theo dõi vận hành. **Chi phí tính toán thực tế** vì vậy không chỉ phụ thuộc vào số phép toán số học.
+Operating systems and runtimes schedule tasks, allocate memory, and access devices; storage systems and databases handle reading training datasets, loading checkpoints, saving outputs, and monitoring operations. **Actual computational cost** therefore depends on far more than arithmetic operation counts alone.
 
-## 6. Ước lượng chi phí bằng độ phức tạp thuật toán
+## 6. Estimating Cost with Algorithmic Complexity
 
-### 6.1. Mô hình chi phí cơ bản
+### 6.1. Basic Cost Model
 
-Đặt:
+Let:
 
-- \(N\): số mẫu huấn luyện;
-- \(E\): số epoch;
-- \(c_{\mathrm{train}}\): chi phí trung bình xử lý **một mẫu trong một epoch**, gồm forward/backward/cập nhật được phân bổ;
-- \(Q\): tổng số yêu cầu suy luận;
-- \(c_{\mathrm{infer}}\): chi phí trung bình xử lý **một yêu cầu**.
+- \(N\): number of training samples;
+- \(E\): number of epochs;
+- \(c_{\mathrm{train}}\): average cost to process **one sample in one epoch**, including amortized forward/backward/update work;
+- \(Q\): total number of inference requests;
+- \(c_{\mathrm{infer}}\): average cost to process **one request**.
 
-Ta có mô hình gần đúng:
+We have an approximate model:
 
 \[
-C_{\mathrm{training}}\approx E\,N\,c_{\mathrm{train}}+C_{\mathrm{chuẩn\ bị}},
+C_{\mathrm{training}}\approx E\,N\,c_{\mathrm{train}}+C_{\mathrm{prep}},
 \]
 
 \[
-C_{\mathrm{inference,\ total}}\approx Q\,c_{\mathrm{infer}}+C_{\mathrm{phục\ vụ}}.
+C_{\mathrm{inference,\ total}}\approx Q\,c_{\mathrm{infer}}+C_{\mathrm{serving}}.
 \]
 
-Trong đó chi phí chuẩn bị có thể gồm xử lý dữ liệu và đánh giá; chi phí phục vụ có thể gồm nạp mô hình, máy chủ sẵn sàng, mạng, lưu trữ và giám sát. Các đại lượng phải dùng **cùng một đơn vị** (chẳng hạn GPU-giây, phép toán hay tiền) trước khi cộng và so sánh.
+Here preparation cost can include data processing and evaluation; serving cost can include model loading, idle-ready servers, networking, storage, and monitoring. Quantities must share **the same unit** (such as GPU-seconds, operations, or currency) before adding and comparing.
 
-Với một mô hình và một kích thước đầu vào cố định, nếu chi phí xử lý mỗi mẫu tương đối ổn định thì tăng số epoch hoặc số mẫu thường làm tăng công việc huấn luyện gần tuyến tính. Nhưng tổng thời gian có thể thay đổi không tuyến tính do batching, song song hóa, I/O và truyền thông.
+For a fixed model and input size, if per-sample cost is roughly stable, increasing epochs or samples grows training work nearly linearly. However, total wall-clock time can scale nonlinearly due to batching, parallelization, I/O, and communication.
 
-### 6.2. Kích thước mô hình và độ dài đầu vào
+### 6.2. Model Size and Input Length
 
-Một lớp kết nối đầy đủ ánh xạ vector \(d\) chiều sang vector \(h\) chiều thực hiện khoảng \(O(dh)\) phép nhân-cộng cho một mẫu (không xét chi tiết hằng số và bias). Với nhiều lớp, chi phí phụ thuộc tổng kích thước các phép biến đổi và số lần chúng được chạy.
+A fully connected layer mapping a \(d\)-dimensional vector to an \(h\)-dimensional vector performs about \(O(dh)\) multiply-add operations per sample (ignoring constant factors and bias details). Across many layers, cost depends on total transform sizes and how often they run.
 
-Đối với một lớp **self-attention chuẩn**, chi phí tính attention trên chuỗi dài \(L\), bề rộng ẩn \(d\) thường được mô tả xấp xỉ bằng \(O(L^2d)\); phần chiếu tuyến tính có thể đóng góp \(O(Ld^2)\). Tỷ lệ này thay đổi với các kiến trúc hoặc kỹ thuật attention khác. Khi \(L\) tăng, chi phí và bộ nhớ attention có thể trở nên rất đáng kể.
+For a standard **self-attention** layer, attention cost over sequence length \(L\) and hidden width \(d\) is commonly approximated as \(O(L^2d)\); linear projections contribute roughly \(O(Ld^2)\). These proportions change with alternative architectures or attention techniques. As \(L\) grows, attention compute and memory can become substantial.
 
-Với Transformer ngôn ngữ **dense** trong một số giả định phổ biến, người ta đôi khi dùng phép tính gần đúng:
+For **dense** language Transformers under common assumptions, people sometimes use the rough approximation:
 
 \[
-\text{FLOPs huấn luyện}\approx 6PT,
+\text{Training FLOPs}\approx 6PT,
 \qquad
-\text{FLOPs forward}\approx 2PT,
+\text{Forward FLOPs}\approx 2PT,
 \]
 
-với \(P\) là số tham số và \(T\) là số token được xử lý. Đây chỉ là **ước lượng bậc lớn**; nó bỏ qua hoặc giản lược một số chi phí attention, embedding, trình tối ưu và hạ tầng. Đặc biệt, không được suy từ đó rằng thời gian hoặc tiền huấn luyện luôn gấp đúng ba lần suy luận: hai quy trình thường có lượng token, batch, mức sử dụng phần cứng và cách phục vụ rất khác nhau.
+where \(P\) is parameter count and \(T\) is tokens processed. This is strictly an **order-of-magnitude estimate**; it omits or simplifies attention details, embeddings, optimizers, and infrastructure overhead. In particular, one must never deduce that training time or dollars is always exactly three times inference: the two workloads typically differ greatly in token counts, batching, hardware utilization, and serving patterns.
 
-### 6.3. Chi phí tính toán khác với thời gian và tiền
+### 6.3. Compute Cost Differs from Time and Money
 
-| Thước đo | Đơn vị ví dụ | Câu hỏi |
+| Metric | Example Unit | Question |
 | --- | --- | --- |
-| **Số phép tính** | FLOPs (số phép toán dấu phẩy động) | Thuật toán cần bao nhiêu công việc tính toán? |
-| **Năng lực xử lý** | FLOP/s, token/s, request/s | Hệ thống xử lý được bao nhiêu trong một giây? |
-| **Thời gian một yêu cầu** | mili giây, giây | Người dùng phải chờ bao lâu? |
-| **Bộ nhớ đỉnh** | GB RAM/VRAM | Có đủ bộ nhớ để chạy cấu hình này? |
-| **Mức sử dụng thiết bị** | GPU-giây, GPU-giờ | Tổng tài nguyên tính toán đã chiếm dụng bao lâu? |
-| **Chi phí tài chính** | tiền/đợt huấn luyện, tiền/1.000 yêu cầu | Phải trả bao nhiêu cho hạ tầng và dịch vụ? |
-| **Năng lượng** | kWh | Tác vụ tiêu thụ bao nhiêu điện? |
+| **Operation count** | FLOPs (floating-point operations) | How much arithmetic work does the algorithm require? |
+| **Processing rate** | FLOP/s, tokens/s, requests/s | How much can the system process per second? |
+| **Single-request time** | milliseconds, seconds | How long must a user wait? |
+| **Peak memory** | GB RAM/VRAM | Is there enough memory to run this configuration? |
+| **Device utilization** | GPU-seconds, GPU-hours | How long were total compute resources occupied? |
+| **Financial cost** | cost/training run, cost/1,000 requests | How much must be paid for infrastructure and services? |
+| **Energy** | kWh | How much electricity does the workload consume? |
 
-Hai chương trình có số FLOPs như nhau vẫn có thời gian khác nhau nếu một chương trình thường xuyên chờ đọc bộ nhớ hoặc mạng, trong khi chương trình kia tận dụng tốt phép tính song song. Giá thuê thiết bị, tỷ lệ nhàn rỗi, bộ nhớ, mạng, lưu trữ, làm mát và mô hình thanh toán cũng ảnh hưởng chi phí tiền.
+Two programs with identical FLOP counts can take different times if one stalls on memory reads or network waits while the other saturates parallel compute. Hardware rental rates, idle ratios, memory, networking, storage, cooling, and billing models also affect monetary cost.
 
-## 7. Suy luận của mô hình ngôn ngữ có những đặc điểm riêng
+## 7. Language Model Inference Has Distinct Characteristics
 
-Suy luận bộ phân loại nhỏ thường là một forward pass. Suy luận mô hình ngôn ngữ tự hồi quy sinh nhiều token lại có hai giai đoạn quan trọng:
+Inference for a small classifier is typically a single forward pass. Autoregressive language model inference generating multiple tokens has two key stages:
 
-1. **Prefill:** xử lý các token đầu vào (prompt), xây dựng biểu diễn ngữ cảnh và thường tạo KV cache.
-2. **Decode:** sinh token mới lần lượt; mỗi token mới phụ thuộc các token đã có nên không thể song song hóa toàn bộ chuỗi đầu ra theo cùng cách với prefill.
+1. **Prefill:** processes input tokens (the prompt), builds context representations, and usually populates the KV cache.
+2. **Decode:** generates new tokens one by one; each new token depends on previous tokens, so the entire output sequence cannot be parallelized in the same way as prefill.
 
 ~~~mermaid
 flowchart LR
-    A["Prompt: L token đầu vào"] --> B["Prefill"]
-    B --> C["Trạng thái / KV cache"]
-    C --> D["Sinh token 1"]
-    D --> E["Cập nhật cache"]
-    E --> F["Sinh token 2"]
-    F --> G["... đến khi dừng"]
+    A["Prompt: L input tokens"] --> B["Prefill"]
+    B --> C["State / KV cache"]
+    C --> D["Generate token 1"]
+    D --> E["Update cache"]
+    E --> F["Generate token 2"]
+    F --> G["... until stop"]
 ~~~
 
-KV cache giúp tránh tính lại toàn bộ key/value của các token trước trong nhiều kiến trúc, qua đó tăng hiệu quả decode. Đổi lại, cache chiếm bộ nhớ tăng theo số token được giữ và số chuỗi đang phục vụ. Cách quản lý, chia sẻ hoặc giới hạn KV cache vì thế là một bài toán cấu trúc dữ liệu và quản lý bộ nhớ quan trọng.
+The KV cache avoids recomputing keys/values for prior tokens across many architectures, improving decode efficiency. In return, cache memory grows with retained token count and concurrent sequences served. Managing, sharing, or bounding the KV cache is therefore a major data-structure and memory-management challenge.
 
-### 7.1. Vì sao prompt dài và câu trả lời dài có chi phí khác nhau?
+### 7.1. Why Long Prompts and Long Answers Cost Differently
 
-Một mô hình ngôn ngữ có thể trả lời hai yêu cầu:
+A language model may serve two requests:
 
-- **Yêu cầu A:** prompt ngắn, sinh 800 token.
-- **Yêu cầu B:** prompt rất dài, sinh 30 token.
+- **Request A:** short prompt, generating 800 tokens.
+- **Request B:** very long prompt, generating 30 tokens.
 
-A có nhiều bước decode tuần tự; B có công việc prefill lớn nhưng ít bước decode. Vì vậy, chỉ nhìn **tổng số token** đôi khi không đủ để dự đoán độ trễ. Các hệ phục vụ thường theo dõi thêm:
+Request A executes many sequential decode steps; Request B has heavy prefill work but few decode steps. Looking only at **total tokens** is therefore sometimes insufficient to predict latency. Serving systems often track:
 
-- **Time to first token (TTFT):** thời gian đến token đầu tiên; chịu ảnh hưởng của xếp hàng, prefill và overhead.
-- **Time per output token (TPOT):** thời gian trung bình cho mỗi token sinh tiếp theo theo định nghĩa đo cụ thể.
-- **Latency tổng:** thời gian từ khi gửi yêu cầu tới khi nhận đủ câu trả lời.
-- **Throughput:** số token hoặc yêu cầu xử lý trong một đơn vị thời gian.
+- **Time to first token (TTFT):** time until the first output token arrives; influenced by queuing, prefill, and overhead.
+- **Time per output token (TPOT):** average time per subsequently generated token under a specific measurement definition.
+- **Total latency:** time from sending a request until receiving the complete response.
+- **Throughput:** tokens or requests processed per unit time.
 
-**Batching** cho phép xử lý nhiều yêu cầu cùng lúc để tận dụng GPU. Batch lớn có thể tăng thông lượng nhưng cũng tạo thêm độ trễ xếp hàng hoặc áp lực bộ nhớ. Một hệ trợ giảng đối thoại có thể ưu tiên TTFT và độ trễ; một tác vụ chấm hàng nghìn bài theo lô có thể ưu tiên thông lượng và chi phí trên mỗi bài.
+**Batching** processes multiple requests concurrently to utilize GPUs. Large batches can raise throughput yet add queuing delay or memory pressure. An interactive tutor may prioritize TTFT and latency; a batch job grading thousands of submissions may prioritize throughput and cost per submission.
 
-## 8. Chi phí một lần và chi phí lặp lại: bài toán điểm hòa vốn
+## 8. One-Time vs. Recurring Cost: The Break-Even Problem
 
-Huấn luyện thường tạo **chi phí ban đầu lớn**, trong khi suy luận phát sinh **chi phí theo từng lần sử dụng**. Khi có hàng triệu yêu cầu, tổng chi phí suy luận có thể vượt xa chi phí huấn luyện ban đầu.
+Training usually incurs a **large upfront cost**, whereas inference incurs a **per-use recurring cost**. Over millions of requests, total inference cost can far exceed initial training cost.
 
-Xét hai phương án cho cùng một tác vụ phân loại, với số liệu **giả định chỉ để học cách tính**:
+Consider two options for the same classification task, with **hypothetical figures strictly for practicing the calculation**:
 
-| Giả định | Phương án A: huấn luyện mô hình tối ưu cho tác vụ | Phương án B: dùng mô hình có sẵn |
+| Assumption | Option A: Train a Task-Optimized Model | Option B: Use an Off-the-Shelf Model |
 | --- | ---: | ---: |
-| Tài nguyên huấn luyện bổ sung ban đầu | 500 GPU-giờ | 0 GPU-giờ |
-| Tài nguyên suy luận trung bình trên yêu cầu | 0,6 GPU-giây | 1,5 GPU-giây |
-| Chất lượng đầu ra | Giả định đáp ứng yêu cầu | Giả định đáp ứng tương đương |
+| Additional initial training resource | 500 GPU-hours | 0 GPU-hours |
+| Average inference resource per request | 0.6 GPU-seconds | 1.5 GPU-seconds |
+| Output quality | Assumed to meet requirements | Assumed equivalent |
 
-Giả sử cùng một loại GPU, cùng cách hạch toán thời gian, không có chênh lệch hạ tầng khác, và chưa tính thời gian chuẩn bị dữ liệu, phí bản quyền hay độ trễ xếp hàng.
+Assume the same GPU type, identical time accounting, no other infrastructure differences, and ignore data preparation time, licensing fees, or queuing delays.
 
-Với \(Q\) yêu cầu:
+For \(Q\) requests:
 
 \[
-C_A(Q)=500+\frac{0{,}6Q}{3600}\quad\text{(GPU-giờ)},
+C_A(Q)=500+\frac{0.6Q}{3600}\quad\text{(GPU-hours)},
 \]
 
 \[
-C_B(Q)=\frac{1{,}5Q}{3600}\quad\text{(GPU-giờ)}.
+C_B(Q)=\frac{1.5Q}{3600}\quad\text{(GPU-hours)}.
 \]
 
-Điểm hòa vốn thỏa \(C_A(Q)=C_B(Q)\):
+Break-even satisfies \(C_A(Q)=C_B(Q)\):
 
 \[
-500=\frac{(1{,}5-0{,}6)Q}{3600}
-\quad\Rightarrow\quad Q=2\,000\,000\ \text{yêu cầu}.
+500=\frac{(1.5-0.6)Q}{3600}
+\quad\Rightarrow\quad Q=2\,000\,000\ \text{requests}.
 \]
 
-| Tổng yêu cầu | Phương án A (GPU-giờ, xấp xỉ) | Phương án B (GPU-giờ, xấp xỉ) | Phương án ít GPU-giờ hơn |
+| Total Requests | Option A (GPU-hours, approx.) | Option B (GPU-hours, approx.) | Lower GPU-Hour Option |
 | --- | ---: | ---: | --- |
-| 100.000 | 516,7 | 41,7 | B |
-| 2.000.000 | 833,3 | 833,3 | Ngang nhau |
-| 5.000.000 | 1.333,3 | 2.083,3 | A |
+| 100,000 | 516.7 | 41.7 | B |
+| 2,000,000 | 833.3 | 833.3 | Tied |
+| 5,000,000 | 1,333.3 | 2,083.3 | A |
 
-Điểm hòa vốn ở đây **không phải dự báo giá thực tế**. Sự khác nhau về phần cứng, khả năng chạy batch, phí API, lưu trữ, việc phải huấn luyện lại và yêu cầu độ chính xác có thể làm kết luận thay đổi. Nếu mô hình A kém chính xác hơn mức chấp nhận được thì tiết kiệm GPU-giờ cũng không khiến nó trở thành lựa chọn đúng.
+This break-even point is **not a real price forecast**. Hardware differences, batchability, API pricing, storage, retraining needs, and accuracy requirements can alter the conclusion. If model A falls below acceptable accuracy, saving GPU-hours does not make it the right choice.
 
-### 8.1. Chọn theo toàn bộ vòng đời
+### 8.1. Choosing Across the Full Lifecycle
 
-Một cách đánh giá tổng quát:
+A broader view:
 
 \[
 \begin{aligned}
-C_{\mathrm{vòng\ đời}}
-=&\ C_{\mathrm{dữ\ liệu}}+C_{\mathrm{huấn\ luyện}}+C_{\mathrm{đánh\ giá}}\\
- &+C_{\mathrm{suy\ luận}}+C_{\mathrm{vận\ hành}}+C_{\mathrm{cập\ nhật}}.
+C_{\mathrm{lifecycle}}
+=&\ C_{\mathrm{data}}+C_{\mathrm{training}}+C_{\mathrm{evaluation}}\\
+ &+C_{\mathrm{inference}}+C_{\mathrm{operations}}+C_{\mathrm{updates}}.
 \end{aligned}
 \]
 
-Hãy định rõ **khoảng thời gian**: tổng chi phí một tháng, một năm hoặc toàn bộ thời gian sản phẩm được sử dụng. Với dịch vụ có lưu lượng thất thường, máy chủ giữ sẵn nhưng không có yêu cầu vẫn có thể phát sinh chi phí. Nếu dùng dịch vụ tính tiền theo yêu cầu, cơ cấu chi phí lại khác.
+Always specify the **time horizon**: total cost over one month, one year, or the product's lifetime. For services with bursty traffic, keeping servers provisioned during idle periods still incurs cost. With pay-per-request APIs, the cost structure differs again.
 
-## 9. Khi nào huấn luyện lại, tinh chỉnh hay chỉ suy luận?
+## 9. When to Retrain, Fine-Tune, or Run Inference Only?
 
-Một số lựa chọn thường gặp:
+Common options:
 
-| Giải pháp | Công việc bổ sung | Khi nào phù hợp? | Điểm cần cân nhắc |
+| Approach | Additional Work | When Suitable? | Key Considerations |
 | --- | --- | --- | --- |
-| **Dùng mô hình có sẵn** | Chủ yếu suy luận và đánh giá trên dữ liệu của mình | Tác vụ phổ biến, ít dữ liệu gắn nhãn, muốn triển khai nhanh | Độ phù hợp, chi phí theo yêu cầu, quyền riêng tư |
-| **Tinh chỉnh (fine-tuning)** | Huấn luyện thêm từ mô hình đã có | Cần điều chỉnh hành vi/định dạng hoặc nâng kết quả cho nhiệm vụ cụ thể | Dữ liệu chất lượng, nguy cơ overfitting, bảo trì phiên bản |
-| **Huấn luyện từ đầu** | Xây dựng và huấn luyện mô hình mới | Có yêu cầu đặc thù lớn và nguồn lực/dữ liệu phù hợp | Chi phí phát triển, tính toán và đánh giá cao |
-| **Truy xuất tăng cường (RAG)** | Lập chỉ mục tài liệu, truy xuất rồi đưa ngữ cảnh vào mô hình | Cần trả lời dựa trên tài liệu cập nhật và có căn cứ | Chi phí nhúng/index/truy xuất, độ dài prompt, chất lượng nguồn |
-| **Mô hình đơn giản hơn** | Huấn luyện hoặc cấu hình thuật toán gọn | Phân loại/hồi quy có đặc trưng tốt và yêu cầu giải thích hoặc tốc độ rõ ràng | Có thể không đủ năng lực cho bài toán phức tạp |
+| **Use an existing model** | Mainly inference and evaluation on your data | Common tasks, little labeled data, fast deployment | Fit, per-request cost, privacy |
+| **Fine-tuning** | Further training starting from an existing model | Need to adapt behavior/format or boost accuracy on a specific task | Data quality, overfitting risk, version maintenance |
+| **Train from scratch** | Build and train a new model | Highly specialized requirements with matching data and resources | High development, compute, and evaluation cost |
+| **Retrieval-augmented generation (RAG)** | Index documents, retrieve context, feed to model | Need answers grounded in up-to-date documents | Embedding/index/retrieval cost, prompt length, source quality |
+| **Simpler model** | Train or configure a compact algorithm | Classification/regression with good features needing clarity or speed | May lack capacity for complex problems |
 
-**RAG không đồng nghĩa với huấn luyện lại mô hình sinh văn bản.** Nó thường bổ sung bước tìm tài liệu từ cơ sở dữ liệu hoặc chỉ mục trước suy luận. Chi phí tìm kiếm, nhúng dữ liệu và token ngữ cảnh vẫn cần đưa vào tổng chi phí của hệ thống.
+**RAG does not mean retraining a generative model.** It typically adds a retrieval step from a database or index before inference. Search, embedding, and context-token costs must still be included in total system cost.
 
-Trong nhiều hệ thống, vòng đời có thể như sau:
+In many systems, the lifecycle looks like this:
 
 ~~~mermaid
 flowchart TD
-    A["Thu thập và kiểm tra dữ liệu"] --> B["Huấn luyện / tinh chỉnh"]
-    B --> C["Đánh giá trên tập tách biệt"]
-    C --> D{"Đáp ứng yêu cầu?"}
-    D -- "Chưa" --> A
-    D -- "Có" --> E["Lưu phiên bản, triển khai"]
-    E --> F["Suy luận cho yêu cầu mới"]
-    F --> G["Theo dõi chất lượng, độ trễ, chi phí"]
-    G --> H{"Có dấu hiệu cần cập nhật?"}
-    H -- "Có" --> A
-    H -- "Chưa" --> F
+    A["Collect and inspect data"] --> B["Train / fine-tune"]
+    B --> C["Evaluate on held-out set"]
+    C --> D{"Meets requirements?"}
+    D -- "No" --> A
+    D -- "Yes" --> E["Version and deploy"]
+    E --> F["Serve inference for new requests"]
+    F --> G["Monitor quality, latency, cost"]
+    G --> H{"Signs update needed?"}
+    H -- "Yes" --> A
+    H -- "No" --> F
 ~~~
 
-Phải có tiêu chí đánh giá trước khi quyết định cập nhật. Dữ liệu mới không tự động là dữ liệu huấn luyện tốt; có thể chứa nhãn sai, nhiễu, thông tin riêng tư hoặc phản hồi không đại diện.
+Evaluation criteria must be defined before deciding to update. New data is not automatically good training data; it may contain wrong labels, noise, private information, or unrepresentative feedback.
 
-## 10. Giảm chi phí: tối ưu đúng giai đoạn
+## 10. Reducing Cost: Optimizing the Right Phase
 
-### 10.1. Với huấn luyện
+### 10.1. For Training
 
-| Biện pháp | Cơ chế tiết kiệm | Đánh đổi hoặc rủi ro |
+| Measure | Savings Mechanism | Trade-offs or Risks |
 | --- | --- | --- |
-| Chọn mô hình nhỏ hơn, phù hợp tác vụ | Giảm phép tính và bộ nhớ | Có thể giảm chất lượng trên bài khó |
-| Tinh chỉnh thay vì huấn luyện từ đầu | Tận dụng tham số đã học | Vẫn cần dữ liệu phù hợp và kiểm thử |
-| Tinh chỉnh tiết kiệm tham số (ví dụ LoRA) | Chỉ cập nhật một phần nhỏ tham số bổ sung | Không phải mọi bài toán đều đạt chất lượng mong muốn; forward/backward vẫn tốn tài nguyên |
-| Mixed precision | Dùng định dạng số tiết kiệm bộ nhớ/tăng tốc trên phần cứng phù hợp | Phải kiểm soát ổn định số |
-| Batch hợp lý và gradient accumulation | Cân bằng tận dụng GPU và giới hạn bộ nhớ | Tăng số bước tích lũy, ảnh hưởng thời gian |
-| Checkpointing các activation | Tái tính một số activation thay vì giữ hết trong bộ nhớ | Giảm bộ nhớ nhưng tăng phép tính |
-| Early stopping | Ngừng khi cải thiện trên validation không còn phù hợp | Cần tiêu chí và dữ liệu xác thực đáng tin |
-| Làm sạch, chọn dữ liệu có giá trị | Giảm lãng phí huấn luyện trên mẫu lỗi/trùng lặp | Có nguy cơ làm mất tính đa dạng nếu lọc sai |
+| Pick a smaller, task-appropriate model | Cuts compute and memory | May reduce quality on hard tasks |
+| Fine-tune instead of training from scratch | Reuses learned parameters | Still needs suitable data and testing |
+| Parameter-efficient fine-tuning (e.g., LoRA) | Updates only a small set of added parameters | Not every task reaches target quality; forward/backward still cost resources |
+| Mixed precision | Uses memory-saving/faster numeric formats on supporting hardware | Requires numerical stability checks |
+| Sensible batch size and gradient accumulation | Balances GPU utilization and memory limits | Increases accumulation steps, affecting runtime |
+| Activation checkpointing | Recomputes selected activations instead of storing all | Saves memory at the expense of extra compute |
+| Early stopping | Stops when validation stops improving meaningfully | Requires reliable criteria and validation data |
+| Clean and curate high-value data | Reduces wasted training on bad/duplicate samples | Risks losing diversity if filtered improperly |
 
-### 10.2. Với suy luận
+### 10.2. For Inference
 
-| Biện pháp | Cơ chế | Đánh đổi hoặc rủi ro |
+| Measure | Mechanism | Trade-offs or Risks |
 | --- | --- | --- |
-| **Quantization** | Lưu và tính với biểu diễn số ít bit hơn | Có thể giảm độ chính xác, phụ thuộc phần cứng |
-| **Batching/continuous batching** | Ghép yêu cầu để tận dụng thiết bị | Phải điều phối hàng đợi, độ trễ và bộ nhớ |
-| **Caching** | Dùng lại kết quả trung gian hoặc đầu ra khi điều kiện trùng lặp | Cần quản lý hiệu lực, phiên bản và quyền truy cập |
-| **Giới hạn ngữ cảnh/token đầu ra** | Giảm phép tính prefill/decode | Có thể thiếu thông tin hoặc câu trả lời quá ngắn |
-| **Chọn mô hình theo độ khó** | Tác vụ dễ dùng mô hình gọn; tác vụ khó dùng mô hình mạnh hơn | Cần bộ định tuyến có chất lượng và tiêu chí rõ |
-| **Tối ưu KV cache** | Giảm tính lại và tổ chức bộ nhớ phục vụ sinh token | Quản lý cache phức tạp, dễ thiếu bộ nhớ khi tải cao |
-| **Distillation** | Huấn luyện mô hình nhỏ học từ mô hình lớn, phục vụ rẻ hơn | Có thêm chi phí huấn luyện và rủi ro mất chất lượng |
+| **Quantization** | Store and compute with fewer-bit numeric representations | Can reduce accuracy; hardware-dependent |
+| **Batching / continuous batching** | Group requests to utilize hardware | Requires coordinating queues, latency, and memory |
+| **Caching** | Reuse intermediate results or outputs under matching conditions | Requires validity, version, and access-control management |
+| **Cap context / output tokens** | Reduces prefill/decode compute | May omit information or truncate answers |
+| **Route by task difficulty** | Simple tasks use compact models; hard tasks use stronger models | Needs a reliable router and clear criteria |
+| **Optimize KV cache** | Cuts recomputation and organizes token-generation memory | Complex cache management; memory pressure under high load |
+| **Distillation** | Train a small model from a large one for cheaper serving | Adds training cost and risk of quality loss |
 
-Một biện pháp tối ưu có thể làm **tăng chi phí ở giai đoạn khác**. Ví dụ distillation tốn thêm một đợt huấn luyện nhưng có thể giảm chi phí suy luận lặp lại; checkpointing giảm bộ nhớ huấn luyện nhưng tăng số phép tính; batching giảm chi phí trung bình mỗi yêu cầu nhưng có thể tăng thời gian đợi.
+Optimizing one stage can **increase cost in another**. For example, distillation adds a training run to lower repeated inference costs; activation checkpointing reduces training memory yet increases compute; batching cuts per-request average cost yet can raise wait time.
 
-## 11. Đánh giá hiệu năng và chi phí một cách công bằng
+## 11. Evaluating Performance and Cost Fairly
 
-Khi so sánh hai mô hình hoặc hai cách triển khai, cần thống nhất:
+When comparing two models or two deployments, standardize:
 
-1. **Bài toán và chất lượng đầu ra:** cùng bộ dữ liệu đánh giá, cùng tiêu chí đạt (ví dụ accuracy, F1, mức lỗi có thể chấp nhận).
-2. **Thiết bị và môi trường:** ghi loại CPU/GPU, bộ nhớ, cách cấp phát tài nguyên, phiên bản phần mềm và mức đồng thời.
-3. **Khối lượng công việc:** cùng kích thước batch, độ dài đầu vào/đầu ra hoặc cùng phân phối yêu cầu thực tế.
-4. **Thước đo:** thời gian huấn luyện, GPU-giờ, bộ nhớ đỉnh, TTFT, độ trễ p50/p95 và throughput; xác định rõ phạm vi bao gồm thời gian mạng/xếp hàng hay không.
-5. **Điều kiện đo:** warm-up, số lần lặp, độ biến thiên; phân biệt benchmark trên máy đơn với kết quả dịch vụ có nhiều người dùng.
+1. **Task and output quality:** identical evaluation dataset and pass criteria (e.g., accuracy, F1, acceptable error).
+2. **Hardware and environment:** record CPU/GPU type, memory, resource allocation, software versions, and concurrency level.
+3. **Workload:** identical batch size, input/output lengths, or realistic request distributions.
+4. **Metrics:** training time, GPU-hours, peak memory, TTFT, p50/p95 latency, and throughput; state clearly whether network/queuing time is included.
+5. **Measurement conditions:** warm-up, repetitions, variance; distinguish single-machine benchmarks from multi-user service results.
 
-**Độ trễ p95** là giá trị mà khoảng 95% quan sát không vượt quá; nó giúp nhận biết nhóm yêu cầu chậm. Dù latency trung bình thấp, p95 cao vẫn khiến nhiều người dùng cảm thấy ứng dụng phản hồi kém. Ngược lại, hệ thống xử lý theo lô có thể chấp nhận thời gian chờ cao để tăng throughput.
+**p95 latency** is the value not exceeded by roughly 95% of observations; it reveals the tail of slow requests. Even when average latency is low, high p95 makes many users experience sluggish responses. Conversely, batch pipelines may tolerate long waits to maximize throughput.
 
-### 11.1. Mẫu bảng ghi số liệu
+### 11.1. Metric Recording Template
 
-| Chỉ số | Thiết kế A | Thiết kế B |
+| Metric | Design A | Design B |
 | --- | --- | --- |
-| Chất lượng trên cùng tập test | ... | ... |
-| Thời gian huấn luyện / tinh chỉnh | ... | ... |
-| GPU-giờ để huấn luyện | ... | ... |
-| Bộ nhớ đỉnh | ... | ... |
-| Độ trễ p50 / p95 | ... | ... |
-| Số yêu cầu mỗi giây | ... | ... |
-| Chi phí trên 1.000 yêu cầu | ... | ... |
-| Tổng chi phí theo lưu lượng dự kiến | ... | ... |
+| Quality on the same test set | ... | ... |
+| Training / fine-tuning duration | ... | ... |
+| GPU-hours for training | ... | ... |
+| Peak memory | ... | ... |
+| p50 / p95 latency | ... | ... |
+| Requests per second | ... | ... |
+| Cost per 1,000 requests | ... | ... |
+| Total cost at expected traffic | ... | ... |
 
-Đây là mẫu để thu thập số liệu; không điền kết quả khi chưa đo. Nếu tính điện năng sơ bộ, có thể lấy **công suất trung bình (kW) × thời gian (giờ)** để ra kWh, nhưng phải ghi rõ có bao gồm CPU, bộ nhớ, thiết bị mạng và hạ tầng trung tâm dữ liệu hay không.
+This is a template for recording measurements; never fill in results without measuring. For rough electricity estimates, one can multiply **average power (kW) × duration (hours)** to get kWh, while specifying whether CPUs, memory, networking gear, and data-center cooling are included.
 
-## 12. Những nhầm lẫn thường gặp
+## 12. Common Misconceptions
 
-**“Huấn luyện xong thì không còn tốn chi phí.”** Sai. Việc phục vụ suy luận, nạp mô hình, lưu trữ, kết nối mạng, giám sát và bảo trì đều có chi phí; với số lượt dùng lớn, chi phí suy luận có thể chiếm phần chính.
+**"Once training finishes, there are no more costs."** False. Serving inference, model loading, storage, networking, monitoring, and maintenance all cost resources; at high request volumes, inference often dominates.
 
-**“Suy luận luôn nhanh và rẻ.”** Không nhất thiết. Mô hình rất lớn, prompt dài, nhiều token sinh ra hoặc nhiều yêu cầu đồng thời có thể làm suy luận tốn tài nguyên và chậm. Một lần huấn luyện trên dữ liệu nhỏ cũng có thể rẻ hơn một lần suy luận cực lớn.
+**"Inference is always fast and cheap."** Not necessarily. Very large models, long prompts, many generated tokens, or high concurrency can make inference resource-heavy and slow. One training run on small data can cost less than one massive inference workload.
 
-**“Nhiều FLOPs đồng nghĩa với độ trễ lớn hơn theo đúng tỷ lệ.”** Chưa đủ. Tính song song, bộ nhớ, thông lượng đọc dữ liệu, truyền mạng và hàng đợi có thể quyết định thời gian thực tế.
+**"More FLOPs means proportionally higher latency."** Incomplete. Parallelism, memory bandwidth, data-loading throughput, networking, and queuing often govern wall-clock time.
 
-**“Tăng số epoch luôn giúp mô hình tốt hơn.”** Không đúng. Mô hình có thể overfit tập train; cần dựa vào validation và chất lượng trên dữ liệu ngoài mẫu.
+**"More epochs always improve the model."** False. The model can overfit the training set; rely on validation and out-of-sample quality.
 
-**“Chỉ cần quantization là mô hình giữ nguyên chất lượng.”** Không bảo đảm. Cần đánh giá lại chất lượng, độ ổn định và hiệu năng trên chính phần cứng phục vụ.
+**"Quantization always preserves model quality."** Not guaranteed. Quality, stability, and speed must be re-evaluated on the actual serving hardware.
 
-**“Mỗi lượt hỏi mô hình là một lần huấn luyện.”** Thông thường sai. Suy luận không tự cập nhật các trọng số. Một hệ thống có thể lưu lịch sử hoặc cập nhật cơ sở dữ liệu, nhưng điều đó không đồng nghĩa với việc tham số mô hình đã được huấn luyện lại.
+**"Every query to a model triggers training."** Normally false. Inference does not automatically update weights. A system may log history or update a database, which does not mean model parameters were retrained.
 
-## 13. Bài tập vận dụng
+## 13. Practice Exercises
 
-### Bài 1: Tính số bước huấn luyện
+### Exercise 1: Computing Training Steps
 
-Một tập dữ liệu có 48.000 mẫu, batch size 128 và huấn luyện 5 epoch. Giả sử mỗi epoch dùng mọi mẫu đúng một lần, không bỏ batch cuối. Hãy tính số batch/bước cập nhật cho một epoch và tổng số bước cập nhật.
+A dataset has 48,000 samples, batch size is 128, and training runs for 5 epochs. Assume each epoch uses every sample once without dropping the last batch. Calculate the batches/update steps per epoch and total update steps.
 
-**Gợi ý:** \(\lceil48.000/128\rceil=375\); tổng bằng \(375\times5=1.875\) bước.
+**Hint:** \(\lceil48{,}000/128\rceil=375\); total is \(375\times5=1{,}875\) steps.
 
-### Bài 2: So sánh vòng đời
+### Exercise 2: Lifecycle Comparison
 
-Phương án X cần 120 GPU-giờ để tinh chỉnh, sau đó dùng 0,2 GPU-giây mỗi yêu cầu. Phương án Y không cần tinh chỉnh, dùng 0,8 GPU-giây mỗi yêu cầu. Cả hai đạt chất lượng tương đương và dùng cùng loại GPU.
+Option X takes 120 GPU-hours to fine-tune and then uses 0.2 GPU-seconds per request. Option Y requires no fine-tuning and uses 0.8 GPU-seconds per request. Both achieve equivalent quality and run on the same GPU type.
 
-Tính điểm hòa vốn về GPU-giờ; giải thích thêm hai yếu tố có thể khiến kết luận thay đổi khi triển khai thật.
+Compute the GPU-hour break-even point; explain two additional factors that could change the conclusion in real deployment.
 
-**Đáp án tham khảo:** \(120\times3600/(0{,}8-0{,}2)=720.000\) yêu cầu. Kết luận còn tùy chi phí dữ liệu/bảo trì, mức đồng thời, bộ nhớ, khả năng batching và mô hình thanh toán.
+**Reference answer:** \(120\times3600/(0.8-0.2)=720{,}000\) requests. Outcomes also depend on data/maintenance costs, concurrency, memory, batchability, and billing models.
 
-### Bài 3: Thiết kế trợ giảng AI
+### Exercise 3: Designing an AI Tutor
 
-Một nền tảng học trực tuyến cần trả lời câu hỏi dựa trên giáo trình cập nhật hằng tuần. Hãy phân tích ba hướng:
+An online learning platform needs to answer questions based on a curriculum updated weekly. Analyze three directions:
 
-- Dùng mô hình ngôn ngữ có sẵn với prompt cố định.
-- Dùng RAG truy xuất tài liệu mới từ cơ sở dữ liệu.
-- Tinh chỉnh mô hình trên các ví dụ hỏi đáp.
+- Using an existing language model with a fixed prompt.
+- Using RAG to retrieve updated documents from a database.
+- Fine-tuning a model on Q&A examples.
 
-Với mỗi hướng, mô tả dữ liệu cần chuẩn bị, bước nào là huấn luyện và bước nào là suy luận, loại chi phí nổi bật, rủi ro chất lượng và cách đánh giá bằng số liệu. Giải thích vì sao **tài liệu liên tục đổi** có thể khiến truy xuất tài liệu hữu ích, nhưng vẫn phải kiểm tra tính chính xác và quyền truy cập nguồn.
+For each direction, describe what data must be prepared, which steps are training versus inference, prominent cost drivers, quality risks, and how to evaluate quantitatively. Explain why **constantly changing documents** make retrieval useful, while still requiring source accuracy and access-permission checks.
 
-## 14. Tổng kết
+## 14. Summary
 
-Huấn luyện tối ưu **tham số** qua nhiều lần xử lý dữ liệu; suy luận dùng **tham số đã có** để tạo kết quả cho yêu cầu mới. Huấn luyện thường cần forward, backward, cập nhật và bộ nhớ trạng thái tối ưu, trong khi suy luận ưu tiên phục vụ hiệu quả theo độ trễ và thông lượng. Với mô hình ngôn ngữ, prefill, decode tuần tự và KV cache là những yếu tố riêng cần tính đến.
+Training optimizes **parameters** across repeated passes over data; inference uses **existing parameters** to produce outputs for new requests. Training typically involves forward passes, backward passes, updates, and optimizer state memory, whereas inference prioritizes efficient serving for latency and throughput. For language models, prefill, sequential decode, and KV cache management are distinct factors to consider.
 
-Phân tích chi phí đúng cách phải xét **toàn bộ vòng đời**: dữ liệu, huấn luyện, đánh giá, suy luận, thiết bị, lưu trữ, mạng và cập nhật. Chọn mô hình bằng cách cân bằng **chất lượng yêu cầu**, **tài nguyên**, **độ trễ** và **số lượt sử dụng dự kiến**; không dựa duy nhất vào số tham số hoặc giá của một lần chạy.
+Proper cost analysis examines the **entire lifecycle**: data, training, evaluation, inference, hardware, storage, networking, and updates. Choose models by balancing **quality requirements**, **resources**, **latency**, and **expected request volume**, rather than relying solely on parameter counts or single-run prices.
 
-### Tài liệu đọc thêm
+### Further Reading
 
-- [Google – Machine Learning Crash Course](https://developers.google.com/machine-learning/crash-course): khái niệm mô hình, dữ liệu, hàm mất mát và tối ưu.
-- [PyTorch – Automatic Differentiation with torch.autograd](https://docs.pytorch.org/tutorials/beginner/basics/autogradqs_tutorial.html): cách framework tính gradient phục vụ huấn luyện.
-- [PyTorch – Optimization Loop](https://docs.pytorch.org/tutorials/beginner/basics/optimization_tutorial.html): ví dụ vòng lặp huấn luyện, loss và optimizer.
-- [Hugging Face – LLM Inference Optimization](https://huggingface.co/docs/transformers/llm_optims): các khái niệm và kỹ thuật tối ưu suy luận cho mô hình ngôn ngữ.
+- [Google – Machine Learning Crash Course](https://developers.google.com/machine-learning/crash-course): concepts of models, data, loss functions, and optimization.
+- [PyTorch – Automatic Differentiation with torch.autograd](https://docs.pytorch.org/tutorials/beginner/basics/autogradqs_tutorial.html): how frameworks compute gradients for training.
+- [PyTorch – Optimization Loop](https://docs.pytorch.org/tutorials/beginner/basics/optimization_tutorial.html): example of training loop, loss, and optimizer.
+- [Hugging Face – LLM Inference Optimization](https://huggingface.co/docs/transformers/llm_optims): concepts and techniques for optimizing language model inference.

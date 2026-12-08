@@ -1,75 +1,75 @@
-# Phát hiện chu trình trong đồ thị có hướng
+# Cycle Detection in Directed Graphs
 
-**Chu trình có hướng** (*directed cycle*) là một đường đi theo đúng chiều các cạnh, kết thúc ở chính đỉnh xuất phát. Phát hiện chu trình giúp kiểm tra hệ thống công việc phụ thuộc nhau, thứ tự học môn tiên quyết, các bước build/phân tích chương trình và điều kiện tồn tại của **sắp xếp topo**.
+A **directed cycle** is a path following edge directions that ends back at its starting vertex. Cycle detection helps validate task dependency systems, course prerequisites, build/program-analysis pipelines, and the existence condition for **topological sorting**.
 
-Có hai kỹ thuật cơ bản, đều chạy **O(V+E)** khi dùng danh sách kề:
+There are two fundamental techniques, both running in **O(V+E)** when using adjacency lists:
 
-- **DFS ba màu (WHITE, GRAY, BLACK):** cạnh đi tới đỉnh GRAY đang nằm trong stack DFS chứng minh có chu trình. Với mảng parent, có thể **dựng một chu trình cụ thể**.
-- **Kahn (loại đỉnh có indegree bằng 0):** nếu không lấy ra được đủ V đỉnh thì đồ thị có chu trình; ngược lại thứ tự lấy ra là một **thứ tự topo**.
+- **Three-color DFS (WHITE, GRAY, BLACK):** an edge leading to a GRAY vertex currently on the DFS stack proves a cycle. Using a `parent` array, you can **reconstruct a concrete cycle**.
+- **Kahn's algorithm (removing indegree-0 vertices):** if fewer than V vertices can be removed, the graph has a cycle; otherwise the removal order is a **topological order**.
 
-Bài học thuộc nhóm **Duyệt đồ thị**. Nội dung giải thích điều kiện đúng, bất biến, phương pháp dựng chứng cứ, đồ thị không liên thông, self-loop, cạnh song song, chứng minh, chương trình Java 17 độc lập, kiểm thử vét cạn và lỗi thực hành.
+This lesson belongs to **Graph Traversal**. It explains correctness conditions, invariants, witness construction, disconnected graphs, self-loops, parallel edges, proofs, a standalone Java 17 program, exhaustive testing, and practical pitfalls.
 
-## 1. Định nghĩa và phân biệt với đồ thị vô hướng
+## 1. Definition and Differences from Undirected Graphs
 
-Đồ thị có hướng \(G=(V,E)\) có các cạnh \(u\to v\). Cạnh này chỉ cho phép đi từ u sang v, **không tự động** cho phép đi từ v về u.
+A directed graph \(G=(V,E)\) has edges \(u\to v\). This edge allows going only from u to v, **not automatically** from v back to u.
 
-Một **chu trình có hướng đơn** gồm các cạnh:
+A **simple directed cycle** consists of edges:
 
 \[
 v_0\to v_1\to\cdots\to v_{k-1}\to v_0,\quad k\ge1,
 \]
 
-trong đó các đỉnh \(v_0,\ldots,v_{k-1}\) khác nhau. Khi in chu trình, ta lặp đỉnh đầu ở cuối để biểu diễn cạnh đóng vòng: `[v0, v1, ..., v0]`.
+where vertices \(v_0,\ldots,v_{k-1}\) are distinct. When printing a cycle, repeat the starting vertex at the end to represent the closing edge: `[v0, v1, ..., v0]`.
 
-Ví dụ:
+Example:
 
 ~~~text
 0 → 1 → 2
 ↑       |
 └───────┘
 
-Đường có hướng khép kín: 0→1→2→0
-Danh sách chứng cứ: [0, 1, 2, 0]
+Closed directed walk: 0→1→2→0
+Witness list: [0, 1, 2, 0]
 ~~~
 
-Các trường hợp cần nhớ:
+Cases to remember:
 
-| Đồ thị | Chu trình? | Giải thích |
+| Graph | Cycle? | Explanation |
 | --- | --- | --- |
-| Một đỉnh 0, không cạnh | Không | Không có cạnh để đi |
-| Chỉ `0→1` | Không | Không có đường quay về 0 |
-| `0→1, 1→0` | Có | Chu trình hai cạnh [0,1,0] |
-| `0→0` | Có | Self-loop là chu trình một cạnh [0,0] |
-| Hai cạnh `0→1` cùng chiều | Không | Cạnh song song không tạo đường quay lại |
-| `0→1, 1→2, 2→0` | Có | Chu trình dài ba cạnh |
-| `0→1,0→2,1→3,2→3` | Không | Hai nhánh hội tụ tại 3 vẫn là DAG |
+| Single vertex 0, no edges | No | No edge to traverse |
+| Only `0→1` | No | No path back to 0 |
+| `0→1, 1→0` | Yes | Two-edge cycle `[0,1,0]` |
+| `0→0` | Yes | Self-loop is a one-edge cycle `[0,0]` |
+| Two same-direction edges `0→1` | No | Parallel edges create no return path |
+| `0→1, 1→2, 2→0` | Yes | Three-edge cycle |
+| `0→1,0→2,1→3,2→3` | No | Two branches converging at 3 still form a DAG |
 
-**Self-loop** là một chu trình hợp lệ. Hai cạnh song song **cùng chiều** chỉ tăng số cạnh, không tự tạo chu trình. Nếu hai đỉnh có cạnh **hai chiều**, đó là chu trình hai cạnh.
+**Self-loops** are valid cycles. Two **same-direction** parallel edges only increase edge count and do not create a cycle. If two vertices have **bidirectional** edges, that is a two-edge cycle.
 
-### DAG và sắp xếp topo
+### DAGs and Topological Sorting
 
-Đồ thị có hướng **không có chu trình** được gọi là DAG (*Directed Acyclic Graph*). Một thứ tự topo là một danh sách chứa **mỗi đỉnh đúng một lần**, sao cho với mọi cạnh \(u\to v\), u xuất hiện **trước** v.
+A directed graph **with no cycles** is called a DAG (*Directed Acyclic Graph*). A topological order is a list containing **each vertex exactly once** such that for every edge \(u\to v\), u appears **before** v.
 
-Tính chất nền tảng:
+Fundamental property:
 
 \[
-\boxed{\text{Đồ thị có hướng hữu hạn là DAG}
-\iff \text{tồn tại thứ tự topo đầy đủ}.}
+\boxed{\text{A finite directed graph is a DAG}
+\iff \text{a complete topological order exists}.}
 \]
 
-Nếu có chu trình \(v_0\to v_1\to\cdots\to v_0\), các điều kiện thứ tự đòi \(v_0\) trước \(v_1\), ... và cuối cùng trước chính \(v_0\), điều bất khả thi.
+If a cycle \(v_0\to v_1\to\cdots\to v_0\) exists, ordering constraints require \(v_0\) before \(v_1\), ..., and eventually before \(v_0\) itself, which is impossible.
 
-**Đồ thị không cần liên thông.** Một thành phần có thể không có vòng, thành phần khác lại có chu trình. Muốn kết luận cho toàn đồ thị, phải duyệt mọi đỉnh, không chỉ các đỉnh tới được từ 0.
+**The graph need not be connected.** One component may be acyclic while another has a cycle. To conclude for the whole graph, traverse all vertices, not just those reachable from 0.
 
-## 2. Biểu diễn dữ liệu và hướng cạnh
+## 2. Data Representation and Edge Direction
 
-Với n đỉnh đánh số `0..n-1`, danh sách kề:
+With n vertices numbered `0..n-1`, adjacency list:
 
 ~~~text
-adj[u] = các đỉnh v sao cho có cạnh u→v
+adj[u] = vertices v such that edge u→v exists
 ~~~
 
-Ví dụ DAG hình thoi:
+Diamond DAG example:
 
 ~~~text
 0 → 1 → 3
@@ -82,17 +82,17 @@ adj[2] = [3]
 adj[3] = []
 ~~~
 
-Nếu có n đỉnh, m cạnh, xây danh sách kề cần **O(n+m)** thời gian và bộ nhớ. Một cạnh `u→v` chỉ được thêm vào `adj[u]`, **không thêm vào adj[v]** trừ khi dữ liệu thực sự có cạnh ngược.
+With n vertices and m edges, building adjacency lists takes **O(n+m)** time and space. An edge `u→v` is added only to `adj[u]`, **never to `adj[v]`** unless input actually contains the reverse edge.
 
-**Bậc vào** `indegree[v]` là **số cạnh đi vào v**, không phải số đỉnh nguồn phân biệt. Hai cạnh song song `0→1` làm `indegree[1]=2`. Kahn phải trừ cả hai lần khi xử lý 0.
+**Indegree** `indegree[v]` is the **number of incoming edges into v**, not the number of distinct predecessor vertices. Two parallel edges `0→1` make `indegree[1]=2`. Kahn's algorithm must decrement both when processing 0.
 
-Chương trình minh họa chấp nhận self-loop và cạnh song song, nhưng yêu cầu n không âm, mỗi cạnh có hai đầu mút hợp lệ trong `0..n-1`, và không sửa danh sách kề giữa chừng.
+The demo program accepts self-loops and parallel edges, while requiring non-negative n, valid endpoints in `0..n-1`, and no mid-run mutation of adjacency lists.
 
-## 3. Tại sao chỉ có visited boolean là chưa đủ?
+## 3. Why Is Boolean `visited` Alone Insufficient?
 
-Một cách làm sai thường thấy: “trong DFS, gặp cạnh tới **bất kỳ đỉnh đã visited** nào là có chu trình”.
+A common wrong approach: "in DFS, seeing an edge to **any already-visited vertex** means there is a cycle."
 
-Phản ví dụ chính là DAG hình thoi:
+The counterexample is precisely the diamond DAG:
 
 ~~~text
 0→1→3
@@ -100,38 +100,38 @@ Phản ví dụ chính là DAG hình thoi:
 2───┘
 ~~~
 
-Giả sử DFS từ 0 đi qua 1 rồi 3 và hoàn tất nhánh này. Sau đó DFS quay về 0, đi qua 2 và gặp cạnh `2→3`. Đỉnh 3 đã được thăm, nhưng **không còn nằm trên nhánh đang xét**; cạnh này không tạo vòng.
+Suppose DFS from 0 visits 1 then 3 and finishes that branch. Later DFS backtracks to 0, visits 2, and sees edge `2→3`. Vertex 3 is already visited, yet **is no longer on the active branch**; this edge forms no cycle.
 
-Cần phân biệt **đang duyệt** với **đã duyệt xong**. DFS ba màu biểu diễn bằng:
+We must distinguish **currently exploring** from **finished exploring**. Three-color DFS represents:
 
-| Màu | Giá trị | Ý nghĩa |
+| Color | Value | Meaning |
 | --- | ---: | --- |
-| **WHITE** | 0 | Chưa bắt đầu duyệt |
-| **GRAY** | 1 | Đang nằm trên ngăn xếp lời gọi DFS |
-| **BLACK** | 2 | Đã duyệt xong tất cả cạnh đi ra |
+| **WHITE** | 0 | Not yet started |
+| **GRAY** | 1 | Currently on the DFS call stack |
+| **BLACK** | 2 | Finished all outgoing edges |
 
-Khi `dfs(u)` bắt đầu, đặt `color[u]=GRAY`. Sau khi thăm hết cạnh đi ra mà không phát hiện vòng, đặt `color[u]=BLACK`.
+When `dfs(u)` starts, set `color[u]=GRAY`. After scanning all outgoing edges without finding a cycle, set `color[u]=BLACK`.
 
-Khi xét cạnh **u→v**:
-- **WHITE:** v chưa thăm, gán `parent[v]=u` rồi đệ quy vào v.
-- **GRAY:** v là một **tổ tiên đang hoạt động** của u trong cây DFS; cạnh này là **back edge**, chứng minh có chu trình.
-- **BLACK:** v đã hoàn tất; cạnh này **không phải chứng cứ chu trình**, tiếp tục duyệt.
+When inspecting edge **u→v**:
+- **WHITE:** v is unvisited; set `parent[v]=u` and recurse into v.
+- **GRAY:** v is an **active ancestor** of u in the DFS tree; this edge is a **back edge**, proving a cycle exists.
+- **BLACK:** v is finished; this edge is **not cycle evidence**, continue traversal.
 
-Nếu không muốn dùng màu, có thể dùng hai mảng `visited[]` và `onStack[]`. Chỉ `onStack[v]==true` tương ứng với gặp GRAY, không phải `visited[v]==true` nói chung.
+If you prefer not to use colors, use two boolean arrays `visited[]` and `onStack[]`. Only `onStack[v]==true` corresponds to seeing GRAY, not `visited[v]==true` in general.
 
-### Bất biến GRAY
+### The GRAY Invariant
 
-Trong một lời gọi DFS đệ quy, những đỉnh còn GRAY tạo thành chuỗi các đỉnh **tổ tiên đến đỉnh hiện tại** theo các cạnh cây. Nếu gặp cạnh \(u\to v\) mà v GRAY, đã có đường theo các cạnh cây:
+During recursive DFS, currently GRAY vertices form the chain of **ancestors leading to the current vertex** along tree edges. If edge \(u\to v\) finds v GRAY, a tree-edge path already exists:
 
 \[
 v\to\cdots\to u.
 \]
 
-Thêm cạnh \(u\to v\) khép thành chu trình. Đỉnh BLACK có thể từng nằm trên đường DFS nhưng đã kết thúc; nó không còn là tổ tiên hoạt động.
+Adding edge \(u\to v\) closes a cycle. BLACK vertices may have been on the DFS path earlier, yet already returned; they are no longer active ancestors.
 
-### Duyệt đủ các thành phần
+### Covering All Components
 
-Phải có vòng ngoài:
+You need an outer loop:
 
 ~~~text
 for start = 0 .. n-1:
@@ -139,20 +139,20 @@ for start = 0 .. n-1:
         dfs(start)
 ~~~
 
-Nếu chỉ gọi `dfs(0)`, chu trình ở một thành phần tách biệt có thể bị bỏ sót. Mỗi đỉnh chuyển từ WHITE sang GRAY một lần nên tổng thời gian vẫn tuyến tính theo đỉnh và cạnh.
+Calling only `dfs(0)` can miss cycles in disconnected components. Each vertex transitions from WHITE to GRAY once, so total time remains linear in vertices and edges.
 
-## 4. Dựng một chu trình khi gặp cạnh tới GRAY
+## 4. Reconstructing a Cycle When Seeing an Edge to GRAY
 
-Một bài chỉ hỏi true/false có thể dừng ngay khi phát hiện back edge. Nếu cần **in một chu trình** làm chứng cứ, hãy lưu mảng **parent**.
+Problems asking only `true/false` can stop immediately upon finding a back edge. To **print a cycle** as a witness, maintain the **`parent`** array.
 
-Giả sử đang ở u và gặp cạnh `u→v` với v GRAY. Vì v là tổ tiên của u, mảng parent ghi đường theo các cạnh cây từ v xuống u. Làm như sau:
+Suppose at u we see edge `u→v` with v GRAY. Since v is an ancestor of u, `parent` records tree edges from v down to u. Do:
 
-1. Bắt đầu `x=u`, thêm x vào danh sách `reversed`.
-2. Khi `x!=v`, đặt `x=parent[x]`, tiếp tục thêm x. Danh sách thu được là `[u,...,v]`, đi ngược chiều các cạnh cây.
-3. **Đảo** danh sách thành `[v,...,u]`.
-4. Thêm v lần nữa ở cuối. Danh sách cuối `[v,...,u,v]` là chu trình theo **chiều cạnh thực tế**.
+1. Start `x=u`, append x to `reversed`.
+2. While `x!=v`, set `x=parent[x]` and append x. The list becomes `[u,...,v]`, running opposite to tree edges.
+3. **Reverse** the list to `[v,...,u]`.
+4. Append v again at the end. The final list `[v,...,u,v]` is a cycle following **actual edge directions**.
 
-Ví dụ:
+Example:
 
 ~~~text
 0 → 1 → 2 → 0
@@ -161,22 +161,22 @@ Ví dụ:
         3
 ~~~
 
-Khi duyệt từ 0: `parent[1]=0`, `parent[2]=1`; tới 2 thì gặp cạnh tới 0 GRAY.
+Traversing from 0: `parent[1]=0`, `parent[2]=1`; at 2 we hit an edge to GRAY 0.
 
 ~~~text
 u=2, v=0
-Chuỗi parent ngược: [2,1,0]
-Đảo:               [0,1,2]
-Đóng vòng:          [0,1,2,0]
+Backward parent chain: [2,1,0]
+Reversed:              [0,1,2]
+Close loop:            [0,1,2,0]
 ~~~
 
-Đỉnh 3 có thể nằm trong đồ thị nhưng **không thuộc chu trình** này.
+Vertex 3 is in the graph yet **does not belong to this cycle**.
 
-Với cạnh tự khép `u→u`, danh sách ngược chỉ chứa `[u]`, sau khi thêm v=u thành `[u,u]`.
+For a self-loop `u→u`, `reversed` holds only `[u]`, and appending `v=u` gives `[u,u]`.
 
-**Không dùng parent chain cho cạnh tới BLACK.** Khi v BLACK, nó không còn chắc là tổ tiên; lần theo parent từ u có thể không gặp v hoặc cho đường sai chiều.
+**Never walk `parent` chains on edges to BLACK.** When v is BLACK, it is not guaranteed to be an ancestor; walking `parent` from u may never reach v or may form a wrong-direction sequence.
 
-### Giả mã DFS ba màu
+### Three-Color DFS Pseudocode
 
 ~~~text
 color[] = WHITE; parent[] = -1
@@ -200,115 +200,115 @@ for start in 0 .. n-1:
 return no cycle
 ~~~
 
-Khi tìm thấy vòng, có thể return ngay mà không chuyển tất cả những đỉnh còn GRAY về BLACK, vì bài toán đã kết thúc. Nếu muốn dùng màu để tiếp tục xử lý sau khi tìm được vòng, phải thiết kế lại cách dọn trạng thái.
+Once a cycle is found, we can return immediately without turning remaining GRAY vertices BLACK, because the task is finished. If colors must be reused afterward, design proper state cleanup.
 
-### Độ phức tạp
+### Complexity
 
-Với danh sách kề, mỗi đỉnh được bắt đầu duyệt tối đa một lần, mỗi cạnh xét tối đa một lần:
+With adjacency lists, each vertex starts traversal at most once and each edge is inspected at most once:
 
 \[
-\boxed{O(V+E)\ \text{thời gian};\quad O(V)\ \text{bộ nhớ phụ}.}
+\boxed{O(V+E)\ \text{time};\quad O(V)\ \text{auxiliary space}.}
 \]
 
-Bộ nhớ phụ gồm màu, parent, stack đệ quy và chu trình trả về. Đồ thị lưu bằng danh sách kề chiếm O(V+E) riêng.
+Auxiliary space covers colors, `parent`, recursion stack, and the returned cycle. The adjacency-list graph itself takes O(V+E) separately.
 
-**Giới hạn đệ quy Java:** trên một đường rất dài, DFS đệ quy có thể gây `StackOverflowError`. Có thể chuyển sang **stack tường minh** gồm khung `(đỉnh, chỉ số cạnh tiếp theo)`, giữ GRAY cho tới khi khung kết thúc và chỉ sau đó đổi BLACK. Đừng đánh BLACK ngay khi vừa đưa đỉnh lên stack.
+**Java recursion limit:** on very long paths, recursive DFS can trigger `StackOverflowError`. You can convert to an **explicit stack** of `(vertex, nextEdgeIndex)` frames, keeping GRAY until the frame completes and only then switching to BLACK. Never mark BLACK immediately upon pushing onto the stack.
 
-## 5. Kahn: loại đỉnh bậc vào 0 và kiểm tra topo
+## 5. Kahn's Algorithm: Peeling Indegree-0 Vertices and Checking Topological Order
 
-Một cách phát hiện chu trình **khác với DFS** là thuật toán Kahn:
+An approach to cycle detection **distinct from DFS** is Kahn's algorithm:
 
-1. Tính `indegree[v]` cho mọi v bằng cách duyệt toàn bộ cạnh u→v.
-2. Đưa tất cả đỉnh có `indegree==0` vào hàng đợi.
-3. Lấy u ra, ghi vào `order`.
-4. Với **mỗi cạnh** u→v, giảm `indegree[v]`. Nếu vừa về 0, đưa v vào queue.
-5. Lặp đến khi queue rỗng; kiểm tra số đỉnh đã lấy.
+1. Compute `indegree[v]` for all v by scanning all edges `u→v`.
+2. Push all vertices with `indegree==0` into a queue.
+3. Pop u and append it to `order`.
+4. For **each edge** `u→v`, decrement `indegree[v]`. If it reaches 0, push v into the queue.
+5. Repeat until the queue empties; check how many vertices were popped.
 
-Kết luận:
+Conclusion:
 
 \[
 \boxed{\text{hasCycle}=(|order|<V).}
 \]
 
-Nếu `order.size()==V`, đây là DAG và `order` là một thứ tự topo đầy đủ.
+If `order.size()==V`, the graph is a DAG and `order` is a complete topological order.
 
-### Mô phỏng DAG hình thoi
+### Tracing the Diamond DAG
 
-Với `0→1,0→2,1→3,2→3`:
+With `0→1,0→2,1→3,2→3`:
 
 ~~~text
 indegree = [0,1,1,2]
-queue ban đầu = [0]
+initial queue = [0]
 
-Lấy 0: order=[0], các đỉnh 1,2 về indegree 0
-Lấy 1: order=[0,1], indegree[3] từ 2 xuống 1
-Lấy 2: order=[0,1,2], indegree[3] từ 1 xuống 0
-Lấy 3: order=[0,1,2,3]
+Pop 0: order=[0], vertices 1,2 drop to indegree 0
+Pop 1: order=[0,1], indegree[3] drops from 2 to 1
+Pop 2: order=[0,1,2], indegree[3] drops from 1 to 0
+Pop 3: order=[0,1,2,3]
 ~~~
 
-Lấy đủ bốn đỉnh, nên không có chu trình; `[0,1,2,3]` là một topo hợp lệ. Có thể tồn tại nhiều thứ tự topo khác, chẳng hạn hoán đổi 1 và 2.
+All four vertices are popped, so no cycle exists; `[0,1,2,3]` is a valid topological order. Other valid topological orders may exist, such as swapping 1 and 2.
 
-### Mô phỏng có chu trình
+### Tracing with a Cycle
 
-Với `0→1,1→2,2→0,2→3`:
+With `0→1,1→2,2→0,2→3`:
 
 ~~~text
 indegree = [1,1,1,1]
-queue ban đầu = []
+initial queue = []
 order = []
 ~~~
 
-Không lấy được đỉnh nào: chỉ **0/4 đỉnh** được xóa. Chu trình là `0→1→2→0`, nhưng đỉnh 3 cũng còn lại vì phụ thuộc vào 2.
+No vertices can be popped: **0/4 vertices** are removed. The cycle is `0→1→2→0`, yet vertex 3 also remains because it depends on 2.
 
-**Không kết luận mọi đỉnh còn lại sau Kahn đều nằm trên chu trình.** Một đỉnh không thuộc vòng nhưng có đường đến từ vòng có thể vẫn có indegree dương và không bị lấy ra.
+**Never conclude every remaining vertex after Kahn lies on a cycle.** A vertex outside the cycle yet reachable from it still keeps positive indegree and is never popped.
 
-Cũng không đúng khi nói “cứ có vòng thì queue ban đầu rỗng”. Với `0→1,1→2,2→1`, Kahn vẫn lấy đỉnh 0 trước rồi mới kẹt ở vòng 1↔2, tức lấy **1/3 đỉnh**.
+Nor is it true that "whenever a cycle exists, the initial queue is empty." On `0→1,1→2,2→1`, Kahn still pops vertex 0 first before getting stuck on cycle `1↔2`, removing **1/3 vertices**.
 
-### Xử lý cạnh song song
+### Handling Parallel Edges
 
-Nếu có hai cạnh `0→1` cùng chiều, `indegree[1]=2`. Khi lấy 0, duyệt cả hai phần tử `adj[0]=[1,1]`, trừ hai lần, rồi đưa 1 vào queue **đúng một lần** khi indegree đi từ 1 xuống 0. Đồ thị này **không có chu trình**.
+With two parallel same-direction edges `0→1`, `indegree[1]=2`. When popping 0, iterate through both entries in `adj[0]=[1,1]`, decrement twice, and enqueue 1 **exactly once** when indegree drops from 1 to 0. This graph has **no cycle**.
 
-Nếu đếm indegree bằng số cạnh nhưng lại khử trùng các cạnh lúc giảm, có thể báo chu trình sai. Phải giữ một cách tính nhất quán theo đúng số cạnh.
+Counting indegree by edge count while deduplicating edges during decrement would falsely report a cycle. Keep counting consistent with exact edge counts.
 
-### Độ phức tạp Kahn
+### Kahn's Complexity
 
-Tính indegree O(V+E). Mỗi đỉnh được thêm/xóa khỏi queue tối đa một lần, mỗi cạnh được dùng để giảm indegree một lần, nên **O(V+E)** thời gian, O(V) bộ nhớ phụ cho indegree, queue, order.
+Computing indegrees takes O(V+E). Each vertex enters/leaves the queue at most once, and each edge decrements indegree once, giving **O(V+E)** time and O(V) auxiliary space for `indegree`, `queue`, and `order`.
 
-**Chọn Kahn khi** cần thứ tự thực hiện công việc/topo nếu không có chu trình, hoặc muốn tránh stack đệ quy. **Chọn DFS ba màu khi** cần in ra chính một vòng phụ thuộc để người dùng biết phải sửa những cạnh nào.
+**Choose Kahn when** a task/topological execution order is needed if acyclic, or to avoid recursion stacks. **Choose three-color DFS when** you need to output an actual dependency cycle so users know which edges to fix.
 
-## 6. Chứng minh tính đúng của hai cách
+## 6. Proofs of Correctness for Both Approaches
 
-### DFS: gặp GRAY thì thật sự có chu trình
+### DFS: Seeing GRAY Implies a Real Cycle
 
-Nếu DFS thấy cạnh \(u\to v\) tới một đỉnh GRAY, v đang là tổ tiên hoạt động của u. Các cạnh cây dẫn từ v xuống u cùng chiều. Kết hợp cạnh u→v tạo đường khép kín có hướng, nên báo chu trình là đúng.
+If DFS sees edge \(u\to v\) to a GRAY vertex, v is currently an active ancestor of u. Tree edges lead from v down to u in directed orientation. Combining with edge `u→v` forms a closed directed walk, so reporting a cycle is sound.
 
-Ngược lại, nếu đồ thị chứa một chu trình có hướng, trong lần DFS thăm các đỉnh thuộc chu trình sẽ có một cạnh trở về đỉnh vẫn đang GRAY; đây là tính chất chuẩn **đồ thị có hướng không có back edge trong DFS khi và chỉ khi nó là DAG**. Vòng ngoài duyệt mọi đỉnh chưa thăm nên không bỏ sót thành phần nào.
+Conversely, if the graph contains a directed cycle, during the DFS traversal visiting that cycle there must be an edge back to a vertex still GRAY; this is the standard property that **a directed graph has no DFS back edges if and only if it is a DAG**. The outer loop starts from every unvisited vertex, so no component is missed.
 
-### Kahn: DAG luôn có đỉnh bậc vào 0
+### Kahn: Every Finite Non-Empty DAG Has an Indegree-0 Vertex
 
-Một DAG hữu hạn không rỗng luôn tồn tại đỉnh indegree 0. Nếu mọi đỉnh đều có cạnh đi vào, ta có thể đi ngược theo một cạnh đi vào liên tục; vì tập đỉnh hữu hạn, sẽ lặp một đỉnh và tạo chu trình, mâu thuẫn DAG. Loại một đỉnh indegree 0 khỏi DAG cùng các cạnh đi ra vẫn cho DAG, nên Kahn có thể loại hết.
+Any finite non-empty DAG has at least one vertex with indegree 0. If every vertex had an incoming edge, walking backward along incoming edges indefinitely would repeat a vertex (by finiteness) and form a cycle, contradicting DAG. Removing an indegree-0 vertex and its outgoing edges from a DAG leaves a smaller DAG, so Kahn removes all vertices.
 
-Nếu có chu trình, không thể xóa **đỉnh đầu tiên trên chu trình**: trước khi xóa nó, cạnh từ đỉnh trước đó trên vòng vẫn còn, nên indegree của nó không thể bằng 0. Do đó ít nhất các đỉnh vòng tồn tại đến cuối; Kahn không thể lấy đủ V đỉnh.
+If a cycle exists, the **first cycle vertex** cannot be removed: before it is removed, its predecessor on the cycle still remains, so its indegree cannot hit 0. Thus at least the cycle vertices remain at the end; Kahn cannot pop all V vertices.
 
-Kết hợp:
+Combining:
 
 \[
-\boxed{\text{Có chu trình}
-\iff \text{DFS gặp cạnh tới GRAY}
-\iff \text{Kahn lấy ra ít hơn V đỉnh}.}
+\boxed{\text{Has cycle}
+\iff \text{DFS hits an edge to GRAY}
+\iff \text{Kahn removes fewer than V vertices}.}
 \]
 
-Lập luận và mã áp dụng cho **đồ thị có hướng**, không phải quy tắc bỏ qua cạnh parent của đồ thị vô hướng.
+This reasoning and code apply to **directed graphs**, not the undirected parent-edge-skip rule.
 
-## 7. Chương trình Java 17 chạy độc lập
+## 7. Standalone Runnable Java 17 Program
 
-Chương trình sau cài:
-- Xây đồ thị có hướng 0-based, kiểm tra n và cạnh.
-- DFS ba màu trả một chu trình khép kín dưới dạng `List<Integer>`, hoặc danh sách rỗng nếu không có.
-- Kahn trả `hasCycle` và `order`; `order` chỉ là topo đầy đủ nếu hasCycle=false.
-- Hai bộ kiểm tra chứng cứ chu trình và thứ tự topo.
-- Một **oracle độc lập** tính bao đóng đường đi bằng Warshall; chỉ dùng trên đồ thị nhỏ.
-- Vét cạn mọi đồ thị có hướng đơn n=0..4 để đối chiếu với oracle.
+The program implements:
+- Building a 0-based directed graph, validating n and edges.
+- Three-color DFS returning a closed cycle as `List<Integer>`, or empty list if acyclic.
+- Kahn returning `hasCycle` and `order`; `order` is a complete topological order only if `hasCycle=false`.
+- Two validators verifying cycle witnesses and topological orders.
+- An **independent oracle** computing path reachability closure via Warshall; used only on small graphs.
+- Exhaustive testing across all simple directed graphs `n=0..4` against the oracle.
 
 ~~~java
 import java.util.ArrayDeque;
@@ -371,7 +371,7 @@ public class DirectedCycleDetectionDemo {
                     return true;
                 }
             } else if (color[v] == GRAY) {
-                // Canh u->v dong mot chu trinh.
+                // Edge u->v closes a cycle.
                 List<Integer> reversed = new ArrayList<>();
                 int x = u;
                 reversed.add(x);
@@ -425,7 +425,7 @@ public class DirectedCycleDetectionDemo {
         return cycle.isEmpty() ? "none" : cycle.toString();
     }
 
-    // Oracle: bao dong kha dat, khong dung DFS mau/Kahn.
+    // Oracle: reachability closure, independent of color DFS/Kahn.
     static boolean hasCycleClosure(List<List<Integer>> g) {
         int n = g.size();
         boolean[][] reach = new boolean[n][n];
@@ -582,14 +582,14 @@ public class DirectedCycleDetectionDemo {
 }
 ~~~
 
-Lưu tệp **DirectedCycleDetectionDemo.java**, chạy trên **JDK 17 trở lên**:
+Save as **DirectedCycleDetectionDemo.java**, run on **JDK 17 or higher**:
 
 ~~~bash
 javac DirectedCycleDetectionDemo.java
 java DirectedCycleDetectionDemo
 ~~~
 
-**Đầu ra dự kiến chính xác:**
+**Exact Expected Output:**
 
 ~~~text
 dagDFS=none
@@ -603,131 +603,131 @@ emptyKahn=false topo=[]
 checked=66067
 ~~~
 
-### Ý nghĩa kết quả và các giới hạn
+### Meaning of Outputs and Limitations
 
-- `dagDFS=none`: DFS không thấy cạnh tới GRAY. Kahn trả `false` và topo gồm đầy đủ bốn đỉnh.
-- `cycleDFS=[0,1,2,0]`: đây là danh sách khép kín; phải kiểm tra mọi cạnh 0→1, 1→2, 2→0 thật sự tồn tại.
-- `cycleKahn=true removed=0/4`: không có đỉnh indegree 0 ban đầu; kết luận có chu trình, nhưng **không tự dựng đường khép kín**.
-- `selfLoopDFS=[0,0]`: self-loop là một chu trình.
-- `parallelOnlyDFS=none`: hai cạnh cùng chiều không tạo chu trình; Kahn vẫn đếm/trừ hai cạnh nếu gọi.
-- `disconnectedDFS=[2,3,2]`: dù 0→1 không dẫn tới 2, vòng ngoài DFS vẫn kiểm tra thành phần còn lại.
-- `emptyKahn=false topo=[]`: đồ thị rỗng không có vòng; thứ tự topo rỗng hợp lệ.
-- `checked=66067`: số đồ thị vét cạn qua oracle, không phải số đỉnh hay số lần gọi DFS trên riêng một đồ thị.
+- `dagDFS=none`: DFS saw no edge to GRAY. Kahn returns `false` and a complete 4-vertex topological order.
+- `cycleDFS=[0,1,2,0]`: a closed list; must verify every edge `0→1`, `1→2`, `2→0` actually exists.
+- `cycleKahn=true removed=0/4`: no initial indegree-0 vertices; concludes a cycle exists, yet **does not construct a closed walk**.
+- `selfLoopDFS=[0,0]`: a self-loop is a cycle.
+- `parallelOnlyDFS=none`: two same-direction edges do not form a cycle; Kahn still counts/decrements both edges if called.
+- `disconnectedDFS=[2,3,2]`: even though `0→1` does not reach 2, the DFS outer loop still checks the remaining component.
+- `emptyKahn=false topo=[]`: an empty graph is acyclic; an empty topological order is valid.
+- `checked=66067`: number of graphs exhaustively verified against the oracle, not the vertex count or DFS call count on a single graph.
 
-`findCycleDFS` trả **một chu trình bất kỳ theo thứ tự duyệt**, không bảo đảm chu trình ngắn nhất hoặc duy nhất. Nếu đề yêu cầu thứ tự xác định, cần quy định thứ tự đỉnh bắt đầu và thứ tự danh sách kề; chương trình dùng 0..n−1 và thứ tự chèn cạnh.
+`findCycleDFS` returns **an arbitrary cycle found in traversal order**, not guaranteed shortest or unique. If a deterministic order is required, specify start-vertex and adjacency-list orders; the program uses `0..n−1` and edge insertion order.
 
-**Lưu ý tràn stack:** chương trình dùng DFS đệ quy để dễ thấy màu GRAY; trên đường rất sâu có thể gây `StackOverflowError`. Khi cần xử lý đồ thị cực lớn, dùng stack tường minh (hoặc dùng Kahn nếu chỉ cần boolean/topo). Không được bỏ GRAY quá sớm khi chuyển DFS sang dạng lặp.
+**Stack overflow note:** the program uses recursive DFS to make GRAY coloring easy to follow; on very deep paths it risks `StackOverflowError`. For very large graphs, use an explicit stack (or Kahn if only boolean/topo is needed). Never drop GRAY too early when converting DFS to iterative form.
 
-## 8. Kiểm thử độc lập trên 66.067 đồ thị
+## 8. Independent Verification Across 66,067 Graphs
 
-Oracle trong chương trình dùng **bao đóng khả đạt**: khởi tạo `reach[u][v]=true` khi có **cạnh thực** u→v, sau đó dùng các đỉnh trung gian k để tìm những đường có hướng có độ dài dương. Đặc biệt, **không đặt sẵn `reach[u][u]=true`** lúc khởi tạo, vì điều đó sẽ làm mọi đỉnh trông như có chu trình.
+The oracle in the program uses **reachability closure**: initializing `reach[u][v]=true` whenever **an actual edge** `u→v` exists, then using intermediate vertices k to discover directed paths of positive length. Crucially, **never pre-set `reach[u][u]=true`** at initialization, because that would make every vertex appear to have a cycle.
 
-Sau khi tính bao đóng, có chu trình khi tồn tại u với `reach[u][u]=true`: có một đường đi theo cạnh quay về u.
+After computing closure, a cycle exists iff some u satisfies `reach[u][u]=true`: there is a non-empty directed path from u back to u.
 
-Với n đỉnh, mỗi cặp có thứ tự `(u,v)` có hoặc không có cạnh, kể cả u=v, nên có \(2^{n^2}\) đồ thị đơn có hướng. Vét cạn n từ 0 đến 4:
+For n vertices, each ordered pair `(u,v)` either has or lacks an edge, including `u=v`, giving \(2^{n^2}\) simple directed graphs. Exhaustively checking n from 0 to 4:
 
-| n | Số đồ thị |
+| n | Number of Graphs |
 | ---: | ---: |
 | 0 | 1 |
 | 1 | 2 |
 | 2 | 16 |
 | 3 | 512 |
-| 4 | 65.536 |
-| **Tổng** | **66.067** |
+| 4 | 65,536 |
+| **Total** | **66,067** |
 
-Với mỗi đồ thị, mã đối chiếu:
-1. Boolean phát hiện chu trình của DFS với oracle.
-2. Boolean phát hiện của Kahn với oracle.
-3. Nếu DFS trả chu trình, **mọi cạnh nối liên tiếp phải có trong danh sách kề đúng chiều**, danh sách phải khép kín và không lặp đỉnh nội bộ.
-4. Nếu oracle xác định DAG, Kahn phải trả một thứ tự topo **chứa mỗi đỉnh đúng một lần** và đảm bảo với mọi cạnh u→v, vị trí u nhỏ hơn vị trí v.
+For each graph, the code checks:
+1. DFS's boolean cycle result against the oracle.
+2. Kahn's boolean cycle result against the oracle.
+3. If DFS returns a cycle, **every consecutive pair must exist in the adjacency list in the right direction**, the list must be closed, and no internal vertex may repeat.
+4. If the oracle finds a DAG, Kahn must return a topological order **containing every vertex once** such that for every edge `u→v`, u's position precedes v's.
 
-Bộ vét cạn này bao gồm đồ thị n=0, self-loop, vòng hai cạnh, vòng dài hơn và đồ thị không liên thông. Nó xét mỗi cặp u→v tối đa một lần, nên **không chứa cạnh song song**; ví dụ `parallel` trong `main` minh họa riêng trường hợp ấy.
+This exhaustive suite covers `n=0`, self-loops, 2-edge cycles, longer cycles, and disconnected graphs. Because it considers each ordered pair `u→v` at most once, it **excludes parallel edges**; the `parallel` case in `main` demonstrates that case separately.
 
-Oracle có **O(n³) thời gian và O(n²) bộ nhớ trên một đồ thị**, nên chỉ dùng để kiểm thử đồ thị nhỏ. Hai thuật toán chính có **O(V+E)** thời gian nhờ danh sách kề.
+The oracle takes **O(n³) time and O(n²) space per graph**, so it is strictly for testing small graphs. Both main algorithms run in **O(V+E)** time thanks to adjacency lists.
 
-**Kiểm thử không thay chứng minh:** vét cạn n≤4 xác thực cài đặt trên một tập hữu hạn; tính đúng tổng quát đến từ bất biến GRAY của DFS và tính chất indegree 0 của DAG.
+**Testing does not replace proof:** exhaustive testing for `n≤4` validates the implementation on a finite set; general correctness stems from DFS's GRAY invariant and the indegree-0 theorem for DAGs.
 
-## 9. Những lỗi thường gặp
+## 9. Common Mistakes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Gặp `visited[v]` là báo chu trình | Dương tính giả ở DAG hình thoi | Chỉ báo khi v **GRAY** |
-| Chỉ chạy DFS từ đỉnh 0 | Bỏ sót vòng ở thành phần khác | Duyệt mọi đỉnh WHITE |
-| Bỏ cạnh tới parent như đồ thị vô hướng | Bỏ sót chu trình 0→1→0 | Không bỏ cạnh có hướng thật |
-| Không xử lý self-loop | Bỏ sót chu trình [u,u] | GRAY khi đang ở u |
-| Nhầm hai cạnh 0→1 song song với vòng hai chiều | Báo sai | Cần đường thực từ 1 về 0 |
-| Đếm indegree theo số cạnh nhưng trừ theo số đỉnh khác nhau | Kahn kẹt sai | Duyệt/trừ từng cạnh |
-| So số cạnh đã xóa với V | Kết luận sai | So số **đỉnh** đã lấy |
-| Coi order một phần là topo đầy đủ | Có thể còn vòng | Chỉ topo khi order.size()==V |
-| Cho rằng mọi đỉnh còn lại sau Kahn thuộc vòng | Nhầm đỉnh phụ thuộc vào vòng | DFS dựng vòng hoặc tìm SCC |
-| Gặp cạnh tới BLACK rồi lần parent để dựng vòng | Có thể không quay về tổ tiên | Chỉ dựng khi v GRAY |
-| Không đảo chuỗi parent | Các cặp kế tiếp sai chiều | Đảo [u,...,v], thêm v |
-| Tự thêm cạnh ngược vào adjacency | Chuyển thành bài toán khác | Giữ đúng chiều input |
-| Dùng DFS đệ quy cho đường quá sâu | Có thể tràn stack | Stack DFS tự quản hoặc Kahn |
-| Coi phát hiện vòng thường là phát hiện chu trình âm | Sai mục tiêu | Với trọng số cần thuật toán riêng |
-| Không xác minh chứng cứ chu trình | Có thể trả danh sách sai | Kiểm tra từng cạnh đúng chiều |
+| Reporting a cycle whenever hitting `visited[v]` | False positive on diamond DAGs | Report only when v is **GRAY** |
+| Running DFS only from vertex 0 | Misses cycles in other components | Scan all WHITE vertices |
+| Skipping edge to parent like undirected graphs | Misses `0→1→0` cycle | Do not skip real directed edges |
+| Not handling self-loops | Misses `[u,u]` cycle | Mark GRAY upon entering u |
+| Confusing two parallel `0→1` edges with a bidirectional cycle | False cycle report | Require an actual path from 1 back to 0 |
+| Counting indegree by edges but decrementing once per distinct neighbor | Kahn gets stuck falsely | Scan/decrement per edge |
+| Comparing removed edge count against V | Wrong conclusion | Compare removed **vertex** count |
+| Treating partial `order` as complete topo | Cycles may remain | Valid topo only when `order.size()==V` |
+| Assuming all vertices left after Kahn lie on cycles | Confuses cycle-dependent nodes with cycles | Use DFS to extract cycle or find SCCs |
+| Walking `parent` after hitting a BLACK vertex | May fail to reach an ancestor | Reconstruct only when v is GRAY |
+| Not reversing the parent chain | Pairs point in wrong direction | Reverse `[u,...,v]`, append v |
+| Adding reverse edges to adjacency list | Solves a different problem | Keep exact input direction |
+| Using recursive DFS on very deep paths | Risk of stack overflow | Explicit-stack DFS or Kahn |
+| Equating ordinary cycle detection with negative-cycle detection | Wrong objective | Weighted problems need specialized algorithms |
+| Not validating cycle witness | Can return invalid sequences | Check every directed edge exists |
 
-### Phân biệt mục tiêu nâng cao
+### Distinguishing Advanced Goals
 
-Nếu đề chỉ hỏi **có vòng hay không**, DFS/Kahn đủ. Nếu cần **sắp topo**, Kahn trả order khi DAG. Nếu cần **một vòng thật sự**, DFS với parent tiện hơn. Nếu cần **những nhóm đỉnh phụ thuộc vòng tròn**, nên tìm **thành phần liên thông mạnh (SCC)** bằng Tarjan hoặc Kosaraju; một SCC nhiều hơn một đỉnh có chu trình, còn SCC một đỉnh chỉ có chu trình khi có self-loop.
+If asked only **whether a cycle exists**, DFS or Kahn suffices. If needing a **topological order**, Kahn outputs `order` for DAGs. If needing **an actual cycle**, DFS with `parent` is convenient. If needing **all groups of mutually cyclic dependencies**, find **strongly connected components (SCCs)** with Tarjan or Kosaraju; an SCC with more than one vertex has cycles, while a single-vertex SCC has a cycle iff it has a self-loop.
 
-Nếu đồ thị có trọng số, việc có **chu trình bất kỳ** khác với việc có **chu trình âm** hay **chu trình ngắn nhất**. Những bài toán đó cần thuật toán và giả thiết riêng.
+On weighted graphs, having **any cycle** differs from having a **negative-weight cycle** or **shortest cycle**. Those problems require their own algorithms and assumptions.
 
-## 10. Bài tập tự luyện có đáp án
+## 10. Practice Exercises with Answers
 
-**Bài 1.** Đồ thị chỉ có `0→1, 1→2`. Có chu trình không?
+**Exercise 1.** A graph has only `0→1, 1→2`. Does it have a cycle?
 
-*Đáp án:* Không. Chưa có đường quay về đỉnh xuất phát.
+*Answer:* No. There is no path returning to the starting vertex.
 
-**Bài 2.** Đồ thị có `0→1,1→0`. Khi DFS từ 0 đến 1 rồi xét `1→0`, màu của 0 là gì?
+**Exercise 2.** A graph has `0→1, 1→0`. When DFS goes from 0 to 1 and checks `1→0`, what color is 0?
 
-*Đáp án:* 0 đang GRAY. Cạnh 1→0 đóng chu trình `[0,1,0]`.
+*Answer:* 0 is GRAY. Edge `1→0` closes cycle `[0,1,0]`.
 
-**Bài 3.** Đồ thị một đỉnh có self-loop `0→0`. Chu trình nào được in?
+**Exercise 3.** A single-vertex graph with self-loop `0→0`. What cycle is printed?
 
-*Đáp án:* `[0,0]`, một chu trình một cạnh.
+*Answer:* `[0,0]`, a one-edge cycle.
 
-**Bài 4.** Với `0→1,0→2,1→3,2→3`, DFS có thể gặp 3 đã BLACK khi xét `2→3` không? Có vòng không?
+**Exercise 4.** Given `0→1,0→2,1→3,2→3`, can DFS encounter 3 already BLACK when checking `2→3`? Is there a cycle?
 
-*Đáp án:* Có thể gặp BLACK, nhưng **không có chu trình**. Một topo hợp lệ là [0,1,2,3].
+*Answer:* It can encounter BLACK, yet there is **no cycle**. One valid topological order is `[0,1,2,3]`.
 
-**Bài 5.** Kahn của DAG hình thoi có indegree ban đầu là gì và loại đỉnh theo thứ tự nào nếu queue ưu tiên thứ tự thêm 0..3?
+**Exercise 5.** For the diamond DAG, what are Kahn's initial indegrees and vertex removal order if the queue prioritizes `0..3` insertion order?
 
-*Đáp án:* Indegree `[0,1,1,2]`, thứ tự `[0,1,2,3]`.
+*Answer:* Indegrees `[0,1,1,2]`, order `[0,1,2,3]`.
 
-**Bài 6.** Kahn với `0→1,1→2,2→1` lấy được bao nhiêu đỉnh?
+**Exercise 6.** On `0→1,1→2,2→1`, how many vertices does Kahn remove?
 
-*Đáp án:* Lấy được một đỉnh 0, rồi còn vòng 1↔2 và dừng. Có chu trình.
+*Answer:* It removes vertex 0, then gets stuck on cycle `1↔2` and stops. A cycle exists.
 
-**Bài 7.** Đồ thị `0→1,1→2,2→0,2→3`: những đỉnh nào nằm trên chu trình và những đỉnh nào còn lại sau Kahn?
+**Exercise 7.** On `0→1,1→2,2→0,2→3`, which vertices lie on the cycle and which remain after Kahn?
 
-*Đáp án:* Chu trình gồm 0,1,2. Kahn không lấy được đỉnh nào nên cả 0,1,2,3 đều còn; đỉnh 3 không thuộc chu trình.
+*Answer:* Cycle vertices are 0,1,2. Kahn removes zero vertices so 0,1,2,3 all remain; vertex 3 does not belong to the cycle.
 
-**Bài 8.** Hai cạnh song song cùng chiều `0→1` có phải một chu trình không? Kahn cần trừ indegree như thế nào?
+**Exercise 8.** Are two parallel same-direction edges `0→1` a cycle? How must Kahn decrement indegrees?
 
-*Đáp án:* Không. Indegree[1]=2; khi xử lý đỉnh 0, trừ hai lần để còn 0.
+*Answer:* No. `indegree[1]=2`; when processing vertex 0, decrement twice so it reaches 0.
 
-**Bài 9.** Có `0→1` và một thành phần khác gồm `2→3,3→2`. Nếu chỉ duyệt từ 0, có phát hiện vòng không?
+**Exercise 9.** Given `0→1` and another component `2→3,3→2`. If traversing only from 0, is the cycle detected?
 
-*Đáp án:* Không. Phải duyệt thêm các đỉnh WHITE, khi đó tìm được `[2,3,2]`.
+*Answer:* No. You must continue over remaining WHITE vertices, finding `[2,3,2]`.
 
-**Bài 10.** Tại sao cạnh u→v tới GRAY chứng minh có vòng, còn cạnh tới BLACK thì không?
+**Exercise 10.** Why does edge `u→v` to GRAY prove a cycle, whereas an edge to BLACK does not?
 
-*Đáp án:* GRAY biểu diễn tổ tiên đang trên stack, có đường cây v→...→u; thêm u→v khép vòng. BLACK đã kết thúc, không đảm bảo có đường cây theo chiều ấy.
+*Answer:* GRAY denotes an active ancestor on the stack with tree path `v→...→u`; adding `u→v` closes a loop. BLACK has already finished and has no guaranteed tree path in that direction.
 
-**Bài 11.** Với n đỉnh m cạnh, độ phức tạp của DFS và Kahn là bao nhiêu?
+**Exercise 11.** With n vertices and m edges, what is the complexity of DFS and Kahn?
 
-*Đáp án:* Cả hai O(n+m) thời gian, O(n) bộ nhớ phụ ngoài danh sách kề.
+*Answer:* Both take O(n+m) time and O(n) auxiliary space beyond adjacency lists.
 
-**Bài 12.** Nếu muốn phát hiện **mọi nhóm đỉnh có phụ thuộc vòng tròn**, liệu in một chu trình bằng DFS đã đủ chưa?
+**Exercise 12.** To find **all groups of vertices with circular dependencies**, is printing one DFS cycle enough?
 
-*Đáp án:* Chưa. Một vòng chỉ là một chứng cứ; phân tích SCC bằng Tarjan/Kosaraju giúp xác định các nhóm mạnh liên thông có vòng.
+*Answer:* No. One cycle is only a single witness; SCC analysis via Tarjan/Kosaraju identifies all strongly connected cyclic groups.
 
-## Tổng kết
+## Summary
 
-- **Chu trình có hướng** phải đi theo đúng chiều cạnh. Self-loop là chu trình; cạnh song song cùng chiều tự nó không tạo vòng.
-- **DFS ba màu:** WHITE chưa thăm, GRAY đang trên stack, BLACK đã hoàn tất. Cạnh tới **GRAY** phát hiện vòng; dùng parent để dựng `[v,...,u,v]`.
-- **Kahn:** liên tục xóa đỉnh có bậc vào 0; nếu không xóa được đủ V đỉnh thì đồ thị có chu trình. Nếu xóa đủ, order là topo.
-- **Không chỉ duyệt một thành phần**, không áp dụng quy tắc bỏ qua parent của đồ thị vô hướng, không coi đỉnh còn lại sau Kahn đều nằm trên vòng.
-- **Thời gian O(V+E), bộ nhớ phụ O(V)** cho cả hai cách dùng danh sách kề.
-- **Đối chiếu bằng oracle và xác minh từng cạnh trong chứng cứ** giúp phát hiện lỗi cài đặt; bất biến DFS và định lý DAG có đỉnh bậc vào 0 bảo đảm tính đúng tổng quát.
+- **Directed cycles** must follow edge directions. Self-loops are cycles; parallel same-direction edges do not by themselves form cycles.
+- **Three-color DFS:** WHITE unvisited, GRAY on stack, BLACK finished. An edge to **GRAY** detects a cycle; use `parent` to reconstruct `[v,...,u,v]`.
+- **Kahn:** repeatedly remove indegree-0 vertices; if fewer than V vertices are removed, the graph has a cycle. If all V are removed, `order` is topological.
+- **Do not traverse only one component**, do not apply undirected parent-edge skipping, and do not assume all remaining vertices after Kahn lie on cycles.
+- **O(V+E) time, O(V) auxiliary space** for both approaches on adjacency lists.
+- **Oracle cross-checking and edge-by-edge witness validation** catch implementation bugs; DFS invariants and the indegree-0 DAG theorem guarantee general correctness.

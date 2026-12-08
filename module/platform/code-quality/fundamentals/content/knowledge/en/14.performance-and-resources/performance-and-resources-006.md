@@ -1,125 +1,125 @@
-# Giới hạn bộ đệm, hàng đợi và số tác vụ đồng thời
+# Bounding Buffers, Queues, and Concurrent Tasks
 
-Một hệ thống xử lý nhanh khi ít yêu cầu có thể trở nên rất chậm hoặc mất ổn định khi có nhiều yêu cầu đến cùng lúc. Nguyên nhân không chỉ là thuật toán tốn CPU: **bộ đệm quá lớn, hàng đợi không giới hạn và quá nhiều tác vụ đồng thời** có thể tiêu thụ hết bộ nhớ, kết nối hoặc thời gian chờ của người dùng.
+A system that runs fast with few requests can become very slow or unstable when many requests arrive simultaneously. The cause is not just CPU-heavy algorithms: **oversized buffers, unbounded queues, and excessive concurrent tasks** can exhaust memory, connections, or user wait budgets.
 
-Trong module **CODE_QUALITY_FUNDAMENTALS**, chúng ta tìm hiểu những thuộc tính quyết định mã nguồn có đáng tin cậy, dễ hiểu và dễ thay đổi hay không. Ở chương **Hiệu năng và tài nguyên**, một thiết kế tốt cần thể hiện rõ: hệ thống **nhận bao nhiêu công việc, giữ bao nhiêu việc đang chờ, chạy đồng thời bao nhiêu việc và phản ứng thế nào khi hết năng lực xử lý**.
+In the **CODE_QUALITY_FUNDAMENTALS** module, we examine the properties that make source code reliable, understandable, and easy to change. In the **Performance and Resources** chapter, good design makes explicit: **how much work the system accepts, how much pending work it holds, how much runs concurrently, and how it responds when capacity runs out**.
 
-Bài học phân biệt ba loại giới hạn, phân tích cơ chế **backpressure** (điều tiết ngược), minh họa bằng Java 17 và JUnit 5, rồi xây dựng cách kiểm tra để hệ thống không âm thầm suy giảm khi tải tăng.
+This lesson distinguishes three types of limits, analyzes **backpressure**, illustrates solutions in Java 17 and JUnit 5, and shows how to test so the system does not degrade silently as load grows.
 
-## 1. Vì sao thêm hàng đợi và thêm luồng chưa chắc giải quyết được quá tải?
+## 1. Why Adding Queues and Threads Rarely Fixes Overload
 
-Giả sử một dịch vụ tiếp nhận yêu cầu tạo báo cáo. Mỗi báo cáo cần xử lý dữ liệu và gọi một phụ thuộc. Khi số yêu cầu tăng, nhóm phát triển có thể nghĩ:
+Suppose a service receives requests to generate reports. Each report processes data and calls a dependency. As request counts climb, a team might think:
 
-- “Hãy tăng số luồng để xử lý nhiều yêu cầu hơn.”
-- “Hãy tăng hàng đợi để không phải từ chối khách hàng.”
-- “Hãy lưu mọi request vào bộ nhớ rồi xử lý sau.”
+- "Let's increase thread count to handle more requests."
+- "Let's grow the queue so we don't have to reject customers."
+- "Let's store every request in memory and process them later."
 
-Những cách này có thể hiệu quả trong **một số điều kiện** nhưng không tự tạo thêm năng lực CPU, bộ nhớ, kết nối CSDL hoặc giới hạn của dịch vụ ngoài.
+These approaches can help under **certain conditions**, but they do not manufacture additional CPU capacity, memory, database connections, or external service quotas.
 
-Khi lượng công việc đến **liên tục vượt quá khả năng hoàn tất**, công việc tồn đọng sẽ tăng. Hàng đợi lớn hơn có thể trì hoãn thời điểm từ chối nhưng cũng làm tăng thời gian chờ và lượng bộ nhớ bị giữ lại. Tăng số tác vụ đồng thời quá mức có thể khiến chúng cạnh tranh tài nguyên và **làm giảm thông lượng thực tế**.
+When incoming work **continuously exceeds completion capacity**, backlogs grow. A larger queue delays when rejections happen while increasing wait times and retained memory. Raising concurrency too far makes tasks contend for resources and **reduces actual throughput**.
 
-Mô hình đơn giản:
+Simple model:
 
 ~~~mermaid
 flowchart LR
-    A["Yêu cầu đến"] --> B{"Kiểm soát tiếp nhận"}
-    B -- "Được nhận" --> C["Hàng đợi có giới hạn"]
-    B -- "Quá tải" --> D["Từ chối / yêu cầu thử lại"]
-    C --> E["Nhóm worker có giới hạn"]
-    E --> F["CPU / DB / API phụ thuộc"]
-    F --> G["Hoàn tất và giải phóng tài nguyên"]
+    A["Incoming requests"] --> B{"Admission control"}
+    B -- "Accepted" --> C["Bounded queue"]
+    B -- "Overloaded" --> D["Reject / ask caller to retry"]
+    C --> E["Bounded worker pool"]
+    E --> F["CPU / DB / Dependent APIs"]
+    F --> G["Complete and release resources"]
 ~~~
 
-**Bốn câu hỏi cần trả lời rõ:** ai được nhận vào, ai phải chờ, ai được chạy, và ai chịu trách nhiệm khi tài nguyên đã đầy.
+**Four questions that need clear answers:** who gets admitted, who waits, who runs, and who handles capacity exhaustion.
 
-## 2. Phân biệt bộ đệm, hàng đợi và số tác vụ đồng thời
+## 2. Distinguishing Buffers, Queues, and Concurrency
 
-| Khái niệm | Đối tượng được giới hạn | Ví dụ | Khi không có giới hạn |
+| Concept | What Is Bounded | Examples | Without a Bound |
 | --- | --- | --- | --- |
-| **Bộ đệm (buffer)** | Dữ liệu được giữ tạm trong bộ nhớ hoặc vùng lưu trữ. | Mảng byte khi tải file, bộ đệm phản hồi HTTP, bộ đệm ghi log. | Bộ nhớ có thể tăng theo kích thước hoặc số dữ liệu đến. |
-| **Hàng đợi (queue)** | Các tác vụ hoặc thông điệp đã được nhận nhưng **chưa được xử lý**. | Danh sách job chờ worker. | Thời gian chờ và lượng đối tượng tồn đọng tăng không kiểm soát. |
-| **Số tác vụ đồng thời (concurrency)** | Các công việc đang thực sự thực hiện hoặc chiếm tài nguyên cùng lúc. | 8 truy vấn DB đang chạy, 4 báo cáo đang tạo. | Có thể cạn luồng, kết nối, CPU hoặc hạn mức phụ thuộc. |
-| **Giới hạn đầu vào** | Kích thước hoặc số lượng dữ liệu mà một yêu cầu được phép mang theo. | File tối đa 20 MiB, danh sách tối đa 500 mục. | Một yêu cầu lớn có thể chiếm nguồn lực vượt dự kiến. |
+| **Buffer** | Data held temporarily in memory or storage. | Byte arrays during file upload, HTTP response buffers, log buffers. | Memory can grow with payload size or arrival count. |
+| **Queue** | Tasks or messages accepted but **not yet processed**. | List of jobs waiting for workers. | Wait times and queued object counts grow unchecked. |
+| **Concurrency** | Work actively executing or holding resources simultaneously. | 8 running DB queries, 4 reports generating. | Can exhaust threads, connections, CPU, or dependency quotas. |
+| **Input limit** | Data size or item count a single request may carry. | Max 20 MiB file, max 500 items per list. | One huge request can consume far more resources than planned. |
 
-Một **bộ đệm** có thể chứa byte, không nhất thiết chứa task. Một **hàng đợi** có thể là bộ đệm chứa các tác vụ chưa chạy. **Số luồng** không hoàn toàn đồng nghĩa số tác vụ đang gây tải: một tác vụ có thể gọi nhiều phụ thuộc, và một mô hình bất đồng bộ có thể có nhiều yêu cầu đang chờ I/O mà không chiếm riêng một luồng.
+A **buffer** can hold bytes rather than tasks. A **queue** can be a buffer holding unstarted tasks. **Thread count** does not strictly equal active load: one task may call several dependencies, while an async model can have many requests waiting on I/O without occupying dedicated threads.
 
-### Giới hạn ở những vị trí khác nhau
+### Limits at Different Layers
 
-Ví dụ một dịch vụ xử lý file:
+Example of a file-processing service:
 
 ~~~text
 HTTP request
-  -> giới hạn kích thước file
-  -> bộ đệm đọc theo từng khối
-  -> hàng đợi tác vụ đã được chấp nhận
-  -> worker xử lý file
-  -> pool kết nối CSDL / dịch vụ ngoài
+  -> file size limit
+  -> chunked read buffer
+  -> queue of accepted tasks
+  -> file-processing workers
+  -> DB / external service connection pool
 ~~~
 
-Giới hạn ở mỗi tầng có mục đích riêng. Giới hạn worker không thay thế giới hạn kích thước file; giới hạn hàng đợi không thay thế giới hạn số kết nối đang mở.
+Limits at each layer serve distinct purposes. Bounding workers does not replace a file size limit; bounding the queue does not replace limiting open connections.
 
-## 3. Bài toán xuyên suốt: dịch vụ tạo báo cáo
+## 3. Running Example: Report Generation Service
 
-Giả sử một dịch vụ nhận yêu cầu tạo báo cáo và có các đặc tính **giả định**:
+Suppose a service handles report generation requests with these **hypothetical** characteristics:
 
-- Mỗi báo cáo mất trung bình **200 ms thời gian thực hiện**, trong điều kiện tải chuẩn.
-- Tạm thời dùng **4 worker** chạy song song.
-- Hàng đợi chỉ chứa tối đa **50 báo cáo đang chờ**.
-- Một đợt tăng tải đưa **30 yêu cầu/giây** tới dịch vụ trong một khoảng thời gian.
-- Chưa xét các giới hạn khác như CSDL, GC, biến thiên thời gian báo cáo hoặc chi phí tiếp nhận.
+- Each report takes an average of **200 ms execution time** under standard load.
+- For now, **4 workers** run in parallel.
+- The queue holds at most **50 waiting reports**.
+- A traffic spike sends **30 requests/second** to the service for a period.
+- Other limits such as DB, GC, report duration variance, and ingestion overhead are temporarily set aside.
 
-Nếu mỗi worker hoàn thành trung bình một tác vụ sau 0,2 giây, **mức thông lượng lý tưởng xấp xỉ 4 / 0,2 = 20 báo cáo/giây** trong điều kiện giả định.
+If each worker finishes one task every 0.2 seconds on average, **ideal throughput is roughly 4 / 0.2 = 20 reports/second** under these assumptions.
 
-Với lượng đến 30 báo cáo/giây, phần tồn đọng có thể tăng khoảng **10 báo cáo/giây** khi hệ thống đã chạy ở mức ổn định. Một hàng đợi trống chứa tối đa 50 tác vụ có thể đầy trong khoảng 5 giây nếu đợt tải kéo dài với cùng mức chênh lệch.
+At 30 arriving reports/second, backlog grows by roughly **10 reports/second** once steady state is reached. An empty 50-slot queue can fill up in around 5 seconds if the burst sustains that gap.
 
-**Đây là phép tính minh họa năng lực trung bình, không phải cam kết hiệu năng.** Thời gian xử lý có phân phối, worker có thể bị chặn bởi phụ thuộc, lịch chạy và GC khiến tốc độ thay đổi. Hệ thống thật cần **đo ở tải đại diện**.
+**This illustrates average capacity, not a performance guarantee.** Execution times follow a distribution, and workers can block on dependencies, scheduling, and GC, causing throughput to fluctuate. Real systems must **measure under representative load**.
 
-Điều quan trọng: nếu hàng đợi đã đầy mà dịch vụ vẫn nhận thêm yêu cầu vô hạn, thời gian chờ hoặc tài nguyên giữ lại không còn được kiểm soát.
+Crucially, if the queue is full and the service keeps accepting unlimited requests, neither wait times nor retained resources remain under control.
 
-## 4. Tại sao hàng đợi không giới hạn nguy hiểm?
+## 4. Why Unbounded Queues Are Dangerous
 
-Một hàng đợi không giới hạn có thể tạo ấn tượng rằng ứng dụng “không bỏ sót request” vì phương thức nhận tác vụ vẫn thành công. Nhưng chấp nhận vào bộ nhớ **không có nghĩa đã xử lý xong hoặc sẽ xử lý thành công**.
+An unbounded queue can create the illusion that the application "never drops a request" because task submission keeps succeeding. Yet accepting into memory **does not mean the work is done or will succeed**.
 
-Những rủi ro thường gặp:
+Common risks:
 
-1. **Áp lực bộ nhớ:** mỗi tác vụ giữ object, tham số, closure, tham chiếu tới buffer, context hoặc dữ liệu lớn.
-2. **Độ trễ tăng:** công việc chờ lâu dù khi thực sự chạy chỉ mất ít thời gian.
-3. **Công việc lỗi thời:** một tác vụ đợi vài phút có thể không còn ý nghĩa với người dùng.
-4. **Khả năng phục hồi kém:** khi phụ thuộc chậm, công việc được nhận vào nhanh hơn tốc độ tiêu thụ.
-5. **Sự cố dây chuyền:** bộ nhớ căng và GC tăng có thể làm chậm cả phần còn lại của ứng dụng.
-6. **Bảo đảm giao việc giả:** tác vụ chỉ nằm trong RAM có thể mất khi tiến trình chết.
+1. **Memory pressure:** every queued task holds objects, parameters, closures, buffer references, contexts, or large payloads.
+2. **Rising latency:** tasks wait a long time even if actual execution is brief.
+3. **Stale work:** a task waiting several minutes may no longer matter to the user.
+4. **Poor recovery:** when dependencies slow down, work arrives faster than it drains.
+5. **Cascading failures:** tight memory and rising GC can slow down the rest of the application.
+6. **False durability guarantees:** tasks held solely in RAM vanish if the process crashes.
 
-Trong Java, cần chú ý **Executors.newFixedThreadPool(n)** sử dụng hàng đợi chia sẻ **không giới hạn theo dung lượng được cấu hình** ở mô hình thông thường. Dù số worker cố định, số Runnable đang chờ vẫn có thể tăng rất lớn nếu bên gọi gửi nhanh hơn tốc độ xử lý.
+In Java, note that **`Executors.newFixedThreadPool(n)`** uses a shared queue that is **unbounded by default configuration** in typical usage. Even with fixed workers, waiting `Runnable`s can pile up massively if callers submit faster than workers finish.
 
-**Executors.newCachedThreadPool()** có đặc tính khác: có thể tạo thêm nhiều luồng khi nhu cầu tăng, nên cần hiểu giới hạn luồng và tác động tài nguyên trước khi dùng cho tải không kiểm soát.
+**`Executors.newCachedThreadPool()`** behaves differently: it can spawn many new threads as demand rises, so understand thread limits and resource impact before using it under uncontrolled load.
 
-Không kết luận hai factory này luôn sai: chúng có thể phù hợp với tải đã được giới hạn ở phía trước. Vấn đề là **không biết giới hạn thực sự nằm ở đâu**.
+Neither factory is always wrong: they can fit workloads already bounded upstream. The problem is **not knowing where the real limit sits**.
 
-## 5. Giới hạn bộ đệm theo lượng dữ liệu giữ lại, không chỉ theo số mục
+## 5. Bound Buffers by Retained Data Volume, Not Just Item Count
 
-Hàng đợi 100 mục không có nghĩa nó chỉ giữ một lượng bộ nhớ nhỏ. Nếu mỗi tác vụ giữ tham chiếu tới một mảng byte 1 MiB, 100 tác vụ có thể giữ khoảng **100 MiB dữ liệu thô**, chưa tính object, overhead và các bản sao khác.
+A 100-item queue does not imply small memory usage. If each task retains a reference to a 1 MiB byte array, 100 tasks hold roughly **100 MiB of raw data**, before counting objects, overhead, and copies.
 
-Ngược lại, 100 tác vụ chỉ chứa một định danh ngắn có thể cần ít bộ nhớ hơn nhiều. Vì vậy:
+Conversely, 100 tasks holding only a short ID use far less memory. Therefore:
 
-- Xác định **kích thước trung bình và kích thước xấu nhất** của đối tượng được giữ.
-- Ưu tiên xếp hàng **định danh hoặc thông tin tối thiểu** thay vì ôm toàn bộ file vào closure.
-- Giới hạn **số mục** và khi cần, cả **tổng số byte** đã nhận.
-- Đọc dữ liệu lớn **theo luồng/từng khối** khi khả thi, thay vì tải toàn bộ trước khi kiểm tra giới hạn.
-- Tránh giữ request context, stream, kết nối và dữ liệu nhạy cảm lâu hơn vòng đời cần thiết.
+- Determine **average and worst-case sizes** of retained objects.
+- Prefer queuing **minimal IDs or metadata** instead of capturing an entire file inside a closure.
+- Bound **item count** and, where needed, **total retained bytes**.
+- Read large data **in streams/chunks** when feasible, instead of loading everything before checking limits.
+- Avoid holding request contexts, streams, connections, or sensitive data beyond their needed lifetime.
 
-Ví dụ mã dễ làm tăng bộ nhớ:
+Memory-inflating pattern:
 
 ~~~java
-// Mỗi lambda giữ tham chiếu tới toàn bộ nội dung file.
+// Each lambda retains a reference to the entire file contents.
 byte[] fileBytes = readEntireFile();
 executor.execute(() -> parseFile(fileBytes));
 ~~~
 
-Một hướng thiết kế khác là lưu file theo cơ chế có kiểm soát, sau đó chỉ xếp hàng **jobId** hoặc đường dẫn tham chiếu an toàn. Khi worker được phép chạy, nó mới mở dữ liệu bằng cách đọc từng phần và đóng tài nguyên đúng thời điểm. Tuy nhiên, cách này chuyển thêm trách nhiệm sang kho lưu trữ; cần có giới hạn dung lượng, thời gian lưu, dọn dẹp và phân quyền truy cập file.
+An alternative design stores the file in a controlled repository, then queues only a **jobId** or safe reference path. When a worker runs, it opens the file, reads incrementally, and closes resources promptly. However, that shifts responsibility to storage: you must enforce storage quotas, retention TTLs, cleanup, and file access controls.
 
-## 6. Giới hạn số worker với ThreadPoolExecutor
+## 6. Bounding Workers with `ThreadPoolExecutor`
 
-Java cung cấp **ThreadPoolExecutor** cho phép cấu hình số luồng và hàng đợi có dung lượng cố định. Ví dụ dưới đây dùng Java 17, cho phép gửi tác vụ **đã được kiểm tra** vào một nhóm worker có giới hạn.
+Java provides **`ThreadPoolExecutor`** to configure thread counts and fixed-capacity queues. The Java 17 example below accepts **validated** tasks into a bounded worker pool.
 
 ~~~java
 import java.util.Objects;
@@ -145,8 +145,8 @@ public final class BoundedTaskExecutor {
                 new ThreadPoolExecutor.AbortPolicy());
     }
 
-    // true: tác vụ được tiếp nhận, KHÔNG có nghĩa đã hoàn tất.
-    // false: executor từ chối vì đầy, đang đóng hoặc đã đóng.
+    // true: task accepted, NOT guaranteed completed.
+    // false: executor rejected because it is full, shutting down, or stopped.
     public boolean trySubmit(Runnable task) {
         Objects.requireNonNull(task, "task");
         try {
@@ -157,8 +157,8 @@ public final class BoundedTaskExecutor {
         }
     }
 
-    // Chỉ dùng làm thông tin quan sát; không ra quyết định admission
-    // dựa trên getQueue().size() vì số liệu có thể thay đổi ngay lập tức.
+    // For observability only; do not make admission decisions
+    // from getQueue().size() since it can change immediately.
     public int queuedTasks() {
         return executor.getQueue().size();
     }
@@ -178,28 +178,28 @@ public final class BoundedTaskExecutor {
 }
 ~~~
 
-Ở ví dụ này:
+In this example:
 
-- **workers** là số luồng core **và** maximum; không quá số đó các tác vụ đang chạy đồng thời trong executor theo cấu hình.
-- **ArrayBlockingQueue** chỉ giữ tối đa **waitingCapacity** tác vụ đang đợi trong hàng đợi.
-- **AbortPolicy** ném RejectedExecutionException khi không thể chấp nhận tác vụ.
-- **trySubmit** chuyển việc từ chối thành boolean để tầng tiếp nhận có thể xử lý một cách tường minh.
-- **queuedTasks** và **activeWorkers** là số liệu quan sát gần đúng, không phải phép kiểm tra đủ chỗ một cách nguyên tử.
-- **shutdown** bắt đầu đóng executor; nó không tự bảo đảm đã hoàn tất tất cả tác vụ.
+- **`workers`** is both core **and** maximum thread count; at most that many tasks run concurrently in the executor as configured.
+- **`ArrayBlockingQueue`** holds at most **`waitingCapacity`** waiting tasks in the queue.
+- **`AbortPolicy`** throws `RejectedExecutionException` when a task cannot be accepted.
+- **`trySubmit`** converts rejection into a boolean so the admission layer handles it explicitly.
+- **`queuedTasks`** and **`activeWorkers`** are approximate observability readings, not atomic capacity checks.
+- **`shutdown`** initiates executor shutdown; it does not by itself guarantee all tasks have finished.
 
-Đây là ví dụ giới hạn tài nguyên **trong một tiến trình**. Nếu ứng dụng chạy trên 5 replica, mỗi replica có executor riêng và tổng số tác vụ có thể cao hơn năm lần. Khi phụ thuộc có hạn mức toàn hệ thống, phải tính cả số replica và các luồng khác cùng dùng phụ thuộc.
+This bounds resources **within a single process**. If the app runs across 5 replicas, each replica has its own executor, so total concurrent work can be five times higher. When a dependency has a system-wide quota, account for replica count and any other callers sharing it.
 
-### Lưu ý về lỗi trong tác vụ
+### Note on Task Failures
 
-Số luồng và hàng đợi được giới hạn **không có nghĩa ngoại lệ trong Runnable được xử lý đúng**. Một task có thể lỗi sau khi được nhận. Với công việc nghiệp vụ, cần thiết kế **định danh job, trạng thái hoàn tất/thất bại, logging và cách thông báo kết quả**. Không nên trả HTTP 200 “đã xử lý xong” chỉ vì trySubmit trả true.
+Bounded threads and queues **do not automatically handle exceptions inside a `Runnable`**. An accepted task can still fail later. For business jobs, design **job IDs, completion/failure states, logging, and result notifications**. Never return HTTP 200 "completed" just because `trySubmit` returned `true`.
 
-Đối với job cần bảo đảm không mất khi tiến trình dừng, một hàng đợi RAM không đủ: cần cân nhắc **kho job bền vững**, outbox hoặc broker có cơ chế xác nhận và xử lý lặp theo hợp đồng.
+For jobs that must survive process crashes, an in-memory queue is insufficient: consider **durable job stores**, outboxes, or brokers with acknowledgments and idempotent handling per contract.
 
-## 7. Kiểm thử hành vi khi đầy hàng đợi
+## 7. Testing Full-Queue Behavior
 
-Chỉ kiểm thử “gửi một tác vụ và nó chạy thành công” không chứng minh được giới hạn có hiệu lực. Cần tạo tình huống worker đang bận, hàng đợi đã đầy rồi kiểm tra tác vụ mới bị từ chối **mà không phá trạng thái của các tác vụ đã nhận**.
+Testing only "submit a task and it succeeds" does not prove limits work. You must force workers to stay busy, fill the queue, and verify new submissions are rejected **without corrupting accepted tasks**.
 
-Ví dụ JUnit 5 dùng CountDownLatch để giữ worker bận một cách có kiểm soát:
+JUnit 5 example using `CountDownLatch` to deterministically hold workers busy:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -231,11 +231,11 @@ class BoundedTaskExecutorTest {
             assertTrue(bounded.trySubmit(blocked));
             assertTrue(started.await(5, TimeUnit.SECONDS));
 
-            // Hai worker đang bận; một chỗ đợi cuối cùng.
+            // Both workers are busy; one final waiting slot.
             assertTrue(bounded.trySubmit(() -> {}));
             assertEquals(1, bounded.queuedTasks());
 
-            // Không còn chỗ: phải từ chối.
+            // No capacity left: must reject.
             assertFalse(bounded.trySubmit(() -> {}));
             assertEquals(1, bounded.queuedTasks());
         } finally {
@@ -247,64 +247,64 @@ class BoundedTaskExecutorTest {
 }
 ~~~
 
-**Ý nghĩa của kiểm thử:** trước khi lấp hàng đợi, ta đã biết hai worker thực sự đang chờ release. Điều này tránh dựa vào một khoảng Thread.sleep đoán chừng. Hai assertion sau đó kiểm tra giới hạn 1 tác vụ đang đợi và hành vi từ chối.
+**Significance of the test:** before filling the queue, we already know both workers are actively waiting on `release`. This avoids guessing with `Thread.sleep`. The next two assertions verify the 1-task waiting capacity and the rejection behavior.
 
-Đoạn test là ví dụ về kiểm tra cấu hình ở đơn vị nhỏ; trên CI quá chậm, các timeout cố định vẫn có thể gây thất bại do môi trường. Cần thiết kế test ổn định và theo dõi các trường hợp timeout thay vì bỏ qua tín hiệu lỗi.
+This test checks small-unit configuration; on very slow CI runners, fixed timeouts can still fail due to environment stalls. Design stable tests and investigate timeouts rather than ignoring failure signals.
 
-Bộ kiểm thử đầy đủ còn nên có: giá trị cấu hình không hợp lệ, shutdown, tác vụ tự ném exception, dừng ứng dụng khi còn job, và kiểm tra khi nhiều bên gửi đồng thời.
+A complete test suite should also cover: invalid config values, shutdown behavior, tasks throwing exceptions, shutting down with pending jobs, and concurrent submissions from multiple callers.
 
-## 8. Khi giới hạn đạt ngưỡng: backpressure và overload policy
+## 8. When Limits Are Reached: Backpressure and Overload Policies
 
-**Backpressure** là cơ chế ngăn phía tạo công việc tiếp tục gửi nhanh hơn khả năng tiếp nhận hoặc xử lý của phía sau. Nó có thể diễn ra ở mức API, queue, stream, thread pool hoặc phụ thuộc.
+**Backpressure** prevents upstream work generators from continuing to push faster than downstream stages can admit or process. It can occur at APIs, queues, streams, thread pools, or dependencies.
 
-Những lựa chọn thường gặp:
+Common options:
 
-| Chính sách | Hành vi | Khi nào phù hợp | Rủi ro cần kiểm tra |
+| Policy | Behavior | When Appropriate | Risks to Check |
 | --- | --- | --- | --- |
-| **Từ chối sớm** | Không nhận thêm việc khi đầy; trả trạng thái quá tải. | API có thể đề nghị phía gọi thử lại, hoặc job không bắt buộc phải nhận mọi lúc. | Cần hợp đồng rõ, tránh retry đồng loạt. |
-| **Chờ có giới hạn** | Chỉ chờ một khoảng thời gian hoặc đến deadline. | Có năng lực phục hồi nhanh, phía gọi chấp nhận chờ. | Chờ cũng giữ luồng/kết nối; không được chờ vô hạn. |
-| **CallerRuns** | Bên gửi tự chạy tác vụ khi pool quá tải, theo quy tắc handler. | Một số pipeline nội bộ có thể chậm producer một cách tự nhiên. | Có thể làm nghẽn HTTP/event-loop hoặc tạo side effect ở ngữ cảnh không mong muốn. |
-| **Giảm mức phục vụ** | Bỏ tính năng không thiết yếu hoặc dùng kết quả được phép từ cache. | Gợi ý, ảnh xem trước, dữ liệu công khai ít quan trọng. | Không thể áp dụng nếu làm sai quy tắc tiền, quyền hoặc dữ liệu nhạy cảm. |
-| **Bỏ qua công việc có chủ đích** | Hủy dữ liệu có thể mất theo chính sách rõ. | Một số metric, log mức ưu tiên thấp hoặc cập nhật thay thế được. | Nguy hiểm nếu âm thầm bỏ đơn hàng, thanh toán hoặc tác vụ bắt buộc. |
-| **Hàng đợi bền vững** | Ghi công việc ra kho riêng rồi worker xử lý sau. | Công việc quan trọng, có yêu cầu phục hồi sau crash. | Vẫn cần giới hạn dung lượng, quyền truy cập, retry và chống xử lý lặp. |
+| **Reject early** | Refuse more work when full; return overload status. | APIs where callers can retry, or optional work. | Needs clear contract; avoid retry storms. |
+| **Bounded wait** | Wait only up to a duration or deadline. | Fast recovery expected and callers tolerate waiting. | Waiting still holds threads/connections; never wait forever. |
+| **CallerRuns** | Submitter thread runs the task when the pool is full, per handler rules. | Some internal pipelines that naturally slow producers. | Can block HTTP/event-loop threads or trigger side effects in unexpected contexts. |
+| **Degrade service** | Drop non-essential features or serve allowed cached data. | Recommendations, thumbnails, low-priority public data. | Unacceptable if it breaks monetary rules, permissions, or sensitive data. |
+| **Intentional shedding** | Discard droppable data under explicit policy. | Certain metrics, low-priority logs, replaceable updates. | Dangerous if silently dropping orders, payments, or mandatory tasks. |
+| **Durable queue** | Persist work to external storage for later worker processing. | Critical jobs requiring crash recovery. | Still needs size bounds, access control, retries, and deduplication. |
 
-**Không tồn tại một lựa chọn “luôn tốt nhất”.** Cần dựa vào ưu tiên sản phẩm: công việc có thể bị từ chối không, có được phép mất không, thời gian tối đa người dùng chịu được là bao nhiêu, và kết quả có tác dụng phụ nào.
+**No single option is "always best".** Choose based on product priorities: whether work can be rejected, whether loss is acceptable, maximum user wait tolerance, and side-effect semantics.
 
-### HTTP có thể phản hồi gì khi từ chối?
+### What Can HTTP Return on Rejection?
 
-Một API công khai có thể dùng:
+A public API may use:
 
-- **429 Too Many Requests** khi giới hạn áp dụng cho người dùng, khóa API, tenant hoặc chính sách tốc độ.
-- **503 Service Unavailable** khi hệ thống tạm thời không đủ năng lực phục vụ do quá tải/phụ thuộc.
-- **Retry-After** chỉ khi có cơ sở để hướng dẫn thời điểm phía gọi thử lại; không tự hứa “sau 1 giây chắc chắn thành công”.
+- **429 Too Many Requests** when limits apply per user, API key, tenant, or rate policy.
+- **503 Service Unavailable** when the system temporarily lacks capacity due to overload or dependencies.
+- **Retry-After** only when grounded in a reasonable retry hint; never promise "guaranteed success in 1 second".
 
-Mã phản hồi cụ thể là một phần hợp đồng API. **Không nên biến việc hàng đợi đầy thành HTTP 200** với nội dung “đã hoàn tất”, bởi vì tác vụ chưa được xử lý hoặc chưa được nhận.
+Specific status codes are part of the API contract. **Never turn a full queue into HTTP 200** saying "done" when the task was neither processed nor accepted.
 
-## 9. Vì sao CallerRunsPolicy không mặc nhiên an toàn?
+## 9. Why `CallerRunsPolicy` Is Not Automatically Safe
 
-ThreadPoolExecutor có **CallerRunsPolicy**, thường khiến luồng gọi phương thức execute tự chạy Runnable khi executor chưa ở trạng thái shutdown và không thể nhận thêm.
+`ThreadPoolExecutor` offers **`CallerRunsPolicy`**, which normally makes the thread calling `execute` run the `Runnable` itself when the executor is not shut down and cannot accept more tasks.
 
-Điều này có thể **làm chậm producer**, tạo backpressure tự nhiên ở một pipeline nội bộ. Nhưng nó cũng chuyển địa điểm thực thi:
+This can **slow down the producer**, creating natural backpressure in an internal pipeline. However, it also shifts where execution occurs:
 
 ~~~text
-Thông thường:
-HTTP thread -> enqueue -> worker thread chạy tác vụ
+Normal flow:
+HTTP thread -> enqueue -> worker thread runs task
 
-Khi CallerRuns được kích hoạt:
-HTTP thread -> trực tiếp chạy tác vụ
+When CallerRuns triggers:
+HTTP thread -> runs task directly
 ~~~
 
-Nếu tác vụ mất nhiều giây, HTTP thread có thể bị giữ lâu, dẫn đến timeout hoặc giảm số request đồng thời mà máy chủ xử lý được. Trên event-loop, chạy công việc blocking còn có thể làm ảnh hưởng nhiều kết nối khác.
+If the task takes several seconds, the HTTP thread stays occupied, causing timeouts or reducing how many concurrent requests the server handles. On an event loop, running blocking work directly can stall many unrelated connections.
 
-Ngoài ra, khi executor đã shutdown, CallerRunsPolicy có thể **không chạy tác vụ bị từ chối** theo cơ chế handler của Java; vì vậy không được dùng nó như bảo đảm mọi tác vụ đều đã được thực hiện.
+Furthermore, once the executor has shut down, `CallerRunsPolicy` may **drop rejected tasks without running them** per Java's handler semantics; never treat it as a guarantee that every task ran.
 
-Chỉ chọn CallerRuns khi hiểu rõ **ngữ cảnh của caller, vòng đời executor, deadline và tác dụng phụ**. Đối với dịch vụ HTTP cần bảo vệ độ trễ, từ chối tường minh thường dễ kiểm soát hơn.
+Choose `CallerRuns` only when you understand the **caller's context, executor lifecycle, deadlines, and side effects**. For latency-sensitive HTTP services, explicit rejection is usually easier to reason about.
 
-## 10. Giới hạn số tác vụ đang gọi một phụ thuộc bằng Semaphore
+## 10. Limiting Concurrent Calls to a Dependency with `Semaphore`
 
-Giới hạn worker của một pool không nhất thiết giới hạn mọi lời gọi tới cùng một phụ thuộc: nhiều endpoint hoặc service khác có thể sử dụng pool riêng. Một cơ chế **giới hạn số thao tác đang diễn ra** ngay trước phụ thuộc là Semaphore.
+Bounding one pool's workers does not necessarily bound all calls to the same dependency: other endpoints or services may use separate pools. One mechanism to **cap in-flight operations** right before a dependency is a `Semaphore`.
 
-Ví dụ Java 17 cho một gateway gọi hệ thống kho:
+Java 17 example for an inventory gateway:
 
 ~~~java
 import java.util.Objects;
@@ -338,7 +338,7 @@ public final class LimitedInventoryGateway {
     public String load(String productCode) throws InterruptedException {
         Objects.requireNonNull(productCode);
 
-        // Không cho mọi caller chờ vô hạn để lấy permit.
+        // Never let callers wait indefinitely for a permit.
         if (!permits.tryAcquire(150, TimeUnit.MILLISECONDS)) {
             throw new TooBusyException();
         }
@@ -352,229 +352,229 @@ public final class LimitedInventoryGateway {
 }
 ~~~
 
-Ở đây:
+Here:
 
-- Semaphore giới hạn **số lời gọi client.load đang giữ permit trong cùng instance**.
-- Bên gọi chờ tối đa **150 ms** để lấy quyền thực hiện; đây là con số minh họa, cần chỉnh theo deadline thực.
-- Khi không lấy được permit, phương thức báo quá tải riêng thay vì mặc định gọi phụ thuộc.
-- **finally** bảo đảm trả lại permit khi client hoàn tất hoặc ném ngoại lệ.
-- **InterruptedException** được chuyển ra cho bên gọi xử lý, không bị nuốt.
+- `Semaphore` limits **concurrent `client.load` calls holding permits within this instance**.
+- Callers wait at most **150 ms** for a permit; this number is illustrative and must match real deadlines.
+- When no permit is acquired, the method throws a dedicated overload exception instead of blindly calling the dependency.
+- **`finally`** ensures the permit is released whether the client succeeds or throws.
+- **`InterruptedException`** propagates to the caller instead of being swallowed.
 
-**Lưu ý:** Semaphore không tự giới hạn số caller đang đợi permit ở phía trước. Nếu hàng nghìn HTTP thread đồng thời gọi tryAcquire với timeout, chúng vẫn có thể tạo áp lực bộ nhớ và luồng. Cần kiểm soát tiếp nhận ở tầng trên nữa.
+**Note:** `Semaphore` does not automatically bound how many callers wait for permits ahead of it. If thousands of HTTP threads concurrently enter `tryAcquire` with a timeout, they still consume memory and threads. Admission control is also needed upstream.
 
-Semaphore cũng chỉ giới hạn trong **một instance**; khi ứng dụng có nhiều replica, tổng số lời gọi tới Inventory có thể vượt giới hạn mỗi instance. Muốn bảo vệ hạn mức dùng chung, cần phân bổ ngân sách theo replica hoặc cơ chế giới hạn toàn hệ thống thích hợp.
+`Semaphore` also limits only **a single instance**; with multiple replicas, total calls to Inventory can exceed the per-instance cap. Protecting a shared quota requires per-replica budgeting or an appropriate distributed rate/concurrency limiter.
 
-### Vì sao release phải nằm trong finally?
+### Why `release` Must Be Inside `finally`
 
-Nếu release chỉ được gọi khi client.load trả về thành công, một lỗi runtime có thể khiến permit không được trả lại. Sau nhiều lần như vậy, tất cả permit bị chiếm vĩnh viễn và hệ thống không còn tiếp nhận lời gọi mới.
+If `release` is only called after `client.load` succeeds, a runtime exception leaks a permit. After enough failures, all permits stay permanently held and no new calls proceed.
 
-Ngược lại, không release nếu **tryAcquire chưa thành công**, vì điều đó sẽ làm tăng số permit vượt giới hạn. Cấu trúc if rồi try/finally như ví dụ giúp phân biệt rõ hai trường hợp.
+Conversely, never release if **`tryAcquire` failed**, as that inflates available permits past the cap. Putting `if (!permits.tryAcquire(...))` before `try/finally` keeps both cases cleanly separated.
 
-## 11. Queue capacity và concurrency nên được chọn bằng bằng chứng
+## 11. Choose Queue Capacity and Concurrency with Evidence
 
-Không có công thức chung “CPU 8 core thì queue 1.000, worker 100”. Quyết định cần dựa trên **tải thực tế, tài nguyên và mục tiêu thời gian phản hồi**.
+There is no universal formula like "8 CPU cores means queue 1,000, workers 100". Decisions must reflect **real load, resources, and latency targets**.
 
-Các câu hỏi cần đo:
+Variables to measure:
 
-| Biến số | Điều nên quan sát | Tác động đến giới hạn |
+| Variable | What to Observe | Impact on Limits |
 | --- | --- | --- |
-| **Arrival rate** | Số việc đến trung bình và trong đỉnh tải. | Cho biết áp lực mà producer tạo ra. |
-| **Service time** | Thời gian thực thi trung bình, p95, p99 khi tải tăng. | Cho thấy worker bị giữ trong bao lâu. |
-| **Throughput** | Số việc hoàn tất thật mỗi giây. | Cho biết năng lực, không chỉ khả năng nhận vào. |
-| **Queue wait time** | Thời gian một tác vụ chờ trước khi bắt đầu. | Giúp giới hạn độ trễ và nhận diện tồn đọng. |
-| **Memory per waiting job** | Kích thước dữ liệu và tham chiếu bị giữ. | Giúp chọn giới hạn queue/bytes an toàn. |
-| **Dependency capacity** | Connection pool, quota, rate limit, số request phụ thuộc chịu được. | Tránh tăng đồng thời vượt năng lực phía sau. |
-| **SLO/latency budget** | Người dùng chấp nhận chờ tối đa bao lâu. | Hàng đợi quá dài có thể không còn giá trị. |
-| **Burst duration** | Đợt tải ngắn hay kéo dài nhiều phút. | Phân biệt đệm đỉnh tải ngắn và tình trạng thiếu năng lực kéo dài. |
+| **Arrival rate** | Average and burst task arrival rates. | Shows the pressure generated by producers. |
+| **Service time** | Average, p95, and p99 execution duration under rising load. | Shows how long each worker stays occupied. |
+| **Throughput** | Actual completed items per second. | Shows true capacity, not merely acceptance rate. |
+| **Queue wait time** | How long a task waits before starting. | Bounds latency and reveals backlog buildup. |
+| **Memory per waiting job** | Data size and retained object references. | Determines safe queue/byte limits. |
+| **Dependency capacity** | Connection pools, quotas, rate limits, sustainable dependency RPS. | Prevents concurrency from overwhelming downstream systems. |
+| **SLO/latency budget** | Maximum wait users tolerate. | Excessively long queues produce stale, useless work. |
+| **Burst duration** | Short spikes vs. multi-minute surges. | Separates short burst absorption from sustained under-capacity. |
 
-**Đừng lấy kích thước hàng đợi bằng giới hạn bộ nhớ chia cho size object rồi coi đó là đủ.** Nếu request đợi lâu đến mức hết deadline, công việc nhận vào vẫn có thể vô ích dù bộ nhớ còn đủ.
+**Do not set queue size by dividing memory limit by object size and calling it done.** If requests wait past their deadline, accepted work still becomes wasted even while memory remains available.
 
-### Little's Law và cách dùng đúng
+### Little's Law and Proper Usage
 
-Trong điều kiện hệ thống tương đối ổn định, định luật Little biểu diễn quan hệ:
+Under relatively stable conditions, Little's Law expresses the relationship:
 
 \[
 L = \lambda W
 \]
 
-Trong đó:
+Where:
 
-- **L** là số công việc trung bình đang ở trong hệ thống.
-- **λ** là tốc độ công việc hoàn tất/đến trong trạng thái ổn định.
-- **W** là thời gian trung bình một công việc ở trong hệ thống.
+- **L** is the average number of items inside the system.
+- **λ** is the steady-state arrival/completion rate.
+- **W** is the average time an item spends in the system.
 
-Cần xác định phạm vi đo: nếu **L** gồm cả đang chờ và đang chạy thì **W** cũng phải gồm cả thời gian chờ và chạy. Nếu chỉ đo hàng đợi, các đại lượng phải cùng giới hạn ở hàng đợi.
+Keep measurement boundaries consistent: if **L** counts both waiting and running work, **W** must cover both waiting and execution time. If measuring only the queue, both quantities must apply strictly to the queue.
 
-Little's Law **không phải công thức tự tạo năng lực**. Nó giúp phát hiện chi phí của việc giữ nhiều công việc chờ: khi thông lượng không đổi nhưng số việc tồn đọng tăng, thời gian trung bình trong hệ thống cũng có xu hướng tăng.
+Little's Law **does not create capacity**. It highlights the cost of holding large backlogs: if throughput stays constant while queued items rise, average time in the system tends to rise proportionally.
 
-## 12. Giới hạn thời gian chờ và vòng đời tác vụ
+## 12. Bounding Wait Times and Task Lifecycles
 
-Một tác vụ có thể đã được tiếp nhận nhưng mất hàng phút mới tới lượt. Khi đó, người dùng có thể đã hủy yêu cầu hoặc hết thời hạn cần kết quả.
+An accepted task might sit for minutes before its turn comes. By then, the user may have cancelled or the result deadline may have passed.
 
-Thiết kế nên xác định:
+Design should specify:
 
-1. **Deadline:** Tác vụ phải có kết quả trước thời điểm nào?
-2. **Queue timeout:** Có nên bỏ qua/hủy tác vụ nếu nó chờ quá lâu?
-3. **Execution timeout:** Khi đang chạy, có giới hạn thời gian gọi phụ thuộc không?
-4. **Cancellation:** Khi phía gọi ngừng chờ, tác vụ có tiếp tục hay cần tín hiệu hủy?
-5. **Retry:** Nếu thử lại, ngân sách thời gian tổng có còn đủ không?
-6. **Shutdown:** Khi dịch vụ dừng, tác vụ đang chờ và đang chạy được xử lý thế nào?
+1. **Deadline:** by what timestamp must the task produce a result?
+2. **Queue timeout:** should a task be skipped or cancelled if it waited too long?
+3. **Execution timeout:** once running, are dependency calls time-bounded?
+4. **Cancellation:** if the caller stops waiting, does the task continue or receive a cancel signal?
+5. **Retries:** on retry, is sufficient total time budget left?
+6. **Shutdown:** when the service stops, what happens to queued and running tasks?
 
-Một timeout ở tầng HTTP **không mặc nhiên hủy** một Runnable đã được nhận vào thread pool. Nếu hệ thống thực sự yêu cầu dừng công việc, cần thiết kế cơ chế hủy phù hợp và bảo đảm tác vụ kiểm tra interruption/cancellation ở những điểm an toàn.
+An HTTP-layer timeout **does not automatically cancel** a `Runnable` already submitted to a thread pool. If the system genuinely requires aborting work, design explicit cancellation mechanisms and ensure tasks check interruption/cancellation at safe points.
 
-Tương tự, lời gọi **CompletableFuture.cancel** không nên được giả định là tự ngắt mọi tác vụ đang chạy trên mọi executor. Cần hiểu cơ chế thực tế và tác dụng phụ trước khi hứa có thể hủy.
+Similarly, calling **`CompletableFuture.cancel`** cannot be assumed to interrupt running tasks on every executor. Understand actual executor behavior and side effects before promising cancellation.
 
-Với công việc ghi dữ liệu hoặc gửi thanh toán, việc hủy giữa chừng còn đòi hỏi **transaction, idempotency hoặc đối soát** chứ không chỉ ngắt luồng.
+For tasks writing data or processing payments, mid-flight cancellation also requires **transactions, idempotency, or reconciliation**, not merely interrupting threads.
 
-## 13. Vì sao virtual thread không tự giải quyết vấn đề giới hạn?
+## 13. Why Virtual Threads Do Not Eliminate the Need for Limits
 
-Java hiện đại hỗ trợ mô hình **virtual threads** (Java 21 trở lên). Virtual thread có thể giúp xử lý nhiều tác vụ chờ I/O với chi phí luồng thấp hơn so với nhiều platform thread trong các tình huống phù hợp.
+Modern Java supports **virtual threads** (Java 21+). Virtual threads can handle many I/O-waiting tasks with lower per-thread cost than platform threads in suitable scenarios.
 
-Tuy nhiên:
+However:
 
-- Nhiều virtual thread vẫn có thể tạo **nhiều lời gọi đồng thời** tới CSDL hoặc API ngoài.
-- Connection pool, rate limit và bộ nhớ vẫn là tài nguyên hữu hạn.
-- Một request lớn hoặc object được giữ lâu vẫn tiêu thụ bộ nhớ.
-- Queue không giới hạn và thiếu admission control vẫn có thể gây tồn đọng.
-- Một số tình huống pinning hoặc sử dụng thành phần blocking không phù hợp có thể ảnh hưởng hiệu quả; cần đo trên môi trường thực.
+- Many virtual threads can still generate **many concurrent calls** to databases or external APIs.
+- Connection pools, rate limits, and memory remain finite resources.
+- Large requests or long-lived objects still consume memory.
+- Unbounded queues and missing admission control still cause backlogs.
+- Certain pinning cases or incompatible blocking constructs can reduce efficiency; measure in real environments.
 
-Vì vậy, **virtual threads cải thiện cách triển khai đồng thời, không thay thế chính sách giới hạn đồng thời**. Ví dụ Semaphore hoặc giới hạn ở dependency vẫn hữu ích khi phải bảo vệ dịch vụ ngoài.
+Therefore, **virtual threads improve concurrency implementation, not concurrency limit policies**. Tools like `Semaphore` or dependency limits remain essential to protect downstream services.
 
-Bài này dùng Java 17 cho ví dụ ThreadPoolExecutor/Semaphore; khi nâng lên Java 21 và dùng virtual threads, vẫn phải thiết kế **capacity, timeouts và backpressure**.
+This lesson uses Java 17 for `ThreadPoolExecutor`/`Semaphore` examples; when upgrading to Java 21 with virtual threads, you must still design **capacity limits, timeouts, and backpressure**.
 
-## 14. Giám sát để biết hệ thống đang quá tải thật hay không
+## 14. Monitoring to Tell Whether the System Is Truly Overloaded
 
-Một giới hạn chỉ hữu ích khi đội ngũ có thể quan sát hành vi của nó. Các tín hiệu nên được theo dõi:
+Limits only help if the team can observe their behavior. Signals to track:
 
-| Chỉ số | Câu hỏi nó trả lời |
+| Metric | Question It Answers |
 | --- | --- |
-| **Active workers / running tasks** | Có bao nhiêu công việc đang chạy so với giới hạn? |
-| **Queue depth và queue utilization** | Hàng đợi hiện đầy tới mức nào? |
-| **Queue wait p50/p95/p99** | Tác vụ phải chờ bao lâu trước khi được chạy? |
-| **Rejection count/rate** | Bao nhiêu công việc bị từ chối, ở endpoint hoặc tenant nào? |
-| **Throughput và completion rate** | Bao nhiêu việc hoàn tất, không chỉ đã nhận vào? |
-| **Failure/timeout/cancellation rate** | Có bao nhiêu việc lỗi, hết hạn hoặc bị hủy? |
-| **Heap/GC, thread count, connection utilization** | Giới hạn có bảo vệ tài nguyên thật không? |
-| **Dependency latency/error rate** | Phụ thuộc bị chậm khiến queue tăng hay không? |
-| **Oldest waiting age** | Có công việc nào nằm trong queue quá lâu không? |
+| **Active workers / running tasks** | How much work is running relative to the cap? |
+| **Queue depth & queue utilization** | How full is the queue right now? |
+| **Queue wait p50/p95/p99** | How long do tasks wait before starting? |
+| **Rejection count/rate** | How much work is rejected, and by which endpoint or tenant? |
+| **Throughput & completion rate** | How much work actually finishes, not just enters? |
+| **Failure/timeout/cancellation rate** | How much work fails, expires, or is cancelled? |
+| **Heap/GC, thread count, connection utilization** | Are limits actually protecting system resources? |
+| **Dependency latency/error rate** | Is a slow dependency driving queue growth? |
+| **Oldest waiting age** | Is any item sitting in the queue excessively long? |
 
-Chỉ số **queue depth = 0** không tự động là tín hiệu tốt: có thể do hệ thống không có tải, hoặc do nó từ chối tất cả trước khi nhận. Phải đọc nhiều tín hiệu cùng nhau.
+Seeing **queue depth = 0** is not automatically healthy: the system might have zero traffic, or it might be rejecting everything before enqueueing. Always read multiple signals together.
 
-Ngược lại, **queue gần đầy** chưa chắc luôn là lỗi nếu có một đợt tải rất ngắn và thời gian chờ vẫn trong SLO. Nhưng nếu queue liên tục đầy và rejection tăng, cần xem năng lực thật và chính sách admission.
+Conversely, a **nearly full queue** is not always an outage during a brief burst if wait times stay within SLO. Yet if queues stay full and rejections climb, inspect true capacity and admission policies.
 
-**Cảnh báo** nên gắn với ảnh hưởng đến SLO hoặc hoạt động, không chỉ một ngưỡng kỹ thuật đơn lẻ.
+**Alerts** should tie to SLO or operational impact, not a single isolated technical threshold.
 
-## 15. Kiểm thử quá tải và các đường thất bại
+## 15. Testing Overload and Failure Paths
 
-Sau unit test cho hàng đợi đầy, còn cần bằng chứng ở mức tích hợp hoặc tải:
+Beyond unit tests for full queues, verify at the integration or load-test level:
 
-### Trường hợp cần kiểm tra
+### Scenarios to Verify
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Không có tải | Nhận và hoàn tất công việc bình thường. |
-| Tải gần ngưỡng | Độ trễ và tài nguyên còn trong ngân sách đã đặt. |
-| Tải vượt ngưỡng ngắn | Hàng đợi tăng có giới hạn, không cạn tài nguyên. |
-| Tải vượt ngưỡng kéo dài | Từ chối hoặc giảm mức phục vụ theo hợp đồng, không giữ việc vô hạn. |
-| Phụ thuộc chậm bất thường | Số lời gọi đồng thời tới phụ thuộc không vượt ngân sách. |
-| Tác vụ ném exception | Có trạng thái thất bại và quan sát được, không mất âm thầm. |
-| Client timeout/hủy request | Hành vi task và side effect theo đúng chính sách hủy. |
-| Executor đang shutdown | Không nhận task mới như thể đã được xử lý. |
-| Nhiều replica cùng tải | Tổng mức dùng phụ thuộc được kiểm soát. |
-| Job quan trọng và tiến trình crash | Có cơ chế phục hồi nếu hợp đồng yêu cầu. |
+| Idle / zero load | Accepts and completes tasks normally. |
+| Near-capacity load | Latency and resources stay within budget. |
+| Brief burst above capacity | Bounded queue grows safely without exhausting resources. |
+| Sustained overload | Rejects or degrades per contract without holding unbounded work. |
+| Abnormally slow dependency | Concurrent calls to the dependency stay within budget. |
+| Task throws exception | Fails visibly with observable status rather than vanishing silently. |
+| Client timeout / request cancel | Task behavior and side effects follow cancellation policy. |
+| Executor shutting down | Stops accepting tasks as if they would be processed. |
+| Multiple replicas under load | Aggregate dependency usage stays controlled. |
+| Critical job & process crash | Recovery mechanism operates if required by contract. |
 
-Không nên chạy stress test không kiểm soát trên môi trường sản xuất chỉ để chứng minh giới hạn. Dùng môi trường phù hợp, kịch bản tải có giới hạn và số liệu có thể so sánh.
+Do not run uncontrolled stress tests in production merely to prove limits exist. Use suitable environments, bounded load scenarios, and comparable metrics.
 
-### Các dấu hiệu sai thường bị bỏ sót
+### Common Testing Oversights
 
-- Assert **submit trả về** nhưng không xác nhận kết quả hoặc trạng thái hoàn tất.
-- Chỉ đo **thời gian xử lý** mà bỏ qua **thời gian trong queue**.
-- Test có 100 request nhưng **không chắc chúng diễn ra đồng thời**.
-- Cho một test chạy nhiều giây rồi kết luận “thread pool không deadlock” mà thiếu cơ chế phát hiện.
-- Không kiểm tra **rejection**, nên mọi trường hợp đều xanh khi thực tế worker âm thầm bỏ qua task.
-- Tăng số worker làm throughput tăng trong test nhỏ nhưng **không đo p99 và tác động tới DB**.
+- Asserting **`submit` returned** without verifying completion or outcome status.
+- Measuring only **execution time** while ignoring **time spent in the queue**.
+- Firing 100 requests in a test without ensuring **they actually run concurrently**.
+- Letting a test run a few seconds and claiming "the thread pool has no deadlocks" without proper detection.
+- Skipping **rejection** checks, leaving all tests green while workers silently drop tasks.
+- Increasing workers to raise throughput in a tiny test without **measuring p99 and DB impact**.
 
-Một test tốt cần có **oracle**: giới hạn nào không được vượt, tỷ lệ thành công nào được yêu cầu, khi nào phải từ chối, và dữ liệu sau thất bại cần ra sao.
+A solid test needs an **oracle**: what limit must not be exceeded, what success rate is required, when rejections must occur, and what post-failure data state is expected.
 
-## 16. Những đánh đổi khi chọn kích thước queue và concurrency
+## 16. Trade-Offs When Sizing Queues and Concurrency
 
-| Lựa chọn | Lợi ích | Rủi ro |
+| Choice | Benefit | Risk |
 | --- | --- | --- |
-| **Queue rất nhỏ** | Phát hiện quá tải sớm, ít giữ bộ nhớ và giảm thời gian chờ. | Từ chối nhiều hơn khi có burst ngắn dù hệ thống có thể phục hồi nhanh. |
-| **Queue lớn hơn có kiểm soát** | Hấp thụ burst ngắn, giảm từ chối nhất thời. | Tăng tail latency và công việc tồn đọng. |
-| **Nhiều worker hơn** | Có thể tăng thông lượng nếu đủ tài nguyên và công việc chờ I/O. | Cạnh tranh CPU/DB, GC, chuyển ngữ cảnh và quota phụ thuộc. |
-| **Ít worker hơn** | Bảo vệ phụ thuộc và giới hạn tác vụ đang chạy. | Dễ tạo hàng chờ khi nhu cầu vượt năng lực. |
-| **Chờ permit lâu** | Có thể tránh từ chối khi năng lực sắp được giải phóng. | Tiêu tốn thời gian request và tài nguyên phía trước. |
-| **Từ chối sớm** | Giữ hệ thống khỏe và hành vi dự đoán được. | Phía gọi cần biết cách giảm tốc hoặc retry có kiểm soát. |
+| **Very small queue** | Detects overload early, holds little memory, keeps wait times short. | Rejects more during brief bursts even when recovery would be quick. |
+| **Larger controlled queue** | Absorbs brief bursts, reduces transient rejections. | Raises tail latency and retained backlog. |
+| **More workers** | Can boost throughput if resources exist and tasks wait on I/O. | Increases CPU/DB contention, GC, context switching, and dependency load. |
+| **Fewer workers** | Protects dependencies and caps active work. | Queues form more easily when demand exceeds capacity. |
+| **Long permit waits** | Avoids rejection when capacity frees up soon. | Burns request time budget and upstream resources. |
+| **Early rejection** | Keeps the system healthy and failure behavior predictable. | Callers must back off or retry carefully. |
 
-Vì vậy, giới hạn nên được xem là **một phần hợp đồng vận hành**, được điều chỉnh bằng số liệu thực và thay đổi có kiểm chứng, chứ không chỉ là các hằng số bất kỳ.
+Treat limits as **part of the operational contract**, tuned with real data and verified changes rather than arbitrary constants.
 
-## 17. Quy trình thiết kế giới hạn cho một ca sử dụng
+## 17. Ten-Step Limit Design Workflow for a Use Case
 
-1. **Xác định công việc và nguồn tài nguyên hạn chế.** CPU, bộ nhớ, kết nối DB, API ngoài, file descriptor hoặc thời gian của người dùng?
-2. **Phân loại công việc.** Có cần đồng bộ không? Có thể từ chối, hủy, gửi lại hoặc mất có chủ đích không?
-3. **Đặt giới hạn đầu vào.** Số phần tử, số byte và kích thước object được giữ trong từng task.
-4. **Đặt giới hạn đồng thời.** Bắt đầu từ năng lực đo được của thành phần chậm nhất, không chỉ số core CPU.
-5. **Đặt giới hạn hàng đợi và thời gian chờ.** Chọn dung lượng phù hợp với burst và SLO; không dùng vô hạn làm mặc định không suy xét.
-6. **Chọn chính sách khi đầy.** Từ chối tường minh, chờ có giới hạn, giảm tính năng hoặc hàng đợi bền vững theo yêu cầu.
-7. **Bảo vệ đường thất bại.** Timeout, interruption, exception, shutdown, retry, idempotency và trạng thái tác vụ.
-8. **Ghi số liệu quan sát.** Queue depth, age, rejection, completion, latency, memory và lỗi phụ thuộc.
-9. **Kiểm thử với tải đại diện.** Đo cả tải nền, burst, sustained overload và dependency degradation.
-10. **Điều chỉnh dựa trên bằng chứng.** Tăng giới hạn chỉ khi số liệu cho thấy nó cải thiện kết quả mà không chuyển sự cố sang tài nguyên khác.
+1. **Identify the work and constrained resource.** CPU, memory, DB connections, external APIs, file descriptors, or user time budget?
+2. **Classify the work.** Must it be synchronous? Can it be rejected, cancelled, retried, or intentionally dropped?
+3. **Set input limits.** Element counts, byte limits, and object sizes retained per task.
+4. **Set concurrency limits.** Start from measured capacity of the slowest downstream component, not just CPU core count.
+5. **Set queue and wait-time limits.** Size for bursts and SLOs; never default to unbounded without justification.
+6. **Pick the full-capacity policy.** Explicit rejection, bounded wait, graceful degradation, or durable queues per requirements.
+7. **Protect failure paths.** Timeouts, interruption, exceptions, shutdown, retries, idempotency, and task state.
+8. **Emit observability signals.** Queue depth, age, rejections, completions, latency, memory, and dependency errors.
+9. **Test under representative load.** Measure baseline, burst, sustained overload, and dependency degradation.
+10. **Adjust on evidence.** Raise limits only when metrics prove it improves outcomes without shifting failure elsewhere.
 
-### Checklist review code
+### Code Review Checklist
 
-- **Tác vụ được lưu ở đâu khi chưa chạy?** Queue RAM, broker, CSDL hay stream?
-- **Giới hạn queue và bộ đệm là bao nhiêu?** Có giới hạn tổng bytes không?
-- **Tối đa có bao nhiêu tác vụ đang gọi cùng một phụ thuộc?** Có nhiều executor hoặc replica không?
-- **Ai bị từ chối khi đầy?** Họ nhận tín hiệu nào? Có retry storm không?
-- **Việc chờ có deadline không?** Khi quá hạn thì job có bị xử lý vô ích không?
-- **Có đường mất công việc âm thầm không?** Rejection handler, lỗi Runnable, shutdown hoặc crash?
-- **Có phản hồi nhầm “hoàn tất” với “đã nhận” không?**
-- **Có metric, log và test chứng minh giới hạn không?**
+- **Where are unstarted tasks stored?** In-memory queue, broker, DB, or stream?
+- **What are the queue and buffer limits?** Is total byte volume bounded?
+- **At most how many tasks call the same dependency concurrently?** Are there multiple executors or replicas?
+- **Who gets rejected when full?** What signal do they receive? Could it trigger retry storms?
+- **Do waiting tasks have deadlines?** When expired, are tasks prevented from executing uselessly?
+- **Can tasks vanish silently?** Rejection handlers, `Runnable` exceptions, shutdown, or crashes?
+- **Does the API confuse "accepted" with "completed"?**
+- **Do metrics, logs, and tests prove the limits work?**
 
-## 18. Tình huống tự luyện
+## 18. Practice Scenarios
 
-### Tình huống A — Queue vô hạn để tránh lỗi
+### Scenario A — Unbounded Queue to Avoid Errors
 
-Một API dùng **Executors.newFixedThreadPool(4)** và liên tục nhận hàng nghìn tác vụ mỗi giây. Mỗi task giữ một byte array lớn. Nhóm phát triển thấy execute hiếm khi báo lỗi nên kết luận hệ thống ổn định.
+An API uses **`Executors.newFixedThreadPool(4)`** and continuously receives thousands of tasks per second. Each task retains a large byte array. Seeing that `execute` rarely fails, the team concludes the system is stable.
 
-**Câu hỏi:** Vì sao kết luận này yếu?
+**Question:** Why is this conclusion weak?
 
-**Gợi ý:** Hàng đợi có thể tiếp tục tích tụ tác vụ, giữ dữ liệu trong bộ nhớ và tăng thời gian chờ. Cần giới hạn số tác vụ, lượng dữ liệu và phản hồi khi hết năng lực; đo thông lượng hoàn tất thay vì chỉ số việc nhận vào.
+**Hint:** The queue can keep accumulating tasks, retaining memory and inflating wait times. Bound task counts, payload sizes, and overload responses; measure completed throughput rather than submission rate.
 
-### Tình huống B — Tăng worker từ 20 lên 200
+### Scenario B — Raising Workers from 20 to 200
 
-Dịch vụ có pool kết nối CSDL tối đa 30, nhưng một ứng dụng tăng worker lên 200 để “tận dụng CPU”. Nhiều worker chờ kết nối và p99 tăng mạnh.
+A service has a DB connection pool capped at 30, yet the app raises workers to 200 to "utilize CPU". Many workers block waiting for connections, and p99 spikes.
 
-**Câu hỏi:** Vấn đề chính nằm ở đâu?
+**Question:** Where is the primary issue?
 
-**Gợi ý:** Tăng luồng không tạo thêm kết nối hoặc năng lực CSDL. Cần xem độ trễ phụ thuộc, giới hạn số tác vụ đang gọi DB, queue wait và throughput thực tế.
+**Hint:** Adding threads does not create more connections or DB capacity. Inspect dependency latency, cap concurrent DB-calling tasks, and track pool wait and actual throughput.
 
-### Tình huống C — Dùng CallerRuns trên HTTP thread
+### Scenario C — `CallerRuns` on HTTP Threads
 
-Khi pool đầy, request thread tự chạy job mất 5 giây. API trước đó thường phản hồi trong 100 ms.
+When the pool fills up, request threads execute 5-second jobs directly. The API previously responded in 100 ms.
 
-**Câu hỏi:** Hệ quả có thể là gì?
+**Question:** What can happen?
 
-**Gợi ý:** CallerRuns chuyển tác vụ sang request thread, làm tăng response time và giảm năng lực phục vụ request khác. Cần kiểm tra deadline và hợp đồng, cân nhắc từ chối tường minh hoặc chuyển sang xử lý nền có trạng thái.
+**Hint:** `CallerRuns` shifts tasks onto request threads, driving up response times and starving other incoming requests. Check deadlines and contracts, and consider explicit rejection or stateful background processing.
 
-### Tình huống D — Giới hạn 10 tác vụ mỗi replica
+### Scenario D — Limit of 10 Tasks per Replica
 
-Ứng dụng có 8 replica, mỗi replica giới hạn tối đa 10 lời gọi đồng thời tới dịch vụ ngoài. Phụ thuộc chỉ cho phép tổng cộng 30 lời gọi đồng thời.
+An application runs 8 replicas, each capping concurrent external service calls at 10. The dependency allows at most 30 concurrent calls total.
 
-**Câu hỏi:** Giới hạn tại từng instance đã đủ chưa?
+**Question:** Is the per-instance limit enough?
 
-**Gợi ý:** Chưa. Tổng khả năng có thể tới 80 lời gọi. Cần phân bổ ngân sách theo replica, dùng cơ chế điều phối hoặc hạn mức chung thích hợp.
+**Hint:** No. Aggregate demand can reach 80 concurrent calls. Allocate budgets per replica or introduce appropriate coordination or shared quotas.
 
-### Tình huống E — HTTP đã timeout nhưng worker vẫn chạy
+### Scenario E — HTTP Timed Out, Worker Still Ran
 
-Khách gửi yêu cầu tạo báo cáo, HTTP timeout, nhưng job vẫn nằm trong queue và sau đó ghi báo cáo vào kho.
+A customer submits a report request, HTTP times out, yet the job remains queued and later writes the report to storage.
 
-**Câu hỏi:** Đây có nhất thiết là lỗi không?
+**Question:** Is this necessarily a bug?
 
-**Gợi ý:** Phụ thuộc hợp đồng. Nếu API chỉ nhận việc bất đồng bộ và trả job ID thì tiếp tục xử lý có thể đúng. Nếu hợp đồng nói hủy khi client ngắt, phải có cơ chế hủy rõ. Điều quan trọng là phản hồi “đã nhận”, “đang xử lý”, “đã hoàn tất” và “đã hủy” không bị nhầm nhau.
+**Hint:** It depends on the contract. If the API accepts async work and returns a job ID, continuing may be right. If the contract promises cancellation on client disconnect, explicit cancellation is needed. What matters is never confusing "accepted", "processing", "completed", and "cancelled".
 
 ---
 
-**Ghi nhớ:** **Bộ đệm, hàng đợi và tác vụ đồng thời đều phải có giới hạn phù hợp** với bộ nhớ, năng lực phụ thuộc và ngân sách thời gian. Giới hạn không nhằm từ chối càng nhiều càng tốt mà để **kiểm soát quá tải, tránh giữ việc vô hạn và giữ hành vi thất bại có thể dự đoán**. Hãy kết hợp admission control, backpressure, timeout, quan sát và kiểm thử trước khi tăng số luồng hoặc kích thước queue.
+**Key Takeaway:** **Buffers, queues, and concurrent tasks must all be bounded appropriately** for memory, dependency capacity, and time budgets. Limits are not meant to reject as much as possible, but to **control overload, prevent unbounded work retention, and keep failure behavior predictable**. Combine admission control, backpressure, timeouts, observability, and testing before ever increasing thread counts or queue sizes.

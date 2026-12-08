@@ -1,91 +1,91 @@
-# Quản lý kết nối, vòng đời máy khách và tài nguyên
+# Connection Management, Client Lifecycle, and Resources
 
-Trong ứng dụng Java, một lệnh Redis thường chỉ dài vài dòng, nhưng tài nguyên phía sau nó sống lâu hơn nhiều: socket TCP, phiên TLS, trạng thái xác thực, thread I/O, bộ đệm, bộ định thời và connection pool. Nếu tạo lại các tài nguyên đó cho mỗi request, chia sẻ sai đối tượng hoặc đóng sai thời điểm, ứng dụng có thể cạn kết nối và tăng độ trễ dù Redis còn nhiều năng lực.
+In a Java application, a Redis command is often only a few lines long, but the resources behind it live much longer: TCP sockets, TLS sessions, authentication state, I/O threads, buffers, timers, and connection pools. If you recreate those resources on every request, share the wrong objects, or close them at the wrong time, the application can exhaust connections and increase latency even while Redis still has plenty of capacity.
 
-Thiết kế vòng đời cần trả lời ba câu hỏi: đối tượng nào được dùng chung, đối tượng nào được mượn riêng cho một thao tác, và thành phần nào chịu trách nhiệm đóng chúng. Các câu trả lời phụ thuộc mô hình client. Bài học đối chiếu cách dùng Lettuce, Jedis và tài nguyên do Spring quản lý, rồi nối chúng với timeout, giới hạn tải, reconnect và shutdown.
+Lifecycle design must answer three questions: which objects are shared, which objects are borrowed exclusively for an operation, and which component is responsible for closing them. The answers depend on the client model. This lesson compares how to use Lettuce, Jedis, and Spring-managed resources, and then connects them to timeouts, load limits, reconnects, and shutdown.
 
-## 1. Phân biệt client, connection và command facade
+## 1. Distinguishing Client, Connection, and Command Facade
 
-Không nên gọi mọi đối tượng trong thư viện là “kết nối”. Chúng có vai trò khác nhau:
+Do not call every object in the library a "connection." They have different roles:
 
-| Thành phần | Vai trò | Vòng đời thường gặp |
+| Component | Role | Typical Lifecycle |
 |---|---|---|
-| Client cấp cao | Cấu hình, tạo kết nối, quản lý tài nguyên và topology | Sống cùng ứng dụng hoặc một cấu hình Redis |
-| Kết nối vật lý | Kênh tới một Redis endpoint, có trạng thái riêng | Sống lâu hoặc được pool quản lý |
-| Kết nối logic/cụm | Trừu tượng có thể điều hướng tới nhiều node | Sống cùng thành phần dùng nó |
-| Command facade | API đồng bộ, bất đồng bộ hoặc reactive trên một kết nối | Phụ thuộc đối tượng kết nối bên dưới |
-| Connection pool | Quản lý tập kết nối có thể mượn và trả | Sống cùng ứng dụng |
-| Lease từ pool | Quyền sử dụng một tài nguyên đang mượn | Chỉ bao trùm thao tác cần thiết |
-| Tài nguyên I/O dùng chung | Event loop, executor, timer, bộ phân giải tên | Do chủ sở hữu đã định quản lý |
+| High-level client | Configures, creates connections, manages resources and topology | Lives with the application or a Redis configuration |
+| Physical connection | Channel to a Redis endpoint, with its own state | Long-lived or managed by a pool |
+| Logical/cluster connection | Abstraction that can route to multiple nodes | Lives with the component using it |
+| Command facade | Synchronous, asynchronous, or reactive API over a connection | Depends on the underlying connection object |
+| Connection pool | Manages a set of connections that can be borrowed and returned | Lives with the application |
+| Pool lease | Permission to use a borrowed resource | Covers only the necessary operation |
+| Shared I/O resources | Event loops, executors, timers, name resolvers | Managed by their designated owner |
 
-Một facade bất đồng bộ không đồng nghĩa một socket mới. Một client Cluster cũng không nhất thiết chỉ có một socket: có thể có các kết nối tới nhiều node và kênh phục vụ topology hoặc các chức năng khác.
+An asynchronous facade does not mean a new socket. A Cluster client also does not necessarily have only a single socket: there may be connections to multiple nodes and channels serving topology or other functions.
 
-Mục tiêu không phải luôn dùng đúng một connection hay luôn dùng pool. Mục tiêu là dùng mô hình chia sẻ mà client hỗ trợ, giữ trạng thái theo kết nối trong phạm vi riêng và đặt giới hạn tài nguyên phù hợp.
+The goal is not to always use exactly one connection or always use a pool. The goal is to use the sharing model supported by the client, keep connection-scoped state in a private scope, and set appropriate resource limits.
 
-## 2. Hai mô hình phổ biến: chia sẻ và mượn riêng
+## 2. Two Common Models: Shared and Exclusively Borrowed
 
-### 2.1. Lettuce và kết nối được multiplex
+### 2.1. Lettuce and Multiplexed Connections
 
-Lettuce hỗ trợ kết nối có trạng thái với khả năng dùng từ nhiều thread cho các thao tác được phép chia sẻ. Nhiều lệnh thông thường có thể được điều phối qua cùng một kết nối, thay vì mỗi thread giữ một socket riêng.
+Lettuce supports stateful connections that can be used from multiple threads for operations permitted to be shared. Many regular commands can be dispatched over the same connection, instead of each thread holding a separate socket.
 
-Với các lệnh độc lập như `GET`, `SET`, `HGET` hoặc `ZADD`, một kết nối dùng chung có thể là lựa chọn phù hợp. Điều này không có nghĩa mọi chuỗi thao tác trên kết nối đó đều an toàn khi trộn giữa các request.
+For independent commands such as `GET`, `SET`, `HGET`, or `ZADD`, a shared connection can be a suitable choice. This does not mean every sequence of operations on that connection is safe when interleaved between requests.
 
-Các trường hợp cần tách riêng gồm:
+Cases that must be separated include:
 
-- Lệnh blocking như `BLPOP` hoặc `XREADGROUP BLOCK`.
-- Workflow dùng trạng thái `WATCH`, `MULTI`, `EXEC` hoặc `DISCARD`.
-- Thao tác thay đổi database của kết nối bằng `SELECT`.
-- Chế độ batch điều khiển flush thủ công.
-- Subscription có vòng đời riêng và lưu lượng riêng.
+- Blocking commands such as `BLPOP` or `XREADGROUP BLOCK`.
+- Workflows using `WATCH`, `MULTI`, `EXEC`, or `DISCARD` state.
+- Operations changing the connection's database with `SELECT`.
+- Batch modes with manual flush control.
+- Subscriptions with their own lifecycle and traffic.
 
-Một lệnh blocking có thể giữ đường xử lý của kết nối, làm các lệnh không liên quan phải chờ. Trạng thái transaction cũng thuộc kết nối, không thuộc riêng một thread Java gọi API.
+A blocking command can hold the connection's processing pipeline, forcing unrelated commands to wait. Transaction state also belongs to the connection, not to a specific Java thread calling the API.
 
-### 2.2. Jedis và tài nguyên mượn từ pool
+### 2.2. Jedis and Pooled Leases
 
-Đối tượng `Jedis` trực tiếp thường đại diện cho một kết nối và không nên được nhiều thread dùng chung đồng thời. Mẫu phổ biến là giữ `JedisPool` lâu dài, mượn một `Jedis` cho thao tác, rồi trả lại bằng `close()` trong try-with-resources.
+A direct `Jedis` object typically represents a single connection and should not be shared concurrently by multiple threads. The common pattern is to keep a long-lived `JedisPool`, borrow a `Jedis` for an operation, and return it via `close()` in try-with-resources.
 
-Các lớp cấp cao như `JedisPooled` hoặc `JedisCluster` có mô hình quản lý kết nối riêng và có thể được chia sẻ theo hợp đồng của chúng. Không suy luận rằng vì đối tượng quản lý pool dùng chung được nên mọi `Jedis` được lấy ra từ pool cũng dùng chung được.
+High-level classes such as `JedisPooled` or `JedisCluster` have their own connection management models and can be shared according to their contracts. Do not infer that because a pool-managing object can be shared, every `Jedis` obtained from a pool can also be shared.
 
-| Mô hình | Đối tượng dùng chung | Đối tượng dùng riêng |
+| Model | Shared Object | Dedicated/Exclusive Object |
 |---|---|---|
-| Lettuce thông thường | Client và kết nối phù hợp cho lệnh độc lập | Kết nối cho trạng thái hoặc blocking đặc biệt |
-| JedisPool | Pool | `Jedis` đang mượn |
-| JedisPooled | Đối tượng quản lý pooled client | Tài nguyên nội bộ theo hợp đồng API |
-| Spring Data Redis | Các bean được cấu hình cho chia sẻ | Connection/callback theo cơ chế framework |
+| Regular Lettuce | Client and connection suitable for independent commands | Connection for special state or blocking operations |
+| JedisPool | Pool | Borrowed `Jedis` |
+| JedisPooled | Pooled client manager object | Internal resources per API contract |
+| Spring Data Redis | Beans configured for sharing | Connection/callback per framework mechanism |
 
-Cần đọc hợp đồng của phiên bản thư viện đang dùng trước khi áp dụng một giả định cho mọi lớp có tên Redis. Các ví dụ dưới đây tập trung vào vòng đời, không thay thế cấu hình bảo mật và timeout của môi trường triển khai.
+You must read the contract of the library version in use before applying an assumption to every class named Redis. The examples below focus on lifecycle and do not replace security and timeout configurations for your deployment environment.
 
-## 3. Tạo tài nguyên ở biên vòng đời ứng dụng
+## 3. Creating Resources at Application Lifecycle Boundaries
 
-Một thiết kế thông thường có các bước:
+A typical design has these stages:
 
 ```text
-Khởi động
-    -> đọc cấu hình và bí mật
-    -> tạo client hoặc pool
-    -> tạo kết nối cần giữ lâu
-    -> xác minh mức sẵn sàng cần thiết
-    -> nhận request
+Startup
+    -> read configuration and secrets
+    -> create client or pool
+    -> create long-lived connections
+    -> verify required readiness
+    -> accept requests
 
-Phục vụ
-    -> dùng chung tài nguyên cấp ứng dụng
-    -> mượn tài nguyên ngắn hạn khi cần
-    -> giới hạn số tác vụ đang bay
+Serving
+    -> share application-level resources
+    -> borrow short-lived resources when needed
+    -> bound the number of in-flight tasks
 
-Dừng
-    -> ngừng nhận việc mới
-    -> hoàn tất hoặc chuyển giao việc đang chạy
-    -> đóng connection/pool
-    -> đóng client và tài nguyên I/O do mình sở hữu
+Shutdown
+    -> stop accepting new work
+    -> complete or hand off running work
+    -> close connections/pools
+    -> close the client and owned I/O resources
 ```
 
-Không tạo client hoặc pool bên trong mỗi controller request. Việc này kéo theo thiết lập TCP, TLS, xác thực và có thể tạo thêm thread cùng bộ đệm. Nếu chỉ đóng một phần tài nguyên, ứng dụng còn có thể rò rỉ socket hoặc giữ JVM không thoát.
+Do not create a client or pool inside each controller request. Doing so triggers TCP, TLS, and authentication setup and can create additional threads and buffers. If only part of the resources are closed, the application can also leak sockets or prevent the JVM from exiting.
 
-Không dùng một biến static tùy tiện như cách duy nhất để giải quyết vòng đời. Dependency injection hoặc một thành phần hạ tầng có chủ sở hữu rõ ràng giúp kiểm soát cấu hình, test và thứ tự shutdown tốt hơn.
+Do not use an arbitrary static variable as the sole way to handle lifecycle. Dependency injection or an infrastructure component with a clear owner gives better control over configuration, testing, and shutdown order.
 
-### 3.1. Ví dụ Lettuce với phạm vi sở hữu rõ ràng
+### 3.1. Lettuce Example with Clear Ownership Scope
 
-Đoạn mã dùng các API cơ bản của Lettuce để minh họa ai đóng connection và ai đóng client:
+This snippet uses basic Lettuce APIs to illustrate who closes the connection and who closes the client:
 
 ```java
 import io.lettuce.core.RedisClient;
@@ -115,11 +115,11 @@ public final class LettuceLifecycleExample {
 }
 ```
 
-Chương trình nhỏ đóng tài nguyên khi hoàn tất. Trong server, phạm vi `try` tương ứng với toàn bộ thời gian phục vụ, không phải từng HTTP request. Nếu `connect()` thất bại, khối `finally` ngoài vẫn đóng client đã tạo.
+The small program closes resources when finished. In a server, the `try` scope corresponds to the entire serving lifetime, not each HTTP request. If `connect()` fails, the outer `finally` block still closes the created client.
 
-`connection.sync()` là một facade trên kết nối, không phải tài nguyên kết nối mới cần đóng sau mỗi lệnh. Đóng connection dùng chung ngay sau một lần `GET` sẽ làm các request khác mất đường truy cập.
+`connection.sync()` is a facade over the connection, not a new connection resource that must be closed after each command. Closing a shared connection right after a `GET` will deprive other requests of access.
 
-### 3.2. Ví dụ JedisPool và lease ngắn hạn
+### 3.2. JedisPool Example and Short-Term Lease
 
 ```java
 import redis.clients.jedis.Jedis;
@@ -140,17 +140,17 @@ public final class ProductCache {
 }
 ```
 
-`ProductCache` nhận pool từ bên ngoài, nên không tự đóng pool trong `find()`. Chủ sở hữu pool đóng nó khi ứng dụng dừng.
+`ProductCache` receives the pool from outside, so it does not close the pool inside `find()`. The pool's owner closes it when the application stops.
 
-Với tài nguyên lấy từ `JedisPool`, `jedis.close()` thông thường trả tài nguyên về pool theo cơ chế của thư viện. Nó không có cùng ý nghĩa vòng đời với việc đóng một `Jedis` tạo trực tiếp, không thuộc pool.
+For a resource obtained from `JedisPool`, `jedis.close()` normally returns the resource to the pool according to the library's mechanism. It does not have the same lifecycle meaning as closing a directly created, non-pooled `Jedis`.
 
-Try-with-resources bảo đảm đường trả tài nguyên cả khi `GET` ném lỗi. Không giữ tham chiếu `Jedis` rồi dùng tiếp sau khi đã ra khỏi phạm vi mượn; lúc đó pool có thể đã giao tài nguyên cho tác vụ khác.
+Try-with-resources ensures the resource-return path even if `GET` throws an error. Do not retain a `Jedis` reference and continue using it after exiting the borrow scope; by then the pool may have handed the resource to another task.
 
-## 4. Chia sẻ an toàn khác với cô lập trạng thái
+## 4. Safe Sharing Differs from State Isolation
 
-Một kết nối dùng chung có thể an toàn khi gửi từng lệnh độc lập nhưng không bảo đảm một chuỗi lệnh của request A không bị xen bởi request B.
+A shared connection can be safe when sending individual independent commands, yet not guarantee that a sequence of commands from request A will not be interleaved by request B.
 
-Ví dụ trạng thái transaction:
+Transaction state example:
 
 ```text
 Request A: MULTI
@@ -159,111 +159,111 @@ Request A: SET account:1 value
 Request A: EXEC
 ```
 
-Nếu các lệnh đi vào cùng connection không có cơ chế cô lập workflow, lệnh của B có thể bị đưa vào transaction ngoài ý muốn. Việc Redis thực thi lệnh tuần tự không giải quyết quyền sở hữu chuỗi lệnh ở phía Java.
+If commands enter the same connection without a workflow isolation mechanism, B's command can be unintentionally included in the transaction. The fact that Redis executes commands sequentially does not solve command-sequence ownership on the Java side.
 
-Với `WATCH` và transaction, giữ riêng một connection hoặc lease trong toàn bộ workflow: đặt watch, đọc điều kiện, tạo transaction, thực thi hoặc hủy. Không trả connection về pool ở giữa.
+With `WATCH` and transactions, keep an exclusive connection or lease throughout the entire workflow: set the watch, read conditions, create the transaction, execute, or discard. Do not return the connection to the pool in the middle.
 
-Cũng không thay `SELECT` theo tenant trên một connection dùng chung. Database là trạng thái của connection; request khác có thể dùng nhầm database. Redis Cluster chỉ hỗ trợ database 0, nên một thiết kế dựa vào nhiều database còn không chuyển nguyên trạng sang Cluster được.
+Also do not change `SELECT` per tenant on a shared connection. The database is connection state; other requests could access the wrong database. Redis Cluster only supports database 0, so a design relying on multiple databases also cannot be migrated as-is to Cluster.
 
-Chế độ flush thủ công trong Lettuce cũng cần phạm vi riêng. Tắt auto-flush trên connection đang được nhiều tác vụ chia sẻ có thể khiến lệnh của request khác nằm lại trong bộ đệm. Với API đồng bộ, chờ kết quả trước khi flush còn có thể tạo tình huống tự chờ chính mình.
+Manual flush mode in Lettuce also needs a dedicated scope. Disabling auto-flush on a connection shared by many tasks can leave other requests' commands sitting in the buffer. With the synchronous API, waiting for a result before flushing can even create a self-deadlock.
 
-Nếu một connection đã vào trạng thái không rõ sau lỗi workflow, không trả nó như tài nguyên sạch chỉ vì ứng dụng đã bắt ngoại lệ. Dùng cơ chế hủy, reset hoặc loại tài nguyên của client theo hợp đồng của phiên bản đang dùng.
+If a connection enters an unknown state after a workflow error, do not return it as a clean resource just because the application caught the exception. Use the client's discard, reset, or eviction mechanism according to the contract of your version.
 
-## 5. Dành tài nguyên riêng cho công việc có vòng đời dài
+## 5. Dedicating Resources to Long-Lived Work
 
-### 5.1. Blocking và Streams
+### 5.1. Blocking and Streams
 
-Một vòng đọc:
+A read loop:
 
 ```redis
 XREADGROUP GROUP invoice-v1 invoice-worker-1 BLOCK 2000 COUNT 20 STREAMS orders:stream >
 ```
 
-có thể chờ dữ liệu tới hai giây. Cần kết nối và timeout phù hợp, cùng đường dừng vòng đọc khi shutdown. Không để các `GET` phục vụ HTTP phải xếp sau một lệnh đọc blocking không liên quan trên cùng đường kết nối.
+can wait for data for up to two seconds. It needs a suitable connection and timeout, along with a way to stop the read loop during shutdown. Do not let `GET` commands serving HTTP queue behind an unrelated blocking read command on the same connection path.
 
-`BLOCK 0` chờ không giới hạn ở phía Redis. Khi chọn cách này, phải có cơ chế hủy hoặc đóng connection được sở hữu riêng; không trông chờ một cờ Java tự đánh thức lệnh đang bị chặn.
+`BLOCK 0` waits indefinitely on the Redis side. When choosing this approach, you must have a mechanism to cancel or close the exclusively owned connection; do not expect a Java flag to wake up a blocked command on its own.
 
-Việc đóng connection không thay thế xử lý nghiệp vụ. Với consumer group, thông điệp đã giao nhưng chưa `XACK` vẫn cần được phục hồi qua pending và claim khi tiến trình chết.
+Closing the connection does not replace business processing. With consumer groups, messages delivered but not yet `XACK`ed still need to be recovered via pending entries and claiming when a process dies.
 
 ### 5.2. Pub/Sub
 
-Subscription có vòng đời và lưu lượng riêng. Dùng đối tượng hoặc connection chuyên cho Pub/Sub giúp quản lý subscribe, reconnect, callback và shutdown rõ ràng. Khả năng trộn lệnh trên một connection phụ thuộc giao thức và client; không nên lấy nó làm lý do để ghép mọi tác vụ vào một tài nguyên chung.
+Subscriptions have their own lifecycle and traffic pattern. Using a dedicated object or connection for Pub/Sub keeps subscribing, reconnecting, callbacks, and shutdown clear. The ability to mix commands on one connection depends on the protocol and client; do not use it as an excuse to cram every task onto one shared resource.
 
-Callback nhận thông điệp không nên thực hiện công việc blocking dài trên thread I/O. Chuyển việc nặng sang executor có giới hạn và có chính sách khi hàng đợi đầy.
+Message-receiving callbacks should not perform long blocking work on I/O threads. Offload heavy work to a bounded executor with a queue-full policy.
 
-## 6. Pool là một giới hạn tải, không chỉ là bộ đệm socket
+## 6. A Pool Is a Load Limit, Not Just a Socket Buffer
 
-Các tham số cần xác định gồm:
+Parameters to determine include:
 
-| Tham số khái niệm | Vai trò |
+| Conceptual Parameter | Role |
 |---|---|
-| Số tài nguyên tối đa | Giới hạn kết nối của pool và số lease đồng thời |
-| Số idle tối đa | Giới hạn kết nối để không dùng sau khi trả |
-| Số idle tối thiểu | Mục tiêu giữ sẵn tùy cơ chế khởi tạo và bảo trì |
-| Thời gian chờ mượn | Giới hạn thời gian request đợi khi pool cạn |
-| Kiểm tra tài nguyên | Phát hiện connection không còn hợp lệ |
-| Bảo trì idle | Loại hoặc kiểm tra tài nguyên lâu không dùng |
+| Max resources | Limits pool connections and concurrent leases |
+| Max idle | Limits connections kept unused after return |
+| Min idle | Target number kept ready depending on initialization and maintenance mechanisms |
+| Borrow wait time | Limits how long requests wait when the pool is exhausted |
+| Resource validation | Detects connections that are no longer valid |
+| Idle maintenance | Evicts or tests resources unused for a long time |
 
-Tên và kiểu API cấu hình phụ thuộc thư viện, phiên bản và framework. Không sao chép một tên thuộc tính từ pool khác rồi giả định nó có cùng ý nghĩa.
+Configuration API names and types depend on the library, version, and framework. Do not copy a property name from another pool and assume it has the same meaning.
 
-`minIdle` không nhất thiết làm mọi connection được tạo ngay tại startup. Việc tạo sẵn còn phụ thuộc cấu hình và cơ chế bảo trì. Tương tự, pool rỗng không nhất thiết đồng nghĩa Redis hết khả năng phục vụ; có thể ứng dụng giữ lease quá lâu.
+`minIdle` does not necessarily cause all connections to be created immediately at startup. Pre-creation also depends on configuration and maintenance mechanisms. Similarly, an empty pool does not necessarily mean Redis is out of capacity; the application may be holding leases for too long.
 
-### 6.1. Ước lượng số kết nối
+### 6.1. Estimating Connection Count
 
-Một ước lượng theo định luật Little là:
-
-```text
-số lease đang dùng trung bình
-    ≈ số lượt mượn mỗi giây × thời gian giữ lease trung bình
-```
-
-Ví dụ 4.000 lượt mượn/giây, mỗi lượt giữ 4 ms, cho mức trung bình khoảng 16 lease đồng thời. Đây là điểm bắt đầu để đo tải, không phải kết luận rằng pool 16 luôn đủ. Cần tính biến động, độ trễ đuôi, timeout và dư địa cho lỗi.
-
-Nếu một lease chứa nhiều lệnh, thời gian giữ phải bao gồm cả workflow. Nếu ứng dụng mượn connection rồi chờ một API ngoài 500 ms, thời gian đó cũng chiếm pool dù Redis chỉ làm việc 1 ms.
-
-Nên giới hạn phạm vi mượn vào phần thực sự cần Redis. Không giữ connection qua bước gọi cơ sở dữ liệu hoặc xử lý CPU nếu không có lý do cần giữ trạng thái cùng connection.
-
-### 6.2. Pool quá lớn cũng có chi phí
-
-Tăng pool có thể chuyển hàng đợi từ Java sang Redis, làm tăng số kết nối, bộ đệm, áp lực mạng và chi phí reconnect. Nó không tự tăng năng lực thực thi của một shard vượt giới hạn của shard đó.
-
-Đối với Lettuce, không mặc định cần một connection cho mỗi thread để đạt throughput. Có thể bắt đầu từ kết nối chia sẻ phù hợp, đo độ trễ và chỉ thêm pool hoặc connection khi có nhu cầu cô lập hay nút thắt đã xác định.
-
-## 7. Đặt timeout thành một ngân sách nhất quán
-
-Một request có thể trải qua nhiều thời gian chờ:
+An estimate using Little's Law is:
 
 ```text
-chờ executor
-    + chờ mượn pool
-    + DNS/TCP/TLS/xác thực khi cần tạo kết nối
-    + chờ gửi lệnh và nhận phản hồi
-    + retry hoặc reconnect
-    + xử lý kết quả
+average active leases
+    ≈ borrows per second × average lease hold time
 ```
 
-Nếu deadline HTTP là 800 ms nhưng chỉ riêng thời gian chờ pool đã là 2 giây, cấu hình không phù hợp với deadline. Cần đặt giới hạn cho từng phần và kiểm soát tổng thời gian thực tế, kể cả các lần thử lại.
+For example, 4,000 borrows/second, each held for 4 ms, gives an average of about 16 concurrent leases. This is a starting point for load testing, not a conclusion that a pool of 16 is always enough. You must account for variance, tail latency, timeouts, and headroom for errors.
 
-Các timeout khác nhau giải quyết các điểm khác nhau:
+If a lease contains multiple commands, hold time must include the whole workflow. If the application borrows a connection and then waits 500 ms on an external API, that time occupies the pool even though Redis only worked for 1 ms.
 
-- Connection timeout giới hạn giai đoạn thiết lập kết nối theo API tương ứng.
-- Pool wait timeout giới hạn lúc chờ quyền mượn tài nguyên.
-- Command hoặc socket read timeout giới hạn một phần đường thực thi và chờ phản hồi theo client.
-- Timeout nghiệp vụ giới hạn toàn bộ thao tác ứng dụng.
+Limit the borrow scope to the part that actually needs Redis. Do not hold a connection across a database call or CPU processing unless there is a reason to maintain state on that same connection.
 
-Đừng giả định một timeout bao trùm mọi giai đoạn. Với lệnh blocking, timeout phía client phải tính đến thời gian BLOCK và dư địa phù hợp; cấu hình ngắn hơn có thể làm vòng đọc timeout liên tục dù Redis đang hoạt động đúng.
+### 6.2. An Overly Large Pool Also Has Costs
 
-Timeout không chứng minh lệnh chưa được thực thi. Nếu `INCR` hoặc một lần thanh toán qua workflow bị mất phản hồi, retry mù quáng có thể tạo tác dụng phụ lặp. Reconnect và retry cần dựa trên tính idempotent cùng khả năng xác định kết quả, không chỉ dựa vào loại ngoại lệ.
+Increasing pool size can shift queuing from Java to Redis, increasing connections, buffers, network pressure, and reconnect overhead. It does not automatically increase the execution capacity of a shard beyond that shard's limit.
 
-## 8. Bất đồng bộ vẫn cần giới hạn số tác vụ
+For Lettuce, you do not need one connection per thread by default to achieve throughput. You can start with an appropriate shared connection, measure latency, and only add a pool or connections when an isolation need or identified bottleneck exists.
 
-Lettuce có API bất đồng bộ giúp tránh giữ một thread ứng dụng cho mọi thời gian chờ I/O. Tuy nhiên, nếu tạo future vô hạn, ứng dụng vẫn tiêu tốn bộ nhớ cho lệnh, payload, callback và kết quả chờ.
+## 7. Setting Timeouts as a Consistent Budget
 
-Cần giới hạn số lệnh đang bay, kích thước batch và hàng đợi công việc. Khi downstream chậm, hệ thống phải giảm tốc độ nhận, từ chối có kiểm soát hoặc dùng một đường lưu bền phù hợp với nghiệp vụ.
+A request can experience multiple wait times:
 
-Callback có thể được chạy trên thread hoàn tất I/O. Không gọi cơ sở dữ liệu đồng bộ, chờ khóa dài hoặc gọi `.join()` trên một chuỗi phụ thuộc chưa hoàn tất từ thread đó.
+```text
+executor wait
+    + pool borrow wait
+    + DNS/TCP/TLS/auth when creating a connection
+    + command send and response wait
+    + retry or reconnect
+    + result processing
+```
 
-Ví dụ ý tưởng chuyển công việc nặng sang executor do ứng dụng quản lý:
+If the HTTP deadline is 800 ms but the pool wait alone is 2 seconds, the configuration does not fit the deadline. Set limits for each part and control total actual elapsed time, including retries.
+
+Different timeouts address different points:
+
+- Connection timeout bounds the connection establishment phase per the corresponding API.
+- Pool wait timeout bounds waiting for permission to borrow a resource.
+- Command or socket read timeout bounds part of the execution path and waiting for a response per client behavior.
+- Business timeout bounds the entire application operation.
+
+Do not assume a single timeout covers every stage. For blocking commands, client-side timeouts must account for the BLOCK duration plus appropriate headroom; a shorter setting can cause the read loop to time out continuously even when Redis is working properly.
+
+A timeout does not prove a command was not executed. If `INCR` or a payment step in a workflow loses its response, blind retries can create duplicate side effects. Reconnect and retry must rely on idempotency and the ability to determine outcomes, not solely on exception types.
+
+## 8. Async Still Needs Task Limits
+
+Lettuce provides an asynchronous API that avoids holding an application thread for every I/O wait. However, if futures are created without bounds, the application still consumes memory for commands, payloads, callbacks, and pending results.
+
+Limit the number of in-flight commands, batch sizes, and work queues. When downstream is slow, the system must slow intake, reject in a controlled way, or use a durable path suited to the business logic.
+
+Callbacks can run on I/O completion threads. Do not make synchronous database calls, hold long locks, or call `.join()` on an incomplete dependent chain from those threads.
+
+Conceptual example of offloading heavy work to an application-managed executor:
 
 ```java
 var result = connection.async()
@@ -271,135 +271,135 @@ var result = connection.async()
         .thenApplyAsync(this::decodeAndEnrich, businessExecutor);
 ```
 
-Executor phải có giới hạn và chính sách xử lý khi từ chối tác vụ. Việc gọi `thenApplyAsync` không tự khiến downstream có năng lực vô hạn.
+The executor must have bounds and a task rejection policy. Calling `thenApplyAsync` does not magically give downstream unlimited capacity.
 
-Virtual thread có thể giảm chi phí giữ thread khi dùng API blocking trong một số mô hình Java, nhưng không tạo thêm socket, bộ nhớ Redis hay năng lực downstream. Pool và số tác vụ đang bay vẫn cần giới hạn.
+Virtual threads can reduce thread-holding overhead when using blocking APIs in some Java models, but they do not create more sockets, Redis memory, or downstream capacity. Pools and in-flight task counts still need limits.
 
-## 9. Reconnect và kiểm tra sức khỏe
+## 9. Reconnect and Health Checks
 
-Một client có cơ chế reconnect không đồng nghĩa ứng dụng không cần xử lý sự cố. Khi mạng ngắt hoặc Redis failover, có thể xuất hiện:
+A client having a reconnect mechanism does not mean the application does not need failure handling. During network disconnects or Redis failover, you may see:
 
-- Connection chưa thiết lập lại.
-- Lệnh đang chờ chưa có kết quả rõ ràng.
-- Lệnh bị từ chối hoặc bị giữ chờ theo cấu hình.
-- Một phần topology thay đổi trong Cluster.
-- Trạng thái subscription hoặc workflow cần được khôi phục.
+- The connection has not yet been re-established.
+- In-flight commands have an unclear outcome.
+- Commands are rejected or queued depending on configuration.
+- Part of the Cluster topology changes.
+- Subscription or workflow state needs recovery.
 
-Tùy chọn reconnect, xếp hàng khi mất kết nối và retry khác nhau theo client và phiên bản. Cần xác định hành vi được dùng và đưa nó vào deadline, giới hạn bộ nhớ và chính sách idempotency.
+Reconnect, disconnect queuing, and retry options differ by client and version. Determine the behavior in use and factor it into deadlines, memory limits, and idempotency policies.
 
-Không tự tạo client mới trong mỗi catch chỉ để “kết nối lại”. Nhiều request lỗi cùng lúc có thể tạo bão kết nối, để lại client cũ chưa đóng và làm sự cố nặng thêm. Nếu cần thay một client cấp ứng dụng, phải có điều phối và đóng tài nguyên cũ sau khi chuyển giao đúng cách.
+Do not create a new client inside every catch block just to "reconnect." Many requests failing at once can trigger a connection storm, leave old clients unclosed, and worsen the incident. If an application-level client needs replacing, coordinate it and close the old resource after proper handoff.
 
-Kiểm tra `isOpen()` hoặc `PING` không bảo đảm lệnh ngay sau đó sẽ thành công; kết nối có thể lỗi giữa hai thời điểm. Health check hữu ích cho quan sát và readiness, còn từng thao tác vẫn phải xử lý lỗi.
+Checking `isOpen()` or `PING` does not guarantee the very next command will succeed; the connection can fail between the two points. Health checks are useful for observability and readiness, while individual operations must still handle errors.
 
-`testOnBorrow` có thể phát hiện một số connection hỏng trước khi dùng, nhưng cũng thêm chi phí và không loại bỏ lỗi giữa chừng. Chọn kiểm tra lúc mượn, lúc idle hoặc khi dùng theo đặc điểm mạng và SLO; không mặc định gửi một `PING` trước mọi `GET`.
+`testOnBorrow` can detect some broken connections before use, but also adds overhead and does not eliminate mid-operation failures. Choose borrow, idle, or on-use checks based on network characteristics and SLOs; do not send a `PING` before every `GET` by default.
 
-Socket keepalive và chính sách idle của proxy, load balancer hoặc firewall cũng cần tương thích. Một connection nằm idle lâu có thể đã bị hạ tầng trung gian đóng dù ứng dụng chưa phát hiện.
+Socket keepalive and idle policies of proxies, load balancers, or firewalls must also be compatible. A connection sitting idle for a long time may already be closed by intermediate infrastructure without the application noticing.
 
-## 10. Tài nguyên trong Redis Cluster và nhiều instance
+## 10. Resources in Redis Cluster and Multiple Instances
 
-Một giới hạn pool có thể áp dụng cho từng pool hoặc từng node, tùy client. Số kết nối toàn hệ thống cần tính cả:
+A pool limit may apply per pool or per node, depending on the client. Total system connections should account for:
 
 ```text
-số instance ứng dụng
-    × số client hoặc pool mỗi instance
-    × số endpoint/node được kết nối
-    × mức kết nối theo mô hình của client
+application instances
+    × clients or pools per instance
+    × connected endpoints/nodes
+    × connections per client model
 ```
 
-Đây là khung kiểm kê, không phải công thức chính xác cho mọi client. Cần cộng thêm subscription, vòng đọc blocking, Sentinel hoặc topology, replica được đọc và công cụ vận hành.
+This is an inventory framework, not an exact formula for every client. You must add subscriptions, blocking read loops, Sentinel or topology channels, read replicas, and operational tools.
 
-Ví dụ mỗi pod tạo nhiều pool cho cùng một Redis chỉ vì các lớp service tự khởi tạo riêng sẽ làm tổng socket tăng theo số lớp, không chỉ theo số pod. Tái sử dụng client hoặc pool theo cấu hình giúp kiểm soát điều này.
+For example, each pod creating multiple pools to the same Redis just because service classes initialize their own will multiply total sockets by the number of classes, not just the number of pods. Reusing clients or pools per configuration keeps this under control.
 
-Khi triển khai cuốn chiếu, số pod cũ và mới có thể cùng tồn tại. Giới hạn kết nối phía Redis và tài nguyên máy chủ phải đủ cho giai đoạn chồng lấn, không chỉ cho số pod sau khi rollout hoàn tất.
+During rolling deployments, old and new pods can coexist. Redis connection limits and server resources must suffice for the overlap window, not just for the post-rollout pod count.
 
-Client Cluster cần hiểu topology, redirect và chuyển slot. Một client standalone kết nối vào một node không tự có đầy đủ hành vi của client Cluster chỉ vì endpoint đó thuộc Cluster.
+Cluster clients must understand topology, redirects, and slot migrations. A standalone client connecting to one node does not automatically acquire full Cluster client behavior just because that endpoint belongs to a Cluster.
 
-## 11. Bảo mật và cấu hình là một phần của vòng đời
+## 11. Security and Configuration Are Part of Lifecycle
 
-Thông tin host, port, username, mật khẩu, TLS và timeout nên được cung cấp từ cấu hình có quản lý. Không ghi credential vào mã nguồn hoặc log nguyên URI chứa bí mật.
+Host, port, username, password, TLS, and timeout details should come from managed configuration. Do not hardcode credentials in source code or log raw URIs containing secrets.
 
-Khi dùng TLS, xác minh chứng chỉ và hostname theo cấu hình triển khai. Thiết lập kết nối tốn thêm chi phí là lý do giữ tài nguyên hợp lý, không phải lý do tắt xác minh.
+When using TLS, verify certificates and hostnames according to deployment configuration. Extra connection setup cost is a reason to retain resources properly, not a reason to disable verification.
 
-Xoay vòng credential hoặc thay endpoint có thể cần reconnect hoặc thay client theo khả năng thư viện. Cần quy trình cập nhật có điều phối, tránh một instance tiếp tục giữ tài nguyên cũ mãi hoặc mỗi request tự tạo tài nguyên khác nhau.
+Credential rotation or endpoint changes may require reconnecting or replacing the client depending on library capabilities. Use a coordinated update process so an instance does not keep using old resources forever and individual requests do not spawn separate resources.
 
-Connection name hữu ích để nhận diện ứng dụng và instance trong chẩn đoán. Nó thuộc kết nối vật lý, nên đặt theo chủ sở hữu connection; không thay tên theo từng request trên một connection được nhiều request chia sẻ.
+Connection names are helpful for identifying applications and instances during diagnostics. They belong to the physical connection, so set them per connection owner; do not change the name per request on a connection shared by many requests.
 
-## 12. Khi Spring sở hữu tài nguyên
+## 12. When Spring Owns the Resources
 
-Với Spring Data Redis, `RedisConnectionFactory`, client và template thường được quản lý như bean. Sau khi cấu hình phù hợp, template có thể được dùng chung theo hợp đồng của framework.
+With Spring Data Redis, `RedisConnectionFactory`, clients, and templates are typically managed as beans. Once properly configured, templates can be shared according to the framework contract.
 
-Không đóng connection factory hoặc client do Spring quản lý ở cuối một service method. Điều đó có thể làm mọi bean khác mất Redis. Nếu dùng các callback hoặc API cấp thấp, phải tuân theo cách framework cấp và giải phóng connection, thay vì trộn thủ công hai mô hình sở hữu.
+Do not close a Spring-managed connection factory or client at the end of a service method. Doing so can cut off Redis for every other bean. If using callbacks or low-level APIs, follow how the framework allocates and releases connections rather than manually mixing two ownership models.
 
-Phân biệt hai tình huống:
+Distinguish two situations:
 
-| Tình huống | Ai chịu trách nhiệm vòng đời |
+| Situation | Who Owns Lifecycle |
 |---|---|
-| Inject bean do container tạo và quản lý | Container theo cấu hình bean |
-| Service tự tạo thêm client hoặc pool | Thành phần tạo phải đăng ký và thực hiện cleanup |
-| Tài nguyên I/O được chủ động chia sẻ cho nhiều client | Chủ sở hữu chung đóng sau khi các client đã dừng |
-| Connection được mượn trong callback theo framework | Cơ chế callback/framework, trừ khi hợp đồng yêu cầu khác |
+| Injecting beans created and managed by the container | Container according to bean configuration |
+| Service creates an extra client or pool itself | The creator must register and perform cleanup |
+| I/O resources explicitly shared across multiple clients | Shared owner closes them after all clients have stopped |
+| Connection borrowed inside a framework callback | Callback/framework mechanism, unless the contract specifies otherwise |
 
-Nếu tự khai báo bean có phương thức đóng, cấu hình destroy method và thứ tự phụ thuộc phù hợp. Tránh một tài nguyên vừa bị Spring đóng vừa bị một service không sở hữu nó đóng sớm trong lúc ứng dụng còn phục vụ.
+If declaring beans with close methods yourself, configure destroy methods and dependency order appropriately. Avoid having a resource closed by Spring while also closed early by a non-owning service while the application is still serving.
 
-## 13. Shutdown theo đúng thứ tự
+## 13. Shutting Down in the Right Order
 
-Đóng tài nguyên là bước cuối của việc ngừng phục vụ, không phải bước đầu tiên.
+Closing resources is the final step of stopping service, not the first step.
 
-Một trình tự phù hợp:
+An appropriate sequence:
 
-1. Chuyển readiness và ngừng nhận công việc mới.
-2. Dừng các vòng đọc hoặc lịch tạo tác vụ mới.
-3. Chờ công việc đang chạy hoàn tất trong thời gian giới hạn.
-4. Hoàn tất các xác nhận hoặc chuyển giao đã đủ điều kiện.
-5. Đóng các connection chuyên dụng và trả tài nguyên đang mượn.
-6. Đóng pool, connection dùng chung và client thuộc quyền sở hữu.
-7. Đóng tài nguyên I/O được ứng dụng tạo và chia sẻ sau cùng.
+1. Flip readiness and stop accepting new work.
+2. Stop read loops or schedules that generate new tasks.
+3. Wait for running work to complete within a bounded timeout.
+4. Complete eligible acknowledgments or handoffs.
+5. Close dedicated connections and return borrowed resources.
+6. Close pools, shared connections, and owned clients.
+7. Close shared application-created I/O resources last.
 
-Nếu hết thời gian chờ, xác định đường phục hồi của công việc còn lại. Với Streams, không `XACK` những thông điệp chưa hoàn tất chỉ để tiến trình thoát sạch; để cơ chế pending và idempotency phục hồi theo thiết kế.
+If the wait times out, define the recovery path for remaining work. With Streams, do not `XACK` incomplete messages just to make the process exit cleanly; let the pending and idempotency mechanisms recover as designed.
 
-Nếu tự tạo `ClientResources` rồi đưa cho nhiều Lettuce client, cần quản lý vòng đời tài nguyên chung rõ ràng. Đóng một client không nên làm mất tài nguyên mà các client khác còn dùng; khi mọi client đã dừng, chủ sở hữu chung mới giải phóng tài nguyên đó theo API tương ứng.
+If you create `ClientResources` yourself and pass it to multiple Lettuce clients, manage the shared resource lifecycle explicitly. Closing one client should not destroy resources still used by other clients; only once all clients have stopped should the shared owner release those resources via the corresponding API.
 
-Lỗi khi đóng không nên che mất hoàn toàn lỗi khởi tạo hoặc lỗi xử lý trước đó. Với cleanup nhiều tài nguyên, dùng cấu trúc đảm bảo các bước còn lại vẫn được thử và giữ được thông tin ngoại lệ cần điều tra.
+Errors during close should not completely mask earlier initialization or processing errors. When cleaning up multiple resources, use constructs that ensure remaining steps are still attempted and retain the exception details needed for investigation.
 
-## 14. Quan sát để phát hiện quản lý tài nguyên sai
+## 14. Observing to Detect Resource Mismanagement
 
-Các chỉ số nên theo dõi:
+Metrics to track:
 
-- Số kết nối thực tế phía Redis theo ứng dụng và tổng hệ thống.
-- Pool active, idle, số người chờ, thời gian mượn và số lần hết hạn chờ.
-- Thời gian giữ lease, không chỉ thời gian lệnh Redis.
-- Số lệnh đang bay, kích thước hàng đợi client và executor.
-- Số reconnect, connect failure, command timeout và lỗi xác thực.
-- Số thread, event loop và mức dùng bộ nhớ trực tiếp khi có liên quan.
-- Độ trễ lệnh phía client và thời gian thực thi quan sát phía Redis.
+- Actual connection count on the Redis side per application and system-wide.
+- Pool active, idle, waiter count, borrow time, and wait-timeout count.
+- Lease hold duration, not just Redis command duration.
+- In-flight command count, client queue size, and executor queue size.
+- Reconnects, connect failures, command timeouts, and authentication errors.
+- Thread counts, event loops, and direct memory usage where relevant.
+- Client-side command latency and server-side execution time observed on Redis.
 
-Một số mẫu chẩn đoán:
+Some diagnostic patterns:
 
-| Dấu hiệu | Khả năng cần kiểm tra |
+| Symptom | Possibilities to Check |
 |---|---|
-| Pool active luôn chạm trần, Redis còn nhẹ | Lease giữ quá lâu, rò rỉ trả tài nguyên hoặc pool quá nhỏ |
-| Số kết nối tăng sau mỗi request | Tạo client/pool sai phạm vi hoặc không đóng |
-| Thread I/O tăng theo thời gian | Tạo nhiều client hay tài nguyên event loop bị rò rỉ |
-| GET chậm khi bắt đầu đọc blocking | Chia sẻ connection không phù hợp |
-| Nhiều timeout sau khi tăng concurrency | Thiếu giới hạn lệnh đang bay hoặc downstream/Redis đã quá tải |
-| JVM không thoát sau khi công việc kết thúc | Client, pool, executor hoặc tài nguyên chung chưa được đóng |
-| Lỗi bùng lên trong rollout | Tổng kết nối chồng lấn hoặc shutdown đóng tài nguyên quá sớm |
+| Pool active constantly hitting cap while Redis is light | Leases held too long, resource return leaks, or pool too small |
+| Connection count rising after every request | Client/pool created in wrong scope or never closed |
+| I/O threads growing over time | Creating multiple clients or leaking event loop resources |
+| `GET` slows down when blocking reads start | Improper connection sharing |
+| Many timeouts after increasing concurrency | Missing in-flight command limit or downstream/Redis overloaded |
+| JVM does not exit after work finishes | Client, pool, executor, or shared resource not closed |
+| Error spike during rollout | Overlapping connection totals or shutdown closing resources too early |
 
-Số liệu Redis không thay thế số liệu client. Slow log không phản ánh toàn bộ thời gian chờ pool, executor, mạng hoặc callback Java. Cần nối các tầng để biết tài nguyên nào đang giữ request.
+Redis metrics do not replace client metrics. Slow log does not reflect total wait time in Java pools, executors, network, or callbacks. You must correlate layers to see which resource is holding up requests.
 
-## 15. Các tình huống cần kiểm chứng
+## 15. Scenarios to Verify
 
-Có thể kiểm tra vòng đời bằng các tình huống cụ thể:
+You can test lifecycle handling with concrete scenarios:
 
-1. Khởi tạo connection thất bại: client đã tạo vẫn được cleanup.
-2. Lệnh trong một lease ném lỗi: tài nguyên được trả hoặc loại đúng theo pool.
-3. Pool cạn: request hết thời gian chờ trong ngân sách, không chờ vô hạn.
-4. Nhiều thread gọi lệnh độc lập: không chia sẻ một đối tượng không hỗ trợ concurrent use.
-5. Transaction chạy cùng lưu lượng thường: connection được cô lập, không trộn lệnh ngoài ý muốn.
-6. Redis ngắt rồi nối lại: số client và thread không tăng mãi sau các lần lỗi.
-7. Vòng đọc blocking đang chờ khi shutdown: ứng dụng dừng được trong thời gian đã định.
-8. Tác vụ đang commit khi shutdown: không đóng đường xác nhận trước khi hoàn tất xử lý hợp lệ.
-9. Rollout có pod cũ và mới cùng chạy: tổng kết nối vẫn trong năng lực đã dự tính.
-10. Container đóng bean: không còn một thành phần khác tiếp tục dùng tài nguyên đã bị đóng.
+1. Connection initialization fails: the already-created client is still cleaned up.
+2. A command inside a lease throws an error: the resource is returned or evicted properly by the pool.
+3. Pool is exhausted: requests time out within budget, never waiting indefinitely.
+4. Multiple threads invoke independent commands: an object that does not support concurrent use is never shared.
+5. Transactions run alongside regular traffic: connections are isolated, with no unintended command interleaving.
+6. Redis disconnects and reconnects: client and thread counts do not grow unboundedly across failures.
+7. Blocking read loop is waiting during shutdown: the application stops within the allotted time.
+8. Task is committing during shutdown: acknowledgment paths are not closed before valid processing finishes.
+9. Rollout with old and new pods running concurrently: total connections remain within planned capacity.
+10. Container closes beans: no other component continues using an already-closed resource.
 
-Một thiết kế vòng đời tốt ghi rõ quyền sở hữu, phạm vi chia sẻ, phạm vi mượn và thứ tự đóng. Khi kết hợp với timeout có ngân sách, giới hạn tác vụ và quan sát đầy đủ, Redis client trở thành tài nguyên ổn định của ứng dụng Java thay vì một nguồn rò rỉ và độ trễ khó giải thích.
+A good lifecycle design documents ownership, sharing scope, borrow scope, and close order. Combined with budgeted timeouts, task limits, and full observability, the Redis client becomes a stable resource of the Java application rather than a source of leaks and hard-to-explain latency.

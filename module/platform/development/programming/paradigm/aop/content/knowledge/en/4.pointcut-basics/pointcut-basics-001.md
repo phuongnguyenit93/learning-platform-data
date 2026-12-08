@@ -1,21 +1,21 @@
-# Chọn điểm theo kiểu, tên và chữ ký phương thức
+# Selecting Points by Type, Method Name, and Method Signature
 
-Trong lập trình hướng khía cạnh (**Aspect-Oriented Programming – AOP**), **pointcut** là quy tắc chọn những **join point** (điểm can thiệp) mà advice được áp dụng. Một phương pháp nền tảng là lọc các điểm liên quan đến phương thức dựa trên ba yếu tố: **kiểu sở hữu (type)**, **tên phương thức (method name)** và **chữ ký phương thức (method signature)**.
+In **Aspect-Oriented Programming (AOP)**, a **pointcut** is a rule that selects the **join points** (points of interception) where advice is applied. A foundational approach is filtering method-related points based on three factors: **owning type**, **method name**, and **method signature**.
 
-Ví dụ, chính sách “ghi audit khi lưu tài liệu” có thể chọn đúng phương thức `DocumentOperations.save(String)`. Nó phải loại trừ `DocumentOperations.save(int)`, `DocumentOperations.find(String)` và `CustomerOperations.save(String)`, mặc dù các phương thức ấy trùng một phần tên, kiểu hoặc tham số.
+For example, a policy to "write an audit log when saving a document" might select specifically the method `DocumentOperations.save(String)`. It must exclude `DocumentOperations.save(int)`, `DocumentOperations.find(String)`, and `CustomerOperations.save(String)`, even though those methods share part of the name, type, or parameters.
 
-**Ý tưởng trung tâm:** pointcut phải chọn đúng những điểm cần áp dụng hành vi xuyên suốt, không bao phủ các điểm khác ngoài ý muốn. Điều này ảnh hưởng trực tiếp đến tính đúng đắn của audit, logging, metrics, kiểm soát truy cập và các chính sách AOP khác.
+**Core idea:** a pointcut must select exactly the points where cross-cutting behavior is needed, without unintentionally covering other points. This directly affects the correctness of auditing, logging, metrics, access control, and other AOP policies.
 
-> Bài này mô tả mô hình AOP **nói chung**. Các mẫu `type=...`, `name=...` và `parameters=...` chỉ là **ký pháp khái niệm**, không phải cú pháp pointcut thống nhất hoặc có thể chạy trong một thư viện cụ thể. Khả năng chọn một loại join point còn phụ thuộc kỹ thuật weaving/interception.
+> This article describes the **general** AOP model. The patterns `type=...`, `name=...`, and `parameters=...` are **conceptual notation only**, not a unified or executable pointcut syntax for a specific library. The ability to select a kind of join point also depends on the weaving/interception technique.
 
-## 1. Pointcut đứng ở đâu trong mô hình AOP?
+## 1. Where Does a Pointcut Stand in the AOP Model?
 
-**Join point** là sự kiện/vị trí thực thi mà cơ chế AOP có thể can thiệp. Với phương thức, những kiểu thường được mô hình hóa là **method call** (vị trí phát lời gọi) và **method execution** (ranh giới phương thức đích bắt đầu chạy). Không phải công cụ nào cũng hỗ trợ cả hai.
+A **join point** is an execution event or location where an AOP mechanism can intercept. For methods, the kinds commonly modeled are **method call** (the site where the call is issued) and **method execution** (the boundary where the target method starts running). Not every tool supports both.
 
-**Pointcut** là tiêu chí chọn các join point. **Advice** là đoạn xử lý chạy trước, sau, khi lỗi hoặc bao quanh những điểm đã chọn. **Aspect** thường đóng gói pointcut cùng advice phục vụ một mối quan tâm cắt ngang.
+A **pointcut** is the criterion for selecting join points. **Advice** is the processing logic that runs before, after, on error, or around the selected points. An **aspect** typically packages a pointcut together with advice to serve a cross-cutting concern.
 
 ```text
-Các điểm có thể can thiệp
+Available interception points
     |
     |-- DocumentOperations.save(String)
     |-- DocumentOperations.save(int)
@@ -30,28 +30,28 @@ Pointcut:
     parameters = [String]
     |
     v
-Chỉ chọn DocumentOperations.save(String)
+Selects only DocumentOperations.save(String)
     |
     v
-Advice được áp dụng khi join point tương ứng thực sự xảy ra
+Advice is applied when the corresponding join point actually occurs
 ```
 
-Một phương thức thỏa quy tắc về metadata nhưng bị gọi qua đường mà công cụ không quan sát được thì advice vẫn có thể không chạy. **Matcher đúng** và **weaving/interception bao phủ đúng** là hai điều kiện riêng.
+If a method satisfies the metadata rules but is invoked through a path that the tool cannot observe, the advice still might not run. **A correct matcher** and **proper weaving/interception coverage** are two separate conditions.
 
-### Số vị trí tĩnh và số lần thực thi động
+### Static Sites vs. Dynamic Execution Count
 
-Một phương thức có thể được gọi nhiều lần, từ nhiều nơi; một call site nằm trong vòng lặp cũng có thể phát sinh nhiều lượt gọi. Nếu một pointcut khớp và cơ chế hỗ trợ mọi lượt đó, advice có thể chạy nhiều lần. Không được suy luận “một method được chọn” là “advice chỉ chạy một lần”.
+A method can be called multiple times from multiple places; a call site inside a loop can also generate many invocations. If a pointcut matches and the mechanism supports all of those invocations, the advice can run many times. You must not infer from "one method is selected" that "advice only runs once."
 
-## 2. Ba điều kiện lọc và phép giao
+## 2. Three Filter Conditions and Intersection
 
-| Điều kiện | Câu hỏi | Ví dụ |
+| Condition | Question | Example |
 | --- | --- | --- |
-| **Kiểu** | Phương thức thuộc API/implementation nào? | `DocumentOperations` |
-| **Tên** | Phương thức thực hiện thao tác tên gì? | `save` |
-| **Chữ ký** | Tên và danh sách kiểu tham số có phù hợp không? | `save(String)` |
-| **Kết hợp** | Cả ba điều kiện có cùng đúng không? | `DocumentOperations.save(String)` |
+| **Type** | Which API/implementation does the method belong to? | `DocumentOperations` |
+| **Name** | What operation name does the method perform? | `save` |
+| **Signature** | Do the name and parameter type list match? | `save(String)` |
+| **Combined** | Are all three conditions true together? | `DocumentOperations.save(String)` |
 
-Một bộ lọc có thể mô tả bằng pseudocode:
+A filter can be described in pseudocode:
 
 ```text
 matches(joinPoint) =
@@ -60,16 +60,16 @@ matches(joinPoint) =
     AND signatureMatches(joinPoint)
 ```
 
-Khi điều kiện kiểu đúng nhưng tên sai, hoặc tên đúng nhưng tham số sai, kết quả phải **không chọn**. Việc ghép các điều kiện bằng AND làm phạm vi hẹp hơn; OR làm phạm vi rộng hơn; NOT loại trừ một tập không mong muốn. Nếu công cụ hỗ trợ biểu thức phức hợp, cần có dấu ngoặc để thể hiện đúng ý định.
+When the type condition is true but the name is wrong, or the name is right but the parameters are wrong, the result must be **not selected**. Combining conditions with AND narrows the scope; OR widens the scope; NOT excludes an unwanted set. If the tool supports compound expressions, parentheses are needed to express the intended grouping accurately.
 
-**Đừng nhầm việc dùng reflection để tìm các `Method` có metadata phù hợp với AOP đầy đủ.** AOP còn phải kết hợp advice vào join point trong luồng thực thi.
+**Do not confuse using reflection to find `Method` objects with matching metadata with full AOP.** AOP also has to combine advice into the join point within the execution flow.
 
-## 3. Lọc theo kiểu (type)
+## 3. Filtering by Type
 
-Đây là ranh giới để tránh chọn nhầm hai method cùng tên và tham số nhưng ở hai thành phần không liên quan.
+This is the boundary that prevents mistakenly selecting two methods with the same name and parameters in two unrelated components.
 
 ```java
-// Khai báo minh họa, chưa phải chương trình chạy độc lập.
+// Illustrative declarations, not a standalone runnable program.
 interface DocumentOperations {
     void save(String documentId);
 }
@@ -79,29 +79,29 @@ interface CustomerOperations {
 }
 ```
 
-Hai giao diện có `save(String)`. Nếu quan tâm audit lưu tài liệu, bộ lọc theo **type = DocumentOperations** loại phương thức của `CustomerOperations`.
+Both interfaces have `save(String)`. If you care about auditing document saves, filtering by **type = DocumentOperations** excludes the method on `CustomerOperations`.
 
-### 3.1. “Type” có thể mang những nghĩa khác nhau
+### 3.1. "Type" Can Carry Different Meanings
 
-Phải xác định cơ chế của bạn xét loại nào:
+You must determine which kind of type your mechanism evaluates:
 
-- **Declaring type:** kiểu thực sự khai báo phương thức. Trong Java reflection, `Method.getDeclaringClass()` cho biết điều này.
-- **Static receiver type:** kiểu mà mã caller biết ở compile time (ví dụ biến được khai báo là interface).
-- **Runtime receiver/target type:** lớp của đối tượng thực tế nhận lời gọi.
-- **Type hierarchy:** một loại chính xác, các subtype, các lớp triển khai interface hoặc một tập kiểu trong package.
+- **Declaring type:** the type that actually declares the method. In Java reflection, `Method.getDeclaringClass()` tells you this.
+- **Static receiver type:** the type that caller code knows at compile time (for example, a variable declared as an interface).
+- **Runtime receiver/target type:** the class of the actual object receiving the call.
+- **Type hierarchy:** an exact type, subtypes, classes implementing an interface, or a set of types in a package.
 
-Ví dụ:
+Example:
 
 ```java
 DocumentOperations operations = new FileDocumentService();
 operations.save("D-1");
 ```
 
-Đây là mã minh họa, giả định `FileDocumentService` triển khai interface. Lời gọi được viết qua kiểu tĩnh `DocumentOperations`, nhưng method chạy thật có thể nằm ở `FileDocumentService`.
+This is illustrative code, assuming `FileDocumentService` implements the interface. The call is written through the static type `DocumentOperations`, but the method that actually runs can reside in `FileDocumentService`.
 
-Một pointcut chọn **call** ở phía caller có thể dựa vào thông tin phương thức tĩnh của lời gọi; một pointcut chọn **execution** có thể quan tâm đến implementation thực thi. Không tự giả định “type” là runtime class trong mọi ngôn ngữ pointcut.
+A pointcut selecting **call** on the caller side may rely on the static method information of the call; a pointcut selecting **execution** may care about the executing implementation. Do not assume "type" means runtime class in every pointcut language.
 
-### 3.2. Kế thừa khiến declaring type khác runtime type
+### 3.2. Inheritance Causes Declaring Type to Differ from Runtime Type
 
 ```java
 class BaseDocumentService {
@@ -109,55 +109,55 @@ class BaseDocumentService {
 }
 
 class CachedDocumentService extends BaseDocumentService {
-    // Không override: kế thừa save(String).
+    // Does not override: inherits save(String).
 }
 ```
 
-Method `save(String)` được **khai báo ở `BaseDocumentService`** dù có thể gọi trên một instance `CachedDocumentService`. `getDeclaredMethods()` của lớp con không bao gồm phương thức kế thừa; `getMethods()` có thể tìm public method được kế thừa.
+The method `save(String)` is **declared in `BaseDocumentService`** even though it can be called on an instance of `CachedDocumentService`. `getDeclaredMethods()` on the subclass does not include inherited methods; `getMethods()` can find inherited public methods.
 
-Do đó, “declaring type chính xác là lớp con” và “target là subtype của lớp cha” là hai quy tắc khác nhau. Chọn kiểu theo contract thật sự cần bao phủ, rồi kiểm thử trường hợp inherited method và override.
+Therefore, "declaring type is exactly the subclass" and "target is a subtype of the base class" are two different rules. Choose the type according to the contract you truly need to cover, and test both inherited and overridden method cases.
 
-### 3.3. Package và subtype không đồng nghĩa
+### 3.3. Package and Subtype Are Not Synonymous
 
-“Thuộc package `com.example.billing`” không có nghĩa “là subtype của `BillingOperations`”. Package là vị trí tổ chức tên; subtype là quan hệ kiểu. Một số DSL phân biệt wildcard cho đúng một package với mẫu bao gồm subpackage. Hãy xác minh cú pháp của công cụ đang dùng.
+"Belonging to package `com.example.billing`" does not mean "being a subtype of `BillingOperations`." A package is a naming organization location; a subtype is a type relationship. Some DSLs distinguish a wildcard for an exact single package from a pattern that includes subpackages. Verify the syntax of the tool you are using.
 
-Một pointcut chọn kiểu theo interface ổn định thường thể hiện intent rõ hơn chỉ khớp class có tên chứa `Service`, nhưng interface cũng không tự bảo đảm mọi implementation sẽ được bao phủ bởi mọi kỹ thuật interception.
+A pointcut that selects types by a stable interface usually expresses intent more clearly than just matching classes whose names contain `Service`, though an interface alone does not guarantee that every implementation will be covered by every interception technique.
 
-## 4. Lọc theo tên phương thức (method name)
+## 4. Filtering by Method Name
 
-Tên là tín hiệu dễ đọc nhưng chưa mô tả đầy đủ hành vi.
+A name is an easy-to-read signal, but it does not fully describe behavior.
 
-### 4.1. Khớp chính xác
+### 4.1. Exact Match
 
-`name = "save"` có nghĩa tên phải đúng `save`. Nó không tự khớp `saveAll` hoặc `resave`. Nhưng nó có thể chọn nhiều overload `save(...)` và nhiều type cùng tên method.
+`name = "save"` means the name must be exactly `save`. It does not automatically match `saveAll` or `resave`. However, it can select multiple `save(...)` overloads and multiple types with the same method name.
 
-### 4.2. Khớp bằng mẫu
+### 4.2. Pattern Matching
 
-Các mục tiêu có thể là:
+Possible targets include:
 
 ```text
 name exactly "find"                   -> find
 name starts with "find"              -> find, findAll, findById
 name ends with "Async"               -> loadAsync, publishAsync
-name in {"create", "update", "delete"} -> một tập tên rõ ràng
+name in {"create", "update", "delete"} -> an explicit set of names
 ```
 
-Đây là **mô tả ý định**, không phải biểu thức pointcut có thể chạy nguyên xi. Wildcard kiểu glob, biểu thức chính quy và ký pháp của một engine AOP có thể khác nhau. Trong Java, regex dùng các quy tắc khác glob, chẳng hạn `.*` chứ không đơn thuần `*` để đại diện một chuỗi tùy ý.
+These are **intent descriptions**, not pointcut expressions that can be executed verbatim. Glob-style wildcards, regular expressions, and an AOP engine's notation can differ. In Java, regex uses different rules from globs—for example, `.*` rather than simply `*` to represent an arbitrary string.
 
-### 4.3. Tên là một phụ thuộc cần kiểm thử khi refactor
+### 4.3. Name Is a Dependency That Must Be Tested on Refactor
 
-Nếu một pointcut chọn `save*`, nó có thể vô tình chọn `saveTemporary` vừa được thêm. Nếu `save` đổi thành `persist`, nó có thể ngừng khớp, dù hành vi nghiệp vụ không đổi. Cần kiểm thử cả phương thức *phải khớp* và *không được khớp* khi đổi tên, thêm overload hoặc chuyển loại.
+If a pointcut selects `save*`, it might accidentally select a newly added `saveTemporary`. If `save` is renamed to `persist`, it can stop matching even though the business behavior has not changed. You need to test both methods that *must match* and those that *must not match* when renaming, adding overloads, or moving types.
 
-## 5. Chữ ký phương thức trong Java gồm những gì?
+## 5. What Does a Method Signature in Java Consist Of?
 
-Theo định nghĩa của ngôn ngữ Java, **method signature** gắn với **tên method** và **danh sách các kiểu tham số** theo quy tắc ngôn ngữ (có xét việc điều chỉnh kiểu/generic khi thích hợp). **Return type, modifiers và danh sách `throws` không thuộc chữ ký Java.**
+By the definition of the Java language, a **method signature** is tied to the **method name** and the **list of parameter types** according to language rules (accounting for type/generic erasure or adjustment as appropriate). **Return type, modifiers, and the `throws` list are not part of a Java signature.**
 
-Một **mẫu chọn AOP** vẫn có thể hỗ trợ ràng buộc thêm return type, visibility, static/instance, annotation hoặc type khai báo. Những ràng buộc ấy không nên được gọi lẫn thành “thành phần chữ ký Java”.
+An **AOP selection pattern** may still support additional constraints on return type, visibility, static/instance, annotations, or declaring type. Those constraints should not be mislabeled as "components of a Java signature."
 
-### 5.1. Overload: cùng tên, khác tham số
+### 5.1. Overloading: Same Name, Different Parameters
 
 ```java
-// Mã khai báo minh họa.
+// Illustrative declaration code.
 class DocumentStore {
     void save(String id) { }
     void save(int id) { }
@@ -165,64 +165,64 @@ class DocumentStore {
 }
 ```
 
-| Method | Số/thứ tự kiểu tham số | Có khớp `save(String)`? |
+| Method | Number/Order of Parameter Types | Matches `save(String)`? |
 | --- | --- | --- |
-| `save(String)` | Một `String` | Có |
-| `save(int)` | Một `int` | Không |
-| `save(String, boolean)` | `String` rồi `boolean` | Không |
+| `save(String)` | One `String` | Yes |
+| `save(int)` | One `int` | No |
+| `save(String, boolean)` | `String` then `boolean` | No |
 
-Một pattern chỉ ràng buộc tên `save` sẽ rộng hơn nhiều. Pattern tham số “đúng một String” khác pattern “String đầu tiên, phía sau có thể còn tham số”.
+A pattern that only constrains the name `save` will be much broader. A parameter pattern for "exactly one String" differs from a pattern for "String first, possibly followed by other parameters."
 
-### 5.2. Thứ tự tham số có ý nghĩa
+### 5.2. Parameter Order Matters
 
 ```java
 void transfer(String account, long amount);
 void transfer(long amount, String account);
 ```
 
-Hai method trên khác signature vì thứ tự kiểu tham số khác nhau. Nếu matcher chỉ kiểm tra cùng một *tập* kiểu mà quên thứ tự, có thể chọn nhầm. Khi dùng reflection, so sánh `Class<?>[]` theo thứ tự, chẳng hạn `Arrays.equals(...)`.
+The two methods above have different signatures because the order of parameter types differs. If a matcher checks only for the same *set* of types and ignores order, it may select the wrong one. When using reflection, compare `Class<?>[]` in order, such as with `Arrays.equals(...)`.
 
-### 5.3. Primitive và wrapper khác nhau
+### 5.3. Primitives and Wrappers Differ
 
 ```java
 void setLimit(int max);
 void setLimit(Integer max);
 ```
 
-`int.class` và `Integer.class` là hai loại khác nhau trong reflection. Java có boxing/unboxing tại call site, nhưng matcher chữ ký theo parameter type không tự động coi chúng tương đương. Nếu muốn chọn cả hai, hãy diễn đạt một OR rõ ràng.
+`int.class` and `Integer.class` are two distinct types in reflection. Java performs boxing/unboxing at the call site, but a signature matcher based on parameter type does not automatically treat them as equivalent. If you want to select both, express an explicit OR.
 
-### 5.4. Array và varargs
+### 5.4. Arrays and Varargs
 
 ```java
-// Hai biến thể minh họa riêng biệt, không được đặt đồng thời
-// trong cùng một lớp như hai overload độc lập.
+// Two separate illustrative variants; do not place both simultaneously
+// in the same class as two independent overloads.
 void publish(String[] ids);
 void publish(String... ids);
 ```
 
-Cả hai mang tham số `String[]` ở mức JVM. Không thể overload chỉ dựa vào việc thay cú pháp array bằng varargs vì cùng dạng signature. Reflection `getParameterTypes()` trả `String[].class` trong cả hai trường hợp; `isVarArgs()` có thể giúp kiểm tra method khai báo dưới dạng varargs.
+Both carry a `String[]` parameter at the JVM level. You cannot overload solely by replacing array syntax with varargs because they have the same signature form. Reflection's `getParameterTypes()` returns `String[].class` in both cases; `isVarArgs()` can help check whether a method was declared using varargs.
 
-### 5.5. Kiểu trả về và throws là điều kiện *bổ sung*
+### 5.5. Return Type and `throws` Are *Additional* Conditions
 
 ```java
-// Minh họa khai báo, không phải tệp chạy độc lập.
+// Illustrative declaration, not a standalone runnable file.
 public String find(String id) throws java.io.IOException;
 ```
 
-- **Signature Java:** `find(String)`.
-- **Return type:** `String`; có thể là một điều kiện lọc khác.
-- **Visibility:** `public`; có thể là điều kiện lọc khác.
-- **Declared exception:** `IOException`; không tạo signature riêng và không bao quát mọi lỗi runtime.
+- **Java Signature:** `find(String)`.
+- **Return type:** `String`; can be another filter condition.
+- **Visibility:** `public`; can be another filter condition.
+- **Declared exception:** `IOException`; does not create a distinct signature and does not cover all runtime errors.
 
-Không thể tạo hai overload Java cùng tên/cùng tham số mà **chỉ khác return type** trong cùng lớp. Vì vậy một pointcut có điều kiện return type đang *lọc thêm*, không làm xuất hiện overload hợp lệ mới.
+You cannot create two Java overloads with the same name and parameters that **differ only in return type** within the same class. Thus, a pointcut with a return-type condition is *filtering further*, not distinguishing a newly valid overload.
 
-## 6. Ví dụ Java 17+ chạy được: chọn đúng một overload
+## 6. Runnable Java 17+ Example: Selecting Exactly One Overload
 
-Ví dụ này xây một matcher từ **type + name + parameter types**, thêm **return type** làm bộ lọc phụ. Nó dùng `java.lang.reflect.Proxy` trong Java SE để chạy một “before advice” khi một lời gọi đi qua proxy có method phù hợp.
+This example builds a matcher from **type + name + parameter types**, adding **return type** as a secondary filter. It uses `java.lang.reflect.Proxy` in Java SE to run a "before advice" when a call passes through the proxy on a matching method.
 
-Đây là ví dụ **interception có điều kiện**, chưa phải một công cụ AOP hỗ trợ mọi join point hoặc một cú pháp pointcut chuẩn. Nó cho thấy cả cách khớp lẫn giới hạn khi lời gọi không đi qua proxy.
+This is an example of **conditional interception**, not an AOP tool supporting every join point or a standard pointcut syntax. It demonstrates both how matching works and the limitation when a call bypasses the proxy.
 
-Lưu file **`PointcutSelectionDemo.java`** bằng UTF-8:
+Save the file **`PointcutSelectionDemo.java`** in UTF-8:
 
 ```java
 import java.lang.reflect.InvocationTargetException;
@@ -263,7 +263,7 @@ public class PointcutSelectionDemo {
                 method.getParameterTypes(),
                 new Class<?>[] { String.class });
 
-        // Return type là điều kiện bổ sung, ngoài chữ ký Java.
+        // Return type is an additional condition, outside the Java signature.
         boolean returnMatches = method.getReturnType() == void.class;
 
         return typeMatches && nameMatches
@@ -295,20 +295,20 @@ public class PointcutSelectionDemo {
         service.save(42);
         System.out.println(service.find("DOC-7"));
 
-        // Gọi trực tiếp: không qua proxy.
+        // Direct call: bypasses the proxy.
         target.save("DIRECT");
     }
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 PointcutSelectionDemo.java
 java PointcutSelectionDemo
 ```
 
-**Standard output chính xác:**
+**Exact standard output:**
 
 ```text
 [advice] save(String)
@@ -319,48 +319,48 @@ found:DOC-7
 business.save(String): DIRECT
 ```
 
-### 6.1. Vì sao chỉ dòng đầu có advice?
+### 6.1. Why Does Only the First Line Have Advice?
 
-`service.save("DOC-7")` gọi overload `save(String)` trên interface proxy, thỏa cả type, name, params và return. Handler in dòng `[advice]` trước khi `method.invoke(...)` chuyển tiếp sang target.
+`service.save("DOC-7")` calls the `save(String)` overload on the interface proxy, satisfying type, name, params, and return. The handler prints the `[advice]` line before `method.invoke(...)` forwards to the target.
 
-`service.save(42)` có tham số khai báo `int`, nên không thỏa `parameterMatches`. `service.find("DOC-7")` không thỏa `nameMatches`. `target.save("DIRECT")` khớp chữ ký về mặt metadata nhưng **đi trực tiếp tới target**, bỏ qua handler. Đây là bằng chứng việc định nghĩa bộ lọc đúng chưa đảm bảo mọi đường gọi đã được interception.
+`service.save(42)` has a declared parameter of `int`, so it fails `parameterMatches`. `service.find("DOC-7")` fails `nameMatches`. `target.save("DIRECT")` matches the signature in terms of metadata, but **goes directly to the target**, bypassing the handler. This proves that defining a correct filter does not guarantee that every call path is intercepted.
 
-### 6.2. Vai trò từng API reflection
+### 6.2. Role of Each Reflection API
 
-- `Method.getDeclaringClass()`: biết type **khai báo method**. Ở ví dụ, đối tượng `Method` được handler nhận từ interface proxy; không nên diễn giải nó là runtime class của target.
-- `Method.getName()`: lấy tên method, không có thông tin số/kiểu tham số.
-- `Method.getParameterTypes()`: lấy danh sách `Class<?>` của tham số sau erasure, có thứ tự.
-- `Method.getReturnType()`: lấy kiểu trả về, dùng như bộ lọc bổ sung.
-- `Method.invoke(target, arguments)`: gọi method trên target, và có thể bọc ngoại lệ do target ném trong `InvocationTargetException`; đoạn `catch` mở lớp bọc để giữ lỗi gốc.
+- `Method.getDeclaringClass()`: identifies the type **declaring the method**. In the example, the `Method` object is received by the handler from the interface proxy; it should not be interpreted as the runtime class of the target.
+- `Method.getName()`: retrieves the method name, without parameter count/type information.
+- `Method.getParameterTypes()`: retrieves the ordered list of parameter `Class<?>` objects after erasure.
+- `Method.getReturnType()`: retrieves the return type, used as an additional filter.
+- `Method.invoke(target, arguments)`: invokes the method on the target, and may wrap exceptions thrown by the target in `InvocationTargetException`; the `catch` block unwraps it to preserve the original error.
 
-Ví dụ chọn đúng một overload và có kết quả cố định, nên có thể kiểm chứng dễ dàng. Nó không minh họa interception của private/static method, weaving vào bytecode hay lời gọi nội bộ.
+The example selects exactly one overload and has deterministic output, making it easy to verify. It does not demonstrate interception of private/static methods, bytecode weaving, or internal self-calls.
 
-## 7. Wildcard và chọn một họ phương thức
+## 7. Wildcards and Selecting a Family of Methods
 
-Không phải lúc nào cần chọn chính xác một method. Một chính sách đo thời gian có thể muốn chọn toàn bộ các phương thức truy vấn trong cùng một API.
+You do not always want to select a single exact method. A timing policy might want to select all query methods within the same API.
 
-| Mục tiêu | Ký pháp ý tưởng | Phạm vi |
+| Goal | Conceptual Notation | Scope |
 | --- | --- | --- |
-| Một overload | `type=DocumentOperations; name=save; params=[String]` | Chỉ một chữ ký |
-| Tất cả overload cùng tên | `type=DocumentOperations; name=save; params=ANY` | Mọi `save(...)` |
-| Một họ tên | `type=DocumentOperations; name startsWith save` | `save`, `saveAll`,... |
-| Tất cả method của type | `type=DocumentOperations; name=ANY; params=ANY` | Phạm vi rất rộng |
-| Nhiều type | `type in [DocumentOperations, ArchiveOperations]` | Hai nhóm API |
+| One overload | `type=DocumentOperations; name=save; params=[String]` | Only one signature |
+| All overloads with the same name | `type=DocumentOperations; name=save; params=ANY` | Every `save(...)` |
+| A name family | `type=DocumentOperations; name startsWith save` | `save`, `saveAll`,... |
+| All methods of a type | `type=DocumentOperations; name=ANY; params=ANY` | Very broad scope |
+| Multiple types | `type in [DocumentOperations, ArchiveOperations]` | Two API groups |
 
-Đây là **ký pháp minh họa**, không phải biểu thức có thể sao chép vào mọi AOP engine. Các cú pháp wildcard có thể khác về dấu chấm package, subtype, số tham số hoặc mẫu kiểu trả về.
+This is **illustrative notation**, not expressions that can be copied into every AOP engine. Wildcard syntaxes can differ regarding package dots, subtypes, parameter counts, or return-type patterns.
 
-### 7.1. Không có tham số khác với mọi tham số
+### 7.1. No Parameters Differs from Any Parameters
 
-- `params=[]`: chính xác **không có** tham số.
-- `params=[String]`: đúng **một** `String`.
-- `params=ANY`: mọi số lượng và kiểu tham số.
-- `params=startsWith([String])`: tham số đầu là `String`, có thể có những tham số khác **nếu DSL thực sự hỗ trợ**.
+- `params=[]`: strictly **no** parameters.
+- `params=[String]`: strictly **one** `String`.
+- `params=ANY`: any number and types of parameters.
+- `params=startsWith([String])`: the first parameter is `String`, with possible additional parameters **if the DSL actually supports it**.
 
-Đây là những ý nghĩa khác nhau. Một lỗi phổ biến là dùng mẫu rộng “bất kỳ danh sách tham số” trong khi chủ ý chỉ chọn `run()`.
+These carry distinct meanings. A common mistake is using a broad "any parameter list" pattern when intending to select only `run()`.
 
-### 7.2. Wildcard type và wildcard name là hai phép lọc riêng
+### 7.2. Type Wildcards and Name Wildcards Are Two Separate Filters
 
-“Class thuộc một package” không tương đương “method bắt đầu bằng tên `save`”. Hai quy tắc nên ghép tường minh:
+"Class belongs to a package" is not equivalent to "method starts with the name `save`." The two rules should be combined explicitly:
 
 ```text
 type matches a defined set of storage APIs
@@ -369,14 +369,14 @@ AND parameters exactly [String]
 AND NOT type belongs to internal diagnostics
 ```
 
-Khi dùng DSL thật, kiểm tra liệu pattern package bao gồm subpackage, class lồng nhau hoặc subtype hay không. Không suy ra ý nghĩa các ký hiệu glob/regex từ ngôn ngữ khác.
+When using a real DSL, check whether a package pattern includes subpackages, nested classes, or subtypes. Do not infer the meaning of glob/regex symbols from another language.
 
-## 8. Type ở call site khác type ở execution
+## 8. Type at Call Site Differs from Type at Execution
 
-Giả sử:
+Suppose:
 
 ```java
-// Mã minh họa, không phải file hoàn chỉnh.
+// Illustrative code, not a complete file.
 interface Processor {
     void process(String data);
 }
@@ -396,18 +396,18 @@ void handle(Processor processor) {
 }
 ```
 
-Một vị trí gọi `processor.process("x")` viết qua **kiểu tĩnh `Processor`** có thể dẫn đến execution trong **`FileProcessor` hoặc `NetworkProcessor`** tùy runtime object.
+A call site `processor.process("x")` written through the **static type `Processor`** can lead to execution in **`FileProcessor` or `NetworkProcessor`** depending on the runtime object.
 
-Do đó:
+Therefore:
 
-- Bộ lọc cho **method call join point** có thể dựa vào method được tham chiếu ở phía caller.
-- Bộ lọc cho **method execution join point** có thể dựa vào class triển khai đang chạy.
-- Nếu engine chỉ cung cấp một loại join point, không thể giả định có đầy đủ metadata của phía còn lại.
-- Một interface contract không tự động làm mọi kiểu weaving/interception bao phủ chính xác mọi implementation và lời gọi.
+- A filter for a **method call join point** can rely on the method referenced on the caller side.
+- A filter for a **method execution join point** can rely on the running implementation class.
+- If an engine provides only one kind of join point, you cannot assume it has complete metadata from the other side.
+- An interface contract does not automatically cause every weaving/interception style to cover all implementations and calls accurately.
 
-**Khi thiết kế quy tắc theo type, luôn xác định rõ cần match declaring type, kiểu compile time, kiểu target runtime hay cả hierarchy.** Đây là quyết định về semantics của pointcut, không đơn giản là lựa chọn chuỗi tên class.
+**When designing type-based rules, always clarify whether you need to match the declaring type, compile-time type, runtime target type, or an entire hierarchy.** This is a decision about pointcut semantics, not merely choosing a class name string.
 
-## 9. Overriding và method được thừa kế
+## 9. Overriding and Inherited Methods
 
 ```java
 class BaseExporter {
@@ -424,13 +424,13 @@ class CsvExporter extends BaseExporter {
 }
 ```
 
-Cả hai method có tên `export` và tham số `String`, nhưng declaring type khác nhau. Dynamic dispatch có thể chọn override của `CsvExporter`. Pointcut chọn **declaring type chính xác là BaseExporter** không mặc nhiên đồng nghĩa với chọn **mọi method có chữ ký đó trên subtype của BaseExporter**.
+Both methods are named `export` and take a `String` parameter, but their declaring types differ. Dynamic dispatch can select the override in `CsvExporter`. A pointcut selecting **declaring type strictly equal to `BaseExporter`** is not implicitly equivalent to selecting **every method with that signature on subtypes of `BaseExporter`**.
 
-Nếu một lớp con không override, method kế thừa có thể vẫn được khai báo ở lớp cha. Nếu interface chứa `default method`, cần kiểm tra cách cơ chế AOP xử lý phần thân default và method proxy. Không nên chỉ tìm trong `getDeclaredMethods()` của lớp con rồi kết luận không có execution nào liên quan.
+If a subclass does not override, the inherited method may still be declared on the parent class. If an interface contains a `default` method, check how the AOP mechanism handles default bodies and proxy methods. You should not look only in `getDeclaredMethods()` of the subclass and conclude no related execution exists.
 
-## 10. Generics và type erasure: chữ ký nguồn khác metadata runtime
+## 10. Generics and Type Erasure: Source Signature Differs from Runtime Metadata
 
-Một ví dụ:
+An example:
 
 ```java
 interface Sink<T> {
@@ -445,87 +445,87 @@ class StringSink implements Sink<String> {
 }
 ```
 
-Đây là khai báo minh họa. Do **type erasure**, tham số `T` không có upper bound riêng trong `Sink<T>` trở thành `Object` ở descriptor liên quan. Compiler có thể tạo **bridge method** trong `StringSink` để duy trì overriding, ngoài method `accept(String)` do người lập trình viết.
+These are illustrative declarations. Due to **type erasure**, an unbounded type parameter `T` in `Sink<T>` becomes `Object` in the relevant descriptor. The compiler may generate a **bridge method** in `StringSink` to preserve overriding, in addition to the `accept(String)` method written by the programmer.
 
-Hệ quả với pointcut:
+Consequences for pointcuts:
 
-- `Method.getParameterTypes()` trả kiểu sau erasure, có thể khác cách một người đọc type parameter trong source.
-- `getGenericParameterTypes()` trả metadata `Type`, cần diễn giải type variable và các generic declaration.
-- `isBridge()` và `isSynthetic()` giúp nhận diện method do compiler sinh.
-- Nếu cơ chế can thiệp dùng bytecode, cần kiểm thử việc khớp bridge method và số lần advice chạy. Không tự khẳng định mọi engine có cùng cách loại hoặc gộp bridge method.
+- `Method.getParameterTypes()` returns post-erasure types, which can differ from how a reader sees the type parameter in source.
+- `getGenericParameterTypes()` returns `Type` metadata, requiring interpretation of type variables and generic declarations.
+- `isBridge()` and `isSynthetic()` help identify compiler-generated methods.
+- If the interception mechanism operates on bytecode, you must test bridge method matching and how many times advice runs. Do not assume every engine excludes or merges bridge methods the same way.
 
-Trường hợp generics không phải lý do bỏ qua ràng buộc signature; nó cho thấy phải hiểu **signature đang xét được lấy từ cấp độ nào**.
+The generics case is not a reason to skip signature constraints; it shows you must understand **which level the signature under consideration is taken from**.
 
-## 11. Ranh giới kỹ thuật: proxy và bytecode weaving
+## 11. Technical Boundaries: Proxies and Bytecode Weaving
 
-Một rule chọn metadata có thể đúng hoàn toàn nhưng **công cụ không bắt được join point mong muốn**.
+A metadata selection rule can be completely correct, yet **the tool fails to capture the desired join point**.
 
-| Cơ chế | Có thể quan sát ở đâu? | Lưu ý |
+| Mechanism | Where Can It Observe? | Notes |
 | --- | --- | --- |
-| Runtime proxy dựa trên interface | Lời gọi thực sự đi qua proxy | Gọi trực tiếp target và lời gọi nội bộ có thể bỏ qua advice |
-| Proxy bằng subclass | Lời gọi qua lớp con trung gian | Các ràng buộc final/private/static có thể ngăn override |
-| Compile-time weaving | Mã đã được biến đổi khi biên dịch | Phải đảm bảo build dùng artifact được weave |
-| Load-time weaving | Lớp được biến đổi khi JVM nạp | Phụ thuộc class loader/cấu hình nạp |
-| Post-compile weaving | Bytecode đã biên dịch được biến đổi | Phải kiểm chứng artifact chính xác được xử lý |
+| Interface-based runtime proxy | Calls that actually pass through the proxy | Direct calls to target and internal calls may bypass advice |
+| Subclass proxy | Calls through an intermediate subclass | `final`/`private`/`static` constraints may prevent overriding |
+| Compile-time weaving | Code transformed during compilation | Must ensure the build uses the woven artifact |
+| Load-time weaving | Classes transformed when loaded by the JVM | Depends on class loader / loading configuration |
+| Post-compile weaving | Compiled bytecode transformed | Must verify the exact artifact is processed |
 
-Đừng coi một proxy nhận lời gọi là “mọi method call join point của chương trình”, hoặc coi nó đã weave execution vào thân target. Những khái niệm liên quan nhưng phạm vi khác nhau.
+Do not treat a proxy receiving a call as "all method call join points in the program," or treat it as having woven execution into the target body. These concepts are related, but their scopes differ.
 
-### Self-invocation
+### Self-Invocation
 
 ```java
 class DocumentWorker {
     void run() {
-        save("A"); // lời gọi nội bộ
+        save("A"); // internal call
     }
 
     void save(String id) { }
 }
 ```
 
-Với proxy đứng ngoài target, `this.save("A")` trong target thường không đi vòng ra proxy để chạy handler lần nữa. Nhưng về mặt mô hình, vẫn có một biểu thức gọi và một lần execution. **Giới hạn này thuộc đường interception qua proxy**, không phải mệnh đề “self-invocation không thể là join point” trong mọi AOP.
+With a proxy sitting outside the target, `this.save("A")` inside the target usually does not loop back out through the proxy to run the handler again. Model-wise, however, there is still a call expression and an execution. **This limitation belongs to proxy-based interception**, not a universal rule that "self-invocation cannot be a join point" in all AOP.
 
-### Private, static, final và constructor
+### Private, Static, Final, and Constructors
 
-Những thành phần này có metadata tên/chữ ký ở mức thích hợp nhưng **khả năng can thiệp** phụ thuộc loại join point và weaving. Dynamic proxy interface không thể tự chặn private method, static call hoặc constructor. Weaving bytecode có thể hỗ trợ loại điểm khác, nhưng cũng không mặc nhiên hỗ trợ tất cả.
+These elements have name/signature metadata at the appropriate level, but **interception capability** depends on the join point kind and weaving. Interface dynamic proxies cannot intercept private methods, static calls, or constructors on their own. Bytecode weaving may support other point kinds, though it also does not support everything by default.
 
-## 12. Những bộ lọc phụ có giá trị
+## 12. Valuable Secondary Filters
 
-Bên cạnh type + name + Java signature, một số hệ thống còn hỗ trợ:
+Alongside type + name + Java signature, some systems also support:
 
-| Bộ lọc phụ | Ý nghĩa | Điều cần chú ý |
+| Secondary Filter | Meaning | Things to Watch For |
 | --- | --- | --- |
-| Return type | Chỉ method trả `String` hoặc `CompletionStage` | Trả generic hay raw type? |
-| Visibility | Chỉ method `public` | Không đồng nghĩa mọi public method đều chặn được |
-| Static/instance | Chọn method của instance | Static không có instance receiver |
-| Annotation | Chọn method có metadata như `@Audited` | Annotation ở interface/implementation? |
-| Runtime argument | Chọn theo kiểu/giá trị đối số lúc chạy | Khác declared parameter type |
-| Context | Chọn theo ngữ cảnh lời gọi | Cần kiểm soát thread, async, bảo mật |
-| Exclusions | Bỏ qua lớp hạ tầng hoặc method nội bộ | Tránh recursion và đo lường nhiễu |
+| Return type | Only methods returning `String` or `CompletionStage` | Returning generic or raw type? |
+| Visibility | Only `public` methods | Does not mean every public method can be intercepted |
+| Static/instance | Select instance methods | Static methods have no instance receiver |
+| Annotation | Select methods with metadata like `@Audited` | Annotation on interface or implementation? |
+| Runtime argument | Select by runtime type/value of arguments | Differs from declared parameter type |
+| Context | Select by call context | Requires control over threads, async, security |
+| Exclusions | Skip infrastructure classes or internal methods | Avoid recursion and noisy measurements |
 
-Ví dụ “chọn method nhận `Object` nhưng runtime argument là `String`” khác “chọn method **khai báo** tham số `String`”. Cùng một lời gọi có thể thỏa một điều kiện mà không thỏa điều kiện kia. Đây là khác biệt giữa **kiểu khai báo** và **giá trị runtime**.
+For example, "selecting a method taking `Object` when the runtime argument is `String`" differs from "selecting a method **declaring** a `String` parameter." The same call can satisfy one condition without satisfying the other. This is the difference between **declared type** and **runtime value**.
 
-Annotation tự nó cũng không kích hoạt AOP. Chỉ khi pointcut đọc metadata và có cơ chế weaving/interception phù hợp, advice mới thực thi tại các điểm được chọn.
+An annotation by itself also does not trigger AOP. Only when a pointcut reads the metadata and an appropriate weaving/interception mechanism exists does advice execute at the selected points.
 
-## 13. Thiết kế pointcut đúng theo yêu cầu
+## 13. Designing a Pointcut to Match Requirements
 
-Thay vì viết một biểu thức thật rộng từ đầu, hãy xác định từng yếu tố:
+Rather than writing an overly broad expression from the start, determine each factor:
 
-1. **Concern:** Chính sách áp dụng cho hành vi nào (ví dụ audit lưu tài liệu)?
-2. **Loại join point:** Phía caller (*method call*) hay phía callee (*method execution*)?
-3. **Ranh giới type:** Interface, implementation, declaring type chính xác, hierarchy hay package?
-4. **Method name:** Tên chính xác hay một tập/pattern? Đổi tên có làm rule mất hiệu lực?
-5. **Parameter types:** Số lượng, thứ tự, primitive/wrapper, array, varargs, erasure?
-6. **Điều kiện phụ:** Return type, visibility, annotation, runtime context có thực sự cần?
-7. **Loại trừ:** Những phương thức hạ tầng nào không thuộc chính sách?
-8. **Cơ chế weave:** Call path nào được bao phủ, call path nào bypass?
-9. **Kiểm thử:** Ca phải khớp, không được khớp, ngoại lệ, overload, override, reflection và lời gọi nội bộ.
-10. **Thay đổi về sau:** Kiểm chứng lại tập điểm được chọn sau refactor API.
+1. **Concern:** What behavior does the policy apply to (e.g., auditing document saves)?
+2. **Join point kind:** Caller side (*method call*) or callee side (*method execution*)?
+3. **Type boundary:** Interface, implementation, exact declaring type, hierarchy, or package?
+4. **Method name:** Exact name or a set/pattern? Will renaming break the rule?
+5. **Parameter types:** Count, order, primitive/wrapper, arrays, varargs, erasure?
+6. **Secondary conditions:** Are return type, visibility, annotations, or runtime context truly needed?
+7. **Exclusions:** Which infrastructure methods do not belong to the policy?
+8. **Weaving mechanism:** Which call paths are covered, and which bypass?
+9. **Testing:** Cases that must match, must not match, exceptions, overloads, overrides, reflection, and internal calls.
+10. **Future changes:** Re-verify the selected point set after API refactors.
 
-Pointcut dùng tên và kiểu quá rộng thường gây **false positive**: advice chạy ở chỗ không nên. Pointcut quá hẹp hoặc phụ thuộc một signature đã đổi gây **false negative**: nơi cần advice lại bị bỏ lọt. Cả hai đều có thể nghiêm trọng nếu concern là audit hoặc kiểm soát truy cập.
+Pointcuts using overly broad names and types often cause **false positives**: advice runs where it should not. Overly narrow pointcuts or ones tied to a changed signature cause **false negatives**: places needing advice are missed. Both can be serious if the concern is auditing or access control.
 
-### Ma trận kiểm thử ví dụ
+### Example Test Matrix
 
-Giả sử rule:
+Suppose the rule is:
 
 ```text
 declaring type = DocumentOperations
@@ -533,73 +533,73 @@ name           = save
 parameterTypes = [String]
 ```
 
-| Phương thức | Type | Name | Parameters | Kết quả |
+| Method | Type | Name | Parameters | Result |
 | --- | --- | --- | --- | --- |
-| `DocumentOperations.save(String)` | Đúng | Đúng | Đúng | **Chọn** |
-| `DocumentOperations.save(int)` | Đúng | Đúng | Sai | Không chọn |
-| `DocumentOperations.find(String)` | Đúng | Sai | Đúng | Không chọn |
-| `DocumentOperations.save(String, boolean)` | Đúng | Đúng | Sai | Không chọn |
-| `CustomerOperations.save(String)` | Sai | Đúng | Đúng | Không chọn |
-| `DocumentOperations.save(String[])` | Đúng | Đúng | Sai | Không chọn |
+| `DocumentOperations.save(String)` | True | True | True | **Selected** |
+| `DocumentOperations.save(int)` | True | True | False | Not selected |
+| `DocumentOperations.find(String)` | True | False | True | Not selected |
+| `DocumentOperations.save(String, boolean)` | True | True | False | Not selected |
+| `CustomerOperations.save(String)` | False | True | True | Not selected |
+| `DocumentOperations.save(String[])` | True | True | False | Not selected |
 
-Bảng mô tả kết quả **matcher logic**, chưa chứng minh những method tương ứng sẽ chạy advice trong runtime. Test tích hợp phải gọi qua đúng cơ chế AOP, đồng thời kiểm tra rằng đường không khớp không có advice.
+The table describes **matcher logic** results; it does not prove those methods will execute advice at runtime. Integration tests must invoke through the actual AOP mechanism while also verifying that non-matching paths have no advice.
 
-### Khi nhiều aspect cùng khớp
+### When Multiple Aspects Match Together
 
-Nếu aspect `Audit` và `Timing` cùng chọn `save(String)`, cả hai advice có thể được áp dụng. **Pointcut quyết định có chọn hay không; precedence quyết định thứ tự advice khi chúng cùng khớp.** Nếu quanh một lời gọi có nhiều around advice, chúng có thể lồng nhau. Thứ tự ảnh hưởng phạm vi đo thời gian, context và xử lý lỗi; không suy đoán thứ tự mặc định của mọi engine là giống nhau.
+If both an `Audit` aspect and a `Timing` aspect select `save(String)`, both advices may be applied. **Pointcuts decide whether to select; precedence decides the order of advices when they match together.** If there are multiple around advices on a call, they may nest. Ordering affects timing scope, context, and error handling; do not assume every engine shares the same default order.
 
-## 14. Các trường hợp nâng cao cần kiểm chứng
+## 14. Advanced Cases to Verify
 
-### 14.1. Đổi signature sau refactor
+### 14.1. Signature Changes After Refactoring
 
-Đổi `save(String)` thành `save(DocumentRequest)` có thể khiến pointcut cũ không còn khớp. Thêm overload `save(String, boolean)` không làm rule chính xác tự động chọn overload mới. Đổi interface hoặc di chuyển method lên base type có thể làm thay đổi declaring type. Vì vậy các thay đổi API phải kích hoạt kiểm thử tập khớp.
+Changing `save(String)` to `save(DocumentRequest)` can cause an old pointcut to stop matching. Adding an overload `save(String, boolean)` will not make an exact rule automatically select the new overload. Changing interfaces or moving a method up to a base type can alter the declaring type. Therefore, API changes must trigger verification of the matched set.
 
-### 14.2. Bytecode sinh tự động
+### 14.2. Compiler-Generated Bytecode
 
-Bridge và synthetic methods có thể xuất hiện trong bytecode dù không hiển thị như một method viết tay bình thường. Một matcher chỉ dựa tên/param nhưng không xét `isBridge()`/`isSynthetic()` có thể quan sát phạm vi khác dự kiến trong một số cơ chế. Cần kiểm chứng trên artifact biên dịch và runtime thật.
+Bridge and synthetic methods can appear in bytecode even though they are not visible as ordinary hand-written methods. A matcher relying solely on name/parameters without considering `isBridge()`/`isSynthetic()` may observe a different scope than expected in some mechanisms. Always verify against compiled artifacts and real runtime execution.
 
-### 14.3. Reflection và method handles
+### 14.3. Reflection and Method Handles
 
-Một thân method có thể thực thi qua reflection mà source caller không có biểu thức trực tiếp `target.save(...)` tương ứng. Pointcut ở execution của target và pointcut ở vị trí gọi `Method.invoke(...)` là hai ranh giới khác nhau. Việc hỗ trợ từng ranh giới phụ thuộc weaving.
+A method body can execute via reflection without a direct `target.save(...)` expression at the source caller. A pointcut on target execution and a pointcut at the `Method.invoke(...)` call site are two distinct boundaries. Support for each boundary depends on weaving.
 
-### 14.4. Async và công việc hoàn tất sau lời gọi
+### 14.4. Async Work and Completion After the Call
 
-Nếu method gửi tác vụ rồi trả về một `CompletableFuture`, advice đo quanh lời gọi **gửi tác vụ** chưa chắc đo được **thời gian hoàn thành công việc**. Chọn đúng type/name/signature của method submit không đủ nếu mục tiêu là đo task execution; cần chọn hoặc theo dõi đúng ranh giới hoàn tất.
+If a method submits a task and returns a `CompletableFuture`, timing advice around the **task submission** call does not necessarily measure **task completion time**. Selecting the right type/name/signature of the submit method is insufficient if the goal is measuring task execution; you need to select or track the proper completion boundary.
 
-### 14.5. Recursion, advice và side effect
+### 14.5. Recursion, Advice, and Side Effects
 
-Một method đệ quy tạo nhiều lượt execution; lời gọi nội bộ có thể không đi qua proxy. Nếu around advice gọi tiếp nhiều lần, một thao tác có side effect cũng có thể bị thực thi nhiều lần. Pointcut chọn **đúng method** chưa đảm bảo hành vi an toàn nếu advice có quyền bỏ qua hoặc lặp thao tác.
+A recursive method produces multiple executions; internal calls may bypass a proxy. If an around advice proceeds multiple times, an operation with side effects can also execute multiple times. A pointcut selecting the **right method** does not guarantee safe behavior if the advice has the power to skip or repeat the operation.
 
-## 15. Các lỗi thường gặp
+## 15. Common Mistakes
 
-1. **Chỉ dùng tên method**, khiến nhiều overload/type không liên quan đều khớp.
-2. **Nhầm return type là thành phần chữ ký Java**, dù nó chỉ có thể là một bộ lọc pointcut bổ sung.
-3. **Quên thứ tự/số lượng tham số**, nên `process(String, int)` bị coi như `process(int, String)`.
-4. **Coi `int` và `Integer` là cùng kiểu khai báo** vì Java hỗ trợ boxing/unboxing.
-5. **Coi array và varargs là hai overload hợp lệ** với cùng kiểu phần tử.
-6. **Nhầm declaring type với runtime target type**, làm bỏ lọt inherited/overridden method.
-7. **Dùng wildcard quá rộng**, vô tình áp dụng advice cho method được thêm sau này.
-8. **Giả định mọi method match metadata đều được advice chặn**, bỏ qua phạm vi weave/proxy.
-9. **Bỏ qua generics erasure và bridge method**, dẫn đến matcher sai trên bytecode thật.
-10. **Không kiểm thử đường gọi trực tiếp hoặc nội bộ**, nơi proxy có thể bị bỏ qua.
-11. **Đổi tên/chữ ký method nhưng không cập nhật test pointcut**, tạo false negative.
-12. **Không giới hạn hạ tầng của advice**, làm advice tự gọi vào chính join point và gây reentrancy.
+1. **Using only the method name**, causing unrelated overloads/types to match.
+2. **Confusing return type as part of the Java signature**, even though it can only be an additional pointcut filter.
+3. **Forgetting parameter order/count**, treating `process(String, int)` like `process(int, String)`.
+4. **Treating `int` and `Integer` as the same declared type** because Java supports boxing/unboxing.
+5. **Treating array and varargs as two valid overloads** with the same element type.
+6. **Confusing declaring type with runtime target type**, missing inherited/overridden methods.
+7. **Using overly broad wildcards**, inadvertently applying advice to methods added later.
+8. **Assuming every method matching metadata is intercepted by advice**, ignoring weaving/proxy scope.
+9. **Ignoring generics erasure and bridge methods**, leading to wrong matching on real bytecode.
+10. **Failing to test direct or internal call paths**, where proxies may be bypassed.
+11. **Renaming/changing method signatures without updating pointcut tests**, creating false negatives.
+12. **Failing to exclude advice infrastructure**, causing advice to call back into its own join point and trigger reentrancy.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-1. Trong `PointcutSelectionDemo.java`, đổi `parameterMatches` từ `String.class` sang `int.class`. Dự đoán và chạy xác minh phương thức nào có dòng `[advice]`.
-2. Xóa điều kiện tham số, chỉ giữ type và name. Vì sao cả `save(String)` và `save(int)` có advice?
-3. Thêm `save(String, boolean)` vào interface và implementation; chứng minh rule gốc không chọn method mới.
-4. Thêm interface `CustomerOperations` có `save(String)` và đề xuất matcher loại đúng bằng điều kiện type.
-5. Đổi tên `save(String)` thành `persist(String)`. Thiết kế regression test phát hiện pointcut cũ đã không còn bao phủ hành vi lưu.
-6. Dùng reflection so sánh `getDeclaredMethods()` và `getMethods()` trên một class kế thừa method public.
-7. Kiểm tra `isVarArgs()` cho hai cách khai báo `String[]` và `String...` ở **hai method/class riêng**, để tránh lỗi trùng signature.
-8. Với `Sink<T>`/`StringSink`, dùng reflection in `getParameterTypes()`, `isBridge()` và `isSynthetic()`; giải thích kết quả.
-9. Gọi trực tiếp `target.save("DOC-7")` rồi gọi qua `service.save("DOC-7")`. Vì sao trường hợp đầu không có advice dù đúng chữ ký?
-10. Viết bảng gồm ít nhất năm method “phải được chọn” và năm method “không được chọn” cho một chính sách cụ thể, rồi kiểm thử tại runtime để phát hiện cả false positive và false negative.
+1. In `PointcutSelectionDemo.java`, change `parameterMatches` from `String.class` to `int.class`. Predict and run to verify which method gets the `[advice]` line.
+2. Remove the parameter condition, keeping only type and name. Why do both `save(String)` and `save(int)` get advice?
+3. Add `save(String, boolean)` to the interface and implementation; prove that the original rule does not select the new method.
+4. Add a `CustomerOperations` interface with `save(String)` and propose a matcher that properly excludes it using a type condition.
+5. Rename `save(String)` to `persist(String)`. Design a regression test that detects the old pointcut no longer covers the save behavior.
+6. Use reflection to compare `getDeclaredMethods()` and `getMethods()` on a class inheriting a public method.
+7. Check `isVarArgs()` for both declarations `String[]` and `String...` in **two separate methods/classes** to avoid duplicate-signature errors.
+8. With `Sink<T>`/`StringSink`, use reflection to print `getParameterTypes()`, `isBridge()`, and `isSynthetic()`; explain the output.
+9. Call `target.save("DOC-7")` directly and then via `service.save("DOC-7")`. Why does the first case have no advice despite matching the signature?
+10. Write a table with at least five "must be selected" methods and five "must not be selected" methods for a specific policy, then test at runtime to catch both false positives and false negatives.
 
-**Tự kiểm tra:** `save(String)` và `save(int)` có cùng signature Java không? `getDeclaringClass()` có luôn là runtime class của target không? Vì sao return type có thể là điều kiện của pointcut nhưng không thuộc signature Java? Một bộ matcher trả `true` có chứng minh proxy đã bắt được mọi lời gọi không?
+**Self-check:** Do `save(String)` and `save(int)` have the same Java signature? Is `getDeclaringClass()` always the target's runtime class? Why can return type be a pointcut condition without belonging to the Java signature? Does a matcher returning `true` prove a proxy caught every call?
 
-## Kết luận
+## Conclusion
 
-**Chọn join point theo kiểu, tên và chữ ký** cho phép aspect có phạm vi rõ ràng và có thể kiểm chứng. **Type** xác định API/implementation liên quan, **method name** xác định thao tác, còn **danh sách kiểu tham số** giúp phân biệt overload theo đúng quy tắc Java. Những điều kiện như return type, visibility hay annotation có thể bổ sung khi cơ chế hỗ trợ nhưng không thay đổi định nghĩa chữ ký Java. Để áp dụng an toàn, luôn xem xét thừa kế, đa hình, generics, ranh giới call/execution và đường đi weaving/interception, đồng thời duy trì kiểm thử các điểm khớp và không khớp sau mỗi lần refactor.
+**Selecting join points by type, name, and signature** gives aspects a clear and verifiable scope. **Type** identifies the relevant API/implementation, **method name** identifies the operation, and the **parameter type list** distinguishes overloads according to Java rules. Conditions such as return type, visibility, or annotations can supplement selection when supported by the mechanism, without altering the definition of a Java signature. To apply safely, always account for inheritance, polymorphism, generics, call/execution boundaries, and weaving/interception paths, while maintaining tests for both matching and non-matching points after every refactor.

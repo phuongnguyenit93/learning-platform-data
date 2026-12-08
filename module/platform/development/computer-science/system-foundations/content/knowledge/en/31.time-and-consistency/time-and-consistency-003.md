@@ -1,295 +1,295 @@
-# Quan hệ happened-before, đồng hồ Lamport và đồng hồ vector
+# The Happened-Before Relation, Lamport Clocks, and Vector Clocks
 
-Trong hệ thống phân tán, nhiều tiến trình chạy trên các máy khác nhau và trao đổi thông điệp qua mạng. Mỗi máy có đồng hồ vật lý riêng; đồng hồ có thể lệch nhau và thông điệp có thể bị trì hoãn. Vì vậy, chỉ nhìn thời điểm trên đồng hồ của hai máy không đủ để xác định chắc chắn sự kiện nào đã ảnh hưởng đến sự kiện nào.
+In a distributed system, multiple processes run on different machines and exchange messages over a network. Each machine has its own physical clock; clocks can be skewed relative to one another, and messages can be delayed. Consequently, merely looking at timestamps on two machines' clocks is insufficient to determine with certainty which event influenced which.
 
-Để mô tả thứ tự nhân quả mà không cần một đồng hồ vật lý toàn cục, hệ thống phân tán dùng **quan hệ happened-before** và các loại **đồng hồ logic**. Đồng hồ Lamport cung cấp dấu thời gian vô hướng để giữ đúng chiều nhân quả. Đồng hồ vector lưu thêm thông tin về tiến độ quan sát của từng tiến trình, nhờ đó có thể phân biệt hai sự kiện có quan hệ nhân quả với hai sự kiện đồng thời.
+To describe causal order without requiring a global physical clock, distributed systems use the **happened-before relation** and **logical clocks**. Lamport clocks provide scalar timestamps that preserve causal direction. Vector clocks store additional information about the observed progress of each process, making it possible to distinguish two causally related events from two concurrent events.
 
-Các khái niệm này là nền tảng để hiểu thứ tự thông điệp, nhất quán nhân quả, phát hiện xung đột trong dữ liệu sao chép và phân tích hoạt động của hệ thống nhiều nút.
+These concepts form the foundation for understanding message ordering, causal consistency, conflict detection in replicated data, and analyzing multi-node system behavior.
 
-## 1. Vì sao hệ thống phân tán cần đồng hồ logic?
+## 1. Why Do Distributed Systems Need Logical Clocks?
 
-Trong một máy đơn, hệ điều hành có thể quan sát thứ tự thực thi của các lệnh trong một luồng. Trong hệ thống phân tán, các tiến trình có thể chạy độc lập và chỉ trao đổi thông tin qua mạng. Không có một bộ đếm thời gian vật lý chung mà mọi máy đều đọc được với độ chính xác tuyệt đối.
+On a single machine, the operating system can observe the execution order of instructions within a thread. In a distributed system, processes can run independently and communicate only over a network. There is no shared physical time counter that every machine can read with absolute accuracy.
 
-Một số nguyên nhân làm thời gian vật lý khó dùng để xác định quan hệ nhân quả:
+Several factors make physical time hard to use for determining causality:
 
-- **Độ lệch đồng hồ (clock skew):** đồng hồ hai máy có thể chỉ các thời điểm khác nhau dù được đồng bộ.
-- **Trôi đồng hồ (clock drift):** tốc độ chạy của đồng hồ vật lý có thể khác nhau một chút.
-- **Độ trễ mạng:** thông điệp có thể đến muộn hoặc có thời gian truyền thay đổi.
-- **Tạm dừng tiến trình:** một máy có thể bị tạm dừng bởi scheduler, garbage collection, snapshot máy ảo hoặc quá tải.
-- **Không có quan sát toàn cục tức thời:** mỗi tiến trình chỉ biết các sự kiện cục bộ và những thông điệp nó đã nhận.
+- **Clock skew:** two machines' clocks can display different instants even when synchronized.
+- **Clock drift:** physical clocks can run at slightly different rates.
+- **Network latency:** messages can arrive late or experience varying transit times.
+- **Process pauses:** a machine can be paused by the scheduler, garbage collection, VM snapshots, or overload.
+- **No instantaneous global observation:** each process knows only its local events and the messages it has received.
 
-Ví dụ, máy A ghi log sự kiện lúc 10:00:01.200, còn máy B ghi log nhận thông điệp lúc 10:00:01.150. Không thể kết luận B nhận trước khi A gửi chỉ vì timestamp trên B nhỏ hơn. Đồng hồ B có thể chạy nhanh hơn A hoặc hai máy chưa được đồng bộ chính xác.
+For example, machine A logs an event at 10:00:01.200, while machine B logs receiving a message at 10:00:01.150. You cannot conclude that B received before A sent just because B's timestamp is smaller. B's clock might be running behind A's, or the two machines might not be accurately synchronized.
 
-Đồng hồ logic không cố gắng cho biết thời gian thực là mấy giờ. Nó biểu diễn thứ tự sự kiện theo thông tin nhân quả mà tiến trình quan sát được.
+Logical clocks do not try to tell what real time it is. They represent event ordering according to causal information observed by processes.
 
-## 2. Sự kiện và quan hệ happened-before
+## 2. Events and the Happened-Before Relation
 
-Một **sự kiện** (*event*) là một hành động có thể xác định trong quá trình thực thi của tiến trình, chẳng hạn:
+An **event** is an identifiable action during a process's execution, such as:
 
-- Một phép tính hoặc cập nhật trạng thái cục bộ.
-- Gửi một thông điệp.
-- Nhận một thông điệp.
-- Ghi một giá trị vào nhật ký hoặc trạng thái ứng dụng.
+- A computation or local state update.
+- Sending a message.
+- Receiving a message.
+- Writing a value to a log or application state.
 
-Lamport định nghĩa quan hệ **happened-before**, ký hiệu a → b, để biểu diễn rằng sự kiện a có thể ảnh hưởng nhân quả đến sự kiện b.
+Lamport defined the **happened-before** relation, denoted a → b, to express that event a can causally influence event b.
 
-Quan hệ này được xây dựng từ ba quy tắc:
+This relation is built from three rules:
 
-1. **Thứ tự trong cùng tiến trình:** nếu a và b xảy ra trong cùng một tiến trình và a xuất hiện trước b, thì a → b.
-2. **Gửi trước nhận:** nếu a là sự kiện gửi một thông điệp và b là sự kiện nhận chính thông điệp đó, thì a → b.
-3. **Tính bắc cầu:** nếu a → b và b → c, thì a → c.
+1. **Same-process order:** if a and b occur in the same process and a appears before b, then a → b.
+2. **Send before receive:** if a is the sending of a message and b is the receipt of that same message, then a → b.
+3. **Transitivity:** if a → b and b → c, then a → c.
 
-Đây là quan hệ thứ tự bộ phận (*partial order*). Nó không bắt buộc mọi cặp sự kiện đều so sánh được.
+This is a *partial order*. It does not require every pair of events to be comparable.
 
-### Khi nào hai sự kiện đồng thời?
+### When Are Two Events Concurrent?
 
-Hai sự kiện a và b được gọi là **đồng thời** (*concurrent*) nếu:
+Two events a and b are called **concurrent** if:
 
-    a không xảy ra trước b  và  b không xảy ra trước a
+    a does not happen before b  and  b does not happen before a
 
-Có thể ký hiệu a || b. Điều này không có nghĩa hai sự kiện xảy ra đúng cùng một thời điểm vật lý. Nó có nghĩa không có chuỗi quan hệ nhân quả nào trong mô hình đã quan sát chứng minh sự kiện này xảy ra trước sự kiện kia.
+This can be denoted a || b. It does not mean the two events occurred at the exact same physical instant. It means there is no causal chain in the observed model proving one happened before the other.
 
-### Ví dụ với ba tiến trình
+### Example with Three Processes
 
-Giả sử có ba tiến trình P1, P2 và P3:
+Suppose there are three processes P1, P2, and P3:
 
-    P1:  a -------- b: gửi thông điệp m -------->
+    P1:  a -------- b: send message m -------->
                                                |
                                                v
-    P2:       c ---------------------------- d: nhận m ---- e
+    P2:       c ---------------------------- d: receive m ---- e
 
     P3:  f ---------------- g
 
-- Trong P1: a → b vì a đứng trước b.
-- Trong thông điệp: b → d vì gửi xảy ra trước nhận.
-- Trong P2: c → d → e.
-- Theo tính bắc cầu: a → d và a → e; b → e; c → e.
-- Nếu P3 không trao đổi thông điệp hay nhận thông tin từ P1/P2 trong khoảng này, f và g không có quan hệ happened-before với các sự kiện trên. f → g do thứ tự cục bộ trong P3, còn các sự kiện của P3 có thể đồng thời với các sự kiện của P1/P2.
+- Within P1: a → b because a precedes b.
+- Across the message: b → d because send precedes receive.
+- Within P2: c → d → e.
+- By transitivity: a → d and a → e; b → e; c → e.
+- If P3 neither exchanges messages nor receives information from P1/P2 during this period, f and g have no happened-before relation with those events. f → g holds due to local order in P3, while P3's events can be concurrent with P1/P2's events.
 
-Điểm quan trọng là thứ tự nhân quả chỉ được xác lập khi có thứ tự cục bộ hoặc có đường truyền thông tin qua thông điệp.
+The key point is that causal order is established only when there is local order or an information-passing path through messages.
 
-## 3. Đồng hồ Lamport
+## 3. Lamport Clocks
 
-**Đồng hồ Lamport** (*Lamport logical clock*) gán cho mỗi sự kiện một số nguyên tăng dần. Mỗi tiến trình duy trì một bộ đếm logic riêng, không cần đồng bộ đồng hồ vật lý với tiến trình khác.
+A **Lamport logical clock** assigns each event an increasing integer. Each process maintains its own logical counter without needing to synchronize physical clocks with other processes.
 
-Giả sử tiến trình Pi có bộ đếm Ci, ban đầu bằng 0. Quy tắc cập nhật:
+Suppose process Pi has counter Ci, initially 0. Update rules:
 
-| Loại sự kiện | Cách cập nhật |
+| Event type | Update rule |
 |---|---|
-| Sự kiện cục bộ | Tăng Ci lên 1 rồi gán giá trị mới cho sự kiện |
-| Gửi thông điệp | Tăng Ci lên 1, gắn giá trị đó vào thông điệp |
-| Nhận thông điệp có timestamp T | Đặt Ci = max(Ci, T) + 1 rồi gán giá trị mới cho sự kiện nhận |
+| Local event | Increment Ci by 1 and assign the new value to the event |
+| Send message | Increment Ci by 1 and attach that value to the message |
+| Receive message with timestamp T | Set Ci = max(Ci, T) + 1 and assign the new value to the receive event |
 
-Quy tắc nhận bảo đảm sự kiện nhận có timestamp lớn hơn timestamp của sự kiện gửi, ngay cả khi đồng hồ logic của bên nhận đang thấp hơn.
+The receive rule guarantees that the receive event has a timestamp strictly greater than the send event's timestamp, even if the receiver's logical clock was previously lower.
 
-### 3.1. Ví dụ tính đồng hồ Lamport
+### 3.1. Example of Computing Lamport Clocks
 
-Ban đầu C1 = 0 và C2 = 0.
+Initially C1 = 0 and C2 = 0.
 
-| Tiến trình | Sự kiện | Cách tính | Timestamp |
+| Process | Event | Calculation | Timestamp |
 |---|---|---|---:|
-| P1 | a: sự kiện cục bộ | C1 = 0 + 1 | 1 |
-| P1 | b: gửi m | C1 = 1 + 1; gửi T = 2 | 2 |
-| P2 | c: sự kiện cục bộ | C2 = 0 + 1 | 1 |
-| P2 | d: nhận m có T = 2 | C2 = max(1, 2) + 1 | 3 |
-| P2 | e: sự kiện cục bộ | C2 = 3 + 1 | 4 |
+| P1 | a: local event | C1 = 0 + 1 | 1 |
+| P1 | b: send m | C1 = 1 + 1; send T = 2 | 2 |
+| P2 | c: local event | C2 = 0 + 1 | 1 |
+| P2 | d: receive m with T = 2 | C2 = max(1, 2) + 1 | 3 |
+| P2 | e: local event | C2 = 3 + 1 | 4 |
 
-Vì b gửi m và d nhận m nên b → d. Timestamp thỏa mãn L(b) = 2 nhỏ hơn L(d) = 3.
+Since b sends m and d receives m, b → d. The timestamps satisfy L(b) = 2 < L(d) = 3.
 
-Nếu P3 có một sự kiện độc lập với timestamp 1, nó có thể không có quan hệ nhân quả với a, b, c, d hoặc e dù các giá trị Lamport có thể bằng nhau hoặc nhỏ hơn. Đồng hồ Lamport không tự biến mọi cặp timestamp thành quan hệ nhân quả.
+If P3 has an independent event with timestamp 1, it may have no causal relationship with a, b, c, d, or e even though Lamport values may be equal or smaller. Lamport clocks do not turn arbitrary timestamp pairs into causal relationships.
 
-### 3.2. Tính chất quan trọng
+### 3.2. Important Property
 
-Tính chất cốt lõi của đồng hồ Lamport:
+The core property of a Lamport clock:
 
-    Nếu a → b thì L(a) < L(b)
+    If a → b then L(a) < L(b)
 
-Nói cách khác, đồng hồ Lamport **bảo toàn chiều của quan hệ happened-before**: sự kiện có quan hệ nhân quả trước luôn có timestamp nhỏ hơn sự kiện sau.
+In other words, a Lamport clock **preserves the direction of happened-before**: a causally earlier event always has a smaller timestamp than a later one.
 
-Chiều ngược lại không đúng:
+The converse does not hold:
 
-    L(a) < L(b) không suy ra a → b
+    L(a) < L(b) does not imply a → b
 
-Hai sự kiện độc lập có thể có timestamp khác nhau chỉ vì bộ đếm cục bộ của một tiến trình đã tăng nhiều hơn. Vì vậy, chỉ dùng đồng hồ Lamport không thể xác định chắc chắn hai sự kiện là đồng thời.
+Two independent events can have different timestamps simply because one process's local counter incremented more times. Thus, using a Lamport clock alone cannot determine with certainty whether two events are concurrent.
 
-### 3.3. Tạo thứ tự toàn phần từ timestamp Lamport
+### 3.3. Creating a Total Order from Lamport Timestamps
 
-Trong một số thuật toán, cần chọn một thứ tự toàn phần (*total order*) để mọi tiến trình sắp xếp sự kiện giống nhau. Có thể ghép timestamp Lamport với định danh tiến trình:
+In some algorithms, a *total order* is needed so all processes sort events identically. One can combine the Lamport timestamp with the process identifier:
 
     key(event) = (L(event), process_id)
 
-So sánh theo timestamp trước; nếu bằng nhau thì so sánh process_id theo một quy tắc cố định. Vì nếu a → b thì L(a) < L(b), thứ tự toàn phần này vẫn tôn trọng quan hệ happened-before.
+Compare by timestamp first; if tied, compare `process_id` using a fixed rule. Since a → b implies L(a) < L(b), this total order still respects happened-before.
 
-Tuy nhiên, thứ tự toàn phần có thể sắp xếp cả những sự kiện đồng thời. Thứ tự được thêm vào giữa các sự kiện đồng thời là quy tắc phá hòa mang tính quy ước, không phải bằng chứng rằng một sự kiện đã gây ra sự kiện kia.
+However, a total order also orders concurrent events. Any order imposed between concurrent events is a conventional tie-breaking rule, not evidence that one event caused the other.
 
-## 4. Đồng hồ vector
+## 4. Vector Clocks
 
-Đồng hồ Lamport dùng một số nguyên nên không giữ được thông tin về tiến độ của từng tiến trình. **Đồng hồ vector** (*vector clock*) mở rộng timestamp thành một vector gồm N thành phần khi hệ thống có N tiến trình được theo dõi.
+Because a Lamport clock uses a single integer, it cannot retain progress information for each individual process. A **vector clock** extends the timestamp into a vector of N components when a system tracks N processes.
 
-Với tiến trình Pi, vector:
+For process Pi, the vector:
 
     V = [v1, v2, ..., vN]
 
-thể hiện hiểu biết của tiến trình hiện tại về tiến độ nhân quả của từng tiến trình. Thành phần thứ k ghi nhận chỉ số sự kiện mới nhất của Pk mà tiến trình hiện tại biết được qua thứ tự cục bộ và các thông điệp đã nhận; nó không phải thời gian vật lý.
+represents the current process's knowledge of each process's causal progress. The k-th component records the index of the latest event in Pk known to the current process through local order and received messages; it is not physical time.
 
-Mỗi tiến trình duy trì một vector cục bộ. Ban đầu, mọi thành phần đều bằng 0.
+Each process maintains a local vector. Initially, all components are 0.
 
-### 4.1. Quy tắc cập nhật vector clock
+### 4.1. Vector Clock Update Rules
 
-Giả sử có N tiến trình và Pi là tiến trình hiện tại:
+Suppose there are N processes and Pi is the current process:
 
-| Loại sự kiện | Cách cập nhật |
+| Event type | Update rule |
 |---|---|
-| Sự kiện cục bộ tại Pi | Tăng thành phần i của vector lên 1 |
-| Gửi thông điệp | Tăng thành phần i lên 1 rồi đính kèm toàn bộ vector vào thông điệp |
-| Nhận thông điệp có vector W | Lấy max theo từng thành phần giữa vector cục bộ V và W, sau đó tăng thành phần i của Pi lên 1 |
+| Local event at Pi | Increment component i of the vector by 1 |
+| Send message | Increment component i by 1, then attach the full vector to the message |
+| Receive message with vector W | Take element-wise max between local vector V and W, then increment Pi's component i by 1 |
 
-Phép hợp nhất khi nhận được định nghĩa:
+The merge step on receive is defined as:
 
-    V[k] = max(V[k], W[k]) với mọi k
+    V[k] = max(V[k], W[k]) for all k
     V[i] = V[i] + 1
 
-Việc tăng thành phần của tiến trình nhận sau khi hợp nhất ghi nhận chính sự kiện nhận thông điệp.
+Incrementing the receiving process's component after merging records the receive event itself.
 
-### 4.2. Ví dụ với ba tiến trình
+### 4.2. Example with Three Processes
 
-Giả sử có P1, P2 và P3, vector có ba thành phần theo thứ tự [P1, P2, P3]. Ban đầu cả ba vector đều là [0, 0, 0].
+Suppose there are P1, P2, and P3, with vectors ordered [P1, P2, P3]. Initially all three vectors are [0, 0, 0].
 
-**Bước 1 — P1 tạo sự kiện cục bộ và gửi thông điệp cho P2**
+**Step 1 — P1 creates a local event and sends a message to P2**
 
-| Sự kiện | Vector sau cập nhật |
+| Event | Updated vector |
 |---|---|
-| P1 tạo a | [1, 0, 0] |
-| P1 gửi m tại b | [2, 0, 0] |
+| P1 creates a | [1, 0, 0] |
+| P1 sends m at b | [2, 0, 0] |
 
-P1 gửi kèm vector [2, 0, 0] trong thông điệp m.
+P1 attaches vector [2, 0, 0] to message m.
 
-**Bước 2 — P2 có một sự kiện riêng rồi nhận m**
+**Step 2 — P2 has its own event then receives m**
 
-| Sự kiện | Cách tính | Vector sau cập nhật |
+| Event | Calculation | Updated vector |
 |---|---|---|
-| P2 tạo c trước khi nhận m | Tăng thành phần P2 | [0, 1, 0] |
-| P2 nhận m tại d | max([0,1,0], [2,0,0]) = [2,1,0], rồi tăng P2 | [2, 2, 0] |
-| P2 tạo e | Tăng thành phần P2 | [2, 3, 0] |
-| P2 gửi n | Tăng thành phần P2 và đính kèm vector | [2, 4, 0] |
+| P2 creates c before receiving m | Increment P2 component | [0, 1, 0] |
+| P2 receives m at d | max([0,1,0], [2,0,0]) = [2,1,0], then increment P2 | [2, 2, 0] |
+| P2 creates e | Increment P2 component | [2, 3, 0] |
+| P2 sends n | Increment P2 component and attach vector | [2, 4, 0] |
 
-**Bước 3 — P3 có sự kiện độc lập rồi nhận n**
+**Step 3 — P3 has an independent event then receives n**
 
-| Sự kiện | Cách tính | Vector sau cập nhật |
+| Event | Calculation | Updated vector |
 |---|---|---|
-| P3 tạo f trước khi nhận n | Tăng thành phần P3 | [0, 0, 1] |
-| P3 nhận n tại g | max([0,0,1], [2,4,0]) = [2,4,1], rồi tăng P3 | [2, 4, 2] |
+| P3 creates f before receiving n | Increment P3 component | [0, 0, 1] |
+| P3 receives n at g | max([0,0,1], [2,4,0]) = [2,4,1], then increment P3 | [2, 4, 2] |
 
-P3 biết thông tin về các sự kiện của P1 và P2 nhờ thông điệp n. Vì vậy, vector tại g phản ánh tiến độ mà P2 đã mang theo từ P1.
+P3 learns about P1's and P2's events via message n. Therefore, the vector at g reflects the progress P2 carried over from P1.
 
-### 4.3. So sánh hai vector
+### 4.3. Comparing Two Vectors
 
-Định nghĩa quan hệ nhỏ hơn giữa hai vector:
+Define the less-than relation between two vectors:
 
     V(a) < V(b)
 
-nếu mọi thành phần của V(a) nhỏ hơn hoặc bằng thành phần tương ứng của V(b), và có ít nhất một thành phần nhỏ hơn nghiêm ngặt.
+if every component of V(a) is less than or equal to the corresponding component of V(b), and at least one component is strictly smaller.
 
-Với quy tắc cập nhật đúng và vector được truyền qua mọi thông điệp liên quan:
+With proper update rules and vectors transmitted on all relevant messages:
 
-    a → b khi và chỉ khi V(a) < V(b)
+    a → b if and only if V(a) < V(b)
 
-Nếu hai vector không so sánh được theo quan hệ trên, hai sự kiện là đồng thời:
+If neither vector is smaller under this relation, the two events are concurrent:
 
-    a || b khi V(a) không < V(b) và V(b) không < V(a)
+    a || b when neither V(a) < V(b) nor V(b) < V(a)
 
-Ví dụ trong bảng trên:
+From the table above:
 
-- d có vector [2, 2, 0].
-- f có vector [0, 0, 1].
-- d không nhỏ hơn f vì thành phần P1 và P2 của d lớn hơn.
-- f cũng không nhỏ hơn d vì thành phần P3 của f lớn hơn.
-- Do đó d || f: P2 nhận thông điệp từ P1 và P3 tạo f độc lập, không có quan hệ nhân quả giữa hai sự kiện này.
+- d has vector [2, 2, 0].
+- f has vector [0, 0, 1].
+- d is not smaller than f because d's P1 and P2 components are larger.
+- f is also not smaller than d because f's P3 component is larger.
+- Therefore d || f: P2 received a message from P1 and P3 generated f independently, with no causal relationship between these two events.
 
-Ngược lại, d có vector [2, 2, 0] nhỏ hơn g có vector [2, 4, 2], nên d → g. P2 gửi n sau d và P3 nhận n tại g.
+By contrast, d's vector [2, 2, 0] is smaller than g's vector [2, 4, 2], so d → g. P2 sent n after d and P3 received n at g.
 
-## 5. Lamport clock và vector clock khác nhau thế nào?
+## 5. How Do Lamport Clocks and Vector Clocks Differ?
 
-| Tiêu chí | Đồng hồ Lamport | Đồng hồ vector |
+| Criterion | Lamport clock | Vector clock |
 |---|---|---|
-| Dạng timestamp | Một số nguyên | Một vector có N thành phần |
-| Kích thước metadata | O(1) cho mỗi timestamp | O(N) cho mỗi timestamp |
-| Bảo toàn quan hệ nhân quả | Nếu a → b thì L(a) < L(b) | Nếu a → b thì V(a) < V(b) |
-| Phát hiện đồng thời | Không thể xác định chắc chắn chỉ từ hai timestamp | Có thể xác định bằng hai vector không so sánh được |
-| Chi phí truyền | Nhỏ | Tăng theo số tiến trình được theo dõi |
-| Ứng dụng | Sắp xếp sự kiện nhất quán, tạo thứ tự toàn phần khi cần | Phân tích quan hệ nhân quả, phát hiện cập nhật đồng thời |
+| Timestamp form | A single integer | A vector of N components |
+| Metadata size | O(1) per timestamp | O(N) per timestamp |
+| Preserves causality | If a → b then L(a) < L(b) | If a → b then V(a) < V(b) |
+| Detects concurrency | Cannot determine with certainty from two timestamps alone | Can determine via incomparable vectors |
+| Transmission overhead | Small | Grows with the number of tracked processes |
+| Applications | Consistent event sorting, creating total orders when needed | Causality analysis, detecting concurrent updates |
 
-Lamport clock phù hợp khi hệ thống cần một thứ tự logic gọn và chỉ cần bảo đảm sự kiện nhân quả không bị đảo ngược. Vector clock phù hợp khi cần biết hai cập nhật có quan hệ nhân quả hay là các thay đổi độc lập có thể xung đột.
+Lamport clocks fit when a system needs a compact logical order and only needs to guarantee that causally related events are never reversed. Vector clocks fit when you need to know whether two updates are causally ordered or independent changes that may conflict.
 
-## 6. Ứng dụng trong hệ thống phân tán
+## 6. Applications in Distributed Systems
 
-### 6.1. Sắp xếp sự kiện và nhật ký
+### 6.1. Event Ordering and Logging
 
-Đồng hồ Lamport có thể gắn timestamp logic cho sự kiện trong các tiến trình. Hệ thống thu thập log có thể sắp xếp theo timestamp và định danh tiến trình để tạo một thứ tự toàn phần ổn định. Thứ tự này hữu ích cho phân tích và tái dựng một trình tự nhất quán với các quan hệ nhân quả đã biết.
+Lamport clocks can attach logical timestamps to events across processes. Log aggregation systems can sort by timestamp and process ID to produce a stable total order. This order is useful for analysis and reconstructing a sequence consistent with known causal relationships.
 
-Tuy nhiên, thứ tự đó không cho biết chính xác thời gian vật lý giữa các sự kiện và không thể chứng minh các sự kiện được sắp liên tiếp thực sự có quan hệ nhân quả.
+However, that order does not tell the exact physical time between events and cannot prove that adjacent sorted events are actually causally related.
 
-### 6.2. Nhất quán nhân quả
+### 6.2. Causal Consistency
 
-Một hệ thống có **nhất quán nhân quả** (*causal consistency*) cố gắng bảo đảm nếu một thao tác phụ thuộc nhân quả vào thao tác khác, các tiến trình quan sát không thấy thao tác sau trước thao tác trước.
+A system with **causal consistency** ensures that if one operation causally depends on another, observing processes do not see the later operation before the earlier one.
 
-Ví dụ, người dùng đăng một bài viết rồi một người khác bình luận dựa trên bài viết đó. Nếu bài viết và bình luận được sao chép đến nhiều replica, hệ thống nên bảo đảm replica không hiển thị bình luận trước khi bài viết mà nó tham chiếu xuất hiện.
+For example, a user publishes a post and another user writes a comment based on that post. If the post and comment are replicated to multiple replicas, the system should ensure a replica does not display the comment before the post it references appears.
 
-Quan hệ happened-before mô tả phụ thuộc; vector clock hoặc metadata nhân quả tương đương có thể giúp hệ thống theo dõi những phụ thuộc đó.
+The happened-before relation describes dependencies; vector clocks or equivalent causal metadata can help the system track those dependencies.
 
-### 6.3. Phát hiện cập nhật đồng thời trong dữ liệu sao chép
+### 6.3. Detecting Concurrent Updates in Replicated Data
 
-Giả sử hai replica cùng lưu một đối tượng. Replica A cập nhật đối tượng khi chưa thấy thay đổi mới từ B; đồng thời B cũng cập nhật dựa trên phiên bản cũ. Nếu vector timestamp của hai phiên bản không so sánh được, hệ thống có bằng chứng rằng hai cập nhật là đồng thời theo thông tin nhân quả đã ghi nhận.
+Suppose two replicas store the same object. Replica A updates the object before seeing a new change from B; simultaneously B updates based on the old version. If the vector timestamps of the two versions are incomparable, the system has evidence that the two updates are concurrent according to recorded causal information.
 
-Khi đó, hệ thống có thể:
+Then the system can:
 
-- Giữ cả hai phiên bản để ứng dụng hoặc người dùng hợp nhất.
-- Áp dụng quy tắc giải quyết xung đột theo nghiệp vụ.
-- Dùng cấu trúc dữ liệu CRDT nếu kiểu dữ liệu và phép cập nhật hỗ trợ hợp nhất tự động.
+- Keep both versions for the application or user to merge.
+- Apply business-specific conflict resolution rules.
+- Use CRDT data structures if the data type and updates support automatic convergence.
 
-Vector clock phát hiện quan hệ giữa các phiên bản; nó không tự quyết định giá trị nào đúng về mặt nghiệp vụ.
+Vector clocks detect relationships between versions; they do not decide which value is business-correct on their own.
 
-## 7. Giới hạn và chi phí của đồng hồ logic
+## 7. Limitations and Overhead of Logical Clocks
 
-### Lamport clock
+### Lamport Clocks
 
-- Không phân biệt được hai sự kiện đồng thời chỉ từ timestamp.
-- Không thể suy ra khoảng cách thời gian thực giữa hai sự kiện.
-- Bộ đếm có thể tăng lớn theo thời gian; triển khai cần chọn kiểu số đủ rộng hoặc quy tắc xử lý tràn.
-- Timestamp nhỏ hơn chỉ bảo đảm không có quan hệ nhân quả theo chiều ngược; nó không tự cung cấp toàn bộ lịch sử thông điệp.
+- Cannot distinguish two concurrent events from timestamps alone.
+- Cannot deduce real physical time intervals between two events.
+- Counters can grow large over time; implementations must choose wide enough integer types or overflow rules.
+- A smaller timestamp only guarantees no reverse causal link; it does not provide the full message history.
 
-### Vector clock
+### Vector Clocks
 
-- Kích thước vector tăng theo số tiến trình hoặc số thực thể được theo dõi.
-- Khi membership thay đổi, hệ thống phải quản lý thành phần mới, tiến trình rời cụm và cách diễn giải vector cũ.
-- Với số lượng nút lớn hoặc dữ liệu tồn tại lâu, metadata vector có thể tốn băng thông và dung lượng lưu trữ.
-- Vector chỉ ghi nhận quan hệ nhân quả đã được truyền qua các thông điệp. Nếu ứng dụng bỏ qua một đường truyền thông tin hoặc không gắn metadata vào thông điệp, vector có thể không phản ánh đầy đủ quan hệ thực tế của ứng dụng.
-- Vector clock không thay thế đồng hồ vật lý khi cần đo thời gian trôi qua, tính thời hạn hoặc hiển thị thời điểm cho người dùng.
+- Vector size grows with the number of tracked processes or entities.
+- When membership changes, the system must manage new entries, departing processes, and interpreting legacy vectors.
+- With many nodes or long-lived data, vector metadata can consume significant bandwidth and storage.
+- Vectors only capture causality transmitted across messages. If an application bypasses an information channel or omits metadata from messages, vectors may not reflect the application's true causal dependencies.
+- Vector clocks do not replace physical clocks when measuring elapsed time, computing deadlines, or displaying instants to users.
 
-Trong hệ thống lớn, có thể dùng các biến thể như version vector, dotted version vector hoặc cơ chế theo dõi nhân quả gọn hơn. Các biến thể này điều chỉnh cách biểu diễn và quản lý phiên bản, nhưng vẫn cần giữ nguyên mục tiêu phân biệt thứ tự nhân quả với cập nhật đồng thời.
+In large systems, variants such as version vectors, dotted version vectors, or more compact causality-tracking mechanisms can be used. These variants adapt how versions are represented and managed while preserving the goal of distinguishing causal order from concurrent updates.
 
-## 8. Những nhầm lẫn thường gặp
+## 8. Common Misconceptions
 
-- **Happened-before không phải thứ tự thời gian trên đồng hồ treo tường.** Nó biểu diễn quan hệ nhân quả từ thứ tự cục bộ và trao đổi thông điệp.
-- **Không phải mọi cặp sự kiện đều có thể so sánh.** Hai sự kiện không có đường nhân quả giữa chúng là đồng thời trong mô hình.
-- **Lamport timestamp nhỏ hơn không chứng minh sự kiện xảy ra trước về nhân quả.** Nó chỉ bảo đảm chiều ngược lại: có nhân quả thì timestamp phải tăng.
-- **Thứ tự toàn phần dùng Lamport timestamp và process ID có thể sắp xếp cả sự kiện đồng thời.** Việc phá hòa không tạo ra quan hệ nhân quả mới.
-- **Vector clock không phải đồng hồ vật lý dạng nhiều kim.** Mỗi thành phần ghi nhận tiến độ nhân quả mà tiến trình biết về một tiến trình.
-- **Hai vector không so sánh được biểu thị đồng thời, không có nghĩa hai sự kiện xảy ra đúng cùng thời điểm vật lý.**
-- **Vector clock không tự giải quyết xung đột dữ liệu.** Nó chỉ giúp phát hiện các phiên bản có quan hệ nhân quả hoặc đồng thời.
-- **Đồng hồ logic không thay thế deadline hoặc timeout.** Muốn đo thời gian chờ vẫn cần đồng hồ thời gian phù hợp.
+- **Happened-before is not wall-clock chronological order.** It represents causality derived from local order and message passing.
+- **Not every pair of events is comparable.** Two events with no causal path between them are concurrent in the model.
+- **A smaller Lamport timestamp does not prove an event causally precedes another.** It only guarantees the contrapositive: if causality exists, the timestamp increases.
+- **A total order built from Lamport timestamps and process IDs also orders concurrent events.** Tie-breaking does not create new causal relationships.
+- **A vector clock is not a multi-hand physical clock.** Each component records the causal progress a process knows about another process.
+- **Incomparable vectors indicate concurrency, not that two events happened at the exact same physical time.**
+- **Vector clocks do not automatically resolve data conflicts.** They only help identify whether versions are causally ordered or concurrent.
+- **Logical clocks do not replace deadlines or timeouts.** Measuring wait durations still requires an appropriate physical/monotonic clock.
 
-## 9. Tự kiểm tra
+## 9. Self-Check
 
-1. Vì sao timestamp vật lý từ hai máy khác nhau không đủ để xác định quan hệ nhân quả?
-2. Ba quy tắc nào tạo nên quan hệ happened-before?
-3. Hai sự kiện đồng thời có nhất thiết xảy ra đúng cùng thời điểm vật lý không?
-4. Khi nhận một thông điệp có Lamport timestamp T, tiến trình cập nhật bộ đếm của mình như thế nào?
-5. Tính chất nào của Lamport clock được bảo đảm, và chiều suy luận nào không hợp lệ?
-6. Vì sao có thể ghép Lamport timestamp với process ID để tạo thứ tự toàn phần mà vẫn tôn trọng happened-before?
-7. Vector clock cập nhật ra sao khi gửi và khi nhận thông điệp?
-8. Điều kiện so sánh hai vector để kết luận a → b là gì?
-9. Nếu hai vector không so sánh được, ta có thể kết luận điều gì về hai sự kiện?
-10. Vì sao vector clock hữu ích khi phát hiện hai phiên bản dữ liệu được cập nhật đồng thời?
+1. Why are physical timestamps from two different machines insufficient to determine causality?
+2. Which three rules define the happened-before relation?
+3. Do two concurrent events necessarily occur at the exact same physical instant?
+4. When receiving a message with Lamport timestamp T, how does a process update its counter?
+5. What property of a Lamport clock is guaranteed, and which reverse inference is invalid?
+6. Why can a Lamport timestamp be paired with a process ID to build a total order while still respecting happened-before?
+7. How does a vector clock update when sending and receiving a message?
+8. What is the comparison condition on two vectors to conclude a → b?
+9. If two vectors are incomparable, what can we conclude about the two events?
+10. Why are vector clocks useful when detecting two concurrently updated versions of data?
 
-Khi trả lời được các câu hỏi này, người học có thể mô hình hóa thứ tự nhân quả trong hệ thống phân tán, tính được Lamport timestamp và vector timestamp, phân biệt sự kiện có quan hệ happened-before với sự kiện đồng thời, đồng thời hiểu cách các đồng hồ logic hỗ trợ nhất quán nhân quả và phát hiện xung đột dữ liệu.
+When able to answer these questions, learners can model causality in distributed systems, compute Lamport and vector timestamps, distinguish happened-before events from concurrent events, and understand how logical clocks support causal consistency and data conflict detection.

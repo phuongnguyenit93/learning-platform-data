@@ -1,8 +1,8 @@
-# Dependency substitution tự động và trường hợp cần cấu hình rõ trong Gradle Composite Build
+# Automatic Dependency Substitution and Explicit Configuration Cases in Gradle Composite Builds
 
-## 1. Mục tiêu: phát triển một thư viện ở local mà consumer không cần publish trước
+## 1. Goal: Developing a Library Locally Without Requiring the Consumer to Publish First
 
-Bạn đang phát triển ứng dụng Java phụ thuộc vào thư viện Maven:
+You are developing a Java application that depends on a Maven library:
 
 ```kotlin
 dependencies {
@@ -10,32 +10,32 @@ dependencies {
 }
 ```
 
-Bình thường Gradle tìm module đó trong Maven/Ivy repositories và tải artifacts đã publish. Nhưng bạn vừa sửa source của `number-utils` trên máy, muốn chạy `app` với thư viện mới **ngay lập tức**, không cần mỗi lần đều chạy `publishToMavenLocal` rồi refresh dependencies.
+Normally, Gradle looks up that module in Maven/Ivy repositories and downloads the published artifacts. However, suppose you just modified the source of `number-utils` on your machine and want to run `app` with the updated library **immediately**, without running `publishToMavenLocal` and refreshing dependencies every time.
 
-**Composite build** giải quyết tình huống này bằng `includeBuild(...)`. Một Gradle build có thể **bao gồm cả Gradle build độc lập khác**; Gradle sẽ tự thay module dependency phù hợp bằng một **project component của included build** và xây output từ source local. Cơ chế đó được gọi là **dependency substitution**.
+**Composite builds** solve this scenario using `includeBuild(...)`. One Gradle build can **include another independent Gradle build**; Gradle automatically replaces a matching module dependency with a **project component of the included build** and builds outputs from local source. This mechanism is called **dependency substitution**.
 
-Bài này tập trung vào hai câu hỏi:
+This lesson focuses on two questions:
 
-1. **Khi nào Gradle substitution hoàn toàn tự động?** Khi tọa độ module consumer yêu cầu trùng với `group:name` của một project trong included build.
-2. **Khi nào phải khai báo rõ `dependencySubstitution`?** Khi group/name không trùng tọa độ published module, project không có group đúng, tên artifact được đổi khi publish, có nhiều publications hoặc cần điều khiển chính xác module nào ánh xạ tới project nào.
+1. **When is Gradle substitution completely automatic?** When the module coordinates requested by the consumer match `group:name` of a project in the included build.
+2. **When must `dependencySubstitution` be explicitly configured?** When group/name do not match the published module coordinates, the project lacks the right group, the artifact name was changed on publish, there are multiple publications, or you need fine-grained control over which module maps to which project.
 
-Sau bài học, bạn sẽ:
+After this lesson, you will be able to:
 
-- Phân biệt `include(...)` (multi-project) và `includeBuild(...)` (composite).
-- Hiểu thuật toán nhận diện **`project.group` + `project.name`** và sự khác nhau với Maven `artifactId`.
-- Tạo demo hoàn chỉnh **Java 17, Gradle Kotlin DSL, không cần Maven publication** để thấy substitution tự động hoạt động.
-- Chuyển demo sang mapping tường minh bằng `includeBuild { dependencySubstitution { substitute(module(...)).using(project(...)) } }`.
-- Hiểu vì sao một version consumer yêu cầu không nhất thiết bằng `project.version` nhưng vẫn nhận code local.
-- Kiểm chứng bằng `dependencies`, `dependencyInsight`, Gradle task graph và stdout ứng dụng.
-- Biết cách cố ý **tắt global substitutions cho một configuration riêng** để so sánh artifact đã publish với source local.
-- Nhận diện giới hạn của default configuration, custom publications, variants/capabilities, nhiều included builds và CI.
-- Tránh các lỗi `UnknownProjectException`, thiếu group, naming mismatch, rules không áp dụng trong build khác, plugin resolution bị nhầm với dependency substitution.
+- Distinguish `include(...)` (multi-project) from `includeBuild(...)` (composite).
+- Understand the **`project.group` + `project.name`** matching algorithm and how it differs from Maven `artifactId`.
+- Build a complete **Java 17, Gradle Kotlin DSL, zero-Maven-publication** demo to see automatic substitution in action.
+- Convert the demo to explicit mapping using `includeBuild { dependencySubstitution { substitute(module(...)).using(project(...)) } }`.
+- Understand why a consumer-requested version does not need to equal `project.version` yet still picks up local code.
+- Verify behavior using `dependencies`, `dependencyInsight`, the Gradle task graph, and application stdout.
+- Know how to intentionally **disable global substitutions for a specific configuration** to compare published artifacts with local source.
+- Recognize the limitations of default configurations, custom publications, variants/capabilities, multiple included builds, and CI.
+- Avoid `UnknownProjectException`, missing group, naming mismatches, rules failing to apply in other builds, and confusing plugin resolution with dependency substitution.
 
-**Kết luận cần nhớ:** `includeBuild` không “chép code” vào một subproject. Nó **giữ hai Gradle builds độc lập**, rồi nối dependency resolution và những tasks cần xây artifacts giữa các builds.
+**Key takeaway:** `includeBuild` does not “copy code” into a subproject. It **keeps two Gradle builds independent**, then wires dependency resolution and the tasks needed to build artifacts across those builds.
 
-## 2. Khái niệm chính: included build là một build, không phải một subproject
+## 2. Core Concept: An Included Build Is a Build, Not a Subproject
 
-So sánh hai cấu trúc:
+Compare the two structures:
 
 ```text
 MULTI-PROJECT BUILD
@@ -44,7 +44,7 @@ root/settings.gradle.kts
 root/app/build.gradle.kts
 root/lib/build.gradle.kts
 
-    :app có thể dùng implementation(project(":lib"))
+    :app can use implementation(project(":lib"))
 
 
 COMPOSITE BUILD
@@ -57,34 +57,34 @@ workspace/
 consumer-app/settings.gradle.kts:
     includeBuild("../number-utils")
 
-    consumer-app yêu cầu "org.example.math:number-utils:1.0.0"
-    Gradle tự tìm project khớp trong included build
+    consumer-app requests "org.example.math:number-utils:1.0.0"
+    Gradle automatically finds the matching project in the included build
 ```
 
-**Multi-project:** các subprojects dùng chung **một settings/build hierarchy**. `project(":lib")` là reference hợp lệ khi `:lib` đã được `include` trong chính settings đó.
+**Multi-project:** subprojects share **a single settings/build hierarchy**. `project(":lib")` is a valid reference when `:lib` has been `include`d in that same settings file.
 
-**Composite:** mỗi included build có **settings, project graph, repositories, plugin versions, lifecycle và logic** riêng. Không thể viết `implementation(project(":number-utils"))` trong consumer để trỏ sang **root project thuộc included build**, vì nó không tồn tại trong project hierarchy của consumer.
+**Composite:** each included build has its own **settings, project graph, repositories, plugin versions, lifecycle, and logic**. You cannot write `implementation(project(":number-utils"))` in the consumer to point to the **root project of an included build**, because it does not exist in the consumer's project hierarchy.
 
-Gradle hỗ trợ hai kiểu `includeBuild`:
+Gradle supports two forms of `includeBuild`:
 
 ```kotlin
 // settings.gradle.kts
 includeBuild("../number-utils")
 ```
 
-hoặc tạm thời qua CLI:
+or temporarily via CLI:
 
 ```bash
 ./gradlew run --include-build ../number-utils
 ```
 
-Cả hai có thể kích hoạt substitutions tương ứng khi đủ điều kiện. Với dự án lâu dài, khai báo trong **settings** thường rõ ràng/reproducible hơn vì mọi developer và CI dùng cùng graph.
+Both can trigger corresponding substitutions when eligible. For long-term projects, declaring it in **settings** is generally clearer and more reproducible because all developers and CI share the same graph.
 
-Một composite có thể có nhiều included builds. Các included builds được cấu hình độc lập: **không tự kế thừa** repositories, custom `gradle.properties`, plugins hoặc version catalogs của consumer. Khi build con có external dependencies, chính build con cần repositories/toolchains phù hợp.
+A composite can contain multiple included builds. Included builds are configured independently: they **do not automatically inherit** repositories, custom `gradle.properties`, plugins, or version catalogs from the consumer. When a child build has external dependencies, the child build itself needs its own repositories/toolchains.
 
-## 3. Dependency substitution tự động diễn ra như thế nào?
+## 3. How Does Automatic Dependency Substitution Work?
 
-Theo tài liệu Gradle Composite Builds, Gradle kiểm tra các projects trong included build và tạo mapping mặc định dựa vào:
+According to Gradle Composite Builds documentation, Gradle inspects projects in an included build and builds a default mapping based on:
 
 ```text
 external module selector:  project.group : project.name
@@ -93,22 +93,22 @@ external module selector:  project.group : project.name
 org.example.math:number-utils  ->  included build project ":"
 ```
 
-Nói cách khác, thuật toán mặc định là:
+In other words, the default algorithm is:
 
 ```text
-đối với một project P trong included build:
+for a project P in an included build:
     module identity = P.group + ":" + P.name
-    thay module dependencies có group/name khớp
-    bằng project component P
+    substitute module dependencies matching group/name
+    with project component P
 ```
 
-**Ba điều cần phân biệt rõ:**
+**Three things to distinguish clearly:**
 
-- `project.group` là group được cấu hình trong `build.gradle(.kts)` hoặc conventions.
-- `project.name` là project name từ settings. Với single-project included build, nó thường là `rootProject.name`; với multi-project included build, nó là tên từng subproject.
-- `project.version` không phải khóa tra mặc định để nhận diện substitution. Gradle có thể thay một module version consumer yêu cầu bằng **local project** mang version khác.
+- `project.group` is the group configured in `build.gradle(.kts)` or conventions.
+- `project.name` is the project name from settings. For a single-project included build, it is typically `rootProject.name`; for a multi-project included build, it is each subproject's name.
+- `project.version` is not part of the default lookup key for substitution matching. Gradle can replace a consumer-requested module version with a **local project** carrying a different version.
 
-Ví dụ:
+For example:
 
 ```kotlin
 // number-utils/build.gradle.kts
@@ -121,7 +121,7 @@ version = "1.1.0-SNAPSHOT"
 rootProject.name = "number-utils"
 ```
 
-Consumer đang yêu cầu:
+The consumer requests:
 
 ```kotlin
 dependencies {
@@ -129,44 +129,44 @@ dependencies {
 }
 ```
 
-Gradle nhận `group:name` trùng, nên resolve dependency thành project local (nếu đang include build), không bắt buộc tải `1.0.0` từ Maven.
+Gradle sees that `group:name` matches, so it resolves the dependency to the local project (when the build is included), without needing to download `1.0.0` from Maven.
 
-**Đây là lợi ích nhưng cũng là rủi ro:** build ở composite có thể đang chạy với code local mới nhất, **không phải binary của phiên bản đã publish**. Nếu cần kiểm thử bản thật sự phát hành, hãy dùng configuration tắt substitution ở phần 9 hoặc chạy build độc lập không bao gồm local build.
+**This is both a benefit and a risk:** the composite build may be running with the newest local code, **not the binary of the published version**. If you need to test the actually released binary, use the substitution-disabling configuration in section 9 or run a standalone build without including the local build.
 
-### 3.1. Substitution không phải là việc thay chuỗi version trong file
+### 3.1. Substitution Does Not Rewrite Version Strings in Files
 
-`implementation("org.example.math:number-utils:1.0.0")` vẫn tồn tại nguyên trong build script. Gradle thay **component được chọn khi dependency resolution**. Bạn không cần đổi dòng dependency thành `project(":number-utils")` hay đổi version thành `1.1.0-SNAPSHOT` mỗi lần phát triển local.
+`implementation("org.example.math:number-utils:1.0.0")` remains untouched in the build script. Gradle swaps the **selected component during dependency resolution**. You do not need to edit the dependency line to `project(":number-utils")` or change the version to `1.1.0-SNAPSHOT` for local development.
 
-Những tác động cần hiểu:
+Implications to understand:
 
-1. Classpath sử dụng outputs/variants của local project thay vì JAR từ remote repository.
-2. Gradle sẽ xây những outputs cần thiết từ included build để tiêu thụ, nối task dependencies khi phù hợp.
-3. Module version đã khai báo không còn chứng minh classpath dùng đúng release đó.
-4. Local project có thể có code chưa commit; kết quả chạy không tương đương release reproducibility.
-5. Không có việc Gradle **tự publish local project vào Maven**; substitution đi qua Gradle dependency graph.
-6. Artifacts và metadata của local project phải đáp ứng đúng variant/capability requirements của consumer.
+1. The classpath uses outputs/variants of the local project instead of a JAR from a remote repository.
+2. Gradle builds the required outputs from the included build for consumption, wiring task dependencies as appropriate.
+3. The declared module version no longer proves the classpath uses that exact release.
+4. The local project may contain uncommitted code; execution results do not equal release reproducibility.
+5. Gradle **does not automatically publish the local project to Maven**; substitution occurs through the Gradle dependency graph.
+6. Artifacts and metadata of the local project must satisfy the consumer's variant/capability requirements.
 
-### 3.2. Áp dụng tới cả transitive dependencies?
+### 3.2. Does It Apply to Transitive Dependencies?
 
-Một external library được kéo **bắc cầu** có thể bị thay bởi local project nếu selector trùng và rules có hiệu lực trong graph consumer. Nhưng **cấu hình substitution được định nghĩa trong build này không mặc nhiên trở thành quy tắc trong một build độc lập khác**.
+An external library pulled in **transitively** can be replaced by a local project if the selector matches and rules apply within the consumer graph. However, **substitution configurations defined in one build do not implicitly become rules in another independent build**.
 
-Tài liệu Gradle phân biệt hai điều:
+Gradle documentation distinguishes two things:
 
-- **Dependencies trong một graph đã áp dụng rules:** module được chọn có thể là direct hoặc transitive và phù hợp selector.
-- **Rules giữa các builds:** explicit substitutions **không tự truyền/lan** sang mọi included build khác chạy độc lập. Một included build riêng phải có cấu hình tương ứng nếu bản thân nó cần mapping đó trong context riêng.
+- **Dependencies within a graph where rules apply:** the selected module can be direct or transitive and match the selector.
+- **Rules across builds:** explicit substitutions **do not automatically propagate/cascade** into every other included build when run standalone. A separate included build must have its own configuration if it needs that mapping in its standalone context.
 
-Không nhầm `transitive dependency` với `transitivity of substitution configuration across builds`.
+Do not confuse `transitive dependency` with `transitivity of substitution configuration across builds`.
 
-## 4. Demo độc lập: hai Gradle builds và substitution tự động
+## 4. Standalone Demo: Two Gradle Builds and Automatic Substitution
 
-Đây là ví dụ **Java 17 + Gradle Kotlin DSL** với **hai builds hoàn toàn độc lập**:
+This is a **Java 17 + Gradle Kotlin DSL** example with **two completely independent builds**:
 
-- `number-utils`: Java library có group/name được khai báo phù hợp.
-- `consumer-app`: Java application yêu cầu tọa độ Maven của library, nhưng chỉ vào local source qua `includeBuild`.
+- `number-utils`: a Java library with properly declared group/name.
+- `consumer-app`: a Java application requesting the library's Maven coordinates, yet pointing to local source via `includeBuild`.
 
-Demo không cần deploy một Maven artifact trước và không cần tải một third-party Java library. Các Gradle core plugins vẫn có sẵn trong distribution; yêu cầu Gradle Wrapper và JDK 17 đã cài hoặc được provision phù hợp.
+The demo requires no prior Maven artifact deployment and no third-party Java library downloads. Core Gradle plugins are built into the distribution; it requires a Gradle Wrapper and JDK 17 installed or appropriately provisioned.
 
-### 4.1. Cấu trúc file
+### 4.1. File Structure
 
 ```text
 composite-playground/
@@ -185,17 +185,17 @@ composite-playground/
     └── src/main/java/example/numbers/Numbers.java
 ```
 
-Bạn chạy lệnh Gradle **từ `consumer-app/`**, nơi có Wrapper. Nếu mới tạo sandbox chưa có Wrapper, dùng Gradle cài sẵn một lần để tạo bằng `gradle wrapper`, rồi dùng Wrapper. Cần chọn phiên bản Gradle hỗ trợ JDK 17 và Java toolchains; không tự tạo `gradle-wrapper.jar` giả.
+You run Gradle commands **from `consumer-app/`**, where the Wrapper lives. If creating a fresh sandbox without a Wrapper, use a preinstalled Gradle once to generate it via `gradle wrapper`, then use the Wrapper. Choose a Gradle version supporting JDK 17 and Java toolchains; do not fabricate a dummy `gradle-wrapper.jar`.
 
-### 4.2. Included build: `number-utils/settings.gradle.kts`
+### 4.2. Included Build: `number-utils/settings.gradle.kts`
 
 ```kotlin
 rootProject.name = "number-utils"
 ```
 
-Tên này rất quan trọng: nó là `project.name` của root project trong included build. Gradle sẽ xem project này là nguồn cung cấp module `org.example.math:number-utils` sau khi `group` được cấu hình.
+This name is crucial: it is the `project.name` of the root project in the included build. Gradle treats this project as the provider for module `org.example.math:number-utils` once `group` is configured.
 
-### 4.3. Included build: `number-utils/build.gradle.kts`
+### 4.3. Included Build: `number-utils/build.gradle.kts`
 
 ```kotlin
 plugins {
@@ -212,18 +212,18 @@ java {
 }
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- `java-library` tạo Java compilation và consumable variants dùng được qua dependency substitution.
-- `group = "org.example.math"` là group trong **module identity**.
-- `rootProject.name = "number-utils"` cung cấp tên module trong auto substitution.
-- `version = "1.1.0-SNAPSHOT"` cho biết phiên bản local project, nhưng nó không bắt consumer phải request đúng version để khớp.
-- Java toolchain 17 bảo đảm compiler phù hợp; Java chạy Gradle Daemon có thể là một JDK khác nằm trong Gradle compatibility matrix.
-- Không cần `maven-publish` để composite substitution hoạt động. Publishing là một workflow khác.
+- `java-library` creates Java compilation and consumable variants usable via dependency substitution.
+- `group = "org.example.math"` is the group in the **module identity**.
+- `rootProject.name = "number-utils"` supplies the module name for auto-substitution.
+- `version = "1.1.0-SNAPSHOT"` indicates the local project's version, though it does not require the consumer to request that exact version to match.
+- Java toolchain 17 guarantees an appropriate compiler; the JVM running the Gradle Daemon may be a different JDK within Gradle's compatibility matrix.
+- `maven-publish` is not required for composite substitution to work. Publishing is a separate workflow.
 
-### 4.4. Included build: `Numbers.java`
+### 4.4. Included Build: `Numbers.java`
 
-Tạo `number-utils/src/main/java/example/numbers/Numbers.java`:
+Create `number-utils/src/main/java/example/numbers/Numbers.java`:
 
 ```java
 package example.numbers;
@@ -242,9 +242,9 @@ public final class Numbers {
 }
 ```
 
-`Math.addExact` là API Java chuẩn, không có external dependency. `origin()` giúp quan sát chắc chắn app đang chạy local implementation trong demo, không phải một published module có cùng public API.
+`Math.addExact` is a standard Java API with no external dependencies. `origin()` lets us observe definitively that the app is executing the local implementation in the demo rather than a published module with the same public API.
 
-### 4.5. Consumer build: `consumer-app/settings.gradle.kts`
+### 4.5. Consumer Build: `consumer-app/settings.gradle.kts`
 
 ```kotlin
 rootProject.name = "consumer-app"
@@ -252,11 +252,11 @@ rootProject.name = "consumer-app"
 includeBuild("../number-utils")
 ```
 
-Đường `../number-utils` được Gradle hiểu **tương đối từ thư mục chứa settings file**. Nó phải trỏ tới thư mục root có `number-utils/settings.gradle.kts`.
+Gradle interprets `../number-utils` **relative to the directory containing the settings file**. It must point to the root directory containing `number-utils/settings.gradle.kts`.
 
-Đây là toàn bộ cấu hình cần có cho trường hợp **auto substitution**: không cần block `dependencySubstitution` vì `group:name` khớp.
+This is the entire configuration needed for **auto substitution**: no `dependencySubstitution` block is required because `group:name` matches.
 
-### 4.6. Consumer build: `consumer-app/build.gradle.kts`
+### 4.6. Consumer Build: `consumer-app/build.gradle.kts`
 
 ```kotlin
 plugins {
@@ -270,8 +270,8 @@ java {
 }
 
 dependencies {
-    // Version cố ý KHÁC local project version.
-    // Không có Maven repository và không có published 99.99.99.
+    // Version intentionally DIFFERS from local project version.
+    // No Maven repository and no published 99.99.99 exist.
     implementation("org.example.math:number-utils:99.99.99")
 }
 
@@ -280,13 +280,13 @@ application {
 }
 ```
 
-Một điểm có chủ đích: dependency yêu cầu `99.99.99`, nhưng local `number-utils.version` lại là `1.1.0-SNAPSHOT`. Khi `includeBuild` và `group:name` khớp, Gradle thay module bằng **project local**. Nếu bỏ includeBuild, vì demo không khai báo Maven repository và không có published `99.99.99`, resolution sẽ fail. Điều đó minh họa rằng app hoạt động nhờ substitution chứ không phải tải từ network.
+One intentional point: the dependency requests `99.99.99`, while local `number-utils.version` is `1.1.0-SNAPSHOT`. Because `includeBuild` is present and `group:name` matches, Gradle replaces the module with the **local project**. If includeBuild is removed, since the demo declares no Maven repository and no `99.99.99` is published, resolution will fail. That demonstrates the app works due to substitution rather than downloading over the network.
 
-Đây là **demo về semantics**, không phải gợi ý dùng `99.99.99` trong product thật. Trong production, dependency version nên có ý nghĩa thực tế; composite chỉ thay source trong local/CI co-development.
+This is a **semantics demo**, not a recommendation to use `99.99.99` in a real product. In production, dependency versions should be meaningful; composite builds only swap in source during local/CI co-development.
 
-### 4.7. Consumer source: `App.java`
+### 4.7. Consumer Source: `App.java`
 
-Tạo `consumer-app/src/main/java/example/app/App.java`:
+Create `consumer-app/src/main/java/example/app/App.java`:
 
 ```java
 package example.app;
@@ -304,9 +304,9 @@ public final class App {
 }
 ```
 
-### 4.8. Chạy demo
+### 4.8. Running the Demo
 
-Trong thư mục `composite-playground/consumer-app`, Linux/macOS:
+Inside `composite-playground/consumer-app`, Linux/macOS:
 
 ```bash
 ./gradlew --version
@@ -324,73 +324,73 @@ Windows PowerShell:
 .\gradlew.bat dependencyInsight --dependency number-utils --configuration runtimeClasspath
 ```
 
-**Stdout chính xác do `App.main` tạo ra:**
+**Exact stdout produced by `App.main`:**
 
 ```text
 ORIGIN=LOCAL_SOURCE
 SUM=5
 ```
 
-Gradle có thể in thêm task information, warnings hoặc báo cáo dependency khi chạy các lệnh khác. Dòng `ORIGIN=LOCAL_SOURCE` xác minh code từ `Numbers` được dùng, trong trường hợp demo không có dependency bên ngoài nào có cùng implementation.
+Gradle may print additional task information, warnings, or dependency reports when running the other commands. The line `ORIGIN=LOCAL_SOURCE` verifies that code from `Numbers` is used, in a demo setup where no external dependency provides that implementation.
 
-**Khi xem `dependencies`/`dependencyInsight`:** bạn sẽ thấy một request dạng `org.example.math:number-utils:99.99.99` được resolve sang project component của included build `number-utils`. Cú pháp dòng mũi tên và build-tree path cụ thể có thể khác theo Gradle version; **không coi một transcript minh họa là format cố định**. Điều cần kiểm chứng là selected component thuộc **project/included build**, không phải một external module JAR.
+**When viewing `dependencies`/`dependencyInsight`:** you will see a request like `org.example.math:number-utils:99.99.99` resolved to the project component of included build `number-utils`. The exact arrow syntax and build-tree path formatting can vary across Gradle versions; **do not treat an illustrative transcript as a fixed format**. What needs verification is that the selected component belongs to a **project/included build**, not an external module JAR.
 
-### 4.9. Task execution và output trong included build
+### 4.9. Task Execution and Output in the Included Build
 
-`./gradlew -q run` cần classes cho `App`; khi Gradle nhận dependency project local, nó cũng xây classes/variant của `number-utils` theo task graph. Trong included build, outputs thường ở:
+`./gradlew -q run` requires classes for `App`; when Gradle picks up the local project dependency, it also builds the classes/variant of `number-utils` via the task graph. In the included build, outputs typically reside at:
 
 ```text
 number-utils/build/classes/java/main/example/numbers/Numbers.class
 ```
 
-Consumer outputs thường ở:
+Consumer outputs typically reside at:
 
 ```text
 consumer-app/build/classes/java/main/example/app/App.class
 ```
 
-Bạn có thể xem một included-build task được chỉ rõ bằng build-tree path, thường là:
+You can invoke a specific included-build task using its build-tree path, usually:
 
 ```bash
 ./gradlew :number-utils:compileJava
 ```
 
-Tên namespace thực tế phải kiểm tra nếu một composite có collision hoặc được đổi `includeBuild { name = ... }`. Ở demo, root included build tên `number-utils`, nên path như trên là cách gọi phù hợp.
+The actual namespace should be checked if a composite has collisions or was renamed with `includeBuild { name = ... }`. In the demo, the included build root is named `number-utils`, so the path above works as expected.
 
-### 4.10. Thử nghiệm loại bỏ substitution
+### 4.10. Experiment: Removing Substitution
 
-Để hiểu sự khác biệt, **trên một bản copy thử nghiệm** có thể bỏ dòng `includeBuild("../number-utils")` khỏi consumer settings rồi chạy:
+To understand the difference, **on a test copy** you can remove `includeBuild("../number-utils")` from consumer settings and run:
 
 ```bash
 ./gradlew -q run
 ```
 
-Kỳ vọng Gradle không thể resolve `org.example.math:number-utils:99.99.99` do không có repository/artifact. Đây là **một thực nghiệm thay đổi settings**, không phải bước bắt buộc trong baseline. Hãy khôi phục `includeBuild` để trở lại demo working.
+Expect Gradle to fail to resolve `org.example.math:number-utils:99.99.99` due to having no repository/artifact. This is **an experimental settings edit**, not a mandatory baseline step. Restore `includeBuild` to return to the working demo.
 
-**Đừng dùng `publishToMavenLocal` để “chữa” demo này**; mục tiêu là xác minh source substitution **không cần publish**.
+**Do not use `publishToMavenLocal` to “fix” this demo**; the goal is to verify source substitution **without publishing**.
 
-## 5. Khi auto substitution không xảy ra: nhóm nguyên nhân
+## 5. When Auto Substitution Does Not Occur: Categories of Causes
 
-Auto mapping dựa vào đúng **`project.group:project.name`** của mỗi project trong included build. Vì vậy các trường hợp sau cần điều tra:
+Auto mapping relies strictly on **`project.group:project.name`** of each project in an included build. Thus, the following cases warrant investigation:
 
-| Trường hợp | Ví dụ | Vì sao tự động không khớp? |
+| Case | Example | Why doesn't automatic matching work? |
 | --- | --- | --- |
-| `group` để mặc định | local `undefined:number-utils` | Consumer yêu cầu `org.example.math:number-utils` |
-| `project.name` khác Maven artifactId | project name `number-utils`, published artifactId `arithmetic-core` | Mặc định Gradle chỉ thấy `group:number-utils` |
-| `groupId` xuất bản khác `project.group` | publication groupId `com.vendor` | Auto rule không đọc tùy chỉnh GAV như một identity mặc định |
-| `artifactId` publication khác name | `artifactId="math-api"` | Tọa độ publish khác `project.group:project.name` |
-| Nhiều publications từ một project | `math-api`, `math-extensions` | Một default project identity không biểu đạt đầy đủ publications |
-| Published configuration không phải default | chỉ công bố custom artifact/variant | Local project target không giống published consumer contract |
-| Custom POM/Gradle metadata | relocation, extra capability, POM deps sửa riêng | Substituted project không giống artifact metadata thật |
-| Nhầm included project path | target root `":"` vs `":core"` | Rule explicit map sai project cần build |
-| Nhầm `include` với `includeBuild` | `include(":number-utils")` ở consumer | Gradle cố tìm subproject trong cùng build, không tự include build độc lập |
-| Trong build con chạy độc lập | substitution chỉ khai báo ở consumer settings | Build con không tự biết rule do consumer khai báo |
-| Build không nằm trong composite graph | quên `includeBuild` hoặc dùng directory sai | Gradle không inspect local project |
-| Plugin ID được request | `plugins { id("...") }` | Plugin resolution và module dependency substitution có cơ chế khác |
+| `group` left at default | local `undefined:number-utils` | Consumer requests `org.example.math:number-utils` |
+| `project.name` differs from Maven artifactId | project name `number-utils`, published artifactId `arithmetic-core` | By default Gradle only sees `group:number-utils` |
+| Published `groupId` differs from `project.group` | publication groupId `com.vendor` | Auto rule does not treat custom GAV as the default identity |
+| Publication `artifactId` differs from name | `artifactId="math-api"` | Published coordinates differ from `project.group:project.name` |
+| Multiple publications from one project | `math-api`, `math-extensions` | One default project identity cannot fully represent multiple publications |
+| Published configuration is not default | only publishes custom artifact/variant | Local project target does not match published consumer contract |
+| Custom POM/Gradle metadata | relocation, extra capability, custom POM deps | Substituted project does not match actual artifact metadata |
+| Wrong included project path | target root `":"` vs `":core"` | Explicit rule maps the wrong project to build |
+| Confusing `include` with `includeBuild` | `include(":number-utils")` in consumer | Gradle tries to find a subproject in the same build rather than including an independent build |
+| Running inside child build standalone | substitution only declared in consumer settings | Child build does not automatically know rules declared by consumer |
+| Build outside composite graph | forgot `includeBuild` or wrong directory | Gradle does not inspect local project |
+| Plugin ID requested | `plugins { id("...") }` | Plugin resolution and module dependency substitution are different mechanisms |
 
-### 5.1. Dấu hiệu tên artifact không khớp
+### 5.1. Signs of an Artifact Name Mismatch
 
-Giả sử included project:
+Suppose an included project has:
 
 ```kotlin
 // build.gradle.kts
@@ -407,13 +407,13 @@ publishing {
 }
 ```
 
-Đây là **đoạn publication minh họa**, chưa phải build script độc lập: cần `java`/`java-library` và `maven-publish`, import `MavenPublication` và repository nếu publish thật.
+This is an **illustrative publication snippet**, not a standalone build script: it requires `java`/`java-library` and `maven-publish`, importing `MavenPublication`, and a repository if actually publishing.
 
-Published GAV có thể là `org.example.math:arithmetic-api:1.0.0`. Nhưng project vẫn tên `number-utils` nên **auto mapping là `org.example.math:number-utils`**. Muốn consumer yêu cầu `arithmetic-api` mà lấy code local `number-utils`, khai báo explicit substitution trong **including build**.
+The published GAV may be `org.example.math:arithmetic-api:1.0.0`. Yet the project is still named `number-utils`, so **auto mapping is `org.example.math:number-utils`**. If a consumer requests `arithmetic-api` and should receive local `number-utils` code, declare explicit substitution in the **including build**.
 
-## 6. Trường hợp cần `dependencySubstitution` tường minh
+## 6. Cases Requiring Explicit `dependencySubstitution`
 
-### 6.1. Cú pháp chính thức trong `settings.gradle.kts`
+### 6.1. Official Syntax in `settings.gradle.kts`
 
 ```kotlin
 includeBuild("../number-utils") {
@@ -423,20 +423,20 @@ includeBuild("../number-utils") {
 }
 ```
 
-Ở đây:
+Here:
 
-- `includeBuild("../number-utils")` chọn **included build**.
-- `dependencySubstitution` là block thiết lập rules cho build được include.
-- `module("com.vendor:arithmetic-api")` là **external module selector** cần thay.
-- `using(project(":"))` trỏ đến **root project của chính included build đó**, không phải consumer root project.
-- Rule có hiệu lực trong composite do consumer settings định nghĩa, không tự sửa settings của `number-utils`.
-- Với selector không kèm version, rule áp dụng cho requests cùng group:name ở những versions phù hợp rule matching; trong demo ta cố ý dùng mapping version-agnostic.
+- `includeBuild("../number-utils")` selects the **included build**.
+- `dependencySubstitution` is the block configuring rules for that included build.
+- `module("com.vendor:arithmetic-api")` is the **external module selector** to replace.
+- `using(project(":"))` points to the **root project of that included build**, not the consumer root project.
+- The rule takes effect within the composite defined by the consumer settings; it does not modify `number-utils` settings.
+- With a versionless selector, the rule applies to requests with matching group:name across rule-matching versions; in the demo we deliberately use a version-agnostic mapping.
 
-**Khác với dependency substitution trong project build script:**
+**Contrast with dependency substitution in a project build script:**
 
 ```kotlin
-// Dùng trong build.gradle.kts của MỘT multi-project build,
-// không phải thay thế cho cách chỉ project ở included build.
+// Used in build.gradle.kts of A SINGLE multi-project build,
+// not a replacement for referencing projects in an included build.
 configurations.configureEach {
     resolutionStrategy.dependencySubstitution {
         substitute(module("org.tools:util")).using(project(":util"))
@@ -444,13 +444,13 @@ configurations.configureEach {
 }
 ```
 
-Ở ví dụ thứ hai, `project(":util")` chỉ hợp lệ nếu `:util` đã được `include` trong **cùng build**. Nó không thể “nhảy” qua boundary sang project của included build chỉ nhờ cùng tên. Dùng `includeBuild { dependencySubstitution { ... } }` khi target project nằm ở build riêng.
+In the second example, `project(":util")` is only valid if `:util` has been `include`d in **the same build**. It cannot “jump” across a build boundary to an included build's project merely by sharing a name. Use `includeBuild { dependencySubstitution { ... } }` when the target project lives in a separate build.
 
-### 6.2. Chuyển demo tự động sang explicit, từng bước
+### 6.2. Converting the Automatic Demo to Explicit, Step by Step
 
-Giữ nguyên **hai build** và Java source `Numbers.java`/`App.java` ở phần 4. Thay đúng hai file:
+Keep the exact same **two builds** and Java sources `Numbers.java`/`App.java` from section 4. Edit only two files:
 
-**Bước A — thay nội dung `consumer-app/settings.gradle.kts`:**
+**Step A — replace the contents of `consumer-app/settings.gradle.kts`:**
 
 ```kotlin
 rootProject.name = "consumer-app"
@@ -462,38 +462,38 @@ includeBuild("../number-utils") {
 }
 ```
 
-**Bước B — thay `dependencies` trong `consumer-app/build.gradle.kts`:**
+**Step B — replace `dependencies` in `consumer-app/build.gradle.kts`:**
 
 ```kotlin
 dependencies {
-    // GAV cố ý KHÁC group/name của local project.
+    // GAV intentionally DIFFERS from local project group/name.
     implementation("com.vendor:arithmetic-api:2.0.0")
 }
 ```
 
-Các phần còn lại của `consumer-app/build.gradle.kts` vẫn dùng `application`, Java toolchain 17 và `mainClass="example.app.App"` như phần 4.
+The rest of `consumer-app/build.gradle.kts` still uses `application`, Java toolchain 17, and `mainClass="example.app.App"` as in section 4.
 
-**Bước C — chạy lại:**
+**Step C — rerun:**
 
 ```bash
 ./gradlew -q run
 ./gradlew dependencyInsight --dependency arithmetic-api --configuration runtimeClasspath
 ```
 
-**Stdout của chương trình Java vẫn là:**
+**The Java program's stdout remains:**
 
 ```text
 ORIGIN=LOCAL_SOURCE
 SUM=5
 ```
 
-Bởi vì `com.vendor:arithmetic-api` đã được map tường minh sang project `":"` của build `number-utils`. Nếu bỏ rule explicit trong phiên bản này, auto mapping `org.example.math:number-utils` không giúp gì cho dependency `com.vendor:arithmetic-api`.
+Because `com.vendor:arithmetic-api` has been explicitly mapped to project `":"` of the `number-utils` build. Without the explicit rule in this version, auto mapping `org.example.math:number-utils` does nothing for the `com.vendor:arithmetic-api` dependency.
 
-**Không dán chồng** `includeBuild("../number-utils")` và một includeBuild thứ hai cho cùng directory trong cùng settings: hãy **thay block cũ** bằng block mới. Tương tự chỉ giữ một dependency `implementation(...)` tương ứng khi muốn demo rõ ràng.
+**Do not paste both** `includeBuild("../number-utils")` and a second includeBuild for the same directory in the same settings: **replace the old block** with the new one. Likewise keep only one matching `implementation(...)` dependency when demonstrating clearly.
 
-### 6.3. Groovy DSL tương đương
+### 6.3. Groovy DSL Equivalent
 
-Với `settings.gradle` (Groovy DSL):
+For `settings.gradle` (Groovy DSL):
 
 ```groovy
 rootProject.name = 'consumer-app'
@@ -505,7 +505,7 @@ includeBuild('../number-utils') {
 }
 ```
 
-Với `build.gradle` ở consumer:
+For `build.gradle` in the consumer:
 
 ```groovy
 dependencies {
@@ -513,11 +513,11 @@ dependencies {
 }
 ```
 
-Đoạn này chỉ **minh họa phần cần thay** khi project đã có Java/application plugin. Không đổi từ Kotlin sang Groovy DSL bằng cách đặt thêm `build.gradle` song song với `build.gradle.kts` mà không xác định file Gradle đang dùng.
+This snippet only **illustrates the part to replace** when the project already has Java/application plugins. Do not switch from Kotlin to Groovy DSL by adding `build.gradle` alongside `build.gradle.kts` without knowing which file Gradle reads.
 
-## 7. Multi-project included build: mỗi module cần map đúng project path
+## 7. Multi-Project Included Builds: Each Module Must Map to the Right Project Path
 
-Composite có thể include **cả một multi-project build**, không chỉ một root Java library:
+A composite can include **an entire multi-project build**, not just a single root Java library:
 
 ```text
 workspace/
@@ -530,19 +530,19 @@ workspace/
     └── formats/build.gradle.kts
 ```
 
-Trong `library-suite/settings.gradle.kts`:
+In `library-suite/settings.gradle.kts`:
 
 ```kotlin
 rootProject.name = "library-suite"
 include(":core", ":formats")
 ```
 
-Giả sử `:core` và `:formats` đều là Java library projects nhưng các published Maven coordinates khác project names:
+Suppose `:core` and `:formats` are both Java library projects whose published Maven coordinates differ from their project names:
 
 - `com.vendor:arithmetic-api` → `:core`.
 - `com.vendor:text-formats` → `:formats`.
 
-Trong **consumer-app/settings.gradle.kts**:
+In **consumer-app/settings.gradle.kts**:
 
 ```kotlin
 rootProject.name = "consumer-app"
@@ -557,9 +557,9 @@ includeBuild("../library-suite") {
 }
 ```
 
-Đây là **một phương án kiến trúc**, không phải full runnable setup vì `library-suite/core` và `formats` cần actual source, group, plugins và variants. Điểm cốt lõi: `project(":core")`/**`project(":formats")`** ở đây được giải quyết **trong included build `library-suite`**, không phải trong consumer.
+This is **an architectural sketch**, not a full runnable setup because `library-suite/core` and `formats` need actual sources, groups, plugins, and variants. The core point: `project(":core")` and **`project(":formats")`** here are resolved **within included build `library-suite`**, not in the consumer.
 
-Nếu muốn substitution tự động thay vì explicit, đặt group/name của từng included project đúng published coordinates:
+If you prefer automatic substitution instead of explicit, set each included project's group/name to match its published coordinates:
 
 ```kotlin
 // library-suite/core/build.gradle.kts
@@ -567,18 +567,18 @@ plugins { `java-library` }
 group = "com.vendor"
 ```
 
-Nhưng tên project hiện là `core`, nên auto mapping vẫn là `com.vendor:core`, **không phải `com.vendor:arithmetic-api`**. Muốn alias bằng tên khác mà không thêm rule, có thể điều chỉnh project names tại settings nếu phù hợp kiến trúc; hoặc duy trì explicit mapping.
+However, since the project name is currently `core`, auto mapping is still `com.vendor:core`, **not `com.vendor:arithmetic-api`**. To alias under a different name without adding rules, you can adjust project names in settings if architecturally appropriate; otherwise keep explicit mappings.
 
-### 7.1. Nhiều publications từ cùng một project
+### 7.1. Multiple Publications from the Same Project
 
-Một project đôi khi publish:
+A project sometimes publishes:
 
 ```text
 com.vendor:arithmetic-api
 com.vendor:arithmetic-compat
 ```
 
-Trong composite, một project có thể được map từ nhiều module selectors:
+In a composite, one project can be targeted by multiple module selectors:
 
 ```kotlin
 includeBuild("../number-utils") {
@@ -589,13 +589,13 @@ includeBuild("../number-utils") {
 }
 ```
 
-**Không vội dùng cách này trong production.** Nếu hai publications khác nhau về JAR/classifier/POM/dependencies/capabilities, cùng một default project target **có thể không biểu đạt đúng cả hai**. Explicit substitution giải quyết **identity mapping**, không biến một Java project thành hai published variants với binary semantics giống nhau.
+**Do not rush to use this in production.** If the two publications differ in JAR/classifier/POM/dependencies/capabilities, a single default project target **may not faithfully represent both**. Explicit substitution solves **identity mapping**; it does not turn one Java project into two published variants with identical binary semantics.
 
-Nên thiết kế tách project/variants đúng hoặc kiểm thử **bản published** độc lập nếu publications khác về nội dung. Tài liệu Gradle cảnh báo rõ các trường hợp published metadata khác project default configuration có thể cho hành vi composite khác remote.
+Design separate projects/variants properly or test the **published binaries** independently if publications differ in content. Gradle docs explicitly warn that cases where published metadata differs from the project's default configuration can cause composite behavior to diverge from remote resolution.
 
-## 8. Trường hợp thiếu `group`: tại sao xuất hiện `undefined:...`?
+## 8. Missing `group`: Why Does `undefined:...` Appear?
 
-Nếu included build chỉ có:
+If the included build only has:
 
 ```kotlin
 plugins {
@@ -603,25 +603,25 @@ plugins {
 }
 ```
 
-và `settings.gradle.kts`:
+and `settings.gradle.kts`:
 
 ```kotlin
 rootProject.name = "number-utils"
 ```
 
-thì `project.group` có thể nhận giá trị mặc định `undefined`. Auto identity trở thành `undefined:number-utils`, không khớp với consumer yêu cầu `org.example.math:number-utils`.
+then `project.group` may default to `undefined`. Auto identity becomes `undefined:number-utils`, failing to match a consumer requesting `org.example.math:number-utils`.
 
-**Hai hướng sửa:**
+**Two ways to fix:**
 
-**Hướng A — ưu tiên nếu bạn sở hữu build:** cấu hình đúng group trong included build:
+**Approach A — preferred if you own the build:** configure the proper group in the included build:
 
 ```kotlin
 group = "org.example.math"
 ```
 
-Từ đó auto substitution hoạt động cho group/name khớp cả khi build được dùng ở composites khác; ít cấu hình riêng và dễ hiểu hơn.
+Then auto substitution works for matching group/name even when the build is used in other composites; less custom config and easier to understand.
 
-**Hướng B — khi không sửa được build:** khai báo mapping tường minh trong consumer settings:
+**Approach B — when you cannot modify the build:** declare an explicit mapping in consumer settings:
 
 ```kotlin
 includeBuild("../number-utils") {
@@ -631,24 +631,24 @@ includeBuild("../number-utils") {
 }
 ```
 
-Cách này hợp lý khi bạn đang thử một fork/library chưa publish hoặc cần mapping tạm. Nhưng rules đó chỉ thuộc composite của consumer hiện tại; người khác build `number-utils` độc lập **không tự nhận** một group để publish hay resolve dependencies.
+This makes sense when testing an unpublished fork/library or needing a temporary mapping. However, those rules belong only to the current consumer's composite; anyone building `number-utils` standalone **does not automatically gain** a group for publishing or resolving dependencies.
 
-**Đừng sửa group chỉ để trùng một dependency alias tạm** nếu điều đó làm đổi chính GAV của thư viện đang publish cho các consumers khác. Tách **identity công bố** khỏi **mapping local tạm thời** có chủ đích.
+**Do not change `group` just to match a temporary dependency alias** if doing so alters the real GAV of a library published to other consumers. Keep **published identity** intentionally separate from **temporary local mapping**.
 
-## 9. Cần dùng binary published thay vì local: tắt global substitution cho một configuration
+## 9. Using the Published Binary Instead of Local Source: Disabling Global Substitution for One Configuration
 
-Composite rất hữu ích khi co-development, nhưng đôi khi bạn muốn so sánh **source local** với **artifact đã publish**.
+Composites are great for co-development, yet sometimes you want to compare **local source** against the **published artifact**.
 
-Ví dụ:
+For example:
 
-- `runtimeClasspath` phải dùng local `number-utils` để bạn chạy app với thay đổi mới nhất.
-- Một `publishedRuntimeClasspath` khác phải resolve đúng version `1.0.0` từ Maven để so sánh ABI/class files hoặc dùng test compatibility.
+- `runtimeClasspath` should use local `number-utils` so you run the app with the latest changes.
+- Another `publishedRuntimeClasspath` should resolve exact version `1.0.0` from Maven to compare ABI/class files or test compatibility.
 
-Theo Gradle, có thể tắt **global dependency substitution rules** trên **một configuration cụ thể**:
+According to Gradle, you can disable **global dependency substitution rules** on **a specific configuration**:
 
 ```kotlin
-// Trong consumer build.gradle.kts.
-// Cần repository chứa bản published 1.0.0 để cấu hình này resolve thật.
+// In consumer build.gradle.kts.
+// Requires a repository containing published 1.0.0 for this configuration to actually resolve.
 import org.gradle.api.attributes.Usage
 
 val publishedRuntimeClasspath by configurations.creating {
@@ -666,7 +666,7 @@ val publishedRuntimeClasspath by configurations.creating {
 }
 ```
 
-**Đoạn trên là một phần mở rộng tùy chọn**, không tự đủ chạy từ số 0 nếu bạn chưa khai báo plugin Java/application, repository và published module. Khi đã có Maven repository chứa dependency, có thể kiểm:
+**The snippet above is an optional extension**, not self-sufficient from scratch if you have not declared Java/application plugins, repositories, and a published module. Once a Maven repository contains the dependency, you can inspect:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
@@ -675,60 +675,60 @@ val publishedRuntimeClasspath by configurations.creating {
   --configuration publishedRuntimeClasspath
 ```
 
-Ở `runtimeClasspath`, local included build substitution vẫn hoạt động. Ở `publishedRuntimeClasspath`, global substitution bị tắt nên Gradle có thể resolve published artifact theo module coordinates trong repository đã khai báo.
+On `runtimeClasspath`, local included build substitution remains active. On `publishedRuntimeClasspath`, global substitution is turned off so Gradle can resolve the published artifact by module coordinates from the configured repository.
 
-**Đừng hiểu sai:** `useGlobalDependencySubstitutionRules = false` là lựa chọn **cho một configuration**, không loại bỏ included build khỏi composite, không tự đổi `dependencies` toàn project, cũng không chặn mọi rule explicit tự viết ở nơi khác trong tất cả contexts. Bạn phải kiểm dependency graph đã resolved thực sự.
+**Do not misunderstand:** `useGlobalDependencySubstitutionRules = false` is a setting **for a single configuration**; it does not remove the included build from the composite, does not alter project-wide `dependencies`, and does not block every explicit rule written elsewhere in all contexts. Always check the actually resolved dependency graph.
 
-**Quan trọng cho demo phần 4:** dependency version được cố ý đặt là `99.99.99` và project **không có Maven repository**. Vì vậy configuration published sẽ **không resolve được** cho tới khi bạn dùng version thực sự được publish (ví dụ `1.0.0`) và khai báo Maven repository chứa module đó. Đây là hành vi dự kiến, không phải bug của tùy chọn tắt substitution.
+**Important for the section 4 demo:** the dependency version was deliberately set to `99.99.99` and the project **has no Maven repository**. Thus the published configuration **will fail to resolve** until you use an actually published version (e.g., `1.0.0`) and declare a Maven repository containing that module. That is expected behavior, not a bug in the substitution-disabling option.
 
-### 9.1. Khi cần kiểm thử đúng bản phát hành
+### 9.1. When You Need to Test the Exact Release
 
-Một lựa chọn đơn giản hơn so với tạo configuration riêng là chạy **một clean CI job không khai báo included build** (hoặc một consumer build độc lập chỉ dùng Maven repository). Khi đó:
+A simpler alternative to creating a dedicated configuration is running **a clean CI job that does not declare the included build** (or an independent consumer build using only Maven repositories). In that setup:
 
-1. Consumer yêu cầu đúng GAV release.
-2. Maven repository manager cấp POM/Gradle Module Metadata và JAR thực.
-3. Dependency verification/locking có thể kiểm soát bytes và versions.
-4. Test chạy trên **artifact đã phát hành**, không có local source thay ngầm.
-5. Kết quả giúp phát hiện sự khác nhau giữa project default variants và published metadata.
+1. The consumer requests the exact release GAV.
+2. The Maven repository manager serves the real POM/Gradle Module Metadata and JAR.
+3. Dependency verification/locking can audit exact bytes and versions.
+4. Tests run against the **released artifact**, with no hidden local source substitution.
+5. Results catch discrepancies between project default variants and published metadata.
 
-Bài học muốn bạn nhớ cả hai kiểu test: **local source integration** và **published binary compatibility**. Một kiểu không thay thế kiểu kia.
+This lesson wants you to remember both test modes: **local source integration** and **published binary compatibility**. One does not replace the other.
 
-## 10. Tự động và tường minh: thứ tự cân nhắc thiết kế
+## 10. Automatic vs. Explicit: Design Decision Order
 
-Khi consumer phụ thuộc một local included project, hãy hỏi theo thứ tự:
+When a consumer depends on a local included project, ask in order:
 
-1. **Included build đã có `settings.gradle(.kts)` hợp lệ?** `includeBuild` trỏ đúng directory?
-2. **Project target có group/name đúng external GAV?** Nếu có, thử auto substitution trước.
-3. **Version đang yêu cầu có khác local version?** Điều đó thường **không ngăn** auto mapping theo group/name.
-4. **Tên artifact đã tùy chỉnh khi publish?** Nếu published artifactId khác project name, cần explicit mapping.
-5. **Có nhiều publications hoặc non-default variants?** Explicit mapping có thể chỉ giải quyết identity, chưa đủ đảm bảo behavior.
-6. **Có nhiều project trong included build?** Map đúng `project(":path")` của included build.
-7. **Consumer cần bản Maven published?** Dùng configuration không áp global rules hoặc separate non-composite build.
-8. **Build cần chạy độc lập?** Đảm bảo included build tự có repositories/Gradle properties/toolchains; không giả định composite settings lan vào nó.
-9. **Là Gradle plugin chứ không phải Java library?** Kiểm `pluginManagement.includeBuild`/plugin resolution thay vì chỉ dependency substitution.
-10. **Có nguy cơ namespace collision?** Giữ build-tree paths duy nhất và kiểm tên included builds.
+1. **Does the included build have a valid `settings.gradle(.kts)`?** Does `includeBuild` point to the right directory?
+2. **Does the target project have group/name matching the external GAV?** If yes, try auto substitution first.
+3. **Does the requested version differ from the local version?** That normally **does not prevent** auto mapping by group/name.
+4. **Was the artifact name customized on publish?** If published artifactId differs from project name, explicit mapping is needed.
+5. **Are there multiple publications or non-default variants?** Explicit mapping may only solve identity without guaranteeing behavior.
+6. **Are there multiple projects in the included build?** Map to the exact `project(":path")` inside the included build.
+7. **Does the consumer need the Maven-published artifact?** Use a configuration disabling global rules or a separate non-composite build.
+8. **Does the build need to run standalone?** Ensure the included build has its own repositories/Gradle properties/toolchains; do not assume composite settings leak into it.
+9. **Is it a Gradle plugin rather than a Java library?** Check `pluginManagement.includeBuild`/plugin resolution instead of only dependency substitution.
+10. **Is there a risk of namespace collision?** Keep build-tree paths unique and check included build names.
 
-### 10.1. Bảng quyết định nhanh
+### 10.1. Quick Decision Table
 
-| Tình huống | Cơ chế nên dùng | Lý do |
+| Scenario | Mechanism to Use | Reason |
 | --- | --- | --- |
-| Included project `group:name` đúng module GAV | `includeBuild("../lib")` | Auto substitution là đủ |
-| Project không có group | Đặt group đúng, hoặc explicit substitute | Tránh identity `undefined:name` |
-| `artifactId` khi publish khác project name | `includeBuild { dependencySubstitution { ... } }` | Default mapping không biết alias phát hành |
-| Maven publication groupId đổi riêng | Explicit substitute hoặc đồng bộ group | GAV khác mặc định |
-| Multi-project included build | Auto cho từng project đúng group/name; explicit cho aliases | Target `project(":sub")` |
-| Nhiều publications từ một project | Cân nhắc tách project/variants; explicit map khi phù hợp | Default project target có giới hạn |
-| So sánh published JAR và local classes | `useGlobalDependencySubstitutionRules=false` trên config riêng | Không muốn global rule thay GAV |
-| Chạy một included task không phải dependency | `gradle.includedBuild("...").task(":task")` | Task reference khác project dependency |
-| Dùng Gradle plugin từ local build | `pluginManagement { includeBuild("build-logic") }` | Plugin marker/ID resolution |
-| Tạm thử local fork | `--include-build ../fork` hoặc includeBuild trong settings | Không cần publish fork |
-| Muốn build độc lập để release | Bỏ composite dependency override, resolve Maven GAV thật | Kiểm published artifact |
+| Included project `group:name` matches module GAV | `includeBuild("../lib")` | Auto substitution is sufficient |
+| Project lacks a group | Set proper group, or explicit substitute | Avoid `undefined:name` identity |
+| Published `artifactId` differs from project name | `includeBuild { dependencySubstitution { ... } }` | Default mapping does not know published alias |
+| Maven publication changes groupId separately | Explicit substitute or align group | GAV differs from default |
+| Multi-project included build | Auto for projects with matching group/name; explicit for aliases | Target `project(":sub")` |
+| Multiple publications from one project | Consider splitting projects/variants; explicit map where appropriate | Default project target has limits |
+| Comparing published JAR and local classes | `useGlobalDependencySubstitutionRules=false` on dedicated config | Prevent global rule from replacing GAV |
+| Running an included task that isn't a dependency | `gradle.includedBuild("...").task(":task")` | Task reference differs from project dependency |
+| Using a Gradle plugin from a local build | `pluginManagement { includeBuild("build-logic") }` | Plugin marker/ID resolution |
+| Temporarily testing a local fork | `--include-build ../fork` or includeBuild in settings | No need to publish fork |
+| Standalone release build | Remove composite dependency override, resolve real Maven GAV | Verify published artifact |
 
-## 11. Substitution của composite và `resolutionStrategy.dependencySubstitution` khác nhau thế nào?
+## 11. How Does Composite Substitution Differ from `resolutionStrategy.dependencySubstitution`?
 
-Bạn có thể gặp API cùng tên trong **hai vị trí**.
+You may encounter similarly named APIs in **two places**.
 
-### 11.1. Cấp includeBuild (settings) — target ở build khác
+### 11.1. includeBuild Level (Settings) — Target in Another Build
 
 ```kotlin
 // consumer/settings.gradle.kts
@@ -739,12 +739,12 @@ includeBuild("../number-utils") {
 }
 ```
 
-Đây là cách đặt rule cho **included build**. `project(":")` được hiểu trong **context của included build**.
+This sets rules for an **included build**. `project(":")` is interpreted in the **context of the included build**.
 
-### 11.2. Cấp configuration (project build script) — target cùng build
+### 11.2. Configuration Level (Project Build Script) — Target in Same Build
 
 ```kotlin
-// Trong một multi-project build có include(":app", ":util").
+// Inside a multi-project build that has include(":app", ":util").
 configurations.configureEach {
     resolutionStrategy.dependencySubstitution {
         substitute(module("com.vendor:util"))
@@ -754,11 +754,11 @@ configurations.configureEach {
 }
 ```
 
-Đây là rule **trong configurations của build hiện tại**. `project(":util")` phải hiện diện trong project hierarchy hiện tại. Nó **không tự include** một external build hoặc thay một project path nằm ngoài settings.
+This is a rule **within configurations of the current build**. `project(":util")` must exist in the current project hierarchy. It **does not automatically include** an external build or swap in a project path outside settings.
 
-### 11.3. Có thể đổi project dependency thành module không?
+### 11.3. Can a Project Dependency Be Swapped for a Module?
 
-Trong một multi-project build, Gradle cũng hỗ trợ:
+Within a multi-project build, Gradle also supports:
 
 ```kotlin
 configurations.configureEach {
@@ -769,24 +769,24 @@ configurations.configureEach {
 }
 ```
 
-Đây là **mẫu khác**, dùng khi một project trong cùng build được thay bằng binary remote để tăng tốc hoặc so sánh. Phải có module version thực và repository phù hợp. Đừng áp dụng nó để “tắt” included-build global substitution nếu mục tiêu chỉ là kiểm published artifact: khi đó thường dùng `useGlobalDependencySubstitutionRules=false` theo configuration.
+This is a **different pattern**, used when a project in the same build is replaced by a remote binary for speed or comparison. A real module version and appropriate repository must exist. Do not use this to “disable” included-build global substitution if the goal is merely to verify a published artifact: for that, typically use `useGlobalDependencySubstitutionRules=false` per configuration.
 
-## 12. Không được dùng `project(":included-build")` qua ranh giới build
+## 12. Do Not Use `project(":included-build")` Across Build Boundaries
 
-Một anti-pattern phổ biến:
+A common antipattern:
 
 ```kotlin
 // consumer-app/build.gradle.kts
 dependencies {
-    // SAI nếu number-utils là root project của included build,
-    // không phải subproject của consumer-app:
+    // WRONG if number-utils is the root project of an included build,
+    // not a subproject of consumer-app:
     implementation(project(":number-utils"))
 }
 ```
 
-Gradle có thể báo `UnknownProjectException` hoặc `Project with path ... could not be found`. Lỗi này **không giải quyết** bằng cách đổi tên artifact file hoặc project version.
+Gradle may report `UnknownProjectException` or `Project with path ... could not be found`. This error is **not fixed** by renaming the artifact file or changing the project version.
 
-Thay đúng:
+Right replacement:
 
 ```kotlin
 dependencies {
@@ -794,20 +794,20 @@ dependencies {
 }
 ```
 
-và:
+and:
 
 ```kotlin
 // consumer-app/settings.gradle.kts
 includeBuild("../number-utils")
 ```
 
-Sau đó Gradle tự mapping nếu group/name phù hợp. Nếu không, khai báo explicit substitution trong `includeBuild` như phần 6.
+Gradle then maps automatically if group/name match. Otherwise, declare explicit substitution inside `includeBuild` as in section 6.
 
-**Tại sao Gradle thiết kế vậy?** Included build là một **build độc lập** có settings graph riêng. Module coordinates là hợp đồng mà các builds dùng để tham chiếu nhau, tương tự cách consumers bên ngoài yêu cầu artifacts trong Maven repository.
+**Why did Gradle design it this way?** An included build is an **independent build** with its own settings graph. Module coordinates are the contract builds use to reference one another, just as external consumers request artifacts from a Maven repository.
 
-## 13. Included builds không chia sẻ cấu hình ngầm
+## 13. Included Builds Do Not Implicitly Share Configuration
 
-Ví dụ consumer có:
+For example, if the consumer has:
 
 ```kotlin
 // consumer-app/build.gradle.kts
@@ -816,33 +816,33 @@ repositories {
 }
 ```
 
-Không có nghĩa build `number-utils` tự nhận cùng `mavenCentral()`. Nếu `number-utils` có dependency bên ngoài, cần khai báo repositories **trong chính build đó** hoặc theo cơ chế cấu hình chung được hỗ trợ.
+that does not mean build `number-utils` automatically receives `mavenCentral()`. If `number-utils` has external dependencies, repositories must be declared **inside that build itself** or via a supported shared configuration mechanism.
 
-Tương tự:
+Similarly:
 
-- `gradle/libs.versions.toml` của consumer không tự sinh `libs` accessors trong included build.
-- `gradle.properties` ở root consumer chứa user-defined property không tự thành property riêng trong included build.
-- `pluginManagement.repositories` của consumer không tự cấu hình plugin repositories cho mọi included build.
-- `java.toolchain=17` trong consumer không buộc compiler của library build cũng dùng 17.
-- Chỉ có cùng parent directory trên filesystem không biến hai builds thành một multi-project.
-- Build logic plugins trong `build-logic` phải được setup theo included build/plugin management semantics riêng.
+- Consumer's `gradle/libs.versions.toml` does not generate `libs` accessors inside the included build.
+- Consumer root's `gradle.properties` containing user-defined properties does not automatically become properties inside the included build.
+- Consumer's `pluginManagement.repositories` does not configure plugin repositories for all included builds.
+- `java.toolchain=17` in the consumer does not force the library build's compiler to use 17.
+- Merely sharing a parent filesystem directory does not merge two builds into a multi-project build.
+- Build logic plugins in `build-logic` must be set up per included-build/plugin-management semantics.
 
-**Cách quản lý:** mỗi build nên tự chạy `./gradlew build` hoặc chạy bằng Wrapper tương thích của workspace/CI; xác định shared conventions/versions một cách có chủ đích. Với credentials, dùng CI secret injection/environment hoặc user-home config theo policy, không copy token vào nhiều Gradle files.
+**How to manage:** each build should be able to run `./gradlew build` on its own or via the workspace/CI's compatible Wrapper; define shared conventions/versions intentionally. For credentials, use CI secret injection/environment or user-home config per policy rather than copying tokens across Gradle files.
 
-### 13.1. Lệnh kiểm tra included build độc lập
+### 13.1. Command to Check an Included Build Independently
 
-Từ `composite-playground/number-utils`, có thể dùng Gradle Wrapper tương thích được chuẩn bị riêng hoặc đi đường từ consumer:
+From `composite-playground/number-utils`, you can use a separately prepared compatible Gradle Wrapper or invoke it from the consumer:
 
 ```bash
 cd ../consumer-app
 ./gradlew :number-utils:build
 ```
 
-Task path ở ví dụ này dùng build-tree name `number-utils`. Nó cho phép chạy task của included build từ composite root, **không có nghĩa `number-utils` là subproject**. Nếu build con có Wrapper riêng, cũng có thể `cd ../number-utils && ./gradlew build` để xác nhận isolation.
+The task path in this example uses build-tree name `number-utils`. It lets you run an included build's task from the composite root; it **does not mean `number-utils` is a subproject**. If the child build has its own Wrapper, you can also run `cd ../number-utils && ./gradlew build` to verify isolation.
 
-### 13.2. Build tree paths phải duy nhất
+### 13.2. Build Tree Paths Must Be Unique
 
-Khi nhiều included builds có tên thư mục giống nhau hoặc trùng path với root subproject, Gradle có thể báo collision. Có thể đổi build identity tại include:
+When multiple included builds have the same directory name or collide with a root subproject path, Gradle can report a collision. You can rename the build identity on inclusion:
 
 ```kotlin
 includeBuild("../number-utils") {
@@ -850,13 +850,13 @@ includeBuild("../number-utils") {
 }
 ```
 
-Đây là **một phương án thay thế** cho auto include trong demo nếu thực sự cần tránh namespace clash. Nó thay đổi **build-tree path để gọi task**, không tự đổi Java `project.group` hoặc Maven `artifactId`, và không tự chữa sai group/name.
+This is **an alternative** to the demo's auto include if you actually need to avoid a namespace clash. It changes the **build-tree path for invoking tasks**; it does not change Java `project.group` or Maven `artifactId`, and does not fix wrong group/name.
 
-Để khớp module, vẫn phải đảm bảo `project.group:project.name` hoặc explicit mapping.
+To match modules, you must still ensure `project.group:project.name` or explicit mapping.
 
-## 14. Plugin build logic: đừng nhầm plugin resolution với library substitution
+## 14. Plugin Build Logic: Do Not Confuse Plugin Resolution with Library Substitution
 
-Composite builds cũng thường dùng để phát triển Gradle plugins/convention plugins, ví dụ:
+Composite builds are also frequently used to develop Gradle plugins/convention plugins, for example:
 
 ```text
 my-app/
@@ -867,7 +867,7 @@ my-app/
     └── build.gradle.kts
 ```
 
-Nếu muốn **settings plugin** hoặc Gradle plugin dùng trong `plugins { }`, Gradle hướng dẫn:
+If you want a **settings plugin** or Gradle plugin used in `plugins { }`, Gradle instructs:
 
 ```kotlin
 // settings.gradle.kts
@@ -879,7 +879,7 @@ pluginManagement {
 }
 ```
 
-Sau đó application project có thể:
+Then an application project can do:
 
 ```kotlin
 plugins {
@@ -887,27 +887,27 @@ plugins {
 }
 ```
 
-Đây là **mẫu kiến trúc**, chưa runnable vì bạn còn phải định nghĩa một Gradle plugin với ID `company.java-conventions` trong `build-logic` và publish/setup plugin declaration đúng.
+This is an **architectural pattern**, not runnable as-is because you must still define a Gradle plugin with ID `company.java-conventions` inside `build-logic` and set up its plugin declaration properly.
 
-**Sự khác nhau:**
+**The differences:**
 
-- `implementation("org.example.math:number-utils:...")` cần **module dependency substitution**.
-- `plugins { id("company.java-conventions") }` cần **plugin resolution**, có thể qua `pluginManagement.includeBuild`.
-- `includeBuild("build-logic")` ở settings thường dùng cho project build logic; với settings plugins phải dùng `pluginManagement.includeBuild`.
-- Không suy rằng một build được include để resolve Gradle plugin cũng là Java library dependency mà mọi `implementation(...)` tự động thấy theo plugin ID.
-- Đừng dùng `project(":build-logic")` để cross-build apply plugin.
+- `implementation("org.example.math:number-utils:...")` requires **module dependency substitution**.
+- `plugins { id("company.java-conventions") }` requires **plugin resolution**, potentially via `pluginManagement.includeBuild`.
+- Top-level `includeBuild("build-logic")` in settings is often used for project build logic; for settings plugins you must use `pluginManagement.includeBuild`.
+- Do not assume a build included to resolve a Gradle plugin is also a Java library dependency visible to `implementation(...)` by plugin ID.
+- Do not use `project(":build-logic")` to apply a plugin across builds.
 
-Bài này ưu tiên **module substitution** cho Java libraries. Plugin resolution nên được xử lý theo đúng Gradle plugin development workflow.
+This lesson prioritizes **module substitution** for Java libraries. Plugin resolution should follow the proper Gradle plugin development workflow.
 
-## 15. Case study: fork của một thư viện đã publish với tọa độ không tương thích
+## 15. Case Study: Fork of a Published Library with Incompatible Coordinates
 
-Giả sử công ty sử dụng:
+Suppose your company uses:
 
 ```text
 com.partner:validation-core:3.2.0
 ```
 
-Bạn clone source fork thành Gradle build:
+You clone a source fork into a Gradle build:
 
 ```text
 ../validation-fork/
@@ -915,9 +915,9 @@ Bạn clone source fork thành Gradle build:
   build.gradle.kts     -> group = "com.myteam"
 ```
 
-Auto identity thành `com.myteam:validation-fork`, không trùng Maven GAV cũ. Nhưng bạn muốn test app với patched source **mà không sửa dependencies** ở hàng chục modules.
+Auto identity becomes `com.myteam:validation-fork`, which does not match the original Maven GAV. Yet you want to test the app against the patched source **without editing dependencies** across dozens of modules.
 
-Trong consumer settings:
+In consumer settings:
 
 ```kotlin
 includeBuild("../validation-fork") {
@@ -928,7 +928,7 @@ includeBuild("../validation-fork") {
 }
 ```
 
-Giữ nguyên dependency ở các project consumer:
+Keep the dependency untouched in consumer projects:
 
 ```kotlin
 dependencies {
@@ -936,37 +936,37 @@ dependencies {
 }
 ```
 
-Nếu fork vẫn công bố một Java-consumable project variant tương thích, Gradle sẽ chọn patched local source. Tất cả project trong **composite context** request module khớp có thể được ảnh hưởng — vì thế đây là cơ chế mạnh, cần review phạm vi.
+If the fork still exposes a compatible Java-consumable project variant, Gradle selects the patched local source. Every project in the **composite context** requesting the matching module can be affected — making this a powerful mechanism whose scope should be reviewed carefully.
 
-**Quan trọng:** không nên commit local absolute paths hoặc mapping fork vào production release settings khi chỉ nhằm thử cá nhân. Dùng một checkout layout có thể tái lập hoặc bật mapping qua branch/dev-only policy rõ ràng. CI release cần kiểm published binary thật khi mục tiêu là tái hiện Maven artifact.
+**Important:** do not commit local absolute paths or fork mappings into production release settings when meant only for personal testing. Use a reproducible checkout layout or enable mappings via a clear branch/dev-only policy. Release CI must test the actual published binary when the goal is reproducing the Maven artifact.
 
-### 15.1. “Đổi dependency version sang fork version” không đủ
+### 15.1. “Changing the Dependency Version to the Fork Version” Is Not Enough
 
-Nếu consumer đổi:
+If the consumer changes to:
 
 ```kotlin
 implementation("com.partner:validation-core:3.2.1-SNAPSHOT")
 ```
 
-nhưng fork vẫn `group=com.myteam` và `name=validation-fork`, **auto substitution không xảy ra**. Version mới không giúp group/name match. Cần thay đúng identity của included project hoặc explicit mapping.
+while the fork still has `group=com.myteam` and `name=validation-fork`, **auto substitution does not occur**. A new version does not make group/name match. You must align the included project's identity or add explicit mapping.
 
-### 15.2. Kiểm chứng có đang chạy fork không
+### 15.2. Verifying Whether the Fork Is Actually Running
 
-Có thể:
+You can:
 
-- Chạy `dependencyInsight` cho module để thấy project selected.
-- Thêm unit test của bug đã sửa chỉ pass trên fork.
-- Dùng một API hoặc behavior kiểm chứng sự thay đổi cụ thể, không thêm code “print fork” vào production tùy tiện.
-- So task graph để chắc included build compile task có chạy.
-- Chạy kiểm thử với **published module không substitution** để đối chiếu; nếu kết quả giống nhau, xem lại case có thực sự exercise code đã sửa.
+- Run `dependencyInsight` on the module to see the selected project.
+- Add a unit test for the fixed bug that only passes on the fork.
+- Verify via an API or observable behavior change rather than leaving arbitrary “print fork” code in production.
+- Check the task graph to confirm the included build's compile task runs.
+- Run tests against the **published module without substitution** as a control; if results are identical, check whether the test case actually exercises the patched code path.
 
-Không kết luận chỉ bằng `BUILD SUCCESSFUL`, vì module fork có thể không được chọn hoặc app không đi vào code path cần test.
+Never conclude solely from `BUILD SUCCESSFUL`, as the fork module might not have been selected or the app might not have executed the code path under test.
 
-## 16. Composite substitution và version catalogs / dependency locking
+## 16. Composite Substitution and Version Catalogs / Dependency Locking
 
-### 16.1. Version catalog alias vẫn chỉ là module selector
+### 16.1. A Version Catalog Alias Is Still Just a Module Selector
 
-Trong `gradle/libs.versions.toml`:
+In `gradle/libs.versions.toml`:
 
 ```toml
 [versions]
@@ -979,7 +979,7 @@ number-utils = {
 }
 ```
 
-Trong Gradle Kotlin DSL:
+In Gradle Kotlin DSL:
 
 ```kotlin
 dependencies {
@@ -987,65 +987,65 @@ dependencies {
 }
 ```
 
-**Chú ý về TOML:** nếu muốn đặt inline table qua nhiều dòng, TOML phải tuân đúng cú pháp. Để dùng luôn trong build thật, viết một dòng:
+**TOML note:** if you format an inline table across multiple lines, TOML syntax rules apply (TOML 1.0 inline tables must be single-line). For actual use in a real build, write it on one line:
 
 ```toml
 [libraries]
 number-utils = { module = "org.example.math:number-utils", version.ref = "numberUtils" }
 ```
 
-Version catalog làm các aliases và requested coordinates nhất quán, nhưng **không chặn substitution**. Alias vẫn là một external module dependency; khi group/name khớp included project, Gradle có thể thay component bằng source local.
+Version catalogs keep aliases and requested coordinates consistent, yet **they do not prevent substitution**. An alias is still an external module dependency; when group/name match an included project, Gradle can swap the component for local source.
 
-### 16.2. Dependency locking có đủ chặn substitution không?
+### 16.2. Is Dependency Locking Enough to Block Substitution?
 
-Dependency locking giúp cố định selected **external module versions** theo configurations. Composite substitution lại thay external module selection thành **project component**. Vì vậy lock state không nên được coi là bằng chứng bạn đang chạy đúng published binary; phải nhìn resolved graph và kiểm CI không include local build khi cần kiểm release.
+Dependency locking pins selected **external module versions** per configuration. Composite substitution replaces an external module selection with a **project component**. Thus lock state must not be treated as proof you are running the exact published binary; inspect the resolved graph and ensure CI does not include local builds when verifying releases.
 
-Không chỉnh lockfiles tùy tiện chỉ để “chữa” composite mismatch; xác định có đang tiêu thụ local project hay external module trước.
+Do not arbitrarily edit lockfiles to “fix” composite mismatches; first determine whether you are consuming a local project or an external module.
 
-### 16.3. Dependency verification
+### 16.3. Dependency Verification
 
-Gradle dependency verification dùng checksum/PGP metadata để kiểm artifacts **được tải từ repositories**. Một local project được build từ source không giống tải binary JAR đã được review/checksum từ Maven. Substitution có thể chuyển nguồn code được thực thi mà không đi qua cùng kiểm tra external artifact ấy.
+Gradle dependency verification uses checksum/PGP metadata to check artifacts **downloaded from repositories**. Building a local project from source is not the same as downloading a reviewed/checksummed binary JAR from Maven. Substitution can switch the executed code source without going through those same external artifact checks.
 
-Để an toàn:
+To stay safe:
 
-1. Chỉ include trusted source builds.
-2. Review fork/commit và Gradle scripts/plugins của included build.
-3. Chạy tests trên composite **và** published release binary.
-4. Dùng dependency verification với external artifacts khi appropriate.
-5. Pin Gradle Wrapper/toolchains và CI environment.
+1. Only include trusted source builds.
+2. Review forks/commits and Gradle scripts/plugins of included builds.
+3. Run tests on both composite **and** published release binaries.
+4. Use dependency verification for external artifacts when appropriate.
+5. Pin Gradle Wrapper/toolchains and CI environments.
 
-## 17. Giới hạn quan trọng: publication metadata và project default configuration có thể khác nhau
+## 17. Important Limitation: Publication Metadata and Project Default Configuration Can Differ
 
-Tài liệu Gradle nêu rằng **substituted project dependency** tham chiếu **default configuration** của project target theo model composite; nếu artifacts/dependencies/capabilities được publish khác nội dung default, hai cách resolve có thể tạo kết quả khác nhau.
+Gradle documentation notes that a **substituted project dependency** targets the **default configuration** of the target project under the composite model; if published artifacts/dependencies/capabilities differ from default contents, the two resolution paths can yield different results.
 
-Ví dụ:
+Examples:
 
-- `maven-publish` custom POM dependencies khác project dependencies thực.
-- Publication thêm một artifact đặc biệt nhưng project default target không mang artifact đó.
-- Một project có nhiều publications với các coordinates/capabilities khác nhau.
-- Published module chỉ export custom variant hoặc custom classifier.
-- Metadata `.module` công bố capability/feature variant không có ở project target.
-- Một plugin publish relocation hoặc sửa POM dependency scopes riêng.
-- JAR phát hành đã được shade/relocate nhưng local Java project output chưa shade.
+- `maven-publish` customizes POM dependencies differently from actual project dependencies.
+- A publication adds a special artifact that the project's default target does not carry.
+- One project has multiple publications with different coordinates/capabilities.
+- The published module only exports a custom variant or custom classifier.
+- `.module` metadata declares a capability/feature variant missing on the project target.
+- A publishing plugin performs relocation or customizes POM dependency scopes.
+- The released JAR is shaded/relocated while the local Java project output is unshaded.
 
-**Explicit substitution chỉ sửa module identity**, không tự sao chép toàn bộ Maven POM, Gradle Module Metadata hay custom publication semantics vào project. Điều này có thể dẫn đến:
+**Explicit substitution only fixes module identity**; it does not automatically copy Maven POM, Gradle Module Metadata, or custom publication semantics onto the project. This can cause:
 
-- Consumer biên dịch với local project nhưng release JAR có ABI khác.
-- Local compilation thành công nhưng published binary thiếu class hoặc khác dependencies.
-- Một capability/variant được yêu cầu trên published module không được local project cung cấp.
-- Local tests xanh nhưng dependency graph trên clean CI release khác.
+- Consumer compiles against local project yet the release JAR has a different ABI.
+- Local compilation succeeds yet the published binary lacks a class or has different dependencies.
+- A capability/variant requested on the published module is not supplied by the local project.
+- Local tests are green yet the dependency graph in a clean release CI differs.
 
-**Cách xử lý:** đảm bảo Java components/variants thực sự tương thích, không chỉ group/name; test `publishToMavenLocal`/file-based repository rồi chạy consumer độc lập; nếu cần hoàn toàn giống binary release thì tắt substitution cho configuration/job tương ứng.
+**How to handle:** ensure Java components/variants are truly compatible, not just group/name; test `publishToMavenLocal`/file-based repository and run an independent consumer; if parity with the release binary is strictly needed, disable substitution for the relevant configuration/job.
 
-### 17.1. Vì sao custom `archiveBaseName` cũng đáng chú ý?
+### 17.1. Why Custom `archiveBaseName` Also Matters
 
-Nếu Java JAR tên `arithmetic-api-1.0.0.jar` nhưng project name là `number-utils`, không thể suy default mapping dựa vào file name. Tùy build, archive naming có thể gắn với publication artifact coordinates. Tài liệu Gradle liệt kê customized archive name và publication name mismatch là những tình huống có thể cần explicit substitutions.
+If the Java JAR is named `arithmetic-api-1.0.0.jar` while the project name is `number-utils`, default mapping cannot be inferred from the filename. Depending on the build, archive naming can tie into publication artifact coordinates. Gradle documentation lists customized archive names and publication name mismatches as cases that may need explicit substitutions.
 
-Tuy nhiên đổi `archiveBaseName` **không tự thay `project.name`**. Hãy xét đúng `MavenPublication.groupId/artifactId` và `project.group/name`, không chỉ nhìn tên file trong `build/libs`.
+However, changing `archiveBaseName` **does not automatically change `project.name`**. Inspect `MavenPublication.groupId/artifactId` and `project.group/name`, not just filenames in `build/libs`.
 
-## 18. Composite builds không tự tạo một “super-project” chung
+## 18. Composite Builds Do Not Automatically Create One Shared “Super-Project”
 
-Một composite root có thể có nhiều builds:
+A composite root can have multiple builds:
 
 ```text
 workspace/
@@ -1055,7 +1055,7 @@ workspace/
 └── app/settings.gradle.kts
 ```
 
-Bạn có thể include các builds:
+You can include the builds:
 
 ```kotlin
 rootProject.name = "composite-root"
@@ -1065,9 +1065,9 @@ includeBuild("../core")
 includeBuild("../app")
 ```
 
-Đây là **mẫu bố cục**, cần điều chỉnh các relative paths theo nơi `root/settings.gradle.kts` nằm. Các builds vẫn có settings/repositories/properties và tasks riêng.
+This is a **layout template**; adjust relative paths based on where `root/settings.gradle.kts` resides. Builds retain their own settings/repositories/properties and tasks.
 
-Không thể tự coi project `api` trong included build như `project(":api")` của root. Khi cần chỉ định một task ở included build, dùng:
+You cannot treat project `api` in an included build as `project(":api")` of the root. To reference a task in an included build, use:
 
 ```kotlin
 tasks.register("verifyApi") {
@@ -1075,11 +1075,11 @@ tasks.register("verifyApi") {
 }
 ```
 
-Đây là **cross-build task dependency**, không phải module substitution. Nó cho biết task nào chạy, nhưng không tự thêm `api` vào `runtimeClasspath` của ứng dụng. Muốn consume Java API, phải có `implementation("group:name:version")` và mapping/variants phù hợp.
+This is a **cross-build task dependency**, not module substitution. It specifies which task runs, without adding `api` to the application's `runtimeClasspath`. To consume a Java API, you must have `implementation("group:name:version")` and appropriate mapping/variants.
 
-### 18.1. Tên included build và namespace collisions
+### 18.1. Included Build Names and Namespace Collisions
 
-Gradle đòi hỏi các build-tree project identities duy nhất. Hai included builds có cùng build path hoặc trùng với path của project root có thể fail. Trong settings, có thể đặt:
+Gradle requires unique build-tree project identities. Two included builds with the same build path or colliding with a root project path can fail. In settings, you can set:
 
 ```kotlin
 includeBuild("../api") {
@@ -1087,132 +1087,132 @@ includeBuild("../api") {
 }
 ```
 
-Đây là alias build-tree path cho included build, **không** phải một Maven module alias tự động. Với composite lớn, đặt tên rõ và kiểm `./gradlew projects`/task graph thay vì sửa group/module identity chỉ để né collision.
+This is a build-tree path alias for the included build, **not** an automatic Maven module alias. In large composites, choose clear names and inspect `./gradlew projects`/task graphs rather than altering group/module identity just to dodge collisions.
 
-### 18.2. Self-inclusion của main build
+### 18.2. Self-Inclusion of the Main Build
 
-Mặc định, Gradle tạo auto substitutions cho **included builds**, không tự coi main build là một included build cung cấp mọi projects của nó cho các included builds khác. Theo Gradle, có thể dùng **self-inclusion**:
+By default, Gradle creates auto substitutions for **included builds**, without automatically treating the main build as an included build exposing all its projects to other included builds. Per Gradle docs, you can use **self-inclusion**:
 
 ```kotlin
-// settings.gradle.kts của main build, khi có nhu cầu thực sự:
+// Main build settings.gradle.kts, when genuinely needed:
 includeBuild(".")
 ```
 
-Khi đó main build có thể tham gia substitution identity bằng chính group/name projects của nó. Đây là **tính năng nâng cao**, có thể gây ambiguity nếu names trùng. Không thêm `includeBuild(".")` vào demo tự động phần 4; consumer không cần self-inclusion để thấy `number-utils`.
+Then the main build can participate in substitution identity via its own projects' group/name. This is an **advanced feature** that can cause ambiguity if names overlap. Do not add `includeBuild(".")` to the automatic demo in section 4; the consumer does not need self-inclusion to see `number-utils`.
 
-## 19. Performance và configuration-on-demand
+## 19. Performance and Configuration-on-Demand
 
-Để tạo auto substitution rules, Gradle cần xác định group/name các projects của included build. Với included build nhiều modules, Gradle có thể phải **configure toàn bộ projects** để khám phá chúng. Khi dùng explicit rules, Gradle có thể biết mapping mà không cần inspect mọi project ngay từ đầu.
+To build auto substitution rules, Gradle must determine the group/name of projects in included builds. With a multi-module included build, Gradle may have to **configure all projects** to discover them. With explicit rules, Gradle can know mappings without inspecting every project upfront.
 
-Theo tài liệu Gradle, với **Configuration-on-Demand** (tính năng có giới hạn cần cân nhắc):
+Per Gradle documentation, with **Configuration-on-Demand** (a feature with limitations to consider):
 
-- Default substitutions đòi Gradle inspect projects để nhận diện coordinates, thường gây configuration cost cao.
-- Explicit substitutions có thể giảm cấu hình không cần thiết, nhưng bạn **phải khai báo tất cả mappings muốn sử dụng** trong context đó.
-- Project không được mapping tường minh có thể bị xem như external dependency khi relying vào this mode.
-- Đây không phải lý do để mặc định bật Configuration-on-Demand cho mọi dự án; tương tác với composite và correctness phải được test.
+- Default substitutions require Gradle to inspect projects to discover coordinates, often causing high configuration cost.
+- Explicit substitutions can reduce unnecessary configuration, but you **must declare every mapping you intend to use** in that context.
+- Unmapped projects may be treated as external dependencies when relying on this mode.
+- This is not a reason to enable Configuration-on-Demand by default for all projects; interaction with composites and correctness must be tested.
 
-Một bảng cân nhắc:
+A trade-off table:
 
-| Mô hình | Chi phí cấu hình | Rủi ro |
+| Pattern | Configuration Cost | Risk |
 | --- | --- | --- |
-| Single included build với 1–2 projects, auto match | Thường đơn giản | Dễ bỏ sót name/group mismatch |
-| Included build hàng chục modules, auto discovery | Có thể cấu hình nhiều projects | Startup/configuration time |
-| Explicit mappings cho các modules cần dùng | Có thể giảm discover cost | Dễ thiếu mapping khi thêm module mới |
-| Composite với nhiều fork aliases | Mappings cần review kỹ | Thay nhầm module trên classpath |
-| Composite trùng publication variants | Không chỉ performance | Semantic mismatch giữa local và published |
+| Single included build with 1–2 projects, auto match | Usually simple | Easy to miss name/group mismatch |
+| Included build with dozens of modules, auto discovery | May configure many projects | Startup/configuration time |
+| Explicit mappings for needed modules | Can reduce discovery cost | Easy to miss mappings when new modules are added |
+| Composite with multiple fork aliases | Mappings require careful review | Accidentally substituting the wrong module on classpath |
+| Composite with overlapping publication variants | Not just performance | Semantic mismatch between local and published |
 
-Tối ưu theo **đo lường Gradle build performance/profile** và kết quả dependency graphs. Đừng sửa rules chỉ để giảm thời gian cấu hình rồi làm CI âm thầm dùng external artifact thay local source.
+Optimize based on **measured Gradle build performance/profiling** and dependency graph results. Do not tweak rules purely to shave configuration time if it causes CI to silently resolve external artifacts instead of local source.
 
-## 20. Những lỗi thường gặp và hướng khắc phục
+## 20. Common Errors and Remedies
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| Consumer vẫn tải Maven JAR thay vì local | `group:name` không khớp hoặc chưa include đúng build | Đọc project.group/name, includeBuild path, dependencyInsight |
-| `Could not find org.example.math:number-utils:...` | Không có substitution phù hợp và repository không có module | Sửa group/name hoặc explicit mapping; kiểm source path |
-| `UnknownProjectException` tại `project(":number-utils")` | Dùng project path của included build trong consumer | Dùng module notation + includeBuild |
-| `Project with path ':' not found` trong explicit mapping | Target included project path không đúng hoặc build không có root Java component | Kiểm `includeBuild { project(":") }` và included settings |
-| `No matching variant of project ... was found` | Local project không cung cấp Java variant consumer yêu cầu | Áp Java Library/Java plugin; kiểm attributes/capabilities |
-| Local module group là `undefined` | Quên cấu hình `group` | Đặt group đúng hoặc explicit mapping |
-| Đổi version nhưng local project vẫn được chọn | Auto substitution match group/name, không dựa version | Đây là expected behavior; tắt substitution nếu cần binary |
-| Đổi `artifactId` ở `maven-publish`, auto không chạy | Project name khác published artifactId | Explicit module→project mapping |
-| Có nhiều publications, app nhận sai variant | Một default project target không mô phỏng publication metadata | Chỉnh variants, tách projects hoặc test published binary |
-| Config substitution chỉ có ở consumer, included build test riêng fail | Rules không tự lan giữa builds | Cấu hình từng build cần thiết hoặc align group/name |
-| Included build thiếu Maven Central | Repositories không chia sẻ ngầm | Khai báo trong included build |
-| Included build không thấy `libs.xxx` catalog | Catalog của consumer không tự thừa kế | Import/define catalog cho included build riêng |
-| `implementation(project(":lib"))` fail khi lib là included build | Cross-build project notation sai | Dùng GAV + includeBuild |
-| `plugins { id("company.foo") }` không tìm thấy | Plugin resolution khác module substitution | `pluginManagement { includeBuild("build-logic") }` nếu là local plugin build |
-| `dependencyInsight` không thấy module GAV như mong đợi | Có conflict/other mapping/variant hoặc query sai | Kiểm full `dependencies` và configuration chính xác |
-| `runtimeClasspath` local, `publishedRuntimeClasspath` fail | Chưa có Maven repository/version thật, đã tắt global rules | Cấp repository + valid published GAV |
-| `run` pass trong composite, CI release fail | Local source khác released JAR/POM | Test external consumer không includeBuild |
-| Build-tree path collision | Hai builds/projects cùng namespace | `includeBuild { name = ... }` hoặc đổi project layout |
-| `--include-build` works CLI nhưng IDE không nhất quán | CLI flag không nằm trong checked-in settings | Đưa includeBuild vào settings khi cần stable setup |
-| Compilation chậm với nhiều included projects | Auto discovery/configuration overhead | Profile; explicit mappings khi có lợi |
-| Task executed lại dù source không đổi | Cache/inputs/tasks khác nhau hoặc build contexts | Kiểm Gradle task outcomes, build cache, configuration cache |
-| Checksum verification không báo cho local source | Không tải external artifact vì substitution | Review source/build logic, kiểm published artifact riêng |
+| Consumer still downloads Maven JAR instead of local | `group:name` mismatch or build not included | Inspect project.group/name, includeBuild path, dependencyInsight |
+| `Could not find org.example.math:number-utils:...` | No matching substitution and module absent from repository | Fix group/name or explicit mapping; check source path |
+| `UnknownProjectException` at `project(":number-utils")` | Using an included build project path in consumer | Use module notation + includeBuild |
+| `Project with path ':' not found` in explicit mapping | Target included project path wrong or build lacks root Java component | Check `includeBuild { project(":") }` and included settings |
+| `No matching variant of project ... was found` | Local project does not provide the Java variant consumer requests | Apply Java Library/Java plugin; check attributes/capabilities |
+| Local module group is `undefined` | Forgot to configure `group` | Set proper group or explicit mapping |
+| Version changed yet local project still selected | Auto substitution matches group/name, ignores version | Expected behavior; disable substitution if binary is needed |
+| Changed `artifactId` in `maven-publish`, auto doesn't run | Project name differs from published artifactId | Explicit module→project mapping |
+| Multiple publications, app gets wrong variant | Single default project target doesn't mimic publication metadata | Adjust variants, split projects, or test published binary |
+| Substitution config only in consumer, standalone included tests fail | Rules do not auto-propagate across builds | Configure each needed build or align group/name |
+| Included build lacks Maven Central | Repositories not implicitly shared | Declare inside the included build |
+| Included build cannot find `libs.xxx` catalog | Consumer's catalog not auto-inherited | Import/define catalog specifically for included build |
+| `implementation(project(":lib"))` fails when lib is included build | Invalid cross-build project notation | Use GAV + includeBuild |
+| `plugins { id("company.foo") }` not found | Plugin resolution differs from module substitution | `pluginManagement { includeBuild("build-logic") }` for local plugin build |
+| `dependencyInsight` does not show expected module GAV | Conflict/other mapping/variant or wrong query | Check full `dependencies` and exact configuration |
+| Local `runtimeClasspath`, `publishedRuntimeClasspath` fails | No real Maven repository/version, global rules disabled | Provide repository + valid published GAV |
+| `run` passes in composite, release CI fails | Local source differs from released JAR/POM | Test external consumer without includeBuild |
+| Build-tree path collision | Two builds/projects share namespace | `includeBuild { name = ... }` or change project layout |
+| `--include-build` works on CLI but IDE is inconsistent | CLI flag is not in checked-in settings | Put includeBuild in settings when a stable setup is needed |
+| Slow compilation with many included projects | Auto discovery/configuration overhead | Profile; use explicit mappings when beneficial |
+| Task re-executes even though source didn't change | Different cache/inputs/tasks or build contexts | Check Gradle task outcomes, build cache, configuration cache |
+| Checksum verification silent for local source | No external artifact downloaded due to substitution | Review source/build logic, check published artifact separately |
 
-### 20.1. Quy trình debug sáu bước
+### 20.1. Six-Step Debugging Process
 
-1. **Xác nhận build tree:** settings của consumer có `includeBuild("../number-utils")`, path tồn tại, included settings hợp lệ.
-2. **Kiểm mapping identity:** `project.group` và `project.name` của target, Maven GAV consumer yêu cầu.
-3. **Kiểm selected component:** chạy `./gradlew dependencies --configuration runtimeClasspath` và `dependencyInsight`.
-4. **Kiểm compilation/task graph:** chạy `./gradlew run --info` hoặc `./gradlew :number-utils:compileJava`, xem local build có task thực thi không.
-5. **Nếu explicit:** kiểm `module("group:name")` và `using(project(":path"))` bên trong đúng `includeBuild`; target path là path của included build.
-6. **Nếu published metadata khác:** thử tắt global rule trên configuration riêng hoặc chạy external consumer clean, so ABI/classpath/artifacts.
+1. **Verify build tree:** consumer settings has `includeBuild("../number-utils")`, path exists, included settings valid.
+2. **Check mapping identity:** target's `project.group` and `project.name` vs. consumer-requested Maven GAV.
+3. **Check selected component:** run `./gradlew dependencies --configuration runtimeClasspath` and `dependencyInsight`.
+4. **Check compilation/task graph:** run `./gradlew run --info` or `./gradlew :number-utils:compileJava` to see if local build tasks execute.
+5. **If explicit:** verify `module("group:name")` and `using(project(":path"))` inside the right `includeBuild`; target path belongs to the included build.
+6. **If published metadata differs:** disable global rules on a dedicated configuration or run a clean external consumer, comparing ABI/classpath/artifacts.
 
-Không chỉ dùng `--refresh-dependencies` để sửa một lỗi **mapping group/name**. Refresh repo metadata không giúp Gradle nhận diện một local project có identity sai.
+Do not rely solely on `--refresh-dependencies` to fix a **group/name mapping** bug. Refreshing repository metadata does not help Gradle recognize a local project with the wrong identity.
 
-## 21. CI và release: khi nào nên bật/tắt composite?
+## 21. CI and Releases: When to Enable/Disable Composite?
 
-### 21.1. Co-development CI
+### 21.1. Co-Development CI
 
-Một CI job tích hợp nhiều repositories có thể:
+A CI job integrating multiple repositories can:
 
 ```text
-Checkout consumer-app và number-utils cùng workspace layout
+Checkout consumer-app and number-utils in sibling workspace layout
       |
-Dùng Gradle Wrapper/Java 17 tương thích
+Use compatible Gradle Wrapper/Java 17
       |
 consumer-app/settings.gradle.kts includeBuild("../number-utils")
       |
 Gradle resolves org.example.math:number-utils -> local project
       |
-compile/test application và library outputs
+Compile/test application and library outputs
       |
-Báo cáo dependency graph + tests, không cần publish local JAR
+Report dependency graph + tests without publishing local JAR
 ```
 
-**Ưu điểm:** test code mới nhất của hai repositories cùng nhau, phát hiện API breaking change trước publication.
+**Benefit:** tests latest code across two repositories together, catching breaking API changes before publication.
 
-**Điều cần ghi lại:** commit SHA của **cả hai** builds. Nếu chỉ ghi SHA consumer rồi included build lấy branch HEAD khác, không thể tái tạo kết quả CI một cách đáng tin.
+**What to record:** commit SHAs of **both** builds. If you only record the consumer SHA while the included build pulls a moving branch HEAD, CI results cannot be reliably reproduced.
 
-### 21.2. Release/consumer compatibility CI
+### 21.2. Release/Consumer Compatibility CI
 
-Một job khác nên:
+Another job should:
 
-1. Build/publish candidate artifact vào sandbox Maven repository hoặc dùng approved release staging repository.
-2. Chạy **consumer độc lập**, không include source build cho module đó.
-3. Resolve đúng GAV/version từ repository.
-4. Dùng dependency verification/locking theo policy.
-5. Chạy tests/compatibility checks với binary/metadata thực tế.
-6. Xác minh artifact bytes, POM, Gradle Module Metadata và transitive deps.
-7. Chỉ promote/publish release sau approval và checks đầy đủ.
+1. Build/publish the candidate artifact to a sandbox Maven repository or an approved release staging repository.
+2. Run an **independent consumer**, without including the source build for that module.
+3. Resolve the exact GAV/version from the repository.
+4. Apply dependency verification/locking per policy.
+5. Run tests/compatibility checks against the actual binary/metadata.
+6. Verify artifact bytes, POM, Gradle Module Metadata, and transitive deps.
+7. Promote/publish the release only after full checks and approval.
 
-Điều này tránh vấn đề “composite chạy tốt nên chắc Maven artifact cũng tốt” khi custom publication và default project variants khác nhau.
+This prevents the “composite passed so the Maven artifact must be fine” trap when custom publications and default project variants diverge.
 
-### 21.3. Đừng để local substitution lén bật trong production
+### 21.3. Do Not Let Local Substitution Sneak into Production
 
-- Không để `includeBuild("../my-personal-fork")` cố định vào production settings nếu đường path là riêng máy developer.
-- Không dùng absolute paths như `C:\Users\someone\workspace\...` hoặc `/Users/someone/...` trong repository.
-- Nếu cần opt-in local fork, dùng Gradle property/environment với policy rõ, validate path và review CI.
-- Release pipeline nên có artifact provenance và kiểm selected components thật.
-- Nếu direct CLI `--include-build` dùng cho dev, document rằng nó thay dependency resolution khi chạy.
-- Không thay composite binary check bằng `publishToMavenLocal` không kiểm metadata production.
+- Do not leave `includeBuild("../my-personal-fork")` hardcoded in production settings if the path is personal to a developer's machine.
+- Do not use absolute paths like `C:\Users\someone\workspace\...` or `/Users/someone/...` in the repository.
+- If opt-in local forks are needed, use a Gradle property/environment variable under clear policy, validate paths, and review CI.
+- Release pipelines should track artifact provenance and check actual selected components.
+- If direct CLI `--include-build` is used for dev, document that it alters dependency resolution at runtime.
+- Do not replace composite binary verification with `publishToMavenLocal` that bypasses production metadata checks.
 
-## 22. Bài tập thực hành thêm
+## 22. Additional Hands-On Exercises
 
-### Bài 1 — Sửa source để thấy local substitution
+### Exercise 1 — Edit Source to See Local Substitution
 
-Từ demo baseline, đổi:
+From the baseline demo, change:
 
 ```java
 public static String origin() {
@@ -1220,104 +1220,104 @@ public static String origin() {
 }
 ```
 
-Chạy `./gradlew -q run` trong consumer. Kỳ vọng:
+Run `./gradlew -q run` in the consumer. Expected:
 
 ```text
 ORIGIN=LOCAL_PATCH
 SUM=5
 ```
 
-Không cần publish Maven JAR. Điều này là bằng chứng trực tiếp code local thay đổi được consume qua composite.
+No Maven JAR publish needed. This is direct proof that changed local code is consumed via the composite.
 
-### Bài 2 — Sửa group cho sai
+### Exercise 2 — Break Group Intentionally
 
-Đổi `number-utils`:
+Change `number-utils`:
 
 ```kotlin
 group = "org.different"
 ```
 
-Consumer vẫn request `org.example.math:number-utils:99.99.99`. Không có explicit mapping/repository, resolution sẽ fail. Khôi phục `group` hoặc khai báo correct explicit substitute. Đừng sửa version để cứu group mismatch.
+Consumer still requests `org.example.math:number-utils:99.99.99`. Without explicit mapping or a repository, resolution fails. Restore `group` or declare the right explicit substitute. Do not alter version to fix a group mismatch.
 
-### Bài 3 — Đổi published artifactId nhưng giữ project name
+### Exercise 3 — Change Published artifactId While Keeping Project Name
 
-Dùng `maven-publish` để publish `org.example.math:arithmetic-api` từ project vẫn tên `number-utils`. Consumer yêu cầu `arithmetic-api`. Quan sát auto substitution không nhận dạng alias đó; thêm rule explicit tới `project(":")`. Phân biệt publication coordinates và project identity.
+Use `maven-publish` to publish `org.example.math:arithmetic-api` from a project still named `number-utils`. Consumer requests `arithmetic-api`. Observe auto substitution failing to recognize that alias; add an explicit rule pointing to `project(":")`. Distinguish publication coordinates from project identity.
 
-### Bài 4 — Thử published binary
+### Exercise 4 — Test the Published Binary
 
-Publish hoặc có sẵn `org.example.math:number-utils:1.0.0` trong một Maven repository, rồi tạo `publishedRuntimeClasspath` tắt global rules như phần 9. Chạy `dependencies` trên hai configurations; xác nhận một bên project local, một bên external module. Không dùng version giả `99.99.99` khi muốn thử published artifact.
+Publish or make available `org.example.math:number-utils:1.0.0` in a Maven repository, then create `publishedRuntimeClasspath` with global rules disabled as in section 9. Run `dependencies` on both configurations; confirm one resolves to the local project and the other to the external module. Do not use fake version `99.99.99` when testing published artifacts.
 
-### Bài 5 — Multi-project mapping
+### Exercise 5 — Multi-Project Mapping
 
-Tạo included build với subprojects `:core` và `:formats`. Đặt explicit rules tới hai target project paths tương ứng. Thêm unit tests cho hai APIs trong consumer. Kiểm `dependencyInsight` và tasks thuộc included builds. Đừng dùng `project(":core")` trực tiếp ở consumer dependencies khi `core` không nằm trong consumer build.
+Create an included build with subprojects `:core` and `:formats`. Set explicit rules targeting both project paths. Add unit tests for both APIs in the consumer. Inspect `dependencyInsight` and tasks in the included builds. Do not use `project(":core")` directly in consumer dependencies when `core` is not in the consumer build.
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-Check Questions
 
-1. **`include` và `includeBuild` khác nhau ở đâu?** `include` tạo subprojects trong cùng build; `includeBuild` thêm một build độc lập vào composite.
-2. **Auto substitution dựa vào thông tin nào?** `project.group:project.name` của projects trong included build.
-3. **Version local `1.1.0-SNAPSHOT` có phải bằng consumer request `1.0.0`?** Không bắt buộc để auto mapping theo group/name.
-4. **Khi nào `MavenPublication.artifactId` khiến cần explicit mapping?** Khi artifactId được publish không bằng `project.name`.
-5. **Không đặt group thì auto identity thế nào?** Thường là `undefined:project-name`, không khớp GAV mong đợi.
-6. **Tại sao `implementation(project(":number-utils"))` sai với included build?** Project path không đi qua build boundary; cần module dependency rồi substitution.
-7. **`substitute(module("com.vendor:arithmetic-api")).using(project(":"))` trỏ tới root nào?** Root project **của included build** trong settings block đó.
-8. **Có cần publish vào Maven local trước khi auto substitution?** Không.
-9. **Explicit substitutions có tự áp dụng cho build con chạy độc lập không?** Không; rules được khai báo trong composite context không tự lan sang mọi build khác.
-10. **Tắt global substitution ở đâu để vẫn giữ local cho runtimeClasspath khác?** Trên `resolutionStrategy.useGlobalDependencySubstitutionRules=false` của một configuration riêng.
-11. **Tắt substitution có khiến Gradle tự tải binary `99.99.99` không?** Chỉ nếu module/version thật tồn tại trong repository được cấu hình.
-12. **Cùng một project publish hai JAR khác nhau, explicit mapping hai GAV tới một project là đủ chưa?** Không chắc; default target có thể không khớp từng publication metadata/artifact.
-13. **Build con có tự dùng repositories của consumer không?** Không; mỗi build có cấu hình độc lập.
-14. **Dùng `pluginManagement.includeBuild` cho gì?** Resolve Gradle plugins được cung cấp từ local plugin build.
-15. **`dependencyInsight` giúp xác nhận điều gì?** Module selector đã resolve tới project component hay external artifact trong một configuration.
-16. **Vì sao phải test published binary riêng?** Vì local project variants/classpath có thể khác POM/module metadata và packaged artifacts đã publish.
-17. **`includeBuild(".")` dùng khi nào?** Khi muốn main build tự tham gia substitution identity như một included build; không cần trong demo thông thường.
-18. **Có thể có nhiều included builds trùng build path không?** Không; composite cần identities duy nhất.
-19. **Dùng configuration-on-demand với auto discovery luôn nhanh hơn explicit rules?** Không; auto discovery có thể cần cấu hình nhiều projects.
-20. **Nếu build local sửa code nhưng app vẫn in kết quả cũ, kiểm gì trước?** Selected component trong `dependencyInsight`, task outcomes, classpath, code path và includeBuild/group/name.
+1. **How do `include` and `includeBuild` differ?** `include` creates subprojects in the same build; `includeBuild` adds an independent build to the composite.
+2. **What information does auto substitution rely on?** `project.group:project.name` of projects in the included build.
+3. **Must local version `1.1.0-SNAPSHOT` equal consumer request `1.0.0`?** Not required for auto mapping by group/name.
+4. **When does `MavenPublication.artifactId` require explicit mapping?** When the published artifactId does not equal `project.name`.
+5. **What is the auto identity if group is unset?** Typically `undefined:project-name`, failing to match the expected GAV.
+6. **Why is `implementation(project(":number-utils"))` wrong for an included build?** Project paths do not cross build boundaries; use a module dependency plus substitution.
+7. **Which root does `substitute(module("com.vendor:arithmetic-api")).using(project(":"))` target?** The root project **of the included build** inside that settings block.
+8. **Do you need to publish to Maven local before auto substitution?** No.
+9. **Do explicit substitutions apply automatically when the child build runs standalone?** No; rules declared in a composite context do not auto-propagate to other builds.
+10. **Where do you disable global substitution while keeping local substitution for another runtimeClasspath?** On `resolutionStrategy.useGlobalDependencySubstitutionRules=false` of a separate configuration.
+11. **Does disabling substitution make Gradle automatically download binary `99.99.99`?** Only if that real module/version exists in a configured repository.
+12. **If one project publishes two different JARs, is explicitly mapping both GAVs to one project enough?** Not necessarily; the default target may not match each publication's metadata/artifacts.
+13. **Does a child build automatically inherit the consumer's repositories?** No; each build configures independently.
+14. **What is `pluginManagement.includeBuild` used for?** Resolving Gradle plugins supplied by a local plugin build.
+15. **What does `dependencyInsight` confirm?** Whether a module selector resolved to a project component or an external artifact in a given configuration.
+16. **Why must published binaries be tested separately?** Because local project variants/classpaths can differ from published POM/module metadata and packaged artifacts.
+17. **When is `includeBuild(".")` used?** When you want the main build itself to participate in substitution identity like an included build; unnecessary in standard demos.
+18. **Can multiple included builds share the same build path?** No; composites require unique identities.
+19. **Is using configuration-on-demand with auto discovery always faster than explicit rules?** No; auto discovery may need to configure many projects.
+20. **If local build code is edited yet the app prints old results, what should you check first?** Selected component in `dependencyInsight`, task outcomes, classpath, code path, and includeBuild/group/name.
 
-## 24. Checklist trước khi merge composite configuration
+## 24. Checklist Before Merging Composite Configuration
 
-- [ ] `includeBuild` trỏ đúng **root directory của included build**, không phải một subproject folder không có settings.
-- [ ] Biết chính xác module coordinates consumer đang request.
-- [ ] `project.group` và `project.name` của included project khớp khi dùng auto substitution.
-- [ ] Nếu publication groupId/artifactId khác default identity, đã viết explicit mapping đúng.
-- [ ] Nếu nhiều included subprojects, `project(":path")` target ở đúng included build.
-- [ ] Không dùng `implementation(project(":external-build"))` qua build boundary.
-- [ ] Không trông đợi phiên bản Maven request khớp local project version để substitution xảy ra.
-- [ ] Test `dependencyInsight` xác nhận project local khi cần co-development.
-- [ ] Có test/CI riêng dùng **published binary** khi release metadata quan trọng.
-- [ ] External repositories và toolchains của mỗi included build được cấu hình độc lập.
-- [ ] Với build logic/plugins, xử lý `pluginManagement.includeBuild` đúng mục đích.
-- [ ] Với multiple publications/custom capabilities/variants, đánh giá khả năng default project target không tương đương published module.
-- [ ] Không dùng `--refresh-dependencies` thay cho sửa group/name mapping.
-- [ ] Đảm bảo build-tree paths unique, tránh collisions.
-- [ ] Nếu dùng Configuration-on-Demand, đánh giá chi phí auto discovery và mapping coverage.
-- [ ] Ghi lại commit SHA của mọi included source builds trong CI.
-- [ ] Không commit đường dẫn tuyệt đối hoặc local fork không tin cậy vào release settings.
-- [ ] Có Gradle Wrapper/JDK tương thích, test trên môi trường sạch.
-- [ ] Khi cần tắt substitutions để so artifact, chỉ tắt trên configuration/job chủ đích.
-- [ ] Không coi một lần `BUILD SUCCESSFUL` trong composite là bằng chứng publication Maven hoàn toàn tương đương.
+- [ ] `includeBuild` points to the exact **root directory of the included build**, not a subproject folder without settings.
+- [ ] Know the exact module coordinates the consumer requests.
+- [ ] `project.group` and `project.name` of the included project match when using auto substitution.
+- [ ] If publication groupId/artifactId differs from default identity, proper explicit mapping is written.
+- [ ] If there are multiple included subprojects, `project(":path")` targets the right path in the included build.
+- [ ] Do not use `implementation(project(":external-build"))` across build boundaries.
+- [ ] Do not expect a requested Maven version to have to match the local project version for substitution to occur.
+- [ ] Verify with `dependencyInsight` that the local project is selected during co-development.
+- [ ] Have separate tests/CI using the **published binary** when release metadata matters.
+- [ ] External repositories and toolchains of each included build are configured independently.
+- [ ] For build logic/plugins, handle `pluginManagement.includeBuild` appropriately.
+- [ ] With multiple publications/custom capabilities/variants, assess whether the default project target is equivalent to the published module.
+- [ ] Do not use `--refresh-dependencies` in place of fixing group/name mapping.
+- [ ] Ensure build-tree paths are unique to avoid collisions.
+- [ ] If using Configuration-on-Demand, evaluate auto-discovery cost and mapping coverage.
+- [ ] Record commit SHAs of all included source builds in CI.
+- [ ] Never commit personal absolute paths or untrusted local forks into release settings.
+- [ ] Have compatible Gradle Wrapper/JDK and test in a clean environment.
+- [ ] When disabling substitutions to compare artifacts, only disable on the intended configuration/job.
+- [ ] Do not treat a single `BUILD SUCCESSFUL` in composite as proof of full Maven publication parity.
 
-## 25. Ghi nhớ
+## 25. Key Takeaways
 
-- **Composite build gồm các Gradle builds độc lập**. `includeBuild` khác `include`, và `project()` không vượt ranh giới build.
-- **Auto substitution dựa vào `group:name` của project**, không tự lấy GAV đặc biệt trong `maven-publish` và không yêu cầu phiên bản consumer giống `project.version`.
-- **Khi group/name lệch, dùng explicit mapping** trong `includeBuild { dependencySubstitution { substitute(module("g:a")).using(project(":path")) } }`.
-- **Tên file JAR, archiveBaseName, Maven artifactId và project.name không phải một giá trị bắt buộc trùng nhau**.
-- **Rules không tự lan tới mọi build context**, và các included builds không tự kế thừa repositories/version catalogs/Gradle properties của consumer.
-- **Local project substitution không bảo đảm giống published artifact** nếu publications/variants/POM/capabilities khác default configuration.
-- **`useGlobalDependencySubstitutionRules=false`** trên configuration riêng cho phép kiểm external binary mà không xóa toàn composite.
-- **`dependencyInsight` + task graph + integration tests** là bộ công cụ xác minh substitution thực sự.
-- **CI cần cả test source integration và test Maven publication** khi phát hành artifact.
-- **Plugin resolution là câu chuyện khác**: `pluginManagement.includeBuild` cho Gradle plugins.
+- **Composite builds consist of independent Gradle builds**. `includeBuild` differs from `include`, and `project()` does not cross build boundaries.
+- **Auto substitution relies on project `group:name`**, does not automatically read custom GAVs in `maven-publish`, and does not require the consumer version to match `project.version`.
+- **When group/name diverge, use explicit mapping** inside `includeBuild { dependencySubstitution { substitute(module("g:a")).using(project(":path")) } }`.
+- **JAR filename, archiveBaseName, Maven artifactId, and project.name do not have to be identical values**.
+- **Rules do not propagate automatically across all build contexts**, and included builds do not inherit consumer repositories/version catalogs/Gradle properties.
+- **Local project substitution does not guarantee equivalence to published artifacts** if publications/variants/POM/capabilities differ from the default configuration.
+- **`useGlobalDependencySubstitutionRules=false`** on a dedicated configuration allows checking external binaries without removing the entire composite.
+- **`dependencyInsight` + task graph + integration tests** are the toolkit for verifying real substitution.
+- **CI needs both source integration tests and Maven publication tests** when releasing artifacts.
+- **Plugin resolution is a separate mechanism**: `pluginManagement.includeBuild` for Gradle plugins.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Gradle — Composite Builds](https://docs.gradle.org/current/userguide/composite_builds.html): `includeBuild`, automatic substitutions từ `group:name`, explicit mappings, self-inclusion, disabling substitutions, publication limitations, build-tree paths.
-- [Gradle — Dependency Resolution Rules](https://docs.gradle.org/current/userguide/dependency_management.html): `resolutionStrategy.dependencySubstitution` trong configurations, module→project và project→module.
-- [Gradle — ConfigurableIncludedBuild.dependencySubstitution API](https://docs.gradle.org/current/kotlin-dsl/gradle/org.gradle.api.initialization/-configurable-included-build/dependency-substitution.html): Kotlin DSL API dành cho included build substitutions.
-- [Gradle — Settings.includeBuild API](https://docs.gradle.org/current/kotlin-dsl/gradle/org.gradle.api.initialization/-settings/include-build.html): included build root directory và configuration action.
-- [Gradle — Structuring and Organizing Gradle Projects](https://docs.gradle.org/current/userguide/organizing_build_logic.html): multi-project vs composite và build logic separation.
+- [Gradle — Composite Builds](https://docs.gradle.org/current/userguide/composite_builds.html): `includeBuild`, automatic substitutions via `group:name`, explicit mappings, self-inclusion, disabling substitutions, publication limitations, build-tree paths.
+- [Gradle — Dependency Resolution Rules](https://docs.gradle.org/current/userguide/dependency_management.html): `resolutionStrategy.dependencySubstitution` in configurations, module→project and project→module.
+- [Gradle — ConfigurableIncludedBuild.dependencySubstitution API](https://docs.gradle.org/current/kotlin-dsl/gradle/org.gradle.api.initialization/-configurable-included-build/dependency-substitution.html): Kotlin DSL API for included build substitutions.
+- [Gradle — Settings.includeBuild API](https://docs.gradle.org/current/kotlin-dsl/gradle/org.gradle.api.initialization/-settings/include-build.html): included build root directory and configuration action.
+- [Gradle — Structuring and Organizing Gradle Projects](https://docs.gradle.org/current/userguide/organizing_build_logic.html): multi-project vs. composite and build logic separation.
 - [Gradle — Maven Publish Plugin](https://docs.gradle.org/current/userguide/publishing_maven.html): GAV, custom artifactId, POM/Gradle Module Metadata, publications.
 - [Gradle — Viewing/Debugging Dependencies](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html): dependency report/`dependencyInsight`.
-- [Gradle — Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html): Java variants, consumable configurations và binary API/runtime dependencies.
-- [Gradle — Best Practices for Structuring Builds](https://docs.gradle.org/current/userguide/best_practices_structuring_builds.html): included build build logic, isolation, buildSrc differences.
+- [Gradle — Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html): Java variants, consumable configurations, and binary API/runtime dependencies.
+- [Gradle — Best Practices for Structuring Builds](https://docs.gradle.org/current/userguide/best_practices_structuring_builds.html): included build logic, isolation, buildSrc differences.

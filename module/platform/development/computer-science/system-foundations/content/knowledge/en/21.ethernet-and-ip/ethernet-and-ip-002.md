@@ -1,261 +1,261 @@
-# Switch, học địa chỉ, bảng chuyển tiếp và vòng lặp lớp liên kết
+# Switches, Address Learning, Forwarding Tables, and Link-Layer Loops
 
-Trong mạng Ethernet có dây, các thiết bị thường kết nối với nhau qua **switch** (bộ chuyển mạch). Switch nhận frame ở một cổng, đọc địa chỉ MAC và quyết định cổng nào cần gửi frame ra. Để làm được điều đó, switch tự học vị trí của các thiết bị từ địa chỉ MAC nguồn và lưu kết quả vào **bảng địa chỉ MAC** (*MAC address table*, còn gọi là bảng chuyển tiếp).
+In wired Ethernet networks, devices typically connect via a **switch**. A switch receives a frame on a port, reads the MAC address, and decides which port to send the frame out of. To do so, the switch learns the locations of devices from source MAC addresses and stores the results in a **MAC address table** (also called a forwarding table).
 
-Cơ chế học địa chỉ và chuyển tiếp giúp Ethernet hoạt động hiệu quả mà không cần gửi mọi frame đến mọi cổng. Tuy nhiên, khi các switch được nối thành nhiều đường dự phòng, mạng lớp liên kết có thể hình thành vòng lặp. Vì Ethernet truyền frame mà không có trường giới hạn số chặng như TTL của IP, vòng lặp lớp liên kết có thể làm frame lặp lại, gây bão broadcast và khiến bảng MAC dao động. Các giao thức như **Spanning Tree Protocol (STP)** và **Rapid Spanning Tree Protocol (RSTP)** được dùng để ngăn các đường nối tạo thành vòng lặp chuyển tiếp.
+Address learning and forwarding allow Ethernet to operate efficiently without sending every frame to every port. However, when switches are connected with multiple redundant links, a link-layer network can form loops. Because Ethernet transmits frames without a hop-limit field like IP's TTL, a link-layer loop can cause frames to circulate repeatedly, triggering broadcast storms and MAC table oscillation. Protocols such as **Spanning Tree Protocol (STP)** and **Rapid Spanning Tree Protocol (RSTP)** are used to prevent links from forming forwarding loops.
 
-## 1. Switch hoạt động ở lớp liên kết
+## 1. Switches Operate at the Data Link Layer
 
-Switch Ethernet truyền thống hoạt động chủ yếu ở **lớp liên kết dữ liệu (Layer 2)** của mô hình OSI. Nó xử lý frame Ethernet và dùng địa chỉ MAC để chuyển frame trong cùng miền lớp liên kết hoặc VLAN.
+A traditional Ethernet switch operates primarily at the **Data Link layer (Layer 2)** of the OSI model. It processes Ethernet frames and uses MAC addresses to forward frames within the same link-layer domain or VLAN.
 
-Một frame Ethernet thông thường chứa:
+A typical Ethernet frame contains:
 
-- Địa chỉ MAC đích (*destination MAC*).
-- Địa chỉ MAC nguồn (*source MAC*).
-- Trường loại hoặc độ dài (*EtherType/Length*).
-- Dữ liệu tải (*payload*).
-- Trường kiểm tra lỗi FCS ở cuối frame.
+- Destination MAC address (*destination MAC*).
+- Source MAC address (*source MAC*).
+- Type or length field (*EtherType/Length*).
+- Data load (*payload*).
+- Error-checking FCS field at the end of the frame.
 
-Switch thường không cần đọc địa chỉ IP bên trong payload để chuyển tiếp frame lớp 2. Nó tra cứu địa chỉ MAC đích trong bảng chuyển tiếp thuộc VLAN tương ứng, sau đó chọn cổng ra. Switch có thể hỗ trợ các chức năng lớp cao hơn, nhưng cơ chế học MAC cơ bản vẫn dựa trên frame Ethernet.
+A switch normally does not need to inspect the IP address inside the payload to forward a Layer 2 frame. It looks up the destination MAC address in the forwarding table for the corresponding VLAN, then selects an outgoing port. Switches may support higher-layer functions, but basic MAC learning remains grounded in Ethernet frames.
 
-### Hub, switch và router
+### Hubs, switches, and routers
 
-| Thiết bị | Cách xử lý chính | Phạm vi chuyển tiếp |
+| Device | Primary processing | Forwarding scope |
 |---|---|---|
-| Hub | Lặp tín hiệu nhận được ra các cổng khác, không học MAC | Một miền chia sẻ vật lý |
-| Switch Layer 2 | Học MAC nguồn, tra MAC đích và chuyển frame theo cổng | Miền lớp liên kết/VLAN |
-| Router hoặc switch Layer 3 | Tra địa chỉ IP và bảng định tuyến để chuyển gói giữa các mạng IP | Giữa các mạng hoặc VLAN |
+| Hub | Repeats received signal out other ports; does not learn MACs | Single shared physical domain |
+| Layer 2 Switch | Learns source MAC, looks up destination MAC, forwards frames by port | Link-layer domain / VLAN |
+| Router or Layer 3 Switch | Looks up IP address and routing table to forward packets between IP networks | Across networks or VLANs |
 
-Switch không tự động chuyển tiếp frame Ethernet sang một mạng IP khác. Khi thiết bị đích nằm ngoài subnet hoặc VLAN, host thường gửi frame đến MAC của default gateway; router hoặc thiết bị Layer 3 sẽ xử lý gói IP rồi tạo frame mới trên liên kết tiếp theo.
+A switch does not automatically forward an Ethernet frame into a different IP network. When the destination device lies outside the subnet or VLAN, a host typically sends the frame to the default gateway's MAC; a router or Layer 3 device processes the IP packet and builds a new frame on the next link.
 
-## 2. Bảng địa chỉ MAC là gì?
+## 2. What Is a MAC Address Table?
 
-**Bảng địa chỉ MAC** là cấu trúc dữ liệu mà switch dùng để ánh xạ địa chỉ MAC với cổng mà switch đã quan sát thấy địa chỉ đó. Trong nhiều thiết bị, bảng này còn gắn thông tin VLAN để phân biệt cùng một địa chỉ được học trong các miền lớp 2 khác nhau.
+A **MAC address table** is the data structure a switch uses to map a MAC address to the port on which the switch observed that address. On many devices, this table also records VLAN information to distinguish the same address learned in different Layer 2 domains.
 
-Một mục trong bảng có thể có dạng:
+An entry in the table may look like:
 
-| VLAN | Địa chỉ MAC | Cổng | Loại mục |
+| VLAN | MAC Address | Port | Entry Type |
 |---:|---|---|---|
-| 10 | 00:11:22:33:44:55 | Gi0/1 | Dynamic |
-| 10 | 00:11:22:33:44:66 | Gi0/2 | Dynamic |
-| 20 | 00:11:22:33:44:55 | Gi0/8 | Dynamic |
+| 10 | `00:11:22:33:44:55` | Gi0/1 | Dynamic |
+| 10 | `00:11:22:33:44:66` | Gi0/2 | Dynamic |
+| 20 | `00:11:22:33:44:55` | Gi0/8 | Dynamic |
 
-Ví dụ cho thấy cùng một địa chỉ MAC có thể xuất hiện trong các VLAN khác nhau. Switch dùng cặp thông tin VLAN và MAC để xác định mục phù hợp.
+The example shows that the same MAC address can appear in different VLANs. The switch uses the pair of VLAN and MAC information to identify the matching entry.
 
-Các mục phổ biến:
+Common entry types:
 
-- **Dynamic entry:** được switch tự học từ frame nhận vào và thường bị xóa sau một khoảng thời gian không được làm mới (*aging time*).
-- **Static entry:** do quản trị viên cấu hình, không được học tự động theo cách thông thường và có thể tồn tại cho đến khi bị xóa hoặc cấu hình thay đổi.
-- **Local hoặc system entry:** một số thiết bị giữ mục nội bộ phục vụ chức năng quản lý hay giao thức của chính switch.
+- **Dynamic entry:** learned automatically by the switch from incoming frames and usually removed after a period without refresh (*aging time*).
+- **Static entry:** configured by an administrator, not learned dynamically in the usual manner, and remains until removed or reconfigured.
+- **Local or system entry:** some devices retain internal entries for management or the switch's own protocol functions.
 
-Tên gọi, dung lượng, thời gian aging và cách hiển thị bảng phụ thuộc nhà sản xuất và hệ điều hành mạng. Bảng MAC thường được triển khai bằng bộ nhớ tra cứu phần cứng như CAM hoặc cấu trúc tương đương, nhưng không phải mọi nền tảng đều dùng cùng một thiết kế.
+Naming, capacity, aging timers, and table display formats depend on the vendor and network operating system. The MAC table is commonly implemented using hardware lookup memory such as CAM or an equivalent structure, though not every platform uses the exact same design.
 
-## 3. Switch học địa chỉ MAC như thế nào?
+## 3. How Does a Switch Learn MAC Addresses?
 
-Switch học địa chỉ từ **MAC nguồn** của frame đi vào. Khi nhận một frame, switch xác định VLAN của frame, đọc MAC nguồn rồi ghi nhận rằng địa chỉ đó có thể được tiếp cận qua cổng nhận frame.
+A switch learns addresses from the **source MAC** of incoming frames. Upon receiving a frame, the switch determines the frame's VLAN, reads the source MAC, and records that the address is reachable via the ingress port.
 
-Quy trình học khái quát:
+General learning workflow:
 
-1. Frame đi vào một cổng của switch.
-2. Switch xác định VLAN mà frame thuộc về dựa trên cấu hình cổng hoặc thẻ VLAN.
-3. Switch đọc địa chỉ MAC nguồn.
-4. Switch thêm hoặc cập nhật mục ánh xạ VLAN + MAC nguồn → cổng nhận.
-5. Switch đọc MAC đích để quyết định chuyển tiếp frame.
+1. A frame arrives on a switch port.
+2. The switch identifies the VLAN the frame belongs to based on port configuration or a VLAN tag.
+3. The switch reads the source MAC address.
+4. The switch adds or updates the mapping: VLAN + source MAC → ingress port.
+5. The switch reads the destination MAC to decide how to forward the frame.
 
-Ví dụ, PC-A có MAC AA:AA:AA:AA:AA:AA nối vào cổng Gi0/1 và gửi frame. Switch học rằng trong VLAN tương ứng, MAC AA:AA:AA:AA:AA:AA nằm sau cổng Gi0/1. Khi PC-A gửi frame lần sau, switch có thể dùng mục này để gửi frame trả về đúng cổng.
+For example, PC-A with MAC AA:AA:AA:AA:AA:AA connects to port Gi0/1 and sends a frame. The switch learns that in the corresponding VLAN, MAC AA:AA:AA:AA:AA:AA resides behind port Gi0/1. When a frame is later sent back to PC-A, the switch can use this entry to deliver the frame out the correct port.
 
-Nếu switch đã có mục cho MAC nguồn nhưng frame mới xuất hiện ở cổng khác trong cùng VLAN, switch có thể cập nhật mục sang cổng mới. Điều này hữu ích khi thiết bị di chuyển, nhưng nếu MAC liên tục xuất hiện luân phiên trên nhiều cổng, đó có thể là dấu hiệu vòng lặp lớp 2, cấu hình sai hoặc một tình huống di chuyển thiết bị bất thường. Hiện tượng này thường được gọi là **MAC flapping**.
+If the switch already has an entry for the source MAC but a new frame arrives on a different port in the same VLAN, the switch can update the entry to the new port. This is useful when a device moves, but if a MAC alternates repeatedly across multiple ports, it may indicate a Layer 2 loop, misconfiguration, or abnormal device movement. This phenomenon is commonly called **MAC flapping**.
 
-Switch không cần chờ một gói tin từ mọi thiết bị để xây dựng bảng. Nó học dần từ lưu lượng thực tế. Một thiết bị im lặng có thể chưa có mục trong bảng; mục dynamic cũng có thể hết hạn nếu không được làm mới trong thời gian aging.
+A switch does not need to wait for a packet from every device to build its table. It learns incrementally from live traffic. A silent device may not have a table entry yet; dynamic entries can also expire if not refreshed within the aging time.
 
-## 4. Switch chuyển tiếp frame như thế nào?
+## 4. How Does a Switch Forward Frames?
 
-Sau khi học MAC nguồn, switch tra cứu MAC đích trong bảng MAC của VLAN tương ứng. Có bốn tình huống quan trọng.
+After learning the source MAC, the switch looks up the destination MAC in the MAC table of the corresponding VLAN. There are four key cases.
 
-### 4.1. Unicast đã biết (known unicast)
+### 4.1. Known unicast
 
-Nếu MAC đích đã có trong bảng và cổng đích khác cổng nhận, switch chuyển frame ra cổng đã học. Frame không cần được phát ra mọi cổng trong VLAN.
+If the destination MAC is already in the table and the destination port differs from the ingress port, the switch forwards the frame out the learned port. The frame does not need to be sent to every port in the VLAN.
 
-Ví dụ:
+Example:
 
     PC-A -- Gi0/1 [Switch] Gi0/2 -- PC-B
 
-Nếu bảng MAC cho biết MAC của PC-B nằm ở Gi0/2, frame từ PC-A đến PC-B sẽ được chuyển ra Gi0/2.
+If the MAC table indicates PC-B's MAC is on Gi0/2, a frame from PC-A to PC-B is forwarded out Gi0/2.
 
-### 4.2. Unicast chưa biết (unknown unicast)
+### 4.2. Unknown unicast
 
-Nếu MAC đích chưa có trong bảng, switch thường **flood** frame ra các cổng khác thuộc cùng VLAN, ngoại trừ cổng nhận frame. Khi thiết bị đích phản hồi, switch học MAC nguồn của thiết bị đó và có thể chuyển tiếp các frame tiếp theo theo kiểu known unicast.
+If the destination MAC is not in the table, the switch typically **floods** the frame out other ports belonging to the same VLAN, excluding the ingress port. When the destination device responds, the switch learns that device's source MAC and can forward subsequent frames as known unicast.
 
-Flood unknown unicast là hành vi bình thường để mạng vẫn chuyển được frame khi switch chưa biết vị trí đích. Một số thiết bị có tính năng cấu hình hạn chế hoặc xử lý khác theo chính sách, nhưng không nên mặc định mọi switch đều flood trong mọi cấu hình.
+Unknown-unicast flooding is normal behavior that keeps the network delivering frames when the switch does not yet know the destination's location. Some devices have features to restrict or handle it differently by policy, so do not assume every switch floods under every configuration.
 
 ### 4.3. Broadcast
 
-Frame broadcast Ethernet có MAC đích FF:FF:FF:FF:FF:FF. Switch flood frame broadcast đến các cổng khác trong cùng VLAN theo quy tắc chuyển tiếp, trừ cổng nhận. Broadcast không được chuyển tự do sang VLAN khác qua switch Layer 2 thông thường.
+An Ethernet broadcast frame has destination MAC FF:FF:FF:FF:FF:FF. The switch floods broadcast frames to other ports in the same VLAN according to forwarding rules, excluding the ingress port. Broadcasts are not freely forwarded to other VLANs by a standard Layer 2 switch.
 
-Ví dụ, ARP Request IPv4 thường được gửi dưới dạng Ethernet broadcast để tìm MAC tương ứng với một địa chỉ IPv4 trong cùng mạng lớp 2.
+For example, an IPv4 ARP Request is normally sent as an Ethernet broadcast to find the MAC corresponding to an IPv4 address within the same Layer 2 network.
 
 ### 4.4. Multicast
 
-Địa chỉ MAC multicast biểu thị frame gửi đến một nhóm thiết bị. Nếu không có cơ chế tối ưu multicast, switch có thể flood frame multicast trong VLAN. Các tính năng như IGMP snooping có thể giúp switch chỉ gửi lưu lượng multicast IPv4 đến những cổng có thành viên nhóm phù hợp. Cách xử lý còn tùy giao thức multicast và cấu hình thiết bị.
+A multicast MAC address represents a frame sent to a group of devices. Without multicast optimization mechanisms, a switch may flood multicast frames within the VLAN. Features such as IGMP snooping can help the switch send IPv4 multicast traffic only to ports with corresponding group members. Exact handling depends on the multicast protocol and device configuration.
 
-### 4.5. Lọc frame trên cổng nhận
+### 4.5. Filtering frames on the ingress port
 
-Nếu bảng MAC chỉ ra MAC đích nằm cùng cổng mà frame vừa đi vào, switch thường không gửi frame trở lại chính cổng đó. Frame được lọc vì thiết bị đích nằm cùng phân đoạn phía sau cổng nhận, hoặc mục MAC cho biết không cần chuyển ra cổng khác.
+If the MAC table indicates the destination MAC lies on the same port the frame just entered, the switch typically does not send the frame back out that port. The frame is filtered because the destination device is on the same segment behind the ingress port, or the MAC entry indicates no cross-port forwarding is needed.
 
-## 5. Ví dụ từng bước: hai máy tính qua một switch
+## 5. Step-by-Step Example: Two Computers Through One Switch
 
-Giả sử PC-A nối cổng 1, PC-B nối cổng 2 và cả hai thuộc VLAN 10. Ban đầu bảng MAC của switch chưa có địa chỉ của hai máy.
+Suppose PC-A connects to port 1, PC-B connects to port 2, and both belong to VLAN 10. Initially, the switch's MAC table contains neither machine's address.
 
-**Lần trao đổi đầu tiên:**
+**First exchange:**
 
-1. PC-A gửi frame broadcast ARP Request để hỏi ai đang có địa chỉ IP của PC-B.
-2. Switch nhận frame ở cổng 1 và học MAC nguồn của PC-A → cổng 1, VLAN 10.
-3. Vì frame có MAC đích broadcast, switch flood frame ra các cổng khác trong VLAN 10, bao gồm cổng 2.
-4. PC-B nhận ARP Request và gửi ARP Reply unicast về PC-A.
-5. Switch nhận Reply ở cổng 2, học MAC nguồn của PC-B → cổng 2, VLAN 10.
-6. MAC đích của Reply là PC-A, đã có trong bảng nên switch chuyển frame ra cổng 1.
+1. PC-A sends a broadcast ARP Request asking who has PC-B's IP address.
+2. The switch receives the frame on port 1 and learns PC-A's source MAC → port 1, VLAN 10.
+3. Because the destination MAC is broadcast, the switch floods the frame out other ports in VLAN 10, including port 2.
+4. PC-B receives the ARP Request and sends a unicast ARP Reply back to PC-A.
+5. The switch receives the Reply on port 2 and learns PC-B's source MAC → port 2, VLAN 10.
+6. The Reply's destination MAC is PC-A, which is already in the table, so the switch forwards the frame out port 1.
 
-Sau trao đổi, bảng có thể chứa:
+After the exchange, the table may contain:
 
-| VLAN | MAC | Cổng |
+| VLAN | MAC | Port |
 |---:|---|---|
 | 10 | MAC-PC-A | 1 |
 | 10 | MAC-PC-B | 2 |
 
-Các frame unicast tiếp theo giữa hai máy có thể được chuyển trực tiếp qua cổng tương ứng mà không cần flood toàn VLAN.
+Subsequent unicast frames between the two machines can be forwarded directly through the corresponding ports without flooding the entire VLAN.
 
-## 6. VLAN và phạm vi của bảng MAC
+## 6. VLANs and the Scope of the MAC Table
 
-**VLAN** (*Virtual LAN*) chia một hạ tầng switch vật lý thành nhiều miền lớp 2 logic. Mỗi VLAN có miền broadcast riêng. Cổng access thường được gán vào một VLAN; liên kết trunk có thể mang lưu lượng của nhiều VLAN thông qua thẻ VLAN IEEE 802.1Q.
+A **VLAN** (*Virtual LAN*) partitions a physical switch infrastructure into multiple logical Layer 2 domains. Each VLAN has its own broadcast domain. Access ports are typically assigned to one VLAN; trunk links can carry traffic for multiple VLANs using IEEE 802.1Q VLAN tags.
 
-Switch thường duy trì thông tin MAC theo VLAN. Vì vậy, MAC được học trong VLAN 10 không tự động có nghĩa thiết bị đó có thể được tìm thấy trong VLAN 20. Cùng một MAC có thể được học ở các cổng khác nhau trong các VLAN khác nhau.
+Switches normally maintain MAC information per VLAN. Therefore, a MAC learned in VLAN 10 does not automatically mean that device can be reached in VLAN 20. The same MAC can be learned on different ports in different VLANs.
 
     VLAN 10: PC-A ──┐                 ┌── PC-C
                     ├── Switch/Trunk ─┤
     VLAN 20: PC-B ──┘                 └── PC-D
 
-Các VLAN có thể đi qua cùng một switch hoặc liên kết trunk nhưng vẫn giữ miền broadcast riêng. Muốn thiết bị VLAN 10 giao tiếp với thiết bị VLAN 20, cần định tuyến liên VLAN (*inter-VLAN routing*) bằng router hoặc switch Layer 3 và có chính sách phù hợp.
+VLANs can share the same physical switch or trunk link while keeping separate broadcast domains. For a device in VLAN 10 to communicate with a device in VLAN 20, **inter-VLAN routing** via a router or Layer 3 switch is required along with appropriate policies.
 
-## 7. Aging: vì sao bảng MAC phải hết hạn?
+## 7. Aging: Why Must MAC Table Entries Expire?
 
-Thiết bị có thể tắt, chuyển cổng hoặc thay đổi cấu trúc mạng. Nếu switch giữ mọi mục MAC động mãi mãi, bảng có thể chứa thông tin cũ và chuyển frame sai cổng.
+Devices may power off, move to another port, or change network topology. If a switch kept all dynamic MAC entries forever, the table could retain stale entries and forward frames out the wrong port.
 
-Vì vậy, mục dynamic thường có bộ đếm thời gian aging. Khi switch nhận frame mới có MAC nguồn tương ứng, bộ đếm có thể được làm mới. Nếu không có frame làm mới trong khoảng thời gian quy định, mục có thể bị xóa. Frame tiếp theo đến địa chỉ đó sẽ được xử lý như unknown unicast cho đến khi switch học lại.
+Therefore, dynamic entries typically have an aging timer. When the switch receives a new frame with the corresponding source MAC, the timer can be reset. If no frame refreshes the entry within the configured interval, the entry can be removed. Subsequent frames to that address are handled as unknown unicast until the switch relearns it.
 
-Thời gian aging là tham số cấu hình, không phải một giá trị bắt buộc giống nhau trên mọi thiết bị. Một số giao thức hoặc loại mục MAC có quy tắc tồn tại riêng.
+The aging time is a configurable parameter, not a mandatory value identical across all devices. Some protocols or MAC entry types have their own lifetime rules.
 
-## 8. Vòng lặp lớp liên kết hình thành như thế nào?
+## 8. How Do Link-Layer Loops Form?
 
-Switch thường flood broadcast và unknown unicast trong VLAN. Nếu các switch được nối thành một vòng mà không có cơ chế ngăn vòng lặp, một frame bị flood có thể quay lại switch đã gửi và tiếp tục được phát ra các cổng khác. Ethernet frame thông thường không có TTL để tự giảm sau mỗi switch, nên frame có thể lặp lại cho đến khi bị loại bỏ bởi một điều kiện khác hoặc mạng bị quá tải.
+Switches typically flood broadcast and unknown unicast frames within a VLAN. If switches are connected in a loop without a loop-prevention mechanism, a flooded frame can return to a switch that already forwarded it and continue being sent out other ports. Standard Ethernet frames have no TTL to decrement at each switch, so frames can circulate until dropped by another condition or until the network is overwhelmed.
 
-Ví dụ, ba switch được nối thành hình tam giác:
+For example, three switches connected in a triangle:
 
     Switch A -------- Switch B
        \                /
         \              /
          ------ Switch C
 
-Hình tam giác cung cấp đường dự phòng nếu một liên kết hỏng. Nhưng nếu cả ba liên kết đều chuyển tiếp broadcast theo cách không kiểm soát, frame có thể đi vòng qua các switch và được nhân bản nhiều lần.
+The triangle provides redundant paths if a link fails. But if all three links forward broadcasts uncontrollably, frames can loop around the switches and multiply rapidly.
 
-### Hậu quả của vòng lặp
+### Consequences of a loop
 
-- **Broadcast storm:** broadcast bị lặp và nhân bản, chiếm băng thông của các liên kết và tài nguyên xử lý của switch.
-- **Unknown-unicast flooding tăng mạnh:** frame chưa biết đích cũng có thể bị lặp trên các đường nối.
-- **MAC flapping:** switch liên tục học cùng một MAC nguồn từ những cổng khác nhau do frame lặp đi qua nhiều đường.
-- **Frame trùng lặp:** máy đích có thể nhận nhiều bản sao của cùng một frame.
-- **Mất ổn định mạng:** độ trễ tăng, gói tin bị mất và các dịch vụ có thể không truy cập được.
+- **Broadcast storm:** broadcasts loop and multiply, consuming link bandwidth and switch processing resources.
+- **Spike in unknown-unicast flooding:** frames with unknown destinations can also loop across links.
+- **MAC flapping:** switches repeatedly learn the same source MAC from different ports as looping frames arrive via multiple paths.
+- **Duplicate frames:** destination hosts may receive multiple copies of the same frame.
+- **Network instability:** latency spikes, packets are dropped, and services may become unreachable.
 
-Một vòng lặp lớp 2 có thể khiến cả VLAN gần như ngừng hoạt động dù các liên kết vật lý vẫn sáng và switch vẫn bật.
+A single Layer 2 loop can bring nearly an entire VLAN to a halt even though physical links remain up and switches remain powered on.
 
 ## 9. Spanning Tree Protocol (STP)
 
-**Spanning Tree Protocol (STP)** được thiết kế để tạo một cấu trúc chuyển tiếp không có vòng lặp trong một mạng Ethernet có các liên kết dự phòng. STP cho phép tồn tại nhiều đường vật lý, nhưng chọn một tập liên kết chuyển tiếp tạo thành cây bao phủ (*spanning tree*). Các đường dư thừa được đặt vào trạng thái không chuyển tiếp dữ liệu thông thường. Khi topology thay đổi, giao thức có thể tính toán lại để mở đường dự phòng.
+**Spanning Tree Protocol (STP)** is designed to create a loop-free forwarding topology in an Ethernet network with redundant links. STP allows multiple physical paths to exist, but selects a subset of forwarding links forming a **spanning tree**. Redundant links are placed into a state that does not forward normal data traffic. When the topology changes, the protocol can recompute to open a backup path.
 
-STP cổ điển được chuẩn hóa trong IEEE 802.1D. Các triển khai hiện đại thường sử dụng RSTP hoặc biến thể theo VLAN, nhưng các nguyên tắc cơ bản về bridge root, chi phí đường đi và chặn đường dư thừa vẫn quan trọng.
+Classic STP is standardized in IEEE 802.1D. Modern deployments typically use RSTP or per-VLAN variants, yet the core principles of root bridge, path cost, and blocking redundant paths remain essential.
 
-### 9.1. Bridge ID và root bridge
+### 9.1. Bridge ID and root bridge
 
-Các switch trao đổi thông điệp điều khiển gọi là **BPDU** (*Bridge Protocol Data Unit*) để xây dựng cây. Mỗi bridge có Bridge ID, thường được hình thành từ bridge priority và địa chỉ MAC theo quy tắc của giao thức.
+Switches exchange control messages called **BPDUs** (*Bridge Protocol Data Units*) to build the tree. Each bridge has a Bridge ID, typically formed from a bridge priority and a MAC address according to protocol rules.
 
-Switch có Bridge ID tốt nhất theo thứ tự so sánh sẽ được chọn làm **root bridge**. Trong STP, root bridge là điểm tham chiếu để các switch khác tính đường đi có chi phí thấp nhất đến root.
+The switch with the best Bridge ID by comparison order is elected as the **root bridge**. In STP, the root bridge serves as the reference point for all other switches to compute the lowest-cost path back to the root.
 
-Nếu quản trị viên không cấu hình priority, switch có giá trị mặc định hoặc MAC phù hợp nhất có thể trở thành root một cách ngoài ý muốn. Vì vậy, trong mạng doanh nghiệp, người quản trị thường chủ động chọn switch trung tâm hoặc switch có vị trí phù hợp làm root primary và dự phòng root secondary.
+If an administrator does not configure priorities, a switch with a default value or the lowest/favorable MAC might unexpectedly become the root. Thus, in enterprise networks, administrators typically intentionally select a central or appropriately positioned switch as the primary root and another as a secondary backup root.
 
-### 9.2. Root port và designated port
+### 9.2. Root ports and designated ports
 
-Sau khi xác định root bridge:
+After determining the root bridge:
 
-- Mỗi non-root bridge chọn một **root port** là cổng có đường đi tốt nhất về root bridge.
-- Trên mỗi phân đoạn mạng, một cổng được chọn làm **designated port**, chịu trách nhiệm chuyển tiếp frame từ phân đoạn đó vào spanning tree.
-- Các cổng còn lại có thể bị đặt vào trạng thái không chuyển tiếp để loại bỏ vòng lặp.
+- Each non-root bridge selects one **root port**, the port with the best path to the root bridge.
+- On each network segment, one port is selected as the **designated port**, responsible for forwarding frames from that segment toward/into the spanning tree.
+- Remaining ports may be placed in a non-forwarding state to eliminate loops.
 
-Việc chọn đường dựa trên các tiêu chí của STP như tổng path cost, Bridge ID và Port ID. Path cost thường phản ánh tốc độ liên kết, nhưng bảng giá trị và cách tính cụ thể phụ thuộc phiên bản tiêu chuẩn và cấu hình.
+Path selection relies on STP criteria such as total path cost, Bridge ID, and Port ID. Path cost typically reflects link speed, though specific tables and calculation rules depend on the standard version and configuration.
 
-### 9.3. Trạng thái cổng
+### 9.3. Port states
 
-Trong STP cổ điển, cổng có các trạng thái như Blocking, Listening, Learning, Forwarding và Disabled. Cổng ở trạng thái Learning có thể học địa chỉ MAC nhưng chưa chuyển tiếp frame dữ liệu thông thường. Cổng Forwarding vừa học MAC vừa chuyển frame.
+In classic STP, ports have states such as Blocking, Listening, Learning, Forwarding, and Disabled. A port in the Learning state can learn MAC addresses but does not yet forward regular data frames. A Forwarding port both learns MACs and forwards frames.
 
-Trong RSTP, các trạng thái được đơn giản hóa thành Discarding, Learning và Forwarding. RSTP còn phân loại vai trò cổng như Root, Designated, Alternate và Backup để hội tụ nhanh hơn trong nhiều tình huống.
+In RSTP, states are simplified to Discarding, Learning, and Forwarding. RSTP also classifies port roles such as Root, Designated, Alternate, and Backup to achieve faster convergence in many scenarios.
 
-### 9.4. Khi liên kết chính bị lỗi
+### 9.4. When a primary link fails
 
-Giả sử trong sơ đồ tam giác, STP đặt liên kết A–C ở trạng thái không chuyển tiếp, còn đường A–B–C đang hoạt động. Nếu liên kết A–B bị lỗi, giao thức nhận biết thay đổi topology và có thể đưa đường A–C vào trạng thái chuyển tiếp sau khi tính toán hoặc trao đổi thông tin cần thiết.
+Suppose in the triangle topology, STP puts link A–C in a non-forwarding state while path A–B–C is active. If link A–B fails, the protocol detects the topology change and can transition link A–C into the forwarding state after completing the necessary calculations or exchanges.
 
-Như vậy, STP giữ được đường dự phòng vật lý nhưng chỉ cho phép một cấu trúc logic không có vòng lặp chuyển tiếp tại một thời điểm. Thời gian hội tụ phụ thuộc STP/RSTP, topology, cấu hình và cách thiết bị triển khai giao thức.
+In this way, STP preserves physical redundancy while allowing only a loop-free logical forwarding structure at any given time. Convergence time depends on STP/RSTP, topology, configuration, and device implementation.
 
-## 10. RSTP và các biện pháp bảo vệ bổ sung
+## 10. RSTP and Additional Protection Mechanisms
 
-**Rapid Spanning Tree Protocol (RSTP)** được chuẩn hóa trong IEEE 802.1w và sau đó được tích hợp vào các phiên bản tiêu chuẩn bridging. RSTP cải thiện tốc độ hội tụ so với STP cổ điển nhờ cơ chế trao đổi BPDU và phân loại vai trò cổng rõ ràng hơn.
+**Rapid Spanning Tree Protocol (RSTP)** was standardized in IEEE 802.1w and later integrated into bridging standards. RSTP improves convergence speed over classic STP through clearer BPDU handshakes and port role classification.
 
-Một số biện pháp bảo vệ thường gặp trong mạng switch:
+Common protection features in switched networks include:
 
-- **PortFast hoặc edge port:** cho phép cổng kết nối thiết bị đầu cuối chuyển sang trạng thái forwarding nhanh hơn, vì cổng đó được giả định không tạo đường nối switch-to-switch. Không nên bật tùy tiện trên liên kết giữa các switch.
-- **BPDU Guard:** đưa cổng edge vào trạng thái bảo vệ nếu nhận BPDU ngoài dự kiến, giúp ngăn thiết bị switch không được phép nối vào cổng người dùng và làm thay đổi topology.
-- **Root Guard:** ngăn một cổng trở thành đường dẫn đến root bridge tốt hơn ngoài dự kiến.
-- **Loop Guard:** giúp phát hiện một số tình huống BPDU không còn được nhận trên cổng mà giao thức kỳ vọng nhận BPDU, giảm nguy cơ cổng chuyển tiếp sai.
-- **Storm control:** giới hạn hoặc cảnh báo lưu lượng broadcast, multicast hoặc unknown unicast vượt ngưỡng; đây là biện pháp giảm tác động, không thay thế STP.
+- **PortFast or edge port:** allows ports connected to end devices to transition to forwarding faster, assuming the port does not connect to another switch. It should not be enabled carelessly on switch-to-switch links.
+- **BPDU Guard:** puts an edge port into a protected/error-disabled state if an unexpected BPDU is received, preventing unauthorized switches plugged into user ports from altering the topology.
+- **Root Guard:** prevents a port from unexpectedly becoming a better path toward the root bridge.
+- **Loop Guard:** helps detect certain situations where BPDUs stop arriving on a port expected to receive BPDUs, reducing the risk of a port erroneously transitioning to forwarding.
+- **Storm control:** rate-limits or alerts on broadcast, multicast, or unknown-unicast traffic exceeding thresholds; this mitigates impact and does not replace STP.
 
-Tên tính năng và hành vi chi tiết có thể khác theo nhà sản xuất. Cấu hình bảo vệ phải phù hợp với vai trò cổng và thiết kế topology.
+Feature names and exact behaviors vary by vendor. Protection settings must align with port roles and topology design.
 
-## 11. Quan sát bảng MAC và STP trên switch
+## 11. Observing the MAC Table and STP on a Switch
 
-Trên thiết bị Cisco IOS hoặc một số thiết bị có CLI tương tự, các lệnh sau thường được dùng để quan sát. Cú pháp có thể khác theo model và phiên bản phần mềm.
+On Cisco IOS or devices with similar CLIs, the following commands are commonly used for inspection. Syntax may vary by model and software version.
 
-    # Xem toàn bộ bảng MAC
+    # View the entire MAC address table
     show mac address-table
 
-    # Lọc mục MAC động
+    # Filter dynamic MAC entries
     show mac address-table dynamic
 
-    # Xem thông tin spanning tree
+    # View spanning tree information
     show spanning-tree
 
-    # Xem spanning tree của một VLAN
+    # View spanning tree for a specific VLAN
     show spanning-tree vlan 10
 
-    # Xem trạng thái và cấu hình cổng
+    # View port status and configuration
     show interfaces status
 
-Khi chẩn đoán, có thể thực hiện theo trình tự:
+When troubleshooting, you can follow this sequence:
 
-1. Kiểm tra thiết bị đầu cuối có kết nối vật lý và thuộc đúng VLAN hay không.
-2. Tạo lưu lượng từ thiết bị để switch có cơ hội học MAC nguồn.
-3. Kiểm tra bảng MAC xem địa chỉ được học ở VLAN và cổng mong đợi chưa.
-4. Kiểm tra trạng thái spanning tree của các cổng liên quan.
-5. Tìm dấu hiệu MAC flapping, broadcast tăng bất thường hoặc topology thay đổi liên tục.
-6. Kiểm tra các tính năng bảo vệ cổng và cấu hình trunk/access nếu có lỗi.
+1. Verify that the end device has a physical link and belongs to the right VLAN.
+2. Generate traffic from the device so the switch has a chance to learn its source MAC.
+3. Check the MAC table to confirm the address is learned on the expected VLAN and port.
+4. Check the spanning tree status of the relevant ports.
+5. Look for signs of MAC flapping, abnormal broadcast spikes, or continuous topology changes.
+6. Check port protection features and trunk/access configuration if errors appear.
 
-Không nên kết luận có vòng lặp chỉ từ một mục MAC thay đổi cổng. Cần đối chiếu topology, BPDU, log và lưu lượng để xác định nguyên nhân.
+Do not conclude there is a loop solely from a single MAC entry changing ports. Cross-check topology, BPDUs, logs, and traffic counters to identify the root cause.
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-1. Switch học địa chỉ MAC từ trường nguồn hay trường đích của frame? Vì sao?
-2. Switch xử lý known unicast, unknown unicast và broadcast khác nhau như thế nào?
-3. Vì sao bảng MAC thường gắn địa chỉ với VLAN và cổng?
-4. Điều gì xảy ra khi mục MAC động hết thời gian aging?
-5. Vì sao một vòng lặp lớp 2 có thể gây broadcast storm và MAC flapping?
-6. Root bridge, root port và designated port có vai trò gì trong STP?
-7. STP giữ đường dự phòng nhưng ngăn vòng lặp bằng cách nào?
-8. Vì sao PortFast phù hợp với cổng thiết bị đầu cuối nhưng cần thận trọng trên liên kết switch-to-switch?
+1. Does a switch learn MAC addresses from a frame's source field or destination field? Why?
+2. How does a switch handle known unicast, unknown unicast, and broadcast differently?
+3. Why does a MAC table typically associate addresses with both a VLAN and a port?
+4. What happens when a dynamic MAC entry reaches its aging timeout?
+5. Why can a Layer 2 loop cause broadcast storms and MAC flapping?
+6. What roles do the root bridge, root port, and designated port play in STP?
+7. How does STP retain redundant links while preventing loops?
+8. Why is PortFast suitable for end-device ports but requires caution on switch-to-switch links?
 
-Khi trả lời được các câu hỏi này, người học có thể mô tả quá trình switch học MAC và chuyển tiếp frame, xác định phạm vi flood trong VLAN, giải thích hậu quả của vòng lặp lớp 2 và trình bày cách STP/RSTP duy trì topology Ethernet không có vòng lặp chuyển tiếp.
+By answering these questions, learners can describe how a switch learns MAC addresses and forwards frames, identify the flooding scope within a VLAN, explain the consequences of Layer 2 loops, and explain how STP/RSTP maintains a loop-free Ethernet forwarding topology.

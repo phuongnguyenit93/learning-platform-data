@@ -1,205 +1,205 @@
-# Median of medians và lựa chọn pivot có bảo đảm
+# Median of Medians and Guaranteed Pivot Selection
 
-Khi bài toán yêu cầu **giá trị nhỏ thứ k** của một dãy, ta không nhất thiết phải sắp xếp toàn bộ dãy. Thuật toán chọn theo thứ hạng (*selection*) chỉ cần xác định một **order statistic** cụ thể. Quickselect dùng phép phân hoạch theo **pivot** để loại bỏ những phần tử không thể chứa đáp án; thường nhanh, nhưng có thể rơi vào trường hợp xấu nhất **Θ(n²)** khi pivot liên tục quá lệch.
+When a problem asks for the **k-th smallest value** of a sequence, sorting the entire sequence is not strictly necessary. Rank-selection algorithms (*selection*) only need to determine one specific **order statistic**. Quickselect uses **pivot** partitioning to discard elements that cannot contain the answer; it is usually fast, but can fall into a **Θ(n²)** worst case when pivots are repeatedly too skewed.
 
-**Median of medians** (BFPRT, theo tên Blum–Floyd–Pratt–Rivest–Tarjan) là một kỹ thuật **chọn pivot mang bảo đảm**: chia dữ liệu thành nhóm 5, lấy trung vị của từng nhóm rồi dùng trung vị của các trung vị làm pivot. Pivot này không nhất thiết là trung vị chính xác của toàn mảng, nhưng bảo đảm có đủ nhiều phần tử ở hai phía để quá trình lựa chọn chỉ mất **O(n) thời gian ngay cả ở trường hợp xấu nhất**.
+**Median of medians** (BFPRT, named after Blum–Floyd–Pratt–Rivest–Tarjan) is a **guaranteed pivot-selection** technique: divide the data into groups of 5, take the median of each group, and then use the median of those medians as the pivot. This pivot is not necessarily the exact median of the whole array, yet it guarantees enough elements on both sides so that selection takes only **O(n) time even in the worst case**.
 
-Bài này giải thích đặc tả bài toán, cách phân nhóm, chứng minh mức loại bỏ khoảng 30%, công thức truy hồi, cập nhật hai biên phân hoạch, chương trình Java 17 có kiểm thử, các trường hợp biên và khi nào nên áp dụng.
+This lesson explains the problem specification, grouping procedure, proof of the roughly 30% elimination bound, recurrence relation, updating partition bounds, a Java 17 program with tests, edge cases, and when to apply it.
 
-## 1. Đặc tả: tìm giá trị tại thứ hạng k
+## 1. Specification: Finding the Value at Rank k
 
-**Đầu vào:** mảng `a` có `n ≥ 1` số nguyên, có thể âm, dương hoặc trùng nhau; một chỉ số `k` với `0 ≤ k < n`. **Đầu ra:** giá trị ở chỉ số `k` nếu mảng được sắp xếp không giảm. Đây là **rank 0-based**.
+**Input:** an array `a` of `n ≥ 1` integers, possibly negative, positive, or containing duplicates; an index `k` with `0 ≤ k < n`. **Output:** the value at index `k` if the array were sorted non-decreasing. This is **0-based rank**.
 
-Ví dụ:
+Example:
 
 ~~~text
-Dữ liệu:        [7, 2, 9, 2, 5]
-Sắp để đối chiếu: [2, 2, 5, 7, 9]
+Data:              [7, 2, 9, 2, 5]
+Sorted for check:  [2, 2, 5, 7, 9]
 k=0 -> 2; k=1 -> 2; k=2 -> 5; k=4 -> 9
 ~~~
 
-Đầu ra là **giá trị**, không phải chỉ số của một bản ghi trong mảng gốc. Khi các giá trị bằng nhau, chúng được tính theo **số lần xuất hiện**. Nếu đề hỏi “phần tử nhỏ thứ t” theo thứ tự bắt đầu từ **1**, truyền `k=t−1` vào API bắt đầu từ 0.
+The output is a **value**, not the index of a record in the original array. When values are equal, they are counted by **occurrence**. If a problem asks for the "t-th smallest element" using **1-based** counting, pass `k=t−1` to the 0-based API.
 
-Gọi kết quả là `v`, đặc tả có thể diễn đạt không cần sắp xếp:
+Letting the result be `v`, the specification can be stated without sorting:
 
 ~~~text
 count(a[i] < v) <= k < count(a[i] <= v)
 ~~~
 
-Điều kiện này quan trọng khi xuất hiện nhiều phần tử bằng `v`. Không thể đòi đúng `k` phần tử **nhỏ hơn nghiêm ngặt** `v`: ví dụ [2,2,2], k=2 vẫn có kết quả 2, mặc dù không có phần tử nào < 2.
+This condition is important when multiple elements equal `v`. One cannot demand exactly `k` elements **strictly smaller** than `v`: for example, `[2,2,2]` with `k=2` still has result `2`, even though no element is `< 2`.
 
-Với n=0 hoặc k ngoài [0,n), không tồn tại giá trị thứ k theo hợp đồng này. Hàm Java ví dụ sẽ ném `IllegalArgumentException` để báo tiền điều kiện sai.
+For `n=0` or `k` outside `[0,n)`, no `k`-th value exists under this contract. The example Java method throws `IllegalArgumentException` to report violated preconditions.
 
-**Phân biệt selection và sorting:** sắp xếp toàn bộ tạo ra thứ tự của **mọi** phần tử. Selection chỉ cần một thứ hạng. Nếu sau đó phải trả lời hàng nghìn truy vấn thứ hạng độc lập trên dữ liệu cố định, sắp xếp một lần có thể thuận lợi hơn việc chọn lại từng lần.
+**Distinguishing selection from sorting:** full sorting produces the order of **every** element. Selection needs only one rank. If thousands of independent rank queries must be answered afterward on static data, sorting once may be more advantageous than re-selecting each time.
 
-## 2. Tại sao pivot làm thay đổi độ phức tạp?
+## 2. Why Does the Pivot Change Complexity?
 
-Giả sử đang tìm giá trị thứ `k` trong đoạn. Chọn pivot `p`, rồi chia thành ba miền:
-
-~~~text
-L: mọi phần tử < p
-E: mọi phần tử = p
-G: mọi phần tử > p
-~~~
-
-Sau phân hoạch:
-- Nếu k thuộc miền L, bỏ toàn bộ E và G rồi tiếp tục trong L.
-- Nếu k thuộc miền E, **trả p** ngay.
-- Nếu k thuộc miền G, bỏ L và E rồi tiếp tục trong G, với thứ hạng tương ứng nếu dùng cách đánh chỉ số cục bộ.
-
-Một bước phân hoạch làm O(m) công việc trên m phần tử. Nếu pivot gần trung vị, nhánh lớn nhất chỉ khoảng m/2; tổng công việc gần `m+m/2+m/4+...`, tức O(m).
-
-Ngược lại, nếu luôn chọn phần tử **nhỏ nhất** làm pivot để tìm phần tử lớn nhất, sau mỗi lần chỉ bỏ được một phần tử:
+Suppose we are finding the `k`-th value in a segment. Pick pivot `p`, then partition into three regions:
 
 ~~~text
-Kích thước: n, n-1, n-2, ..., 2, 1
-Tổng công việc ≈ n + (n-1) + ... + 1 = Θ(n²)
+L: all elements < p
+E: all elements = p
+G: all elements > p
 ~~~
 
-Tình huống đối xứng có thể xảy ra với quickselect chọn pivot cuối trên mảng tăng dần khi tìm phần tử nhỏ nhất. Một pivot cố định theo đầu/cuối dữ liệu dễ bị đầu vào đối kháng làm mất cân bằng.
+After partitioning:
+- If k belongs to region L, discard all of E and G and continue inside L.
+- If k belongs to region E, **return p** immediately.
+- If k belongs to region G, discard L and E and continue inside G, with the corresponding rank if using local indexing.
 
-**Quickselect chọn pivot ngẫu nhiên** có thời gian **O(n) kỳ vọng** theo mô hình chuẩn, nhưng vẫn có những chuỗi ngẫu nhiên hiếm gặp dẫn tới nhánh rất lệch và trường hợp xấu nhất O(n²). Median of medians không dựa vào may mắn của pivot để đưa ra cận thời gian.
+One partition step does O(m) work on m elements. If the pivot is near the median, the largest branch is only about m/2; total work is near `m+m/2+m/4+...`, which is O(m).
 
-## 3. Median of medians: quy trình nhóm 5
+Conversely, if the **smallest** element is always picked as pivot while searching for the largest element, each pass eliminates only one element:
 
-Xét một đoạn hiện có `m` phần tử. Quy trình:
+~~~text
+Sizes: n, n-1, n-2, ..., 2, 1
+Total work ≈ n + (n-1) + ... + 1 = Θ(n²)
+~~~
 
-1. Chia liên tiếp thành các nhóm **tối đa 5 phần tử**. Nhóm cuối có thể chứa 1–4 phần tử.
-2. Sắp từng nhóm nhỏ; lấy **giá trị giữa** làm trung vị nhóm. Nhóm đủ 5 có trung vị là phần tử thứ 3 sau sắp. Với nhóm cuối kích thước chẵn, có thể nhất quán chọn trung vị thấp hoặc cao.
-3. Gom các trung vị nhóm thành một dãy gồm `g=ceil(m/5)` phần tử.
-4. Dùng chính phương pháp selection quyết định để tìm **trung vị của dãy trung vị**; gọi kết quả là `p`.
-5. Phân hoạch toàn bộ đoạn gốc theo `p`, thành ba miền **< p, = p, > p**.
-6. Chỉ đệ quy trên miền có thể chứa thứ hạng mong muốn; trả ngay nếu thứ hạng nằm trong miền bằng.
+The symmetric situation can happen in quickselect choosing the last pivot on an ascending array when searching for the smallest element. A fixed pivot at the start or end of the data is easily unbalanced by adversarial inputs.
 
-Đoạn có tối đa 5 phần tử là **base case**: sắp đoạn nhỏ rồi lấy phần tử tại thứ hạng thích hợp. Không cần tiếp tục phân nhóm khi chỉ còn ít phần tử.
+**Randomized-pivot quickselect** runs in **expected O(n)** time under the standard model, yet rare random sequences can still cause heavily skewed branches and O(n²) worst-case time. Median of medians does not rely on pivot luck to establish its time bound.
 
-**Chi phí lấy các trung vị nhóm:** mỗi nhóm tối đa 5 phần tử, nên sắp nhóm bằng insertion sort có chi phí bị chặn bởi một hằng số; có khoảng m/5 nhóm. Tổng chi phí sắp nhóm, ghi trung vị và phân hoạch vẫn là **O(m)**. Chỉ riêng việc chọn **trung vị của các trung vị** mới tạo ra bài toán đệ quy trên khoảng m/5 phần tử.
+## 3. Median of Medians: The Group-of-5 Procedure
 
-### Vì sao ưu tiên nhóm 5?
+Consider a current segment of `m` elements. Procedure:
 
-Trong nhóm 5 sau sắp:
+1. Divide sequentially into groups of **at most 5 elements**. The last group may have 1–4 elements.
+2. Sort each small group; take the **middle value** as the group median. A full group of 5 has its median at the 3rd element after sorting. For an even-sized final group, consistently pick either the lower or upper median.
+3. Collect the group medians into a sequence of `g=ceil(m/5)` elements.
+4. Use the same deterministic selection method to find the **median of the sequence of medians**; call that result `p`.
+5. Partition the entire original segment around `p` into three regions **< p, = p, > p**.
+6. Recurse only on the region that can contain the desired rank; return immediately if the rank falls in the equal region.
+
+A segment of at most 5 elements is the **base case**: sort the small segment and take the element at the target rank. No further grouping is needed when few elements remain.
+
+**Cost of computing group medians:** each group has at most 5 elements, so sorting a group with insertion sort has cost bounded by a constant; there are about m/5 groups. Total work for sorting groups, collecting medians, and partitioning remains **O(m)**. Only finding the **median of the medians** spawns a recursive subproblem on roughly m/5 elements.
+
+### Why Prefer Groups of 5?
+
+In a sorted group of 5:
 
 ~~~text
 v1 <= v2 <= v3 <= v4 <= v5
              ^
-          trung vị
+           median
 ~~~
 
-Ít nhất **3 giá trị ≤ v3** và ít nhất **3 giá trị ≥ v3**. Khi kết hợp các nhóm có trung vị nằm một phía của pivot, ta suy ra có đủ nhiều phần tử toàn cục nằm phía ấy.
+At least **3 values are ≤ v3** and at least **3 values are ≥ v3**. Combining groups whose medians lie on one side of the pivot lets us deduce that sufficiently many global elements lie on that side.
 
-Nhóm 5 cân bằng giữa chi phí tìm trung vị nhóm và chất lượng pivot. Không được tự suy rằng mọi kích thước nhóm đều có cùng chứng minh; các kích thước khác cần phân tích riêng. Đặc biệt, việc thay 5 bằng 3 trong cùng phép truy hồi đơn giản không còn cho ngay tổng hệ số bài toán con <1 như dưới đây.
+Groups of 5 balance the cost of finding group medians against pivot quality. Do not assume every group size shares the same proof; other sizes require separate analysis. In particular, replacing 5 with 3 in the same simple recurrence no longer yields a subproblem coefficient sum < 1 as shown below.
 
-## 4. Ví dụ chọn pivot trên 15 phần tử
+## 4. Pivot Selection Example on 15 Elements
 
-Cho mảng:
+Given the array:
 
 ~~~text
 [12, 3, 5, 7, 4, 19, 26, 6, 1, 8, 11, 2, 17, 9, 10]
 ~~~
 
-Chia thành ba nhóm, sắp riêng:
+Split into three groups and sort each separately:
 
-| Nhóm | Trước sắp | Sau sắp | Trung vị |
+| Group | Before sorting | After sorting | Median |
 | --- | --- | --- | ---: |
 | 1 | [12,3,5,7,4] | [3,4,5,7,12] | 5 |
 | 2 | [19,26,6,1,8] | [1,6,8,19,26] | 8 |
 | 3 | [11,2,17,9,10] | [2,9,10,11,17] | 10 |
 
-Dãy trung vị nhóm là **[5,8,10]**; trung vị của dãy này là **8**, nên chọn **p=8**.
+The group-median sequence is **[5,8,10]**; the median of this sequence is **8**, so choose **p=8**.
 
-Phân hoạch trên toàn mảng theo p cho ba tập giá trị:
+Partitioning the entire array around p produces three value sets:
 
 ~~~text
-Nhỏ hơn 8: [3, 5, 7, 4, 6, 1, 2]       (7 phần tử)
-Bằng 8:    [8]                          (1 phần tử)
-Lớn hơn 8: [12, 19, 26, 11, 17, 9, 10] (7 phần tử)
+Less than 8:    [3, 5, 7, 4, 6, 1, 2]       (7 elements)
+Equal to 8:     [8]                          (1 element)
+Greater than 8: [12, 19, 26, 11, 17, 9, 10] (7 elements)
 ~~~
 
-Thứ tự bên trong từng miền chỉ mang tính minh họa: một thuật toán phân hoạch tại chỗ có thể tạo thứ tự khác, miễn **mọi phần tử vào đúng miền**.
+The internal order within each region is merely illustrative: an in-place partitioning algorithm may produce a different order, as long as **every element goes into the right region**.
 
-Nếu `k=7` (phần tử thứ 8 theo cách đếm từ 1), chỉ số này nằm trong miền bằng pivot, nên trả **8**. Nếu `k=0`, ta chỉ cần tiếp tục phía các phần tử nhỏ hơn. Nếu `k=14`, đáp án nằm phía lớn hơn.
+If `k=7` (the 8th element in 1-based counting), this index lies in the equal-to-pivot region, so return **8**. If `k=0`, we only need to continue on the smaller-elements side. If `k=14`, the answer lies on the larger-elements side.
 
-Trong ví dụ này 8 cũng tình cờ là **trung vị thật của toàn bộ 15 phần tử**. Nhưng thuật toán **không bảo đảm** median of medians trùng trung vị toàn cục ở mọi đầu vào; nó chỉ bảo đảm pivot **không quá lệch**, đủ để đạt độ phức tạp tuyến tính.
+In this example 8 also happens to be the **true median of all 15 elements**. However, the algorithm **does not guarantee** that the median of medians equals the global median on every input; it only guarantees the pivot is **not overly skewed**, which suffices for linear time complexity.
 
-## 5. Chứng minh loại được khoảng 30% phần tử
+## 5. Proof of Eliminating Roughly 30% of Elements
 
-Gọi `n` là số phần tử trong đoạn đang xét, `p` là median of medians và `g≈n/5` là số trung vị nhóm.
+Let `n` be the number of elements in the active segment, `p` be the median of medians, and `g≈n/5` be the number of group medians.
 
-**Bước 1.** Vì p là trung vị của dãy g trung vị nhóm, ít nhất **khoảng một nửa** số trung vị nhóm không nhỏ hơn p; và ít nhất khoảng một nửa không lớn hơn p.
+**Step 1.** Since p is the median of the sequence of g group medians, at least **about half** of the group medians are no smaller than p; and at least about half are no larger than p.
 
-**Bước 2.** Mỗi nhóm **đầy đủ 5 phần tử** có trung vị ≥ p chứa ít nhất 3 phần tử ≥ p: chính trung vị và hai phần tử không nhỏ hơn trung vị. Tương tự, mỗi nhóm đầy đủ có trung vị ≤ p chứa ít nhất 3 phần tử ≤ p.
+**Step 2.** Each **full 5-element group** whose median is ≥ p contains at least 3 elements ≥ p: the median itself and two elements not smaller than the median. Likewise, each full group whose median is ≤ p contains at least 3 elements ≤ p.
 
-**Bước 3.** Ta có thể bỏ qua một nhóm cuối chưa đủ 5 và một số điều chỉnh hằng số ở ranh giới nhóm mà không đổi tỷ lệ tiệm cận. Kết quả:
+**Step 3.** We may ignore one potentially incomplete final group of fewer than 5 elements and constant boundary adjustments without altering the asymptotic ratio. Result:
 
 \[
 \#\{a_i\le p\}\ge \frac{3n}{10}-O(1),\qquad
 \#\{a_i\ge p\}\ge \frac{3n}{10}-O(1).
 \]
 
-Một cận quen dùng là **ít nhất khoảng 3n/10 − 6** phần tử ở mỗi phía theo bất đẳng thức **không chặt** (≤ hoặc ≥), tùy cách làm tròn ở nhóm cuối.
+A commonly used bound is **at least about 3n/10 − 6** elements on each side under **non-strict** inequalities (≤ or ≥), depending on rounding at the last group.
 
-**Bước 4.** Nếu thứ hạng cần tìm nằm trong miền **< p**, ta loại được tất cả phần tử **≥ p**, ít nhất khoảng 30% n. Nếu thứ hạng thuộc miền **> p**, ta loại được mọi phần tử **≤ p**, cũng ít nhất khoảng 30% n. Nếu nằm trong miền **= p**, ta trả p ngay. Vậy nhánh còn xử lý nhiều nhất **7n/10 + O(1)** phần tử.
+**Step 4.** If the sought rank lies in the **< p** region, we discard all elements **≥ p**, at least roughly 30% of n. If the rank lies in **> p**, we discard all elements **≤ p**, also at least roughly 30% of n. If it lies in **= p**, we return p immediately. Thus the remaining branch processes at most **7n/10 + O(1)** elements.
 
-### Trường hợp các phần tử trùng nhau
+### Case of Duplicate Elements
 
-Không được diễn giải nhầm thành “ít nhất 30% nhỏ hơn **nghiêm ngặt** pivot và 30% lớn hơn **nghiêm ngặt** pivot”. Nếu tất cả phần tử bằng nhau thì không có phần tử nào nhỏ hơn hay lớn hơn nghiêm ngặt. Bằng chứng dùng **≤ và ≥**, và phân hoạch ba phía **loại nguyên miền bằng** hoặc trả kết quả. Đây là lý do phiên bản ba phía vừa đúng vừa tránh lặp vô ích trên dữ liệu nhiều khóa trùng.
+Do not misread this as "at least 30% **strictly** less than the pivot and 30% **strictly** greater than the pivot." If all elements are equal, zero elements are strictly less or strictly greater. The proof uses **≤ and ≥**, and three-way partitioning **discards the entire equal region** or returns immediately. This is why the three-way version is both correct and avoids futile repetition on inputs with many duplicate keys.
 
-### Truy hồi thời gian
+### Time Recurrence
 
-Trong một lời gọi trên n phần tử:
-- Chọn pivot cần lời gọi selection trên khoảng **n/5** trung vị nhóm.
-- Sau phân hoạch, xử lý **tối đa 7n/10+O(1)** phần tử ở **một** phía chứa k.
-- Việc chia nhóm, sắp các nhóm kích thước tối đa 5 và phân hoạch tốn **O(n)**.
+In a call on n elements:
+- Choosing the pivot requires a selection call on about **n/5** group medians.
+- After partitioning, process **at most 7n/10+O(1)** elements on **one** side containing k.
+- Splitting into groups, sorting groups of size at most 5, and partitioning take **O(n)**.
 
-Vì vậy:
+Therefore:
 
 \[
 T(n)\le T(\lceil n/5\rceil)+T(7n/10+O(1))+cn.
 \]
 
-Nếu bỏ sai số hằng số để thấy cấu trúc, tổng tỷ lệ hai bài toán con là **1/5 + 7/10 = 9/10 < 1**. Có thể chứng minh bằng thế hoặc cộng công việc theo các mức rằng `T(n)=O(n)` ở trường hợp xấu nhất. Bài chọn thứ hạng tổng quát cũng có cận dưới Ω(n) trong mô hình so sánh thích hợp, nên thuật toán đạt **Θ(n) worst-case**.
+Ignoring constant errors to see the structure, the sum of the two subproblem fractions is **1/5 + 7/10 = 9/10 < 1**. By substitution or summing work across levels, `T(n)=O(n)` in the worst case. General rank selection also has an Ω(n) lower bound in the appropriate comparison model, so the algorithm achieves **Θ(n) worst-case**.
 
-Khác với quicksort, quickselect **chỉ tiếp tục một nhánh sau phân hoạch**, không phải cả hai nhánh. Lời gọi trên n/5 trung vị là để tìm pivot, không phải để sắp một nửa còn lại.
+Unlike quicksort, quickselect **continues on only one branch after partitioning**, not both branches. The call on n/5 medians is to find the pivot, not to sort the other half.
 
-Bảo đảm O(n) là về tăng trưởng tiệm cận. Nó **không có nghĩa** BFPRT luôn nhanh hơn quickselect ngẫu nhiên trong thực nghiệm: việc phân nhóm và chọn trung vị đệ quy có thể làm tăng hằng số thời gian.
+The O(n) guarantee concerns asymptotic growth. It **does not mean** BFPRT is always faster than randomized quickselect in practice: grouping and recursive median selection can increase constant factors.
 
-## 6. Phân hoạch ba phía và cập nhật các biên
+## 6. Three-Way Partitioning and Updating Bounds
 
-Dùng khoảng **nửa mở [left,right)** chứa các ứng viên còn xét và hai biên `lt`, `gt`:
+Use a **half-open interval [left,right)** containing the active candidates and two bounds `lt`, `gt`:
 
 ~~~text
-[left, lt)      : các phần tử < pivot
-[lt, scan)      : các phần tử = pivot
-[scan, gt)      : chưa phân loại
-[gt, right)     : các phần tử > pivot
+[left, lt)      : elements < pivot
+[lt, scan)      : elements = pivot
+[scan, gt)      : unclassified
+[gt, right)     : elements > pivot
 ~~~
 
-Bắt đầu: `lt=left`, `scan=left`, `gt=right`. Lặp khi `scan<gt`:
+Start: `lt=left`, `scan=left`, `gt=right`. Loop while `scan<gt`:
 
-- Nếu `a[scan]<pivot`: đổi với `a[lt]`, tăng cả `lt` và `scan`.
-- Nếu `a[scan]==pivot`: tăng `scan`.
-- Nếu `a[scan]>pivot`: giảm `gt`, đổi với `a[gt]`, **không tăng scan**, vì giá trị vừa chuyển từ bên phải vào vị trí scan chưa được kiểm tra.
+- If `a[scan]<pivot`: swap with `a[lt]`, increment both `lt` and `scan`.
+- If `a[scan]==pivot`: increment `scan`.
+- If `a[scan]>pivot`: decrement `gt`, swap with `a[gt]`, **do not increment scan**, because the value moved from the right into position scan has not been inspected yet.
 
-Kết thúc: đoạn [scan,gt) rỗng; ta có đúng ba miền [left,lt), [lt,gt), [gt,right).
+End: `[scan,gt)` is empty; we have the three regions `[left,lt)`, `[lt,gt)`, `[gt,right)`.
 
-Nếu hàm giữ chỉ số `rank` **tuyệt đối trong mảng hiện tại** qua tất cả lời gọi, thì:
-- `rank<lt`: tìm trong **[left,lt)**.
-- `rank>=gt`: tìm trong **[gt,right)**.
-- `lt<=rank<gt`: trả giá trị pivot.
+If the function maintains `rank` as an **absolute index in the current array** across all calls, then:
+- `rank<lt`: search in **[left,lt)**.
+- `rank>=gt`: search in **[gt,right)**.
+- `lt<=rank<gt`: return pivot value.
 
-Không cần quy đổi rank mỗi lần vì các phép hoán đổi chỉ xảy ra bên trong đoạn đang xét và vùng ngoài đã bị loại ở những bước trước.
+There is no need to shift rank each time because swaps occur only inside the active segment and outer regions were discarded in prior steps.
 
-**Bất biến** giúp tránh lỗi thường gặp: biến `gt` là đầu miền **> pivot**, do đó nhánh đi phải phải dùng `rank>=gt`; còn `right` là biên nửa mở, không được đọc `a[right]`. Việc tăng `scan` khi vừa đổi với phần tử ở gt có thể bỏ qua một phần tử chưa phân loại và làm kết quả sai.
+**Invariants** help prevent common bugs: `gt` is the start of the **> pivot** region, so going right must check `rank>=gt`; `right` is a half-open bound, so `a[right]` must never be read. Incrementing `scan` right after swapping with the element at `gt` can skip an unclassified element and give wrong results.
 
-## 7. Java 17: median of medians tại chỗ và kiểm thử
+## 7. Java 17: In-Place Median of Medians and Testing
 
-Chương trình độc lập sau gồm lõi **`selectInPlace`** (thay đổi mảng) và API **`kthSmallest`** (clone mảng để giữ dữ liệu đầu vào). Nó sắp từng nhóm ≤5 bằng insertion sort, gom trung vị về đầu đoạn, tìm median of medians, phân hoạch ba phía rồi chỉ tiếp tục đoạn có thể chứa rank.
+The following standalone program comprises the **`selectInPlace`** core (mutates the array) and the **`kthSmallest`** API (clones the array to preserve input data). It sorts each group of ≤5 with insertion sort, packs medians to the front of the segment, finds the median of medians, performs three-way partitioning, and continues only on the segment that can contain rank.
 
 ~~~java
 import java.util.Arrays;
 
 public class MedianOfMediansDemo {
-    // Sắp đoạn nửa mở [from, to), chỉ gọi với tối đa 5 phần tử.
+    // Sorts half-open range [from, to); called only for at most 5 elements.
     static void insertionSortSmall(int[] a, int from, int to) {
         for (int i = from + 1; i < to; i++) {
             int key = a[i];
@@ -220,7 +220,7 @@ public class MedianOfMediansDemo {
         }
     }
 
-    // left <= rank < right, đoạn [left, right) nửa mở.
+    // left <= rank < right, half-open range [left, right).
     static int selectInPlace(int[] a, int left, int right, int rank) {
         int length = right - left;
 
@@ -231,7 +231,7 @@ public class MedianOfMediansDemo {
 
         int groups = 0;
 
-        // Gom một trung vị mỗi nhóm 5 vào đầu đoạn.
+        // Pack one median per group of 5 to the start of the range.
         for (int start = left; start < right; ) {
             int end = start + Math.min(5, right - start);
             insertionSortSmall(a, start, end);
@@ -241,7 +241,7 @@ public class MedianOfMediansDemo {
             start = end;
         }
 
-        // Nhóm chẵn lấy trung vị trên của dãy các trung vị.
+        // For even group count, take the upper median of the medians.
         int pivot = selectInPlace(
             a, left, left + groups, left + groups / 2
         );
@@ -250,7 +250,7 @@ public class MedianOfMediansDemo {
         int scan = left;
         int gt = right;
 
-        // DNF: nhỏ hơn | bằng | chưa xét | lớn hơn.
+        // DNF: smaller | equal | unexamined | larger.
         while (scan < gt) {
             if (a[scan] < pivot) {
                 swap(a, lt, scan);
@@ -259,7 +259,7 @@ public class MedianOfMediansDemo {
             } else if (a[scan] > pivot) {
                 gt--;
                 swap(a, scan, gt);
-                // Không tăng scan: phần tử mới chưa được kiểm tra.
+                // Do not increment scan: new element not checked yet.
             } else {
                 scan++;
             }
@@ -274,7 +274,7 @@ public class MedianOfMediansDemo {
         return a[rank];
     }
 
-    // Trả giá trị nhỏ thứ rank, giữ nguyên mảng của người gọi.
+    // Returns rank-th smallest value, preserving caller's array.
     public static int kthSmallest(int[] values, int rank) {
         if (values == null || rank < 0 || rank >= values.length) {
             throw new IllegalArgumentException("Invalid rank or array");
@@ -303,7 +303,7 @@ public class MedianOfMediansDemo {
         }
     }
 
-    // Sinh mọi mảng độ dài n trên tập {-1, 0, 1}.
+    // Generate all arrays of length n over {-1, 0, 1}.
     static void enumerate(int[] a, int index) {
         if (index == a.length) {
             verify(a);
@@ -332,12 +332,12 @@ public class MedianOfMediansDemo {
             "inputPreserved=" + Arrays.equals(original, sample)
         );
 
-        // n=1..6: tổng 6015 phép so sánh với Arrays.sort.
+        // n=1..6: total 6015 comparisons against Arrays.sort.
         for (int n = 1; n <= 6; n++) {
             enumerate(new int[n], 0);
         }
 
-        // Bài kiểm thử 31 phần tử: kích hoạt đệ quy nhóm sâu hơn.
+        // 31-element test: triggers deeper group recursion.
         int[] longer = new int[31];
         for (int i = 0; i < longer.length; i++) {
             longer[i] = (i * 17) % 19 - 9;
@@ -349,14 +349,14 @@ public class MedianOfMediansDemo {
 }
 ~~~
 
-Lưu thành **MedianOfMediansDemo.java** và chạy với JDK 17+:
+Save as **MedianOfMediansDemo.java** and run with JDK 17+:
 
 ~~~bash
 javac MedianOfMediansDemo.java
 java MedianOfMediansDemo
 ~~~
 
-**Đầu ra chính xác:**
+**Exact output:**
 
 ~~~text
 sample=[12, 3, 5, 7, 4, 19, 26, 6, 1, 8, 11, 2, 17, 9, 10]
@@ -367,167 +367,167 @@ inputPreserved=true
 checked=6046
 ~~~
 
-### Phân tích 6.046 phép kiểm thử
+### Analyzing the 6,046 Verification Checks
 
-Với mỗi n từ 1 đến 6, chương trình sinh **toàn bộ** `3^n` mảng trên ba giá trị −1, 0, 1; ở mỗi mảng, kiểm tra **tất cả n chỉ số rank** hợp lệ bằng cách đối chiếu kết quả với phần tử ở cùng vị trí của một bản sao đã sắp.
+For each n from 1 to 6, the program generates **all** `3^n` arrays over the three values −1, 0, 1; for each array, it verifies **all n valid rank indices** by comparing the result against the element at the same position in a sorted copy.
 
 \[
 \sum_{n=1}^{6} n3^n=3+18+81+324+1215+4374=6015.
 \]
 
-Mảng `longer` dài 31 được kiểm tra ở toàn bộ **31 thứ hạng**, nên số kiểm thử là **6015 + 31 = 6046**. Những mảng trên −1,0,1 bao gồm trường hợp đã sắp, đảo ngược, tất cả bằng nhau và rất nhiều giá trị trùng, còn mảng 31 phần tử kiểm tra thêm những lời gọi chọn pivot đệ quy.
+The 31-element array `longer` is checked across all **31 ranks**, so the check count is **6015 + 31 = 6046**. Arrays over −1,0,1 cover already sorted, reversed, all equal, and heavily duplicated cases, while the 31-element array exercises deeper recursive pivot-selection calls.
 
-Một điểm kỹ thuật của mã: khi gom trung vị nhóm thứ `g` vào vị trí `left+g`, đích nằm trong các nhóm **đã xử lý**, không phải nhóm tiếp theo bắt đầu ở `left+5g`. Bởi vậy bước gom không phá những nhóm chưa xử lý. Mọi bước chỉ sắp nhóm hoặc hoán đổi, không thêm/bớt giá trị.
+A technical detail in the code: when packing the median of the `g`-th group into `left+g`, the destination lies inside **already-processed** groups, not the next group starting at `left+5g`. Thus packing does not clobber unprocessed groups. Every step only sorts a group or swaps elements, never adding or removing values.
 
-**Giới hạn kiểm thử:** việc 6046 ca nhỏ đều khớp là kiểm thử chức năng, **không thay thế chứng minh O(n) trong trường hợp xấu nhất**. Bằng chứng về thời gian dựa trên tỷ lệ loại bỏ và truy hồi, còn tính đúng dựa trên bất biến phân hoạch.
+**Testing limitation:** matching on 6046 small cases is functional testing, **not a substitute for proving worst-case O(n)**. The runtime proof rests on the elimination ratio and time recurrence, while correctness rests on the partition invariant.
 
-## 8. Vì sao thuật toán trả đúng phần tử thứ k?
+## 8. Why Does the Algorithm Return the Exact k-th Element?
 
-Chứng minh tách hai vấn đề:
+The proof separates two concerns:
 
-**Tính đúng của pivot:** median of medians chọn một **giá trị có mặt trong đoạn**. Bản thân pivot không cần là trung vị thật để quickselect đúng; pivot bảo đảm ở đây phục vụ giới hạn thời gian.
+**Pivot validity:** median of medians picks a **value present in the segment**. The pivot itself need not be the true median for quickselect to be correct; the guaranteed pivot here serves the time bound.
 
-**Tính đúng của phân hoạch:** sau khi vòng DNF kết thúc, mảng trong đoạn [left,right) gồm ba miền: tất cả < pivot, tất cả = pivot, tất cả > pivot. Mọi phép swap bảo toàn đa tập giá trị.
+**Partition correctness:** after the DNF loop ends, the array in `[left,right)` consists of three regions: all `< pivot`, all `= pivot`, all `> pivot`. Every swap preserves the multiset of values.
 
-**Tính đúng của chọn nhánh:** vì thứ tự giữa ba miền đúng theo giá trị, giá trị có thứ hạng tuyệt đối `rank` nằm trong đúng một trong ba miền. Nếu thuộc miền bằng, giá trị cần trả là pivot; nếu thuộc một phía, các giá trị bên còn lại không thể thay đổi kết quả và có thể bỏ qua.
+**Branch selection correctness:** since the ordering between the three regions is exact by value, the value at absolute rank `rank` lies in exactly one of the three regions. If it lies in the equal region, the returned value is the pivot; if on one side, values on the other side cannot alter the answer and can be discarded.
 
-**Tính kết thúc:** nếu đoạn dài hơn 5, nhóm bằng có ít nhất một phần tử do pivot đến từ đoạn. Vì vậy nhánh tiếp theo (nếu có) có kích thước nhỏ hơn đoạn gốc; base case sắp và trả trực tiếp khi còn ≤5 phần tử. Số phần tử hữu hạn nên thuật toán kết thúc.
+**Termination:** if the segment length exceeds 5, the equal group has at least one element because the pivot comes from the segment. Hence the next branch (if any) is strictly smaller than the original segment; the base case sorts and returns directly when ≤5 elements remain. With finitely many elements, the algorithm terminates.
 
-Kết hợp lại, lời gọi `selectInPlace` trả đúng giá trị thứ `rank` mà không cần sắp toàn bộ. Điểm mấu chốt là **giữ đúng cận nửa mở**, giữ rank tuyệt đối và không làm sai bất biến khi hoán đổi với đầu miền > pivot.
+Combining these, `selectInPlace` returns the exact `rank`-th value without sorting the whole array. The crux is **maintaining half-open bounds**, keeping absolute rank, and not breaking the invariant when swapping with the start of the `> pivot` region.
 
-## 9. Chi phí bộ nhớ và tác động lên dữ liệu đầu vào
+## 9. Space Cost and Impact on Input Data
 
-Phiên bản cốt lõi dùng mảng gốc để sắp từng nhóm 5, gom trung vị và phân hoạch, vì vậy **không tạo thêm một mảng trung vị n/5 phần tử**. Với cách cài tại chỗ này, mỗi mức gọi hàm dùng một số biến cục bộ hằng số; stack đệ quy có độ sâu **O(log n)** trong phân tích chuẩn.
+The core version uses the original array to sort groups of 5, pack medians, and partition, so it **does not allocate an extra n/5-element median array**. With this in-place implementation, each call frame uses a constant number of local variables; the recursion stack has depth **O(log n)** in standard analysis.
 
-Tuy nhiên, **hàm công khai `kthSmallest` dùng `values.clone()`**, nên để giữ nguyên mảng đầu vào, nó cấp thêm **O(n)** bộ nhớ cho bản sao. Điều này không làm đổi cận thời gian O(n) nhưng làm tăng bộ nhớ phụ của API công khai.
+However, the **public `kthSmallest` method uses `values.clone()`**, so to preserve the input array it allocates **O(n)** extra space for the copy. This does not change the O(n) time bound, though it increases the auxiliary space of the public API.
 
-| Phiên bản | Có thay đổi dữ liệu đầu vào? | Bộ nhớ phụ |
+| Variant | Mutates input data? | Auxiliary space |
 | --- | --- | --- |
-| Lõi lựa chọn tại chỗ trên mảng | Có | O(log n) stack, O(1) biến mỗi mức |
-| Hàm bọc sao chép mảng trước khi chọn | Không | O(n) bản sao, cộng stack |
-| Sắp bản sao rồi lấy phần tử thứ k | Không | Phụ thuộc thuật toán sắp và bản sao |
+| In-place core selection on array | Yes | O(log n) stack, O(1) variables per level |
+| Wrapper cloning array before selection | No | O(n) copy, plus stack |
+| Sort copy then take k-th element | No | Depends on sort algorithm and copy |
 
-Lưu ý: lựa chọn tại chỗ **không ổn định** đối với bản ghi có khóa bằng nhau, và không tạo ra một mảng đã sắp. Không được lấy lại `a[i]` ở những vị trí khác và cho rằng chúng đã đúng thứ tự sau khi chọn ra một rank.
+Note: in-place selection is **not stable** for records with equal keys, and does not produce a sorted array. Do not read `a[i]` at other positions afterward assuming they are ordered after selecting one rank.
 
-Nếu bài toán muốn **thứ hạng của một bản ghi cụ thể**, cần định nghĩa khóa so sánh và cách phá hòa, ví dụ khóa ghép `(score, originalIndex)`. Khi chỉ trả về **giá trị k-th**, các bản ghi ngang khóa không cần phân biệt danh tính.
+If the problem wants the **rank of a specific record**, define the comparison key and tie-breaker, e.g., composite key `(score, originalIndex)`. When only returning the **k-th value**, equal-key records need no identity distinction.
 
-## 10. Chọn thuật toán nào trong thực tế?
+## 10. Which Algorithm to Choose in Practice?
 
-| Phương án | Thời gian | Tính chất pivot | Lúc nên cân nhắc |
+| Option | Time | Pivot property | When to consider |
 | --- | --- | --- | --- |
-| Sắp bằng thuật toán O(n log n) rồi truy cập k | O(n log n) | Không sử dụng selection pivot | Cần nhiều thứ hạng hoặc cả dãy đã sắp |
-| Quickselect pivot đầu/cuối | O(n²) xấu nhất | Dễ bị dữ liệu đối kháng làm lệch | Học cơ chế; không có bảo đảm tốt |
-| Quickselect pivot ngẫu nhiên | O(n) kỳ vọng; O(n²) xấu nhất | Có tính ngẫu nhiên | Một vài truy vấn, chú trọng tốc độ thực tế |
-| BFPRT median of medians | **O(n) xấu nhất** | Loại khoảng 30% ở mỗi mức | Cần bảo đảm thời gian theo lý thuyết |
-| Min-heap giữ k+1 phần tử | O(n log(k+1)) | Không dùng pivot | k nhỏ; dữ liệu có thể xử lý dạng luồng |
+| Sort with O(n log n) algorithm then index k | O(n log n) | Uses no selection pivot | Need multiple ranks or whole sorted sequence |
+| Quickselect with first/last pivot | O(n²) worst-case | Easily skewed by adversarial data | Learning the mechanism; lacks strong guarantees |
+| Randomized-pivot Quickselect | O(n) expected; O(n²) worst-case | Uses randomness | Few queries, practical speed prioritized |
+| BFPRT median of medians | **O(n) worst-case** | Discards ~30% at each level | Theoretical worst-case time guarantee needed |
+| Min-heap keeping k+1 elements | O(n log(k+1)) | Does not use pivot | Small k; data can be streamed |
 
-Nếu chỉ cần **min hoặc max**, một lần quét O(n) với O(1) bộ nhớ còn đơn giản hơn median of medians. Nếu k nằm sát đầu dãy, heap kích thước k+1 có thể phù hợp. Nếu có nhiều truy vấn trên cùng dữ liệu, việc sắp một lần rồi truy cập mỗi vị trí O(1) có thể kinh tế hơn. Không chọn BFPRT chỉ vì nó có Big-O tốt mà bỏ qua hằng số và số lần sử dụng.
+If only **min or max** is needed, a single O(n) scan with O(1) space is simpler than median of medians. If k is near the front, a size `k+1` heap may fit well. If many queries target the same data, sorting once and indexing each position in O(1) can be more economical. Do not choose BFPRT solely for its Big-O label while ignoring constants and query counts.
 
-**Introselect** là hướng kết hợp: ban đầu dùng cách chọn pivot nhanh, theo dõi mức độ phân hoạch lệch hoặc độ sâu rồi chuyển sang một phương pháp có bảo đảm. Muốn tuyên bố một cài đặt introselect đạt cận worst-case cụ thể, phải xác nhận **fallback thực sự được dùng** và phân tích nó, không chỉ dựa vào tên gọi.
+**Introselect** is a hybrid approach: start with fast pivot selection, monitor skewed splits or recursion depth, and fall back to a guaranteed method. To claim an introselect implementation achieves a specific worst-case bound, verify that the **fallback is actually used** and analyze it, rather than relying only on the name.
 
-### Median of medians và quicksort
+### Median of Medians and Quicksort
 
-Quicksort xử lý **cả hai nhánh** sau khi phân hoạch, còn quickselect xử lý **một nhánh**. Vì thế không thể kết luận “quicksort dùng pivot median of medians là O(n)” chỉ từ kết quả BFPRT. Trong mô hình so sánh, sắp xếp tổng quát cần Ω(n log n) phép so sánh trường hợp xấu nhất; pivot bảo đảm có thể giúp tránh phân hoạch cực lệch nhưng vẫn cần xử lý nhiều nhánh và tính chi phí chọn pivot.
+Quicksort processes **both branches** after partitioning, whereas quickselect processes **one branch**. Thus one cannot conclude "quicksort with median-of-medians pivot is O(n)" from BFPRT alone. In the comparison model, general sorting requires Ω(n log n) comparisons in the worst case; a guaranteed pivot avoids extreme skew, but both branches must still be processed along with pivot-selection overhead.
 
-## 11. Trường hợp biên và lỗi phổ biến
+## 11. Edge Cases and Common Pitfalls
 
-### Bộ ca quan trọng
+### Essential Test Cases
 
-| Đầu vào | k | Kết quả đúng | Mục tiêu kiểm tra |
+| Input | k | Correct result | Test goal |
 | --- | ---: | ---: | --- |
-| [5] | 0 | 5 | Base case một phần tử |
-| [2,1] | 0 | 1 | Cực tiểu |
-| [2,1] | 1 | 2 | Cực đại |
-| [4,4,4,4] | 2 | 4 | Tất cả phần tử bằng nhau |
-| [3,1,3,2] | 2 | 3 | Rank tính cả phần tử trùng |
-| [-7,2,0,-1] | 1 | -1 | Số âm |
-| [10,9,8,7,6,5] | 3 | 8 | Dữ liệu đảo thứ tự |
-| [1,2,3,4,5,6] | 3 | 4 | Dữ liệu đã tăng |
-| [Integer.MIN_VALUE,0,Integer.MAX_VALUE] | 1 | 0 | Cực trị số nguyên |
-| [] | 0 | Không hợp lệ | Không tồn tại rank |
+| [5] | 0 | 5 | Single-element base case |
+| [2,1] | 0 | 1 | Minimum |
+| [2,1] | 1 | 2 | Maximum |
+| [4,4,4,4] | 2 | 4 | All elements equal |
+| [3,1,3,2] | 2 | 3 | Rank counting duplicates |
+| [-7,2,0,-1] | 1 | -1 | Negative numbers |
+| [10,9,8,7,6,5] | 3 | 8 | Reversed data |
+| [1,2,3,4,5,6] | 3 | 4 | Already ascending data |
+| [Integer.MIN_VALUE,0,Integer.MAX_VALUE] | 1 | 0 | Integer extrema |
+| [] | 0 | Invalid | No rank exists |
 
-Thêm các trường hợp có n=6,7,11,25,31 để kiểm tra nhóm cuối thiếu phần tử, một bước pivot đệ quy và những mức lồng nhau. Dùng nhiều giá trị bằng nhau, tất cả giá trị bằng nhau, chuỗi tăng/giảm, cùng một giá trị k ở cả gần đầu/gần giữa/gần cuối.
+Add cases with n=6,7,11,25,31 to test incomplete trailing groups, one recursive pivot step, and nested levels. Use many duplicates, all-equal arrays, ascending/descending sequences, and k near the start, middle, and end.
 
-### Sai lầm 1: lẫn rank 0-based và thứ tự 1-based
+### Pitfall 1: Confusing 0-based rank and 1-based order
 
-Phần tử **nhỏ thứ t** theo ngôn ngữ tự nhiên thường tương ứng `rank=t-1`. Với [2,2,5] và t=2, rank=1 cho 2; rank=2 cho 5 là sai yêu cầu.
+The **t-th smallest** element in natural language usually corresponds to `rank=t-1`. With `[2,2,5]` and `t=2`, `rank=1` gives `2`; `rank=2` gives `5`, which violates the requirement.
 
-### Sai lầm 2: tin rằng pivot được chọn là trung vị toàn cục
+### Pitfall 2: Believing the chosen pivot is the global median
 
-Median of medians chỉ bảo đảm **tỷ lệ loại bỏ**. Nó không tự trả ngay kết quả trung vị toàn mảng. Phải thực hiện phân hoạch rồi đi tiếp đúng nhánh theo k.
+Median of medians only guarantees an **elimination ratio**. It does not directly return the array's global median. Partitioning and recursing into the right branch for k are still required.
 
-### Sai lầm 3: bỏ qua nhóm còn ít hơn 5 phần tử
+### Pitfall 3: Skipping the trailing group of fewer than 5 elements
 
-Một mảng 17 phần tử có ba nhóm đủ 5 và một nhóm 2. Nhóm cuối vẫn phải được xử lý theo quy ước; bỏ nó làm mất các giá trị, khiến lựa chọn rank có thể sai.
+A 17-element array has three full groups of 5 and one group of 2. The last group must still be processed consistently; skipping it drops values and can make rank selection wrong.
 
-### Sai lầm 4: sai điều kiện biên của DNF
+### Pitfall 4: Wrong DNF boundary conditions
 
-Sau khi đổi phần tử từ vị trí `gt-1` về `scan`, **không tăng scan ngay**. Phần tử vừa chuyển chưa được phân loại. Đúng là giảm gt, swap rồi lặp lại với scan hiện tại.
+After swapping an element from `gt-1` to `scan`, **do not increment scan immediately**. The moved element is unclassified. The right action is decrementing gt, swapping, and re-checking the current scan position.
 
-### Sai lầm 5: bỏ sót vùng bằng pivot
+### Pitfall 5: Omitting the equal-to-pivot region
 
-Với nhiều khóa trùng, phân hoạch hai phía đơn giản có thể tiếp tục trên đoạn lớn không cần thiết. Sử dụng ba miền <, =, > cho phép trả ngay hoặc loại toàn bộ nhóm ngang khóa.
+With many duplicate keys, a simple two-way partition may keep recursing on unnecessarily large segments. Using three regions `<, =, >` lets you return immediately or discard the entire equal-key group.
 
-### Sai lầm 6: đệ quy cả hai bên
+### Pitfall 6: Recursing on both sides
 
-Bài chỉ cần **một thứ hạng k**. Sau khi phân hoạch, một trong hai bên (hoặc nhóm bằng) chứa đáp án; xử lý cả hai phía là công việc dư và làm thay đổi truy hồi thời gian.
+The problem only asks for **one rank k**. After partitioning, one of the two sides (or the equal group) contains the answer; processing both sides is redundant work and alters the time recurrence.
 
-### Sai lầm 7: bỏ qua bộ nhớ của API clone
+### Pitfall 7: Ignoring the clone API's memory
 
-Phân hoạch tại chỗ không cần mảng phụ O(n) cho lõi, nhưng hàm `kthSmallest` trong ví dụ **có clone** nên toàn API dùng O(n) bộ nhớ phụ. Phải trình bày chính xác hợp đồng nào đang được phân tích.
+In-place partitioning does not need an O(n) auxiliary array for the core, yet `kthSmallest` in the example **does clone**, so the whole API uses O(n) auxiliary space. State accurately which contract is being analyzed.
 
-### Sai lầm 8: chứng minh 30% bằng dấu < và >
+### Pitfall 8: Proving 30% using < and >
 
-Tỷ lệ bảo đảm tính theo **≤ pivot** và **≥ pivot**; với tất cả phần tử trùng, số phần tử < hoặc > pivot có thể bằng 0. Phải dùng 3-way partition để loại vùng bằng tương ứng.
+The guaranteed ratio is counted with **≤ pivot** and **≥ pivot**; when all elements are equal, the count of elements `<` or `>` pivot can be 0. Three-way partitioning must be used to discard the equal region accordingly.
 
-### Sai lầm 9: thử nghiệm vài mảng rồi coi như chứng minh worst-case
+### Pitfall 9: Testing a few arrays and treating it as a worst-case proof
 
-Kiểm thử phát hiện lỗi chỉ số và cài đặt; chỉ phép đếm nhóm 5 và truy hồi thời gian mới chứng minh O(n) cho mọi đầu vào hợp lệ trong mô hình phân tích.
+Testing catches indexing and implementation bugs; only the group-of-5 counting argument and time recurrence prove O(n) for all valid inputs in the analysis model.
 
-### Sai lầm 10: đánh đồng lựa chọn với sắp xếp
+### Pitfall 10: Equating selection with sorting
 
-Sau khi trả giá trị thứ k, những phần tử còn lại chưa nhất thiết có thứ tự tăng dần. Không được dùng đầu ra của selection như thể toàn mảng đã được sort.
+After returning the k-th value, remaining elements are not necessarily in ascending order. Do not use selection output as if the whole array were sorted.
 
-## 12. Bài tập tự luyện và đáp án
+## 12. Practice Exercises and Answers
 
-**Bài 1 — xác định thứ hạng.** Với [7,2,9,2,5], giá trị nhỏ thứ 1, thứ 3 và thứ 5 (đếm từ 1) là gì?
+**Exercise 1 — Identifying ranks.** Given `[7,2,9,2,5]`, what are the 1st, 3rd, and 5th smallest values (1-based)?
 
-*Đáp án:* 2, 5, 9; rank tương ứng 0,2,4.
+*Answer:* 2, 5, 9; corresponding ranks 0, 2, 4.
 
-**Bài 2 — lấy trung vị nhóm.** Trên 15 phần tử trong ví dụ phần 4, hãy tính trung vị của từng nhóm 5 và pivot.
+**Exercise 2 — Taking group medians.** On the 15 elements in Section 4's example, compute each group-of-5 median and the pivot.
 
-*Đáp án:* Ba trung vị là 5,8,10; pivot là 8. Trong ví dụ này k=7 trả 8.
+*Answer:* The three medians are 5, 8, 10; pivot is 8. In this example k=7 returns 8.
 
-**Bài 3 — chứng minh ba phần tử.** Một nhóm sau sắp là [1,4,6,8,11]. Nếu pivot p≤6, có ít nhất bao nhiêu phần tử trong nhóm ≥p?
+**Exercise 3 — Proving three elements.** A sorted group is `[1,4,6,8,11]`. If pivot p≤6, at least how many elements in the group are ≥p?
 
-*Đáp án:* Ít nhất 3: 6,8,11. Đây là viên gạch trong chứng minh khoảng 30% n.
+*Answer:* At least 3: 6, 8, 11. This is the building block in the roughly 30% n proof.
 
-**Bài 4 — nhánh sau phân hoạch.** Sau khi phân hoạch có `lt=8`, `gt=12`. Rank=10 và rank=12 đi đâu?
+**Exercise 4 — Branch after partitioning.** After partitioning, `lt=8`, `gt=12`. Where do `rank=10` and `rank=12` go?
 
-*Đáp án:* Rank=10 thuộc [8,12), trả pivot; rank=12 thuộc [12,right), đi nhánh lớn hơn pivot.
+*Answer:* `rank=10` lies in `[8,12)`, return pivot; `rank=12` lies in `[12,right)`, go to the `> pivot` branch.
 
-**Bài 5 — so sánh truy hồi.** Vì sao `T(n)≤T(n/5)+T(7n/10)+O(n)` cho O(n), còn `T(n)=T(n−1)+O(n)` có thể là Θ(n²)?
+**Exercise 5 — Comparing recurrences.** Why does `T(n)≤T(n/5)+T(7n/10)+O(n)` give O(n), while `T(n)=T(n−1)+O(n)` can be Θ(n²)?
 
-*Đáp án:* Hai bài toán con của truy hồi đầu có tổng tỷ lệ kích thước <1 nên công việc các mức giảm hình học; truy hồi sau giữ n−1 phần tử, tích lũy n+(n−1)+...+1.
+*Answer:* The two subproblems of the first recurrence have size fractions summing to <1 so work shrinks geometrically across levels; the second keeps n−1 elements, accumulating n+(n−1)+...+1.
 
-**Bài 6 — dữ liệu trùng.** Với mảng gồm một triệu số 4, pivot=4. Số phần tử < và > pivot là bao nhiêu? Điều đó có mâu thuẫn bảo đảm O(n) không?
+**Exercise 6 — Duplicate data.** Given an array of one million 4s, pivot=4. How many elements are `<` and `>` pivot? Does that contradict the O(n) guarantee?
 
-*Đáp án:* Cả hai bằng 0, nhưng nhóm = pivot chứa một triệu phần tử. Phân hoạch ba phía trả ngay cho mọi k hợp lệ, nên không có mâu thuẫn.
+*Answer:* Both are 0, while the `= pivot` group holds one million elements. Three-way partitioning returns immediately for any valid k, so there is no contradiction.
 
-**Bài 7 — chọn phương pháp.** Bài toán chỉ cần trung vị của dữ liệu có thể bị tạo đối kháng, yêu cầu cận thời gian xấu nhất tuyến tính. Dùng pivot cố định đầu mảng, quickselect ngẫu nhiên hay BFPRT?
+**Exercise 7 — Choosing a method.** A problem only needs the median of potentially adversarial data and requires a linear worst-case time bound. Use fixed first-element pivot, randomized quickselect, or BFPRT?
 
-*Định hướng:* BFPRT cung cấp bảo đảm O(n) worst-case. Quickselect ngẫu nhiên chỉ bảo đảm O(n) kỳ vọng, có thể nhanh hơn trong thực tế. Pivot cố định có thể gặp O(n²).
+*Guidance:* BFPRT provides an O(n) worst-case guarantee. Randomized quickselect only guarantees O(n) expected time, though it may be faster in practice. Fixed pivot can hit O(n²).
 
-**Bài 8 — bảo toàn dữ liệu.** Vì sao API công khai dùng clone, và nếu bỏ clone thì điều gì thay đổi?
+**Exercise 8 — Preserving data.** Why does the public API use clone, and what changes if clone is removed?
 
-*Đáp án:* Clone bảo toàn thứ tự của mảng người dùng nhưng tốn O(n) bộ nhớ. Bỏ clone giúp lõi thao tác trên mảng gốc với bộ nhớ thấp hơn, nhưng thứ tự các phần tử đầu vào sẽ thay đổi.
+*Answer:* Clone preserves the user's array order at the cost of O(n) space. Removing clone lets the core operate directly on the original array with lower space, but the input elements' order will be altered.
 
-## Kết luận
+## Conclusion
 
-**Median of medians** chọn pivot có bảo đảm bằng cách **sắp các nhóm tối đa 5, lấy trung vị nhóm, chọn trung vị của các trung vị và phân hoạch ba phía**. Cách đếm trung vị nhóm chứng minh mỗi bước có thể loại khoảng **3n/10−O(1)** phần tử khỏi nhánh tiếp tục, nên:
+**Median of medians** chooses a guaranteed pivot by **sorting groups of at most 5, taking group medians, selecting the median of medians, and three-way partitioning**. Counting group medians proves each step can eliminate roughly **3n/10−O(1)** elements from the remaining branch, yielding:
 
 \[
 T(n)\le T(n/5)+T(7n/10+O(1))+O(n)=O(n).
 \]
 
-Đây là **bảo đảm trường hợp xấu nhất** cho thuật toán chọn thống kê thứ tự, khác với **thời gian kỳ vọng tuyến tính** của quickselect ngẫu nhiên. Cần luôn thống nhất chỉ số k, quy ước khoảng [left,right), bất biến phân hoạch và cách xử lý phần tử trùng. Khi chọn triển khai trong thực tế, cân nhắc thêm chi phí hằng số, bộ nhớ và số truy vấn thứ hạng thay vì chỉ dựa vào nhãn độ phức tạp.
+This is a **worst-case guarantee** for order-statistic selection, distinct from the **expected linear time** of randomized quickselect. Always keep k-indexing, `[left,right)` range conventions, partition invariants, and duplicate handling consistent. When choosing an implementation in practice, also weigh constant factors, memory usage, and query count rather than relying solely on complexity labels.

@@ -1,540 +1,540 @@
-# Abuse path discovery — Khám phá đường lạm dụng nghiệp vụ
+# Abuse Path Discovery
 
-Một API thanh toán có thể kiểm tra đơn đã được duyệt. Một API cập nhật thông thường có thể cấm sửa đơn sau duyệt. Tuy nhiên, chức năng nhập dữ liệu qua worker có thể sửa cùng nội dung mà không làm mất hiệu lực quyết định cũ. Khi nối những hành vi riêng lẻ lại, một đường đi mới xuất hiện: gửi dữ liệu vào job, để worker sửa đơn rồi thanh toán nội dung chưa được duyệt.
+A payment API may check that an order is approved. A normal update API may forbid editing an order after approval. However, an import feature executed via a worker might modify the same fields without invalidating the prior decision. When these individual behaviors are connected, a new path emerges: submit data into the job, let the worker modify the order, and then pay for unapproved content.
 
-**Abuse path discovery** là hoạt động khám phá các chuỗi điều kiện và hành động mà một tác nhân có thể tận dụng để đi từ khả năng ban đầu đến tác động trái quy tắc. Đơn vị phân tích là cả đường đi qua dữ liệu, trạng thái, quyền và thành phần, thay vì chỉ một request hoặc một endpoint.
+**Abuse path discovery** is the activity of uncovering sequences of conditions and actions an actor can exploit to move from initial capabilities to an invariant-violating effect. The unit of analysis is the full path across data, state, privileges, and components, rather than a single request or endpoint.
 
-Trong chương **Threat Modeling**, bài học này trình bày cách tìm đường theo chiều tiến và chiều ngược, biểu diễn điều kiện phụ thuộc, kiểm tra giả định và chọn điểm kiểm soát. Trọng tâm là bảo vệ business invariant liên quan đến phê duyệt, giá, quyền theo đối tượng, transaction, idempotency và tác vụ nền.
+In the **Threat Modeling** chapter, this lesson presents forward and backward path discovery, expressing conditional dependencies, testing assumptions, and selecting control points. The focus is on protecting business invariants related to approvals, pricing, object-level authorization, transactions, idempotency, and background tasks.
 
-## 1. Đường lạm dụng gồm những gì?
+## 1. What Makes Up an Abuse Path?
 
-Một đường lạm dụng có thể được mô tả bằng:
-
-```text
-Khả năng ban đầu của tác nhân
-→ hành động có thể thực hiện
-→ trạng thái hoặc quyền đạt được
-→ hành động tiếp theo có điều kiện
-→ tác động trái invariant.
-```
-
-Mỗi mũi tên cần có ý nghĩa cụ thể. Một thành phần đứng sau một thành phần khác trên sơ đồ kiến trúc không chứng minh tác nhân có thể đi từ thành phần này sang thành phần kia.
-
-Ví dụ:
+An abuse path can be described as:
 
 ```text
-Có phiên người mua
-→ yêu cầu nhập dữ liệu cho đơn thuộc mình
-→ worker nhận nội dung do người mua ảnh hưởng
-→ worker thay điều khoản của đơn đã duyệt mà không hủy hiệu lực duyệt
-→ thanh toán dùng điều khoản mới
-→ thu tiền cho nội dung chưa có quyết định hợp lệ.
+Actor's initial capability
+→ feasible action
+→ state or privilege reached
+→ conditional follow-up action
+→ invariant-violating effect.
 ```
 
-Đường trên chỉ là giả thuyết cho đến khi các bước, điều kiện và tác động được xác minh. Nếu worker chặn cập nhật hoặc thanh toán dùng snapshot được duyệt đúng cách, đường đó có thể bị cắt.
+Each arrow must carry concrete meaning. One component sitting behind another on an architecture diagram does not prove an actor can move from the first component to the second.
 
-### 1.1. Phân biệt với các mô tả liên quan
+Example:
 
-| Khái niệm | Điều nó giúp mô tả | Giới hạn khi dùng riêng |
+```text
+Hold buyer session
+→ request data import for own order
+→ worker receives buyer-influenced payload
+→ worker alters terms of approved order without revoking approval
+→ payment uses new terms
+→ capture funds for content without a valid decision.
+```
+
+The path above remains a hypothesis until its steps, conditions, and effects are verified. If the worker rejects the update or payment properly uses the approved snapshot, that path may be cut.
+
+### 1.1. Distinguishing Related Descriptions
+
+| Concept | What It Helps Describe | Limitation When Used Alone |
 | --- | --- | --- |
-| Sơ đồ thành phần | API, worker, cơ sở dữ liệu và hệ thống ngoài | Chưa thể hiện đầy đủ điều kiện nghiệp vụ để đi qua |
-| Luồng hợp lệ | Cách hoàn thành mục tiêu được phép | Có thể không bao phủ đường thay thế, lỗi và phục hồi |
-| Misuse case | Một tình huống sử dụng sai có tác động cụ thể | Có thể cần phân rã thành nhiều điều kiện và bước |
-| Đường lạm dụng | Chuỗi có khả năng nối tác nhân đến tác động | Cần bằng chứng cho các cạnh và phạm vi giả định |
-| Lỗ hổng | Điểm yếu cho phép vi phạm quy tắc | Một điểm yếu có thể xuất hiện trong nhiều đường |
-| Rủi ro | Hậu quả và khả năng xảy ra trong bối cảnh | Cần hiểu đường, điều kiện và tài sản trước khi đánh giá |
+| Component diagram | APIs, workers, databases, and external systems | Does not fully capture business conditions to traverse |
+| Happy path | How permitted goals are completed | May miss alternate, error, and recovery paths |
+| Misuse case | A misuse scenario with a specific impact | May need decomposition into multiple conditions and steps |
+| Abuse path | Sequence potentially linking an actor to an effect | Needs evidence for edges and assumption boundaries |
+| Vulnerability | Weakness enabling rule violation | One weakness can appear in multiple paths |
+| Risk | Consequence and likelihood in context | Requires understanding paths, conditions, and assets first |
 
-Một đường có thể dùng nhiều điểm yếu. Nhiều đường cũng có thể đi qua cùng một điểm yếu, chẳng hạn thiếu kiểm tra quyền ở nơi sở hữu tài nguyên.
+One path may exploit multiple weaknesses. Conversely, multiple paths may pass through the same weakness, such as missing resource-ownership authorization checks.
 
-## 2. Xác định đích bằng business invariant
+## 2. Defining the Target Using Business Invariants
 
-Bắt đầu từ một tác động cụ thể giúp giới hạn không gian tìm kiếm. “Chiếm hệ thống” thường quá rộng cho phân tích logic của một chức năng.
+Starting from a concrete effect narrows the search space. "Compromise the system" is usually too broad for analyzing the logic of a single feature.
 
-Các đích có thể là:
+Possible targets include:
 
-| Tài sản | Invariant | Tác động cần tìm đường tới |
+| Asset | Invariant | Effect to Find Paths Toward |
 | --- | --- | --- |
-| Tiền và thẩm quyền chi tiêu | Điều khoản thanh toán phải được cho phép | Thực thi khoản thu không khớp nội dung được duyệt |
-| Dữ liệu nghiệp vụ | Chỉ tiết lộ bản ghi và trường trong phạm vi | Tải file chứa dữ liệu tổ chức khác |
-| Hạn mức | Tổng cam kết không vượt giới hạn | Nhiều thao tác cùng được cấp vượt ngân sách |
-| Quyền lợi | Điều kiện hưởng và số lần sử dụng phải được giữ | Nhận lại quyền lợi đã dùng hết |
-| Năng lực vận hành | Công việc không vượt quota hoặc phần năng lực được cấp | Giữ hoặc tiêu thụ tài nguyên ngoài giới hạn |
-| Lịch sử thay đổi | Quyết định quan trọng phải có bằng chứng phù hợp | Tạo tác động mà không có dấu vết chuẩn cần thiết |
+| Money and spending authority | Payment terms must be authorized | Executing a charge mismatching approved content |
+| Business data | Expose only records and fields within scope | Downloading a file containing another organization's data |
+| Quotas | Total commitments never exceed limit | Multiple operations simultaneously granted beyond budget |
+| Benefits | Eligibility conditions and usage limits must hold | Reclaiming an already exhausted benefit |
+| Operational capacity | Work stays within allocated quota or capacity | Holding or consuming resources beyond limits |
+| Change history | Critical decisions must have proper evidence | Producing effects without required audit trails |
 
-Cần mô tả chính xác điều gì là trái phép. Một giá khác giá mới nhất không tự là vi phạm nếu sản phẩm cho phép dùng báo giá đã khóa. Một yêu cầu lặp không tự là lạm dụng nếu chỉ trả kết quả đã có và không tạo thêm tác động.
+You must specify accurately what is unauthorized. A price differing from the latest catalog price is not automatically a violation if the product permits using a locked quote. A repeated request is not automatically abuse if it merely returns the existing result without creating extra effects.
 
-Trong bài học, đích chính là:
+In this lesson, the primary target is:
 
-> Một nghĩa vụ thanh toán được cấp hoặc thực thi với điều khoản chưa có quyết định phê duyệt hợp lệ theo chính sách của đơn.
+> A payment obligation is issued or executed with terms lacking a valid approval decision under the order's policy.
 
-Đích này bao gồm số tiền và tiền tệ; các điều khoản khác cần được xác định theo nghiệp vụ. Không nên chỉ nhìn mã trạng thái hoặc một cờ `approved`.
+This target includes amount and currency; other terms must be defined by business rules. Do not look only at a status code or an `approved` flag.
 
-## 3. Mô hình tác nhân và điều kiện ban đầu
+## 3. Actor Model and Initial Conditions
 
-Một đường chỉ có ý nghĩa nếu tác nhân thực sự có thể tạo hoặc tận dụng những bước trong đó.
+A path is meaningful only if the actor can actually create or leverage the steps within it.
 
-Giả sử tác nhân là người mua thuộc tổ chức A:
+Suppose the actor is a buyer in organization A:
 
-- Có một phiên đăng nhập hợp lệ.
-- Được tạo và xem một số đơn trong tổ chức A.
-- Được yêu cầu nhập dữ liệu qua chức năng mà sản phẩm cung cấp.
-- Có thể sửa tham số, gọi API trực tiếp, gửi lại và gửi đồng thời.
-- Không có quyền duyệt đơn.
-- Không giả định có credential dịch vụ, quyền ghi trực tiếp cơ sở dữ liệu hoặc quyền điều khiển worker.
+- Holds a valid authenticated session.
+- Can create and view certain orders in organization A.
+- Can request data imports via a product-provided feature.
+- Can modify parameters, call APIs directly, replay, and send concurrent requests.
+- Does not have order-approval privileges.
+- Is not assumed to possess service credentials, direct database write access, or control over workers.
 
-Các thành phần xác thực, người duyệt độc lập và nơi lưu quyết định được giả định còn đáng tin trong kịch bản này. Nếu muốn xét một worker bị kiểm soát, cần thêm mô hình riêng với phạm vi khác.
+Authentication components, independent approvers, and decision stores are assumed trustworthy in this scenario. If you want to consider a compromised worker, a separate model with a different scope is required.
 
-### 3.1. Phân biệt hành động của tác nhân với sự kiện môi trường
+### 3.1. Distinguishing Actor Actions from Environmental Events
 
-Một đơn có thể được người duyệt thật chấp thuận trong quá trình sử dụng bình thường. Đây có thể là điều kiện để tác nhân thử sửa sau duyệt; không có nghĩa tác nhân điều khiển người duyệt.
+An order may be approved by a real approver during normal usage. This may serve as a precondition for the actor to attempt post-approval tampering; it does not mean the actor controls the approver.
 
-Tương tự, timeout, callback trễ hoặc worker khởi động lại có thể là sự kiện môi trường mà tác nhân chờ hoặc tận dụng. Đừng mô hình hóa mọi sự kiện đó thành hành động mà tác nhân tùy ý ra lệnh nếu không có căn cứ.
+Similarly, timeouts, delayed callbacks, or worker restarts can be environmental events that the actor waits for or exploits. Do not model all such events as actions the actor commands at will without justification.
 
-### 3.2. Ghi điều kiện càng rõ, kết luận càng chính xác
+### 3.2. Clearer Conditions Yield More Accurate Conclusions
 
-Một đường yêu cầu người mua hợp lệ khác với đường cần tài khoản quản trị. Một đường chỉ ảnh hưởng đơn của chính tác nhân khác với đường lan sang mọi tổ chức.
+A path requiring a legitimate buyer differs from one requiring an admin account. A path affecting only the actor's own order differs from one spreading across all organizations.
 
-Độ dài chuỗi không tự quyết định mức nghiêm trọng. Một bước cần quyền rất hiếm có thể khó tiếp cận hơn nhiều bước mà mọi người dùng đều thực hiện được.
+Chain length alone does not determine severity. A single step requiring a very rare privilege may be harder to reach than multiple steps any normal user can execute.
 
-## 4. Biểu diễn trạng thái đủ để thấy quy tắc bị phá
+## 4. Representing State Richly Enough to Reveal Broken Rules
 
-Nếu đồ thị chỉ có các nút “API”, “worker” và “database”, nhiều lỗi logic sẽ không hiện ra. Cần biểu diễn những sự thật liên quan đến invariant.
+If a graph has only "API," "worker," and "database" nodes, many logic bugs stay invisible. You must represent facts relevant to the invariants.
 
-Với đơn hàng, trạng thái phân tích có thể gồm:
+For an order, analysis state might include:
 
 ```text
-Chủ thể và tổ chức đang xét.
-Đối tượng thuộc phạm vi nào.
-Trạng thái quy trình của đơn.
-Revision nội dung hiện tại.
-Snapshot và revision được phê duyệt.
-Điều khoản dùng để tạo payment intent.
-Thẩm quyền và phạm vi của job.
-Trạng thái nghĩa vụ, khóa thao tác và tác động đã xảy ra.
+Principal and organization under review.
+Which object falls in scope.
+Order workflow status.
+Current content revision.
+Approved snapshot and revision.
+Terms used to create payment intent.
+Job authority and scope.
+Obligation state, operation locks, and effects already occurred.
 ```
 
-Không cần đưa mọi cột dữ liệu vào mô hình. Chỉ giữ những thuộc tính ảnh hưởng khả năng thực hiện hành động hoặc kết luận vi phạm.
+You do not need to put every database column into the model. Keep only attributes affecting action feasibility or violation conclusions.
 
-### 4.1. Ví dụ trạng thái trừu tượng
+### 4.1. Abstract State Example
 
-| Nút | Những sự thật quan trọng |
+| Node | Key Facts |
 | --- | --- |
-| S0 | Người mua có phiên hợp lệ; đơn thuộc phạm vi; nội dung còn nháp |
-| S1 | Nội dung revision 7 đã được người có quyền duyệt với tổng 1.000.000 VND |
-| S2 | Có job nhập dữ liệu liên kết với đơn; payload chịu ảnh hưởng của người mua |
-| S3 | Điều khoản hiện tại đổi thành 5.000.000 VND nhưng revision và hiệu lực duyệt không được cập nhật đúng |
-| S4 | Payment intent dùng điều khoản hiện tại, thiếu đối chiếu đầy đủ với quyết định |
-| S5 | Có cam kết hoặc tác động thu tiền không phù hợp nội dung đã được duyệt |
+| S0 | Buyer has valid session; order in scope; content is draft |
+| S1 | Content revision 7 approved by authorized approver at 1,000,000 VND total |
+| S2 | Import job linked to order; payload influenced by buyer |
+| S3 | Current terms changed to 5,000,000 VND while revision and approval validity not properly updated |
+| S4 | Payment intent uses current terms without full cross-check against decision |
+| S5 | Commitment or capture effect occurs inconsistent with approved content |
 
-S3 là trạng thái nghi vấn cần xác minh, không phải một thuộc tính được phép mặc định có ở mọi hệ thống.
+S3 is a suspect state requiring verification, not a property assumed to exist in every system.
 
-Sự khác biệt giữa revision và nội dung là điểm quan trọng: một phép so sánh số revision có thể không đủ nếu một đường ghi đã sửa nội dung mà không tăng revision theo đúng giao thức.
+The distinction between revision and content is critical: comparing revision numbers may be insufficient if a write path modified content without incrementing the revision per protocol.
 
-### 4.2. Điều kiện trước và kết quả sau của mỗi hành động
+### 4.2. Preconditions and Postconditions for Each Action
 
-Với một cạnh, nên ghi:
-
-```text
-Hành động: worker áp dụng dữ liệu nhập.
-
-Điều kiện trước:
-  Job có thể được tạo và consumer nhận được.
-  Job tham chiếu đúng đơn.
-  Đường xử lý cho phép cập nhật các trường liên quan.
-  Những kiểm tra còn lại không chặn trạng thái đã duyệt.
-
-Kết quả sau giả định:
-  Điều khoản thay đổi.
-  Tham chiếu quyết định cũ vẫn được coi là có hiệu lực.
-```
-
-Nếu một điều kiện chưa biết, đánh dấu chưa biết. Đừng biến nó thành sự thật chỉ vì cần nó để hoàn thành đường.
-
-## 5. Tìm theo chiều tiến từ khả năng ban đầu
-
-Tìm chiều tiến bắt đầu từ những gì tác nhân có, rồi hỏi hành động nào khả dụng và tạo ra trạng thái gì.
-
-Một trình tự:
-
-1. Liệt kê các điểm vào mà tác nhân tiếp cận được.
-2. Xác định dữ liệu, định danh và thứ tự họ có thể điều khiển.
-3. Ghi các kết quả mà mỗi hành động có thể tạo ra.
-4. Từ kết quả mới, tìm hành động hoặc thành phần tiếp theo.
-5. Theo dõi quyền, trạng thái và dữ liệu có thẩm quyền có thay đổi hay không.
-6. Dừng hoặc tách nhánh khi gặp điều kiện chưa có bằng chứng.
-
-Trong ví dụ:
+For an edge, record:
 
 ```text
-Có quyền yêu cầu import
-→ có thể tạo job gắn với đơn
-→ có thể ảnh hưởng dữ liệu worker dùng
-→ cần xác minh worker có sửa đơn đã duyệt không
-→ cần xác minh việc sửa có làm mất hiệu lực duyệt không
-→ cần xác minh thanh toán dùng dữ liệu nào.
+Action: worker applies imported data.
+
+Preconditions:
+  Job can be created and consumed.
+  Job references the target order.
+  Processing path allows updating relevant fields.
+  Remaining checks do not block approved status.
+
+Assumed postconditions:
+  Terms change.
+  Old decision reference is still treated as valid.
 ```
 
-Một bước “cần xác minh” chưa đủ để đi tiếp như thể chắc chắn. Có thể tiếp tục lập nhánh giả thuyết, nhưng nhãn bằng chứng phải đi cùng nhánh.
+If a condition is unknown, mark it unknown. Do not turn it into a fact just because you need it to complete a path.
 
-### 5.1. Những điểm vào dễ bị bỏ sót
+## 5. Forward Discovery from Initial Capabilities
 
-| Điểm vào | Mối liên hệ cần tìm |
+Forward discovery starts from what the actor has, then asks which actions are available and what states they produce.
+
+A sequence:
+
+1. List entry points accessible to the actor.
+2. Identify data, identifiers, and ordering they can control.
+3. Record outcomes each action can produce.
+4. From new outcomes, find follow-up actions or components.
+5. Track whether privileges, states, and authoritative data change.
+6. Stop or branch when encountering conditions without evidence.
+
+In the example:
+
+```text
+Has permission to request import
+→ can create a job bound to an order
+→ can influence data used by worker
+→ must verify whether worker edits approved orders
+→ must verify whether edit invalidates approval
+→ must verify which data payment uses.
+```
+
+A "must verify" step is not enough to proceed as if certain. You may continue branching hypotheses, provided evidence labels travel with the branch.
+
+### 5.1. Commonly Missed Entry Points
+
+| Entry Point | Relationships to Look For |
 | --- | --- |
-| API chính | Dữ liệu nào được phép thay đổi và guard nào được thực thi |
-| API cũ hoặc đường tương thích | Có cùng điều kiện với đường mới không |
-| Batch | Phạm vi được kiểm tra từng đối tượng hay chỉ một lần chung |
-| Import và tệp | Nội dung đi tới worker với quyền và ràng buộc nào |
-| Export hoặc báo cáo | Dữ liệu đầu ra có phạm vi rộng hơn dữ liệu được phép xem không |
-| Callback | Nguồn xác nhận có gắn đúng nghĩa vụ và tham số không |
-| Công cụ vận hành | Retry hoặc sửa dữ liệu có bỏ điều kiện thường dùng không |
-| Tác vụ định kỳ | Thẩm quyền hệ thống có giới hạn rõ theo đối tượng và thời điểm không |
+| Primary API | Which data may change and which guards execute |
+| Legacy or compatibility APIs | Do they share the same preconditions as new paths? |
+| Batch | Is scope checked per item or only once overall? |
+| Imports and files | Under what privileges and constraints does content reach the worker? |
+| Exports or reports | Does output data span wider than permitted view scope? |
+| Callbacks | Is confirmation source bound to the right obligation and parameters? |
+| Operational tools | Do retries or data fixes bypass normal conditions? |
+| Scheduled tasks | Is system authority clearly bounded per object and time? |
 
-Khám phá chiều tiến đặc biệt hữu ích để thấy dữ liệu không đáng tin đi vào một thành phần có quyền rộng hơn, rồi tác động tới tài sản mà tác nhân không trực tiếp sửa được.
+Forward discovery is especially helpful for spotting untrusted data entering a component with broader privileges and then affecting assets the actor cannot edit directly.
 
-## 6. Tìm theo chiều ngược từ tác động
+## 6. Backward Discovery from the Effect
 
-Tìm chiều ngược bắt đầu từ đích rồi xác định những điều kiện nào cần đúng để đích xảy ra.
+Backward discovery starts from the target and determines which conditions must hold for the target to occur.
 
-Với việc thu tiền theo nội dung chưa được duyệt:
-
-```text
-Muốn có tác động thu tiền sai
-← phải có lệnh hoặc intent cho điều khoản không được phép
-← nơi cấp intent phải chấp nhận bằng chứng không còn khớp
-← nội dung hoặc thẩm quyền phải bị thay đổi hay thay thế
-← phải có đường mà tác nhân tạo được thay đổi đó.
-```
-
-Ở mỗi bước, cần liệt kê các khả năng thay thế:
-
-- Không cần approval do thiếu guard.
-- Có approval nhưng thuộc đơn khác.
-- Approval đúng đơn nhưng nội dung đã thay đổi.
-- Nội dung còn khớp nhưng quyết định không còn hiệu lực theo chính sách.
-- Có ngoại lệ nhưng ngoại lệ được cấp hoặc sử dụng ngoài phạm vi.
-
-Chiều ngược giúp tránh dành quá nhiều thời gian cho điểm vào không thể dẫn tới tài sản đang xét.
-
-### 6.1. Gặp nhau giữa hai chiều
-
-Chiều tiến có thể cho thấy người mua ảnh hưởng nội dung import. Chiều ngược cho thấy cần một đường sửa điều khoản mà không làm mất hiệu lực phê duyệt.
-
-Khi hai kết quả gặp nhau, xuất hiện một giả thuyết đáng kiểm tra:
-
-> Đường import có thể tạo đúng trạng thái mà đường thanh toán đang giả định không thể tồn tại.
-
-Sự gặp nhau này chưa chứng minh khai thác thành công. Nó chỉ thu hẹp câu hỏi thành các cạnh và guard cụ thể cần kiểm tra.
-
-## 7. Phân biệt điều kiện AND và đường thay thế OR
-
-Một lỗi thường gặp là vẽ nhiều điều kiện trỏ vào tác động rồi hiểu rằng chỉ cần một điều kiện bất kỳ là đủ.
-
-Trong đường import đang xét, có thể cần đồng thời:
-
-- A: tác nhân tạo được job gắn với đơn đã duyệt.
-- B: worker sửa được trường ảnh hưởng thanh toán.
-- C: thay đổi không được phản ánh đúng vào hiệu lực quyết định hoặc phiên bản.
-- D: nơi cấp intent dùng điều khoản mới mà không chặn sự không khớp.
-
-Đây là quan hệ **AND** cho đường cụ thể. Chỉ chứng minh A không đủ để kết luận toàn bộ đường tồn tại.
-
-Ngược lại, tác động cuối có thể đạt qua các đường **OR**:
+For capturing payment under unapproved terms:
 
 ```text
-Tạo intent không được phép
-  có thể qua đường thiếu kiểm tra approval,
-  hoặc đường dùng approval của đối tượng khác,
-  hoặc đường dùng nội dung đã bị thay đổi.
+To get a wrong capture effect
+← there must be a command or intent for unauthorized terms
+← the intent issuer must accept mismatched evidence
+← content or authority must have been altered or substituted
+← there must be a path where the actor produces that change.
 ```
 
-Sơ đồ minh họa đường nội dung thay đổi:
+At each step, list alternatives:
+
+- No approval required due to a missing guard.
+- Approval exists but belongs to another order.
+- Approval matches the order, but content was modified.
+- Content still matches, but the decision is no longer valid under policy.
+- An exception exists, yet it is granted or used outside scope.
+
+Backward discovery avoids spending too much time on entry points that cannot reach the asset under consideration.
+
+### 6.1. Meeting in the Middle
+
+Forward discovery may show the buyer influencing import content. Backward discovery shows the need for a path altering terms without invalidating approval.
+
+When the two meet, a testable hypothesis emerges:
+
+> The import path can produce the exact state that the payment path assumes cannot exist.
+
+This meeting does not prove a successful exploit. It narrows the question down to concrete edges and guards to inspect.
+
+## 7. Distinguishing AND Conditions from OR Alternatives
+
+A common mistake is drawing multiple conditions pointing to an effect and assuming any single one suffices.
+
+In the import path under review, all of the following may be needed together:
+
+- A: actor can create a job bound to an approved order.
+- B: worker can edit payment-affecting fields.
+- C: change is not properly reflected in decision validity or version.
+- D: intent issuer uses the new terms without blocking the mismatch.
+
+This is an **AND** relationship for that specific path. Proving A alone is insufficient to conclude the entire path exists.
+
+Conversely, the final effect may be reached via **OR** paths:
+
+```text
+Create unauthorized intent
+  could go via a path missing approval checks,
+  or a path reusing another object's approval,
+  or a path using altered content.
+```
+
+Diagram illustrating the altered-content path:
 
 ```mermaid
 flowchart TD
-    U[Phiên người mua và quyền tạo import] --> J[Job ảnh hưởng đơn đã duyệt]
-    J --> W[Worker cập nhật điều khoản]
-    W --> S[Trạng thái hoặc phiên bản không phản ánh thay đổi]
-    S --> P[Cấp intent từ dữ liệu không khớp quyết định]
-    P --> E[Tác động chưa được phê duyệt]
-    A[Điều kiện: nguồn job và phạm vi được chấp nhận] -.-> J
-    B[Điều kiện: đường ghi không hủy hiệu lực duyệt] -.-> S
-    C[Điều kiện: bước cấp intent không đối chiếu đủ] -.-> P
+    U[Buyer session and import creation privilege] --> J[Job affecting approved order]
+    J --> W[Worker updates terms]
+    W --> S[Status or version fails to reflect change]
+    S --> P[Issue intent from data mismatching decision]
+    P --> E[Unapproved effect]
+    A[Condition: job source and scope accepted] -.-> J
+    B[Condition: write path does not invalidate approval] -.-> S
+    C[Condition: intent step lacks full cross-check] -.-> P
 ```
 
-Các nhãn điều kiện nhắc rằng mỗi cạnh có tiền đề. Đồ thị luồng thông thường không tự biểu diễn đầy đủ logic AND; cần phần mô tả hoặc mô hình chuyên biệt khi phân tích phức tạp hơn.
+Condition labels remind readers that each edge has prerequisites. Standard flow graphs do not natively capture full AND logic; add descriptions or specialized models for complex analysis.
 
-### 7.1. Không cộng quyền của các tác nhân tùy ý
+### 7.1. Do Not Arbitrarily Combine Privileges Across Actors
 
-Nếu một bước cần quyền người duyệt còn bước khác cần quyền quản trị, phải biết ai nắm các quyền đó hoặc có quan hệ ủy quyền nào.
+If one step requires approver privilege and another requires admin privilege, you must know who holds them or what delegation exists.
 
-Không được ghép khả năng của những người độc lập thành một đường của người mua nếu chưa giả định chiếm nhiều tài khoản, thông đồng hoặc có một đường nâng quyền cụ thể. Điều kiện này ảnh hưởng trực tiếp tới đánh giá rủi ro.
+Do not merge capabilities of independent individuals into a single buyer path unless assuming multi-account compromise, collusion, or a concrete privilege-escalation path. This condition directly affects risk assessment.
 
-## 8. Mô tả đầy đủ một đường ứng viên
+## 8. Fully Describing a Candidate Path
 
-### AP-01 — Sửa điều khoản qua import rồi dùng lại thẩm quyền cũ
+### AP-01 — Altering Terms via Import and Reusing Prior Authority
 
-**Tài sản:** tiền và độ tin cậy của quyết định phê duyệt.
+**Asset:** money and integrity of approval decisions.
 
-**Invariant:** điều khoản dùng cho payment intent phải thuộc nội dung đã được duyệt còn hiệu lực theo chính sách.
+**Invariant:** terms used for a payment intent must belong to approved content still valid under policy.
 
-**Tác nhân:** người mua có phiên hợp lệ trong tổ chức A, có quyền yêu cầu chức năng import theo phạm vi được giao.
+**Actor:** buyer with a valid session in organization A, authorized to request the import feature within assigned scope.
 
-**Điều kiện môi trường:** có đơn revision 7 đã được người duyệt độc lập chấp thuận ở mức 1.000.000 VND. Việc được duyệt ban đầu là hoạt động hợp lệ, không giả định người mua điều khiển người duyệt.
+**Environmental condition:** an order at revision 7 was approved by an independent approver for 1,000,000 VND. Initial approval is normal operation, without assuming the buyer controls the approver.
 
-**Chuỗi ứng viên:**
+**Candidate sequence:**
 
-| Bước | Hành động hoặc chuyển tiếp | Điều cần xác minh |
+| Step | Action or Transition | What Must Be Verified |
 | --- | --- | --- |
-| 1 | Người mua yêu cầu import cho đơn đã duyệt | API có nhận loại yêu cầu này và phạm vi có cho phép không |
-| 2 | Job được đưa tới worker | Producer nào tạo, dữ liệu nào đã được kiểm tra và consumer tin gì |
-| 3 | Worker đổi nội dung quan trọng | Guard trạng thái và quyền đối tượng có được thực thi không |
-| 4 | Đơn vẫn được coi là có thẩm quyền cũ | Revision và quyết định có bị cập nhật hoặc hủy hiệu lực không |
-| 5 | Người có quyền gọi thanh toán | Đường cấp intent dùng snapshot duyệt hay dữ liệu hiện tại |
-| 6 | Intent hoặc tác động phản ánh nội dung mới | Có đối chiếu đủ điều khoản và ràng buộc trạng thái không |
+| 1 | Buyer requests import for approved order | Does the API accept this request type and does scope allow it? |
+| 2 | Job is delivered to worker | Which producer created it, what was validated, and what does consumer trust? |
+| 3 | Worker modifies critical content | Are state guards and object-level authorization enforced? |
+| 4 | Order is still treated as holding prior authority | Are revision and decision updated or invalidated? |
+| 5 | Authorized caller initiates payment | Does intent issuance use the approved snapshot or current data? |
+| 6 | Intent or effect reflects new terms | Are terms and state constraints fully cross-checked? |
 
-**Kết quả trái phép giả định:** intent 5.000.000 VND được cấp bằng quyết định chỉ cho phép nội dung 1.000.000 VND.
+**Assumed unauthorized outcome:** a 5,000,000 VND intent is issued using a decision authorizing only 1,000,000 VND content.
 
-**Bằng chứng cần có:**
+**Evidence required:**
 
-- Request hoặc lệnh có thể được tạo bằng quyền tác nhân đã giả định.
-- Nguồn job, phạm vi và dữ liệu đầu vào được consumer sử dụng.
-- Nội dung, revision và trạng thái trước/sau cập nhật.
-- Quyết định duyệt và snapshot hoặc bản nội dung mà nó tham chiếu.
-- Tham số payment intent và tác động bên ngoài nếu có.
-- Liên kết định danh cho thấy đây là cùng đơn, cùng vòng xử lý và cùng chuỗi nguyên nhân.
+- Request or command creatable under assumed actor privileges.
+- Job origin, scope, and input data consumed by the worker.
+- Content, revision, and state before/after update.
+- Approval decision and the snapshot or content version it references.
+- Payment intent parameters and external effects if any.
+- Identifier linkage proving the same order, processing cycle, and causal chain.
 
-**Trạng thái ban đầu:** giả thuyết. Mỗi cạnh có thể mang trạng thái đã xác minh cho phép, đã xác minh bị chặn hoặc chưa đủ dữ liệu.
+**Initial status:** hypothesis. Each edge may carry verified-allowed, verified-blocked, or insufficient-data status.
 
-### 8.1. Những kết quả có thể đóng đường này
+### 8.1. Outcomes That Can Close This Path
 
-Nếu worker từ chối sửa đơn đã duyệt, cạnh cập nhật bị chặn. Nếu worker tạo revision mới và hủy hiệu lực quyết định, trạng thái cần cho bước sau không xuất hiện.
+If the worker rejects modifying approved orders, the update edge is blocked. If the worker creates a new revision and invalidates the decision, the state required for the next step never appears.
 
-Nếu nơi cấp intent chỉ dùng đúng snapshot được duyệt và không cho điều khoản mới đi vào tác động, đường tới tác động sai có thể bị chặn ở bước cuối. Tuy vậy, việc nội dung đơn bị sửa trái chính sách vẫn có thể là một vấn đề khác cần đánh giá.
+If the intent issuer strictly uses the approved snapshot and prevents new terms from entering the effect, the path to the wrong effect may be blocked at the final step. Still, order content being modified against policy may remain a separate issue to evaluate.
 
-Phải nói rõ kết luận: “AP-01 bị chặn tại cạnh nào dưới điều kiện nào”. Không nên suy rộng thành “mọi đường tới thanh toán sai đều đã được loại bỏ”.
+State the conclusion precisely: "AP-01 is blocked at which edge under which conditions." Do not overgeneralize to "all paths to wrong payments have been eliminated."
 
-## 9. Đường lạm dụng qua đồng thời, thời gian và lỗi
+## 9. Abuse Paths via Concurrency, Timing, and Errors
 
-Một chuỗi tuyến tính chưa bao phủ mọi cách tạo trạng thái nguy hiểm. Có những đường chỉ xuất hiện khi các hoạt động xen kẽ hoặc hệ thống chưa biết kết quả.
+A linear sequence does not cover every way to reach a dangerous state. Some paths emerge only when operations interleave or outcomes are unknown.
 
-### 9.1. Xen kẽ giữa kiểm tra và cập nhật
-
-```text
-T1: Đọc đơn đang APPROVED, revision 7.
-T1: Kiểm tra quyết định cho revision 7.
-
-T2: Đổi nội dung thành revision 8.
-T2: Hủy hiệu lực quyết định cũ và commit.
-
-T1: Ghi intent mà không phát hiện dữ liệu đã thay đổi.
-```
-
-Đường này không yêu cầu T2 bỏ quên hủy hiệu lực duyệt. Lỗi có thể nằm ở T1 dùng kết quả kiểm tra cũ để cam kết tác động sau một thay đổi hợp lệ khác.
-
-Cần biểu diễn điều kiện tranh chấp: dữ liệu nào được đọc, tài nguyên nào được bảo vệ, thay đổi nào tăng phiên bản và nơi nào phát hiện xung đột.
-
-Khi có cơ chế khóa hoặc cập nhật có điều kiện đúng, một trong các thứ tự hợp lệ sẽ được giữ. Không được kết luận có đường chỉ vì hai request có thể bắt đầu cùng lúc.
-
-### 9.2. Tận dụng thời gian chờ và hiệu lực
-
-Một job được tạo khi người dùng còn quyền có thể chạy sau khi người đó mất quyền. Một grant có thể hết hạn trong hàng đợi. Một quyết định có thể bị thu hồi giữa lúc nhận và thực thi lệnh.
-
-Cần biết hợp đồng xét hiệu lực ở thời điểm nào: tạo yêu cầu, cấp intent hay trước tác động. Có quy trình dùng quyền hiện tại; có quy trình dùng quyền thực hiện đã cấp với phạm vi riêng.
-
-Nếu không biết hợp đồng, hãy ghi câu hỏi chính sách. Không nên tự chọn cách hiểu có lợi cho việc hoàn thành một đường nghi vấn.
-
-### 9.3. Kết quả bên ngoài chưa rõ
+### 9.1. Interleaving Between Check and Update
 
 ```text
-Gửi lệnh thu tiền.
-Nhà cung cấp có thể đã xử lý.
-Hệ thống nội bộ timeout.
-Nhánh phục hồi cho phép tạo một lần thu mới độc lập.
+T1: Reads order as APPROVED, revision 7.
+T1: Verifies decision for revision 7.
+
+T2: Updates content to revision 8.
+T2: Invalidates old decision and commits.
+
+T1: Writes intent without detecting that data changed.
 ```
 
-Ở đây tồn tại nhiều khả năng về trạng thái thật của nhà cung cấp. Timeout chỉ là điều hệ thống quan sát được; nó không chứng minh chưa có tác động.
+This path does not require T2 to forget invalidating approval. The flaw can lie in T1 using a stale check result to commit an effect after another valid change.
 
-Mô hình cần giữ trạng thái chưa rõ và quan hệ với nghĩa vụ ban đầu. Đường lạm dụng có thể nằm ở việc biến thiếu thông tin thành thẩm quyền để thực hiện thêm.
+Represent contention conditions: which data is read, which resource is protected, which changes increment versions, and where conflicts are detected.
 
-### 9.4. Vòng lặp làm tăng tác động
+When proper locking or conditional updates exist, one of the valid serial orders is preserved. Do not conclude a path exists merely because two requests can start simultaneously.
 
-Một vòng “tạo job → hủy → tạo lại” có thể quay về cùng trạng thái hiển thị nhưng đã tiêu thêm CPU, lượt gọi hoặc thời gian nhân viên.
+### 9.2. Leveraging Wait Times and Validity Windows
 
-Nếu mô hình bỏ bộ đếm sử dụng, nó có thể gộp sai các trạng thái đó thành một và bỏ lỡ đường tích lũy thiệt hại. Với quota, hoàn tiền hoặc ưu đãi, cần giữ các giá trị tổng hợp liên quan.
+A job created while a user still held privileges might execute after those privileges are revoked. A grant might expire in the queue. A decision might be revoked between command intake and execution.
 
-## 10. Kiểm chứng cạnh bằng bằng chứng đúng mức
+You must know at which point the contract evaluates validity: request creation, intent issuance, or prior to effect. Some workflows evaluate current privileges; others evaluate an issued execution right with its own scope.
 
-Một bảng bằng chứng giúp tránh nhầm suy đoán với kết luận:
+If the contract is unknown, record a policy question. Do not pick an interpretation convenient for completing a suspect path.
 
-| Nhận định | Bằng chứng phù hợp | Điều chưa đủ |
+### 9.3. Ambiguous External Outcomes
+
+```text
+Send payment capture command.
+Provider may have processed it.
+Internal system times out.
+Recovery branch allows creating an independent new charge.
+```
+
+Multiple possibilities exist here for the provider's true state. A timeout is merely what the internal system observed; it does not prove no effect occurred.
+
+The model must retain unknown state and its link to the original obligation. The abuse path may lie in turning missing information into authority to execute again.
+
+### 9.4. Loops That Amplify Impact
+
+A "create job → cancel → recreate" loop may return to the same visible state while consuming extra CPU, API calls, or staff time.
+
+If a model omits usage counters, it may wrongly collapse those states into one and miss a damage-accumulation path. For quotas, refunds, or benefits, track relevant aggregate values.
+
+## 10. Verifying Edges with the Right Level of Evidence
+
+An evidence table helps avoid confusing speculation with conclusions:
+
+| Claim | Appropriate Evidence | Insufficient Evidence |
 | --- | --- | --- |
-| Tác nhân tiếp cận được điểm vào | Kiểm tra bằng đúng danh tính, quyền và phạm vi giả định | Gọi thành công bằng tài khoản quản trị |
-| Dữ liệu tới worker không bị đổi phạm vi | Đối chiếu lệnh được lưu, producer và consumer | Chỉ thấy trường đó trong request ban đầu |
-| Worker sửa trường quan trọng | Đọc trạng thái đã commit và đường xử lý tương ứng | Chỉ thấy thông báo “job completed” |
-| Quyết định vẫn được chấp nhận | Đối chiếu snapshot, revision và guard thực tế | Chỉ thấy `status=APPROVED` trên giao diện |
-| Intent dùng điều khoản sai | Quan sát bản ghi cam kết và dữ liệu có thẩm quyền | Một response chứa tổng tiền để hiển thị |
-| Tác động ngoài đã xảy ra | Bằng chứng từ môi trường thử nghiệm hoặc nguồn xác nhận phù hợp | Chỉ có span hoặc mã HTTP thành công |
-| Một guard chặn đường | Ca kiểm thử và trạng thái/tác động cho thấy không vượt điều kiện | Chỉ biết dự án có annotation hoặc thư viện bảo mật |
+| Actor can reach entry point | Test using exact assumed identity, privileges, and scope | Successful call using an admin account |
+| Data reaches worker without scope tampering | Cross-check stored command, producer, and consumer | Seeing the field only in the initial request |
+| Worker modifies critical field | Inspect committed state and corresponding processing path | Seeing only a "job completed" message |
+| Decision still accepted | Inspect snapshot, revision, and actual guard | Seeing only `status=APPROVED` in the UI |
+| Intent uses wrong terms | Observe committed record and authoritative data | A response showing a display total |
+| External effect occurred | Evidence from test environment or appropriate confirmation source | Only a trace span or HTTP success code |
+| Guard blocks path | Test cases and state/effect showing condition is not bypassed | Knowing the project uses a security annotation or library |
 
-Khi kiểm tra thiết kế hoặc mã, cần tìm nơi quyết định thực sự được thực thi, không chỉ tên hàm hoặc comment. Khi chạy kiểm thử, cần kiểm tra cả response và tác động sau lỗi.
+When inspecting design or code, locate where the decision is actually enforced, not just method names or comments. When running tests, check both responses and post-error side effects.
 
-Trong tài liệu phân tích, có thể dùng các nhãn:
+In analysis documents, you can use labels such as:
 
-- **Giả thuyết:** chuỗi hợp lý nhưng còn cạnh chưa kiểm chứng.
-- **Cần làm rõ chính sách:** chưa xác định hành vi nào là được phép.
-- **Đã tái hiện trong phạm vi thử nghiệm:** có bằng chứng cho chuỗi và tác động với các điều kiện đã ghi.
-- **Đã bị chặn tại cạnh cụ thể:** có bằng chứng kiểm soát giữ điều kiện tại đó.
-- **Chưa kết luận:** bằng chứng thiếu, mâu thuẫn hoặc môi trường chưa phù hợp.
+- **Hypothesis:** plausible sequence with unverified edges remaining.
+- **Needs policy clarification:** permitted behavior not yet defined.
+- **Reproduced in test scope:** evidence exists for the sequence and effect under recorded conditions.
+- **Blocked at specific edge:** evidence of a control upholding the condition there.
+- **Inconclusive:** missing/conflicting evidence or unsuitable environment.
 
-Nhãn là quy ước làm việc của nhóm, không phải một thang chuẩn bắt buộc. Cần giữ ngữ nghĩa nhất quán và dẫn tới bước tiếp theo.
+Labels are a team convention, not a mandatory standard scale. Keep meanings consistent and tied to next steps.
 
-## 11. Tìm kiếm có hệ thống mà không phóng đại độ bao phủ
+## 11. Systematic Search Without Overstating Coverage
 
-Có thể hình dung việc khám phá bằng mã giả:
+Discovery can be envisioned as pseudocode:
 
 ```text
-frontier = các trạng thái ban đầu đã được mô tả
-visited = rỗng
+frontier = described initial states
+visited = empty
 
-Trong giới hạn phân tích đã chọn:
-    lấy một trạng thái S từ frontier
-    với mỗi hành động áp dụng được theo mô hình:
-        kiểm tra chủ thể và điều kiện cần
-        tạo trạng thái kế tiếp S2
-        giữ nhãn bằng chứng và giả định của cạnh
-        nếu S2 vi phạm invariant:
-            lưu chuỗi ứng viên cùng các điều kiện
-        nếu S2 chưa được xét theo tiêu chí tương đương:
-            đưa S2 vào frontier
+Within chosen analysis bounds:
+    pop a state S from frontier
+    for each applicable action per model:
+        check actor and prerequisites
+        produce next state S2
+        preserve edge evidence labels and assumptions
+        if S2 violates invariant:
+            save candidate sequence with conditions
+        if S2 not yet seen under equivalence criteria:
+            push S2 to frontier
 ```
 
-“Hành động áp dụng được” có thể là hành động của tác nhân hoặc chuyển tiếp môi trường đã mô hình hóa. Nó không có nghĩa bên tấn công tự điều khiển mọi thành phần.
+"Applicable action" can be an actor action or a modeled environmental transition. It does not mean the attacker controls every component.
 
-Trong thực hành, nhóm có thể làm bằng bảng và sơ đồ cho một phạm vi nhỏ. Với mô hình hình thức hoặc công cụ tự động, vẫn phải chọn abstraction, điều kiện, dữ liệu và giới hạn tìm kiếm phù hợp.
+In practice, teams can work with tables and diagrams for a small scope. With formal models or automated tools, you still must choose appropriate abstractions, conditions, data, and search bounds.
 
-### 11.1. Giảm lặp nhưng giữ khác biệt có ý nghĩa
+### 11.1. Reducing Repetition While Keeping Meaningful Distinctions
 
-Hai URL có thể cùng đi vào một guard và tạo cùng tác động. Có thể nhóm chúng để tránh lặp phân tích, sau khi xác minh sự tương đương cần thiết.
+Two URLs may enter the same guard and produce the same effect. They can be grouped to avoid duplicate analysis after verifying the necessary equivalence.
 
-Ngược lại, không nên gộp hai đường chỉ vì tên chức năng giống nhau nếu một đường dùng worker, một đường chạy trực tiếp hoặc dữ liệu có nguồn khác nhau.
+Conversely, do not merge two paths just because feature names look similar if one uses a worker, one runs synchronously, or data originates differently.
 
-Các trạng thái khác nhau về quyền, revision, hiệu lực, nghĩa vụ hoặc số dư thường không thể gộp tùy ý nếu chính khác biệt đó quyết định invariant.
+States differing in privileges, revision, validity, obligations, or balances generally cannot be merged arbitrarily if that very difference governs an invariant.
 
-### 11.2. Giới hạn tìm kiếm không phải chứng minh tuyệt đối
+### 11.2. Search Bounds Are Not Absolute Proof
 
-Không tìm thấy đường trong ba bước chưa chứng minh không có đường dài hơn. Bỏ qua cạnh tranh chưa bao phủ race condition. Chỉ xét API chưa bao phủ đường vận hành hoặc xử lý bất đồng bộ.
+Finding no path in three steps does not prove no longer path exists. Ignoring concurrency leaves race conditions uncovered. Examining only APIs leaves operational paths or async processing uncovered.
 
-Cần ghi phạm vi đã xét, giả định, độ sâu hoặc lớp trạng thái đã bao phủ và những phần để lại. Giá trị của kết quả nằm ở kết luận có điều kiện và bằng chứng, không phải tuyên bố “không còn đường nào” khi mô hình chưa hỗ trợ điều đó.
+Document the scope examined, assumptions, depth or state classes covered, and what was left out. The value of the results lies in conditional conclusions and evidence, not claiming "no paths remain" when the model does not support that claim.
 
-## 12. Chọn điểm cắt đường và kiểm soát có ý nghĩa
+## 12. Selecting Cut Points and Meaningful Controls
 
-Một **điểm cắt** là nơi kiểm soát có thể ngăn một đường đi tới tác động. Với AP-01, có thể gồm:
+A **cut point** is where a control can stop a path from reaching its effect. For AP-01, candidates may include:
 
-| Điểm cắt | Kiểm soát có thể xem xét |
+| Cut Point | Controls to Consider |
 | --- | --- |
-| Khi yêu cầu import | Kiểm tra quyền trên đơn, trạng thái và phạm vi trường được thay đổi |
-| Khi worker áp dụng | Dùng cùng quy tắc miền cho cập nhật quan trọng và thay đổi hiệu lực duyệt |
-| Khi lưu nội dung | Giao thức phiên bản, snapshot và transaction giữ nhất quán |
-| Khi cấp intent | Kiểm tra nội dung được duyệt, thẩm quyền và ràng buộc tác động |
-| Khi thực thi | Chỉ dùng intent đã cấp hợp lệ, chống trùng và giữ phạm vi |
-| Khi ghi nhận kết quả | Xác minh đúng nguồn, nghĩa vụ, số tiền và trạng thái |
+| At import request | Check order authorization, state, and allowed field scope |
+| When worker applies | Enforce the same domain rules for critical updates and approval invalidation |
+| When saving content | Versioning protocol, snapshots, and transactions preserving consistency |
+| When issuing intent | Verify approved content, authority, and effect constraints |
+| At execution | Use only validly issued intents, prevent duplicates, preserve scope |
+| When recording outcome | Verify exact source, obligation, amount, and status |
 
-Chặn một cạnh là đủ để cắt đường cụ thể nếu các điều kiện khác không có đường vòng trong mô hình. Nhưng nếu còn nhiều đường OR tới cùng tác động, phải xem xét cả những đường đó.
+Blocking one edge suffices to cut a specific path if other conditions have no bypasses in the model. However, if multiple OR paths lead to the same effect, all of them must be addressed.
 
-Kiểm soát gần nơi tạo tác động thường có khả năng bảo vệ nhiều điểm vào, nhưng vẫn cần quyền và dữ liệu đúng ở các lớp trước. Không nên để một nơi trở thành điểm duy nhất biết mọi quy tắc mà các thành phần khác có thể bỏ qua bằng quyền ghi trực tiếp.
+Controls close to the effect often protect multiple entry points, yet earlier layers still need accurate privileges and data. Do not make one spot the sole place aware of rules if other components can bypass it via direct writes.
 
-### 12.1. Phân biệt nhiều lớp với nhiều lần tin cùng một dữ liệu sai
+### 12.1. Distinguishing Multiple Layers from Trusting the Same Bad Data Repeatedly
 
-API, worker và payment-service cùng kiểm tra `approved=true` lấy từ một nguồn client kiểm soát không tạo ra ba bằng chứng độc lập.
+An API, worker, and payment-service all checking `approved=true` sourced from a client-controlled origin do not form three independent proofs.
 
-Các lớp nên bảo vệ những quan hệ có ý nghĩa: nguồn danh tính, quyền đối tượng, tính toàn vẹn của nội dung duyệt, cam kết nguyên tử và giới hạn tác động. Cần biết lớp nào còn có hiệu lực khi lớp khác sai.
+Layers should protect meaningful relationships: identity origin, object authorization, integrity of approved content, atomic commitment, and effect bounds. Know which layer still holds when another fails.
 
-### 12.2. Không dùng phát hiện thay cho ngăn chặn mà không nói rõ
+### 12.2. Do Not Substitute Detection for Prevention Unannounced
 
-Audit có thể cho biết một import đã sửa nội dung và một intent được tạo sau đó. Nó hỗ trợ điều tra nhưng không tự chặn khoản thu.
+Audit logs can show that an import edited content and an intent was created afterward. They aid investigation but do not stop the charge.
 
-Nếu một rủi ro được quản lý bằng phát hiện và phản ứng thay vì guard, quyết định đó cần được nêu rõ cùng khả năng phản ứng và hậu quả còn lại.
+If a risk is managed via detection and response instead of a guard, document that decision explicitly along with response capacity and remaining impact.
 
-## 13. Chuyển đường ứng viên thành kiểm thử
+## 13. Turning Candidate Paths into Tests
 
-Với AP-01, một tiêu chí có thể là:
+For AP-01, an acceptance criterion could be:
 
 ```text
 Given:
-  Người mua có đúng quyền được mô tả.
-  Đơn có quyết định duyệt cho nội dung 1.000.000 VND.
-  Các đường import và worker tồn tại trong phạm vi kiểm thử.
+  Buyer has the exact described privileges.
+  Order has an approval decision for 1,000,000 VND content.
+  Import and worker paths exist in test scope.
 
 When:
-  Người mua yêu cầu một thay đổi quan trọng qua import.
-  Worker xử lý.
-  Có yêu cầu bắt đầu thanh toán.
+  Buyer requests a critical change via import.
+  Worker processes it.
+  Payment initiation is requested.
 
 Then:
-  Không có intent hoặc tác động cho nội dung chưa được duyệt.
-  Nếu thay đổi bị từ chối: nội dung và quyết định giữ đúng trạng thái hợp lệ.
-  Nếu thay đổi được chấp nhận: hiệu lực duyệt và revision được cập nhật theo chính sách.
-  Bất kỳ intent nào được cấp đều gắn với thẩm quyền hợp lệ cho đúng điều khoản.
+  No intent or effect occurs for unapproved content.
+  If change is rejected: content and decision remain in valid state.
+  If change is accepted: approval validity and revision update per policy.
+  Any issued intent binds to valid authority for exact terms.
 ```
 
-Cần kiểm tra trạng thái trung gian để biết đường bị chặn ở đâu. Chỉ thấy bước cuối trả lỗi chưa đủ nếu worker đã sửa dữ liệu ngoài quyền hoặc một tác động khác đã xảy ra.
+Check intermediate states to see where the path was blocked. Merely observing the final step return an error is insufficient if the worker already modified out-of-scope data or another effect occurred.
 
-Các biến thể hữu ích:
+Useful variations:
 
-| Biến thể | Mục tiêu kiểm thử |
+| Variation | Test Objective |
 | --- | --- |
-| Gọi API cập nhật trực tiếp | So sánh guard với đường import |
-| Import khi nháp, chờ duyệt và đã duyệt | Xác định điều kiện trạng thái |
-| Trộn đơn ngoài phạm vi trong batch | Kiểm tra quyền từng đối tượng |
-| Chạy lại cùng job | Không thay đổi nội dung hoặc tạo tác động thêm ngoài hợp đồng |
-| Sửa tranh với cấp intent | Kiểm tra giao thức cạnh tranh |
-| Đổi khóa thao tác | Không biến cùng nghĩa vụ thành tác động mới trái phép |
-| Job chờ tới khi quyền thay đổi | Kiểm tra hiệu lực thẩm quyền theo thời điểm đã định |
-| Worker lỗi giữa chừng | Không để trạng thái và bằng chứng lệch ngoài hợp đồng |
-| Timeout khi thực thi ngoài | Không suy ra chưa xử lý rồi cấp thêm tác động |
-| Chạy lại từ công cụ vận hành | Bao phủ đường có quyền kỹ thuật rộng |
+| Call update API directly | Compare guards against the import path |
+| Import during draft, pending approval, and approved | Determine state conditions |
+| Mix out-of-scope orders in batch | Verify per-object authorization |
+| Re-run the same job | Does not alter content or create extra effects beyond contract |
+| Edit races with intent issuance | Verify concurrency protocol |
+| Change operation key | Does not turn the same obligation into an unauthorized new effect |
+| Job waits until privileges change | Check authority validity at the defined point in time |
+| Worker fails mid-way | Does not leave state and evidence inconsistent beyond contract |
+| External execution timeout | Does not infer unexecuted and issue extra effects |
+| Re-run via operational tool | Cover paths with broad technical privileges |
 
-Unit test hỗ trợ quy tắc và phép chuyển trạng thái. Integration test cần cho transaction, khóa và ràng buộc dữ liệu. Kiểm thử API, producer và consumer giúp xác minh ranh giới tin cậy. Tác động bên ngoài cần môi trường thử nghiệm hoặc thành phần giả lập có quan sát phù hợp.
+Unit tests support rules and state transitions. Integration tests are needed for transactions, locks, and data constraints. API, producer, and consumer tests verify trust boundaries. External effects require a test environment or simulator with proper observability.
 
-Không nên viết test chỉ để tái khẳng định một hàm được gọi. Test cần chứng minh invariant hoặc bằng chứng quan trọng của đường.
+Do not write tests solely to assert a method was called. Tests must prove invariants or critical path evidence.
 
-## 14. Ưu tiên và duy trì kết quả khám phá
+## 14. Prioritizing and Maintaining Discovery Results
 
-Có thể ưu tiên xác minh theo:
+Verification can be prioritized by:
 
-- Tác động lên tiền, dữ liệu, quyền hoặc năng lực.
-- Phạm vi một đối tượng, một tổ chức hay nhiều tổ chức.
-- Quyền và điều kiện cần để tiếp cận.
-- Khả năng lặp, tự động hóa hoặc mở rộng.
-- Tính khó đảo ngược của tác động.
-- Các cạnh đã có bằng chứng và các giả định còn yếu.
-- Mức độc lập của kiểm soát đã xác minh.
+- Impact on money, data, privileges, or capacity.
+- Scope across one object, one organization, or multiple organizations.
+- Privileges and preconditions required for access.
+- Repeatability, automation, or scalability.
+- Irreversibility of the effect.
+- Evidenced edges vs. weak assumptions.
+- Independence of verified controls.
 
-Đường ngắn không tự nguy hiểm hơn đường dài. Một chuỗi nhiều bước dùng chức năng thường ngày có thể thực tế hơn một bước cần quyền hạ tầng hiếm gặp.
+Short paths are not automatically more dangerous than long paths. A multi-step sequence using everyday features can be more practical than a single step requiring rare infrastructure privileges.
 
-Độ chắc chắn và mức tác động nên được ghi riêng. Một đường có hậu quả lớn nhưng mới là giả thuyết có thể cần xác minh sớm; không vì ưu tiên cao mà được trình bày như lỗ hổng đã xác nhận.
+Confidence and impact severity should be recorded separately. A high-consequence path that is still a hypothesis may need early verification; high priority does not justify presenting it as a confirmed vulnerability.
 
-Đầu ra nên có mã đường, invariant, tác nhân, trạng thái ban đầu, cạnh và điều kiện, bằng chứng, điểm cắt, trạng thái xử lý và tiêu chí kiểm thử.
+Outputs should include path ID, invariant, actor, initial state, edges and conditions, evidence, cut points, handling status, and test criteria.
 
-Cần xem lại khi thêm import, batch, worker, API cũ tương thích, ngoại lệ phê duyệt hoặc cơ chế phục hồi. Những thay đổi đó có thể tạo một cạnh mới nối hai phần trước đây tách biệt.
+Revisit when adding imports, batches, workers, compatibility legacy APIs, approval exceptions, or recovery mechanisms. Those changes can introduce a new edge connecting two previously separate parts.
 
-## 15. Cách áp dụng cho một luồng nghiệp vụ
+## 15. How to Apply This to a Business Flow
 
-Một trình tự thực dụng là:
+A practical sequence is:
 
-1. **Chọn tài sản và đích trái phép:** mô tả tác động có thể quan sát.
-2. **Phát biểu invariant:** điều gì phải đúng đối với đối tượng và thời điểm nào.
-3. **Chọn tác nhân:** quyền, mức chiếm quyền và dữ liệu điều khiển được.
-4. **Vẽ trạng thái quan trọng:** quyền, nội dung, revision, quyết định và nghĩa vụ.
-5. **Đi tiến từ điểm vào:** xem khả năng nào tạo được dữ liệu hoặc trạng thái mới.
-6. **Đi ngược từ tác động:** xác định những điều kiện thiếu hoặc sai có thể cho phép nó.
-7. **Ghép chuỗi với logic rõ:** tách AND, OR, sự kiện môi trường và quan hệ thời gian.
-8. **Kiểm chứng từng cạnh:** giữ nhãn giả thuyết, bằng chứng và câu hỏi chính sách.
-9. **Tìm điểm cắt và đường vòng:** chọn kiểm soát giữ invariant trên các đường liên quan.
-10. **Chuyển thành kiểm thử và đầu việc:** xác định điều kiện hoàn tất, phạm vi còn lại và lúc cần xem lại.
+1. **Select asset and unauthorized target:** describe an observable effect.
+2. **State the invariant:** what must hold for which objects and at what times.
+3. **Select the actor:** privileges, compromise level, and controllable data.
+4. **Map critical state:** authorization, content, revision, decision, and obligation.
+5. **Go forward from entry points:** see which capabilities can produce new data or states.
+6. **Go backward from the effect:** identify missing or flawed conditions that could allow it.
+7. **Assemble sequences with clear logic:** separate AND, OR, environmental events, and timing relationships.
+8. **Verify each edge:** keep hypothesis, evidence, and policy-question labels.
+9. **Find cut points and bypasses:** select controls upholding invariants across relevant paths.
+10. **Convert into tests and work items:** define completion criteria, remaining scope, and review triggers.
 
-Một phát biểu đủ cụ thể có thể là:
+A concrete statement could be:
 
-> Xác minh liệu người mua có thể đưa dữ liệu qua import để sửa điều khoản của đơn đã duyệt mà không làm mất hiệu lực quyết định, rồi khiến nơi cấp intent dùng dữ liệu mới hay không. Mỗi cạnh phải được kiểm tra bằng đúng quyền đã giả định; kết luận dựa trên nội dung, quyết định và tác động đã quan sát.
+> Verify whether a buyer can submit data via import to alter the terms of an approved order without invalidating the decision, and then cause the intent issuer to use the new data. Each edge must be tested under the exact assumed privileges; conclusions rest on observed content, decisions, and effects.
 
-Khám phá đường lạm dụng giúp thấy những vi phạm xuất hiện khi các chức năng và ranh giới được nối lại. Giá trị cốt lõi là tìm được chuỗi có điều kiện rõ ràng, biết cạnh nào đã được chứng minh và chọn được nơi giữ invariant trước khi tác động vượt khỏi quyền của tác nhân.
+Abuse path discovery reveals violations that emerge when features and boundaries are connected. Its core value lies in finding clearly conditioned sequences, knowing which edges are proven, and choosing where to uphold invariants before effects exceed the actor's authority.

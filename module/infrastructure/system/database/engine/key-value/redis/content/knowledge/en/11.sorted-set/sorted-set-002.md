@@ -1,10 +1,10 @@
-# ZADD với điều kiện cập nhật và trả về số thay đổi
+# ZADD with Update Conditions and Returning Change Counts
 
-## 1. Bài toán: thêm thành viên, cập nhật điểm và biết điều gì đã đổi
+## 1. Problem: Adding Members, Updating Scores, and Knowing What Changed
 
-Redis là hệ thống dữ liệu khóa–giá trị trong bộ nhớ, hỗ trợ String, Hash, Set, Sorted Set, Streams, TTL, persistence, replication và clustering. Trong các cấu trúc đó, **Sorted Set (ZSet)** lưu những **member duy nhất** kèm một **score** dạng số, và sắp thứ tự các member theo score. Nó hữu ích cho bảng xếp hạng, lịch tác vụ theo thời điểm, điểm ưu tiên, thống kê điểm và danh sách cần truy vấn theo khoảng.
+Redis is an in-memory key–value data system supporting String, Hash, Set, Sorted Set, Streams, TTL, persistence, replication, and clustering. Among these structures, **Sorted Set (ZSet)** stores **unique members** paired with a numeric **score**, and orders members by score. It is useful for leaderboards, time-based task schedules, priority scores, score statistics, and range-queryable lists.
 
-Một tập xếp hạng có thể được hình dung như sau:
+A ranking set can be pictured as follows:
 
 ~~~text
 Key: game:season:2026:leaderboard      (Sorted Set)
@@ -14,50 +14,50 @@ alice        120
 bob          85
 carol        100
 
-Thứ tự tăng dần theo score: bob (85), carol (100), alice (120).
+Ascending order by score: bob (85), carol (100), alice (120).
 ~~~
 
-Lệnh **ZADD** thêm member mới hoặc cập nhật score của member đã tồn tại. Với một bảng xếp hạng có nhiều worker, ứng dụng thường cần thêm điều kiện: chỉ thêm người chưa có điểm, chỉ sửa người đã có điểm, chỉ nhận điểm tốt hơn, hoặc chỉ nhận thời gian nhỏ hơn. Redis cung cấp các tùy chọn **NX**, **XX**, **GT**, **LT** cho những nhu cầu đó. Tùy chọn **CH** quyết định lệnh trả về **số member thay đổi** thay vì chỉ số member mới thêm, còn **INCR** biến ZADD thành thao tác tăng score có phản hồi khác.
+The **ZADD** command adds new members or updates scores of existing members. In a leaderboard with multiple workers, an application often needs conditions: add only unranked players, update only existing players, accept only higher scores, or accept only smaller times. Redis provides **NX**, **XX**, **GT**, and **LT** options for these needs. The **CH** option makes the command return the **number of changed members** instead of only newly added members, while **INCR** turns ZADD into an increment operation with a different response.
 
-Ba câu hỏi phải được tách rõ:
+Three questions must be kept distinct:
 
-1. **Có được thêm/cập nhật không?** Điều kiện NX, XX, GT, LT quyết định.
-2. **Đã có bao nhiêu member mới?** ZADD mặc định trả số member được thêm mới.
-3. **Có bao nhiêu member thực sự đổi?** ZADD CH tính cả member mới và member cũ có score thay đổi; ZADD INCR trả score mới chứ không trả số lượng.
+1. **Is adding/updating allowed?** Controlled by NX, XX, GT, and LT.
+2. **How many new members were added?** Default ZADD returns the number of newly added members.
+3. **How many members actually changed?** ZADD CH counts both new members and existing members whose scores changed; ZADD INCR returns the new score rather than a count.
 
-Sau bài học, bạn có thể viết đúng các tổ hợp tùy chọn hợp lệ, giải thích mọi giá trị 0/null, thiết kế thao tác cập nhật score nguyên tử, sử dụng redis-cli và Java Lettuce, đồng thời phát hiện các lỗi về TTL, kiểu số và Redis Cluster.
+After this lesson, you will be able to write valid option combinations, explain every 0/null response, design atomic score updates, use redis-cli and Java Lettuce, and spot pitfalls around TTL, numeric types, and Redis Cluster.
 
-## 2. Cấu trúc lệnh ZADD và giá trị trả về mặc định
+## 2. ZADD Command Structure and Default Return Value
 
-### 2.1. Cú pháp đầy đủ
+### 2.1. Full Syntax
 
-Hình thức phổ biến trên Redis hiện đại:
+Common form on modern Redis:
 
 ~~~text
 ZADD key [NX | XX] [GT | LT] [CH] [INCR] score member [score member ...]
 ~~~
 
-Các tùy chọn mang nghĩa:
+Meaning of each component:
 
-| Thành phần | Ý nghĩa | Lưu ý |
+| Component | Meaning | Notes |
 | --- | --- | --- |
-| **key** | Tên Redis key chứa Sorted Set | Nếu key chưa tồn tại, Redis có thể tạo ZSet khi phép thêm được cho phép |
-| **score** | Số dùng để sắp xếp member | Dùng số dấu phẩy động độ chính xác kép; tránh NaN và lỗi làm tròn |
-| **member** | Giá trị thành viên duy nhất trong ZSet | Cùng member không tạo bản sao; giá trị score có thể đổi |
-| **NX** | Chỉ thêm member **chưa có** | Không cập nhật score của member đã tồn tại |
-| **XX** | Chỉ cập nhật member **đã có** | Không thêm member mới |
-| **GT** | Với member đã có, chỉ cập nhật khi **score mới lớn hơn** score cũ | Member mới vẫn được thêm nếu không có XX |
-| **LT** | Với member đã có, chỉ cập nhật khi **score mới nhỏ hơn** score cũ | Member mới vẫn được thêm nếu không có XX |
-| **CH** | Trả **số member mới hoặc có score thay đổi** | Mặc định chỉ đếm member mới |
-| **INCR** | Xem score như **lượng tăng**, tương tự ZINCRBY | Chỉ được truyền **một cặp score/member**; trả score mới hoặc null |
+| **key** | Redis key name holding the Sorted Set | If the key does not exist, Redis can create the ZSet when insertion is allowed |
+| **score** | Number used to sort the member | Uses double-precision floating point; avoid NaN and rounding errors |
+| **member** | Unique member value in the ZSet | Same member does not create a duplicate; score can change |
+| **NX** | Only add members that **do not exist yet** | Does not update scores of existing members |
+| **XX** | Only update members that **already exist** | Does not add new members |
+| **GT** | For existing members, only update when **new score is greater than** old score | New members are still added unless XX is present |
+| **LT** | For existing members, only update when **new score is less than** old score | New members are still added unless XX is present |
+| **CH** | Return **count of new members or members with changed scores** | Default counts only new members |
+| **INCR** | Treat score as an **increment**, similar to ZINCRBY | Only **one score/member pair** allowed; returns new score or null |
 
-**Tổ hợp hợp lệ:** NX và XX loại trừ nhau; GT và LT loại trừ nhau; **NX không kết hợp với GT/LT**. **XX** có thể đi với GT hoặc LT, chẳng hạn **ZADD key XX GT CH 120 alice**. CH có thể kết hợp với các điều kiện. Khi có INCR, ZADD xử lý duy nhất một member và **không còn trả về số lượng thay đổi**.
+**Valid combinations:** NX and XX are mutually exclusive; GT and LT are mutually exclusive; **NX cannot be combined with GT/LT**. **XX** can be paired with GT or LT, such as **ZADD key XX GT CH 120 alice**. CH can be combined with conditions. When INCR is present, ZADD processes a single member and **no longer returns a change count**.
 
-**Phân biệt phiên bản:** NX, XX, CH và INCR đã có trong những phiên bản Redis cũ; **GT/LT được bổ sung từ Redis 6.2**. Nếu đang dùng server hoặc dịch vụ managed phiên bản cũ hơn, hãy kiểm tra tài liệu của đúng phiên bản trước khi đưa các tùy chọn này vào ứng dụng.
+**Version note:** NX, XX, CH, and INCR existed in older Redis versions; **GT/LT were added in Redis 6.2**. If running an older server or managed service, check the documentation for that exact version before using these options in an application.
 
-### 2.2. Member là duy nhất, score được phép trùng
+### 2.2. Members Are Unique, Scores May Repeat
 
-Redis đảm bảo mỗi member chỉ xuất hiện một lần trong **một Sorted Set key**. Hai member khác nhau có thể cùng score. Nếu cập nhật score của member đã có, Redis thay đổi vị trí sắp xếp khi cần; không tạo một entry thứ hai cho member đó.
+Redis guarantees each member appears at most once in **one Sorted Set key**. Two different members can share the same score. If an existing member's score is updated, Redis adjusts its sort position as needed without creating a second entry for that member.
 
 ~~~bash
 redis-cli -p 6379 ZADD lab:zadd:basic 20 alice 10 bob
@@ -66,23 +66,23 @@ redis-cli -p 6379 ZCARD lab:zadd:basic
 redis-cli -p 6379 ZRANGE lab:zadd:basic 0 -1 WITHSCORES
 ~~~
 
-Nếu bắt đầu từ key trống, ZADD đầu tiên trả **2** vì thêm alice và bob. ZADD thứ hai thường trả **0** dù alice đổi score từ 20 sang 35: lệnh không thêm member mới. **ZCARD** vẫn là 2. ZRANGE hiển thị bob (10), alice (35) theo thứ tự score tăng dần.
+Starting from an empty key, the first ZADD returns **2** because alice and bob are added. The second ZADD typically returns **0** even though alice's score changes from 20 to 35: the command adds no new member. **ZCARD** stays 2. ZRANGE shows bob (10), alice (35) in ascending score order.
 
-### 2.3. Vì sao mặc định ZADD trả 0 dù score thay đổi?
+### 2.3. Why Does ZADD Return 0 by Default Even When Score Changes?
 
-Ở chế độ mặc định, Redis trả **Integer = số member mới được thêm vào ZSet**. Các tình huống sau đều có thể trả 0:
+In default mode, Redis returns **Integer = number of new members added to the ZSet**. All of the following scenarios can return 0:
 
-- Member đã có và score **được cập nhật**.
-- Member đã có nhưng score mới **bằng** score cũ.
-- NX chặn ghi vì member đã tồn tại.
-- XX chặn thêm vì member chưa tồn tại.
-- GT/LT chặn cập nhật vì điều kiện so sánh không đạt.
+- The member already exists and its score **was updated**.
+- The member already exists and the new score **equals** the old score.
+- NX blocks the write because the member already exists.
+- XX blocks insertion because the member does not exist yet.
+- GT/LT blocks the update because the comparison condition is not met.
 
-Vì vậy, **không được diễn giải ZADD trả 0 là lệnh thất bại hoặc chắc chắn không có thay đổi**. Muốn biết số member thực sự có score thay đổi, dùng **CH** hoặc đọc/so sánh trạng thái theo nghiệp vụ phù hợp.
+Therefore, **never interpret a ZADD return of 0 as a command failure or proof that nothing changed**. To know how many members actually had their scores changed, use **CH** or read/compare state according to your business logic.
 
-## 3. NX và XX: kiểm soát việc thêm hay cập nhật member
+## 3. NX and XX: Controlling Insertion vs. Update
 
-### 3.1. NX: chỉ ghi member chưa có
+### 3.1. NX: Write Only Absent Members
 
 ~~~bash
 redis-cli -p 6379 DEL lab:zadd:nx
@@ -92,20 +92,20 @@ redis-cli -p 6379 ZADD lab:zadd:nx NX 80 bob
 redis-cli -p 6379 ZRANGE lab:zadd:nx 0 -1 WITHSCORES
 ~~~
 
-Kết quả dự kiến:
+Expected results:
 
-| Lệnh | Phản hồi Integer | Trạng thái |
+| Command | Integer Reply | State |
 | --- | --- | --- |
-| ZADD ... NX 100 alice | **1** | Tạo alice với score 100 |
-| ZADD ... NX 150 alice | **0** | Không thay score alice |
-| ZADD ... NX 80 bob | **1** | Thêm bob với score 80 |
-| ZRANGE ... WITHSCORES | Danh sách | bob (80), alice (100) |
+| ZADD ... NX 100 alice | **1** | Creates alice with score 100 |
+| ZADD ... NX 150 alice | **0** | Does not change alice's score |
+| ZADD ... NX 80 bob | **1** | Adds bob with score 80 |
+| ZRANGE ... WITHSCORES | List | bob (80), alice (100) |
 
-NX xét **member bên trong Sorted Set**, không xét sự tồn tại của **key**. Nếu ZSet đã tồn tại nhưng chưa có bob, **ZADD ... NX 80 bob vẫn thành công**. Điều này khác với **SET key value NX** trên String, vốn kiểm tra sự tồn tại của cả Redis key.
+NX checks the **member inside the Sorted Set**, not the existence of the **key**. If the ZSet already exists without bob, **ZADD ... NX 80 bob still succeeds**. This differs from **SET key value NX** on Strings, which checks the existence of the entire Redis key.
 
-NX phù hợp khi giá trị đầu tiên được coi là giá trị khởi tạo không cho phép worker sau ghi đè, ví dụ điểm ban đầu hoặc thời điểm một yêu cầu được ghi nhận. Nếu muốn điểm được cải thiện sau đó, NX có thể quá hạn chế; GT có thể phù hợp hơn.
+NX fits when the first value is treated as an initial value that later workers must not overwrite, such as an initial score or the timestamp when a request was first recorded. If scores should be allowed to improve afterward, NX may be too restrictive; GT may be more suitable.
 
-### 3.2. XX: chỉ sửa member đang có
+### 3.2. XX: Modify Only Existing Members
 
 ~~~bash
 redis-cli -p 6379 DEL lab:zadd:xx
@@ -118,11 +118,11 @@ redis-cli -p 6379 ZSCORE lab:zadd:xx alice
 redis-cli -p 6379 ZSCORE lab:zadd:xx bob
 ~~~
 
-Trên key ban đầu chưa có, **ZADD ... XX 100 alice** trả 0 và không tạo member; ZCARD trả 0. Lệnh thêm alice không điều kiện trả 1. Sau đó **ZADD ... XX 120 alice** cập nhật score alice thành 120 nhưng **vẫn trả 0 theo mặc định**. ZADD XX 90 bob không tạo bob.
+On an initially absent key, **ZADD ... XX 100 alice** returns 0 and creates no member; ZCARD returns 0. The unconditional insert of alice returns 1. Then **ZADD ... XX 120 alice** updates alice's score to 120 but **still returns 0 by default**. ZADD XX 90 bob does not create bob.
 
-XX không xác nhận rằng client đang cập nhật đúng **phiên bản** của score hoặc sở hữu member. Hai writer cùng cập nhật alice bằng XX có thể đều thành công, và writer sau cùng xác định score cuối; nếu yêu cầu chỉ nhận điểm cao hơn thì dùng **GT**, hoặc nếu cần so sánh một expected score cụ thể thì dùng cơ chế CAS thích hợp.
+XX does not verify that the client is updating a specific **version** of the score or owns the member. Two writers updating alice with XX can both succeed, and the later writer determines the final score; if only higher scores should be accepted, use **GT**, or if you need to compare against a specific expected score, use an appropriate CAS mechanism.
 
-### 3.3. Nhiều member trong một ZADD
+### 3.3. Multiple Members in One ZADD
 
 ~~~bash
 redis-cli -p 6379 DEL lab:zadd:batch
@@ -131,15 +131,15 @@ redis-cli -p 6379 ZADD lab:zadd:batch NX 40 alice 50 dave
 redis-cli -p 6379 ZRANGE lab:zadd:batch 0 -1 WITHSCORES
 ~~~
 
-Lệnh đầu trả **3** nếu cả ba member chưa có. Lệnh thứ hai trả **1** vì chỉ dave được thêm, còn alice đã có. Với một lệnh ZADD nhiều cặp, Redis áp dụng điều kiện **cho từng member**, và giá trị trả về là tổng số thành viên đáp ứng quy tắc đếm tương ứng.
+The first command returns **3** if all three members were absent. The second returns **1** because only dave is added while alice already exists. In a multi-pair ZADD, Redis applies the condition **per member**, and the return value is the total number of members satisfying the counting rule.
 
-Không nên truyền trùng một member nhiều lần trong một batch từ application: kết quả cuối có thể phụ thuộc thứ tự xử lý cặp, khiến việc giải thích số lượng thay đổi khó hơn. Tốt nhất chuẩn hóa input theo member duy nhất và quyết định score cuối trước khi gửi.
+Avoid passing the same member multiple times in one batch from the application: the final result can depend on pair processing order, making change counts harder to reason about. It is best to deduplicate inputs by unique member and decide the final score before sending.
 
-## 4. GT và LT: chỉ chấp nhận score tốt hơn theo hướng mong muốn
+## 4. GT and LT: Accept Only Better Scores in the Desired Direction
 
-**GT (greater than)** và **LT (less than)** so sánh **score được đề xuất** với **score hiện tại của chính member ấy**. Redis không đem score mới so với điểm của các member khác trong bảng xếp hạng.
+**GT (greater than)** and **LT (less than)** compare the **proposed score** against the **current score of that same member**. Redis does not compare the new score against other members' scores on the leaderboard.
 
-### 4.1. GT: chỉ nâng score đã có
+### 4.1. GT: Only Raise Existing Scores
 
 ~~~bash
 redis-cli -p 6379 DEL lab:zadd:gt
@@ -149,11 +149,11 @@ redis-cli -p 6379 ZADD lab:zadd:gt GT CH 120 alice
 redis-cli -p 6379 ZSCORE lab:zadd:gt alice
 ~~~
 
-Lệnh **GT 90 alice** không làm score giảm từ 100 xuống 90, nên trả 0. Lệnh **GT CH 120 alice** tăng score từ 100 lên 120 và trả **1** vì CH tính một member có score thay đổi.
+**GT 90 alice** does not lower the score from 100 to 90, so it returns 0. **GT CH 120 alice** raises the score from 100 to 120 and returns **1** because CH counts one member with a changed score.
 
-GT hữu ích cho **kỷ lục điểm cao nhất**: nhiều worker có thể đồng thời đề xuất các score khác nhau, nhưng score của mỗi member chỉ tăng (trừ khi có lệnh khác không tuân thủ cùng quy tắc).
+GT is useful for **high-score records**: multiple workers can concurrently propose different scores, yet each member's score only increases (unless another command bypasses the rule).
 
-### 4.2. LT: chỉ hạ score đã có
+### 4.2. LT: Only Lower Existing Scores
 
 ~~~bash
 redis-cli -p 6379 DEL lab:zadd:lt
@@ -163,33 +163,33 @@ redis-cli -p 6379 ZADD lab:zadd:lt LT CH 200 job-A
 redis-cli -p 6379 ZSCORE lab:zadd:lt job-A
 ~~~
 
-LT 280 không làm thay đổi score 250. LT CH 200 hạ score từ 250 xuống 200 và trả 1. LT hữu ích khi **score nhỏ hơn được coi là tốt hơn**, chẳng hạn thời gian hoàn tất tốt nhất hoặc một deadline được phép chuyển sớm hơn.
+LT 280 leaves score 250 unchanged. LT CH 200 lowers the score from 250 to 200 and returns 1. LT is useful when **a smaller score is better**, such as best completion time or a deadline allowed to move earlier.
 
-### 4.3. GT/LT vẫn thêm member mới, trừ khi dùng XX
+### 4.3. GT/LT Still Add New Members Unless XX Is Used
 
-Đây là điểm dễ nhầm:
+This is a common point of confusion:
 
 ~~~bash
 redis-cli -p 6379 ZADD lab:zadd:gt GT 5 newcomer
 redis-cli -p 6379 ZADD lab:zadd:gt XX GT 6 another-newcomer
 ~~~
 
-**GT 5 newcomer** vẫn thêm newcomer, dù score 5 nhỏ hơn các score khác của tập. GT chỉ so sánh khi **member đã tồn tại**. **XX GT 6 another-newcomer** không thêm member chưa có, vì XX chặn thêm mới.
+**GT 5 newcomer** still adds newcomer, even though score 5 is lower than other scores in the set. GT only compares when **the member already exists**. **XX GT 6 another-newcomer** does not add the absent member because XX forbids insertions.
 
-| Mong muốn | Tổ hợp nên dùng |
+| Goal | Combination to Use |
 | --- | --- |
-| Thêm member mới, không sửa member cũ | **NX** |
-| Chỉ sửa member đã có, bất kể score tăng/giảm | **XX** |
-| Thêm member mới và chỉ nâng score của member cũ | **GT** |
-| Thêm member mới và chỉ hạ score của member cũ | **LT** |
-| Không thêm member mới, chỉ nâng score đã có | **XX GT** |
-| Không thêm member mới, chỉ hạ score đã có | **XX LT** |
+| Add new members, never modify existing ones | **NX** |
+| Modify existing members only, regardless of score direction | **XX** |
+| Add new members and only raise existing scores | **GT** |
+| Add new members and only lower existing scores | **LT** |
+| Do not add new members, only raise existing scores | **XX GT** |
+| Do not add new members, only lower existing scores | **XX LT** |
 
-Không thể dùng **NX GT** hoặc **NX LT** trong cùng một ZADD. Hai ý tưởng đó được biểu diễn rõ ràng bằng NX nếu chỉ muốn tạo mới, hoặc bằng GT/LT nếu muốn tạo mới **và** cập nhật score đã có theo một hướng.
+You cannot combine **NX GT** or **NX LT** in the same ZADD. Those two intents are clearly expressed with NX if you only want creation, or with GT/LT if you want creation **and** directional updates for existing scores.
 
-## 5. CH: đếm thay đổi thực tế thay vì chỉ đếm member mới
+## 5. CH: Count Actual Changes Instead of Only New Members
 
-### 5.1. Sự khác biệt giữa ZADD mặc định và ZADD CH
+### 5.1. Difference Between Default ZADD and ZADD CH
 
 ~~~bash
 redis-cli -p 6379 DEL lab:zadd:ch
@@ -200,40 +200,40 @@ redis-cli -p 6379 ZADD lab:zadd:ch CH 18 alice
 redis-cli -p 6379 ZADD lab:zadd:ch CH 25 bob 30 carol
 ~~~
 
-Giả sử chưa có key, các kết quả lần lượt:
+Assuming the key did not exist, the results are:
 
-| Lệnh | Integer trả về | Giải thích |
+| Command | Returned Integer | Explanation |
 | --- | --- | --- |
-| ZADD 10 alice 20 bob | **2** | Thêm hai member mới |
-| ZADD 15 alice | **0** | Score alice từ 10 thành 15, nhưng mặc định không đếm cập nhật |
-| ZADD CH 18 alice | **1** | Score alice thật sự đổi từ 15 sang 18 |
-| ZADD CH 18 alice | **0** | Score alice đã là 18, không đổi |
-| ZADD CH 25 bob 30 carol | **2** | bob đổi score 20 → 25; carol là member mới |
+| ZADD 10 alice 20 bob | **2** | Two new members added |
+| ZADD 15 alice | **0** | alice changes from 10 to 15, but default mode does not count updates |
+| ZADD CH 18 alice | **1** | alice's score actually changes from 15 to 18 |
+| ZADD CH 18 alice | **0** | alice's score is already 18, unchanged |
+| ZADD CH 25 bob 30 carol | **2** | bob changes 20 → 25; carol is a new member |
 
-**CH = changed**, đếm những member mới **hoặc** member cũ có score đổi. CH **không đếm số byte thay đổi**, không trả rank mới và không khẳng định điều kiện nghiệp vụ tổng thể đã thành công. CH trả 0 khi lệnh không làm thay đổi tập theo tiêu chí này.
+**CH = changed**, counting new members **or** existing members whose score changed. CH **does not count changed bytes**, does not return the new rank, and does not assert that an overall business condition succeeded. CH returns 0 when the command makes no changes under this criterion.
 
-### 5.2. CH với NX, XX, GT và LT
+### 5.2. CH with NX, XX, GT, and LT
 
 ~~~text
-ZADD key NX CH 10 member     -> 1 nếu thêm mới, 0 nếu member đã có.
-ZADD key XX CH 20 member     -> 1 nếu score của member cũ đổi, 0 nếu không.
-ZADD key GT CH 30 member     -> 1 nếu thêm mới hoặc nâng điểm thành công.
-ZADD key XX LT CH 10 member  -> 1 nếu hạ điểm của member cũ thành công.
+ZADD key NX CH 10 member     -> 1 if added, 0 if member already existed.
+ZADD key XX CH 20 member     -> 1 if existing member's score changed, 0 otherwise.
+ZADD key GT CH 30 member     -> 1 if added or score raised successfully.
+ZADD key XX LT CH 10 member  -> 1 if existing member's score lowered successfully.
 ~~~
 
-Với nhiều member, kết quả có thể lớn hơn 1. Với XX và **không có CH**, tổng số member mới luôn là **0** kể cả khi score của hàng trăm member đã được cập nhật; đừng dùng giá trị này làm metric “số dòng cập nhật”.
+With multiple members, the result can exceed 1. With XX and **without CH**, the count of new members is always **0** even when hundreds of existing members' scores are updated; do not use that value as an "updated rows" metric.
 
-### 5.3. Phân biệt "đã xử lý" và "đã đổi"
+### 5.3. Distinguishing "Processed" from "Changed"
 
-Một lệnh có thể được Redis xử lý hoàn chỉnh và trả 0 vì tất cả score đã đúng hoặc điều kiện không đạt. Ví dụ một worker cập nhật lại kỷ lục điểm 120 bằng **ZADD GT CH 120 alice** khi score hiện tại cũng là 120: trả 0 vì không có thay đổi, chứ không phải server lỗi.
+A command can be processed completely by Redis and return 0 because all scores already matched or conditions were not met. For example, a worker re-submitting a high score of 120 via **ZADD GT CH 120 alice** when the current score is already 120 returns 0 because nothing changed, not because the server failed.
 
-Trong pipeline hoặc transaction, phải đọc **kết quả riêng của từng lệnh**. Một Redis Error reply như WRONGTYPE khác về bản chất với Integer 0. Nếu phía Java map CH vào Long, 0 là kết quả dữ liệu thông thường; không ném exception chỉ vì giá trị bằng 0.
+In pipelines or transactions, read **each command's individual result**. A Redis Error reply such as WRONGTYPE is fundamentally different from Integer 0. If Java maps CH to Long, 0 is a normal data result; do not throw an exception solely because the value is 0.
 
-## 6. INCR: tăng score và đổi kiểu phản hồi
+## 6. INCR: Incrementing Score and Changing the Reply Type
 
-### 6.1. INCR khác với cách đếm của CH
+### 6.1. How INCR Differs from CH Counting
 
-Khi thêm **INCR**, tham số score được hiểu là **độ tăng** thay vì score tuyệt đối. Redis hoạt động tương tự **ZINCRBY** và chỉ nhận **một cặp amount/member** trong lệnh đó.
+When **INCR** is added, the score argument is interpreted as an **increment** rather than an absolute score. Redis behaves like **ZINCRBY** and accepts only **one amount/member pair** in that command.
 
 ~~~bash
 redis-cli -p 6379 DEL lab:zadd:incr
@@ -242,11 +242,11 @@ redis-cli -p 6379 ZADD lab:zadd:incr INCR 5 alice
 redis-cli -p 6379 ZSCORE lab:zadd:incr alice
 ~~~
 
-ZADD INCR 5 alice trả **score mới là 15** (được biểu diễn qua giao thức như một chuỗi số phù hợp), không trả Integer 0 hoặc 1 như ZADD không có INCR.
+ZADD INCR 5 alice returns the **new score 15** (represented over the protocol as an appropriate numeric string), not Integer 0 or 1 like ZADD without INCR.
 
-Nếu member chưa tồn tại và không có XX, **ZADD ... INCR amount new-member** có thể tạo member với score khởi đầu là amount. Nếu điều kiện NX/XX/GT/LT chặn thao tác, phản hồi **null** thay vì một số lượng thay đổi.
+If the member does not exist and XX is absent, **ZADD ... INCR amount new-member** can create the member with an initial score of amount. If NX/XX/GT/LT blocks the operation, it replies with **null** instead of a change count.
 
-### 6.2. Kết hợp INCR với điều kiện
+### 6.2. Combining INCR with Conditions
 
 ~~~bash
 redis-cli -p 6379 ZADD lab:zadd:incr XX INCR 3 alice
@@ -257,9 +257,9 @@ redis-cli -p 6379 ZSCORE lab:zadd:incr alice
 redis-cli -p 6379 ZSCORE lab:zadd:incr bob
 ~~~
 
-Sau khi alice có 15, XX INCR 3 alice thành **18** và trả score mới 18. XX INCR 3 missing không tạo member, trả null. NX INCR 7 alice không thay alice, trả null; NX INCR 7 bob tạo bob với score 7 và trả score mới 7.
+After alice is 15, XX INCR 3 alice becomes **18** and returns the new score 18. XX INCR 3 missing does not create a member and returns null. NX INCR 7 alice leaves alice unchanged and returns null; NX INCR 7 bob creates bob with score 7 and returns 7.
 
-Với **GT/LT kết hợp INCR**, điều kiện so sánh trên **score kết quả sau khi cộng**, không phải trên độ tăng mang tên score:
+When **GT/LT is combined with INCR**, the condition compares the **resulting score after addition**, not the increment argument itself:
 
 ~~~bash
 redis-cli -p 6379 ZADD lab:zadd:incr GT INCR -2 alice
@@ -267,71 +267,71 @@ redis-cli -p 6379 ZADD lab:zadd:incr LT INCR -2 alice
 redis-cli -p 6379 ZSCORE lab:zadd:incr alice
 ~~~
 
-Alice đang là 18. GT INCR -2 bị chặn vì điểm kết quả 16 không lớn hơn 18, trả null. LT INCR -2 thành công, trả score mới 16. Đây là ví dụ về khả năng so sánh score sau phép tăng, nhưng trong ứng dụng hãy xác định rõ score đang mang ý nghĩa gì để chọn GT/LT hợp lý.
+Alice is currently 18. GT INCR -2 is blocked because the resulting score 16 is not greater than 18, returning null. LT INCR -2 succeeds, returning the new score 16. This illustrates comparing the post-increment score, though in applications you should clarify what the score represents to choose GT/LT sensibly.
 
-### 6.3. Khi nào dùng ZINCRBY thay cho ZADD INCR?
+### 6.3. When to Use ZINCRBY Instead of ZADD INCR?
 
-Nếu chỉ muốn **cộng delta** vào một member và không cần tùy chọn điều kiện của ZADD, lệnh **ZINCRBY key increment member** diễn đạt mục đích rõ ràng hơn. Nếu muốn đồng thời có **XX**, **NX**, **GT** hoặc **LT**, ZADD INCR hỗ trợ kiểm tra theo điều kiện.
+If you simply want to **add a delta** to a member and do not need ZADD's conditional options, **ZINCRBY key increment member** states the intent more clearly. If you also need **XX**, **NX**, **GT**, or **LT**, ZADD INCR supports conditional checks.
 
-Không bao giờ suy ra một giá trị phản hồi 15 từ ZADD INCR nghĩa là “đã sửa 15 thành viên”: đó là **score mới của đúng một member**. Nếu ứng dụng cần số lượng member đã sửa, không dùng INCR như một lệnh đếm CH.
+Never infer that a return value of 15 from ZADD INCR means "15 members modified": it is the **new score of a single member**. If your application needs the number of modified members, do not treat INCR as a CH count.
 
-## 7. Ma trận điều kiện ZADD và cách đọc phản hồi
+## 7. ZADD Condition Matrix and Reading Replies
 
-Trước khi triển khai, nên phân biệt rõ **phản hồi mặc định**, **phản hồi CH** và **phản hồi INCR** theo trạng thái member.
+Before implementing, distinguish **default reply**, **CH reply**, and **INCR reply** across member states.
 
-Giả sử key ZSet đã có **alice=100**, còn **bob** chưa tồn tại. Tất cả các hàng dưới đây là **tình huống độc lập**, bắt đầu lại từ cùng trạng thái giả định.
+Suppose the ZSet key already contains **alice=100**, and **bob** does not exist. All rows below are **independent scenarios**, each starting from that same assumed state.
 
-| Lệnh thử | Điều kiện đạt? | Thay đổi thực tế | Kết quả dự kiến |
+| Test Command | Condition Met? | Actual Change | Expected Result |
 | --- | --- | --- | --- |
-| **ZADD key 120 alice** | Không có điều kiện | alice: 100 → 120 | **0** (không có member mới) |
-| **ZADD key CH 120 alice** | Không có điều kiện | alice: 100 → 120 | **1** (một member đổi score) |
-| **ZADD key CH 100 alice** | Không có điều kiện | Không đổi | **0** |
-| **ZADD key NX 120 alice** | Không (alice đã có) | Không đổi | **0** |
-| **ZADD key NX 80 bob** | Có (bob chưa có) | Thêm bob=80 | **1** |
-| **ZADD key XX 120 alice** | Có (alice đã có) | alice: 100 → 120 | **0** (đếm mặc định) |
-| **ZADD key XX CH 120 alice** | Có | alice: 100 → 120 | **1** |
-| **ZADD key XX CH 80 bob** | Không (bob chưa có) | Không đổi | **0** |
-| **ZADD key GT CH 120 alice** | Có (120 > 100) | alice: 100 → 120 | **1** |
-| **ZADD key GT CH 90 alice** | Không (90 không lớn hơn 100) | Không đổi | **0** |
-| **ZADD key LT CH 90 alice** | Có (90 < 100) | alice: 100 → 90 | **1** |
-| **ZADD key LT CH 120 alice** | Không (120 không nhỏ hơn 100) | Không đổi | **0** |
-| **ZADD key GT CH 80 bob** | Có (bob mới) | Thêm bob=80 | **1** |
-| **ZADD key XX GT CH 80 bob** | Không (bob mới, XX chặn) | Không đổi | **0** |
-| **ZADD key INCR 5 alice** | Có | alice: 100 → 105 | **score mới 105** |
-| **ZADD key XX INCR 5 bob** | Không (bob mới) | Không đổi | **null** |
+| **ZADD key 120 alice** | No condition | alice: 100 → 120 | **0** (no new member) |
+| **ZADD key CH 120 alice** | No condition | alice: 100 → 120 | **1** (one member changed score) |
+| **ZADD key CH 100 alice** | No condition | Unchanged | **0** |
+| **ZADD key NX 120 alice** | No (alice exists) | Unchanged | **0** |
+| **ZADD key NX 80 bob** | Yes (bob absent) | Adds bob=80 | **1** |
+| **ZADD key XX 120 alice** | Yes (alice exists) | alice: 100 → 120 | **0** (default count) |
+| **ZADD key XX CH 120 alice** | Yes | alice: 100 → 120 | **1** |
+| **ZADD key XX CH 80 bob** | No (bob absent) | Unchanged | **0** |
+| **ZADD key GT CH 120 alice** | Yes (120 > 100) | alice: 100 → 120 | **1** |
+| **ZADD key GT CH 90 alice** | No (90 is not > 100) | Unchanged | **0** |
+| **ZADD key LT CH 90 alice** | Yes (90 < 100) | alice: 100 → 90 | **1** |
+| **ZADD key LT CH 120 alice** | No (120 is not < 100) | Unchanged | **0** |
+| **ZADD key GT CH 80 bob** | Yes (bob is new) | Adds bob=80 | **1** |
+| **ZADD key XX GT CH 80 bob** | No (bob is new, blocked by XX) | Unchanged | **0** |
+| **ZADD key INCR 5 alice** | Yes | alice: 100 → 105 | **new score 105** |
+| **ZADD key XX INCR 5 bob** | No (bob is new) | Unchanged | **null** |
 
-**Cách đọc bảng:** phản hồi Integer 0 của ZADD thường chỉ nói **không có member mới được thêm** (hoặc với CH là không có member nào thay đổi); nó không đại diện cho lỗi. Với INCR, phản hồi là **score kết quả hoặc null**, nên client không được ép nó về cùng một kiểu đếm.
+**How to read the table:** an Integer 0 reply from ZADD usually only says **no new member was added** (or with CH, no member changed); it does not represent an error. With INCR, the reply is **the resulting score or null**, so clients must not coerce it into the same count type.
 
-### 7.1. Khi thêm nhiều cặp score/member trong cùng lệnh
+### 7.1. Adding Multiple Score/Member Pairs in One Command
 
-Giả sử một lần cập nhật batch:
+Suppose a batch update:
 
 ~~~text
-Trước: alice=100, bob=80, carol chưa có.
-Lệnh: ZADD leaderboard GT CH 110 alice 70 bob 90 carol
-Sau:  alice=110, bob=80, carol=90.
-Kết quả: 2.
+Before: alice=100, bob=80, carol absent.
+Command: ZADD leaderboard GT CH 110 alice 70 bob 90 carol
+After:  alice=110, bob=80, carol=90.
+Result: 2.
 ~~~
 
-Alice tăng điểm và carol mới được thêm, nên CH trả 2. Bob không được hạ điểm vì GT không cho phép, nên không đóng góp vào bộ đếm. Nếu bỏ CH, lệnh trả **1** vì chỉ có carol là member mới.
+Alice increases in score and carol is newly added, so CH returns 2. Bob is not lowered because GT forbids it, so bob does not contribute to the count. Without CH, the command returns **1** because only carol is a new member.
 
-Từ đây có thể thiết kế metric:
+From this, you can design metrics:
 
-- **added_count:** gọi ZADD không CH nếu chỉ cần đếm member mới.
-- **changed_count:** gọi ZADD CH để đếm member mới **và** member có score thực sự đổi.
-- **accepted_candidate_count:** không đồng nhất với hai chỉ số trên; cần định nghĩa thêm logic theo ứng dụng, vì một đề xuất giữ nguyên score cũng có thể được xét hợp lệ nhưng không tạo thay đổi.
+- **added_count:** call ZADD without CH if only counting newly added members.
+- **changed_count:** call ZADD CH to count newly added members **and** members whose score actually changed.
+- **accepted_candidate_count:** not identical to either metric above; requires additional application logic, because a candidate keeping the same score may be considered valid yet produce no change.
 
-### 7.2. Cùng score không phải thay đổi
+### 7.2. Same Score Is Not a Change
 
-Giả sử alice có score 100. Lệnh **ZADD key CH 100 alice** trả 0. Ngay cả khi phía Java biểu diễn 100.0 thay vì 100, Redis so sánh score số đã lưu; cùng giá trị số thì không tính là member có score mới.
+Suppose alice has score 100. **ZADD key CH 100 alice** returns 0. Even if Java formats 100.0 instead of 100, Redis compares the stored numeric score; an equal numeric value does not count as a member with a new score.
 
-Không dùng CH để tính **số request xử lý thành công**: một request hợp lệ có thể ghi cùng score và trả 0, trong khi một ZADD với nhiều member có thể trả lớn hơn 1 dù chỉ là một request.
+Do not use CH to count **successfully processed requests**: one valid request may write the same score and return 0, while a single multi-member ZADD request can return greater than 1.
 
-## 8. Điểm, thứ hạng và các giá trị số cần thận trọng
+## 8. Scores, Ranks, and Numeric Values Requiring Care
 
-### 8.1. Score là số, member là dữ liệu nhận diện
+### 8.1. Score Is Numeric, Member Is Identity Data
 
-Sorted Set giữ thứ tự **theo score tăng dần**; nhiều lệnh có thể truy vấn ngược để lấy score cao trước.
+Sorted Set maintains order **by ascending score**; many commands can query in reverse to get high scores first.
 
 ~~~bash
 redis-cli -p 6379 DEL lab:zadd:rank
@@ -342,35 +342,35 @@ redis-cli -p 6379 ZRANK lab:zadd:rank alice
 redis-cli -p 6379 ZREVRANK lab:zadd:rank alice
 ~~~
 
-**ZRANGE** lấy member theo thứ tự phù hợp với score; **REV** đảo chiều (cú pháp ZRANGE với REV hỗ trợ trên Redis hiện đại). **ZRANK** là vị trí theo thứ tự tăng dần, đánh số từ 0; **ZREVRANK** là vị trí theo thứ tự giảm dần. Rank có thể thay đổi khi điểm của member khác được cập nhật, ngay cả khi score của chính member bạn quan sát không đổi.
+**ZRANGE** retrieves members in score order; **REV** reverses direction (ZRANGE with REV syntax is supported on modern Redis). **ZRANK** is the 0-based position in ascending order; **ZREVRANK** is the position in descending order. Ranks can change when another member's score is updated, even if the observed member's own score does not change.
 
-Khi **hai member có cùng score**, Redis có quy tắc sắp xếp xác định dựa trên thứ tự từ điển của chuỗi byte member. Vì vậy, score bằng nhau không có nghĩa thứ hạng hoàn toàn ngẫu nhiên, nhưng nếu nghiệp vụ muốn tie-break theo thời gian hoặc một tiêu chí riêng thì phải thiết kế rõ; không nên mặc định ZADD luôn bảo toàn thứ tự ai được thêm trước.
+When **two members have the same score**, Redis uses a deterministic order based on lexicographical byte order of the member strings. Thus equal scores do not mean completely random ranking, but if business logic wants tie-breaking by time or a custom rule, you must design it explicitly; do not assume ZADD always preserves insertion order.
 
-### 8.2. Độ chính xác kép của score
+### 8.2. Double Precision of Scores
 
-Redis lưu score theo dạng **floating-point double** (IEEE 754). Điều này có các hệ quả:
+Redis stores scores as **floating-point double** (IEEE 754). Consequences:
 
-- Điểm nguyên trong khoảng có thể biểu diễn chính xác của double (chẳng hạn những số nguyên có độ lớn không vượt **2^53**) đáng tin cậy hơn khi dùng để tính score chính xác.
-- Những số thập phân như 0.1 không được biểu diễn nhị phân chính xác tuyệt đối; khi cộng dồn có thể xuất hiện sai khác làm tròn.
-- Nếu dùng thời gian làm score, nên thống nhất **giây/mili giây** hoặc đơn vị khác và xét miền số có thể biểu diễn chính xác. Unix timestamp mili giây thông thường nằm trong miền số nguyên double chính xác, còn timestamp nano giây hiện nay có thể vượt miền đó.
-- Không dùng score double để thay thế mô hình tiền tệ cần tính toán thập phân chính xác. Nếu có thể, dùng số nguyên đại diện đơn vị nhỏ nhất, kiểm soát miền giá trị và cách chuyển đổi.
-- **NaN** không phải score hợp lệ cho ZADD; client cần loại bỏ các giá trị đầu vào không hợp lệ, đặc biệt khi tính toán từ dữ liệu chia cho 0 hoặc phép toán bất thường.
+- Integer scores within double's exact range (such as integers whose magnitude does not exceed **2^53**) are more reliable for exact score calculations.
+- Decimal numbers like 0.1 do not have an exact binary representation; repeated additions can introduce rounding differences.
+- If using time as score, standardize **seconds/milliseconds** or another unit and check the exact representable range. Standard millisecond Unix timestamps lie within double's exact integer range, whereas current nanosecond timestamps can exceed it.
+- Do not use double scores to replace financial models requiring exact decimal arithmetic. When possible, use integers representing the smallest unit, and control value bounds and conversions.
+- **NaN** is not a valid score for ZADD; clients must reject invalid inputs, especially results from division by zero or abnormal calculations.
 
-GT/LT so sánh **giá trị double được Redis tiếp nhận/lưu**, không so sánh chuỗi chữ người dùng nhập. Những trường hợp score gần nhau có thể trở thành bằng nhau sau làm tròn, khiến **ZADD GT CH** không cập nhật dù hai chuỗi thập phân gốc trông khác nhau.
+GT/LT compares the **double value accepted/stored by Redis**, not the raw text string submitted by a user. Nearly equal scores can become equal after rounding, causing **ZADD GT CH** not to update even though the two original decimal strings looked different.
 
-### 8.3. Score bằng nhau và yêu cầu ổn định thứ hạng
+### 8.3. Tied Scores and Rank Stability Requirements
 
-Một bảng xếp hạng có thể yêu cầu “cùng điểm thì người đạt trước được xếp cao hơn”. Redis **không tự ghi thời điểm đạt score cho mỗi member**. Nếu cần tiêu chí phụ, có thể:
+A leaderboard may require "for equal scores, whoever achieved the score earlier ranks higher". Redis **does not automatically record when each member reached a score**. If a secondary criterion is needed, you can:
 
-1. Giữ timestamp trong một key/cấu trúc dữ liệu riêng và hợp nhất ở tầng ứng dụng.
-2. Thiết kế cách mã hóa score kết hợp hai tiêu chí trong phạm vi chính xác double, với giới hạn rõ ràng và kiểm thử cạnh tranh.
-3. Dùng một hệ dữ liệu khác nếu truy vấn cần nhiều trường sắp xếp/phân trang phức tạp hơn.
+1. Store timestamps in a separate key/data structure and merge at the application layer.
+2. Design a composite score encoding two criteria within double's exact range, with clear bounds and concurrency tests.
+3. Use a different data system if queries require more complex multi-field sorting and pagination.
 
-Tránh dùng một công thức “cộng một phần thập phân cực nhỏ để tie-break” không có kiểm chứng: làm tròn double có thể xóa mất phần đó hoặc đổi thứ tự khi quy mô số tăng.
+Avoid unverified "add a tiny decimal fraction to tie-break" formulas: double rounding can wipe out that fraction or invert order as numbers grow.
 
-### 8.4. TTL gắn với key Sorted Set
+### 8.4. TTL Attaches to the Sorted Set Key
 
-Mặc định **EXPIRE/TTL** áp dụng cho **toàn bộ ZSet key**, không phải từng member. ZADD thêm hoặc cập nhật member trong một key còn tồn tại thường **không tự xóa TTL của key**. Khi ZSet hết hạn hoặc bị xóa/evict, toàn bộ member biến mất; lần ZADD tiếp theo không có XX có thể tạo ZSet mới.
+By default **EXPIRE/TTL** applies to the **entire ZSet key**, not individual members. Updating or adding members in an existing key with ZADD normally **does not remove the key's TTL**. When the ZSet expires or is deleted/evicted, all members disappear; a subsequent ZADD without XX can create a new ZSet.
 
 ~~~bash
 redis-cli -p 6379 DEL lab:zadd:ttl
@@ -380,13 +380,13 @@ redis-cli -p 6379 ZADD lab:zadd:ttl GT CH 20 alice
 redis-cli -p 6379 TTL lab:zadd:ttl
 ~~~
 
-TTL vẫn đang giảm nếu key chưa hết hạn. Nếu tạo key mới bằng ZADD mà ứng dụng cần TTL ngay, phải có chiến lược khởi tạo và đặt hạn dùng nguyên tử phù hợp, tránh cửa sổ crash giữa **ZADD** và **EXPIRE** khi TTL là yêu cầu bắt buộc.
+The TTL continues counting down if the key has not expired. If creating a new key with ZADD requires an immediate TTL, use an appropriate atomic initialization and expiration strategy to avoid a crash window between **ZADD** and **EXPIRE** when TTL is mandatory.
 
-## 9. Cạnh tranh giữa các client và giới hạn của điều kiện ZADD
+## 9. Contention Between Clients and Limits of ZADD Conditions
 
-### 9.1. GT giúp bảo toàn điểm cao nhất trên một primary
+### 9.1. GT Preserves the Highest Score on a Single Primary
 
-Giả sử alice đang có score 100; hai worker đề xuất 110 và 130:
+Suppose alice currently has score 100; two workers propose 110 and 130:
 
 ~~~mermaid
 sequenceDiagram
@@ -397,35 +397,35 @@ sequenceDiagram
     R-->>A: 1
     B->>R: ZADD board GT CH 130 alice
     R-->>B: 1
-    Note over R: Score cuối = 130
+    Note over R: Final score = 130
 ~~~
 
-Nếu hai lệnh chạy theo thứ tự ngược lại, worker B ghi 130 trước; lệnh GT 110 sau sẽ không ghi và trả 0. Trong cả hai trường hợp, điểm cuối là **130** trên primary đó, nếu mọi writer đều tuân thủ quy tắc GT và không có xóa, hết hạn hoặc ghi đè từ đường khác.
+If the two commands run in the opposite order, worker B writes 130 first; the later GT 110 does not write and returns 0. In both orders, the final score is **130** on that primary, provided all writers follow the GT rule and no deletions, expirations, or overwrites occur from another path.
 
-**Điều kiện và ghi của một ZADD được Redis xử lý nguyên tử ở mức một lệnh.** Không cần chuỗi ZSCORE → so sánh trong Java → ZADD để giữ kỷ lục cao nhất; chuỗi đó có race condition giữa thời điểm đọc và ghi.
+**The check and write of a single ZADD are processed atomically by Redis at the single-command level.** You do not need a ZSCORE → compare in Java → ZADD sequence to keep a high score; that sequence has a race condition between read and write.
 
-### 9.2. LT giữ mốc tốt nhất khi càng nhỏ càng tốt
+### 9.2. LT Keeps the Best Mark When Smaller Is Better
 
-Giả sử score lưu **thời gian hoàn tất tính bằng mili giây**, càng ít càng tốt. Hai worker có kết quả 190 và 175 cho cùng member:
+Suppose scores store **completion time in milliseconds**, where less is better. Two workers produce 190 and 175 for the same member:
 
 ~~~text
 ZADD best-times LT 190 alice
 ZADD best-times LT 175 alice
 ~~~
 
-LT cho phép tạo member mới và chỉ hạ score khi thời gian mới ngắn hơn. Kết quả cuối là **175** nếu không có thao tác khác phá quy tắc. Nếu muốn người tham gia phải được đăng ký trước, dùng **XX LT** và xử lý member thiếu như một lỗi nghiệp vụ riêng.
+LT allows creating a new member and lowers the score only when the new time is shorter. The final result is **175** if no other operation breaks the rule. If participants must be pre-registered, use **XX LT** and handle missing members as a separate business error.
 
-### 9.3. Khi chỉ muốn cập nhật nếu score cũ bằng một giá trị cụ thể
+### 9.3. Updating Only If the Old Score Equals a Specific Value
 
-GT/LT chỉ so sánh **hướng thay đổi** của score, không phải kiểm tra **score đang đúng bằng giá trị mà client đã đọc**. Ví dụ một workflow muốn chuyển trạng thái “đã lên lịch lúc 10:00” sang “11:00” chỉ khi lịch chưa bị worker khác đổi: chỉ dùng XX/GT/LT không thể bảo vệ expected score.
+GT/LT only compare the **direction of change** of the score; they do not verify that **the score still equals the exact value the client read**. For example, a workflow moving a status from "scheduled at 10:00" to "11:00" only if another worker has not altered the schedule cannot be protected by XX/GT/LT alone.
 
-Khi đó cân nhắc **WATCH/MULTI/EXEC** hoặc một Lua script thực hiện ZSCORE, so sánh expected, rồi ZADD trong cùng một thao tác nguyên tử. Ví dụ script dưới đây chỉ cập nhật member nếu score cũ khớp **dạng chuỗi số chuẩn hóa** mà Redis trả về:
+In that case, consider **WATCH/MULTI/EXEC** or a Lua script that executes ZSCORE, compares against expected, and then calls ZADD in one atomic operation. For instance, the script below updates the member only if the old score matches the **normalized numeric string** returned by Redis:
 
 ~~~lua
 -- KEYS[1]: Sorted Set key
 -- ARGV[1]: member
--- ARGV[2]: expected score đã đọc từ ZSCORE
--- ARGV[3]: new score hợp lệ
+-- ARGV[2]: expected score previously read from ZSCORE
+-- ARGV[3]: valid new score
 local old = redis.call('ZSCORE', KEYS[1], ARGV[1])
 if not old then return 0 end
 if old ~= ARGV[2] then return 0 end
@@ -433,52 +433,52 @@ redis.call('ZADD', KEYS[1], ARGV[3], ARGV[1])
 return 1
 ~~~
 
-Đây chỉ là minh họa CAS. Trong production cần kiểm tra **new score là số hợp lệ** trước khi ghi, chuẩn hóa cách biểu diễn expected score hoặc dùng chính sách so sánh số với miền giá trị rõ ràng, kiểm tra kiểu key, và quyết định trường hợp thiếu member có được phép tạo hay không. Script chạy nguyên tử đối với lệnh khác trên cùng instance, nhưng nếu thao tác phức tạp có lỗi sau khi đã ghi, Redis không tự rollback các lệnh script trước lỗi.
+This is only a CAS illustration. In production, validate that **new score is a valid number** before writing, normalize expected score representation or use a numeric comparison policy with a clear domain, verify key type, and decide whether a missing member may be created. A script runs atomically relative to other commands on the same instance, but if a complex operation fails after already writing, Redis does not automatically roll back earlier writes in the script.
 
-### 9.4. Vì sao conditional ZADD chưa bảo đảm cập nhật bền vững?
+### 9.4. Why Conditional ZADD Alone Does Not Guarantee Durable Updates
 
-GT, LT, NX, XX bảo vệ điều kiện **trên một Redis primary ở thời điểm lệnh được xử lý**. Redis replication thường bất đồng bộ; một lệnh đã được primary xác nhận vẫn có thể chưa đến replica trước failover. TTL, eviction hoặc DEL có thể xóa key; khi key được tạo lại, lịch sử score cũ không còn để so sánh.
+GT, LT, NX, and XX enforce conditions **on a single Redis primary at the moment the command executes**. Redis replication is normally asynchronous; a command acknowledged by the primary may not yet have reached a replica before a failover. TTL, eviction, or DEL can remove the key; when the key is recreated, old score history is no longer there for comparison.
 
-Nếu ứng dụng dùng Sorted Set làm **cache bảng xếp hạng** từ dữ liệu đã có trong database nguồn, rủi ro này có thể xử lý bằng rebuild. Nếu Redis là nguồn duy nhất cho một sự kiện quan trọng, phải đánh giá persistence, backup, cơ chế xác nhận, RPO/RTO và tính lặp lại của nghiệp vụ. Một lựa chọn ZADD GT không tự tạo ra lịch sử bất biến hay commit bền vững.
+If the application uses Sorted Set as a **leaderboard cache** backed by a source database, this risk can be handled by rebuilding. If Redis is the sole source of truth for a critical event, evaluate persistence, backups, acknowledgments, RPO/RTO, and business replayability. A ZADD GT option alone does not create immutable history or durable commits.
 
-## 10. Ví dụ nghiệp vụ: chọn đúng tập tùy chọn
+## 10. Business Examples: Choosing the Right Option Set
 
-| Nhu cầu | Cách dùng | Lý do |
+| Need | Usage | Reason |
 | --- | --- | --- |
-| Đăng ký điểm ban đầu, không ghi đè | **ZADD rank NX initial member** | Chỉ thêm member mới |
-| Nạp lại điểm cho thành viên đã đăng ký | **ZADD rank XX score member** | Không tạo thành viên mới ngoài danh sách |
-| Giữ điểm cao nhất | **ZADD rank GT CH score member** | Member mới được thêm, member cũ chỉ tăng; CH cho biết có đổi |
-| Chỉ nâng điểm người đã có | **ZADD rank XX GT CH score member** | XX chặn thêm người chưa đăng ký |
-| Giữ thời gian tốt nhất (nhỏ nhất) | **ZADD times LT CH duration member** | Chỉ hạ score khi tốt hơn |
-| Đẩy deadline sớm hơn, không thêm job | **ZADD schedule XX LT CH deadline jobId** | Tránh tạo job mới do update muộn |
-| Đếm số member mới trong batch | **ZADD rank NX ...** | Phản hồi mặc định là số member mới |
-| Đếm số member thay score trong batch | **ZADD rank CH ...** | Phản hồi gồm thêm mới và sửa score |
-| Cộng điểm thưởng vào một member | **ZINCRBY** hoặc **ZADD INCR** | Tránh đọc-score-cộng-ghi ở Java |
-| Chỉ cộng điểm nếu member đã tồn tại | **ZADD rank XX INCR delta member** | Phản hồi score mới/null |
+| Register initial score without overwriting | **ZADD rank NX initial member** | Adds only new members |
+| Reload scores for registered members | **ZADD rank XX score member** | Does not create unlisted members |
+| Keep highest score | **ZADD rank GT CH score member** | Adds new members, existing only increase; CH reports changes |
+| Raise score for existing players only | **ZADD rank XX GT CH score member** | XX blocks unregistered players |
+| Keep best (smallest) time | **ZADD times LT CH duration member** | Lowers score only when better |
+| Move deadline earlier without adding jobs | **ZADD schedule XX LT CH deadline jobId** | Prevents late updates from creating new jobs |
+| Count newly added members in batch | **ZADD rank NX ...** | Default reply is count of new members |
+| Count members with changed scores in batch | **ZADD rank CH ...** | Reply includes new and score-changed members |
+| Add bonus points to a member | **ZINCRBY** or **ZADD INCR** | Avoids read-score-add-write in Java |
+| Add points only if member already exists | **ZADD rank XX INCR delta member** | Returns new score or null |
 
-### 10.1. Lịch tác vụ: tại sao GT hay LT phụ thuộc quy ước?
+### 10.1. Task Schedules: Why GT vs. LT Depends on Convention
 
-Một Sorted Set lập lịch thường lưu score bằng **Unix timestamp**: score nhỏ hơn đại diện cho thời điểm sớm hơn. Nếu chỉ muốn đẩy một job **sớm hơn**, dùng **LT**. Nếu chỉ muốn dời nó **muộn hơn**, dùng **GT**. Nhưng nếu nghiệp vụ cho phép dời theo cả hai chiều, chỉ dùng **XX** mà không có GT/LT.
+A scheduling Sorted Set often stores scores as **Unix timestamps**: smaller scores represent earlier times. If a job may only be pulled **earlier**, use **LT**. If it may only be pushed **later**, use **GT**. If business rules allow moving in both directions, use **XX** without GT/LT.
 
-Thời điểm lịch được biểu diễn bằng score không chứng minh job đã chạy. Việc consumer lấy job và xóa khỏi ZSet, ghi trạng thái thực thi hoặc xử lý retry là một giao thức riêng; không nên suy ra ZADD XX cập nhật deadline sẽ có tính exactly-once cho worker.
+A scheduled timestamp stored as a score does not prove the job has executed. Having a consumer claim and remove the job from the ZSet, record execution state, or handle retries is a separate protocol; do not assume ZADD XX updating a deadline provides exactly-once semantics for workers.
 
-### 10.2. Xếp hạng theo điểm cao và theo thời gian
+### 10.2. High-Score vs. Fastest-Time Leaderboards
 
-Một leaderboard dùng điểm cao nhất nên có cùng quy ước GT cho tất cả writer. Một bảng “thời gian nhanh nhất” dùng LT. Nếu bạn cố dùng một Sorted Set cho cả hai mục tiêu nhưng có writer dùng GT, writer khác dùng LT, score có thể dao động và không còn tính chất đơn điệu.
+A highest-score leaderboard should use the same GT convention across all writers. A "fastest time" board uses LT. If you try to share one Sorted Set for both goals with one writer using GT and another using LT, scores can oscillate and lose monotonicity.
 
-Đặt tên key và mô tả domain rõ ràng:
+Name keys and define domains clearly:
 
 ~~~text
 game:season:2026:highest-score   -> GT
 race:2026:fastest-time-ms        -> LT
-jobs:reminder:due-at-ms          -> XX/GT/LT tùy quy tắc đổi lịch
+jobs:reminder:due-at-ms          -> XX/GT/LT depending on rescheduling rules
 ~~~
 
-Với điểm cần khấu trừ hoặc hoàn tác, **GT** có thể không phù hợp vì chặn giảm điểm. Khi đó nên tính điểm chính xác ở một nguồn dữ liệu có thẩm quyền rồi dùng ZADD bình thường hoặc CAS, thay vì cố ép nghiệp vụ qua GT.
+For scores that require deductions or reversals, **GT** may be unsuitable because it blocks decreases. In that case, compute exact scores in an authoritative data store and use plain ZADD or CAS instead of forcing the logic through GT.
 
-## 11. Java Lettuce: đọc đúng kiểu trả về khi cập nhật score
+## 11. Java Lettuce: Reading the Right Return Type When Updating Scores
 
-Ứng dụng Java nên dùng Redis client đã hỗ trợ Sorted Set và các tùy chọn của phiên bản Redis đang triển khai. Ví dụ dưới đây dùng **Lettuce**, kết nối vào Redis lab tại **127.0.0.1:6379**, minh họa **ZAddArgs** và sự khác biệt giữa **số member** với **score**. Cần khai báo dependency Lettuce phù hợp trong dự án; khi dùng GT/LT, server phải hỗ trợ các tùy chọn này.
+Java applications should use a Redis client that supports Sorted Sets and the options of the deployed Redis version. The example below uses **Lettuce**, connecting to a lab Redis at **127.0.0.1:6379**, demonstrating **ZAddArgs** and the difference between **member count** and **score**. Declare the matching Lettuce dependency in your project; when using GT/LT, the server must support those options.
 
 ~~~java
 import io.lettuce.core.RedisClient;
@@ -497,25 +497,25 @@ public final class ConditionalZAddDemo {
             RedisCommands<String, String> redis = conn.sync();
             redis.del(key);
 
-            // NX: chỉ thêm alice nếu chưa có.
+            // NX: add alice only if absent.
             Long created = redis.zadd(
                     key, ZAddArgs.Builder.nx(), 100.0, "alice");
 
-            // Không sửa alice đã có: trả 0.
+            // Does not modify existing alice: returns 0.
             Long blocked = redis.zadd(
                     key, ZAddArgs.Builder.nx(), 150.0, "alice");
 
-            // XX + CH: cập nhật score của member hiện có và đếm thay đổi.
+            // XX + CH: update existing member score and count changes.
             Long updated = redis.zadd(
                     key, ZAddArgs.Builder.xx().ch(), 120.0, "alice");
 
-            // GT + CH: chỉ nâng điểm khi score đề xuất cao hơn.
+            // GT + CH: raise score only when proposed score is higher.
             Long improved = redis.zadd(
                     key, ZAddArgs.Builder.gt().ch(), 130.0, "alice");
             Long notImproved = redis.zadd(
                     key, ZAddArgs.Builder.gt().ch(), 125.0, "alice");
 
-            // ZINCRBY trả score mới, không phải số member thay đổi.
+            // ZINCRBY returns the new score, not the changed member count.
             Double afterBonus = redis.zincrby(key, 5.0, "alice");
             Double current = redis.zscore(key, "alice");
 
@@ -527,7 +527,7 @@ public final class ConditionalZAddDemo {
             System.out.println("afterBonus = " + afterBonus); // 135.0
             System.out.println("current = " + current);       // 135.0
 
-            redis.del(key); // Dọn key chỉ trong môi trường lab.
+            redis.del(key); // Clean up key only in lab environment.
         } finally {
             client.shutdown();
         }
@@ -535,38 +535,38 @@ public final class ConditionalZAddDemo {
 }
 ~~~
 
-Những điều cần phân biệt trong Java:
+Key distinctions in Java:
 
-| API | Kiểu kết quả điển hình | Diễn giải |
+| API | Typical Return Type | Interpretation |
 | --- | --- | --- |
-| **zadd(key, score, member)** | Long | Số member mới, 0 nếu chỉ cập nhật score member cũ |
-| **zadd(key, args, score, member)** | Long | Số member mới hoặc số thay đổi nếu args chứa CH |
-| **zscore(key, member)** | Double hoặc null | Score của member, null khi không có |
-| **zincrby(key, delta, member)** | Double | Score mới sau khi tăng |
-| **zcard(key)** | Long | Tổng số member hiện có |
-| **zrank(key, member)** | Long hoặc null | Vị trí theo score tăng dần, từ 0 |
+| **zadd(key, score, member)** | Long | Number of new members, 0 if only existing member score updated |
+| **zadd(key, args, score, member)** | Long | Number of new members, or changed members if args contains CH |
+| **zscore(key, member)** | Double or null | Member's score, null when absent |
+| **zincrby(key, delta, member)** | Double | New score after incrementing |
+| **zcard(key)** | Long | Total number of existing members |
+| **zrank(key, member)** | Long or null | 0-based position in ascending score order |
 
-Trong ví dụ, **created/updated/improved** là các bộ đếm phản hồi của ZADD, còn **afterBonus/current** là điểm số. Nếu dùng **ZADD INCR** qua API tương ứng của một phiên bản Lettuce, cần kiểm tra phản hồi **score mới hoặc null**, không ép nó thành Long chỉ vì những lời gọi ZADD khác trả Long.
+In the example, **created/updated/improved** are ZADD reply counters, while **afterBonus/current** are scores. If using **ZADD INCR** via the corresponding Lettuce API in your version, expect **the new score or null**, and do not coerce it to Long just because other ZADD calls return Long.
 
-Các overload và tên builder của Lettuce có thể thay đổi giữa các major version. Khi tích hợp trong dự án thực, đối chiếu với API/JavaDoc đúng phiên bản dependency đang khóa, đặc biệt nếu dùng một phiên bản client cũ chưa hỗ trợ GT/LT.
+Lettuce overloads and builder names can change across major versions. When integrating into a real project, check the API/JavaDoc of your pinned dependency version, especially if using an older client version that does not yet support GT/LT.
 
-### 11.1. Phân biệt null hợp lệ và exception
+### 11.1. Distinguishing Valid Nulls from Exceptions
 
-**ZSCORE trả null** là một tình huống member vắng mặt. **ZADD INCR với điều kiện không đạt cũng có thể trả null**, nhưng nó có nghĩa là không cập nhật score. Ngược lại, lỗi sai kiểu Redis key, lệnh không được hỗ trợ, permission bị từ chối hoặc timeout thường xuất hiện dưới dạng exception tại client.
+**ZSCORE returning null** indicates an absent member. **ZADD INCR with an unmet condition can also return null**, meaning no score update occurred. By contrast, Redis key type mismatches, unsupported commands, denied permissions, or timeouts surface as client exceptions.
 
-Không nên viết code kiểu “nếu giá trị phản hồi bằng 0 thì ném RedisException”. ZADD CH trả 0 là kết quả bình thường khi điểm không tăng, và có thể chính là điều mong muốn của thuật toán giữ kỷ lục.
+Never write code like "if return value equals 0 then throw RedisException". ZADD CH returning 0 is normal when a score does not increase, and may be the exact intended behavior of a high-score algorithm.
 
-### 11.2. Khi có nhiều worker Java cập nhật cùng member
+### 11.2. When Multiple Java Workers Update the Same Member
 
-Nếu mọi worker đều dùng **ZADD GT**, Redis giúp bảo đảm score của member không giảm **trên cùng primary hiện tại**. Client không cần giữ một lock trong Java cho riêng việc so sánh score tăng dần. Tuy nhiên, phần nghiệp vụ khác như ghi log sự kiện, cập nhật database nguồn hay gửi thông báo “đã đạt kỷ lục mới” cần thiết kế idempotency/transaction thích hợp.
+If all workers use **ZADD GT**, Redis ensures a member's score never decreases **on the current primary**. Clients do not need a lock inside Java solely to compare increasing scores. However, surrounding business actions such as logging events, updating a source database, or sending a "new personal best" notification still need proper idempotency/transaction design.
 
-Ví dụ CH trả 1 cho một cập nhật thành công không có nghĩa sự kiện bên ngoài sẽ được xử lý exactly-once. Timeout có thể xảy ra sau khi ZADD đã chạy, và retry có thể trả 0 vì score mới đã được lưu. Nếu logic chỉ gửi thông báo khi CH=1, một phản hồi bị mất có thể làm bỏ qua thông báo. Cần cơ chế ghi nhận sự kiện hoặc đồng bộ với nguồn dữ liệu có thẩm quyền nếu thông báo đó là yêu cầu quan trọng.
+For instance, CH returning 1 for a successful update does not mean an external event will be processed exactly once. A timeout can occur after ZADD executed, and a retry can return 0 because the new score was already saved. If logic sends a notification only when CH=1, a lost reply can drop the notification. Use event recording or synchronization with an authoritative source when such notifications are critical.
 
-## 12. Thực hành kiểm chứng NX, XX, GT, LT, CH và INCR
+## 12. Hands-On Verification of NX, XX, GT, LT, CH, and INCR
 
-Các bước dưới đây thực hiện trên **Redis lab** tại cổng **6379**, chỉ thao tác với key có tiền tố **lab:zadd:**. Nên chạy lần lượt trên một Redis instance dành cho học tập. Một số tùy chọn như GT/LT hoặc ZRANGE REV cần Redis đủ mới.
+Run the steps below on a **lab Redis** at port **6379**, touching only keys prefixed with **lab:zadd:**. Execute them sequentially on a learning Redis instance. Some options such as GT/LT or ZRANGE REV require a sufficiently recent Redis version.
 
-### Bước 1 — Xác nhận score và thứ tự
+### Step 1 — Verify Score and Order
 
 ~~~bash
 redis-cli -p 6379 DEL lab:zadd:lesson
@@ -575,9 +575,9 @@ redis-cli -p 6379 ZCARD lab:zadd:lesson
 redis-cli -p 6379 ZRANGE lab:zadd:lesson 0 -1 WITHSCORES
 ~~~
 
-Kỳ vọng ZADD trả **2**, ZCARD trả **2**. ZRANGE trả alice với score 70 rồi bob với score 90. Thứ tự hiển thị của redis-cli có thể khác chế độ raw/RESP, nhưng dữ liệu theo score không đổi.
+Expect ZADD to return **2** and ZCARD to return **2**. ZRANGE returns alice with score 70 then bob with score 90. Display formatting in redis-cli may vary between raw and RESP modes, but the score order remains the same.
 
-### Bước 2 — NX và XX
+### Step 2 — NX and XX
 
 ~~~bash
 redis-cli -p 6379 ZADD lab:zadd:lesson NX 100 alice
@@ -587,15 +587,15 @@ redis-cli -p 6379 ZADD lab:zadd:lesson XX 40 dave
 redis-cli -p 6379 ZRANGE lab:zadd:lesson 0 -1 WITHSCORES
 ~~~
 
-Kỳ vọng:
+Expected:
 
-- NX 100 alice → **0**; alice vẫn 70.
-- NX 50 carol → **1**; thêm carol.
-- XX 110 bob → **0**; bob cập nhật lên 110, nhưng không thêm member mới.
-- XX 40 dave → **0**; dave không được thêm.
-- ZRange theo thứ tự tăng dần: carol 50, alice 70, bob 110.
+- NX 100 alice → **0**; alice stays 70.
+- NX 50 carol → **1**; adds carol.
+- XX 110 bob → **0**; bob updates to 110, but no new member is added.
+- XX 40 dave → **0**; dave is not added.
+- ZRANGE in ascending order: carol 50, alice 70, bob 110.
 
-### Bước 3 — CH làm hiện số member cập nhật
+### Step 3 — CH Exposes Updated Member Counts
 
 ~~~bash
 redis-cli -p 6379 ZADD lab:zadd:lesson CH 80 alice
@@ -604,9 +604,9 @@ redis-cli -p 6379 ZADD lab:zadd:lesson XX CH 120 bob
 redis-cli -p 6379 ZSCORE lab:zadd:lesson bob
 ~~~
 
-Lần đầu trả **1** vì alice đổi 70 → 80. Lần hai trả **0** vì alice vẫn 80. XX CH 120 bob trả **1** vì bob đổi 110 → 120; ZSCORE bob trả **120**.
+The first call returns **1** because alice changes 70 → 80. The second returns **0** because alice is already 80. XX CH 120 bob returns **1** because bob changes 110 → 120; ZSCORE bob returns **120**.
 
-### Bước 4 — GT và LT chặn cập nhật sai hướng
+### Step 4 — GT and LT Block Wrong-Direction Updates
 
 ~~~bash
 redis-cli -p 6379 ZADD lab:zadd:lesson GT CH 60 alice
@@ -616,15 +616,15 @@ redis-cli -p 6379 ZADD lab:zadd:lesson LT CH 75 alice
 redis-cli -p 6379 ZSCORE lab:zadd:lesson alice
 ~~~
 
-Alice bắt đầu bước này ở 80:
+Alice starts this step at 80:
 
-1. GT 60 → **0**; điểm 80 giữ nguyên.
-2. GT 100 → **1**; điểm thành 100.
-3. LT 110 → **0**; điểm 100 giữ nguyên.
-4. LT 75 → **1**; điểm thành 75.
-5. ZSCORE xác nhận score cuối là **75**.
+1. GT 60 → **0**; score 80 remains.
+2. GT 100 → **1**; score becomes 100.
+3. LT 110 → **0**; score 100 remains.
+4. LT 75 → **1**; score becomes 75.
+5. ZSCORE confirms the final score is **75**.
 
-### Bước 5 — GT với member mới và XX GT
+### Step 5 — GT with New Members and XX GT
 
 ~~~bash
 redis-cli -p 6379 ZADD lab:zadd:lesson GT CH 1 erin
@@ -633,9 +633,9 @@ redis-cli -p 6379 ZSCORE lab:zadd:lesson erin
 redis-cli -p 6379 ZSCORE lab:zadd:lesson frank
 ~~~
 
-Erin là member mới nên GT CH thêm với score **1**, trả 1. Frank cũng chưa có nhưng XX cấm thêm, nên XX GT CH trả 0 và ZSCORE frank là null. GT không so score của erin với những member khác.
+Erin is a new member, so GT CH adds erin with score **1**, returning 1. Frank is also absent, but XX forbids insertion, so XX GT CH returns 0 and ZSCORE frank is null. GT does not compare erin's score against other members.
 
-### Bước 6 — INCR trả score thay vì số đếm
+### Step 6 — INCR Returns Score Instead of Count
 
 ~~~bash
 redis-cli -p 6379 ZADD lab:zadd:lesson INCR 5 alice
@@ -645,20 +645,20 @@ redis-cli -p 6379 ZADD lab:zadd:lesson NX INCR 3 alice
 redis-cli -p 6379 ZSCORE lab:zadd:lesson alice
 ~~~
 
-Alice bắt đầu bước này ở 75. INCR 5 trả **80**; XX INCR 3 trả **83**. XX INCR missing và NX INCR alice đều trả null vì điều kiện không đạt. ZSCORE alice cuối cùng là **83**.
+Alice starts this step at 75. INCR 5 returns **80**; XX INCR 3 returns **83**. XX INCR missing and NX INCR alice both return null because their conditions fail. Final ZSCORE alice is **83**.
 
-### Bước 7 — Lệnh nhiều member và số thay đổi
+### Step 7 — Multi-Member Command and Change Count
 
 ~~~bash
 redis-cli -p 6379 ZADD lab:zadd:lesson GT CH 100 alice 130 bob 25 george
 redis-cli -p 6379 ZRANGE lab:zadd:lesson 0 -1 WITHSCORES
 ~~~
 
-Ở cuối bước 6, alice=83 và bob=120. Lệnh GT CH trên cập nhật alice lên 100, bob lên 130 và thêm george=25: **ba member thay đổi**, nên phản hồi là **3**. Bỏ CH trong một ví dụ tương đương sẽ chỉ trả **1** do george là member mới.
+At the end of step 6, alice=83 and bob=120. The GT CH command updates alice to 100, bob to 130, and adds george=25: **three members changed**, so the reply is **3**. Omitting CH in an equivalent example would return only **1** because george is the only new member.
 
-### Bước 8 — Lỗi tùy chọn không hợp lệ
+### Step 8 — Invalid Option Errors
 
-Trên cùng Redis lab, thử:
+On the same lab Redis, try:
 
 ~~~bash
 redis-cli -p 6379 ZADD lab:zadd:lesson NX XX 10 alice
@@ -666,9 +666,9 @@ redis-cli -p 6379 ZADD lab:zadd:lesson GT LT 10 alice
 redis-cli -p 6379 ZADD lab:zadd:lesson NX GT 10 alice
 ~~~
 
-Ba tổ hợp này **không hợp lệ**; Redis phải từ chối thay vì xem lệnh là thao tác cập nhật hợp lệ có phản hồi 0. Lỗi cú pháp và lỗi điều kiện không đạt là hai trường hợp khác nhau.
+These three combinations are **invalid**; Redis must reject them rather than treating the command as a valid update returning 0. A syntax error and an unmet condition are two distinct cases.
 
-### Bước 9 — Xóa dữ liệu của bài
+### Step 9 — Clean Up Lesson Data
 
 ~~~bash
 redis-cli -p 6379 DEL lab:zadd:lesson lab:zadd:basic lab:zadd:nx lab:zadd:xx
@@ -676,129 +676,129 @@ redis-cli -p 6379 DEL lab:zadd:batch lab:zadd:gt lab:zadd:lt lab:zadd:ch
 redis-cli -p 6379 DEL lab:zadd:incr lab:zadd:rank lab:zadd:ttl
 ~~~
 
-DEL trả số key bị xóa thực tế. Chỉ xóa các key lab do bạn tự tạo; không dùng FLUSHDB hoặc FLUSHALL để dọn một bài thực hành.
+DEL returns the number of keys actually deleted. Delete only lab keys you created; do not use FLUSHDB or FLUSHALL to clean up an exercise.
 
-## 13. Lỗi thường gặp, độ phức tạp và tác động của Redis Cluster
+## 13. Common Errors, Complexity, and Redis Cluster Impact
 
-### 13.1. Phân biệt kết quả 0/null với lỗi Redis
+### 13.1. Distinguishing 0/Null Results from Redis Errors
 
-| Kết quả hoặc tình huống | Bản chất | Cách xử lý phù hợp |
+| Result or Situation | Nature | Appropriate Handling |
 | --- | --- | --- |
-| **ZADD không CH trả 0** | Không có member mới được thêm | Có thể score member cũ đã thay đổi; đừng coi là lỗi |
-| **ZADD CH trả 0** | Không có member mới hoặc đổi score | Có thể do cùng score hay điều kiện chặn; kết quả hợp lệ |
-| **ZADD INCR trả null** | Điều kiện chặn phép tăng | Không cập nhật; phân biệt với số 0 là score hợp lệ |
-| **ZSCORE trả null** | Member/key không có | Nhánh dữ liệu thông thường |
-| **ERR syntax error** | Tổ hợp NX/XX/GT/LT sai hoặc cú pháp không đúng | Sửa code và kiểm tra phiên bản Redis; không retry mù |
-| **ERR wrong number of arguments** | Thiếu cặp score/member hoặc INCR nhận quá một cặp | Sửa request |
-| **ERR value is not a valid float** | Score không phân tích được hoặc giá trị NaN không hợp lệ | Kiểm tra đầu vào, đơn vị và kết quả tính toán |
-| **WRONGTYPE** | Key đang lưu String/Hash/List thay vì Sorted Set | Sửa schema/naming, không ghi đè tùy tiện |
-| **NOAUTH / NOPERM** | Kết nối chưa xác thực hoặc không đủ ACL | Kiểm tra user/quyền, không mở rộng quá mức |
-| **OOM** | Redis từ chối ghi do chính sách/tình trạng bộ nhớ | Kiểm tra maxmemory, eviction, kích thước dữ liệu |
-| **READONLY** | Ghi vào replica chỉ đọc | Tìm lại primary/master phù hợp |
-| **MOVED / ASK** | Cluster yêu cầu chuyển hướng slot | Dùng cluster-aware client để cập nhật định tuyến |
-| **Timeout / mất kết nối** | Chưa nhận được phản hồi hoàn chỉnh | Lệnh có thể đã chạy; xét idempotency trước retry |
+| **ZADD without CH returns 0** | No new member added | An existing member's score may have changed; do not treat as error |
+| **ZADD CH returns 0** | No new member or score change | May be equal score or blocked by condition; valid result |
+| **ZADD INCR returns null** | Condition blocked the increment | No update occurred; distinguish from valid score 0 |
+| **ZSCORE returns null** | Member/key absent | Normal data branch |
+| **ERR syntax error** | Invalid NX/XX/GT/LT combination or bad syntax | Fix code and check Redis version; do not blindly retry |
+| **ERR wrong number of arguments** | Missing score/member pair or INCR given more than one pair | Fix request |
+| **ERR value is not a valid float** | Unparseable score or invalid NaN value | Validate input, units, and calculation results |
+| **WRONGTYPE** | Key currently holds String/Hash/List instead of Sorted Set | Fix schema/naming, do not overwrite arbitrarily |
+| **NOAUTH / NOPERM** | Unauthenticated connection or insufficient ACL | Check user/permissions, avoid over-granting |
+| **OOM** | Redis rejected write due to memory policy/state | Check maxmemory, eviction, and data size |
+| **READONLY** | Writing to a read-only replica | Reconnect to the appropriate primary/master |
+| **MOVED / ASK** | Cluster requires slot redirection | Use a cluster-aware client to update routing |
+| **Timeout / connection lost** | Complete reply not received | Command may have run; check idempotency before retrying |
 
-Nếu gửi ZADD trên key trước đó là một String, Redis báo **WRONGTYPE**, không tự đổi key thành Sorted Set. Nếu key **chưa tồn tại**, ZADD có thể tự tạo Sorted Set mới khi điều kiện cho phép; sự khác biệt này cần được tính trong thiết kế key.
+Sending ZADD on a key previously holding a String causes Redis to return **WRONGTYPE**, rather than converting the key into a Sorted Set. If the key **does not exist**, ZADD can automatically create a new Sorted Set when allowed by the condition; this distinction must be accounted for in key design.
 
-### 13.2. Retry sau timeout: khác biệt giữa GT và INCR
+### 13.2. Retry After Timeout: Difference Between GT and INCR
 
-Giả sử client gửi:
+Suppose a client sends:
 
 ~~~text
 ZADD board GT CH 120 alice
 ~~~
 
-Lệnh thành công nhưng phản hồi bị mất. Khi retry cùng **score tuyệt đối 120**:
+The command succeeds, but the reply is lost. When retrying with the same **absolute score 120**:
 
-- Nếu alice đã đạt 120 và không có thay đổi phá quy tắc, GT CH lần hai trả **0**, không cộng thêm 120 điểm. Tác động cập nhật score có tính lặp lại an toàn trong tình huống này.
-- Nếu nghiệp vụ dùng **CH=1 để gửi một sự kiện**, lần retry CH=0 có thể làm ứng dụng bỏ sót thông báo rằng điểm đã được nâng trong lần trước.
+- If alice already reached 120 and nothing violated the rule, the second GT CH returns **0** without adding another 120 points. The score-update effect is safe to repeat in this situation.
+- If business logic relies on **CH=1 to emit an event**, the retry returning CH=0 may cause the application to miss notifying that the score rose on the first attempt.
 
-Với:
+With:
 
 ~~~text
 ZADD board INCR 5 alice
 ~~~
 
-retry có thể **cộng 5 lần thứ hai**, gây sai điểm. Khi một thao tác tăng điểm đại diện cho sự kiện nghiệp vụ, ứng dụng cần **request ID**, bảng sự kiện đã xử lý hoặc cơ chế xác nhận tương đương. Chỉ tăng score nguyên tử ở Redis không tạo bảo đảm exactly-once cho yêu cầu từ hệ thống ngoài.
+a retry can **add 5 a second time**, corrupting the score. When an increment represents a business event, the application needs a **request ID**, a processed-events table, or an equivalent confirmation mechanism. Atomic server-side increment alone does not provide exactly-once guarantees for requests from external systems.
 
-Ngay cả với **ZADD XX score member**, retry score tuyệt đối có thể ghi đè cập nhật mới hơn từ client khác, và với GT/LT một score đề xuất đã cũ có thể bị chặn bởi điểm mới. Phải chọn chiến lược retry dựa trên cách score được định nghĩa, không dựa đơn thuần vào tên ZADD.
+Even with **ZADD XX score member**, retrying an absolute score can overwrite a newer update from another client, and with GT/LT a stale proposed score may be blocked by a newer score. Choose retry strategies based on how scores are defined, not merely on the command name ZADD.
 
-### 13.3. Độ phức tạp và vùng dữ liệu lớn
+### 13.3. Complexity and Large Datasets
 
-ZADD thông thường có chi phí khoảng **O(log N) cho mỗi member**, với N là số member của Sorted Set; cập nhật M member trong một lệnh có thể tốn khoảng **O(M log N)**. Một batch rất lớn làm tăng thời gian CPU của một lời gọi và có thể ảnh hưởng độ trễ p95/p99 của client khác.
+ZADD typically costs around **O(log N) per member**, where N is the number of members in the Sorted Set; updating M members in one command can cost around **O(M log N)**. A very large batch increases single-call CPU time and can affect p95/p99 latency for other clients.
 
-Những nguyên tắc thực tế:
+Practical guidelines:
 
-- Giới hạn batch theo số member và tổng byte gửi; dùng pipeline/batching hợp lý khi cần nhiều lệnh nhỏ.
-- Không dùng một ZSet khổng lồ như cấu trúc chung cho mọi tenant khi một số tenant nhận lượng truy cập quá lớn; một Redis key thuộc một master trong Cluster.
-- **ZRANGE** có thể trả lượng dữ liệu lớn nếu lấy toàn bộ bằng **0 -1 WITHSCORES**. Trong ứng dụng cần phân trang, sử dụng khoảng rank/score giới hạn, đồng thời hiểu thứ hạng có thể đổi khi score được cập nhật.
-- **ZSCAN** có thể dùng khi cần duyệt tập lớn theo từng đợt; nó không cung cấp kết quả có thứ tự rank và không tạo snapshot bất biến khi dữ liệu đang sửa.
-- Đo **ZCARD**, **MEMORY USAGE**, **INFO commandstats**, **SLOWLOG** và độ trễ phía Java theo tải thực tế; số member không phản ánh đầy đủ kích thước value hoặc mức độ nóng của key.
+- Bound batches by member count and total bytes sent; use pipelining/batching sensibly when many small commands are needed.
+- Do not use one giant ZSet as a shared structure across all tenants when some tenants receive heavy traffic; one Redis key belongs to one master in Cluster.
+- **ZRANGE** can return huge payloads if fetching everything with **0 -1 WITHSCORES**. In paginated apps, use bounded rank/score ranges while understanding that ranks can shift as scores update.
+- **ZSCAN** can scan large sets in chunks; it does not provide rank-ordered results or an immutable snapshot while data is being modified.
+- Measure **ZCARD**, **MEMORY USAGE**, **INFO commandstats**, **SLOWLOG**, and Java-side latency under realistic load; member count alone does not reflect value sizes or key hotness.
 
-### 13.4. Redis Cluster định tuyến theo key Sorted Set
+### 13.4. Redis Cluster Routes by Sorted Set Key
 
-Một lệnh **ZADD** chỉ nhắm đến **một Redis key**, nên các member trong cùng ZSet không có hash slot riêng. Tất cả member của một bảng xếp hạng như **game:season:2026:leaders** nằm trên cùng một master đang sở hữu slot của key ấy. Hash tag như **game:{season-2026}:leaders** hữu ích khi một transaction hoặc script phải thao tác cùng một slot với những key liên quan khác.
+A **ZADD** command targets **one Redis key**, so members within the same ZSet do not have separate hash slots. All members of a leaderboard such as **game:season:2026:leaders** reside on the same master owning that key's slot. Hash tags like **game:{season-2026}:leaders** are useful when a transaction or script must touch other related keys in the same slot.
 
 ~~~text
-game:{season-2026}:leaders  -> một ZSet trên một slot
-game:{season-2026}:meta     -> key khác, cùng slot nhờ hash tag
-game:{season-2027}:leaders  -> có thể trên slot/master khác
+game:{season-2026}:leaders  -> one ZSet on one slot
+game:{season-2026}:meta     -> another key, same slot via hash tag
+game:{season-2027}:leaders  -> may be on another slot/master
 ~~~
 
-Cluster-aware client phải xử lý topology, MOVED/ASK khi chủ sở hữu slot thay đổi. **ZADD GT/LT không phải giao thức đồng thuận xuyên shard**, và một ZSet cực nóng không được tự chia cho nhiều master chỉ nhờ tăng số node. Nếu cần phân tải bảng xếp hạng rất lớn, thiết kế nhiều partition theo phạm vi nghiệp vụ rồi hợp nhất kết quả với những đánh đổi về thứ tự và nguyên tử.
+Cluster-aware clients must handle topology and MOVED/ASK when slot ownership changes. **ZADD GT/LT is not a cross-shard consensus protocol**, and an extremely hot ZSet will not automatically split across masters simply by adding nodes. To distribute load for a massive leaderboard, design multiple partitions along business boundaries and merge results with explicit ordering and atomicity trade-offs.
 
-Vì ZADD chỉ có **một Redis key**, nó không gây lỗi **CROSSSLOT** chỉ vì cập nhật nhiều member trong cùng lệnh. Nhưng khi một transaction hoặc Lua script cần thao tác thêm **key khác**, những key đó vẫn phải thỏa yêu cầu cùng slot của Redis Cluster. Trong Java Lettuce, kết nối vào Cluster cần **RedisClusterClient** để học topology và định tuyến lệnh; ví dụ RedisClient standalone ở phần trước chỉ dành cho một Redis instance lab.
+Because ZADD takes **one Redis key**, it does not trigger **CROSSSLOT** merely by updating multiple members in one command. However, when a transaction or Lua script touches **additional keys**, those keys must satisfy Redis Cluster's same-slot requirement. In Java Lettuce, connecting to Cluster requires **RedisClusterClient** to discover topology and route commands; the standalone RedisClient example earlier is only for a single lab Redis instance.
 
-## 14. Checklist lựa chọn ZADD và tự kiểm tra
+## 14. ZADD Selection Checklist and Self-Check
 
-### 14.1. Trước khi triển khai
+### 14.1. Before Implementing
 
-| Câu hỏi | Quy tắc quyết định |
+| Question | Decision Rule |
 | --- | --- |
-| Member mới có được thêm không? | Dùng **XX** nếu chỉ cho phép sửa member đã có; **NX** nếu chỉ muốn tạo |
-| Score có được tăng hoặc giảm tự do không? | Dùng ZADD thường nếu cho phép cả hai chiều |
-| Có phải chỉ giữ score lớn nhất? | Dùng **GT**, hoặc **XX GT** nếu không muốn thêm member |
-| Có phải chỉ giữ score nhỏ nhất? | Dùng **LT**, hoặc **XX LT** nếu không muốn thêm member |
-| Cần đếm số member **mới**? | Phản hồi mặc định của ZADD không INCR |
-| Cần đếm số member **có score thực sự thay đổi**? | **ZADD CH** |
-| Cần biết score mới sau cộng delta? | **ZADD INCR** hoặc **ZINCRBY** |
-| Có cần so sánh expected score/version trước ghi? | WATCH/MULTI/EXEC hoặc Lua CAS, không chỉ NX/XX/GT/LT |
-| Có cần TTL? | Đặt thời hạn cho **key** theo chính sách lifecycle |
-| Có thể retry sau timeout không? | Phân biệt score tuyệt đối với delta INCR; xác định idempotency |
-| Có chạy Redis Cluster không? | Dùng cluster-aware client; một ZSet vẫn thuộc một slot |
-| Điểm có giới hạn số/độ chính xác không? | Kiểm soát số double, NaN, thập phân và miền số nguyên |
+| Should new members be added? | Use **XX** to allow modifying existing only; **NX** to create only |
+| May scores rise and fall freely? | Use plain ZADD when both directions are allowed |
+| Should only the highest score be kept? | Use **GT**, or **XX GT** if new members must not be added |
+| Should only the lowest score be kept? | Use **LT**, or **XX LT** if new members must not be added |
+| Need to count **new** members? | Default reply of ZADD without INCR |
+| Need to count members whose **score actually changed**? | **ZADD CH** |
+| Need the new score after adding a delta? | **ZADD INCR** or **ZINCRBY** |
+| Need to compare against expected score/version before writing? | WATCH/MULTI/EXEC or Lua CAS, not NX/XX/GT/LT alone |
+| Need a TTL? | Set expiration on the **key** per lifecycle policy |
+| Might retries happen after timeout? | Distinguish absolute scores from INCR deltas; define idempotency |
+| Running Redis Cluster? | Use a cluster-aware client; one ZSet stays on one slot |
+| Are there numeric/precision limits on scores? | Control doubles, NaN, decimals, and integer bounds |
 
-### 14.2. Những nhầm lẫn thường gặp
+### 14.2. Common Misconceptions
 
-| Nhận định sai | Giải thích đúng |
+| Misconception | Accurate Explanation |
 | --- | --- |
-| “ZADD trả 0 nghĩa là không có cập nhật.” | Mặc định ZADD chỉ đếm member mới; score member cũ có thể đã đổi. |
-| “CH trả số lệnh đã chạy thành công.” | CH trả số member mới hoặc có score đổi, không phải số request. |
-| “NX kiểm tra Redis key chưa tồn tại.” | NX của ZADD xét **member** chưa tồn tại trong Sorted Set. |
-| “XX GT cho phép thêm người mới với score lớn.” | XX chặn member mới; GT chỉ ràng buộc hướng score của member đã có. |
-| “GT chỉ thêm nếu score lớn hơn tất cả member khác.” | GT so với **score cũ của chính member đó**. |
-| “GT/LT không bao giờ thêm member.” | Chúng thêm member mới trừ khi có XX. |
-| “NX GT là cách vừa tạo mới vừa tăng score.” | NX và GT không được kết hợp. GT đã cho phép thêm mới nếu không dùng XX. |
-| “INCR trả Integer là số member được thay đổi.” | INCR trả score mới hoặc null khi điều kiện không đạt. |
-| “Cùng score có nghĩa thứ tự member ngẫu nhiên.” | Redis dùng thứ tự xác định theo member khi score bằng nhau. |
-| “Một ZSet trong Cluster phân bố member trên nhiều node.” | Một Redis key thuộc một hash slot; member không có slot riêng. |
-| “ZADD GT giúp ngăn mọi mất dữ liệu khi failover.” | Replication thường bất đồng bộ; vẫn có thể mất ghi cuối cùng. |
+| "ZADD returning 0 means no update occurred." | By default ZADD counts only new members; existing members' scores may have changed. |
+| "CH returns the number of commands that succeeded." | CH returns the number of new or score-changed members, not request count. |
+| "NX checks whether the Redis key does not exist." | ZADD's NX checks whether the **member** is absent from the Sorted Set. |
+| "XX GT allows adding new players with high scores." | XX blocks new members; GT only constrains score direction for existing members. |
+| "GT adds only if the score is higher than all other members." | GT compares against **that same member's old score**. |
+| "GT/LT never add new members." | They add new members unless XX is also specified. |
+| "NX GT both creates new and raises scores." | NX and GT cannot be combined. GT already allows insertion when XX is omitted. |
+| "INCR returns an Integer count of changed members." | INCR returns the new score, or null if the condition was not met. |
+| "Equal scores mean member order is random." | Redis uses deterministic member ordering when scores are tied. |
+| "A ZSet in Cluster distributes members across nodes." | One Redis key belongs to one hash slot; members do not have separate slots. |
+| "ZADD GT prevents all data loss on failover." | Replication is usually asynchronous; the latest write can still be lost. |
 
-### 14.3. Câu hỏi tự kiểm tra
+### 14.3. Self-Check Questions
 
-1. Một ZSet có alice=10. Lệnh **ZADD board 20 alice** trả số mấy và score của alice sau lệnh là bao nhiêu?
-2. Thay bằng **ZADD board CH 20 alice**, kết quả thay đổi thế nào?
-3. **ZADD board NX 15 alice** có ghi không nếu alice đã tồn tại? Điều kiện này khác **SET key value NX** thế nào?
-4. **ZADD board XX 5 bob** có tạo bob khi bob chưa tồn tại không?
-5. Nếu alice=100, **ZADD board GT CH 90 alice** và **ZADD board LT CH 90 alice** khác nhau thế nào?
-6. **ZADD board GT 5 carol** có thêm carol khi score lớn nhất của ZSet đã là 100 không?
-7. **ZADD board XX GT CH 120 alice** và **ZADD board XX GT 120 alice** khác nhau về **giá trị trả về** như thế nào khi alice từ 100 lên 120?
-8. Với alice=10, **ZADD board INCR 5 alice** trả 1, 0 hay score 15?
-9. Vì sao không nên retry vô điều kiện **ZADD INCR** sau timeout?
-10. Một batch với alice tăng điểm và bob được thêm mới sẽ trả mấy nếu dùng CH? Nếu không dùng CH thì sao?
-11. Tại sao không nên dùng score double để lưu phép tính tiền cần chính xác đến từng đơn vị nhỏ nhất mà không có quy tắc chuyển đổi?
-12. Redis Cluster có tự chia một Sorted Set thành nhiều shard khi bảng xếp hạng quá lớn không?
+1. A ZSet contains alice=10. What number does **ZADD board 20 alice** return and what is alice's score afterward?
+2. Switching to **ZADD board CH 20 alice**, how does the result change?
+3. Does **ZADD board NX 15 alice** write if alice already exists? How does this condition differ from **SET key value NX**?
+4. Does **ZADD board XX 5 bob** create bob if bob does not exist yet?
+5. If alice=100, how do **ZADD board GT CH 90 alice** and **ZADD board LT CH 90 alice** differ?
+6. Does **ZADD board GT 5 carol** add carol when the highest score in the ZSet is already 100?
+7. How do **ZADD board XX GT CH 120 alice** and **ZADD board XX GT 120 alice** differ in **return value** when alice goes from 100 to 120?
+8. With alice=10, does **ZADD board INCR 5 alice** return 1, 0, or score 15?
+9. Why should you not unconditionally retry **ZADD INCR** after a timeout?
+10. What does a batch where alice increases score and bob is newly added return with CH? And without CH?
+11. Why should double scores not be used for monetary calculations needing precision to the smallest unit without a conversion rule?
+12. Does Redis Cluster automatically split a Sorted Set into multiple shards when a leaderboard grows too large?
 
-**Gợi ý:** (1) trả 0 nhưng score thành 20; (2) CH trả 1; (3) không, ZADD NX xét member, SET NX xét key; (4) không; (5) GT chặn, LT cho cập nhật và CH trả 1; (6) có, vì carol mới; (7) có CH trả 1, không CH trả 0; (8) trả score 15; (9) delta có thể cộng hai lần; (10) CH trả 2, mặc định trả 1; (11) có sai số dấu phẩy động/giới hạn chính xác; (12) không, một key thuộc một slot.
+**Hints:** (1) returns 0, score becomes 20; (2) CH returns 1; (3) no, ZADD NX checks member while SET NX checks key; (4) no; (5) GT blocks, LT updates and CH returns 1; (6) yes, because carol is new; (7) with CH returns 1, without CH returns 0; (8) returns score 15; (9) delta could be added twice; (10) CH returns 2, default returns 1; (11) floating-point rounding/precision limits; (12) no, one key belongs to one slot.
 
-Nắm vững ZADD là phân biệt **quy tắc ghi** với **quy tắc đếm kết quả**. NX/XX kiểm soát member đã có hay chưa; GT/LT kiểm soát hướng thay đổi score; CH cho biết bao nhiêu member thực sự được thêm hoặc đổi điểm; INCR trả score sau khi cộng. Khi dùng Sorted Set trong ứng dụng Java có nhiều worker, hãy kết hợp những tùy chọn này với việc kiểm soát kiểu số, TTL, timeout/retry và giám sát tải Redis để giữ đúng ngữ nghĩa nghiệp vụ.
+Mastering ZADD means distinguishing **write rules** from **result-counting rules**. NX/XX control member presence; GT/LT control score change direction; CH reports how many members were actually added or had scores changed; INCR returns the post-increment score. When using Sorted Sets in multi-worker Java applications, combine these options with numeric type controls, TTL, timeout/retry handling, and Redis load monitoring to preserve accurate business semantics.

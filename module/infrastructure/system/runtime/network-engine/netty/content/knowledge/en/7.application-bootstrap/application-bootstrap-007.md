@@ -1,39 +1,39 @@
-# handler và childHandler trong ServerBootstrap
+# `handler` and `childHandler` in ServerBootstrap
 
-> **Chương:** Khởi tạo ứng dụng  
-> **Module:** `RUNTIME_NETWORK_ENGINE_NETTY` — xây dựng client/server mạng bất đồng bộ với Netty, hiểu EventLoop, Channel, pipeline handler, codec và các transport TCP/UDP; quản lý ByteBuf, reference counting, backpressure, TLS, kiểm thử EmbeddedChannel và tránh chặn EventLoop.
+> **Chapter:** Application Bootstrap  
+> **Module:** `RUNTIME_NETWORK_ENGINE_NETTY` — building asynchronous network clients/servers with Netty, understanding EventLoop, Channel, pipeline handlers, codecs, and TCP/UDP transports; managing `ByteBuf`, reference counting, backpressure, TLS, testing with `EmbeddedChannel`, and avoiding blocking the EventLoop.
 
-Khi khởi tạo TCP server bằng Netty, hai lời gọi dễ bị nhầm nhất là `ServerBootstrap.handler(...)` và `ServerBootstrap.childHandler(...)`. Chúng đều nhận `ChannelHandler`, nhưng **gắn handler vào hai loại Channel khác nhau**. Một bên là **server/listening Channel** phụ trách chấp nhận kết nối; bên còn lại là **child SocketChannel** đại diện cho từng kết nối TCP đã được chấp nhận.
+When bootstrapping a TCP server in Netty, two of the most easily confused calls are `ServerBootstrap.handler(...)` and `ServerBootstrap.childHandler(...)`. Both take a `ChannelHandler`, yet they **attach handlers to two different Channel types**. One is the **server/listening Channel** responsible for accepting connections; the other is the **child SocketChannel** representing each accepted TCP connection.
 
-Nhầm hai API này có thể khiến server vẫn bind thành công nhưng không decode được message của client, không phản hồi, hoặc xử lý sai vòng đời kết nối. Bài này giải thích chính xác trách nhiệm của mỗi bên, thứ tự khởi tạo, mối liên hệ với boss/worker EventLoop, cách cấu hình và kiểm thử thực tế.
+Mixing up these two APIs can cause a server to bind successfully yet fail to decode client messages, fail to respond, or mismanage connection lifecycles. This lesson explains the exact responsibility of each, initialization ordering, interaction with boss/worker EventLoops, configuration, and practical testing.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **parent/server Channel** và **child/accepted Channel** trong Netty TCP server.
-2. Giải thích `ServerBootstrap.handler(...)` gắn vào pipeline nào và `ServerBootstrap.childHandler(...)` gắn vào pipeline nào.
-3. Mô tả quá trình `bind → accept → tạo child Channel → đăng ký EventLoop → chạy child pipeline`.
-4. Chọn đúng `option(...)` hay `childOption(...)` cho các socket options điển hình.
-5. Cấu hình `ServerBootstrap` gồm boss/worker `EventLoopGroup`, parent handler và child pipeline để tạo TCP echo server Netty 4.x.
-6. Hiểu vì sao handler nghiệp vụ, decoder/encoder, `SslHandler` và cơ chế backpressure thường thuộc **child pipeline**.
-7. Tránh lỗi chia sẻ `ChannelHandler` có mutable state giữa nhiều kết nối, block EventLoop hoặc giữ `ByteBuf` sai vòng đời.
-8. Dùng `EmbeddedChannel` để kiểm thử child pipeline và biết lúc nào phải dùng integration test mở TCP socket thực.
+1. Distinguish **parent/server Channel** from **child/accepted Channel** in a Netty TCP server.
+2. Explain which pipeline `ServerBootstrap.handler(...)` attaches to and which pipeline `ServerBootstrap.childHandler(...)` attaches to.
+3. Describe the flow `bind → accept → create child Channel → register EventLoop → run child pipeline`.
+4. Choose `option(...)` vs. `childOption(...)` correctly for typical socket options.
+5. Configure `ServerBootstrap` with boss/worker `EventLoopGroup`s, a parent handler, and a child pipeline to build a Netty 4.x TCP echo server.
+6. Understand why business handlers, decoders/encoders, `SslHandler`, and backpressure mechanisms typically belong in the **child pipeline**.
+7. Avoid sharing a `ChannelHandler` with mutable state across multiple connections, blocking the EventLoop, or holding `ByteBuf`s with broken lifetimes.
+8. Use `EmbeddedChannel` to test the child pipeline and know when an integration test opening real TCP sockets is required.
 
-## 2. Mô hình: một socket lắng nghe, nhiều socket kết nối
+## 2. The Model: One Listening Socket, Many Connected Sockets
 
-TCP server có **một socket lắng nghe** trên một địa chỉ/cổng. Khi có client kết nối, hệ điều hành và Netty **chấp nhận (accept)** kết nối, tạo ra một socket kết nối mới để trao đổi dữ liệu với riêng client đó.
+A TCP server has **one listening socket** on an address/port. When a client connects, the OS and Netty **accept** the connection, creating a new connected socket to exchange data exclusively with that client.
 
 ```mermaid
 flowchart TB
-    B["ServerBootstrap"] --> P["Parent: NioServerSocketChannel<br/>lắng nghe TCP :9000"]
+    B["ServerBootstrap"] --> P["Parent: NioServerSocketChannel<br/>listening TCP :9000"]
     B --> PH["handler(...)"]
     PH --> PP["Parent ChannelPipeline"]
-    P --> A["accept kết nối"]
+    P --> A["accept connection"]
     A --> C1["Child SocketChannel A"]
     A --> C2["Child SocketChannel B"]
     A --> C3["Child SocketChannel C"]
-    CH["childHandler(...)<br/>thường là ChannelInitializer"] --> C1
+    CH["childHandler(...)<br/>usually ChannelInitializer"] --> C1
     CH --> C2
     CH --> C3
     C1 --> PL1["Pipeline A: codec → business"]
@@ -41,20 +41,20 @@ flowchart TB
     C3 --> PL3["Pipeline C: codec → business"]
 ```
 
-Mỗi child Channel có một `ChannelPipeline` riêng. `childHandler(...)` cung cấp logic **khởi tạo pipeline cho các kết nối mới**, không tạo một pipeline chung dùng cho toàn bộ client.
+Each child Channel has its own `ChannelPipeline`. `childHandler(...)` supplies the logic to **initialize the pipeline for new connections**, rather than creating a single shared pipeline across all clients.
 
-| Thành phần | Đại diện cho | Sự kiện thường quan tâm | Ví dụ handler phù hợp |
+| Component | Represents | Events of Interest | Suitable Handler Examples |
 | --- | --- | --- | --- |
-| **Parent `NioServerSocketChannel`** | Socket đang lắng nghe, nhận kết nối mới | Bind/active, accept, lỗi ở server socket | `LoggingHandler`, metrics kết nối ở phía parent |
-| **Child `NioSocketChannel`** | Một kết nối TCP đã được accept | Active/inactive, đọc/ghi bytes, lỗi giao thức/kết nối | Frame decoder, `StringDecoder`, `StringEncoder`, `SslHandler`, business handler |
-| **`ServerBootstrap`** | Đối tượng cấu hình cách khởi tạo server và child | Cấu hình trước bind | `group`, `channel`, `handler`, `childHandler`, `option`, `childOption` |
-| **`ChannelInitializer<SocketChannel>`** | Handler đặc biệt xây pipeline của từng child | Khởi tạo Channel một lần | `pipeline.addLast(...)` các codec và nghiệp vụ |
+| **Parent `NioServerSocketChannel`** | Listening socket accepting new connections | Bind/active, accept, server socket errors | `LoggingHandler`, parent-level connection metrics |
+| **Child `NioSocketChannel`** | An accepted TCP connection | Active/inactive, byte read/write, protocol/connection errors | Frame decoder, `StringDecoder`, `StringEncoder`, `SslHandler`, business handler |
+| **`ServerBootstrap`** | Configuration object for initializing server and children | Configured prior to bind | `group`, `channel`, `handler`, `childHandler`, `option`, `childOption` |
+| **`ChannelInitializer<SocketChannel>`** | Special handler constructing each child's pipeline | One-time Channel initialization | `pipeline.addLast(...)` for codecs and business logic |
 
-**Điểm then chốt:** Parent và child là hai `Channel` khác nhau, có pipeline, vòng đời, socket options và EventLoop có thể khác nhau. Client gửi `PING\n` đến child SocketChannel, **không phải** trực tiếp đến parent server channel như một payload TCP ứng dụng.
+**Key point:** Parent and child are two distinct `Channel`s with potentially separate pipelines, lifecycles, socket options, and EventLoops. A client sends `PING\n` to the child SocketChannel, **not** directly to the parent server channel as an application TCP payload.
 
-## 3. `handler(...)` hoạt động trên parent server Channel
+## 3. `handler(...)` Operates on the Parent Server Channel
 
-Đối với `ServerBootstrap`:
+On `ServerBootstrap`:
 
 ```java
 ServerBootstrap bootstrap = new ServerBootstrap()
@@ -63,21 +63,21 @@ ServerBootstrap bootstrap = new ServerBootstrap()
     .handler(new LoggingHandler(LogLevel.INFO));
 ```
 
-Lệnh `handler(...)` gắn một `ChannelHandler` vào **pipeline của parent/server Channel** được tạo khi server bind. Đây là handler liên quan đến kênh đang lắng nghe. Với TCP, parent không có phiên giao tiếp dữ liệu ứng dụng `PING/PONG` như child SocketChannel.
+`handler(...)` attaches a `ChannelHandler` to the **parent/server Channel's pipeline** created when the server binds. This handler pertains to the listening channel. Over TCP, the parent does not carry an application `PING/PONG` data exchange like a child SocketChannel does.
 
-Các mục đích thường phù hợp:
+Appropriate uses include:
 
-- Theo dõi server Channel được đăng ký, active/inactive, khi bind thành công hoặc bị đóng.
-- Ghi metrics và log liên quan vòng đời socket lắng nghe hoặc những sự kiện accept đi qua pipeline parent.
-- Quan sát và xử lý sự cố tại tầng chấp nhận kết nối, tùy vị trí handler trong pipeline.
+- Monitoring when the server Channel is registered, active/inactive, bound, or closed.
+- Recording metrics and logs tied to the listening socket's lifecycle or accept events passing through the parent pipeline.
+- Observing and diagnosing issues at the connection-acceptance layer, depending on handler position in the pipeline.
 
-**`ServerBootstrap.handler(...)` là tùy chọn đối với một TCP server thông thường.** Nếu không có nhu cầu parent logging/customization, bạn có thể bỏ nó. Netty vẫn cài đặt cơ chế nội bộ cần thiết để accept các kết nối khi khởi tạo `ServerBootstrap` hợp lệ.
+**`ServerBootstrap.handler(...)` is optional for a typical TCP server.** If you have no parent logging or customization needs, you can omit it. Netty still installs the internal mechanism needed to accept connections when `ServerBootstrap` is properly configured.
 
-### Một inbound event của parent có thể chứa gì?
+### What Can an Inbound Event on the Parent Carry?
 
-Đối với server transport TCP thường dùng, khi một client được accept, parent pipeline có thể nhận một sự kiện inbound `channelRead` mang **một child `Channel` vừa chấp nhận**, không phải `ByteBuf` chứa dòng lệnh của client.
+For standard TCP server transports, when a client is accepted, the parent pipeline can receive an inbound `channelRead` event carrying **the newly accepted child `Channel`**, not a `ByteBuf` containing client command lines.
 
-Ví dụ parent handler có quan sát sự kiện accept:
+Example parent handler observing accept events:
 
 ```java
 @Override
@@ -86,19 +86,19 @@ public void channelRead(ChannelHandlerContext ctx, Object msg) {
         Channel accepted = (Channel) msg;
         System.out.println("Accepted: " + accepted.remoteAddress());
     }
-    // Cực kỳ quan trọng: chuyển tiếp để handler accept nội bộ
-    // của Netty tiếp tục đăng ký và khởi tạo child Channel.
+    // Crucial: forward so Netty's internal acceptor handler
+    // continues registering and initializing the child Channel.
     ctx.fireChannelRead(msg);
 }
 ```
 
-Handler này **không được giữ lại, bỏ qua hoặc tự ý giải phóng** sự kiện accept nếu nó không chịu trách nhiệm đầy đủ cho vòng đời child. Nếu chỉ cần quan sát, hãy forward sự kiện. Các chi tiết về internal acceptor là chi tiết triển khai của Netty, không nên viết logic nghiệp vụ phụ thuộc vào class nội bộ của thư viện.
+This handler **must not retain, drop, or arbitrarily release** the accept event unless it assumes full responsibility for the child's lifecycle. If merely observing, always forward the event. Details of Netty's internal acceptor are library implementation details; do not write business logic depending on internal library classes.
 
-Lưu ý: `ctx.fireChannelRead(msg)` tiếp tục truyền sự kiện inbound từ context hiện tại. Handler đứng sau trong pipeline có thể là thành phần nội bộ xử lý accept; nuốt event có thể làm child không được đăng ký đúng cách.
+Note: `ctx.fireChannelRead(msg)` continues propagating the inbound event from the current context. A downstream handler in the parent pipeline may be the internal component handling accept; swallowing the event prevents the child from being registered properly.
 
-## 4. `childHandler(...)` hoạt động trên từng accepted child Channel
+## 4. `childHandler(...)` Operates on Each Accepted Child Channel
 
-Đây là phần cần thiết cho một server TCP có logic xử lý dữ liệu client:
+This is the required configuration for a TCP server that processes client data:
 
 ```java
 ServerBootstrap bootstrap = new ServerBootstrap()
@@ -118,23 +118,23 @@ ServerBootstrap bootstrap = new ServerBootstrap()
     });
 ```
 
-Trong ví dụ:
+In this example:
 
-1. `ServerBootstrap` cấu hình **một quy tắc khởi tạo child pipeline** bằng `childHandler`.
-2. Mỗi kết nối mới được accept có **SocketChannel riêng**.
-3. `ChannelInitializer` lắp các handler vào **pipeline của chính child SocketChannel ấy**.
-4. `LineBasedFrameDecoder` xử lý ranh giới message trên TCP byte stream; `StringDecoder` chuyển `ByteBuf` thành `String`; `EchoHandler` nhận chuỗi hoàn chỉnh và tạo response.
-5. `StringEncoder` biến response trở lại UTF-8 để transport gửi bytes qua socket của child.
+1. `ServerBootstrap` configures **a child pipeline initialization rule** via `childHandler`.
+2. Each newly accepted connection gets its **own SocketChannel**.
+3. `ChannelInitializer` installs handlers into **that child SocketChannel's own pipeline**.
+4. `LineBasedFrameDecoder` handles message boundaries over the TCP byte stream; `StringDecoder` converts `ByteBuf` to `String`; `EchoHandler` receives complete lines and writes responses.
+5. `StringEncoder` converts responses back to UTF-8 so the transport sends bytes over the child socket.
 
-**`childHandler(...)` là thành phần phải được thiết lập để `ServerBootstrap` khởi tạo các child channels.** Nó không yêu cầu mỗi child có một instance `ChannelInitializer` mới; initializer có thể được dùng để tạo các handler/codec mới phù hợp cho từng Channel. Lưu ý handler được tái sử dụng phải tuân thủ quy tắc thread safety và trạng thái.
+**`childHandler(...)` must be configured for `ServerBootstrap` to initialize child channels.** It does not require creating a new `ChannelInitializer` instance per child; the initializer itself can instantiate fresh handlers/codecs as needed for each Channel. Note that any reused handler must obey thread-safety and state rules.
 
-### Tại sao có `ChannelInitializer`?
+### Why Use `ChannelInitializer`?
 
-`ChannelInitializer` là một `ChannelInboundHandler` đặc biệt, dùng để cấu hình pipeline khi Channel được đưa vào hoạt động. Nó thường thêm các handler rồi tự loại bỏ khỏi pipeline sau khi khởi tạo; việc xử lý những message về sau do các handler đã thêm đảm nhiệm.
+`ChannelInitializer` is a special `ChannelInboundHandler` meant to configure a pipeline when a Channel is brought into service. It normally adds handlers and then removes itself from the pipeline after initialization; subsequent message processing is performed by the handlers it installed.
 
-Ví dụ này **không thể chỉ dùng `childHandler(new EchoHandler())`** nếu `EchoHandler` chỉ nhận `String` mà không có decoder: transport TCP thường phát inbound `ByteBuf` thô. Khi không có `LineBasedFrameDecoder`/`StringDecoder`, kiểu message không khớp và protocol framing chưa được xử lý.
+In this example, **you cannot simply use `childHandler(new EchoHandler())`** if `EchoHandler` expects `String` without decoders: the TCP transport normally delivers raw inbound `ByteBuf`s. Without `LineBasedFrameDecoder`/`StringDecoder`, message types mismatch and protocol framing goes unhandled.
 
-## 5. Luồng tạo Channel: từ `bind` đến handler nghiệp vụ
+## 5. Channel Creation Flow: From `bind` to Business Handler
 
 ```mermaid
 sequenceDiagram
@@ -146,41 +146,41 @@ sequenceDiagram
     participant Client as TCP client
 
     Main->>Parent: ServerBootstrap.bind(:9000)
-    Parent->>Boss: Đăng ký server channel
-    Main-->>Main: Bind future hoàn tất
+    Parent->>Boss: Register server channel
+    Main-->>Main: Bind future completes
     Client->>Parent: TCP connect
     Boss->>Parent: Readiness / accept
-    Parent-->>Boss: Một child Channel mới
-    Boss->>Child: Gắn childHandler / tùy chọn child
-    Boss->>Worker: Đăng ký child Channel
-    Worker->>Child: Khởi tạo/đưa pipeline vào hoạt động
-    Client->>Child: Gửi bytes TCP
-    Child->>Worker: Sự kiện I/O
+    Parent-->>Boss: A new child Channel
+    Boss->>Child: Attach childHandler / child options
+    Boss->>Worker: Register child Channel
+    Worker->>Child: Initialize / activate pipeline
+    Client->>Child: Send TCP bytes
+    Child->>Worker: I/O event
     Worker->>Child: Frame decoder → business handler
-    Child-->>Client: Phản hồi qua outbound pipeline
+    Child-->>Client: Reply via outbound pipeline
 ```
 
-Sơ đồ là mô hình khái quát theo TCP server Netty 4.x thường gặp, không phải hợp đồng bắt buộc về thứ tự mọi callback trong tất cả transport. Đặc biệt, việc **gắn initializer**, **đăng ký child** và **gọi `initChannel`** có các bước bất đồng bộ; không nên viết logic phụ thuộc vào một thread/timing khởi tạo cụ thể ngoài những bảo đảm của API.
+This diagram is a general conceptual model for common Netty 4.x TCP servers, not a strict contract on exact callback order across all transports. In particular, **attaching the initializer**, **registering the child**, and **invoking `initChannel`** involve asynchronous steps; do not write logic relying on specific thread/timing guarantees beyond what the API specifies.
 
-### Phân biệt thời điểm
+### Distinguishing Lifecycle Moments
 
-| Thời điểm | Channel nào? | Việc đang xảy ra |
+| Moment | Which Channel? | What Is Happening |
 | --- | --- | --- |
-| `ServerBootstrap.bind(port)` | Parent | Tạo, đăng ký và bind server socket |
-| Parent `channelActive` | Parent | Kênh lắng nghe chuyển active |
-| Parent xử lý accept | Parent | Có kết nối mới từ kernel/transport |
-| Child được tạo | Child | Xuất hiện kênh riêng cho peer TCP |
-| `childHandler` khởi tạo | Child | Cài frame decoder, message codec và logic |
-| Child `channelActive` | Child | Kết nối đã active, thường có thể bắt đầu trao đổi dữ liệu |
-| Child `channelRead` / `channelRead0` | Child | Dữ liệu của đúng kết nối ấy vào pipeline |
-| Child `channelInactive` | Child | Kết nối bị đóng/không còn active |
-| Parent `channelInactive` | Parent | Socket lắng nghe không còn active; các kết nối còn lại cần được xử lý theo chính sách vận hành |
+| `ServerBootstrap.bind(port)` | Parent | Creates, registers, and binds the server socket |
+| Parent `channelActive` | Parent | The listening channel becomes active |
+| Parent handles accept | Parent | A new connection arrives from the kernel/transport |
+| Child created | Child | A dedicated channel appears for the TCP peer |
+| `childHandler` initializes | Child | Installs frame decoder, message codec, and business logic |
+| Child `channelActive` | Child | Connection is active; data exchange can usually begin |
+| Child `channelRead` / `channelRead0` | Child | Data for that exact connection enters the pipeline |
+| Child `channelInactive` | Child | Connection closed / no longer active |
+| Parent `channelInactive` | Parent | Listening socket is no longer active; remaining connections must be handled per ops policy |
 
-**Không xem parent `channelActive` là “mỗi client vừa kết nối”.** Nó là trạng thái của server listening Channel. Nếu cần theo dõi vòng đời *mỗi client*, đặt callback trong handler của child pipeline.
+**Never treat parent `channelActive` as "a new client just connected."** It reflects the state of the server listening Channel. To track *per-client* lifecycles, place callbacks in handlers inside the child pipeline.
 
-## 6. Liên hệ boss/worker EventLoopGroup
+## 6. Relation to Boss/Worker EventLoopGroups
 
-Cấu hình điển hình:
+Typical setup:
 
 ```java
 EventLoopGroup bossGroup = new NioEventLoopGroup(1);
@@ -191,24 +191,24 @@ ServerBootstrap bootstrap = new ServerBootstrap()
     .channel(NioServerSocketChannel.class);
 ```
 
-- **Boss group:** thường xử lý I/O accept của parent listening Channel; có thể chỉ cần một EventLoop ở ví dụ đơn giản.
-- **Worker group:** quản lý nhiều child SocketChannel đã chấp nhận; EventLoop xử lý đọc/ghi và callbacks cho những Channel tương ứng.
-- **Một EventLoop có thể phục vụ nhiều Channel.** Netty không yêu cầu mỗi client có một thread riêng.
-- **`handler`/`childHandler` chọn pipeline, không tự tạo thread.** Nếu handler blocking, nó có thể làm chậm nhiều Channel dùng chung EventLoop.
+- **Boss group:** typically handles accept I/O for the parent listening Channel; one EventLoop may suffice in simple examples.
+- **Worker group:** manages many accepted child SocketChannels; EventLoops handle reads/writes and callbacks for their assigned Channels.
+- **One EventLoop can serve many Channels.** Netty does not require a dedicated thread per client.
+- **`handler`/`childHandler` configure pipelines; they do not spawn threads themselves.** If a handler blocks, it can stall many Channels sharing that EventLoop.
 
-Có thể cấu hình `group(singleGroup)` cho một số mục đích; khi đó Netty dùng chung group theo cấu hình, nhưng **khái niệm parent và child Channel vẫn khác nhau**.
+You can configure `group(singleGroup)` for certain purposes; Netty then shares that group per configuration, while **the concepts of parent and child Channels remain distinct**.
 
-### Thread ownership và trạng thái
+### Thread Ownership and State
 
-Ở cấu hình phổ biến, child handler callback chạy trên EventLoop của child. Một handler có field `lastRequestId`, `sessionState` nên thuộc về từng Channel/phiên, hoặc bảo vệ state dùng chung phù hợp. Nếu offload nghiệp vụ sang executor khác, đừng tự ý sửa các field đó từ worker; post lại completion về executor sở hữu state trước khi cập nhật.
+In standard configurations, child handler callbacks execute on the child's EventLoop. A handler holding fields like `lastRequestId` or `sessionState` should belong to a single Channel/session, or properly guard shared state. When offloading business work to another executor, do not mutate those fields directly from worker pool threads; post completions back to the executor owning that state before updating.
 
-`channel.eventLoop()` trả về EventLoop của một Channel đã đăng ký; `ctx.executor()` thường là executor của callback handler hiện tại. Hai giá trị có thể khác nếu handler được gắn vào một `EventExecutorGroup` riêng.
+`channel.eventLoop()` returns the registered Channel's EventLoop; `ctx.executor()` is normally the executor of the current handler callback. They can differ if the handler was registered with a dedicated `EventExecutorGroup`.
 
-**Không sử dụng `bossGroup.next()` để gửi response cho một child Channel bất kỳ**. Nếu cần thao tác state của child trên loop sở hữu, dùng `child.eventLoop()` hoặc `ctx.executor()` theo cách bạn đã bố trí handler.
+**Never use `bossGroup.next()` to send a response for an arbitrary child Channel.** To manipulate child state on its owning loop, use `child.eventLoop()` or `ctx.executor()` according to how you wired the handler.
 
-## 7. `option(...)` và `childOption(...)` cũng phân chia parent/child
+## 7. `option(...)` and `childOption(...)` Also Split Parent/Child
 
-Bên cạnh `handler`/`childHandler`, `ServerBootstrap` có hai cách đặt cấu hình:
+Alongside `handler`/`childHandler`, `ServerBootstrap` provides two option methods:
 
 ```java
 bootstrap
@@ -220,22 +220,22 @@ bootstrap
         new WriteBufferWaterMark(64 * 1024, 128 * 1024));
 ```
 
-| API | Áp dụng cho | Ví dụ phù hợp | Ý nghĩa |
+| API | Applies To | Appropriate Examples | Meaning |
 | --- | --- | --- | --- |
-| `option(...)` | **Parent/listening Channel** | `SO_BACKLOG`, tùy chọn lắng nghe của server | Cấu hình server socket |
-| `childOption(...)` | **Accepted child Channels** | `TCP_NODELAY`, `SO_KEEPALIVE`, `WRITE_BUFFER_WATER_MARK` | Cấu hình socket kết nối và outbound của mỗi client |
-| `handler(...)` | Pipeline của **parent** | Theo dõi accept/listening lifecycle | Nhận parent events |
-| `childHandler(...)` | Pipeline của **child** | Decoder, TLS, business handler | Nhận/gửi message ứng dụng |
+| `option(...)` | **Parent/listening Channel** | `SO_BACKLOG`, server listen options | Configures the server socket |
+| `childOption(...)` | **Accepted child Channels** | `TCP_NODELAY`, `SO_KEEPALIVE`, `WRITE_BUFFER_WATER_MARK` | Configures each client's connected socket and outbound behavior |
+| `handler(...)` | **Parent** pipeline | Monitoring accept/listening lifecycle | Receives parent events |
+| `childHandler(...)` | **Child** pipeline | Decoders, TLS, business handler | Receives/sends application messages |
 
-**Không nhầm backlog với số kết nối đang phục vụ.** `SO_BACKLOG` là tham số yêu cầu độ dài hàng đợi kết nối chờ accept theo semantics kernel, có thể bị hệ điều hành điều chỉnh; nó không giới hạn tổng số client đã accept hoặc độ dài queue task nghiệp vụ.
+**Do not confuse backlog with active connection capacity.** `SO_BACKLOG` requests a queue length for connections waiting to be accepted per kernel semantics and may be adjusted by the OS; it does not cap total accepted clients or business task queue depth.
 
-**Không nhầm `SO_KEEPALIVE` với heartbeat của giao thức ứng dụng.** TCP keepalive là cơ chế kernel với các khoảng thời gian/tùy chọn tùy nền tảng; ứng dụng vẫn có thể cần idle timeout và heartbeat riêng.
+**Do not confuse `SO_KEEPALIVE` with application-protocol heartbeats.** TCP keepalive is a kernel mechanism with platform-dependent intervals/options; applications may still need separate idle timeouts and heartbeats.
 
-**`WRITE_BUFFER_WATER_MARK`** kiểm soát các ngưỡng pending bytes trong outbound của Netty, tạo tín hiệu qua `Channel.isWritable()`; nó không tự dừng producer và không phải `SO_SNDBUF` của kernel.
+**`WRITE_BUFFER_WATER_MARK`** controls thresholds for Netty's outbound pending bytes, signaling state through `Channel.isWritable()`; it neither auto-pauses producers nor acts as kernel `SO_SNDBUF`.
 
-## 8. Ví dụ hoàn chỉnh: parent quan sát accept, child xử lý echo
+## 8. Complete Example: Parent Observes Accept, Child Processes Echo
 
-Ví dụ dưới đây dùng **Netty 4.x và Java**, triển khai TCP server trên cổng 9000. Có thể lưu lớp ở `BootstrapHandlerDemo.java` trong dự án đã khai báo dependency Netty. Một parent handler chỉ ghi nhận sự kiện lắng nghe/accept; mỗi accepted child có pipeline xử lý một dòng UTF-8 và trả `ACK: <line>\n`.
+The example below uses **Netty 4.x and Java**, running a TCP server on port 9000. Save as `BootstrapHandlerDemo.java` in a project with the Netty dependency. A parent handler merely logs listening/accept events; each accepted child builds a pipeline processing UTF-8 lines and replying `ACK: <line>\n`.
 
 ```java
 import io.netty.bootstrap.ServerBootstrap;
@@ -268,11 +268,11 @@ public final class BootstrapHandlerDemo {
                 .group(bossGroup, workerGroup)
                 .channel(NioServerSocketChannel.class)
 
-                // Parent: kênh đang lắng nghe và chấp nhận kết nối.
+                // Parent: listening and connection-accepting channel.
                 .handler(new ParentTraceHandler())
                 .option(ChannelOption.SO_BACKLOG, 128)
 
-                // Child: mỗi TCP connection đã được accept.
+                // Child: each accepted TCP connection.
                 .childOption(ChannelOption.TCP_NODELAY, true)
                 .childOption(ChannelOption.SO_KEEPALIVE, true)
                 .childOption(ChannelOption.WRITE_BUFFER_WATER_MARK,
@@ -295,8 +295,8 @@ public final class BootstrapHandlerDemo {
         }
     }
 
-    // Dùng chung hàm cấu hình giữa child initializer và bài test.
-    // Mỗi lần gọi tạo handler mới cho pipeline được truyền vào.
+    // Shared configuration helper between child initializer and unit tests.
+    // Creates fresh handlers each time for the passed-in pipeline.
     static void configureChildPipeline(ChannelPipeline pipeline) {
         pipeline
             .addLast("framing", new LineBasedFrameDecoder(8192))
@@ -324,7 +324,7 @@ public final class BootstrapHandlerDemo {
                     + child.remoteAddress());
             }
 
-            // Không nuốt event accept: chuyển tới handler phía sau.
+            // Do not swallow accept event: forward to downstream handlers.
             ctx.fireChannelRead(msg);
         }
 
@@ -332,7 +332,7 @@ public final class BootstrapHandlerDemo {
         public void exceptionCaught(ChannelHandlerContext ctx,
                                     Throwable cause) {
             System.err.println("[parent] " + cause);
-            // Cho phần pipeline phía sau quyết định chính sách lỗi.
+            // Let downstream pipeline decide error policy.
             ctx.fireExceptionCaught(cause);
         }
     }
@@ -349,7 +349,7 @@ public final class BootstrapHandlerDemo {
 
         @Override
         protected void channelRead0(ChannelHandlerContext ctx, String line) {
-            // Chuỗi đã được tách frame và giải mã UTF-8.
+            // String has already been framed and decoded as UTF-8.
             ctx.writeAndFlush("ACK: " + line + "\n")
                .addListener(ChannelFutureListener.CLOSE_ON_FAILURE);
         }
@@ -365,70 +365,70 @@ public final class BootstrapHandlerDemo {
         public void exceptionCaught(ChannelHandlerContext ctx,
                                     Throwable cause) {
             System.err.println("[child] " + cause);
-            ctx.close(); // Đóng child, không đóng cả server listening socket.
+            ctx.close(); // Close the child, not the server listening socket.
         }
     }
 }
 ```
 
-### 8.1. Vì sao đây là hai handler khác nhau?
+### 8.1. Why Are These Two Different Handlers?
 
 `ParentTraceHandler`:
 
-- Nằm trong **parent pipeline** bởi `ServerBootstrap.handler(...)`.
-- Thấy lifecycle của server channel và có thể quan sát child được accept.
-- Chuyển tiếp `channelRead(msg)` để cơ chế accept tiếp tục; không giải mã `PING`.
-- Không đóng toàn bộ server mỗi khi một client gặp lỗi. Chính sách xử lý parent error cần được quyết định riêng.
+- Lives in the **parent pipeline** via `ServerBootstrap.handler(...)`.
+- Observes the server channel lifecycle and can inspect accepted children.
+- Forwards `channelRead(msg)` so acceptance proceeds; does not decode `PING`.
+- Does not shut down the entire server whenever a single client fails. Parent error policies must be decided separately.
 
 `EchoHandler`:
 
-- Được thêm vào **child pipeline** từ `childHandler(...)`.
-- Nhận `String` đã decode từ **một kết nối**.
-- Gửi phản hồi qua `StringEncoder` ở cùng child pipeline.
-- Khi lỗi riêng kết nối xảy ra, có thể đóng **child Channel** đó mà các kết nối khác và socket lắng nghe vẫn tiếp tục hoạt động.
+- Added to the **child pipeline** via `childHandler(...)`.
+- Receives decoded `String`s from **one connection**.
+- Sends replies back through `StringEncoder` in the same child pipeline.
+- On a per-connection error, can close **that child Channel** while other connections and the listening socket continue operating.
 
-### 8.2. Vì sao có `configureChildPipeline(...)`?
+### 8.2. Why Have `configureChildPipeline(...)`?
 
-Đây là một hàm cấu hình tập trung để lắp cùng các handler cho từng child và thuận tiện kiểm thử. Mỗi lần gọi tạo một `LineBasedFrameDecoder`, `StringDecoder`, `StringEncoder` và `EchoHandler` mới.
+This centralizes pipeline wiring for every child and makes testing convenient. Every invocation creates a fresh `LineBasedFrameDecoder`, `StringDecoder`, `StringEncoder`, and `EchoHandler`.
 
-Một số handler là **stateful**, ví dụ `ByteToMessageDecoder` có dữ liệu tích lũy từ các lần đọc. Không được tái sử dụng cùng instance decoder stateful cho nhiều Channel. Việc tạo handler mới trong mỗi lần `initChannel` giúp các kết nối độc lập.
+Certain handlers are **stateful**—for example, `ByteToMessageDecoder` accumulates bytes across reads. You must never reuse a stateful decoder instance across multiple Channels. Creating fresh handlers on each `initChannel` keeps connections isolated.
 
-### 8.3. Thử nghiệm bằng TCP client
+### 8.3. Testing with a TCP Client
 
-Trên môi trường có công cụ dòng lệnh TCP client như `nc`, sau khi server chạy, kết nối đến cổng 9000 rồi gửi dòng:
+On an environment with a command-line TCP client like `nc`, once the server is running, connect to port 9000 and send lines:
 
 ```text
-Client gửi: ping\n
-Server trả: ACK: ping\n
+Client sends: ping\n
+Server replies: ACK: ping\n
 
-Client gửi: hello\n
-Server trả: ACK: hello\n
+Client sends: hello\n
+Server replies: ACK: hello\n
 ```
 
-Ký hiệu `\n` ở đây là **ký tự newline thật**, không phải hai ký tự gạch chéo ngược và `n`. Khi client kết nối, parent có thể ghi nhận accept; child log active, sau đó xử lý các dòng; client ngắt thì child log inactive. **Parent không phát một `channelActive` mới cho mỗi client**.
+Here `\n` stands for an **actual newline character**, not a literal backslash and `n`. When a client connects, parent logs accept; child logs active, then processes lines; when the client disconnects, child logs inactive. **Parent does not emit a new `channelActive` per client**.
 
-Các câu lệnh như `nc 127.0.0.1 9000` phù hợp ở những hệ điều hành đã cài netcat. Việc chạy, cổng lắng nghe và output cụ thể còn phụ thuộc môi trường.
+Commands like `nc 127.0.0.1 9000` work on OSes with netcat installed. Exact execution, listening port, and output depend on your environment.
 
-## 9. Hướng inbound/outbound của child pipeline
+## 9. Inbound/Outbound Direction of the Child Pipeline
 
-Với child pipeline ví dụ:
+For the example child pipeline:
 
 ```text
 HEAD
-   │ inbound từ transport
+   │ inbound from transport
    ▼
 [LineBasedFrameDecoder]    ByteBuf → frame ByteBuf
    ▼
 [StringDecoder]            frame ByteBuf → String
    ▼
-[StringEncoder]            handler outbound, inbound bỏ qua
+[StringEncoder]            outbound handler, skipped on inbound
    ▼
-[EchoHandler]              nhận String, tạo "ACK: ..."
+[EchoHandler]              receives String, produces "ACK: ..."
    ▼
 TAIL
 ```
 
-Outbound từ `EchoHandler` khi gọi `ctx.writeAndFlush(String)` sẽ đi **ngược từ vị trí context handler**:
+Outbound from `EchoHandler` via `ctx.writeAndFlush(String)` walks **backward from the handler's context**:
 
 ```mermaid
 flowchart LR
@@ -437,63 +437,63 @@ flowchart LR
     T --> C["TCP client"]
 ```
 
-Vì vậy `StringEncoder` phải đứng **trước EchoHandler** trong thứ tự pipeline nếu handler gọi `ctx.writeAndFlush`. Nếu đặt encoder sau EchoHandler, đường outbound bắt đầu từ context sẽ bỏ qua encoder đó.
+Therefore `StringEncoder` must sit **before EchoHandler** in pipeline order when the handler calls `ctx.writeAndFlush`. Placing the encoder after `EchoHandler` causes context-initiated outbound writes to skip that encoder.
 
-Cũng cần phân biệt:
+Also distinguish:
 
-- `ctx.writeAndFlush(msg)` bắt đầu lan truyền outbound từ **trước context hiện tại**.
-- `ctx.channel().writeAndFlush(msg)` bắt đầu từ **đuôi pipeline**.
-- `ctx.fireChannelRead(msg)` là forward **inbound** từ context.
-- Thứ tự các inbound/outbound handler có thể được phối hợp trong một pipeline; không bắt buộc tách hai pipeline độc lập.
+- `ctx.writeAndFlush(msg)` starts outbound propagation **before the current context**.
+- `ctx.channel().writeAndFlush(msg)` starts from the **tail of the pipeline**.
+- `ctx.fireChannelRead(msg)` forwards **inbound** from the current context.
+- Inbound and outbound handlers can be combined inside a single pipeline; there is no requirement to maintain two separate pipelines.
 
-**Parent pipeline không đi vào đường codec của child.** Nếu bạn thêm `StringDecoder` vào `handler(...)` của parent, nó không tự xuất hiện ở mọi child và không giải mã được TCP payload của các child.
+**The parent pipeline never enters the child's codec path.** Adding `StringDecoder` to parent `handler(...)` does not propagate it to children and will not decode child TCP payloads.
 
-## 10. Những lỗi cấu hình thường gặp
+## 10. Common Configuration Mistakes
 
-| Sai lầm | Hệ quả | Cách sửa |
+| Mistake | Consequence | Remedy |
 | --- | --- | --- |
-| Đặt business handler vào `ServerBootstrap.handler(...)` | Handler ở listening Channel, không nhận request payload của client | Thêm business handler trong `childHandler(...)` |
-| Chỉ thiết lập `handler(...)`, quên `childHandler(...)` | `ServerBootstrap` không có bộ khởi tạo child bắt buộc | Cung cấp `childHandler` với pipeline xử lý kết nối |
-| Dùng `childHandler(new Handler())` nhưng handler cần codec và framing | Handler nhận kiểu không mong đợi hoặc không tách được message | Dùng `ChannelInitializer` để lắp đầy đủ pipeline |
-| Đặt `StringEncoder` sau business rồi gọi `ctx.writeAndFlush(String)` | Outbound bỏ qua encoder, có thể lỗi kiểu dữ liệu khi ghi | Đặt encoder trước business handler |
-| Nuốt `channelRead` trong parent handler | Sự kiện accept không đến thành phần nội bộ tiếp theo | Luôn forward nếu chỉ quan sát |
-| Đặt `SO_BACKLOG` trong `childOption` | Tùy chọn không phù hợp accepted child | Đặt bằng `option(...)` của parent |
-| Đặt `TCP_NODELAY` trong `option` cho listening server socket | Tùy chọn có thể không áp dụng đúng đối tượng socket | Dùng `childOption(...)` |
-| Dùng chung một decoder có state giữa các child | Trộn/corrupt dữ liệu giữa kết nối; handler có thể không `@Sharable` | Tạo decoder mới cho từng child |
-| Đóng parent khi một child gặp lỗi protocol | Mất khả năng accept client mới | Đóng child tương ứng; xử lý parent error riêng |
-| Gọi DB blocking hoặc `Thread.sleep` trong child callback | Làm chậm các Channel cùng worker EventLoop | Dùng API async hoặc bounded business executor |
-| Không giới hạn kích thước frame | Client chậm/lỗi có thể chiếm bộ nhớ | Giới hạn decoder, timeout và resource limits |
-| Dùng `writeAndFlush` thành công như ACK nghiệp vụ | Có thể báo thành công trước khi client xử lý | Quy định ACK tầng ứng dụng nếu cần |
+| Putting business handler in `ServerBootstrap.handler(...)` | Handler sits on listening Channel, never receives client request payloads | Add business handler inside `childHandler(...)` |
+| Setting only `handler(...)`, forgetting `childHandler(...)` | `ServerBootstrap` lacks the required child initializer | Provide `childHandler` with a connection-handling pipeline |
+| Using `childHandler(new Handler())` when codecs and framing are needed | Handler receives unexpected types or unframed stream chunks | Use `ChannelInitializer` to install the full pipeline |
+| Placing `StringEncoder` after business handler while calling `ctx.writeAndFlush(String)` | Outbound skips encoder, causing write type errors | Place encoder before business handler |
+| Swallowing `channelRead` in parent handler | Accept event never reaches internal registration handler | Always forward if merely observing |
+| Putting `SO_BACKLOG` in `childOption` | Option inappropriate for accepted children | Set via parent `option(...)` |
+| Putting `TCP_NODELAY` in `option` for listening server socket | Option may not apply to the right socket object | Use `childOption(...)` |
+| Sharing a stateful decoder across children | Cross-connection data corruption; non-`@Sharable` error | Instantiate fresh decoders per child |
+| Closing parent when a child hits a protocol error | Loses ability to accept new clients | Close only the affected child; handle parent errors separately |
+| Blocking DB calls or `Thread.sleep` in child callbacks | Slows all Channels on that worker EventLoop | Use async APIs or a bounded business executor |
+| Unbounded frame sizes | Slow/buggy clients can exhaust memory | Bound decoders, timeouts, and resource limits |
+| Treating successful `writeAndFlush` as a business ACK | Reports success before client processes the message | Define application-level ACKs if needed |
 
-### Kết nối bị lỗi ảnh hưởng parent không?
+### Does a Failing Connection Affect the Parent?
 
-Các vấn đề như client gửi frame quá dài, tắt kết nối đột ngột, TLS handshake không thành công thường được xử lý theo **child pipeline/vòng đời của child**. Đóng một child **không đồng nghĩa** đóng listening parent.
+Issues such as a client sending an oversized frame, disconnecting abruptly, or failing a TLS handshake are normally handled within the **child pipeline / child lifecycle**. Closing one child **does not close the listening parent**.
 
-Ngược lại, parent gặp sự cố bind, socket bị đóng hoặc không accept được kết nối có thể ảnh hưởng khả năng nhận client mới. Khi điều tra, hãy phân biệt log **server listening Channel** với log **child SocketChannel**.
+Conversely, parent bind failures, closed server sockets, or accept failures affect the server's ability to receive new clients. When investigating incidents, distinguish **server listening Channel** logs from **child SocketChannel** logs.
 
-## 11. Handler instance, `@Sharable` và trạng thái từng kết nối
+## 11. Handler Instances, `@Sharable`, and Per-Connection State
 
-Một sai lầm nguy hiểm là tạo **một handler stateful** rồi sử dụng chung cho tất cả child channels:
+A dangerous mistake is creating **one stateful handler** and sharing it across all child channels:
 
 ```java
-// Sai nếu StatefulHandler chứa trạng thái thay đổi theo từng client:
+// WRONG if StatefulHandler holds per-client mutable state:
 StatefulHandler shared = new StatefulHandler();
 
 bootstrap.childHandler(new ChannelInitializer<SocketChannel>() {
     @Override
     protected void initChannel(SocketChannel ch) {
-        ch.pipeline().addLast(shared); // Không nên làm như vậy.
+        ch.pipeline().addLast(shared); // Do not do this.
     }
 });
 ```
 
-Với stateful handler, việc tái sử dụng có thể gây:
+Reusing stateful handlers causes problems:
 
-- Netty không cho thêm cùng một instance handler không `@Sharable` vào nhiều pipeline.
-- Nếu cưỡng ép dùng chung mutable state mà không có đồng bộ, dữ liệu của các client có thể lẫn nhau.
-- Handler không thể duy trì riêng từng phiên, ví dụ bộ đếm message, trạng thái đăng nhập hoặc frame chưa hoàn chỉnh.
+- Netty forbids adding the same non-`@Sharable` handler instance to multiple pipelines.
+- Forcing shared mutable state without synchronization mixes client data.
+- Handlers cannot track per-session state such as message counters, login status, or partial frames.
 
-Phương án thông thường:
+Standard approach:
 
 ```java
 bootstrap.childHandler(new ChannelInitializer<SocketChannel>() {
@@ -504,17 +504,17 @@ bootstrap.childHandler(new ChannelInitializer<SocketChannel>() {
 });
 ```
 
-Chỉ dùng `@ChannelHandler.Sharable` khi handler **thực sự có thể dùng chung** theo hợp đồng của nó; tránh đánh dấu `@Sharable` chỉ để loại bỏ lỗi cấu hình. Với state phiên, có thể dùng handler riêng, `Channel.attr(AttributeKey<T>)` hoặc đối tượng session liên kết với Channel.
+Use `@ChannelHandler.Sharable` only when a handler **genuinely satisfies the sharing contract**; never slap `@Sharable` on a class just to silence a configuration error. For session state, use fresh handler instances, `Channel.attr(AttributeKey<T>)`, or a session object tied to the Channel.
 
-**Đặc biệt:** các decoder tích lũy byte như `ByteToMessageDecoder` hoặc `LineBasedFrameDecoder` là thành phần phụ thuộc trạng thái từng stream, phải tạo mới cho mỗi child pipeline.
+**Specifically:** byte-accumulating decoders such as `ByteToMessageDecoder` or `LineBasedFrameDecoder` depend on per-stream state and must be instantiated anew for every child pipeline.
 
-### Có thể dùng lại ChannelInitializer không?
+### Can a `ChannelInitializer` Instance Be Reused?
 
-Có. Một initializer không giữ trạng thái session riêng thường có thể được cấu hình một lần qua `childHandler` rồi thực hiện khởi tạo cho nhiều child. Điều cần kiểm soát là **những handler được initializer thêm vào**, không phải số lần tạo initializer.
+Yes. A `ChannelInitializer` holding no per-session state can normally be configured once via `childHandler` and initialize many children. What matters is **which handlers the initializer adds**, not creating a new initializer object each time.
 
-## 12. TLS và bảo mật: thường nằm ở childHandler
+## 12. TLS and Security: Usually Placed in `childHandler`
 
-Đối với một TCP service cần TLS, mỗi kết nối có handshake và trạng thái mã hóa riêng. Vì vậy `SslHandler` thường được tạo **cho từng child Channel** và đặt trước application codec:
+For a TCP service requiring TLS, each connection has its own handshake and cipher state. Thus `SslHandler` is normally created **per child Channel** and placed ahead of application codecs:
 
 ```java
 bootstrap.childHandler(new ChannelInitializer<SocketChannel>() {
@@ -532,25 +532,25 @@ bootstrap.childHandler(new ChannelInitializer<SocketChannel>() {
 });
 ```
 
-Đoạn này là **minh họa vị trí handler**, giả định `sslContext` là `SslContext` đã được cấu hình hợp lệ và `SecureCommandHandler` đã được định nghĩa. Nó không phải một chương trình độc lập.
+This is a **handler-placement illustration**, assuming `sslContext` is a validly configured `SslContext` and `SecureCommandHandler` is defined. It is not a standalone program.
 
-Với inbound: **encrypted TCP bytes → `SslHandler` giải mã → frame decoder → message decoder → business**. Chiều outbound đi ngược: **business → encoder → `SslHandler` mã hóa → transport**.
+Inbound flow: **encrypted TCP bytes → `SslHandler` decrypts → frame decoder → message decoder → business**. Outbound reverses: **business → encoder → `SslHandler` encrypts → transport**.
 
-Không thêm **một `SslHandler` instance dùng chung** cho tất cả client. Mỗi child cần SSL engine/trạng thái handshake phù hợp. Khi handshake thất bại, đóng **child** theo chính sách; không đóng parent listening Channel vì lỗi bảo mật của một client.
+Never add **a single shared `SslHandler` instance** across all clients. Each child needs its own SSL engine and handshake state. On handshake failure, close the **child** per policy; never close the parent listening Channel because one client failed security checks.
 
-Ở production còn cần chính sách chứng chỉ, trust, hostname verification (đối với client), phiên bản TLS/cipher, timeout handshake và xử lý closure rõ ràng. Các yếu tố này vượt phạm vi ví dụ echo không có TLS ở mục 8.
+Production also requires certificate policies, trust stores, hostname verification (for clients), TLS version/cipher restrictions, handshake timeouts, and clean closure handling. Those details lie beyond the plain echo example in Section 8.
 
-## 13. Backpressure và ByteBuf thuộc kết nối nào?
+## 13. Which Connection Owns Backpressure and `ByteBuf`s?
 
-Với TCP, `ByteBuf` chứa dữ liệu inbound thường được phát vào **child pipeline**, không phải parent. Codec và business handler nhận/giải phóng buffer theo quy tắc reference counting của Netty.
+Over TCP, inbound `ByteBuf`s are delivered to the **child pipeline**, not the parent. Codecs and business handlers receive and release buffers per Netty's reference-counting rules.
 
-- Nếu `SimpleChannelInboundHandler<ByteBuf>` mặc định tiêu thụ message, nó auto-release sau `channelRead0`; không giữ buffer đó để dùng về sau nếu chưa `retain` hoặc copy.
-- Nếu một `ChannelInboundHandlerAdapter` tiêu thụ `ByteBuf` mà không forward, phải release theo ownership của handler.
-- Nếu handler gọi `ctx.fireChannelRead(msg)`, nó chuyển message cho handler phía sau, không được release sớm.
-- Mỗi decoder tích lũy buffer theo **child**; giới hạn frame cần áp dụng trên **từng kết nối**.
-- `ChannelOption.WRITE_BUFFER_WATER_MARK` trong `childOption` ảnh hưởng đến outbound pending của **mỗi child Channel**; `isWritable()` và `channelWritabilityChanged` là tín hiệu để điều tiết nguồn phát.
+- If `SimpleChannelInboundHandler<ByteBuf>` consumes the message by default, it auto-releases after `channelRead0`; do not retain that buffer for later use without calling `retain` or copying.
+- If a `ChannelInboundHandlerAdapter` consumes a `ByteBuf` without forwarding, it must release it per handler ownership.
+- If a handler calls `ctx.fireChannelRead(msg)`, it passes ownership downstream and must not release early.
+- Each decoder buffers bytes per **child**; frame limits must apply **per connection**.
+- `ChannelOption.WRITE_BUFFER_WATER_MARK` in `childOption` governs outbound pending bytes per **child Channel**; `isWritable()` and `channelWritabilityChanged` signal when to throttle producers.
 
-Ví dụ một child stream tạo dữ liệu nhanh hơn peer đọc:
+Example when a child stream generates data faster than the peer reads:
 
 ```java
 @Override
@@ -564,20 +564,20 @@ public void channelWritabilityChanged(ChannelHandlerContext ctx) {
 }
 ```
 
-Đây là **mã giả**: `producer` do ứng dụng định nghĩa và phải thật sự tuân thủ pause/resume. Watermark chỉ báo trạng thái, không tự giảm tải producer. Cũng không nên lấy một child `isWritable()==false` rồi tạm dừng **cả parent server** nếu chính sách không yêu cầu; những client khác có thể vẫn khỏe.
+This is **pseudocode**: `producer` is application-defined and must genuinely honor pause/resume. Watermarks only signal status—they do not throttle producers automatically. Nor should one child reaching `isWritable()==false` pause **the entire parent server** unless policy requires it; other clients may still be healthy.
 
-**Khi sử dụng TLS**, lớp mã hóa có thêm buffer/trạng thái riêng; dữ liệu `ByteBuf` của application và byte ghi xuống kernel có thể khác nhau về kích thước.
+**When using TLS**, the encryption layer maintains its own buffers and state; application `ByteBuf` sizes can differ from encrypted bytes written to the kernel.
 
-## 14. `Bootstrap.handler(...)` của client khác gì `ServerBootstrap`?
+## 14. How Does a Client's `Bootstrap.handler(...)` Differ from `ServerBootstrap`?
 
-Netty có hai lớp cấu hình dễ nhầm tên:
+Netty has two similarly named bootstrap classes:
 
-| Vai trò | API | Mục tiêu |
+| Role | API | Target |
 | --- | --- | --- |
-| TCP server | `ServerBootstrap` | Tạo **parent server Channel** nhận kết nối và nhiều **child SocketChannel** |
-| TCP client | `Bootstrap` | Khởi tạo **một Channel kết nối ra** (hoặc loại Channel phù hợp transport) |
+| TCP server | `ServerBootstrap` | Creates a **parent server Channel** accepting connections and many **child SocketChannels** |
+| TCP client | `Bootstrap` | Initializes **one outbound Channel** (or transport-appropriate Channel) |
 
-Ở TCP client:
+On a TCP client:
 
 ```java
 Bootstrap client = new Bootstrap()
@@ -591,15 +591,15 @@ Bootstrap client = new Bootstrap()
     });
 ```
 
-`Bootstrap.handler(...)` trên client là **handler cho chính Channel kết nối ra**; không có mô hình parent accept/childHandler như TCP server. Vì vậy không được suy luận rằng cứ gọi `handler(...)` thì luôn là “server listening handler” — phải xem đối tượng đang là **`ServerBootstrap` hay `Bootstrap`**.
+`Bootstrap.handler(...)` on a client sets the **handler for the outbound Channel itself**; there is no parent-accept/`childHandler` model like a TCP server. So never assume calling `handler(...)` always means "server listening handler"—check whether the target is **`ServerBootstrap` or `Bootstrap`**.
 
-Ở UDP, server thường dùng `Bootstrap` với `NioDatagramChannel` vì UDP gửi/nhận datagram, không tạo accepted child SocketChannel cho từng datagram như TCP. Không áp dụng nguyên xi `ServerBootstrap.childHandler` của TCP vào một UDP service.
+For UDP, a server typically uses `Bootstrap` with `NioDatagramChannel` because UDP sends/receives datagrams without spawning accepted child SocketChannels per sender like TCP. Do not blindly apply TCP's `ServerBootstrap.childHandler` pattern to a UDP service.
 
-## 15. Kiểm thử bằng EmbeddedChannel
+## 15. Testing with `EmbeddedChannel`
 
-`EmbeddedChannel` giúp kiểm tra codec/handler của **child pipeline** mà không cần bind TCP socket. Ví dụ dưới sử dụng đúng hàm `configureChildPipeline(...)` từ server ở mục 8, nên test thực sự kiểm tra cùng bộ handler được khởi tạo cho kết nối.
+`EmbeddedChannel` lets you test codecs and handlers of a **child pipeline** without binding a TCP socket. The example below reuses `configureChildPipeline(...)` directly from the server in Section 8, so the test verifies the exact handler chain wired for connections.
 
-Cần Netty 4.x và JUnit Jupiter; đặt test trong cùng package với `BootstrapHandlerDemo` để gọi hàm cấu hình package-private.
+Requires Netty 4.x and JUnit Jupiter; place the test in the same package as `BootstrapHandlerDemo` to access the package-private helper.
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -618,12 +618,12 @@ class BootstrapHandlerDemoTest {
         BootstrapHandlerDemo.configureChildPipeline(ch.pipeline());
 
         try {
-            // Mảnh đầu chưa có newline: decoder chưa phát String.
+            // First chunk lacks newline: decoder emits no String yet.
             ch.writeInbound(Unpooled.copiedBuffer(
                 "pi", StandardCharsets.UTF_8));
             assertNull(ch.readOutbound());
 
-            // Mảnh tiếp theo kết thúc dòng: business handler xử lý.
+            // Next chunk ends the line: business handler runs.
             ch.writeInbound(Unpooled.copiedBuffer(
                 "ng\n", StandardCharsets.UTF_8));
 
@@ -646,86 +646,85 @@ class BootstrapHandlerDemoTest {
 }
 ```
 
-Bài test xác minh **framing + decode + business + encode**: TCP bytes bị chia làm hai mảnh vẫn tạo một phản hồi hợp lệ. Buffer outbound đọc bởi test được release để không rò rỉ reference count.
+This test verifies **framing + decoding + business + encoding**: TCP bytes split into two chunks still produce a valid reply. The outbound buffer read by the test is released to avoid reference-count leaks.
 
-**Giới hạn quan trọng:** `EmbeddedChannel` không thật sự chạy `ServerBootstrap.bind/accept`, không có listening server socket và không kiểm tra sự khác biệt của `handler`/`childHandler` khi Netty đăng ký Channel thật. Muốn xác nhận wiring parent/child, cần **integration test** với TCP socket.
+**Important limitation:** `EmbeddedChannel` does not run `ServerBootstrap.bind/accept`, opens no listening server socket, and does not test the distinction between `handler`/`childHandler` during real Channel registration. To confirm parent/child wiring, write an **integration test** with real TCP sockets.
 
-### Kịch bản integration test cần có
+### Integration Test Scenarios to Cover
 
-1. Bind server vào cổng khả dụng, ưu tiên cổng tạm `0` trong test; đọc địa chỉ thực tế từ listening Channel.
-2. Tạo hai TCP client riêng, kết nối và gửi `"a\n"` / `"b\n"`.
-3. Xác nhận mỗi client nhận `"ACK: a\n"` / `"ACK: b\n"`, không lẫn dữ liệu.
-4. Xác nhận parent handler ghi nhận việc accept mà business handler được tạo cho hai child.
-5. Đóng client A; xác nhận client B còn có thể gửi/nhận và parent vẫn lắng nghe.
-6. Gửi một dòng dài vượt giới hạn decoder ở một child; xác nhận chính sách lỗi chỉ tác động tới child phù hợp.
-7. Đóng listening Channel và shutdown EventLoopGroups sau test, kiểm tra không treo thread/buffer.
+1. Bind the server to an available port, preferring ephemeral port `0` in tests; read the actual bound address from the listening Channel.
+2. Create two separate TCP clients, connect, and send `"a\n"` / `"b\n"`.
+3. Verify each client receives `"ACK: a\n"` / `"ACK: b\n"` without cross-talk.
+4. Verify the parent handler records accepts while the business handler is instantiated per child.
+5. Close client A; verify client B can still send/receive and parent stays listening.
+6. Send a line exceeding the decoder limit on one child; verify the error policy affects only that child.
+7. Close the listening Channel and shut down EventLoopGroups after the test, verifying no threads or buffers leak.
 
-Những kiểm thử tiếp theo nên mô phỏng client đọc chậm (backpressure), handshake TLS, timeout, lỗi decode và shutdown theo kế hoạch.
+Additional tests should simulate slow-reading clients (backpressure), TLS handshakes, timeouts, decode failures, and planned shutdown.
 
-## 16. Cách debug khi server bind thành công nhưng client không có response
+## 16. How to Debug When Server Binds Successfully Yet Clients Receive No Response
 
-Tách chẩn đoán thành ba lớp:
+Split diagnosis into three layers:
 
-| Triệu chứng | Điểm kiểm tra | Ý nghĩa |
+| Symptom | Where to Check | Meaning |
 | --- | --- | --- |
-| Bind báo lỗi | Parent, port, `SO_BACKLOG`, quyền và địa chỉ | Server chưa lắng nghe thành công |
-| Bind thành công nhưng không accept | Network/firewall, listener, boss EventLoop, parent pipeline | Client chưa tới tầng child |
-| Accept có log nhưng child không active | Đăng ký child, worker EventLoop, `childHandler`, ngoại lệ khởi tạo | Child chưa vào vòng đời I/O đúng |
-| Child active nhưng `channelRead0` không chạy | Child framing/codec và kiểu message | TCP bytes chưa thành String/message |
-| `channelRead0` chạy nhưng client nhận bytes sai | Outbound encoder, vị trí handler, flush | Đường outbound chưa đúng |
-| Một client lỗi làm mọi client ngừng | Đóng nhầm parent hoặc blocking boss/worker | Phân biệt phạm vi lỗi parent/child |
-| Chỉ chậm ở tải cao | Blocking handler, outbound backlog, worker saturation | Đo EventLoop/task latency, `isWritable()` và queue |
-| Chỉ hỏng khi bật TLS | Thứ tự `SslHandler`, handshake, certificate, codec trên plaintext | Kiểm tra child pipeline/TLS policy |
+| Bind fails | Parent, port, `SO_BACKLOG`, permissions, and address | Server is not listening yet |
+| Bind succeeds but no accept | Network/firewall, listener, boss EventLoop, parent pipeline | Client never reaches child creation |
+| Accept logged yet child never activates | Child registration, worker EventLoop, `childHandler`, init exceptions | Child failed to enter normal I/O lifecycle |
+| Child active yet `channelRead0` never runs | Child framing/codec and message types | TCP bytes haven't become a `String`/message |
+| `channelRead0` runs yet client gets wrong bytes | Outbound encoder, handler position, flush | Outbound path is misconfigured |
+| One bad client stalls all clients | Accidentally closing parent or blocking boss/workers | Separate parent vs. child error scopes |
+| Slow only under high load | Blocking handlers, outbound backlog, worker saturation | Measure EventLoop/task latency, `isWritable()`, and queues |
+| Breaks only when TLS enabled | `SslHandler` order, handshake, certs, plaintext codec order | Inspect child pipeline and TLS policy |
 
-Trong thực tế, thứ tự điều tra thường hiệu quả là: **đã bind chưa → đã accept chưa → child đã active chưa → frame decoder đã phát message chưa → handler đã tạo response chưa → outbound encoder có chuyển đúng byte chưa**.
+In practice, an effective investigation order is: **bound? → accepted? → child active? → frame decoder emitted message? → handler generated response? → outbound encoder converted bytes properly?**
 
-Không bật log cho từng byte hoặc gọi `System.out.println` trên EventLoop ở môi trường tải cao; logging đồng bộ có thể trở thành nguyên nhân làm chậm hệ thống mà bạn đang chẩn đoán.
+Avoid per-byte logging or `System.out.println` on the EventLoop under high load; synchronous logging itself can become the bottleneck causing the slowdown you are diagnosing.
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-### Bài A — Xác định đúng pipeline
+### Exercise A — Identify the Right Pipeline
 
-Cho hai dòng cấu hình:
+Given two configuration calls:
 
 ```java
 .handler(new MyHandler())
 .childHandler(new ChannelInitializer<SocketChannel>() { /* ... */ })
 ```
 
-Trả lời: handler nào gắn với Channel lắng nghe? Handler nào tạo codec cho mỗi kết nối? Nếu client gửi `PING`, handler nào thực sự đọc dữ liệu ứng dụng?
+Answer: Which handler attaches to the listening Channel? Which builds codecs for each connection? When a client sends `PING`, which handler actually reads the application data?
 
-### Bài B — Thêm child connection metrics
+### Exercise B — Add Child Connection Metrics
 
-Thêm vào child pipeline một handler cập nhật số kết nối active bằng một bộ đếm thread-safe. Đảm bảo việc tăng/giảm không bị trùng khi kết nối đóng bất thường. So sánh với metric “số sự kiện accept” quan sát tại parent và giải thích vì sao hai số có thể khác tại một thời điểm.
+Add a handler to the child pipeline that updates an active-connection count using a thread-safe counter. Ensure increments/decrements do not double-count on abnormal disconnects. Compare against an "accept events count" metric observed on the parent and explain why the two numbers can differ at any point in time.
 
-### Bài C — Thêm TLS cho mỗi child
+### Exercise C — Add TLS per Child
 
-Dùng `SslContext` hợp lệ và thêm `SslHandler` đầu child pipeline. Xác định thứ tự inbound/outbound mới, thử client TLS hợp lệ và client handshake lỗi. Kiểm tra rằng lỗi TLS một client không làm đóng listening Channel.
+Using a valid `SslContext`, add `SslHandler` at the head of the child pipeline. Trace the new inbound/outbound order and test both a valid TLS client and a failing TLS handshake. Verify that a single client's TLS failure does not close the listening Channel.
 
-### Bài D — Sửa lỗi chia sẻ handler
+### Exercise D — Fix Shared Handler Bugs
 
-Tạo `StatefulHandler` có bộ đếm request riêng của kết nối. Thử đặt một instance vào nhiều child pipeline và quan sát lỗi hoặc race. Sau đó sửa bằng cách tạo handler riêng trong `initChannel`; kiểm tra mỗi client có số đếm độc lập.
+Create a `StatefulHandler` with a per-connection request counter. Try installing a single instance into multiple child pipelines and observe the error or race condition. Then fix it by creating a fresh handler in `initChannel`; verify each client maintains an independent count.
 
-### Bài E — Kiểm thử ghi nhận accept và phản hồi
+### Exercise E — Test Accept Tracking and Replies
 
-Viết integration test lắng nghe cổng `0`, tạo hai client TCP và gửi các dòng khác nhau. Dùng latch/metrics ở parent để xác nhận số connection được accept và theo dõi child lifecycle. Nhớ đóng từng child, parent và hai EventLoopGroup khi test kết thúc.
+Write an integration test listening on port `0`, launching two TCP clients sending different lines. Use a latch/metric on the parent to verify accepted connection counts and track child lifecycles. Remember to close each child, parent, and both EventLoopGroups when the test ends.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. `ServerBootstrap.handler(...)` và `childHandler(...)` gắn vào những Channel nào?
-2. Tại sao `LineBasedFrameDecoder` cần nằm trong child pipeline?
-3. Parent `channelActive` có được gọi một lần mỗi khi client mới kết nối không?
-4. Vì sao parent `channelRead` chỉ quan sát accept nên phải forward message?
-5. `option(SO_BACKLOG)` và `childOption(TCP_NODELAY)` thuộc hai loại socket nào?
-6. `ChannelInitializer` tồn tại trong pipeline mãi không?
-7. Có thể gắn một instance `ByteToMessageDecoder` vào nhiều child pipeline không?
-8. Khi handler gọi `ctx.writeAndFlush(String)`, vì sao encoder phải nằm trước nó?
-9. Khi một child gặp exception và bị close, parent có bắt buộc phải close không?
-10. `Bootstrap.handler(...)` ở client có ý nghĩa giống `ServerBootstrap.handler(...)` ở server không?
-11. Vì sao `EmbeddedChannel` không kiểm tra được wiring accept của `ServerBootstrap`?
-12. Nếu child business handler gọi JDBC đồng bộ, client nào khác có thể bị ảnh hưởng?
+1. Which Channels do `ServerBootstrap.handler(...)` and `childHandler(...)` attach to?
+2. Why must `LineBasedFrameDecoder` live in the child pipeline?
+3. Is parent `channelActive` invoked every time a new client connects?
+4. Why must a parent `channelRead` handler that only observes accepts forward the message?
+5. Which two socket types do `option(SO_BACKLOG)` and `childOption(TCP_NODELAY)` configure?
+6. Does `ChannelInitializer` remain in the pipeline permanently?
+7. Can a single `ByteToMessageDecoder` instance be attached to multiple child pipelines?
+8. When a handler calls `ctx.writeAndFlush(String)`, why must the encoder precede it?
+9. When a child throws an exception and is closed, must the parent also close?
+10. Does `Bootstrap.handler(...)` on a client mean the same thing as `ServerBootstrap.handler(...)` on a server?
+11. Why can't `EmbeddedChannel` test `ServerBootstrap`'s accept wiring?
+12. If a child business handler executes synchronous JDBC, which other clients can be impacted?
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-**`ServerBootstrap.handler(...)` cấu hình handler cho parent listening Channel; `ServerBootstrap.childHandler(...)` cấu hình handler/initializer cho từng accepted child SocketChannel.** Parent thường phục vụ bind/accept và được quản lý bởi boss EventLoop; child trao đổi bytes, giải mã message, chạy business handler và phát phản hồi trên worker EventLoop. `option` tương ứng parent, `childOption` tương ứng child. Phân chia đúng hai pipeline giúp kiểm soát vòng đời từng kết nối, xử lý lỗi đúng phạm vi, đặt TLS/codec/backpressure đúng nơi, quản lý `ByteBuf` an toàn và kiểm thử hiệu quả bằng EmbeddedChannel kết hợp integration test TCP thật.
-
+**`ServerBootstrap.handler(...)` configures handlers for the parent listening Channel; `ServerBootstrap.childHandler(...)` configures handlers/initializers for each accepted child SocketChannel.** The parent normally handles bind/accept on the boss EventLoop; children exchange bytes, decode messages, run business handlers, and emit replies on worker EventLoops. `option` maps to parent, `childOption` maps to children. Cleanly separating these two pipelines lets you control per-connection lifecycles, isolate errors to the right scope, place TLS/codecs/backpressure accurately, manage `ByteBuf` safely, and test effectively using `EmbeddedChannel` paired with real TCP integration tests.

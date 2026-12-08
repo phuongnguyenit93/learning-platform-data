@@ -1,198 +1,198 @@
-# Dữ liệu tĩnh hay động, dày hay thưa, có thứ tự hay ngẫu nhiên
+# Static vs. Dynamic, Dense vs. Sparse, Ordered vs. Unordered Data
 
-Không có một cấu trúc dữ liệu tốt nhất cho mọi bài toán. Lựa chọn đúng phụ thuộc vào **cách dữ liệu thay đổi**, **mật độ phần tử đang tồn tại**, **các thao tác cần thực hiện** và **việc có cần duy trì thứ tự hay không**. Dữ liệu tĩnh có thể được tối ưu để đọc và truy vấn; dữ liệu động cần hỗ trợ cập nhật thường xuyên. Dữ liệu dày thường phù hợp với mảng liên tục; dữ liệu thưa cần tránh cấp phát cho những vị trí không có phần tử. Dữ liệu có thứ tự hỗ trợ tìm min/max, predecessor và range query; dữ liệu không duy trì thứ tự có thể tối ưu cho membership hoặc truy cập theo khóa.
+There is no single best data structure for every problem. The right choice depends on **how data changes**, **the density of existing elements**, **the operations required**, and **whether order must be maintained**. Static data can be optimized for reads and queries; dynamic data must support frequent updates. Dense data generally suits contiguous arrays; sparse data needs to avoid allocating space for absent positions. Ordered data supports min/max, predecessor, and range queries; data that does not maintain order can optimize for membership or key access.
 
-Bài thuộc chương **Lựa chọn và thiết kế** của module **COMPUTER_SCIENCE_DATA_STRUCTURES**. Module xây nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; đồng thời học bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để chọn cấu trúc phù hợp. Bài này cung cấp một khung quyết định theo ba trục: tĩnh/động, dày/thưa và có thứ tự/không duy trì thứ tự. Ta sẽ phân biệt các trục này với random access và dữ liệu ngẫu nhiên theo xác suất, so sánh những cấu trúc thường gặp, rồi áp dụng vào các tình huống thực tế.
+This lesson belongs to the **Selection and Design** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds foundations in data structures across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, while teaching invariants, operations, and time/memory complexity to select appropriate structures. This lesson provides a decision framework along three axes: static/dynamic, dense/sparse, and ordered/unordered. We will distinguish these axes from random access and probabilistically random data, compare common structures, and apply them to practical scenarios.
 
-## 1. Bắt đầu từ workload, không bắt đầu từ tên cấu trúc
+## 1. Start from the Workload, Not the Structure Name
 
-Trước khi chọn mảng, linked list, hash table hay cây, hãy mô tả workload: chương trình đọc, tìm, thêm, xóa, cập nhật và duyệt dữ liệu với tần suất nào.
+Before choosing an array, linked list, hash table, or tree, describe the workload: how frequently the program reads, searches, inserts, deletes, updates, and traverses data.
 
-Một cấu trúc cần được đánh giá trên ít nhất năm câu hỏi:
+A structure should be evaluated on at least five questions:
 
-1. Dữ liệu có thay đổi sau khi khởi tạo không?
-2. Có bao nhiêu vị trí có phần tử so với toàn bộ miền có thể có?
-3. Có cần duy trì thứ tự theo khóa không?
-4. Thao tác nào là thường xuyên và thao tác nào chỉ hiếm khi xảy ra?
-5. Giới hạn RAM, latency, throughput và tính nhất quán là gì?
+1. Does the data change after initialization?
+2. How many positions contain elements compared to the entire possible domain?
+3. Does key order need to be maintained?
+4. Which operations are frequent and which occur only rarely?
+5. What are the RAM, latency, throughput, and consistency constraints?
 
-Ví dụ, danh sách sản phẩm có thể được nạp một lần rồi truy vấn hàng nghìn lần. Một hàng đợi công việc lại liên tục nhận và lấy phần tử. Cùng chứa các bản ghi, nhưng hai workload cần cấu trúc khác nhau.
+For example, a product list might be loaded once and queried thousands of times. A job queue, by contrast, continuously receives and pops elements. Both store records, yet the two workloads require different structures.
 
-## 2. Dữ liệu tĩnh và dữ liệu động
+## 2. Static Data and Dynamic Data
 
-**Dữ liệu tĩnh** là dữ liệu mà tập phần tử hoặc nội dung ít thay đổi trong giai đoạn phục vụ truy vấn. Ta có thể xây dựng chỉ mục hoặc sắp xếp trước để tối ưu đọc.
+**Static data** is data whose element set or contents change little during the query-serving phase. Indexes can be built or sorted up front to optimize reads.
 
-**Dữ liệu động** là dữ liệu thường xuyên thêm, xóa hoặc cập nhật. Cấu trúc cần duy trì tính đúng đắn sau mỗi lần thay đổi và giữ chi phí cập nhật trong giới hạn chấp nhận được.
+**Dynamic data** is data that is frequently inserted, deleted, or updated. The structure must preserve correctness after each change and keep update costs within acceptable limits.
 
-| Đặc điểm | Tĩnh | Động |
+| Characteristic | Static | Dynamic |
 | --- | --- | --- |
-| Thay đổi dữ liệu | Hiếm hoặc theo đợt | Thường xuyên |
-| Xây dựng ban đầu | Có thể tốn công để tối ưu truy vấn | Cần hỗ trợ cập nhật liên tục |
-| Truy vấn | Thường chiếm phần lớn workload | Xen kẽ với cập nhật |
-| Ví dụ | Bảng tra cứu cấu hình, catalog theo ngày | Giỏ hàng, session, hàng đợi tác vụ |
-| Cấu trúc thường cân nhắc | Mảng đã sắp xếp, index tĩnh, CSR/CSC | Dynamic array, hash map, balanced tree, linked structure |
+| Data changes | Rare or batched | Frequent |
+| Initial build | Can invest effort to optimize queries | Must support continuous updates |
+| Queries | Usually dominate the workload | Interleaved with updates |
+| Examples | Configuration lookup table, daily catalog | Shopping cart, sessions, task queue |
+| Commonly considered structures | Sorted array, static index, CSR/CSC | Dynamic array, hash map, balanced tree, linked structure |
 
-“Tĩnh” không nhất thiết có nghĩa dữ liệu không bao giờ thay đổi. Nó có thể có nghĩa dữ liệu được xây dựng theo batch rồi chỉ đọc trong một khoảng thời gian. Một hệ thống có thể định kỳ tạo snapshot tĩnh mới từ nguồn dữ liệu động.
+“Static” does not necessarily mean data never changes. It can mean data is built in batches and then read-only for a period. A system can periodically generate a new static snapshot from a dynamic data source.
 
-## 3. Cấu trúc tĩnh: tối ưu cho đọc và truy vấn
+## 3. Static Structures: Optimized for Reads and Queries
 
-Khi dữ liệu không đổi, ta có thể trả chi phí ở giai đoạn xây dựng để giảm chi phí truy vấn:
+When data does not change, we can pay costs during the build phase to reduce query cost:
 
-- Sắp xếp khóa một lần rồi dùng binary search.
-- Tạo index hoặc bảng tra cứu phụ.
-- Nén dữ liệu theo thứ tự để tiết kiệm bộ nhớ.
-- Tiền tính kết quả hoặc prefix aggregate nếu workload cần.
-- Dùng mảng liên tục để tận dụng cache locality.
+- Sort keys once and use binary search.
+- Create secondary indexes or lookup tables.
+- Compress ordered data to save memory.
+- Precompute results or prefix aggregates if the workload requires them.
+- Use contiguous arrays to leverage cache locality.
 
-Ví dụ, một tập mã quốc gia được nạp lúc khởi động và không đổi trong ngày có thể lưu thành mảng đã sắp xếp. Tìm kiếm O(log n) và duyệt theo thứ tự đơn giản.
+For example, a set of country codes loaded at startup and unchanged throughout the day can be stored as a sorted array. Search is O(log n) and ordered traversal is simple.
 
-Đổi lại, nếu phải chèn một phần tử vào giữa mảng, các phần tử phía sau có thể phải dịch chuyển O(n). Vì vậy cấu trúc tĩnh phù hợp khi chi phí xây lại hoặc cập nhật theo batch là chấp nhận được.
+Conversely, if an element must be inserted into the middle of the array, trailing elements may have to shift O(n). Thus static structures fit when rebuild or batch-update costs are acceptable.
 
-## 4. Cấu trúc động: tối ưu cho cập nhật
+## 4. Dynamic Structures: Optimized for Updates
 
-Cấu trúc động được thiết kế để thêm, xóa hoặc cập nhật mà không phải xây lại toàn bộ dữ liệu.
+Dynamic structures are designed to insert, delete, or update without rebuilding the entire dataset.
 
-Một số lựa chọn:
-- Dynamic array: thêm cuối O(1) khấu hao; chèn/xóa giữa O(n).
-- Linked list: chèn/xóa O(1) khi đã có node hoặc vị trí; tìm node vẫn O(n).
-- Hash table: lookup/insert/delete O(1) kỳ vọng, không giữ thứ tự khóa.
-- Balanced BST: tìm/chèn/xóa O(log n), duy trì thứ tự.
-- Heap: thêm và lấy phần tử ưu tiên O(log n), xem phần tử ưu tiên nhất O(1).
+Several options:
+- Dynamic array: append O(1) amortized; middle insert/delete O(n).
+- Linked list: insert/delete O(1) once node or position is held; finding the node is still O(n).
+- Hash table: lookup/insert/delete O(1) expected, does not preserve key order.
+- Balanced BST: search/insert/delete O(log n), maintains order.
+- Heap: insert and extract priority element O(log n), peek highest-priority element O(1).
 
-Không nên chỉ nhìn độ phức tạp của một thao tác. Ví dụ linked list có chèn O(1) khi đã có node, nhưng nếu mỗi lần phải tìm vị trí theo khóa thì tổng chi phí vẫn O(n).
+Do not look only at the complexity of one operation. For instance, a linked list has O(1) insertion once the node is held, yet if every insertion must locate the position by key, total cost remains O(n).
 
-## 5. Tĩnh/động là thuộc tính workload, không phải tên kiểu dữ liệu
+## 5. Static/Dynamic Is a Workload Property, Not a Data Type Name
 
-Một mảng có thể được dùng cho dữ liệu tĩnh hoặc động. Mảng cố định kích thước có thể chứa dữ liệu cập nhật tại các vị trí; dynamic array có thể tăng capacity khi append. Ngược lại, một cây cân bằng có thể được xây một lần rồi chỉ truy vấn, dù bản thân cấu trúc hỗ trợ cập nhật động.
+An array can be used for static or dynamic data. A fixed-size array can hold data updated in place; a dynamic array can grow capacity on append. Conversely, a balanced tree can be built once and only queried afterward, even though the structure itself supports dynamic updates.
 
-Cần phân biệt:
-- **Workload tĩnh:** tập dữ liệu không đổi hoặc thay đổi rất ít.
-- **Workload động:** tập dữ liệu thường xuyên thay đổi.
-- **Static array:** vùng chứa có kích thước cố định hoặc không tự mở rộng.
-- **Dynamic array:** vùng chứa có khả năng thay đổi capacity.
+Distinguish among:
+- **Static workload:** dataset does not change or changes very rarely.
+- **Dynamic workload:** dataset changes frequently.
+- **Static array:** container with fixed size or no automatic expansion.
+- **Dynamic array:** container capable of changing capacity.
 
-Không suy ra workload chỉ từ tên container. Hãy xét tần suất cập nhật thực tế và chi phí xây lại.
+Do not infer workload solely from the container name. Examine actual update frequency and rebuild cost.
 
-## 6. Dữ liệu dày và dữ liệu thưa
+## 6. Dense Data and Sparse Data
 
-Giả sử có một miền gồm U vị trí có thể có, nhưng chỉ N vị trí đang chứa phần tử.
+Suppose there is a domain of U possible positions, yet only N positions currently contain elements.
 
-- **Dày (dense):** N gần U; phần lớn vị trí có dữ liệu.
-- **Thưa (sparse):** N nhỏ hơn U rất nhiều; phần lớn vị trí vắng mặt.
+- **Dense:** N is close to U; most positions hold data.
+- **Sparse:** N is much smaller than U; most positions are empty.
 
-Mật độ có thể mô tả bằng:
+Density can be expressed as:
 
 \[
 density=\frac{N}{U}.
 \]
 
-Nếu density gần 1, mảng liên tục thường hợp lý. Nếu density rất nhỏ và U lớn, cấp phát đủ U ô có thể lãng phí; hash map, sparse set hoặc danh sách các cặp chỉ số–giá trị có thể phù hợp hơn.
+If density is close to 1, a contiguous array usually makes sense. If density is very small and U is large, allocating all U slots can be wasteful; a hash map, sparse set, or list of index–value pairs may fit better.
 
-Ngưỡng “dày” hay “thưa” không cố định. Nó phụ thuộc kích thước mỗi giá trị, kích thước chỉ số, overhead của container, cache và thao tác cần thực hiện.
+The threshold between “dense” and “sparse” is not fixed. It depends on the size of each value, index size, container overhead, cache, and required operations.
 
-## 7. Biểu diễn dày: mảng liên tục
+## 7. Dense Representation: Contiguous Arrays
 
-Mảng dày lưu mọi vị trí trong một vùng nhớ liên tục. Với chỉ số i, địa chỉ phần tử được tính trực tiếp từ base address và offset, nên truy cập chỉ số O(1).
+A dense array stores every position in a contiguous memory block. Given index i, the element's address is computed directly from the base address and offset, making indexed access O(1).
 
-Ưu điểm:
-- Truy cập theo index O(1).
-- Duyệt tuần tự có locality tốt.
-- Ít metadata trên mỗi phần tử.
-- Phù hợp cho vector, ma trận dày, bảng nhỏ có miền gần đầy.
+Advantages:
+- O(1) indexed access.
+- Good locality for sequential traversal.
+- Minimal per-element metadata.
+- Fits vectors, dense matrices, and small tables with nearly full domains.
 
-Nhược điểm:
-- Cần cấp phát theo toàn bộ kích thước miền.
-- Nếu miền lớn nhưng ít phần tử được dùng, bộ nhớ bị lãng phí.
-- Chèn/xóa giữa mảng cần dịch chuyển phần tử.
-- Mở rộng dynamic array có thể cần cấp phát vùng mới và sao chép.
+Disadvantages:
+- Requires allocating across the entire domain size.
+- If the domain is large while few elements are used, memory is wasted.
+- Middle inserts/deletes require shifting elements.
+- Expanding a dynamic array may require allocating a new region and copying.
 
-Với ma trận m × n, dense storage cần O(mn) ô dù phần lớn giá trị bằng 0.
+For an m × n matrix, dense storage needs O(mn) cells even if most values are 0.
 
-## 8. Biểu diễn thưa: chỉ lưu phần tử đang tồn tại
+## 8. Sparse Representation: Storing Only Existing Elements
 
-Sparse representation chỉ lưu N phần tử thực tế cùng metadata xác định vị trí. Một số dạng thường gặp:
+Sparse representation stores only the N actual elements along with metadata identifying their positions. Common forms include:
 
-- Hash map: ánh xạ key hoặc coordinate tới value.
-- Danh sách cặp (index, value): gọn khi chỉ cần duyệt.
-- Sparse set: dùng dense array và sparse index cho miền khóa hữu hạn.
-- COO/CSR/CSC: lưu ma trận thưa theo tọa độ, hàng hoặc cột.
-- Adjacency list: lưu các cạnh thực sự có trong đồ thị.
+- Hash map: maps keys or coordinates to values.
+- List of `(index, value)` pairs: compact when only traversal is needed.
+- Sparse set: uses a dense array and sparse index for a bounded key domain.
+- COO/CSR/CSC: stores sparse matrices by coordinates, rows, or columns.
+- Adjacency list: stores edges actually present in a graph.
 
-Ví dụ miền ID từ 0 đến một tỷ nhưng chỉ có vài nghìn ID hoạt động. Một mảng một tỷ phần tử là không hợp lý; hash map hoặc danh sách ID đang hoạt động phù hợp hơn.
+For example, consider an ID domain from 0 to one billion with only a few thousand active IDs. An array of one billion elements is unreasonable; a hash map or list of active IDs fits better.
 
-Sparse representation thường giảm bộ nhớ theo số phần tử có mặt, nhưng thêm chi phí chỉ số, con trỏ hoặc hash metadata. Nếu dữ liệu trở nên gần dense, biểu diễn sparse có thể tốn hơn mảng.
+Sparse representations typically reduce memory proportional to present elements, while adding index, pointer, or hash metadata overhead. If data becomes nearly dense, a sparse representation can cost more than an array.
 
-## 9. Dense hay sparse trong đồ thị?
+## 9. Dense or Sparse in Graphs?
 
-Đồ thị có V đỉnh và E cạnh. Hai cách biểu diễn cơ bản:
+A graph has V vertices and E edges. Two basic representations:
 
-**Adjacency matrix** dùng ma trận V × V:
-- Bộ nhớ O(V²).
-- Kiểm tra có cạnh (u,v) trong O(1).
-- Duyệt hàng xóm của u cần O(V).
+**Adjacency matrix** uses a V × V matrix:
+- Memory O(V²).
+- Check edge (u,v) in O(1).
+- Traverse neighbors of u in O(V).
 
-**Adjacency list** lưu danh sách hàng xóm của từng đỉnh:
-- Bộ nhớ O(V+E) với đồ thị không hướng (mỗi cạnh thường xuất hiện hai lần trong danh sách).
-- Duyệt hàng xóm của u tốn O(degree(u)).
-- Kiểm tra một cạnh có thể O(degree(u)) nếu không có chỉ mục phụ.
+**Adjacency list** stores each vertex's list of neighbors:
+- Memory O(V+E) for undirected graphs (each edge typically appears twice across lists).
+- Traverse neighbors of u in O(degree(u)).
+- Checking an edge can take O(degree(u)) without a secondary index.
 
-| Đặc điểm | Adjacency matrix | Adjacency list |
+| Characteristic | Adjacency Matrix | Adjacency List |
 | --- | --- | --- |
-| Đồ thị dày | Thường phù hợp | Có thể vẫn dùng |
-| Đồ thị thưa | Lãng phí O(V²) | Thường phù hợp |
-| Kiểm tra cạnh | O(1) | O(degree(u)) thường gặp |
-| Duyệt hàng xóm | O(V) | O(degree(u)) |
-| Bộ nhớ | O(V²) | O(V+E) |
+| Dense graph | Usually suitable | Can still be used |
+| Sparse graph | Wastes O(V²) | Usually suitable |
+| Edge check | O(1) | O(degree(u)) typical |
+| Neighbor traversal | O(V) | O(degree(u)) |
+| Memory | O(V²) | O(V+E) |
 
-Với đồ thị có hướng, mỗi cạnh lưu trong danh sách của đỉnh nguồn; với đồ thị vô hướng, cần lưu cả hai chiều nếu dùng adjacency list thông thường.
+For directed graphs, each edge is stored in the source vertex's list; for undirected graphs, both directions must be stored when using a standard adjacency list.
 
-## 10. Có thứ tự và không duy trì thứ tự
+## 10. Ordered and Unordered
 
-Dữ liệu **có thứ tự (ordered)** được lưu hoặc truy vấn theo một quan hệ thứ tự xác định, thường là thứ tự tăng dần của khóa. Dữ liệu **không duy trì thứ tự (unordered)** không cam kết thứ tự duyệt theo khóa.
+**Ordered** data is stored or queried according to a defined ordering relation, typically ascending key order. **Unordered** data makes no guarantee about key traversal order.
 
-Từ “ngẫu nhiên” trong đề bài cần được hiểu theo nghĩa dữ liệu không được duy trì theo thứ tự khóa. Nó không đồng nghĩa với random access, cũng không có nghĩa các khóa phải tuân theo phân phối xác suất ngẫu nhiên.
+The term “unordered” (referred to casually in Vietnamese as “ngẫu nhiên” in the lesson title) should be understood as data not maintained in key order. It is neither synonymous with random access nor does it mean keys follow a random probability distribution.
 
-Ordered structures hữu ích khi cần:
+Ordered structures are useful when needing:
 - Min/max.
 - Predecessor/successor.
-- Range query.
-- Duyệt theo thứ tự.
-- Lấy top-k theo khóa hoặc thời gian.
+- Range queries.
+- Ordered traversal.
+- Top-k by key or timestamp.
 
-Unordered structures hữu ích khi:
-- Chủ yếu cần membership hoặc lookup theo khóa.
-- Không cần duyệt theo thứ tự.
-- Muốn tối ưu lookup kỳ vọng hoặc append.
+Unordered structures are useful when:
+- Membership or key lookup is primary.
+- Ordered traversal is not needed.
+- Optimizing expected lookup or append is desired.
 
-## 11. Hash table và balanced BST: không thứ tự so với có thứ tự
+## 11. Hash Table vs. Balanced BST: Unordered vs. Ordered
 
-Hash table dùng hàm băm để ánh xạ khóa tới bucket. Nó thường hỗ trợ lookup, insert và delete O(1) kỳ vọng, nhưng không duy trì thứ tự khóa. Worst case có thể O(n) khi hash phân bố xấu hoặc va chạm bất lợi.
+A hash table uses a hash function to map keys to buckets. It typically supports O(1) expected lookup, insert, and delete, without maintaining key order. Worst case can be O(n) under poor hash distribution or unfavorable collisions.
 
-Balanced BST như AVL hoặc Red-Black Tree duy trì thứ tự giữa các khóa:
+Balanced BSTs such as AVL or Red-Black Trees maintain order among keys:
 - Search, insert, delete O(log n).
-- Min/max O(log n) hoặc O(1) nếu giữ con trỏ cực trị.
-- Range query O(log n + r), với r là số kết quả.
+- Min/max O(log n), or O(1) if extremum pointers are maintained.
+- Range query O(log n + r), where r is the number of results.
 
-| Nhu cầu | Hash table | Balanced BST |
+| Need | Hash Table | Balanced BST |
 | --- | --- | --- |
-| Lookup theo khóa | O(1) kỳ vọng | O(log n) |
-| Thêm/xóa | O(1) kỳ vọng | O(log n) |
-| Duyệt tăng dần | Không đảm bảo | Có |
-| Predecessor/successor | Không tự nhiên | O(log n) |
-| Range query | Cần quét hoặc index phụ | O(log n + r) |
-| Worst-case lookup | Có thể O(n) | O(log n) nếu cây luôn cân bằng |
+| Lookup by key | O(1) expected | O(log n) |
+| Insert/delete | O(1) expected | O(log n) |
+| Ascending traversal | Not guaranteed | Yes |
+| Predecessor/successor | Not natural | O(log n) |
+| Range query | Requires scan or secondary index | O(log n + r) |
+| Worst-case lookup | Can be O(n) | O(log n) if tree stays balanced |
 
-Nếu chỉ cần ánh xạ ID sang bản ghi, hash table thường phù hợp. Nếu cần truy vấn tất cả khóa trong một khoảng, balanced BST hoặc sorted index phù hợp hơn.
+If you only need to map IDs to records, a hash table usually fits. If you need to query all keys within a range, a balanced BST or sorted index is more appropriate.
 
-## 12. Mảng đã sắp xếp: lựa chọn tốt cho dữ liệu tĩnh có thứ tự
+## 12. Sorted Arrays: A Good Choice for Ordered Static Data
 
-Mảng đã sắp xếp giữ các khóa theo thứ tự tăng dần. Binary search tìm khóa trong O(log n), min/max ở hai đầu O(1), và range query có thể định vị hai biên rồi duyệt r kết quả trong O(log n + r).
+A sorted array keeps keys in ascending order. Binary search finds a key in O(log n), min/max sit at both ends in O(1), and a range query can locate both bounds and iterate over r results in O(log n + r).
 
-Nhược điểm là chèn/xóa giữa mảng cần dịch chuyển O(n) phần tử. Vì vậy nó phù hợp khi:
-- Dữ liệu chủ yếu đọc.
-- Cập nhật có thể gom thành batch.
-- Cần duyệt tuần tự hoặc range scan nhanh.
-- Bộ nhớ liên tục và cache locality có lợi.
+The drawback is that middle insertions/deletions require shifting O(n) elements. Thus it fits when:
+- Data is mostly read.
+- Updates can be grouped into batches.
+- Fast sequential scans or range scans are needed.
+- Contiguous memory and cache locality are beneficial.
 
 ~~~python
 from bisect import bisect_left
@@ -200,11 +200,11 @@ from bisect import bisect_left
 
 class StaticSortedIndex:
     def __init__(self, pairs):
-        # Mỗi pair là (key, value); key phải duy nhất.
+        # Each pair is (key, value); keys must be unique.
         ordered = sorted(pairs, key=lambda pair: pair[0])
         keys = [key for key, _ in ordered]
         if len(keys) != len(set(keys)):
-            raise ValueError("Key phải duy nhất")
+            raise ValueError("Key must be unique")
 
         self.keys = tuple(keys)
         self.values = tuple(value for _, value in ordered)
@@ -230,155 +230,154 @@ assert catalog.get("B04") == "Mouse"
 assert catalog.get("Z99") is None
 ~~~
 
-Ví dụ cố định dữ liệu sau khi xây dựng. Nếu cần cập nhật thường xuyên, phải tạo index mới hoặc dùng cấu trúc hỗ trợ mutation hiệu quả hơn.
+This example freezes data after construction. If frequent updates are required, a new index must be created or a structure supporting more efficient mutation should be used.
 
-## 13. Dynamic array và linked list: cập nhật theo vị trí
+## 13. Dynamic Arrays and Linked Lists: Updating by Position
 
-Dynamic array lưu phần tử liên tục và dành capacity lớn hơn size hiện tại. Append thường O(1) khấu hao; khi hết capacity, cần cấp phát và sao chép O(n). Truy cập theo index O(1), nhưng chèn/xóa giữa O(n).
+A dynamic array stores elements contiguously and reserves capacity larger than current size. Append is typically O(1) amortized; when capacity runs out, allocating and copying costs O(n). Indexed access is O(1), while middle inserts/deletes cost O(n).
 
-Linked list lưu node riêng lẻ với liên kết next (và có thể prev):
-- Chèn/xóa O(1) nếu đã có node hoặc vị trí liên kết.
-- Tìm phần tử theo index hoặc khóa O(n).
-- Bộ nhớ có thêm pointer và allocation overhead.
-- Locality thường kém hơn array do node phân tán.
+A linked list stores individual nodes with next (and possibly prev) links:
+- O(1) insert/delete if the node or link position is already held.
+- O(n) to locate an element by index or key.
+- Memory incurs pointer and allocation overhead.
+- Locality is typically worse than arrays due to scattered nodes.
 
-| Thao tác | Dynamic array | Linked list |
+| Operation | Dynamic Array | Linked List |
 | --- | --- | --- |
-| Truy cập index i | O(1) | O(n) |
-| Append cuối | O(1) khấu hao | O(1) nếu giữ tail |
-| Chèn/xóa đầu | O(n) với array thường | O(1) |
-| Chèn/xóa sau node đã biết | O(n) do dịch chuyển | O(1) |
-| Duyệt tuần tự | Cache locality tốt | Theo pointer |
-| Bộ nhớ phụ | Capacity chưa dùng | Pointer/node overhead |
+| Access index i | O(1) | O(n) |
+| Append to end | O(1) amortized | O(1) if tail pointer is kept |
+| Insert/delete at front | O(n) for standard array | O(1) |
+| Insert/delete after known node | O(n) due to shifting | O(1) |
+| Sequential traversal | Good cache locality | Follows pointers |
+| Extra memory | Unused capacity | Pointer/node overhead |
 
-Chọn theo vị trí cập nhật và cách truy cập, không chỉ theo việc “có thêm/xóa hay không”.
+Choose based on update position and access patterns, not merely whether “inserts/deletes exist.”
 
-## 14. Heap: có ưu tiên nhưng không phải cấu trúc sắp xếp toàn phần
+## 14. Heap: Priority-Ordered, Not Totally Sorted
 
-Heap là lựa chọn khi cần truy xuất phần tử ưu tiên nhất, ví dụ task có deadline sớm nhất hoặc phần tử có priority nhỏ nhất.
+A heap is the choice when needing to extract the highest-priority element, such as the task with the earliest deadline or the item with the smallest priority key.
 
-Với binary min-heap:
-- Xem min ở root: O(1).
+With a binary min-heap:
+- Peek min at root: O(1).
 - Insert: O(log n).
 - Extract-min: O(log n).
-- Build heap từ n phần tử: O(n).
-- Tìm một khóa tùy ý: O(n) nếu không có index phụ.
+- Build heap from n elements: O(n).
+- Search an arbitrary key: O(n) without a secondary index.
 
-Heap duy trì quan hệ cha–con, không duy trì thứ tự toàn phần giữa mọi phần tử. Vì vậy không thể dùng heap thay balanced BST nếu cần range query hoặc predecessor/successor.
+A heap maintains a parent–child relation, not a total order across all elements. Hence a heap cannot replace a balanced BST if range queries or predecessor/successor lookups are needed.
 
-Heap phù hợp với priority queue động; nếu chỉ cần lấy min liên tục từ dữ liệu tĩnh đã sắp xếp, mảng đã sắp xếp có thể đơn giản hơn.
+A heap suits dynamic priority queues; if you only need to repeatedly take minimums from static sorted data, a sorted array can be simpler.
 
-## 15. Bảng quyết định theo ba trục
+## 15. Three-Axis Decision Table
 
-| Workload | Mật độ | Cần thứ tự? | Cấu trúc nên cân nhắc |
+| Workload | Density | Order Needed? | Structures to Consider |
 | --- | --- | --- | --- |
-| Tĩnh, đọc nhiều | Dày | Không | Mảng/array hoặc hash index được build trước |
-| Tĩnh, đọc nhiều | Dày | Có | Mảng đã sắp xếp |
-| Tĩnh, đọc nhiều | Thưa | Có | Sorted list of entries, sparse index, CSR/CSC |
-| Tĩnh, đọc nhiều | Thưa | Không | Hash map hoặc compact key-value array |
-| Động, cập nhật cuối | Dày | Không | Dynamic array |
-| Động, chèn/xóa tại node đã biết | Bất kỳ | Không | Linked list hoặc intrusive list |
-| Động, lookup theo khóa | Thưa | Không | Hash table |
-| Động, range query | Bất kỳ | Có | Balanced BST hoặc ordered index |
-| Động, lấy ưu tiên liên tục | Bất kỳ | Theo priority | Heap/priority queue |
-| Đồ thị lớn ít cạnh | Thưa | Không | Adjacency list |
-| Đồ thị nhỏ nhiều cạnh | Dày | Không | Adjacency matrix |
+| Static, read-heavy | Dense | No | Array or pre-built hash index |
+| Static, read-heavy | Dense | Yes | Sorted array |
+| Static, read-heavy | Sparse | Yes | Sorted list of entries, sparse index, CSR/CSC |
+| Static, read-heavy | Sparse | No | Hash map or compact key-value array |
+| Dynamic, tail updates | Dense | No | Dynamic array |
+| Dynamic, insert/delete at known node | Any | No | Linked list or intrusive list |
+| Dynamic, key lookup | Sparse | No | Hash table |
+| Dynamic, range query | Any | Yes | Balanced BST or ordered index |
+| Dynamic, repeated priority extraction | Any | By priority | Heap/priority queue |
+| Large graph with few edges | Sparse | No | Adjacency list |
+| Small graph with many edges | Dense | No | Adjacency matrix |
 
-Bảng chỉ là điểm bắt đầu. Kích thước dữ liệu, phân bố khóa, tỷ lệ đọc/ghi, cache, concurrency và API cụ thể có thể làm lựa chọn thay đổi.
+The table is only a starting point. Data size, key distribution, read/write ratios, caching, concurrency, and specific APIs can shift the choice.
 
-## 16. Độ phức tạp chưa đủ: locality, allocation và overhead
+## 16. Complexity Alone Is Not Enough: Locality, Allocation, and Overhead
 
-Hai cấu trúc có cùng Big-O có thể có hiệu năng thực tế rất khác.
+Two structures with the same Big-O can have vastly different real-world performance.
 
-Mảng thường có locality tốt vì phần tử nằm liên tục. CPU cache có thể nạp trước các phần tử kế tiếp khi duyệt tuần tự. Linked list có thể phải đi theo pointer tới các node nằm rải rác, gây cache miss.
+Arrays typically have good locality because elements lie contiguously. The CPU cache can prefetch subsequent elements during sequential traversal. A linked list may have to follow pointers to scattered nodes, causing cache misses.
 
-Hash table có lookup kỳ vọng O(1), nhưng cần tính:
-- Load factor và số lần resize.
+A hash table has O(1) expected lookup, yet one must factor in:
+- Load factor and number of resizes.
 - Hash computation.
 - Collision handling.
-- Bucket metadata và unused capacity.
-- Cache misses khi truy cập bucket.
+- Bucket metadata and unused capacity.
+- Cache misses when accessing buckets.
 
-Tree có O(log n) nhưng mỗi bước có thể là pointer traversal và branch. Một sorted array có O(log n) binary search nhưng locality và footprint có thể tốt hơn với dữ liệu vừa cache.
+Trees have O(log n), but each step may involve pointer traversal and branching. A sorted array has O(log n) binary search, yet its locality and footprint can perform better on cache-sized datasets.
 
-Hãy đo cả latency, throughput, memory footprint và chi phí cập nhật; Big-O là công cụ loại trừ và định hướng, không phải benchmark.
+Measure latency, throughput, memory footprint, and update costs; Big-O is a tool for elimination and guidance, not a benchmark.
 
-## 17. Thay đổi workload và chuyển đổi cấu trúc
+## 17. Workload Shifts and Structure Transitions
 
-Một hệ thống có thể bắt đầu tĩnh rồi trở thành động, hoặc dữ liệu thưa dần trở nên dày. Không nhất thiết phải giữ một định dạng duy nhất suốt vòng đời.
+A system may start static and become dynamic, or sparse data may gradually grow dense. You do not necessarily have to keep a single format for the entire lifecycle.
 
-Ví dụ:
-- Nạp dữ liệu vào COO, sau đó chuyển CSR để chạy nhiều phép A×x.
-- Xây mảng đã sắp xếp từ batch, rồi thay bằng balanced tree khi cần cập nhật thường xuyên.
-- Dùng hash map cho dữ liệu thưa; nếu miền nhỏ và mật độ tăng cao, cân nhắc chuyển sang array/bitset.
-- Giữ heap cho lịch công việc, nhưng dùng map phụ để tìm task theo ID.
+For example:
+- Load data into COO, then convert to CSR to run many A×x operations.
+- Build a sorted array from a batch, then replace with a balanced tree when frequent updates are needed.
+- Use a hash map for sparse data; if the domain is small and density rises high, consider switching to an array/bitset.
+- Keep a heap for job scheduling, while using a secondary map to find tasks by ID.
 
-Chuyển đổi có chi phí xây dựng và cần thời điểm nhất quán. Nếu hệ thống vẫn phục vụ truy vấn trong lúc chuyển, có thể cần snapshot, copy-on-write hoặc cơ chế publish phiên bản mới sau khi xây xong.
+Transitioning incurs build cost and requires a consistent cutover point. If the system continues serving queries during conversion, snapshots, copy-on-write, or a mechanism to publish the new version after building may be required.
 
-## 18. Ví dụ: chọn cấu trúc cho ba bài toán
+## 18. Example: Choosing Structures for Three Problems
 
-**Bảng tra cứu mã sản phẩm theo batch**
-- Dữ liệu được nạp mỗi đêm, ban ngày chủ yếu đọc.
-- Cần tìm theo mã và duyệt theo thứ tự.
-- Sorted array phù hợp nếu range scan quan trọng; hash map phù hợp nếu chỉ lookup chính xác.
+**Batch-Loaded Product Code Lookup Table**
+- Data is loaded nightly and mostly read during the day.
+- Needs lookup by code and ordered traversal.
+- Sorted array fits if range scans matter; hash map fits if only exact lookups are needed.
 
-**Giỏ hàng đang thay đổi**
-- Người dùng thêm/xóa sản phẩm liên tục.
-- Cần tra số lượng theo product ID.
-- Hash map phù hợp cho lookup/update theo khóa; nếu cần thứ tự hiển thị, có thể giữ thêm danh sách ID hoặc sắp xếp khi render.
+**Changing Shopping Cart**
+- Users continuously add/remove products.
+- Needs quantity lookup by product ID.
+- Hash map fits key-based lookup/update; if display order is needed, an ID list can also be kept or items sorted at render time.
 
-**Đồ thị quan hệ có hàng triệu đỉnh nhưng ít cạnh**
-- Miền đỉnh lớn, số cạnh trên mỗi đỉnh nhỏ.
-- Adjacency list tiết kiệm bộ nhớ và duyệt hàng xóm theo degree.
-- Adjacency matrix chỉ phù hợp nếu đồ thị đủ dày hoặc cần kiểm tra cạnh O(1) với miền nhỏ.
+**Relationship Graph with Millions of Vertices but Few Edges**
+- Large vertex domain, small edge count per vertex.
+- Adjacency list saves memory and traverses neighbors proportional to degree.
+- Adjacency matrix fits only if the graph is sufficiently dense or O(1) edge checks are needed on a small domain.
 
-Mỗi bài toán có thể dùng nhiều cấu trúc cùng lúc. Một cấu trúc chính lưu dữ liệu, cấu trúc phụ làm index cho thao tác thường xuyên.
+Each problem can combine multiple structures simultaneously. A primary structure stores data while secondary structures serve as indexes for frequent operations.
 
-## 19. Lỗi thường gặp khi lựa chọn
+## 19. Common Selection Mistakes
 
-| Sai lầm | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to Avoid |
 | --- | --- | --- |
-| Đồng nhất workload tĩnh với static array | Bỏ qua khả năng dùng tree/hash cho dữ liệu đọc-only | Phân biệt workload và container |
-| Dùng mảng theo toàn bộ miền dù dữ liệu thưa | Lãng phí bộ nhớ | Tính N/U và metadata |
-| Dùng sparse structure cho dữ liệu gần dense | Pointer/index overhead lớn | Ước lượng memory crossover |
-| Dùng hash table khi cần range query | Phải quét hoặc sort bổ sung | Chọn ordered index |
-| Dùng linked list chỉ vì có insert/delete | Tìm vị trí vẫn O(n), locality kém | Xem vị trí cập nhật có được biết trước không |
-| Dùng heap để tìm predecessor | Heap không duy trì thứ tự toàn phần | Dùng balanced BST hoặc sorted index |
-| Chỉ nhìn Big-O | Bỏ qua cache, allocation và resize | Benchmark workload đại diện |
-| Không tính chi phí chuyển đổi | Rebuild gây latency hoặc memory spike | Lập kế hoạch batch/snapshot |
-| Hiểu “ngẫu nhiên” là random access | Chọn sai tiêu chí | Phân biệt unordered, random distribution và random access |
+| Equating static workload with static array | Misses using trees/hashes for read-only data | Distinguish workload from container |
+| Allocating an array for the entire domain on sparse data | Wastes memory | Compute N/U and metadata |
+| Using a sparse structure for nearly dense data | High pointer/index overhead | Estimate memory crossover |
+| Using a hash table when range queries are needed | Requires scanning or extra sorting | Choose an ordered index |
+| Using a linked list just because inserts/deletes exist | Finding position is still O(n), poor locality | Check whether update position is known beforehand |
+| Using a heap to find predecessors | Heap does not maintain total order | Use balanced BST or sorted index |
+| Looking only at Big-O | Ignores cache, allocations, and resizes | Benchmark representative workloads |
+| Ignoring conversion cost | Rebuilds cause latency or memory spikes | Plan batching/snapshots |
+| Interpreting “unordered” as random access | Wrong selection criteria | Distinguish unordered, random distribution, and random access |
 
-## 20. Quy trình thiết kế và câu hỏi tự kiểm tra
+## 20. Design Process and Self-Check Questions
 
-### Quy trình chọn
+### Selection Process
 
-1. **Mô tả workload:** liệt kê lookup, scan, insert, delete, update, range và priority operations.
-2. **Đánh giá tính động:** dữ liệu có đổi từng thao tác, theo batch hay hầu như bất biến?
-3. **Đo mật độ:** xác định miền U, số phần tử N và tỷ lệ N/U.
-4. **Xác định yêu cầu thứ tự:** có cần min/max, predecessor, successor, range scan hoặc ordered iteration không?
-5. **Chọn ứng viên:** array, dynamic array, linked list, hash table, balanced tree, heap, sparse representation hoặc graph representation.
-6. **So sánh chi phí:** thời gian trung bình/worst-case, bộ nhớ, khởi tạo, resize và cập nhật.
-7. **Xét locality:** dữ liệu liên tục hay pointer-heavy; có vừa cache không?
-8. **Xem xét kết hợp:** dùng cấu trúc chính và index phụ nếu workload có nhiều kiểu truy vấn.
-9. **Đo trên dữ liệu thật:** benchmark cả tỷ lệ thao tác, phân bố khóa và kích thước dữ liệu.
-10. **Định kỳ đánh giá lại:** workload thay đổi có thể khiến cấu trúc từng phù hợp trở thành nút thắt.
+1. **Describe the workload:** list lookup, scan, insert, delete, update, range, and priority operations.
+2. **Assess dynamism:** does data change per operation, in batches, or stay mostly immutable?
+3. **Measure density:** determine domain U, element count N, and ratio N/U.
+4. **Identify ordering needs:** are min/max, predecessor, successor, range scan, or ordered iteration required?
+5. **Choose candidates:** array, dynamic array, linked list, hash table, balanced tree, heap, sparse representation, or graph representation.
+6. **Compare costs:** average/worst-case time, memory, initialization, resizing, and updates.
+7. **Examine locality:** is data contiguous or pointer-heavy; does it fit in cache?
+8. **Consider hybrids:** use a primary structure and secondary indexes if the workload has multiple query types.
+9. **Measure on real data:** benchmark operation ratios, key distribution, and data size.
+10. **Re-evaluate periodically:** shifting workloads can turn a once-suitable structure into a bottleneck.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Dữ liệu tĩnh khác dữ liệu động ở đặc điểm workload nào?
-2. Vì sao workload tĩnh có thể hưởng lợi từ mảng đã sắp xếp?
-3. Mật độ N/U giúp quyết định dense hay sparse như thế nào?
-4. Vì sao sparse representation có thể tốn hơn dense khi dữ liệu gần đầy?
-5. Adjacency matrix và adjacency list khác nhau về bộ nhớ và thao tác nào?
-6. Hash table có ưu thế gì so với balanced BST khi chỉ lookup theo khóa?
-7. Balanced BST cung cấp truy vấn nào mà hash table không tự nhiên hỗ trợ?
-8. Vì sao linked list chèn O(1) nhưng tìm theo khóa vẫn O(n)?
-9. Heap duy trì bất biến nào và không hỗ trợ tốt loại truy vấn nào?
-10. “Không duy trì thứ tự” khác random access ra sao?
-11. Vì sao Big-O chưa đủ để dự đoán latency thực tế?
-12. Khi nào nên dùng nhiều cấu trúc dữ liệu kết hợp?
-13. Chi phí chuyển đổi từ COO sang CSR cần được tính vào workload thế nào?
-14. Nếu tỷ lệ đọc/ghi thay đổi, khi nào nên xem xét thiết kế lại cấu trúc?
+1. How does static data differ from dynamic data in workload characteristics?
+2. Why can a static workload benefit from a sorted array?
+3. How does density N/U help decide between dense and sparse?
+4. Why can a sparse representation cost more than a dense one when data is nearly full?
+5. How do an adjacency matrix and an adjacency list differ in memory and operations?
+6. What advantage does a hash table have over a balanced BST when only looking up by key?
+7. Which queries does a balanced BST provide that a hash table does not natively support?
+8. Why does a linked list have O(1) insertion yet O(n) key search?
+9. What invariant does a heap maintain, and what query types does it not support well?
+10. How does “unordered” differ from random access?
+11. Why is Big-O alone insufficient to predict real-world latency?
+12. When should multiple data structures be combined?
+13. How should the conversion cost from COO to CSR be factored into a workload?
+14. If the read/write ratio changes, when should redesigning the structure be considered?
 
-**Ghi nhớ:** Hãy chọn cấu trúc theo workload. Tĩnh/động mô tả tần suất thay đổi; dày/thưa mô tả số phần tử thực tế so với miền có thể có; có thứ tự/không duy trì thứ tự mô tả khả năng truy vấn và duyệt theo khóa. Mảng liên tục phù hợp dữ liệu dày và truy cập index; sparse representation tiết kiệm khi phần tử thưa; hash table phù hợp lookup không cần thứ tự; balanced BST phù hợp range query; heap phù hợp truy xuất theo ưu tiên. Luôn tính cả độ phức tạp, bộ nhớ, locality và chi phí cập nhật trên workload thực tế.
-
+**Takeaway:** Choose structures according to the workload. Static/dynamic describes change frequency; dense/sparse describes actual elements relative to the possible domain; ordered/unordered describes query and traversal capabilities by key. Contiguous arrays fit dense data and indexed access; sparse representations save space when elements are sparse; hash tables fit unordered lookups; balanced BSTs fit range queries; heaps fit priority-based retrieval. Always account for complexity, memory, locality, and update costs on realistic workloads.

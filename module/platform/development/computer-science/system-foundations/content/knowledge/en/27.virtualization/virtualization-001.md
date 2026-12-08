@@ -1,40 +1,40 @@
-# Ảo hóa phần cứng và mục đích chia sẻ một máy vật lý
+# Hardware Virtualization and the Purpose of Sharing a Physical Machine
 
-Một máy chủ vật lý có thể sở hữu nhiều lõi CPU, dung lượng RAM lớn, ổ lưu trữ và các giao diện mạng. Nếu mỗi ứng dụng phải có một máy riêng, nhiều tài nguyên có thể bị bỏ phí, chi phí vận hành tăng và việc triển khai hệ thống trở nên cồng kềnh. **Ảo hóa phần cứng** cho phép chia một máy vật lý thành nhiều **máy ảo** (*virtual machine – VM*) để các hệ điều hành và ứng dụng khác nhau cùng sử dụng tài nguyên của máy đó.
+A physical server can have multiple CPU cores, large RAM capacity, storage drives, and network interfaces. If every application required its own dedicated machine, significant resources would be wasted, operating costs would increase, and system deployment would become cumbersome. **Hardware virtualization** makes it possible to partition one physical machine into multiple **virtual machines (VMs)** so that different operating systems and applications can share that machine's resources.
 
-Mỗi máy ảo được trình bày như một máy tính có CPU, bộ nhớ, đĩa và thiết bị mạng ảo. Phần mềm **hypervisor** (còn gọi là virtual machine monitor – VMM) quản lý việc tạo máy ảo, phân phối tài nguyên và kiểm soát truy cập tới phần cứng. Nhờ lớp trung gian này, nhiều hệ điều hành khách (*guest operating systems*) có thể hoạt động trên cùng một máy chủ.
+Each virtual machine is presented as a computer with a virtual CPU, memory, disks, and network devices. The **hypervisor** software (also called a virtual machine monitor – VMM) manages VM creation, resource allocation, and hardware access control. Thanks to this intermediate layer, multiple **guest operating systems** can run on the same server.
 
-Bài này thuộc chương **Ảo hóa** trong lộ trình nền tảng hệ thống máy tính. Trọng tâm là hiểu máy ảo chia sẻ phần cứng như thế nào, vai trò của hypervisor, các cơ chế ảo hóa CPU, bộ nhớ và thiết bị, cũng như lợi ích và giới hạn khi hợp nhất nhiều workload trên một máy vật lý.
+This lesson belongs to the **Virtualization** chapter in the computer system foundations track. The focus is on understanding how virtual machines share hardware, the role of the hypervisor, the mechanisms for virtualizing CPU, memory, and devices, as well as the benefits and limitations of consolidating multiple workloads on a single physical machine.
 
-## 1. Từ một máy vật lý đến nhiều máy ảo
+## 1. From One Physical Machine to Many Virtual Machines
 
-Máy vật lý, còn gọi là **host** hoặc máy chủ vật lý, có phần cứng thực: bộ xử lý, RAM, bộ điều khiển lưu trữ, ổ đĩa, card mạng và các thiết bị ngoại vi. Hệ điều hành cài trực tiếp trên máy vật lý hoặc hypervisor quản lý phần cứng đó.
+A physical machine, also called a **host** or physical server, has real hardware: processors, RAM, storage controllers, disk drives, network cards, and peripheral devices. An operating system installed directly on the physical machine or a hypervisor manages that hardware.
 
-**Máy ảo** là một môi trường máy tính được tạo bằng phần mềm và phần cứng hỗ trợ ảo hóa. Hệ điều hành bên trong VM nhìn thấy một tập tài nguyên ảo như CPU ảo, RAM được cấp, đĩa ảo và card mạng ảo. Hệ điều hành đó được gọi là **guest OS** (hệ điều hành khách).
+A **virtual machine** is a computing environment created using software and hardware virtualization support. The operating system inside the VM sees a set of virtual resources such as virtual CPUs, allocated RAM, virtual disks, and virtual network cards. That operating system is called the **guest OS**.
 
-Ví dụ, một máy chủ có 32 lõi CPU logic và 128 GiB RAM có thể chạy nhiều VM:
+For example, a server with 32 logical CPU cores and 128 GiB of RAM can run multiple VMs:
 
-| Máy ảo | CPU ảo được cấu hình | RAM được cấu hình | Vai trò ví dụ |
+| Virtual Machine | Configured Virtual CPUs | Configured RAM | Example Role |
 |---|---:|---:|---|
-| VM A | 4 vCPU | 16 GiB | Ứng dụng web |
-| VM B | 8 vCPU | 32 GiB | Cơ sở dữ liệu |
-| VM C | 2 vCPU | 8 GiB | Máy chủ kiểm thử |
-| VM D | 4 vCPU | 16 GiB | Dịch vụ nội bộ |
+| VM A | 4 vCPU | 16 GiB | Web application |
+| VM B | 8 vCPU | 32 GiB | Database |
+| VM C | 2 vCPU | 8 GiB | Testing server |
+| VM D | 4 vCPU | 16 GiB | Internal service |
 
-Các con số trên là cấu hình minh họa. Chúng không có nghĩa hypervisor đã dành riêng đúng số lõi vật lý tương ứng cho từng VM. Cách lập lịch vCPU, cấp phát RAM, giới hạn tài nguyên và mức độ overcommit phụ thuộc cấu hình hypervisor và tải thực tế.
+The numbers above are illustrative configurations. They do not mean the hypervisor has dedicated the exact corresponding number of physical cores exclusively to each VM. How vCPUs are scheduled, how RAM is allocated, resource limits, and the degree of overcommit depend on the hypervisor configuration and actual workload.
 
 ~~~mermaid
 flowchart TB
-    subgraph HOST["Một máy chủ vật lý"]
+    subgraph HOST["One physical server"]
         H["Hypervisor"]
-        subgraph VMS["Các máy ảo độc lập"]
-            A["VM A<br/>Guest OS + ứng dụng A"]
-            B["VM B<br/>Guest OS + ứng dụng B"]
-            C["VM C<br/>Guest OS + ứng dụng C"]
+        subgraph VMS["Independent virtual machines"]
+            A["VM A<br/>Guest OS + application A"]
+            B["VM B<br/>Guest OS + application B"]
+            C["VM C<br/>Guest OS + application C"]
         end
-        CPU["CPU vật lý"]
-        RAM["RAM vật lý"]
-        IO["Lưu trữ và thiết bị mạng"]
+        CPU["Physical CPU"]
+        RAM["Physical RAM"]
+        IO["Storage and network devices"]
         H --- CPU
         H --- RAM
         H --- IO
@@ -44,45 +44,45 @@ flowchart TB
     end
 ~~~
 
-Sơ đồ thể hiện ý tưởng chia sẻ tài nguyên. Các VM có môi trường hệ điều hành riêng nhưng cùng phụ thuộc vào năng lực và tình trạng của máy chủ vật lý.
+The diagram illustrates the concept of resource sharing. The VMs have their own operating system environments, yet all depend on the capacity and health of the physical server.
 
-## 2. Hypervisor là gì?
+## 2. What Is a Hypervisor?
 
-**Hypervisor** là lớp phần mềm quản lý máy ảo. Nó tạo và vận hành VM, trình bày phần cứng ảo cho guest OS, lập lịch CPU ảo, quản lý bộ nhớ và kiểm soát các yêu cầu I/O. Hypervisor cũng thực thi các chính sách giới hạn và cách ly giữa các VM.
+A **hypervisor** is the software layer that manages virtual machines. It creates and operates VMs, presents virtual hardware to the guest OS, schedules virtual CPUs, manages memory, and controls I/O requests. The hypervisor also enforces resource limits and isolation policies between VMs.
 
-Có hai cách triển khai thường gặp:
+There are two common deployment models:
 
-### Hypervisor loại 1 (bare-metal)
+### Type 1 Hypervisor (Bare-Metal)
 
-Hypervisor loại 1 chạy trực tiếp trên phần cứng máy chủ. Nó quản lý tài nguyên vật lý và cung cấp môi trường cho các VM. Đây là mô hình phổ biến trong trung tâm dữ liệu và nền tảng máy chủ ảo hóa.
+A Type 1 hypervisor runs directly on the server hardware. It manages physical resources and provides the environment for VMs. This is the common model in data centers and virtualized server platforms.
 
 ~~~mermaid
 flowchart TB
-    subgraph TYPE1["Hypervisor loại 1"]
-        VM1["VM 1: Guest OS + ứng dụng"]
-        VM2["VM 2: Guest OS + ứng dụng"]
+    subgraph TYPE1["Type 1 Hypervisor"]
+        VM1["VM 1: Guest OS + application"]
+        VM2["VM 2: Guest OS + application"]
         HV["Hypervisor"]
-        HW["Phần cứng máy chủ"]
+        HW["Server hardware"]
         VM1 --> HV
         VM2 --> HV
         HV --> HW
     end
 ~~~
 
-Ưu điểm của mô hình này là đường quản lý tài nguyên trực tiếp và ít phụ thuộc vào một hệ điều hành host đa dụng. Tuy vậy, hypervisor vẫn là phần mềm phức tạp cần được cấu hình, cập nhật và bảo vệ.
+The advantage of this model is a direct resource management path with less dependency on a general-purpose host operating system. Even so, a hypervisor remains complex software that must be configured, updated, and secured.
 
-### Hypervisor loại 2 (hosted)
+### Type 2 Hypervisor (Hosted)
 
-Hypervisor loại 2 chạy như một ứng dụng trên hệ điều hành host. Nó dùng các dịch vụ và trình điều khiển thiết bị của hệ điều hành đó để truy cập phần cứng.
+A Type 2 hypervisor runs as an application on top of a host operating system. It uses that operating system's services and device drivers to access hardware.
 
 ~~~mermaid
 flowchart TB
-    subgraph TYPE2["Hypervisor loại 2"]
-        VM1["VM 1: Guest OS + ứng dụng"]
-        VM2["VM 2: Guest OS + ứng dụng"]
-        HV["Ứng dụng hypervisor"]
-        HOST["Hệ điều hành host"]
-        HW["Phần cứng máy tính"]
+    subgraph TYPE2["Type 2 Hypervisor"]
+        VM1["VM 1: Guest OS + application"]
+        VM2["VM 2: Guest OS + application"]
+        HV["Hypervisor application"]
+        HOST["Host operating system"]
+        HW["Computer hardware"]
         VM1 --> HV
         VM2 --> HV
         HV --> HOST
@@ -90,160 +90,160 @@ flowchart TB
     end
 ~~~
 
-Mô hình hosted thuận tiện cho máy cá nhân, học tập, thử nghiệm nhiều hệ điều hành hoặc chạy môi trường kiểm thử. Hiệu năng và khả năng truy cập thiết bị còn phụ thuộc hệ điều hành host.
+The hosted model is convenient for personal computers, learning, trying multiple operating systems, or running test environments. Performance and device access capabilities also depend on the host operating system.
 
-| Tiêu chí | Loại 1 | Loại 2 |
+| Criterion | Type 1 | Type 2 |
 |---|---|---|
-| Vị trí chạy | Trực tiếp trên phần cứng | Trên một hệ điều hành host |
-| Môi trường thường gặp | Máy chủ, trung tâm dữ liệu, hạ tầng đám mây | Máy cá nhân, phòng lab, môi trường phát triển |
-| Phụ thuộc hệ điều hành host đa dụng | Không cần lớp host đa dụng theo mô hình hosted | Có |
-| Quản lý thiết bị | Qua hypervisor và các thành phần quản lý liên quan | Thường đi qua hệ điều hành host |
+| Execution layer | Directly on hardware | On top of a host operating system |
+| Common environments | Servers, data centers, cloud infrastructure | Personal computers, labs, development environments |
+| Dependency on a general-purpose host OS | Does not require a general-purpose host layer as in the hosted model | Yes |
+| Device management | Through the hypervisor and related management components | Typically goes through the host operating system |
 
-Ranh giới giữa hai loại có thể khác nhau ở từng sản phẩm; một số nền tảng có kiến trúc quản lý lai hoặc thành phần điều khiển chạy trong một hệ điều hành đặc biệt. Khi đánh giá sản phẩm, cần xem kiến trúc triển khai thực tế thay vì chỉ dựa vào tên gọi.
+The boundary between the two types can vary across products; some platforms have a hybrid management architecture or control components running in a specialized operating system. When evaluating a product, you should examine the actual deployment architecture rather than relying solely on the label.
 
-## 3. CPU ảo: vCPU dùng CPU vật lý như thế nào?
+## 3. Virtual CPU: How Do vCPUs Use Physical CPUs?
 
-Trong VM, guest OS nhìn thấy một hoặc nhiều **CPU ảo** (*virtual CPU – vCPU*). Hypervisor lập lịch vCPU lên các CPU logic của máy vật lý. Một vCPU không nhất thiết gắn cố định với một lõi vật lý; nó có thể được chạy luân phiên trên các CPU logic khác nhau theo chính sách lập lịch.
+Inside a VM, the guest OS sees one or more **virtual CPUs (vCPUs)**. The hypervisor schedules vCPUs onto the physical machine's logical CPUs. A vCPU is not necessarily pinned permanently to a single physical core; it can run across different logical CPUs according to scheduling policies.
 
-Ví dụ, máy chủ có 8 CPU logic nhưng tổng cấu hình của các VM là 16 vCPU. Điều này có thể hoạt động vì các VM thường không sử dụng tất cả vCPU cùng một lúc. Hypervisor phân chia thời gian CPU cho các vCPU. Đây là **overcommit CPU**. Nếu nhiều VM cùng có tải tính toán cao, chúng phải tranh chấp thời gian xử lý và độ trễ có thể tăng.
+For example, a server has 8 logical CPUs, but the total configuration across VMs is 16 vCPUs. This can work because VMs generally do not use all vCPUs simultaneously. The hypervisor time-slices CPU time among the vCPUs. This is **CPU overcommit**. If multiple VMs experience high compute loads at the same time, they must contend for processing time and latency can increase.
 
-### Vì sao CPU cần hỗ trợ ảo hóa?
+### Why Do CPUs Need Virtualization Support?
 
-CPU có các mức đặc quyền để bảo vệ hệ thống. Mã ứng dụng thường chạy ở chế độ ít đặc quyền; kernel cần quyền cao hơn để quản lý bộ nhớ, thiết bị và các thao tác hệ thống. Nếu nhiều guest OS cùng chạy, mỗi guest cần cảm giác rằng nó có thể quản lý máy của mình, trong khi hypervisor vẫn phải giữ quyền kiểm soát phần cứng thật.
+CPUs have privilege levels to protect the system. Application code usually runs in a less privileged mode; the kernel needs higher privileges to manage memory, devices, and system operations. If multiple guest OSes run concurrently, each guest needs the illusion that it can manage its own machine, while the hypervisor must retain control over the real hardware.
 
-Các công nghệ hỗ trợ ảo hóa CPU như Intel VT-x và AMD-V cung cấp chế độ thực thi và cơ chế chuyển điều khiển phù hợp cho hypervisor. Tên và chi tiết triển khai phụ thuộc nhà sản xuất CPU.
+CPU virtualization technologies such as Intel VT-x and AMD-V provide appropriate execution modes and control-transfer mechanisms for the hypervisor. Specific names and implementation details depend on the CPU vendor.
 
-Khi guest thực hiện một thao tác cần hypervisor kiểm soát, CPU có thể chuyển điều khiển sang hypervisor qua cơ chế thoát VM (*VM exit*). Hypervisor xử lý hoặc mô phỏng kết quả cần thiết rồi cho guest tiếp tục bằng cơ chế vào VM (*VM entry*). Không phải mọi lệnh của guest đều cần thoát VM; phần lớn lệnh thông thường có thể chạy trực tiếp trên CPU trong chế độ được ảo hóa.
+When a guest performs an operation requiring hypervisor control, the CPU can transfer control to the hypervisor via a **VM exit**. The hypervisor handles or emulates the required result and then resumes the guest via a **VM entry**. Not every guest instruction requires a VM exit; most ordinary instructions can run directly on the CPU in virtualized mode.
 
 ~~~mermaid
 flowchart TD
-    G["Guest OS đang chạy trên vCPU"] --> OP{"Thao tác cần hypervisor xử lý?"}
-    OP -->|Không| RUN["CPU thực thi lệnh guest"]
+    G["Guest OS running on vCPU"] --> OP{"Operation requires hypervisor handling?"}
+    OP -->|No| RUN["CPU executes guest instruction"]
     RUN --> G
-    OP -->|Có| EXIT["VM exit: chuyển điều khiển"]
-    EXIT --> HV["Hypervisor kiểm tra và xử lý"]
-    HV --> ENTRY["VM entry: cho guest chạy tiếp"]
+    OP -->|Yes| EXIT["VM exit: transfer control"]
+    EXIT --> HV["Hypervisor inspects and handles"]
+    HV --> ENTRY["VM entry: resume guest execution"]
     ENTRY --> G
 ~~~
 
-Nhờ hỗ trợ phần cứng, hypervisor không cần phải dịch lại mọi lệnh CPU thông thường. Tuy nhiên, việc quản lý ngắt, bộ định thời, trạng thái CPU, thiết bị và các thao tác đặc quyền vẫn cần phối hợp giữa phần cứng và phần mềm ảo hóa.
+With hardware support, the hypervisor does not need to translate every ordinary CPU instruction. However, managing interrupts, timers, CPU state, devices, and privileged operations still requires coordination between hardware and virtualization software.
 
-### Chia sẻ CPU không đồng nghĩa có hiệu năng cố định
+### Sharing a CPU Does Not Mean Fixed Performance
 
-Hypervisor thường dùng bộ lập lịch để quyết định vCPU nào được chạy. Một số nền tảng cho phép đặt giới hạn, mức ưu tiên, trọng số hoặc CPU affinity. Những thiết lập này ảnh hưởng tới khả năng cạnh tranh tài nguyên.
+Hypervisors typically use a scheduler to decide which vCPU runs. Some platforms allow setting limits, priorities, weights, or CPU affinity. These settings affect resource contention behavior.
 
-Khi một VM có 4 vCPU, điều đó có nghĩa guest OS được trình bày 4 bộ xử lý logic. Nó không bảo đảm VM luôn nhận được năng lực tương đương 4 lõi vật lý chuyên dụng. Nếu yêu cầu độ trễ thấp hoặc tải CPU ổn định, cần đo mức sử dụng, thời gian chờ CPU và mức tranh chấp trên host.
+When a VM has 4 vCPUs, that means the guest OS is presented with 4 logical processors. It does not guarantee the VM will always receive compute capacity equivalent to 4 dedicated physical cores. If low latency or steady CPU performance is required, you must measure utilization, CPU wait time, and contention on the host.
 
-## 4. Bộ nhớ ảo hóa: từ địa chỉ của guest tới RAM máy chủ
+## 4. Virtualized Memory: From Guest Addresses to Server RAM
 
-Guest OS cũng cần quản lý bộ nhớ như khi chạy trên máy thật. Nó tạo ánh xạ từ **địa chỉ ảo của tiến trình** tới **địa chỉ vật lý của guest**. Nhưng địa chỉ vật lý mà guest nhìn thấy vẫn là một lớp trừu tượng: hypervisor phải ánh xạ tiếp tới RAM vật lý của host.
+A guest OS also needs to manage memory just as it does on a physical machine. It creates mappings from **process virtual addresses** to **guest physical addresses**. However, the physical addresses the guest sees are still an abstraction layer: the hypervisor must further map them to the host's physical RAM.
 
-Có thể phân biệt ba loại địa chỉ:
+Three types of addresses can be distinguished:
 
-1. **Địa chỉ ảo của tiến trình (GVA – Guest Virtual Address):** địa chỉ mà chương trình bên trong VM sử dụng.
-2. **Địa chỉ vật lý của guest (GPA – Guest Physical Address):** địa chỉ mà guest OS nghĩ là vị trí RAM vật lý của máy ảo.
-3. **Địa chỉ vật lý của host (HPA – Host Physical Address):** vị trí thực trong bộ nhớ vật lý của máy chủ.
+1. **Guest Virtual Address (GVA):** the address used by a program inside the VM.
+2. **Guest Physical Address (GPA):** the address the guest OS considers to be the VM's physical RAM location.
+3. **Host Physical Address (HPA):** the actual location in the physical server's memory.
 
-Luồng dịch khái quát:
+Overview of the translation flow:
 
 ~~~mermaid
 flowchart LR
-    GVA["Địa chỉ ảo của tiến trình (GVA)"]
-    GPA["Địa chỉ vật lý của guest (GPA)"]
-    HPA["Địa chỉ vật lý của host (HPA)"]
-    GVA -->|"Bảng trang của guest"| GPA
-    GPA -->|"Ánh xạ của hypervisor"| HPA
-    HPA --> RAM["RAM vật lý"]
+    GVA["Process virtual address (GVA)"]
+    GPA["Guest physical address (GPA)"]
+    HPA["Host physical address (HPA)"]
+    GVA -->|"Guest page tables"| GPA
+    GPA -->|"Hypervisor mapping"| HPA
+    HPA --> RAM["Physical RAM"]
 ~~~
 
-CPU hiện đại hỗ trợ dịch địa chỉ hai chiều sâu bằng các cơ chế như Intel EPT (*Extended Page Tables*) hoặc AMD NPT (*Nested Page Tables*). Chúng cho phép phần cứng phối hợp ánh xạ của guest và ánh xạ do hypervisor quản lý. Tên gọi và cấu trúc bảng phụ thuộc nền tảng.
+Modern CPUs support two-dimensional address translation via mechanisms such as Intel EPT (*Extended Page Tables*) or AMD NPT (*Nested Page Tables*). They allow hardware to combine the guest's mappings with the mappings managed by the hypervisor. Names and table structures depend on the platform.
 
-Khi guest truy cập một trang hợp lệ, phần cứng có thể dùng TLB để lưu bản dịch hiệu quả. Nếu ánh xạ không tồn tại hoặc quyền truy cập không phù hợp, có thể phát sinh lỗi trang cho guest hoặc sự kiện cần hypervisor xử lý, tùy tầng ánh xạ gây ra vấn đề.
+When a guest accesses a valid page, hardware can use the TLB to cache translations efficiently. If the mapping does not exist or access permissions do not match, a guest page fault or an event requiring hypervisor handling may occur, depending on which mapping layer caused the issue.
 
-### Hypervisor cấp RAM cho VM như thế nào?
+### How Does a Hypervisor Allocate RAM to a VM?
 
-Khi tạo VM, người quản trị cấu hình một lượng RAM mà guest được nhìn thấy, chẳng hạn 8 GiB. Hypervisor quản lý việc liên kết vùng bộ nhớ guest với RAM vật lý của host. Tùy nền tảng, RAM có thể được cấp phát trước, cấp phát theo nhu cầu, chia sẻ các trang giống nhau hoặc điều chỉnh theo chính sách bộ nhớ.
+When creating a VM, an administrator configures an amount of RAM visible to the guest, such as 8 GiB. The hypervisor manages binding guest memory regions to host physical RAM. Depending on the platform, RAM may be pre-allocated, allocated on demand, deduplicated across identical pages, or adjusted according to memory policies.
 
-Nếu tổng RAM cấu hình cho các VM vượt quá RAM vật lý, hệ thống có thể **overcommit bộ nhớ**. Đây là cách tận dụng thực tế rằng không phải mọi VM đều dùng hết phần RAM được cấu hình cùng lúc. Tuy nhiên, khi nhu cầu bộ nhớ tăng cao, host có thể phải thu hồi, nén, hoán đổi hoặc từ chối cấp phát thêm. Việc thiếu RAM nghiêm trọng có thể làm hiệu năng giảm mạnh.
+If total configured RAM across VMs exceeds physical RAM, the system can **overcommit memory**. This takes advantage of the fact that not every VM uses all of its configured RAM at the same time. However, when memory demand rises, the host may have to reclaim, compress, swap, or refuse further allocations. Severe RAM shortage can cause performance to drop sharply.
 
-Một số hypervisor cung cấp cơ chế ballooning: một trình điều khiển trong guest nhận yêu cầu thu hồi một phần bộ nhớ từ hypervisor, để host có thể tái phân phối tài nguyên đó. Hiệu quả phụ thuộc vào guest OS, trình điều khiển và chính sách của nền tảng.
+Some hypervisors provide a ballooning mechanism: a driver inside the guest receives a request from the hypervisor to reclaim a portion of memory so the host can redistribute that resource. Effectiveness depends on the guest OS, driver, and platform policies.
 
-## 5. Thiết bị và I/O ảo hóa
+## 5. Virtualized Devices and I/O
 
-Ngoài CPU và RAM, VM cần đĩa, card mạng, bộ điều khiển lưu trữ, thiết bị USB hoặc thiết bị đồ họa. Guest OS nhìn thấy các **thiết bị ảo** mà hypervisor trình bày. Khi guest gửi yêu cầu đọc đĩa hoặc truyền gói mạng, yêu cầu phải được chuyển tới thiết bị vật lý hoặc một dịch vụ lưu trữ/mạng ở host.
+Besides CPU and RAM, a VM needs disks, network cards, storage controllers, USB devices, or graphics devices. The guest OS sees **virtual devices** presented by the hypervisor. When the guest sends a disk read or network packet transmission request, it must be forwarded to a physical device or a host storage/network service.
 
-Ba cách triển khai thường gặp:
+Three common implementation approaches:
 
-### Mô phỏng thiết bị (device emulation)
+### Device Emulation
 
-Hypervisor trình bày một thiết bị có giao diện giống phần cứng mà guest OS đã biết. Guest dùng trình điều khiển tương ứng; hypervisor chuyển các thao tác tới thiết bị hoặc dịch vụ thực. Cách này có tính tương thích tốt, nhưng mô phỏng có thể làm tăng chi phí xử lý.
+The hypervisor presents a device with an interface matching hardware already known to the guest OS. The guest uses the corresponding standard driver; the hypervisor translates operations to the real device or service. This approach has broad compatibility, though emulation can increase processing overhead.
 
-### Thiết bị paravirtualized
+### Paravirtualized Devices
 
-Guest sử dụng trình điều khiển được thiết kế để phối hợp với hypervisor, ví dụ các giao diện VirtIO trong nhiều môi trường ảo hóa. Vì hai phía hiểu giao thức tối ưu, chúng có thể giảm số lần mô phỏng thao tác phần cứng truyền thống và cải thiện hiệu năng.
+The guest uses a driver designed to cooperate with the hypervisor, such as VirtIO interfaces in many virtualization environments. Because both sides understand an optimized protocol, they can reduce the number of traditional hardware emulation steps and improve performance.
 
-### Gán thiết bị trực tiếp (device passthrough)
+### Device Passthrough
 
-Một thiết bị vật lý hoặc một chức năng thiết bị có thể được gán trực tiếp cho VM, thường với sự hỗ trợ của IOMMU và công nghệ như SR-IOV đối với một số card mạng. Cách này có thể giảm chi phí đường I/O, nhưng làm phức tạp việc chia sẻ thiết bị, di chuyển VM và quản lý tương thích.
+A physical device or device function can be assigned directly to a VM, typically with IOMMU support and technologies like SR-IOV for certain network cards. This approach can reduce I/O path overhead, though it complicates device sharing, VM migration, and compatibility management.
 
-| Cách truy cập | Cơ chế | Đặc điểm chính |
+| Access Method | Mechanism | Key Characteristics |
 |---|---|---|
-| Mô phỏng | Guest dùng thiết bị ảo tương thích phần cứng; hypervisor mô phỏng thao tác | Tương thích rộng, có thể tốn chi phí mô phỏng |
-| Paravirtualization | Driver guest giao tiếp bằng giao thức tối ưu với hypervisor | Hiệu quả tốt khi có driver phù hợp |
-| Passthrough | Gán thiết bị hoặc chức năng thiết bị cho VM | Có thể đạt hiệu năng cao, giảm tính linh hoạt chia sẻ/di chuyển |
+| Emulation | Guest uses a hardware-compatible virtual device; hypervisor emulates operations | Broad compatibility, can incur emulation overhead |
+| Paravirtualization | Guest driver communicates via an optimized protocol with the hypervisor | Good efficiency when suitable drivers are available |
+| Passthrough | Assigns a device or device function to the VM | Can achieve high performance, reduces sharing/migration flexibility |
 
-Đối với lưu trữ, một đĩa ảo có thể được lưu thành tệp hoặc vùng logic trên hệ thống lưu trữ host. Guest nhìn thấy thiết bị đĩa của riêng mình, trong khi dữ liệu thực được đặt trên SSD, HDD, hệ thống SAN, NAS hoặc dịch vụ lưu trữ mạng.
+For storage, a virtual disk can be stored as a file or logical volume on the host storage system. The guest sees its own disk device, while actual data resides on SSDs, HDDs, a SAN, a NAS, or a network storage service.
 
-## 6. Vì sao chia sẻ một máy vật lý?
+## 6. Why Share a Physical Machine?
 
-Ảo hóa phần cứng giải quyết một số nhu cầu vận hành phổ biến.
+Hardware virtualization addresses several common operational needs.
 
-### Hợp nhất máy chủ và tăng mức sử dụng tài nguyên
+### Server Consolidation and Higher Resource Utilization
 
-Nhiều dịch vụ nhỏ hoặc có tải không liên tục có thể chạy trên các VM cùng một host. Thay vì duy trì một máy vật lý riêng cho từng dịch vụ, tổ chức có thể hợp nhất workload để sử dụng CPU, RAM, lưu trữ và mạng hiệu quả hơn.
+Many small or intermittent-load services can run in VMs on the same host. Instead of maintaining a separate physical machine for each service, an organization can consolidate workloads to use CPU, RAM, storage, and networking more efficiently.
 
-Ví dụ, một máy chủ cũ chỉ dùng trung bình 8% CPU có thể đang lãng phí phần lớn năng lực. Chuyển nhiều dịch vụ phù hợp sang các VM trên một cụm máy chủ có thể tăng mức sử dụng tổng thể và giảm số máy phải cấp điện, làm mát và bảo trì. Mức hợp nhất cần được tính dựa trên tải đỉnh, yêu cầu sẵn sàng và dự phòng, không chỉ dựa trên mức trung bình.
+For example, an older server averaging only 8% CPU utilization may be wasting most of its capacity. Moving suitable services to VMs on a server cluster can raise overall utilization and reduce the number of machines requiring power, cooling, and maintenance. Consolidation levels must be calculated based on peak loads, availability requirements, and redundancy—not averages alone.
 
-### Cách ly môi trường và xung đột phần mềm
+### Environment Isolation and Software Conflicts
 
-Mỗi VM có kernel, tiến trình, thư viện và cấu hình hệ điều hành riêng. Một ứng dụng cần phiên bản hệ điều hành hoặc thư viện khác có thể chạy trong VM riêng mà ít ảnh hưởng tới môi trường của VM khác.
+Each VM has its own kernel, processes, libraries, and operating system configuration. An application requiring a different OS version or library version can run in its own VM with minimal impact on other VMs' environments.
 
-Ảo hóa cũng hữu ích cho kiểm thử: nhóm phát triển có thể tạo môi trường gần với máy chủ triển khai, thử nâng cấp hệ điều hành hoặc tái hiện lỗi trong một VM có thể khôi phục.
+Virtualization is also useful for testing: development teams can create environments close to production servers, test OS upgrades, or reproduce bugs in a restorable VM.
 
-### Cấp phát và thu hồi linh hoạt
+### Flexible Provisioning and Reclamation
 
-VM có thể được tạo từ mẫu, sao chép, mở rộng cấu hình hoặc xóa bằng thao tác quản trị. Điều này giúp cung cấp môi trường mới nhanh hơn việc mua và lắp đặt máy vật lý cho từng nhu cầu.
+VMs can be created from templates, cloned, resized, or deleted via administrative operations. This makes provisioning new environments faster than purchasing and installing physical servers for each need.
 
-### Khôi phục và di chuyển workload
+### Workload Recovery and Migration
 
-Một số nền tảng hỗ trợ snapshot, sao lưu và di chuyển VM giữa các host. **Live migration** có thể chuyển một VM đang chạy sang host khác với thời gian gián đoạn nhỏ, nếu CPU, mạng, lưu trữ và cấu hình của hai host đáp ứng điều kiện tương thích.
+Some platforms support snapshots, backups, and migrating VMs between hosts. **Live migration** can move a running VM to another host with minimal disruption, provided the CPU, network, storage, and configuration of both hosts meet compatibility requirements.
 
-Snapshot ghi lại trạng thái của VM tại một thời điểm theo cách nền tảng hỗ trợ. Snapshot hữu ích trước khi thử thay đổi, nhưng không nên mặc định coi đó là bản sao lưu độc lập: snapshot có thể phụ thuộc vào đĩa gốc, chuỗi snapshot và cùng hệ thống lưu trữ.
+A snapshot records a VM's state at a point in time according to the platform's mechanism. Snapshots are useful before testing changes, but should not be assumed to be independent backups: snapshots may depend on base disks, snapshot chains, and the same storage system.
 
-### Hỗ trợ hạ tầng đám mây
+### Supporting Cloud Infrastructure
 
-Nhiều dịch vụ hạ tầng đám mây cung cấp máy ảo theo cấu hình CPU, RAM, lưu trữ và mạng. Nhà cung cấp vận hành phần cứng và lớp ảo hóa; khách hàng tạo VM theo nhu cầu và quản lý hệ điều hành, ứng dụng trong phạm vi dịch vụ được cung cấp.
+Many cloud infrastructure services provide virtual machines with configurable CPU, RAM, storage, and networking. The provider operates the hardware and virtualization layer; customers create VMs on demand and manage the operating system and applications within the scope of the provided service.
 
-## 7. Cách ly giữa các máy ảo và giới hạn bảo mật
+## 7. Isolation Between Virtual Machines and Security Boundaries
 
-Một mục tiêu quan trọng của hypervisor là ngăn VM này truy cập trái phép bộ nhớ, trạng thái CPU hoặc thiết bị của VM khác. Việc cách ly dựa trên nhiều lớp:
+A key goal of a hypervisor is preventing one VM from unauthorized access to another VM's memory, CPU state, or devices. Isolation relies on multiple layers:
 
-- **CPU:** hypervisor kiểm soát chế độ đặc quyền và lập lịch vCPU.
-- **Bộ nhớ:** ánh xạ địa chỉ và quyền truy cập ngăn guest sử dụng vùng RAM của VM khác.
-- **Thiết bị:** truy cập I/O đi qua mô hình thiết bị ảo, bộ điều khiển và cơ chế gán thiết bị.
-- **Quản trị:** quyền tạo, sửa, kết nối console, gắn đĩa và di chuyển VM cần được kiểm soát.
-- **Mạng:** switch ảo, VLAN, firewall và chính sách mạng giúp kiểm soát luồng giữa VM và mạng bên ngoài.
+- **CPU:** the hypervisor controls privilege modes and vCPU scheduling.
+- **Memory:** address mapping and access permissions prevent a guest from using another VM's RAM regions.
+- **Devices:** I/O access passes through virtual device models, controllers, and device assignment mechanisms.
+- **Administration:** permissions to create, edit, attach consoles, mount disks, and migrate VMs must be controlled.
+- **Networking:** virtual switches, VLANs, firewalls, and network policies help control traffic between VMs and external networks.
 
 ~~~mermaid
 flowchart TB
     VM_A["VM A"]
     VM_B["VM B"]
     VM_C["VM C"]
-    HV["Hypervisor và cơ chế cách ly"]
-    CPU["Lập lịch CPU"]
-    MEM["Ánh xạ và bảo vệ bộ nhớ"]
-    DEV["Kiểm soát thiết bị I/O"]
-    NET["Mạng ảo và chính sách mạng"]
+    HV["Hypervisor and isolation mechanisms"]
+    CPU["CPU scheduling"]
+    MEM["Memory mapping and protection"]
+    DEV["I/O device control"]
+    NET["Virtual network and network policies"]
     VM_A --> HV
     VM_B --> HV
     VM_C --> HV
@@ -253,58 +253,58 @@ flowchart TB
     HV --> NET
 ~~~
 
-Ảo hóa tạo ranh giới cách ly hữu ích, nhưng không phải bảo đảm tuyệt đối. Lỗ hổng trong hypervisor, trình điều khiển, firmware hoặc cấu hình quản trị có thể làm suy yếu ranh giới đó. Vì vậy, cần cập nhật bản vá, giới hạn quyền quản trị, tách mạng quản lý, bảo vệ thông tin xác thực và giám sát hoạt động bất thường.
+Virtualization creates useful isolation boundaries, though not an absolute guarantee. Vulnerabilities in the hypervisor, drivers, firmware, or administrative configuration can weaken that boundary. Therefore, it is necessary to apply patches, restrict administrative privileges, separate management networks, protect credentials, and monitor anomalous activity.
 
-Một số rủi ro còn liên quan tới phần cứng dùng chung. Ví dụ, các VM cùng chia sẻ cache CPU hoặc tài nguyên I/O có thể ảnh hưởng hiệu năng của nhau; một số kiểu tấn công kênh kề (*side-channel*) khai thác khác biệt về thời gian hoặc hành vi tài nguyên dùng chung. Việc đánh giá rủi ro cần xét mô hình đe dọa và biện pháp giảm thiểu của nền tảng.
+Some risks also relate to shared hardware. For instance, VMs sharing CPU caches or I/O resources can affect each other's performance; certain **side-channel** attacks exploit timing differences or shared resource behavior. Risk assessment must consider the threat model and platform mitigations.
 
-## 8. Overcommit và tranh chấp tài nguyên
+## 8. Overcommit and Resource Contention
 
-Ảo hóa cho phép tổng tài nguyên ảo được cấu hình lớn hơn tài nguyên vật lý ở một số chiều. Cách làm này được gọi là **overcommit**. Ví dụ, host có 16 CPU logic nhưng tổng cấu hình VM là 24 vCPU. Điều đó có thể hợp lý nếu các VM không cùng bận ở mức cao.
+Virtualization allows total configured virtual resources to exceed physical resources along certain dimensions. This practice is called **overcommit**. For example, a host has 16 logical CPUs while total VM configuration is 24 vCPUs. That can be reasonable if VMs are not heavily busy at the same time.
 
-Overcommit là quyết định đánh đổi giữa mức sử dụng và rủi ro tranh chấp. Nó không tạo thêm năng lực vật lý.
+Overcommit is a trade-off decision between utilization and contention risk. It does not create additional physical capacity.
 
-| Tài nguyên | Overcommit có thể có nghĩa gì? | Khi quá tải |
+| Resource | What Can Overcommit Mean? | When Overloaded |
 |---|---|---|
-| CPU | Tổng vCPU lớn hơn số CPU logic host | vCPU phải chờ được lập lịch; độ trễ tăng |
-| RAM | Tổng RAM VM được cấu hình lớn hơn RAM host có thể cung cấp | Ballooning, nén/hoán đổi hoặc thiếu bộ nhớ; hiệu năng giảm |
-| Lưu trữ | Nhiều đĩa ảo cùng dùng dung lượng backend hoặc cấp phát mỏng | Hết dung lượng vật lý, tăng độ trễ I/O |
-| Mạng | Nhiều VM chia sẻ băng thông cổng mạng vật lý | Nghẽn hàng đợi, mất gói hoặc tăng độ trễ |
+| CPU | Total vCPUs exceed host logical CPUs | vCPUs must wait to be scheduled; latency increases |
+| RAM | Total configured VM RAM exceeds RAM the host can provide | Ballooning, compression/swapping, or out-of-memory conditions; performance drops |
+| Storage | Multiple virtual disks share backend capacity or use thin provisioning | Physical space exhaustion, increased I/O latency |
+| Network | Multiple VMs share physical port bandwidth | Queue congestion, packet loss, or increased latency |
 
-Quản trị viên cần theo dõi mức sử dụng, thời gian chờ CPU, áp lực bộ nhớ, độ trễ lưu trữ và băng thông mạng. Khi thiết kế dung lượng, phải tính cả tải đỉnh, dự phòng cho lỗi host và khả năng tăng trưởng.
+Administrators must monitor utilization, CPU wait time, memory pressure, storage latency, and network bandwidth. When planning capacity, you must account for peak load, host-failure redundancy, and growth headroom.
 
-## 9. Máy ảo khác container như thế nào?
+## 9. How Do Virtual Machines Differ from Containers?
 
-Máy ảo và container đều hỗ trợ đóng gói workload và tách môi trường, nhưng chúng ảo hóa ở các lớp khác nhau.
+Virtual machines and containers both support workload packaging and environment separation, but they virtualize at different layers.
 
-| Tiêu chí | Máy ảo (VM) | Container |
+| Criterion | Virtual Machine (VM) | Container |
 |---|---|---|
-| Lớp ảo hóa | Phần cứng máy tính | Môi trường thực thi ở mức hệ điều hành |
-| Kernel | Mỗi VM thường chạy guest kernel riêng | Các container trên cùng host thường dùng chung kernel host |
-| Môi trường hệ điều hành | Có thể chạy guest OS khác với host nếu kiến trúc hỗ trợ | Phụ thuộc kernel của host và khả năng tương thích |
-| Chi phí tài nguyên | Thường lớn hơn do có guest OS và thiết bị ảo | Thường nhẹ hơn, khởi động nhanh |
-| Cách ly | Ranh giới hypervisor và phần cứng ảo | Namespace, cgroup và các cơ chế bảo vệ kernel |
-| Trường hợp dùng | Nhiều hệ điều hành, cách ly kernel, workload cần môi trường máy riêng | Đóng gói ứng dụng, triển khai dịch vụ linh hoạt |
+| Virtualization layer | Computer hardware | Operating-system-level execution environment |
+| Kernel | Each VM typically runs its own guest kernel | Containers on the same host typically share the host kernel |
+| Operating system environment | Can run a different guest OS from the host if architecture supports it | Depends on the host kernel and compatibility |
+| Resource overhead | Typically larger due to guest OS and virtual devices | Typically lighter, fast startup |
+| Isolation | Hypervisor boundary and virtual hardware | Namespaces, cgroups, and kernel protection mechanisms |
+| Use cases | Multiple OSes, kernel isolation, workloads needing a dedicated machine environment | Application packaging, flexible service deployment |
 
-Container không phải một máy ảo nhỏ theo nghĩa có kernel riêng. Một nền tảng container có thể chạy bên trong VM: VM cung cấp ranh giới máy ảo, còn container tổ chức nhiều ứng dụng trên hệ điều hành guest.
+A container is not a small virtual machine in the sense of having its own kernel. A container platform can run inside a VM: the VM provides the virtual machine boundary, while containers organize multiple applications on the guest operating system.
 
 ~~~mermaid
 flowchart TB
-    subgraph VM_MODEL["Mô hình máy ảo"]
-        H1["Phần cứng"]
+    subgraph VM_MODEL["Virtual machine model"]
+        H1["Hardware"]
         HV["Hypervisor"]
         G1["Guest OS 1"]
         G2["Guest OS 2"]
-        A1["Ứng dụng A"]
-        A2["Ứng dụng B"]
+        A1["Application A"]
+        A2["Application B"]
         H1 --> HV
         HV --> G1
         HV --> G2
         G1 --> A1
         G2 --> A2
     end
-    subgraph CONTAINER_MODEL["Mô hình container trên một host"]
-        H2["Phần cứng"]
-        OS["Kernel hệ điều hành host"]
+    subgraph CONTAINER_MODEL["Container model on one host"]
+        H2["Hardware"]
+        OS["Host operating system kernel"]
         C1["Container A"]
         C2["Container B"]
         H2 --> OS
@@ -313,67 +313,67 @@ flowchart TB
     end
 ~~~
 
-Lựa chọn VM hay container phụ thuộc yêu cầu về kernel, mức cách ly, khả năng tương thích, mật độ triển khai, thời gian khởi động và cách vận hành. Hai công nghệ thường được kết hợp thay vì loại trừ nhau.
+Choosing between a VM and a container depends on kernel requirements, isolation level, compatibility, deployment density, startup time, and operational practices. The two technologies are often combined rather than mutually exclusive.
 
-## 10. Ví dụ quy trình triển khai một máy ảo
+## 10. Example Workflow for Deploying a Virtual Machine
 
-Giả sử nhóm vận hành cần một máy chủ Linux để chạy dịch vụ thử nghiệm. Quy trình khái quát:
+Suppose an operations team needs a Linux server to run a test service. General workflow:
 
-1. **Chọn host và kiểm tra năng lực:** xác nhận CPU có hỗ trợ ảo hóa, RAM còn đủ, dung lượng lưu trữ và mạng đáp ứng nhu cầu.
-2. **Tạo VM:** đặt số vCPU, RAM, đĩa ảo, card mạng và firmware ảo phù hợp.
-3. **Gắn bộ cài:** chọn ảnh cài đặt hệ điều hành (*ISO image*) hoặc mẫu VM có sẵn.
-4. **Cài guest OS:** khởi động VM, cài hệ điều hành và cập nhật bản vá.
-5. **Cài công cụ guest:** cài driver paravirtualized hoặc công cụ tích hợp nếu nền tảng yêu cầu.
-6. **Cấu hình mạng và bảo mật:** đặt địa chỉ, firewall, tài khoản, quyền truy cập và chính sách cập nhật.
-7. **Triển khai ứng dụng:** cài dịch vụ, cấu hình dữ liệu và kiểm tra khả năng kết nối.
-8. **Theo dõi và sao lưu:** giám sát CPU, RAM, I/O, dung lượng đĩa và lập lịch sao lưu phù hợp.
+1. **Select a host and check capacity:** verify the CPU supports virtualization, sufficient RAM is available, and storage capacity and networking meet requirements.
+2. **Create the VM:** configure appropriate vCPU count, RAM, virtual disks, network cards, and virtual firmware.
+3. **Attach installation media:** select an OS installation image (*ISO image*) or an existing VM template.
+4. **Install the guest OS:** boot the VM, install the operating system, and apply patches.
+5. **Install guest tools:** install paravirtualized drivers or integration tools if required by the platform.
+6. **Configure networking and security:** set addresses, firewall rules, accounts, access permissions, and update policies.
+7. **Deploy the application:** install services, configure data, and verify connectivity.
+8. **Monitor and back up:** monitor CPU, RAM, I/O, and disk usage, and schedule appropriate backups.
 
-Ví dụ cấu hình ban đầu cho môi trường kiểm thử:
+Example initial configuration for a test environment:
 
-| Thành phần | Cấu hình minh họa |
+| Component | Illustrative Configuration |
 |---|---|
 | vCPU | 2 |
 | RAM | 4 GiB |
-| Đĩa ảo | 40 GiB, cấp phát mỏng nếu backend hỗ trợ |
-| Mạng | Một card mạng ảo nối vào mạng thử nghiệm |
-| Hệ điều hành | Bản phân phối Linux phù hợp với ứng dụng |
+| Virtual disk | 40 GiB, thin-provisioned if backend supports it |
+| Network | One virtual network card connected to the test network |
+| Operating system | A Linux distribution suited to the application |
 
-Đây không phải cấu hình tối ưu cho mọi ứng dụng. Cần đo tải thực tế và điều chỉnh theo yêu cầu của dịch vụ.
+This is not an optimal configuration for every application. You should measure actual workload and adjust according to the service's requirements.
 
-## 11. Những khái niệm dễ nhầm
+## 11. Easily Confused Concepts
 
-| Khái niệm | Ý nghĩa | Điểm cần phân biệt |
+| Concept | Meaning | Key Distinction |
 |---|---|---|
-| Host | Máy vật lý hoặc hệ điều hành host trong mô hình hosted | Cần xác định đang nói tới phần cứng hay OS host |
-| Guest | Hệ điều hành chạy bên trong VM | Không phải hypervisor |
-| Hypervisor | Lớp quản lý và trình bày phần cứng ảo | Không phải guest OS |
-| VM | Máy tính ảo với tài nguyên và trạng thái riêng | Không nhất thiết có lõi CPU vật lý dành riêng |
-| vCPU | Bộ xử lý logic được trình bày cho guest | Được lập lịch trên CPU vật lý |
-| Snapshot | Điểm trạng thái của VM theo cơ chế nền tảng | Không mặc nhiên thay thế bản sao lưu |
-| Live migration | Di chuyển VM đang chạy giữa các host | Cần điều kiện tương thích và hạ tầng phù hợp |
-| Overcommit | Cấu hình tổng tài nguyên ảo vượt tài nguyên vật lý ở một chiều | Không làm tăng tài nguyên thật |
+| Host | Physical machine or host OS in the hosted model | Clarify whether referring to hardware or host OS |
+| Guest | Operating system running inside a VM | Not the hypervisor |
+| Hypervisor | Layer managing and presenting virtual hardware | Not the guest OS |
+| VM | Virtual computer with its own resources and state | Does not necessarily have dedicated physical CPU cores |
+| vCPU | Logical processor presented to the guest | Scheduled onto physical CPUs |
+| Snapshot | Point-in-time VM state per platform mechanism | Does not automatically replace a backup |
+| Live migration | Moving a running VM between hosts | Requires compatibility conditions and suitable infrastructure |
+| Overcommit | Configuring total virtual resources above physical resources along a dimension | Does not increase real physical resources |
 
-## 12. Giới hạn và chi phí của ảo hóa
+## 12. Limitations and Costs of Virtualization
 
-Ảo hóa đem lại tính linh hoạt nhưng cũng có chi phí:
+Virtualization brings flexibility, but it also has costs:
 
-- **Chi phí xử lý:** chuyển đổi ngữ cảnh, xử lý VM exit, dịch địa chỉ và đường I/O ảo có thể tạo thêm độ trễ.
-- **Tranh chấp tài nguyên:** nhiều VM dùng chung CPU, RAM, cache, lưu trữ và mạng. Tải của một VM có thể ảnh hưởng VM khác.
-- **Quản trị phức tạp:** cần quản lý hypervisor, firmware, driver, mẫu VM, mạng ảo, kho đĩa và quyền quản trị.
-- **Điểm lỗi tập trung:** nếu một host vật lý gặp sự cố, nhiều VM trên host đó có thể cùng bị ảnh hưởng. Cụm HA và dự phòng giúp giảm rủi ro nhưng cần thiết kế và kiểm thử.
-- **Giới hạn thiết bị:** một số thiết bị đặc thù khó ảo hóa, chia sẻ hoặc di chuyển giữa host.
-- **Chi phí cấp phép và lưu trữ:** nền tảng ảo hóa, hệ điều hành guest, backup và lưu trữ có thể phát sinh chi phí đáng kể.
+- **Processing overhead:** context switching, VM exit handling, address translation, and virtual I/O paths can add latency.
+- **Resource contention:** multiple VMs share CPU, RAM, caches, storage, and networking. One VM's load can affect others.
+- **Management complexity:** requires managing hypervisors, firmware, drivers, VM templates, virtual networks, storage pools, and administrative permissions.
+- **Concentrated failure point:** if a physical host fails, multiple VMs on that host can be affected simultaneously. HA clusters and redundancy reduce risk, though they require design and testing.
+- **Device limitations:** some specialized devices are difficult to virtualize, share, or migrate between hosts.
+- **Licensing and storage costs:** virtualization platforms, guest OSes, backups, and storage can incur substantial costs.
 
-Trong một số workload yêu cầu độ trễ cực thấp hoặc truy cập thiết bị chuyên dụng, chạy trực tiếp trên phần cứng hoặc dùng passthrough có thể phù hợp hơn. Quyết định cần dựa trên phép đo và yêu cầu vận hành.
+For certain workloads requiring ultra-low latency or specialized device access, running directly on hardware or using passthrough may be more appropriate. Decisions should be based on measurements and operational requirements.
 
-## 13. Cách đánh giá một thiết kế ảo hóa
+## 13. How to Evaluate a Virtualization Design
 
-Khi quyết định đặt nhiều dịch vụ trên cùng một host, hãy lần lượt trả lời:
+When deciding to place multiple services on the same host, answer these in order:
 
-1. **Workload cần gì?** Ước lượng CPU, RAM, dung lượng, IOPS, băng thông và độ trễ ở cả mức trung bình lẫn đỉnh.
-2. **Ranh giới cách ly ra sao?** Xác định guest OS, quyền quản trị, vùng mạng và mức độ tin cậy giữa các workload.
-3. **Có thể chia sẻ tài nguyên nào?** Chọn cấu hình vCPU, RAM, đĩa và thiết bị ảo; quyết định có overcommit hay không.
-4. **Khi host lỗi thì điều gì xảy ra?** Xác định backup, khôi phục, HA, live migration và năng lực host dự phòng.
-5. **Đo và điều chỉnh thế nào?** Theo dõi CPU ready/wait, áp lực RAM, độ trễ I/O, băng thông và các chỉ số ứng dụng.
+1. **What does the workload need?** Estimate CPU, RAM, capacity, IOPS, bandwidth, and latency at both average and peak levels.
+2. **What are the isolation boundaries?** Determine guest OSes, administrative permissions, network zones, and trust levels between workloads.
+3. **Which resources can be shared?** Choose vCPU, RAM, disk, and virtual device configurations; decide whether to overcommit.
+4. **What happens if a host fails?** Define backups, recovery, HA, live migration, and standby host capacity.
+5. **How will it be measured and tuned?** Monitor CPU ready/wait, RAM pressure, I/O latency, bandwidth, and application metrics.
 
-**Ghi nhớ:** Ảo hóa phần cứng dùng hypervisor để trình bày một máy vật lý thành nhiều máy ảo. Mỗi VM có hệ điều hành khách và tài nguyên ảo riêng; hypervisor lập lịch CPU, ánh xạ bộ nhớ và điều phối I/O để các VM chia sẻ phần cứng. Cách làm này giúp hợp nhất máy chủ, cách ly môi trường, cấp phát linh hoạt và hỗ trợ vận hành đám mây. Hiệu quả phụ thuộc vào cách phân bổ tài nguyên, tải thực tế, chất lượng cách ly và năng lực quản trị host.
+**Key takeaway:** Hardware virtualization uses a hypervisor to present one physical machine as multiple virtual machines. Each VM has its own guest operating system and virtual resources; the hypervisor schedules CPUs, maps memory, and coordinates I/O so VMs can share hardware. This approach enables server consolidation, environment isolation, flexible provisioning, and cloud operations. Effectiveness depends on resource allocation, actual load, isolation quality, and host management capability.

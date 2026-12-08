@@ -1,22 +1,22 @@
-# Tránh gọi lặp, vòng phụ thuộc và chia sẻ thư mục đầu ra
+# Avoiding Redundant Calls, Dependency Cycles, and Shared Output Directories
 
-## Mục tiêu
+## Objectives
 
-Một dự án Ant có thể gồm nhiều target và nhiều buildfile con. Target biên dịch có thể được dùng lại bởi target kiểm thử và đóng gói; module giao diện có thể phụ thuộc module lõi; nhiều module có thể cùng đọc thư viện bên thứ ba. Nếu quan hệ giữa các bước không được tổ chức rõ ràng, build dễ gọi lại cùng công việc nhiều lần, tạo vòng phụ thuộc hoặc ghi đè tệp của module khác.
+An Ant project can consist of many targets and multiple child buildfiles. A compile target may be reused by test and packaging targets; a UI module may depend on a core module; multiple modules may read third-party libraries. If relationships between steps are not clearly organized, builds easily repeat the same work multiple times, create dependency cycles, or overwrite files belonging to other modules.
 
-Ba vấn đề này thường liên quan nhưng có nguyên nhân khác nhau:
+These three issues are often related but have different causes:
 
-- **Gọi lặp** xảy ra khi cùng một bước bị thực thi nhiều lần trong một lần build hoặc qua nhiều build invocation.
-- **Vòng phụ thuộc** xảy ra khi target hoặc module phụ thuộc ngược trở lại chính nó thông qua một chuỗi quan hệ.
-- **Chia sẻ thư mục đầu ra** xảy ra khi nhiều module cùng ghi class file, report, file sinh tự động hoặc artifact vào một vị trí.
+- **Redundant calls** occur when the same step executes multiple times within a single build or across multiple build invocations.
+- **Dependency cycles** occur when a target or module depends back on itself through a chain of relationships.
+- **Shared output directories** occur when multiple modules write class files, reports, generated files, or artifacts into the same location.
 
-Muốn build ổn định, hãy mô hình hóa thứ tự bằng dependency rõ ràng, chia project theo ranh giới hợp lý và cấp thư mục đầu ra riêng cho từng module. Những phần thực sự dùng chung như thư viện đầu vào hoặc cấu hình bất biến có thể được chia sẻ; các tệp do từng module tạo ra cần có chủ sở hữu rõ ràng.
+For a stable build, model ordering with explicit dependencies, split projects along sensible boundaries, and assign a dedicated output directory to each module. Truly shared items such as read-only input libraries or immutable configuration can be shared; files produced by each module need a clear owner.
 
-## 1. Hiểu đồ thị target của Ant
+## 1. Understanding Ant's Target Graph
 
-### 1.1. Target và quan hệ depends
+### 1.1. Targets and `depends` Relationships
 
-Một target có thể khai báo các target phải chạy trước bằng thuộc tính depends:
+A target can declare targets that must run beforehand using the `depends` attribute:
 
 ~~~xml
 <target name="init">
@@ -30,17 +30,17 @@ Một target có thể khai báo các target phải chạy trước bằng thu�
 </target>
 
 <target name="test" depends="compile">
-    <!-- Chạy test sau khi biên dịch -->
+    <!-- Run tests after compiling -->
 </target>
 
 <target name="package" depends="compile">
-    <!-- Đóng gói sau khi biên dịch -->
+    <!-- Package after compiling -->
 </target>
 ~~~
 
-Khi chạy target test, Ant thực hiện init trước compile rồi mới đến test. Khi chạy package, Ant cũng cần init và compile trước package.
+When running target `test`, Ant executes `init` before `compile`, then `test`. When running `package`, Ant also requires `init` and `compile` before `package`.
 
-Có thể hình dung quan hệ này như một đồ thị có hướng:
+This relationship can be visualized as a directed graph:
 
 ~~~text
 init
@@ -50,27 +50,27 @@ compile
 test   package
 ~~~
 
-Mũi tên biểu diễn quan hệ phụ thuộc: target ở phía sau cần target phía trước hoàn tất trước khi bắt đầu.
+Edges represent dependency relationships: a downstream target requires upstream targets to finish before starting.
 
-### 1.2. Ant thực hiện dependency theo thứ tự nào?
+### 1.2. In What Order Does Ant Execute Dependencies?
 
-Ant duyệt quan hệ depends theo thứ tự được khai báo trong danh sách và thực hiện các target phụ thuộc trước target được yêu cầu. Không nên dựa vào vị trí target trong file build.xml để suy ra thứ tự chạy.
+Ant traverses `depends` relationships in the order declared in the list and executes depended-on targets before the requested target. Do not rely on target placement order in `build.xml` to infer execution order.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <target name="verify" depends="compile,test,package"/>
 ~~~
 
-Danh sách trên mô tả thứ tự phụ thuộc của verify. Nếu test cũng phụ thuộc compile, Ant nhận ra compile đã được thực hiện trong cùng project invocation và không chạy lại target đó lần thứ hai.
+The list above describes the dependency order of `verify`. If `test` also depends on `compile`, Ant recognizes that `compile` has already executed in the same project invocation and does not run that target a second time.
 
-Điều này giúp xây dựng target tổng hợp mà không cần gọi thủ công từng target bằng antcall.
+This allows building composite targets without manually invoking individual targets via `antcall`.
 
-### 1.3. Một target chỉ chạy một lần trong một project invocation
+### 1.3. A Target Runs Once Per Project Invocation
 
-Trong một lần thực thi project Ant, một target được thực hiện tối đa một lần theo cơ chế dependency thông thường, kể cả khi nhiều nhánh trong đồ thị cùng phụ thuộc target đó.
+Within a single Ant project execution, a target executes at most once through normal dependency resolution, even when multiple branches in the graph depend on that target.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <target name="compile-main">
@@ -90,23 +90,23 @@ Ví dụ:
 </target>
 ~~~
 
-Khi chạy:
+When running:
 
 ~~~text
 ant verify
 ~~~
 
-compile-main chỉ chạy một lần. Sau đó Ant lần lượt xử lý các nhánh test và package rồi chạy verify.
+`compile-main` runs only once. Afterward, Ant sequentially processes the `test` and `package` branches and then runs `verify`.
 
-Đây là lý do nên mô tả quan hệ giữa các bước bằng depends thay vì tự gọi target đã có trong nhiều nơi.
+This is why relationships between steps should be expressed with `depends` rather than manually invoking an existing target from multiple places.
 
-## 2. Tránh gọi lặp bằng depends
+## 2. Avoiding Redundant Calls with `depends`
 
-### 2.1. Không dùng antcall để thay thế dependency thông thường
+### 2.1. Do Not Use `antcall` to Replace Normal Dependencies
 
-Task antcall gọi một target khác trong cùng buildfile, nhưng target được gọi chạy trong một project context mới. Vì vậy, antcall có thể làm một phần công việc đã chạy ở project cha được thực hiện lại trong context con.
+The `antcall` task invokes another target in the same buildfile, but the called target runs in a new project context. Therefore, `antcall` can cause work that already ran in the parent project to execute again in the child context.
 
-Ví dụ không nên dùng:
+Example to avoid:
 
 ~~~xml
 <target name="compile">
@@ -126,9 +126,9 @@ Ví dụ không nên dùng:
 </target>
 ~~~
 
-Nếu build cần chạy test rồi package, các lần gọi antcall có thể biên dịch lại cùng nguồn. Ngoài chi phí thời gian, cách này làm cho luồng thực thi khó theo dõi hơn.
+If the build needs to run `test` and then `package`, the `antcall` invocations may recompile the same sources. Besides the time cost, this makes execution flow harder to trace.
 
-Nên khai báo:
+Instead, declare:
 
 ~~~xml
 <target name="compile">
@@ -148,13 +148,13 @@ Nên khai báo:
 <target name="verify" depends="test,package"/>
 ~~~
 
-Ant tự xây dựng thứ tự và tránh thực hiện lại compile trong cùng project invocation.
+Ant constructs the order automatically and avoids re-executing `compile` within the same project invocation.
 
-### 2.2. Khi nào antcall có ích?
+### 2.2. When Is `antcall` Useful?
 
-Antcall không phải lúc nào cũng sai. Nó có thể hữu ích khi cần chạy lại một target trong project context riêng với bộ parameter khác nhau.
+`antcall` is not always wrong. It can be useful when you need to re-run a target in its own project context with a different set of parameters.
 
-Ví dụ, một target dùng property environment để thực hiện một bước có tham số:
+For example, a target uses an environment property to perform a parameterized step:
 
 ~~~xml
 <target name="publish-one">
@@ -168,13 +168,13 @@ Ví dụ, một target dùng property environment để thực hiện một bư�
 </target>
 ~~~
 
-Tuy nhiên, nếu cần thực hiện cùng một chuỗi task cho nhiều module hoặc nhiều bộ tham số, macrodef thường phù hợp hơn. Nếu cần gọi buildfile con, dùng ant hoặc subant.
+However, if you need to run the same sequence of tasks for multiple modules or parameter sets, `macrodef` is usually more suitable. If you need to invoke a child buildfile, use `ant` or `subant`.
 
-Antcall tạo project context mới, do đó property, reference và các dependency cần được hiểu theo phạm vi của lần gọi. Không dùng antcall chỉ để tạo một cách viết khác cho depends.
+`antcall` creates a new project context, so properties, references, and dependencies must be understood in the scope of that invocation. Do not use `antcall` merely as an alternative syntax for `depends`.
 
-### 2.3. Tái sử dụng chuỗi task bằng macrodef
+### 2.3. Reusing Task Sequences with `macrodef`
 
-Macrodef định nghĩa một nhóm task có tham số. Khi gọi macro, Ant thực hiện chuỗi task đó trong project hiện tại, không cần gọi lại target bằng project context mới.
+`macrodef` defines a parameterized group of tasks. When invoking a macro, Ant executes that sequence of tasks in the current project without re-invoking a target in a new project context.
 
 ~~~xml
 <macrodef name="compile-module">
@@ -197,35 +197,35 @@ Macrodef định nghĩa một nhóm task có tham số. Khi gọi macro, Ant th�
 </target>
 ~~~
 
-Macro có thể nhận các attribute khác nhau cho mỗi lần gọi. Trong ví dụ, hai module dùng chung logic compile nhưng ghi ra hai thư mục riêng.
+A macro can accept different attributes per invocation. In the example, two modules share compilation logic yet write to two separate directories.
 
-Macrodef phù hợp khi:
+`macrodef` fits when:
 
-- Nhiều module lặp lại cùng cấu trúc task.
-- Khác biệt giữa các lần gọi chỉ là giá trị đầu vào.
-- Muốn giữ các bước trong cùng một project context.
-- Không cần một buildfile con độc lập.
+- Multiple modules repeat the same task structure.
+- Differences between invocations are solely input values.
+- You want to keep steps within the same project context.
+- An independent child buildfile is not needed.
 
-Nếu các module có dependency phức tạp, target riêng cho từng module vẫn giúp thể hiện thứ tự rõ hơn.
+If modules have complex dependencies, separate targets per module still express ordering more clearly.
 
-## 3. Tránh vòng phụ thuộc giữa các target
+## 3. Avoiding Dependency Cycles Between Targets
 
-### 3.1. Vòng phụ thuộc trực tiếp
+### 3.1. Direct Dependency Cycles
 
-Ví dụ sai:
+Invalid example:
 
 ~~~xml
 <target name="compile" depends="test"/>
 <target name="test" depends="compile"/>
 ~~~
 
-compile yêu cầu test chạy trước, trong khi test lại yêu cầu compile chạy trước. Không có thứ tự hợp lệ để bắt đầu.
+`compile` requires `test` to run first, while `test` requires `compile` to run first. There is no valid starting order.
 
-Ant phát hiện vòng phụ thuộc khi xây dựng thứ tự target và báo lỗi circular dependency. Build không thể tiếp tục theo đồ thị này.
+Ant detects dependency cycles while constructing the target order and reports a circular dependency error. The build cannot proceed with this graph.
 
-### 3.2. Vòng phụ thuộc gián tiếp
+### 3.2. Indirect Dependency Cycles
 
-Vòng có thể dài hơn hai target:
+A cycle can be longer than two targets:
 
 ~~~xml
 <target name="prepare" depends="generate"/>
@@ -233,21 +233,21 @@ Vòng có thể dài hơn hai target:
 <target name="compile" depends="prepare"/>
 ~~~
 
-Quan hệ là:
+The relationship is:
 
 ~~~text
 prepare -> generate -> compile -> prepare
 ~~~
 
-Dù không có target nào phụ thuộc trực tiếp vào chính nó, chuỗi cuối cùng vẫn quay lại điểm bắt đầu. Đây vẫn là vòng phụ thuộc.
+Even though no target directly depends on itself, the chain eventually loops back to the starting point. This is still a dependency cycle.
 
-Khi gặp lỗi circular dependency, hãy lần theo toàn bộ chuỗi depends để tìm cạnh tạo vòng. Không chỉ sửa target cuối cùng được nhắc trong thông báo; cần điều chỉnh mô hình phụ thuộc.
+When encountering a circular dependency error, trace the entire `depends` chain to find the edge creating the cycle. Do not fix only the last target mentioned in the message; adjust the dependency model.
 
-### 3.3. Tách bước dùng chung để phá vòng
+### 3.3. Splitting Shared Steps to Break Cycles
 
-Giả sử compile cần source đã generate, còn generate lại cần một lớp công cụ đã compile. Nếu cả hai đều nằm trong target compile và generate, chúng có thể tạo vòng.
+Suppose `compile` needs generated sources, while `generate` needs a compiled tool class. If both belong inside `compile` and `generate`, they can create a cycle.
 
-Hãy tách phần công cụ thành target riêng:
+Split the tool step into a separate target:
 
 ~~~xml
 <target name="compile-generator">
@@ -273,7 +273,7 @@ Hãy tách phần công cụ thành target riêng:
 </target>
 ~~~
 
-Luồng mới:
+New flow:
 
 ~~~text
 compile-generator
@@ -283,11 +283,11 @@ compile-generator
   compile-app
 ~~~
 
-Cách tách này làm rõ rằng generator là công cụ build, còn ứng dụng là sản phẩm được tạo ra sau bước generate.
+This split makes it clear that the generator is a build tool, whereas the application is the product built after the generation step.
 
-### 3.4. Không tạo vòng runtime bằng antcall
+### 3.4. Do Not Create Runtime Cycles with `antcall`
 
-Vòng depends được Ant phát hiện trước khi thực thi. Nhưng việc một target gọi lại chính nó qua antcall là vòng điều khiển lúc runtime:
+`depends` cycles are detected by Ant before execution. However, a target calling itself via `antcall` creates a runtime control loop:
 
 ~~~xml
 <target name="publish">
@@ -295,21 +295,21 @@ Vòng depends được Ant phát hiện trước khi thực thi. Nhưng việc m
 </target>
 ~~~
 
-Mỗi lần gọi lại tạo thêm một lần thực thi target trong project context mới. Nó có thể tiếp tục đệ quy cho đến khi gặp lỗi hoặc cạn tài nguyên.
+Each recursive call creates another target execution in a new project context. It can continue recursing until hitting an error or exhausting resources.
 
-Không dùng antcall để lặp. Với danh sách giá trị hữu hạn, hãy dùng macrodef hoặc task phù hợp với resource collection. Với nhiều buildfile con, hãy dùng subant hoặc ant cùng một danh sách module được xác định rõ.
+Do not use `antcall` for looping. For a finite list of values, use `macrodef` or tasks supporting resource collections. For multiple child buildfiles, use `subant` or `ant` with an explicitly defined module list.
 
-## 4. Mô hình dependency giữa nhiều module
+## 4. Modeling Dependencies Across Multiple Modules
 
-### 4.1. Biểu diễn dependency thực tế
+### 4.1. Representing Real Dependencies
 
-Giả sử ứng dụng có ba module:
+Suppose an application has three modules:
 
-- core chứa mô hình và logic dùng chung.
-- service phụ thuộc core.
-- web phụ thuộc service và core.
+- `core` contains shared models and logic.
+- `service` depends on `core`.
+- `web` depends on `service` and `core`.
 
-Đồ thị module:
+Module graph:
 
 ~~~text
 core
@@ -319,18 +319,18 @@ service
 web
 ~~~
 
-Nếu web cũng tham chiếu trực tiếp core, dependency có thể được mô tả như sau:
+If `web` also directly references `core`, dependencies can be illustrated as:
 
 ~~~text
 core -----> service -----> web
   ______________________/
 ~~~
 
-Build phải biên dịch core trước service và biên dịch service trước web. Không nên để mỗi buildfile tự đoán thứ tự bằng cách quét thư mục module.
+The build must compile `core` before `service`, and compile `service` before `web`. Do not let each buildfile guess ordering by scanning module directories.
 
-### 4.2. Khai báo thứ tự ở project điều phối
+### 4.2. Declaring Order in the Orchestrating Project
 
-Buildfile gốc có thể điều phối từng module bằng task ant:
+The root buildfile can orchestrate each module using the `ant` task:
 
 ~~~xml
 <project name="application" default="compile-all" basedir=".">
@@ -369,13 +369,13 @@ Buildfile gốc có thể điều phối từng module bằng task ant:
 </project>
 ~~~
 
-Các target trong project gốc mô tả thứ tự dependency. Mỗi task ant chạy buildfile của module trong project context riêng.
+Targets in the root project describe the dependency order. Each `ant` task runs the module's buildfile in a separate project context.
 
-Ở đây, compile-service phụ thuộc compile-core; compile-web phụ thuộc compile-service. Khi chạy compile-all, Ant thực hiện các module theo đúng chuỗi đó.
+Here, `compile-service` depends on `compile-core`; `compile-web` depends on `compile-service`. When running `compile-all`, Ant executes modules in that exact sequence.
 
-### 4.3. Buildfile của module con
+### 4.3. Buildfile of a Child Module
 
-Ví dụ buildfile của module service:
+Example buildfile for the `service` module:
 
 ~~~xml
 <project name="service" default="compile" basedir=".">
@@ -396,13 +396,13 @@ Ví dụ buildfile của module service:
 </project>
 ~~~
 
-Property core.classes được project gốc truyền vào qua phần tử property lồng trong task ant. Buildfile con không cần biết module core nằm ở đâu trong repository; nó chỉ cần nhận đường dẫn dependency.
+The `core.classes` property is passed by the root project via nested `property` elements in the `ant` task. The child buildfile does not need to know where `core` resides in the repository; it only needs to receive the dependency path.
 
-Nếu module không có dependency đó, không cần khai báo property hoặc classpath tương ứng.
+If a module does not have that dependency, there is no need to declare the corresponding property or classpath.
 
-### 4.4. Dùng subant cho nhiều buildfile cùng loại
+### 4.4. Using `subant` for Multiple Buildfiles of the Same Kind
 
-Khi cần chạy cùng một target trên nhiều project con độc lập, task subant có thể lặp qua một buildpath:
+When you need to run the same target across multiple independent child projects, the `subant` task can iterate over a `buildpath`:
 
 ~~~xml
 <target name="compile-independent-modules">
@@ -422,45 +422,45 @@ Khi cần chạy cùng một target trên nhiều project con độc lập, task
 </target>
 ~~~
 
-Subant gọi target compile trong từng buildfile được tìm thấy qua buildpath. Ví dụ chỉ phù hợp khi các module được liệt kê có thể biên dịch độc lập hoặc dependency của chúng đã sẵn sàng.
+`subant` invokes the `compile` target in each buildfile found via `buildpath`. This example is suitable only when the listed modules can compile independently or their dependencies are already ready.
 
-Nếu module B cần output của module A, không nên dựa vào thứ tự file trong fileset để thể hiện dependency. Hãy tạo target điều phối riêng và khai báo depends rõ ràng.
+If module B requires output from module A, do not rely on file ordering in a fileset to express the dependency. Create separate orchestration targets and declare `depends` explicitly.
 
-### 4.5. Chọn ant hay subant?
+### 4.5. Choosing `ant` or `subant`?
 
-| Nhu cầu | Cách phù hợp |
+| Need | Suitable approach |
 |---|---|
-| Gọi một buildfile con cụ thể | ant |
-| Gọi cùng một target trên một tập buildfile | subant |
-| Thể hiện thứ tự giữa các target trong cùng project | depends |
-| Tái sử dụng một chuỗi task có tham số | macrodef |
-| Gọi target khác trong cùng buildfile với context riêng | antcall, khi thực sự cần |
-| Chia sẻ cấu hình build chung giữa các file trong cùng project | import hoặc include, tùy cấu trúc |
+| Invoke a specific child buildfile | `ant` |
+| Invoke the same target across a set of buildfiles | `subant` |
+| Express ordering between targets in the same project | `depends` |
+| Reuse a parameterized task sequence | `macrodef` |
+| Invoke another target in the same buildfile with its own context | `antcall`, when genuinely needed |
+| Share common build configuration across files in the same project | `import` or `include`, depending on structure |
 
-## 5. Kiểm soát property và reference giữa các project
+## 5. Controlling Properties and References Across Projects
 
-### 5.1. Property không tự chảy ngược từ project con về project cha
+### 5.1. Properties Do Not Flow Back from Child Project to Parent Project
 
-Task ant và subant tạo project context cho buildfile con. Property được tạo trong project con không tự động trở thành property của project cha.
+The `ant` and `subant` tasks create a project context for the child buildfile. Properties created in the child project do not automatically become properties of the parent project.
 
-Ví dụ, nếu child buildfile tạo:
+For example, if the child buildfile creates:
 
 ~~~xml
 <property name="compiled.module.path"
           location="build/classes"/>
 ~~~
 
-Project gốc không thể mặc nhiên đọc được property compiled.module.path sau khi child build kết thúc.
+The root project cannot implicitly read `compiled.module.path` after the child build finishes.
 
-Nếu cần truyền thông tin từ child về parent, hãy dùng artifact hoặc metadata file được ghi vào một vị trí đã quy ước, rồi để parent đọc lại bằng task phù hợp. Không thiết kế luồng điều phối dựa vào giả định property của child sẽ quay trở lại parent.
+If information must be passed from child back to parent, use an artifact or metadata file written to an agreed location, then let the parent read it back with an appropriate task. Do not design orchestration flows assuming child properties return to the parent.
 
-### 5.2. Kiểm soát inheritAll
+### 5.2. Controlling `inheritAll`
 
-Task ant và subant có thuộc tính inheritAll để điều khiển việc truyền property từ project cha sang project con. Giá trị mặc định của Ant task là true.
+The `ant` and `subant` tasks have an `inheritAll` attribute to control passing properties from parent project to child project. The default for the `ant` task is `true`.
 
-Nếu để mặc định, các property từ parent có thể ảnh hưởng đến giá trị mặc định mà child buildfile định nghĩa. Điều này có thể gây lỗi khi nhiều module cùng dùng tên property như build.dir, classes.dir hoặc output.dir.
+If left at the default, parent properties can affect default values defined by the child buildfile. This can cause bugs when multiple modules use property names such as `build.dir`, `classes.dir`, or `output.dir`.
 
-Ví dụ rủi ro:
+Example risk:
 
 ~~~xml
 <property name="build.dir" location="build"/>
@@ -474,9 +474,9 @@ Ví dụ rủi ro:
 </target>
 ~~~
 
-Nếu build.dir của parent được truyền sang child, cả hai module có thể nhận cùng đường dẫn output thay vì mỗi module dùng thư mục build riêng theo basedir của nó.
+If the parent's `build.dir` is passed to children, both modules may receive the same output path instead of each module using its own build directory relative to its `basedir`.
 
-Có thể giảm việc kế thừa ngầm bằng:
+Implicit inheritance can be reduced using:
 
 ~~~xml
 <ant dir="modules/core"
@@ -484,7 +484,7 @@ Có thể giảm việc kế thừa ngầm bằng:
      inheritall="false"/>
 ~~~
 
-Khi đặt inheritAll=false, hãy truyền tường minh các property mà child thực sự cần:
+When setting `inheritAll=false`, explicitly pass the properties the child actually needs:
 
 ~~~xml
 <ant dir="modules/web"
@@ -496,61 +496,61 @@ Khi đặt inheritAll=false, hãy truyền tường minh các property mà child
 </ant>
 ~~~
 
-Các property do dòng lệnh cung cấp và các property được truyền tường minh cần được xem xét theo quy tắc kế thừa của Ant. Đừng dựa vào việc child sẽ nhận mọi property nếu buildfile đã chủ động tắt inheritAll.
+Properties supplied on the command line and explicitly passed properties should be considered under Ant's inheritance rules. Do not rely on the child receiving all properties if the buildfile deliberately disables `inheritAll`.
 
-### 5.3. Property của Ant là bất biến
+### 5.3. Ant Properties Are Immutable
 
-Property của Ant chỉ được thiết lập một lần. Khi một property đã có giá trị, khai báo sau với cùng tên không ghi đè giá trị cũ.
+Ant properties are set only once. Once a property has a value, a later declaration with the same name does not overwrite the old value.
 
-Điều này có thể gây nhầm lẫn nếu cùng một project cố đặt build.dir khác nhau cho từng module:
+This can cause confusion if the same project tries to set different `build.dir` values per module:
 
 ~~~xml
 <property name="build.dir" value="build/core"/>
 <property name="build.dir" value="build/web"/>
 ~~~
 
-Dòng thứ hai không thay giá trị đã được thiết lập bởi dòng đầu. Không thể dùng property thông thường như biến vòng lặp để thay đổi output directory liên tục.
+The second line does not change the value already set by the first line. Regular properties cannot be used like loop variables to repeatedly change the output directory.
 
-Giải pháp:
+Solutions:
 
-- Dùng property có tên riêng cho từng module, chẳng hạn core.build.dir và web.build.dir.
-- Dùng macrodef với attribute cho các bước lặp.
-- Dùng buildfile con với basedir và property cục bộ riêng.
-- Chạy các module trong project context riêng qua ant hoặc subant.
+- Use distinct property names per module, such as `core.build.dir` and `web.build.dir`.
+- Use `macrodef` with attributes for repeated steps.
+- Use child buildfiles with their own `basedir` and local properties.
+- Run modules in separate project contexts via `ant` or `subant`.
 
-### 5.4. Reference không giống property
+### 5.4. References Are Not Properties
 
-Path, FileSet và một số đối tượng Ant có thể được đăng ký thành reference bằng ID. Việc kế thừa reference giữa các project được điều khiển riêng với property.
+`Path`, `FileSet`, and certain Ant objects can be registered as references by ID. Reference inheritance across projects is controlled separately from properties.
 
-Task ant và subant có thuộc tính inheritRefs; mặc định không tự kế thừa toàn bộ reference của parent. Khi cần dùng chung classpath hoặc resource collection, có thể khai báo lại trong child hoặc truyền reference theo cơ chế Ant hỗ trợ.
+The `ant` and `subant` tasks have an `inheritRefs` attribute; by default they do not automatically inherit all parent references. When sharing a classpath or resource collection is needed, you can re-declare it in the child or pass the reference via mechanisms supported by Ant.
 
-Với nhiều module, khai báo Path trong từng buildfile con thường dễ hiểu hơn việc chia sẻ một reference có phạm vi toàn project. Nó giúp mỗi module mô tả rõ dependency thực tế của chính nó.
+With multiple modules, declaring `Path` inside each child buildfile is usually easier to understand than sharing a project-wide reference. It lets each module explicitly describe its own actual dependencies.
 
-## 6. Chia sẻ thư mục đầu ra an toàn
+## 6. Isolating Output Directories Safely
 
-### 6.1. Vì sao không nên dùng chung build/classes?
+### 6.1. Why Should `build/classes` Not Be Shared?
 
-Giả sử hai module cùng ghi vào:
+Suppose two modules both write to:
 
 ~~~text
 build/classes/
 ~~~
 
-Module core tạo com/example/Config.class, còn module web cũng có lớp cùng đường dẫn. Nếu cả hai ghi vào một thư mục, lớp có thể bị ghi đè hoặc bị trộn lẫn. Sau đó, classpath không còn thể hiện rõ lớp nào thuộc module nào.
+The `core` module produces `com/example/Config.class`, and the `web` module also has a class at the same path. If both write to one directory, classes can be overwritten or mixed together. Afterward, the classpath no longer clearly reflects which class belongs to which module.
 
-Các đầu ra khác cũng có thể va chạm:
+Other outputs can also collide:
 
-- Test report có tên trùng nhau.
-- Tệp sinh tự động có cùng tên.
-- Tệp resource được copy với cùng đường dẫn tương đối.
-- JAR output dùng chung tên.
-- File stamp hoặc cache incremental bị module khác thay đổi.
+- Test reports with identical filenames.
+- Auto-generated files with the same names.
+- Resource files copied with the same relative paths.
+- JAR outputs sharing a filename.
+- Stamp files or incremental caches altered by another module.
 
-Mỗi module nên sở hữu một thư mục build riêng.
+Each module should own a dedicated build directory.
 
-### 6.2. Quy ước output theo module
+### 6.2. Per-Module Output Conventions
 
-Ví dụ cấu trúc:
+Example layout:
 
 ~~~text
 project/
@@ -580,11 +580,11 @@ project/
 └── dist/
 ~~~
 
-Các module có thể cùng dùng tên tương đối build/classes vì basedir của mỗi child project khác nhau. Đường dẫn vật lý thực tế vẫn tách biệt.
+Modules can all use the relative name `build/classes` because each child project has a different `basedir`. The actual physical paths remain separate.
 
-### 6.3. Định nghĩa output dựa trên basedir của module
+### 6.3. Defining Outputs Relative to the Module's `basedir`
 
-Trong buildfile của từng module:
+In each module's buildfile:
 
 ~~~xml
 <project name="core" default="compile" basedir=".">
@@ -603,35 +603,35 @@ Trong buildfile của từng module:
 </project>
 ~~~
 
-Khi Ant chạy buildfile này với basedir là modules/core, các output được tạo trong modules/core/build. Buildfile service có cùng cấu trúc nhưng output nằm trong modules/service/build.
+When Ant runs this buildfile with `basedir` set to `modules/core`, outputs are created inside `modules/core/build`. The `service` buildfile has the same structure, yet its outputs reside in `modules/service/build`.
 
-Không cần đặt tên property khác nhau trong từng module nếu mỗi module chạy trong project context riêng và không nhận một property build.dir dùng chung từ parent.
+There is no need to use different property names in each module if each module runs in its own project context and does not receive a shared `build.dir` property from the parent.
 
-### 6.4. Tách output của compile, test và report
+### 6.4. Separating Compile, Test, and Report Outputs
 
-Một module nên tách ít nhất:
+A module should separate at least:
 
-| Thư mục | Nội dung |
+| Directory | Contents |
 |---|---|
-| build/classes | Lớp production đã biên dịch |
-| build/test-classes | Lớp kiểm thử đã biên dịch |
-| build/generated | Mã nguồn hoặc tài nguyên được sinh |
-| build/reports | Test report, coverage report hoặc log có cấu trúc |
-| build/tmp | Tệp trung gian |
-| dist | Artifact sẵn sàng phân phối, nếu module sở hữu bản phát hành riêng |
+| `build/classes` | Compiled production classes |
+| `build/test-classes` | Compiled test classes |
+| `build/generated` | Generated source code or resources |
+| `build/reports` | Test reports, coverage reports, or structured logs |
+| `build/tmp` | Intermediate files |
+| `dist` | Distribution-ready artifacts, if the module owns its own release |
 
-Tách các thư mục giúp clean, incremental build và kiểm tra artifact chính xác hơn.
+Separating directories makes cleaning, incremental builds, and artifact inspection more accurate.
 
-### 6.5. Thư mục dùng chung chỉ nên chứa đầu vào hoặc kết quả tổng hợp
+### 6.5. Shared Directories Should Only Contain Inputs or Aggregated Results
 
-Một số dữ liệu có thể dùng chung an toàn:
+Certain data can be shared safely:
 
-- Thư viện bên thứ ba chỉ đọc.
-- File cấu hình chung không bị sửa trong lúc build.
-- Script hoặc template dùng để sinh mã.
-- Artifact đầu ra đã hoàn thành và được module khác đọc.
+- Read-only third-party libraries.
+- Shared configuration files not modified during the build.
+- Scripts or templates used for code generation.
+- Completed output artifacts read by other modules.
 
-Nếu cần tổng hợp output, hãy để từng module ghi vào thư mục riêng rồi copy hoặc assemble kết quả vào thư mục tổng hợp:
+If outputs need to be aggregated, let each module write into its own directory and then copy or assemble the results into the aggregate directory:
 
 ~~~xml
 <target name="assemble-distribution" depends="compile-core,compile-service,compile-web">
@@ -643,13 +643,13 @@ Nếu cần tổng hợp output, hãy để từng module ghi vào thư mục ri
 </target>
 ~~~
 
-Thư mục dist là output của target tổng hợp. Các module không nên đồng thời ghi trực tiếp vào dist nếu chúng có thể tạo tên tệp trùng hoặc chạy song song.
+The `dist` directory is the output of the aggregation target. Modules should not simultaneously write directly into `dist` if they can produce colliding filenames or run in parallel.
 
-## 7. Clean và quản lý output cũ
+## 7. Cleaning and Managing Stale Outputs
 
-### 7.1. Clean chỉ xóa output do module sở hữu
+### 7.1. Clean Only Deletes Outputs Owned by the Module
 
-Trong mỗi module:
+Inside each module:
 
 ~~~xml
 <target name="clean">
@@ -657,9 +657,9 @@ Trong mỗi module:
 </target>
 ~~~
 
-Target clean chỉ xóa thư mục build của module hiện tại. Không để clean của module con xóa thư mục build chung của repository nếu các module khác cũng lưu output ở đó.
+The `clean` target only deletes the build directory of the current module. Do not let a child module's `clean` delete a repository-wide shared build directory if other modules also store outputs there.
 
-Project gốc có thể điều phối clean:
+The root project can orchestrate cleaning:
 
 ~~~xml
 <target name="clean-core">
@@ -679,23 +679,23 @@ Project gốc có thể điều phối clean:
 </target>
 ~~~
 
-Ở đây, mỗi module xóa output riêng; project gốc xóa thư mục phân phối tổng hợp sau khi các module đã clean.
+Here, each module deletes its own output; the root project deletes the aggregated distribution directory after modules have cleaned.
 
-Nếu module không phụ thuộc nhau, các target clean có thể được tổ chức đơn giản hơn. Không chạy clean song song với compile hoặc test trên cùng một thư mục.
+If modules do not depend on each other, `clean` targets can be organized more simply. Do not run `clean` concurrently with `compile` or `test` on the same directory.
 
-### 7.2. Không để output cũ che lỗi dependency
+### 7.2. Do Not Let Stale Outputs Mask Dependency Errors
 
-Nếu build chỉ copy các file mới mà không xóa class cũ, thư mục output có thể còn những lớp không còn trong source. Một lần chạy sau có thể biên dịch thành công vì lớp cũ vẫn tồn tại, dù dependency hoặc source hiện tại không còn đúng.
+If a build only copies new files without removing old classes, the output directory may still contain classes no longer in source. A subsequent run might compile successfully because old classes still exist, even though current dependencies or sources are no longer valid.
 
-Với build có cấu trúc output rõ ràng, clean có thể xóa output riêng của module trước khi build lại. Với incremental build, hãy bảo đảm task quản lý đúng các tệp đã bị xóa hoặc đổi tên.
+With a clean output layout, `clean` can remove a module's own outputs before rebuilding. For incremental builds, ensure tasks properly handle deleted or renamed files.
 
-Không dùng một thư mục classes dùng chung lâu dài cho nhiều module rồi dựa vào clean thủ công để sửa mọi va chạm.
+Do not use a long-lived shared `classes` directory for multiple modules and rely on manual cleaning to fix collisions.
 
-### 7.3. Tránh clean nhầm thư mục
+### 7.3. Avoiding Cleaning the Wrong Directory
 
-Đường dẫn output nên được chuẩn hóa và kiểm soát. Tránh property build.dir trỏ đến thư mục gốc của repository hoặc thư mục chứa source.
+Output paths should be normalized and controlled. Avoid having `build.dir` point to the repository root or a directory containing sources.
 
-Ví dụ an toàn hơn:
+Safer example:
 
 ~~~xml
 <property name="build.dir" location="build"/>
@@ -704,26 +704,26 @@ Ví dụ an toàn hơn:
 </target>
 ~~~
 
-Không đặt build.dir thành "." hoặc thư mục cha chứa source, vì delete có thể xóa dữ liệu ngoài phạm vi output của module.
+Do not set `build.dir` to `"."` or a parent directory containing sources, because `delete` can erase data outside the module's output scope.
 
-## 8. Build song song và tranh chấp output
+## 8. Parallel Builds and Output Contention
 
-Một số quy trình có thể chạy module độc lập song song để rút ngắn thời gian. Tuy nhiên, chỉ nên làm khi dependency và output được cô lập.
+Some workflows can run independent modules in parallel to shorten build time. However, do this only when dependencies and outputs are isolated.
 
-Trước khi bật chạy song song, hãy xác nhận:
+Before enabling parallel execution, confirm:
 
-- Các module không cần output của nhau trong cùng giai đoạn.
-- Mỗi module có classes, reports, generated và tmp riêng.
-- Không có hai task ghi cùng một artifact hoặc file manifest.
-- Không có target clean chạy đồng thời với compile.
-- Cache hoặc thư mục dùng chung có cơ chế đồng bộ thích hợp.
-- Các task không sửa một resource đầu vào dùng chung.
+- Modules do not need each other's outputs in the same phase.
+- Each module has separate `classes`, `reports`, `generated`, and `tmp` directories.
+- No two tasks write the same artifact or manifest file.
+- No `clean` target runs concurrently with `compile`.
+- Shared caches or directories have proper synchronization.
+- Tasks do not mutate a shared input resource.
 
-Nếu hai module cùng ghi build/classes, chạy tuần tự cũng có thể gây lỗi; chạy song song làm vấn đề khó tái hiện hơn.
+If two modules both write to `build/classes`, sequential execution can already cause bugs; parallel execution makes issues harder to reproduce.
 
-Với subant, có thể bật thuộc tính parallel trong các trường hợp các buildfile độc lập. Không bật chỉ vì muốn build nhanh. Hãy thiết kế dependency và thư mục output trước, sau đó mới cân nhắc song song.
+With `subant`, you can enable the `parallel` attribute in cases where buildfiles are independent. Do not enable it just to make builds faster. Design dependencies and output directories first, and only then consider parallelism.
 
-Ví dụ tổ chức subant cho các module độc lập:
+Example organizing `subant` for independent modules:
 
 ~~~xml
 <subant target="compile"
@@ -740,13 +740,13 @@ Ví dụ tổ chức subant cho các module độc lập:
 </subant>
 ~~~
 
-Ví dụ chỉ an toàn nếu các module không cần output của nhau và mỗi module tự quản lý output riêng. Nếu reporting phụ thuộc commons, hãy biên dịch commons trước bằng target riêng rồi mới chạy phần song song còn lại.
+This example is safe only if modules do not need each other's outputs and each module manages its own output separately. If `reporting` depends on `commons`, compile `commons` first via a separate target before running the remaining part in parallel.
 
-## 9. Tổ chức một build nhiều module hoàn chỉnh
+## 9. Organizing a Complete Multi-Module Build
 
-Ví dụ sau cho thấy project gốc điều phối ba module có dependency theo thứ tự và mỗi module giữ output riêng.
+The following example shows a root project orchestrating three modules with sequential dependencies while each module keeps its own outputs.
 
-### 9.1. Cấu trúc thư mục
+### 9.1. Directory Layout
 
 ~~~text
 project/
@@ -764,7 +764,7 @@ project/
 └── dist/
 ~~~
 
-### 9.2. Buildfile của module core
+### 9.2. Buildfile of the `core` Module
 
 ~~~xml
 <project name="core" default="compile" basedir=".">
@@ -786,7 +786,7 @@ project/
 </project>
 ~~~
 
-### 9.3. Buildfile của module service
+### 9.3. Buildfile of the `service` Module
 
 ~~~xml
 <project name="service" default="compile" basedir=".">
@@ -813,7 +813,7 @@ project/
 </project>
 ~~~
 
-### 9.4. Buildfile của module web
+### 9.4. Buildfile of the `web` Module
 
 ~~~xml
 <project name="web" default="compile" basedir=".">
@@ -842,7 +842,7 @@ project/
 </project>
 ~~~
 
-### 9.5. Buildfile điều phối ở thư mục gốc
+### 9.5. Orchestrating Buildfile in the Root Directory
 
 ~~~xml
 <project name="multi-module" default="package" basedir=".">
@@ -902,88 +902,88 @@ project/
 </project>
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 ant package
 ~~~
 
-Project gốc điều phối compile-core, compile-service và compile-web theo quan hệ depends. Mỗi child project có basedir riêng nên property build.dir trỏ đến thư mục build của module tương ứng. Các JAR cuối cùng được copy vào dist sau khi mọi module đã biên dịch.
+The root project orchestrates `compile-core`, `compile-service`, and `compile-web` according to `depends` relationships. Each child project has its own `basedir`, so the `build.dir` property points to that module's build directory. Final JARs are copied into `dist` after all modules have compiled.
 
-Ví dụ dùng thư mục classes của module dependency làm classpath. Nếu module cần dùng artifact JAR thay vì class file trực tiếp, hãy truyền đường dẫn JAR tương ứng và bảo đảm task compile chạy sau khi artifact đó được tạo.
+The example uses the dependency module's `classes` directory as the classpath. If a module needs to use a JAR artifact instead of raw class files, pass the corresponding JAR path and ensure `compile` runs after that artifact is produced.
 
-## 10. Cách chọn công cụ điều phối
+## 10. How to Choose Orchestration Tools
 
-| Tình huống | Cách nên dùng | Lý do |
+| Situation | Recommended approach | Reason |
 |---|---|---|
-| Target cần một target khác chạy trước | depends | Ant quản lý thứ tự và tránh gọi lại trong cùng project |
-| Nhiều nhánh cùng cần compile | Cùng depends vào compile | Target compile được thực hiện một lần trong project invocation |
-| Cùng chuỗi task lặp với nhiều đường dẫn | macrodef | Tham số hóa logic mà không tạo project context mới |
-| Gọi buildfile con một lần | ant | Mỗi module có project và basedir riêng |
-| Gọi cùng target trên tập buildfile | subant | Lặp theo buildpath đã khai báo |
-| Chạy lại target với property context khác | antcall, có chủ đích | Tạo lần thực thi target riêng; cần chú ý dependency lặp |
-| Module có dependency giữa nhau | Target điều phối với depends | Thứ tự module được biểu diễn rõ |
-| Nhiều module tạo output | Output riêng theo basedir/module | Tránh ghi đè class, report và artifact |
+| Target needs another target to run first | `depends` | Ant manages ordering and avoids re-invoking within the same project |
+| Multiple branches need `compile` | All `depends` on `compile` | `compile` executes once per project invocation |
+| Same task sequence repeated with multiple paths | `macrodef` | Parameterizes logic without creating a new project context |
+| Invoke a child buildfile once | `ant` | Each module has its own project and `basedir` |
+| Invoke same target across a set of buildfiles | `subant` | Iterates over a declared `buildpath` |
+| Re-run a target with a different property context | `antcall`, intentionally | Creates a dedicated target execution; watch out for repeated dependencies |
+| Modules depend on each other | Orchestration targets with `depends` | Module order is expressed explicitly |
+| Multiple modules produce outputs | Separate outputs per `basedir`/module | Prevents overwriting classes, reports, and artifacts |
 
-## 11. Các lỗi thường gặp
+## 11. Common Errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Compile chạy nhiều lần | Dùng antcall ở nhiều target để gọi compile | Đưa compile vào depends chung |
-| Target bị gọi đệ quy | antcall quay lại target hiện tại hoặc chuỗi target tạo vòng | Xóa vòng gọi, dùng depends hoặc macrodef |
-| Ant báo circular dependency | Đồ thị depends có chu trình trực tiếp hoặc gián tiếp | Vẽ lại quan hệ và tách target dùng chung |
-| Module chạy sai thứ tự | Dựa vào thứ tự quét thư mục hoặc vị trí target trong XML | Khai báo dependency rõ trong project gốc |
-| Module dùng nhầm build.dir | Parent truyền property cùng tên xuống child | Dùng inheritAll=false và truyền property cần thiết |
-| Child không nhận property cần thiết | Đã tắt inheritAll nhưng quên truyền property | Thêm nested property trong ant/subant |
-| Parent không đọc được property child tạo | Nhầm phạm vi property giữa hai project | Ghi metadata/artifact ra file rồi đọc lại |
-| Path hoặc reference không tồn tại trong child | Reference không được kế thừa | Khai báo Path trong child hoặc truyền reference có chủ đích |
-| Class file bị ghi đè | Nhiều module dùng chung destdir | Tách classes.dir theo module |
-| Test report bị trùng | Nhiều module ghi cùng tên report vào một thư mục | Dùng reports dir riêng hoặc tên report có module prefix |
-| Clean xóa nhầm output module khác | Clean dùng chung build.dir | Mỗi module chỉ clean thư mục nó sở hữu |
-| Build song song lúc được lúc lỗi | Hai task ghi cùng file hoặc phụ thuộc output chưa hoàn tất | Cô lập output và khai báo dependency trước khi bật parallel |
-| Build thành công nhưng dùng class cũ | Output còn tệp từ lần build trước | Clean output riêng hoặc quản lý incremental build đúng cách |
+| `compile` runs multiple times | Using `antcall` in multiple targets to invoke `compile` | Put `compile` into a shared `depends` |
+| Target invoked recursively | `antcall` calls back to current target or target chain forms a cycle | Remove the call cycle; use `depends` or `macrodef` |
+| Ant reports circular dependency | `depends` graph has a direct or indirect cycle | Redraw relationships and split shared targets |
+| Modules run in wrong order | Relying on directory scan order or XML target placement | Declare explicit dependencies in the root project |
+| Module uses wrong `build.dir` | Parent passes property with the same name down to child | Use `inheritAll=false` and pass only needed properties |
+| Child does not receive required property | `inheritAll` disabled but forgot to pass property | Add nested `property` in `ant`/`subant` |
+| Parent cannot read property created by child | Confusing property scope between two projects | Write metadata/artifacts to files and read them back |
+| Path or reference missing in child | References are not inherited | Declare `Path` in child or pass reference intentionally |
+| Class files overwritten | Multiple modules share `destdir` | Isolate `classes.dir` per module |
+| Test reports collide | Multiple modules write the same report name to one directory | Use separate `reports` dirs or module-prefixed report names |
+| Clean deletes another module's output | `clean` shares `build.dir` | Each module cleans only the directory it owns |
+| Parallel build intermittently succeeds/fails | Two tasks write same file or depend on incomplete output | Isolate outputs and declare dependencies before enabling `parallel` |
+| Build succeeds yet uses stale classes | Output retains files from previous builds | Clean own outputs or manage incremental builds properly |
 
-## 12. Thực hành tốt
+## 12. Best Practices
 
-- Mô hình hóa target và module thành đồ thị dependency có hướng, không có chu trình.
-- Dùng depends để biểu diễn thứ tự trong cùng một project.
-- Không gọi target biên dịch nhiều lần bằng antcall nếu dependency thông thường đã đủ.
-- Dùng macrodef để tái sử dụng chuỗi task có tham số.
-- Dùng ant khi gọi một buildfile con và subant khi lặp qua nhiều buildfile.
-- Không dựa vào thứ tự quét thư mục để thể hiện dependency giữa module.
-- Đặt inheritAll=false khi muốn tránh property của parent vô tình ghi đè cấu hình cục bộ của child.
-- Truyền tường minh property mà module con thực sự cần.
-- Nhớ rằng property của Ant là bất biến và property của child không tự trả về parent.
-- Mỗi module sở hữu thư mục classes, test-classes, generated, reports và tmp riêng.
-- Chỉ chia sẻ đầu vào hoặc thư viện đọc chung; không để nhiều module ghi cùng output.
-- Tạo thư mục tổng hợp như dist ở project gốc sau khi các module đã hoàn tất.
-- Clean đúng thư mục do module sở hữu.
-- Chỉ chạy song song khi module độc lập và output không va chạm.
-- Dùng tên artifact có module và phiên bản để tránh ghi đè khi tổng hợp.
+- Model targets and modules as a directed acyclic dependency graph.
+- Use `depends` to express order within the same project.
+- Do not invoke a compile target multiple times via `antcall` if normal dependencies suffice.
+- Use `macrodef` to reuse parameterized task sequences.
+- Use `ant` when invoking a single child buildfile and `subant` when iterating across many buildfiles.
+- Do not rely on directory scan order to express inter-module dependencies.
+- Set `inheritAll=false` when avoiding parent properties accidentally overwriting child local configuration.
+- Explicitly pass properties that the child module genuinely needs.
+- Remember that Ant properties are immutable and child properties do not automatically return to the parent.
+- Each module owns separate `classes`, `test-classes`, `generated`, `reports`, and `tmp` directories.
+- Share only read-only inputs or libraries; do not let multiple modules write to the same output.
+- Create aggregate directories such as `dist` in the root project after modules complete.
+- Clean only the directory owned by the module.
+- Run in parallel only when modules are independent and outputs cannot collide.
+- Use artifact names containing module and version to avoid overwrites during aggregation.
 
-## 13. Tự kiểm tra kiến trúc build nhiều dự án
+## 13. Self-Reviewing Multi-Project Build Architecture
 
-Trước khi đưa build nhiều module vào CI, hãy tự trả lời:
+Before putting a multi-module build into CI, ask yourself:
 
-1. Target nào là điểm bắt đầu và target nào là bước cuối?
-2. Quan hệ depends có tạo thành đồ thị không chu trình không?
-3. Có target nào bị gọi lại qua antcall dù có thể dùng depends không?
-4. Có chuỗi antcall nào có thể gọi ngược về target ban đầu không?
-5. Các module phụ thuộc nhau theo thứ tự nào?
-6. Project gốc có thể hiện dependency module bằng target riêng không?
-7. Module độc lập có thể được gom bằng subant không?
-8. Các property cần truyền cho child đã được khai báo rõ chưa?
-9. inheritAll có làm property build.dir hoặc output.dir của parent lấn át child không?
-10. Child có đang mong property hoặc reference tự quay về parent không?
-11. Mỗi module có thư mục output riêng cho class, test, report và generated file không?
-12. Target clean chỉ xóa output mà module sở hữu không?
-13. Có task song song nào cùng ghi vào một thư mục hoặc tệp không?
-14. Thư mục tổng hợp chỉ nhận artifact sau khi các module hoàn tất không?
-15. Có thể chạy lại build từ workspace sạch mà không phụ thuộc output cũ không?
+1. Which target is the entry point and which target is the final step?
+2. Do `depends` relationships form an acyclic graph?
+3. Is any target re-invoked via `antcall` when `depends` could be used?
+4. Can any `antcall` chain loop back to the starting target?
+5. In what order do modules depend on each other?
+6. Does the root project express module dependencies via dedicated targets?
+7. Can independent modules be grouped using `subant`?
+8. Are properties that need to be passed to children declared explicitly?
+9. Does `inheritAll` cause the parent's `build.dir` or `output.dir` property to override the child's?
+10. Is a child expecting properties or references to return automatically to the parent?
+11. Does each module have dedicated output directories for classes, tests, reports, and generated files?
+12. Does the `clean` target delete only outputs owned by that module?
+13. Does any parallel task write to the same directory or file?
+14. Does the aggregate directory receive artifacts only after modules finish?
+15. Can the build run from a clean workspace without relying on stale outputs?
 
-Khi dùng depends cho quan hệ trong project, ant hoặc subant cho ranh giới giữa các buildfile, và thư mục output riêng cho từng module, build nhiều dự án sẽ dễ hiểu hơn. Việc tách đúng phạm vi cũng giúp phát hiện sớm vòng phụ thuộc, tránh chạy lại công việc không cần thiết và ngăn các module ghi đè kết quả của nhau.
+Using `depends` for in-project relationships, `ant` or `subant` for boundaries between buildfiles, and separate output directories per module makes multi-project builds easier to understand. Proper scoping also helps detect dependency cycles early, avoid redundant work, and prevent modules from overwriting one another's results.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Ant — Targets and depends](https://ant.apache.org/manual/targets.html)
 - [Apache Ant — Ant Task](https://ant.apache.org/manual/Tasks/ant.html)
@@ -991,4 +991,3 @@ Khi dùng depends cho quan hệ trong project, ant hoặc subant cho ranh giới
 - [Apache Ant — AntCall Task](https://ant.apache.org/manual/Tasks/antcall.html)
 - [Apache Ant — MacroDef Task](https://ant.apache.org/manual/Tasks/macrodef.html)
 - [Apache Ant — Property Task](https://ant.apache.org/manual/Tasks/property.html)
-

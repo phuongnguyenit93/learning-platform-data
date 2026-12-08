@@ -1,28 +1,28 @@
-# ChannelPromise và quyền hoàn tất kết quả
+# ChannelPromise and Completion Authority
 
-> **Chương:** Future và Promise  
+> **Chapter:** Futures and Promises  
 > **Module:** RUNTIME_NETWORK_ENGINE_NETTY  
-> **Trọng tâm:** Hiểu bên nào được phép hoàn tất ChannelPromise, cách truyền promise qua các outbound handler và ngăn mất tín hiệu hoàn tất khi ghi dữ liệu bất đồng bộ.
+> **Focus:** Understanding who is permitted to complete a ChannelPromise, how to pass promises through outbound handlers, and preventing lost completion signals during asynchronous writes.
 
-Trong Netty, việc gọi **Channel.writeAndFlush(message)** không buộc luồng hiện tại chờ đến lúc thao tác ghi hoàn thành. Lệnh gọi trả ngay một **ChannelFuture** để người gọi theo dõi kết quả. Ở phía triển khai thao tác, Netty dùng **ChannelPromise** để ghi nhận **thành công, thất bại hoặc hủy** của chính thao tác đó.
+In Netty, calling **Channel.writeAndFlush(message)** does not force the current thread to wait until the write operation finishes. The call immediately returns a **ChannelFuture** for the caller to observe the outcome. On the implementation side of the operation, Netty uses **ChannelPromise** to record **success, failure, or cancellation** for that very operation.
 
-Điểm khó không phải chỉ biết gọi **setSuccess()** hay **setFailure()**, mà là **xác định ai sở hữu quyền hoàn tất**. Một outbound handler chỉ quan sát hoặc chuyển đổi thông điệp phải truyền đúng promise xuống handler phía trước. Nếu handler từ chối thông điệp, nó phải kết thúc promise bằng kết quả phù hợp. Nếu một thao tác tách thành nhiều lệnh ghi, promise của người gọi phải đại diện cho kết quả tổng hợp, không được báo thành công ngay sau khi xếp hàng.
+The tricky part is not merely knowing how to call **setSuccess()** or **setFailure()**, but **determining who owns completion authority**. An outbound handler that only observes or transforms a message must pass the exact same promise down to the preceding handler. If a handler rejects the message, it must terminate the promise with the appropriate outcome. If one operation splits into multiple writes, the caller's promise must represent the aggregated result rather than reporting success immediately upon queuing.
 
-Bài học thuộc **RUNTIME_NETWORK_ENGINE_NETTY**, phục vụ phát triển client/server mạng bất đồng bộ với **EventLoop**, **ChannelPipeline**, handler, codec và TCP/UDP. Các nguyên tắc về Future/Promise có liên hệ trực tiếp với quản lý **ByteBuf/reference counting**, **backpressure**, **TLS**, kiểm thử **EmbeddedChannel** và tránh chặn EventLoop.
+This lesson belongs to **RUNTIME_NETWORK_ENGINE_NETTY**, supporting asynchronous network client/server development with **EventLoop**, **ChannelPipeline**, handlers, codecs, and TCP/UDP. Future/Promise principles connect directly to **ByteBuf/reference counting** management, **backpressure**, **TLS**, **EmbeddedChannel** testing, and avoiding EventLoop blocking.
 
-**Sau bài này, người học cần:**
+**After this lesson, learners should be able to:**
 
-1. Phân biệt **ChannelFuture**, **ChannelPromise**, **Promise<Void>** và **ChannelFutureListener**.
-2. Giải thích ý nghĩa của **isDone**, **isSuccess**, **cause** và **isCancelled**.
-3. Xác định **owner của completion** ở từng tầng: caller, outbound handler, transport.
-4. Chuyển tiếp **cùng ChannelPromise** khi không thay đổi hợp đồng write.
-5. Hoàn tất promise khi từ chối/tiêu thụ thông điệp, xử lý đúng **ByteBuf ownership**.
-6. Tổng hợp nhiều lần ghi mà không hoàn tất promise gốc quá sớm.
-7. Kiểm thử các đường thành công/thất bại/cancellation bằng **EmbeddedChannel**.
+1. Distinguish **ChannelFuture**, **ChannelPromise**, **Promise<Void>**, and **ChannelFutureListener**.
+2. Explain the meaning of **isDone**, **isSuccess**, **cause**, and **isCancelled**.
+3. Identify the **owner of completion** at each layer: caller, outbound handler, transport.
+4. Forward the **same ChannelPromise** when not changing the write contract.
+5. Complete the promise when rejecting/consuming a message, properly handling **ByteBuf ownership**.
+6. Aggregate multiple writes without completing the original promise too early.
+7. Test success/failure/cancellation paths using **EmbeddedChannel**.
 
-## 1. Tại sao I/O bất đồng bộ cần hai phía của kết quả?
+## 1. Why Does Asynchronous I/O Need Two Sides of an Outcome?
 
-Một lệnh ghi TCP có thể chưa hoàn thành khi phương thức **write** trả về. Dữ liệu có thể phải chờ EventLoop, đi qua nhiều encoder, xếp vào outbound buffer, rồi được transport ghi dần.
+A TCP write command may still be unfinished when the **write** method returns. Data may have to wait for the EventLoop, pass through several encoders, sit in the outbound buffer, and then be gradually written by the transport.
 
 ~~~mermaid
 sequenceDiagram
@@ -32,159 +32,159 @@ sequenceDiagram
     Caller->>Pipeline: writeAndFlush(message)
     Pipeline-->>Caller: ChannelFuture
     Pipeline->>Transport: write(message, promise)
-    Note over Transport: Bất đồng bộ: queue, write, flush
-    Transport-->>Pipeline: Hoàn tất promise thành công/thất bại
-    Pipeline-->>Caller: Future listener nhận kết quả
+    Note over Transport: Asynchronous: queue, write, flush
+    Transport-->>Pipeline: Completes promise with success/failure
+    Pipeline-->>Caller: Future listener receives outcome
 ~~~
 
-Hai đối tượng thể hiện **hai quyền tương ứng**:
+The two objects represent **two corresponding authorities**:
 
-- **ChannelFuture:** phía theo dõi có thể xem trạng thái, đăng ký listener, hoặc chờ nếu đang ở luồng được phép chờ. Nó **không** cung cấp API cho ứng dụng tự tùy tiện sửa kết quả của thao tác I/O.
-- **ChannelPromise:** một Future **có khả năng hoàn tất**, được truyền cho tầng đang thực hiện thao tác hoặc tầng có trách nhiệm quyết định kết quả. Nó bổ sung những phương thức như **setSuccess**, **trySuccess**, **setFailure**, **tryFailure**.
+- **ChannelFuture:** the observation side can inspect state, register listeners, or wait if on a thread permitted to wait. It **does not** expose APIs for the application to arbitrarily alter the outcome of an I/O operation.
+- **ChannelPromise:** a **completable** Future passed to the layer performing the operation or responsible for deciding its outcome. It adds methods such as **setSuccess**, **trySuccess**, **setFailure**, and **tryFailure**.
 
-Một ChannelPromise cũng **là một ChannelFuture**, nên có thể đăng ký listener và hỏi trạng thái trên chính promise. Điểm thiết kế là **chia quyền quan sát và quyền thay đổi trạng thái**, không phải hai tiến trình khác nhau.
+A ChannelPromise **is also a ChannelFuture**, so you can register listeners and query status on the promise itself. The design point is **separating observation authority from state-mutation authority**, not two separate processes.
 
-## 2. ChannelFuture, ChannelPromise và Promise<Void>
+## 2. ChannelFuture, ChannelPromise, and Promise<Void>
 
-Các API chính trong Netty 4.1.x:
+Core APIs in Netty 4.1.x:
 
-| API | Vai trò | Ví dụ |
+| API | Role | Example |
 | --- | --- | --- |
-| **io.netty.channel.ChannelFuture** | Future gắn với một thao tác của Channel; quan sát trạng thái hoàn tất | Future từ **bind**, **connect**, **writeAndFlush**, **close** |
-| **io.netty.channel.ChannelPromise** | ChannelFuture có quyền điều khiển trạng thái hoàn tất; đồng thời là **Promise<Void>** | Promise được truyền vào **ChannelOutboundHandler.write** |
-| **io.netty.util.concurrent.Promise<V>** | Promise tổng quát có kiểu kết quả **V** | **DefaultPromise<Result>** cho một tác vụ bất đồng bộ ngoài Channel |
-| **ChannelFutureListener** | Callback được gọi khi ChannelFuture hoàn tất | Ghi metric, xử lý write failure, đóng Channel |
-| **ChannelProgressivePromise** | Promise phục vụ tác vụ có tín hiệu tiến độ, khi API hỗ trợ | Theo dõi tiến độ của một số thao tác dài |
+| **io.netty.channel.ChannelFuture** | Future tied to a Channel operation; observes completion status | Future from **bind**, **connect**, **writeAndFlush**, **close** |
+| **io.netty.channel.ChannelPromise** | ChannelFuture with authority to control completion state; also a **Promise<Void>** | Promise passed into **ChannelOutboundHandler.write** |
+| **io.netty.util.concurrent.Promise<V>** | General Promise with result type **V** | **DefaultPromise<Result>** for an async task outside Channel |
+| **ChannelFutureListener** | Callback invoked when a ChannelFuture completes | Recording metrics, handling write failure, closing Channel |
+| **ChannelProgressivePromise** | Promise for operations reporting progress where supported by API | Tracking progress of certain long-running operations |
 
-**ChannelPromise biểu diễn kết quả kiểu Void**: một thao tác write có thể thành công/thất bại, nhưng bản thân nó không trả về phản hồi nghiệp vụ của peer. Với một request ứng dụng muốn nhận dữ liệu phản hồi, bạn cần cơ chế bổ sung như map **requestId → Promise<Response>** hoặc **CompletableFuture<Response>** gắn với handler inbound.
+**ChannelPromise represents a Void-typed result**: a write operation can succeed or fail, but it does not itself return a business reply from the peer. For an application request expecting response data, you need an additional mechanism such as a **requestId → Promise<Response>** or **CompletableFuture<Response>** map bound to the inbound handler.
 
-### Trạng thái kết quả
+### Outcome States
 
 ~~~text
              PENDING
             /   |    \
            v    v     v
         SUCCESS FAILURE CANCELLED
-          (kết quả đã chốt, không thể hoàn tất lần hai)
+          (outcome is final, cannot complete a second time)
 ~~~
 
-| Kiểm tra | Ý nghĩa |
+| Check | Meaning |
 | --- | --- |
-| **future.isDone()** | Đã hoàn tất theo một trong các nhánh terminal; không đồng nghĩa thành công |
-| **future.isSuccess()** | Đã hoàn tất thành công |
-| **future.cause()** | Nguyên nhân khi thao tác thất bại; cần xét trạng thái trước khi đọc |
-| **future.isCancelled()** | Future đã chuyển trạng thái hủy |
-| **future.isCancellable()** | Tại thời điểm kiểm tra còn có thể hủy không |
-| **future.await(...)** | Đợi Future hoàn tất, có thể chặn luồng |
-| **future.sync()** | Đợi và ném lại lỗi thao tác nếu thất bại; cũng có thể chặn |
+| **future.isDone()** | Completed along one of the terminal branches; does not equate to success |
+| **future.isSuccess()** | Completed successfully |
+| **future.cause()** | Cause when the operation failed; inspect status before reading |
+| **future.isCancelled()** | Future transitioned to cancelled state |
+| **future.isCancellable()** | Whether it can still be cancelled at check time |
+| **future.await(...)** | Waits for Future completion; may block the thread |
+| **future.sync()** | Waits and rethrows the operation error if failed; may also block |
 
-Ví dụ quan sát kết quả không chặn:
+Example of non-blocking result observation:
 
 ~~~java
 ChannelFuture future = channel.writeAndFlush("HELLO\n");
 
 future.addListener((ChannelFutureListener) completed -> {
     if (completed.isSuccess()) {
-        System.out.println("Netty hoàn tất thao tác ghi");
+        System.out.println("Netty completed the write operation");
     } else if (completed.isCancelled()) {
-        System.err.println("Future đã bị hủy");
+        System.err.println("Future was cancelled");
     } else {
         System.err.println("Write failed: " + completed.cause());
     }
 });
 ~~~
 
-Một Future đã **isDone() == true** có thể đang ở nhánh failure hoặc cancelled. Đừng viết logic kiểu **if (future.isDone()) { success(); }**.
+A Future with **isDone() == true** may be on the failure or cancelled branch. Never write logic like **if (future.isDone()) { success(); }**.
 
-### Netty Promise khác java.util.concurrent.CompletableFuture thế nào?
+### How Does Netty Promise Differ from java.util.concurrent.CompletableFuture?
 
-**ChannelFuture/ChannelPromise** gắn với Channel và hệ executor của Netty, thường được dùng trong **ChannelPipeline**. **CompletableFuture<T>** thuộc Java standard library, tiện cho chuỗi tác vụ và kết quả nghiệp vụ có kiểu T. Chúng không hoán đổi trực tiếp mà không cần chuyển trạng thái và quy tắc executor. Một callback **CompletableFuture.whenComplete** có thể chạy trên thread của bên hoàn tất; nếu nó sửa trạng thái chỉ thuộc EventLoop, phải điều phối về executor phù hợp.
+**ChannelFuture/ChannelPromise** are bound to a Channel and Netty's executor model, typically used in **ChannelPipeline**. **CompletableFuture<T>** belongs to the Java standard library, convenient for chaining tasks and typed business results of type T. They cannot be swapped directly without adapting state transitions and executor rules. A **CompletableFuture.whenComplete** callback may run on the completer's thread; if it mutates state owned exclusively by the EventLoop, it must dispatch to the appropriate executor.
 
-## 3. Quyền hoàn tất kết quả: ai được gọi setSuccess/setFailure?
+## 3. Completion Authority: Who May Call setSuccess/setFailure?
 
-**Quy tắc cốt lõi:** Trong một nhánh xử lý, phải xác định **một đường hoàn tất có thẩm quyền**. Các tầng khác có thể **quan sát** hoặc **chuyển giao** promise, nhưng không được tự báo thành công trước khi tầng thực sự chịu trách nhiệm đã xử lý kết quả.
+**Core rule:** Along a processing branch, there must be **one authoritative completion path**. Other layers may **observe** or **forward** the promise, yet must never declare success themselves before the actually responsible layer resolves the outcome.
 
-Một ví dụ write thông thường:
+A typical write example:
 
 ~~~text
-Application (quan sát ChannelFuture)
+Application (observes ChannelFuture)
         |
         | channel.writeAndFlush(msg)
         v
-OutboundHandler A (quan sát/log)
+OutboundHandler A (observes/logs)
         |
         | ctx.write(msg, samePromise)
         v
-Encoder B (chuyển đổi msg)
+Encoder B (transforms msg)
         |
         | ctx.write(encoded, samePromise)
         v
-Head / transport (thực hiện ghi)
+Head / transport (performs write)
         |
-        +-- hoàn tất promise sau khi ghi thành công/thất bại
+        +-- completes promise after write succeeds/fails
 ~~~
 
-| Chủ thể | Trách nhiệm | Có nên tự hoàn tất promise? |
+| Subject | Responsibility | Should It Complete the Promise Itself? |
 | --- | --- | --- |
-| **Caller ứng dụng** | Gửi thông điệp, lắng nghe future, xử lý kết quả | **Không** nếu Netty đang thực hiện lệnh ghi |
-| **Handler chỉ logging/metric** | Quan sát và forward | **Không**; chuyển cùng promise |
-| **Encoder chuyển một message thành một outbound message** | Chuyển đổi, forward, giải phóng input theo hợp đồng codec | Thường **không** tự báo success; để downstream hoàn tất |
-| **Handler từ chối request trước khi ghi** | Ngăn lệnh đi tiếp, giải phóng message còn sở hữu | **Có:** hoàn tất failure phù hợp |
-| **Handler chủ động tiêu thụ/drop theo hợp đồng** | Quyết định kết thúc operation tại đây | **Có:** success hoặc failure tùy hợp đồng, không để pending |
-| **Handler chia một message thành nhiều write** | Tạo nhiều child futures và tổng hợp kết quả | **Có quyền hoàn tất aggregate**, nhưng chỉ sau khi có kết quả cần thiết |
-| **Transport/handler cuối thực hiện I/O** | Ghi tới outbound buffer/OS theo contract | Là nơi thường hoàn tất promise của write thông thường |
+| **Application caller** | Sends message, listens to future, handles outcome | **No** when Netty is executing the write |
+| **Logging/metrics-only handler** | Observes and forwards | **No**; passes the same promise |
+| **Encoder converting one message to one outbound message** | Transforms, forwards, releases input per codec contract | Usually **no** self-reported success; lets downstream complete |
+| **Handler rejecting request before write** | Stops command from proceeding, releases still-owned message | **Yes:** completes with appropriate failure |
+| **Handler intentionally consuming/dropping per contract** | Decides to terminate the operation here | **Yes:** success or failure per contract, do not leave pending |
+| **Handler splitting one message into multiple writes** | Creates multiple child futures and aggregates results | **Authorized to complete aggregate**, only after required results are known |
+| **Transport/final handler performing I/O** | Writes to outbound buffer/OS per contract | Normal place where standard write promises are completed |
 
-**Không có “mặc định sẽ hoàn tất hộ” nếu handler nuốt lệnh write.** Một handler override **write(...)** nhưng không forward và cũng không hoàn tất promise sẽ khiến Future của caller treo, kéo theo callback không chạy, timeout giả và tài nguyên pending không được dọn.
+**There is no "auto-complete fallback" if a handler swallows a write command.** A handler overriding **write(...)** that neither forwards nor completes the promise leaves the caller's Future hanging, preventing callbacks from running, causing false timeouts, and leaving pending resources uncleaned.
 
-### Đừng báo success ngay khi vừa enqueue
+### Do Not Report Success Immediately Upon Enqueuing
 
 ~~~java
-// SAI: callback ghi vẫn chưa đi qua transport, nhưng báo thành công sớm.
+// WRONG: write callback has not gone through transport yet, but reports early success.
 @Override
 public void write(ChannelHandlerContext ctx, Object msg,
                   ChannelPromise promise) {
-    promise.setSuccess();         // Báo success quá sớm.
-    ctx.write(msg, promise);      // Downstream sẽ không thể hoàn tất lần nữa.
+    promise.setSuccess();         // Reports success too early.
+    ctx.write(msg, promise);      // Downstream will be unable to complete again.
 }
 ~~~
 
-Mã sai có thể làm caller cho rằng write thành công ngay cả khi encoder/transport sau đó thất bại. Lần hoàn tất thứ hai có thể ném lỗi hoặc bị từ chối, và cả quy tắc xử lý lỗi bị phá vỡ.
+The buggy code can make the caller believe the write succeeded even if the encoder or transport fails afterward. The second completion attempt may throw an error or be rejected, breaking all error handling.
 
-**Mã đúng cho một handler chuyển tiếp:**
+**Correct code for a forwarding handler:**
 
 ~~~java
 @Override
 public void write(ChannelHandlerContext ctx, Object msg,
                   ChannelPromise promise) {
-    ctx.write(msg, promise);      // Không hoàn tất ở tầng không sở hữu kết quả.
+    ctx.write(msg, promise);      // Do not complete in a layer that does not own the outcome.
 }
 ~~~
 
-### Đừng tạo promise mới rồi bỏ quên promise gốc
+### Do Not Create a New Promise and Abandon the Original Promise
 
 ~~~java
-// SAI: tạo future khác nhưng caller vẫn đang chờ originalPromise.
+// WRONG: creates a different future while the caller is still waiting on originalPromise.
 @Override
 public void write(ChannelHandlerContext ctx, Object msg,
                   ChannelPromise originalPromise) {
-    ctx.write(msg, ctx.newPromise()); // originalPromise vẫn pending.
+    ctx.write(msg, ctx.newPromise()); // originalPromise stays pending.
 }
 ~~~
 
-Nếu cần dùng child promise vì một thao tác phức tạp, bạn phải **liên kết kết quả child về originalPromise** theo chính sách tổng hợp (xem mục 8). Với một lệnh ghi chuyển tiếp bình thường, dùng **cùng promise nhận được** là đơn giản và chính xác nhất.
+If child promises are needed for a complex operation, you must **link child outcomes back to originalPromise** per an aggregation policy (see section 8). For a normal forwarded write, passing **the same promise you received** is simplest and exact.
 
-## 4. setSuccess/trySuccess và setFailure/tryFailure
+## 4. setSuccess/trySuccess and setFailure/tryFailure
 
-ChannelPromise có các phương thức hoàn tất được sử dụng theo mục đích khác nhau:
+ChannelPromise has completion methods used for different purposes:
 
-| Phương thức | Nếu promise chưa hoàn tất | Nếu promise đã hoàn tất |
+| Method | If Promise Is Still Pending | If Promise Is Already Completed |
 | --- | --- | --- |
-| **promise.setSuccess()** | Ghi nhận success, kích hoạt listener | Ném **IllegalStateException** |
-| **promise.trySuccess()** | Ghi nhận success, trả **true** | Trả **false**, không ghi đè |
-| **promise.setFailure(cause)** | Ghi nhận failure, kích hoạt listener | Ném **IllegalStateException** |
-| **promise.tryFailure(cause)** | Ghi nhận failure, trả **true** | Trả **false**, không ghi đè |
+| **promise.setSuccess()** | Records success, triggers listeners | Throws **IllegalStateException** |
+| **promise.trySuccess()** | Records success, returns **true** | Returns **false**, does not overwrite |
+| **promise.setFailure(cause)** | Records failure, triggers listeners | Throws **IllegalStateException** |
+| **promise.tryFailure(cause)** | Records failure, returns **true** | Returns **false**, does not overwrite |
 
-Các biến thể có tham số Void hoặc kiểu generic có tồn tại trong Promise API. Với **ChannelPromise**, thường dùng **setSuccess()/trySuccess()** không tham số khi hợp đồng yêu cầu kết quả Void.
+Variants taking a Void or generic argument exist in the Promise API. For **ChannelPromise**, parameterless **setSuccess()/trySuccess()** is normally used when the contract specifies a Void outcome.
 
 ~~~java
 ChannelPromise promise = channel.newPromise();
@@ -194,39 +194,39 @@ boolean first = promise.tryFailure(
 boolean second = promise.trySuccess();
 
 System.out.println(first);  // true
-System.out.println(second); // false: failure đã được chốt.
+System.out.println(second); // false: failure was already finalized.
 ~~~
 
-Đây là ví dụ minh họa **Promise chưa được đưa vào một lệnh write**. Nó chỉ kiểm tra cơ chế hoàn tất; không được dùng cách này để đổi kết quả của một Future thực sự đang do transport sở hữu.
+This example illustrates a **Promise not yet submitted to a write command**. It only tests completion mechanics; never use it to alter the outcome of an actual Future owned by the transport.
 
-### Tại sao dùng tryFailure trong callback cạnh tranh?
+### Why Use tryFailure in Competing Callbacks?
 
-Một request có thể có nhiều nhánh hoàn tất:
-- Kết quả I/O trả về thành công.
-- Timeout của ứng dụng xảy ra trước.
-- Channel đóng.
-- Người dùng hủy request.
+A request may have multiple completion paths:
+- I/O result returns successfully.
+- Application timeout fires first.
+- Channel closes.
+- User cancels the request.
 
-Các nhánh này có thể gần như đồng thời. Dùng **trySuccess/tryFailure** cho một Promise do **ứng dụng thực sự sở hữu** cho phép nhánh đầu tiên chốt trạng thái; nhánh còn lại thấy **false** và không báo lỗi do hoàn tất hai lần. **Nhưng điều này không tự hủy các tác vụ I/O còn chạy**: ứng dụng vẫn phải dọn pending map, timer và tài nguyên do từng nhánh giữ.
+These branches can occur nearly simultaneously. Using **trySuccess/tryFailure** on a Promise **actually owned by the application** lets the first branch finalize state; the remaining branch sees **false** and does not error out from double completion. **However, this does not automatically cancel still-running I/O tasks**: the application must still clean up pending maps, timers, and per-branch resources.
 
-**Phân biệt:** Promise là một **cổng trạng thái một lần** (*single terminal transition*), không phải phép transaction hoặc cơ chế đồng bộ toàn bộ nghiệp vụ. Kết quả được chốt một lần không có nghĩa chỉ một callback/tác vụ được phép hoạt động ở phần còn lại của chương trình.
+**Distinction:** A Promise is a **single terminal transition** gate, not a transaction or synchronization mechanism for the entire business process. Finalizing a result once does not mean only one callback/task is allowed to execute in the rest of the program.
 
-## 5. Chuyển tiếp ChannelPromise đúng cách trong ChannelPipeline
+## 5. Forwarding ChannelPromise Properly in ChannelPipeline
 
-Giả sử pipeline có thứ tự từ Head tới Tail:
+Suppose a pipeline is ordered from Head to Tail:
 
 ~~~text
 HEAD / transport
     -> StringEncoder          (outbound, String -> ByteBuf)
-    -> WriteMetricsHandler    (outbound, đo thời gian/lỗi)
-    -> LimitOutboundHandler   (outbound, từ chối message quá lớn)
-    -> BusinessHandler        (inbound, gọi ctx.writeAndFlush)
+    -> WriteMetricsHandler    (outbound, measures duration/errors)
+    -> LimitOutboundHandler   (outbound, rejects oversized messages)
+    -> BusinessHandler        (inbound, calls ctx.writeAndFlush)
 TAIL
 ~~~
 
-Khi **BusinessHandler** gọi **ctx.writeAndFlush(String)**, outbound đi ngược qua LimitOutboundHandler, WriteMetricsHandler, StringEncoder rồi đến transport. Tại mỗi tầng, **ChannelPromise là của cùng một thao tác logic**.
+When **BusinessHandler** calls **ctx.writeAndFlush(String)**, outbound flows backward through LimitOutboundHandler, WriteMetricsHandler, StringEncoder, and finally the transport. At every layer, **ChannelPromise belongs to the same logical operation**.
 
-### Handler chỉ quan sát: giữ nguyên promise
+### Observing-Only Handler: Keep the Same Promise
 
 ~~~java
 import io.netty.channel.ChannelDuplexHandler;
@@ -240,8 +240,8 @@ final class WriteMetricsHandler extends ChannelDuplexHandler {
                       Object msg, ChannelPromise promise) {
         long startNanos = System.nanoTime();
 
-        // Chỉ đăng ký quan sát; không tự hoàn tất promise.
-        // Void promise không hỗ trợ listener theo cách thông thường.
+        // Register observer only; do not complete the promise yourself.
+        // Void promises do not support listeners in the normal way.
         if (!promise.isVoid()) {
             promise.addListener((ChannelFutureListener) future -> {
                 long elapsedNanos = System.nanoTime() - startNanos;
@@ -254,26 +254,26 @@ final class WriteMetricsHandler extends ChannelDuplexHandler {
             });
         }
 
-        // Chuyển đúng msg + đúng promise về outbound handler phía Head.
+        // Forward the exact msg + exact promise toward Head.
         ctx.write(msg, promise);
     }
 }
 ~~~
 
-**Chú ý:**
-- **ctx.write(msg, promise)** chuyển thao tác tới outbound handler trước context hiện tại.
-- **ctx.channel().write(msg)** bắt đầu lại từ Tail, có thể đi qua chính handler này một lần nữa và gây vòng lặp/ghi trùng.
-- **ChannelPromise.addListener** không thay đổi quyền sở hữu completion; đây là cách quan sát trạng thái.
-- **write(...)** và **flush(...)** là hai thao tác khác nhau. Trong handler override **write**, thông thường chỉ forward write. **flush** do outbound pipeline tiếp tục truyền khi caller gọi writeAndFlush.
+**Notes:**
+- **ctx.write(msg, promise)** passes the operation to the outbound handler preceding the current context.
+- **ctx.channel().write(msg)** restarts from Tail, potentially re-entering this same handler and causing loops or duplicate writes.
+- **ChannelPromise.addListener** does not change completion ownership; it is a status observation mechanism.
+- **write(...)** and **flush(...)** are two distinct operations. In a handler overriding **write**, normally just forward write. **flush** is propagated along the outbound pipeline when the caller invokes writeAndFlush.
 
-Một lỗi dễ mắc là dùng **promise.setSuccess()** để biểu thị “metric đã được ghi”. Điều đó làm Future của **lệnh network write** hoàn tất trước, đánh tráo ý nghĩa của promise. Metric có thành công hay không là trách nhiệm khác, không được chiếm completion của network write.
+A common mistake is calling **promise.setSuccess()** to indicate "metrics were recorded." That prematurely completes the Future of the **network write command**, subverting the promise's meaning. Whether metrics succeeded is a separate concern and must never hijack network write completion.
 
-### Handler biến đổi một message thành một message
+### Handler Transforming One Message into One Message
 
-Khi encoder nhận một String và tạo ByteBuf tương ứng, nguyên tắc vẫn là **chuyển cùng promise** về phía transport; không cần tự tạo một Promise độc lập nếu thao tác outbound không đổi về số lượng/ý nghĩa kết quả.
+When an encoder receives a String and produces a corresponding ByteBuf, the rule remains **pass the same promise** toward the transport; there is no need to allocate an independent Promise if the outbound operation does not change in multiplicity or outcome semantics.
 
 ~~~java
-// Ví dụ handler có trách nhiệm biến đổi String thành một ByteBuf.
+// Example handler responsible for transforming String into a ByteBuf.
 @Override
 public void write(ChannelHandlerContext ctx,
                   Object msg, ChannelPromise promise) {
@@ -282,23 +282,23 @@ public void write(ChannelHandlerContext ctx,
         return;
     }
 
-    // Trường hợp đầy đủ cần áp dụng quy tắc exception và ownership
-    // của buffer theo từng bước, giống cách encoder chuẩn Netty làm.
+    // Production code must apply exception and buffer-ownership rules
+    // at each step, as standard Netty encoders do.
     ByteBuf encoded = io.netty.buffer.Unpooled.copiedBuffer(
         (String) msg, java.nio.charset.StandardCharsets.UTF_8);
 
-    ctx.write(encoded, promise); // Outbound nhận quyền sở hữu encoded.
+    ctx.write(encoded, promise); // Outbound receives ownership of encoded.
 }
 ~~~
 
-Đoạn này minh họa đường chuyển một thông điệp; để triển khai encoder sản xuất, ưu tiên **MessageToByteEncoder/MessageToMessageEncoder** và giới hạn kích thước dữ liệu. Nếu có exception sau khi allocate nhưng trước khi bàn giao ByteBuf, phải release buffer còn thuộc handler; khi đã bàn giao thành công, không tự release cùng reference.
+This snippet illustrates a single-message transformation path; for production encoders, prefer **MessageToByteEncoder/MessageToMessageEncoder** and enforce data size limits. If an exception happens after allocating yet before handing off the ByteBuf, release the buffer still owned by the handler; once handed off successfully, never release that same reference yourself.
 
-### Từ chối message: không forward, nhưng phải hoàn tất promise
+### Rejecting a Message: Do Not Forward, Yet Always Complete the Promise
 
-Nếu validator của một outbound handler phát hiện thông điệp không hợp lệ, nó **sở hữu nhánh kết thúc operation tại đây**. Cần có hai hành động:
+If an outbound handler's validator detects an invalid message, it **owns the branch terminating the operation here**. Two actions are required:
 
-1. **Release** thông điệp nếu đây là đối tượng reference-counted mà handler đã nhận và quyết định không chuyển tiếp.
-2. **Hoàn tất Promise bằng failure**, báo chính xác rằng write này không được chấp nhận.
+1. **Release** the message if it is a reference-counted object the handler received and decided not to forward.
+2. **Complete the Promise with failure**, clearly reporting that this write was not accepted.
 
 ~~~java
 import io.netty.channel.ChannelHandlerContext;
@@ -318,25 +318,25 @@ final class LimitOutboundHandler extends ChannelOutboundHandlerAdapter {
                       Object msg, ChannelPromise promise) {
         if (msg instanceof String
                 && ((String) msg).length() > maxChars) {
-            ReferenceCountUtil.release(msg); // String không cần release.
+            ReferenceCountUtil.release(msg); // No-op for String.
             promise.tryFailure(new IllegalArgumentException(
-                "Outbound message vượt maxChars=" + maxChars));
-            return; // Không chuyển đến encoder/transport.
+                "Outbound message exceeds maxChars=" + maxChars));
+            return; // Do not forward to encoder/transport.
         }
         ctx.write(msg, promise);
     }
 }
 ~~~
 
-Với đoạn này, **String** không dùng reference counting nên release là no-op. Dù vậy, gọi **ReferenceCountUtil.release(msg)** minh họa một quy tắc bắt buộc nếu validator sau này từ chối ByteBuf hoặc một đối tượng **ReferenceCounted**.
+In this snippet, **String** is not reference-counted so release is a no-op. Nonetheless, calling **ReferenceCountUtil.release(msg)** demonstrates an obligatory rule if the validator later rejects a ByteBuf or another **ReferenceCounted** object.
 
-**Thận trọng về định nghĩa giới hạn:** **String.length()** đếm đơn vị UTF-16, không phải byte UTF-8 được gửi trên mạng. Nếu chính sách là “tối đa N byte”, phải tính độ dài **sau encoding** hoặc thiết kế giới hạn tại bước codec theo byte. Nếu validator từ chối dữ liệu vì một luật nghiệp vụ, phải trả nguyên nhân phù hợp và không làm mất promise của caller.
+**Caution on limit definitions:** **String.length()** counts UTF-16 code units, not UTF-8 bytes sent over the wire. If the policy is "at most N bytes," measure length **after encoding** or enforce the byte limit at the codec step. When a validator rejects data due to a business rule, supply an appropriate cause without losing the caller's promise.
 
-### Không được “drop âm thầm”
+### Never "Drop Silently"
 
 ~~~java
-// SAI: vừa làm rò rỉ ByteBuf nếu msg reference-counted,
-// vừa khiến ChannelFuture của caller có thể không bao giờ kết thúc.
+// WRONG: both leaks ByteBuf if msg is reference-counted,
+// and risks leaving the caller's ChannelFuture unfinished forever.
 @Override
 public void write(ChannelHandlerContext ctx,
                   Object msg, ChannelPromise promise) {
@@ -347,40 +347,40 @@ public void write(ChannelHandlerContext ctx,
 }
 ~~~
 
-Nếu yêu cầu nghiệp vụ thật sự cho phép “drop và coi như đã xử lý”, handler phải **release thông điệp** còn sở hữu và **hoàn tất success theo hợp đồng đã công bố**. Nhưng **không nên báo success cho một message mà caller kỳ vọng đã được ghi xuống socket**. Khi drop đồng nghĩa từ chối, dùng **failure**.
+If business requirements genuinely permit "drop and treat as handled," the handler must **release the still-owned message** and **complete success per the published contract**. Yet **never report success for a message the caller expects to be written to the socket**. When dropping means rejecting, use **failure**.
 
-## 6. Quyền sở hữu ChannelPromise gắn với quyền sở hữu message
+## 6. ChannelPromise Ownership Is Tied to Message Ownership
 
-Trong outbound handler, Netty trao cho bạn đồng thời:
-- **msg:** đối tượng cần ghi; có thể là String, ByteBuf, DatagramPacket hoặc một message do ứng dụng định nghĩa.
-- **promise:** trạng thái kết quả mà caller đang theo dõi.
+Inside an outbound handler, Netty passes you both:
+- **msg:** the object to write; possibly a String, ByteBuf, DatagramPacket, or application-defined message.
+- **promise:** the outcome state the caller is watching.
 
-Khi bạn **forward** bằng **ctx.write(msg, promise)**, bạn thường **bàn giao cả quyền xử lý message lẫn quyền hoàn tất thao tác** cho các tầng phía trước. Khi bạn **giữ lại để thực hiện bất đồng bộ**, bạn phải giữ message còn hợp lệ và có cách hoàn tất promise ở tất cả đường: thành công, thất bại, timeout, Channel đóng, executor bị từ chối.
+When you **forward** via **ctx.write(msg, promise)**, you normally **hand over both message processing responsibility and completion authority** to preceding layers. When you **hold it for asynchronous execution**, you must keep the message valid and ensure the promise completes on all paths: success, failure, timeout, Channel close, and executor rejection.
 
-| Nhánh xử lý | Message ownership | Promise ownership |
+| Processing Branch | Message Ownership | Promise Ownership |
 | --- | --- | --- |
-| Forward bình thường | Chuyển giao cho downstream | Downstream/transport hoàn tất |
-| Chặn vì validation fail | Handler release nếu cần | Handler **tryFailure** |
-| Chủ động tiêu thụ theo contract | Handler release hoặc giữ để xử lý hợp lệ | Handler hoàn tất theo kết quả xử lý thực |
-| Gửi tới worker khác | Giữ/copy/retain đúng contract | Worker hoặc coordinator trả kết quả về đúng owner để hoàn tất |
-| Tách thành nhiều write | Mỗi child write sở hữu một message thích hợp | Promise gốc hoàn tất dựa trên aggregate |
-| Channel đóng giữa lúc pending | Cần release các message vẫn còn thuộc handler | Hoàn tất failure/cancel theo chính sách và cleanup pending |
+| Normal forward | Transferred downstream | Downstream/transport completes |
+| Blocked due to validation failure | Handler releases if needed | Handler calls **tryFailure** |
+| Intentionally consumed per contract | Handler releases or retains validly | Handler completes based on actual processing result |
+| Dispatched to another worker | Retain/copy/hold per contract | Worker or coordinator returns result to proper owner to complete |
+| Split into multiple writes | Each child write owns an appropriate message | Original promise completes based on aggregate |
+| Channel closes while pending | Must release messages still owned by handler | Complete failure/cancel per policy and clean up pending state |
 
-### ByteBuf không được release hai lần
+### ByteBuf Must Never Be Double-Released
 
-Một ByteBuf có **reference counting**. Nếu handler chỉ chuyển tiếp:
+A ByteBuf uses **reference counting**. If a handler only forwards:
 
 ~~~java
 @Override
 public void write(ChannelHandlerContext ctx,
                   Object msg, ChannelPromise promise) {
     ctx.write(msg, promise);
-    // Không gọi ReferenceCountUtil.release(msg) ở đây:
-    // ownership đã được chuyển vào outbound pipeline.
+    // Do not call ReferenceCountUtil.release(msg) here:
+    // ownership was transferred into the outbound pipeline.
 }
 ~~~
 
-Nếu handler từ chối ByteBuf:
+If a handler rejects a ByteBuf:
 
 ~~~java
 @Override
@@ -389,105 +389,105 @@ public void write(ChannelHandlerContext ctx,
     if (isInvalid(msg)) {
         ReferenceCountUtil.release(msg);
         promise.tryFailure(
-            new IllegalArgumentException("Payload không hợp lệ"));
+            new IllegalArgumentException("Invalid payload"));
         return;
     }
     ctx.write(msg, promise);
 }
 ~~~
 
-**isInvalid** ở đây là hàm validation ứng dụng cung cấp. Việc chuyển giao hoặc release phải được xác định đúng thời điểm; không dùng cùng buffer sau khi đã bàn giao outbound. Khi write Future báo failure, không tự giải phóng lại buffer đã thuộc trách nhiệm transport, trừ khi một API của bạn minh định vẫn giữ ownership.
+**isInvalid** here is an application-provided validation method. Transfer or release must be decided accurately; never touch the buffer after handing it outbound. When a write Future reports failure, do not release a buffer already under the transport's responsibility unless an API of yours explicitly retains ownership.
 
-### Đừng tự giữ msg vô hạn sau khi write bị trì hoãn
+### Do Not Hold msg Indefinitely When Writes Are Delayed
 
-Ví dụ một handler đợi mở kết nối TLS hoặc đợi quyền ghi mới forward dữ liệu. Nếu nó xếp hàng **ByteBuf + ChannelPromise**, handler phải:
+For example, a handler waits for TLS establishment or write readiness before forwarding data. If it queues **ByteBuf + ChannelPromise**, the handler must:
 
-- Giới hạn kích thước và số phần tử của hàng đợi.
-- Nếu Channel đóng, chuyển sang failure/hủy và release mọi ByteBuf còn thuộc hàng đợi.
-- Không forward message đã release.
-- Đảm bảo khi **handlerRemoved** hoặc **channelInactive** xảy ra, các Promise bị giữ không treo.
-- Không nhầm kết quả **SSL handshake** với kết quả **write**. Handshake thành công chỉ là điều kiện bắt đầu gửi, không chứng minh message đã được ghi xong.
+- Bound queue byte size and element count.
+- If the Channel closes, fail/cancel the promises and release every ByteBuf still in the queue.
+- Never forward an already-released message.
+- Ensure that when **handlerRemoved** or **channelInactive** occurs, held Promises are not left hanging.
+- Never confuse **SSL handshake** outcome with **write** outcome. Handshake success is only a precondition to start sending, not proof the message finished writing.
 
-**Backpressure** không tự được giải quyết chỉ nhờ có ChannelPromise: người dùng phải theo dõi **Channel.isWritable()**, **channelWritabilityChanged** và **WriteBufferWaterMark**, giới hạn in-flight work và dừng nguồn sinh thêm data khi cần.
+**Backpressure** is not solved automatically just by having a ChannelPromise: you must monitor **Channel.isWritable()**, **channelWritabilityChanged**, and **WriteBufferWaterMark**, limit in-flight work, and pause producers when needed.
 
-## 7. Các lớp kết quả khác nhau: enqueue, write và xác nhận nghiệp vụ
+## 7. Different Result Layers: Enqueue, Write, and Business Confirmation
 
-Một nguyên nhân phổ biến của bug là dùng một promise để biểu diễn **nhiều sự kiện có nghĩa khác nhau**.
+A common source of bugs is using one promise to represent **multiple events with distinct meanings**.
 
 ~~~text
-Application gửi request
+Application sends request
     |
-    +-- [A] Request được ứng dụng chấp nhận/xếp hàng
+    +-- [A] Request accepted/enqueued by application
     |
-    +-- [B] Netty hoàn tất write/flush theo contract transport
+    +-- [B] Netty completes write/flush per transport contract
     |
-    +-- [C] Peer đã nhận và đọc dữ liệu
+    +-- [C] Peer received and read data
     |
-    +-- [D] Peer xử lý/commit nghiệp vụ
+    +-- [D] Peer processed/committed business logic
     |
-    +-- [E] Peer gửi response/ACK, client decode xong
+    +-- [E] Peer sent response/ACK, client finished decoding
 ~~~
 
-**ChannelPromise của thao tác write** liên quan tới **[B]**, không tự xác nhận [C], [D] hay [E]. TCP ACK, khi có, cũng không đồng nghĩa application đã commit dữ liệu. Cả khi Netty write thành công, một sự cố mạng ngay sau đó có thể khiến trạng thái tác dụng phụ ở peer **chưa xác định** với client.
+A write operation's **ChannelPromise** corresponds to **[B]**, and does not confirm [C], [D], or [E]. Even a TCP ACK, when present, does not mean the application committed data. Even if Netty's write succeeds, a network outage right afterward can leave the peer's side-effect state **indeterminate** to the client.
 
-Ví dụ client đặt đơn hàng:
+Order-placement client example:
 
 ~~~text
 writeFuture SUCCESS
-  ≠ Đơn hàng đã tạo
-  ≠ Server chắc chắn chưa/đã commit
-  ≠ Client sẽ nhận được response
+  ≠ Order was created
+  ≠ Server definitely did/didn't commit
+  ≠ Client will receive a response
 
 requestResponseFuture SUCCESS
-  = Ứng dụng nhận và xử lý một response phù hợp requestId
-  (nhưng mức xác thực/ngữ nghĩa nghiệp vụ còn phụ thuộc protocol)
+  = Application received and processed a response matching requestId
+  (though verification level and business semantics still depend on protocol)
 ~~~
 
-Thiết kế an toàn nên có:
-- **writeFuture** để theo dõi thao tác outbound.
-- **requestId / correlationId** để ghép response.
-- **idempotency key** cho thao tác có tác dụng phụ cần chống thực hiện lặp.
-- **request timeout** và cơ chế đối soát khi outcome không xác định.
-- **Promise<Response>** hoặc CompletableFuture<Response> riêng cho kết quả nghiệp vụ.
+A safe design should include:
+- **writeFuture** to track the outbound operation.
+- **requestId / correlationId** to match responses.
+- **idempotency key** for side-effecting operations to prevent duplicate execution.
+- **request timeout** and a reconciliation mechanism for indeterminate outcomes.
+- A separate **Promise<Response>** or CompletableFuture<Response> for the business result.
 
-**Không “nâng cấp” write promise thành lời xác nhận nghiệp vụ** bằng cách gọi setSuccess từ handler nghiệp vụ sau khi vừa enqueue. Đó là đổi nghĩa kết quả khiến caller dễ xử lý sai.
+**Never "promote" a write promise into business confirmation** by calling setSuccess from a business handler immediately after enqueuing. That alters the outcome's meaning and misleads callers.
 
-## 8. Một message tách thành nhiều write: PromiseCombiner
+## 8. One Message Split into Multiple Writes: PromiseCombiner
 
-Một outbound handler có thể chuyển một message thành **nhiều write**. Ví dụ một payload lớn được tách thành hai đoạn byte liên tiếp trước khi tới transport. Khi đó:
+An outbound handler can turn one message into **multiple writes**. For example, a large payload is split into two consecutive byte chunks before reaching the transport. In that case:
 
-- **Không được dùng một ChannelPromise chưa hoàn tất cho cả hai lần ctx.write**, vì hai thao tác có thể hoàn tất riêng và tranh chấp cùng kết quả.
-- **Không được báo originalPromise success sau write thứ nhất**, bởi đoạn thứ hai có thể thất bại.
-- Phải tạo **child Future/Promise** cho từng write rồi hoàn tất **originalPromise** khi đã biết kết quả tổng hợp.
+- **Never pass the same incomplete ChannelPromise to both ctx.write calls**, because the two operations can complete separately and race over the same outcome.
+- **Never report originalPromise success after the first write**, because the second chunk might fail.
+- Create **child Futures/Promises** for each write, then complete **originalPromise** once the aggregated outcome is known.
 
-Netty cung cấp **io.netty.util.concurrent.PromiseCombiner** để tổng hợp các Future thành một Promise, tùy phiên bản API phù hợp.
+Netty provides **io.netty.util.concurrent.PromiseCombiner** to aggregate multiple Futures into one Promise, per the appropriate API version.
 
 ~~~java
-// Minh họa nội bộ một ChannelOutboundHandler.write(...):
-// first, second là hai ByteBuf hợp lệ, do handler vừa tạo và sở hữu.
-// originalPromise là ChannelPromise nhận từ upstream.
+// Illustrating inside a ChannelOutboundHandler.write(...):
+// first, second are two valid ByteBufs newly created and owned by the handler.
+// originalPromise is the ChannelPromise received from upstream.
 PromiseCombiner combiner = new PromiseCombiner(ctx.executor());
 
 combiner.add(ctx.write(first));
 combiner.add(ctx.write(second));
 
-// Phải gọi finish sau khi đã add toàn bộ child futures.
-// PromiseCombiner hoàn tất originalPromise dựa vào các child futures.
+// Must call finish after all child futures have been added.
+// PromiseCombiner completes originalPromise based on the child futures.
 combiner.finish(originalPromise);
 ~~~
 
-**Chú ý:** Đoạn này nằm trong method **write(ctx, msg, originalPromise)**, không phải chương trình chạy độc lập. Cần import **io.netty.util.concurrent.PromiseCombiner**, đảm bảo tạo/gửi hai ByteBuf hợp lệ và xử lý exception khi cấp phát/chuyển giao. **PromiseCombiner** có ràng buộc sử dụng trên executor; thực hiện thao tác add/finish từ executor mà combiner yêu cầu, thường là **ctx.executor()** khi handler được gọi trên đó.
+**Note:** This snippet sits inside **write(ctx, msg, originalPromise)** and is not a standalone program. You must import **io.netty.util.concurrent.PromiseCombiner**, ensure two valid ByteBufs are created/sent, and handle exceptions during allocation/handoff. **PromiseCombiner** has executor constraints; perform `add`/`finish` calls from the executor required by the combiner, typically **ctx.executor()** when the handler is invoked on it.
 
-Nếu một child write đã thành công nhưng child còn lại thất bại, aggregate Future thường kết thúc thất bại **khi đã theo dõi xong các child theo hợp đồng của combiner**. Điều này **không bảo đảm peer chưa nhận phần đã ghi**. Giao thức cần framing/sequence và cơ chế xử lý partial transmission nếu sự toàn vẹn thông điệp quan trọng.
+If one child write succeeds while the other fails, the aggregate Future normally finishes with failure **once all children have been tracked per the combiner's contract**. This **does not guarantee the peer did not receive the already-written part**. The protocol needs framing/sequencing and partial-transmission handling if message atomicity matters.
 
-### Phân biệt hai cách tách dữ liệu
+### Distinguishing Two Ways of Splitting Data
 
-**Chia một logical message thành nhiều ByteBuf outbound:** dùng các child write và một aggregate Promise nếu muốn một kết quả duy nhất cho caller.
+**Splitting one logical message into multiple outbound ByteBufs:** use child writes and one aggregate Promise if the caller wants a single outcome.
 
-**Đặt nhiều message độc lập vào outbound buffer:** mỗi message có **ChannelFuture riêng**, có thể gọi write nhiều lần rồi flush một lần để gom đợt ghi. Không dùng một Promise cho các message nghiệp vụ độc lập nếu caller cần kết quả riêng từng message.
+**Placing multiple independent messages into the outbound buffer:** each message gets its **own ChannelFuture**; you can call write multiple times and then flush once to batch the writes. Never share one Promise across independent business messages if the caller needs per-message outcomes.
 
 ~~~java
-// Hai thao tác độc lập, đều được quan sát bằng Future riêng.
+// Two independent operations, each observed by its own Future.
 ChannelFuture first = channel.write("A\n");
 ChannelFuture second = channel.write("B\n");
 channel.flush();
@@ -500,50 +500,50 @@ second.addListener((ChannelFutureListener) f -> {
 });
 ~~~
 
-Hai write được phát theo thứ tự lời gọi từ **cùng một thread theo thiết kế này**. Nếu nhiều producer thread cùng gửi, thứ tự thực tế của queue phụ thuộc cạnh tranh; ứng dụng có yêu cầu thứ tự nghiệp vụ cần thêm cơ chế điều phối rõ ràng.
+The two writes are issued in call order from **the same thread in this design**. If multiple producer threads write concurrently, actual queue order depends on contention; applications with strict business ordering requirements need explicit coordination.
 
-## 9. Cancellation và voidPromise: các trường hợp phải tránh nhầm
+## 9. Cancellation and voidPromise: Cases Not to Confuse
 
-### Hủy Future không có nghĩa thu hồi được byte đã gửi
+### Cancelling a Future Does Not Retract Already-Sent Bytes
 
-**ChannelPromise** có trạng thái cancelled. Hủy Future có thể được Netty quan sát để không tiếp tục một thao tác chưa thực hiện, nhưng **không đảm bảo dữ liệu đã được xếp/ghi vào transport hoặc đã tới peer được thu hồi**.
+**ChannelPromise** has a cancelled state. Cancelling a Future can be observed by Netty to avoid starting an unexecuted step, yet it **does not guarantee data already queued/written to the transport or sent to the peer is retracted**.
 
-Trong một ứng dụng có request deadline:
-- Deadline hết có thể hoàn tất **Promise<Response>** của request bằng timeout.
-- Nếu write chưa bắt đầu và có cơ chế loại bỏ an toàn, ứng dụng có thể thử hủy operation.
-- Nếu byte đã được gửi, trạng thái nghiệp vụ có thể là UNKNOWN; cần đối soát, không suy luận “cancel thành công đồng nghĩa server không xử lý”.
-- Nếu một thread khác đã hoàn tất Promise trước, **tryFailure** hoặc **cancel** có thể không thay đổi được kết quả nữa.
+In an application with a request deadline:
+- Expiry can complete the request's **Promise<Response>** with timeout.
+- If the write has not started and a safe removal mechanism exists, the application may attempt to cancel the operation.
+- If bytes were already sent, business state may be UNKNOWN; reconcile instead of concluding "cancel succeeded means server did not process it."
+- If another thread already completed the Promise first, **tryFailure** or **cancel** can no longer change the outcome.
 
-**Không tái sử dụng một ChannelPromise đã cancelled/failed cho một write mới.** Mỗi thao tác cần Future/Promise riêng và ownership riêng.
+**Never reuse a cancelled/failed ChannelPromise for a new write.** Each operation requires its own Future/Promise and ownership.
 
-### voidPromise là gì?
+### What Is voidPromise?
 
-Netty có **ctx.voidPromise()** hoặc **channel.voidPromise()** dùng khi bên gọi **có chủ đích không theo dõi kết quả qua Future**. Void promise không cung cấp cơ chế kết quả thông thường để đăng ký listener/chờ completion như ChannelPromise bình thường.
+Netty has **ctx.voidPromise()** or **channel.voidPromise()** for when the caller **intentionally skips tracking outcomes via a Future**. A void promise does not provide normal completion tracking for registering listeners or awaiting completion like a standard ChannelPromise.
 
 ~~~java
-// Dùng có chủ đích trong đường fire-and-forget đã được thiết kế phù hợp.
+// Used intentionally on an appropriately designed fire-and-forget path.
 ctx.writeAndFlush(message, ctx.voidPromise());
 ~~~
 
-**Không dùng voidPromise** nếu:
-- Cần biết write thành công hay thất bại.
-- Cần hoàn tất một request Future của caller.
-- Cần phát hiện lỗi chính xác để đóng Channel, retry hoặc giải phóng pending state.
-- Có promise upstream đang chờ mà handler phải chuyển tiếp.
+**Do not use voidPromise** if:
+- You need to know whether the write succeeded or failed.
+- You need to complete a caller's request Future.
+- You need accurate failure detection to close the Channel, retry, or release pending state.
+- An upstream promise is waiting that the handler must propagate.
 
-Void promise có đường báo lỗi riêng tùy cách Netty xử lý, nhưng **không phải vật thay thế cho một Future có listener và cause đáng tin cậy**. Mặc định nên dùng Future/Promise thông thường; chỉ cân nhắc voidPromise sau khi hiểu rõ việc đánh đổi khả năng quan sát lỗi.
+Void promises have their own error reporting behavior depending on how Netty handles them, yet they are **no substitute for a reliable Future with listeners and `cause()`**. Default to standard Future/Promise; consider voidPromise only after measuring overhead and establishing an alternative error-observation strategy.
 
-Một outbound handler định quan sát promise bằng **addListener** phải kiểm tra **promise.isVoid()** trước; không cố đăng ký listener vào void promise. Ngoài ra, khi dùng **PromiseCombiner**, hãy tổng hợp vào một **promise thông thường có thể hoàn tất**, không dùng void promise làm kết quả aggregate.
+An outbound handler intending to observe a promise with **addListener** must check **promise.isVoid()** first; never try to attach a listener to a void promise. Additionally, when using **PromiseCombiner**, aggregate into a **normal completable promise**, never a void promise.
 
-## 10. Ví dụ Java Netty: quan sát và từ chối outbound an toàn
+## 10. Java Netty Example: Observing and Rejecting Outbound Safely
 
-Ví dụ TCP echo server dưới đây dùng **Netty 4.1.x** và giao thức dòng UTF-8. Mỗi phản hồi đi qua hai outbound handler:
+The TCP echo server example below uses **Netty 4.1.x** and a UTF-8 line protocol. Each response passes through two outbound handlers:
 
-1. **LimitOutboundHandler** kiểm tra kích thước String trước khi gửi; nếu không phù hợp, release message nếu cần và gọi **promise.tryFailure**.
-2. **WriteMetricsHandler** gắn listener vào **cùng promise** để ghi lại kết quả; nó không tự hoàn tất promise.
-3. **StringEncoder** biến String thành ByteBuf; transport quyết định kết quả write bình thường.
+1. **LimitOutboundHandler** checks String length before sending; if out of bounds, releases the message if needed and calls **promise.tryFailure**.
+2. **WriteMetricsHandler** attaches a listener to the **same promise** to record outcomes; it does not complete the promise itself.
+3. **StringEncoder** converts Strings to ByteBufs; the transport resolves write completion normally.
 
-### Mã server có thể chạy
+### Runnable Server Code
 
 ~~~java
 import io.netty.bootstrap.ServerBootstrap;
@@ -574,7 +574,7 @@ public final class ChannelPromiseEchoServer {
                           ChannelPromise promise) {
             long startedAt = System.nanoTime();
 
-            // Listener chỉ quan sát, không can thiệp completion.
+            // Listener only observes, does not interfere with completion.
             if (!promise.isVoid()) {
                 promise.addListener((ChannelFutureListener) future -> {
                     long elapsed = System.nanoTime() - startedAt;
@@ -586,7 +586,7 @@ public final class ChannelPromiseEchoServer {
                 });
             }
 
-            ctx.write(msg, promise); // Cùng promise về Head.
+            ctx.write(msg, promise); // Same promise toward Head.
         }
     }
 
@@ -605,7 +605,7 @@ public final class ChannelPromiseEchoServer {
                     && ((String) msg).length() > maxChars) {
                 ReferenceCountUtil.release(msg);
                 promise.tryFailure(new IllegalArgumentException(
-                    "Response dài hơn " + maxChars + " ký tự"));
+                    "Response longer than " + maxChars + " characters"));
                 return;
             }
             ctx.write(msg, promise);
@@ -622,7 +622,7 @@ public final class ChannelPromiseEchoServer {
                    if (!future.isSuccess()) {
                        System.err.println(
                            "Response write failed: " + future.cause());
-                       // Tùy policy, có thể đóng Channel.
+                       // Depending on policy, may close the Channel.
                        future.channel().close();
                    }
                });
@@ -659,7 +659,7 @@ public final class ChannelPromiseEchoServer {
                     }
                 });
 
-            // sync() chỉ nằm trên thread main khởi động.
+            // sync() only on the startup main thread.
             Channel server = bootstrap.bind("127.0.0.1", 8080)
                                       .sync().channel();
             System.out.println("Echo server on 127.0.0.1:8080");
@@ -672,13 +672,13 @@ public final class ChannelPromiseEchoServer {
 }
 ~~~
 
-Với bài thực hành, dùng các module Netty cùng phiên bản nhánh **4.1.x** hoặc dependency **io.netty:netty-all** thuộc phiên bản 4.1.x còn được bảo trì. Mở terminal khác và chạy **nc 127.0.0.1 8080** (nếu có netcat), nhập **xin chao** rồi Enter. Kết quả bình thường: **echo: xin chao**.
+For the exercise, use Netty modules at a single maintained **4.1.x** version or the **io.netty:netty-all** dependency from a maintained 4.1.x release. Open another terminal and run **nc 127.0.0.1 8080** (if netcat is available), type **xin chao**, and press Enter. Expected result: **echo: xin chao**.
 
-Nếu gửi một dòng khiến response dài hơn 128 ký tự, **LimitOutboundHandler** từ chối write. **EchoHandler** quan sát future failure và đóng kết nối theo policy của ví dụ. Vì LimitOutboundHandler đứng **sau** WriteMetricsHandler theo thứ tự inbound của pipeline, outbound từ EchoHandler sẽ đi qua **limit trước metrics**; request bị từ chối ở limit nên **WriteMetricsHandler không nhìn thấy write này**. EchoHandler vẫn thấy failure nhờ Future của chính lệnh ghi.
+If you send a line making the response longer than 128 characters, **LimitOutboundHandler** rejects the write. **EchoHandler** observes the future failure and closes the connection per the example's policy. Because LimitOutboundHandler stands **after** WriteMetricsHandler in inbound pipeline order, outbound from EchoHandler goes through **limit before metrics**; a request rejected at limit means **WriteMetricsHandler does not see this write**. EchoHandler still sees the failure thanks to the Future of the write call itself.
 
-**Một chi tiết quan trọng:** Việc một handler metrics không thấy thao tác không có nghĩa Future của caller bị thất lạc. Promise đã được **LimitOutboundHandler** hoàn tất failure, nên caller/listener vẫn có kết quả.
+**An important detail:** The fact that a metrics handler does not see an operation does not mean the caller's Future was lost. The Promise was completed with failure by **LimitOutboundHandler**, so the caller/listener still receives the outcome.
 
-### Phân tích đường outbound
+### Outbound Path Analysis
 
 ~~~text
 HEAD (socket)
@@ -707,11 +707,11 @@ LimitOutboundHandler.write
                                                +-- complete promise
 ~~~
 
-Không tạo promise mới, không dùng **setSuccess** ở metrics hay limit khi đã forward. Pipeline tự chuyển completion của cùng ChannelPromise tới các listener đã đăng ký.
+No new promise is created, and **setSuccess** is never called in metrics or limit after forwarding. The pipeline naturally delivers the completion of the same ChannelPromise to all registered listeners.
 
-## 11. Kiểm thử ChannelPromise bằng EmbeddedChannel
+## 11. Testing ChannelPromise with EmbeddedChannel
 
-**EmbeddedChannel** cho phép quan sát outbound, Future completion và kiểu dữ liệu sau encoder trong bộ nhớ. Phần dưới sử dụng **JUnit 5**, cùng **LimitOutboundHandler** ở mục 10. Đặt test trong cùng package với class server hoặc thay visibility cho phù hợp.
+**EmbeddedChannel** lets you inspect outbound messages, Future completion, and post-encoder data types in memory. The tests below use **JUnit 5** alongside **LimitOutboundHandler** from Section 10. Place the test in the same package as the server class or adjust visibility accordingly.
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -734,7 +734,7 @@ class ChannelPromiseTest {
         try {
             ChannelPromise promise = channel.newPromise();
 
-            // Outbound từ Tail qua LimitOutboundHandler rồi StringEncoder.
+            // Outbound from Tail through LimitOutboundHandler then StringEncoder.
             channel.writeAndFlush("OK\n", promise);
             channel.runPendingTasks();
 
@@ -748,7 +748,7 @@ class ChannelPromiseTest {
                 assertEquals("OK\n",
                     encoded.toString(StandardCharsets.UTF_8));
             } finally {
-                // Test lấy quyền sở hữu ByteBuf và phải release.
+                // Test takes ownership of ByteBuf and must release it.
                 encoded.release();
             }
             assertNull(channel.readOutbound());
@@ -797,23 +797,23 @@ class ChannelPromiseTest {
 }
 ~~~
 
-**Ý nghĩa:**
-- Write hợp lệ: Future thành công, output là **ByteBuf** đã qua StringEncoder và test release nó.
-- Write bị chặn: **LimitOutboundHandler** không forward nhưng vẫn hoàn tất Future failure; không có outbound ByteBuf nào bị bỏ quên trong hàng đợi.
-- Promise thử hoàn tất hai lần: nhánh đầu tiên thắng, nhánh thứ hai trả false mà không ghi đè.
-- **EmbeddedChannel** xác minh logic pipeline, không mô phỏng đầy đủ socket TCP thật, backpressure của kernel hoặc thời điểm dữ liệu tới peer.
+**Meaning:**
+- Valid write: Future succeeds, output is a **ByteBuf** encoded by StringEncoder, and the test releases it.
+- Rejected write: **LimitOutboundHandler** does not forward yet still completes the Future with failure; no outbound ByteBuf is left stranded in the queue.
+- Promise completed twice: the first branch wins; the second returns false without overwriting.
+- **EmbeddedChannel** verifies pipeline logic, not real TCP sockets, kernel backpressure, or when data reaches a peer.
 
-**Tương thích JUnit:** **assertInstanceOf** là API có trên các phiên bản JUnit Jupiter hiện đại; nếu môi trường test dùng JUnit cũ, thay bằng **assertTrue(promise.cause() instanceof IllegalArgumentException)**.
+**JUnit compatibility:** **assertInstanceOf** is available in modern JUnit Jupiter versions; if your test environment uses an older JUnit, replace it with **assertTrue(promise.cause() instanceof IllegalArgumentException)**.
 
-### Test riêng cho handler làm mất Promise
+### Dedicated Test for a Handler That Drops the Promise
 
-Trong một test chẩn đoán, có thể tạo **ChannelOutboundHandlerAdapter** cố tình consume message nhưng không hoàn tất Promise. Sau khi gọi write, **isDone()** vẫn false dù caller mong đợi kết quả. Test này chứng minh handler bị lỗi về **completion ownership**; không nên đưa kiểu handler đó vào sản phẩm.
+In a diagnostic test, you can create a **ChannelOutboundHandlerAdapter** that intentionally consumes a message without completing the Promise. After calling write, **isDone()** stays false even though the caller expects an outcome. This test demonstrates a handler broken in **completion ownership**; never ship such a handler to production.
 
-Đối với message **ByteBuf**, ngay cả test lỗi có chủ đích cũng cần release đối tượng nếu nó đã bị handler consume, tránh biến một bài kiểm tra promise treo thành bài kiểm tra có memory leak ngoài ý muốn.
+For **ByteBuf** messages, even an intentional failure test must release the object if the handler consumed it, avoiding turning a hanging-promise test into an unintended memory-leak test.
 
-## 12. Một request có hai Future: write và response
+## 12. One Request Has Two Futures: Write and Response
 
-Khi client giao tiếp bất đồng bộ, một **ChannelFuture** để biết kết quả write và một **Promise<Response>** để biết phản hồi từ server có thể cùng tồn tại. Đây là cách tách trách nhiệm kết quả đúng tầng.
+When a client communicates asynchronously, a **ChannelFuture** to know the write result and a **Promise<Response>** to know the server's reply can coexist. This separates outcome responsibilities by layer.
 
 ~~~mermaid
 sequenceDiagram
@@ -822,17 +822,17 @@ sequenceDiagram
     participant Server as Remote server
     Client->>Channel: writeAndFlush(request)
     Channel-->>Client: ChannelFuture
-    Note over Client: Theo dõi write failure
-    Channel->>Server: bytes của request
-    Server-->>Channel: response có correlationId
-    Channel-->>Client: inbound handler hoàn tất Promise<Response>
+    Note over Client: Watch for write failure
+    Channel->>Server: request bytes
+    Server-->>Channel: response with correlationId
+    Channel-->>Client: inbound handler completes Promise<Response>
 ~~~
 
-Ví dụ phác thảo Netty Promise cho kết quả nghiệp vụ:
+Illustrative Netty Promise sketch for a business outcome:
 
 ~~~java
-// Trong handler client, giả định mọi truy cập pending map đều chạy
-// trên executor của handler. requestId là ID duy nhất theo phiên.
+// Inside client handler, assuming all accesses to pending map run
+// on the handler's executor. requestId is unique per session.
 Promise<String> responsePromise = ctx.executor().newPromise();
 pending.put(requestId, responsePromise);
 
@@ -840,11 +840,11 @@ ScheduledFuture<?> timeout = ctx.executor().schedule(() -> {
     Promise<String> waiting = pending.remove(requestId);
     if (waiting != null) {
         waiting.tryFailure(new TimeoutException(
-            "Không nhận response trước deadline"));
+            "No response received before deadline"));
     }
 }, 3, TimeUnit.SECONDS);
 
-// Timer hủy khi responsePromise hoàn tất theo bất kỳ nhánh nào.
+// Cancel timer when responsePromise completes via any branch.
 responsePromise.addListener(done -> timeout.cancel(false));
 
 ChannelFuture writeFuture =
@@ -858,66 +858,66 @@ writeFuture.addListener((ChannelFutureListener) f -> {
     }
 });
 
-// Ở callback inbound khi đã decode response và xác thực requestId:
+// In inbound callback once response is decoded and requestId verified:
 // Promise<String> waiting = pending.remove(responseId);
 // if (waiting != null) waiting.trySuccess(responseBody);
 ~~~
 
-**Đây là phác thảo ở cấp handler, không phải chương trình hoàn chỉnh.** Các tên **pending**, **requestId**, **payload**, **encodeRequest**, **responseId** và **responseBody** do ứng dụng cung cấp. Nếu response được nhận từ handler có executor khác, phải điều phối thao tác trên **pending map** về đúng executor. Nếu **ctx.writeAndFlush** có thể ném exception đồng bộ trước khi trả Future, nhánh cleanup tương ứng cũng cần hoàn tất Promise<Response> và xóa pending.
+**This is a handler-level sketch, not a complete program.** Names **pending**, **requestId**, **payload**, **encodeRequest**, **responseId**, and **responseBody** are supplied by the application. If the response arrives from a handler on a different executor, marshal operations on **pending map** back to the right executor. If **ctx.writeAndFlush** can throw synchronously before returning a Future, the corresponding cleanup path must also complete Promise<Response> and remove the pending entry.
 
-**Quan trọng:** Khi write thất bại hoặc timeout, không tự kết luận server chưa nhận/thực hiện request. Ví dụ với giao dịch tạo đơn hàng, có thể dùng **idempotency key** để an toàn khi retry và **API tra cứu trạng thái** để đối soát kết quả chưa xác định.
+**Important:** When write fails or times out, do not automatically conclude the server never received or executed the request. For example, in an order-creation transaction, use an **idempotency key** for safe retries and a **status lookup API** to reconcile indeterminate outcomes.
 
-**Đặt timeout ở tầng nào?** Write timeout xử lý thời gian đường outbound không đạt yêu cầu; **request deadline** đo thời gian chờ response nghiệp vụ. Hai bộ đo khác nhau, không nên thay thế lẫn nhau.
+**Where to place timeouts?** Write timeouts guard an outbound path taking too long; **request deadlines** measure waiting for a business response. They measure different things and should not replace each other.
 
-## 13. Lỗi thường gặp và cách khắc phục
+## 13. Common Errors and How to Fix Them
 
-| Triệu chứng | Nguyên nhân có thể | Cách sửa |
+| Symptom | Possible Cause | Fix |
 | --- | --- | --- |
-| ChannelFuture mãi ở pending | Outbound handler nuốt write không forward/không complete | Ghi rõ nhánh forward hoặc nhánh success/failure |
-| Caller thấy success quá sớm | Handler gọi setSuccess trước khi transport xử lý | Không tự complete khi chỉ forward; chuyển cùng promise |
-| IllegalStateException khi setSuccess | Promise đã hoàn tất ở nhánh khác | Kiểm tra ownership; dùng trySuccess/tryFailure khi có race hợp lệ |
-| Future ban đầu treo dù downstream viết xong | Handler tạo ctx.newPromise nhưng bỏ quên promise gốc | Forward cùng promise, hoặc bridge/aggregate child futures |
-| Write hai mảnh nhưng caller nhận success sau mảnh đầu | Cùng promise bị dùng sai hoặc tự success sớm | Tạo child futures, PromiseCombiner aggregate |
-| ByteBuf bị double-release | Forward rồi vẫn release hoặc release lại khi listener báo lỗi | Xác định thời điểm chuyển giao ownership |
-| Direct memory tăng khi validator reject | Handler không forward nhưng quên release ReferenceCounted msg | ReferenceCountUtil.release khi consume/drop |
-| Ghi không phát tới encoder | Encoder nằm sau vị trí ctx.write hoặc gọi từ điểm sai | Vẽ pipeline outbound về Head, chỉnh thứ tự handler |
-| Handler viết ctx.channel().write trong chính write override | Đường đi bắt đầu lại từ Tail, có nguy cơ vòng lặp | Dùng ctx.write(msg, promise) để tiến về Head |
-| Lỗi write không có trong exceptionCaught | Chỉ theo dõi exception pipeline | Quan sát riêng write Future |
-| isDone() bị hiểu là success | Nhầm trạng thái terminal với thành công | Kiểm tra isSuccess/cause/isCancelled |
-| Hủy future rồi tưởng dữ liệu chưa được gửi | Cancellation không hoàn tác TCP đã gửi | Sử dụng ACK, idempotency và reconciliation |
-| voidPromise làm mất khả năng chẩn đoán | Dùng fire-and-forget ở đường quan trọng | Dùng ChannelFuture/ChannelPromise có listener |
-| Nhiều producer cùng viết gây sai thứ tự | Race giữa external threads | Serialize phát lệnh hoặc dùng sequence ID |
-| Handler chặn EventLoop trong listener | Gọi sync/get, DB hoặc log blocking nặng | Offload có giới hạn và không chặn executor I/O |
-| Channel đóng nhưng pending app Promise không hoàn tất | Không dọn map/timer ở channelInactive | tryFailure/cleanup toàn bộ pending request theo contract |
+| ChannelFuture stays pending forever | Outbound handler swallowed write without forwarding/completing | Explicitly forward or complete with success/failure |
+| Caller sees success too early | Handler called setSuccess before transport handled it | Never self-complete when just forwarding; pass same promise |
+| IllegalStateException on setSuccess | Promise already completed on another branch | Audit ownership; use trySuccess/tryFailure when races are valid |
+| Original future hangs even though downstream wrote | Handler created ctx.newPromise and abandoned original promise | Forward same promise, or bridge/aggregate child futures |
+| Two-chunk write gives caller success after first chunk | Same promise misused or early self-success | Create child futures, aggregate with PromiseCombiner |
+| ByteBuf double-released | Forwarded and also released, or released again in error listener | Identify exact ownership transfer point |
+| Direct memory grows when validator rejects | Handler did not forward yet forgot to release ReferenceCounted msg | ReferenceCountUtil.release when consuming/dropping |
+| Write skips encoder | Encoder placed after ctx.write location or called from wrong point | Trace outbound TAIL→HEAD, fix handler ordering |
+| Handler calls ctx.channel().write inside write override | Path restarts from Tail, risking infinite loop | Use ctx.write(msg, promise) to move toward Head |
+| Write error missing in exceptionCaught | Only watching pipeline exceptions | Observe write Future separately |
+| isDone() mistaken for success | Confusing terminal state with success | Check isSuccess/cause/isCancelled |
+| Cancelled future assumed to mean data unsent | Cancellation does not undo already-sent TCP | Use ACKs, idempotency, and reconciliation |
+| voidPromise removes diagnostics | Used fire-and-forget on critical path | Use ChannelFuture/ChannelPromise with listeners |
+| Multiple producers cause out-of-order writes | Race across external threads | Serialize emissions or use sequence IDs |
+| Handler blocks EventLoop inside listener | Called sync/get, DB, or heavy synchronous logging | Offload boundedly and never block I/O executor |
+| Channel closed yet pending app Promise never completes | Forgot to clean map/timers in channelInactive | tryFailure/cleanup all pending requests per contract |
 
-## 14. Checklist thiết kế và bài tập thực hành
+## 14. Design Checklist and Practice Exercises
 
-**Checklist khi triển khai ChannelOutboundHandler:**
+**Checklist when implementing ChannelOutboundHandler:**
 
-1. Handler có **chuyển tiếp** message hay **kết thúc operation** tại đây? Hai đường này có được phân định rõ không?
-2. Nếu chuyển tiếp, có dùng **ctx.write(msg, originalPromise)** thay vì tạo promise mới hoặc dùng Channel.write từ Tail không?
-3. Nếu từ chối/drop, có **release message** còn do handler sở hữu và **complete promise** với kết quả đúng không?
-4. Có tình huống **completion hai lần** do timeout/close/response hoặc callback đến muộn không? Khi nào dùng trySuccess/tryFailure?
-5. Nếu chuyển một message thành nhiều write, originalPromise có phản ánh **toàn bộ** các child write không?
-6. Có dùng **write Future** làm bằng chứng server đã commit nghiệp vụ một cách sai lầm không?
-7. **ByteBuf ownership** có rõ khi chuyển qua worker, encoder, TLS và transport không?
-8. Future listener có chạy nhanh, không blocking và không giả định caller thread cố định không?
-9. Có giới hạn queue, pending messages, timeout và backpressure không?
-10. Có test thành công, validation failure, Channel đóng và request timeout không?
+1. Does the handler **forward** the message or **terminate the operation** here? Are both paths clearly separated?
+2. When forwarding, does it use **ctx.write(msg, originalPromise)** instead of creating a new promise or calling Channel.write from Tail?
+3. When rejecting/dropping, does it **release the message** still owned by the handler and **complete the promise** with the right outcome?
+4. Are there **double-completion** scenarios from timeout/close/response or late callbacks? When should trySuccess/tryFailure be used?
+5. If turning one message into multiple writes, does originalPromise reflect **all** child writes?
+6. Is **write Future** mistakenly treated as proof the server committed business logic?
+7. Is **ByteBuf ownership** clear across workers, encoders, TLS, and transport?
+8. Are Future listeners fast, non-blocking, and free of assumptions about a fixed caller thread?
+9. Are queue bounds, pending message limits, timeouts, and backpressure in place?
+10. Are success, validation failure, Channel closure, and request timeout all tested?
 
-**Bài tập:**
+**Exercises:**
 
-1. So sánh **ChannelFuture** với **ChannelPromise**. Tại sao caller thường chỉ cần khả năng quan sát?
-2. Một outbound handler chỉ log, sau đó gọi **promise.setSuccess()** và **ctx.write(msg,promise)**. Hãy xác định hai lỗi logic.
-3. Một handler tạo **ctx.newPromise()** để chuyển tiếp nhưng không giữ originalPromise. Caller sẽ quan sát điều gì? Sửa thế nào?
-4. Viết handler từ chối ByteBuf lớn hơn 4096 byte, bảo đảm release đúng một lần và completion bằng failure.
-5. Thêm **WriteMetricsHandler** vào bài test EmbeddedChannel. Quan sát số callback metric và đường failure.
-6. Tạo hai child write từ một String, dùng **PromiseCombiner** để hoàn tất originalPromise. Thử mô phỏng một child write thất bại.
-7. Giải thích vì sao Future ghi thành công không chứng minh request “tạo đơn hàng” đã commit.
-8. So sánh **ChannelPromise.setFailure** và **tryFailure** khi timeout và Channel đóng xảy ra gần nhau.
-9. Khi một producer ngoài EventLoop gọi **channel.writeAndFlush**, ai quyết định thread listener? Vì sao không được gọi blocking **sync()** trong listener?
-10. Thiết kế bản đồ **requestId → Promise<Response>** với deadline, channelInactive cleanup, idempotency key và chống dùng lại requestId.
-11. Một client chạy TLS bắt tay thất bại. Phân biệt failure của handshake Future, write Future và response Future.
-12. Viết test EmbeddedChannel phát hiện outbound handler quên forward promise, sau đó sửa để mọi nhánh hoàn tất.
+1. Compare **ChannelFuture** and **ChannelPromise**. Why does the caller normally only need observation capability?
+2. An outbound handler only logs, then calls **promise.setSuccess()** and **ctx.write(msg,promise)**. Identify two logic bugs.
+3. A handler creates **ctx.newPromise()** to forward while dropping originalPromise. What will the caller observe? How do you fix it?
+4. Write a handler rejecting ByteBufs larger than 4096 bytes, guaranteeing single release and failure completion.
+5. Add **WriteMetricsHandler** to an EmbeddedChannel test. Observe the metric callback count and the failure path.
+6. Produce two child writes from one String, using **PromiseCombiner** to complete originalPromise. Try simulating one child write failing.
+7. Explain why a successful write Future does not prove an "order creation" request committed.
+8. Compare **ChannelPromise.setFailure** and **tryFailure** when timeout and Channel close happen close together.
+9. When a producer outside the EventLoop calls **channel.writeAndFlush**, what determines the listener thread? Why must blocking **sync()** not be called inside the listener?
+10. Design a **requestId → Promise<Response>** map with deadlines, channelInactive cleanup, idempotency keys, and protection against requestId reuse.
+11. A client fails the TLS handshake. Distinguish failures of the handshake Future, write Future, and response Future.
+12. Write an EmbeddedChannel test that catches an outbound handler forgetting to forward the promise, then fix it so all paths complete.
 
-**Ghi nhớ:** **ChannelFuture là quyền quan sát; ChannelPromise là quyền hoàn tất kết quả**. Mỗi outbound operation cần một đường completion đáng tin cậy. Handler chỉ forward phải chuyển **cùng promise**, handler từ chối phải release message và báo failure, còn handler chia nhỏ write phải tổng hợp các child futures trước khi hoàn tất promise gốc. **Promise hoàn tất không có nghĩa peer đã thực hiện nghiệp vụ**: luôn phân biệt write result với response result, giữ EventLoop không bị chặn và kiểm thử các đường lỗi để không làm treo Future hoặc rò rỉ ByteBuf.
+**Key takeaway:** **ChannelFuture is observation authority; ChannelPromise is completion authority**. Every outbound operation needs one reliable completion path. A forwarding-only handler must pass **the same promise**, a rejecting handler must release the message and report failure, and a handler splitting writes must aggregate child futures before completing the original promise. **Promise completion does not mean the peer executed business logic**: always separate write results from response results, keep the EventLoop unblocked, and test error paths so Futures never hang and ByteBufs never leak.

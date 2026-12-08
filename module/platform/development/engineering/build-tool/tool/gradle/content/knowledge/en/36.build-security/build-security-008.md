@@ -1,18 +1,18 @@
-# Rà soát init script, Gradle User Home và cấu hình toàn máy để bảo đảm an toàn build
+# Auditing Init Scripts, Gradle User Home, and Machine-Wide Configuration for Build Security
 
-Trong Gradle, **mã ảnh hưởng tới build không chỉ nằm trong repository**. Một thư mục `GRADLE_USER_HOME` của người dùng có thể chứa init scripts tự chạy, `gradle.properties` có mức ưu tiên cao hơn file dự án, downloaded Gradle distributions, plugin/dependency caches và daemon logs. Tương tự, Gradle installation có thể chứa init scripts riêng; IDE hoặc CI có thể thêm `-I`, JVM flags hoặc biến môi trường. Vì thế hai máy checkout cùng commit, dùng cùng `build.gradle`, vẫn có thể resolve dependency hoặc thực thi task khác nhau.
+In Gradle, **code affecting a build does not live solely in the repository**. A user's `GRADLE_USER_HOME` directory can contain auto-executing init scripts, `gradle.properties` with higher precedence than project files, downloaded Gradle distributions, plugin/dependency caches, and daemon logs. Likewise, a Gradle installation can contain its own init scripts; an IDE or CI can pass `-I`, JVM flags, or environment variables. Consequently, two machines checking out the exact same commit with the same `build.gradle` can still resolve different dependencies or execute different tasks.
 
-Bài Knowledge **“Rà soát init script, Gradle User Home và cấu hình toàn máy”** thuộc nhóm **An toàn build** của **Build Tool Gradle**. Mục tiêu là hiểu và kiểm soát **các cấu hình thực thi bên ngoài Git**: vị trí, thứ tự phát hiện, phạm vi tác động, quyền ghi, nguy cơ tải/chạy code ngoài ý muốn, lộ secrets và cách tái tạo kết quả bằng môi trường đáng tin.
+This Knowledge lesson, **"Auditing Init Scripts, Gradle User Home, and Machine-Wide Configuration"**, belongs to **Build Security** under **Build Tool Gradle**. Its goal is to understand and control **executable configurations outside Git**: locations, discovery order, blast radius, write permissions, risks of downloading/executing unintended code, secret exposure, and reproducing outcomes in a trusted environment.
 
-Bạn sẽ học cách rà soát `init.gradle(.kts)`, `init.d`, `-I`, Gradle distribution, `gradle.properties`, `GRADLE_OPTS`/`JAVA_HOME`, Wrapper, repository mirrors, CI runners và cache restore. Phần lab dùng **Gradle Wrapper 8.10.2 + Java 17**, có một **init script vô hại**, User Home thử nghiệm độc lập, file Groovy/Kotlin DSL đầy đủ, lệnh `javac`/`java` và stdout xác định.
+You will learn how to audit `init.gradle(.kts)`, `init.d`, `-I`, Gradle distributions, `gradle.properties`, `GRADLE_OPTS`/`JAVA_HOME`, the Wrapper, repository mirrors, CI runners, and cache restores. The lab uses **Gradle Wrapper 8.10.2 + Java 17**, a **harmless init script**, an isolated test User Home, complete Groovy/Kotlin DSL files, `javac`/`java` commands, and deterministic stdout.
 
-**Luận điểm bảo mật:** Init script là **executable build code chạy với quyền của tài khoản Gradle**, không phải metadata vô hại. Trước khi chạy một build đáng ngờ, ưu tiên inventory bằng lệnh **chỉ đọc**; `./gradlew help` vẫn có thể thực thi initialization/configuration code.
+**Security thesis:** An init script is **executable build code running with the Gradle account's privileges**, not harmless metadata. Before running a suspicious build, prioritize **read-only** inventory commands; `./gradlew help` can still execute initialization/configuration code.
 
-## 1. Các nguồn executable input của Gradle
+## 1. Sources of Executable Gradle Inputs
 
 ```mermaid
 flowchart TD
-    CI["Terminal / IDE / CI"] --> W["gradlew scripts và gradle-wrapper.jar"]
+    CI["Terminal / IDE / CI"] --> W["gradlew scripts and gradle-wrapper.jar"]
     W --> D["Gradle distribution"]
     H["GRADLE_USER_HOME: init scripts + properties"] --> I["Initialization phase"]
     DIST["GRADLE_HOME/init.d"] --> I
@@ -21,52 +21,52 @@ flowchart TD
     I --> S["settings.gradle(.kts)"]
     S --> P["Project scripts, buildSrc, included builds, plugins"]
     P --> T["Tasks: compilation, test, publish"]
-    ENV["Environment, JVM và Gradle properties"] --> I
+    ENV["Environment, JVM and Gradle properties"] --> I
     ENV --> P
 ```
 
-Một build chịu tác động của nhiều trust boundaries:
+A build is subject to multiple trust boundaries:
 
-- **Wrapper/bootstrap**: shell/batch script và Wrapper JAR là code trước khi Gradle thực sự start.
-- **Gradle distribution**: binary/version được Wrapper tải hoặc installation cung cấp.
-- **Initialization**: scripts từ CLI, User Home và Gradle distribution.
+- **Wrapper/bootstrap**: shell/batch scripts and the Wrapper JAR execute before Gradle actually starts.
+- **Gradle distribution**: the binary/version downloaded by the Wrapper or provided by the installation.
+- **Initialization**: scripts from CLI, User Home, and Gradle distribution.
 - **Settings**: project graph, plugin/dependency repositories.
-- **Project/plugins**: tasks, compiler flags, sources, publication.
-- **Môi trường**: Gradle User Home, JVM, toolchain, OS/CI secrets và proxy.
+- **Project/plugins**: tasks, compiler flags, sources, publications.
+- **Environment**: Gradle User Home, JVM, toolchains, OS/CI secrets, and proxies.
 
-Không có một file `build.gradle` nào chứng minh toàn bộ chain là đáng tin. `git status` sạch chỉ nói về tracked/untracked workspace theo Git; nó không rà soát user-level script hoặc CI image.
+No single `build.gradle` file proves the entire chain is trustworthy. A clean `git status` only describes tracked/untracked workspace files in Git; it does not audit user-level scripts or CI images.
 
-## 2. Init script là gì?
+## 2. What Is an Init Script?
 
-Init script được viết bằng **Groovy** hoặc **Kotlin DSL**, thực thi trong **initialization phase**, trước khi project build scripts được evaluate. Nó có thể cấu hình Gradle invocation và đăng ký callbacks.
+An init script is written in **Groovy** or **Kotlin DSL** and executes during the **initialization phase**, before project build scripts are evaluated. It can configure the Gradle invocation and register callbacks.
 
-Những callback thường gặp:
+Common callbacks:
 
-- `gradle.beforeSettings { ... }` — trước khi settings được evaluate.
-- `gradle.settingsEvaluated { ... }` — sau khi settings hoàn thành.
-- `gradle.projectsLoaded { ... }` — khi Project instances đã tồn tại.
-- `gradle.beforeProject { ... }` hoặc lifecycle API tương ứng — khi project chuẩn bị configure.
+- `gradle.beforeSettings { ... }` — before settings are evaluated.
+- `gradle.settingsEvaluated { ... }` — after settings complete.
+- `gradle.projectsLoaded { ... }` — once `Project` instances exist.
+- `gradle.beforeProject { ... }` or equivalent lifecycle API — as a project prepares to configure.
 
-Init script có thể áp dụng **init plugin** với target `Plugin<Gradle>`; đó là scope khác với `Plugin<Project>` và `Plugin<Settings>`. Theo Gradle docs, init script **không thể trực tiếp coi `buildSrc` của target build là classpath đã có sẵn**, vì nó chạy rất sớm.
+An init script can apply an **init plugin** targeting `Plugin<Gradle>`; that scope differs from `Plugin<Project>` and `Plugin<Settings>`. Per the Gradle docs, an init script **cannot directly assume the target build's `buildSrc` is already on its classpath**, because it runs very early.
 
-Các mục đích hợp pháp: enterprise repository mirror, proxy setup, JVM/SDK path theo máy, CI telemetry, cache retention policy, logger hoặc tooling tích hợp doanh nghiệp.
+Legitimate purposes: enterprise repository mirrors, proxy setup, per-machine JVM/SDK paths, CI telemetry, cache retention policies, loggers, or corporate tooling integrations.
 
-Các nguy cơ: tự tải executable plugin classpath, thay repository resolution, ghi file ngoài build outputs, chạy process, thay compiler/test settings, vô hiệu quality checks, đọc/log credentials hoặc persistence qua `init.d`.
+Risks: downloading executable plugin classpaths, altering repository resolution, writing files outside build outputs, spawning processes, changing compiler/test settings, disabling quality checks, reading/logging credentials, or establishing persistence via `init.d`.
 
-**Không mặc định một init script do doanh nghiệp quản trị là độc hại.** Điều cần xác minh là source, owner, version, permission, dependencies, behavior và rollback. Nhưng cũng không chấp nhận một file chỉ vì tên chứa “security” hoặc “company”.
+**Do not assume a corporate-managed init script is malicious.** What must be verified is its source, owner, version, permissions, dependencies, behavior, and rollback path. Conversely, never accept a file merely because its filename contains "security" or "company."
 
-## 3. Nguồn init script và thứ tự phát hiện
+## 3. Init Script Sources and Discovery Order
 
-Theo tài liệu **Initialization Scripts and Init Plugins**, các nguồn được liệt kê theo thứ tự:
+Per the **Initialization Scripts and Init Plugins** documentation, sources are discovered in this order:
 
-1. **CLI** `-I path/to/audit.init.gradle` hoặc `--init-script path/to/audit.init.gradle.kts`. Có thể khai báo nhiều `-I`.
-2. **Root của Gradle User Home**: `GRADLE_USER_HOME/init.gradle` hoặc `init.gradle.kts`.
-3. **User Home init.d**: `GRADLE_USER_HOME/init.d/*.init.gradle` và `*.init.gradle.kts`, alphabetically trong cùng directory.
-4. **Gradle installation init.d**: `GRADLE_HOME/init.d/` với naming rule tương ứng, alphabetically.
+1. **CLI** `-I path/to/audit.init.gradle` or `--init-script path/to/audit.init.gradle.kts`. Multiple `-I` flags may be passed.
+2. **Root of Gradle User Home**: `GRADLE_USER_HOME/init.gradle` or `init.gradle.kts`.
+3. **User Home `init.d`**: `GRADLE_USER_HOME/init.d/*.init.gradle` and `*.init.gradle.kts`, sorted alphabetically within the directory.
+4. **Gradle installation `init.d`**: `GRADLE_HOME/init.d/` with the corresponding naming rule, sorted alphabetically.
 
-**Tất cả scripts tìm thấy đều có thể chạy.** Dùng `-I` **không loại trừ** User Home init scripts hoặc distribution init scripts.
+**All discovered scripts can run.** Using `-I` **does not exclude** User Home init scripts or distribution init scripts.
 
-Ví dụ:
+Example:
 
 ```text
 ~/.gradle/
@@ -82,28 +82,28 @@ CLI:
   ./gradlew -I local-audit.init.gradle help
 ```
 
-Một invocation như trên có thể sử dụng cả các script đã được chỉ định lẫn scripts được auto-discovered. File `local-audit.init.gradle` ở repo root **không tự chạy** nếu không có `-I` hoặc một cơ chế áp dụng khác.
+Such an invocation can execute both the explicitly specified script and auto-discovered scripts. Placing `local-audit.init.gradle` at the repo root **does not run automatically** without `-I` or another mechanism applying it.
 
-### Thứ tự phát hiện không phải mọi precedence rule
+### Discovery Order Is Not Every Precedence Rule
 
-Dù script A chạy trước script B, kết quả cuối còn phụ thuộc lifecycle hooks, `Property.convention` so với `Property.set`, plugin application, task configuration và khi values được finalized. Không suy từ danh sách discovery ra quy tắc “last script wins toàn bộ”.
+Even if script A runs before script B, final outcomes also depend on lifecycle hooks, `Property.convention` vs. `Property.set`, plugin application, task configuration, and when values are finalized. Never infer a "last script wins everything" rule from discovery order.
 
-### Init script có thể tác động trước project settings
+### Init Scripts Can Act Before Project Settings
 
-Một script đăng ký `beforeSettings` có thể làm việc trước nội dung settings; `settingsEvaluated` nhìn được tên root project sau khi file settings chạy. Do đó một thay đổi ở User Home có thể ảnh hưởng build mà không sửa `settings.gradle` trong Git.
+A script registering `beforeSettings` can act before settings contents; `settingsEvaluated` sees the root project name after the settings file runs. Hence a change in User Home can affect a build without touching `settings.gradle` in Git.
 
-## 4. Gradle User Home khác Gradle Home và project root
+## 4. Gradle User Home vs. Gradle Home vs. Project Root
 
-| Vị trí | Vai trò | Điều cần kiểm |
+| Location | Role | What to Check |
 | --- | --- | --- |
-| `GRADLE_USER_HOME` | Cấu hình toàn user, init scripts, shared caches, daemon logs, distributions, JDKs | ACL/owner, secrets, scripts ngoài Git |
-| `GRADLE_HOME` | Gradle installation hoặc distribution | `init.d`, version/binary provenance |
-| `<project>/.gradle` | Cache/state của riêng project | Configuration cache, task execution history |
-| `<project>/build` | Output classes/JAR/reports | Không phải global init scripts |
-| `gradle/wrapper` trong Git | Wrapper source files | Wrapper JAR, distribution URL và checksum |
-| `GRADLE_USER_HOME/wrapper/dists` | Downloaded distributions | Thường được tạo từ Wrapper bootstrap |
+| `GRADLE_USER_HOME` | User-wide config, init scripts, shared caches, daemon logs, distributions, JDKs | ACL/owner, secrets, scripts outside Git |
+| `GRADLE_HOME` | Gradle installation or distribution | `init.d`, version/binary provenance |
+| `<project>/.gradle` | Project-specific cache/state | Configuration cache, task execution history |
+| `<project>/build` | Output classes/JARs/reports | Not global init scripts |
+| `gradle/wrapper` in Git | Wrapper source files | Wrapper JAR, distribution URL, and checksum |
+| `GRADLE_USER_HOME/wrapper/dists` | Downloaded distributions | Typically populated via Wrapper bootstrap |
 
-Sơ đồ Gradle User Home:
+Gradle User Home layout:
 
 ```text
 GRADLE_USER_HOME/
@@ -123,11 +123,11 @@ GRADLE_USER_HOME/
 └── jdks/
 ```
 
-Các directory cache cụ thể có thể đổi theo Gradle version. **Không xem toàn bộ `~/.gradle` là cache để xóa.** Nó còn có executable scripts, user settings, credentials có thể có và bằng chứng audit.
+Specific cache directories can vary by Gradle version. **Do not treat all of `~/.gradle` as a disposable cache to wipe.** It also holds executable scripts, user settings, potential credentials, and audit evidence.
 
-`GRADLE_USER_HOME` mặc định thường ở `~/.gradle` (Linux/macOS) hoặc `C:\Users\<user>\.gradle` (Windows), nhưng có thể được đặt lại qua environment/CLI/integration. `GRADLE_HOME` không phải đường dẫn đó; nó là Gradle installation/distribution.
+`GRADLE_USER_HOME` defaults to `~/.gradle` (Linux/macOS) or `C:\Users\<user>\.gradle` (Windows), though it can be overridden via environment/CLI/integrations. `GRADLE_HOME` is not that path; it is the Gradle installation/distribution.
 
-### Những CLI options về đường dẫn
+### Path CLI Options
 
 ```bash
 ./gradlew --gradle-user-home audit-home help
@@ -136,35 +136,35 @@ Các directory cache cụ thể có thể đổi theo Gradle version. **Không x
 ./gradlew --project-cache-dir .gradle-custom help
 ```
 
-Các lệnh chỉ minh họa syntax (đường dẫn cần tồn tại và được xác minh). `-g` chọn User Home; `--project-dir` chọn project starting directory; `--project-cache-dir` chọn project-local cache dir. Không dùng nhầm `--project-cache-dir` để cô lập global init scripts.
+These commands illustrate syntax only (paths must exist and be verified). `-g` selects User Home; `--project-dir` selects the starting project directory; `--project-cache-dir` selects the project-local cache dir. Do not misuse `--project-cache-dir` thinking it isolates global init scripts.
 
-**Lưu ý Wrapper bootstrap:** nếu muốn cô lập từ thời điểm Gradle Wrapper tải distribution, đặt biến môi trường `GRADLE_USER_HOME` **trước khi gọi `gradlew`**, không chỉ dựa vào `-g` được Gradle runtime xử lý. Tuy vậy, thay User Home **không sandbox** Gradle distribution-level init scripts hoặc project scripts.
+**Wrapper bootstrap note:** to isolate from the moment the Gradle Wrapper downloads the distribution, set the `GRADLE_USER_HOME` environment variable **before invoking `gradlew`**, rather than relying solely on `-g` handled by the Gradle runtime. Even then, changing User Home **does not sandbox** Gradle distribution-level init scripts or project scripts.
 
-## 5. gradle.properties: mức ưu tiên và rủi ro ngoài Git
+## 5. `gradle.properties`: Precedence and Off-Git Risks
 
-Gradle đọc cấu hình từ nhiều nơi:
+Gradle reads configuration from several places:
 
 - `GRADLE_USER_HOME/gradle.properties`.
 - Root project `gradle.properties`.
 - `GRADLE_HOME/gradle.properties`.
 - CLI flags, JVM system properties, environment variables.
 
-**Đừng dùng một bảng precedence chung cho mọi property**: Gradle properties, project properties, system properties và Java launcher options là các cơ chế khác nhau.
+**Do not use one single precedence table for every property**: Gradle properties, project properties, system properties, and Java launcher options follow distinct mechanisms.
 
-### Với Gradle properties
+### For Gradle Properties
 
-Các thuộc tính như `org.gradle.caching`, `org.gradle.jvmargs` hoặc `org.gradle.java.home` có độ ưu tiên phổ biến theo docs:
+Properties such as `org.gradle.caching`, `org.gradle.jvmargs`, or `org.gradle.java.home` follow common precedence per docs:
 
-1. Command line phù hợp, ví dụ `-Dorg.gradle.caching=true`.
+1. Matching command line flag, e.g., `-Dorg.gradle.caching=true`.
 2. User Home `gradle.properties`.
 3. Root project `gradle.properties`.
 4. Installation `gradle.properties`.
 
-Giá trị user-level có thể override project file dù Git chưa thay đổi.
+User-level values can override the project file even with no changes in Git.
 
-### Với project properties
+### For Project Properties
 
-Với tên thử nghiệm `safeMarker`, độ ưu tiên từ cao xuống thấp:
+For a test name `safeMarker`, precedence from highest to lowest is:
 
 1. `-PsafeMarker=cli`.
 2. `-Dorg.gradle.project.safeMarker=system`.
@@ -173,68 +173,68 @@ Với tên thử nghiệm `safeMarker`, độ ưu tiên từ cao xuống thấp:
 5. Project/root `gradle.properties`.
 6. Gradle installation `gradle.properties`.
 
-Đây là precedence của **project properties**. Một số dynamic lookup như `Project.findProperty` còn có logic về extra properties/extensions/tasks/parent Project; dùng `providers.gradleProperty("safeMarker")` để tránh pha trộn không cần thiết.
+This is **project property** precedence. Some dynamic lookups such as `Project.findProperty` also involve extra properties/extensions/tasks/parent `Project`s; use `providers.gradleProperty("safeMarker")` to avoid unintended mixing.
 
-### System properties và daemon JVM
+### System Properties and Daemon JVM
 
-- `-Dhttp.proxyHost=...` hoặc `systemProp.http.proxyHost=...` là system property.
-- `org.gradle.jvmargs` điều chỉnh daemon JVM arguments.
-- `JAVA_HOME` thường xác định JVM mà wrapper/client khởi động.
-- `org.gradle.java.home` có thể chọn JVM khác cho daemon.
-- Java toolchain cho `JavaCompile` có thể khác daemon JVM.
-- IDE/tooling API có thể dùng JVM tùy chỉnh.
+- `-Dhttp.proxyHost=...` or `systemProp.http.proxyHost=...` sets a system property.
+- `org.gradle.jvmargs` adjusts daemon JVM arguments.
+- `JAVA_HOME` typically determines the JVM launched by the wrapper/client.
+- `org.gradle.java.home` can select a different JVM for the daemon.
+- The Java toolchain for `JavaCompile` can differ from the daemon JVM.
+- IDE/Tooling API integrations can supply custom JVMs.
 
-Trong multi-project build, `systemProp` đặt trong subproject-level `gradle.properties` không phải nguồn config toàn build như root file. Rà soát nơi properties thực sự được đọc, không chỉ grep tên trong toàn repository.
+In a multi-project build, `systemProp` placed in a subproject-level `gradle.properties` is not a build-wide configuration source like the root file. Audit where properties are actually read rather than just grepping names across the repository.
 
-### Secrets không được dump
+### Never Dump Secrets
 
-`gradle.properties` cấp user có thể chứa credentials. **Không in nguyên file**, không đưa values vào Build Scan, public CI logs hoặc issue tracker. Chỉ review key names/sources với redaction; dùng secret manager và ACL đúng quyền.
+User-level `gradle.properties` can hold credentials. **Never print the whole file**, and never send values to Build Scans, public CI logs, or issue trackers. Audit only key names/sources with redaction; use a secret manager and strict ACLs.
 
-## 6. Environment và JVM options cần kiểm
+## 6. Environment and JVM Options to Inspect
 
-| Input | Vì sao liên quan? |
+| Input | Why It Matters |
 | --- | --- |
-| `GRADLE_USER_HOME` | Đổi nguồn global init scripts/properties/caches |
-| `GRADLE_OPTS` | JVM flags của Gradle client; có thể chuyển daemon options |
+| `GRADLE_USER_HOME` | Redirects global init scripts/properties/caches |
+| `GRADLE_OPTS` | Gradle client JVM flags; can forward daemon options |
 | `JAVA_OPTS` | Java launcher options |
 | `JAVA_TOOL_OPTIONS`, `_JAVA_OPTIONS` | JVM-wide options |
-| `JAVA_HOME` | Java dùng khởi động Gradle, trừ override |
-| `ORG_GRADLE_PROJECT_*` | Project properties qua env, có thể mang secrets |
-| CI runner variables | Có thể điều khiển paths, plugin behavior hoặc proxy |
+| `JAVA_HOME` | Java used to start Gradle, unless overridden |
+| `ORG_GRADLE_PROJECT_*` | Project properties via env; may carry secrets |
+| CI runner variables | Can control paths, plugin behavior, or proxies |
 
-Không dùng `env` hoặc `Get-ChildItem Env:` với values trong log chia sẻ để rà soát. Các lệnh inventory chỉ **in tên biến** trong phần sau.
+Never run `env` or `Get-ChildItem Env:` printing values into shared logs to inspect. The inventory commands below **print variable names only**.
 
-### Phân biệt ba Java/Gradle versions
+### Distinguishing Three Java/Gradle Versions
 
-1. **Gradle distribution version**, thường do Wrapper pin.
-2. **Gradle daemon JVM**, nơi Gradle thực thi build logic.
-3. **Java toolchain compiler/launcher** cho project Java code.
+1. **Gradle distribution version**, typically pinned by the Wrapper.
+2. **Gradle daemon JVM**, where Gradle executes build logic.
+3. **Java toolchain compiler/launcher** for project Java code.
 
-Một project Java 17 có thể được build bởi Gradle daemon chạy trên JDK tương thích khác theo policy. Điều cần đảm bảo là cấu hình thực tế đúng và đáng tin; kiểm `./gradlew --version`, `javaToolchains` và IDE Gradle JVM **chỉ trong môi trường đã được xác minh**.
+A Java 17 project may be built by a Gradle daemon running on another compatible JDK per policy. What matters is that the actual configuration is right and trusted; check `./gradlew --version`, `javaToolchains`, and the IDE Gradle JVM **only in a verified environment**.
 
-## 7. Những hành vi cần review trong init scripts
+## 7. Behaviors to Review in Init Scripts
 
-| Dấu hiệu | Phân tích |
+| Indicator | Analysis |
 | --- | --- |
-| `initscript { repositories; dependencies }` | Nạp classpath executable từ đâu? Version/checksum có được kiểm không? |
-| `beforeSettings`, `settingsEvaluated`, `beforeProject` | Hook ảnh hưởng phần nào của settings/projects? |
-| `pluginManagement`/`repositories`/`mavenLocal()` | Có thay nguồn dependency/plugin resolution không? |
-| Process/Exec/HTTP code | Có chạy lệnh hoặc gửi dữ liệu ra ngoài trước task gates? |
-| Filesystem writes | Có sửa source, caches, init.d, build outputs? |
-| Gradle/system/environment properties | Có đọc/log secrets hoặc thay behavior? |
-| Task mutation | Có disable tests, thay Java flags, publish URL không? |
-| Build Scan/telemetry | Data collection và redaction có được duyệt? |
-| Static mutable state | Có gây cross-build/race behavior? |
-| Init plugins | Artifact implementation và scope `Plugin<Gradle>` được review? |
-| Permissions | Ai có thể sửa script hoặc parent directory? |
+| `initscript { repositories; dependencies }` | Where is executable classpath fetched from? Are versions/checksums verified? |
+| `beforeSettings`, `settingsEvaluated`, `beforeProject` | Which parts of settings/projects do hooks affect? |
+| `pluginManagement`/`repositories`/`mavenLocal()` | Does it alter dependency/plugin resolution sources? |
+| Process/Exec/HTTP code | Does it run commands or send outbound data before task gates? |
+| Filesystem writes | Does it modify sources, caches, `init.d`, or build outputs? |
+| Gradle/system/environment properties | Does it read/log secrets or alter behavior? |
+| Task mutation | Does it disable tests, alter Java flags, or change publish URLs? |
+| Build Scan/telemetry | Are data collection and redaction approved? |
+| Static mutable state | Could it cause cross-build/race behavior? |
+| Init plugins | Are the implementation artifact and `Plugin<Gradle>` scope reviewed? |
+| Permissions | Who can modify the script or its parent directory? |
 
-Một mirror nội bộ được quản lý là hợp lệ nếu có change control. Một file mang tên đáng tin nhưng tự tải plugin từ host lạ thì cần điều tra. **Không chỉ tìm từ khóa**: code có thể gián tiếp gọi thư viện khác.
+A managed internal mirror is legitimate under change control. A harmless-looking filename that downloads plugins from an unfamiliar host requires investigation. **Do not rely solely on keyword searches**: code can call other libraries indirectly.
 
-## 8. Inventory chỉ đọc trên Linux/macOS
+## 8. Read-Only Inventory on Linux/macOS
 
-Khi nghi ngờ init script bị sửa, **không chạy Gradle để xem thử**. Lệnh đọc file-system có thể thực hiện trước khi Gradle thực thi bất kỳ build code nào.
+When an init script is suspected of tampering, **do not run Gradle to see what happens**. Filesystem inspection commands can run before Gradle executes any build code.
 
-### Xác định home
+### Locating Home
 
 ```bash
 printf 'Default User Home: %s\n' "$HOME/.gradle"
@@ -245,32 +245,32 @@ else
 fi
 ```
 
-Nếu env được set, kiểm path thật qua terminal/runner configuration phù hợp. Ngoài ra `-g`, `-Dgradle.user.home` hoặc IDE arguments có thể đổi home. Đừng coi default path là luôn đúng.
+If the env var is set, verify the actual path through appropriate terminal/runner config. Also remember `-g`, `-Dgradle.user.home`, or IDE arguments can change User Home. Never assume the default path is always in use.
 
-### Liệt kê init files
+### Listing Init Files
 
-Sau khi đã xác minh User Home path:
+After verifying the User Home path:
 
 ```bash
 GUH="$HOME/.gradle"
-# Thay GUH bằng đường dẫn thật nếu Gradle dùng User Home tùy chỉnh.
+# Replace GUH with the actual path if Gradle uses a custom User Home.
 find "$GUH" -maxdepth 2 -type f \
   \( -name 'init.gradle' -o -name 'init.gradle.kts' \
   -o -name '*.init.gradle' -o -name '*.init.gradle.kts' \) \
   -print
 ```
 
-`find` chỉ in filenames; nó không evaluate scripts. Nếu folder không tồn tại, có thể có lỗi hoặc kết quả rỗng, không tự coi đó là bằng chứng “không có init script” ở Gradle installation.
+`find` prints filenames only; it does not evaluate scripts. If the folder does not exist, an error or empty output does not prove "no init scripts exist" inside the Gradle installation.
 
-Xem nội dung một file **đã xác nhận tồn tại**:
+Inspecting a file **confirmed to exist**:
 
 ```bash
 sed -n '1,160p' "$GUH/init.d/10-corporate.init.gradle"
 ```
 
-Khi scripts chứa credentials, không đưa nội dung chưa redacted vào logs/chat. Đừng làm `cat "$GUH/gradle.properties"` vào public build log.
+When scripts contain credentials, never put unredacted content into logs/chat. Never run `cat "$GUH/gradle.properties"` into a public build log.
 
-### Permissions và ownership
+### Permissions and Ownership
 
 ```bash
 ls -ld "$GUH"
@@ -278,9 +278,9 @@ ls -ld "$GUH/init.d"
 ls -l "$GUH/init.d"
 ```
 
-Quyền ghi vào **directory** quan trọng như quyền ghi vào file; tùy OS, một user có quyền ghi directory có thể thay thế file dù file permissions trông chặt.
+Write permission on the **directory** matters as much as write permission on the file; depending on the OS, a user with directory write access can replace a file even if the file's permissions look tight.
 
-### Kiểm tên environment variables, không in values
+### Inspecting Environment Variable Names Without Printing Values
 
 ```bash
 printenv | cut -d= -f1 \
@@ -288,9 +288,9 @@ printenv | cut -d= -f1 \
   | sort
 ```
 
-Đây là inventory tên biến, tránh lộ tokens trong values.
+This inventories variable names only, avoiding token leaks in values.
 
-## 9. Inventory chỉ đọc trên PowerShell
+## 9. Read-Only Inventory on PowerShell
 
 ```powershell
 $guh = Join-Path $env:USERPROFILE '.gradle'
@@ -315,15 +315,15 @@ Get-ChildItem Env: |
     Select-Object -ExpandProperty Name
 ```
 
-Những lệnh này chỉ liệt kê/read. Nếu `GRADLE_USER_HOME` đã đổi, cập nhật `$guh` theo path được xác minh; nếu `init.d` chưa có, danh sách rỗng là bình thường. Xem thêm ACL của `initD` và files, không thay chúng ngay khi chưa có quyền/quy trình.
+These commands only list/read. If `GRADLE_USER_HOME` was overridden, update `$guh` to the verified path; if `init.d` does not exist yet, an empty list is normal. Also inspect the ACL of `$initD` and files, without modifying them immediately unless authorized by procedure.
 
-### Đừng bỏ nguồn init scripts khác
+### Do Not Miss Other Init Script Sources
 
-Rà soát `GRADLE_HOME/init.d` của distribution được dùng, explicit `-I` trong CI YAML/shell/IDE và Wrapper bootstrap. Scan User Home một mình **không đủ**.
+Audit `GRADLE_HOME/init.d` of the distribution in use, explicit `-I` flags in CI YAML/shell/IDE, and Wrapper bootstrap. Scanning User Home alone **is not enough**.
 
-## 10. Wrapper và chuỗi cung ứng build
+## 10. Wrapper and the Build Supply Chain
 
-Trước khi tin lệnh `./gradlew`, cần kiểm:
+Before trusting `./gradlew`, check:
 
 ```text
 gradlew
@@ -332,43 +332,43 @@ gradle/wrapper/gradle-wrapper.jar
 gradle/wrapper/gradle-wrapper.properties
 ```
 
-- `distributionUrl` trỏ đúng HTTPS release/mirror đã duyệt.
-- Gradle version pin, không dùng URL tùy tiện.
-- `distributionSha256Sum` khớp **bản Gradle ZIP đúng version** từ nguồn checksum đáng tin độc lập.
-- `gradle-wrapper.jar` khớp official Gradle Wrapper binary, kiểm SHA/checksums riêng.
-- Những thay đổi Wrapper/CI commands cần code review.
+- `distributionUrl` points to an approved HTTPS release/mirror.
+- Gradle version is pinned; no arbitrary URLs.
+- `distributionSha256Sum` matches the **exact Gradle ZIP version** from an independent trusted checksum source.
+- `gradle-wrapper.jar` matches the official Gradle Wrapper binary via independent SHA/checksum verification.
+- Wrapper/CI command changes require code review.
 
-**Caveat:** `distributionSha256Sum` được kiểm khi Wrapper download distribution mới; nó không tự verify lại mọi cached distribution ở mỗi invocation. Wrapper JAR integrity là chuyện riêng. Không thêm một checksum giả chỉ để có field `distributionSha256Sum`.
+**Caveat:** `distributionSha256Sum` is checked when the Wrapper downloads a new distribution; it does not re-verify cached distributions on every invocation. Wrapper JAR integrity is separate. Never insert a fake checksum just to populate `distributionSha256Sum`.
 
-Dependency verification giúp quản lý resolved external modules, nhưng **không sandbox init script đã được chạy**. Init script classpath có thể là executable code từ repository ngoài; phải review riêng.
+Dependency verification helps govern resolved external modules, yet **does not sandbox an init script that has already executed**. Init script classpaths can pull executable code from external repositories and must be reviewed separately.
 
-## 11. CI runner và global init scripts: bài học về persistence
+## 11. CI Runners and Global Init Scripts: A Lesson on Persistence
 
-Nếu CI runner tái sử dụng `GRADLE_USER_HOME`:
+If a CI runner reuses `GRADLE_USER_HOME`:
 
-1. Một job untrusted có quyền ghi vào `init.d`.
-2. Job sau chạy Gradle cùng User Home.
-3. Script từ job trước có thể được tự động thực thi trong job trusted, dù repository mới không đổi.
-4. Secrets của job trusted có thể gặp rủi ro.
+1. An untrusted job has write access to `init.d`.
+2. A subsequent job runs Gradle against the same User Home.
+3. The script from the earlier job can execute automatically inside the trusted job even though the new repository did not change.
+4. Secrets of the trusted job are now at risk.
 
-Biện pháp:
+Controls:
 
-- Chọn **User Home cô lập theo job/trust domain**.
-- Không restore nguyên `GRADLE_USER_HOME` từ untrusted cache; đặc biệt exclude `init.d` và user-level `gradle.properties` có secrets.
-- Enterprise init scripts phải được provision từ trusted, versioned image/automation.
-- Không cấp release credentials cho forked PR; dùng read-only remote cache phù hợp.
-- Kiểm CI cache ACL và writable mounts, không chia writable home giữa isolated containers nếu không có cơ chế an toàn.
-- Có log inventory/manifest/hashes cho approved global scripts.
-- Dùng short-lived secrets; không ghi secrets vào cache/build outputs.
-- Nếu nghi compromise, quarantine runner và rotate credentials theo incident policy.
+- Choose an **isolated User Home per job/trust domain**.
+- Never restore an entire `GRADLE_USER_HOME` from an untrusted cache; specifically exclude `init.d` and user-level `gradle.properties` holding secrets.
+- Enterprise init scripts must be provisioned from trusted, versioned images/automation.
+- Never issue release credentials to forked PRs; use read-only remote caches appropriately.
+- Check CI cache ACLs and writable mounts; never share writable homes across isolated containers without safe mechanisms.
+- Keep inventory/manifest/hash logs for approved global scripts.
+- Use short-lived secrets; never write secrets into caches/build outputs.
+- If compromise is suspected, quarantine the runner and rotate credentials per incident policy.
 
-**`--no-daemon` không tắt init scripts. `--offline` không sandbox JVM code. `clean` không xóa global init scripts.** Đừng dùng ba thao tác ấy thay cho CI isolation.
+**`--no-daemon` does not disable init scripts. `--offline` does not sandbox JVM code. `clean` does not remove global init scripts.** Never use those three flags in place of CI isolation.
 
-## 12. Lab Java 17: tạo một home cô lập và quan sát init script
+## 12. Java 17 Lab: Creating an Isolated Home and Observing Init Scripts
 
-Đây là project **Gradle Wrapper 8.10.2 + Java 17**, không phụ thuộc external application libraries. Chỉ tạo script **vô hại** và đặt trong workspace lab, **không sửa `~/.gradle/init.d` thật**.
+This is a **Gradle Wrapper 8.10.2 + Java 17** project with no external application library dependencies. Create only a **harmless** script inside the lab workspace; **never modify the real `~/.gradle/init.d`**.
 
-### Cấu trúc
+### Structure
 
 ```text
 init-audit-lab/
@@ -385,10 +385,10 @@ init-audit-lab/
 └── audit-home/
     ├── gradle.properties
     ├── init.d/
-    └── ... caches được tạo khi chạy
+    └── ... caches created when running
 ```
 
-`audit-home` chỉ phục vụ thử nghiệm, nên thêm `audit-home/` và `manual-classes/` vào `.gitignore`. Wrapper files phải được sinh/commit thật bằng Gradle Wrapper; đừng tạo JAR giả.
+`audit-home` is only for testing, so add `audit-home/` and `manual-classes/` to `.gitignore`. Wrapper files must be generated/committed genuinely using Gradle Wrapper; never create a fake JAR.
 
 ### `settings.gradle`
 
@@ -396,13 +396,13 @@ init-audit-lab/
 rootProject.name = 'init-audit-lab'
 ```
 
-### `gradle.properties` root
+### Root `gradle.properties`
 
 ```properties
 safeMarker=project
 ```
 
-Đây là project property vô hại để quan sát precedence. **Không dùng token/password** làm demo rồi in giá trị.
+This is a harmless project property to observe precedence. **Never use tokens/passwords** as a demo and print their values.
 
 ### `build.gradle` Groovy DSL
 
@@ -439,7 +439,7 @@ tasks.register('showMarker') {
 }
 ```
 
-`showMarker` dùng Gradle Provider cho project property. Task không đọc file User Home trực tiếp và không chứa secret. `application` cho task `run`; JavaCompile dùng UTF-8/`--release 17`.
+`showMarker` uses a Gradle Provider for a project property. The task does not read User Home files directly and contains no secrets. `application` provides the `run` task; `JavaCompile` uses UTF-8/`--release 17`.
 
 ### `src/main/java/demo/audit/Main.java`
 
@@ -463,12 +463,12 @@ public final class Main {
 }
 ```
 
-Java 17 nested `record` làm chương trình yêu cầu Java 17+; không dùng environment/network nên stdout Java main cố định.
+The nested Java 17 `record` makes the program require Java 17+; using neither environment nor network keeps Java main stdout deterministic.
 
 ### `audit.init.gradle` Groovy DSL
 
 ```groovy
-// Script audit vô hại: chỉ in marker, không thay build model.
+// Harmless audit script: prints markers only, does not mutate build model.
 println 'INIT_AUDIT loaded'
 
 gradle.settingsEvaluated { settings ->
@@ -476,49 +476,49 @@ gradle.settingsEvaluated { settings ->
 }
 ```
 
-File đặt ở **project root** không tự chạy chỉ vì có tên `audit.init.gradle`. Khi truyền `-I` hoặc copy đúng tên vào User Home `init.d` thì Gradle mới áp dụng nó theo discovery rules.
+A file placed at the **project root** does not run automatically merely because it is named `audit.init.gradle`. Passing `-I` or copying it with the proper name into User Home `init.d` makes Gradle apply it per discovery rules.
 
-### Tạo Wrapper
+### Generating the Wrapper
 
-Với project mới, máy có trusted Gradle installation phù hợp:
+On a new project, using a machine with a trusted compatible Gradle installation:
 
 ```bash
 gradle wrapper --gradle-version 8.10.2 --distribution-type bin
 ```
 
-Commit đủ Wrapper files và verify checksum/JAR. **Ngay cả lệnh tạo Wrapper cũng chạy Gradle và có thể load global init scripts hiện tại**, nên chỉ thực hiện bootstrap trên môi trường đã tin cậy.
+Commit all Wrapper files and verify the checksum/JAR. **Even the Wrapper generation command runs Gradle and can load existing global init scripts**, so perform bootstrapping only in a trusted environment.
 
-### Linux/macOS — thiết lập User Home thử nghiệm
+### Linux/macOS — Setting Up the Test User Home
 
-Tại root lab:
+From lab root:
 
 ```bash
 mkdir -p audit-home/init.d
 printf 'safeMarker=user-home\n' > audit-home/gradle.properties
 ```
 
-Dùng env var **ngay trước khi Wrapper chạy**:
+Set the env var **right before running the Wrapper**:
 
 ```bash
 GRADLE_USER_HOME="$PWD/audit-home" ./gradlew -q showMarker
 ```
 
-Stdout khi `audit-home/init.d` còn rỗng:
+Stdout while `audit-home/init.d` is still empty:
 
 ```text
 SAFE_MARKER=user-home
 ```
 
-Root property `safeMarker=project` bị user-level property `safeMarker=user-home` override theo Gradle property precedence.
+Root property `safeMarker=project` is overridden by user-level property `safeMarker=user-home` per Gradle property precedence.
 
-### Linux/macOS — explicit init script
+### Linux/macOS — Explicit Init Script
 
 ```bash
 GRADLE_USER_HOME="$PWD/audit-home" \
   ./gradlew -I audit.init.gradle -q showMarker
 ```
 
-Stdout **do init script và task lab in**:
+Stdout **printed by the init script and lab task**:
 
 ```text
 INIT_AUDIT loaded
@@ -526,16 +526,16 @@ INIT_AUDIT root=init-audit-lab
 SAFE_MARKER=user-home
 ```
 
-Có hai marker từ init script và một marker từ task. Chúng không phải output mặc định của Gradle.
+There are two markers from the init script and one marker from the task. They are not default Gradle output.
 
-### Linux/macOS — automatic init.d discovery
+### Linux/macOS — Automatic `init.d` Discovery
 
 ```bash
 cp audit.init.gradle audit-home/init.d/10-audit.init.gradle
 GRADLE_USER_HOME="$PWD/audit-home" ./gradlew -q showMarker
 ```
 
-Stdout vẫn:
+Stdout remains:
 
 ```text
 INIT_AUDIT loaded
@@ -543,16 +543,16 @@ INIT_AUDIT root=init-audit-lab
 SAFE_MARKER=user-home
 ```
 
-Lần này **không có `-I`**, vì script đã ở auto-discovery directory. **Không truyền cả `-I audit.init.gradle`** khi bản copy auto vẫn tồn tại nếu không muốn marker bị lặp.
+This time **no `-I` was passed**, because the script is in the auto-discovery directory. **Do not also pass `-I audit.init.gradle`** while the auto-discovered copy remains unless you want duplicate markers.
 
-### Override bằng command-line -P
+### Overriding via Command-Line `-P`
 
 ```bash
 GRADLE_USER_HOME="$PWD/audit-home" \
   ./gradlew -PsafeMarker=cli -q showMarker
 ```
 
-Stdout khi auto script vẫn còn:
+Stdout while the auto script is still present:
 
 ```text
 INIT_AUDIT loaded
@@ -560,9 +560,9 @@ INIT_AUDIT root=init-audit-lab
 SAFE_MARKER=cli
 ```
 
-`-P` thắng user/project properties. Không có việc init script tự sửa marker; script chỉ log tên root.
+`-P` overrides user/project properties. The init script does not modify the marker; it only logs the root name.
 
-### Chạy Java app qua Gradle
+### Running the Java App via Gradle
 
 ```bash
 GRADLE_USER_HOME="$PWD/audit-home" ./gradlew -q run
@@ -577,9 +577,9 @@ Java 17 ready: isolated Gradle
 No external dependencies
 ```
 
-Hai dòng đầu do init script in; hai dòng cuối do `Main.main`. Không có init script auto/explicit thì chỉ có hai dòng Java main.
+The first two lines come from the init script; the last two come from `Main.main`. Without an auto/explicit init script, only the two Java main lines appear.
 
-### PowerShell tương đương
+### PowerShell Equivalent
 
 ```powershell
 New-Item -ItemType Directory -Force -Path 'audit-home\init.d' | Out-Null
@@ -601,11 +601,11 @@ if ($null -eq $oldHome) {
 }
 ```
 
-Các lệnh tương đương từng bước Linux/macOS. Đổi environment về trạng thái cũ sau lab. `audit-home` ở workspace là thử nghiệm, không phải User Home thật.
+These commands correspond step-for-step with Linux/macOS. Restore the environment variable afterward. Workspace `audit-home` is for testing, not your real User Home.
 
-## 13. Java 17 chạy độc lập bằng javac/java
+## 13. Running Java 17 Standalone with `javac`/`java`
 
-Để phân biệt Java logic khỏi Gradle init:
+To separate Java logic from Gradle initialization:
 
 Linux/macOS:
 
@@ -623,18 +623,18 @@ javac --release 17 -encoding UTF-8 -d manual-classes src/main/java/demo/audit/Ma
 java -cp manual-classes demo.audit.Main
 ```
 
-Stdout **chính xác**:
+**Exact** stdout:
 
 ```text
 Java 17 ready: isolated Gradle
 No external dependencies
 ```
 
-`javac`/`java` không đọc `build.gradle` hoặc Gradle init scripts, nên không in `INIT_AUDIT`. Nhưng việc Java chạy được không xác minh Gradle Wrapper/infrastructure an toàn.
+`javac`/`java` do not read `build.gradle` or Gradle init scripts, so they print no `INIT_AUDIT`. Yet Java running standalone does not verify Gradle Wrapper/infrastructure safety.
 
-## 14. Kotlin DSL thay thế
+## 14. Kotlin DSL Alternative
 
-Để dùng Kotlin DSL, giữ Java source và `gradle.properties`, thay từng Groovy script bằng file Kotlin cùng vai trò.
+To use Kotlin DSL, keep the Java source and `gradle.properties`, replacing each Groovy script with its Kotlin equivalent.
 
 `settings.gradle.kts`:
 
@@ -686,158 +686,158 @@ gradle.settingsEvaluated {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 GRADLE_USER_HOME="$PWD/audit-home" ./gradlew -I audit.init.gradle.kts -q showMarker
 ```
 
-Nếu muốn auto-discovery, copy **chỉ Kotlin script** vào `audit-home/init.d/10-audit.init.gradle.kts`; không giữ đồng thời bản Groovy và Kotlin cùng in marker khi đối chiếu stdout một bộ. **Kotlin DSL cũng có khả năng thực thi code và không sandbox script không đáng tin.**
+For auto-discovery, copy **only the Kotlin script** to `audit-home/init.d/10-audit.init.gradle.kts`; do not keep both Groovy and Kotlin printing markers simultaneously when comparing stdout against one set. **Kotlin DSL is equally executable code and does not sandbox untrusted scripts.**
 
-## 15. Isolated User Home không đồng nghĩa máy được sandbox
+## 15. An Isolated User Home Does Not Mean a Sandboxed Machine
 
-Home thử nghiệm tách biệt giúp kiểm:
+A separate test home helps verify:
 
-- User-level init/script/property khác project config thế nào.
-- Một init.d script được Gradle tự nhận diện ra sao.
-- Root `gradle.properties` có đang bị override không.
-- Build có phụ thuộc caches/distributions của tài khoản khác không.
+- How user-level init/scripts/properties differ from project config.
+- How an `init.d` script is auto-discovered by Gradle.
+- Whether root `gradle.properties` is being overridden.
+- Whether the build depends on another account's caches/distributions.
 
-Nhưng nó **không loại trừ**:
+However, it **does not exclude**:
 
 - Distribution `GRADLE_HOME/init.d`.
-- Explicit `-I` do CLI/IDE/CI truyền.
-- Gradle Wrapper script/JAR bị sửa.
-- Project settings/build scripts và plugins.
+- Explicit `-I` passed by CLI/IDE/CI.
+- Modified Gradle Wrapper script/JAR.
+- Project settings/build scripts and plugins.
 - OS/JVM/proxy/network configuration.
-- Source code hoặc external dependencies không đáng tin.
+- Untrusted source code or external dependencies.
 
-Đây là một **phép thử khoanh vùng**, không phải chứng chỉ môi trường an toàn. Với code chưa tin, hãy dùng trusted container/VM/runner, network ACL và review source theo security policy.
+This is a **scoping test**, not a secure environment certificate. For untrusted code, use trusted containers/VMs/runners, network ACLs, and source review per security policy.
 
-## 16. Các flags không phải công cụ sandbox
+## 16. Flags That Are Not Sandboxing Tools
 
-| Lệnh | Chức năng thật | Không làm |
+| Command | Actual Function | What It Does Not Do |
 | --- | --- | --- |
-| `./gradlew clean` | Xóa configured build outputs | Không chặn init scripts |
-| `--offline` | Không truy cập mạng để resolve dependencies | Không ngăn mọi code mở network/process |
-| `--no-daemon` | Thay Gradle daemon lifecycle | Không bỏ initialization |
-| `--no-build-cache` | Không reuse task output cache | Không kiểm script integrity |
-| `--no-configuration-cache` | Không reuse configuration cache | Vẫn evaluate scripts |
-| `-I audit.init.gradle` | Thêm explicit init script | Không loại auto scripts |
-| `-g audit-home` | Chọn runtime User Home | Không bỏ distribution/init scripts |
-| `--refresh-dependencies` | Kiểm dependency metadata mới | Không audit scripts |
+| `./gradlew clean` | Deletes configured build outputs | Does not block init scripts |
+| `--offline` | Avoids network access to resolve dependencies | Does not stop arbitrary code from opening networks/processes |
+| `--no-daemon` | Changes Gradle daemon lifecycle | Does not skip initialization |
+| `--no-build-cache` | Does not reuse task output cache | Does not verify script integrity |
+| `--no-configuration-cache` | Does not reuse configuration cache | Still evaluates scripts |
+| `-I audit.init.gradle` | Adds an explicit init script | Does not exclude auto scripts |
+| `-g audit-home` | Selects runtime User Home | Does not skip distribution/init scripts |
+| `--refresh-dependencies` | Checks for updated dependency metadata | Does not audit scripts |
 
-Không khắc phục sự cố init script bằng cách chỉ xóa Gradle cache hoặc chạy `clean`.
+Do not try to fix an init script incident merely by wiping the Gradle cache or running `clean`.
 
-## 17. Đặt chính sách ở đâu cho dễ kiểm toán?
+## 17. Where Should Policies Live for Easy Auditing?
 
-| Nhu cầu | Lựa chọn phù hợp |
+| Need | Suitable Choice |
 | --- | --- |
-| Java toolchain, quality gates theo module | Versioned convention plugin trong build-logic |
-| Plugin/dependency repositories cho một build | `settings.gradle(.kts)` hoặc Settings plugin |
-| Project graph, included builds | Settings trong Git |
-| Proxy, SDK paths riêng cho máy | User-level config có owner, không commit secrets |
-| Corporate mirror dùng nhiều repositories | Managed init script/init plugin với review/version/ACL |
-| CI build environment | Pinned runner image, Wrapper và secrets policy |
+| Java toolchain, per-module quality gates | Versioned convention plugin in `build-logic` |
+| Plugin/dependency repositories for a build | `settings.gradle(.kts)` or Settings plugin |
+| Project graph, included builds | Settings in Git |
+| Machine-specific proxy, SDK paths | Owner-scoped user-level config, no committed secrets |
+| Corporate mirror across many repositories | Managed init script/init plugin with review/versioning/ACLs |
+| CI build environment | Pinned runner image, Wrapper, and secrets policy |
 | User Home cache retention | Approved User Home init script |
-| Release signing/publishing | Trusted CI jobs, registry credentials quản lý tập trung |
+| Release signing/publishing | Trusted CI jobs, centrally managed registry credentials |
 
-Một project-level rule thuộc source nên được version cùng source. Init scripts phù hợp với **chính sách môi trường** có trách nhiệm quản trị rõ, không phải nơi mặc định để giấu mọi build logic.
+A project-level rule belonging to the source should be versioned alongside the source. Init scripts fit **environment policies** with clear governance, not a default hiding place for arbitrary build logic.
 
-## 18. Chẩn đoán sự cố thực tế
+## 18. Diagnosing Real Incidents
 
-| Triệu chứng | Lớp nghi vấn | Hành động |
+| Symptom | Suspect Layer | Action |
 | --- | --- | --- |
-| Repo Git sạch nhưng hai máy resolve khác | User init, repositories, JVM, properties | So inventories/versions |
-| `help` in thông báo lạ | Init hoặc build script top-level | Đọc scripts trước khi chạy lại |
-| CI publish nhầm repository | User/global properties, init hooks, env | Dừng release và audit |
-| `-I` vẫn in marker khác | Có additional auto init scripts | Rà soát mọi discovery locations |
-| Thay root `gradle.properties` không có tác dụng | User/CLI/env override | Xem precedence của key |
-| Xóa `build/` mà lỗi vẫn còn | Global init/properties không nằm trong build | Không tiếp tục clean vô ích |
-| Java compiler khác khi dùng IDE | IDE Gradle JVM, daemon, toolchains | Check từng Java layer |
-| CI chỉ fail trên persistent runner | Shared User Home hoặc cache state | Test trong trusted isolated runner |
-| Wrapper JAR checksum không khớp | Tampering/version mismatch | Stop execution, verify official source |
-| Plugin repo thay bất ngờ | Init script hoặc settings injection | Audit init classpath/repository |
-| TestKit pass nhưng CI không pass | TestKit isolated User Home | Compare CI global scripts |
-| `--offline` vẫn có side effect | Init/build code vẫn chạy | Không coi offline là sandbox |
+| Clean Git repo yet two machines resolve differently | User init, repositories, JVM, properties | Compare inventories/versions |
+| `help` prints unfamiliar messages | Top-level init or build script | Read scripts before re-running |
+| CI publishes to wrong repository | User/global properties, init hooks, env | Stop release and audit |
+| `-I` still prints another marker | Additional auto init scripts exist | Check every discovery location |
+| Editing root `gradle.properties` has no effect | User/CLI/env override | Check property precedence |
+| Deleting `build/` leaves error intact | Global init/properties live outside `build/` | Stop futile `clean` runs |
+| Java compiler differs in IDE | IDE Gradle JVM, daemon, toolchains | Check each Java layer |
+| CI fails only on persistent runners | Shared User Home or cache state | Test in trusted isolated runner |
+| Wrapper JAR checksum mismatch | Tampering/version mismatch | Stop execution; verify official source |
+| Plugin repo unexpectedly changed | Init script or settings injection | Audit init classpath/repositories |
+| TestKit passes while CI fails | TestKit isolated User Home | Compare CI global scripts |
+| `--offline` still triggers side effects | Init/build code still executes | Never treat offline as a sandbox |
 
-**Một dấu hiệu không đủ kết luận malicious activity.** Có thể là enterprise config hợp pháp hoặc IDE setting riêng. Cần nguồn gốc, quyền ghi, approved policy và bằng chứng cụ thể.
+**A single indicator is not enough to conclude malicious activity.** It could be legitimate corporate config or a personal IDE setting. Establish origin, write permissions, approved policy, and concrete evidence.
 
-## 19. Runbook khi phát hiện init script lạ
+## 19. Runbook When Discovering an Unfamiliar Init Script
 
-Không nên ngay lập tức:
+Do not immediately:
 
-- Chạy `./gradlew help` để quan sát hành vi.
-- Download thêm script từ Internet để “sửa lỗi”.
-- Log toàn bộ environment, user `gradle.properties` hoặc secret.
-- Xóa toàn `~/.gradle` làm mất bằng chứng.
-- Cấp thêm quyền CI/disable security check để build pass.
+- Run `./gradlew help` to observe its behavior.
+- Download another script from the Internet to "fix the error."
+- Log the entire environment, user `gradle.properties`, or secrets.
+- Delete all of `~/.gradle`, destroying evidence.
+- Grant extra CI permissions / disable security checks just to make the build pass.
 
-Nên làm:
+Do:
 
-1. Dừng jobs trên runner/account đáng ngờ, đặc biệt jobs có release credentials.
-2. Inventory files, SHA-256, owners, timestamps và permissions bằng công cụ chỉ đọc.
-3. Xác định scripts đến từ quản trị IT, IDE/tool installer, CI image hay thay đổi không rõ.
-4. Review init script classpath, plugin dependencies, network/process/filesystem operations ở môi trường cô lập.
-5. So với approved baseline của tổ chức; không phụ thuộc tên file.
-6. Nếu có nguy cơ lộ secrets, revoke/rotate theo incident response.
-7. Preserve evidence trước khi gỡ/quarantine.
-8. Rebuild trên trusted image/User Home/Wrapper và so artifact hashes.
-9. Kiểm distribution init.d, explicit CLI -I, env/JVM và CI restore còn persistence không.
-10. Khoá quyền ghi và đưa init scripts vào quy trình versioned review.
+1. Stop jobs on the suspect runner/account, especially jobs holding release credentials.
+2. Inventory files, SHA-256 hashes, owners, timestamps, and permissions using read-only tools.
+3. Determine whether the scripts came from IT administration, an IDE/tool installer, a CI image, or an unexplained change.
+4. Review the init script classpath, plugin dependencies, and network/process/filesystem operations inside an isolated environment.
+5. Compare against the organization's approved baseline; never rely solely on filename.
+6. If secret exposure is possible, revoke/rotate per incident response.
+7. Preserve evidence before removing/quarantining.
+8. Rebuild on a trusted image/User Home/Wrapper and compare artifact hashes.
+9. Check distribution `init.d`, explicit CLI `-I`, env/JVM, and CI cache restores for persistence.
+10. Lock down write permissions and place init scripts under versioned review.
 
-Không được tuyên bố “sạch” chỉ vì script đã bị xóa: nó có thể được tạo lại qua startup automation hoặc nằm ở một nguồn khác.
+Never declare a host "clean" merely because the script was deleted: startup automation or another source may recreate it.
 
-## 20. Checklist QA cho môi trường Gradle
+## 20. QA Checklist for Gradle Environments
 
-- [ ] Đã xác định Gradle User Home và installation directory thực.
-- [ ] Đã đọc inventory `init.gradle(.kts)`, User Home `init.d` và distribution `init.d`.
-- [ ] Đã kiểm explicit `-I` trong shell/IDE/CI.
-- [ ] Đã kiểm owner/ACL và quyền ghi parent directories.
-- [ ] Đã review `initscript` classpath, plugin deps và repositories.
-- [ ] Đã kiểm user/root/installation `gradle.properties` với redaction.
-- [ ] Đã kiểm `-P`, `-D`, `ORG_GRADLE_PROJECT_*` và JVM env options.
-- [ ] Đã xác minh Gradle Wrapper JAR/distribution SHA-256.
-- [ ] Đã kiểm Java daemon JVM và Java toolchain riêng.
-- [ ] Đã kiểm proxy, mirrors và dependency verification.
-- [ ] CI dùng home tách biệt giữa trust domains; không cache executable global config từ untrusted jobs.
-- [ ] Secrets không lọt vào logs, task output, cache hoặc Build Scan.
-- [ ] Có trusted isolated reproduction environment và incident/rollback process.
-- [ ] Enterprise scripts có owner, version, review và update policy.
+- [ ] Identified the real Gradle User Home and installation directory.
+- [ ] Inventoried `init.gradle(.kts)`, User Home `init.d`, and distribution `init.d`.
+- [ ] Checked explicit `-I` flags in shell/IDE/CI.
+- [ ] Checked owner/ACLs and write permissions on parent directories.
+- [ ] Reviewed `initscript` classpaths, plugin deps, and repositories.
+- [ ] Inspected user/root/installation `gradle.properties` with redaction.
+- [ ] Checked `-P`, `-D`, `ORG_GRADLE_PROJECT_*`, and JVM env options.
+- [ ] Verified Gradle Wrapper JAR/distribution SHA-256.
+- [ ] Checked Java daemon JVM and Java toolchain separately.
+- [ ] Checked proxies, mirrors, and dependency verification.
+- [ ] CI uses separate homes across trust domains; never caches executable global config from untrusted jobs.
+- [ ] Secrets do not leak into logs, task outputs, caches, or Build Scans.
+- [ ] Trusted isolated reproduction environment and incident/rollback process ready.
+- [ ] Enterprise scripts have owners, versions, reviews, and update policies.
 
-## 21. Bài tập tự kiểm tra có đáp án
+## 21. Self-Check Exercises with Answers
 
-**Câu 1.** Init script có chạy trước `build.gradle` không?
+**Q1.** Do init scripts run before `build.gradle`?
 
-**Đáp án:** Có, trong initialization; nó có thể đăng ký callbacks tác động lên settings/projects.
+**Answer:** Yes, during initialization; they can register callbacks affecting settings/projects.
 
-**Câu 2.** `-I` có vô hiệu hóa `GRADLE_USER_HOME/init.d` không?
+**Q2.** Does `-I` disable `GRADLE_USER_HOME/init.d`?
 
-**Đáp án:** Không. Gradle có thể chạy tất cả script được phát hiện.
+**Answer:** No. Gradle can execute all discovered scripts.
 
-**Câu 3.** User Home khác Gradle Home thế nào?
+**Q3.** How does User Home differ from Gradle Home?
 
-**Đáp án:** User Home chứa global config/scripts/cache cho tài khoản; Gradle Home là distribution/installation.
+**Answer:** User Home holds account-wide global config/scripts/caches; Gradle Home is the distribution/installation.
 
-**Câu 4.** `clean` có xóa init scripts không?
+**Q4.** Does `clean` delete init scripts?
 
-**Đáp án:** Không. Nó thường xử lý build outputs.
+**Answer:** No. It normally handles build outputs.
 
-**Câu 5.** Vì sao root `gradle.properties` có thể bị override?
+**Q5.** Why can root `gradle.properties` be overridden?
 
-**Đáp án:** User-level properties hoặc CLI/env sources có precedence cao hơn tùy loại property.
+**Answer:** User-level properties or CLI/env sources have higher precedence depending on property type.
 
-**Câu 6.** Khi root `safeMarker=project` và user `safeMarker=user-home`, task in gì?
+**Q6.** With root `safeMarker=project` and user `safeMarker=user-home`, what does the task print?
 
-**Đáp án:** `SAFE_MARKER=user-home`.
+**Answer:** `SAFE_MARKER=user-home`.
 
-**Câu 7.** Sau `-PsafeMarker=cli`, task in gì?
+**Q7.** After `-PsafeMarker=cli`, what does the task print?
 
-**Đáp án:** `SAFE_MARKER=cli`.
+**Answer:** `SAFE_MARKER=cli`.
 
-**Câu 8.** Stdout explicit init script lab là gì?
+**Q8.** What is the stdout of the explicit init script lab?
 
-**Đáp án:**
+**Answer:**
 
 ```text
 INIT_AUDIT loaded
@@ -845,88 +845,88 @@ INIT_AUDIT root=init-audit-lab
 SAFE_MARKER=user-home
 ```
 
-**Câu 9.** Java main in gì?
+**Q9.** What does Java main print?
 
-**Đáp án:**
+**Answer:**
 
 ```text
 Java 17 ready: isolated Gradle
 No external dependencies
 ```
 
-**Câu 10.** Vì sao `javac`/`java` không có INIT_AUDIT marker?
+**Q10.** Why do `javac`/`java` have no `INIT_AUDIT` markers?
 
-**Đáp án:** Chúng không chạy Gradle initialization scripts.
+**Answer:** They do not run Gradle initialization scripts.
 
-**Câu 11.** `--offline` có là sandbox bảo mật không?
+**Q11.** Is `--offline` a security sandbox?
 
-**Đáp án:** Không; chủ yếu ảnh hưởng dependency resolution network.
+**Answer:** No; it primarily affects dependency resolution network access.
 
-**Câu 12.** `--no-daemon` có ngăn init scripts không?
+**Q12.** Does `--no-daemon` prevent init scripts?
 
-**Đáp án:** Không; chỉ thay daemon lifecycle.
+**Answer:** No; it only changes daemon lifecycle.
 
-**Câu 13.** Vì sao không dump `gradle.properties` lên CI log?
+**Q13.** Why not dump `gradle.properties` to CI logs?
 
-**Đáp án:** File có thể chứa tokens, passwords hoặc proxy credentials.
+**Answer:** The file can contain tokens, passwords, or proxy credentials.
 
-**Câu 14.** Tại sao `gradle-wrapper.jar` cần được verify riêng?
+**Q14.** Why must `gradle-wrapper.jar` be verified separately?
 
-**Đáp án:** Distribution checksum không xác minh Wrapper JAR.
+**Answer:** The distribution checksum does not verify the Wrapper JAR.
 
-**Câu 15.** `distributionSha256Sum` tự verify lại downloaded ZIP mỗi lần chạy không?
+**Q15.** Does `distributionSha256Sum` re-verify the downloaded ZIP on every run?
 
-**Đáp án:** Không, cơ chế xác minh gắn với download mới.
+**Answer:** No; the verification mechanism applies on fresh downloads.
 
-**Câu 16.** TestKit có luôn dùng User Home thật của CI không?
+**Q16.** Does TestKit always use CI's real User Home?
 
-**Đáp án:** Không; TestKit thường dùng home cô lập.
+**Answer:** No; TestKit typically uses an isolated home.
 
-**Câu 17.** Ai cần quyền ghi vào init.d trên shared CI runner?
+**Q17.** Who should have write permissions to `init.d` on a shared CI runner?
 
-**Đáp án:** Chỉ trusted provisioning/administrators phù hợp, không phải untrusted PR jobs.
+**Answer:** Only trusted provisioning/administrators, never untrusted PR jobs.
 
-**Câu 18.** Vì sao không xóa toàn `~/.gradle` khi có nghi ngờ?
+**Q18.** Why not wipe all of `~/.gradle` when something looks suspicious?
 
-**Đáp án:** Mất credentials/config/đặc biệt evidence và chưa chắc giải quyết root cause.
+**Answer:** Destroys credentials/config and especially evidence, without necessarily fixing the root cause.
 
-**Câu 19.** Một User Home mới có sandbox Gradle distribution-level init scripts không?
+**Q19.** Does a fresh User Home sandbox Gradle distribution-level init scripts?
 
-**Đáp án:** Không.
+**Answer:** No.
 
-**Câu 20.** Khi nào convention plugin tốt hơn init script?
+**Q20.** When is a convention plugin better than an init script?
 
-**Đáp án:** Khi chính sách thuộc repository/module và cần được version/review cùng source.
+**Answer:** When a policy belongs to a repository/module and should be versioned/reviewed with source.
 
-**Câu 21.** Dấu hiệu quan trọng nhất của script đáng tin?
+**Q21.** What is the most important sign of a trustworthy script?
 
-**Đáp án:** Có owner/provenance/version/review, permission và dependencies được quản lý, không phải chỉ tên file.
+**Answer:** Managed ownership/provenance/version/review, permissions, and dependencies—not just the filename.
 
-**Câu 22.** Vì sao `git status` sạch không xác nhận môi trường an toàn?
+**Q22.** Why does a clean `git status` not confirm a safe environment?
 
-**Đáp án:** Global init scripts, User Home, distribution và environment không nằm trong Git checkout.
+**Answer:** Global init scripts, User Home, distribution, and environment live outside the Git checkout.
 
-**Câu 23.** Với init script có `initscript { dependencies { classpath ... } }`, cần làm gì?
+**Q23.** For an init script with `initscript { dependencies { classpath ... } }`, what must be done?
 
-**Đáp án:** Review executable dependencies, repositories, versions và integrity trước khi chạy.
+**Answer:** Review executable dependencies, repositories, versions, and integrity before running.
 
-**Câu 24.** Làm gì khi phát hiện unapproved init script trên CI?
+**Q24.** What to do upon finding an unapproved init script on CI?
 
-**Đáp án:** Ngừng use, preserve evidence, review/quarantine theo policy, rotate secrets nếu nguy cơ leak, rebuild trên trusted runner.
+**Answer:** Stop using it, preserve evidence, review/quarantine per policy, rotate secrets if leak risk exists, and rebuild on a trusted runner.
 
-## 22. Tài liệu Gradle chính thức
+## 22. Official Gradle Documentation
 
 - [Initialization Scripts and Init Plugins](https://docs.gradle.org/current/userguide/init_scripts.html): init script discovery, lifecycle callbacks, init plugin scope.
 - [Gradle-managed Directories and Caches](https://docs.gradle.org/current/userguide/directory_layout.html): User Home, caches, daemon, JDKs, Wrapper distributions.
 - [Build Environment Configuration](https://docs.gradle.org/current/userguide/build_environment.html): Gradle/project properties, JVM/env precedence.
-- [Command-Line Interface](https://docs.gradle.org/current/userguide/command_line_interface.html): `-I`, `-g`, `-P`, `-D` và project/cache paths.
+- [Command-Line Interface](https://docs.gradle.org/current/userguide/command_line_interface.html): `-I`, `-g`, `-P`, `-D`, and project/cache paths.
 - [Build Lifecycle](https://docs.gradle.org/current/userguide/build_lifecycle.html): initialization/settings/project hooks.
-- [Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html): Wrapper distribution checksum và JAR validation.
-- [Best Practices for Security](https://docs.gradle.org/current/userguide/best_practices_security.html): trust boundaries và review untrusted builds.
-- [Securing the Build Tool](https://docs.gradle.org/current/userguide/securing_build_tool.html): global init scripts và persistence risks.
+- [Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html): Wrapper distribution checksum and JAR validation.
+- [Best Practices for Security](https://docs.gradle.org/current/userguide/best_practices_security.html): trust boundaries and reviewing untrusted builds.
+- [Securing the Build Tool](https://docs.gradle.org/current/userguide/securing_build_tool.html): global init scripts and persistence risks.
 - [Gradle Daemon](https://docs.gradle.org/current/userguide/gradle_daemon.html): daemon JVM, Java home, logs.
-- [Java Toolchains](https://docs.gradle.org/current/userguide/toolchains.html): JavaCompile/compiler vs daemon JVM.
+- [Java Toolchains](https://docs.gradle.org/current/userguide/toolchains.html): `JavaCompile`/compiler vs. daemon JVM.
 - [Dependency Verification](https://docs.gradle.org/current/userguide/dependency_verification.html): dependency integrity.
-- [TestKit](https://docs.gradle.org/current/userguide/test_kit.html): plugin tests trong isolated Gradle User Home.
+- [TestKit](https://docs.gradle.org/current/userguide/test_kit.html): plugin tests in an isolated Gradle User Home.
 
-**Kết luận:** Gradle build có thể bị thay đổi bởi **init scripts, user-level properties, Gradle installation, Wrapper, JVM/environment và CI runner state** nằm ngoài Git. Một init script có thể được auto-loaded cho mọi build dùng cùng User Home, nên phải được quản lý như code production. Rà soát file names, owner/ACL, plugin classpath, property sources và Wrapper integrity **trước khi chạy**; dùng User Home cô lập để khoanh vùng nhưng không coi đó là sandbox tuyệt đối.
+**Conclusion:** A Gradle build can be altered by **init scripts, user-level properties, Gradle installations, the Wrapper, JVM/environment settings, and CI runner state** residing outside Git. An init script can be auto-loaded for every build sharing the same User Home, so it must be governed like production code. Audit filenames, owners/ACLs, plugin classpaths, property sources, and Wrapper integrity **before running**; use an isolated User Home to scope investigations, without mistaking it for an absolute sandbox.

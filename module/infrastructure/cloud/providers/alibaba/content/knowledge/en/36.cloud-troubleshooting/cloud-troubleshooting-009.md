@@ -1,38 +1,38 @@
-# Redis mất kết nối, hot key hoặc tăng cache miss trên Alibaba Cloud
+# Redis Disconnections, Hot Keys, or Rising Cache Misses on Alibaba Cloud
 
-## 1. Mục tiêu bài học và phạm vi
+## 1. Lesson Objectives and Scope
 
-Trong mô-đun **CLOUD_PROVIDERS_ALIBABA**, người học thiết kế, triển khai và vận hành ứng dụng trên Alibaba Cloud: RAM, VPC, ECS, OSS, RDS, container, serverless, giám sát, bảo mật và chi phí. Ở chương **Khắc phục sự cố**, bài **Redis mất kết nối, hot key hoặc tăng cache miss** cung cấp quy trình chẩn đoán một lớp cache có thể trở thành điểm nghẽn của toàn ứng dụng.
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners design, deploy, and operate applications on Alibaba Cloud: RAM, VPC, ECS, OSS, RDS, containers, serverless, monitoring, security, and cost. Within the **Troubleshooting** chapter, the lesson **Redis Disconnections, Hot Keys, or Rising Cache Misses** provides a diagnostic workflow for a caching tier that can become a system-wide bottleneck.
 
-Tên dịch vụ trong tài liệu chính thức Alibaba Cloud hiện hành là **Tair (Redis OSS-compatible)**, bao gồm những lựa chọn tương thích Redis OSS và các edition/architecture Tair. Trong bài, từ **Redis** chỉ mô hình/luồng giao thức Redis-compatible; các tính năng quản trị cụ thể như **CloudDBA, Top Key Statistics, read/write splitting, instance diagnostics** phải được đối chiếu theo **edition, engine/minor version, architecture (standard/cluster), connection mode (proxy/direct) và region** của instance đang dùng. Không giả định mọi lệnh, thông số và màn hình console có trên mọi edition.
+The official Alibaba Cloud service name today is **Tair (Redis OSS-compatible)**, spanning Redis OSS-compatible options alongside Tair editions and architectures. Throughout this lesson, **Redis** refers to the Redis-compatible protocol/data flow; specific management features such as **CloudDBA, Top Key Statistics, read/write splitting, and instance diagnostics** must be verified against the active **edition, engine/minor version, architecture (standard/cluster), connection mode (proxy/direct), and region**. Never assume every command, setting, or console screen exists in every edition.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt lỗi **kết nối TCP/DNS/VPC/whitelist**, lỗi **TLS và xác thực**, **pool exhaustion**, **timeout vì Redis chậm**, và lỗi tạm thời khi **primary/secondary switchover**.
-2. Giải thích sự khác nhau giữa **hot key**, **big/large key**, **cache stampede/breakdown**, **cache avalanche**, **cache penetration** và **eviction**.
-3. Xây dựng cây quyết định từ **triệu chứng → phép đo → giả thuyết → phép thử → biện pháp giảm tác động → xác minh**.
-4. Dùng Tair console/CloudDBA, CloudMonitor, ARMS, SLS và phép đo của Spring Boot/Lettuce/Jedis để tương quan lỗi cache với độ trễ API và tải RDS.
-5. Đọc các metric `keyspace_hits`, `keyspace_misses`, `expired_keys`, `evicted_keys`, `connected_clients`, CPU, memory, QPS, bandwidth, p95/p99 và hit rate **theo cửa sổ thời gian**, không suy diễn từ bộ đếm tích lũy.
-6. Xử lý hot key bằng local cache/single-flight, phân tán tải đọc có kiểm soát, giảm truy vấn đắt và thận trọng với đồng bộ dữ liệu.
-7. Thiết kế cache-aside, TTL jitter, negative caching, refresh ahead và circuit breaker có giới hạn để giảm ảnh hưởng lên database.
-8. Viết runbook sự cố và bài thực hành an toàn, chứng minh điều kiện phục hồi theo SLO thay vì chỉ thấy lệnh `PING` trả `PONG`.
+1. Distinguish **TCP/DNS/VPC/whitelist connectivity errors**, **TLS and auth errors**, **pool exhaustion**, **timeouts from a slow Redis server**, and brief errors during **primary/secondary switchovers**.
+2. Explain the differences among **hot keys**, **big/large keys**, **cache stampede/breakdown**, **cache avalanche**, **cache penetration**, and **eviction**.
+3. Build a decision tree from **symptom → measurement → hypothesis → test → mitigation → verification**.
+4. Use Tair console/CloudDBA, CloudMonitor, ARMS, SLS, and Spring Boot/Lettuce/Jedis metrics to correlate cache failures with API latency and RDS load.
+5. Interpret `keyspace_hits`, `keyspace_misses`, `expired_keys`, `evicted_keys`, `connected_clients`, CPU, memory, QPS, bandwidth, p95/p99, and hit rates **over time windows** rather than misreading cumulative counters.
+6. Mitigate hot keys using local caches/single-flight, controlled read distribution, cheaper queries, and careful data consistency.
+7. Design cache-aside, TTL jitter, negative caching, refresh-ahead, and bounded circuit breakers to shield databases.
+8. Author an incident runbook and safe lab exercises proving SLO recovery rather than stopping at `PING` → `PONG`.
 
-**Tình huống xuyên suốt:** `order-service` Spring Boot chạy trên ECS/ACK phía sau ALB, kết nối một Tair instance qua VPC để cache thông tin sản phẩm và giá, trong khi RDS MySQL là nguồn dữ liệu gốc. Trong đợt flash sale, đồng thời xuất hiện:
+**Running scenario:** Spring Boot `order-service` runs on ECS/ACK behind an ALB, connecting to a Tair instance over VPC to cache product info and prices while RDS MySQL holds the source of truth. During a flash sale, three things happen at once:
 
-- Ứng dụng báo `RedisConnectionFailureException` hoặc `RedisCommandTimeoutException`.
-- Một key `product:flash-sale:sku-42` chiếm QPS quá lớn.
-- Hit rate giảm, RDS tăng CPU/slow SQL và API checkout p95 tăng mạnh.
+- The app logs `RedisConnectionFailureException` or `RedisCommandTimeoutException`.
+- One key `product:flash-sale:sku-42` absorbs extreme QPS.
+- Hit rate plunges, RDS CPU/slow SQL climb, and checkout API p95 spikes.
 
-Ba triệu chứng **có thể liên quan**, nhưng phải xác định thứ tự nguyên nhân. Ví dụ hot key khiến Redis quá tải và timeout, app coi timeout là miss rồi đổ truy vấn xuống RDS. Ngược lại, một release đổi namespace keys cũng có thể làm hit rate giảm trước, khiến Redis ghi thêm và connection pool tăng.
+These three symptoms **may be linked**, yet you must determine causal order. For example, a hot key overloads Redis causing timeouts, which the app treats as cache misses, flooding RDS. Conversely, a release renaming key namespaces can drop hit rates first, triggering extra Redis writes and connection pool pressure.
 
-## 2. Redis trong kiến trúc Alibaba Cloud: hiểu điểm kết nối trước khi sửa
+## 2. Redis in Alibaba Cloud Architecture: Know the Connection Path Before Fixing
 
-### 2.1. Sơ đồ thành phần
+### 2.1. Component Diagram
 
 ```mermaid
 flowchart LR
   Client["User / API request"] --> ALB["ALB / Ingress"]
-  ALB --> App["Spring Boot trên ECS/ACK"]
+  ALB --> App["Spring Boot on ECS/ACK"]
   App -->|"Redis protocol / TLS / VPC"| Tair["Tair (Redis OSS-compatible)"]
   App -->|"cache miss / fallback"| RDS[("RDS MySQL - source of truth")]
   App -. "metrics, logs, traces" .-> ARMS["ARMS / SLS / CloudMonitor"]
@@ -40,90 +40,90 @@ flowchart LR
   RDS -. "CPU, SQL latency, connections" .-> ARMS
 ```
 
-Cần phân biệt **dùng Redis như cache có thể tái tạo** và **dùng Redis như kho trạng thái nghiệp vụ**. Nếu Redis chỉ cache catalog, có thể fallback về RDS trong ngân sách tải nhất định. Nếu Redis đang chứa **distributed lock, idempotency key, session bắt buộc, inventory reservation, rate-limit security hoặc queue**, việc “fail-open” khi Redis lỗi có thể dẫn tới **double charge, vượt tồn kho hoặc bỏ qua giới hạn bảo mật**. Chọn phương án dự phòng theo ý nghĩa dữ liệu, không theo sở thích công cụ.
+Separate **using Redis as a rebuildable cache** from **using Redis as business state storage**. If Redis merely caches catalog data, fallback to RDS within a rate budget is viable. If Redis holds **distributed locks, idempotency keys, mandatory sessions, inventory reservations, security rate limits, or queues**, failing open during a Redis outage can cause **double charges, overselling, or bypassed security limits**. Pick fallbacks by data semantics, not tool convenience.
 
-### 2.2. Kiến trúc kết nối ảnh hưởng cách xử lý
+### 2.2. Connection Architecture Dictates Remediation
 
-| Dạng Tair | Đặc điểm | Rủi ro/điều cần kiểm |
+| Tair Topology | Characteristics | Risks / Checks |
 | --- | --- | --- |
-| **Standard primary/secondary** | Endpoint đến instance HA; secondary dùng cho failover | Switchover có thể gây mất kết nối tạm thời; client phải reconnect |
-| **Cluster proxy mode** | Client qua proxy đến shards; proxy xử lý định tuyến | Proxy connections, pending requests, cấu hình proxy, skew tại data node |
-| **Cluster direct mode** | Client hiểu Redis Cluster protocol, truy cập shards trực tiếp | Topology refresh, `MOVED`/`ASK`, đủ route tới các shard, TLS/edition constraints |
-| **Read/write splitting** | Đọc được proxy phân phối tới read replicas, ghi tới primary | Stale read do replication lag; thay cấu hình có thể ngắt kết nối tạm |
-| **Self-managed Redis trên ECS/ACK** | Operator quản OS, Sentinel/Cluster, persistence và monitoring | Cần kiểm Redis process/systemd/pod, disk, failover, config riêng |
+| **Standard primary/secondary** | Endpoint routes to HA instance; secondary handles failover | Switchovers can drop connections briefly; clients must reconnect |
+| **Cluster proxy mode** | Clients connect via proxies to shards; proxies route commands | Proxy connections, pending requests, proxy settings, data-node skew |
+| **Cluster direct mode** | Cluster-aware clients talk directly to shards | Topology refresh, `MOVED`/`ASK`, routes to every shard, TLS/edition constraints |
+| **Read/write splitting** | Proxies distribute reads to replicas, writes to primary | Stale reads from replication lag; toggling feature can disconnect briefly |
+| **Self-managed Redis on ECS/ACK** | Operators manage OS, Sentinel/Cluster, persistence, monitoring | Inspect Redis processes/systemd/Pods, disk, failover, custom configs |
 
-Với **cloud-native cluster instance** một số connection mode được chọn khi tạo instance, **không thể chuyển proxy↔direct tại chỗ**; phải tạo/khôi phục instance mới hoặc di chuyển dữ liệu theo quy trình được hỗ trợ. Không coi đổi endpoint trong Spring Boot là đủ để biến client thông thường thành Redis Cluster client.
+On **cloud-native cluster instances**, certain connection modes are fixed at creation and **cannot switch proxy↔direct in place**; migrating requires provisioning/restoring a new instance or data migration per supported workflows. Never assume changing an endpoint string in Spring Boot turns a standalone client into a Redis Cluster client.
 
-**Sự thật vận hành:** endpoint dạng **DNS name** thường giữ nguyên sau switchover theo hỗ trợ của Tair; không hardcode IP backend hoặc IP primary data node. Tài liệu Tair ghi sự gián đoạn ngắn khi failover, một số trường hợp đến khoảng **30 giây** theo instance/operation; ứng dụng vẫn phải có retry/reconnect và xử lý request thất bại.
+**Operational reality:** **DNS-based endpoints** generally stay constant across Tair switchovers as supported—never hardcode backend IPs or primary data-node IPs. Tair docs note brief interruptions during failover, sometimes up to roughly **30 seconds** depending on instance/operation; applications must still implement retries/reconnections and handle failed requests gracefully.
 
-## 3. Ưu tiên bảo vệ hệ thống: 5 phút đầu của incident
+## 3. System Protection First: The First 5 Minutes of an Incident
 
-Trước khi chạy lệnh Redis, xác định mức độ ảnh hưởng:
+Before running Redis commands, assess impact:
 
-- API nào bị lỗi? **Đọc catalog**, **checkout**, **login**, **payment** hay background jobs?
-- Có mất an toàn dữ liệu không? Có **hai luồng ghi**, mất idempotency hoặc ghi đơn trùng không?
-- Mức độ lan truyền: một pod/instance, một AZ, một Redis shard hay toàn application?
-- Có thay đổi gần đây: deploy image, rotate secret, modify whitelist, TLS, RDS/Redis scaling, hot sale, TTL policy hay cache clear?
-- Tải RDS còn chịu được bao nhiêu phần trăm fallback? Nếu Redis miss tăng 10 lần, có thể cần **rate limit/load shedding** ngay thay vì cho toàn bộ traffic đổ xuống DB.
+- Which APIs are failing? **Catalog reads**, **checkout**, **login**, **payments**, or background jobs?
+- Is data safety threatened? Are there **duplicate writes**, broken idempotency, or duplicate orders?
+- Blast radius: one Pod/instance, one AZ, one Redis shard, or the entire app?
+- Recent changes: image deploy, secret rotation, whitelist edit, TLS change, RDS/Redis scaling, flash sale, TTL policy, or cache flush?
+- How much fallback can RDS absorb? If Redis misses jump 10x, immediate **rate limiting/load shedding** may be vital instead of dumping all traffic onto the DB.
 
-### 3.1. Thứ tự thao tác khi sự cố đang xảy ra
+### 3.1. Action Sequence During an Active Incident
 
-1. **Kích hoạt incident owner**, ghi thời gian bắt đầu theo UTC, service/region/instance ID và request impact; đóng băng các thay đổi không cấp thiết.
-2. **Không** chạy `FLUSHALL`, `FLUSHDB`, `KEYS *`, `MONITOR` kéo dài hoặc restart Tair trên production chỉ vì “cache trục trặc”.
-3. Đọc nhanh dashboard: cache success/error, QPS, hit rate, connected clients, Redis CPU/memory/traffic, RDS QPS/CPU/connection pool, HTTP 5xx/p95.
-4. Chọn đúng một trong ba nhánh chính: **kết nối** / **hot key-saturation** / **cache miss tăng**. Nếu nhiều nhánh cùng đúng, xếp sự kiện theo thời gian để tìm nguyên nhân ban đầu.
-5. **Giảm blast radius**: hạ traffic không thiết yếu, tắt batch/cache warmer lỗi, giữ stale catalog có giới hạn hoặc chặn các request làm RDS cạn connections.
-6. Thu thập bằng chứng trước khi restart/thay đổi cấu hình; sau đó thay **một biến mỗi lần** khi có thể, đo kết quả.
+1. **Assign an incident owner**, record UTC start time, service/region/instance ID, and request impact; freeze non-urgent changes.
+2. **Never** run `FLUSHALL`, `FLUSHDB`, `KEYS *`, prolonged `MONITOR`, or restart Tair in production just because "cache looks weird."
+3. Scan dashboards quickly: cache success/errors, QPS, hit rate, connected clients, Redis CPU/memory/traffic, RDS QPS/CPU/connection pools, HTTP 5xx/p95.
+4. Pick one primary branch: **connectivity** / **hot key-saturation** / **rising cache misses**. If multiple apply, sort events by timestamp to find the initial trigger.
+5. **Contain blast radius**: shed non-essential traffic, pause buggy batch/cache warmers, serve bounded stale catalog data, or throttle requests threatening RDS connections.
+6. Preserve evidence before restarting or editing configs; change **one variable at a time** where possible and measure outcomes.
 
-### 3.2. Sơ đồ quyết định ban đầu
+### 3.2. Initial Decision Diagram
 
 ```mermaid
 flowchart TD
-  A["Alert Redis lỗi / API chậm / cache miss tăng"] --> B{"App kết nối/TLS/AUTH được?"}
-  B -->|"Không"| C["Kiểm endpoint, DNS, VPC, whitelist, TLS, credentials"]
-  B -->|"Có"| D{"Redis command latency/QPS/CPU/traffic cao?"}
-  D -->|"Có"| E["CloudDBA: shard, Top Key, slowlog, pending requests"]
-  D -->|"Không"| F{"Hit ratio giảm / RDS miss path tăng?"}
-  F -->|"Có"| G["So TTL/expired/evicted, deployment, namespace, key generation"]
-  F -->|"Không"| H["Xem app pool, timeout, serialization, tracing và workload mix"]
-  C --> I["Khắc phục theo giả thuyết; test từ cùng workload"]
+  A["Alert: Redis errors / slow API / rising cache misses"] --> B{"Can app connect / TLS / AUTH?"}
+  B -->|"No"| C["Check endpoint, DNS, VPC, whitelist, TLS, credentials"]
+  B -->|"Yes"| D{"High Redis latency / QPS / CPU / traffic?"}
+  D -->|"Yes"| E["CloudDBA: shards, Top Keys, slowlogs, pending requests"]
+  D -->|"No"| F{"Hit ratio dropped / RDS miss path rising?"}
+  F -->|"Yes"| G["Check TTL/expired/evicted, deploys, namespaces, key generation"]
+  F -->|"No"| H["Check app pool, timeouts, serialization, tracing, and workload mix"]
+  C --> I["Remediate per hypothesis; test from same workload"]
   E --> I
   G --> I
   H --> I
-  I --> J{"SLO API + RDS + Tair ổn qua cửa sổ theo dõi?"}
-  J -->|"Không"| A
-  J -->|"Có"| K["Đóng incident, lưu evidence và corrective action"]
+  I --> J{"API + RDS + Tair SLOs stable over observation window?"}
+  J -->|"No"| A
+  J -->|Yes| K["Close incident, archive evidence, track corrective actions"]
 ```
 
-**Không dùng một `PING` thành công để tuyên bố mọi Redis operation bình thường.** `PING` có thể qua được trong khi `GET` key lớn/slow Lua, pool exhaustion, proxy queue hay RDS fallback vẫn làm checkout hỏng.
+**Never use a single passing `PING` to claim all Redis operations are healthy.** `PING` can succeed while `GET` on large keys, slow Lua scripts, pool exhaustion, proxy queues, or RDS fallbacks keep breaking checkout.
 
-## 4. Metric và cách đọc đúng trước khi kết luận
+## 4. Metrics and Reading Them Properly Before Concluding
 
-### 4.1. Dashboard nhiều tầng
+### 4.1. Multi-Layer Dashboards
 
-| Nguồn | Metric/chỉ số | Câu hỏi |
+| Source | Metrics / Signals | Question Answered |
 | --- | --- | --- |
-| **Ứng dụng/ARMS** | Redis command success/error/timeout, p50/p95/p99, cache hit/miss theo cache name, fallback, circuit-open count | App thực sự đang nhìn thấy vấn đề nào? |
-| **Tair CloudDBA Performance Trends** | CPU, used memory, QPS, connection count, response time, network traffic, key hit ratio | Tải/độ trễ Tair thay đổi từ khi nào? |
-| **Tair Top Key Statistics** | Hot key QPS, big key size/element count, historical top keys | Có một số keys tạo lệch tải? |
-| **Tair slow query logs** | Command, duration, client/source, time | Command nào chặn những requests khác? |
-| **CloudMonitor Redis integration** | `hits`, `misses`, `evicted_s`, `expired`, `memory_usage`, `redis_up` | Miss tăng vì TTL, eviction hay truy cập mới? |
-| **Tair instance/cluster** | Per-node/shard CPU/memory, proxy latency, connection utilization, traffic in/out | Chỉ một shard nghẽn hay cả instance? |
-| **ECS/ACK** | CPU throttling, GC, network, DNS, pod restarts, connection pool wait | Lỗi xuất phát từ client runtime? |
-| **RDS** | QPS, CPU/IOPS, slow queries, DB connection usage, p95 | Cache miss đang gây thác lũ về nguồn? |
-| **ALB/HTTP** | Successful RPS, 5xx, p95 checkout, rate limit | Tác động tới người dùng là bao nhiêu? |
+| **App / ARMS** | Redis command success/error/timeout, p50/p95/p99, hit/miss per cache name, fallbacks, circuit-open counts | What is the application actually experiencing? |
+| **Tair CloudDBA Performance Trends** | CPU, used memory, QPS, connection count, response time, network traffic, hit ratio | When did Tair load/latency shift? |
+| **Tair Top Key Statistics** | Hot key QPS, big key size/element counts, historical top keys | Are a few keys skewing load? |
+| **Tair slow query logs** | Command, duration, client/source, timestamp | Which commands block other requests? |
+| **CloudMonitor Redis integration** | `hits`, `misses`, `evicted_s`, `expired`, `memory_usage`, `redis_up` | Are misses driven by TTL, eviction, or new access? |
+| **Tair instance/cluster** | Per-node/shard CPU/memory, proxy latency, connection utilization, traffic in/out | Is one shard wedged or the whole instance? |
+| **ECS/ACK** | CPU throttling, GC, network, DNS, Pod restarts, connection pool waits | Is the fault on the client runtime side? |
+| **RDS** | QPS, CPU/IOPS, slow queries, DB connection usage, p95 | Are cache misses flooding the DB? |
+| **ALB/HTTP** | Successful RPS, 5xx, checkout p95, rate limits | What is the customer-facing impact? |
 
-Metric **Tair Redis cache hit ratio** có thể lấy từ dịch vụ/console; **application hit ratio** cần được gắn nhãn riêng vì chúng không đo cùng tập hoạt động.
+**Tair Redis cache hit ratio** can be read from the service/console; **application hit ratio** must be tracked separately because they do not measure the exact same set of operations.
 
-### 4.2. Hit rate phải tính theo khoảng thời gian
+### 4.2. Hit Rate Must Be Computed Over a Time Window
 
-Bộ đếm Redis như `keyspace_hits` và `keyspace_misses` là giá trị **tích lũy** từ khi process được khởi động; thường tăng, trừ restart/failover/reset. Vì vậy không lấy:
+Redis counters like `keyspace_hits` and `keyspace_misses` are **cumulative** since process startup; they rise monotonically except across restarts/failovers/resets. Never compute:
 
 ```text
 HIT_1 / (HIT_1 + MISS_1)
 ```
 
-ở một thời điểm rồi so với tháng trước mà không xét uptime/traffic mix. Đối với cửa sổ `[t0,t1]`:
+at one instant and compare it to last month without accounting for uptime or traffic mix. Over a window `[t0, t1]`:
 
 ```text
 ΔH = keyspace_hits(t1)   - keyspace_hits(t0)
@@ -131,166 +131,166 @@ HIT_1 / (HIT_1 + MISS_1)
 
 Redis_keyspace_hit_rate_5m = ΔH / (ΔH + ΔM) × 100%
 
-Ví dụ:
-  ΔH = 9.000, ΔM = 1.000 -> 90% trong 5 phút
-  Sau sự cố: ΔH = 6.000, ΔM = 4.000 -> 60%
-  Miss count tăng: 4.000 / 1.000 = 4 lần ở cùng request mix
+Example:
+  ΔH = 9,000, ΔM = 1,000 -> 90% in 5 minutes
+  During incident: ΔH = 6,000, ΔM = 4,000 -> 60%
+  Miss increase: 4,000 / 1,000 = 4x at identical request mix
 ```
 
-Nếu `ΔH + ΔM = 0` thì tỷ lệ **không xác định**, không gán tự động 100%. Nếu counter giảm do restart/HA switchover, phải đánh dấu **counter reset** và tính lại cửa sổ hợp lệ. Với Prometheus dùng `rate()`/`increase()` phù hợp thay vì trực tiếp trừ qua restart.
+If `ΔH + ΔM = 0`, the ratio is **undefined**—do not default it to 100%. If counters drop due to restarts/HA switchovers, flag a **counter reset** and recompute over clean windows. In Prometheus, use `rate()`/`increase()` properly rather than subtracting raw gauges across resets.
 
-**Chú ý:** `keyspace_hits/misses` đếm một lớp thao tác Redis và phụ thuộc loại command; nó **không hoàn toàn bằng tỷ lệ @Cacheable cache hit** trong ứng dụng, cũng không phản ánh local L1 cache hay HTTP cache. Application instrumentation cần phân biệt `cache_hit`, `cache_miss`, `cache_error`, `cache_bypass` và `fallback_success`.
+**Note:** `keyspace_hits/misses` counts one layer of Redis operations depending on command types; it does **not equal Spring `@Cacheable` hit rate**, nor does it reflect local L1 caches or HTTP caches. Application instrumentation should distinguish `cache_hit`, `cache_miss`, `cache_error`, `cache_bypass`, and `fallback_success`.
 
-### 4.3. Metric phải đọc theo chuỗi nhân quả
+### 4.3. Read Metrics in Causal Sequence
 
-Ví dụ:
+Example:
 
 ```text
-10:00 deploy v2 -> cache key prefix thay đổi
-10:01 application cache misses tăng
-10:02 RDS QPS và connection count tăng
-10:03 Redis SET và memory usage tăng
-10:04 checkout p95 tăng, 5xx xuất hiện
+10:00 deploy v2 -> cache key prefix changed
+10:01 application cache misses climb
+10:02 RDS QPS and connection counts climb
+10:03 Redis SETs and memory usage climb
+10:04 checkout p95 climbs, 5xx appear
 
-=> Nghi vấn ưu tiên: key namespace/change, KHÔNG phải đầu tiên nâng CPU Tair.
+=> Primary suspect: key namespace change, NOT raising Tair CPU first.
 ```
 
-Ngược lại:
+Conversely:
 
 ```text
-10:00 marketing mở flash sale SKU-42
-10:01 Tair một shard CPU 95%, hot key SKU-42 QPS rất cao
-10:02 Redis latency/command timeout tăng
-10:03 app fallback RDS nhiều, hit ratio phía app giảm
-10:04 RDS p95 tăng, checkout lỗi
+10:00 marketing launches SKU-42 flash sale
+10:01 one Tair shard hits 95% CPU, hot key SKU-42 QPS skyrockets
+10:02 Redis latency/command timeouts spike
+10:03 app falls back to RDS heavily, app hit ratio drops
+10:04 RDS p95 spikes, checkout fails
 
-=> Nghi vấn ưu tiên: hot key/saturation tạo timeout dẫn đến fallback storm.
+=> Primary suspect: hot key/saturation causing timeouts that trigger a fallback storm.
 ```
 
-Chỉ có cùng timestamp và correlation ID/trace mới phân biệt được **nguyên nhân** với **triệu chứng thứ cấp**.
+Only aligned timestamps plus correlation IDs/traces separate **root causes** from **secondary symptoms**.
 
-## 5. Nhánh A: Redis không kết nối được
+## 5. Branch A: Redis Unreachable
 
-### 5.1. Bản đồ lỗi và hướng điều tra
+### 5.1. Error Map and Investigation Direction
 
-| Lỗi ở Java/Redis client | Hướng giả thuyết | Kiểm tra đầu tiên |
+| Java/Redis Client Error | Hypothesis Direction | First Check |
 | --- | --- | --- |
-| `UnknownHostException`, host unresolved | DNS, endpoint sai, DNS private không phân giải | Domain Tair, VPC DNS, resolution trong **pod/ECS đang lỗi** |
-| `connect timed out` | Đường mạng/VPC, SG/whitelist, network partition, handshake | TCP từ cùng source subnet, routing, whitelist |
-| `Connection refused` | Endpoint/port sai, không có listener, instance/switchover/network proxy | Endpoint+port đúng theo Console, instance status |
-| `NOAUTH`, `WRONGPASS` | Thiếu credentials/rotate secret, ACL username/password | RAM/Secret config, DB user credentials, không log password |
-| `NOPERM` | Redis ACL/command permissions | Truy vấn ứng dụng đang gọi command nào, user có quyền? |
-| `ERR client IP is not in the whitelist` | IP/CIDR workload chưa được whitelist | IP nguồn thực sau NAT/ENI/VPC và IP whitelist |
-| `ERR max number of clients reached` | Leak, connection churn, quá `maxclients` | Connected/blocked clients, app pool config/replicas |
-| `Could not get a resource from the pool` | Jedis pool cạn, pending requests, leak, slow commands | Pool active/idle/wait, timeout, concurrency |
-| `Read timed out` / `RedisCommandTimeoutException` | Server chậm, big key, slow Lua, network, proxy queue | Command latency, slowlogs, shard CPU, event |
-| `READONLY` / `NOWRITE` | Failover/endpoint read-only, routing sai | HA/switchover events, architecture, write target |
-| `MOVED` / `ASK` / `CROSSSLOT` | Cluster topology/client mode, multi-key không cùng slot | Proxy/direct mode, cluster-aware client, key hash tags |
-| `ERR too many pending requests` | Proxy/backend queue đầy, pipeline quá lớn | Pending queue/proxy, pipeline batch size, hot/slow commands |
-| TLS handshake/`must use SSL connection` | TLS mode/port/cert/CA/SNI không khớp | Console TLS setting, JVM truststore và certificate |
+| `UnknownHostException`, unresolved host | DNS, wrong endpoint, private DNS unresolved | Tair domain, VPC DNS, resolution inside **failing Pod/ECS** |
+| `connect timed out` | Network/VPC path, SG/whitelist, partition, handshake | TCP from same source subnet, routing, whitelist |
+| `Connection refused` | Wrong endpoint/port, no listener, instance/switchover/proxy state | Exact endpoint+port from Console, instance status |
+| `NOAUTH`, `WRONGPASS` | Missing credentials/rotated secret, ACL username/password | RAM/Secret config, DB user credentials (never log password) |
+| `NOPERM` | Redis ACL/command permissions | Which command app calls; does user have permission? |
+| `ERR client IP is not in the whitelist` | Workload IP/CIDR missing from whitelist | Actual source IP post-NAT/ENI/VPC vs whitelist |
+| `ERR max number of clients reached` | Leaks, connection churn, exceeded `maxclients` | Connected/blocked clients, app pool config/replicas |
+| `Could not get a resource from the pool` | Jedis pool exhausted, pending borrows, leaks, slow commands | Pool active/idle/wait, timeouts, concurrency |
+| `Read timed out` / `RedisCommandTimeoutException` | Slow server, big keys, slow Lua, network, proxy queue | Command latency, slowlogs, shard CPU, events |
+| `READONLY` / `NOWRITE` | Failover/read-only endpoint, misrouting | HA/switchover events, architecture, write target |
+| `MOVED` / `ASK` / `CROSSSLOT` | Cluster topology/client mode, multi-key across slots | Proxy/direct mode, cluster-aware client, key hash tags |
+| `ERR too many pending requests` | Proxy/backend queue full, oversized pipeline | Proxy pending queue, pipeline batch size, hot/slow commands |
+| TLS handshake/`must use SSL connection` | TLS mode/port/cert/CA/SNI mismatch | Console TLS setting, JVM truststore, and certificate |
 
-Một lỗi `Read timed out` **không chứng minh đường mạng bị đứt**; nó có thể do Redis event loop quá tải bởi hot key hoặc command đắt. Tương tự lỗi pool cạn không phải luôn “tăng maxActive là xong”.
+A `Read timed out` **does not prove a broken network link**; it can reflect Redis's event loop bogged down by a hot key or expensive command. Nor is pool exhaustion always solved by "bumping `maxActive`."
 
-### 5.2. Kiểm tra nguồn kết nối thực sự
+### 5.2. Verify Actual Connection Source
 
-Cần xác định:
+Confirm:
 
 - **Tair instance ID, region, VPC ID, vSwitch, architecture, network type**.
-- **ECS/ACK workload** đang chạy ở region/VPC nào, source IP nào sau các network hops.
-- Có CEN/VPC peering giữa VPCs không? **Same region nhưng khác VPC** cũng không mặc nhiên kết nối được.
-- Endpoint đang dùng là **VPC endpoint**, public endpoint hay **direct connection endpoint**?
-- Client Redis **TLS bật hay tắt**, đúng port/CA không?
-- Whitelist có chứa client/source address thực, có thay đổi sau rollout/node scale không?
-- Security group/NACL/route/DNS/private network path có cho phép không?
+- Which region/VPC runs the **ECS/ACK workload**, and which source IP appears after network hops.
+- Is CEN/VPC peering configured across VPCs? **Same region yet different VPCs** do not connect automatically.
+- Is the endpoint a **VPC endpoint**, public endpoint, or **direct connection endpoint**?
+- Is Redis **TLS enabled or disabled**, and do port/CA match?
+- Does the whitelist include actual client/source addresses, including after rollouts/node scaling?
+- Do Security Groups/NACLs/routes/DNS/private network paths permit traffic?
 
-Alibaba Cloud khuyến nghị với ECS và Tair nằm cùng VPC nên dùng **VPC endpoint**, không bật public Tair chỉ để “sửa lỗi nhanh”. Nếu khác VPC/region/account, thiết kế kết nối có định tuyến/peering/CEN được hỗ trợ và bảo vệ quyền; không cố dùng private endpoint qua mạng không định tuyến.
+Alibaba Cloud recommends **VPC endpoints** when ECS and Tair share a VPC—never enable public Tair access just as a "quick fix." Across VPCs/regions/accounts, build supported routed/peering/CEN paths with strict permissions rather than trying to hit private endpoints over unrouted networks.
 
-### 5.3. Bộ lệnh chẩn đoán an toàn từ host/pod có quyền
+### 5.3. Safe Diagnostic Commands from Authorized Hosts/Pods
 
-Các lệnh sau **chỉ là ví dụ đọc/kiểm tra trên máy lab hoặc workload đã được phê duyệt**, không được tự chạy trên sản xuất ngoài scope. Thay endpoint bằng endpoint VPC trong Console.
+Commands below are **read/test examples strictly for lab hosts or approved workloads**—never run them out of scope in production. Substitute the exact VPC endpoint from the Console.
 
 ```bash
-# Thực thi trên đúng ECS host hoặc trong pod gặp lỗi.
-# Kiểm tra DNS, không cố định IP resolved vào cấu hình ứng dụng.
+# Run on the exact ECS host or inside the failing Pod.
+# Check DNS without hardcoding resolved IPs into app configs.
 getent hosts tair-vpc.example.internal
 
-# Kiểm tra TCP port; nc phải được cài sẵn và network policy cho phép.
+# Test TCP port; requires nc installed and network policy permission.
 nc -vz -w 3 tair-vpc.example.internal 6379
 
-# Ví dụ không TLS: dùng credential qua secret/env, không truyền -a trên argv.
-# REDISCLI_AUTH cần được cấp bí mật từ nguồn an toàn trước khi chạy.
+# Non-TLS example: pass credential via secret/env, never -a on argv.
+# REDISCLI_AUTH must be populated from a secure source before running.
 redis-cli -h tair-vpc.example.internal -p 6379 --no-auth-warning PING
 
-# Ví dụ TLS: chỉ khi instance/cổng hỗ trợ và có CA đúng.
+# TLS example: only when instance/port supports TLS and CA is verified.
 redis-cli --tls --cacert /path/to/trusted-ca.pem \
   -h tair-vpc.example.internal -p 6379 PING
 ```
 
-Lưu ý: không chạy lệnh chứa password inline trong shell history, command-line arguments hay chat logs. Cơ chế `REDISCLI_AUTH` vẫn có nguy cơ lộ qua môi trường process nếu host bị chiếm, nên chỉ dùng secret injection an toàn, thu hồi giá trị sau kiểm thử và tuân thủ quy định tổ chức.
+Note: never run inline password commands that land in shell history, process argv, or chat logs. `REDISCLI_AUTH` still exposes secrets via process environment if a host is compromised, so use secure secret injection, unset it immediately after testing, and follow org rules.
 
-Khi `redis-cli PING` trả `PONG`:
+When `redis-cli PING` returns `PONG`:
 
-- TCP/auth/TLS và xử lý lệnh đơn giản thành công **tại thời điểm test**.
-- Chưa chứng minh GET/SET ở shard bị nóng, command timeout ở p99, pool JDBC hay ứng dụng load test thành công.
-- Nên chạy tiếp **một GET/SET trên test prefix được cho phép** nếu cần xác minh read/write role, không dùng key production hoặc `FLUSHALL`.
+- TCP/auth/TLS and basic command processing succeeded **at that instant**.
+- It does not prove GET/SET on hot shards, p99 command timeouts, JDBC pools, or loaded app behavior succeed.
+- Run one **GET/SET on an authorized test prefix** if verifying read/write role, never touching production keys or `FLUSHALL`.
 
-Nếu không có `nc`/`redis-cli`, dùng công cụ kiểm tra network được chuẩn hóa trong môi trường hoặc kiểm tra từ Console; không cài công cụ chẩn đoán vào production image một cách tùy tiện.
+If `nc`/`redis-cli` are missing, use standardized network diagnostics or the Console rather than installing diagnostic binaries into production images casually.
 
-## 6. Kết nối tới Tair: TLS, DNS, whitelist, ACL và cluster mode
+## 6. Connecting to Tair: TLS, DNS, Whitelists, ACLs, and Cluster Mode
 
-### 6.1. DNS và endpoint
+### 6.1. DNS and Endpoints
 
-DNS/endpoint là nguyên nhân phổ biến sau:
+Common DNS/endpoint causes:
 
-- Đổi instance/spec, chuyển VPC hoặc bật TLS khiến endpoint/port thay đổi theo cấu hình hỗ trợ.
-- App chuyển sang ACK node pool mới; source IP whitelist không gồm VPC CIDR/ENI mới.
-- Hardcode IP primary data node; HA switchover khiến IP đó không còn đúng.
-- Chọn endpoint **direct mode** nhưng client dùng Redis standalone không xử lý Redis Cluster redirection.
-- Dùng endpoint public cho pod chỉ có private egress hoặc ngược lại.
+- Spec changes, VPC moves, or toggling TLS altered the endpoint/port per configuration rules.
+- App moved to a new ACK node pool whose node/ENI CIDR is missing from the Tair whitelist.
+- Hardcoded primary data-node IP went stale after an HA switchover.
+- Selected a **direct mode** endpoint while using a standalone Redis client unable to follow Cluster redirects.
+- Used a public endpoint from a Pod with private-only egress, or vice versa.
 
-**Quy trình xác minh:** đối chiếu endpoint ở Tair Console → Connection Information, kiểm DNS và TCP ngay trong container đang lỗi, kiểm source IP/whitelist, rồi mới kiểm credentials/TLS. Tránh suy ra từ việc máy laptop kết nối được rằng container production cũng kết nối được.
+**Verification workflow:** verify endpoints in Tair Console → Connection Information, test DNS and TCP inside the failing container, verify source IP/whitelist, then check credentials/TLS. Never assume a production container connects just because your laptop did.
 
-### 6.2. TLS và xác thực
+### 6.2. TLS and Authentication
 
-Tair có tùy chọn TLS/SSL phụ thuộc architecture/mode. Nếu TLS bật mà client gửi plaintext, có thể nhận `Connection reset by peer` hoặc thông báo bắt buộc SSL. Nếu JVM không tin CA hoặc hostname không khớp certificate, lỗi handshake có thể xuất hiện dù port mở.
+Tair supports TLS/SSL depending on architecture/mode. Sending plaintext to a TLS-enabled port triggers `Connection reset by peer` or SSL-required errors. If the JVM lacks CA trust or hostname mismatches the cert, handshakes fail despite an open TCP port.
 
-**Hướng xử lý:**
+**Resolution steps:**
 
-1. Xác nhận feature TLS, endpoint, port và certificate/CA tương ứng với instance.
-2. Cấu hình TLS cho Redis client (Lettuce/Jedis) theo **Spring Boot/client version thật**.
-3. Kiểm tra truststore/SNI/hostname verification, không tắt verification ở production để né lỗi.
-4. Kiểm tra Redis ACL username (nếu instance sử dụng) và password qua secret manager; tránh plaintext trong Git.
-5. Sau rotate password, đảm bảo mọi pods/instances đã nhận secret revision mới và không giữ old connection pool vô hạn.
+1. Verify TLS support, endpoint, port, and cert/CA for the exact instance.
+2. Configure TLS in the Redis client (Lettuce/Jedis) matching your **actual Spring Boot/client version**.
+3. Check truststore/SNI/hostname verification; never disable verification in production to dodge errors.
+4. Check Redis ACL username (if used) and password via secret manager; keep plaintext out of Git.
+5. After password rotations, ensure all Pods/instances picked up the new secret revision rather than pinning stale pools forever.
 
-**Không khuyến nghị tắt TLS** chỉ vì lỗi certificate; đó là dấu hiệu cần sửa trust chain/endpoint và kiểm chính sách vận hành trước.
+**Disabling TLS is not recommended** for certificate errors; fix trust chains/endpoints and verify operational policies first.
 
-### 6.3. Redis Cluster: `MOVED`, `ASK` và `CROSSSLOT`
+### 6.3. Redis Cluster: `MOVED`, `ASK`, and `CROSSSLOT`
 
-Trong **direct connection cluster**, client phải hỗ trợ Redis Cluster, duy trì topology/slot cache, xử lý `MOVED`/`ASK` và kết nối tới shard endpoints được phép. Trong **proxy mode**, proxy có thể xử lý định tuyến; tập lệnh multi-key được hỗ trợ **khác** theo edition/architecture.
+In **direct connection clusters**, clients must speak Redis Cluster protocol, maintain slot/topology caches, follow `MOVED`/`ASK`, and reach permitted shard endpoints. In **proxy mode**, proxies handle routing, while supported multi-key command rules **differ** by edition/architecture.
 
-Ví dụ các keys:
+Example keys:
 
 ```text
 order:1001
 order:1002
 
-CROSSSLOT có thể xuất hiện nếu một command yêu cầu các keys cùng slot.
+CROSSSLOT can occur if one command requires keys in the same slot.
 
 Redis Cluster hash tag:
 order:{customer-88}:1001
 order:{customer-88}:1002
 
-Cả hai được hash theo "customer-88" nên cùng slot,
-nhưng dùng hash tag quá rộng có thể tạo skew/hot shard.
+Both hash by "customer-88" to share a slot,
+yet overly broad hash tags create data skew / hot shards.
 ```
 
-Không tự thêm cùng một hash tag cho toàn bộ keyspace để “sửa CROSSSLOT” vì điều đó có thể gom tất cả tải vào một shard.
+Never slap one global hash tag onto your entire keyspace to "fix `CROSSSLOT`," as that funnels every load onto a single shard.
 
-## 7. Connection pool của Java: phải tính cùng số replicas và RPS
+## 7. Java Connection Pools: Size Together with Replica Count and RPS
 
-### 7.1. Nguyên nhân pool exhaustion
+### 7.1. Pool Exhaustion Causes
 
-Giả sử có 20 app pods, mỗi pod cấu hình `maxTotal=50` connections Jedis. Giới hạn lý thuyết của tổng pool có thể lên tới **1.000 client connections**, chưa tính sidecars, batch jobs, admin tools và connection churn. Nếu Redis instance có giới hạn thấp hơn hoặc một proxy bị lệch tải, app có thể gặp `ERR max number of clients reached`.
+Suppose 20 app Pods each set Jedis `maxTotal=50`. Theoretical max client connections hit **1,000**, excluding sidecars, batch jobs, admin tools, and connection churn. If Tair has a lower connection limit or a single proxy handles uneven load, apps hit `ERR max number of clients reached`.
 
 ```text
 Potential_client_connections ≈
@@ -298,25 +298,25 @@ Potential_client_connections ≈
   + background_workers
   + observability/admin_clients
 
-Không nên lấy số vCPU × một hệ số tùy ý để tăng pool.
-Đo active, idle, pending borrowers, avg/max wait,
-server connected_clients và QPS per connection.
+Do not multiply vCPU by an arbitrary factor to bump pools.
+Measure active, idle, pending borrowers, avg/max wait,
+server connected_clients, and QPS per connection.
 ```
 
-Khi Redis server chậm, mỗi connection giữ lâu hơn. Dù không leak, **pool wait** vẫn tăng; tăng `maxTotal` có thể dồn thêm traffic lên server, làm tệ hơn.
+When Redis slows down, every connection is held longer. Even without leaks, **pool wait** spikes; raising `maxTotal` just piles more traffic onto the struggling server.
 
-### 7.2. Lettuce khác Jedis
+### 7.2. Lettuce vs Jedis
 
-- **Spring Boot mặc định dùng Lettuce** cho `spring-boot-starter-data-redis`, phù hợp các ứng dụng synchronous/reactive tùy cấu hình.
-- Lettuce có khả năng dùng shared native connection/multiplexing cho nhiều lệnh; **pool không bắt buộc trong mọi cấu hình**. Nếu bật pooling hoặc dùng operations yêu cầu dedicated connection, theo dõi pool thật.
-- Jedis thường dùng **JedisPool**; phải trả tài nguyên về pool sau sử dụng (`try-with-resources`/`close` theo API), không chia một Jedis connection không thread-safe cho nhiều threads.
-- Timeout gồm **connection acquisition**, **TCP connect**, **command/read timeout** và đôi khi **reconnect/backoff**. Chúng khác nhau; một số property thay đổi theo Spring Boot version và driver.
+- **Spring Boot defaults to Lettuce** in `spring-boot-starter-data-redis`, supporting sync and reactive patterns per configuration.
+- Lettuce multiplexes commands over shared native connections; **pooling is not always mandatory**. If enabling pooling or calling operations needing dedicated connections, monitor pool stats explicitly.
+- Jedis typically uses **`JedisPool`**; always return borrowed connections (`try-with-resources`/`close`), and never share a non-thread-safe Jedis instance across threads.
+- Timeouts span **connection acquisition**, **TCP connect**, **command/read timeout**, and **reconnect/backoff**. These are distinct; exact property names vary across Spring Boot and driver versions.
 
-### 7.3. Ví dụ cấu hình Spring Boot dùng Lettuce
+### 7.3. Example Spring Boot Config Using Lettuce
 
 ```yaml
-# Ví dụ cho dòng Spring Boot hiện hành với prefix spring.data.redis.*
-# Tùy phiên bản, property names/SSL support cần đối chiếu Spring Boot docs.
+# Example for current Spring Boot versions using spring.data.redis.* prefix.
+# Check property names/SSL support against your exact Spring Boot docs.
 spring:
   data:
     redis:
@@ -337,226 +337,226 @@ spring:
           max-wait: 250ms
 ```
 
-**Điều kiện:** cấu hình trên là minh họa cho **standalone/proxy endpoint có TLS**, phải thay host/port/TLS/username và thêm `commons-pool2` nếu client pooling cần dependency này; **không tự dùng cấu hình standalone cho direct Redis Cluster mode**. `username=default` không áp cho mọi loại tài khoản Tair; dùng thông tin authentication thật của instance và account.
+**Prerequisites:** illustrative config for **standalone/proxy endpoints with TLS**; substitute real host/port/TLS/username and add `commons-pool2` when pooling requires it—**never apply standalone config directly to direct Redis Cluster mode**. `username=default` does not fit every Tair account model; use the exact auth settings for your instance.
 
-**Định hướng điều chỉnh:**
+**Tuning guidelines:**
 
-- `connect-timeout` đủ ngắn để nhận biết lỗi đường mạng, nhưng không quá ngắn so với latency thực giữa source và region.
-- `timeout` dựa trên p99 command latency, latency budget của API và fallback; kéo timeout lên vài chục giây để che Redis chậm sẽ kéo theo queueing.
-- `max-wait` **phải hữu hạn** với request latency-sensitive; không để request chờ pool vô hạn.
-- Pool size phải tương quan Redis capacity, số pods, failover storm và RDS fallback; **load test** trước khi đẩy production.
-- Nếu Redis là cache không-authoritative, có thể dùng circuit breaker, **rate-limited DB fallback** và stale value có giới hạn. Nếu Redis là lock/idempotency source, cần fail-closed hoặc cơ chế thay thế có tính đúng đắn được chứng minh.
+- Keep `connect-timeout` short enough to detect broken paths quickly without tripping over real cross-AZ/region RTT.
+- Base `timeout` on p99 command latency, API latency budgets, and fallbacks; stretching timeouts to tens of seconds to hide slow Redis stalls queues.
+- `max-wait` **must be bounded** for latency-sensitive endpoints; never queue threads indefinitely.
+- Match pool size to Tair capacity, Pod count, failover storms, and RDS fallbacks; **load test** before production.
+- Where Redis is a non-authoritative cache, pair circuit breakers with **rate-limited DB fallbacks** and bounded stale values. Where Redis holds locks/idempotency, fail closed or switch to proven durable alternatives.
 
-### 7.4. Thực hành chống kết nối thất bại hàng loạt
+### 7.4. Preventing Cascading Connection Failures
 
-- Reconnect với **bounded exponential backoff + jitter** để các pods không cùng retry một nhịp.
-- Giới hạn retries theo **deadline của HTTP request**; không retry vô hạn làm khuếch đại traffic.
-- Giới hạn số in-flight Redis commands; dùng bulkhead cho Redis client.
-- Tránh mỗi request tạo một Redis client/TCP socket mới; tái sử dụng connection factory phù hợp.
-- Khi cần deploy/rotate secret, kiểm tra readiness và graceful shutdown thay vì kill mọi client đồng thời.
-- Phân biệt **retry read idempotent** và **retry write không idempotent**; với increment/transaction/lock, timeout có thể xảy ra **sau khi server đã thực thi** lệnh.
+- Reconnect with **bounded exponential backoff + jitter** so Pods do not synchronize retry spikes.
+- Cap retries within the **HTTP request deadline**; infinite retries amplify traffic.
+- Cap in-flight Redis commands using bulkheads around the Redis client.
+- Never open a new Redis client/TCP socket per request; reuse managed connection factories.
+- During deploys/secret rotations, honor readiness and graceful shutdown instead of killing all clients simultaneously.
+- Separate **idempotent read retries** from **non-idempotent write retries**; on increments, transactions, or locks, timeouts may fire **after the server already executed the command**.
 
-## 8. Nhánh B: hot key và big key – hai vấn đề khác nhau
+## 8. Branch B: Hot Keys and Big Keys — Two Different Problems
 
-### 8.1. Hot key không phải luôn big key
+### 8.1. A Hot Key Is Not Always a Big Key
 
-**Hot key** là key có số requests/QPS hoặc traffic bất thường so với các keys khác. Một key `product:flash-sale:sku-42` chỉ 300 bytes nhưng bị GET 30.000 lần/giây vẫn có thể làm một shard/CPU nóng.
+**Hot key:** receives disproportionate QPS/traffic compared to peers. A 300-byte key `product:flash-sale:sku-42` hit with 30,000 GETs/sec can overheat one shard's CPU.
 
-**Big/large key** là key có kích thước hoặc số phần tử lớn: một String chứa hàng chục MB, Hash/List/Set với rất nhiều entries. Một big key ít truy cập vẫn có thể gây khó khăn khi `HGETALL`, serialize, replicate, expire hoặc delete.
+**Big/large key:** holds large byte size or huge element counts (e.g., a multi-MB String or Hash/List/Set with huge cardinality). Even rarely accessed big keys stall `HGETALL`, serialization, replication, expiration, or deletion.
 
-| Tình huống | Loại | Dấu hiệu |
+| Scenario | Type | Signals |
 | --- | --- | --- |
-| SKU nhỏ được GET liên tục từ hàng ngàn clients | Hot key | Một shard CPU/QPS cao, latency key cụ thể |
-| Hash chứa hàng trăm nghìn thuộc tính | Big key | Memory/traffic cao, `HGETALL`/`DEL` chậm |
-| Một key vừa rất lớn vừa được GET thường xuyên | Hot **và** big | CPU + bandwidth + client output buffer đều cao |
-| Key không tồn tại được truy vấn liên tục | Hot missing key / penetration | Miss cao, RDS fallback tăng, Top Key có thể hiện not-exist-key |
-| Một nhóm keys cùng hash tag | Hot shard/data skew | Một node nóng dù QPS toàn cluster còn dư |
+| Tiny SKU fetched nonstop by thousands of clients | Hot key | One shard high CPU/QPS, high latency on that key |
+| Hash holding hundreds of thousands of fields | Big key | High memory/traffic, slow `HGETALL`/`DEL` |
+| Massive key also fetched constantly | Hot **and** big | Saturated CPU, bandwidth, and client output buffers |
+| Nonexistent key queried relentlessly | Hot missing key / penetration | High misses, rising RDS fallbacks, Top Key may show `not-exist-key` |
+| Keys sharing one hash tag | Hot shard/data skew | One node hot despite cluster-wide QPS headroom |
 
-Cluster có nhiều shards **không tự chia một key thành nhiều shards**. Scale-out nhiều shards trong khi key hot vẫn nằm một shard có thể không giải quyết bottleneck.
+Adding cluster shards **does not split a single key across shards**. Scaling out shards while one hot key stays pinned to one shard often fails to clear the bottleneck.
 
-### 8.2. Dùng Top Key Statistics trước khi quét keys
+### 8.2. Check Top Key Statistics Before Scanning Keys
 
-Trong **Tair Console → instance → CloudDBA → Top Key Statistics**, theo tài liệu 2026 có các bảng:
+In **Tair Console → instance → CloudDBA → Top Key Statistics**, 2026 docs list:
 
 - Real-time Large Keys, Historical Large Keys.
 - Real-time Hot Keys, Historical Hot Keys.
-- Hot key theo QPS (ví dụ ngưỡng mặc định hiện hành **5.000 QPS**, có thể chỉnh `hotkey-threshold` ở các version hỗ trợ).
-- Với một số edition/minor versions, có **hot key by traffic**, size và access frequency.
+- Hot keys by QPS (e.g., documented default threshold **5,000 QPS**, tunable via `hotkey-threshold` on supported versions).
+- On certain editions/minor versions, **hot keys by traffic**, size, and access frequency.
 
-**Giới hạn:** thống kê chỉ dựa trên keys thực sự được client truy cập trong khoảng quan sát, không quét tất cả keys trong Redis. Sau restart/HA switchover, thống kê có thể được reset; feature/threshold khác theo version. Vì vậy “Top Keys trống” không chứng minh không có big keys đang nằm im, và “không thấy key” không chứng minh app không gặp hotspot.
+**Limitations:** stats capture only keys actively accessed during the window rather than scanning all keys in Redis. Restarts/HA switchovers can reset stats, and features/thresholds vary by version. Therefore, "empty Top Keys" does not prove no dormant big keys exist, nor does missing output guarantee zero app hotspots.
 
-Để điều tra keyspace rộng hơn, dùng **offline key analysis** qua dịch vụ khi phù hợp, hoặc công cụ scan an toàn trên staging. Không dùng `KEYS *` để khám phá hàng triệu keys lúc production đang nghẽn.
+For wider keyspace inspection, use service-provided **offline key analysis** or safe scanning in staging. Never run `KEYS *` across millions of keys during a live production incident.
 
-### 8.3. Slow logs và truy vết request
+### 8.3. Slow Logs and Request Tracing
 
-Theo tài liệu Tair, có **SLOWLOG**/Console/`DescribeSlowLogRecords` cho data/proxy nodes. Chạy **truy vấn đọc giới hạn** sau khi xác minh lệnh được phép:
+Per Tair docs, **SLOWLOG**/Console/`DescribeSlowLogRecords` cover data/proxy nodes. Run **bounded read commands** only when authorized:
 
 ```redis
 SLOWLOG LEN
 SLOWLOG GET 10
 ```
 
-Lưu ý:
+Notes:
 
-- Slow log đo **thời gian thực thi Redis command** theo loại dữ liệu/log source, không phải toàn bộ network RTT, queue time, serialization và HTTP latency.
-- Với một số mode, cần xem **proxy slow logs** riêng.
-- Nếu p99 tăng nhưng SLOWLOG ít, kiểm tra bandwidth/proxy queue, client pool, network và GC.
-- `MONITOR` in gần như toàn bộ commands, có thể rất tốn CPU/network và lộ keys/dữ liệu; **không bật liên tục trên production**. Chỉ dùng trong trường hợp đặc biệt có phê duyệt/thời lượng và giới hạn.
-- **Tair Real-time Log Tracing** cho một số phiên bản Tair Enterprise mới có filters, duration/entry limit để tìm client hot keys; **không mặc định có trên Redis OSS edition**.
+- Slow logs measure **Redis command execution time** per engine/log source—excluding network RTT, queueing, serialization, and HTTP latency.
+- In some modes, inspect **proxy slow logs** separately.
+- If p99 rises while SLOWLOG stays quiet, inspect bandwidth, proxy queues, client pools, network, and GC.
+- `MONITOR` streams nearly all commands, heavily taxing CPU/network and leaking keys/values; **never leave enabled in production**. Use only in exceptional approved, timeboxed, filtered cases.
+- **Tair Real-time Log Tracing** on newer Tair Enterprise versions supports filters and duration/entry caps to catch client hot keys; **not available by default on Redis OSS editions**.
 
-### 8.4. Khắc phục hot key đúng với mẫu tải
+### 8.4. Matching Hot Key Mitigations to Load Patterns
 
-| Biện pháp | Phù hợp | Rủi ro |
+| Mitigation | Best Fit | Risks |
 | --- | --- | --- |
-| **L1 local cache** (Caffeine) ngắn hạn trên mỗi JVM | Read-heavy dữ liệu có thể hơi stale | Invalidation, memory từng pod, cache coherence |
-| **Single-flight** theo key | Nhiều requests cùng miss/refresh | Cần giới hạn số request đợi, timeout và retry |
-| **Serve stale-while-revalidate** | Catalog/giá hiển thị có stale budget được phép | Không dùng dữ liệu stale cho giá checkout/tồn kho cần nhất quán |
-| **Read/write splitting** | Đọc nhiều, ghi ít, chấp nhận eventual consistency | Replica lag, thay cấu hình gây transient disconnection, thêm phí |
-| **Copy hot key thành nhiều replicas/shard** | Tình huống khẩn cấp khó xử lý khác | App code cần đồng bộ updates, consistency phức tạp |
-| **Rate-limit/key-specific load shedding** | Một key gây quá tải do bot/campaign | Có thể trả 429/503 và giảm UX |
-| **Optimize access pattern** | Nhiều lệnh GET/JSON parse/serialize không cần | Cần thay code và test nghiệp vụ |
-| **Split large key** | Key vừa lớn vừa hot | Migration dữ liệu, nhiều keys/requests, correctness |
-| **Tăng cấp/loại instance** | Tải toàn shard/instance thực sự vượt capacity | Chỉ chữa triệu chứng; không tách single hot key |
+| Short-TTL **L1 local cache** (Caffeine) per JVM | Read-heavy data tolerating slight staleness | Invalidation, per-Pod RAM, cache coherence |
+| Per-key **single-flight** | Many concurrent misses/refreshes | Requires bounding waiters, timeouts, and retries |
+| **Serve stale-while-revalidate** | Display catalog/prices with allowed stale budget | Never serve stale prices/stock for checkout validation |
+| **Read/write splitting** | Read-heavy, write-light, eventual consistency OK | Replica lag, toggling causes brief disconnects, extra cost |
+| **Replicate hot key across shards** | Emergencies where other paths fail | Complex write sync and consistency in app code |
+| **Rate-limit / key-specific load shedding** | Bot/campaign overloading one key | Returns 429/503 and degrades UX |
+| **Optimize access patterns** | Excessive redundant GETs/JSON parsing | Needs code changes and business testing |
+| **Split large keys** | Key is both big and hot | Data migration, more requests/keys, correctness |
+| **Upgrade instance spec/tier** | Whole shard/instance genuinely out of capacity | Treats symptom only; does not split a single hot key |
 
-Alibaba Cloud khuyến nghị dùng **read/write splitting** cho workload đọc nhiều/ghi ít, nhưng read replicas **đồng bộ bất đồng bộ** với primary; nếu checkout cần thấy cập nhật giá/tồn kho tức thời, không dùng stale read cho quyết định thanh toán. Theo tài liệu Tair, bật/tắt read/write splitting **có thể gây gián đoạn kết nối ngắn**; phải có change window, kiểm tra edition/architecture và lập phí mới.
+Alibaba Cloud recommends **read/write splitting** for read-heavy workloads, noting read replicas sync **asynchronously** with the primary; never rely on stale replica reads for checkout pricing/inventory decisions needing read-your-writes. Per Tair docs, enabling/disabling read/write splitting **can cause brief disconnections**; schedule a change window, check edition/architecture support, and budget the cost.
 
-### 8.5. Big key: giảm nguy cơ chặn event loop
+### 8.5. Big Keys: Avoiding Event-Loop Blocking
 
-Ví dụ cần lấy 2 trường trong Hash 100.000 fields:
+Example needing only 2 fields from a 100,000-field Hash:
 
 ```redis
-# Hạn chế trên big key:
+# Avoid on big keys:
 HGETALL product:huge-details
 
-# Chỉ lấy các trường cần thiết:
+# Fetch only needed fields:
 HMGET product:huge-details price stockStatus
 ```
 
-Một số gợi ý:
+Additional guidelines:
 
-- Không dùng `SMEMBERS`/`LRANGE 0 -1`/`HGETALL` nếu collection quá lớn; phân trang hoặc tách key.
-- Tránh `DEL` đồng bộ với dữ liệu cực lớn; khi engine/edition hỗ trợ có thể dùng `UNLINK` để giải phóng theo phương thức bất đồng bộ, nhưng **thử trên lab** và nhớ bảo đảm key không còn cần thiết.
-- Nếu String payload quá lớn, lưu object lớn ở **OSS** và chỉ cache metadata/URL/key.
-- Đặt giới hạn kích thước value và số elements tại tầng ứng dụng.
-- Khi sửa cấu trúc key, cần thiết kế version/prefix và migration không làm tăng miss cùng lúc.
+- Avoid `SMEMBERS`/`LRANGE 0 -1`/`HGETALL` on huge collections; paginate or shard keys.
+- Avoid synchronous `DEL` on massive keys; where supported by engine/edition, use `UNLINK` for asynchronous reclamation—**test in lab first** and ensure the key is truly disposable.
+- Offload large String payloads to **OSS**, caching only metadata/URLs/keys in Redis.
+- Enforce value-size and element-count ceilings in the application.
+- When changing key schemas, plan versioned prefixes and migrations to avoid triggering mass misses.
 
-## 9. Nhánh C: cache miss tăng – TTL, eviction, penetration hay key mismatch?
+## 9. Branch C: Rising Cache Misses — TTL, Eviction, Penetration, or Key Mismatch?
 
-### 9.1. Ba dạng sự cố dễ nhầm
+### 9.1. Distinguishing Easily Confused Failure Modes
 
-| Tên | Cơ chế | Ví dụ | Tác động |
+| Name | Mechanism | Example | Impact |
 | --- | --- | --- | --- |
-| **Cache avalanche** | Nhiều keys cùng hết TTL/Redis unavailable | Deploy đặt TTL đúng 10:00 cho cả triệu keys | Lượng truy vấn RDS tăng đột ngột |
-| **Cache breakdown / stampede** | **Một** key hot bị miss, nhiều requests cùng rebuild | Flash sale SKU-42 cache vừa hết TTL | Hàng nghìn SELECT cùng vào RDS |
-| **Cache penetration** | Request đến keys không tồn tại/không cache được | Bot hỏi product IDs ngẫu nhiên | Mỗi request đi thẳng xuống DB |
-| **Eviction-driven miss** | Memory đầy khiến keys bị đẩy khỏi cache trước TTL | Redis `maxmemory` cao, `evicted_keys` tăng | Miss tăng liên tục, tái nạp tốn CPU |
-| **Namespace/version mismatch** | App tạo key khác với key đang có | v2 thêm prefix `v2:` khi rollout | Cold cache sau release, dữ liệu cũ không được hit |
-| **Serialization mismatch** | Read bằng serializer mới không hiểu byte cũ | Java type thay nhưng vẫn dùng key cũ | Miss logic hoặc exception, thậm chí dữ liệu sai |
-| **Client-side timeout interpreted as miss** | Redis có value nhưng GET timeout | Hot shard; app fallback khi timeout | Hit rate phía app giảm, Redis keyspace misses có thể không tăng |
+| **Cache avalanche** | Many keys expire simultaneously / Redis unavailable | Batch sets exact 10:00 TTL on 1M keys | Sudden query flood hits RDS |
+| **Cache breakdown / stampede** | **One** hot key misses, many threads rebuild it together | Flash sale SKU-42 cache expires | Thousands of concurrent SELECTs hit RDS |
+| **Cache penetration** | Relentless queries for nonexistent/uncacheable keys | Bots probe random product IDs | Every request passes straight to DB |
+| **Eviction-driven miss** | Full memory evicts keys before TTL expires | Redis near `maxmemory`, `evicted_keys` climbs | Sustained misses and CPU rebuild churn |
+| **Namespace/version mismatch** | App reads different key pattern than stored | v2 rollout adds `v2:` prefix | Cold cache post-release; old keys ignored |
+| **Serialization mismatch** | New serializer fails reading old bytes | Java type changed reusing old key | Logical misses, exceptions, or corrupted reads |
+| **Timeouts treated as misses** | Redis holds value yet GET times out | Hot shard; app falls back on timeout | App hit rate drops while Redis `keyspace_misses` stays flat |
 
-**Tách được loại sự cố trước khi can thiệp** rất quan trọng. Với timeout gây fallback, tăng TTL không phải sửa nguyên nhân. Với namespace mismatch, nâng Redis memory có thể lãng phí.
+**Separating failure modes before acting** is essential. For timeouts treated as misses, extending TTL fixes nothing. For namespace mismatches, adding Redis memory wastes money.
 
-### 9.2. TTL và expired vs evicted
+### 9.2. TTL and Expired vs Evicted
 
-- **Expired:** key đã hết TTL theo ứng dụng; Redis loại bỏ khi truy cập hoặc theo background expiry.
-- **Evicted:** Redis loại bỏ key **trước khi TTL hết** khi cần giải phóng bộ nhớ theo `maxmemory-policy`, nếu architecture/engine hỗ trợ eviction.
-- **No eviction policy:** khi hết memory, Redis có thể trả **OOM** cho write thay vì tự xóa keys; với Tair persistent/ESSD/SSD edition khả năng eviction cũng khác.
-- **Miss do sai key:** không phụ thuộc TTL/memory; cách tạo key từ app thay đổi.
+- **Expired:** key reached its application TTL; Redis reclaims it lazily on access or via background expiration.
+- **Evicted:** Redis removes a key **before TTL expires** to free memory under `maxmemory-policy` where supported.
+- **No eviction policy:** when full, Redis may return **OOM** on writes instead of evicting keys; Tair persistent/ESSD/SSD editions also differ in eviction behavior.
+- **Key-mismatch misses:** unrelated to TTL/memory; the app's key generation changed.
 
-Metric cần đối chiếu:
-
-```text
-keyspace_hit_rate_5m   ↓
-expired_keys_rate      ↑  => kiểm tra TTL alignment
-evicted_keys_rate      ↑  => kiểm tra maxmemory, large keys, eviction policy
-used_memory / maxmemory ↑ => có thể cache đang đầy
-DB fallback QPS        ↑  => kiểm tra RDS capacity, source reads
-app Redis timeout      ↑  => kiểm tra hot shard/proxy/network, chưa chắc "miss"
-```
-
-**Chú ý chính sách:** `maxmemory-policy` mặc định phụ thuộc loại instance. Theo tài liệu Tair, Redis OSS-compatible/Tair DRAM có thể mặc định **volatile-lru**, persistent memory-optimized có thể **noeviction**, ESSD/SSD-based có giới hạn eviction. Không giả định tất cả instances dùng `allkeys-lru`.
-
-### 9.3. TTL jitter để tránh avalanche
-
-Ví dụ ứng dụng dùng TTL danh mục trung bình 10 phút:
+Metrics to correlate:
 
 ```text
-TTL = 600 giây + random(-60..+60 giây)
-=> Mỗi key tồn tại khoảng 9–11 phút, tránh hàng loạt cùng hết hạn.
-
-Nếu dữ liệu bắt buộc hết hạn pháp lý ở mốc 600 giây,
-KHÔNG tăng TTL vượt 600; dùng random(0..600) hoặc giới hạn phù hợp.
+keyspace_hit_rate_5m    ↓
+expired_keys_rate       ↑  => check TTL alignment
+evicted_keys_rate       ↑  => check maxmemory, large keys, eviction policy
+used_memory / maxmemory ↑  => cache may be full
+DB fallback QPS         ↑  => check RDS capacity, read sources
+app Redis timeout       ↑  => check hot shards/proxies/network, not necessarily "misses"
 ```
 
-TTL jitter giúp phân tán **expiration**, nhưng không chữa được miss do toàn Redis unavailable. Với flash sale, nên kết hợp **single-flight**, warm cache có rate limit và DB backpressure.
+**Policy caveat:** default `maxmemory-policy` varies by instance type. Per Tair docs, Redis OSS-compatible/Tair DRAM may default to **`volatile-lru`**, persistent memory-optimized may default to **`noeviction`**, and ESSD/SSD editions have eviction constraints. Never assume every instance defaults to `allkeys-lru`.
 
-### 9.4. Negative caching chống penetration
+### 9.3. TTL Jitter to Prevent Avalanches
 
-Nếu sản phẩm `sku:999999` không tồn tại, mỗi request không nên truy vấn RDS vô hạn. Có thể cache một sentinel `NOT_FOUND` TTL ngắn 10–30 giây tùy nghiệp vụ:
+Suppose catalog entries average a 10-minute TTL:
+
+```text
+TTL = 600 seconds + random(-60..+60 seconds)
+=> Keys live roughly 9–11 minutes, spreading out expirations.
+
+If compliance mandates expiry no later than 600 seconds,
+DO NOT exceed 600; use random(0..600) or compliant bounds.
+```
+
+TTL jitter spreads **expirations**, yet does not protect against misses when Redis itself is unavailable. For flash sales, pair **single-flight**, rate-limited warmups, and DB backpressure.
+
+### 9.4. Negative Caching Against Penetration
+
+If `sku:999999` does not exist, avoid hitting RDS on every request. Cache a short-lived sentinel `NOT_FOUND` (e.g., 10–30s per business rules):
 
 ```text
 GET product:sku:999999
-  -> cache không có
+  -> cache miss
   -> DB SELECT ... WHERE sku=999999 => NOT FOUND
   -> SET product:sku:999999 "__NOT_FOUND__" EX 15
-  -> 404 theo quy tắc API
+  -> return 404 per API policy
 ```
 
-Cần xem xét:
+Watch out for:
 
-- **Dữ liệu mới vừa được tạo:** negative cache cũ có thể che một SKU vừa thêm; dùng TTL ngắn và invalidate khi tạo.
-- **BOLA/auth:** không cache “không tìm thấy” của user A bằng key toàn cục khiến user B bị che dữ liệu họ có quyền xem.
-- **Data exfiltration:** kiểm soát request IDs, validation và rate limit ngoài cache.
-- **Bloom filter:** có thể giảm hit DB cho keys chắc chắn không tồn tại, nhưng false positives/updates phải được xử lý; không thay DB authorization.
+- **Newly created items:** stale negative caches can hide a newly added SKU; keep TTL short and invalidate on creation.
+- **BOLA/auth:** never cache "not found" for user A under a global key that blocks user B from accessing data they are authorized to see.
+- **Data exfiltration:** pair caching with request ID validation and rate limits.
+- **Bloom filters:** cut DB hits for certainly nonexistent keys, yet handle false positives/updates carefully and never skip DB authorization.
 
-### 9.5. Key naming và cache namespace
+### 9.5. Key Naming and Cache Namespaces
 
-Ví dụ:
+Example:
 
 ```text
 v1 writer: product:sku-42
 v2 reader: catalog:product:sku-42
 
-Redis vẫn còn v1 key.
-V2 không bao giờ hit vì namespace khác; miss tăng ngay sau rollout.
+Redis still holds all v1 keys.
+v2 never hits due to the namespace difference; misses spike at rollout.
 ```
 
-Khi đổi prefix/serializer:
+When changing prefixes/serializers:
 
-1. Dùng **dual read** có kiểm soát trong cửa sổ chuyển tiếp nếu phù hợp.
-2. Không xóa toàn bộ keyspace production để “sạch version cũ”.
-3. Có bản test object serialization giữa versions và tiêu chí fallback.
-4. Chỉ giảm TTL version cũ hoặc dọn key bằng `SCAN` giới hạn ở đúng prefix khi không còn consumer.
-5. Đo cache hit riêng cho v1/v2 thay vì gộp chung khiến lỗi bị che.
+1. Use controlled **dual reads** during migration windows where appropriate.
+2. Never wipe the entire production keyspace to "clean up old versions."
+3. Test cross-version serialization compatibility and fallback paths.
+4. Let old versions expire via TTL or clean scoped prefixes with bounded `SCAN` once no consumers remain.
+5. Measure hit rates separately for v1 and v2 rather than aggregating and hiding regressions.
 
-## 10. Thiết kế cache-aside an toàn trong Spring Boot
+## 10. Safe Cache-Aside Design in Spring Boot
 
-### 10.1. Luồng chuẩn
+### 10.1. Standard Flow
 
 ```mermaid
 flowchart TD
   Request["GET /products/sku-42"] --> RedisGet["Redis GET product:sku-42"]
   RedisGet --> Has{"Cache hit?"}
-  Has -->|"Có"| Return["Trả value đã validate"]
+  Has -->|"Yes"| Return["Return validated value"]
   Has -->|"Miss"| Lock["Single-flight / bounded coalescing"]
-  Lock --> DB["SELECT từ RDS"]
-  DB --> Found{"Có product?"}
-  Found -->|"Có"| Set["Cache SET với TTL + jitter"]
-  Found -->|"Không"| Neg["Negative cache TTL ngắn"]
+  Lock --> DB["SELECT from RDS"]
+  DB --> Found{"Product found?"}
+  Found -->|"Yes"| Set["Cache SET with TTL + jitter"]
+  Found -->|"No"| Neg["Short negative cache TTL"]
   Set --> Return
-  Neg --> NF["HTTP 404 theo policy"]
+  Neg --> NF["HTTP 404 per policy"]
   RedisGet -. "Timeout/Error" .-> Policy["Circuit breaker + fallback budget"]
-  Policy --> Safe{"Cache chỉ là dữ liệu phụ?"}
-  Safe -->|"Có"| DB
-  Safe -->|"Không"| Deny["Fail closed / 503 có kiểm soát"]
+  Policy --> Safe{"Non-authoritative cache only?"}
+  Safe -->|"Yes"| DB
+  Safe -->|"No"| Deny["Fail closed / controlled 503"]
 ```
 
-Redis được dùng để **giảm latency/tải DB** nhưng cache-aside **không tự bảo đảm tính nhất quán** khi dữ liệu thay đổi. Ví dụ nếu giá được update trên RDS, cần invalidate key hoặc write-through phù hợp; đừng dùng giá cache stale để tính tiền nếu yêu cầu business cần giá mới nhất.
+Redis **cuts latency and DB load**, yet cache-aside **does not automatically enforce consistency** on mutations. When a price changes in RDS, invalidate the key or update appropriately; never charge checkout using stale cached prices if business rules require live pricing.
 
-### 10.2. Ví dụ pseudocode cho stale-while-revalidate
+### 10.2. Pseudocode Example for Stale-While-Revalidate
 
 ```java
-// Pseudocode nhằm minh họa chính sách, KHÔNG phải code production hoàn chỉnh.
+// Policy-illustrating pseudocode, NOT production-ready code.
 ProductView getProduct(String sku) {
     CacheValue<ProductView> cached = l1Cache.getIfPresent(sku);
 
@@ -566,7 +566,7 @@ ProductView getProduct(String sku) {
 
     if (redisCircuitBreaker.isOpen()) {
         if (cached != null && cached.isWithinAllowedStaleWindow()) {
-            return cached.value(); // Chỉ dữ liệu catalog được phép stale
+            return cached.value(); // Only for catalog data permitted to be stale
         }
         return rateLimitedDatabaseFallback(sku);
     }
@@ -580,7 +580,7 @@ ProductView getProduct(String sku) {
         recordCacheError(ex);
     }
 
-    // Coalescing phải giới hạn thời gian chờ và số lượng keys được giữ.
+    // Coalescing must bound wait times and tracked key counts.
     return singleFlight(sku, () -> {
         ProductView value = database.findProduct(sku);
         if (value != null) {
@@ -593,20 +593,20 @@ ProductView getProduct(String sku) {
 }
 ```
 
-**Điều kiện quan trọng:**
+**Critical constraints:**
 
-- `singleFlight` phải được xây hoặc dùng thư viện với locking/concurrency an toàn; code trên chỉ là giao diện ý tưởng.
-- **Không dùng stale** cho các quyết định giữ tồn kho, thanh toán, idempotency, authorization hoặc dữ liệu mang tính pháp lý trừ khi đã có contract riêng.
-- Fallback DB phải có **rate limit / bulkhead / timeout / circuit breaker**. Không cho vô hạn requests đồng loạt vào RDS.
-- Cache set lỗi không nên làm lệnh đọc catalog thất bại nếu DB trả kết quả hợp lệ và hợp đồng cho phép.
-- Với dữ liệu nhạy cảm, không log payload Redis hoặc cache key chứa token/PII.
+- `singleFlight` must be implemented or sourced from a concurrency-safe library; this shows only the conceptual contract.
+- **Never serve stale values** for inventory reservations, payments, idempotency, authorization, or legally binding data unless explicitly contracted.
+- DB fallbacks require **rate limits / bulkheads / timeouts / circuit breakers**—never let unbounded concurrent requests hammer RDS.
+- Cache write failures should not fail catalog reads when the DB succeeded and contract permits.
+- Never log Redis payloads or cache keys holding tokens or PII.
 
-### 10.3. Spring Cache và TTL
+### 10.3. Spring Cache and TTLs
 
-Spring Data Redis cung cấp `RedisCacheManager` và `RedisCacheConfiguration`. Ví dụ Java cấu hình TTL 10 phút:
+Spring Data Redis provides `RedisCacheManager` and `RedisCacheConfiguration`. Example configuring a 10-minute TTL:
 
 ```java
-// Minh họa bean cho Spring Data Redis phù hợp phiên bản đang dùng.
+// Illustrative Spring Data Redis bean matching active library version.
 @Bean
 RedisCacheManager cacheManager(RedisConnectionFactory factory) {
     RedisCacheConfiguration config =
@@ -620,240 +620,240 @@ RedisCacheManager cacheManager(RedisConnectionFactory factory) {
 }
 ```
 
-**Lưu ý:**
+**Notes:**
 
-- `disableCachingNullValues()` chặn lưu null qua Spring Cache abstraction; để chống cache penetration có thể **tự thiết kế negative cache sentinel** có TTL ngắn với cơ chế phù hợp.
-- Theo Spring Data Redis, **cache clear mặc định có thể dùng `KEYS`/`DEL`**. Với keyspace lớn, cần xem `RedisCacheWriter` dùng chiến lược `SCAN` được hỗ trợ; `KEYS` trên production có nguy cơ latency spike.
-- `@Cacheable(sync=true)` và locking writer có phạm vi bảo đảm khác nhau, không mặc nhiên là global per-key single-flight giữa nhiều pods; cần kiểm tài liệu thư viện và thiết kế distributed locking khi thực sự cần.
-- TTL thông thường reset khi ghi; đọc một key không mặc nhiên kéo dài TTL. Cấu hình **time-to-idle** trong Spring Data Redis mới yêu cầu lệnh như `GETEX` và version server hỗ trợ.
+- `disableCachingNullValues()` stops Spring Cache from storing nulls; to counter penetration, design an **explicit negative-cache sentinel** with short TTL.
+- Per Spring Data Redis docs, **default cache clearing can use `KEYS`/`DEL`**. For large keyspaces, configure `RedisCacheWriter` with the supported `SCAN` strategy; `KEYS` in production risks latency spikes.
+- `@Cacheable(sync=true)` and writer locking offer local guarantees—not automatically global cross-Pod per-key single-flight; check library docs and use distributed locks when genuinely required.
+- Standard TTL resets on write; reading a key does not extend TTL. New Spring Data Redis **time-to-idle** configs require server support for commands like `GETEX`.
 
-## 11. Khả năng phục hồi: cache có thể fail-open ở đâu và phải fail-closed ở đâu?
+## 11. Resilience: Where Can Cache Fail Open vs Where Must It Fail Closed?
 
-| Dữ liệu dùng Redis | Redis unavailable | Cách ứng xử đề xuất |
+| Data Stored in Redis | Redis Unavailable | Recommended Behavior |
 | --- | --- | --- |
-| Catalog/title/ảnh/khuyến nghị | Có thể fetch từ RDS/OSS trong hạn mức hoặc serve stale | **Graceful degrade** nếu stale policy cho phép |
-| Tìm kiếm/filter không quan trọng | Có thể giảm chức năng tạm | Trả thông báo hạn chế/giới hạn kết quả |
-| Product price hiển thị | Có thể stale trong UX nhưng phải revalidate trước checkout | Không tính tiền từ stale nếu nghiệp vụ yêu cầu giá hiện hành |
-| Stock reservation | Có thể gây oversell | **Fail closed** hoặc dùng authoritative transaction DB được thiết kế |
-| Idempotency key thanh toán | Retry có thể double-charge | **Fail closed** hoặc chuyển sang bảng idempotency durable, không bypass |
-| Distributed lock | Mất lock dẫn đến concurrent writes | **Fail closed**, xem fencing tokens/lease semantics |
-| Authentication/session | Có thể mất khả năng xác minh session | Thực thi chính sách security, không cho truy cập mặc định |
-| Rate-limit bảo mật | Có thể bị bot vượt giới hạn | Fail closed hoặc gateway fallback với giới hạn bảo vệ |
-| Notification de-dup | Event có thể gửi trùng | Durable dedup/outbox, không bỏ qua kiểm tra |
+| Catalog/titles/images/recommendations | Fetch from RDS/OSS within budget or serve stale | **Graceful degrade** if stale policy permits |
+| Non-critical search/filters | Temporarily degrade feature | Return limited/degraded notice |
+| Display product prices | Display can tolerate brief stale, yet revalidate at checkout | Never charge stale prices when live accuracy is required |
+| Stock reservations | Can oversell | **Fail closed** or use authoritative DB transactions |
+| Payment idempotency keys | Retries risk double-charging | **Fail closed** or fall back to durable idempotency table—never skip |
+| Distributed locks | Lost locks allow concurrent writes | **Fail closed**; check fencing tokens/lease semantics |
+| Auth/sessions | Cannot verify sessions | Enforce security policy; never allow default access |
+| Security rate limits | Bots bypass caps | Fail closed or gateway fallback with protective caps |
+| Notification dedup | Duplicate alerts sent | Durable dedup/outbox; never skip checks |
 
-**Quy tắc:** Redis không luôn chỉ là cache. Nếu Redis đang giữ **source of truth**, không thể tái tạo an toàn từ RDS khi mất, phương án “đọc thẳng DB” có thể sai hoàn toàn. Phải phân loại từng keyspace theo **mức độ quan trọng, độ cũ được phép và quyền ghi**.
+**Rule:** Redis is not always "just a cache." If Redis holds **authoritative state** that cannot be safely rebuilt from RDS on loss, "fall back to DB" is completely wrong. Classify every keyspace by **criticality, allowed staleness, and write authority**.
 
-## 12. Tải tăng, hot key và khả năng bảo vệ RDS
+## 12. Load Spikes, Hot Keys, and Protecting RDS
 
-### 12.1. Ví dụ thác lũ cache miss
+### 12.1. Cache Miss Cascade Example
 
-Giả sử API đọc sản phẩm có `10.000 request/s`, baseline hit rate 95%. Số read misses xấp xỉ:
+Suppose a product read API handles `10,000 requests/s` with a 95% baseline hit rate. Read misses are roughly:
 
 ```text
 Baseline:
-  10.000 × (1 - 0,95) = 500 misses/s
+  10,000 × (1 - 0.95) = 500 misses/s
 
-Sự cố:
-  Hit rate giảm xuống 50%
-  10.000 × (1 - 0,50) = 5.000 misses/s
+Incident:
+  Hit rate drops to 50%
+  10,000 × (1 - 0.50) = 5,000 misses/s
 
-Tải miss tiềm năng tăng: 5.000 / 500 = 10 lần.
+Potential miss load jump: 5,000 / 500 = 10x.
 ```
 
-**Đây là phép tính giả định** với mỗi miss tạo tối đa một truy vấn DB và request mix giữ nguyên. Với single-flight tốt, số DB calls có thể thấp hơn; với query N+1 hoặc retries, còn cao hơn. Dù Redis hit ratio giảm không nhiều, RDS có thể đã tăng nhiều lần nếu lưu lượng gốc cao.
+**Hypothetical math** assuming each miss issues at most one DB query with constant request mix. Good single-flight lowers DB calls; N+1 queries or retries push them even higher. Even a modest Redis hit-ratio dip can multiply RDS load dramatically under high baseline traffic.
 
-### 12.2. Các guardrails bắt buộc
+### 12.2. Mandatory Guardrails
 
-1. **Giới hạn fallback concurrency** từ app sang RDS, tránh RDS connection pool cạn.
-2. **Rate limit** theo endpoint/tenant/key hợp lý; với flash sale, có thể degrade non-critical catalog refresh.
-3. **Circuit breaker** để ngừng gọi Redis khi dependency lỗi rõ ràng, nhưng có chiến lược half-open/jitter tránh tái kết nối đồng loạt.
-4. **Single-flight** theo key để một đợt misses không tạo hàng nghìn SELECT giống nhau.
-5. **TTL jitter + warmup** có giới hạn cho key quan trọng, không prefetch toàn bộ catalog một lúc.
-6. **Negative caching** ngắn hạn cho IDs không tồn tại, vẫn phải bảo vệ authorization.
-7. **Đánh giá DB capacity** sau khi cache bỏ qua: read replicas/primary topology, connection pool, SQL indexes, read/write correctness.
-8. **Đo lại successful orders**, không chỉ Redis CPU giảm.
+1. **Cap fallback concurrency** from app to RDS to keep DB pools from exhausting.
+2. **Rate limit** by endpoint/tenant/key; during flash sales, degrade non-critical catalog refreshes.
+3. **Circuit break** failing Redis calls, paired with jittered half-open probing to avoid thundering reconnects.
+4. **Single-flight** per key so concurrent misses never spawn thousands of identical SELECTs.
+5. **TTL jitter + bounded warmups** for key entries without preloading the entire catalog at once.
+6. **Short negative caching** for nonexistent IDs while keeping authorization intact.
+7. **Assess DB capacity** beyond cache bypass: read replica/primary topology, connection pools, SQL indexes, read/write consistency.
+8. **Measure successful orders**, not just lower Redis CPU.
 
-Nếu RDS đã đạt 90% CPU, **không tự tăng maximum Redis fallback requests** để “giúp người dùng”; phương án đúng có thể là 429/503 có Retry-After hoặc read-only mode cho endpoint phù hợp.
+If RDS already sits at 90% CPU, **never raise maximum Redis fallback limits** "to help users"; return 429/503 with `Retry-After` or enable read-only degradation on eligible routes.
 
-## 13. Runbook sự cố 1: Redis kết nối lúc được lúc không
+## 13. Incident Runbook 1: Intermittent Redis Connectivity
 
-### 13.1. Triệu chứng
+### 13.1. Symptom
 
-ARMS cho thấy spike `RedisCommandTimeoutException` sau khi tăng replicas từ 5 lên 30; Tair CPU không quá cao nhưng connection count tăng mạnh. Một số pods vừa tạo ở vSwitch mới không kết nối được.
+ARMS shows a spike in `RedisCommandTimeoutException` after scaling replicas from 5 to 30; Tair CPU is moderate while connection count climbs sharply. New Pods in a fresh vSwitch fail to connect at all.
 
-**Giả thuyết cần kiểm theo thứ tự:**
+**Ordered hypotheses to test:**
 
-1. Các pods lỗi đều ở node pool/vSwitch/SG nào? Có route/private DNS đúng không?
-2. Whitelist Tair đã bao gồm IP/CIDR nguồn của node/ENI mới chưa?
-3. Config map/secret revision có khác giữa pods? Có TLS/password rotation?
-4. Connection pool tổng có vượt Tair max connections sau scale-out?
-5. Có switchover/resize/maintenance đúng thời điểm lỗi?
-6. Server/proxy slow logs, pending requests, network traffic có tăng bất thường không?
+1. Which node pools/vSwitches/SGs host the failing Pods? Are routes and private DNS valid?
+2. Does Tair's whitelist cover the source IPs/CIDRs of the new nodes/ENIs?
+3. Do ConfigMaps/Secrets differ across Pods? Was TLS or a password rotated?
+4. Did aggregate connection pools exceed Tair `maxclients` after scale-out?
+5. Did a switchover/resize/maintenance coincide with the errors?
+6. Are server/proxy slowlogs, pending requests, or network traffic spiking abnormally?
 
-### 13.2. Trình tự xử lý
+### 13.2. Execution Steps
 
-1. **Tạm dừng scale-out không cần thiết** hoặc rate-limit endpoint chịu ảnh hưởng; không kill các pods healthy bừa.
-2. Xác định lỗi **chỉ một subnet/node** hay toàn instance.
-3. Từ pod lỗi, kiểm DNS/TCP/TLS/auth với **test account** được phép.
-4. Nếu whitelist sai, cập nhật theo **CIDR tối thiểu** đã duyệt; không thêm `0.0.0.0/0` hay mở public endpoint.
-5. Nếu pool cạn, kiểm app release có leak/không close Jedis; kiểm max wait/active/idle và server connection utilization.
-6. Nếu HA switchover, xác minh instance đã Running, client reconnect ổn và requests được retry đúng tính idempotent.
-7. Nếu proxy/server command latency tăng, chuyển sang nhánh hotkey/slowlog thay vì chỉ chỉnh timeout.
-8. Khi đã sửa, thực hiện một synthetic GET/SET trên key test, load nhỏ, đo error/latency trong tối thiểu một cửa sổ tương ứng workload.
+1. **Pause non-essential scale-out** or rate-limit affected endpoints; avoid killing healthy Pods blindly.
+2. Isolate whether errors hit **one subnet/node** or the whole instance.
+3. From a failing Pod, test DNS/TCP/TLS/auth with an authorized **test account**.
+4. If the whitelist is missing ranges, add the **minimal approved CIDR**—never `0.0.0.0/0` or public endpoints.
+5. If pools exhausted, check recent releases for Jedis leaks/unclosed handles; check max wait/active/idle and server connection utilization.
+6. During HA switchovers, confirm instance Running state, clean client reconnections, and idempotent retries.
+7. If proxy/server command latency climbs, pivot to the hotkey/slowlog branch instead of just raising timeouts.
+8. Post-fix, run synthetic GET/SET on a test key under light load and verify errors/latency across a representative window.
 
-### 13.3. Điều kiện phục hồi
+### 13.3. Recovery Criteria
 
-- Kết nối thành công từ **tất cả node pools/AZs** đang chạy, không chỉ một ECS.
-- App Redis timeout/retry và pool wait giảm về ngưỡng SLO đã duyệt.
-- Tair connection utilization còn headroom, không còn `maxclients` hoặc proxy pending alerts.
-- RDS fallback QPS không còn tăng mất kiểm soát.
-- API checkout p95/5xx và business transactions ổn trong khoảng quan sát.
+- Connections succeed from **every active node pool and AZ**, not just one ECS.
+- App Redis timeouts/retries and pool waits drop back within approved SLOs.
+- Tair connection utilization retains headroom with zero `maxclients` or proxy pending alerts.
+- RDS fallback QPS stops climbing uncontrollably.
+- Checkout p95/5xx and business transactions stay stable over the observation window.
 
-## 14. Runbook sự cố 2: flash sale tạo hot key
+## 14. Incident Runbook 2: Flash Sale Hot Key
 
-### 14.1. Triệu chứng và điều tra
+### 14.1. Symptom and Investigation
 
-10:00 mở chương trình flash sale. `product:flash-sale:sku-42` được GET 20.000 lần/s; một data shard CPU chạm ngưỡng trong khi shards khác dưới 30%, Redis p99 tăng, RDS QPS tăng vì app timeout fallback.
+At 10:00 a flash sale starts. `product:flash-sale:sku-42` receives 20,000 GETs/s; one data shard hits its CPU ceiling while sibling shards sit under 30%, Redis p99 spikes, and RDS QPS surges as app timeouts fall back.
 
-**Dấu hiệu xác nhận:**
+**Confirming evidence:**
 
-- CloudDBA Top Key Statistics cho thấy key có QPS/traffic cao.
-- Per-shard CPU/bandwidth skew, không chỉ instance average.
-- ARMS spans cho thấy nhiều GET cùng key hoặc lớp truy cập sản phẩm; RDS load tăng **sau** Redis latency.
-- Không có deploy hoặc namespace change trước spike, hoặc đã loại trừ được.
+- CloudDBA Top Key Statistics highlights the key's extreme QPS/traffic.
+- Per-shard CPU/bandwidth skew rather than instance-wide averages.
+- ARMS spans show heavy GETs for one key or product path, with RDS load rising **after** Redis latency.
+- No deploy or namespace change preceded the spike (or excluded by timeline).
 
-### 14.2. Phương án giảm tác động theo mức rủi ro
+### 14.2. Risk-Tiered Mitigations
 
-**Ngắn hạn:**
+**Short-term:**
 
-1. Bật **local L1 cache** 1–5 giây cho dữ liệu catalog có stale budget; tránh áp cho reservation/authorization.
-2. Rate-limit key/endpoint bị khai thác hoặc áp timeout/circuit breaker để chặn cascading failures.
-3. Single-flight refresh khi key miss, giữ stale có giới hạn nếu hợp đồng cho phép.
-4. Kiểm client có gọi `HGETALL` hoặc payload quá lớn không; chỉ lấy trường cần thiết.
-5. Nếu read-heavy và edition hỗ trợ, **đánh giá read/write splitting** khi có change window và chấp nhận replica lag.
-6. Giữ RDS headroom; nếu giảm cache giúp giảm Redis CPU nhưng DB đang sắp chết, phải hạ nonessential traffic.
+1. Enable **1–5s local L1 caching** for catalog reads within stale budgets; exclude reservations/authorization.
+2. Rate-limit abused keys/endpoints or engage timeouts/circuit breakers to block cascading failures.
+3. Coalesce misses via single-flight, serving bounded stale data where contracted.
+4. Check if clients call `HGETALL` or oversized payloads; fetch only needed fields.
+5. For read-heavy workloads on supported editions, **evaluate read/write splitting** in a change window if replica lag is acceptable.
+6. Protect RDS headroom; if reducing cache relieves Redis CPU yet pushes DB toward collapse, shed non-essential traffic.
 
-**Dài hạn:**
+**Long-term:**
 
-- Chuẩn hóa cache key và TTL, prewarm trước chiến dịch có rate limit.
-- Tách read model giá hiển thị khỏi authoritative inventory/checkout decisions.
-- Chuyển dữ liệu lớn sang OSS, chia Hash/Set nếu big key.
-- Đo request distribution theo key và client, có dashboard hotkey.
-- Xem replica/instance sizing khi CPU/QPS thực sự liên tục vượt capacity; không coi scale shards giải quyết single hot key.
+- Standardize cache keys/TTLs; rate-limit pre-campaign warmups.
+- Separate display-price read models from authoritative inventory/checkout paths.
+- Offload large payloads to OSS and shard big Hashes/Sets.
+- Track request distribution by key and client with hotkey dashboards.
+- Revisit replica/instance sizing when aggregate CPU/QPS exceeds capacity—remembering adding shards alone does not split a single hot key.
 
-### 14.3. Điều kiện phục hồi
+### 14.3. Recovery Criteria
 
-Tair hot-shard p95/CPU/bandwidth ổn, Redis timeout giảm, RDS QPS không tăng, catalog read stale trong giới hạn, checkout tính giá/tồn kho đúng theo source of truth và p95 HTTP trở về SLO.
+Tair hot-shard p95/CPU/bandwidth normalize, Redis timeouts drop, RDS QPS stabilizes, catalog staleness stays within contract, checkout computes prices/stock from authoritative sources, and HTTP p95 returns to SLO.
 
-## 15. Runbook sự cố 3: cache hit giảm sau release hoặc TTL change
+## 15. Incident Runbook 3: Cache Hit Drop After Release or TTL Change
 
-### 15.1. Tình huống 1 – Rename prefix
+### 15.1. Scenario 1 — Prefix Rename
 
-Release v2 thêm tiền tố `catalog:v2:`. Redis còn đầy keys `catalog:v1:`, nhưng app v2 không tìm thấy, hit rate ứng dụng rơi từ 94% xuống 15%.
+Release v2 adds prefix `catalog:v2:`. Redis still holds `catalog:v1:` keys, yet v2 misses them, dropping app hit rate from 94% to 15%.
 
-**Điều tra:**
+**Investigation:**
 
-1. So deploy timestamp với app miss rate và RDS QPS.
-2. Kiểm prefix/serializer/TTL trong v1/v2; tránh dump plaintext keys.
-3. Đo Redis `keyspace_hits/misses` và ứng dụng cache hits theo namespace, xem counter reset.
-4. Kiểm keys v2 có được populate với TTL đúng không, có lỗi serialization khi read không.
-5. Kiểm Redis memory/evicted rate có thực sự là nguyên nhân không.
+1. Align deploy timestamp with app miss rate and RDS QPS.
+2. Diff key prefixes, serializers, and TTLs between v1 and v2 without dumping plaintext keys.
+3. Compare Redis `keyspace_hits/misses` against app cache hits per namespace, watching for counter resets.
+4. Confirm v2 populates keys with expected TTLs and zero deserialization failures.
+5. Confirm whether Redis memory/evictions actually played a role.
 
-**Giải pháp:** rollback **app** nếu backward-compatible và an toàn, hoặc triển khai **dual-read/warmup theo giới hạn** để chuyển dữ liệu sang prefix mới. Không xóa hàng loạt v1 keys khi còn pods v1; tránh tạo avalanche mới.
+**Fix:** roll back the **app** if safe and backward-compatible, or roll out bounded **dual-read/warmup** logic migrating to the new prefix. Never bulk-delete v1 keys while v1 Pods still run, which triggers an avalanche.
 
-### 15.2. Tình huống 2 – TTL đồng loạt
+### 15.2. Scenario 2 — Synchronized TTL Expiration
 
-Batch nạp 500.000 keys với `EX 600` cùng lúc; 10 phút sau hàng loạt hết hạn. Redis `expired_keys` và RDS queries tăng.
+A batch loads 500,000 keys with identical `EX 600`; 10 minutes later they expire together. Redis `expired_keys` and RDS queries spike.
 
-**Giải pháp:** giới hạn batch warmup, thêm jitter, refresh ahead theo độ nóng, single-flight. Nếu TTL liên quan business rule cứng, không vượt max age được phép. Giám sát thời gian tồn tại key theo nhóm và hậu quả về RDS.
+**Fix:** rate-limit batch warmups, add jitter, refresh ahead on hot items, and enforce single-flight. If business rules impose a strict max age, never exceed it. Track key lifetimes by group and resulting RDS impact.
 
-### 15.3. Tình huống 3 – Memory/eviction pressure
+### 15.3. Scenario 3 — Memory/Eviction Pressure
 
-Redis used memory sát max, `evicted_keys` tăng dù TTL dài. Keys bị đẩy sớm, hit rate giảm.
+Redis used memory nears max and `evicted_keys` climbs despite long TTLs. Keys get evicted early, cutting hit rates.
 
-**Giải pháp:** phân tích cache size/large keys/non-expiring keys, chia big key, bỏ dữ liệu không nên cache, điều chỉnh TTL và size instance theo nhu cầu. Không tăng maxmemory hoặc đổi eviction policy mù trên managed service khi chưa kiểm impact của edition. **Eviction policy không phải backup**; nếu Redis là nguồn dữ liệu quan trọng, cần persistence/backup và data recovery plan tương ứng.
+**Fix:** analyze keyspace sizes, large keys, and non-expiring keys; split big keys, drop low-value cache entries, tune TTLs, and size instances appropriately. Never raise `maxmemory` or switch eviction policies blindly on managed services without checking edition rules. **Eviction policies are not backups**; if Redis stores critical state, design persistence, backups, and data recovery properly.
 
-### 15.4. Điều kiện phục hồi
+### 15.4. Recovery Criteria
 
-Hit rate đo **theo cửa sổ và theo keyspace/business cache**, RDS fallback QPS/slow SQL, p95 API và memory eviction đều trở lại SLO; các bản release đồng thời không đọc sai giá trị hoặc bị đổi serializer.
+Windowed hit rates per keyspace/business cache, RDS fallback QPS/slow SQL, API p95, and memory evictions return to SLO, with mixed-version releases reading compatible values safely.
 
-## 16. Giới hạn nguy hiểm của các lệnh điều tra
+## 16. Dangerous Investigation Commands to Avoid
 
-Một số Redis commands nghe có vẻ tiện nhưng không nên dùng bừa khi sự cố:
+Certain Redis commands look handy yet are hazardous during incidents:
 
-| Lệnh/hoạt động | Vì sao nguy hiểm | Lựa chọn |
+| Command / Action | Why It Is Dangerous | Safe Alternative |
 | --- | --- | --- |
-| `KEYS *` | O(N), block event loop, tốn CPU và tạo spike latency | CloudDBA Top Key/offline analysis, `SCAN` **giới hạn** khi cần |
-| `MONITOR` kéo dài | Truyền toàn bộ commands, tốn network/CPU, lộ key/value | Real-time tracing được hỗ trợ, time-bound và filter |
-| `FLUSHALL`/`FLUSHDB` | Xóa toàn bộ cache hoặc dữ liệu Redis | Chỉ xóa key test được phép; thay release và cache namespace |
-| `HGETALL`/`SMEMBERS` big collection | Dồn payload lớn, block/traffic, client buffer | `HMGET`, phân trang/chia keys |
-| `DEL` big key | Giải phóng dữ liệu lớn đồng bộ có thể block | `UNLINK` khi hỗ trợ và đã review |
-| `CONFIG SET`/thay eviction policy | Thay toàn bộ hành vi instance và dữ liệu | Phân tích metrics, approval/change window |
-| `CLIENT KILL` hàng loạt | Ngắt ứng dụng khác, gây reconnect storm | Chỉ terminate session được xác định sau triage |
-| Restart Tair/upgrade giữa incident | Mất kết nối, có thể gây failover/cold cache | Giữ bằng chứng, làm theo runbook sản phẩm |
-| Mở public endpoint/whitelist rộng | Tăng exposure, nguy cơ lộ dữ liệu/credentials | Sửa VPC/routes/whitelist scoped |
-| Tăng Redis timeout lên phút | Che điểm nghẽn, request queue tăng, kéo p99 | Chẩn đoán server latency và đặt deadline hợp lý |
+| `KEYS *` | $O(N)$ blocks event loop, burns CPU, spikes latency | CloudDBA Top Keys/offline analysis, bounded `SCAN` when needed |
+| Prolonged `MONITOR` | Streams all commands, heavy CPU/network cost, leaks keys/values | Supported real-time tracing, timeboxed and filtered |
+| `FLUSHALL`/`FLUSHDB` | Wipes entire cache or authoritative Redis data | Delete only authorized test keys; version cache namespaces across releases |
+| `HGETALL`/`SMEMBERS` on big collections | Massive payloads block loop and fill client output buffers | `HMGET`, pagination, or key splitting |
+| `DEL` on big keys | Synchronous freeing blocks Redis | `UNLINK` where supported and reviewed |
+| `CONFIG SET` / changing eviction policy | Alters instance behavior and data retention globally | Analyze metrics first; follow change approval |
+| Mass `CLIENT KILL` | Disconnects unrelated apps, triggers reconnect storms | Terminate only verified target sessions post-triage |
+| Restarting Tair / upgrading mid-incident | Drops connections, triggers failover/cold caches | Preserve evidence, follow product runbooks |
+| Opening public endpoint / wide whitelist | Expands exposure, risks data/credential leaks | Fix VPC, routes, and scoped whitelists |
+| Setting Redis timeouts to minutes | Hides bottlenecks, piles up request queues, ruins p99 | Diagnose server latency and enforce tight deadlines |
 
-**Không dùng ứng dụng/Redis làm nơi lưu password hoặc token test trong logs.** Khi cần trace hot key, có thể hash/obfuscate key theo policy để giảm lộ PII.
+**Never use apps/Redis to log passwords or test tokens.** When tracing hot keys, hash or obfuscate keys per policy to minimize PII leakage.
 
-## 17. Bảo mật, HA và chi phí gắn với troubleshooting
+## 17. Security, HA, and Cost in Redis Troubleshooting
 
-### 17.1. Bảo mật
+### 17.1. Security
 
-- Kết nối Tair qua **private VPC endpoint**, whitelist scoped, security groups và network routes tối thiểu; TLS khi policy hỗ trợ/yêu cầu.
-- Không dùng primary Alibaba Cloud access key trong app để xử lý Redis; database credentials quản lý qua secret store/credential rotation.
-- Redis ACL/user permissions theo nhóm commands/keyspace phù hợp; không cấp `FLUSHALL` hoặc `CONFIG SET` cho runtime app.
-- Phân quyền Console/CloudDBA và audit ai xem/chỉnh parameters, whitelist, TLS, scale instance, key analysis.
-- Dữ liệu nhạy cảm/token không nên đưa vào shared cache nếu chưa có TTL, encryption, access controls và xóa đúng policy.
-- Không để endpoint diagnostic/Actuator/JVM heap dump public làm lộ Redis password hoặc cached PII.
+- Connect to Tair over **private VPC endpoints**, scoped whitelists, Security Groups, and minimal network routes; enable TLS per policy.
+- Never embed primary Alibaba Cloud AccessKeys in apps for Redis; manage DB credentials via secret stores and rotation.
+- Scope Redis ACL/user permissions by command group and keyspace; never grant `FLUSHALL` or `CONFIG SET` to app runtimes.
+- Restrict Console/CloudDBA permissions and audit who views or edits parameters, whitelists, TLS, scaling, and key analyses.
+- Keep sensitive data/tokens out of shared caches without TTLs, encryption, access controls, and deletion policies.
+- Never expose diagnostic endpoints/Actuator/JVM heap dumps publicly where Redis passwords or cached PII could leak.
 
-### 17.2. HA và failover
+### 17.2. HA and Failover
 
-- HA switchover có thể gây gián đoạn **ngắn**; app phải reconnect với backoff/jitter và ngừng retry khi request deadline đã hết.
-- Read/write splitting có eventual consistency; giao dịch cần read-your-writes phải chọn đường authoritative phù hợp.
-- Cluster proxy/direct mode có semantics khác về routing/topology và failure; không dùng không đúng client type.
-- Mọi pod/zone đều phải kiểm lại private DNS/network/whitelist sau mở rộng ACK/ECS, đặc biệt khi node IP thay.
-- Một Tair instance trong cùng region không thay **DR đa region**; nếu cache có thể xây lại thì ưu tiên bảo vệ DB source of truth, nhưng vẫn cần warmup có rate limit khi phục hồi.
+- HA switchovers can cause **brief** disruptions; apps must reconnect with backoff/jitter and stop retrying past request deadlines.
+- Read/write splitting provides eventual consistency; transactions needing read-your-writes must route to authoritative nodes.
+- Cluster proxy and direct modes differ in routing/topology and failure handling; always match client mode.
+- Re-check private DNS, networking, and whitelists across all Pods/zones after ACK/ECS scaling, especially if node IPs change.
+- One Tair instance in one region does not replace **multi-region DR**; for rebuildable caches, prioritize protecting the DB source of truth while rate-limiting cache warmups after recovery.
 
-### 17.3. Chi phí và tối ưu
+### 17.3. Cost and Optimization
 
-| Hành động | Chi phí có thể tăng | Giá trị/khi nào hợp lý |
+| Action | Cost That May Increase | Value / When Justified |
 | --- | --- | --- |
-| Nâng Tair instance memory/CPU/bandwidth | Tair compute/storage | Khi tải thực luôn vượt capacity |
-| Read/write splitting, thêm read replicas | Replica capacity, traffic | Read-heavy, chấp nhận eventual consistency |
-| Chuyển sang cluster với nhiều shards | Tair shards/proxy, vận hành | Tải phân tán thực sự; không chữa single hot key |
-| L1 local cache | JVM memory và invalidation complexity | Key hot nhưng stale budget rõ |
-| Tăng TTL | Dữ liệu stale, cache memory usage | Dữ liệu đọc nhiều, ít thay đổi |
-| Warmup/preload | Tải RDS, Redis writes, egress | Có kiểm soát và giới hạn tốc độ |
-| Circuit breaker/fallback | RDS connection/IOPS, lỗi/429 khi degrade | Ngăn cascading failure |
-| Top Key/trace/logs | Metrics/log retention và operator time | Dùng đúng phạm vi/thời gian |
-| Scale RDS để chịu cache miss | DB compute/IOPS | Chỉ khi source cần headroom; không thay sửa miss |
-| HA/DR/backup | Standby/backup storage | Khi dữ liệu/trạng thái yêu cầu phục hồi |
+| Upgrade Tair memory/CPU/bandwidth | Tair compute/storage | Sustained load genuinely exceeds capacity |
+| Read/write splitting, add read replicas | Replica capacity, traffic | Read-heavy, eventual consistency OK |
+| Switch to multi-shard cluster | Tair shards/proxies, ops overhead | Evenly distributed load—will not fix single hot key |
+| L1 local cache | JVM memory and invalidation complexity | Hot keys with clear stale budget |
+| Longer TTLs | Stale data, cache memory footprint | Read-heavy, rarely changing data |
+| Warmup/preload | RDS load, Redis writes, egress | Controlled and rate-limited |
+| Circuit breakers/fallbacks | RDS connections/IOPS, 429s when degraded | Prevents cascading failures |
+| Top Key/traces/logs | Telemetry retention and operator time | Scoped by duration and sample rate |
+| Scale RDS to absorb cache misses | DB compute/IOPS | Only if source needs headroom—never substitutes for fixing misses |
+| HA/DR/backups | Standby/backup storage | Required when data/state demands recovery |
 
-**Tối ưu phải dựa trên cost per successful request/order** và SLO. Một thay đổi giúp Redis CPU giảm nhưng đẩy RDS CPU lên 100% không phải tối ưu tổng thể.
+**Optimize for cost per successful request/order** and SLOs. A tweak cutting Redis CPU while driving RDS CPU to 100% is not a net optimization.
 
-## 18. Alert và observability để phát hiện sớm
+## 18. Alerts and Observability for Early Detection
 
-### 18.1. Dashboard cảnh báo theo mối liên hệ
+### 18.1. Correlated Alert Dashboards
 
-| Alert | Gợi ý tín hiệu | Hành động |
+| Alert | Suggested Signal | Action |
 | --- | --- | --- |
-| Redis unreachable | `redis_up`/connect error rate tăng | Kiểm VPC/TLS/endpoint/instance/whitelist |
-| Timeout p99 tăng | App Redis command p99 và Tair latency/slowlogs | Xem CPU, key hotspot, traffic, pool |
-| Pool exhaustion | Client active ≈ max, wait p95 tăng, connection errors | Kiểm leaks/số pods, server connections |
-| Shard CPU skew | Một shard CPU cao hơn các shards còn lại | Top Key Statistics, big/hot keys |
-| Cache miss surge | Hit ratio 5 phút giảm, miss count tăng | So deploy/TTL/eviction/missing key |
-| Eviction storm | `evicted_keys` delta cao và memory sát max | Phân tích keyspace/size/policy |
-| Expiry burst | `expired_keys` delta tăng tại cùng mốc | TTL jitter, warmup/throttle |
-| RDS overload from fallback | RDS QPS/CPU/connection pool tăng sau miss | Circuit breaker/load shedding |
-| HA failover | Tair status/switchover event và client reconnect spike | Verify reconnection và retry safety |
-| Hot missing key | Top keys có `not-exist-key`/miss traffic | Negative cache, rate limit, input validation |
+| Redis unreachable | `redis_up`/connect error rate spikes | Check VPC/TLS/endpoint/instance/whitelist |
+| Timeout p99 spike | App Redis command p99 + Tair latency/slowlogs | Inspect CPU, key hotspots, traffic, pools |
+| Pool exhaustion | Client active ≈ max, wait p95 climbs, connect errors | Check leaks, Pod count, server connections |
+| Shard CPU skew | One shard CPU far higher than siblings | Top Key Statistics, big/hot keys |
+| Cache miss surge | 5-min hit ratio drops, miss count rises | Check deploys, TTL, eviction, missing keys |
+| Eviction storm | High `evicted_keys` delta and memory near max | Inspect keyspace, sizes, policy |
+| Expiry burst | Synchronized `expired_keys` delta spikes | Add TTL jitter, warmup throttling |
+| RDS fallback overload | RDS QPS/CPU/pool rises following misses | Engage circuit breakers/load shedding |
+| HA failover | Tair status/switchover event + reconnect spikes | Verify reconnection and retry safety |
+| Hot missing key | Top keys show `not-exist-key`/miss bursts | Negative caching, rate limits, input validation |
 
-Ngưỡng cảnh báo phải xuất phát từ **baseline instance thật**. Ví dụ CPU 80% không phải cùng mức nguy hiểm ở một workload ngắn và một shard đã bão hòa liên tục. Cần quan sát ít nhất p95/p99 API, Redis command latency, RDS load và availability cùng lúc.
+Base alert thresholds on **live instance baselines**. 80% CPU carries very different risk during a brief burst vs a continuously saturated shard. Watch API p95/p99, Redis command latency, RDS load, and availability together.
 
-### 18.2. Số liệu không được đo lường thiếu
+### 18.2. Avoiding Telemetry Blind Spots
 
-Dùng tên metric rõ:
+Use clear metric names:
 
 ```text
 cache_redis_command_total{cmd="GET",outcome="success|timeout|error"}
@@ -862,14 +862,14 @@ cache_fallback_total{cache="catalog",result="success|rejected|error"}
 cache_loader_inflight{cache="catalog"}
 redis_pool_active_connections{service="order-service"}
 redis_pool_wait_seconds_bucket{service="order-service"}
-redis_keyspace_hit_rate_5m  # tính từ delta/rate, xử lý reset
+redis_keyspace_hit_rate_5m  # derived from delta/rate, handling resets
 rds_read_qps
 http_server_request_duration_seconds{route="/products/{id}"}
 ```
 
-**Tuyệt đối không dùng raw product IDs/user IDs làm label của mọi metric**, sẽ tạo high-cardinality và tăng chi phí/áp lực Prometheus/SLS/ARMS. Theo dõi top keys qua công cụ chuyên dụng hoặc log có lấy mẫu/ẩn thông tin, không biến mỗi key thành một time series.
+**Never use raw product IDs or user IDs as metric labels**, which creates high cardinality and blows up Prometheus/SLS/ARMS costs and load. Track top keys via dedicated tools or sampled/obfuscated logs rather than turning every key into a time series.
 
-### 18.3. Ví dụ PromQL khi có Redis exporter tương thích
+### 18.3. Sample PromQL with a Compatible Redis Exporter
 
 ```promql
 sum(rate(redis_keyspace_hits_total[5m]))
@@ -881,57 +881,57 @@ clamp_min(
 )
 ```
 
-**Đây là ví dụ khi hệ thống thật có metrics exporter và tên metric như trên**; CloudMonitor 2.0 Redis integration có thể cung cấp tên tương đương, nhưng nhãn/metric names phụ thuộc exporter/dataset. Kiểm tra dashboard schema thực tế trước khi dùng. Kết quả khi cả hits/misses bằng 0 cần được xử lý là **không có traffic** thay vì coi 0% hit là một sự cố.
+**Example assumes your live system runs an exporter with matching metric names**; CloudMonitor 2.0 Redis integrations may expose similar names, yet exact labels/metrics depend on exporter/dataset. Verify dashboard schemas before deploying. Handle zero hits and zero misses as **no traffic** rather than paging on "0% hit rate."
 
-## 19. Bài thực hành: diễn tập ba sự cố Redis an toàn
+## 19. Hands-On Lab: Rehearsing Three Redis Incidents Safely
 
-### 19.1. Chuẩn bị lab
+### 19.1. Lab Preparation
 
-- Tair (Redis OSS-compatible) **test instance** ở VPC riêng, edition có thể khác nên ghi rõ mode/engine version.
-- Spring Boot `catalog-service` hoặc `order-service` demo trên ECS/ACK, kết nối qua private endpoint.
-- RDS MySQL test database giữ dữ liệu catalog và một số order giả.
-- ARMS/SLS/CloudMonitor có metric HTTP, Redis command/errors, RDS queries.
-- Có quyền Console CloudDBA/Top Key/instance diagnostic tương ứng, không yêu cầu full administrator.
-- Không dùng credential, PII hay object production; không làm mất dữ liệu thật khi thực hiện lab.
+- Dedicated VPC Tair (Redis OSS-compatible) **test instance**; document exact edition/mode/engine version.
+- Demo Spring Boot `catalog-service` or `order-service` on ECS/ACK connecting over private endpoint.
+- Test RDS MySQL database holding synthetic catalog and order rows.
+- ARMS/SLS/CloudMonitor capturing HTTP, Redis command/error, and RDS query metrics.
+- Console access to CloudDBA/Top Key/diagnostics without needing full administrator rights.
+- Zero production credentials, PII, or objects; zero risk to real data.
 
-### 19.2. Bài A – Kết nối lỗi
+### 19.2. Lab A — Connection Failures
 
-1. Ghi Tair instance ID, VPC, subnet, endpoint, TLS state, whitelist và credentials test.
-2. Xác nhận kết nối từ ECS/pod test bằng DNS/TCP/`PING`; ghi connection latency.
-3. Trong **môi trường lab đã cô lập**, tạo cấu hình ứng dụng sử dụng endpoint sai hoặc secret không hợp lệ; không cần chỉnh whitelist toàn production.
-4. Quan sát lỗi: `UnknownHostException`/`WRONGPASS`/connect timeout khác nhau thế nào.
-5. Sửa từng nguyên nhân; xác minh app reconnect, p95 và pool active/wait phục hồi.
-6. Nếu Tair lab có chế độ HA và được phép, thử failover theo tài liệu Console; kiểm tra retry và request consistency.
+1. Record Tair instance ID, VPC, subnet, endpoint, TLS state, whitelist, and test credentials.
+2. Confirm connectivity from test ECS/Pod via DNS/TCP/`PING`; record baseline connection latency.
+3. In the **isolated lab environment**, point the test app at an invalid endpoint or invalid secret—avoid altering shared production whitelists.
+4. Observe distinct errors: `UnknownHostException` vs `WRONGPASS` vs connect timeout.
+5. Fix each fault one by one; verify reconnection, p95, and pool active/wait recovery.
+6. If the lab Tair supports HA and allowed, trigger a Console failover per docs; verify retries and data consistency.
 
-**Minh chứng:** error category, log ID, DNS/TCP result, latency trước/sau, không in password.
+**Evidence:** error categories, log IDs, DNS/TCP outputs, before/after latencies (zero passwords logged).
 
-### 19.3. Bài B – Hot key và big key
+### 19.3. Lab B — Hot Keys and Big Keys
 
-1. Tạo keys test `lab:product:sku-42` và `lab:product:sku-43` cùng payload nhỏ.
-2. Dùng load generator đã kiểm soát **từ 20 tới 100 RPS** trên **lab** cho một key rồi chia đều sang 10 keys; so p95 và CPU theo shard.
-3. Nếu edition có **Top Key Statistics**, kiểm tra hot key QPS, giới hạn thu thập và threshold. Ở tải thấp ngưỡng chính thức có thể **không hiện key**, không kết luận feature hỏng.
-4. Tạo một Hash kích thước vừa đủ để minh họa, không tạo object hàng trăm MB; so `HMGET` với `HGETALL` trong **lab**.
-5. Thêm Caffeine L1 TTL 1–3 giây cho GET catalog; đo mức giảm Redis QPS/latency.
-6. Thử single-flight khi key test hết hạn, đo số RDS calls so với số concurrent requests.
+1. Populate test keys `lab:product:sku-42` and `lab:product:sku-43` with small payloads.
+2. Run a controlled load generator (**20–100 RPS** in **lab**) targeting one key, then spread evenly across 10 keys; compare p95 and per-shard CPU.
+3. If your edition includes **Top Key Statistics**, inspect hot key QPS, collection limits, and thresholds. Under low lab load, official thresholds may **show no key**—do not conclude the feature is broken.
+4. Create a moderately sized Hash (never hundreds of MBs); compare `HMGET` vs `HGETALL` in **lab**.
+5. Add Caffeine L1 with 1–3s TTL for catalog GETs; measure reduced Redis QPS/latency.
+6. Test single-flight on test-key expiry; compare RDS call counts against concurrent requests.
 
-**Minh chứng:** workload mix, hot key presence/absence có giải thích, p95 Redis/HTTP, RDS QPS, CPU theo node.
+**Evidence:** workload mix, hot-key visibility explained, Redis/HTTP p95, RDS QPS, per-node CPU.
 
-### 19.4. Bài C – Cache miss tăng
+### 19.4. Lab C — Rising Cache Misses
 
-1. Tạo 1.000 keys **lab** với TTL cố định và quan sát gần mốc hết hạn.
-2. Lặp lại với TTL jitter trong khoảng hợp lệ; so `expired_keys` rate, miss/DB QPS và p95.
-3. Deploy app v2 test thay prefix từ `lab:v1:` thành `lab:v2:`, xác nhận hit rate phía app giảm mà không cần Redis evict.
-4. Thiết kế dual-read/warmup đúng phiên bản; kiểm tra khi v1/v2 cùng chạy.
-5. Tạo lookup tới 100 SKU không tồn tại, thêm negative cache sentinel TTL ngắn, đo DB queries giảm.
-6. Thử Redis unavailable: GET catalog có rate-limited fallback; route yêu cầu idempotency phải fail-closed hoặc dùng durable guard được thiết kế.
-7. Phân biệt metric `keyspace_hits/misses` với app cache lookup hit/miss khi có local L1.
+1. Populate 1,000 **lab** keys with identical TTLs and watch behavior near expiry.
+2. Repeat with compliant TTL jitter; compare `expired_keys` rate, misses/DB QPS, and p95.
+3. Deploy test v2 changing prefix from `lab:v1:` to `lab:v2:`; confirm app hit rate plunges without Redis evictions.
+4. Design version-safe dual-read/warmup handling concurrent v1/v2 Pods.
+5. Query 100 nonexistent SKUs, add a short negative-cache sentinel, and measure DB query drop.
+6. Simulate Redis unavailable: catalog GET uses rate-limited fallback, while idempotency routes fail closed or use durable guards.
+7. Contrast `keyspace_hits/misses` against app cache hit/miss when L1 local caching is active.
 
-**Minh chứng:** đồ thị 5 phút, expired/evicted counters, request success, DB calls, mô tả tính đúng dữ liệu.
+**Evidence:** 5-minute charts, expired/evicted counters, request success, DB calls, data correctness notes.
 
-### 19.5. Mẫu report nộp bài
+### 19.5. Sample Lab Report
 
 ```yaml
-# Nội bộ phục vụ lab, không phải định dạng Alibaba Cloud API.
+# Internal lab format, not an Alibaba Cloud API schema.
 incident_id: LAB-REDIS-009
 environment: staging
 service: order-service
@@ -961,117 +961,116 @@ verification: "same request mix, p95 and DB QPS recovered"
 owner: "on-call SRE"
 ```
 
-Các số và timestamp là **dữ liệu giả định**, không phải đo từ một Tair instance thực. Khi làm thật, ghi cả phiên bản app, DB schema, tool edition, tải yêu cầu và tải đạt, ngưỡng dừng test.
+Figures and timestamps are **hypothetical**, not measured from a live Tair instance. When executing for real, record app version, DB schema, tool edition, target vs achieved load, and stop conditions.
 
-### 19.6. Tiêu chí đánh giá
+### 19.6. Evaluation Criteria
 
-| Tiêu chí | Bằng chứng |
+| Criterion | Evidence |
 | --- | --- |
-| Định tuyến VPC | Đúng endpoint/whitelist/TLS/credentials, không mở public bừa |
-| Chẩn đoán lỗi | Phân biệt connect timeout, read timeout, pool exhaustion, Redis failover |
-| Hot vs big key | Chỉ rõ QPS/size và per-shard skew, không suy từ CPU trung bình |
-| Cache hit | Tính theo delta/rate, xử lý counter reset, phân biệt app vs Redis |
-| TTL/eviction | Phân biệt expired và evicted, xác định policy/edition |
-| Fallback | Có bulkhead/rate limit, fail closed với dữ liệu nghiệp vụ quan trọng |
-| Observability | Correlate ARMS + CloudDBA + RDS + HTTP, có timestamp |
-| Correctness | Không tạo double order/payment, không phục vụ stale ngoài contract |
-| Chứng minh cải thiện | Test cùng workload trước/sau và metrics đạt SLO |
-| An toàn/chi phí | Không `FLUSHALL`/`KEYS *`/`MONITOR` production; phí scale được tính |
+| VPC routing | Exact endpoint/whitelist/TLS/credentials, no open public exposure |
+| Error diagnosis | Separates connect timeout, read timeout, pool exhaustion, Redis failover |
+| Hot vs big key | Identifies QPS/size and per-shard skew instead of average CPU |
+| Cache hits | Windowed delta/rate, handles counter resets, separates app vs Redis |
+| TTL/eviction | Distinguishes expired vs evicted, checks edition policy |
+| Fallback | Bulkheads/rate limits, fails closed on critical state |
+| Observability | Timestamp-aligned correlation across ARMS + CloudDBA + RDS + HTTP |
+| Correctness | Zero duplicate orders/payments, no out-of-contract stale reads |
+| Verified improvement | Same-workload before/after tests meeting SLO |
+| Safety/cost | Zero `FLUSHALL`/`KEYS *`/`MONITOR` in production; scaling costs tallied |
 
-### 19.7. Câu hỏi tự kiểm tra
+### 19.7. Self-Check Questions
 
-1. `connect timed out` và `Read timed out` khác nhau ở tầng nào?
-2. Vì sao một pod vừa được tạo trong vSwitch mới có thể không được Tair whitelist?
-3. Tại sao `PING PONG` không chứng minh ứng dụng checkout healthy?
-4. Vì sao không hardcode IP Tair primary sau HA switchover?
-5. Chuyển Redis cluster direct endpoint sang proxy có thể cần thay gì ở client/instance?
-6. Jedis pool tăng `maxTotal` luôn làm hệ thống nhanh hơn không?
-7. Khác nhau giữa Lettuce shared connection và JedisPool là gì?
-8. Hot key nhỏ và big key ít truy cập khác nhau ra sao?
-9. Vì sao thêm shard không luôn giải quyết hot key một slot?
-10. CloudDBA Top Key Statistics có quét mọi key đang nằm trong Redis không?
-11. `MONITOR` có nguy cơ gì khi bật dài trên production?
-12. Khi nào read/write splitting giúp hot key và tại sao có thể stale?
-13. `keyspace_hits/misses` là cumulative counter hay rate? Cách tính 5 phút?
-14. Khi app đã thêm L1 local cache, tỷ lệ hit Redis có còn bằng hit rate toàn ứng dụng?
-15. Cache avalanche, breakdown/stampede và penetration khác nhau thế nào?
-16. `expired_keys` và `evicted_keys` tăng nói lên những loại vấn đề gì?
-17. Vì sao `maxmemory-policy` không giống nhau trên mọi loại Tair?
-18. Có thể dùng stale product price để quyết định thanh toán không?
-19. Khi Redis timeout, route idempotency có được fail-open như catalog không?
-20. Tại sao fallback 5.000 QPS xuống RDS có thể nguy hiểm hơn trả 429?
-21. Spring Data Redis cache clear mặc định có thể dùng lệnh gì nguy hiểm trên keyspace lớn?
-22. Nếu namespace `v1:`→`v2:`, bạn xử lý rollout mixed-version thế nào?
-23. Vì sao phải phân biệt API success rate và số DB fallback calls khi đánh giá giải pháp?
-24. Khi nào nên nâng Tair memory/CPU thay vì sửa mã và TTL?
+1. At which layers do `connect timed out` and `Read timed out` differ?
+2. Why might a Pod newly scheduled in a new vSwitch fail Tair whitelisting?
+3. Why does `PING PONG` not prove checkout is healthy?
+4. Why shouldn't you hardcode a Tair primary IP after HA switchovers?
+5. Switching a Redis cluster from direct endpoint to proxy can require what changes in client/instance?
+6. Does increasing Jedis `maxTotal` always speed up the system?
+7. How do Lettuce shared connections differ from `JedisPool`?
+8. How do a tiny hot key and a rarely read big key differ?
+9. Why doesn't adding shards always resolve a single-slot hot key?
+10. Does CloudDBA Top Key Statistics scan every dormant key in Redis?
+11. What risks come with leaving `MONITOR` enabled in production?
+12. When does read/write splitting help hot keys, and why can it serve stale data?
+13. Are `keyspace_hits/misses` cumulative counters or rates? How do you compute a 5-minute rate?
+14. Once an app adds L1 local caching, does the Redis hit rate still equal the app hit rate?
+15. How do cache avalanche, breakdown/stampede, and penetration differ?
+16. What distinct issues do rising `expired_keys` vs rising `evicted_keys` indicate?
+17. Why isn't `maxmemory-policy` identical across every Tair instance type?
+18. Can stale cached product prices determine checkout payment amounts?
+19. During a Redis timeout, can an idempotency route fail open like catalog reads?
+20. Why can falling back 5,000 QPS onto RDS be more dangerous than returning 429?
+21. Which dangerous command can Spring Data Redis default cache-clear invoke on large keyspaces?
+22. During a `v1:`→`v2:` namespace change, how do you handle mixed-version rollouts?
+23. Why track both API success rate and DB fallback call count when evaluating a fix?
+24. When should you upgrade Tair memory/CPU rather than tweaking code and TTLs?
 
-## 20. Những sai lầm thường gặp và bài học vận hành
+## 20. Common Mistakes and Operational Lessons
 
-**Sai lầm 1 – Xem tất cả timeout là lỗi mạng.** `RedisCommandTimeoutException` có thể do slow command, hot shard, bandwidth hoặc pool wait; đối chiếu server metrics/slowlogs.
+**Mistake 1 — Treating all timeouts as network failures.** `RedisCommandTimeoutException` can stem from slow commands, hot shards, bandwidth caps, or pool waits; inspect server metrics/slowlogs.
 
-**Sai lầm 2 – Mở public Tair/whitelist `0.0.0.0/0` để “test nhanh”.** Tạo bề mặt tấn công không cần thiết; sửa đúng VPC, routing, source whitelist và TLS.
+**Mistake 2 — Opening public Tair or `0.0.0.0/0` whitelists for "quick tests."** Expands attack surface needlessly; fix VPC paths, routing, scoped source whitelists, and TLS.
 
-**Sai lầm 3 – Hardcode backend IP thay vì instance endpoint.** HA switchover có thể thay IP; nên dùng DNS endpoint và client reconnect.
+**Mistake 3 — Hardcoding backend IPs instead of instance endpoints.** HA switchovers rotate IPs; rely on DNS endpoints and client reconnects.
 
-**Sai lầm 4 – Tăng mọi timeout lên 30 giây.** Request threads/queues sẽ tích tụ, p99 và DB fallback càng xấu; cần giới hạn deadline và giải quyết bottleneck.
+**Mistake 4 — Bumping all timeouts to 30 seconds.** Stalls threads/queues, worsening p99 and DB fallback floods; bound deadlines and fix the bottleneck.
 
-**Sai lầm 5 – Tăng Jedis pool mà không đếm tổng pods.** Có thể vượt server `maxclients` hoặc tạo connection storm.
+**Mistake 5 — Growing Jedis pools without summing across Pods.** Risks hitting `maxclients` or triggering connection storms.
 
-**Sai lầm 6 – Chạy `KEYS *` và `MONITOR` kéo dài để tìm hot key.** Có thể khiến incident nặng hơn; dùng Top Key Statistics/offline key analysis hoặc tracing có giới hạn.
+**Mistake 6 — Running `KEYS *` and prolonged `MONITOR` to hunt hot keys.** Can worsen an outage; use Top Key Statistics, offline key analysis, or bounded tracing.
 
-**Sai lầm 7 – Gọi một big key là hot key.** Kích thước và QPS là hai chiều khác nhau; phải đo và chọn biện pháp thích hợp.
+**Mistake 7 — Calling a big key a hot key.** Size and QPS are independent dimensions; measure both and match the fix.
 
-**Sai lầm 8 – Tăng shard và mặc định hot key biến mất.** Một key vẫn thuộc một shard; cần thay read pattern/local cache/replica.
+**Mistake 8 — Adding shards assuming hot keys vanish.** One key still lives on one shard; change access patterns, add local caching, or replicate.
 
-**Sai lầm 9 – Bật read/write splitting cho checkout mà bỏ qua lag.** Read replica bất đồng bộ có thể trả stale data, cần business consistency gate.
+**Mistake 9 — Enabling read/write splitting for checkout ignoring lag.** Async replicas can return stale data; enforce business consistency gates.
 
-**Sai lầm 10 – Đọc cumulative hit ratio mà không xử lý restart.** Metrics có thể reset; tính delta/rate theo cửa sổ và ghi missing-data.
+**Mistake 10 — Reading cumulative hit ratios across restarts.** Counters reset; calculate windowed deltas/rates and handle missing data.
 
-**Sai lầm 11 – Tăng TTL vô hạn để cải thiện hit rate.** Cache stale có thể vi phạm nghiệp vụ hoặc bảo mật; TTL phải theo freshness contract.
+**Mistake 11 — Setting infinite TTLs to boost hit rates.** Stale data breaks business/security rules; align TTLs to freshness contracts.
 
-**Sai lầm 12 – Cho hàng triệu keys cùng một TTL và thời điểm nạp.** Tạo avalanche; thêm jitter, warmup theo rate và single-flight.
+**Mistake 12 — Loading millions of keys with identical TTLs at once.** Triggers avalanches; add jitter, rate-limited warmups, and single-flight.
 
-**Sai lầm 13 – Bỏ qua eviction vì “TTL còn 1 giờ”.** Keys có thể bị evict trước TTL khi đầy memory theo policy.
+**Mistake 13 — Ignoring evictions because "TTL is still 1 hour."** Full memory evicts keys prematurely under active policies.
 
-**Sai lầm 14 – Khi Redis lỗi thì toàn bộ app fallback RDS không giới hạn.** Dẫn đến RDS overload, cascading failure; cần bulkhead/rate limit/serve stale có điều kiện.
+**Mistake 14 — Unbounded RDS fallback whenever Redis errors.** Triggers RDS overload and cascading failure; enforce bulkheads, rate limits, and conditional stale serving.
 
-**Sai lầm 15 – Cho phép fail-open idempotency/lock/session.** Có thể double charge, oversell hoặc bypass authorization.
+**Mistake 15 — Failing open on idempotency, locks, or sessions.** Causes double charges, overselling, or auth bypasses.
 
-**Sai lầm 16 – Dùng `@Cacheable(sync=true)` rồi coi có distributed lock giữa mọi pods.** Xem phạm vi bảo đảm của thư viện; cần single-flight đúng scope.
+**Mistake 16 — Assuming `@Cacheable(sync=true)` provides a cluster-wide distributed lock.** Verify library scope; implement proper cross-Pod single-flight where needed.
 
-**Sai lầm 17 – Không so app cache hit và Redis keyspace hit.** L1 cache, timeouts và serializer lỗi làm hai tỷ lệ khác nhau.
+**Mistake 17 — Failing to compare app cache hits with Redis keyspace hits.** L1 caches, timeouts, and serialization errors make them diverge.
 
-**Sai lầm 18 – Nâng Tair chỉ vì CPU cao một shard.** Phải phân tích hot key/big key, per-node traffic và client behavior trước.
+**Mistake 18 — Upgrading Tair solely because one shard has high CPU.** Analyze hot/big keys, per-node traffic, and client behavior first.
 
-**Sai lầm 19 – Không kiểm thử sau failover/config changes.** Mọi pods/zone phải reconnect; test lệnh ghi đúng role, RDS không bị lũ fallback.
+**Mistake 19 — Skipping tests after failovers or config edits.** Verify every Pod/zone reconnects, writes hit the right role, and RDS avoids fallback floods.
 
-**Sai lầm 20 – Chỉ nhìn cache metrics, bỏ qua đơn hàng.** Điều kiện phục hồi thật là API/SLO và transaction correctness đạt, không chỉ Redis `PONG`.
+**Mistake 20 — Watching only cache metrics while ignoring orders.** True recovery means API SLOs and transaction correctness pass, not just Redis `PONG`.
 
-## 21. Tài liệu tham khảo chính thức
+## 21. Official References
 
-Các tài liệu Alibaba Cloud sau được dùng để đối chiếu cơ chế, cần kiểm tra lại **engine/minor version, instance architecture, edition, region và quy tắc giá** tại thời điểm triển khai:
+Verify Alibaba Cloud docs below against active **engine/minor version, instance architecture, edition, region, and pricing rules** at deployment time:
 
-1. [Tair (Redis OSS-compatible) – Troubleshoot connection issues](https://www.alibabacloud.com/help/en/redis/support/troubleshooting-and-solving-redis-connection-problems) – VPC endpoint, whitelist, failover, diagnostics.
+1. [Tair (Redis OSS-compatible) – Troubleshoot connection issues](https://www.alibabacloud.com/help/en/redis/support/troubleshooting-and-solving-redis-connection-problems) – VPC endpoints, whitelists, failovers, diagnostics.
 2. [Tair – Common connection and client errors](https://www.alibabacloud.com/help/en/redis/support/common-errors-and-troubleshooting) – `NOAUTH`, `WRONGPASS`, `maxclients`, `Read timed out`, proxy pending requests.
-3. [Tair – View connection endpoints](https://www.alibabacloud.com/help/en/redis/user-guide/view-endpoints) – DNS endpoint, proxy/direct mode và HA switchover.
+3. [Tair – View connection endpoints](https://www.alibabacloud.com/help/en/redis/user-guide/view-endpoints) – DNS endpoints, proxy/direct modes, HA switchovers.
 4. [Tair – Direct connection mode with Redis Cluster clients](https://www.alibabacloud.com/help/en/redis/user-guide/use-a-private-endpoint-to-connect-to-an-apsaradb-for-redis-instance) – `MOVED`, topology, supported clients.
-5. [Tair – Manage direct connection endpoints](https://www.alibabacloud.com/help/en/redis/user-guide/manage-direct-address/) – conditions theo classic/cloud-native cluster.
+5. [Tair – Manage direct connection endpoints](https://www.alibabacloud.com/help/en/redis/user-guide/manage-direct-address/) – conditions for classic vs cloud-native clusters.
 6. [Tair – Enable TLS encryption](https://www.alibabacloud.com/help/en/redis/user-guide/enable-tls-encryption) – certificate/port/connection constraints.
 7. [Tair – Performance Trends (CloudDBA)](https://www.alibabacloud.com/help/en/redis/user-guide/performance-trends) – CPU, QPS, hit ratio, connections, memory, bandwidth.
-8. [Tair – Top Key Statistics](https://www.alibabacloud.com/help/en/redis/user-guide/use-the-real-time-key-statistics-feature) – hot/large keys, version/threshold, historical and real-time collection.
-9. [Tair – Identify and handle large keys and hotkeys](https://www.alibabacloud.com/help/en/redis/user-guide/identify-and-handle-large-keys-and-hotkeys) – cache sizing, split big keys, local hot key mitigation.
-10. [Tair – Read/write splitting](https://www.alibabacloud.com/help/en/redis/user-guide/enable-read-write-splitting) – supported architecture, fees, transient disconnects.
-11. [Tair – Mitigate hot keys with read/write splitting](https://www.alibabacloud.com/help/en/redis/user-guide/use-read-write-splitting-to-mitigate-issues-caused-by-hotkeys) – read-heavy workload, replica lag.
+8. [Tair – Top Key Statistics](https://www.alibabacloud.com/help/en/redis/user-guide/use-the-real-time-key-statistics-feature) – hot/large keys, version/threshold details, historical and real-time collection.
+9. [Tair – Identify and handle large keys and hotkeys](https://www.alibabacloud.com/help/en/redis/user-guide/identify-and-handle-large-keys-and-hotkeys) – cache sizing, splitting big keys, local hot key mitigation.
+10. [Tair – Read/write splitting](https://www.alibabacloud.com/help/en/redis/user-guide/enable-read-write-splitting) – supported architectures, fees, transient disconnects.
+11. [Tair – Mitigate hot keys with read/write splitting](https://www.alibabacloud.com/help/en/redis/user-guide/use-read-write-splitting-to-mitigate-issues-caused-by-hotkeys) – read-heavy workloads, replica lag.
 12. [Tair – Slow query logs and timeouts](https://www.alibabacloud.com/help/en/redis/user-guide/use-slow-logs-to-troubleshoot-timeout-issues) – data node/proxy slowlogs.
-13. [Tair – High CPU troubleshooting](https://www.alibabacloud.com/help/en/redis/user-guide/troubleshoot-high-cpu-utilization-on-an-apsaradb-for-redis-instance) – hot key, big key, slow commands.
+13. [Tair – High CPU troubleshooting](https://www.alibabacloud.com/help/en/redis/user-guide/troubleshoot-high-cpu-utilization-on-an-apsaradb-for-redis-instance) – hot keys, big keys, slow commands.
 14. [Tair – High memory troubleshooting](https://www.alibabacloud.com/help/en/redis/user-guide/troubleshoot-the-high-memory-usage-of-an-apsaradb-for-redis-instance) – memory distribution, key analysis.
-15. [Tair – Default eviction policy](https://www.alibabacloud.com/help/en/redis/support/how-does-apsaradb-for-redis-evict-data-by-default) – volatile-lru/noeviction and edition differences.
+15. [Tair – Default eviction policy](https://www.alibabacloud.com/help/en/redis/support/how-does-apsaradb-for-redis-evict-data-by-default) – `volatile-lru`/`noeviction` and edition differences.
 16. [Tair – Clear expired keys](https://www.alibabacloud.com/help/en/redis/support/how-do-i-clear-expired-keys) – active/passive expiration, memory pressure.
 17. [Tair – Real-time log tracing](https://www.alibabacloud.com/help/en/redis/user-guide/real-time-tracking-log) – availability limits for Tair Enterprise minor versions.
 18. [Tair – JedisPool optimization](https://www.alibabacloud.com/help/en/redis/use-cases/jedispool-optimization) – pool sizing and connection management.
-19. [Cloud Monitor 2.0 – Integrate Redis/Valkey](https://www.alibabacloud.com/help/en/cms/cloudmonitor-2-0/integrate-redis) – hit rate, evictions, expirations, memory and alerts.
+19. [Cloud Monitor 2.0 – Integrate Redis/Valkey](https://www.alibabacloud.com/help/en/cms/cloudmonitor-2-0/integrate-redis) – hit rates, evictions, expirations, memory, and alerts.
 20. [Spring Boot – Working with NoSQL/Redis](https://docs.spring.io/spring-boot/reference/data/nosql.html) – Lettuce/Jedis setup and connection properties.
-21. [Spring Data Redis – Redis Cache](https://docs.spring.io/spring-data/redis/reference/redis/redis-cache.html) – TTL, null caching, key prefixes, locking writer và `SCAN` strategy.
+21. [Spring Data Redis – Redis Cache](https://docs.spring.io/spring-data/redis/reference/redis/redis-cache.html) – TTL, null caching, key prefixes, locking writer, and `SCAN` strategy.
 
-**Thông điệp kết thúc:** đừng sửa Redis bằng cách đoán hoặc chỉ tăng instance size. Hãy xác định **lỗi đầu tiên xuất hiện ở client/network, shard/command hay chính sách cache**, đo theo **cửa sổ thời gian và đúng tầng**, giảm tải bảo vệ RDS, áp biện pháp phù hợp và cuối cùng xác minh **API, dữ liệu và chi phí** cùng hồi phục. Redis/Tair là một thành phần trong chuỗi phục vụ nghiệp vụ, không phải thước đo thành công duy nhất của incident.
-
+**Closing note:** never fix Redis by guessing or just upsizing instances. Pinpoint **whether the first failure occurred at client/network, shard/command, or cache policy**, measure over **time windows at the right layer**, throttle load to shield RDS, apply targeted fixes, and finally verify **APIs, data correctness, and costs** all recover together. Redis/Tair is one component in the business delivery chain, never the sole measure of incident resolution.
